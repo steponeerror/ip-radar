@@ -385,7 +385,7 @@ test("renderDigest/renderDigestPush:发现轮转化行(最近一轮;技术面+�
   const tech3 = renderDigest({ dateLabel: "2026-11-20", server, local, reds: reds3 });
   assert.match(tech3.body, /⚠ 已接源目录读不到\(\/app\/backend\/ipdb\/_sources\)/);
   const plain3 = renderDigestPush({ dateLabel: "2026-11-20", server, local, reds: reds3 });
-  assert.match(plain3.body, /已接源注册表目录读不到\(\/app\/backend\/ipdb\/_sources\)/);
+  assert.match(plain3.body, /已接源目录读不到\(\/app\/backend\/ipdb\/_sources\)/, "叫法统一「已接源目录」(返工评审建议 1)");
   assert.match(plain3.body, /⚠ 已接源[\s\S]*查容器里 \/app\/backend\/ipdb\/_sources 在不在/, "push 版红项两件套带下一步(#584)");
 });
 
@@ -398,7 +398,7 @@ test("plainRedItem:NEEDS.md 读不到红项大白话两件套(#528 返工建议 
 
 test("plainRedItem:已接源目录读不到红项大白话两件套(#584)", () => {
   const plain = plainRedItem("2026-11-20-2200-discover 已接源目录读不到(/app/backend/ipdb/_sources)", "2026-11-20");
-  assert.match(plain, /已接源注册表目录读不到\(\/app\/backend\/ipdb\/_sources\)/);
+  assert.match(plain, /已接源目录读不到\(\/app\/backend\/ipdb\/_sources\)/, "叫法统一「已接源目录」(返工评审建议 1)");
   assert.match(plain, /查容器里 \/app\/backend\/ipdb\/_sources 在不在/, "下一步=查容器里目录在不在(票面大白话)");
   assert.match(plain, /镜像没带进去/);
 });

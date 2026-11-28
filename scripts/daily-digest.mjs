@@ -179,7 +179,7 @@ export function discoverConversion({ scan, shortlist, d4, budget } = {}) {
     enqueued: typeof d4?.n_enqueued === "number" ? d4.n_enqueued : Array.isArray(d4?.enqueued) ? d4.enqueued.length : 0,
     missing,
     needs_file_missing: typeof scan?.needs_file === "string" && scan.needs_file.startsWith("missing") ? scan.needs_file : null,
-    // #584:已接源注册表目录缺(cd1-scan.json sources_dir 留痕,SCAN 步同 #528 needs_file 形)
+    // #584:已接源目录缺(d1-scan.json sources_dir 留痕,SCAN 步同 #528 needs_file 形;叫法 2026-11-28 返工评审建议 1 统一「已接源目录」)
     sources_dir_missing: typeof scan?.sources_dir === "string" && scan.sources_dir.startsWith("missing") ? scan.sources_dir : null,
   };
 }
@@ -187,15 +187,16 @@ export function discoverConversion({ scan, shortlist, d4, budget } = {}) {
 // #528:转化行文本(非发现轮/无读数=null;零候选轮照实出「候选 0」,不再纯绿;
 // #528 返工评审建议 4:留痕只露路径,去「missing 」前缀不括号套括号;needs 面缺文件
 // ⚠ 同行留痕——镜像缺 COPY /部署残缺当场可见;#584:registry 面缺目录同行留痕)。
-export const needsMissingPath = (s) => String(s ?? "").replace(/^missing\s+\(?/, "").replace(/\)$/, ""); // 「missing (/app/NEEDS.md)」→「/app/NEEDS.md」
+// #584 返工(评审建议 2):原 needsMissingPath 名不副实——本函数做的是「剥 missing 壳只留路径」,needs/registry 两面留痕共用
+export const missingFacePath = (s) => String(s ?? "").replace(/^missing\s+\(?/, "").replace(/\)$/, ""); // 「missing (/app/NEEDS.md)」→「/app/NEEDS.md」
 export function discoverConversionLine(r) {
   if (!r || r.round_id?.endsWith("-discover") !== true || !r.discover_conv) return null;
   const c = r.discover_conv;
   const head = c.missing?.length
     ? `⚠ 转化读数读不到(缺 ${c.missing.join("、")};轮没跑完或采集出错)` // 评审建议 1:缺工件≠四个 0 假读数
     : `搜 ${c.search} 次,读 ${c.reads} 页,候选 ${c.candidates} 条,入队 ${c.enqueued} 条`;
-  const miss = c.needs_file_missing ? `;⚠ NEEDS.md 读不到(${needsMissingPath(c.needs_file_missing)})` : "";
-  const regMiss = c.sources_dir_missing ? `;⚠ 已接源目录读不到(${needsMissingPath(c.sources_dir_missing)})` : ""; // #584
+  const miss = c.needs_file_missing ? `;⚠ NEEDS.md 读不到(${missingFacePath(c.needs_file_missing)})` : "";
+  const regMiss = c.sources_dir_missing ? `;⚠ 已接源目录读不到(${missingFacePath(c.sources_dir_missing)})` : ""; // #584
   return `${head}${miss}${regMiss}`;
 }
 
@@ -314,11 +315,11 @@ export function collectRedItems({ server, local }) {
     // #528 返工(评审建议 2,主会话裁):needs 面缺文件=红——不会自愈的部署残缺,
     // 恒绿会把它藏进「连续全绿」数里;留痕串在转化行,红项才进 push 版两件套。
     if (r.discover_conv?.needs_file_missing)
-      reds.push(`${r.round_id} NEEDS.md 读不到(${needsMissingPath(r.discover_conv.needs_file_missing)})`);
+      reds.push(`${r.round_id} NEEDS.md 读不到(${missingFacePath(r.discover_conv.needs_file_missing)})`);
     // #584:registry 面缺目录=红——同 needs(不会自愈的部署残缺,恒绿会藏进「连续全绿」数里);
     // 大白话下一步(查容器里 /app/backend/ipdb/_sources 在不在)在 RED_PLAIN_RULES 两件套。
     if (r.discover_conv?.sources_dir_missing)
-      reds.push(`${r.round_id} 已接源目录读不到(${needsMissingPath(r.discover_conv.sources_dir_missing)})`);
+      reds.push(`${r.round_id} 已接源目录读不到(${missingFacePath(r.discover_conv.sources_dir_missing)})`);
   }
   // P1-3:旧带终局红(注记行走 renderDigest,不计数)
   reds.push(...overdueRoundLines("", server.overdue_rounds).reds);
@@ -471,7 +472,7 @@ export const RED_ADVICE = Object.freeze({
   budgetRefused: "不用动,这是预算护栏在正常工作;要继续跑须人裁抬月帽,或等下月自动恢复", // #356/#366 拒启双面:留痕未起跑零花费
   shadowNew: "需要人工处理:登服务器检查影子定时任务有没有清干净(切流清单见 SHADOW-RUNBOOK),不清会一直误报", // #364 切流:影子 cron 应已停,增轮=回退不彻底
   needsMissing: "登服务器看 /app/NEEDS.md 在不在:不在就是镜像没带进去,查部署构建日志里 COPY NEEDS.md 那一步;在就是容器内路径变了", // #528 返工(评审建议 2)
-  sourcesDirMissing: "登服务器查容器里 /app/backend/ipdb/_sources 在不在:不在就是镜像没带进去(查部署构建日志里 COPY backend 那一步);在就是容器内路径变了", // #584:已接源注册表目录缺的下一步(票面大白话)
+  sourcesDirMissing: "登服务器查容器里 /app/backend/ipdb/_sources 在不在:不在就是镜像没带进去(查部署构建日志里 COPY backend 那一步);在就是容器内路径变了", // #584:已接源目录缺的下一步(票面大白话;叫法 2026-11-28 返工统一「已接源目录」)
   evolveHalted: "这是设计内的自动停机,不用动;要不要重启演化由人裁(重启须人面改 dev/evolution/state.json),不重启只是不再自动试新方案", // #356:连续 3 轮带内零增益自停
   evolveOverCap: "后续演化轮会被拒启(拒启会留痕);要继续跑须人裁抬帽(env EVOLVE_SPEND_CAP_CNY)或等下月", // #356 月帽拒启面
   fleetVerifyClock: "多半是本机时钟抖动,重放一次通常就过;同一源连败 2 次会自动跳过并另行告警", // #377 时钟步进判例(验证门偶发红=时钟族 flake,重试即过)+ #366 连败 2 跳过
@@ -535,7 +536,7 @@ const RED_PLAIN_RULES = [
   [/^(\S+) NEEDS\.md 读不到\((.*)\)$/,
     (m) => `服务器:${plainClock(m[1])}(服务器时间)的${plainKind(m[1])}里,需求清单 NEEDS.md 读不到(${m[2]})——发现轮的需求缺口面这轮是空的。下一步:${RED_ADVICE.needsMissing}。`], // #528 返工(评审建议 2)
   [/^(\S+) 已接源目录读不到\((.*)\)$/,
-    (m) => `服务器:${plainClock(m[1])}(服务器时间)的${plainKind(m[1])}里,已接源注册表目录读不到(${m[2]})——发现轮的「已接入源」面这轮是空的,候选宇宙少了一整块。下一步:${RED_ADVICE.sourcesDirMissing}。`], // #584
+    (m) => `服务器:${plainClock(m[1])}(服务器时间)的${plainKind(m[1])}里,已接源目录读不到(${m[2]})——发现轮的「已接入源」面这轮是空的,候选宇宙少了一整块。下一步:${RED_ADVICE.sourcesDirMissing}。`], // #584;叫法统一「已接源目录」(2026-11-28 返工评审建议 1)
   [/^影子树增轮:(\S+)(\(影子 cron 应已停\))?$/,
     (m) => `服务器:影子目录冒出了新轮 ${m[1]}——切流后影子定时任务应该已停,增轮=还有东西在跑。下一步:${RED_ADVICE.shadowNew}。`],
   [/^(\S+) finding 出口触发\(findings=(\d+)\)$/,
@@ -602,8 +603,8 @@ export function renderDigestPush({ dateLabel, server, local, reds, cadence }) {
     const c = latestD.discover_conv;
     lines.push(
       `- 发现轮转化(最近一轮 ${timeMark(latestD)}):搜了 ${c.search} 次网、读了 ${c.reads} 页,选出候选 ${c.candidates} 条、入队 ${c.enqueued} 条` +
-        (c.needs_file_missing ? `;⚠ 需求清单(NEEDS.md)读不到(${needsMissingPath(c.needs_file_missing)})` : "") +
-        (c.sources_dir_missing ? `;⚠ 已接源注册表目录读不到(${needsMissingPath(c.sources_dir_missing)})` : ""),
+        (c.needs_file_missing ? `;⚠ 需求清单(NEEDS.md)读不到(${missingFacePath(c.needs_file_missing)})` : "") +
+        (c.sources_dir_missing ? `;⚠ 已接源目录读不到(${missingFacePath(c.sources_dir_missing)})` : ""), // 叫法统一「已接源目录」(2026-11-28 返工评审建议 1)
     );
   }
   lines.push(

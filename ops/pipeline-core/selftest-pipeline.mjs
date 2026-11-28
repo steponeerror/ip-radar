@@ -2277,6 +2277,26 @@ await t("#584 SCAN registry 面读不到=显式留痕:tmp repoRoot 无 backend/i
   assert.ok(discoverReadings(dir).some((l) => l.includes("registry=0(缺 backend/ipdb/_sources)")), "轮报告渲染面:registry 缺目录显形(#584)");
 });
 
+await t("#584 返工(评审建议改3)目录在场分支钉用例:tmp repoRoot 放 backend/ipdb/_sources(单最简源+下划线内部模块)→ scanRegistryFace rows 非空、missing=null;SCAN 步 d1 顶层无 sources_dir 键、channels.registry 恰为 {status:ok,n=行数}(在场时产物形状同 #207 T1,不添键不挪键序)", async () => {
+  const tr = mkTree("scan-registry-present");
+  const srcDir = path.join(tr.root, "backend", "ipdb", "_sources"); fs.mkdirSync(srcDir, { recursive: true });
+  fs.writeFileSync(path.join(srcDir, "a.py"), "# 最简源占位(测试用;SCAN 判法只看文件名形状,不读内容)\n");
+  fs.writeFileSync(path.join(srcDir, "_x.py"), "# 下划线前缀=内部模块,非源(#207 T1 律)\n");
+  const { scanRegistryFace } = await import("./pipeline/steps.mjs");
+  const face = scanRegistryFace(tr.root);
+  assert.equal(face.missing, null, "目录在场 missing=null(变异点:在场分支也写 missing → 本例红)");
+  assert.equal(face.rows.length, 1, "单源行;下划线内部模块不入注册表面");
+  assert.equal(face.rows[0].name, "a", "行名=去 .py 文件名");
+  const dir = path.join(tr.root, "ops", "rounds", "2026-11-28-0902-discover"); fs.mkdirSync(dir, { recursive: true });
+  const ctx = { type: "discover", roundId: "2026-11-28-0902-discover", dir, opsRoot: path.join(tr.root, "ops"), env: tr.env, fixturesDir: DEFAULT_FIXTURES_DIR, log: () => {}, usage: { input: 0, output: 0, totalTokens: 0, cost: 0 }, repoRoot: tr.root }; // repoRoot=测试缝(tmp 树;生产 ctx 无此键=读真仓)
+  await (await import("./pipeline/steps.mjs")).runStage({ name: "SCAN" }, ctx);
+  const { ARTIFACTS } = await import("./artifacts.mjs");
+  const s = j(path.join(dir, ARTIFACTS.DISCOVER_SCAN));
+  assert.ok(!("sources_dir" in s), "目录在场时顶层无 sources_dir 留痕键(字节面不变)");
+  assert.deepEqual(s.channels.registry, { status: "ok", n: face.rows.length }, "渠道恰为 {status:ok,n=行数}");
+  assert.ok(s.candidates.some((c) => c.source_channel === "source_registry" && c.name === "a"), "registry 行入候选宇宙");
+});
+
 await t("SHORTLIST 解析失败降级(#207 T1):canned 文本非 JSON → 轮仍全绿(不炸轮),d2-shortlist 候选空+degraded 留痕,MEASURE 零行,ENQUEUE 零入队", async () => {
   const fx = path.join(TMP, "fx-degrade"); fs.mkdirSync(fx, { recursive: true });
   fs.writeFileSync(path.join(fx, "shortlist.json"), JSON.stringify({ turns: [{ role: "assistant", content: [{ type: "text", text: "本回合模型输出非 JSON(罐装解析失败面)" }], stopReason: "stop" }] }));
