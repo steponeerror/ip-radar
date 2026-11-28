@@ -994,13 +994,14 @@ class UpdateManager:
     def _run_task(self, task: Task):
         source = self._resolve(task.source_name)
         if source is None:
-            # 防御分支,现行装配不可达(#488 评审记一笔 7,2026-11-28 查证):
-            # resolve_source 生产接线 = _registry.find_source,它扫模块级
-            # _sources 列表;该列表 import 时构建一次、运行期不再变(无
-            # global/append/remove 等改写),而 _enqueue_one 入队时先 resolve
-            # 过(未知源当场 ValueError),队列里的任务到起跑之间注册表不会
-            # 失去条目 → 这里查不出 None。测试亦无路径(tiny_db 的
-            # monkeypatch 换表在夹具装配期完成,用例中途不换;无用例打
+            # 防御分支,现行装配不可达(#488 评审记一笔 7,2026-11-28 查证;
+            # #555 评审 S5 改口径):resolve_source 生产接线 =
+            # _registry.find_source,它扫模块级 _sources 列表;生产装配不调
+            # install_sources 等写入口,该列表 import 时构建一次、运行期
+            # 不再变,而 _enqueue_one 入队时先 resolve 过(未知源当场
+            # ValueError),队列里的任务到起跑之间注册表不会失去条目 →
+            # 这里查不出 None。测试亦无路径(install_sources 换表在夹具
+            # 装配期完成,用例中途不换;无用例打
             # source disappeared)。若未来接线改成运行期可变的源表,这里会先
             # 于锁后的取消检查(#488)执行:已 cancelled 的任务在此也只会被
             # 拒写(NO_WRITE_FROM 拒终态出发,#488 评审建议改 2),不会落假

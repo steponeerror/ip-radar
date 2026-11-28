@@ -5,8 +5,11 @@
 #555 9a 在 _registry 开了公开读/写门(sources()/disabled_names()/
 strategies()/install_sources()/set_disabled()/set_private_names()/
 swap_strategies()),写语义与旧直写逐点一致(含缓存失效),生产借道清零。
-本文件把「不许再借道」钉成 CI 门:扫描 backend/main.py 与 backend/ipdb/**
-(不含 _registry.py 本体),出现对被监护名的赋值/rebinding/setattr 即红。
+本文件把「不许再借道」钉成 CI 门。扫描面 = backend/main.py、
+backend/ipdb/**(不含 _registry.py 本体)、backend/scripts/、仓根 scripts/
+(#555 返工:前两版漏了两个 scripts/ 面,子进程脚本进程内测试看不见,
+CI core 逐文件跑才红)。出现对被监护名的赋值/rebinding/setattr/getattr、
+别名导入注册表私名、del 与原地改方法即红。
 
 被监护名 = 四个状态全局(_sources/_disabled/_PRIVATE/_strategies)+
 六个函数名(读门 sources/disabled_names/strategies 与函数 enabled_sources/
@@ -34,6 +37,9 @@ WATCHED = frozenset({
 # 指向注册表模块的常见根名;根不在此列(如 self/cls/局部对象)不算
 REGISTRY_ROOTS = frozenset({"reg", "_registry", "registry", "_ipdb_registry",
                             "reg_mod"})
+# 对四个状态全局的原地改方法名(del / append 等整表替换之外的改写)
+MUTATORS = frozenset({"append", "extend", "insert", "remove", "pop",
+                      "clear", "update", "setdefault"})
 # 已改名、没留别名的旧私名:读或写都算借道
 RETIRED = frozenset({"_enabled_sources", "_db_loaded", "_find_source",
                      "_source_info", "_valve"})
@@ -61,7 +67,26 @@ def _root_name(node):
     return node.id if isinstance(node, ast.Name) else None
 
 
+def _registry_roots(tree):
+    """REGISTRY_ROOTS + 本文件内跟踪到的注册表别名(#555 评审 S4):
+    import ipdb._registry as R / from ipdb import _registry as R 之后,
+    R._sources 和 reg._sources 是同一条借道,别名根名一并按注册表根对待。
+    文件级近似:不追踪函数作用域重绑定(生产代码不会给模块别名重新赋值)。"""
+    roots = set(REGISTRY_ROOTS)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for a in node.names:
+                if a.name == "ipdb._registry" and a.asname:
+                    roots.add(a.asname)
+        elif isinstance(node, ast.ImportFrom) and node.module == "ipdb":
+            for a in node.names:
+                if a.name == "_registry" and a.asname:
+                    roots.add(a.asname)
+    return frozenset(roots)
+
+
 def _bypass_offenders(tree):
+    roots = _registry_roots(tree)
     out = []
     for node in ast.walk(tree):
         targets = []
@@ -73,29 +98,66 @@ def _bypass_offenders(tree):
         # 读旧私名同样算借道(主会话补,2026-11-29):改名没留别名,读到即
         # AttributeError;fusion_replay_gate.py 那次就是读
         if (isinstance(node, ast.Attribute) and node.attr in RETIRED
-                and _root_name(node.value) in REGISTRY_ROOTS):
+                and _root_name(node.value) in roots):
             out.append((node.lineno, f"读已改名的私名 {node.attr}(走公开门)"))
+        # getattr 对称口径(#555 评审 S4):读状态全局/已改名私名同算借道;
+        # getattr(reg, "sources") 取的是公开门本体,不算(与 setattr 不同,
+        # getattr 读公开函数名不是 rebinding)
+        if (isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Name)
+                and node.func.id == "getattr"
+                and isinstance(node.args[1], ast.Constant)
+                and node.args[1].value in (WATCHED_STATE | RETIRED)
+                and _root_name(node.args[0]) in roots):
+            out.append((node.lineno,
+                        f"getattr 读注册表私名 {node.args[1].value}(走公开门)"))
         for t in targets:
             if isinstance(t, ast.Name) and t.id in WATCHED_STATE:
                 out.append((node.lineno, f"重绑定全局名 {t.id}"))
             elif (isinstance(t, ast.Attribute) and t.attr in WATCHED
-                    and _root_name(t.value) in REGISTRY_ROOTS):
+                    and _root_name(t.value) in roots):
                 out.append((node.lineno,
                             f"直写注册表全局 {t.attr}(走 _registry 正门)"))
+        # del reg._sources(#555 评审 S4):整表替换之外的改写同样绕门
+        if isinstance(node, ast.Delete):
+            for t in node.targets:
+                if (isinstance(t, ast.Attribute) and t.attr in WATCHED_STATE
+                        and _root_name(t.value) in roots):
+                    out.append((node.lineno,
+                                f"del 注册表状态 {t.attr}(走 _registry 正门)"))
+        # reg._sources.append(x) 等原地改(#555 评审 S4)
+        if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                and node.func.attr in MUTATORS
+                and isinstance(node.func.value, ast.Attribute)
+                and node.func.value.attr in WATCHED_STATE
+                and _root_name(node.func.value) in roots):
+            out.append((node.lineno,
+                        f"原地改注册表状态 .{node.func.attr}(走 _registry 正门)"))
+        # 别名导入注册表私名(#555 评审 S4):from ipdb._registry import
+        # _sources 拿到的是同一个状态对象,读它即借道;公开名(如 sources
+        # 本体)不在此列
+        if isinstance(node, ast.ImportFrom) and node.module == "ipdb._registry":
+            for a in node.names:
+                if a.name in (WATCHED_STATE | RETIRED):
+                    out.append((node.lineno,
+                                f"import 注册表私名 {a.name}(走公开门)"))
         if (isinstance(node, ast.Call)
                 and ((isinstance(node.func, ast.Name)
                       and node.func.id == "setattr")
                      or (isinstance(node.func, ast.Attribute)
                          and node.func.attr == "setattr"))):
             for arg in node.args[1:2]:
-                if (isinstance(arg, ast.Constant) and arg.value in WATCHED):
+                if (isinstance(arg, ast.Constant) and arg.value in WATCHED
+                        and node.args
+                        and _root_name(node.args[0]) in roots):
                     out.append((node.lineno,
                                 f"setattr 直写 {arg.value}(走公开门)"))
     return out
 
 
 def test_no_registry_global_bypass_writes_outside_registry_module():
-    """生产代码(main.py + ipdb/**,不含 _registry.py)对被监护名零写入。
+    """生产代码(main.py + ipdb/** + 两个 scripts/,不含 _registry.py)
+    对被监护名零写入零借道读。
 
     变异判据:往任意生产文件加一行 ``reg._sources = []`` / ``setattr(
     reg, "_disabled", frozenset())`` 本条必须红(#555 验收用)。
@@ -104,10 +166,24 @@ def test_no_registry_global_bypass_writes_outside_registry_module():
     for path in _production_files():
         tree = ast.parse(path.read_text(encoding="utf-8"))
         for line, why in _bypass_offenders(tree):
-            offenders.append(f"{path.relative_to(BACKEND)}:{line} {why}")
+            # 统一以仓根为基准(#555 评审 S3):仓根 scripts/ 不在 backend/
+            # 下,relative_to(BACKEND) 对它会抛 ValueError,报错变成
+            # traceback 而不是「哪个文件哪一行借道」
+            offenders.append(f"{path.relative_to(BACKEND.parent)}:{line} {why}")
     assert not offenders, (
         "注册表状态绕过正门直写(#555;q4 审计口径): \n  "
         + "\n  ".join(offenders))
+
+
+def test_offender_message_works_for_repo_root_scripts_paths():
+    """评审 S3 自检:仓根 scripts/ 下的命中,报错必须是
+    「相对路径:行号 + 原因」三段,不得抛 ValueError。"""
+    (line, why), = _bypass_offenders(ast.parse("reg._sources = []\n"))
+    path = BACKEND.parent / "scripts" / "fusion_replay_gate.py"
+    msg = f"{path.relative_to(BACKEND.parent)}:{line} {why}"
+    assert msg.startswith("scripts/")          # 仓根相对路径
+    assert ":1 " in msg                        # 行号段
+    assert "走 _registry 正门" in msg          # 原因段
 
 
 def test_watchlist_catches_synthetic_bypass():
@@ -119,15 +195,27 @@ def test_watchlist_catches_synthetic_bypass():
         "for s in reg._enabled_sources():\n    pass\n",
         "monkeypatch.setattr(reg, '_strategies', {})\n",
         "setattr(_registry, 'enabled_sources', lambda: [])\n",
+        # --- #555 返工新增四类(评审 S4),每类各有必红样本 ---
+        "getattr(reg, '_sources')\n",                            # getattr 读
+        "import ipdb._registry as R\nR._sources = []\n",         # 别名根直写
+        "from ipdb._registry import _sources\n",                 # ImportFrom 私名
+        "from ipdb import _registry as R\nR._disabled = frozenset()\n",
+        "del reg._sources\n",                                    # del
+        "reg._sources.append(x)\n",                              # 原地改
+        "reg._strategies.update({'city': s})\n",                 # 原地改(dict.update 形状)
     ]
     for src in samples:
         assert _bypass_offenders(ast.parse(src)), f"守卫漏报: {src!r}"
     # 合法形态不得误报:self 属性、普通读、别的类同名方法
     legal = [
         "self._sources = []\n",
+        "setattr(self, '_sources', [])\n",   # setattr 分支加根名判断后与赋值口径一致
+        "getattr(reg, 'sources')\n",          # getattr 取公开门本体合法
         "y = reg.sources()\n",
         "obj._disabled = True\n",      # 根不是注册表模块名
         "reg.lookup('1.2.3.4')\n",
+        "from ipdb._registry import sources\n",   # 导入公开名合法
+        "import ipdb._registry as R\ny = R.sources()\n",
     ]
     for src in legal:
         assert not _bypass_offenders(ast.parse(src)), f"守卫误报: {src!r}"

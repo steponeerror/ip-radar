@@ -293,15 +293,13 @@ def install_sources(sources: list) -> None:
     _invalidate_caches()
 
 
-def set_disabled(names, persist: bool = False) -> None:
+def set_disabled(names) -> None:
     """设禁用集(整表替换语义,同 set_source_enabled 的重绑写法)并失效
-    缓存;persist=True 才落盘(测试口径缺省不落,生产开关走
-    set_source_enabled,#555)。"""
+    缓存。测试口径不落盘;要落盘走 set_source_enabled(#555 评审 S2:
+    原 persist 参数无人传过,删)。与 set_source_enabled 的三个差别:
+    不校验源名、不入队重建、重绑在 _state_lock 外。"""
     global _disabled
     _disabled = frozenset(names)
-    if persist:
-        with _state_lock:
-            save_disabled(set(_disabled), _paths.source_state_path())
     _invalidate_caches()
 
 
@@ -313,13 +311,19 @@ def set_private_names(names) -> None:
 
 def swap_strategies(table: dict) -> None:
     """整表替换融合策略表(#555)。_CTX_SLOTS 是 import 期从原表派生的
-    预计算,不随本门重算——与今天 patch _strategies 的语义逐点一致。"""
+    预计算,不随本门重算——与今天 patch _strategies 的语义逐点一致。
+    坑(#555 评审 S2):换进带 context_fields 的策略不会生效
+    (_CTX_SLOTS 不重算,证人 extra 透传不到);要换带 context_fields
+    的策略需连派生表一起重算,归 9b/#556。"""
     global _strategies
     _strategies = table
 
 
 def _invalidate_caches() -> None:
-    """写门共用的缓存失效:四只身份键控缓存全部置空(下次读重算)。"""
+    """写门共用的缓存失效:四只身份键控缓存全部置空(下次读重算)。
+    管两件事(#555 评审 S2):①同一张表对象装回时,身份比对命不中失效,
+    只有显式清空才重算;②不让缓存抓着旧表对象的引用(强引用键控下,
+    缓存条目会延迟旧对象回收)。"""
     _enabled_cache["entry"] = None
     _org_hooks_cache["entry"] = None
     _asset_hooks_cache["entry"] = None

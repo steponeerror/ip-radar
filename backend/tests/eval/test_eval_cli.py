@@ -76,7 +76,8 @@ def test_real_registry_toggle_visible_to_enabled_sources(monkeypatch):
     import ipdb._registry as reg
     from ipdb._eval.__main__ import _real_registry
 
-    # 任取当前启用的真实源;monkeypatch 充当快照,终结时恢复原 _disabled 对象
+    # 任取当前启用的真实源;恢复靠 conftest 的 registry_snapshot_restore
+    # 夹具(#555 正门后不再靠 monkeypatch 充当快照,toggle 本身走 set_disabled)
     name = next(s.name for s in reg._sources if s.name not in reg._disabled)
     reg.set_disabled(reg._disabled)
 
@@ -93,7 +94,8 @@ def test_real_registry_strips_eval_excluded_sources(monkeypatch):
     源从 sources 面剥离并透出到 eval_excluded_sources —— 读原始文件的面
     (键集快照/consensus 层/origin/demand/model suite)只吃 namespace
     .sources,toggle 拦不住;此段被误删时现有 CLI 测试(全部替身内联)
-    仍全绿,故必须打真注册表直测。monkeypatch 充当快照,终结恢复。"""
+    仍全绿,故必须打真注册表直测。恢复靠 conftest 的
+    registry_snapshot_restore 夹具(#555 正门后 install_sources 换表)。"""
     import ipdb._registry as reg_mod
     from ipdb._eval.__main__ import _real_registry
 

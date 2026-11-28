@@ -59,7 +59,7 @@ def test_eval_face_wiring_disables_honyport(monkeypatch):
     from ipdb._eval.replay_diff import _eval_face
 
     monkeypatch.setattr(reg, "load_db", lambda: None)   # 免重载 LMDB
-    reg.set_disabled(set(reg._disabled))  # 快照可恢复
+    reg.set_disabled(set(reg._disabled))  # 恢复靠 conftest 的 registry_snapshot_restore 夹具(#555)
     if not any(getattr(s, "eval_excluded", False) for s in reg._sources):
         pytest.skip("无 eval_excluded 源注册(树外环境)")
     assert any(s.name == "honyport" for s in reg.enabled_sources())  # 前置:在场且启用

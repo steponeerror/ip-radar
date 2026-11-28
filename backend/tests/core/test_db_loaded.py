@@ -59,3 +59,33 @@ def test_db_loaded_not_fooled_by_address_reuse(monkeypatch):
         assert r.db_loaded() is False       # 未载源:不得沿用 stale True
     finally:
         r.install_sources(orig)
+
+
+def test_install_sources_reinstall_same_object_invalidates_caches(monkeypatch):
+    """#555 评审 S2:install_sources 尾部的 _invalidate_caches() 必须
+    非存在不可。四只缓存按对象身份键控,换表天然失效,但「同一张表对象
+    装回」这条路身份比对命不中失效,只有显式清空才重算——另一面它不让
+    缓存抓着旧对象引用(否则 del 后同址复用永不可能)。变异判据:摘掉
+    install_sources 里的 _invalidate_caches() 调用,本条必红。"""
+    class FakeSource:
+        name = "fake_reinstall"
+
+        def __init__(self, loaded):
+            self._loaded = loaded
+
+        def health(self):
+            return SimpleNamespace(loaded=self._loaded)
+
+    monkeypatch.setattr(r, "enabled_sources", lambda: r.sources())
+    orig = r.sources()
+    try:
+        src = FakeSource(True)
+        warm = [src]
+        r.install_sources(warm)
+        assert r.db_loaded() is True        # True 已按 warm 落进 _loaded_cache
+        src._loaded = False                  # 内容变了,对象还是同一个
+        r.install_sources(warm)              # 同一对象装回
+        assert r._loaded_cache["entry"] is None   # 显式清空,非身份失配
+        assert r.db_loaded() is False        # 必须重算,不得沿用 stale True
+    finally:
+        r.install_sources(orig)
