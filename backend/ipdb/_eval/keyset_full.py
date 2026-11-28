@@ -160,10 +160,12 @@ def _merge_group_streams(ga, gb):
 
 
 def iter_shared_units(run_dir, src_a: str, src_b: str) -> Iterator[bytes]:
-    """两源的同场单元(升序,字节串)。流式一遍归并;前向流的候选集
-    用它逐轮累积(audit._full_forward_flow:能流动的单元必须两侧都
-    出现过 ⇒ 历轮同场交集覆盖全部可能流动的单元,而交集 ≈ 小侧量级,
-    内存远小于整源装集合——firehol 一侧装集合 ≈310 MiB 超预算)。"""
+    """两源的同场单元(升序,字节串)。流式一遍归并。内存 O(1),不把
+    整源装集合(firehol 一侧装集合 ≈310 MiB 超预算)。注:审计前向流
+    自 2026-11-29 评审改版起不再经本函数(audit._full_forward_flow
+    直接把 T 轮两个文件做 2T 路归并,不再要「历轮同场」候选——
+    候选剪法会整条漏掉上游先下架、聚合器下一轮才捡起的流);本函数
+    保留为纯读取面,供对拍/消费方用。"""
     for kind, unit, _ca, _cb in _merge_group_streams(
             _iter_groups(run_dir, src_a), _iter_groups(run_dir, src_b)):
         if kind == "shared":
@@ -173,9 +175,11 @@ def iter_shared_units(run_dir, src_a: str, src_b: str) -> Iterator[bytes]:
 def merge_keysets(run_dir, src_a: str, src_b: str) -> dict:
     """两源逐对流式归并(#569 主读数,按「单元」算),一遍得到:
     - shared:同场单元数(任一类型两边都在,不管类型是否同);
-    - shared_pairs:按 (单元, 分类类型) 算的交(展示列,设计稿实测仅
-      2 对与按单元算不等;同一单元多类型相邻多行,按单元口径要跳过
-      同单元后续行——本函数按组收拢,天然不重复计);
+    - shared_pairs:按 (单元, 分类类型) 算的交(展示列;2026-11-29
+      实测新快照 893 / 1,275 对与按单元算不等,最大 94,757 对差 75,
+      旧快照 897 / 1,275——设计稿「仅 2 对」是错数;同一单元多类型
+      相邻多行,按单元口径要跳过同单元后续行——本函数按组收拢,
+      天然不重复计);
     - shared_by_class:四栏展示列(unit_class 按单元文本定栏,每共享
       单元恰入一栏,合计 == shared;判式用四栏合计,不逐栏判);
     - only_a / only_b:仅一侧有的单元数(⇒ |A| = only_a + shared,

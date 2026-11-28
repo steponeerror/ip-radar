@@ -1125,10 +1125,14 @@ def main(argv=None):
             elif c3.get("state") == "no-snapshot":
                 pass   # 第一行已提示,不再重复打 C-3
             else:
+                # 召回可能为 null(声明表空,no-declared-pairs):没
+                # 有已声明对就没法算召回,不冒充 0.00
+                recall = c3["recall"]
+                rs = "n/a(没有已声明对)" if recall is None else f"{recall:.2f}"
                 print(f"  C-3: {'PASS' if c3['pass'] else 'CHECK'} "
                       f"(false accusations: {c3['false_accusations']}, "
                       f"known-missing: {c3['missing_known']}, "
-                      f"recall: {c3['recall']:.2f})")
+                      f"recall: {rs})")
         return
     if args.anchors:
         # T8（T14 缓议清偿）：anchors 升格报告族写者 —— anchors_report 落

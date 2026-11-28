@@ -137,6 +137,20 @@ def test_merge_keysets_missing_file_all_only(tmp_path):
                  "only_a": 5, "only_b": 0}
 
 
+def test_merge_prefix_units_distinct(tmp_path):
+    """「1.2.3.4」和「1.2.3.40」互为前缀、两边都在:归并键带「|」才
+    不把同场少数成一边-only(评审建议改 3:确定性例子,不靠随机数
+    碰巧撞到)。"""
+    run = tmp_path / "20260201T000002Z"
+    run.mkdir(parents=True)
+    for src in ("pa", "pb"):
+        _write_source(run, src, ["1.2.3.4|blacklist", "1.2.3.40|blacklist"])
+    m = merge_keysets(run, "pa", "pb")
+    assert m["shared"] == 2 and m["only_a"] == 0 and m["only_b"] == 0
+    assert sorted(iter_shared_units(run, "pa", "pb")) == \
+        [b"1.2.3.4", b"1.2.3.40"]
+
+
 def test_pair_prefilter_ok_uses_counts(tmp_path):
     # counts 是「单元|类型」行数;缺源 = 0 行 → 恒不过筛
     counts = {"big": 500, "small": 3, "absent": 0}

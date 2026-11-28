@@ -10,7 +10,10 @@
 - M3 declared(误伤豁免)取反 → test_full_declared_not_false_accused 红;
 - M4 快照缺席分支改抛错 → test_full_no_snapshot_* 红;
 - M5 前向流喂轮时轮序倒置 → test_full_forward_flow_direction 红;
-- M6 预筛去掉(所有对都读文件)→ test_full_prefilter_skips_file_read 红。
+- M6 预筛去掉(所有对都读文件)→ test_full_prefilter_skips_file_read 红;
+- M7 归并判流条件改「两边都在才有流」→ test_full_forward_flow_matches_oracle 红
+  (随机对拍);M8 ⓪「一侧不在最新轮」分支改照旧写 no-relation →
+  test_full_source_not_in_latest_snapshot_null_verdict 红。
 """
 import gzip
 import json
@@ -312,8 +315,11 @@ def test_full_13pair_shape(tmp_path, monkeypatch):
     assert all("containment<0.9" in p["full_why"] for p in pairs13)
     assert res["recommended_derived"] == []
     assert res["c3"]["state"] is None            # 3 轮,已判
-    assert res["c3"]["pass"] is False            # 无声明无 confirmed → 召回 0
-    assert res["c3"]["recall"] == 0.0 and res["c3"]["recall_denominator"] == 0
+    assert res["c3"]["pass"] is False            # 声明表空 → 无法过召回线
+    # 分母 0(没有已声明对):召回不冒充 0.0,why 说清原因
+    # (2026-11-29 评审建议改 6:把措辞钉成规矩)
+    assert res["c3"]["recall"] is None and res["c3"]["recall_denominator"] == 0
+    assert res["c3"]["why"] == ["no-declared-pairs"]
 
 
 def test_full_corpus_confirmed_vs_full_not_yet(tmp_path, monkeypatch):
@@ -436,6 +442,7 @@ def test_full_no_snapshot_or_bad_meta_degrades(tmp_path, monkeypatch):
     res2 = A.lineage_audit(tmp_path, ks)
     assert res2["keyset"]["available"] is False
     assert res2["keyset"]["reason"].startswith("bad meta.json")
+    assert res2["keyset"]["skipped_runs"] == ["20260101T000000Z"]
     assert res2["verdict_basis"] == "none"
     assert res2["n_rounds_full"] == 0
 
@@ -491,8 +498,111 @@ def test_full_prefilter_skips_file_read(tmp_path, monkeypatch):
     row = next(r for r in res["pairs"] if {r["a"], r["b"]} == {"pa", "pb"})
     assert row["full_shared"] is None              # 没读 = 没量,不冒充
     assert row["full_state"] == "no-relation"
-    assert "shared<100" in row["full_why"]
+    # 预筛命中的对和量过的对 why 不同词(评审建议改 2)
+    assert "prefilter:<100 rows" in row["full_why"]
     assert row["a_in_full"] and row["b_in_full"]   # 源在快照里,只是没去读
+
+
+def test_full_forward_flow_matches_oracle(tmp_path, monkeypatch):
+    """⑨随机对拍(seed 569 写死):_full_forward_flow(2T 路归并+轮位
+    图)的 (fab, fba) == 把每轮单元全集喂 forward_flow 本体的结果。
+    池子里故意放了互为前缀的单元(1.2.3.4 / 1.2.3.40)和「上游某轮
+    在、聚合器更晚轮才捡起」的自然生成场景。"""
+    import random
+    import ipdb._eval.audit as A
+    from ipdb._eval.audit import forward_flow
+    rng = random.Random(569)
+    pool = ([f"23.{i}.{j}.7" for i in range(6) for j in range(12)]
+            + ["1.2.3.4", "1.2.3.40", "1.2.3.4x"][:2])
+    ks = tmp_path / "keysets-full"
+    n_rounds = 4
+    per_round = []                      # 语料级真值(直接拿单元集合)
+    for _t in range(n_rounds):
+        sa = rng.sample(pool, rng.randint(25, 45))
+        sb = rng.sample(pool, rng.randint(25, 45))
+        per_round.append({"a": set(sa), "b": set(sb)})
+    for t, pr in enumerate(per_round):
+        _mk_snapshot(ks, f"2026010{t + 1}T000000Z",
+                     {s: [f"{u}|blacklist" for u in us]
+                      for s, us in pr.items()})
+    dirs = sorted(p for p in ks.iterdir() if p.is_dir())
+    fab, fba = A._full_forward_flow(dirs, "a", "b")
+    oracle = forward_flow(
+        [{s: {(u, "blacklist") for u in us} for s, us in pr.items()}
+         for pr in per_round], "a", "b")
+    assert (fab, fba) == oracle
+
+
+def test_full_upstream_drops_before_pickup_confirmed(tmp_path, monkeypatch):
+    """⑩评审的必须改①例子过全链路:上游轮 1 列出 150 个、轮 2 起
+    全下架,聚合器轮 2 才捡起(从不同场过,旧候选剪法整条漏掉)→
+    confirmed 且 copier = 聚合器。"""
+    import ipdb._eval.audit as A
+    monkeypatch.setattr(A, "DERIVED_SOURCES", frozenset())
+    monkeypatch.setattr(A, "LINEAGE_ANCHORS", {})
+    CO = _snapshot_units("22.1", 200)          # 恒同场,撑过 0.9 线
+    NEW = _snapshot_units("21.1", 150)         # 上游轮 1 独有,聚合器轮 2 捡
+    ks = tmp_path / "keysets-full"
+    _mk_snapshot(ks, "20260101T000000Z",
+                 {"u": CO + NEW, "c": CO})
+    _mk_snapshot(ks, "20260102T000000Z", {"u": CO, "c": CO + NEW})
+    _mk_snapshot(ks, "20260103T000000Z", {"u": CO, "c": CO + NEW})
+    res = A.lineage_audit(tmp_path, ks)
+    row = next(r for r in res["pairs"] if {r["a"], r["b"]} == {"u", "c"})
+    assert row["full_state"] == "confirmed"
+    assert row["full_copier"] == "c"           # 聚合器抄上游
+    # 行 a/b 字典序(c < u):fab = c→u = 0,fba = u→c = 150
+    assert (row["full_fab"], row["full_fba"]) == (0, 150)
+    assert res["relations"]["c"][0][0] == "u"
+
+
+def test_full_source_not_in_latest_snapshot_null_verdict(tmp_path, monkeypatch):
+    """⑪一侧源不在最新一轮快照里(语料里有、快照没有):读数全 null、
+    full_state None、不冒充 no-relation(评审必须改②;M8 改回写
+    no-relation → 本测红);rounds<3 也不追加到这类行;旗标照旧 =
+    在不在最新一轮 counts。"""
+    import ipdb._eval.audit as A
+    monkeypatch.setattr(A, "DERIVED_SOURCES", frozenset())
+    monkeypatch.setattr(A, "LINEAGE_ANCHORS", {})
+    base, ext_l = _pl("10.9.0", 20), _pl("10.8.0", 20)
+    for ts in ("20260801", "20260808"):
+        _mk_run(tmp_path, f"{ts}-000000",
+                {"u": base, "c": base, "ext": ext_l})
+    ks = tmp_path / "keysets-full"
+    U = _snapshot_units("24.1", 120)
+    C = U[:110] + _snapshot_units("24.2", 10)
+    _mk_snapshot(ks, "20260101T000000Z", {"u": U, "c": C})
+    res = A.lineage_audit(tmp_path, ks)
+    by_pair = {frozenset((r["a"], r["b"])): r for r in res["pairs"]}
+    row = by_pair[frozenset(("c", "ext"))]      # ext 不在快照里
+    assert row["full_state"] is None and row["full_shared"] is None
+    assert row["full_contain_a"] is None and row["full_fab"] is None
+    assert row["full_why"] == ["source-not-in-latest-snapshot"]
+    assert row["a_in_full"] is True            # c 在最新一轮里
+    assert row["b_in_full"] is False           # ext 不在
+    row_uc = by_pair[frozenset(("c", "u"))]     # 量过的对照:照旧带 rounds<3
+    assert row_uc["full_state"] is not None
+    assert "rounds<3" in row_uc["full_why"]
+
+
+def test_full_skipped_runs_reported(tmp_path, monkeypatch):
+    """⑫好坏混合:三轮里坏一轮 meta,审计照跑但 skipped_runs 记下
+    坏目录名(评审建议改 1:不算静默)。"""
+    import ipdb._eval.audit as A
+    monkeypatch.setattr(A, "DERIVED_SOURCES", frozenset())
+    monkeypatch.setattr(A, "LINEAGE_ANCHORS", {})
+    U = _snapshot_units("25.1", 120)
+    C = U[:110] + _snapshot_units("25.2", 10)
+    ks = tmp_path / "keysets-full"
+    _mk_snapshot(ks, "20260101T000000Z", {"u": U, "c": C})
+    _mk_snapshot(ks, "20260102T000000Z", {"u": U, "c": C})
+    bad = ks / "20260103T000000Z"
+    bad.mkdir()
+    (bad / "meta.json").write_text("{not json", encoding="utf-8")
+    res = A.lineage_audit(tmp_path, ks)
+    assert res["keyset"]["available"] is True
+    assert res["n_rounds_full"] == 2
+    assert res["keyset"]["skipped_runs"] == ["20260103T000000Z"]
 
 
 # ── T8(T14 缓议清偿):audit 落盘 model/audit-<ts>.json ──────────

@@ -18,6 +18,7 @@ keyset_snapshot.py 落、keyset_full.py 读):每对的 shared / contain 在
 审计仍然只测量、不改分,不写 LINEAGE_ANCHORS。
 """
 import datetime as _dt
+import heapq
 import json
 import re
 import resource
@@ -25,8 +26,8 @@ import time
 from pathlib import Path
 
 from .._logodds import DERIVED_SOURCES, LINEAGE_ANCHORS
-from .keyset_full import (iter_shared_units, iter_units, load_meta,
-                          merge_keysets, pair_prefilter_ok)
+from .keyset_full import (_iter_groups, load_meta, merge_keysets,
+                          pair_prefilter_ok)
 
 _TS = re.compile(r"model-(\d{8}-\d{6})\.json$")
 MIN_SHARED = 10        # 语料对照列:no-relation 下限(旧值,#569 不动)
@@ -149,66 +150,107 @@ def _corpus_audit(model_dir: Path) -> dict:
             "c3": c3}
 
 
-def _snapshot_rounds(keysets_dir) -> tuple[list, str | None]:
+def _snapshot_rounds(keysets_dir) -> tuple[list, list, str | None]:
     """按 run_id 升序收快照轮(最多 MAX_ROUNDS_FULL 轮):只收带有效
     meta.json 的 run 目录——keyset_snapshot 先写 <run_id>.partial 再整
     目录改名,半截目录不收;meta.json 坏(OSError/ValueError)的目录
-    跳过,把错误记成 reason(写进报告,不算静默:#569 设计稿 §3.1)。
-    目录不在 / 一轮都没有 → ([], reason),审计侧降级为「没有快照」。"""
+    跳过。返回 (rounds, skipped, reason):skipped = 坏 meta 的目录名
+    (写进报告 keyset.skipped_runs——有好有坏的混合情况也要记,不算
+    静默:#569 设计稿 §3.1 + 2026-11-29 评审建议改 1);reason 只在
+    一轮都不剩时才有值。目录不在 / 一轮都没有 → ([], …, reason),
+    审计侧降级为「没有快照」。"""
     if keysets_dir is None:
-        return [], "no keysets dir given"
+        return [], [], "no keysets dir given"
     root = Path(keysets_dir)
     if not root.is_dir():
-        return [], f"keysets dir missing: {root}"
+        return [], [], f"keysets dir missing: {root}"
     rounds = []
-    last_err = None
+    skipped = []
     for d in sorted(root.iterdir()):
         if not d.is_dir() or d.name.endswith(".partial"):
             continue
         try:
             meta = load_meta(d)
-        except (OSError, ValueError) as e:
-            last_err = f"bad meta.json in {d.name}: {e}"
+        except (OSError, ValueError):
+            skipped.append(d.name)
             continue
         rounds.append((d, meta))
     if not rounds:
-        return [], last_err or f"no snapshot run with meta.json in {root}"
-    return rounds[-MAX_ROUNDS_FULL:], None
+        reason = (f"bad meta.json in {', '.join(skipped)}" if skipped
+                  else f"no snapshot run with meta.json in {root}")
+        return [], skipped, reason
+    return rounds[-MAX_ROUNDS_FULL:], skipped, None
 
 
 def _full_forward_flow(round_dirs, a: str, b: str) -> tuple[int, int]:
-    """前向流在全量键集上的喂法(#569):候选 = 历轮同场单元的交集
-    (字节串)。能流动的单元必须两侧都出现过(在 src 的某轮、又在
-    dst 的更晚轮)⇒ 历轮同场交集覆盖全部可能流动的单元;交集 ≈ 小侧
-    量级(设计稿实测过 0.9 线的 19 对,最大同场 ≈ 11 万单元),把
-    每轮档案限制到候选上喂 forward_flow,计数与全集合喂法逐位相等、
-    内存远小于整源装集合(firehol 一侧 ≈310 MiB,超 200 MiB 预算)。"""
-    cands: set[bytes] = set()
-    for rd in round_dirs:
-        # 并集(不是交集):流动单元在 src 的 t 轮、dst 的 u>t 轮各在
-        # 场 ⇒ 它必在某一轮同时出现在两侧 ⇒ ⊆ 历轮同场单元的并集;
-        # 并集 ≈ 小侧的历轮累积,内存仍然远小于整源装集合
-        cands.update(iter_shared_units(rd, a, b))
-    if not cands:
-        return 0, 0
-    profiles = []
-    for rd in round_dirs:
-        profiles.append({a: {u for u in iter_units(rd, a) if u in cands},
-                         b: {u for u in iter_units(rd, b) if u in cands}})
-    return forward_flow(profiles, a, b)
+    """前向流在全量键集上的喂法(#569 第二张;2026-11-29 评审必须改①
+    改成全轮一起归并):对这一对源,把 T 轮里 a 的 T 个文件和 b 的 T 个
+    文件**同时**按单元做一路 2T 路归并(文件都已按行排序,归并键 =
+    单元 + b"|",判例同 keyset_full._merge_group_streams),每个单元只
+    维护「a 在哪些轮在场 / b 在哪些轮在场」两个轮位图(轮数 ≤
+    MAX_ROUNDS_FULL,各一个整数),当场按 forward_flow 本体的规则逐字
+    判定:a→b 流 = 存在 t,a 在 t 有、b 在 t 没有、且 b 在更晚某轮捡起
+    ——**不要求 a 在捡起轮还在**(上游先下架、聚合器下一轮才捡起的流
+    照算;旧「历轮同场候选」剪法要求流动单元至少同场过一次,恰把这类
+    流整条漏掉)。每单元至多计一次。
+
+    内存只和轮数有关(流式 O(1),不按轮建 bytes 集合:旧版每轮新建
+    一套集合,真快照实测约 +21 MiB/轮,12 轮约 300 MiB);每个文件整
+    步只读一遍(旧版每轮每个文件读 3 遍)。与「把全集合喂 forward_flow
+    本体」逐单元等价,由随机对拍测试钉住(test_eval_audit.py::
+    test_full_forward_flow_matches_oracle,seed 写死)。"""
+    n = len(round_dirs)
+
+    def unit_flows(ma: int, mb: int) -> int:
+        # forward_flow.one() 的规则落到单个单元上,逐字对应:存在
+        # t:a 在 t 在场、b 在 t 不在场,且 b 在 (t, n) 开区间内任一轮
+        # 在场(mb >> (t+1) 非零即 b 在更晚某轮捡起)→ 计 1
+        for t in range(n):
+            if ma >> t & 1 and not mb >> t & 1 and mb >> (t + 1):
+                return 1
+        return 0
+
+    def tagged(rd, src: str, t: int, side: int):
+        for u, _cts in _iter_groups(rd, src):
+            yield u, t, side
+
+    streams = [tagged(rd, a, t, 0) for t, rd in enumerate(round_dirs)] + \
+              [tagged(rd, b, t, 1) for t, rd in enumerate(round_dirs)]
+    fab = fba = 0
+    cur: bytes | None = None
+    ma = mb = 0
+    for u, t, side in heapq.merge(*streams, key=lambda g: g[0] + b"|"):
+        if u != cur:
+            if cur is not None:
+                fab += unit_flows(ma, mb)
+                fba += unit_flows(mb, ma)
+            cur, ma, mb = u, 0, 0
+        if side:
+            mb |= 1 << t
+        else:
+            ma |= 1 << t
+    if cur is not None:
+        fab += unit_flows(ma, mb)
+        fba += unit_flows(mb, ma)
+    return fab, fba
 
 
 def _full_keyset_audit(rounds, names: list[str]) -> tuple[dict, dict, dict, list]:
     """全量判法主循环(#569 设计稿 §3.3/§3.4)。rounds = _snapshot_rounds
-    的升序轮列表(空 → 不可用降级);names = 语料源名 ∪ 快照源名。
+    的升序轮列表(空 → 不可用降级);names = 语料源名 ∪ 所有有效轮
+    出现过的源名(不只最新一轮:更早轮有、最新轮清零的源也要有行)。
     返回 (keyset 块, {(a, b): full_* 字段}, relations, recommended)。
 
-    每对判式:①同场单元 < MIN_SHARED_FULL → no-relation(counts 预筛
-    命中的对不读文件,full_shared 留 None——没量就是不冒充量过);
-    ②小侧被盖 ≥ CONTAIN_FULL 才算前向流(不过线的对 fab/fba 留 None,
-    why 记 containment<0.9);③快照满 MIN_ROUNDS 轮且前向流有方向
-    才 confirmed。快照不足 3 轮时所有对最多 not-yet,why 统一记
-    rounds<3——「证据不够」要写明,不许拿语料读数冒充。"""
+    每对判式:⓪一对里只要有一侧不在最新一轮 counts 里(语料里有而
+    快照没有的源、或更早轮有最新轮清零的源):full_state 留 None,
+    why 记 source-not-in-latest-snapshot,读数全 null——没量就不冒充
+    no-relation(2026-11-29 评审必须改②);①counts 预筛(min(行数)
+    < MIN_SHARED_FULL → 同场必 < 下限,不读文件,why 记
+    prefilter:<100 rows);②小侧被盖 ≥ CONTAIN_FULL 才算前向流(不过
+    线的对 fab/fba 留 None,why 记 containment<0.9);③快照满
+    MIN_ROUNDS 轮且前向流有方向才 confirmed。快照不足 3 轮时已量过
+    的对最多 not-yet,why 统一记 rounds<3——「证据不够」要写明,
+    不许拿语料读数冒充。"""
     t0 = time.perf_counter()
     thresholds = {"MIN_SHARED_FULL": MIN_SHARED_FULL,
                   "CONTAIN_FULL": CONTAIN_FULL, "MIN_ROUNDS": MIN_ROUNDS,
@@ -228,11 +270,18 @@ def _full_keyset_audit(rounds, names: list[str]) -> tuple[dict, dict, dict, list
         for b in names[i + 1:]:
             row: dict = dict.fromkeys(_FULL_COLS)
             row["full_why"] = []
+            if a not in counts or b not in counts:
+                # ⓪一侧不在最新一轮快照里:没量不下结论,读数全 null;
+                # counts 缺源 = 该源本轮零条目,和「量出 shared=0」是
+                # 两回事(评审必须改②:不能写成 no-relation / shared<100)
+                row["full_why"].append("source-not-in-latest-snapshot")
+                index[(a, b)] = row
+                continue
             if not pair_prefilter_ok(counts, a, b, MIN_SHARED_FULL):
-                # min(行数) < 下限 ⇒ 同场单元 < 下限(counts 是
-                # 「单元|类型」行数,单元数 ≤ 行数);不读文件
+                # ①counts 预筛:counts 是「单元|类型」行数,单元数 ≤ 行
+                # 数,故 min(行数) < 下限 ⇒ 同场单元 < 下限;不读文件
                 row["full_state"] = "no-relation"
-                row["full_why"].append("shared<100")
+                row["full_why"].append("prefilter:<100 rows")
                 index[(a, b)] = row
                 continue
             m = merge_keysets(cur_dir, a, b)
@@ -282,8 +331,9 @@ def _full_keyset_audit(rounds, names: list[str]) -> tuple[dict, dict, dict, list
                 row["full_state"] = "not-yet"
             index[(a, b)] = row
     if n_rounds < MIN_ROUNDS:
-        for row in index.values():   # 证据不够写明,任何状态都带上
-            row["full_why"].append("rounds<3")
+        for row in index.values():   # 证据不够写明;⓪没量的对不带
+            if row["full_state"] is not None:
+                row["full_why"].append("rounds<3")
     keyset = {
         "available": True,
         "run_id": cur_meta.get("run_id", cur_dir.name),
@@ -300,9 +350,14 @@ def _full_keyset_audit(rounds, names: list[str]) -> tuple[dict, dict, dict, list
         # 独立跑审计一步时即审计一步的峰值
         "max_rss_mib": round(resource.getrusage(
             resource.RUSAGE_SELF).ru_maxrss / 1024, 1),
-        # 口径差一句话(设计稿 §3.3):两列差值不全归因于语料偏共识地址
+        # 口径差(设计稿 §3.3):全量列只收指控明细(verdict ∈
+        # {malicious, suspicious}),语料列 pairs 不过滤 verdict;另外
+        # 语料列按(单元, 类型)计、全量列按单元计——读两列对照时这是
+        # 更大的口径差(2026-11-29 评审建议改 4:新快照实测 893 / 1,275
+        # 对两算法不等,最大 94,757 对差 75)
         "schema_note": "全量列只收指控明细(verdict ∈ {malicious, "
-                       "suspicious});语料列 pairs 不过滤 verdict",
+                       "suspicious});语料列 pairs 不过滤 verdict;"
+                       "语料列按(单元, 类型)计,全量列按单元计",
     }
     recommended = sorted(s for s, rels in relations.items()
                          if len(rels) >= MIN_COPIERS)
@@ -318,20 +373,26 @@ def lineage_audit(model_dir: Path, keysets_dir=None) -> dict:
     Returns the report dict: top-level verdict_basis / n_rounds_full /
     recommended_derived / relations / c3 are the FULL-keyset verdict
     (语义改名不改名:#569 设计稿 §3.6);keyset 块写口径、样本量、阈值、
-    耗时、峰值内存;corpus 块是旧逻辑原样;每对带 full_* 列 +
-    corpus_* 对照列 + declared + 四个在场旗标;行集 = 两边源名并集
-    (语料含 infra_services 这类非指控组,快照只含指控源)。审计只
+    耗时、峰值内存、skipped_runs(坏 meta 被跳过的 run 目录名);corpus
+    块是旧逻辑原样;每对带 full_* 列 + corpus_* 对照列 + declared +
+    四个在场旗标;行集 = 语料源名 ∪ 所有有效轮出现过的源名(语料含
+    infra_services 这类非指控组,快照只含指控源)。审计只
     测量,不改分,不写 LINEAGE_ANCHORS。"""
     corpus = _corpus_audit(model_dir)
     corpus_names = set(corpus["names"])
-    rounds, reason = _snapshot_rounds(keysets_dir)
+    rounds, skipped, reason = _snapshot_rounds(keysets_dir)
+    # 行集 = 语料源名 ∪ 所有有效轮出现过的源名(2026-11-29 评审必须改
+    # ②:只取最新一轮会漏掉「更早轮有、最新轮清零」的源,它们连行都
+    # 没有);a_in_full / b_in_full 旗标照旧 = 在最新一轮 counts 里
     if rounds:
         full_set = set(rounds[-1][1].get("counts", {}))
+        full_ever = set().union(*(r[1].get("counts", {}) for r in rounds))
     else:
-        full_set = set()
-    names = sorted(corpus_names | full_set)
+        full_set, full_ever = set(), set()
+    names = sorted(corpus_names | full_ever)
     keyset, full_index, relations, recommended = \
         _full_keyset_audit(rounds, names)
+    keyset["skipped_runs"] = skipped
     if not keyset["available"]:
         keyset["reason"] = reason
     n_rounds_full = len(rounds)
@@ -353,7 +414,9 @@ def lineage_audit(model_dir: Path, keysets_dir=None) -> dict:
                        for rel in rels}
     denom = len(declared_pairs)
     hits = [dp for dp in declared_pairs if dp in confirmed_edges]
-    recall_full = len(hits) / denom if denom else 0.0
+    # 分母 0(声明表空,真月轮里不会发生)→ 召回不冒充 0.0:
+    # 没有已声明对就是没法算召回(2026-11-29 评审建议改 6)
+    recall_full = len(hits) / denom if denom else None
     recall_derived = (len([s for s in recommended if s in DERIVED_SOURCES])
                       / len(DERIVED_SOURCES)) if DERIVED_SOURCES else 0.0
     if not keyset["available"]:
@@ -363,11 +426,13 @@ def lineage_audit(model_dir: Path, keysets_dir=None) -> dict:
               "recall_derived": None, "n_rounds_full": 0}
     elif n_rounds_full < MIN_ROUNDS:
         # 裁决⑤:证据不够 → pass 恒 False + state/why,命令行打
-        # 「证据不够」;这一档不算月轮红(审计腿只在抛错时红)
+        # 「证据不够」;这一档不算月轮红(审计腿只在抛错时红)。
+        # missing_known 留空、召回 null——它们是「没判」不是「已知
+        # 缺失」(2026-11-29 评审建议改 5)
         c3 = {"pass": False, "state": "insufficient_evidence",
               "why": ["rounds<3"], "false_accusations": [],
-              "missing_known": [f"{c}→{o}" for c, o in declared_pairs],
-              "recall": 0.0, "recall_denominator": denom,
+              "missing_known": [],
+              "recall": None, "recall_denominator": denom,
               "recall_derived": None, "n_rounds_full": n_rounds_full}
     else:
         missing = [f"{c}→{o}" for c, o in declared_pairs
@@ -375,9 +440,12 @@ def lineage_audit(model_dir: Path, keysets_dir=None) -> dict:
         why = []
         if false_acc:
             why.append("false-accusations")
-        if recall_full < RECALL_BAR:
+        if recall_full is None:
+            why.append("no-declared-pairs")
+        elif recall_full < RECALL_BAR:
             why.append(f"recall<{RECALL_BAR}")
-        c3 = {"pass": not false_acc and recall_full >= RECALL_BAR,
+        c3 = {"pass": (not false_acc and recall_full is not None
+                       and recall_full >= RECALL_BAR),
               "state": None, "why": why,
               "false_accusations": false_acc, "missing_known": missing,
               "recall": recall_full, "recall_denominator": denom,
