@@ -68,7 +68,7 @@ docker exec "$CONTAINER" sh -c '
   # 15s 一步重试),等不到 exit 16 下窗自愈(ADR 0012 定案 5 同律);手动面不设此键=当场拒。
   export OPS_V2_DB_LOCK_WAIT_S=900
   export OPS_MODEL_DISCOVER="$MODEL_DISCOVER"
-  exec node --max-old-space-size=256 ops/agent-v2/run-discover.mjs "$(date -u +%Y-%m-%d-%H%M)-discover" --model "$MODEL_DISCOVER"
+  exec node --max-old-space-size=256 ops/agent-v2/lock-proxy.mjs ops/agent-v2/run-discover.mjs "$(date -u +%Y-%m-%d-%H%M)-discover" --model "$MODEL_DISCOVER"
 '
 rc=$?
 if [ "$rc" -ne 0 ]; then
