@@ -74,7 +74,9 @@ v2 无生产流量 → 回退=停 v2 cron 即可,零数据迁移。SQLite 库/�
 
 ## 已切流(#364;2026-11-20 用户裁「把他转正」)
 
-切流实现件 = `deploy/ops-cron-v2.sh`(v2 run-health 直跑生产世界;cron 脚本冻结面钉在 `tests/ops-cron-v2.test.mjs`)。旧 v1 API 触发形(deploy/ops-cron.sh,POST /api/ops/rounds)从 crontab 下线留档;**ops/agent 代码不删**——退役=后续单独 PR(先归档后删)。日历条件豁免:#355 十轮窗(修复 11-18 部署后全绿,残响不算新 infra)与满月 11-28,用户已明示豁免,以 SAME 记分板其余三项全绿为准。
+切流实现件 = `deploy/ops-cron-v2.sh`(v2 run-health 直跑生产世界;cron 脚本冻结面钉在 `tests/ops-cron-v2.test.mjs`)。旧 v1 API 触发形(deploy/ops-cron.sh,POST /api/ops/rounds)从 crontab 下线留档;**ops/agent 代码不删**——退役=后续单独 PR(先归档后删)。
+
+**手触自 #558 起也走新引擎**(2026-11-29 切桥):页面健康/发现轮经后端桥缺省命令 = 同一条 #583 薄壳链(lock-proxy.mjs → flock → run-health/run-discover,与 cron exec 行同路);轮号由桥生成(`<UTC 分钟戳>-<轮型>`,与 cron `date -u` 同钟同形);发现轮 `--model` 桥现读 agent-config 追加(cron 同款)。撞窗由 #579 锁挡:库被另一引擎进程持有时引擎链拒跑 exit 16,桥返回 `db_locked` 信封(页面文案「轮次进行中」),不再靠人工避窗。启动恢复(#558):boot 只读扫 agent-v2 库(`mode=ro`)——在飞状态 + startedAt>16h 的孤儿轮如实显示 + 台账留痕,不自动判死不自动续跑(收尾权在框架 restartLimit→parked 与下个 cron tick 的既定 resume 约定);v1 state.json 面保留不动。日历条件豁免:#355 十轮窗(修复 11-18 部署后全绿,残响不算新 infra)与满月 11-28,用户已明示豁免,以 SAME 记分板其余三项全绿为准。
 
 ### 服务器 crontab 变更(部署段动作;本节=操作单,非仓内动作)
 
@@ -99,7 +101,7 @@ v2 无生产流量 → 回退=停 v2 cron 即可,零数据迁移。SQLite 库/�
 ### 回退路径(cron 面单点)
 
 - **回退=两行互换**(注释 v2 行 + 去注释 v1 行),勿双活(双活=两管线并发写生产台账/queue)。**回退同时注释 #367 发现轮行**(`0 6 * * *` ops-cron-v2-discover.sh)——漏摘则 v1 回退期间 v2 发现轮仍每日写生产面(评审 #367 P2-1)。
-- **手触 v1 发现轮避开本地 04/12/20 起约 35 分钟**(v2 健康轮窗;发现轮仍走 v1 API 面,与 v2 并发共享 items/breaker 无跨进程守卫——评审 P2-2)。
+- **回退期间(v1 API 触发形)手触发现轮避开本地 04/12/20 起约 35 分钟**(v2 健康轮窗;v1 API 面与 v2 并发共享 items/breaker 无跨进程守卫——评审 P2-2。#558 后正常手触走 v2 桥,同一条锁路由 #579 flock 挡并发,本条只约束回退态)。
 
 crontab 换回旧行(去掉上行注释)即恢复 v1 生产:后端 API 触发形连生产台账/轮目录续跑,零数据迁移。v2 侧停跑即退——SQLite/轮目录原地留档供事后审计(证据永不灭失);影子对拍工具(shadow-diff.mjs)留仓,可对 v1/v2 历史轮做审计对拍。回退演练验收(票面):换回旧行后下窗 v1 轮正常起,生产台账/queue 恢复 v1 写。
 
@@ -125,7 +127,7 @@ crontab 换回旧行(去掉上行注释)即恢复 v1 生产:后端 API 触发形
 - [ ] 结果单/台账行抽查:容器内 /app/data/ops/rounds/<id>-health/ 信封 ok=true;ledger.md 新行形状 `| 日期 | health | … | pipeline:<round_id> |`(月度准入消费面,ENVELOPE.md)
 - [ ] 轮 id 序列接续(UTC 03xx/11xx/19xx 形,无跳号/撞号)
 - [ ] finding 出口面:08-anchor-sweep-exits.json 出口态——findings=0 → skip 合法;finding>0 → gh issue/webhook 真发,失败信封留痕交人裁(出口永不败轮)
-- [ ] 旧管线零写:ops/agent 无新轮目录(v1 API 触发形已下线;发现轮手触面不变)
+- [ ] 旧管线零写:ops/agent 无新轮目录(v1 API 触发形已下线;#558 起发现轮手触也走 v2 桥,v1 面零写)
 
 月度:
 
