@@ -19,7 +19,7 @@ import { spawn, execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import { DatabaseSync } from "node:sqlite";
-import { seedWorld } from "../shadow-diff.mjs";
+import { seedWorld } from "./helpers/seed-world.mjs";
 import {
   dbLockPath, dbPathFromArgv, EXIT_DB_LOCKED, DB_LOCK_WAIT_ENV, LIVE_TASK_STATUSES,
 } from "../db-lock.mjs";

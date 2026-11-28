@@ -1,0 +1,168 @@
+// steps-units.test.mjs — steps.mjs 纯函数面 + ops-items.mjs 折叠族/镜像 digest 单元
+// (#607 票 A;设计稿 §2.2:被 VERIFY/RETRO 编排面消费,此前无独立单测)。五面:
+// ①normalizeRules 闭集校验+review_at 缺省补采纳+90 天;②retroDiff 四产出(命中统计/
+//   到点复审/机械误判候选/两通道矛盾);③hidSlug/LEDGER_TAGS/RULE_* 闭集派生面;
+// ④跨语言字面量:foldErrorFamily FOLD_GOLDEN 全表 + mirrorDigestForTest 金常量
+//   (Python 侧同字面量在 backend/tests/test_ops_detectors.py / backend/tests/test_ops_items.py;
+//   Python 半边对拍=票 B);⑤itemSignature 查表(bucket 闭集外掷错)。
+import test from "node:test";
+import assert from "node:assert/strict";
+import path from "node:path";
+
+const HERE = import.meta.dirname;
+const CORE = path.join(HERE, "../../pipeline-core");
+const S = await import(path.join(CORE, "pipeline/steps.mjs"));
+const { normalizeRules, retroDiff, hidSlug, LEDGER_TAGS, RULE_PREDICATES, RULE_ACTIONS, RETRO_ITEM_CAP } = S;
+const OI = await import(path.join(CORE, "pipeline/ops-items.mjs"));
+const { foldErrorFamily, itemSignature, fullDedupKey, mirrorDigestForTest, CAUSE_GROUP_BY_BUCKET } = OI;
+
+// ① normalizeRules
+const okRule = (over = {}) => ({
+  id: "R1", adopted: "2026-06-01", adopted_via: "issue#1", action: "suppress", note: "死键",
+  match: { bucket: "frozen", url_shape: "*dshield.org*" }, ...over,
+});
+
+test("normalizeRules:合法库规范化(review_at 缺省=adopted+90 天);version 缺省 0", () => {
+  const r = normalizeRules({ rules: [okRule(), okRule({ id: "R2", action: "annotate", review_at: "2026-09-15" })] });
+  assert.equal(r.version, 0);
+  assert.equal(r.rules.length, 2);
+  assert.equal(r.rules[0].review_at, "2026-08-30", "缺省=采纳日+90 天(2026-06-01→2026-08-30)");
+  assert.equal(r.rules[1].review_at, "2026-09-15", "显式 review_at 原样");
+  assert.deepEqual(normalizeRules({ version: 3, rules: [] }), { version: 3, rules: [] }, "零规则=空集照常过");
+});
+
+test("normalizeRules:闭集外/形状坏逐类 infra 掷(坏文件=infra 终态,不静默吞)", () => {
+  const no = (raw, msg) => assert.throws(() => normalizeRules(raw), (e) => e.code === "infra" && (msg ? new RegExp(msg).test(e.message) : true));
+  no(null); no({ rules: "x" }, /rules 数组缺/);
+  no({ rules: ["x"] }, /规则项非对象/);
+  no({ rules: [okRule({ id: undefined })] }, /缺字符串字段 id/);
+  no({ rules: [okRule({ action: "drop" })] }, /规则动作闭集外:drop/);
+  no({ rules: [okRule({ adopted: "2026/06/01" })] }, /adopted 形状非法/);
+  no({ rules: [okRule({ review_at: "soon" })] }, /review_at 形状非法/);
+  no({ rules: [okRule(), okRule()] }, /规则 id 重复:R1/);
+  no({ rules: [okRule({ match: {} })] }, /match 空/);
+  no({ rules: [okRule({ match: { phase: "moon" } })] }, /谓词闭集外:phase/);
+  no({ rules: [okRule({ match: "x" })] }, /match 非对象/);
+  assert.deepEqual([...RULE_ACTIONS], ["suppress", "annotate"]);
+  assert.deepEqual([...RULE_PREDICATES], ["bucket", "url_shape", "source", "error_family"]);
+});
+
+// ② retroDiff
+test("retroDiff:四产出——命中统计(suppress/annotate 分计)/到点复审/机械误判候选(去重+确定性序)/两通道矛盾", () => {
+  const rules = normalizeRules({ rules: [
+    okRule({ id: "RA", action: "suppress", review_at: "2026-06-10" }),
+    okRule({ id: "RB", action: "annotate", review_at: "2026-01-01" }),
+    okRule({ id: "RC", action: "suppress", review_at: "2027-01-01" }),
+  ] });
+  const DK_C = "ciarm|staleness|age_gt_2x_refresh"; // survivor 的 dedup_key=三键拼串(steps.mjs:182 key=keyTriple(f))
+  const survivors = [
+    { signal_id: "s1", annotated_rule: "RB", dedup_key: DK_C },
+    { signal_id: "s2", dedup_key: "dshield|download|network" },
+    { signal_id: "s3", dedup_key: DK_C }, // 同签 dismissed 候选源
+  ];
+  const suppressed = [
+    { rule_id: "RA", dedup_key: "x|p|e1" },
+    { rule_id: "RA", dedup_key: "x|p|e2" },
+    { rule_id: "in_flight", dedup_key: "x|p|e3" }, // 在飞面不计数
+  ];
+  const items = [
+    { id: "i1", status: "dismissed", dedup_key: { source: "ciarm", probe_class: "staleness", error_signature: "age_gt_2x_refresh" } },
+    { id: "i2", status: "done", dedup_key: { source: "ciarm", probe_class: "staleness", error_signature: "age_gt_2x_refresh" } }, // done 不算四键 ignore
+    { id: "i3", status: "active", dedup_key: { source: "x", probe_class: "p", error_signature: "e1" } }, // 与 RA 抑制同签=通道矛盾
+  ];
+  const d = retroDiff({ survivors, suppressed, items, rules, today: "2026-06-15" });
+  assert.deepEqual(d.rule_hits, [
+    { id: "RA", action: "suppress", hits_n: 2, review_at: "2026-06-10" },
+    { id: "RB", action: "annotate", hits_n: 1, review_at: "2026-01-01" },
+    { id: "RC", action: "suppress", hits_n: 0, review_at: "2027-01-01" },
+  ]);
+  assert.deepEqual(d.rules_due_review.map((r) => r.id), ["RA", "RB"], "review_at<=today 到点报复审(RC 未到)");
+  assert.equal(d.candidates.length, 1, "同签 ignore 而仍幸存→suppress 候选(done 条目不构成证据)");
+  assert.deepEqual(d.candidates[0].match, { bucket: undefined }, "match 草案=谓词闭集内最窄面(s3 无源字段时仅 bucket 槽)");
+  assert.equal(d.candidates[0].action, "suppress");
+  assert.deepEqual(d.candidates[0].evidence.dismissed_items, ["i1"]);
+  assert.equal(d.candidates[0].evidence.signal_id, "s1", "首条同签幸存者作证(按 survivor 序)");
+  assert.equal(d.candidates[0].evidence.dedup_key, DK_C);
+  assert.deepEqual(d.channel_conflicts, [{ dedup_key: "x|p|e1", rule_id: "RA", in_flight_items: ["i3"] }],
+    "规则抑制×P1 探测器在飞同签=仅报复审不产候选(建言不裁决)");
+});
+
+test("retroDiff:同 match 形状去重(同源同族多条旗标=一条候选)+确定性序", () => {
+  const rules = normalizeRules({ rules: [] });
+  const dkS = (src) => `${src}|download|network`; // survivor 面=三键拼串
+  const dkO = (src) => ({ source: src, probe_class: "download", error_signature: "network" }); // 条目树面=三键对象
+  const survivors = [
+    { signal_id: "a", dedup_key: dkS("src1"), source: "src1", bucket: "unreachable", error_family: "net_fail" },
+    { signal_id: "b", dedup_key: dkS("src1"), source: "src1", bucket: "unreachable", error_family: "net_fail" }, // 同形状→去重
+    { signal_id: "c", dedup_key: dkS("src2"), source: "src2", bucket: "unreachable", error_family: "net_fail" },
+  ];
+  const items = [
+    { id: "i1", status: "dismissed", dedup_key: dkO("src1") },
+    { id: "i2", status: "dismissed", dedup_key: dkO("src2") },
+  ];
+  const d = retroDiff({ survivors, suppressed: [], items, rules, today: "2026-06-15" });
+  assert.equal(d.candidates.length, 2, "同 match 形状去重:src1 两条旗标=一条候选");
+  assert.deepEqual(d.candidates.map((c) => c.match.source).sort(), ["src1", "src2"]);
+});
+
+// ③ 派生面
+test("hidSlug/LEDGER_TAGS/RETRO_ITEM_CAP:标签单源与.slug 清洗", () => {
+  assert.deepEqual(LEDGER_TAGS, { health: "pipeline", discover: "pipeline-discover" });
+  assert.equal(hidSlug("https://x.example.com/a b?c=1"), "https-x.example.com-a-b-c-1");
+  assert.equal(hidSlug("!!##"), "", "全非法字符=空串(端点剥离)");
+  assert.equal(RETRO_ITEM_CAP, 1, "每轮至多一条待审条目(C稿 §2.2)");
+});
+
+// sp:1256 SYNTH 注入块闭合集(审后修 P1 抽出纯函数):命中行仅当 ∈ injected 才展示
+// (未注入行无条件滤除——否则模型诚实引用注入块内文件名也会被 closure_check 误杀);
+// 锚补行(anchoredExtra,锚选⊆injected 恒成立)直出不滤。
+test("synthInjectionBlock:命中行 ∈ injected 才展示;未注入行滤除;锚补行直出", () => {
+  const injStdout = [
+    "注入判例(命中):",
+    "- 2026-06-01-golden-aggregator.md",
+    "- 2026-06-02-golden-matrix-nolayer.md",
+    "(命中 2 条,注入 1 条——铁律⑦)",
+  ].join("\n");
+  const hitNames = ["2026-06-01-golden-aggregator.md", "2026-06-02-golden-matrix-nolayer.md"];
+  const injected = ["2026-06-01-golden-aggregator.md"]; // 只注入第一条(铁律⑦截尾)
+  const block = S.synthInjectionBlock(injStdout, ["锚补行:2026-05-20-anchor-fed.md"], hitNames, injected);
+  assert.match(block, /2026-06-01-golden-aggregator\.md/, "注入闭集内命中行展示");
+  assert.ok(!block.includes("2026-06-02-golden-matrix-nolayer.md"), "未注入行无条件滤除(closure_check 闭合集)");
+  assert.match(block, /命中 2 条,注入 1 条/, "铁律⑦注记行非判例行形,直出不滤");
+  assert.match(block, /锚补行:2026-05-20-anchor-fed\.md/, "锚补行直出");
+  // 无锚补:无尾随空行
+  const block2 = S.synthInjectionBlock("- 2026-06-01-golden-aggregator.md x", [], hitNames, injected);
+  assert.equal(block2, "- 2026-06-01-golden-aggregator.md x");
+});
+
+// ④ 跨语言字面量:FOLD_GOLDEN 全表(金表自 selftest-pipeline.mjs:68 抄面;Python 侧同字面量
+// 在 backend/tests/test_ops_detectors.py——票 B 对拍半边)
+test("foldErrorFamily:折叠族金表逐行(401/403 单列;4xx/5xx 折叠;net 分腿;兜底 download)", () => {
+  const FOLD_GOLDEN = [
+    ["http_401", "http_401"], ["http_403", "http_403"], // 匿名撞鉴权墙单列
+    ["http_404", "http_4xx"], ["http_429", "http_4xx"], ["http_400", "http_4xx"],
+    ["http_500", "http_5xx"], ["http_503", "http_5xx"],
+    ["net_fail", "network"], ["net_timeout", "timeout"],
+    ["", "download"], ["weird_code", "download"], [undefined, "download"],
+  ];
+  for (const [inFam, want] of FOLD_GOLDEN) assert.equal(foldErrorFamily(inFam), want, `fold(${JSON.stringify(inFam)})=${want}`);
+  assert.equal(foldErrorFamily("http_2xx"), "download", "非 4/5 位段=http_4xx 正则不中→兜底");
+});
+
+// ④ 跨语言字面量:镜像 digest 金常量(backend/.venv Python 预计算;Python 侧同字面量在
+// backend/tests/test_ops_items.py——票 B 对拍半边;pyJson 仅扁平 args 与 json.dumps 同字节)
+test("mirrorDigestForTest:金常量 flat a052743a5d / empty 1772523325(嵌套/浮点 args 即分叉,现调用面恒扁平)", () => {
+  assert.equal(mirrorDigestForTest({ source: "ciarm", probe_class: "staleness", error_signature: "age_gt_2x_refresh",
+    action: "human_ruling", args: { source: "ciarm" }, latest: "" }), "a052743a5d");
+  assert.equal(mirrorDigestForTest({ source: "dshield", probe_class: "unreachable", error_signature: "net_fail",
+    action: "human_ruling", args: {}, latest: "" }), "1772523325");
+});
+
+// ⑤ itemSignature 查表
+test("itemSignature:unreachable→download 族/frozen→staleness age_gt_2x_refresh;闭集外掷错;fullDedupKey 三键拼", () => {
+  assert.deepEqual(itemSignature({ bucket: "unreachable", error_family: "http_429" }), { probe_class: "download", error_signature: "http_4xx" });
+  assert.deepEqual(itemSignature({ bucket: "frozen", error_family: undefined }), { probe_class: "staleness", error_signature: "age_gt_2x_refresh" });
+  assert.throws(() => itemSignature({ bucket: "slow" }), (e) => e.code === "infra" && /bucket 闭集外/.test(e.message));
+  assert.equal(fullDedupKey({ source: "ciarm", bucket: "frozen" }), "ciarm|staleness|age_gt_2x_refresh");
+  assert.deepEqual(CAUSE_GROUP_BY_BUCKET, { frozen: "staleness", unreachable: "download_failure" });
+});
