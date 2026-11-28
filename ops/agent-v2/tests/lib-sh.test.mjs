@@ -126,24 +126,44 @@ test("§3 ledger_append:首建表头+幂等+逐行落账", (t) => {
   assert.equal(both.filter((l) => /^\| \d{4}-\d{2}-\d{2} \|/.test(l)).length, 2); // 两行数据落账
 });
 
-// ── §4 sandbox_assert(就地污染本 worktree,finally 兜底清理) ──────────
-test("§4 sandbox_assert:干净态零退出/污染 backend/ 非零+打印清单/清理后恢复", (t) => {
-  const inGit = spawnSync("git", ["-C", ROOT, "rev-parse", "--is-inside-work-tree"], { encoding: "utf8" });
-  if (inGit.status !== 0 || inGit.stdout.trim() !== "true") {
-    return t.skip("ROOT 非 git 仓(无 node_modules 沙箱拷贝)→ SKIP;git 依赖为函数固有,非缺失依赖");
+// ── §4 sandbox_assert(一次性临时拷贝仓根,不碰真仓) ──────────────────
+// 为什么不用真仓:#607 票 A 评审必须改 1——npm test 并行跑的十几个轮次测试
+// (health-e2e/health-probe-chain/add-round/discover-round 等)每轮 RETRO(steps.mjs:349)
+// 和 CLOSE(add-round.mjs:1018)都调 sandbox_assert,查到即整轮判败;旧版就地往真仓
+// backend/ 放污染文件的窗口会让无关轮次红(2026-11-29 评审在 /tmp 复现机制)。
+// 改法:lib.sh 的 ROOT 是落位推导(BASH_SOURCE → ../..),把 lib.sh 拷进临时仓根的
+// ops/pipeline-core/ 下,ROOT 即指临时目录;git init + 基线提交造干净态,污染/恢复全在临时仓。
+test("§4 sandbox_assert:干净态零退出/污染 backend/ 非零+打印清单/清理后恢复(临时拷贝仓根)", (t) => {
+  const root = tmpd("sandbox");
+  t.after(() => cleanup(root));
+  const libDir = path.join(root, "ops", "pipeline-core");
+  fs.mkdirSync(libDir, { recursive: true });
+  const LIBTMP = path.join(libDir, "lib.sh");
+  fs.copyFileSync(LIB, LIBTMP); // ROOT=lib.sh 落位推导 → 指向临时仓根
+  for (const d of ["backend", "frontend"]) {
+    fs.mkdirSync(path.join(root, d));
+    fs.writeFileSync(path.join(root, d, ".gitkeep"), ""); // pathspec 必须有匹配面
   }
-  const clean = sh("sandbox_assert");
+  const git = (args) => spawnSync("git",
+    ["-c", "user.name=ipr-libsh-test", "-c", "user.email=libsh@test.invalid", "-c", "commit.gpgsign=false", ...args],
+    { encoding: "utf8", cwd: root });
+  git(["init", "-q", "-b", "main"]);
+  git(["add", "-A"]);
+  const ci = git(["commit", "-qm", "baseline"]);
+  if (ci.status !== 0) return t.skip(`临时仓基线提交失败(${(ci.stderr ?? "").trim().slice(0, 120)})→ SKIP;git 依赖为函数固有,非缺失依赖`);
+  const shTmp = (code, env = {}) => {
+    const r = spawnSync("bash", ["-c", `. '${LIBTMP}'; ${code}`], { encoding: "utf8", cwd: root, env: { ...process.env, ...env } });
+    return { status: r.status, stdout: r.stdout ?? "", stderr: r.stderr ?? "" };
+  };
+  const clean = shTmp("sandbox_assert");
   assert.equal(clean.status, 0, clean.stderr); // 沙箱红线:backend/ frontend/ 零改动
-  const probe = path.join(ROOT, "backend/.libsh-test-pollution");
+  const probe = path.join(root, "backend/.libsh-test-pollution");
   fs.writeFileSync(probe, "x");
-  try {
-    const dirty = sh("sandbox_assert");
-    assert.notEqual(dirty.status, 0); // 污染即非零
-    assert.ok(dirty.stderr.includes(".libsh-test-pollution"), `须打印污染清单,实得:${dirty.stderr}`);
-  } finally {
-    fs.rmSync(probe, { force: true });
-  }
-  const restored = sh("sandbox_assert");
+  const dirty = shTmp("sandbox_assert");
+  assert.notEqual(dirty.status, 0); // 污染即非零
+  assert.ok(dirty.stderr.includes(".libsh-test-pollution"), `须打印污染清单,实得:${dirty.stderr}`);
+  fs.rmSync(probe, { force: true });
+  const restored = shTmp("sandbox_assert");
   assert.equal(restored.status, 0, restored.stderr); // 清理后恢复零退出
 });
 

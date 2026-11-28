@@ -1,12 +1,13 @@
 // health-probe-chain.test.mjs — v2 唯一从 PROBE 起跑跑到 CLOSE 的全链测试(#607 票 A;
 // 设计稿 §2.1:删 golden-health-parity 前必须先补的洞——health-e2e/cron-launchers 都
 // --from-phase TRIAGE,01/02 前置工件是手种的)。世界=golden-health-parity 同构桩
-// (curl 桩/py-matrix 桩/fixture 判例树/抑制规则,cases.json 运行时读不手抄),唯两处不同:
+// (curl 桩/py-matrix 桩/fixture 判例树/抑制规则,三段桩字面量抄自 golden/cases.json,
+// 见下方 CASE 注;票 C 删 golden/ 后本件字面量即真源),唯两处不同:
 // ①锚巡检桩不 import pipeline-core/anchor-mirror.mjs(票 C 随 golden 面删),测试里自带
 //   小锚表(字面量,3 锚:2 clean + 1 reserved,行键与 anchors.py anchor_sweep 同词面);
 // ②只跑新引擎 run-health.mjs 子进程,不对拍旧引擎、不 import pipeline.mjs(票 C 删旧面后
 //   本测即全链真源)。断言:退出码 0;01-*/02-* 工件存在且形状对(名=artifacts.mjs 单源,
-//   形=cases.json golden 断言同面);gates.json 十门全闭;09-budget.json 存在。
+//   形=golden 断言同面,桩字面量已抄入本件);gates.json 十门全闭;09-budget.json 存在。
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -17,8 +18,41 @@ import { promisify } from "node:util";
 
 const execFile = promisify(execFileCb);
 const V2 = path.resolve(import.meta.dirname, "..");
-const CASE = JSON.parse(fs.readFileSync(path.resolve(V2, "..", "pipeline-core", "golden", "cases.json"), "utf8"))
-  .cases.find((c) => c.id === "pipeline_health_full_faux");
+// 三段桩字面量(CASE),抄自 pipeline-core/golden/cases.json 的 pipeline_health_full_faux 例
+// (stubs.curl_age_days / stubs.matrix / pipeline.rules 三段,2026-11-29 抄录,#607 票 A
+// 评审必须改 3:原先模块装载时读 golden 文件,票 C 删 golden/ 后会在 import 阶段死;
+// 抄录后本件不再 import golden 目录——票 C 删 golden 前 golden 仍是语义真源,本测红=逼同步)
+const CASE = {
+  stubs: {
+    curl_age_days: [
+      { match: "cinsscore", days: 220 },
+      { match: "binarydefense", days: 210 },
+      { match: "dshield", days: 200 },
+      { match: "*", days: 30 },
+    ],
+    matrix: {
+      exit_code: 0,
+      counts: { violation: 0, pending: 0, agreement: 4 },
+      layers: {
+        truth: { status: "OK", members: 4, sampled: 4, notes: [] },
+        infra: { status: "OK", members: 8, sampled: 8, notes: [] },
+      },
+      buckets: { violation: [], pending: [], agreement: [] },
+    },
+  },
+  pipeline: {
+    rules: {
+      version: 1,
+      rules: [
+        {
+          id: "R1", adopted: "2026-10-24", adopted_via: "item-fixture",
+          match: { bucket: "frozen", url_shape: "*dshield.org*" },
+          action: "suppress", note: "fixture:dshield 冻结读数为已知探测伪迹", review_at: "2027-01-24",
+        },
+      ],
+    },
+  },
+};
 const ROUND = "2026-06-01-0400-health"; // 健康例原字面(golden 同字面,#208 T2)
 const FIXTURES = path.resolve(V2, "..", "pipeline-core", "fixtures", "pipeline");
 const LIBSH = path.resolve(V2, "..", "pipeline-core", "lib.sh");
@@ -96,7 +130,7 @@ test("v2 全链 PROBE→CLOSE(run-health.mjs 子进程):工件形状/gates 十�
 
     const dir = path.join(ops, "rounds", ROUND);
     const list = fs.readdirSync(dir);
-    // 01-*:PROBE 两工件存在且形状对(名=artifacts.mjs 单源;断言面=cases.json golden 同面)
+    // 01-*:PROBE 两工件存在且形状对(名=artifacts.mjs 单源;断言面=golden 同面,桩字面量抄入本件)
     const probeSummary = JSON.parse(fs.readFileSync(path.join(dir, "01-probe-summary.json"), "utf8"));
     assert.ok(probeSummary.urls_n >= 30, `urls_n=${probeSummary.urls_n} ≥30(真 feeds.txt 清单)`);
     assert.ok(probeSummary.attempted_n >= 30);

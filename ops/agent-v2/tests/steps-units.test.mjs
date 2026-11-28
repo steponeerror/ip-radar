@@ -3,8 +3,9 @@
 // ①normalizeRules 闭集校验+review_at 缺省补采纳+90 天;②retroDiff 四产出(命中统计/
 //   到点复审/机械误判候选/两通道矛盾);③hidSlug/LEDGER_TAGS/RULE_* 闭集派生面;
 // ④跨语言字面量:foldErrorFamily FOLD_GOLDEN 全表 + mirrorDigestForTest 金常量
-//   (Python 侧同字面量在 backend/tests/test_ops_detectors.py / backend/tests/test_ops_items.py;
-//   Python 半边对拍=票 B);⑤itemSignature 查表(bucket 闭集外掷错)。
+//   (票 B 将在 backend/tests/test_ops_detectors.py / backend/tests/test_ops_items.py
+//   加同字面量,对拍半边——2026-11-29 评审问题 7 改口径:现在还没有,不是已经有了);
+//   ⑤itemSignature 查表(bucket 闭集外掷错)。
 import test from "node:test";
 import assert from "node:assert/strict";
 import path from "node:path";
@@ -53,6 +54,7 @@ test("retroDiff:四产出——命中统计(suppress/annotate 分计)/到点复�
     okRule({ id: "RA", action: "suppress", review_at: "2026-06-10" }),
     okRule({ id: "RB", action: "annotate", review_at: "2026-01-01" }),
     okRule({ id: "RC", action: "suppress", review_at: "2027-01-01" }),
+    okRule({ id: "RD", action: "annotate", review_at: "2026-06-15" }), // === today:当天边界算到点(steps.mjs:293 <=;2026-11-29 评审建议改 2 补钉)
   ] });
   const DK_C = "ciarm|staleness|age_gt_2x_refresh"; // survivor 的 dedup_key=三键拼串(steps.mjs:182 key=keyTriple(f))
   const survivors = [
@@ -75,8 +77,10 @@ test("retroDiff:四产出——命中统计(suppress/annotate 分计)/到点复�
     { id: "RA", action: "suppress", hits_n: 2, review_at: "2026-06-10" },
     { id: "RB", action: "annotate", hits_n: 1, review_at: "2026-01-01" },
     { id: "RC", action: "suppress", hits_n: 0, review_at: "2027-01-01" },
+    { id: "RD", action: "annotate", hits_n: 0, review_at: "2026-06-15" },
   ]);
-  assert.deepEqual(d.rules_due_review.map((r) => r.id), ["RA", "RB"], "review_at<=today 到点报复审(RC 未到)");
+  assert.deepEqual(d.rules_due_review.map((r) => r.id), ["RA", "RB", "RD"],
+    "review_at<=today 到点报复审(当天边界=算到点;RC 未到)");
   assert.equal(d.candidates.length, 1, "同签 ignore 而仍幸存→suppress 候选(done 条目不构成证据)");
   assert.deepEqual(d.candidates[0].match, { bucket: undefined }, "match 草案=谓词闭集内最窄面(s3 无源字段时仅 bucket 槽)");
   assert.equal(d.candidates[0].action, "suppress");
@@ -135,8 +139,8 @@ test("synthInjectionBlock:命中行 ∈ injected 才展示;未注入行滤除;�
   assert.equal(block2, "- 2026-06-01-golden-aggregator.md x");
 });
 
-// ④ 跨语言字面量:FOLD_GOLDEN 全表(金表自 selftest-pipeline.mjs:68 抄面;Python 侧同字面量
-// 在 backend/tests/test_ops_detectors.py——票 B 对拍半边)
+// ④ 跨语言字面量:FOLD_GOLDEN 全表(金表自 selftest-pipeline.mjs:68 抄面;票 B 将在
+// backend/tests/test_ops_detectors.py 加同字面量对拍)
 test("foldErrorFamily:折叠族金表逐行(401/403 单列;4xx/5xx 折叠;net 分腿;兜底 download)", () => {
   const FOLD_GOLDEN = [
     ["http_401", "http_401"], ["http_403", "http_403"], // 匿名撞鉴权墙单列
@@ -149,8 +153,8 @@ test("foldErrorFamily:折叠族金表逐行(401/403 单列;4xx/5xx 折叠;net �
   assert.equal(foldErrorFamily("http_2xx"), "download", "非 4/5 位段=http_4xx 正则不中→兜底");
 });
 
-// ④ 跨语言字面量:镜像 digest 金常量(backend/.venv Python 预计算;Python 侧同字面量在
-// backend/tests/test_ops_items.py——票 B 对拍半边;pyJson 仅扁平 args 与 json.dumps 同字节)
+// ④ 跨语言字面量:镜像 digest 金常量(backend/.venv Python 预计算;票 B 将在
+// backend/tests/test_ops_items.py 加同字面量对拍;pyJson 仅扁平 args 与 json.dumps 同字节)
 test("mirrorDigestForTest:金常量 flat a052743a5d / empty 1772523325(嵌套/浮点 args 即分叉,现调用面恒扁平)", () => {
   assert.equal(mirrorDigestForTest({ source: "ciarm", probe_class: "staleness", error_signature: "age_gt_2x_refresh",
     action: "human_ruling", args: { source: "ciarm" }, latest: "" }), "a052743a5d");

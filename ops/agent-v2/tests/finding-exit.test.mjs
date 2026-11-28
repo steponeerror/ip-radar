@@ -78,7 +78,8 @@ test("runFindingExits:dry-run 零外发,gh/webhook 双 dry_run 留痕+工件 pha
     const art = JSON.parse(fs.readFileSync(path.join(dir, "08-anchor-sweep-exits.json"), "utf8"));
     assert.equal(art.phase, "emitted");
     assert.equal(art.issue.labels[0], "needs-triage", "工件存 issue 草稿全稿(证据不灭失)");
-    assert.equal(art.webhook_payload.title, rec.webhook.payload_head ? art.webhook_payload.title : art.webhook_payload.title);
+    assert.equal(art.webhook_payload.title, "【ip-radar 巡检异常】06-01 04:00 健康轮",
+      "工件存 webhook 稿全标题(证据不灭失;findingLarkDraft 稿同字面,2026-11-29 评审建议改 1 改恒真断言)");
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 

@@ -1,8 +1,10 @@
 // spawn-contract.mjs — spawn 契约 env 面唯一详述点(#607 票 A;selftest-contract 退役前的承接件)。
 // 表体=agent.mjs:51-128 的 SPAWN_CONTRACT_ENV 逐字副本(共 41 行,含 PI_CODING_AGENT_DIR 尾行;
 // #607 票 A「只搬表不搬别的东西」;本票不删 agent.mjs,票 C 删后本件成为唯一详述点)。
-// 表尾 9 行=票 A 契约收口(2026-11-29 主会话裁):v2 生产已在读而原表未回填的键,各行 consumer
-// 带 文件:行号。7 行为主会话裁清单;OPS_V2_DB/OPS_ADD_PYTHON 两行为扫描实测补(同因同类)。
+// 表尾 11 行=票 A 契约收口(2026-11-29 主会话裁):v2 生产已在读而原表未回填的键,各行 consumer
+// 带 文件:行号。7 行为主会话裁清单;OPS_V2_DB/OPS_ADD_PYTHON 为点式扫描实测补(同因同类);
+// OPS_V2_DB_LOCK_HELD/OPS_V2_DB_LOCK_WAIT_S 为下标读法实测补(变量下标 env[KEY],点式扫描
+// 盲区——2026-11-29 评审必须改 2;词法面哨兵在 spawn-contract.test.mjs 下标读法用例)。
 // 双向对拍机检=ops/agent-v2/tests/spawn-contract.test.mjs(原 selftest-contract 规矩的承接)。
 // ── spawn 契约 env 表(本表 = spawn 契约 env 面唯一详述点;P2 Python 桥/P5 runbook 从此读)──
 // phase:import-time=模块装载期读一次(spawn 时注入即冻结,进程内改无效);call-time=调用期逐次读。
@@ -89,8 +91,10 @@ export const SPAWN_CONTRACT_ENV = [
   { name: "OPS_ADD_WALL_CLOCK_S", default: "7200", consumer: "agent-v2/tasks/budget-guard.mjs:50(add 轮③墙钟秒;票 A 契约收口,原表 v2 增键未回填)", phase: "call-time" },
   { name: "OPS_ADD_SPEND_CAP_CNY", default: "5", consumer: "agent-v2/tasks/budget-guard.mjs:51(add 轮④花费帽;票 A 契约收口,原表 v2 增键未回填)", phase: "call-time" },
   { name: "OPS_GITHUB_FRESHNESS_TTL_MS", default: "(内置缺省 GITHUB_FRESHNESS_TTL_MS_DEFAULT)", consumer: "agent-v2/tasks/add-round.mjs:317(github 判例新鲜 TTL 覆盖;票 A 契约收口,原表 v2 增键未回填)", phase: "call-time" },
-  { name: "OPS_V2_CRASH_AFTER_PHASE", default: "(空=不注入;测试故障注入:值=相位名时该相位 SIGKILL 自杀)", consumer: "agent-v2/tasks/discover-round.mjs:74 / tasks/add-round.mjs:622 / run-discover.mjs:154(run-health 同型;票 A 契约收口,原表 v2 增键未回填)", phase: "call-time" },
+  { name: "OPS_V2_CRASH_AFTER_PHASE", default: "(空=不注入;测试故障注入:值=相位名时该相位 SIGKILL 自杀)", consumer: "agent-v2/tasks/discover-round.mjs:74 / tasks/add-round.mjs:622 / run-add.mjs:164 / run-discover.mjs:154(--crash-after-phase argv 写入;票 A 契约收口,原表 v2 增键未回填)", phase: "call-time" },
   { name: "OPS_V2_FAULT", default: "(空=不注入;测试故障注入面,值=budget_drift 触发 CLOSE 前漂移读数)", consumer: "agent-v2/tasks/discover-round.mjs:85(票 A 契约收口,原表 v2 增键未回填)", phase: "call-time" },
   { name: "OPS_V2_DB", default: "(缺省 DOCS_ROOT/ops/agent-v2.sqlite)", consumer: "agent-v2/db-path.mjs:16(v2 轮次库路径覆盖,测试隔离;票 A 契约收口,原表 v2 增键未回填)", phase: "call-time" },
   { name: "OPS_ADD_PYTHON", default: "(缺省主检出 backend/.venv/bin/python,经 git-common-dir 推算)", consumer: "agent-v2/run-add.mjs:56(add 轮沙箱解释器显式覆盖;票 A 契约收口,原表 v2 增键未回填)", phase: "call-time" },
+  { name: "OPS_V2_DB_LOCK_HELD", default: "(锁代理 spawn 时打给业务子进程的「已持锁」标记;外部勿设)", consumer: "agent-v2/db-lock.mjs:154(withDbLock 已持锁判定;写点 db-lock.mjs:131 spawn env、lock-proxy.mjs:38 代理摘标;票 A 契约收口,原表 v2 增键未回填)", phase: "call-time" },
+  { name: "OPS_V2_DB_LOCK_WAIT_S", default: "(缺席=手动侧等锁 0 秒当场拒;cron 侧旋钮,SHADOW-RUNBOOK.md:15)", consumer: "agent-v2/db-lock.mjs:143(waitSecondsFromEnv 等锁上限秒,变量下标读;票 A 契约收口,原表 v2 增键未回填)", phase: "call-time" },
 ];

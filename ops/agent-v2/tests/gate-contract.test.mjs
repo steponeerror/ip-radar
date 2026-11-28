@@ -74,7 +74,11 @@ test("工件名闭包:步 out ∈ ARTIFACTS 值集;健康 18 固定名/发现 7 
   assert.ok(DEEP_ARTIFACT_RE.test(deepArtifactName("tor_exit_ip")), "05-deep-<slug>.json 入正则");
   assert.ok(DEEP_ARTIFACT_RE.test("05-deep-a_b-c.json"));
   assert.ok(DEEP_TRANSCRIPT_RE.test(deepTranscriptName("tor_exit_ip")), "transcript 同族");
-  assert.ok(DEEP_ARTIFACT_RE.test(ARTIFACTS.DEEP_VERDICTS) === false || true, "正则形按定义表收(不在此复抄值)");
+  // DEEP_ARTIFACT_RE 实钉(2026-11-29 评审建议改 1 去恒真 `|| true`):固定名
+  // 05-deep-verdicts.json 也命中参数族正则(artifacts.mjs:63 注记同面)——消费方必须固定表
+  // 先行扣除,否则固定名会被当参数名吃掉;此处钉的是这个已知重叠面本身。
+  assert.equal(DEEP_ARTIFACT_RE.test(ARTIFACTS.DEEP_VERDICTS), true,
+    "固定名 05-deep-verdicts.json 命中 DEEP 参数族正则(消费方须固定表先行扣除,重叠面非空)");
 });
 
 // ④ ctxShape 键集冻结
@@ -112,10 +116,18 @@ test("evalStageGate/appendGate/appendGateBypass:未知门=门败留痕;appendGat
   assert.match(rec.reason, /未知门/);
   assert.equal(typeof rec.dur_ms, "number");
   assert.deepEqual(rec.inputs, []);
-  const good = evalStageGate({ name: "PROBE", gate: "G_PROBE" }, { dir: dir, budgetCny: 1 }); // 门函数接受 ctx 形状
-  assert.equal(["boolean"].includes(typeof good.pass), true);
+  const missing = evalStageGate({ name: "PROBE", gate: "G_PROBE" }, { dir: dir, budgetCny: 1 }); // 门函数接受 ctx 形状;空目录=工件缺席
+  assert.equal(missing.pass, false, "G_PROBE 真判定:工件缺席=门败(fail-closed,非恒过;2026-11-29 评审建议改 1)");
+  assert.match(missing.reason, /不可解析/);
+  // 健康工件面:G_PROBE 真过(urls_n≥30 ∧ attempted/urls≥0.9 ∧ tsv 行数=attempted_n,gates.mjs:34 同面)
+  const dirOk = fs.mkdtempSync(path.join(os.tmpdir(), "v2-gate-contract-ok-"));
+  t.after(() => fs.rmSync(dirOk, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(dirOk, ARTIFACTS.PROBE_SUMMARY), JSON.stringify({ urls_n: 120, attempted_n: 120, flags: [] }));
+  fs.writeFileSync(path.join(dirOk, ARTIFACTS.PROBE_FRESHNESS_TSV), `${Array.from({ length: 120 }, (_, i) => `u${i}\tNO-LM\t0\t-`).join("\n")}\n`);
+  const healthy = evalStageGate({ name: "PROBE", gate: "G_PROBE" }, { dir: dirOk, budgetCny: 1 });
+  assert.equal(healthy.pass, true, `G_PROBE 真判定:健康工件=门过(实得:${healthy.reason})`);
   appendGate(dir, "2026-06-01-0400-health", rec);
-  appendGate(dir, "2026-06-01-0400-health", good);
+  appendGate(dir, "2026-06-01-0400-health", missing);
   const gates = JSON.parse(fs.readFileSync(path.join(dir, "gates.json"), "utf8"));
   assert.equal(gates.round_id, "2026-06-01-0400-health");
   assert.equal(gates.records.length, 2);
