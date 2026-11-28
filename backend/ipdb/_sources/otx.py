@@ -57,9 +57,14 @@ OTX_PROTOCOL_MAP = {
 }
 
 _ACTIVITY_URL = "https://otx.alienvault.com/api/v1/pulses/activity"
-# Budget safety net. 累积保留(#447)后首个回看窗口最长 14 天,预算掐断
-# 分页时部分数据照常合并落盘、游标回退到已抓边界,尾段由下次重试补齐
-# (见 download() 的早停分支)。The per-request _TIMEOUT still bounds hangs.
+# Budget safety net. 出处:旧估计 7 天窗口约 574 页、每页约 6 秒 ≈ 57 分钟;
+# 2026-11-28 开发机实测(#447 第二张 PR 读数):1 天 53 秒、7 天 118 秒、
+# 首次 14 天回看 179 秒(2,584 个 pulse、每页 20 个、约 130 页;分页新的
+# 在前——第 1 页首条 modified 2026-11-28T13:50:09、末条 13:35:21)。3600s
+# 对 14 天窗口绰绰有余;真掐断时 download() 不落盘直接抛错,下次重试从
+# 同一窗口重抓(早停游标规则已删,#447 追加裁决 2026-11-29:接口只有
+# modified_since 下界没有上界,已抓边界推不出未抓方向)。The per-request
+# _TIMEOUT still bounds hangs.
 _DEFAULT_POLL_SECONDS = 3600
 _PAGE_SIZE = 20
 _TIMEOUT = 120
@@ -224,17 +229,33 @@ class OtxSource(Source):
         # indicator -> {(ctype, protocol, modified)}
         collected: dict[str, set[tuple[str, str, str]]] = {}
         first = True
-        # 早停原因(budget 掐断 / 半路出错);非 None 时按失败收尾(#447)。
-        stopped_early: str | None = None
 
         while True:
             if token is not None and token.is_cancelled():
                 raise CancelledError(f"{self.name} download cancelled")
             if time.time() - t0 > budget:
-                stopped_early = f"reached {budget}s budget"
+                # 预算掐断:不合并、不写游标,整体抛错,下次重试从同一
+                # 窗口重抓(#447 追加裁决 2026-11-29,早停游标规则已删——
+                # 接口没有上界/排序参数,已抓边界推不出未抓段的方向)。
+                # 日志顺手打出已抓部分的最早/最晚 modified,生产上能看见
+                # 分页方向(实测新的在前,见 _DEFAULT_POLL_SECONDS 注释)。
+                mods = [
+                    dt
+                    for triples in collected.values()
+                    for (_c, _p, m) in triples
+                    if (dt := _parse_modified(m)) is not None
+                ]
+                span = (
+                    f", fetched modified {min(mods).isoformat()}.."
+                    f"{max(mods).isoformat()}"
+                    if mods else ", no parseable modified yet")
                 logger.info(
-                    f"{self.name}: reached {budget}s budget, stopping early")
-                break
+                    f"{self.name}: reached {budget}s budget after "
+                    f"{page - 1} pages, aborting without writing{span}")
+                raise RuntimeError(
+                    f"{self.name}: download exceeded {budget}s budget "
+                    f"after {page - 1} pages; nothing written, next run "
+                    f"refetches the same window")
 
             params = f"limit={_PAGE_SIZE}&page={page}"
             params += f"&modified_since={modified_since}"
@@ -267,10 +288,13 @@ class OtxSource(Source):
                 if first:
                     raise RuntimeError(
                         f"{self.name} REST poll failed: {e}")
+                # 半路出错:同样不合并、不写游标,整体抛错重抓同一窗口
+                # (#447 追加裁决 2026-11-29,同预算掐断)。
                 logger.warning(
                     f"{self.name}: REST error after partial data: {e}")
-                stopped_early = f"error after partial data: {e}"
-                break
+                raise RuntimeError(
+                    f"{self.name}: REST error after partial data: {e}; "
+                    f"nothing written, next run refetches the same window")
 
             first = False
 
@@ -293,13 +317,9 @@ class OtxSource(Source):
         # Persist cursor for next incremental fetch。游标钉 UTC 日期而非本地
         # 日期(#447 时区盲窗):旧代码用本地日期,本地日期比 UTC 日期大时
         # (例如 +8 区的 0 点到 8 点),下次从本地日期起抓,UTC 已走过的那段
-        # 永远抓不回来。早停例外:游标回退到已抓边界,没抓到的尾段由下次
-        # 重试补齐,重叠部分由合并吸收。
-        if stopped_early is not None:
-            cursor_date = self._early_stop_cursor_date(collected) \
-                - datetime.timedelta(days=1)
-        else:
-            cursor_date = _cursor_now().date()
+        # 永远抓不回来。走到这里 = 本轮完整抓完,游标写今天;预算掐断或
+        # 半路出错在上面已抛错,不落盘、不写游标(#447 追加裁决 2026-11-29)。
+        cursor_date = _cursor_now().date()
         atomic_write_bytes(
             self._cursor_path, (cursor_date.isoformat() + "\n").encode("utf-8"))
 
@@ -309,16 +329,7 @@ class OtxSource(Source):
             f"Downloaded {self.name} "
             f"({len(collected)} indicators fetched, "
             f"{n_rows} rows on disk after merge, "
-            f"{page - 1} pages in {elapsed:.1f}s)")
-
-        if stopped_early is not None:
-            # 早停仍按失败抛错(#447):部分数据已合并落盘、游标已回退到
-            # 已抓边界,让调度器重试补齐没抓到的尾段。若按成功返回,游标
-            # 会落到今天,首次 14 天回看超预算时没抓到的那段就永远丢了。
-            raise RuntimeError(
-                f"{self.name}: download stopped early ({stopped_early}); "
-                f"partial data merged, cursor backdated to {cursor_date} "
-                f"so the unfetched tail is retried")
+            f"{page - 1} pages in {elapsed:.1f}s")
 
     # ── Accumulation merge (#447) ──
 
@@ -363,40 +374,30 @@ class OtxSource(Source):
 
         cutoff = _merge_now() - datetime.timedelta(days=self.retention_days)
         kept: dict[tuple[str, str, str], str] = {}
+        unparsed_keys: list[tuple[str, str, str]] = []
         for key, modified in merged.items():
             dt = _parse_modified(modified)
-            # 解析不了的修改时间(旧 3 列行)不受保留期约束,原样保留。
+            # 解析不了的修改时间(旧 3 列行)不受保留期约束,原样保留;
+            # 这类行会永远留下,数出来打 warning 让它可见(评审建议 5,
+            # #447:去留规则不变,只加可见性)。
+            if dt is None:
+                unparsed_keys.append(key)
             if dt is None or dt >= cutoff:
                 kept[key] = modified
         merged = kept
+        if unparsed_keys:
+            sample = "; ".join(
+                repr(k) for k in unparsed_keys[:2])
+            logger.warning(
+                f"{self.name}: {len(unparsed_keys)} row(s) kept with "
+                f"unparseable modified timestamp (exempt from "
+                f"{self.retention_days}d retention), e.g. {sample}")
 
         if not merged:
             raise RuntimeError(
                 f"{self.name}: merge left no rows within "
                 f"{self.retention_days}d retention; refusing to write")
         return merged
-
-    def _early_stop_cursor_date(
-            self,
-            collected: dict[str, set[tuple[str, str, str]]],
-    ) -> datetime.date:
-        """早停时的游标日期 = 已抓部分里离未抓部分最近的修改日期。
-
-        前提(未核,#447 问 7):activity 分页按 modified 新的在前——
-        这样早停时没抓到的是更旧的一段,取已抓的最旧修改日期即可;
-        第二张 PR 的真实抓取由主会话顺带核对方向,若实为旧的在前,
-        这里 min 改 max。返回后调用方再退 1 天做重叠。
-        """
-        parsed = [
-            dt
-            for triples in collected.values()
-            for (_ctype, _proto, modified) in triples
-            if (dt := _parse_modified(modified)) is not None
-        ]
-        if not parsed:
-            # 全都解析不了:退回 UTC 今天,和正常成功路径一致。
-            return _cursor_now().date()
-        return min(parsed).date()
 
     # ── Cursor persistence ──
 

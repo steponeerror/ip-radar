@@ -69,6 +69,13 @@ def tz_shanghai(monkeypatch):
     """把进程时区拨到 UTC+8,测完还原(还原后必须再 tzset)。"""
     monkeypatch.setenv("TZ", "Asia/Shanghai")
     time.tzset()
+    # 前置断言(评审建议 4d,#447 返工):机器没装 tz 数据时 TZ=Asia/
+    # Shanghai 会悄悄按 UTC 算,下面的时区测试会假绿——这里响亮地失败。
+    utc_20 = datetime.datetime(
+        2026, 11, 30, 20, 0, 0,
+        tzinfo=datetime.timezone.utc).timestamp()
+    assert time.localtime(utc_20).tm_hour == 4, (
+        "TZ=Asia/Shanghai 未生效(缺 tz 数据?):时区测试会假绿")
     yield
     monkeypatch.delenv("TZ", raising=False)
     time.tzset()
@@ -323,35 +330,77 @@ class TestFailureContract:
         assert (tmp_path / "otx_ips.csv").read_bytes() == csv_before
         assert (tmp_path / "otx_last_fetch.txt").read_bytes() == cursor_before
 
-    def test_budget_early_stop_merges_and_backdates_cursor(
+    def test_budget_exhausted_raises_and_leaves_files_byte_identical(
             self, tmp_path, monkeypatch, fixed_now):
-        """预算早停:已抓页照常合并落盘,游标按已抓边界退 1 天写,且仍
-        抛错让调度器重试。假时钟:第 3 次读数跳到 1000s,预算 100s →
-        第 1 页抓完即停,第 2 页永不请求。"""
+        """预算掐断(#447 追加裁决 2026-11-29,早停游标规则整个删掉):
+        不合并、不落盘、不写游标,照旧抛错,下次重试从同一窗口重抓。
+        假时钟:第 3 次读数跳到 1000s,预算 0 → 第 1 页抓完即停,
+        第 2 页永不请求。"""
         _write_csv(tmp_path / "otx_ips.csv", [
             ["9.9.9.1", "scanner", "http", _iso(5)],
         ])
+        (tmp_path / "otx_last_fetch.txt").write_text("2026-11-25\n")
+        csv_before = (tmp_path / "otx_ips.csv").read_bytes()
+        cursor_before = (tmp_path / "otx_last_fetch.txt").read_bytes()
         fake = _run(OtxSource(tmp_path), monkeypatch, {
             1: [_pulse(_iso(3), "8.8.8.1")],
-            # 第 2 页若被请求即失败——预算早停后不应发生。
+            # 第 2 页若被请求即失败——预算掐断后不应发生。
             2: [{"name": "UNEXPECTED", "modified": _iso(0), "indicators": []}],
-        })
+        }, budget=0)
         ticks = iter([0.0, 0.0, 1000.0])
         monkeypatch.setattr(
             otx_mod.time, "time", lambda: next(ticks, 1000.0))
-        monkeypatch.setenv("OTX_POLL_SECONDS", "100")
 
-        with pytest.raises(RuntimeError, match="stopped early"):
+        with pytest.raises(RuntimeError, match="budget"):
             OtxSource(tmp_path).download()
 
-        rows = _read_csv(tmp_path / "otx_ips.csv")
-        assert ("8.8.8.1", "scanner", "http", _iso(3)) in rows, \
-            "早停时已抓部分要合并落盘"
-        assert ("9.9.9.1", "scanner", "http", _iso(5)) in rows
-        # 游标 = 已抓最旧修改时间(_iso(3) = 11-28)再退 1 天 = 11-27。
-        assert (tmp_path / "otx_last_fetch.txt").read_text() == "2026-11-27\n", \
-            "早停游标必须回退到已抓边界,不能写今天"
-        assert len(fake.requested) == 1, "预算早停后不应再翻页"
+        assert (tmp_path / "otx_ips.csv").read_bytes() == csv_before, \
+            "预算掐断不得合并落盘,旧 CSV 逐字节不变"
+        assert (tmp_path / "otx_last_fetch.txt").read_bytes() == \
+            cursor_before, "预算掐断不得写游标"
+        assert len(fake.requested) == 1, "预算掐断后不应再翻页"
+
+    def test_mid_pagination_error_leaves_files_byte_identical(
+            self, tmp_path, monkeypatch, fixed_now):
+        """第 1 页成功、第 2 页 _fetch 抛 ConnectionError(#447 追加裁决
+        2026-11-29,早停游标规则删掉):不合并、两份文件逐字节不变,
+        照旧抛错,下次重试从同一窗口重抓。"""
+        _write_csv(tmp_path / "otx_ips.csv", [
+            ["9.9.9.1", "scanner", "http", _iso(5)],
+        ])
+        (tmp_path / "otx_last_fetch.txt").write_text("2026-11-25\n")
+        csv_before = (tmp_path / "otx_ips.csv").read_bytes()
+        cursor_before = (tmp_path / "otx_last_fetch.txt").read_bytes()
+
+        page1 = json.dumps(
+            {"results": [_pulse(_iso(3), "8.8.8.1")]}).encode()
+
+        class _DieOnPage2:
+            """第 1 页返回预写 JSON,之后每次调用抛 ConnectionError
+            (可调用实例,避免函数被当类属性后走描述符绑定)。"""
+
+            def __init__(self, first_page: bytes):
+                self.first_page = first_page
+                self.calls = 0
+
+            def __call__(self, url, headers, retries=3):
+                self.calls += 1
+                if self.calls == 1:
+                    return self.first_page
+                raise ConnectionError("network down mid-pagination")
+
+        fake = _DieOnPage2(page1)
+        monkeypatch.setattr(OtxSource, "_fetch", fake)
+        monkeypatch.setenv("OTX_API_KEY", "test-key")
+
+        with pytest.raises(RuntimeError, match="partial data"):
+            OtxSource(tmp_path).download()
+        assert fake.calls == 2, "第 2 页出错后不应继续翻页"
+
+        assert (tmp_path / "otx_ips.csv").read_bytes() == csv_before, \
+            "半路出错不得合并落盘,旧 CSV 逐字节不变"
+        assert (tmp_path / "otx_last_fetch.txt").read_bytes() == \
+            cursor_before, "半路出错不得写游标"
 
 
 class TestMigration:
