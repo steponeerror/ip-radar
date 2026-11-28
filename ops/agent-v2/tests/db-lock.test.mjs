@@ -300,13 +300,17 @@ test("④cron 侧等待:持锁方限时释放 → 等到跑完;永不释放 → 
 //    只许 node: 内置或相对路径(裸包名一个不许有)。变异靶:薄壳加 import "./entry.mjs"
 //    或 db-lock 改回 import entry → 本测红并点名文件与链。为什么静态:装了引擎才谈
 //    ≈141 MB,任何一条把引擎拉进图的 import 都破功,不必跑进程就能钉。
-test("⑧薄壳依赖闭集:lock-proxy.mjs 可达集不得含引擎面,import 说明符只许 node: 内置或相对路径", () => {
+test("⑧薄壳依赖闭集:lock-proxy.mjs 可达集不得含引擎面/node_modules,import 说明符只许 node: 内置或相对路径,全链无动态加载", () => {
   const root = path.resolve(HERE, "..");
   const FORBIDDEN = [
     { re: /^entry\.mjs$/, why: "entry.mjs(引擎本体)" },
     { re: /^models\.mjs$/, why: "models.mjs(模型面)" },
     { re: /^registry\.mjs$/, why: "registry.mjs(工具注册面)" },
     { re: /^tasks\//, why: "tasks/(任务面)" },
+    // 评审 M-1(返工第1条):相对路径指进 node_modules 也过「只许 node:/相对」那道,
+    // 目标又是 .js 不递归——整条链悄悄把引擎背回来;node_modules 单列禁区,红时经
+    // 链回溯点名是哪条 import 链进来的。
+    { re: /(^|\/)node_modules\//, why: "node_modules(第三方/引擎依赖;相对路径指进 node_modules 也算)" },
   ];
   const specifiers = (src) => [
     ...[...src.matchAll(/from\s*["']([^"']+)["']/g)].map((m) => m[1]), // import/export … from "…"
@@ -318,6 +322,13 @@ test("⑧薄壳依赖闭集:lock-proxy.mjs 可达集不得含引擎面,import �
   while (queue.length) {
     const file = queue.shift();
     const src = fs.readFileSync(file, "utf8");
+    // 动态加载面(评审 S-1,返工第2条):静态 import 两种形之外的加载路也一个不许有
+    // ——import( 动态导入、createRequire/require( CJS 面,都能把引擎拉回薄壳图
+    // (连字面量都不出现的 new URL+import(u) 防不全,但守卫面先钉这两种可写的形)。
+    assert.doesNotMatch(src, /import\s*\(/,
+      `${path.relative(root, file)} 出现动态 import( ——薄壳链不许动态加载(#583 评审 S-1);链:${[...chain(root, visited, file)].join(" → ")}`);
+    assert.doesNotMatch(src, /createRequire|require\s*\(/,
+      `${path.relative(root, file)} 出现 createRequire/require( ——薄壳链不许走 CJS require 面(#583 评审 S-1);链:${[...chain(root, visited, file)].join(" → ")}`);
     for (const spec of specifiers(src)) {
       if (spec.startsWith("node:")) continue;
       assert.ok(spec.startsWith("."), `${path.relative(root, file)} 出现非相对且非 node: 的 import "${spec}"——薄壳只许 node: 内置与相对路径(#583)`);
@@ -381,13 +392,22 @@ test("⑩经薄壳信号透传:引擎崩在相位头 SIGKILL,两路外层进程�
       assert.ok(a?.signal === "SIGKILL" || a?.code === 137,
         `(${why})外层应死于 SIGKILL(实得 code=${a?.code} signal=${a?.signal})`);
     }
-    // 第三腿:直接 SIGKILL flock 进程(引擎崩vehicle 在 util-linux ≥2.41 上 flock 自己退 137,
-    // 探不到 spawnFlock 的「重拉同信号」行;这条腿专打该行):薄壳应随 flock 同死(signal=SIGKILL);
-    // 摘掉重拉行则 close code=null → rc=16 被当锁冲突走拒跑出口 → 本腿红(变异④靶)。
+    // 第三腿:「杀到 flock 了」专打 spawnFlock 的信号重拉行(评审 S-2,返工第3条):
+    // 引擎=临时目录里的空转脚本(setTimeout 挂住),不依赖真引擎加载时间;只有真在
+    // /proc 探到 flock 并 SIGKILL 它才置 killedFlock,断言先要它为真再看信号——15 秒
+    // 帽保留(防挂),但帽触发(=flock 没被探到/整链挂死)时 killedFlock 仍 false,
+    // 本腿红,不再「没找到 flock 也变绿」。摘掉 db-lock.mjs spawnFlock 的
+    // process.kill(process.pid, signal) 重拉行 → flock 被外杀后薄壳 close code=null →
+    // rc=16 被当锁冲突走拒跑出口 → 信号断言红(变异④靶)。
     const db3 = path.join(tmp, "s3.sqlite");
+    const sleeper = path.join(tmp, "sleeper-engine.mjs");
+    fs.writeFileSync(sleeper, "// ⑩第三腿空转引擎:挂住不退,靶=flock 被外杀时薄壳的信号面\nsetTimeout(() => {}, 10 ** 9);\n");
     const shellRes = await new Promise((resolve) => {
-      const c = spawn("node", [LOCK_PROXY, RUN_HEALTH, "--db", db3], { env: { ...process.env }, cwd: path.resolve(HERE, "..") });
+      // stdio 全 ignore:flock 被 SIGKILL 后空转引擎被过继继续活,它握着 stdio 管道写端
+      // 不放 → 'close'(等 stdio 流 EOF)永不触发 → 本腿挂死;ignore 后 close 只等进程死。
+      const c = spawn("node", [LOCK_PROXY, sleeper, "--db", db3], { env: { ...process.env }, cwd: path.resolve(HERE, ".."), stdio: "ignore" });
       let flockPid = null;
+      let killedFlock = false; // 只有真杀到 flock 才置真;帽触发时保持 false → 断言红(评审 S-2)
       const timer = setInterval(() => { // 找到薄壳拉起的 flock(锁文件路径只在其 argv)即杀
         for (const n of fs.readdirSync("/proc")) {
           if (!/^\d+$/.test(n)) continue;
@@ -395,15 +415,14 @@ test("⑩经薄壳信号透传:引擎崩在相位头 SIGKILL,两路外层进程�
             if (fs.readFileSync(`/proc/${n}/cmdline`, "utf8").includes(dbLockPath(db3))) { flockPid = Number(n); break; }
           } catch { }
         }
-        if (flockPid) { clearInterval(timer); process.kill(flockPid, "SIGKILL"); }
+        if (flockPid) { clearInterval(timer); killedFlock = true; process.kill(flockPid, "SIGKILL"); }
       }, 20);
-      const cap = setTimeout(() => { clearInterval(timer); c.kill("SIGKILL"); }, 15000); // 帽:15s 内 flock 未现身/薄壳未退则强杀防挂
-      let out = "", err = "";
-      c.stderr.on("data", (d) => (err += d));
-      c.stdout.on("data", (d) => (out += d));
-      c.on("close", (code, signal) => { clearTimeout(cap); resolve({ code, signal, out, err }); });
+      const cap = setTimeout(() => { clearInterval(timer); c.kill("SIGKILL"); }, 15000); // 帽:15s 防挂;触发=killedFlock false → 本腿红
+      c.on("close", (code, signal) => { clearTimeout(cap); resolve({ code, signal, killedFlock }); });
     });
+    assert.equal(shellRes.killedFlock, true,
+      `(经薄壳·flock 被杀)应在 15 秒帽内探到并杀到 flock(实得 killedFlock=false code=${shellRes.code} signal=${shellRes.signal})——没杀到 flock 不许变绿`);
     assert.equal(shellRes.signal, "SIGKILL",
-      `(经薄壳·flock 被杀)薄壳应随 flock 同死于 SIGKILL(实得 code=${shellRes.code} signal=${shellRes.signal} stderr=${shellRes.err})`);
+      `(经薄壳·flock 被杀)薄壳应随 flock 同死于 SIGKILL(实得 code=${shellRes.code} signal=${shellRes.signal})`);
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 });

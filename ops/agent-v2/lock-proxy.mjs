@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // lock-proxy.mjs — 开库独占锁薄壳(票 #583):代理链的第一条进程只做「推导库路径 →
 // 起 flock → 透传 stdio/退出码/信号」,不再 import 整个引擎(entry.mjs → pi-durable、
-// 模型面、registry、tasks),常驻内存从 ≈141 MB 降到 node 空进程量级(量法见
+// 模型面、registry、tasks),常驻内存从 ≈141 MB 降到 ≈49 MB(空 node ≈44 MB,同机实测)
+// (量法见
 // docs/reports/2026-11-26-arch-r4-landing/583-锁代理薄壳/work-log.md)。
 //
 // 为什么必须是独立文件:ESM 静态 import 先于模块体求值,「入口文件里按 env 早退」
