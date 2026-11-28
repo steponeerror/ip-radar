@@ -13,7 +13,8 @@ import { createRegistry } from "@earendil-works/pi-durable";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { buildRegistry } from "../registry.mjs";
-import { HARNESS_SETTINGS, resolveDbPath, ROOT } from "../entry.mjs";
+import { HARNESS_SETTINGS, ROOT } from "../entry.mjs";
+import { resolveDbPath } from "../db-path.mjs"; // #583:库落位单源搬进 db-path.mjs(entry 不再导出)
 
 const V2_DIR = path.resolve(import.meta.dirname, ".."); // ops/agent-v2
 

@@ -134,8 +134,8 @@ test("env 面逐键白名单(#364 裁定):设生产世界键、unset 仅管理�
     assert.ok(!("OPS_SWEEP_DRY_RUN" in env), "生产不设 dry-run");
     // 缺配置不注入(agent-config 无 model_discover)
     assert.ok(!("OPS_MODEL_DISCOVER" in env));
-    // 启动面:run-health.mjs + UTC 轮 id 序列形(接续生产 03xx/11xx/19xx)
-    assert.match(r.nodeArgv(), /--max-old-space-size=256 ops\/agent-v2\/run-health\.mjs \d{4}-\d{2}-\d{2}-\d{4}-health$/);
+    // 启动面:lock-proxy.mjs 薄壳(#583)→ run-health.mjs + UTC 轮 id 序列形(接续生产 03xx/11xx/19xx)
+    assert.match(r.nodeArgv(), /--max-old-space-size=256 ops\/agent-v2\/lock-proxy\.mjs ops\/agent-v2\/run-health\.mjs \d{4}-\d{2}-\d{2}-\d{4}-health$/);
     assert.match(r.dockerLog(), /^exec ip-lookup-tool-ipradar-1 sh -c /, "缺省容器名");
   } finally { fs.rmSync(sb.tmp, { recursive: true, force: true }); }
 });
