@@ -19,8 +19,7 @@ import { useArrivalNow } from "./useArrivalNow";
 // (tasks+logs)优先 → readOpsLedger 末行兜底;耗时无后端创建时间戳可读
 // (任务面零改),自本页首见该轮起计——宁少算不伪造。
 
-// 健康轮一键的非空输入(P2 路由 422 门:input 恒非空;健康轮指令面自含于
-// prompts/health-system.md,输入仅占位——钉常量防 i18n 漂移)。
+// 健康轮一键的输入(#558:input 传空串,引擎忽略;路由面已转可选)。
 
 const RUNNING_BADGE = "text-emerald-400 border-emerald-500/20 bg-emerald-500/5";
 const IDLE_BADGE = "text-zinc-400 border-zinc-700 bg-zinc-800/50";

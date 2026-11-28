@@ -35,7 +35,8 @@
   组号 = proc.pid(start_new_session 定死,不经 os.getpgid——代理先死时它对
   死 pid 抛 ProcessLookupError 退化成空操作,#558 评审建议改4);SIGTERM 后
   10s 看门狗对同组补 SIGKILL(链上工具子进程可忽略/延后 SIGTERM,#558 建议
-  改5),取消后 30s 管道仍未关再记一行台账;取消后锁下跑 abort-round.mjs 把
+  改5),取消后 30s 仍未关=看门狗记一行台账留痕,但不强制关管道(读循环无上限,
+  #558 第二轮 S1);取消后锁下跑 abort-round.mjs 把
   该轮任务标 aborted(否则 pi-durable 框架在下次任意引擎开库时把它改回
   pending 续跑、可能静默花真钱而页面显示已取消——#558 评审记一笔 12);
 - 一切失败面与 admin 取消落台账(_ops_store.append_ledger;轮次失败≠工件
@@ -94,10 +95,15 @@ _EXIT_DB_LOCKED = 16
 # rc16 映射判据(#558 建议改7):引擎链的锁冲突 stderr 恒带此前缀(db-lock.mjs
 # 拒跑出口三处逐字;16+无信封但无此前缀 = 来路不明的 16,按契约违背记 infra)。
 _DB_LOCK_STDERR_MARK = "[v2-db-lock]"
-# 取消收尾:SIGTERM 宽限(到点补 SIGKILL)与读循环超时上限(按「取消后管道未关」
-# 记台账,#558 建议改5);abort 步上限(锁下标中止是纯状态面,无模型调用)。
+# 取消收尾:SIGTERM 宽限(到点补 SIGKILL)与 30s 留痕窗(到点由看门狗记一行
+# 台账,不强制关管道——读循环无上限,#558 第二轮 S1);abort 步上限(锁下标
+# 中止是纯状态面,无模型调用)。
 _GROUP_KILL_GRACE_S = 10
 _GROUP_READ_CAP_S = 30
+# 中止步 round_not_found 退出码(abort-round.mjs:轮尚未落库=无可中止,良性;
+# #558 第二轮 S3/S7:单列退出码与「落库失败」区分——起跑前早点取消不再被记
+# 成故障、误触部署核对;原 rc 1 与业务失败面同码不可辨)。
+_EXIT_ABORT_NO_ROUND = 17
 _ABORT_STEP_TIMEOUT_S = 60
 # 新引擎轮任务种类闭集(孤儿扫描只认轮任务,子任务不单列:#558 建议改8;行号:
 # ops/agent-v2/tasks/health-round.mjs:570、discover-round.mjs:60、add-round.mjs:73)
@@ -128,12 +134,18 @@ def new_round_id(round_type: str, now: datetime | None = None) -> str:
     return f"{stamp}-{round_type}"
 
 
-def _wait_next_minute(now: datetime | None = None) -> None:
+def _wait_next_minute(now: datetime | None = None,
+                      cancel_token=None) -> dict | None:
     """等到下一个 UTC 分钟边界(撞号重生成轮号用;#558 建议改6)。等待发生在
     ops 车道线程内(至多 ~60s,车道互斥面本来就在等);测试缝 = monkeypatch
-    本函数或模块级 _sleep/_utcnow。"""
+    本函数或模块级 _sleep/_utcnow。等待期间点取消(#558 第二轮 S6):返回
+    {"cancelled": True},调用方不再拉起引擎(否则拉起 0.2s 后又被 SIGTERM,
+    再跑一次多半空转的中止步);未取消返回 None。"""
     now = now or _utcnow()
     _sleep(60.0 - now.second - now.microsecond / 1_000_000 + 0.05)
+    if cancel_token is not None and cancel_token.is_cancelled():
+        return {"cancelled": True}
+    return None
 
 
 def _agent_argv(round_type: str, round_id: str) -> list[str]:
@@ -188,12 +200,16 @@ def _round_id_taken(round_id: str) -> bool:
             pass
 
 
+# N2(#558 第二轮记一笔):中止步 subprocess.run(timeout) 超时只杀 lock-proxy 这个
+# node,flock/abort-round 孙进程留在后端进程组里跑到自己结束——影响小,本票不做组杀。
 def _abort_v2_round(round_id: str, env: dict | None = None) -> str | None:
     """取消收尾(#558 主会话令,评审记一笔 12):锁下跑 abort-round.mjs(薄壳链
     flock -n;引擎 abortTask 给该轮任务标 aborted,abort handler 在下次引擎
     开库续跑面把 rounds/<轮号>/state.json 镜像写成 aborted——#415 面;本步只
     落标记不等 handler,避免在本进程 resume 触发别的孤儿任务起跑)。返回
-    None=标记落库;str=失败原因(照实入取消台账行,不拦取消本身)。"""
+    None=标记落库;str=台账行后缀文案,不拦取消本身:#558 第二轮 S3——
+    rc 17(轮尚未落库)=良性「无可中止任务」;rc 16/3/137/超时=「中止标记
+    落库失败」并带后果(该轮可能被下次引擎续跑);其余 rc 照实不带「落库失败」。"""
     argv = ["node", "--max-old-space-size=256", "ops/agent-v2/lock-proxy.mjs",
             "ops/agent-v2/abort-round.mjs", round_id]
     try:
@@ -201,11 +217,19 @@ def _abort_v2_round(round_id: str, env: dict | None = None) -> str | None:
                               text=True, encoding="utf-8", errors="replace",
                               env=env if env is not None else _spawn_env(),
                               timeout=_ABORT_STEP_TIMEOUT_S)
-    except (OSError, subprocess.TimeoutExpired) as e:
+    except subprocess.TimeoutExpired as e:
+        return (f"中止标记落库失败:abort 步超时({_ABORT_STEP_TIMEOUT_S}s): "
+                f"{e!r}(该轮可能被下次引擎续跑)")
+    except OSError as e:
         return f"abort 步失败: {e!r}"
+    tail = (proc.stderr or "").strip()[-_STDERR_TAIL_CHARS:] or "(stderr 空)"
+    if proc.returncode == _EXIT_ABORT_NO_ROUND:
+        return "无可中止任务(轮尚未落库)"  # 良性:没有任务就没有东西可续跑
+    if proc.returncode in (_EXIT_DB_LOCKED, 3, 137):
+        return (f"中止标记落库失败:abort 步 rc={proc.returncode}: {tail}"
+                "(该轮可能被下次引擎续跑)")
     if proc.returncode != 0:
-        return (f"abort 步 rc={proc.returncode}: "
-                f"{(proc.stderr or '').strip()[-_STDERR_TAIL_CHARS:] or '(stderr 空)'}")
+        return f"abort 步 rc={proc.returncode}: {tail}"
     return None
 
 
@@ -366,7 +390,12 @@ def spawn_round(
     """
     round_id = new_round_id(round_type)
     if _round_id_taken(round_id):
-        _wait_next_minute()
+        waited = _wait_next_minute(cancel_token=cancel_token)
+        if waited is not None:  # 等下一分钟期间点取消:引擎不拉起(#558 第二轮 S6)
+            _ops_store.append_ledger(
+                round_type, "—", "—",
+                f"admin 取消 round={round_id}:等待下一分钟期间取消,引擎未拉起")
+            return {"cancelled": True, "round": round_type}
         round_id = new_round_id(round_type)
         if _round_id_taken(round_id):
             _ops_store.append_ledger(
@@ -422,13 +451,19 @@ def spawn_round(
             # 改5)。SIGKILL 不以 proc.poll() 为前提:SIGTERM 后直接子进程可能
             # 已死而孙代仍撑管道,组号在组有成员时恒有效、组散则 ESRCH 零动作
             # (评审返工实测:sleep-tree-ignore 面,代理死+孙活,门 poll 会漏杀)。
-            # SIGKILL 后仍未收 = 取消后管道未关,记台账(spawn 线程阻塞在 read(),
-            # 本线程只负责留痕)。
+            # SIGKILL 后 30s 读循环仍未收口(done 未置)= 管道未关:本线程当场
+            # 记台账留痕(#558 第二轮 S1:主线程阻塞在 read() 永不返回,由它写
+            # 这行的话恰恰在该出现的场景永远写不出来);「不强制关管道」是有意
+            # 的(留痕不截断,本票不做强制关)。
             _sleep(_GROUP_KILL_GRACE_S)
             _signal_group(signal.SIGKILL)
             _sleep(max(0.0, _GROUP_READ_CAP_S - _GROUP_KILL_GRACE_S))
-            if proc.poll() is None:
+            if not done.is_set():
                 cancel_flags["pipe_stuck"] = True
+                _ops_store.append_ledger(
+                    round_type, "—", "—",
+                    f"admin 取消 round={round_id}:取消后 {_GROUP_READ_CAP_S}s 管道未关"
+                    "(组内仍有进程未随 SIGTERM/SIGKILL 退出)")
 
         done = threading.Event()
 
@@ -461,11 +496,8 @@ def spawn_round(
             watcher.join(timeout=5)
 
         if cancelled.is_set():
-            if cancel_flags.get("pipe_stuck"):
-                _ops_store.append_ledger(
-                    round_type, "—", "—",
-                    f"admin 取消 round={round_id}:取消后 {_GROUP_READ_CAP_S}s 管道未关"
-                    "(组内仍有进程未随 SIGTERM/SIGKILL 退出)")
+            # 「取消后 30s 管道未关」的台账行由看门狗当场写(#558 第二轮 S1)——
+            # 本线程能走到这里=管道已关,那个场景本线程看不见。
             # 取消收尾(#558 主会话令,评审记一笔 12):锁下标中止该轮——不标的话,
             # pi-durable 框架在下次任意引擎开库时把 running 改回 pending 续跑
             # (scheduler.js open 恢复语义),可能静默花真钱而页面显示已取消。
@@ -473,7 +505,7 @@ def spawn_round(
             abort_err = _abort_v2_round(round_id, env)
             note = f"admin 取消 round={round_id}(无轮次信封;已花用量未知,九裁决 9 留痕)"
             if abort_err is not None:
-                note += f";中止标记落库失败:{abort_err}"
+                note += f";{abort_err}"  # 后缀含良性/落库失败区分(#558 第二轮 S3)
             _ops_store.append_ledger(round_type, "—", "—", note)
             return {"cancelled": True, "round": round_type}
 
@@ -508,10 +540,15 @@ def spawn_round(
             return envelope
         return _infra(round_type, f"轮次信封形状非法(rc={rc}, ok={ok!r})")
     except BaseException:
-        # 异常逃生不留守孤儿 agent 链(整组杀,同取消路径;不以「直接子进程还
-        # 活着」为前提——代理先死时 getpgid/poll 门会退化成空操作,#558 建议
-        # 改4);看门狗守护线程照起,组里钉子进程也被 SIGKILL 兑底。
-        _signal_group(signal.SIGTERM)
+        # 异常逃生不留守孤儿 agent 链(整组杀,同取消路径);发信号门槛=
+        # returncode is None(#558 第二轮 S2:proc.wait() 已回收后再对组发信号,
+        # pid 可能已被复用、打中无关进程组——CPython Popen.send_signal 同门槛
+        # bpo-38630;「代理死但未回收」仍是 None,组杀照发);看门狗守护线程照起
+        # (组里钉子进程也被 SIGKILL 兑底);done 先置位——watcher 退出不再空转,
+        # 看门狗也不会把取消留痕行记到非取消路径头上。
+        if proc.returncode is None:
+            _signal_group(signal.SIGTERM)
+        done.set()
         threading.Thread(target=_sigkill_watchdog, daemon=True,
                          name="ops-round-sigkill-watchdog").start()
         raise
@@ -701,8 +738,8 @@ def _mark_round_failed(rd: Path, state: dict, reason: str) -> None:
 def _spawn_resume(round_id: str, *, on_log: Callable[[str], None] | None = None,
                   env: dict | None = None) -> dict:
     """拉起 pipeline.mjs resume <round_id>(boot 恢复专用;不经 IP_RADAR_OPS_AGENT_CMD
-    ——该覆盖面是轮次 spawn 契约 <round> <input> 形)。返回轮次信封(同 spawn_round
-    单行 JSON 契约;形状违背 → infra 兜底信封)。"""
+    ——该覆盖面是轮次 spawn 契约「命令体+轮号」一位形,#558 后无 input 位)。
+    返回轮次信封(同 spawn_round 单行 JSON 契约;形状违背 → infra 兜底信封)。"""
     argv = _RESUME_ARGV_HEAD + [round_id]
     try:
         proc = subprocess.Popen(
