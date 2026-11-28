@@ -34,6 +34,9 @@ WATCHED = frozenset({
 # 指向注册表模块的常见根名;根不在此列(如 self/cls/局部对象)不算
 REGISTRY_ROOTS = frozenset({"reg", "_registry", "registry", "_ipdb_registry",
                             "reg_mod"})
+# 已改名、没留别名的旧私名:读或写都算借道
+RETIRED = frozenset({"_enabled_sources", "_db_loaded", "_find_source",
+                     "_source_info", "_valve"})
 # 裸名重绑定只盯状态全局:别的模块里局部变量恰好叫 sources 是合法命名
 WATCHED_STATE = frozenset({"_sources", "_disabled", "_PRIVATE", "_strategies"})
 
@@ -42,7 +45,13 @@ def _production_files():
     files = [BACKEND / "main.py"]
     files += sorted(p for p in (BACKEND / "ipdb").rglob("*.py")
                     if p.name != "_registry.py")
-    return [p for p in files if p.exists()]
+    # 主会话补(2026-11-29):以子进程方式跑的脚本不在上面两面里——
+    # scripts/fusion_replay_gate.py:303 读旧私名 reg._enabled_sources(),
+    # 进程内测试全绿,CI 的 core 逐文件跑它才红(AttributeError → rc 1)。
+    for d in (BACKEND / "scripts", BACKEND.parent / "scripts"):
+        if d.exists():
+            files += sorted(d.rglob("*.py"))
+    return [p for p in files if p.exists() and "tests" not in p.parts]
 
 
 def _root_name(node):
@@ -61,6 +70,11 @@ def _bypass_offenders(tree):
                 else [node.target]
         elif isinstance(node, ast.AnnAssign):
             targets = [node.target]
+        # 读旧私名同样算借道(主会话补,2026-11-29):改名没留别名,读到即
+        # AttributeError;fusion_replay_gate.py 那次就是读
+        if (isinstance(node, ast.Attribute) and node.attr in RETIRED
+                and _root_name(node.value) in REGISTRY_ROOTS):
+            out.append((node.lineno, f"读已改名的私名 {node.attr}(走公开门)"))
         for t in targets:
             if isinstance(t, ast.Name) and t.id in WATCHED_STATE:
                 out.append((node.lineno, f"重绑定全局名 {t.id}"))
@@ -102,6 +116,7 @@ def test_watchlist_catches_synthetic_bypass():
         "reg._sources = []\n",
         "_registry._disabled = frozenset()\n",
         "x = _registry._PRIVATE\n_PRIVATE = ()\n",
+        "for s in reg._enabled_sources():\n    pass\n",
         "monkeypatch.setattr(reg, '_strategies', {})\n",
         "setattr(_registry, 'enabled_sources', lambda: [])\n",
     ]
