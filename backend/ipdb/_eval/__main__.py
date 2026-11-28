@@ -260,14 +260,14 @@ def _real_registry():
 
     def toggle(name, enabled):
         # in-memory only — NEVER reg.set_source_enabled (which persists).
-        # 必须重赋值而非 .add/.discard 原地改(与 set_source_enabled 同款):
+        # 必须整表替换而非原地 .add/.discard(set_disabled 同款,#555):
         # registry 身份键控缓存(_enabled_cache/_org_hooks_cache,Task 4)按
         # _disabled 对象身份失效,原地改会让消融 baseline/candidate 恒同、
         # 指标静默全零(终审 Critical-1,2026-10-11)。
         if enabled:
-            reg._disabled = reg._disabled - {name}
+            reg.set_disabled(reg.disabled_names() - {name})
         else:
-            reg._disabled = reg._disabled | {name}
+            reg.set_disabled(reg.disabled_names() | {name})
 
     from types import SimpleNamespace
     # 恒禁用红线(spec 2026-11-02 §3):eval_excluded 源从评估面源清单剥离。
@@ -275,10 +275,10 @@ def _real_registry():
     # demand/model suite)不看 registry 禁用态,单靠 toggle 拦不住 —— 在此
     # 单一choke point 剥离;禁用面对象经 eval_excluded_sources 透出
     # (记分卡行/注脚/拒跑集仍可用,不丢谱系信息)。
-    _excluded = [s for s in reg._sources if getattr(s, "eval_excluded", False)]
+    _excluded = [s for s in reg.sources() if getattr(s, "eval_excluded", False)]
     _excluded_names = {s.name for s in _excluded}
     return SimpleNamespace(
-        sources=[s for s in reg._sources if s.name not in _excluded_names],
+        sources=[s for s in reg.sources() if s.name not in _excluded_names],
         eval_excluded_sources=_excluded,
         load_db=reg.load_db,
         lookup=lookup,

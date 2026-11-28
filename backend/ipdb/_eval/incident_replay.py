@@ -163,7 +163,7 @@ def replay_dns114_false_corroboration() -> dict:
 def replay_aggregator_derived_reversal() -> dict:
     """映射推断「聚合器≈纯回声」被实测排他率推翻 → 翻案后的机制防线。
 
-    防线三件:①聚合器运行时入 DERIVED_SOURCES(_registry.
+    防线三件:①聚合器运行时入 DERIVED_SOURCES(registry 的
     _apply_derived_sources 按源类 derived=True 灌装,派生不双计由此
     生效);②排他率探针对照闸(对照源池命中不足即 ABORT,不出数字
     ——防假零,2026-10-10 判例);③discover 门表 REJECT 须附实测排他
@@ -207,7 +207,7 @@ def replay_aggregator_derived_reversal() -> dict:
         "aggregator-derived-reversal",
         "聚合器派生指控被映射推断当独立源计(或被推断当纯回声拒收),"
         "2026-10-18 实测排他率双翻案:malicious-ip 82.7%/ziyadnz 44.7%",
-        "_registry._apply_derived_sources(derived=True 灌装)+ _logodds."
+        "registry 的 _apply_derived_sources(derived=True 灌装)+ _logodds."
         "dedup_lineage + _eval/exclusive.py 对照闸;门表实测律在 ops "
         "discover SKILL(人环节)",
         checks)

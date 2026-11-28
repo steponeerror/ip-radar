@@ -13,40 +13,40 @@ def _fake(name):
 @pytest.fixture(autouse=True)
 def _reset_disabled(monkeypatch):
     """Each test starts with nothing disabled and a clean source list."""
-    monkeypatch.setattr(reg, "_disabled", set())
+    reg.set_disabled(set())
     yield
 
 
 def test_is_enabled_defaults_true(monkeypatch):
-    monkeypatch.setattr(reg, "_sources", [_fake("a"), _fake("b")])
+    reg.install_sources([_fake("a"), _fake("b")])
     assert reg.is_enabled("a") is True
     assert reg.is_enabled("b") is True
 
 
 def test_enabled_sources_filters_disabled(monkeypatch):
-    monkeypatch.setattr(reg, "_sources", [_fake("a"), _fake("b"), _fake("c")])
-    monkeypatch.setattr(reg, "_disabled", {"b"})
-    names = [s.name for s in reg._enabled_sources()]
+    reg.install_sources([_fake("a"), _fake("b"), _fake("c")])
+    reg.set_disabled({"b"})
+    names = [s.name for s in reg.enabled_sources()]
     assert names == ["a", "c"]
 
 
 def test_enabled_sources_memo_identity_and_invalidation(monkeypatch):
-    """Task 4(grill 候选5):_enabled_sources 按对象身份 memo(lookup
+    """Task 4(grill 候选5):enabled_sources 按对象身份 memo(lookup
     热路径每查重建 list comprehension ×2 实测 2.73µs×2);PATCH
     enable/disable 重新赋值 _disabled 换对象 → 缓存即刻失效重算,
     allowed 过滤(resolve_allowed 走同名抽取)不得见到旧名单。
     """
-    monkeypatch.setattr(reg, "_sources", [_fake("a"), _fake("b"), _fake("c")])
-    monkeypatch.setattr(reg, "_disabled", set())
-    first = reg._enabled_sources()
+    reg.install_sources([_fake("a"), _fake("b"), _fake("c")])
+    reg.set_disabled(set())
+    first = reg.enabled_sources()
     assert [s.name for s in first] == ["a", "b", "c"]
-    assert reg._enabled_sources() is first   # memo 命中同对象(旧实现新 list 即红)
-    monkeypatch.setattr(reg, "_disabled", {"b"})   # PATCH disable 语义:换对象
-    again = reg._enabled_sources()
+    assert reg.enabled_sources() is first   # memo 命中同对象(旧实现新 list 即红)
+    reg.set_disabled({"b"})   # PATCH disable 语义:换对象
+    again = reg.enabled_sources()
     assert again is not first
     assert [s.name for s in again] == ["a", "c"]
-    monkeypatch.setattr(reg, "_disabled", set())   # PATCH enable 回来
-    names = [s.name for s in reg._enabled_sources()]
+    reg.set_disabled(set())   # PATCH enable 回来
+    names = [s.name for s in reg.enabled_sources()]
     assert names == ["a", "b", "c"]
 
 
@@ -78,8 +78,8 @@ def test_lookup_skips_disabled_source(monkeypatch):
 
     enabled_src = FakeSrc("ipinfo_lite")
     disabled_src = FakeSrc("iptoasn")
-    monkeypatch.setattr(reg, "_sources", [enabled_src, disabled_src])
-    monkeypatch.setattr(reg, "_disabled", {"iptoasn"})
+    reg.install_sources([enabled_src, disabled_src])
+    reg.set_disabled({"iptoasn"})
 
     reg.lookup("1.2.3.4")
 
@@ -101,8 +101,8 @@ def test_get_status_counts_only_enabled(monkeypatch):
         cls.health = health
         return cls()
 
-    monkeypatch.setattr(reg, "_sources", [mk("ipinfo_lite", 100), mk("iptoasn", 50)])
-    monkeypatch.setattr(reg, "_disabled", {"iptoasn"})
+    reg.install_sources([mk("ipinfo_lite", 100), mk("iptoasn", 50)])
+    reg.set_disabled({"iptoasn"})
     status = reg.get_status()
     # ipinfo_lite is geo_asn (scalar); iptoasn disabled so excluded everywhere
     assert status["total_records"] == 100
@@ -121,8 +121,8 @@ def test_list_sources_includes_disabled_with_flag(tmp_path, monkeypatch):
         authoritative_for = ["country_code"]
 
     src = ListSrc(data_dir=tmp_path)
-    monkeypatch.setattr(reg, "_sources", [src])
-    monkeypatch.setattr(reg, "_disabled", set())
+    reg.install_sources([src])
+    reg.set_disabled(set())
 
     info_list = reg.list_sources()
     assert len(info_list) == 1
@@ -137,13 +137,13 @@ def test_list_sources_includes_disabled_with_flag(tmp_path, monkeypatch):
     assert "health" in info and "record_count" in info["health"]
 
     # Disable it; list_sources still includes it, now flagged disabled.
-    monkeypatch.setattr(reg, "_disabled", {"ipinfo_lite"})
+    reg.set_disabled({"ipinfo_lite"})
     info = reg.list_sources()[0]
     assert info["enabled"] is False
 
 
 def test_set_enabled_unknown_name_raises(monkeypatch):
-    monkeypatch.setattr(reg, "_sources", [_fake("a")])
+    reg.install_sources([_fake("a")])
     with pytest.raises(ValueError):
         reg.set_source_enabled("nope", True)
 
@@ -156,8 +156,8 @@ def test_disable_persists_and_flags(tmp_path, monkeypatch):
             return SourceHealth(name="ipinfo_lite", loaded=True, record_count=0,
                                 last_updated=None, is_stale=False)
 
-    monkeypatch.setattr(reg, "_sources", [Src()])
-    monkeypatch.setattr(reg, "_disabled", set())
+    reg.install_sources([Src()])
+    reg.set_disabled(set())
     monkeypatch.setenv("SOURCE_STATE_PATH", str(tmp_path / "state.json"))
 
     info = reg.set_source_enabled("ipinfo_lite", False)
@@ -186,8 +186,8 @@ def test_enable_enqueues_rebuild_and_clears_disabled(tmp_path, monkeypatch):
             return SourceHealth(name="ipinfo_lite", loaded=True, record_count=0,
                                 last_updated=None, is_stale=False)
 
-    monkeypatch.setattr(reg, "_sources", [Src()])
-    monkeypatch.setattr(reg, "_disabled", {"ipinfo_lite"})
+    reg.install_sources([Src()])
+    reg.set_disabled({"ipinfo_lite"})
     monkeypatch.setenv("SOURCE_STATE_PATH", str(tmp_path / "state.json"))
     monkeypatch.setattr(reg.manager, "enqueue_one",
                         lambda n: enqueued.append(n) or type("T", (), {"to_dict": staticmethod(lambda: {})})())
@@ -200,7 +200,7 @@ def test_enable_enqueues_rebuild_and_clears_disabled(tmp_path, monkeypatch):
 
 
 def _stub_source(name, enabled=True):
-    """与 _registry._source_info 同构的最小桩(响应契约校验不得因桩缺键炸)。"""
+    """与 _registry.source_info 同构的最小桩(响应契约校验不得因桩缺键炸)。"""
     return {
         "name": name, "enabled": enabled, "category": "geo_asn",
         "archetype": "offline", "fields": ["country"], "reliability": 0.5,

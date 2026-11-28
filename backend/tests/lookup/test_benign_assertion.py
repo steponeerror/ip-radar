@@ -32,7 +32,7 @@ def infra(tmp_path):
 def _lookup_with(monkeypatch, sources):
     import ipdb._registry as reg
     from ipdb._registry import lookup
-    monkeypatch.setattr(reg, "_sources", sources)
+    reg.install_sources(sources)
     return lookup
 
 
@@ -89,9 +89,9 @@ def test_benign_assertion_leaves_conf_bit_identical(monkeypatch, infra):
     scalar = FakeScalarSource()
     tf = FakeThreatSource("tweetfeed", "other", verdict="malicious",
                           reliability=0.5)
-    monkeypatch.setattr(reg, "_sources", [scalar, tf])
+    reg.install_sources([scalar, tf])
     without = lookup("223.5.5.5")
-    monkeypatch.setattr(reg, "_sources", [scalar, tf, infra])
+    reg.install_sources([scalar, tf, infra])
     with_benign = lookup("223.5.5.5")
 
     ca0 = without.classifications["other"]

@@ -49,8 +49,8 @@ def _judged(d: dict) -> dict:
 
 def _public_enabled_names():
     from ipdb import _registry
-    return frozenset(s.name for s in _registry._enabled_sources()
-                     if s.name not in _registry._PRIVATE)
+    return frozenset(s.name for s in _registry.enabled_sources()
+                     if s.name not in _registry.private_source_names())
 
 
 def collect(args) -> int:
@@ -113,7 +113,7 @@ def compare(args) -> int:
     records = list(sample)
     load_db()
     now = {s.name: [read_ptr(s._lmdb_base), read_ptr(s._lmdb6_base)]
-           for s in _registry._enabled_sources()}
+           for s in _registry.enabled_sources()}
     stale = sorted(n for n, e in sample.head["epochs"].items() if now.get(n) != e)
     if stale:
         print("纪元变了,样本作废,两步都要重跑: " + ", ".join(stale),

@@ -1,15 +1,17 @@
 """#495 流式协议机读契约:事件形状只写一份,前后端对拍,GET 对 row.result。
 
-后端协议面 = backend/main.py 的三个事件构造函数(_row_event/_progress_event/
-_done_event;键集与键序的单一出处,#495 之前 done 字面量在 8 处各写一遍);
+后端协议面 = backend/ipdb/_stream.py 的三个事件构造函数(_row_event/
+_progress_event/_done_event;键集与键序的单一出处,#495 之前 done 字面量
+在 8 处各写一遍,#533 自 main.py 迁入);
 前端对侧声明 = frontend/src/api.ts 的 `type StreamEvent`。任何一边改形状、
-或在 main.py 重新手写事件字典字面量,这里红。另对拍 GET /api/lookup/{ip}
-响应顶层键集与流 row.result 顶层键集(同形红线:LookupResultOut docstring
-承诺「与 POST /api/query/stream 每行同构」,test_openapi_contract.py::
-TestFieldOutShape 是同一红线的字段级版本),差异只能来自写明理由的豁免表。
+或在 main.py / ipdb/_stream.py 重新手写事件字典字面量,这里红。另对拍
+GET /api/lookup/{ip} 响应顶层键集与流 row.result 顶层键集(同形红线:
+LookupResultOut docstring 承诺「与 POST /api/query/stream 每行同构」,
+test_openapi_contract.py::TestFieldOutShape 是同一红线的字段级版本),
+差异只能来自写明理由的豁免表。
 
-start 事件不设构造函数(全仓单点发射,main.py 查询入口一处),其键集直接
-从 main.py 的 AST 字面量读 —— 单点漂移照样红。
+start 事件不设构造函数(全仓单点发射,_stream.py 查询入口一处),其键集
+直接从 _stream.py 的 AST 字面量读 —— 单点漂移照样红。
 """
 import ast
 import json
@@ -23,12 +25,14 @@ from fastapi.testclient import TestClient
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 import main
+import ipdb._stream as stream_mod
 from ipdb._errors import ErrorCode
 from conftest import SAME_ORIGIN
 
 FRONTEND_API_TS = (Path(__file__).resolve().parents[3]
                    / "frontend" / "src" / "api.ts")
 MAIN_PY = Path(main.__file__).resolve()
+STREAM_PY = Path(stream_mod.__file__).resolve()
 
 EVENT_TYPES = ("start", "row", "progress", "done")
 CONSTRUCTOR_NAMES = ("_row_event", "_progress_event", "_done_event")
@@ -46,30 +50,30 @@ GET_VS_ROW_EXEMPTIONS: dict[str, str] = {}
 # ── 后端构造函数键集 ────────────────────────────────────────────────
 
 def test_backend_row_progress_key_sets():
-    assert set(main._row_event(0, {})) == {"type", "idx", "result"}
-    assert set(main._progress_event(0, 0)) == {"type", "done", "total"}
+    assert set(stream_mod._row_event(0, {})) == {"type", "idx", "result"}
+    assert set(stream_mod._progress_event(0, 0)) == {"type", "done", "total"}
 
 
 def test_backend_done_success_key_set():
     """成功 done 恰三键。ipv6_unsupported 从构造函数摘掉 = 本用例红 +
     前后端对拍红(变异①的双判据)。"""
-    assert set(main._done_event(0, 0)) == {
+    assert set(stream_mod._done_event(0, 0)) == {
         "type", "invalid_lines", "ipv6_unsupported"}
-    assert "error" not in main._done_event(0, 0)
+    assert "error" not in stream_mod._done_event(0, 0)
 
 
 def test_backend_done_error_variant_carries_code():
     """出错 done 一定带 error + code,且追加在基础键之后
     (键序 = 旧手写字面量,orjson 输出字节不变)。只给一个必须拒绝
     (评审建议 3,2026-11-27)。"""
-    evt = main._done_event(0, 0, error="boom", code=ErrorCode.internal.value)
+    evt = stream_mod._done_event(0, 0, error="boom", code=ErrorCode.internal.value)
     assert list(evt) == ["type", "invalid_lines", "ipv6_unsupported",
                          "error", "code"]
     assert evt["code"] == ErrorCode.internal.value
     with pytest.raises(ValueError):
-        main._done_event(0, 0, error="x")
+        stream_mod._done_event(0, 0, error="x")
     with pytest.raises(ValueError):
-        main._done_event(0, 0, code="internal")
+        stream_mod._done_event(0, 0, code="internal")
 
 
 # ── 前端 StreamEvent 解析 ──────────────────────────────────────────
@@ -119,8 +123,8 @@ def test_parser_unions_same_type_branches_and_rejects_nesting():
 
 
 def _start_literal_keys() -> set[str]:
-    """start 事件键集,从 main.py 源码的 AST 字面量里读(单点发射)。"""
-    tree = ast.parse(MAIN_PY.read_text(encoding="utf-8"))
+    """start 事件键集,从 ipdb/_stream.py 源码的 AST 字面量里读(单点发射)。"""
+    tree = ast.parse(STREAM_PY.read_text(encoding="utf-8"))
     for node in ast.walk(tree):
         if not isinstance(node, ast.Dict):
             continue
@@ -131,19 +135,19 @@ def _start_literal_keys() -> set[str]:
                         if isinstance(kk, ast.Constant)}
                 assert all(isinstance(x, str) for x in keys)
                 return keys  # type: ignore[return-value]
-    raise AssertionError("main.py 里找不到 start 事件字面量")
+    raise AssertionError("ipdb/_stream.py 里找不到 start 事件字面量")
 
 
 def _backend_event_keys() -> dict[str, set[str]]:
     """后端各事件键集。done 取成功+出错两变体的并集:前端 done 一支同时
     描述两种形状(出错键可选声明),对拍口径 = 全键面。"""
-    done_keys = (set(main._done_event(0, 0))
-                 | set(main._done_event(0, 0, error="x",
-                                        code=ErrorCode.internal.value)))
+    done_keys = (set(stream_mod._done_event(0, 0))
+                 | set(stream_mod._done_event(0, 0, error="x",
+                                              code=ErrorCode.internal.value)))
     return {
         "start": _start_literal_keys(),
-        "row": set(main._row_event(0, {})),
-        "progress": set(main._progress_event(0, 0)),
+        "row": set(stream_mod._row_event(0, {})),
+        "progress": set(stream_mod._progress_event(0, 0)),
         "done": done_keys,
     }
 
@@ -167,33 +171,40 @@ def test_frontend_backend_parity():
 # ── main.py 事件字面量单出口 ────────────────────────────────────────
 
 def test_no_handwritten_event_literals_outside_constructors():
-    """main.py 里 {"type": "done"/"row"/"progress"} 字典字面量只许出现在
-    三个构造函数定义体内;别处手写 = 单出口破约,报行号(变异③判据)。"""
-    tree = ast.parse(MAIN_PY.read_text(encoding="utf-8"))
-    spans = [(n.lineno, n.end_lineno) for n in ast.walk(tree)
-             if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
-             and n.name in CONSTRUCTOR_NAMES]
-    assert len(spans) == 3, f"事件构造函数应有且仅有三个: {spans}"
-    offenders = []
-    for node in ast.walk(tree):
-        type_pairs = []
-        if isinstance(node, ast.Dict):
-            type_pairs = [(v.value, ) for k, v in zip(node.keys, node.values)
-                          if isinstance(k, ast.Constant) and k.value == "type"
-                          and isinstance(v, ast.Constant)]
-        elif (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
-                and node.func.id == "dict"):
-            # dict(type="done", …) 同样破约(评审建议 5;ast.Call 不在
-            # ast.Dict 扫描面里)。不扫 backend/ipdb/*.py:_tasks 的 SSE
-            # done 是另一套协议,留给「协议搬出 main.py」那张票。
-            type_pairs = [(kw.value.value, ) for kw in node.keywords
-                          if kw.arg == "type"
-                          and isinstance(kw.value, ast.Constant)]
-        for (tval, ) in type_pairs:
-            if (tval in FORBIDDEN_TYPES
-                    and not any(lo <= node.lineno <= hi for lo, hi in spans)):
-                offenders.append((node.lineno, tval))
-    assert not offenders, f"main.py 手写事件字面量(行号, 类型): {offenders}"
+    """ipdb/_stream.py 里 {"type": "done"/"row"/"progress"} 字典字面量只许
+    出现在三个构造函数定义体内;main.py 里则一处都不许有(#533 协议已
+    整体迁出);别处手写 = 单出口破约,报行号(变异③判据)。_tasks 的
+    SSE done 是另一套协议,不在扫描面。"""
+    for src_path, constructor_spans_allowed in ((STREAM_PY, True),
+                                                (MAIN_PY, False)):
+        tree = ast.parse(src_path.read_text(encoding="utf-8"))
+        spans = []
+        if constructor_spans_allowed:
+            spans = [(n.lineno, n.end_lineno) for n in ast.walk(tree)
+                     if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+                     and n.name in CONSTRUCTOR_NAMES]
+            assert len(spans) == 3, f"事件构造函数应有且仅有三个: {spans}"
+        offenders = []
+        for node in ast.walk(tree):
+            type_pairs = []
+            if isinstance(node, ast.Dict):
+                type_pairs = [(v.value, ) for k, v in zip(node.keys, node.values)
+                              if isinstance(k, ast.Constant) and k.value == "type"
+                              and isinstance(v, ast.Constant)]
+            elif (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+                    and node.func.id == "dict"):
+                # dict(type="done", …) 同样破约(评审建议 5;ast.Call 不在
+                # ast.Dict 扫描面里)。
+                type_pairs = [(kw.value.value, ) for kw in node.keywords
+                              if kw.arg == "type"
+                              and isinstance(kw.value, ast.Constant)]
+            for (tval, ) in type_pairs:
+                if (tval in FORBIDDEN_TYPES
+                        and not any(lo <= node.lineno <= hi
+                                    for lo, hi in spans)):
+                    offenders.append((node.lineno, tval))
+        assert not offenders, (
+            f"{src_path} 手写事件字面量(行号, 类型): {offenders}")
 
 
 # ── GET /api/lookup/{ip} 对流 row.result ───────────────────────────

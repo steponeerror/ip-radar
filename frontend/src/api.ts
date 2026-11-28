@@ -196,8 +196,8 @@ export interface Progress {
 }
 
 // /api/query/stream 与 /api/upload/stream 的 NDJSON 事件面(backend 流式
-// 查询协议;字段见 readStream 消费处)。键集与 backend/main.py 的事件
-// 构造函数(_row_event/_progress_event/_done_event,#495)由机读契约
+// 查询协议;字段见 readStream 消费处)。键集与 backend/ipdb/_stream.py 的事件
+// 构造函数(_row_event/_progress_event/_done_event,#495,#533 迁入)由机读契约
 // 对拍:backend/tests/core/test_stream_contract.py。
 type StreamEvent =
   | { type: "start"; total: number }
@@ -397,7 +397,7 @@ export interface SourceHealth {
   last_updated: string | null;
   is_stale: boolean;
   error: string | null;
-  // T6 告警诊断对(backend _registry._source_info 合并,_alerts 近 90d 间隔
+  // T6 告警诊断对(backend _registry source_info 合并,_alerts 近 90d 间隔
   // 中位数):content_age_h = now - 原始文件 mtime(小时);observed_interval_h
   // = 实测更新节奏(小时)。null = 无文件 / 事件 <5 条 / 读取失败(后端
   // 永不让 /api/sources 500)。content_age_h 可为负(时钟回拨/未来 mtime),
@@ -405,7 +405,7 @@ export interface SourceHealth {
   content_age_h: number | null;
   observed_interval_h: number | null;
   // 配置刷新周期(scheduler 档位:stale_days<=1 → 12h,否则 stale_days×24h;
-  // backend _registry._source_info 经 _scheduler._period_of 换算)。更新列第二
+  // backend _registry source_info 经 _scheduler._period_of 换算)。更新列第二
   // 段渲染此值(2026-10-15 裁决:实测中位数退告警侧,observed_interval_h 仍随
   // payload 下发但仅诊断用)。可选键:旧 payload 无此键 → 展示层按 null 出 "—"。
   refresh_period_h?: number | null;

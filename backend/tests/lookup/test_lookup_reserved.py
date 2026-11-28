@@ -20,7 +20,7 @@ class _ProbeSource:
 
 
 def test_lookup_reserved_returns_is_reserved_without_querying(monkeypatch):
-    monkeypatch.setattr(reg, "_sources", [_ProbeSource()])
+    reg.install_sources([_ProbeSource()])
     result = reg.lookup("10.0.0.1")
     assert result.is_reserved is True
     assert result.classifications == {}
@@ -28,7 +28,7 @@ def test_lookup_reserved_returns_is_reserved_without_querying(monkeypatch):
 
 
 def test_lookup_reserved_serializes_flag(monkeypatch):
-    monkeypatch.setattr(reg, "_sources", [_ProbeSource()])
+    reg.install_sources([_ProbeSource()])
     assert reg.lookup("192.168.1.1").to_dict()["is_reserved"] is True
 
 
@@ -41,6 +41,6 @@ def test_lookup_public_ip_still_queries_source(monkeypatch):
             called["n"] += 1
             return {}
 
-    monkeypatch.setattr(reg, "_sources", [_CountingSource()])
+    reg.install_sources([_CountingSource()])
     reg.lookup("8.8.8.8")
     assert called["n"] == 1

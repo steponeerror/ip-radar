@@ -38,7 +38,7 @@ def test_guard_does_not_restat_files_on_repeated_lookups(monkeypatch, tmp_path):
     f = tmp_path / "data.bin"
     f.write_text("x")
     src = _StatSource(f)
-    monkeypatch.setattr(reg, "_sources", [src])
+    reg.install_sources([src])
 
     reg.lookup("8.8.8.8")            # prime (first lookup may stat)
     src.stats = 0
@@ -57,11 +57,11 @@ def test_guard_restats_after_source_set_changes(monkeypatch, tmp_path):
     f = tmp_path / "data.bin"
     f.write_text("x")
     src = _StatSource(f)
-    monkeypatch.setattr(reg, "_sources", [src])
+    reg.install_sources([src])
     reg.lookup("8.8.8.8")            # prime + cache
 
     src.stats = 0
-    monkeypatch.setattr(reg, "_sources", [src])  # new list object identity
+    reg.install_sources([src])  # new list object identity
     reg.lookup("8.8.8.8")
     assert src.stats >= 1, (
         "guard failed to recompute loaded-state after _sources changed identity")

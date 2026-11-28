@@ -13,7 +13,7 @@ from ipdb._types import LookupResult, SourceHealth
 
 class _ProbeSource:
     """reserved IP 绝不能到达 source.query(v4 先例同款)。health.loaded=True
-    使 _db_loaded() 通过,无需真实数据目录。"""
+    使 db_loaded() 通过,无需真实数据目录。"""
     name = "probe"
     fields = ("is_malicious",)
     reliability = 0.5
@@ -48,7 +48,7 @@ def v6_db(tmp_path, monkeypatch):
     for e in envs:
         e.close()
     monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path))
-    monkeypatch.setattr(_registry, "_sources", _registry._discover_sources(tmp_path))
+    _registry.install_sources(_registry._discover_sources(tmp_path))
     _registry.load_db()
     monkeypatch.setattr(_registry, "load_db", lambda: None)
 
@@ -84,7 +84,7 @@ def test_v4_path_unchanged(v6_db):
 def test_v6_reserved_short_circuits(bad, monkeypatch):
     """v6 bogon 纯 stdlib:is_global=False 或 multicast → reserved,源不触达。
     2001:db8::1(文档段)与 2002:c000:204::1(6to4)是 spec 2026-08-23 §4.2 钉死的 quirk。"""
-    monkeypatch.setattr(reg, "_sources", [_ProbeSource()])
+    reg.install_sources([_ProbeSource()])
     r = reg.lookup(bad)
     assert r.is_reserved is True
     assert r.error is None
@@ -120,7 +120,7 @@ def test_v6_quirk_6to4_is_reserved():
 
 def test_v6_invalid_format_is_error(monkeypatch):
     """畸形 v6 串走 error 分支(与 v4 同构),非 crash。"""
-    monkeypatch.setattr(reg, "_sources", [_ProbeSource()])
+    reg.install_sources([_ProbeSource()])
     r = reg.lookup("2001:db8::zz")
     assert r.error == "invalid IP format"
     assert r.is_reserved is False
@@ -186,7 +186,7 @@ def test_sources_needing_rebuild_plural_ignites_on_missing_v6_ptr(
     src._reader.close()
     src._reader = None
     src.load()
-    monkeypatch.setattr(reg, "_sources", [src])
+    reg.install_sources([src])
     assert reg.sources_needing_rebuild() == ["q3p"]   # I1:复数版点燃
     src.rebuild()
     assert reg.sources_needing_rebuild() == []        # 重建后安静
@@ -224,8 +224,8 @@ def test_get_status_has_covered_v6_nets_key(tmp_path, monkeypatch):
     src = _S(tmp_path)
     (tmp_path / "g.csv").write_text("x\n")
     src.rebuild()
-    monkeypatch.setattr(_registry, "_sources", [src])
-    monkeypatch.setattr(_registry, "_disabled", set())
+    _registry.install_sources([src])
+    _registry.set_disabled(set())
     st = _registry.get_status()
     assert "covered_v6_nets" in st and st["covered_v6_nets"] == 1
     assert st["total_records"] == src._count      # v4 计数语义不变
