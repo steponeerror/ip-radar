@@ -161,8 +161,8 @@ def _fake_registry(monkeypatch):
     import ipdb._registry as reg
 
     def install(blocklist, asn):
-        monkeypatch.setattr(reg, "_sources", [_FakeSource(asn), blocklist])
-        monkeypatch.setattr(reg, "_strategies", {
+        reg.install_sources([_FakeSource(asn), blocklist])
+        reg.swap_strategies({
             "country_code": _FakeFactual("N/A"),
             "city": _FakeFactual("N/A"),
             "asn": _FakeFactual(0),

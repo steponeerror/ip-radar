@@ -308,7 +308,7 @@ class _Result:
 
 def _install_registry(monkeypatch, fn):
     import ipdb._registry as reg
-    monkeypatch.setattr(reg, "_sources", [])
+    reg.install_sources([])
     monkeypatch.setattr(reg, "load_db", lambda: None)
     monkeypatch.setattr(reg, "lookup",
                         lambda ip, allowed_sources=None, *, asof=None:

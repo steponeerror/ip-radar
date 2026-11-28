@@ -41,7 +41,7 @@ class TestErrorEnvelope:
         self._orig_episode = main._cold_gate.episode
         main._cold_gate.deadline = math.inf
         main._cold_gate.episode = False
-        self._p_loaded = patch("ipdb._registry._db_loaded", return_value=True)
+        self._p_loaded = patch("ipdb._registry.db_loaded", return_value=True)
         self._p_building = patch.object(main._cold_gate, "coverage_building",
                                         return_value=False)
         self._p_loaded.start()
@@ -123,7 +123,7 @@ class TestErrorEnvelope:
     def test_warming_503_envelope(self):
         """warming 语义码 + retry_after,X-IPRadar-Reason 头保留。"""
         self._p_loaded.stop()  # 本测需要真实门判定:关掉 setup 的 pass 补丁
-        with patch("ipdb._registry._db_loaded", return_value=False):
+        with patch("ipdb._registry.db_loaded", return_value=False):
             r = self.client.get("/api/lookup/8.8.8.8")
         assert r.status_code == 503
         body = r.json()["error"]
@@ -132,7 +132,7 @@ class TestErrorEnvelope:
         assert r.headers["x-ipradar-reason"] == "warming"
 
     def test_no_sources_503_envelope(self):
-        with patch("ipdb._registry._enabled_sources", return_value=[]):
+        with patch("ipdb._registry.enabled_sources", return_value=[]):
             r = self.client.get("/api/lookup/8.8.8.8")
         assert r.status_code == 503
         body = r.json()["error"]

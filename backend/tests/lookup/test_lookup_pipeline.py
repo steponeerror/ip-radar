@@ -115,7 +115,7 @@ class TestLookupPipelineIntegration:
         #  去重语义在 test_corroboration.py 单测覆盖)
 
         sources = [scalar, tf, otx]
-        monkeypatch.setattr(reg, "_sources", sources)
+        reg.install_sources(sources)
         # Use real strategies (not fakes) so merge code runs for real
 
     def test_lookup_returns_full_pipeline_result(self):
@@ -150,7 +150,7 @@ class TestLookupPipelineIntegration:
         tf = FakeThreatSource("threatfox", "scanner", verdict="malicious",
                               reliability=0.85)
         monkeypatch = pytest.MonkeyPatch()
-        monkeypatch.setattr(reg, "_sources", [scalar, tf])
+        reg.install_sources([scalar, tf])
 
         r = lookup("1.2.3.4")
         assert "scanner" in r.classifications
@@ -170,7 +170,7 @@ class TestLookupPipelineIntegration:
                               reliability=0.80)
 
         monkeypatch = pytest.MonkeyPatch()
-        monkeypatch.setattr(reg, "_sources", [scalar, tf, px])
+        reg.install_sources([scalar, tf, px])
 
         r = lookup("1.2.3.4")
         assert "c2-server" in r.classifications
@@ -193,7 +193,7 @@ class TestLookupPipelineIntegration:
                                   verdict="benign", reliability=0.60)
 
         monkeypatch = pytest.MonkeyPatch()
-        monkeypatch.setattr(reg, "_sources", [scalar, tf, benign])
+        reg.install_sources([scalar, tf, benign])
 
         r = lookup("1.2.3.4")
         ca = r.classifications["c2-server"]
@@ -209,7 +209,7 @@ class TestLookupPipelineIntegration:
         scalar = FakeScalarSource()
         asset = FakeAssetSource()
         monkeypatch = pytest.MonkeyPatch()
-        monkeypatch.setattr(reg, "_sources", [scalar, asset])
+        reg.install_sources([scalar, asset])
 
         r = lookup("1.2.3.4")
         # Asset collected

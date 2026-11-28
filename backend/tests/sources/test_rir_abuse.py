@@ -293,8 +293,8 @@ def test_org_name_full_chain_to_merged_field(monkeypatch, tmp_path):
     src.rebuild()
     from ipdb import _registry
     import ipdb._merge as _merge
-    monkeypatch.setattr(_registry, "_sources", [src])
-    monkeypatch.setattr(_registry, "_disabled", set())
+    _registry.install_sources([src])
+    _registry.set_disabled(set())
     monkeypatch.setattr(_merge, "SOURCE_RELIABILITY", {"rir_abuse": 0.85})
     lr = _registry.lookup("45.145.0.1")
     assert lr.org_name.value == "Example Telecom BV"

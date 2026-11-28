@@ -58,12 +58,12 @@ def scoped_registry(monkeypatch):
         def query(self, ip):
             return {"country_code": self._country}
 
-    monkeypatch.setattr(reg, "_sources", [
+    reg.install_sources([
         FakeSource("pub_a", "AA", 100),
         FakeSource("pub_b", "BB", 50),
         FakeSource("priv_x", "XX", 200),
     ])
-    monkeypatch.setattr(reg, "_PRIVATE", frozenset({"priv_x"}))
+    reg.set_private_names(frozenset({"priv_x"}))
 
 
 def _issue(name, sources=None):
@@ -196,8 +196,8 @@ def test_resolve_allowed_none_pins_private_exclusion(monkeypatch):
     a, b, c = FakeSource(), FakeSource(), FakeSource()
     a.name, b.name = "pin_pub", "pin_priv"
     c.name = "pin_pub2"
-    monkeypatch.setattr(reg, "_sources", [a, b, c])
-    monkeypatch.setattr(reg, "_PRIVATE", frozenset({"pin_priv"}))
+    reg.install_sources([a, b, c])
+    reg.set_private_names(frozenset({"pin_priv"}))
     allowed = reg.resolve_allowed(None)
     assert allowed == frozenset({"pin_pub", "pin_pub2"})
 
@@ -238,7 +238,7 @@ def test_web_identity_filters_stale_private_grants(scoped_registry, key_env,
     assert r1.status_code == 200
     assert _country_sources(r1.json()) == {"pub_a", "pub_b"}   # 皆公 → 全见
 
-    monkeypatch.setattr(reg, "_PRIVATE", frozenset({"pub_a"}))  # pub_a 先公后私
+    reg.set_private_names(frozenset({"pub_a"}))  # pub_a 先公后私
     r2 = client.get("/api/lookup/1.2.3.4", headers=same)
     assert r2.status_code == 200
     assert _country_sources(r2.json()) == {"pub_b"}   # 陈旧授予焊死，滤空也不回退全源
@@ -255,7 +255,7 @@ def test_bearer_explicit_private_grant_not_filtered(scoped_registry, key_env,
                                                     monkeypatch):
     """普通 key 显式点名私源 = 合法且持久（spec §4）：读侧过滤只焊
     web 身份，Bearer/verify_key 路径不受影响。"""
-    monkeypatch.setattr(reg, "_PRIVATE", frozenset({"pub_a"}))
+    reg.set_private_names(frozenset({"pub_a"}))
     token = _issue("explicit-private", sources=["pub_a"])
     client = TestClient(main.app)
     r = client.get("/api/lookup/1.2.3.4",

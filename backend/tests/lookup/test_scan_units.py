@@ -165,7 +165,7 @@ def scan_env(tmp_path, monkeypatch):
     for e in envs:
         e.close()   # 同进程同路径禁双开:rebuild 句柄先关
     # oracle 相位:夹具源 load 进 _registry,期望值走真查询接口
-    monkeypatch.setattr(_registry, "_sources", insts)
+    _registry.install_sources(insts)
     _registry._enabled_cache["entry"] = None
     _registry._loaded_cache["entry"] = None
     for s in insts:
@@ -278,8 +278,8 @@ def test_disabled_and_private_sources_not_read(scan_env, monkeypatch):
     IP_RADAR_PRIVATE_SOURCES)在 sources=None 时都不读:其单元与证据
     不出现。拆掉 _scan.__init__ 的 enabled/_PRIVATE 过滤即红。"""
     reg = _registry
-    monkeypatch.setattr(reg, "_PRIVATE", frozenset({"greensnow"}))
-    monkeypatch.setattr(reg, "_disabled", {"firehol"})
+    reg.set_private_names(frozenset({"greensnow"}))
+    reg.set_disabled({"firehol"})
     reg._enabled_cache["entry"] = None
     reg._loaded_cache["entry"] = None
     with open_unit_scanner(asof=ASOF) as sc:
@@ -457,7 +457,7 @@ def test_unaligned_range_in_nested_lib(scan_env, monkeypatch):
     sgl_src = _hand_build_nested(scan_env["proto"]["binarydefense"],
                                  data_dir, [("1.0.3.5", "1.0.3.5", ev)])
     insts = scan_env["insts"] + [rng_src, sgl_src]
-    monkeypatch.setattr(_registry, "_sources", insts)
+    _registry.install_sources(insts)
     _registry._enabled_cache["entry"] = None
     _registry._loaded_cache["entry"] = None
     for s in insts:
@@ -565,7 +565,7 @@ def test_keyset_snapshot_tool_on_fixture(scan_env, monkeypatch, tmp_path):
     noverdict_src = _hand_build_nested(scan_env["proto"]["cloudzy"], tmp_path,
                                        [("9.9.9.9", "9.9.9.9", noverdict_ev)])
     insts = scan_env["insts"] + [info_src, noverdict_src]
-    monkeypatch.setattr(_registry, "_sources", insts)
+    _registry.install_sources(insts)
     _registry._enabled_cache["entry"] = None
     _registry._loaded_cache["entry"] = None
 
@@ -660,7 +660,7 @@ def _swap_sources(scan_env, monkeypatch, extra):
     """把 extra 源并进登记表,重新取查询接口的答案(要先关扫描前留下的
     句柄),再把读句柄关掉——扫描器才能开同路径的库。返回 (全部源, oracle)。"""
     insts = scan_env["insts"] + list(extra)
-    monkeypatch.setattr(_registry, "_sources", insts)
+    _registry.install_sources(insts)
     _registry._enabled_cache["entry"] = None
     _registry._loaded_cache["entry"] = None
     for s in insts:
@@ -724,7 +724,7 @@ def test_keyset_snapshot_empty_db_refuses(tmp_path, monkeypatch):
     spec.loader.exec_module(mod)
     proto = {s.name: type(s) for s in _registry._sources}["abuseipdb"]
     inst = proto(tmp_path / "empty-db")     # 不建库:无 ptr → 无纪元
-    monkeypatch.setattr(_registry, "_sources", [inst])
+    _registry.install_sources([inst])
     _registry._enabled_cache["entry"] = None
     _registry._loaded_cache["entry"] = None
     out_dir = tmp_path / "snap-empty"

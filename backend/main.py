@@ -4,7 +4,6 @@ import json
 import logging
 import multiprocessing
 from concurrent.futures import ProcessPoolExecutor
-from concurrent.futures.process import BrokenProcessPool
 from contextlib import asynccontextmanager
 import orjson
 
@@ -35,6 +34,7 @@ from ipdb import (
 )
 from ipdb import _batch_pool
 from ipdb import _coldstart
+from ipdb import _stream
 from ipdb._cidr import expand_inputs
 from ipdb import _registry as _ipdb_registry
 from ipdb import _auth as _ipdb_auth
@@ -163,8 +163,8 @@ def _compute_window_sec() -> float:
 _cold_gate = _coldstart.ColdStartGate(
     now=time.time,
     tasks_active=manager.has_active_offline_tasks,
-    db_loaded=lambda: _ipdb_registry._db_loaded(),
-    enabled_sources=lambda: _ipdb_registry._enabled_sources(),
+    db_loaded=lambda: _ipdb_registry.db_loaded(),
+    enabled_sources=lambda: _ipdb_registry.enabled_sources(),
     compute_window_sec=_compute_window_sec)
 
 
@@ -192,192 +192,6 @@ def require_ready():
         raise HTTPException(
             503, detail="database is warming up",
             headers={"X-IPRadar-Reason": _coldstart.REASON_WARMING})
-
-
-# ── 流式事件构造函数(#495):row/progress/done 的形状只写这一处 ───────
-# 协议面:start{total} → row{idx,result} × N → progress{done,total}
-# → done{invalid_lines, ipv6_unsupported[, error, code]}。前端对侧声明是
-# frontend/src/api.ts 的 `type StreamEvent`;两边键集由机读契约对拍
-# (backend/tests/core/test_stream_contract.py),改形状先改这里再改前端。
-# 已知例外:start 无构造函数(全仓单点发射,查询入口一处,仍手写字面量);
-# 出错变体的两个实参(error=str(e) or type(e).__name__、code=ErrorCode
-# .internal.value)在 4 个调用点各写一遍,实参值写错键集守卫抓不到。
-def _row_event(idx, result):
-    return {"type": "row", "idx": idx, "result": result}
-
-
-def _progress_event(done, total):
-    return {"type": "progress", "done": done, "total": total}
-
-
-def _done_event(invalid_lines, ipv6_unsupported, *, error=None, code=None):
-    """done 终态事件:无错只带三个基础键;出错追 error(裸字符串)与
-    code(语义码),两者必须同给或同不给。键插入顺序与旧手写字面量
-    一致,orjson 输出字节不变。"""
-    if (error is None) != (code is None):
-        raise ValueError("done 事件:error 与 code 必须同时给或同时不给")
-    evt = {"type": "done", "invalid_lines": invalid_lines,
-           "ipv6_unsupported": ipv6_unsupported}
-    if error is not None:
-        evt["error"] = error
-        evt["code"] = code
-    return evt
-
-
-async def _emit_chunks(src, total, done_start=0, allowed=None):
-    """src: 产出 (idx, ip) 的可迭代对象; 低层流式吐行 helper。
-
-    islice 按 CHUNK 分片(不整体物化), 逐片 asyncio.to_thread 计算,
-    片完成即吐 row + progress。整批一个 try —— 异常向上抛, 由调用方终止。
-    allowed: per-key 源集合, 贯穿到 lookup(Task 5, 审计 I2)。"""
-    import itertools
-    it = iter(src)
-    done = done_start
-    while True:
-        batch = list(itertools.islice(it, _batch_pool.CHUNK))
-        if not batch:
-            break
-        ips = [ip for _, ip in batch]
-        start_idx = batch[0][0]
-        dicts = await asyncio.to_thread(_batch_pool._work_chunk, ips, allowed)
-        for i, d in enumerate(dicts):
-            yield orjson.dumps(_row_event(start_idx + i, d)) + b"\n"
-        done += len(dicts)
-        yield orjson.dumps(_progress_event(min(done, total), total)) + b"\n"
-        await asyncio.sleep(0)
-
-
-async def _stream_lookup(expansion, allowed: frozenset[str] | None = None):
-    """Stream lookup results row-by-row as NDJSON (protocol v2).
-
-    allowed: per-key 源集合, 贯穿全部回退路径(Task 5, 审计 I2)。
-
-    Emits: start{total} → row{idx,result} × N → progress{done,total} → done{...}.
-    Rows are emitted in chunk-completion order (not input order); each row
-    carries its input ``idx`` so the frontend can re-sort. The expansion is
-    lazy — IPs are never fully materialized; peak backend memory is bounded
-    by the chunk list (≈30MB at 500k IPs).
-    """
-    import itertools
-    total = expansion.total
-    yield orjson.dumps({"type": "start", "total": total}) + b"\n"
-
-    if total == 0:
-        yield orjson.dumps(
-            _done_event(expansion.invalid, expansion.ipv6)) + b"\n"
-        return
-
-    pool = _batch_pool.get_pool()
-    chunk_size = _batch_pool.CHUNK
-
-    # Inline path: small batches or no pool — stream chunk-by-chunk.
-    if total <= _batch_pool.INLINE_THRESHOLD or pool is None:
-        yield (orjson.dumps(_progress_event(0, total)) + b"\n")
-        try:
-            async for evt in _emit_chunks(expansion, total, allowed=allowed):
-                yield evt
-        except Exception as e:            # done-error 不静默 (spec §4)
-            logging.getLogger(__name__).exception("inline stream error")
-            yield (orjson.dumps(_done_event(
-                expansion.invalid, expansion.ipv6,
-                error=str(e) or type(e).__name__,
-                code=ErrorCode.internal.value)) + b"\n")
-            return
-        yield (orjson.dumps(
-            _done_event(expansion.invalid, expansion.ipv6)) + b"\n")
-        return
-
-    # Pooled path: chunk the lazy generator, submit all, emit rows as they finish.
-    yield (orjson.dumps(_progress_event(0, total)) + b"\n")
-    loop = asyncio.get_running_loop()
-    it = iter(expansion)
-    fut_to_chunk: dict = {}  # {future: (start_idx, ips)}
-    try:
-        while True:
-            batch = list(itertools.islice(it, chunk_size))
-            if not batch:
-                break
-            start_idx = batch[0][0]
-            ips = [ip for _, ip in batch]
-            fut = loop.run_in_executor(pool, _batch_pool._work_chunk, ips, allowed)
-            fut_to_chunk[fut] = (start_idx, ips)
-    except BrokenProcessPool:
-        logging.getLogger(__name__).warning(
-            "stream batch pool broke during submit; streaming inline")
-        yield (orjson.dumps(_progress_event(0, total))
-               + b"\n")   # 提交期一行未吐, 从头流式
-        try:
-            async for evt in _emit_chunks(expansion, total, allowed=allowed):
-                yield evt
-        except Exception as e:
-            logging.getLogger(__name__).exception("submit-fallback stream error")
-            yield (orjson.dumps(_done_event(
-                expansion.invalid, expansion.ipv6,
-                error=str(e) or type(e).__name__,
-                code=ErrorCode.internal.value)) + b"\n")
-            return
-        yield (orjson.dumps(
-            _done_event(expansion.invalid, expansion.ipv6)) + b"\n")
-        return
-
-    emitted: set = set()
-    pending = set(fut_to_chunk)
-    done_count = 0
-    try:
-        while pending:
-            finished, pending = await asyncio.wait(
-                pending, return_when=asyncio.FIRST_COMPLETED)
-            for fut in finished:
-                start_idx, _ = fut_to_chunk[fut]
-                dicts = fut.result()
-                for i, d in enumerate(dicts):
-                    yield orjson.dumps(
-                        _row_event(start_idx + i, d)) + b"\n"
-                emitted.add(fut)
-                done_count += len(dicts)
-                yield orjson.dumps(
-                    _progress_event(min(done_count, total), total)) + b"\n"
-            await asyncio.sleep(0)
-    except BrokenProcessPool:
-        logging.getLogger(__name__).warning(
-            "stream batch pool broke mid-wait; re-querying un-emitted chunks inline")
-        # The broken future "completed" with an exception → it's in `finished`,
-        # NOT `pending`. Use the `emitted` set to find ALL chunks that never had
-        # their rows yielded: pending futures, the broken future, and any good
-        # futures in the same `finished` batch iterated after the broken one.
-        # LazyExpansion.__iter__ returns a fresh generator on each iter() call,
-        # so re-iterating `expansion` would re-query from idx 0 — would
-        # duplicate already-emitted rows. We track per-future instead.
-        un_emitted = [(start_idx, ips)
-                      for fut, (start_idx, ips) in fut_to_chunk.items()
-                      if fut not in emitted]
-        if un_emitted:
-            # done_start = 已吐计数 = done_count (残局续发, 进度不回跳)
-            un_emitted_stream = (
-                (si + i, ip) for si, ips in un_emitted for i, ip in enumerate(ips))
-            try:
-                async for evt in _emit_chunks(
-                        un_emitted_stream, total, done_start=done_count,
-                        allowed=allowed):
-                    yield evt
-            except Exception as e:
-                logging.getLogger(__name__).exception(
-                    "wait-fallback stream error")
-                yield (orjson.dumps(_done_event(
-                    expansion.invalid, expansion.ipv6,
-                    error=str(e) or type(e).__name__,
-                    code=ErrorCode.internal.value)) + b"\n")
-                return
-    except Exception as e:            # 非 BPP 异常: done-error 终态, 不静默截断
-        logging.getLogger(__name__).exception("stream lookup error")
-        yield (orjson.dumps(_done_event(
-            expansion.invalid, expansion.ipv6,
-            error=str(e) or type(e).__name__,
-            code=ErrorCode.internal.value)) + b"\n")
-        return
-
-    yield orjson.dumps(
-        _done_event(expansion.invalid, expansion.ipv6)) + b"\n"
 
 
 def _cleanup_orphan_tmp(data_dir: Path) -> None:
@@ -409,9 +223,9 @@ def _ensure_valve_sampler() -> None:
     global _valve_stop
     if _valve_stop is not None:
         return
-    from ipdb._registry import _valve
+    from ipdb._registry import valve
     _valve_stop = threading.Event()
-    _valve.start_sampler(manager._queue_cv, _valve_stop, interval=2.0)
+    valve.start_sampler(manager._queue_cv, _valve_stop, interval=2.0)
 
 
 _refresh_scheduler = None
@@ -503,9 +317,9 @@ def _is_cold_start() -> bool:
     A source missing the ``_path`` attribute entirely is treated as having no
     data (defensive; real offline sources always set it in IpListSource.__init__).
     """
-    from ipdb._registry import _enabled_sources
+    from ipdb._registry import enabled_sources
     return not any(getattr(s, "_path", None) and Path(s._path).exists()
-                   for s in _enabled_sources())
+                   for s in enabled_sources())
 
 
 def _cold_start_background():
@@ -518,7 +332,7 @@ def _cold_start_background():
         _ensure_valve_sampler()
         names = _offline_enabled_names()
         if not names:
-            return  # 全在线源部署:_db_loaded() 恒 True,require_ready 直放行
+            return  # 全在线源部署:db_loaded() 恒 True,require_ready 直放行
         manager.enqueue_batch(names)
     except Exception:
         logging.getLogger(__name__).exception(
@@ -551,7 +365,7 @@ def _startup_warm():
     stale = stale_source_names()
     merge = list(dict.fromkeys(needs_rebuild + stale))
     if merge:
-        by_name = {s.name: s for s in _ipdb_registry._enabled_sources()}
+        by_name = {s.name: s for s in _ipdb_registry.enabled_sources()}
         merge.sort(key=lambda n: _catchup_footprint(by_name.get(n)))
         manager.enqueue_stale(merge)
 
@@ -570,7 +384,8 @@ def _warn_unknown_private_sources() -> None:
     """R2 修波 F2：env 私源名单拼错/大小写不匹配时 exact-match 静默失效
     （该源照常公开，零信号）——启动点名告警；不 fail-fast（错配不该
     brick 启动）。已知对照集 = known_source_names。"""
-    unknown = _ipdb_registry._PRIVATE - set(_ipdb_registry.known_source_names())
+    unknown = (_ipdb_registry.private_source_names()
+               - set(_ipdb_registry.known_source_names()))
     if unknown:
         logging.getLogger(__name__).warning(
             "IP_RADAR_PRIVATE_SOURCES has unknown source names "
@@ -1053,7 +868,7 @@ async def query_ips_stream(request: Request):
         raise HTTPException(
             400, f"Expanded size {expansion.total:,} exceeds 500,000 limit")
     return StreamingResponse(
-        _stream_lookup(expansion, _scope_fset(request)),
+        _stream._stream_lookup(expansion, _scope_fset(request)),
         media_type="application/x-ndjson",
     )
 
@@ -1091,7 +906,7 @@ async def upload_file_stream(request: Request, file: UploadFile = File(...)):
         raise HTTPException(
             400, f"Expanded size {expansion.total:,} exceeds 500,000 limit")
     return StreamingResponse(
-        _stream_lookup(expansion, _scope_fset(request)),
+        _stream._stream_lookup(expansion, _scope_fset(request)),
         media_type="application/x-ndjson",
     )
 
@@ -1110,8 +925,8 @@ async def db_status(request: Request):
 
 def _offline_enabled_names():
     """Names of enabled offline sources (candidates for batch update)."""
-    from ipdb._registry import _enabled_sources
-    return [s.name for s in _enabled_sources()]
+    from ipdb._registry import enabled_sources
+    return [s.name for s in enabled_sources()]
 
 
 @app.post("/api/update-db", response_model=UpdateDbOut,
@@ -1250,7 +1065,7 @@ async def set_source_enabled_route(name: str, patch: SourceEnabledPatch):
            dependencies=[*_ADMIN_DEPS],
            responses=_ERRS_SOURCE)
 async def update_source_route(name: str):
-    src = _ipdb_registry._find_source(name)
+    src = _ipdb_registry.find_source(name)
     if src is None:
         raise ApiError(ErrorCode.source_not_found, f"unknown source: {name}")
     try:
@@ -1289,7 +1104,7 @@ async def eval_model_route():
           responses=_ERRS_SOURCE)
 async def eval_detail_route(source: str):
     """单源 eval 历史 + 最新详情;源存在但无报告 → latest null。"""
-    src = _ipdb_registry._find_source(source)
+    src = _ipdb_registry.find_source(source)
     if src is None:
         raise ApiError(ErrorCode.source_not_found, f"unknown source: {source}")
     return read_source(source)
@@ -1305,7 +1120,7 @@ async def eval_detail_route(source: str):
                      **_ERRS_READY})
 async def eval_run_route(source: str):
     """触发单源 eval(子进程 CLI --json);单槽,busy → 409。"""
-    src = _ipdb_registry._find_source(source)
+    src = _ipdb_registry.find_source(source)
     if src is None:
         raise ApiError(ErrorCode.source_not_found, f"unknown source: {source}")
     try:
@@ -1544,7 +1359,7 @@ async def admin_patch_key(sub: str, patch: ApiKeyPatchIn):
         # 私源∩web 种子行硬拒(P2 sweep Item A):demoweb 身份代表同源网页
         # 访客,私源只能授予普通 key;null(重置)/公源不受影响。
         if (sub == _ipdb_apikeys.DEMO_SUB and validated is not None
-                and set(validated) & _ipdb_registry._PRIVATE):
+                and set(validated) & _ipdb_registry.private_source_names()):
             raise HTTPException(
                 422, "private sources cannot be granted to the web seed row")
         await _ipdb_apikeys.set_sources(sub, validated)

@@ -144,9 +144,10 @@ def _eval_face():
     """恒禁用红线接线(终审 P0 修复轮 2,spec 2026-11-02 §3):闸②必须
     吃 _real_registry() 的 namespace——它携 sources 面(裸模块无此属性,
     喂裸模块 = excluded 恒空 = 静默 no-op,轮 1 修复即踩此坑被定点复审
-    抓回)且 toggle 闭包重绑裸模块 _disabled,后续 reg.lookup 才真禁。
-    闸①保持裸模块 _bind 剥离(有效路径;勿改 _bind(ns)——namespace
-    无 _sources)。"""
+    抓回)且 toggle 闭包经 set_disabled 重绑裸模块禁用集,后续 reg.lookup
+    才真禁(#555 前是直写 _disabled)。闸①保持裸模块 _bind 剥离(有效路
+    径;勿改 _bind(ns)——namespace 的 sources 面是列表不是门函数,
+    _bind 只吃裸模块/门形替身,#555)。"""
     import ipdb._registry as reg
     from .__main__ import _real_registry, force_eval_excluded
     ns = _real_registry()
@@ -220,7 +221,7 @@ def _bind(reg):
     # 闸①同款:采样面剥 eval_excluded 源(终审 P0;真注册表经
     # __main__._real_registry 剥离,此处库式调用方同律)。
     return SimpleNamespace(
-        sources=[s for s in reg._sources
+        sources=[s for s in reg.sources()
                  if not getattr(s, "eval_excluded", False)])
 
 

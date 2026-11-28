@@ -27,6 +27,6 @@ class _FakeListSource:
 
 
 def test_lookup_consumes_list_query_result(monkeypatch):
-    monkeypatch.setattr(reg, "_sources", [_FakeListSource()])
+    reg.install_sources([_FakeListSource()])
     result = reg.lookup("1.2.3.4")
     assert "c2-server" in result.classifications

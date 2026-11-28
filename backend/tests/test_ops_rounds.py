@@ -2046,7 +2046,7 @@ def test_rounds_route_busy_sources_409(admin_rounds_env, client_as_admin, monkey
     import main
     from ipdb import _registry
     fake = FakeSource("fakeroundsrc")
-    monkeypatch.setattr(_registry, "_sources", [fake])
+    _registry.install_sources([fake])
     task = main.manager.enqueue_one("fakeroundsrc")
     try:
         assert _wait(lambda: any(

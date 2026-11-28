@@ -1,6 +1,6 @@
 """Tests for registry bugs found in code review — updated for name-based get_status."""
 from ipdb._types import SourceHealth
-from ipdb._registry import get_status
+from ipdb._registry import get_status, install_sources
 
 
 class TestGetStatusTimestamps:
@@ -30,10 +30,7 @@ class TestGetStatusTimestamps:
             name="cn_isp", loaded=True, record_count=20,
             last_updated="2026-06-10T00:00:00Z", is_stale=False,
         )
-        monkeypatch.setattr(
-            "ipdb._registry._sources",
-            self._make_sources(h, h2, h3),
-        )
+        install_sources(self._make_sources(h, h2, h3))
         status = get_status()
         assert status["last_updated"] == "2026-06-12T00:00:00Z"
 
@@ -50,10 +47,7 @@ class TestGetStatusTimestamps:
             name="cn_isp", loaded=True, record_count=5,
             last_updated="2026-06-11T00:00:00Z", is_stale=False,
         )
-        monkeypatch.setattr(
-            "ipdb._registry._sources",
-            self._make_sources(h1, h2, h3),
-        )
+        install_sources(self._make_sources(h1, h2, h3))
         status = get_status()
         assert status["last_updated"] == "2026-06-12T00:00:00Z"
 
@@ -70,9 +64,6 @@ class TestGetStatusTimestamps:
             name="cn_isp", loaded=False, record_count=0,
             last_updated=None, is_stale=True,
         )
-        monkeypatch.setattr(
-            "ipdb._registry._sources",
-            self._make_sources(h, h2, h3),
-        )
+        install_sources(self._make_sources(h, h2, h3))
         status = get_status()
         assert status["last_updated"] == "N/A"

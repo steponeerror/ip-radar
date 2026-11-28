@@ -190,7 +190,7 @@ class UnitScanner:
 
     读集=非地理类的全部源(威胁类+资产类都读;记录带不带
     classification_type 决定它是不是证人,同查询接口 ingest);只有威胁
-    类源的记录产生单元。sources=None → _enabled_sources() 减 _PRIVATE;
+    类源的记录产生单元。sources=None → enabled_sources() 减私源名单;
     测试传显式实例列表。地理类的源传进来也跳过,记进 stats
     ["skipped_geo_sources"]。
     """
@@ -198,8 +198,8 @@ class UnitScanner:
     def __init__(self, *, sources=None, asof=None, spill_dir=None):
         if sources is None:
             from ipdb import _registry
-            sources = [s for s in _registry._enabled_sources()
-                       if s.name not in _registry._PRIVATE]
+            sources = [s for s in _registry.enabled_sources()
+                       if s.name not in _registry.private_source_names()]
         self._sources = [s for s in sources
                          if getattr(s, "category", None)
                          not in _GEO_CATEGORIES]

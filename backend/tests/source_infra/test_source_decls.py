@@ -138,10 +138,10 @@ def test_reliability_floor_and_derived_flags():
     import ipdb._registry as reg
     import ipdb._logodds as lo
     from ipdb._sources.greensnow import GreensnowSource
-    for s in reg._sources:
+    for s in reg.sources():
         assert getattr(s, "reliability", 0.5) >= 0.5, f"{s.name} below r floor"
     assert GreensnowSource.derived is True  # R1-F1:补齐 attr 面漂移
-    derived = {s.name for s in reg._sources if getattr(s, "derived", False)}
+    derived = {s.name for s in reg.sources() if getattr(s, "derived", False)}
     assert derived == set(lo.DERIVED_SOURCES)
 
 
@@ -156,7 +156,7 @@ def test_derived_sources_registry_fill_sync(monkeypatch):
             "data_shield",                  # 波2 聚合源入列(2026-10-19,与 attr 全集同步)
             "cps_collected_iocs"}           # 波3 T3 聚合源入列(2026-10-19,与 attr 全集同步)
     assert set(lo.DERIVED_SOURCES) == seed  # 导入时已灌装 = attr 全集
-    src = next(s for s in reg._sources if s.name == "blocklist_de")
+    src = next(s for s in reg.sources() if s.name == "blocklist_de")
     try:
         monkeypatch.setattr(src, "derived", True, raising=False)
         reg._apply_derived_sources()
@@ -178,7 +178,7 @@ def test_lineage_anchors_registry_fill_sync(monkeypatch):
     import ipdb._logodds as lo
     seed = dict(lo.LINEAGE_ANCHORS)
     assert seed, "导入时已灌装 = 声明全集(防空表误跑)"
-    src = next(s for s in reg._sources if s.name == "blocklist_de")
+    src = next(s for s in reg.sources() if s.name == "blocklist_de")
     try:
         monkeypatch.setattr(src, "republishes", ("greensnow",),
                             raising=False)
@@ -190,39 +190,41 @@ def test_lineage_anchors_registry_fill_sync(monkeypatch):
     assert lo.LINEAGE_ANCHORS == seed
 
 
-def test_lineage_anchor_unknown_source_name_raises(monkeypatch):
+def test_lineage_anchor_unknown_source_name_raises():
     """#464:republishes 引用未登记源名 → 启动即炸(元数据契约同款
     fail-loud,拼错不许静默);失败路径不得动表。"""
     import pytest
     import ipdb._registry as reg
     import ipdb._logodds as lo
     seed = dict(lo.LINEAGE_ANCHORS)
+    orig = reg.sources()
     fake = type("FakeRepublisher", (),
                 {"name": "fake_republisher",
                  "republishes": ("no_such_source",)})()
-    monkeypatch.setattr(reg, "_sources", [fake])
+    reg.install_sources([fake])
     with pytest.raises(RuntimeError, match="fake_republisher"):
         reg._apply_lineage_anchors()
-    monkeypatch.undo()
     assert lo.LINEAGE_ANCHORS == seed           # 失败路径表未动
-    reg._apply_lineage_anchors()                # 复位(真源表重灌)
+    reg.install_sources(orig)                   # 真源表重灌(#555 正门,真对象复位)
+    reg._apply_lineage_anchors()                # 复位
     assert lo.LINEAGE_ANCHORS == seed
 
 
-def test_lineage_anchor_bare_string_raises(monkeypatch):
+def test_lineage_anchor_bare_string_raises():
     """#469 评审 B7:`republishes = "spamhaus"`(裸字符串)会被 tuple()
     逐字符拆成单字母 's','p',...——拆之前直接报写法错;失败路径不得动表。"""
     import pytest
     import ipdb._registry as reg
     import ipdb._logodds as lo
     seed = dict(lo.LINEAGE_ANCHORS)
+    orig = reg.sources()
     fake = type("FakeStringDecl", (),
                 {"name": "fake_string_decl",
                  "republishes": "spamhaus"})()
-    monkeypatch.setattr(reg, "_sources", [fake])
+    reg.install_sources([fake])
     with pytest.raises(RuntimeError, match="元组"):
         reg._apply_lineage_anchors()
-    monkeypatch.undo()
     assert lo.LINEAGE_ANCHORS == seed           # 失败路径表未动
-    reg._apply_lineage_anchors()                # 复位(真源表重灌)
+    reg.install_sources(orig)                   # 真源表重灌(#555 正门,真对象复位)
+    reg._apply_lineage_anchors()                # 复位
     assert lo.LINEAGE_ANCHORS == seed

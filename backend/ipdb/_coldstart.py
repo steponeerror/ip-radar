@@ -3,8 +3,8 @@
 历史:这段状态机原住 backend/main.py 模块级全局变量(_BUILD_DEADLINE/
 _coverage_episode/_build_window_sec + _coverage_building/_db_ready,
 2026-11-03 前在 main.py:142-226)——规则散在 main 里不可单测。本模块把它
-收成显式门:探针全部可注入(时钟 now、任务活跃探针、_db_loaded 探针、
-_enabled_sources 探针、窗口秒计算),状态只有 deadline + episode 两件,
+收成显式门:探针全部可注入(时钟 now、任务活跃探针、db_loaded 探针、
+enabled_sources 探针、窗口秒计算),状态只有 deadline + episode 两件,
 对外 db_ready()/blocking_reason()。
 
 铁律:require_ready 与 db-status 的 warming_up 字段必须共用同一扇门实例
@@ -99,7 +99,7 @@ class ColdStartGate:
     def db_ready(self):
         """积分门,按状态:(a) 零覆盖 → 持门(绝不放空库净白判定,
         窗过期也不放);(b) 覆盖构建中且在已臂的 deadline 内 → 持门 ——
-        首个源的重建热换把 _db_loaded() 翻 True 也不算够,门中途不开
+        首个源的重建热换把 db_loaded() 翻 True 也不算够,门中途不开
         (防段中放部分覆盖判定);deadline 已过 → 强制放行。
 
         deadline 生命周期(单点):新 build 段(暖启动 PATCH-enable /

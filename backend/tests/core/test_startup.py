@@ -132,7 +132,7 @@ def test_is_cold_start_true_when_no_offline_source_has_data(tmp_path):
     # both offline sources point at non-existent files
     offline = [_FakeSrc("a", tmp_path / "nope1.bin"),
                _FakeSrc("b", tmp_path / "nope2.bin")]
-    with patch("ipdb._registry._enabled_sources", return_value=offline):
+    with patch("ipdb._registry.enabled_sources", return_value=offline):
         assert main._is_cold_start() is True
 
 
@@ -142,7 +142,7 @@ def test_is_cold_start_false_when_any_offline_source_has_data(tmp_path):
     warm.write_text("x")
     srcs = [_FakeSrc("a", tmp_path / "missing.bin"),  # missing
             _FakeSrc("b", warm)]                       # exists → warm
-    with patch("ipdb._registry._enabled_sources", return_value=srcs):
+    with patch("ipdb._registry.enabled_sources", return_value=srcs):
         assert main._is_cold_start() is False
 
 
@@ -154,7 +154,7 @@ def test_is_cold_start_ignores_pathless_source(tmp_path):
     offline_warm = _FakeSrc("warm", tmp_path / "ok.bin")
     (tmp_path / "ok.bin").write_text("x")
 
-    with patch("ipdb._registry._enabled_sources",
+    with patch("ipdb._registry.enabled_sources",
                return_value=[no_path, offline_warm]):
         assert main._is_cold_start() is False
 
@@ -163,7 +163,7 @@ def test_is_cold_start_true_when_only_online_sources():
     """No offline sources at all → cold (nothing to load from disk)."""
     import main
     online_only = type("S", (), {"name": "online"})()
-    with patch("ipdb._registry._enabled_sources", return_value=[online_only]):
+    with patch("ipdb._registry.enabled_sources", return_value=[online_only]):
         assert main._is_cold_start() is True
 
 
@@ -216,9 +216,9 @@ def test_warn_unknown_private_sources_names_them(caplog, monkeypatch):
     import main
     from ipdb import _registry as reg
 
-    monkeypatch.setattr(reg, "_sources", [_NameOnly("pub_one"),
+    reg.install_sources([_NameOnly("pub_one"),
                                            _NameOnly("pub_two")])
-    monkeypatch.setattr(reg, "_PRIVATE", frozenset({"pub_one", "typo_sauce"}))
+    reg.set_private_names(frozenset({"pub_one", "typo_sauce"}))
     with caplog.at_level(logging.WARNING, logger="main"):
         main._warn_unknown_private_sources()
     msgs = [r.getMessage() for r in caplog.records]
@@ -231,8 +231,8 @@ def test_warn_unknown_private_sources_quiet_when_all_known(caplog, monkeypatch):
     import main
     from ipdb import _registry as reg
 
-    monkeypatch.setattr(reg, "_sources", [_NameOnly("pub_one")])
-    monkeypatch.setattr(reg, "_PRIVATE", frozenset({"pub_one"}))
+    reg.install_sources([_NameOnly("pub_one")])
+    reg.set_private_names(frozenset({"pub_one"}))
     with caplog.at_level(logging.WARNING, logger="main"):
         main._warn_unknown_private_sources()
     assert caplog.records == []                       # 全部已知 → 无 warning
@@ -307,7 +307,7 @@ def test_startup_warm_enqueues_catchup_small_first(tmp_path):
          patch.object(main, "_ensure_valve_sampler", lambda: None), \
          patch.object(reg, "sources_needing_rebuild", lambda: ["big"]), \
          patch.object(main, "stale_source_names", lambda: ["missing", "small"]), \
-         patch.object(reg, "_enabled_sources", lambda: sources), \
+         patch.object(reg, "enabled_sources", lambda: sources), \
          patch.object(main.manager, "enqueue_stale",
                       lambda names: captured.append(names)):
         main._startup_warm()

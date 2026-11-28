@@ -5,7 +5,7 @@
 单文件覆写两份(caida_asorg/insightflare_asn_blocklist)、多文件「取最新
 mtime」四份(blocklist_de/echelon/cn_isp/firehol)、逐家 FeedHealth 三份
 (rir_abuse/rir_delegated/cloud_ranges)、调度器 _scheduler._read_mtime 与
-_registry._source_info 的 content_age_h 两处各算各的,其中注册表一处已和
+_registry 的 source_info 的 content_age_h 两处各算各的,其中注册表一处已和
 health() 漂移(目录型源取到目录自身 mtime;调度器早就取目录内最新文件,
 未漂)。本模块只放函数、不依赖任何源类:
 源侧只声明数据文件清单(SourceBase._data_files 钩子),算法统一走这里。

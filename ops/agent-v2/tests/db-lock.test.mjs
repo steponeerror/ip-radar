@@ -6,7 +6,9 @@
 // 永不释放 → 上限到即拒)+ 入口闭集静态覆盖(变异②靶)。返工新增(2026-11-28 评审后):
 // ⑤两真引擎进程真时序;⑥held 标记不传孙子(变异③新靶);⑦flock 缺席退出 3 非锁冲突
 // (变异①新靶;原变异①靶=共享锁仍在第①测)。#583 新增:⑧薄壳依赖闭集(静态);
-// ⑨⑩经薄壳起的两路变体(拒跑 16/信号透传,与入口自代理对外行为一致)。
+// ⑨⑩经薄壳起的两路变体(拒跑 16/信号透传,与入口自代理对外行为一致)。#600 新增:
+// ⑪拒跑消息 startedAt 可读 UTC(record 顶层毫秒→ISO Z;夹具=引擎真跑落下的库,
+// 不手写 startedAt 位置——旧①曾把 ISO 串手写进 record.state 与实现一起看错位,已改)。
 // 载具=shadow-diff seedWorld faux 面,零网络零花费(cron-launchers.test.mjs 同判例)。
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -19,7 +21,7 @@ import { fileURLToPath } from "node:url";
 import { DatabaseSync } from "node:sqlite";
 import { seedWorld } from "../shadow-diff.mjs";
 import {
-  dbLockPath, dbPathFromArgv, EXIT_DB_LOCKED, DB_LOCK_WAIT_ENV,
+  dbLockPath, dbPathFromArgv, EXIT_DB_LOCKED, DB_LOCK_WAIT_ENV, LIVE_TASK_STATUSES,
 } from "../db-lock.mjs";
 
 const execFileP = promisify(execFile);
@@ -97,11 +99,15 @@ test("①锁冲突拒跑:库有在飞任务+锁被人持,B 另一入口 exit 16,
     const task = rows.map((r) => ({ r, rec: JSON.parse(r.record) }))
       .find(({ r, rec }) => rec?.input?.roundId === id && JSON.parse(r.kind) === "ops-health-round");
     assert.ok(task, `应找到本轮轮任务行(rows=${rows.length})`);
-    // 第二步:轮任务行置回 running 态(在飞语义;startedAt 口径=transaction.js:730-742 首转 running 时写)
+    // 第二步:轮任务行置回 running 态(在飞语义)。startedAt 不手写——record 原样保留
+    // 引擎自己写的顶层毫秒(#600/#558 同判例:手写夹具与实现共享同一错误假设,旧版在
+    // 这里把 ISO 串手写进 record.state,与实现一起读错位);本轮真跑过,顶层 startedAt
+    // 已由事务层 #stampTimes 落库且终态保留(transaction.js:730-742)。
+    assert.ok(typeof task.rec.startedAt === "number" && Number.isFinite(task.rec.startedAt),
+      "引擎 record 顶层应有 startedAt 毫秒(真跑过,transaction.js #stampTimes 落库)");
     const rw = new DatabaseSync(db);
-    const startedAt = "2026-06-01T04:00:00.000Z";
     rw.prepare("UPDATE tasks SET status = 'running', record = ? WHERE id = ?").run(
-      JSON.stringify({ ...task.rec, state: { ...task.rec.state, status: "running", startedAt } }), task.r.id);
+      JSON.stringify({ ...task.rec, state: { ...task.rec.state, status: "running" } }), task.r.id);
     rw.close();
     // 第三步:裸 flock -s 持锁(变异①靶:持锁人也拿共享——若引擎侧也被改成共享锁,
     // B 与持锁人共存,B 就不会拒跑,本测必红;独占引擎对共享持锁人照撞冲突)
@@ -115,7 +121,8 @@ test("①锁冲突拒跑:库有在飞任务+锁被人持,B 另一入口 exit 16,
     assert.match(b.err, /另一引擎进程持有库锁/);
     assert.match(b.err, /kind=ops-health-round/, "消息含在飞任务类型(kind 列 JSON 编码解码)");
     assert.match(b.err, new RegExp(`round=${id}`), "消息含在飞轮号(record.input.roundId)");
-    assert.ok(b.err.includes(`startedAt=${startedAt}`), "消息含 startedAt(record.state.startedAt)");
+    assert.ok(b.err.includes(`startedAt=${new Date(task.rec.startedAt).toISOString()}`),
+      "消息含可读 UTC startedAt(record 顶层毫秒→ISO 8601 Z,#600)");
     assert.ok(b.err.includes(`id=${task.r.id}`), "消息含在飞任务 id");
   } finally {
     if (holder) holder.kill("SIGKILL");
@@ -425,4 +432,66 @@ test("⑩经薄壳信号透传:引擎崩在相位头 SIGKILL,两路外层进程�
     assert.equal(shellRes.signal, "SIGKILL",
       `(经薄壳·flock 被杀)薄壳应随 flock 同死于 SIGKILL(实得 code=${shellRes.code} signal=${shellRes.signal})`);
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+
+// ── ⑪#600 拒跑消息 startedAt 可读 UTC:在飞行 record=引擎自己写的(pi-durable 事务层
+//    #stampTimes 落 TaskRecord 顶层毫秒,transaction.js:730-742;夹具不手写 startedAt
+//    位置/值——#558 判例,手写夹具会与实现共享同一错误假设)。载具:子进程真 faux 轮
+//    起跑,库里出现含顶层整数 startedAt 的在飞行后整组 SIGKILL(宿主骤死形,#558
+//    engine_v2_world 同款注入),行留在库里(running+顶层 startedAt);裸 flock 持锁 →
+//    B 拒 16,消息 startedAt=该毫秒的 ISO 8601(带 Z);同库删掉该行顶层 startedAt 再拒
+//    一次 → 消息回「?」(缺失不猜,哲学②)。变异靶:db-lock 读回 record.state.startedAt
+//    旧位 → 引擎行无该键 → 恒「?」,第一腿红。
+test("⑪拒跑消息 startedAt 可读 UTC:引擎真跑落下的在飞行(顶层毫秒)→ ISO Z;缺该键 → ?", async () => {
+  const id = rid(16);
+  const w = seedWorld(id);
+  const db = path.join(w.tmp, "s.sqlite");
+  let proc = null, holder = null, taskId = null, startedAtMs = null;
+  try {
+    // 夹具:pi-durable 自己的写入路径——子进程真 faux 轮(#558 engine_v2_world 同款,
+    // cli 同参数面;detached=自成进程组,整组杀才断得净 flock 代理链),轮询等本轮
+    // 在飞行落地且顶层 startedAt 已提交为整数(=事务层 #stampTimes 已写)再杀。
+    proc = spawn("node", [RUN_HEALTH, id, "--from-phase", "TRIAGE", "--fixtures", FIXTURES, "--db", db],
+      { env: { ...w.env }, cwd: path.resolve(HERE, "..", ".."), stdio: "ignore", detached: true });
+    for (let i = 0; i < 3000 && startedAtMs === null; i++) { // 30s 帽(引擎全链≈3s,绰绰有余)
+      await new Promise((r) => setTimeout(r, 10));
+      if (!fs.existsSync(db)) continue; // 库未建:引擎还没落库,不抢先建文件
+      try {
+        const c = new DatabaseSync(db); // rw 开:杀后残留热日志由 SQLite 回滚(#558 判例)
+        const row = c.prepare("SELECT id, status, record FROM tasks WHERE record LIKE ?")
+          .get(`%"roundId":"${id}"%`);
+        c.close();
+        const rec = row && JSON.parse(row.record);
+        if (row && LIVE_TASK_STATUSES.includes(row.status) && Number.isInteger(rec?.startedAt)) {
+          taskId = row.id;
+          startedAtMs = rec.startedAt;
+        }
+      } catch { /* 行未提交/hot journal:继续等 */ }
+    }
+    assert.ok(startedAtMs !== null, "30s 帽内应见到引擎写的在飞行(顶层整数 startedAt)——夹具失效");
+    process.kill(-proc.pid, "SIGKILL"); // 宿主骤死:任务停 running、无中止标记,行留库里
+    proc = null; // 已整组杀,finally 不重杀
+    await new Promise((r) => setTimeout(r, 200)); // 让进程组死透(锁随死释放)
+    holder = spawn("flock", ["-s", dbLockPath(db), "sleep", "60"]); // 裸 flock 持锁(①同形)
+    await new Promise((r) => setTimeout(r, 400)); // 持锁人拿稳
+    const b = await awaitClose(await cli(["--db", db], w.env));
+    assert.equal(b.code, EXIT_DB_LOCKED, `B 应被锁拒(stdout=${b.out} stderr=${b.err})`);
+    const iso = new Date(startedAtMs).toISOString();
+    assert.ok(b.err.includes(`startedAt=${iso}`), `拒跑消息应含可读 UTC startedAt=${iso}(顶层毫秒→ISO 8601 Z):\n${b.err}`);
+    // 第二腿(缺失不猜):同库把该行顶层 startedAt 删掉(record 其余原样,#558 派生行
+    // 同形)再拒一次 → 消息 startedAt=「?」(不猜)。
+    const rw = new DatabaseSync(db);
+    const row = rw.prepare("SELECT record FROM tasks WHERE id = ?").get(taskId);
+    const rec = JSON.parse(row.record);
+    delete rec.startedAt;
+    rw.prepare("UPDATE tasks SET record = ? WHERE id = ?").run(JSON.stringify(rec), taskId);
+    rw.close();
+    const b2 = await awaitClose(await cli(["--db", db], w.env));
+    assert.equal(b2.code, EXIT_DB_LOCKED, `第二腿也应拒(stdout=${b2.out} stderr=${b2.err})`);
+    assert.match(b2.err, /startedAt=\?/, `缺失 startedAt 应打「?」:\n${b2.err}`);
+  } finally {
+    if (proc) { try { process.kill(-proc.pid, "SIGKILL"); } catch { /* 已死 */ } }
+    if (holder) holder.kill("SIGKILL");
+    fs.rmSync(w.tmp, { recursive: true, force: true });
+  }
 });
