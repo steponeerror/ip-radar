@@ -173,8 +173,8 @@ def test_true_declarer_rebuild_wires_infra_gate():
     assert not offenders, (
         "infra_noise_filter = True 的源自己覆写了 rebuild() 却没接载入期"
         "基础设施过滤(#567;开关写了也不生效)——缺的一项写在括号里"
-        "(构造 / blocks / flush):构造 InfraNoiseGate 并在闸门名字上调"
-        " blocks(...) 与 flush(),或调 super().rebuild():"
+        "(构造 / blocks / flush):构造 InfraNoiseGate 并在构造赋给的名字"
+        "上调 blocks(...) 与 flush(),或调 super().rebuild():"
         + ", ".join(offenders))
 
 
