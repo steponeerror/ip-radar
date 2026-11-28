@@ -8,10 +8,12 @@
 - v6 含超 2⁶⁴−1 的字符串端点形态(encode_value 的 str 分支)。
 """
 import lmdb
+import orjson
 
 from ipdb._sources._lmdb import (
     detect_disjoint,
     encode_value,
+    encode_value_ref,
     lookup,
 )
 
@@ -155,3 +157,54 @@ def test_old_width_v6_detect_disjoint_true_still(tmp_path):
         (b"\x20\x01\x0d\xb8" + b"\x00" * 12, 2**128 - 1, {"v": "x"}),
     ], "old16d")
     assert detect_disjoint(env) is True
+
+
+# ── 步 2 补钉:第一步评审「建议改 2」三条用例(review-report.md §四,
+#    变异 M5/M6/M7;采纳前实跑并对着做一次变异)───────────────────
+
+
+def test_new_width_disjoint_stepback_skips_payloads_descriptor(tmp_path):
+    """钉 M5(_DATA_KEY_WIDTHS 少了 5):新格式不相交库,回退一步踩在
+    payloads 描述符上要继续退到 5 字节数据键。"""
+    env = lmdb.open(str(tmp_path / "newd2.lmdb"), map_size=1 << 20, max_dbs=2)
+    pay = env.open_db(b"payloads", create=True)      # 主库出现 8B 描述符键
+    with env.begin(write=True) as txn:
+        txn.put(b"\x00" * 8, b"{}", db=pay)
+        txn.put(b"\x70\x00\x00\x00\x08",
+                encode_value(0x70FFFFFF, {"v": "a"}))   # 112.0.0.0/8
+        txn.put(b"\x71\x00\x00\x00\x08",
+                encode_value(0x71FFFFFF, {"v": "b"}))   # 113.0.0.0/8
+    with env.begin() as txn:
+        assert b"payloads" in [k for k, _ in txn.cursor()]   # 夹具自证
+    # 112.97.121.112(0x70617970,"payp")在 112/8 内又 > 描述符前 4 字节:
+    # set_range 越过描述符停在 113 段,回退一步是描述符,再退才是 5B 数据键
+    assert lookup(env, 0x70617970, disjoint=True) == {"v": "a"}
+    env.close()
+
+
+def test_new_width_resolves_payload_ref(tmp_path):
+    """钉 M7(新格式分支漏解引用):真实 rebuild 的值是载荷编号,嵌套
+    路径命中要解引用成原始证据,不能把整数当证据漏出去。"""
+    env = lmdb.open(str(tmp_path / "newref.lmdb"), map_size=1 << 20, max_dbs=2)
+    pay = env.open_db(b"payloads", create=True)
+    with env.begin(write=True) as txn:
+        txn.put((1).to_bytes(8, "big"), orjson.dumps(N24), db=pay)
+        txn.put(b"\x01\x00\x00\x00\x18",
+                encode_value_ref(0x010000FF, 1))          # /24 证据 = 编号 1
+    assert lookup(env, 0x01000007) == [N24]
+    env.close()
+
+
+def test_new_width_v6_detect_disjoint(tmp_path):
+    """钉 M6(key_start 删 17 字节分支):17 字节键库的 detect_disjoint。"""
+    s = V6_START.to_bytes(16, "big")
+    nested = _hand_env(tmp_path, [
+        (s + b"\x30", V6_START + 2**80 - 1, V6_W48),
+        (s + b"\x40", V6_START + 2**64 - 1, V6_N64)], "m6n")
+    assert detect_disjoint(nested) is False
+    other = V6_START + (1 << 81)
+    apart = _hand_env(tmp_path, [
+        (s + b"\x30", V6_START + 2**80 - 1, V6_W48),
+        (other.to_bytes(16, "big") + b"\x30", other + 2**80 - 1, V6_W48)],
+        "m6d")
+    assert detect_disjoint(apart) is True

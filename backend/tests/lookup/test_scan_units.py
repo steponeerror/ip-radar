@@ -33,10 +33,11 @@ from ipdb import _registry
 from ipdb._scan import open_unit_scanner
 from ipdb._sources._lmdb import (
     HARVEST_REV,
+    detect_disjoint,
     encode_key,
+    encode_key6,
     encode_value,
     encode_value_ref,
-    rebuild_lmdb,
 )
 
 ASOF = 1_765_000_000.0
@@ -115,6 +116,46 @@ def _int4(ip):
     return int(ipaddress.IPv4Address(ip))
 
 
+
+def _hand_build_old_lib(inst, records, ip_version: int = 4) -> None:
+    """手搭旧格式库(#575 步 2 部署耦合):扫描器六处归步 3,新格式键尾
+    (5B/17B)扫描器的 4B/16B 点查必 miss;旧 epoch 由引擎镜像长期持有、
+    双形态常驻,故扫描器单元测试继续钉旧格式读取面。键 = 4B/16B(无
+    plen 尾字节),载荷 = orjson.dumps(证据列表) 内联;ptr/.count/
+    .disjoint/.rev sidecar 手写,disjoint 用 detect_disjoint 现算。"""
+    enc = encode_key6 if ip_version == 6 else encode_key
+    base = inst._lmdb6_base if ip_version == 6 else inst._lmdb_base
+    d = base.parent / f"{base.name}.1"
+    d.mkdir(parents=True)
+    env = lmdb.open(str(d), map_size=1 << 20, max_dbs=2, subdir=True)
+    pay = env.open_db(b"payloads")
+    n = 0
+    ref_id = 0
+    with env.begin(write=True) as txn:
+        for cidr, ev in records:
+            if "/" in cidr:
+                nets = [ipaddress.ip_network(cidr)]
+            else:
+                bits = "128" if ip_version == 6 else "32"
+                nets = [ipaddress.ip_network(f"{cidr}/{bits}")]
+            payload = orjson.dumps(ev)
+            for net in nets:
+                ref_id += 1
+                txn.put(ref_id.to_bytes(8, "big"), payload, db=pay)
+                # 主库值 = [end, ref_id](encode_value_ref 同构,end 前缀
+                # 供 _end_int/detect_disjoint 免解码读)
+                txn.put(enc(int(net.network_address)),
+                        encode_value_ref(int(net.broadcast_address), ref_id))
+                n += 1
+    disjoint = detect_disjoint(env)
+    env.close()
+    (base.parent / f"{base.name}.ptr").write_text("1")
+    (base.parent / f"{base.name}.count").write_text(str(n))
+    (base.parent / f"{base.name}.disjoint").write_text(
+        f"1 {1 if disjoint else 0}")
+    (base.parent / f"{base.name}.rev").write_text(str(HARVEST_REV))
+
+
 def _hand_build_greensnow(tmp_path, inst):
     """手搭 greensnow 的 epoch 1 库:3.3.3.3 走字典引用证据
     (encode_value_ref + payloads 子库),1.0.9.9 内联字典,
@@ -152,18 +193,13 @@ def scan_env(tmp_path, monkeypatch):
              "danmeuk_tor")
     insts = [proto[n](tmp_path) for n in names]
     by_name = dict(zip(names, insts))
-    envs = []
-    rebuild_lmdb(ABUSEIPDB_V4, by_name["abuseipdb"]._lmdb_base, envs.append)
-    rebuild_lmdb(ABUSEIPDB_V6, by_name["abuseipdb"]._lmdb6_base, envs.append,
-                 ip_version=6)
-    rebuild_lmdb(BLOCKLIST_DE_V4, by_name["blocklist_de"]._lmdb_base,
-                 envs.append)
-    rebuild_lmdb(FIREHOL_V4, by_name["firehol"]._lmdb_base, envs.append)
-    rebuild_lmdb(DANMEUK_TOR_V4, by_name["danmeuk_tor"]._lmdb_base,
-                 envs.append)
+    # 旧格式手搭库(步 2 部署耦合,见 _hand_build_old_lib docstring)
+    _hand_build_old_lib(by_name["abuseipdb"], ABUSEIPDB_V4)
+    _hand_build_old_lib(by_name["abuseipdb"], ABUSEIPDB_V6, ip_version=6)
+    _hand_build_old_lib(by_name["blocklist_de"], BLOCKLIST_DE_V4)
+    _hand_build_old_lib(by_name["firehol"], FIREHOL_V4)
+    _hand_build_old_lib(by_name["danmeuk_tor"], DANMEUK_TOR_V4)
     _hand_build_greensnow(tmp_path, by_name["greensnow"])
-    for e in envs:
-        e.close()   # 同进程同路径禁双开:rebuild 句柄先关
     # oracle 相位:夹具源 load 进 _registry,期望值走真查询接口
     _registry.install_sources(insts)
     _registry._enabled_cache["entry"] = None

@@ -22,17 +22,21 @@ def test_disjoint_flag_equals_full_backscan_on_entire_space(tmp_path, records, n
     if not detect_disjoint(env):
         pytest.skip("nested 库不走快路径,等价性由 test_nested_lookup_unchanged 覆盖")
     for ip_int in range(0, 21 * 256**3, 4093):     # 大步长扫全空间(覆盖 10.x/20.x fixture 段)
-        assert lookup(env, ip_int, disjoint=True) == lookup(env, ip_int)
+        fast = lookup(env, ip_int, disjoint=True)
+        slow = lookup(env, ip_int)
+        # #575 步 2:慢路径回记录载荷列表(单键=[载荷]),快路径回载荷本体
+        assert fast == (slow[0] if isinstance(slow, list) else slow)
 
 def test_nested_lookup_unchanged_by_flag_default(tmp_path):
     env = _env(tmp_path, NESTED, "n")
     # 嵌套库默认路径(disjoint=False)行为不变:遮蔽父段命中 + 后段命中 + 真 miss
-    assert lookup(env, int.from_bytes(b"\x0a\x01\x02\x09", "big"))["v"] == "leaf"
-    assert lookup(env, int.from_bytes(b"\x0a\x01\xff\x09", "big"))["v"] == "mid"
-    assert lookup(env, int.from_bytes(b"\x0a\xff\x00\x09", "big"))["v"] == "parent"
+    # #575 步 2:默认路径回记录载荷列表,证据 dict 在 [0]
+    assert lookup(env, int.from_bytes(b"\x0a\x01\x02\x09", "big"))[0]["v"] == "leaf"
+    assert lookup(env, int.from_bytes(b"\x0a\x01\xff\x09", "big"))[0]["v"] == "mid"
+    assert lookup(env, int.from_bytes(b"\x0a\xff\x00\x09", "big"))[0]["v"] == "parent"
     assert lookup(env, int.from_bytes(b"\x0b\x00\x00\x01", "big")) is None
     # 尾段命中:ip 落在最后一个 range 内(set_range False → prev 分支)
-    assert lookup(env, int.from_bytes(b"\x14\x00\xff\xff", "big"))["v"] == "other"
+    assert lookup(env, int.from_bytes(b"\x14\x00\xff\xff", "big"))[0]["v"] == "other"
 
 def test_read_ptr_returns_none_on_read_race(monkeypatch, tmp_path):
     """exists()→read_text() 竞态(Windows AV/TOCTOU): FileNotFoundError/
@@ -68,7 +72,7 @@ class TestV6FastpathEquivalence:
     def test_exact_start_hit(self, tmp_path):
         from ipdb._sources._lmdb import lookup, ip_to_int6
         env = self._build(tmp_path)
-        assert lookup(env, ip_to_int6("2001:db8::"), ip_version=6)[0]["v"] == "parent"
+        assert lookup(env, ip_to_int6("2001:db8::"), ip_version=6)[0][0]["v"] == "parent"  # #575 步 2:[[载荷]][0][证据]
         env.close()
 
     def test_interior_falls_back_to_prev(self, tmp_path):
@@ -76,7 +80,7 @@ class TestV6FastpathEquivalence:
         env = self._build(tmp_path)
         # 非精确起点: greatest start ≤ ip 回退
         assert lookup(env, ip_to_int6("2001:db8::beef"), disjoint=False,
-                      ip_version=6)[0]["v"] == "parent"
+                      ip_version=6)[0][0]["v"] == "parent"
         env.close()
 
     def test_ip_below_all_ranges_misses(self, tmp_path):
@@ -91,7 +95,7 @@ class TestV6FastpathEquivalence:
         from ipdb._sources._lmdb import lookup, ip_to_int6
         env = self._build(tmp_path)
         assert lookup(env, ip_to_int6("2a00:1450:4001:dead::1"), disjoint=False,
-                      ip_version=6)[0]["v"] == "ggl"
+                      ip_version=6)[0][0]["v"] == "ggl"
         env.close()
 
     def test_nested_backscan_finds_parent(self, tmp_path):
@@ -100,5 +104,5 @@ class TestV6FastpathEquivalence:
         env = self._build(tmp_path)
         # 2001:db8:2:: 在 /48(nested) 之后、不在 /48 内 → backscan 到 parent
         assert lookup(env, ip_to_int6("2001:db8:2::1"), disjoint=False,
-                      ip_version=6)[0]["v"] == "parent"
+                      ip_version=6)[0][0]["v"] == "parent"
         env.close()

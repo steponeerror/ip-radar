@@ -16,7 +16,7 @@ from ._download import download_file, CancelToken
 # (PR-2 #111 T3 侦察遗留姊妹件;_lmdb 无反向 import,模块级安全)
 from ._lmdb import (
     ip_to_int, ip_to_int6, lookup, read_ptr, open_env_read,
-    read_disjoint_flag)
+    read_disjoint_flag, representative_record)
 
 logger = logging.getLogger(__name__)
 
@@ -178,7 +178,10 @@ class IPinfoLiteSource(SourceBase):
             return {}
         ip_int = ip_to_int(ip)
         try:
-            node = lookup(self._reader, ip_int, disjoint=self._disjoint)
+            # #575 步 2:新格式嵌套库 lookup 返回 list(窄在前),取代表
+            # 记录再照旧整形(裁决 A;契约与帮手见 _lmdb.representative_record)。
+            node = representative_record(
+                lookup(self._reader, ip_int, disjoint=self._disjoint))
         except (lmdb.Error, OSError):
             # 撞上刚 close 的旧 env:读 ptr 重开重试一次(与 MMDB 时代同模式)
             epoch = read_ptr(self._lmdb_base)
@@ -188,7 +191,8 @@ class IPinfoLiteSource(SourceBase):
             if self._reader is None:
                 return {}
             self._disjoint = read_disjoint_flag(self._lmdb_base, epoch)
-            node = lookup(self._reader, ip_int, disjoint=self._disjoint)
+            node = representative_record(
+                lookup(self._reader, ip_int, disjoint=self._disjoint))
         if node is None:
             return {}
         return self._shape(node)
@@ -202,8 +206,10 @@ class IPinfoLiteSource(SourceBase):
             return {}
         ip_int = ip_to_int6(ip)
         try:
-            node = lookup(self._reader6, ip_int, disjoint=self._disjoint6,
-                          ip_version=6)
+            # #575 步 2:同 v4,新格式列表取代表记录(裁决 A)。
+            node = representative_record(
+                lookup(self._reader6, ip_int, disjoint=self._disjoint6,
+                       ip_version=6))
         except (lmdb.Error, OSError):
             # 撞上刚 close 的旧 env:读 ptr 重开重试一次(与 v4 同模式)
             epoch = read_ptr(self._lmdb6_base)
@@ -213,8 +219,9 @@ class IPinfoLiteSource(SourceBase):
             if self._reader6 is None:
                 return {}
             self._disjoint6 = read_disjoint_flag(self._lmdb6_base, epoch)
-            node = lookup(self._reader6, ip_int, disjoint=self._disjoint6,
-                          ip_version=6)
+            node = representative_record(
+                lookup(self._reader6, ip_int, disjoint=self._disjoint6,
+                       ip_version=6))
         if node is None:
             return {}
         return self._shape(node)

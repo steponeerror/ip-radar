@@ -14,19 +14,27 @@ never Path.with_suffix: it would eat the ``.lmdb`` segment):
     <base>.rev             harvest 版本戳 = HARVEST_REV(ADR 0009,C2;
                            rebuild 必写,needs_convert 代码代腿比较对象)
 
-key = start_ip 4-byte big-endian; value = JSON [end_ip_int, ref_id] —
-evidence payloads are interned into a "payloads" sub-db (write side drops
-its "pidx" reverse index before commit); old epochs carry inline evidence,
-readers take both forms.
-v6 sidecar env (rebuild_lmdb(ip_version=6)): key = 16-byte big-endian;
+key = start_ip 4/16-byte big-endian + 1 trailing prefix-length byte
+(#575 step 2: v4 total 5B, v6 total 17B) — same-start CIDRs of different
+lengths each occupy their own key, no record is lost to a collision any
+more. Old epochs carry start-only 4/16B keys; key length is the format
+tag (epoch immutable), readers take both forms (#575 step 1, key_start).
+Same-key duplicate rows (same start AND same length) still collapse
+last-write-wins — behavior surface unchanged for non-colliding writes.
+value = JSON [end_ip_int, ref_id] — evidence payloads are interned into a
+"payloads" sub-db (write side drops its "pidx" reverse index before
+commit); old epochs carry inline evidence, readers take both forms.
+v6 sidecar env (rebuild_lmdb(ip_version=6)): start = 16-byte big-endian;
 ends >2⁶⁴−1 are stored as JSON strings (orjson int ceiling), and
 lookup() requires the explicit ip_version=6 argument.
 
-Invariant (same-start collision): two CIDRs sharing the same start with
-different lengths (e.g. 1.0.0.0/24 vs 1.0.0.0/16) collide on the same key;
-the later write overwrites the earlier one, and the overlaid range's parent
-segment is permanently lost with no backscan rescue — every source migrated
-to this module MUST be audited to have ZERO same-start collisions.
+Invariant (#575 step 2, supersedes the pre-#575 "zero same-start
+collisions" red line / grill Q5 tripwire, both retired): same-start
+different-length CIDRs coexist as sibling keys (plen tail byte orders
+them wide→narrow within the group); queries return all hits as a list,
+narrowest first (see lookup docstring for the representative-record
+contract). scripts/audit_same_start.py is now an informational census,
+not a gate.
 """
 import functools
 import hashlib
@@ -121,12 +129,20 @@ def ip_to_int6(ip: str) -> int:
     return int(ipaddress.IPv6Address(ip))
 
 
-def encode_key(start_int: int) -> bytes:
-    return start_int.to_bytes(4, "big")
+def encode_key(start_int: int, plen: int | None = None) -> bytes:
+    """数据键编码(#575 步 2):起点 4 字节大端;plen 给出时追加前缀长度
+    尾字节(新格式,共 5 字节),同起点异长 CIDR 各占一键。缺省
+    plen=None 保持旧 4 字节形状——旧格式 epoch 的探测/点查仍用裸起点
+    键(键长即格式标签,设计稿 §3),调用方(_scan._gather_items 点查、
+    lookup 探测基键)不改。"""
+    key = start_int.to_bytes(4, "big")
+    return key if plen is None else key + bytes((plen,))
 
 
-def encode_key6(start_int: int) -> bytes:
-    return start_int.to_bytes(16, "big")
+def encode_key6(start_int: int, plen: int | None = None) -> bytes:
+    """v6 同 encode_key:起点 16 字节;plen 尾字节 → 17 字节新格式。"""
+    key = start_int.to_bytes(16, "big")
+    return key if plen is None else key + bytes((plen,))
 
 
 # 数据键宽集合(#575 步 1:读侧双形态):旧格式 = 起点整键 4/16 字节;
@@ -147,6 +163,23 @@ def key_start(key: bytes) -> bytes:
     if len(key) == 17:
         return key[:16]
     return key
+
+
+def representative_record(raw: Any) -> Any:
+    """lookup 返回值的代表记录(#575 步 2 裁决 A,主会话 2026-11-29
+    05:05):新格式嵌套库返回的 list 窄在前(前缀探测序 = 前缀长降序),
+    列表第一条 = 该源对这个地址的代表记录(最窄一条);描述地址的字段
+    (ip_range / country_code / asn / as_name / city / abuse_contact /
+    org_name 及旁路 stash)只从它收,其余条目是补充观测,融合层全收
+    (同源多观测不复合,_merge.py:300-310)。单条 dict / None 原样返回。
+    三个消费者(collect→ingest 的字段 donor、cn_isp.query、
+    ipinfo_lite.query/_query6)统一走本帮手,不许各抄一份「取哪条」;
+    「先到的赢」成立前提 = 列表窄在前(lookup docstring 契约,
+    test_lmdb_dual_key_width.py 钉住)——上游若绕过 lookup 自造多记录
+    列表,顺序自行负责。"""
+    if isinstance(raw, list):
+        return raw[0] if raw else None
+    return raw
 
 
 _JSON_INT_MAX = 2**64 - 1   # orjson 整数上限:v6 区间端点(128-bit)超限需字符串编码
@@ -272,10 +305,19 @@ def lookup(env, ip_int: int, *, disjoint: bool = False,
     geolite_city 的 8.8.8.8 城市网曾被 Google 段兄弟网淹死)。
 
     返回形状按键格式分(#575 步 1):旧格式(键 4/16B)单条 dict 原样;
-    新格式(键 5/17B = 起点+plen 尾字节)同起点可多条,在嵌套库(前缀
-    探测)路径上恒返回 list、窄在前(probe 序 = 前缀长降序);不相交库
-    路径两种格式都返回单条 dict 或 None(:297-308 一带)。步 1 合并时
-    库里尚无新格式数据,新分支恒不走,行为零变化。
+    新格式(键 5/17B = 起点+plen 尾字节)同起点可多条,嵌套库(前缀探
+    测)路径恒返回 list、窄在前(probe 序 = 前缀长降序);不相交库路径
+    两种格式都返回单条 dict 或 None(回扫快路径)。
+
+    代表记录契约(#575 步 2 裁决 A,主会话 2026-11-29 05:05):列表第一
+    条 = 该源对这个地址的代表记录(最窄一条)——描述地址的字段
+    (ip_range / country_code / asn / as_name / city / abuse_contact /
+    org_name 及旁路 stash)只从它收,其余条目是补充观测,融合层全收
+    (同源多观测不复合,_merge.py:300-310)。消费者(collect→ingest 的
+    字段 donor、cn_isp.query、ipinfo_lite.query/_query6)统一走
+    representative_record 帮手取代表记录,不许各抄一份「取哪条」;
+    「先到的赢」成立前提 = 列表窄在前,由探测顺序保证
+    (test_lmdb_dual_key_width.py 钉住)。
 
     族必须显式声明:小 v6 整数(::,::1,::2)数值上落在 v4 范围,按数值
     分派会错编 4 字节 key(16 字节 key 环境下排序错乱→假命中/假漏,F1)
@@ -313,7 +355,8 @@ def lookup(env, ip_int: int, *, disjoint: bool = False,
         # plen 键上,按起点段相等收会重复收同一宽条),命中不再早退而是收
         # 进 hits 跑满循环——probe 序 = 前缀长降序 = 窄在前、顺序稳定,融合
         # 层同源多观测不复合规则兜住置信度(_merge.py:300-310,设计稿 §4.1)。
-        # 步 1 合并时库里尚无新格式数据,新分支恒不走。
+        # 步 2 起写侧落新格式键(键尾 plen 字节),新分支成为嵌套库主路径;
+        # 旧格式 epoch 由月轮镜像/引擎镜像长期持有,双形态分支常驻(设计稿 §3)。
         hits: list = []
         for plen in range(bits, -1, -1):
             mask = (1 << (bits - plen)) - 1
@@ -387,7 +430,11 @@ def rev_path(base: Path) -> Path:
 # 有读数、并经所有者点头时可不递增,逐条记在常量下方——#450、#514、
 # #439 三例);存量族 .rev 缺失 = 不匹配 → 首跑
 # 一次全量重建自愈(部署注记见 CHANGELOG)。详见 docs/adr/0009。
-HARVEST_REV = 2
+# 3(#575 步 2):提交面改动——数据键从起点 4/16B 改为起点+前缀长度尾
+# 字节 5/17B,同起点异长 CIDR 两条都存。旧 .rev=2 数据按 needs_convert
+# 版本戳腿判定不匹配 → 部署后全部族一次全量重建(ADR 0009 预期自愈,
+# 无迁移脚本;原始数据文件全程未动,哲学 1)。
+HARVEST_REV = 3
 # gen-2 兑付(issue #240 判例执行,2026-11-15):#239 tweetfeed 接入
 # infra_noise_filter 未 bump 的欠账,与 #347 reportedip 同款接入同批在
 # gen-2 到位(单调 +1:1→2)。存量族 .rev=1/缺失 = 不匹配 → 首跑一次
@@ -677,10 +724,11 @@ def rebuild_lmdb(records, base: Path, reader_setter: Callable, *,
     可选,与 flag_setter 同点(ptr+sidecar 提交后 race-free)回调统计值。
 
     .count 语义(DQ-2 修)= 提交 env 的主库实际键数(env.stat()["entries"],
-    pidx drop 后统计):重复行归一为同键覆盖、同起点不同长度 CIDR 碰撞只存
-    一条,键数才是「库里有什么」的真值;返回值同此键数(流式行数 n 只用于
-    progress/零记录守卫)。CsvSource 时代的「count=证据数」覆写通道已删——
-    多证据并单键的源不再虚增计数。
+    pidx drop 后统计):同起点同长度重复行归一为同键覆盖;同起点不同长度
+    CIDR 各占一键、键数含全部共存记录(#575 步 2),键数才是「库里有什么」
+    的真值;返回值同此键数(流式行数 n 只用于 progress/零记录守卫)。
+    CsvSource 时代的「count=证据数」覆写通道已删——多证据并单键的源不再
+    虚增计数。
 
     allow_empty:跳过零记录守卫,空 rebuild 允许提交(count 写 0)。唯一
     合法调用方 = rebuild_dual_family 的 v6 腿且仅当 n4>0(主族健康):
@@ -754,11 +802,9 @@ def rebuild_lmdb(records, base: Path, reader_setter: Callable, *,
     # 后扫,不影响正确性(key 序才是判定真相)。
     disjoint_ok = True
     max_end = -1
-    # same-start 绊线(grill Q5,2026-10-11):同 start 异 end = 同键后写覆
-    # 盖、超网剩余段静默丢失(docstring 红线,哲学1)。零行为变化(只告
-    # 警);相邻对检测保 O(1) 内存(流式写循环无 O(n) dict 预算),非相邻
-    # 同起点对由 scripts/audit_same_start.py 全量审计兜底。
-    prev: tuple[int, int, str] | None = None   # (start, end, cidr) 上一条
+    # (#575 步 2 删 same-start 绊线 grill Q5,2026-10-11:同起点异长在新
+    # 键格式下各占一键、不再丢失,WARNING 会刷屏;全量盘点降级为信息性,
+    # scripts/audit_same_start.py 退出码恒 0。)
     for cidr, evidence in records:
         try:
             net = net_cls(cidr, strict=False)
@@ -771,16 +817,13 @@ def rebuild_lmdb(records, base: Path, reader_setter: Callable, *,
                 cov += 1 << (net.max_prefixlen - net.prefixlen)
         s = int(net.network_address)
         e = int(net.broadcast_address)
-        if prev is not None and s == prev[0] and e != prev[1]:
-            logger.warning("[same-start] base=%s: %s overlapped by %s "
-                           "(audit source; docstring red line)",
-                           base.name, prev[2], cidr)
-        prev = (s, e, cidr)
         if disjoint_ok and s <= max_end:
             disjoint_ok = False
         if e > max_end:
             max_end = e
-        batch.append((key_enc(s), e, orjson.dumps(evidence)))
+        # #575 步 2:键尾带前缀长度字节,同起点异长各占一键;同键重复行
+        # (同起点同长)仍 LMDB put 后写覆盖,行为面不扩大。
+        batch.append((key_enc(s, net.prefixlen), e, orjson.dumps(evidence)))
         n += 1
         if len(batch) >= BATCH_SIZE:
             ratio = _avail_ratio()
