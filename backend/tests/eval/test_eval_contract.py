@@ -62,11 +62,12 @@ def test_packaged_table_validates_and_covers_five_dimensions():
     doc = load_contract(CONTRACT_PATH)
     rows = doc["rows"]
     # #351 起「事故回归」维度五腿追加在尾(每事故一行,不重排既有五行);
-    # #352 起「变异自检」维度一行追加在尾(同律:追加不重排)
+    # #352 起「变异自检」维度一行追加在尾(同律:追加不重排);
+    # #544 起「源可靠度试算」一行追加在尾(同律)
     assert [r["dimension"] for r in rows] == [
         "误报克制", "独占率", "新鲜度", "一致性", "召回",
         "事故回归", "事故回归", "事故回归", "事故回归", "事故回归",
-        "变异自检"]
+        "变异自检", "源可靠度试算"]
     assert {r["verdict"] for r in rows} == {"gate", "finding", "score"}
     assert {r["track"] for r in rows} == {"baseline", "improvement"}
     assert {r["trigger"] for r in rows} == {"round", "change"}
