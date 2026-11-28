@@ -216,7 +216,8 @@ describe("OpsPage — 驾驶舱单卡(票 #148)", () => {
     // 触发动作入卡(单卡:状态/上一轮结果/触发同卡)
     expect(within(cockpit).getByRole("button", { name: "Run health round" })).toBeTruthy();
     expect(within(cockpit).getByRole("button", { name: "Run discover round" })).toBeTruthy();
-    expect(within(cockpit).getByRole("searchbox", { name: /discover input/i })).toBeTruthy();
+    // #558 切桥:发现轮输入框下线(新引擎不收输入文本,提示词自含基准面)
+    expect(within(cockpit).queryByRole("searchbox")).toBeNull();
   });
 });
 
@@ -532,17 +533,13 @@ describe("OpsPage — round trigger panel", () => {
     expect(input.trim().length).toBeGreaterThan(0);
   });
 
-  it("discover sends the typed input; empty input → readable hint, no call", async () => {
+  it("#558 切桥:discover 无输入框,点击即发(input 占位位,后端忽略)", async () => {
     vi.mocked(startOpsRound).mockResolvedValue({ task_id: "t2" });
     renderOps();
+    // 输入框已下线:无 searchbox 可输入
+    expect(screen.queryByRole("searchbox", { name: /discover input/i })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Run discover round" }));
-    expect(screen.getByText(/Round input must not be empty/i)).toBeTruthy();
-    expect(vi.mocked(startOpsRound)).not.toHaveBeenCalled();
-    fireEvent.change(screen.getByRole("searchbox", { name: /discover input/i }), {
-      target: { value: "threatview_c2 直连候选" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Run discover round" }));
-    await waitFor(() => expect(vi.mocked(startOpsRound)).toHaveBeenCalledWith("discover", "threatview_c2 直连候选"));
+    await waitFor(() => expect(vi.mocked(startOpsRound)).toHaveBeenCalledWith("discover", "health"));
   });
 
   it("409 eval_busy envelope → readable lane-busy text, raw code never shown", async () => {
@@ -863,15 +860,10 @@ describe("OpsPage — settings 视觉修约(票 #150)", () => {
 // ── 视觉门 2026-10-21 同根因补收口:搜索输入统一件(另两处原生 search)──
 
 describe("OpsPage — 搜索输入统一件(视觉门同根因补收口)", () => {
-  it("驾驶舱发现轮输入:role=searchbox 保留 + 清除钮输入后在扬、点击清空", () => {
+  it("#558 切桥:驾驶舱无 searchbox(发现轮输入框下线;判例检索面另案保留)", () => {
     renderOps();
-    const box = screen.getByRole("searchbox", { name: /discover input/i });
-    // 空输入无清除钮(无动作不占位)
-    expect(screen.queryByRole("button", { name: /clear search/i })).toBeNull();
-    fireEvent.change(box, { target: { value: "threatview" } });
-    fireEvent.click(screen.getByRole("button", { name: /clear search/i }));
-    expect((box as HTMLInputElement).value).toBe("");
-    expect(screen.queryByRole("button", { name: /clear search/i })).toBeNull();
+    // 驾驶舱面不再有搜索输入件(OpsSearchInput 其余调用面:档案检索/别名查询不受影响)
+    expect(screen.queryByRole("searchbox", { name: /discover input/i })).toBeNull();
   });
 
   it("档案判例检索:清除钮输入后在扬、点击清空;Enter 即查行为经统一件透传不回归", async () => {
