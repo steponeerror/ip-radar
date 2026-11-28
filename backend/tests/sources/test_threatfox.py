@@ -336,9 +336,11 @@ class TestThreatFoxAuthExport:
 # 生产镜像实测(2026-08-31 快照):abuse.ch 用 `", "`(逗号+空格)分隔
 # 且全字段带引号——引号前有空格时 naive csv.reader 不激活引号,字段内
 # 含逗号的 malware_alias / tags 被拆成多列,右移 last_seen_utc /
-# confidence_level(9,136 条 ip:port 行 last_seen 槽是别名)。夹具照抄
-# 该行形,钉 harvest 走 skipinitialspace=True 后各列归位;变异(去掉
-# skipinitialspace)→ 本组用例红。
+# confidence_level(9,136 条 ip:port 行 last_seen 槽是别名)。夹具照镜像
+# 第 15 行(1891659)的行形:别名段原样抄,last_seen 值是造的(真实行为空,
+# 造一个值才钉得住归位);第二条把镜像第 10 行的 domain 行(1891666)改成
+# ip:port 并换了地址,标签段原样抄。钉 harvest 走 skipinitialspace=True 后
+# 各列归位;变异(去掉 skipinitialspace)→ 本组用例红。
 _MULTICOMMA_ALIAS_ROW = (
     '"2026-08-31 05:05:06", "1891659", "106.15.10.2:5672", "ip:port", '
     '"botnet_cc", "win.cobalt_strike", '

@@ -129,8 +129,10 @@ class ThreatFoxSource(Source):
             # Strike,cobeacon")与 tags 被拆成多列,右移 last_seen_utc /
             # confidence_level 等列:9,136 条 ip:port 行(全量 26,737 条)的
             # last_seen 槽是恶意软件别名、8,216 条 confidence 槽非整数。
-            # skipinitialspace 让引号重新生效:同一文件 103,464 行全部回到
-            # 表头 15 列,last_seen/confidence 错位行归 0(实测)。列号不变
+            # skipinitialspace 让引号重新生效:同一文件 103,465 行数据全部回到
+            # 表头 15 列(镜像实测:受影响 58,576 行,其中 ip:port 21,892 条,
+            # 12,417 条真实 last_seen 非空;44,889 条正常行新旧读法清洗后逐字段
+            # 相同),last_seen/confidence 错位行归 0。列号不变
             # (表头序 0-14 与既取列号一致),_clean 对已解引字段为恒等。
             for row in csv.reader(f, skipinitialspace=True):
                 parsed = self.parse_row(row)
