@@ -675,6 +675,37 @@ export function modelItemComplete(def, ctx, item) {
 // web 渠道=T3 #209 接线占位(留痕不炸轮)。证据永不灭失:registry 面指针=repo 相对模块路径,
 // needs 面=NEEDS.md 行锚——候选可原样回算。同 commit 重扫逐字节同(确定性,无网络无时钟入候选面)。
 const NEEDS_STATUS = ["open", "候选"]; // 缺口行状态闭集(已立项/已闭不入候选宇宙)
+
+// #584:已接源注册表面判法单源(真实 SCAN 与 bench SCAN 同判;#318 时代 bench 逐形重实现的
+// 私有段自此可 import 共用)。目录读不到 → { rows: [], missing: "missing (<绝对路径>)" }——
+// 渠道记 status=missing 不记 ok/0(#528 needs 面同判:候选宇宙缺一块与真零注册表面不可分,
+// 「无证据≠清白」)。目录在场时 rows=已接源注册表行(与 #207 T1 形逐字节同)。
+export function scanRegistryFace(repoRoot) {
+  const dir = path.join(repoRoot, "backend", "ipdb", "_sources");
+  if (!fs.existsSync(dir)) return { rows: [], missing: `missing (${dir})` };
+  const rows = fs.readdirSync(dir).filter((f) => f.endsWith(".py") && !f.startsWith("_")).sort()
+    .map((f) => ({ name: f.replace(/\.py$/, ""), url: null, evidence_ptr: `backend/ipdb/_sources/${f}`, source_channel: "source_registry", status: "integrated" }));
+  return { rows, missing: null };
+}
+
+// #584:NEEDS.md 缺口面判法单源(#528 留痕形状:步产物顶层 needs_file: missing (<路径>)
+// + 渠道 status=missing,键与渠道 note 同串)。文件在场时 rows=缺口行(#208 T2 行锚+text 原文面)。
+export function scanNeedsFace(repoRoot) {
+  const needsFile = path.join(repoRoot, "NEEDS.md");
+  if (!fs.existsSync(needsFile)) return { rows: [], missing: `missing (${needsFile})` };
+  const rows = [];
+  const lines = fs.readFileSync(needsFile, "utf8").split("\n");
+  for (let i = 0; i < lines.length; i++) {
+    const cells = lines[i].split("|").map((c) => c.trim());
+    if (cells.length < 5 || !NEEDS_STATUS.includes(cells[3])) continue;
+    const url = (cells[1].match(/https?:\/\/\S+/) ?? [null])[0];
+    rows.push({ name: cells[1].replace(/https?:\/\/\S+/g, "").replace(/\s+/g, " ").trim() || url,
+      url, evidence_ptr: `NEEDS.md:L${i + 1}`, source_channel: "needs", status: cells[3],
+      text: lines[i].trim() }); // #208 T2:原文行快照入工件——span 门(逐字回引)对账面在轮工件内,回放可回算;registry 面结构性(canonicalJson 面),不带 text
+  }
+  return { rows, missing: null };
+}
+
 async function SCAN(def, ctx) {
   // #208 T2 faux 缝:显式 faux 面(缺省真面)且 fixture 在场→候选宇宙=罐装钉死。理由:
   // span 门使罐装 quote 与 NEEDS.md 原文耦合,真仓演进会破门(ops CI 随文案红);
@@ -691,31 +722,21 @@ async function SCAN(def, ctx) {
   }
   // #528:repoRoot 测试缝(生产 ctx 恒无此键=路径不变;selftest 用 tmp 树钉 needs_file 留痕)
   const repoRoot = typeof ctx.repoRoot === "string" ? path.resolve(ctx.repoRoot) : path.resolve(AGENT_DIR, "..", "..");
-  const registry = fs.existsSync(path.join(repoRoot, "backend", "ipdb", "_sources"))
-    ? fs.readdirSync(path.join(repoRoot, "backend", "ipdb", "_sources")).filter((f) => f.endsWith(".py") && !f.startsWith("_")).sort()
-      .map((f) => ({ name: f.replace(/\.py$/, ""), url: null, evidence_ptr: `backend/ipdb/_sources/${f}`, source_channel: "source_registry", status: "integrated" }))
-    : [];
-  const needsRows = [];
-  const needsFile = path.join(repoRoot, "NEEDS.md");
+  // #584:两面判法单源(scanRegistryFace/scanNeedsFace,bench SCAN 共用;读不到→missing+路径
+  // 留痕,不静默 ok/0——#528 needs 面同病同治:候选宇宙缺一块与真零不可分)。
+  const regFace = scanRegistryFace(repoRoot);
+  const registry = regFace.rows;
+  const needsFace = scanNeedsFace(repoRoot);
+  const needsRows = needsFace.rows;
   // #528:读不到显式留痕(原静默记 0=「无证据≠清白」破口:缺文件与真零缺口不可分);
-  // 步产物顶层 needs_file: missing (<路径>) + channels.needs.status=missing——日报
-  // discoverConversion 消费(scan.needs_file 前缀 missing 面)。文件在场时不写此键(字节不变)。
-  const needsMissing = fs.existsSync(needsFile) ? null : `missing (${needsFile})`;
-  if (!needsMissing) {
-    const lines = fs.readFileSync(needsFile, "utf8").split("\n");
-    for (let i = 0; i < lines.length; i++) {
-      const cells = lines[i].split("|").map((c) => c.trim());
-      if (cells.length < 5 || !NEEDS_STATUS.includes(cells[3])) continue;
-      const url = (cells[1].match(/https?:\/\/\S+/) ?? [null])[0];
-      needsRows.push({ name: cells[1].replace(/https?:\/\/\S+/g, "").replace(/\s+/g, " ").trim() || url,
-        url, evidence_ptr: `NEEDS.md:L${i + 1}`, source_channel: "needs", status: cells[3],
-        text: lines[i].trim() }); // #208 T2:原文行快照入工件——span 门(逐字回引)对账面在轮工件内,回放可回算;registry 面结构性(canonicalJson 面),不带 text
-    }
-  }
+  // 步产物顶层 needs_file/sources_dir: missing (<路径>) + channels.*.status=missing——日报
+  // discoverConversion 消费(scan.needs_file/scan.sources_dir 前缀 missing 面)。面在场时不写此键(字节不变)。
+  const needsMissing = needsFace.missing;
   writeJson(path.join(ctx.dir, A.DISCOVER_SCAN), { round_id: ctx.roundId, generated_at: new Date().toISOString(),
     ...(needsMissing ? { needs_file: needsMissing } : {}),
+    ...(regFace.missing ? { sources_dir: regFace.missing } : {}),
     candidates: [...registry, ...needsRows],
-    channels: { registry: { status: "ok", n: registry.length },
+    channels: { registry: regFace.missing ? { status: "missing", n: 0, note: regFace.missing } : { status: "ok", n: registry.length },
       needs: needsMissing ? { status: "missing", n: 0, note: needsMissing } : { status: "ok", n: needsRows.length },
       web: { status: "placeholder", n: 0, note: "T3 #209 接线(PR3a web_search 渠道;T1 只留占位留痕)" } } });
 }
