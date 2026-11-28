@@ -8,11 +8,11 @@ skip 门(不满足即 SKIP,绝不 mock 冒充真跑——任务书纪律):
 
 真跑链路 = 会话式 legacy 面(显式 IP_RADAR_OPS_AGENT_CMD 覆盖为 agent.mjs):ops 树落
 tmp、真 node 拉 ops/pipeline-core/agent.mjs、真 glm-5.3-flash、包/台账经 lib.sh 落 ops 树。
-#412 后 UI 健康轮经桥缺省直连 pipeline.mjs(状态机宿主;生产 cron 走 v2 run-health.mjs
-不经桥)——该缺省路径无真模型 e2e:argv 形状由 test_ops_rounds 单测钉、轮内行为由
-selftest-pipeline(faux)钉(评审 P2 记档于 #412)。
-本 e2e 专测会话式引擎面(消费 typed input→[turn] 进度行;该面仍为 discover 缺省宿主
-与 11/12 金轨迹例载体)。
+#558 切桥后 UI 桥缺省 = #583 薄壳链 lock-proxy → run-health.mjs(v2;生产 cron 同路)——
+该缺省路径无真模型 e2e:argv 形状由 test_ops_rounds 单测钉、faux 面由
+test_ops_output_contract.py 集成门钉(桥→v2 faux→CLOSE→UI 读面,零网络零花费)。
+本 e2e 专测会话式 legacy 引擎面(消费 typed input→[turn] 进度行;env 覆盖缝保留,
+该面仍为金轨迹例载体,#559 退役票再删)。
 注意:agent 侧 sandbox_assert(worktree 根 backend/frontend 零改动红线)要求
 worktree 干净——与本仓未提交改动同批跑会 sandbox_violation,这是红线在工作,
 非测试缺陷(先提交再跑)。
