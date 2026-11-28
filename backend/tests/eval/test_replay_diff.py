@@ -25,7 +25,9 @@ def test_bind_strips_eval_excluded_sources():
             self.eval_excluded = excluded
 
     class _Reg:
-        _sources = [_Src("turris_greylist"), _Src("honyport", excluded=True)]
+        @staticmethod
+        def sources():          # #555 门形替身:_bind 吃裸模块/门,不再吃 _sources
+            return [_Src("turris_greylist"), _Src("honyport", excluded=True)]
 
     names = [s.name for s in _bind(_Reg()).sources]
     assert names == ["turris_greylist"]  # honyport 被剥,不当考生样本来源
@@ -40,7 +42,9 @@ def test_sample_ips_skips_eval_excluded_via_bind(monkeypatch, tmp_path):
         eval_excluded = True
 
     class _Reg:
-        _sources = [_Src()]
+        @staticmethod
+        def sources():          # #555 门形替身:_bind 吃裸模块/门,不再吃 _sources
+            return [_Src()]
 
     # 语料面置空(真仓语料在场时 corpus.all_ips 会贡献 IP,与剥源断言无关)
     monkeypatch.setattr(rd, "CORPUS_PATH", tmp_path / "absent.json")

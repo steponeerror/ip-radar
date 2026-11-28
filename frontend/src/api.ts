@@ -196,8 +196,8 @@ export interface Progress {
 }
 
 // /api/query/stream 与 /api/upload/stream 的 NDJSON 事件面(backend 流式
-// 查询协议;字段见 readStream 消费处)。键集与 backend/main.py 的事件
-// 构造函数(_row_event/_progress_event/_done_event,#495)由机读契约
+// 查询协议;字段见 readStream 消费处)。键集与 backend/ipdb/_stream.py 的事件
+// 构造函数(_row_event/_progress_event/_done_event,#495,#533 迁入)由机读契约
 // 对拍:backend/tests/core/test_stream_contract.py。
 type StreamEvent =
   | { type: "start"; total: number }
