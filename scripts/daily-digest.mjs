@@ -596,13 +596,14 @@ export function renderDigestPush({ dateLabel, server, local, reds, cadence }) {
       ? `- ${issuesOpened} 个候选源提案已开 GitHub 工单等人裁决:${issueCands.join("、")}${issuesFailed ? `;另有 ${issuesFailed} 条开票失败(见技术面留痕)` : ""}`
       : `- 没有新的候选源提案(issue 0 张${issuesFailed ? `,但有 ${issuesFailed} 条开票失败` : ""})`,
   );
-  // #528:转化行大白话面(与技术面同源同轮;needs 缺文件同行 ⚠)
+  // #528:转化行大白话面(与技术面同源同轮;needs 缺文件同行 ⚠;#584:registry 缺目录同行 ⚠)
   const latestD = [...discover].sort((a, b) => (a.round_id < b.round_id ? -1 : a.round_id > b.round_id ? 1 : 0)).at(-1);
   if (latestD?.discover_conv) {
     const c = latestD.discover_conv;
     lines.push(
       `- 发现轮转化(最近一轮 ${timeMark(latestD)}):搜了 ${c.search} 次网、读了 ${c.reads} 页,选出候选 ${c.candidates} 条、入队 ${c.enqueued} 条` +
-        (c.needs_file_missing ? `;⚠ 需求清单(NEEDS.md)读不到(${needsMissingPath(c.needs_file_missing)})` : ""),
+        (c.needs_file_missing ? `;⚠ 需求清单(NEEDS.md)读不到(${needsMissingPath(c.needs_file_missing)})` : "") +
+        (c.sources_dir_missing ? `;⚠ 已接源注册表目录读不到(${needsMissingPath(c.sources_dir_missing)})` : ""),
     );
   }
   lines.push(
