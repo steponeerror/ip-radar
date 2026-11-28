@@ -92,11 +92,11 @@ if mode == "sleep":
     sys.exit(0)
 if mode == "sleep-tree":
     # #558 组杀验证面:再生一级孙进程(模拟 lock-proxy 链上的 flock/引擎),
-    # 全链睡 30s;孙 pid 落盘供断言。组杀必须把孙一起带走。
+    # 全链睡 30s;孙 pid 落盘供断言。组杀必须把孙一起带走。孙用 sleep(1) 独立
+    # 二进制——不用 python -c(内嵌引号串经 r-string/文件写两级转译极易失真;
+    # 判例:-c 源里 \n 落成真换行 → 孙起跑即 SyntaxError 成僵尸,组杀测试假绿)。
     import subprocess
-    grand = subprocess.Popen([sys.executable, "-c",
-                              "import time,sys; sys.stderr.write('grand born\n');"
-                              "sys.stderr.flush(); time.sleep(30)"])
+    grand = subprocess.Popen(["sleep", "30"])
     with open(cfg.get("grand_out"), "w", encoding="utf-8") as f:
         f.write(str(grand.pid))
     time.sleep(30)
