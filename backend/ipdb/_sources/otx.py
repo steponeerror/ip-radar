@@ -13,6 +13,13 @@ REST pagination state machine in ``download()`` is preserved verbatim, while
 iteration so a long-running pagination can be cancelled between pages.
 The CSV's 4th column carries the pulse ``modified`` timestamp, which feeds
 ``first_seen`` (enables time decay on lookup).
+
+Downloads accumulate (#447): each run merges the freshly fetched rows into
+the existing ``otx_ips.csv`` instead of overwriting it, then drops rows
+whose modified timestamp is older than ``retention_days``. Under the old
+daily-overwrite rule a record lived only a day or two and the decay
+discount never applied; now a record survives at least ``retention_days``
+after its last modification.
 """
 
 import csv
@@ -50,11 +57,15 @@ OTX_PROTOCOL_MAP = {
 }
 
 _ACTIVITY_URL = "https://otx.alienvault.com/api/v1/pulses/activity"
-# Budget safety net: generous enough to fully paginate a 7-day window
-# (~574 pages) even at the ~6s/page OTX serves in practice. The
-# per-request _TIMEOUT still bounds hangs.
+# Budget safety net. 出处:旧估计 7 天窗口约 574 页、每页约 6 秒 ≈ 57 分钟;
+# 2026-11-28 开发机实测(#447 第二张 PR 读数):1 天 53 秒、7 天 118 秒、
+# 首次 14 天回看 179 秒(2,584 个 pulse、每页 20 个、约 130 页;分页新的
+# 在前——第 1 页首条 modified 2026-11-28T13:50:09、末条 13:35:21)。3600s
+# 对 14 天窗口绰绰有余;真掐断时 download() 不落盘直接抛错,下次重试从
+# 同一窗口重抓(早停游标规则已删,#447 追加裁决 2026-11-29:接口只有
+# modified_since 下界没有上界,已抓边界推不出未抓方向)。The per-request
+# _TIMEOUT still bounds hangs.
 _DEFAULT_POLL_SECONDS = 3600
-_DEFAULT_LOOKBACK_DAYS = 7
 _PAGE_SIZE = 20
 _TIMEOUT = 120
 
@@ -85,6 +96,49 @@ def _classify(protocol: str | None) -> str:
     return "scanner"
 
 
+def _parse_modified(modified: str) -> datetime.datetime | None:
+    """Parse a CSV 4th-column modified timestamp (OTX ISO-8601).
+
+    Returns ``None`` for missing/unparseable values (legacy 3-column rows
+    or blank timestamps). Unparseable rows are exempt from retention
+    deletion (#447) and lose to any parseable version on same-key merge.
+    """
+    if not modified:
+        return None
+    try:
+        dt = datetime.datetime.fromisoformat(modified)
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        # OTX timestamps are naive UTC; pin tzinfo so comparisons against
+        # the aware retention cutoff don't raise.
+        dt = dt.replace(tzinfo=datetime.timezone.utc)
+    return dt
+
+
+def _newer_version(new: str, old: str) -> bool:
+    """Same-key merge rule (#447): keep the row with the newer modified
+    timestamp. A parseable new version always beats a missing/unparseable
+    old one; an unparseable new version never replaces anything."""
+    new_dt = _parse_modified(new)
+    if new_dt is None:
+        return False
+    old_dt = _parse_modified(old)
+    return old_dt is None or new_dt > old_dt
+
+
+def _merge_now() -> datetime.datetime:
+    """可注入的当前时间(合并的保留期基准)。测试 monkeypatch 此函数
+    钉住 14 天滚动窗口的刀口位置。"""
+    return datetime.datetime.now(datetime.timezone.utc)
+
+
+def _cursor_now() -> datetime.datetime:
+    """可注入的当前时间(游标日期基准)。测试 monkeypatch 此函数验证
+    游标写 UTC 日期而非本地日期(#447 时区盲窗)。"""
+    return datetime.datetime.now(datetime.timezone.utc)
+
+
 class OtxSource(Source):
     name = "otx"
     category = "threat"
@@ -94,6 +148,13 @@ class OtxSource(Source):
     classification_type = "scanner"
     verdict = "malicious"
     stale_days = 1
+    # 累积保留窗口(#447,主会话裁决 2026-11-28):download() 不再整份覆盖
+    # otx_ips.csv,而是与现有文件按 (indicator, ctype, protocol) 合并、修改
+    # 时间早于「现在 − retention_days」的行删掉。此前的每日覆盖让记录活不过
+    # 一两天,第 4 列修改时间的评分衰减(half-life 60 天,_logodds 的
+    # decay_factor)从来轮不到。代价(裁决可接受):上游直接删掉的 pulse,
+    # 本地记录最多多留 retention_days 天才消失。
+    retention_days = 14
     reliability = 0.55
     derived = True                        # 聚合器:谱系去重用(spec 2026-08-29 §3.3)
     provenance_tier = "C"                 # C=聚合派生(S21):社区 pulse 平台聚合
@@ -145,7 +206,13 @@ class OtxSource(Source):
             "OTX_POLL_SECONDS", _DEFAULT_POLL_SECONDS))
         self._data_dir.mkdir(parents=True, exist_ok=True)
 
-        modified_since = self._read_cursor()
+        cursor = self._read_cursor()
+        # 回抓时多退 1 天重叠(#447):游标只记日期,游标当天早些的 pulse
+        # 可能漏抓;退 1 天重抓的部分由合并规则吸收,不会留两份。
+        modified_since = (
+            datetime.date.fromisoformat(cursor)
+            - datetime.timedelta(days=1)
+        ).isoformat()
 
         logger.info(
             f"Downloading {self.name} (REST /activity, "
@@ -167,9 +234,28 @@ class OtxSource(Source):
             if token is not None and token.is_cancelled():
                 raise CancelledError(f"{self.name} download cancelled")
             if time.time() - t0 > budget:
+                # 预算掐断:不合并、不写游标,整体抛错,下次重试从同一
+                # 窗口重抓(#447 追加裁决 2026-11-29,早停游标规则已删——
+                # 接口没有上界/排序参数,已抓边界推不出未抓段的方向)。
+                # 日志顺手打出已抓部分的最早/最晚 modified,生产上能看见
+                # 分页方向(实测新的在前,见 _DEFAULT_POLL_SECONDS 注释)。
+                mods = [
+                    dt
+                    for triples in collected.values()
+                    for (_c, _p, m) in triples
+                    if (dt := _parse_modified(m)) is not None
+                ]
+                span = (
+                    f", fetched modified {min(mods).isoformat()}.."
+                    f"{max(mods).isoformat()}"
+                    if mods else ", no parseable modified yet")
                 logger.info(
-                    f"{self.name}: reached {budget}s budget, stopping early")
-                break
+                    f"{self.name}: reached {budget}s budget after "
+                    f"{page - 1} pages, aborting without writing{span}")
+                raise RuntimeError(
+                    f"{self.name}: download exceeded {budget}s budget "
+                    f"after {page - 1} pages; nothing written, next run "
+                    f"refetches the same window")
 
             params = f"limit={_PAGE_SIZE}&page={page}"
             params += f"&modified_since={modified_since}"
@@ -202,9 +288,13 @@ class OtxSource(Source):
                 if first:
                     raise RuntimeError(
                         f"{self.name} REST poll failed: {e}")
+                # 半路出错:同样不合并、不写游标,整体抛错重抓同一窗口
+                # (#447 追加裁决 2026-11-29,同预算掐断)。
                 logger.warning(
                     f"{self.name}: REST error after partial data: {e}")
-                break
+                raise RuntimeError(
+                    f"{self.name}: REST error after partial data: {e}; "
+                    f"nothing written, next run refetches the same window")
 
             first = False
 
@@ -212,41 +302,120 @@ class OtxSource(Source):
             raise RuntimeError(
                 f"{self.name}: no IPv4 indicators harvested")
 
+        # 累积保留(#447):与现有 CSV 合并后再整份原子写回,不再覆盖。
+        merged = self._merge_with_existing(collected)
+
         # Write CSV for harvest() to consume (atomic install: a torn
         # mid-write CSV would otherwise look like fresh data on restart)
         self._data_dir.mkdir(parents=True, exist_ok=True)
         buf = io.StringIO()
         writer = csv.writer(buf)
-        for indicator in sorted(collected):
-            for ctype, protocol, modified in sorted(collected[indicator]):
-                writer.writerow([indicator, ctype, protocol, modified])
+        for (indicator, ctype, protocol), modified in sorted(merged.items()):
+            writer.writerow([indicator, ctype, protocol, modified])
         atomic_write_bytes(self._path, buf.getvalue().encode("utf-8"))
 
-        # Persist cursor for next incremental fetch
-        today = time.strftime("%Y-%m-%d")
-        atomic_write_bytes(self._cursor_path, (today + "\n").encode("utf-8"))
+        # Persist cursor for next incremental fetch。游标钉 UTC 日期而非本地
+        # 日期(#447 时区盲窗):旧代码用本地日期,本地日期比 UTC 日期大时
+        # (例如 +8 区的 0 点到 8 点),下次从本地日期起抓,UTC 已走过的那段
+        # 永远抓不回来。走到这里 = 本轮完整抓完,游标写今天;预算掐断或
+        # 半路出错在上面已抛错,不落盘、不写游标(#447 追加裁决 2026-11-29)。
+        cursor_date = _cursor_now().date()
+        atomic_write_bytes(
+            self._cursor_path, (cursor_date.isoformat() + "\n").encode("utf-8"))
 
-        n_rows = sum(len(pairs) for pairs in collected.values())
+        n_rows = len(merged)
         elapsed = time.time() - t0
         logger.info(
             f"Downloaded {self.name} "
-            f"({len(collected)} indicators, {n_rows} rows, "
-            f"{page - 1} pages in {elapsed:.1f}s)")
+            f"({len(collected)} indicators fetched, "
+            f"{n_rows} rows on disk after merge, "
+            f"{page - 1} pages in {elapsed:.1f}s")
+
+    # ── Accumulation merge (#447) ──
+
+    def _merge_with_existing(
+            self,
+            collected: dict[str, set[tuple[str, str, str]]],
+    ) -> dict[tuple[str, str, str], str]:
+        """把本次抓到的行并进现有 otx_ips.csv(累积保留,#447)。
+
+        记录的键 = (indicator, ctype, protocol) 前三列,版本 = 第 4 列
+        修改时间;同键留修改时间新的(整体替换,分类/协议跟着新版本走),
+        异键各留各的(同款规则见 otx_subscribed.py 的 (ip, ctype) 合并);
+        修改时间早于「现在 − retention_days」的行删掉(滚动时钟:第 4 列
+        合并后实际是该键最近一次修改时间,评分按 #523 的时钟取较晚者,
+        结果不变)。旧 3 列行(修改时间缺失/解析不了)不参与去留判定,
+        原样保留;同键来了带解析得了的新版本时按 _newer_version 整体替换。
+        合并后一行不剩 → 抛错不落盘。
+
+        所有者裁决(2026-11-28):上游直接删掉的 pulse,本地记录最多多留
+        retention_days 天——累积保留的固有代价,可接受。
+        """
+        merged: dict[tuple[str, str, str], str] = {}
+        if self._path.exists():
+            with open(self._path, "r", newline="", encoding="utf-8") as f:
+                for row in csv.reader(f):
+                    if len(row) < 2:
+                        continue
+                    indicator = row[0].strip()
+                    ctype = row[1].strip()
+                    if not indicator or not ctype:
+                        continue
+                    protocol = row[2].strip() if len(row) > 2 else ""
+                    merged[(indicator, ctype, protocol)] = (
+                        row[3].strip() if len(row) > 3 else "")
+
+        for indicator, triples in collected.items():
+            for ctype, protocol, modified in triples:
+                key = (indicator, ctype, protocol)
+                prev = merged.get(key)
+                if prev is None or _newer_version(modified, prev):
+                    merged[key] = modified
+
+        cutoff = _merge_now() - datetime.timedelta(days=self.retention_days)
+        kept: dict[tuple[str, str, str], str] = {}
+        unparsed_keys: list[tuple[str, str, str]] = []
+        for key, modified in merged.items():
+            dt = _parse_modified(modified)
+            # 解析不了的修改时间(旧 3 列行)不受保留期约束,原样保留;
+            # 这类行会永远留下,数出来打 warning 让它可见(评审建议 5,
+            # #447:去留规则不变,只加可见性)。
+            if dt is None:
+                unparsed_keys.append(key)
+            if dt is None or dt >= cutoff:
+                kept[key] = modified
+        merged = kept
+        if unparsed_keys:
+            sample = "; ".join(
+                repr(k) for k in unparsed_keys[:2])
+            logger.warning(
+                f"{self.name}: {len(unparsed_keys)} row(s) kept with "
+                f"unparseable modified timestamp (exempt from "
+                f"{self.retention_days}d retention), e.g. {sample}")
+
+        if not merged:
+            raise RuntimeError(
+                f"{self.name}: merge left no rows within "
+                f"{self.retention_days}d retention; refusing to write")
+        return merged
 
     # ── Cursor persistence ──
 
     def _read_cursor(self) -> str:
-        """Read the last-fetch date from the cursor file.
+        """Read the last-fetch date from the cursor file (ISO ``YYYY-MM-DD``).
 
-        Returns an ISO date string (``YYYY-MM-DD``). The first run defaults
-        to ``DEFAULT_LOOKBACK_DAYS`` ago for a meaningful backfill.
+        First run (no cursor) defaults to ``retention_days`` days before
+        today, computed in **UTC**(#447 时区盲窗):旧代码读写两端都用
+        本地日期,本地日期比 UTC 日期大时(例如 +8 区的 0 点到 8 点),
+        下次从本地日期起抓,中间那段 UTC 时间永远抓不回来。现读写两端
+        都钉 UTC;读出后 download() 再退 1 天做重叠。
         """
         if self._cursor_path.exists():
             val = self._cursor_path.read_text().strip()
             if val:
                 return val
-        d = datetime.date.today() - datetime.timedelta(
-            days=_DEFAULT_LOOKBACK_DAYS)
+        d = _cursor_now().date() - datetime.timedelta(
+            days=self.retention_days)
         return d.isoformat()
 
     # ── CSV parser (single source of truth, replaces former parse_row) ──
