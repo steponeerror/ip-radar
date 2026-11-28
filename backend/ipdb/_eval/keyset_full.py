@@ -124,21 +124,33 @@ def iter_units(run_dir, source: str) -> Iterator[bytes]:
 def _merge_group_streams(ga, gb):
     """两条升序单元组流的两指针归并,产出
     (kind, unit, ctypes_a, ctypes_b);kind ∈ "shared"/"only_a"/"only_b",
-    仅一侧存在时对应 ctypes 为 None。"""
+    仅一侧存在时对应 ctypes 为 None。
+
+    单元比较必须带「|」终结符:快照按整行(单元|类型)排序,当两个
+    单元互为前缀时行序 ≠ 字节序判例(「1.2.3.4|…」排在
+    「1.2.3.40|…」之后——「|」0x7C >「0」0x30),组流顺序是行序,
+    归并键要用 u+b"|" 才与它一致(2026-11-29 实测:裸单元比较把
+    firehol↕greensnow 同场 100 少数成 97)。"""
     ita, itb = iter(ga), iter(gb)
     ua, ca = next(ita, (None, None))
     ub, cb = next(itb, (None, None))
+    ka = ua + b"|" if ua is not None else None
+    kb = ub + b"|" if ub is not None else None
     while ua is not None and ub is not None:
-        if ua < ub:
+        if ka < kb:
             yield "only_a", ua, ca, None
             ua, ca = next(ita, (None, None))
-        elif ua > ub:
+            ka = ua + b"|" if ua is not None else None
+        elif ka > kb:
             yield "only_b", ub, None, cb
             ub, cb = next(itb, (None, None))
+            kb = ub + b"|" if ub is not None else None
         else:
             yield "shared", ua, ca, cb
             ua, ca = next(ita, (None, None))
             ub, cb = next(itb, (None, None))
+            ka = ua + b"|" if ua is not None else None
+            kb = ub + b"|" if ub is not None else None
     while ua is not None:
         yield "only_a", ua, ca, None
         ua, ca = next(ita, (None, None))
