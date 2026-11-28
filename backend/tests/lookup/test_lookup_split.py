@@ -3,8 +3,10 @@
 
 拆分合同(规格 §4.1):fuse(collect(ip), asof=T) 与 lookup(ip, asof=T)
 对同一数据逐字节相等。夹具用真源类在临时目录建小库(照 tests/core/
-test_lmdb_codec.py 的 rebuild_lmdb 办法),把 _registry._sources 换成
-夹具实例并失效 _enabled/_loaded 两缓存。守卫路径(v6 非全球/组播、
+test_lmdb_codec.py 的 rebuild_lmdb 办法),经公开门 install_sources 把
+源表换成夹具实例(#605 收尾:原说明写「读 _registry._sources 私名
+直换」,现读法/写法均走公开门);唯一例外是 :163 卸 reader 处直清
+_loaded_cache——它不经写门,功能必需(#556 日志)。守卫路径(v6 非全球/组播、
 v4 保留地址、解析错)与数据路径分别钉;守卫不带 db_loaded 门这条
 合同由 test_fuse_items_guard_paths 钉在 fuse_items 上。
 """
