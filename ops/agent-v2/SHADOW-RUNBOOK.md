@@ -98,12 +98,15 @@ v2 无生产流量 → 回退=停 v2 cron 即可,零数据迁移。SQLite 库/�
 - 发现轮定频(#367):`deploy/ops-cron-v2-discover.sh` 每日 06:00——错峰于健康轮窗(04/12/20 起约 35 分钟禁并发,#365 评审 P2-2;06:00 距 04:00 窗尾 ≥85 分钟,零并发面;手触任何发现轮同避两窗)。real 面显式 `--model`(agent-config.json model_discover 现读注入 OPS_MODEL_DISCOVER;缺配置=明确跳过 exit 0 下窗自愈,修复=PUT /api/ops/agent-config)。月帽独立键 `OPS_DISCOVER_MONTHLY_CAP_CNY` 缺省 ¥20(≠健康轮共享 OPS_PIPELINE_MONTHLY_CAP_CNY ¥30;超帽拒启=信封 budget_monthly exit 1+台账拒跑留痕行,容器 env 可覆写)。cron 冻结面钉在 `tests/ops-cron-v2-discover.test.mjs`;装机后核对 `chmod +x /opt/ip-lookup-tool/deploy/ops-cron-v2-discover.sh`(同首行 ops-cron-v2.sh 判例)。
 - **发现轮出口=GH issue needs-triage(2026-11-22 起,#384)**:ENQUEUE 达标候选开 GitHub 工单(标题 `[source] <slug> 发现轮候选`,label=needs-triage 人裁终局;复用 ghIssueCreate #348 通道,GH_TOKEN/OPS_GH_REPO 容器 env);queue.md PROPOSE 行停写(信封 queue_writes 恒空数组保留,历史行不动);开票 fail-soft 不炸轮,留痕=轮目录 `enqueue-issues.json`;faux/--fixtures 轮零外发恒 skip。入口面见 `tools/enqueue-issues.mjs` 头注。
 
-### 回退路径(cron 面单点)
+### 回退路径(#558 返工改 2 重写;旧「两行互换即恢复 v1」说法作废)
 
-- **回退=两行互换**(注释 v2 行 + 去注释 v1 行),勿双活(双活=两管线并发写生产台账/queue)。**回退同时注释 #367 发现轮行**(`0 6 * * *` ops-cron-v2-discover.sh)——漏摘则 v1 回退期间 v2 发现轮仍每日写生产面(评审 #367 P2-1)。
-- **回退期间(v1 API 触发形)手触发现轮避开本地 04/12/20 起约 35 分钟**(v2 健康轮窗;v1 API 面与 v2 并发共享 items/breaker 无跨进程守卫——评审 P2-2。#558 后正常手触走 v2 桥,同一条锁路由 #579 flock 挡并发,本条只约束回退态)。
+- **#558 后轮引擎只有 v2**:桥缺省命令与 cron exec 行是同一条薄壳链(lock-proxy → flock → run-*,#583)。所以「crontab 换回 v1 触发行」**只换触发器(谁起轮),引擎仍是 v2、仍在同一条 #579 flock 锁下**——不存在「换行回退到 v1 引擎」这回事。deploy/ops-cron.sh 已不在仓(切流时下线),旧 v1 触发行只剩文档留档(deploy/ops-cron.md)。
+- **真回退引擎 = 回退镜像**:部署上一版镜像,桥缺省命令(IP_RADAR_OPS_AGENT_CMD 缺省)与 v2 引擎一起回到旧版,触发面随镜像回旧形;回退手触同理(页面触发经回退后的桥命令面)。镜像回退期间 v2 cron 行与 #367 发现轮行应注释——否则回退观察窗里混入回退后镜像起的轮,回退验证面不纯。
+- **覆写 IP_RADAR_OPS_AGENT_CMD 指不回 v1**:桥调用形是「命令体 + 轮号」一位尾参(`… <轮号>`);v1 pipeline.mjs argv 面只收输入文本,收到轮号会当子命令 exit 2——把桥命令指回 v1 不是回退路径,别试。
+- 旧判例仍适用:勿双活(两触发器并发起轮;锁会挡,但台账/观察面混);回退期间手触避窗等旧约束只对回退镜像里的旧触发形有意义,对 #558 后的生产面已无对象。
+- 同分钟先后触发(组5 现行为记档):v2 侧起跑前只读查轮号占用,撞号等下一分钟边界以新轮号起跑(同窗 cron 重启/复用不再复用同一任务);「cron 先后复用」的运维语义另开票面,此处只记现行为。
 
-crontab 换回旧行(去掉上行注释)即恢复 v1 生产:后端 API 触发形连生产台账/轮目录续跑,零数据迁移。v2 侧停跑即退——SQLite/轮目录原地留档供事后审计(证据永不灭失);影子对拍工具(shadow-diff.mjs)留仓,可对 v1/v2 历史轮做审计对拍。回退演练验收(票面):换回旧行后下窗 v1 轮正常起,生产台账/queue 恢复 v1 写。
+v2 侧停跑即退——SQLite/轮目录原地留档供事后审计(证据永不灭失);影子对拍工具(shadow-diff.mjs)留仓,可对 v1/v2 历史轮做审计对拍。
 
 ### 切流后 env 面逐键白名单(#364 裁定 2026-11-20;「逐键白名单,不笼统同环境」判例)
 

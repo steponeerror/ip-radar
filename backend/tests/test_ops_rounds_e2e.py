@@ -56,6 +56,9 @@ pytestmark = [
     pytest.mark.env_dep,
     pytest.mark.skipif(shutil.which("node") is None,
                        reason="node 不在 PATH(后端 CI runner 无 node;P5 镜像形态才有)"),
+    pytest.mark.skipif(shutil.which("flock") is None,
+                       reason="flock 不在 PATH(#558 切桥链 lock-proxy→flock→run-health;"
+                              "util-linux 不在的机器跑不了整链,记一笔 20)"),
     pytest.mark.skipif(not _zai_available(),
                        reason="zai 凭证不可得(env ZAI_CODING_CN_API_KEY 或 ~/.pi/agent/auth.json)"
                               "——任务书:不可得即停,不许 mock 冒充真跑"),

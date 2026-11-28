@@ -21,7 +21,6 @@ import { useArrivalNow } from "./useArrivalNow";
 
 // 健康轮一键的非空输入(P2 路由 422 门:input 恒非空;健康轮指令面自含于
 // prompts/health-system.md,输入仅占位——钉常量防 i18n 漂移)。
-const HEALTH_ROUND_INPUT = "health";
 
 const RUNNING_BADGE = "text-emerald-400 border-emerald-500/20 bg-emerald-500/5";
 const IDLE_BADGE = "text-zinc-400 border-zinc-700 bg-zinc-800/50";
@@ -144,8 +143,8 @@ export function OpsCockpit({ onGoRulings, onUnauthorized }: {
   // 触发面(票 #148 入卡;原独立「轮次」节撤除):健康/发现是主操作非次级,
   // 不入节头——节头只挂描边次级动作(硬规④)。
   // #558 切桥:发现轮自由文本框下线——新引擎(run-discover)提示词自含基准面,
-  // 不收输入文本;后端 input 转可选并忽略,前端仍随形状发占位 input(接口形状
-  // 不变)。后端库锁冲突 → 信封 code=db_locked,经 roundErrorText 落
+  // 不收输入文本;后端 input 转可选并忽略,前端发空串占位(#558 返工记一笔 19:
+  // 不再冒充真实输入)。后端库锁冲突 → 信封 code=db_locked,经 roundErrorText 落
   // ops.round.err.db_locked 文案。
   const [triggerError, setTriggerError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -153,7 +152,7 @@ export function OpsCockpit({ onGoRulings, onUnauthorized }: {
     if (busy) return;
     setTriggerError(null);
     setBusy(true);
-    startOpsRound(type, HEALTH_ROUND_INPUT)
+    startOpsRound(type, ""); // 占位:引擎忽略 input(见上注);不再冒充真实输入 "health"(#558 返工记一笔 19)
       .catch((e) => {
         if (isUnauthorized(e)) { onUnauthorized(); return; }
         setTriggerError(opsErrorText(t, e, t("ops.round.triggerFailed")));

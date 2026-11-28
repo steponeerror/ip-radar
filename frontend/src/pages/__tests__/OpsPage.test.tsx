@@ -533,13 +533,13 @@ describe("OpsPage — round trigger panel", () => {
     expect(input.trim().length).toBeGreaterThan(0);
   });
 
-  it("#558 切桥:discover 无输入框,点击即发(input 占位位,后端忽略)", async () => {
+  it("#558 切桥+返工记一笔 19:discover 无输入框,点击发空串占位(引擎忽略 input)", async () => {
     vi.mocked(startOpsRound).mockResolvedValue({ task_id: "t2" });
     renderOps();
     // 输入框已下线:无 searchbox 可输入
     expect(screen.queryByRole("searchbox", { name: /discover input/i })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Run discover round" }));
-    await waitFor(() => expect(vi.mocked(startOpsRound)).toHaveBeenCalledWith("discover", "health"));
+    await waitFor(() => expect(vi.mocked(startOpsRound)).toHaveBeenCalledWith("discover", ""));
   });
 
   it("409 eval_busy envelope → readable lane-busy text, raw code never shown", async () => {
