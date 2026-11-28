@@ -6,36 +6,17 @@
 // 门对账律照用)。web 渠道占位维持(Q9:搜索职责在 SHORTLIST 模型驱动三工具,SCAN 保持
 // 确定性零网络)。
 //
-// 实现边界:真实 SCAN(ops/pipeline-core/pipeline/steps.mjs SCAN,双面宇宙)属 v1 属主,零改动
-// 红线(票面出界)→ needs 面解析在此按旧源逐形重实现(旧 SCAN 内嵌不可 import 的私有
-// 段;round-ctx.mjs 私有函数适配重实现同判例),出处逐段标注,对拍以旧源为准。
+// 实现边界(#584 起):needs/registry 两面判法改 import 真实 SCAN 导出的单源纯函数
+// (ops/pipeline-core/pipeline/steps.mjs scanNeedsFace/scanRegistryFace;#318 时代「旧 SCAN
+// 内嵌不可 import 的私有段」已不成立——#584 明令「能共用就共用,别抄第三份」,副本判法
+// 与真实 SCAN 同源同演进)。真实 SCAN 其余段仍属 v1 属主零改动;对拍以旧源为准。
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { ARTIFACTS as A } from "../../pipeline-core/artifacts.mjs"; // 工件名单源(C1 判例:回放读面禁手抄磁盘名)
+import { scanNeedsFace, scanRegistryFace } from "../../pipeline-core/pipeline/steps.mjs"; // #584:两面判法单源(真实 SCAN 导出;读不到→missing+路径,不静默 ok/0)
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", ".."); // ops/agent-v2/bench → 仓根(3 层,与旧 SCAN 的 AGENT_DIR 推导同落点)
-
-// 缺口行状态闭集(旧 steps.mjs NEEDS_STATUS 逐字:open/候选=缺口,已立项/已闭不入候选宇宙)
-const NEEDS_STATUS = ["open", "候选"];
-
-// needs 面行解析(旧 steps.mjs SCAN needsRows 段逐形:cells[1]=需求名列(带 URL 时剥)、
-// cells[3]=状态列、URL 取首个 http(s)、行锚 NEEDS.md:L<1-based>、text=原文行快照)。
-function needsRowsOf(repoRoot) {
-  const rows = [];
-  const needsFile = path.join(repoRoot, "NEEDS.md");
-  if (!fs.existsSync(needsFile)) return rows;
-  const lines = fs.readFileSync(needsFile, "utf8").split("\n");
-  for (let i = 0; i < lines.length; i++) {
-    const cells = lines[i].split("|").map((c) => c.trim());
-    if (cells.length < 5 || !NEEDS_STATUS.includes(cells[3])) continue;
-    const url = (cells[1].match(/https?:\/\/\S+/) ?? [null])[0];
-    rows.push({ name: cells[1].replace(/https?:\/\/\S+/g, "").replace(/\s+/g, " ").trim() || url,
-      url, evidence_ptr: `NEEDS.md:L${i + 1}`, source_channel: "needs", status: cells[3],
-      text: lines[i].trim() });
-  }
-  return rows;
-}
 
 // 伪面写盘助手(旧 steps.mjs writeJson 同形:2 空格缩进+尾换行)
 const writeJson = (p, o) => fs.writeFileSync(p, JSON.stringify(o, null, 2) + "\n");
@@ -50,19 +31,31 @@ export function benchScan(ctx) {
       const fx = JSON.parse(fs.readFileSync(fxPath, "utf8"));
       const needs = (fx.candidates ?? []).filter((c) => c?.source_channel === "needs");
       writeJson(path.join(ctx.dir, A.DISCOVER_SCAN), { round_id: ctx.roundId, generated_at: new Date().toISOString(),
-        candidates: needs, channels: benchChannels(needs.length) });
+        candidates: needs, channels: benchChannels(null, null, needs.length) }); // 罐装面=面恒在场(留痕 missing 只属真面读不到)
       return;
     }
   }
-  const needs = needsRowsOf(REPO_ROOT);
+  // #584:repoRoot 测试缝(同 steps.mjs #528 缝形;生产 ctx 恒无此键=读真仓)。
+  // 面读不到→顶层 needs_file/sources_dir 留痕+渠道 status=missing(原静默 [] / ok/0 同病同治)。
+  const repoRoot = typeof ctx.repoRoot === "string" ? path.resolve(ctx.repoRoot) : REPO_ROOT;
+  const regFace = scanRegistryFace(repoRoot);
+  const needsFace = scanNeedsFace(repoRoot);
   writeJson(path.join(ctx.dir, A.DISCOVER_SCAN), { round_id: ctx.roundId, generated_at: new Date().toISOString(),
-    candidates: needs, channels: benchChannels(needs.length) });
+    ...(needsFace.missing ? { needs_file: needsFace.missing } : {}),
+    ...(regFace.missing ? { sources_dir: regFace.missing } : {}),
+    candidates: needsFace.rows, channels: benchChannels(regFace.missing, needsFace.missing, needsFace.rows.length) });
 }
 
-// channels 留痕(G_SCAN 同律:registry/needs/web 三渠在场;registry.n 恒 0=零注册表面;
-// web 占位同真实 SCAN,Q9 裁决搜索职责在 SHORTLIST)。
-const benchChannels = (needsN) => ({
-  registry: { status: "ok", n: 0, note: "bench 盲测轮零注册面(spec Q2①:答案表=已接源池,不得入候选宇宙)" },
-  needs: { status: "ok", n: needsN },
+// channels 留痕(G_SCAN 同律:registry/needs/web 三渠在场;#584 判法同真实 SCAN:面读不到→
+// status=missing+路径留痕,不静默 ok/0。registry.n 恒 0=零注册表面不变——missing 只动留痕
+// 形态,候选宇宙仍零注册行(spec Q2①:答案表=已接源池,不得入候选宇宙);web 占位同真实
+// SCAN,Q9 裁决搜索职责在 SHORTLIST)。
+const benchChannels = (regMissing, needsMissing, needsN) => ({
+  registry: regMissing
+    ? { status: "missing", n: 0, note: regMissing }
+    : { status: "ok", n: 0, note: "bench 盲测轮零注册面(spec Q2①:答案表=已接源池,不得入候选宇宙)" },
+  needs: needsMissing
+    ? { status: "missing", n: 0, note: needsMissing }
+    : { status: "ok", n: needsN },
   web: { status: "placeholder", n: 0, note: "bench 同真实 SCAN:web 渠道占位(Q9:搜索职责在 SHORTLIST 模型驱动三工具;SCAN 确定性零网络)" },
 });

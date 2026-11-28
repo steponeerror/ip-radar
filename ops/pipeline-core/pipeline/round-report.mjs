@@ -54,9 +54,11 @@ export function discoverReadings(dir) {
   const d1 = j(path.join(dir, "d1-scan.json"));
   if (d1) {
     const ch = d1.channels ?? {};
-    // #528 返工(评审建议 3):needs 渠道缺文件留痕显形——人看报告不再只见 needs=0 与真零缺口不可分
-    const cell = (k) => (k === "needs" && ch[k]?.status === "missing"
-      ? `needs=${ch[k]?.n ?? 0}(缺 NEEDS.md)`
+    // #528 返工(评审建议 3)+ #584:渠道缺文件/缺目录留痕显形——人看报告不再只见 =0 与真零不可分
+    // (needs 缺 NEEDS.md;registry 缺 backend/ipdb/_sources 目录,即已接源注册表整面缺席)
+    const MISSING_LABEL = { needs: "缺 NEEDS.md", registry: "缺 backend/ipdb/_sources" };
+    const cell = (k) => (ch[k]?.status === "missing" && MISSING_LABEL[k]
+      ? `${k}=${ch[k]?.n ?? 0}(${MISSING_LABEL[k]})`
       : `${k}=${ch[k]?.n ?? 0}`);
     const parts = ["registry", "needs", "web"].filter((k) => ch[k]).map(cell);
     out.push(`- 候选宇宙:${(d1.candidates ?? []).length}${parts.length ? `(${parts.join(" ")})` : ""} — d1-scan.json`);
