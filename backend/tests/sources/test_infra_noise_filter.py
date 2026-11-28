@@ -387,3 +387,39 @@ def test_nerd_medconf_standing_family_picks_up_filter_on_update(
     log = [r for r in caplog.records
            if "infra noise filter" in r.getMessage()]
     assert len(log) == 1 and "1.0.0.1/32" in log[0].getMessage()
+
+
+def test_custom_rebuild_override_wires_gate(tmp_path, monkeypatch, caplog):
+    """#567:自己覆写 rebuild() 的六个源(abuseipdb/blocklist_de/echelon/
+    firehol/spamhaus/tor_exits)也接了载入期闸门——开关声明 True 时
+    名单地址在载入面被挡,非 curated 指控原样保留。此处用 tor_exits
+    做行为样板(其余五个同款接线;形状由契约测试
+    tests/source_infra/test_infra_noise_filter_contract.py::
+    test_true_declarer_rebuild_wires_infra_gate 静态钉住)。开关今天都
+    显式 False(行为不变),样板子类翻 True 证明接线真的生效。"""
+    from ipdb._sources.tor_exits import TorExitSource
+
+    monkeypatch.setenv(ENV_SWITCH, "1")   # 钉总开关开:环境变量被设 0 的终端里也按代码本身判红绿(#567 评审 R-2)
+
+    class TorTrue(TorExitSource):
+        infra_noise_filter = True
+
+    (tmp_path / "tor-exit-addresses.txt").write_text("8.8.8.8\n203.0.113.7\n")
+    s = TorTrue(data_dir=tmp_path)
+    with caplog.at_level(logging.INFO, logger="ipdb._sources._infra_filter"):
+        assert s.rebuild() == 1                # 8.8.8.8 载入面被排,仅剩 1 键
+    assert not s.query("8.8.8.8")
+    assert s.query("203.0.113.7")
+    log = [r for r in caplog.records
+           if "infra noise filter" in r.getMessage()]
+    assert len(log) == 1 and "tor_exits" in log[0].getMessage() \
+        and "8.8.8.8/32" in log[0].getMessage()   # 排除明文留痕
+    # 关总开关重建 = 原样回算复原(证据永不灭失;数据文件零改写;
+    # mtime 后移防族级增量判已收敛跳过,既有判例同款)
+    import os
+    import time
+    monkeypatch.setenv(ENV_SWITCH, "0")
+    fut = time.time() + 10
+    os.utime(tmp_path / "tor-exit-addresses.txt", (fut, fut))
+    assert s.rebuild() == 2
+    assert s.query("8.8.8.8")                  # 复原

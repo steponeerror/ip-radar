@@ -120,10 +120,12 @@ class AbuseIPDBSource(IpListSource):
         基类单一 insert_data 不支持，故覆写）。"""
         import ipaddress as _ipa
         from ._lmdb import rebuild_dual_family, commit_dual_family
-        from ._rebuild_tail import covered_counts
+        from ._rebuild_tail import InfraNoiseGate, covered_counts
         from .._evidence import Evidence
         if not self._path.exists():
             return 0
+        # 载入期基础设施过滤(语义与接线要求见 _rebuild_tail.InfraNoiseGate docstring;#567 覆写 rebuild 接线,今天显式 False,行为不变)。
+        gate = InfraNoiseGate(self.name, self.infra_noise_filter)
         try:
             data = json.loads(self._path.read_bytes())
         except ValueError:
@@ -143,6 +145,9 @@ class AbuseIPDBSource(IpListSource):
             except (ValueError, _ipa.AddressValueError,
                     _ipa.NetmaskValueError):
                 continue
+            # 载入期基础设施过滤(#183/#291;#567 覆写 rebuild 接线)
+            if gate.blocks(net):
+                continue
             total = item.get("totalReports")
             ev = Evidence(
                 classification_type=self.classification_type,
@@ -154,5 +159,6 @@ class AbuseIPDBSource(IpListSource):
             records.append((str(net), [ev]))
             covered.append(str(net))
         cov4, cov6 = covered_counts(covered)
+        gate.flush()   # 排除留痕(#183;B/C 车道同位:提交前)
         return commit_dual_family(
             self, records, cov4=cov4, cov6=cov6, progress=progress)
