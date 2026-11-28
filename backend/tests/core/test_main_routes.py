@@ -26,10 +26,11 @@ class TestLookupResponseShape:
 
     @classmethod
     def setup_class(cls):
-        """Setup once: load_db, create TestClient."""
+        """Setup once: create TestClient.
+        旧写法在此 load_db():ambient env 未设时真读/自愈写真 backend/data
+        (取证 data_writes.md 写者表)。删:类内用例全有 autouse tiny_db
+        (显式指 tmp + 开查询门),请求发生在夹具装配之后。"""
         import main
-        from ipdb import load_db
-        load_db()
         cls.client = TestClient(main.app, headers=SAME_ORIGIN)
 
     def test_stix_reserved_ip_returns_400(self):
