@@ -32,6 +32,9 @@ def test_source_state_path_env_and_derivation(monkeypatch, tmp_path):
 
 def test_env_path_or_state_sibling_truthiness(monkeypatch, tmp_path):
     # #258 折并钉子随迁:空串 env 视同未设(真值语义,折并前后零变化)
+    # #606:本钉子钉「AUTH 未设时回落 state 同目录」,先摘掉 conftest
+    # 会话兑底的 IP_RADAR_AUTH_DB(它会让 env 恒有值,回落分支永不可达)。
+    monkeypatch.delenv("IP_RADAR_AUTH_DB", raising=False)
     monkeypatch.setenv("SOURCE_STATE_PATH", str(tmp_path / "s.json"))
     assert _paths.env_path_or_state_sibling(
         "IP_RADAR_AUTH_DB", "auth.db") == tmp_path / "auth.db"
