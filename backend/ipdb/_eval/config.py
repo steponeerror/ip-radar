@@ -53,7 +53,12 @@ HONEYPOT_METHODOLOGY: set[str] = {"knock_knock", "binarydefense"}
 # 删除后本集不再兜它,蜜罐族仅剩 knock_knock/binarydefense)
 
 MODEL_W = 10        # G1' prior strength
-MODEL_N_FLOOR = 10  # mover floor for suite checks
+# #544 (2026-11-28 裁决):mover 样本下限 10 → 20。11-25 月轮里 n∈[10,20) 的
+# 5 个源(gorkemgun_sgb_blocklist n=11 / otx_subscribed n=13 / f3csystems
+# n=17 / mirage_feed n=18 / tweetfeed n=19)原先挤在 mover 判定里,θ 的
+# 90% CI 半宽普遍 ≥0.13(除 tweetfeed:CI 窄但 k=0 全不印证),10 个样本
+# 不足以撑 rank 类检查;θ 本身仍逐源出报告,只是不再进 T1–T3。
+MODEL_N_FLOOR = 20  # mover floor for suite checks (#544: 10 撑不住 rank 判定)
 
 # ── W4 verdict 语义修复(spec §5.5,决策 #8/SC-5)───────────────
 # NO-DATA 双判据:rc=0 → empty;rc < NO_DATA_COLLAPSE × 该源历史中位
