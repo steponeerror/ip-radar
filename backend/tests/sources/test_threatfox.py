@@ -330,3 +330,50 @@ class TestThreatFoxAuthExport:
             src.download()
         assert _KEY not in str(ei.value)
         assert "***" in str(ei.value)
+
+
+# ── #571 上游行错位(2026-11-28)─────────────────────────
+# 生产镜像实测(2026-08-31 快照):abuse.ch 用 `", "`(逗号+空格)分隔
+# 且全字段带引号——引号前有空格时 naive csv.reader 不激活引号,字段内
+# 含逗号的 malware_alias / tags 被拆成多列,右移 last_seen_utc /
+# confidence_level(9,136 条 ip:port 行 last_seen 槽是别名)。夹具照抄
+# 该行形,钉 harvest 走 skipinitialspace=True 后各列归位;变异(去掉
+# skipinitialspace)→ 本组用例红。
+_MULTICOMMA_ALIAS_ROW = (
+    '"2026-08-31 05:05:06", "1891659", "106.15.10.2:5672", "ip:port", '
+    '"botnet_cc", "win.cobalt_strike", '
+    '"Agentemis,BEACON,CobaltStrike,cobeacon", "Cobalt Strike", '
+    '"2026-08-30 11:00:00", "100", "True", "None", '
+    '"cobaltstrike", "1", "anonymous"')
+_MULTICOMMA_TAGS_ROW = (
+    '"2026-08-31 05:41:16", "1891666", "203.0.113.9:8080", "ip:port", '
+    '"botnet_cc", "php.shin_webshell", "None", "php.shin_webshell", "", '
+    '"50", "True", "None", '
+    '"Cloudflare,GIF,PHP,webshell,WordPress", "0", "xscon"')
+
+
+def test_harvest_multicomma_alias_columns_stay_aligned(tmp_path):
+    """malware_alias 含逗号的行:last_seen / confidence 不再被右移(#571)。
+    变异证据:harvest 去掉 skipinitialspace → 行拆 18 列,last_seen 槽
+    变 "CobaltStrike"、confidence 解析失败退 50 → 本用例红。"""
+    lines = ["#hdr"] * 9 + [_MULTICOMMA_ALIAS_ROW]
+    (tmp_path / "threatfox.csv").write_text("\n".join(lines) + "\n")
+    s = ThreatFoxSource(data_dir=tmp_path)
+    s.rebuild()
+    rec = s.query("106.15.10.2")[0]
+    assert rec["last_seen"] == "2026-08-30 11:00:00"
+    assert rec["confidence"] == 100          # 变异下退 50
+    assert rec["extra"]["malware_printable"] == "Cobalt Strike"
+    assert rec["extra"]["threatfox_ioc"] == "1891659"
+
+
+def test_harvest_multicomma_tags_kept_whole(tmp_path):
+    """tags 含逗号的行:tags 整体保留,不只剩首段(#571)。变异证据:去
+    skipinitialspace → tags 只余 "Cloudflare" 一段 → 本用例红。"""
+    lines = ["#hdr"] * 9 + [_MULTICOMMA_TAGS_ROW]
+    (tmp_path / "threatfox.csv").write_text("\n".join(lines) + "\n")
+    s = ThreatFoxSource(data_dir=tmp_path)
+    s.rebuild()
+    rec = s.query("203.0.113.9")[0]
+    assert rec["tags"] == ["Cloudflare", "GIF", "PHP", "webshell", "WordPress"]
+    assert not rec.get("last_seen")          # 上游该行本就空;不被挤位

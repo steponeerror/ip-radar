@@ -122,7 +122,17 @@ class ThreatFoxSource(Source):
         with open(self._path, "r", encoding="utf-8") as f:
             for _ in range(self.skip_lines):
                 next(f, None)
-            for row in csv.reader(f):
+            # #571(2026-11-28 实测生产镜像 threatfox.csv,2026-08-31 快照):
+            # abuse.ch 用 `", "`(逗号+空格)分隔且全字段带引号——引号前
+            # 有空格,naive csv.reader 把它当字面字符(该字段引号失活),
+            # 字段内含逗号的 malware_alias(如 "Agentemis,BEACON,Cobalt
+            # Strike,cobeacon")与 tags 被拆成多列,右移 last_seen_utc /
+            # confidence_level 等列:9,136 条 ip:port 行(全量 26,737 条)的
+            # last_seen 槽是恶意软件别名、8,216 条 confidence 槽非整数。
+            # skipinitialspace 让引号重新生效:同一文件 103,464 行全部回到
+            # 表头 15 列,last_seen/confidence 错位行归 0(实测)。列号不变
+            # (表头序 0-14 与既取列号一致),_clean 对已解引字段为恒等。
+            for row in csv.reader(f, skipinitialspace=True):
                 parsed = self.parse_row(row)
                 if parsed is None:
                     continue
