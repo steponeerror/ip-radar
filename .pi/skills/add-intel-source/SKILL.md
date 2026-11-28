@@ -220,15 +220,19 @@ the drift-aware diff you'll need it for).
    overwritten on next startup. In your source file declare:
    - `category = "threat" | "geo_asn" | "asset"` — required for EVERY source; omit (or leave the `"other"` default) and the UI groups it under `other`. **Startup fails loudly** if the value is not one of the four enum values.
    - `reliability = <0–1>` — feeds two consumers: (1) the scalar merge path (`_to_attributions`) and (2) STIX export's source-identity `x_reliability`. Default `0.5` on both if omitted.
-     Declared reliability has **no data support for ranking sources** (#544,
-     2026-11-28 readout of the monthly eval rounds): across the 37 usable
-     sources of the 2026-11-25 round, the measured agreement rate theta sat
-     at least 0.1 below the declared value for every source, and the rank
-     correlation between declared r and theta hovered at ≈0 across all three
-     rounds (Spearman 0.099 / 0.054 / −0.060). Theta itself is the share of
-     addresses where a source agrees with the majority opinion of the other
-     sources — it is **not** accuracy. Declare the value honestly; it weights
-     fusion and STIX source identity, it does not order sources by measured
+     Declared reliability has **no data support for ranking sources** (#544;
+     readout 2026-11-27 in the docs repo,
+     `docs/reports/2026-11-26-arch-r4-landing/_prep/读数-论文八问-第2-3-6问.md`,
+     owner ruling 2026-11-28): across the 37 usable sources of the
+     2026-11-25 round — the count under the then mover floor of 10 — the
+     measured agreement rate theta sat at least 0.1 below the declared
+     value for every source, and the rank correlation between declared r
+     and theta hovered at ≈0 across all three rounds (Spearman 0.099 /
+     0.054 / −0.060). Theta itself is the share of a source's assertions
+     where at least one lineage-independent source also lists the same
+     address, shrunk toward the market rate of that classification type —
+     it is **not** accuracy. Declare the value honestly; it weights fusion
+     and STIX source identity, it does not order sources by measured
      precision.
    - `authoritative_for = ("is_proxy", ...)` — tuple of fields this source truly produces and is the display-layer authority for (e.g. `is_proxy`/`is_tor`/`is_vpn`/`service`; any routing slot is accepted); registry inverts it into `AUTHORITATIVE_SOURCES` (attributions / STIX `x_authoritative` / api/sources — display only, **no fusion effect**). Empty by default. Non-routing-slot axes like `is_malicious` fail `_AUTHORITY_FIELDS` validation at startup (SM-F1 phantom prune).
    - `republishes = ("spamhaus", ...)` — if this feed substantially overlaps another registered source **as a republisher** (measured same-address co-occurrence — not proof of verbatim copying: a shared upstream or two feeds independently banning the same addresses look identical; the dedup check only fires on co-occurring addresses, so the distinction doesn't change the direction), declare the original(s) here **on the republisher**, with the measured co-occurrence rate + date + denominator口径 in a comment next to the declaration. What a declaration does (#464): when both sources hit the same address and the original's coefficient is not weaker, the republisher is dropped as an echo (no vote); and the eval side no longer counts the pair as corroboration. Scoring and eval read the **same one attribute** (`_registry._apply_lineage_anchors` fills `LINEAGE_ANCHORS` at startup, and the eval republish closure derives from the same declarations) — never re-declare lineage in a central table. Enforcement lives in `_registry._apply_lineage_anchors` (NOT `_validate.py`): anchors must be registered source names — a typo, a retired source, or an anchor source that failed to instantiate during discovery (discovery only warns+skips) fails startup loudly; a bare string like `republishes = "spamhaus"` is rejected too (must be a tuple — `tuple()` would split it into single characters). Aggregators that re-aggregate many upstreams declare `derived = True` instead; a source may carry both (`firehol` does). Empty tuple = **no declaration** (neutral, not "original content"). Threshold: there is no fixed line — the four declared pairs measured ≥98% co-occurrence, while an undeclared pair (`sw_scanners` × `dshield`) measured 83%; if unsure, don't declare. Note for non-threat sources: scalar voting (`_merge.py` `LogOddsVoting.merge`) shares the same dedup function, so declaring `republishes` on a geo/asset source affects scalar-field merging too.

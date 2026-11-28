@@ -52,6 +52,11 @@ def test_run_suite_end_to_end_shape():
     lone = next(s for s in result["scores"] if s.source == "lone")
     assert lone.monopoly is True            # t2 sole assertor
     assert result["checks"]["T1"]["pass"]   # stable ranking on this toy fleet
+    # #544 下限两读点互补:suite._movers 收 n>=floor,pinned 收 theta 空或
+    # n<floor(suite.py pinned 判定)。lone 是 theta 空的典例;good/peer
+    # n>=20 恰在边界上只进 mover、不进 pinned(钉住 pinned 侧不被误吸)。
+    assert set(result["movers"]) == {"good", "peer"}
+    assert result["pinned"] == ["lone"]
 
 
 def test_c1_exempt_absent_authorities_but_not_low_ranked():
@@ -256,9 +261,10 @@ def test_cli_model_wires_matrix_segment(monkeypatch, tmp_path, capsys):
     assert chk["violation_cells"] == ["infra|informational|UI"]
 
 
-def test_movers_respect_sample_floor_20():
+def test_movers_respect_sample_floor():
     # #544 (2026-11-28): mover 样本下限 10 → 20。钉两条边:n=19 不进
-    # mover 判定(θ 估计再好看也不进 T1–T3),n=20 恰好进。
+    # mover 判定(θ 估计再好看也不进 T1–T3),n=20 恰好进。名字不带数字:
+    # 下限再调只动下面那句常量报警器和 fixture,不改测试名。
     from ipdb._eval import config
     from ipdb._eval.suite import _movers
 
