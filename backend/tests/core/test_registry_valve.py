@@ -42,3 +42,28 @@ def test_set_source_enabled_enqueues(tmp_path):
     inst.set_disabled({"t"})
     inst.set_source_enabled("t", True)
     assert enqueued == ["t"]
+
+
+def test_set_source_enabled_bumps_version(tmp_path):
+    """#556 返工:set_source_enabled 重绑 _disabled 后也走写门,
+    version() 加一——_batch_pool._fp_cache 指纹键 = 实例身份 + _version,
+    源开关切换后 5s TTL 窗内指纹必须重算(变异:去掉 set_source_enabled
+    尾部那行 _invalidate_caches,本条与 test_epoch_fingerprint_ttl_cache
+    末步都红)。"""
+    from ipdb._registry import Registry
+
+    class _S:
+        name = "t"
+
+        def health(self):
+            from ipdb._types import SourceHealth
+            return SourceHealth(name=self.name, loaded=True, record_count=0,
+                                last_updated=None, is_stale=False)
+
+    inst = Registry(sources=[_S()], state_path=tmp_path / "state.json",
+                    enqueue=lambda n: None)
+    v0 = inst.version()
+    inst.set_source_enabled("t", False)   # disable 侧:不触发入队分支
+    assert inst.version() == v0 + 1
+    inst.set_source_enabled("t", True)
+    assert inst.version() == v0 + 2

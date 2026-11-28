@@ -50,14 +50,21 @@ REGISTRY_ROOTS = frozenset({"reg", "_registry", "registry", "_ipdb_registry",
 # 对四个状态全局的原地改方法名(del / append 等整表替换之外的改写)
 MUTATORS = frozenset({"append", "extend", "insert", "remove", "pop",
                       "clear", "update", "setdefault"})
-# 已改名、没留别名的旧私名:读或写都算借道。#556 9b 起四个状态全局
-# 与四只缓存也在此列:搬家后模块上这些名字已不存在,生产代码读到即红
-# (报「走公开门」,比运行时 AttributeError 早一步给出文件:行号)。
+# 已改名、没留别名的旧私名 + 实例私有名:读或写都算借道(#556 返工:
+# 写分支同样查本表——此前只有读分支查,RETIRED 成员写不红,注释却已
+# 声称「读或写都算借道」)。#556 9b 起四个状态全局与四只缓存在此列:
+# 搬家后模块上这些名字已不存在,生产代码读到即红(报「走公开门」,
+# 比运行时 AttributeError 早一步给出文件:行号)。返工 S2 收编 Registry
+# 实例的私有状态名(_version/_state_path/_enqueue/_ctx_slots/_state_lock/
+# _update_locks/_update_locks_guard):reg._version = 0 这类直改从生产面
+# 摸得到,读/写都拦;四只缓存已在表里,不重复登记。
 RETIRED = frozenset({"_enabled_sources", "_db_loaded", "_find_source",
                      "_source_info", "_valve",
                      "_sources", "_disabled", "_PRIVATE", "_strategies",
                      "_loaded_cache", "_enabled_cache",
-                     "_org_hooks_cache", "_asset_hooks_cache"})
+                     "_org_hooks_cache", "_asset_hooks_cache",
+                     "_version", "_state_path", "_enqueue", "_ctx_slots",
+                     "_state_lock", "_update_locks", "_update_locks_guard"})
 # 裸名重绑定只盯状态全局:别的模块里局部变量恰好叫 sources 是合法命名
 WATCHED_STATE = frozenset({"_sources", "_disabled", "_PRIVATE", "_strategies"})
 
@@ -100,11 +107,12 @@ def _registry_roots(tree):
         elif isinstance(node, ast.ImportFrom) and node.module == "ipdb._registry":
             # #556 9b:from ipdb._registry import default as X 之后,X 和 reg
             # 是同一把把手,X._disabled 同样算借道,别名根名一并登记。
-            # 不带 asname 的「from ipdb._registry import default」是合法导入
-            # (default 本身公开,由 WATCHED 拦生产侧的赋值/setattr)。
+            # 返工 S1:不带 asname 的「from ipdb._registry import default」
+            # 同样登记根名 default——随后 default._sources = [] 是同一条
+            # 借道(此前只在 asname 存在时登记,漏这条形状)。
             for a in node.names:
-                if a.name == "default" and a.asname:
-                    roots.add(a.asname)
+                if a.name == "default":
+                    roots.add(a.asname or a.name)
     return frozenset(roots)
 
 
@@ -137,7 +145,8 @@ def _bypass_offenders(tree):
         for t in targets:
             if isinstance(t, ast.Name) and t.id in WATCHED_STATE:
                 out.append((node.lineno, f"重绑定全局名 {t.id}"))
-            elif (isinstance(t, ast.Attribute) and t.attr in WATCHED
+            elif (isinstance(t, ast.Attribute)
+                    and t.attr in (WATCHED | RETIRED)  # 返工:RETIRED 也拦写
                     and _root_name(t.value) in roots):
                 out.append((node.lineno,
                             f"直写注册表全局 {t.attr}(走 _registry 正门)"))
@@ -233,6 +242,11 @@ def test_watchlist_catches_synthetic_bypass():
         "from ipdb._registry import default as D\n"
         "D._disabled = frozenset()\n",                           # default 别名根直写
         "y = reg._sources\n",                                    # 读已消失的状态私名(RETIRED 读即红)
+        # --- #556 返工新增(S1/S2),每类各有必红样本 ---
+        "from ipdb._registry import default\n"
+        "default._sources = []\n",                               # S1:裸导入 default 后直写(根名登记不依赖 asname)
+        "reg._version = 0\n",                                    # S2:实例私有名直写(RETIRED 写即红)
+        "z = _registry.default._state_lock\n",                   # S2:实例私有名读(RETIRED 读即红)
     ]
     for src in samples:
         assert _bypass_offenders(ast.parse(src)), f"守卫漏报: {src!r}"

@@ -112,7 +112,8 @@ def _init_worker():
 # 每启用源 read_ptr 的系统调用串实测 1,164µs/次,小批占比骤增。
 # 失效面:①后台换 epoch 后 ≤5s 内 LRU 键/池 worker 重载判定用旧指纹
 # (最终一致;300s 桶本就整桶冻结,语义同向,grill 候选3 已裁可接受);
-# ②PATCH enable/disable 与换表/换实例 → 写门 _invalidate_caches 使
+# ②PATCH enable/disable(set_source_enabled,#556 返工:只重绑 _disabled
+# 也走写门 _invalidate_caches)与换表/换实例 → 写门 _invalidate_caches 使
 # _version 加一 → 指纹重算(#556 提交 2:键从「sources()/disabled_names()
 # 对象 is 比对」改「default 实例身份 + _version」——sources() 改返副本后
 # 表身份比对不再可行;只比版本号会在换 default 后碰巧同号,故带实例身份);

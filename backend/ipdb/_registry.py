@@ -822,6 +822,13 @@ class Registry:
             save_disabled(set(self._disabled),
                           self._state_path if self._state_path is not None
                           else _paths.source_state_path())
+        # #556 返工:重绑 _disabled 也走写门失效。指纹键 = 实例身份 +
+        # _version(#556 提交 2),本方法只换 _disabled 不换表对象,漏这行
+        # 则管理页 PATCH 源开关 / ops 轮暂停源之后的 5s TTL 窗里,
+        # inline 批查询和池 worker 沿用旧指纹的 LRU 结果(master 上此路
+        # 经 set_disabled 的写门即时失效)。对四只缓存是空操作,只补
+        # _version 加一。
+        self._invalidate_caches()
         if enabled:
             try:
                 (self._enqueue if self._enqueue is not None
