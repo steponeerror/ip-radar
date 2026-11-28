@@ -1,0 +1,339 @@
+# backend/tests/eval/test_eval_consensus_share.py
+"""#544 C:consensus_share 纯函数单元(设计草案 §5 九条)。
+
+测试 3 期望数备注:任务书/设计草案手算例的 s_i 分母写错(用了章总数 M),
+主会话 2026-11-29 更正为按公式文本 s_i = Σ_{p:i∈A_p} w_p / Σ_p w_p 实现;
+本文件钉的是更正后的数(s_A=0.98 即 1.0 夹持、s_B=0.596685、s_C=0.403315)。
+"""
+import json
+import os
+import random
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from ipdb._eval import config
+from ipdb._eval import consensus_share as cs
+from ipdb._eval.consensus_share import (
+    StaleModelInput,
+    bootstrap_ci,
+    build_votes,
+    em_step,
+    evaluate,
+    fit,
+    kendall_tau_b,
+    loglik_independent,
+    merge_groups,
+)
+from ipdb._eval.__main__ import main
+from ipdb._eval.suite import spearman
+
+
+# ── 1. 合并成组 ────────────────────────────────────────────────────────
+
+def test_merge_groups_lineage_and_republish_chains():
+    """真键 + 真转载链源名 + 两个不相关假名:同 LINEAGE_CLUSTERS 簇并成
+    一组;spamhaus→emerging_threats→ustc_blackip 传递闭包同组;
+    转载链与家族簇互不连通。"""
+    srcs = (sorted(config.LINEAGE_CLUSTERS)
+            + ["spamhaus", "emerging_threats", "ustc_blackip",
+               "protonvpn", "x4bnet_vpn", "tor_exits", "danmeuk_tor",
+               "fake_a", "fake_b"])
+    g = merge_groups(srcs)
+    # 组数:聚合器家族 1 组 + spamhaus 链 1 组(含传递)+ protonvpn 链
+    # + tor 链 + 两个假名各一组
+    groups = {v for v in g.values()}
+    assert len(groups) == 6
+    assert g["spamhaus"] == g["ustc_blackip"] == g["emerging_threats"]
+    assert g["spamhaus"] != g["greensnow"]      # 转载链 ≠ 家族簇
+    assert g["firehol"] == g["ipsum"] == g["greensnow"]  # 同簇同组
+    assert g["x4bnet_vpn"] == g["protonvpn"]
+    assert g["danmeuk_tor"] == g["tor_exits"]
+    assert g["fake_a"] == "grp:fake_a" and g["fake_b"] == "grp:fake_b"
+    assert len(g) == len(srcs)                  # 每个源都有组名
+
+
+# ── 2. 建票 ────────────────────────────────────────────────────────────
+
+def test_build_votes_merges_same_family_to_single_vote():
+    """firehol+ipsum 同家族 → 合并后一组 → 章不进样本,单票丢弃 +1;
+    spamhaus+ipsum 两组 → 进样本。"""
+    def ps(rows):
+        out = {}
+        for src, ip, ctype in rows:
+            out.setdefault(src, set()).add((ip, ctype))
+        return out
+
+    groups = merge_groups(["firehol", "ipsum", "spamhaus"])
+    pair_sets = ps([("firehol", "1.1.1.1", "bot"), ("ipsum", "1.1.1.1", "bot"),
+                    ("spamhaus", "2.2.2.2", "bot"), ("ipsum", "2.2.2.2", "bot")])
+    votes, dropped, oc_share = build_votes(pair_sets, groups)
+    # 1.1.1.1 合并后只剩聚合器一组 → 丢;2.2.2.2 spamhaus 链 + 聚合器两组 → 留
+    assert votes == [frozenset({"grp:spamhaus", "grp:firehol"})]
+    assert dropped == 1
+    # oc_entangled_share:2.2.2.2 被 spamhaus/ipsum 同列,小集合 OC =
+    # 1/2 = 0.5 > OC_EXCLUSION(0.30),且分属不同组 → 该章被计缠绕
+    assert oc_share == 1.0
+
+
+# ── 3. 一步 EM 手算例 ──────────────────────────────────────────────────
+
+def test_em_step_hand_example():
+    """一步 EM 手算例(容差 1e-6)。期望数按公式文本
+    s_i = Σ_{p:i∈A_p} w_p / Σ_p w_p(主会话 2026-11-29 更正:
+    设计草案手算例的分母 M 是算错的;s_A 原值 1.0 夹持到 0.98)。"""
+    votes = [frozenset({"A", "B"}), frozenset({"A", "C"})]
+    w, theta0, f, s = em_step(votes, 0.5, 0.1,
+                              {"A": 0.9, "B": 0.9, "C": 0.2})
+    assert w[0] == pytest.approx(0.986301, abs=1e-6)
+    assert w[1] == pytest.approx(0.666667, abs=1e-6)
+    assert theta0 == pytest.approx(0.826484, abs=1e-6)
+    assert s["A"] == pytest.approx(0.98, abs=1e-6)      # 原值 1.0 夹持
+    assert s["B"] == pytest.approx(0.596685, abs=1e-6)
+    assert s["C"] == pytest.approx(0.403315, abs=1e-6)
+    assert f == pytest.approx(0.666667, abs=1e-6)
+
+
+# ── 4. 种下去能捞回来 ──────────────────────────────────────────────────
+
+def _plant_votes(seed=42):
+    """合成数据:共识真章(多数组都列,好组几乎必投)vs 噪声章(少数组
+    列,噪声组照投)。照 test_eval_dsem.py:22-33 的种法。"""
+    rng = random.Random(seed)
+    votes = []
+    for _ in range(120):                      # 共识真章
+        A = {f"grp:f{i}" for i in range(7) if rng.random() < 0.8}
+        if rng.random() < 0.95:
+            A.add("grp:g")
+        if rng.random() < 0.5:
+            A.add("grp:noise")
+        votes.append(frozenset(A))
+    for _ in range(80):                       # 噪声章
+        A = {f"grp:f{i}" for i in range(7) if rng.random() < 0.2}
+        if rng.random() < 0.5:
+            A.add("grp:noise")
+        while len(A) < 2:                     # 保多票(≥2 组)
+            A.add(f"grp:f{rng.randrange(7)}")
+        votes.append(frozenset(A))
+    return votes
+
+
+def test_fit_recovers_planted_good_group():
+    votes = _plant_votes()
+    r = fit(votes)
+    assert r["q"]["grp:g"] > r["q"]["grp:noise"]
+    assert r["s"]["grp:g"] > r["s"]["grp:noise"]
+    assert 2.0 * (r["loglik"] - loglik_independent(votes)) > 2.0
+
+
+# ── 5. kendall τ-b ─────────────────────────────────────────────────────
+
+def test_kendall_tau_b_hand_cases():
+    assert kendall_tau_b([1, 2, 3], [1, 3, 2]) == pytest.approx(1 / 3)
+    # 完全单调:τ-b = 1.0 且与 spearman 相等(都是 1.0)
+    assert kendall_tau_b([1, 2, 3, 4], [10, 20, 30, 40]) == 1.0
+    assert spearman([1, 2, 3, 4], [10, 20, 30, 40]) == 1.0
+    # 带并列:x 并列一处,y 单调。C–D = 2,n0 = 3, Sx = 1, Sy = 0
+    # → τ-b = 2/√((3−1)(3−0)) = 2/√6
+    assert kendall_tau_b([1, 1, 2], [1, 2, 3]) == pytest.approx(
+        2 / (6 ** 0.5))
+    # 全并列:分母 0 → 0.0
+    assert kendall_tau_b([1, 1, 1], [1, 2, 3]) == 0.0
+
+
+# ── 6. 判定表 + F 码 ───────────────────────────────────────────────────
+
+_STAB = [{"from_date": "r1", "to_date": "r2", "kendall_tau_b": 0.8,
+          "median_abs_delta": 0.05, "n": 12}]
+
+
+def _ev(**over):
+    kw = dict(rho_declared=0.7, tau_declared=0.65, rank_n=15,
+              rho_theta=0.4, tau_theta=0.3, theta_n=15, rho_size=0.2,
+              stability=[dict(_STAB[0])], n_multi_vote=400,
+              n_eligible_groups=12, max_restart_spread=0.1,
+              structure_found=True)
+    kw.update(over)
+    return evaluate(**kw)
+
+
+def test_evaluate_criteria_lines_both_sides():
+    # 相容线两侧
+    assert _ev()["criteria"]["rank_vs_declared"]["pass"] is True
+    assert _ev(rho_declared=0.59, tau_declared=0.5)[
+        "criteria"]["rank_vs_declared"]["pass"] is False
+    # 稳定·排序两侧(τ-b 线 0.7)
+    assert _ev()["criteria"]["stability"][0]["pass"] is True
+    assert _ev(stability=[{**_STAB[0], "kendall_tau_b": 0.69}])[
+        "criteria"]["stability"][0]["pass"] is False
+    # 稳定·数值两侧(|Δ| 中位线 0.10)
+    assert _ev(stability=[{**_STAB[0], "median_abs_delta": 0.10}])[
+        "criteria"]["stability"][0]["pass"] is True
+    assert _ev(stability=[{**_STAB[0], "median_abs_delta": 0.11}])[
+        "criteria"]["stability"][0]["pass"] is False
+    # 样本线两侧(多票章 300)
+    assert _ev()["criteria"]["sample"]["pass"] is True
+    assert _ev(n_multi_vote=299)["criteria"]["sample"]["pass"] is False
+    assert _ev(n_eligible_groups=9)["criteria"]["sample"]["pass"] is False
+    assert _ev(max_restart_spread=0.21)["criteria"]["sample"]["pass"] is False
+    assert _ev(structure_found=False)["criteria"]["sample"]["pass"] is False
+
+
+def test_evaluate_f_codes():
+    # F1:样本不过,且各成因点名
+    ev = _ev(n_multi_vote=100, structure_found=False)
+    assert ev["trial_verdict"]["code"] == "F1"
+    assert "多票章 100" in ev["trial_verdict"]["message"]
+    assert "没看出结构" in ev["trial_verdict"]["message"]
+    assert ev["trial_verdict"]["survival_comparison"] == "未做"
+    assert _ev(n_eligible_groups=5)["trial_verdict"]["code"] == "F1"
+    assert _ev(max_restart_spread=0.5)["trial_verdict"]["code"] == "F1"
+    # F2:够样本,但和 θ 的 τ-b ≥ 0.7
+    assert _ev(tau_theta=0.7)["trial_verdict"]["code"] == "F2"
+    assert _ev(tau_theta=0.71)["trial_verdict"]["code"] == "F2"
+    # F3-candidate:够样本,和 θ 的 τ-b < 0.7
+    assert _ev(tau_theta=0.3)["trial_verdict"]["code"] == "F3-candidate"
+
+
+# ── 7-9. 端到端可复现/排序/CLI 分发 ────────────────────────────────────
+
+def _fake_model_doc():
+    """小而真的 model 件形状:三组合并(firehol 家族 + spamhaus 链)、
+    scores 带 theta/declared_r。"""
+    pairs = {"firehol": [["1.1.1.1", "bot", None], ["2.2.2.2", "bot", None],
+                         ["3.3.3.3", "scan", None]],
+             "ipsum": [["1.1.1.1", "bot", None], ["2.2.2.2", "bot", None]],
+             "greensnow": [["1.1.1.1", "bot", None], ["4.4.4.4", "bot", None]],
+             "spamhaus": [["2.2.2.2", "bot", None], ["5.5.5.5", "bot", None]]}
+    scores = [
+        {"source": "firehol", "theta": 0.6, "declared_r": 0.6},
+        {"source": "ipsum", "theta": 0.55, "declared_r": 0.55},
+        {"source": "greensnow", "theta": 0.4, "declared_r": 0.5},
+        {"source": "spamhaus", "theta": 0.7, "declared_r": 0.8},
+    ]
+    return {"kind": "model", "generated_at": "2026-11-25",
+            "corpus": {"n_ips": 5, "sha8": "deadbeef"},
+            "pairs": pairs, "scores": scores}
+
+
+def _write_model(model_dir, doc=None, ts="20261125-125453"):
+    model_dir.mkdir(parents=True, exist_ok=True)
+    p = model_dir / f"model-{ts}.json"
+    p.write_text(json.dumps(doc or _fake_model_doc()), encoding="utf-8")
+    return p
+
+
+def _run_cli(eval_root, env_extra):
+    env = dict(os.environ)
+    env.update({"IP_RADAR_EVAL_DIR": str(eval_root),
+                "IP_RADAR_EVAL_ENV": "monthly", **env_extra})
+    return subprocess.run(
+        [sys.executable, "-m", "ipdb._eval", "--consensus-share"],
+        cwd=_cli_backend_dir(), env=env, capture_output=True, text=True)
+
+
+def _cli_backend_dir() -> Path:
+    # cwd = 本测试所属检出的 backend/(ipdb 包所在地)
+    return Path(__file__).resolve().parents[2]
+
+
+def test_reproducible_across_hash_seeds(tmp_path):
+    """同一份假 model 件,两个 PYTHONHASHSEED 各跑一次:payload_sha256 相等
+    且除 generated_utc 外逐字节相同(字节级复现三规矩的观测面)。
+    generated_utc 是秒级时间戳,跨秒会变,故剥离后比;payload_sha256 本身
+    不含它,是最诚实的同输入同结果凭证。"""
+    outs = []
+    for seed in ("1", "2"):
+        root = tmp_path / f"env{seed}"
+        _write_model(root / "monthly" / "model")
+        r = _run_cli(root, {"PYTHONHASHSEED": seed})
+        assert r.returncode == 0, r.stderr
+        files = sorted((root / "monthly" / "model").glob(
+            "consensus-share-*.json"))
+        assert len(files) == 1, files
+        outs.append(files[0].read_text(encoding="utf-8"))
+    d1 = json.loads(outs[0])
+    d2 = json.loads(outs[1])
+    assert d1["payload_sha256"] == d2["payload_sha256"]
+    # 剥掉三个已声明的非确定字段(generated_utc + budget.elapsed_s/
+    # peak_rss_mb,见 nondeterministic_fields)后逐字节相同
+    for d in (d1, d2):
+        d.pop("generated_utc")
+        for k in ("elapsed_s", "peak_rss_mb"):
+            d["budget"].pop(k)
+    assert (json.dumps(d1, sort_keys=True, ensure_ascii=False)
+            == json.dumps(d2, sort_keys=True, ensure_ascii=False))
+
+
+def test_output_key_order_and_sorted_arrays(tmp_path):
+    root = tmp_path / "env"
+    _write_model(root / "monthly" / "model")
+    r = _run_cli(root, {"PYTHONHASHSEED": "1"})
+    assert r.returncode == 0, r.stderr
+    f = sorted((root / "monthly" / "model").glob("consensus-share-*.json"))[0]
+    doc = json.loads(f.read_text(encoding="utf-8"))
+    assert list(doc) == sorted(doc)                     # 顶层键字母序
+    names = [g["group"] for g in doc["groups"]]
+    assert names == sorted(names)
+    srcs = [s["source"] for s in doc["sources"]]
+    assert srcs == sorted(srcs)
+
+
+def test_cli_dispatch(tmp_path, monkeypatch, capsys):
+    """CLI 分发(照 test_eval_temporal.py:158-179 的 REPORT_DIR 缝):
+    绿路不退出、落 json+md;缺 model 件 → SystemExit 2;--json 可解析。"""
+    import ipdb._eval.__main__ as cli
+    model_dir = tmp_path / "model"
+    _write_model(model_dir)
+    monkeypatch.setattr(cli, "REPORT_DIR", tmp_path)
+    main(["--consensus-share"])                          # no SystemExit
+    out_files = list(tmp_path.glob("model/consensus-share-*.json"))
+    assert len(out_files) == 1
+    assert len(list(tmp_path.glob("model/consensus-share-*.md"))) == 1
+    assert "consensus-share" in capsys.readouterr().out
+
+    capsys.readouterr()
+    main(["--consensus-share", "--json"])
+    doc = json.loads(capsys.readouterr().out)
+    assert doc["kind"] == "consensus-share"
+    assert "payload_sha256" in doc
+
+    # 坏输入族 → SystemExit 2:缺 model 件
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    monkeypatch.setattr(cli, "REPORT_DIR", empty)
+    with pytest.raises(SystemExit) as e:
+        main(["--consensus-share"])
+    assert e.value.code == 2
+    # 坏输入族:过旧(>6h)mtime
+    stale_dir = tmp_path / "stale" / "model"
+    p = _write_model(stale_dir)
+    old = p.stat().st_mtime - 7 * 3600
+    os.utime(p, (old, old))
+    monkeypatch.setattr(cli, "REPORT_DIR", tmp_path / "stale")
+    with pytest.raises(SystemExit) as e:
+        main(["--consensus-share"])
+    assert e.value.code == 2
+
+
+def test_stale_model_input_message(tmp_path):
+    """StaleModelInput 人话:最新 model 件是 N 小时前的:本轮 model 腿没落盘。"""
+    p = _write_model(tmp_path)
+    old = p.stat().st_mtime - 7 * 3600
+    os.utime(p, (old, old))
+    with pytest.raises(StaleModelInput, match="本轮 model 腿没落盘"):
+        cs.consensus_share_report(tmp_path)
+
+
+def test_bootstrap_ci_brackets_point_estimate(tmp_path):
+    """区间:够样本组合成数据上,5%/95% 分位应包住点估计或紧贴它
+    (小样本组区间照出;区间的秩 = 最近秩)。"""
+    votes = _plant_votes()
+    fitted = fit(votes)
+    ci = bootstrap_ci(votes, fitted, B=40, seed=1)
+    for g in ("grp:g", "grp:noise"):
+        lo, hi = ci[g]
+        assert lo <= hi
+        assert lo <= fitted["q"][g] <= hi or fitted["q"][g] - lo < 0.1
