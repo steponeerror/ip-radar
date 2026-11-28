@@ -5,6 +5,7 @@
   python -m ipdb._eval --all         # per-source verdict table (no ranking in v1)
   python -m ipdb._eval --model       # fleet corroboration-contrast model + acceptance suite
   python -m ipdb._eval --temporal    # λ_s prequential confirmation rate over model history (W1)
+  python -m ipdb._eval --consensus-share  # 源可靠度试算(#544 C,只测量不持门)
   python -m ipdb._eval --sentinel <source>  # 物化生效性哨兵(Q18 §3.2, materialize_source.sh 2/3)
   python -m ipdb._eval --gate <source>      # 接入关(spec §3.1: S7 镜像对齐→双口径报告)
   python -m ipdb._eval --canary      # 季度 canary 冻结判例复跑(S10)
@@ -685,6 +686,9 @@ def main(argv=None):
                    help="DS-EM fair fight: market vs declared vs pi-hat T3 (advisory)")
     p.add_argument("--temporal", action="store_true",
                    help="λ_s prequential confirmation rate over model history (W1)")
+    p.add_argument("--consensus-share", action="store_true",
+                   help="源可靠度试算:合并成组后在多票章上跑 Dawid-Skene 式 EM,"
+                        "落 model/consensus-share-<ts>.json + .md;只测量不持门")
     p.add_argument("--truth-v2", action="store_true",
                    help="真值语料 v2 构建器(ADR 0017/#260 T1): 周快照 CSV"
                         "→ 90 天滚动窗→清洗链→组件闸→版本化双 pin 资产;"
@@ -792,6 +796,46 @@ def main(argv=None):
               f"vs below λ={fmt(pre['below']['lam'])}, "
               f"Fisher p={pre['fisher_p']:.4f}, direction={pre['direction']}")
         print(f"  report: {rep.get('report_path')}")
+        return
+
+    # ── --consensus-share 源可靠度试算腿(#544 C)──────────────
+    # 只读已落盘 model 历史,不碰 registry/DB —— 前置于 load_db(--temporal
+    # 同律)。坏输入族(缺件/过旧/坏 JSON/无 pairs)→ StaleModelInput →
+    # 人话 stderr + rc=2;其余非 0 = 崩溃。0 = 读数件落盘(不论 F 码——
+    # 撑不住/没增量是读数不是红,观测腿律)。
+    if args.consensus_share:
+        from .consensus_share import (StaleModelInput, consensus_share_report,
+                                      write_artifacts)
+        try:
+            rep = consensus_share_report(REPORT_DIR / "model")
+            jpath, mpath = write_artifacts(rep, REPORT_DIR)
+        except StaleModelInput as e:
+            print(f"consensus-share: {e}", file=sys.stderr)
+            sys.exit(2)
+        if args.json:
+            print(json.dumps(rep, ensure_ascii=False, indent=1))
+            return
+        c = rep["criteria"]
+        rank = c["rank_vs_declared"]
+        st = c["stability"][-1] if c["stability"] else None
+        v = rep["trial_verdict"]
+        print(f"consensus-share: {v['code']} —— {v['message']}")
+        print(f"  与声明排序相容: ρ={rank['spearman']:.3f} "
+              f"(线 ≥ {rank['threshold']}, n={rank['n']}, "
+              f"{'过' if rank['pass'] else '不过'})")
+        if st:
+            med = st['median_abs_delta']
+            print(f"  跨轮稳定: τ-b={st['kendall_tau_b']:.3f}, "
+                  f"|Δs| 中位={med:.3f}, n={st['n']} "
+                  f"({'过' if st['pass'] else '不过'})")
+        else:
+            print("  跨轮稳定: 只有一轮可算,未测")
+        s = c["sample"]
+        print(f"  样本: 多票章 {s['n_multi_vote']}, 够样本组 "
+              f"{s['n_eligible_groups']} "
+              f"({'过' if s['pass'] else '不过: ' + ';'.join(s['fail_reasons'])})")
+        print(f"  artifacts: {jpath}")
+        print(f"             {mpath}")
         return
 
     # ── --truth-v2 真值语料 v2 构建器(ADR 0017/#260 T1)──────────
