@@ -149,10 +149,12 @@ class BlocklistDeSource(IpListSource):
         classification_type,全部认领列表名进 native_categories。"""
         import ipaddress as _ipa
         from ._lmdb import rebuild_dual_family, commit_dual_family
-        from ._rebuild_tail import covered_counts
+        from ._rebuild_tail import InfraNoiseGate, covered_counts
         from .._evidence import Evidence
         if not self._path.exists():
             return 0
+        # 载入期基础设施过滤(语义与接线要求见 _rebuild_tail.InfraNoiseGate docstring;#567 覆写 rebuild 接线,今天显式 False,行为不变)。
+        gate = InfraNoiseGate(self.name, self.infra_noise_filter)
 
         # cidr -> {"classification_type": ..., "native_categories": [...]}
         acc: dict[str, dict] = {}
@@ -167,9 +169,13 @@ class BlocklistDeSource(IpListSource):
                     if not line or line.startswith("#"):
                         continue
                     try:
-                        net = str(_ipa.ip_network(line, strict=False))
+                        parsed = _ipa.ip_network(line, strict=False)
                     except (ValueError, _ipa.AddressValueError,
                             _ipa.NetmaskValueError):
+                        continue
+                    net = str(parsed)
+                    # 载入期基础设施过滤(#183/#291;#567 覆写 rebuild 接线)
+                    if gate.blocks(parsed):
                         continue
                     if net in acc:
                         cur = acc[net]
@@ -192,6 +198,7 @@ class BlocklistDeSource(IpListSource):
         ]
 
         cov4, cov6 = covered_counts(acc)
+        gate.flush()   # 排除留痕(#183;B/C 车道同位:提交前)
         return commit_dual_family(
             self, records, cov4=cov4, cov6=cov6, progress=progress)
 
