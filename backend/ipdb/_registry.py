@@ -520,9 +520,11 @@ class Registry:
 
     # ── 9a 的公开读写入口(签名不变,状态改读实例)──────────
 
-    def sources(self) -> list:
-        """读源实例表(活对象,不得 mutate)。"""
-        return self._sources
+    def sources(self) -> tuple:
+        """读源实例表。返回副本(tuple):改它不影响注册表(#556 提交 2,
+        堵 9a 评审 S1 的「读门交活对象、reg.sources().append(x) 绕门」洞);
+        成员判定另见 enabled_sources()。"""
+        return tuple(self._sources)
 
     def disabled_names(self) -> frozenset[str]:
         """读禁用表(活对象;成员判定另见 is_enabled)。"""
@@ -573,6 +575,12 @@ class Registry:
         self._asset_hooks_cache["entry"] = None
         self._loaded_cache["entry"] = None
         self._version += 1
+
+    def version(self) -> int:
+        """实例内版本号:每次写门失效加一(#556 提交 2)。消费方 =
+        _batch_pool._fp_cache 的指纹键(实例身份 + 版本号,只比版本号会
+        在换 default 后碰巧同号);不承诺连续,只承诺写后必变。"""
+        return self._version
 
     # ── 状态读取面(函数体与 9a 的模块函数逐字相同,只加 self.)──
 
@@ -1233,8 +1241,12 @@ manager = UpdateManager(
 # 零改动。
 
 
-def sources() -> list:
+def sources() -> tuple:
     return default.sources()
+
+
+def version() -> int:
+    return default.version()
 
 
 def disabled_names() -> frozenset[str]:

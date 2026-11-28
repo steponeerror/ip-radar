@@ -174,3 +174,10 @@ def test_epoch_fingerprint_ttl_cache(monkeypatch):
     clock["t"] += 5.1                       # 越 5s 窗(仍在同 300s 桶)
     c = bp._epoch_fingerprint()
     assert reads["n"] == 2 and c != a       # 重算,见新代
+    # #556 提交 2:同窗内写门(_version 加一)同样失效——键 = 实例身份
+    # + 版本号,不只 TTL;版本比对恒真的变异在此红(换 default 后碰巧
+    # 同号会用旧指纹)。
+    ptr["v"] = 3
+    reg.default.install_sources(list(reg.sources()))   # 写门往返(内容还原), _version +1
+    d = bp._epoch_fingerprint()
+    assert reads["n"] == 3 and d != c       # 恒真变异:此处 reads 仍 2 即红
