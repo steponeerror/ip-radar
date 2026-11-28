@@ -31,20 +31,20 @@ def fake_sources(monkeypatch):
         def query(self, ip):
             return {"country_code": self._country}
 
-    monkeypatch.setattr(R, "_sources", [
+    R.install_sources([
         FakeSource("src_x", "XA", 100),
         FakeSource("src_y", "YB", 200),
     ])
 
 
 def test_resolve_allowed_none_excludes_private(monkeypatch):
-    monkeypatch.setattr(R, "_PRIVATE", frozenset({"priv_a"}))
+    R.set_private_names(frozenset({"priv_a"}))
     allowed = R.resolve_allowed(None)
     assert "priv_a" not in allowed
 
 
 def test_resolve_allowed_explicit_keeps_private(monkeypatch):
-    monkeypatch.setattr(R, "_PRIVATE", frozenset({"priv_a"}))
+    R.set_private_names(frozenset({"priv_a"}))
     assert R.resolve_allowed(["priv_a", "nope"]) == frozenset({"priv_a", "nope"})
 
 

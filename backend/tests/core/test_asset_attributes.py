@@ -65,8 +65,8 @@ def test_lookup_aggregates_attributes_from_multiple_sources(tmp_path, monkeypatc
     tor.rebuild()
 
     scalar = _ScalarFixture()
-    monkeypatch.setattr(reg, "_sources", [ip2p, tor, scalar])
-    monkeypatch.setattr(reg, "_strategies", {
+    reg.install_sources([ip2p, tor, scalar])
+    reg.swap_strategies({
         "country_code": FactualVoting(default="N/A"),
         "city": FactualVoting(default="N/A"),
         "asn": FactualVoting(default=0),
@@ -100,8 +100,8 @@ def _lookup_ip2proxy_only(rows: str, ip: str, tmp_path, monkeypatch):
     ip2p._path.write_text(rows)
     ip2p.rebuild()
 
-    monkeypatch.setattr(reg, "_sources", [ip2p])
-    monkeypatch.setattr(reg, "_strategies", {
+    reg.install_sources([ip2p])
+    reg.swap_strategies({
         "country_code": FactualVoting(default="N/A"),
         "city": FactualVoting(default="N/A"),
         "asn": FactualVoting(default=0),

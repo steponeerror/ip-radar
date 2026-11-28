@@ -44,7 +44,7 @@ def scanner_src(tmp_path, monkeypatch):
     src = ScannerRangesSource(data_dir=tmp_path)
     assert src.rebuild() == 1
     import ipdb._registry as reg
-    monkeypatch.setattr(reg, "_sources", [src])
+    reg.install_sources([src])
     return src
 
 

@@ -72,20 +72,21 @@ def test_real_registry_toggle_visible_to_enabled_sources(monkeypatch):
     """消融 CLI 的 _real_registry().toggle 必须「重赋值」_disabled:registry
     身份键控缓存(_enabled_cache/_org_hooks_cache,Task 4)按对象身份失效,
     原地 .add/.discard 令 baseline/candidate 恒同、消融指标静默全零
-    (终审 Critical-1)。断言可见性:toggle 后 _enabled_sources() 立即反映。"""
+    (终审 Critical-1)。断言可见性:toggle 后 enabled_sources() 立即反映。"""
     import ipdb._registry as reg
     from ipdb._eval.__main__ import _real_registry
 
-    # 任取当前启用的真实源;monkeypatch 充当快照,终结时恢复原 _disabled 对象
+    # 任取当前启用的真实源;恢复靠 conftest 的 registry_snapshot_restore
+    # 夹具(#555 正门后不再靠 monkeypatch 充当快照,toggle 本身走 set_disabled)
     name = next(s.name for s in reg._sources if s.name not in reg._disabled)
-    monkeypatch.setattr(reg, "_disabled", reg._disabled)
+    reg.set_disabled(reg._disabled)
 
-    before = [s.name for s in reg._enabled_sources()]   # 预热身份缓存(命中态)
+    before = [s.name for s in reg.enabled_sources()]   # 预热身份缓存(命中态)
     assert name in before
     _real_registry().toggle(name, False)
-    assert name not in [s.name for s in reg._enabled_sources()]   # 立即可见
+    assert name not in [s.name for s in reg.enabled_sources()]   # 立即可见
     _real_registry().toggle(name, True)
-    assert name in [s.name for s in reg._enabled_sources()]       # 往返恢复
+    assert name in [s.name for s in reg.enabled_sources()]       # 往返恢复
 
 
 def test_real_registry_strips_eval_excluded_sources(monkeypatch):
@@ -93,7 +94,8 @@ def test_real_registry_strips_eval_excluded_sources(monkeypatch):
     源从 sources 面剥离并透出到 eval_excluded_sources —— 读原始文件的面
     (键集快照/consensus 层/origin/demand/model suite)只吃 namespace
     .sources,toggle 拦不住;此段被误删时现有 CLI 测试(全部替身内联)
-    仍全绿,故必须打真注册表直测。monkeypatch 充当快照,终结恢复。"""
+    仍全绿,故必须打真注册表直测。恢复靠 conftest 的
+    registry_snapshot_restore 夹具(#555 正门后 install_sources 换表)。"""
     import ipdb._registry as reg_mod
     from ipdb._eval.__main__ import _real_registry
 
@@ -101,7 +103,7 @@ def test_real_registry_strips_eval_excluded_sources(monkeypatch):
                 if getattr(s, "eval_excluded", False)]
     assert any(s.name == "honyport" for s in excluded), \
         "honyport 必须声明 eval_excluded=True(#272 规格 §3)"
-    monkeypatch.setattr(reg_mod, "_sources", list(reg_mod._sources))
+    reg_mod.install_sources(list(reg_mod._sources))
 
     ns = _real_registry()
     names = [s.name for s in ns.sources]

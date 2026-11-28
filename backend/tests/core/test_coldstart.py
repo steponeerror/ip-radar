@@ -66,7 +66,7 @@ def test_zero_enabled_sources_reasons_no_sources_even_while_building():
 
 
 def test_zero_coverage_holds_forever_even_past_deadline():
-    """零覆盖恒持门:_db_loaded() False 时永不放行(绝不放空库净白
+    """零覆盖恒持门:db_loaded() False 时永不放行(绝不放空库净白
     判定)——窗过期也不放(超时即放行只救已加载库上的构建楔死)。"""
     gate = make_gate(sources=[Src("a", True)], db_loaded=False)
     gate.deadline = gate.now.t - 1  # 窗早已过
@@ -180,7 +180,7 @@ def test_coverage_building_false_when_all_targets_loaded():
 
 def test_coverage_building_true_when_unloaded_target_in_flight():
     """在飞任务落在未加载读器的源上 → 覆盖构建中(首个重建热换
-    _db_loaded=True 之前/之中,门都持着)。"""
+    db_loaded=True 之前/之中,门都持着)。"""
     gate = make_gate(sources=[Src("a", True), Src("b", False)], db_loaded=True,
                      tasks_active=lambda source_filter=None:
                          source_filter is None or source_filter("b"))

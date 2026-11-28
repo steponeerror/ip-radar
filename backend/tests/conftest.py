@@ -28,11 +28,30 @@ def build_lmdb(records, base):
     envs[0].close()
 
 
+@pytest.fixture(autouse=True)
+def registry_snapshot_restore():
+    """#555 9a(裁决 #526-⑤):每测一扇干净门 = 快照恢复。
+
+    测试经正门改注册表状态(install_sources/set_disabled/set_private_names/
+    swap_strategies),卸载时经同一批门恢复四元组;恢复后对象身份回到改前,
+    身份键控缓存(_enabled_cache/_org_hooks_cache/_asset_hooks_cache/
+    _loaded_cache)随之按 is 比对自然重算——与今天 monkeypatch 自动还原的
+    可观测行为逐点等价。构造全新实例留作个别测试的逃生口(9b 落地)。"""
+    from ipdb import _registry
+    snap = (_registry.sources(), _registry.disabled_names(),
+            _registry.private_source_names(), _registry.strategies())
+    yield
+    _registry.install_sources(snap[0])
+    _registry.set_disabled(snap[1])
+    _registry.set_private_names(snap[2])
+    _registry.swap_strategies(snap[3])
+
+
 @pytest.fixture
 def tiny_db(tmp_path, monkeypatch):
     """最小可用库: tmp 下建 ipinfo_lite LMDB, 打开查询门。
     CI 干净检出没有仓库根 data/, 不建库则 lookup/流式接口全 503
-    (Database not loaded / 冷启动门)。进程内 monkeypatch 换 _sources;
+    (Database not loaded / 冷启动门)。正门 install_sources 换源表(#555);
     spawn 子进程靠 IP_RADAR_DATA_DIR 环境继承 (monkeypatch 过不了进程边界)。
     load_db 钉死后测试内两处双载不再双开 LMDB。"""
     from ipdb import _registry
@@ -44,7 +63,7 @@ def tiny_db(tmp_path, monkeypatch):
     ], tmp_path / "ipinfo_lite.csv.lmdb", envs.append)
     envs[0].close()  # py-lmdb 同路径双开禁止, rebuild 句柄先关
     monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path))
-    monkeypatch.setattr(_registry, "_sources", _registry._discover_sources(tmp_path))
+    _registry.install_sources(_registry.discover_sources(tmp_path))
     _registry.load_db()
     monkeypatch.setattr(_registry, "load_db", lambda: None)
 
@@ -74,7 +93,7 @@ def tiny_db_v6(tmp_path, monkeypatch):
     for e in envs:
         e.close()  # py-lmdb 同路径双开禁止, rebuild 句柄先关
     monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path))
-    monkeypatch.setattr(_registry, "_sources", _registry._discover_sources(tmp_path))
+    _registry.install_sources(_registry.discover_sources(tmp_path))
     load_db()  # 真实引用(绕开 _tiny_db 的 no-op pin)
     monkeypatch.setattr(_registry, "load_db", lambda: None)
 
