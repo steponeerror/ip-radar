@@ -72,7 +72,7 @@ def test_real_registry_toggle_visible_to_enabled_sources(monkeypatch):
     """消融 CLI 的 _real_registry().toggle 必须「重赋值」_disabled:registry
     身份键控缓存(_enabled_cache/_org_hooks_cache,Task 4)按对象身份失效,
     原地 .add/.discard 令 baseline/candidate 恒同、消融指标静默全零
-    (终审 Critical-1)。断言可见性:toggle 后 _enabled_sources() 立即反映。"""
+    (终审 Critical-1)。断言可见性:toggle 后 enabled_sources() 立即反映。"""
     import ipdb._registry as reg
     from ipdb._eval.__main__ import _real_registry
 
@@ -80,12 +80,12 @@ def test_real_registry_toggle_visible_to_enabled_sources(monkeypatch):
     name = next(s.name for s in reg._sources if s.name not in reg._disabled)
     monkeypatch.setattr(reg, "_disabled", reg._disabled)
 
-    before = [s.name for s in reg._enabled_sources()]   # 预热身份缓存(命中态)
+    before = [s.name for s in reg.enabled_sources()]   # 预热身份缓存(命中态)
     assert name in before
     _real_registry().toggle(name, False)
-    assert name not in [s.name for s in reg._enabled_sources()]   # 立即可见
+    assert name not in [s.name for s in reg.enabled_sources()]   # 立即可见
     _real_registry().toggle(name, True)
-    assert name in [s.name for s in reg._enabled_sources()]       # 往返恢复
+    assert name in [s.name for s in reg.enabled_sources()]       # 往返恢复
 
 
 def test_real_registry_strips_eval_excluded_sources(monkeypatch):

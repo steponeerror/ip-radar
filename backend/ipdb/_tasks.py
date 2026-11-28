@@ -995,7 +995,7 @@ class UpdateManager:
         source = self._resolve(task.source_name)
         if source is None:
             # 防御分支,现行装配不可达(#488 评审记一笔 7,2026-11-28 查证):
-            # resolve_source 生产接线 = _registry._find_source,它扫模块级
+            # resolve_source 生产接线 = _registry.find_source,它扫模块级
             # _sources 列表;该列表 import 时构建一次、运行期不再变(无
             # global/append/remove 等改写),而 _enqueue_one 入队时先 resolve
             # 过(未知源当场 ValueError),队列里的任务到起跑之间注册表不会

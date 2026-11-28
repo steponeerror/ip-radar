@@ -58,9 +58,9 @@ def test_eval_face_wiring_disables_honyport(monkeypatch):
     monkeypatch.setattr(reg, "_disabled", set(reg._disabled))  # 快照可恢复
     if not any(getattr(s, "eval_excluded", False) for s in reg._sources):
         pytest.skip("无 eval_excluded 源注册(树外环境)")
-    assert any(s.name == "honyport" for s in reg._enabled_sources())  # 前置:在场且启用
+    assert any(s.name == "honyport" for s in reg.enabled_sources())  # 前置:在场且启用
     _eval_face()
-    assert "honyport" not in [s.name for s in reg._enabled_sources()]  # 真禁,非 no-op
+    assert "honyport" not in [s.name for s in reg.enabled_sources()]  # 真禁,非 no-op
 
 
 # ── snapshot_entry:每 IP 的可比视图 ──

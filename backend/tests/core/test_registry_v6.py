@@ -13,7 +13,7 @@ from ipdb._types import LookupResult, SourceHealth
 
 class _ProbeSource:
     """reserved IP 绝不能到达 source.query(v4 先例同款)。health.loaded=True
-    使 _db_loaded() 通过,无需真实数据目录。"""
+    使 db_loaded() 通过,无需真实数据目录。"""
     name = "probe"
     fields = ("is_malicious",)
     reliability = 0.5

@@ -5,7 +5,7 @@
 对同一数据逐字节相等。夹具用真源类在临时目录建小库(照 tests/core/
 test_lmdb_codec.py 的 rebuild_lmdb 办法),把 _registry._sources 换成
 夹具实例并失效 _enabled/_loaded 两缓存。守卫路径(v6 非全球/组播、
-v4 保留地址、解析错)与数据路径分别钉;守卫不带 _db_loaded 门这条
+v4 保留地址、解析错)与数据路径分别钉;守卫不带 db_loaded 门这条
 合同由 test_fuse_items_guard_paths 钉在 fuse_items 上。
 """
 import ipaddress
@@ -139,7 +139,7 @@ def _items_for(insts, ip):
 
 def test_fuse_items_matches_lookup(split_env):
     """fuse_items 按 (source, raw) 序列喂证据,与 lookup 同字节:扫描侧
-    (规格 §4.2)的入口合同。items 顺序 = _enabled_sources 顺序;拆掉
+    (规格 §4.2)的入口合同。items 顺序 = enabled_sources 顺序;拆掉
     fuse_items 里的 ingest 循环或排序段即红。"""
     for ip in IPS:
         got = _registry.fuse_items(ip, _items_for(split_env, ip), asof=ASOF)
@@ -149,13 +149,13 @@ def test_fuse_items_matches_lookup(split_env):
 
 def test_fuse_items_guard_paths(split_env):
     """fuse_items 守卫与 lookup 相同(解析错/v6 非全球与组播/v4 保留
-    地址 → 同一短路结果),但不走 _db_loaded 门:拆掉任一守卫分支即红
+    地址 → 同一短路结果),但不走 db_loaded 门:拆掉任一守卫分支即红
     (对应短路结果的 to_dict 与 lookup 不再一致)。"""
     for ip in ("999.999.1.1", "10.0.0.5", "fe80::1", "224.0.0.1"):
         got = _registry.fuse_items(ip, _items_for(split_env, ip), asof=ASOF)
         want = _registry.lookup(ip, asof=ASOF)
         assert _b(got.to_dict()) == _b(want.to_dict()), ip
-    # 不走 _db_loaded 门:全部源卸载后 fuse_items 仍可用(lookup 会炸)。
+    # 不走 db_loaded 门:全部源卸载后 fuse_items 仍可用(lookup 会炸)。
     # _loaded_cache 只缓存 True 且键是 _sources 身份,卸 reader 不触发
     # 重算,这里手动清缓存同 conftest 惯例。
     saved = [(s, s._reader) for s in split_env]

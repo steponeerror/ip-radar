@@ -163,8 +163,8 @@ def _compute_window_sec() -> float:
 _cold_gate = _coldstart.ColdStartGate(
     now=time.time,
     tasks_active=manager.has_active_offline_tasks,
-    db_loaded=lambda: _ipdb_registry._db_loaded(),
-    enabled_sources=lambda: _ipdb_registry._enabled_sources(),
+    db_loaded=lambda: _ipdb_registry.db_loaded(),
+    enabled_sources=lambda: _ipdb_registry.enabled_sources(),
     compute_window_sec=_compute_window_sec)
 
 
@@ -409,9 +409,9 @@ def _ensure_valve_sampler() -> None:
     global _valve_stop
     if _valve_stop is not None:
         return
-    from ipdb._registry import _valve
+    from ipdb._registry import valve
     _valve_stop = threading.Event()
-    _valve.start_sampler(manager._queue_cv, _valve_stop, interval=2.0)
+    valve.start_sampler(manager._queue_cv, _valve_stop, interval=2.0)
 
 
 _refresh_scheduler = None
@@ -503,9 +503,9 @@ def _is_cold_start() -> bool:
     A source missing the ``_path`` attribute entirely is treated as having no
     data (defensive; real offline sources always set it in IpListSource.__init__).
     """
-    from ipdb._registry import _enabled_sources
+    from ipdb._registry import enabled_sources
     return not any(getattr(s, "_path", None) and Path(s._path).exists()
-                   for s in _enabled_sources())
+                   for s in enabled_sources())
 
 
 def _cold_start_background():
@@ -518,7 +518,7 @@ def _cold_start_background():
         _ensure_valve_sampler()
         names = _offline_enabled_names()
         if not names:
-            return  # 全在线源部署:_db_loaded() 恒 True,require_ready 直放行
+            return  # 全在线源部署:db_loaded() 恒 True,require_ready 直放行
         manager.enqueue_batch(names)
     except Exception:
         logging.getLogger(__name__).exception(
@@ -551,7 +551,7 @@ def _startup_warm():
     stale = stale_source_names()
     merge = list(dict.fromkeys(needs_rebuild + stale))
     if merge:
-        by_name = {s.name: s for s in _ipdb_registry._enabled_sources()}
+        by_name = {s.name: s for s in _ipdb_registry.enabled_sources()}
         merge.sort(key=lambda n: _catchup_footprint(by_name.get(n)))
         manager.enqueue_stale(merge)
 
@@ -570,7 +570,8 @@ def _warn_unknown_private_sources() -> None:
     """R2 修波 F2：env 私源名单拼错/大小写不匹配时 exact-match 静默失效
     （该源照常公开，零信号）——启动点名告警；不 fail-fast（错配不该
     brick 启动）。已知对照集 = known_source_names。"""
-    unknown = _ipdb_registry._PRIVATE - set(_ipdb_registry.known_source_names())
+    unknown = (_ipdb_registry.private_source_names()
+               - set(_ipdb_registry.known_source_names()))
     if unknown:
         logging.getLogger(__name__).warning(
             "IP_RADAR_PRIVATE_SOURCES has unknown source names "
@@ -1110,8 +1111,8 @@ async def db_status(request: Request):
 
 def _offline_enabled_names():
     """Names of enabled offline sources (candidates for batch update)."""
-    from ipdb._registry import _enabled_sources
-    return [s.name for s in _enabled_sources()]
+    from ipdb._registry import enabled_sources
+    return [s.name for s in enabled_sources()]
 
 
 @app.post("/api/update-db", response_model=UpdateDbOut,
@@ -1250,7 +1251,7 @@ async def set_source_enabled_route(name: str, patch: SourceEnabledPatch):
            dependencies=[*_ADMIN_DEPS],
            responses=_ERRS_SOURCE)
 async def update_source_route(name: str):
-    src = _ipdb_registry._find_source(name)
+    src = _ipdb_registry.find_source(name)
     if src is None:
         raise ApiError(ErrorCode.source_not_found, f"unknown source: {name}")
     try:
@@ -1289,7 +1290,7 @@ async def eval_model_route():
           responses=_ERRS_SOURCE)
 async def eval_detail_route(source: str):
     """单源 eval 历史 + 最新详情;源存在但无报告 → latest null。"""
-    src = _ipdb_registry._find_source(source)
+    src = _ipdb_registry.find_source(source)
     if src is None:
         raise ApiError(ErrorCode.source_not_found, f"unknown source: {source}")
     return read_source(source)
@@ -1305,7 +1306,7 @@ async def eval_detail_route(source: str):
                      **_ERRS_READY})
 async def eval_run_route(source: str):
     """触发单源 eval(子进程 CLI --json);单槽,busy → 409。"""
-    src = _ipdb_registry._find_source(source)
+    src = _ipdb_registry.find_source(source)
     if src is None:
         raise ApiError(ErrorCode.source_not_found, f"unknown source: {source}")
     try:
@@ -1544,7 +1545,7 @@ async def admin_patch_key(sub: str, patch: ApiKeyPatchIn):
         # 私源∩web 种子行硬拒(P2 sweep Item A):demoweb 身份代表同源网页
         # 访客,私源只能授予普通 key;null(重置)/公源不受影响。
         if (sub == _ipdb_apikeys.DEMO_SUB and validated is not None
-                and set(validated) & _ipdb_registry._PRIVATE):
+                and set(validated) & _ipdb_registry.private_source_names()):
             raise HTTPException(
                 422, "private sources cannot be granted to the web seed row")
         await _ipdb_apikeys.set_sources(sub, validated)

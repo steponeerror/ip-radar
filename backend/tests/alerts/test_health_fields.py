@@ -1,5 +1,5 @@
 # backend/tests/alerts/test_health_fields.py — Task 5:health 扩展透传 /api/sources
-"""_source_info 给 health dict 并入三键:content_age_h(now 减数据文件最新
+"""source_info 给 health dict 并入三键:content_age_h(now 减数据文件最新
 修改时间,经 _data_files() 与 health() 同源;#465 卡16 起目录型源取子文件,
 不再读目录自身 mtime)与 observed_interval_h(_alerts 近 90 天
 间隔中位数;#455 起不计短于声明周期 1/4 的间隔,与告警同口径;2026-10-15 裁决后仅诊断/告警用,前端不再渲染)与

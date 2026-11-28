@@ -1,4 +1,4 @@
-"""Regression: a pre-ready False probe must not freeze _db_loaded() into False
+"""Regression: a pre-ready False probe must not freeze db_loaded() into False
 once sources hot-swap readers (cold-start gate brick); and the True fast-path
 cache must not be fooled by object address reuse (PR-2 #111 终审 P2-3)."""
 from types import SimpleNamespace
@@ -15,10 +15,10 @@ def test_db_loaded_recomputes_true_after_false_probe_is_not_frozen(monkeypatch):
             return SimpleNamespace(loaded=self.loaded)
 
     src = FakeSource()
-    monkeypatch.setattr(r, "_enabled_sources", lambda: [src])
-    assert r._db_loaded() is False          # pre-ready probe caches nothing
+    monkeypatch.setattr(r, "enabled_sources", lambda: [src])
+    assert r.db_loaded() is False          # pre-ready probe caches nothing
     src.loaded = True                        # rebuild hot-swaps reader in place
-    assert r._db_loaded() is True            # must NOT return frozen False
+    assert r.db_loaded() is True            # must NOT return frozen False
 
 
 def test_db_loaded_not_fooled_by_address_reuse(monkeypatch):
@@ -38,12 +38,12 @@ def test_db_loaded_not_fooled_by_address_reuse(monkeypatch):
         def health(self):
             return SimpleNamespace(loaded=self._loaded)
 
-    monkeypatch.setattr(r, "_enabled_sources", lambda: r._sources)
+    monkeypatch.setattr(r, "enabled_sources", lambda: r._sources)
     orig = r._sources
     try:
         warm = [FakeSource(True)]
         r._sources = warm
-        assert r._db_loaded() is True        # True 已按当前对象落进缓存
+        assert r.db_loaded() is True        # True 已按当前对象落进缓存
 
         id_warm = id(warm)
         r._sources = orig                    # 摘除引用,旧 list 方可回收(无环,
@@ -55,6 +55,6 @@ def test_db_loaded_not_fooled_by_address_reuse(monkeypatch):
                 reused = cand
                 break
         r._sources = reused if reused is not None else [FakeSource(False)]
-        assert r._db_loaded() is False       # 未载源:不得沿用 stale True
+        assert r.db_loaded() is False       # 未载源:不得沿用 stale True
     finally:
         r._sources = orig
