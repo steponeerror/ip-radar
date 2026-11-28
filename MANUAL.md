@@ -70,7 +70,7 @@ Every lookup returns one fused verdict — `benign`, `suspicious`, `malicious`, 
 
 ![A malicious lookup: verdict, per-type tags, per-field confidences](assets/manual/02-result-malicious.png)
 
-The **Tags** cell carries the classification types that fired (`Abuse reports · Spam · Blacklist · Scanner · … · C2·cobalt_strike`), the number of distinct sources that hit (`14src`), whether any evidence comes from the decay archive (`incl. archive` = some sightings are old enough to be decayed, but they're still on the table), and malware families where a source named one.
+The **Tags** cell carries the classification types that fired (`Abuse reports · Spam · Blacklist · Scanner · … · C2·cobalt_strike`), the number of distinct first-hand accusing sources (`14src` — derived aggregators that republish other feeds are not double-counted), whether any evidence comes from the decay archive (`incl. archive` = some sightings are old enough to be decayed, but they're still on the table), and malware families where a source named one.
 
 ![A clean lookup: benign verdict, geo/ASN enrichment](assets/manual/03-result-clean.png)
 
@@ -342,6 +342,8 @@ The `ipradar-data` volume stays put — no data migration on upgrades. The publi
 ### Backup & restore
 
 All state lives in one named volume (`ipradar-data` → `/app/data`): per-source raw downloads, LMDB epoch dirs with their `.ptr/.count/.cov/.disjoint` sidecars, and the SQLite pair `auth.db`/`alerts.db`. Rebuilds never write in place — a fresh epoch lands, then the pointer flips atomically.
+
+The dev machine also keeps a monthly auto-synced mirror of the production volume (pushed by the monthly eval round). It is declared as the only automatic offsite copy (LMDB source data only) and its restore path is rehearsed via `scripts/backup_rehearsal.py` — see the "备份 = 月轮镜像同步" section in `deploy/ops-cron.md`.
 
 **Stopped copy (simplest, always consistent):**
 
