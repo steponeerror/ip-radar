@@ -126,9 +126,14 @@ class FireholBlocklistSource(IpListSource):
         """
         import ipaddress as _ipa
         from ._lmdb import rebuild_dual_family, Auto
+        from ._rebuild_tail import InfraNoiseGate
         from .._evidence import Evidence
         if not self._path.exists():
             return 0
+        # 载入期 infra 噪声排除(数据文件零改写,仅挡投影;issue #183,
+        # 过滤+记账收共享 #291)。#567:自己覆写 rebuild() 的源必须自己
+        # 构造 InfraNoiseGate 否则开关不生效;今天显式 False,行为不变。
+        gate = InfraNoiseGate(self.name, self.infra_noise_filter)
 
         def _ev(list_name: str) -> dict:
             cls, verdict, extras = _LIST_SPEC.get(
@@ -193,9 +198,14 @@ class FireholBlocklistSource(IpListSource):
                         if not line or line.startswith("#"):
                             continue
                         try:
-                            net = str(_ipa.ip_network(line, strict=False))
+                            parsed = _ipa.ip_network(line, strict=False)
                         except (ValueError, _ipa.AddressValueError,
                                 _ipa.NetmaskValueError):
+                            continue
+                        net = str(parsed)
+                        # 载入期 infra 噪声排除(#183/#291;#567 覆写 rebuild 接闸门);
+                        # 流式 factory 每族各过一遍,重复命中由 log 端 set 去重吸收
+                        if gate.blocks(parsed):
                             continue
                         if streamed and net not in acc:
                             yield net, [_ev(list_name)]   # 流式直吐,不落 acc
@@ -227,6 +237,7 @@ class FireholBlocklistSource(IpListSource):
         self._count = n4
         self._count6 = n6
         self._loaded_at = time.time()
+        gate.flush()   # 排除留痕(#183;A 车道同位:提交后)
         return n4
 
     def _data_files(self) -> list[Path]:

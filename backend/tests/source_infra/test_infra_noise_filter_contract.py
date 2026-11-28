@@ -69,6 +69,75 @@ def test_every_registered_source_declares_infra_noise_filter():
         + ", ".join(missing))
 
 
+def _declared_infra_value(cls: ast.ClassDef):
+    """类体里 ``infra_noise_filter`` 的声明值(True/False);没声明 → None。
+    值不是字面常量(名字引用等)→ "?"(当非 True 处理,不误伤)。"""
+    for st in cls.body:
+        target_hit = (
+            (isinstance(st, ast.Assign) and any(
+                isinstance(t, ast.Name) and t.id == "infra_noise_filter"
+                for t in st.targets))
+            or (isinstance(st, ast.AnnAssign)
+                and isinstance(st.target, ast.Name)
+                and st.target.id == "infra_noise_filter"
+                and st.value is not None))
+        if target_hit:
+            v = st.value
+            return v.value if isinstance(v, ast.Constant) else "?"
+    return None
+
+
+def _wires_infra_gate(fn: ast.FunctionDef) -> bool:
+    """rebuild() 体里(含嵌套 factory)有没有接载入期闸门:构造
+    InfraNoiseGate(按本名;仓内源文件无别名 import 判例)或调
+    super().rebuild()(三处基类构造点之一)。"""
+    for node in ast.walk(fn):
+        if not isinstance(node, ast.Call):
+            continue
+        f = node.func
+        if isinstance(f, ast.Name) and f.id == "InfraNoiseGate":
+            return True
+        if (isinstance(f, ast.Attribute) and f.attr == "rebuild"
+                and isinstance(f.value, ast.Call)
+                and isinstance(f.value.func, ast.Name)
+                and f.value.func.id == "super"):
+            return True
+    return False
+
+
+def test_true_declarer_rebuild_wires_infra_gate():
+    """#567 契约:声明 ``infra_noise_filter = True`` 且自己覆写
+    ``rebuild()`` 的源,覆写体里必须构造 ``InfraNoiseGate`` 或调
+    ``super().rebuild()``,否则开关写了也不生效——下一个把开关打开的人
+    会被骗。口径与加源技能 SKILL.md「自己覆写 rebuild() 的源必须调
+    super().rebuild() 或自己构造 InfraNoiseGate」一致。继承基类
+    rebuild() 的源不经此处:三处基类构造点(_source_base.py:179、
+    _sources/_base.py:364/425)已接线。"""
+    offenders = []
+    for p in sorted(SOURCES_DIR.glob("*.py")):
+        if p.stem.startswith("_"):        # 与 _registered_classes 同口径
+            continue
+        tree = ast.parse(p.read_bytes())
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.ClassDef):
+                continue
+            attrs = _class_attrs(node)
+            if not ("name" in attrs and "fields" in attrs):
+                continue                  # 非登记类
+            if _declared_infra_value(node) is not True:
+                continue
+            rb = next((st for st in node.body
+                       if isinstance(st, ast.FunctionDef)
+                       and st.name == "rebuild"), None)
+            if rb is not None and not _wires_infra_gate(rb):
+                offenders.append(
+                    f"{p.name}:{rb.lineno}:{node.name} (rebuild 缺闸门)")
+    assert not offenders, (
+        "infra_noise_filter = True 的源自己覆写了 rebuild() 却没接载入期"
+        "基础设施过滤闸门(#567;开关写了也不生效)——覆写里要构造 "
+        "InfraNoiseGate 或调 super().rebuild():" + ", ".join(offenders))
+
+
 def test_ast_registration_matches_runtime_discovery():
     """登记判据漂移哨兵:AST 面找到的登记类集合与运行时发现集合一致
     (#531 时点 71)。判据变了(name/fields 之外的新登记途径)这里红。
