@@ -35,16 +35,12 @@
 // 标记只活一代(#579 返工建议6):held 进程 spawn 的子进程不带 DB_LOCK_HELD 标记,
 // 否则孙子进程会自认已持锁、裸开库。
 //
-// 循环引用面:本模块 import resolveDbPath 自 entry.mjs(entry 又 import withDbLock
-// 自本模块)——两侧都只在函数体内取用(函数声明提升,模块体求值期不触),与既有
-// entry↔run-add↔tasks 循环(见 entry.mjs 分派表注)同款安全类。
-
 import fs from "node:fs";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { pathToFileURL } from "node:url";
 import { DatabaseSync } from "node:sqlite";
-import { resolveDbPath } from "./entry.mjs"; // 库落位单源(#579 任务书:锁文件与 resolveDbPath 同源)
+import { resolveDbPath } from "./db-path.mjs"; // 库落位单源(#579 任务书:锁文件与 resolveDbPath 同源;#583 拆出——本模块不再 import entry.mjs,薄壳链不背引擎,环随之消失)
 
 // env 键名:「已持锁」标记(flock 包装的业务子进程由此识别自己,不再代理)与
 // 「cron 侧等锁上限秒数」旋钮(缺省缺席=手动侧等 0 秒当场拒)。
