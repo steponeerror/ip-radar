@@ -155,6 +155,20 @@
       "track": "baseline",
       "trigger": "round",
       "provenance": "ADR 0021 决策6; #352; #351(合成夹具手法同源,分工=回放验数据面防线/变异验门活性); Jia & Harman 2011 变异测试 survey(种缺陷→跑套→存活=盲区,ADR 0021 §6 经典形状); backend/ipdb/_eval/mutation_check.py; 月度排程接线:RETRO 检查单提醒行已接(#352 票尾,ops/agent-v2/tasks/health-round.mjs mutation_check_due,月轮报告根 monthly/model/ 质量报告件时间戳比对 31 天窗,取不到显形「未见上次运行」);monthly_eval.sh 步待接人裁"
+    },
+    {
+      "id": "consensus-share-trial",
+      "dimension": "源可靠度试算",
+      "metric": "合并成组后在多票章上跑 Dawid-Skene 式 EM,每组出共识份额 + 共识占比 + 90% 区间 + 样本数,并排 θ 和声明 r(#544 C)",
+      "oracle": {
+        "kind": "subprocess",
+        "argv": ["-m", "ipdb._eval", "--consensus-share", "--json"]
+      },
+      "expectation": "三条线起步值(#544 起步值,推断,看过真实读数可改):与声明排序相容 ρ≥0.6;跨轮稳定 τ-b≥0.7 且 |Δs| 中位≤0.10;样本 多票章≥300 且够样本组≥10 且重启极差≤0.20 且看出结构。只记录不判门(verdict=score:F 码是读数不是红,rc 0=读数件落盘不论 F 码)",
+      "verdict": "score",
+      "track": "improvement",
+      "trigger": "round",
+      "provenance": "ADR 0021 决策1; #544; 调研 541(_prep/调研-541-无真值时可靠度怎么估.md §1.5 F1-F4); 主会话裁决 2026-11-29(五条全甲 + s_i 分母按公式文本); backend/ipdb/_eval/consensus_share.py(--consensus-share 月轮试算腿)"
     }
   ]
 }

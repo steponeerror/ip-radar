@@ -3,6 +3,7 @@
 契约(TDD 先行,#193 C5 全腿版,承 2026-10-24 F4 anchors 判例推广):
   ① 任一腿红(model/all/anchors/dsem/agg-share/sinkhole-probe/
      anchor-readouts/truth-v2/truth-v2-readout/audit/temporal/
+     consensus-share(#544 试算,只测量不持门)/
      quality-contract/readout)不中止后续腿,工件照写留证(证据不灭);
      quality-contract 的红分两样(#550 评审返工必须改2):rc 2=契约表
      不合法,进结尾聚合退出码(挡轮);行级失败收报告 failures 面,腿
@@ -142,6 +143,12 @@ PY_STUB = textwrap.dedent(
     if leg dsem;      then printf '{"kind":"dsem"}'       > "$out/model/dsem-$ts.json"; DSEM_RC="${DSEM_MODE:-0}"; fi
     if leg audit;     then printf '{"kind":"audit"}'      > "$out/model/audit-$ts.json"; AUDIT_RC="${AUDIT_MODE:-0}"; fi
     if leg temporal;  then printf '{"kind":"temporal"}'   > "$out/temporal-$ts.json"; TEMPORAL_RC="${TEMPORAL_MODE:-0}"; fi
+    if leg consensus-share; then
+      # #544 试算腿写者桩(只测量不持门;CONSENSUS_SHARE_SKIP=1 时不写工件
+      # —— 缺件不算族缺员,裁决 3:不进报告族 check_family,照 ALL_SKIP 写法)
+      if [ "${CONSENSUS_SHARE_SKIP:-0}" != 1 ]; then printf '{"kind":"consensus-share"}' > "$out/model/consensus-share-$ts.json"; fi
+      CONSENSUS_SHARE_RC="${CONSENSUS_SHARE_MODE:-0}"
+    fi
     # #550 quality-contract 腿写者桩:真实现 run_contract 落
     # model/quality-report-<ts>.json(rc 0=报告产出,腿级失败留在报告内);
     # 红形态(契约表不合法 rc=2/崩溃)由 QUALITY_CONTRACT_MODE 模拟;
@@ -167,7 +174,7 @@ PY_STUB = textwrap.dedent(
     # 运行天然免疫,生产脚本 -newermt 面无需改动)。
     find "$out" -type f -exec touch -d "@$(( $(date +%s) + 300 ))" {} + 2>/dev/null || true
     # 腿 rc 聚合退出(红腿外显自身 rc;#193 各腿不再互断)
-    for v in MODEL_RC ALL_RC ANCHORS_RC DSEM_RC SINKHOLE_PROBE_RC ANCHOR_READOUTS_RC TRUTH_V2_RC TRUTH_V2_READOUT_RC AUDIT_RC TEMPORAL_RC QUALITY_CONTRACT_RC READOUT_RC; do
+    for v in MODEL_RC ALL_RC ANCHORS_RC DSEM_RC SINKHOLE_PROBE_RC ANCHOR_READOUTS_RC TRUTH_V2_RC TRUTH_V2_READOUT_RC AUDIT_RC TEMPORAL_RC CONSENSUS_SHARE_RC QUALITY_CONTRACT_RC READOUT_RC; do
       [ "${!v:-0}" = 0 ] || exit "${!v}"
     done
     exit 0
@@ -284,6 +291,8 @@ def _run_monthly(repo: Path, stubs: Path, tmp_path: Path, *args: str,
                  anchor_readouts_skip_recall: bool = False,
                  truth_v2_mode: str = "0",
                  truth_v2_readout_mode: str = "0",
+                 consensus_share_mode: str = "0",
+                 consensus_share_skip: bool = False,
                  rsync_push_mode: str = "0",
                  scan_equiv_mode: str = "0",
                  scan_equiv_compare_mode: str = "0",
@@ -323,6 +332,8 @@ def _run_monthly(repo: Path, stubs: Path, tmp_path: Path, *args: str,
     env["ALL_SKIP"] = "1" if all_skip else "0"
     env["TRUTH_V2_MODE"] = truth_v2_mode
     env["TRUTH_V2_READOUT_MODE"] = truth_v2_readout_mode
+    env["CONSENSUS_SHARE_MODE"] = consensus_share_mode      # #544 试算腿 rc
+    env["CONSENSUS_SHARE_SKIP"] = "1" if consensus_share_skip else "0"  # 缺件形态(裁决 3)
     env["SCAN_EQUIV_MODE"] = scan_equiv_mode          # #500 collect 步 rc
     env["SCAN_EQUIV_COMPARE_MODE"] = scan_equiv_compare_mode  # #500 compare 步 rc
     env["SCAN_EQUIV_LOG"] = str(tmp_path / "scan-equiv-calls.log")  # #500 桩调用记录
@@ -362,6 +373,7 @@ def test_bash_syntax_and_dry_run(tmp_path):
     rc, out = _run_monthly(repo, stubs, tmp_path, "--dry-run")
     assert rc == 0, out
     assert "==> readout:" in out          # 全腿命令面回显
+    assert "==> consensus-share:" in out  # #544 试算腿也回显
     assert "[dry-run] 跳过 ssh" in out
     assert not _report_root(repo).exists()          # 零工件
     assert not (tmp_path / "heartbeat-marker").exists()  # 零心跳
@@ -457,7 +469,8 @@ def test_green_round_writes_leg_status_with_all_legs(tmp_path):
     for name in ("model", "all", "anchors", "dsem", "agg-share",
                  "sinkhole-probe", "anchor-readouts", "truth-v2",
                  "truth-v2-readout",
-                 "audit", "temporal", "quality-contract", "readout"):
+                 "audit", "temporal", "consensus-share",
+                 "quality-contract", "readout"):
         assert leg["legs"][name] == 0, f"{name} 腿绿轮须 rc=0: {leg}"
     assert leg["legs"]["scan-equiv"] == 0, leg  # 评审返工 8:非旗标腿也进腿级状态
     assert any("scan-equiv=rc0" in ln for ln in _render_leg_status(leg)), \
@@ -917,6 +930,56 @@ def test_scan_equiv_compare_crash_points_at_log(tmp_path):
     assert "多半是崩溃" in out, out
     cmp_ = sorted(_report_root(repo).glob("scan-equiv/compare-*.json"))
     assert cmp_ and cmp_[-1].read_text(encoding="utf-8") == "", cmp_
+
+
+# ── #544:consensus-share 腿(源可靠度试算;入 LEG_ORDER,不持门)──────
+
+def test_consensus_share_leg_in_leg_order_after_temporal(tmp_path):
+    """#544:腿在 LEG_ORDER 里且紧随 temporal(同类历史读者排后);
+    真跑一条 --consensus-share 命令,工件落 model/,腿级状态件记 0,
+    腿日志在 logs/。"""
+    order = _script_leg_order()
+    assert "consensus-share" in order, order
+    assert order[order.index("consensus-share")] == \
+        order[order.index("temporal") + 1], order
+    repo = _make_repo(tmp_path)
+    stubs = _make_stubs(tmp_path)
+    rc, out = _run_monthly(repo, stubs, tmp_path)
+    assert rc == 0, out
+    assert "==> consensus-share:" in out, out
+    root = _report_root(repo)
+    assert list(root.glob("model/consensus-share-*.json")), "试算工件缺席"
+    assert list(root.glob("logs/consensus-share-*.log")), "腿日志缺席"
+    leg = _latest_leg_status(root)
+    assert leg["legs"]["consensus-share"] == 0, leg
+
+
+def test_consensus_share_red_cascades(tmp_path):
+    """#544:腿 rc=3 → 结尾 rc=3、红态行点名、后续 readout 照跑、心跳照推、
+    腿级状态件记 3(级联契约①②③同全腿版)。"""
+    repo = _make_repo(tmp_path)
+    stubs = _make_stubs(tmp_path)
+    rc, out = _run_monthly(repo, stubs, tmp_path, consensus_share_mode="3")
+    assert rc == 3, f"试算腿红须外显自身 rc(3),实得 {rc}\n{out}"
+    assert "!! consensus-share 腿 rc=3" in out, "红态行缺席\n" + out
+    assert "==> readout:" in out, "consensus-share 红中止了 readout\n" + out
+    assert "完成" in out, out
+    assert (tmp_path / "heartbeat-marker").exists(), "腿级红≠缺员,须照推心跳"
+    leg = _latest_leg_status(_report_root(repo))
+    assert leg["legs"]["consensus-share"] == 3, leg
+
+
+def test_consensus_share_not_in_report_family(tmp_path):
+    """#544 裁决 3:读数件不进报告族齐全校验 —— 桩不写本腿工件时整轮仍
+    rc=0、心跳照推(缺件不算族缺员;腿崩靠 rc/红态行/腿级状态件外显)。"""
+    repo = _make_repo(tmp_path)
+    stubs = _make_stubs(tmp_path)
+    rc, out = _run_monthly(repo, stubs, tmp_path, consensus_share_skip=True)
+    assert rc == 0, out
+    assert not list(_report_root(repo).glob("model/consensus-share-*.json"))
+    assert (tmp_path / "heartbeat-marker").exists(), "缺件≠族缺员,须照推心跳"
+    leg = _latest_leg_status(_report_root(repo))
+    assert leg["legs"]["consensus-share"] == 0, leg
 
 
 # ── #550:quality-contract 腿(变异自检+事故回放;入 LEG_ORDER 但不持门)──────
