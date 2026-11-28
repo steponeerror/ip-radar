@@ -115,6 +115,27 @@ test("benchScan 真面:repo NEEDS.md 解析 → 零 source_registry 行,行锚+t
   }
 });
 
+test("benchScan 面读不到(#584 判法):repoRoot 缺 NEEDS.md/_sources → 两面 channels status=missing+路径留痕,不静默 ok/0", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "v2-bench-584-"));
+  const dir = path.join(tmp, "rounds", ROUND);
+  fs.mkdirSync(dir, { recursive: true });
+  try {
+    const bare = path.join(tmp, "bare-repo"); fs.mkdirSync(bare, { recursive: true }); // 空 repoRoot:无 NEEDS.md 也无 backend/ipdb/_sources
+    const ctx = { dir, roundId: ROUND, modelFace: "real", fixturesDir: null, repoRoot: bare }; // repoRoot=测试缝(#584,同 steps.mjs #528 缝形)
+    benchScan(ctx);
+    const scan = JSON.parse(fs.readFileSync(path.join(dir, "d1-scan.json"), "utf8"));
+    assert.match(scan.needs_file, /^missing \(.+NEEDS\.md\)$/, "顶层 needs_file 留痕");
+    assert.match(scan.sources_dir, /^missing \(.+backend.ipdb._sources\)$/, "顶层 sources_dir 留痕(缺目录可定位)");
+    assert.equal(scan.channels.needs.status, "missing", "needs 渠道 status=missing(非 ok 假绿)");
+    assert.equal(scan.channels.registry.status, "missing", "registry 渠道 status=missing(非 ok 假绿)");
+    assert.equal(scan.channels.registry.n, 0, "缺目录 registry n=0(零注册表面不变)");
+    assert.deepEqual(scan.candidates, [], "两面俱缺=零候选");
+    assert.equal(scan.channels.web.status, "placeholder", "web 占位不受影响");
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
 test("roundId 形状律沿用:bench 轮坏形状 → failed/bad_round(不触沙箱不开库)", async () => {
   const tree = tmpTree("v2-bench-shape-");
   try {
