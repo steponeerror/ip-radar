@@ -7,7 +7,8 @@
 # 流程:① 守卫(须在 master 且工作区 clean)② rsync 生产 volume 镜像到本地
 # (+truth-v2 周快照面拉取, ADR 0017 T0 采集器/#262 T3 接线;+honyport
 # 日 CSV 面拉取, ADR 0017 §2 第二组件/issue #265)
-# ③ 镜像 manifest 守卫(S7: 塕缩即止, 先于读数)④ 十二连 eval 命令
+# ③ 镜像 manifest 守卫(S7: 塕缩即止, 先于读数)④ 逐腿 eval 命令
+# (条数随 LEG_ORDER 实际腿数,不写死数字;#544 评审 S7)
 # (--model 先落盘本轮;--audit/--anchors 只读 model 历史但各落己件
 # audit-*/anchors-*.json(Phase 2 T8,清偿 Phase 1 T14 缓议);--agg-share
 # 印证对聚合器占比披露(#183/spec #180 Q4,只测量不持门 exit 恒 0,落
@@ -104,7 +105,7 @@ run_step() {  # run_step <label> <ipdb._eval args...> — 执行并打印尾行�
   # #468:腿日志改落报告目录树($LOG_DIR,定义在 REPORT_ROOT 旁),不再写
   # /tmp/monthly_eval-<腿名>.log —— 旧文件名写死、不分轮次,后一次运行就覆盖
   # 前一次(2026-11-25 回看:固定路径上只剩空文件;每跑一遍级联测试也会把
-  # 十二个文件清空,桩不产生输出);/tmp 另有重启即丢。文件名带 ROUND_TS,
+  # LEG_ORDER 各腿的日志文件清空,桩不产生输出);/tmp 另有重启即丢。文件名带 ROUND_TS,
   # 一轮一个时间戳,不覆盖上一轮。
   local log="$LOG_DIR/$label-$ROUND_TS.log"
   local rc=0
@@ -310,7 +311,14 @@ LOG_DIR="$REPORT_ROOT/logs"  # #468:每条腿日志目录(报告目录树下 mon
 # :254-257),由本壳读本轮 quality-report 把腿级状态记红(QUALITY_CONTRACT_FAIL_N
 # >0 → 腿状态 1),红态行打印失败条数 —— 行级红可见但不挡轮。本腿不入报告族
 # check_family:rc 非零已覆盖「崩溃=缺件」的把关,无需缺员即死双重把关。
-LEG_ORDER=(model all anchors dsem agg-share sinkhole-probe anchor-readouts truth-v2 truth-v2-readout audit temporal quality-contract readout)
+# ── #544 consensus-share 腿入序(源可靠度试算,只测量不持门):位置在
+# temporal 之后(同类历史读者:只读已落盘 model-*.json,不读 keysets-full)、
+# quality-contract 之前。裁决 3(主会话 2026-11-29):读数件不进 check_family
+# —— 没人消费这份件,腿崩了靠 rc 非零、红态行、腿级状态件外显;没达标
+# (F1 撑不住/F2 没增量)是读数不是红,退出码恒 0,工件照写(观测腿律:
+# 合法缺数据态也落件);红=崩溃(rc≠0)或坏输入(rc=2,如本轮 model 腿没
+# 落盘)。F 码不改 rc。
+LEG_ORDER=(model all anchors dsem agg-share sinkhole-probe anchor-readouts truth-v2 truth-v2-readout audit temporal consensus-share quality-contract readout)
 declare -A LEG_RC=()
 for _leg in "${LEG_ORDER[@]}"; do LEG_RC[$_leg]=0; done
 LEG_RC[scan-equiv]=0  # #500:非 LEG_ORDER 腿的 rc 槽(接线见红态行、write_leg_status 与 AGG_RC 处)
@@ -355,6 +363,7 @@ run_step truth-v2-readout --truth-v2-readout || LEG_RC[truth-v2-readout]=$?  # v
 run_keysets_full || LEG_RC[keysets-full]=$?  # #569 每源全量键集快照(执行序在 audit 前;持门同 scan-equiv)
 run_step audit    --audit    || LEG_RC[audit]=$?      # 谱系前向流审计(读 model 历史)
 run_step temporal --temporal || LEG_RC[temporal]=$?   # λ_s 确认率(读 model 历史,须 ≥2 轮)
+run_step consensus-share --consensus-share || LEG_RC[consensus-share]=$?  # #544 源可靠度试算(读 model 历史;只测量不持门,F 码不改 rc;红=崩溃 rc≠0)
 run_scan_equiv || LEG_RC[scan-equiv]=$?  # #500 全库扫描↔查询对拍(持门同 anchors;两步见 run_scan_equiv)
 
 write_leg_status() {  # write_leg_status <readout_rc|null> — 腿级状态件(#193 C5)

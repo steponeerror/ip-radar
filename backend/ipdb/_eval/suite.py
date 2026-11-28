@@ -24,7 +24,10 @@ ASSET_AUTHORITIES = ("tor_exits", "ip2proxy", "x4bnet_vpn")
 SPECIALISTS = ("urlhaus", "otx", "tweetfeed", "x4bnet_vpn")
 
 
-def _ranks(xs):
+def avg_ranks(xs):
+    """并列取平均秩。公开(#544 评审 S4:曾在本模块与 consensus_share
+    各留一份逐字相同副本,漂移风险;现 spearman 与 consensus-share 腿
+    共用这一份)。"""
     order = sorted(range(len(xs)), key=lambda i: xs[i])
     ranks = [0.0] * len(xs)
     i = 0
@@ -42,7 +45,7 @@ def _ranks(xs):
 def spearman(xs, ys) -> float:
     if not xs or not ys:
         return 0.0
-    rx, ry = _ranks(list(xs)), _ranks(list(ys))
+    rx, ry = avg_ranks(list(xs)), avg_ranks(list(ys))
     if len(set(rx)) == 1 or len(set(ry)) == 1:
         return 0.0
     mx, my = sum(rx) / len(rx), sum(ry) / len(ry)
