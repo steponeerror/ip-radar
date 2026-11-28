@@ -237,16 +237,23 @@ def test_stall_timeout_fails_silent_child_and_cleans_staging(
         tmp_path, monkeypatch):
     """假子进程永不出声:IP_RADAR_REBUILD_QUIET_MAX_MIN 是分钟浮点口径
     (返工裁决改名;原 STALL_MIN 撞 _lmdb._stall_budget_s 的
-    IP_RADAR_REBUILD_STALL_S 秒口径),测试设 0.02 分 ≈ 1.2s 直达秒级
-    阈值 —— 首次 1s 轮询即越过停顿线。子进程先造一个
+    IP_RADAR_REBUILD_STALL_S 秒口径),测试设 0.1 分 = 6s。
+    阈值不能贴着秒级定(#568):停顿线从车道起点起算
+    (_tasks.py:871 last_output = 车道起点),而假子进程必须先起解释器
+    再造暂存 —— 全量宽面高负载下子进程启动可被推迟到 1.2s 阈值之外
+    (#523/#531 宽面偶发红的成因,本地模拟子进程晚 2.5s 起即复现
+    「车道先于暂存创建就终态」),阈值要盖过负载下的启动延迟:
+    实测负载 33 下解释器启动 ≤90ms,6s ≈ 60 倍余量。子进程先造一个
     <base>.<epoch>.new.<pid> 暂存再睡:failed 后暂存必须被车道定点清掉
     (返工必须改 5)—— 反复停顿每次换 pid 留一个大暂存,原口径要等
-    下次成功重建后的 load() 或重启才清,40G 小机盘会被占满。总等待
-    上限 10s:变异(去掉停顿段)时本用例超时转红而不是挂死。断言:
+    下次成功重建后的 load() 或重启才清,40G 小机盘会被占满。等待上限
+    全部放宽到 30s(造暂存 30s、终态 30s):变异(去掉停顿段)时本用例
+    超时转红而不是挂死,其余绝对时长不进断言 —— 用例只依赖顺序
+    (暂存先于终态、终态 ⇒ 子进程已退出),不赌固定毫秒数。断言:
     failed、error_code=rebuild(2026-10-17 裁定)、说明有「停顿」、
     子进程已不在、tmp 下无 .new. 残留。"""
     monkeypatch.setenv("IP_RADAR_REBUILD_SUBPROCESS", "1")
-    monkeypatch.setenv("IP_RADAR_REBUILD_QUIET_MAX_MIN", "0.02")
+    monkeypatch.setenv("IP_RADAR_REBUILD_QUIET_MAX_MIN", "0.1")
     staging = tmp_path / "greensnow.txt.lmdb.41.new.99999"
     icpt = _PopenIntercept([
         sys.executable, "-c",
@@ -259,7 +266,8 @@ def test_stall_timeout_fails_silent_child_and_cleans_staging(
     mgr = _make_manager({"greensnow": GreensnowSource(tmp_path)})
     task = mgr.enqueue_one_detached("greensnow", rebuild_only=True)
     try:
-        deadline = time.monotonic() + 8
+        # 30s 只盖负载下的子进程启动延迟(#568),不是被测行为的一部分
+        deadline = time.monotonic() + 30
         while not staging.exists():
             assert time.monotonic() < deadline, "假子进程未在时限内造出暂存"
             assert mgr.task_state(task.id) not in ("done", "failed",
@@ -268,7 +276,8 @@ def test_stall_timeout_fails_silent_child_and_cleans_staging(
             assert icpt.proc is None or icpt.proc.poll() is None, \
                 "子进程在造出暂存前就死了"
             time.sleep(0.01)
-        assert _wait_terminal(mgr, task, timeout=10) == "failed"
+        # 30s 盖「剩余停顿线(≤6s)+ terminate + wait + 终态写」(#568)
+        assert _wait_terminal(mgr, task, timeout=30) == "failed"
         assert task.error_code == "rebuild"
         assert "停顿" in task.error
         assert icpt.proc is not None
