@@ -71,7 +71,7 @@ docker exec "$CONTAINER" sh -c '
   export OPS_V2_DB_LOCK_WAIT_S=900
   [ -n "$MODEL_HEALTH" ] && export OPS_MODEL_HEALTH="$MODEL_HEALTH"
   [ -n "$MODEL_DISCOVER" ] && export OPS_MODEL_DISCOVER="$MODEL_DISCOVER"
-  exec node --max-old-space-size=256 ops/agent-v2/run-health.mjs "$(date -u +%Y-%m-%d-%H%M)-health"
+  exec node --max-old-space-size=256 ops/agent-v2/lock-proxy.mjs ops/agent-v2/run-health.mjs "$(date -u +%Y-%m-%d-%H%M)-health"
 '
 rc=$?
 if [ "$rc" -ne 0 ]; then
