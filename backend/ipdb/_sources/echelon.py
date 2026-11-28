@@ -239,9 +239,7 @@ class EchelonSource(IpListSource):
         from ._rebuild_tail import InfraNoiseGate
         if not self._path.exists():
             return 0
-        # 载入期 infra 噪声排除(数据文件零改写,仅挡投影;issue #183,
-        # 过滤+记账收共享 #291)。#567:自己覆写 rebuild() 的源必须自己
-        # 构造 InfraNoiseGate 否则开关不生效;今天显式 False,行为不变。
+        # 载入期基础设施过滤(语义与接线要求见 _rebuild_tail.InfraNoiseGate docstring;#567 覆写 rebuild 接线,今天显式 False,行为不变)。
         gate = InfraNoiseGate(self.name, self.infra_noise_filter)
 
         # cidr -> {"classification_type": ..., "native_categories": [...]}
@@ -262,7 +260,7 @@ class EchelonSource(IpListSource):
                             _ipa.NetmaskValueError):
                         continue
                     net = str(parsed)
-                    # 载入期 infra 噪声排除(#183/#291;#567 覆写 rebuild 接闸门)
+                    # 载入期基础设施过滤(#183/#291;#567 覆写 rebuild 接线)
                     if gate.blocks(parsed):
                         continue
                     if net in acc:

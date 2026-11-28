@@ -87,32 +87,58 @@ def _declared_infra_value(cls: ast.ClassDef):
     return None
 
 
-def _wires_infra_gate(fn: ast.FunctionDef) -> bool:
-    """rebuild() 体里(含嵌套 factory)有没有接载入期闸门:构造
-    InfraNoiseGate(按本名;仓内源文件无别名 import 判例)或调
-    super().rebuild()(三处基类构造点之一)。"""
+def _gate_wire_status(fn: ast.FunctionDef) -> tuple[bool, str | None,
+                                                    bool, bool, bool]:
+    """rebuild() 体里(含嵌套 factory,ast.walk)的载入期基础设施过滤
+    接线情况(#567):(是否按本名构造 InfraNoiseGate, 构造赋给的名字
+    (无则 None), 是否调 super().rebuild(), 名字上是否调 .blocks,
+    名字上是否调 .flush)。构造判「按本名」(仓内源文件无别名 import
+    判例);构造判据看赋值语句的值,blocks/flush 判属性调用,两遍各走
+    一次 ast.walk(名字先于调用发现,与源内顺序无关)。"""
+    constructed = False
+    gate_name = None
+    uses_super = False
     for node in ast.walk(fn):
-        if not isinstance(node, ast.Call):
-            continue
-        f = node.func
-        if isinstance(f, ast.Name) and f.id == "InfraNoiseGate":
-            return True
-        if (isinstance(f, ast.Attribute) and f.attr == "rebuild"
-                and isinstance(f.value, ast.Call)
-                and isinstance(f.value.func, ast.Name)
-                and f.value.func.id == "super"):
-            return True
-    return False
+        if (isinstance(node, ast.Assign) and isinstance(node.value, ast.Call)
+                and isinstance(node.value.func, ast.Name)
+                and node.value.func.id == "InfraNoiseGate"):
+            constructed = True
+            gate_name = next((t.id for t in node.targets
+                              if isinstance(t, ast.Name)), gate_name)
+        elif isinstance(node, ast.Call):
+            f = node.func
+            if (isinstance(f, ast.Attribute) and f.attr == "rebuild"
+                    and isinstance(f.value, ast.Call)
+                    and isinstance(f.value.func, ast.Name)
+                    and f.value.func.id == "super"):
+                uses_super = True
+    blocks = flush = False
+    if gate_name is not None:
+        for node in ast.walk(fn):
+            if (isinstance(node, ast.Call)
+                    and isinstance(node.func, ast.Attribute)
+                    and isinstance(node.func.value, ast.Name)
+                    and node.func.value.id == gate_name):
+                if node.func.attr == "blocks":
+                    blocks = True
+                elif node.func.attr == "flush":
+                    flush = True
+    return constructed, gate_name, uses_super, blocks, flush
 
 
 def test_true_declarer_rebuild_wires_infra_gate():
     """#567 契约:声明 ``infra_noise_filter = True`` 且自己覆写
-    ``rebuild()`` 的源,覆写体里必须构造 ``InfraNoiseGate`` 或调
-    ``super().rebuild()``,否则开关写了也不生效——下一个把开关打开的人
-    会被骗。口径与加源技能 SKILL.md「自己覆写 rebuild() 的源必须调
-    super().rebuild() 或自己构造 InfraNoiseGate」一致。继承基类
-    rebuild() 的源不经此处:三处基类构造点(_source_base.py:179、
-    _sources/_base.py:364/425)已接线。"""
+    ``rebuild()`` 的源,覆写体里必须构造 ``InfraNoiseGate`` **并且真用它**
+    ——或调 ``super().rebuild()`` 走基类车道,否则开关写了也不生效——
+    下一个把开关打开的人会被骗。判据三段(缺哪段报哪段):按本名构造
+    ``InfraNoiseGate``(或 super().rebuild() 兜底);构造赋给的名字上
+    要有 ``.blocks(...)`` 调用;同一名字上要有 ``.flush()`` 调用
+    (ast.walk 含嵌套 factory——firehol 的 blocks 在工厂里,照样走到;
+    走 super().rebuild() 路的不查 blocks/flush 两项)。只查「构造了」
+    不查「用了」的口径漏过真实变异:只摘 gate.blocks 两行、构造和 flush
+    留着,六个源全绿(评审 R-1)。口径与加源技能 SKILL.md「自己覆写
+    rebuild() 的源必须调 super().rebuild() 或自己构造 InfraNoiseGate」
+    一致。继承基类 rebuild() 的源不经此处:三处基类构造点已接线。"""
     offenders = []
     for p in sorted(SOURCES_DIR.glob("*.py")):
         if p.stem.startswith("_"):        # 与 _registered_classes 同口径
@@ -129,13 +155,27 @@ def test_true_declarer_rebuild_wires_infra_gate():
             rb = next((st for st in node.body
                        if isinstance(st, ast.FunctionDef)
                        and st.name == "rebuild"), None)
-            if rb is not None and not _wires_infra_gate(rb):
+            if rb is None:
+                continue
+            constructed, _name, uses_super, blocks, flush = \
+                _gate_wire_status(rb)
+            missing = []
+            if not (constructed or uses_super):
+                missing.append("构造")
+            if constructed and not uses_super:   # super 车道不查这两项
+                if not blocks:
+                    missing.append("blocks")
+                if not flush:
+                    missing.append("flush")
+            if missing:
                 offenders.append(
-                    f"{p.name}:{rb.lineno}:{node.name} (rebuild 缺闸门)")
+                    f"{p.name}:{rb.lineno}:{node.name} (缺{missing})")
     assert not offenders, (
         "infra_noise_filter = True 的源自己覆写了 rebuild() 却没接载入期"
-        "基础设施过滤闸门(#567;开关写了也不生效)——覆写里要构造 "
-        "InfraNoiseGate 或调 super().rebuild():" + ", ".join(offenders))
+        "基础设施过滤(#567;开关写了也不生效)——缺的一项写在括号里"
+        "(构造 / blocks / flush):构造 InfraNoiseGate 并在闸门名字上调"
+        " blocks(...) 与 flush(),或调 super().rebuild():"
+        + ", ".join(offenders))
 
 
 def test_ast_registration_matches_runtime_discovery():

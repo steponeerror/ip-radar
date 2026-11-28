@@ -399,6 +399,8 @@ def test_custom_rebuild_override_wires_gate(tmp_path, monkeypatch, caplog):
     显式 False(行为不变),样板子类翻 True 证明接线真的生效。"""
     from ipdb._sources.tor_exits import TorExitSource
 
+    monkeypatch.setenv(ENV_SWITCH, "1")   # 钉总开关开:环境变量被设 0 的终端里也按代码本身判红绿(#567 评审 R-2)
+
     class TorTrue(TorExitSource):
         infra_noise_filter = True
 
