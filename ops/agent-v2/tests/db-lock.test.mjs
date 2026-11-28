@@ -371,8 +371,8 @@ test("⑩经薄壳信号透传:引擎崩在相位头 SIGKILL,两路外层进程�
   const ROUND = "2026-06-01-0400-discover"; // ②同款 discover crash 世界(health 面硬杀 resume 不在框架保证内)
   const crashEnv = { ...process.env, DOCS_ROOT: docsRoot, LEDGER_FILE: path.join(docsRoot, "ops", "ledger.md"), OPS_V2_CRASH_AFTER_PHASE: "shortlist" };
   const paths = [
-    ["入口自代理", [RUN_DISCOVER, ROUND, "--fixtures", FIXTURES, "--db", db]],
-    ["经薄壳", [LOCK_PROXY, RUN_DISCOVER, ROUND, "--fixtures", FIXTURES, "--db", db]],
+    ["入口自代理·引擎崩", [RUN_DISCOVER, ROUND, "--fixtures", FIXTURES, "--db", db]],
+    ["经薄壳·引擎崩", [LOCK_PROXY, RUN_DISCOVER, ROUND, "--fixtures", FIXTURES, "--db", db]],
   ];
   try {
     for (const [why, argv] of paths) {
@@ -381,5 +381,29 @@ test("⑩经薄壳信号透传:引擎崩在相位头 SIGKILL,两路外层进程�
       assert.ok(a?.signal === "SIGKILL" || a?.code === 137,
         `(${why})外层应死于 SIGKILL(实得 code=${a?.code} signal=${a?.signal})`);
     }
+    // 第三腿:直接 SIGKILL flock 进程(引擎崩vehicle 在 util-linux ≥2.41 上 flock 自己退 137,
+    // 探不到 spawnFlock 的「重拉同信号」行;这条腿专打该行):薄壳应随 flock 同死(signal=SIGKILL);
+    // 摘掉重拉行则 close code=null → rc=16 被当锁冲突走拒跑出口 → 本腿红(变异④靶)。
+    const db3 = path.join(tmp, "s3.sqlite");
+    const shellRes = await new Promise((resolve) => {
+      const c = spawn("node", [LOCK_PROXY, RUN_HEALTH, "--db", db3], { env: { ...process.env }, cwd: path.resolve(HERE, "..") });
+      let flockPid = null;
+      const timer = setInterval(() => { // 找到薄壳拉起的 flock(锁文件路径只在其 argv)即杀
+        for (const n of fs.readdirSync("/proc")) {
+          if (!/^\d+$/.test(n)) continue;
+          try {
+            if (fs.readFileSync(`/proc/${n}/cmdline`, "utf8").includes(dbLockPath(db3))) { flockPid = Number(n); break; }
+          } catch { }
+        }
+        if (flockPid) { clearInterval(timer); process.kill(flockPid, "SIGKILL"); }
+      }, 20);
+      const cap = setTimeout(() => { clearInterval(timer); c.kill("SIGKILL"); }, 15000); // 帽:15s 内 flock 未现身/薄壳未退则强杀防挂
+      let out = "", err = "";
+      c.stderr.on("data", (d) => (err += d));
+      c.stdout.on("data", (d) => (out += d));
+      c.on("close", (code, signal) => { clearTimeout(cap); resolve({ code, signal, out, err }); });
+    });
+    assert.equal(shellRes.signal, "SIGKILL",
+      `(经薄壳·flock 被杀)薄壳应随 flock 同死于 SIGKILL(实得 code=${shellRes.code} signal=${shellRes.signal} stderr=${shellRes.err})`);
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 });
