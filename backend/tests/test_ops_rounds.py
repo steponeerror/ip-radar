@@ -920,22 +920,28 @@ def test_spawn_cancelled_kills_whole_process_group(rounds, ops_env, fake_agent):
         time.sleep(0.05)
     assert grand_out.exists(), "假 agent 未能在 10s 内生成孙进程"
     grand_pid = int(grand_out.read_text(encoding="utf-8").strip())
+
+    def _alive(pid):
+        # /proc/<pid>/stat 状态位:Z=zombie——僵尸对 os.kill(pid,0) 应答成功,
+        # 不算活着(判例:sleep-tree 孙曾是 -c 僵尸,组杀测试假绿)
+        try:
+            with open(f"/proc/{pid}/stat", encoding="utf-8") as f:
+                return f.read().rsplit(")", 1)[1].split()[0] != "Z"
+        except (OSError, IndexError):
+            return False  # /proc 缺行 = 已死且被收
+
+    assert _alive(grand_pid), "孙进程出生即死(验证面失效,不测组杀)"
     token.cancel()
-    th.join(timeout=30)
+    # 组杀正确 → 管道全体写端随孙死而关闭,桥秒级返回;只杀直接子进程 →
+    # 孙活着撑住管道,spawn_round 阻塞到孙自然睡醒(~30s)——两者在此分化
+    t0 = time.monotonic()
+    th.join(timeout=8)
+    assert "result" in box, "取消后 8s 桥未返回(孙活着撑住管道 = 组杀缺失)"
+    assert time.monotonic() - t0 < 8
     result = box["result"]
     assert result.get("cancelled") is True
-
-    def _gone(pid):
-        try:
-            os.kill(pid, 0)
-            return False
-        except ProcessLookupError:
-            return True
-        except PermissionError:
-            return False  # 存活但不可 signalling(不可能发生在同 uid;保守不判死)
-
-    assert _wait(lambda: _gone(grand_pid)), f"孙进程 {grand_pid} 未被组杀带走"
-    assert _gone(grand_pid)
+    assert _wait(lambda: not _alive(grand_pid)), f"孙进程 {grand_pid} 未被组杀带走"
+    assert not _alive(grand_pid)
 
 
 def test_spawn_db_locked_exit16_maps_db_locked(rounds, ops_env, fake_agent):
