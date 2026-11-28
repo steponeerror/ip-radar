@@ -241,9 +241,11 @@ def test_stall_timeout_fails_silent_child_and_cleans_staging(
     阈值不能贴着秒级定(#568):停顿线从车道起点起算
     (_tasks.py:871 last_output = 车道起点),而假子进程必须先起解释器
     再造暂存 —— 全量宽面高负载下子进程启动可被推迟到 1.2s 阈值之外
-    (#523/#531 宽面偶发红的成因,本地模拟子进程晚 2.5s 起即复现
-    「车道先于暂存创建就终态」),阈值要盖过负载下的启动延迟:
-    实测负载 33 下解释器启动 ≤90ms,6s ≈ 60 倍余量。子进程先造一个
+    (这是 #523/#531 宽面偶发红的推测成因,和本地复现吻合:历史原始
+    失败面貌无日志可查,成因未经逐帧回放证实;模拟子进程晚 2.5s 起
+    即复现「车道先于暂存创建就终态」),阈值要盖过负载下的启动延迟:
+    实测负载 48(3×16 核)下解释器启动 ≤90ms,6s ≈ 60 倍余量。
+    子进程先造一个
     <base>.<epoch>.new.<pid> 暂存再睡:failed 后暂存必须被车道定点清掉
     (返工必须改 5)—— 反复停顿每次换 pid 留一个大暂存,原口径要等
     下次成功重建后的 load() 或重启才清,40G 小机盘会被占满。等待上限
@@ -264,6 +266,7 @@ def test_stall_timeout_fails_silent_child_and_cleans_staging(
     raw.write_text("x")
     from ipdb._sources.greensnow import GreensnowSource
     mgr = _make_manager({"greensnow": GreensnowSource(tmp_path)})
+    t0 = time.monotonic()   # 下界基线:车道起点不早于 enqueue 之前
     task = mgr.enqueue_one_detached("greensnow", rebuild_only=True)
     try:
         # 30s 只盖负载下的子进程启动延迟(#568),不是被测行为的一部分
@@ -276,8 +279,14 @@ def test_stall_timeout_fails_silent_child_and_cleans_staging(
             assert icpt.proc is None or icpt.proc.poll() is None, \
                 "子进程在造出暂存前就死了"
             time.sleep(0.01)
-        # 30s 盖「剩余停顿线(≤6s)+ terminate + wait + 终态写」(#568)
+        # 30s 盖「剩余停顿线(阈值 6s + 轮询间隔 ≤1s = ≤7s)+
+        # terminate + wait + 终态写」(#568)
         assert _wait_terminal(mgr, task, timeout=30) == "failed"
+        # 下界:终态不得早于车道起点 + 阈值 —— 防停顿判定被改坏成
+        # 「第一次轮询就触发」而用例仍绿(变异 >= quiet_max_s → >= 0
+        # 时本断言红,#568 评审 S-1)
+        assert time.monotonic() - t0 >= 6.0, \
+            "终态早于车道起点 + 6s 阈值:停顿判定过早触发"
         assert task.error_code == "rebuild"
         assert "停顿" in task.error
         assert icpt.proc is not None
