@@ -28,8 +28,8 @@ def test_novel_fields_survive_to_details(tmp_path: Path, monkeypatch):
     s.rebuild()
     # wire into registry as the only source
     import ipdb._registry as R
-    monkeypatch.setattr(R, "_sources", [s])
-    monkeypatch.setattr(R, "_disabled", set())
+    R.install_sources([s])
+    R.set_disabled(set())
     lr = R.lookup("6.6.6.6")
     # canonical slot survived into a classification assessment
     ca = lr.classifications.get("c2-server")

@@ -1,7 +1,23 @@
-"""Tests for lookup() error-path returning typed LookupResult structure."""
-from ipdb import load_db, lookup
+"""Tests for lookup() error-path returning typed LookupResult structure.
 
-load_db()
+#555 9a 自足化:本文件原来靠模块级 load_db() + 跨文件残留的
+_loaded_cache True(前面用例的 enabled_sources 函数桩把 True 落在
+键=原源表的缓存里)过 db_loaded 门——单文件跑在 master 上本来就红
+(2026-11-29 实测:master stash 后单文件 4 failed)。快照恢复夹具
+(conftest,裁决 #526-⑤)清掉跨文件污染后按真实读数重算,原依赖暴露。
+invalid IP 在守卫后即短路,不需要任何真源:每测显式把公开门 db_loaded
+桩成 True,只测错误路径的结构,不再测它声称之外的「库已载」。
+"""
+import ipdb._registry as _registry
+import pytest
+
+from ipdb import lookup
+
+
+@pytest.fixture(autouse=True)
+def _db_loaded_gate(monkeypatch):
+    """invalid IP 用例不消费任何源数据:库载门桩 True(公开名,#555)。"""
+    monkeypatch.setattr(_registry, "db_loaded", lambda: True)
 
 
 class TestLookupErrorPath:

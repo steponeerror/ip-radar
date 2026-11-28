@@ -300,7 +300,7 @@ def main() -> int:
 
     # ── 指控源集合（与 lookup 同一使能口径）──
     accusing = [
-        s for s in reg._enabled_sources()
+        s for s in reg.enabled_sources()  # #555:注册表读门(旧私名已去)
         if getattr(s, "classification_type", None)
         and getattr(s, "verdict", "malicious") in _ACCUSING
         and s._reader is not None

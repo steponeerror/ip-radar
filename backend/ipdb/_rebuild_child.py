@@ -35,7 +35,7 @@ def _main(argv: list[str]) -> int:
     # registry 导入只构源对象元数据,不开 LMDB reader;数据目录经继承的
     # IP_RADAR_DATA_DIR 在本进程导入期解析,与父进程同源。
     import ipdb._registry as _registry
-    src = _registry._find_source(argv[0])
+    src = _registry.find_source(argv[0])
     if src is None:
         print(f"source not found: {argv[0]}", file=sys.stderr, flush=True)
         return 2

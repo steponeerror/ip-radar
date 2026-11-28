@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 from conftest import SAME_ORIGIN
 import main
 import ipdb._batch_pool as bp
+import ipdb._stream as stream_mod
 
 
 @pytest.fixture(autouse=True)
@@ -41,7 +42,7 @@ def test_stream_done_error_carries_code(monkeypatch):
         yield b'{"type":"progress","done":0,"total":1}\n'
         raise RuntimeError("kaboom")
 
-    monkeypatch.setattr(main, "_emit_chunks", _boom)
+    monkeypatch.setattr(stream_mod, "_emit_chunks", _boom)
     with TestClient(main.app, headers=SAME_ORIGIN) as client:
         events = _drain_stream(client, ["8.8.8.8"])
     done = events[-1]

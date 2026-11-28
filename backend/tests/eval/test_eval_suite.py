@@ -236,7 +236,7 @@ def test_cli_model_wires_matrix_segment(monkeypatch, tmp_path, capsys):
     # 月度入口接线面:--model 传四层资产根(缺省 <repo>/backend/data/
     # eval/assets,--assets-dir 覆盖)→ 套件增 MATRIX 段(真 matrix.json)
     import ipdb._registry as reg
-    monkeypatch.setattr(reg, "_sources", [])
+    reg.install_sources([])
     monkeypatch.setattr(reg, "load_db", lambda: None)
 
     class _Result:

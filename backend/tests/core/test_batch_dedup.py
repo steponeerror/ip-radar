@@ -86,11 +86,11 @@ def test_epoch_fingerprint_includes_source_names(monkeypatch):
     monkeypatch.setattr(lmdb_mod, "read_ptr", lambda base: 1)  # 全新安装 ptr 恒 1
     clock = {"t": 1_000_200.0}  # 桶对齐,两次取样均在同 300s 桶内
     monkeypatch.setattr(bp.time, "time", lambda: clock["t"])
-    monkeypatch.setattr(reg, "_enabled_sources",
+    monkeypatch.setattr(reg, "enabled_sources",
                         lambda: [FakeSrc("src_x"), FakeSrc("src_y")])
     fp_a = bp._epoch_fingerprint()
     clock["t"] += 6                             # 越 TTL 窗,强制重算
-    monkeypatch.setattr(reg, "_enabled_sources",
+    monkeypatch.setattr(reg, "enabled_sources",
                         lambda: [FakeSrc("src_x"), FakeSrc("src_z")])
     fp_b = bp._epoch_fingerprint()
     assert fp_a != fp_b
@@ -162,7 +162,7 @@ def test_epoch_fingerprint_ttl_cache(monkeypatch):
         return ptr["v"]
 
     monkeypatch.setattr(lmdb_mod, "read_ptr", fake_read_ptr)
-    monkeypatch.setattr(reg, "_enabled_sources", lambda: [FakeSrc()])
+    monkeypatch.setattr(reg, "enabled_sources", lambda: [FakeSrc()])
     clock = {"t": 1_000_200.0}  # 桶对齐(300 的倍数),越窗仍在同桶
     monkeypatch.setattr(bp.time, "time", lambda: clock["t"])
 

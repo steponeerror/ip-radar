@@ -53,8 +53,8 @@ class TestLookupResultShape:
             FakeSource("iptoasn", ("country_code", "asn", "as_name")),
             FakeSource("threatfox", ("is_malicious",)),
         ]
-        monkeypatch.setattr(reg, "_sources", sources)
-        monkeypatch.setattr(reg, "_strategies", {
+        reg.install_sources(sources)
+        reg.swap_strategies({
             "country_code": FakeFactual(default="N/A"),
             "city": FakeFactual(default="N/A"),
             "asn": FakeFactual(default=0),
@@ -133,6 +133,6 @@ class TestIspFlagRouting:
                 return {"country_code": "CN", "asn": 4134,
                         "as_name": "China Telecom", "is_isp": True}
 
-        monkeypatch.setattr(reg, "_sources", [IspSource()])
+        reg.install_sources([IspSource()])
         r = lookup("1.2.3.4")
         assert r.is_isp is True
