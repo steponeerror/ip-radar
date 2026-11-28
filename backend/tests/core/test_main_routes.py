@@ -631,8 +631,13 @@ class TestLifespanColdStartNonBlocking:
         # 密闭:真 _startup_warm 会 enqueue_stale 重建任务,测试环境双载
         # load_db 使个别源 unloaded → 真 _coverage_building 误判扣门。
         # 生产单载下这些源 loaded,重建不扣门。
+        # enqueue_stale 打桩(#611 评审):不打桩时真 _startup_warm 会往单例
+        # manager 排几十条补账任务,其中三条会真 urlopen 情报源站——与
+        # pytest.ini 头注「urlopen/requests 已全数 patch/mock」相悖;
+        # 卸载夹具(_drain_singleton_manager)只做保险。写法同 test_startup.py。
         with patch.object(main, "_is_cold_start", return_value=False), \
-             patch.object(main._cold_gate, "coverage_building", return_value=False):
+             patch.object(main._cold_gate, "coverage_building", return_value=False), \
+             patch.object(main.manager, "enqueue_stale"):
             with TestClient(main.app) as client:
                 load_db()  # warm path 走 _startup_warm → load_db
                 r = client.get("/api/db-status")

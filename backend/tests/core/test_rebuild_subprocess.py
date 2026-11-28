@@ -216,15 +216,20 @@ class _PopenIntercept:
         # #606 项 4:本用例独占登记。旧写法单槽 self.proc 会被「别的
         # manager 在拦截生效后 spawn 的重建」覆盖(#604 根因),断言押在
         # 易被覆盖的全局观察点上;现在每次 Popen(含透传)都 append,
-        # 用例只认自己登记的那个(procs[0] = 本用例车道自己的子进程:
+        # 用例只认自己登记的那个(replaced[0] = 本用例车道自己的子进程:
         # 夹具已断言进场无残留,用例内第一条 rebuild-child 命令就是它)。
         self.procs: list = []
+        # 被替换的重建子进程单独登记(#611 评审建议):断言只认这一份,
+        # 透传进程只进 procs 供收尾清扫——将来拦截窗口里先起别的进程
+        # 也不会让「子进程已不在」的断言空过。
+        self.replaced: list = []
         self._lock = threading.Lock()
 
     def __call__(self, argv, **kwargs):
         with self._lock:
             if argv[1:3] == ["-m", "ipdb._rebuild_child"]:
                 proc = _real_popen(self._child_argv, **kwargs)
+                self.replaced.append(proc)
             else:
                 proc = _real_popen(argv, **kwargs)
             self.procs.append(proc)
@@ -310,7 +315,7 @@ def test_stall_timeout_fails_silent_child_and_cleans_staging(
             assert mgr.task_state(task.id) not in ("done", "failed",
                                                    "cancelled"), \
                 "车道先于暂存创建就终态:阈值相对子进程启动过短"
-            assert not icpt.procs or icpt.procs[-1].poll() is None, \
+            assert not icpt.replaced or icpt.replaced[-1].poll() is None, \
                 "子进程在造出暂存前就死了"
             time.sleep(0.01)
         # 30s 盖「剩余停顿线(阈值 6s + 轮询间隔 ≤1s = ≤7s)+
@@ -323,7 +328,7 @@ def test_stall_timeout_fails_silent_child_and_cleans_staging(
             "终态早于车道起点 + 6s 阈值:停顿判定过早触发"
         assert task.error_code == "rebuild"
         assert "停顿" in task.error
-        assert icpt.procs and icpt.procs[0].poll() is not None  # 子进程已不在,无残留
+        assert icpt.replaced and icpt.replaced[0].poll() is not None  # 子进程已不在,无残留
         assert not list(tmp_path.glob("*.new.*"))  # 暂存被定点清,无残留
     finally:
         for p in icpt.procs:                      # 不给套件留孤儿子进程
@@ -351,7 +356,7 @@ def test_cancel_while_silent_within_2s(tmp_path, monkeypatch):
         assert time.monotonic() - t0 < 2.0, (
             f"cancel 未在 2s 内生效,state={mgr.task_state(task.id)}")
         time.sleep(0.02)
-    assert icpt.procs and icpt.procs[0].poll() is not None   # 子进程被结束
+    assert icpt.replaced and icpt.replaced[0].poll() is not None   # 子进程被结束
 
 
 def test_cancel_during_output_still_works(tmp_path, monkeypatch):
@@ -373,7 +378,7 @@ def test_cancel_during_output_still_works(tmp_path, monkeypatch):
         time.sleep(0.02)
     mgr.cancel(task.id)
     assert _wait_terminal(mgr, task, timeout=5) == "cancelled"
-    assert icpt.procs and icpt.procs[0].poll() is not None
+    assert icpt.replaced and icpt.replaced[0].poll() is not None
 
 
 def test_quiet_max_threshold_parsing(monkeypatch, caplog):
@@ -440,7 +445,7 @@ def test_reader_crash_fails_fast(tmp_path, monkeypatch):
         assert _wait_terminal(mgr, task, timeout=10) == "failed"
         assert "injected reader crash" in (task.error or "")
         assert task.error_code == "rebuild"
-        assert icpt.procs and icpt.procs[0].poll() is not None
+        assert icpt.replaced and icpt.replaced[0].poll() is not None
     finally:
         for p in icpt.procs:
             if p.poll() is None:
