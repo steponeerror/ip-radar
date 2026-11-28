@@ -22,6 +22,12 @@
   5. 独立基线 loglik_independent(无潜在两类);2×对数似然增益 > 2
      才算「多票章里真有两类结构」(混合模型只多 theta0、f 两个参数,按 AIC)。
 
+高重合披露(设计草案 §4:只披露不进模型;#544 评审 S3):合并只处理声明边,
+未声明的高重叠对会让「缺席算反对」失真——两组原始 OC 极高时,一组没列某章
+更可能是重叠而碰巧缺,不是真反对(真实读数 92.7% 多票章存在这种对)。这个
+偏差的方向和大小没估,读数件只披露 oc_entangled_share;人裁把 q/s 的可信度
+按这个数打折看,不要当精确读数用。
+
 声明 r 与 θ 只当并排对比列,不进模型。「与声明排序相容」不等于
 「能替代声明」(设计草案 §2.2;主会话裁决 2026-11-29 第 6 条)。
 """
@@ -40,7 +46,7 @@ from pathlib import Path
 from . import config
 from .events import same_republish_chain
 from .pairwise import pairwise_oc
-from .suite import spearman
+from .suite import avg_ranks, spearman
 from .temporal import rounds_from_history
 
 # ── 三条判定的线:#544 起步值,推断,看过真实读数可改(主会话裁决
@@ -161,7 +167,8 @@ def build_votes(pair_sets, groups):
 # ── 3. EM(纯函数,测试直接调)────────────────────────────────────────
 
 def _logaddexp(a: float, b: float) -> float:
-    # stdlib math 没有 logaddexp(那是 numpy 的);max+log1p(exp(−|Δ|)) 同值
+    # scipy/numpy 都不在本仓依赖里(backend/requirements.txt 无),所以自写;
+    # stdlib math 没有 logaddexp,max+log1p(exp(−|Δ|)) 同值且数值安全
     m = max(a, b)
     return m + math.log1p(math.exp(-abs(a - b)))
 
@@ -240,9 +247,12 @@ def fit(votes, restarts=_RESTARTS, iters=_ITERS, tol=_TOL, seed0=_SEED0):
     f ~ U(0.05, 0.30);参数最大变化 < tol 停。
     q_i = 组 i 投过票的章的后验平均(共识占比,读数;不用 s_i 当读数
     的理由见模块头);
-    n_multi = 组 i 投过票的多票章数;restart_spread = 各次重启 q 的极差。
-    返回 dict(groups/theta0/f/s/loglik/q/n_multi/restart_spread/
-    max_restart_spread)。"""
+    n_multi = 组 i 投过票的多票章数;restart_spread = 各次重启 q 的极差;
+    runs = 每次重启的 (k, theta0, f, loglik, n_at_clamp, s, q) 明细
+    (n_at_clamp = 收敛时贴 0.02/0.98 夹值的参数个数;选解规则:取对数
+    似然最高那次当点估计——落读数件让人能看出被选中的是不是退化解,
+    #544 评审 S1)。返回 dict(groups/theta0/f/s/loglik/q/n_multi/
+    restart_spread/max_restart_spread/runs)。"""
     groups = sorted({g for A in votes for g in A})
     runs = []
     for k in range(restarts):
@@ -262,7 +272,9 @@ def fit(votes, restarts=_RESTARTS, iters=_ITERS, tol=_TOL, seed0=_SEED0):
         for g in groups:
             vals = [w_p for w_p, A in zip(w, votes) if g in A]
             q[g] = sum(vals) / len(vals) if vals else None
-        runs.append({"theta0": theta0, "f": f, "s": s, "loglik": ll, "q": q})
+        runs.append({"k": k, "theta0": theta0, "f": f, "s": s,
+                     "loglik": ll, "q": q,
+                     "n_at_clamp": _n_at_clamp(theta0, f, s)})
     best = max(runs, key=lambda r: r["loglik"])
     n_multi = {g: sum(1 for A in votes if g in A) for g in groups}
     spread: dict[str, float | None] = {}
@@ -274,7 +286,15 @@ def fit(votes, restarts=_RESTARTS, iters=_ITERS, tol=_TOL, seed0=_SEED0):
     return {"groups": groups, "theta0": best["theta0"], "f": best["f"],
             "s": best["s"], "loglik": best["loglik"], "q": best["q"],
             "n_multi": n_multi, "restart_spread": spread,
-            "max_restart_spread": max(elig_spreads, default=0.0)}
+            "max_restart_spread": max(elig_spreads, default=0.0),
+            "runs": runs}
+
+
+def _n_at_clamp(theta0: float, f: float, s: dict) -> int:
+    """贴夹值参数个数:theta0/f/s 里恰等于 0.02 或 0.98 的个数
+    (_clamp 返回精确端点,等值判定成立);退化解识别用(#544 评审 S1)。"""
+    return sum(1 for v in [theta0, f, *s.values()]
+               if v == _CLAMP_LO or v == _CLAMP_HI)
 
 
 def bootstrap_ci(votes, fitted, B=_CI_B, seed=_CI_SEED):
@@ -311,8 +331,10 @@ def _nearest_rank(sorted_vals, p: float) -> float:
 # ── 5. kendall τ-b(仓里此前无现成实现,#544)─────────────────────────
 
 def kendall_tau_b(xs, ys) -> float:
-    """Kendall τ-b(stdlib,含并列校正):τ = (C−D)/√((n0−Sx)(n0−Sy)),
-    Sx/Sy = 各自并列对数。全并列(分母 0)→ 0.0。"""
+    """Kendall τ-b(含并列校正):τ = (C−D)/√((n0−Sx)(n0−Sy)),
+    Sx/Sy = 各自并列对数。全并列(分母 0)→ 0.0。
+    scipy 不在本仓依赖里(backend/requirements.txt 无 scipy/numpy),
+    故自写(O(n²) 暴力,n≤几十没问题)。"""
     n = len(xs)
     if n < 2 or len(ys) != n:
         return 0.0
@@ -335,30 +357,19 @@ def kendall_tau_b(xs, ys) -> float:
     return (c - d) / den
 
 
-def _avg_ranks(xs) -> list[float]:
-    # suite.py:27-39 同款(并列取平均秩);本地复写避免 import 私有名
-    order = sorted(range(len(xs)), key=lambda i: xs[i])
-    ranks = [0.0] * len(xs)
-    i = 0
-    while i < len(order):
-        j = i
-        while j + 1 < len(order) and xs[order[j + 1]] == xs[order[i]]:
-            j += 1
-        avg = (i + j) / 2 + 1
-        for t in range(i, j + 1):
-            ranks[order[t]] = avg
-        i = j + 1
-    return ranks
-
-
 # ── 6. 三条判定 + F 码(纯函数,测试喂手造读数)───────────────────────
 
 def evaluate(*, rho_declared, tau_declared, rank_n, rho_theta, tau_theta,
              theta_n, rho_size, stability, n_multi_vote, n_eligible_groups,
-             max_restart_spread, structure_found) -> dict:
+             max_restart_spread, structure_found,
+             rho_precision_declared, tau_precision_declared, precision_n,
+             rho_precision_theta, tau_precision_theta,
+             precision_theta_n) -> dict:
     """三条判定 + F 码(调研 541 §1.5;线 = 模块顶部起步值,标注可改)。
     F 码只写读数,不改退出码;任何 F 码都不算红(观测腿律)。
-    稳定·排序与数值两线都过才算该轮对 pass。"""
+    稳定·排序与数值两线都过才算该轮对 pass。
+    rank_precision_vs_* 只报数不判定(源级 precision 与声明 r/θ 的秩相关,
+    让人能分「s 与声明负相关」是共识语义还是规模效应;#544 评审 S2)。"""
     rank_pass = rho_declared >= RANK_VS_DECLARED_MIN
     st = []
     for e in stability:
@@ -399,6 +410,13 @@ def evaluate(*, rho_declared, tau_declared, rank_n, rho_theta, tau_theta,
                 "spearman": rho_theta, "kendall_tau_b": tau_theta,
                 "n": theta_n},
             "rank_vs_size": {"spearman": rho_size},
+            "rank_precision_vs_declared": {
+                "spearman": rho_precision_declared,
+                "kendall_tau_b": tau_precision_declared, "n": precision_n},
+            "rank_precision_vs_theta": {
+                "spearman": rho_precision_theta,
+                "kendall_tau_b": tau_precision_theta,
+                "n": precision_theta_n},
             "stability": st,
             "sample": {
                 "n_multi_vote": n_multi_vote,
@@ -558,16 +576,21 @@ def consensus_share_report(model_dir) -> dict:
     # 主会话 2026-11-29 裁决:相容/稳定判定与排名列按 s(共识份额)算,
     # q(共识占比)与 precision 照出但只披露。rank_q 键名照任务书 schema
     # 不改名,值改按 s 排。
+    # 源行 + 排名(只在「组够样本且 θ 非空」的源之间算,并列取平均秩;
+    # rank_declared 再要 declared_r 非空——设计草案 §4)。
+    # 主会话 2026-11-29 裁决:相容/稳定判定与排名列按 s(共识份额)算,
+    # q(共识占比)与 precision 照出但只披露。rank_q 键名照任务书 schema
+    # 不改名,值改按 s 排。
     eligible_sources = [s for s in sorted(groups_map)
                         if n_multi.get(groups_map[s], 0) >= N_FLOOR
                         and theta_map.get(s) is not None]
     rank_q = dict(zip(eligible_sources,
-                      _avg_ranks([s_by_group[groups_map[s]]
-                                  for s in eligible_sources])))
+                      avg_ranks([s_by_group[groups_map[s]]
+                                 for s in eligible_sources])))
     rank_theta = dict(zip(eligible_sources,
-                          _avg_ranks([theta_map[s] for s in eligible_sources])))
+                          avg_ranks([theta_map[s] for s in eligible_sources])))
     part = [s for s in eligible_sources if declared_map.get(s) is not None]
-    rank_declared = dict(zip(part, _avg_ranks([declared_map[s] for s in part])))
+    rank_declared = dict(zip(part, avg_ranks([declared_map[s] for s in part])))
 
     source_rows = []
     for s in sorted(groups_map):
@@ -587,7 +610,17 @@ def consensus_share_report(model_dir) -> dict:
             "rank_declared": rank_declared.get(s)})
 
     qs_part = [s_by_group[groups_map[s]] for s in part]
+    # M1(#544 评审):rank_vs_theta 的两个列表必须同一份源集合取数
+    # (都取 eligible_sources);此前 qs 用 part、theta 用 eligible_sources,
+    # declared_r 有空值时 zip 截断错位,会算错 F2 判据。
+    qs_elig = [s_by_group[groups_map[s]] for s in eligible_sources]
     th_elig = [theta_map[s] for s in eligible_sources]
+    # S2:precision 秩相关——两个列表同样同一集合取数;precision 为空的
+    # 源不进该条(宁少算);只报数不判定。
+    have_prec = [s for s in sorted(groups_map)
+                 if precision_by_src.get(s) is not None]
+    prec_decl = [s for s in have_prec if declared_map.get(s) is not None]
+    prec_theta = [s for s in have_prec if theta_map.get(s) is not None]
     rho_size = spearman([s_by_group[g] for g in elig_groups],
                         [n_multi[g] for g in elig_groups])
     ev = evaluate(
@@ -595,15 +628,29 @@ def consensus_share_report(model_dir) -> dict:
         tau_declared=kendall_tau_b(
             qs_part, [declared_map[s] for s in part]),
         rank_n=len(part),
-        rho_theta=spearman(qs_part, th_elig),
-        tau_theta=kendall_tau_b(qs_part, th_elig),
+        rho_theta=spearman(qs_elig, th_elig),
+        tau_theta=kendall_tau_b(qs_elig, th_elig),
         theta_n=len(eligible_sources),
         rho_size=rho_size,
         stability=stability,
         n_multi_vote=len(votes),
         n_eligible_groups=len(elig_groups),
         max_restart_spread=fitted["max_restart_spread"],
-        structure_found=structure_found)
+        structure_found=structure_found,
+        rho_precision_declared=spearman(
+            [precision_by_src[s] for s in prec_decl],
+            [declared_map[s] for s in prec_decl]),
+        tau_precision_declared=kendall_tau_b(
+            [precision_by_src[s] for s in prec_decl],
+            [declared_map[s] for s in prec_decl]),
+        precision_n=len(prec_decl),
+        rho_precision_theta=spearman(
+            [precision_by_src[s] for s in prec_theta],
+            [theta_map[s] for s in prec_theta]),
+        tau_precision_theta=kendall_tau_b(
+            [precision_by_src[s] for s in prec_theta],
+            [theta_map[s] for s in prec_theta]),
+        precision_theta_n=len(prec_theta))
 
     hist_index = _history_file_index(model_dir)   # 出处一次算好,别逐轮重读
     from .__main__ import eval_env as _current_env   # S37 惰导入,免循环
@@ -634,6 +681,10 @@ def consensus_share_report(model_dir) -> dict:
             "loglik_gain": gain, "structure_found": structure_found,
             "restarts": _RESTARTS,
             "max_restart_spread": fitted["max_restart_spread"],
+            "restarts_detail": [
+                {"k": r["k"], "theta0": r["theta0"], "f": r["f"],
+                 "loglik": r["loglik"], "n_at_clamp": r["n_at_clamp"]}
+                for r in fitted["runs"]],
             "oc_entangled_share": cur["oc_share"],
         },
         "groups": group_rows,
@@ -704,6 +755,10 @@ def _render_md(rep) -> str:
     theta_by_src = {s["source"]: s for s in rep["sources"]}
     prec = [s["precision"] for s in rep["sources"]
             if s["precision"] is not None]
+
+    def _rf(x) -> str:
+        return "—" if x is None else f"{x:.3f}"
+
     lines = [
         "# 源可靠度试算:共识占比(consensus-share)",
         "",
@@ -717,7 +772,8 @@ def _render_md(rep) -> str:
             f"- 跨轮稳定:{st['n']} 组,Kendall τ-b={st['kendall_tau_b']:.3f},"
             f"|Δs| 中位={med:.3f}(线:τ-b ≥ 0.7 且中位 ≤ 0.10;"
             f"{st['from_date']} → {st['to_date']},共 {len(c['stability'])} 对)"
-            f" —— {'过' if st['pass'] else '不过'}")
+            f" —— {'过' if st['pass'] else '不过'}"
+            f"(F1 背景下稳定的不一定是真结构:可能是退化解每轮都胜出)")
     else:
         lines.append("- 跨轮稳定:只有一轮可算,未测")
     if prec:
@@ -725,6 +781,19 @@ def _render_md(rep) -> str:
                      f"中位={statistics.median(prec):.3f}")
     else:
         lines.append("- 源级披露:precision 无可报值")
+    pd_ = c["rank_precision_vs_declared"]
+    pt_ = c["rank_precision_vs_theta"]
+    lines.append(
+        f"- precision 秩相关(只报数不判定):与声明 r Spearman"
+        f" ρ={_rf(pd_['spearman'])} / τ-b={_rf(pd_['kendall_tau_b'])}"
+        f"(n={pd_['n']});与 θ ρ={_rf(pt_['spearman'])} /"
+        f" τ-b={_rf(pt_['kendall_tau_b'])}(n={pt_['n']})")
+    oc = rep["model"]["oc_entangled_share"]
+    lines.append(
+        f"- 跨组高重合披露:多票章里 {oc:.1%} 存在分属不同组的投票源"
+        f"原始 OC > {config.OC_EXCLUSION:.2f}(合并只处理声明边;未声明的"
+        f"高重叠对的「缺席」未必是真反对,高到这个程度估计值要打折看;"
+        f"只披露不进模型)")
     lines.append(
         f"- 与声明排序相容:Spearman ρ={rank['spearman']:.3f}"
         f"(线 ≥ {rank['threshold']},n={rank['n']} 个源)"
@@ -751,6 +820,17 @@ def _render_md(rep) -> str:
             f"{row['s']:.3f} | {row['q']:.3f} | {ci} | {row['n_multi']} | "
             f"{', '.join(str(theta_by_src[m]['theta']) if theta_by_src[m]['theta'] is not None else '—' for m in row['members'])} | "
             f"{', '.join(str(theta_by_src[m]['declared_r']) if theta_by_src[m]['declared_r'] is not None else '—' for m in row['members'])} |")
+    lines.append("")
+    lines.append(
+        f"重启明细(共 {rep['model']['restarts']} 次;选解规则:取对数似然"
+        "最高那次当点估计;贴夹值参数数 = 收敛时恰等于 0.02/0.98 的参数个数,"
+        "多个参数贴夹值说明该次重启落在了退化解上):")
+    lines.append("")
+    lines.append("| k | theta0 | f | loglik | 贴夹值参数数 |")
+    lines.append("|---|---|---|---|---|")
+    for r in rep["model"]["restarts_detail"]:
+        lines.append(f"| {r['k']} | {r['theta0']:.3f} | {r['f']:.3f} | "
+                     f"{r['loglik']:.3f} | {r['n_at_clamp']} |")
     movers = []
     for g in sorted(q_by_group):
         row = q_by_group[g]

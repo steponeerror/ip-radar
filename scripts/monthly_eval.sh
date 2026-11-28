@@ -7,7 +7,8 @@
 # 流程:① 守卫(须在 master 且工作区 clean)② rsync 生产 volume 镜像到本地
 # (+truth-v2 周快照面拉取, ADR 0017 T0 采集器/#262 T3 接线;+honyport
 # 日 CSV 面拉取, ADR 0017 §2 第二组件/issue #265)
-# ③ 镜像 manifest 守卫(S7: 塕缩即止, 先于读数)④ 十二连 eval 命令
+# ③ 镜像 manifest 守卫(S7: 塕缩即止, 先于读数)④ 逐腿 eval 命令
+# (条数随 LEG_ORDER 实际腿数,不写死数字;#544 评审 S7)
 # (--model 先落盘本轮;--audit/--anchors 只读 model 历史但各落己件
 # audit-*/anchors-*.json(Phase 2 T8,清偿 Phase 1 T14 缓议);--agg-share
 # 印证对聚合器占比披露(#183/spec #180 Q4,只测量不持门 exit 恒 0,落
@@ -104,7 +105,7 @@ run_step() {  # run_step <label> <ipdb._eval args...> — 执行并打印尾行�
   # #468:腿日志改落报告目录树($LOG_DIR,定义在 REPORT_ROOT 旁),不再写
   # /tmp/monthly_eval-<腿名>.log —— 旧文件名写死、不分轮次,后一次运行就覆盖
   # 前一次(2026-11-25 回看:固定路径上只剩空文件;每跑一遍级联测试也会把
-  # 十二个文件清空,桩不产生输出);/tmp 另有重启即丢。文件名带 ROUND_TS,
+  # LEG_ORDER 各腿的日志文件清空,桩不产生输出);/tmp 另有重启即丢。文件名带 ROUND_TS,
   # 一轮一个时间戳,不覆盖上一轮。
   local log="$LOG_DIR/$label-$ROUND_TS.log"
   local rc=0

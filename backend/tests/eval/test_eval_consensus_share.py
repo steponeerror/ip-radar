@@ -154,7 +154,10 @@ def _ev(**over):
               rho_theta=0.4, tau_theta=0.3, theta_n=15, rho_size=0.2,
               stability=[dict(_STAB[0])], n_multi_vote=400,
               n_eligible_groups=12, max_restart_spread=0.1,
-              structure_found=True)
+              structure_found=True,
+              rho_precision_declared=0.5, tau_precision_declared=0.4,
+              precision_n=15, rho_precision_theta=0.3,
+              tau_precision_theta=0.2, precision_theta_n=15)
     kw.update(over)
     return evaluate(**kw)
 
@@ -179,6 +182,12 @@ def test_evaluate_criteria_lines_both_sides():
     assert _ev(n_eligible_groups=9)["criteria"]["sample"]["pass"] is False
     assert _ev(max_restart_spread=0.21)["criteria"]["sample"]["pass"] is False
     assert _ev(structure_found=False)["criteria"]["sample"]["pass"] is False
+    # S2:precision 秩相关只报数不判定(无 pass 键)
+    ev = _ev()
+    assert "pass" not in ev["criteria"]["rank_precision_vs_declared"]
+    assert "pass" not in ev["criteria"]["rank_precision_vs_theta"]
+    assert ev["criteria"]["rank_precision_vs_declared"]["spearman"] == 0.5
+    assert ev["criteria"]["rank_precision_vs_theta"]["n"] == 15
 
 
 def test_evaluate_f_codes():
@@ -327,13 +336,92 @@ def test_stale_model_input_message(tmp_path):
         cs.consensus_share_report(tmp_path)
 
 
-def test_bootstrap_ci_brackets_point_estimate(tmp_path):
-    """区间:够样本组合成数据上,5%/95% 分位应包住点估计或紧贴它
-    (小样本组区间照出;区间的秩 = 最近秩)。"""
+def test_bootstrap_ci_brackets_point_estimate():
+    """区间:够样本组合成数据上,5%/95% 分位必须包住点估计
+    (M4 #544 评审:去掉 or 宽容分支——种植数据下 200 次重抽的分位
+    应该盖住点估计;偶尔不盖是区间本身的问题,该红。小样本组区间照出;
+    区间的秩 = 最近秩)。"""
     votes = _plant_votes()
     fitted = fit(votes)
     ci = bootstrap_ci(votes, fitted, B=40, seed=1)
     for g in ("grp:g", "grp:noise"):
         lo, hi = ci[g]
         assert lo <= hi
-        assert lo <= fitted["q"][g] <= hi or fitted["q"][g] - lo < 0.1
+        assert lo <= fitted["q"][g] <= hi
+
+
+# ── 10. 评审返工补测试(M1/S1/S6)────
+
+def _m1_model_doc():
+    """M1 用:25 个多票章(合并后 grp:firehol 与 grp:spamhaus 各 n_multi=25,
+    过 N_FLOOR=20)使 eligible_sources 非空;greensnow 的 declared_r 为空。"""
+    pairs = {"firehol": [[f"10.0.0.{i}", "bot", None] for i in range(25)],
+             "spamhaus": [[f"10.0.0.{i}", "bot", None] for i in range(25)],
+             "greensnow": [[f"10.9.9.{i}", "bot", None] for i in range(3)],
+             "ipsum": [[f"10.8.8.{i}", "bot", None] for i in range(2)]}
+    scores = [
+        {"source": "firehol", "theta": 0.6, "declared_r": 0.6},
+        {"source": "ipsum", "theta": 0.55, "declared_r": 0.55},
+        {"source": "greensnow", "theta": 0.4, "declared_r": None},
+        {"source": "spamhaus", "theta": 0.7, "declared_r": 0.8},
+    ]
+    return {"kind": "model", "generated_at": "2026-11-25",
+            "corpus": {"n_ips": 30, "sha8": "deadbeef"},
+            "pairs": pairs, "scores": scores}
+
+
+def test_rank_vs_theta_same_source_set_no_silent_truncation(tmp_path):
+    """M1(#544 评审):declared_r 为空的源不进相容判定(rank_vs_declared
+    少 1),但仍在 θ 对比集合里(rank_vs_theta.n 多 1);两个列表同一份
+    源集合取数,不用截断 zip——spearman 与报告自身源行的 s/theta 对齐。"""
+    model_dir = tmp_path / "model"
+    _write_model(model_dir, _m1_model_doc())
+    rep = cs.consensus_share_report(model_dir)
+    c = rep["criteria"]
+    assert c["rank_vs_theta"]["n"] == c["rank_vs_declared"]["n"] + 1
+    elig = [r for r in rep["sources"] if r["rank_theta"] is not None]
+    expected = spearman([r["s"] for r in elig], [r["theta"] for r in elig])
+    assert c["rank_vs_theta"]["spearman"] == pytest.approx(expected)
+    # S1/S2 落地:重启明细 + precision 秩相关键照出
+    assert len(rep["model"]["restarts_detail"]) == 20
+    assert "rank_precision_vs_declared" in c
+    assert "rank_precision_vs_theta" in c
+
+
+def test_fit_runs_detail_and_selection_rule():
+    """S1(#544 评审):20 次重启各自的 (theta0, f, loglik, n_at_clamp)
+    落 runs;选解规则 = 取对数似然最高那次当点估计。"""
+    votes = _plant_votes()
+    r = fit(votes)
+    assert len(r["runs"]) == 20
+    assert [run["k"] for run in r["runs"]] == list(range(20))
+    best = max(r["runs"], key=lambda x: x["loglik"])
+    assert r["loglik"] == best["loglik"]
+    for run in r["runs"]:
+        assert isinstance(run["n_at_clamp"], int)
+        assert 0 <= run["n_at_clamp"] <= 2 + len(r["groups"])
+
+
+def test_numeric_boundary_cases():
+    """S6(#544 评审)数值边界:单章、两组完全相同、全 0(w≈0)、
+    全 1(w≈1)——不炸,更新后参数留在夹持域 [0.02, 0.98],形状对。"""
+    # 单章(n=1):不炸,组集/读数形状对,参数在夹持域
+    r1 = fit([frozenset({"A", "B"})])
+    assert r1["groups"] == ["A", "B"]
+    assert set(r1["q"]) == {"A", "B"}
+    assert 0.02 <= r1["theta0"] <= 0.98 and 0.02 <= r1["f"] <= 0.98
+    assert all(0.02 <= v <= 0.98 for v in r1["s"].values())
+    # 两组完全相同(每章同投):不炸,q_A == q_B
+    votes = [frozenset({"A", "B"})] * 10
+    r2 = fit(votes)
+    assert r2["q"]["A"] == pytest.approx(r2["q"]["B"])
+    # 全 0(极端参数,w≈0、mass≈0):不炸,更新后参数仍在夹持域
+    _, t0, f0, s0 = em_step([frozenset({"A", "B"})], 0.02, 0.98,
+                            {"A": 0.02, "B": 0.02})
+    assert 0.02 <= t0 <= 0.98 and 0.02 <= f0 <= 0.98
+    assert all(0.02 <= v <= 0.98 for v in s0.values())
+    # 全 1(极端参数,w≈1、den=0,f 保先前值):不炸,仍在夹持域
+    _, t1, f1, s1 = em_step([frozenset({"A", "B"})], 0.98, 0.02,
+                            {"A": 0.98, "B": 0.98})
+    assert 0.02 <= t1 <= 0.98 and 0.02 <= f1 <= 0.98
+    assert all(0.02 <= v <= 0.98 for v in s1.values())
