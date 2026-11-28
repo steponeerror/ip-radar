@@ -74,9 +74,12 @@ export function dbPathFromArgv(argv = process.argv, env = process.env) {
 
 // 拒跑诊断:只读打开库(file:…?mode=ro URI,node:sqlite 原生支持,node 22.23 实测;
 // WAL 库只读打开不与写方抢锁)查在飞任务,返回 [{id,kind,status,round,startedAt}]
-// (round=record.input.roundId,startedAt=record.state.startedAt——事务层在首次转
-// running 时写,transaction.js:730-742)。任何查不了的形态(库不存在、被锁、表缺席、
-// record 非 JSON)= null/字段留空,写「查不到在飞任务」,不猜。
+// (round=record.input.roundId;startedAt=TaskRecord **顶层** startedAt 毫秒——
+// types.d.ts:617 TaskRecordBase,事务层 #stampTimes 在首次转 running 时写顶层,
+// transaction.js:730-742;#600:曾读 record.state.startedAt,该位恒不存在,拒跑
+// 消息 startedAt 恒「?」;#558 后端桥同款判例)。缺失/非有限数=null。任何查不了的
+// 形态(库不存在、被锁、表缺席、record 非 JSON)= null/字段留空,写「查不到在飞
+// 任务」,不猜。
 export function liveTasksReport(dbPath) {
   if (!fs.existsSync(dbPath)) return null; // 库缺席:首个引擎还没建库,无从查起
   let db;
@@ -95,7 +98,9 @@ export function liveTasksReport(dbPath) {
       try {
         const rec = JSON.parse(r.record);
         round = rec?.input?.roundId ?? null;
-        startedAt = rec?.state?.startedAt ?? null;
+        // startedAt 在 TaskRecord 顶层毫秒(types.d.ts:617;transaction.js #stampTimes
+        // 730-742),不在 state 里——#600:读 state 位恒 miss。非有限数=null(不猜)。
+        startedAt = typeof rec?.startedAt === "number" && Number.isFinite(rec.startedAt) ? rec.startedAt : null;
       } catch { /* record 非 JSON:字段留空,不猜 */ }
       try { kind = JSON.parse(r.kind); } catch { /* kind 非 JSON 编码:原样(pi-durable 列面=encodeIndexedString,storage.js:10) */ }
       return { id: r.id, kind, status: r.status, round, startedAt };
@@ -184,8 +189,10 @@ export async function withDbLock(run, opts = {}) {
     }
     if (remainingS <= 0) {
       const live = liveTasksReport(dbPath);
+      // startedAt 毫秒→可读 UTC ISO 8601(带 Z;#600):liveTasksReport 已验有限数,
+      // 缺席=null→「?」(不猜)。
       const lines = (live ?? []).map((t) =>
-        `id=${t.id} kind=${t.kind} status=${t.status} round=${t.round ?? "?"} startedAt=${t.startedAt ?? "?"}`);
+        `id=${t.id} kind=${t.kind} status=${t.status} round=${t.round ?? "?"} startedAt=${t.startedAt != null ? new Date(t.startedAt).toISOString() : "?"}`);
       const msg = `拒绝跑轮:另一引擎进程持有库锁(${lockPath},等了 ${waitS} 秒没等到)`
         + (live === null
           ? ";在飞任务:查不到(库缺席或只读打不开),不猜"
