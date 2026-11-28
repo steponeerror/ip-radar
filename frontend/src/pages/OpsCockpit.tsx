@@ -152,7 +152,7 @@ export function OpsCockpit({ onGoRulings, onUnauthorized }: {
     if (busy) return;
     setTriggerError(null);
     setBusy(true);
-    startOpsRound(type, ""); // 占位:引擎忽略 input(见上注);不再冒充真实输入 "health"(#558 返工记一笔 19)
+    startOpsRound(type, "") // 占位:引擎忽略 input(见上注);不再冒充真实输入 "health"(#558 返工记一笔 19)
       .catch((e) => {
         if (isUnauthorized(e)) { onUnauthorized(); return; }
         setTriggerError(opsErrorText(t, e, t("ops.round.triggerFailed")));

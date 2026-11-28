@@ -524,13 +524,11 @@ describe("OpsPage — 过去轮次(票 #142)", () => {
 // ── 轮次触发面(票 #136 原行为,票 #142 后仍驻「轮次」子 tab)───────────
 
 describe("OpsPage — round trigger panel", () => {
-  it("health is one click → startOpsRound('health', non-empty input)", async () => {
+  it("#558 返工记一笔 19:health is one click → startOpsRound('health', 空串占位)", async () => {
     vi.mocked(startOpsRound).mockResolvedValue({ task_id: "t1" });
     renderOps();
     fireEvent.click(screen.getByRole("button", { name: "Run health round" }));
-    await waitFor(() => expect(vi.mocked(startOpsRound)).toHaveBeenCalledWith("health", expect.any(String)));
-    const input = vi.mocked(startOpsRound).mock.calls[0][1];
-    expect(input.trim().length).toBeGreaterThan(0);
+    await waitFor(() => expect(vi.mocked(startOpsRound)).toHaveBeenCalledWith("health", ""));
   });
 
   it("#558 切桥+返工记一笔 19:discover 无输入框,点击发空串占位(引擎忽略 input)", async () => {
