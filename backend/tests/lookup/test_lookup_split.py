@@ -72,7 +72,7 @@ GUARD_IPS = (
 @pytest.fixture
 def split_env(tmp_path, monkeypatch):
     proto = {}
-    for s in _registry._sources:
+    for s in _registry.sources():
         proto.setdefault(s.name, type(s))
     insts = [proto[name](tmp_path) for name in SOURCES]
     by_name = dict(zip(SOURCES, insts))
@@ -87,8 +87,6 @@ def split_env(tmp_path, monkeypatch):
     for e in envs:
         e.close()   # py-lmdb 同进程同路径禁双开,rebuild 句柄先关(conftest 同款)
     _registry.install_sources(insts)
-    _registry._enabled_cache["entry"] = None
-    _registry._loaded_cache["entry"] = None
     for s in insts:
         s.load()
     yield insts
@@ -157,11 +155,12 @@ def test_fuse_items_guard_paths(split_env):
         assert _b(got.to_dict()) == _b(want.to_dict()), ip
     # 不走 db_loaded 门:全部源卸载后 fuse_items 仍可用(lookup 会炸)。
     # _loaded_cache 只缓存 True 且键是 _sources 身份,卸 reader 不触发
-    # 重算,这里手动清缓存同 conftest 惯例。
+    # 重算——卸 reader 不经写门(写门清不了这里的 stale True),手动清
+    # 缺省实例的缓存(#556 9b:缓存在实例上)。
     saved = [(s, s._reader) for s in split_env]
     for s in split_env:
         s._reader = None
-    _registry._loaded_cache["entry"] = None
+    _registry.default._loaded_cache["entry"] = None
     try:
         got = _registry.fuse_items("9.9.9.9", [], asof=ASOF)
         assert got.classifications == {}

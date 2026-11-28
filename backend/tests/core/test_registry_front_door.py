@@ -11,6 +11,13 @@ backend/ipdb/**(不含 _registry.py 本体)、backend/scripts/、仓根 scripts/
 CI core 逐文件跑才红)。出现对被监护名的赋值/rebinding/setattr/getattr、
 别名导入注册表私名、del 与原地改方法即红。
 
+#556 9b 口径:运行时状态已搬进 Registry 实例,模块上不再存在
+_sources/_disabled/_PRIVATE/_strategies/_loaded_cache/_enabled_cache/
+_org_hooks_cache/_asset_hooks_cache 这些名字——升级为「读即红」
+(进 RETIRED:生产代码读到即报,不等运行时 AttributeError);新增监护
+缺省实例把手 default(生产代码换 default 即红;测试侧用
+monkeypatch.setattr 换不在本扫描面)。
+
 被监护名 = 四个状态全局(_sources/_disabled/_PRIVATE/_strategies)+
 六个函数名(读门 sources/disabled_names/strategies 与函数 enabled_sources/
 db_loaded/find_source/source_info/valve;后五者 #555 已去私名前缀,生产
@@ -33,6 +40,9 @@ WATCHED = frozenset({
     "enabled_sources", "db_loaded", "find_source", "source_info", "valve",
     "_enabled_sources", "_db_loaded", "_find_source", "_source_info",
     "_valve",
+    # #556 9b:缺省实例把手——生产代码赋值/setattr 换 default 即红
+    # (换实例是测试和装配的事;读 reg.default.X 不在本条范围,读门合法)
+    "default",
 })
 # 指向注册表模块的常见根名;根不在此列(如 self/cls/局部对象)不算
 REGISTRY_ROOTS = frozenset({"reg", "_registry", "registry", "_ipdb_registry",
@@ -40,9 +50,14 @@ REGISTRY_ROOTS = frozenset({"reg", "_registry", "registry", "_ipdb_registry",
 # 对四个状态全局的原地改方法名(del / append 等整表替换之外的改写)
 MUTATORS = frozenset({"append", "extend", "insert", "remove", "pop",
                       "clear", "update", "setdefault"})
-# 已改名、没留别名的旧私名:读或写都算借道
+# 已改名、没留别名的旧私名:读或写都算借道。#556 9b 起四个状态全局
+# 与四只缓存也在此列:搬家后模块上这些名字已不存在,生产代码读到即红
+# (报「走公开门」,比运行时 AttributeError 早一步给出文件:行号)。
 RETIRED = frozenset({"_enabled_sources", "_db_loaded", "_find_source",
-                     "_source_info", "_valve"})
+                     "_source_info", "_valve",
+                     "_sources", "_disabled", "_PRIVATE", "_strategies",
+                     "_loaded_cache", "_enabled_cache",
+                     "_org_hooks_cache", "_asset_hooks_cache"})
 # 裸名重绑定只盯状态全局:别的模块里局部变量恰好叫 sources 是合法命名
 WATCHED_STATE = frozenset({"_sources", "_disabled", "_PRIVATE", "_strategies"})
 
@@ -81,6 +96,14 @@ def _registry_roots(tree):
         elif isinstance(node, ast.ImportFrom) and node.module == "ipdb":
             for a in node.names:
                 if a.name == "_registry" and a.asname:
+                    roots.add(a.asname)
+        elif isinstance(node, ast.ImportFrom) and node.module == "ipdb._registry":
+            # #556 9b:from ipdb._registry import default as X 之后,X 和 reg
+            # 是同一把把手,X._disabled 同样算借道,别名根名一并登记。
+            # 不带 asname 的「from ipdb._registry import default」是合法导入
+            # (default 本身公开,由 WATCHED 拦生产侧的赋值/setattr)。
+            for a in node.names:
+                if a.name == "default" and a.asname:
                     roots.add(a.asname)
     return frozenset(roots)
 
@@ -178,7 +201,9 @@ def test_no_registry_global_bypass_writes_outside_registry_module():
 def test_offender_message_works_for_repo_root_scripts_paths():
     """评审 S3 自检:仓根 scripts/ 下的命中,报错必须是
     「相对路径:行号 + 原因」三段,不得抛 ValueError。"""
-    (line, why), = _bypass_offenders(ast.parse("reg._sources = []\n"))
+    # #556 9b:reg._sources 同时命中「直写 WATCHED」与「读 RETIRED」两条,
+    # 取首条做三段报错格式检查
+    (line, why), = _bypass_offenders(ast.parse("reg._sources = []\n"))[:1]
     path = BACKEND.parent / "scripts" / "fusion_replay_gate.py"
     msg = f"{path.relative_to(BACKEND.parent)}:{line} {why}"
     assert msg.startswith("scripts/")          # 仓根相对路径
@@ -203,6 +228,11 @@ def test_watchlist_catches_synthetic_bypass():
         "del reg._sources\n",                                    # del
         "reg._sources.append(x)\n",                              # 原地改
         "reg._strategies.update({'city': s})\n",                 # 原地改(dict.update 形状)
+        # --- #556 9b 新增三类 ---
+        "reg.default = Registry()\n",                            # 生产侧换缺省实例(WATCHED default)
+        "from ipdb._registry import default as D\n"
+        "D._disabled = frozenset()\n",                           # default 别名根直写
+        "y = reg._sources\n",                                    # 读已消失的状态私名(RETIRED 读即红)
     ]
     for src in samples:
         assert _bypass_offenders(ast.parse(src)), f"守卫漏报: {src!r}"
@@ -216,6 +246,9 @@ def test_watchlist_catches_synthetic_bypass():
         "reg.lookup('1.2.3.4')\n",
         "from ipdb._registry import sources\n",   # 导入公开名合法
         "import ipdb._registry as R\ny = R.sources()\n",
+        # --- #556 9b 合法形态 ---
+        "reg.default.lookup('1.1.1.1')\n",        # 经把手走公开门(读 default 合法)
+        "from ipdb._registry import default\n",   # 直接导入缺省实例合法
     ]
     for src in legal:
         assert not _bypass_offenders(ast.parse(src)), f"守卫误报: {src!r}"

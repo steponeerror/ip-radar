@@ -159,12 +159,12 @@ def test_derived_sources_registry_fill_sync(monkeypatch):
     src = next(s for s in reg.sources() if s.name == "blocklist_de")
     try:
         monkeypatch.setattr(src, "derived", True, raising=False)
-        reg._apply_derived_sources()
+        reg._apply_derived_sources(reg.sources())   # #556 9b:收 sources 参数
         assert "blocklist_de" in lo.DERIVED_SOURCES
         assert set(lo.DERIVED_SOURCES) == seed | {"blocklist_de"}
     finally:
         monkeypatch.undo()
-        reg._apply_derived_sources()  # 状态复位不依赖断言路径
+        reg._apply_derived_sources(reg.sources())  # 状态复位不依赖断言路径(#556 9b:收 sources 参数)
     assert set(lo.DERIVED_SOURCES) == seed
 
 
@@ -182,11 +182,11 @@ def test_lineage_anchors_registry_fill_sync(monkeypatch):
     try:
         monkeypatch.setattr(src, "republishes", ("greensnow",),
                             raising=False)
-        reg._apply_lineage_anchors()
+        reg._apply_lineage_anchors(reg.sources())   # #556 9b:收 sources 参数
         assert lo.LINEAGE_ANCHORS.get("blocklist_de") == ("greensnow",)
     finally:
         monkeypatch.undo()
-        reg._apply_lineage_anchors()  # 状态复位不依赖断言路径
+        reg._apply_lineage_anchors(reg.sources())  # 状态复位不依赖断言路径(#556 9b:收 sources 参数)
     assert lo.LINEAGE_ANCHORS == seed
 
 
@@ -203,10 +203,10 @@ def test_lineage_anchor_unknown_source_name_raises():
                  "republishes": ("no_such_source",)})()
     reg.install_sources([fake])
     with pytest.raises(RuntimeError, match="fake_republisher"):
-        reg._apply_lineage_anchors()
+        reg._apply_lineage_anchors(reg.sources())   # #556 9b:收 sources 参数
     assert lo.LINEAGE_ANCHORS == seed           # 失败路径表未动
     reg.install_sources(orig)                   # 真源表重灌(#555 正门,真对象复位)
-    reg._apply_lineage_anchors()                # 复位
+    reg._apply_lineage_anchors(reg.sources())       # 复位(#556 9b:收 sources 参数)
     assert lo.LINEAGE_ANCHORS == seed
 
 
@@ -223,8 +223,8 @@ def test_lineage_anchor_bare_string_raises():
                  "republishes": "spamhaus"})()
     reg.install_sources([fake])
     with pytest.raises(RuntimeError, match="元组"):
-        reg._apply_lineage_anchors()
+        reg._apply_lineage_anchors(reg.sources())   # #556 9b:收 sources 参数
     assert lo.LINEAGE_ANCHORS == seed           # 失败路径表未动
     reg.install_sources(orig)                   # 真源表重灌(#555 正门,真对象复位)
-    reg._apply_lineage_anchors()                # 复位
+    reg._apply_lineage_anchors(reg.sources())       # 复位(#556 9b:收 sources 参数)
     assert lo.LINEAGE_ANCHORS == seed

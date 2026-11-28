@@ -15,7 +15,7 @@ def test_db_loaded_recomputes_true_after_false_probe_is_not_frozen(monkeypatch):
             return SimpleNamespace(loaded=self.loaded)
 
     src = FakeSource()
-    monkeypatch.setattr(r, "enabled_sources", lambda: [src])
+    monkeypatch.setattr(r.default, "enabled_sources", lambda: [src])
     assert r.db_loaded() is False          # pre-ready probe caches nothing
     src.loaded = True                        # rebuild hot-swaps reader in place
     assert r.db_loaded() is True            # must NOT return frozen False
@@ -39,7 +39,7 @@ def test_db_loaded_not_fooled_by_address_reuse(monkeypatch):
         def health(self):
             return SimpleNamespace(loaded=self._loaded)
 
-    monkeypatch.setattr(r, "enabled_sources", lambda: r.sources())
+    monkeypatch.setattr(r.default, "enabled_sources", lambda: r.sources())
     orig = r.sources()
     try:
         warm = [FakeSource(True)]
@@ -76,7 +76,7 @@ def test_install_sources_reinstall_same_object_invalidates_caches(monkeypatch):
         def health(self):
             return SimpleNamespace(loaded=self._loaded)
 
-    monkeypatch.setattr(r, "enabled_sources", lambda: r.sources())
+    monkeypatch.setattr(r.default, "enabled_sources", lambda: r.sources())
     orig = r.sources()
     try:
         src = FakeSource(True)
@@ -85,7 +85,7 @@ def test_install_sources_reinstall_same_object_invalidates_caches(monkeypatch):
         assert r.db_loaded() is True        # True 已按 warm 落进 _loaded_cache
         src._loaded = False                  # 内容变了,对象还是同一个
         r.install_sources(warm)              # 同一对象装回
-        assert r._loaded_cache["entry"] is None   # 显式清空,非身份失配
+        assert r.default._loaded_cache["entry"] is None   # 显式清空,非身份失配
         assert r.db_loaded() is False        # 必须重算,不得沿用 stale True
     finally:
         r.install_sources(orig)

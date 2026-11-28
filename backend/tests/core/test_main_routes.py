@@ -729,7 +729,7 @@ def test_get_lookup_classified_ip_details_is_list(tmp_path, monkeypatch):
     monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path))
     _registry.install_sources(_registry.discover_sources(tmp_path))
     # tiny_db(autouse)已把 _registry.load_db 换成 lambda — 逐源直 load
-    for s in _registry._sources:
+    for s in _registry.sources():
         try:
             s.load()
         except Exception:

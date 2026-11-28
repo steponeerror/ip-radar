@@ -26,7 +26,7 @@ class _Src:
 
 
 def _lookup_with(monkeypatch, sources):
-    monkeypatch.setattr(reg, "enabled_sources", lambda: sources)
+    monkeypatch.setattr(reg.default, "enabled_sources", lambda: sources)
     return reg.lookup("1.2.3.4")
 
 
