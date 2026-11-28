@@ -38,8 +38,8 @@ def _fake_source(tmp_path, monkeypatch):
         authoritative_for = ["country_code"]
 
     src = ListSrc(data_dir=tmp_path)
-    monkeypatch.setattr(reg, "_sources", [src])
-    monkeypatch.setattr(reg, "_disabled", set())
+    reg.install_sources([src])
+    reg.set_disabled(set())
     return src
 
 
@@ -94,7 +94,7 @@ def test_content_age_h_dir_source_reads_child_files(tmp_path, alerts_db,
     os.utime(f, (t, t))
     os.utime(d, (t - 30 * 86400,) * 2)      # 目录比文件旧 30 天
     src = BlocklistDeSource(data_dir=tmp_path, selected_lists=["ssh"])
-    monkeypatch.setattr(reg, "_sources", [src])
+    reg.install_sources([src])
 
     h = reg.list_sources()[0]["health"]
 
@@ -183,9 +183,8 @@ def test_refresh_period_tiers_match_scheduler(tmp_path, monkeypatch, alerts_db):
         fields = ("country_code",)
         stale_days = 1
 
-    monkeypatch.setattr(reg, "_sources",
-                        [TwoDay(data_dir=tmp_path), Daily(data_dir=tmp_path)])
-    monkeypatch.setattr(reg, "_disabled", set())
+    reg.install_sources([TwoDay(data_dir=tmp_path), Daily(data_dir=tmp_path)])
+    reg.set_disabled(set())
 
     infos = reg.list_sources()
 

@@ -216,9 +216,9 @@ def test_warn_unknown_private_sources_names_them(caplog, monkeypatch):
     import main
     from ipdb import _registry as reg
 
-    monkeypatch.setattr(reg, "_sources", [_NameOnly("pub_one"),
+    reg.install_sources([_NameOnly("pub_one"),
                                            _NameOnly("pub_two")])
-    monkeypatch.setattr(reg, "_PRIVATE", frozenset({"pub_one", "typo_sauce"}))
+    reg.set_private_names(frozenset({"pub_one", "typo_sauce"}))
     with caplog.at_level(logging.WARNING, logger="main"):
         main._warn_unknown_private_sources()
     msgs = [r.getMessage() for r in caplog.records]
@@ -231,8 +231,8 @@ def test_warn_unknown_private_sources_quiet_when_all_known(caplog, monkeypatch):
     import main
     from ipdb import _registry as reg
 
-    monkeypatch.setattr(reg, "_sources", [_NameOnly("pub_one")])
-    monkeypatch.setattr(reg, "_PRIVATE", frozenset({"pub_one"}))
+    reg.install_sources([_NameOnly("pub_one")])
+    reg.set_private_names(frozenset({"pub_one"}))
     with caplog.at_level(logging.WARNING, logger="main"):
         main._warn_unknown_private_sources()
     assert caplog.records == []                       # 全部已知 → 无 warning

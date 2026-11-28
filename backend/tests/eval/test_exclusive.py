@@ -60,8 +60,7 @@ def _install_plane(monkeypatch, tmp_path, *, covered_control: bool):
     feed = tmp_path / "feed.txt"
     feed.write_text("203.0.113.1\n203.0.113.2\n203.0.113.1\n"
                     "203.0.113.0/24\n# trailing comment\n")
-    monkeypatch.setattr(reg, "_sources",
-                        [SimpleNamespace(name="binarydefense", _path=ctrl)])
+    reg.install_sources([SimpleNamespace(name="binarydefense", _path=ctrl)])
     monkeypatch.setattr(reg, "load_db", lambda: None)
 
     def fake_lookup(ip, allowed_sources=None, *, asof=None):

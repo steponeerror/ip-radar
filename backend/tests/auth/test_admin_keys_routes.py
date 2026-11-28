@@ -121,7 +121,7 @@ def test_patch_seed_row_private_source_422(client_as_admin, key_env, monkeypatch
     # P2 sweep Item A:私源∩demoweb 种子行后端硬拒(422),sources 保持原样。
     import asyncio
     from ipdb import _apikeys, _registry
-    monkeypatch.setattr(_registry, "_PRIVATE", frozenset({"dshield"}))
+    _registry.set_private_names(frozenset({"dshield"}))
     asyncio.run(_apikeys.ensure_demo_row())
     r = client_as_admin.patch(f"/api/admin/keys/{_apikeys.DEMO_SUB}",
                               json={"sources": ["dshield"]})
@@ -134,7 +134,7 @@ def test_patch_seed_row_private_source_422(client_as_admin, key_env, monkeypatch
 def test_patch_regular_key_private_source_ok(client_as_admin, key_env, monkeypatch):
     # 同一私源名对普通 key 仍合法(私源授予 = admin 显式授权动作)。
     from ipdb import _registry
-    monkeypatch.setattr(_registry, "_PRIVATE", frozenset({"dshield"}))
+    _registry.set_private_names(frozenset({"dshield"}))
     sub = client_as_admin.post(
         "/api/admin/keys", json={"name": "t"}).json()["meta"]["sub"]
     r = client_as_admin.patch(f"/api/admin/keys/{sub}",
@@ -147,7 +147,7 @@ def test_patch_seed_row_public_then_null_ok(client_as_admin, key_env, monkeypatc
     # 公源名与显式 null 重置不受守卫影响。
     import asyncio
     from ipdb import _apikeys, _registry
-    monkeypatch.setattr(_registry, "_PRIVATE", frozenset({"dshield"}))
+    _registry.set_private_names(frozenset({"dshield"}))
     asyncio.run(_apikeys.ensure_demo_row())
     r = client_as_admin.patch(f"/api/admin/keys/{_apikeys.DEMO_SUB}",
                               json={"sources": ["dbip_city"]})

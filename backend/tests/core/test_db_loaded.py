@@ -28,7 +28,8 @@ def test_db_loaded_not_fooled_by_address_reuse(monkeypatch):
     以 is 比对:被缓存引用的对象不可能被回收,地址复用无从发生,对象一经
     替换即重算。构造:True 落缓存 → 释放旧 list → 同址再分配未载源 list
     → 必须重算出 False(强引用实现下同址不可能,退化为普通失效断言)。
-    不用 monkeypatch 换 _sources:其 teardown 快照会持活待释放对象。"""
+    不用 monkeypatch 换表:其 teardown 快照会持活待释放对象;正门
+    install_sources 走门(#555),卸载恢复由顶层 autouse 快照夹具接住。"""
     class FakeSource:
         name = "fake_addr_reuse"
 
@@ -38,15 +39,15 @@ def test_db_loaded_not_fooled_by_address_reuse(monkeypatch):
         def health(self):
             return SimpleNamespace(loaded=self._loaded)
 
-    monkeypatch.setattr(r, "enabled_sources", lambda: r._sources)
-    orig = r._sources
+    monkeypatch.setattr(r, "enabled_sources", lambda: r.sources())
+    orig = r.sources()
     try:
         warm = [FakeSource(True)]
-        r._sources = warm
+        r.install_sources(warm)
         assert r.db_loaded() is True        # True 已按当前对象落进缓存
 
         id_warm = id(warm)
-        r._sources = orig                    # 摘除引用,旧 list 方可回收(无环,
+        r.install_sources(orig)              # 摘除引用,旧 list 方可回收(无环,
         del warm                             # 引用计数同步释放;gc.collect 反
         reused = None                       # 而扰动 freelist 令首轮失配)
         for _ in range(256):                # CPython freelist:旧实现下即中
@@ -54,7 +55,7 @@ def test_db_loaded_not_fooled_by_address_reuse(monkeypatch):
             if id(cand) == id_warm:
                 reused = cand
                 break
-        r._sources = reused if reused is not None else [FakeSource(False)]
+        r.install_sources(reused if reused is not None else [FakeSource(False)])
         assert r.db_loaded() is False       # 未载源:不得沿用 stale True
     finally:
-        r._sources = orig
+        r.install_sources(orig)

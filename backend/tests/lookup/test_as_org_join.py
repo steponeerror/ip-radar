@@ -45,7 +45,7 @@ class FakeAsorgSource:
 
 def _patch(monkeypatch, sources):
     import ipdb._registry as reg
-    monkeypatch.setattr(reg, "_sources", sources)
+    reg.install_sources(sources)
 
 
 def test_join_populates_as_org_merged_field(monkeypatch):
@@ -89,12 +89,12 @@ def test_org_hook_sources_precomputed_list(monkeypatch):
     的源(热路径逐源 getattr 实测 2.33µs×49 源);enabled 过滤照常生效
     (PATCH disable 后钩子源退出列表,不得旁路)。"""
     import ipdb._registry as reg
-    monkeypatch.setattr(reg, "_disabled", set())
+    reg.set_disabled(set())
     _patch(monkeypatch, [FakeAsnSource(), FakeAsorgSource()])
     hooks = reg._org_hook_sources()
     assert [s.name for s, fn in hooks] == ["caida_asorg"]
     assert callable(hooks[0][1])
-    monkeypatch.setattr(reg, "_disabled", {"caida_asorg"})   # PATCH disable
+    reg.set_disabled({"caida_asorg"})   # PATCH disable
     assert reg._org_hook_sources() == []
-    monkeypatch.setattr(reg, "_disabled", set())             # PATCH enable
+    reg.set_disabled(set())             # PATCH enable
     assert [s.name for s, fn in reg._org_hook_sources()] == ["caida_asorg"]

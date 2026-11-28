@@ -78,7 +78,7 @@ def test_real_registry_toggle_visible_to_enabled_sources(monkeypatch):
 
     # 任取当前启用的真实源;monkeypatch 充当快照,终结时恢复原 _disabled 对象
     name = next(s.name for s in reg._sources if s.name not in reg._disabled)
-    monkeypatch.setattr(reg, "_disabled", reg._disabled)
+    reg.set_disabled(reg._disabled)
 
     before = [s.name for s in reg.enabled_sources()]   # 预热身份缓存(命中态)
     assert name in before
@@ -101,7 +101,7 @@ def test_real_registry_strips_eval_excluded_sources(monkeypatch):
                 if getattr(s, "eval_excluded", False)]
     assert any(s.name == "honyport" for s in excluded), \
         "honyport 必须声明 eval_excluded=True(#272 规格 §3)"
-    monkeypatch.setattr(reg_mod, "_sources", list(reg_mod._sources))
+    reg_mod.install_sources(list(reg_mod._sources))
 
     ns = _real_registry()
     names = [s.name for s in ns.sources]

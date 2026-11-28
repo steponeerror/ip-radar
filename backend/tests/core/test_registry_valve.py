@@ -25,6 +25,6 @@ def test_set_source_enabled_enqueues(monkeypatch):
     monkeypatch.setattr(reg, "find_source", lambda n: object())
     monkeypatch.setattr(reg, "save_disabled", lambda s, p: None)
     monkeypatch.setattr(reg, "source_info", lambda s: {})
-    reg._disabled = {"t"}
+    reg.set_disabled({"t"})
     reg.set_source_enabled("t", True)
     assert enqueued == ["t"]

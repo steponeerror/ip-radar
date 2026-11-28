@@ -86,7 +86,7 @@ def split_env(tmp_path, monkeypatch):
                          envs.append, ip_version=6)
     for e in envs:
         e.close()   # py-lmdb 同进程同路径禁双开,rebuild 句柄先关(conftest 同款)
-    monkeypatch.setattr(_registry, "_sources", insts)
+    _registry.install_sources(insts)
     _registry._enabled_cache["entry"] = None
     _registry._loaded_cache["entry"] = None
     for s in insts:
