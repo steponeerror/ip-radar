@@ -154,8 +154,8 @@ test("env 面逐键白名单(#364 裁定同判例):设生产世界键+OPS_MODEL_
     assert.ok(!("OPS_MODEL_HEALTH" in env));
     // 月帽独立键不设=用 run-discover 侧缺省 ¥20(#367;cron 面不重裁准入)
     assert.ok(!("OPS_DISCOVER_MONTHLY_CAP_CNY" in env), "月帽键由容器 env 覆写面持有,cron 不设");
-    // 启动面:run-discover.mjs + UTC 轮 id 序列形 + real 面显式 --model
-    assert.match(r.nodeArgv(), /--max-old-space-size=256 ops\/agent-v2\/run-discover\.mjs \d{4}-\d{2}-\d{2}-\d{4}-discover --model prov-beta\/m-discover$/);
+    // 启动面:lock-proxy.mjs 薄壳(#583)→ run-discover.mjs + UTC 轮 id 序列形 + real 面显式 --model
+    assert.match(r.nodeArgv(), /--max-old-space-size=256 ops\/agent-v2\/lock-proxy\.mjs ops\/agent-v2\/run-discover\.mjs \d{4}-\d{2}-\d{2}-\d{4}-discover --model prov-beta\/m-discover$/);
     assert.match(r.dockerLog(), /^exec ip-lookup-tool-ipradar-1 sh -c /, "缺省容器名");
   } finally { fs.rmSync(sb.tmp, { recursive: true, force: true }); }
 });

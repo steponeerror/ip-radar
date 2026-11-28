@@ -5,7 +5,8 @@
 // 钉防回归)④cron 侧等待语义(旋钮 OPS_V2_DB_LOCK_WAIT_S:持锁方限时释放 → 等到跑完;
 // 永不释放 → 上限到即拒)+ 入口闭集静态覆盖(变异②靶)。返工新增(2026-11-28 评审后):
 // ⑤两真引擎进程真时序;⑥held 标记不传孙子(变异③新靶);⑦flock 缺席退出 3 非锁冲突
-// (变异①新靶;原变异①靶=共享锁仍在第①测)。
+// (变异①新靶;原变异①靶=共享锁仍在第①测)。#583 新增:⑧薄壳依赖闭集(静态);
+// ⑨⑩经薄壳起的两路变体(拒跑 16/信号透传,与入口自代理对外行为一致)。
 // 载具=shadow-diff seedWorld faux 面,零网络零花费(cron-launchers.test.mjs 同判例)。
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -28,6 +29,7 @@ const AGENT = path.resolve(HERE, "..", "..", "pipeline-core");
 const FIXTURES = path.join(AGENT, "fixtures", "pipeline");
 const RUN_HEALTH = path.join(HERE, "..", "run-health.mjs");
 const RUN_DISCOVER = path.join(HERE, "..", "run-discover.mjs");
+const LOCK_PROXY = path.join(HERE, "..", "lock-proxy.mjs"); // #583 薄壳(cron 面链首进程)
 const today = (() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; })(); // 本地日期=台账行日期源(cron-launchers 同律,UTC 分叉防 flake)
 const rid = (n = 0) => { const d = new Date(); return `${today}-${String(d.getHours()).padStart(2, "0")}${String((d.getMinutes() + n) % 100).padStart(2, "0")}-health`; }; // 分钟位+n(mod 100),保形状律
 
@@ -59,8 +61,8 @@ test("入口闭集:顶层直接执行且开 agent-v2 库的 .mjs 都有 await wi
     const src = fs.readFileSync(path.join(dir, e.name), "utf8");
     if (/process\.argv\[1\]/.test(src) && /openHarness|resolveDbPath/.test(src)) required.push(e.name);
   }
-  assert.ok(["entry.mjs", "run-health.mjs", "run-discover.mjs", "run-add.mjs"].every((f) => required.includes(f)),
-    `四入口应都在扫描集内(实得 ${required.join(",")})——开库信号判定漂了`);
+  assert.ok(["entry.mjs", "run-health.mjs", "run-discover.mjs", "run-add.mjs", "lock-proxy.mjs"].every((f) => required.includes(f)),
+    `四入口+锁薄壳(#583,链首进程也开库面)应都在扫描集内(实得 ${required.join(",")})——开库信号判定漂了`);
   assert.ok(!required.includes("add-lift.mjs") && !required.includes("shadow-diff.mjs"),
     `不开 agent-v2 库的 CLI 不应被要求上锁(实得 ${required.join(",")})`);
   for (const f of required) {
@@ -291,4 +293,93 @@ test("④cron 侧等待:持锁方限时释放 → 等到跑完;永不释放 → 
     for (const h of holders) h.kill("SIGKILL");
     fs.rmSync(w.tmp, { recursive: true, force: true });
   }
+});
+
+// ── ⑧薄壳依赖闭集(#583,静态面):lock-proxy.mjs 出发沿相对路径 import 递归收集可达
+//    文件,断言到不了引擎面(entry/models/registry/tasks/),且全链每个 import 说明符
+//    只许 node: 内置或相对路径(裸包名一个不许有)。变异靶:薄壳加 import "./entry.mjs"
+//    或 db-lock 改回 import entry → 本测红并点名文件与链。为什么静态:装了引擎才谈
+//    ≈141 MB,任何一条把引擎拉进图的 import 都破功,不必跑进程就能钉。
+test("⑧薄壳依赖闭集:lock-proxy.mjs 可达集不得含引擎面,import 说明符只许 node: 内置或相对路径", () => {
+  const root = path.resolve(HERE, "..");
+  const FORBIDDEN = [
+    { re: /^entry\.mjs$/, why: "entry.mjs(引擎本体)" },
+    { re: /^models\.mjs$/, why: "models.mjs(模型面)" },
+    { re: /^registry\.mjs$/, why: "registry.mjs(工具注册面)" },
+    { re: /^tasks\//, why: "tasks/(任务面)" },
+  ];
+  const specifiers = (src) => [
+    ...[...src.matchAll(/from\s*["']([^"']+)["']/g)].map((m) => m[1]), // import/export … from "…"
+    ...[...src.matchAll(/(^|[;\n])\s*import\s*["']([^"']+)["']/g)].map((m) => m[2]), // 裸副作用 import "…"(变异①落点形)
+  ];
+  const visited = new Map(); // file → importer(链回溯用;lock-proxy.mjs → null)
+  const queue = [path.join(root, "lock-proxy.mjs")];
+  visited.set(path.join(root, "lock-proxy.mjs"), null);
+  while (queue.length) {
+    const file = queue.shift();
+    const src = fs.readFileSync(file, "utf8");
+    for (const spec of specifiers(src)) {
+      if (spec.startsWith("node:")) continue;
+      assert.ok(spec.startsWith("."), `${path.relative(root, file)} 出现非相对且非 node: 的 import "${spec}"——薄壳只许 node: 内置与相对路径(#583)`);
+      const target = path.resolve(path.dirname(file), spec);
+      const rel = path.relative(root, target);
+      const bad = FORBIDDEN.find((f) => f.re.test(rel));
+      assert.ok(!bad, `薄壳链不得触引擎面:${path.relative(root, file)} import "${spec}" → ${rel}(${bad?.why});链:${[...chain(root, visited, file), rel].join(" → ")}`);
+      if (!visited.has(target) && target.endsWith(".mjs")) { visited.set(target, file); queue.push(target); }
+    }
+  }
+  function chain(root, visited, file) { // 从起点回溯出「谁引到谁」
+    const names = [];
+    for (let f = file; f; f = visited.get(f)) names.unshift(path.relative(root, f));
+    return names;
+  }
+  assert.ok(visited.size >= 3, `可达集应含薄壳+db-lock+db-path(实得 ${visited.size} 个)——收集器漏吸?`);
+});
+
+// ── ⑨⑩经薄壳起的两路变体(#583):同一用例里循环「入口直跑(自代理)」与「经薄壳起」
+//    两条路,证明薄壳对外的拒跑面/信号面与今天的入口自代理一致(退出码、stdout、信号)。──
+test("⑨经薄壳拒跑同入口自代理:锁被人持,两路 B 都 exit 16、stdout 零信封、stderr 一句话", async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "v2-dblock-shell-refuse-"));
+  const db = path.join(tmp, "s.sqlite");
+  const holder = spawn("flock", ["-s", dbLockPath(db), "sleep", "60"]); // 持锁人(锁文件 flock O_CREAT 自建;db 无库文件=诊断如实写查不到,④第二腿同面)
+  const paths = [
+    ["入口自代理", [RUN_HEALTH, "--db", db]],
+    ["经薄壳", [LOCK_PROXY, RUN_HEALTH, "--db", db]],
+  ];
+  try {
+    await new Promise((r) => setTimeout(r, 400)); // 持锁人拿稳
+    for (const [why, argv] of paths) {
+      const p = await new Promise((resolve) => {
+        const c = spawn("node", argv, { env: { ...process.env, [DB_LOCK_WAIT_ENV]: "2" }, cwd: path.resolve(HERE, "..", "..") });
+        let out = "", err = "";
+        c.stdout.on("data", (d) => (out += d));
+        c.stderr.on("data", (d) => (err += d));
+        c.on("close", (code) => resolve({ code, out, err }));
+      });
+      assert.equal(p.code, EXIT_DB_LOCKED, `(${why})应被锁拒 16,实得 ${p.code}:\n${p.err}`);
+      assert.equal(p.out.trim(), "", `(${why})拒跑 stdout 零信封(ENVELOPE.md 码表 16 行)`);
+      assert.match(p.err, /\[v2-db-lock\] 拒绝跑轮/, `(${why})stderr 一句话`);
+      assert.match(p.err, /另一引擎进程持有库锁/, `(${why})拒跑原因在 stderr`);
+    }
+  } finally { holder.kill("SIGKILL"); fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+
+test("⑩经薄壳信号透传:引擎崩在相位头 SIGKILL,两路外层进程都同死(signal 或 rc=137)", async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "v2-dblock-shell-sig-"));
+  const docsRoot = path.join(tmp, "docs");
+  const db = path.join(tmp, "v2.sqlite");
+  const ROUND = "2026-06-01-0400-discover"; // ②同款 discover crash 世界(health 面硬杀 resume 不在框架保证内)
+  const crashEnv = { ...process.env, DOCS_ROOT: docsRoot, LEDGER_FILE: path.join(docsRoot, "ops", "ledger.md"), OPS_V2_CRASH_AFTER_PHASE: "shortlist" };
+  const paths = [
+    ["入口自代理", [RUN_DISCOVER, ROUND, "--fixtures", FIXTURES, "--db", db]],
+    ["经薄壳", [LOCK_PROXY, RUN_DISCOVER, ROUND, "--fixtures", FIXTURES, "--db", db]],
+  ];
+  try {
+    for (const [why, argv] of paths) {
+      const a = await execFileP(process.execPath, argv, { env: crashEnv, cwd: path.resolve(HERE, "..") }).then(() => null, (e) => e);
+      // 信号穿锁代理的两种形(util-linux 版本差):重拉同信号(外层见 SIGKILL)或 rc=137(2.41 实测形态)——②同判
+      assert.ok(a?.signal === "SIGKILL" || a?.code === 137,
+        `(${why})外层应死于 SIGKILL(实得 code=${a?.code} signal=${a?.signal})`);
+    }
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 });
