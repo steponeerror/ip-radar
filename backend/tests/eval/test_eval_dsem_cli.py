@@ -9,10 +9,10 @@ from ipdb._eval.corpus import Corpus
 
 def _lookup():
     """Synthetic fleet (test_eval_suite.py pattern): a asserts even IPs,
-    b asserts i%3 IPs in ctype spam (OC 4/7 -> dependent, k=0). Gives 'a'
-    n=10 pairs >= MODEL_N_FLOOR, so movers exist and T-3 actually counts."""
+    b asserts i%3 IPs in ctype spam (OC 1/2 -> dependent, k=0). Gives 'a'
+    n=20 pairs >= MODEL_N_FLOOR, so movers exist and T-3 actually counts."""
     rows = []
-    for i in range(20):
+    for i in range(40):
         ip = f"10.0.0.{i}"
         srcs = (["a"] if i % 2 == 0 else []) + (["b"] if i % 3 == 0 else [])
         rows.append((ip, "spam", srcs))
@@ -29,7 +29,7 @@ def _lookup():
 
 
 def _corpus():
-    return Corpus(benchmark={"spam": [f"10.0.0.{i}" for i in range(20)]})
+    return Corpus(benchmark={"spam": [f"10.0.0.{i}" for i in range(40)]})
 
 
 def test_dsem_report_shape_and_fair_fight(tmp_path):
@@ -41,9 +41,10 @@ def test_dsem_report_shape_and_fair_fight(tmp_path):
     ff = res["fair_fight"]
     for k in ("market_t3", "declared_t3", "pihat_t3"):
         assert isinstance(ff[k], str) and "coverage" in ff[k]
-    # R7: bool when both coverage rates parse; None only on unparseable
-    assert ff["pihat_beats_declared"] is None or isinstance(
-        ff["pihat_beats_declared"], bool)
+    # movers non-empty (a n=20 >= floor) -> all three T-3 coverages parse
+    # and beats must be a plain bool; None would mean the fleet went idle
+    # (movers empty -> coverage 0/0), e.g. if MODEL_N_FLOOR rose past 20.
+    assert isinstance(ff["pihat_beats_declared"], bool)
     # artifact: model dir (REPORT_DIR/"model" contract), parseable, same payload
     arts = list((tmp_path / "model").glob("dsem-*.json"))
     assert len(arts) == 1
