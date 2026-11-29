@@ -192,7 +192,8 @@ def test_verdict_precedence_single_home():
     ① _merge.py 不再有局部 PRECEDENCE dict(ast 扫描,回抄即红——
        组判定必须 import 真身);
     ② backend/ipdb 正文里,四键优先级 dict 字面量只在 _types.py 出现
-       (文本级扫描,改名换形也逃不掉;测试文件自用不扫);
+       (文本级扫描;抓的是照抄字面量的常见写法——双引号、固定键序、
+       值 0–3;单引号、换序、元组形不在范围;测试文件自用不扫);
     ③ scripts/fusion_replay_gate.py 的手抄(该脚本模块级只许 stdlib,
        tests/core/test_fusion_replay_gate_import.py 钉这个约束,不能
        import 真身)与真源键值仍相等——#513 给前两份加的同款对拍,

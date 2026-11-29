@@ -24,6 +24,7 @@ def test_no_conflict_flag_when_uniform():
 
 def test_precedence_order():
     # malicious > suspicious > benign > informational
+    assert _assess_classification([_obs("suspicious"), _obs("malicious")]).verdict == "malicious"
     assert _assess_classification([_obs("suspicious"), _obs("benign")]).verdict == "suspicious"
     assert _assess_classification([_obs("benign"), _obs("informational")]).verdict == "benign"
 

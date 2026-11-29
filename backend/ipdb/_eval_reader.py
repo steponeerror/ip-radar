@@ -18,7 +18,7 @@ JSON 须带字符串 "source" 键。第二道闸是 2026-11-25 实现时发现�
 (#453 监督裁决口径):本机 backend/data/eval/monthly/ 里同形状的观测件
 (northstar-<run_id>.json、temporal-<ts>.json)没有 source 键,纯形状
 过滤会让 read_overview 按 r.get("source") or "unknown" 冒出 unknown 行。
-模型报告 = model/model-*.json(不加 source 闸:模型报告是全体源粒度,
+模型报告 = model/model-*.json(不加 source 闸:模型报告是全部源粒度,
 无 source 字段)。
 """
 import json
@@ -117,7 +117,7 @@ def read_source(source: str) -> dict:
 
 
 def read_model() -> dict | None:
-    """最新全体源 corroboration-contrast 模型报告(model/ 子目录;
+    """最新全部源 corroboration-contrast 模型报告(model/ 子目录;
     source-eval model 任务)。#453 起跨目录族(根/monthly/dev 的 model/,
     同 _dirs;gate/model 不进)取最新 —— 月轮写 monthly/model/,S37 前
     旧件在根 model/。顶层 *.json 仍是逐源 verdict —— 两者不混。

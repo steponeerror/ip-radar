@@ -57,20 +57,26 @@ def _fresh_verdictless_warned(monkeypatch):
 
 # 6.6.6.6 = 非 curated 公网地址(#531 载入期 infra 过滤不挡;同
 # test_lossless_roundtrip 判例,不用保留地址——lookup 会短路)
-def _install(tmp_path: Path, source_cls, rows: str):
+def _build(tmp_path: Path, source_cls, rows: str):
     f = tmp_path / source_cls.filename
     f.write_text(rows)
     s = source_cls(data_dir=tmp_path)
     s.rebuild()
+    return s
+
+
+def _activate(sources):
     import ipdb._registry as R
-    R.install_sources([s])
+    R.install_sources(sources)
     R.set_disabled(set())
     return R
 
 
 def test_typed_empty_verdict_record_never_enters_group(tmp_path, caplog):
     """两条「带类型 + 空裁决」记录都不进组;WARNING 每源每进程恰好一条。"""
-    R = _install(tmp_path, _TypeButNoVerdict, "6.6.6.6,x\n6.6.6.6,y\n")
+    R = _activate([_build(tmp_path, _TypeButNoVerdict,
+                          "6.6.6.6,x\n6.6.6.6,y\n")])
+    src = R.enabled_sources()[0]
     with caplog.at_level(logging.WARNING, logger="ipdb._registry"):
         lr = R.lookup("6.6.6.6")
     assert lr.classifications == {}, (
@@ -79,17 +85,24 @@ def test_typed_empty_verdict_record_never_enters_group(tmp_path, caplog):
              if r.levelno == logging.WARNING and "empty verdict" in r.getMessage()]
     assert len(warns) == 1, (
         f"期望每源每进程一条 WARNING,实得 {len(warns)}(去重旁表失效?)")
+    # 扫描侧(fuse_items)不为拒收改变单元产出:带类型 + 空裁决的记录
+    # 仍产出扫描单元(#632 返工 S8,_scan.py docstring 同批补注),只是
+    # 新单元 classifications 为空——不进指控组。error/is_reserved 断言
+    # 排除守卫短路(短路也会 classifications=={},那样断言就是空转)。
+    fuse_lr = R.fuse_items("6.6.6.6", [(src, src.parse_row(["6.6.6.6", "x"]))])
+    assert (fuse_lr.error is None and not fuse_lr.is_reserved
+            and fuse_lr.ip == "6.6.6.6"), "fuse_items 走了守卫短路,断言空转"
+    assert fuse_lr.classifications == {}, (
+        "拒收记录的扫描单元里出现了分类组(#515 入口拒收只挡了 lookup?)")
 
 
 def test_typed_empty_verdict_record_does_not_participate(tmp_path):
     """同地址上有健康指控源时,判定与只有健康源时逐值一致;空裁决记录
-    不出现在组 sources / details 里(不参与判定,#515)。"""
-    R = _install(tmp_path, _TypeButNoVerdict, "6.6.6.6,x\n")
-    f = tmp_path / _Healthy.filename
-    f.write_text("6.6.6.6,x\n")
-    healthy = _Healthy(data_dir=tmp_path)
-    healthy.rebuild()
-    R.install_sources([healthy])
+    不出现在组 sources / details 里(不参与判定,#515)。两个源一次装
+    进注册表(#632 返工 M1:install_sources 是整表替换,先装空裁决源
+    再整表换健康源会把空裁决源换出注册表,「不参与判定」断言空转)。"""
+    R = _activate([_build(tmp_path, _TypeButNoVerdict, "6.6.6.6,x\n"),
+                   _build(tmp_path, _Healthy, "6.6.6.6,x\n")])
 
     lr = R.lookup("6.6.6.6")
     ca = lr.classifications.get("c2-server")

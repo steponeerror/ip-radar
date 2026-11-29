@@ -95,7 +95,8 @@ class ClassificationAssessment:
 # 存档(informational)证人只展示不计分。
 _ACCUSING = frozenset({"malicious", "suspicious"})
 
-# 判定优先级全仓单一真源(#515,#510 评审遗留的三份手抄收口;#513 只对拍了
+# 判定优先级后端 Python 面单一真身(前端 threatDisplay.ts 的 VERDICT_RANK
+# 是同序的 TS 镜像,不在守卫范围;#515,#510 评审遗留的三份手抄收口;#513 只对拍了
 # 前两份):malicious > suspicious > benign > informational,未知值按 99 兜底。
 # _merge._assess_classification 的组判定与 LookupResult.threat_summary 的顶层
 # 选角都 import 这一份;scripts/fusion_replay_gate.py 因「模块级只许 stdlib」
