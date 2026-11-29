@@ -41,6 +41,8 @@ def test_independent_respects_republish_chain():
     assert not independent("danmeuk_tor", "tor_exits", oc)
     assert not independent("firehol", "greensnow", oc)           # 原锚仍闭
     assert independent("ustc_blackip", "abuseipdb", oc)          # 链外仍独立
+    assert same_republish_chain("ziyadnz", "ciarm")             # #641(2026-11-29)
+    assert not independent("ziyadnz", "ciarm", oc)
 
 
 def test_same_republish_chain_transitive_closure(monkeypatch):
