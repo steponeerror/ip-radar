@@ -6,10 +6,14 @@
 0.2–0.35 s/个)。本模块在启动后、源重建后、定期整读 v4 活动库,把热数据
 压在缓存层里。
 
-设计要点(任务书 brief-620.md §2):
+设计要点(任务书 brief-620.md §2,2026-11-29 主会话修订):这是给
+「机械盘 + SSD 缓存层」这类特殊机器用的,普通机器用不上。
 - O_DIRECT 整读,不吃页缓存——2GB 内存机器读 1.88GB 进页缓存会把别的挤掉;
   文件系统不支持(如 tmpfs)时退回普通读 + POSIX_FADV_DONTNEED(读完即弃)。
-- 默认关(IP_RADAR_WARM_SSD_CACHE=1 才开):没有 SSD 缓存层的机器不开。
+- 默认关:总开关 IP_RADAR_DISK_CACHE_TIER 恰好 =1 才开(读它的函数
+  ipdb._disk_tier.enabled(env) 归并行工单 #619,本模块只调用;开关关着时
+  不起线程、不读任何文件,与未装本功能完全一样)。模块未合入前
+  (ImportError)也判关——保温是可选增强,不因依赖缺席碰启动。
 - 两个旋钮每次用到时读环境变量,不 import 期读死(便于测试)。
 - 所有轮次串行跑在一个后台守护线程里——「上一轮没跑完不叠加」由单线程
   结构保证,触发方只投请求、不等结果。
@@ -37,8 +41,15 @@ OPS_ROUND_SOURCE = "ops"  # 与 ipdb._task_state.OPS_ROUND_SOURCE 同值;不 imp
 # ── 旋钮(每次用到时读环境变量)────────────────────────────────
 
 def enabled() -> bool:
-    """IP_RADAR_WARM_SSD_CACHE=1 开,其他值和未设都关(默认关)。"""
-    return os.environ.get("IP_RADAR_WARM_SSD_CACHE") == "1"
+    """总开关:IP_RADAR_DISK_CACHE_TIER 恰好 =1 才开(brief §2.4 2026-11-29 修订,
+    取代初版 IP_RADAR_WARM_SSD_CACHE)。读它的函数 ipdb._disk_tier.enabled(env)
+    由并行工单 #619 写,本模块只调用;每次用到时现读(不 import 期读死)。
+    _disk_tier 未合入(ImportError)= 关。"""
+    try:
+        from ipdb._disk_tier import enabled as _tier_enabled
+    except ImportError:
+        return False
+    return _tier_enabled(os.environ)
 
 
 def interval_hours() -> float:

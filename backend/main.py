@@ -265,24 +265,29 @@ def _ensure_ops_detectors() -> None:
 def _ensure_ssd_cache_warm() -> None:
     """#620 缓存盘保温接线(lifespan 单点;2026-11-29)。
 
-    开关 IP_RADAR_WARM_SSD_CACHE=1 才起后台线程(默认关,不起线程)。
+    总开关 IP_RADAR_DISK_CACHE_TIER 恰好 =1 才起后台线程和钩子(默认关:
+    不起线程、不装钩子、不读任何文件,与未装本功能完全一样;总开关的
+    读数函数 ipdb._disk_tier.enabled 归并行工单 #619,本处只经
+    _ipdb_warm.enabled() 间接调)。
     三个触发点:①暖启动在 _startup() 的 load_db() 之后线程首跑整读;
     冷启动在整批 done 后经 on_batch_done 整读;②单源重建 done 后经
     on_terminal 链只读该源;③定期 IP_RADAR_WARM_INTERVAL_H 整读。
-    钩子装配无条件做(钩子首行判开关,未开零行为):与探测器的装配
-    模式一致(lifespan 而非 import 侧效应,测试进程 import 零激活)。"""
+    装配在 lifespan 而非 import 侧效应(与探测器同模式,测试进程
+    import 零激活)。"""
     _ensure_warm_hooks()
     _ipdb_warm.start_background()
 
 
 def _ensure_warm_hooks() -> None:
-    """#620 触发点 1/2 的任务系统接线。
+    """#620 触发点 1/2 的任务系统接线(总开关关着时整个不装,brief §2.4)。
 
     manager.on_terminal 是单槽(main.py:260 一带探测器已占,#154)——
     不顶掉:链式包一层,探测器在前原样先跑(异常各自隔离,探测器抛了
     不拖累保温);整批 done 走新旁挂槽 manager.on_batch_done
     (_tasks._maybe_finish_batch 锁外消费,与 _settle 的 on_terminal 同纪律)。
-    开关未开时两个钩子首行判 enabled() 直接返回,零行为变化。"""
+    开关未开时早退,manager 一个字段都不碰——与未装本功能完全一样。"""
+    if not _ipdb_warm.enabled():
+        return
     from ipdb._registry import manager
     prev = manager.on_terminal
 

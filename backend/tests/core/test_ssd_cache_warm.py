@@ -3,10 +3,16 @@
 覆盖任务书 brief-620.md §3 七条:找文件 / 整读(退回路径)/ 单文件出错
 不传染 / 定期线程(触发、停、不叠加)/ 默认关 / 旋钮解析 / 接线钩子,
 外加现有 lifespan 测试(test_lifespan_pool.py)照绿。
+
+总开关 IP_RADAR_DISK_CACHE_TIER 的读数函数 ipdb._disk_tier.enabled(env)
+归并行工单 #619:本文件注入一个同契约的假模块(monkeypatch.setitem
+sys.modules,测后自动还原)来驱动开关,不写真 _disk_tier.py。
 """
 import logging
+import sys
 import threading
 import time
+import types
 
 import pytest
 
@@ -35,8 +41,15 @@ def _make_source(tmp_path, name, *, with_ptr, epoch=7, with_data=True):
 
 @pytest.fixture(autouse=True)
 def _quiet_warm_module(monkeypatch):
-    """每个用例前后:旋钮归零 + 线程叫停,模块全局不串场。"""
-    monkeypatch.delenv("IP_RADAR_WARM_SSD_CACHE", raising=False)
+    """每个用例前后:旋钮归零 + 线程叫停,模块全局不串场。
+
+    假 _disk_tier 与 #619 真件同契约:enabled(env) = IP_RADAR_DISK_CACHE_TIER
+    恰好 == "1"。用例默认开关关;要开的用例自己 setenv。"""
+    monkeypatch.setitem(sys.modules, "ipdb._disk_tier",
+                        types.ModuleType("ipdb._disk_tier"))
+    sys.modules["ipdb._disk_tier"].enabled = \
+        lambda env: env.get("IP_RADAR_DISK_CACHE_TIER") == "1"
+    monkeypatch.delenv("IP_RADAR_DISK_CACHE_TIER", raising=False)
     monkeypatch.delenv("IP_RADAR_WARM_INTERVAL_H", raising=False)
     warm.stop()
     if warm._thread is not None:
@@ -115,7 +128,7 @@ def test_single_file_error_does_not_infect(tmp_path, monkeypatch, caplog):
 # ── 4. 定期线程:触发 / 叫停 / 不叠加 ──────────────────────────
 
 def test_periodic_thread_fires_stops_and_never_overlaps(monkeypatch):
-    monkeypatch.setenv("IP_RADAR_WARM_SSD_CACHE", "1")
+    monkeypatch.setenv("IP_RADAR_DISK_CACHE_TIER", "1")
     monkeypatch.setenv("IP_RADAR_WARM_INTERVAL_H", "0.0005")   # 1.8 s
     lock = threading.Lock()
     state = {"count": 0, "in_flight": 0, "max_in_flight": 0}
@@ -154,9 +167,16 @@ def test_periodic_thread_fires_stops_and_never_overlaps(monkeypatch):
 # ── 5. 默认关 ──────────────────────────────────────────────────
 
 def test_default_off_no_thread():
+    """开关关着:不起线程、enabled() False——与未装本功能完全一样。"""
     assert warm.enabled() is False
     assert warm.start_background() is False
     assert not any(t.name == "ssd-cache-warm" for t in threading.enumerate())
+
+
+def test_enabled_false_when_disk_tier_module_missing(monkeypatch):
+    """_disk_tier 未合入/未装(ImportError)= 关,不碰启动。"""
+    monkeypatch.delitem(sys.modules, "ipdb._disk_tier", raising=False)
+    assert warm.enabled() is False
 
 
 # ── 6. 旋钮解析 ────────────────────────────────────────────────
@@ -164,11 +184,11 @@ def test_default_off_no_thread():
 def test_knob_parsing(monkeypatch, caplog):
     assert warm.enabled() is False                    # 未设 = 关
     assert warm.interval_hours() == 2.0               # 未设 = 2 小时
-    monkeypatch.setenv("IP_RADAR_WARM_SSD_CACHE", "1")
+    monkeypatch.setenv("IP_RADAR_DISK_CACHE_TIER", "1")
     assert warm.enabled() is True
-    monkeypatch.setenv("IP_RADAR_WARM_SSD_CACHE", "0")
-    assert warm.enabled() is False                    # 其他值 = 关
-    monkeypatch.setenv("IP_RADAR_WARM_SSD_CACHE", "1")
+    monkeypatch.setenv("IP_RADAR_DISK_CACHE_TIER", "0")
+    assert warm.enabled() is False                    # 只有恰好 1 才开
+    monkeypatch.setenv("IP_RADAR_DISK_CACHE_TIER", "1")
     monkeypatch.setenv("IP_RADAR_WARM_INTERVAL_H", "0.0005")
     assert warm.interval_hours() == 0.0005            # 允许小数
     monkeypatch.setenv("IP_RADAR_WARM_INTERVAL_H", "abc")
@@ -183,7 +203,7 @@ def test_knob_parsing(monkeypatch, caplog):
 # ── 7. 接线钩子(触发点 1 冷启 / 2 单源)───────────────────────
 
 def test_on_task_terminal_triggers_source_warm(monkeypatch):
-    monkeypatch.setenv("IP_RADAR_WARM_SSD_CACHE", "1")
+    monkeypatch.setenv("IP_RADAR_DISK_CACHE_TIER", "1")
     reqs = []
     monkeypatch.setattr(warm, "request_round", lambda **kw: reqs.append(kw))
     warm.on_task_terminal({"state": "done", "source_name": "cn_isp"})
@@ -204,20 +224,22 @@ def test_on_task_terminal_noop_when_disabled(monkeypatch):
 
 
 def test_on_batch_done_requests_full_round(monkeypatch):
-    monkeypatch.setenv("IP_RADAR_WARM_SSD_CACHE", "1")
+    monkeypatch.setenv("IP_RADAR_DISK_CACHE_TIER", "1")
     reqs = []
     monkeypatch.setattr(warm, "request_round", lambda **kw: reqs.append(kw))
     warm.on_batch_done({"id": "b1"})
     assert reqs == [{"full": True}]
-    monkeypatch.delenv("IP_RADAR_WARM_SSD_CACHE")
+    monkeypatch.delenv("IP_RADAR_DISK_CACHE_TIER")
     warm.on_batch_done({"id": "b2"})
     assert reqs == [{"full": True}]                   # 开关未开时不追加
 
 
 def test_ensure_warm_hooks_chains_prev_without_clobbering(monkeypatch):
-    """main._ensure_warm_hooks:on_terminal 单槽链式串接,探测器(前槽)不丢。"""
+    """main._ensure_warm_hooks:总开关开时 on_terminal 单槽链式串接,
+    探测器(前槽)不丢;整批 done 槽指向 on_batch_done。"""
     import main
     from ipdb._registry import manager
+    monkeypatch.setenv("IP_RADAR_DISK_CACHE_TIER", "1")
     calls = []
 
     def prev_hook(task):
@@ -227,6 +249,18 @@ def test_ensure_warm_hooks_chains_prev_without_clobbering(monkeypatch):
     monkeypatch.setattr(manager, "on_batch_done", None, raising=False)
     main._ensure_warm_hooks()
     assert manager.on_batch_done is warm.on_batch_done
-    # 开关未开:warm 段零行为,prev 照跑(链没顶掉探测器)。
+    # warm 段在开关关时零请求,prev 照跑(链没顶掉探测器)。
     manager.on_terminal({"state": "done", "source_name": "x"})
     assert calls == [("prev", "x")]
+
+
+def test_ensure_warm_hooks_off_touches_nothing(monkeypatch):
+    """总开关关着:manager 一个字段都不碰——与未装本功能完全一样。"""
+    import main
+    from ipdb._registry import manager
+    sentinel = object()
+    monkeypatch.setattr(manager, "on_terminal", sentinel, raising=False)
+    monkeypatch.setattr(manager, "on_batch_done", None, raising=False)
+    main._ensure_warm_hooks()
+    assert manager.on_terminal is sentinel
+    assert manager.on_batch_done is None
