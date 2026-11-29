@@ -79,5 +79,5 @@ def test_report_table_two_cohorts():
 
     rep = demand_report(lambda ip: _FULL, [_Src()], per_source=0,
                         n_random=2)
-    assert "| field | fleet | random |" in rep
+    assert "| field | 全部源 | random |" in rep
     assert "attr:is_proxy" in rep and "country" in rep

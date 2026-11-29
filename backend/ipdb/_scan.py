@@ -224,8 +224,10 @@ class UnitScanner:
     """按键序扫描器。用法:``with open_unit_scanner(...) as sc:`` 然后迭代。
 
     读集=非地理类的全部源(威胁类+资产类都读;记录带不带
-    classification_type 决定它是不是证人,同查询接口 ingest);只有威胁
-    类源的记录产生单元。sources=None → enabled_sources() 减私源名单;
+    classification_type 决定它是不是证人,同查询接口 ingest;带类型但
+    裁决为空的记录仍产出扫描单元,进查询时在 ingest 拒收,不进指控组
+    ——#515/#632);只有威胁类源的记录产生单元。sources=None →
+    enabled_sources() 减私源名单;
     测试传显式实例列表。地理类的源传进来也跳过,记进 stats
     ["skipped_geo_sources"]。
     """

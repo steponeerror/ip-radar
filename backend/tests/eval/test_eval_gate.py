@@ -191,7 +191,7 @@ def test_gate_dual_caliber_deltas_and_consensus_exclusion(tmp_path, monkeypatch)
     assert res["consensus_scenario"]["candidate_keyset_n"] == 34
     note = " ".join(res["arms"]["on"]["intersection_audit"]["consensus"]["notes"])
     assert "excluded 4 candidate-keyset ips" in note
-    assert "gate=排除候选" in note and "monthly=全舰队" in note  # §2.3 两场景注记
+    assert "gate=排除候选" in note and "monthly=全部源" in note  # §2.3 两场景注记
 
     # ④ k 族直方图位移(描述性): 共识 ON {1:3, 2:1} vs OFF {1:3}
     k = d["consensus"]["k_all"]
@@ -209,10 +209,10 @@ def test_gate_dual_caliber_deltas_and_consensus_exclusion(tmp_path, monkeypatch)
     # md 双口径两节显式分题(演示 B 判例措辞)+ F9 家族枚举头
     md = Path(res["report"]["md"]).read_text(encoding="utf-8")
     assert "## ① candidate-stratum 自域判别力" in md
-    assert "## ② 四层舰队净影响" in md
+    assert "## ② 四层净影响" in md
     assert "是两个问题" in md and v["state"] in md
     assert "读数家族" in md and "conf 档不入家族" in md
-    assert "gate=排除候选" in md and "月轮=全舰队" in md
+    assert "gate=排除候选" in md and "月轮=全部源" in md
     # F1 禁综合分: payload 无任何聚合分字段, 只有分层向量 + verdict;
     # T6 扩展恰两键(triggers/conf_tiers), F9 家族枚举保持 T4 口径
     assert set(res) == {"kind", "eval_env", "candidate", "generated_at",
