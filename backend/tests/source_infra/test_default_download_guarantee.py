@@ -29,7 +29,8 @@ import urllib.error
 import pytest
 
 from ipdb._source_base import _is_retryable
-from ipdb._sources._download import CancelToken, CancelledError
+from ipdb._sources._download import (
+    CancelToken, CancelledError, DownloadTruncated)
 from ipdb._sources.bruteforce import BruteforceSource
 from ipdb._sources.tweetfeed import TweetFeedSource
 
@@ -186,8 +187,9 @@ def test_cancel_mid_stream_old_file_untouched(tmp_path):
 
 def test_truncated_with_cl_retries_three_times_keeps_old(tmp_path, monkeypatch):
     """用例 4:带 Content-Length 的半截响应三次都半截 → 最终抛截断守卫错
-    (download_file 的 read(n) 形态吃短读、由守卫报 RuntimeError,非
-    IncompleteRead);服务器记到 3 次请求 = 重试确实发生;旧文件字节不变。"""
+    (download_file 的 read(n) 形态吃短读、由守卫报 DownloadTruncated
+    (#497 专用异常,⊂ RuntimeError),非 IncompleteRead);服务器记到
+    3 次请求 = 重试确实发生;旧文件字节不变。"""
     monkeypatch.setattr("ipdb._source_base._sleep_backoff", lambda secs: None)
     old = b"previous-good-evidence"
 
@@ -199,7 +201,7 @@ def test_truncated_with_cl_retries_three_times_keeps_old(tmp_path, monkeypatch):
     try:
         src = _make_source(BruteforceSource, tmp_path, server.port)
         src._path.write_bytes(old)
-        with pytest.raises(RuntimeError, match="truncated download"):
+        with pytest.raises(DownloadTruncated, match="truncated download"):
             src.download()
         assert server.requests == 3
         assert src._path.read_bytes() == old
@@ -388,8 +390,8 @@ def test_bad_status_line_retried(tmp_path, monkeypatch):
     (http.client.BadStatusLine("NOT-HTTP"), True),
     # 返工 3:ssl.SSLError ⊂ OSError 但不在 ConnectionError/TimeoutError 之下
     (ssl.SSLError("WRONG_VERSION_NUMBER"), True),
-    # download_file 截断守卫(RuntimeError 按文案前缀);空体守卫不重试
-    (RuntimeError("truncated download: http://x/y — got 1 of 2 bytes"), True),
+    # download_file 截断守卫(#497 起专用异常 DownloadTruncated);空体守卫不重试
+    (DownloadTruncated("truncated download: http://x/y — got 1 of 2 bytes"), True),
     (RuntimeError("Empty response from http://x/y"), False),
     # 普通异常与磁盘满不重试(刻意不放宽成整个 OSError)
     (ValueError("nope"), False),
