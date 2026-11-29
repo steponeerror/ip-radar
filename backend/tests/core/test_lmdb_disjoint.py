@@ -113,7 +113,7 @@ def test_rebuild_refreshes_in_memory_disjoint_flag(tmp_path, ip_version,
     rebuild_lmdb(iter([(c, [{"country_code": True}]) for c in first_cidrs]),
                  build_base, lambda *a: None,
                  ip_version=ip_version)         # 盘上 disjoint epoch(回调不持句柄;
-    # 位置传参 + *a:master=reader_setter 收 1 参、分支=on_commit 收 2 参都兼容)
+    # 位置传参 + *a:master 旧名回调收 1 参、分支 on_commit 收 2 参都兼容)
     s.load()                                    # 生产形态:启动时 load 读 sidecar
     assert getattr(s, flag_attr) is True
     (tmp_path / "t.csv").write_text(stage2)                        # 嵌套换代
