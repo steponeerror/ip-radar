@@ -318,6 +318,25 @@ def test_switch_on_empty_batch_returns_empty(monkeypatch):
     assert bp._dedup_lookup([]) == []
 
 
+def test_no_prefetch_when_n_equals_T(monkeypatch, tmp_path):
+    """S3 边界:n 恰等于 T=16 时 `len(unique) < threads` 为假,不预取
+    (钉住 `<`;若改成 `<=` 本测试红——预取退化为整份重复查询)。"""
+    _install_fake_registry(monkeypatch, _CallLog(),
+                           files=_mkfiles(tmp_path, dict.fromkeys(_NAMES, 8)))
+    prefetches = {"n": 0}
+
+    def counting_prefetch(ips, allowed, threads):
+        prefetches["n"] += 1
+
+    monkeypatch.setattr(bp, "_prefetch", counting_prefetch)
+    monkeypatch.setenv("IP_RADAR_DISK_CACHE_TIER", "1")
+    monkeypatch.setenv("IPRADAR_LOOKUP_THREADS", "16")
+    ips = [f"10.9.0.{i}" for i in range(16)]   # n = T
+    out = bp._dedup_lookup(ips)
+    assert [d["ip"] for d in out] == ips
+    assert prefetches["n"] == 0
+
+
 def test_source_size_fallbacks(tmp_path):
     """S3:_source_size 三条回落——无 _data_files 钩子退回单 _path;
     _data_files 抛错算 0;单个文件 stat 失败跳过(其余照算)。"""
