@@ -82,7 +82,7 @@ class ClassificationAssessment:
     confidence: int                          # 0-100, log-odds 后验;仅由指控章(malicious/suspicious)源求和,纯存档组退回全量(spec 2026-09-06)
     algorithm: str
     sources: list  # list[SourceAttribution]
-    corroborated: bool                       # 「非派生且系数非零」的独立源 ≥2(#522,2026-11-28;判式=_logodds.corroborated_after_dedup,取代旧「谱系去重后源数 ≥2」及纯 derived 组互证算印证的 grill Q2 2026-10-11 语义)
+    corroborated: bool                       # 「非派生且系数大于 0」的独立源 ≥2(#522,2026-11-28;判式=_logodds.corroborated_after_dedup,取代旧「谱系去重后源数 ≥2」及纯 derived 组互证算印证的 grill Q2 2026-10-11 语义)
     reporter_total: int = 0
     verdict_conflict: bool = False           # 真对立:benign × 指控同场(spec 2026-09-06;benign②源接入 #188 起真实产出:infra_services 良性断言与指控同场即 True,如 223.5.5.5)
     has_archive: bool = False                # 组内存档章在场(informational;只展示不计分,黄灯数据源)
@@ -129,27 +129,38 @@ class LookupResult:
         lookup table, Wazuh script): verdict + confidence + detected types,
         plus the CDN/service flag so consumers can skip bans on infra edges.
 
-        first_hand_source_count(#521 出海数字统一,裁决 2026-11-28):去掉
-        派生聚合器(_logodds.DERIVED_SOURCES)后的去重源数 —— detected
-        且指控(verdict in _ACCUSING)的组里,detail 级指控证人的源名。
-        声明了 republishes 的非派生源各算一票(裁决只说派生聚合器;
-        与印证旗的谱系去重不是同一个底,见 #522);未 detected 组的指控
-        明细不计入(与网页旧口径 sources.size 同底)。纯展示口径,不进
-        评分、不随置信度走;网页徽标和黑名单导出读这个源数,CSV、
-        fail2ban 读的是同一个置信度。sources 名单照旧列全(证据不灭失)。
+        first_hand_source_count(#521 出海数字统一;#576 返工起与印证旗
+        同一条流水线,2026-11-29 主会话裁):对每个 detected 的指控
+        分类组(verdict in _ACCUSING)各调一次 _logodds.first_hand_votes
+        (该组 detail 级指控明细,该组类型,asof 锚),取源名并集的
+        个数 —— 印证旗判「≥2」时数的就是同一批源(accuser_pool →
+        dedup_lineage → 非派生且系数 > 0,资格滤单一真源
+        _logodds._first_hand_names),两个判式不存在「对不对得上」的
+        问题。两个后果见 first_hand_votes docstring(系数 0 源不算
+        第一手指控源;转载者强于原创时 dedup_lineage 现行取舍两者
+        都留,徽标 2、旗亮)。sources 名单照旧列全(证据不灭失);
+        未 detected 组的指控明细不计入(与网页旧口径 sources.size
+        同底)。纯展示口径,不进评分、不随置信度走;网页徽标读这个
+        源数、随 /api/query 的 threat 字段出海,CSV、fail2ban 读的
+        是同一个置信度。
         """
         detected = [v for v in self.classifications.values() if v.detected]
-        # 第一手指控源(#521,定义见 docstring):detected 指控组 +
-        # detail 级指控证人,只去 DERIVED_SOURCES 这一层,不做谱系锚剔除 —— 源数
-        # 是展示口径,不去任何「仍在桌上」的证据;detected 为空时集合为空,
-        # 与 confidence 走哪条分支无关。
-        first_hand = {
-            d["source"]
-            for v in self.classifications.values()
-            if v.detected and v.verdict in _ACCUSING
-            for d in v.details
-            if d.get("verdict") in _ACCUSING
-        } - _lo.DERIVED_SOURCES
+        # 第一手指控源(#576 返工):逐 detected 指控组调 first_hand_votes
+        # (与印证旗同一条流水线,资格滤单一真源 _first_hand_names),
+        # 组间取并集计数。detected 为空时并集为空,与 confidence 走哪
+        # 条分支无关;first_hand 的 detected 滤比 confidence 池严一档,
+        # detail 集是池的子集,reliability 读取面不比池新增(无新
+        # KeyError 面)。asof 锚与下方重融合池同款 _now,提前算一次共用。
+        _now = _lo.asof_to_now(self.asof)
+        first_hand: set[str] = set()
+        for v in self.classifications.values():
+            if v.detected and v.verdict in _ACCUSING:
+                first_hand.update(_lo.first_hand_votes(
+                    ((d["source"], d["reliability"], d.get("first_seen"),
+                      v.type, d.get("last_seen"))   # 末位 last_seen(#523)
+                     for d in v.details
+                     if d.get("verdict") in _ACCUSING),
+                    now=_now))
         if detected:
             worst = min(detected, key=lambda v: self._VERDICT_PRECEDENCE.get(v.verdict, 99))
             verdict = worst.verdict
@@ -166,7 +177,6 @@ class LookupResult:
             # 判定面各异,helper 不吞)。排序口径随 helper 统一 sorted:
             # 此前插入序喂 dedup_lineage,仅 Σ 浮点求和顺序有理论 ulp
             # 缝,confidence 为 round 后整数,回放闸门 C2 前后对照把关。
-            _now = _lo.asof_to_now(self.asof)
             deduped = _lo.accuser_pool(
                 ((d["source"], d["reliability"], d.get("first_seen"), v.type,
                   d.get("last_seen"))   # 末位 last_seen(#523 时钟按最近见到)

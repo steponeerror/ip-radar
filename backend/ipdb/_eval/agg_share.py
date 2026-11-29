@@ -89,7 +89,7 @@ def corroboration_agg_share(lookup_fn, probe_ips: list[str]) -> dict:
         "examples": examples,
         # 现状注记(披露面自带,读数不依赖注释;#522 起旗判式见
         # _logodds.corroborated_after_dedup)
-        "note": ("corroborated = >=2 non-derived, non-zero-coefficient "
+        "note": ("corroborated = >=2 non-derived, positive-coefficient "
                  "sources (issue #522, 2026-11-28); pure-derived mutual "
                  "corroboration no longer flags"),
     }
