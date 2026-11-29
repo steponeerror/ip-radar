@@ -80,7 +80,7 @@ def test_rebuild_lmdb_count_from_env_not_rows(tmp_path):
     base = tmp_path / "t.txt.lmdb"
     records = [("1.2.3.4/32", [{"x": 1}]), ("1.2.3.4/32", [{"x": 2}]),
                ("10.0.0.0/24", [{"x": 3}]), ("10.0.0.0/16", [{"x": 4}])]
-    ret = rebuild_lmdb(iter(records), base, lambda e: e.close())
+    ret = rebuild_lmdb(iter(records), base, lambda e, d: e.close())
     stat, cursor = _env_keys(base, tmp_path)
     assert stat == cursor == ret == 3
     assert count_path(base).read_text().strip() == "3"

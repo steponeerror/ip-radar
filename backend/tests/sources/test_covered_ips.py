@@ -126,12 +126,12 @@ def test_rebuild_lmdb_total_est_drives_streaming_progress(tmp_path):
     calls = []
     def progress(n, total):
         calls.append((n, total))
-    def reader_setter(e): pass
+    def on_commit(e, d): pass
     # 5 条记录,估计 3 条 → total 跟随 received 增长到 5,不超 100%
     recs = iter([("10.0.0.0/24", {"x": 1}), ("10.0.1.0/24", {"x": 1}),
                  ("10.0.2.0/24", {"x": 1}), ("10.0.3.0/24", {"x": 1}),
                  ("10.0.4.0/24", {"x": 1})])
-    n = rebuild_lmdb(recs, tmp_path / "t.lmdb", reader_setter,
+    n = rebuild_lmdb(recs, tmp_path / "t.lmdb", on_commit,
                      progress=progress, total_est=3)
     assert n == 5
     assert calls[0] == (0, 3)              # 初始:估计值

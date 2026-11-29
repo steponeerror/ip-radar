@@ -215,7 +215,7 @@ def test_rebuild_build_query_and_sidecars(tmp_path):
     holder = {}
     n = rebuild_lmdb(
         [("1.0.0.0/24", {"cc": "AU"}), ("9.9.9.0/24", {"cc": "US"})],
-        base, lambda e: holder.__setitem__("env", e), covered=512,
+        base, lambda e, d: holder.__setitem__("env", e), covered=512,
     )
     assert n == 2
     epoch = read_ptr(base)
@@ -230,15 +230,15 @@ def test_rebuild_build_query_and_sidecars(tmp_path):
 def test_rebuild_skips_invalid_cidr(tmp_path):
     base = tmp_path / BASE
     n = rebuild_lmdb([("not-a-cidr", {"x": 1}), ("1.2.3.0/24", {"x": 2})],
-                     base, lambda e: None)
+                     base, lambda e, d: None)
     assert n == 1
 
 
 def test_rebuild_second_epoch_swaps_and_prunes(tmp_path):
     base = tmp_path / BASE
     envs = []
-    rebuild_lmdb([("1.0.0.0/24", {"v": 1})], base, envs.append)
-    rebuild_lmdb([("1.0.0.0/24", {"v": 2})], base, envs.append)
+    rebuild_lmdb([("1.0.0.0/24", {"v": 1})], base, lambda e, d: envs.append(e))
+    rebuild_lmdb([("1.0.0.0/24", {"v": 2})], base, lambda e, d: envs.append(e))
     assert read_ptr(base) == 2
     assert env_dir(base, 1).exists() is False or True   # best-effort 删除,不断言
     assert lookup(envs[1], 0x01000001) == [{"v": 2}]  # #575 步 2:载荷列表
@@ -250,7 +250,7 @@ def test_rebuild_grows_map_on_full(tmp_path):
     """MapFullError → set_mapsize 翻倍重试,构建不失败。"""
     base = tmp_path / BASE
     rows = [(f"10.{i // 256}.{i % 256}.0/24", {"i": i}) for i in range(2000)]
-    n = rebuild_lmdb(rows, base, lambda e: None, map_size=64 * 1024)
+    n = rebuild_lmdb(rows, base, lambda e, d: None, map_size=64 * 1024)
     assert n == 2000
 
 
@@ -262,7 +262,7 @@ def test_rebuild_commit_order_sidecar_before_ptr(tmp_path):
     """
     base = tmp_path / BASE
     envs = []
-    rebuild_lmdb([("1.0.0.0/24", {"v": "old"})], base, envs.append)
+    rebuild_lmdb([("1.0.0.0/24", {"v": "old"})], base, lambda e, d: envs.append(e))
     # 模拟第二次构建在「sidecar 已提交、ptr 未换」时崩溃:sidecar 值被写成
     # 暂存并落地,但 ptr 仍是 1
     count_path(base).write_text("99")
@@ -297,12 +297,12 @@ def test_rebuild_lmdb_auto_covered_counts_in_loop(tmp_path):
     envs = []
     n = rebuild_lmdb(
         [("10.0.0.0/24", [{}]), ("1.2.3.4", [{}]), ("bad-input", [{}])],
-        tmp_path / "t.lmdb", envs.append, covered=Auto)
+        tmp_path / "t.lmdb", lambda e, d: envs.append(e), covered=Auto)
     assert n == 2
     got = []
     n2 = rebuild_lmdb(
         [("192.168.0.0/16", [{}])],
-        tmp_path / "t2.lmdb", envs.append, covered=Auto,
+        tmp_path / "t2.lmdb", lambda e, d: envs.append(e), covered=Auto,
         covered_setter=got.append)
     assert n2 == 1
     assert got == [65536]                       # setter 在提交后以循环内累加值调用
@@ -317,7 +317,7 @@ def test_rebuild_lmdb_auto_v6_counts_each_net_once(tmp_path):
     got = []
     n = rebuild_lmdb(
         [("2001:db8::/32", [{}]), ("2a00:1450:4001::/48", [{}])],
-        tmp_path / "t6.lmdb", envs.append, covered=Auto,
+        tmp_path / "t6.lmdb", lambda e, d: envs.append(e), covered=Auto,
         covered_setter=got.append, ip_version=6)
     assert n == 2
     assert got == [2]
@@ -328,7 +328,7 @@ def test_rebuild_lmdb_none_still_writes_no_cov(tmp_path):
     """回归锚: covered=None 依旧不写 .cov (bench/既有调用点零变化)。"""
     from ipdb._sources._lmdb import rebuild_lmdb
     envs = []
-    rebuild_lmdb([("10.0.0.0/24", [{}])], tmp_path / "t.lmdb", envs.append)
+    rebuild_lmdb([("10.0.0.0/24", [{}])], tmp_path / "t.lmdb", lambda e, d: envs.append(e))
     assert not (tmp_path / "t.lmdb.cov").exists()
     envs[0].close()
 

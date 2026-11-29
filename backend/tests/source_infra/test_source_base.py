@@ -287,7 +287,7 @@ def test_lmdb_load_of_inline_built_store(tmp_path: Path):
     (tmp_path / "t_lmdb_multi.txt").write_text("placeholder\n")
     base = tmp_path / "t_lmdb_multi.txt.lmdb"
     rebuild_lmdb([("9.9.9.0/24", [{"verdict": "x"}])], base,
-                 reader_setter=lambda e: e.close())   # 立即 close,避免同进程双开
+                 on_commit=lambda e, d: e.close())   # 立即 close,避免同进程双开
     _LmdbMulti.rows = []
     s = _LmdbMulti(data_dir=tmp_path)
     assert s.load() == 1

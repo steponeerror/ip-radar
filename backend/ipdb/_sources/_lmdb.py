@@ -833,10 +833,9 @@ def _write_staged(path: Path, text: str) -> Path:
 Auto = object()  # covered=Auto 哨兵:写库循环内统计覆盖数(见 rebuild_lmdb docstring)
 
 
-def rebuild_lmdb(records, base: Path, reader_setter: Callable, *,
+def rebuild_lmdb(records, base: Path, on_commit: Callable[[object, bool], None], *,
                  covered: "int | Auto | None" = None,
                  map_size: int | None = None,
-                 flag_setter: Callable[[bool], None] | None = None,
                  progress: Callable[[int, int], None] | None = None,
                  ip_version: int = 4,
                  covered_setter: Callable[[int], None] | None = None,
@@ -845,14 +844,15 @@ def rebuild_lmdb(records, base: Path, reader_setter: Callable, *,
     """Stream-build a fresh epoch env, then atomically swap via ptr.
 
     Commit order (crash invariant): rename closed env dir → sidecars (staged
-    + fsynced, os.replace) → ptr LAST → in-memory reader_setter. The ptr only
+    + fsynced, os.replace) → ptr LAST → in-memory on_commit. The ptr only
     ever names a fully-built, synced env; a crash mid-commit at worst leaves
     newer sidecars with an older (still-complete) env, never a torn one.
     Old-env close is the caller's job (finally in the owning load()).
 
-    flag_setter:成功提交后把本 epoch 判定的 disjoint 值同步回调用方的内存
-    副本(rebuild 后无 load 重读;不回调则内存 flag 停留在旧 epoch 值,
-    disjoint 快路径在嵌套数据上静默漏报父段命中直到进程重启)。
+    on_commit:成功提交后一次交出 (新 env, 本 epoch 判定的 disjoint) 一对
+    值(rebuild 后无 load 重读,全靠它同步调用方内存;ptr+sidecar 已提交
+    → race-free)。#646 前是换句柄与标记两个可选回调分三步,漏传标记
+    回调不报错、内存里永留「新库配旧标记」。
 
     progress:可选 (done, total) 回调。total 经 __len__ 检测(list/dict 视图
     可知,生成器为 0);已知 total 时循环前首发 (0, total) 保证前端 0.5 无缝
@@ -863,7 +863,7 @@ def rebuild_lmdb(records, base: Path, reader_setter: Callable, *,
 
     covered 三态:None=不写 .cov sidecar;int=照写调用方预计算值;Auto=写库
     循环内统计实际入库记录的覆盖数(v4 Σ2^host_bits,v6 每网段计 1)。covered_setter
-    可选,与 flag_setter 同点(ptr+sidecar 提交后 race-free)回调统计值。
+    可选,与 on_commit 同点(ptr+sidecar 提交后 race-free)回调统计值。
 
     .count 语义(DQ-2 修)= 提交 env 的主库实际键数(env.stat()["entries"],
     pidx drop 后统计):同起点同长度重复行归一为同键覆盖;同起点不同长度
@@ -1135,14 +1135,10 @@ def rebuild_lmdb(records, base: Path, reader_setter: Callable, *,
     cleanup_legacy_mmdb(base)               # 提交成功后:清 MMDB 时代孤儿
 
     new_env = open_env_read(target)
-    # 提交序:flag 先压 False → 换 reader → 再放真值(2026-10-11 加固)。
-    # False 只是慢不是错:换 reader 前把快路径压保守,防上 epoch 的
-    # disjoint=True 残留值对可能嵌套的新库在窗口内走快路径静默漏报。
-    if flag_setter is not None:
-        flag_setter(False)
-    reader_setter(new_env)
-    if flag_setter is not None:                 # ptr+sidecar 已提交 → race-free
-        flag_setter(disjoint)
+    # 一对值一次交出(#646):ptr+sidecar 已提交 → race-free,不存在「新
+    # 句柄配 False」的中间态,故无需旧三步舞先压 False(2026-10-11 加固
+    # 针对的是两回调分步写;出处 #646、#630)。
+    on_commit(new_env, disjoint)
     if covered_setter is not None:              # 同上不变量;covered 已归一为 int
         covered_setter(covered)
     # best-effort prune older epochs
@@ -1174,9 +1170,8 @@ def _converged_count(base: Path, raw: Path | None) -> int | None:
 
 
 def rebuild_dual_family(records, v4_base: Path, v6_base: Path, *,
-                        reader_setter4: Callable, reader_setter6: Callable,
-                        flag_setter4: Callable[[bool], None] | None = None,
-                        flag_setter6: Callable[[bool], None] | None = None,
+                        on_commit4: Callable[[object, bool], None],
+                        on_commit6: Callable[[object, bool], None],
                         covered4: "int | Auto | None" = None,
                         covered6: "int | Auto | None" = None,
                         progress: Callable[[int, int], None] | None = None,
@@ -1215,8 +1210,8 @@ def rebuild_dual_family(records, v4_base: Path, v6_base: Path, *,
             return [(c, e) for c, e in records if (":" in c) == v6]
     n4 = _converged_count(v4_base, raw)
     if n4 is None:
-        n4 = rebuild_lmdb(_recs(False), v4_base, reader_setter4,
-                          covered=covered4, flag_setter=flag_setter4,
+        n4 = rebuild_lmdb(_recs(False), v4_base, on_commit=on_commit4,
+                          covered=covered4,
                           progress=progress, covered_setter=covered_setter4,
                           total_est=total_est)
     progress6 = None
@@ -1229,8 +1224,8 @@ def rebuild_dual_family(records, v4_base: Path, v6_base: Path, *,
     if n6 is None:
         # v6 空重建:仅当 n4>0(主族健康)允许提交 —— v4-only feed 的
         # v6 幻影 count(如 sfs 10-11 build 的 1)随下次重建归零。
-        n6 = rebuild_lmdb(_recs(True), v6_base, reader_setter6,
-                          covered=covered6, flag_setter=flag_setter6,
+        n6 = rebuild_lmdb(_recs(True), v6_base, on_commit=on_commit6,
+                          covered=covered6,
                           progress=progress6, ip_version=6,
                           covered_setter=covered_setter6,
                           total_est=max(0, total_est - n4),
@@ -1248,10 +1243,7 @@ def commit_dual_family(owner, records, *, cov4, cov6, progress=None) -> int:
     import time
     n4, n6 = rebuild_dual_family(
         records, owner._lmdb_base, owner._lmdb6_base,
-        reader_setter4=lambda e: setattr(owner, "_reader", e),
-        reader_setter6=lambda e: setattr(owner, "_reader6", e),
-        flag_setter4=lambda v: setattr(owner, "_disjoint", v),
-        flag_setter6=lambda v: setattr(owner, "_disjoint6", v),
+        on_commit4=owner._set_reader4, on_commit6=owner._set_reader6,
         covered4=cov4, covered6=cov6,
         progress=progress,
         raw=owner._path)   # 族级增量:raw 已收敛的族跳过(两基类契约 _path=原始数据)
