@@ -64,7 +64,10 @@ def test_sleep_backoff_without_token_uses_plain_sleep(monkeypatch):
 def test_sleep_backoff_token_not_cancelled_wakes_after_timeout():
     """令牌未取消:token.wait 超时返回 False → 不抛,正常睡完。"""
     token = CancelToken()
+    t0 = time.monotonic()
     sleep_backoff(0.01, token)          # 不抛即过(等待窗刻意极短)
+    # 建议改③(评审):下限断言——根本不等待的实现必须红。
+    assert time.monotonic() - t0 >= 0.01
 
 
 def test_sleep_backoff_cancelled_token_raises_immediately():
@@ -84,26 +87,26 @@ def test_cancel_token_wait_returns_cancellation_state():
     assert token.wait(5) is True
 
 
-def test_with_retries_cancelled_during_backoff_aborts():
+def test_with_retries_cancelled_during_backoff_aborts(monkeypatch):
     """退避期间取消(变化③):第一次失败进退避,退避中令牌置位 →
-    CancelledError,不再发起第二次尝试(窗口 30s,实现若不看令牌会
-    睡满挂测试)。"""
+    CancelledError,不再发起第二次尝试。确定性写法(建议改②,评审):
+    失败桩在抛异常前置位令牌,time.sleep 桩成 pytest.fail——不看令牌
+    的坏实现立刻红,零时序依赖(原 1s 时序帽废弃)。"""
     token = CancelToken()
     calls = []
 
     def _always_reset():
         calls.append(1)
+        token.cancel()                  # 退避开始前令牌已置位
         raise urllib.error.URLError(ConnectionResetError("reset"))
 
-    threading.Timer(0.05, token.cancel).start()
-    t0 = time.monotonic()
+    monkeypatch.setattr(
+        "time.sleep",
+        lambda secs: pytest.fail("slept through backoff"))
     with pytest.raises(CancelledError):
         with_retries(_always_reset, what="t", retries=3,
                      token=token, log=logger)
     assert len(calls) == 1              # 退避中断后不再试
-    # 不看令牌的实现会在 2s 退避上睡满后才由循环头检查发现取消;真实现
-    # 立即醒(<0.05s 取消 + 余量)。给 1s 帽,CI 慢机也有足够裕度。
-    assert time.monotonic() - t0 < 1.0
 
 
 def test_with_retries_precancelled_token_never_starts():
@@ -242,11 +245,15 @@ def test_http_get_503_retries_three_attempts_with_warnings(caplog,
 
 
 def test_http_get_precancelled_token_no_request():
-    """变化③:令牌已取消 → CancelledError,一次请求都不发。"""
+    """变化③:令牌已取消 → CancelledError,一次请求都不发。
+    urlopen 桩成 pytest.fail(建议改④,评审):预检查一旦回归,坏实现
+    不会真联网、真睡满退避窗才红。"""
     token = CancelToken()
     token.cancel()
-    with pytest.raises(CancelledError):
-        Source._http_get("http://x/y", token=token)
+    with _patch_urlopen_side(lambda req, timeout=None: pytest.fail(
+            "precancelled token must not reach urlopen")):
+        with pytest.raises(CancelledError):
+            Source._http_get("http://x/y", token=token)
 
 
 def test_http_get_truncation_class_not_broken_by_message_edit():
@@ -300,19 +307,45 @@ def test_otx_fetch_retries_per_call_and_warns(tmp_path, monkeypatch, caplog):
     assert "otx" in warns[0].getMessage()
 
 
-def test_otx_fetch_cancel_during_backoff(tmp_path):
+def test_otx_fetch_cancel_during_backoff(tmp_path, monkeypatch):
     """otx._fetch:退避期间令牌取消 → CancelledError(变化③;token 由
-    download 分页循环透传,调用点 retries 取值不动)。"""
+    download 分页循环透传,调用点 retries 取值不动)。确定性写法
+    (建议改②,评审):失败桩抛异常前置位令牌,time.sleep 桩成
+    pytest.fail,零时序依赖(原 1s 时序帽废弃)。"""
+    src = _otx_source(tmp_path)
+    token = CancelToken()
+    calls = []
+
+    def _open(req, timeout=None):
+        calls.append(1)
+        token.cancel()
+        raise urllib.error.URLError(ConnectionResetError("reset"))
+
+    monkeypatch.setattr(
+        "time.sleep",
+        lambda secs: pytest.fail("slept through backoff"))
+    with _patch_urlopen_side(_open):
+        with pytest.raises(CancelledError):
+            src._fetch("http://x/y", {}, retries=3, token=token)
+    assert len(calls) == 1              # 退避中断后不再试
+
+
+def test_otx_download_propagates_cancel_from_fetch(tmp_path, monkeypatch):
+    """必须改①(评审):download 分页 try 的 except Exception 不得把
+    退避期间的 CancelledError 折成 RuntimeError(否则任务终态 failed、
+    进 1h 退避梯、连败 +1,而不是 _task_state 约定的 cancelled)。
+    确定性写法:令牌未预取消(预取消会让分页循环头先抛,坏实现下也绿),
+    urlopen 桩(公开名,#615 闸)在第一次请求抛可重试异常前置位令牌——
+    with_retries 进退避后 sleep_backoff 立刻醒,CancelledError 穿出
+    _fetch 进分页 try,断言 download 原样上抛。"""
+    monkeypatch.setenv("OTX_API_KEY", "k-test")
     src = _otx_source(tmp_path)
     token = CancelToken()
 
     def _open(req, timeout=None):
+        token.cancel()                  # 退避开始前用户已取消
         raise urllib.error.URLError(ConnectionResetError("reset"))
 
-    threading.Timer(0.05, token.cancel).start()
-    t0 = time.monotonic()
     with _patch_urlopen_side(_open):
         with pytest.raises(CancelledError):
-            src._fetch("http://x/y", {}, retries=3, token=token)
-    # 同上:不看令牌的实现会睡满 2s 退避;真实现立即醒。1s 帽同款。
-    assert time.monotonic() - t0 < 1.0
+            src.download(token=token)

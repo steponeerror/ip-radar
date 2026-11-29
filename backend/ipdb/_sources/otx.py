@@ -288,6 +288,11 @@ class OtxSource(Source):
 
                 page += 1
 
+            except CancelledError:
+                # 取消原样上抛(#497 评审必须改①):退避期间用户取消不能
+                # 折成 RuntimeError——折了任务终态是 failed、进 1h 退避梯、
+                # 连败 +1,而不是 _task_state 约定的 cancelled。
+                raise
             except Exception as e:
                 if first:
                     raise RuntimeError(
