@@ -21,6 +21,15 @@ from fastapi.testclient import TestClient
 
 
 @pytest.fixture(autouse=True)
+def _pin_data_dir(tmp_path, monkeypatch):
+    """#606 十写者显式化(取证 data_writes.md):本文件多条用例跑真
+    lifespan(_client 只打桩 _startup;init_auth_db 之外 _recover_ops_rounds
+    /_ensure_refresh_scheduler 照跑),ops 树/状态文件落点跟
+    IP_RADAR_DATA_DIR —— 显式钉 tmp,不依赖 conftest 兜底与 ambient。"""
+    monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path / "data"))
+
+
+@pytest.fixture(autouse=True)
 def _reset_manager():
     """Reset the shared UpdateManager before each test so tests are isolated.
 
@@ -129,14 +138,21 @@ def test_pause_resume_cancel_are_noop_without_batch(auth_env):
         assert c.post("/api/update-db/cancel").status_code == 200
 
 
-def test_update_source_known_returns_task_id(auth_env):
+def test_update_source_known_returns_task_id(monkeypatch, auth_env):
     """POST /api/sources/{name}/update on a known offline source returns a task id."""
     import main
+    from ipdb import _registry
     # Pick any enabled offline source known to the registry.
     offline = main._offline_enabled_names()
     if not offline:
         pytest.skip("no enabled offline sources in this environment")
     name = offline[0]
+    # #606 十写者显式化:真源真下载会用源对象自带的真路径写
+    # <backend>/data(本断言只验「返回 task id」);照同文件 e2e 的
+    # network-independent 口径把这条源的 download/rebuild 打成 no-op。
+    src = _registry.find_source(name)
+    monkeypatch.setattr(src, "download", lambda token=None: None)
+    monkeypatch.setattr(src, "rebuild", lambda: 0)
     with _client(admin=True) as c:
         r = c.post(f"/api/sources/{name}/update")
     assert r.status_code == 200
