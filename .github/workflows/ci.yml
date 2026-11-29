@@ -164,8 +164,8 @@ jobs:
     # 拖长。拆出后与 backend 并行;本 job 不在分支保护的必需检查里,结论不影响可合并。
     # needs frontend 同 backend:部分测试断言 frontend/dist 内容。
     # #557/#614:tests/core 的逐文件循环也搬进本档——backend 档改整目录合跑挡门后,
-    # 逐文件跑只剩排查用途(整目录才红时定位是哪个文件),不再是门,故 continue-on-error。
-    name: Backend — full suite in one process (reference only, not a gate)
+    # 逐文件跑只剩二分用途,不再是门,故 continue-on-error。
+    name: Backend — reference runs, not a gate (full suite one process + core per-file)
     needs: frontend
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -193,17 +193,34 @@ jobs:
       - name: Full suite in one process (reference only — flake tracking, do not gate)
         run: set -o pipefail && python -m pytest tests -q 2>&1 | tee "$RUNNER_TEMP/pytest-fullsuite.log"
         continue-on-error: true
-      # #557/#614:原 backend 档「Tests — core/ per-file」循环原样搬来(参考跑,不持门)。
-      # 逐文件各起一个进程,看不见跨文件污染;只用来在整目录红时定位到文件。
-      # 不带 || exit 1:排查面要跑完全部文件而不是第一个红就断,失败由整步
-      # continue-on-error 吸收,不影响可合并结论。
+      # #557/#614:backend 档的 core 逐文件循环搬进本档(参考跑,不持门)。
+      # 逐文件各起一个进程,看不见跨文件污染;用途是二分:整目录绿而这里红 =
+      # 该文件自身不自给自足;整目录红而这里全绿 = 跨文件污染(#17、#606 取证)。
+      # runner 的 run: 默认 bash -e,循环体里 pytest 一非零整步就中止,所以用
+      # failed 数组收红清单、循环跑完后统一写 job summary,有红再 exit 1
+      # (整步 continue-on-error 吸收,不影响可合并结论)。
       - name: Core per-file (reference only — triage for whole-dir reds)
         run: |
+          failed=()
           for f in tests/core/test_*.py; do
             echo "::group::$f"
-            python -m pytest "$f" -q
+            if ! python -m pytest "$f" -q; then
+              failed+=("$f")
+            fi
             echo "::endgroup::"
           done
+          if [ ${#failed[@]} -gt 0 ]; then
+            {
+              echo "## Core per-file red(参考跑,不持门): ${#failed[@]}"
+              echo
+              for f in "${failed[@]}"; do echo "- $f"; done
+              echo
+              echo "怎么读:整目录绿而这里红 = 该文件自身不自给自足;整目录红而这里全绿 = 跨文件污染。"
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::Core per-file red(参考跑,不持门): ${#failed[@]} 个文件红,清单见 job summary"
+            exit 1
+          fi
+          echo "## Core per-file(参考跑): all green" >> "$GITHUB_STEP_SUMMARY"
         continue-on-error: true
       # #304③:SKIP 计数可见性件——本身不持门(if: always + grep 宽容,无输出也不红);
       # 计数含全量跑内一切 skip(不止 docs 缺席),汇总行原文并列供人判成因。
@@ -263,7 +280,8 @@ jobs:
         env:
           OPS_ADD_PYTHON: ${{ env.pythonLocation }}/bin/python
   # ② backend_toplevel:backend/tests 顶层的测试文件(backend 档自 #557/#614 起对
-  #    tests/core 整目录合跑挡门,另有八个子目录;顶层 11 个文件此前只有不持门的全量参考跑会跑到。CI 实测
+  #    tests/core 整目录合跑挡门,另有七个子目录(含 core 共八个);顶层 11 个文件
+  #    此前只有不持门的全量参考跑会跑到。CI 实测
   #    249 过/2 跳,17 秒;下面的 glob 展开成 12 个文件=顶层 11 个加 #413 那一个,共 251 条,两条跳过=
   #    真模型 e2e 无凭证、判例 schema 无嵌套 docs 仓)。桥相关用例要 node + ops/node_modules;
   #    路由用例要 frontend/dist(与 backend job 同一份产物),故 needs frontend。
