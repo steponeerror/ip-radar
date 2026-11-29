@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from ipdb._sources._download import DownloadTruncated
 from ipdb._sources.threatfox import ThreatFoxSource
 
 # A realistic abuse.ch full.csv data row (space after comma, quoted fields),
@@ -326,7 +327,7 @@ class TestThreatFoxAuthExport:
             "urllib.request.urlopen",
             _fake_urlopen(b"PK" + b"x" * 498, [], content_length=1000))
         src = _make_source(tmp_path)
-        with pytest.raises(RuntimeError, match="truncated") as ei:
+        with pytest.raises(DownloadTruncated) as ei:
             src.download()
         assert _KEY not in str(ei.value)
         assert "***" in str(ei.value)
