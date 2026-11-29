@@ -56,7 +56,10 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[1]          # scripts/ -> 仓库根
 BACKEND_DIR = REPO_ROOT / "backend"                       # 代码 = 脚本所在仓(worktree)
 
-# 与 b3db5ee2 / _merge._assess_classification 同一的 verdict 优先级(旧规则冻结语义)
+# 与 b3db5ee2 / _types.VERDICT_PRECEDENCE 同一的 verdict 优先级(旧规则冻结语义)。
+# 本脚本模块级只许 stdlib(tests/core/test_fusion_replay_gate_import.py 钉
+# 「import 零副作用」,不能模块级 import 项目模块)→ 保留手抄;与真源的
+# 对拍 = tests/core/test_manual_contract.py::test_verdict_precedence_single_home(#515)。
 _PRECEDENCE = {"malicious": 0, "suspicious": 1, "benign": 2, "informational": 3}
 # 指控章语义口径(源筛选/组计数用;实现侧 live 口径从 _types 导入,见 main)
 _ACCUSING = frozenset({"malicious", "suspicious"})

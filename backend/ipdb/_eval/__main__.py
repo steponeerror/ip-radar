@@ -3,7 +3,7 @@
   python -m ipdb._eval <source>      # single-source verdict + report
   python -m ipdb._eval --rebuild     # rebuild the frozen benchmark corpus
   python -m ipdb._eval --all         # per-source verdict table (no ranking in v1)
-  python -m ipdb._eval --model       # fleet corroboration-contrast model + acceptance suite
+  python -m ipdb._eval --model       # corroboration-contrast model over all sources + acceptance suite
   python -m ipdb._eval --temporal    # λ_s prequential confirmation rate over model history (W1)
   python -m ipdb._eval --consensus-share  # 源可靠度试算(#544 C,只测量不持门)
   python -m ipdb._eval --sentinel <source>  # 物化生效性哨兵(Q18 §3.2, materialize_source.sh 2/3)
@@ -650,7 +650,7 @@ def main(argv=None):
     p.add_argument("--rebuild", action="store_true", help="rebuild frozen benchmark corpus")
     p.add_argument("--all", action="store_true", help="evaluate every source (no ranking in v1)")
     p.add_argument("--model", action="store_true",
-                   help="fleet corroboration-contrast model + acceptance suite")
+                   help="corroboration-contrast model over all sources + acceptance suite")
     p.add_argument("--audit", action="store_true",
                    help="lineage audit over persisted model history (advisory, B1)")
     p.add_argument("--keysets-dir", default=None, metavar="DIR",
@@ -713,7 +713,7 @@ def main(argv=None):
                    help="rir_delegated 数据面目录(缺省 <data_dir>/"
                         "rir_delegated; 滚动 cutoff 用, ADR 0017 §6)")
     p.add_argument("--demand", action="store_true",
-                   help="答案率探针:双队列(舰队语料+随机可路由)per-field "
+                   help="答案率探针:双队列(全部源语料+随机可路由)per-field "
                         "answer-rate(罗盘批 2026-10-10,discover Step 1 四输入之一)")
     p.add_argument("--readout", action="store_true",
                    help="月轮四层读数管线(§4.2/S26): 三件套资产构建+四层"

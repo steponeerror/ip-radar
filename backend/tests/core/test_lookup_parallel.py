@@ -34,10 +34,10 @@ def _fresh_parallel_state(monkeypatch):
     bp._fp_cache["entry"] = None
 
     def _reset_pool():
-        old = bp._LOOKUP_EXECUTOR
+        old = bp.LOOKUP_EXECUTOR
         if old is not None:
             old.shutdown(wait=False)   # S2:先关旧池线程再置 None,不留百来个空闲线程
-        bp._LOOKUP_EXECUTOR = None
+        bp.LOOKUP_EXECUTOR = None
 
     _reset_pool()
     yield
@@ -255,13 +255,13 @@ def test_switch_off_uses_original_path(monkeypatch):
     """总开关未设:_dedup_lookup 走原路径——线程池创建函数和预取函数
     一次都不被调(普通机零新增成本,#619 §3.1)。"""
     creations = {"n": 0}
-    orig = bp._lookup_executor
+    orig = bp.lookup_executor
 
     def counting(max_workers):
         creations["n"] += 1
         return orig(max_workers)
 
-    monkeypatch.setattr(bp, "_lookup_executor", counting)
+    monkeypatch.setattr(bp, "lookup_executor", counting)
     prefetches = {"n": 0}
 
     def counting_prefetch(ips, allowed, threads):
@@ -377,13 +377,13 @@ def test_threads_one_avoids_pool(monkeypatch, tmp_path):
     _install_fake_registry(monkeypatch, _CallLog(),
                            files=_mkfiles(tmp_path, dict.fromkeys(_NAMES, 8)))
     creations = {"n": 0}
-    orig = bp._lookup_executor
+    orig = bp.lookup_executor
 
     def counting(max_workers):
         creations["n"] += 1
         return orig(max_workers)
 
-    monkeypatch.setattr(bp, "_lookup_executor", counting)
+    monkeypatch.setattr(bp, "lookup_executor", counting)
     monkeypatch.setenv("IP_RADAR_DISK_CACHE_TIER", "1")
     monkeypatch.setenv("IPRADAR_LOOKUP_THREADS", "1")
     bp._dedup_lookup(["10.4.0.1"])
@@ -424,7 +424,7 @@ def test_runtime_error_falls_back_to_sequential(monkeypatch, tmp_path, caplog):
     def no_threads(max_workers):
         raise RuntimeError("can't start new thread")
 
-    monkeypatch.setattr(bp, "_lookup_executor", no_threads)
+    monkeypatch.setattr(bp, "lookup_executor", no_threads)
     ips = ["10.8.0.1", "10.8.0.2", "10.8.0.1"]   # 带重复:退回后去重/回填不变
     with caplog.at_level(logging.WARNING, logger="ipdb._batch_pool"):
         out = bp._dedup_lookup(ips)
@@ -470,9 +470,9 @@ class _FakePool:
 
 
 def _install_fake_pool(monkeypatch) -> _FakePool:
-    """替换 _lookup_executor 为「一调就记一笔」的假函数(不建真线程)。"""
+    """替换 lookup_executor 为「一调就记一笔」的假函数(不建真线程)。"""
     pool = _FakePool()
-    monkeypatch.setattr(bp, "_lookup_executor", lambda max_workers: pool)
+    monkeypatch.setattr(bp, "lookup_executor", lambda max_workers: pool)
     return pool
 
 
@@ -586,7 +586,7 @@ def test_adaptive_runtime_error_in_parallel_segment_falls_back(monkeypatch):
     def no_threads(max_workers):
         raise RuntimeError("can't start new thread")
 
-    monkeypatch.setattr(bp, "_lookup_executor", no_threads)
+    monkeypatch.setattr(bp, "lookup_executor", no_threads)
     ips = [f"10.25.0.{i}" for i in range(10)]
     out = bp._dedup_lookup(ips)
     assert [d["ip"] for d in out] == ips
@@ -675,7 +675,7 @@ def _install_submit_fail_pool(monkeypatch, fail_at: int):
                 pass
             return f
 
-    monkeypatch.setattr(bp, "_lookup_executor", lambda max_workers: _FailPool())
+    monkeypatch.setattr(bp, "lookup_executor", lambda max_workers: _FailPool())
     return futures
 
 
