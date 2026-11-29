@@ -95,6 +95,16 @@ class ClassificationAssessment:
 # 存档(informational)证人只展示不计分。
 _ACCUSING = frozenset({"malicious", "suspicious"})
 
+# 判定优先级全仓单一真源(#515,#510 评审遗留的三份手抄收口;#513 只对拍了
+# 前两份):malicious > suspicious > benign > informational,未知值按 99 兜底。
+# _merge._assess_classification 的组判定与 LookupResult.threat_summary 的顶层
+# 选角都 import 这一份;scripts/fusion_replay_gate.py 因「模块级只许 stdlib」
+# 约束(tests/core/test_fusion_replay_gate_import.py 钉)保留手抄,对拍测试在
+# tests/core/test_manual_contract.py(#515 起「只有一份」守卫 + 该份手抄对拍)。
+VERDICT_PRECEDENCE = {
+    "malicious": 0, "suspicious": 1, "benign": 2, "informational": 3,
+}
+
 
 @dataclass
 class LookupResult:
@@ -118,12 +128,11 @@ class LookupResult:
     org_name: Optional[MergedField] = None  # 注册组织名(per-IP 标量,rir_abuse 同 dump 扩展;≠ as_org 路由层组织;无证人 None 同缺席语义)
     asof: float | None = None             # F2/S37 时钟锚(epoch 秒):threat_summary 重融合按锚刻衰减;None = 墙钟(默认逐位不变)
 
-    # Verdict precedence for the fused top-level `threat` summary. Mirrors
-    # _merge._assess_classification's PRECEDENCE so both layers never disagree.
-    _VERDICT_PRECEDENCE = {"malicious": 0, "suspicious": 1, "benign": 2, "informational": 3}
-
     def threat_summary(self) -> dict:
-        """Fused single-view verdict: worst classification by precedence.
+        """Fused single-view verdict: the worst detected group's verdict by
+        precedence (module-level VERDICT_PRECEDENCE above; #515 收口后与组判定
+        同一份表). Top-level confidence is NOT the worst group's own score —
+        it is recomputed from the pooled accuser evidence (refusion below).
 
         One-line answer for downstream integrations (fail2ban action, Graylog
         lookup table, Wazuh script): verdict + confidence + detected types,
@@ -162,7 +171,7 @@ class LookupResult:
                      if d.get("verdict") in _ACCUSING),
                     now=_now))
         if detected:
-            worst = min(detected, key=lambda v: self._VERDICT_PRECEDENCE.get(v.verdict, 99))
+            worst = min(detected, key=lambda v: VERDICT_PRECEDENCE.get(v.verdict, 99))
             verdict = worst.verdict
             # 证据级重融合(spec 2026-10-04-refusion §3;共识 2026-10-04):顶层置信度不再是最坏组选角,而是把
             # 全部指控组(malicious/suspicious)的证人明细池化后重算 P(恶意) 后验——

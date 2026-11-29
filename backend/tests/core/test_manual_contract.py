@@ -5,9 +5,9 @@
 observed-data、graylog 顶层置信度写成「最差组选角」。本文件钉四条腿:
 
 1. 判定值集:两份 MANUAL 判定行「破折号夹住的取值段」反引号词集
-   == PRECEDENCE 全部键(真源 = backend/ipdb/_merge.py
-   _assess_classification 内的函数局部 dict,import 取不到,ast 解析;
-   只认取值段不数整行——同段解释文字里的 `informational` 提及不算数)。
+   == VERDICT_PRECEDENCE 全部键(唯一真源 = backend/ipdb/_types.py
+   VERDICT_PRECEDENCE,#515 收口,直接 import;只认取值段不数整行——
+   同段解释文字里的 `informational` 提及不算数)。
 2. 分类词表:两份 MANUAL 的「IntelMQ 词表/vocabulary」行反引号词集
    == ipdb._classification.CLASSIFICATION_TYPES(全集等值,多漏都红)。
 3. STIX 对象清单:backend/ipdb/_stix_export.py 实际构造的 stix2 对象
@@ -15,7 +15,7 @@ observed-data、graylog 顶层置信度写成「最差组选角」。本文件�
    手册没跟,先在构造侧红,清单更新后手册提及腿接着钉文档侧;
    两份 MANUAL 的 STIX 段逐类提到(按手册自己的叫法)且禁现
    observed-data。
-4. graylog README:verdict 行反引号词集 ⊇ PRECEDENCE 键;旧说法
+4. graylog README:verdict 行反引号词集 ⊇ VERDICT_PRECEDENCE 键;旧说法
    "worst classification by precedence" 禁现(顶层置信度是全部指控组
    证人明细池化重算的后验,_types.LookupResult.threat_summary
    2026-10-04 refusion;「最差组选角」只剩空池边界兜底)。
@@ -26,9 +26,11 @@ observed-data、graylog 顶层置信度写成「最差组选角」。本文件�
 """
 import ast
 import re
+import sys
 from pathlib import Path
 
 from ipdb._classification import CLASSIFICATION_TYPES
+from ipdb._types import VERDICT_PRECEDENCE
 
 REPO = Path(__file__).resolve().parents[3]  # 仓库根(先例 test_vocab_contract.py)
 
@@ -59,32 +61,11 @@ _STIX_MANUAL_MENTIONS = {
 }
 
 
-def _merge_precedence_keys() -> set[str]:
-    """PRECEDENCE 是 _assess_classification 的函数局部变量,import 不到,
-    ast 解析赋值节点取键集(_merge.py 内该名唯一)。"""
-    tree = ast.parse(MERGE_PY.read_text(encoding="utf-8"))
-    for node in ast.walk(tree):
-        if (isinstance(node, ast.Assign)
-                and any(isinstance(t, ast.Name) and t.id == "PRECEDENCE"
-                        for t in node.targets)
-                and isinstance(node.value, ast.Dict)):
-            keys = {k.value for k in node.value.keys}
-            assert len(keys) == len(node.value.keys), \
-                "backend/ipdb/_merge.py PRECEDENCE 出现重复键"
-            return keys
-    raise AssertionError(
-        "backend/ipdb/_merge.py 找不到 PRECEDENCE dict(判定值集真源漂了?"
-        "测试选择器要跟着改)")
-
-
-def _merge_precedence() -> dict:
-    """返回 _merge.py 里 PRECEDENCE 这份 dict 本体(键值都要)。"""
-    tree = ast.parse(MERGE_PY.read_text(encoding="utf-8"))
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Assign) \
-                and any(isinstance(t, ast.Name) and t.id == "PRECEDENCE" for t in node.targets):
-            return ast.literal_eval(node.value)
-    raise AssertionError("backend/ipdb/_merge.py 找不到 PRECEDENCE dict(判定值集真源漂了?)")
+def _precedence_keys() -> set[str]:
+    """判定值集唯一真源 = backend/ipdb/_types.py VERDICT_PRECEDENCE
+    (#515 收口后直接 import;#510 时代的 _merge.py 局部 dict ast 解析
+    已随收口删除)。"""
+    return set(VERDICT_PRECEDENCE)
 
 
 def _manual_section(text: str, header: str) -> str:
@@ -137,7 +118,7 @@ def _stix_paragraph(text: str, path: Path) -> str:
 # --- 1. 判定值集 ----------------------------------------------------------
 
 def test_manual_verdict_line_covers_all_precedence_values():
-    keys = _merge_precedence_keys()
+    keys = _precedence_keys()
     for path, header, phrase in (
             (MANUAL_EN, "### The verdict line", "fused verdict"),
             (MANUAL_ZH, "### 判定行", "融合判定")):
@@ -149,7 +130,7 @@ def test_manual_verdict_line_covers_all_precedence_values():
             f"{path.name}:{header} 判定行取值段 {sorted(listed)} ≠ "
             f"PRECEDENCE 键 {sorted(keys)}"
             f"(缺 {sorted(keys - listed)} / 多 {sorted(listed - keys)};"
-            "实现真源 backend/ipdb/_merge.py PRECEDENCE;informational "
+            "实现真源 backend/ipdb/_types.py VERDICT_PRECEDENCE;informational "
             "只在纯存档证据在场、无指控证据时出现)")
 
 
@@ -204,19 +185,55 @@ def test_stix_export_imports_match_object_types():
         f"加 Bundle {sorted(_STIX_OBJECT_TYPES | {'Bundle'})}(导入了没构造,或构造的没在这里导入)")
 
 
-def test_types_verdict_precedence_mirrors_merge_precedence():
-    """顶层 threat.verdict 用的是 backend/ipdb/_types.py 里手抄的一份
-    优先级表;这里钉它和 _merge.py 的 PRECEDENCE 键值都相等(#510 评审
-    建议 3c:三份手抄里至少这两份不许再各改各的)。"""
-    types_py = REPO / "backend/ipdb/_types.py"
-    found = [n for n in ast.walk(ast.parse(types_py.read_text(encoding="utf-8")))
+def test_verdict_precedence_single_home():
+    """判定优先级表唯一真身 = backend/ipdb/_types.py VERDICT_PRECEDENCE
+    (#515 收口,取代 #510 评审建议 3c 的「两份相等」对拍:表只剩一份,
+    相等性无从谈起,改钉「只有一份」)。三层守卫:
+    ① _merge.py 不再有局部 PRECEDENCE dict(ast 扫描,回抄即红——
+       组判定必须 import 真身);
+    ② backend/ipdb 正文里,四键优先级 dict 字面量只在 _types.py 出现
+       (文本级扫描,改名换形也逃不掉;测试文件自用不扫);
+    ③ scripts/fusion_replay_gate.py 的手抄(该脚本模块级只许 stdlib,
+       tests/core/test_fusion_replay_gate_import.py 钉这个约束,不能
+       import 真身)与真源键值仍相等——#513 给前两份加的同款对拍,
+       收口后只剩这一份 sanctioned 手抄要拍。"""
+    local = [n for n in ast.walk(ast.parse(MERGE_PY.read_text(encoding="utf-8")))
              if isinstance(n, ast.Assign)
-             and any(isinstance(t, ast.Name) and t.id == "_VERDICT_PRECEDENCE" for t in n.targets)]
-    assert len(found) == 1, "backend/ipdb/_types.py 找不到唯一的 _VERDICT_PRECEDENCE 赋值"
-    mirror = ast.literal_eval(found[0].value)
-    assert mirror == _merge_precedence(), (
-        f"_types.py 的 _VERDICT_PRECEDENCE {mirror} ≠ _merge.py 的 PRECEDENCE "
-        f"{_merge_precedence()}(两份手抄漂了)")
+             and any(isinstance(t, ast.Name) and t.id == "PRECEDENCE"
+                     for t in n.targets)]
+    assert not local, (
+        "backend/ipdb/_merge.py 又出现了局部 PRECEDENCE(#515 收口后判定"
+        "优先级唯一真身 = backend/ipdb/_types.py VERDICT_PRECEDENCE,"
+        "组判定请 import 它)")
+
+    literal = (r'"malicious"\s*:\s*0\s*,\s*"suspicious"\s*:\s*1'
+               r'\s*,\s*"benign"\s*:\s*2\s*,\s*"informational"\s*:\s*3')
+
+    def _literal_hits(root: Path) -> list[str]:
+        hits = []
+        for py in sorted(root.rglob("*.py")):
+            rel = py.relative_to(REPO).as_posix()
+            if ".venv" in py.parts or py.name.startswith("test_"):
+                continue
+            if re.search(literal, py.read_text(encoding="utf-8")):
+                hits.append(rel)
+        return hits
+
+    backend_hits = _literal_hits(REPO / "backend/ipdb")
+    assert backend_hits == ["backend/ipdb/_types.py"], (
+        f"判定优先级 dict 字面量出现在 {backend_hits},只许在 "
+        "backend/ipdb/_types.py(VERDICT_PRECEDENCE 单一真身,#515)")
+    scripts_hits = _literal_hits(REPO / "scripts")
+    assert scripts_hits == ["scripts/fusion_replay_gate.py"], (
+        f"scripts/ 下判定优先级手抄出现在 {scripts_hits},只许 "
+        "fusion_replay_gate.py(stdlib-only 约束下 sanctioned 的那份)")
+
+    sys.path.insert(0, str(REPO / "scripts"))
+    import fusion_replay_gate  # noqa: E402  (路径注入后函数内导入)
+    assert fusion_replay_gate._PRECEDENCE == VERDICT_PRECEDENCE, (
+        f"scripts/fusion_replay_gate.py 手抄 {fusion_replay_gate._PRECEDENCE} "
+        f"≠ 真源 backend/ipdb/_types.py VERDICT_PRECEDENCE "
+        f"{VERDICT_PRECEDENCE}(旧规则镜像漂了)")
 
 
 def test_manual_stix_sections_mention_every_object_type_and_no_observed_data():
@@ -246,10 +263,10 @@ def test_graylog_verdict_values_and_no_worst_pick_phrase():
     paren = re.search(r"\(([^()]*)\)\s*\|?\s*$", row)
     assert paren is not None, "graylog README Threat verdict 行的括号取值段漂了"
     backticked = set(re.findall(r"`([^`]+)`", paren.group(1)))
-    keys = _merge_precedence_keys()
+    keys = _precedence_keys()
     assert backticked == keys, (
         f"integrations/graylog/README.md verdict 行取值 {sorted(backticked)} ≠ "
-        f"{sorted(keys)}(实现真源 backend/ipdb/_merge.py PRECEDENCE 四值)")
+        f"{sorted(keys)}(实现真源 backend/ipdb/_types.py VERDICT_PRECEDENCE 四值)")
     assert not re.search(r"worst\s+classification\s+by\s+precedence", text,
                          re.IGNORECASE), (
         "graylog README 禁现旧说法 worst classification by precedence——"

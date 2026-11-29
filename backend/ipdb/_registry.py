@@ -37,6 +37,12 @@ from ._merge import (
 
 logger = logging.getLogger(__name__)
 
+# #515 观测入口拒绝的去重旁表(照 _scan 旁表 plens 的「查集合再副作用」写法):
+# 带 classification_type + 空裁决(弃权拼写)的记录每源每进程只告警一次。
+# 今天弃权源(rir_delegated/cloud_ranges/infra_services 家族)都不带分类类型,
+# 永不触发;这是对将来「带类型 + 空裁决」新源的可视化拒收。
+_verdictless_warned: set[str] = set()
+
 # 路径解析(data_dir/source_state/兄弟 db)唯一真源 = _paths(#406 折并):
 # 本模块在导入期对源发现/禁用态取一次快照(与折并前的落地时机相同,
 # 9b 起该快照发生在 build_default_registry() 里,时机不变),
@@ -893,17 +899,32 @@ class Registry:
                 # 因此零漂移;未来源若 per-row r≠attr 且带 classification_type,
                 # 将被表静默覆盖,须先扩 _calibrated 语义再引入。
                 # 优先序本体在 _merge.effective_reliability docstring(#317)。
-                observations.append(to_observation(
-                    source.name, item,
-                    classification_type=item["classification_type"],
-                    # 缺键兑底 malicious = 旧快照兼容(重建前的存量无此键);
-                    # 显式 ""(弃权拼写)已由 Evidence.to_dict 特判保留,
-                    # 读回按 "" 处理不兑底(R17A-1)。
-                    verdict=item.get("verdict", "malicious"),
-                    reliability=effective_reliability(
-                        source.name,
-                        payload_r=item.get("reliability"),
-                        attr_r=getattr(source, "reliability", None))))
+                # #515 观测入口:带类型 + 空裁决(弃权拼写 R17A-1)的记录不进
+                # 观测——组判定 min(..., key=VERDICT_PRECEDENCE.get(v, 99)) 会
+                # 因 99 兕底落到 sorted()[0] 的集合序歧义,顶层判定可能出空串;
+                # 拒收 + 每源每进程一条 WARNING(_verdictless_warned 旁表)。
+                # 弃权源今天都不带类型,零漂移;将来新源这样写 = 入口先红。
+                verdict = item.get("verdict", "malicious")
+                if verdict:
+                    observations.append(to_observation(
+                        source.name, item,
+                        classification_type=item["classification_type"],
+                        # 缺键兑底 malicious = 旧快照兼容(重建前的存量无此键);
+                        # 显式 ""(弃权拼写)已由 Evidence.to_dict 特判保留,
+                        # 读回按 "" 处理不兑底(R17A-1)——但带了分类类型的
+                        # 空裁决在上面的入口检查就被拒了,进不到这里。
+                        verdict=verdict,
+                        reliability=effective_reliability(
+                            source.name,
+                            payload_r=item.get("reliability"),
+                            attr_r=getattr(source, "reliability", None))))
+                elif source.name not in _verdictless_warned:
+                    _verdictless_warned.add(source.name)
+                    logger.warning(
+                        f"source {source.name}: record with classification_type "
+                        f"{item['classification_type']!r} but empty verdict "
+                        "rejected at the observation entry (#515); declare a "
+                        "verdict or drop classification_type")
             native_types = item.get("_native_types") or {}
             for akey in ASSET_SLOTS:            # schema-driven, was _ASSET_KEYS
                 if akey in item:

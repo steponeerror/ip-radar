@@ -17,6 +17,7 @@ def _parse_net(cidr: str) -> ipaddress.IPv4Network | ipaddress.IPv6Network:
 from ._types import (
     SourceAttribution, MergedField,
     EvidenceObservation, ClassificationAssessment,
+    VERDICT_PRECEDENCE,
     _ACCUSING,
 )
 from . import _logodds as _lo
@@ -287,14 +288,17 @@ def _assess_classification(
     obs = group
     ctype = obs[0].classification_type
 
-    # Deterministic verdict precedence: malicious > suspicious > benign > informational.
-    # Replaces silent obs[0].verdict first-wins.
-    PRECEDENCE = {"malicious": 0, "suspicious": 1, "benign": 2, "informational": 3}
+    # Deterministic verdict precedence (malicious > suspicious > benign >
+    # informational). Replaces silent obs[0].verdict first-wins. 表的唯一真身
+    # = _types.VERDICT_PRECEDENCE(#515 收口,#510 评审遗留;勿回抄字面量,
+    # tests/core/test_manual_contract.py 的「只有一份」守卫会红)。
     distinct_verdicts = {o.verdict for o in obs}
-    verdict = min(distinct_verdicts, key=lambda v: PRECEDENCE.get(v, 99))
-    if verdict not in PRECEDENCE:
+    verdict = min(distinct_verdicts, key=lambda v: VERDICT_PRECEDENCE.get(v, 99))
+    if verdict not in VERDICT_PRECEDENCE:
         # All verdicts unknown: min() over ties is set-iteration-order dependent
         # (process-nondeterministic), so fall back to sorted order for determinism.
+        # 入口已拒(_registry.ingest,#515:带 classification_type + 空裁决的
+        # 记录不进观测),这里只是兜底,防御留着。
         verdict = sorted(distinct_verdicts)[0]
     # log-odds 后验(spec 2026-08-29 §3.1/§3.2):每源独立按自己的
     # first_seen 衰减;同源多观测不复合(重复广播只计最强单条断言,
