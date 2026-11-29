@@ -287,10 +287,12 @@ class TokenSetIn(BaseModel):
 
 class OpsRoundIn(BaseModel):
     """POST /api/ops/rounds 入参（P2，票 #134）。type 闭集 {health, discover}
-    与 input 非空在 handler 校验（422；闭集真源 = agent.mjs KWS，桥不复制
-    九词/轮次闭集常量，防双源漂移）。"""
+    在 handler 校验（422；闭集真源 = agent.mjs KWS，桥不复制
+    九词/轮次闭集常量，防双源漂移）。#558 切桥：input 转可选并忽略——新引擎
+    提示词自含基准面，不收输入文本，发现轮输入框已下线；字段保留（接口形状
+    不变，旧前端先发/新前端不发都不报错）。"""
     type: str
-    input: str
+    input: str | None = None
 
 
 class OpsPackageOut(_Out):
