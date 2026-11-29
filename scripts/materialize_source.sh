@@ -66,10 +66,10 @@ DRIVER='
 import sys
 from ipdb import _registry as reg
 name = sys.argv[1]
-src = next((x for x in reg._sources if x.name == name), None)
+src = next((x for x in reg.sources() if x.name == name), None)
 if src is None:
     sys.exit("unknown source: " + name + " (known: "
-             + ", ".join(sorted(x.name for x in reg._sources)) + ")")
+             + ", ".join(sorted(x.name for x in reg.sources())) + ")")
 print("source: " + name
       + " category=" + str(getattr(src, "category", "?"))
       + " raw=" + str(src._path))

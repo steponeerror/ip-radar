@@ -1,0 +1,183 @@
+// health-probe-chain.test.mjs — v2 唯一从 PROBE 起跑跑到 CLOSE 的全链测试(#607 票 A;
+// 设计稿 §2.1:删 golden-health-parity 前必须先补的洞——health-e2e/cron-launchers 都
+// --from-phase TRIAGE,01/02 前置工件是手种的)。世界=golden-health-parity 同构桩
+// (curl 桩/py-matrix 桩/fixture 判例树/抑制规则,三段桩字面量抄自 golden/cases.json,
+// 见下方 CASE 注;票 C 删 golden/ 后本件字面量即真源),唯两处不同:
+// ①锚巡检桩不 import pipeline-core/anchor-mirror.mjs(票 C 随 golden 面删),测试里自带
+//   小锚表(字面量,3 锚:2 clean + 1 reserved,行键与 anchors.py anchor_sweep 同词面);
+// ②只跑新引擎 run-health.mjs 子进程,不对拍旧引擎、不 import pipeline.mjs(票 C 删旧面后
+//   本测即全链真源)。断言:退出码 0;01-*/02-* 工件存在且形状对(名=artifacts.mjs 单源,
+//   形=golden 断言同面,桩字面量已抄入本件);gates.json 十门全闭;09-budget.json 存在。
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { execFile as execFileCb } from "node:child_process";
+import { promisify } from "node:util";
+
+const execFile = promisify(execFileCb);
+const V2 = path.resolve(import.meta.dirname, "..");
+// 三段桩字面量(CASE),抄自 pipeline-core/golden/cases.json 的 pipeline_health_full_faux 例
+// (stubs.curl_age_days / stubs.matrix / pipeline.rules 三段,2026-11-29 抄录,#607 票 A
+// 评审必须改 3:原先模块装载时读 golden 文件,票 C 删 golden/ 后会在 import 阶段死;
+// 抄录后本件不再 import golden 目录——票 C 删 golden 前 golden 仍是语义真源,本测红=逼同步)
+const CASE = {
+  stubs: {
+    curl_age_days: [
+      { match: "cinsscore", days: 220 },
+      { match: "binarydefense", days: 210 },
+      { match: "dshield", days: 200 },
+      { match: "*", days: 30 },
+    ],
+    matrix: {
+      exit_code: 0,
+      counts: { violation: 0, pending: 0, agreement: 4 },
+      layers: {
+        truth: { status: "OK", members: 4, sampled: 4, notes: [] },
+        infra: { status: "OK", members: 8, sampled: 8, notes: [] },
+      },
+      buckets: { violation: [], pending: [], agreement: [] },
+    },
+  },
+  pipeline: {
+    rules: {
+      version: 1,
+      rules: [
+        {
+          id: "R1", adopted: "2026-10-24", adopted_via: "item-fixture",
+          match: { bucket: "frozen", url_shape: "*dshield.org*" },
+          action: "suppress", note: "fixture:dshield 冻结读数为已知探测伪迹", review_at: "2027-01-24",
+        },
+      ],
+    },
+  },
+};
+const ROUND = "2026-06-01-0400-health"; // 健康例原字面(golden 同字面,#208 T2)
+const FIXTURES = path.resolve(V2, "..", "pipeline-core", "fixtures", "pipeline");
+const LIBSH = path.resolve(V2, "..", "pipeline-core", "lib.sh");
+
+// 自带小锚表(票 A 摆脱 anchor-mirror 依赖;真源仍是 backend/ipdb/_eval/anchors.py,
+// 全集对拍哨归 selftest.sh §14——本测只钉「锚巡检步在新引擎里接得通」)
+const LOCAL_ANCHORS = [["8.8.8.8", "clean"], ["9.9.9.9", "clean"], ["10.0.0.1", "reserved"]];
+// 行键与 G_ANCHOR_SWEEP 门机检面同词面(ip/expect/ok/reason/verdict/confidence/accusers/conflict)
+const anchorRow = (ip, expect) => ({ ip, expect, ok: true, reason: null, verdict: "benign", confidence: 0, accusers: [], conflict: false });
+
+// fixture 判例树(golden-health-parity writePrecedents 同源:A 命中检索词;B 闭集负例载体)
+const PREC_A = "2026-06-01-golden-aggregator.md";
+const writePrecedents = (dir) => {
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, PREC_A),
+    `---\nid: 2026-06-01-golden-aggregator\ndate: 2026-06-01\nsubject: fixture — 聚合器候选必须实测排他率\ncontext: >\n  聚合器形状候选,上游映射推断重叠不可信,\n  排他率必须实测(冻结门线外另议)。\nhuman_ruling: >\n  实测排他率 50.0%,推翻 REJECT,立项。\nreward:\n  hard_gates:\n    exclusive_rate: "50.0%"\n  ruling_agreement: overruled\n---\n\n正文检索词:聚合器 排他率 回声 冻结 违例。\n`);
+  fs.writeFileSync(path.join(dir, "2026-06-02-golden-matrix-nolayer.md"),
+    `---\nid: 2026-06-02-golden-matrix-nolayer\ndate: 2026-06-02\nsubject: fixture — 语义矩阵 NO-LAYER 层读数约定\ncontext: >\n  truth 层无取样资产时读数记 NO-LAYER,\n  摘要员如实提及不计入异常。\nhuman_ruling: >\n  认可约定。\nreward:\n  hard_gates: {}\n  ruling_agreement: agreed\n---\n\n正文:语义矩阵 NO-LAYER 层读数约定(零检索词命中样本)。\n`);
+  fs.writeFileSync(path.join(dir, "_schema.md"), "schema 说明(注入排除面)。\n");
+};
+
+// stub 脚本(golden-health-parity stubCurl/stubPy 同型:CLI 边界替身,零网络)
+const stubCurl = (rules) => `#!/usr/bin/env bash
+url="\${@: -1}"
+d=180; s=0
+case "$url" in
+${rules.map((r) => `  *${r.match}*) d=${r.days ?? 180}; s=${r.status ?? 0} ;;`).join("\n")}
+esac
+if (( s >= 400 )); then
+  printf 'HTTP/1.1 %s stub\\r\\nContent-Length: 0\\r\\n\\r\\n' "$s"
+  exit 0
+fi
+printf 'HTTP/1.1 200 OK\\r\\nLast-Modified: %s\\r\\nContent-Length: 4\\r\\n\\r\\n' \\
+  "$(date -u -d "@$(( $(date +%s) - d * 86400 - 600 ))" '+%a, %d %b %Y %H:%M:%S GMT')"
+exit 0
+`;
+const stubPy = (matrix) => `#!/usr/bin/env bash
+SWEEP_OK='${JSON.stringify({ kind: "anchor_sweep", anchors: LOCAL_ANCHORS, n_total: LOCAL_ANCHORS.length, n_fail: 0, failures: [],
+  results: LOCAL_ANCHORS.map(([ip, expect]) => anchorRow(ip, expect)) }).replace(/'/g, "'\\''")}'
+case " $* " in
+  *--anchor-sweep*) printf '%s\\n' "$SWEEP_OK" ;;
+  *) printf '%s\\n' '${JSON.stringify(matrix).replace(/'/g, "'\\''")}' ;;
+esac
+`;
+
+// 十门名单(门契约逐字面自 gates.mjs GATE_SEQUENCE 的注册键序;此处手抄字面 = 对独立
+// 全链测试零引擎 import 红线的取舍:门序漂移由 tests/gate-contract.test.mjs 钉,本测
+// 只钉「这些门在真跑里全闭」。若 gate-contract 红而本测绿,以 gate-contract 为准查门面)
+const TEN_GATES = ["G_PROBE", "G_VERIFY", "G_TRIAGE", "G_DISPATCH", "G_DEEP", "G_ITEMIZE", "G_SYNTH", "G_ANCHOR_SWEEP", "G_RETRO", "G_CLOSE"];
+
+test("v2 全链 PROBE→CLOSE(run-health.mjs 子进程):工件形状/gates 十门全闭/09-budget", async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "v2-probe-chain-"));
+  try {
+    const docsRoot = path.join(tmp, "docs");
+    const ops = path.join(docsRoot, "ops");
+    writePrecedents(path.join(ops, "precedents"));
+    fs.mkdirSync(path.join(ops, "rules"), { recursive: true });
+    fs.writeFileSync(path.join(ops, "rules", "suppressions.json"), JSON.stringify(CASE.pipeline.rules, null, 2) + "\n");
+    const stubDir = path.join(tmp, "stubs");
+    fs.mkdirSync(stubDir, { recursive: true });
+    const writeStub = (name, text) => { const p = path.join(stubDir, name); fs.writeFileSync(p, text); fs.chmodSync(p, 0o755); };
+    writeStub("curl", stubCurl(CASE.stubs.curl_age_days));
+    writeStub("py-matrix", stubPy(CASE.stubs.matrix));
+    const env = {
+      ...process.env,
+      DOCS_ROOT: docsRoot, PRECEDENTS_DIR: path.join(ops, "precedents"), LEDGER_FILE: path.join(ops, "ledger.md"),
+      PATH: `${stubDir}:${process.env.PATH}`, OPS_EVAL_PY: path.join(stubDir, "py-matrix"), OPS_SWEEP_DRY_RUN: "1",
+    };
+    // 全链子进程(缺省 PROBE 起;faux fixtures 显式;真 lib.sh extract_feed_urls 吃真 feeds.txt)
+    const { stdout } = await execFile(process.execPath,
+      [path.join(V2, "run-health.mjs"), ROUND, "--fixtures", FIXTURES, "--db", path.join(tmp, "v2.sqlite")],
+      { env, maxBuffer: 32 * 1024 * 1024, cwd: path.resolve(V2, "..", "..") });
+    const envelope = JSON.parse(stdout.trim().split("\n").filter((l) => l.startsWith("{")).pop());
+    assert.equal(envelope.ok, true, `v2 全链应终态 ok(失败面可读):${JSON.stringify(envelope.error ?? envelope).slice(0, 400)}`);
+
+    const dir = path.join(ops, "rounds", ROUND);
+    const list = fs.readdirSync(dir);
+    // 01-*:PROBE 两工件存在且形状对(名=artifacts.mjs 单源;断言面=golden 同面,桩字面量抄入本件)
+    const probeSummary = JSON.parse(fs.readFileSync(path.join(dir, "01-probe-summary.json"), "utf8"));
+    assert.ok(probeSummary.urls_n >= 30, `urls_n=${probeSummary.urls_n} ≥30(真 feeds.txt 清单)`);
+    assert.ok(probeSummary.attempted_n >= 30);
+    assert.equal(probeSummary.flags.length, 3, `冻结旗标 3 条(curl 桩 cinsscore/binarydefense/dshield 220/210/200 天)`);
+    assert.equal(probeSummary.buckets.frozen, 3);
+    assert.equal(probeSummary.matrix.ok, true);
+    assert.equal(probeSummary.matrix.exit_code, 0);
+    const probeMatrix = JSON.parse(fs.readFileSync(path.join(dir, "01-probe-matrix.json"), "utf8"));
+    assert.equal(probeMatrix.exit_code, 0);
+    assert.equal(probeMatrix.counts.violation, 0);
+    assert.ok("layers" in probeMatrix && "buckets" in probeMatrix, "matrix 工件带 layers/buckets 面");
+    assert.ok(fs.existsSync(path.join(dir, "01-probe-freshness.tsv")), "01-probe-freshness.tsv 落件");
+    // 02-*:VERIFY 三工件(survivors/suppressed/rules 快照)
+    const survivors = JSON.parse(fs.readFileSync(path.join(dir, "02-verify-survivors.json"), "utf8"));
+    assert.equal(survivors.survivors.length, 2, `幸存 2(cinsscore/binarydefense)`);
+    const suppressed = JSON.parse(fs.readFileSync(path.join(dir, "02-verify-suppressed.json"), "utf8"));
+    assert.equal(suppressed.suppressed[0].rule_id, "R1", `dshield 被 fixture R1 抑制`);
+    assert.ok(fs.existsSync(path.join(dir, "02-verify-rules.json")), "02-verify-rules.json 轮次时点规则快照落件");
+    // gates.json:十门全闭
+    const gates = JSON.parse(fs.readFileSync(path.join(dir, "gates.json"), "utf8"));
+    assert.equal(gates.round_id, ROUND);
+    const got = gates.records.map((r) => r.name);
+    assert.deepEqual([...new Set(got)].sort(), [...TEN_GATES].sort(), `门记录应十门齐:实得 ${got.join(",")}`);
+    assert.equal(gates.records.length, TEN_GATES.length, "每门恰一记录(无旁路/无重评)");
+    for (const r of gates.records) assert.equal(r.pass, true, `门 ${r.name} 应闭:reason=${r.reason}`);
+    // 09-budget.json 存在且形状对(env 面=健康轮七旋钮;readings 在场)
+    const budget = JSON.parse(fs.readFileSync(path.join(dir, "09-budget.json"), "utf8"));
+    assert.equal(budget.round_id, ROUND);
+    for (const k of ["OPS_PIPELINE_MAX_MODEL_CALLS", "OPS_PIPELINE_TOKEN_BUDGET", "OPS_PIPELINE_WALL_CLOCK_S",
+      "OPS_PIPELINE_SPEND_CAP_CNY", "OPS_PIPELINE_MONTHLY_CAP_CNY", "OPS_PIPELINE_DUP_CALL_LIMIT"])
+      assert.ok(Number.isFinite(budget.env[k]), `budget.env.${k} 在场`);
+    assert.ok(budget.readings.usage && Number.isFinite(budget.readings.usage.totalTokens) && Number.isFinite(budget.readings.usage.cost)
+      && Number.isFinite(budget.readings.model_calls) && Number.isFinite(budget.readings.wall_s)
+      && Array.isArray(budget.readings.dup_top3), "budget.readings 形状(usage/model_calls/wall_s/dup_top3)——G_CLOSE 同面");
+    // 下游能吃:05/06/07/08 工件全在(全链产面;单件形状由对应门机检,此处钉「存在」)
+    for (const f of ["03-triage-hypotheses.json", "04-dispatch-bundles.json", "05-deep-verdicts.json",
+      "06-itemize-manifest.json", "07-synth-report.md", "08-anchor-sweep.json"])
+      assert.ok(fs.existsSync(path.join(dir, f)), `全链工件 ${f} 落件`);
+    // 锚巡检走的是测试自带小锚表(3 锚全集投影)
+    const sweep = JSON.parse(fs.readFileSync(path.join(dir, "08-anchor-sweep.json"), "utf8"));
+    assert.equal(sweep.results.length, 3);
+    assert.deepEqual(sweep.anchors, LOCAL_ANCHORS);
+    // 信封相位序列含 ANCHOR_SWEEP done + finding 出口留痕(dry-run 零外发)
+    const stageNames = envelope.pipeline.stages.map((s) => s.name);
+    assert.ok(stageNames.includes("ANCHOR_SWEEP"), `信封相位含 ANCHOR_SWEEP:${stageNames.join(",")}`);
+    assert.ok(envelope.pipeline.finding_exits, "finding 出口信封留痕在场(G_CLOSE #184 机检同面)");
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

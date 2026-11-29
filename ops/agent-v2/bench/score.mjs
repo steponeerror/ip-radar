@@ -300,7 +300,7 @@ def same_host(lit, host):
         return True
     return host in GITHUB and lit in GITHUB
 out = {}
-for s in _registry._sources:
+for s in _registry.sources():
     cls = s if isinstance(s, type) else type(s)
     try:
         src = inspect.getsource(sys.modules[cls.__module__])
