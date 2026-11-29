@@ -177,6 +177,7 @@ def test_explicit_off_still_opt_out(tmp_path):
 
 
 def test_incident_sources_declare_filter():
+    from ipdb._sources.ciarm import CiarmSource
     from ipdb._sources.cps_collected_iocs import CpsCollectedIocsSource
     from ipdb._sources.dataplane import DataplaneSource
     from ipdb._sources.gorkemgun_sgb_blocklist import GorkemgunSgbBlocklistSource
@@ -188,14 +189,17 @@ def test_incident_sources_declare_filter():
     from ipdb._sources.ziyadnz import ZiyadnzSource
     for cls in (MyipMsSource, ZiyadnzSource, CpsCollectedIocsSource,
                 TweetFeedSource, DataplaneSource, ReportedIPSource,
-                GorkemgunSgbBlocklistSource, OtxSource, NerdMedConfSource):
+                GorkemgunSgbBlocklistSource, OtxSource, NerdMedConfSource,
+                CiarmSource):
         assert cls.infra_noise_filter is True, cls.__name__
 
 
 def test_declarer_roster_is_exactly_the_incident_sources(tmp_path):
-    """开关打开面 = 恰好这十个事故源(#514 评审建议立,#531 起其余 61 源
-    显式 False 钉行为不变):哪个源没过评审就打开开关(多出一个名字)、
-    或十个里哪个声明被删,都在这里红。新增事故源接入时同步改这里。"""
+    """开关打开面 = 恰好这十一个源:十个事故源(#514 评审建议立,#531 起
+    其余存量源显式 False 钉行为不变)+ ciarm(#641,2026-11-29 预防性
+    翻开——当日实测名单 ∩ curated = 0,不是事故源):哪个源没过评审就
+    打开开关(多出一个名字)、或十一个里哪个声明被删,都在这里红。新增
+    事故源接入或翻开存量源时同步改这里。"""
     import ipdb._registry as reg
 
     got = {s.name for s in reg._discover_sources(tmp_path)
@@ -204,7 +208,7 @@ def test_declarer_roster_is_exactly_the_incident_sources(tmp_path):
         "myip_ms", "ziyadnz", "cps_collected_iocs",
         "tweetfeed", "dataplane", "honeypot_fyi",
         "reportedip", "gorkemgun_sgb_blocklist", "otx",
-        "nerd_medconf",
+        "nerd_medconf", "ciarm",
     }
 
 

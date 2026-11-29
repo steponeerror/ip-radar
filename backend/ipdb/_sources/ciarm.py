@@ -2,8 +2,15 @@
 
 CINS Score (cinsscore.com) publishes a passive-reputation list of IPs
 observed attacking across a distributed sensor network; the BadGuys list
-flags IPs with a high attack-reputation score. Plain IP list, no auth,
-daily cadence.
+flags IPs with a high attack-reputation score. Plain IP list, no auth.
+Not a fixed daily snapshot: a rolling 15,000-entry list with heavy churn
+(measured 2026-11-29, two snapshots ~15h apart shared only 9,244 entries
+— ~38% turnover; repo refetches every 12h, so the local copy always lags
+the upstream list).
+
+License note (2026-11-29): 主页称作为对社区的回馈免费共享("to give back
+to the community by sharing valuable threat intelligence");未见明示许可
+条款(FAQ 404,2026-11-29 核)。
 
   https://cinsscore.com/list/ci-badguys.txt
 """
@@ -21,4 +28,5 @@ class CiarmSource(IpListSource):
     stale_days = 1
     reliability = 0.60
     authoritative_for = ()
-    infra_noise_filter = False         # 显式关:存量源行为不变(#531;基类默认已翻 True)
+    infra_noise_filter = True          # 2026-11-29 翻开(#641);当日实测名单 ∩ curated = 0,落库字节不变,故不 bump HARVEST_REV(先例 #450/#514/#439,见 _lmdb.py HARVEST_REV 注)
+    provenance_tier = "B"              # 社区传感器名单(#641:显式写出基类默认值)

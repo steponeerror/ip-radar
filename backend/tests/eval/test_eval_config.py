@@ -38,6 +38,7 @@ def test_republishes_closure_covers_production_anchors():
         "x4bnet_vpn": ("protonvpn",),
         "danmeuk_tor": ("tor_exits",),
         "firehol": ("greensnow",),
+        "ziyadnz": ("ciarm",),   # #641(2026-11-29):ziyadnz 整份照搬 CINS Army
     }
     assert lo.LINEAGE_ANCHORS == expected     # 声明面冻结(mutation ① 钉)
     for target, anchors in lo.LINEAGE_ANCHORS.items():
