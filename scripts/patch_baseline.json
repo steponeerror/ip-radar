@@ -1,7 +1,7 @@
 {
-  "total": 193,
+  "total": 196,
   "by_form": {
-    "monkeypatch_setattr_obj": 124,
+    "monkeypatch_setattr_obj": 127,
     "monkeypatch_setattr_str": 9,
     "patch": 60
   },
@@ -39,7 +39,7 @@
     "bp._POOL_EPOCH_FP": 2,
     "bp._cached_lookup": 1,
     "bp._epoch_fingerprint": 2,
-    "bp._lookup_executor": 3,
+    "bp._lookup_executor": 6,
     "bp._prefetch": 2,
     "bp._work_chunk": 1,
     "dt._biggest_v4_db_file": 2,
@@ -91,5 +91,5 @@
     "distinct_targets": 60,
     "caliber": "docs/reviews/2026-11-25-architecture-review-round4/verify/scripts/q4_patch_audit2.py 同树实跑(只数 monkeypatch.setattr 两种写法,正则口径),对照用不入闸"
   },
-  "updated": "#615 2026-11-29 于 origin/master 9f9cde1e 由 scripts/check_patch_baseline.py 自数"
+  "updated": "#615 2026-11-29 于 origin/master 9f9cde1e 由 scripts/check_patch_baseline.py 自数;同日重切于 master 4e36dbd8:#624(PR #626)在闸装好之前合入,带来 3 处新的 bp._lookup_executor 补丁(tests/core/test_lookup_parallel.py),基线如实抬到当前读数,此后只降不升;这 3 处记在 #633 待改走公开接口"
 }
