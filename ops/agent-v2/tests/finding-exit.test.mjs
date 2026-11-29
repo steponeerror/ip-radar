@@ -1,0 +1,145 @@
+// finding-exit.test.mjs — finding 出口三件套共享模块单元(#607 票 A;设计稿 §2.2 首行:
+// 被测代码 v2 生产仍在用 steps.mjs:17 RETRO/ANCHOR_SWEEP 面、v2 测试此前零引用)。
+// 钉的规矩(sp:293/:304/:318/:347/:400/:448 对应旧用例的规矩,不带 v1 编排脚手架):
+// ①parseFindings 三形(合法行投影/坏行整桌拒/n_fail≠回算拒);②issue 稿与 lark 稿字段;
+// ③dry-run 零外发(OPS_SWEEP_DRY_RUN=1);④GH/飞书任一失败不炸轮、留痕;
+// ⑤OPS_GH_REPO 透传落 --repo argv(#348);⑥skip 留痕(findings=0/replay/降级)。
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+const HERE = import.meta.dirname;
+const { parseFindings, findingIssueDraft, findingLarkDraft, runFindingExits } =
+  await import(path.join(HERE, "../../pipeline-core/pipeline/finding-exit.mjs"));
+
+const goodRow = (ip = "185.220.101.1") => ({ ip, expect: "tor", ok: false, reason: "stub", verdict: "malicious", confidence: 0.9, accusers: ["cins"], conflict: false });
+
+// ① parseFindings:合法 finding 行投影 + 冲突行 conflict 留痕;ok=true 的行不投影
+test("parseFindings:指控行投影,ok 行与 conflict 字段各归各位", () => {
+  const d = { anchors: [["8.8.8.8", "clean"]], results: [goodRow(), { ip: "8.8.8.8", expect: "clean", ok: true, reason: null, verdict: "benign", confidence: 0, accusers: [], conflict: false },
+    { ...goodRow("9.9.9.9"), conflict: true }], n_fail: 2 };
+  const r = parseFindings(d);
+  assert.equal(r.ok, true);
+  assert.deepEqual(r.findings.map((f) => f.ip), ["185.220.101.1", "9.9.9.9"]);
+  assert.equal(r.findings[1].conflict, true, "conflict=true 投影(#188 benign② 留痕面)");
+  assert.equal(r.findings[0].conflict, false);
+});
+
+test("parseFindings:坏行形状/n_fail 计数不符 → ok:false(出口不动作,宁少算)", () => {
+  const badRow = { ...goodRow(), confidence: "high" }; // confidence 非数字
+  assert.equal(parseFindings({ results: [badRow] }).ok, false);
+  assert.match(parseFindings({ results: [badRow] }).reason, /形状非法/);
+  const mismatch = { results: [goodRow()], n_fail: 2 }; // 声称 2 实回算 1
+  const r = parseFindings(mismatch);
+  assert.equal(r.ok, false);
+  assert.match(r.reason, /n_fail=2≠finding 回算 1/);
+});
+
+// ② 两稿字段(纯函数直钉)
+test("findingIssueDraft:标题/needs-triage 标签/锚期望对照/证据指针四件齐", () => {
+  const f = goodRow();
+  const d = findingIssueDraft({ roundId: "2026-06-01-0400-health", findings: [f], nTotal: 33 });
+  assert.match(d.title, /\[anchor-sweep\] 1 finding\(2026-06-01-0400-health\)/);
+  assert.deepEqual(d.labels, ["needs-triage"]);
+  assert.match(d.body, /185\.220\.101\.1\(expect=tor\):实得 verdict=malicious confidence=0\.9 指控源=cins/);
+  assert.match(d.body, /ops\/rounds\/2026-06-01-0400-health\/08-anchor-sweep\.json/);
+  assert.match(d.body, /出口永不|禁自动调权|needs-triage 人裁终局/);
+});
+
+test("findingLarkDraft:大白话三段骨架+verdict_conflict 展开(#383 双面律)", () => {
+  const conflict = { ...goodRow("10.0.0.1"), expect: "reserved", verdict: "malicious", conflict: true };
+  const d = findingLarkDraft({ roundId: "2026-06-01-0400-health", findings: [conflict], nTotal: 33 });
+  assert.match(d.title, /【ip-radar 巡检异常】06-01 04:00 健康轮/);
+  assert.match(d.body, /【发生了什么】/);
+  assert.match(d.body, /【怎么办】\(三选一,人裁终局/);
+  assert.match(d.body, /【证据与工单指针】/);
+  assert.match(d.body, /标准答案应当是保留地址/, "expect 域词翻中文");
+  assert.match(d.body, /verdict_conflict/, "代号括号留(检索键,#383 定案 3)");
+  assert.match(d.body, /只留痕不自动压制/);
+});
+
+// ③④⑤⑥ runFindingExits 编排(tmp 轮目录,dry-run 恒 1,注入 exec 捕 argv)
+const mkDir = () => fs.mkdtempSync(path.join(os.tmpdir(), "v2-findexit-"));
+const dryEnv = { OPS_SWEEP_DRY_RUN: "1" };
+const execOk = async (bin, argv) => ({ stdout: "https://github.com/x/y/issues/1\n", stderr: "" });
+
+test("runFindingExits:dry-run 零外发,gh/webhook 双 dry_run 留痕+工件 phase=emitted 全稿", async () => {
+  const dir = mkDir();
+  try {
+    const rec = await runFindingExits({ roundId: "2026-06-01-0400-health", dir, env: dryEnv, exec: execOk,
+      sweepD: { anchors: [], results: [goodRow()], n_fail: 1 } });
+    assert.equal(rec.triggered, true);
+    assert.equal(rec.dry_run, true);
+    assert.equal(rec.gh_issue.status, "dry_run");
+    assert.equal(rec.webhook.status, "skip", "IP_RADAR_ALERT_URLS 未配置=skip(urls_n 0,降级静音律)——dry-run 也不改其 skip 面状态");
+    assert.equal(rec.webhook.urls_n, 0);
+    const art = JSON.parse(fs.readFileSync(path.join(dir, "08-anchor-sweep-exits.json"), "utf8"));
+    assert.equal(art.phase, "emitted");
+    assert.equal(art.issue.labels[0], "needs-triage", "工件存 issue 草稿全稿(证据不灭失)");
+    assert.equal(art.webhook_payload.title, "【ip-radar 巡检异常】06-01 04:00 健康轮",
+      "工件存 webhook 稿全标题(证据不灭失;findingLarkDraft 稿同字面,2026-11-29 评审建议改 1 改恒真断言)");
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("runFindingExits:gh 失败不炸轮(failed 留痕),webhook 照常走(#184 出口永不败轮)", async () => {
+  const dir = mkDir();
+  try {
+    const execGhFails = async (bin, argv) => { if (bin === "gh") { const e = new Error("boom"); e.code = 1; e.stderr = "no git remotes found"; throw e; } return { stdout: "", stderr: "" }; };
+    const rec = await runFindingExits({ roundId: "2026-06-01-0400-health", dir, env: { OPS_SWEEP_DRY_RUN: "0" }, exec: execGhFails,
+      sweepD: { anchors: [], results: [goodRow()], n_fail: 1 } });
+    assert.equal(rec.gh_issue.status, "failed", "gh 败=failed 留痕,轮照常");
+    assert.ok(rec.gh_issue.code, `失败码分类在场:${rec.gh_issue.code}`);
+    assert.equal(rec.webhook.status, "skip", "gh 失败不拦 webhook 腿(未配置=skip,腿照走)");
+    const art = JSON.parse(fs.readFileSync(path.join(dir, "08-anchor-sweep-exits.json"), "utf8"));
+    assert.equal(art.phase, "emitted");
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("runFindingExits:OPS_GH_REPO 透传落 gh --repo argv(#348 仓址定向)", async () => {
+  const dir = mkDir();
+  const seen = [];
+  try {
+    const execSpy = async (bin, argv) => { seen.push([bin, argv]); return { stdout: "", stderr: "" }; };
+    await runFindingExits({ roundId: "2026-06-01-0400-health", dir,
+      env: { OPS_SWEEP_DRY_RUN: "0", OPS_GH_REPO: "steponeerror/ip-radar" }, exec: execSpy,
+      sweepD: { anchors: [], results: [goodRow()], n_fail: 1 } });
+    const ghCall = seen.find(([b]) => b === "gh");
+    assert.ok(ghCall, "dry-run=0 时 gh 真被调(spawn 面)");
+    assert.deepEqual(ghCall[1].slice(0, 2), ["issue", "create"], "argv 头钉 [issue,create](写面闭集)");
+    const i = ghCall[1].indexOf("--repo");
+    assert.ok(i > 0 && ghCall[1][i + 1] === "steponeerror/ip-radar", "--repo 定向透传在 argv");
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("runFindingExits:三条 skip 留痕(findings=0 / replay / 求值面死)", async () => {
+  const dir = mkDir();
+  try {
+    const zero = await runFindingExits({ roundId: "2026-06-01-0400-health", dir, env: dryEnv, exec: execOk,
+      sweepD: { anchors: [], results: [{ ...goodRow(), ok: true }], n_fail: 0 } });
+    assert.equal(zero.triggered, false);
+    assert.match(zero.reason, /findings=0/);
+    const replay = await runFindingExits({ roundId: "2026-06-01-0400-health", dir, env: dryEnv, exec: execOk, replayOf: "2026-06-01-0500-health",
+      sweepD: { anchors: [], results: [goodRow()], n_fail: 1 } });
+    assert.equal(replay.triggered, false);
+    assert.match(replay.reason, /replay_zero_emit/, "审计重放零外发");
+    assert.equal((await runFindingExits({ roundId: "r", dir, env: dryEnv, exec: execOk, sweepD: null })).reason,
+      "anchor_sweep_degraded(求值面死,无读数即无 finding;降级旁路工件另案留痕)");
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("runFindingExits:emit 守卫——出口工件已 emitted 时重入不重发且不重写工件(终审修单 M4)", async () => {
+  const dir = mkDir();
+  try {
+    await runFindingExits({ roundId: "2026-06-01-0400-health", dir, env: dryEnv, exec: execOk,
+      sweepD: { anchors: [], results: [goodRow()], n_fail: 1 } });
+    const before = fs.readFileSync(path.join(dir, "08-anchor-sweep-exits.json"), "utf8");
+    const rec = await runFindingExits({ roundId: "2026-06-01-0400-health", dir, env: dryEnv, exec: execOk,
+      sweepD: { anchors: [], results: [goodRow()], n_fail: 1 } });
+    assert.equal(rec.triggered, false);
+    assert.match(rec.reason, /emit_guard/);
+    assert.equal(fs.readFileSync(path.join(dir, "08-anchor-sweep-exits.json"), "utf8"), before,
+      "守卫触发不改写工件(emitted 全稿存活=证据永不灭失)");
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});

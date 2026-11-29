@@ -27,9 +27,11 @@ class TestErrorEnvelope:
     @classmethod
     def setup_class(cls):
         import main
-        from ipdb import load_db
-        load_db()
         cls.client = TestClient(main.app, headers=SAME_ORIGIN)
+        # 旧写法在此 load_db():ambient env 未设时真读/自愈写真 backend/data
+        # (infra_services.csv 自愈投影,取证 data_writes.md 写者表)。删:
+        # 类内每条用例都有 autouse tiny_db(显式指 tmp + 开查询门),
+        # 首个请求发生在夹具装配之后,类级加载不承担任何职责。
 
     def setup_method(self):
         """每测重置门全局态(同 test_main_routes)+ 显式打门成分为可过

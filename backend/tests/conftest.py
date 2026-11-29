@@ -1,6 +1,8 @@
 """Shared test fixtures/helpers for the ipdb test suite."""
 import asyncio
+import os
 import threading
+import warnings
 from pathlib import Path
 
 import pytest
@@ -26,6 +28,49 @@ def build_lmdb(records, base):
     envs = []
     rebuild_lmdb(records, base, envs.append)
     envs[0].close()
+
+
+# ── 缺省数据目录兜底(#606 第二段·任务书项 1):会话级 autouse ──
+# 没设 IP_RADAR_DATA_DIR / IP_RADAR_AUTH_DB 时指到 pytest tmp 并警告一次,
+# 让「env 未设 → 回落 <backend>/data」的生产回落(_paths.py 约定)在本仓
+# 测试进程里不可达——暗地里依赖真 backend/data 的用例会当场暴露。
+_warned_default_data_dir = False
+
+
+@pytest.fixture(autouse=True, scope="session")
+def _default_data_dirs_off_real_checkout(tmp_path_factory):
+    """#606 任务书项 1:缺省 IP_RADAR_DATA_DIR / IP_RADAR_AUTH_DB 兜底 tmp。
+
+    为什么是 session 级而不是用例级(tiny_db/auth_env 同款):core 多个
+    文件在 setup_class 里 load_db(xunit class 装配先于函数级夹具跑),
+    用例级兜底盖不住这个窗口——真 backend/data 照旧被读、被自愈写
+    (infra_services.csv 自愈投影、auth.db 缺省落点都在这一窗口,取证
+    data_writes.md 十写者实锤)。session 级在首个用例的模块/class 装配前
+    生效,整场测试环境变量恒有值。会话结束不还原:pytest 进程随之退出,
+    还原只会让收集期已冻结的模块级常量与运行期视图分叉。
+    确实要读真数据/真库的用例不许吃这份兜底——在自己的用例里显式声明
+    (monkeypatch.setenv 指真路径 + skip 判据同源,见
+    tests/core/test_eval_cli_json.py 的 happy path)。"""
+    global _warned_default_data_dir
+    root = tmp_path_factory.mktemp("default-data")
+    if not os.environ.get("IP_RADAR_DATA_DIR"):
+        data = root / "data"
+        data.mkdir()
+        os.environ["IP_RADAR_DATA_DIR"] = str(data)
+        if not _warned_default_data_dir:
+            _warned_default_data_dir = True
+            warnings.warn(
+                "IP_RADAR_DATA_DIR 未设:本会话兜底指向 pytest tmp 目录,"
+                "不再回落真 <backend>/data(#606)。暗依赖真数据的用例会红;"
+                "确需真数据的用例请显式 setenv 真路径并声明 skip 判据。")
+    if not os.environ.get("IP_RADAR_AUTH_DB"):
+        os.environ["IP_RADAR_AUTH_DB"] = str(root / "auth.db")
+        if not _warned_default_data_dir:
+            _warned_default_data_dir = True
+            warnings.warn(
+                "IP_RADAR_AUTH_DB 未设:本会话兜底指向 pytest tmp,"
+                "不再回落 <backend>/data/auth.db(#606)。")
+    yield
 
 
 @pytest.fixture(autouse=True)

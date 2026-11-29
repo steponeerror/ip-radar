@@ -210,6 +210,15 @@ def test_no_handwritten_event_literals_outside_constructors():
 # ── GET /api/lookup/{ip} 对流 row.result ───────────────────────────
 
 @pytest.fixture(autouse=True)
+def _no_background_startup(monkeypatch):
+    """#606 十写者显式化(取证 data_writes.md):tiny_db 用例 `with
+    TestClient(...)` 跑真 lifespan,真 _startup 会把 stale 源排在单例
+    manager 上后台续跑(ops 台账临时件由此来)。本文件只对拍协议形状,
+    打桩掊掉重建/下载车道。"""
+    monkeypatch.setattr(main, "_startup", lambda: None)
+
+
+@pytest.fixture(autouse=True)
 def _hermetic_gate(monkeypatch):
     """密闭积分门:本文件只对拍形状,不测冷启动门(test_stream_pool 同款)。"""
     monkeypatch.setattr(main._cold_gate, "coverage_building", lambda: False)
