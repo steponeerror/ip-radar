@@ -768,3 +768,269 @@ def test_keyset_snapshot_empty_db_refuses(tmp_path, monkeypatch):
                    "--spill-dir", str(tmp_path / "spill")])
     assert rc == 2
     assert not out_dir.exists(), "拒绝时不得落 run 目录"
+
+
+# ── #575 步 3:新格式(键 5/17B)读取面 ─────────────────────────
+
+ABUSEIPDB_NEW_V4 = [
+    ("1.0.0.0/16", [{"classification_type": "abuse-reports",
+                     "verdict": "malicious", "reliability": 0.9,
+                     "first_seen": "2026-01-01", "last_seen": "2026-02-01"}]),
+    ("1.0.0.0/24", [{"classification_type": "abuse-reports",
+                     "verdict": "malicious", "reliability": 0.95,
+                     "first_seen": "2026-01-05", "last_seen": "2026-02-10"}]),
+    ("1.0.0.99", [{"classification_type": "abuse-reports",
+                   "verdict": "malicious", "reliability": 0.99,
+                   "first_seen": "2026-03-01"}]),
+]
+ABUSEIPDB_NEW_V6 = [
+    ("2a00:1450::/32", [{"classification_type": "abuse-reports",
+                         "verdict": "malicious", "reliability": 0.9}]),
+    ("2a00:1450::/48", [{"classification_type": "abuse-reports",
+                         "verdict": "malicious", "reliability": 0.95}]),
+]
+FIREHOL_NEW_V4 = [
+    # /32 单地址恰在 /24 单元的网络地址上:网段相位组外点查(精确键
+    # 起点+plen=32)必须取到——任务书 D.4 变异 (a) 的靶子
+    ("1.0.0.0", [{"classification_type": "blacklist",
+                  "verdict": "malicious", "reliability": 0.7,
+                  "first_seen": "2026-01-02"}]),
+    ("1.0.0.0/16", [{"classification_type": "blacklist",
+                     "verdict": "malicious", "reliability": 0.7}]),
+]
+DANMEUK_TOR_NEW_V4 = [
+    ("1.0.0.0/20", [{"classification_type": "tor", "verdict": "suspicious",
+                     "reliability": 0.7}]),
+]
+
+
+def _rebuild_new_lib(inst, records, ip_version: int = 4) -> None:
+    """真建新格式库(#575 步 3 验收 D.1;第二步返工 6:新格式用例走
+    rebuild_lmdb,让「写 → 扫」两端对得上。旧格式夹具保留手搭——写侧
+    已不再产旧格式,手搭是唯一能造出旧 epoch 的口,docstring 见
+    _hand_build_old_lib)。键 5/17B、.plens 旁表随提交落盘(扫描器不
+    消费它;lookup 侧用例在 test_lmdb_dual_key_width.py);disjoint/
+    rev/count 旁表由 rebuild 提交段写,不经手。"""
+    from ipdb._sources._lmdb import rebuild_lmdb
+    base = inst._lmdb6_base if ip_version == 6 else inst._lmdb_base
+    rebuild_lmdb(iter(records), base, reader_setter=lambda e: None,
+                 ip_version=ip_version)
+
+
+@pytest.fixture
+def scan_env_new_format(tmp_path):
+    """新格式夹具(与 scan_env 同构,库全手搭成 5/17B 键):
+    - abuseipdb(威胁,嵌套):同起点 1.0.0.0/16 + /24(两条都进 spill、
+      各自成网段单元)+ 单地址 1.0.0.99(/24 内);v6 同起点 /32 + /48。
+    - firehol(威胁,嵌套):单地址 1.0.0.0 恰在网段单元网络地址上 +
+      覆盖 /16(同起点异形态跨源对)。
+    - danmeuk_tor(资产类):1.0.0.0/20 覆盖,只经覆盖探测进证据。
+    """
+    proto = {}
+    for s in _registry._sources:
+        proto.setdefault(s.name, type(s))
+    names = ("abuseipdb", "firehol", "danmeuk_tor")
+    insts = [proto[n](tmp_path) for n in names]
+    by_name = dict(zip(names, insts))
+    _rebuild_new_lib(by_name["abuseipdb"], ABUSEIPDB_NEW_V4)
+    _rebuild_new_lib(by_name["abuseipdb"], ABUSEIPDB_NEW_V6, ip_version=6)
+    _rebuild_new_lib(by_name["firehol"], FIREHOL_NEW_V4)
+    _rebuild_new_lib(by_name["danmeuk_tor"], DANMEUK_TOR_NEW_V4)
+    _registry.install_sources(insts)
+    _registry._enabled_cache["entry"] = None
+    _registry._loaded_cache["entry"] = None
+    for s in insts:
+        s.load()
+    oracle = {ip: _registry.lookup(ip, asof=ASOF).to_dict()
+              for ip in ("1.0.0.0", "1.0.0.99", "2a00:1450::")}
+    for s in insts:
+        s._reader = None
+        s._reader6 = None
+    yield {"insts": insts, "by_name": by_name, "oracle": oracle}
+
+
+def test_new_format_same_start_both_cidr_units_match_lookup(scan_env_new_format):
+    """新格式 D.2:同起点 /16+/24 各自成网段单元,每个单元的证据带齐
+    「覆盖该网络地址的全部记录」——本源两条 + 跨源 firehol /16 + firehol
+    /32 点查件 + tor /20;两个单元与 lookup("1.0.0.0") 同字节。
+    变异靶:D.4 (a) 点查去 plen(firehol /32 丢)、(b) spill 主键缺
+    end_hex(同起点第二条被吞)、(c) find_covering_all 只返回第一条
+    (宽条/跨源覆盖丢)。"""
+    with open_unit_scanner(sources=scan_env_new_format["insts"],
+                           asof=ASOF) as sc:
+        units = _collect(sc)
+    for uip, oip in (("1.0.0.0/24", "1.0.0.0"),
+                     ("1.0.0.0/16", "1.0.0.0"),
+                     ("1.0.0.0", "1.0.0.0"),
+                     ("1.0.0.99", "1.0.0.99")):
+        assert orjson.dumps(units[uip].result.to_dict()) == \
+            orjson.dumps(scan_env_new_format["oracle"][oip]), uip
+    srcs = [d["source"]
+            for c in units["1.0.0.0/24"].result.to_dict()["classifications"].values()
+            for d in c["details"]]
+    assert srcs.count("abuseipdb") == 2      # 本源 /24 + /16 两条都在
+    assert srcs.count("firehol") == 2        # /32 点查件 + 覆盖 /16
+
+
+def test_new_format_v6_pair_and_overlap(scan_env_new_format):
+    """新格式 v6(D.1):17B 键同起点 /32+/48,两个网段单元各自与
+    lookup("2a00:1450::") 同字节(交叠覆盖互相带齐)。"""
+    with open_unit_scanner(sources=scan_env_new_format["insts"],
+                           asof=ASOF) as sc:
+        units = _collect(sc)
+    oracle = scan_env_new_format["oracle"]["2a00:1450::"]
+    for uip in ("2a00:1450::/32", "2a00:1450::/48"):
+        assert units[uip].is_v6 is True, uip
+        assert orjson.dumps(units[uip].result.to_dict()) == \
+            orjson.dumps(oracle), uip
+
+
+def test_new_format_spill_batching_keeps_same_start_pair(
+        scan_env_new_format, monkeypatch):
+    """D.2 spill 路径:攒批阈值调小(_SPILL_COMMIT_EVERY=1,每条 INSERT
+    即 commit)下同起点两条仍都在、单元证据不丢——spill 批内落盘边界
+    不吃记录。"""
+    import ipdb._scan as scan_mod
+    monkeypatch.setattr(scan_mod, "_SPILL_COMMIT_EVERY", 1)
+    with open_unit_scanner(sources=scan_env_new_format["insts"],
+                           asof=ASOF) as sc:
+        units = _collect(sc)
+    oracle = scan_env_new_format["oracle"]["1.0.0.0"]
+    for uip in ("1.0.0.0/24", "1.0.0.0/16"):
+        assert orjson.dumps(units[uip].result.to_dict()) == \
+            orjson.dumps(oracle), uip
+
+
+def test_new_format_same_start_same_length_last_write_wins(tmp_path):
+    """D.1 同起点 /20+/20(同键两条,后写胜):真建(rebuild_lmdb)后
+    库里该起点恰一条(值指向后写的载荷),扫描器单元证据与 lookup 同
+    字节——不因新格式多记录契约把同键覆盖的前一条 resurrect。"""
+    from ipdb._sources._lmdb import rebuild_lmdb
+    proto = {s.name: type(s) for s in _registry._sources}
+    inst = proto["abuseipdb"](tmp_path)
+    rebuild_lmdb(iter([
+        ("1.0.0.0/20", [{"classification_type": "abuse-reports",
+                         "verdict": "malicious", "reliability": 0.9}]),
+        ("1.0.0.0/20", [{"classification_type": "abuse-reports",
+                         "verdict": "malicious", "reliability": 0.95}]),
+        # 威胁类单地址记录(单元生产前提),落在 /20 内
+        ("1.0.0.5", [{"classification_type": "abuse-reports",
+                      "verdict": "malicious", "reliability": 0.99,
+                      "first_seen": "2026-03-01"}]),
+    ]), inst._lmdb_base, reader_setter=lambda e: None)
+    _registry.install_sources([inst])
+    _registry._enabled_cache["entry"] = None
+    _registry._loaded_cache["entry"] = None
+    inst.load()
+    oracle = _registry.lookup("1.0.0.5", asof=ASOF).to_dict()
+    inst._reader = None
+    inst._reader6 = None
+    with open_unit_scanner(sources=[inst], asof=ASOF) as sc:
+        units = _collect(sc)
+    assert orjson.dumps(units["1.0.0.5"].result.to_dict()) == \
+        orjson.dumps(oracle)
+    # detail 的 reliability 随 abuseipdb.reliability 源表(0.65),不回
+    # 显载荷原值——同键先写的 0.9 与后写的 0.95 在 detail 里不可分,
+    # 用「条数 + first_seen 有无」钉覆盖结果:恰两条(点查件带
+    # first_seen,网段件不带),不被新格式多记录契约 resurrect 成三条。
+    det = [d for c in units["1.0.0.5"].result.to_dict()["classifications"].values()
+           for d in c["details"]]
+    assert len(det) == 2
+    assert {d.get("first_seen") for d in det} == {None, "2026-03-01"}
+    assert all(d["source"] == "abuseipdb" and d["verdict"] == "malicious"
+               for d in det)
+
+
+def test_new_format_v6_pair_and_overlap(scan_env_new_format):
+    """新格式 v6(D.1):17B 键同起点 /32+/48,两个网段单元各自与
+    lookup("2a00:1450::") 同字节(交叠覆盖互相带齐)。"""
+    with open_unit_scanner(sources=scan_env_new_format["insts"],
+                           asof=ASOF) as sc:
+        units = _collect(sc)
+    oracle = scan_env_new_format["oracle"]["2a00:1450::"]
+    for uip in ("2a00:1450::/32", "2a00:1450::/48"):
+        assert units[uip].is_v6 is True, uip
+        assert orjson.dumps(units[uip].result.to_dict()) == \
+            orjson.dumps(oracle), uip
+
+
+def test_new_format_spill_batching_keeps_same_start_pair(
+        scan_env_new_format, monkeypatch):
+    """D.2 spill 路径:攒批阈值调小(_SPILL_COMMIT_EVERY=1,每条 INSERT
+    即 commit)下同起点两条仍都在、单元证据不丢——spill 批内落盘边界
+    不吃记录。"""
+    import ipdb._scan as scan_mod
+    monkeypatch.setattr(scan_mod, "_SPILL_COMMIT_EVERY", 1)
+    with open_unit_scanner(sources=scan_env_new_format["insts"],
+                           asof=ASOF) as sc:
+        units = _collect(sc)
+    oracle = scan_env_new_format["oracle"]["1.0.0.0"]
+    for uip in ("1.0.0.0/24", "1.0.0.0/16"):
+        assert orjson.dumps(units[uip].result.to_dict()) == \
+            orjson.dumps(oracle), uip
+
+
+def test_new_format_same_start_same_length_last_write_wins(tmp_path):
+    """D.1 同起点 /20+/20(同键两条,后写胜):手搭库同键 put 两次只落
+    一条,扫描器单元证据恰一条、与 lookup 同字节——不因新格式多记录
+    契约重复收同一条。"""
+    proto = {s.name: type(s) for s in _registry._sources}
+    inst = proto["abuseipdb"](tmp_path)
+    ev_first = {"classification_type": "abuse-reports",
+                "verdict": "malicious", "reliability": 0.9}
+    ev_second = {"classification_type": "abuse-reports",
+                 "verdict": "malicious", "reliability": 0.95}
+    ev_single = {"classification_type": "abuse-reports",
+                 "verdict": "malicious", "reliability": 0.99,
+                 "first_seen": "2026-03-01"}
+    base = inst._lmdb_base
+    d = base.parent / f"{base.name}.1"
+    d.mkdir(parents=True)
+    env = lmdb.open(str(d), map_size=1 << 20, max_dbs=2, subdir=True)
+    pay = env.open_db(b"payloads")
+    net = ipaddress.ip_network("1.0.0.0/20")
+    with env.begin(write=True) as txn:
+        for ref, ev in ((1, ev_first), (2, ev_second)):
+            txn.put(ref.to_bytes(8, "big"), orjson.dumps([ev]), db=pay)
+            # 同起点同长 = 同键:第二次 put 后写胜,库里恰一条
+            txn.put(encode_key(int(net.network_address), net.prefixlen),
+                    encode_value_ref(int(net.broadcast_address), ref))
+        # 威胁类单地址记录(单元生产前提),落在 /20 内
+        txn.put(encode_key(int(ipaddress.ip_address("1.0.0.5")), 32),
+                encode_value_ref(int(ipaddress.ip_address("1.0.0.5")), 3))
+        txn.put((3).to_bytes(8, "big"), orjson.dumps([ev_single]), db=pay)
+    disjoint = detect_disjoint(env)
+    env.close()
+    env_ro = lmdb.open(str(d), readonly=True, lock=False, subdir=True,
+                       max_dbs=2)
+    with env_ro.begin() as txn:
+        data_keys = [k for k, _ in txn.cursor()
+                     if k != b"payloads" and k != b"pidx"]
+    env_ro.close()
+    assert sorted(data_keys) == sorted([
+        encode_key(int(net.network_address), 20),
+        encode_key(int(ipaddress.ip_address("1.0.0.5")), 32)])
+    (base.parent / f"{base.name}.ptr").write_text("1")
+    (base.parent / f"{base.name}.count").write_text("2")
+    (base.parent / f"{base.name}.disjoint").write_text(
+        f"1 {1 if disjoint else 0}")
+    (base.parent / f"{base.name}.rev").write_text(str(HARVEST_REV))
+    _registry.install_sources([inst])
+    _registry._enabled_cache["entry"] = None
+    _registry._loaded_cache["entry"] = None
+    inst.load()
+    oracle = _registry.lookup("1.0.0.5", asof=ASOF).to_dict()
+    inst._reader = None
+    inst._reader6 = None
+    with open_unit_scanner(sources=[inst], asof=ASOF) as sc:
+        units = _collect(sc)
+    assert orjson.dumps(units["1.0.0.5"].result.to_dict()) == \
+        orjson.dumps(oracle)
+    # 同上:reliability 随源表不回显载荷原值,用条数 + first_seen 钉
+    # 同键覆盖结果:恰两条,不被 resurrect 成三条(ev_first 孤儿载荷)。
+    det = [d for c in units["1.0.0.5"].result.to_dict()["classifications"].values()
+           for d in c["details"]]
+    assert len(det) == 2
+    assert {d.get("first_seen") for d in det} == {None, "2026-03-01"}
+    assert all(d["source"] == "abuseipdb" and d["verdict"] == "malicious"
+               for d in det)

@@ -280,3 +280,16 @@ def test_payload_refs_resolved_in_rebuilt_same_start_pair(tmp_path):
         end, ref = orjson.loads(txn.get(b"\x0a\x00\x00\x00\x18"))
         assert ref == 2 and isinstance(ref, int)   # /16 先收 ref1,/24 后收 ref2
     env.close()
+
+
+def test_plens_sidecar_content_ascending_dedup(tmp_path):
+    """#575 步 3:rebuild 写出 .plens 旁表——升序、去重、尾换行;同键
+    重复行与同起点异长对都只算一种前缀长。"""
+    from ipdb._sources._lmdb import plens_path
+    _, env, _ = _rebuild(tmp_path, [
+        ("10.0.0.0/24", N24), ("10.0.0.0/16", W16),
+        ("10.0.0.0/24", [{"v": "dup"}]),      # 同键重复行,不去重前缀长
+        ("10.0.2.0/24", N24),
+    ], name="plc")
+    assert plens_path(tmp_path / "plc.txt.lmdb").read_text() == "16 24\n"
+    env.close()

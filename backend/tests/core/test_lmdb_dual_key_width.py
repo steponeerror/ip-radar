@@ -208,3 +208,65 @@ def test_new_width_v6_detect_disjoint(tmp_path):
         (other.to_bytes(16, "big") + b"\x30", other + 2**80 - 1, V6_W48)],
         "m6d")
     assert detect_disjoint(apart) is True
+
+
+# ── #575 步 3:.plens 旁表(加速件,永远不承担正确性) ──────────
+
+
+def test_plens_sidecar_narrows_probe_same_results(tmp_path):
+    """旁表在:只探列出的前缀长,结果与全范围探测相同、窄在前。"""
+    env = _hand_env(tmp_path, NEW_V4, "pl4a")
+    (tmp_path / "pl4a.lmdb.plens").write_text("32 24 16\n")
+    assert lookup(env, 0x01000007) == [N24, W16]
+    assert lookup(env, 0x01020304) == [S32]
+    assert lookup(env, 0x01000107) == [W16]
+    assert lookup(env, 0x15000001) is None
+    env.close()
+
+
+def test_plens_missing_full_range_same_results(tmp_path):
+    """旁表缺失(旧格式 epoch 恒如此):退回全范围探测,结果不变。"""
+    env = _hand_env(tmp_path, NEW_V4, "pl4b")        # 不写旁表
+    assert lookup(env, 0x01000007) == [N24, W16]
+    assert lookup(env, 0x01020304) == [S32]
+    assert lookup(env, 0x15000001) is None
+    env.close()
+
+
+def test_plens_corrupt_falls_back_and_warns(tmp_path, caplog):
+    """D.4 变异 (d) 靶:坏表(非整数 / 越界 / 空)必须退回全范围、结果
+    不变、打 WARNING——把「读成空集合 = 库里什么都没有」就是变异 (d)
+    本身,三条断言全部会红(加速件错当正确性件的典型错法)。"""
+    import logging
+    for name, text in (("pl4c", "abc\n"), ("pl4d", "99\n"), ("pl4e", "\n")):
+        env = _hand_env(tmp_path, NEW_V4, name)
+        (tmp_path / f"{name}.lmdb.plens").write_text(text)
+        with caplog.at_level(logging.WARNING):
+            assert lookup(env, 0x01000007) == [N24, W16], name
+            assert lookup(env, 0x01020304) == [S32], name
+        assert any(".plens" in r.message for r in caplog.records), name
+        env.close()
+        caplog.clear()
+
+
+def test_plens_epoch_advance_rereads(tmp_path):
+    """ptr 纪元前进 = 换 env 路径 = 重读旁表(缓存按 env 路径键控,
+    epoch 建后不可变,无需失效钩子);顺带钉 rebuild 写出的旁表内容。"""
+    from ipdb._sources._lmdb import (
+        open_env_read, plens_path, read_ptr, rebuild_lmdb)
+    base = tmp_path / "pl.txt.lmdb"
+    rebuild_lmdb(iter([("1.0.0.0/16", W16)]), base,
+                 reader_setter=lambda e: None)
+    assert plens_path(base).read_text() == "16\n"
+    epoch1 = read_ptr(base)
+    env1 = open_env_read(tmp_path / f"{base.name}.{epoch1}")
+    assert lookup(env1, 0x01000007) == [W16]
+    env1.close()
+    rebuild_lmdb(iter([("1.0.0.0/16", W16), ("1.0.0.0/24", N24)]), base,
+                 reader_setter=lambda e: None)
+    assert plens_path(base).read_text() == "16 24\n"
+    epoch2 = read_ptr(base)
+    assert epoch2 != epoch1
+    env2 = open_env_read(tmp_path / f"{base.name}.{epoch2}")
+    assert lookup(env2, 0x01000007) == [N24, W16]
+    env2.close()

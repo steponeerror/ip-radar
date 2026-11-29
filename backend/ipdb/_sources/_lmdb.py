@@ -13,6 +13,9 @@ never Path.with_suffix: it would eat the ``.lmdb`` segment):
     <base>.disjoint        epoch-bound disjoint flag (<epoch> <0|1>)
     <base>.rev             harvest 版本戳 = HARVEST_REV(ADR 0009,C2;
                            rebuild 必写,needs_convert 代码代腿比较对象)
+    <base>.plens           空格分隔升序前缀长一行(尾换行;#575 步 3):
+                           新格式嵌套库查询只探这些层(纯加速件,缺失/坏
+                           → 全范围探测,不承担正确性)
 
 key = start_ip 4/16-byte big-endian + 1 trailing prefix-length byte
 (#575 step 2: v4 total 5B, v6 total 17B) — same-start CIDRs of different
@@ -163,6 +166,55 @@ def key_start(key: bytes) -> bytes:
     if len(key) == 17:
         return key[:16]
     return key
+
+
+# ── .plens 旁表(#575 步 3):新格式嵌套库的查询加速件 ──────────
+# 缘起(步 2 bench 实测):新格式嵌套探测跑满 33/129 层(旧格式命中早退),
+# 61 ips × 200 rounds 0.479 → 0.632 ms(+28%)。库内实际出现过的前缀长远少
+# 于全谱(v4 全库 26/33 种、61 个非空族只有 1 种;镜像读数 2026-11-29),
+# rebuild 提交段把出现过的前缀长写进文本旁表,查询只探这些层。
+# 不变量:旁表永远只是加速,不承担正确性 —— 缺失/不可读/内容坏(非整数、
+# 越界、空)一律退回全范围探测并 WARNING 一次(每族每进程一条);表里多写
+# 了库里没有的长度只是多探一次空,无害。表内容按 epoch 建后不可变,缓存按
+# env 路径(内嵌 epoch 号)键控:ptr 纪元前进 ⇒ 换 env ⇒ 重读,无需失效钩子。
+_PLENS_CACHE: dict[str, frozenset[int] | None] = {}
+_PLENS_WARNED: set[str] = set()
+
+
+def _plens_file_for_env(env) -> Path | None:
+    """env 所在族的 .plens 旁表路径。查询侧 env 路径 = <base>.<epoch>
+    (env_dir),base 名自身可含点(如 ipinfo_lite.csv.lmdb),按尾段数字
+    剥 epoch;无数字尾段(测试手搭库直接 lmdb.open 的路径)→ 同级同名
+    + .plens。"""
+    p = Path(env.path())
+    head, _, tail = p.name.rpartition(".")
+    if head and tail.isdigit():
+        return p.parent / (head + ".plens")
+    return Path(str(p) + ".plens")
+
+
+def _plens_probe_set(env, bits: int) -> "frozenset[int] | None":
+    """读 .plens 旁表,返回库内出现过的前缀长集合;None = 缺失/不可读/
+    内容坏 → 调用方退回全范围探测(加速件不承担正确性)。每族每进程读
+    一次(按 env 路径缓存,epoch 内不可变);失败只 WARNING 一条。"""
+    key = env.path()
+    if key in _PLENS_CACHE:
+        return _PLENS_CACHE[key]
+    plens: frozenset[int] | None = None
+    try:
+        toks = _plens_file_for_env(env).read_text().split()
+        vals = [int(t) for t in toks]
+        if vals and all(0 <= v <= bits for v in vals):
+            plens = frozenset(vals)
+    except (OSError, ValueError):
+        plens = None
+    if plens is None and key not in _PLENS_WARNED:
+        _PLENS_WARNED.add(key)
+        logger.warning(".plens sidecar missing/corrupt for %s; "
+                       "probing all prefix lengths (accelerator only, "
+                       "correctness unaffected)", key)
+    _PLENS_CACHE[key] = plens
+    return plens
 
 
 def representative_record(raw: Any) -> Any:
@@ -357,8 +409,22 @@ def lookup(env, ip_int: int, *, disjoint: bool = False,
         # 层同源多观测不复合规则兜住置信度(_merge.py:300-310,设计稿 §4.1)。
         # 步 2 起写侧落新格式键(键尾 plen 字节),新分支成为嵌套库主路径;
         # 旧格式 epoch 由月轮镜像/引擎镜像长期持有,双形态分支常驻(设计稿 §3)。
+        # #575 步 3:新格式库的探测层集收窄到 .plens 旁表(库内出现过的
+        # 前缀长,步 2 bench 实测全范围探测 +28%);旁表是纯加速件——缺失/
+        # 坏 → None → 全范围,行为不变只变慢。格式判定:键长即格式标签,
+        # epoch 内恒一格式,看首条数据键(跳过 payloads 描述符,pidx 提交
+        # 前已 drop、可读 env 中不出现)。
         hits: list = []
-        for plen in range(bits, -1, -1):
+        probe_plens: "list[int] | range" = range(bits, -1, -1)
+        if cur.first():
+            k0 = cur.key()
+            if k0 == PAYLOADS_NAME and cur.next():
+                k0 = cur.key()
+            if k0 != PAYLOADS_NAME and len(k0) == key_w + 1:
+                side = _plens_probe_set(env, bits)
+                if side is not None:
+                    probe_plens = sorted(side, reverse=True)
+        for plen in probe_plens:
             mask = (1 << (bits - plen)) - 1
             key = key_enc((ip_int | mask) ^ mask)   # = ip & ~mask(对齐起点)
             if not cur.set_range(key):
@@ -418,6 +484,10 @@ def disjoint_path(base: Path) -> Path:
 
 def rev_path(base: Path) -> Path:
     return base.parent / (base.name + ".rev")   # 同上,STRING concat
+
+
+def plens_path(base: Path) -> Path:
+    return base.parent / (base.name + ".plens")   # 同上,STRING concat
 
 
 # ── harvest 版本戳(ADR 0009 / issue #192,2026-10-25)──
@@ -802,6 +872,9 @@ def rebuild_lmdb(records, base: Path, reader_setter: Callable, *,
     # 后扫,不影响正确性(key 序才是判定真相)。
     disjoint_ok = True
     max_end = -1
+    # #575 步 3:.plens 旁表原料——库内出现过的前缀长(提交段写文本一行,
+    # 查询侧只探这些层,收回新格式嵌套探测跑满 33/129 层的 +28%)
+    plens_seen: set[int] = set()
     # (#575 步 2 删 same-start 绊线 grill Q5,2026-10-11:同起点异长在新
     # 键格式下各占一键、不再丢失,WARNING 会刷屏;全量盘点降级为信息性,
     # scripts/audit_same_start.py 退出码恒 0。)
@@ -824,6 +897,7 @@ def rebuild_lmdb(records, base: Path, reader_setter: Callable, *,
         # #575 步 2:键尾带前缀长度字节,同起点异长各占一键;同键重复行
         # (同起点同长)仍 LMDB put 后写覆盖,行为面不扩大。
         batch.append((key_enc(s, net.prefixlen), e, orjson.dumps(evidence)))
+        plens_seen.add(net.prefixlen)
         n += 1
         if len(batch) >= BATCH_SIZE:
             ratio = _avail_ratio()
@@ -967,6 +1041,13 @@ def rebuild_lmdb(records, base: Path, reader_setter: Callable, *,
             disjoint_path(base)))
         staged.append((_write_staged(rev_path(base), str(HARVEST_REV)),
                        rev_path(base)))           # ADR 0009:rebuild 必盖章
+        # .plens 旁表(#575 步 3):升序空格分隔一行、尾换行;与其他旁表
+        # 同段 staged+fsync,先于 ptr os.replace。空库(allow_empty)也写
+        # (读侧对空内容按坏表处理退回全范围——空库本就无键可探,无损)。
+        staged.append((_write_staged(
+            plens_path(base),
+            " ".join(str(p) for p in sorted(plens_seen)) + "\n"),
+            plens_path(base)))
         for s, final in staged:                      # sidecars commit first
             os.replace(s, final)
         p_staged = _write_staged(ptr_path(base), str(epoch))
