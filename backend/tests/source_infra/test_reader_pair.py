@@ -8,6 +8,8 @@ LMDB 库,不相交库 D(disjoint=True)与嵌套库 N(10.0.0.0/8 +
 「结果非 {}」——旧实现分两次写,读线程撞上「新 reader + 旧 flag」或反向
 就会撕开,这里抓的就是它。
 """
+import ast
+import inspect
 import os
 import shutil
 import sys
@@ -16,7 +18,7 @@ import time
 
 import pytest
 
-from ipdb._sources._base import IpListSource
+from ipdb._sources._base import IpListSource, SourceBase
 from ipdb._sources._lmdb import load_v6_side_state, rebuild_lmdb
 from ipdb._sources.cn_isp import ChineseISPSource
 from ipdb._sources.ipinfo_lite import IPinfoLiteSource
@@ -26,7 +28,10 @@ PROBE6 = "2001:db8::9"        # v6 同款:嵌套库 6 里只有父段 /32 覆盖
 
 _DISJOINT = [("10.0.0.0/8", {"a": 1}), ("20.0.0.0/16", {"a": 2})]
 _NESTED = [("10.0.0.0/8", {"a": 1}), ("10.1.0.0/16", {"a": 2})]
-_DISJOINT6 = [("2001:db8::/32", {"a": 1}), ("2001:db8:2::/48", {"a": 2})]
+# 与 v4 同构的真相交:/48 不落在 /32 里(db8 ≠ db9),detect_disjoint 判 True
+# (旧值 2001:db8:2::/48 嵌在 /32 里判 False——评审 M1 发现,用它建「True 档」
+# 实际建出 False 档)。
+_DISJOINT6 = [("2001:db8::/32", {"a": 1}), ("2001:db9:2::/48", {"a": 2})]
 _NESTED6 = [("2001:db8::/32", {"a": 1}), ("2001:db8:1::/48", {"a": 2})]
 
 
@@ -63,7 +68,8 @@ def _run_stress(switch_pair, query, probe, tmp_path, ip_version,
 
     多轮机制:撕开窗口(写线程换对的间隙落在读线程取 reader 与取
     disjoint 之间)被 GIL 派发粒度稀释,单轮 2 读者 ×1s 实测约 1/6 次才
-    撞见(M1 变异实测);4 轮 × 3 读者 ×1.5s 把累计撞见率推到 >95%。
+    撞见(M1 变异实测);本函数默认的 4 轮 × 3 读者 ×1s(seconds=1.0,
+    代码默认值)在 M1 变异实测 5/5 次红,累计撞见率 >95% 即在此档测得。
     修复后的代码单次解包是原子的,不可能假红,轮数只加检测力。"""
     d_base, d_env = _build_env(tmp_path, _DISJOINT if ip_version == 4
                                else _DISJOINT6, f"{probe}-d",
@@ -247,15 +253,77 @@ def test_compat_properties_roundtrip(tmp_path):
 
 
 # ── _load_v6_side 的落点 ──
+# 库必须建在源自己的 _lmdb6_base 上(评审 M1:旧写法建在 v6side.lmdb,与
+# 源的 <filename>.v6.lmdb 两条路径,_load_v6_side 走 ptr 早退,断言比的全
+# 是零态空跑)。参数化两档:真相交库 → flag True,嵌套库 → flag False。
 
-def test_load_v6_side_lands_in_slot(tmp_path):
-    _build_env(tmp_path, _NESTED6, "v6side", ip_version=6)
+@pytest.mark.parametrize("records,flag", [(_DISJOINT6, True), (_NESTED6, False)])
+def test_load_v6_side_lands_in_slot(tmp_path, records, flag):
     s = _S(tmp_path)
+    base, env = _build_env(tmp_path, records, "t630.csv.v6", ip_version=6)
+    assert base == s._lmdb6_base            # 建错路径立刻炸,不再空跑
     s._load_v6_side()
-    r6, d6, _, _ = load_v6_side_state(s._lmdb6_base)
-    assert s._reader6 is r6
-    assert s._disjoint6 == d6
-    assert s._pair6 == (r6, d6)
+    assert s._reader6 is not None
+    assert s._disjoint6 is flag
+    assert s._pair6 == (s._reader6, flag)
+    env.close()
+
+
+# ── 「写入口只写一次」源码级守卫(#630 评审 S1)──
+# 相邻两写在并发用例下不可观测(见 _run_stress docstring 的 M2a 实测:
+# STORE 间隙 ~ns 级,远小于 GIL 派发粒度),故用结构守卫而不是加应力:
+# 凡对 self._pair4/self._pair6 的直接赋值(ast.Assign;__init__ 的带注解
+# 初始化是 AnnAssign,不计入),所在函数只许是两个写入口或四个兼容
+# property 的 setter,且每处恰好一次。先例:
+# tests/core/test_registry_front_door.py:126-150(AST 契约同款)。
+
+_PAIR_SLOTS = ("_pair4", "_pair6")
+_PAIR_WRITER_FUNCS = frozenset({
+    "_set_reader4", "_set_reader6",
+    "_reader", "_disjoint", "_reader6", "_disjoint6",   # setter 与 property 同名
+})
+
+
+def _direct_pair_writes(fn):
+    """函数体内对 self._pair4/_pair6 的 ast.Assign 清单;不深入嵌套函数
+    (赋值归属最内层 def)。"""
+    writes = []
+    stack = list(fn.body)
+    while stack:
+        node = stack.pop()
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+            continue
+        if isinstance(node, ast.Assign):
+            for t in node.targets:
+                if (isinstance(t, ast.Attribute)
+                        and isinstance(t.value, ast.Name)
+                        and t.value.id == "self"
+                        and t.attr in _PAIR_SLOTS):
+                    writes.append((node.lineno, t.attr))
+        stack.extend(ast.iter_child_nodes(node))
+    return writes
+
+
+def test_pair_slots_assigned_only_in_entry_points():
+    tree = ast.parse(inspect.getsource(SourceBase))
+    offences, per_func = [], {}
+    for node in ast.walk(tree):
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        writes = _direct_pair_writes(node)
+        if not writes:
+            continue
+        per_func[node.name] = writes
+        if node.name not in _PAIR_WRITER_FUNCS:
+            offences.append(
+                f"{node.name}:{writes[0][0]} 对槽直接赋值(不在写入口名单)")
+        elif len(writes) != 1:
+            offences.append(
+                f"{node.name} 对槽赋值 {len(writes)} 次(入口只许写一次)")
+    assert not offences, offences
+    # 六个合法写点各恰好一处,少了同样是漂移(__init__ 是 AnnAssign,不在表里)
+    assert set(per_func) == {"_set_reader4", "_set_reader6",
+                             "_reader", "_disjoint", "_reader6", "_disjoint6"}
 
 
 # ── 不许拷贝回来(先例 tests/source_infra/test_source_query_shapes.py:26-32)──

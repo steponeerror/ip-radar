@@ -156,7 +156,10 @@ class SourceBase:
 
     def _set_reader4(self, env: object, disjoint: bool) -> None:
         """一次写 v4 槽:产品代码写这对值的唯一入口,不许在别处分两次写。
-        load()、query() 重试路径与并发测试都调它。"""
+        调用方 = load()、query() 重试路径与并发测试;v6 同款入口
+        _set_reader6 的调用方 = load()(经 _load_v6_side)、_query6()
+        重试路径与并发测试。源码级守卫:
+        tests/source_infra/test_reader_pair.py(写点只收口在本名单)。"""
         self._pair4 = (env, disjoint)
 
     def _set_reader6(self, env: object, disjoint: bool) -> None:

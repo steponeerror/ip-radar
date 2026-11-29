@@ -108,6 +108,7 @@ class ChineseISPSource(Source):
         cov4, cov6 = covered_counts(best)
         return commit_dual_family(
             self, best.items(), cov4=cov4, cov6=cov6, progress=progress)
+
     def _shape_result(self, raw, *, ip_version: int):
         """整形钩子(#630,原 query 覆写的尾段上收):代表记录 → 四键 dict
         (country_code/is_isp/carrier/ip_range)。只在 ip_version == 4 时
