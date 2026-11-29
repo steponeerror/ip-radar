@@ -38,7 +38,7 @@ TRUTH_V2_CAPTURE_DIR = "/opt/ip-truth-capture"
 HONYPORT_OUT_DIR = "/opt/honyport/out"
 # 生产机地址唯一缺省(monthly_eval.sh PROD_HOST 同值, 两边由对拍测试钉;
 # 原 __main__._PROD_HOST_DEFAULT 第二份已删, #489)
-PROD_HOST_DEFAULT = "root@203.88.124.85"
+PROD_HOST_DEFAULT = "root@203.88.116.84"
 
 RSYNC_FLAGS = ["-az", "--partial", "--delete-after", "--info=progress2"]
 # 快照/蜜罐组件面旗标 = 主面去掉 --delete-after(增量拉取不删本地既有件;
