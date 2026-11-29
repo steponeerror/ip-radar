@@ -105,34 +105,42 @@ test("③nextFreeRoundId:当前分钟被占→等下一分钟换号;连续 3 次
   assert.equal(roll.id, "2026-01-01-0400-health");
 });
 
-// ── ④真进程端到端(票面验收;变异靶):手触轮占住当前 UTC 分钟并跑完 → 薄壳链拿到锁后
-//    生成新轮号起跑,信封 round_id ≠ 被占号(=重放会带回 id0)。真分钟边界等待≤60s。──
-test("④手触占住当前分钟跑完 → 薄壳锁内生成新轮号,不重放手触结果", async () => {
+// ── ④真进程端到端(票面验收;变异靶):手触轮占住当前 UTC 分钟(盘上镜像件)→ 薄壳链
+//    拿到锁后在锁内生成新轮号起引擎。引擎=桩脚本(录 argv+HELD 标记后即退),不起真
+//    faux 轮——真轮的相位前置工件随轮号目录走(TRIAGE 形须 seedWorld 对号预置),桩面
+//    直接钉「引擎拿到的轮号 ≠ 被占号」这条验收本身,分钟边界滚动天然免疫。──
+test("④手触占住当前分钟 → 薄壳锁内生成新轮号起引擎,引擎拿到的不是被占号", async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "v2-roundid-e2e-"));
+  const docs = path.join(tmp, "docs");
+  const opsRoot = path.join(docs, "ops");
+  const db = path.join(tmp, "s.sqlite");
   const id0 = formatRoundId("health"); // 薄壳锁内的首候选=当前 UTC 分钟(先占住它)
-  const w = seedWorld(id0);
-  const db = path.join(w.tmp, "s.sqlite");
-  // 载具 cli(db-lock.test.mjs 同构):真 spawn,收 exit code/stdout/stderr
-  const cli = (nodeArgs, env) => new Promise((resolve) => {
-    const p = spawn("node", nodeArgs, { env: { ...env }, cwd: path.resolve(HERE, "..", "..") });
-    let out = "", err = "";
-    p.stdout.on("data", (d) => (out += d));
-    p.stderr.on("data", (d) => (err += d));
-    p.on("close", (code) => resolve({ code, out, err }));
-  });
   try {
-    // 手触轮:真 faux 轮跑完 → 库 tasks 行 + rounds/<id0>/state.json 双眼都占上
-    const hand = await cli([RUN_HEALTH, id0, "--from-phase", "TRIAGE", "--fixtures", FIXTURES, "--db", db], w.env);
-    assert.equal(hand.code, 0, `手触 faux 轮应跑完:\n${hand.err}`);
-    assert.equal(roundIdTaken(id0, { dbPath, opsRoot: w.ops }), true, "手触轮终态后轮号应被占(盘上镜像件+库行)");
-    // cron 链同形:薄壳带 --round-id-template(锁内生成),同库同世界起轮
-    const cronChain = await cli([LOCK_PROXY, "--round-id-template", "health", RUN_HEALTH, "--from-phase", "TRIAGE", "--fixtures", FIXTURES, "--db", db], w.env);
-    assert.equal(cronChain.code, 0, `薄壳链应起新轮跑完(被占号等下一分钟):\n${cronChain.out}\n${cronChain.err}`);
-    const envelope = JSON.parse(cronChain.out.trimEnd().split("\n").at(-1));
-    assert.equal(envelope.ok, true, `应为 completed 新轮信封:\n${cronChain.out}`);
-    assert.notEqual(envelope.pipeline.round_id, id0, "起的是新轮号,不是重放手触轮(变异靶:拿锁前生成/占用查拿掉→round_id==id0 本断言红)");
-    assert.match(envelope.pipeline.round_id, /^\d{4}-\d{2}-\d{2}-\d{4}-health$/, "新轮号形状律不变");
-    assert.doesNotMatch(cronChain.err, /\[round-id-busy\]/, "非弃跑路径");
-  } finally { fs.rmSync(w.tmp, { recursive: true, force: true }); }
+    fs.mkdirSync(path.join(opsRoot, "rounds", id0), { recursive: true });
+    fs.writeFileSync(path.join(opsRoot, "rounds", id0, "state.json"), "{}\n"); // 手触轮终态镜像件=占用第一眼
+    assert.equal(roundIdTaken(id0, { dbPath: db, opsRoot }), true, "前置:当前分钟轮号已占");
+    // 引擎桩:录「薄壳递来的 argv(首位=锁内生成的轮号,次位=seenFile,余=原引擎参数)
+    // + HELD 标记」后即退 0
+    const seenFile = path.join(tmp, "engine-seen.json");
+    const stub = path.join(tmp, "stub-engine.mjs");
+    fs.writeFileSync(stub, `import fs from "node:fs";
+const [, , roundId, seenFileArg, ...rest] = process.argv;
+fs.writeFileSync(seenFileArg, JSON.stringify({ roundId, argv: rest, held: process.env.OPS_V2_DB_LOCK_HELD ?? null }));
+`);
+    const env = { ...process.env, DOCS_ROOT: docs };
+    const p = await new Promise((resolve) => {
+      const c = spawn("node", [LOCK_PROXY, "--round-id-template", "health", stub, seenFile, "--db", db], { env, cwd: path.resolve(HERE, "..", "..") });
+      let err = "";
+      c.stderr.on("data", (d) => (err += d));
+      c.on("close", (code) => resolve({ code, err }));
+    });
+    assert.equal(p.code, 0, `薄壳链应零码收(引擎桩退出码透传):\n${p.err}`);
+    const seen = JSON.parse(fs.readFileSync(seenFile, "utf8"));
+    assert.equal(seen.held, "1", "引擎桩在 flock 链内被起(HELD=1)=轮号确是锁内生成");
+    const roundId = seen.roundId;
+    assert.notEqual(roundId, id0, "引擎拿到的是新轮号,不是被占的手触号(变异靶:拿锁前生成/占用查拿掉→roundId==id0 本断言红)");
+    assert.match(roundId, /^\d{4}-\d{2}-\d{2}-\d{4}-health$/, "新轮号形状律不变");
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 });
 
 // ── ⑤真进程弃跑:连续 3 个候选分钟都被占(盘上镜像件预占)→ exit 17 + [round-id-busy]。
