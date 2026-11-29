@@ -21,6 +21,11 @@ const TRANSITIONS = ["opened", "reopened", "recovered"]; // 台账/RETRO 留痕�
 // 旋钮读面(校验同 budget.readKnob 判例:非负有限,非法={usage:true} 由调用方转用法错;
 // threshold=0=禁用熔断,同 OPS_PIPELINE_DUP_CALL_LIMIT=0 停用判例——自决,记录 B-REPORT。
 // 字面点式读=spawn 契约扫描器收录形(selftest-contract 对拍:每个 OPS_* 读取 ∈ 表))
+// #558 readKnob 收编:本拷贝不收编、留本地——它与 budget.mjs:23 的版语义不同,引单源
+// 会改变行为:①空串 env(如 OPS_BREAKER_THRESHOLD="")此处回落缺省 3,旧 budget 版
+// 算 +""=0(熔断静默禁用,危险);②文案异形(「非法:…(须非负数)」vs「须为非负数,得到:…」),
+// selftest-t4:975 钉的是本版行为。任务书「三份拷贝行为逐字相同」对 breaker 不成立,
+// 以代码事实为准(通用规矩),退役票 #559 复审时再裁是否统一语义。
 const readKnob = (name, raw, fallback) => {
   if (raw === undefined || raw === "") return fallback;
   const n = Number(raw);

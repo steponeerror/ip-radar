@@ -1,17 +1,19 @@
 """P2 轮次桥:任务链串行车道内 spawn 运营 agent CLI(票 #134)。
 
-契约真源:主仓 GLOSSARY「spawn 契约」「轮次信封」+ ops/pipeline-core/agent.mjs
-(SPAWN_CONTRACT_ENV 表,17 名 env 面唯一详述点);本模块是后端侧唯一消费方
-(ops/pipeline-core 冻结面零触碰)。
+契约真源:主仓 GLOSSARY「spawn 契约」+ ops/agent-v2/db-lock.mjs/#579/#583
+(开库独占锁);本模块是后端侧唯一消费方。
 
-- argv(#412 ADR 0012 切流收尾:OPS_PIPELINE 灰度开关退役,按轮型选入口):
-  health = node --max-old-space-size=256 ops/pipeline-core/pipeline.mjs <round> <input>
-    (状态机宿主;input 透传但 pipeline 轮次自持输入面,与旧 agent.mjs 委派同语义
-    ——旧容器 env OPS_PIPELINE=pipeline 的部署面随之失效,无害残留);
-  discover = node --max-old-space-size=256 ops/pipeline-core/agent.mjs <round> <input>
-    (会话式引擎,消费 typed input;UI 发现轮唯一活宿主,11/12 金轨迹例钉该面)。
-  (三层内存围栏第一层钉在拉起层,裁⑥;计划书 Global Constraints「一切子进程
-  必须带资源围栏」——964MB 小机 OOM 前科);cwd = 仓根(部署形态相对路径);
+- argv(#558 切桥:spawn 契约第二次修约,判例 GLOSSARY「spawn 契约」2026-10-20 批):
+  缺省命令 = #583 薄壳 lock-proxy.mjs 代 v2 启动器 run-health.mjs / run-discover.mjs
+  ——与 cron exec 行同一条路(deploy/ops-cron-v2.sh:74、ops-cron-v2-discover.sh:71),
+  手触不走薄壳则 #579 的库锁挡不住「手触与定时撞窗」(#558 补充二);轮号在桥里生成
+  `<UTC 分钟戳>-<轮型>`(与 cron `date -u +%Y-%m-%d-%H%M` 同钟同形;v2 启动器的轮号
+  必须由调用方给,run-health.mjs:9 用法行),启动参数 = 命令体 + 轮号一位(不再传
+  input 那一位——新引擎提示词自含基准面,不收输入文本);发现轮另有 --model
+  (agent-config model_discover 现读,cron 同源 ops-cron-v2-discover.sh:51/:71;
+  run-discover real 面无缺省 resolve,不传=用法错 exit 2)。
+  (三层内存围栏第一层 --max-old-space-size=256 钉在拉起层,裁⑥;964MB 小机 OOM
+  前科);cwd = 仓根(部署形态相对路径);
 - env 注入(桥侧归属名):ops 树落位三名(DOCS_ROOT/PRECEDENTS_DIR/LEDGER_FILE
   → $IP_RADAR_DATA_DIR/ops 一个根,裁④,经 P1 _ops_store.ops_root 解析;agent
   侧派生 queue.md/artifacts 挂 DOCS_ROOT/ops/*,故 DOCS_ROOT 钉在 ops 根的父
@@ -21,9 +23,22 @@
   优先,未配置回落 effective env 兜底链,每次 spawn 现读改完即生效)——key
   绝不进日志(裁⑤);其余 OPS_* 围栏(OPS_PROBE_MAX_KEYS 等,
   裁①闸二)经 env 继承透传(operator 可调,spawn 层可见);
-- stdout = 单行 JSON 轮次信封(成功/失败同形);exit 0=成功面 / 1=失败面 /
-  2=用法错(纯 stderr 无 JSON);exit 2、非单行 stdout、rc×ok 组合非法 =
-  契约违背 → infra 兜底信封;
+- stdout = 单行 JSON 轮次信封(成功/失败同形);退出码(ENVELOPE.md 码表):
+  0=成功面 / 1=失败面 / 2=用法错(纯 stderr 无 JSON)/ 3=运行期异常 /
+  16=库锁冲突拒跑(#579;stdout 零信封,消息走 stderr)。16 单独认
+  (#558 补充一):返回 error.code=db_locked 信封(文案面 ops.round.err.db_locked),
+  不记 infra;2、非单行 stdout、rc×ok 组合非法 = 契约违背 → infra 兜底信封;
+- 进程组取消(#579 链形):代理链 = 代理 node → flock → 引擎 node,三层都继承
+  stdout/stderr 管道——引擎不退出则管道不关闭,读循环不结束;cancel 与异常
+  兑底必须杀整进程组(start_new_session;health-e2e.test.mjs #415 判例
+  process.kill(-pid)),只 terminate 直接子进程会留下 flock+引擎照跑、锁不释;
+  组号 = proc.pid(start_new_session 定死,不经 os.getpgid——代理先死时它对
+  死 pid 抛 ProcessLookupError 退化成空操作,#558 评审建议改4);SIGTERM 后
+  10s 看门狗对同组补 SIGKILL(链上工具子进程可忽略/延后 SIGTERM,#558 建议
+  改5),取消后 30s 仍未关=看门狗记一行台账留痕,但不强制关管道(读循环无上限,
+  #558 第二轮 S1);取消后锁下跑 abort-round.mjs 把
+  该轮任务标 aborted(否则 pi-durable 框架在下次任意引擎开库时把它改回
+  pending 续跑、可能静默花真钱而页面显示已取消——#558 评审记一笔 12);
 - 一切失败面与 admin 取消落台账(_ops_store.append_ledger;轮次失败≠工件
   灭失,规格 §3;九裁决 9:取消的轮次也可能已花真钱,留痕);成功面桥零追加
   (agent 侧 lib.sh 自记真实 usage,双记=回声);例外=内存峰值独立行
@@ -31,11 +46,11 @@
 - stderr 进度行([turn]/[tool],契约面)逐行回调 on_log(run_ops_round 接任务链
   SSE 的 task_log 事件)。
 
-测试/P5 部署 seam:IP_RADAR_OPS_AGENT_CMD 覆盖命令体(shlex 切分;参数面
-<round> <input> 不变)——后端 CI runner 无 node,单测用 python 假 agent 真过
-spawn 层;e2e 真跑(tests/test_ops_rounds_e2e.py)#412 起显式覆盖为会话式
-agent.mjs 专测该面——生产 UI 健康轮的缺省路径(pipeline.mjs 直连)无真模型 e2e:
-argv 形状由 test_ops_rounds 单测钉、轮内行为由 selftest-pipeline(faux)钉,见 e2e 文件头。
+测试/P5 部署 seam:IP_RADAR_OPS_AGENT_CMD 覆盖命令体(shlex 切分;尾部轮号一位
+不变)——后端 CI runner 无 node,单测用 python 假 agent 真过 spawn 层;契约门
+(test_ops_output_contract)与 e2e 靠它换 faux 面 shim。缺省路径(薄壳链真 v2
+引擎)的集成面由 #558 的集成测试盖(faux 载具,零网络零花费);v2 引擎本体另有
+ops/agent-v2/tests/health-e2e.test.mjs。
 """
 
 import contextlib
@@ -44,6 +59,8 @@ import logging
 import os
 import re as _re
 import shlex
+import signal
+import sqlite3
 import subprocess
 import sys
 import threading
@@ -52,18 +69,50 @@ from collections import deque
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Optional
+from urllib.parse import quote as _urlquote
 
 from . import _ops_store
 
 logger = logging.getLogger(__name__)
 
-# spawn 契约 argv(GLOSSARY「spawn 契约」;--max-old-space-size=256 = 三层内存
-# 围栏第一层,参数钉在拉起层——裁⑥)。#412 起按轮型选入口(OPS_PIPELINE 灰度开关退役,
-# ADR 0012 切流收尾):health=状态机宿主 pipeline.mjs(旧灰度期的缺省委派路径转正),
-# discover=会话式 agent.mjs(消费 typed input;两 CLI 的 argv/退出码/信封同形——
-# agent.mjs 用法错文案同指两入口)。
-_DEFAULT_HEALTH_CMD = ["node", "--max-old-space-size=256", "ops/pipeline-core/pipeline.mjs"]
-_DEFAULT_DISCOVER_CMD = ["node", "--max-old-space-size=256", "ops/pipeline-core/agent.mjs"]
+# 测试缝:桥内一切墙钟取 _utcnow、等待走 _sleep(monkeypatch 面不掺 time 直接引用)。
+def _utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+_sleep = time.sleep
+
+# spawn 契约 argv(#558 切桥):缺省 = #583 薄壳 lock-proxy.mjs 代 v2 启动器(与 cron
+# exec 行同一条路,见模块头);尾部轮号由 _agent_argv 调用方生成追加。
+_DEFAULT_HEALTH_CMD = ["node", "--max-old-space-size=256",
+                       "ops/agent-v2/lock-proxy.mjs", "ops/agent-v2/run-health.mjs"]
+_DEFAULT_DISCOVER_CMD = ["node", "--max-old-space-size=256",
+                         "ops/agent-v2/lock-proxy.mjs", "ops/agent-v2/run-discover.mjs"]
+
+# 库锁冲突退出码(单源 ops/agent-v2/db-lock.mjs EXIT_DB_LOCKED;ENVELOPE.md 码表
+# 新行,#579)。flock -E 16 把「锁冲突」与业务退出码分离,16 与 0/1/2/3 零交集。
+_EXIT_DB_LOCKED = 16
+# rc16 映射判据(#558 建议改7):引擎链的锁冲突 stderr 恒带此前缀(db-lock.mjs
+# 拒跑出口三处逐字;16+无信封但无此前缀 = 来路不明的 16,按契约违背记 infra)。
+_DB_LOCK_STDERR_MARK = "[v2-db-lock]"
+# 取消收尾:SIGTERM 宽限(到点补 SIGKILL)与 30s 留痕窗(到点由看门狗记一行
+# 台账,不强制关管道——读循环无上限,#558 第二轮 S1);abort 步上限(锁下标
+# 中止是纯状态面,无模型调用)。
+_GROUP_KILL_GRACE_S = 10
+_GROUP_READ_CAP_S = 30
+# 中止步 round_not_found 退出码(abort-round.mjs:轮尚未落库=无可中止,良性;
+# #558 第二轮 S3/S7:单列退出码与「落库失败」区分——起跑前早点取消不再被记
+# 成故障、误触部署核对;原 rc 1 与业务失败面同码不可辨)。
+_EXIT_ABORT_NO_ROUND = 17
+_ABORT_STEP_TIMEOUT_S = 60
+# 新引擎轮任务种类闭集(孤儿扫描只认轮任务,子任务不单列:#558 建议改8;行号:
+# ops/agent-v2/tasks/health-round.mjs:570、discover-round.mjs:60、add-round.mjs:73)
+# → 台账类型列映射(健康轮=health、发现轮=discover、加源轮=add)。
+_V2_ROUND_TASK_KINDS = {
+    "ops-health-round": "health",
+    "ops.discover-round": "discover",
+    "ops.add-round": "add",
+}
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]  # 仓根(agent CLI 的 cwd)
 _STDERR_TAIL_CHARS = 300  # 失败面 stderr 尾部入错误消息(定位用,不倾倒)
@@ -77,12 +126,111 @@ _WEB_SEARCH_ROUTING = {
 }
 
 
-def _agent_argv(round_type: str, input_text: str) -> list[str]:
-    """完整 argv = 命令体(契约缺省=按轮型/IP_RADAR_OPS_AGENT_CMD 覆盖)+ <round> <input>。"""
+def new_round_id(round_type: str, now: datetime | None = None) -> str:
+    """桥侧轮号生成(#558 切桥:轮号生成权从 v1 引擎内部搬进桥):<UTC 分钟戳>-<轮型>,
+    与 cron 的 `date -u +%Y-%m-%d-%H%M` 同一个钟、同一个形状(v2 启动器形状律
+    YYYY-MM-DD-HHMM-<type>,非法形状 exit 1 bad_round)。墙钟取 _utcnow(测试缝)。"""
+    stamp = (now or _utcnow()).strftime("%Y-%m-%d-%H%M")
+    return f"{stamp}-{round_type}"
+
+
+def _wait_next_minute(now: datetime | None = None,
+                      cancel_token=None) -> dict | None:
+    """等到下一个 UTC 分钟边界(撞号重生成轮号用;#558 建议改6)。等待发生在
+    ops 车道线程内(至多 ~60s,车道互斥面本来就在等);测试缝 = monkeypatch
+    本函数或模块级 _sleep/_utcnow。等待期间点取消(#558 第二轮 S6):返回
+    {"cancelled": True},调用方不再拉起引擎(否则拉起 0.2s 后又被 SIGTERM,
+    再跑一次多半空转的中止步);未取消返回 None。"""
+    now = now or _utcnow()
+    _sleep(60.0 - now.second - now.microsecond / 1_000_000 + 0.05)
+    if cancel_token is not None and cancel_token.is_cancelled():
+        return {"cancelled": True}
+    return None
+
+
+def _agent_argv(round_type: str, round_id: str) -> list[str]:
+    """完整 argv = 命令体(契约缺省=按轮型/IP_RADAR_OPS_AGENT_CMD 覆盖)+ 轮号一位
+    (#558 修约:不再传 input 那一位;发现轮补 --model,agent-config 现读——
+    cron 同源同款,run-discover real 面无缺省 resolve;未配置时缺位交引擎
+    用法错 exit 2 兜,桥不另设校验闸)。"""
     override = os.environ.get("IP_RADAR_OPS_AGENT_CMD", "").strip()
     cmd = shlex.split(override) if override else list(
         _DEFAULT_HEALTH_CMD if round_type == "health" else _DEFAULT_DISCOVER_CMD)
-    return cmd + [round_type, input_text]
+    argv = cmd + [round_id]
+    if round_type == "discover" and not override:
+        from . import _ops_config  # 惰性(同 _round_env):无 agent-config 依赖的调用面(测试)免读盘
+        model = (_ops_config.read_config().get("model_discover") or "").strip()
+        if model:
+            argv += ["--model", model]
+    return argv
+
+
+def _sqlite_ro_uri(db_path: Path) -> str:
+    """file: URI,路径段带转义(#558 评审记一笔 17:?/# 等特殊字符进路径会破
+    URI 解析;quote 逐段转义,safe 保留斜杠;query 串在转义段之外)。"""
+    return f"file:{_urlquote(str(db_path))}?mode=ro"
+
+
+def _round_id_taken(round_id: str) -> bool:
+    """轮号占用查(只读,#558 建议改6):盘上镜像件在(rounds/<轮号>/state.json),
+    或新引擎库里有该轮号的任意任务记录(live 或终态——先后复用两种情形:
+    几秒内失败重触、手触撞定时窗跑完后 cron 复用重放)。record 是 JSON 串,
+    roundId 以 `"roundId":"<id>"` 子串匹配(引擎 JSON.stringify 无空格,形状律
+    钉死轮号字符集=数字/横杠/字母,LIKE 通配符不出现)。查不了的形态(库缺/
+    打不开/表缺)= 当未占,不猜——引擎侧同号 prior 任务复用仍是最后兜底。"""
+    if (_ops_store.ops_root() / "rounds" / round_id / "state.json").is_file():
+        return True
+    db = v2_db_path()
+    if not db.is_file():
+        return False
+    try:
+        con = sqlite3.connect(_sqlite_ro_uri(db), uri=True)
+    except sqlite3.Error:
+        return False
+    try:
+        row = con.execute("SELECT 1 FROM tasks WHERE record LIKE ? LIMIT 1",
+                          (f'%"roundId":"{round_id}"%',)).fetchone()
+        return row is not None
+    except sqlite3.Error:
+        return False
+    finally:
+        try:
+            con.close()
+        except sqlite3.Error:
+            pass
+
+
+# N2(#558 第二轮记一笔):中止步 subprocess.run(timeout) 超时只杀 lock-proxy 这个
+# node,flock/abort-round 孙进程留在后端进程组里跑到自己结束——影响小,本票不做组杀。
+def _abort_v2_round(round_id: str, env: dict | None = None) -> str | None:
+    """取消收尾(#558 主会话令,评审记一笔 12):锁下跑 abort-round.mjs(薄壳链
+    flock -n;引擎 abortTask 给该轮任务标 aborted,abort handler 在下次引擎
+    开库续跑面把 rounds/<轮号>/state.json 镜像写成 aborted——#415 面;本步只
+    落标记不等 handler,避免在本进程 resume 触发别的孤儿任务起跑)。返回
+    None=标记落库;str=台账行后缀文案,不拦取消本身:#558 第二轮 S3——
+    rc 17(轮尚未落库)=良性「无可中止任务」;rc 16/3/137/超时=「中止标记
+    落库失败」并带后果(该轮可能被下次引擎续跑);其余 rc 照实不带「落库失败」。"""
+    argv = ["node", "--max-old-space-size=256", "ops/agent-v2/lock-proxy.mjs",
+            "ops/agent-v2/abort-round.mjs", round_id]
+    try:
+        proc = subprocess.run(argv, cwd=str(_REPO_ROOT), capture_output=True,
+                              text=True, encoding="utf-8", errors="replace",
+                              env=env if env is not None else _spawn_env(),
+                              timeout=_ABORT_STEP_TIMEOUT_S)
+    except subprocess.TimeoutExpired as e:
+        return (f"中止标记落库失败:abort 步超时({_ABORT_STEP_TIMEOUT_S}s): "
+                f"{e!r}(该轮可能被下次引擎续跑)")
+    except OSError as e:
+        return f"abort 步失败: {e!r}"
+    tail = (proc.stderr or "").strip()[-_STDERR_TAIL_CHARS:] or "(stderr 空)"
+    if proc.returncode == _EXIT_ABORT_NO_ROUND:
+        return "无可中止任务(轮尚未落库)"  # 良性:没有任务就没有东西可续跑
+    if proc.returncode in (_EXIT_DB_LOCKED, 3, 137):
+        return (f"中止标记落库失败:abort 步 rc={proc.returncode}: {tail}"
+                "(该轮可能被下次引擎续跑)")
+    if proc.returncode != 0:
+        return f"abort 步 rc={proc.returncode}: {tail}"
+    return None
 
 
 def _round_env() -> dict[str, str]:
@@ -220,19 +368,43 @@ def _stdout_envelope(stdout_text: str) -> dict | None:
 
 def spawn_round(
     round_type: str,
-    input_text: str,
+    input_text: str = "",
     *,
     on_log: Optional[Callable[[str], None]] = None,
     cancel_token=None,
 ) -> dict:
     """拉起运营 agent CLI 一轮,返回轮次信封(dict)。
 
-    成功面:agent stdout 单行 JSON 透传;失败面(ok=false)原样透传且
-    error.code/pkg 追加台账行;契约违背(exit 2/非单行/形状非法)→ infra 兜底;
-    cancel_token 已取消(CancelToken,任务链 cancel 路由)→ 子进程终止,
-    返回 {"cancelled": True}(台账留痕,九裁决 9)。
+    input_text 参数保留但忽略(#558 切桥:路由面 input 校验已转可选,接口形状
+    不变防前后端错拍;新引擎不收输入文本;缺省空串——#558 评审记一笔 18)。
+    轮号由桥生成(new_round_id;撞号守卫见下)。成功面:agent stdout 单行 JSON
+    透传;失败面(ok=false)原样透传且 error.code/pkg 追加台账行;库锁冲突
+    (rc=16 且 stderr 带 [v2-db-lock] 标记,#579)→ db_locked 信封,不记 infra;
+    契约违背(exit 2/非单行/形状非法/来路不明的 16)→ infra 兜底;
+    cancel_token 已取消(CancelToken,任务链 cancel 路由)→ 杀整进程组 + 锁下标
+    中止该轮(abort-round.mjs,见 _abort_v2_round),返回 {"cancelled": True}
+    (台账留痕,九裁决 9)。
+    轮号撞同一分钟(#558 建议改6):起跑前只读查占用(rounds/<轮号>/state.json
+    在,或新引擎库里有该轮号的任意任务记录);被占等到下一分钟边界重新生成,
+    再被占按「轮次进行中」拒(db_locked 信封)。
     """
-    argv = _agent_argv(round_type, input_text)
+    round_id = new_round_id(round_type)
+    if _round_id_taken(round_id):
+        waited = _wait_next_minute(cancel_token=cancel_token)
+        if waited is not None:  # 等下一分钟期间点取消:引擎不拉起(#558 第二轮 S6)
+            _ops_store.append_ledger(
+                round_type, "—", "—",
+                f"admin 取消 round={round_id}:等待下一分钟期间取消,引擎未拉起")
+            return {"cancelled": True, "round": round_type}
+        round_id = new_round_id(round_type)
+        if _round_id_taken(round_id):
+            _ops_store.append_ledger(
+                round_type, "—", "—",
+                f"spawn 拒跑:轮号 {round_id} 已被占用(同分钟多次启动,#558 撞号守卫)")
+            return {"ok": False, "round": round_type,
+                    "error": {"code": "db_locked",
+                              "message": f"轮号 {round_id} 已被占用(同分钟多次启动),轮次进行中;请稍后重试"}}
+    argv = _agent_argv(round_type, round_id)
     try:
         env = _spawn_env()  # C4(#196):显式白名单,废止 {**os.environ} 全量继承
     except RuntimeError as e:  # agent-config.json 坏文件(读面显式报错不静默)
@@ -242,10 +414,14 @@ def spawn_round(
         # 对 PRECEDENTS_DIR）在空树也须能跑，目录缺失会伪装成 rg rc=2 基础设施
         # 故障（T2 Minor-3：无证据≠清白）
         _ops_store.init_ops_tree()
+        # start_new_session(#558 补充一):v2 缺省链 = 代理 node → flock → 引擎 node
+        # 三层,全部继承本进程的 stdout/stderr 管道——引擎不退出则 read() 不结束,
+        # 且只 terminate 直接子进程(代理)会留下 flock+引擎照跑、库锁不释。独立
+        # 进程组让取消/兑底可整组杀(health-e2e.test.mjs #415 判例 process.kill(-pid))。
         proc = subprocess.Popen(
             argv, cwd=str(_REPO_ROOT), stdout=subprocess.PIPE,
             stderr=subprocess.PIPE, text=True, encoding="utf-8",
-            errors="replace", env=env)
+            errors="replace", env=env, start_new_session=True)
     except OSError as e:  # 如 node 不在 PATH(P5 镜像未装时的显式失败面)
         return _infra(round_type, f"agent 拉起失败: {e}")
 
@@ -255,12 +431,53 @@ def spawn_round(
         stderr_lines, reader = _drain_stderr(proc, on_log)  # 两 spawn 面共用泵(终审 smell 收口)
 
         cancelled = threading.Event()
+        cancel_flags: dict[str, bool] = {}
+
+        def _signal_group(sig: signal.Signals) -> None:
+            # 整组信号:组号 = proc.pid(start_new_session 定死;不经 os.getpgid——
+            # 代理先死时它对死 pid 抛 ProcessLookupError 退化成空操作,而「代理死、
+            # flock+引擎还活」正是最需要组杀的时刻,#558 评审建议改4)。组已散
+            # (成员死光)时 killpg 报 ESRCH,零动作即正确;非 POSIX 面(无 killpg)
+            # 回落直接子进程。
+            try:
+                os.killpg(proc.pid, sig)
+            except (OSError, AttributeError):
+                with contextlib.suppress(OSError):
+                    (proc.terminate if sig == signal.SIGTERM else proc.kill)()
+
+        def _sigkill_watchdog() -> None:
+            # SIGTERM 后 _GROUP_KILL_GRACE_S 补 SIGKILL(链上工具子进程可忽略/
+            # 延后 SIGTERM,SIGKILL 保管道关闭、读循环不再无限阻塞,#558 建议
+            # 改5)。SIGKILL 不以 proc.poll() 为前提:SIGTERM 后直接子进程可能
+            # 已死而孙代仍撑管道,组号在组有成员时恒有效、组散则 ESRCH 零动作
+            # (评审返工实测:sleep-tree-ignore 面,代理死+孙活,门 poll 会漏杀)。
+            # SIGKILL 后 30s 读循环仍未收口(done 未置)= 管道未关:本线程当场
+            # 记台账留痕(#558 第二轮 S1:主线程阻塞在 read() 永不返回,由它写
+            # 这行的话恰恰在该出现的场景永远写不出来);「不强制关管道」是有意
+            # 的(留痕不截断,本票不做强制关)。
+            _sleep(_GROUP_KILL_GRACE_S)
+            _signal_group(signal.SIGKILL)
+            _sleep(max(0.0, _GROUP_READ_CAP_S - _GROUP_KILL_GRACE_S))
+            if not done.is_set():
+                cancel_flags["pipe_stuck"] = True
+                _ops_store.append_ledger(
+                    round_type, "—", "—",
+                    f"admin 取消 round={round_id}:取消后 {_GROUP_READ_CAP_S}s 管道未关"
+                    "(组内仍有进程未随 SIGTERM/SIGKILL 退出)")
+
+        done = threading.Event()
 
         def _watch_cancel() -> None:
-            while proc.poll() is None:
+            # 不以「直接子进程还活着」为观察前提(#558 评审建议改4):代理先死而
+            # flock/引擎还活时管道仍被孙代撑住,取消照样要整组杀——组号=proc.pid
+            # 在组还有成员时恒有效(组散 = ESRCH 零动作,即全死光,无须再杀)。
+            # done 在收口后置位,watcher 退出(join 帽内)。
+            while not done.is_set():
                 if cancel_token is not None and cancel_token.is_cancelled():
                     cancelled.set()
-                    proc.terminate()
+                    _signal_group(signal.SIGTERM)
+                    threading.Thread(target=_sigkill_watchdog, daemon=True,
+                                     name="ops-round-sigkill-watchdog").start()
                     return
                 time.sleep(0.2)
 
@@ -273,16 +490,40 @@ def spawn_round(
         stdout_text = proc.stdout.read()
         proc.stdout.close()
         rc = proc.wait()
+        done.set()
         reader.join(timeout=5)
         if watcher is not None:
             watcher.join(timeout=5)
 
         if cancelled.is_set():
-            _ops_store.append_ledger(
-                round_type, "—", "—", "admin 取消(无轮次信封;已花用量未知,九裁决 9 留痕)")
+            # 「取消后 30s 管道未关」的台账行由看门狗当场写(#558 第二轮 S1)——
+            # 本线程能走到这里=管道已关,那个场景本线程看不见。
+            # 取消收尾(#558 主会话令,评审记一笔 12):锁下标中止该轮——不标的话,
+            # pi-durable 框架在下次任意引擎开库时把 running 改回 pending 续跑
+            # (scheduler.js open 恢复语义),可能静默花真钱而页面显示已取消。
+            # 失败不拦取消本身(台账留一行)。
+            abort_err = _abort_v2_round(round_id, env)
+            note = f"admin 取消 round={round_id}(无轮次信封;已花用量未知,九裁决 9 留痕)"
+            if abort_err is not None:
+                note += f";{abort_err}"  # 后缀含良性/落库失败区分(#558 第二轮 S3)
+            _ops_store.append_ledger(round_type, "—", "—", note)
             return {"cancelled": True, "round": round_type}
 
         envelope = _stdout_envelope(stdout_text)
+        if rc == _EXIT_DB_LOCKED and envelope is None \
+                and any(_DB_LOCK_STDERR_MARK in ln for ln in stderr_lines):
+            # #579 库锁冲突拒跑:引擎链 stdout 零信封(拒跑发生在轮次开始前),
+            # stderr 一句话(含只读查得的在飞任务;恒带 [v2-db-lock] 前缀,
+            # db-lock.mjs 拒跑出口三处逐字)。单独认 16 返回 db_locked 信封
+            # (错误码闭集词,error-codes.mjs),不记 infra(#558 补充一);
+            # 判据带前缀(#558 建议改7):16+无信封但无前缀 = 来路不明的 16,
+            # 按契约违背走 infra。台账留一行与失败信封路径同形(拒跑事实留痕)。
+            tail = " | ".join(list(stderr_lines)[-3:])[-_STDERR_TAIL_CHARS:]
+            _ops_store.append_ledger(round_type, "—", "—",
+                                     "spawn error_code=db_locked(库锁冲突拒跑,#579)")
+            return {"ok": False, "round": round_type,
+                    "error": {"code": "db_locked",
+                              "message": f"另一引擎进程持有库锁,轮次进行中; {tail or '(stderr 空)'}"}}
         if envelope is None or "ok" not in envelope:
             tail = " | ".join(list(stderr_lines)[-3:])[-_STDERR_TAIL_CHARS:]
             return _infra(round_type, f"轮次信封契约违背(rc={rc},stdout 非单行 JSON 含 ok): "
@@ -299,8 +540,17 @@ def spawn_round(
             return envelope
         return _infra(round_type, f"轮次信封形状非法(rc={rc}, ok={ok!r})")
     except BaseException:
-        if proc.poll() is None:
-            proc.terminate()  # 异常逃生不留守孤儿 agent 进程
+        # 异常逃生不留守孤儿 agent 链(整组杀,同取消路径);发信号门槛=
+        # returncode is None(#558 第二轮 S2:proc.wait() 已回收后再对组发信号,
+        # pid 可能已被复用、打中无关进程组——CPython Popen.send_signal 同门槛
+        # bpo-38630;「代理死但未回收」仍是 None,组杀照发);看门狗守护线程照起
+        # (组里钉子进程也被 SIGKILL 兑底);done 先置位——watcher 退出不再空转,
+        # 看门狗也不会把取消留痕行记到非取消路径头上。
+        if proc.returncode is None:
+            _signal_group(signal.SIGTERM)
+        done.set()
+        threading.Thread(target=_sigkill_watchdog, daemon=True,
+                         name="ops-round-sigkill-watchdog").start()
         raise
 
 
@@ -314,6 +564,12 @@ def spawn_round(
 # 恢复三规则在 pipeline.mjs resume 侧实施(脚本步幂等重入/工件齐补门不重花
 # token/工件缺重跑);本面只做准入裁决与处置留痕。永不抛异常(启动面尽力而为;
 # 处置失败轮保持 in_flight,下次 boot 再扫)。
+# #558 切桥:另加一条只读读新引擎 SQLite 的路(scan_v2_orphan_rounds)——v2 轮
+# 真源是 agent-v2.sqlite,硬杀任务停在中途态,对 state.json 面全盲。孤儿(在飞
+# 状态集 + startedAt 距今 >16h)只如实显示 + 台账留痕,不自动判死、不自动续跑
+# (裁决 #558:判死权在框架 restartLimit→parked,自动 resume=下个 cron tick 的
+# 既定约定 ADR 0012 定案 5,boot 抢着收会造第二个收尾人)。v1 面与 v2 面并存
+# 互不混淆,退役票 #559 再删 v1 面。
 _RESUME_ARGV_HEAD = ["node", "--max-old-space-size=256",
                      "ops/pipeline-core/pipeline.mjs", "resume"]
 _STALE_HOURS = 16.0        # 2× 8h cron 周期(C稿 §4.6 规则 5)
@@ -363,6 +619,107 @@ def scan_inflight_rounds(now: datetime | None = None) -> list[dict]:
     return rows
 
 
+# ── #558 切桥:boot 扫描加读新引擎(agent-v2)SQLite 的孤儿轮 ─────────────────
+# 在飞状态闭集:pi-durable LIVE_STATUSES 原样(scheduler.js:10;open 扫描面
+# scheduler.js:184-187 同集;db-lock.mjs LIVE_TASK_STATUSES 同表抄录)。漏一个词,
+# 孤儿就少报一类(诊断口径与「开库即抢」的改写面一字不差)。
+_V2_LIVE_STATUSES = ("pending", "running", "waiting", "sleeping", "completing")
+# 库落位推导与新引擎同一套(resolveDbPath,ops/agent-v2/db-path.mjs):OPS_V2_DB
+# 覆盖,否则 DOCS_ROOT/ops/agent-v2.sqlite——桥的 ops_root() 即 $IP_RADAR_DATA_DIR/ops,
+# 与 _round_env 注入的 DOCS_ROOT 同源,两边推导不漂。
+_V2_DB_NAME = "agent-v2.sqlite"
+
+
+def v2_db_path() -> Path:
+    """新引擎库路径(OPS_V2_DB 覆盖,否则 ops 树下 agent-v2.sqlite;db-path.mjs
+    resolveDbPath 同一套推导)。"""
+    override = os.environ.get("OPS_V2_DB", "").strip()
+    if override:
+        return Path(override)
+    return _ops_store.ops_root() / _V2_DB_NAME
+
+
+def scan_v2_orphan_rounds(now: datetime | None = None) -> list[dict]:
+    """纯只读扫描新引擎库的孤儿轮(硬杀后停在中途态的任务)。
+
+    Python 标准库 sqlite3,以只读 file: URI 打开(路径段带转义,_sqlite_ro_uri;
+    WAL 库只读打开不与写方抢锁,db-lock.mjs liveTasksReport 同款)。孤儿判定 =
+    kind ∈ 轮任务种类闭集(#558 建议改8:子任务如 model-round 不单列)且
+    status ∈ 在飞状态闭集 且 startedAt 距今 >16h(与 v1 面同阈值:_STALE_HOURS,
+    2×8h cron 周期);同一轮号只出一行(去重)。返回 {round_id, kind, status,
+    started_at, age_h} 清单;处置权不在本面——调用方(recover_inflight_rounds)
+    只如实显示 + 台账留痕。
+
+    startedAt 字段位置与格式以 pi-durable 的 TaskRecord 类型定义为准
+    (ops/node_modules/@earendil-works/pi-durable/dist/types.d.ts:612-617:
+    记录**顶层**可选字段、**毫秒数**,事务层 #stampTimes 首次转 running 时盖——
+    transaction.js #stampTimes;#558 评审抓过读错 record.state.startedAt 当
+    ISO 串,生产上每行被当「缺起跑时间」跳过、孤儿恒报空的静默失效)。
+    startedAt 缺失/不可解析的行不判孤儿——无证据不虚记年龄(哲学②;但当
+    「无证据」是读错地方造成时就是静默失效,故出处钉在此)。
+
+    库不存在/打不开/tasks 表缺席/record 非 JSON:记日志、当没有孤儿,不炸启动
+    (启动面尽力而为)。只读纪律:mode=ro 打不开写路径,函数全程零写(变异④靶)。
+    """
+    db_path = v2_db_path()
+    if not db_path.is_file():
+        logger.info("boot 扫描 v2:%s 不存在(新引擎从未起过),无孤儿", db_path)
+        return []
+    now = now or _utcnow()
+    try:
+        con = sqlite3.connect(_sqlite_ro_uri(db_path), uri=True)
+    except sqlite3.Error as e:
+        logger.warning("boot 扫描 v2:库打不开(%s),当没有孤儿,不猜", e)
+        return []
+    rows: list[dict] = []
+    try:
+        ph = ",".join("?" for _ in _V2_LIVE_STATUSES)
+        try:
+            cur = con.execute(
+                f"SELECT id, kind, status, record FROM tasks WHERE status IN ({ph})",
+                _V2_LIVE_STATUSES)
+        except sqlite3.Error as e:  # 表缺席(空库/半建)等 schema 面
+            logger.warning("boot 扫描 v2:tasks 表查不了(%s),当没有孤儿,不猜", e)
+            return []
+        seen_rounds: set[str] = set()
+        for tid, kind, status, record in cur.fetchall():
+            if isinstance(kind, str):
+                try:
+                    kind = json.loads(kind)  # pi-durable 列面=encodeIndexedString(JSON 编码串)
+                except ValueError:
+                    pass
+            if kind not in _V2_ROUND_TASK_KINDS:
+                continue  # 非轮任务种类(子任务如 model-round)不单列(#558 建议改8)
+            try:
+                rec = json.loads(record)
+            except (ValueError, TypeError):
+                continue  # record 非 JSON:无从取 roundId/startedAt,不猜
+            round_id = (rec.get("input") or {}).get("roundId")
+            started_at = rec.get("startedAt")  # 顶层毫秒数(docstring 出处;变异①靶)
+            if not round_id or not isinstance(started_at, (int, float)) \
+                    or isinstance(started_at, bool):
+                continue  # 缺轮号/起跑时间或形状不对:不判孤儿(无证据即无话)
+            try:
+                started = datetime.fromtimestamp(started_at / 1000.0, tz=timezone.utc)
+            except (OverflowError, OSError, ValueError):
+                continue  # startedAt 不可解析:不判孤儿(不赌)
+            age_h = (now - started).total_seconds() / 3600.0
+            if age_h <= _STALE_HOURS:
+                continue  # 刚起跑的轮不是孤儿(16h 阈值,变异③靶)
+            rid = str(round_id)
+            if rid in seen_rounds:
+                continue  # 同一轮号只出一行(#558 建议改8)
+            seen_rounds.add(rid)
+            rows.append({"round_id": rid, "kind": kind, "status": status,
+                         "started_at": str(started_at), "age_h": age_h})
+    finally:
+        try:
+            con.close()
+        except sqlite3.Error:
+            pass
+    return rows
+
+
 def _mark_round_failed(rd: Path, state: dict, reason: str) -> None:
     """in_flight → FAILED(infra) 就地终态化(仅改 status/stage/updated_at 三行
     + boot_marked 留痕字段——pipeline.mjs state schema 只增不改;原子写)。"""
@@ -381,8 +738,8 @@ def _mark_round_failed(rd: Path, state: dict, reason: str) -> None:
 def _spawn_resume(round_id: str, *, on_log: Callable[[str], None] | None = None,
                   env: dict | None = None) -> dict:
     """拉起 pipeline.mjs resume <round_id>(boot 恢复专用;不经 IP_RADAR_OPS_AGENT_CMD
-    ——该覆盖面是轮次 spawn 契约 <round> <input> 形)。返回轮次信封(同 spawn_round
-    单行 JSON 契约;形状违背 → infra 兜底信封)。"""
+    ——该覆盖面是轮次 spawn 契约「命令体+轮号」一位形,#558 后无 input 位)。
+    返回轮次信封(同 spawn_round 单行 JSON 契约;形状违背 → infra 兜底信封)。"""
     argv = _RESUME_ARGV_HEAD + [round_id]
     try:
         proc = subprocess.Popen(
@@ -488,6 +845,23 @@ def recover_inflight_rounds(manager=None) -> list[dict]:
             logger.warning("boot 恢复处置失败:%s(轮保持 in_flight)",
                            rid, exc_info=True)
             handled.append({**row, "done": False})
+    # v2 面(#558):只读扫新引擎库的孤儿轮,如实显示 + 台账留一行,不改状态、
+    # 不续跑、不判死(裁决:孤儿处置=显示+留痕,判死权在框架/restart 恢复语义)。
+    try:
+        for row in scan_v2_orphan_rounds():
+            rid = row["round_id"]
+            note = (f"boot 恢复:v2 孤儿轮 {rid} 在飞 {row['age_h']:.1f}h>16h"
+                    f"(status={row['status']},kind={row['kind']},"
+                    f"startedAt={row['started_at']})——如实记录,不判死不续跑"
+                    f"(#558:收尾权在框架,下个 cron tick resume 既定约定)")
+            # 台账类型列跟着种类走(#558 建议改8;闭集映射见 _V2_ROUND_TASK_KINDS)
+            _ops_store.append_ledger(_V2_ROUND_TASK_KINDS[row["kind"]], "—", "—", note)
+            logger.warning("boot 扫描 v2:孤儿轮 %s(status=%s,龄 %.1fh)——台账已留痕",
+                           rid, row["status"], row["age_h"])
+            handled.append({**row, "source": "v2", "done": True})
+    except Exception:
+        logger.warning("boot 扫描 v2 孤儿面失败(当没有孤儿,下次启动再扫)",
+                       exc_info=True)
     return handled
 
 

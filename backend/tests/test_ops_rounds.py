@@ -9,15 +9,15 @@ ops/pipeline-core/agent.mjs,不从被测模块导入常量,防套套逻辑):
   409 eval_busy 拒绝;ops 轮在飞 → 409;ops 轮期间源任务 worker 停摆(真互斥,
   964MB 小机 OOM 前科);ops 轮 running 态不计入 has_active_offline_tasks
   (查询门无扰,冷启动验收 1「公网查询无扰」);
-- spawn 契约(#412 按轮型选入口,OPS_PIPELINE 灰度开关退役):health argv =
-  node --max-old-space-size=256 ops/pipeline-core/pipeline.mjs <round> <input>
-  (状态机宿主);discover argv = node --max-old-space-size=256
-  ops/pipeline-core/agent.mjs <round> <input>(会话式引擎,消费 typed input;
-  内存围栏裁⑥,参数钉在拉起层);env 注入 ops 树落位(裁④:$IP_RADAR_DATA_DIR/ops
+- spawn 契约(#558 切桥:缺省 = 薄壳 lock-proxy.mjs 代 v2 启动器,手触与定时
+  同一条锁路;轮号由桥生成 <UTC 分钟戳>-<轮型>,argv = 命令体 + 轮号一位;
+  发现轮另补 --model,agent-config 现读,cron 同款;内存围栏裁⑥,参数钉在拉起层);env 注入 ops 树落位(裁④:$IP_RADAR_DATA_DIR/ops
   一个根,经 DOCS_ROOT/PRECEDENTS_DIR/LEDGER_FILE 三名传导)+ 求值 CLI(OPS_EVAL_PY/
   OPS_DATA_DIR)+ zai key(裁⑤:effective env 注入子进程,绝不写盘)+ OPS_* 围栏
   透传(裁①闸二:探针键量上限 operator 可调,子进程可见);stdout 单行 JSON 轮次信封
   解析(成功/失败同形;exit 0/1/2);stderr 进度行透传回调(→任务链 SSE);
+- 库锁冲突(退出码 16,#579):stdout 零信封、stderr 一句话 → 桥单独认 16 返回
+  db_locked 信封(不记 infra;文案面 ops.round.err.db_locked);
 - 失败信封路径:error.code/pkg 落台账(规格 §3 轮次失败≠工件灭失);exit 2(用法错,
   无 JSON)/非单行 stdout = 契约违背 → infra 兜底信封 + 台账;admin 取消 → cancelled
   + 台账行(花过真钱的轮次必须入账,九裁决 9);
@@ -31,9 +31,13 @@ test_ops_rounds_e2e.py。
 
 import json
 import os
+import re
+import shutil
+import signal
 import sys
 import threading
 import time
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -41,9 +45,12 @@ import pytest
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 
 # ── 冻结件期望值(独立真源,逐字)──
-# spawn 契约 argv(GLOSSARY「spawn 契约」+ 计划书 P2:--max-old-space-size=256 围栏)
-DEFAULT_HEALTH_CMD = ["node", "--max-old-space-size=256", "ops/pipeline-core/pipeline.mjs"]
-DEFAULT_DISCOVER_CMD = ["node", "--max-old-space-size=256", "ops/pipeline-core/agent.mjs"]
+# spawn 契约 argv(#558 切桥:缺省 = #583 薄壳 lock-proxy.mjs 代 v2 启动器,
+# 与 cron exec 行同一条路 deploy/ops-cron-v2.sh:74 / ops-cron-v2-discover.sh:71)
+DEFAULT_HEALTH_CMD = ["node", "--max-old-space-size=256",
+                      "ops/agent-v2/lock-proxy.mjs", "ops/agent-v2/run-health.mjs"]
+DEFAULT_DISCOVER_CMD = ["node", "--max-old-space-size=256",
+                        "ops/agent-v2/lock-proxy.mjs", "ops/agent-v2/run-discover.mjs"]
 # 轮次信封失败面 error.code 九词闭集(agent.mjs ERROR_CODES,此处只用到子集)
 FAILURE_CODES_SAMPLE = "closure_check"
 
@@ -69,7 +76,7 @@ def ops_env(tmp_path, monkeypatch):
 # fake-agent-cfg.json 而非 env(#196 C4 前置:spawn env 即将收白名单,测试钩子
 # 不得依赖 os.environ 继承进子进程)。
 FAKE_AGENT_PY = r"""
-import json, os, sys, time
+import json, os, subprocess, sys, time
 cfg = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)),
                                   "fake-agent-cfg.json"), encoding="utf-8"))
 mode = cfg.get("mode", "success")
@@ -85,28 +92,65 @@ print("[turn 1] fake progress", file=sys.stderr)
 if mode == "sleep":
     time.sleep(30)
     sys.exit(0)
+if mode == "sleep-tree":
+    # #558 组杀验证面:再生一级孙进程(模拟 lock-proxy 链上的 flock/引擎),
+    # 全链睡 30s;孙 pid 落盘供断言。组杀必须把孙一起带走。孙用 sleep(1) 独立
+    # 二进制——不用 python -c(内嵌引号串经 r-string/文件写两级转译极易失真;
+    # 判例:-c 源里 \n 落成真换行 → 孙起跑即 SyntaxError 成僵尸,组杀测试假绿)。
+    grand = subprocess.Popen(["sleep", "30"])
+    with open(cfg.get("grand_out"), "w", encoding="utf-8") as f:
+        f.write(str(grand.pid))
+    time.sleep(30)
+    sys.exit(0)
+if mode == "sleep-tree-ignore":
+    # #558 建议改5 验证面:孙进程忽略 SIGTERM(bash trap '' TERM)——SIGTERM 后
+    # 组里仍有活口撑住管道,只有看门狗 SIGKILL 能收(变异④靶);孙 pid 落盘。
+    grand = subprocess.Popen(["bash", "-c", "trap '' TERM; sleep 30"])
+    with open(cfg.get("grand_out"), "w", encoding="utf-8") as f:
+        f.write(str(grand.pid))
+    time.sleep(30)
+    sys.exit(0)
+if mode == "proxy-dies-tree":
+    # #558 建议改4 验证面:代理(直接子进程)先自尽、孙进程(flock/引擎替身)
+    # 还活并撑住管道——组号仍有效,取消必须对已知组号直接 killpg(getpgid 对
+    # 死 pid 抛 ProcessLookupError 退化成空操作)。
+    grand = subprocess.Popen(["sleep", "30"])
+    with open(cfg.get("grand_out"), "w", encoding="utf-8") as f:
+        f.write(str(grand.pid))
+    sys.exit(0)
+if mode == "db_locked":
+    # #579 拒跑面:stdout 零信封、stderr 一句话、退出码 16(与 flock -E 16 对齐)。
+    # #558 建议改7:引擎链拒跑 stderr 恒带 [v2-db-lock] 前缀(db-lock.mjs 拒跑
+    # 出口逐字),桥的 rc16 判据消费它;no_lock_mark=来路不明的 16(应落 infra)。
+    msg = "拒绝跑轮:另一引擎进程持有库锁(agent-v2.sqlite.lock,1 live task)"
+    print(f"[v2-db-lock] {msg}" if not cfg.get("no_lock_mark") else msg,
+          file=sys.stderr)
+    sys.exit(16)
 if mode == "usage":
     print("usage: node agent.mjs <round> <input>", file=sys.stderr)
     sys.exit(2)
 if mode == "garbage":
     print("not-json")
     sys.exit(1)
+# 信封 round 位 = 轮型(#558:v2 composeEnvelope round=ctx.type;argv[1] 是轮号,
+# 与信封 round 位不同物)
+ROUND_TYPE = sys.argv[1].rsplit("-", 1)[-1] if sys.argv[1:] else "health"
 if mode == "multiline":
     print("leading noise")
-    print(json.dumps({"ok": True, "round": sys.argv[1]}))
+    print(json.dumps({"ok": True, "round": ROUND_TYPE}))
     sys.exit(0)
 if mode == "failure":
     pkg = cfg.get("pkg")
     if pkg:
         with open(pkg, "w", encoding="utf-8") as f:
             f.write("# fake pkg")
-    env = {"ok": False, "round": sys.argv[1],
+    env = {"ok": False, "round": ROUND_TYPE,
            "error": {"code": "closure_check", "message": "fake failure"}}
     if pkg:
         env["pkg"] = pkg
     print(json.dumps(env))
     sys.exit(1)
-print(json.dumps({"ok": True, "round": sys.argv[1], "pkg": "/tmp/fake-pkg.md",
+print(json.dumps({"ok": True, "round": ROUND_TYPE, "pkg": "/tmp/fake-pkg.md",
                   "usage": {"input": 10, "output": 5, "totalTokens": 15, "cost": 0.001},
                   "queue_writes": [], "verify": {"ok": True, "cited": 0}}))
 sys.exit(0)
@@ -128,14 +172,26 @@ def fake_agent(tmp_path, monkeypatch):
     return script, dump
 
 
-def _fake_agent_set(script: Path, mode: str, pkg=None) -> None:
-    """切换假 agent 模式(改写同目录 cfg;pkg 传 str 路径时写入驱动面)。
-    独立于 env 继承——spawn env 白名单落地后子进程只见契约面。"""
+def _pid_alive(pid: int) -> bool:
+    """/proc/<pid>/stat 状态位:Z=zombie——僵尸对 os.kill(pid,0) 应答成功,
+    不算活着(判例:sleep-tree 孙曾是 -c 僵尸,组杀测试假绿)。"""
+    try:
+        with open(f"/proc/{pid}/stat", encoding="utf-8") as f:
+            return f.read().rsplit(")", 1)[1].split()[0] != "Z"
+    except (OSError, IndexError):
+        return False  # /proc 缺行 = 已死且被收
+
+
+def _fake_agent_set(script: Path, mode: str, pkg=None, **extra) -> None:
+    """切换假 agent 模式(改写同目录 cfg;pkg 传 str 路径时写入驱动面;
+    其余关键字面原样进 cfg 供模式消费)。独立于 env 继承——spawn env 白名单
+    落地后子进程只见契约面。"""
     cfg_path = script.parent / "fake-agent-cfg.json"
     cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
     cfg["mode"] = mode
     if pkg is not None:
         cfg["pkg"] = str(pkg)
+    cfg.update(extra)
     cfg_path.write_text(json.dumps(cfg), encoding="utf-8")
 
 
@@ -223,6 +279,342 @@ def test_recover_marks_failed_states_and_ledger(rounds, ops_env):
     assert "replay 2026-10-23-0400-health" in led   # 台账 replay 提示(交人)
     live = _json.loads((live_dir / "state.json").read_text(encoding="utf-8"))
     assert live["status"] == "in_flight"            # 无 manager 不动活轮
+
+
+# ── #558 切桥:boot 扫描加读 v2 引擎 SQLite 孤儿轮(只读面)────────────────
+# #558 返工组1(评审必须改1):夹具不许手写 record 形状——旧 _v2_record 把
+# startedAt 手写进 record.state(ISO 串),与实现共享同一个错误假设,四条用例
+# 全测的是夹具自己。现在夹具 = 新引擎(faux 面)真跑落下的 agent-v2.sqlite,
+# 派生行(终态/子任务/缺字段等)从引擎 record 复制改字段,形状真源仍是引擎。
+
+ENGINE_SUPPLIES = ("node", "flock", "bash")
+
+
+def _engine_supply_ok() -> bool:
+    return (all(shutil.which(t) for t in ENGINE_SUPPLIES)
+            and (BACKEND_DIR.parent / "ops" / "node_modules").is_dir())
+
+
+def _read_engine_record(db_path: str) -> dict:
+    """从引擎写的库取一条真实 record dict(派生行的形状真源;不手写 startedAt
+    位置——位置以引擎输出为准,#558 评审抓过手写夹具与实现一起看错字段)。"""
+    import sqlite3 as _sq
+    con = _sq.connect(db_path)
+    try:
+        row = con.execute("SELECT record FROM tasks ORDER BY id LIMIT 1").fetchone()
+    finally:
+        con.close()
+    assert row is not None, "引擎库无任务行(注入失效)"
+    return json.loads(row[0])
+
+
+def _v2_orphan_record(engine_record: dict, round_id: str, started_ms: int) -> str:
+    """从引擎 record 派生一行孤儿形状(只改 input.roundId / startedAt,其余原样)。"""
+    d = json.loads(json.dumps(engine_record))
+    d.setdefault("input", {})["roundId"] = round_id
+    d["startedAt"] = started_ms
+    return json.dumps(d, ensure_ascii=False)
+
+
+@pytest.fixture(scope="module")
+def engine_v2_world(tmp_path_factory):
+    """真引擎 faux 轮世界(#558 返工组1):起一轮 faux 健康轮(TRIAGE 相位起,
+    零网络零花费,不走 env_dep——同 test_ops_output_contract 判例),认领件
+    (.v2-claim.json,TRIAGE 相位头 claimGuard 落盘)一出现即整组 SIGSTOP 冻结
+    → SIGKILL(宿主骤死形,health-e2e.test.mjs #415 同注入),留下引擎自己写的
+    agent-v2.sqlite(任务 running、startedAt=TaskRecord 顶层毫秒)。
+    #558 第二轮(主会话裁 A-①):认领件出现后引擎 ≲100ms 就能把整轮提交终态
+    (2026-11-29 本机实测:认领后 0.11s 杀,库行已 terminal),旧「一出现即
+    SIGKILL」是输不起的竞态、三条孤儿扫描用例随机红。冻结是确定性的:引擎
+    冻结面没有「认领后停住等被杀」的缝(--to-phase 是 terminal 停笔出口非
+    暂停,health-round.mjs :409/:494),SIGSTOP 后引擎无法前进,轮停 running
+    无竞态;若检测窗仍输了(SIGSTOP 发出前引擎已自己跑完、杀到空组),查行
+    见非在飞态 → 整世界重来(上限 3 次;尽仍非在飞=显式 fail「注入失效」,
+    不 skip 不 mock)。供给缺位(node/flock/bash/ops/node_modules)即 skip,
+    绝不 mock 冒充真夹具。"""
+    if not _engine_supply_ok():
+        pytest.skip("供给面缺位:node/flock/bash 或 ops/node_modules(worktree 用 "
+                    "scripts/worktree-prep.sh 拷齐)")
+    import subprocess as _sp
+    import sqlite3 as _sq
+    # 在飞状态闭集 = pi-durable LIVE_STATUSES(_ops_rounds._V2_LIVE_STATUSES
+    # 同源抄录;scheduler.js:10)。行态在此集 = SIGSTOP 赶在终态前到位,注入成。
+    live = ("pending", "running", "waiting", "sleeping", "completing")
+    for attempt in range(3):
+        mp = pytest.MonkeyPatch()
+        tmp = tmp_path_factory.mktemp("engine-v2")
+        mp.setenv("IP_RADAR_DATA_DIR", str(tmp))
+        mp.setenv("DOCS_ROOT", str(tmp))
+        # 运营者 shell 的 OPS_*/PI_*/出口凭证不进引擎(hermetic;contract gate 同律)
+        for name in list(os.environ):
+            if name.startswith(("OPS_", "PI_")) or name in (
+                    "ZAI_CODING_CN_API_KEY", "JINA_API_KEY", "GH_TOKEN",
+                    "IP_RADAR_ALERT_URLS"):
+                mp.delenv(name)
+        rid = datetime.now(timezone.utc).strftime("%Y-%m-%d-%H%M") + "-health"
+        proc = _sp.Popen(
+            ["node", "ops/agent-v2/lock-proxy.mjs", "ops/agent-v2/run-health.mjs",
+             rid, "--fixtures", "ops/pipeline-core/fixtures/pipeline",
+             "--from-phase", "TRIAGE"],
+            cwd=str(BACKEND_DIR.parent), env=os.environ.copy(),
+            stdout=_sp.DEVNULL, stderr=_sp.DEVNULL, start_new_session=True)
+        claim = tmp / "ops" / "rounds" / rid / ".v2-claim.json"
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline and not claim.is_file():
+            time.sleep(0.005)  # 5ms 粒度:认领→终态窗 ≈100ms,粗轮询等于送死
+        if not claim.is_file():
+            proc.kill()
+            proc.wait()
+            mp.undo()
+            pytest.fail(f"faux 健康轮 30s 内未落认领件(引擎供给面故障),rid={rid}")
+        # 认领即冻结再杀:SIGSTOP 后引擎无法前进(见 docstring);已退的组发
+        # SIGSTOP 报 ESRCH,零动作即正确(检测窗输了的形态,下面查行会见到)。
+        try:
+            os.killpg(proc.pid, signal.SIGSTOP)
+        except OSError:
+            pass
+        os.killpg(proc.pid, signal.SIGKILL)  # 宿主骤死:任务停 running、无中止标记
+        proc.wait()
+        db = tmp / "ops" / "agent-v2.sqlite"
+        assert db.is_file(), "引擎未落库(SIGKILL 注入失效)"
+        # 热日志恢复面(2026-11-29 实测):SIGKILL 可能落在事务中途,只读连接撞
+        # hot journal 会报 no such table / file is not a database(生产里引擎常驻
+        # 连接保 shm 面,桥 boot 扫描 ro 读无此忧;测试世界模拟「下次引擎开库」
+        # 的恢复:rw 开库让 SQLite 回滚热日志)。等 parent 任务行(含顶层
+        # startedAt)已提交才算「轮在飞」形——认领件只证 TRIAGE 已起步。
+        deadline = time.monotonic() + 10
+        status = None
+        while True:
+            try:
+                con = _sq.connect(db)
+                row = con.execute(
+                    "SELECT status, record FROM tasks WHERE record LIKE ? LIMIT 1",
+                    (f'%"roundId":"{rid}"%',)).fetchone()
+                con.close()
+                if row and isinstance(json.loads(row[1]).get("startedAt"), int):
+                    status = row[0]
+                    break
+            except (_sq.Error, ValueError):
+                pass
+            if time.monotonic() > deadline:
+                break
+            time.sleep(0.1)
+        if status in live:
+            try:
+                yield {"tmp": tmp, "rid": rid, "db": str(db), "claim": claim}
+            finally:
+                mp.undo()
+            return
+        # 注入输了(引擎先终态/行未见;SIGSTOP 晚于终态,杀到空组):清场重来,
+        # 各次 attempt 的 tmp 相互独立,不留残行。
+        mp.undo()
+    pytest.fail("注入失效:SIGSTOP 晚于轮终态,3 次重试均未捕获轮 running 形"
+                "(不 skip 不 mock;#558 第二轮,主会话裁 A)")
+
+
+def _plant_row(db_path: str, tid: int, kind: str, status: str, record: str) -> None:
+    """往引擎库插派生行(列面=pi-durable migrations.js:35 STRICT tasks 表:id
+    INTEGER PK、conversation_id NOT NULL、abort_requested/background 0/1、
+    status CHECK 闭集 pending/running/waiting/completing/terminal、record
+    json_valid;kind 列同引擎 encodeIndexedString=JSON 编码串)。"""
+    import sqlite3 as _sq
+    con = _sq.connect(db_path)
+    try:
+        con.execute("INSERT INTO tasks (id, conversation_id, kind, status, "
+                    "abort_requested, background, record) VALUES (?, 1, ?, ?, 0, 0, ?)",
+                    (tid, kind, status, record))
+        con.commit()
+    finally:
+        con.close()
+
+
+def _engine_kind(kind: str) -> str:
+    return json.dumps(kind)  # pi-durable 列面=encodeIndexedString(JSON 编码串)
+
+
+def test_scan_v2_orphans_classifies(rounds, engine_v2_world, monkeypatch):
+    """孤儿判定(夹具=引擎写的库,#558 返工组1):轮任务种类 + 在飞状态集 +
+    startedAt(TaskRecord 顶层毫秒)>16h;终态/新鲜/非轮种类/record 非 JSON/
+    缺 startedAt 的行不判孤儿(无证据不虚记);OPS_V2_DB 覆盖同套落位。
+    变异①靶:startedAt 读回 record.state 旧位 → 引擎真库每行缺该键 → 恒空,红。"""
+    import sqlite3 as _sq
+    tmp, rid, db = engine_v2_world["tmp"], engine_v2_world["rid"], engine_v2_world["db"]
+    engine_rec = _read_engine_record(db)
+    # 假扫描时刻 = 实时 +17h:引擎 parent 行是真跑落下的(起跑=现在),只有把
+    # 「现在」推过 16h 阈值它才算孤儿(真夹具的时间锚点在引擎手里,不造假表)
+    now = datetime.now(timezone.utc)
+    scan_time = now + timedelta(hours=17)
+    old_ms = int((scan_time - timedelta(hours=17)).timestamp() * 1000)
+    fresh_ms = int((scan_time - timedelta(hours=1)).timestamp() * 1000)
+    # 派生行:终态 / 新鲜 / 非轮种类(model-round 子任务)/ record 坏 / 缺 startedAt
+    _plant_row(db, 9001, _engine_kind("ops-health-round"), "terminal",
+               _v2_orphan_record(engine_rec, "2026-11-28-0600-health", old_ms))
+    _plant_row(db, 9002, _engine_kind("ops-health-round"), "running",
+               _v2_orphan_record(engine_rec, "2026-11-29-1100-health", fresh_ms))
+    _plant_row(db, 9003, _engine_kind("model-round"), "running",
+               _v2_orphan_record(engine_rec, "2026-11-28-0700-health", old_ms))
+    d = json.loads(_v2_orphan_record(engine_rec, "2026-11-28-0800-health", old_ms))
+    d.pop("startedAt")
+    _plant_row(db, 9005, _engine_kind("ops-health-round"), "running",
+               json.dumps(d, ensure_ascii=False))
+    # record 合法 JSON 但无 input.roundId(STRICT 表 record 列带 json_valid CHECK,
+    # 「record 非 JSON」分支在引擎形库插不进,只能以「缺轮号」同支验证)
+    d2 = json.loads(_v2_orphan_record(engine_rec, "x", old_ms))
+    d2.pop("input")
+    _plant_row(db, 9004, _engine_kind("ops-health-round"), "running",
+               json.dumps(d2, ensure_ascii=False))
+    rows = rounds.scan_v2_orphan_rounds(scan_time)
+    assert [r["round_id"] for r in rows] == [rid], rows
+    row = rows[0]
+    assert row["kind"] == "ops-health-round"    # kind 列 JSON 编码串已解码
+    assert row["status"] in ("pending", "running", "waiting", "completing")  # 在飞态(kill 时点随缘)
+    assert 16.9 < row["age_h"] < 17.2
+    # 顶层毫秒数原样留痕 = 引擎 parent 行真值(非派生行的 old_ms)
+    assert row["started_at"] == str(engine_rec["startedAt"])
+    # 库路径可被 OPS_V2_DB 覆盖(resolveDbPath 同套:override 优先)
+    db2 = tmp / "elsewhere.sqlite"
+    con = _sq.connect(db2)  # 空库要先建引擎形 tasks 表(STRICT 形见 _plant_row docstring)
+    con.execute("CREATE TABLE tasks (id INTEGER PRIMARY KEY, conversation_id INTEGER NOT NULL, "
+                "kind TEXT NOT NULL, status TEXT NOT NULL, abort_requested INTEGER NOT NULL, "
+                "background INTEGER NOT NULL, record TEXT NOT NULL)")
+    con.commit()
+    con.close()
+    _plant_row(str(db2), 9101, _engine_kind("ops.discover-round"), "waiting",
+               _v2_orphan_record(engine_rec, "2026-11-28-0900-discover", old_ms))
+    rows = rounds.scan_v2_orphan_rounds(scan_time)  # 未覆盖:仍读 ops 树下的库
+    assert [r["round_id"] for r in rows] == [rid]
+    monkeypatch.setenv("OPS_V2_DB", db2)
+    rows = rounds.scan_v2_orphan_rounds(scan_time)  # 覆盖生效:改读覆盖路径
+    assert [r["round_id"] for r in rows] == ["2026-11-28-0900-discover"]
+    # 派生行清理(world db 模块级共享,不留残行给后续用例)
+    con = _sq.connect(db)
+    try:
+        con.execute("DELETE FROM tasks WHERE id IN (9001,9002,9003,9004,9005)")
+        con.commit()
+    finally:
+        con.close()
+
+
+def test_scan_v2_missing_or_broken_db_is_silent_no_orphans(rounds, ops_env, caplog):
+    """库不存在/打不开/tasks 表缺席 = 记日志当无孤儿,不炸启动(启动面尽力而为)。"""
+    import sqlite3 as _sq
+    now = datetime.now(timezone.utc)
+    assert rounds.scan_v2_orphan_rounds(now) == []            # 库不存在
+    # 库存在但 tasks 表缺席
+    (ops_env / "ops").mkdir(parents=True, exist_ok=True)
+    con = _sq.connect(ops_env / "ops" / "agent-v2.sqlite")
+    con.execute("CREATE TABLE other (x)")
+    con.commit()
+    con.close()
+    assert rounds.scan_v2_orphan_rounds(now) == []
+    # 文件存在但非 SQLite 库
+    (ops_env / "ops" / "agent-v2.sqlite").write_bytes(b"garbage" * 100)
+    assert rounds.scan_v2_orphan_rounds(now) == []
+
+
+def test_scan_v2_db_path_uri_escaping(rounds, ops_env, monkeypatch):
+    """记一笔17:OPS_V2_DB 路径含 ?/# 特殊字符,file: URI 路径段须转义——
+    修前 f"file:{path}?mode=ro" 会把路径里的 ? 当 query 起点解析错。"""
+    import sqlite3 as _sq
+    db = ops_env / "ops" / "we?rd#1.sqlite"
+    (ops_env / "ops").mkdir(parents=True, exist_ok=True)
+    con = _sq.connect(db)
+    con.execute("CREATE TABLE tasks (id TEXT, kind TEXT, status TEXT, record TEXT)")
+    started_ms = int(datetime(2026, 11, 28, 18, 0, tzinfo=timezone.utc).timestamp() * 1000)
+    rec = json.dumps({"input": {"roundId": "2026-11-28-1800-health"},
+                      "startedAt": started_ms})  # 顶层毫秒(TaskRecord 形)
+    con.execute("INSERT INTO tasks VALUES (?, ?, ?, ?)",
+                ("t1", '"ops-health-round"', "running", rec))
+    con.commit()
+    con.close()
+    monkeypatch.setenv("OPS_V2_DB", str(db))
+    rows = rounds.scan_v2_orphan_rounds(datetime(2026, 11, 29, 12, 0, tzinfo=timezone.utc))
+    assert [r["round_id"] for r in rows] == ["2026-11-28-1800-health"]
+
+
+def test_scan_v2_readonly_never_writes(rounds, engine_v2_world):
+    """只读纪律(变异④靶):mode=ro URI 打开,库 mtime/字节不变——启动扫描
+    对生产库零写(夹具=引擎写的库)。"""
+    db = Path(engine_v2_world["db"])
+    before = db.read_bytes()
+    rows = rounds.scan_v2_orphan_rounds(
+        datetime.now(timezone.utc) + timedelta(hours=17))
+    assert len(rows) == 1
+    assert db.read_bytes() == before
+
+
+def test_scan_v2_filters_subtask_kinds_and_dedupes(rounds, engine_v2_world, monkeypatch):
+    """组7(建议改8):只认轮任务种类(子任务如 model-round 不单列);同一轮号
+    只出一行;台账类型列跟着种类走(discover 孤儿行入 discover 列)。"""
+    tmp, rid, db = engine_v2_world["tmp"], engine_v2_world["rid"], engine_v2_world["db"]
+    engine_rec = _read_engine_record(db)
+    scan_time = datetime.now(timezone.utc) + timedelta(hours=17)  # parent 行也推过阈值,真测去重
+    monkeypatch.setattr(rounds, "_utcnow", lambda: scan_time)  # recover 面同钟
+    old_ms = int((scan_time - timedelta(hours=17)).timestamp() * 1000)
+    dup = _v2_orphan_record(engine_rec, rid, old_ms)
+    _plant_row(db, 9201, _engine_kind("ops-health-round"), "pending", dup)      # 同轮号同行
+    _plant_row(db, 9202, _engine_kind("model-round"), "running", dup)         # 子任务同轮号
+    disc = "2026-11-28-0900-discover"
+    _plant_row(db, 9203, _engine_kind("ops.discover-round"), "waiting",
+               _v2_orphan_record(engine_rec, disc, old_ms))
+    rows = rounds.scan_v2_orphan_rounds(scan_time)
+    got = {r["round_id"]: r for r in rows}
+    assert set(got) == {rid, disc}, rows                       # 子任务不单列、同轮号一行
+    assert len(rows) == 2, rows                                # S5(#558 第二轮):条数钉死去重(删 dedup 段必红)
+    assert got[rid]["kind"] == "ops-health-round"
+    assert got[disc]["kind"] == "ops.discover-round"
+    # 台账类型列跟着种类走(recover 面;健康轮=health、发现轮=discover)
+    handled = rounds.recover_inflight_rounds()                 # manager=None:只显示+留痕
+    v2 = [h for h in handled if h.get("source") == "v2"]
+    assert {h["round_id"] for h in v2} == {rid, disc}
+    led = (tmp / "ops" / "ledger.md").read_text(encoding="utf-8")
+    health_rows = [ln for ln in led.splitlines() if f"v2 孤儿轮 {rid}" in ln]
+    disc_rows = [ln for ln in led.splitlines() if f"v2 孤儿轮 {disc}" in ln]
+    assert health_rows and all(" | health |" in ln for ln in health_rows), led
+    assert disc_rows and all(" | discover |" in ln for ln in disc_rows), led
+    assert len(health_rows) == 1, led                          # S5(#558 第二轮):同轮台账只一行(去重面)
+    assert "不判死不续跑" in led
+    # 派生行清理(world db 模块级共享,不留残行给后续用例)
+    import sqlite3 as _sq
+    con = _sq.connect(db)
+    try:
+        con.execute("DELETE FROM tasks WHERE id IN (9201,9202,9203)")
+        con.commit()
+    finally:
+        con.close()
+
+
+def test_recover_inflight_reports_v2_orphans_display_only(rounds, engine_v2_world, monkeypatch):
+    """#558 裁决:孤儿只如实显示——台账留一行(不判死不续跑),一次启动同一
+    孤儿只写一行(组7);孤儿轮的 state.json(若同号存在于 v1 面)保持
+    in_flight 原样。夹具=引擎写的库(返工组1)。"""
+    import json as _json
+    tmp, rid = engine_v2_world["tmp"], engine_v2_world["rid"]
+    # 同号 v1 轮也在:孤儿面不得改写它(两轮语义面独立)
+    d = tmp / "ops" / "rounds" / rid
+    d.mkdir(parents=True, exist_ok=True)
+    state = {"schema": 1, "round_id": rid, "type": "health", "status": "in_flight",
+             "stage": "TRIAGE", "stages": [], "resume_count": 0,
+             "updated_at": datetime.now(timezone.utc).isoformat()}
+    (d / "state.json").write_text(_json.dumps(state, ensure_ascii=False) + "\n",
+                                  encoding="utf-8")
+    before = (d / "state.json").read_text(encoding="utf-8")
+    # 引擎 parent 行起跑=现在;假 _utcnow 推过 16h 阈值它才判孤儿(真夹具时间锚)
+    monkeypatch.setattr(rounds, "_utcnow",
+                        lambda: datetime.now(timezone.utc) + timedelta(hours=17))
+    led_path = tmp / "ops" / "ledger.md"
+    before_lines = set(led_path.read_text(encoding="utf-8").splitlines()) \
+        if led_path.is_file() else set()   # world ops 树模块级共享,前面用例可能已留痕
+    handled = rounds.recover_inflight_rounds()   # manager=None
+    v2_rows = [h for h in handled if h.get("source") == "v2"]
+    assert [r["round_id"] for r in v2_rows] == [rid]
+    led = led_path.read_text(encoding="utf-8")
+    # 一次启动同一孤儿只写一行(组7):本次启动新增台账行里 rid 恰好一行
+    new_rows = [ln for ln in led.splitlines()
+                if ln not in before_lines and f"v2 孤儿轮 {rid}" in ln]
+    assert len(new_rows) == 1, new_rows
+    assert "不判死不续跑" in new_rows[0]
+    assert (d / "state.json").read_text(encoding="utf-8") == before  # v1 面未被孤儿面动过
 
 
 class _FakeManager:
@@ -545,21 +937,47 @@ def test_run_round_no_memory_row_when_cgroup_unreadable(
 
 
 def test_default_agent_argv_shape(rounds):
-    """缺省命令(#412 按轮型选入口,灰度开关退役):health=pipeline.mjs(状态机宿主)、
-    discover=agent.mjs(会话式,消费 input);<round> <input> 尾形不变,
-    围栏参数钉在拉起层(裁⑥)。"""
-    argv = rounds._agent_argv("health", "体检输入")
-    assert argv == DEFAULT_HEALTH_CMD + ["health", "体检输入"]
-    argv_d = rounds._agent_argv("discover", "体检输入")
-    assert argv_d == DEFAULT_DISCOVER_CMD + ["discover", "体检输入"]
+    """缺省命令(#558 切桥):health=薄壳链 run-health、discover=薄壳链 run-discover;
+    尾形 = 轮号一位(桥生成 <UTC 分钟戳>-<轮型>,与 cron date -u 同钟同形;
+    input 位退役),围栏参数钉在拉起层(裁⑥)。"""
+    rid = rounds.new_round_id("health", datetime(2026, 11, 29, 10, 30, tzinfo=timezone.utc))
+    assert rid == "2026-11-29-1030-health"
+    argv = rounds._agent_argv("health", rid)
+    assert argv == DEFAULT_HEALTH_CMD + [rid]
+
+
+def test_new_round_id_matches_cron_clock(rounds):
+    """轮号形状/时钟律(#558):与 cron `date -u +%Y-%m-%d-%H%M` 同钟同形——
+    UTC 分钟戳 + 轮型后缀,过 v2 启动器的形状律正则。"""
+    for rtype in ("health", "discover"):
+        rid = rounds.new_round_id(rtype)
+        assert re.fullmatch(rf"\d{{4}}-\d{{2}}-\d{{2}}-\d{{4}}-{rtype}", rid), rid
+        now = datetime.now(timezone.utc)
+        assert rounds.new_round_id(rtype, now) == now.strftime("%Y-%m-%d-%H%M") + f"-{rtype}"
+
+
+def test_discover_argv_appends_model_from_config(rounds, ops_env, monkeypatch):
+    """发现轮 --model(#558 补充二:与 cron exec 行对齐):agent-config
+    model_discover 现读追加;未配置 = 缺位(交引擎用法错 exit 2,桥不另设闸);
+    健康轮不加 --model(cron 同款:real 面缺省 resolve);env 覆盖(测试缝)下
+    不追加——命令体被整槽接管,shim 自带旗标。"""
+    rid = rounds.new_round_id("discover")
+    assert rounds._agent_argv("discover", rid) == DEFAULT_DISCOVER_CMD + [rid]  # 未配置:缺位
+    _plant_agent_config(ops_env, {"model_discover": "zai-coding-cn/glm-5.3-highspeed"})
+    assert rounds._agent_argv("discover", rid) == DEFAULT_DISCOVER_CMD + [
+        rid, "--model", "zai-coding-cn/glm-5.3-highspeed"]
+    assert "--model" not in rounds._agent_argv("health", rounds.new_round_id("health"))
+    monkeypatch.setenv("IP_RADAR_OPS_AGENT_CMD", "python fake.py")
+    assert rounds._agent_argv("discover", rid) == ["python", "fake.py", rid]
 
 
 def test_agent_cmd_env_override_split(rounds, monkeypatch, tmp_path):
-    """IP_RADAR_OPS_AGENT_CMD 覆盖(测试/P5 部署形态 seam):shlex 切分。"""
+    """IP_RADAR_OPS_AGENT_CMD 覆盖(测试/P5 部署形态 seam):shlex 切分;
+    尾部 = 轮号一位(#558 修约)。"""
     monkeypatch.setenv("IP_RADAR_OPS_AGENT_CMD", f"{sys.executable} {tmp_path / 'a.py'}")
-    argv = rounds._agent_argv("discover", "x")
+    argv = rounds._agent_argv("discover", "2026-11-29-1030-discover")
     assert argv[:2] == [sys.executable, str(tmp_path / "a.py")]
-    assert argv[2:] == ["discover", "x"]
+    assert argv[2:] == ["2026-11-29-1030-discover"]
 
 
 # ── B. spawn 层(假 agent;围栏/env/信封/台账/取消)──────────────────────────
@@ -579,8 +997,8 @@ def test_spawn_env_injects_ops_tree_and_fences(rounds, ops_env, fake_agent):
     assert Path(dump["env"]["OPS_DATA_DIR"]).is_absolute()
     assert dump["env"]["ZAI_CODING_CN_API_KEY"] == "zai-secret-key-1234"
     assert dump["env"]["OPS_PROBE_MAX_KEYS"] == "424242"
-    # argv 尾部 = <round> <input>(命令体被覆盖,参数面不变)
-    assert dump["argv"][-2:] == ["health", "输入"]
+    # argv 尾部 = 轮号一位(命令体被覆盖,参数面不变;#558 修约)
+    assert len(dump["argv"]) == 1 and dump["argv"][-1].endswith("-health"), dump["argv"]
 
 
 # C4(#196)spawn env 白名单面(独立真源硬编码,不从被测模块导入——防套套逻辑):
@@ -720,7 +1138,419 @@ def test_spawn_cancelled_token_terminates_child(rounds, ops_env, fake_agent):
     result = rounds.spawn_round("health", "输入", cancel_token=token)
     assert result.get("cancelled") is True
     assert time.monotonic() - t0 < 20  # 未陪跑满 30s sleep = 真被终止
-    assert "取消" in _ledger_text(ops_env)
+    led = _ledger_text(ops_env)
+    assert "取消" in led
+    # S3(#558 第二轮):起跑前取消=轮尚未落库 → abort 步 rc 17=良性「无可中止
+    # 任务」,不得记「落库失败」(部署核对 grep 面);node 供给缺位时 abort 步
+    # 起不来 = OSError 另一句(照实,同样不该含「落库失败」)。
+    if _engine_supply_ok():
+        assert "无可中止任务(轮尚未落库)" in led, led
+    else:
+        assert "abort 步失败" in led, led
+    assert "落库失败" not in led, led
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"),
+                    reason="组杀断言面走 /proc/<pid>/stat 状态位(非 Linux 无此面,记一笔 20)")
+def test_spawn_cancelled_kills_whole_process_group(rounds, ops_env, fake_agent):
+    """#558 补充一②/③:取消必须整组杀——v2 缺省链代理→flock→引擎三层同组
+    且同继承管道,只 terminate 直接子进程会留下孙进程照跑、锁不释。假 agent
+    再生孙进程(sleep-tree),取消后断言父与孙都死。"""
+    from ipdb._sources._download import CancelToken
+    grand_out = fake_agent[1].parent / "grand-pid.txt"
+    _fake_agent_set(fake_agent[0], "sleep-tree",
+                    grand_out=str(grand_out))
+    token = CancelToken()
+    box = {}
+
+    def _run():
+        box["result"] = rounds.spawn_round("health", "输入", cancel_token=token)
+
+    th = threading.Thread(target=_run, daemon=True)
+    th.start()
+    # 等孙进程出生再取消(先取消会在孙 Popen 前整组收掉,验证面落空)
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline and not grand_out.exists():
+        time.sleep(0.05)
+    assert grand_out.exists(), "假 agent 未能在 10s 内生成孙进程"
+    grand_pid = int(grand_out.read_text(encoding="utf-8").strip())
+
+    assert _pid_alive(grand_pid), "孙进程出生即死(验证面失效,不测组杀)"
+    token.cancel()
+    # 组杀正确 → 管道全体写端随孙死而关闭,桥秒级返回;只杀直接子进程 →
+    # 孙活着撑住管道,spawn_round 阻塞到孙自然睡醒(~30s)——两者在此分化
+    t0 = time.monotonic()
+    th.join(timeout=8)
+    assert "result" in box, "取消后 8s 桥未返回(孙活着撑住管道 = 组杀缺失)"
+    assert time.monotonic() - t0 < 8
+    result = box["result"]
+    assert result.get("cancelled") is True
+    assert _wait(lambda: not _pid_alive(grand_pid)), f"孙进程 {grand_pid} 未被组杀带走"
+    assert not _pid_alive(grand_pid)
+
+
+def test_spawn_db_locked_exit16_maps_db_locked(rounds, ops_env, fake_agent):
+    """#558 补充一①:退出码 16 = 库锁冲突(锁被另一引擎进程持有)——
+    stdout 零信封、stderr 一句话,桥单独认 16 返回 db_locked 信封(不记 infra),
+    台账留一行拒跑事实。"""
+    _fake_agent_set(fake_agent[0], "db_locked")
+    result = rounds.spawn_round("health", "输入")
+    assert result["ok"] is False
+    assert result["error"]["code"] == "db_locked"
+    assert result["round"] == "health"
+    assert "库锁" in result["error"]["message"]
+    assert "db_locked" in _ledger_text(ops_env)
+    assert "infra" not in result["error"]["code"]
+
+
+def test_spawn_rc16_without_db_lock_marker_maps_infra(rounds, ops_env, fake_agent):
+    """组6(建议改7):rc=16+stdout 无信封但 stderr 无 [v2-db-lock] 前缀 =
+    来路不明的 16,按契约违背记 infra(前缀判据变异面同源:引擎链拒跑恒带
+    前缀,db-lock.mjs 拒跑出口)。"""
+    _fake_agent_set(fake_agent[0], "db_locked", no_lock_mark=True)
+    result = rounds.spawn_round("health")
+    assert result["ok"] is False
+    assert result["error"]["code"] == "infra"
+    assert "infra" in _ledger_text(ops_env)
+
+
+def test_spawn_round_input_text_defaults_empty(rounds):
+    """记一笔18:spawn_round 的 input_text 缺省空串(接口形状面;调用方不再
+    必填占位)。"""
+    import inspect
+    assert inspect.signature(rounds.spawn_round).parameters["input_text"].default == ""
+
+
+# ── #558 返工组3:取消必须真的取消(中止标记;评审记一笔 12)────────────────
+# faux 面薄壳 shim(IP_RADAR_OPS_AGENT_CMD 测试缝):桥缺省命令整链
+# lock-proxy → flock → run-health(cron exec 行同路);faux 零网络零花费。
+# CLOSE 的 verify_cited_precedents 找不到判例夹具会判轮失败——本测不消费第二轮
+# 的信封成败,只消费它开库续跑面留下的中止痕迹,故不播种判例树。
+FAUX_HEALTH_SHIM = """#!/usr/bin/env bash
+exec node --max-old-space-size=256 ops/agent-v2/lock-proxy.mjs ops/agent-v2/run-health.mjs "$1" --fixtures ops/pipeline-core/fixtures/pipeline --from-phase TRIAGE
+"""
+# --from-phase TRIAGE(#558 第二轮 M1):缺省从 PROBE 起跑=对每条订阅源真发
+# curl(lib.sh 探测面);--fixtures 只短路模型步与发现轮 SCAN/MEASURE,挡不住
+# 它;CI backend_toplevel 装 node+ops 依赖不跳过 → 每个 PR 都真联网(steps.mjs
+# 「零网络红线 PROBE 的真探测/矩阵面不可入测试」同律)。
+
+
+def _engine_group_pid() -> int | None:
+    """cmdline 含 lock-proxy.mjs 的进程 = 桥拉起的薄壳链(spawn_round
+    start_new_session:任一链成员取组号即整组)。无 = None。"""
+    for p in Path("/proc").iterdir():
+        if not p.name.isdigit():
+            continue
+        try:
+            cmd = (p / "cmdline").read_bytes().decode("utf-8", "replace")
+        except OSError:
+            continue
+        if "lock-proxy.mjs" in cmd:
+            return int(p.name)
+    return None
+
+
+def _db_record_of(db_path: Path, round_id: str) -> dict | None:
+    """只读查引擎库:该轮号的任务 record(取消/中止断言面;json_extract 不依赖,
+    LIKE 子串同生产 _round_id_taken 口径)。"""
+    import sqlite3 as _sq
+    if not db_path.is_file():
+        return None
+    con = _sq.connect(f"file:{db_path}?mode=ro", uri=True)
+    try:
+        row = con.execute("SELECT record FROM tasks WHERE record LIKE ? LIMIT 1",
+                          (f'%"roundId":"{round_id}"%',)).fetchone()
+    finally:
+        con.close()
+    return json.loads(row[0]) if row else None
+
+
+def test_cancel_marks_round_aborted_and_next_engine_does_not_resume(
+        rounds, ops_env, monkeypatch):
+    """组3(主会话令「取消必须真的取消」;夹具=引擎自己写的库):取消一轮 faux
+    健康轮(真引擎链)→ 桥锁下跑 abort-round.mjs 标中止(pi-durable abortTask)
+    → 再开一次引擎(第二轮 faux 轮)→ 该轮没有被续跑:任务终态 aborted、
+    rounds/<轮号>/state.json 镜像 aborted。变异②靶:abort 步拿掉 → 第二轮开库
+    把 killed 轮改回 pending 续跑完,镜像 completed,红。"""
+    if not _engine_supply_ok():
+        pytest.skip("供给面缺位:node/flock/bash 或 ops/node_modules(worktree 用 "
+                    "scripts/worktree-prep.sh 拷齐)")
+    # M1 顺带(评审:与 engine_v2_world 一致):运营者 shell 的 OPS_*/PI_*/出口
+    # 凭证不进引擎链(hermetic;spawn env 白名单按前缀放行,开发机上有什么
+    # 就传什么,两边夹具口径应一致)。
+    for name in list(os.environ):
+        if name.startswith(("OPS_", "PI_")) or name in (
+                "ZAI_CODING_CN_API_KEY", "JINA_API_KEY", "GH_TOKEN",
+                "IP_RADAR_ALERT_URLS"):
+            monkeypatch.delenv(name)
+    shim = ops_env / "faux-health.sh"
+    shim.write_text(FAUX_HEALTH_SHIM, encoding="utf-8")
+    shim.chmod(0o755)
+    monkeypatch.setenv("IP_RADAR_OPS_AGENT_CMD", f"bash {shim}")
+    # M1(#558 第二轮):轮号钉死(桥内生成缝 new_round_id 逐次出列),第一轮的
+    # rounds/<轮号>/ 前置工件起跑前种好——TRIAGE 起步必件(01-/02-,形状与
+    # health-e2e.test.mjs / shadow-diff.mjs 两个真用面逐字段同款)。缺件时
+    # TRIAGE 模型面秒败(faux 罐装回合耗尽「No more faux responses queued」→
+    # submission unanswered),引擎在取消落地前就自己终态,取消/中止链路根本
+    # 走不到。第二轮不种:本测不消费第二轮信封成败(中止相位照跑,镜像断言
+    # 照钉),health-e2e 同口径。
+    rids = iter(["2026-11-29-1200-health", "2026-11-29-1201-health"])
+    monkeypatch.setattr(rounds, "new_round_id", lambda _rt, _now=None: next(rids))
+    rid0 = "2026-11-29-1200-health"
+    cins = "https://cinsscore.com/list/ci-badguys.txt"
+    bdef = "https://www.binarydefense.com/banlist.txt"
+    d = ops_env / "ops" / "rounds" / rid0
+    d.mkdir(parents=True)
+    (d / "01-probe-summary.json").write_text(json.dumps({
+        "ok": True, "round_id": rid0, "urls_n": 3, "attempted_n": 3,
+        "buckets": {"fresh": 0, "frozen": 3, "unreachable": 0,
+                    "token_required": 0, "no_lm": 0},
+        "flags": [
+            {"signal_id": cins, "url": cins, "bucket": "frozen",
+             "source": "cinsscore", "age_days": 220, "last_modified": "canned-220d"},
+            {"signal_id": bdef, "url": bdef, "bucket": "frozen",
+             "source": "binarydefense", "age_days": 210, "last_modified": "canned-210d"},
+            {"signal_id": "https://lists.dshield.org/block.txt",
+             "url": "https://lists.dshield.org/block.txt", "bucket": "frozen",
+             "source": "dshield", "age_days": 200, "last_modified": "canned-200d"},
+        ],
+        "matrix": {"ok": True, "exit_code": 0, "violation_n": 0}},
+        ensure_ascii=False), encoding="utf-8")
+    (d / "02-verify-survivors.json").write_text(json.dumps({
+        "survivors": [
+            {"signal_id": cins, "source": "cinsscore", "bucket": "frozen",
+             "age_days": 220, "url": cins},
+            {"signal_id": bdef, "source": "binarydefense", "bucket": "frozen",
+             "age_days": 210, "url": bdef},
+        ],
+        "known_noise_digest": [{"id": "R1", "action": "suppress",
+                                "match": {"bucket": "frozen",
+                                          "url_shape": "*dshield.org*"},
+                                "note": "fixture", "review_at": "2027-01-24"}],
+        "rules_version": 1, "in_flight_n": 0}, ensure_ascii=False),
+        encoding="utf-8")
+    (d / "02-verify-suppressed.json").write_text(json.dumps({
+        "suppressed": [{"signal_id": "https://lists.dshield.org/block.txt",
+                        "source": "dshield", "bucket": "frozen", "rule_id": "R1"}],
+        "rules_version": 1}, ensure_ascii=False), encoding="utf-8")
+    # 判例/规则库同款(health-e2e seedWorld 逐字;让全链能走远——链越长,
+    # 认领后到引擎自己终态的窗越宽,SIGSTOP 冻结越稳):
+    prec = ops_env / "ops" / "precedents"
+    prec.mkdir(parents=True, exist_ok=True)
+    (prec / "2026-06-01-golden-aggregator.md").write_text(
+        "---\nid: 2026-06-01-golden-aggregator\ndate: 2026-06-01\n"
+        "subject: fixture — 聚合器候选必须实测排他率\ncontext: >\n"
+        "  聚合器形状候选,上游映射推断重叠不可信。\nhuman_ruling: >\n"
+        "  实测排他率 50.0%,推翻 REJECT,立项。\nreward:\n  hard_gates:\n"
+        "    exclusive_rate: \"50.0%\"\n  ruling_agreement: overruled\n---\n\n"
+        "正文检索词:聚合器 排他率 回声 冻结 违例。\n", encoding="utf-8")
+    (prec / "_schema.md").write_text("schema 说明(注入排除面)。\n", encoding="utf-8")
+    rules = ops_env / "ops" / "rules"
+    rules.mkdir(parents=True, exist_ok=True)
+    (rules / "suppressions.json").write_text(json.dumps({
+        "version": 1, "rules": [
+            {"id": "R1", "adopted": "2026-10-24", "adopted_via": "item-fixture",
+             "match": {"bucket": "frozen", "url_shape": "*dshield.org*"},
+             "action": "suppress", "note": "fixture:dshield 冻结读数为已知探测伪迹",
+             "review_at": "2027-01-24"}]}, ensure_ascii=False), encoding="utf-8")
+    from ipdb._sources._download import CancelToken
+    token = CancelToken()
+    box: dict = {}
+    th = threading.Thread(
+        target=lambda: box.update(result=rounds.spawn_round("health", cancel_token=token)),
+        daemon=True)
+    th.start()
+    # 等桥生成的轮号落认领件(TRIAGE 相位头已起步)
+    rounds_dir = ops_env / "ops" / "rounds"
+    deadline = time.monotonic() + 30
+    rid = None
+    while time.monotonic() < deadline:
+        claims = sorted(rounds_dir.glob("*/.v2-claim.json")) if rounds_dir.is_dir() else []
+        if claims:
+            rid = claims[0].parent.name
+            break
+        time.sleep(0.1)
+    assert rid, "faux 轮 30s 内未落认领件(引擎供给面故障)"
+    # 认领即冻结(#558 第二轮):faux 全链秒级(TRIAGE→SYNTH ≈0.3s,实测),
+    # 轮询式取消(认领件 0.1s + watcher 0.2s 粒度)追不上——引擎在 SIGTERM
+    # 落地前自己终态返回信封,取消/中止链路走不到。测试侧直接 SIGSTOP 引擎
+    # 组(spawn_round start_new_session 组;cmdline 含 lock-proxy.mjs 的进程
+    # 即链成员,任一 pid 取组号),冻结后取消链确定性:SIGTERM 对冻结进程
+    # 挂起,看门狗 10s 补 SIGKILL,管道关,取消→中止标记→续跑面全走真链路。
+    pid = _engine_group_pid()
+    assert pid is not None, "未找到 lock-proxy 薄壳链进程"
+    pgid = os.getpgid(pid)
+    try:
+        os.killpg(pgid, signal.SIGSTOP)
+        token.cancel()
+        th.join(timeout=30)
+    finally:
+        try:  # 断言败在此前的失败路径上时不留冻结链(组已死=ESRCH 零动作)
+            os.killpg(pgid, signal.SIGCONT)
+        except OSError:
+            pass
+    assert "result" in box and box["result"].get("cancelled") is True
+    led = _ledger_text(ops_env)
+    assert f"admin 取消 round={rid}" in led, led          # 取消行带轮号(记一笔 11)
+    # abort 步已标中止:任务记录 abortRequested=True(引擎库只读查)
+    rec = _db_record_of(ops_env / "ops" / "agent-v2.sqlite", rid)
+    assert rec is not None and rec.get("abortRequested") is True, rec
+    # 再开一次引擎(第二轮 faux 轮):假时钟 +1 分钟(撞号守卫会让桥重新生成,
+    # _sleep 缝免真等),开库续跑面只跑 abort 相位,不续跑第一轮
+    t0 = datetime.now(timezone.utc)
+    monkeypatch.setattr(rounds, "_utcnow", lambda: t0 + timedelta(minutes=1))
+    monkeypatch.setattr(rounds, "_sleep", lambda *_a, **_k: None)
+    second = rounds.spawn_round("health")
+    assert "error" not in second or second["error"].get("code") != "db_locked", second
+    mirror = ops_env / "ops" / "rounds" / rid / "state.json"
+    deadline = time.monotonic() + 15
+    status = None
+    while time.monotonic() < deadline:
+        if mirror.is_file():
+            try:
+                status = json.loads(mirror.read_text(encoding="utf-8")).get("status")
+                if status == "aborted":
+                    break
+            except ValueError:
+                pass
+        time.sleep(0.1)
+    assert status == "aborted", f"取消轮镜像应 aborted,得到 {status!r}(轮被续跑了?)"
+    rec = _db_record_of(ops_env / "ops" / "agent-v2.sqlite", rid)
+    assert rec["state"]["outcome"]["status"] == "aborted", rec  # 终态 aborted=没续跑
+
+
+# ── #558 返工组4/5:整组杀补强(评审建议改 4、5)────────────────────────────
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"),
+                    reason="组杀断言面走 /proc/<pid>/stat 状态位(非 Linux 无此面,记一笔 20)")
+def test_spawn_cancel_sigterm_ignored_grandchild_killed_by_watchdog(
+        rounds, ops_env, fake_agent):
+    """组4/5(建议改5;变异④靶):孙进程忽略 SIGTERM(bash trap '' TERM)→
+    SIGTERM 后组里仍有活口撑住管道,看门狗 10s 补 SIGKILL 保读循环返回;
+    拿掉看门狗,本测要等孙自然睡醒(~30s)才返回,红。"""
+    grand_out = fake_agent[1].parent / "grand-pid.txt"
+    _fake_agent_set(fake_agent[0], "sleep-tree-ignore", grand_out=str(grand_out))
+    from ipdb._sources._download import CancelToken
+    token = CancelToken()
+    box: dict = {}
+
+    def _run():
+        box["result"] = rounds.spawn_round("health", cancel_token=token)
+
+    th = threading.Thread(target=_run, daemon=True)
+    th.start()
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline and not grand_out.exists():
+        time.sleep(0.05)
+    assert grand_out.exists(), "假 agent 未能在 10s 内生成孙进程"
+    grand_pid = int(grand_out.read_text(encoding="utf-8").strip())
+    token.cancel()
+    t0 = time.monotonic()
+    th.join(timeout=25)
+    assert "result" in box, "取消后 25s 桥未返回(看门狗 SIGKILL 缺失,孙撑住管道)"
+    elapsed = time.monotonic() - t0
+    assert elapsed < 20, f"取消后 {elapsed:.1f}s 才返回(看门狗未在宽限期内补 SIGKILL)"
+    assert box["result"].get("cancelled") is True
+    assert _wait(lambda: not _pid_alive(grand_pid)), f"孙进程 {grand_pid} 未被 SIGKILL 带走"
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"),
+                    reason="组杀断言面走 /proc/<pid>/stat 状态位(非 Linux 无此面,记一笔 20)")
+def test_spawn_cancel_kills_group_when_proxy_dead_first(rounds, ops_env, fake_agent):
+    """组4(建议改4):代理先死、孙进程(flock/引擎替身)还活并撑住管道——
+    组号仍有效,取消必须对已知组号直接 killpg(修前:getpgid 对死 pid 抛
+    ProcessLookupError 退化成 proc.terminate() 空操作,孙撑管道到自然睡醒,
+    且 watcher 的 poll 门让取消根本不被处理)。"""
+    grand_out = fake_agent[1].parent / "grand-pid.txt"
+    _fake_agent_set(fake_agent[0], "proxy-dies-tree", grand_out=str(grand_out))
+    from ipdb._sources._download import CancelToken
+    token = CancelToken()
+    box: dict = {}
+
+    def _run():
+        box["result"] = rounds.spawn_round("health", cancel_token=token)
+
+    th = threading.Thread(target=_run, daemon=True)
+    th.start()
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline and not grand_out.exists():
+        time.sleep(0.05)
+    assert grand_out.exists(), "假 agent 未能在 10s 内生成孙进程"
+    grand_pid = int(grand_out.read_text(encoding="utf-8").strip())
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        try:  # 等代理真退出(poll 门旧病的前提面)
+            os.kill(grand_pid, 0)
+            break
+        except OSError:
+            time.sleep(0.05)
+    assert _pid_alive(grand_pid), "孙进程出生即死(验证面失效)"
+    token.cancel()
+    th.join(timeout=10)
+    assert "result" in box, "代理已死、孙还活:取消后 10s 桥未返回(组杀退化成空操作)"
+    assert box["result"].get("cancelled") is True
+    assert f"admin 取消 round=" in _ledger_text(ops_env)
+    assert _wait(lambda: not _pid_alive(grand_pid)), f"孙进程 {grand_pid} 未被组杀带走"
+
+
+# ── #558 返工组5:轮号撞同一分钟(评审建议改 6)────────────────────────────
+
+class _SeqClock:
+    """定序假时钟(new_round_id 逐调用出下一个值;测试缝 _utcnow)。"""
+
+    def __init__(self, *stamps):
+        self._stamps = list(stamps)
+
+    def __call__(self):
+        return self._stamps.pop(0) if len(self._stamps) > 1 else self._stamps[0]
+
+
+def test_spawn_round_id_collision_waits_next_minute(rounds, ops_env, fake_agent, monkeypatch):
+    """组5(建议改6;变异③靶):起跑前只读查轮号占用(盘上镜像件);撞号等到
+    下一分钟边界重新生成再起跑——同分钟先后两次启动不再复用同一任务。"""
+    t0 = datetime(2026, 11, 29, 10, 30, 20, tzinfo=timezone.utc)
+    monkeypatch.setattr(rounds, "_utcnow", _SeqClock(t0, t0 + timedelta(seconds=61)))
+    monkeypatch.setattr(rounds, "_wait_next_minute", lambda *a, **k: None)
+    rid0 = "2026-11-29-1030-health"
+    d = ops_env / "ops" / "rounds" / rid0
+    d.mkdir(parents=True)
+    (d / "state.json").write_text('{"status": "failed"}', encoding="utf-8")
+    result = rounds.spawn_round("health")
+    assert result["ok"] is True
+    dump = _read_dump(fake_agent[1])
+    assert dump["argv"] == ["2026-11-29-1031-health"], dump   # 重新生成的轮号
+
+
+def test_spawn_round_id_collision_twice_maps_db_locked(rounds, ops_env, fake_agent, monkeypatch):
+    """组5(建议改6):下一分钟边界重新生成后仍被占 → 按「轮次进行中」拒
+    (db_locked 信封)+ 台账留一行。"""
+    t0 = datetime(2026, 11, 29, 10, 30, 20, tzinfo=timezone.utc)
+    monkeypatch.setattr(rounds, "_utcnow", _SeqClock(t0, t0 + timedelta(seconds=61)))
+    monkeypatch.setattr(rounds, "_wait_next_minute", lambda *a, **k: None)
+    for rid in ("2026-11-29-1030-health", "2026-11-29-1031-health"):
+        d = ops_env / "ops" / "rounds" / rid
+        d.mkdir(parents=True)
+        (d / "state.json").write_text('{"status": "running"}', encoding="utf-8")
+    result = rounds.spawn_round("health")
+    assert result["ok"] is False
+    assert result["error"]["code"] == "db_locked"
+    assert "2026-11-29-1031-health" in result["error"]["message"]
+    assert "同分钟多次启动" in _ledger_text(ops_env)
+
+
+def test_cancel_during_minute_wait_does_not_spawn_engine(rounds, ops_env,
+                                                         fake_agent, monkeypatch):
+    """组5(S6,#558 第二轮):等下一分钟边界期间点取消 → 引擎不被拉起(否则
+    拉起 0.2s 后又被 SIGTERM,再跑一次多半空转的中止步),直接 cancelled +
+    台账一行。假时钟:token 在 _sleep 缝内翻转(=等待期间被点取消)。"""
+    monkeypatch.setattr(rounds, "_round_id_taken", lambda rid: True)  # 恒占用 → 必进等待分支
+    from ipdb._sources._download import CancelToken
+    token = CancelToken()
+    monkeypatch.setattr(rounds, "_sleep", lambda *_a, **_k: token.cancel())
+    result = rounds.spawn_round("health", cancel_token=token)
+    assert result == {"cancelled": True, "round": "health"}
+    assert not fake_agent[1].exists(), "引擎被拉起了(应在等待期内取消短路)"
+    assert "等待下一分钟期间取消" in _ledger_text(ops_env)
 
 
 # ── B2. agent-config.json 注入(票 #140:配置优先,未配置回落 effective env;
@@ -1125,13 +1955,45 @@ def test_rounds_route_forbidden_for_non_superuser(admin_rounds_env, auth_client)
 
 @pytest.mark.parametrize("body", [
     {"type": "audit", "input": "x"},          # type 闭集外
-    {"type": "health", "input": ""},          # 空输入
-    {"type": "health"},                       # 缺 input
     {"input": "x"},                           # 缺 type
 ])
 def test_rounds_route_validates_body(admin_rounds_env, client_as_admin, body):
     r = _post_rounds(client_as_admin, body)
     assert r.status_code == 422
+
+
+def test_rounds_route_input_optional(admin_rounds_env, client_as_admin,
+                                     rounds, monkeypatch):
+    """#558 切桥:input 转可选并忽略(空串/缺位都收,202)——接口形状不变,
+    前端先发后发文都不报错;新引擎不收输入文本。"""
+    ops_env = admin_rounds_env
+    # 台账峰值行假 cgroup 定化(同 accepts_and_runs_to_done 兄弟用例):本用例
+    # 等的就是这行,不能赌宿主 cgroup 可读——PR #599 CI(ubuntu-latest runner)
+    # 两代路径皆缺 → read_memory_peak()=None → 行按「缺读数不虚构」永不写,
+    # 10s 等待必空(CI 日志 backend_toplevel 2026-11-28T19:03Z 台账仅表头;
+    # 本机把两路径指到不存在文件即逐字复现同一失败形状。runner 侧文件清单无
+    # 权威出处,据 CI 日志与本机复现推断;开发机 cgroup v2 memory.peak 可读故
+    # 旧写法本地恒绿——环境依赖,非产品缺陷)。值假化后行恒在,兄弟用例同款。
+    _fake_cgroup(rounds, ops_env, monkeypatch, v2_bytes=838860800)
+    r = _post_rounds(client_as_admin, {"type": "health", "input": ""})
+    assert r.status_code == 202
+    task_id = r.json()["task_id"]
+    import main
+    assert _wait(lambda: any(t["id"] == task_id and t["state"] in ("done", "failed", "cancelled")
+                             for t in main.manager.snapshot()["tasks"])), \
+        main.manager.snapshot()
+    # 等 finally 峰值行落齐再走(#354 竞态判例:线程收尾晚于终态观测,泄漏进
+    # 下一条用例的 tmp 台账);第二次发起等第一轮线程完全收口后车道已空。
+    assert _wait(lambda: "memory_peak_bytes=" in _ledger_text(ops_env)), _ledger_text(ops_env)
+    r2 = _post_rounds(client_as_admin, {"type": "health"})   # 缺 input 键
+    assert r2.status_code == 202
+    task_id2 = r2.json()["task_id"]
+    assert _wait(lambda: any(t["id"] == task_id2 and t["state"] in ("done", "failed", "cancelled")
+                             for t in main.manager.snapshot()["tasks"])), \
+        main.manager.snapshot()
+    # 两轮的 finally 峰值行都落齐(下一条用例的 tmp 台账不被线程收尾泄漏污染)
+    assert _wait(lambda: _ledger_text(ops_env).count("memory_peak_bytes=") >= 2), \
+        _ledger_text(ops_env)
 
 
 def test_rounds_route_accepts_and_runs_to_done(admin_rounds_env, ops_env,

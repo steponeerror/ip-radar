@@ -7,7 +7,6 @@ import {
   type OpsPackageInfo, type OpsRoundType, type TaskState,
 } from "../api";
 import { opsErrorText, roundErrorText, humanizeRoundMessage } from "./opsErrorText";
-import { OpsSearchInput } from "./OpsSearchInput";
 import { ledgerRows, splitUsage, pkgMatchesRow, type LedgerRow } from "./opsLedger";
 import { LEDGER_CELL, LEDGER_COL_KEYS, PAST_EXTRA_COL_KEYS, relTime, noteText, thClass, tdNumClass, tdTimeClass, usageText } from "./opsTable";
 import { SectionHead } from "./OpsSectionHead";
@@ -20,9 +19,7 @@ import { useArrivalNow } from "./useArrivalNow";
 // (tasks+logs)优先 → readOpsLedger 末行兜底;耗时无后端创建时间戳可读
 // (任务面零改),自本页首见该轮起计——宁少算不伪造。
 
-// 健康轮一键的非空输入(P2 路由 422 门:input 恒非空;健康轮指令面自含于
-// prompts/health-system.md,输入仅占位——钉常量防 i18n 漂移)。
-const HEALTH_ROUND_INPUT = "health";
+// 健康轮一键的输入(#558:input 传空串,引擎忽略;路由面已转可选)。
 
 const RUNNING_BADGE = "text-emerald-400 border-emerald-500/20 bg-emerald-500/5";
 const IDLE_BADGE = "text-zinc-400 border-zinc-700 bg-zinc-800/50";
@@ -143,17 +140,18 @@ export function OpsCockpit({ onGoRulings, onUnauthorized }: {
   }, [logLen, expanded]);
 
   // 触发面(票 #148 入卡;原独立「轮次」节撤除):健康/发现是主操作非次级,
-  // 不入节头——节头只挂描边次级动作(硬规④)
-  const [discoverInput, setDiscoverInput] = useState("");
+  // 不入节头——节头只挂描边次级动作(硬规④)。
+  // #558 切桥:发现轮自由文本框下线——新引擎(run-discover)提示词自含基准面,
+  // 不收输入文本;后端 input 转可选并忽略,前端发空串占位(#558 返工记一笔 19:
+  // 不再冒充真实输入)。后端库锁冲突 → 信封 code=db_locked,经 roundErrorText 落
+  // ops.round.err.db_locked 文案。
   const [triggerError, setTriggerError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const start = (type: OpsRoundType) => {
     if (busy) return;
-    const input = type === "health" ? HEALTH_ROUND_INPUT : discoverInput.trim();
-    if (!input) { setTriggerError(t("ops.round.inputRequired")); return; }
     setTriggerError(null);
     setBusy(true);
-    startOpsRound(type, input)
+    startOpsRound(type, "") // 占位:引擎忽略 input(见上注);不再冒充真实输入 "health"(#558 返工记一笔 19)
       .catch((e) => {
         if (isUnauthorized(e)) { onUnauthorized(); return; }
         setTriggerError(opsErrorText(t, e, t("ops.round.triggerFailed")));
@@ -281,15 +279,7 @@ export function OpsCockpit({ onGoRulings, onUnauthorized }: {
           >
             {t("ops.round.health")}
           </button>
-          {/* 视觉门 2026-10-21 同根因补收口:原生蓝清除钮 → 搜索输入统一件
-              (OpsSearchInput);行内弹性尺寸经 wrapperClass 落容器 */}
-          <OpsSearchInput
-            label={t("ops.round.discoverPlaceholder")}
-            placeholder={t("ops.round.discoverPlaceholder")}
-            value={discoverInput}
-            onChange={setDiscoverInput}
-            wrapperClass="min-w-64 flex-1"
-          />
+          {/* #558 切桥:发现轮输入框下线(新引擎不收输入文本,提示词自含基准面) */}
           <button
             type="button"
             disabled={busy}
