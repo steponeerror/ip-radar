@@ -107,7 +107,7 @@
 - **镜像对**:同一份内容被两个源重复发布(一份转载另一份的上游清单)的源对,计票只算一票。同出版方 OC=1.0(重合度)/包含度 ≥0.9 的互嵌源对(判例 greensnow↔firehol);转载判式剔弱侧,corroborated 不把同一出版方算两票——回声不是印证。出处:_logodds.py(LINEAGE_ANCHORS)。判例:grill Q2 2026-10-11。转载判式一次性、无重校时点(残余盲区,见 grill 待办11③;第18轮 2026-10-14)。
 - **回声(两义,勿混)**:①转载回声=同上游派生重复计票(镜像对条);②记忆回声=长记忆列表对旧攻击者持续指控(蜜罐真值层条)。出处:本表「镜像对」/「蜜罐真值层」、grill A1(转载回声族)/ADR 0002 §3(长记忆条件化)(第20轮 2026-10-14)
 - **源池**:评估时的对照基线——在场的其余启用源;与「同池基准」的"其余源"同一集合口径。出处:backend/main.py、backend/ipdb/_eval_reader.py
-- **源间一致率(θ)**:θ = 某源的指控与源池其余源指控的一致程度,不是 accuracy(准不准要靠真值,不是靠跟别人像);corroborated(多源印证)= 转载去重后 ≥2 独立指控源(只数指控证据);eval 接入关门限 θ_MC/θ_CG/θ_conf/θ_fp/θ_other(verdict.py:4)为常量,与本 θ 无关。出处:_merge.py 教义注释、_eval/model.py
+- **源间一致率(θ)**:θ = 某源的指控与源池其余源指控的一致程度,不是 accuracy(准不准要靠真值,不是靠跟别人像);corroborated(多源印证)= 谱系去重后「非派生(不在 DERIVED_SOURCES)且系数 > 0」的源 ≥2(_logodds.corroborated_after_dedup;转载链同链互不计印证,#522 2026-11-28 所有者裁);第一手源数(#521 first_hand_source_count)= 同一口径去重后的数(#576 起先剔派生聚合器再按转载链整链一票;2026-11-28 主人授权代裁改准);eval 接入关门限 θ_MC/θ_CG/θ_conf/θ_fp/θ_other(verdict.py:4)为常量,与本 θ 无关。出处:_merge.py 教义注释、_eval/model.py
 - **同池基准**:评估模型算源间一致率(θ)前,给该源各分类预置的基准倾向值(取自其余启用源在该分类的命中率)。其余源(源池)在该分类上的命中率,作 Beta 先验中心(统计先验的中心点);leave-out(留一法:算某源时先排除它自己)防自证。出处:_eval/model.py(_prior_center)
 - **疑似共同上游**:≥2 个源被它包含比例 ≥0.9——嫌疑是它在上游污染整个同池基准。出处:_eval/model.py(_fountain_suspect)
 - **未见答案保底**:给「没观测到的答案」预留的一小块概率。multicategory posterior(多类别后验分布)里 +1 的"未观测答案"概率质量(mass,非品质);没有它单源 conf 会到 100,违反单源 conf=r。出处:_logodds.py(multicategory_posterior)
@@ -133,7 +133,7 @@
 
 ## 质量闸门(eval 闭环)
 
-- **聚合器占比**:披露「互相印证的证据里有多少其实来自转载他人数据的聚合器源」的读数——生产同款重算(per-源 max 系数→dedup_lineage)后计聚合器票在 corroborated 组中的份额,纯 derived 组(互证回声,corroborated 仍 True 的现状面)点名;v0 只测量不持门、不改 corroborated 语义(grill Q2 2026-10-11 裁定),语义变更须另票过同数据重跑比对。判例:114DNS cps+ziyadnz 纯 derived 互证(2026-10-24)。出处:_eval/agg_share.py(CLI --agg-share,落 model/agg-share-<ts>.json)
+- **聚合器占比**:披露「互相印证的证据里有多少其实来自转载他人数据的聚合器源」的读数——生产同款重算(per-源 max 系数→dedup_lineage)后计聚合器票在 corroborated 组中的份额,纯 derived 组(互证回声;#522 起印证旗判式收窄为「非派生且系数 > 0」≥2,该组不再举旗,2026-11-28 主人授权代裁改准此句)点名;v0 只测量不持门、不改 corroborated 语义(grill Q2 2026-10-11 裁定),语义变更须另票过同数据重跑比对。判例:114DNS cps+ziyadnz 纯 derived 互证(2026-10-24)。出处:_eval/agg_share.py(CLI --agg-share,落 model/agg-share-<ts>.json)
 - **自源测试集**(旧名见「改名对照」;滚动子类=源池自采样测试集):威胁标签取自被评估系统自身(输出导出或源池源采样)的测试集——只能作新旧对照(回归),不能作独立真值(绝对尺);『只能作新旧对照』限冻结测试集。滚动子类=源池自采样测试集:取自本系统源池源滚动采样,语义=源池共识而非真相(与冻结测试集相对),只进区分度读数并强制标注循环性,永不充当真值;装配例外:接入关场景共识测试集装配须排除候选自身(照原型环0,loop-prototype:23);月轮全源池场景自采样自指控=该层固有循环语义,读数注记(2026-10-14 Q22 降格诊断层:不做假设检验、豁免 F9 地板、容量 ~570 独立声明)。判例:top_threat_1000(融合结果导出)、benchmark 600(源采样)。出处:CONTEXT.md(质量闸门)、docs/research/2026-10-12-eval-loop-grill-outcomes.md(背景与痛点)
 - **蜜罐真值层**:蜜罐独立传感器观测到的攻击源 IP 构成的正样本层,是绝对读数的非循环锚。配套三闸:rir 分配日期过滤(剔重分配)、长记忆列表收录条件化子读数(离 feed 记忆回声)、指控源数计数排除蜜罐派生成员(knock_knock/binarydefense,双报 k_all/k_nonhoneypot);独立性组织级降级与语义=历史真值非当前真值属边界声明非闸。判例:Hornet 65 Niner(2024,CC BY 4.0)。出处:docs/adr/0002-honeypot-truth-anchor.md、grill Q6、CONTEXT.md(质量闸门)
 - **指控源数**:被指控 IP 的有效指控源数(转载去重后计数;k_nonhoneypot 剔 {knock_knock,binarydefense},与 k_all 双报);研究稿/原型之 k_eff 即 k_all(同构造:per-源 coefficient×decay 取 max+dedup_lineage 后计数;hornet 附录A/loop-prototype/yardstick §一之 k 用旧名)。出处:docs/adr/0002-honeypot-truth-anchor.md、docs/research/2026-10-12-hornet-pilot.md(附录A)
