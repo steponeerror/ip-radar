@@ -12,7 +12,7 @@ import ipdb._registry as reg
 def test_every_source_lmdb_base_unique_and_named():
     bases4: dict[str, str] = {}
     bases6: dict[str, str] = {}
-    for s in reg._sources:
+    for s in reg.sources():
         b4 = str(getattr(s, "_lmdb_base", None) or "")
         b6 = str(getattr(s, "_lmdb6_base", None) or "")
         assert b4 and b6, (

@@ -192,7 +192,7 @@ def test_registry_metadata_threat_corroboration_only():
     落册形态;authoritative_for=() 保证不进 AUTHORITATIVE_SOURCES(SM-F1,
     test_source_decls 的权威矩阵精确断言不被扰动)。"""
     import ipdb._registry as reg
-    src = next(s for s in reg._sources if s.name == "scanner_ranges")
+    src = next(s for s in reg.sources() if s.name == "scanner_ranges")   # #556 9b:公开读门
     assert src.category == "threat"
     assert src.reliability == 0.90
     assert src.authoritative_for == ()

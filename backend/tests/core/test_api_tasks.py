@@ -191,12 +191,12 @@ def test_batch_flows_through_manager_and_snapshot(monkeypatch, auth_env):
          ``_emit → call_soon_threadsafe → subscriber queue`` path.
     """
     import main
-    from ipdb._registry import _sources
+    from ipdb._registry import sources as _sources_read   # #556 9b:私名已撤
 
     # Stub every offline source: download = no-op, rebuild = return 0.
     # Instance-attribute assignment shadows the class method; the manager calls
     # source.download(token=...) / source.rebuild() without self.
-    offline = list(_sources)
+    offline = list(_sources_read())
     assert offline, "no offline sources discovered — registry misconfigured"
     for s in offline:
         monkeypatch.setattr(s, "download", lambda token=None: None)
