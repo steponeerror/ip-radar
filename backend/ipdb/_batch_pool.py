@@ -112,14 +112,17 @@ def _init_worker():
 # 每启用源 read_ptr 的系统调用串实测 1,164µs/次,小批占比骤增。
 # 失效面:①后台换 epoch 后 ≤5s 内 LRU 键/池 worker 重载判定用旧指纹
 # (最终一致;300s 桶本就整桶冻结,语义同向,grill 候选3 已裁可接受);
-# ②PATCH enable/disable 与 _sources/_disabled 换对象 → 引用比对失配
-# 即刻重算(缓存持强引用,被换对象存活,无 id 地址复用误中);
+# ②PATCH enable/disable(set_source_enabled,#556 返工:只重绑 _disabled
+# 也走写门 _invalidate_caches)与换表/换实例 → 写门 _invalidate_caches 使
+# _version 加一 → 指纹重算(#556 提交 2:键从「sources()/disabled_names()
+# 对象 is 比对」改「default 实例身份 + _version」——sources() 改返副本后
+# 表身份比对不再可行;只比版本号会在换 default 后碰巧同号,故带实例身份);
 # ③桶跨越延迟 ≤5s。单键整体替换(元组一次赋值,线程竞争最坏多算一次)。
 # 与 _org_hooks_cache 不对称(不键 enabled_sources 函数身份):生产永不
 # 换函数本体,唯测试 stub 它——凡 stub 处必配本缓存清理/时钟推进
 # (test_batch_dedup autouse),故无 stale 面(终审 Minor,2026-10-11)。
 _FP_TTL_S = 5.0
-_fp_cache: dict = {"entry": None}   # (ts, src_ref, dis_ref, fp);测试清理 = 置 None
+_fp_cache: dict = {"entry": None}   # (ts, registry_ref, version, fp);测试清理 = 置 None
 
 
 def _epoch_fingerprint():
@@ -134,7 +137,8 @@ def _epoch_fingerprint():
     now = time.time()
     entry = _fp_cache["entry"]
     if (entry is not None
-            and entry[1] is _registry.sources() and entry[2] is _registry.disabled_names()
+            and entry[1] is _registry.default
+            and entry[2] == _registry.default.version()
             and now - entry[0] < _FP_TTL_S):
         return entry[3]
     fp = tuple(
@@ -143,7 +147,7 @@ def _epoch_fingerprint():
         if hasattr(s, "_lmdb_base")
     )
     fp = fp + (int(now) // 300,)
-    _fp_cache["entry"] = (now, _registry.sources(), _registry.disabled_names(), fp)
+    _fp_cache["entry"] = (now, _registry.default, _registry.default.version(), fp)
     return fp
 
 

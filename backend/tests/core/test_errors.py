@@ -27,9 +27,11 @@ class TestErrorEnvelope:
     @classmethod
     def setup_class(cls):
         import main
-        from ipdb import load_db
-        load_db()
         cls.client = TestClient(main.app, headers=SAME_ORIGIN)
+        # 旧写法在此 load_db():ambient env 未设时真读/自愈写真 backend/data
+        # (infra_services.csv 自愈投影,取证 data_writes.md 写者表)。删:
+        # 类内每条用例都有 autouse tiny_db(显式指 tmp + 开查询门),
+        # 首个请求发生在夹具装配之后,类级加载不承担任何职责。
 
     def setup_method(self):
         """每测重置门全局态(同 test_main_routes)+ 显式打门成分为可过
@@ -41,7 +43,7 @@ class TestErrorEnvelope:
         self._orig_episode = main._cold_gate.episode
         main._cold_gate.deadline = math.inf
         main._cold_gate.episode = False
-        self._p_loaded = patch("ipdb._registry.db_loaded", return_value=True)
+        self._p_loaded = patch("ipdb._registry.default.db_loaded", return_value=True)
         self._p_building = patch.object(main._cold_gate, "coverage_building",
                                         return_value=False)
         self._p_loaded.start()
@@ -123,7 +125,7 @@ class TestErrorEnvelope:
     def test_warming_503_envelope(self):
         """warming 语义码 + retry_after,X-IPRadar-Reason 头保留。"""
         self._p_loaded.stop()  # 本测需要真实门判定:关掉 setup 的 pass 补丁
-        with patch("ipdb._registry.db_loaded", return_value=False):
+        with patch("ipdb._registry.default.db_loaded", return_value=False):
             r = self.client.get("/api/lookup/8.8.8.8")
         assert r.status_code == 503
         body = r.json()["error"]

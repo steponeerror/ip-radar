@@ -32,7 +32,7 @@ HONEYPOT_SOURCES = ("knock_knock", "binarydefense")
 
 
 def _threat_sources():
-    return [s for s in _registry._sources if s.category == "threat"]
+    return [s for s in _registry.sources() if s.category == "threat"]
 
 
 def test_threat_sources_declare_valid_provenance_tier():
@@ -51,7 +51,7 @@ def test_honeypot_methodology_sources_flag_true():
 
 def test_tier_precedents_match():
     # 机械对拍:类目表 vs 源类属性(含 asset 类 tor_exits/root_servers/dns_public)
-    by_name = {s.name: s for s in _registry._sources}
+    by_name = {s.name: s for s in _registry.sources()}
     for name, tier in TIER_PRECEDENTS.items():
         assert by_name[name].provenance_tier == tier, (
             f"{name}: expected {tier}, got {by_name[name].provenance_tier!r}")

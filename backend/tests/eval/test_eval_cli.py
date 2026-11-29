@@ -78,8 +78,8 @@ def test_real_registry_toggle_visible_to_enabled_sources(monkeypatch):
 
     # 任取当前启用的真实源;恢复靠 conftest 的 registry_snapshot_restore
     # 夹具(#555 正门后不再靠 monkeypatch 充当快照,toggle 本身走 set_disabled)
-    name = next(s.name for s in reg._sources if s.name not in reg._disabled)
-    reg.set_disabled(reg._disabled)
+    name = next(s.name for s in reg.sources() if s.name not in reg.disabled_names())   # #556 9b:公开读门
+    reg.set_disabled(reg.disabled_names())
 
     before = [s.name for s in reg.enabled_sources()]   # 预热身份缓存(命中态)
     assert name in before
@@ -99,11 +99,11 @@ def test_real_registry_strips_eval_excluded_sources(monkeypatch):
     import ipdb._registry as reg_mod
     from ipdb._eval.__main__ import _real_registry
 
-    excluded = [s for s in reg_mod._sources
+    excluded = [s for s in reg_mod.sources()
                 if getattr(s, "eval_excluded", False)]
     assert any(s.name == "honyport" for s in excluded), \
         "honyport 必须声明 eval_excluded=True(#272 规格 §3)"
-    reg_mod.install_sources(list(reg_mod._sources))
+    reg_mod.install_sources(list(reg_mod.sources()))
 
     ns = _real_registry()
     names = [s.name for s in ns.sources]
