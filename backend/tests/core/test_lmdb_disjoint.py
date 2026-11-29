@@ -8,7 +8,7 @@ def _build(tmp_path, records, name="t"):
 
 DISJOINT = [("10.0.0.0/8", {"a": 1}), ("20.0.0.0/16", {"a": 2}), ("30.0.0.0/24", {"a": 3})]
 NESTED   = [("10.0.0.0/8", {"a": 1}), ("10.1.0.0/16", {"a": 2}), ("10.1.2.0/24", {"a": 3})]
-SAME_START = [("10.0.0.0/8", {"a": 1}), ("10.0.0.0/16", {"a": 2})]   # 审计上不存在;写入时坍缩为单记录
+SAME_START = [("10.0.0.0/8", {"a": 1}), ("10.0.0.0/16", {"a": 2})]   # #575 步 2:同起点异长两条都存,各占一键
 
 def test_detect_disjoint_true(tmp_path):
     base, _ = _build(tmp_path, DISJOINT)
@@ -23,20 +23,22 @@ def test_detect_disjoint_nested(tmp_path):
     env = open_env_read(base.parent / f"{base.name}.{read_ptr(base)}")
     assert detect_disjoint(env) is False
 
-def test_detect_disjoint_same_start_collapses_to_single_record(tmp_path):
-    # 存储层坍缩:LMDB key 即 start int,两条 CIDR 落同一 key(10.0.0.0),
-    # 后写覆盖前写(模块不变量 "zero same-start collisions",见 _lmdb.py 模块
-    # docstring —— 每源迁移审计的前置条件)。detect_disjoint 扫描的是坍缩后
-    # 的落盘数据,单记录平凡 disjoint,故为 True。
-    base, _ = _build(tmp_path, SAME_START)
+def test_detect_disjoint_same_start_two_keys_nested(tmp_path):
+    # #575 步 2:键尾带前缀长度字节,同起点异长两条各占一键、都存
+    # (取代旧「同键后写覆盖坍缩为单记录」不变量,模块 docstring 已改写)。
+    # detect_disjoint 扫描落盘数据,同起点真嵌套判 False —— 8 个碰撞源
+    # 重建后预期走这条(.disjoint 翻 0,镜像亲核今天已是 0)。
+    base, n = _build(tmp_path, SAME_START)
     from ipdb._sources._lmdb import PAYLOADS_NAME, open_env_read, read_ptr
     env = open_env_read(base.parent / f"{base.name}.{read_ptr(base)}")
     with env.begin() as txn:
         # 字典化后主库多 1 条 payloads 命名库描述符(键=b"payloads",
-        # 非数据记录);排除后钉住坍缩行为本身:数据只剩 1 条
+        # 非数据记录);排除后钉住两条都存本身
         data = [k for k, _ in txn.cursor() if k != PAYLOADS_NAME]
-        assert len(data) == 1
-    assert detect_disjoint(env) is True
+        assert len(data) == 2
+        assert all(len(k) == 5 for k in data)     # 新格式 5B 键(起点+plen)
+    assert detect_disjoint(env) is False
+    assert n == 2                                 # rebuild 返回键数
 
 def test_sidecar_written_by_rebuild_and_epoch_bound(tmp_path):
     base, _ = _build(tmp_path, DISJOINT)
@@ -97,6 +99,7 @@ def test_rebuild_refreshes_in_memory_disjoint_flag(tmp_path):
     assert s._disjoint is False                 # ← 修复前这里 True(陈旧)
     # 10.255.0.9 仅父 /8 覆盖(被 10.1.0.0/16 起点遮蔽):陈旧 disjoint=True 时
     # 首候选 10.1.0.0 不覆盖即判 miss → query() 返回 {}(静默漏报);
-    # 命中时 IpListSource 存的是 [evidence](list 包一层)
-    assert s.query("10.255.0.9") == [{"country_code": True}]
+    # #575 步 2:新格式嵌套库恒返回 list(命中载荷列表,窄在前),载荷
+    # 本身仍是 [evidence] 形状 → 外层 list 包载荷 list。
+    assert s.query("10.255.0.9") == [[{"country_code": True}]]
 
