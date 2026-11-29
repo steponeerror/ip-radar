@@ -83,6 +83,7 @@ def _mkfile(tmp_path: Path, name: str, size: int) -> Path:
 
 def _install_fake_registry(monkeypatch, log: _CallLog, *,
                            names=_NAMES, files=None, sleep_s: float = 0.0,
+                           sleep_by_ip: dict[str, float] | None = None,
                            fail: dict | None = None) -> _CallLog:
     """装假源表(带 _data_files → 真实大小文件)与假 lookup:结果 = (ip,
     allowed) 决定的 dict;fail 里的地址按给定异常抛。"""
@@ -106,12 +107,16 @@ def _install_fake_registry(monkeypatch, log: _CallLog, *,
 
     def fake_lookup(ip, allowed_sources=None, *a, **k):
         log.record(ip, allowed_sources)
-        if fail and ip in fail:
-            raise fail[ip]
         log.enter()
         try:
-            if sleep_s:
-                time.sleep(sleep_s)
+            # 睡在 fail 判断之前(#626 M2):真线程用例要「sleep 完才抛错」,
+            # 完成序/抛错序才和提交序分开(as_completed 变异因此红)。现有
+            # fail 用例 sleep 恒 0,不受影响。
+            s = sleep_by_ip.get(ip, sleep_s) if sleep_by_ip else sleep_s
+            if s:
+                time.sleep(s)
+            if fail and ip in fail:
+                raise fail[ip]
             return Stub(ip, allowed_sources)
         finally:
             log.exit()
@@ -587,10 +592,136 @@ def test_adaptive_runtime_error_in_parallel_segment_falls_back(monkeypatch):
     assert [d["ip"] for d in out] == ips
 
 
+# ── #626 评审返工:真线程用例 + submit 中途失败 cancel(N7)──────────────
+
+def test_adaptive_parallel_segment_real_threads_order_allowed_dups(monkeypatch, tmp_path):
+    """#626 M2:真线程池(不装 _FakePool)走 #624 并行段——①输出与线程数
+    =1 的顺序版逐项相同;②每地址恰查一次、正式查 allowed == 入参(None 与
+    非 None 各一遍);③按输入序展开(含重复地址位置)。sleep 表让后面的
+    地址先完成(完成序 ≠ 提交序):`f.result() for f in futs` 改成
+    as_completed(futs) 时本用例红(变异行)。"""
+    sleep_by_ip = {"10.30.0.0": 0.05, "10.30.0.1": 0.04,
+                   "10.30.0.2": 0.03, "10.30.0.3": 0.02}
+    log = _install_fake_registry(monkeypatch, _CallLog(),
+                                 files=_mkfiles(tmp_path, dict.fromkeys(_NAMES, 8)),
+                                 sleep_by_ip=sleep_by_ip)
+    ips = [f"10.30.0.{i}" for i in range(40)]
+    ips = ips + ips[: len(ips) // 2]           # 带重复地址(写法同 test_results_identical)
+    allowed = frozenset({"a", "b"})
+    for target_allowed in (allowed, None):
+        bp._cached_lookup.cache_clear()   # LRU 按 fp+allowed 键;两跑独立取样
+        seq = _run(monkeypatch, ips, target_allowed, 1)
+        bp._cached_lookup.cache_clear()
+        log.calls.clear()
+        par = _run(monkeypatch, ips, target_allowed, 16)
+        assert par == seq                          # ① 内容完全相等(含 allowed 字段)
+        assert len(par) == len(ips)                # 长度 == 输入长度
+        assert [d["ip"] for d in par] == ips       # ③ 按输入序展开(含重复位置)
+        assert [d["allowed"] for d in par] == [d["allowed"] for d in seq]
+        # ② 每唯一地址恰查一次(去重在分支前,重复不重查);allowed 全程 == 入参
+        assert sorted(ip for ip, _ in log.calls) == sorted(set(ips))
+        assert all(a == target_allowed for _, a in log.calls)
+
+
+def test_adaptive_parallel_segment_real_threads_first_in_input_error_wins(monkeypatch, tmp_path):
+    """#626 M2:真线程池走并行段,输入序靠前的错赢。假 registry 睡在
+    fail 判断之前:10.31.0.9(t≈0.01)先于 10.31.0.5(t≈0.04)完成——
+    按输入序 result() 必须外抛 early;改 as_completed 时本用例红(变异
+    行:late 先完成会先被取)。"""
+    _install_fake_registry(
+        monkeypatch, _CallLog(),
+        files=_mkfiles(tmp_path, dict.fromkeys(_NAMES, 8)),
+        sleep_by_ip={"10.31.0.0": 0.05, "10.31.0.5": 0.04, "10.31.0.9": 0.01},
+        fail={"10.31.0.5": ValueError("early"),
+              "10.31.0.9": ValueError("late")})
+    ips = [f"10.31.0.{i}" for i in range(12)]
+    monkeypatch.setenv("IP_RADAR_DISK_CACHE_TIER", "1")
+    monkeypatch.setenv("IPRADAR_LOOKUP_THREADS", "16")
+    with pytest.raises(ValueError, match="^early$"):
+        bp._dedup_lookup(ips)
+
+
+class _CancelRecordingFuture:
+    """#626 N7 用的假 future:只记 cancel() 是否被调;exception() 供
+    _prefetch 的吞异常循环(本组用例的 n/T 配比让 prefetch 不建池,
+    这里只是兜着)。"""
+
+    def __init__(self):
+        self.cancel_called = False
+
+    def cancel(self):
+        self.cancel_called = True
+        return True
+
+    def exception(self):
+        return None
+
+
+def _install_submit_fail_pool(monkeypatch, fail_at: int):
+    """#626 N7 假线程池:第 fail_at 次(0 起)submit 抛 RuntimeError,
+    之前的 submit 返回记 cancel 的假 future 并同步执行 fn(失败路径走顺序
+    重查,结果不重要)。返回 futures 列表(实时可见,供断言)。"""
+    futures: list[_CancelRecordingFuture] = []
+
+    class _FailPool:
+        def submit(self, fn, *a, **k):
+            if len(futures) == fail_at:
+                raise RuntimeError("can't start new thread")
+            f = _CancelRecordingFuture()
+            futures.append(f)
+            try:
+                fn(*a, **k)
+            except Exception:    # noqa: BLE001 - 同步执行吞错,本用例不依赖结果
+                pass
+            return f
+
+    monkeypatch.setattr(bp, "_lookup_executor", lambda max_workers: _FailPool())
+    return futures
+
+
+def test_adaptive_submit_runtime_error_cancels_enqueued(monkeypatch, tmp_path):
+    """#626 N7:自适应并行段 submit 中途抛 RuntimeError → 已入队的 future
+    逐个被 cancel() 再退回顺序,结果仍正确。(变异:去掉 _run_in_pool 的
+    cancel() 循环 → 本用例红。)"""
+    _install_fake_registry(monkeypatch, _CallLog(),
+                           files=_mkfiles(tmp_path, dict.fromkeys(_NAMES, 8)),
+                           sleep_by_ip={"10.32.0.0": 0.05})   # 触发进池
+    futures = _install_submit_fail_pool(monkeypatch, fail_at=2)
+    monkeypatch.setenv("IP_RADAR_DISK_CACHE_TIER", "1")
+    monkeypatch.setenv("IPRADAR_LOOKUP_THREADS", "16")
+    ips = [f"10.32.0.{i}" for i in range(10)]
+    out = bp._dedup_lookup(ips)
+    assert [d["ip"] for d in out] == ips          # 退回顺序,结果正确
+    assert len(futures) == 2                      # 第 3 次 submit 才抛
+    assert all(f.cancel_called for f in futures)  # 已入队的都被要求取消
+
+
+def test_small_batch_submit_runtime_error_cancels_enqueued(monkeypatch, tmp_path):
+    """#626 N7:小批路径(n < T,#619)同款——submit 中途抛 RuntimeError
+    → 已入队的被逐个 cancel() 再退回顺序,结果仍正确。n=10、T=16 →
+    g=1,_prefetch 不建池(submit 计数只来自正式查)。"""
+    _install_fake_registry(monkeypatch, _CallLog(),
+                           files=_mkfiles(tmp_path, dict.fromkeys(_NAMES, 8)))
+    futures = _install_submit_fail_pool(monkeypatch, fail_at=3)
+    monkeypatch.setenv("IP_RADAR_DISK_CACHE_TIER", "1")
+    monkeypatch.setenv("IPRADAR_LOOKUP_THREADS", "16")
+    ips = [f"10.33.0.{i}" for i in range(10)]     # n=10 < T=16,g=1 → 不预取
+    out = bp._dedup_lookup(ips)
+    assert [d["ip"] for d in out] == ips
+    assert len(futures) == 3                      # 第 4 次 submit 才抛
+    assert all(f.cancel_called for f in futures)  # 已入队的都被要求取消
+
+
 def test_adaptive_threshold_constant_pinned():
     """#624:阈值常量钉住(出处见 _batch_pool.PARALLEL_AFTER_S 注释,
-    2026-11-29 新机实测);改动必须是有意的重测。"""
+    2026-11-29 新机实测);改动必须是有意的重测。#626 S4:两份手册写的
+    「10 ms / 10 毫秒」一并钉住——改常量不同步手册,这里红。"""
     assert bp.PARALLEL_AFTER_S == 0.010
+    manual_root = Path(__file__).parents[3]       # backend/tests/core → 仓根
+    en = (manual_root / "MANUAL.md").read_text(encoding="utf-8").splitlines()[30]
+    zh = (manual_root / "MANUAL.zh-CN.md").read_text(encoding="utf-8").splitlines()[30]
+    assert "10 ms or more" in en
+    assert "10 毫秒以上" in zh
 
 
 # ── 测试 7:量盘命令(python -m ipdb._disk_tier)──────────────────────
