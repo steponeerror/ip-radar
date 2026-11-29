@@ -57,5 +57,6 @@ def test_nested_input_flags_not_disjoint(tmp_path):
                                  ("1.0.1.0/24", {"v": "c"})], "nested")
     assert flag == 0
     # and the nested env serves LPM via prefix probing (1.0.1.1 = 0x01000101)
-    assert lookup(env, 0x01000101) == {"v": "c"}
+    # #575 步 2:新格式库嵌套路径恒返回 list(命中载荷列表,窄在前)。
+    assert lookup(env, 0x01000101) == [{"v": "c"}, {"v": "p"}]
     env.close()
