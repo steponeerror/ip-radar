@@ -40,6 +40,7 @@ import lmdb
 from ipdb._registry import LookupResult, fuse_items
 from ipdb._sources._lmdb import (
     PAYLOADS_NAME,
+    key_start,
     # 下三个私有名是扫描侧借用(#500 卡 14 选项 C):_end_int/_payloads_db
     # 只读;_PAYLOAD_DB_CACHE 会被本文件 pop 掉同路径缓存项(见
     # _open_envs/close 处注释)。动存储内核的私有名字时要一起看(改名单/
@@ -189,7 +190,7 @@ class UnitScanner:
 
     读集=非地理类的全部源(威胁类+资产类都读;记录带不带
     classification_type 决定它是不是证人,同查询接口 ingest);只有威胁
-    类源的记录产生单元。sources=None → _enabled_sources() 减 _PRIVATE;
+    类源的记录产生单元。sources=None → enabled_sources() 减私源名单;
     测试传显式实例列表。地理类的源传进来也跳过,记进 stats
     ["skipped_geo_sources"]。
     """
@@ -197,8 +198,8 @@ class UnitScanner:
     def __init__(self, *, sources=None, asof=None, spill_dir=None):
         if sources is None:
             from ipdb import _registry
-            sources = [s for s in _registry._enabled_sources()
-                       if s.name not in _registry._PRIVATE]
+            sources = [s for s in _registry.enabled_sources()
+                       if s.name not in _registry.private_source_names()]
         self._sources = [s for s in sources
                          if getattr(s, "category", None)
                          not in _GEO_CATEGORIES]
@@ -420,7 +421,7 @@ class UnitScanner:
                 if cur.key() == PAYLOADS_NAME:
                     ok = cur.next()
                     continue
-                start = int.from_bytes(cur.key(), "big")
+                start = int.from_bytes(key_start(cur.key()), "big")   # #575:新格式键去尾部 plen 字节,旧格式原样
                 raw = cur.value()
                 end = _end_int(raw)
                 if not st.disjoint:

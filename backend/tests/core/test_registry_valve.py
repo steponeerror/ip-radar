@@ -9,11 +9,11 @@ def test_sources_needing_rebuild_uses_needs_convert(tmp_path, monkeypatch):
     (tmp_path / "raw.txt").write_text("1.2.3.0/24\n")
     import ipdb._sources._lmdb as lmdb_storage
     monkeypatch.setattr(lmdb_storage, "needs_convert", lambda r, b: True)
-    # monkeypatch _enabled_sources 返回一个假源(_lmdb_base 族契约,C2/ADR 0009)
+    # monkeypatch enabled_sources 返回一个假源(_lmdb_base 族契约,C2/ADR 0009)
     class _S:
         name = "t"; _path = tmp_path / "raw.txt"
         _lmdb_base = tmp_path / "raw.txt.lmdb"
-    monkeypatch.setattr(reg, "_enabled_sources", lambda: [_S()])
+    monkeypatch.setattr(reg, "enabled_sources", lambda: [_S()])
     assert "t" in reg.sources_needing_rebuild()
 
 
@@ -22,9 +22,9 @@ def test_set_source_enabled_enqueues(monkeypatch):
     import ipdb._registry as reg
     enqueued = []
     monkeypatch.setattr(reg.manager, "enqueue_one", lambda n: enqueued.append(n))
-    monkeypatch.setattr(reg, "_find_source", lambda n: object())
+    monkeypatch.setattr(reg, "find_source", lambda n: object())
     monkeypatch.setattr(reg, "save_disabled", lambda s, p: None)
-    monkeypatch.setattr(reg, "_source_info", lambda s: {})
-    reg._disabled = {"t"}
+    monkeypatch.setattr(reg, "source_info", lambda s: {})
+    reg.set_disabled({"t"})
     reg.set_source_enabled("t", True)
     assert enqueued == ["t"]

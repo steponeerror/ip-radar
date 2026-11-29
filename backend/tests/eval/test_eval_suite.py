@@ -17,9 +17,10 @@ def test_spearman_monotone_and_ties():
 
 def _lookup():
     """Synthetic fleet: good/peer share ctype t (full overlap -> OC 1.0,
-    dependent); lone monopolises ctype t2."""
+    dependent); lone monopolises ctype t2. 40 IPs -> good/peer n=20,
+    meeting the #544 mover floor (MODEL_N_FLOOR=20, 2026-11-28)."""
     rows = []
-    for i in range(20):
+    for i in range(40):
         ip = f"10.0.0.{i}"
         srcs = ["good", "peer"] if i % 2 == 0 else ["good"]
         rows.append((ip, "t", srcs))
@@ -38,7 +39,7 @@ def _lookup():
 
 
 def _corpus():
-    return Corpus(benchmark={"t": [f"10.0.0.{i}" for i in range(20)]})
+    return Corpus(benchmark={"t": [f"10.0.0.{i}" for i in range(40)]})
 
 
 def test_run_suite_end_to_end_shape():
@@ -51,6 +52,11 @@ def test_run_suite_end_to_end_shape():
     lone = next(s for s in result["scores"] if s.source == "lone")
     assert lone.monopoly is True            # t2 sole assertor
     assert result["checks"]["T1"]["pass"]   # stable ranking on this toy fleet
+    # #544 下限两读点互补:suite._movers 收 n>=floor,pinned 收 theta 空或
+    # n<floor(suite.py pinned 判定)。lone 是 theta 空的典例;good/peer
+    # n>=20 恰在边界上只进 mover、不进 pinned(钉住 pinned 侧不被误吸)。
+    assert set(result["movers"]) == {"good", "peer"}
+    assert result["pinned"] == ["lone"]
 
 
 def test_c1_exempt_absent_authorities_but_not_low_ranked():
@@ -92,18 +98,18 @@ def test_write_model_report_creates_subdir_files(tmp_path):
 def test_corpus_fingerprint_and_evidence_in_report(tmp_path):
     result = run_suite(_lookup(), _corpus())
     fp = result["corpus"]
-    assert fp["n_ips"] == 20
+    assert fp["n_ips"] == 40
     assert len(fp["sha8"]) == 8 and int(fp["sha8"], 16) >= 0   # 8 hex chars
     good = next(s for s in result["scores"] if s.source == "good")
     assert good.evidence is False        # toy fleet: OC 1.0 -> k=0 -> none
     md, js = write_model_report(result, tmp_path)
     text = md.read_text()
-    assert "20 ips @" in text            # fingerprint header line
+    assert "40 ips @" in text            # fingerprint header line
     assert "| evidence |" in text        # new column
     assert "| none |" in text and "present" not in text
     rows = {r["source"]: r for r in json.loads(js.read_text())["scores"]}
     assert rows["good"]["evidence"] is False
-    assert json.loads(js.read_text())["corpus"]["n_ips"] == 20
+    assert json.loads(js.read_text())["corpus"]["n_ips"] == 40
 
 
 def test_model_report_persists_pairs_history(tmp_path):
@@ -230,7 +236,7 @@ def test_cli_model_wires_matrix_segment(monkeypatch, tmp_path, capsys):
     # 月度入口接线面:--model 传四层资产根(缺省 <repo>/backend/data/
     # eval/assets,--assets-dir 覆盖)→ 套件增 MATRIX 段(真 matrix.json)
     import ipdb._registry as reg
-    monkeypatch.setattr(reg, "_sources", [])
+    reg.install_sources([])
     monkeypatch.setattr(reg, "load_db", lambda: None)
 
     class _Result:
@@ -253,3 +259,21 @@ def test_cli_model_wires_matrix_segment(monkeypatch, tmp_path, capsys):
     chk = json.loads(js.read_text())["checks"]["MATRIX"]
     assert chk["pass"] is False
     assert chk["violation_cells"] == ["infra|informational|UI"]
+
+
+def test_movers_respect_sample_floor():
+    # #544 (2026-11-28): mover 样本下限 10 → 20。钉两条边:n=19 不进
+    # mover 判定(θ 估计再好看也不进 T1–T3),n=20 恰好进。名字不带数字:
+    # 下限再调只动下面那句常量报警器和 fixture,不改测试名。
+    from ipdb._eval import config
+    from ipdb._eval.suite import _movers
+
+    assert config.MODEL_N_FLOOR == 20
+
+    def _score(source, n):
+        return SourceScore(source=source, theta=0.4, ci_lo=0.2, ci_hi=0.6,
+                           n=n, k=1, rho=0.3, below_market=False,
+                           monopoly=False, declared_r=0.5)
+
+    movers = {s.source for s in _movers([_score("thin", 19), _score("ok", 20)])}
+    assert movers == {"ok"}

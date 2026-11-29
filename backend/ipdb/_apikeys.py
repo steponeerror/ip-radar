@@ -268,9 +268,9 @@ async def resolve_web_identity() -> dict:
         sources = _parse_sources(row.sources)
     if sources is not None:
         # 调用时属性读取（main.py PATCH 守卫同款）：测试 monkeypatch
-        # _registry._PRIVATE 即生效；函数级导入避环。
+        # registry 私源名单即生效；函数级导入避环。
         from . import _registry
-        sources = [s for s in sources if s not in _registry._PRIVATE]
+        sources = [s for s in sources if s not in _registry.private_source_names()]
     await _touch_last_used(DEMO_SUB)
     return {"sub": DEMO_SUB, "sources": sources}
 

@@ -25,7 +25,9 @@ def test_bind_strips_eval_excluded_sources():
             self.eval_excluded = excluded
 
     class _Reg:
-        _sources = [_Src("turris_greylist"), _Src("honyport", excluded=True)]
+        @staticmethod
+        def sources():          # #555 门形替身:_bind 吃裸模块/门,不再吃 _sources
+            return [_Src("turris_greylist"), _Src("honyport", excluded=True)]
 
     names = [s.name for s in _bind(_Reg()).sources]
     assert names == ["turris_greylist"]  # honyport 被剥,不当考生样本来源
@@ -40,7 +42,9 @@ def test_sample_ips_skips_eval_excluded_via_bind(monkeypatch, tmp_path):
         eval_excluded = True
 
     class _Reg:
-        _sources = [_Src()]
+        @staticmethod
+        def sources():          # #555 门形替身:_bind 吃裸模块/门,不再吃 _sources
+            return [_Src()]
 
     # 语料面置空(真仓语料在场时 corpus.all_ips 会贡献 IP,与剥源断言无关)
     monkeypatch.setattr(rd, "CORPUS_PATH", tmp_path / "absent.json")
@@ -55,12 +59,12 @@ def test_eval_face_wiring_disables_honyport(monkeypatch):
     from ipdb._eval.replay_diff import _eval_face
 
     monkeypatch.setattr(reg, "load_db", lambda: None)   # 免重载 LMDB
-    monkeypatch.setattr(reg, "_disabled", set(reg._disabled))  # 快照可恢复
+    reg.set_disabled(set(reg._disabled))  # 恢复靠 conftest 的 registry_snapshot_restore 夹具(#555)
     if not any(getattr(s, "eval_excluded", False) for s in reg._sources):
         pytest.skip("无 eval_excluded 源注册(树外环境)")
-    assert any(s.name == "honyport" for s in reg._enabled_sources())  # 前置:在场且启用
+    assert any(s.name == "honyport" for s in reg.enabled_sources())  # 前置:在场且启用
     _eval_face()
-    assert "honyport" not in [s.name for s in reg._enabled_sources()]  # 真禁,非 no-op
+    assert "honyport" not in [s.name for s in reg.enabled_sources()]  # 真禁,非 no-op
 
 
 # ── snapshot_entry:每 IP 的可比视图 ──

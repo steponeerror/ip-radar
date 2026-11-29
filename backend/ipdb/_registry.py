@@ -50,7 +50,7 @@ def resolve_allowed(requested: list[str] | None) -> frozenset[str]:
     显式 list → 原样(私源=授权动作;disabled 成员由
     lookup 循环自然跳过)。"""
     if requested is None:
-        return frozenset(s.name for s in _enabled_sources()
+        return frozenset(s.name for s in enabled_sources()
                          if s.name not in _PRIVATE)
     return frozenset(requested)
 
@@ -256,6 +256,90 @@ _LOOKUP_SLOTS = SCALAR_SLOTS | {"is_isp"}
 # --- Source categories(运行时从源 attr 派生,见上方元数据唯一真相块)---
 
 
+# ── 正门(#555 9a,裁决 #526):运行时状态的公开读/写入口 ──────────
+# 9a 只在原地开门,状态仍是模块级全局(9b/#556 才收进可构造实例)。
+# 写门(install_sources/set_disabled/set_private_names/swap_strategies)
+# 替代测试对私名的 setattr:整表重绑 + 显式失效全部身份键控缓存
+# (_enabled_cache/_org_hooks_cache/_asset_hooks_cache/_loaded_cache),
+# 失效语义与今天「patch 换对象 → is 比对失配 → 重算」逐点等价。
+# 读门返回的是活对象本体(非拷贝):_batch_pool._fp_cache(#556 改键前)
+# 依赖对表对象做 is 身份比对,拷贝会恒失配致指纹每查重算。
+# 注:SOURCE_CATEGORIES/SOURCE_RELIABILITY 等 import 期灌装表不随
+# install_sources 重导——与今天 patch _sources 的语义逐点一致
+# (灌装表搬家属 9b,设计草案 §2.4)。
+
+
+def sources() -> list:
+    """读源实例表(活对象,不得 mutate)。"""
+    return _sources
+
+
+def disabled_names() -> frozenset[str]:
+    """读禁用表(活对象;成员判定另见 is_enabled)。"""
+    return _disabled
+
+
+def strategies() -> dict:
+    """读融合策略表(活对象;键 = 标量槽位)。"""
+    return _strategies
+
+
+def install_sources(sources: list) -> None:
+    """整表替换源实例表并失效全部身份键控缓存(正门写,#555)。
+
+    生产路径不经此门(源表只在 import 期发现);测试与工具用。"""
+    global _sources
+    _sources = sources
+    _invalidate_caches()
+
+
+def set_disabled(names) -> None:
+    """设禁用集(整表替换语义,同 set_source_enabled 的重绑写法)并失效
+    缓存。测试口径不落盘;要落盘走 set_source_enabled(#555 评审 S2:
+    原 persist 参数无人传过,删)。与 set_source_enabled 的三个差别:
+    不校验源名、不入队重建、重绑在 _state_lock 外。"""
+    global _disabled
+    _disabled = frozenset(names)
+    _invalidate_caches()
+
+
+def set_private_names(names) -> None:
+    """设私源名单(整表替换;无缓存键控,重绑即可,#555)。"""
+    global _PRIVATE
+    _PRIVATE = frozenset(names)
+
+
+def swap_strategies(table: dict) -> None:
+    """整表替换融合策略表(#555)。_CTX_SLOTS 是 import 期从原表派生的
+    预计算,不随本门重算——与今天 patch _strategies 的语义逐点一致。
+    坑(#555 评审 S2):换进带 context_fields 的策略不会生效
+    (_CTX_SLOTS 不重算,证人 extra 透传不到);要换带 context_fields
+    的策略需连派生表一起重算,归 9b/#556。"""
+    global _strategies
+    _strategies = table
+
+
+def _invalidate_caches() -> None:
+    """写门共用的缓存失效:四只身份键控缓存全部置空(下次读重算)。
+    管两件事(#555 评审 S2):①同一张表对象装回时,身份比对命不中失效,
+    只有显式清空才重算;②不让缓存抓着旧表对象的引用(强引用键控下,
+    缓存条目会延迟旧对象回收)。"""
+    _enabled_cache["entry"] = None
+    _org_hooks_cache["entry"] = None
+    _asset_hooks_cache["entry"] = None
+    _loaded_cache["entry"] = None
+
+
+def discover_sources(data_dir: Path) -> list:
+    """按 data_dir 跑源发现(公开委托;生产只在 import 期调一次,#555)。"""
+    return _discover_sources(data_dir)
+
+
+def needs_rebuild_of(source) -> bool:
+    """单源要不要重建(公开委托;main 管理路由借道由此入,#555)。"""
+    return _needs_rebuild_of(source)
+
+
 def _category(name: str) -> str:
     return SOURCE_CATEGORIES.get(name, "other")
 
@@ -264,7 +348,7 @@ def is_enabled(name: str) -> bool:
     return name not in _disabled
 
 
-# Task 4(grill 候选5,2026-10-11 剖析):_enabled_sources memo——lookup
+# Task 4(grill 候选5,2026-10-11 剖析):enabled_sources memo——lookup
 # 热路径每查重建 list comprehension ×2 实测 2.73µs×2。失效键持有
 # (_sources, _disabled) 强引用后用 is 比对(非 id():被替换对象因缓存
 # 存活不可能被地址复用,测试换桩零误中;PATCH enable/disable 在
@@ -273,7 +357,7 @@ def is_enabled(name: str) -> bool:
 _enabled_cache: dict = {"entry": None}
 
 
-def _enabled_sources() -> list:
+def enabled_sources() -> list:
     entry = _enabled_cache["entry"]
     if entry is not None and entry[0] is _sources and entry[1] is _disabled:
         return entry[2]
@@ -284,7 +368,7 @@ def _enabled_sources() -> list:
 
 # Task 4(grill 候选5):as_org join 钩子源预计算——热路径逐源
 # getattr(org_for_asn) 实测 2.33µs×49 源,现役仅 caida_asorg 有钩子;
-# enabled 过滤烘进缓存构造(禁用源不得旁路 join)。键含 _enabled_sources
+# enabled 过滤烘进缓存构造(禁用源不得旁路 join)。键含 enabled_sources
 # 函数本体引用:测试以函数桩注入假钩子源时(源集合未动)缓存随函数
 # 身份失配而重算,桩语义不受损。
 _org_hooks_cache: dict = {"entry": None}
@@ -292,13 +376,13 @@ _org_hooks_cache: dict = {"entry": None}
 
 def _org_hook_sources() -> list:
     entry = _org_hooks_cache["entry"]
-    if (entry is not None and entry[0] is _enabled_sources
+    if (entry is not None and entry[0] is enabled_sources
             and entry[1] is _sources and entry[2] is _disabled):
         return entry[3]
     value = [
-        (s, fn) for s in _enabled_sources()
+        (s, fn) for s in enabled_sources()
         if (fn := getattr(s, "org_for_asn", None)) is not None]
-    _org_hooks_cache["entry"] = (_enabled_sources, _sources, _disabled, value)
+    _org_hooks_cache["entry"] = (enabled_sources, _sources, _disabled, value)
     return value
 
 
@@ -310,17 +394,17 @@ _asset_hooks_cache: dict = {"entry": None}
 
 def _asset_hook_sources() -> list:
     entry = _asset_hooks_cache["entry"]
-    if (entry is not None and entry[0] is _enabled_sources
+    if (entry is not None and entry[0] is enabled_sources
             and entry[1] is _sources and entry[2] is _disabled):
         return entry[3]
     value = [
-        (s, fn) for s in _enabled_sources()
+        (s, fn) for s in enabled_sources()
         if (fn := getattr(s, "hosting_for_asn", None)) is not None]
-    _asset_hooks_cache["entry"] = (_enabled_sources, _sources, _disabled, value)
+    _asset_hooks_cache["entry"] = (enabled_sources, _sources, _disabled, value)
     return value
 
 
-def _db_loaded() -> bool:
+def db_loaded() -> bool:
     """True if any enabled source has a loaded reader.
 
     Caches only a True result. A False result is never cached, so callers
@@ -339,12 +423,12 @@ def _db_loaded() -> bool:
     if entry is not None and entry[0] is _sources and entry[1] is _disabled \
             and entry[2]:
         return True
-    value = any(s.health().loaded for s in _enabled_sources())
+    value = any(s.health().loaded for s in enabled_sources())
     _loaded_cache["entry"] = (_sources, _disabled, value)
     return value
 
 
-def _source_info(source) -> dict:
+def source_info(source) -> dict:
     health = asdict(source.health())
     # Task 5:实测节奏并入 health 输出(plan Interfaces"health 扩展"行)。
     # content_age_h = now - 数据文件最新 mtime;输入集与 health() 同走
@@ -417,10 +501,10 @@ def _source_info(source) -> dict:
 
 def list_sources() -> list[dict]:
     """Metadata + health + enabled flag for every discovered source."""
-    return [_source_info(s) for s in _sources]
+    return [source_info(s) for s in _sources]
 
 
-def _find_source(name: str):
+def find_source(name: str):
     for s in _sources:
         if s.name == name:
             return s
@@ -428,7 +512,7 @@ def _find_source(name: str):
 
 
 # --- UpdateManager (Task 7) ---
-# Placed after _find_source / _update_lock_for / _enabled_sources
+# Placed after find_source / _update_lock_for / enabled_sources
 # so direct references resolve at import time. _tasks.py imports only from
 # _sources._download (not _registry), so no circular import.
 from ._tasks import UpdateManager
@@ -437,14 +521,14 @@ import psutil as _psutil
 
 _total_gb = _psutil.virtual_memory().total / 1e9
 _ceiling = initial_capacity(_total_gb)
-_valve = MemoryValve(ceiling=_ceiling)
+valve = MemoryValve(ceiling=_ceiling)
 
 _concurrency = int(os.environ.get("IP_RADAR_UPDATE_CONCURRENCY", "3"))
 manager = UpdateManager(
-    resolve_source=_find_source,
+    resolve_source=find_source,
     lock_for=_update_lock_for,
     concurrency=max(1, _concurrency),
-    valve=_valve,
+    valve=valve,
 )
 
 
@@ -453,7 +537,7 @@ def stale_source_names() -> list[str]:
 
     Used by lifespan at startup to seed manager.enqueue_stale().
     """
-    return [s.name for s in _enabled_sources()
+    return [s.name for s in enabled_sources()
             if s.health().is_stale]
 
 
@@ -466,7 +550,7 @@ def sources_needing_rebuild() -> list[str]:
     scheduler), so a freshly-downloaded file whose MMDB has not been rebuilt
     yet — or a v6-aware-code rebuild that never ran on this data dir — is
     flagged here."""
-    return [s.name for s in _enabled_sources()
+    return [s.name for s in enabled_sources()
             if _needs_rebuild_of(s)]
 
 
@@ -477,7 +561,7 @@ def enabled_offline_sources() -> list:
     _offline_enabled_names apply, but returns the Source objects so the
     scheduler can read _path/_mmdb_path and health() directly.
     """
-    return [s for s in _enabled_sources()]
+    return [s for s in enabled_sources()]
 
 
 def _needs_rebuild_of(source) -> bool:
@@ -522,7 +606,7 @@ def set_source_enabled(name: str, enabled: bool) -> dict:
     the task reaches `done`.
     """
     global _disabled
-    source = _find_source(name)
+    source = find_source(name)
     if source is None:
         raise ValueError(f"unknown source: {name}")
     with _state_lock:
@@ -533,19 +617,19 @@ def set_source_enabled(name: str, enabled: bool) -> dict:
             manager.enqueue_one(name)
         except Exception as e:
             logger.warning(f"{name} enqueue-on-enable failed: {e}")
-    return _source_info(source)
+    return source_info(source)
 
 
 # --- Public API ---
 
 def load_db() -> None:
-    enabled = _enabled_sources()
+    enabled = enabled_sources()
     for source in enabled:
         try:
             source.load()
         except Exception as e:
             # OL-4:epoch 损坏(open_env_read 抛)不再静默缺席——ERROR 级
-            # 可见 + load_error 记入源状态(_source_info 并入 health.error,
+            # 可见 + load_error 记入源状态(source_info 并入 health.error,
             # 告警快照查 loaded 态)。不自动 rebuild:数据面安全(宁少算),
             # rebuild 仍人裁不变。
             logger.error(f"{source.name} load failed: {e}")
@@ -815,7 +899,7 @@ def collect(ip: str, addr=None, *,
     if addr is None:
         addr = ipaddress.ip_address(ip)
     inp = new_input(ip, addr, allowed_sources)
-    for source in _enabled_sources():
+    for source in enabled_sources():
         if allowed_sources is not None and source.name not in allowed_sources:
             continue
         try:
@@ -977,7 +1061,7 @@ def fuse_items(ip: str, items, *,
     """扫描入口(#444 拆分,规格 §4.2):items 是 (source, raw) 的序列,
     按序列顺序 ingest 后融合。守卫与 lookup() 的地址守卫相同(解析错 →
     _error_result;v6 非全球或组播、v4 保留地址 → _reserved_result),
-    但不走 _db_loaded() 门——扫描自己开只读句柄,不依赖 load_db()
+    但不走 db_loaded() 门——扫描自己开只读句柄,不依赖 load_db()
     (规格 §3 末:导出器数据卷只读挂载,cleanup_stale 面不可用)。
     排序段与 collect 尾同款:融合前 asset 陈述必须排好序,否则 to_dict
     与查询接口不逐字节相等。"""
@@ -1012,7 +1096,7 @@ def lookup(ip: str, allowed_sources: frozenset[str] | None = None, *,
     短路)→ collect 逐源取数 → fuse 只融合。对外形状与拆分前逐字节
     不变,门 = backend/scripts/bench_lookup.py --compare 零差异。
     """
-    if not _db_loaded():
+    if not db_loaded():
         raise RuntimeError("Database not loaded")
     try:
         addr = ipaddress.ip_address(ip)
@@ -1063,7 +1147,7 @@ def _reserved_result(ip: str) -> LookupResult:
 
 
 def get_status(allowed: frozenset[str] | None = None) -> dict:
-    enabled = [s for s in _enabled_sources()
+    enabled = [s for s in enabled_sources()
                if allowed is None or s.name in allowed]
     healths = [s.health() for s in enabled]
     mtimes = [h.last_updated for h in healths if h.last_updated]

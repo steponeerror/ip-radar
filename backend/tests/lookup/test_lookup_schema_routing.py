@@ -29,8 +29,8 @@ def test_lookup_routes_scalar_slot_to_result(monkeypatch):
         def query(self, ip):
             return {"country_code": "US"}
 
-    monkeypatch.setattr(_registry, "_sources", [FakeSrc()])
-    monkeypatch.setattr(_registry, "_disabled", set())
+    _registry.install_sources([FakeSrc()])
+    _registry.set_disabled(set())
 
     import ipdb._registry as R
     lr = R.lookup("1.2.3.4")
@@ -80,8 +80,8 @@ def test_lookup_routes_abuse_contact_to_merged_field(monkeypatch):
         def query(self, ip):
             return {"abuse_contact": "abuse@ripe.net"}
 
-    monkeypatch.setattr(_registry, "_sources", [FakeSrc()])
-    monkeypatch.setattr(_registry, "_disabled", set())
+    _registry.install_sources([FakeSrc()])
+    _registry.set_disabled(set())
     import ipdb._merge as _merge
     monkeypatch.setattr(_merge, "SOURCE_RELIABILITY", {"fake_rir": 0.85})
 
@@ -119,8 +119,8 @@ def test_lookup_abuse_contact_context_end_to_end(monkeypatch):
                               "created": "2002-06-19T09:53:29Z",
                               "mnt_by": ["RIPE-NCC-HM-MNT"]}}
 
-    monkeypatch.setattr(_registry, "_sources", [FakeSrc()])
-    monkeypatch.setattr(_registry, "_disabled", set())
+    _registry.install_sources([FakeSrc()])
+    _registry.set_disabled(set())
     import ipdb._merge as _merge
     monkeypatch.setattr(_merge, "SOURCE_RELIABILITY", {"fake_rir": 0.85})
 
@@ -154,8 +154,8 @@ def test_lookup_abuse_contact_context_key_absent_when_none(monkeypatch):
         def query(self, ip):
             return {"abuse_contact": "abuse@ripe.net"}
 
-    monkeypatch.setattr(_registry, "_sources", [FakeSrc()])
-    monkeypatch.setattr(_registry, "_disabled", set())
+    _registry.install_sources([FakeSrc()])
+    _registry.set_disabled(set())
     import ipdb._merge as _merge
     monkeypatch.setattr(_merge, "SOURCE_RELIABILITY", {"fake_rir": 0.85})
 
@@ -196,8 +196,8 @@ def test_lookup_routes_org_name_to_merged_field(monkeypatch):
         def query(self, ip):
             return {"org_name": "RIPE Network Coordination Center"}
 
-    monkeypatch.setattr(_registry, "_sources", [FakeSrc()])
-    monkeypatch.setattr(_registry, "_disabled", set())
+    _registry.install_sources([FakeSrc()])
+    _registry.set_disabled(set())
     import ipdb._merge as _merge
     monkeypatch.setattr(_merge, "SOURCE_RELIABILITY", {"fake_rir": 0.85})
 

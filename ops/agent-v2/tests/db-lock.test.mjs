@@ -5,7 +5,10 @@
 // 钉防回归)④cron 侧等待语义(旋钮 OPS_V2_DB_LOCK_WAIT_S:持锁方限时释放 → 等到跑完;
 // 永不释放 → 上限到即拒)+ 入口闭集静态覆盖(变异②靶)。返工新增(2026-11-28 评审后):
 // ⑤两真引擎进程真时序;⑥held 标记不传孙子(变异③新靶);⑦flock 缺席退出 3 非锁冲突
-// (变异①新靶;原变异①靶=共享锁仍在第①测)。
+// (变异①新靶;原变异①靶=共享锁仍在第①测)。#583 新增:⑧薄壳依赖闭集(静态);
+// ⑨⑩经薄壳起的两路变体(拒跑 16/信号透传,与入口自代理对外行为一致)。#600 新增:
+// ⑪拒跑消息 startedAt 可读 UTC(record 顶层毫秒→ISO Z;夹具=引擎真跑落下的库,
+// 不手写 startedAt 位置——旧①曾把 ISO 串手写进 record.state 与实现一起看错位,已改)。
 // 载具=shadow-diff seedWorld faux 面,零网络零花费(cron-launchers.test.mjs 同判例)。
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -18,7 +21,7 @@ import { fileURLToPath } from "node:url";
 import { DatabaseSync } from "node:sqlite";
 import { seedWorld } from "../shadow-diff.mjs";
 import {
-  dbLockPath, dbPathFromArgv, EXIT_DB_LOCKED, DB_LOCK_WAIT_ENV,
+  dbLockPath, dbPathFromArgv, EXIT_DB_LOCKED, DB_LOCK_WAIT_ENV, LIVE_TASK_STATUSES,
 } from "../db-lock.mjs";
 
 const execFileP = promisify(execFile);
@@ -28,6 +31,7 @@ const AGENT = path.resolve(HERE, "..", "..", "pipeline-core");
 const FIXTURES = path.join(AGENT, "fixtures", "pipeline");
 const RUN_HEALTH = path.join(HERE, "..", "run-health.mjs");
 const RUN_DISCOVER = path.join(HERE, "..", "run-discover.mjs");
+const LOCK_PROXY = path.join(HERE, "..", "lock-proxy.mjs"); // #583 薄壳(cron 面链首进程)
 const today = (() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; })(); // 本地日期=台账行日期源(cron-launchers 同律,UTC 分叉防 flake)
 const rid = (n = 0) => { const d = new Date(); return `${today}-${String(d.getHours()).padStart(2, "0")}${String((d.getMinutes() + n) % 100).padStart(2, "0")}-health`; }; // 分钟位+n(mod 100),保形状律
 
@@ -59,8 +63,8 @@ test("入口闭集:顶层直接执行且开 agent-v2 库的 .mjs 都有 await wi
     const src = fs.readFileSync(path.join(dir, e.name), "utf8");
     if (/process\.argv\[1\]/.test(src) && /openHarness|resolveDbPath/.test(src)) required.push(e.name);
   }
-  assert.ok(["entry.mjs", "run-health.mjs", "run-discover.mjs", "run-add.mjs"].every((f) => required.includes(f)),
-    `四入口应都在扫描集内(实得 ${required.join(",")})——开库信号判定漂了`);
+  assert.ok(["entry.mjs", "run-health.mjs", "run-discover.mjs", "run-add.mjs", "lock-proxy.mjs"].every((f) => required.includes(f)),
+    `四入口+锁薄壳(#583,链首进程也开库面)应都在扫描集内(实得 ${required.join(",")})——开库信号判定漂了`);
   assert.ok(!required.includes("add-lift.mjs") && !required.includes("shadow-diff.mjs"),
     `不开 agent-v2 库的 CLI 不应被要求上锁(实得 ${required.join(",")})`);
   for (const f of required) {
@@ -95,11 +99,15 @@ test("①锁冲突拒跑:库有在飞任务+锁被人持,B 另一入口 exit 16,
     const task = rows.map((r) => ({ r, rec: JSON.parse(r.record) }))
       .find(({ r, rec }) => rec?.input?.roundId === id && JSON.parse(r.kind) === "ops-health-round");
     assert.ok(task, `应找到本轮轮任务行(rows=${rows.length})`);
-    // 第二步:轮任务行置回 running 态(在飞语义;startedAt 口径=transaction.js:730-742 首转 running 时写)
+    // 第二步:轮任务行置回 running 态(在飞语义)。startedAt 不手写——record 原样保留
+    // 引擎自己写的顶层毫秒(#600/#558 同判例:手写夹具与实现共享同一错误假设,旧版在
+    // 这里把 ISO 串手写进 record.state,与实现一起读错位);本轮真跑过,顶层 startedAt
+    // 已由事务层 #stampTimes 落库且终态保留(transaction.js:730-742)。
+    assert.ok(typeof task.rec.startedAt === "number" && Number.isFinite(task.rec.startedAt),
+      "引擎 record 顶层应有 startedAt 毫秒(真跑过,transaction.js #stampTimes 落库)");
     const rw = new DatabaseSync(db);
-    const startedAt = "2026-06-01T04:00:00.000Z";
     rw.prepare("UPDATE tasks SET status = 'running', record = ? WHERE id = ?").run(
-      JSON.stringify({ ...task.rec, state: { ...task.rec.state, status: "running", startedAt } }), task.r.id);
+      JSON.stringify({ ...task.rec, state: { ...task.rec.state, status: "running" } }), task.r.id);
     rw.close();
     // 第三步:裸 flock -s 持锁(变异①靶:持锁人也拿共享——若引擎侧也被改成共享锁,
     // B 与持锁人共存,B 就不会拒跑,本测必红;独占引擎对共享持锁人照撞冲突)
@@ -113,7 +121,8 @@ test("①锁冲突拒跑:库有在飞任务+锁被人持,B 另一入口 exit 16,
     assert.match(b.err, /另一引擎进程持有库锁/);
     assert.match(b.err, /kind=ops-health-round/, "消息含在飞任务类型(kind 列 JSON 编码解码)");
     assert.match(b.err, new RegExp(`round=${id}`), "消息含在飞轮号(record.input.roundId)");
-    assert.ok(b.err.includes(`startedAt=${startedAt}`), "消息含 startedAt(record.state.startedAt)");
+    assert.ok(b.err.includes(`startedAt=${new Date(task.rec.startedAt).toISOString()}`),
+      "消息含可读 UTC startedAt(record 顶层毫秒→ISO 8601 Z,#600)");
     assert.ok(b.err.includes(`id=${task.r.id}`), "消息含在飞任务 id");
   } finally {
     if (holder) holder.kill("SIGKILL");
@@ -289,6 +298,200 @@ test("④cron 侧等待:持锁方限时释放 → 等到跑完;永不释放 → 
     assert.match(c.err, /在飞任务:查不到/, "db2 无库:诊断如实写查不到,不猜");
   } finally {
     for (const h of holders) h.kill("SIGKILL");
+    fs.rmSync(w.tmp, { recursive: true, force: true });
+  }
+});
+
+// ── ⑧薄壳依赖闭集(#583,静态面):lock-proxy.mjs 出发沿相对路径 import 递归收集可达
+//    文件,断言到不了引擎面(entry/models/registry/tasks/),且全链每个 import 说明符
+//    只许 node: 内置或相对路径(裸包名一个不许有)。变异靶:薄壳加 import "./entry.mjs"
+//    或 db-lock 改回 import entry → 本测红并点名文件与链。为什么静态:装了引擎才谈
+//    ≈141 MB,任何一条把引擎拉进图的 import 都破功,不必跑进程就能钉。
+test("⑧薄壳依赖闭集:lock-proxy.mjs 可达集不得含引擎面/node_modules,import 说明符只许 node: 内置或相对路径,全链无动态加载", () => {
+  const root = path.resolve(HERE, "..");
+  const FORBIDDEN = [
+    { re: /^entry\.mjs$/, why: "entry.mjs(引擎本体)" },
+    { re: /^models\.mjs$/, why: "models.mjs(模型面)" },
+    { re: /^registry\.mjs$/, why: "registry.mjs(工具注册面)" },
+    { re: /^tasks\//, why: "tasks/(任务面)" },
+    // 评审 M-1(返工第1条):相对路径指进 node_modules 也过「只许 node:/相对」那道,
+    // 目标又是 .js 不递归——整条链悄悄把引擎背回来;node_modules 单列禁区,红时经
+    // 链回溯点名是哪条 import 链进来的。
+    { re: /(^|\/)node_modules\//, why: "node_modules(第三方/引擎依赖;相对路径指进 node_modules 也算)" },
+  ];
+  const specifiers = (src) => [
+    ...[...src.matchAll(/from\s*["']([^"']+)["']/g)].map((m) => m[1]), // import/export … from "…"
+    ...[...src.matchAll(/(^|[;\n])\s*import\s*["']([^"']+)["']/g)].map((m) => m[2]), // 裸副作用 import "…"(变异①落点形)
+  ];
+  const visited = new Map(); // file → importer(链回溯用;lock-proxy.mjs → null)
+  const queue = [path.join(root, "lock-proxy.mjs")];
+  visited.set(path.join(root, "lock-proxy.mjs"), null);
+  while (queue.length) {
+    const file = queue.shift();
+    const src = fs.readFileSync(file, "utf8");
+    // 动态加载面(评审 S-1,返工第2条):静态 import 两种形之外的加载路也一个不许有
+    // ——import( 动态导入、createRequire/require( CJS 面,都能把引擎拉回薄壳图
+    // (连字面量都不出现的 new URL+import(u) 防不全,但守卫面先钉这两种可写的形)。
+    assert.doesNotMatch(src, /import\s*\(/,
+      `${path.relative(root, file)} 出现动态 import( ——薄壳链不许动态加载(#583 评审 S-1);链:${[...chain(root, visited, file)].join(" → ")}`);
+    assert.doesNotMatch(src, /createRequire|require\s*\(/,
+      `${path.relative(root, file)} 出现 createRequire/require( ——薄壳链不许走 CJS require 面(#583 评审 S-1);链:${[...chain(root, visited, file)].join(" → ")}`);
+    for (const spec of specifiers(src)) {
+      if (spec.startsWith("node:")) continue;
+      assert.ok(spec.startsWith("."), `${path.relative(root, file)} 出现非相对且非 node: 的 import "${spec}"——薄壳只许 node: 内置与相对路径(#583)`);
+      const target = path.resolve(path.dirname(file), spec);
+      const rel = path.relative(root, target);
+      const bad = FORBIDDEN.find((f) => f.re.test(rel));
+      assert.ok(!bad, `薄壳链不得触引擎面:${path.relative(root, file)} import "${spec}" → ${rel}(${bad?.why});链:${[...chain(root, visited, file), rel].join(" → ")}`);
+      if (!visited.has(target) && target.endsWith(".mjs")) { visited.set(target, file); queue.push(target); }
+    }
+  }
+  function chain(root, visited, file) { // 从起点回溯出「谁引到谁」
+    const names = [];
+    for (let f = file; f; f = visited.get(f)) names.unshift(path.relative(root, f));
+    return names;
+  }
+  assert.ok(visited.size >= 3, `可达集应含薄壳+db-lock+db-path(实得 ${visited.size} 个)——收集器漏吸?`);
+});
+
+// ── ⑨⑩经薄壳起的两路变体(#583):同一用例里循环「入口直跑(自代理)」与「经薄壳起」
+//    两条路,证明薄壳对外的拒跑面/信号面与今天的入口自代理一致(退出码、stdout、信号)。──
+test("⑨经薄壳拒跑同入口自代理:锁被人持,两路 B 都 exit 16、stdout 零信封、stderr 一句话", async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "v2-dblock-shell-refuse-"));
+  const db = path.join(tmp, "s.sqlite");
+  const holder = spawn("flock", ["-s", dbLockPath(db), "sleep", "60"]); // 持锁人(锁文件 flock O_CREAT 自建;db 无库文件=诊断如实写查不到,④第二腿同面)
+  const paths = [
+    ["入口自代理", [RUN_HEALTH, "--db", db]],
+    ["经薄壳", [LOCK_PROXY, RUN_HEALTH, "--db", db]],
+  ];
+  try {
+    await new Promise((r) => setTimeout(r, 400)); // 持锁人拿稳
+    for (const [why, argv] of paths) {
+      const p = await new Promise((resolve) => {
+        const c = spawn("node", argv, { env: { ...process.env, [DB_LOCK_WAIT_ENV]: "2" }, cwd: path.resolve(HERE, "..", "..") });
+        let out = "", err = "";
+        c.stdout.on("data", (d) => (out += d));
+        c.stderr.on("data", (d) => (err += d));
+        c.on("close", (code) => resolve({ code, out, err }));
+      });
+      assert.equal(p.code, EXIT_DB_LOCKED, `(${why})应被锁拒 16,实得 ${p.code}:\n${p.err}`);
+      assert.equal(p.out.trim(), "", `(${why})拒跑 stdout 零信封(ENVELOPE.md 码表 16 行)`);
+      assert.match(p.err, /\[v2-db-lock\] 拒绝跑轮/, `(${why})stderr 一句话`);
+      assert.match(p.err, /另一引擎进程持有库锁/, `(${why})拒跑原因在 stderr`);
+    }
+  } finally { holder.kill("SIGKILL"); fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+
+test("⑩经薄壳信号透传:引擎崩在相位头 SIGKILL,两路外层进程都同死(signal 或 rc=137)", async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "v2-dblock-shell-sig-"));
+  const docsRoot = path.join(tmp, "docs");
+  const db = path.join(tmp, "v2.sqlite");
+  const ROUND = "2026-06-01-0400-discover"; // ②同款 discover crash 世界(health 面硬杀 resume 不在框架保证内)
+  const crashEnv = { ...process.env, DOCS_ROOT: docsRoot, LEDGER_FILE: path.join(docsRoot, "ops", "ledger.md"), OPS_V2_CRASH_AFTER_PHASE: "shortlist" };
+  const paths = [
+    ["入口自代理·引擎崩", [RUN_DISCOVER, ROUND, "--fixtures", FIXTURES, "--db", db]],
+    ["经薄壳·引擎崩", [LOCK_PROXY, RUN_DISCOVER, ROUND, "--fixtures", FIXTURES, "--db", db]],
+  ];
+  try {
+    for (const [why, argv] of paths) {
+      const a = await execFileP(process.execPath, argv, { env: crashEnv, cwd: path.resolve(HERE, "..") }).then(() => null, (e) => e);
+      // 信号穿锁代理的两种形(util-linux 版本差):重拉同信号(外层见 SIGKILL)或 rc=137(2.41 实测形态)——②同判
+      assert.ok(a?.signal === "SIGKILL" || a?.code === 137,
+        `(${why})外层应死于 SIGKILL(实得 code=${a?.code} signal=${a?.signal})`);
+    }
+    // 第三腿:「杀到 flock 了」专打 spawnFlock 的信号重拉行(评审 S-2,返工第3条):
+    // 引擎=临时目录里的空转脚本(setTimeout 挂住),不依赖真引擎加载时间;只有真在
+    // /proc 探到 flock 并 SIGKILL 它才置 killedFlock,断言先要它为真再看信号——15 秒
+    // 帽保留(防挂),但帽触发(=flock 没被探到/整链挂死)时 killedFlock 仍 false,
+    // 本腿红,不再「没找到 flock 也变绿」。摘掉 db-lock.mjs spawnFlock 的
+    // process.kill(process.pid, signal) 重拉行 → flock 被外杀后薄壳 close code=null →
+    // rc=16 被当锁冲突走拒跑出口 → 信号断言红(变异④靶)。
+    const db3 = path.join(tmp, "s3.sqlite");
+    const sleeper = path.join(tmp, "sleeper-engine.mjs");
+    fs.writeFileSync(sleeper, "// ⑩第三腿空转引擎:挂住不退,靶=flock 被外杀时薄壳的信号面\nsetTimeout(() => {}, 10 ** 9);\n");
+    const shellRes = await new Promise((resolve) => {
+      // stdio 全 ignore:flock 被 SIGKILL 后空转引擎被过继继续活,它握着 stdio 管道写端
+      // 不放 → 'close'(等 stdio 流 EOF)永不触发 → 本腿挂死;ignore 后 close 只等进程死。
+      const c = spawn("node", [LOCK_PROXY, sleeper, "--db", db3], { env: { ...process.env }, cwd: path.resolve(HERE, ".."), stdio: "ignore" });
+      let flockPid = null;
+      let killedFlock = false; // 只有真杀到 flock 才置真;帽触发时保持 false → 断言红(评审 S-2)
+      const timer = setInterval(() => { // 找到薄壳拉起的 flock(锁文件路径只在其 argv)即杀
+        for (const n of fs.readdirSync("/proc")) {
+          if (!/^\d+$/.test(n)) continue;
+          try {
+            if (fs.readFileSync(`/proc/${n}/cmdline`, "utf8").includes(dbLockPath(db3))) { flockPid = Number(n); break; }
+          } catch { }
+        }
+        if (flockPid) { clearInterval(timer); killedFlock = true; process.kill(flockPid, "SIGKILL"); }
+      }, 20);
+      const cap = setTimeout(() => { clearInterval(timer); c.kill("SIGKILL"); }, 15000); // 帽:15s 防挂;触发=killedFlock false → 本腿红
+      c.on("close", (code, signal) => { clearTimeout(cap); resolve({ code, signal, killedFlock }); });
+    });
+    assert.equal(shellRes.killedFlock, true,
+      `(经薄壳·flock 被杀)应在 15 秒帽内探到并杀到 flock(实得 killedFlock=false code=${shellRes.code} signal=${shellRes.signal})——没杀到 flock 不许变绿`);
+    assert.equal(shellRes.signal, "SIGKILL",
+      `(经薄壳·flock 被杀)薄壳应随 flock 同死于 SIGKILL(实得 code=${shellRes.code} signal=${shellRes.signal})`);
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+
+// ── ⑪#600 拒跑消息 startedAt 可读 UTC:在飞行 record=引擎自己写的(pi-durable 事务层
+//    #stampTimes 落 TaskRecord 顶层毫秒,transaction.js:730-742;夹具不手写 startedAt
+//    位置/值——#558 判例,手写夹具会与实现共享同一错误假设)。载具:子进程真 faux 轮
+//    起跑,库里出现含顶层整数 startedAt 的在飞行后整组 SIGKILL(宿主骤死形,#558
+//    engine_v2_world 同款注入),行留在库里(running+顶层 startedAt);裸 flock 持锁 →
+//    B 拒 16,消息 startedAt=该毫秒的 ISO 8601(带 Z);同库删掉该行顶层 startedAt 再拒
+//    一次 → 消息回「?」(缺失不猜,哲学②)。变异靶:db-lock 读回 record.state.startedAt
+//    旧位 → 引擎行无该键 → 恒「?」,第一腿红。
+test("⑪拒跑消息 startedAt 可读 UTC:引擎真跑落下的在飞行(顶层毫秒)→ ISO Z;缺该键 → ?", async () => {
+  const id = rid(16);
+  const w = seedWorld(id);
+  const db = path.join(w.tmp, "s.sqlite");
+  let proc = null, holder = null, taskId = null, startedAtMs = null;
+  try {
+    // 夹具:pi-durable 自己的写入路径——子进程真 faux 轮(#558 engine_v2_world 同款,
+    // cli 同参数面;detached=自成进程组,整组杀才断得净 flock 代理链),轮询等本轮
+    // 在飞行落地且顶层 startedAt 已提交为整数(=事务层 #stampTimes 已写)再杀。
+    proc = spawn("node", [RUN_HEALTH, id, "--from-phase", "TRIAGE", "--fixtures", FIXTURES, "--db", db],
+      { env: { ...w.env }, cwd: path.resolve(HERE, "..", ".."), stdio: "ignore", detached: true });
+    for (let i = 0; i < 3000 && startedAtMs === null; i++) { // 30s 帽(引擎全链≈3s,绰绰有余)
+      await new Promise((r) => setTimeout(r, 10));
+      if (!fs.existsSync(db)) continue; // 库未建:引擎还没落库,不抢先建文件
+      try {
+        const c = new DatabaseSync(db); // rw 开:杀后残留热日志由 SQLite 回滚(#558 判例)
+        const row = c.prepare("SELECT id, status, record FROM tasks WHERE record LIKE ?")
+          .get(`%"roundId":"${id}"%`);
+        c.close();
+        const rec = row && JSON.parse(row.record);
+        if (row && LIVE_TASK_STATUSES.includes(row.status) && Number.isInteger(rec?.startedAt)) {
+          taskId = row.id;
+          startedAtMs = rec.startedAt;
+        }
+      } catch { /* 行未提交/hot journal:继续等 */ }
+    }
+    assert.ok(startedAtMs !== null, "30s 帽内应见到引擎写的在飞行(顶层整数 startedAt)——夹具失效");
+    process.kill(-proc.pid, "SIGKILL"); // 宿主骤死:任务停 running、无中止标记,行留库里
+    proc = null; // 已整组杀,finally 不重杀
+    await new Promise((r) => setTimeout(r, 200)); // 让进程组死透(锁随死释放)
+    holder = spawn("flock", ["-s", dbLockPath(db), "sleep", "60"]); // 裸 flock 持锁(①同形)
+    await new Promise((r) => setTimeout(r, 400)); // 持锁人拿稳
+    const b = await awaitClose(await cli(["--db", db], w.env));
+    assert.equal(b.code, EXIT_DB_LOCKED, `B 应被锁拒(stdout=${b.out} stderr=${b.err})`);
+    const iso = new Date(startedAtMs).toISOString();
+    assert.ok(b.err.includes(`startedAt=${iso}`), `拒跑消息应含可读 UTC startedAt=${iso}(顶层毫秒→ISO 8601 Z):\n${b.err}`);
+    // 第二腿(缺失不猜):同库把该行顶层 startedAt 删掉(record 其余原样,#558 派生行
+    // 同形)再拒一次 → 消息 startedAt=「?」(不猜)。
+    const rw = new DatabaseSync(db);
+    const row = rw.prepare("SELECT record FROM tasks WHERE id = ?").get(taskId);
+    const rec = JSON.parse(row.record);
+    delete rec.startedAt;
+    rw.prepare("UPDATE tasks SET record = ? WHERE id = ?").run(JSON.stringify(rec), taskId);
+    rw.close();
+    const b2 = await awaitClose(await cli(["--db", db], w.env));
+    assert.equal(b2.code, EXIT_DB_LOCKED, `第二腿也应拒(stdout=${b2.out} stderr=${b2.err})`);
+    assert.match(b2.err, /startedAt=\?/, `缺失 startedAt 应打「?」:\n${b2.err}`);
+  } finally {
+    if (proc) { try { process.kill(-proc.pid, "SIGKILL"); } catch { /* 已死 */ } }
+    if (holder) holder.kill("SIGKILL");
     fs.rmSync(w.tmp, { recursive: true, force: true });
   }
 });

@@ -49,7 +49,7 @@ IPS = [
 
 def _epochs() -> dict[str, int | None]:
     out = {}
-    for s in _registry._sources:
+    for s in _registry.sources():
         base = getattr(s, "_lmdb_base", None)
         out[s.name] = read_ptr(base) if base is not None else None
     return out

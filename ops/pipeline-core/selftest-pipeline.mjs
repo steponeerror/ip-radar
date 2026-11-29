@@ -2178,8 +2178,9 @@ await t("发现轮全 faux 六步(#207 T1):SCAN..CLOSE 全绿,信封 round=disco
   assert.equal(j(path.join(tr.root, "ops", "rounds", RD, "state.json")).status, "done");
   assert.ok(fs.readFileSync(tr.env.LEDGER_FILE, "utf8").includes(`pipeline-discover:${RD}`), "台账标签 pipeline-discover(#207)");
   const b = j(path.join(tr.root, "ops", "rounds", RD, "09-budget.json"));
-  assert.deepEqual(Object.keys(b.env).sort(), ["OPS_DISCOVER_MAX_MODEL_CALLS", "OPS_DISCOVER_SPEND_CAP_CNY", "OPS_DISCOVER_WALL_CLOCK_S", "OPS_PIPELINE_BUDGET_CNY", "OPS_PIPELINE_MONTHLY_CAP_CNY"], "env 面 5 键");
+  assert.deepEqual(Object.keys(b.env).sort(), ["OPS_DISCOVER_MAX_MODEL_CALLS", "OPS_DISCOVER_RSS_PARSE_PER_ROUND", "OPS_DISCOVER_SPEND_CAP_CNY", "OPS_DISCOVER_WALL_CLOCK_S", "OPS_DISCOVER_WEB_READ_PER_ROUND", "OPS_DISCOVER_WEB_SEARCH_PER_ROUND", "OPS_PIPELINE_BUDGET_CNY", "OPS_PIPELINE_MONTHLY_CAP_CNY"], "env 面 8 键(#528 返工记一笔:每轮帽生效值同面落盘)");
   assert.equal(b.env.OPS_DISCOVER_MAX_MODEL_CALLS, 30, "旋钮读数落盘可证伪");
+  assert.deepEqual([b.env.OPS_DISCOVER_WEB_READ_PER_ROUND, b.env.OPS_DISCOVER_WEB_SEARCH_PER_ROUND, b.env.OPS_DISCOVER_RSS_PARSE_PER_ROUND], [8, 6, 6], "每轮帽生效值=缺省(B 单源实值,#528 返工记一笔)");
   const g = j(path.join(tr.root, "ops", "rounds", RD, "gates.json"));
   assert.ok(g.records.every((x) => x.pass === true), g.records.filter((x) => !x.pass).map((x) => `${x.name}:${x.reason}`).join(";"));
   assert.deepEqual(g.records.map((x) => x.name), ["G_SCAN", "G_SHORTLIST", "G_MEASURE", "G_ENQUEUE", "G_RETRO", "G_CLOSE"], "发现轮门序");
@@ -2240,6 +2241,60 @@ await t("T2-SCAN 真面直调(#208):modelFace 非 faux=扫真仓(registry ≥40+
   assert.ok(needs.length >= 1 && needs.every((c) => typeof c.text === "string" && c.text.trim().length > 0), "真面 needs 行全带原文 text 面");
   const { GATES } = await import("./pipeline/gates.mjs");
   assert.equal(GATES.G_SCAN(ctx).pass, true, "真面工件过 G_SCAN");
+});
+
+await t("#528 SCAN needs 面读不到=显式留痕:tmp repoRoot 无 NEEDS.md → d1 顶层 needs_file: missing + channels.needs.status=missing(G_SCAN 仍过:渠道留痕必在场、计数相符)", async () => {
+  const tr = mkTree("scan-needs-missing");
+  const dir = path.join(tr.root, "ops", "rounds", "2026-11-28-0900-discover"); fs.mkdirSync(dir, { recursive: true });
+  const ctx = { type: "discover", roundId: "2026-11-28-0900-discover", dir, opsRoot: path.join(tr.root, "ops"), env: tr.env, fixturesDir: DEFAULT_FIXTURES_DIR, log: () => {}, usage: { input: 0, output: 0, totalTokens: 0, cost: 0 }, repoRoot: tr.root }; // repoRoot=测试缝(tmp 树无 NEEDS.md;生产 ctx 无此键=读真仓)
+  await (await import("./pipeline/steps.mjs")).runStage({ name: "SCAN" }, ctx);
+  const { ARTIFACTS } = await import("./artifacts.mjs");
+  const s = j(path.join(dir, ARTIFACTS.DISCOVER_SCAN));
+  assert.match(s.needs_file, /^missing \(.+NEEDS\.md\)$/, "顶层 needs_file 留痕(缺文件可定位)");
+  assert.equal(s.channels.needs.status, "missing", "渠道留痕 status=missing(非 ok 假绿)");
+  assert.equal(s.channels.needs.n, 0, "缺文件 n=0");
+  assert.ok(!s.candidates.some((c) => c.source_channel === "needs"), "缺文件=零 needs 候选");
+  const { GATES } = await import("./pipeline/gates.mjs");
+  assert.equal(GATES.G_SCAN(ctx).pass, true, "留痕形态仍过 G_SCAN(渠道留痕必在场+计数相符)");
+  const { discoverReadings } = await import("./pipeline/round-report.mjs");
+  assert.ok(discoverReadings(dir).some((l) => l.includes("needs=0(缺 NEEDS.md)")), "轮报告渲染面:needs 缺文件显形(#528 返工评审建议 3)");
+});
+
+await t("#584 SCAN registry 面读不到=显式留痕:tmp repoRoot 无 backend/ipdb/_sources → d1 顶层 sources_dir: missing + channels.registry.status=missing(G_SCAN 仍过;轮报告显形)", async () => {
+  const tr = mkTree("scan-registry-missing");
+  const dir = path.join(tr.root, "ops", "rounds", "2026-11-28-0901-discover"); fs.mkdirSync(dir, { recursive: true });
+  const ctx = { type: "discover", roundId: "2026-11-28-0901-discover", dir, opsRoot: path.join(tr.root, "ops"), env: tr.env, fixturesDir: DEFAULT_FIXTURES_DIR, log: () => {}, usage: { input: 0, output: 0, totalTokens: 0, cost: 0 }, repoRoot: tr.root }; // repoRoot=测试缝(tmp 树无 backend/ipdb/_sources;生产 ctx 无此键=读真仓)
+  await (await import("./pipeline/steps.mjs")).runStage({ name: "SCAN" }, ctx);
+  const { ARTIFACTS } = await import("./artifacts.mjs");
+  const s = j(path.join(dir, ARTIFACTS.DISCOVER_SCAN));
+  assert.match(s.sources_dir, /^missing \(.+backend.ipdb._sources\)$/, "顶层 sources_dir 留痕(缺目录可定位)");
+  assert.equal(s.channels.registry.status, "missing", "渠道留痕 status=missing(非 ok 假绿)");
+  assert.equal(s.channels.registry.n, 0, "缺目录 n=0");
+  assert.ok(!s.candidates.some((c) => c.source_channel === "source_registry"), "缺目录=零 registry 候选");
+  const { GATES } = await import("./pipeline/gates.mjs");
+  assert.equal(GATES.G_SCAN(ctx).pass, true, "留痕形态仍过 G_SCAN(渠道留痕必在场+计数相符)");
+  const { discoverReadings } = await import("./pipeline/round-report.mjs");
+  assert.ok(discoverReadings(dir).some((l) => l.includes("registry=0(缺 backend/ipdb/_sources)")), "轮报告渲染面:registry 缺目录显形(#584)");
+});
+
+await t("#584 返工(评审建议改3)目录在场分支钉用例:tmp repoRoot 放 backend/ipdb/_sources(单最简源+下划线内部模块)→ scanRegistryFace rows 非空、missing=null;SCAN 步 d1 顶层无 sources_dir 键、channels.registry 恰为 {status:ok,n=行数}(在场时产物形状同 #207 T1,不添键不挪键序)", async () => {
+  const tr = mkTree("scan-registry-present");
+  const srcDir = path.join(tr.root, "backend", "ipdb", "_sources"); fs.mkdirSync(srcDir, { recursive: true });
+  fs.writeFileSync(path.join(srcDir, "a.py"), "# 最简源占位(测试用;SCAN 判法只看文件名形状,不读内容)\n");
+  fs.writeFileSync(path.join(srcDir, "_x.py"), "# 下划线前缀=内部模块,非源(#207 T1 律)\n");
+  const { scanRegistryFace } = await import("./pipeline/steps.mjs");
+  const face = scanRegistryFace(tr.root);
+  assert.equal(face.missing, null, "目录在场 missing=null(变异点:在场分支也写 missing → 本例红)");
+  assert.equal(face.rows.length, 1, "单源行;下划线内部模块不入注册表面");
+  assert.equal(face.rows[0].name, "a", "行名=去 .py 文件名");
+  const dir = path.join(tr.root, "ops", "rounds", "2026-11-28-0902-discover"); fs.mkdirSync(dir, { recursive: true });
+  const ctx = { type: "discover", roundId: "2026-11-28-0902-discover", dir, opsRoot: path.join(tr.root, "ops"), env: tr.env, fixturesDir: DEFAULT_FIXTURES_DIR, log: () => {}, usage: { input: 0, output: 0, totalTokens: 0, cost: 0 }, repoRoot: tr.root }; // repoRoot=测试缝(tmp 树;生产 ctx 无此键=读真仓)
+  await (await import("./pipeline/steps.mjs")).runStage({ name: "SCAN" }, ctx);
+  const { ARTIFACTS } = await import("./artifacts.mjs");
+  const s = j(path.join(dir, ARTIFACTS.DISCOVER_SCAN));
+  assert.ok(!("sources_dir" in s), "目录在场时顶层无 sources_dir 留痕键(字节面不变)");
+  assert.deepEqual(s.channels.registry, { status: "ok", n: face.rows.length }, "渠道恰为 {status:ok,n=行数}");
+  assert.ok(s.candidates.some((c) => c.source_channel === "source_registry" && c.name === "a"), "registry 行入候选宇宙");
 });
 
 await t("SHORTLIST 解析失败降级(#207 T1):canned 文本非 JSON → 轮仍全绿(不炸轮),d2-shortlist 候选空+degraded 留痕,MEASURE 零行,ENQUEUE 零入队", async () => {

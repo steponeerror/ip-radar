@@ -57,17 +57,11 @@ function faultedMirrorFor(kind) {
   ]).get(kind);
 }
 
-export const ROOT = path.resolve(import.meta.dirname, "..", ".."); // 仓根(与 ops/pipeline-core/tools/shared.mjs 同推导)
-
-// SQLite 落位(t1-notes 建议3):DOCS_ROOT/ops/ 派生面(与 rounds/items 同树规则);
-// OPS_V2_DB 覆盖(测试隔离)。journal=WAL+synchronous=NORMAL 由 chord 适配器缺省
-// 设置(node_modules/@earendil-works/chord/dist/sqlite/node.js:159-161)——进程崩溃
-// commit 安全,断电可能丢最新一笔(轮次粒度可接受,api-map §0)。
-export function resolveDbPath(env = process.env) {
-  if (env.OPS_V2_DB) return env.OPS_V2_DB;
-  const docsRoot = env.DOCS_ROOT ?? path.join(ROOT, "docs");
-  return path.join(docsRoot, "ops", "agent-v2.sqlite");
-}
+// 库落位单源(#583):ROOT/resolveDbPath 挪进 db-path.mjs(薄壳 lock-proxy.mjs 只 import
+// 它与 db-lock.mjs,不背引擎)。本文件再导出 ROOT(budget-parity/scaffold 测试经 entry 取),
+// resolveDbPath 不再导出——单一来源在 db-path.mjs,库落位三处推导(锁/业务/测试)同仓根。
+export { ROOT } from "./db-path.mjs";
+import { resolveDbPath } from "./db-path.mjs";
 
 // requestId 纪律(t1-notes 风险12):`round-<roundId>[-<stage>]` 形,cron 重启幂等
 // 靠它(同键重放返回既有 submission,零新模型调用;T0 smoke 已证)。

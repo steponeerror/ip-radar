@@ -4,7 +4,7 @@ DISABLED (baseline) then ENABLED (candidate run), and return both. Pure —
 lookup_fn and toggle_fn are injected so this is unit-testable without a DB.
 
 toggle_fn(name, enabled) must NOT persist to disk. The CLI wires it to an
-in-memory mutation of ipdb._registry._disabled; tests inject a fake.
+in-memory mutation of the ipdb._registry disabled set; tests inject a fake.
 """
 from .corpus import Corpus
 

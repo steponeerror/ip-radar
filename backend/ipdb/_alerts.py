@@ -330,7 +330,7 @@ def observed_interval_h(source: str, now: float,
     (声明周期的四分之一,NEEDS.md 三洞行),过滤后不足 4 个间隔
     (4 个间隔 = 5 个事件,与上面「事件 <5 → None」同一把尺)→
     None(回退声明线)。None = 不过滤,既有调用/测试位等价。告警
-    (evaluate)与 /api/sources(_registry._source_info)同口径。
+    (evaluate)与 /api/sources(registry source_info)同口径。
 
     窗口下界 at >= now-90d 与 prune 的 at < now-90d 互补:事件不会一边
     计入节奏一边被清掉。

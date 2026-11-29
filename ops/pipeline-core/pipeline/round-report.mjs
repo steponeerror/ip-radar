@@ -47,12 +47,20 @@ export function reportNameOf(roundId) {
 }
 
 // ── 分型读数(现读轮目录工件;缺席条目跳过=宁少算,缺席≠零 ──
-function discoverReadings(dir) {
+// 导出(#528 返工评审建议 3 同批):selftest-pipeline 缺 NEEDS.md 用例直接钉渲染面,
+// 不为测试走完整 writeRoundReport 装配。
+export function discoverReadings(dir) {
   const out = [];
   const d1 = j(path.join(dir, "d1-scan.json"));
   if (d1) {
     const ch = d1.channels ?? {};
-    const parts = ["registry", "needs", "web"].filter((k) => ch[k]).map((k) => `${k}=${ch[k].n ?? 0}`);
+    // #528 返工(评审建议 3)+ #584:渠道缺文件/缺目录留痕显形——人看报告不再只见 =0 与真零不可分
+    // (needs 缺 NEEDS.md;registry 缺 backend/ipdb/_sources 目录,即已接源注册表整面缺席)
+    const MISSING_LABEL = { needs: "缺 NEEDS.md", registry: "缺 backend/ipdb/_sources" };
+    const cell = (k) => (ch[k]?.status === "missing" && MISSING_LABEL[k]
+      ? `${k}=${ch[k]?.n ?? 0}(${MISSING_LABEL[k]})`
+      : `${k}=${ch[k]?.n ?? 0}`);
+    const parts = ["registry", "needs", "web"].filter((k) => ch[k]).map(cell);
     out.push(`- 候选宇宙:${(d1.candidates ?? []).length}${parts.length ? `(${parts.join(" ")})` : ""} — d1-scan.json`);
   }
   const d2 = j(path.join(dir, "d2-shortlist.json"));
