@@ -32,7 +32,7 @@ core 里多个测试文件在同一条 Python 进程里前后脚跑:注册表、
 
 - 正例:`backend/tests/conftest.py:96` 的 `tiny_db` 夹具——要库就在
   `tmp_path` 里自己 rebuild 一个最小 LMDB,并经正门 `install_sources` 装上。
-- 反例(案底):`backend/tests/core/test_main_routes.py:61` 的 `setup_class`
+- 反例(案底):`backend/tests/core/test_main_routes.py:63` 的 `setup_class`
   旧写法在装配期裸 `load_db()`,吃的是「环境碰巧是什么」;#604 的偶红
   (组合跑才红、单跑复现不了)就是这类顺序/状态依赖,取证记录在
   `test_main_routes.py:21-31` 的夹具 docstring 里。
@@ -48,10 +48,10 @@ core 里多个测试文件在同一条 Python 进程里前后脚跑:注册表、
   `_drain_singleton_manager` 夹具——每个用例结束逐任务 `cancel()`、轮询到
   全部终态;真排任务想不打就打桩的先例是 `tests/core/test_startup.py:75`
   (`enqueue_stale` 打桩)。
-- 反例(案底):`test_main_routes.py:634-637`——不打桩时 warm 分支真
+- 反例(案底):`test_main_routes.py:633-644`——不打桩时 warm 分支真
   `_startup` 会往进程级单例 manager 排几十条补账任务,其中三条真 urlopen;
   这正是 #604 偶红的真因。整目录合跑下,谁留了活口由
-  `backend/tests/core/test_rebuild_subprocess.py:28` 的进场断言当场指出。
+  `backend/tests/core/test_rebuild_subprocess.py:31` 的进场断言当场指出。
 
 ### 3. 不往真数据目录写
 
@@ -61,9 +61,9 @@ core 里多个测试文件在同一条 Python 进程里前后脚跑:注册表、
 
 - 正例:`backend/tests/conftest.py:96-110`(`tiny_db` 显式把
   `IP_RADAR_DATA_DIR` setenv 到 `tmp_path`);确需真数据的用例先例是
-  `tests/core/test_eval_cli_json.py:60`(显式声明真数据目录 + 同源 skip
-  判据,`:113` 再 setenv 给子进程)。
-- 反例(案底):`test_main_routes.py:61-66`——ambient env 未设时真读/
+  `tests/core/test_eval_cli_json.py:63`(`:69` 读显式声明的数据目录,
+  `:105-108` 同一判据做 skip)。
+- 反例(案底):`test_main_routes.py:63-66`——ambient env 未设时真读/
   自愈写真 `backend/data`(#606 取证 data_writes.md 写者表)。
 
 ## conftest 兜底规则(各一句)
@@ -77,4 +77,4 @@ core 里多个测试文件在同一条 Python 进程里前后脚跑:注册表、
 - `tests/core/` **没有自己的 conftest.py**,上面这份会话级兜底原样覆盖
   core;core 特有的共用夹具不进 conftest,在各文件内 autouse 定义
   (卸载夹具 `test_main_routes.py:20`、进场断言
-  `test_rebuild_subprocess.py:28`)。
+  `test_rebuild_subprocess.py:31`)。
