@@ -442,6 +442,9 @@
 
 ### 修复 Fixed
 
+  - **日报的服务器面把中止的轮算成绿(#475,2026-11-30)**:日报看服务器上的轮次时只读每个轮的「门」结果,一轮没跑完就被停掉时门里没有失败,于是被算成绿。现在同时读轮的状态文件:中止的轮不算绿,日报里单列一行「服务器中止 N 轮」;门全绿但缺状态文件的轮不进红项,以「?」显示;窗内的轮全被中止时不再打「今天没有轮跑」。与 #430 本机面的口径一致。
+  - **Daily digest no longer counts aborted server rounds as green (#475, 2026-11-30)**: the server face only read each round's gate results, so a round stopped before finishing had no failed gate and counted as green. It now also reads the round's state file: aborted rounds are not green and get their own line ("N server rounds aborted"); a round with all gates green but no state file stays out of the red list and shows as "?"; when every round in the window was aborted the digest no longer says no round ran. Same rule as the #430 local face.
+
   - **ops 定时健康轮/发现轮的轮号改在拿到开库锁之后生成(#601,2026-11-29)**:不再重放同一分钟里先跑完的手触轮的结果;撞号自动等下一分钟换新号(最多 3 次),仍被占就以新退出码 18 弃跑,并在定时任务日志留一行 `[round-id-busy]`。轮号形状、报告件名、信封形状不变。部署注记:宿主定时脚本跑的是检出里的脚本,引擎和锁代理在镜像里,新脚本必须配新镜像(旧镜像不认 `--round-id-template`,每轮都会非零退出)。
   - **Scheduled ops health/discover rounds generate their round id only after acquiring the DB lock (#601, 2026-11-29)**: they no longer replay a manually triggered round that finished within the same minute; on an id collision the round waits for the next minute for a fresh id (up to 3 attempts), and gives up with the new exit code 18 plus a `[round-id-busy]` line in the cron log. Round-id shape, report file names and the envelope shape are unchanged. Deployment note: the host cron runs scripts from the checkout while the engine and lock proxy live in the image, so new scripts require a new image (the old image's node does not know `--round-id-template` and every round exits non-zero).
 
