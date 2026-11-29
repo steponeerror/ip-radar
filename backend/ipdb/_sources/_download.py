@@ -54,6 +54,15 @@ class CancelledError(Exception):
     """Raised when a download is cancelled via its CancelToken."""
 
 
+class DownloadTruncated(RuntimeError):
+    """Body shorter than its Content-Length (download_file truncation guard).
+
+    #497:截断从「普通 RuntimeError + 文案前缀判别」改专用异常——文案即
+    契约太脆(任何一侧改前缀会静默改变重试行为,事实包 §8 第 4 条)。
+    消息前缀 ``truncated download: `` 保持不变:异常串可能被日志/下游
+    按前缀检索,类型判别(_retry.is_retryable)与文案解耦,文案不动。"""
+
+
 class CancelToken:
     """Thread-safe cancellation flag checked between download chunks.
 
@@ -72,6 +81,14 @@ class CancelToken:
 
     def is_cancelled(self) -> bool:
         return self._event.is_set()
+
+    def wait(self, timeout: float) -> bool:
+        """Block up to ``timeout`` seconds for cancellation; True if cancelled.
+
+        #497 退避可取消的挂点:threading.Event.wait 的返回值就是「是否
+        已置位」——已取消立即返回 True,超时未取消返回 False,退避
+        不再睡满整个窗口。"""
+        return self._event.wait(timeout)
 
 
 def download_file(
@@ -148,7 +165,9 @@ def download_file(
                     if on_progress is not None:
                         on_progress(received, total)
             if total and received != total:
-                raise RuntimeError(
+                # #497:专用异常 DownloadTruncated(消息前缀不变,文案即
+                # 日志检索契约);判别方 _retry.is_retryable 改按类型。
+                raise DownloadTruncated(
                     f"truncated download: {_mask_secret(url, secret)} — got {received} of {total} bytes")
             if validate is not None:
                 # #491 落盘前最后校验:对 scratch 判,拒绝 = 抛异常 → 外层

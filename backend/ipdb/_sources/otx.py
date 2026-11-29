@@ -35,6 +35,8 @@ import urllib.request
 from .._source_base import Source
 from .._evidence import Evidence
 from ._download import CancelToken, CancelledError, atomic_write_bytes
+# #497 第一张:重试判据与退避共享件(原 _fetch 独立循环并进 #491 那套)。
+from ._retry import with_retries
 
 logger = logging.getLogger(__name__)
 
@@ -177,25 +179,26 @@ class OtxSource(Source):
 
     # ── Download (REST pagination with modified_since) ──
 
-    def _fetch(self, url: str, headers: dict, retries: int = 3) -> bytes:
-        """GET with retries and exponential backoff."""
-        for attempt in range(1, retries + 1):
-            try:
-                req = urllib.request.Request(url, headers=headers)
-                with urllib.request.urlopen(req, timeout=_TIMEOUT) as resp:
-                    return resp.read()
-            except Exception as e:
-                if attempt == retries:
-                    raise
-                wait = 2 ** attempt
-                logger.info(
-                    f"{self.name}: request failed (attempt {attempt}), "
-                    f"retrying in {wait}s: {type(e).__name__}")
-                time.sleep(wait)
-        # Unreachable: loop body always runs (retries >= 1) and
-        # last-attempt failure raises via the ``except`` block.
-        raise RuntimeError(  # pragma: no cover
-            f"{self.name}: fetch failed after {retries} retries")
+    def _fetch(self, url: str, headers: dict, retries: int = 3,
+               token: CancelToken | None = None) -> bytes:
+        """GET with the shared retry/backoff (#497,原独立循环收口)。
+
+        同 _http_get 的三条行为变化:①每次将重试记一条 warning(旧版
+        logger.info 且无 URL);②4xx(除 ≥500/408/429,判据见
+        _sources._retry.is_retryable)不再重试;③退避期间可被 token
+        取消。调用点 ``retries=3 if first else 1`` 的取值不动(事实包
+        §3:找不到区别对待的成文理由,但改行为不在本张)。次数语义、
+        退避 2s/4s、最后一次失败原样 re-raise 不变。"""
+
+        def _one() -> bytes:
+            req = urllib.request.Request(url, headers=headers)
+            with urllib.request.urlopen(req, timeout=_TIMEOUT) as resp:
+                return resp.read()
+
+        # what 用源名不用 URL:旧版重试日志即无 URL,保持该形状。
+        return with_retries(
+            _one, what=self.name, retries=retries, token=token,
+            log=logger)
 
     def download(self, token: CancelToken | None = None) -> None:
         key = os.environ.get("OTX_API_KEY", "").strip()
@@ -262,7 +265,8 @@ class OtxSource(Source):
             url = f"{_ACTIVITY_URL}?{params}"
 
             try:
-                body = self._fetch(url, headers, retries=3 if first else 1)
+                body = self._fetch(url, headers, retries=3 if first else 1,
+                                   token=token)
                 data = json.loads(body)
                 pulses = data.get("results") or []
                 if not pulses:
@@ -284,6 +288,11 @@ class OtxSource(Source):
 
                 page += 1
 
+            except CancelledError:
+                # 取消原样上抛(#497 评审必须改①):退避期间用户取消不能
+                # 折成 RuntimeError——折了任务终态是 failed、进 1h 退避梯、
+                # 连败 +1,而不是 _task_state 约定的 cancelled。
+                raise
             except Exception as e:
                 if first:
                     raise RuntimeError(
