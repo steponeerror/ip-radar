@@ -1,0 +1,155 @@
+// breaker.test.mjs — 跨轮通道熔断器(#199 交付B;#607 票 A 单测迁移:原面只在
+// rounds.test.mjs 被 host 集成面顺带覆盖,纯核/有态壳无直测)。四面:①旋钮读面
+// (缺省 3/21600、空串回落、0=禁用、负/NaN usage 错);②纯核三态判读+结算
+// (计数码闭集恰三员、暂态不计入、半开名额唯一、阈值开断/重开/恢复);
+// ③有态壳(落盘 tmp+rename、新实例读同状态、跨进程可见、snapshot 五员全列);
+// ④三转移台账留痕(opened/reopened/recovered 写 ledger_append,写败不抛)。
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+const HERE = import.meta.dirname;
+const B = await import(path.join(HERE, "../../pipeline-core/tools/breaker.mjs"));
+const { BREAKER_CHANNELS, BREAKER_COUNTED_CODES, readBreakerKnobs, emptyBreakerState,
+  verdictFor, grantProbe, applyResult, breakerSnapshot, mkBreaker } = B;
+
+const K = { threshold: 2, cooldownS: 21600 };
+
+// ① 旋钮读面
+test("readBreakerKnobs:缺省 3/21600;空串/缺 undefined 回落;0=禁用合法;负/NaN=usage 错", () => {
+  assert.deepEqual(readBreakerKnobs({}), { threshold: 3, cooldownS: 21600 });
+  assert.deepEqual(readBreakerKnobs({ OPS_BREAKER_THRESHOLD: "", OPS_BREAKER_COOLDOWN_S: "" }), { threshold: 3, cooldownS: 21600 });
+  assert.deepEqual(readBreakerKnobs({ OPS_BREAKER_THRESHOLD: "0", OPS_BREAKER_COOLDOWN_S: "60" }), { threshold: 0, cooldownS: 60 });
+  for (const bad of ["-1", "abc"]) {
+    assert.throws(() => readBreakerKnobs({ OPS_BREAKER_THRESHOLD: bad }), (e) => e.usage === true && /非法/.test(e.message));
+    assert.throws(() => readBreakerKnobs({ OPS_BREAKER_COOLDOWN_S: bad }), (e) => e.usage === true);
+  }
+  assert.deepEqual([...BREAKER_CHANNELS].sort(), ["fetch_url", "gh_search", "rss_parse", "web_read", "web_search"]);
+  assert.deepEqual([...BREAKER_COUNTED_CODES].sort(), ["channel_auth", "channel_missing", "quota"], "计数码闭集恰三员(暂态/IO 不计入)");
+});
+
+// ② 纯核判读 verdictFor
+test("verdictFor:closed=allow;open 冷却未到=block 带 retryAfterS;冷却到=probe;half_open=block(名额在飞)", () => {
+  const empty = emptyBreakerState();
+  assert.deepEqual(verdictFor(empty, "gh_search", 0, K), { action: "allow", channel: "gh_search" });
+  assert.deepEqual(verdictFor(empty, "gh_search", 0, { threshold: 0, cooldownS: 1 }), { action: "allow", channel: "gh_search" }, "threshold=0=禁用");
+  const open = { version: 1, channels: { gh_search: { state: "open", consec: 2, opened_at: 0 } } };
+  const blocked = verdictFor(open, "gh_search", 1000, K);
+  assert.equal(blocked.action, "block");
+  assert.equal(blocked.retryAfterS, Math.ceil((21600 * 1000 - 1000) / 1000), "retryAfter=冷却余量向上取整");
+  const probed = verdictFor(open, "gh_search", 21600 * 1000, K);
+  assert.deepEqual(probed, { action: "probe", channel: "gh_search" }, "冷却到=半开探活");
+  const half = { version: 1, channels: { gh_search: { state: "half_open", consec: 2 } } };
+  assert.deepEqual(verdictFor(half, "gh_search", 0, K), { action: "block", channel: "gh_search", probe_in_flight: true }, "防并发第二调用蹭探活名额");
+});
+
+// ② 纯核结算 applyResult
+test("applyResult:计数码累连续至阈值→opened;非计数码零改;半开失败→reopened;半开暂态失败退回 open 原 opened_at;成功→recovered 清零", () => {
+  const st = emptyBreakerState();
+  // 1 次计数失败:只累 consec
+  let r = applyResult(st, "gh_search", { ok: false, code: "quota" }, 100, K);
+  assert.equal(r.transition, null);
+  assert.equal(r.state.channels.gh_search.consec, 1);
+  assert.equal(r.changed, true);
+  // 非计数码(transient)不改状态
+  r = applyResult(r.state, "gh_search", { ok: false, code: "transient" }, 110, K);
+  assert.equal(r.changed, false);
+  assert.equal(r.state.channels.gh_search.consec, 1);
+  // 第 2 次计数失败(=threshold)→ opened + 留痕事件
+  r = applyResult(r.state, "gh_search", { ok: false, code: "channel_auth" }, 120, K);
+  assert.equal(r.transition, "opened");
+  assert.equal(r.state.channels.gh_search.state, "open");
+  assert.equal(r.state.channels.gh_search.opened_at, 120);
+  assert.equal(r.state.events.length, 1);
+  assert.deepEqual(r.state.events[0], { at: 120, transition: "opened", channel: "gh_search", code: "channel_auth", consec: 2 });
+  // open 途中计数失败=防防御重开(半开名额=新证据链,consec 从 1 起算;opened_at 刷新)
+  r = applyResult(r.state, "gh_search", { ok: false, code: "quota" }, 130, K);
+  assert.equal(r.transition, "reopened");
+  assert.equal(r.state.channels.gh_search.consec, 1);
+  // 冷却到→探活;探活失败(计数)→ reopened 新整窗
+  const granted = grantProbe(r.state, "gh_search", 21700 * 1000);
+  assert.equal(granted.channels.gh_search.state, "half_open");
+  r = applyResult(granted, "gh_search", { ok: false, code: "quota" }, 21701 * 1000, K);
+  assert.equal(r.transition, "reopened");
+  // 半开 + 暂态失败:退回 open 原 opened_at(名额耗但暂态不算死亡证据)
+  const g2 = grantProbe({ version: 1, channels: { gh_search: { state: "open", consec: 2, opened_at: 500 } } }, "gh_search", 1000);
+  r = applyResult(g2, "gh_search", { ok: false, code: "transient" }, 1100, K);
+  assert.equal(r.changed, true);
+  assert.equal(r.transition, null);
+  assert.equal(r.state.channels.gh_search.state, "open");
+  assert.equal(r.state.channels.gh_search.opened_at, 500, "原窗不动(下个冷却窗自动再探)");
+  // 成功(半开)→ recovered,consec 清零,recovered 事件
+  const g3 = grantProbe({ version: 1, channels: { gh_search: { state: "open", consec: 2, opened_at: 0 } } }, "gh_search", 21600 * 1000);
+  r = applyResult(g3, "gh_search", { ok: true, code: "http_ok" }, 21700 * 1000, K);
+  assert.equal(r.transition, "recovered");
+  assert.equal(r.state.channels.gh_search.state, "closed");
+  assert.equal(r.state.channels.gh_search.consec, 0);
+  // closed 且已清零的成功:零写(回声律)
+  r = applyResult(r.state, "gh_search", { ok: true }, 21800 * 1000, K);
+  assert.equal(r.changed, false);
+  // threshold=0:任何输入零改零写
+  r = applyResult(emptyBreakerState(), "gh_search", { ok: false, code: "quota" }, 0, { threshold: 0, cooldownS: 1 });
+  assert.equal(r.changed, false);
+});
+
+test("breakerSnapshot:闭集五员恒全列(缺省闭路),带 threshold/cooldown_s 观察面", () => {
+  const snap = breakerSnapshot(emptyBreakerState(), K);
+  assert.equal(snap.threshold, 2);
+  assert.equal(snap.cooldown_s, 21600);
+  assert.deepEqual(Object.keys(snap.channels).sort(), [...BREAKER_CHANNELS].sort());
+  assert.deepEqual(snap.channels.rss_parse, { state: "closed", consec: 0, opened_at: null });
+  const snap2 = breakerSnapshot({ version: 1, channels: { web_read: { state: "open", consec: 3, opened_at: 9 } } }, K);
+  assert.deepEqual(snap2.channels.web_read, { state: "open", consec: 3, opened_at: 9 });
+});
+
+// ③④ 有态壳
+test("mkBreaker 有态壳:阈值→熔断落盘→冷却探活(half_open 落盘)→恢复;新实例读同状态;snapshot 观察面", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "v2-breaker-"));
+  try {
+    const file = path.join(dir, "ops", "breaker.json");
+    const ledger = path.join(dir, "ops", "ledger.md");
+    const knobs = { threshold: 1, cooldownS: 1 }; // 冷却 1s=测试窗内可探活
+    const b1 = mkBreaker({ file, env: {}, knobs, round: "discover", ledgerFile: ledger });
+    assert.equal(b1.verdict("web_search").action, "allow");
+    assert.equal(b1.record("web_search", { ok: false, code: "channel_auth" }), "opened");
+    assert.equal(b1.verdict("web_search").action, "block", "熔断后 block");
+    // 新实例读同状态(跨轮持久)
+    const b2 = mkBreaker({ file, env: {}, knobs, round: "discover", ledgerFile: ledger });
+    assert.equal(b2.verdict("web_search").action, "block");
+    const snapOpen = b2.snapshot();
+    assert.deepEqual(snapOpen.channels.web_search, { state: "open", consec: 1, opened_at: snapOpen.channels.web_search.opened_at });
+    await new Promise((r) => setTimeout(r, 1050));
+    assert.equal(b2.verdict("web_search").action, "probe", "冷却到=探活放行");
+    assert.equal(JSON.parse(fs.readFileSync(file, "utf8")).channels.web_search.state, "half_open", "名额授予即落盘");
+    assert.equal(b2.verdict("web_search").action, "block", "第二判定见 half_open=block(名额唯一)");
+    assert.equal(b2.record("web_search", { ok: true }), "recovered");
+    assert.equal(b2.verdict("web_search").action, "allow");
+    // 坏状态文件=fail-closed 重置空态(证据坏=无证据,不开断也不炸轮)
+    fs.writeFileSync(file, "{corrupted");
+    const b3 = mkBreaker({ file, env: {}, knobs, round: "discover", ledgerFile: ledger });
+    assert.equal(b3.verdict("web_search").action, "allow");
+    // snapshot 只读(不造文件:回声律)——删文件后 snapshot 不重建
+    fs.rmSync(file);
+    const snap = b3.snapshot();
+    assert.equal(snap.channels.web_search.state, "closed");
+    assert.equal(fs.existsSync(file), false, "snapshot 零写(观察面)");
+    // 三转移台账留痕:opened/recovered 在案(bash lib.sh ledger_append 真跑)
+    const ledgerText = fs.readFileSync(ledger, "utf8");
+    assert.match(ledgerText, /breaker_opened channel=web_search code=channel_auth/);
+    assert.match(ledgerText, /breaker_recovered channel=web_search/);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("mkBreaker:threshold=0 禁用面(verdict allow/record null)非通道名直 allow", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "v2-breaker-off-"));
+  try {
+    const b = mkBreaker({ file: path.join(dir, "breaker.json"), env: {}, knobs: { threshold: 0, cooldownS: 1 }, round: "r" });
+    assert.equal(b.verdict("gh_search").action, "allow");
+    assert.equal(b.record("gh_search", { ok: false, code: "quota" }), null);
+    const b2 = mkBreaker({ file: path.join(dir, "breaker.json"), env: {}, knobs: { threshold: 1, cooldownS: 1 }, round: "r" });
+    assert.equal(b2.verdict("not_a_channel").action, "allow", "通道闭集外=直 allow(不做熔断语义)");
+    assert.equal(b2.record("not_a_channel", { ok: false, code: "quota" }), null);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
