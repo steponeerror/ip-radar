@@ -30,11 +30,11 @@
 
 **机械盘部署(可选开关)。**若 `ipradar-data` 卷落在机械盘 + SSD 缓存层上,随机 4K 冷读是瓶颈;设 `IP_RADAR_DISK_CACHE_TIER=1` 打开查询路径并行(线程数用 `IPRADAR_LOOKUP_THREADS` 调,缺省 16)。一批地址先按顺序查,遇到一个 10 毫秒以上的才把余下的并行;整批都在内存里时不多花线程的开销。同一个开关也打开缓存盘保温(见下文「缓存盘保温」)。SSD/有内存缓存的机器不要开——只有首读很慢且盘能吃深队列时才有收益。开之前先量盘:`docker compose exec ipradar python -m ipdb._disk_tier`(在机器开机后、第一次整读库之前量最准;库刚被整读过时抽到的块多在缓存里,命令会答『判断不了』或『不用开』,两种都附一句开机后再量的提示)。
 
-**核对 `.plens` 旁表。**新格式 LMDB 的嵌套源(不相交旗标为 0 的族)每族有一个单行的 `.plens` 旁表,列着库里真实出现的前缀长;查询只探这些层。旁表缺失或读不出来时,读侧会退回全范围探测,但「能解析却缺层」的旁表会让整层网段被静默查不到——所以部署新版本后、或怀疑某个源查询结果偏少时,跑一遍离线审计(纯只读,整库扫一遍和旁表比对):
+**核对 `.plens` 旁表。**新格式 LMDB 的嵌套源(网段互相包含的源,比如 /16 里套 /24)每族有一个单行的 `.plens` 旁表,列着库里真实出现的前缀长;查询只探这些层。旁表缺失或读不出来时,读侧会退回全范围探测,但「能解析却缺层」的旁表会让整层网段被静默查不到——所以部署新版本**且后台重建全部完成之后**、或怀疑某个源查询结果偏少时,跑一遍离线审计(纯只读,整库扫一遍和旁表比对):
 
     docker compose exec -w /app/backend ipradar python scripts/plens_audit.py
 
-退出码 1 = 至少一个源的旁表缺层或纪元戳对不上;`--json` 输出机器可读结果,`--data-dir 目录` 可指定对副本跑而不碰线上卷。
+退出码 1 = 至少一个源的旁表缺层、纪元戳对不上、库打不开或键宽不认识;退出码 2 = 一族都没审到(多半是 `--data-dir` 指错,不给一份看起来成功的空审计)。别在后台重建还在进行时跑:重建提交瞬间跑,会把正在换代的族报成「纪元戳不一致 → 失败」,等重建完重跑即可。`--json` 输出机器可读结果,`--data-dir 目录` 可指定对副本跑而不碰线上卷。
 
 首次构建需要时间与磁盘:数据卷预算 **≥ 6 GB**。内存方面,构建并发会迁就主机 RAM;小内存机器会磨一阵 swap 但能恢复。七个 key 源（AbuseIPDB、OTX ×2、IP2Proxy、IPinfo、ThreatFox、URLhaus——共 5 个 key:OTX 与 abuse.ch 两对源各共用一个）在往 `.env.local` 填 key、或在管理台 Sources 页 key 字段粘贴之前保持熄灭——对照 README [Quick Start](README.md#quick-start) 的表格。
 
@@ -349,7 +349,7 @@ git pull && docker compose up -d --build
 
 ### 备份与恢复
 
-全部状态在一个命名卷里(`ipradar-data` → `/app/data`):逐源原始下载、LMDB epoch 目录(每次重建生成的新版本目录)及其 `.ptr/.count/.cov/.disjoint` 伴随文件、SQLite 双件 `auth.db`/`alerts.db`。重建从不原地写——新 epoch 落地,指针原子翻转。
+全部状态在一个命名卷里(`ipradar-data` → `/app/data`):逐源原始下载、LMDB epoch 目录(每次重建生成的新版本目录)及其 `.ptr/.count/.cov/.disjoint/.rev/.plens` 伴随文件、SQLite 双件 `auth.db`/`alerts.db`。重建从不原地写——新 epoch 落地,指针原子翻转。
 
 开发机另有一份月频自动同步的生产卷镜像(月轮推送),已声明为「唯一的自动异地副本」(范围 = LMDB 源数据),恢复路有演练脚本(`scripts/backup_rehearsal.py`)验证——见 `deploy/ops-cron.md`「备份 = 月轮镜像同步」一节。
 
