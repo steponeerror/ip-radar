@@ -9,10 +9,9 @@
 plens 的「查集合再副作用」去重写法);本文件钉:不进组、不参与判定、
 告警只一条。拆掉入口拒收(改回无条件 append)即红。
 """
+import itertools
 import logging
 from pathlib import Path
-
-import pytest
 
 from ipdb._sources._base import CsvSource
 
@@ -48,19 +47,23 @@ class _Healthy(CsvSource):
                 "verdict": "malicious", "reliability": 0.7}
 
 
-# 告警去重旁表是模块级(每源每进程一次):逐用例换空,判数才独立
-@pytest.fixture(autouse=True)
-def _fresh_verdictless_warned(monkeypatch):
-    import ipdb._registry as R
-    monkeypatch.setattr(R, "_verdictless_warned", set())
+# 告警去重旁表是模块级(每源每进程一次)。不去动那张表(#615 的私名补丁
+# 计数闸只降不升):每个用例用的源名都是现起的,旁表里不会有它,判数自然
+# 独立。见 _build。
+_SEQ = itertools.count()
 
 
 # 6.6.6.6 = 非 curated 公网地址(#531 载入期 infra 过滤不挡;同
 # test_lossless_roundtrip 判例,不用保留地址——lookup 会短路)
 def _build(tmp_path: Path, source_cls, rows: str):
-    f = tmp_path / source_cls.filename
+    """现起一个带唯一源名/文件名的子类再建库(原因见 _SEQ 上方注释)。"""
+    n = next(_SEQ)
+    cls = type(f"{source_cls.__name__}_{n}", (source_cls,),
+               {"name": f"{source_cls.name}-{n}",
+                "filename": f"{source_cls.filename[:-4]}-{n}.csv"})
+    f = tmp_path / cls.filename
     f.write_text(rows)
-    s = source_cls(data_dir=tmp_path)
+    s = cls(data_dir=tmp_path)
     s.rebuild()
     return s
 
@@ -101,14 +104,15 @@ def test_typed_empty_verdict_record_does_not_participate(tmp_path):
     不出现在组 sources / details 里(不参与判定,#515)。两个源一次装
     进注册表(#632 返工 M1:install_sources 是整表替换,先装空裁决源
     再整表换健康源会把空裁决源换出注册表,「不参与判定」断言空转)。"""
-    R = _activate([_build(tmp_path, _TypeButNoVerdict, "6.6.6.6,x\n"),
-                   _build(tmp_path, _Healthy, "6.6.6.6,x\n")])
+    bad = _build(tmp_path, _TypeButNoVerdict, "6.6.6.6,x\n")
+    good = _build(tmp_path, _Healthy, "6.6.6.6,x\n")
+    R = _activate([bad, good])
 
     lr = R.lookup("6.6.6.6")
     ca = lr.classifications.get("c2-server")
     assert ca is not None, "健康源指控丢了(与 #515 无关的回归)"
     assert ca.verdict == "malicious"
     assert ca.confidence == 70          # 单源 r=0.70,与 _assess 单源判例同式
-    assert [a.source for a in ca.sources] == ["healthyverdict"]
-    assert all(d["source"] != "typebutnoverdict" for d in ca.details), (
+    assert [a.source for a in ca.sources] == [good.name]
+    assert all(d["source"] != bad.name for d in ca.details), (
         "空裁决记录出现在组明细里(入口拒收只挡了观测,没挡明细?)")
