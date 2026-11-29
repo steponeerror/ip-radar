@@ -5,18 +5,14 @@ import shutil
 import time
 from pathlib import Path
 
-import lmdb
-
 # 源底座(#248):本类原为唯一无基类源,手抄全套生命周期;现挂
 # SourceBase(load/_load_v6_side/health 随底座),自有 download/parse/rebuild
-# 与 query 整形(_shape)保留。
+# 与查询整形(经 _shape_result 钩子调 _shape)保留。
 from ._base import SourceBase
 from ._download import download_file, CancelToken
-# query()/_query6() 覆写内联 import 提升:缓存 import 实测 273ns/调用
-# (PR-2 #111 T3 侦察遗留姊妹件;_lmdb 无反向 import,模块级安全)
-from ._lmdb import (
-    ip_to_int, ip_to_int6, lookup, read_ptr, open_env_read,
-    read_disjoint_flag, representative_record)
+# #630:query/_query6 覆写删除、随基类;仅剩整形钩子用的代表记录帮手
+# 保留在模块级(_lmdb 无反向 import,模块级安全)。
+from ._lmdb import representative_record
 
 logger = logging.getLogger(__name__)
 
@@ -171,57 +167,10 @@ class IPinfoLiteSource(SourceBase):
                 result[k] = node[k]
         return result
 
-    def query(self, ip: str) -> dict:
-        if ":" in ip:                      # v6 查询走并行族 reader(spec §3.2)
-            return self._query6(ip)
-        if self._reader is None:
-            return {}
-        ip_int = ip_to_int(ip)
-        try:
-            # #575 步 2:新格式嵌套库 lookup 返回 list(窄在前),取代表
-            # 记录再照旧整形(裁决 A;契约与帮手见 _lmdb.representative_record)。
-            node = representative_record(
-                lookup(self._reader, ip_int, disjoint=self._disjoint))
-        except (lmdb.Error, OSError):
-            # 撞上刚 close 的旧 env:读 ptr 重开重试一次(与 MMDB 时代同模式)
-            epoch = read_ptr(self._lmdb_base)
-            self._reader = (open_env_read(
-                self._lmdb_base.parent / f"{self._lmdb_base.name}.{epoch}")
-                if epoch is not None else None)
-            if self._reader is None:
-                return {}
-            self._disjoint = read_disjoint_flag(self._lmdb_base, epoch)
-            node = representative_record(
-                lookup(self._reader, ip_int, disjoint=self._disjoint))
-        if node is None:
-            return {}
-        return self._shape(node)
-
-    def _query6(self, ip: str) -> dict:
-        """v6 版 query():与 v4 同构(lookup+重试+整形),独立族状态。
-        无 v6 env(源无 v6 数据/旧目录)安静返回 {}——与该源不存在同体验。
-        (覆写底座 _query6:本源查询有 node→dict 整形,v6 侧同形,否则 v6
-        结果丢 ip_range 槽。)"""
-        if self._reader6 is None:
-            return {}
-        ip_int = ip_to_int6(ip)
-        try:
-            # #575 步 2:同 v4,新格式列表取代表记录(裁决 A)。
-            node = representative_record(
-                lookup(self._reader6, ip_int, disjoint=self._disjoint6,
-                       ip_version=6))
-        except (lmdb.Error, OSError):
-            # 撞上刚 close 的旧 env:读 ptr 重开重试一次(与 v4 同模式)
-            epoch = read_ptr(self._lmdb6_base)
-            self._reader6 = (open_env_read(
-                self._lmdb6_base.parent / f"{self._lmdb6_base.name}.{epoch}")
-                if epoch is not None else None)
-            if self._reader6 is None:
-                return {}
-            self._disjoint6 = read_disjoint_flag(self._lmdb6_base, epoch)
-            node = representative_record(
-                lookup(self._reader6, ip_int, disjoint=self._disjoint6,
-                       ip_version=6))
+    def _shape_result(self, raw, *, ip_version: int):
+        """整形钩子(#630,原 query/_query6 覆写的尾段上收,两族同一个):
+        代表记录过 _shape(node → 对外 dict,补 ip_range 槽、剔内部键)。"""
+        node = representative_record(raw)
         if node is None:
             return {}
         return self._shape(node)

@@ -257,8 +257,8 @@ def representative_record(raw: Any) -> Any:
     (ip_range / country_code / asn / as_name / city / abuse_contact /
     org_name 及旁路 stash)只从它收,其余条目是补充观测,融合层全收
     (同源多观测不复合,_merge.py:300-310)。单条 dict / None 原样返回。
-    三个消费者(collect→ingest 的字段 donor、cn_isp.query、
-    ipinfo_lite.query/_query6)统一走本帮手,不许各抄一份「取哪条」;
+    三个消费者(collect→ingest 的字段 donor、cn_isp._shape_result、
+    ipinfo_lite._shape_result)统一走本帮手,不许各抄一份「取哪条」;
     「先到的赢」成立前提 = 列表窄在前(lookup docstring 契约,
     test_lmdb_dual_key_width.py 钉住)——上游若绕过 lookup 自造多记录
     列表,顺序自行负责。"""
@@ -399,7 +399,7 @@ def lookup(env, ip_int: int, *, disjoint: bool = False,
     (ip_range / country_code / asn / as_name / city / abuse_contact /
     org_name 及旁路 stash)只从它收,其余条目是补充观测,融合层全收
     (同源多观测不复合,_merge.py:300-310)。消费者(collect→ingest 的
-    字段 donor、cn_isp.query、ipinfo_lite.query/_query6)统一走
+    字段 donor、cn_isp._shape_result、ipinfo_lite._shape_result)统一走
     representative_record 帮手取代表记录,不许各抄一份「取哪条」;
     「先到的赢」成立前提 = 列表窄在前,由探测顺序保证
     (test_lmdb_dual_key_width.py 钉住)。
