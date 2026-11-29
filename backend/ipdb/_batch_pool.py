@@ -100,12 +100,12 @@ def resolve_layout(cpu: int, ram_avail_mb: int, env: dict) -> tuple[int, int]:
 def _init_worker():
     """ProcessPoolExecutor initializer: load the DB once per worker process.
     Spawn-safe: this module is imported as ipdb._batch_pool in the child."""
-    global _IN_POOL_WORKER, _LOOKUP_EXECUTOR
+    global _IN_POOL_WORKER, LOOKUP_EXECUTOR
     _IN_POOL_WORKER = True
     # 防将来换 fork 上下文:spawn 子进程本不继承主进程线程池,但若有人改成
     # fork,继承到的执行器线程对象在子进程里不存在,submit 后永不执行——
     # 显式置 None 让子进程懒建自己的池(S6,#619 评审)。零成本保险。
-    _LOOKUP_EXECUTOR = None
+    LOOKUP_EXECUTOR = None
     # 子进程永不跑启动清理(cleanup_stale 见此旗标即退):懒孵化的 worker
     # 首次批查询就会 load_db,不得 rmtree 主进程在途的 .new.<pid> staging。
     os.environ["IP_RADAR_POOL_CHILD"] = "1"
@@ -195,8 +195,8 @@ _DISK_TIER_SWITCH = "IP_RADAR_DISK_CACHE_TIER"
 # 串(坏值缓存默认值,好值缓存解析结果),环境变量本身仍每次现读。
 _THREADS_PARSED: dict[str, int] = {}
 
-_LOOKUP_EXECUTOR: ThreadPoolExecutor | None = None
-_LOOKUP_EXECUTOR_LOCK = threading.Lock()
+LOOKUP_EXECUTOR: ThreadPoolExecutor | None = None
+LOOKUP_EXECUTOR_LOCK = threading.Lock()
 
 
 def _lookup_threads() -> int:
@@ -228,18 +228,21 @@ def _lookup_threads() -> int:
     return v
 
 
-def _lookup_executor(max_workers: int) -> ThreadPoolExecutor:
-    """模块级共享 lookup 线程池:懒创建,双检锁;线程名前缀 lookup-par。
+def lookup_executor(max_workers: int) -> ThreadPoolExecutor:
+    """线程池入口;测试替换它来换掉线程池,是公开的测试缝(#633:原私名
+    _lookup_executor,测试里对私有名字打补丁的总数进基线只降不升,
+    scripts/check_patch_baseline.py)。模块级共享 lookup 线程池:懒创建,
+    双检锁;线程名前缀 lookup-par。
     主进程与每个池 worker 进程各孵一个(模块态每进程一份),不要求关停。
     max_workers 取创建时的旋钮值——生产进程内 IPRADAR_LOOKUP_THREADS 恒定,
     并发上限 = 线程数。"""
-    global _LOOKUP_EXECUTOR
-    if _LOOKUP_EXECUTOR is None:
-        with _LOOKUP_EXECUTOR_LOCK:
-            if _LOOKUP_EXECUTOR is None:
-                _LOOKUP_EXECUTOR = ThreadPoolExecutor(
+    global LOOKUP_EXECUTOR
+    if LOOKUP_EXECUTOR is None:
+        with LOOKUP_EXECUTOR_LOCK:
+            if LOOKUP_EXECUTOR is None:
+                LOOKUP_EXECUTOR = ThreadPoolExecutor(
                     max_workers=max_workers, thread_name_prefix="lookup-par")
-    return _LOOKUP_EXECUTOR
+    return LOOKUP_EXECUTOR
 
 
 def _source_size(source) -> int:
@@ -286,7 +289,7 @@ def _prefetch(ips: list[str], allowed: frozenset[str] | None,
             bins.append(names)
     if not bins:
         return
-    ex = _lookup_executor(threads)
+    ex = lookup_executor(threads)
     futs = [ex.submit(_registry.lookup, ip, allowed_sources=grp)
             for ip in ips for grp in bins]
     for f in futs:
@@ -309,7 +312,7 @@ def _run_in_pool(get, ips: list[str], threads: int,
     try:
         if warmup is not None:
             warmup()
-        ex = _lookup_executor(threads)
+        ex = lookup_executor(threads)
         for ip in ips:
             # 逐个 append(不是一次列表推导):中途 RuntimeError 时已入队的
             # future 还握在手里,except 里才 cancel 得到(N7)。
@@ -380,7 +383,7 @@ def _dedup_lookup(ips: list[str],
         else:
             # #624 自适应:先顺序逐个查、每个计时(perf_counter 只测这一查),
             # 遇到第一个慢地址(≥ PARALLEL_AFTER_S)就把「余下」的一次交给
-            # 线程池;整批都快就永不调 _lookup_executor。顺序段的 _get 抛错
+            # 线程池;整批都快就永不调 lookup_executor。顺序段的 _get 抛错
             # 就地外抛——前面的都已成功,它就是输入序第一个错,与顺序版一致。
             results: list[dict] = []
             split = len(unique)   # 顺序段查到第 split 个(不含);全快 = len

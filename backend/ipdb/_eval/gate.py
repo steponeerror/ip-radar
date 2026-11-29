@@ -2,7 +2,7 @@
 """接入关运行器(Q4 双口径, spec 2026-10-12-eval-loop-hardening-design.md
 §3.1): 一次候选源完整评估, 报告双口径分节显式作答。
 
-「candidate-stratum 自域判别力」与「四层舰队净影响」是两个问题(演示 B
+「candidate-stratum 自域判别力」与「四层净影响」是两个问题(演示 B
 判例, spec §3.1 双口径并报), 各答各节; 交付物 = 分层向量 + verdict 8 态
 透传, 任何层/总都不产单一综合分(F1)。
 
@@ -11,7 +11,7 @@
   __main__→gate 循环, suite.write_model_report 同款纪律)。
 - ② 四层 ON/OFF 两臂: 同一 assets_dir 两次装配(同语料)、同一 run_seed
   (Q14: delta 才是配对读数, 非两独立样本差); 共识层装配后剔除候选键集
-  贡献 —— spec §2.3 装配两场景: gate=排除候选, 月轮=全舰队
+  贡献 —— spec §2.3 装配两场景: gate=排除候选, 月轮=全部源
   (run_readout 不剔, 固有循环语义由月报注记)。选「装配后剔除」而非给
   assemble_four_layers 加 exclude 参数: 共识资产是逐源采样并集, 成员
   归属仅在构建期可知, 按候选键集求交剔除是不动 Phase 1 装配件的最小
@@ -101,7 +101,7 @@ def _strip_candidate(consensus: LayerResult, keyset: set[str]) -> int:
         consensus.members = kept
         consensus.notes.append(
             f"gate scenario: excluded {n} candidate-keyset ips "
-            "(gate=排除候选; monthly=全舰队, spec §2.3)")
+            "(gate=排除候选; monthly=全部源, spec §2.3)")
     return n
 
 
@@ -306,7 +306,7 @@ def _render_md(candidate: str, verdict: dict, metrics: dict, deltas: dict,
         f"- run_seed={run_seed};双臂同一语料资产({assets_root})+ 同一 seed"
         "(Q4/Q14:ON/OFF delta 是配对读数, 不是两独立样本的差)",
         f"- 共识装配两场景(spec §2.3):gate=排除候选(剔除 {excluded_n}/"
-        f"{keyset_n} 候选键集 IP);月轮=全舰队(固有循环语义, 月报注记承载)",
+        f"{keyset_n} 候选键集 IP);月轮=全部源(固有循环语义, 月报注记承载)",
         "- 读数家族(F9 枚举):假设检验族 = 四层命中率 delta ×4"
         "(paired bootstrap+McNemar);描述族 = candidate 自域指标族 + "
         "k 族 delta(k_all/k_nonhoneypot 直方图位移);"
@@ -314,7 +314,7 @@ def _render_md(candidate: str, verdict: dict, metrics: dict, deltas: dict,
         "",
         "## ① candidate-stratum 自域判别力",
         "",
-        "演示 B 判例:candidate-stratum 自域判别力与四层舰队净影响是两个"
+        "演示 B 判例:candidate-stratum 自域判别力与四层净影响是两个"
         "问题,本节只答前者 —— 候选在自域语料上搬动了什么。",
         "",
         f"**Verdict: {verdict['state']}**(8 态透传)",
@@ -328,7 +328,7 @@ def _render_md(candidate: str, verdict: dict, metrics: dict, deltas: dict,
         lines.append(f"| {name} | {m['value']:.4f} | {m['n']} |")
     lines += [
         "",
-        "## ② 四层舰队净影响(ON/OFF 配对 delta)",
+        "## ② 四层净影响(ON/OFF 配对 delta)",
         "",
         "演示 B 判例的另一问:加入候选后,四层各自命中率与 k 族移动了多少"
         "(共识层语料已排除候选自身, 见头部两场景注记)。",
@@ -524,7 +524,7 @@ def _run_gate(candidate: str, reg, out_dir, *, run_seed, assets_dir, benign):
                    "pairing": "same assets + same run_seed (Q14 paired)"},
         "consensus_scenario": {
             "gate": "共识层排除候选(候选键集交集剔除)",
-            "monthly": "全舰队(固有循环语义, run_readout 不剔除)",
+            "monthly": "全部源(固有循环语义, run_readout 不剔除)",
             "excluded_n": excluded,
             "candidate_keyset_n": len(keyset),
             "spec": "§2.3 装配两场景",
