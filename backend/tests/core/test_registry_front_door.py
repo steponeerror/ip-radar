@@ -27,6 +27,7 @@ rebinding = 绕过门)。旧私名 _enabled_sources 等一并列入:重新引入
 不在本扫描面(tests/ 目录不扫)。
 """
 import ast
+import re
 from pathlib import Path
 
 import pytest
@@ -67,6 +68,33 @@ RETIRED = frozenset({"_enabled_sources", "_db_loaded", "_find_source",
                      "_state_lock", "_update_locks", "_update_locks_guard"})
 # 裸名重绑定只盯状态全局:别的模块里局部变量恰好叫 sources 是合法命名
 WATCHED_STATE = frozenset({"_sources", "_disabled", "_PRIVATE", "_strategies"})
+
+# #556 第二轮返工(2026-11-29,判例 = PR #613 CI ops_unit 红):ops/agent-v2
+# 的 bench 脚本把 Python 嵌在 JS 字符串里跑子进程(score.mjs DUMP_URLS_SCRIPT /
+# gen-universe.mjs DUMP_META_SCRIPT 读 _registry._sources),上面的 AST 面
+# 只扫 .py,看不见它——运行时 AttributeError 到 CI 的 ops_unit 档才炸。
+# 补文本字面量面:ops/**/*.mjs|js|sh + deploy/**(排除 node_modules),按
+# 同一份 RETIRED 名单做字面量匹配(_registry\.<私名> / reg\._<私名> /
+# from ipdb._registry import <私名>)。豁免口径与 .py 面一致:无豁免槽,
+# 命中即红(要豁免先改回公开门,判例进本文件 docstring)。
+EMBEDDED_PATTERNS = (
+    re.compile(rf"\b(?:_registry|reg)\.({ '|'.join(sorted(RETIRED, key=len, reverse=True)) })\b"),
+    re.compile(rf"from\s+ipdb\._registry\s+import\s+.*\b({ '|'.join(sorted(RETIRED)) })\b"),
+)
+
+
+def _embedded_script_files():
+    """嵌字面量扫描面:ops/ 下三类脚本 + deploy/ 全文件(排除 node_modules)。"""
+    root = BACKEND.parent
+    files: list[Path] = []
+    for d, patterns in ((root / "ops", ("*.mjs", "*.js", "*.sh")),
+                        (root / "deploy", ("*",))):
+        if not d.exists():
+            continue
+        for pattern in patterns:
+            files += sorted(p for p in d.rglob(pattern)
+                            if p.is_file() and "node_modules" not in p.parts)
+    return files
 
 
 def _production_files():
@@ -205,6 +233,48 @@ def test_no_registry_global_bypass_writes_outside_registry_module():
     assert not offenders, (
         "注册表状态绕过正门直写(#555;q4 审计口径): \n  "
         + "\n  ".join(offenders))
+
+
+def test_no_retired_names_in_embedded_scripts():
+    """嵌字符串里的 Python(ops 脚本/deploy)不得出现注册表私名字面量。
+
+    判例:PR #613 头 eb01e47e/2be25d84 的 ops_unit 档红——
+    add-round.test.mjs:689 撞卡复算起子进程跑 DUMP_META_SCRIPT,里面
+    `for s in _registry._sources:` 报 AttributeError(#556 已把该名搬进
+    Registry 实例),进程内 AST 守卫全绿,CI 跑到 ops 才红。"""
+    offenders = []
+    for path in _embedded_script_files():
+        for lineno, line in enumerate(
+                path.read_text(encoding="utf-8").splitlines(), 1):
+            for pat in EMBEDDED_PATTERNS:
+                m = pat.search(line)
+                if m:
+                    offenders.append(
+                        f"{path.relative_to(BACKEND.parent)}:{lineno} "
+                        f"{m.group(0)}(走公开门)")
+                    break  # 同一行一条足够定位,不重复计(宁少算)
+    assert not offenders, (
+        "嵌脚本私名借道(#556 返工 2;子进程 AttributeError 早一步报):\n  "
+        + "\n  ".join(offenders))
+
+
+def test_embedded_scanner_catches_string_samples():
+    """守卫自检:字符串样本必须命中(含必红样本 _registry._sources),
+    合法形态(公开门)不得误报。"""
+    for sample in (
+        "for s in _registry._sources:\n    pass\n",   # 必红样本(#613 判例原形)
+        "x = reg._disabled\n",
+        "from ipdb._registry import _sources\n",
+    ):
+        assert any(p.search(sample) for p in EMBEDDED_PATTERNS), \
+            f"嵌面守卫漏报: {sample!r}"
+    for sample in (
+        "for s in _registry.sources():\n    pass\n",  # 公开门
+        "from ipdb import _registry\n",               # 导入模块本体合法
+        "reg.lookup('1.2.3.4')\n",
+    ):
+        assert not any(p.search(sample) for p in EMBEDDED_PATTERNS), \
+            f"嵌面守卫误报: {sample!r}"
 
 
 def test_offender_message_works_for_repo_root_scripts_paths():
