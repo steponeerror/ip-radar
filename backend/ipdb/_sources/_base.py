@@ -282,18 +282,39 @@ class SourceBase:
         try:
             result = lookup(r, ip_int, disjoint=d)
         except (lmdb.Error, OSError):
-            # 撞上刚 close 的旧 env:读 ptr 重开重试一次(与 MMDB 时代同模式)
+            # 撞上刚 close 的旧 env:读 ptr 重开重试(与 MMDB 时代同模式)。
+            # #644 竞态防线(修法①,循环上限 2):read_ptr 与 open_env_read
+            # 之间 rebuild 可能提交新纪元并 prune 旧纪元目录(_lmdb.py
+            # rebuild_lmdb 提交尾部 best-effort prune)。open 落空(目录已删)
+            # 或开完再读 ptr 已变(开到死纪元;缓存句柄在 Unix 上仍有效,
+            # 不核会答陈旧记录)都按「重读 ptr、按新纪元重开」处理;两次都
+            # 落空 = 纪元又没了,落回与原「epoch is None」逐位相同的兜底。
+            # 交错证据:tests/source_infra/test_retry_pruned_epoch.py。
+            new_env = None
+            new_flag = False
             epoch = read_ptr(self._lmdb_base)
-            new_env = (open_env_read(
-                self._lmdb_base.parent / f"{self._lmdb_base.name}.{epoch}")
-                if epoch is not None else None)
+            for _ in range(2):
+                if epoch is None:
+                    break
+                try:
+                    new_env = (open_env_read(
+                        self._lmdb_base.parent
+                        / f"{self._lmdb_base.name}.{epoch}"))
+                except (lmdb.Error, OSError):
+                    epoch = read_ptr(self._lmdb_base)   # 目录被 prune:换纪元再试
+                    continue
+                if read_ptr(self._lmdb_base) == epoch:
+                    new_flag = read_disjoint_flag(self._lmdb_base, epoch)
+                    break
+                new_env.close()      # 开到死纪元:关掉,按重读纪元重开
+                new_env = None
+                epoch = read_ptr(self._lmdb_base)
             if new_env is None:
                 # 纪元又没了:与今天逐位相同(_reader=None、_disjoint 不动)——
                 # 写 (None, 槽里现在的 flag),一次写槽。
                 _, cur_d = self._pair4
                 self._set_reader4(None, cur_d)
                 return {}
-            new_flag = read_disjoint_flag(self._lmdb_base, epoch)
             self._set_reader4(new_env, new_flag)
             result = lookup(new_env, ip_int, disjoint=new_flag)
         return self._shape_result(result, ip_version=4)
@@ -308,17 +329,32 @@ class SourceBase:
         try:
             result = lookup(r, ip_int, disjoint=d, ip_version=6)
         except (lmdb.Error, OSError):
-            # 撞上刚 close 的旧 env:读 ptr 重开重试一次(与 v4 同模式)
+            # 撞上刚 close 的旧 env:读 ptr 重开重试(与 v4 同模式;#644
+            # 竞态防线同 v4,注释见 query())。
+            new_env = None
+            new_flag = False
             epoch = read_ptr(self._lmdb6_base)
-            new_env = (open_env_read(
-                self._lmdb6_base.parent / f"{self._lmdb6_base.name}.{epoch}")
-                if epoch is not None else None)
+            for _ in range(2):
+                if epoch is None:
+                    break
+                try:
+                    new_env = (open_env_read(
+                        self._lmdb6_base.parent
+                        / f"{self._lmdb6_base.name}.{epoch}"))
+                except (lmdb.Error, OSError):
+                    epoch = read_ptr(self._lmdb6_base)  # 目录被 prune:换纪元再试
+                    continue
+                if read_ptr(self._lmdb6_base) == epoch:
+                    new_flag = read_disjoint_flag(self._lmdb6_base, epoch)
+                    break
+                new_env.close()      # 开到死纪元:关掉,按重读纪元重开
+                new_env = None
+                epoch = read_ptr(self._lmdb6_base)
             if new_env is None:
                 # 纪元又没了:与今天逐位相同(_reader6=None、_disjoint6 不动)
                 _, cur_d = self._pair6
                 self._set_reader6(None, cur_d)
                 return {}
-            new_flag = read_disjoint_flag(self._lmdb6_base, epoch)
             self._set_reader6(new_env, new_flag)
             result = lookup(new_env, ip_int, disjoint=new_flag, ip_version=6)
         return self._shape_result(result, ip_version=6)
