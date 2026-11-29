@@ -1,27 +1,37 @@
-// round-id-after-lock.test.mjs — 定时轮轮号锁内生成(票 #601)。
+// round-id-after-lock.test.mjs — 定时轮轮号锁内生成(票 #601;返工按评审 M1/M4/S1/S3/S4)。
 // 面:①formatRoundId 形状律 + UTC 钟(钉死 `YYYY-MM-DD-HHMM-<type>`,报告件名换算律
-// 不变;活面与 `date -u` 对钟)②roundIdTaken 只读占用查(盘上镜像件/库 tasks.record 两眼,
-// 桥 _ops_rounds._round_id_taken 同款;查不了=未占不猜)③nextFreeRoundId 撞号重试
-// (被占等下一分钟,3 次仍占=null;now/taken/wait 注入缝零等待)④⑤真进程端到端:
-// ④手触轮占住当前分钟并跑完 → 薄壳链拿到锁后生成新轮号起跑,不重放(票面验收;
-// 变异靶:生成挪回拿锁前 / 占用查拿掉 → 本测红)⑤连续 3 分钟被占 → exit 17 +
-// [round-id-busy](ENVELOPE.md 码表 #601 行)。载具=db-lock.test.mjs 同款 seedWorld
-// faux 面,零网络零花费;④⑤含真实分钟边界等待,是套件里最慢的两条(各 ≤70s/≤150s 帽内)。
-import test from "node:test";
+// 不变;活面与 `date -u` 对钟)+ waitNextMinute 50ms 护栏(S1,桥 _ops_rounds.py:145
+// 同款)②roundIdTaken 只读占用查(盘上镜像件/库 tasks.record 两眼,桥
+// _ops_rounds._round_id_taken 同款;查不了=未占不猜,stderr 留痕)③nextFreeRoundId
+// 撞号重试(被占等下一分钟,3 次仍占=null;now/taken/wait 注入缝零等待)④真进程
+// **持锁形**(返工 M4:替换原「预占即起」形——裸 flock 占住锁 → 薄壳 flock -w 上等 →
+// 等锁期间写当前分钟镜像件(=手触轮在 cron 等锁窗内跑完)→ 断言引擎拿到 ≠ 该分钟;
+// 钉「号是拿锁**之后**算的」,拿锁前生成(查占用保留)的变异本测红)+ 慢桩引擎 1.5s
+// 后独特码退出,钉退出码透传与「等满引擎生命周期再退」⑤真进程弃跑:连续 3 分钟被占
+// → exit 18 + [round-id-busy](ENVELOPE.md 码表 #601 行;首版 17 撞 abort-round.mjs,
+// 返工 M2 改 18)⑥不带模板 + 环境 HELD=1 → 仍走 flock 面起引擎(返工 M1:#583「永远
+// 当代理」不变量)。④⑤独立临时目录与库,test.concurrent 并行(S4);真进程失败路径
+// 杀整条进程组(S3,防 flock/held 再入/空转引擎过继成孤儿)。
+import test, { describe, mock } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawn, execFileSync } from "node:child_process";
 import { DatabaseSync } from "node:sqlite";
-import { seedWorld } from "./helpers/seed-world.mjs";
-import { formatRoundId, roundIdTaken, nextFreeRoundId, ROUND_ID_TYPES } from "../round-id.mjs";
+import { formatRoundId, roundIdTaken, nextFreeRoundId, waitNextMinute, ROUND_ID_TYPES } from "../round-id.mjs";
+import { dbLockPath, DB_LOCK_WAIT_ENV } from "../db-lock.mjs";
 
 const HERE = import.meta.dirname;
-const AGENT = path.resolve(HERE, "..", "..", "pipeline-core");
-const FIXTURES = path.join(AGENT, "fixtures", "pipeline");
-const RUN_HEALTH = path.join(HERE, "..", "run-health.mjs");
 const LOCK_PROXY = path.join(HERE, "..", "lock-proxy.mjs");
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// 失败路径整链清理(S3):薄壳 detached 起组,组杀连 flock/held 再入/引擎一起收,
+// 不留过继孤儿(旧形只 SIGKILL 链首,sleeper 过继活 10⁹ms 握着临时锁)。
+const killTree = (c) => {
+  try { process.kill(-c.pid, "SIGKILL"); } catch { /* 组已死 */ }
+  try { c.kill("SIGKILL"); } catch { /* 已死 */ }
+};
 
 // ── ①形状律 + UTC 钟 ──
 test("①formatRoundId:形状 YYYY-MM-DD-HHMM-<type>(P2-5 律;引擎两入口校验同式),UTC 钟(钉死 Date.UTC 锚点)", () => {
@@ -42,8 +52,39 @@ test("①活面对钟:formatRoundId 与 date -u 同钟同形(跨分钟边界重�
   assert.fail("formatRoundId 与 date -u 不同钟(getUTC* 漂了?)——10 次重试仍不一致");
 });
 
+// ── ①waitNextMinute 50ms 护栏(返工 S1;mock timers 零真等待)──
+test("①waitNextMinute:整点时也至少等 50ms 护栏(桥 _ops_rounds.py:145 +0.05 同款;非整点=到边界+50)", async () => {
+  mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    const MIN = 60_000;
+    const anchor = 1_767_225_600_000; // 任意锚，取 % MIN === 0（整点形）
+    assert.equal(anchor % MIN, 0);
+    const drain = () => new Promise((r) => setImmediate(r)); // tick 后排空微任务，再读旗标
+    // 整点形：延迟 = 60_000 - 0 + 50 = 60050ms（到边界 + 50；首版无护栏 = 60000，
+    // setTimeout 截断可早触发落回同一分钟——本测钉多出的 50ms 在）。
+    let flag0 = { resolved: false };
+    const w0 = waitNextMinute(() => anchor).then(() => { flag0.resolved = true; });
+    mock.timers.tick(60_049);
+    await drain();
+    assert.equal(flag0.resolved, false, "整点差 1ms 不醒（护栏 50ms 在，首版 60000 形本断言红）");
+    mock.timers.tick(1);
+    await drain();
+    assert.equal(flag0.resolved, true, "整点 = 到边界 + 50ms 醒");
+    // 非整点形：延迟 = 60_000 - 1234 + 50 = 58816ms（tick 已累计 60050，与上一形无关）。
+    let flag1 = { resolved: false };
+    const w1 = waitNextMinute(() => anchor + 1234).then(() => { flag1.resolved = true; });
+    mock.timers.tick(58_815);
+    await drain();
+    assert.equal(flag1.resolved, false, "非整点差 1ms 不醒");
+    mock.timers.tick(1);
+    await drain();
+    assert.equal(flag1.resolved, true, "非整点 = 到边界 + 50ms");
+    await Promise.all([w0, w1]);
+  } finally { mock.timers.reset(); }
+});
+
 // ── ②roundIdTaken 只读占用查 ──
-test("②roundIdTaken:盘上镜像件/库 record 两眼;库缺/表缺/record 非法=未占不猜", () => {
+test("②roundIdTaken:盘上镜像件/库 record 两眼;库缺/表缺/record 非法=未占不猜(查不了 stderr 留痕,返工 S2)", () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "v2-roundid-taken-"));
   const opsRoot = path.join(tmp, "ops");
   const dbPath = path.join(tmp, "v2.sqlite");
@@ -65,7 +106,7 @@ test("②roundIdTaken:盘上镜像件/库 record 两眼;库缺/表缺/record 非
     db.prepare("INSERT INTO tasks (record) VALUES (?)").run(JSON.stringify({ input: { roundId: id2 }, startedAt: 1767229620000 }));
     db.close();
     assert.equal(roundIdTaken(id2, { dbPath, opsRoot }), true, "库行含 roundId=占");
-    // 查不了的形态:表缺/库坏=未占不猜(引擎同号复用兜底)
+    // 查不了的形态:表缺/库坏=未占不猜(引擎同号复用兜底)——各留一行 stderr(S2)
     const db2Path = path.join(tmp, "notasks.sqlite");
     const dbBad = new DatabaseSync(db2Path); dbBad.exec("CREATE TABLE other (x TEXT)"); dbBad.close();
     assert.equal(roundIdTaken(id2, { dbPath: db2Path, opsRoot }), false, "表缺=未占不猜");
@@ -105,74 +146,127 @@ test("③nextFreeRoundId:当前分钟被占→等下一分钟换号;连续 3 次
   assert.equal(roll.id, "2026-01-01-0400-health");
 });
 
-// ── ④真进程端到端(票面验收;变异靶):手触轮占住当前 UTC 分钟(盘上镜像件)→ 薄壳链
-//    拿到锁后在锁内生成新轮号起引擎。引擎=桩脚本(录 argv+HELD 标记后即退),不起真
-//    faux 轮——真轮的相位前置工件随轮号目录走(TRIAGE 形须 seedWorld 对号预置),桩面
-//    直接钉「引擎拿到的轮号 ≠ 被占号」这条验收本身,分钟边界滚动天然免疫。──
-test("④手触占住当前分钟 → 薄壳锁内生成新轮号起引擎,引擎拿到的不是被占号", async () => {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "v2-roundid-e2e-"));
-  const docs = path.join(tmp, "docs");
-  const opsRoot = path.join(docs, "ops");
-  const db = path.join(tmp, "s.sqlite");
-  const id0 = formatRoundId("health"); // 薄壳锁内的首候选=当前 UTC 分钟(先占住它)
+// ── ⑥真进程(#601 返工 M1):不带模板 + 环境 HELD=1 → 仍走 flock 面起引擎。
+//    钉 #583「永远当代理」不变量:首版 heldDirect 不看模板,误在 HELD=1 环境里起会
+//    静默 exit 0、不起引擎(seenFile 缺)——本测红;修后 flock 直包引擎、重打 HELD=1。──
+test("⑥不带模板 + 环境 HELD=1:薄壳仍当代理走 flock 面起引擎(#583 不变量,返工 M1)", async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "v2-roundid-notmpl-"));
+  const docs = path.join(tmp, "docs"); // DOCS_ROOT 指沙箱:库/锁文件落 tmp,不触仓内 docs
+  const seenFile = path.join(tmp, "engine-seen.json");
+  const stub = path.join(tmp, "stub-engine.mjs");
   try {
-    fs.mkdirSync(path.join(opsRoot, "rounds", id0), { recursive: true });
-    fs.writeFileSync(path.join(opsRoot, "rounds", id0, "state.json"), "{}\n"); // 手触轮终态镜像件=占用第一眼
-    assert.equal(roundIdTaken(id0, { dbPath: db, opsRoot }), true, "前置:当前分钟轮号已占");
-    // 引擎桩:录「薄壳递来的 argv(首位=锁内生成的轮号,次位=seenFile,余=原引擎参数)
-    // + HELD 标记」后即退 0
-    const seenFile = path.join(tmp, "engine-seen.json");
-    const stub = path.join(tmp, "stub-engine.mjs");
+    // 桩:录 argv + HELD 标记后即退(无模板路径引擎首位置参=原 argv 首位,无轮号插入)
     fs.writeFileSync(stub, `import fs from "node:fs";
-const [, , roundId, seenFileArg, ...rest] = process.argv;
-fs.writeFileSync(seenFileArg, JSON.stringify({ roundId, argv: rest, held: process.env.OPS_V2_DB_LOCK_HELD ?? null }));
+fs.writeFileSync(process.env.STUB_SEEN_FILE, JSON.stringify({ argv: process.argv.slice(2), held: process.env.OPS_V2_DB_LOCK_HELD ?? null }));
 `);
-    const env = { ...process.env, DOCS_ROOT: docs };
     const p = await new Promise((resolve) => {
-      const c = spawn("node", [LOCK_PROXY, "--round-id-template", "health", stub, seenFile, "--db", db], { env, cwd: path.resolve(HERE, "..", "..") });
+      const c = spawn("node", [LOCK_PROXY, stub, seenFile], {
+        env: { ...process.env, DOCS_ROOT: docs, OPS_V2_DB_LOCK_HELD: "1", STUB_SEEN_FILE: seenFile },
+        cwd: path.resolve(HERE, "..", ".."),
+      });
       let err = "";
       c.stderr.on("data", (d) => (err += d));
       c.on("close", (code) => resolve({ code, err }));
     });
-    assert.equal(p.code, 0, `薄壳链应零码收(引擎桩退出码透传):\n${p.err}`);
-    const seen = JSON.parse(fs.readFileSync(seenFile, "utf8"));
-    assert.equal(seen.held, "1", "引擎桩在 flock 链内被起(HELD=1)=轮号确是锁内生成");
-    const roundId = seen.roundId;
-    assert.notEqual(roundId, id0, "引擎拿到的是新轮号,不是被占的手触号(变异靶:拿锁前生成/占用查拿掉→roundId==id0 本断言红)");
-    assert.match(roundId, /^\d{4}-\d{2}-\d{2}-\d{4}-health$/, "新轮号形状律不变");
+    assert.equal(p.code, 0, `薄壳链应零码收(引擎经 flock 面起):\n${p.err}`);
+    const seen = JSON.parse(fs.readFileSync(seenFile, "utf8")); // 首版变异形:不起引擎,本行抛 ENOENT 红
+    assert.equal(seen.held, "1", "引擎在 flock 链内被起(spawnFlock 重打 HELD=1)");
+    assert.deepEqual(seen.argv, [seenFile], "无模板:引擎 argv 原样透传,不插轮号(#583 形)");
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 });
 
-// ── ⑤真进程弃跑:连续 3 个候选分钟都被占(盘上镜像件预占)→ exit 17 + [round-id-busy]。
-//    预占 t0..t4 五个分钟位:t0..t2 供三次撞号,t3/t4 是「测试算位与薄壳首候选跨了分钟
-//    边界」的缓冲(边界滚动后候选后移,占用仍在场,弃跑结论不变)。真等待 ≤2 个分钟边界。
-test("⑤连续 3 次候选被占:薄壳 exit 17,stderr [round-id-busy] 留痕,引擎不起", async () => {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "v2-roundid-busy-"));
-  const docs = path.join(tmp, "docs");
-  const opsRoot = path.join(docs, "ops");
-  try {
-    const base = Date.now();
-    const base0 = base - (base % 60_000); // 对齐当前 UTC 分钟(=薄壳首候选)
-    for (let k = 0; k < 5; k++) {
-      const id = formatRoundId("health", new Date(base0 + k * 60_000));
-      fs.mkdirSync(path.join(opsRoot, "rounds", id), { recursive: true });
-      fs.writeFileSync(path.join(opsRoot, "rounds", id, "state.json"), "{}\n");
-    }
-    const p = await new Promise((resolve) => {
-      // 引擎给空转脚本:弃跑路径绝不应起引擎——若起了会挂住,靠断言 exit 17 兜底
-      const sleeper = path.join(tmp, "sleeper.mjs");
-      fs.writeFileSync(sleeper, "setTimeout(() => {}, 10 ** 9);\n");
-      const c = spawn("node", [LOCK_PROXY, "--round-id-template", "health", sleeper], {
-        env: { ...process.env, DOCS_ROOT: docs }, cwd: path.resolve(HERE, "..", ".."),
+// ── ④⑤ 真进程端到端(独立临时目录与库,并行跑;返工 S4)──
+describe("④⑤真进程端到端(并行;独立沙箱互不共享库与锁)", { concurrency: 2 }, () => {
+  // ④(返工 M4 持锁形):裸 flock 占住库锁 → 起薄壳(flock -w 20 上等)→ 约 1 秒后写
+  // **当前分钟**轮号镜像件(=手触轮在 cron 等锁窗内跑完落痕)→ 断言引擎拿到的号 ≠ 它。
+  // 拿锁前生成(查占用保留)的变异:链首起步即算号=手触同分钟 → 引擎拿到被占号 → 红;
+  // 正确实现拿锁后才算 → 占用已在场 → 等下一分钟 → 绿(分钟边界恰在写痕与算号之间滚过
+  // 时变异仍红、正确仍绿,两形不受边界影响)。桩引擎录 argv 后 1.5 秒以独特码 3 退出:
+  // 钉退出码透传(首版只测 0 码)与「等满引擎生命周期再退」。
+  test("④持锁形:等锁期间手触轮落痕当前分钟 → 锁内生成拿到新号;慢桩 1.5s 后退,退出码透传", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "v2-roundid-e2e-"));
+    const docs = path.join(tmp, "docs");
+    const opsRoot = path.join(docs, "ops");
+    const db = path.join(tmp, "s.sqlite");
+    const seenFile = path.join(tmp, "engine-seen.json");
+    const stub = path.join(tmp, "stub-engine.mjs");
+    const holder = spawn("flock", [dbLockPath(db), "sleep", "3"]); // 裸 flock 持锁 3s(db-lock.test 同款夹具)
+    let p = null;
+    let child = null;
+    const t0 = Date.now();
+    try {
+      await sleep(400); // 持锁人拿稳
+      fs.writeFileSync(stub, `import fs from "node:fs";
+const [, , roundId, seenFileArg, ...rest] = process.argv;
+fs.writeFileSync(seenFileArg, JSON.stringify({ roundId, argv: rest, held: process.env.OPS_V2_DB_LOCK_HELD ?? null }));
+setTimeout(() => process.exit(3), 1500); // 慢桩:活满 1.5s 再退(独特码 3,透传面钉住)
+`);
+      child = spawn("node", [LOCK_PROXY, "--round-id-template", "health", stub, seenFile, "--db", db], {
+        env: { ...process.env, DOCS_ROOT: docs, [DB_LOCK_WAIT_ENV]: "20" },
+        cwd: path.resolve(HERE, "..", ".."),
+        detached: true, // 组首:失败路径组杀(S3)
       });
-      let err = "", out = "";
-      c.stdout.on("data", (d) => (out += d));
-      c.stderr.on("data", (d) => (err += d));
-      const cap = setTimeout(() => c.kill("SIGKILL"), 240_000); // 4 分钟帽:两个真分钟边界+余量
-      c.on("close", (code, signal) => { clearTimeout(cap); resolve({ code, signal, err, out }); });
-    });
-    assert.equal(p.code, 17, `连续被占应 exit 17(ENVELOPE 码表 #601 行),实得 ${p.code}:\n${p.err}`);
-    assert.match(p.err, /\[round-id-busy\]/, "弃跑 stderr 留痕(cron 日志面)");
-    assert.equal(p.out.trim(), "", "弃跑 stdout 零信封(拒跑发生在轮次开始前,同 16 族)");
-  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+      await sleep(1000); // 薄壳已在 flock -w 上等锁(=cron 等锁窗)
+      const handId = formatRoundId("health"); // 手触轮跑完落痕:当前分钟
+      fs.mkdirSync(path.join(opsRoot, "rounds", handId), { recursive: true });
+      fs.writeFileSync(path.join(opsRoot, "rounds", handId, "state.json"), "{}\n");
+      assert.equal(roundIdTaken(handId, { dbPath: db, opsRoot }), true, "前置:手触轮镜像件已落=当前分钟已占");
+      p = await new Promise((resolve) => {
+        let err = "";
+        child.stderr.on("data", (d) => (err += d));
+        const cap = setTimeout(() => killTree(child), 60_000);
+        child.on("close", (code, signal) => { clearTimeout(cap); resolve({ code, signal, err }); });
+      });
+      const wallS = (Date.now() - t0) / 1000;
+      const seen = JSON.parse(fs.readFileSync(seenFile, "utf8")); // 变异形(拿锁前生成)→ roundId==handId,下行红
+      assert.equal(seen.held, "1", "引擎桩在 flock 链内被起(HELD=1)=轮号确是锁内生成");
+      assert.notEqual(seen.roundId, handId, `引擎拿到的是新轮号,不是等锁窗内落痕的手触号(返工 M4 变异靶:拿锁前生成+查占用保留→roundId==handId 本断言红;实得 ${seen.roundId})`);
+      assert.match(seen.roundId, /^\d{4}-\d{2}-\d{2}-\d{4}-health$/, "新轮号形状律不变");
+      assert.equal(p.code, 3, `慢桩退出码 3 应原样透传(返工 M4;首版只测 0 码),实得 ${p.code}:\n${p.err}`);
+      assert.ok(wallS >= 1.5, `链路应等满引擎生命周期再退(慢桩 1.5s;实耗 ${wallS.toFixed(2)}s)`);
+    } finally {
+      if (p === null && child) killTree(child); // 断言中途抛出:整链收掉,不留过继孤儿(S3)
+      holder.kill("SIGKILL");
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  // ⑤真进程弃跑:连续 3 个候选分钟都被占(盘上镜像件预占)→ exit 18 + [round-id-busy]。
+  // 预占 t0..t4 五个分钟位:t0..t2 供三次撞号,t3/t4 是「测试算位与薄壳首候选跨了分钟
+  // 边界」的缓冲(边界滚动后候选后移,占用仍在场,弃跑结论不变)。真等待 ≤2 个分钟边界。
+  test("⑤连续 3 次候选被占:薄壳 exit 18,stderr [round-id-busy] 留痕,引擎不起", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "v2-roundid-busy-"));
+    const docs = path.join(tmp, "docs");
+    const opsRoot = path.join(docs, "ops");
+    let child = null;
+    let p = null;
+    try {
+      const base = Date.now();
+      const base0 = base - (base % 60_000); // 对齐当前 UTC 分钟(=薄壳首候选)
+      for (let k = 0; k < 5; k++) {
+        const id = formatRoundId("health", new Date(base0 + k * 60_000));
+        fs.mkdirSync(path.join(opsRoot, "rounds", id), { recursive: true });
+        fs.writeFileSync(path.join(opsRoot, "rounds", id, "state.json"), "{}\n");
+      }
+      // 引擎给空转脚本:弃跑路径绝不应起引擎——若起了会挂住,靠断言 exit 18 兼底
+      fs.writeFileSync(path.join(tmp, "sleeper.mjs"), "setTimeout(() => {}, 120_000);\n"); // 120s 自燃(S3 双保险:组杀漏网也不拖 10⁹ms)
+      child = spawn("node", [LOCK_PROXY, "--round-id-template", "health", path.join(tmp, "sleeper.mjs")], {
+        env: { ...process.env, DOCS_ROOT: docs }, cwd: path.resolve(HERE, "..", ".."),
+        detached: true, // 组首:失败路径组杀(S3)
+      });
+      p = await new Promise((resolve) => {
+        let err = "", out = "";
+        child.stdout.on("data", (d) => (out += d));
+        child.stderr.on("data", (d) => (err += d));
+        const cap = setTimeout(() => killTree(child), 240_000); // 4 分钟帽:两个真分钟边界+余量
+        child.on("close", (code, signal) => { clearTimeout(cap); resolve({ code, signal, err, out }); });
+      });
+      assert.equal(p.code, 18, `连续被占应 exit 18(ENVELOPE 码表 #601 行;返工 M2 自 17 改 18),实得 ${p.code}:\n${p.err}`);
+      assert.match(p.err, /\[round-id-busy\]/, "弃跑 stderr 留痕(cron 日志面)");
+      assert.equal(p.out.trim(), "", "弃跑 stdout 零信封(拒跑发生在轮次开始前,同 16 族)");
+    } finally {
+      if (p === null && child) killTree(child); // 断言中途抛出:整链收掉(S3)
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
 });

@@ -4,7 +4,8 @@
 // `date -u` 算好轮号,而锁只挡「同时跑」不挡「先后」——手触轮落在定时那一分钟里、又在
 // 等锁窗口内跑完后,cron 拿到锁用同号起引擎=重放手触结果(#601 票面)。修法=轮号挪到
 // 拿到 flock 之后、起引擎之前生成(薄壳 lock-proxy.mjs 的 held 分支调本模块),生成时
-// 只读查一次占用,被占等下一分钟重试,3 次仍被占 exit 17(ENVELOPE.md 码表 #601 行)。
+// 只读查一次占用,被占等下一分钟重试,3 次仍被占 exit 18(ENVELOPE.md 码表 #601 行;
+// 首版 17 撞 abort-round.mjs 的 round_not_found,返工 M2 改 18)。
 // 薄壳依赖闭集(#583):本模块只许 import db-path.mjs 与 node: 内置,不背引擎面。
 //
 // 轮号形状律(P2-5,run-health.mjs:33 / run-discover.mjs:75 校验同式):`YYYY-MM-DD-HHMM-<type>`,
@@ -34,34 +35,44 @@ export const opsRootOf = (env = process.env) => path.join(env.DOCS_ROOT ?? path.
 // 轮号占用查(只读;桥 backend/ipdb/_ops_rounds.py:_round_id_taken 同款两眼):
 // ①盘上镜像件 rounds/<轮号>/state.json 在;②新引擎库 tasks.record 含 `"roundId":"<id>"`
 // 子串(live 或终态——先后复用两种情形,#601 票面)。查不了的形态(库缺/打不开/表缺)
-// = 当未占,不猜——引擎侧同号 prior 任务复用仍是最后兜底。轮号字符集=数字/横杠/字母,
-// LIKE 通配符不出现(桥注释同律)。
+// = 当未占,不猜——引擎侧同号 prior 任务复用仍是最后兜底;但按哲学②(无证据≠清白),
+// 查不了要留一行 stderr(#601 返工 S2:cron 日志可见「其实没查」,不再静默)。轮号字符集=
+// 数字/横杠/字母,LIKE 通配符不出现(桥注释同律)。
 export function roundIdTaken(roundId, { dbPath, opsRoot } = {}) {
   const root = opsRoot ?? opsRootOf();
-  if (fs.existsSync(path.join(root, "rounds", roundId, "state.json"))) return true;
-  if (!dbPath || !fs.existsSync(dbPath)) return false; // 库缺席:首个引擎还没建库,无从查起
+  try {
+    if (fs.statSync(path.join(root, "rounds", roundId, "state.json")).isFile()) return true;
+  } catch (e) {
+    if (e.code !== "ENOENT") process.stderr.write(`[round-id] 盘眼查不了(${e.code ?? e.message}),按未占\n`); // 返工 S2:留痕不猜(ENOENT=正常无件,不噪)
+  }
+  if (!dbPath || !fs.existsSync(dbPath)) return false; // 库缺席:首个引擎还没建库,无从查起(正常形,不留痕)
   let db;
   try {
     db = new DatabaseSync(`${pathToFileURL(dbPath).href}?mode=ro`); // 只读打开不与写方抢锁(db-lock.liveTasksReport 同判例,node 22.23 实测)
-  } catch {
-    return false; // 打不开(被写方锁死等):不猜
+  } catch (e) {
+    process.stderr.write(`[round-id] 库眼查不了(${e.message}),按未占\n`); // 返工 S2:打不开(被写方锁死等):留痕不猜
+    return false;
   }
   try {
     return db.prepare("SELECT 1 FROM tasks WHERE record LIKE ? LIMIT 1").get(`%"roundId":"${roundId}"%`) !== undefined;
-  } catch {
-    return false; // 表缺席等 schema 面:不猜
+  } catch (e) {
+    process.stderr.write(`[round-id] 库眼查不了(${e.message}),按未占\n`); // 返工 S2:表缺席等 schema 面:留痕不猜
+    return false;
   } finally {
     try { db.close(); } catch { /* 已关 */ }
   }
 }
 
-// 等到下一 UTC 分钟边界(waitNextMinute 注入缝:单测罐装零等待)。
-function waitNextMinute() {
-  return new Promise((resolve) => setTimeout(resolve, 60_000 - (Date.now() % 60_000)));
+// 等到下一 UTC 分钟边界(waitNextMinute 注入缝:单测罐装零等待;now 缝供护栏单测)。
+// +50ms 护栏(返工 S1):整点时 60_000 - 0 = 0ms,setTimeout 截断还可能早 ~1ms 触发
+// → 重试落回同一分钟、同号再「被占」白耗一次尝试;桥同款函数带护栏
+// (backend/ipdb/_ops_rounds.py:145 `+ 0.05`),JS 这份首版漏了,补齐对齐。
+export function waitNextMinute(now = Date.now) {
+  return new Promise((resolve) => setTimeout(resolve, 60_000 - (now() % 60_000) + 50));
 }
 
 // 撞号重试(#601 裁决 2):从当前时刻起至多 maxAttempts=3 次生成,被占等下一分钟再生成
-// (分钟边界重试后轮号必变,轮号=UTC 分钟戳);3 次全占返回 null(薄壳换 exit 17 弃跑,
+// (分钟边界重试后轮号必变,轮号=UTC 分钟戳);3 次全占返回 null(薄壳换 exit 18 弃跑,
 // cron 日志留痕下窗自愈)。now/taken/wait 均注入缝:单测冻结时钟、罐装占用与零等待。
 //   返回 "<轮号>" | null
 export async function nextFreeRoundId({ type, dbPath, opsRoot, now = Date.now, taken = roundIdTaken, wait = waitNextMinute, maxAttempts = 3 }) {

@@ -14,12 +14,15 @@
 //   例:node lock-proxy.mjs --round-id-template health ops/agent-v2/run-health.mjs
 // 行为全走 db-lock.mjs withDbLock 现有逻辑,不复制:锁冲突 = stderr 一句话 + 退出 16、
 // stdout 零信封;flock 起不来/锁文件打不开 = 退出 3;业务退出码透传;信号死对本进程
-// 重拉同信号(spawnFlock close 面)。薄壳自身不装信号处理器、不读 HELD 标记——永远当代理。
+// 重拉同信号(spawnFlock close 面)。薄壳自身不装信号处理器;不带模板时永远当代理
+// (不读 HELD 标记——#583 判例:误在 HELD=1 环境里起也照走锁面,#601 返工 M1 把
+// held 判别收回模板路径,钉住这条不变量);带模板时凭 spawnFlock 打的 HELD 标记判别
+// held 再入。
 //
 // 锁内轮号生成(#601):带 --round-id-template 时,flock 包装的不是引擎而是本薄壳的
 // held 再入(spawnFlock 给 flock 子进程打 HELD=1 标记,withDbLock held 分支调本文件的
 // heldRoundId)——此时锁已在手,才调 round-id.nextFreeRoundId 生成轮号(只读查占用,
-// 被占等下一分钟重试,3 次仍被占 exit 17 + stderr [round-id-busy],ENVELOPE.md 码表
+// 被占等下一分钟重试,3 次仍被占 exit 18 + stderr [round-id-busy],ENVELOPE.md 码表
 // #601 行),再把轮号插到引擎 argv 首位(两入口的第一位置参数;run-discover 的 --model
 // 保持在后)起引擎并等它退出透传退出码。cron 脚本从此不再提前算轮号——锁只挡「同时跑」
 // 不挡「先后」,拿锁前算好的号会重放同分钟先跑完的手触轮(#601 票面)。轮号形状
@@ -35,9 +38,11 @@ import { withDbLock, DB_LOCK_HELD_ENV } from "./db-lock.mjs";
 import { resolveDbPath, ROOT } from "./db-path.mjs";
 import { nextFreeRoundId, opsRootOf, ROUND_ID_TYPES } from "./round-id.mjs";
 
-// #601 专用退出码:锁内生成轮号连续 3 次被占(ENVELOPE.md 码表 #601 行;16=锁冲突
-// 已被 #579 占用,17 顺延且与业务码 0/1/2/3 零交集,flock -E 16 同款分离律)。
-const EXIT_ROUND_ID_BUSY = 17;
+// #601 专用退出码:锁内生成轮号连续 3 次被占(ENVELOPE.md 码表 #601 行;#601 首版取
+// 17,返工 M2 改 18——17 已被 abort-round.mjs:68 占用(「没找到该轮号的任务」,#558
+// 第二轮 S3),同一薄壳家族不许一个码两个意思,而码表是冻结面;16=锁冲突 #579,18
+// 与业务码 0/1/2/3 零交集,flock -E 16 同款分离律)。
+const EXIT_ROUND_ID_BUSY = 18;
 
 const usage = () => `用法:node ${process.argv[1]} [--round-id-template health|discover] <引擎脚本路径> [参数…](例:node lock-proxy.mjs ops/agent-v2/run-health.mjs <roundId>)`;
 
@@ -45,7 +50,7 @@ const usage = () => `用法:node ${process.argv[1]} [--round-id-template health|
 // flock 进程持有到本进程退出,故必须等满引擎生命周期再退,不许 fire-and-forget 释锁);
 // env 重新打 HELD=1 标记(与 spawnFlock 同律:标记只活一代,由直接持锁面各自打)。
 async function heldRoundId({ template, engineScript, engineArgs, dbPath, env }) {
-  // 撞号重试(裁决 2):被占等下一分钟,3 次仍占=exit 17 弃跑,stderr 留痕 cron 日志。
+  // 撞号重试(裁决 2):被占等下一分钟,3 次仍占=exit 18 弃跑,stderr 留痕 cron 日志。
   const roundId = await nextFreeRoundId({ type: template, dbPath, opsRoot: opsRootOf(env) });
   if (roundId === null) {
     process.stderr.write(`[round-id-busy] 轮号连续 3 次被占(UTC 分钟戳撞号,type=${template}),弃跑下窗自愈\n`);
@@ -88,11 +93,13 @@ if (!process.exitCode && !engineScript) {
   // 推导链(db-lock.mjs dbPathFromArgv 同语义;锁和库不许漂)。
   const i = engineArgs.indexOf("--db");
   const dbPath = (i >= 0 ? engineArgs[i + 1] : undefined) ?? resolveDbPath();
-  // held 再入判别(#601,下标读法读点 2/2):flock 子进程带 HELD=1(spawnFlock 打)=本进程
-  // 是锁内生成代,env 直传(withDbLock held 分支先摘 process.env 上的标记再调 run(),
-  // runEngine 给引擎子进程重新打标记);否则链首代理面(env 传副本摘标记,不触
-  // process.env——误在 HELD=1 环境里起也照走锁面,#583 原判例)。
-  const heldDirect = process.env[DB_LOCK_HELD_ENV] === "1";
+  // held 再入判别(#601,下标读法读点 2/2):**只在带模板路径**认 flock 子进程带来的
+  // HELD=1(spawnFlock 打)=本进程是锁内生成代,env 直传(withDbLock held 分支先摘
+  // process.env 上的标记再调 run(),runEngine 给引擎子进程重新打标记);否则链首代理面
+  // (env 传副本摘标记,不触 process.env——误在 HELD=1 环境里起也照走锁面,#583 原判例;
+  // #601 首版没限定模板路径,返工 M1 收回:不带模板 + 环境 Held=1 会静默 exit 0 不起引擎,
+  // 是最坏的失败形态,测试⑥钉住)。
+  const heldDirect = roundIdTemplate !== null && process.env[DB_LOCK_HELD_ENV] === "1";
   const env = heldDirect ? process.env : { ...process.env };
   if (!heldDirect) delete env[DB_LOCK_HELD_ENV];
   // flock 重放面(#601):带模板时包装本薄壳的 held 再入(--round-id-template 原样带上,
