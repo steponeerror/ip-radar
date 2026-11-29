@@ -929,13 +929,34 @@ def test_new_format_spill_batching_keeps_same_start_pair(
         scan_env_new_format, monkeypatch):
     """D.2 spill 路径:攒批阈值调小(_SPILL_COMMIT_EVERY=1,每条 INSERT
     即 commit)下同起点两条仍都在、单元证据不丢——spill 批内落盘边界
-    不吃记录。"""
+    不吃记录。「攒批」真可观测(#617 评审建议 3):第一个单元出队后用
+    第二个 sqlite 连接看 spill 文件——扫描连接的已提交行数 > 0(阈值=1
+    才成立),再经第二连接插入一条夹具里没有的 abuseipdb 1.0.0.128/25
+    网段记录(raw 复用已落盘行),继续迭代后该行落成自己的单元:第二
+    连接已提交的行被扫描器读回,单连接下攒批不可见的问题两面都钉住。"""
     import ipdb._scan as scan_mod
+    import sqlite3
     monkeypatch.setattr(scan_mod, "_SPILL_COMMIT_EVERY", 1)
     with open_unit_scanner(sources=scan_env_new_format["insts"],
                            asof=ASOF) as sc:
-        units = _collect(sc)
+        it = iter(sc)
+        first = next(it)
+        conn = sqlite3.connect(str(sc._spill_path))
+        try:
+            assert conn.execute(
+                "SELECT COUNT(*) FROM cidr").fetchone()[0] > 0
+            (raw,) = conn.execute(
+                "SELECT raw FROM cidr WHERE source='abuseipdb' AND family=4 "
+                "LIMIT 1").fetchone()
+            conn.execute("INSERT OR REPLACE INTO cidr VALUES (?,?,?,?,?)",
+                         ("abuseipdb", 4, "01000080", "010000ff", raw))
+            conn.commit()
+        finally:
+            conn.close()
+        units = {u.ip: u for u in it}
+        units[first.ip] = first
     oracle = scan_env_new_format["oracle"]["1.0.0.0"]
     for uip in ("1.0.0.0/24", "1.0.0.0/16"):
         assert orjson.dumps(units[uip].result.to_dict()) == \
             orjson.dumps(oracle), uip
+    assert "1.0.0.128/25" in units           # 只可能来自第二连接的插入
