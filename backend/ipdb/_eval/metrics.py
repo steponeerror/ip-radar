@@ -171,9 +171,19 @@ def compute_other_distribution(source, rng=None) -> dict[str, int]:
         res = source.query(ip)
         ctype = None
         if isinstance(res, list):
+            # 步 2 返工 5:载荷两态(#575)——元素是证据 dict,或多证据
+            # 源的「证据 dict 列表」;平铺一层再取类型(与
+            # _registry._expand_payloads 同义),否则嵌套新格式库上类型
+            # 全记成 "blacklist",other% 静默算错。
             for item in res:
-                ctype = item.get("classification_type") if isinstance(item, dict) else None
-                if ctype: break
+                evs = item if isinstance(item, list) else [item]
+                for ev in evs:
+                    ctype = (ev.get("classification_type")
+                             if isinstance(ev, dict) else None)
+                    if ctype:
+                        break
+                if ctype:
+                    break
         elif isinstance(res, dict):
             ctype = res.get("classification_type")
         counts[ctype or "blacklist"] = counts.get(ctype or "blacklist", 0) + 1

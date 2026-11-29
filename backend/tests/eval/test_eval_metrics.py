@@ -287,3 +287,30 @@ def test_other_distribution_missing_source_empty():
     class _Bare:
         pass
     assert compute_other_distribution(_Bare()) == {}
+
+
+def test_other_distribution_new_format_nested_payloads(tmp_path):
+    """步 2 返工 5(评审,读码结论先复现红):新格式嵌套库上
+    source.query(ip) 回「记录列表、每元素 = 一个载荷」,而多证据源的
+    载荷本身是证据列表——逐元素 .get("classification_type") 会把类型
+    全记成 "blacklist",单源评测 other% 静默算错。改后平铺一层再取
+    (与 _registry._expand_payloads 同义)。"""
+    import random as _random
+    from ipdb import _registry
+    from ipdb._eval.metrics import compute_other_distribution
+    from ipdb._sources._lmdb import rebuild_lmdb
+
+    proto = {s.name: type(s) for s in _registry._sources}
+    inst = proto["abuseipdb"](tmp_path)
+    (tmp_path / "abuseipdb.txt").write_text("1.0.0.5\n1.0.0.99\n")
+    rebuild_lmdb(iter([
+        ("1.0.0.0/20", [{"classification_type": "abuse-reports",
+                         "verdict": "malicious", "reliability": 0.9}]),
+        ("1.0.0.5", [{"classification_type": "abuse-reports",
+                      "verdict": "malicious", "reliability": 0.99}]),
+        ("1.0.0.99", [{"classification_type": "abuse-reports",
+                       "verdict": "malicious", "reliability": 0.99}]),
+    ]), inst._lmdb_base, reader_setter=lambda e: None)
+    inst.load()
+    counts = compute_other_distribution(inst, rng=_random.Random(7))
+    assert counts == {"abuse-reports": 2}

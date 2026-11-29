@@ -12,6 +12,8 @@
 - 点名单源时输出里只有这一个源的数据行,其余源零行(不被重建);
 - 同起点碰撞(同 start 异 prefixlen)→ SAME_START_GROUPS 信息行 + 退出码 0
   (#575 步 2:新键格式下同起点异长各占一键,是常态不是违例);
+- 某个源 rebuild() 抛错 → ERROR 行 + 退出码 2(步 2 返工:审到一半炸了
+  不是信息,不能静默 0 放行);
 - 不给 `--sources` 时全部登记源都出现在输出里(缺省行为不变)。
 """
 import os
@@ -48,6 +50,20 @@ def _data_lines(out: str) -> list[str]:
             if l.strip()
             and not l.startswith(("auditing", "--- summary", "ERROR:"))
             and not l.startswith("    ")]
+
+
+def test_rebuild_error_rc2(tmp_path):
+    """步 2 返工(评审必改 1):某个源的 rebuild() 抛错 → ERROR 行 + rc 2。
+    同起点组仍是信息性 rc0,但「审到一半炸了」不能静默放行——接入关把
+    非 0 当红。制造方式:原始文件路径是个目录,rebuild() 打开时抛
+    IsADirectoryError(exists() 为真,不走 SKIPPED 档)。"""
+    d = tmp_path / _PLAIN_FILE
+    d.mkdir()
+    r = _run(tmp_path, "--sources", _PLAIN_SOURCE)
+    assert r.returncode == 2
+    assert "ERROR" in r.stdout
+    assert "IsADirectoryError" in r.stdout
+    assert f"{_PLAIN_SOURCE}: ERROR" in r.stdout
 
 
 def test_sources_unknown_or_disabled_error_rc2(tmp_path):

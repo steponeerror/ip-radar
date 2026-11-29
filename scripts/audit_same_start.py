@@ -207,7 +207,11 @@ def main() -> int:
     print(f"--- summary: {len(audited)} enabled sources, "
           f"informational census (#575 step 2): same-start groups listed "
           f"above, {errors} errored")
-    return 0
+    # 步 2 返工(评审必改 1):同起点组是信息性,不再影响退出码;但
+    # 「审到一半 rebuild 抛错」不是信息——接入关(ops add-round)把任何
+    # 非 0 当红,静默 0 会把半途而废的盘点当合格放行。报错 → rc 2,
+    # 与「配置错误」同档(都是审不了,不是审出了碰撞)。
+    return 2 if errors else 0
 
 
 if __name__ == "__main__":

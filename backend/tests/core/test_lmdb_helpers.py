@@ -222,8 +222,8 @@ def test_rebuild_build_query_and_sidecars(tmp_path):
     assert epoch == 1
     assert count_path(base).read_text() == "2"
     assert cov_path(base).read_text() == "512"
-    assert lookup(holder["env"], 0x01000001)[0]["cc"]  # #575 步 2:[0]=载荷 == "AU"
-    assert lookup(holder["env"], 0x09090909)[0]["cc"]  # #575 步 2:[0]=载荷 == "US"
+    assert lookup(holder["env"], 0x01000001)[0]["cc"] == "AU"  # 步 2 返工:断言加回值
+    assert lookup(holder["env"], 0x09090909)[0]["cc"] == "US"
     holder["env"].close()
 
 
