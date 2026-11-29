@@ -1,4 +1,7 @@
 """Tests for typed internal model dataclasses and serialization."""
+import itertools
+import math
+
 from ipdb import _logodds as _lo
 from ipdb._types import (
     AssetStatement, SourceAttribution, MergedField, ClassificationAssessment,
@@ -300,9 +303,11 @@ class TestThreatSummaryFusion:
 
 
 class TestThreatSummaryFirstHandSourceCount:
-    """first_hand_source_count(#521 出海数字统一):指控组里去
-    DERIVED_SOURCES 后的第一手指控源数。期望值手算钉死,变异:
-    把 DERIVED_SOURCES 过滤去掉 → derived 计入 → 用例红。"""
+    """first_hand_source_count(#521;#576 返工起与印证旗同一条流水线,
+    2026-11-29 主会话裁):逐 detected 指控组 first_hand_votes
+    (accuser_pool → dedup_lineage → 非派生且系数 > 0)后取源名并集
+    计数。期望值手算钉死,变异:把 threat_summary 改回不调
+    first_hand_votes(直接数非派生源)→ 本组用例与属性用例红。"""
 
     def test_two_first_hand_plus_one_derived_counts_two(self):
         g = _ca("scanner", "malicious", 90, [
@@ -340,11 +345,10 @@ class TestThreatSummaryFirstHandSourceCount:
         assert t["first_hand_source_count"] == 1
 
     def test_declared_republisher_chain_counts_once(self):
-        """#576 新裁决(2026-11-28 主人授权代裁,取代 #521 旧口径「声明
-        转载的非派生源各算一票」):emerging_threats 声明转载 spamhaus,
-        同一条转载链只算一票 —— 与印证旗同底,不再出现「2源」而旗
-        不算印证。变异:threat_summary 里拿掉 dedup_republish_chain
-        调用 → 本用例 1 变 2 转红。"""
+        """#576 返工口径:emerging_threats 声明转载 spamhaus,同组同
+        系数时 dedup_lineage 现行取舍「锚不弱于 target 即剔」→
+        emerging_threats 被剔,该链只算一票。变异:threat_summary 不调
+        first_hand_votes(直接数非派生源)→ 1 变 2 转红。"""
         g = _ca("blacklist", "malicious", 90, [
             {"source": "spamhaus", "verdict": "malicious", "reliability": 0.9},
             {"source": "emerging_threats", "verdict": "malicious", "reliability": 0.9}])
@@ -352,9 +356,10 @@ class TestThreatSummaryFirstHandSourceCount:
         assert t["first_hand_source_count"] == 1
 
     def test_two_unrelated_republish_chains_each_count_one(self):
-        """#576:两条不相干的转载链各算一票 —— spamhaus←emerging_threats
-        与 protonvpn←x4bnet_vpn 声明面互不相交,链去重不跨链合并,
-        合计 2 票(变异:改成整池收敛为一票 → 红)。"""
+        """#576 返工:两条不相干的转载链各算一票 —— 组内 dedup_lineage
+        现行取舍把弱转载者剔掉(ET 0.85 < 锚 spamhaus 0.9;x4bnet_vpn
+        0.85 < 锚 protonvpn 0.9),强原创各留一票,合计 2(变异:
+        threat_summary 不调 first_hand_votes → 4 转红)。"""
         g = _ca("blacklist", "malicious", 90, [
             {"source": "spamhaus", "verdict": "malicious", "reliability": 0.9},
             {"source": "emerging_threats", "verdict": "malicious", "reliability": 0.85},
@@ -362,3 +367,69 @@ class TestThreatSummaryFirstHandSourceCount:
             {"source": "x4bnet_vpn", "verdict": "malicious", "reliability": 0.85}])
         t = _lr({"blacklist": g}).threat_summary()
         assert t["first_hand_source_count"] == 2
+
+    def test_zero_coeff_source_plus_one_normal_counts_one(self):
+        """r=0.5 源(hookzof,系数恒 0)+ 一个正常第一手源 → 徽标 1、
+        印证旗假。#576 返工起系数 0 源不再算「第一手指控源」(#522:
+        负/零系数不是一票;旧行为徽标 2 与旗错位,评审实跑
+        badge=2 flag=False 的那个形状)。"""
+        g = _ca("scanner", "malicious", 90, [
+            {"source": "hookzof", "verdict": "malicious", "reliability": 0.5},
+            {"source": "threatfox", "verdict": "malicious", "reliability": 0.9}])
+        t = _lr({"scanner": g}).threat_summary()
+        assert t["first_hand_source_count"] == 1
+        assert not _lo.corroborated_after_dedup(_lo.accuser_pool(
+            [("hookzof", 0.5, None), ("threatfox", 0.9, None)]))
+
+    def test_republisher_stronger_than_original_counts_two(self):
+        """转载者强于原创:emerging_threats 0.9 > 锚 spamhaus 0.55 →
+        dedup_lineage 现行取舍两个都留 → 徽标 2、旗亮(裁决明说
+        允许的「按 dedup_lineage 现行取舍」;评审实跑 badge=1 flag=True
+        的旧形状由本返工消灭)。"""
+        g = _ca("blacklist", "malicious", 90, [
+            {"source": "spamhaus", "verdict": "malicious", "reliability": 0.55},
+            {"source": "emerging_threats", "verdict": "malicious",
+             "reliability": 0.9}])
+        t = _lr({"blacklist": g}).threat_summary()
+        assert t["first_hand_source_count"] == 2
+        assert _lo.corroborated_after_dedup(_lo.accuser_pool(
+            [("spamhaus", 0.55, None), ("emerging_threats", 0.9, None)]))
+
+    def test_property_badge_matches_flag_single_group(self):
+        """属性等价(#576 返工验收,最重要):单分类组地址恒有
+        「first_hand_source_count >= 2 ⇔ 印证旗为真」——徽标与旗走
+        同一条流水线(first_hand_votes = accuser_pool + 同一资格滤)。
+        源池 = 生产声明面非派生转载链成员七员(spamhaus /emerging_threats
+        /ustc_blackip/tor_exits/danmeuk_tor/protonvpn/x4bnet_vpn)+
+        两个无关源(threatfox/abuseipdb),枚举 2–4 源子集 × 每源系数
+        {0, 0.3, 1.0}(r = 0.5 / expit(0.3) / expit(1.0),first_seen
+        省略 = 不衰减)全部组合逐个断言;旧实现(整链一票)在本属性上
+        有 28 种「徽标 <2 且旗真」反例(评审枚举),故本用例在旧实现上
+        必红。变异 A:资格滤拿掉「系数 > 0」→ 红;变异 B:threat_summary
+        改回直接数非派生源(不走 first_hand_votes)→ 红。"""
+        pool = ["spamhaus", "emerging_threats", "ustc_blackip",
+                "tor_exits", "danmeuk_tor", "protonvpn", "x4bnet_vpn",
+                "threatfox", "abuseipdb"]
+        coeffs = (0.0, 0.3, 1.0)
+
+        def rel(x: float) -> float:
+            # logit(expit(x)) = x(first_seen 省略 = 无衰减,系数恰为 x);
+            # x=0 → r=0.5 → 系数恒 0(#522:不算一票)
+            return 1 / (1 + math.exp(-x))
+
+        checked = 0
+        for size in (2, 3, 4):
+            for combo in itertools.combinations(pool, size):
+                for xs in itertools.product(coeffs, repeat=size):
+                    entries = [(s, rel(x), None) for s, x in zip(combo, xs)]
+                    flag = _lo.corroborated_after_dedup(
+                        _lo.accuser_pool(entries))
+                    details = [{"source": s, "verdict": "malicious",
+                                "reliability": rel(x)}
+                               for s, x in zip(combo, xs)]
+                    g = _ca("blacklist", "malicious", 90, details)
+                    t = _lr({"blacklist": g}).threat_summary()
+                    assert (t["first_hand_source_count"] >= 2) == flag, (
+                        combo, xs, t["first_hand_source_count"], flag)
+                    checked += 1
+        assert checked == 12798   # C(9,2)*9 + C(9,3)*27 + C(9,4)*81,自查枚举完备

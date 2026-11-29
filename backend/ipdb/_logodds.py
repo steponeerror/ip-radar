@@ -150,76 +150,38 @@ def dedup_lineage(coeffs: list[tuple[str, float]]) -> list[tuple[str, float]]:
     return kept
 
 
-def _republish_parents() -> dict[str, str]:
-    """转载链并查集父表(#576):边 = LINEAGE_ANCHORS(registry 按
-    republishes 声明灌装),传递闭包同 _eval/events.py::_republishes_parent
-    同款——那边评测判独立用,这边展示计数用;_logodds 零外部依赖
-    (events.py 反向 import 本模块,这边再 import 回去会成环),故同
-    构不折并、注释互指。每次调用重建不缓存——registry fill-in-place
-    只改内容不改对象身份,身份键缓存会脏读(events.py 同款纪律)。"""
-    parent: dict[str, str] = {}
-
-    def find(x: str) -> str:
-        parent.setdefault(x, x)
-        while parent[x] != x:
-            parent[x] = parent[parent[x]]   # 路径减半
-            x = parent[x]
-        return x
-
-    for target, anchors in LINEAGE_ANCHORS.items():
-        for a in anchors:
-            rt, ra = find(target), find(a)
-            if rt != ra:
-                parent[rt] = ra
-    return parent
+def _first_hand_names(pool: list[tuple[str, float]]) -> tuple[str, ...]:
+    """第一手指控源资格滤(单一真源,#576 返工 2026-11-29 主会话裁
+    「和印证旗同一条流水线」):非派生(不在 DERIVED_SOURCES)且系数
+    > 0 的源名,排序后返回便于比较。印证旗(corroborated_after_dedup)
+    与展示徽标(_types.threat_summary 经 first_hand_votes)数的是同一
+    批源,两个判式共享本段代码,不许各写一份——#522 裁决原话「负系数
+    是对分数的反向贡献,不算一票」只落在这里。"""
+    return tuple(sorted(s for s, c in pool
+                        if s not in DERIVED_SOURCES and c > 0.0))
 
 
-def dedup_republish_chain(coeffs: list[tuple[str, float]]) -> list[tuple[str, float]]:
-    """转载链整链一票(#576,2026-11-28 主人授权代裁):经 LINEAGE_ANCHORS
-    声明传递闭包相连的源算同一条转载链,链里只保留系数最大的那票(与
-    dedup_lineage「强侧存活」的现行取舍一致);同链同系数并列时保留更靠
-    根侧(锚方向,并查集父向)的那个,再并列取名字序兜底保确定——与
-    dedup_lineage「相等也剔 target」同方向(宁少算)。链外源原样保留。
-
-    与 dedup_lineage 的分工:那边是计分前的保守近似(target 仅在锚不弱
-    于它时剔,强转载者可与锚共存双票),那边改动走同数据重跑比对;本
-    函数只服务展示计数(#521 first_hand_source_count,#576 起与印证旗
-    同口径),不进评分、不动置信度。输入次序(#576 任务书明定):调用方
-    先剔 DERIVED_SOURCES 再进本函数——firehol(derived)声明转载
-    greensnow(非 derived),先剔则 greensnow 独留一票;先链收敛可能
-    整链被派生侧剔除清零。两者都只读 LINEAGE_ANCHORS 声明面,不抄
-    字面量(评审 B8:抄一份漂移一份)。"""
-    parent = _republish_parents()
-
-    def root(x: str) -> str:
-        while parent.get(x, x) != x:
-            x = parent[x]
-        return x
-
-    def depth(x: str) -> int:
-        n = 0
-        while parent.get(x, x) != x:
-            x = parent[x]
-            n += 1
-        return n
-
-    chains: dict[str, list[tuple[str, float]]] = {}
-    order: list[str] = []
-    for s, c in coeffs:
-        r = root(s)
-        if r not in chains:
-            chains[r] = []
-            order.append(r)
-        chains[r].append((s, c))
-    kept: list[tuple[str, float]] = []
-    for r in order:
-        members = chains[r]
-        top = max(c for _, c in members)
-        best = [s for s, c in members if c == top]
-        if len(best) > 1:
-            best.sort(key=lambda s: (depth(s), s))
-        kept.append((best[0], top))
-    return kept
+def first_hand_votes(entries: Iterable[tuple[str, float, str | None]
+                                       | tuple[str, float, str | None, str | None]
+                                       | tuple[str, float, str | None, str | None,
+                                               str | None]],
+                     ctype: str | None = None, *,
+                     now: datetime | None = None) -> tuple[str, ...]:
+    """第一手指控源名(#576 返工;#521 first_hand_source_count 口径收口):
+    accuser_pool(逐源系数取 max → dedup_lineage)→ _first_hand_names
+    资格滤——与印证旗完全同一条流水线:同一地址同一分类组,徽标上的
+    数就是旗判「≥2」时用的那个数,不存在「对不对得上」的问题。两个
+    后果(均在裁决内,消费方须知情):
+    ① 系数 0 的源(生产里 r=0.5 的 hookzof/proxyscrape/thespeedx/
+       tweetfeed)不算第一手指控源——系数恒 0 不贡献分数,印证旗
+       本来就不数它们(#522);
+    ② 转载者比原创强时(例:emerging_threats 0.9 对 spamhaus 0.55),
+       dedup_lineage 现行取舍是两个都留(锚弱于 target 才剔 target),
+       徽标 2、旗亮——按 dedup_lineage 现行取舍是主人裁决明说允许的;
+       改 dedup_lineage 本身走同数据重跑比对,另票。
+    entries 形制同 accuser_pool(三/四/五元组);now 非 None = F2/S37
+    时钟锚(eval 快照重算走默认墙钟)。"""
+    return _first_hand_names(accuser_pool(entries, ctype, now=now))
 
 
 def accuser_pool(entries: Iterable[tuple[str, float, str | None]
@@ -266,8 +228,10 @@ def accuser_pool(entries: Iterable[tuple[str, float, str | None]
 
 def corroborated_after_dedup(deduped: list[tuple[str, float]]) -> bool:
     """印证旗判式单一真源(生产 _merge 与评测重算共用,禁止各算各的):
-    谱系去重后的池里「非派生(不在 DERIVED_SOURCES)且系数 > 0」的源
-    ≥2 才算印证(工单 #522,2026-11-28 所有者裁丙口径;取代 grill Q2
+    入参池(谱系去重后的池)过 _first_hand_names 资格滤——「非派生
+    (不在 DERIVED_SOURCES)且系数 > 0」的源 ≥2 才算印证;#576 返工
+    起徽标第一手源数(first_hand_votes)与本旗共用同一资格滤,同一条
+    流水线(工单 #522,2026-11-28 所有者裁丙口径;取代 grill Q2
     2026-10-11「纯 derived 组互证仍算 corroborated」的旧语义——该语义
     此前只披露不改,注明「改语义须另票」,本票即那张票;2026-11-28 评
     审后主会话裁「非零」收窄为「大于 0」:可靠性校准可把系数压到 0.5
@@ -291,8 +255,7 @@ def corroborated_after_dedup(deduped: list[tuple[str, float]]) -> bool:
     先后关系:入参必须是 dedup_lineage / accuser_pool 的输出(谱系去重
     在前,本判式只做资格过滤,不再去重);conf/Σ 照旧由全池系数算,
     本判式只决定旗,不进置信度(旗是独立字段)。"""
-    return sum(1 for s, c in deduped
-               if s not in DERIVED_SOURCES and c > 0.0) >= 2
+    return len(_first_hand_names(deduped)) >= 2
 
 
 def assertion_confidence(coeffs: list[float]) -> int:
