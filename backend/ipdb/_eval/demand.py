@@ -108,7 +108,7 @@ def demand_report(lookup_fn, sources, per_source: int = 50,
     lines = [
         f"# demand probe(per_source={per_source}, random={n_random})",
         "",
-        "| field | fleet | random |",
+        "| field | 全部源 | random |",
         "|---|---|---|",
     ]
     for k in keys:
