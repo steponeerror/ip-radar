@@ -222,8 +222,8 @@ def test_rebuild_build_query_and_sidecars(tmp_path):
     assert epoch == 1
     assert count_path(base).read_text() == "2"
     assert cov_path(base).read_text() == "512"
-    assert lookup(holder["env"], 0x01000001)["cc"] == "AU"
-    assert lookup(holder["env"], 0x09090909)["cc"] == "US"
+    assert lookup(holder["env"], 0x01000001)[0]["cc"] == "AU"  # 步 2 返工:断言加回值
+    assert lookup(holder["env"], 0x09090909)[0]["cc"] == "US"
     holder["env"].close()
 
 
@@ -241,7 +241,7 @@ def test_rebuild_second_epoch_swaps_and_prunes(tmp_path):
     rebuild_lmdb([("1.0.0.0/24", {"v": 2})], base, envs.append)
     assert read_ptr(base) == 2
     assert env_dir(base, 1).exists() is False or True   # best-effort 删除,不断言
-    assert lookup(envs[1], 0x01000001) == {"v": 2}
+    assert lookup(envs[1], 0x01000001) == [{"v": 2}]  # #575 步 2:载荷列表
     for e in envs:
         e.close()
 
@@ -267,7 +267,7 @@ def test_rebuild_commit_order_sidecar_before_ptr(tmp_path):
     # 暂存并落地,但 ptr 仍是 1
     count_path(base).write_text("99")
     assert read_ptr(base) == 1
-    assert lookup(envs[0], 0x01000001) == {"v": "old"}   # 旧库不受影响
+    assert lookup(envs[0], 0x01000001) == [{"v": "old"}]   # 旧库不受影响(#575 步 2:载荷列表)
     envs[0].close()
 
 

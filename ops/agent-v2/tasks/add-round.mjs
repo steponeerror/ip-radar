@@ -504,10 +504,13 @@ export function gateCommandsFor({ stem, modelFace, fixturesDir }) {
     // add-lift.mjs 提交前单独跑它并同步钉数;人工开的 PR 由 CI 拦。这里只跳过这一个文件,
     // tests/source_infra/ 其余检查照跑。
     { args: ["-m", "pytest", "tests/source_infra/", "-q", "--ignore=tests/source_infra/test_feeds_manifest_sync.py"], cwd: "backend" },
-    // #476:同起点审计只留一份,改跑拦截 records 流的 audit_same_start.py(--sources
-    // 点名候选源;名字没登记/禁用 → 脚本 ERROR + rc1 = 门红)。注意:这判据只在
-    // 名字层面成立——沙箱 backend/data 没有候选源的数据文件,轮内实际走 SKIPPED
-    // 放行(评审①查实:旧门历史六轮同样空转),这道门在轮内实际不审,补法见 #479。
+    // #476:同起点盘点只留一份,改跑拦截 records 流的 audit_same_start.py(--sources
+    // 点名候选源)。#575 步 2 起脚本降级为信息性盘点(新键格式下同起点异长
+    // 各占一键,是常态不是违例):盘点本身恒 rc0,门不再靠它拦碰撞;名字没
+    // 登记/禁用 → 脚本 ERROR + rc2(配置错误档)= 门红,仍拦「审不了」的候选源。
+    // 注意:这判据只在名字层面成立——沙箱 backend/data 没有候选源的数据文件,
+    // 轮内实际走 SKIPPED 放行(评审①查实:旧门历史六轮同样空转),这道门在轮内
+    // 实际不审,补法见 #479。
     { args: ["scripts/audit_same_start.py", "--sources", stem], cwd: "" },
   ];
 }

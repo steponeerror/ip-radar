@@ -161,14 +161,15 @@ def test_cross_provider_same_cidr_statements(tmp_path: Path):
     assert s.rebuild() > 0
 
     recs = s.query("203.0.113.55")                 # 同 CIDR 段内
-    assert len(recs) == 2                          # 两家证据同桶并存
-    by_native = {r["_native_types"]["service"]: r for r in recs}
+    # #575 步 2:query 返回记录列表(单记录 → [载荷]);载荷内两家证据并存
+    assert len(recs) == 1 and len(recs[0]) == 2
+    by_native = {r["_native_types"]["service"]: r for r in recs[0]}
     assert set(by_native) == {"AWS", "Alibaba"}
     assert by_native["AWS"]["reliability"] == 0.95
     assert by_native["Alibaba"]["reliability"] == 0.75
     # _registry.lookup 同款收集循环(AssetStatement 去重三元组)
     attributes: dict = {}
-    for item in recs:
+    for item in recs[0]:      # #575 步 2:载荷 = 证据 dict 列表,在 recs[0]
         native_types = item.get("_native_types") or {}
         for akey in ASSET_SLOTS:
             if akey in item:
@@ -187,7 +188,7 @@ def test_cross_provider_same_cidr_statements(tmp_path: Path):
     # 嵌套 carve-out:LPM 只回最长前缀桶(cdn_edges 先例),不并入父段
     # (203.0.113.200 同时落在 Alibaba /25 与两家共有的 /24 桶内,只回 /25 桶)
     nested = s.query("203.0.113.200")
-    assert [r["_native_types"]["service"] for r in nested] == ["Alibaba"]
+    assert [r["_native_types"]["service"] for r in nested[0]] == ["Alibaba"]  # #575 步 2:载荷在 [0]
 
 
 def test_feeds_table_contract():

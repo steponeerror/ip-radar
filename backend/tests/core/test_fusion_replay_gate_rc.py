@@ -83,3 +83,25 @@ def test_main_empty_data_dir_end_to_end_returns_two(tmp_path):
     assert r.returncode == 2, (
         f"空语料须 rc=2(语料不足,与真 FAIL 区分),实得 {r.returncode}\n"
         f"stderr 尾: {r.stderr[-400:]}")
+
+
+def test_iter_source_starts_strips_plen_tail_byte(tmp_path):
+    """#575 步 2 评审建议改 3:5 字节键库(起点+plen 尾字节)上,
+    iter_source_starts 吐出的起点不含尾字节;同起点异长两条吐两次同一
+    起点,merged_union 归并去重后只收一次(语料不重复)。"""
+    import lmdb as _lmdb
+    from types import SimpleNamespace
+
+    from ipdb._sources._lmdb import encode_value
+
+    env = _lmdb.open(str(tmp_path / "g5.lmdb"), map_size=1 << 20)
+    with env.begin(write=True) as txn:
+        txn.put(b"\x0a\x00\x00\x00\x10", encode_value(0x0A00FFFF, {"v": 1}))
+        txn.put(b"\x0a\x00\x00\x00\x18", encode_value(0x0A0000FF, {"v": 2}))
+        txn.put(b"\x14\x00\x00\x00\x18", encode_value(0x140000FF, {"v": 3}))
+    src = SimpleNamespace(_reader=env)
+    starts = list(fusion_replay_gate.iter_source_starts(src))
+    assert starts == [0x0A000000, 0x0A000000, 0x14000000]   # 无尾字节
+    assert list(fusion_replay_gate.merged_union([iter(starts)])) \
+        == [0x0A000000, 0x14000000]                          # 去重
+    env.close()
