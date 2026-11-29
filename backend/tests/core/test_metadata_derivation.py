@@ -53,6 +53,7 @@ OLD_CATEGORIES = {
     "echelon": "threat",   # 2026-11-22 三源批(echelonlabs.co 蜜罐传感网联盟 61 标签)
     "blocklist_netua": "threat",   # 2026-11-22 三源批(blocklist.net.ua 第一方封禁清单)
     "nerd_medconf": "threat",   # 2026-11-22 三源批(CESNET NERD med_conf 聚合清单)
+    "voipbl": "threat",   # 2026-11-29 voipbl.org VoIP/SIP 滥用网段名单(#642)
 }
 OLD_RELIABILITY = {
     "ipinfo_lite": 0.95, "iptoasn": 0.90, "cn_isp": 0.85, "geolite_city": 0.85,
@@ -98,6 +99,7 @@ OLD_RELIABILITY = {
     "echelon": 0.70,   # 2026-11-22 三源批(第一方传感网;连接尝试类混 VPN 出口噪音)
     "blocklist_netua": 0.70,   # 2026-11-22 三源批(社区第一方基础设施封禁)
     "nerd_medconf": 0.60,   # 2026-11-22 三源批(计算型聚合源,rep 并 DShield/OTX/黑名单回声面)
+    "voipbl": 0.60,   # 2026-11-29 voipbl.org 社区传感器暴破名单(bruteforce/f3csystems/turris_greylist 同档,#642)
 }
 OLD_AUTHORITATIVE = {
     "is_proxy": ["ip2proxy"], "is_tor": ["tor_exits"], "is_vpn": ["x4bnet_vpn"],
