@@ -28,6 +28,8 @@
 - **按 RAM 分档的安全窗口**(6 GB 以下 30 分钟、12 GB 以下 20 分钟、其余 15 分钟)保证构建卡死也不会把查询永久锁住——窗口过后,容器以现有覆盖度开闸。需要的话用 `IP_RADAR_COLD_START_TIMEOUT`(秒)覆盖。
 - **后续启动几秒内从 `ipradar-data` 卷加载。**冷启动只发生一次。
 
+**机械盘部署(可选开关)。**若 `ipradar-data` 卷落在机械盘 + SSD 缓存层上,随机 4K 冷读是瓶颈;设 `IP_RADAR_DISK_CACHE_TIER=1` 打开查询路径并行(线程数用 `IPRADAR_LOOKUP_THREADS` 调,缺省 16)。同一个开关也打开缓存盘保温(见下文「缓存盘保温」)。SSD/有内存缓存的机器不要开——只有首读很慢且盘能吃深队列时才有收益。开之前先量盘:`docker compose exec ipradar python -m ipdb._disk_tier`。
+
 首次构建需要时间与磁盘:数据卷预算 **≥ 6 GB**。内存方面,构建并发会迁就主机 RAM;小内存机器会磨一阵 swap 但能恢复。七个 key 源（AbuseIPDB、OTX ×2、IP2Proxy、IPinfo、ThreatFox、URLhaus——共 5 个 key:OTX 与 abuse.ch 两对源各共用一个）在往 `.env.local` 填 key、或在管理台 Sources 页 key 字段粘贴之前保持熄灭——对照 README [Quick Start](README.md#quick-start) 的表格。
 
 页面底部状态栏实时显示库的状态:
@@ -366,9 +368,9 @@ docker compose start ipradar      # 永远不要 `down -v` ——那会删卷
 
 ### 缓存盘保温(默认关)
 
-若你的数据盘是「机械盘 + 服务商 SSD 缓存层」(冷读很慢,只有常访问的块才留在缓存里),设 `IP_RADAR_DISK_CACHE_TIER: "1"` 给 v4 库保温:启动后、每个源重建后、以及定时(`IP_RADAR_WARM_INTERVAL_H`,小时,缺省 2)用 O_DIRECT 整读一遍,把热数据压在缓存层里。其他机器别开——关着时零变化(不起线程、不读文件、不装钩子)。
+上面「机械盘部署」的总开关 `IP_RADAR_DISK_CACHE_TIER` 同时打开缓存盘保温:启动后、每个源重建后、以及定时(`IP_RADAR_WARM_INTERVAL_H`,小时,缺省 2)用 O_DIRECT 整读一遍,把热数据压在缓存层里。其他机器别开——关着时零变化(不起线程、不读文件、不装钩子)。
 
-- **怎么判断开不开**:跑 `docker compose exec ipradar python -m ipdb._disk_tier`——它会报数据卷支不支持 O_DIRECT、整读一遍要多久,据此决定。
+- **怎么判断开不开**:和查询并行是同一个判断,跑 `docker compose exec ipradar python -m ipdb._disk_tier`(读 32 个随机块两遍,给出要不要开的建议)。
 - **怎么量**:每轮打一行 INFO,形如 `ssd-cache warm: 70 files, 1793 MiB in 25.0 s (72 MiB/s)`——看 MiB/s 和每轮耗时。
 
 ### 维护者注记

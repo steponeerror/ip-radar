@@ -14,7 +14,6 @@ import json
 import mmap
 import os
 import random
-import statistics
 import sys
 import time
 from pathlib import Path
@@ -33,6 +32,11 @@ RECOMMEND_OFF = "不像机械盘 + 缓存层:不用开"
 
 BLOCK = 4096                  # 量盘块大小(O_DIRECT 读 4K)
 BLOCKS = 32                   # 随机块数(两遍读同一批位置)
+
+# 非 Linux 平台没有 os.O_DIRECT:getattr 兑 None 时 main() 打印原因退出码 2
+# (S9-①,#619 评审;原来直接 os.O_RDONLY | os.O_DIRECT 会 AttributeError
+# 带 traceback 退出 1,违背「不猜、退出码 2」)。
+_O_DIRECT = getattr(os, "O_DIRECT", None)
 
 
 def enabled(env: Mapping[str, str]) -> bool:
@@ -66,14 +70,16 @@ def _biggest_v4_db_file() -> Path | None:
 
 
 def _pick_offsets(file_size: int, count: int = BLOCKS) -> list[int]:
-    """count 个不重复的随机 4K 块起点,512 字节对齐(O_DIRECT 对齐要求)。"""
+    """count 个不重复的随机 4K 块起点(块为单位采样,4K 对齐天然互不重叠;
+    S9-②,#619 评审:原来 512 对齐采样两个 4K 窗口可能重叠,首遍会读到
+    前面刚暖过的页,把「第一次读」中位数拉低 → 误判「不用开」)。"""
     max_start = file_size - BLOCK
     if max_start < 0:
         raise ValueError(f"文件太小({file_size}B < 一个 4K 块)")
-    slots = range(0, max_start // 512 + 1)
+    slots = range(0, max_start // BLOCK + 1)
     if len(slots) < count:
         raise ValueError(f"文件太小({file_size}B 放不下 {count} 个不重复的 4K 块)")
-    return sorted(s * 512 for s in random.sample(slots, count))
+    return sorted(s * BLOCK for s in random.sample(slots, count))
 
 
 def _read_block(path: Path, offset: int, buf) -> float:
@@ -81,7 +87,7 @@ def _read_block(path: Path, offset: int, buf) -> float:
     返回耗时秒。打不开/不支持 O_DIRECT 时 OSError 原样上抛(命令退出码 2,
     不猜)。每次自开 fd:量盘是诊断命令,64 次 open 的开销可忽略,换来
     测试可直接替换本函数。"""
-    fd = os.open(path, os.O_RDONLY | os.O_DIRECT)
+    fd = os.open(path, os.O_RDONLY | _O_DIRECT)
     try:
         t0 = time.perf_counter()
         os.preadv(fd, [buf], offset)
@@ -105,9 +111,11 @@ def _measure(path: Path, offsets: list[int],
 
 
 def _verdict(first_ms: list[float], second_ms: list[float]) -> str:
-    """两档判定,门槛见模块常量(出处注释)。"""
-    p50_first = statistics.median(first_ms)
-    p50_second = statistics.median(second_ms)
+    """两档判定,门槛见模块常量(出处注释)。取中位数用与打印同一个 _pct
+    (S9-③,#619 评审:statistics.median 与 _pct 32 样本可取到不同元素,
+    门槛附近会出现 JSON 数字与判定打架)。输入不要求有序,函数内排序。"""
+    p50_first = _pct(sorted(first_ms), 0.5)
+    p50_second = _pct(sorted(second_ms), 0.5)
     if (p50_first >= COLD_READ_P50_MIN_MS
             and p50_second <= p50_first / WARM_SPEEDUP_MIN):
         return RECOMMEND_ON
@@ -129,8 +137,12 @@ def main(argv: list[str] | None = None) -> int:
         print("找不到库文件:没有带活动 epoch 的 v4 库"
               "(source._lmdb_base → read_ptr → env_dir → data.mdb)")
         return 2
+    if _O_DIRECT is None:
+        print("此平台没有 os.O_DIRECT(非 Linux?):量不了")
+        return 2
     try:
-        offsets = _pick_offsets(path.stat().st_size)
+        st = path.stat()
+        offsets = _pick_offsets(st.st_size)
         first, second = _measure(path, offsets)
     except OSError as e:
         print(f"O_DIRECT 打不开:{e}")
@@ -138,12 +150,18 @@ def main(argv: list[str] | None = None) -> int:
     except ValueError as e:
         print(f"量不了:{e}")
         return 2
+    # 文件实际占用块字节(st_blocks*512)与文件大小一并输出:LMDB compact
+    # 失败直接 rename 时 data.mdb 大部分是空洞,随机采样多半落洞里两遍都快,
+    # 操作者凭这两列一眼看出稀疏文件、避免误信「不用开」(S9-④,#619 评审)。
+    blocks_bytes = getattr(st, "st_blocks", 0) * 512
     first_ms = sorted(t * 1000 for t in first)
     second_ms = sorted(t * 1000 for t in second)
     v = _verdict(first_ms, second_ms)
     if args.json:
         print(json.dumps({
             "file": str(path),
+            "file_size_bytes": st.st_size,
+            "file_used_bytes": blocks_bytes,
             "first_p50_ms": round(_pct(first_ms, 0.5), 3),
             "first_p90_ms": round(_pct(first_ms, 0.9), 3),
             "second_p50_ms": round(_pct(second_ms, 0.5), 3),
@@ -155,6 +173,8 @@ def main(argv: list[str] | None = None) -> int:
         }, ensure_ascii=False))
     else:
         print(f"文件:{path}({BLOCKS} 个随机 4K 块,O_DIRECT,同位置读两遍)")
+        print(f"占用块字节:{blocks_bytes} / 文件大小:{st.st_size}"
+              f"(两列差得多 = 稀疏文件,采样多落空洞,结论偏「不用开」慎信)")
         print(f"第一次读:p50={_pct(first_ms, 0.5):.3f}ms "
               f"p90={_pct(first_ms, 0.9):.3f}ms")
         print(f"再读一次:p50={_pct(second_ms, 0.5):.3f}ms "
