@@ -39,9 +39,14 @@ class ZiyadnzSource(CsvSource):
     # 转载声明:ziyadnz 整份收录 CINS Army(ci-badguys.txt = 本仓源 ciarm)。
     # 读数:本地 backend/data/ziyadnz.csv 2026-10-25 快照(123,279 行)里
     # sources 列含 "CINS Army" 的行恰好 15,000 行,与 CINS 名单固定行数相同
-    # ——整份照搬。口径:逐行 sources 标签,不是同场共现率。
+    # ——整份照搬。口径:逐行 sources 标签,不是同场共现率(本地件不入库;
+    # 行内 first_seen 是 2026-10-18,「10-25」是下载日)。另一条归档读数:
+    # 2026-11-26 生产镜像扫描 ciarm 的 15,000 行里 12,793 行(85.3%)在
+    # ziyadnz(文档仓 #451-卡2-转载关系/verify/scan_step3_summary.txt)。
     # 效果:生产计分不变(本源 derived,ciarm 非派生 r 更高,在场即剔);
-    # 评测侧 ciarm × ziyadnz 不再算独立印证。执法位置 = _registry.
+    # 评测侧 ciarm × ziyadnz 不再算独立印证;共识份额试算腿(consensus_
+    # share)的分组是跨边传递的,ciarm 会经本源并进 aggregated-threat 组。
+    # 执法位置 = _registry.
     # _apply_lineage_anchors(#464);评测判式 _eval/events.py 转载链。
     republishes = ("ciarm",)   # #641(2026-11-29)
     infra_noise_filter = True

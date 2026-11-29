@@ -560,6 +560,9 @@ HARVEST_REV = 3
 # 理由同 #450(存量族靠刷新重建自愈;明账记在 nerd_medconf.py 类注释与
 # CHANGELOG 部署注记),下次 bump 时与 otx 那笔一并兑付。
 # (已兑付(生产手动更新),2026-11-28:不走全族重建。)
+# 挂账(2026-11-29,#641):ciarm 开 infra_noise_filter 同样未 bump——当日
+# 本地快照里名单 ∩ curated = 0,没有要清的存量;生产未实测,若有靠 12 小时
+# 刷新重建自愈;下次因别的原因递增时无需另行兑付。
 
 
 def env_dir(base: Path, epoch: int) -> Path:

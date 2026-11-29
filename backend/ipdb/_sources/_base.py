@@ -89,7 +89,7 @@ class SourceBase:
     # 各自接线本 flag。
     # 缺省 True(#531 裁决 2026-11-28):名单里的地址被单一源指控是反复
     # 出现的误报形状(114DNS #392、ControlD #450、1.0.0.1 #514),新接入
-    # 的源默认打开;存量源必须显式声明(61 个 False / 10 个 True,缺声明
+    # 的源默认打开;存量源必须显式声明(60 个 False / 11 个 True,缺声明
     # 由契约测试 tests/source_infra/test_infra_noise_filter_contract.py
     # fail-loud)。名单增改仍由所有者裁决。
     infra_noise_filter: bool = True
