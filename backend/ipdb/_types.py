@@ -129,27 +129,44 @@ class LookupResult:
         lookup table, Wazuh script): verdict + confidence + detected types,
         plus the CDN/service flag so consumers can skip bans on infra edges.
 
-        first_hand_source_count(#521 出海数字统一,裁决 2026-11-28):去掉
-        派生聚合器(_logodds.DERIVED_SOURCES)后的去重源数 —— detected
-        且指控(verdict in _ACCUSING)的组里,detail 级指控证人的源名。
-        声明了 republishes 的非派生源各算一票(裁决只说派生聚合器;
-        与印证旗的谱系去重不是同一个底,见 #522);未 detected 组的指控
-        明细不计入(与网页旧口径 sources.size 同底)。纯展示口径,不进
-        评分、不随置信度走;网页徽标和黑名单导出读这个源数,CSV、
-        fail2ban 读的是同一个置信度。sources 名单照旧列全(证据不灭失)。
+        first_hand_source_count(#521 出海数字统一;#576 起转载链整链一票,
+        与印证旗同口径,#576 任务书 2026-11-28 主人授权代裁):去掉派生
+        聚合器(_logodds.DERIVED_SOURCES)后,再按转载关系去重 ——
+        detected 且指控(verdict in _ACCUSING)的组里,detail 级指控证人
+        逐源取最大系数(per-源 max,同 accuser_pool 的单源化口径),经
+        _logodds.LINEAGE_ANCHORS 传递闭包相连的转载链只留系数最大的一票
+        (_logodds.dedup_republish_chain);次序先剔派生再链去重(任务书
+        明定,firehol(derived)转载 greensnow 的链不至于整链清零)。
+        sources 名单照旧列全(证据不灭失);未 detected 组的指控明细不
+        计入(与网页旧口径 sources.size 同底)。纯展示口径,不进评分、
+        不随置信度走;网页徽标和黑名单导出读这个源数,CSV、fail2ban
+        读的是同一个置信度。
         """
         detected = [v for v in self.classifications.values() if v.detected]
-        # 第一手指控源(#521,定义见 docstring):detected 指控组 +
-        # detail 级指控证人,只去 DERIVED_SOURCES 这一层,不做谱系锚剔除 —— 源数
-        # 是展示口径,不去任何「仍在桌上」的证据;detected 为空时集合为空,
-        # 与 confidence 走哪条分支无关。
-        first_hand = {
-            d["source"]
-            for v in self.classifications.values()
-            if v.detected and v.verdict in _ACCUSING
-            for d in v.details
-            if d.get("verdict") in _ACCUSING
-        } - _lo.DERIVED_SOURCES
+        # 第一手指控源(#521;#576 起转载链整链一票,与印证旗同口径):
+        # detected 指控组 + detail 级指控证人,逐源取最大系数(per-源
+        # max,同 accuser_pool 口径)后先剔 DERIVED_SOURCES,再按
+        # LINEAGE_ANCHORS 传递闭包链去重(链里留系数最大者;旧口径
+        # 「声明转载的非派生源各算一票」与印证旗两处对不上,#576 改同底)。
+        # detected 为空时集合为空,与 confidence 走哪条分支无关。逐源
+        # 系数在此现算(self.asof 锚与下方重融合池同款 _now,故提前算
+        # 一次共用):first_hand 的 detected 滤比 confidence 池严一档,
+        # 其 detail 集是池的子集,reliability 读取面不比池新增
+        # (无新 KeyError 面)。
+        _now = _lo.asof_to_now(self.asof)
+        fh_pool: dict[str, float] = {}
+        for v in self.classifications.values():
+            if v.detected and v.verdict in _ACCUSING:
+                for d in v.details:
+                    if d.get("verdict") in _ACCUSING:
+                        c = _lo.coefficient(d["reliability"], d.get("first_seen"),
+                                            v.type, now=_now,
+                                            last_seen=d.get("last_seen"))
+                        if d["source"] not in fh_pool or c > fh_pool[d["source"]]:
+                            fh_pool[d["source"]] = c
+        first_hand = {s for s, _ in _lo.dedup_republish_chain(
+            sorted((s, c) for s, c in fh_pool.items()
+                   if s not in _lo.DERIVED_SOURCES))}
         if detected:
             worst = min(detected, key=lambda v: self._VERDICT_PRECEDENCE.get(v.verdict, 99))
             verdict = worst.verdict
@@ -166,7 +183,6 @@ class LookupResult:
             # 判定面各异,helper 不吞)。排序口径随 helper 统一 sorted:
             # 此前插入序喂 dedup_lineage,仅 Σ 浮点求和顺序有理论 ulp
             # 缝,confidence 为 round 后整数,回放闸门 C2 前后对照把关。
-            _now = _lo.asof_to_now(self.asof)
             deduped = _lo.accuser_pool(
                 ((d["source"], d["reliability"], d.get("first_seen"), v.type,
                   d.get("last_seen"))   # 末位 last_seen(#523 时钟按最近见到)

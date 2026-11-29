@@ -11,7 +11,7 @@ from datetime import datetime, timedelta, timezone
 from ipdb._logodds import (
     logit, decay_factor, coefficient, dedup_lineage, accuser_pool,
     assertion_confidence, multicategory_posterior, asof_to_now,
-    corroborated_after_dedup,
+    corroborated_after_dedup, dedup_republish_chain,
 )
 
 
@@ -343,6 +343,48 @@ def test_dedup_lineage_ustc_blackip_declared_chain():
     assert dedup_lineage(coeffs) == [("spamhaus", logit(0.90))]
     assert dedup_lineage([("ustc_blackip", logit(0.55))]) == [
         ("ustc_blackip", logit(0.55))]
+
+
+def test_dedup_republish_chain_keeps_max_coeff_survivor():
+    """#576 链里留系数最大者(与 dedup_lineage「强侧存活」同向):
+    emerging_threats 声明转载 spamhaus,双向各验一侧 —— 强原创存则
+    原创留,强转载存则转载者留。变异:改成留系数最小者/固定留锚
+    侧 → 两个断言各有一侧转红。"""
+    assert dedup_republish_chain(
+        [("spamhaus", logit(0.90)), ("emerging_threats", logit(0.55))]) == [
+        ("spamhaus", logit(0.90))]
+    assert dedup_republish_chain(
+        [("spamhaus", logit(0.55)), ("emerging_threats", logit(0.90))]) == [
+        ("emerging_threats", logit(0.90))]
+
+
+def test_dedup_republish_chain_transitive_one_vote_unrelated_stay():
+    """#576:传递闭包(ustc_blackip 转载 spamhaus + emerging_threats,
+    emerging_threats 又转载 spamhaus)整链一票;两条不相干的链
+    (spamhaus 族与 protonvpn←x4bnet_vpn)各留一票不跨链合并。
+    mutation:闭包改只看直连边(ustc 仍连 spamhaus,但三员收敛判
+    不到同一链)→ 链内多票,首断言红。"""
+    chain = [("spamhaus", logit(0.90)), ("emerging_threats", logit(0.85)),
+             ("ustc_blackip", logit(0.55))]
+    assert dedup_republish_chain(chain) == [("spamhaus", logit(0.90))]
+    two = [("spamhaus", logit(0.90)), ("emerging_threats", logit(0.85)),
+           ("protonvpn", logit(0.80)), ("x4bnet_vpn", logit(0.70))]
+    assert dedup_republish_chain(two) == [("spamhaus", logit(0.90)),
+                                          ("protonvpn", logit(0.80))]
+
+
+def test_dedup_republish_chain_tie_keeps_root_side():
+    """同链同系数并列:留更靠根侧(锚方向)的那个 —— dedup_lineage
+    「相等也剔 target」的同方向(宁少算)。变异:并列改留叶侧/名字
+    序反转 → 红。链外源(未入任何声明)原样保留,顺序稳定。"""
+    c = logit(0.75)
+    assert dedup_republish_chain(
+        [("emerging_threats", c), ("spamhaus", c)]) == [("spamhaus", c)]
+    assert dedup_republish_chain(
+        [("threatfox", logit(0.6)), ("spamhaus", logit(0.5)),
+         ("abuseipdb", logit(0.8))]) == [
+        ("threatfox", logit(0.6)), ("spamhaus", logit(0.5)),
+        ("abuseipdb", logit(0.8))]
 
 
 def test_dedup_lineage_never_empties_nonempty_pool():

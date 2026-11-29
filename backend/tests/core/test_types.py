@@ -339,13 +339,26 @@ class TestThreatSummaryFirstHandSourceCount:
         t = _lr({"scanner": g1, "abuse-reports": g2}).threat_summary()
         assert t["first_hand_source_count"] == 1
 
-    def test_declared_republisher_non_derived_counts_separately(self):
-        """现状钉死(评审3;裁决只剔派生聚合器):emerging_threats 自己不是
-        派生源、却声明转载 spamhaus —— 源数照算两票。这与置信度侧的谱系
-        去重(dedup_lineage)不同底,可能出现「2源」而不带印证旗;要不要连
-        声明转载的也剔,NEEDS.md 已记,待所有者裁(#522 相邻)。"""
+    def test_declared_republisher_chain_counts_once(self):
+        """#576 新裁决(2026-11-28 主人授权代裁,取代 #521 旧口径「声明
+        转载的非派生源各算一票」):emerging_threats 声明转载 spamhaus,
+        同一条转载链只算一票 —— 与印证旗同底,不再出现「2源」而旗
+        不算印证。变异:threat_summary 里拿掉 dedup_republish_chain
+        调用 → 本用例 1 变 2 转红。"""
         g = _ca("blacklist", "malicious", 90, [
             {"source": "spamhaus", "verdict": "malicious", "reliability": 0.9},
             {"source": "emerging_threats", "verdict": "malicious", "reliability": 0.9}])
+        t = _lr({"blacklist": g}).threat_summary()
+        assert t["first_hand_source_count"] == 1
+
+    def test_two_unrelated_republish_chains_each_count_one(self):
+        """#576:两条不相干的转载链各算一票 —— spamhaus←emerging_threats
+        与 protonvpn←x4bnet_vpn 声明面互不相交,链去重不跨链合并,
+        合计 2 票(变异:改成整池收敛为一票 → 红)。"""
+        g = _ca("blacklist", "malicious", 90, [
+            {"source": "spamhaus", "verdict": "malicious", "reliability": 0.9},
+            {"source": "emerging_threats", "verdict": "malicious", "reliability": 0.85},
+            {"source": "protonvpn", "verdict": "malicious", "reliability": 0.9},
+            {"source": "x4bnet_vpn", "verdict": "malicious", "reliability": 0.85}])
         t = _lr({"blacklist": g}).threat_summary()
         assert t["first_hand_source_count"] == 2
