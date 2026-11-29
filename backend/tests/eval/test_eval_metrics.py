@@ -300,7 +300,7 @@ def test_other_distribution_new_format_nested_payloads(tmp_path):
     from ipdb._eval.metrics import compute_other_distribution
     from ipdb._sources._lmdb import rebuild_lmdb
 
-    proto = {s.name: type(s) for s in _registry._sources}
+    proto = {s.name: type(s) for s in _registry.sources()}
     inst = proto["abuseipdb"](tmp_path)
     (tmp_path / "abuseipdb.txt").write_text("1.0.0.5\n1.0.0.99\n")
     rebuild_lmdb(iter([
