@@ -17,6 +17,7 @@ time.sleep、_retry 模块自身公开函数),不给私有名字打补丁。
 """
 import logging
 import threading
+import time
 import urllib.error
 from unittest.mock import patch
 
@@ -95,10 +96,14 @@ def test_with_retries_cancelled_during_backoff_aborts():
         raise urllib.error.URLError(ConnectionResetError("reset"))
 
     threading.Timer(0.05, token.cancel).start()
+    t0 = time.monotonic()
     with pytest.raises(CancelledError):
         with_retries(_always_reset, what="t", retries=3,
                      token=token, log=logger)
     assert len(calls) == 1              # 退避中断后不再试
+    # 不看令牌的实现会在 2s 退避上睡满后才由循环头检查发现取消;真实现
+    # 立即醒(<0.05s 取消 + 余量)。给 1s 帽,CI 慢机也有足够裕度。
+    assert time.monotonic() - t0 < 1.0
 
 
 def test_with_retries_precancelled_token_never_starts():
@@ -305,6 +310,9 @@ def test_otx_fetch_cancel_during_backoff(tmp_path):
         raise urllib.error.URLError(ConnectionResetError("reset"))
 
     threading.Timer(0.05, token.cancel).start()
+    t0 = time.monotonic()
     with _patch_urlopen_side(_open):
         with pytest.raises(CancelledError):
             src._fetch("http://x/y", {}, retries=3, token=token)
+    # 同上:不看令牌的实现会睡满 2s 退避;真实现立即醒。1s 帽同款。
+    assert time.monotonic() - t0 < 1.0
