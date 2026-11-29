@@ -175,6 +175,14 @@ def _cached_lookup(ip: str, epoch_fp: tuple,
 # (with env.begin() as txn),多线程读同一 env 安全(容器内 16 线程实测)。
 LOOKUP_THREADS_DEFAULT = 16
 
+# #624:自适应并行的分界(秒)。一次查询耗时达到它才把余下地址交给线程池。
+# 阈值出处(新机 203.88.116.84,2026-11-29 实测):数据都在内存里的热地址
+# 单次查 1–2 毫秒,过线程池反而多花 ~5 毫秒(容器内同进程对拍 par_ab.py:
+# 200 个热地址顺序 0.242 秒、并行 1.043 秒);数据落在服务商 SSD 缓存层、
+# 不在内存的地址约 18 毫秒(60 次缺页 × 0.3 毫秒);完全没缓存的冷源
+# 300–800 毫秒。10 毫秒把后两档划给并行,内存档留在顺序路径。
+PARALLEL_AFTER_S = 0.010
+
 # 与 ipdb/_disk_tier.py 的 SWITCH_ENV 同值;开关未设时不 import 那个模块,
 # 所以这里复写字面量,由 test_lookup_parallel.py 钉两处相等(#619 M1)。
 _DISK_TIER_SWITCH = "IP_RADAR_DISK_CACHE_TIER"
@@ -292,8 +300,12 @@ def _dedup_lookup(ips: list[str],
     #619:总开关 IP_RADAR_DISK_CACHE_TIER=1(机械盘+缓存层这类特殊机才开,
     见 ipdb/_disk_tier.py;未设 = 关 = 顺序原路径,不建线程池不预取)时,
     唯一 IP 并行跑 _get(IPRADAR_LOOKUP_THREADS 旋钮,1 = 顺序);n < T 的小批
-    先并行预取暖冷块再正式查。返回值与异常语义和顺序版逐字节相同——输入序
-    取 future.result(),第一个抛错地址的异常原样外抛(顺序版也是第一个错的
+    先并行预取暖冷块再正式查。n ≥ T 的批 #624 起改自适应:先按输入序一个
+    一个查并计时,遇到第一个耗时 ≥ PARALLEL_AFTER_S 的地址才把余下的一次
+    交给线程池;整批都很快(数据全在内存,单查 1–2 毫秒)就一路顺序查完,
+    不碰线程池。返回值与异常语义和顺序版逐字节相同——顺序段第一个错就地
+    外抛(它前面的都已成功,即输入序第一个错);并行段按输入序取
+    future.result(),第一个抛错地址的异常原样外抛(顺序版也是第一个错的
     往外抛)。"""
     from ipdb import _registry
     if _IN_POOL_WORKER:
@@ -328,20 +340,46 @@ def _dedup_lookup(ips: list[str],
         if _disk_tier.enabled(os.environ):
             threads = _lookup_threads()
     if threads > 1 and unique:
-        try:
-            if len(unique) < threads:
+        if len(unique) < threads:
+            # 小批(n < T)照旧 #619 口径:先并行预取暖冷块,再整批进池。
+            try:
                 _prefetch(unique, allowed, threads)
-            ex = _lookup_executor(threads)
-            futs = [ex.submit(_get, ip) for ip in unique]
-        except RuntimeError as e:
-            # 起不了线程(RuntimeError: can't start new thread)退回顺序
-            # ——顺序路径本可成功的查询不许整体失败(S5,#619 评审)。
-            _log.warning("lookup thread pool unavailable (%s); sequential fallback", e)
-            results = [_get(ip) for ip in unique]
+                ex = _lookup_executor(threads)
+                futs = [ex.submit(_get, ip) for ip in unique]
+            except RuntimeError as e:
+                # 起不了线程(RuntimeError: can't start new thread)退回顺序
+                # ——顺序路径本可成功的查询不许整体失败(S5,#619 评审)。
+                _log.warning("lookup thread pool unavailable (%s); sequential fallback", e)
+                results = [_get(ip) for ip in unique]
+            else:
+                # 按输入序取 result():输入序第一个抛错地址的异常原样外抛,其余丢弃,
+                # 与顺序版一致(#619 §3.3-7)。
+                results = [f.result() for f in futs]
         else:
-            # 按输入序取 result():输入序第一个抛错地址的异常原样外抛,其余丢弃,
-            # 与顺序版一致(#619 §3.3-7)。
-            results = [f.result() for f in futs]
+            # #624 自适应:先顺序逐个查、每个计时(perf_counter 只测这一查),
+            # 遇到第一个慢地址(≥ PARALLEL_AFTER_S)就把「余下」的一次交给
+            # 线程池;整批都快就永不调 _lookup_executor。顺序段的 _get 抛错
+            # 就地外抛——前面的都已成功,它就是输入序第一个错,与顺序版一致。
+            results: list[dict] = []
+            split = len(unique)   # 顺序段查到第 split 个(不含);全快 = len
+            for idx, ip in enumerate(unique):
+                t0 = time.perf_counter()
+                results.append(_get(ip))
+                if time.perf_counter() - t0 >= PARALLEL_AFTER_S:
+                    split = idx + 1
+                    break
+            if split < len(unique):
+                rest = unique[split:]
+                try:
+                    ex = _lookup_executor(threads)
+                    futs = [ex.submit(_get, ip) for ip in rest]
+                except RuntimeError as e:
+                    # 同 S5:起不了线程退回顺序,余下照顺序查。
+                    _log.warning("lookup thread pool unavailable (%s); sequential fallback", e)
+                    results.extend(_get(ip) for ip in rest)
+                else:
+                    # 余下按输入序取 result():异常语义同上(#619 §3.3-7 口径)。
+                    results.extend(f.result() for f in futs)
     else:
         results = [_get(ip) for ip in unique]
     return [results[seen[ip]] for ip in ips]
