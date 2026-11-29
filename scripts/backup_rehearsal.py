@@ -136,7 +136,7 @@ def lookup_probe(data_dir: Path, samples: int, seed: int,
 
     fails: list[str] = []
     registry.load_db()
-    broken = [s.name for s in registry._sources
+    broken = [s.name for s in registry.sources()
               if getattr(s, "load_error", None)]
     if broken:
         fails.append(f"load_db 后 {len(broken)} 源 load_error: "
@@ -201,7 +201,7 @@ def lookup_probe(data_dir: Path, samples: int, seed: int,
     # (骨架键查得出但零佐证 = 半残镜像,不装绿;逐条计数原样保留留证)
     if ok_n and with_evidence == 0:
         fails.append(f"lookup {ok_n} 条全不带证人/陈述(镜像可能只有骨架键)")
-    lmdb_n = sum(1 for s in registry._sources
+    lmdb_n = sum(1 for s in registry.sources()
                  if getattr(s, "lmdb_backed", True))
     print(f"-- lookup 抽样(seed={seed}): {ok_n}/{len(picked)} 成功,"
           f"其中 {with_evidence} 条带证人/陈述")

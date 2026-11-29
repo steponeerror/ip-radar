@@ -15,7 +15,7 @@ def test_db_loaded_recomputes_true_after_false_probe_is_not_frozen(monkeypatch):
             return SimpleNamespace(loaded=self.loaded)
 
     src = FakeSource()
-    monkeypatch.setattr(r, "enabled_sources", lambda: [src])
+    monkeypatch.setattr(r.default, "enabled_sources", lambda: [src])
     assert r.db_loaded() is False          # pre-ready probe caches nothing
     src.loaded = True                        # rebuild hot-swaps reader in place
     assert r.db_loaded() is True            # must NOT return frozen False
@@ -39,7 +39,7 @@ def test_db_loaded_not_fooled_by_address_reuse(monkeypatch):
         def health(self):
             return SimpleNamespace(loaded=self._loaded)
 
-    monkeypatch.setattr(r, "enabled_sources", lambda: r.sources())
+    monkeypatch.setattr(r.default, "enabled_sources", lambda: r.sources())
     orig = r.sources()
     try:
         warm = [FakeSource(True)]
@@ -76,7 +76,7 @@ def test_install_sources_reinstall_same_object_invalidates_caches(monkeypatch):
         def health(self):
             return SimpleNamespace(loaded=self._loaded)
 
-    monkeypatch.setattr(r, "enabled_sources", lambda: r.sources())
+    monkeypatch.setattr(r.default, "enabled_sources", lambda: r.sources())
     orig = r.sources()
     try:
         src = FakeSource(True)
@@ -85,7 +85,32 @@ def test_install_sources_reinstall_same_object_invalidates_caches(monkeypatch):
         assert r.db_loaded() is True        # True 已按 warm 落进 _loaded_cache
         src._loaded = False                  # 内容变了,对象还是同一个
         r.install_sources(warm)              # 同一对象装回
-        assert r._loaded_cache["entry"] is None   # 显式清空,非身份失配
+        assert r.default._loaded_cache["entry"] is None   # 显式清空,非身份失配
         assert r.db_loaded() is False        # 必须重算,不得沿用 stale True
     finally:
         r.install_sources(orig)
+
+
+def test_sources_read_door_returns_copy():
+    """#556 提交 2(堵 9a 评审 S1):sources() 返回副本,对返回容器做的
+    任何操作不得漏进注册表内部表。变异判据:sources() 改回返回内部表本体
+    (9a 前口径)时,`door += [...]` 走 list.__iadd__ 原位扩进内部表,
+    find_source 看见 rogue 源,即红。"""
+    n_orig = len(r.sources())
+    door = r.sources()
+    try:
+        door += [type("RogueSource", (), {"name": "rogue"})()]
+        # 副本(tuple): += 拋 TypeError → 无副作用;本体(list):
+        # __iadd__ 原位扩进内部表,下方断言即红(变异 6 判据)。
+    except TypeError:
+        pass
+    assert len(r.sources()) == n_orig        # 追加不进注册表
+    assert r.find_source("rogue") is None    # find_source 也不得看见私改
+
+
+def test_version_bumps_on_door_write():
+    """#556 提交 2:写门失效一次 _version 加一(_batch_pool._fp_cache 的
+    指纹键配料)。变异判据:_invalidate_caches 摘掉 _version 加一,本条红。"""
+    v0 = r.version()
+    r.set_disabled(set(r.disabled_names()))   # 无内容变化的写门也必加一
+    assert r.version() == v0 + 1

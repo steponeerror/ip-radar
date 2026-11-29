@@ -3,8 +3,10 @@
 
 拆分合同(规格 §4.1):fuse(collect(ip), asof=T) 与 lookup(ip, asof=T)
 对同一数据逐字节相等。夹具用真源类在临时目录建小库(照 tests/core/
-test_lmdb_codec.py 的 rebuild_lmdb 办法),把 _registry._sources 换成
-夹具实例并失效 _enabled/_loaded 两缓存。守卫路径(v6 非全球/组播、
+test_lmdb_codec.py 的 rebuild_lmdb 办法),经公开门 install_sources 把
+源表换成夹具实例(#605 收尾:原说明写「读 _registry._sources 私名
+直换」,现读法/写法均走公开门);唯一例外是 :163 卸 reader 处直清
+_loaded_cache——它不经写门,功能必需(#556 日志)。守卫路径(v6 非全球/组播、
 v4 保留地址、解析错)与数据路径分别钉;守卫不带 db_loaded 门这条
 合同由 test_fuse_items_guard_paths 钉在 fuse_items 上。
 """
@@ -72,7 +74,7 @@ GUARD_IPS = (
 @pytest.fixture
 def split_env(tmp_path, monkeypatch):
     proto = {}
-    for s in _registry._sources:
+    for s in _registry.sources():
         proto.setdefault(s.name, type(s))
     insts = [proto[name](tmp_path) for name in SOURCES]
     by_name = dict(zip(SOURCES, insts))
@@ -87,8 +89,6 @@ def split_env(tmp_path, monkeypatch):
     for e in envs:
         e.close()   # py-lmdb 同进程同路径禁双开,rebuild 句柄先关(conftest 同款)
     _registry.install_sources(insts)
-    _registry._enabled_cache["entry"] = None
-    _registry._loaded_cache["entry"] = None
     for s in insts:
         s.load()
     yield insts
@@ -157,11 +157,12 @@ def test_fuse_items_guard_paths(split_env):
         assert _b(got.to_dict()) == _b(want.to_dict()), ip
     # 不走 db_loaded 门:全部源卸载后 fuse_items 仍可用(lookup 会炸)。
     # _loaded_cache 只缓存 True 且键是 _sources 身份,卸 reader 不触发
-    # 重算,这里手动清缓存同 conftest 惯例。
+    # 重算——卸 reader 不经写门(写门清不了这里的 stale True),手动清
+    # 缺省实例的缓存(#556 9b:缓存在实例上)。
     saved = [(s, s._reader) for s in split_env]
     for s in split_env:
         s._reader = None
-    _registry._loaded_cache["entry"] = None
+    _registry.default._loaded_cache["entry"] = None
     try:
         got = _registry.fuse_items("9.9.9.9", [], asof=ASOF)
         assert got.classifications == {}

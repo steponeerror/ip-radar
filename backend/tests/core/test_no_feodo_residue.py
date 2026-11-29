@@ -23,4 +23,4 @@ def test_feodo_not_discovered_under_any_filename():
     """_discover_sources globs by filename — a renamed _sources/feodo2.py
     would slip past the text grep above. Assert against live instances."""
     from ipdb import _registry
-    assert all(s.name != "feodo" for s in _registry._sources)
+    assert all(s.name != "feodo" for s in _registry.sources())   # #556 9b:公开读门
