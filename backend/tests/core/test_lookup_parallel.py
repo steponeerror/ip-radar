@@ -6,6 +6,7 @@
 预取 future 结束),调用日志因此可按序切两段:预取段 allowed_sources 非
 None 的分组集,正式查段 allowed_sources == 入参 allowed(None 或全集)。
 """
+import concurrent.futures
 import logging
 import sys
 import threading
@@ -82,6 +83,7 @@ def _mkfile(tmp_path: Path, name: str, size: int) -> Path:
 
 def _install_fake_registry(monkeypatch, log: _CallLog, *,
                            names=_NAMES, files=None, sleep_s: float = 0.0,
+                           sleep_by_ip: dict[str, float] | None = None,
                            fail: dict | None = None) -> _CallLog:
     """装假源表(带 _data_files → 真实大小文件)与假 lookup:结果 = (ip,
     allowed) 决定的 dict;fail 里的地址按给定异常抛。"""
@@ -105,12 +107,16 @@ def _install_fake_registry(monkeypatch, log: _CallLog, *,
 
     def fake_lookup(ip, allowed_sources=None, *a, **k):
         log.record(ip, allowed_sources)
-        if fail and ip in fail:
-            raise fail[ip]
         log.enter()
         try:
-            if sleep_s:
-                time.sleep(sleep_s)
+            # 睡在 fail 判断之前(#626 M2):真线程用例要「sleep 完才抛错」,
+            # 完成序/抛错序才和提交序分开(as_completed 变异因此红)。现有
+            # fail 用例 sleep 恒 0,不受影响。
+            s = sleep_by_ip.get(ip, sleep_s) if sleep_by_ip else sleep_s
+            if s:
+                time.sleep(s)
+            if fail and ip in fail:
+                raise fail[ip]
             return Stub(ip, allowed_sources)
         finally:
             log.exit()
@@ -444,26 +450,327 @@ def test_pool_worker_path_parallel(monkeypatch, tmp_path):
     assert 2 <= log.max_conc <= 4                  # worker 路径真并行
 
 
+# ── #624 自适应并行:遇到慢的才把余下的交给线程池 ──────────────
+
+class _FakePool:
+    """假线程池:记下每个 submit 的任务,同步执行(fn 立即跑,异常装进
+    Future)——并发序确定,测试得以断言任务数与调用顺序。"""
+
+    def __init__(self):
+        self.submitted: list[str] = []
+
+    def submit(self, fn, ip):
+        self.submitted.append(ip)
+        f = concurrent.futures.Future()
+        try:
+            f.set_result(fn(ip))
+        except Exception as e:            # noqa: BLE001 - 原样转交 result()
+            f.set_exception(e)
+        return f
+
+
+def _install_fake_pool(monkeypatch) -> _FakePool:
+    """替换 _lookup_executor 为「一调就记一笔」的假函数(不建真线程)。"""
+    pool = _FakePool()
+    monkeypatch.setattr(bp, "_lookup_executor", lambda max_workers: pool)
+    return pool
+
+
+def _install_adaptive_registry(monkeypatch, log, *, n_slow_at: int | None = None,
+                               sleep_s: float = 0.05, fail: dict | None = None):
+    """假 registry:第 n_slow_at 次(1 起)调用 sleep,其余立即返回;
+    fail 里的地址抛给定异常。"""
+    counter = {"n": 0}
+    lock = threading.Lock()
+
+    class Stub:
+        def __init__(self, ip):
+            self.ip = ip
+
+        def to_dict(self):
+            return {"ip": self.ip}
+
+    def fake_lookup(ip, allowed_sources=None, *a, **k):
+        with lock:
+            counter["n"] += 1
+            nth = counter["n"]
+        log.record(ip, allowed_sources)
+        if fail and ip in fail:
+            raise fail[ip]
+        if n_slow_at is not None and nth == n_slow_at:
+            time.sleep(sleep_s)
+        return Stub(ip)
+
+    monkeypatch.setattr(reg, "enabled_sources", lambda: [])
+    monkeypatch.setattr(reg, "lookup", fake_lookup)
+    return log
+
+
+def test_adaptive_all_fast_never_touches_pool(monkeypatch, tmp_path):
+    """#624 用例 1:整批都快(数据全在内存)→ 不碰线程池,结果按输入序。"""
+    log = _install_adaptive_registry(monkeypatch, _CallLog())
+    pool = _install_fake_pool(monkeypatch)
+    monkeypatch.setenv("IP_RADAR_DISK_CACHE_TIER", "1")
+    monkeypatch.setenv("IPRADAR_LOOKUP_THREADS", "16")
+    ips = [f"10.20.0.{i}" for i in range(300)]   # n=300 ≥ T=16:走自适应档
+    out = bp._dedup_lookup(ips)
+    assert [d["ip"] for d in out] == ips         # 结果按输入序
+    assert pool.submitted == []                  # 假线程池没被调过
+    assert [ip for ip, _ in log.calls] == ips    # 每地址恰查一次
+
+
+def test_adaptive_first_slow_rest_go_parallel(monkeypatch):
+    """#624 用例 2:第一个慢 → 余下 n−1 个进池;结果与顺序版逐字节相同。"""
+    log = _install_adaptive_registry(monkeypatch, _CallLog(), n_slow_at=1)
+    pool = _install_fake_pool(monkeypatch)
+    ips = [f"10.21.0.{i}" for i in range(50)]
+    monkeypatch.setenv("IP_RADAR_DISK_CACHE_TIER", "1")
+    monkeypatch.setenv("IPRADAR_LOOKUP_THREADS", "16")
+    out = bp._dedup_lookup(ips)
+    assert len(pool.submitted) == len(ips) - 1   # 任务数 = 地址数 − 1
+    assert pool.submitted == ips[1:]             # 余下的一次性按输入序进池
+    bp._cached_lookup.cache_clear()
+    monkeypatch.setenv("IPRADAR_LOOKUP_THREADS", "1")   # 顺序对照
+    seq = bp._dedup_lookup(ips)
+    assert out == seq
+
+
+def test_adaptive_third_slow_first_two_sequential(monkeypatch):
+    """#624 用例 3:第三个才慢 → 前两个顺序、余下进池(确认是「遇到第一
+    个慢的为止」,不是只看第一个)。"""
+    log = _install_adaptive_registry(monkeypatch, _CallLog(), n_slow_at=3)
+    pool = _install_fake_pool(monkeypatch)
+    ips = [f"10.22.0.{i}" for i in range(20)]
+    monkeypatch.setenv("IP_RADAR_DISK_CACHE_TIER", "1")
+    monkeypatch.setenv("IPRADAR_LOOKUP_THREADS", "16")
+    out = bp._dedup_lookup(ips)
+    assert pool.submitted == ips[3:]             # 任务数 = 20 − 3
+    assert [d["ip"] for d in out] == ips
+    assert [ip for ip, _ in log.calls][:3] == ips[:3]   # 顺序段按输入序
+
+
+def test_adaptive_each_ip_queried_exactly_once(monkeypatch):
+    """#624 用例 4:顺序段按输入序;并行段每个地址只查一次(无重复)。"""
+    log = _install_adaptive_registry(monkeypatch, _CallLog(), n_slow_at=5)
+    _install_fake_pool(monkeypatch)
+    ips = [f"10.23.0.{i}" for i in range(30)]
+    monkeypatch.setenv("IP_RADAR_DISK_CACHE_TIER", "1")
+    monkeypatch.setenv("IPRADAR_LOOKUP_THREADS", "16")
+    bp._dedup_lookup(ips)
+    assert [ip for ip, _ in log.calls] == ips    # 全程按输入序,恰一次
+    ips_seen = [ip for ip, _ in log.calls]
+    assert len(ips_seen) == len(set(ips_seen)) == len(ips)
+
+
+def test_adaptive_parallel_segment_first_error_wins(monkeypatch):
+    """#624 用例 5:并行段两个地址都抛错,外抛的是输入序靠前那个
+    (与顺序版一致)。"""
+    fail = {"10.24.0.3": ValueError("early"),
+            "10.24.0.7": ValueError("late")}
+    _install_adaptive_registry(monkeypatch, _CallLog(), n_slow_at=1, fail=fail)
+    _install_fake_pool(monkeypatch)
+    ips = [f"10.24.0.{i}" for i in range(10)]
+    monkeypatch.setenv("IP_RADAR_DISK_CACHE_TIER", "1")
+    monkeypatch.setenv("IPRADAR_LOOKUP_THREADS", "16")
+    with pytest.raises(ValueError, match="^early$"):
+        bp._dedup_lookup(ips)
+
+
+def test_adaptive_runtime_error_in_parallel_segment_falls_back(monkeypatch):
+    """#624:自适应档并行段起不了线程(RuntimeError)→ 余下退回顺序,
+    结果仍正确(S5 口径延伸到新路径)。"""
+    _install_adaptive_registry(monkeypatch, _CallLog(), n_slow_at=1)
+    monkeypatch.setenv("IP_RADAR_DISK_CACHE_TIER", "1")
+    monkeypatch.setenv("IPRADAR_LOOKUP_THREADS", "16")
+
+    def no_threads(max_workers):
+        raise RuntimeError("can't start new thread")
+
+    monkeypatch.setattr(bp, "_lookup_executor", no_threads)
+    ips = [f"10.25.0.{i}" for i in range(10)]
+    out = bp._dedup_lookup(ips)
+    assert [d["ip"] for d in out] == ips
+
+
+# ── #626 评审返工:真线程用例 + submit 中途失败 cancel(N7)──────────────
+
+def test_adaptive_parallel_segment_real_threads_order_allowed_dups(monkeypatch, tmp_path):
+    """#626 M2:真线程池(不装 _FakePool)走 #624 并行段——①输出与线程数
+    =1 的顺序版逐项相同;②每地址恰查一次、正式查 allowed == 入参(None 与
+    非 None 各一遍);③按输入序展开(含重复地址位置)。sleep 表让后面的
+    地址先完成(完成序 ≠ 提交序):`f.result() for f in futs` 改成
+    as_completed(futs) 时本用例红(变异行)。"""
+    sleep_by_ip = {"10.30.0.0": 0.05, "10.30.0.1": 0.04,
+                   "10.30.0.2": 0.03, "10.30.0.3": 0.02}
+    log = _install_fake_registry(monkeypatch, _CallLog(),
+                                 files=_mkfiles(tmp_path, dict.fromkeys(_NAMES, 8)),
+                                 sleep_by_ip=sleep_by_ip)
+    ips = [f"10.30.0.{i}" for i in range(40)]
+    ips = ips + ips[: len(ips) // 2]           # 带重复地址(写法同 test_results_identical)
+    allowed = frozenset({"a", "b"})
+    for target_allowed in (allowed, None):
+        bp._cached_lookup.cache_clear()   # LRU 按 fp+allowed 键;两跑独立取样
+        seq = _run(monkeypatch, ips, target_allowed, 1)
+        bp._cached_lookup.cache_clear()
+        log.calls.clear()
+        par = _run(monkeypatch, ips, target_allowed, 16)
+        assert par == seq                          # ① 内容完全相等(含 allowed 字段)
+        assert len(par) == len(ips)                # 长度 == 输入长度
+        assert [d["ip"] for d in par] == ips       # ③ 按输入序展开(含重复位置)
+        assert [d["allowed"] for d in par] == [d["allowed"] for d in seq]
+        # ② 每唯一地址恰查一次(去重在分支前,重复不重查);allowed 全程 == 入参
+        assert sorted(ip for ip, _ in log.calls) == sorted(set(ips))
+        assert all(a == target_allowed for _, a in log.calls)
+
+
+def test_adaptive_parallel_segment_real_threads_first_in_input_error_wins(monkeypatch, tmp_path):
+    """#626 M2:真线程池走并行段,输入序靠前的错赢。假 registry 睡在
+    fail 判断之前:10.31.0.9(t≈0.01)先于 10.31.0.5(t≈0.04)完成——
+    按输入序 result() 必须外抛 early;改 as_completed 时本用例红(变异
+    行:late 先完成会先被取)。"""
+    _install_fake_registry(
+        monkeypatch, _CallLog(),
+        files=_mkfiles(tmp_path, dict.fromkeys(_NAMES, 8)),
+        sleep_by_ip={"10.31.0.0": 0.05, "10.31.0.5": 0.04, "10.31.0.9": 0.01},
+        fail={"10.31.0.5": ValueError("early"),
+              "10.31.0.9": ValueError("late")})
+    ips = [f"10.31.0.{i}" for i in range(12)]
+    monkeypatch.setenv("IP_RADAR_DISK_CACHE_TIER", "1")
+    monkeypatch.setenv("IPRADAR_LOOKUP_THREADS", "16")
+    with pytest.raises(ValueError, match="^early$"):
+        bp._dedup_lookup(ips)
+
+
+class _CancelRecordingFuture:
+    """#626 N7 用的假 future:只记 cancel() 是否被调;exception() 供
+    _prefetch 的吞异常循环(本组用例的 n/T 配比让 prefetch 不建池,
+    这里只是兜着)。"""
+
+    def __init__(self):
+        self.cancel_called = False
+
+    def cancel(self):
+        self.cancel_called = True
+        return True
+
+    def exception(self):
+        return None
+
+
+def _install_submit_fail_pool(monkeypatch, fail_at: int):
+    """#626 N7 假线程池:第 fail_at 次(0 起)submit 抛 RuntimeError,
+    之前的 submit 返回记 cancel 的假 future 并同步执行 fn(失败路径走顺序
+    重查,结果不重要)。返回 futures 列表(实时可见,供断言)。"""
+    futures: list[_CancelRecordingFuture] = []
+
+    class _FailPool:
+        def submit(self, fn, *a, **k):
+            if len(futures) == fail_at:
+                raise RuntimeError("can't start new thread")
+            f = _CancelRecordingFuture()
+            futures.append(f)
+            try:
+                fn(*a, **k)
+            except Exception:    # noqa: BLE001 - 同步执行吞错,本用例不依赖结果
+                pass
+            return f
+
+    monkeypatch.setattr(bp, "_lookup_executor", lambda max_workers: _FailPool())
+    return futures
+
+
+def test_adaptive_submit_runtime_error_cancels_enqueued(monkeypatch, tmp_path):
+    """#626 N7:自适应并行段 submit 中途抛 RuntimeError → 已入队的 future
+    逐个被 cancel() 再退回顺序,结果仍正确。(变异:去掉 _run_in_pool 的
+    cancel() 循环 → 本用例红。)"""
+    _install_fake_registry(monkeypatch, _CallLog(),
+                           files=_mkfiles(tmp_path, dict.fromkeys(_NAMES, 8)),
+                           sleep_by_ip={"10.32.0.0": 0.05})   # 触发进池
+    futures = _install_submit_fail_pool(monkeypatch, fail_at=2)
+    monkeypatch.setenv("IP_RADAR_DISK_CACHE_TIER", "1")
+    monkeypatch.setenv("IPRADAR_LOOKUP_THREADS", "16")
+    ips = [f"10.32.0.{i}" for i in range(10)]
+    out = bp._dedup_lookup(ips)
+    assert [d["ip"] for d in out] == ips          # 退回顺序,结果正确
+    assert len(futures) == 2                      # 第 3 次 submit 才抛
+    assert all(f.cancel_called for f in futures)  # 已入队的都被要求取消
+
+
+def test_small_batch_submit_runtime_error_cancels_enqueued(monkeypatch, tmp_path):
+    """#626 N7:小批路径(n < T,#619)同款——submit 中途抛 RuntimeError
+    → 已入队的被逐个 cancel() 再退回顺序,结果仍正确。n=10、T=16 →
+    g=1,_prefetch 不建池(submit 计数只来自正式查)。"""
+    _install_fake_registry(monkeypatch, _CallLog(),
+                           files=_mkfiles(tmp_path, dict.fromkeys(_NAMES, 8)))
+    futures = _install_submit_fail_pool(monkeypatch, fail_at=3)
+    monkeypatch.setenv("IP_RADAR_DISK_CACHE_TIER", "1")
+    monkeypatch.setenv("IPRADAR_LOOKUP_THREADS", "16")
+    ips = [f"10.33.0.{i}" for i in range(10)]     # n=10 < T=16,g=1 → 不预取
+    out = bp._dedup_lookup(ips)
+    assert [d["ip"] for d in out] == ips
+    assert len(futures) == 3                      # 第 4 次 submit 才抛
+    assert all(f.cancel_called for f in futures)  # 已入队的都被要求取消
+
+
+def test_adaptive_threshold_constant_pinned():
+    """#624:阈值常量钉住(出处见 _batch_pool.PARALLEL_AFTER_S 注释,
+    2026-11-29 新机实测);改动必须是有意的重测。#626 S4:两份手册写的
+    「10 ms / 10 毫秒」一并钉住——改常量不同步手册,这里红。"""
+    assert bp.PARALLEL_AFTER_S == 0.010
+    manual_root = Path(__file__).parents[3]       # backend/tests/core → 仓根
+    en = (manual_root / "MANUAL.md").read_text(encoding="utf-8").splitlines()[30]
+    zh = (manual_root / "MANUAL.zh-CN.md").read_text(encoding="utf-8").splitlines()[30]
+    assert "10 ms or more" in en
+    assert "10 毫秒以上" in zh
+
+
 # ── 测试 7:量盘命令(python -m ipdb._disk_tier)──────────────────────
 
+# ── 测试 7:量盘命令(python -m ipdb._disk_tier;#623 第二版:多文件采样 + 三档结论)──────
+
 def _run_probe(monkeypatch, tmp_path, capsys, visits_ms, *, fail=None,
-               json_mode=False):
-    """造临时库文件 + 假「读一块」(按 visits_ms 记每位置访问次序给耗时,
-    或 fail 时抛 OSError),跑 main(),返回 (退出码, stdout)。"""
-    p = tmp_path / "db.mdb"
-    p.write_bytes(b"\0" * (256 * 1024))          # ≥32 个不重复 4K 块(采样按 4K 块为单位,S9-②)
-    monkeypatch.setattr(dt, "_biggest_v4_db_file", lambda: p)
-    seen: dict[int, int] = {}
+               json_mode=False, sizes=(256 * 1024,), cold_offsets=None,
+               cold_per_file=None, hot_ms=None, argv=None):
+    """造临时库文件 + 假「读一块」,跑 main(),返回 (退出码, stdout)。
+    visits_ms:每个「冷」位置第 n 次访问的耗时(毫秒,末次外推);
+    cold_offsets:全部文件合计只有最先被读到的 k 个位置走 visits_ms
+    (造「部分冷」),缺省 = 全部位置都算冷;cold_per_file:#623 返工,
+    逐文件限冷块数(多文件场景,每个文件最先读到的 k 个位置算冷);
+    其余位置每次读耗时 hot_ms(缺省同 visits_ms[0])。
+    sizes:逐个文件的大小(多文件场景传多个)。"""
+    paths = []
+    for i, size in enumerate(sizes):
+        p = tmp_path / f"db{i}.mdb"
+        p.write_bytes(b"\0" * size)              # ≥32 个不重复 4K 块(采样按 4K 块为单位,S9-②)
+        paths.append(p)
+    monkeypatch.setattr(dt, "_v4_db_files", lambda *a, **k: list(paths))
+    seen: dict[tuple[str, int], int] = {}
+    cold: set[tuple[str, int]] = set()
+    per_file_counts: dict[str, int] = {}
+    caps = ({p.name: k for p, k in zip(paths, cold_per_file)}
+            if cold_per_file is not None else None)
+    n_cold = sum(sizes) // 4096 if cold_offsets is None else cold_offsets
+    hot = visits_ms[0] if hot_ms is None else hot_ms
 
     def fake_read(path, offset, buf):
         if fail is not None:
             raise fail
-        n = seen.get(offset, 0)
-        seen[offset] = n + 1
-        return visits_ms[min(n, len(visits_ms) - 1)] / 1000.0
+        key = (path.name, offset)
+        n = seen.get(key, 0)
+        seen[key] = n + 1
+        if caps is not None:
+            allowed = per_file_counts.get(path.name, 0) < caps[path.name]
+        else:
+            allowed = len(cold) < n_cold
+        if n == 0 and allowed:
+            per_file_counts[path.name] = per_file_counts.get(path.name, 0) + 1
+            cold.add(key)
+        if key in cold:
+            return visits_ms[min(n, len(visits_ms) - 1)] / 1000.0
+        return hot / 1000.0
 
     monkeypatch.setattr(dt, "_read_block", fake_read)
-    rc = dt.main(["--json"] if json_mode else [])
+    rc = dt.main(argv if argv is not None else (["--json"] if json_mode else []))
     return rc, capsys.readouterr().out
 
 
@@ -475,33 +782,149 @@ def test_probe_disk_cache_tier_detected(monkeypatch, tmp_path, capsys):
     assert dt.RECOMMEND_ON in out
 
 
-def test_probe_both_slow_not_recommended(monkeypatch, tmp_path, capsys):
-    """两次一样慢(纯慢盘,无缓存层指纹)→ 不开。"""
+def test_probe_multi_file_pooled_verdict(monkeypatch, tmp_path, capsys):
+    """#623 多文件:每个文件最先读到的 2 个位置算冷(返工从 [32, 0] 改
+    (2, 2):单文件只有 2 个冷块 < COLD_MIN,只看第一个文件或改成逐文件
+    判定都会答「判断不了」,只有把所有文件的读数合在一起才够 4 个 → 「开」)。"""
+    rc, out = _run_probe(monkeypatch, tmp_path, capsys,
+                         visits_ms=[40.0, 0.3], json_mode=True,
+                         sizes=(512 * 1024, 256 * 1024), cold_per_file=(2, 2),
+                         hot_ms=0.2)
+    assert rc == 0
+    payload = __import__("json").loads(out)
+    assert payload["recommend"] is True
+    assert [f["cold_blocks"] for f in payload["files"]] == [2, 2]
+    assert payload["cold_blocks"] == 4
+
+
+def test_probe_inconclusive_few_cold_blocks(monkeypatch, tmp_path, capsys):
+    """#623 冷块只有 2 个(< COLD_MIN)→「判断不了」,recommend = null;
+    「判断不了」分支被去掉的变异在此红。"""
+    rc, out = _run_probe(monkeypatch, tmp_path, capsys,
+                         visits_ms=[40.0, 0.3], json_mode=True, cold_offsets=2,
+                         hot_ms=0.2)
+    assert rc == 0                                 # 量成功 ≠ 一定要给开/不开
+    assert "判断不了" in out
+    assert __import__("json").loads(out)["recommend"] is None
+
+
+def test_probe_cold_slow_reread_not_recommended(monkeypatch, tmp_path, capsys):
+    """冷块够多但两次一样慢(纯慢盘,无缓存层指纹)→ 不用开,且带「盘忙
+    等安静再量」提示(#623 返工:逐块配对计数,不再看冷块中位数)。"""
     rc, out = _run_probe(monkeypatch, tmp_path, capsys, visits_ms=[40.0])
     assert rc == 0
-    assert dt.RECOMMEND_OFF in out
+    assert dt.RECOMMEND_OFF_COLD_SLOW in out
+    assert "等机器安静再量" in out
 
 
-def test_probe_both_fast_not_recommended(monkeypatch, tmp_path, capsys):
-    """两次一样快(SSD/全在缓存)→ 不开;门槛恒判「建议开」的变异在此红。"""
+def test_probe_verdict_counts_paired_fingerprints():
+    """#623 返工:指纹块逐块配对计数,不看冷块的中位数。4 个真冷块
+    (40→0.3)混 4 个「在缓存里但排队慢」的块(12→11):逐块判指纹
+    4 个 ≥ COLD_MIN → 开;改成两列各取中位数(p50=40 vs p50=11)会答
+    「不用开」——中位数判法的变异在此红。"""
+    first = [40.0] * 4 + [12.0] * 4 + [0.2] * 24
+    second = [0.3] * 4 + [11.0] * 4 + [0.2] * 24
+    assert dt._verdict(first, second) == (True, dt.RECOMMEND_ON)
+
+
+def test_probe_verdict_three_cold_blocks_inconclusive():
+    """#623 返工:冷块恰 3 个(COLD_MIN 下一格)→「判断不了」;
+    `< COLD_MIN` 改 `< COLD_MIN - 1` 的变异在此红。"""
+    assert dt._verdict([40.0] * 3 + [0.2] * 29,
+                       [0.3] * 3 + [0.2] * 29)[0] is None
+
+
+def test_probe_rejects_nonpositive_counts(monkeypatch, capsys):
+    """#623 返工:--blocks 0 / --files 0 → argparse error 退 2,不再
+    traceback + IndexError 退 1。"""
+    assert dt.main(["--blocks", "0"]) == 2
+    assert dt.main(["--files", "0"]) == 2
+    assert "--files/--blocks 必须 ≥ 1" in capsys.readouterr().err
+
+
+def test_probe_zero_cold_appends_boots_hint(monkeypatch, tmp_path, capsys):
+    """#623 冷块 0 个(全在缓存)→ 不用开,且文字带「开机后」那句。"""
     rc, out = _run_probe(monkeypatch, tmp_path, capsys, visits_ms=[0.2])
     assert rc == 0
     assert dt.RECOMMEND_OFF in out
+    assert "开机后" in out
+
+
+def test_probe_cold_at_threshold_is_cold(monkeypatch, tmp_path, capsys):
+    """首读恰在门槛(COLD_READ_P50_MIN_MS = 10ms)也算冷块;
+    冷块判式 >= 被改成 > 的变异在此红。"""
+    assert dt._verdict([10.0] * dt.COLD_MIN, [0.3] * dt.COLD_MIN) == \
+        (True, dt.RECOMMEND_ON)
 
 
 def test_probe_odirect_failure_exit_2(monkeypatch, tmp_path, capsys):
-    """O_DIRECT 打不开 → 打印原因,退出码 2(不猜)。"""
+    """O_DIRECT 打不开 → 按异常原文打印,退出码 2(不猜;#623 返工:
+    一切 OSError 都说成「O_DIRECT 打不开」会误导,改成带成因的原文)。"""
     rc, out = _run_probe(monkeypatch, tmp_path, capsys, visits_ms=[1.0],
                          fail=OSError(95, "Operation not supported"))
     assert rc == 2
-    assert "O_DIRECT 打不开" in out
+    assert "文件在读的过程中被清掉或 O_DIRECT 不可用" in out
+    assert "Operation not supported" in out
 
 
 def test_probe_no_db_file_exit_2(monkeypatch, capsys):
-    """取不到库文件 → 退出码 2。"""
-    monkeypatch.setattr(dt, "_biggest_v4_db_file", lambda: None)
+    """取不到可量的库文件 → 退出码 2。"""
+    monkeypatch.setattr(dt, "_v4_db_files", lambda *a, **k: [])
     assert dt.main([]) == 2
     assert "找不到库文件" in capsys.readouterr().out
+
+
+def test_probe_too_small_file_skipped():
+    """#623 太小放不下 BLOCKS 个不重复 4K 块的文件被跳过,不占 N 的名额。
+    (返工:候选改三元组 (大小, 占用, 路径),排序看占用。)"""
+    from pathlib import Path as _P
+    big = (512 * 1024, 512 * 1024, _P("big.mdb"))
+    small = (8 * 1024, 8 * 1024, _P("small.mdb"))   # 只有 2 个 4K 槽 < 32
+    assert dt._measurable([small, big], limit=1) == [_P("big.mdb")]
+    assert dt._measurable([big, small], limit=2) == [_P("big.mdb")]
+    assert dt._measurable([], limit=1) == []
+
+
+def test_probe_measurable_prefers_solid_over_sparse():
+    """#623 返工:512MB 稀疏(占 1MB)和 100MB 实心,取 1 个时选实心的
+    (名义大小排序会让稀疏文件排前,抽到的块多在空洞里量不出冷)。"""
+    from pathlib import Path as _P
+    sparse = (512 * 1024 * 1024, 1 * 1024 * 1024, _P("sparse.mdb"))
+    solid = (100 * 1024 * 1024, 100 * 1024 * 1024, _P("solid.mdb"))
+    assert dt._measurable([sparse, solid], limit=1) == [_P("solid.mdb")]
+    assert dt._measurable([sparse, solid], limit=2) == [_P("solid.mdb"), _P("sparse.mdb")]
+
+
+def _sparse_file(tmp_path):
+    """真稀疏文件：写 1 字节再 truncate 出空洞，st_blocks 远小于文件大小。"""
+    p = tmp_path / "sparse.mdb"
+    p.write_bytes(b"\0")
+    with p.open("r+b") as f:
+        f.truncate(256 * 1024)
+    return p
+
+
+def test_probe_sparse_file_marked(monkeypatch, tmp_path, capsys):
+    """#623 稀疏文件(占用块 < 大小一半)在 --json 的逐文件字段里标 sparse。"""
+    import json as _json
+    p = _sparse_file(tmp_path)
+    monkeypatch.setattr(dt, "_v4_db_files", lambda *a, **k: [p])
+    monkeypatch.setattr(dt, "_read_block", lambda path, off, buf: 0.0002)
+    assert dt.main(["--json"]) == 0
+    payload = _json.loads(capsys.readouterr().out)
+    assert payload["files"][0]["sparse"] is True
+    assert payload["files"][0]["file_used_bytes"] * 2 < payload["files"][0]["file_size_bytes"]
+
+
+def test_probe_sparse_note_in_text(monkeypatch, tmp_path, capsys):
+    """稀疏文件的文字输出逐行带「稀疏」标，结论区带「采样多半落空洞」一句。"""
+    p = _sparse_file(tmp_path)
+    monkeypatch.setattr(dt, "_v4_db_files", lambda *a, **k: [p])
+    monkeypatch.setattr(dt, "_read_block", lambda path, off, buf: 0.0002)
+    assert dt.main([]) == 0
+    out = capsys.readouterr().out
+    assert "稀疏" in out
+    assert "有 1 个文件是稀疏的" in out
 
 
 def test_probe_json_output(monkeypatch, tmp_path, capsys):
@@ -511,8 +934,38 @@ def test_probe_json_output(monkeypatch, tmp_path, capsys):
     assert rc == 0
     payload = _json.loads(out)
     assert payload["recommend"] is True
-    assert payload["first_p50_ms"] >= dt.COLD_READ_P50_MIN_MS
-    assert payload["second_p50_ms"] < payload["first_p50_ms"]
+    assert payload["cold_blocks"] == 32
+    files = payload["files"]
+    assert len(files) == 1
+    f0 = files[0]
+    assert {"path", "file_size_bytes", "file_used_bytes", "sparse",
+            "cold_blocks", "first_p50_ms", "second_p50_ms"} <= set(f0)
+    assert f0["cold_blocks"] == 32
+    assert f0["sparse"] is False
+    assert f0["first_p50_ms"] >= dt.COLD_READ_P50_MIN_MS
+    assert f0["second_p50_ms"] < f0["first_p50_ms"]
+    th = payload["thresholds"]
+    assert th["cold_read_p50_min_ms"] == dt.COLD_READ_P50_MIN_MS
+    assert th["warm_speedup_min"] == dt.WARM_SPEEDUP_MIN
+    assert th["cold_min"] == dt.COLD_MIN
+    assert th["files"] == dt.FILES
+    assert th["blocks"] == dt.BLOCKS
+
+
+def test_probe_pick_offsets_distinct_and_aligned():
+    """_pick_offsets:个数、4K 对齐、互不重叠;文件太小抛 ValueError。"""
+    offs = dt._pick_offsets(256 * 1024, 32)
+    assert len(offs) == 32
+    assert len(set(offs)) == 32
+    assert all(o % dt.BLOCK == 0 for o in offs)
+    assert len(dt._pick_offsets(32 * dt.BLOCK, dt.BLOCKS)) == dt.BLOCKS  # 恰好放得下(#623 返工补)
+    for bad in (4 * 1024, 32 * 1024, 100):         # 1 个槽 / 8 个槽 < 32 / 不到 4K(#623 返工补)
+        try:
+            dt._pick_offsets(bad, dt.BLOCKS)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"{bad}B 不该放得下 {dt.BLOCKS} 个块")
 
 
 def test_probe_verdict_thresholds_module_constants():
@@ -520,3 +973,6 @@ def test_probe_verdict_thresholds_module_constants():
     必须是有意的重测。"""
     assert dt.COLD_READ_P50_MIN_MS == 10.0
     assert dt.WARM_SPEEDUP_MIN == 5.0
+    assert dt.FILES == 8
+    assert dt.BLOCKS == 32
+    assert dt.COLD_MIN == 4
