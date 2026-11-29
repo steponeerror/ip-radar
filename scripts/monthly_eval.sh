@@ -35,7 +35,9 @@
 # 缺省与实测依据见 run_scan_equiv 内注释。
 # ④″ keysets-full(#569 第一步):每源全量键集快照腿(keyset_snapshot.py
 # 单步跑;UnitScanner 全库扫一遍,指控明细按源归账落
-# keysets-full/<run_id>/ 逐源排序压缩件+meta.json;快照留本机不推)。
+# keysets-full/<run_id>/ 逐源排序压缩件+meta.json;快照留本机不推;
+# 快照全留不清,审计(#569 第二张)只读最新 12 个带 meta.json 的 run
+# 目录;目录超过 1 GB 再议)。
 # 不在 LEG_ORDER 同 scan-equiv 理由;rc 经 LEG_RC[keysets-full] 四处接线
 # (红态行/腿级状态件/结尾 AGG_RC/执行序在 audit 腿前),持门同 scan-equiv
 # (0=成功;2=库里没有任何纪元或单元,拒绝落空快照;其他非 0=崩溃或用法错)。
@@ -183,7 +185,8 @@ run_keysets_full() {  # #569 每源全量键集快照腿:keyset_snapshot.py 单�
   # 不进 LEG_ORDER(同 scan-equiv #500:那个数组的每一项=一条 `python3 -m
   # ipdb._eval <旗标>` 腿,本腿跑独立工具件);rc 进 LEG_RC[keysets-full],
   # 接线四处照 run_scan_equiv:红态行、腿级状态件(write_leg_status)、
-  # 结尾 AGG_RC、执行序(在 audit 腿之前——audit PR-2 起要读最新快照)。
+  # 结尾 AGG_RC、执行序(在 audit 腿之前——audit 自 #569 第二张起读
+  # 最新快照,缺省路径 <报告根>/keysets-full 与本腿产物对得上)。
   # 产物落 <报告根>/keysets-full/<run_id>/(run_id 由 asof 推,脚本内定;
   # 快照留本机不推,推送清单不动 #569);尾行 JSON 摘要从腿日志摘一行落
   # keysets-full/collect-<ts>.json(scan-equiv 同款留证)。

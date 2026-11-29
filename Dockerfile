@@ -106,4 +106,6 @@ RUN chmod +x /entrypoint.sh \
     && gh --version | head -1 \
     && node -e 'import("./ops/agent-v2/registry.mjs").then(()=>console.log("v2 registry import ok"))'
 EXPOSE 8000
+# N3(#558 第二轮记一笔):PID 1 = uvicorn,compose 未开 init、后端无 subreaper——
+# 组杀后父先死的孙进程挂 PID 1 成 defunct 至容器重启;量小(每次取消几条),本票不处理。
 ENTRYPOINT ["/entrypoint.sh"]

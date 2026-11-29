@@ -17,7 +17,7 @@ from ipdb import lookup
 @pytest.fixture(autouse=True)
 def _db_loaded_gate(monkeypatch):
     """invalid IP 用例不消费任何源数据:库载门桩 True(公开名,#555)。"""
-    monkeypatch.setattr(_registry, "db_loaded", lambda: True)
+    monkeypatch.setattr(_registry.default, "db_loaded", lambda: True)
 
 
 class TestLookupErrorPath:

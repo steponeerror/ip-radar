@@ -40,11 +40,9 @@ def _write_report(d: Path, source: str, at: str, state: str = "POSITIVE-VERIFIED
 
 
 class TestEvalRoutes:
-    @classmethod
-    def setup_class(cls):
-        from ipdb import load_db
-        load_db()
-
+    # 旧 setup_class 在此 load_db():ambient env 未设时真读/自愈写真
+    # backend/data(infra_services.csv,取证 data_writes.md 写者表)。删:
+    # autouse _tiny_db_gate 显式指 tmp + 开查询门,类级加载不承担职责。
     # ── GET /api/eval(overview,嵌 current_job)──
     # 2026-09-22 审计 F2:eval×3 收 admin → GET 用例一律 client_as_admin。
 

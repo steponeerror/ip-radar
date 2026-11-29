@@ -1430,8 +1430,9 @@ async def admin_clear_token(env_var: str):
 async def start_ops_round(payload: OpsRoundIn):
     if payload.type not in ("health", "discover"):
         raise HTTPException(422, "type must be one of: health, discover")
-    if not payload.input.strip():
-        raise HTTPException(422, "input must be a non-empty string")
+    # #558 切桥:input 不再要求非空——参数保留成可选、忽略(接口形状不变,前端
+    # 先发后不发都不报错)。新引擎(run-health/run-discover)提示词自含基准面,
+    # 不收输入文本,发现轮自由文本框已下线;轮号由桥生成,argv 只带轮号一位。
     task, busy = manager.start_ops_round(payload.type)
     if busy == "sources":
         raise ApiError(ErrorCode.eval_busy,

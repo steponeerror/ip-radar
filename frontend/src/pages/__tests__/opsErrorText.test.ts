@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import { translate } from "../../i18n/translate";
 import type { TFn } from "../../i18n";
 import { tArgs } from "../../test/tArgs";
-import { humanizeRoundMessage } from "../opsErrorText";
+import { humanizeRoundMessage, roundErrorText } from "../opsErrorText";
 
 // 票 #148:上一轮失败面人话化——轮次失败信封原始 message(agent.mjs
 // model_face:`模型失败面 stopReason=error:401 {"code":"401","message":"…"}`)
@@ -37,5 +37,17 @@ describe("humanizeRoundMessage — 模型面信封人话化", () => {
     expect(t(...tArgs(humanizeRoundMessage("上游返回:token expired")!))).toBe("上游令牌过期");
     expect(humanizeRoundMessage("stopReason=aborted")).toBeNull();
     expect(humanizeRoundMessage(null)).toBeNull();
+  });
+});
+
+describe("roundErrorText — 轮信封错误码文案(#558 建议改8:db_locked 前端用例)", () => {
+  it("db_locked → 真词典中文文案(库锁冲突),原始 message 追加在后面", () => {
+    expect(roundErrorText(t, "db_locked", "spawn 拒跑:轮号 2026-11-29-1030-health 同分钟多次启动"))
+      .toBe("库锁冲突——另一引擎进程持有库锁,轮次进行中,稍后重试: spawn 拒跑:轮号 2026-11-29-1030-health 同分钟多次启动");
+  });
+
+  it("未知 code 不映射(回退原始 message),不伪造文案", () => {
+    expect(roundErrorText(t, "never_seen", "raw detail")).toBe("raw detail");
+    expect(roundErrorText(t, null, null)).toBe("");
   });
 });

@@ -1,6 +1,16 @@
 """lifespan wires the batch process pool (M workers) per uvicorn worker."""
+import pytest
+
 import main
 import ipdb._batch_pool as bp
+
+
+@pytest.fixture(autouse=True)
+def _pin_data_dir(tmp_path, monkeypatch):
+    """#606 十写者显式化(取证 data_writes.md):本文件跑真 lifespan,
+    lifespan 尾部 init_auth_db 的 auth.db 缺省落 source_state.json 同目录
+    (= IP_RADAR_DATA_DIR)—— 显式钉 tmp,不碰真 backend/data。"""
+    monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path / "data"))
 
 
 def test_lifespan_creates_and_clears_pool(monkeypatch):

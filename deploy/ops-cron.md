@@ -6,6 +6,8 @@
 > docs/reports/2026-11-26-arch-r4-landing/_prep/节拍现状-原始事实-20261127.md。
 
 > **切流留档注(#364,2026-11-20)**:生产健康轮 cron 已切至 v2 直跑形 `deploy/ops-cron-v2.sh`(ops/agent-v2/run-health.mjs 接生产世界;操作单/回退/观察清单见 ops/agent-v2/SHADOW-RUNBOOK.md §已切流)。本文件的 v1 API 触发形 = crontab 回退参照留档;§gh_search 通道凭证(GH_TOKEN)判例仍适用后端触发的发现轮。
+>
+> **手触自 #558 走新引擎(2026-11-29 切桥;#558 返工改 2 校准回退说法)**:页面健康/发现轮经后端桥缺省命令走同一条 #583 薄壳链(lock-proxy → flock → v2 引擎,与 cron exec 行同路);撞窗由 #579 库锁挡(持锁冲突 exit 16 → 桥返 `db_locked`,页面显示「轮次进行中」),不再靠人工避窗。**本文件的 v1 API 触发形已无现役路径**(deploy/ops-cron.sh 不在仓,crontab 无此行):换回 v1 触发行只换触发器,引擎仍是 v2 同锁;真回退引擎 = 回退镜像,覆写 IP_RADAR_OPS_AGENT_CMD 指不回 v1(即使指回,轮号也对不上:桥按自己生成的轮号记账/取消/中止,v1 不认这个尾参、自造轮号)——详见 SHADOW-RUNBOOK §回退路径(#558 返工改 2)。
 
 > **发现轮定频留档注(#367,2026-11-20)**:生产发现轮 cron = `deploy/ops-cron-v2-discover.sh`(每日 06:00 错峰;月帽独立键 `OPS_DISCOVER_MONTHLY_CAP_CNY` 缺省 ¥20;操作单/错峰注见 ops/agent-v2/SHADOW-RUNBOOK.md §已切流,cron 冻结面钉在 `ops/agent-v2/tests/ops-cron-v2-discover.test.mjs`)。本文件 v1 API 触发形自此仅剩手触/回退参照;§gh_search 通道凭证(GH_TOKEN)判例继续适用 v2 发现轮。
 > **发现轮出口留档注(#384,2026-11-22)**:出口=GH issue needs-triage(达标候选开工单人裁,半自动时代入口;queue.md PROPOSE 行停写,开票 fail-soft 留痕 enqueue-issues.json;详见 ops/agent-v2/tools/enqueue-issues.mjs 头注与 SHADOW-RUNBOOK §已切流)。GH_TOKEN 判例同时服务本出口(容器 env 继承)。
