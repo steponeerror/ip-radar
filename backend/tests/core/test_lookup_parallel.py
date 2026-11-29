@@ -444,26 +444,42 @@ def test_pool_worker_path_parallel(monkeypatch, tmp_path):
     assert 2 <= log.max_conc <= 4                  # worker 路径真并行
 
 
-# ── 测试 7:量盘命令(python -m ipdb._disk_tier)──────────────────────
+
+# ── 测试 7:量盘命令(python -m ipdb._disk_tier;#623 第二版:多文件采样 + 三档结论)──────
 
 def _run_probe(monkeypatch, tmp_path, capsys, visits_ms, *, fail=None,
-               json_mode=False):
-    """造临时库文件 + 假「读一块」(按 visits_ms 记每位置访问次序给耗时,
-    或 fail 时抛 OSError),跑 main(),返回 (退出码, stdout)。"""
-    p = tmp_path / "db.mdb"
-    p.write_bytes(b"\0" * (256 * 1024))          # ≥32 个不重复 4K 块(采样按 4K 块为单位,S9-②)
-    monkeypatch.setattr(dt, "_biggest_v4_db_file", lambda: p)
-    seen: dict[int, int] = {}
+               json_mode=False, sizes=(256 * 1024,), cold_offsets=None,
+               hot_ms=None, argv=None):
+    """造临时库文件 + 假「读一块」,跑 main(),返回 (退出码, stdout)。
+    visits_ms:每个「冷」位置第 n 次访问的耗时(毫秒,末次外推);
+    cold_offsets:只有最先被读到的 k 个位置走 visits_ms(造「部分冷」),
+    缺省 = 全部位置都算冷;其余位置每次读耗时 hot_ms(缺省同 visits_ms[0])。
+    sizes:逐个文件的大小(多文件场景传多个)。"""
+    paths = []
+    for i, size in enumerate(sizes):
+        p = tmp_path / f"db{i}.mdb"
+        p.write_bytes(b"\0" * size)              # ≥32 个不重复 4K 块(采样按 4K 块为单位,S9-②)
+        paths.append(p)
+    monkeypatch.setattr(dt, "_v4_db_files", lambda *a, **k: list(paths))
+    seen: dict[tuple[str, int], int] = {}
+    cold: set[tuple[str, int]] = set()
+    n_cold = sum(sizes) // 4096 if cold_offsets is None else cold_offsets
+    hot = visits_ms[0] if hot_ms is None else hot_ms
 
     def fake_read(path, offset, buf):
         if fail is not None:
             raise fail
-        n = seen.get(offset, 0)
-        seen[offset] = n + 1
-        return visits_ms[min(n, len(visits_ms) - 1)] / 1000.0
+        key = (path.name, offset)
+        n = seen.get(key, 0)
+        seen[key] = n + 1
+        if n == 0 and len(cold) < n_cold:
+            cold.add(key)
+        if key in cold:
+            return visits_ms[min(n, len(visits_ms) - 1)] / 1000.0
+        return hot / 1000.0
 
     monkeypatch.setattr(dt, "_read_block", fake_read)
-    rc = dt.main(["--json"] if json_mode else [])
+    rc = dt.main(argv if argv is not None else (["--json"] if json_mode else []))
     return rc, capsys.readouterr().out
 
 
@@ -475,18 +491,51 @@ def test_probe_disk_cache_tier_detected(monkeypatch, tmp_path, capsys):
     assert dt.RECOMMEND_ON in out
 
 
-def test_probe_both_slow_not_recommended(monkeypatch, tmp_path, capsys):
-    """两次一样慢(纯慢盘,无缓存层指纹)→ 不开。"""
+def test_probe_multi_file_pooled_verdict(monkeypatch, tmp_path, capsys):
+    """#623 多文件:第一个文件全冷、第二个全热(整读后缓存残留的实况),
+    合在一起冷块够 → 结论仍是「开」;逐文件冷块数分别 32 和 0。"""
+    rc, out = _run_probe(monkeypatch, tmp_path, capsys,
+                         visits_ms=[40.0, 0.3], json_mode=True,
+                         sizes=(512 * 1024, 256 * 1024), cold_offsets=32,
+                         hot_ms=0.2)
+    assert rc == 0
+    payload = __import__("json").loads(out)
+    assert payload["recommend"] is True
+    assert [f["cold_blocks"] for f in payload["files"]] == [32, 0]
+    assert payload["cold_blocks"] == 32
+
+
+def test_probe_inconclusive_few_cold_blocks(monkeypatch, tmp_path, capsys):
+    """#623 冷块只有 2 个(< COLD_MIN)→「判断不了」,recommend = null;
+    「判断不了」分支被去掉的变异在此红。"""
+    rc, out = _run_probe(monkeypatch, tmp_path, capsys,
+                         visits_ms=[40.0, 0.3], json_mode=True, cold_offsets=2,
+                         hot_ms=0.2)
+    assert rc == 0                                 # 量成功 ≠ 一定要给开/不开
+    assert "判断不了" in out
+    assert __import__("json").loads(out)["recommend"] is None
+
+
+def test_probe_cold_slow_reread_not_recommended(monkeypatch, tmp_path, capsys):
+    """冷块够多但两次一样慢(纯慢盘,无缓存层指纹)→ 不用开(#623 新文案)。"""
     rc, out = _run_probe(monkeypatch, tmp_path, capsys, visits_ms=[40.0])
     assert rc == 0
-    assert dt.RECOMMEND_OFF in out
+    assert dt.RECOMMEND_OFF_COLD_SLOW in out
 
 
-def test_probe_both_fast_not_recommended(monkeypatch, tmp_path, capsys):
-    """两次一样快(SSD/全在缓存)→ 不开;门槛恒判「建议开」的变异在此红。"""
+def test_probe_zero_cold_appends_boots_hint(monkeypatch, tmp_path, capsys):
+    """#623 冷块 0 个(全在缓存)→ 不用开,且文字带「开机后」那句。"""
     rc, out = _run_probe(monkeypatch, tmp_path, capsys, visits_ms=[0.2])
     assert rc == 0
     assert dt.RECOMMEND_OFF in out
+    assert "开机后" in out
+
+
+def test_probe_cold_at_threshold_is_cold(monkeypatch, tmp_path, capsys):
+    """首读恰在门槛(COLD_READ_P50_MIN_MS = 10ms)也算冷块;
+    冷块判式 >= 被改成 > 的变异在此红。"""
+    assert dt._verdict([10.0] * dt.COLD_MIN, [0.3] * dt.COLD_MIN) == \
+        (True, dt.RECOMMEND_ON)
 
 
 def test_probe_odirect_failure_exit_2(monkeypatch, tmp_path, capsys):
@@ -498,10 +547,52 @@ def test_probe_odirect_failure_exit_2(monkeypatch, tmp_path, capsys):
 
 
 def test_probe_no_db_file_exit_2(monkeypatch, capsys):
-    """取不到库文件 → 退出码 2。"""
-    monkeypatch.setattr(dt, "_biggest_v4_db_file", lambda: None)
+    """取不到可量的库文件 → 退出码 2。"""
+    monkeypatch.setattr(dt, "_v4_db_files", lambda *a, **k: [])
     assert dt.main([]) == 2
     assert "找不到库文件" in capsys.readouterr().out
+
+
+def test_probe_too_small_file_skipped():
+    """#623 太小放不下 BLOCKS 个不重复 4K 块的文件被跳过,不占 N 的名额。"""
+    from pathlib import Path as _P
+    big = (512 * 1024, _P("big.mdb"))
+    small = (8 * 1024, _P("small.mdb"))            # 只有 2 个 4K 槽 < 32
+    assert dt._measurable([small, big], limit=1) == [_P("big.mdb")]
+    assert dt._measurable([big, small], limit=2) == [_P("big.mdb")]
+    assert dt._measurable([], limit=1) == []
+
+
+def _sparse_file(tmp_path):
+    """真稀疏文件：写 1 字节再 truncate 出空洞，st_blocks 远小于文件大小。"""
+    p = tmp_path / "sparse.mdb"
+    p.write_bytes(b"\0")
+    with p.open("r+b") as f:
+        f.truncate(256 * 1024)
+    return p
+
+
+def test_probe_sparse_file_marked(monkeypatch, tmp_path, capsys):
+    """#623 稀疏文件(占用块 < 大小一半)在 --json 的逐文件字段里标 sparse。"""
+    import json as _json
+    p = _sparse_file(tmp_path)
+    monkeypatch.setattr(dt, "_v4_db_files", lambda *a, **k: [p])
+    monkeypatch.setattr(dt, "_read_block", lambda path, off, buf: 0.0002)
+    assert dt.main(["--json"]) == 0
+    payload = _json.loads(capsys.readouterr().out)
+    assert payload["files"][0]["sparse"] is True
+    assert payload["files"][0]["file_used_bytes"] * 2 < payload["files"][0]["file_size_bytes"]
+
+
+def test_probe_sparse_note_in_text(monkeypatch, tmp_path, capsys):
+    """稀疏文件的文字输出逐行带「稀疏」标，结论区带「采样多半落空洞」一句。"""
+    p = _sparse_file(tmp_path)
+    monkeypatch.setattr(dt, "_v4_db_files", lambda *a, **k: [p])
+    monkeypatch.setattr(dt, "_read_block", lambda path, off, buf: 0.0002)
+    assert dt.main([]) == 0
+    out = capsys.readouterr().out
+    assert "稀疏" in out
+    assert "有 1 个文件是稀疏的" in out
 
 
 def test_probe_json_output(monkeypatch, tmp_path, capsys):
@@ -511,8 +602,38 @@ def test_probe_json_output(monkeypatch, tmp_path, capsys):
     assert rc == 0
     payload = _json.loads(out)
     assert payload["recommend"] is True
-    assert payload["first_p50_ms"] >= dt.COLD_READ_P50_MIN_MS
-    assert payload["second_p50_ms"] < payload["first_p50_ms"]
+    assert payload["cold_blocks"] == 32
+    files = payload["files"]
+    assert len(files) == 1
+    f0 = files[0]
+    assert {"path", "file_size_bytes", "file_used_bytes", "sparse",
+            "cold_blocks", "first_p50_ms", "second_p50_ms"} <= set(f0)
+    assert f0["cold_blocks"] == 32
+    assert f0["sparse"] is False
+    assert f0["first_p50_ms"] >= dt.COLD_READ_P50_MIN_MS
+    assert f0["second_p50_ms"] < f0["first_p50_ms"]
+    th = payload["thresholds"]
+    assert th["cold_read_p50_min_ms"] == dt.COLD_READ_P50_MIN_MS
+    assert th["warm_speedup_min"] == dt.WARM_SPEEDUP_MIN
+    assert th["cold_min"] == dt.COLD_MIN
+    assert th["files"] == dt.FILES
+    assert th["blocks"] == dt.BLOCKS
+
+
+def test_probe_pick_offsets_distinct_and_aligned():
+    """_pick_offsets:个数、4K 对齐、互不重叠;文件太小抛 ValueError。"""
+    offs = dt._pick_offsets(256 * 1024, 32)
+    assert len(offs) == 32
+    assert len(set(offs)) == 32
+    assert all(o % dt.BLOCK == 0 for o in offs)
+    for bad in (4 * 1024, 32 * 1024):              # 1 个槽 / 8 个槽 < 32
+        for count in (dt.BLOCKS,):
+            try:
+                dt._pick_offsets(bad, count)
+            except ValueError:
+                pass
+            else:
+                raise AssertionError(f"{bad}B 不该放得下 {count} 个块")
 
 
 def test_probe_verdict_thresholds_module_constants():
@@ -520,3 +641,6 @@ def test_probe_verdict_thresholds_module_constants():
     必须是有意的重测。"""
     assert dt.COLD_READ_P50_MIN_MS == 10.0
     assert dt.WARM_SPEEDUP_MIN == 5.0
+    assert dt.FILES == 8
+    assert dt.BLOCKS == 32
+    assert dt.COLD_MIN == 4
