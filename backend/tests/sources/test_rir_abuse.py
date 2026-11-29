@@ -140,23 +140,23 @@ def test_query_most_specific_hit_and_abstention(tmp_path):
     src = _write_source(tmp_path)
     src.rebuild()
     # 嵌套段:内层 /24 胜外层 /16(最长前缀)
-    row = src.query("145.15.7.8")[0]
+    row = src.query("145.15.7.8")[0][0]  # #575 步 2:[0]=记录载荷,[0][0]=证据 dict
     assert row["abuse_contact"] == "core@ripe.example"
     assert row["extra"]["registry"] == "ripe"
     assert row["extra"]["abuse_c"] == "ACRO15230-RIPE"
     assert row["extra"]["netname"] == "INNER-NET"
     # 外层段命中
-    row = src.query("145.15.200.1")[0]
+    row = src.query("145.15.200.1")[0][0]  # #575 步 2:[0]=记录载荷,[0][0]=证据 dict
     assert row["abuse_contact"] == "abuse@ripe.example"
     assert row["verdict"] == ""       # 弃权拼写:信息位不指控(R17A-1)
     # v6 同链:范围形与 RPSLng 前缀形(RFC 4012,现行 inet6num 标准)双路
-    row = src.query("2001:db8:aaaa::1")[0]
+    row = src.query("2001:db8:aaaa::1")[0]  # #575 步 2:[0]=记录载荷,[0][0]=证据 dict
     assert row["abuse_contact"] == "abuse@ripe.example"
-    row = src.query("2a02:aaaa::1")[0]
+    row = src.query("2a02:aaaa::1")[0]  # 同上,v6 载荷=单证据 dict
     assert row["abuse_contact"] == "core@ripe.example"
     assert row["extra"]["netname"] == "V6-PFX-NET"
     # afrinic 文件出键且 registry 标注正确
-    row = src.query("196.15.0.9")[0]
+    row = src.query("196.15.0.9")[0][0]  # #575 步 2:[0]=记录载荷,[0][0]=证据 dict
     assert row["abuse_contact"] == "abuse@afrinic.example"
     assert row["extra"]["registry"] == "afrinic"
     src._reader.close()
@@ -194,7 +194,7 @@ def test_registration_attrs_harvested_verbatim(tmp_path):
     (宁少算:缺席键不造)。"""
     src = _write_source(tmp_path)
     src.rebuild()
-    row = src.query("145.15.200.1")[0]
+    row = src.query("145.15.200.1")[0][0]  # #575 步 2:[0]=记录载荷,[0][0]=证据 dict
     assert row["extra"]["contact_name"] == "Outer Abuse Role"
     assert row["extra"]["notify"] == "abuse-notify@ripe.example"
     assert row["extra"]["created"] == "2002-06-19T09:53:29Z"      # 原样
@@ -203,7 +203,7 @@ def test_registration_attrs_harvested_verbatim(tmp_path):
     # 无声明属性的行:inetnum 侧四键缺席,既有乘客(registry/abuse_c/
     # netname)不受牵连;contact_name 仍在(角色对象有名,与 inetnum 属性
     # 无关——两路独立解析)
-    row = src.query("145.15.7.8")[0]
+    row = src.query("145.15.7.8")[0][0]  # #575 步 2:[0]=记录载荷,[0][0]=证据 dict
     for k in ("notify", "created", "last_modified", "mnt_by"):
         assert k not in row["extra"]
     assert row["extra"]["contact_name"] == "Inner Abuse Role"
@@ -217,7 +217,7 @@ def test_role_without_name_contact_name_absent_mailbox_survives(tmp_path):
     abuse-mailbox 解析存活(乘客缺席不牵连主值,宁少算)。"""
     src = _write_source(tmp_path)
     src.rebuild()
-    row = src.query("145.16.0.1")[0]
+    row = src.query("145.16.0.1")[0][0]  # #575 步 2:[0]=记录载荷,[0][0]=证据 dict
     assert row["abuse_contact"] == "noname@ripe.example"
     assert "contact_name" not in row["extra"]
     src._reader.close()
@@ -256,17 +256,17 @@ def test_org_name_resolved_and_unresolved_rows(tmp_path):
     src = _write_source(tmp_path)
     src.rebuild()
     # ⑧ 可解析
-    row = src.query("45.145.0.1")[0]
+    row = src.query("45.145.0.1")[0][0]  # #575 步 2:[0]=记录载荷,[0][0]=证据 dict
     assert row["org_name"] == "Example Telecom BV"
     assert row["abuse_contact"] == "abuse@ripe.example"
     assert row["extra"]["descr"] == _LONG_DESCR    # 333 字符原样,无损红线
     # ⑨ 悬空引用:org_name 缺席,abuse_contact 存活
-    row = src.query("46.145.0.1")[0]
+    row = src.query("46.145.0.1")[0][0]  # #575 步 2:[0]=记录载荷,[0][0]=证据 dict
     assert "org_name" not in row
     assert row["abuse_contact"] == "core@ripe.example"
     assert "descr" not in row["extra"]
     # afrinic 文件同链同解析(organisation 对象两文件各有)
-    row = src.query("45.196.0.1")[0]
+    row = src.query("45.196.0.1")[0][0]  # #575 步 2:[0]=记录载荷,[0][0]=证据 dict
     assert row["org_name"] == "Example Telecom BV"
     assert row["extra"]["registry"] == "afrinic"
     src._reader.close()
