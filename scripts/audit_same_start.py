@@ -8,9 +8,10 @@
 ——每源真实 rebuild 前半程(parse/harvest 产物,零影子提取器,不随
 harvester 漂移;自 #476 起是全仓唯一同起点盘点,替代已退役的逐文件嗅探
 审计,退役记录见 CHANGELOG #476)——按 start 分组,组内 >1 种 prefixlen
-即一个同起点组,逐组明细照列。退出码恒 0(信息性盘点,不拦任何人);
-配置错误(数据目录不存在 / --sources 空清单 / 点名没登记或禁用的名字)
-仍是 2。
+即一个同起点组,逐组明细照列。退出码:0 = 盘点完成(信息性盘点,
+不拦任何人);2 = 配置错误(数据目录不存在 / --sources 空清单 / 点名
+没登记或禁用的名字)或某源 rebuild 抛错(审到一半不是信息,静默 0
+会把半途而废的盘点当合格放行;#575 步 2 返工落地)。
 
 数据目录只读(fusion_replay_gate 同款保证):
   - IP_RADAR_POOL_CHILD=1:cleanup_stale 直返,不 rmtree 镜像(caida_asorg
@@ -21,8 +22,8 @@ harvester 漂移;自 #476 起是全仓唯一同起点盘点,替代已退役的�
 
 用法:python scripts/audit_same_start.py [--data DIR] [--sources 名1,名2]
 (主仓 venv:/home/huxiao/dev/pi-ip-lookup-tool/backend/.venv/bin/python)
-退出码:0 恒 0(#575 步 2:信息性盘点,同起点组是常态不是违例)/
-2 配置错误(目录不存在、空清单、名字没登记或禁用)。
+退出码:0 = 盘点完成(#575 步 2:信息性盘点,同起点组是常态不是违例)/
+2 = 名字未登记/被禁用,或某源 rebuild 抛错。
 """
 from __future__ import annotations
 
