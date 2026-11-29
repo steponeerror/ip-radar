@@ -30,6 +30,11 @@ FROM python:3.12-slim
 # 读侧 _eval_reader 同根并看 monthly/dev,月轮推送面(月轮脚本)也写卷上
 # eval/monthly/。_paths.eval_dir 缺省字面量只兜 checkout,不承担生产语义。
 ENV PYTHONUNBUFFERED=1 IP_RADAR_DATA_DIR=/app/data IP_RADAR_EVAL_DIR=/app/data/eval
+# python -m ipdb.* 在容器里任意目录可跑,如量盘命令 python -m ipdb._disk_tier(#623:
+# 容器工作目录是 /app,ipdb 包在 /app/backend,没有这个变量会 ModuleNotFoundError);
+# 应用进程的工作目录本就是 /app/backend,不受影响。(原因不写在 ENV 行尾:Dockerfile
+# 里行内 # 不算注释、会被当参数,只能用独立注释行。)
+ENV PYTHONPATH=/app/backend
 WORKDIR /app
 ARG PIP_INDEX_URL=""
 # L2 self-update toolchain + F4: docker CLI 不在 Debian 源,加官方源(python:3.12-slim = trixie)
