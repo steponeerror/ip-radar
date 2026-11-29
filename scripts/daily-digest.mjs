@@ -2,8 +2,8 @@
 // daily-digest.mjs — 每日 lark 日报(#368;2026-11-20 用户裁 Q4=每天 21:00 一份摘要,
 // Q6=免正式观察期、日报即观察——连续 14 天全绿→旧管线退役 PR,2026-12-04 核)。
 // 连续全绿的口径(票 #445 第 3 项,2026-11-24 用户裁定):中止的轮不算绿,和失败同样断签。
-// 实况注记:下面 summarizeServerRound 只看 gates.json 红门,中止轮的已过门=全绿残件会
-// 误计绿——读数面收口(认终态镜像 status)另开票 #475,本件只记口径不改读数。
+// 实况注记(#475 已收口):summarizeServerRound 读轮目录 state.json 终态 status——中止/failed
+// 终态不算绿,缺状态文件且门全绿=ok:null 不猜绿也不猜红(健康/发现行以 ? 显形)。
 // 零依赖(node 内建 + ssh 免密),汇总两面当日信号:
 //   服务器面(ssh root@203.88.116.84 → docker exec ip-lookup-tool-ipradar-1):
 //     /app/data/ops/rounds/ 当日健康轮+发现轮信封(gates.json 全 records pass=ok;
@@ -164,6 +164,10 @@ export function summarizeServerRound(roundId, gates, exits, enqueue, discovery =
     round_id: roundId,
     ok,
     status,
+    // #475 返工(评审必须改 1):「缺 gates」与「门全绿但缺 state」摘要层同为 ok:null,
+    // 红项层不可分就会把后者当「gates.json 缺」出红(文案失实)。gates_missing 区分两形:
+    // 红项只收缺 gates 形(P2-1 流产轮不允静默);门全绿缺 state=无证据,不进红项,? 显形。
+    gates_missing: failed === null,
     failed_gates: failed ?? [],
     exits_triggered: exits ? Boolean(exits.triggered) : false,
     findings_n: exits ? Number(exits.findings_n ?? 0) : 0,
@@ -325,10 +329,14 @@ export function collectRedItems({ server, local }) {
     // #475:门全绿的中止轮不入红项——摘要里单列「中止」注记行(不判红:中止=人为停,
     // 非失败证据);败闸照旧红(闸红是失败证据,不因中止灭失)。同 #430 fleet 律。
     if (r.ok === false && !(r.status === "aborted" && (r.failed_gates?.length ?? 0) === 0))
-      reds.push(`${r.round_id} 信封 !ok(闸败:${r.failed_gates.join("、") || "?"})`);
+      // #475 返工(评审建议 4):failed 终态可门全绿(发现轮报告写败等),闸败面空时不再
+      // 出失实的「闸败:?」——照实写终态(推送面大白话在 RED_PLAIN_RULES 对应规则)。
+      reds.push(`${r.round_id} 信封 !ok(${r.failed_gates?.length ? `闸败:${r.failed_gates.join("、")}` : `终态 ${r.status ?? "?"},门全绿`})`);
     // P2-1:窗内轮缺 gates.json=红——cron 轮墙钟帽≤35min,21:00 时窗内轮龄>1h,
     // 无「在跑」解释;流产轮不允静默("?" 面已够,红项才入 ⚠ 计数)。
-    else if (r.ok === null) reds.push(`${r.round_id} gates.json 缺(窗内龄>1h,无在跑解释)`);
+    // #475 返工(主会话裁,按任务书口径):门全绿但缺 state.json=无证据,不猜红——与缺 gates
+    // 以 gates_missing 区分;后者不进红项,健康/发现行以 ? 显形(mark)。
+    else if (r.ok === null && r.gates_missing) reds.push(`${r.round_id} gates.json 缺(窗内龄>1h,无在跑解释)`);
     if (r.exits_triggered || r.findings_n > 0)
       reds.push(`${r.round_id} finding 出口触发(findings=${r.findings_n})`);
     // #528 返工(评审建议 2,主会话裁):needs 面缺文件=红——不会自愈的部署残缺,
@@ -384,7 +392,9 @@ export function renderDigest({ dateLabel, server, local, reds, cadence }) {
   const srvAborted = (server.rounds ?? []).filter((r) => r.status === "aborted");
   const health = (server.rounds ?? []).filter((r) => r.round_id.endsWith("-health") && r.status !== "aborted");
   const discover = (server.rounds ?? []).filter((r) => r.round_id.endsWith("-discover") && r.status !== "aborted");
-  if (!health.length && !discover.length && !server.error) lines.push("- 当日无轮");
+  // #475 返工(评审必须改 2):「无轮」判在未过滤集合上——窗内轮全中止时滤后空集不再是
+  // 「当日无轮」,否则与紧随的中止行自相矛盾(对照 #430 fleet:分母判在未过滤 adds 上)。
+  if (!(server.rounds ?? []).length && !server.error) lines.push("- 当日无轮");
   if (health.length)
     lines.push(`- 健康 ${health.filter((r) => r.ok === true).length}/${health.length} 绿:${health.map((r) => shortId(r.round_id) + mark(r)).join(" ")}`);
   if (discover.length)
@@ -544,7 +554,8 @@ const RED_PLAIN_RULES = [
         const known = EVOLVE_CODE_PLAIN[m[3]];
         return `演化:${plainClock(m[2])}的演化轮 昨天还在跑,现在收口了:失败——${known ? known[0] : `失败码 ${m[3]}`}(${m[3]})(跨窗补报)。下一步:${known ? known[1] : `无现成建议——看 dev/evolution/rounds/${m[2]}/report.md,交代理分诊`}。`;
       }
-      return `服务器:${clock} 昨天还在跑,现在收口了:失败,${/^G_/.test(m[3]) ? `没过 ${plainGate(m[3])}` : `原因 ${m[3]}`}(跨窗补报)。下一步:${RED_ADVICE.serverGate}。`;
+      // #475 返工(评审建议 4):status= 字段名不漏用户面(fleet 分支同律,剥前缀)
+      return `服务器:${clock} 昨天还在跑,现在收口了:失败,${/^G_/.test(m[3]) ? `没过 ${plainGate(m[3])}` : `原因 ${m[3].replace(/^status=/, "")}`}(跨窗补报)。下一步:${RED_ADVICE.serverGate}。`;
     }],
   [/^演化轮 (\S+) !ok\((\S+)\)$/,
     (m) => {
@@ -569,6 +580,9 @@ const RED_PLAIN_RULES = [
     (m) => `服务器:${plainClock(m[1])}(服务器时间)的${plainKind(m[1])}跑了但没留下成绩单(gates.json 缺)——多半中途崩了。下一步:${RED_ADVICE.serverNoGates}。`],
   [/^(\S+) 信封 !ok\(闸败:(.*)\)$/,
     (m) => `服务器:${plainClock(m[1])}(服务器时间)的${plainKind(m[1])}失败——没过 ${m[2].split("、").map(plainGate).join("、")}。下一步:${RED_ADVICE.serverGate}。`],
+  // #475 返工(评审建议 4):failed 终态+门全绿的信封红(改前形状「闸败:?」失实)
+  [/^(\S+) 信封 !ok\(终态 (\S+),门全绿\)$/,
+    (m) => `服务器:${plainClock(m[1])}(服务器时间)的${plainKind(m[1])}自己报了失败(终态 ${m[2]}),但所有门都过了——失败原因没落在门面上。下一步:${RED_ADVICE.serverGate}。`],
   [/^服务器面读取失败:(.*)$/,
     (m) => `服务器:日报连不上服务器,读不到今天的轮数据(${m[1]})——读不到不等于一切正常。下一步:${RED_ADVICE.sshFail}。`],
   [/^窗内轮未读到信封:(.*)$/,
@@ -609,14 +623,15 @@ export function renderDigestPush({ dateLabel, server, local, reds, cadence }) {
   const srvAborted = (server.rounds ?? []).filter((r) => r.status === "aborted");
   const health = (server.rounds ?? []).filter((r) => r.round_id.endsWith("-health") && r.status !== "aborted");
   const discover = (server.rounds ?? []).filter((r) => r.round_id.endsWith("-discover") && r.status !== "aborted");
-  if (!health.length && !discover.length && !server.error) lines.push("- 今天没有轮跑");
+  // #475 返工(评审必须改 2):「无轮」判在未过滤集合上(技术面同律,窗内轮全中止≠没轮跑)。
+  if (!(server.rounds ?? []).length && !server.error) lines.push("- 今天没有轮跑");
   if (health.length)
     lines.push(`- 健康轮 ${health.filter((r) => r.ok === true).length}/${health.length} 正常:${health.map(timeMark).join("、")}(服务器时间)`);
   if (discover.length)
     lines.push(`- 发现轮 ${discover.filter((r) => r.ok === true).length}/${discover.length} 正常:${discover.map(timeMark).join("、")}(服务器时间)`);
   // #430 同律(#475):中止轮大白话单列一行(不判红不判绿,重跑与否交人裁)。
   if (srvAborted.length)
-    lines.push(`- 服务器有 ${srvAborted.length} 轮没跑完就被停了(${srvAborted.map((r) => plainClock(r.round_id)).join("、")};不算正常;有没过的门的话已经列进红项;要不要重跑请人工确认)`);
+    lines.push(`- 服务器有 ${srvAborted.length} 轮没跑完就被停了(${srvAborted.map((r) => plainClock(r.round_id)).join("、")}(服务器时间);不算正常;有没过的门的话已经列进红项;要不要重跑请人工确认)`); // #475 返工(评审建议 3):轮 id 钟面=UTC,与技术面健康/发现行同标「(服务器时间)」
   // #383 大白话 + #384 issue 口径:候选提案已开 GitHub 工单(needs-triage)等人工裁决
   const issuesOpened = (server.rounds ?? []).reduce((s, r) => s + (r.issues_opened ?? 0), 0);
   const issuesFailed = (server.rounds ?? []).reduce((s, r) => s + (r.issues_failed ?? 0), 0);
@@ -724,7 +739,7 @@ const SSH_INNER = [
   `echo "__HEARTBEAT__$(stat -c %Y /app/data/eval-heartbeat 2>/dev/null)";`,
 ].join("\n");
 
-// 导出(#528 返工评审建议 7):七标记解析是纯文本逻辑,单测可钉(标记名写错一个字符
+// 导出(#528 返工评审建议 7):八标记解析是纯文本逻辑,单测可钉(标记名写错一个字符
 // 生产上就会显 0 且与真 0 不可分);样本测试在 scripts/test_daily_digest.mjs。
 export function parseSshSections(text) {
   const sections = new Map();

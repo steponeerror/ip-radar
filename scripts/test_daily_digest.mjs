@@ -85,7 +85,10 @@ test("summarizeServerRound:中止且门全绿不算绿(#475);日报里是注记�
   assert.match(body, /- 服务器中止 1 轮:0300\(没跑完就被停了;不算绿/);
   assert.ok(!/- 健康 \d+\/1 /.test(body), "中止轮不入绿账(分母同步排除)");
   const push = renderDigestPush({ dateLabel: "2026-11-20", server, local: greenLocal(), reds });
-  assert.match(push.body, /有 1 轮没跑完就被停了\(11-20 凌晨 03:00;不算正常/);
+  assert.match(push.body, /有 1 轮没跑完就被停了\(11-20 凌晨 03:00\(服务器时间\);不算正常/, "推送版中止行同标「(服务器时间)」(#475 返工建议 3)");
+  // #475 返工(评审必须改 2):窗内轮全中止时「无轮」判在未过滤集合上,不出自相矛盾的无轮行
+  assert.ok(!body.includes("当日无轮"), "窗内轮全中止≠当日无轮");
+  assert.ok(!push.body.includes("今天没有轮跑"), "推送面同律:窗内轮全中止≠今天没有轮跑");
 });
 
 test("summarizeServerRound:门全绿但缺状态文件=ok null(#475 无证据不猜绿也不猜红);done 轮读数不变", () => {
@@ -94,6 +97,15 @@ test("summarizeServerRound:门全绿但缺状态文件=ok null(#475 无证据不
   assert.equal(summarizeServerRound("r3-health", gatesFail, exitsGreen, null, {}, null).ok, false, "缺状态文件不掩盖红门(失败证据不灭失)");
   assert.equal(summarizeServerRound("r4-health", null, exitsGreen, null, {}, { status: "done" }).ok, null, "缺 gates 照旧 null 不猜");
   assert.equal(summarizeServerRound("r5-health", gatesOk, exitsGreen, null, {}, { status: "failed" }).ok, false, "failed 终态不算绿");
+  // #475 返工(评审必须改 1):gates_missing 区分「缺 gates」与「门全绿缺 state」——红项只收前者
+  assert.equal(summarizeServerRound("r4b-health", null, exitsGreen).gates_missing, true, "缺 gates=gates_missing");
+  assert.equal(summarizeServerRound("r1b-health", gatesOk, exitsGreen, null, {}, null).gates_missing, false, "门全绿缺 state≠gates_missing");
+  // 红项层:门全绿缺 state(gates_missing=false)不进红项(不猜红);技术面以 ? 显形
+  const gServer = { rounds: [{ round_id: "2026-11-20-0300-health", ok: null, status: null, failed_gates: [], gates_missing: false, exits_triggered: false, findings_n: 0 }] };
+  const gReds = collectRedItems({ server: gServer, local: greenLocal() });
+  assert.equal(gReds.length, 0, "门全绿缺 state 无证据,不进红项");
+  const gDigest = renderDigest({ dateLabel: "2026-11-20", server: gServer, local: greenLocal(), reds: gReds });
+  assert.match(gDigest.body, /- 健康 0\/1 绿:0300\?/, "缺 state 轮健康行 ? 显形");
 });
 
 const LEDGER = [
@@ -560,12 +572,24 @@ test("overdueRoundLines:ok:false=红、无信封=注记不红、ok:true 静默;w
   ]);
   assert.match(fl.reds[0], /终局 !ok\(G_VERIFY\)/);
   assert.match(fl.reds[1], /终局 !ok\(status=failed\)/);
+  // #475 返工(评审建议 8):服务器路径(face="")直接钉,防以后按面拆分时漏掉
+  const srv = overdueRoundLines("", [
+    { round_id: "2026-11-19-0900-health", ok: false, failed_gates: [], status: "aborted" },
+    { round_id: "2026-11-19-0930-health", ok: false, failed_gates: ["G_PROBE"], status: "aborted" },
+    { round_id: "2026-11-19-1000-health", ok: false, failed_gates: [], status: "failed" },
+  ]);
+  assert.deepEqual(srv.reds, [
+    "2026-11-19-0930-health 终局 !ok(G_PROBE)(跨窗补报)",
+    "2026-11-19-1000-health 终局 !ok(status=failed)(跨窗补报)",
+  ], "服务器路径:门全绿的中止轮注记,败闸中止与 failed 终态照旧红");
+  assert.equal(srv.notes.length, 1);
+  assert.match(srv.notes[0], /^2026-11-19-0900-health 已中止/);
 });
 
 test("collectRedItems:窗内服务器轮缺 gates=红(P2-1);跨窗旧轮终局入红(P1-3)", () => {
   const reds = collectRedItems({
     server: {
-      rounds: [{ round_id: "2026-11-20-0300-health", ok: null, failed_gates: [], exits_triggered: false, findings_n: 0 }],
+      rounds: [{ round_id: "2026-11-20-0300-health", ok: null, gates_missing: true, failed_gates: [], exits_triggered: false, findings_n: 0 }],
       overdue_rounds: [
         { round_id: "2026-11-19-1200-health", ok: false, failed_gates: ["G_VERIFY"] },
         { round_id: "2026-11-19-0400-health", ok: null }, // 无信封旧轮 → 注记,不红
@@ -693,6 +717,8 @@ test("plainRedItem:各已知类型两件套齐备;未知类型兜底不编造处
   const cases = [
     // [技术红项, 必含片段 ×2(发生了什么 / 下一步)]
     ["2026-11-20-0300-health 信封 !ok(闸败:G_PROBE、G_VERIFY)", /服务器:11-20 凌晨 03:00\(服务器时间\)的健康轮失败/, /等下一轮自动重跑/],
+    ["2026-11-20-0300-health 信封 !ok(终态 failed,门全绿)", /自己报了失败\(终态 failed\),但所有门都过了/, /等下一轮自动重跑/], // #475 返工(评审建议 4)
+    ["2026-11-19-1000-health 终局 !ok(status=failed)(跨窗补报)", /原因 failed\(跨窗补报\)/, /等下一轮自动重跑/], // #475 返工(评审建议 4):status= 前缀已剥
     ["2026-11-20-0300-health gates.json 缺(窗内龄>1h,无在跑解释)", /没留下成绩单/, /第二天同一时间还缺再登服务器/],
     ["2026-11-20-1100-health finding 出口触发(findings=3)", /金标巡检发现 3 个异常\(finding\)/, /三选一处置/],
     ["2026-11-20-1100-health 终局 !ok(G_VERIFY)(跨窗补报)", /昨天还在跑,现在收口了:失败/, /等下一轮自动重跑/],
