@@ -7,6 +7,7 @@
 None 的分组集,正式查段 allowed_sources == 入参 allowed(None 或全集)。
 """
 import logging
+import sys
 import threading
 import time
 from pathlib import Path
@@ -27,13 +28,22 @@ def _fresh_parallel_state(monkeypatch):
     test_batch_dedup 的 autouse 清理。"""
     monkeypatch.delenv("IP_RADAR_DISK_CACHE_TIER", raising=False)
     monkeypatch.delenv("IPRADAR_LOOKUP_THREADS", raising=False)
+    bp._THREADS_PARSED.clear()   # S4 告警缓存每用例独立,否则「只告警一次」跨用例串
     bp._cached_lookup.cache_clear()
     bp._fp_cache["entry"] = None
-    bp._LOOKUP_EXECUTOR = None
+
+    def _reset_pool():
+        old = bp._LOOKUP_EXECUTOR
+        if old is not None:
+            old.shutdown(wait=False)   # S2:先关旧池线程再置 None,不留百来个空闲线程
+        bp._LOOKUP_EXECUTOR = None
+
+    _reset_pool()
     yield
+    bp._THREADS_PARSED.clear()
     bp._cached_lookup.cache_clear()
     bp._fp_cache["entry"] = None
-    bp._LOOKUP_EXECUTOR = None
+    _reset_pool()
 
 
 class _CallLog:
@@ -124,7 +134,7 @@ def _run(monkeypatch, ips, allowed, threads):
 
 # ── 测试 1:结果与顺序版逐项相同 ─────────────────────────────────────
 
-@pytest.mark.parametrize("n", [1, 2, 5, 17, 200])
+@pytest.mark.parametrize("n", [1, 2, 5, 16, 17, 200])
 def test_results_identical_to_sequential(monkeypatch, tmp_path, n):
     log = _install_fake_registry(monkeypatch, _CallLog(),
                                  files=_mkfiles(tmp_path, dict.fromkeys(_NAMES, 8)))
@@ -269,6 +279,69 @@ def test_switch_off_uses_original_path(monkeypatch):
     assert prefetches["n"] == 0                    # 不预取
 
 
+def test_switch_literal_matches_disk_tier():
+    """M1(#619 评审):开关字面量在 _batch_pool 复写为模块常量(开关未设时
+    不 import _disk_tier),两处必须同值。"""
+    assert bp._DISK_TIER_SWITCH == dt.SWITCH_ENV
+
+
+def test_switch_off_does_not_import_disk_tier(monkeypatch):
+    """开关未设:_dedup_lookup 不 import ipdb._disk_tier、不调 enabled
+    (M1 变异行:把 import 挪回无条件 → sys.modules 断言红)。"""
+    calls = {"n": 0}
+
+    def counting_enabled(env):
+        calls["n"] += 1
+        return False
+
+    monkeypatch.setattr(dt, "enabled", counting_enabled)
+    monkeypatch.delitem(sys.modules, "ipdb._disk_tier", raising=False)
+
+    class Stub:
+        def __init__(self, ip):
+            self.ip = ip
+
+        def to_dict(self):
+            return {"ip": self.ip}
+
+    monkeypatch.setattr(reg, "lookup", lambda ip, allowed_sources=None: Stub(ip))
+    out = bp._dedup_lookup(["10.4.0.3"])
+    assert [d["ip"] for d in out] == ["10.4.0.3"]
+    assert calls["n"] == 0                          # 开关未设不调 enabled
+    assert "ipdb._disk_tier" not in sys.modules     # 也不重新导入该模块
+
+
+def test_switch_on_empty_batch_returns_empty(monkeypatch):
+    """开关开 + 空批:S3 边界——`threads > 1 and unique` 恒假,返回 []。"""
+    monkeypatch.setenv("IP_RADAR_DISK_CACHE_TIER", "1")
+    monkeypatch.setenv("IPRADAR_LOOKUP_THREADS", "16")
+    assert bp._dedup_lookup([]) == []
+
+
+def test_source_size_fallbacks(tmp_path):
+    """S3:_source_size 三条回落——无 _data_files 钩子退回单 _path;
+    _data_files 抛错算 0;单个文件 stat 失败跳过(其余照算)。"""
+    f = _mkfile(tmp_path, "only", 11)
+
+    class PathOnly:
+        def __init__(self, p):
+            self._path = p
+
+    assert bp._source_size(PathOnly(f)) == 11
+
+    class Boom:
+        def _data_files(self):
+            raise OSError("boom")
+
+    assert bp._source_size(Boom()) == 0
+
+    class HalfBroken:
+        def _data_files(self):
+            return [f, tmp_path / "missing.dat"]
+
+    assert bp._source_size(HalfBroken()) == 11
+
+
 def test_default_threads_is_16(monkeypatch):
     monkeypatch.setenv("IP_RADAR_DISK_CACHE_TIER", "1")
     monkeypatch.delenv("IPRADAR_LOOKUP_THREADS", raising=False)
@@ -304,6 +377,36 @@ def test_bad_value_falls_back_with_warning(monkeypatch, caplog):
     assert "IPRADAR_LOOKUP_THREADS" in caplog.text
 
 
+def test_bad_value_warns_once_per_process(monkeypatch, caplog):
+    """S4:写错值每个进程只告警一次(解析结果按原值缓存)——50 万地址批
+    = 2500 chunk,不缓存会打 2500 条同样的 warning。"""
+    monkeypatch.setenv("IPRADAR_LOOKUP_THREADS", "nonsense")
+    with caplog.at_level(logging.WARNING, logger="ipdb._batch_pool"):
+        assert bp._lookup_threads() == 16
+        assert bp._lookup_threads() == 16
+        assert bp._lookup_threads() == 16
+    assert caplog.text.count("IPRADAR_LOOKUP_THREADS") == 1
+
+
+def test_runtime_error_falls_back_to_sequential(monkeypatch, tmp_path, caplog):
+    """S5:起不了线程(ThreadPoolExecutor 抛 RuntimeError)退回顺序,
+    结果仍正确 + 打一条 warning。"""
+    _install_fake_registry(monkeypatch, _CallLog(),
+                           files=_mkfiles(tmp_path, dict.fromkeys(_NAMES, 8)))
+    monkeypatch.setenv("IP_RADAR_DISK_CACHE_TIER", "1")
+    monkeypatch.setenv("IPRADAR_LOOKUP_THREADS", "16")
+
+    def no_threads(max_workers):
+        raise RuntimeError("can't start new thread")
+
+    monkeypatch.setattr(bp, "_lookup_executor", no_threads)
+    ips = ["10.8.0.1", "10.8.0.2", "10.8.0.1"]   # 带重复:退回后去重/回填不变
+    with caplog.at_level(logging.WARNING, logger="ipdb._batch_pool"):
+        out = bp._dedup_lookup(ips)
+    assert [d["ip"] for d in out] == ips
+    assert "sequential fallback" in caplog.text
+
+
 # ── 池 worker 路径同样并行(#619 §2:两条都要并行)────────────────────
 
 def test_pool_worker_path_parallel(monkeypatch, tmp_path):
@@ -329,7 +432,7 @@ def _run_probe(monkeypatch, tmp_path, capsys, visits_ms, *, fail=None,
     """造临时库文件 + 假「读一块」(按 visits_ms 记每位置访问次序给耗时,
     或 fail 时抛 OSError),跑 main(),返回 (退出码, stdout)。"""
     p = tmp_path / "db.mdb"
-    p.write_bytes(b"\0" * (64 * 1024))             # ≥32 个不重复 4K 块
+    p.write_bytes(b"\0" * (256 * 1024))          # ≥32 个不重复 4K 块(采样按 4K 块为单位,S9-②)
     monkeypatch.setattr(dt, "_biggest_v4_db_file", lambda: p)
     seen: dict[int, int] = {}
 

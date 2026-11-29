@@ -3,15 +3,6 @@ import pytest
 
 
 @pytest.fixture(autouse=True)
-def _sequential_lookup(monkeypatch):
-    """#619 查询路径并行化:T>1 且小批时 _dedup_lookup 会先并行预取(额外
-    调 lookup)且正式查并行化,调用序断言不再适用。本文件钉的是去重/顺序/
-    LRU 契约(顺序版行为),显式退回 T=1 走原代码路径;并行路径契约(结果
-    一致/并发上限/预取边界)见 test_lookup_parallel.py。"""
-    monkeypatch.setenv("IPRADAR_LOOKUP_THREADS", "1")
-
-
-@pytest.fixture(autouse=True)
 def _clear_lru_cache():
     """每个测试前后都清空模块级 LRU,避免跨测试/跨文件污染(Stub 结果泄漏)。
     Task 4:指纹 TTL 缓存同治(同窗内缓存会把上一测试的指纹带给
