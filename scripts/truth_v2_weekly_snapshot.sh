@@ -1,6 +1,6 @@
 #!/bin/sh
 # ip-radar 真值层 v2 · T0 周快照采集器(ADR 0017 / docs/research/2026-11-01-truth-layer-v2-spec.md)
-# 部署位:203.88.124.85:/opt/ip-truth-capture/weekly_snapshot.sh,周日 04:17 cron。
+# 部署位:203.88.116.84:/opt/ip-truth-capture/weekly_snapshot.sh,周日 04:17 cron。
 # 每周把 auth.log 全部轮转里的攻击源 IP 固化到 snapshots/,防 logrotate 两周丢史。
 # 服务端只做尽力清洗(剔 Accepted 登录源 + ops_allowlist);语料构建器(T1)
 # 会再走完整清洗链,本件只需同输入可复算。
