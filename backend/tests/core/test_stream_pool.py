@@ -21,6 +21,17 @@ def _tiny_db(tiny_db):
 
 
 @pytest.fixture(autouse=True)
+def _no_background_startup(monkeypatch):
+    """#606 十写者显式化(取证 data_writes.md 真数据抽查):本文件用例
+    `with TestClient(...)` 跑真 lifespan,真 _startup 会把 stale 源排在单例
+    manager 上 —— worker 在用例结束后台续跑,连真 binarydefense LMDB 都
+    重建过(registry_snapshot_restore 卸载时装回 import 期真路径源表,
+    后台线程此刻拿的是真路径源)。本文件只测流式扇出,打桩掊掉
+    重建/下载车道。"""
+    monkeypatch.setattr(main, "_startup", lambda: None)
+
+
+@pytest.fixture(autouse=True)
 def _hermetic_gate(monkeypatch):
     """密闭积分门:_coverage_building 走真 manager/registry — 全量套件里
     早期 lifespan 测试会往单例 manager 塞真实重建任务,而测试环境重复

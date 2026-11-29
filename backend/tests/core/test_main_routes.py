@@ -17,6 +17,39 @@ from conftest import SAME_ORIGIN
 
 
 @pytest.fixture(autouse=True)
+def _drain_singleton_manager():
+    """用例结束把单例 UpdateManager 上在飞任务收口(#606 项 3,#604 根因)。
+
+    本文件两条 lifespan 用例跑真 _startup(warm 分支真 enqueue_stale),
+    把 stale 源排在进程级单例 manager 上;用例结束任务还在飞 —— 后续
+    测试(含别的文件)期间 worker 照跑,且经 _resolve 拿到的是「当前」
+    注册表源表(registry_snapshot_restore 已把真路径源装回)→ 真下载
+    真重建写真数据;test_rebuild_subprocess 拦截 Popen 时残留 worker
+    spawn 的重建子进程还会覆盖 icpt 登记(取证 work-log.md 发现 3:
+    组合跑红 + 每次留 1 个孤几 sleep(600))。
+    关法用仓内现成机制:逐任务 cancel()(排队分支落终态,running 分支
+    token 协作取消,下载循内即断)+ 轮询 snapshot() 到全部终态;不新造
+    shutdown 机制(UpdateManager 本就没有)。"""
+    yield
+    import main
+    from ipdb._tasks import TASK_STATES_IN_FLIGHT
+    mgr = main.manager
+    for t in mgr.snapshot()["tasks"]:
+        if t["state"] in TASK_STATES_IN_FLIGHT:
+            mgr.cancel(t["id"])
+    deadline = time.monotonic() + 60
+    while True:
+        left = [t for t in mgr.snapshot()["tasks"]
+                if t["state"] in TASK_STATES_IN_FLIGHT]
+        if not left:
+            return
+        assert time.monotonic() < deadline, (
+            f"单例 manager 在飞任务 60s 未收口: "
+            f"{[(t['id'], t['source'], t['state']) for t in left]}")
+        time.sleep(0.05)
+
+
+@pytest.fixture(autouse=True)
 def _tiny_db(tiny_db):
     """CI 干净检出无 data/ — 需要最小库打开查询门, 否则所有路由 503。"""
 
@@ -26,10 +59,11 @@ class TestLookupResponseShape:
 
     @classmethod
     def setup_class(cls):
-        """Setup once: load_db, create TestClient."""
+        """Setup once: create TestClient.
+        旧写法在此 load_db():ambient env 未设时真读/自愈写真 backend/data
+        (取证 data_writes.md 写者表)。删:类内用例全有 autouse tiny_db
+        (显式指 tmp + 开查询门),请求发生在夹具装配之后。"""
         import main
-        from ipdb import load_db
-        load_db()
         cls.client = TestClient(main.app, headers=SAME_ORIGIN)
 
     def test_stix_reserved_ip_returns_400(self):
@@ -597,8 +631,13 @@ class TestLifespanColdStartNonBlocking:
         # 密闭:真 _startup_warm 会 enqueue_stale 重建任务,测试环境双载
         # load_db 使个别源 unloaded → 真 _coverage_building 误判扣门。
         # 生产单载下这些源 loaded,重建不扣门。
+        # enqueue_stale 打桩(#611 评审):不打桩时真 _startup_warm 会往单例
+        # manager 排几十条补账任务,其中三条会真 urlopen 情报源站——与
+        # pytest.ini 头注「urlopen/requests 已全数 patch/mock」相悖;
+        # 卸载夹具(_drain_singleton_manager)只做保险。写法同 test_startup.py。
         with patch.object(main, "_is_cold_start", return_value=False), \
-             patch.object(main._cold_gate, "coverage_building", return_value=False):
+             patch.object(main._cold_gate, "coverage_building", return_value=False), \
+             patch.object(main.manager, "enqueue_stale"):
             with TestClient(main.app) as client:
                 load_db()  # warm path 走 _startup_warm → load_db
                 r = client.get("/api/db-status")
@@ -729,7 +768,7 @@ def test_get_lookup_classified_ip_details_is_list(tmp_path, monkeypatch):
     monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path))
     _registry.install_sources(_registry.discover_sources(tmp_path))
     # tiny_db(autouse)已把 _registry.load_db 换成 lambda — 逐源直 load
-    for s in _registry._sources:
+    for s in _registry.sources():
         try:
             s.load()
         except Exception:

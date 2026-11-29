@@ -155,9 +155,9 @@ def main() -> int:
         # 人以为在审点名源,实际跑了全量。接入关传的 stem 恒非空,踩不到。
         print("ERROR: --sources given but no usable names (empty list)")
         return 2
-    disabled = [s.name for s in reg._sources if not reg.is_enabled(s.name)]
+    disabled = [s.name for s in reg.sources() if not reg.is_enabled(s.name)]
     if requested:
-        by_name = {s.name: s for s in reg._sources}
+        by_name = {s.name: s for s in reg.sources()}
         bad = False
         picked = []
         for name in requested:          # 重复点名去重保序:同源不审两遍
@@ -175,7 +175,7 @@ def main() -> int:
         audited = picked
         disabled = []                   # 点名模式没有「其余源」可汇报
     else:
-        audited = [s for s in reg._sources if reg.is_enabled(s.name)]
+        audited = [s for s in reg.sources() if reg.is_enabled(s.name)]
     print(f"auditing {len(audited)} enabled sources under {data_dir}"
           + (f" ({len(disabled)} disabled skipped: {','.join(disabled)})"
              if disabled else ""))

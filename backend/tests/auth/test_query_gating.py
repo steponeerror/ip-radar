@@ -111,7 +111,7 @@ def test_auth_401_precedes_really_closed_warming_503(client, key_env, monkeypatc
     同一扇关着的门两向对:匿名跨源 → 401(鉴权先于门);带有效凭据 → 撞上
     同一扇门拿 503 warming(证明 503 条件确实成立,401 不是门关着的假象)。"""
     from ipdb import _registry
-    monkeypatch.setattr(_registry, "db_loaded", lambda: False)
+    monkeypatch.setattr(_registry.default, "db_loaded", lambda: False)
     _, token = _issue("warm-gate")
     # 门确实关着:require_ready 的报错头由 503 腿携带(warming)
     r401 = client.post("/api/query/stream", json={"ips": ["1.1.1.1"]})

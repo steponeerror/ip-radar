@@ -8,14 +8,15 @@
 import importlib
 from pathlib import Path
 
-from ipdb._registry import _sources, roster
+from ipdb._registry import roster, sources
+
 
 
 def test_roster_covers_every_registered_source() -> None:
     lines = roster()
     names = [ln.split(" | ")[0] for ln in lines]
     # 43 源口径(dns_public 入册后实测)
-    assert names == [s.name for s in _sources]
+    assert names == [s.name for s in sources()]   # #556 9b:公开读门
     assert len(set(names)) == len(names)
 
 
@@ -38,7 +39,7 @@ def test_every_source_module_class_is_registered() -> None:
     镜像 _discover_sources 的判定(isinstance type + name/fields attr +
     __module__ 同模块)。实例化失败仅 warning 的静默丢弃在此被拦截。
     """
-    registered = {s.name for s in _sources}
+    registered = {s.name for s in sources()}   # #556 9b:公开读门
     # _sources 是命名空间包(无 __init__.py),从 _registry 同目录定位
     import ipdb._registry as _reg
     pkg_dir = Path(_reg.__file__).parent / "_sources"

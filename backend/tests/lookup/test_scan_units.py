@@ -186,9 +186,9 @@ def _hand_build_greensnow(tmp_path, inst):
 @pytest.fixture
 def scan_env(tmp_path, monkeypatch):
     proto = {}
-    for s in _registry._sources:
+    for s in _registry.sources():
         proto.setdefault(s.name, type(s))
-    categories = sorted({s.category for s in _registry._sources})
+    categories = sorted({s.category for s in _registry.sources()})
     names = ("abuseipdb", "blocklist_de", "firehol", "greensnow",
              "danmeuk_tor")
     insts = [proto[n](tmp_path) for n in names]
@@ -202,8 +202,6 @@ def scan_env(tmp_path, monkeypatch):
     _hand_build_greensnow(tmp_path, by_name["greensnow"])
     # oracle 相位:夹具源 load 进 _registry,期望值走真查询接口
     _registry.install_sources(insts)
-    _registry._enabled_cache["entry"] = None
-    _registry._loaded_cache["entry"] = None
     for s in insts:
         s.load()
     oracle = {ip: _registry.lookup(ip, asof=ASOF).to_dict() for ip in ORACLE_IPS}
@@ -316,8 +314,6 @@ def test_disabled_and_private_sources_not_read(scan_env, monkeypatch):
     reg = _registry
     reg.set_private_names(frozenset({"greensnow"}))
     reg.set_disabled({"firehol"})
-    reg._enabled_cache["entry"] = None
-    reg._loaded_cache["entry"] = None
     with open_unit_scanner(asof=ASOF) as sc:
         ips = _unit_ips(sc)
         stats = dict(sc.stats)
@@ -426,7 +422,6 @@ def test_close_then_load_db_reopens(scan_env):
     sc = open_unit_scanner(sources=scan_env["insts"], asof=ASOF)
     list(sc)                     # 跑完一遍(建事务、写 spill)
     sc.close()
-    _registry._loaded_cache["entry"] = None
     _registry.load_db()          # 不抛 lmdb.Error: already open 即过
     assert any(s.health().loaded for s in scan_env["insts"])
 
@@ -494,8 +489,6 @@ def test_unaligned_range_in_nested_lib(scan_env, monkeypatch):
                                  data_dir, [("1.0.3.5", "1.0.3.5", ev)])
     insts = scan_env["insts"] + [rng_src, sgl_src]
     _registry.install_sources(insts)
-    _registry._enabled_cache["entry"] = None
-    _registry._loaded_cache["entry"] = None
     for s in insts:
         s.load()
     want = _registry.lookup("1.0.3.5", asof=ASOF).to_dict()
@@ -602,8 +595,6 @@ def test_keyset_snapshot_tool_on_fixture(scan_env, monkeypatch, tmp_path):
                                        [("9.9.9.9", "9.9.9.9", noverdict_ev)])
     insts = scan_env["insts"] + [info_src, noverdict_src]
     _registry.install_sources(insts)
-    _registry._enabled_cache["entry"] = None
-    _registry._loaded_cache["entry"] = None
 
     # 两遍快照都另起进程跑(S1):夹具库都在 tmp_path,子进程经
     # IP_RADAR_DATA_DIR 独立发现同一批库(tiny_db 夹具同款环境继承方式);
@@ -697,8 +688,6 @@ def _swap_sources(scan_env, monkeypatch, extra):
     句柄),再把读句柄关掉——扫描器才能开同路径的库。返回 (全部源, oracle)。"""
     insts = scan_env["insts"] + list(extra)
     _registry.install_sources(insts)
-    _registry._enabled_cache["entry"] = None
-    _registry._loaded_cache["entry"] = None
     for s in insts:
         s.load()
     return insts
@@ -758,11 +747,9 @@ def test_keyset_snapshot_empty_db_refuses(tmp_path, monkeypatch):
         _P(__file__).resolve().parents[2] / "scripts" / "keyset_snapshot.py")
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
-    proto = {s.name: type(s) for s in _registry._sources}["abuseipdb"]
+    proto = {s.name: type(s) for s in _registry.sources()}["abuseipdb"]
     inst = proto(tmp_path / "empty-db")     # 不建库:无 ptr → 无纪元
     _registry.install_sources([inst])
-    _registry._enabled_cache["entry"] = None
-    _registry._loaded_cache["entry"] = None
     out_dir = tmp_path / "snap-empty"
     rc = mod.main(["collect", "--asof", str(ASOF), "--out-dir", str(out_dir),
                    "--spill-dir", str(tmp_path / "spill")])
@@ -827,7 +814,7 @@ def scan_env_new_format(tmp_path):
     - danmeuk_tor(资产类):1.0.0.0/20 覆盖,只经覆盖探测进证据。
     """
     proto = {}
-    for s in _registry._sources:
+    for s in _registry.sources():
         proto.setdefault(s.name, type(s))
     names = ("abuseipdb", "firehol", "danmeuk_tor")
     insts = [proto[n](tmp_path) for n in names]
@@ -837,8 +824,6 @@ def scan_env_new_format(tmp_path):
     _rebuild_new_lib(by_name["firehol"], FIREHOL_NEW_V4)
     _rebuild_new_lib(by_name["danmeuk_tor"], DANMEUK_TOR_NEW_V4)
     _registry.install_sources(insts)
-    _registry._enabled_cache["entry"] = None
-    _registry._loaded_cache["entry"] = None
     for s in insts:
         s.load()
     oracle = {ip: _registry.lookup(ip, asof=ASOF).to_dict()
@@ -877,7 +862,7 @@ def test_new_format_same_start_same_length_last_write_wins(tmp_path):
     库里该起点恰一条(值指向后写的载荷),扫描器单元证据与 lookup 同
     字节——不因新格式多记录契约把同键覆盖的前一条 resurrect。"""
     from ipdb._sources._lmdb import rebuild_lmdb
-    proto = {s.name: type(s) for s in _registry._sources}
+    proto = {s.name: type(s) for s in _registry.sources()}
     inst = proto["abuseipdb"](tmp_path)
     rebuild_lmdb(iter([
         ("1.0.0.0/20", [{"classification_type": "abuse-reports",
@@ -890,8 +875,6 @@ def test_new_format_same_start_same_length_last_write_wins(tmp_path):
                       "first_seen": "2026-03-01"}]),
     ]), inst._lmdb_base, reader_setter=lambda e: None)
     _registry.install_sources([inst])
-    _registry._enabled_cache["entry"] = None
-    _registry._loaded_cache["entry"] = None
     inst.load()
     oracle = _registry.lookup("1.0.0.5", asof=ASOF).to_dict()
     inst._reader = None

@@ -78,7 +78,8 @@ class FakeThreatSource:
 
 def _lookup_with(source, **kw):
     mp = pytest.MonkeyPatch()
-    mp.setattr(reg, "_sources", [source])
+    mp.setattr(reg, "default",
+            reg.Registry(sources=[source]))   # #556 9b:C 类口径:换缺省实例(整表注入),undo 还原
     try:
         return reg.lookup("1.2.3.4", **kw)
     finally:

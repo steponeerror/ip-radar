@@ -37,20 +37,17 @@ export const knobNames = (roundType) => roundType === "discover"
 // (budget-parity 对拍测试钉导出面逐名同引用),readKnob 旧面未导出故本地同形拷贝。
 // 界值=实现票 #332 裁(发现轮形状缩放):IMPLEMENT 是工具循环大步(一次 submit 多回合),
 // 调用数/墙钟 ×2(60/7200);花费帽同发现轮 ¥5;月帽/dup 同键共享(OPS_PIPELINE_*)。
-const readAddKnob = (name, raw, def) => { // readKnob 同形拷贝(旧 budget.mjs:23 未导出;文案/行为逐字)
-  const s = raw ?? def;
-  const v = +s;
-  if (!Number.isFinite(v) || v < 0)
-    throw Object.assign(new Error(`${name} 须为非负数,得到:${s}`), { usage: true });
-  return v;
-};
+// #558 收编:旧 budget.mjs:23 readKnob 已导出,本地 readAddKnob 同形拷贝删除改引单源
+// (行为逐字相同;budget-parity 的导出面逐名同引用对拍不受影响——v2 budget.mjs 是
+// `export *` re-export,旧面新增导出自动随行)。
+const readKnob = budget.readKnob;
 export function readAddKnobs(env = process.env) {
   return {
-    maxModelCalls: readAddKnob("OPS_ADD_MAX_MODEL_CALLS", env.OPS_ADD_MAX_MODEL_CALLS ?? process.env.OPS_ADD_MAX_MODEL_CALLS, "60"), // ①整轮模型调用数帽(DOSSIER 1 回合 + IMPLEMENT 工具循环逐回合,60=发现轮 30×2)
-    wallClockS: readAddKnob("OPS_ADD_WALL_CLOCK_S", env.OPS_ADD_WALL_CLOCK_S ?? process.env.OPS_ADD_WALL_CLOCK_S, "7200"), // ③整轮墙钟秒(编码+测试真跑,7200=发现轮 3600×2)
-    spendCapCny: readAddKnob("OPS_ADD_SPEND_CAP_CNY", env.OPS_ADD_SPEND_CAP_CNY ?? process.env.OPS_ADD_SPEND_CAP_CNY, "5"), // ④整轮花费帽 ¥(与发现轮同量级)
-    monthlyCapCny: readAddKnob("OPS_PIPELINE_MONTHLY_CAP_CNY", env.OPS_PIPELINE_MONTHLY_CAP_CNY ?? process.env.OPS_PIPELINE_MONTHLY_CAP_CNY, "30"), // 月帽共享(全 agent 面同键同缺省)
-    dupCallLimit: readAddKnob("OPS_PIPELINE_DUP_CALL_LIMIT", env.OPS_PIPELINE_DUP_CALL_LIMIT ?? process.env.OPS_PIPELINE_DUP_CALL_LIMIT, "3"), // 同参调用拦截线(同键同缺省不另立)
+    maxModelCalls: readKnob("OPS_ADD_MAX_MODEL_CALLS", env.OPS_ADD_MAX_MODEL_CALLS ?? process.env.OPS_ADD_MAX_MODEL_CALLS, "60"), // ①整轮模型调用数帽(DOSSIER 1 回合 + IMPLEMENT 工具循环逐回合,60=发现轮 30×2)
+    wallClockS: readKnob("OPS_ADD_WALL_CLOCK_S", env.OPS_ADD_WALL_CLOCK_S ?? process.env.OPS_ADD_WALL_CLOCK_S, "7200"), // ③整轮墙钟秒(编码+测试真跑,7200=发现轮 3600×2)
+    spendCapCny: readKnob("OPS_ADD_SPEND_CAP_CNY", env.OPS_ADD_SPEND_CAP_CNY ?? process.env.OPS_ADD_SPEND_CAP_CNY, "5"), // ④整轮花费帽 ¥(与发现轮同量级)
+    monthlyCapCny: readKnob("OPS_PIPELINE_MONTHLY_CAP_CNY", env.OPS_PIPELINE_MONTHLY_CAP_CNY ?? process.env.OPS_PIPELINE_MONTHLY_CAP_CNY, "30"), // 月帽共享(全 agent 面同键同缺省)
+    dupCallLimit: readKnob("OPS_PIPELINE_DUP_CALL_LIMIT", env.OPS_PIPELINE_DUP_CALL_LIMIT ?? process.env.OPS_PIPELINE_DUP_CALL_LIMIT, "3"), // 同参调用拦截线(同键同缺省不另立)
   };
 }
 
@@ -61,10 +58,10 @@ export function readAddKnobs(env = process.env) {
 // ledger.md 当月全行 Σcost+est 对帽裁决,monthSpendOfLedgerText/admitOrRefuse 原样
 // 消费;旧 budget.mjs 零改动红线,月帽键独立落 v2 guard 层(readAddKnobs #332
 // 先例:add 族独立旋钮同层)。其余四键(调用/墙钟/花费/dup)仍=旧 readDiscoverKnobs
-// 逐字段(budget-parity 对拍钉)。readAddKnob=readKnob 同形拷贝,月帽键校验同形复用。
+// 逐字段(budget-parity 对拍钉)。readKnob 单源收编见上(#558),月帽键校验同形复用。
 const readDiscoverKnobsV2 = (env) => ({
   ...budget.readDiscoverKnobs(env),
-  monthlyCapCny: readAddKnob("OPS_DISCOVER_MONTHLY_CAP_CNY", env.OPS_DISCOVER_MONTHLY_CAP_CNY ?? process.env.OPS_DISCOVER_MONTHLY_CAP_CNY, "20"),
+  monthlyCapCny: readKnob("OPS_DISCOVER_MONTHLY_CAP_CNY", env.OPS_DISCOVER_MONTHLY_CAP_CNY ?? process.env.OPS_DISCOVER_MONTHLY_CAP_CNY, "20"),
 });
 
 // 台账路径推导(旧 agent.mjs runRound 同形:LEDGER_FILE > DOCS_ROOT/ops/ledger.md;

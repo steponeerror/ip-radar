@@ -183,6 +183,9 @@ def key_start(key: bytes) -> bytes:
 # 可能不触发,不自愈);带戳后失配当缺表退全范围,保守语义与 .disjoint
 # 一致。缓存按 env 路径(内嵌 epoch 号)键控:ptr 纪元前进 ⇒ 换 env ⇒
 # 重读,无需失效钩子。
+# 受信任前提(#617 回看建议 4,2026-11-29):表由同一纪元的 rebuild 原子写入
+# (fsync + os.replace);外部手改或存储损坏造成的「可解析但不全」不在
+# 防护范围,由部署后的离线审计兜底(扫库收 key[-1] 与旁表比对)。
 _PLENS_CACHE: dict[str, frozenset[int] | None] = {}
 _PLENS_WARNED: set[str] = set()
 

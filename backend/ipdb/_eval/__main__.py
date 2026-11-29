@@ -653,6 +653,9 @@ def main(argv=None):
                    help="fleet corroboration-contrast model + acceptance suite")
     p.add_argument("--audit", action="store_true",
                    help="lineage audit over persisted model history (advisory, B1)")
+    p.add_argument("--keysets-dir", default=None, metavar="DIR",
+                   help="#569:全量键集快照目录(缺省 = <报告根>/keysets-"
+                        "full);无有效快照时审计不报错,只出语料对照读数")
     p.add_argument("--anchors", action="store_true",
                    help="known-answer anchor set regression gate (spec §5.2)")
     p.add_argument("--anchor-sweep", action="store_true",
@@ -1085,21 +1088,51 @@ def main(argv=None):
     if args.audit:
         # T8（T14 缓议清偿）：audit 升格报告族写者 —— audit_report 落
         # model/audit-<ts>.json；stdout/退出码位等价（advisory 不拦）
+        # #569 第二张：--keysets-dir 缺省拼装在调用方（月轮脚本执行行
+        # 不用改，REPORT_DIR 在月轮里就是报告根）；无快照不报错不回退。
         from .audit import audit_report
-        res = audit_report(REPORT_DIR / "model", out_dir=REPORT_DIR)
+        keysets_dir = (Path(args.keysets_dir) if args.keysets_dir
+                       else REPORT_DIR / "keysets-full")
+        res = audit_report(REPORT_DIR / "model", out_dir=REPORT_DIR,
+                           keysets_dir=keysets_dir)
         if args.json:
             print(json.dumps(res, ensure_ascii=False, indent=1))
         else:
+            ks = res["keyset"]
             print("lineage audit (advisory):")
-            print(f"  rounds: {res['n_rounds']}")
+            if not ks["available"]:
+                # #569:没证据不是检查不过,报告照写、这里只提示
+                print("  本轮没有全量键集快照,只有语料对照读数"
+                      f"({ks.get('reason', '')})")
+            else:
+                th = ks["thresholds"]
+                print(f"  全量快照: {res['n_rounds_full']} 轮 "
+                      f"(run {ks['run_id']};阈值 shared>="
+                      f"{th['MIN_SHARED_FULL']}/contain>="
+                      f"{th['CONTAIN_FULL']}/flow>={th['FLOW_MIN']}"
+                      f"@{th['FLOW_ASYM']}x;耗时 {ks['seconds']}s;"
+                      f"峰值内存 {ks['max_rss_mib']}MiB)")
+            print(f"  rounds (corpus 对照): {res['corpus']['n_rounds']}")
             for s in res["recommended_derived"]:
                 print(f"  {s}: " + "; ".join(
                     f"<= {u} (flow {fab}:{fba}, contain {c:.2f})"
                     for u, fab, fba, c in res["relations"][s]))
-            print(f"  C-3: {'PASS' if res['c3']['pass'] else 'CHECK'} "
-                  f"(false accusations: {res['c3']['false_accusations']}, "
-                  f"known-missing: {res['c3']['missing_known']}, "
-                  f"recall: {res['c3']['recall']:.2f})")
+            c3 = res["c3"]
+            if c3.get("state") == "insufficient_evidence":
+                # #569 裁决⑤:快照不足 3 轮 = 证据不够,不算检查不过
+                print(f"  C-3: 证据不够(全量快照 {res['n_rounds_full']} 轮,"
+                      f"要 3 轮)")
+            elif c3.get("state") == "no-snapshot":
+                pass   # 第一行已提示,不再重复打 C-3
+            else:
+                # 召回可能为 null(声明表空,no-declared-pairs):没
+                # 有已声明对就没法算召回,不冒充 0.00
+                recall = c3["recall"]
+                rs = "n/a(没有已声明对)" if recall is None else f"{recall:.2f}"
+                print(f"  C-3: {'PASS' if c3['pass'] else 'CHECK'} "
+                      f"(false accusations: {c3['false_accusations']}, "
+                      f"known-missing: {c3['missing_known']}, "
+                      f"recall: {rs})")
         return
     if args.anchors:
         # T8（T14 缓议清偿）：anchors 升格报告族写者 —— anchors_report 落

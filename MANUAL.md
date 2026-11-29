@@ -28,6 +28,8 @@ After `docker compose up -d --build`, the container is reachable within seconds 
 - **A safety window, tiered by RAM** (30 min under 6 GB, 20 min under 12 GB, 15 min above), guarantees a stalled build can't lock queries forever — after the window, the container serves whatever coverage exists. Override with `IP_RADAR_COLD_START_TIMEOUT` (seconds) if you need to.
 - **Subsequent starts load from the `ipradar-data` volume in seconds.** The cold start happens once.
 
+**Spinning-disk deployments (optional switch).** If the `ipradar-data` volume lives on a spinning disk behind an SSD cache layer, random 4 K cold reads are the bottleneck; set `IP_RADAR_DISK_CACHE_TIER=1` to turn on parallel batch lookups (thread count via `IPRADAR_LOOKUP_THREADS`, default 16). The same switch also turns on disk-cache warming (see **Disk-cache warming** below). Leave it unset on SSD/RAM-cached machines — it only pays off when first reads are slow and the disk can serve deep queues. To measure your disk before flipping it on: `docker compose exec ipradar python -m ipdb._disk_tier`.
+
 Expect the first build to take a while and to consume disk: budget **≥ 6 GB** for the data volume. RAM-wise the build bends its concurrency to what the host has; on small boxes it will grind swap but recover. The seven keyed sources (AbuseIPDB, OTX ×2, IP2Proxy, IPinfo, ThreatFox, URLhaus — five keys: the OTX and abuse.ch pairs share one each) stay dark until you add keys to `.env.local` or paste them into the admin console's Sources-tab key fields — see the README [Quick Start](README.md#quick-start) table.
 
 The status bar at the bottom of the page shows the live state of the store:
@@ -363,6 +365,13 @@ Only `auth.db`/`alerts.db` are irreplaceable (keys, alert history); a `_calibrat
 ### Source alerts (optional, silent by default)
 
 The scheduler tracks every source's liveness but says nothing unless you wire a sink. Set `IP_RADAR_ALERT_URLS` (any `environment` block, or `.env.local`) to a comma-separated list of [apprise](https://github.com/caronc/apprise)-style URLs — `mailto:you@example.com`, a Discord/Telegram/Lark webhook — and you'll get one combined message when a source stops updating, keeps failing downloads, or its database fails to load (e.g. a corrupted epoch). Takes effect on restart. Per-source health stays visible under `/api/sources` regardless.
+
+### Disk-cache warming (off by default)
+
+The same switch as for parallel lookups (see **Spinning-disk deployments** above), `IP_RADAR_DISK_CACHE_TIER`, also turns on warming of the v4 databases: after startup, after each source rebuild, and on a timer (`IP_RADAR_WARM_INTERVAL_H`, hours, default 2), the app reads them fully via O_DIRECT so the hot data stays pinned in the cache layer. On any other machine leave it off — it changes nothing when disabled (no thread, no reads, no hooks).
+
+- **Should you enable it?** Same decision as for parallel lookups: run `docker compose exec ipradar python -m ipdb._disk_tier` (reads 32 random blocks twice and prints a recommendation).
+- **How to measure it?** Each round logs one INFO line like `ssd-cache warm: 70 files, 1793 MiB in 25.0 s (72 MiB/s)` — watch the MiB/s and the wall time per round.
 
 ### Maintainer notes
 
