@@ -12,7 +12,9 @@ Seam = 源生命周期公开面(rebuild → query),同 test_myip_ms 形制;覆�
   + tweetfeed/dataplane 2026-10-29 人裁接入;reportedip 2026-11-15 人裁
   接入,#347 生产 8.8.8.8 误报;gorkemgun_sgb_blocklist 2026-11-22 #392
   接入,114DNS 误列;otx 2026-11-25 #450 接入,76.76.10.11 ControlD 误列;
-  nerd_medconf 2026-11-27 #514 接入,1.0.0.1 误列)。#531 裁决(2026-11-28)
+  nerd_medconf 2026-11-27 #514 接入,1.0.0.1 误列)。ciarm 2026-11-29 #641
+  预防性翻开(当日本地快照里名单 ∩ curated = 0,不是事故源)。
+  #531 裁决(2026-11-28)
   起基类缺省 True(新源默认开——名单地址被单一源指控是反复出现的误报
   形状),存量源各显式声明(缺声明由契约测试
   tests/source_infra/test_infra_noise_filter_contract.py fail-loud)。
@@ -176,7 +178,8 @@ def test_explicit_off_still_opt_out(tmp_path):
     assert s.query("8.8.8.8")
 
 
-def test_incident_sources_declare_filter():
+def test_reviewed_sources_declare_filter():
+    from ipdb._sources.ciarm import CiarmSource
     from ipdb._sources.cps_collected_iocs import CpsCollectedIocsSource
     from ipdb._sources.dataplane import DataplaneSource
     from ipdb._sources.gorkemgun_sgb_blocklist import GorkemgunSgbBlocklistSource
@@ -190,15 +193,16 @@ def test_incident_sources_declare_filter():
     for cls in (MyipMsSource, ZiyadnzSource, CpsCollectedIocsSource,
                 TweetFeedSource, DataplaneSource, ReportedIPSource,
                 GorkemgunSgbBlocklistSource, OtxSource, NerdMedConfSource,
-                VoipblSource):
+                VoipblSource, CiarmSource):
         assert cls.infra_noise_filter is True, cls.__name__
 
 
-def test_declarer_roster_is_exactly_the_incident_sources(tmp_path):
-    """开关打开面 = 恰好这十一个事故源(#514 评审建议立,#531 起其余
-    各源显式 False 钉行为不变;2026-11-29 voipbl #642 接入为第 11 个):
-    哪个源没过评审就打开开关(多出一个名字)、或十一个里哪个声明被删,
-    都在这里红。新增事故源接入时同步改这里。"""
+def test_declarer_roster_is_exactly_the_reviewed_sources(tmp_path):
+    """开关打开面 = 恰好这十二个源:十个事故源(#514 评审建议立,#531 起
+    其余存量源显式 False 钉行为不变)+ voipbl(#642,2026-11-29 接入)
+    + ciarm(#641,2026-11-29 预防性翻开——当日本地快照里名单 ∩ curated = 0,
+    不是事故源):哪个源没过评审就打开开关(多出一个名字)、或十二个里
+    哪个声明被删,都在这里红。新增事故源接入或翻开存量源时同步改这里。"""
     import ipdb._registry as reg
 
     got = {s.name for s in reg._discover_sources(tmp_path)
@@ -207,7 +211,7 @@ def test_declarer_roster_is_exactly_the_incident_sources(tmp_path):
         "myip_ms", "ziyadnz", "cps_collected_iocs",
         "tweetfeed", "dataplane", "honeypot_fyi",
         "reportedip", "gorkemgun_sgb_blocklist", "otx",
-        "nerd_medconf", "voipbl",
+        "nerd_medconf", "voipbl", "ciarm",
     }
 
 
