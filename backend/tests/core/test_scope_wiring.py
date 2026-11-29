@@ -115,6 +115,9 @@ def test_dedup_lookup_cache_keyed_by_scope(monkeypatch):
         return Stub(ip)
 
     monkeypatch.setattr(reg, "lookup", fake_lookup)
+    # #619:T>1 时小批会先并行预取(额外调用 lookup),calls 列表断言不再
+    # 适用——本用例钉 LRU scope 键契约,显式退回顺序档。
+    monkeypatch.setenv("IPRADAR_LOOKUP_THREADS", "1")
     # 指纹钉常量:全套跑序里早期 lifespan 测试的真重建线程会改写 LMDB ptr,
     # 使 fp 漂移成额外 miss(本测试只钉 scope 键,epoch 键归 test_batch_dedup)
     monkeypatch.setattr(BP, "_epoch_fingerprint", lambda: ())
