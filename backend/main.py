@@ -35,6 +35,7 @@ from ipdb import (
 from ipdb import _batch_pool
 from ipdb import _coldstart
 from ipdb import _stream
+from ipdb import _warm as _ipdb_warm  # lifespan 起/停保温线程(#620)
 from ipdb._cidr import expand_inputs
 from ipdb import _registry as _ipdb_registry
 from ipdb import _auth as _ipdb_auth
@@ -261,6 +262,43 @@ def _ensure_ops_detectors() -> None:
         manager.on_terminal = _ops_detectors.make_download_fail_detector()
 
 
+def _ensure_ssd_cache_warm() -> None:
+    """#620 缓存盘保温接线(lifespan 单点;2026-11-29)。
+
+    开关 IP_RADAR_WARM_SSD_CACHE=1 才起后台线程(默认关,不起线程)。
+    三个触发点:①暖启动在 _startup() 的 load_db() 之后线程首跑整读;
+    冷启动在整批 done 后经 on_batch_done 整读;②单源重建 done 后经
+    on_terminal 链只读该源;③定期 IP_RADAR_WARM_INTERVAL_H 整读。
+    钩子装配无条件做(钩子首行判开关,未开零行为):与探测器的装配
+    模式一致(lifespan 而非 import 侧效应,测试进程 import 零激活)。"""
+    _ensure_warm_hooks()
+    _ipdb_warm.start_background()
+
+
+def _ensure_warm_hooks() -> None:
+    """#620 触发点 1/2 的任务系统接线。
+
+    manager.on_terminal 是单槽(main.py:260 一带探测器已占,#154)——
+    不顶掉:链式包一层,探测器在前原样先跑(异常各自隔离,探测器抛了
+    不拖累保温);整批 done 走新旁挂槽 manager.on_batch_done
+    (_tasks._maybe_finish_batch 锁外消费,与 _settle 的 on_terminal 同纪律)。
+    开关未开时两个钩子首行判 enabled() 直接返回,零行为变化。"""
+    from ipdb._registry import manager
+    prev = manager.on_terminal
+
+    def chained_terminal(task: dict) -> None:
+        if prev is not None:
+            try:
+                prev(task)
+            except Exception:
+                logging.getLogger(__name__).warning(
+                    "prior on_terminal hook raised", exc_info=True)
+        _ipdb_warm.on_task_terminal(task)
+
+    manager.on_terminal = chained_terminal
+    manager.on_batch_done = _ipdb_warm.on_batch_done
+
+
 def _recover_ops_rounds() -> None:
     """P5 #167 boot 恢复扫描(lifespan 单点;C稿 §4.6)。
 
@@ -402,6 +440,7 @@ async def lifespan(app: FastAPI):
     _ensure_ops_detectors()
     _recover_ops_rounds()
     _ensure_refresh_scheduler()
+    _ensure_ssd_cache_warm()
     cpu, ram = _batch_pool.detect_host()
     env = os.environ
     N, M = _batch_pool.resolve_layout(cpu, ram, env)
@@ -428,6 +467,7 @@ async def lifespan(app: FastAPI):
     try:
         yield
     finally:
+        _ipdb_warm.stop()   # #620 保温线程叫停(守护线程,不 join)
         if _scheduler_stop is not None:
             _scheduler_stop.set()
         if _valve_stop is not None:
