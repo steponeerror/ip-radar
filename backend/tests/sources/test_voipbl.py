@@ -46,13 +46,16 @@ def _write_feed(tmp_path, rows):
         "".join(r + "\n" for r in rows))
 
 
-def test_harvest_skips_header_and_non_global(tmp_path):
+def test_harvest_skips_header_and_non_global(tmp_path, caplog):
     """A 系取数钩子直测:表头跳过、7 个非全球单播网段丢弃(harvest 车道
-    逐字实抓脏行)、普通行原样 yield;Evidence 三槽按类属性。"""
+    逐字实抓脏行)并计一条 INFO(评审返工 #642:丢弃不留痕看不见上游
+    不可路由行增多)、普通行原样 yield;Evidence 三槽按类属性,证据带
+    网段范围(ip_range = 归一后网段)。"""
     _write_feed(tmp_path, [HEADER] + list(DIRTY_NON_GLOBAL) + [
         NORMAL_32_A, NORMAL_32_B, SLASH_31, NETBLOCK_24])
     s = VoipblSource(data_dir=tmp_path)
-    rows = list(s.harvest())
+    with caplog.at_level(logging.INFO, logger="ipdb._sources.voipbl"):
+        rows = list(s.harvest())
     assert len(rows) == 4
     assert [cidr for cidr, _ in rows] == [
         NORMAL_32_A, NORMAL_32_B, SLASH_31, NETBLOCK_24]
@@ -60,6 +63,11 @@ def test_harvest_skips_header_and_non_global(tmp_path):
         assert ev.classification_type == "brute-force"
         assert ev.verdict == "malicious"
         assert ev.reliability == 0.60
+        assert ev.ip_range == _cidr
+    logs = [r for r in caplog.records
+            if r.levelno == logging.INFO and "dropped 7" in r.getMessage()
+            and "non-global" in r.getMessage()]
+    assert len(logs) == 1
 
 
 def test_rebuild_counts_and_query_shape(tmp_path):
@@ -75,6 +83,8 @@ def test_rebuild_counts_and_query_shape(tmp_path):
     assert hit[0]["classification_type"] == "brute-force"
     assert hit[0]["verdict"] == "malicious"
     assert hit[0]["reliability"] == 0.60
+    # 证据带网段范围(钉住文件头声明:用户看得出是网段级指控)
+    assert hit[0]["ip_range"] == NETBLOCK_24
     assert "native_type" not in hit[0].get("extra", {})   # 死约定不复发
     assert not s.query("6.6.6.6")          # 不在名单 → 无记录
 
@@ -203,9 +213,50 @@ def test_download_rejects_count_mismatch_missing_header_blank_and_floor(
     assert not (tmp_path / "voipbl.txt.dl").exists()
 
 
+def test_harvest_normalizes_host_bits_and_rejects_overwide(tmp_path,
+                                                           caplog):
+    """两条解析边(评审返工 #642):①带主机位的行归一成网络地址
+    (ip_network(strict=False) 同一拼写);②宽于 /15(prefixlen < 16)
+    的行跳过并打 WARNING(带网段不打整行)—— 计数对账挡不住单行
+    失控(上游哪天多一行 /8 照样过对账),理智线挡。"""
+    _write_feed(tmp_path, [HEADER, "45.83.34.7/24", "1.0.0.0/9",
+                           "45.0.0.0/8", NORMAL_32_A])
+    s = VoipblSource(data_dir=tmp_path)
+    with caplog.at_level(logging.WARNING, logger="ipdb._sources.voipbl"):
+        rows = list(s.harvest())
+    assert [cidr for cidr, _ in rows] == [NETBLOCK_24, NORMAL_32_A]
+    assert rows[0][1].ip_range == NETBLOCK_24   # 归一后写证据
+    warns = [r.getMessage() for r in caplog.records
+             if "prefixlen < 16" in r.getMessage()]
+    assert len(warns) == 2
+    assert "1.0.0.0/9" in warns[0] and "45.0.0.0/8" in warns[1]
+    assert "#" not in warns[0]                  # 不打整行
+
+
+def test_download_network_failure_keeps_existing_and_clears_scratch(
+        tmp_path, monkeypatch):
+    """网络层失败 → 抛错上跳;既有好文件一字节不动、不留 .dl 残留
+    (评审返工 #642,模板 test_honeypot_fyi 同款 _boom)。"""
+    good = (NORMAL_32_A + "\n").encode()
+    p = tmp_path / "voipbl.txt"
+    p.write_bytes(good)
+    s = VoipblSource(data_dir=tmp_path)
+
+    def _boom(req, timeout=120):
+        raise OSError("simulated network failure")
+
+    monkeypatch.setattr("ipdb._sources._download.urllib.request.urlopen",
+                        _boom)
+    with pytest.raises(OSError):
+        s.download()
+    assert p.read_bytes() == good
+    assert not (tmp_path / "voipbl.txt.dl").exists()
+
+
 def test_source_declarations_pinned():
     """票 #642 档案面钉在真源类上(主会话裁决 2026-11-29:分类
-    brute-force、网段整段收、r 0.60、stale_days 2)。"""
+    brute-force、网段整段收、r 0.60;2026-11-30 返工裁:stale_days 1
+    = 调度 12h 一刷、24h 陈旧线,改回 2 此断言红)。"""
     assert VoipblSource.name == "voipbl"
     assert VoipblSource.filename == "voipbl.txt"
     assert VoipblSource.url == "https://www.voipbl.org/update/"
@@ -216,7 +267,7 @@ def test_source_declarations_pinned():
     assert VoipblSource.reliability == 0.60
     assert VoipblSource.provenance_tier == "B"
     assert VoipblSource.authoritative_for == ()
-    assert VoipblSource.stale_days == 2
+    assert VoipblSource.stale_days == 1
     assert VoipblSource.single_evidence is True
     assert VoipblSource.infra_noise_filter is True
     assert VoipblSource.MIN_NETS == 50_000

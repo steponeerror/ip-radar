@@ -19,8 +19,9 @@ reports/2026-11-29-add-sources/设计草案-642-voipbl.md)。
 新鲜度:响应无 ``Last-Modified`` 头、文件内无时间戳(Cloudflare 缓存,
 ``x-proxy-cache: HIT``),活性只能靠不同两天各拉一次比 sha256 ——
 2026-11-29 样本 sha256 = fd3213bc6462c1020e75a7705842b13089dfb16239498097ea5ffbbee6d8d5eb
-(122,337 行;同日两次拉取逐字节同,主会话/实现者各一对);跨天比对记
-本票实现报告。上游推荐消费者 4 小时一刷(主页 cron 示例)。
+(122,337 行;同日三次拉取逐字节同,主会话/实现者各一对;同日相同是
+边缘缓存 ``x-proxy-cache: HIT`` 的必然结果,不算活性证据);跨天比对
+读数由主会话补在本行。上游推荐消费者 4 小时一刷(主页 cron 示例)。
 
 网段行整段当指控(dshield /24、spamhaus DROP 同做法,主会话裁决
 2026-11-29):查询网段成员命中该记录,证据带网段范围,用户看得出是
@@ -33,7 +34,8 @@ reports/2026-11-29-add-sources/设计草案-642-voipbl.md)。
 
 转载关系:不声明 republishes —— 设计读数(2026-11-29,聚合源快照偏旧,
 下界):firehol level1 覆 2.0%、level2 1.3%、malicious_ip 12.2%、
-data_shield 4.6% 的 /32,无任何一家整份照搬,不是转载关系。
+data_shield 4.6% 的 /32,无任何一家整份照搬,不是转载关系;主页也未
+列外部源名单——按重合读数(≤12.2%)不构成转载,故不声明 ``derived``。
 """
 import ipaddress as _ipa
 import logging
@@ -56,7 +58,7 @@ class VoipblSource(Source):
     reliability = 0.60                       # 社区传感器暴破名单档(bruteforce/f3csystems/turris_greylist 同档;#544:声明 r 无排序数据支撑,照档写)
     provenance_tier = "B"                    # B=社区(S21;VoIP 运营方上报汇总,非自采蜜罐舰队)
     authoritative_for = ()                   # corroboration only(SM-F1)
-    stale_days = 2                           # 日更口径(主页推荐 4h 一刷);等跨天换手读数再调
+    stale_days = 1                           # 日更;调度 12 小时一刷(_scheduler.py 对 stale_days ≤ 1 的源按 12 小时槽排),24 小时没拉下来算陈旧,与 SIP 同类 blocklist_de / dataplane 同档;错过一次周期后按 1h/2h/…/12h 阶梯重试
     infra_noise_filter = True                # #531 新源默认开;2026-11-29 全量实测挡 9.9.9.9/114.114.114.114/193.0.14.129 三行(gorkemgun 2026-11-21 误报同形)
     # 流式 rebuild:2026-11-29 全量实测 122,336 行零重复键、无同起点异长、
     # 无嵌套 → 每网段最多一条证据,single_evidence 流式无损
@@ -68,12 +70,18 @@ class VoipblSource(Source):
 
     def harvest(self):
         """逐行 yield ``(cidr, Evidence)``。跳过空行与 ``#`` 注释行;
-        ``ip_network(strict=False)`` 解析失败跳过;非全球单播网段
-        (``not net.is_global``,Python 3.12 恰好挡 0.0.0.0/31 形 + CGNAT
-        100.64/10 共 7 行,2026-11-29 实抓全量闭集)丢弃 —— 宁少算,
-        不把不可路由地址当指控。名单无逐行类别 → 不写 native_categories;
-        无时间戳 → 不写 first_seen(不衰减,纯名单源同款);
-        不写 extra.native_type(死约定)。"""
+        ``ip_network(strict=False)`` 解析失败跳过(带主机位的行归一成
+        网络地址);非全球单播网段(``not net.is_global``,Python 3.12
+        恰好挡 0.0.0.0/31 形 + CGNAT 100.64/10 共 7 行,2026-11-29 实抓
+        全量闭集)丢弃并计一条 INFO(计数不打整行,审计面同
+        _infra_filter)—— 宁少算,不把不可路由地址当指控;宽于 /15
+        (``prefixlen < 16``)的行跳过并打 WARNING(带网段不打整行):
+        单行失控不该把半个互联网当指控(计数对账挡不住这种行,理智线
+        挡;2026-11-29 实测最宽 /23,现状零命中)。名单无逐行类别 →
+        不写 native_categories;无时间戳 → 不写 first_seen(不衰减,
+        纯名单源同款);不写 extra.native_type(死约定);证据带网段范围
+        (``ip_range`` = 归一后的网段,gaoyifan/aclas 先例)。"""
+        dropped = 0
         with open(self._path, "r", encoding="utf-8") as f:
             for line in f:
                 line = line.strip()
@@ -85,11 +93,21 @@ class VoipblSource(Source):
                         _ipa.NetmaskValueError):
                     continue
                 if not net.is_global:
+                    dropped += 1
+                    continue
+                if net.prefixlen < 16:
+                    logger.warning(
+                        "voipbl: skipped overly wide netblock %s "
+                        "(width sanity line: prefixlen < 16)", net)
                     continue
                 yield str(net), Evidence(
                     classification_type=self.classification_type,
                     verdict=self.verdict,
-                    reliability=self.reliability)
+                    reliability=self.reliability,
+                    ip_range=str(net))
+        if dropped:
+            logger.info("voipbl: dropped %d non-global netblocks at load "
+                        "(not routable; data file untouched)", dropped)
 
     def download(self, token=None) -> None:
         """A 系下载契约 = 原始字节直写 _path;上游无 ``Content-Length``,
@@ -102,13 +120,14 @@ class VoipblSource(Source):
         (首行总数留盘,以后可离线对账)。首行与正文来自同一次响应,
         上游按请求动态生成也不影响对账。任一关失败:旧文件一字节不动
         (「失败删好文件」P1 回归 2026-09-28 不复发)。"""
-        import os as _os
         from ._download import download_file
         self._data_dir.mkdir(parents=True, exist_ok=True)
         logger.info(f"Downloading {self.name}...")
         scratch = self._path.with_name(self._path.name + ".dl")
         try:
-            download_file(self.url, scratch, token=token,
+            # timeout=120 与基底默认下载同档(_source_base._http_get 同值);
+            # 重试不在此接(#497/#650 共享件 with_retries 留给后续票)
+            download_file(self.url, scratch, token=token, timeout=120,
                           headers={"User-Agent": "ip-lookup-tool/1.0"})
             raw = scratch.read_bytes()
             if not raw.strip():
