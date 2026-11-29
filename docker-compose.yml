@@ -36,6 +36,7 @@ services:
       #   # IP_RADAR_REBUILD_QUIET_MAX_MIN: "60"   # 子进程车道停顿阈值(分钟;多久没读到输出判挂死);0=关掉;注意不是 IP_RADAR_REBUILD_STALL_S(那是重建检查点低内存预算,单位秒,0=立即中止)
       #   # IP_RADAR_DISK_CACHE_TIER: "1"   # 查询并行总开关:只有值恰为 "1" 才开;机械盘 + SSD 缓存层的机器专用,SSD/内存缓存机器开了白付线程成本(开前先量盘:docker compose exec ipradar python -m ipdb._disk_tier)
       #   # IPRADAR_LOOKUP_THREADS: "16"   # 查询并行线程数,仅上面的总开关开启时生效;缺省 16
+      #   # IP_RADAR_WARM_INTERVAL_H: "2"   # 保温定期整读间隔(小时,可小数;缺省 2 小时;写错/非正回默认;仅 IP_RADAR_DISK_CACHE_TIER=1 时生效)
       #   # IP_RADAR_ADMIN_EMAIL: "admin@ipradar.local"
       #   # IP_RADAR_PUBLIC_ORIGIN: "https://ipradar.huxiao0207.dpdns.org"
       #   # IP_RADAR_ENABLE_DOCS: "1"   # 开启 /docs /redoc /openapi.json(默认关闭)

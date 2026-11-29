@@ -165,6 +165,12 @@ class UpdateManager:
         # 故障不得反噬任务状态机/串行车道/查询门。
         self.on_terminal: Optional[Callable[[dict], None]] = None
 
+        # 批次完成旁挂(#620 缓存盘保温,2026-11-29):整批翻 done 时消费
+        # to_dict() 只读快照。与 on_terminal 同纪律:None = 无消费者(位等价,
+        # 既有测试零行为变化);_maybe_finish_batch 里锁外只读消费,异常全吞
+        # + 警告日志——保温面故障不得反噬任务状态机。
+        self.on_batch_done: Optional[Callable[[dict], None]] = None
+
         # ops 轮串行车道(P2 票 #134,裁①闸二):在飞 ops 轮 task_id;非 None
         # 时 worker 全局停摆(轮次与源更新互斥,964MB 小机 OOM 前科),
         # finish_ops_round 的 notify_all 放行。
@@ -443,6 +449,9 @@ class UpdateManager:
             return False
 
     def _maybe_finish_batch(self):
+        # on_batch_done 快照(#620):锁外消费(与 _settle 的 on_terminal 同序
+        # ——回调不持 self._lock,保温整读 25 s 级绝不占锁),锁内只取快照。
+        done_snapshot = None
         with self._lock:
             if not self._active_batch:
                 return
@@ -469,6 +478,14 @@ class UpdateManager:
             # the finished batch, accruing its done/total counter (e.g.
             # 3/2 · 150%) and showing stale batch context.
             self._active_batch = None
+            if self.on_batch_done is not None:
+                done_snapshot = b.to_dict()
+        if done_snapshot is not None:
+            try:
+                self.on_batch_done(done_snapshot)
+            except Exception:
+                logger.warning("on_batch_done hook raised for batch %s",
+                               done_snapshot.get("id"), exc_info=True)
 
     # --- pause / resume / cancel (Task 5) ---
     def pause(self):
