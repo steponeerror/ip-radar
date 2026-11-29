@@ -134,11 +134,12 @@ test("下标读法词法面:process.env[·]/env[·] 形只出现在已知三文�
     if (n > 0) seen[rel] = n;
   }
   // 已知下标读面(2026-11-29 扫描实测,补记入 codeReads):models.mjs 模板键(OPS_MODEL_*),
-  // db-lock.mjs 变量键(OPS_V2_DB_LOCK_*,143/154/158 三处),lock-proxy.mjs 代理摘标 delete(写侧)。
+  // db-lock.mjs 变量键(OPS_V2_DB_LOCK_*,143/154/158 三处),lock-proxy.mjs 代理摘标 delete
+  // (写侧)+ #601 held 再入判别读(process.env[DB_LOCK_HELD_ENV]==="1" 一处,共 2)。
   assert.deepEqual(seen, {
     "pipeline-core/models.mjs": 1,
     "agent-v2/db-lock.mjs": 3,
-    "agent-v2/lock-proxy.mjs": 1,
+    "agent-v2/lock-proxy.mjs": 2,
   }, "process.env[·] 下标读法面漂移:新读点须入契约表(或带理由入本哨兵清单)");
 });
 
