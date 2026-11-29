@@ -30,6 +30,12 @@
 
 **机械盘部署(可选开关)。**若 `ipradar-data` 卷落在机械盘 + SSD 缓存层上,随机 4K 冷读是瓶颈;设 `IP_RADAR_DISK_CACHE_TIER=1` 打开查询路径并行(线程数用 `IPRADAR_LOOKUP_THREADS` 调,缺省 16)。一批地址先按顺序查,遇到一个 10 毫秒以上的才把余下的并行;整批都在内存里时不多花线程的开销。同一个开关也打开缓存盘保温(见下文「缓存盘保温」)。SSD/有内存缓存的机器不要开——只有首读很慢且盘能吃深队列时才有收益。开之前先量盘:`docker compose exec ipradar python -m ipdb._disk_tier`(在机器开机后、第一次整读库之前量最准;库刚被整读过时抽到的块多在缓存里,命令会答『判断不了』或『不用开』,两种都附一句开机后再量的提示)。
 
+**核对 `.plens` 旁表。**新格式 LMDB 的嵌套源(不相交旗标为 0 的族)每族有一个单行的 `.plens` 旁表,列着库里真实出现的前缀长;查询只探这些层。旁表缺失或读不出来时,读侧会退回全范围探测,但「能解析却缺层」的旁表会让整层网段被静默查不到——所以部署新版本后、或怀疑某个源查询结果偏少时,跑一遍离线审计(纯只读,整库扫一遍和旁表比对):
+
+    docker compose exec -w /app/backend ipradar python scripts/plens_audit.py
+
+退出码 1 = 至少一个源的旁表缺层或纪元戳对不上;`--json` 输出机器可读结果,`--data-dir 目录` 可指定对副本跑而不碰线上卷。
+
 首次构建需要时间与磁盘:数据卷预算 **≥ 6 GB**。内存方面,构建并发会迁就主机 RAM;小内存机器会磨一阵 swap 但能恢复。七个 key 源（AbuseIPDB、OTX ×2、IP2Proxy、IPinfo、ThreatFox、URLhaus——共 5 个 key:OTX 与 abuse.ch 两对源各共用一个）在往 `.env.local` 填 key、或在管理台 Sources 页 key 字段粘贴之前保持熄灭——对照 README [Quick Start](README.md#quick-start) 的表格。
 
 页面底部状态栏实时显示库的状态:
