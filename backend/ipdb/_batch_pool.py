@@ -8,9 +8,10 @@ docs/superpowers/specs/2026-08-06-batch-process-pool-design.md.
 import json
 import logging
 import os
+import threading
 import time
 from pathlib import Path
-from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 import functools
 
 _log = logging.getLogger(__name__)
@@ -160,12 +161,118 @@ def _cached_lookup(ip: str, epoch_fp: tuple,
     return _registry.lookup(ip, allowed_sources=allowed).to_dict()
 
 
+# ── 查询路径并行(#619,任务书 docs/reports/2026-11-29-lookup-parallel)──
+# 新机数据盘 = 机械盘 + 服务商 SSD 缓存层:冷块随机 4K 单队列 25 IOPS,
+# 32 队列 21100、128 队列 35500(fio 只读 O_DIRECT 实测)——并发能力一直在
+# 盘那头,慢的只有第一次读到的块。顺序逐 IP 查每次只发一个读请求喂不满。
+# 并发度 = 线程数,与地址数无关:n ≥ T 时第一阶段即正式查;n < T 时先按源
+# 分组并行预取(只暖页缓存,不改任何结果),正式查走与顺序版完全相同的
+# _get。LMDB 侧 _sources/_lmdb.py:260 lookup 每查询自开只读事务
+# (with env.begin() as txn),多线程读同一 env 安全(容器内 16 线程实测)。
+LOOKUP_THREADS_DEFAULT = 16
+
+_LOOKUP_EXECUTOR: ThreadPoolExecutor | None = None
+_LOOKUP_EXECUTOR_LOCK = threading.Lock()
+
+
+def _lookup_threads() -> int:
+    """IPRADAR_LOOKUP_THREADS 旋钮:正整数,缺省 16;设 1 = 顺序(不起线程
+    池)。每次调用现读环境变量(测试 monkeypatch.setenv 用,不 import 期
+    读死)。写错(非整数、≤0)= 用默认值并打 warning,容错口径同
+    resolve_layout 对 IPRADAR_WORKERS(_env_int)。"""
+    raw = os.environ.get("IPRADAR_LOOKUP_THREADS")
+    if not raw:
+        return LOOKUP_THREADS_DEFAULT
+    try:
+        v = int(raw)
+    except (TypeError, ValueError):
+        _log.warning(
+            "ignoring non-integer env IPRADAR_LOOKUP_THREADS=%r (using default %d)",
+            raw, LOOKUP_THREADS_DEFAULT)
+        return LOOKUP_THREADS_DEFAULT
+    if v <= 0:
+        _log.warning(
+            "ignoring non-positive env IPRADAR_LOOKUP_THREADS=%r (using default %d)",
+            raw, LOOKUP_THREADS_DEFAULT)
+        return LOOKUP_THREADS_DEFAULT
+    return v
+
+
+def _lookup_executor(max_workers: int) -> ThreadPoolExecutor:
+    """模块级共享 lookup 线程池:懒创建,双检锁;线程名前缀 lookup-par。
+    主进程与每个池 worker 进程各孵一个(模块态每进程一份),不要求关停。
+    max_workers 取创建时的旋钮值——生产进程内 IPRADAR_LOOKUP_THREADS 恒定,
+    并发上限 = 线程数。"""
+    global _LOOKUP_EXECUTOR
+    if _LOOKUP_EXECUTOR is None:
+        with _LOOKUP_EXECUTOR_LOCK:
+            if _LOOKUP_EXECUTOR is None:
+                _LOOKUP_EXECUTOR = ThreadPoolExecutor(
+                    max_workers=max_workers, thread_name_prefix="lookup-par")
+    return _LOOKUP_EXECUTOR
+
+
+def _source_size(source) -> int:
+    """源的数据文件总字节数(预取分箱权重)。文件清单走 _data_files 钩子
+    (#465 卡16 同款口径;registry.source_info 一致),无钩子的源退回单
+    _path。取大小出错按 0 算——分箱只是均衡启发,不许让查询失败。"""
+    try:
+        files = (source._data_files() if hasattr(source, "_data_files")
+                 else [source._path])
+    except Exception:
+        return 0
+    total = 0
+    for p in files:
+        try:
+            total += p.stat().st_size
+        except Exception:
+            pass
+    return total
+
+
+def _prefetch(ips: list[str], allowed: frozenset[str] | None,
+              threads: int) -> None:
+    """小批预取(#619 §3.3-3):n < T 时每个地址把启用源按数据文件字节数
+    从大到小轮转分 g = T//n 组(至少 1,大件先放让各箱总量接近),并行
+    reg.lookup 暖冷块;返回值与异常全部丢弃(正式查阶段原样重算/重抛,
+    对外异常与顺序版一致)。allowed 非 None 时每组先与 allowed 求交,交集
+    空的组跳过——预取永不碰 allowed 之外的源。等全部预取落地再进正式查
+    (对外只观察到顺序版语义,测试得以区分预取/正式两阶段调用)。"""
+    from ipdb import _registry
+    g = max(1, threads // len(ips))
+    sized = sorted(
+        ((_source_size(s), s.name) for s in _registry.enabled_sources()),
+        reverse=True)
+    bins: list[frozenset[str]] = []
+    for i in range(g):
+        names = frozenset(name for _, name in sized[i::g])
+        if allowed is not None:
+            names &= allowed
+        if names:
+            bins.append(names)
+    if not bins:
+        return
+    ex = _lookup_executor(threads)
+    futs = [ex.submit(_registry.lookup, ip, allowed_sources=grp)
+            for ip in ips for grp in bins]
+    for f in futs:
+        f.exception()   # 吞掉:正式查会原样再抛一次
+
+
 def _dedup_lookup(ips: list[str],
                   allowed: frozenset[str] | None = None) -> list[dict]:
     """Chunk 级去重:唯一 IP 只走一次全管线,结果按输入顺序展开。
     返回长度 == 输入长度(协议不变)。主进程 inline 路径(无池全量 + 有池
     ≤200 小批,顺序 chunk)走 LRU;池 worker(_IN_POOL_WORKER)直查零驻留。
-    allowed 贯穿到 lookup(spec §5,审计 I2:scope 到最后一米)。"""
+    allowed 贯穿到 lookup(spec §5,审计 I2:scope 到最后一米)。
+
+    #619:总开关 IP_RADAR_DISK_CACHE_TIER=1(机械盘+缓存层这类特殊机才开,
+    见 ipdb/_disk_tier.py;未设 = 关 = 顺序原路径,不建线程池不预取)时,
+    唯一 IP 并行跑 _get(IPRADAR_LOOKUP_THREADS 旋钮,1 = 顺序);n < T 的小批
+    先并行预取暖冷块再正式查。返回值与异常语义和顺序版逐字节相同——输入序
+    取 future.result(),第一个抛错地址的异常原样外抛(顺序版也是第一个错的
+    往外抛)。"""
+    from ipdb import _disk_tier
     from ipdb import _registry
     if _IN_POOL_WORKER:
         # P1-1(grill 2026-10-11):worker 孵化后主进程 rebuild 换代并 prune 旧
@@ -190,7 +297,19 @@ def _dedup_lookup(ips: list[str],
         if ip not in seen:
             seen[ip] = len(unique)
             unique.append(ip)
-    results = [_get(ip) for ip in unique]
+    # 总开关未设 = 线程数恒 1:不读线程旋钮、不建池、不预取(原路径一个字
+    # 不变,普通机零新增成本)。
+    threads = _lookup_threads() if _disk_tier.enabled(os.environ) else 1
+    if threads > 1 and unique:
+        if len(unique) < threads:
+            _prefetch(unique, allowed, threads)
+        ex = _lookup_executor(threads)
+        futs = [ex.submit(_get, ip) for ip in unique]
+        # 按输入序取 result():输入序第一个抛错地址的异常原样外抛,其余丢弃,
+        # 与顺序版一致(#619 §3.3-7)。
+        results = [f.result() for f in futs]
+    else:
+        results = [_get(ip) for ip in unique]
     return [results[seen[ip]] for ip in ips]
 
 
