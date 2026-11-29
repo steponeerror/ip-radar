@@ -1,14 +1,19 @@
-"""audit_same_start.py 命令行面测试(#476:同起点审计只留一份,接入关改用本脚本)。
+"""audit_same_start.py 命令行面测试(#476:同起点盘点只留一份,接入关改用本脚本;
+#575 步 2 降级为信息性:同起点组照列,退出码恒 0;配置错误 2)。
 
 脚本层契约(subprocess 真跑,数据目录 tmp_path;脚本自己把 IP_RADAR_DATA_DIR
 定到 --data 再导 ipdb,原始文件缺席的源走 SKIPPED,零网络零写入):
-- `--sources` 点名的源没登记、或登记了但禁用 → ERROR 行 + 退出码 1
-  (「审不了」判不合格只在名字层面成立;原始数据文件不在数据目录里时是
+- `--sources` 点名的源没登记、或登记了但禁用 → ERROR 行 + 退出码 2
+  (配置错误档;#575 步 2 前是 rc1 违例档,rc1 随「碰撞=违例」语义一并退役。
+  「审不了」判不合格只在名字层面成立;原始数据文件不在数据目录里时是
   SKIPPED 放行、退出码 0——接入关沙箱目前没有候选源的数据文件,这道门
   在轮内实际不审,补法见 #479);
 - `--sources` 给了但切出空清单(如 `,`)→ ERROR 行 + 退出码 2,不回落全量;
 - 点名单源时输出里只有这一个源的数据行,其余源零行(不被重建);
-- 同起点碰撞(同 start 异 prefixlen)→ VIOLATIONS + 退出码 1;
+- 同起点碰撞(同 start 异 prefixlen)→ SAME_START_GROUPS 信息行 + 退出码 0
+  (#575 步 2:新键格式下同起点异长各占一键,是常态不是违例);
+- 某个源 rebuild() 抛错 → ERROR 行 + 退出码 2(步 2 返工:审到一半炸了
+  不是信息,不能静默 0 放行);
 - 不给 `--sources` 时全部登记源都出现在输出里(缺省行为不变)。
 """
 import os
@@ -50,12 +55,27 @@ def _data_lines(out: str) -> list[str]:
             and not l.startswith("    ")]
 
 
-def test_sources_unknown_or_disabled_error_rc1(tmp_path):
-    """点名没登记的名字 → rc1 + ERROR;登记了但禁用 → rc1 + ERROR(#476 裁决:
-    接入关「审不了」= 不合格)。禁用面走 source_state.json 的 disabled 键
+def test_rebuild_error_rc2(tmp_path):
+    """步 2 返工(评审必改 1):某个源的 rebuild() 抛错 → ERROR 行 + rc 2。
+    同起点组仍是信息性 rc0,但「审到一半炸了」不能静默放行——接入关把
+    非 0 当红。制造方式:原始文件路径是个目录,rebuild() 打开时抛
+    IsADirectoryError(exists() 为真,不走 SKIPPED 档)。"""
+    d = tmp_path / _PLAIN_FILE
+    d.mkdir()
+    r = _run(tmp_path, "--sources", _PLAIN_SOURCE)
+    assert r.returncode == 2
+    assert "ERROR" in r.stdout
+    assert "IsADirectoryError" in r.stdout
+    assert f"{_PLAIN_SOURCE}: ERROR" in r.stdout
+
+
+def test_sources_unknown_or_disabled_error_rc2(tmp_path):
+    """点名没登记的名字 → rc2 + ERROR;登记了但禁用 → rc2 + ERROR(#476 裁决:
+    接入关「审不了」= 不合格;#575 步 2 起归配置错误档 rc2,原 rc1 违例档
+    退役)。禁用面走 source_state.json 的 disabled 键
     (注册表导入时经 _paths.source_state_path() 读同一数据目录)。"""
     r = _run(tmp_path, "--sources", "no_such_source")
-    assert r.returncode == 1
+    assert r.returncode == 2
     assert "ERROR" in r.stdout
     assert "no_such_source" in r.stdout
     # 两种文案不混(评审建议1):实现若把两种报错写成一样,这里必须转红。
@@ -65,7 +85,7 @@ def test_sources_unknown_or_disabled_error_rc1(tmp_path):
     (tmp_path / "source_state.json").write_text(
         '{"disabled": ["binarydefense"]}', encoding="utf-8")
     r = _run(tmp_path, "--sources", "binarydefense")
-    assert r.returncode == 1
+    assert r.returncode == 2
     assert "ERROR" in r.stdout
     assert "not enabled" in r.stdout
     assert "not registered" not in r.stdout
@@ -79,7 +99,8 @@ def test_sources_single_scopes_rebuild(tmp_path):
     assert r.returncode == 0
     lines = _data_lines(r.stdout)
     assert len(lines) == 1, lines
-    assert lines[0].startswith(f"{_PLAIN_SOURCE}: rows=2 keys=2 CLEAN")
+    assert lines[0].startswith(
+        f"{_PLAIN_SOURCE}: rows=2 keys=2 NO_SAME_START_GROUPS")
     for s in _sources:
         if s.name != _PLAIN_SOURCE:
             assert f"{s.name}:" not in r.stdout
@@ -88,14 +109,15 @@ def test_sources_single_scopes_rebuild(tmp_path):
     assert sorted(p.name for p in tmp_path.iterdir()) == [_PLAIN_FILE]
 
 
-def test_same_start_collision_rc1(tmp_path):
-    """同 start 异 prefixlen 两行 → VIOLATIONS + rc1(接入关的碰撞样本形态:
-    逐行解析源的数据文件里同起点两行长短不一)。"""
+def test_same_start_collision_informational_rc0(tmp_path):
+    """同 start 异 prefixlen 两行 → SAME_START_GROUPS 信息行 + rc0(#575 步 2:
+    新键格式下同起点异长各占一键、两条都存,是常态不是违例;接入关的碰撞
+    样本形态:逐行解析源的数据文件里同起点两行长短不一)。"""
     (tmp_path / _PLAIN_FILE).write_text(
         "203.0.113.0/24\n203.0.113.0/25\n", encoding="utf-8")
     r = _run(tmp_path, "--sources", _PLAIN_SOURCE)
-    assert r.returncode == 1
-    assert "VIOLATIONS" in r.stdout
+    assert r.returncode == 0
+    assert "SAME_START_GROUPS=1" in r.stdout
     assert "203.0.113.0/24 & 203.0.113.0/25" in r.stdout
 
 
