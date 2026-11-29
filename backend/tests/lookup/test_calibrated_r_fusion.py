@@ -51,7 +51,8 @@ def _restore_reliability():
 def _lookup_with(source):
     import pytest as _pytest
     mp = _pytest.MonkeyPatch()
-    mp.setattr(reg, "_sources", [source])
+    mp.setattr(reg, "default",
+            reg.Registry(sources=[source]))   # #556 9b:C 类口径:换缺省实例(整表注入),undo 还原
     try:
         return reg.lookup("1.2.3.4")
     finally:

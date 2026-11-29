@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { spawn } from "node:child_process";
-import { seedWorld } from "../shadow-diff.mjs";
+import { seedWorld } from "./helpers/seed-world.mjs";
 
 const HERE = import.meta.dirname;
 const AGENT = path.resolve(HERE, "..", "..", "pipeline-core");

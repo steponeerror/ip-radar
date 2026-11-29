@@ -98,3 +98,12 @@ def test_org_hook_sources_precomputed_list(monkeypatch):
     assert reg._org_hook_sources() == []
     reg.set_disabled(set())             # PATCH enable
     assert [s.name for s, fn in reg._org_hook_sources()] == ["caida_asorg"]
+    # #556 变异 7 判据:同一张表对象装回时,身份比对命不中失效,只有
+    # _invalidate_caches 里的显式清空才重算——摘掉 _org_hooks_cache
+    # 那行的变异在此红(entry 不为 None,stale 列表被沿用)。
+    same = list(reg.sources())
+    reg.install_sources(same)           # 新表对象,预热钩子缓存
+    assert reg._org_hook_sources()      # 缓存已落 entry
+    reg.install_sources(same)           # 同一对象装回
+    assert reg.default._org_hooks_cache["entry"] is None   # 显式清空,非身份失配
+    assert [s.name for s, fn in reg._org_hook_sources()] == ["caida_asorg"]

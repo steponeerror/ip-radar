@@ -39,6 +39,16 @@ def _client(env_value: str | None, admin: str | None = None,
 
 
 @pytest.fixture(autouse=True)
+def _pin_data_dirs(tmp_path, monkeypatch):
+    """#606 十写者显式化(取证 data_writes.md):_client 跑真 lifespan
+    (_startup 打桩),lifespan 的 init_auth_db(auth.db)与
+    _cleanup_orphan_tmp/ops 恢复(数据目录)落点都跟随 env —— 显式钉
+    tmp,不依赖 conftest 兜底。"""
+    monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("IP_RADAR_AUTH_DB", str(tmp_path / "auth.db"))
+
+
+@pytest.fixture(autouse=True)
 def _restore_env():
     import os
     yield

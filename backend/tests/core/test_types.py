@@ -1,8 +1,14 @@
 """Tests for typed internal model dataclasses and serialization."""
+import itertools
+import math
+from datetime import datetime, timezone
+
 from ipdb import _logodds as _lo
+from ipdb._merge import _assess_classification
 from ipdb._types import (
-    AssetStatement, SourceAttribution, MergedField, ClassificationAssessment,
-    LookupResult, _attribution_to_dict, _field_to_dict,
+    AssetStatement, EvidenceObservation, SourceAttribution, MergedField,
+    ClassificationAssessment, LookupResult, _attribution_to_dict,
+    _field_to_dict,
 )
 
 
@@ -300,9 +306,11 @@ class TestThreatSummaryFusion:
 
 
 class TestThreatSummaryFirstHandSourceCount:
-    """first_hand_source_count(#521 出海数字统一):指控组里去
-    DERIVED_SOURCES 后的第一手指控源数。期望值手算钉死,变异:
-    把 DERIVED_SOURCES 过滤去掉 → derived 计入 → 用例红。"""
+    """first_hand_source_count(#521;#576 返工起与印证旗同一条流水线,
+    2026-11-29 主会话裁):逐 detected 指控组 first_hand_votes
+    (accuser_pool → dedup_lineage → 非派生且系数 > 0)后取源名并集
+    计数。期望值手算钉死,变异:把 threat_summary 改回不调
+    first_hand_votes(直接数非派生源)→ 本组用例与属性用例红。"""
 
     def test_two_first_hand_plus_one_derived_counts_two(self):
         g = _ca("scanner", "malicious", 90, [
@@ -339,13 +347,119 @@ class TestThreatSummaryFirstHandSourceCount:
         t = _lr({"scanner": g1, "abuse-reports": g2}).threat_summary()
         assert t["first_hand_source_count"] == 1
 
-    def test_declared_republisher_non_derived_counts_separately(self):
-        """现状钉死(评审3;裁决只剔派生聚合器):emerging_threats 自己不是
-        派生源、却声明转载 spamhaus —— 源数照算两票。这与置信度侧的谱系
-        去重(dedup_lineage)不同底,可能出现「2源」而不带印证旗;要不要连
-        声明转载的也剔,NEEDS.md 已记,待所有者裁(#522 相邻)。"""
+    def test_declared_republisher_chain_counts_once(self):
+        """#576 返工口径:emerging_threats 声明转载 spamhaus,同组同
+        系数时 dedup_lineage 现行取舍「锚不弱于 target 即剔」→
+        emerging_threats 被剔,该链只算一票。变异:threat_summary 不调
+        first_hand_votes(直接数非派生源)→ 1 变 2 转红。"""
         g = _ca("blacklist", "malicious", 90, [
             {"source": "spamhaus", "verdict": "malicious", "reliability": 0.9},
             {"source": "emerging_threats", "verdict": "malicious", "reliability": 0.9}])
         t = _lr({"blacklist": g}).threat_summary()
+        assert t["first_hand_source_count"] == 1
+
+    def test_two_unrelated_republish_chains_each_count_one(self):
+        """#576 返工:两条不相干的转载链各算一票 —— 组内 dedup_lineage
+        现行取舍把弱转载者剔掉(ET 0.85 < 锚 spamhaus 0.9;x4bnet_vpn
+        0.85 < 锚 protonvpn 0.9),强原创各留一票,合计 2(变异:
+        threat_summary 不调 first_hand_votes → 4 转红)。"""
+        g = _ca("blacklist", "malicious", 90, [
+            {"source": "spamhaus", "verdict": "malicious", "reliability": 0.9},
+            {"source": "emerging_threats", "verdict": "malicious", "reliability": 0.85},
+            {"source": "protonvpn", "verdict": "malicious", "reliability": 0.9},
+            {"source": "x4bnet_vpn", "verdict": "malicious", "reliability": 0.85}])
+        t = _lr({"blacklist": g}).threat_summary()
         assert t["first_hand_source_count"] == 2
+
+    def test_zero_coeff_source_plus_one_normal_counts_one(self):
+        """r=0.5 源(hookzof,系数恒 0)+ 一个正常第一手源 → 徽标 1、
+        印证旗假。#576 返工起系数 0 源不再算「第一手指控源」(#522:
+        负/零系数不是一票;旧行为徽标 2 与旗错位,评审实跑
+        badge=2 flag=False 的那个形状)。旗走真实产旗路径
+        (_assess_classification 真产的 ClassificationAssessment)。"""
+        ca = _assess_classification([
+            EvidenceObservation(source="hookzof", classification_type="scanner",
+                                verdict="malicious", reliability=0.5),
+            EvidenceObservation(source="threatfox", classification_type="scanner",
+                                verdict="malicious", reliability=0.9)])
+        t = _lr({"scanner": ca}).threat_summary()
+        assert t["first_hand_source_count"] == 1
+        assert not ca.corroborated
+
+    def test_republisher_stronger_than_original_counts_two(self):
+        """转载者强于原创:emerging_threats 0.9 > 锚 spamhaus 0.55 →
+        dedup_lineage 现行取舍两个都留 → 徽标 2、旗亮(裁决明说
+        允许的「按 dedup_lineage 现行取舍」;评审实跑 badge=1 flag=True
+        的旧形状由本返工消灭)。旗走真实产旗路径。"""
+        ca = _assess_classification([
+            EvidenceObservation(source="spamhaus", classification_type="blacklist",
+                                verdict="malicious", reliability=0.55),
+            EvidenceObservation(source="emerging_threats",
+                                classification_type="blacklist",
+                                verdict="malicious", reliability=0.9)])
+        t = _lr({"blacklist": ca}).threat_summary()
+        assert t["first_hand_source_count"] == 2
+        assert ca.corroborated
+
+    def test_property_badge_matches_flag_single_group(self):
+        """属性等价(#576 返工验收,最重要):单分类组地址恒有
+        「first_hand_source_count >= 2 ⇔ 印证旗为真」。第二轮返工起
+        旗与徽标都走生产路径:旗 = _merge._assess_classification 真产的
+        ClassificationAssessment.corroborated(生产产旗行
+        backend/ipdb/_merge.py:333:voters 挑选 → accuser_pool →
+        corroborated_after_dedup),徽标 = 同一 assessment 喂
+        LookupResult(...).threat_summary()["first_hand_source_count"]。
+        源池 = 生产声明面非派生转载链成员七员(spamhaus /emerging_threats
+        /ustc_blackip/tor_exits/danmeuk_tor/protonvpn/x4bnet_vpn)+
+        两个无关源(threatfox/abuseipdb),枚举 2–4 源子集 × 每源系数
+        {0, 0.3, 1.0}(r = 0.5 / expit(0.3) / expit(1.0),first_seen
+        省略 = 不衰减,asof 锚钉死)全部组合逐个断言;旧实现(整链一票)
+        在本属性上有 28 种「徽标 <2 且旗真」反例(评审枚举),故本用例
+        在旧实现上必红。另加纯存档组陷阱(见下);评审变异 C(_merge.py
+        产旗行去掉 bool(voters) and)与变异 D(产旗行改直接数指控源,
+        不去重不滤派生)都让本用例红。"""
+        asof = datetime(2026, 8, 2, tzinfo=timezone.utc).timestamp()
+        pool = ["spamhaus", "emerging_threats", "ustc_blackip",
+                "tor_exits", "danmeuk_tor", "protonvpn", "x4bnet_vpn",
+                "threatfox", "abuseipdb"]
+        coeffs = (0.0, 0.3, 1.0)
+
+        def rel(x: float) -> float:
+            # logit(expit(x)) = x(first_seen 省略 = 无衰减,系数恰为 x);
+            # x=0 → r=0.5 → 系数恒 0(#522:不算一票)
+            return 1 / (1 + math.exp(-x))
+
+        def badge_and_flag(obs):
+            # 旗与徽标同源:一个真 assessment 产旗,同一 assessment 喂徽标
+            ca = _assess_classification(obs, asof=asof)
+            lr = LookupResult(
+                ip="1.2.3.4", country=_mf("US"), city=_mf("N/A"),
+                asn=_mf(0), as_name=_mf("N/A"), ip_range=_mf("N/A"),
+                is_isp=False, classifications={"blacklist": ca}, asof=asof)
+            return lr.threat_summary()["first_hand_source_count"], ca.corroborated
+
+        checked = 0
+        for size in (2, 3, 4):
+            for combo in itertools.combinations(pool, size):
+                for xs in itertools.product(coeffs, repeat=size):
+                    obs = [EvidenceObservation(
+                               source=s, classification_type="blacklist",
+                               verdict="malicious", reliability=rel(x))
+                           for s, x in zip(combo, xs)]
+                    badge, flag = badge_and_flag(obs)
+                    assert (badge >= 2) == flag, (combo, xs, badge, flag)
+                    checked += 1
+        # 纯存档组陷阱(评审必改 1 的 C 变异捕获面):voters 空 → 真旗
+        # 恒假、徽标 0;若去掉 bool(voters) and,回退池里两个系数 > 0 的
+        # 存档章观测会被当旗票,flag 翻真而徽标仍 0 → 红。三个存档源
+        # (ip2location/ip2proxy/urlhaus)均非派生、互不声明 republishes,
+        # dedup_lineage 不会剔掉任何一个。
+        for pair in itertools.combinations(
+                ("ip2location", "ip2proxy", "urlhaus"), 2):
+            obs = [EvidenceObservation(source=s, classification_type="blacklist",
+                                       verdict="informational", reliability=0.8)
+                   for s in pair]
+            badge, flag = badge_and_flag(obs)
+            assert badge == 0 and not flag, (pair, badge, flag)
+            checked += 1
+        assert checked == 12801   # C(9,2)*9 + C(9,3)*27 + C(9,4)*81 + C(3,2),自查枚举完备

@@ -53,7 +53,7 @@ from urllib.parse import urlparse
 from ipdb import _registry
 ARCH = ["CsvSource", "IpListSource", "Source"]
 out = {}
-for s in _registry._sources:
+for s in _registry.sources():
     cls = s if isinstance(s, type) else type(s)
     try:
         src = inspect.getsource(sys.modules[cls.__module__])
