@@ -294,7 +294,8 @@ def test_other_distribution_new_format_nested_payloads(tmp_path):
     source.query(ip) 回「记录列表、每元素 = 一个载荷」,而多证据源的
     载荷本身是证据列表——逐元素 .get("classification_type") 会把类型
     全记成 "blacklist",单源评测 other% 静默算错。改后平铺一层再取
-    (与 _registry._expand_payloads 同义)。"""
+    (改后平铺一层再取,展开函数 = _registry.expand_payloads,#654 起
+    两处共用一份)。"""
     import random as _random
     from ipdb import _registry
     from ipdb._eval.metrics import compute_other_distribution
