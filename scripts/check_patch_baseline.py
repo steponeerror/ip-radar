@@ -29,15 +29,22 @@ import ast
 import json
 import subprocess
 import sys
+import warnings
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]   # 仓根,不靠当前目录(同 check_source_counts.py)
 TESTS_DIR = REPO / "backend" / "tests"
 BASELINE_PATH = REPO / "scripts" / "patch_baseline.json"
 
-# 注册表组根名(#557 任务书;与守卫 test_registry_front_door.py 的 REGISTRY_ROOTS 同源的子集:
-# 那边多一个 _ipdb_registry,这边按任务书口径收 R;多收只会让组更严,少收由总数兜底)
-REGISTRY_ROOTS = frozenset({"reg", "_registry", "registry", "R", "reg_mod"})
+
+# 注册表组根名(#557 任务书 + #615 评审建议 3;与守卫 test_registry_front_door.py 的
+# REGISTRY_ROOTS 同源的子集:那边多一个 _ipdb_registry,这边按任务书口径收 R;
+# 多收只会让组更严,少收由总数兜底)。_reg 按 #615 评审补入(真树在用:
+# backend/tests/source_infra/test_registry_roster.py:44)。
+# 已知漏项:根名 r(from ipdb import _registry as r,backend/tests/core/test_db_loaded.py:5、
+# backend/tests/core/test_metadata_derivation.py:6)——名字太通用不收,写 r._x 会漏出组腿、
+# 总数腿仍拦;重绑定别名(reg2 = reg.default)是 AST 固有边界,同样由总数兜底。
+REGISTRY_ROOTS = frozenset({"reg", "_registry", "registry", "R", "reg_mod", "_reg"})
 SELF_CLS = frozenset({"self", "cls"})   # setattr(self, "_x", …) 是测试夹具自有状态,不算
 
 
@@ -131,22 +138,23 @@ def _form_and_target(call: ast.Call) -> tuple[str, str, list[str]] | None:
 
 def _in_registry_group(segments: list[str]) -> bool:
     """注册表组判定:对象形式根名在表里(含 reg.default._x 写法,#557 任务书 M4);
-    字符串形式首段或倒数第二段在表里(覆盖 reg._x、reg.default._x、ipdb._registry._x)。"""
+    字符串形式除最后一段(私名本身)外任一段在表里就算(#615 评审建议 3,
+    覆盖 reg._x、reg.default._x、ipdb._registry.default._x 全路径)。"""
     if segments[0] in REGISTRY_ROOTS:
         return True
-    return len(segments) >= 2 and segments[-2] in REGISTRY_ROOTS
+    return any(s in REGISTRY_ROOTS for s in segments[1:-1])
 
 
 def collect(tests_dir: Path = TESTS_DIR) -> dict:
     """AST 扫 tests_dir/**/*.py,按目标归并。返回:
-    total / by_form / registry_group / by_target{目标: ["文件:行", …]}(文件相对仓根)。"""
+    total / by_form / registry_group / by_target{目标: ["文件:行", …]}
+    (文件相对 backend/ 根,如 tests/core/test_x.py;#615 评审记一笔 14 改注释措辞)。"""
     by_form = {"monkeypatch_setattr_obj": 0, "monkeypatch_setattr_str": 0, "patch": 0}
     by_target: dict[str, list[str]] = {}
     registry_group = 0
     files = sorted(tests_dir.rglob("*.py"))
     for path in files:
         rel = path.relative_to(tests_dir.parent).as_posix()   # 真树 → tests/core/test_x.py(任务书 M2 的点名格式)
-        import warnings
         try:
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore")   # 仓里既有文件的无害 escape 警告不进闸输出
@@ -183,11 +191,11 @@ def compare(actual: dict, baseline: dict) -> list[str]:
     """实际数 vs 基线。返回错误消息列表(空 = 绿)。"""
     errors: list[str] = []
     total, base_total = actual["total"], baseline.get("total", 0)
+    base_targets = baseline.get("by_target", {})
+    base_len = lambda v: len(v) if isinstance(v, list) else v   # 基线存处数(int),实际存文件:行(list)
     if total > base_total:
         errors.append(
             f"私有名字 patch 总数 {total} 比基线 {base_total} 多 {total - base_total} 处(#557:基线只能降)")
-        base_targets = baseline.get("by_target", {})
-        base_len = lambda v: len(v) if isinstance(v, list) else v   # 基线存处数(int),实际存文件:行(list)
         grew = {t: locs for t, locs in sorted(actual["by_target"].items())
                 if len(locs) > base_len(base_targets.get(t, 0))}
         for t, locs in grew.items():
@@ -197,10 +205,22 @@ def compare(actual: dict, baseline: dict) -> list[str]:
     if group > base_group:
         errors.append(
             f"注册表组私名 patch {group} 处比基线 {base_group} 处多 {group - base_group} 处"
-            "(#557:注册表私有名字一律走公开门,9a 起清零,不许回涨)")
+            "(#557:注册表私有名字一律走公开门,本组只降不升)")
     if total < base_total:
+        # 降基线要 total / by_form / by_target / registry_group 一起同步,否则下一次红时
+        # 逐目标比对落空、丢「文件:行」(#615 评审建议 2):要改的项逐条打出旧值 → 新值。
         print(f"提示: 实际 {total} 比基线 {base_total} 少 {base_total - total} 处,"
-              f"可以把基线降到 {total}(scripts/patch_baseline.json)")
+              f"可以把基线降到 {total}(scripts/patch_baseline.json,以下各项一起同步)")
+        base_form = baseline.get("by_form", {})
+        for form, n in actual["by_form"].items():
+            if n < base_form.get(form, 0):
+                print(f"  by_form.{form}: {base_form.get(form)} → {n}")
+        for t in sorted(set(base_targets) | set(actual["by_target"])):
+            b, n = base_len(base_targets.get(t, 0)), len(actual["by_target"].get(t, []))
+            if n < b:
+                print(f"  by_target.{t}: {b} → {n}")
+        if actual["registry_group"] < baseline.get("registry_group", 0):
+            print(f"  registry_group: {baseline['registry_group']} → {actual['registry_group']}")
     return errors
 
 
@@ -211,7 +231,10 @@ def _git_show_base(ref: str) -> tuple[int | None, str]:
         out = subprocess.run(
             ["git", "-C", str(REPO), "show", f"{ref}:{BASELINE_PATH.relative_to(REPO).as_posix()}"],
             capture_output=True, text=True, timeout=30, check=True)
-        return json.loads(out.stdout).get("total"), ""
+        total = json.loads(out.stdout).get("total")
+        if total is None:   # JSON 合法但没有 total 字段:按取不到处理,否则比较腿会 TypeError(#615 评审建议 5)
+            return None, f"取不到 {ref} 的基线文件(JSON 无 total 字段),跳过「基线只降不升」比对"
+        return total, ""
     except (subprocess.SubprocessError, json.JSONDecodeError, KeyError) as e:
         return None, f"取不到 {ref} 的基线文件({e}),跳过「基线只降不升」比对"
 

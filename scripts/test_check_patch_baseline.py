@@ -9,8 +9,10 @@
 - `monkeypatch.setattr(self, "_x", 1)` / `setattr(cls, …)` 不计;
 - 字符串字面量里的 patch 文本不计;
 - 三种写法全数(monkeypatch 对象/字符串、patch/patch.object),by_form 小计入基线;
-- 注册表组(reg/_registry/registry/R/reg_mod 根名,含 reg.default._x 写法)涨 → 红;
-- --base-ref 腿(裁决④):头上基线 total 比基 ref 大 → 红;ref 取不到 → 按没有比较对象放行。
+- 注册表组(reg/_registry/registry/R/reg_mod/_reg 根名,含 reg.default._x 写法)涨 → 红;
+- mock.patch / mock.patch.object 前缀形计数(#615 评审建议 4);
+- --base-ref 腿(裁决④):头上基线 total 比基 ref 大 → 红;ref 取不到 → 按没有比较对象放行;
+- _git_show_base 本体走真 git 验取不到 ref(#615 评审建议 5)。
 """
 import json
 import sys
@@ -31,9 +33,9 @@ def _make_tree(root: Path, files: dict[str, str]) -> Path:
     return tests
 
 
-def _baseline(total: int, registry_group: int = 0) -> dict:
+def _baseline(total: int, registry_group: int = 0, by_target: dict | None = None) -> dict:
     return {"total": total, "by_form": {}, "registry_group": registry_group,
-            "by_target": {}, "updated": "synthetic"}
+            "by_target": by_target or {}, "updated": "synthetic"}
 
 
 BASE_SRC = '''import pytest
@@ -116,10 +118,33 @@ def test_add_one_patch_turns_red_and_names_target(tmp_path):
 
 def test_remove_one_patch_green_with_lower_hint(tmp_path, capsys):
     tests = _make_tree(tmp_path, {"core/test_d.py": "def test_x(monkeypatch):\n    monkeypatch.setattr(m, '_a', 1)\n"})
-    _, errors = _run_compare(tests, _baseline(2))
+    baseline = _baseline(2, by_target={"m._a": 2})   # 基线 2 处、实际 1 处 → 逐项提示 2 → 1(#615 评审建议 2/6)
+    _, errors = _run_compare(tests, baseline)
     assert errors == []
     out = capsys.readouterr().out
-    assert "可以" in out and "2" in out and "1" in out   # 提示可把基线降到 1
+    assert "可以把基线降到 1(" in out   # 钉住「降到 1」原话(#615 评审建议 6)
+    assert "by_target.m._a: 2 → 1" in out   # 钉住逐项同步提示,删掉即红(门变异二)
+
+
+def test_mock_prefixed_patch_forms_counted(tmp_path):
+    tests = _make_tree(tmp_path, {
+        "core/test_mock.py": '''import unittest.mock as mock
+
+def test_a():
+    with mock.patch("ipdb._task_state._strict", True):
+        pass
+
+def test_b():
+    with mock.patch.object(_task_state, "_strict", True):
+        pass
+''',
+    })
+    r = cpb.collect(tests)
+    # 实现者口径:mock.patch(字符串)与 mock.patch.object 均入 patch 形式,与裸 patch 同型
+    # (#615 评审建议 4;真树 rg 该写法 0 处,此用例防改坏 mock. 前缀分支时无感)
+    assert r["total"] == 2
+    assert r["by_form"] == {"monkeypatch_setattr_obj": 0, "monkeypatch_setattr_str": 0, "patch": 2}
+    assert r["by_target"]["_task_state._strict"] == [f"tests/core/test_mock.py:{n}" for n in (4, 8)]
 
 
 def test_registry_group_rise_turns_red(tmp_path):
@@ -172,6 +197,21 @@ def test_base_ref_unreadable_skips(monkeypatch, capsys):
     monkeypatch.setattr(cpb, "_git_show_base", lambda ref: (None, "取不到 origin/ghost 的基线文件"))
     assert cpb.check_base_ref(193, "origin/ghost") == []
     assert "取不到" in capsys.readouterr().out
+
+
+def test_git_show_base_real_git_missing_ref():
+    # 走真 git、不碰仓:不存在的 ref → git show 报 bad revision → 取不到分支(#615 评审建议 5)
+    base, note = cpb._git_show_base("no-such-ref-615")
+    assert base is None and "取不到" in note
+
+
+def test_git_show_base_json_without_total_treated_as_unreadable(monkeypatch):
+    # JSON 合法但没有 total 字段:按取不到处理,否则 check_base_ref 比较会 TypeError(#615 评审建议 5)
+    class _FakeCompleted:
+        stdout = '{"by_form": {}, "by_target": {}}'
+    monkeypatch.setattr(cpb.subprocess, "run", lambda *a, **k: _FakeCompleted())
+    base, note = cpb._git_show_base("someref")
+    assert base is None and "取不到" in note
 
 
 # ── 真树自洽(不在 CI 里断言字面量,只断言结构与基线一致) ─────────

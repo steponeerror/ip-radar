@@ -121,11 +121,15 @@ jobs:
       # 私名 patch 计数闸(#557 注册表 9c-2,工单 #615):tests 里 patch 到带下划线名字的
       # 总数不许比 scripts/patch_baseline.json 多(基线只能降);注册表组私名 patch 不许
       # 回涨。放在 core 测试之前(红得早,不用等测试跑完)。--base-ref 取远端 master 的
-      # 基线比对「基线只降不升」(裁决④);fetch 失败时检查器按没有比较对象放行,总数腿不受影响。
+      # 基线比对「基线只降不升」(裁决④)。fetch 到命名 ref 而不是用 FETCH_HEAD:fetch
+      # 失败时 FETCH_HEAD 仍指向 checkout 留下的 PR 合并提交,会拿 PR 自己的基线自比而
+      # 静默放行(#615 评审必须 1);命名 ref 在 fetch 失败时不存在 → git show 报 bad
+      # revision → 检查器打「取不到基线文件,跳过只降不升比对」的说明行,总数腿不受影响。
+      # || true 保留:网络抖动不挡门。
       - name: Private-name patch count gate (#557)
         run: |
-          git fetch --depth=1 origin master || true
-          python ../scripts/check_patch_baseline.py --base-ref FETCH_HEAD
+          git fetch --depth=1 origin master:refs/remotes/origin/master || true
+          python ../scripts/check_patch_baseline.py --base-ref refs/remotes/origin/master
       - name: Tests — core/ per-file (known cross-file state pollution, see #17)
         run: |
           for f in tests/core/test_*.py; do
