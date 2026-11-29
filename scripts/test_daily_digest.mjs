@@ -59,7 +59,7 @@ const exitsGreen = { triggered: false, findings_n: 0 };
 const exitsRed = { triggered: true, findings_n: 2 };
 
 test("summarizeServerRound:gates 全过=ok;败闸留名;缺 gates=null 不猜", () => {
-  assert.deepEqual(summarizeServerRound("r1-health", gatesOk, exitsGreen).ok, true);
+  assert.deepEqual(summarizeServerRound("r1-health", gatesOk, exitsGreen, null, {}, { status: "done" }).ok, true); // #475:state 缺省不猜绿,须给终态
   const bad = summarizeServerRound("r2-health", gatesFail, null);
   assert.equal(bad.ok, false);
   assert.deepEqual(bad.failed_gates, ["G_VERIFY"]);
@@ -71,6 +71,42 @@ test("summarizeServerRound:gates 全过=ok;败闸留名;缺 gates=null 不猜", 
 });
 
 // —— 台账行 ——
+
+test("summarizeServerRound:中止且门全绿不算绿(#475);日报里是注记行不入红项(#430 同律)", () => {
+  const r = summarizeServerRound("2026-11-20-0300-health", gatesOk, exitsGreen, null, {}, { status: "aborted" });
+  assert.equal(r.ok, false, "中止且门全绿 ≠ 绿(#475 票面病)");
+  assert.equal(r.status, "aborted");
+  assert.equal(summarizeServerRound("r2", gatesFail, exitsGreen, null, {}, { status: "aborted" }).ok, false, "败闸的中止轮照旧 !ok");
+  // 呈现面:不进红项(人为停非失败证据),摘要里单列「中止」注记行,不入绿账(分母同步排除)
+  const server = { ...greenServer(), rounds: [{ round_id: "2026-11-20-0300-health", ok: false, status: "aborted", failed_gates: [], exits_triggered: false, findings_n: 0 }] };
+  const reds = collectRedItems({ server, local: greenLocal() });
+  assert.ok(!reds.some((x) => String(x).includes("2026-11-20-0300-health")), "门全绿的中止轮不进红项");
+  const { body } = renderDigest({ dateLabel: "2026-11-20", server, local: greenLocal(), reds });
+  assert.match(body, /- 服务器中止 1 轮:0300\(没跑完就被停了;不算绿/);
+  assert.ok(!/- 健康 \d+\/1 /.test(body), "中止轮不入绿账(分母同步排除)");
+  const push = renderDigestPush({ dateLabel: "2026-11-20", server, local: greenLocal(), reds });
+  assert.match(push.body, /有 1 轮没跑完就被停了\(11-20 凌晨 03:00\(服务器时间\);不算正常/, "推送版中止行同标「(服务器时间)」(#475 返工建议 3)");
+  // #475 返工(评审必须改 2):窗内轮全中止时「无轮」判在未过滤集合上,不出自相矛盾的无轮行
+  assert.ok(!body.includes("当日无轮"), "窗内轮全中止≠当日无轮");
+  assert.ok(!push.body.includes("今天没有轮跑"), "推送面同律:窗内轮全中止≠今天没有轮跑");
+});
+
+test("summarizeServerRound:门全绿但缺状态文件=ok null(#475 无证据不猜绿也不猜红);done 轮读数不变", () => {
+  assert.equal(summarizeServerRound("r1-health", gatesOk, exitsGreen, null, {}, null).ok, null, "缺状态文件不猜绿");
+  assert.equal(summarizeServerRound("r2-health", gatesOk, exitsGreen, null, {}, { status: "done" }).ok, true, "门全绿的 done 轮读数不变");
+  assert.equal(summarizeServerRound("r3-health", gatesFail, exitsGreen, null, {}, null).ok, false, "缺状态文件不掩盖红门(失败证据不灭失)");
+  assert.equal(summarizeServerRound("r4-health", null, exitsGreen, null, {}, { status: "done" }).ok, null, "缺 gates 照旧 null 不猜");
+  assert.equal(summarizeServerRound("r5-health", gatesOk, exitsGreen, null, {}, { status: "failed" }).ok, false, "failed 终态不算绿");
+  // #475 返工(评审必须改 1):gates_missing 区分「缺 gates」与「门全绿缺 state」——红项只收前者
+  assert.equal(summarizeServerRound("r4b-health", null, exitsGreen).gates_missing, true, "缺 gates=gates_missing");
+  assert.equal(summarizeServerRound("r1b-health", gatesOk, exitsGreen, null, {}, null).gates_missing, false, "门全绿缺 state≠gates_missing");
+  // 红项层:门全绿缺 state(gates_missing=false)不进红项(不猜红);技术面以 ? 显形
+  const gServer = { rounds: [{ round_id: "2026-11-20-0300-health", ok: null, status: null, failed_gates: [], gates_missing: false, exits_triggered: false, findings_n: 0 }] };
+  const gReds = collectRedItems({ server: gServer, local: greenLocal() });
+  assert.equal(gReds.length, 0, "门全绿缺 state 无证据,不进红项");
+  const gDigest = renderDigest({ dateLabel: "2026-11-20", server: gServer, local: greenLocal(), reds: gReds });
+  assert.match(gDigest.body, /- 健康 0\/1 绿:0300\?/, "缺 state 轮健康行 ? 显形");
+});
 
 const LEDGER = [
   "# 注释行不入",
@@ -119,7 +155,7 @@ test("ledgerReadings:窗内按轮 id 集合;当月按日期列;拒跑按窗 UTC 
 test("summarizeServerRound:enqueue 工件读 issues_opened/issues_failed/候选名单;缺工件(健康轮/旧发现轮)=0", () => {
   const enqueue = { issues_opened: 2, issues_failed: 1,
     issues: [{ candidate: "rdns", status: "created", issue_url: "https://github.com/x/1" }, { candidate: "quality_cand", status: "created" }, { candidate: "dead_cand", status: "failed", code: "gh_error", reason: "…" }] };
-  const r = summarizeServerRound("2026-11-22-2200-discover", { records: [] }, null, enqueue);
+  const r = summarizeServerRound("2026-11-22-2200-discover", { records: [] }, null, enqueue, {}, { status: "done" });
   assert.equal(r.ok, true);
   assert.equal(r.issues_opened, 2);
   assert.equal(r.issues_failed, 1);
@@ -403,15 +439,16 @@ test("plainRedItem:已接源目录读不到红项大白话两件套(#584)", () =
   assert.match(plain, /镜像没带进去/);
 });
 
-test("parseSshSections:手写 ssh 样本七标记逐节对号(#528 返工建议 7)", () => {
-  // 样本=SSH_INNER 协议形:节头(__ROUNDS__/__LEDGER__/__SHADOW__)+ 逐轮七内容标记
-  // (ROUND/GATES/EXITS/ENQUEUE/D1/D2/D4/BUDGET;健康轮四件=空串)。JSON 坋 tr -d "\n" 压单行。
+test("parseSshSections:手写 ssh 样本七标记逐节对号(#528 返工建议 7;#475 增 STATE 八标记)", () => {
+  // 样本=SSH_INNER 协议形:节头(__ROUNDS__/__LEDGER__/__SHADOW__)+ 逐轮八内容标记
+  // (ROUND/GATES/STATE/EXITS/ENQUEUE/D1/D2/D4/BUDGET;健康轮四件=空串)。JSON 坋 tr -d "\n" 压单行。
   const sample = [
     "__ROUNDS__",
     "2026-11-19-2200-discover",
     "2026-11-20-0300-health",
     "__ROUND__2026-11-19-2200-discover",
     '__GATES__{"records":[{"name":"G_SCAN","pass":true}]}',
+    '__STATE__{"status":"done"}',
     '__EXITS__{"triggered":false,"findings_n":0}',
     '__ENQUEUE__{"issues_opened":1,"issues":[{"candidate":"rdns","status":"created"}]}',
     '__D1__{"candidates":[],"needs_file":"missing (/app/NEEDS.md)"}',
@@ -420,6 +457,7 @@ test("parseSshSections:手写 ssh 样本七标记逐节对号(#528 返工建议 
     '__BUDGET__{"readings":{"discover_channels":{"channels":{"web_search":{"calls":6}}}}}',
     "__ROUND__2026-11-20-0300-health",
     '__GATES__{"records":[]}',
+    "__STATE__",
     "__EXITS__",
     "__ENQUEUE__",
     "__D1__",
@@ -433,6 +471,7 @@ test("parseSshSections:手写 ssh 样本七标记逐节对号(#528 返工建议 
   const sec = parseSshSections(sample);
   const d = sec.get("ROUND:2026-11-19-2200-discover");
   assert.equal(JSON.parse(d.gates).records[0].name, "G_SCAN", "GATES 标记");
+  assert.equal(JSON.parse(d.state).status, "done", "STATE 标记(#475 终态真源)");
   assert.equal(JSON.parse(d.exits).findings_n, 0, "EXITS 标记");
   assert.equal(JSON.parse(d.enqueue).issues_opened, 1, "ENQUEUE 标记");
   assert.equal(JSON.parse(d.d1).needs_file, "missing (/app/NEEDS.md)", "D1 标记");
@@ -441,6 +480,7 @@ test("parseSshSections:手写 ssh 样本七标记逐节对号(#528 返工建议 
   assert.equal(JSON.parse(d.budget).readings.discover_channels.channels.web_search.calls, 6, "BUDGET 标记");
   const h = sec.get("ROUND:2026-11-20-0300-health");
   assert.equal(h.gates, '{"records":[]}', "健康轮 gates 照读");
+  assert.equal(h.state, "", "健康轮 state 缺席=空串(#475:解析面 null 不猜)");
   assert.equal(h.d1, "", "健康轮四件缺席=空串");
   assert.equal(h.budget, "");
   assert.ok(sec.get("LEDGER").some((l) => l.includes("cost=0.5")), "LEDGER 节");
@@ -532,12 +572,24 @@ test("overdueRoundLines:ok:false=红、无信封=注记不红、ok:true 静默;w
   ]);
   assert.match(fl.reds[0], /终局 !ok\(G_VERIFY\)/);
   assert.match(fl.reds[1], /终局 !ok\(status=failed\)/);
+  // #475 返工(评审建议 8):服务器路径(face="")直接钉,防以后按面拆分时漏掉
+  const srv = overdueRoundLines("", [
+    { round_id: "2026-11-19-0900-health", ok: false, failed_gates: [], status: "aborted" },
+    { round_id: "2026-11-19-0930-health", ok: false, failed_gates: ["G_PROBE"], status: "aborted" },
+    { round_id: "2026-11-19-1000-health", ok: false, failed_gates: [], status: "failed" },
+  ]);
+  assert.deepEqual(srv.reds, [
+    "2026-11-19-0930-health 终局 !ok(G_PROBE)(跨窗补报)",
+    "2026-11-19-1000-health 终局 !ok(status=failed)(跨窗补报)",
+  ], "服务器路径:门全绿的中止轮注记,败闸中止与 failed 终态照旧红");
+  assert.equal(srv.notes.length, 1);
+  assert.match(srv.notes[0], /^2026-11-19-0900-health 已中止/);
 });
 
 test("collectRedItems:窗内服务器轮缺 gates=红(P2-1);跨窗旧轮终局入红(P1-3)", () => {
   const reds = collectRedItems({
     server: {
-      rounds: [{ round_id: "2026-11-20-0300-health", ok: null, failed_gates: [], exits_triggered: false, findings_n: 0 }],
+      rounds: [{ round_id: "2026-11-20-0300-health", ok: null, gates_missing: true, failed_gates: [], exits_triggered: false, findings_n: 0 }],
       overdue_rounds: [
         { round_id: "2026-11-19-1200-health", ok: false, failed_gates: ["G_VERIFY"] },
         { round_id: "2026-11-19-0400-health", ok: null }, // 无信封旧轮 → 注记,不红
@@ -665,6 +717,8 @@ test("plainRedItem:各已知类型两件套齐备;未知类型兜底不编造处
   const cases = [
     // [技术红项, 必含片段 ×2(发生了什么 / 下一步)]
     ["2026-11-20-0300-health 信封 !ok(闸败:G_PROBE、G_VERIFY)", /服务器:11-20 凌晨 03:00\(服务器时间\)的健康轮失败/, /等下一轮自动重跑/],
+    ["2026-11-20-0300-health 信封 !ok(终态 failed,门全绿)", /自己报了失败\(终态 failed\),但所有门都过了/, /等下一轮自动重跑/], // #475 返工(评审建议 4)
+    ["2026-11-19-1000-health 终局 !ok(status=failed)(跨窗补报)", /原因 failed\(跨窗补报\)/, /等下一轮自动重跑/], // #475 返工(评审建议 4):status= 前缀已剥
     ["2026-11-20-0300-health gates.json 缺(窗内龄>1h,无在跑解释)", /没留下成绩单/, /第二天同一时间还缺再登服务器/],
     ["2026-11-20-1100-health finding 出口触发(findings=3)", /金标巡检发现 3 个异常\(finding\)/, /三选一处置/],
     ["2026-11-20-1100-health 终局 !ok(G_VERIFY)(跨窗补报)", /昨天还在跑,现在收口了:失败/, /等下一轮自动重跑/],
