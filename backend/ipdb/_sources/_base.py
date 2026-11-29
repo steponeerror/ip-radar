@@ -271,6 +271,50 @@ class SourceBase:
         (cn_isp / ipinfo_lite)。"""
         return raw if raw is not None else {}
 
+    def _reopen_after_fault(self, base: Path) -> tuple[Any, bool, Any]:
+        """#644 返工:query/_query6 的重试循环抽成同构一份(原 v4/v6 两段
+        逐字同构,只差 base)。只读不写槽——写槽与兜底归调用方(各族
+        _set_readerN 一次写,test_reader_pair.py 的 AST 写点守卫)。
+        循环(#644 竞态防线,上限 2):lookup 炸后「读 ptr → 按纪元
+        open_env_read → 核对 ptr」,两种落空都按「重读 ptr、按新纪元重开」:
+        - open 落空:ptr 与 open 之间旧纪元目录被删——rebuild_lmdb 提交
+          尾部的 best-effort prune 与 load() 开头的 cleanup_stale(删一切
+          非现役纪元目录)都会制造这条缝;
+        - 开完核对 ptr 已变(开到死纪元):open_env_read 的进程内缓存
+          句柄在 Unix 上仍有效,不核会答陈旧记录。
+        返回 (new_env, new_flag, epoch):new_env 非 None = 核对过
+        ptr==epoch 的活纪元 env;new_env=None 时 epoch 是循环里最后一次
+        ptr 读数,调用方据此分流——epoch is None = 纪元真没了(走「纪元
+        消失」兜底),epoch 非 None = 纪元还在、只是打不开/没追上(照
+        修前把原异常炸出,#644 评审 M2:静默清槽会粘滞到下次 load())。
+        第三元就是为这条分流免一次额外的 ptr 读。
+        """
+        epoch = read_ptr(base)
+        new_env: object | None = None
+        new_flag = False
+        for _ in range(2):
+            new_env = None            # 每轮防御复位,不靠上一轮出口的复位
+            if epoch is None:
+                break
+            try:
+                new_env = open_env_read(
+                    base.parent / f"{base.name}.{epoch}")
+            except (lmdb.Error, OSError):
+                epoch = read_ptr(base)   # 目录被 prune:换纪元再试
+                continue
+            if read_ptr(base) == epoch:
+                new_flag = read_disjoint_flag(base, epoch)
+                break
+            # 开到死纪元:丢引用即释放,不显式 close——open_env_read 返回
+            # 进程内按路径共享的同一对象(_lmdb._OPEN_ENVS 弱值表),此刻
+            # 可能正是槽里现役 reader、或别的线程在途 lookup 正握着的 env;
+            # 仓内约定「旧 env 不显式 close」(_lmdb.py:667,查询线程握着
+            # 旧 env 时显式 close 是文档化的段错误/异常路径),refcount 会
+            # 在末个持有者用完后回收(#644 评审 M1)。
+            new_env = None
+            epoch = read_ptr(base)
+        return new_env, new_flag, epoch
+
     def query(self, ip: str) -> Any:
         if ":" in ip:                      # v6 查询走并行族 reader(spec §3.2)
             return self._query6(ip)
@@ -283,35 +327,23 @@ class SourceBase:
             result = lookup(r, ip_int, disjoint=d)
         except (lmdb.Error, OSError):
             # 撞上刚 close 的旧 env:读 ptr 重开重试(与 MMDB 时代同模式)。
-            # #644 竞态防线(修法①,循环上限 2):read_ptr 与 open_env_read
-            # 之间 rebuild 可能提交新纪元并 prune 旧纪元目录(_lmdb.py
-            # rebuild_lmdb 提交尾部 best-effort prune)。open 落空(目录已删)
-            # 或开完再读 ptr 已变(开到死纪元;缓存句柄在 Unix 上仍有效,
-            # 不核会答陈旧记录)都按「重读 ptr、按新纪元重开」处理;两次都
-            # 落空 = 纪元又没了,落回与原「epoch is None」逐位相同的兜底。
-            # 交错证据:tests/source_infra/test_retry_pruned_epoch.py。
-            new_env = None
-            new_flag = False
-            epoch = read_ptr(self._lmdb_base)
-            for _ in range(2):
-                if epoch is None:
-                    break
-                try:
-                    new_env = (open_env_read(
-                        self._lmdb_base.parent
-                        / f"{self._lmdb_base.name}.{epoch}"))
-                except (lmdb.Error, OSError):
-                    epoch = read_ptr(self._lmdb_base)   # 目录被 prune:换纪元再试
-                    continue
-                if read_ptr(self._lmdb_base) == epoch:
-                    new_flag = read_disjoint_flag(self._lmdb_base, epoch)
-                    break
-                new_env.close()      # 开到死纪元:关掉,按重读纪元重开
-                new_env = None
-                epoch = read_ptr(self._lmdb_base)
+            # #644 竞态防线:循环与核对见 _reopen_after_fault(rebuild 提交
+            # 尾部 prune 与 load() 开头 cleanup_stale 都会在「读 ptr →
+            # open」之间删掉旧纪元目录)。交错证据:
+            # tests/source_infra/test_retry_pruned_epoch.py。
+            new_env, new_flag, epoch = self._reopen_after_fault(
+                self._lmdb_base)
             if new_env is None:
-                # 纪元又没了:与今天逐位相同(_reader=None、_disjoint 不动)——
-                # 写 (None, 槽里现在的 flag),一次写槽。
+                if epoch is not None:
+                    # ptr 还在 = 纪元没消失、只是打不开/没追上(句柄耗尽、
+                    # 库损坏等):照修前把触发重试的原异常炸出(#644 评审
+                    # M2)——静默清槽会让该源此后对所有地址答空、粘滞到
+                    # 下次 load(),collect() 连 warning 都不记。裸 raise
+                    # 仍在 except 块内,重抛的是上面 lookup 的那个异常。
+                    raise
+                # 纪元真没了(ptr 消失):与修前「epoch is None」分支逐位
+                # 相同(_reader=None、_disjoint 不动)——写 (None, 槽里
+                # 现在的 flag),一次写槽。
                 _, cur_d = self._pair4
                 self._set_reader4(None, cur_d)
                 return {}
@@ -329,29 +361,16 @@ class SourceBase:
         try:
             result = lookup(r, ip_int, disjoint=d, ip_version=6)
         except (lmdb.Error, OSError):
-            # 撞上刚 close 的旧 env:读 ptr 重开重试(与 v4 同模式;#644
-            # 竞态防线同 v4,注释见 query())。
-            new_env = None
-            new_flag = False
-            epoch = read_ptr(self._lmdb6_base)
-            for _ in range(2):
-                if epoch is None:
-                    break
-                try:
-                    new_env = (open_env_read(
-                        self._lmdb6_base.parent
-                        / f"{self._lmdb6_base.name}.{epoch}"))
-                except (lmdb.Error, OSError):
-                    epoch = read_ptr(self._lmdb6_base)  # 目录被 prune:换纪元再试
-                    continue
-                if read_ptr(self._lmdb6_base) == epoch:
-                    new_flag = read_disjoint_flag(self._lmdb6_base, epoch)
-                    break
-                new_env.close()      # 开到死纪元:关掉,按重读纪元重开
-                new_env = None
-                epoch = read_ptr(self._lmdb6_base)
+            # 撞上刚 close 的旧 env:读 ptr 重开重试(与 v4 同模式;循环、
+            # 核对与兜底分流见 _reopen_after_fault 与 query() 注释)。
+            new_env, new_flag, epoch = self._reopen_after_fault(
+                self._lmdb6_base)
             if new_env is None:
-                # 纪元又没了:与今天逐位相同(_reader6=None、_disjoint6 不动)
+                if epoch is not None:
+                    # ptr 还在:照修前炸出,不清槽(#644 评审 M2,同 v4)。
+                    raise
+                # 纪元真没了(ptr 消失):与修前「epoch is None」分支逐位
+                # 相同(_reader6=None、_disjoint6 不动)。
                 _, cur_d = self._pair6
                 self._set_reader6(None, cur_d)
                 return {}

@@ -17,8 +17,10 @@ prune),重试会落进两种可观察坏结果:
 退 {} + 槽清空(与原「epoch is None」分支同契)。
 """
 from pathlib import Path
+import shutil
 
 import lmdb
+import pytest
 
 from ipdb._sources import _base as base_mod
 from ipdb._sources._base import IpListSource
@@ -31,8 +33,10 @@ _PROBE6 = "2001:db8::9"      # v6 同款:只被父段 /32 覆盖
 
 _E1 = [("10.0.0.0/8", {"gen": 1}), ("10.1.0.0/16", {"gen": 1})]
 _E2 = [("10.0.0.0/8", {"gen": 2}), ("10.1.0.0/16", {"gen": 2})]
+_E3 = [("10.0.0.0/8", {"gen": 3}), ("10.1.0.0/16", {"gen": 3})]
 _E1_6 = [("2001:db8::/32", {"gen": 1}), ("2001:db8:1::/48", {"gen": 1})]
 _E2_6 = [("2001:db8::/32", {"gen": 2}), ("2001:db8:1::/48", {"gen": 2})]
+_E3_6 = [("2001:db8::/32", {"gen": 3}), ("2001:db8:1::/48", {"gen": 3})]
 
 
 class _S(IpListSource):
@@ -83,6 +87,16 @@ def _patch_lookup_first_raise(monkeypatch):
     monkeypatch.setattr(base_mod, "lookup", stub)
 
 
+def _patch_open_always_raise(monkeypatch):
+    """open_env_read(公开名)连打桩的 OSError——钉 M2「打不开」腿
+    (既有用例只走过 open_env_read 抛 lmdb.Error 的腿)。"""
+
+    def boom(path):
+        raise OSError(f"t644: {path} unreachable")
+
+    monkeypatch.setattr(base_mod, "open_env_read", boom)
+
+
 def _mk_closed_slot(src, base, records, ip_version=4):
     """纪元 1 建库 + 槽里放已关闭的纪元 1 env(lookup 必炸 lmdb.Error →
     确定性踩进重试路径;与产品注释「撞上刚 close 的旧 env」同剖面)。"""
@@ -108,7 +122,7 @@ def test_retry_open_after_prune_returns_new_epoch_v4(tmp_path, monkeypatch):
     assert Path(src._reader.path()).name.endswith("t644.csv.lmdb.2")
 
 
-def test_retry_stale_open_reserves_new_epoch_v4(tmp_path, monkeypatch):
+def test_retry_stale_open_recovers_new_epoch_v4(tmp_path, monkeypatch):
     """B|交错同上,但 open 落在 open_env_read 缓存(句柄有效)→ 修前会
     写槽死纪元、答出旧纪元陈旧记录;修后:核对 ptr 已变 → 关掉重开,
     query 返回新纪元记录。"""
@@ -144,7 +158,7 @@ def test_retry_open_after_prune_returns_new_epoch_v6(tmp_path, monkeypatch):
     assert Path(src._reader6.path()).name.endswith("t644.csv.v6.lmdb.2")
 
 
-def test_retry_stale_open_reserves_new_epoch_v6(tmp_path, monkeypatch):
+def test_retry_stale_open_recovers_new_epoch_v6(tmp_path, monkeypatch):
     src = _S(tmp_path)
     base = src._lmdb6_base
     _build_epoch(base, _E1_6, ip_version=6)
@@ -162,3 +176,92 @@ def test_retry_double_miss_falls_back_to_empty_v6(tmp_path, monkeypatch):
                          records=_E2_6, ip_version=6, after_first=None)
     assert src.query(_PROBE6) == {}
     assert src._reader6 is None
+
+
+# ── 返工新增(M2 + 循环换纪元支)────────────────────────────
+
+
+def test_retry_open_fails_twice_ptr_alive_raises_keeps_slot_v4(
+        tmp_path, monkeypatch):
+    """M2|两次重开都落空但 ptr 仍有值(纪元还在、只是打不开:句柄耗尽、
+    OSError 腿等):照修前把触发重试的原异常炸出 query(),槽不清——
+    静默清槽会让该源此后对所有地址答空、粘滞到下次 load()。"""
+    src = _S(tmp_path)
+    _mk_closed_slot(src, src._lmdb_base, _E1)   # ptr=1 保持有值
+    _patch_open_always_raise(monkeypatch)
+    with pytest.raises(lmdb.Error):             # 重抛的是首次 lookup 的异常
+        src.query(_PROBE)
+    assert src._reader is not None              # 槽未被清
+
+
+def test_retry_open_fails_twice_ptr_alive_raises_keeps_slot_v6(
+        tmp_path, monkeypatch):
+    src = _S(tmp_path)
+    _mk_closed_slot(src, src._lmdb6_base, _E1_6, ip_version=6)
+    _patch_open_always_raise(monkeypatch)
+    with pytest.raises(lmdb.Error):
+        src.query(_PROBE6)
+    assert src._reader6 is not None
+
+
+def test_retry_epoch_jump_1_to_3_reopens_3_skips_2_v4(tmp_path, monkeypatch):
+    """三纪元交错:重试读 ptr 得 1 → 开 E1 命中(目录尚在)→ 核对发现
+    已到纪元 3 → 丢引用按 3 重开,不经过纪元 2。钉「核对后换纪元」一支
+    与死纪元 env 不写槽(E1 env 开完后只被丢引用,槽里最终是 E3)。"""
+    src = _S(tmp_path)
+    base = src._lmdb_base
+    _mk_closed_slot(src, base, _E1)
+    e1_backup = tmp_path / "e1_backup"
+    shutil.copytree(env_dir(base, 1), e1_backup)
+    _build_epoch(base, _E2)                       # ptr=2,prune 纪元 1
+    _build_epoch(base, _E3)                       # ptr=3,prune 纪元 2
+    shutil.copytree(e1_backup, env_dir(base, 1))  # 手工复活 E1 目录(残党)
+    opened, ptr_fired = [], []
+    real_open, real_ptr = base_mod.open_env_read, base_mod.read_ptr
+
+    def spy_open(path):
+        opened.append(path.name)
+        return real_open(path)
+
+    def stub_ptr(b):
+        if not ptr_fired:                # 首读得旧纪元 1(读在提交前)
+            ptr_fired.append(b)
+            return 1
+        return real_ptr(b)               # 之后都是真值 3
+
+    monkeypatch.setattr(base_mod, "read_ptr", stub_ptr)
+    monkeypatch.setattr(base_mod, "open_env_read", spy_open)
+    assert representative_record(src.query(_PROBE)) == {"gen": 3}
+    assert Path(src._reader.path()).name.endswith("t644.csv.lmdb.3")
+    assert opened == ["t644.csv.lmdb.1", "t644.csv.lmdb.3"]   # 不经过纪元 2
+    assert not env_dir(base, 2).exists()                       # E2 已被 prune
+
+
+def test_retry_epoch_jump_1_to_3_reopens_3_skips_2_v6(tmp_path, monkeypatch):
+    src = _S(tmp_path)
+    base = src._lmdb6_base
+    _mk_closed_slot(src, base, _E1_6, ip_version=6)
+    e1_backup = tmp_path / "e1_backup_6"
+    shutil.copytree(env_dir(base, 1), e1_backup)
+    _build_epoch(base, _E2_6, ip_version=6)
+    _build_epoch(base, _E3_6, ip_version=6)
+    shutil.copytree(e1_backup, env_dir(base, 1))
+    opened, ptr_fired = [], []
+    real_open, real_ptr = base_mod.open_env_read, base_mod.read_ptr
+
+    def spy_open(path):
+        opened.append(path.name)
+        return real_open(path)
+
+    def stub_ptr(b):
+        if not ptr_fired:
+            ptr_fired.append(b)
+            return 1
+        return real_ptr(b)
+
+    monkeypatch.setattr(base_mod, "read_ptr", stub_ptr)
+    monkeypatch.setattr(base_mod, "open_env_read", spy_open)
+    assert representative_record(src.query(_PROBE6)) == {"gen": 3}
+    assert Path(src._reader6.path()).name.endswith("t644.csv.v6.lmdb.3")
+    assert opened == ["t644.csv.v6.lmdb.1", "t644.csv.v6.lmdb.3"]
+    assert not env_dir(base, 2).exists()
