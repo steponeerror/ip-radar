@@ -5,7 +5,7 @@
 > 上三件不入仓的定时任务)。只写事实,不含承诺;节拍现状全表见
 > docs/reports/2026-11-26-arch-r4-landing/_prep/节拍现状-原始事实-20261127.md。
 
-> **切流留档注(#364,2026-11-20)**:生产健康轮 cron 已切至 v2 直跑形 `deploy/ops-cron-v2.sh`(ops/agent-v2/run-health.mjs 接生产世界;操作单/回退/观察清单见 ops/agent-v2/SHADOW-RUNBOOK.md §已切流)。本文件的 v1 API 触发形 = crontab 回退参照留档;§gh_search 通道凭证(GH_TOKEN)判例仍适用后端触发的发现轮。
+> **切流留档注(#364,2026-11-20)**:生产健康轮 cron 已切至 v2 直跑形 `deploy/ops-cron-v2.sh`(ops/agent-v2/run-health.mjs 接生产世界;#601 起 cron 不再提前算轮号,由薄壳 `--round-id-template` 在拿到 flock 之后、起引擎之前生成,撞号等下一分钟重试、3 次仍占 exit 17 弃跑——详见 `ops/agent-v2/round-id.mjs` 与 ENVELOPE.md 码表;操作单/回退/观察清单见 ops/agent-v2/SHADOW-RUNBOOK.md §已切流)。本文件的 v1 API 触发形 = crontab 回退参照留档;§gh_search 通道凭证(GH_TOKEN)判例仍适用后端触发的发现轮。
 >
 > **手触自 #558 走新引擎(2026-11-29 切桥;#558 返工改 2 校准回退说法)**:页面健康/发现轮经后端桥缺省命令走同一条 #583 薄壳链(lock-proxy → flock → v2 引擎,与 cron exec 行同路);撞窗由 #579 库锁挡(持锁冲突 exit 16 → 桥返 `db_locked`,页面显示「轮次进行中」),不再靠人工避窗。**本文件的 v1 API 触发形已无现役路径**(deploy/ops-cron.sh 不在仓,crontab 无此行):换回 v1 触发行只换触发器,引擎仍是 v2 同锁;真回退引擎 = 回退镜像,覆写 IP_RADAR_OPS_AGENT_CMD 指不回 v1(即使指回,轮号也对不上:桥按自己生成的轮号记账/取消/中止,v1 不认这个尾参、自造轮号)——详见 SHADOW-RUNBOOK §回退路径(#558 返工改 2)。
 

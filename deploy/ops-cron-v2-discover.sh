@@ -25,7 +25,8 @@
 #
 # 退出码透传 v2 信封面(ENVELOPE.md):0=completed;1=failed/refused/parked(月帽拒启
 # budget_monthly 同码,属业务面留给观察面复盘);2=用法错;3=运行期异常;16=库锁冲突
-# 拒跑(#579;锁面自身故障 flock 缺席/锁文件打不开也归 3)。cron 面不
+# 拒跑(#579;锁面自身故障 flock 缺席/锁文件打不开也归 3);17=轮号撞号弃跑(#601:
+# 锁内生成连续 3 次被占,[round-id-busy] stderr 留痕)。cron 面不
 # 重试——次日窗自然重来(同 ops-cron.sh 判例)。
 set -u
 CONTAINER="${OPS_V2_CONTAINER:-ip-lookup-tool-ipradar-1}"
@@ -68,7 +69,9 @@ docker exec "$CONTAINER" sh -c '
   # 15s 一步重试),等不到 exit 16 下窗自愈(ADR 0012 定案 5 同律);手动面不设此键=当场拒。
   export OPS_V2_DB_LOCK_WAIT_S=900
   export OPS_MODEL_DISCOVER="$MODEL_DISCOVER"
-  exec node --max-old-space-size=256 ops/agent-v2/lock-proxy.mjs ops/agent-v2/run-discover.mjs "$(date -u +%Y-%m-%d-%H%M)-discover" --model "$MODEL_DISCOVER"
+  # #601 轮号锁内生成(ops-cron-v2.sh 同律):--round-id-template + 锁内生成,拿锁前不再
+  # 算轮号;--model 保持在引擎 argv(薄壳把轮号插到首位置参,--model 面不受影响)。
+  exec node --max-old-space-size=256 ops/agent-v2/lock-proxy.mjs --round-id-template discover ops/agent-v2/run-discover.mjs --model "$MODEL_DISCOVER"
 '
 rc=$?
 if [ "$rc" -ne 0 ]; then

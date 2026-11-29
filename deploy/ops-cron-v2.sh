@@ -28,7 +28,8 @@
 # 同精神面保留:缺件不硬跑,明确跳过留痕 exit 0,下窗自愈(内层凭证预检)。
 #
 # 退出码透传 v2 信封面(ENVELOPE.md):0=completed;1=failed/refused/parked;
-# 2=用法错;3=运行期异常;16=库锁冲突拒跑(#579;锁面自身故障 flock 缺席/锁文件打不开也归 3)。cron 面不重试——下窗自然重来(同 ops-cron.sh 判例)。
+# 2=用法错;3=运行期异常;16=库锁冲突拒跑(#579;锁面自身故障 flock 缺席/锁文件打不开也归 3);
+# 17=轮号撞号弃跑(#601:锁内生成连续 3 次被占,[round-id-busy] stderr 留痕)。cron 面不重试——下窗自然重来(同 ops-cron.sh 判例)。
 set -u
 CONTAINER="${OPS_V2_CONTAINER:-ip-lookup-tool-ipradar-1}"
 OPS_ROOT="${OPS_V2_OPS_ROOT:-/app/data/ops}"   # 测试/运维 override;缺省生产 ops 树
@@ -71,7 +72,10 @@ docker exec "$CONTAINER" sh -c '
   export OPS_V2_DB_LOCK_WAIT_S=900
   [ -n "$MODEL_HEALTH" ] && export OPS_MODEL_HEALTH="$MODEL_HEALTH"
   [ -n "$MODEL_DISCOVER" ] && export OPS_MODEL_DISCOVER="$MODEL_DISCOVER"
-  exec node --max-old-space-size=256 ops/agent-v2/lock-proxy.mjs ops/agent-v2/run-health.mjs "$(date -u +%Y-%m-%d-%H%M)-health"
+  # #601 轮号锁内生成:薄壳带 --round-id-template,拿到 flock 之后、起引擎之前才生成轮号
+  # (只读查占用,被占等下一分钟重试,3 次仍占 exit 17 [round-id-busy] 留痕本日志;拿锁前
+  # 算好的号会重放同分钟先跑完的手触轮,#601 票面)。轮号形状/报告件名换算律不变。
+  exec node --max-old-space-size=256 ops/agent-v2/lock-proxy.mjs --round-id-template health ops/agent-v2/run-health.mjs
 '
 rc=$?
 if [ "$rc" -ne 0 ]; then
