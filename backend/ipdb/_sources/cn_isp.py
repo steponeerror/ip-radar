@@ -1,17 +1,12 @@
 import logging
-import time
 import urllib.request
 from pathlib import Path
 
-import lmdb
-
 from .._source_base import Source
 from ._download import CancelToken, CancelledError, atomic_write_bytes, redact_url
-# query() 覆写内联 import 提升:缓存 import 实测 273ns/调用
-# (PR-2 #111 T3 侦察遗留姊妹件;_lmdb 无反向 import,模块级安全)
-from ._lmdb import (
-    ip_to_int, lookup, read_ptr, open_env_read, read_disjoint_flag,
-    representative_record)
+# #630:load/query 覆写删除、随基类(SourceBase);仅剩整形钩子用的代表
+# 记录帮手保留在模块级(_lmdb 无反向 import,模块级安全)。
+from ._lmdb import representative_record
 
 logger = logging.getLogger(__name__)
 
@@ -85,26 +80,6 @@ class ChineseISPSource(Source):
         if len(failed) == len(_ISP_FILES):
             raise RuntimeError("all CN ISP files failed to download")
 
-    def load(self) -> int:
-        from ._lmdb import (read_ptr, open_env_read, cleanup_stale, count_path,
-                            cov_path, read_disjoint_flag)
-        cleanup_stale(self._lmdb_base)
-        epoch = read_ptr(self._lmdb_base)
-        if epoch is None:
-            self._reader = None
-            self._disjoint = False
-            self._load_v6_side()                  # v6 状态照常解析(v4 缺 ≠ v6 缺)
-            return 0
-        self._disjoint = read_disjoint_flag(self._lmdb_base, epoch)
-        self._reader = open_env_read(
-            self._lmdb_base.parent / f"{self._lmdb_base.name}.{epoch}")
-        cp, vp = count_path(self._lmdb_base), cov_path(self._lmdb_base)
-        self._count = int(cp.read_text().strip()) if cp.exists() else 0
-        self._covered_ips = int(vp.read_text().strip()) if vp.exists() else 0
-        self._load_v6_side()
-        self._loaded_at = time.time()
-        return self._count
-
     def rebuild(self, progress=None) -> int:
         import ipaddress as _ipa
         from ._lmdb import rebuild_dual_family, commit_dual_family
@@ -133,31 +108,15 @@ class ChineseISPSource(Source):
         cov4, cov6 = covered_counts(best)
         return commit_dual_family(
             self, best.items(), cov4=cov4, cov6=cov6, progress=progress)
-    def query(self, ip: str) -> dict:
-        if ":" in ip:
-            # v6 走并行族 reader(Source._query6)。上游无 v6 文件(C 类),
-            # v6 恒 miss 返回 {};若未来接入 v6,需镜像下方 dict 加工形状。
-            return self._query6(ip)
-        if self._reader is None:
-            return {}
-        ip_int = ip_to_int(ip)
-        try:
-            # #575 步 2:新格式嵌套库 lookup 返回 list(窄在前),取代表
-            # 记录再照旧整形(裁决 A;不适配会在碰撞地址上 TypeError 被
-            # collect 吃掉 = 静默缺源,_registry.py collect try/except)。
-            node = representative_record(
-                lookup(self._reader, ip_int, disjoint=self._disjoint))
-        except (lmdb.Error, OSError):
-            # 撞上刚 close 的旧 env:读 ptr 重开重试一次(与 MMDB 时代同模式)
-            epoch = read_ptr(self._lmdb_base)
-            self._reader = (open_env_read(
-                self._lmdb_base.parent / f"{self._lmdb_base.name}.{epoch}")
-                if epoch is not None else None)
-            if self._reader is None:
-                return {}
-            self._disjoint = read_disjoint_flag(self._lmdb_base, epoch)
-            node = representative_record(
-                lookup(self._reader, ip_int, disjoint=self._disjoint))
+
+    def _shape_result(self, raw, *, ip_version: int):
+        """整形钩子(#630,原 query 覆写的尾段上收):代表记录 → 四键 dict
+        (country_code/is_isp/carrier/ip_range)。只在 ip_version == 4 时
+        整形——今天 cn_isp 的 v6 走基类 _query6 不整形,为守行为不变这个
+        不对称照旧保留;若未来接入 v6,需镜像下方 dict 加工形状。"""
+        if ip_version != 4:
+            return raw if raw is not None else {}
+        node = representative_record(raw)
         if node is None:
             return {}
         return {
