@@ -364,6 +364,13 @@ Only `auth.db`/`alerts.db` are irreplaceable (keys, alert history); a `_calibrat
 
 The scheduler tracks every source's liveness but says nothing unless you wire a sink. Set `IP_RADAR_ALERT_URLS` (any `environment` block, or `.env.local`) to a comma-separated list of [apprise](https://github.com/caronc/apprise)-style URLs — `mailto:you@example.com`, a Discord/Telegram/Lark webhook — and you'll get one combined message when a source stops updating, keeps failing downloads, or its database fails to load (e.g. a corrupted epoch). Takes effect on restart. Per-source health stays visible under `/api/sources` regardless.
 
+### Disk-cache warming (off by default)
+
+If your data disk is a mechanical drive behind a provider SSD cache layer (cold reads are slow, only frequently-accessed blocks stay cached), set `IP_RADAR_DISK_CACHE_TIER: "1"` to keep warm the v4 databases: after startup, after each source rebuild, and on a timer (`IP_RADAR_WARM_INTERVAL_H`, hours, default 2), the app reads them fully via O_DIRECT so the hot data stays pinned in the cache layer. On any other machine leave it off — it changes nothing when disabled (no thread, no reads, no hooks).
+
+- **Should you enable it?** Run `docker compose exec ipradar python -m ipdb._disk_tier` — it reports whether O_DIRECT works on the data volume and how long a full read takes; use that to decide.
+- **How to measure it?** Each round logs one INFO line like `ssd-cache warm: 70 files, 1793 MiB in 25.0 s (72 MiB/s)` — watch the MiB/s and the wall time per round.
+
 ### Maintainer notes
 
 Two traps when cutting a release: the release commit must include at least one non-markdown file change (CI's `paths-ignore` skips `**.md`-only pushes, so an md-only release commit never triggers the tag↔CHANGELOG↔GitHub Release consistency gate); and on the deploy server `git fetch --tags` before build, or the version endpoint falls back to an older baseline and the banner false-announces.

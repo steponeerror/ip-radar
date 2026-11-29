@@ -27,6 +27,8 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from ipdb._task_state import OPS_ROUND_SOURCE
+
 logger = logging.getLogger(__name__)
 
 # 读块大小 1MiB(512 的倍数;O_DIRECT 常要求缓冲/偏移/长度按逻辑块对齐,
@@ -35,7 +37,9 @@ _CHUNK = 1024 * 1024
 _ALIGN = 512
 
 DEFAULT_INTERVAL_H = 2.0
-OPS_ROUND_SOURCE = "ops"  # 与 ipdb._task_state.OPS_ROUND_SOURCE 同值;不 import(轻依赖)
+# OPS_ROUND_SOURCE 从 ipdb._task_state 来(返工评审建议 8):ops 轮判定与
+# 任务状态机共用常量,一个拼写出处;漂移的后果是 ops 轮结束多投一个空
+# 请求(无害但没必要留口子)。
 
 
 # ── 旋钮(每次用到时读环境变量)────────────────────────────────
@@ -159,7 +163,10 @@ def warm_files(paths, threads: int = 16):
         try:
             entries.append((Path(p), Path(p).stat().st_size))
         except OSError:
-            continue
+            # 返工评审建议 9:stat 失败(旧纪元刚好被 prune 等)不再静默——
+            # 记一条 warning,计入 skipped。
+            logger.warning("ssd-cache warm: %s stat failed, skipping",
+                           p, exc_info=True)
     entries.sort(key=lambda e: e[1], reverse=True)
 
     def run(item):
@@ -180,10 +187,18 @@ def warm_files(paths, threads: int = 16):
                 files += 1
                 nbytes += got
     dt = time.monotonic() - t0
-    mb = nbytes / (1024 * 1024)
-    speed = mb / dt if dt > 0 else 0.0
-    logger.info("ssd-cache warm: %d files, %d MB in %.1f s (%.0f MB/s)",
-                files, int(mb), dt, speed)
+    if not entries:
+        # 0 个文件不打 INFO(返工评审建议 9):冷启动首轮必空,别刷行。
+        return files, nbytes, dt
+    mib = nbytes / (1024 * 1024)      # 单位就是 MiB(1024²),按实写
+    speed = mib / dt if dt > 0 else 0.0
+    skipped = len(paths) - files      # stat 失败 + 读失败,两者都进了 paths 没进 files
+    if skipped > 0:
+        logger.info("ssd-cache warm: %d files, %d MiB in %.1f s (%.0f MiB/s), "
+                    "skipped=%d", files, int(mib), dt, speed, skipped)
+    else:
+        logger.info("ssd-cache warm: %d files, %d MiB in %.1f s (%.0f MiB/s)",
+                    files, int(mib), dt, speed)
     return files, nbytes, dt
 
 
@@ -252,18 +267,27 @@ def _worker_loop() -> None:
         _round_all()
     except Exception:
         logger.exception("ssd-cache warm startup round failed")
+    # 定期点不随唤醒重置(返工评审必须改 1):旧写法 wait 每次醒来重新计时,
+    # 任何一次 request_round(每源 done / 每批 done 各一次)都会把定期整读
+    # 无限推迟——自动刷新调度器 30 分钟扫一次,70 个源 2 小时内一个不更新
+    # 概率很低,被饿死的恰是不更新的源。现在:记住下一个定期点 next_full,
+    # 被唤醒只处理增量请求,没到定期点带着剩余时长回去等,到点才整读并重设。
+    # interval 每次醒来现读(旋钮不 import 期读死的既定纪律)。
+    next_full = time.monotonic() + interval_hours() * 3600
     while _stop_ev is not None and not _stop_ev.is_set():
-        fired = _wake.wait(interval_hours() * 3600)
+        fired = _wake.wait(max(0.0, next_full - time.monotonic()))
         if _stop_ev is not None and _stop_ev.is_set():
             break
         if fired:
             _wake.clear()
             _drain_pending()      # 触发点 1 冷启(整批 done)/ 2(单源 done)
-        else:
-            try:                  # 触发点 3:定期整读
-                _round_all()
-            except Exception:
-                logger.exception("ssd-cache warm periodic round failed")
+            if time.monotonic() < next_full:
+                continue          # 没到定期点:带着剩余时长回去等
+        try:                      # 触发点 3:定期整读
+            _round_all()
+        except Exception:
+            logger.exception("ssd-cache warm periodic round failed")
+        next_full = time.monotonic() + interval_hours() * 3600
 
 
 def start_background() -> bool:

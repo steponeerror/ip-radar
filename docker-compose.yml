@@ -37,6 +37,8 @@ services:
       #   # IP_RADAR_ADMIN_EMAIL: "admin@ipradar.local"
       #   # IP_RADAR_PUBLIC_ORIGIN: "https://ipradar.huxiao0207.dpdns.org"
       #   # IP_RADAR_ENABLE_DOCS: "1"   # 开启 /docs /redoc /openapi.json(默认关闭)
+      #   # IP_RADAR_DISK_CACHE_TIER: "1"   # 机械盘+服务商SSD缓存层的机器专用:开缓存盘保温(启动后/源重建后/定期把 v4 活动库 O_DIRECT 整读,把热数据压在缓存层);只有值恰好 "1" 才开,默认关;普通机器别开
+      #   # IP_RADAR_WARM_INTERVAL_H: "2"   # 保温定期整读间隔(小时,可小数;缺省 2 小时;写错/非正回默认;仅 IP_RADAR_DISK_CACHE_TIER=1 时生效)
       # ── 公开演示守卫(可选,默认关):适用任何公网暴露实例,详见 README ──
       # ↓ 同上,environment 是 service 层键,取消注释时移到 service 缩进层
       # ADMIN_IPS 是直连 peer 白名单(仅限应用端口直接暴露;反代后 peer 恒为代理 IP,XFF 可伪造勿默认信)

@@ -364,6 +364,13 @@ docker compose start ipradar      # 永远不要 `down -v` ——那会删卷
 
 调度器跟踪每个源的存活,但除非你接了通知槽,否则一言不发。把 `IP_RADAR_ALERT_URLS`(`environment` 块或 `.env.local`)设为逗号分隔的 [apprise](https://github.com/caronc/apprise) 风格 URL——`mailto:you@example.com`、Discord/Telegram/飞书 webhook——当某源停止更新、持续下载失败或库加载失败(如 epoch 损坏)时,你会收到一条合并消息。重启生效。无论是否配置,逐源健康恒可在 `/api/sources` 看到。
 
+### 缓存盘保温(默认关)
+
+若你的数据盘是「机械盘 + 服务商 SSD 缓存层」(冷读很慢,只有常访问的块才留在缓存里),设 `IP_RADAR_DISK_CACHE_TIER: "1"` 给 v4 库保温:启动后、每个源重建后、以及定时(`IP_RADAR_WARM_INTERVAL_H`,小时,缺省 2)用 O_DIRECT 整读一遍,把热数据压在缓存层里。其他机器别开——关着时零变化(不起线程、不读文件、不装钩子)。
+
+- **怎么判断开不开**:跑 `docker compose exec ipradar python -m ipdb._disk_tier`——它会报数据卷支不支持 O_DIRECT、整读一遍要多久,据此决定。
+- **怎么量**:每轮打一行 INFO,形如 `ssd-cache warm: 70 files, 1793 MiB in 25.0 s (72 MiB/s)`——看 MiB/s 和每轮耗时。
+
 ### 维护者注记
 
 发版两个坑:release commit 必须含至少一个非 markdown 文件变更(CI 的 `paths-ignore` 跳过纯 `**.md` 推送,纯 md 的发版 commit 不会触发 tag↔CHANGELOG↔GitHub Release 一致性检查闸);部署服务器上构建前先 `git fetch --tags`,否则版本端点回落旧基线、横幅谎报更新。

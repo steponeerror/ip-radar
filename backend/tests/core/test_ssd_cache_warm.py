@@ -5,14 +5,16 @@
 外加现有 lifespan 测试(test_lifespan_pool.py)照绿。
 
 总开关 IP_RADAR_DISK_CACHE_TIER 的读数函数 ipdb._disk_tier.enabled(env)
-归并行工单 #619:本文件注入一个同契约的假模块(monkeypatch.setitem
-sys.modules,测后自动还原)来驱动开关,不写真 _disk_tier.py。
+归并行工单 #619(已合入本分支):开关读数直接用真件(返工评审建议 3),
+用例默认开关关(只 delenv);缺席语义用 sys.modules 置 None 驱动
+(“from X import Y”遇 sys.modules[X] = None 抛 ModuleNotFoundError,
+它是 ImportError 的子类)。
 """
 import logging
+import os
 import sys
 import threading
 import time
-import types
 
 import pytest
 
@@ -43,12 +45,9 @@ def _make_source(tmp_path, name, *, with_ptr, epoch=7, with_data=True):
 def _quiet_warm_module(monkeypatch):
     """每个用例前后:旋钮归零 + 线程叫停,模块全局不串场。
 
-    假 _disk_tier 与 #619 真件同契约:enabled(env) = IP_RADAR_DISK_CACHE_TIER
-    恰好 == "1"。用例默认开关关;要开的用例自己 setenv。"""
-    monkeypatch.setitem(sys.modules, "ipdb._disk_tier",
-                        types.ModuleType("ipdb._disk_tier"))
-    sys.modules["ipdb._disk_tier"].enabled = \
-        lambda env: env.get("IP_RADAR_DISK_CACHE_TIER") == "1"
+    开关读数用真 ipdb._disk_tier(#619,enabled(env) = 恰好 "1",返工
+    评审建议 3:假模块在本分支上反而把覆盖从真开关挪开)。用例默认
+    开关关;要开的用例自己 setenv。"""
     monkeypatch.delenv("IP_RADAR_DISK_CACHE_TIER", raising=False)
     monkeypatch.delenv("IP_RADAR_WARM_INTERVAL_H", raising=False)
     warm.stop()
@@ -102,7 +101,50 @@ def test_warm_files_reads_whole_file(tmp_path, monkeypatch):
     assert len(chunks) == 4        # 1MiB × 3 + 尾部一块
 
 
-# ── 3. 单文件出错不传染 ────────────────────────────────────────
+def test_read_file_odirect_reads_exact_bytes(tmp_path):
+    """O_DIRECT 真读(返工评审建议 5,整个功能的唯一目的路径):支持时
+    造 600KiB+100 字节(尾块非 512 倍数),断言 _read_file 返回精确字节数
+    ——钉「短读返回 EOF 内的精确字节数,不是 0/EINVAL」。文件系统不支持
+    (如 tmpfs)就 skip,不算证据。"""
+    size = 600 * 1024 + 100
+    f = tmp_path / "odirect.bin"
+    f.write_bytes(b"\x01" * size)
+    try:
+        fd = os.open(f, os.O_RDONLY | os.O_DIRECT)   # 探测:这个文件系统开得了 O_DIRECT 吗
+    except OSError:
+        pytest.skip(f"O_DIRECT not supported on {tmp_path} filesystem")
+    else:
+        os.close(fd)
+    files, nbytes, _dt = warm.warm_files([f])
+    assert files == 1
+    assert nbytes == size          # 尾部多读的对齐字节不计入
+
+
+# ── 3. 单文件出错不传染 ─────────────────────────────────────
+
+
+def test_stat_failure_warns_and_counts_as_skipped(tmp_path, monkeypatch, caplog):
+    """返工评审建议 9:stat() 失败的路径记一条 warning、计入 skipped=N;
+    0 个可读文件不打 INFO 行。"""
+    f = tmp_path / "ok.bin"
+    f.write_bytes(b"\0" * 100)
+    gone = tmp_path / "gone.bin"          # 不存在 → stat 失败
+    with caplog.at_level(logging.INFO, logger="ipdb._warm"):
+        files, nbytes, _dt = warm.warm_files([f, gone])
+    assert files == 1
+    assert nbytes == 100
+    assert any("gone.bin" in r.getMessage() and r.levelno == logging.WARNING
+               for r in caplog.records)
+    info = [r for r in caplog.records if r.levelno == logging.INFO]
+    assert len(info) == 1 and "skipped=1" in info[0].getMessage()
+
+
+def test_zero_files_logs_no_info(caplog):
+    """0 个文件不打 INFO(返工评审建议 9:冷启动首轮必空,别刷行)。"""
+    with caplog.at_level(logging.INFO, logger="ipdb._warm"):
+        files, nbytes, _dt = warm.warm_files([])
+    assert files == 0 and nbytes == 0
+    assert not [r for r in caplog.records if r.levelno == logging.INFO]
 
 def test_single_file_error_does_not_infect(tmp_path, monkeypatch, caplog):
     f1 = tmp_path / "ok1.bin"
@@ -159,9 +201,41 @@ def test_periodic_thread_fires_stops_and_never_overlaps(monkeypatch):
     assert not warm._thread.is_alive()
     with lock:
         before = state["count"]
-    time.sleep(2.5)                       # 过一个间隔再看
+    time.sleep(3.5)                       # 过一个间隔再看(返工评审建议 4:
+    # 假读 2.5 s > 间隔 1.8 s,窗口 3.5 s,这扇口才对「不叠加」有判别力)
     with lock:
         assert state["count"] == before   # stop() 之后不再触发
+
+
+def test_periodic_full_round_not_starved_by_source_updates(monkeypatch):
+    """返工评审必须改 1 回归:源更新唤醒只处理增量,定期整读不被无限推迟。
+
+    间隔 1.8 s,_round_names 打成空操作(只记增量请求被消化,不算整读),
+    每 0.3 s 投一次单源请求(模拟每源 done 都叫醒线程),8 s 内 _round_all
+    至少 3 次(首轮 + 两次定期)。旧实现被唤醒即重置计时,_round_all 恒为 1,
+    本条会红。"""
+    monkeypatch.setenv("IP_RADAR_DISK_CACHE_TIER", "1")
+    monkeypatch.setenv("IP_RADAR_WARM_INTERVAL_H", "0.0005")   # 1.8 s
+    lock = threading.Lock()
+    state = {"full": 0}
+
+    def full_round():
+        with lock:
+            state["full"] += 1
+
+    monkeypatch.setattr(warm, "_round_all", full_round)
+    monkeypatch.setattr(warm, "_round_names", lambda names: None)
+    assert warm.start_background() is True
+    deadline = time.monotonic() + 8
+    while time.monotonic() < deadline:
+        warm.request_round(names=["x"])   # 每源 done 都会这么叫醒线程
+        with lock:
+            if state["full"] >= 3:
+                break
+        time.sleep(0.3)
+    with lock:
+        assert state["full"] >= 3
+    warm.stop()
 
 
 # ── 5. 默认关 ──────────────────────────────────────────────────
@@ -174,8 +248,11 @@ def test_default_off_no_thread():
 
 
 def test_enabled_false_when_disk_tier_module_missing(monkeypatch):
-    """_disk_tier 未合入/未装(ImportError)= 关,不碰启动。"""
-    monkeypatch.delitem(sys.modules, "ipdb._disk_tier", raising=False)
+    """_disk_tier 未合入/未装(ImportError)= 关,不碰启动。
+    sys.modules 置 None 才真走 except ImportError 分支(返工评审建议 3):
+    from-import 遇 sys.modules[X] = None 抛 ModuleNotFoundError(ImportError
+    子类);单纯 delitem 会真从磁盘导入、因 env 未设而关,属空测试。"""
+    monkeypatch.setitem(sys.modules, "ipdb._disk_tier", None)
     assert warm.enabled() is False
 
 
@@ -236,7 +313,8 @@ def test_on_batch_done_requests_full_round(monkeypatch):
 
 def test_ensure_warm_hooks_chains_prev_without_clobbering(monkeypatch):
     """main._ensure_warm_hooks:总开关开时 on_terminal 单槽链式串接,
-    探测器(前槽)不丢;整批 done 槽指向 on_batch_done。"""
+    探测器(前槽)不丢;保温腿按顺序被调到;整批 done 槽指向 on_batch_done。
+    (返工评审必须改 2b:旧断言只看前槽,warm 腿接线被删也全绿。)"""
     import main
     from ipdb._registry import manager
     monkeypatch.setenv("IP_RADAR_DISK_CACHE_TIER", "1")
@@ -249,9 +327,73 @@ def test_ensure_warm_hooks_chains_prev_without_clobbering(monkeypatch):
     monkeypatch.setattr(manager, "on_batch_done", None, raising=False)
     main._ensure_warm_hooks()
     assert manager.on_batch_done is warm.on_batch_done
-    # warm 段在开关关时零请求,prev 照跑(链没顶掉探测器)。
+    monkeypatch.setattr(warm, "on_task_terminal",
+                        lambda t: calls.append(("warm", t["source_name"])))
     manager.on_terminal({"state": "done", "source_name": "x"})
-    assert calls == [("prev", "x")]
+    assert calls == [("prev", "x"), ("warm", "x")]   # 探测器在前,保温腿在后
+
+
+def test_ensure_warm_hooks_prev_raises_warm_leg_still_runs(monkeypatch):
+    """返工评审必须改 2b 后半:前槽抛异常不拖累保温腿(异常各自隔离
+    有证据);异常不外透。"""
+    import main
+    from ipdb._registry import manager
+    monkeypatch.setenv("IP_RADAR_DISK_CACHE_TIER", "1")
+
+    def bad_prev(task):
+        raise RuntimeError("detector boom")
+
+    monkeypatch.setattr(manager, "on_terminal", bad_prev, raising=False)
+    monkeypatch.setattr(manager, "on_batch_done", None, raising=False)
+    main._ensure_warm_hooks()
+    calls = []
+    monkeypatch.setattr(warm, "on_task_terminal",
+                        lambda t: calls.append(t["source_name"]))
+    manager.on_terminal({"state": "done", "source_name": "x"})  # 不得抛
+    assert calls == ["x"]
+
+
+def test_ensure_warm_hooks_idempotent(monkeypatch):
+    """返工评审建议 7:lifespan 跑两次不叠包(链式函数带 _warm_chained 标记)。"""
+    import main
+    from ipdb._registry import manager
+    monkeypatch.setenv("IP_RADAR_DISK_CACHE_TIER", "1")
+    monkeypatch.setattr(manager, "on_terminal", None, raising=False)
+    monkeypatch.setattr(manager, "on_batch_done", None, raising=False)
+    main._ensure_warm_hooks()
+    first = manager.on_terminal
+    assert getattr(first, "_warm_chained", False) is True
+    main._ensure_warm_hooks()
+    assert manager.on_terminal is first
+    assert manager.on_batch_done is warm.on_batch_done
+
+
+def test_maybe_finish_batch_calls_on_batch_done_exactly_once(monkeypatch):
+    """返工评审必须改 2(a):批次 done → on_batch_done 这段新接线有人测。
+    真 manager 造一个已完成批次,连调两次 _maybe_finish_batch(),回调
+    恰好一次(第二次因 state 已 done 早退)——整段删掉时本条红。"""
+    from ipdb import _tasks as tasks_mod
+    from ipdb._registry import manager
+    monkeypatch.setenv("IP_RADAR_DISK_CACHE_TIER", "1")
+    calls = []
+    monkeypatch.setattr(manager, "on_batch_done",
+                        lambda snapshot: calls.append(snapshot), raising=False)
+    with manager._lock:
+        b = tasks_mod.Batch(id="t620-b1", done=1, total=1)
+        manager._batches[b.id] = b
+        manager._active_batch = b.id
+        manager._populating_batch = False
+    try:
+        manager._maybe_finish_batch()
+        manager._maybe_finish_batch()
+        assert len(calls) == 1
+        assert calls[0] == {"id": "t620-b1", "state": "done",
+                            "done": 1, "total": 1}
+        assert manager._active_batch is None
+    finally:
+        with manager._lock:
+            manager._batches.pop("t620-b1", None)
+            manager._active_batch = None
 
 
 def test_ensure_warm_hooks_off_touches_nothing(monkeypatch):

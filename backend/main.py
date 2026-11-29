@@ -285,11 +285,17 @@ def _ensure_warm_hooks() -> None:
     不顶掉:链式包一层,探测器在前原样先跑(异常各自隔离,探测器抛了
     不拖累保温);整批 done 走新旁挂槽 manager.on_batch_done
     (_tasks._maybe_finish_batch 锁外消费,与 _settle 的 on_terminal 同纪律)。
-    开关未开时早退,manager 一个字段都不碰——与未装本功能完全一样。"""
+    开关未开时早退,manager 一个字段都不碰——与未装本功能完全一样。
+    幂等(返工评审建议 7):链式包装打标记 _warm_chained,已带标记不再包
+    ——同进程 lifespan 跑两次(测试里多个 TestClient)不再叠成多层链,
+    与 _ensure_ops_detectors 的幂等一致。"""
     if not _ipdb_warm.enabled():
         return
     from ipdb._registry import manager
     prev = manager.on_terminal
+    if getattr(prev, "_warm_chained", False):
+        manager.on_batch_done = _ipdb_warm.on_batch_done
+        return
 
     def chained_terminal(task: dict) -> None:
         if prev is not None:
@@ -297,9 +303,12 @@ def _ensure_warm_hooks() -> None:
                 prev(task)
             except Exception:
                 logging.getLogger(__name__).warning(
-                    "prior on_terminal hook raised", exc_info=True)
+                    "prior on_terminal hook raised (task=%s source=%s state=%s)",
+                    task.get("id"), task.get("source_name"), task.get("state"),
+                    exc_info=True)
         _ipdb_warm.on_task_terminal(task)
 
+    chained_terminal._warm_chained = True
     manager.on_terminal = chained_terminal
     manager.on_batch_done = _ipdb_warm.on_batch_done
 
