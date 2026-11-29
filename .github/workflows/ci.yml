@@ -130,13 +130,12 @@ jobs:
         run: |
           git fetch --depth=1 origin master:refs/remotes/origin/master || true
           python ../scripts/check_patch_baseline.py --base-ref refs/remotes/origin/master
-      - name: Tests — core/ per-file (known cross-file state pollution, see #17)
-        run: |
-          for f in tests/core/test_*.py; do
-            echo "::group::$f"
-            python -m pytest "$f" -q || exit 1
-            echo "::endgroup::"
-          done
+      # #557/#614 起 tests/core 一个进程整目录合跑并挡门:逐文件各起进程的跑法
+      # 看不见跨文件污染(#17、#606 取证;test_rebuild_subprocess 的进场断言只
+      # 有整目录合跑才守得住),挡门口径换成整目录。逐文件循环挪到不挡门的
+      # backend_reference 档,只用来排查整目录才出现的红。
+      - name: Tests — core/ whole-dir (#557)
+        run: python -m pytest tests/core -q
       - name: Tests — remaining suites whole-dir
         run: python -m pytest tests/eval tests/evidence tests/lookup tests/source_infra tests/sources tests/auth tests/alerts -q   # auth/alerts 入闸(R3-F1);本地整目录合跑无跨文件污染
       # 源数字闸(ADR 0018 机器比对腿):登记表(_sources/ 目录自动发现 + _tokens.py
@@ -164,6 +163,8 @@ jobs:
     # backend job 末尾(run 45184217040 实测 737s,占该 job 15.3 分钟的八成),可合并时间被它
     # 拖长。拆出后与 backend 并行;本 job 不在分支保护的必需检查里,结论不影响可合并。
     # needs frontend 同 backend:部分测试断言 frontend/dist 内容。
+    # #557/#614:tests/core 的逐文件循环也搬进本档——backend 档改整目录合跑挡门后,
+    # 逐文件跑只剩排查用途(整目录才红时定位是哪个文件),不再是门,故 continue-on-error。
     name: Backend — full suite in one process (reference only, not a gate)
     needs: frontend
     runs-on: ubuntu-latest
@@ -191,6 +192,18 @@ jobs:
       # pytest 退出码照常呈现,continue-on-error 语义不变(不改变现有门控判定)。
       - name: Full suite in one process (reference only — flake tracking, do not gate)
         run: set -o pipefail && python -m pytest tests -q 2>&1 | tee "$RUNNER_TEMP/pytest-fullsuite.log"
+        continue-on-error: true
+      # #557/#614:原 backend 档「Tests — core/ per-file」循环原样搬来(参考跑,不持门)。
+      # 逐文件各起一个进程,看不见跨文件污染;只用来在整目录红时定位到文件。
+      # 不带 || exit 1:排查面要跑完全部文件而不是第一个红就断,失败由整步
+      # continue-on-error 吸收,不影响可合并结论。
+      - name: Core per-file (reference only — triage for whole-dir reds)
+        run: |
+          for f in tests/core/test_*.py; do
+            echo "::group::$f"
+            python -m pytest "$f" -q
+            echo "::endgroup::"
+          done
         continue-on-error: true
       # #304③:SKIP 计数可见性件——本身不持门(if: always + grep 宽容,无输出也不红);
       # 计数含全量跑内一切 skip(不止 docs 缺席),汇总行原文并列供人判成因。
@@ -249,8 +262,8 @@ jobs:
         working-directory: ops
         env:
           OPS_ADD_PYTHON: ${{ env.pythonLocation }}/bin/python
-  # ② backend_toplevel:backend/tests 顶层的测试文件(持门两步只点名 tests/core 逐文件与
-  #    八个子目录;顶层 11 个文件此前只有不持门的全量参考跑会跑到。CI 实测
+  # ② backend_toplevel:backend/tests 顶层的测试文件(backend 档自 #557/#614 起对
+  #    tests/core 整目录合跑挡门,另有八个子目录;顶层 11 个文件此前只有不持门的全量参考跑会跑到。CI 实测
   #    249 过/2 跳,17 秒;下面的 glob 展开成 12 个文件=顶层 11 个加 #413 那一个,共 251 条,两条跳过=
   #    真模型 e2e 无凭证、判例 schema 无嵌套 docs 仓)。桥相关用例要 node + ops/node_modules;
   #    路由用例要 frontend/dist(与 backend job 同一份产物),故 needs frontend。
@@ -285,7 +298,8 @@ jobs:
       # rg:同上,runner 不预装(首跑 5 条红全是「rg 不可用」)
       - run: command -v rg >/dev/null 2>&1 || sudo apt-get install -y -q ripgrep
       # 顶层 11 个文件 + #413 的产出契约门(同一 glob,重复跑无害):一个进程整目录合跑
-      # (本机与全量参考跑都是单进程全绿;tests/core 才有跨文件污染,#17)
+      # (本机与全量参考跑都是单进程全绿;#557/#614 起 tests/core 整目录挡门,
+      # 逐文件跑在参考档里)
       # -rs:跳过原因进日志,与 ops 侧 TAP 的 # SKIP 同口径
       - name: Tests — top-level whole-dir (ops store/read/review/ruling/items/detectors/config/rounds, paths, precedent schema)
         run: python -m pytest tests/test_*.py -q -rs -p no:cacheprovider
