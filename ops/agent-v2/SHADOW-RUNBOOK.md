@@ -154,8 +154,8 @@ v1 旧行本就注释中;影子 cron 已停,无需处理。恢复=反向操作(�
 #    单元会整条拒执行,实测 2026-11-20;正在跑的 oneshot 不被杀,只不再拉新)
 for t in ipradar-evolve.timer ipradar-fleet.timer ipradar-digest.timer; do systemctl --user disable --now "$t" 2>/dev/null || true; done
 # ② 服务器:注释两行 v2 cron(行首加 #;回退=crontab -e 去掉行首注释)
-ssh root@203.88.124.85 'crontab -l | sed -e "s|^0 4-23/8 \* \* \* /opt/ip-lookup-tool/deploy/ops-cron-v2\.sh|#&|" -e "s|^\S.*ops-cron-v2-discover\.sh|#&|" | crontab -'
-# 验证:systemctl --user list-timers | grep ipradar(应无对应 timer)+ ssh root@203.88.124.85 'crontab -l | grep -v "^#" | grep ip-lookup-tool'(应空)
+ssh root@203.88.116.84 'crontab -l | sed -e "s|^0 4-23/8 \* \* \* /opt/ip-lookup-tool/deploy/ops-cron-v2\.sh|#&|" -e "s|^\S.*ops-cron-v2-discover\.sh|#&|" | crontab -'
+# 验证:systemctl --user list-timers | grep ipradar(应无对应 timer)+ ssh root@203.88.116.84 'crontab -l | grep -v "^#" | grep ip-lookup-tool'(应空)
 ```
 
 ## 实际接线(2026-10-28 置备;小机 203.88.124.85)

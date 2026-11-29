@@ -59,7 +59,7 @@ usage() {
   echo "  --dry-run  只打印将执行的命令,不执行"
 }
 
-PROD_HOST="root@203.88.124.85"
+PROD_HOST="root@203.88.116.84"
 DRY_RUN=0
 DRY_FLAG=""    # mirror-sync 单源入口的干跑旗标(#489;空=实跑)
 for a in "$@"; do

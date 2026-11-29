@@ -5,7 +5,7 @@
 // 实况注记:下面 summarizeServerRound 只看 gates.json 红门,中止轮的已过门=全绿残件会
 // 误计绿——读数面收口(认终态镜像 status)另开票 #475,本件只记口径不改读数。
 // 零依赖(node 内建 + ssh 免密),汇总两面当日信号:
-//   服务器面(ssh root@203.88.124.85 → docker exec ip-lookup-tool-ipradar-1):
+//   服务器面(ssh root@203.88.116.84 → docker exec ip-lookup-tool-ipradar-1):
 //     /app/data/ops/rounds/ 当日健康轮+发现轮信封(gates.json 全 records pass=ok;
 //     08-anchor-sweep-exits.json findings/triggered;发现轮 enqueue-issues.json 候选
 //     开票读数 issues_opened/issues_failed——#384 出口改 GH issue,queue.md PROPOSE 行
@@ -48,7 +48,7 @@ const execFileP = (cmd, args, opts) =>
   });
 
 // —— 常量(生产面;env 可换腿=测试/迁移面)——
-const SSH_HOST = process.env.DIGEST_SSH_HOST || "root@203.88.124.85";
+const SSH_HOST = process.env.DIGEST_SSH_HOST || "root@203.88.116.84";
 const SSH_CONTAINER = process.env.DIGEST_SSH_CONTAINER || "ip-lookup-tool-ipradar-1";
 const OPS_ROUNDS = "/app/data/ops/rounds";
 const OPS_LEDGER = "/app/data/ops/ledger.md";
