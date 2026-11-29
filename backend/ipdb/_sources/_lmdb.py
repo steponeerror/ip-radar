@@ -13,9 +13,10 @@ never Path.with_suffix: it would eat the ``.lmdb`` segment):
     <base>.disjoint        epoch-bound disjoint flag (<epoch> <0|1>)
     <base>.rev             harvest 版本戳 = HARVEST_REV(ADR 0009,C2;
                            rebuild 必写,needs_convert 代码代腿比较对象)
-    <base>.plens           空格分隔升序前缀长一行(尾换行;#575 步 3):
-                           新格式嵌套库查询只探这些层(纯加速件,缺失/坏
-                           → 全范围探测,不承担正确性)
+    <base>.plens           epoch-bound 一行:首 token 纪元 + 空格分隔升序
+                           前缀长(尾换行;#575 步 3,#617 评审必改 2 加戳):
+                           新格式嵌套库查询只探这些层(纯加速件,缺失/坏/
+                           纪元失配 → 全范围探测,不承担正确性)
 
 key = start_ip 4/16-byte big-endian + 1 trailing prefix-length byte
 (#575 step 2: v4 total 5B, v6 total 17B) — same-start CIDRs of different
@@ -174,9 +175,14 @@ def key_start(key: bytes) -> bytes:
 # 于全谱(v4 全库 26/33 种、61 个非空族只有 1 种;镜像读数 2026-11-29),
 # rebuild 提交段把出现过的前缀长写进文本旁表,查询只探这些层。
 # 不变量:旁表永远只是加速,不承担正确性 —— 缺失/不可读/内容坏(非整数、
-# 越界、空)一律退回全范围探测并 WARNING 一次(每族每进程一条);表里多写
-# 了库里没有的长度只是多探一次空,无害。表内容按 epoch 建后不可变,缓存按
-# env 路径(内嵌 epoch 号)键控:ptr 纪元前进 ⇒ 换 env ⇒ 重读,无需失效钩子。
+# 越界、空集)一律退回全范围探测并 WARNING 一次(每族每进程一条);表里
+# 多写了库里没有的长度只是多探一次空,无害。内容带纪元戳(#617 评审必改
+# 2,照 .disjoint 的纪元绑定):「.plens 已 replace、ptr 还没 replace」窗口
+# 被杀 → ptr=N、表是 N+1 内容,重启后 cleanup_stale 删 N+1 目录,无戳的
+# 表会继续给纪元 N 服务、前缀长集合收缩时静默漏层(needs_convert 三腿都
+# 可能不触发,不自愈);带戳后失配当缺表退全范围,保守语义与 .disjoint
+# 一致。缓存按 env 路径(内嵌 epoch 号)键控:ptr 纪元前进 ⇒ 换 env ⇒
+# 重读,无需失效钩子。
 _PLENS_CACHE: dict[str, frozenset[int] | None] = {}
 _PLENS_WARNED: set[str] = set()
 
@@ -193,26 +199,50 @@ def _plens_file_for_env(env) -> Path | None:
     return Path(str(p) + ".plens")
 
 
+def _plens_env_epoch(env) -> int | None:
+    """env 路径尾段纪元(<base>.<epoch> 尾段;与 _plens_file_for_env 同一
+    剥法,#617 评审必改 2)。非数字尾段(测试手搭库)→ None = 跳过纪元
+    比对。"""
+    tail = Path(env.path()).name.rpartition(".")[2]
+    return int(tail) if tail.isdigit() else None
+
+
 def _plens_probe_set(env, bits: int) -> "frozenset[int] | None":
     """读 .plens 旁表,返回库内出现过的前缀长集合;None = 缺失/不可读/
-    内容坏 → 调用方退回全范围探测(加速件不承担正确性)。每族每进程读
-    一次(按 env 路径缓存,epoch 内不可变);失败只 WARNING 一条。"""
+    内容坏/纪元戳失配 → 调用方退回全范围探测(加速件不承担正确性)。
+    内容首 token 是纪元戳:env 路径尾段是数字时与之比对,失配当缺表
+    (.disjoint 同款保守语义,评审 #617 必改 2);路径尾段非数字(测试
+    手搭库)跳过比对。空集(文件只有纪元 token)按坏表处理——空库的
+    旁表本就不会被读到(无数据键不进嵌套分支),非空库遇空集只能是
+    截断/损坏,退全范围。每族每进程读一次(按 env 路径缓存,epoch 内
+    不可变);失败只 WARNING 一条(按 env 路径去重,失配与缺失共用去重
+    表、文字分口径)。"""
     key = env.path()
     if key in _PLENS_CACHE:
         return _PLENS_CACHE[key]
     plens: frozenset[int] | None = None
+    stale = False
     try:
         toks = _plens_file_for_env(env).read_text().split()
         vals = [int(t) for t in toks]
-        if vals and all(0 <= v <= bits for v in vals):
-            plens = frozenset(vals)
+        if len(vals) >= 2 and all(0 <= v <= bits for v in vals[1:]):
+            env_epoch = _plens_env_epoch(env)
+            if env_epoch is None or env_epoch == vals[0]:
+                plens = frozenset(vals[1:])
+            else:
+                stale = True
     except (OSError, ValueError):
         plens = None
     if plens is None and key not in _PLENS_WARNED:
         _PLENS_WARNED.add(key)
-        logger.warning(".plens sidecar missing/corrupt for %s; "
-                       "probing all prefix lengths (accelerator only, "
-                       "correctness unaffected)", key)
+        if stale:
+            logger.warning(".plens 纪元戳和库不一致 for %s; probing all "
+                           "prefix lengths (accelerator only, correctness "
+                           "unaffected)", key)
+        else:
+            logger.warning(".plens sidecar missing/corrupt for %s; "
+                           "probing all prefix lengths (accelerator only, "
+                           "correctness unaffected)", key)
     _PLENS_CACHE[key] = plens
     return plens
 
@@ -1041,12 +1071,15 @@ def rebuild_lmdb(records, base: Path, reader_setter: Callable, *,
             disjoint_path(base)))
         staged.append((_write_staged(rev_path(base), str(HARVEST_REV)),
                        rev_path(base)))           # ADR 0009:rebuild 必盖章
-        # .plens 旁表(#575 步 3):升序空格分隔一行、尾换行;与其他旁表
-        # 同段 staged+fsync,先于 ptr os.replace。空库(allow_empty)也写
-        # (读侧对空内容按坏表处理退回全范围——空库本就无键可探,无损)。
+        # .plens 旁表(#575 步 3):首 token 纪元戳 + 空格分隔升序一行、
+        # 尾换行(#617 评审必改 2 加戳,理由见 _plens_probe_set 旁注释);
+        # 与其他旁表同段 staged+fsync,先于 ptr os.replace。空库
+        # (allow_empty)也写(只有纪元 token;读侧对空集按坏表处理退回
+        # 全范围——空库无键可探,旁表本不会被读到,无损)。
         staged.append((_write_staged(
             plens_path(base),
-            " ".join(str(p) for p in sorted(plens_seen)) + "\n"),
+            " ".join([str(epoch)] + [str(p) for p in sorted(plens_seen)])
+            + "\n"),
             plens_path(base)))
         for s, final in staged:                      # sidecars commit first
             os.replace(s, final)

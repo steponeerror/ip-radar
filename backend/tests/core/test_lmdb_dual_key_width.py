@@ -214,9 +214,10 @@ def test_new_width_v6_detect_disjoint(tmp_path):
 
 
 def test_plens_sidecar_narrows_probe_same_results(tmp_path):
-    """旁表在:只探列出的前缀长,结果与全范围探测相同、窄在前。"""
+    """旁表在:只探列出的前缀长,结果与全范围探测相同、窄在前。
+    首 token 是纪元戳占位(手搭库路径尾段非数字,读侧跳过比对)。"""
     env = _hand_env(tmp_path, NEW_V4, "pl4a")
-    (tmp_path / "pl4a.lmdb.plens").write_text("32 24 16\n")
+    (tmp_path / "pl4a.lmdb.plens").write_text("1 32 24 16\n")
     assert lookup(env, 0x01000007) == [N24, W16]
     assert lookup(env, 0x01020304) == [S32]
     assert lookup(env, 0x01000107) == [W16]
@@ -224,19 +225,35 @@ def test_plens_sidecar_narrows_probe_same_results(tmp_path):
     env.close()
 
 
-def test_plens_missing_full_range_same_results(tmp_path):
-    """旁表缺失(旧格式 epoch 恒如此):退回全范围探测,结果不变。"""
+def test_plens_trusted_subset_drops_wide_layer(tmp_path):
+    """MUT-E 靶(#617 评审建议 4):旁表写成真子集(漏 /16)时,lookup
+    只回窄的那条——旁表被信任是受测行为:表里没有的层不补探,宽条不
+    再出现在结果里。这条钉住「信任」不是恰好无害,而是读侧的真实契约;
+    越界/失配防护在另两条用例(corrupt / epoch-mismatch)。"""
+    env = _hand_env(tmp_path, NEW_V4, "pl4f")
+    (tmp_path / "pl4f.lmdb.plens").write_text("1 32 24\n")   # 漏 16
+    assert lookup(env, 0x01000007) == [N24]                  # 非 [N24, W16]
+    env.close()
+
+
+def test_plens_missing_full_range_same_results(tmp_path, caplog):
+    """旁表缺失(旧格式 epoch 恒如此):退回全范围探测,结果不变;
+    新格式库缺表告警一次(#617 评审建议 3 钉住)。"""
+    import logging
     env = _hand_env(tmp_path, NEW_V4, "pl4b")        # 不写旁表
-    assert lookup(env, 0x01000007) == [N24, W16]
-    assert lookup(env, 0x01020304) == [S32]
-    assert lookup(env, 0x15000001) is None
+    with caplog.at_level(logging.WARNING):
+        assert lookup(env, 0x01000007) == [N24, W16]
+        assert lookup(env, 0x01020304) == [S32]
+        assert lookup(env, 0x15000001) is None
+    assert ".plens sidecar missing" in caplog.text
     env.close()
 
 
 def test_plens_corrupt_falls_back_and_warns(tmp_path, caplog):
     """D.4 变异 (d) 靶:坏表(非整数 / 越界 / 空)必须退回全范围、结果
     不变、打 WARNING——把「读成空集合 = 库里什么都没有」就是变异 (d)
-    本身,三条断言全部会红(加速件错当正确性件的典型错法)。"""
+    本身,三条断言全部会红(加速件错当正确性件的典型错法)。加戳后
+    "99\n" = 只有纪元 token 的空集,同样按坏表退全范围。"""
     import logging
     for name, text in (("pl4c", "abc\n"), ("pl4d", "99\n"), ("pl4e", "\n")):
         env = _hand_env(tmp_path, NEW_V4, name)
@@ -257,16 +274,37 @@ def test_plens_epoch_advance_rereads(tmp_path):
     base = tmp_path / "pl.txt.lmdb"
     rebuild_lmdb(iter([("1.0.0.0/16", W16)]), base,
                  reader_setter=lambda e: None)
-    assert plens_path(base).read_text() == "16\n"
     epoch1 = read_ptr(base)
+    assert plens_path(base).read_text() == f"{epoch1} 16\n"
     env1 = open_env_read(tmp_path / f"{base.name}.{epoch1}")
     assert lookup(env1, 0x01000007) == [W16]
     env1.close()
     rebuild_lmdb(iter([("1.0.0.0/16", W16), ("1.0.0.0/24", N24)]), base,
                  reader_setter=lambda e: None)
-    assert plens_path(base).read_text() == "16 24\n"
     epoch2 = read_ptr(base)
     assert epoch2 != epoch1
+    assert plens_path(base).read_text() == f"{epoch2} 16 24\n"
     env2 = open_env_read(tmp_path / f"{base.name}.{epoch2}")
     assert lookup(env2, 0x01000007) == [N24, W16]
     env2.close()
+
+
+def test_plens_epoch_mismatch_treated_as_missing(tmp_path, caplog):
+    """纪元戳失配 → 当缺表(#617 评审必改 2 的崩溃窗口:ptr=N、表是
+    N+1 内容,重启后 cleanup_stale 删 N+1 目录,无戳表会继续给纪元 N
+    服务、前缀长集合收缩时静默漏层)。手搭一个路径尾段是数字的 env
+    (真走纪元比对支),.plens 首 token 写别的纪元:结果与无旁表时相同
+    (全范围),WARNING 恰一次、文字是失配口径。"""
+    import logging
+    d = tmp_path / "stale.lmdb.7"
+    env = lmdb.open(str(d), map_size=1 << 20)
+    with env.begin(write=True) as txn:
+        for k, end, ev in NEW_V4:
+            txn.put(k, encode_value(end, ev))
+    (tmp_path / "stale.lmdb.plens").write_text("99 24 16\n")   # 纪元 99 ≠ 7
+    with caplog.at_level(logging.WARNING):
+        assert lookup(env, 0x01000007) == [N24, W16]
+        assert lookup(env, 0x01020304) == [S32]
+        assert lookup(env, 0x15000001) is None
+    assert sum("纪元戳和库不一致" in r.message for r in caplog.records) == 1
+    env.close()
