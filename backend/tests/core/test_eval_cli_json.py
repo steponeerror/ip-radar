@@ -56,7 +56,20 @@ def test_report_dir_default_is_backend_data_eval():
         [sys.executable, "-c", "import ipdb._eval.__main__ as m; print(m.REPORT_DIR)"],
         cwd=str(BACKEND), capture_output=True, text=True, timeout=120)
     assert Path(p.stdout.strip()) == (BACKEND / "data" / "eval" / "dev").resolve()
-_BD_PTR = BACKEND / "data" / "binarydefense_banlist.txt.lmdb.ptr"
+def _declared_data_dir() -> Path:
+    """happy path 显式声明的真数据目录(#606·取证发现 2)。
+
+    旧写法是模块级常量 `_BD_PTR = BACKEND/"data"/...ptr`:skip 判据钉死
+    checkout 路径,与运行期 env 解耦 —— 外层把 IP_RADAR_DATA_DIR 指到空
+    tmp(CI 口径/会话兑底)时守卫照旧放行,子进程却在空目录上撞墙。
+    现在守卫与子进程 env 用同一条路径:ambient 已指到有真库的目录就尊重
+    它(会话兑底的空 tmp 被 ptr 探测淘汰),否则回落 checkout 真数据树;
+    用例体内再把这个目录显式 setenv 给子进程。函数内现算,不再是导入期
+    冻结常量。"""
+    env_dir = os.environ.get("IP_RADAR_DATA_DIR")
+    if env_dir and (Path(env_dir) / "binarydefense_banlist.txt.lmdb.ptr").exists():
+        return Path(env_dir)
+    return BACKEND / "data"
 
 
 def test_json_load_db_failure_is_envelope(monkeypatch, capsys):
@@ -91,10 +104,14 @@ def test_json_missing_source_arg_is_envelope(monkeypatch, capsys):
 
 
 @pytest.mark.skipif(
-    not (_BD_PTR.exists() and _benign_ok() and (BACKEND / "ipdb" / "_eval" / "corpus.json").exists()),
-    reason="本机缺 binarydefense 已构建库 / corpus / pymispwarninglists,happy-path 无法实跑")
-def test_cli_json_happy_path_binarydefense(tmp_path):
+    not (_declared_data_dir() / "binarydefense_banlist.txt.lmdb.ptr").exists()
+    or not (_benign_ok() and (BACKEND / "ipdb" / "_eval" / "corpus.json").exists()),
+    reason="声明的数据目录(_declared_data_dir)缺 binarydefense 已构建库 / corpus / pymispwarninglists,happy-path 无法实跑")
+def test_cli_json_happy_path_binarydefense(tmp_path, monkeypatch):
     """真实源 --json:stdout 为 write_report 同 schema + source,报告落 env 目录。"""
+    # 显式声明(#606 任务书项 2):本用例读真 binarydefense 库,把声明的
+    # 目录 setenv 给子进程 —— 守卫与运行环境同源,不再依赖 ambient。
+    monkeypatch.setenv("IP_RADAR_DATA_DIR", str(_declared_data_dir()))
     # 默认目录是本机运行时状态(跑过 eval 即非空)——只断言「没有新掉落」,
     # 不得假设其始终于净(隔离修复 2026-08-31:全量数据本地跑挂过它)。
     _default = BACKEND / "data" / "eval"
