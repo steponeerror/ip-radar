@@ -94,26 +94,20 @@ def _measurable(cands: list[tuple[int, int, Path]], limit: int,
 
 
 def _v4_db_files(limit: int = FILES, blocks: int = BLOCKS) -> list[Path]:
-    """按实际占用降序取前 limit 个可量的 v4 活动库 data.mdb(找法同 #620:
-    source._lmdb_base → read_ptr → env_dir → data.mdb;#623 从「最大一个」
+    """按实际占用降序取前 limit 个可量的 v4 活动库 data.mdb(#623 从「最大一个」
     改「前 N 个」:单文件会被「昨天整读过、块全在缓存」骗成「不用开」;
-    返工:排序键改实际占用,名义大小会被稀疏文件虚高)。"""
+    返工:排序键改实际占用,名义大小会被稀疏文件虚高)。找文件逻辑
+    收口在 _lmdb.active_v4_data_files(#631),此处只加「实际占用优先」
+    排序与量得了过滤。"""
     from . import _registry
     from ._sources import _lmdb
     cands: list[tuple[int, int, Path]] = []
-    for s in _registry.enabled_sources():
-        base = getattr(s, "_lmdb_base", None)   # v4 族;v6 在 _lmdb6_base
-        if not base:
-            continue
+    for p, size in _lmdb.active_v4_data_files(_registry.enabled_sources()):
         try:
-            epoch = _lmdb.read_ptr(base)
-            if epoch is None:
-                continue
-            p = _lmdb.env_dir(base, epoch) / "data.mdb"
-            st = p.stat()
+            used = getattr(p.stat(), "st_blocks", 0) * 512
         except OSError:
             continue
-        cands.append((st.st_size, getattr(st, "st_blocks", 0) * 512, p))
+        cands.append((size, used, p))
     return _measurable(cands, limit, blocks)
 
 
