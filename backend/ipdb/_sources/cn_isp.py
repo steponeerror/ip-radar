@@ -1,3 +1,6 @@
+# TODO(#497 第二张):本源是 71 源里唯一绕开全部公共传输层的——下方
+# download 函数直连 urllib.request.urlopen,无重试、无截断检测、无
+# 重定向绊线;收口见工单 #497。
 import logging
 import urllib.request
 from pathlib import Path

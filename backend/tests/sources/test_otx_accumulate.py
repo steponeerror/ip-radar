@@ -45,7 +45,7 @@ class _FakePages:
         self.pages = pages
         self.requested: list[str] = []
 
-    def __call__(self, url, headers, retries=3):
+    def __call__(self, url, headers, retries=3, token=None):
         self.requested.append(url)
         page = int(url.split("page=")[1].split("&")[0])
         results = self.pages.get(page, [])
@@ -304,7 +304,7 @@ class TestFailureContract:
         csv_before = (tmp_path / "otx_ips.csv").read_bytes()
         cursor_before = (tmp_path / "otx_last_fetch.txt").read_bytes()
 
-        def _boom(url, headers, retries=3):
+        def _boom(url, headers, retries=3, token=None):
             raise ConnectionError("network down")
 
         monkeypatch.setattr(OtxSource, "_fetch", _boom)
@@ -383,7 +383,7 @@ class TestFailureContract:
                 self.first_page = first_page
                 self.calls = 0
 
-            def __call__(self, url, headers, retries=3):
+            def __call__(self, url, headers, retries=3, token=None):
                 self.calls += 1
                 if self.calls == 1:
                     return self.first_page

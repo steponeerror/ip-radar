@@ -15,7 +15,10 @@ import lmdb
 
 from .._types import SourceHealth
 from . import _freshness
-from ._download import warn_if_redirected
+from ._download import CancelToken, redact_url, warn_if_redirected
+# #497 第一张:重试判据与退避收口共享件(_http_get 原 #248 时代的独立
+# 循环并进 #491 那套判据;三条行为变化见 _http_get docstring)。
+from ._retry import with_retries
 # #291 三车道收尾共享件:载入期 infra 过滤+排除记账(InfraNoiseGate)
 # 与覆盖数 v4/v6 分流(covered_counts);本文件 B/C 两车道与 A 车道
 # (_source_base.py)同源使用,同一段逻辑只存在一份。
@@ -89,7 +92,7 @@ class SourceBase:
     # 各自接线本 flag。
     # 缺省 True(#531 裁决 2026-11-28):名单里的地址被单一源指控是反复
     # 出现的误报形状(114DNS #392、ControlD #450、1.0.0.1 #514),新接入
-    # 的源默认打开;存量源必须显式声明(61 个 False / 10 个 True,缺声明
+    # 的源默认打开;存量源必须显式声明(60 个 False / 11 个 True,缺声明
     # 由契约测试 tests/source_infra/test_infra_noise_filter_contract.py
     # fail-loud)。名单增改仍由所有者裁决。
     infra_noise_filter: bool = True
@@ -404,23 +407,35 @@ class SourceBase:
     # patch 锚 Source._http_get 经继承仍命中)──
     @staticmethod
     def _http_get(url: str, *, headers: dict | None = None,
-                  timeout: int = 120, retries: int = 3) -> bytes:
+                  timeout: int = 120, retries: int = 3,
+                  token: CancelToken | None = None) -> bytes:
+        """GET with the shared retry/backoff (#497,原 #248 独立循环)。
+
+        相对旧实现的三条行为变化(均已记 CHANGELOG):
+        ①每次将重试记一条 warning(旧版完全静默——生产上一个源慢
+          6 秒失败无痕迹,事实包 §1a);
+        ②4xx 不再重试:HTTPError 只有 ≥500 或 408/429 才再试
+          (_sources._retry.is_retryable,与 #491 默认下载同一套判据;
+          旧版 403 也连试满 3 次);
+        ③退避期间可被 token 取消(旧版签名无 token,退避睡满)。
+        不变:次数(retries,默认 3)、退避 2s/4s、warn_if_redirected
+        绊线、最后一次失败原样 re-raise。
+        """
         h = {"User-Agent": "ip-lookup-tool/1.0"}
         if headers:
             h.update(headers)
-        last = None
-        for attempt in range(1, retries + 1):
-            try:
-                req = urllib.request.Request(url, headers=h)
-                with urllib.request.urlopen(req, timeout=timeout) as resp:
-                    warn_if_redirected(url, resp)
-                    return resp.read()
-            except Exception as e:
-                last = e
-                if attempt == retries:
-                    raise
-                time.sleep(2 ** attempt)
-        raise RuntimeError(f"unreachable: {last}")
+
+        def _one() -> bytes:
+            req = urllib.request.Request(url, headers=h)
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                warn_if_redirected(url, resp)
+                return resp.read()
+
+        # 日志 what 用 redact_url(query 整体打码):retrying 行进 docker
+        # 日志,与 warn_if_redirected 同一脱敏契约(2026-10-08 C 批)。
+        return with_retries(
+            _one, what=redact_url(url), retries=retries,
+            token=token, log=logger)
 
 
 class IpListSource(SourceBase):
