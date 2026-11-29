@@ -237,8 +237,15 @@ def test_batch_flows_through_manager_and_snapshot(monkeypatch, auth_env):
             while time.monotonic() < deadline:
                 snap = c.get("/api/tasks").json()
                 states = {t["state"] for t in snap["tasks"]}
-                if states and states <= terminal:
-                    # all settled; let the `done` event land on the bus before draining
+                if states and states <= terminal and snap["batch"] is None:
+                    # all settled AND the batch slot released: the last task's
+                    # state turns terminal first, the batch is released right
+                    # after in on_task_terminal — a snapshot taken in between
+                    # shows terminal tasks with a still-running batch
+                    # (CI 2026-11-29 run 46239053608: {'done': 70, 'state':
+                    # 'running', 'total': 71}). Waiting for both keeps the
+                    # `snap["batch"] is None` assertion below race-free.
+                    # Then let the `done` event land on the bus before draining.
                     time.sleep(0.05)
                     break
                 time.sleep(0.02)
