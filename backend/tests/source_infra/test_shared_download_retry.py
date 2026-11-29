@@ -1,0 +1,310 @@
+"""#497 第一张:共享下载重试件(_sources/_retry)与三个消费方收口后的行为。
+
+判据与退避逐字沿用 #491(判据表已由
+tests/source_infra/test_default_download_guarantee.py 的
+test_retry_predicate_table 钉住,这里不重复),本文件钉 #497 新增面:
+
+- ``is_retryable``:截断改专用异常 DownloadTruncated(#497),403 这类
+  4xx 仍不重试;
+- ``with_retries`` / ``sleep_backoff``:每次重试一条 warning、4xx 不重试、
+  退避期间可被 CancelToken 取消;
+- ``SourceBase._http_get`` 与 ``otx._fetch`` 并进同一套后的三条行为变化
+  (静默重试补 warning / 4xx 不再连试满 / 退避可取消),次数与退避
+  2s/4s 不变。
+
+打桩纪律(#615 闸):只 patch 公开名(urllib.request.urlopen、
+time.sleep、_retry 模块自身公开函数),不给私有名字打补丁。
+"""
+import logging
+import threading
+import urllib.error
+from unittest.mock import patch
+
+import pytest
+
+from ipdb._sources._download import (
+    CancelToken, CancelledError, DownloadTruncated)
+from ipdb._sources._retry import (
+    is_retryable, sleep_backoff, with_retries)
+from ipdb._sources.otx import OtxSource
+from ipdb._source_base import Source
+
+logger = logging.getLogger("ipdb._sources._retry")
+
+
+# ── is_retryable:#497 截断专用异常 + 4xx 口径 ─────────────────────────
+
+def test_truncated_dedicated_exception_is_retryable():
+    """#497:截断守卫从「RuntimeError + 文案前缀」改 DownloadTruncated
+    类型判别;普通 RuntimeError(空体守卫文案)照旧不重试。"""
+    assert is_retryable(
+        DownloadTruncated("truncated download: http://x/y — got 1 of 2")) is True
+    assert is_retryable(RuntimeError("Empty response from http://x/y")) is False
+
+
+def test_http_403_is_not_retryable():
+    """4xx 是确定性服务端答案(#491 判据沿用):403 不重试——旧
+    _http_get 会把它连试满 3 次,#497 收口后必须一次即停。"""
+    assert is_retryable(
+        urllib.error.HTTPError("http://x/y", 403, "Forbidden", None, None)
+    ) is False
+
+
+# ── sleep_backoff:退避可取消 ────────────────────────────────────────
+
+def test_sleep_backoff_without_token_uses_plain_sleep(monkeypatch):
+    """无令牌:保持 time.sleep 原样(秒数原样传入)。"""
+    slept = []
+    monkeypatch.setattr("time.sleep", slept.append)
+    sleep_backoff(4)
+    assert slept == [4]
+
+
+def test_sleep_backoff_token_not_cancelled_wakes_after_timeout():
+    """令牌未取消:token.wait 超时返回 False → 不抛,正常睡完。"""
+    token = CancelToken()
+    sleep_backoff(0.01, token)          # 不抛即过(等待窗刻意极短)
+
+
+def test_sleep_backoff_cancelled_token_raises_immediately():
+    """已取消的令牌:Event 已置位 → wait 立即 True → CancelledError,
+    不等满退避窗(窗口故意给 30s,若实现睡满测试会挂)。"""
+    token = CancelToken()
+    token.cancel()
+    with pytest.raises(CancelledError):
+        sleep_backoff(30, token)
+
+
+def test_cancel_token_wait_returns_cancellation_state():
+    """CancelToken.wait(#497 新增):超时未取消 False,取消后 True。"""
+    token = CancelToken()
+    assert token.wait(0.01) is False
+    threading.Thread(target=token.cancel).start()
+    assert token.wait(5) is True
+
+
+def test_with_retries_cancelled_during_backoff_aborts():
+    """退避期间取消(变化③):第一次失败进退避,退避中令牌置位 →
+    CancelledError,不再发起第二次尝试(窗口 30s,实现若不看令牌会
+    睡满挂测试)。"""
+    token = CancelToken()
+    calls = []
+
+    def _always_reset():
+        calls.append(1)
+        raise urllib.error.URLError(ConnectionResetError("reset"))
+
+    threading.Timer(0.05, token.cancel).start()
+    with pytest.raises(CancelledError):
+        with_retries(_always_reset, what="t", retries=3,
+                     token=token, log=logger)
+    assert len(calls) == 1              # 退避中断后不再试
+
+
+def test_with_retries_precancelled_token_never_starts():
+    """开跑前已取消:一次请求都不发(download_file 同款语义)。"""
+    token = CancelToken()
+    token.cancel()
+    with pytest.raises(CancelledError):
+        with_retries(lambda: pytest.fail("must not run"), what="t",
+                     retries=3, token=token, log=logger)
+
+
+# ── with_retries:次数 / 4xx / 日志 ──────────────────────────────────
+
+def test_with_retries_retries_retryable_three_times(monkeypatch):
+    """可重试失败连试 3 次、退避 2s/4s(真 sleep 桩掉)、最后一次原样
+    re-raise;每次将重试记一条 warning(格式含 what/attempt/秒数)。"""
+    monkeypatch.setattr("time.sleep", lambda s: None)
+    calls = []
+
+    def _always_reset():
+        calls.append(1)
+        raise ConnectionResetError("reset")
+
+    with pytest.raises(ConnectionResetError):
+        with_retries(_always_reset, what="unit", retries=3,
+                     token=None, log=logger)
+    assert len(calls) == 3
+
+
+def test_with_retries_backoff_sequence_and_warning(monkeypatch, caplog):
+    """退避序列 2s/4s;warning 每次重试一条,带 what、attempt/3、
+    异常类名(与 #491 默认下载的 retrying 行同形状)。"""
+    sleeps = []
+    monkeypatch.setattr("time.sleep", sleeps.append)
+    attempts = {"n": 0}
+
+    def _two_resets_then_ok():
+        attempts["n"] += 1
+        if attempts["n"] <= 2:
+            raise TimeoutError("timed out")
+        return b"ok"
+
+    with caplog.at_level(logging.WARNING, logger="ipdb._sources._retry"):
+        assert with_retries(_two_resets_then_ok, what="unit", retries=3,
+                            token=None, log=logger) == b"ok"
+    assert sleeps == [2, 4]
+    warns = [r for r in caplog.records if "retrying" in r.message]
+    assert len(warns) == 2
+    assert "unit" in warns[0].getMessage()
+    assert "attempt 1/3" in warns[0].getMessage()
+    assert "TimeoutError" in warns[0].getMessage()
+
+
+def test_with_retries_4xx_raises_after_single_attempt():
+    """4xx(403)不重试:一次尝试即原样上抛——收口前 _http_get 对 403
+    也连试满 3 次,#497 起对齐 #491 判据。"""
+    calls = []
+
+    def _forbidden():
+        calls.append(1)
+        raise urllib.error.HTTPError("http://x/y", 403, "Forbidden", None, None)
+
+    with pytest.raises(urllib.error.HTTPError):
+        with_retries(_forbidden, what="unit", retries=3,
+                     token=None, log=logger)
+    assert len(calls) == 1
+
+
+def test_with_retries_non_network_error_no_retry():
+    """普通异常(磁盘满 ValueError 类)不重试,立刻原样上抛。"""
+    calls = []
+
+    def _boom():
+        calls.append(1)
+        raise ValueError("nope")
+
+    with pytest.raises(ValueError):
+        with_retries(_boom, what="unit", retries=3, token=None, log=logger)
+    assert len(calls) == 1
+
+
+# ── SourceBase._http_get 并进共享件后的行为 ────────────────────────
+
+def _patch_urlopen_side(effect):
+    return patch("urllib.request.urlopen", side_effect=effect)
+
+
+def test_http_get_404_no_retry_no_retry_log(caplog):
+    """真网络形态(冒烟同款,离线桩):404 → 立刻抛,只发一次请求,
+    日志里没有 retrying 行(旧版 4xx 连试满 3 次且静默)。"""
+    err = urllib.error.HTTPError("http://x/y", 404, "Not Found", None, None)
+    calls = []
+
+    def _open(req, timeout=None):
+        calls.append(1)
+        raise err
+
+    with caplog.at_level(logging.WARNING, logger="ipdb._sources._base"):
+        with _patch_urlopen_side(_open):
+            with pytest.raises(urllib.error.HTTPError):
+                Source._http_get("http://x/y")
+    assert len(calls) == 1
+    assert not [r for r in caplog.records if "retrying" in r.message]
+
+
+def test_http_get_503_retries_three_attempts_with_warnings(caplog,
+                                                           monkeypatch):
+    """5xx 照旧重试满 3 次;每次重试一条 warning(变化①:原静默);
+    退避经 time.sleep 桩掉,不真等。"""
+    monkeypatch.setattr("time.sleep", lambda s: None)
+    attempts = {"n": 0}
+
+    def _open(req, timeout=None):
+        attempts["n"] += 1
+        if attempts["n"] <= 2:
+            raise urllib.error.HTTPError(
+                "http://x/y", 503, "Service Unavailable", None, None)
+
+        class _Resp:
+            def __enter__(self):
+                return self
+            def __exit__(self, *a):
+                return False
+            def read(self):
+                return b"data"
+        return _Resp()
+
+    with caplog.at_level(logging.WARNING, logger="ipdb._sources._base"):
+        with _patch_urlopen_side(_open):
+            assert Source._http_get("http://x/y") == b"data"
+    assert attempts["n"] == 3                       # 变异④的靶:次数钉死 3
+    warns = [r for r in caplog.records if "retrying" in r.message]
+    assert len(warns) == 2
+    assert "http://x/y" in warns[0].getMessage()    # what = redact_url(url)
+    assert "HTTPError" in warns[0].getMessage()
+
+
+def test_http_get_precancelled_token_no_request():
+    """变化③:令牌已取消 → CancelledError,一次请求都不发。"""
+    token = CancelToken()
+    token.cancel()
+    with pytest.raises(CancelledError):
+        Source._http_get("http://x/y", token=token)
+
+
+def test_http_get_truncation_class_not_broken_by_message_edit():
+    """回归锚:#497 后判别走类型不走文案——改消息前缀不再影响重试
+    行为(is_retryable 对非截断文案的 DownloadTruncated 仍判 True,
+    对带截断文案的普通 RuntimeError 仍判 False)。"""
+    assert is_retryable(DownloadTruncated("文案随便改")) is True
+    assert is_retryable(RuntimeError("truncated download: 伪装文案")) is False
+
+
+# ── otx._fetch 并进共享件后的行为 ──────────────────────────────────
+
+def _otx_source(tmp_path):
+    src = OtxSource(tmp_path)
+    return src
+
+
+def test_otx_fetch_403_single_attempt(tmp_path):
+    """otx._fetch:403 一次即抛(旧版无区分,连试满 retries)。"""
+    src = _otx_source(tmp_path)
+    calls = []
+
+    def _open(req, timeout=None):
+        calls.append(1)
+        raise urllib.error.HTTPError("http://x/y", 403, "Forbidden", None, None)
+
+    with _patch_urlopen_side(_open):
+        with pytest.raises(urllib.error.HTTPError):
+            src._fetch("http://x/y", {}, retries=3)
+    assert len(calls) == 1
+
+
+def test_otx_fetch_retries_per_call_and_warns(tmp_path, monkeypatch, caplog):
+    """otx._fetch:重试次数由调用点给(retries=2 → 恰 2 次尝试);每次
+    重试一条 warning(旧版 info),what = 源名、无 URL(旧形状保持)。"""
+    monkeypatch.setattr("time.sleep", lambda s: None)
+    src = _otx_source(tmp_path)
+    calls = []
+
+    def _open(req, timeout=None):
+        calls.append(1)
+        raise urllib.error.URLError(ConnectionResetError("reset"))
+
+    with caplog.at_level(logging.WARNING, logger="ipdb._sources.otx"):
+        with _patch_urlopen_side(_open):
+            with pytest.raises(urllib.error.URLError):
+                src._fetch("http://x/y", {}, retries=2)
+    assert len(calls) == 2
+    warns = [r for r in caplog.records if "retrying" in r.message]
+    assert len(warns) == 1
+    assert "otx" in warns[0].getMessage()
+
+
+def test_otx_fetch_cancel_during_backoff(tmp_path):
+    """otx._fetch:退避期间令牌取消 → CancelledError(变化③;token 由
+    download 分页循环透传,调用点 retries 取值不动)。"""
+    src = _otx_source(tmp_path)
+    token = CancelToken()
+
+    def _open(req, timeout=None):
+        raise urllib.error.URLError(ConnectionResetError("reset"))
+
+    threading.Timer(0.05, token.cancel).start()
+    with _patch_urlopen_side(_open):
+        with pytest.raises(CancelledError):
+            src._fetch("http://x/y", {}, retries=3, token=token)
