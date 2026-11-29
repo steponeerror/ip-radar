@@ -6,7 +6,8 @@ from unittest.mock import patch
 import pytest
 
 from ipdb._sources._download import (
-    CancelToken, CancelledError, download_file, atomic_write_bytes, redact_url)
+    CancelToken, CancelledError, DownloadTruncated, download_file,
+    atomic_write_bytes, redact_url)
 
 
 class _FakeResp:
@@ -172,13 +173,14 @@ def _seed_dest(dest: Path) -> bytes:
 
 
 def test_truncated_single_chunk_raises_keeps_dest(tmp_path: Path):
-    """DL-F1:CL=1000/实发 500(单 chunk)→ RuntimeError,dest 保留旧内容,无 .tmp。"""
+    """DL-F1:CL=1000/实发 500(单 chunk)→ DownloadTruncated(#497 专用
+    异常,⊂ RuntimeError),dest 保留旧内容,无 .tmp。"""
     dest = tmp_path / "out.txt"
     old = _seed_dest(dest)
     resp = _FakeResp([b"a" * 500])
     resp.headers["Content-Length"] = "1000"
     with _patch_urlopen(resp):
-        with pytest.raises(RuntimeError) as ei:
+        with pytest.raises(DownloadTruncated) as ei:
             download_file("http://x/y", dest)
     msg = str(ei.value)
     assert "truncated download" in msg and "500" in msg and "1000" in msg
@@ -193,7 +195,7 @@ def test_truncated_multi_chunk_raises_keeps_dest(tmp_path: Path):
     resp = _FakeResp([b"a" * 300, b"b" * 200])
     resp.headers["Content-Length"] = "1000"
     with _patch_urlopen(resp):
-        with pytest.raises(RuntimeError, match="truncated download"):
+        with pytest.raises(DownloadTruncated, match="truncated download"):
             download_file("http://x/y", dest)
     assert dest.read_bytes() == old
     assert not (tmp_path / "out.txt.tmp").exists()

@@ -17,11 +17,8 @@ Shared(底座 SourceBase 提供):LMDB write from harvest (epoch/ptr swap),
 mmap query, health (file-mtime staleness), HTTP get with retries + auth
 header + atomic tmp→rename write,__init__ 状态槽与 v6 双族 sidecar。
 """
-import http.client
 import logging
-import ssl
 import time
-import urllib.error
 from pathlib import Path
 from typing import Iterator
 
@@ -37,48 +34,25 @@ from ._sources._rebuild_tail import InfraNoiseGate
 from ._sources._base import SourceBase
 from ._sources._download import (
     CancelledError, download_file, redact_url)
+# #497 第一张:重试判据与退避收口到共享件 _sources/_retry(原 #491 的
+# 本模块级 _is_retryable/_sleep_backoff 挪过去共享,连同 _http_get、
+# otx._fetch 三处一套判据)。旧名保留做别名:#491 的测试桩点
+# monkeypatch.setattr("ipdb._source_base._sleep_backoff", …) 不动。
+from ._sources._retry import is_retryable as _is_retryable
+from ._sources._retry import sleep_backoff as _sleep_backoff
 
 logger = logging.getLogger(__name__)
 
-# 请求级重试帽(#491):网络类失败最多试 3 次,退避 2s/4s——形状与
-# SourceBase._http_get(_sources/_base.py)相同;两份重试循环刻意不合并
-# (工单 #491「不在这次做」写明合并另开票)。重试层只在这层,只这 5 个
-# 走默认下载的 A 家族源受益(bruteforce/metowolf_iplist/mirage_feed/
-# reportedip/tweetfeed),download_file 与 B 家族 37 源零变化。
+# 请求级重试帽(#491):网络类失败最多试 3 次,退避 2s/4s。#497 第一张
+# 起判据与退避收口在 _sources/_retry(与 _http_get、otx._fetch 一套);
+# 本循环本体仍留在这层——#491 的桩点(_sleep_backoff 别名)与日志
+# 格式(含源名、脱敏 URL)不变。受益源仍只有走默认下载的 5 个
+# (bruteforce/metowolf_iplist/mirage_feed/reportedip/tweetfeed)。
 _DOWNLOAD_RETRIES = 3
 
-
-def _sleep_backoff(seconds: float) -> None:
-    """重试退避的可观察缝(#491 测试用例 5 桩这里):真身 time.sleep。
-    (#491 返工:原名 ``_backoff`` 与 ``RefreshScheduler._backoff``——按
-    源记退避状态的表(_scheduler.py)——同名异物,改叫 _sleep_backoff
-    避嫌,评审 2026-11-27 建议 7。)"""
-    time.sleep(seconds)
-
-
-def _is_retryable(e: Exception) -> bool:
-    """网络类失败判据(#491 §2;返工按评审建议改 2/3 收口):连接被重置
-    (ConnectionResetError ⊂ ConnectionError)、超时(TimeoutError;
-    socket.timeout 在 3.10+ 就是它,连接期超时经 urllib 包成 URLError)、
-    HTTP 层残缺(http.client.HTTPException:IncompleteRead、BadStatusLine、
-    LineTooLong 的共同基类,比单列 IncompleteRead 稳)、TLS 半途断开
-    (ssl.SSLError ⊂ OSError 但不在 ConnectionError/TimeoutError 之下;
-    urllib 只把发请求阶段的 OSError 包成 URLError,读响应阶段的原样
-    抛出)、urllib 包装(URLError ⊂ OSError)、download_file 截断守卫
-    报错(普通 RuntimeError,按文案前缀判别——空体守卫同为 RuntimeError
-    但文案不同,照旧立刻失败不重试)。
-
-    4xx 不重试(确定性服务端答案,评审建议改 2):HTTPError 只有 ≥500
-    或 408/429 才值得再试,其余立刻失败。磁盘满这类普通 OSError 不重试
-    (刻意不放宽成整个 OSError)。取消(CancelledError)在调用点先行
-    原样上抛,不进这里。"""
-    if isinstance(e, urllib.error.HTTPError):
-        return e.code >= 500 or e.code in (408, 429)
-    if isinstance(e, (urllib.error.URLError, http.client.HTTPException,
-                      ConnectionError, TimeoutError, ssl.SSLError)):
-        return True
-    return (isinstance(e, RuntimeError)
-            and str(e).startswith("truncated download"))
+# 旧名 _sleep_backoff / _is_retryable 现为 _sources._retry 共享件的别名
+# (见文件头 import);#491 的判据 docstring 随真身挪去 _retry.py,
+# 截断判别改 DownloadTruncated 类型(#497),字符串前缀判别已删。
 
 
 class Source(SourceBase):
@@ -105,12 +79,13 @@ class Source(SourceBase):
         message but moved pre-replace into ``download_file``'s ``validate``
         hook, so a blank response leaves the previous file byte-identical.
 
-        Network-class failures (see ``_is_retryable``) retry up to
-        ``_DOWNLOAD_RETRIES`` attempts with 2s/4s backoff — same shape as
-        ``SourceBase._http_get`` (the two retry loops stay separate;
-        merging is a separate ticket). Cancellation, empty responses and
-        definitive 4xx answers are not retried; after the last attempt the
-        original exception propagates unchanged.
+        Network-class failures (see ``_sources._retry.is_retryable``) retry
+        up to ``_DOWNLOAD_RETRIES`` attempts with 2s/4s backoff via the
+        shared retry module (#497 merged the formerly separate
+        ``_http_get`` loop onto the same criteria/backoff; this loop's
+        body and its ``_sleep_backoff`` stub seam stay here). Cancellation,
+        empty responses and definitive 4xx answers are not retried; after
+        the last attempt the original exception propagates unchanged.
         """
         self._data_dir.mkdir(parents=True, exist_ok=True)
 
