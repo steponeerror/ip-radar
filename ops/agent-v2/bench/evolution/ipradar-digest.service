@@ -3,7 +3,7 @@
 #   并 systemctl --user daemon-reload + enable --now ipradar-digest.timer(只 enable
 #   timer,service 由 timer 拉)。脚本零依赖 node 内建(scripts/daily-digest.mjs)。
 # 路径:repo 面=主检出(日报消费主检出 dev/ 与 docs/ops 真数据);服务器面经
-#   ssh root@203.88.124.85 免密读(勿在服务器侧装机)。
+#   ssh root@203.88.116.84 免密读(勿在服务器侧装机)。
 # 数据面:滚动 24h 窗覆盖本 CST 日全部自动轮;48h 扫描带补报跨窗终局(P1-3);
 #   落盘 dev/ops-digest/<date>.md(不 commit,push 版截断+落盘版全量红项附录);
 #   --push 才真发 lark(apprise --body 直传,env IP_RADAR_ALERT_URLS,

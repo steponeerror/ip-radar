@@ -7,7 +7,7 @@
 # assets/verification 不入仓——放置规范 2026-10-28)。
 # 用法:python3 scripts/manual_screenshot_sources.py --payload /tmp/sources.json
 #   payload 取法(容器 env 直发,勿从 override 字面抠——插值差异判例 2026-11-03):
-#   ssh root@203.88.124.85 'cd /opt/ip-lookup-tool && docker compose exec -T ipradar \
+#   ssh root@203.88.116.84 'cd /opt/ip-lookup-tool && docker compose exec -T ipradar \
 #     sh -c "curl -s -X POST http://127.0.0.1:8000/api/auth/jwt/login -H \
 #     \"Content-Type: application/x-www-form-urlencoded\" -d \
 #     \"username=admin@ipradar.local&password=\$IP_RADAR_ADMIN_PASSWORD\" -c /tmp/cj.txt && \
