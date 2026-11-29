@@ -10,7 +10,8 @@ from ._download import CancelToken, CancelledError, atomic_write_bytes, redact_u
 # query() 覆写内联 import 提升:缓存 import 实测 273ns/调用
 # (PR-2 #111 T3 侦察遗留姊妹件;_lmdb 无反向 import,模块级安全)
 from ._lmdb import (
-    ip_to_int, lookup, read_ptr, open_env_read, read_disjoint_flag)
+    ip_to_int, lookup, read_ptr, open_env_read, read_disjoint_flag,
+    representative_record)
 
 logger = logging.getLogger(__name__)
 
@@ -141,7 +142,11 @@ class ChineseISPSource(Source):
             return {}
         ip_int = ip_to_int(ip)
         try:
-            node = lookup(self._reader, ip_int, disjoint=self._disjoint)
+            # #575 步 2:新格式嵌套库 lookup 返回 list(窄在前),取代表
+            # 记录再照旧整形(裁决 A;不适配会在碰撞地址上 TypeError 被
+            # collect 吃掉 = 静默缺源,_registry.py collect try/except)。
+            node = representative_record(
+                lookup(self._reader, ip_int, disjoint=self._disjoint))
         except (lmdb.Error, OSError):
             # 撞上刚 close 的旧 env:读 ptr 重开重试一次(与 MMDB 时代同模式)
             epoch = read_ptr(self._lmdb_base)
@@ -151,7 +156,8 @@ class ChineseISPSource(Source):
             if self._reader is None:
                 return {}
             self._disjoint = read_disjoint_flag(self._lmdb_base, epoch)
-            node = lookup(self._reader, ip_int, disjoint=self._disjoint)
+            node = representative_record(
+                lookup(self._reader, ip_int, disjoint=self._disjoint))
         if node is None:
             return {}
         return {

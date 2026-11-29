@@ -5,7 +5,10 @@
 在每个源里都是一次随机读),而是把每个(源,族)的 LMDB 库按键序(=地址
 数值序)顺游标走
 一遍,heapq.merge 多路归并,同一起点凑组;一个单元的证据选法与查询接口
-_lmdb.lookup 同构(先单地址、无则覆盖网段),喂给 #444 拆出的
+_lmdb.lookup 同构——#575 步 3 起新格式库(键 5/17B)同起点多条共存,每源
+收全「单地址记录 + 全部覆盖网段记录」(窄在前,与 lookup 的逐前缀收全命中
+同构);旧格式库(键 4/16B,引擎镜像长期持有)保持原契约(先单地址、无则
+覆盖网段,每源至多一条)。喂给 #444 拆出的
 _registry.fuse_items()。读集=启用源里全部非地理类的源(资产类 + 威胁类);
 一条记录算不算证人由记录自己带不带 classification_type 决定,与查询
 接口 ingest 同一判据——类属性没声明分类的源,记录里也可能带(如
@@ -60,10 +63,19 @@ from ipdb._sources._lmdb import (
 
 logger = logging.getLogger(__name__)
 
-# 临时 sqlite 表:网段记录原文的落盘 scratch。主键 (source, family, start_hex)
-# ——任务书 §2.2 写「索引 (source, start)」,实现必须加 family:v4/v6 两族
-# 同表,起点整数数值空间重叠(v4 的小整数撞 v6 小整数),缺 family 会串族
-# (#444 偏差,交付件 §2 记明)。start_hex 定宽十六进制文本,字典序=数值序。
+# 临时 sqlite 表:网段记录原文的落盘 scratch。主键 (source, family,
+# start_hex, end_hex)——任务书 §2.2 写「索引 (source, start)」,实现必须加
+# family:v4/v6 两族同表,起点整数数值空间重叠(v4 的小整数撞 v6 小整数),
+# 缺 family 会串族(#444 偏差,交付件 §2 记明)。start_hex 定宽十六进制文
+# 本,字典序=数值序。#575 步 3:主键追加 end_hex——新格式库同起点异 end 的
+# 两条 CIDR 各占一键,只按 start_hex 建主键时 INSERT OR REPLACE 会把同起点
+# 第二条静默覆盖掉(证据灭失);(start, end) 在 (source, family) 内唯一
+# (同起点同 end ⇒ 同键,LMDB 后写覆盖恒一条)。选 end_hex 而非 plen:
+# _fetch_spilled 的调用方(find_covering_all 的下标)手里已有 ends[idx],
+# 不必再从键尾字节换算。旧 spill 文件兼容:spill 是每次扫描的新 scratch
+# (spill_dir=None 时 tempfile.mkdtemp 自建、close 时删文件;scan_equiv_check /
+# keyset_snapshot / 导出器仓 scan_units.py 全走缺省),不跨运行复用,无旧
+# 文件迁移面。
 _SPILL_DDL = """
 CREATE TABLE cidr (
     source    TEXT    NOT NULL,
@@ -71,9 +83,13 @@ CREATE TABLE cidr (
     start_hex TEXT    NOT NULL,
     end_hex   TEXT    NOT NULL,
     raw       BLOB    NOT NULL,
-    PRIMARY KEY (source, family, start_hex)
+    PRIMARY KEY (source, family, start_hex, end_hex)
 )
 """
+
+# 攒批落盘阈值(每 5000 条 INSERT commit 一次,不攒内存)。提为模块常量
+# 仅为测试可调小(#575 步 3 验收:逼 spill 路径),行为语义不变。
+_SPILL_COMMIT_EVERY = 5000
 
 
 @dataclass
@@ -97,7 +113,8 @@ class _FamilyState:
     """
 
     __slots__ = ("env", "epoch", "disjoint", "bits", "starts", "ends",
-                 "max_end", "plens", "plens_sorted", "anomalous")
+                 "max_end", "plens", "plens_sorted", "anomalous",
+                 "new_format", "rec_plens")
 
     def __init__(self, env, epoch: int, disjoint: bool, bits: int):
         self.env = env
@@ -106,6 +123,12 @@ class _FamilyState:
         self.bits = bits
         self.starts: list[int] = []
         self.ends: list[int] = []
+        # 与 starts/ends 平行的每记录前缀长(新格式=键尾字节;旧格式=值
+        # size 推导,不对齐记录为 None)。find_covering_all 的逐前缀探测
+        # 用它把「同起点组内每层探针只匹配自己的那条」钉住——数组只按起
+        # 点二分,同起点多条共存(#575)时 bisect 落组首,不按记录自己的
+        # plen 过滤会把组首重复算到每层探针上、自己的层反而找不到。
+        self.rec_plens: list[int | None] = []
         self.max_end = -1
         # 嵌套库才需要:库内出现过的前缀长集合(长到短探测用)。每条对齐
         # CIDR 记录自身的前缀长必在此集合内 ⇒「限库内前缀长」与查询路径的
@@ -114,34 +137,46 @@ class _FamilyState:
         # 集合变化时才维护,免得每次探测都排一遍。
         self.plens: set[int] = set()
         self.plens_sorted: list[int] = []
-        # 库里出现过不对齐(非 CIDR)的范围记录:find_covering 改回逐全
-        # 前缀长探测(#444 评审 P2-1)。
+        # 库里出现过不对齐(非 CIDR)的范围记录:find_covering_all 改回
+        # 逐全前缀长探测(#444 评审 P2-1;旧格式 epoch 的面,见 _iter_family)。
         self.anomalous = False
+        # 新格式库(键 5/17 字节 = 起点+plen 尾字节,#575 步 2 落地):
+        # 键长即格式标签,epoch 内恒一格式,首条新格式键置位。
+        self.new_format = False
 
-    def find_covering(self, addr: int) -> int | None:
-        """返回覆盖 addr 的网段记录下标,无则 None。与 _lmdb.lookup 两分支
-        同构:不相交库取「起点≤addr 的最后一条」且终点≥addr;嵌套库按
-        前缀长从长到短找「对齐起点在数组中且终点≥addr」的第一条。
+    def find_covering_all(self, addr: int) -> list[int]:
+        """返回覆盖 addr 的全部网段记录下标(探测序=窄在前),无则空表。
+        与 _lmdb.lookup 两分支同构:不相交库取「起点≤addr 的最后一条」且
+        终点≥addr(不相交 ⇒ 至多一条);嵌套库按前缀长从长到短收全
+        「对齐起点在数组中且终点≥addr」的记录——#575 步 3 起新格式同起
+        点多条共存,只返回第一条会把窄条之外的证据全丢(与查询面收全
+        命中的契约同构,设计稿 §4.3)。旧格式库不同起点的嵌套链(如
+        10/8 套 10.1/16)也会返回多条;旧格式分支的调用方只取 idxs[0]
+        (= 最窄),与改前单返回值一致。
         嵌套库只探库内出现过的前缀长(前提:记录都是对齐的 CIDR);库里
         一旦出现不对齐的记录,改回与查询接口相同的逐全前缀长探测。"""
         if not self.starts or addr < self.starts[0] or addr > self.max_end:
-            return None                     # 规格规则 6 快速排除
+            return []                       # 规格规则 6 快速排除
         if self.disjoint:
             i = bisect.bisect_right(self.starts, addr) - 1
-            if i >= 0 and self.ends[i] >= addr:
-                return i
-            return None
+            return [i] if i >= 0 and self.ends[i] >= addr else []
         mask_full = (1 << self.bits) - 1
         plens = (range(self.bits, -1, -1) if self.anomalous
                  else (-neg for neg in self.plens_sorted))
+        out: list[int] = []
         for plen in plens:
             mask = mask_full >> plen        # 低 (bits-plen) 位为 1
             aligned = (addr | mask) ^ mask  # = addr & ~mask(对齐起点)
-            i = bisect.bisect_left(self.starts, aligned)
-            if i < len(self.starts) and self.starts[i] == aligned \
-                    and self.ends[i] >= addr:
-                return i
-        return None
+            lo = bisect.bisect_left(self.starts, aligned)
+            hi = bisect.bisect_right(self.starts, aligned, lo)
+            for i in range(lo, hi):
+                # rec_plen 匹配自己的层;None(旧格式不对齐记录,无自己的
+                # 前缀长)退回旧语义「起点相等即命中」。新格式库 rec_plen
+                # 恒为键尾字节(不为 None),同起点组内每层恰好一条。
+                if self.rec_plens[i] in (plen, None) \
+                        and self.ends[i] >= addr:
+                    out.append(i)
+        return out
 
 
 # 源类别的闭集(元数据唯一真相=源 class attr category,见 _registry):扫描
@@ -189,8 +224,10 @@ class UnitScanner:
     """按键序扫描器。用法:``with open_unit_scanner(...) as sc:`` 然后迭代。
 
     读集=非地理类的全部源(威胁类+资产类都读;记录带不带
-    classification_type 决定它是不是证人,同查询接口 ingest);只有威胁
-    类源的记录产生单元。sources=None → enabled_sources() 减私源名单;
+    classification_type 决定它是不是证人,同查询接口 ingest;带类型但
+    裁决为空的记录仍产出扫描单元,进查询时在 ingest 拒收,不进指控组
+    ——#515/#632);只有威胁类源的记录产生单元。sources=None →
+    enabled_sources() 减私源名单;
     测试传显式实例列表。地理类的源传进来也跳过,记进 stats
     ["skipped_geo_sources"]。
     """
@@ -339,14 +376,14 @@ class UnitScanner:
             if not any(t[2].name in self._threat for t in singles):
                 continue
             ip_text = self._addr_text(start, fam)
-            evidence_items = self._gather_items(start, fam, singles, None)
-            ev_by_src = {s.name: ev for s, ev in evidence_items}
+            evidence_items, ev_by_raw = self._gather_items(
+                start, fam, singles, None)
             firsts: list[str] = []
             lasts: list[str] = []
             for _, _, src, raw in singles:
                 if src.name not in self._threat:
                     continue        # 规格规则 8:时间只从威胁类源取
-                ev = ev_by_src[src.name]     # _gather_items 已解码过
+                ev = ev_by_raw[(src.name, raw)]     # _gather_items 已解码过
                 f, l = _seen_bounds(ev)
                 firsts += f
                 lasts += l
@@ -385,12 +422,12 @@ class UnitScanner:
                 self.stats["skipped_anomalies"] += 1
                 continue
             cidr_text = str(nets[0])
-            evidence_items = self._gather_items(start, fam, None, items4)
-            ev_by_src = {s.name: ev for s, ev in evidence_items}
+            evidence_items, ev_by_raw = self._gather_items(
+                start, fam, None, items4)
             firsts: list[str] = []
             lasts: list[str] = []
             for _, _, src, raw in items4:
-                ev = ev_by_src[src.name]    # _gather_items 已解码过
+                ev = ev_by_raw[(src.name, raw)]   # _gather_items 已解码过
                 f, l = _seen_bounds(ev)
                 firsts += f
                 lasts += l
@@ -421,28 +458,41 @@ class UnitScanner:
                 if cur.key() == PAYLOADS_NAME:
                     ok = cur.next()
                     continue
-                start = int.from_bytes(key_start(cur.key()), "big")   # #575:新格式键去尾部 plen 字节,旧格式原样
+                key = cur.key()
+                start = int.from_bytes(key_start(key), "big")   # #575:新格式键去尾部 plen 字节,旧格式原样
                 raw = cur.value()
                 end = _end_int(raw)
-                if not st.disjoint:
-                    # 嵌套库:对齐 CIDR 记录自身的前缀长进探测集合(单地址
-                    # =/32,size=1 → (0).bit_length()=0 → plen=bits)。查询
-                    # 路径的 /32 记录是靠 plen=bits 探测命中的,漏了它覆盖
-                    # 探测就假漏。记录不对齐(长度不是 2 的幂,或起点没按
-                    # 长度对齐;写侧 rebuild_lmdb 归一成对齐 CIDR,只有旧
-                    # 纪元或手搭库才会有)→ 标 anomalous 并计数,这个库的
-                    # find_covering 改回与查询接口相同的逐全前缀长探测
-                    # (#444 评审 P2-1)。
+                if len(key) in (5, 17):
+                    # #575 步 3:新格式键尾字节即前缀长度,探测集合直接收
+                    # (键长即格式标签,epoch 内恒一格式;写侧 rebuild_lmdb
+                    # 归一成对齐 CIDR,anomalous 防御是旧格式 epoch 的面)。
+                    st.new_format = True
+                    rec_plen = key[-1]
+                    if not st.disjoint and key[-1] not in st.plens:
+                        st.plens.add(key[-1])
+                        bisect.insort(st.plens_sorted, -key[-1])
+                elif not st.disjoint:
+                    # 旧格式(4/16B 键):对齐 CIDR 记录自身的前缀长从值的
+                    # size 推(单地址 =/32,size=1 → (0).bit_length()=0 →
+                    # plen=bits)。查询路径的 /32 记录是靠 plen=bits 探测
+                    # 命中的,漏了它覆盖探测就假漏。记录不对齐(长度不是
+                    # 2 的幂,或起点没按长度对齐;写侧 rebuild_lmdb 归一成
+                    # 对齐 CIDR,只有旧纪元或手搭库才会有)→ 标 anomalous
+                    # 并计数,这个库的 find_covering_all 改回与查询接口
+                    # 相同的逐全前缀长探测(#444 评审 P2-1)。
                     size = end - start + 1
                     if size <= 0 or (size & (size - 1)) \
                             or (start & (size - 1)):
                         st.anomalous = True
                         self.stats["anomalous_records"] += 1
+                        rec_plen = None
                     else:
-                        plen = st.bits - (size - 1).bit_length()
-                        if plen not in st.plens:
-                            st.plens.add(plen)
-                            bisect.insort(st.plens_sorted, -plen)
+                        rec_plen = st.bits - (size - 1).bit_length()
+                        if rec_plen not in st.plens:
+                            st.plens.add(rec_plen)
+                            bisect.insort(st.plens_sorted, -rec_plen)
+                else:
+                    rec_plen = None
                 if start == end:
                     n_single += 1
                     yield start, end, src, raw
@@ -451,6 +501,7 @@ class UnitScanner:
                     self._spill_cidr(src.name, fam, start, end, raw)
                     st.starts.append(start)
                     st.ends.append(end)
+                    st.rec_plens.append(rec_plen)
                     if end > st.max_end:
                         st.max_end = end
                 ok = cur.next()
@@ -466,46 +517,79 @@ class UnitScanner:
         start_hex 定宽十六进制,ORDER BY 字典序=数值序。"""
         cur = self._db.execute(
             "SELECT start_hex, end_hex, raw FROM cidr "
-            "WHERE source=? AND family=? ORDER BY start_hex",
+            "WHERE source=? AND family=? ORDER BY start_hex, end_hex",
             (src.name, fam))
         for start_hex, end_hex, raw in cur:
             yield int(start_hex, 16), int(end_hex, 16), src, raw
 
     def _gather_items(self, start: int, fam: int, singles, cidr_group):
-        """一个单元地址上的证据齐备(规格规则 4,与查询接口同构):每个
-        读进来的源至多一条——先该地址的单地址记录,没有才覆盖网段记录。
+        """一个单元地址上的证据齐备(规格规则 4,与查询接口同构)。
+        #575 步 3 起按键格式分:
+        - 新格式库(键 5/17B):同起点多条共存,每源可出多条——单地址记录
+          (组内命中;组外按精确键 起点+plen=bits 点查,/32|/128 单地址
+          不进 starts/ends 数组)+ 全部覆盖网段记录(find_covering_all,
+          窄在前),与查询面 lookup 的嵌套分支「逐前缀收全命中」同构;
+          fuse_items 的同源多观测不复合规则兜住置信度(_merge.py:300-310)。
+        - 旧格式库(键 4/16B,引擎镜像长期持有):原契约逐字保持——每个
+          读进来的源至多一条:先该地址的单地址记录,再组内网段记录,
+          再网络地址键点查(#444 评审 P1-1),最后覆盖网段记录。
         singles=单地址遍的组内记录(该地址自身);cidr_group=网段遍的组
-        (该网段记录本身,即本源对此网络地址的覆盖记录)。items 顺序=
-        sources 传入顺序(测试钉);无记录的源不出现在 items 里。"""
+        (该网段记录本身,即本源对此网络地址的覆盖记录;新格式下它也在
+        find_covering_all 的结果里,不重复收)。items 顺序=sources 传入
+        顺序(测试钉);无记录的源不出现在 items 里。"""
         items = []
+        ev_by_raw: dict = {}
         by_src_single = {t[2].name: t for t in singles or []}
         by_src_cidr = {t[2].name: t for t in cidr_group or []}
         encode = encode_key6 if fam == 6 else encode_key
+        bits = 128 if fam == 6 else 32
         for s, st in self._fam_sources[fam]:
-            hit = by_src_single.get(s.name)
-            raw = hit[3] if hit is not None else None
-            if raw is None and cidr_group is not None \
-                    and s.name in by_src_cidr:
-                # 网段遍:组内源的组记录就是网络地址键上的那条记录(同源
-                # 同键只有一条)= 查询接口「键相等」那一步取到的东西
-                raw = by_src_cidr[s.name][3]
-            if raw is None:
-                if cidr_group is not None:
+            raws: list[bytes] = []
+            if st.new_format:
+                hit = by_src_single.get(s.name)
+                if hit is not None:
+                    raws.append(hit[3])
+                else:
+                    # 单地址记录点查(精确键 = 起点 + plen=bits 尾字节;
+                    # 与 lookup 的 plen=bits 探测层同款,查不到交覆盖探测)
+                    raw = self._probe_txn(s.name, fam).get(encode(start, bits))
+                    if raw is not None and start <= _end_int(raw):
+                        raws.append(raw)
+                for idx in st.find_covering_all(start):
+                    raw = self._fetch_spilled(s.name, fam,
+                                              st.starts[idx], st.ends[idx])
+                    if raw is not None:
+                        raws.append(raw)
+            else:
+                # 旧格式原契约(每源至多一条)
+                hit = by_src_single.get(s.name)
+                if hit is not None:
+                    raws.append(hit[3])
+                elif cidr_group is not None and s.name in by_src_cidr:
+                    # 网段遍:组内源的组记录就是网络地址键上的那条记录(同源
+                    # 同键只有一条)= 查询接口「键相等」那一步取到的东西
+                    raws.append(by_src_cidr[s.name][3])
+                elif cidr_group is not None:
                     # 网段遍(#444 评审 P1-1):网络地址键上,组外的源(资产
                     # 类源一律不在组里;在这个网络地址上只有单地址记录的
                     # 威胁源也不在)也可能有自己的记录——查询接口靠
                     # 「键相等」取到,这里做同样的点查,查不到才探覆盖网段
                     raw = self._probe_txn(s.name, fam).get(encode(start))
-                if raw is None:
-                    idx = st.find_covering(start)
-                    if idx is None:
-                        continue
-                    raw = self._fetch_spilled(s.name, fam, st.starts[idx])
-                    if raw is None:
-                        continue
-            evidence = self._decode(s, fam, raw)
-            items.append((s, evidence))
-        return items
+                    if raw is not None:
+                        raws.append(raw)
+                if not raws:
+                    idxs = st.find_covering_all(start)
+                    if idxs:
+                        raw = self._fetch_spilled(s.name, fam,
+                                                  st.starts[idxs[0]],
+                                                  st.ends[idxs[0]])
+                        if raw is not None:
+                            raws.append(raw)
+            for raw in raws:
+                ev = self._decode(s, fam, raw)
+                items.append((s, ev))
+                ev_by_raw[(s.name, raw)] = ev
+        return items, ev_by_raw
 
     def _spill_cidr(self, name: str, fam: int, start: int, end: int,
                     raw: bytes) -> None:
@@ -515,15 +599,21 @@ class UnitScanner:
             (name, fam, format(start, f"0{width}x"),
              format(end, f"0{width}x"), raw))
         self._pending += 1
-        if self._pending >= 5000:
+        if self._pending >= _SPILL_COMMIT_EVERY:
             self._db.commit()
             self._pending = 0
 
-    def _fetch_spilled(self, name: str, fam: int, start: int) -> bytes | None:
+    def _fetch_spilled(self, name: str, fam: int, start: int,
+                       end: int) -> bytes | None:
+        """按 (start, end) 等值取回网段记录原文。#575 步 3:主键含 end_hex,
+        同起点异 end 的两条各取各的(旧主键只按 start_hex,会把同起点第
+        二条静默吞掉)。"""
         width = 32 if fam == 6 else 8
         row = self._db.execute(
-            "SELECT raw FROM cidr WHERE source=? AND family=? AND start_hex=?",
-            (name, fam, format(start, f"0{width}x"))).fetchone()
+            "SELECT raw FROM cidr WHERE source=? AND family=? "
+            "AND start_hex=? AND end_hex=?",
+            (name, fam, format(start, f"0{width}x"),
+             format(end, f"0{width}x"))).fetchone()
         return row[0] if row is not None else None
 
     def _decode(self, src, fam: int, raw: bytes):

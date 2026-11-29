@@ -20,6 +20,7 @@ from typing import Any, Callable, NamedTuple
 
 from ipdb._source_state import load_disabled, save_disabled
 from ._evidence import route_record, SCALAR_SLOTS, ASSET_SLOTS
+from ._sources._lmdb import representative_record
 from ._reserved import is_reserved_addr
 from . import _logodds as _lo
 from . import _paths
@@ -36,6 +37,12 @@ from ._merge import (
 )
 
 logger = logging.getLogger(__name__)
+
+# #515 观测入口拒绝的去重旁表(照 _scan 旁表 plens 的「查集合再副作用」写法):
+# 带 classification_type + 空裁决(弃权拼写)的记录每源每进程只告警一次。
+# 今天弃权源(rir_delegated/cloud_ranges/infra_services 家族)都不带分类类型,
+# 永不触发;这是对将来「带类型 + 空裁决」新源的可视化拒收。
+_verdictless_warned: set[str] = set()
 
 # 路径解析(data_dir/source_state/兄弟 db)唯一真源 = _paths(#406 折并):
 # 本模块在导入期对源发现/禁用态取一次快照(与折并前的落地时机相同,
@@ -459,6 +466,20 @@ def _reserved_result(ip: str) -> LookupResult:
         is_reserved=True,
     )
 
+def _expand_payloads(records: list) -> list:
+    """记录列表 → 证据 dict 平铺列表。载荷两态:证据 dict,或多证据源
+    (CsvSource 同 CIDR 合并键)的证据 dict 列表;#575 步 2 起 source.query
+    返回的是记录列表(每元素 = 一个载荷),展开后与旧格式「载荷直接就是
+    证据列表」的 ingest 输入逐字同形。"""
+    out: list = []
+    for rec in records:
+        if isinstance(rec, list):
+            out.extend(rec)
+        else:
+            out.append(rec)
+    return out
+
+
 
 class Registry:
     """注册表实例(#556 9b):源表/禁用集/私源名单/策略表 + 锁与缓存。
@@ -864,24 +885,43 @@ class Registry:
         observations = inp.observations
         attributes = inp.attributes
         stash = inp.stash
-        items = raw if isinstance(raw, list) else [raw]
-        for item in items:
-            item = route_record(item)          # map-first: unknown → extra
+        records = raw if isinstance(raw, list) else [raw]
+        if not records:
+            return
+        items = _expand_payloads(records)
+        # #575 步 2 裁决 A(主会话 2026-11-29 05:05):同起点两条并存时,
+        # 描述地址的字段(ip_range / country_code / asn / as_name / city /
+        # abuse_contact / org_name 及下挂行、旁路 stash)只从代表记录收——
+        # 记录列表第一条 = 最窄那条(lookup 契约窄在前;帮手
+        # _lmdb.representative_record,与 cn_isp / ipinfo_lite 三处共用,
+        # 不许各抄一份「取哪条」)。同源同字段「先到的赢」成立前提 = 列表
+        # 窄在前;代表记录展开后仍按原「逐条收、后者覆盖」吃满(多证据
+        # 载荷同一 CIDR 的既有语义),裁决只作用在记录之间。
+        # 形状歧义声明:旧格式「多证据载荷直接暴露为顶层 dict 列表」与新
+        # 格式「多条记录各带 dict 载荷」无法按键形区分 —— 一律按新格式
+        # 解释(rebuild 后新格式是唯一落库形态,HARVEST_REV=3;旧格式仅
+        # 回滚窗口存在,该窗口内同源多证据 dict 列表的字段从「后者覆盖」
+        # 变「先到的赢」,与裁决 A 字面一致)。观测、资产陈述逐条全收:
+        # 同源多观测不复合(_merge.py:300-310),details 双条都展示。
+        donor = _expand_payloads([representative_record(records)])
+        for d in donor:
+            d = route_record(d)
             for key in _LOOKUP_SLOTS:
-                if key in item:
-                    field_values[key][source.name] = item[key]
-            extra = item.get("extra") or {}
+                if key in d:
+                    field_values[key][source.name] = d[key]
+            extra = d.get("extra") or {}
             if extra:
-                for key in self._ctx_slots & item.keys():
+                for key in self._ctx_slots & d.keys():
                     field_extras.setdefault(key, {})[source.name] = extra
             # 旁路收集(表驱动,#315):三段按源名/按键写死的 if 收编为
             # _BYPASS_SPECS 逐项 trigger→collect,仍在 allowed_sources
-            # 过滤之后的循环内(白名单语义不变);每 item 至多表长次 trigger
-            # 检查(与原三次 if 同量级)。触发/抓取语义逐项见表项。
+            # 过滤之后的循环内(白名单语义不变);#575 步 2 起只对代表记录
+            # 触发(裁决 A:stash 每源一份,先到的赢)。
             for spec in _BYPASS_SPECS:
-                if spec.trigger(source, item, extra):
-                    stash[spec.key][source.name] = spec.collect(
-                        source, item, extra)
+                if spec.trigger(source, d, extra):
+                    stash[spec.key][source.name] = spec.collect(source, d, extra)
+        for item in items:
+            item = route_record(item)          # map-first: unknown → extra
             if "classification_type" in item:
                 # DM-1 声明 r 生效:表优先(SOURCE_RELIABILITY 含
                 # _calibrated.json 运行时覆盖,表优先 → 后校准即真生效,
@@ -893,17 +933,32 @@ class Registry:
                 # 因此零漂移;未来源若 per-row r≠attr 且带 classification_type,
                 # 将被表静默覆盖,须先扩 _calibrated 语义再引入。
                 # 优先序本体在 _merge.effective_reliability docstring(#317)。
-                observations.append(to_observation(
-                    source.name, item,
-                    classification_type=item["classification_type"],
-                    # 缺键兑底 malicious = 旧快照兼容(重建前的存量无此键);
-                    # 显式 ""(弃权拼写)已由 Evidence.to_dict 特判保留,
-                    # 读回按 "" 处理不兑底(R17A-1)。
-                    verdict=item.get("verdict", "malicious"),
-                    reliability=effective_reliability(
-                        source.name,
-                        payload_r=item.get("reliability"),
-                        attr_r=getattr(source, "reliability", None))))
+                # #515 观测入口:带类型 + 空裁决(弃权拼写 R17A-1)的记录不进
+                # 观测——组判定 min(..., key=VERDICT_PRECEDENCE.get(v, 99)) 会
+                # 因 99 兕底落到 sorted()[0] 的集合序歧义,顶层判定可能出空串;
+                # 拒收 + 每源每进程一条 WARNING(_verdictless_warned 旁表)。
+                # 弃权源今天都不带类型,零漂移;将来新源这样写 = 入口先红。
+                verdict = item.get("verdict", "malicious")
+                if verdict:
+                    observations.append(to_observation(
+                        source.name, item,
+                        classification_type=item["classification_type"],
+                        # 缺键兑底 malicious = 旧快照兼容(重建前的存量无此键);
+                        # 显式 ""(弃权拼写)已由 Evidence.to_dict 特判保留,
+                        # 读回按 "" 处理不兑底(R17A-1)——但带了分类类型的
+                        # 空裁决在上面的入口检查就被拒了,进不到这里。
+                        verdict=verdict,
+                        reliability=effective_reliability(
+                            source.name,
+                            payload_r=item.get("reliability"),
+                            attr_r=getattr(source, "reliability", None))))
+                elif source.name not in _verdictless_warned:
+                    _verdictless_warned.add(source.name)
+                    logger.warning(
+                        f"source {source.name}: record with classification_type "
+                        f"{item['classification_type']!r} but empty verdict "
+                        "rejected at the observation entry (#515); declare a "
+                        "verdict or drop classification_type")
             native_types = item.get("_native_types") or {}
             for akey in ASSET_SLOTS:            # schema-driven, was _ASSET_KEYS
                 if akey in item:
