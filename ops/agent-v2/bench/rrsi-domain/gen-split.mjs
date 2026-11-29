@@ -17,7 +17,7 @@
 // 确定性:同种子同输入 → 字节级同输出(无时间戳/无随机路径序);tests 双跑比对钉住。
 // 用法(只在 ip-radar 仓内跑——拷进 RRSI domains/ 后无 ../exam-rules.json 邻接,缺省路径断):
 //   node gen-split.mjs --roster-file <dump> [--exam-rules PATH] [--out PATH]
-//                      [--evolve 49] [--heldout 15] [--seed 20261108](缺省=现冻结件 meta,#437;2026-11-29 #642 voipbl 接入 48→49)
+//                      [--evolve 49] [--heldout 15] [--seed 20261108](缺省=现冻结件 meta,#437;2026-11-29 #642 加源重冻 48→49)
 import fs from "node:fs";
 import path from "node:path";
 import { parseRoster } from "../roster.mjs";
