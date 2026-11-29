@@ -576,6 +576,42 @@ def read_ptr(base: Path) -> int | None:
         return None
 
 
+def active_v4_data_files(sources) -> list[tuple[Path, int]]:
+    """逐源解 v4 活动库 data.mdb,返回 (路径, 字节大小) 列表(#631)。
+
+    「注册表源 → _lmdb_base → read_ptr → 纪元目录 → data.mdb」原本在
+    缓存盘保温(ipdb._warm.v4_data_files)与量盘命令(ipdb._disk_tier.
+    _v4_db_files)各写一遍,收拢到此单点防两边漂移。跳过规则:没有
+    _lmdb_base 的源(非 LMDB 源)、ptr 读不出的源(None 或异常,两种
+    都打一行日志:None 是 debug,异常是 warning)、data.mdb 不在/
+    stat 失败的源,都不抛。按源名排序保顺序稳定。只收 v4(v6 族在
+    _lmdb6_base,不经此处)。sources 必填:启用过滤由调用方自行做,
+    本模块不认识注册表。"""
+    out: list[tuple[Path, int]] = []
+    for s in sorted(sources, key=lambda s: s.name):
+        base = getattr(s, "_lmdb_base", None)
+        if not base:
+            continue
+        base = Path(base)
+        try:
+            epoch = read_ptr(base)
+        except Exception:
+            logger.warning("active_v4_data_files: %s read_ptr failed, skipping",
+                           getattr(s, "name", base), exc_info=True)
+            continue
+        if epoch is None:              # 还没建过库(同 read_ptr 缺 ptr 语义)
+            logger.debug("active_v4_data_files: %s no ptr, skipping",
+                         getattr(s, "name", base))
+            continue
+        f = env_dir(base, epoch) / "data.mdb"
+        try:
+            size = f.stat().st_size
+        except OSError:
+            continue
+        out.append((f, size))
+    return out
+
+
 def parse_disjoint_sidecar(base: Path, current_epoch: int) -> bool | None:
     """epoch 绑定解析:None = 缺失/损坏/epoch 失配(不可信);否则 True/False 为 flag 值。"""
     try:

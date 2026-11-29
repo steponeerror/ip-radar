@@ -80,24 +80,14 @@ def interval_hours() -> float:
 
 def v4_data_files(sources=None) -> list:
     """启用源的 v4 活动库 data.mdb 路径。取不到的(ptr 缺失/文件不存在/
-    非 LMDB 源)都跳过,不抛。网页查询不碰 v6 库(实测),只保温 v4。"""
+    非 LMDB 源)都跳过,不抛。网页查询不碰 v6 库(实测),只保温 v4。
+    找文件逻辑收口在 _lmdb.active_v4_data_files(#631),此处只做启用
+    过滤(缺省 enabled_sources)与形状(只回路径)转换。"""
     if sources is None:
         from ipdb._registry import enabled_sources
         sources = enabled_sources()
-    from ipdb._sources._lmdb import read_ptr, env_dir
-    out = []
-    for s in sources:
-        base = getattr(s, "_lmdb_base", None)
-        if base is None:
-            continue
-        base = Path(base)
-        epoch = read_ptr(base)
-        if epoch is None:          # 还没建过库
-            continue
-        f = env_dir(base, epoch) / "data.mdb"
-        if f.exists():
-            out.append(f)
-    return out
+    from ipdb._sources._lmdb import active_v4_data_files
+    return [p for p, _size in active_v4_data_files(sources)]
 
 
 # ── 读文件(任务书 §2.2)────────────────────────────────────────
