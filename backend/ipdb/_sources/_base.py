@@ -121,16 +121,18 @@ class SourceBase:
         # 比较对象是 _lmdb_base 族(ptr mtime + .rev harvest 版本戳,ADR 0009)
         from ._lmdb import ptr_path as _ptr_path
         self._mmdb_path = _ptr_path(self._lmdb_base)
-        self._reader = None      # LMDB env (readonly, lock=False)
-        self._disjoint = False   # epoch-bound sidecar flag(load/retry 时重读)
+        # reader/disjoint 配对槽(#630,#619 评审 N1):每族一个二元组
+        # (reader, disjoint),一次赋值 = 一次完整替换(CPython 单条
+        # STORE_ATTR 原子)。旧名字 _reader/_disjoint/_reader6/_disjoint6
+        # 是下面的兼容属性,读写都落在槽上,内存里不再存在「半对」状态。
+        self._pair4: tuple[object, bool] = (None, False)
         self._count: int = 0
         self._covered_ips: int = 0
         self._loaded_at: float = 0.0
         # v6 并行族(spec §3.2):base/ptr/reader/disjoint 全套独立 sidecar
         self._lmdb6_base = data_dir / f"{self.filename}.v6.lmdb"
         self._mmdb6_path = _ptr_path(self._lmdb6_base)
-        self._reader6 = None
-        self._disjoint6 = False
+        self._pair6: tuple[object, bool] = (None, False)
         self._count6: int = 0
         self._covered_v6_nets: int = 0
         # SA-F1 部分失败信号(cloud_ranges 模式,A1/Task 3):download() 把
@@ -138,6 +140,68 @@ class SourceBase:
         # 消费(done-但-部分失败 → backoff 封顶重试,spec §2.3)。
         # cloud_ranges 在自己 __init__ 里重复声明同名属性,赋值覆写零冲突。
         self.last_partial_failure: list[str] = []
+
+    # ── reader/disjoint 配对槽(#630)──
+    # 为什么是槽:query 原先先读 _reader 再读 _disjoint,load/重试分两次写,
+    # 无锁下查询撞上重载会拿到「新 reader + 旧 disjoint」或反向(#619 评审
+    # N1,全库唯一并发错误状态);lookup 按 disjoint 决定走不走嵌套前缀
+    # 探测,错配一次查询就少查(漏报)或多查(白付探测)。收成一个二元组
+    # 槽后,读侧一次解包、写侧一次赋值,「半对」在内存里不存在。
+    # 兼容属性是给旧名字用的 transitional 面:setter 是读-改-写(读旧槽、
+    # 换一个分量、一次写回),产品代码里经它写的只有 rebuild 的 16 个
+    # setattr lambda(_source_base.py:233-236、firehol.py:225-228、
+    # ipinfo_lite rebuild、_lmdb.commit_dual_family);rebuild 三步舞
+    # (_lmdb.py 提交序 False → 新 env → 真值)经它落地每步都是完整一对,
+    # 中间态都是「False 只是慢不是错」。查询热路径不走属性——直接解包槽。
+
+    def _set_reader4(self, env: object, disjoint: bool) -> None:
+        """一次写 v4 槽:产品代码写这对值的唯一入口,不许在别处分两次写。
+        load()、query() 重试路径与并发测试都调它。"""
+        self._pair4 = (env, disjoint)
+
+    def _set_reader6(self, env: object, disjoint: bool) -> None:
+        """一次写 v6 槽:同 _set_reader4,产品代码写这对值的唯一入口。"""
+        self._pair6 = (env, disjoint)
+
+    @property
+    def _reader(self):
+        """LMDB env (readonly, lock=False);兼容属性,真身是 _pair4[0]。"""
+        return self._pair4[0]
+
+    @_reader.setter
+    def _reader(self, env) -> None:
+        r, d = self._pair4
+        self._pair4 = (env, d)
+
+    @property
+    def _disjoint(self) -> bool:
+        """epoch-bound sidecar flag(load/retry 时重读);真身是 _pair4[1]。"""
+        return self._pair4[1]
+
+    @_disjoint.setter
+    def _disjoint(self, flag: bool) -> None:
+        r, d = self._pair4
+        self._pair4 = (r, flag)
+
+    @property
+    def _reader6(self):
+        """v6 并行族 reader;兼容属性,真身是 _pair6[0]。"""
+        return self._pair6[0]
+
+    @_reader6.setter
+    def _reader6(self, env) -> None:
+        r, d = self._pair6
+        self._pair6 = (env, d)
+
+    @property
+    def _disjoint6(self) -> bool:
+        """v6 并行族 disjoint flag;真身是 _pair6[1]。"""
+        return self._pair6[1]
+
+    @_disjoint6.setter
+    def _disjoint6(self, flag: bool) -> None:
+        r, d = self._pair6
+        self._pair6 = (r, flag)
 
     def drop_staging(self) -> int:
         """定点暂存清扫(#478 返工裁决):两族 base 的 .new.<pid>/.cmp
@@ -165,13 +229,15 @@ class SourceBase:
         cleanup_stale(self._lmdb_base)
         epoch = read_ptr(self._lmdb_base)
         if epoch is None:
-            self._reader = None
-            self._disjoint = False
+            self._set_reader4(None, False)
             self._load_v6_side()                  # v6 状态照常解析(v4 缺 ≠ v6 缺)
             return 0
-        self._disjoint = read_disjoint_flag(self._lmdb_base, epoch)
-        self._reader = open_env_read(
+        # 副作用顺序照旧(#630):先读 disjoint sidecar,后开 env,两个值
+        # 都算好再一次写槽——写入瞬间查询看到的永远是完整一对。
+        disjoint = read_disjoint_flag(self._lmdb_base, epoch)
+        env = open_env_read(
             self._lmdb_base.parent / f"{self._lmdb_base.name}.{epoch}")
+        self._set_reader4(env, disjoint)
         cp, vp = count_path(self._lmdb_base), cov_path(self._lmdb_base)
         self._count = int(cp.read_text().strip()) if cp.exists() else 0
         # cov 只读,缺失则 0,不触发 harvest(rebuild 负责)
@@ -184,50 +250,75 @@ class SourceBase:
         """v6 族 sidecar 解析(additive):早退/正常两条 v4 路径共用;旧数据
         目录(无 v6 sidecar)静默零态。收敛至 _lmdb.load_v6_side_state
         单源点(#243;Source 侧原逐字拷贝随 #248 底座收编一并消除)。"""
-        (self._reader6, self._disjoint6, self._count6,
-         self._covered_v6_nets) = load_v6_side_state(self._lmdb6_base)
+        # #630:四元组先解到局部变量,(reader6, disjoint6) 一次写槽。
+        # 不许保留对兼容属性的四目标解包——那会变成四次读-改-写 setter,
+        # 第 1 次到第 2 次之间就是「新 reader6 + 旧 disjoint6」,窗口原地留下。
+        reader6, disjoint6, count6, covered6 = (
+            load_v6_side_state(self._lmdb6_base))
+        self._count6 = count6
+        self._covered_v6_nets = covered6
+        self._set_reader6(reader6, disjoint6)
+
+    def _shape_result(self, raw: Any, *, ip_version: int) -> Any:
+        """整形钩子(#630):lookup 的原始返回 → 对外值,query/_query6 在
+        lookup(含重试)之后各调一次。基类缺省 = 「None 转 {},其它原样」
+        (原 query 尾行逐字上收)。证据源的 query 必须返回原始 list——
+        基类不替它们过 representative_record(_registry 在 ingest 里自己
+        取代表记录;_lmdb 模块的契约说明),需要整形的源覆写本钩子
+        (cn_isp / ipinfo_lite)。"""
+        return raw if raw is not None else {}
 
     def query(self, ip: str) -> Any:
         if ":" in ip:                      # v6 查询走并行族 reader(spec §3.2)
             return self._query6(ip)
-        if self._reader is None:
+        # #630:开头解包槽一次,判空与 lookup 用同一对局部变量。
+        r, d = self._pair4
+        if r is None:
             return {}
         ip_int = ip_to_int(ip)
         try:
-            result = lookup(self._reader, ip_int, disjoint=self._disjoint)
+            result = lookup(r, ip_int, disjoint=d)
         except (lmdb.Error, OSError):
             # 撞上刚 close 的旧 env:读 ptr 重开重试一次(与 MMDB 时代同模式)
             epoch = read_ptr(self._lmdb_base)
-            self._reader = (open_env_read(
+            new_env = (open_env_read(
                 self._lmdb_base.parent / f"{self._lmdb_base.name}.{epoch}")
                 if epoch is not None else None)
-            if self._reader is None:
+            if new_env is None:
+                # 纪元又没了:与今天逐位相同(_reader=None、_disjoint 不动)——
+                # 写 (None, 槽里现在的 flag),一次写槽。
+                _, cur_d = self._pair4
+                self._set_reader4(None, cur_d)
                 return {}
-            self._disjoint = read_disjoint_flag(self._lmdb_base, epoch)
-            result = lookup(self._reader, ip_int, disjoint=self._disjoint)
-        return result if result is not None else {}
+            new_flag = read_disjoint_flag(self._lmdb_base, epoch)
+            self._set_reader4(new_env, new_flag)
+            result = lookup(new_env, ip_int, disjoint=new_flag)
+        return self._shape_result(result, ip_version=4)
 
     def _query6(self, ip: str) -> Any:
         """v6 版 query():与 v4 同构(ptr 重开重试),独立族状态。
         无 v6 env(源无 v6 数据/旧目录)安静返回 {}——与该源不存在同体验。"""
-        if self._reader6 is None:
+        r, d = self._pair6
+        if r is None:
             return {}
         ip_int = ip_to_int6(ip)
         try:
-            result = lookup(self._reader6, ip_int, disjoint=self._disjoint6,
-                            ip_version=6)
+            result = lookup(r, ip_int, disjoint=d, ip_version=6)
         except (lmdb.Error, OSError):
             # 撞上刚 close 的旧 env:读 ptr 重开重试一次(与 v4 同模式)
             epoch = read_ptr(self._lmdb6_base)
-            self._reader6 = (open_env_read(
+            new_env = (open_env_read(
                 self._lmdb6_base.parent / f"{self._lmdb6_base.name}.{epoch}")
                 if epoch is not None else None)
-            if self._reader6 is None:
+            if new_env is None:
+                # 纪元又没了:与今天逐位相同(_reader6=None、_disjoint6 不动)
+                _, cur_d = self._pair6
+                self._set_reader6(None, cur_d)
                 return {}
-            self._disjoint6 = read_disjoint_flag(self._lmdb6_base, epoch)
-            result = lookup(self._reader6, ip_int, disjoint=self._disjoint6,
-                            ip_version=6)
-        return result if result is not None else {}
+            new_flag = read_disjoint_flag(self._lmdb6_base, epoch)
+            self._set_reader6(new_env, new_flag)
+            result = lookup(new_env, ip_int, disjoint=new_flag, ip_version=6)
+        return self._shape_result(result, ip_version=6)
 
     def _data_files(self) -> list[Path]:
         """数据文件清单——新鲜度(health() 与 /api/sources content_age_h)
