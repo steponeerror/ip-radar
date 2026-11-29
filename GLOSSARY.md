@@ -107,7 +107,7 @@
 - **镜像对**:同一份内容被两个源重复发布(一份转载另一份的上游清单)的源对,计票只算一票。同出版方 OC=1.0(重合度)/包含度 ≥0.9 的互嵌源对(判例 greensnow↔firehol);转载判式剔弱侧,corroborated 不把同一出版方算两票——回声不是印证。出处:_logodds.py(LINEAGE_ANCHORS)。判例:grill Q2 2026-10-11。转载判式一次性、无重校时点(残余盲区,见 grill 待办11③;第18轮 2026-10-14)。
 - **回声(两义,勿混)**:①转载回声=同上游派生重复计票(镜像对条);②记忆回声=长记忆列表对旧攻击者持续指控(蜜罐真值层条)。出处:本表「镜像对」/「蜜罐真值层」、grill A1(转载回声族)/ADR 0002 §3(长记忆条件化)(第20轮 2026-10-14)
 - **源池**:评估时的对照基线——在场的其余启用源;与「同池基准」的"其余源"同一集合口径。出处:backend/main.py、backend/ipdb/_eval_reader.py
-- **源间一致率(θ)**:θ = 某源的指控与源池其余源指控的一致程度,不是 accuracy(准不准要靠真值,不是靠跟别人像);corroborated(多源印证)= 谱系去重后「非派生(不在 DERIVED_SOURCES)且系数 > 0」的源 ≥2(_logodds.corroborated_after_dedup;转载链同链互不计印证,#522 2026-11-28 所有者裁);第一手源数(#521 first_hand_source_count)= 同一口径去重后的数(#576 起先剔派生聚合器再按转载链整链一票;2026-11-28 主人授权代裁改准);eval 接入关门限 θ_MC/θ_CG/θ_conf/θ_fp/θ_other(verdict.py:4)为常量,与本 θ 无关。出处:_merge.py 教义注释、_eval/model.py
+- **源间一致率(θ)**:θ = 某源的指控与源池其余源指控的一致程度,不是 accuracy(准不准要靠真值,不是靠跟别人像);corroborated(多源印证)= 转载去重后「非派生(不在 DERIVED_SOURCES)且系数 > 0」的源 ≥2(_logodds.corroborated_after_dedup;转载链同链互不计印证,#522 2026-11-28 所有者裁);第一手源数(#521 first_hand_source_count)= 同一口径去重后的数(#576 起先剔派生聚合器再按转载链整链一票;2026-11-28 主人授权代裁改准);eval 接入关门限 θ_MC/θ_CG/θ_conf/θ_fp/θ_other(verdict.py:4)为常量,与本 θ 无关。出处:_merge.py 教义注释、_eval/model.py
 - **同池基准**:评估模型算源间一致率(θ)前,给该源各分类预置的基准倾向值(取自其余启用源在该分类的命中率)。其余源(源池)在该分类上的命中率,作 Beta 先验中心(统计先验的中心点);leave-out(留一法:算某源时先排除它自己)防自证。出处:_eval/model.py(_prior_center)
 - **疑似共同上游**:≥2 个源被它包含比例 ≥0.9——嫌疑是它在上游污染整个同池基准。出处:_eval/model.py(_fountain_suspect)
 - **未见答案保底**:给「没观测到的答案」预留的一小块概率。multicategory posterior(多类别后验分布)里 +1 的"未观测答案"概率质量(mass,非品质);没有它单源 conf 会到 100,违反单源 conf=r。出处:_logodds.py(multicategory_posterior)
