@@ -55,56 +55,63 @@ def _build_env(tmp_path, records, tag, ip_version=4):
     return base, env
 
 
-def _run_stress(switch_pair, query, probe, tmp_path, ip_version):
+def _run_stress(switch_pair, query, probe, tmp_path, ip_version,
+                rounds=4, seconds=1.0, readers=3):
     """应力骨架:写线程在 (D, True) 与 (N, False) 之间交替写槽,读线程
     循环 query(probe) 断言非 {}。reader 断言失败经 errors 传回主线程
-    (线程内 assert 不会自己 fail 测试)。"""
+    (线程内 assert 不会自己 fail 测试)。
+
+    多轮机制:撕开窗口(写线程换对的间隙落在读线程取 reader 与取
+    disjoint 之间)被 GIL 派发粒度稀释,单轮 2 读者 ×1s 实测约 1/6 次才
+    撞见(M1 变异实测);4 轮 × 3 读者 ×1.5s 把累计撞见率推到 >95%。
+    修复后的代码单次解包是原子的,不可能假红,轮数只加检测力。"""
     d_base, d_env = _build_env(tmp_path, _DISJOINT if ip_version == 4
                                else _DISJOINT6, f"{probe}-d",
                                ip_version=ip_version)
     n_base, n_env = _build_env(tmp_path, _NESTED if ip_version == 4
                                else _NESTED6, f"{probe}-n",
                                ip_version=ip_version)
-    stop = threading.Event()
-    errors: list[BaseException] = []
-    writes = 0
+    for rnd in range(rounds):
+        stop = threading.Event()
+        errors: list[BaseException] = []
+        writes = 0
 
-    def writer():
-        nonlocal writes
-        use_d = True
-        while not stop.is_set():
-            switch_pair(d_env, True) if use_d else switch_pair(n_env, False)
-            writes += 1
-            use_d = not use_d
+        def writer():
+            nonlocal writes
+            use_d = True
+            while not stop.is_set():
+                switch_pair(d_env, True) if use_d else switch_pair(n_env, False)
+                writes += 1
+                use_d = not use_d
 
-    def reader():
-        while not stop.is_set():
-            try:
-                if query(probe) == {}:
-                    errors.append(
-                        AssertionError(f"查询 {probe} 返回空:配对撕开了"))
+        def reader():
+            while not stop.is_set():
+                try:
+                    if query(probe) == {}:
+                        errors.append(AssertionError(
+                            f"查询 {probe} 返回空:配对撕开了"))
+                        stop.set()
+                        return
+                except BaseException as e:      # noqa: BLE001 — 原样传回主线程
+                    errors.append(e)
                     stop.set()
                     return
-            except BaseException as e:      # noqa: BLE001 — 原样传回主线程
-                errors.append(e)
-                stop.set()
-                return
 
-    switch_pair(d_env, True)               # 起点先放完整一对,别让读线程见 (None, False)
-    wt = threading.Thread(target=writer)
-    rts = [threading.Thread(target=reader) for _ in range(2)]
-    wt.start()
-    for rt in rts:
-        rt.start()
-    deadline = time.monotonic() + 1.0      # ≥1 秒,先到者止
-    while time.monotonic() < deadline and writes <= 1000:
-        time.sleep(0.01)
-    stop.set()
-    wt.join(timeout=10)
-    for rt in rts:
-        rt.join(timeout=10)
-    assert writes > 1000, f"写线程没真在换:writes={writes}"
-    assert not errors, errors[:3]
+        switch_pair(d_env, True)               # 起点先放完整一对,别让读线程见 (None, False)
+        wt = threading.Thread(target=writer)
+        rts = [threading.Thread(target=reader) for _ in range(readers)]
+        wt.start()
+        for rt in rts:
+            rt.start()
+        deadline = time.monotonic() + seconds
+        while time.monotonic() < deadline:   # 时长是下限:撞见窗口靠采样量
+            time.sleep(0.01)
+        stop.set()
+        wt.join(timeout=10)
+        for rt in rts:
+            rt.join(timeout=10)
+        assert writes > 1000, f"第 {rnd} 轮写线程没真在换:writes={writes}"
+        assert not errors, errors[:3]
 
 
 def test_reader_pair_swap_never_tears_v4(tmp_path, fast_switch):
@@ -125,20 +132,26 @@ def test_reader_pair_swap_never_tears_v6(tmp_path, fast_switch):
 def test_load_swap_never_tears_query(tmp_path, fast_switch):
     from ipdb._sources._lmdb import disjoint_path, open_env_read, read_ptr
 
-    # 两个纪元各自建在独立 base(rebuild_lmdb 会 prune 更老纪元,同 base
-    # 连建两轮第一轮目录就没了),建完把纪元目录改名挂到源自己的
-    # _lmdb_base 名下(load() 按 filename 派生的 base 找 ptr/纪元目录)。
-    d_base, _ = _build_env(tmp_path, _DISJOINT, "swap-d")
-    n_base, _ = _build_env(tmp_path, _NESTED, "swap-n")
     s = _S(tmp_path)
     base = s._lmdb_base
-    D_EPOCH, N_EPOCH = 101, 202
-    shutil.move(str(d_base.parent / f"{d_base.name}.{read_ptr(d_base)}"),
-                str(tmp_path / f"{base.name}.{D_EPOCH}"))
-    shutil.move(str(n_base.parent / f"{n_base.name}.{read_ptr(n_base)}"),
-                str(tmp_path / f"{base.name}.{N_EPOCH}"))
+    # 8 个纪元目录(偶数位 = 不相交 D,奇数位 = 嵌套 N),轮换写 ptr:
+    # 被换下的旧 env 在槽被替换后由引用计数立刻 GC-close,而 py-lmdb 的
+    # 「同进程已打开」注册表要等 close() 走完才注销;若只有 2 个纪元来回
+    # 切,下一次 open 同路径会撞进这个 GC-close 窗口(实测偶发
+    # "already open in this process"——与被测的撕裂窗口无关的 py-lmdb
+    # 注册表竞态)。8 路轮换让同路径重现隔 >10ms,竞态实际不可达。
+    # 每个纪元目录独立构建一份(rebuild_lmdb 每 base 只保留最新纪元,
+    # 同一 base 连建会把老纪元 prune 掉);建完把纪元目录改名挂到源自己
+    # 的 _lmdb_base 名下(load() 按 filename 派生的 base 找 ptr/纪元目录)。
+    EPOCHS = [101, 202, 303, 404, 505, 606, 707, 808]
+    for i, ep in enumerate(EPOCHS):
+        b, _ = _build_env(tmp_path,
+                          _DISJOINT if i % 2 == 0 else _NESTED,
+                          f"swap-{i}")
+        shutil.move(str(b.parent / f"{b.name}.{read_ptr(b)}"),
+                    str(tmp_path / f"{base.name}.{ep}"))
     ptr, side = base.parent / f"{base.name}.ptr", disjoint_path(base)
-    flags = {D_EPOCH: True, N_EPOCH: False}
+    flags = {ep: (i % 2 == 0) for i, ep in enumerate(EPOCHS)}
 
     # cleanup_stale 会把 ptr 不指向的纪元目录当垃圾删掉(IP_RADAR_POOL_CHILD
     # 下是 no-op,批查询 worker 同款豁免)——测试里两端纪元都要活,借用同款旗标。
@@ -151,9 +164,9 @@ def test_load_swap_never_tears_query(tmp_path, fast_switch):
 
         def writer():
             nonlocal loads
-            use_d = True
+            idx = 0
             while not stop.is_set():
-                epoch = D_EPOCH if use_d else N_EPOCH
+                epoch = EPOCHS[idx % len(EPOCHS)]
                 side.write_text(f"{epoch} {int(flags[epoch])}")   # 先 sidecar
                 ptr.write_text(str(epoch))                        # 后 ptr(生产同序)
                 try:
@@ -163,7 +176,7 @@ def test_load_swap_never_tears_query(tmp_path, fast_switch):
                     stop.set()
                     return
                 loads += 1
-                use_d = not use_d
+                idx += 1
 
         def reader():
             # 单读线程:两个自旋读者会把写线程饿到 ~200 load/s(GIL 实测),
@@ -180,8 +193,8 @@ def test_load_swap_never_tears_query(tmp_path, fast_switch):
                     stop.set()
                     return
 
-        ptr.write_text(str(D_EPOCH))           # 起点先落盘上状态
-        side.write_text(f"{D_EPOCH} 1")
+        ptr.write_text(str(EPOCHS[0]))         # 起点先落盘上状态
+        side.write_text(f"{EPOCHS[0]} 1")
         s.load()
         wt = threading.Thread(target=writer)
         rt = threading.Thread(target=reader)
