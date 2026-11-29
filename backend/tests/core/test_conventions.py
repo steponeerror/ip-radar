@@ -2,7 +2,11 @@
 file fails — that's the point (catch it before merge, not in production)."""
 import time
 from pathlib import Path
-from ipdb._registry import _sources
+from ipdb._registry import sources
+
+# #556 9b:模块私名 _sources 已撤,公开读门取一次快照做模块级别名
+# (本文件全部用途是只读遍历,快照语义与旧全局绑定等价)
+_sources = sources()
 from ipdb._classification import CLASSIFICATION_TYPES
 
 

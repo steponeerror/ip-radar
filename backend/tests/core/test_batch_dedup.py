@@ -141,7 +141,7 @@ def test_epoch_fingerprint_time_bucket(monkeypatch):
     assert a == b and a != c
 
 
-def test_epoch_fingerprint_ttl_cache(monkeypatch):
+def test_epoch_fingerprint_ttl_cache(monkeypatch, tmp_path):
     """Task 4(grill 候选3):指纹 5s TTL 缓存——同窗内不重读 read_ptr
     (每 inline 批对每启用源的系统调用串实测 1,164µs/次),换代检测
     延迟 ≤5s 最终一致(300s 桶整桶冻结,语义同向);越窗重算见新代。
@@ -156,6 +156,13 @@ def test_epoch_fingerprint_ttl_cache(monkeypatch):
     class FakeSrc:
         name = "src_x"
         _lmdb_base = "/fake/src_x.lmdb"
+
+        def health(self):
+            # M1 末步 set_source_enabled 尾部调 source_info → health(),
+            # 按 SourceHealth 真构造(test_registry_valve 同款)。
+            from ipdb._types import SourceHealth
+            return SourceHealth(name=self.name, loaded=True, record_count=0,
+                                last_updated=None, is_stale=False)
 
     def fake_read_ptr(base):
         reads["n"] += 1
@@ -174,3 +181,17 @@ def test_epoch_fingerprint_ttl_cache(monkeypatch):
     clock["t"] += 5.1                       # 越 5s 窗(仍在同 300s 桶)
     c = bp._epoch_fingerprint()
     assert reads["n"] == 2 and c != a       # 重算,见新代
+    # #556 提交 2:同窗内写门(_version 加一)同样失效——键 = 实例身份
+    # + 版本号,不只 TTL;版本比对恒真的变异在此红(换 default 后碰巧
+    # 同号会用旧指纹)。
+    ptr["v"] = 3
+    reg.default.install_sources([FakeSrc()])   # 写门往返换表,_version +1(顺带让 find_source 找得到 src_x)
+    d = bp._epoch_fingerprint()
+    assert reads["n"] == 3 and d != c       # 恒真变异:此处 reads 仍 2 即红
+    # #556 返工 M1:同窗内 set_source_enabled(只重绑 _disabled,表对象
+    # 不动)后指纹必须重算——源开关切换只靠 _version 加一失效;变异
+    # (去掉 set_source_enabled 尾部的 _invalidate_caches)在此红(reads 仍 3)。
+    monkeypatch.setattr(reg.default, "_state_path", tmp_path / "state.json")
+    reg.default.set_source_enabled("src_x", False)
+    e = bp._epoch_fingerprint()
+    assert reads["n"] == 4 and e == d       # 同 ptr 同桶内容同;判据是重算本身(reads 3→4)

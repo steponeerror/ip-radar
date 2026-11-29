@@ -81,7 +81,7 @@ def registry_snapshot_restore():
     swap_strategies),卸载时经同一批门恢复四元组;恢复后对象身份回到改前,
     身份键控缓存(_enabled_cache/_org_hooks_cache/_asset_hooks_cache/
     _loaded_cache)随之按 is 比对自然重算——与今天 monkeypatch 自动还原的
-    可观测行为逐点等价。构造全新实例留作个别测试的逃生口(9b 落地)。"""
+    可观测行为逐点等价。构造全新实例留作个别测试的逃生口。"""
     from ipdb import _registry
     snap = (_registry.sources(), _registry.disabled_names(),
             _registry.private_source_names(), _registry.strategies())

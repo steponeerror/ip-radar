@@ -31,7 +31,10 @@ from pathlib import Path
 
 import pytest
 
-from ipdb._registry import _sources
+from ipdb._registry import sources
+
+# #556 9b:私名 _sources 已撤,公开读门快照做模块级别名(只读遍历)
+_sources = sources()
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 _MANIFEST = _REPO_ROOT / "ops" / "pipeline-core" / "feeds.txt"

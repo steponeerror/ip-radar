@@ -63,4 +63,4 @@ def test_get_status_allowed_sums_subset(fake_sources):
 
 def test_known_source_names_covers_all_sources(fake_sources):
     names = R.known_source_names()
-    assert names and names == [s.name for s in R._sources]
+    assert names and names == [s.name for s in R.sources()]   # #556 9b:公开读门
