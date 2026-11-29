@@ -48,6 +48,11 @@ def test_needs_convert_respects_harvest_rev(tmp_path):
     rev_path(base).write_text(str(HARVEST_REV - 1))         # 代码代落后于常量
     assert needs_convert(raw, base) is True
 
+    rev_path(base).write_text("2")                          # 手写旧戳(步 2 返工 4):
+    # 不拿常量比常量——若有人把 HARVEST_REV 常量忘在 2,上一条断言恒真
+    # 而这条照样红(M6 变异靶)。
+    assert needs_convert(raw, base) is True
+
     rev_path(base).write_text(str(HARVEST_REV))             # 恢复匹配 → 不触发
     assert needs_convert(raw, base) is False
 
