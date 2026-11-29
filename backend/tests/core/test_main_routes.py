@@ -18,7 +18,9 @@ from conftest import SAME_ORIGIN
 
 @pytest.fixture(autouse=True)
 def _drain_singleton_manager():
-    """用例结束把单例 UpdateManager 上在飞任务收口(#606 项 3,#604 根因)。
+    """每个用例结束把单例 UpdateManager 上的在飞任务收掉(#604 偶红
+    真因修复的一部分)。源头已关——warm 分支 enqueue_stale 已打桩(#611,
+    见本文件 warm 用例),本夹具逐用例兜底清残留。
 
     本文件两条 lifespan 用例跑真 _startup(warm 分支真 enqueue_stale),
     把 stale 源排在进程级单例 manager 上;用例结束任务还在飞 —— 后续
