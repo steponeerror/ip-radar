@@ -60,7 +60,7 @@ def test_rebuild_lmdb_v6_roundtrip(tmp_path):
     n = rebuild_lmdb(
         [("2001:db8::/32", [{"classification_type": "scanner"}]),
          ("2001:db9::/48", [{"classification_type": "scanner"}])],
-        tmp_path / "t.v6.lmdb", envs.append, ip_version=6)
+        tmp_path / "t.v6.lmdb", lambda e, d: envs.append(e), ip_version=6)
     assert n == 2
     env = envs[0]
     # 段内命中
@@ -77,7 +77,7 @@ def test_lookup_small_v6_int_dispatch(tmp_path):
     envs = []
     rebuild_lmdb([("::/128", [{"classification_type": "bogon"}]),
                   ("::5/128", [{"classification_type": "scanner"}])],
-                 tmp_path / "f.v6.lmdb", envs.append, ip_version=6)
+                 tmp_path / "f.v6.lmdb", lambda e, d: envs.append(e), ip_version=6)
     env = envs[0]
     assert lookup(env, ip_to_int6("::2"), disjoint=True, ip_version=6) is None
     assert lookup(env, ip_to_int6("::2"), disjoint=False, ip_version=6) is None
@@ -89,12 +89,12 @@ def test_rebuild_lmdb_v4_rejects_bad_ip_version(tmp_path):
     import pytest
     from ipdb._sources._lmdb import rebuild_lmdb
     with pytest.raises(ValueError):
-        rebuild_lmdb([], tmp_path / "bad.lmdb", lambda e: None, ip_version=5)
+        rebuild_lmdb([], tmp_path / "bad.lmdb", lambda e, d: None, ip_version=5)
 
 def test_rebuild_lmdb_v6_empty_writes_ptr(tmp_path):
     from ipdb._sources._lmdb import rebuild_lmdb, read_ptr
     envs = []
-    n = rebuild_lmdb([], tmp_path / "e.v6.lmdb", envs.append, ip_version=6)
+    n = rebuild_lmdb([], tmp_path / "e.v6.lmdb", lambda e, d: envs.append(e), ip_version=6)
     assert n == 0
     assert read_ptr(tmp_path / "e.v6.lmdb") is not None   # Q3 不变量:空也写 ptr
     envs[0].close()
@@ -104,7 +104,7 @@ def test_rebuild_lmdb_v4_rejects_v6_cidr_unchanged(tmp_path):
     from ipdb._sources._lmdb import rebuild_lmdb
     envs = []
     n = rebuild_lmdb([("2001:db8::/32", [{}]), ("10.0.0.0/24", [{}])],
-                     tmp_path / "t.lmdb", envs.append)
+                     tmp_path / "t.lmdb", lambda e, d: envs.append(e))
     assert n == 1
     envs[0].close()
 
@@ -114,7 +114,7 @@ def test_rebuild_dual_family_list_form(tmp_path):
     n4, n6 = rebuild_dual_family(
         [("10.0.0.0/24", [{"v": 4}]), ("2001:db8::/32", [{"v": 6}])],
         tmp_path / "a.lmdb", tmp_path / "a.v6.lmdb",
-        reader_setter4=envs.append, reader_setter6=envs.append,
+        on_commit4=lambda e, d: envs.append(e), on_commit6=lambda e, d: envs.append(e),
         covered4=256, covered6=1)
     assert (n4, n6) == (1, 1)
     v4env, v6env = envs
@@ -134,7 +134,7 @@ def test_rebuild_dual_family_factory_form_streams(tmp_path):
         return iter([("192.0.2.0/24", [{}]), ("2001:db8::/64", [{}])])
     n4, n6 = rebuild_dual_family(
         factory, tmp_path / "b.lmdb", tmp_path / "b.v6.lmdb",
-        reader_setter4=envs.append, reader_setter6=envs.append)
+        on_commit4=lambda e, d: envs.append(e), on_commit6=lambda e, d: envs.append(e))
     assert (n4, n6) == (1, 1)
     assert len(made) == 2          # 调了两次,各自过滤
     for e in envs: e.close()
@@ -148,7 +148,7 @@ def test_rebuild_dual_family_progress_covers_v6(tmp_path):
     n4, n6 = rebuild_dual_family(
         [("10.0.0.0/24", [{}]), ("2001:db8::/32", [{}])],
         tmp_path / "p.lmdb", tmp_path / "p.v6.lmdb",
-        reader_setter4=envs.append, reader_setter6=envs.append,
+        on_commit4=lambda e, d: envs.append(e), on_commit6=lambda e, d: envs.append(e),
         progress=lambda done, total: events.append((done, total)))
     assert (n4, n6) == (1, 1)
     received = [d for d, _ in events]
@@ -167,7 +167,7 @@ def test_rebuild_dual_family_auto_covered_both_families(tmp_path):
         [("10.0.0.0/24", [{}]), ("1.2.3.4", [{}]),
          ("2001:db8::/32", [{}]), ("2a00::/32", [{}])],
         tmp_path / "d.lmdb", tmp_path / "d.v6.lmdb",
-        reader_setter4=envs.append, reader_setter6=envs.append,
+        on_commit4=lambda e, d: envs.append(e), on_commit6=lambda e, d: envs.append(e),
         covered4=Auto, covered6=Auto,
         covered_setter4=got4.append, covered_setter6=got6.append)
     assert (n4, n6) == (2, 2)
@@ -182,7 +182,7 @@ def test_rebuild_dual_family_empty_v6_writes_ptr(tmp_path):
     n4, n6 = rebuild_dual_family(
         [("10.0.0.0/24", [{}])],
         tmp_path / "c.lmdb", tmp_path / "c.v6.lmdb",
-        reader_setter4=envs.append, reader_setter6=envs.append)
+        on_commit4=lambda e, d: envs.append(e), on_commit6=lambda e, d: envs.append(e))
     assert (n4, n6) == (1, 0)
     assert read_ptr(tmp_path / "c.v6.lmdb") is not None   # Q3 不变量
     for e in envs: e.close()
@@ -205,7 +205,7 @@ def test_rebuild_dual_family_converged_family_skipped(tmp_path):
     envs = []
     rebuild_dual_family(
         [("10.0.0.0/24", [{}]), ("2001:db8::/32", [{}])],
-        v4, v6, reader_setter4=envs.append, reader_setter6=envs.append,
+        v4, v6, on_commit4=lambda e, d: envs.append(e), on_commit6=lambda e, d: envs.append(e),
         raw=raw)
     e4, e6 = envs
     for e in envs: e.close()
@@ -222,8 +222,8 @@ def test_rebuild_dual_family_converged_family_skipped(tmp_path):
     calls = []
     n4, n6 = rebuild_dual_family(
         factory, v4, v6,
-        reader_setter4=lambda e: calls.append(("r4", e)),
-        reader_setter6=lambda e: calls.append(("r6", e)),
+        on_commit4=lambda e, d: calls.append(("r4", e)),
+        on_commit6=lambda e, d: calls.append(("r6", e)),
         raw=raw)
     assert [c[0] for c in calls] == ["r6"]     # v4 reader 未动
     assert n4 == 1                             # 跳过族计数取 sidecar
@@ -241,8 +241,8 @@ def test_rebuild_dual_family_converged_family_skipped(tmp_path):
     made.clear()
     n4, n6 = rebuild_dual_family(
         factory, v4, v6,
-        reader_setter4=lambda e: calls.append(("r4", e)),
-        reader_setter6=lambda e: calls.append(("r6", e)),
+        on_commit4=lambda e, d: calls.append(("r4", e)),
+        on_commit6=lambda e, d: calls.append(("r6", e)),
         raw=raw)
     assert calls == []
     assert made == []
@@ -255,8 +255,8 @@ def test_rebuild_dual_family_converged_family_skipped(tmp_path):
     made.clear()
     n4, n6 = rebuild_dual_family(
         factory, v4, v6,
-        reader_setter4=lambda e: calls.append(("r4", e)),
-        reader_setter6=lambda e: calls.append(("r6", e)),
+        on_commit4=lambda e, d: calls.append(("r4", e)),
+        on_commit6=lambda e, d: calls.append(("r6", e)),
         raw=raw)
     assert [c[0] for c in calls] == ["r4", "r6"]
     assert made == [1, 1]                      # 两族各跑一遭 harvest
@@ -277,7 +277,7 @@ def test_rev_sidecar_stamp_and_drift_rebuilds(tmp_path):
     envs = []
     rebuild_dual_family(
         [("10.0.0.0/24", [{}]), ("2001:db8::/32", [{}])],
-        v4, v6, reader_setter4=envs.append, reader_setter6=envs.append,
+        v4, v6, on_commit4=lambda e, d: envs.append(e), on_commit6=lambda e, d: envs.append(e),
         raw=raw)
     for e in envs: e.close()
     assert rev_path(v4).read_text().strip() == str(HARVEST_REV)   # 两族均盖章
@@ -294,15 +294,15 @@ def test_rev_sidecar_stamp_and_drift_rebuilds(tmp_path):
 
     calls = []
     rebuild_dual_family(factory, v4, v6,
-                        reader_setter4=lambda e: calls.append(("r4", e)),
-                        reader_setter6=lambda e: calls.append(("r6", e)),
+                        on_commit4=lambda e, d: calls.append(("r4", e)),
+                        on_commit6=lambda e, d: calls.append(("r6", e)),
                         raw=raw)
     assert made == [] and calls == []         # 双收敛:双跳,零 harvest
 
     rev_path(v4).write_text(str(HARVEST_REV - 1))   # 仅 v4 代码代漂移
     rebuild_dual_family(factory, v4, v6,
-                        reader_setter4=lambda e: calls.append(("r4", e)),
-                        reader_setter6=lambda e: calls.append(("r6", e)),
+                        on_commit4=lambda e, d: calls.append(("r4", e)),
+                        on_commit6=lambda e, d: calls.append(("r6", e)),
                         raw=raw)
     assert made == [1]                        # 只跑了 v4 的 harvest
     assert [c[0] for c in calls] == ["r4"]    # 只有 v4 reader 换代
@@ -319,12 +319,12 @@ def test_rebuild_dual_family_v4_only_feed_zeroes_v6_phantom(tmp_path):
     from ipdb._sources._lmdb import (rebuild_dual_family, rebuild_lmdb,
                                      read_ptr, count_path)
     v4, v6 = tmp_path / "f.lmdb", tmp_path / "f.v6.lmdb"
-    rebuild_lmdb([("2001:db8::/32", [{}])], v6, lambda e: None, ip_version=6)
+    rebuild_lmdb([("2001:db8::/32", [{}])], v6, lambda e, d: None, ip_version=6)
     assert count_path(v6).read_text() == "1"      # 幻影:历史 v6 count=1
     envs = []
     n4, n6 = rebuild_dual_family(
         [("10.0.0.0/24", [{}])],                   # v4-only feed
-        v4, v6, reader_setter4=envs.append, reader_setter6=envs.append)
+        v4, v6, on_commit4=lambda e, d: envs.append(e), on_commit6=lambda e, d: envs.append(e))
     assert (n4, n6) == (1, 0)
     assert count_path(v6).read_text() == "0"      # 幻影归零
     assert read_ptr(v6) is not None               # ptr 前进,空 env 服役
@@ -349,7 +349,7 @@ def test_dual_family_streaming_v6_progress_uses_total_est(tmp_path):
 
     n4, n6 = rebuild_dual_family(
         records, tmp_path / "v4.lmdb", tmp_path / "v6.lmdb",
-        reader_setter4=lambda e: None, reader_setter6=lambda e: None,
+        on_commit4=lambda e, d: None, on_commit6=lambda e, d: None,
         progress=lambda done, total: events.append((done, total)),
         total_est=BATCH_SIZE + 3)
     # DQ-2:返回值 = 提交库键数,非流式行数。本 fixture 的 v6 记录全部
@@ -368,12 +368,12 @@ def test_rebuild_lmdb_zero_records_with_history_raises_keeps_ptr(tmp_path):
 
     base = tmp_path / "guard.lmdb"
     # 预置历史:一次正常 rebuild 建库 + count sidecar
-    rebuild_lmdb([("10.0.0.0/24", [{}])], base, lambda e: None)
+    rebuild_lmdb([("10.0.0.0/24", [{}])], base, lambda e, d: None)
     old_ptr = ptr_path(base).read_text().strip()
     assert count_path(base).read_text().strip() == "1"
 
     with pytest.raises(RuntimeError):
-        rebuild_lmdb([], base, lambda e: None)
+        rebuild_lmdb([], base, lambda e, d: None)
     # 提交未发生:ptr 仍指向旧 epoch,count sidecar 未被改写
     assert ptr_path(base).read_text().strip() == old_ptr
     assert count_path(base).read_text().strip() == "1"
@@ -382,7 +382,7 @@ def test_rebuild_lmdb_zero_records_with_history_raises_keeps_ptr(tmp_path):
 def test_rebuild_lmdb_zero_records_first_build_succeeds(tmp_path):
     """首建(无 count sidecar)零记录仍成功 — 全新源空 feed 不是错误。"""
     from ipdb._sources._lmdb import rebuild_lmdb, read_ptr
-    n = rebuild_lmdb([], tmp_path / "fresh.lmdb", lambda e: None)
+    n = rebuild_lmdb([], tmp_path / "fresh.lmdb", lambda e, d: None)
     assert n == 0
     assert read_ptr(tmp_path / "fresh.lmdb") is not None
 

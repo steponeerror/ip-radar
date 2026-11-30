@@ -151,11 +151,10 @@ class SourceBase:
     # 探测,错配一次查询就少查(漏报)或多查(白付探测)。收成一个二元组
     # 槽后,读侧一次解包、写侧一次赋值,「半对」在内存里不存在。
     # 兼容属性是给旧名字用的 transitional 面:setter 是读-改-写(读旧槽、
-    # 换一个分量、一次写回),产品代码里经它写的只有 rebuild 的 16 个
-    # setattr lambda(_source_base.py:233-236、firehol.py:225-228、
-    # ipinfo_lite rebuild、_lmdb.commit_dual_family);rebuild 三步舞
-    # (_lmdb.py 提交序 False → 新 env → 真值)经它落地每步都是完整一对,
-    # 中间态都是「False 只是慢不是错」。查询热路径不走属性——直接解包槽。
+    # 换一个分量、一次写回)。#646 起 rebuild 经必填回调 on_commit(env,
+    # disjoint) 一次交出一对值,产品代码里经 setter 写的个数是 0,只剩
+    # 测试在用;#645 删 setter、getter 留只读。查询热路径不走属性——
+    # 直接解包槽。
 
     def _set_reader4(self, env: object, disjoint: bool) -> None:
         """一次写 v4 槽:产品代码写这对值的唯一入口,不许在别处分两次写。
@@ -498,14 +497,25 @@ class IpListSource(SourceBase):
         cleaned, never the old evidence (旧实现 except 分支 unlink 会把刚
         顶掉旧文件的好证据一并删光). Empty/no-entries RuntimeError
         signals are preserved.
+
+        #497 第二张:传输步(download_file)包 ``with_retries``(全部
+        IpListSource 子类共用;判据/次数 3/退避 2s/4s/取消语义全用共
+        享件,不另写)——原先
+        网络类失败一次即抛,整个任务进失败退避。空体/零条目两个
+        RuntimeError 在重试层之外,不重试(内容判断不是传输失败)。
         """
         from ._download import download_file, atomic_write_bytes, redact_url
         self._data_dir.mkdir(parents=True, exist_ok=True)
         logger.info(f"Downloading {self.name}...")
         scratch = self._path.with_name(self._path.name + ".dl")
         try:
-            download_file(self.url, scratch, token=token,
-                          headers={"User-Agent": "ip-lookup-tool/1.0"})
+            # #497:只包传输这一步;重试日志 what 用源名(不带完整地址,
+            # 与 _http_get 的脱敏契约对齐——这里连 URL 都不进日志)。
+            with_retries(
+                lambda: download_file(
+                    self.url, scratch, token=token,
+                    headers={"User-Agent": "ip-lookup-tool/1.0"}),
+                what=self.name, token=token, log=logger)
             raw = scratch.read_bytes()
             if not raw.strip():
                 raise RuntimeError(f"Empty response from {redact_url(self.url)}")

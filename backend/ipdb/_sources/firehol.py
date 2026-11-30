@@ -222,10 +222,7 @@ class FireholBlocklistSource(IpListSource):
 
         n4, n6 = rebuild_dual_family(
             _factory, self._lmdb_base, self._lmdb6_base,
-            reader_setter4=lambda e: setattr(self, "_reader", e),
-            reader_setter6=lambda e: setattr(self, "_reader6", e),
-            flag_setter4=lambda v: setattr(self, "_disjoint", v),
-            flag_setter6=lambda v: setattr(self, "_disjoint6", v),
+            on_commit4=self._set_reader4, on_commit6=self._set_reader6,
             covered4=Auto, covered6=Auto,
             covered_setter4=lambda v: setattr(self, "_covered_ips", v),
             covered_setter6=lambda v: setattr(self, "_covered_v6_nets", v),
