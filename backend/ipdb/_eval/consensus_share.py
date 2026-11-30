@@ -96,7 +96,10 @@ def _pair_sets(pairs_by_src: dict) -> dict[str, set]:
 def merge_groups(sources) -> dict[str, str]:
     """{源: 组名}:声明边并查集。两条边:两源 config.LINEAGE_CLUSTERS
     同簇(值相同且非 None);events.same_republish_chain 为真(转载链,
-    函数自带传递闭包)。所有源两两查一遍(44 源 946 对,很小)。
+    沿声明边有向可达,#662 起)。所有源两两查一遍(44 源 946 对,很小)。
+    并簇 OR 并链走同一个并查集,跨关系传递是有意的:链成员经转载者
+    并入整个家族簇,方向是少算(宁可少计印证)。#662 起 spamhaus 链并入
+    聚合器家族组即此结果(tests/eval/test_eval_consensus_share.py 钉)。
     组名 = "grp:" + 组内按字母序第一个源名。判式不抄,只 import
     (events.py:80-83 同律:抄一份漂移一份)。"""
     names = sorted(set(sources))

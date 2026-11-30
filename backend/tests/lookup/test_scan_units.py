@@ -207,8 +207,8 @@ def scan_env(tmp_path, monkeypatch):
     oracle = {ip: _registry.lookup(ip, asof=ASOF).to_dict() for ip in ORACLE_IPS}
     # 关读句柄(引用计数即关 env),扫描器才能开同路径句柄
     for s in insts:
-        s._reader = None
-        s._reader6 = None
+        s._set_reader4(None, False)
+        s._set_reader6(None, False)
     yield {"insts": insts, "by_name": by_name, "oracle": oracle,
            "proto": proto, "categories": categories}
 
@@ -330,8 +330,8 @@ def test_disabled_and_private_sources_not_read(scan_env, monkeypatch):
     expected = _registry.lookup("3.3.3.4", asof=ASOF).to_dict()
     assert "firehol" not in orjson.dumps(expected).decode()
     for s in scan_env["insts"]:
-        s._reader = None
-        s._reader6 = None
+        s._set_reader4(None, False)
+        s._set_reader6(None, False)
     with open_unit_scanner(asof=ASOF) as sc:
         units = _collect(sc)
     assert orjson.dumps(units["3.3.3.4"].result.to_dict()) == \
@@ -495,8 +495,8 @@ def test_unaligned_range_in_nested_lib(scan_env, monkeypatch):
     want_text = orjson.dumps(want).decode()     # 前提:查询接口自己取到了
     assert '"spamhaus"' in want_text and '"binarydefense"' in want_text
     for s in insts:
-        s._reader = None
-        s._reader6 = None
+        s._set_reader4(None, False)
+        s._set_reader6(None, False)
     with open_unit_scanner(sources=insts, asof=ASOF) as sc:
         units = _collect(sc)
         stats = dict(sc.stats)
@@ -550,8 +550,8 @@ def test_equiv_check_tool_on_fixture(scan_env, monkeypatch, capsys, tmp_path):
     assert mod.main(["compare", "--asof", str(ASOF),
                      "--sample", out]) == 2          # 样本的纪元号对不上
     for s in scan_env["insts"]:
-        s._reader = None
-        s._reader6 = None
+        s._set_reader4(None, False)
+        s._set_reader6(None, False)
 
 
 def test_keyset_snapshot_tool_on_fixture(scan_env, monkeypatch, tmp_path):
@@ -679,8 +679,8 @@ def test_keyset_snapshot_tool_on_fixture(scan_env, monkeypatch, tmp_path):
     meta3 = load_meta(out3 / run_dir.name)
     assert 0 < sum(meta3["counts"].values()) < 26
     for s in insts:
-        s._reader = None
-        s._reader6 = None
+        s._set_reader4(None, False)
+        s._set_reader6(None, False)
 
 
 def _swap_sources(scan_env, monkeypatch, extra):
@@ -712,8 +712,8 @@ def test_payload_level_classification_source_is_read(scan_env, monkeypatch):
     want_text = orjson.dumps(want).decode()     # 前提:查询接口自己取到了
     assert '"cloudzy"' in want_text
     for s in insts:
-        s._reader = None
-        s._reader6 = None
+        s._set_reader4(None, False)
+        s._set_reader6(None, False)
     with open_unit_scanner(sources=insts, asof=ASOF) as sc:
         units = _collect(sc)
     assert orjson.dumps(units["1.0.2.130"].result.to_dict()) == \
@@ -829,8 +829,8 @@ def scan_env_new_format(tmp_path):
     oracle = {ip: _registry.lookup(ip, asof=ASOF).to_dict()
               for ip in ("1.0.0.0", "1.0.0.99", "2a00:1450::")}
     for s in insts:
-        s._reader = None
-        s._reader6 = None
+        s._set_reader4(None, False)
+        s._set_reader6(None, False)
     yield {"insts": insts, "by_name": by_name, "oracle": oracle}
 
 
@@ -877,8 +877,8 @@ def test_new_format_same_start_same_length_last_write_wins(tmp_path):
     _registry.install_sources([inst])
     inst.load()
     oracle = _registry.lookup("1.0.0.5", asof=ASOF).to_dict()
-    inst._reader = None
-    inst._reader6 = None
+    inst._set_reader4(None, False)
+    inst._set_reader6(None, False)
     with open_unit_scanner(sources=[inst], asof=ASOF) as sc:
         units = _collect(sc)
     assert orjson.dumps(units["1.0.0.5"].result.to_dict()) == \

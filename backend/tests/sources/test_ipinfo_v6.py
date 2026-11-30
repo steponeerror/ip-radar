@@ -52,7 +52,8 @@ def test_ipinfo_v6_load_reads_sidecars(tmp_path):
     (tmp_path / "ipinfo_lite.csv").write_text(CSV)
     src.rebuild()
     src._reader.close(); src._reader6.close()
-    src._reader = src._reader6 = None
+    src._set_reader4(None, False)
+    src._set_reader6(None, False)
     src._count = src._count6 = src._covered_ips = src._covered_v6_nets = 0
     n = src.load()
     assert n == 1
