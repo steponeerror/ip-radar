@@ -3,7 +3,8 @@
 跑法(工作树根,主检出 backend venv 解释器):
     cd .worktrees/arch4-682 && <venv-python> -m pytest -q scripts/test_epoch_diff.py
 
-钉什么(每条想清楚在什么变异下会红,工单 #682 变异表 M1–M4):
+钉什么(每条想清楚在什么变异下会红,工单 #682 变异表 M1–M4 + 评审返工
+追加 M5):
 - M1「解引用改成直接比 ref_id」红在 test_interned_vs_interned_same:
   两份字典化库用不同插入顺序建,同批 payload 的 ref_id 编号必然不同,
   比证据不比编号才能 SAME;
@@ -13,10 +14,20 @@
 - M3「并走遇 only_A 直接 break」红在 test_extra_key_counts_only_a:
   only_A 键夹在中间(不是末键),break 后剩余键不再比对,
   json 计数(a_keys/b_keys)断言红;
-- M4「布局探测只认 NotFoundError」红在 test_layout_probe_real_libs:
-  真内联库只读 env 上 open_db(b"payloads") 抛的是 lmdb.ReadonlyError
-  (py-lmdb 2.3.0 实测,mdb_dbi_open: Permission denied),只认
-  NotFoundError 探测直接炸。
+- M4「布局探测改回 create=True 且只认 NotFoundError」红在
+  test_layout_probe_real_libs:真内联库只读 env 上 create=True 的
+  open_db(b"payloads") 抛 lmdb.ReadonlyError(py-lmdb 2.3.0 实测,
+  mdb_dbi_open: Permission denied),只认 NotFoundError 探测直接炸
+  (现行代码 create=False 只抛 NotFoundError;三元组 _NO_NAMED_DB 留
+  旧版/平台差异的保险);
+- M5(评审返工必改 2 的变异自证)「字典化分支改成只比 end 不比
+  evidence(_resolve interned 分支 return int(end), None)」红在
+  test_interned_value_diff_counts 与 test_mixed_layout_value_diff、
+  test_mixed_layouts_same_both_directions;test_interned_vs_interned_same
+  不红(两侧 end 相等即 SAME,与变异后的行为一致);
+- 错误码:「目录不存在 / 两侧同目录」红在 test_error_exit_2
+  (compare_family 未包 lmdb.Error/OSError 或缺 realpath 守卫时
+  traceback / 退 0)。
 
 库的建法照 backend/tests/sources/test_covered_ips.py 的 _make_tiny:
 最小 Source 子类 + rebuild()(内经 commit_dual_family);类属性
@@ -170,6 +181,40 @@ def test_inline_value_diff_counts(tmp_path):
     assert payload["v4"]["only_a"] == 0 and payload["v4"]["only_b"] == 0
 
 
+def test_interned_value_diff_counts(tmp_path):
+    """字典化对字典化、同插入顺序、改一个值 → value_diff=1、退出码 1。
+    评审返工必改 2:字典化解引用后「不相等」这条路(epoch_diff.py 的
+    _resolve 比对分支)此前没有测试走到。变异 M5(字典化分支改成
+    return int(end), None)红在此。"""
+    changed = [("1.2.3.0/24", _ev("first")), ("5.6.7.8/32", _ev("dup")),
+               ("5.6.7.8/32", _ev("dup")), ("9.9.9.0/24", _ev("CHANGED")),
+               ("2001:db8::/48", _ev("six"))]
+    a = _build(tmp_path, "a", BASE_RECORDS, intern=True)
+    b = _build(tmp_path, "b", changed, intern=True)
+    rc, payload = _run(tmp_path, ["--v4", str(a), str(b), "--json", ""])
+    assert rc == 1
+    assert payload["v4"]["value_diff"] == 1
+    assert payload["v4"]["only_a"] == 0 and payload["v4"]["only_b"] == 0
+    assert payload["v4"]["layout_a"] == "interned"
+    assert payload["v4"]["layout_b"] == "interned"
+
+
+def test_mixed_layout_value_diff(tmp_path):
+    """字典化对内联、值不同 → 解引用后 (end, evidence) 不等,
+    value_diff=1、退出码 1(变异 M5 同样红在此)。"""
+    changed = [("1.2.3.0/24", _ev("first")), ("5.6.7.8/32", _ev("dup")),
+               ("5.6.7.8/32", _ev("dup")), ("9.9.9.0/24", _ev("CHANGED")),
+               ("2001:db8::/48", _ev("six"))]
+    a = _build(tmp_path, "a", BASE_RECORDS, intern=True)
+    b = _build(tmp_path, "b", changed, intern=False)
+    rc, payload = _run(tmp_path, ["--v4", str(a), str(b), "--json", ""])
+    assert rc == 1
+    assert payload["v4"]["value_diff"] == 1
+    assert payload["v4"]["only_a"] == 0 and payload["v4"]["only_b"] == 0
+    assert payload["v4"]["layout_a"] == "interned"
+    assert payload["v4"]["layout_b"] == "inline"
+
+
 def test_missing_key_counts_only_b(tmp_path):
     """A 少一个键 → only_B=1、退出码 1(缺席键夹在中间,不以末键收尾)。"""
     fewer = [r for r in BASE_RECORDS if r[0] != "5.6.7.8/32"]
@@ -200,23 +245,33 @@ def test_extra_key_counts_only_a(tmp_path):
 
 
 def test_layout_probe_real_libs(tmp_path):
-    """真库探测:内联库(无 payloads 命名库)→ inline,字典化库 → interned。
-    变异 M4(探测只认 NotFoundError)红在此:py-lmdb 2.3.0 只读 env 上
-    抛 lmdb.ReadonlyError,只认 NotFoundError 探测直接炸。"""
+    """真库探测:内联库(无 payloads 命名库)→ (inline, None),字典化库 →
+    (interned, 句柄)。变异 M4(探测改回 create=True 且只认
+    NotFoundError)红在此:py-lmdb 2.3.0 只读 env 上 create=True 抛
+    lmdb.ReadonlyError,只认 NotFoundError 探测直接炸。"""
     inline = _build(tmp_path, "inl", BASE_RECORDS, intern=False)
     interned = _build(tmp_path, "int", BASE_RECORDS, intern=True)
     env = lmdb.open(str(inline), readonly=True, lock=False, subdir=True,
                     max_dbs=8)
     try:
-        assert ed.detect_layout(env) == "inline"
+        assert ed.detect_layout(env) == ("inline", None)
     finally:
         env.close()
     env = lmdb.open(str(interned), readonly=True, lock=False, subdir=True,
                     max_dbs=8)
     try:
-        assert ed.detect_layout(env) == "interned"
+        lay, pay = ed.detect_layout(env)
+        assert lay == "interned" and pay is not None
     finally:
         env.close()
+
+
+def test_error_exit_2(tmp_path):
+    """错误码 2(评审返工建议改 1):目录不存在 → lmdb.Error/OSError 被包住
+    退 2,不 traceback;两侧同一目录(realpath 相等)→ 拒绝假 SAME 退 2。"""
+    a = _build(tmp_path, "a", BASE_RECORDS, intern=False)
+    assert ed.main(["--v4", str(tmp_path / "nope"), str(a)]) == 2
+    assert ed.main(["--v4", str(a), str(a)]) == 2
 
 
 # ── --json 与端到端 ────────────────────────────────────────────────────
@@ -239,12 +294,15 @@ def test_json_output_parseable_and_complete(tmp_path):
                     "--v6", str(a6), str(b6),
                     "--json", str(out)]) == 0
     payload = json.loads(out.read_text(encoding="utf-8"))
+    assert payload["same"] is True
     for fam in ("v4", "v6"):
         for field in ("a_keys", "b_keys", "only_a", "only_b", "value_diff",
-                      "layout_a", "layout_b", "same", "diffs"):
+                      "layout_a", "layout_b", "same", "diffs",
+                      "key_width_a", "key_width_b", "desc_a", "desc_b"):
             assert field in payload[fam], (fam, field)
         assert payload[fam]["same"] is True
         assert payload[fam]["layout_a"] == "inline"
+        assert payload[fam]["key_width_a"] == payload[fam]["key_width_b"]
     assert (payload["v4"]["a_keys"], payload["v4"]["b_keys"]) == (3, 3)
     assert (payload["v6"]["a_keys"], payload["v6"]["b_keys"]) == (1, 1)
 
