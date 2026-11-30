@@ -92,6 +92,9 @@ class _BareOwner:
 
     def __init__(self, data_dir: Path):
         self._path = data_dir / self.filename
+        # #675:commit_dual_family 读 owner._data_files 当目录型清单钩子;
+        # 单文件源返回 [_path] 被普通文件分支忽略(与 SourceBase 缺省同口径)
+        self._data_files = lambda: [self._path]
         self._lmdb_base = data_dir / f"{self.filename}.lmdb"
         self._lmdb6_base = data_dir / f"{self.filename}.lmdb6"
         self._count = 0
