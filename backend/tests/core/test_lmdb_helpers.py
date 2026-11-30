@@ -6,6 +6,7 @@ import orjson
 import pytest
 
 from ipdb._sources._lmdb import encode_key, encode_value, decode_value, lookup, rebuild_lmdb, PAYLOADS_NAME
+from ipdb._sources._lmdb import BatchedWriteMode  # #658 PR3b 新写法的映射满/稠密钉
 
 
 # ── ptr/epoch helpers ──────────────────────────────────────────
@@ -282,6 +283,41 @@ def test_ref_ids_dense_after_map_growth_retry(tmp_path):
                 continue
             _, ref = orjson.loads(v)
             assert isinstance(ref, int) and ref in ref_ids
+    env.close()
+
+
+def test_batched_grows_map_on_full(tmp_path):
+    """#658 PR3b:新写法(BatchedWriteMode)下映射满 → 扩映射 → 重试同批
+    → 键数正确。同 test_rebuild_grows_map_on_full 夹具,换 write_mode。
+    MapFullError 必须照常抛(不被追加回退吞掉)才能走到这条扩映射路。"""
+    base = tmp_path / BASE
+    rows = [(f"10.{i // 256}.{i % 256}.0/24", {"i": i}) for i in range(2000)]
+    n = rebuild_lmdb(rows, base, lambda e, d: None, map_size=64 * 1024,
+                     write_mode=BatchedWriteMode(), records_sorted=True)
+    assert n == 2000
+
+
+def test_batched_ref_ids_dense_after_map_growth_retry(tmp_path):
+    """#658 PR3b:PR3a 的稠密钉(ref_id 不跳号)在新写法下也要绿。
+
+    同 test_ref_ids_dense_after_map_growth_retry 夹具(64KB 图、字典化
+    缺省、2000 行足以触发扩映射),换 BatchedWriteMode + 有序声明:
+    put_batch 抽 MapFullError 时事务回滚、next_id 回到批前值,重试同批
+    从头再分。断言 payloads 命名库键集合恰为 1..n。不 patch 私名。"""
+    base = tmp_path / BASE
+    rows = [(f"10.{i // 256}.{i % 256}.0/24", {"i": i}) for i in range(2000)]
+    envs = []
+    n = rebuild_lmdb(rows, base, lambda e, d: envs.append(e),
+                     map_size=64 * 1024,
+                     write_mode=BatchedWriteMode(), records_sorted=True)
+    assert n == 2000
+    env = envs[0]
+    pay = env.open_db(PAYLOADS_NAME)
+    ref_ids = set()
+    with env.begin() as txn:
+        for k, _ in txn.cursor(pay):
+            ref_ids.add(int.from_bytes(k, "big"))
+    assert ref_ids == set(range(1, n + 1))   # 2000 个不同载荷,稠密 1..2000
     env.close()
 
 

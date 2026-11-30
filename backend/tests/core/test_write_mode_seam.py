@@ -47,7 +47,8 @@ def test_write_mode_adapter_drives_writes(tmp_path, monkeypatch):
             env = lmdb.open(str(staging), map_size=map_size, subdir=True)
             return env, None, None
 
-        def put_batch(self, txn, batch, pidx_db, pay_db, next_id):
+        def put_batch(self, txn, batch, pidx_db, pay_db, next_id, *,
+                      sorted_input=False):
             self.batch_sizes.append(len(batch))
             self.rows += len(batch)
             return next_id
@@ -178,3 +179,200 @@ def test_commit_dual_family_calls_pass_no_owner_attributes():
                 if kw.arg in ("intern_payloads", "stage"):
                     offences.append(f"{rel}:{node.lineno} {kw.arg}=…")
     assert not offences, offences
+
+
+# ── BatchedWriteMode(#658 PR3b):两个实现 × 同一组契约 ──────────────
+
+
+def _stage_collector(names: list):
+    return names.append
+
+
+def _compare_epochs(dir_a: Path, dir_b: Path, base_name: str) -> None:
+    """两个纪元目录对:键集合相同、每个键的值字节相同、五个旁表逐字节
+    相同、ptr 相同(同编号纪元)。键值比较经公开口 open_env_read 游标。"""
+    from ipdb._sources._lmdb import (env_dir, open_env_read, ptr_path,
+                                     read_ptr, PAYLOADS_NAME)
+    pa, pb = ptr_path(dir_a / base_name), ptr_path(dir_b / base_name)
+    assert read_ptr(dir_a / base_name) == read_ptr(dir_b / base_name)
+    ea, eb = env_dir(dir_a / base_name, int(pa.read_text())), \
+        env_dir(dir_b / base_name, int(pb.read_text()))
+    env_a, env_b = open_env_read(ea), open_env_read(eb)
+    try:
+        cur_a, cur_b = env_a.begin().cursor(), env_b.begin().cursor()
+        ka, va = cur_a.first(), cur_b.first()
+        keys_a = []
+        while ka:
+            if cur_a.key() != PAYLOADS_NAME:  # 描述符键 = LMDB 内部几何,非数据,跳过
+                keys_a.append((cur_a.key(), cur_a.value()))
+            ka = cur_a.next()
+        keys_b = []
+        kb = True
+        while kb:
+            if cur_b.key() != PAYLOADS_NAME:
+                keys_b.append((cur_b.key(), cur_b.value()))
+            kb = cur_b.next()
+        assert keys_a == keys_b   # 键集合相同且顺序一致,值字节相同
+    finally:
+        env_a.close()
+        env_b.close()
+    for suffix in (".count", ".cov", ".disjoint", ".rev", ".plens"):
+        fa = dir_a / (base_name + suffix)
+        fb = dir_b / (base_name + suffix)
+        assert fa.read_bytes() == fb.read_bytes(), suffix
+    # 无 .cmp 残留、无 staging 残留
+    assert not list(dir_a.glob(base_name + ".*.cmp"))
+    assert not list(dir_a.glob(base_name + ".*.new.*"))
+
+
+_CONTRACT_RECORDS = [
+    ("1.0.0.0/24", {"v": 1, "c": "AU"}),
+    ("1.0.1.0/24", {"v": 2, "c": "US"}),
+    ("2.2.2.0/24", {"v": 3}),
+    ("9.9.9.0/24", {"v": 3}),      # 同载荷:字典化侧应去重成同一 ref_id
+]
+
+
+def test_batched_and_legacy_same_contract(tmp_path, caplog):
+    """同一记录集,LegacyWriteMode 与 BatchedWriteMode 各建一个纪元:键
+    集合相同、值字节相同、五旁表(.count/.cov/.plens/.disjoint/.rev)
+    逐字节相同;batched 目录无 .cmp 残留、提交段心跳只有 rename 没有
+    compact、staging 文件未压实也未被 map 预分配(data.mdb < map_size)。
+    内联与字典化两式都盖。"""
+    import logging
+    from ipdb._sources._lmdb import (
+        BatchedWriteMode, LegacyWriteMode, rebuild_lmdb,
+    )
+
+    def _build(root: Path, mode, intern: bool, map_size: int):
+        from ipdb._sources._lmdb import Auto
+        stages: list = []
+        caplog.clear()
+        with caplog.at_level(logging.INFO, logger="ipdb._sources._lmdb"):
+            n = rebuild_lmdb(
+                _CONTRACT_RECORDS, root / "x.lmdb",
+                lambda e, d: None, covered=Auto,
+                map_size=map_size, intern_payloads=intern,
+                write_mode=mode, records_sorted=True,
+                stage=_stage_collector(stages))
+        return n, stages
+
+    for intern in (False, True):
+        la, lb = tmp_path / f"legacy{intern}", tmp_path / f"batched{intern}"
+        la.mkdir()
+        lb.mkdir()
+        n, stages_l = _build(la, LegacyWriteMode(), intern, 2 ** 20)
+        mode = BatchedWriteMode()
+        n_b, stages_b = _build(lb, mode, intern, 2 ** 20)
+        assert n == n_b == 4
+        _compare_epochs(la, lb, "x.lmdb")
+        assert "compact" not in stages_b            # seal 不压实(M4)
+        assert "rename" in stages_b
+        assert not list(lb.glob("x.lmdb.*.cmp"))    # 不创建 .cmp
+        data_mdb = lb / "x.lmdb.1" / "data.mdb"
+        assert data_mdb.stat().st_size < 2 ** 20    # 未按 map 预分配(M3)
+        assert "append_fallback=" in caplog.text    # batched seal 日志行在场
+
+
+def test_batched_append_fallback_keeps_unsorted_rows(tmp_path):
+    """乱序输入(含同键重复)在声明有序时逐行退回普通写,两键都在、
+    回退计数落实例;MapFullError 不在此路(只接 KeyExistsError/False,
+    见 test_batched_mapfull_not_swallowed)。变异 M1(回退删掉)红。"""
+    from ipdb._sources._lmdb import BatchedWriteMode, open_env_read, \
+        rebuild_lmdb
+    recs = [("10.2.0.0/24", {"v": 2}),      # 先大后小:追加被拒 → 退普通写
+            ("10.1.0.0/24", {"v": 1}),
+            ("10.1.0.0/24", {"v": 1})]      # 同键重复:再退一次(覆盖)
+    mode = BatchedWriteMode()
+    envs = []
+    n = rebuild_lmdb(recs, tmp_path / "t.lmdb",
+                     lambda e, d: envs.append(e),
+                     write_mode=mode, records_sorted=True,
+                     intern_payloads=False, map_size=2 ** 20)
+    assert n == 2                            # 两键,重复行归并
+    assert mode.append_fallbacks == 2        # 10.1 首写 + 重复覆盖,各退一次
+    env = open_env_read(tmp_path / "t.lmdb.1")
+    try:
+        keys = []
+        with env.begin() as txn:
+            cur = txn.cursor()
+            ok = cur.first()
+            while ok:
+                keys.append(cur.key())
+                ok = cur.next()
+        assert len(keys) == 2
+    finally:
+        env.close()
+
+
+class _AppendMapFullTxn:
+    """put(append=True) 抛 MapFullError、普通 put 成功的假事务:钉住
+    「只接 KeyExistsError,False 退回;MapFullError 必须原样抛出」。
+    变异 M2(改成 except lmdb.Error)会把 MapFullError 吞成回退写,
+    本用例红(服务器原型崩 MDB_BAD_TXN 的教训,README-pr3b-proto.md)。"""
+
+    def put(self, k, v, append=False, db=None):
+        if append:
+            raise lmdb.MapFullError("map full on append")
+        return True
+
+    def get(self, k, db=None):
+        return None
+
+
+def test_batched_mapfull_not_swallowed():
+    """映射满必须从 put_batch 原样抛给 _flush(事务中止 → 扩映射 → 重试),
+    不许被回退分支吞掉。"""
+    from ipdb._sources._lmdb import BatchedWriteMode
+    mode = BatchedWriteMode()
+    batch = [(b"\x01", 10, b"e")]
+    with pytest.raises(lmdb.MapFullError):
+        mode.put_batch(_AppendMapFullTxn(), batch, None, None, 1,
+                       sorted_input=True)
+
+
+def test_rebuild_lmdb_body_free_of_write_mode_details():
+    """AST 守卫(#658 PR3b):rebuild_lmdb 函数体内(文档串除外)不得
+    出现 writemap / append=True / compact —— 写法细节全在两个实现里,
+    接缝本身保持写法无关。"""
+    import ipdb._sources._lmdb as _lmdb_mod
+    src = Path(inspect.getfile(_lmdb_mod)).read_text()
+    tree = ast.parse(src)
+    fn = next(n for n in ast.walk(tree)
+              if isinstance(n, ast.FunctionDef) and n.name == "rebuild_lmdb")
+    body = fn.body
+    if (body and isinstance(body[0], ast.Expr)
+            and isinstance(body[0].value, ast.Constant)):
+        body = body[1:]                      # 剥文档串
+    offences = []
+    for node in ast.walk(ast.Module(body=body, type_ignores=[])):
+        if isinstance(node, ast.keyword) and node.arg in (
+                "writemap", "append", "compact"):
+            offences.append(f"keyword {node.arg}= line {node.value.lineno}")
+        name = getattr(node, "id", None) or getattr(node, "attr", None)
+        if isinstance(name, str) and ("writemap" in name or "compact" in name):
+            offences.append(f"name {name} line {getattr(node, 'lineno', '?')}")
+    assert not offences, offences
+
+
+def test_selection_switch_via_greensnow(tmp_path, caplog):
+    """选择开关生效(#658 PR3b):greensnow 属性翻 batched(经子类声明,
+    原类不动)重建 → 走 BatchedWriteMode(seal 日志 append_fallback= 在场、
+    提交段无 compact 段),产物可查询。变异 M6(commit_dual_family 恒选
+    legacy)红。"""
+    import logging
+    from ipdb._sources.greensnow import GreensnowSource
+
+    class _BatchedGreensnow(GreensnowSource):
+        rebuild_write_mode = "batched"       # 临时翻属性,原类不动
+
+    (tmp_path / "greensnow.txt").write_text("1.2.3.4\n5.6.7.8\n# c\n")
+    s = _BatchedGreensnow(tmp_path)
+    caplog.clear()
+    with caplog.at_level(logging.INFO, logger="ipdb._sources._lmdb"):
+        n = s.rebuild()
+    assert n == 2
+    assert s.query("1.2.3.4")
+    assert "append_fallback=" in caplog.text
+    assert not list(tmp_path.glob("greensnow.txt.lmdb.*.cmp"))
+    s._reader.close()

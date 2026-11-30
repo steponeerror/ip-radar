@@ -50,7 +50,7 @@ import stat
 import threading
 import weakref
 from pathlib import Path
-from typing import Any, Callable, Iterator
+from typing import Any, Callable, Iterator, Protocol
 
 import lmdb
 import orjson
@@ -852,6 +852,29 @@ def _write_staged(path: Path, text: str) -> Path:
 Auto = object()  # covered=Auto 哨兵:写库循环内统计覆盖数(见 rebuild_lmdb docstring)
 
 
+class WriteMode(Protocol):
+    """写法接缝的显式接口(#658 PR3b):两个实现(LegacyWriteMode /
+    BatchedWriteMode)= 真接缝,接口面必须显式(评审 PR3a 记一笔第 3 条)。
+    六个方法签名 = LegacyWriteMode 原样;put_batch 的 keyword-only
+    sorted_input 由 rebuild_lmdb 传(rebuild_lmdb 的 records_sorted 参数,
+    #658 PR3b),声明输入有序的源(BatchedWriteMode)据此走追加写。
+    """
+
+    def open(self, staging: Path, map_size: int,
+             intern_payloads: bool) -> tuple: ...
+
+    def put_batch(self, txn, batch, pidx_db, pay_db, next_id: int, *,
+                  sorted_input: bool = False) -> int: ...
+
+    def sync(self, env) -> None: ...
+
+    def count_keys(self, env, intern_payloads: bool) -> int: ...
+
+    def seal(self, staging: Path, target: Path, stage) -> None: ...
+
+    def abort(self, env, staging: Path) -> None: ...
+
+
 class LegacyWriteMode:
     """「怎么写一个纪元」的六步收在一处(#658 PR3a 抽接缝)。
 
@@ -881,8 +904,14 @@ class LegacyWriteMode:
             pay_db = env.open_db(PAYLOADS_NAME)   # 值字典 ref_id→payload(随主库提交)
         return env, pidx_db, pay_db
 
-    def put_batch(self, txn, batch, pidx_db, pay_db, next_id: int) -> int:
-        """写完一批,返回 ref_id 分配器新值(字典化分支会推进)。"""
+    def put_batch(self, txn, batch, pidx_db, pay_db, next_id: int, *,
+                  sorted_input: bool = False) -> int:
+        """写完一批,返回 ref_id 分配器新值(字典化分支会推进)。
+
+        sorted_input(#658 PR3b):调用方声明输入按键有序。本写法是
+        writemap 随机插入,对键序不敏感,忽略该声明——参数只为与
+        WriteMode 协议(两个实现经同一接缝可换)签名对齐。
+        """
         # 分支条件 pidx_db 非 None ⇔ intern_payloads(由 open 两个命名库
         # 同开同 None 保证),与搬出前的闭包变量同判。
         if pidx_db is not None:
@@ -959,6 +988,117 @@ class LegacyWriteMode:
             logger.warning("rebuild %s: compact copy failed, fell back to plain "
                            "rename: %s", base_name, compact_err,
                            exc_info=compact_err)  # 带栈,只文本不知错在哪行(返工建议 7)
+
+    def abort(self, env, staging: Path) -> None:
+        """弃提交善后:关 env、删 staging(旧 epoch/ptr 原样)。"""
+        env.close()
+        shutil.rmtree(staging, ignore_errors=True)
+
+
+class BatchedWriteMode:
+    """第二种写法(#658 PR3b):小批量提交、不预映射、有序输入走追加、
+    不压实。经 WriteMode 接缝与 LegacyWriteMode 可互换,先只在 ipinfo_lite
+    打开(翻缺省 PR3b' 另开票)。
+
+    出发点(服务器原型读数 README-pr3b-proto.md,2026-11-30/12-01,
+    新机 203.88.116.84):不用 writemap + 有序追加 + 不压实,ipinfo_lite
+    两腿 319 秒建完、RSS 峰值 anon 170MB + file 13MB(现行写法本机峰值
+    844MB,多为 writemap 文件页)、产物 299.9/634.6MB 不比压实后大
+    (316.3/677.7MB——no-writemap 下 staging 文件本就 ≈ 数据量,压实
+    拷贝按页对齐重写反而变大)、接口看护最慢 78ms。
+
+    与 LegacyWriteMode 的四处差别:
+    ① open:writemap=False,文件按实际写入增长(不预分配);map_async
+       在非 writemap 下无效,不带。构建期仍免刷盘(sync=False,
+       metasync=False):耐久性由提交段 sync(True) 一次保证,与现行
+       相同的理由(见 LegacyWriteMode.open 注释,勿"修复"回默认刷盘)。
+    ② put_batch:输入声明有序(records_sorted)时主库每行先试
+       put(append=True);键 ≤ 末键时 py-lmdb 2.3.0 返回 False 且什么都不
+       写(开发机实测 2026-12-01;/tmp/arch4/658x/append_fallback.py 与
+       设计稿 §0 第 6 条同口径),退回普通 put——同一事务内安全,之后
+       再追加更大的键照常成功。部分绑定/旧版抛 lmdb.KeyExistsError,
+       一并接。**只接 KeyExistsError / False 返回**;MapFullError 必须
+       照常抛给 rebuild_lmdb._flush 走「事务随 with 块中止 → 扩映射 →
+       整批重试」——在事务内吞掉继续写会崩 MDB_BAD_TXN(服务器原型
+       教训,README-pr3b-proto.md 末段)。字典化分支 pidx/payloads 保持
+       普通 put(反查树天然乱序),主库按有序与否决定追加。
+    ③ seal:不压实,直接 rename(staging 文件本就 ≈ 真实数据量,
+       no-writemap 下压实只增不减,见上);stage("rename") 心跳照旧,
+       不创建 .cmp。回退次数(append_fallback)落一行日志,进 PR 报数。
+    ④ count_keys/sync/abort:与 LegacyWriteMode 同(继承语义,代码
+       各自独立,便于两实现各自演进互不牵连)。
+    """
+
+    def __init__(self) -> None:
+        # 有序声明输入下追加被拒(键 ≤ 末键)退回普通写的次数;每次
+        # rebuild 新建实例(commit_dual_family),计数不跨纪元污染。
+        self.append_fallbacks = 0
+
+    def open(self, staging: Path, map_size: int,
+             intern_payloads: bool) -> tuple:
+        env = lmdb.open(str(staging), map_size=map_size, writemap=False,
+                        subdir=True, sync=False, metasync=False,
+                        max_dbs=3)
+        # 与 LegacyWriteMode.open 同判:不字典化时两个命名库一个都不能
+        # open_db(描述符键会污染 entries/对拍/逐键扫描)。
+        pidx_db = pay_db = None
+        if intern_payloads:
+            pidx_db = env.open_db(PIDX_NAME)      # 写侧反查 payload→ref_id(提交前 drop)
+            pay_db = env.open_db(PAYLOADS_NAME)   # 值字典 ref_id→payload(随主库提交)
+        return env, pidx_db, pay_db
+
+    def _put_main(self, txn, k: bytes, val: bytes,
+                  sorted_input: bool) -> None:
+        # 主库一行:有序声明走追加,被拒退普通写;无声明直接普通写。
+        if not sorted_input:
+            txn.put(k, val)
+            return
+        appended = txn.put(k, val, append=True)
+        if not appended:                     # 键 ≤ 末键(False / KeyExistsError,见类 docstring ②)
+            self.append_fallbacks += 1
+            txn.put(k, val)
+
+    def put_batch(self, txn, batch, pidx_db, pay_db, next_id: int, *,
+                  sorted_input: bool = False) -> int:
+        """写完一批,返回 ref_id 分配器新值(字典化分支会推进)。"""
+        if pidx_db is not None:
+            for k, end_int, payload in batch:
+                hit = txn.get(_pidx_key(payload), db=pidx_db)
+                if hit is not None and hit[8:] == payload:
+                    pid = hit[:8]
+                else:
+                    pid = next_id.to_bytes(8, "big")
+                    txn.put(_pidx_key(payload), pid + payload,
+                            db=pidx_db)          # 反查树乱序:普通 put
+                    txn.put(pid, payload, db=pay_db)
+                    next_id += 1
+                self._put_main(txn, k, encode_value_ref(
+                    end_int, int.from_bytes(pid, "big")), sorted_input)
+        else:
+            # 不字典化(#658):证据内联进主库值;有序声明时走追加。
+            for k, end_int, payload in batch:
+                self._put_main(txn, k,
+                               _encode_value_inline(end_int, payload),
+                               sorted_input)
+        return next_id
+
+    def sync(self, env) -> None:
+        env.sync(True)
+
+    def count_keys(self, env, intern_payloads: bool) -> int:
+        # 与 LegacyWriteMode.count_keys 同口径(字典化减 1 = payloads
+        # 描述符键,内联不减);口径论证见彼处。
+        return env.stat()["entries"] - (1 if intern_payloads else 0)
+
+    def seal(self, staging: Path, target: Path, stage) -> None:
+        # 不压实直接 rename(类 docstring ③):stage("rename") 心跳照旧
+        # (#658 提交段停顿计时靠任何一行输出重置)。
+        base_name = target.name.rsplit(".", 1)[0]   # 同 Legacy.seal:剥纯数字纪元尾段回源名
+        if stage is not None:
+            stage("rename")
+        os.rename(staging, target)
+        logger.info("rebuild %s: batched write mode (no writemap, no compact) "
+                    "append_fallback=%d", base_name, self.append_fallbacks)
 
     def abort(self, env, staging: Path) -> None:
         """弃提交善后:关 env、删 staging(旧 epoch/ptr 原样)。"""
@@ -1053,7 +1193,8 @@ def rebuild_lmdb(records, base: Path, on_commit: Callable[[object, bool], None],
                  intern_payloads: bool = True,
                  stage: "Callable[[str], None] | None" = None,
                  raw: Path | None = None,
-                 write_mode: "LegacyWriteMode | None" = None,
+                 write_mode: "WriteMode | None" = None,
+                 records_sorted: bool = False,
                  raw_files: "Callable[[], list[Path]] | None" = None,
                  raw_sig0: tuple | None = None) -> int:
     """Stream-build a fresh epoch env, then atomically swap via ptr.
@@ -1155,7 +1296,16 @@ def rebuild_lmdb(records, base: Path, on_commit: Callable[[object, bool], None],
     write_mode:写法适配器(#658 PR3a 抽接缝)。None = DEFAULT_WRITE_MODE
     (LegacyWriteMode,今日行为);非 None 时六步(open/put_batch/sync/
     count_keys/seal/abort)全部改走它。只换「怎么写一个纪元」,键、值、
-    旁表与提交顺序一个不动。
+    旁表与提交顺序一个不动。现有两个实现:LegacyWriteMode(writemap +
+    提交前压实)与 BatchedWriteMode(#658 PR3b:no-writemap + 有序输入
+    追加 + 不压实)。
+
+    records_sorted(#658 PR3b):声明 records 按族按键有序(编码后键不
+    降)。透传给 write_mode.put_batch 的 sorted_input;BatchedWriteMode
+    据此走 put(append=True)(被拒逐行退普通写),LegacyWriteMode
+    忽略。缺省 False,单族直接调用方不受影响;谁声明有序由源属性
+    SourceBase.records_sorted 经 commit_dual_family/rebuild_dual_family
+    下传(ipinfo_lite 两族 100% 有序,事实包 fact-pack-impl3.md §2)。
     """
     import time
     if stage is None:
@@ -1200,7 +1350,8 @@ def rebuild_lmdb(records, base: Path, on_commit: Callable[[object, bool], None],
             try:
                 with env.begin(write=True) as txn:
                     next_id = mode.put_batch(txn, batch, pidx_db, pay_db,
-                                             next_id)
+                                             next_id,
+                                             sorted_input=records_sorted)
                 batch = []
             except lmdb.MapFullError:
                 env.set_mapsize(env.info()["map_size"] * 2)
@@ -1500,7 +1651,9 @@ def rebuild_dual_family(records, v4_base: Path, v6_base: Path, *,
                         raw_files: "Callable[[], list[Path]] | None" = None,
                         raw_sig0: tuple | None = None,
                         intern_payloads: bool = True,
-                        stage: "Callable[[str], None] | None" = None
+                        stage: "Callable[[str], None] | None" = None,
+                        write_mode: "WriteMode | None" = None,
+                        records_sorted: bool = False
                         ) -> tuple[int, int]:
     """One records source → both family envs (spec §3).
 
@@ -1523,7 +1676,9 @@ def rebuild_dual_family(records, v4_base: Path, v6_base: Path, *,
     照建(needs_convert 对缺 ptr 恒 True,Q3 不变量不破)。
     intern_payloads/stage:原样透传两条腿的 rebuild_lmdb(#658;字典化
     开关经此处下传,提交段心跳改走 `_lmdb.set_stage_sink` 注册口,
-    `stage` 参数留给直接调用方和测试)。raw 也原样透传
+    `stage` 参数留给直接调用方和测试)。write_mode/records_sorted 同透传
+    两条腿(#658 PR3b:写法选择与有序声明,由 commit_dual_family 从
+    owner 属性构造/读取)。raw 也原样透传
     两腿(#669 混代守卫:每条腿各自记 raw 签名,建库期间 raw 被换 →
     该腿弃提交;守卫在 rebuild_lmdb 里,子进程车道与进程内车道同盖,
     此处只传参不另设防)。raw_files 同透传(#675:目录型 raw 的清单
@@ -1549,6 +1704,8 @@ def rebuild_dual_family(records, v4_base: Path, v6_base: Path, *,
                           progress=progress, covered_setter=covered_setter4,
                           total_est=total_est,
                           intern_payloads=intern_payloads, stage=stage,
+                          write_mode=write_mode,             # #658 PR3b 透传两腿
+                          records_sorted=records_sorted,     # #658 PR3b 透传两腿
                           raw=raw,                       # #669 混代守卫透传
                           raw_files=raw_files,           # #675 目录清单透传
                           raw_sig0=raw_sig0)             # 返工必改 1:预取签名透传
@@ -1569,6 +1726,8 @@ def rebuild_dual_family(records, v4_base: Path, v6_base: Path, *,
                           total_est=max(0, total_est - n4),
                           allow_empty=n4 > 0,
                           intern_payloads=intern_payloads, stage=stage,
+                          write_mode=write_mode,             # #658 PR3b 透传两腿
+                          records_sorted=records_sorted,     # #658 PR3b 透传两腿
                           raw=raw,                       # #669 混代守卫透传
                           raw_files=raw_files,           # #675 目录清单透传
                           raw_sig0=raw_sig0)             # 返工必改 1:预取签名透传
@@ -1589,7 +1748,9 @@ def commit_dual_family(owner, records, *,
     它们一次交出)。返回 n4 = rebuild 的返回值 = v4 主库键数(DQ-2:与 .count
     sidecar 同源;owner._count/_count6 直采,无行数/证据数覆写通道)。
     intern_payloads:读 owner 的同名属性,没有按 True(#658 PR3a:忘传
-    从注释纪律变成结构上不可能)。
+    从注释纪律变成结构上不可能)。rebuild_write_mode/records_sorted 同读
+    owner 属性(#658 PR3b:写法选择 "legacy"(缺省)/"batched"、有序
+    声明缺省 False;非法写法名 fail-loud)。
     cov4/cov6:三态,语义与 rebuild_dual_family 的 covered4/6 一致:
     int(显式覆盖数,提交后回写 owner._covered_*;基类物化车道
     covered_counts 的产物)= Auto 哨兵(写库循环内统计,#656 起接线:
@@ -1611,6 +1772,18 @@ def commit_dual_family(owner, records, *,
     # #658 PR3a:字典化开关从 owner 身上读,调用方不再转传(忘传从注释
     # 纪律变成结构上不可能)。
     intern_payloads = bool(getattr(owner, "intern_payloads", True))
+    # #658 PR3b:写法选择与有序声明同从 owner 属性读。非法写法名
+    # fail-loud 不静默回落(与设计稿对开关非法值的同一裁决)。
+    wm_name = getattr(owner, "rebuild_write_mode", "legacy")
+    if wm_name == "legacy":
+        write_mode = None                       # DEFAULT_WRITE_MODE(今日行为)
+    elif wm_name == "batched":
+        write_mode = BatchedWriteMode()         # 每次重建新实例:回退计数不跨纪元污染
+    else:
+        raise ValueError(
+            f"owner {type(owner).__name__}.rebuild_write_mode must be "
+            f"'legacy' or 'batched', got {wm_name!r}")
+    records_sorted = bool(getattr(owner, "records_sorted", False))
     auto4, auto6 = cov4 is Auto, cov6 is Auto
     n4, n6 = rebuild_dual_family(
         records, owner._lmdb_base, owner._lmdb6_base,
@@ -1623,6 +1796,8 @@ def commit_dual_family(owner, records, *,
         progress=progress,
         total_est=total_est,
         intern_payloads=intern_payloads,
+        write_mode=write_mode,          # #658 PR3b:写法从 owner 属性选
+        records_sorted=records_sorted,  # #658 PR3b:有序声明从 owner 属性读
         raw=owner._path,      # 族级增量:raw 已收敛的族跳过(两基类契约 _path=原始数据)
         raw_files=owner._data_files,   # #675:目录型源清单钩子,目录签名之尺
         raw_sig0=raw_sig0)             # 返工必改 1:源侧读前预取签名透传
