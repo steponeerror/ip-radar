@@ -927,30 +927,49 @@ def rebuild_lmdb(records, base: Path, on_commit: Callable[[object, bool], None],
 
     raw:原始数据路径(#669 混代守卫,2026-11-30)。重建是一条流:读
     原始文件 → 建暂存库 → 换 .ptr,读文件与换指针之间隔了整个建库时间
-    (小源几秒,ipinfo_lite 十几分钟);期间原始文件若被换成新一代
-    (下载写 .tmp 再 os.replace),暂存库就成了「前半旧行 + 后半新行」
-    的混代,而 .ptr 提交后恒比新 raw mtime 新 → needs_convert 判已收敛,
-    混代纪元一直用到下次重建。给出 raw(普通文件)时进函数先记
-    (st_mtime_ns, st_size) 签名、提交段再对一次,不同即抛 RuntimeError
-    弃这次提交(.ptr 与 sidecar 不动;孤儿 epoch 目录由下轮重建开头的
-    target.exists() rmtree 清——弃提交后 raw 比 .ptr 新,needs_convert
-    恒真,下轮必重跑必然清到)。目录型 raw(firehol._path=目录)与
-    不存在的路径不记签名、不设防,行为与改前逐位一致;第二次取不到
-    签名(文件重建中途被删)按「签名不同」处理——那本身就该失败。
+    (小源几秒,ipinfo_lite 双腿 4 分 51 秒 + 10 分 19 秒,2026-11-30
+    服务器验收读数,measure-20261129.md「二之四」);期间原始文件若被
+    换成新一代(下载写 .tmp 再 os.replace),暂存库就成了「前半旧行 +
+    后半新行」的混代,而 .ptr 提交后恒比新 raw mtime 新 → needs_convert
+    判已收敛,混代纪元一直用到下次重建。给出 raw(普通文件)时比对两
+    次:进函数先记签名;读循环结束后中取一次(变了当场弃——省掉提交段
+    sync + compact 且根本不产生纪元目录,评审建议改 2);compact/rename
+    之后二取一次兕底(任务书定的抛点窗口:距 .ptr 换名只剩毫秒级的
+    sidecar 写入 + 换名,残留 TOCTOU 窗口最小)。签名 = (st_ino,
+    st_mtime_ns, st_size):加 st_ino 是因为 rename(2) 不改 mtime,换文件
+    必是新 inode,「同字节数 + mtime 落在同一时钟粒度」的漏判由此关死
+    (评审建议改 1)。任一次比对不同即抛 RuntimeError 弃这次提交:
+    .ptr 与 sidecar 全未动,且弃提交不留纪元目录——中取路径关 env 弃
+    staging(与零记录守卫同款收尾),二取路径抛前自删本次 target(ptr
+    从未指向它、on_commit 未调、同 base 重建被源锁串行,删它安全)。
+    目录型 raw(firehol._path=目录)与不存在的路径不记签名、不设防,
+    相比改前只多一次 stat();取不到签名(文件重建中途被删,或路径中途
+    变成非普通文件)按「签名不同」处理——那本身就该失败。
     """
     import shutil
     import time
     if ip_version not in (4, 6):
         raise ValueError(f"ip_version must be 4 or 6, got {ip_version!r}")
-    # #669 签名一取:开始读之前(理由与弃提交语义见 docstring raw 段)。
-    raw_sig: tuple[int, int] | None = None
-    if raw is not None:
+
+    def _raw_resign() -> tuple[int, int, int] | None:
+        # #669 取 raw 签名(收成局部函数、两处比对共用一个取法,防两份
+        # 代码漂移——评审建议改 2):只普通文件算数;取不到(不存在/
+        # OSError)或非普通文件(目录,firehol 型)返回 None = 不设防;
+        # 二取对 S_ISREG 同判(评审记一笔 7:路径中途变目录时置 None,
+        # 与一取对称,不拿目录的 mtime/size 去比)。st_ino 进签名理由见
+        # docstring raw 段(rename 不改 mtime,换文件必是新 inode)。
+        if raw is None:
+            return None
         try:
             st = raw.stat()
-            if stat.S_ISREG(st.st_mode):
-                raw_sig = (st.st_mtime_ns, st.st_size)
         except OSError:
-            raw_sig = None
+            return None
+        if not stat.S_ISREG(st.st_mode):
+            return None
+        return (st.st_ino, st.st_mtime_ns, st.st_size)
+
+    # #669 签名一取:开始读之前(理由与弃提交语义见 docstring raw 段)。
+    raw_sig = _raw_resign()
     epoch = next_epoch(base)
     target = env_dir(base, epoch)
     staging = base.parent / f"{target.name}.new.{os.getpid()}"
@@ -1148,6 +1167,23 @@ def rebuild_lmdb(records, base: Path, on_commit: Callable[[object, bool], None],
                     "keeping old epoch")
     if progress is not None:
         progress(n, max(total, n) if total > 0 else 0)
+    # #669 中取(评审建议改 2):读循环一结束就再比一次,变了当场弃提交
+    # —— 省掉整个提交段的 sync + compact(ipinfo_lite v6 compact 约 7
+    # 分半,2026-11-30 服务器验收读数)且根本不产生纪元目录;收尾纪律与
+    # 零记录守卫同款:关 env、弃 staging,旧 epoch/ptr 原样。提交段二取
+    # (下文,任务书定的抛点)保留当 TOCTOU 兕底。
+    if raw_sig is not None:
+        new_sig = _raw_resign()
+        if new_sig != raw_sig:
+            env.close()
+            shutil.rmtree(staging, ignore_errors=True)
+            logger.warning(
+                "rebuild %s: raw file changed during rebuild — aborting "
+                "commit (ptr/sidecars untouched): %s %s -> %s",
+                base.name, raw, raw_sig, new_sig)
+            raise RuntimeError(
+                f"raw file changed during rebuild: {raw} "
+                f"{raw_sig} -> {new_sig}")
     # 反查索引使命终结(字典闭合,主库 ref 已落定):提交前整体 drop,读侧
     # 只见主库 + payloads(n==0 raise 分支在上文已退出,空建也走到这)。
     # 不字典化没有 pidx,连 drop 事务都省(#658)。
@@ -1206,20 +1242,22 @@ def rebuild_lmdb(records, base: Path, on_commit: Callable[[object, bool], None],
                        exc_info=compact_err)  # 带栈,只文本不知错在哪行(返工建议 7)
 
     # #669 签名二取:任务书定的抛点窗口 = compact/rename 之后、写 sidecar
-    # 和换 .ptr 之前,取窗口内最早点(此处)。理由:昂贵的 compact 已按
-    # 正常提交路径做完(此前放弃等于白做),再往后只剩毫秒级的 sidecar
-    # 写入 + .ptr 换名——残留 TOCTOU 窗口最小;raise 后 .ptr 与 sidecar
-    # 全未动,孤儿 epoch 目录由下轮重建开头清理(docstring raw 段)。
+    # 和换 .ptr 之前,取窗口内最早点(此处):距 .ptr 换名只剩毫秒级的
+    # sidecar 写入 + 换名,残留 TOCTOU 窗口最小(原注释里「此前放弃等于
+    # 白做」半句说反了——compact 之前放弃 compact 才不用做,已删;真正
+    # 沦没的建库在哪弃都已沦没)。上文中取是经济主查,此处保留是兕底。
+    # 不同即弃提交:抛前先 rmtree 本次 target(ptr 从未指向它、on_commit
+    # 未调、同 base 重建被源锁串行,删它安全)——弃提交不留纪元目录;
+    # 不能指望下轮清:next_epoch 取现存最大纪元 + 1,下轮开头的
+    # exists() rmtree 碰不到本轮编号(评审必改 1)。
     if raw_sig is not None:
-        try:
-            st = raw.stat()
-            new_sig: tuple[int, int] | None = (st.st_mtime_ns, st.st_size)
-        except OSError:
-            new_sig = None        # 文件中途被删:按「签名不同」收失败
+        new_sig = _raw_resign()
         if new_sig != raw_sig:
+            shutil.rmtree(target, ignore_errors=True)
             logger.warning(
                 "rebuild %s: raw file changed during rebuild — aborting "
-                "commit (ptr/sidecars untouched): %s %s -> %s",
+                "commit, removing this run's epoch dir (ptr/sidecars "
+                "untouched): %s %s -> %s",
                 base.name, raw, raw_sig, new_sig)
             raise RuntimeError(
                 f"raw file changed during rebuild: {raw} "
