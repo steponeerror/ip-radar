@@ -95,3 +95,12 @@ def test_ziyadnz_record_is_evidence_contract(tmp_path: Path):
         extra={"sources": ["RTBH (Turkiye)"], "source_count": 1,
                "confidence": 20},
     ).to_dict()
+
+
+def test_ziyadnz_republishes_declaration():
+    """#687(2026-11-30):声明面钉死四项,漂移即红(同 test_ciarm.py:63
+    对 ciarm 的 () 钉法)。读数:docs/reports/2026-11-30-add-sources-mw/
+    usom/fact-pack.md —— SGB 标签行 10,000(每来源上限 1 万)与
+    sgb_ipv4.txt 逐条精确相等 100%;唯一来源 SGB 9,647 行同 100%。"""
+    assert ZiyadnzSource.republishes == (
+        "ciarm", "spamhaus", "ipsum", "gorkemgun_sgb_blocklist")
