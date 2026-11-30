@@ -11,7 +11,7 @@ DISJOINT = [("10.0.0.0/24", {"v": "a"}), ("10.1.0.0/24", {"v": "b"}),
 
 def _env(tmp_path, records, name):
     base = tmp_path / f"{name}.lmdb"
-    rebuild_lmdb(iter(records), base, reader_setter=lambda e: None)
+    rebuild_lmdb(iter(records), base, on_commit=lambda e, d: None)
     return open_env_read(base.parent / f"{base.name}.{read_ptr(base)}")
 
 @pytest.mark.parametrize("records,name", [(DISJOINT, "d"), (NESTED, "n")])
@@ -66,7 +66,7 @@ class TestV6FastpathEquivalence:
             ("2001:db8:1::/48", [{"v": "nested"}]),     # 嵌套 → disjoint=False
             ("2600:1f18::/32", [{"v": "aws"}]),
             ("2a00:1450:4001::/48", [{"v": "ggl"}]),
-        ], tmp_path / "f.v6.lmdb", envs.append, ip_version=6)
+        ], tmp_path / "f.v6.lmdb", lambda e, d: envs.append(e), ip_version=6)
         return envs[0]
 
     def test_exact_start_hit(self, tmp_path):

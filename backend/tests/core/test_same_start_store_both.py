@@ -41,7 +41,7 @@ EV = [{"v": "ev"}]
 
 def _rebuild(tmp_path, cidrs, name="t", **kw):
     base = tmp_path / f"{name}.txt.lmdb"
-    n = rebuild_lmdb(iter(cidrs), base, reader_setter=lambda e: None, **kw)
+    n = rebuild_lmdb(iter(cidrs), base, on_commit=lambda e, d: None, **kw)
     epoch = read_ptr(base)
     env = open_env_read(tmp_path / f"{base.name}.{epoch}")
     return base, env, n

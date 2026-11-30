@@ -311,7 +311,7 @@ def test_other_distribution_new_format_nested_payloads(tmp_path):
                       "verdict": "malicious", "reliability": 0.99}]),
         ("1.0.0.99", [{"classification_type": "abuse-reports",
                        "verdict": "malicious", "reliability": 0.99}]),
-    ]), inst._lmdb_base, reader_setter=lambda e: None)
+    ]), inst._lmdb_base, on_commit=lambda e, d: None)
     inst.load()
     counts = compute_other_distribution(inst, rng=_random.Random(7))
     assert counts == {"abuse-reports": 2}

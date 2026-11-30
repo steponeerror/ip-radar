@@ -800,7 +800,7 @@ def _rebuild_new_lib(inst, records, ip_version: int = 4) -> None:
     rev/count 旁表由 rebuild 提交段写,不经手。"""
     from ipdb._sources._lmdb import rebuild_lmdb
     base = inst._lmdb6_base if ip_version == 6 else inst._lmdb_base
-    rebuild_lmdb(iter(records), base, reader_setter=lambda e: None,
+    rebuild_lmdb(iter(records), base, on_commit=lambda e, d: None,
                  ip_version=ip_version)
 
 
@@ -873,7 +873,7 @@ def test_new_format_same_start_same_length_last_write_wins(tmp_path):
         ("1.0.0.5", [{"classification_type": "abuse-reports",
                       "verdict": "malicious", "reliability": 0.99,
                       "first_seen": "2026-03-01"}]),
-    ]), inst._lmdb_base, reader_setter=lambda e: None)
+    ]), inst._lmdb_base, on_commit=lambda e, d: None)
     _registry.install_sources([inst])
     inst.load()
     oracle = _registry.lookup("1.0.0.5", asof=ASOF).to_dict()

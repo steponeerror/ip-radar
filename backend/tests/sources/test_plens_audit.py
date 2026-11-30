@@ -28,7 +28,7 @@ def _build_nested_lib(tmp_path: Path) -> tuple[Path, int]:
     False → .disjoint=0,审计不会按不相交族跳过)。"""
     base = tmp_path / "rtbh.txt.lmdb"
     rebuild_lmdb([("10.0.0.0/16", EV), ("10.0.0.0/24", EV)],
-                 base, reader_setter=lambda e: None)
+                 base, on_commit=lambda e, d: None)
     return base, read_ptr(base)
 
 
@@ -138,7 +138,7 @@ def test_disjoint_family_skipped_even_with_bad_table(tmp_path):
     base, epoch = _build_nested_lib(tmp_path)
     # 重建成真不相交库:/24 与 /28 互不重叠 → detect_disjoint True
     rebuild_lmdb([("10.0.0.0/24", EV), ("192.168.1.0/28", EV)],
-                 base, reader_setter=lambda e: None)
+                 base, on_commit=lambda e, d: None)
     plens_path(base).write_text(f"{read_ptr(base)} 28\n")   # 故意缺 24
     r = _run(tmp_path, "--json")
     assert r.returncode == 0, r.stdout + r.stderr

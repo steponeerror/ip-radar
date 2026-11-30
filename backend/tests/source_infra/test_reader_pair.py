@@ -13,6 +13,7 @@ import inspect
 import os
 import shutil
 import sys
+from pathlib import Path
 import threading
 import time
 
@@ -54,7 +55,7 @@ def _build_env(tmp_path, records, tag, ip_version=4):
     env 不显式 close(与 test_lmdb_disjoint 的用法一致,进程收尾回收)。"""
     from ipdb._sources._lmdb import open_env_read, read_ptr
     base = tmp_path / f"{tag}.lmdb"
-    rebuild_lmdb(iter(records), base, reader_setter=lambda e: None,
+    rebuild_lmdb(iter(records), base, on_commit=lambda e, d: None,
                  ip_version=ip_version)
     env = open_env_read(base.parent / f"{base.name}.{read_ptr(base)}")
     return base, env
@@ -324,6 +325,81 @@ def test_pair_slots_assigned_only_in_entry_points():
     # 六个合法写点各恰好一处,少了同样是漂移(__init__ 是 AnnAssign,不在表里)
     assert set(per_func) == {"_set_reader4", "_set_reader6",
                              "_reader", "_disjoint", "_reader6", "_disjoint6"}
+
+
+def test_rebuild_commit_is_one_pair_callback():
+    """rebuild 提交尾一对值一次交出(#646)的源码级守卫:
+
+    1. `rebuild_lmdb` 参数表里没有旧回调名(换句柄/标记两个旧可选回调,
+       名字下方用拼接构造:残留检查门 rg 0 命中),函数体里对 `on_commit`
+       的调用恰好 1 处(分两次交出即旧三步舞回潮);两个函数的回调参数都
+       必填、无默认值(改成可选即红);
+    2. 四个产品文件不许出现 `setattr(<对象>, "_reader"/"_disjoint"/…, …)`
+       字符串形式的属性写(#645 同源:字符串写法绕过写入口名单,上面的槽
+       守卫抓不到,这里按调用形状补位)。先例:
+       tests/core/test_registry_front_door.py:126-150(同款 AST 契约)。"""
+    import ipdb._sources._lmdb as _lmdb
+
+    # 名字拼接构造:#646 残留检查门要求仓根 rg 旧名 0 命中(见 brief 门清单),
+    # 守卫自身不得出现字面量
+    old_setter_names = {"reader_" + "setter", "flag_" + "setter"}
+    src = inspect.getsource(_lmdb.rebuild_lmdb)
+    tree = ast.parse(src)
+    fn = tree.body[0]
+    argnames = {a.arg for a in fn.args.args} | {a.arg for a in fn.args.kwonlyargs}
+    assert not (old_setter_names & argnames), argnames
+    on_commit_calls = [
+        node for node in ast.walk(fn)
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+        and node.func.id == "on_commit"
+    ]
+    assert len(on_commit_calls) == 1, len(on_commit_calls)
+    backend_root = Path(inspect.getfile(_lmdb)).parents[2]   # …/backend
+    # 3. 「必填」这条——#646 真正堵的洞——要钉住:rebuild_lmdb 的三个
+    #    positional 都没有默认值;rebuild_dual_family 的 on_commit4/6 是
+    #    keyword-only 且无默认值(改成「可选、缺省跳过」上面两条都不会红)。
+    assert not fn.args.defaults, fn.args.defaults
+    assert [a.arg for a in fn.args.args][:3] == ["records", "base", "on_commit"]
+    dfn = ast.parse(inspect.getsource(_lmdb.rebuild_dual_family)).body[0]
+    kw = [a.arg for a in dfn.args.kwonlyargs]
+    assert "on_commit4" in kw and "on_commit6" in kw, kw
+    for name, default in zip(kw, dfn.args.kw_defaults):
+        if name in ("on_commit4", "on_commit6"):
+            assert default is None, (name, ast.dump(default))
+    assert not (old_setter_names & (set(kw) | {a.arg for a in dfn.args.args}))
+    # 4. 四个产品文件里每个 rebuild_dual_family( 调用的 on_commit4= /
+    #    on_commit6= 必须是 `<x>._set_reader4` / `<x>._set_reader6`(或转发的
+    #    形参名),不许是丢值的 lambda(直调站点漏接,上面的 setattr 扫描抓不到)。
+    allowed = {"_set_reader4", "_set_reader6", "on_commit4", "on_commit6"}
+    weak = []
+    for rel in ("ipdb/_sources/_lmdb.py", "ipdb/_source_base.py",
+                "ipdb/_sources/firehol.py", "ipdb/_sources/ipinfo_lite.py"):
+        ptree = ast.parse((backend_root / rel).read_text())
+        for node in ast.walk(ptree):
+            if not (isinstance(node, ast.Call)
+                    and getattr(node.func, "id", getattr(node.func, "attr", None))
+                    == "rebuild_dual_family"):
+                continue
+            for kw_ in node.keywords:
+                if kw_.arg in ("on_commit4", "on_commit6"):
+                    v = kw_.value
+                    name = getattr(v, "attr", None) or getattr(v, "id", None)
+                    if name not in allowed:
+                        weak.append(f"{rel}:{node.lineno} {kw_.arg}={ast.dump(v)[:40]}")
+    assert not weak, weak
+
+    banned = {"_reader", "_disjoint", "_reader6", "_disjoint6"}
+    offenders = []
+    for rel in ("ipdb/_sources/_lmdb.py", "ipdb/_source_base.py",
+                "ipdb/_sources/firehol.py", "ipdb/_sources/ipinfo_lite.py"):
+        ptree = ast.parse((backend_root / rel).read_text())
+        for node in ast.walk(ptree):
+            if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+                    and node.func.id == "setattr" and len(node.args) >= 2
+                    and isinstance(node.args[1], ast.Constant)
+                    and node.args[1].value in banned):
+                offenders.append(f"{rel}:{node.lineno} setattr {node.args[1].value!r}")
+    assert not offenders, offenders
 
 
 # ── 不许拷贝回来(先例 tests/source_infra/test_source_query_shapes.py:26-32)──
