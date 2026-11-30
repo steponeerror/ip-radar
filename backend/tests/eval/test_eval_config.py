@@ -38,7 +38,13 @@ def test_republishes_closure_covers_production_anchors():
         "x4bnet_vpn": ("protonvpn",),
         "danmeuk_tor": ("tor_exits",),
         "firehol": ("greensnow",),
-        "ziyadnz": ("ciarm",),   # #641(2026-11-29):ziyadnz 整份照搬 CINS Army
+        "ziyadnz": ("ciarm", "spamhaus", "ipsum"),
+        # #641(2026-11-29):整份照搬 CINS Army;#662(2026-11-30)补 spamhaus
+        # (DROP 行单标签逐条精确相等)与 ipsum(「Stamparm IPsum」标签行逐条
+        # 相等);读数 docs/reports/2026-11-29-add-sources/662-ziyadnz-转载
+        # 关系/fact-pack.md §3。emerging_threats 不声明——自标 ET 标签行
+        # 与 ET 名单条目级零交集(事实包 §3.2);有向可达下 ziyadnz 与 ET
+        # 是兄弟、不同链(test_eval_events.py 钉)。
     }
     assert lo.LINEAGE_ANCHORS == expected     # 声明面冻结(mutation ① 钉)
     for target, anchors in lo.LINEAGE_ANCHORS.items():
