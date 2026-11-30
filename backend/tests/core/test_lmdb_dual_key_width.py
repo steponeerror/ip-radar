@@ -273,14 +273,14 @@ def test_plens_epoch_advance_rereads(tmp_path):
         open_env_read, plens_path, read_ptr, rebuild_lmdb)
     base = tmp_path / "pl.txt.lmdb"
     rebuild_lmdb(iter([("1.0.0.0/16", W16)]), base,
-                 reader_setter=lambda e: None)
+                 on_commit=lambda e, d: None)
     epoch1 = read_ptr(base)
     assert plens_path(base).read_text() == f"{epoch1} 16\n"
     env1 = open_env_read(tmp_path / f"{base.name}.{epoch1}")
     assert lookup(env1, 0x01000007) == [W16]
     env1.close()
     rebuild_lmdb(iter([("1.0.0.0/16", W16), ("1.0.0.0/24", N24)]), base,
-                 reader_setter=lambda e: None)
+                 on_commit=lambda e, d: None)
     epoch2 = read_ptr(base)
     assert epoch2 != epoch1
     assert plens_path(base).read_text() == f"{epoch2} 16 24\n"

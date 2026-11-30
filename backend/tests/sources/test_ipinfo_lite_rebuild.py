@@ -11,10 +11,10 @@ def test_ipinfo_lite_load_pure_mmap(tmp_path):
     envs = []
     rebuild_lmdb(
         [("9.9.9.0/24", {"country_code": "US", "_net": "9.9.9.0/24", "has_asn": False})],
-        tmp_path / "ipinfo_lite.csv.lmdb", envs.append,
+        tmp_path / "ipinfo_lite.csv.lmdb", lambda e, d: envs.append(e),
     )
     # py-lmdb 禁止同进程对同一路径双开:生产中 load() 只在启动调用
-    # (rebuild 后走 reader_setter,不再 load),这里关掉 rebuild 句柄再让 load 开。
+    # (rebuild 后走 on_commit,不再 load),这里关掉 rebuild 句柄再让 load 开。
     envs[0].close()
     assert s.load() == 1
     assert s.query("9.9.9.9")["country_code"] == "US"

@@ -17,7 +17,7 @@ import lmdb
 def _flag(tmp_path, records, name):
     base = tmp_path / f"{name}.lmdb"
     envs = []
-    rebuild_lmdb(records, base, envs.append)
+    rebuild_lmdb(records, base, lambda e, d: envs.append(e))
     sidecar = Path(f"{base}.disjoint").read_text().split()
     return int(sidecar[1]), envs[0]
 
