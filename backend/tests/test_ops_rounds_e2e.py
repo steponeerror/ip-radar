@@ -4,7 +4,8 @@
 skip 门(不满足即 SKIP,绝不 mock 冒充真跑——任务书纪律):
 - node 在 PATH(P5 镜像形态;后端 CI runner 无 node);
 - zai 凭证可得:ZAI_CODING_CN_API_KEY env 或 agent 侧 models.mjs 三层 upsert
-  的 stored credential(~/.pi/agent/auth.json,仓库现有配置惯例)。
+  的 stored credential(~/.pi/agent/auth.json,仓库现有配置惯例);
+- `IP_RADAR_E2E_NETWORK=1`(#693 network 门:本用例真探测全部源 URL,缺省跳过)。
 
 真跑链路(#558 切桥)= UI 桥缺省命令整链:lock-proxy.mjs → flock → run-health.mjs
 (v2 引擎 real 面;与生产 cron exec 行同一条路——deploy/ops-cron-v2.sh:74)。模型 =
