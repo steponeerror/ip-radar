@@ -64,6 +64,23 @@ test("原子写(P2-①):rename 前崩=旧台账原样可解析,不撕裂;正常�
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 });
 
+test("月窗 UTC 基(#695):混基窗口(本地已翻月、UTC 未翻)当月条目不丢;超帽拒启", () => {
+  // 冻结钟钉在混基窗口:UTC 2026-11-30T18:00Z,UTC+8 本地已是 12-01T02:00。
+  // 入账戳是 UTC(2026-11),旧实现读数用本地年月 → UTC+8 下读成 2026-12,当月条目
+  // 被滤光(total=0)→ 月帽 fail-open 不拦。新用例在 TZ=UTC 与 TZ=Asia/Shanghai 下都要绿。
+  const tmp = tmpDir("evolve-mixedbase-");
+  const ledger = path.join(tmp, "spend.json");
+  try {
+    const now = new Date("2026-11-30T18:00:00Z");
+    appendEvolutionSpend({ ledgerPath: ledger, roundId: "r1", domain: "add-domain", costCny: 200.01, now: new Date("2026-11-30T17:00:00Z") });
+    assert.equal(monthSpendTotalCny(ledger, now), 200.01, "读数与入账戳同 UTC 基,月初窗口不丢条目");
+    const over = admitEvolutionRound({ ledgerPath: ledger, env: {}, now });
+    assert.equal(over.ok, false, "超帽拒启(混基下旧实现读 0,不拦)");
+    assert.equal(over.code, "spend_cap");
+    assert.match(over.message, /¥200\.0100 超月帽 ¥200/);
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+
 test("admit:帽内放行;当月累计严格大于帽才拒(边界同 run-trial #337);拒启零建面", () => {
   const tmp = tmpDir("evolve-admit-");
   const ledger = path.join(tmp, "spend.json");
