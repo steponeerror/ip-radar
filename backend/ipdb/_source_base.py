@@ -145,8 +145,8 @@ class Source(SourceBase):
         # 2026-11-28):脏时间戳按字段分档出声——两个字段都不可解析的行
         # 才是「衰减已关」(decay_factor(None)=1.0=最大权重);只有一个
         # 字段脏的行时钟退用另一个,衰减仍在,单独计数。中央检查按
-        # distinct 值去重,单/双遍 harvest(factory 被 rebuild_dual_family
-        # 调两次)不双计。
+        # distinct 值去重(set 吸收;#658 PR3c 起工厂只调一遍,改前
+        # 双遍 harvest 的重复记账同由这里的 set 去重吸收,不双计)。
         bad_ts_both: set[tuple[str, str]] = set()     # 两字段都脏(衰减已关)
         bad_ts_one: set[tuple[str, str]] = set()      # 只有一个字段脏(退用另一个)
         # 载入期 infra 噪声排除(issue #183;harvest 车道,与
@@ -189,8 +189,8 @@ class Source(SourceBase):
 
         if self.single_evidence:
             # factory 零参 callable,每次调用返回新迭代器(rebuild_dual_family
-            # 调用两次做族分区;严禁传裸生成器对象)。harvest 重复解析是既有
-            # 模式(CPU 换内存,OOM 纪律见旧注释)。
+            # 只调一次做一遍分流,#658 PR3c;严禁传裸生成器对象)。harvest
+            # 重复解析是既有模式(CPU 换内存,OOM 纪律见旧注释)。
             def factory():
                 for cidr, ev in _harvest_checked():
                     yield cidr, [self.normalize(ev).to_dict()]

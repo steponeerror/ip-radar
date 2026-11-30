@@ -125,7 +125,8 @@ def test_rebuild_dual_family_list_form(tmp_path):
     assert (tmp_path / "a.v6.lmdb.cov").read_text() == "1"
 
 def test_rebuild_dual_family_factory_form_streams(tmp_path):
-    """callable 形式:两次独立遍历,不物化(流式源用)。"""
+    """callable 形式:一遍分流只调一次(#658 PR3c,改前调两次各自过滤),
+    仍不物化(流式源用);v4/v6 分流结果不变。"""
     from ipdb._sources._lmdb import rebuild_dual_family
     envs = []
     made = []
@@ -136,8 +137,65 @@ def test_rebuild_dual_family_factory_form_streams(tmp_path):
         factory, tmp_path / "b.lmdb", tmp_path / "b.v6.lmdb",
         on_commit4=lambda e, d: envs.append(e), on_commit6=lambda e, d: envs.append(e))
     assert (n4, n6) == (1, 1)
-    assert len(made) == 2          # 调了两次,各自过滤
+    assert len(made) == 1          # 一遍分流:工厂恰调一次(#658 PR3c)
     for e in envs: e.close()
+
+
+def test_rebuild_dual_family_accepts_parsed_networks(tmp_path):
+    """#658 PR3c:records 的 cidr 可以是已解析的 IPv4/IPv6Network
+    (解析过的工厂别解析完又转回字符串)。分流按 net.version;产物与
+    字符串路径逐字节同口径(同键同值)。"""
+    import ipaddress as _ipa
+    from ipdb._sources._lmdb import rebuild_dual_family, lookup, ip_to_int, ip_to_int6
+    envs = []
+    n4, n6 = rebuild_dual_family(
+        [("10.0.0.0/24", [{"v": "str"}]),
+         (_ipa.ip_network("2001:db8::/32"), [{"v": "net"}]),
+         (_ipa.ip_network("10.0.1.0/24"), [{"v": "net4"}])],
+        tmp_path / "n.lmdb", tmp_path / "n.v6.lmdb",
+        on_commit4=lambda e, d: envs.append(e), on_commit6=lambda e, d: envs.append(e))
+    assert (n4, n6) == (2, 1)
+    v4env, v6env = envs
+    assert lookup(v4env, ip_to_int("10.0.1.5")) == [[{"v": "net4"}]]
+    assert lookup(v6env, ip_to_int6("2001:db8::5"), ip_version=6) == [[{"v": "net"}]]
+    for e in envs: e.close()
+
+
+def test_rebuild_lmdb_skips_mismatched_family_network(tmp_path):
+    """v4 路径遇 v6 网络对象:与 v6 字符串同判(静默跳过,既有行为)。"""
+    import ipaddress as _ipa
+    from ipdb._sources._lmdb import rebuild_lmdb
+    envs = []
+    n = rebuild_lmdb([(_ipa.ip_network("2001:db8::/32"), [{}]),
+                      ("10.0.0.0/24", [{}])],
+                     tmp_path / "t.lmdb", lambda e, d: envs.append(e))
+    assert n == 1
+    envs[0].close()
+
+
+def test_dual_family_payload_dumps_once_per_record(tmp_path, monkeypatch):
+    """#658 PR3c 变异 M2 的钉:同一条记录交给两族时载荷字节只序列化一次
+    (两 lane 共用同一份 orjson 输出)。用 monkeypatch 计数(只数本夹具
+    的哨兵 dict,不打私名)。"""
+    import ipdb._sources._lmdb as _lmdb
+    import orjson
+    real_dumps = orjson.dumps
+    sentinel4 = {"fam": 4}
+    sentinel6 = {"fam": 6}
+    counted = {"n": 0}
+
+    def counting_dumps(obj, *a, **kw):
+        if obj is sentinel4 or obj is sentinel6:
+            counted["n"] += 1
+        return real_dumps(obj, *a, **kw)
+
+    monkeypatch.setattr(orjson, "dumps", counting_dumps)
+    n4, n6 = _lmdb.rebuild_dual_family(
+        [("10.0.0.0/24", sentinel4), ("2001:db8::/32", sentinel6)],
+        tmp_path / "d.lmdb", tmp_path / "d.v6.lmdb",
+        on_commit4=lambda e, d: None, on_commit6=lambda e, d: None)
+    assert (n4, n6) == (1, 1)
+    assert counted["n"] == 2       # 两条记录各恰一次(改前每族各一遍 = 4)
 
 def test_rebuild_dual_family_progress_covers_v6(tmp_path):
     """progress 跨 v4+v6 两 pass 单调递增:received 终值 == n4+n6,
@@ -259,7 +317,7 @@ def test_rebuild_dual_family_converged_family_skipped(tmp_path):
         on_commit6=lambda e, d: calls.append(("r6", e)),
         raw=raw)
     assert [c[0] for c in calls] == ["r4", "r6"]
-    assert made == [1, 1]                      # 两族各跑一遭 harvest
+    assert made == [1]                         # 一遍分流:工厂一遭(#658 PR3c)
     assert read_ptr(v4) == 2 and read_ptr(v6) == 3
     for _, e in calls: e.close()
 
