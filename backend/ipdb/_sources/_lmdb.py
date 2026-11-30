@@ -45,6 +45,7 @@ import hashlib
 import ipaddress
 import logging
 import os
+import shutil
 import stat
 import threading
 import weakref
@@ -851,6 +852,196 @@ def _write_staged(path: Path, text: str) -> Path:
 Auto = object()  # covered=Auto 哨兵:写库循环内统计覆盖数(见 rebuild_lmdb docstring)
 
 
+class LegacyWriteMode:
+    """「怎么写一个纪元」的六步收在一处(#658 PR3a 抽接缝)。
+
+    open / put_batch / sync / count_keys / seal / abort 六个方法各自 =
+    rebuild_lmdb 原来内联的同段代码原样搬入;唯一差别:put_batch 经返回
+    值交回 next_id,扩映射重试后 ref_id 不再跳号(语义等价:失败事务的
+    pidx / payloads / 主库写入全回滚,重试同批从头再分)。写法集中
+    一处,#658 第三张要在这里换第二种写法(小批量提交型),本票行为
+    不变——五个源的重建产物逐字节相同是验收门(出处:设计草案
+    658-第三张定稿 §3)。
+    """
+
+    def open(self, staging: Path, map_size: int,
+             intern_payloads: bool) -> tuple:
+        # 构建期免刷盘(mdb_load -Q quick mode 同构):staging env 是一次性的,
+        # 崩溃/断电残留即垃圾(cleanup_stale 清 .new.*),ptr 从不指向它 — 每 batch
+        # 同步 fsync 是纯浪费的持久化。耐久性由提交段 sync(True) 在 close+rename
+        # 前一次保证,commit 不变量(sidecar→ptr 顺序)不变。勿"修复"回默认刷盘。
+        env = lmdb.open(str(staging), map_size=map_size, writemap=True,
+                        subdir=True, sync=False, metasync=False,
+                        map_async=True, max_dbs=3)
+        # 不字典化时两个命名库一个都不能 open_db(#658):open_db 即在主库
+        # 键空间留 8 字节描述符键,entries/对拍/逐键扫描都要为它多一处特判。
+        pidx_db = pay_db = None
+        if intern_payloads:
+            pidx_db = env.open_db(PIDX_NAME)      # 写侧反查 payload→ref_id(提交前 drop)
+            pay_db = env.open_db(PAYLOADS_NAME)   # 值字典 ref_id→payload(随主库提交)
+        return env, pidx_db, pay_db
+
+    def put_batch(self, txn, batch, pidx_db, pay_db, next_id: int) -> int:
+        """写完一批,返回 ref_id 分配器新值(字典化分支会推进)。"""
+        # 分支条件 pidx_db 非 None ⇔ intern_payloads(由 open 两个命名库
+        # 同开同 None 保证),与搬出前的闭包变量同判。
+        if pidx_db is not None:
+            for k, end_int, payload in batch:
+                # 字典化:payload 首见入典(pidx 反查 + payloads 本体),
+                # 已见则复用其 ref_id;写入值一律 encode_value_ref
+                # 编码(写侧无裸标量 evidence,天然隔离读侧判定)
+                hit = txn.get(_pidx_key(payload), db=pidx_db)
+                if hit is not None and hit[8:] == payload:
+                    pid = hit[:8]
+                else:
+                    pid = next_id.to_bytes(8, "big")
+                    txn.put(_pidx_key(payload), pid + payload,
+                            db=pidx_db)
+                    txn.put(pid, payload, db=pay_db)
+                    next_id += 1
+                txn.put(k, encode_value_ref(
+                    end_int, int.from_bytes(pid, "big")))
+        else:
+            # 不字典化(#658):证据内联进主库值,pidx 随机序
+            # 反查树零写入;键序插入使写盘 ≈ 产物(放大 ≈ 1)。
+            for k, end_int, payload in batch:
+                txn.put(k, _encode_value_inline(end_int, payload))
+        return next_id
+
+    def sync(self, env) -> None:
+        env.sync(True)
+
+    def count_keys(self, env, intern_payloads: bool) -> int:
+        # DQ-2:count sidecar 从提交 env 的主库键数回写。stat()["entries"] 数
+        # 主库(含 payloads 命名库描述符键 —— pidx 已 drop,主库内恰余 1 个
+        # 命名库键,与 detect_disjoint 跳过 PAYLOADS_NAME 同口径),减 1 即纯
+        # 数据键数;本地实测与跳过描述符键的全键游标逐位一致。流式行数 n 在
+        # 重复行/同起点碰撞下 > 键数(tor_exits 实测 3328 行 vs 1431 键,
+        # 57% 虚高)。
+        # 不字典化时主库没有 payloads 描述符键,entries 即纯数据键数,不减 1
+        # (#658:减了会让 .count 恒少 1,test_count_sidecar_invariant 红)。
+        return env.stat()["entries"] - (1 if intern_payloads else 0)
+
+    def seal(self, staging: Path, target: Path, stage) -> None:
+        # 提交前 compact:staging 以 writemap 免刷盘建库,文件尺寸是 map 预分配
+        # 而非真实数据量——close 后只读重开再 copy(compact=True)才回收;失败
+        # 退回直 rename(只少回收磁盘,不伤正确性)。残留 .cmp 由 prune 与
+        # cleanup_stale 兜底。
+        cmp_dir = staging.parent / (staging.name + ".cmp")
+        if stage is not None:
+            stage("compact")
+        shutil.rmtree(cmp_dir, ignore_errors=True)
+        cmp_dir.mkdir(parents=True)
+        try:
+            renv = lmdb.open(str(staging), readonly=True, lock=False, subdir=True)
+            renv.copy(str(cmp_dir), compact=True)
+            renv.close()
+            shutil.rmtree(staging, ignore_errors=True)
+            if stage is not None:
+                stage("rename")
+            os.rename(cmp_dir, target)
+        except Exception as compact_err:
+            # F1(#658):原写法 `except Exception: os.rename(...)` 把 compact
+            # 段的原始异常整个吞掉——2026-11-29 线上 ipinfo_lite 第一次重建
+            # 死在本分支回退 rename 的 FileNotFoundError,根因(谁删了 staging
+            # 与 .cmp)至今未定位,原始 traceback 已不可考。现在:回退 rename
+            # 成功也要把 compact 异常全文记进日志;回退也失败则两个异常一起抛
+            # (raise from 成链,traceback 两段都可见)。
+            try:
+                if stage is not None:
+                    stage("rename")
+                os.rename(staging, target)   # compact 失败退回直 rename(只少回收,不伤正确性)
+            except Exception as rename_err:
+                raise rename_err from compact_err
+            # 日志文案与搬出前逐字节一致:rebuild_lmdb 传 base.name,而
+            # target.name = base.name + "." + epoch(epoch 是纯数字),剥尾段即回。
+            base_name = target.name.rsplit(".", 1)[0]
+            logger.warning("rebuild %s: compact copy failed, fell back to plain "
+                           "rename: %s", base_name, compact_err,
+                           exc_info=compact_err)  # 带栈,只文本不知错在哪行(返工建议 7)
+
+    def abort(self, env, staging: Path) -> None:
+        """弃提交善后:关 env、删 staging(旧 epoch/ptr 原样)。"""
+        env.close()
+        shutil.rmtree(staging, ignore_errors=True)
+
+
+# 提交段阶段心跳的进程级注册口(#658 PR3a):子进程车道在调 src.rebuild
+# 前经 set_stage_sink 注册,签名不带 stage 的源也发 STAGE 行——rebuild_lmdb
+# 收到 stage=None 时回落到这里。
+_STAGE_SINK: "Callable[[str], None] | None" = None
+
+
+def set_stage_sink(cb: "Callable[[str], None] | None",
+                   ) -> "Callable[[str], None] | None":
+    """注册提交段阶段心跳出口,返回上一个值(#658 PR3a)。"""
+    global _STAGE_SINK
+    prev = _STAGE_SINK
+    _STAGE_SINK = cb
+    return prev
+
+
+DEFAULT_WRITE_MODE = LegacyWriteMode()
+
+
+def raw_signature(raw: Path | None,
+                  raw_files: "Callable[[], list[Path]] | None" = None
+                  ) -> tuple | None:
+    """#669/#675 raw 签名,模块级(返工必改 1,2026-11-30 评审:先前是
+    rebuild_lmdb 的局部函数,先读后提交的四源没法在读循环之前取同一把
+    尺;提成模块级后 rebuild_lmdb 三处比对与源侧预取共用,防两份代码
+    漂移)。
+
+    单文件 raw → (st_ino, st_mtime_ns, st_size);目录 raw 且给了
+    raw_files 清单钩子(生产调用方传 source._data_files,#465 卡16)→
+    ("dir", (每文件签名, …)),首元标类型,两种形态永不碰撞。清单
+    按路径排序(声明顺序不同、文件相同 → 同签名,返工必改 5);清单内
+    缺文件/非普通文件记 (路径, None) 占位、补上即变;清单项本身是
+    目录 → None 不设防并 warning 一声——基类缺省 _data_files 返回
+    [_path],目录源漏覆写时签名恒 ("dir", ((目录, None),)) 不响也不出
+    声,与其无声上膛不如不设防(返工必改 4,与调度器
+    _data_files_or_legacy 记 warning 同口径)。取不到返回 None =
+    不设防:raw 不存在/OSError;清单钩子抛异常(except Exception,
+    调度器同款放宽)。但中取/二取取不到即 None != 已记签名,按
+    「签名不同」弃提交——文件重建中途被删本身就该失败。st_ino 进
+    签名理由见 rebuild_lmdb docstring raw 段(rename(2) 不改 mtime,
+    换文件必是新 inode)。
+    """
+    if raw is None:
+        return None
+    try:
+        st = raw.stat()
+    except OSError:
+        return None
+    if stat.S_ISREG(st.st_mode):
+        return (st.st_ino, st.st_mtime_ns, st.st_size)
+    if not (stat.S_ISDIR(st.st_mode) and raw_files is not None):
+        return None
+    try:
+        files = list(raw_files())
+    except Exception as e:        # Exception 同调度器口径(返工必改 4)
+        logger.warning("raw_signature: data-file list hook failed for %s "
+                       "(%s: %s) — raw change guard disabled", raw,
+                       type(e).__name__, e)
+        return None
+    entries = []
+    for p in files:
+        try:
+            fst = p.stat()
+        except OSError:
+            entries.append((str(p), None))     # 缺文件占位,补上即变
+            continue
+        if stat.S_ISDIR(fst.st_mode):
+            logger.warning(
+                "raw_signature: %s data-file list contains directory %s "
+                "— raw change guard disabled", raw, p)
+            return None
+        entries.append((str(p), fst.st_ino, fst.st_mtime_ns, fst.st_size)
+                       if stat.S_ISREG(fst.st_mode) else (str(p), None))
+    entries.sort(key=lambda e: e[0])   # 声明顺序无关(返工必改 5)
+    return ("dir", tuple(entries))
+
+
 def rebuild_lmdb(records, base: Path, on_commit: Callable[[object, bool], None], *,
                  covered: "int | Auto | None" = None,
                  map_size: int | None = None,
@@ -861,7 +1052,10 @@ def rebuild_lmdb(records, base: Path, on_commit: Callable[[object, bool], None],
                  allow_empty: bool = False,
                  intern_payloads: bool = True,
                  stage: "Callable[[str], None] | None" = None,
-                 raw: Path | None = None) -> int:
+                 raw: Path | None = None,
+                 write_mode: "LegacyWriteMode | None" = None,
+                 raw_files: "Callable[[], list[Path]] | None" = None,
+                 raw_sig0: tuple | None = None) -> int:
     """Stream-build a fresh epoch env, then atomically swap via ptr.
 
     Commit order (crash invariant): rename closed env dir → sidecars (staged
@@ -913,7 +1107,9 @@ def rebuild_lmdb(records, base: Path, on_commit: Callable[[object, bool], None],
     内联;数字出处见属性注释(#658/#667)。
 
     stage:可选 (name) 回调,提交段每一步开始前调一次:"drop-pidx"(仅
-    字典化时)、"sync"、"compact"、"rename"。子进程车道经
+    字典化时)、"sync"、"compact"、"rename";`None` 时回落到模块级
+    `_STAGE_SINK`(子进程车道经 `_lmdb.set_stage_sink` 注册,#658 PR3a)。
+    子进程车道经
     _rebuild_child 以 `STAGE <name>` 行上报,父进程的停顿计时见任何
     输出行即重置、阶段名落任务记录与日志(#658:提交段天然无 PROG,
     2026-11-29 线上 v6 腿静默 60 分钟被停顿线杀,死在 sync 还是
@@ -936,36 +1132,49 @@ def rebuild_lmdb(records, base: Path, on_commit: Callable[[object, bool], None],
     .ptr 与 sidecar 全未动,且弃提交不留纪元目录——中取路径关 env 弃
     staging(与零记录守卫同款收尾),二取路径抛前自删本次 target(ptr
     从未指向它、on_commit 未调、同 base 重建被源锁串行,删它安全)。
-    目录型 raw(firehol._path=目录)与不存在的路径不记签名、不设防,
-    相比改前只多一次 stat();取不到签名(文件重建中途被删,或路径中途
-    变成非普通文件)按「签名不同」处理——那本身就该失败。
+    目录型 raw(#675,#669 守卫扩目录,2026-11-30;窗口说法返工必改 1
+    修真,同日评审):raw 是目录(firehol/blocklist_de/echelon/cn_isp/
+    rir_abuse/rir_delegated/cloud_ranges 七源 _path=目录)时单文件
+    签名没法用,签名取 raw_files 清单钩子(source._data_files,#465
+    卡16)清单。**守卫窗口 = 从签名一取到换 .ptr**;一取有两个来处:
+    流式源(firehol、rir_abuse、rir_delegated 的 records 生成器)读
+    文件发生在进本函数之后,入口一取就盖住读窗口;先读后提交的四源
+    (blocklist_de/echelon/cn_isp/cloud_ranges)由各自 rebuild() 在
+    读循环之前调模块级 raw_signature 预取、经 raw_sig0 传进来当一取,
+    窗口从读之前起算——读途中被换同样弃提交。不传 raw_sig0 则照旧
+    在入口取;目录型 raw 不给 raw_files(直调脚本/测试)维持 #669
+    行为不设防。目录签名 =「清单本身 + 清单内每个文件的 (st_ino,
+    st_mtime_ns, st_size)」,与单文件签名同过三处比对(一取/读循环
+    后中取/compact-rename 后二取):清单内文件被换(新 inode)、补上
+    或消失(缺文件记 (路径, None) 占位)、清单本身变短变长,任一都
+    算变;清单项是目录或清单钩子抛异常 → 不设防 + warning(见
+    raw_signature)。不存在的路径不记签名、不设防;取不到签名(raw
+    重建中途被删,或路径中途变成非普通文件)按「签名不同」处理——
+    那本身就该失败。
+
+    write_mode:写法适配器(#658 PR3a 抽接缝)。None = DEFAULT_WRITE_MODE
+    (LegacyWriteMode,今日行为);非 None 时六步(open/put_batch/sync/
+    count_keys/seal/abort)全部改走它。只换「怎么写一个纪元」,键、值、
+    旁表与提交顺序一个不动。
     """
-    import shutil
     import time
+    if stage is None:
+        stage = _STAGE_SINK   # 子进程车道经 set_stage_sink 注册(#658 PR3a)
+    mode = write_mode if write_mode is not None else DEFAULT_WRITE_MODE
     t_build0 = time.monotonic()   # #670:build_s 起点(进函数即起表,含
     # staging 建库与全部写库循环;提交段另有起点,见下方 t_commit0)。
     if ip_version not in (4, 6):
         raise ValueError(f"ip_version must be 4 or 6, got {ip_version!r}")
 
-    def _raw_resign() -> tuple[int, int, int] | None:
-        # #669 取 raw 签名(收成局部函数、两处比对共用一个取法,防两份
-        # 代码漂移——评审建议改 2):只普通文件算数;取不到(不存在/
-        # OSError)或非普通文件(目录,firehol 型)返回 None = 不设防;
-        # 二取对 S_ISREG 同判(评审记一笔 7:路径中途变目录时置 None,
-        # 与一取对称,不拿目录的 mtime/size 去比)。st_ino 进签名理由见
-        # docstring raw 段(rename 不改 mtime,换文件必是新 inode)。
-        if raw is None:
-            return None
-        try:
-            st = raw.stat()
-        except OSError:
-            return None
-        if not stat.S_ISREG(st.st_mode):
-            return None
-        return (st.st_ino, st.st_mtime_ns, st.st_size)
+    def _raw_resign() -> tuple | None:
+        # 三处比对共用一个取法,防两份代码漂移(评审建议改 2);本体在
+        # 模块级 raw_signature(返工必改 1:源侧预取同一把尺)。
+        return raw_signature(raw, raw_files)
 
     # #669 签名一取:开始读之前(理由与弃提交语义见 docstring raw 段)。
-    raw_sig = _raw_resign()
+    # 返工必改 1:传了 raw_sig0(先读后提交的源在读之前预取)就用它当
+    # 一取,窗口前移到读循环之前;没传照旧入口取。
+    raw_sig = raw_sig0 if raw_sig0 is not None else _raw_resign()
     epoch = next_epoch(base)
     target = env_dir(base, epoch)
     staging = base.parent / f"{target.name}.new.{os.getpid()}"
@@ -975,18 +1184,7 @@ def rebuild_lmdb(records, base: Path, on_commit: Callable[[object, bool], None],
         shutil.rmtree(target)          # orphan of an aborted prior run
 
     size = map_size or initial_map_size(base)
-    # 构建期免刷盘(mdb_load -Q quick mode 同构):staging env 是一次性的,
-    # 崩溃/断电残留即垃圾(cleanup_stale 清 .new.*),ptr 从不指向它 — 每 batch
-    # 同步 fsync 是纯浪费的持久化。耐久性由下方 env.sync(True) 在 close+rename
-    # 前一次保证,commit 不变量(sidecar→ptr 顺序)不变。勿"修复"回默认刷盘。
-    env = lmdb.open(str(staging), map_size=size, writemap=True, subdir=True,
-                    sync=False, metasync=False, map_async=True, max_dbs=3)
-    # 不字典化时两个命名库一个都不能 open_db(#658):open_db 即在主库
-    # 键空间留 8 字节描述符键,entries/对拍/逐键扫描都要为它多一处特判。
-    pidx_db = pay_db = None
-    if intern_payloads:
-        pidx_db = env.open_db(PIDX_NAME)      # 写侧反查 payload→ref_id(提交前 drop)
-        pay_db = env.open_db(PAYLOADS_NAME)   # 值字典 ref_id→payload(随主库提交)
+    env, pidx_db, pay_db = mode.open(staging, size, intern_payloads)
     n = 0
     next_id = 1                           # ref_id 分配器:单调递增,不复用
     batch: list[tuple[bytes, int, bytes]] = []
@@ -1001,32 +1199,16 @@ def rebuild_lmdb(records, base: Path, on_commit: Callable[[object, bool], None],
         while batch:
             try:
                 with env.begin(write=True) as txn:
-                    if intern_payloads:
-                        for k, end_int, payload in batch:
-                            # 字典化:payload 首见入典(pidx 反查 + payloads 本体),
-                            # 已见则复用其 ref_id;写入值一律 encode_value_ref
-                            # 编码(写侧无裸标量 evidence,天然隔离读侧判定)
-                            hit = txn.get(_pidx_key(payload), db=pidx_db)
-                            if hit is not None and hit[8:] == payload:
-                                pid = hit[:8]
-                            else:
-                                pid = next_id.to_bytes(8, "big")
-                                txn.put(_pidx_key(payload), pid + payload,
-                                        db=pidx_db)
-                                txn.put(pid, payload, db=pay_db)
-                                next_id += 1
-                            txn.put(k, encode_value_ref(
-                                end_int, int.from_bytes(pid, "big")))
-                    else:
-                        # 不字典化(#658):证据内联进主库值,pidx 随机序
-                        # 反查树零写入;键序插入使写盘 ≈ 产物(放大 ≈ 1)。
-                        for k, end_int, payload in batch:
-                            txn.put(k, _encode_value_inline(end_int, payload))
+                    next_id = mode.put_batch(txn, batch, pidx_db, pay_db,
+                                             next_id)
                 batch = []
             except lmdb.MapFullError:
                 env.set_mapsize(env.info()["map_size"] * 2)
-                # retry same batch after growth(abort 已回滚本批全部写入,
-                # 重分配仅可能跳号无碰撞,next_id 无需回退)
+                # retry same batch after growth(abort 已回滚本批全部写入)。
+                # put_batch 抛异常时赋值不发生,next_id 回到批前值,ref_id
+                # 从头再分(改前闭包变量已推进会跳号;#658 PR3a 起稠密,
+                # 语义等价:失败事务的 pidx / payloads / 主库写入全回滚;
+                # 钉子 = test_lmdb_helpers.test_ref_ids_dense_after_map_growth_retry)
 
     net_cls = (ipaddress.IPv6Network if ip_version == 6
                else ipaddress.IPv4Network)
@@ -1076,7 +1258,7 @@ def rebuild_lmdb(records, base: Path, on_commit: Callable[[object, bool], None],
                     "rebuild %s: avail %.1f%% < %.1f%% at %d rows; syncing "
                     "staging dirty pages before abort decision",
                     base.name, ratio * 100, REBUILD_ABORT_RATIO * 100, n)
-                env.sync(True)
+                mode.sync(env)
                 ratio = _avail_ratio()
             if ratio < REBUILD_ABORT_RATIO:
                 budget = _stall_budget_s()
@@ -1085,8 +1267,7 @@ def rebuild_lmdb(records, base: Path, on_commit: Callable[[object, bool], None],
                     # 不变 —— 老语义回归钉(test_rebuild_abort)兼紧急逃生门。
                     # txn 均已闭合(只在 _flush 内),关 env、弃 staging;下次
                     # 重试同 epoch 同 staging 路径,开头 rmtree 自清。
-                    env.close()
-                    shutil.rmtree(staging, ignore_errors=True)
+                    mode.abort(env, staging)
                     raise RebuildAborted(
                         f"rebuild aborted at {n} rows: host avail ratio below "
                         f"{REBUILD_ABORT_RATIO:.0%} after staging sync — old "
@@ -1124,8 +1305,7 @@ def rebuild_lmdb(records, base: Path, on_commit: Callable[[object, bool], None],
                     if waited > budget:
                         # 预算耗尽:与立即中止同一善后(关 env、弃 staging、
                         # 旧 epoch/ptr 原样、任务走退避),消息注明等过再弃。
-                        env.close()
-                        shutil.rmtree(staging, ignore_errors=True)
+                        mode.abort(env, staging)
                         raise RebuildAborted(
                             f"rebuild aborted at {n} rows: stall budget "
                             f"{budget:.0f}s exhausted after waiting "
@@ -1150,14 +1330,12 @@ def rebuild_lmdb(records, base: Path, on_commit: Callable[[object, bool], None],
                 # 损坏=有历史,保守守死(grill Q1 批 P2-6,2026-10-11):
                 # count 文件在即曾有数据,不可解析按最坏情况拒提交,
                 # 旧 epoch/ptr 原样,任务走既有失败退避。
-                env.close()
-                shutil.rmtree(staging, ignore_errors=True)
+                mode.abort(env, staging)
                 raise RuntimeError(
                     f"count sidecar corrupted (non-integer): {cp}; "
                     "keeping old epoch")
             if prev > 0:
-                env.close()
-                shutil.rmtree(staging, ignore_errors=True)
+                mode.abort(env, staging)
                 raise RuntimeError(
                     f"zero records parsed but previous count was {prev}; "
                     "keeping old epoch")
@@ -1171,8 +1349,7 @@ def rebuild_lmdb(records, base: Path, on_commit: Callable[[object, bool], None],
     if raw_sig is not None:
         new_sig = _raw_resign()
         if new_sig != raw_sig:
-            env.close()
-            shutil.rmtree(staging, ignore_errors=True)
+            mode.abort(env, staging)
             logger.warning(
                 "rebuild %s: raw file changed during rebuild — aborting "
                 "commit (ptr/sidecars untouched): %s %s -> %s",
@@ -1194,52 +1371,14 @@ def rebuild_lmdb(records, base: Path, on_commit: Callable[[object, bool], None],
             txn.drop(pidx_db, delete=True)
     if stage is not None:
         stage("sync")
-    env.sync(True)
-    # DQ-2:count sidecar 从提交 env 的主库键数回写。stat()["entries"] 数
-    # 主库(含 payloads 命名库描述符键 —— pidx 已 drop,主库内恰余 1 个
-    # 命名库键,与 detect_disjoint 跳过 PAYLOADS_NAME 同口径),减 1 即纯
-    # 数据键数;本地实测与跳过描述符键的全键游标逐位一致。流式行数 n 在
-    # 重复行/同起点碰撞下 > 键数(tor_exits 实测 3328 行 vs 1431 键,
-    # 57% 虚高)。
-    # 不字典化时主库没有 payloads 描述符键,entries 即纯数据键数,不减 1
-    # (#658:减了会让 .count 恒少 1,test_count_sidecar_invariant 红)。
-    n_keys = env.stat()["entries"] - (1 if intern_payloads else 0)
+    mode.sync(env)
+    # DQ-2:count sidecar 从提交 env 的主库键数回写(统计式详见
+    # LegacyWriteMode.count_keys);键数也即本函数返回值。
+    n_keys = mode.count_keys(env, intern_payloads)
     # 预判干净(必真不相交)直接采信;预判报可疑才跑 O(n) key 序扫描定谁。
     disjoint = True if disjoint_ok else detect_disjoint(env)
     env.close()                        # closed BEFORE rename — Windows-safe
-    # 提交前 compact:staging 以 writemap 免刷盘建库,文件尺寸是 map 预分配
-    # 而非真实数据量——close 后只读重开再 copy(compact=True)才回收;失败
-    # 退回直 rename(只少回收磁盘,不伤正确性)。残留 .cmp 由 prune 与
-    # cleanup_stale 兜底。
-    cmp_dir = staging.parent / (staging.name + ".cmp")
-    if stage is not None:
-        stage("compact")
-    shutil.rmtree(cmp_dir, ignore_errors=True)
-    cmp_dir.mkdir(parents=True)
-    try:
-        renv = lmdb.open(str(staging), readonly=True, lock=False, subdir=True)
-        renv.copy(str(cmp_dir), compact=True)
-        renv.close()
-        shutil.rmtree(staging, ignore_errors=True)
-        if stage is not None:
-            stage("rename")
-        os.rename(cmp_dir, target)
-    except Exception as compact_err:
-        # F1(#658):原写法 `except Exception: os.rename(...)` 把 compact
-        # 段的原始异常整个吞掉——2026-11-29 线上 ipinfo_lite 第一次重建
-        # 死在本分支回退 rename 的 FileNotFoundError,根因(谁删了 staging
-        # 与 .cmp)至今未定位,原始 traceback 已不可考。现在:回退 rename
-        # 成功也要把 compact 异常全文记进日志;回退也失败则两个异常一起抛
-        # (raise from 成链,traceback 两段都可见)。
-        try:
-            if stage is not None:
-                stage("rename")
-            os.rename(staging, target)   # compact 失败退回直 rename(只少回收,不伤正确性)
-        except Exception as rename_err:
-            raise rename_err from compact_err
-        logger.warning("rebuild %s: compact copy failed, fell back to plain "
-                       "rename: %s", base.name, compact_err,
-                       exc_info=compact_err)  # 带栈,只文本不知错在哪行(返工建议 7)
+    mode.seal(staging, target, stage)
 
     # #669 签名二取:任务书定的抛点窗口 = compact/rename 之后、写 sidecar
     # 和换 .ptr 之前,取窗口内最早点(此处):距 .ptr 换名只剩毫秒级的
@@ -1358,6 +1497,8 @@ def rebuild_dual_family(records, v4_base: Path, v6_base: Path, *,
                         covered_setter6: Callable[[int], None] | None = None,
                         total_est: int = 0,
                         raw: Path | None = None,
+                        raw_files: "Callable[[], list[Path]] | None" = None,
+                        raw_sig0: tuple | None = None,
                         intern_payloads: bool = True,
                         stage: "Callable[[str], None] | None" = None
                         ) -> tuple[int, int]:
@@ -1380,11 +1521,17 @@ def rebuild_dual_family(records, v4_base: Path, v6_base: Path, *,
     v4 不再每次全量重做;与 registry
     _needs_rebuild_of 同谓词,触发车道与跳过判定恒一致。v6 ptr 缺失
     照建(needs_convert 对缺 ptr 恒 True,Q3 不变量不破)。
-    intern_payloads/stage:原样透传两条腿的 rebuild_lmdb(#658;
-    ipinfo_lite 关字典化、提交段阶段心跳都经此处下传)。raw 也原样透传
+    intern_payloads/stage:原样透传两条腿的 rebuild_lmdb(#658;字典化
+    开关经此处下传,提交段心跳改走 `_lmdb.set_stage_sink` 注册口,
+    `stage` 参数留给直接调用方和测试)。raw 也原样透传
     两腿(#669 混代守卫:每条腿各自记 raw 签名,建库期间 raw 被换 →
     该腿弃提交;守卫在 rebuild_lmdb 里,子进程车道与进程内车道同盖,
-    此处只传参不另设防)。
+    此处只传参不另设防)。raw_files 同透传(#675:目录型 raw 的清单
+    钩子——firehol 直调本函数自传 self._data_files,其余目录型源经
+    commit_dual_family 拿 owner._data_files,清单内文件被换/清单本身
+    变即弃该腿提交)。raw_sig0 同透传(返工必改 1:先读后提交的源在
+    自己 rebuild 里读循环之前预取的签名,每腿拿它当一取——不传则
+    各腿入口照旧自取,窗口从进 rebuild_lmdb 起算)。
     """
     if callable(records):
         # 注意 PEP 289:genexp 最外层 iterable 在创建时即求值 —— 分区必须
@@ -1402,7 +1549,9 @@ def rebuild_dual_family(records, v4_base: Path, v6_base: Path, *,
                           progress=progress, covered_setter=covered_setter4,
                           total_est=total_est,
                           intern_payloads=intern_payloads, stage=stage,
-                          raw=raw)   # #669 混代守卫透传
+                          raw=raw,                       # #669 混代守卫透传
+                          raw_files=raw_files,           # #675 目录清单透传
+                          raw_sig0=raw_sig0)             # 返工必改 1:预取签名透传
     progress6 = None
     if progress is not None:
         def progress6(done, total):           # 闭包捕 n4(v4 pass 已返回)
@@ -1420,7 +1569,9 @@ def rebuild_dual_family(records, v4_base: Path, v6_base: Path, *,
                           total_est=max(0, total_est - n4),
                           allow_empty=n4 > 0,
                           intern_payloads=intern_payloads, stage=stage,
-                          raw=raw)   # #669 混代守卫透传
+                          raw=raw,                       # #669 混代守卫透传
+                          raw_files=raw_files,           # #675 目录清单透传
+                          raw_sig0=raw_sig0)             # 返工必改 1:预取签名透传
     return n4, n6
 
 
@@ -1428,8 +1579,7 @@ def commit_dual_family(owner, records, *,
                        cov4: "int | Auto | None",
                        cov6: "int | Auto | None",
                        progress=None,
-                       intern_payloads: bool = True,
-                       stage: "Callable[[str], None] | None" = None,
+                       raw_sig0: tuple | None = None,
                        total_est: int = 0) -> int:
     """rebuild_dual_family 提交 + owner 六态回写(全部覆写 rebuild 的共同尾巴;
     #656 起收编原三处直调 rebuild_dual_family 的站点尾巴)。
@@ -1438,8 +1588,8 @@ def commit_dual_family(owner, records, *,
     状态槽 + `_set_reader4`/`_set_reader6` 两个写入口,本函数把这对值经
     它们一次交出)。返回 n4 = rebuild 的返回值 = v4 主库键数(DQ-2:与 .count
     sidecar 同源;owner._count/_count6 直采,无行数/证据数覆写通道)。
-    intern_payloads/stage:原样透传 rebuild_dual_family(#658,见彼处
-    docstring)。
+    intern_payloads:读 owner 的同名属性,没有按 True(#658 PR3a:忘传
+    从注释纪律变成结构上不可能)。
     cov4/cov6:三态,语义与 rebuild_dual_family 的 covered4/6 一致:
     int(显式覆盖数,提交后回写 owner._covered_*;基类物化车道
     covered_counts 的产物)= Auto 哨兵(写库循环内统计,#656 起接线:
@@ -1449,8 +1599,18 @@ def commit_dual_family(owner, records, *,
     total_est:原样透传 rebuild_dual_family(流式源无 __len__,进度条用
     上一轮计数估计;调用方须在重建前读好 owner._count+_count6——本函数
     提交尾会覆写这两个槽)。
+    raw_files = owner._data_files(#675:SourceBase 底座
+    钩子 #465 卡16,单文件源返回 [_path] 被普通文件分支忽略,目录型
+    源返回声明清单供 #675 目录签名;每次取签名都重调,清单本身变了
+    也算变)。raw_sig0 原样透传(返工必改 1:先读后提交的源——
+    blocklist_de/echelon/cn_isp 经本函数传,cloud_ranges/rir_* 经
+    Source.rebuild 直调 rebuild_dual_family 传——在自己 rebuild 里读
+    之前预取签名传入,读窗口纳入守卫;不传则各腿入口自取)。
     """
     import time
+    # #658 PR3a:字典化开关从 owner 身上读,调用方不再转传(忘传从注释
+    # 纪律变成结构上不可能)。
+    intern_payloads = bool(getattr(owner, "intern_payloads", True))
     auto4, auto6 = cov4 is Auto, cov6 is Auto
     n4, n6 = rebuild_dual_family(
         records, owner._lmdb_base, owner._lmdb6_base,
@@ -1462,8 +1622,10 @@ def commit_dual_family(owner, records, *,
         if auto6 else None,
         progress=progress,
         total_est=total_est,
-        intern_payloads=intern_payloads, stage=stage,
-        raw=owner._path)   # 族级增量:raw 已收敛的族跳过(两基类契约 _path=原始数据)
+        intern_payloads=intern_payloads,
+        raw=owner._path,      # 族级增量:raw 已收敛的族跳过(两基类契约 _path=原始数据)
+        raw_files=owner._data_files,   # #675:目录型源清单钩子,目录签名之尺
+        raw_sig0=raw_sig0)             # 返工必改 1:源侧读前预取签名透传
     owner._count = n4
     owner._count6 = n6
     if not auto4:
