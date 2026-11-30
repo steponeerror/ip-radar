@@ -787,9 +787,14 @@ class UpdateManager:
         # 源名、received/total、当前阶段(若有)。
         if now - self._prog_info_log.get(task.id, 0.0) >= 60.0:
             self._prog_info_log[task.id] = now
-            logger.info("rebuild %s: %d/%d%s", task.source_name, received,
-                        total,
-                        f" (stage {task.stage})" if task.stage else "")
+            # 相位随行(#670):下载期的 `rebuild <源>: n/n` 曾被误读成
+            # 重建已在跑(2026-11-29 读数「二之四」,据此错开过 #669)。
+            # 带上任务相位(downloading/loading),数字与单位含义不变;
+            # stage 后缀保留。无消费方解析此行(backend/ops/scripts
+            # 全查过,#670 工作日志)。
+            logger.info("rebuild %s: %d/%d (%s%s)", task.source_name,
+                        received, total, task.state,
+                        f", stage {task.stage}" if task.stage else "")
         pct = int(received * 100 / total) if total > 0 else 0
         last_ts, last_pct = self._prog.get(task.id, (0.0, -1))
         finished = total > 0 and received >= total
@@ -1065,7 +1070,11 @@ class UpdateManager:
             # 排除日志在生产容器将不可见。正常子进程 stderr 为空,零噪音。
             for ln in stderr_buf:
                 if ln.strip():
-                    logger.info("rebuild child %s: %s",
+                    # 转发时机说明(#670):stderr 在子进程退出时才整段
+                    # 转发,行出现时间 ≠ 行发生时间(#659 的 IO priority
+                    # 行发生在起跑、出现在收尾,曾被误读)。
+                    logger.info("rebuild child %s (forwarded at child "
+                                "exit): %s",
                                 task.source_name, ln.rstrip())
             try:
                 source.load()
@@ -1157,6 +1166,7 @@ class UpdateManager:
             task.received = task.total = 0
             self._set_state(task, "loading")
             self._prog[task.id] = (0.0, -1)
+            t_loading = time.monotonic()    # #670:done 汇总行的总秒数起点
             if os.environ.get("IP_RADAR_REBUILD_SUBPROCESS") == "1":
                 # 子进程车道(2026-10 小机 RSS 棘轮根修):rebuild 在一次性
                 # 子进程执行,退出即归还堆高水位(动因见 _rebuild_child
@@ -1192,6 +1202,14 @@ class UpdateManager:
                 if task.state != "cancelled":
                     self._set_state(task, "cancelled")
                 return
+            # #670:双腿都提交完成后的一行汇总(源名 + 两族键数 + 总秒
+            # 数;键数读 owner._count/_count6,两条车道都在收尾重同步;
+            # 测试假源没有这对槽 → "?")。成功重建此前在任务面没有任何
+            # 收尾行,哪一刻建完只能拿 stage rename 的时间反推。
+            logger.info("rebuild %s: done: keys4=%s keys6=%s elapsed_s=%.1f",
+                        task.source_name, getattr(source, "_count", "?"),
+                        getattr(source, "_count6", "?"),
+                        time.monotonic() - t_loading)
             self._set_state(task, "done")
         finally:
             src_lock.release()

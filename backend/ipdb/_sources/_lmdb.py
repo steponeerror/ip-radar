@@ -925,6 +925,8 @@ def rebuild_lmdb(records, base: Path, on_commit: Callable[[object, bool], None],
     """
     import shutil
     import time
+    t_build0 = time.monotonic()   # #670:build_s 起点(进函数即起表,含
+    # staging 建库与全部写库循环;提交段另有起点,见下方 t_commit0)。
     if ip_version not in (4, 6):
         raise ValueError(f"ip_version must be 4 or 6, got {ip_version!r}")
     epoch = next_epoch(base)
@@ -1124,6 +1126,10 @@ def rebuild_lmdb(records, base: Path, on_commit: Callable[[object, bool], None],
                     "keeping old epoch")
     if progress is not None:
         progress(n, max(total, n) if total > 0 else 0)
+    # #670:构建段到此为止,提交段(drop-pidx/sync/compact/rename/写
+    # sidecar/换 ptr)从这里起表——此前「提交用了多久」只能拿 stage
+    # 阶段行的时间戳去减。
+    t_commit0 = time.monotonic()
     # 反查索引使命终结(字典闭合,主库 ref 已落定):提交前整体 drop,读侧
     # 只见主库 + payloads(n==0 raise 分支在上文已退出,空建也走到这)。
     # 不字典化没有 pidx,连 drop 事务都省(#658)。
@@ -1212,6 +1218,17 @@ def rebuild_lmdb(records, base: Path, on_commit: Callable[[object, bool], None],
     finally:
         for s, _ in staged:
             Path(s).unlink(missing_ok=True)
+
+    # #670:每条腿提交完成落一行 info(ptr 已换 = 提交点)。源名只有
+    # base.name(本函数不知源名),子进程车道里父进程转发时再加
+    # `rebuild child <源>` 前缀(见 _tasks._rebuild_via_subprocess),
+    # 进程内车道本行直达容器日志。纪元/键数/行数/两段秒数此后不再需要
+    # 翻 .ptr/.count 与 stage 行时间戳反推。行数字段 = 流式读到的行数 n,
+    # 键数 = 主库实际键数(重复行归并,与 .count sidecar 同源,见上)。
+    logger.info("rebuild %s v%d committed: epoch=%d keys=%d rows=%d "
+                "build_s=%.1f commit_s=%.1f",
+                base.name, ip_version, epoch, n_keys, n,
+                t_commit0 - t_build0, time.monotonic() - t_commit0)
 
     cleanup_legacy_mmdb(base)               # 提交成功后:清 MMDB 时代孤儿
 
