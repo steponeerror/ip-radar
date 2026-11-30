@@ -22,6 +22,7 @@ import struct
 
 from .._evidence import Evidence
 from .._source_base import Source
+from ._base import DEFAULT_USER_AGENT
 
 
 def _v4_int(s: str) -> int | None:
@@ -90,11 +91,11 @@ class DbIpCitySource(Source):
         from ._download import download_file
         try:
             download_file(self.url, self._path, token=token,
-                          headers={"User-Agent": "ip-lookup-tool/1.0"})
+                          headers={"User-Agent": DEFAULT_USER_AGENT})
         except Exception:
             # early-month: current-month file not published yet → previous month
             download_file(self._prev_month_url, self._path, token=token,
-                          headers={"User-Agent": "ip-lookup-tool/1.0"})
+                          headers={"User-Agent": DEFAULT_USER_AGENT})
         # try-open validation: corrupt/empty → unlink, LMDB keeps serving (cf. geolite)
         try:
             with gzip.open(self._path, "rt", encoding="utf-8", errors="replace") as f:

@@ -37,6 +37,7 @@ import ipaddress
 
 from .._evidence import Evidence
 from .._source_base import Source
+from ._base import DEFAULT_USER_AGENT
 from ._download import download_file
 # dbip_city 的整数解析/格式化助手(差分实测过,tests/sources/test_dbip_fastpath
 # 钉死):本源 range→CIDR 与之同构(对齐位运算快速路),复用不另抄一份
@@ -166,7 +167,7 @@ class RirAbuseSource(Source):
             scratch = dest.with_name(dest.name + ".dl")
             try:
                 download_file(url, scratch, token=token, timeout=300,
-                              headers={"User-Agent": "ip-lookup-tool/1.0"})
+                              headers={"User-Agent": DEFAULT_USER_AGENT})
                 nets, roles = _count_objects(scratch)
                 if nets < _MIN_NET_OBJECTS[reg] or roles < 1:
                     raise RuntimeError(

@@ -29,7 +29,7 @@ import json
 import logging
 import os
 
-from ._base import IpListSource
+from ._base import DEFAULT_USER_AGENT, IpListSource
 from ._download import download_file, CancelToken, redact_url
 
 logger = logging.getLogger(__name__)
@@ -95,7 +95,7 @@ class AbuseIPDBSource(IpListSource):
             download_file(url, scratch, token=token, headers={
                 "Key": key,
                 "Accept": "application/json",
-                "User-Agent": "ip-lookup-tool/1.0",
+                "User-Agent": DEFAULT_USER_AGENT,
             })
             raw = scratch.read_bytes()
             if not raw.strip():

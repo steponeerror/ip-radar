@@ -33,6 +33,7 @@ import time
 import urllib.request
 
 from .._source_base import Source
+from ._base import DEFAULT_USER_AGENT
 from .._evidence import Evidence
 from ._download import CancelToken, CancelledError, atomic_write_bytes
 # #497 第一张:重试判据与退避共享件(原 _fetch 独立循环并进 #491 那套)。
@@ -225,7 +226,7 @@ class OtxSource(Source):
         page = 1
         headers = {
             "X-OTX-API-KEY": key,
-            "User-Agent": "ip-lookup-tool/1.0",
+            "User-Agent": DEFAULT_USER_AGENT,
             "Accept": "application/json",
         }
 

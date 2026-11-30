@@ -20,6 +20,7 @@ from pathlib import Path
 
 from .._evidence import Evidence
 from .._source_base import Source
+from ._base import DEFAULT_USER_AGENT
 from ._download import download_file, CancelToken
 
 logger = logging.getLogger(__name__)
@@ -48,7 +49,7 @@ class AnycastCensusSource(Source):
         logger.info("Downloading anycast_census...")
         try:
             download_file(_URL, gz, token=token,
-                          headers={"User-Agent": "ip-lookup-tool/1.0"})
+                          headers={"User-Agent": DEFAULT_USER_AGENT})
             with gzip.open(gz, "rb") as f_in, open(tmp, "wb") as f_out:
                 shutil.copyfileobj(f_in, f_out)
             with open(tmp, "r", encoding="utf-8", errors="replace") as f:
