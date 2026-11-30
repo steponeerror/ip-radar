@@ -225,6 +225,7 @@ class FireholBlocklistSource(IpListSource):
             self, _factory, cov4=Auto, cov6=Auto,
             progress=progress,
             total_est=self._count + self._count6)
+        # raw / raw_files(目录签名之尺)由 commit_dual_family 从 owner 取(#675)
         gate.flush()   # 排除留痕(#183;A 车道同位:提交后)
         return n4
 

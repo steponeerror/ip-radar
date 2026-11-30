@@ -108,8 +108,12 @@ class ChineseISPSource(Source):
 
     def rebuild(self, progress=None) -> int:
         import ipaddress as _ipa
-        from ._lmdb import commit_dual_family
+        from ._lmdb import commit_dual_family, raw_signature
         from ._rebuild_tail import covered_counts
+
+        # #675 返工必改 1:先读后提交(同 blocklist_de),签名在读循环
+        # 之前预取,读窗口纳入守卫。
+        raw_sig0 = raw_signature(self._path, self._data_files)
 
         best: dict[str, dict] = {}
         for isp_name, (country, label) in _ISP_FILES.items():
@@ -134,7 +138,8 @@ class ChineseISPSource(Source):
         cov4, cov6 = covered_counts(best)
         return commit_dual_family(
             self, best.items(), cov4=cov4, cov6=cov6, progress=progress,
-            intern_payloads=self.intern_payloads)   # #667:底座属性
+            intern_payloads=self.intern_payloads,   # #667:底座属性
+            raw_sig0=raw_sig0)   # #675 返工必改 1:读前预取签名透传
 
     def _shape_result(self, raw, *, ip_version: int):
         """整形钩子(#630,原 query 覆写的尾段上收):代表记录 → 四键 dict

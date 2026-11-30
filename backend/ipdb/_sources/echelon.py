@@ -236,9 +236,13 @@ class EchelonSource(IpListSource):
         CIDR 按优先级裁决 classification_type,全部认领标签名进
         native_categories(_SLUGS 序)。"""
         import ipaddress as _ipa
+        from ._lmdb import commit_dual_family, raw_signature
         from ._rebuild_tail import InfraNoiseGate
         if not self._path.exists():
             return 0
+        # #675 返工必改 1:先读后提交(同 blocklist_de),签名在读循环
+        # 之前预取,读窗口纳入守卫。
+        raw_sig0 = raw_signature(self._path, self._data_files)
         # 载入期基础设施过滤(语义与接线要求见 _rebuild_tail.InfraNoiseGate docstring;#567 覆写 rebuild 接线,今天显式 False,行为不变)。
         gate = InfraNoiseGate(self.name, self.infra_noise_filter)
 
@@ -286,7 +290,8 @@ class EchelonSource(IpListSource):
         cov4, cov6 = covered_counts(acc)
         gate.flush()   # 排除留痕(#183;B/C 车道同位:提交前)
         return commit_dual_family(
-            self, records, cov4=cov4, cov6=cov6, progress=progress)
+            self, records, cov4=cov4, cov6=cov6, progress=progress,
+            raw_sig0=raw_sig0)   # #675 返工必改 1:读前预取签名透传
 
     def _data_files(self) -> list[Path]:
         # #465 卡16:目录型源只声明数据文件清单,新鲜度算法统一走基类
