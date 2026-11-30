@@ -150,7 +150,7 @@ def test_needs_rebuild_triggers_on_missing_v6_ptr(tmp_path):
     # 不关则 py-lmdb 同进程双开同路径 env(epoch 回卷到 1)拒绝;
     # 生产升级流(重启→load→触发)无此双开。brief 测试压缩两步为一步的缺陷。
     src._reader.close()
-    src._reader = None
+    src._set_reader4(None, False)
     src.load()
     assert src._reader6 is None                 # 重启后无 v6 侧
     assert reg._needs_rebuild_of(src) is True
@@ -184,7 +184,7 @@ def test_sources_needing_rebuild_plural_ignites_on_missing_v6_ptr(
         (shutil.rmtree if p.is_dir() else os.unlink)(p)
     # 模拟重启(同 :146 注:避免同进程双开)
     src._reader.close()
-    src._reader = None
+    src._set_reader4(None, False)
     src.load()
     reg.install_sources([src])
     assert reg.sources_needing_rebuild() == ["q3p"]   # I1:复数版点燃

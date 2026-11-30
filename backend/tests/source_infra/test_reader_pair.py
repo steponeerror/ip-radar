@@ -1,4 +1,4 @@
-"""#630:源重载时 reader 与 disjoint 一次换完(槽 + 兼容属性)。
+"""#630:源重载时 reader 与 disjoint 一次换完(槽;`_reader`/`_reader6` 只读,#645)。
 
 并发用例的构造(照 tests/core/test_lmdb_disjoint.py 的建库写法):两个真
 LMDB 库,不相交库 D(disjoint=True)与嵌套库 N(10.0.0.0/8 +
@@ -223,34 +223,35 @@ def test_load_swap_never_tears_query(tmp_path, fast_switch):
             os.environ["IP_RADAR_POOL_CHILD"] = old_flag
 
 
-# ── 兼容属性回环 ──
+# ── 兼容属性退役后的形状(#645)──
 
-def test_compat_properties_roundtrip(tmp_path):
-    import lmdb
-    s = _S(tmp_path)
-    env = lmdb.open(str(tmp_path / "raw4.lmdb"), map_size=1 << 20)
-    # 逐个赋值
-    s._reader = env
-    s._disjoint = True
-    assert s._reader is env
-    assert s._disjoint is True
-    assert s.health().loaded is True
-    # 置 None:loaded 翻 False,_disjoint 不变
-    s._reader = None
-    assert s.health().loaded is False
-    assert s._disjoint is True
-    # 元组赋值写法(tests/core/test_same_start_store_both.py:254 同款)
-    s._reader, s._disjoint = env, False
-    assert s._reader is env and s._disjoint is False
-    env.close()
-    # v6 同款
-    env6 = lmdb.open(str(tmp_path / "raw6.lmdb"), map_size=1 << 20)
-    s._reader6 = env6
-    s._disjoint6 = True
-    assert s._reader6 is env6 and s._disjoint6 is True
-    s._reader6 = None
-    assert s._disjoint6 is True
-    env6.close()
+def test_compat_attrs_retired_shape():
+    """#645 退役后的面就是长的这样:_reader/_reader6 只读(getter 在挣
+    钱:health() 与测试里的 .close() 经它拿句柄),setter 与 _disjoint/_disjoint6
+    整体删除;写入口只剩 _set_reader4/_set_reader6(上面的槽守卫钉死)。"""
+    assert SourceBase._reader.fset is None
+    assert SourceBase._reader6.fset is None
+    assert "_disjoint" not in SourceBase.__dict__
+    assert "_disjoint6" not in SourceBase.__dict__
+
+
+def test_subclasses_do_not_revive_retired_attrs():
+    """评审建议 4:形状用例只看 SourceBase;某个源类自己把 `_reader` 定义成
+    普通类属性(遮住只读 property,实例赋值就重新能写)或复活 `_disjoint`,
+    三道守卫都不红——这里按源类枚举补一道。"""
+    revived = []
+    stack = [SourceBase]
+    seen = set()
+    while stack:
+        cls = stack.pop()
+        if cls in seen:
+            continue
+        seen.add(cls)
+        stack.extend(cls.__subclasses__())
+        for name in ("_reader", "_reader6", "_disjoint", "_disjoint6"):
+            if name in cls.__dict__ and cls is not SourceBase:
+                revived.append(f"{cls.__name__}.{name}")
+    assert not revived, revived
 
 
 # ── _load_v6_side 的落点 ──
@@ -265,7 +266,7 @@ def test_load_v6_side_lands_in_slot(tmp_path, records, flag):
     assert base == s._lmdb6_base            # 建错路径立刻炸,不再空跑
     s._load_v6_side()
     assert s._reader6 is not None
-    assert s._disjoint6 is flag
+    assert s._pair6[1] is flag
     assert s._pair6 == (s._reader6, flag)
     env.close()
 
@@ -274,15 +275,14 @@ def test_load_v6_side_lands_in_slot(tmp_path, records, flag):
 # 相邻两写在并发用例下不可观测(见 _run_stress docstring 的 M2a 实测:
 # STORE 间隙 ~ns 级,远小于 GIL 派发粒度),故用结构守卫而不是加应力:
 # 凡对 self._pair4/self._pair6 的直接赋值(ast.Assign;__init__ 的带注解
-# 初始化是 AnnAssign,不计入),所在函数只许是两个写入口或四个兼容
-# property 的 setter,且每处恰好一次。先例:
+# 初始化是 AnnAssign,不计入),所在函数只许是两个写入口
+# `_set_reader4`/`_set_reader6`,且每处恰好一次(#645 起兼容 setter 已删)。
+# 先例:
 # tests/core/test_registry_front_door.py:126-150(AST 契约同款)。
 
 _PAIR_SLOTS = ("_pair4", "_pair6")
-_PAIR_WRITER_FUNCS = frozenset({
-    "_set_reader4", "_set_reader6",
-    "_reader", "_disjoint", "_reader6", "_disjoint6",   # setter 与 property 同名
-})
+_PAIR_WRITER_FUNCS = frozenset({"_set_reader4", "_set_reader6"})
+_RETIRED_ATTRS = frozenset({"_reader", "_reader6", "_disjoint", "_disjoint6"})
 
 
 def _direct_pair_writes(fn):
@@ -311,6 +311,7 @@ def test_pair_slots_assigned_only_in_entry_points():
     for node in ast.walk(tree):
         if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             continue
+        _banned_setattr_self(node, offences)
         writes = _direct_pair_writes(node)
         if not writes:
             continue
@@ -322,9 +323,21 @@ def test_pair_slots_assigned_only_in_entry_points():
             offences.append(
                 f"{node.name} 对槽赋值 {len(writes)} 次(入口只许写一次)")
     assert not offences, offences
-    # 六个合法写点各恰好一处,少了同样是漂移(__init__ 是 AnnAssign,不在表里)
-    assert set(per_func) == {"_set_reader4", "_set_reader6",
-                             "_reader", "_disjoint", "_reader6", "_disjoint6"}
+    # 两个写入口各恰好一处,少了同样是漂移(__init__ 是 AnnAssign,不在表里)
+    assert set(per_func) == {"_set_reader4", "_set_reader6"}
+
+
+def _banned_setattr_self(fn, offences):
+    """#645:setter 已删,`setattr(self, "_reader"/"_disjoint"/…, …)` 是
+    绕开写入口名单的字符串写法(槽守卫抓不到)——出现即红。槽名
+    `_pair4`/`_pair6` 同禁(评审建议 2:`setattr(self, "_pair4", …)` 连写
+    两次就是分两步写一对值的原样回潮)。"""
+    for node in ast.walk(fn):
+        if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+                and node.func.id == "setattr" and len(node.args) >= 2
+                and isinstance(node.args[1], ast.Constant)
+                and node.args[1].value in _RETIRED_ATTRS | frozenset(_PAIR_SLOTS)):
+            offences.append(f"{fn.name}:{node.lineno} setattr 绕开写入口")
 
 
 def test_rebuild_commit_is_one_pair_callback():
@@ -335,8 +348,9 @@ def test_rebuild_commit_is_one_pair_callback():
        的调用恰好 1 处(分两次交出即旧三步舞回潮);两个函数的回调参数都
        必填、无默认值(改成可选即红);
     2. 四个产品文件不许出现 `setattr(<对象>, "_reader"/"_disjoint"/…, …)`
-       字符串形式的属性写(#645 同源:字符串写法绕过写入口名单,上面的槽
-       守卫抓不到,这里按调用形状补位)。先例:
+       字符串形式的属性写。四文件扫描盖 `_lmdb.py`/`_source_base.py`/
+       `firehol.py`/`ipinfo_lite.py`,与上面只盖 SourceBase 的
+       `_banned_setattr_self` 互补(#645 同源:字符串写法绕过写入口名单)。先例:
        tests/core/test_registry_front_door.py:126-150(同款 AST 契约)。"""
     import ipdb._sources._lmdb as _lmdb
 

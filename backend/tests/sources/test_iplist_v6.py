@@ -55,7 +55,8 @@ def test_iplist_load_v6_sidecars(tmp_path):
     (tmp_path / "x.txt").write_text("1.2.3.4\n2001:db8::dead\n")
     src.rebuild()
     src._reader.close(); src._reader6.close()
-    src._reader = src._reader6 = None
+    src._set_reader4(None, False)
+    src._set_reader6(None, False)
     n = src.load()
     assert n == 1
     assert src._count6 == 1 and src._covered_v6_nets == 1
