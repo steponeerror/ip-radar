@@ -48,7 +48,25 @@ class ZiyadnzSource(CsvSource):
     # share)的分组是跨边传递的,ciarm 会经本源并进 aggregated-threat 组。
     # 执法位置 = _registry.
     # _apply_lineage_anchors(#464);评测判式 _eval/events.py 转载链。
-    republishes = ("ciarm",)   # #641(2026-11-29)
+    # 转载声明(续,#662,2026-11-30):再补 spamhaus 与 ipsum,口径同上
+    # (逐行 sources 标签,非同场共现率;读数与分母
+    # docs/reports/2026-11-29-add-sources/662-ziyadnz-转载关系/fact-pack.md
+    # §2/§3,两份快照 .eval-gate-mirror 2026-10-18 与 .eval-prod-data
+    # 2026-11 下旬,结论跨快照一致):
+    # - spamhaus:带「Spamhaus DROP」标签的行与 drop.txt 单标签逐条精确
+    #   相等——gate 1,691/1,691 = 100%;prod 1,735/1,751(多出的 16 条是
+    #   上游已删、保留窗里的旧段,如 138.249.120.0/24);文件条目级包含
+    #   gate 1,692/1,692 = 100%、prod 1,736/1,737 = 99.94%。
+    # - ipsum:带「Stamparm IPsum」标签的行与 ipsum.txt 条目精确相等——
+    #   gate 34,476/34,476 = 100%(其中 19,786 条恰是本仓存库子集
+    #   count≥3 全量,prod 96.09%);全量条目级只有约一半,声明面只覆盖
+    #   存库口径的重叠。
+    # - emerging_threats 不声明:ziyadnz ⊇ ET 的重叠内容就是同一批
+    #   DROP 网段(ET 1,705 条中 1,683 条本就是 DROP),经既有
+    #   ET→spamhaus 边在评测转载闭包里自然不独立(#662 裁决,事实包 §6);
+    #   且 ziyadnz 自标「Emerging Threats」标签行与本仓 ET 名单条目级
+    #   零交集(gate 497 行精确相等 0 条),标签指哪个上游流仓内无据。
+    republishes = ("ciarm", "spamhaus", "ipsum")   # #641/#662(2026-11-29/30)
     infra_noise_filter = True
     skip_lines = 1   # header: ip,type,is_cidr,sources,source_count,category,confidence,first_seen,last_seen
 

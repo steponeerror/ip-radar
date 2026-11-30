@@ -18,6 +18,8 @@ def _snap(rows):
 
 def test_independent_respects_lineage_cluster():
     oc = {}   # no OC overlap at all
+    # #662 后仍真:同链判式已改有向可达(祖先/后代),spamhaus 与 ciarm
+    # 只是同一转载者 ziyadnz 的两个上游,兄弟互相独立。
     assert independent("spamhaus", "ciarm", oc)
     assert not independent("firehol", "ipsum", oc)     # same cluster
     assert independent("firehol", "ciarm", oc)
@@ -43,16 +45,45 @@ def test_independent_respects_republish_chain():
     assert independent("ustc_blackip", "abuseipdb", oc)          # 链外仍独立
     assert same_republish_chain("ziyadnz", "ciarm")             # #641(2026-11-29)
     assert not independent("ziyadnz", "ciarm", oc)
+    assert same_republish_chain("ziyadnz", "spamhaus")          # #662(2026-11-30)有向可达:转载者→上游
+    assert not independent("ziyadnz", "spamhaus", oc)
+    assert same_republish_chain("ziyadnz", "ipsum")             # #662(2026-11-30)
+    assert not independent("ziyadnz", "ipsum", oc)
+    # 兄弟不相连(#662 判式改有向可达):ziyadnz 抄 spamhaus、ipsum、
+    # ciarm 三家互相独立的源;ET 与 ziyadnz 都抄 spamhaus,是兄弟。
+    assert not same_republish_chain("spamhaus", "ciarm")
+    assert independent("spamhaus", "ciarm", oc)
+    assert not same_republish_chain("spamhaus", "ipsum")
+    assert independent("spamhaus", "ipsum", oc)
+    assert not same_republish_chain("ziyadnz", "emerging_threats")
+    assert independent("ziyadnz", "emerging_threats", oc)
+
+
+def test_same_republish_chain_is_directed_reachability(monkeypatch):
+    """#662(2026-11-30):同链判式 = 沿 republishes 边有向可达(祖先/
+    后代任一方向),不再是无向连通——同一转载者的两个上游是兄弟,
+    互相独立;兄弟转载者的上游也各自独立。"""
+    monkeypatch.setattr("ipdb._logodds.LINEAGE_ANCHORS",
+                        {"z": ("u1", "u2"), "w": ("u1", "v")})
+    assert same_republish_chain("z", "u1")       # 转载者→上游
+    assert same_republish_chain("u1", "z")       # 接口对称(祖先/后代任一方向)
+    assert not same_republish_chain("u1", "u2")   # 兄弟:同一转载者的两个上游
+    assert not same_republish_chain("z", "w")     # 兄弟转载者不相连
+    assert not same_republish_chain("v", "u2")    # 不同转载者的上游之间
+    monkeypatch.setattr("ipdb._logodds.LINEAGE_ANCHORS",
+                        {"a": ("b",), "b": ("c",)})
+    assert same_republish_chain("a", "c")         # 传递(祖先/后代跨多边)
 
 
 def test_same_republish_chain_transitive_closure(monkeypatch):
-    """传递闭包(#464:a→b、b→c ⇒ a~c,并查集);链外源不相连;空表
-    恒独立;平凡同源 False(谓词只对成对证人有意义)。"""
+    """传递可达(#464 卡2上半;#662 改有向可达后仍真:a→b、b→c ⇒
+    a~c);链外源不相连;空表恒独立;平凡同源 False(谓词只对成对
+    证人有意义)。"""
     monkeypatch.setattr("ipdb._logodds.LINEAGE_ANCHORS",
                         {"a": ("b",), "b": ("c",)})
     assert same_republish_chain("a", "b")
     assert same_republish_chain("a", "c")      # 传递
-    assert same_republish_chain("c", "a")      # 对称
+    assert same_republish_chain("c", "a")      # 对称(祖先/后代任一方向)
     assert not same_republish_chain("a", "z")   # 链外
     assert not same_republish_chain("a", "a")   # 平凡
     monkeypatch.setattr("ipdb._logodds.LINEAGE_ANCHORS", {})
