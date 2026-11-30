@@ -325,9 +325,10 @@ def test_commit_dual_family_passes_owner_data_files(tmp_path):
 
 def test_dual_family_v6_leg_abort_keeps_v4_commit(tmp_path):
     """rebuild_dual_family 透传:先立一代(双腿纪元 1);touch raw 让两腿
-    都过不了收敛判定重跑,在 v6 腿进度里换 raw → v6 腿弃提交抛出、
-    v6 ptr 不动,v4 腿已提交(ptr 前进)——评审问 2 的盘面:v4 新 + v6
-    旧,两族各自内部一致,下轮重做未收敛族。"""
+    都过不了收敛判定重跑,在 v4 提交尾回调里换 raw(恰在 v6 提交段 raw
+    二取窗口内,#658 PR3c 一遍分流后的窗口;改前触发点 = v6 腿进度点)
+    → v6 腿弃提交抛出、v6 ptr 不动,v4 腿已提交(ptr 前进)——评审问 2
+    的盘面:v4 新 + v6 旧,两族各自内部一致,下轮重做未收敛族。"""
     v4_base = tmp_path / "src.lmdb"
     v6_base = tmp_path / "src.lmdb6"
     raw = tmp_path / "t.csv"
@@ -342,16 +343,14 @@ def test_dual_family_v6_leg_abort_keeps_v4_commit(tmp_path):
     assert v4_ptr_1 == 1 and v6_ptr_1 == 1
 
     _replace_raw(raw, "8.8.8.0/32\n2001:db8::/32\n")   # 两腿都判未收敛,都要重跑
-    state = {"v4_committed": False, "changed": False}
+    state = {"changed": False}
 
     def on_commit4(env, disjoint):
-        state["v4_committed"] = True
         commits.append("v4")
-
-    def progress(done, total):
-        # progress 挂两腿:v4 腿原样、v6 腿经偏移包装;on_commit4 已调后
-        # 到来的进度点必然属 v6 腿(v4 腿此时已提交返回)。
-        if state["v4_committed"] and not state["changed"]:
+        # 一遍分流(#658 PR3c)后的 v6 腿弃提交窗口:v4 提交尾的 on_commit4
+        # 在「v4 ptr 已换、v6 提交段 raw 二取(位于 seal 之后、换 v6 ptr 之前)」
+        # 之前 —— 在此换 raw,v6 腿弃提交抛出、v6 ptr 不动,v4 腿已提交。
+        if not state["changed"]:
             state["changed"] = True
             _replace_raw(raw)
 
@@ -359,7 +358,7 @@ def test_dual_family_v6_leg_abort_keeps_v4_commit(tmp_path):
         rebuild_dual_family(DUAL_RECORDS, v4_base, v6_base,
                             on_commit4=on_commit4,
                             on_commit6=lambda e, d: commits.append("v6"),
-                            progress=progress, raw=raw)
+                            raw=raw)
     assert commits == ["v4", "v6", "v4"]          # 种子双腿 + 第二次只有 v4 腿提交
     assert read_ptr(v4_base) == v4_ptr_1 + 1      # v4 ptr 前进
     assert read_ptr(v6_base) == v6_ptr_1          # v6 ptr 不动(弃提交)
@@ -367,9 +366,10 @@ def test_dual_family_v6_leg_abort_keeps_v4_commit(tmp_path):
 
 def test_dual_family_directory_v6_leg_abort_keeps_v4_commit(tmp_path):
     """#675 返工必改 2:目录版 v6 腿透传判别(照单文件版写)。先立一代
-    (双腿纪元 1);换文件令两腿判未收敛重跑;在 v4 腿已提交后的 v6 腿
-    进度点再换 → v6 腿弃提交抛出、v6 ptr 不动、v4 ptr 前进——删掉
-    rebuild_dual_family v6 腿的 raw_files 透传此用例红。"""
+    (双腿纪元 1);换文件令两腿判未收敛重跑;在 v4 提交尾回调里再换
+    (恰在 v6 提交段 raw 二取窗口内,#658 PR3c 一遍分流后的窗口;改前
+    触发点 = v4 已提交后的 v6 腿进度点)→ v6 腿弃提交抛出、v6 ptr 不动、
+    v4 ptr 前进——删掉 rebuild_dual_family v6 腿的 raw_files 透传此用例红。"""
     v4_base = tmp_path / "src.lmdb"
     v6_base = tmp_path / "src.lmdb6"
     raw_dir = tmp_path / "lists"
@@ -387,22 +387,23 @@ def test_dual_family_directory_v6_leg_abort_keeps_v4_commit(tmp_path):
 
     _replace_raw(raw_dir / "a.txt",
                  "8.8.8.0/32\n2001:db8::/32\n")   # 目录 mtime 前进:两腿都要重跑
-    state = {"v4_committed": False, "changed": False}
+    state = {"changed": False}
 
     def on_commit4(env, disjoint):
-        state["v4_committed"] = True
         commits.append("v4")
-
-    def progress(done, total):
-        if state["v4_committed"] and not state["changed"]:
+        # 目录版 v6 腿弃提交窗口(判别照单文件版):on_commit4 在 v6 提交段
+        # raw 二取之前 —— 在此换清单内文件,v6 腿弃提交抛出、v6 ptr 不动、
+        # v4 腿已提交(ptr 前进)。删掉 rebuild_dual_family 的 raw_files
+        # 透传此用例红(无清单钩子 = 守卫不设防)。
+        if not state["changed"]:
             state["changed"] = True
-            _replace_raw(raw_dir / "a.txt")       # v6 腿读窗口内再换
+            _replace_raw(raw_dir / "a.txt")       # v6 提交窗口内再换
 
     with pytest.raises(RuntimeError, match="raw file changed during rebuild"):
         rebuild_dual_family(DUAL_RECORDS, v4_base, v6_base,
                             on_commit4=on_commit4,
                             on_commit6=lambda e, d: commits.append("v6"),
-                            progress=progress, raw=raw_dir, raw_files=files)
+                            raw=raw_dir, raw_files=files)
     assert commits == ["v4", "v6", "v4"]          # 第二次只有 v4 腿提交
     assert read_ptr(v4_base) == v4_ptr_1 + 1      # v4 ptr 前进
     assert read_ptr(v6_base) == v6_ptr_1          # v6 ptr 不动(弃提交)

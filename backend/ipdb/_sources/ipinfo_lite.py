@@ -131,7 +131,7 @@ class IPinfoLiteSource(SourceBase):
                     country_name = row[1].strip() if len(row) > 1 else ""
                     continent_code = row[4].strip() if len(row) > 4 else ""
                     try:
-                        _ipa.ip_network(network, strict=False)   # v4+v6 网络
+                        net = _ipa.ip_network(network, strict=False)   # v4+v6 网络
                     except (ValueError, _ipa.AddressValueError,
                             _ipa.NetmaskValueError):
                         continue
@@ -160,11 +160,15 @@ class IPinfoLiteSource(SourceBase):
                         val["country_name"] = country_name
                     if as_domain:
                         val["as_domain"] = as_domain
-                    yield network, val
+                    # #658 PR3c:交出已解析的网络对象(本就在解析,别解析完
+                    # 又转回字符串让写库侧再解析一遍;每行 16.5µs 里解析占
+                    # 12µs,fact-pack-impl3 §1)。载荷里 _net 仍存原字符串,
+                    # 载荷字节不变。
+                    yield net, val
 
         # 流式双族(3.4M 行 OOM 纪律):_records 为生成器函数,每次调用
-        # 返回新迭代器,partition 不物化。覆盖数经 cov=Auto 循环内统计;
-        # 六态回写收口 commit_dual_family(#656)。
+        # 返回新迭代器(#658 PR3c 起一遍分流只调一次),不物化。覆盖数经
+        # cov=Auto 循环内统计;六态回写收口 commit_dual_family(#656)。
         # #658:关字典化(理由见本方法 docstring)。total_est 不传(缺省
         # 0,进度条不定态 --%):与收口前逐字相同(#656 评审必改 1——
         # 原直调就没传,加了就是新行为)。
