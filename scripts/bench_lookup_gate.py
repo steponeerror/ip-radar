@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
-"""registry.lookup 查询速度门(#658 补充①,主人裁 2026-11-30):同一批
-样本 IP,字典化纪元对内联纪元各跑 3 轮取中位,内联 p50/p99 慢过 5% 判门红。
+"""registry.lookup 查询速度门(#658 补充①,主人裁 2026-11-30;返工
+建议 3 加固):同一批样本 IP,字典化纪元对内联纪元各跑 7 轮取中位,
+内联 p50/总耗时慢过 5% 判门红;p99 只记录不判(1500 样本的 p99 =
+最慢 15 个,轮间 130–313µs 噪声,1.05 门对它过严)。门判读口径:
+单次红先重跑,三次里两次过才算过(2026-11-30 评审口径;#658 第一轮
+的「快一倍」读数就是负载污染下的单次红误读,评审同机复测为持平)。
 
 背景:ipinfo_lite 不字典化后主库值从 17B 的 [end, ref] 变 ~280-400B 的
 [end, evidence],但查询少一次 payloads 解引用;净变化原先只有推测,本
@@ -105,12 +109,20 @@ def measure(data_dir: Path, csv_path: Path, rounds: int) -> dict:
 
 
 def compare(master: dict, branch: dict, gate: float) -> bool:
+    # 返工建议 3(b):两边样本必须同批 —— ips 或 empty_results 不等说明
+    # 一边少加载了源/数据目录不对,直接红,不进比值。
+    if (master["ips"] != branch["ips"]
+            or master["empty_results"] != branch["empty_results"]):
+        print(f"  FAIL 两边样本不一致: ips {master['ips']} vs {branch['ips']}, "
+              f"empty_results {master['empty_results']} vs "
+              f"{branch['empty_results']} —— 先查数据目录/源加载再重测")
+        return False
     ok = True
     print(f"master(字典化) {master['data_dir']}: ips={master['ips']} "
           f"median={master['median']}")
     print(f"branch(内联)   {branch['data_dir']}: ips={branch['ips']} "
           f"median={branch['median']}")
-    for stat in ("p50_us", "p99_us", "total_ms"):
+    for stat in ("p50_us", "total_ms"):
         m = master["median"][stat]
         b = branch["median"][stat]
         r = b / m if m else float("inf")
@@ -118,16 +130,23 @@ def compare(master: dict, branch: dict, gate: float) -> bool:
         ok &= r <= gate
         print(f"  {flag} {stat}: master {m:.1f} vs branch {b:.1f} = "
               f"{r:.3f}x (门 ≤{gate})")
+    # p99 只记录不判(返工建议 3(c):轮间噪声大,门限过严;判读口径
+    # 见文件头「单次红先重跑」)
+    m99 = master["median"]["p99_us"]
+    b99 = branch["median"]["p99_us"]
+    r99 = b99 / m99 if m99 else float("inf")
+    print(f"  rec p99_us: master {m99:.1f} vs branch {b99:.1f} = "
+          f"{r99:.3f}x (只记录不判)")
     return ok
 
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(dest="cmd", required=True)
-    m = sub.add_parser("measure", help="一个数据目录跑 3 轮取样基准")
+    m = sub.add_parser("measure", help="一个数据目录跑 N 轮取样基准(缺省 7)")
     m.add_argument("--data", required=True)
     m.add_argument("--csv", required=True, help="抽样用原始 CSV(只读)")
-    m.add_argument("--rounds", type=int, default=3)
+    m.add_argument("--rounds", type=int, default=7)
     m.add_argument("--out", required=True)
     c = sub.add_parser("compare", help="两份 measure JSON 对拍判门")
     c.add_argument("--master", required=True)

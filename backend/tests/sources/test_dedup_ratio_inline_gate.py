@@ -95,32 +95,28 @@ def _epoch_ratio(data_dir: Path, ptr: Path) -> tuple[str, float | None, int]:
         env.close()
 
 
-def test_sources_above_dedup_gate_are_inline_or_exempt():
-    """主检出真实纪元逐源算去重率:≥ 0.9 的源必须在 REQUIRED_INLINE
-    (本票已开内联)或 EXEMPT(带票号去向)里,否则红——新增大源时,
-    这条门逼着实现者在「字典化还是内联」上留下裁决痕迹。"""
-    data_dir = _real_data_dir()
-    if data_dir is None:
-        pytest.skip("本地没有可算的真实纪元(backend/data 无 .ptr)——"
-                    "去重率体检无从算起,跳过")
+def _gate_findings(data_dir: Path) -> tuple[list[str], list[str]]:
+    """逐源算去重率并对册,返回 (offenders, stale)。
+
+    名册过期(stale)只对「本地有可算纪元」的源判(返工必须改 2,评审
+    在 /tmp 手搭只建两源的目录复现过假红):没样本的源不参与过期判定,
+    否则只建了部分源的机器(新开发机/服务器容器/CI 挂真数据子集)会把
+    「没数据」误判成「已不再过线」。"""
     ratios: dict[str, float] = {}          # 源 → 各纪元最大去重率(字典化纪元)
     inline_seen: set[str] = set()          # 已有内联纪元的源
-    seen = False
     for pattern in ("*.lmdb.ptr", "*.lmdb6.ptr", "*.v6.lmdb.ptr"):
         for ptr in sorted(data_dir.glob(pattern)):
             name, ratio, keys = _epoch_ratio(data_dir, ptr)
             if keys <= 0:
                 continue                       # 空纪元:无键,比率无意义
-            seen = True
             if ratio is None:
                 inline_seen.add(name)          # 已内联的纪元不参与过线判定
             else:
                 ratios[name] = max(ratios.get(name, 0.0), ratio)
-    if not seen:
-        pytest.skip(f"主检出 {data_dir} 没有可算的纪元(全空/无字典)——跳过")
-    offenders = []
-    over_gate = set()
-    for name in sorted(set(ratios) | inline_seen):
+    seen_sources = set(ratios) | inline_seen
+    offenders: list[str] = []
+    over_gate: set[str] = set()
+    for name in sorted(seen_sources):
         ratio = ratios.get(name)
         if ratio is None or ratio < DEDUP_GATE:
             continue
@@ -130,13 +126,73 @@ def test_sources_above_dedup_gate_are_inline_or_exempt():
         offenders.append(f"{name}: 去重率 {ratio:.3f} ≥ {DEDUP_GATE},既没开"
                          "内联也没登记豁免/待裁(字典化纯开销,见 #658 设计"
                          "草案 §1)")
-    stale = sorted(PENDING_DECISION - over_gate)
+    stale = sorted((PENDING_DECISION & seen_sources) - over_gate)
+    return offenders, stale
+
+
+def test_sources_above_dedup_gate_are_inline_or_exempt():
+    """主检出真实纪元逐源算去重率:≥ 0.9 的源必须在 REQUIRED_INLINE
+    (本票已开内联)或 EXEMPT(带票号去向)里,否则红——新增大源时,
+    这条门逼着实现者在「字典化还是内联」上留下裁决痕迹。"""
+    data_dir = _real_data_dir()
+    if data_dir is None:
+        pytest.skip("本地没有可算的真实纪元(backend/data 无 .ptr)——"
+                    "去重率体检无从算起,跳过")
+    offenders, stale = _gate_findings(data_dir)
+    if not offenders and not stale and _gate_findings_seen_empty(data_dir):
+        pytest.skip(f"主检出 {data_dir} 没有可算的纪元(全空/无字典)——跳过")
     assert not offenders, ("去重率过线的源未开内联也未登记豁免/待裁:\n"
                            + "\n".join(offenders)
                            + "\n(若属新发现,请显式登记进 PENDING_DECISION"
                            "并留票号去向,勿静默放过)")
     assert not stale, (f"PENDING_DECISION 名册过期:{stale} 现已不再过线"
-                       "(已开内联或本地无可算纪元),请把名字从待裁册里拿掉")
+                       "(已开内联),请把名字从待裁册里拿掉")
+
+
+def _gate_findings_seen_empty(data_dir: Path) -> bool:
+    """主用例的跳过判据:本地是否一个可算纪元都没有(与 _gate_findings
+    同一遍 glob,只为 skip 文案准确;有纪元时不影响断言)。"""
+    for pattern in ("*.lmdb.ptr", "*.lmdb6.ptr", "*.v6.lmdb.ptr"):
+        for ptr in sorted(data_dir.glob(pattern)):
+            _, _, keys = _epoch_ratio(data_dir, ptr)
+            if keys > 0:
+                return False
+    return True
+
+
+def test_partial_local_samples_do_not_falsely_flag_roster(tmp_path):
+    """返工必须改 2 的回归钉:只建了部分源的机器上名册过期判定不得假红
+    (评审复现:只建 ipinfo_lite+firehol 两源的目录,旧写法把本地无样本
+    的 PENDING_DECISION 四源误判成「名册过期」)。这里 tmp 数据目录只造
+    ipinfo_lite(字典化,去重率 1.0 过线、已在 REQUIRED_INLINE)与
+    firehol(内联形态,无 payloads 命名库);四源无样本 → offenders 与
+    stale 都必须为空。键/载荷内容是占位(本门只读 env/txn stat,不解值)。"""
+    import struct
+
+    epoch = tmp_path / "ipinfo_lite.csv.lmdb.1"
+    epoch.mkdir()
+    env = lmdb.open(str(epoch), map_size=1 << 20, subdir=True, max_dbs=8)
+    pay = env.open_db(b"payloads")
+    with env.begin(write=True) as txn:
+        for i in range(4):
+            txn.put(struct.pack(">I", 0x0A000001 + i),
+                    b'[0,{"_net":"10.0.0.1"}]')
+            txn.put(struct.pack(">Q", i), b'{"_net":"10.0.0.1"}', db=pay)
+    env.close()
+    (tmp_path / "ipinfo_lite.csv.lmdb.ptr").write_text("1\n")
+
+    epoch6 = tmp_path / "firehol.lmdb.1"
+    epoch6.mkdir()
+    env6 = lmdb.open(str(epoch6), map_size=1 << 20, subdir=True)
+    with env6.begin(write=True) as txn6:
+        txn6.put(struct.pack(">I", 0x0A000001), b'[0,{"k":1}]')
+    env6.close()
+    (tmp_path / "firehol.lmdb.ptr").write_text("1\n")
+
+    offenders, stale = _gate_findings(tmp_path)
+    assert offenders == []
+    assert stale == [], ("本地无样本的源参与了名册过期判定(返工必须改 2 "
+                         f"回归):{stale}")
 
 
 def test_required_inline_sources_are_inline(tmp_path):

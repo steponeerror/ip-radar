@@ -288,7 +288,12 @@ def _encode_value_inline(end_int: int, payload: bytes) -> bytes:
     encode_value 同构(>64-bit 的 v6 端点加引号成字符串形式);evidence 段
     直接复用写库循环里已 orjson.dumps 的载荷字节,免二次序列化(3.3M 行
     的 ipinfo_lite 上每次重 dumps 是纯浪费)。读侧 orjson.loads 后与
-    encode_value 产物逐位同构,_end_int 回扫快路径(``[end,`` 前缀)成立。"""
+    encode_value 产物逐位同构,_end_int 回扫快路径(``[end,`` 前缀)成立。
+    约束:evidence 不能是裸整数 —— 读侧 isinstance(ev, int) 是形态判别
+    (ref vs 结构化证据),内联纪元没有 payloads 库,裸整数会被当 ref
+    去查 → ValueError("payload dictionary missing ref");与字典化分支
+    「写侧无裸标量 evidence」的注释同源(ipinfo_lite 证据恒为 dict,
+    今天安全;将来把别的源翻内联时这句值钱)。"""
     end_b = str(end_int).encode()
     if end_int > _JSON_INT_MAX:
         end_b = b'"' + end_b + b'"'
@@ -905,9 +910,10 @@ def rebuild_lmdb(records, base: Path, on_commit: Callable[[object, bool], None],
     11,337MB(产物 1,074MB 的 10 倍)、RSS 峰值 2,034MB;服务器(2GB
     内存 + 机械盘)100 万行后每秒 <350 行、v6 腿建不完被停顿线杀。
     内联后同一 CSV:写盘 2,259MB、RSS 929MB、双腿 77.1s(现状 96.6s),
-    服务器构建段 + sync 249s 全程不衰减;代价是产物 +6.6%(v4) /
-    +10.9%(v6)。数字出处:docs/reports/2026-11-29-lookup-parallel/
-    658/设计草案-658.md §1。其它源去重率 0.002–0.063,字典化仍在挣钱,
+    服务器构建段 + sync 249s 全程不衰减;产物尺寸实测反而更小(v4
+    −14.6%、v6 −25.0%,v4 树深 3→4;镜像 4.1M 行,#658 工作日志 G3 ——
+    草案的 +6.6%/+10.9% 出自原型 V9 旧 CSV,与实测相反)。数字出处:
+    docs/reports/2026-11-29-lookup-parallel/658/设计草案-658.md §1。其它源去重率 0.002–0.063,字典化仍在挣钱,
     缺省不变(只有显式关掉才内联)。
 
     stage:可选 (name) 回调,提交段每一步开始前调一次:"drop-pidx"(仅
@@ -1172,7 +1178,8 @@ def rebuild_lmdb(records, base: Path, on_commit: Callable[[object, bool], None],
         except Exception as rename_err:
             raise rename_err from compact_err
         logger.warning("rebuild %s: compact copy failed, fell back to plain "
-                       "rename: %s", base.name, compact_err)
+                       "rename: %s", base.name, compact_err,
+                       exc_info=compact_err)  # 带栈,只文本不知错在哪行(返工建议 7)
 
     staged = []
     if covered is Auto:

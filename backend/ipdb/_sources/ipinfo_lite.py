@@ -95,7 +95,9 @@ class IPinfoLiteSource(SourceBase):
         把 pidx 随机序反查树整棵弄脏——本地写盘 11,337MB(产物 10 倍)、
         服务器(2GB 内存 + 机械盘)100 万行后每秒 <350 行、v6 腿建不完;
         关掉后写盘 2,259MB、双腿 77.1s(vs 96.6s)。数字出处:
-        docs/reports/2026-11-29-lookup-parallel/658/设计草案-658.md §1。
+        docs/reports/2026-11-29-lookup-parallel/658/设计草案-658.md §1
+        (原型旧 CSV;产物尺寸实测见同目录 work-log-impl1.md G3:镜像
+        4.1M 行上内联产物反而小 v4 −14.6% / v6 −25.0%)。
         读侧双形态兼容,其它源不受影响(rebuild_lmdb 缺省仍字典化)。"""
         import ipaddress as _ipa
         import csv as _csv

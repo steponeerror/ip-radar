@@ -273,6 +273,7 @@ class UpdateManager:
             for tid in stale:
                 self._tasks.pop(tid, None)
                 self._prog.pop(tid, None)
+                self._prog_info_log.pop(tid, None)  # F3 节流表同清(#658 返工建议 4)
             task = Task(id=uuid.uuid4().hex[:12], source_name=name,
                         host=getattr(source, "download_host", None),
                         batch_id=batch_id, _rebuild_only=rebuild_only)
@@ -612,6 +613,7 @@ class UpdateManager:
             for tid in stale:
                 self._tasks.pop(tid, None)
                 self._prog.pop(tid, None)
+                self._prog_info_log.pop(tid, None)  # F3 节流表同清(#658 返工建议 4)
                 self._ops_logs.pop(tid, None)
             task = Task(id=uuid.uuid4().hex[:12], source_name=OPS_ROUND_SOURCE, host=None)
             self._tasks[task.id] = task
@@ -824,8 +826,12 @@ class UpdateManager:
                     parts = tail.split(".")
                     if not child.is_dir():
                         continue
-                    if tail.endswith(".cmp") or (
-                            parts[-1].isdigit() and len(parts) >= 2
+                    if tail.endswith(".cmp"):
+                        # .cmp 是 compact 产物目录,不是「死在提交段哪一步」
+                        # 的证据本体(暂存目录在不在才算证据);不算大小、
+                        # 不找兄弟(返工建议 10:无害但多余,#658 评审)
+                        continue
+                    if (parts[-1].isdigit() and len(parts) >= 2
                             and parts[-2] == "new"):
                         cmp_sib = Path(str(child) + ".cmp")
                         inv.append(f"{child} size={_dir_size_bytes(child)} "
