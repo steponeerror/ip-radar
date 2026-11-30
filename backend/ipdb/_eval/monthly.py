@@ -699,16 +699,17 @@ def compose_monthly_md(readout: dict, disclosures_lines: list[str],
         if b.get("status") == "OK" and dfb:
             cells = ", ".join(
                 f"{t}: mean {v['mean']:.3f} / median {v['median']:.3f} "
-                f"(n={v['n']})" for t, v in dfb.items())
+                f"(n={v['n']}条证据)" for t, v in dfb.items())
             if cells:
                 lines.append(f"- {kind} 每类型平均衰减因子(#543, 2^(−age/h), "
-                             f"只测量不持门): {cells}")
+                             f"只测量不持门; n=证据条数非地址数): {cells}")
         dsb = b.get("decay_shift_by_ctype")
         if b.get("status") == "OK" and dsb:
             cells = ", ".join(f"{t}: {_fmt_hist(v)}" for t, v in dsb.items())
             if cells:
                 lines.append(f"- {kind} 单源地址分数段转移(不衰减→衰减后, "
-                             f"10 分一档, #543, 只测量不持门): {cells}")
+                             f"10 分一档, 段=分数//10, 7->6 即跌破 70 线; "
+                             f"#543, 只测量不持门): {cells}")
 
     lines += ["", "## 行动区块(S30)", ""]
     if action_items:

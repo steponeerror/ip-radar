@@ -26,7 +26,7 @@ from .snapshots import persist_ip_snapshot
 # 指控章单一口径(EV-F1 同款借道, metrics/anchors 同源): malicious/suspicious
 from .._types import _ACCUSING
 from .._logodds import (_age_days, accuser_pool, asof_to_now, assertion_confidence,
-                        coefficient, decay_factor, half_life_for)
+                        coefficient, decay_factor, half_life_for, strongest_ctype)
 from .accusation import is_accusation
 
 # 交集审计优先级(§2.3): 高优先层成员从低优先层剔除
@@ -148,10 +148,12 @@ def _decay_columns(payload: dict, now) -> tuple[dict, tuple | None]:
       (h 按 _logodds.DECAY_OVERRIDES 当前表, 不在表里 = 60d 缺省; 表空时
       非平凡——统一 60d 本身就在衰减);
     ② 单源地址(指控源去重后恰 1 个)「不衰减分数段 → 衰减后分数段」
-      转移一票 (ctype, "a->b"), 10 分一档(不衰减 = 时间剥空重算池, 非
-      空表对照——量的是钟本身的压分, 表一改这份计数会动)。
-    类型归属 = 当前表下系数最强的池条目所属类型(k=1 占 94%, 天然无
-    歧义; 并列取更早条目)。时钟: now 非 None 用之, None 取当次墙钟
+      转移一票 (ctype, "a->b"), 10 分一档(score//10,如 "7->6" = 从
+      70–79 跌到 60–69,即跌破 70 线);不衰减 = 时间剥空重算池, 非
+      空表对照——量的是钟本身的压分, 表一改这份计数会动。
+    类型归属调 _logodds.strongest_ctype 纯函数(评审返工必改 1 收口,
+    与回放门 C5 共用同一份;并列取条目序更早,k=1 占 94% 天然无歧义)。
+    时钟: now 非 None 用之, None 取当次墙钟
     (同一载荷内两遍计算共用同一刻, 免浮点龄漂移)。
     无指控组 → ({}, None)。"""
     entries = _accusing_entries(payload)
@@ -177,11 +179,8 @@ def _decay_columns(payload: dict, now) -> tuple[dict, tuple | None]:
         if pool and pool_nod:
             s_dec = assertion_confidence([c for _, c in pool])
             s_nod = assertion_confidence([c for _, c in pool_nod])
-            dom = max(pool, key=lambda e: e[1])[0]
-            ctype = max((coefficient(r, fs, ct, now=now, last_seen=ls), i, ct)
-                        for i, (s, r, fs, ct, ls) in enumerate(scored)
-                        if s == dom)[2]
-            shift = (ctype, f"{s_nod // 10}->{s_dec // 10}")
+            ctype = strongest_ctype(scored, pool, now=now)
+            shift = (ctype, f"{s_nod // 10}->{s_dec // 10}") if ctype else None
     return factors, shift
 
 

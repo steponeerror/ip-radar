@@ -304,12 +304,16 @@ def _hit_timed(ctype, entries):
                    "types": [ctype], "is_cdn": False}}
 
 
-def test_decay_columns_hand_calc_anchor(tmp_path):
+def test_decay_columns_hand_calc_anchor(tmp_path, monkeypatch):
     """手算锚(#543 票 B 验收读数):asof 固定, 单源单证据龄 60d,
     h=60d → 因子 0.5(均值/中位/n 逐一钉); 分数段转移 = 手算池分段的
-    转移(70→σ(logit(.7)/2) 的段)。"""
+    转移(70→σ(logit(.7)/2) 的段)。monkeypatch 空表(公开名,#615
+    patch 基线不计入):钉死「h=60d 缺省」前提——票 C 一填表,没钉的
+    手算锚会无声变成别的 h 的锚。"""
     from datetime import datetime, timezone
 
+    import ipdb._logodds as lo
+    monkeypatch.setattr(lo, "DECAY_OVERRIDES", {})
     from ipdb._logodds import assertion_confidence, coefficient
     asof = datetime(2026, 11, 25, tzinfo=timezone.utc).timestamp()
     fs = "2026-09-26T00:00:00+00:00"              # 龄恰 60d

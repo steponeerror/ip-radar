@@ -569,7 +569,7 @@ def test_md_decay_two_columns_rendered_when_keys_present():
     ro["layers"]["truth"]["decay_shift_by_ctype"] = {"scanner": {"7->6": 3}}
     md = compose_monthly_md(ro, [], [], [], [], _header_meta())
     assert "truth 每类型平均衰减因子" in md
-    assert "mean 0.500 / median 0.500 (n=3)" in md
+    assert "mean 0.500 / median 0.500 (n=3条证据)" in md
     assert "只测量不持门" in md                       # 锚读数族同律声明
     assert "truth 单源地址分数段转移" in md and "7->6:3" in md
 

@@ -486,6 +486,45 @@ def test_decay_overrides_keys_must_be_classification_types():
         f"会无声回落 60d,该行等于没写): {sorted(bad)}")
 
 
+def test_decay_overrides_values_must_be_positive():
+    """绊线值域(评审返工建议 2):h≤0 会两处炸/反向——h=0 时
+    decay_factor 的 2^(−age/0) 除零;负 h 给出 >1 的因子(越老越强,
+    钟反向)。值必须 > 0;「≤ 60(比缺省还短)是否钉死」等主人另裁,
+    不在本绊线范围。"""
+    import ipdb._logodds as lo
+    bad = {k: v for k, v in lo.DECAY_OVERRIDES.items() if not v > 0}
+    assert not bad, (
+        f"DECAY_OVERRIDES 有非正数值(h=0 会除零,负 h 因子>1 钟反向): "
+        f"{bad}")
+
+
+def test_strongest_ctype_tie_takes_earlier_entry():
+    """类型归属并列规则(评审返工必改 1):同源多条证据系数并列时取
+    条目序更早的一条(min((-coef, i, ct)):系数取大、序取小)。
+    旧回放门/layered 各写的 max((coef, i, ct)) 元组比较并列取 i 更大
+    = 更晚条目,与注释相反——本用例把真「更早」钉死。"""
+    from datetime import datetime, timezone
+    from ipdb._logodds import accuser_pool, strongest_ctype
+    now = datetime(2026, 11, 25, tzinfo=timezone.utc)
+    # 同源两条无时间戳证据(系数恒并列,不随表/钟动):更早条目是 scanner
+    entries = [("blocklist_netua", 0.70, None, "scanner", None),
+               ("blocklist_netua", 0.70, None, "blacklist", None)]
+    pool = accuser_pool(entries, now=now)
+    assert strongest_ctype(entries, pool, now=now) == "scanner"
+    # 反转条目序 → 归属跟着翻(证明钉的是「条目序」不是类型名字典序)
+    entries_rev = list(reversed(entries))
+    pool_rev = accuser_pool(entries_rev, now=now)
+    assert strongest_ctype(entries_rev, pool_rev, now=now) == "blacklist"
+
+
+def test_strongest_ctype_empty_pool_and_no_match_none():
+    """池空 / 条目不匹配(防御面)→ None,调用方宁少算不记(#543 票 B)。"""
+    from ipdb._logodds import strongest_ctype
+    entries = [("s", 0.7, None, "scanner", None)]
+    assert strongest_ctype(entries, [], now=None) is None
+    assert strongest_ctype([], [("s", 1.0)], now=None) is None
+
+
 def test_threat_summary_top_confidence_with_filled_table_hand_calc(monkeypatch):
     """#543 §3.5① 生产链路端到端(票 B):表非空时 _types.threat_summary
     顶层 confidence = 手算池(同一张表、同一锚刻)的 σ(Σcoeff)——
