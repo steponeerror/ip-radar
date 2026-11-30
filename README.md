@@ -209,7 +209,7 @@ Every dataset below belongs to its provider — thank you for keeping them open 
 | echelon | [Echelon Labs](https://echelonlabs.co/) | Per-tag blocklists from a honeypot sensor network (61 behaviour tags) | |
 | nerd_medconf | [CESNET NERD](https://nerd.cesnet.cz/) | Medium-confidence reputation IPs (computed upstream from several public lists) | |
 | voipbl | [voipbl.org](https://www.voipbl.org/) | VoIP/SIP scanning and registration brute-force list (mostly single addresses, some netblocks) | |
-| maltrail_mass_scanner | [maltrail](https://github.com/stamparm/maltrail) | Curated list of mass-scanner addresses (research and commercial scanners), with the operator name on each row | |
+| maltrail_mass_scanner | [maltrail](https://github.com/stamparm/maltrail) | Curated list of mass-scanner addresses (research and commercial scanners), with the operator name on most rows | |
 
 ### Geo & ASN
 

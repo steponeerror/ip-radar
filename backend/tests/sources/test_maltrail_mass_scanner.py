@@ -97,7 +97,7 @@ def test_harvest_drops_non_global_and_overwide(tmp_path, caplog):
 
 def test_rebuild_counts_and_query_shape(tmp_path):
     """rebuild 返回值 = v4 键数(基座 _source_base.py:228 返回 n4;
-    v6 萰 v6 族 env,不计入返回值/record_count);重复键三行按整条证据
+    v6 走 v6 族 env,不计入返回值/record_count);重复键三行按整条证据
     相等去重后留 2 条(scan-13k 两条逐字同 → 1 条;scan-21 注释不同 →
     第 2 条);查询形状:证据带各自 native_categories,无
     extra.native_type。"""
@@ -187,7 +187,6 @@ def test_download_commits_verbatim_bytes(tmp_path, monkeypatch):
     s = MaltrailMassScannerSource(data_dir=tmp_path)
     s.download()
     assert (tmp_path / "maltrail_mass_scanner.txt").read_bytes() == body
-    assert not (tmp_path / "maltrail_mass_scanner.txt.dl").exists()
     assert not (tmp_path / "maltrail_mass_scanner.txt.tmp").exists()
 
 
@@ -234,6 +233,79 @@ def test_download_rejects_blank_missing_header_floor_and_404(
         s.download()
     assert p.read_bytes() == good
     assert not (tmp_path / "maltrail_mass_scanner.txt.tmp").exists()
+
+
+def test_harvest_sanity_boundary_and_hostbits(tmp_path, caplog):
+    """理智线边界与主机位归一(评审建议 9b):/16 放行、/15 拦
+    (现处只测过 /8);带主机位的网段 ``1.2.3.4/24`` 归一成
+    ``1.2.3.0/24`` 照常入库。"""
+    B16 = "52.216.0.0/16"    # 合成:全球单播 /16(宽线下界,放行)
+    B15 = "52.216.0.0/15"    # 合成:同段 /15(宽线外,拦;AWS S3 段,全球单播)
+    HOSTBITS = "1.2.3.4/24"  # 合成:带主机位,strict=False 归一
+    _write_feed(tmp_path, BASE_ROWS + [B16, B15, HOSTBITS])
+    s = MaltrailMassScannerSource(data_dir=tmp_path)
+    with caplog.at_level(logging.WARNING,
+                         logger="ipdb._sources.maltrail_mass_scanner"):
+        rows = list(s.harvest())
+    by_cidr = dict(rows)
+    assert "52.216.0.0/16" in by_cidr          # /16 = 理智线边界,放行
+    assert by_cidr["1.2.3.0/24"].native_categories == []   # 主机位归一入库
+    assert "1.2.3.4/24" not in by_cidr
+    assert "52.216.0.0/15" not in by_cidr      # /15 被拦
+    warns = [r for r in caplog.records if "overly wide" in r.getMessage()]
+    assert len(warns) == 1
+    assert "52.216.0.0/15" in warns[0].getMessage()
+
+
+def test_harvest_three_space_separator(tmp_path):
+    """三空格分隔的真实行(评审建议 9c):实抓快照 L15290 逐字,
+    strip() 容错 → 键、注释照常。"""
+    L15290 = "167.71.13.196   # leakix.net"   # 实抓快照真实行(三空格分隔)
+    _write_feed(tmp_path, BASE_ROWS + [L15290])
+    s = MaltrailMassScannerSource(data_dir=tmp_path)
+    rows = dict(s.harvest())
+    assert rows["167.71.13.196/32"].native_categories == ["leakix.net"]
+
+
+def test_download_network_failure_retries_then_raises(tmp_path, monkeypatch):
+    """网络失败边(评审建议 9a):URLError 三次(_DOWNLOAD_RETRIES)→
+    退避两次后原样抛、既有好文件字节不动(scratch 由 _download 的
+    BaseException 清理);CancelledError 不重试原样上抛。"""
+    import urllib.error
+    from ipdb._sources._download import CancelledError
+    good = (CMT_V4_A + "\n").encode()
+    p = tmp_path / "maltrail_mass_scanner.txt"
+    p.write_bytes(good)
+    s = MaltrailMassScannerSource(data_dir=tmp_path)
+
+    calls = []
+
+    def _fail(req, timeout=120):
+        calls.append(1)
+        raise urllib.error.URLError("Connection reset by peer")
+
+    monkeypatch.setattr(
+        "ipdb._sources._download.urllib.request.urlopen", _fail)
+    monkeypatch.setattr("time.sleep", lambda s: None)   # 公开名(test_cn_isp 同款;私名补丁基线不升)
+    with pytest.raises(urllib.error.URLError):
+        s.download()
+    assert len(calls) == 3          # 重试满 _DOWNLOAD_RETRIES 次后放弃
+    assert p.read_bytes() == good   # 旧文件零触碰
+    assert not (tmp_path / "maltrail_mass_scanner.txt.tmp").exists()
+
+    # 取消不重试,原样上抛
+    calls.clear()
+
+    def _cancel(req, timeout=120):
+        calls.append(1)
+        raise CancelledError()
+
+    monkeypatch.setattr(
+        "ipdb._sources._download.urllib.request.urlopen", _cancel)
+    with pytest.raises(CancelledError):
+        s.download()
+    assert len(calls) == 1
+    assert p.read_bytes() == good
 
 
 def test_source_declarations_pinned():

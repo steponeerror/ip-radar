@@ -53,7 +53,8 @@ import ipaddress as _ipa
 import logging
 
 from .._evidence import Evidence
-from .._source_base import Source
+from .._source_base import Source, _DOWNLOAD_RETRIES
+from ._base import DEFAULT_USER_AGENT  # 对外身份 UA 一律引常量,不重写字面量(#679;守卫 test_user_agent_one_source.py::test_literal_defined_once)
 from ._download import CancelledError, download_file, redact_url
 from ._retry import is_retryable as _is_retryable
 from ._retry import sleep_backoff as _sleep_backoff
@@ -64,8 +65,10 @@ logger = logging.getLogger(__name__)
 def _parse_line(line: str):
     """单行 → ``(ip_network, comment)``;空行/注释行/坏行 → None。
 
-    harvest 与下载守卫共用同一套解析(守卫按「解析得出的条目数」
-    拒收,口径必须和入库一致,否则地板守卫形同虚设)。"""
+    harvest 与下载守卫共用同一套解析。地板按「解析成功数」计,宽于
+    入库一到两档:入库(harvest)还会再丢宽网段与非全球单播两类,两
+    者的差 = 丢弃数(2026-11-30 实测均 0,所以数字相同;评审建议 7,
+    2026-12-01 改如实)。"""
     line = line.strip()
     if not line or line.startswith("#"):
         return None
@@ -89,9 +92,15 @@ class MaltrailMassScannerSource(Source):
     provenance_tier = "B"                    # B=社区(一部分条目转录自厂商公开段,见文件头转载关系节)
     authoritative_for = ()                   # corroboration only(SM-F1)
     # 月级改动的策展名单(文件提交历史最近三次 2026-11-04/09-04/08-28,
-    # 见文件头新鲜度节):刷新周期 = stale_days 天(_scheduler._period_of),
-    # 告警线 = 7 天没下载成功;cf. scanner_ranges / cps_collected_iocs 同为
-    # 慢节奏策展名单的 7 天档。
+    # 见文件头新鲜度节):刷新周期 = stale_days 天(_scheduler._period_of);
+    # 告警两段如实(评审建议 5,2026-12-01):下载失败 → 文件 stale_days
+    # 天没成功落盘判陈旧,更快的是两连败即告(_alerts._FAIL_COUNT=2);
+    # 内容停更 → 本源无逐行时间戳,告警管不到,靠人工看文件提交历史
+    # (每月记 sha256/条目数,见 PR 观察项)。稳态 stall 阈值 =
+    # max(stale_days×24, 4×实测更新间隔)≈ 4 周(_alerts.py:358-361),
+    # 故月级名单头一个月内「隔天内容不变」不触发任何告警——已知盲区,
+    # 人工兜底;cf. scanner_ranges / cps_collected_iocs 同为慢节奏策展
+    # 名单的 7 天档。
     stale_days = 7
     infra_noise_filter = True                # #531 新源默认开;2026-11-30 curated 交集实测 0,今天不改变数据,留着挡以后
     # 不写 single_evidence(基类默认 False):实测 369 个键有多行、59 个键
@@ -123,7 +132,10 @@ class MaltrailMassScannerSource(Source):
         scanner;不写 extra.native_type(死约定)。IPv4、IPv6 都照常
         yield(基类按 ``:`` 分族写入)。"""
         dropped = 0
-        with open(self._path, "r", encoding="utf-8") as f:
+        # errors="replace" 与 _validate 同一解码口径(评审建议 6,
+        # 2026-12-01):上游注释里混进一个非 UTF-8 字节时守卫放行、
+        # 重建不该为一条注释停摆。
+        with open(self._path, "r", encoding="utf-8", errors="replace") as f:
             for line in f:
                 parsed = _parse_line(line)
                 if parsed is None:
@@ -167,7 +179,9 @@ class MaltrailMassScannerSource(Source):
         3) 与 harvest 同一套解析(_parse_line 共用)数出的条目数
            < MIN_ENTRIES 地板。
         网络类失败重试与退避照基底 Source.download 同一套判据
-        (_sources._retry);取消不重试,原样上抛。"""
+        (_sources._retry);取消不重试,原样上抛。重试次数引基底私名
+        _DOWNLOAD_RETRIES(评审建议 10,2026-12-01):基底没有 validate
+        钩子,重试循环必须在本源覆写一份,次数不另写死第二份。"""
         self._data_dir.mkdir(parents=True, exist_ok=True)
 
         def _validate(scratch) -> None:
@@ -193,22 +207,22 @@ class MaltrailMassScannerSource(Source):
                     f"{redact_url(self.url)} — existing data file kept "
                     f"(floor guard)")
 
-        for attempt in range(1, 4):
+        for attempt in range(1, _DOWNLOAD_RETRIES + 1):
             try:
                 download_file(
                     self.url, self._path, token=token, timeout=120,
-                    headers={"User-Agent": "ip-lookup-tool/1.0"},
+                    headers={"User-Agent": DEFAULT_USER_AGENT},
                     validate=_validate)
                 return
             except CancelledError:
                 raise          # 取消不重试,原样上抛(基底 Source.download 同款)
             except Exception as e:
-                if attempt == 3 or not _is_retryable(e):
+                if attempt == _DOWNLOAD_RETRIES or not _is_retryable(e):
                     raise
                 delay = 2 ** attempt
                 logger.warning(
-                    "download attempt %d/3 failed for %s (%s), retrying in "
+                    "download attempt %d/%d failed for %s (%s), retrying in "
                     "%ds: %s: %s",
-                    attempt, self.name, redact_url(self.url),
+                    attempt, _DOWNLOAD_RETRIES, self.name, redact_url(self.url),
                     delay, type(e).__name__, e)
                 _sleep_backoff(delay)
