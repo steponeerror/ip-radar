@@ -44,6 +44,17 @@ class IPinfoLiteSource(SourceBase):
     # 行上内联产物反而小 v4 −14.6% / v6 −25.0%)。读侧双形态兼容,其它源
     # 不受影响(底座缺省仍 True = 字典化)。
     intern_payloads = False
+    # #658 PR3b:本源是写法开关第二个开者(BatchedWriteMode:不用
+    # writemap、有序输入走 put(append=True)、不压实)。依据:①两族输入
+    # 100% 有序(事实包 fact-pack-impl3.md §2:v4 1,315,550 行、v6
+    # 1,992,392 行,键降序均 0);②服务器原型读数(2026-11-30/12-01,
+    # 新机 203.88.116.84):不用 writemap + 追加 + 不压实,两腿 319 秒
+    # 建完、RSS 峰值 anon 170MB + file 13MB(现行写法本机峰值 844MB)、
+    # 产物不比压实后大、接口看护最慢 78ms(README-pr3b-proto.md);
+    # ③追加回退逐行安全,回退次数落日志 append_fallback=N。其他源不
+    # 动;翻缺省(PR3b')另开票。
+    rebuild_write_mode = "batched"
+    records_sorted = True
     # eval 元数据(S21/S33):默认 B/False 随源底座继承(原手抄同款值)。
 
     def __init__(self, data_dir: Path):
