@@ -1,7 +1,8 @@
 """Dataplane.org sensor signals — Source subclass (multi-signal, per-row class).
 
 dataplane.org (an NFP) publishes per-signal rolling 7-day lists of source IPs
-that contacted its sensors. This source merges six of them into one feed (eight since 2026-09-05):
+that contacted its sensors. This source merges six of them into one feed (eight since 2026-09-05,
+eleven since 2026-11-30):
 
   sshpwauth    — IPs attempting SSH password auth        → brute-force
   telnetlogin  — IPs attempting Telnet login             → brute-force
@@ -17,6 +18,18 @@ that contacted its sensors. This source merges six of them into one feed (eight 
                  header's own wording — NOT the probed open NTP servers,
                  which dataplane does not list; 2026-09-05 fix, was
                  misread victim-side as vulnerable-system)
+  dnsrdany     — IPs sending recursive DNS IN ANY queries   → scanner
+                 (DNS enumeration / probing, dnsrd 的子类;#686。注意:dnsrdany
+                 全量 99.4% 的条目来自一个云上 AS——AS396982 GOOGLE-CLOUD-PLATFORM
+                 36,574/36,812(2026-11-30 全量实测),与 dnsrd 的 k.root 误列判例
+                 同类画像:云上的 DNS ANY 扫描源和「伪造源反射打传感器」难分。
+                 数据如实入库,不按 AS 过滤;infra_noise_filter 照既有开关)
+  sshclient    — IPs performing SSH client protocol negotiations → scanner
+                 (只到协议协商/版本横幅,没到试密码;smtpgreet 档,不是
+                 sshpwauth 档,#686 主人裁)
+  vncrfb       — IPs initiating VNC remote frame buffer sessions → scanner
+                 (主动发起 VNC/RFB 会话,探测行为;排他率仅 ~17%,回声为主,
+                 #686 主人令「都做」顺手带上)
 
 Each file is pipe-delimited with a fixed shape:
 
@@ -65,6 +78,18 @@ DATAPLANE_MAP = {
                                         # Amplifier 定义对象是被探测服务,
                                         # dataplane 不列它们(2026-09-05 修正,
                                         # 曾误读 victim 侧归 vulnerable-system)
+    "dnsrdany": "scanner",              # 文件头实测 "sending recursive DNS IN ANY
+                                        # queries"——dnsrd 的子类(ANY 类型递归
+                                        # 查询,DNS 枚举/探测手法),照 dnsrd 归
+                                        # scanner。#686
+    "sshclient": "scanner",             # 文件头实测 "performing SSH client
+                                        # protocol negotiations"——只到协议协商
+                                        # (版本横幅),没到试密码;smtpgreet 档,
+                                        # 不是 sshpwauth 档(#686 主人定)
+    "vncrfb": "scanner",                # 文件头实测 "initiating VNC remote frame
+                                        # buffer sessions"——主动发起 VNC/RFB
+                                        # 会话,探测行为照 dnsrd/smtpgreet 档
+                                        # 归 scanner。#686
 }
 
 
@@ -90,7 +115,8 @@ class DataplaneSource(Source):
     # 重建即复原。
     infra_noise_filter = True
     # #667:载荷去重率 0.935/0.952(v4/v6,2026-11-30 主检出真纪元量得,
-    # dev/dedup_table.py 同口径)≥ 0.9 → 证据内联,不字典化;读数出处(文档仓,不入主仓;数字记在工单 #667)
+    # 文档仓 docs/reports/2026-11-29-lookup-parallel/658/dev/ 下的 dedup_table.py
+    # 同口径)≥ 0.9 → 证据内联,不字典化;读数出处(文档仓,不入主仓;数字记在工单 #667)
     # docs/reports/2026-11-29-lookup-parallel/667/work-log.md。
     intern_payloads = False
 
@@ -103,6 +129,10 @@ class DataplaneSource(Source):
         "smtpgreet": "https://dataplane.org/signals/smtpgreet.txt",
         "smtpdata": "https://dataplane.org/signals/smtpdata.txt",
         "ntpmode7": "https://dataplane.org/signals/ntpmode7.txt",
+        # 新信号放表尾:顺序就是下载顺序,旧 8 份的拼接顺序不变(#686)
+        "dnsrdany": "https://dataplane.org/signals/dnsrdany.txt",
+        "sshclient": "https://dataplane.org/signals/sshclient.txt",
+        "vncrfb": "https://dataplane.org/signals/vncrfb.txt",
     }
 
     def download(self, token=None) -> None:

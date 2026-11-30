@@ -17,7 +17,7 @@ content guard below.
 """
 import logging
 
-from ._base import IpListSource
+from ._base import DEFAULT_USER_AGENT, IpListSource
 
 logger = logging.getLogger(__name__)
 
@@ -68,7 +68,7 @@ class DanMeUkTorSource(IpListSource):
         scratch = self._path.with_name(self._path.name + ".dl")
         try:
             download_file(self.url, scratch, token=token,
-                          headers={"User-Agent": "ip-lookup-tool/1.0"})
+                          headers={"User-Agent": DEFAULT_USER_AGENT})
             raw = scratch.read_bytes()
             self._validate_raw(raw)
             entries = self.parse_raw(raw)

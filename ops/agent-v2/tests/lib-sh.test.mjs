@@ -252,11 +252,11 @@ test("§7 feed_freshness:179/180/200 边界+live+坏端口;freshness_flags 标�
   assert.match(flags.stdout, new RegExp(`不可达.*:${closedPort}/`));
 });
 
-test("§7 extract_feed_urls:真实清单 ≥EFU_BASELINE=122 全 https+排除面;-t 标源对 fixture", () => {
+test("§7 extract_feed_urls:真实清单 ≥EFU_BASELINE=125 全 https+排除面;-t 标源对 fixture", () => {
   const r = sh("extract_feed_urls");
   assert.equal(r.status, 0, r.stderr);
   const lines = r.stdout.trim().split("\n").filter((l) => l !== "");
-  const EFU_BASELINE = 122; // selftest.sh:276 基线(2026-11-30 上调 121→122,#685 补 maltrail_mass_scanner 端点行);合法缩量须同 PR 显式下调
+  const EFU_BASELINE = 125; // selftest.sh:276 基线(2026-11-30 上调 121→124,#686 补 dataplane 端点行 3 条;同日上调 124→125,#685 补 maltrail_mass_scanner 端点行 1 条);合法缩量须同 PR 显式下调
   assert.ok(lines.length >= EFU_BASELINE, `清单条数 ${lines.length} ≥ 基线 ${EFU_BASELINE}(防漂移)`);
   assert.ok(lines.every((l) => l.startsWith("https://")), "清单全 https(防劣质增量)");
   assert.ok(lines.includes("https://www.binarydefense.com/banlist.txt"), "binarydefense feed 在场");

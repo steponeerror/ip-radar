@@ -18,6 +18,7 @@ github.com/P3TERX/GeoLite.mmdb, refreshed every 2-4 days.
 """
 from .._evidence import Evidence
 from .._source_base import Source
+from ._base import DEFAULT_USER_AGENT
 
 
 class GeoLiteCitySource(Source):
@@ -36,7 +37,7 @@ class GeoLiteCitySource(Source):
     def download(self, token=None) -> None:
         from ._download import download_file
         download_file(self.url, self._path, token=token,
-                      headers={"User-Agent": "ip-lookup-tool/1.0"})
+                      headers={"User-Agent": DEFAULT_USER_AGENT})
         # 单发原子（无内置重试）：失败→任务失败→下轮调度重试（同 ip2proxy/firehol）。
         # 试开校验：corrupt/空文件 unlink，既有 LMDB 继续服务，is_stale 触发下轮重下。
         import maxminddb
