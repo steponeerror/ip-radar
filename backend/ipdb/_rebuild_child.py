@@ -162,17 +162,19 @@ def _main(argv: list[str]) -> int:
         # 提交段阶段心跳(#658):sync/compact 拷贝天然无 PROG,停顿线
         # 60 分钟一视同仁曾把静默提交段的 v6 腿整条杀掉。任何一行 stdout
         # 都会重置父进程停顿计时,阶段名由父进程落任务记录 + 日志。
+        # 任何源的提交段都发——注册口在 _lmdb.set_stage_sink(#658 PR3a),
+        # 不再依赖源签名带不带 stage。
         print(f"STAGE {name}", flush=True)
 
     try:
         # 预检而非 try/except TypeError 回退(同 _run_task:后者会吞 rebuild
         # 内部真实 TypeError)。
+        from ipdb._sources._lmdb import set_stage_sink
+        set_stage_sink(_stage)
         params = inspect.signature(src.rebuild).parameters
         kwargs = {}
         if "progress" in params:
             kwargs["progress"] = _progress
-        if "stage" in params:
-            kwargs["stage"] = _stage
         count = src.rebuild(**kwargs) if kwargs else src.rebuild()
     except Exception:
         import traceback
