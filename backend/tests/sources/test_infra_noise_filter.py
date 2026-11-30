@@ -189,20 +189,23 @@ def test_reviewed_sources_declare_filter():
     from ipdb._sources.reportedip import ReportedIPSource
     from ipdb._sources.tweetfeed import TweetFeedSource
     from ipdb._sources.voipbl import VoipblSource
+    from ipdb._sources.maltrail_mass_scanner import MaltrailMassScannerSource
     from ipdb._sources.ziyadnz import ZiyadnzSource
     for cls in (MyipMsSource, ZiyadnzSource, CpsCollectedIocsSource,
                 TweetFeedSource, DataplaneSource, ReportedIPSource,
                 GorkemgunSgbBlocklistSource, OtxSource, NerdMedConfSource,
-                VoipblSource, CiarmSource):
+                VoipblSource, CiarmSource, MaltrailMassScannerSource):
         assert cls.infra_noise_filter is True, cls.__name__
 
 
 def test_declarer_roster_is_exactly_the_reviewed_sources(tmp_path):
-    """开关打开面 = 恰好这十二个源:十个事故源(#514 评审建议立,#531 起
+    """开关打开面 = 恰好这十三个源:十个事故源(#514 评审建议立,#531 起
     其余存量源显式 False 钉行为不变)+ voipbl(#642,2026-11-29 接入)
     + ciarm(#641,2026-11-29 预防性翻开——当日本地快照里名单 ∩ curated = 0,
-    不是事故源):哪个源没过评审就打开开关(多出一个名字)、或十二个里
-    哪个声明被删,都在这里红。新增事故源接入或翻开存量源时同步改这里。"""
+    不是事故源)+ maltrail_mass_scanner(#685,2026-11-30 接入,#531 新源
+    默认开,当日本地快照名单 ∩ curated = 0):哪个源没过评审就打开开关
+    (多出一个名字)、或十三个里哪个声明被删,都在这里红。新增事故源
+    接入或翻开存量源时同步改这里。"""
     import ipdb._registry as reg
 
     got = {s.name for s in reg._discover_sources(tmp_path)
@@ -212,6 +215,7 @@ def test_declarer_roster_is_exactly_the_reviewed_sources(tmp_path):
         "tweetfeed", "dataplane", "honeypot_fyi",
         "reportedip", "gorkemgun_sgb_blocklist", "otx",
         "nerd_medconf", "voipbl", "ciarm",
+        "maltrail_mass_scanner",
     }
 
 
