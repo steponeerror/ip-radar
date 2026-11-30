@@ -43,7 +43,7 @@ class ChineseISPSource(Source):
     infra_noise_filter = False
     # #667:载荷去重率 ≈ 1.011(v4,带 _net;dev/dedup_table.py 同口径)
     # ≥ 0.9 → 证据内联,不字典化。原 #658 时显式豁免另票处理,本票(#667,
-    # 主人裁 2026-11-30)兑现。读数出处 docs/reports/2026-11-29-lookup-
+    # 主人裁 2026-11-30)兑现。读数出处(文档仓,不入主仓;数字记在工单 #667) docs/reports/2026-11-29-lookup-
     # parallel/667/work-log.md。
     intern_payloads = False
 

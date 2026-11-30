@@ -158,14 +158,24 @@ def _gate_findings_seen_empty(data_dir: Path) -> bool:
     return True
 
 
-def test_partial_local_samples_do_not_falsely_flag_roster(tmp_path):
+def test_partial_local_samples_do_not_falsely_flag_roster(tmp_path, monkeypatch):
     """返工必须改 2 的回归钉:只建了部分源的机器上名册过期判定不得假红
     (评审复现:只建 ipinfo_lite+firehol 两源的目录,旧写法把本地无样本
-    的 PENDING_DECISION 四源误判成「名册过期」)。这里 tmp 数据目录只造
-    ipinfo_lite(字典化,去重率 1.0 过线、已在 REQUIRED_INLINE)与
-    firehol(内联形态,无 payloads 命名库);四源无样本 → offenders 与
-    stale 都必须为空。键/载荷内容是占位(本门只读 env/txn stat,不解值)。"""
+    的待裁册源误判成「名册过期」)。这里 tmp 数据目录只造 ipinfo_lite
+    (字典化,去重率 1.0 过线、已在 REQUIRED_INLINE)与 firehol(内联
+    形态,无 payloads 命名库);临时登记进待裁册的四个无样本源 →
+    offenders 与 stale 都必须为空。键/载荷内容是占位(本门只读 env/txn
+    stat,不解值)。
+
+    PENDING_DECISION 本票(#667)已清空(六源全部兑现内联),这里用
+    monkeypatch 临时装回四源——否则 stale 恒为 [],这条钉就永真,#668
+    返工改 2 的「& seen_sources」被删掉退回旧写法也没人红。"""
     import struct
+    import sys
+
+    monkeypatch.setattr(sys.modules[__name__], "PENDING_DECISION",
+                        {"dataplane", "bruteforce_blocker", "dshield",
+                         "f3csystems"})
 
     epoch = tmp_path / "ipinfo_lite.csv.lmdb.1"
     epoch.mkdir()
@@ -193,18 +203,13 @@ def test_partial_local_samples_do_not_falsely_flag_roster(tmp_path):
                          f"回归):{stale}")
 
 
-def test_required_inline_sources_are_inline(tmp_path):
-    """REQUIRED_INLINE 里的源必须真的在产品路径上开内联(行为绑定,不靠
-    名册自觉):两层绑定。
-
-    ① 属性层:每个名册源的类 intern_payloads 必须是 False(#667 起走底座
-    SourceBase.intern_payloads 属性,三条 rebuild 车道都把它传下去);
-    再钉一个非名册代表(firehol)仍是缺省 True——防止有人把底座缺省
-    翻掉让「其他源不变」变成空话。
-
-    ② 产物层:小样本走源自己的 rebuild() 后,产物不得有 payloads 命名库
-    (拿 ipinfo_lite 钉直调 rebuild_dual_family 车道)。本地旧纪元还是
-    字典形态不影响本条——绑定的是代码行为,不是盘上存量。"""
+def test_required_inline_sources_are_inline():
+    """REQUIRED_INLINE 名册必须钉到产品路径(属性层绑定,返工必须改 1b):
+    名 → 类字典先对名册验集合相等(往名册加名字不加类、或反向,都红),
+    再逐个断言类属性 False;另钉底座缺省与非名册代表(firehol)仍 True
+    ——防止有人把底座缺省翻掉让「其他源不变」变成空话。键用文件名口径
+    (_source_name),不用 cls.name(bruteforce_blocker 的注册名是
+    bruteforce,两张口径不能混)。"""
     from ipdb._sources._base import SourceBase
     from ipdb._sources.bruteforce import BruteforceSource
     from ipdb._sources.cn_isp import ChineseISPSource
@@ -213,21 +218,96 @@ def test_required_inline_sources_are_inline(tmp_path):
     from ipdb._sources.f3csystems import F3cSystemsSource
     from ipdb._sources.firehol import FireholBlocklistSource
     from ipdb._sources.ipinfo_lite import IPinfoLiteSource
+    # 名 → 类(返工必须改 1b):与 REQUIRED_INLINE 两张表,集合必须相等
+    required_classes = {
+        "ipinfo_lite": IPinfoLiteSource,
+        "cn_isp": ChineseISPSource,
+        "dataplane": DataplaneSource,
+        "bruteforce_blocker": BruteforceSource,
+        "dshield": DshieldSource,
+        "f3csystems": F3cSystemsSource,
+    }
+    assert set(required_classes) == REQUIRED_INLINE, (
+        "REQUIRED_INLINE 名册与名→类绑定表不一致——加名必须同时加类,"
+        f"否则该源的车道没人钉:{set(REQUIRED_INLINE) ^ set(required_classes)}")
     assert SourceBase.intern_payloads is True          # 底座缺省:其他源不变
     assert FireholBlocklistSource.intern_payloads is True   # 非名册代表,低去重率源仍在挣钱
     assert "ipinfo_lite" in REQUIRED_INLINE     # 名册自检:豁免表不得收编它
-    for cls in (IPinfoLiteSource, ChineseISPSource, DataplaneSource,
-                BruteforceSource, DshieldSource, F3cSystemsSource):
+    for name, cls in required_classes.items():
         assert cls.intern_payloads is False, (
-            f"{cls.__name__} 在 REQUIRED_INLINE 名册里但 intern_payloads"
-            "不是 False——名册与产品路径脱钩了")
-    (tmp_path / "ipinfo_lite.csv").write_text(
-        "network,country,country_code,continent,continent_code,"
-        "asn,as_name,as_domain\n"
-        "1.0.0.0/24,Australia,AU,Oceania,OC,AS13335,Cloudflare,cloudflare.com\n")
-    s = IPinfoLiteSource(tmp_path)
-    assert s.rebuild() == 1
-    with pytest.raises(lmdb.NotFoundError):
-        s._reader.open_db(b"payloads", create=False)
-    s._reader.close()
-    s._reader6.close()
+            f"{name}({cls.__name__}) 在 REQUIRED_INLINE 名册里但 "
+            "intern_payloads 不是 False——名册与产品路径脱钩了")
+
+
+def _write_inline_sample(name: str, tmp_path: Path) -> None:
+    """按各源自己的解析格式写一份一行小样本(返工必须改 1a;格式出处见
+    各源 harvest/parse_row)。样本行沿用评审给的推演 + #658/#667 对拍
+    脚本(dev/667/inline_compare.py)同款。"""
+    if name == "ipinfo_lite":
+        (tmp_path / "ipinfo_lite.csv").write_text(
+            "network,country,country_code,continent,continent_code,"
+            "asn,as_name,as_domain\n"
+            "1.0.0.0/24,Australia,AU,Oceania,OC,AS13335,Cloudflare,"
+            "cloudflare.com\n")
+    elif name == "cn_isp":
+        (tmp_path / "isp").mkdir()          # _isp_dir = data_dir / "isp"
+        (tmp_path / "isp" / "chinatelecom.txt").write_text("1.2.4.0/24\n")
+    elif name == "dataplane":
+        # harvest:竖线五列 asn|as_name|ip|last_seen|category(dataplane.py)
+        (tmp_path / "dataplane.txt").write_text(
+            "13335|Cloudflare|1.2.3.4|2026-11-01 00:00:00|ssh\n")
+    elif name == "bruteforce_blocker":
+        # harvest:ip 段 # first_seen 时钟 报告数 id(bruteforce.py 模块头)
+        (tmp_path / "bruteforce_blocker.txt").write_text(
+            "195.178.110.137\t\t# 2026-07-22 00:59:47\t\t30\t2836349\n")
+    elif name == "dshield":
+        # harvest:制表符六列 start/end/prefix/attacks/as_name/country
+        (tmp_path / "dshield.txt").write_text(
+            "1.2.3.0\t1.2.3.255\t24\t10\tCloudflare\tUS\n")
+    elif name == "f3csystems":
+        # CsvSource skip_lines=1 + parse_row 六列(f3csystems.py)
+        (tmp_path / "f3csystems.csv").write_text(
+            "ip,first_seen,last_seen,scan_count,country,scanner_types\n"
+            "1.2.3.4,2026-11-01 00:00:00,2026-11-02 00:00:00,5,US,ssh\n")
+    else:
+        raise AssertionError(f"未知名册源 {name}:缺小样本写法")
+
+
+def test_required_inline_products_have_no_payloads_db(tmp_path):
+    """产物层绑定(返工必须改 1a,评审记一笔 2 的补口):六个名册源每个
+    都走它自己真实的车道建一份小样本纪元——cn_isp 自有 rebuild;
+    dataplane/bruteforce_blocker/dshield 走 Source.rebuild;
+    f3csystems 走 CsvSource.rebuild;ipinfo_lite 自有 rebuild——产物
+    不得有 payloads 命名库。删掉任一条车道里的 intern_payloads 传属性行,
+    本用例对应参数必红(此前只有 ipinfo_lite 一个参数,三条车道没人钉)。
+    本地旧纪元还是字典形态不影响本条——绑定的是代码行为,不是盘上存量。"""
+    from ipdb._sources.bruteforce import BruteforceSource
+    from ipdb._sources.cn_isp import ChineseISPSource
+    from ipdb._sources.dataplane import DataplaneSource
+    from ipdb._sources.dshield import DshieldSource
+    from ipdb._sources.f3csystems import F3cSystemsSource
+    from ipdb._sources.ipinfo_lite import IPinfoLiteSource
+    classes = {
+        "ipinfo_lite": IPinfoLiteSource,
+        "cn_isp": ChineseISPSource,
+        "dataplane": DataplaneSource,
+        "bruteforce_blocker": BruteforceSource,
+        "dshield": DshieldSource,
+        "f3csystems": F3cSystemsSource,
+    }
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    for name, cls in classes.items():
+        _write_inline_sample(name, data_dir)
+        s = cls(data_dir)
+        assert s.rebuild() == 1, f"{name}: 单行小样本 rebuild 应回 1 个键"
+        reader = s._pair4[0]
+        try:
+            reader.open_db(b"payloads", create=False)
+        except lmdb.NotFoundError:
+            pass                              # 期望:无 payloads 命名库 = 内联生效
+        else:
+            pytest.fail(f"{name}: 产物有 payloads 命名库 = 车道没传 "
+                        "intern_payloads 属性(内联没生效)")
+        reader.close()
+        s._pair6[0].close()

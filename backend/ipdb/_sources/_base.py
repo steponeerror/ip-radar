@@ -116,12 +116,17 @@ class SourceBase:
     # 钉住声明与写法一致(tests/source_infra/test_single_timestamp_contract.py)。
     single_timestamp_means: str = "first_seen"
     # 载荷字典化开关(#667,#658 后续):True = rebuild 走 payloads/pidx 字典
-    # (缺省,firehol/geolite 等低去重率源仍在挣钱);去重率 ≥ 0.9 的源(载荷
-    # 行行唯一,字典化零收益却要每批把 pidx 反查树弄脏)在子类翻 False =
-    # 证据内联(主库值直接 [end, evidence])。读侧双形态兼容,不迁移。
-    # 名册与规则 = 离线体检 backend/tests/sources/test_dedup_ratio_inline_gate.py
-    # (#658 补充②,主人裁 2026-11-30);读数出处 docs/reports/2026-11-29-
-    # lookup-parallel/667/work-log.md。
+    # (缺省,firehol/geolite 等低去重率源仍在挣钱);≥ 0.9 是主人裁
+    # 2026-11-30 的门槛——0.93–0.99 这一段字典化仍省盘,dataplane(去重率
+    # 0.935)内联后 v4 产物 +29%(单次本机读数,代价记在工单 #667)。
+    # 子类翻 False = 证据内联(主库值直接 [end, evidence]);读侧双形态
+    # 兼容,不迁移。名册与规则 = 离线体检
+    # backend/tests/sources/test_dedup_ratio_inline_gate.py(#658 补充②,
+    # 主人裁 2026-11-30);读数出处(文档仓,不入主仓;数字记在工单 #667)
+    # docs/reports/2026-11-29-lookup-parallel/667/work-log.md。
+    # 覆写 rebuild、自己调 commit_dual_family / rebuild_dual_family 的源
+    # 必须自己传 intern_payloads=self.intern_payloads,不传就是缺省 True
+    # (字典化)。
     intern_payloads: bool = True
 
     def __init__(self, data_dir: Path):
