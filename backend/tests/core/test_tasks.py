@@ -642,6 +642,21 @@ def test_emit_progress_persists_counts_even_when_throttled():
     mgr._emit_progress(t, 6, 100)   # +1pp 且 <0.15s:事件被节流,计数仍持久化
     assert (t.received, t.total) == (6, 100)
 
+def test_prog_info_log_carries_phase(caplog):
+    """#670:PROG 落容器日志的信息行带任务相位(下载期 downloading /
+    构建期 loading),数字与单位含义不变;stage 后缀仍随行。"""
+    import logging
+    mgr, _ = _make_manager([])
+    td = Task(id="d", source_name="a", host=None, state="downloading")
+    tl = Task(id="l", source_name="a", host=None, state="loading",
+              stage="sync")
+    with caplog.at_level(logging.INFO, logger="ipdb._tasks"):
+        mgr._emit_progress(td, 5, 100)
+        mgr._emit_progress(tl, 10, 100)
+    msgs = {r.getMessage() for r in caplog.records}
+    assert any("rebuild a: 5/100 (downloading)" in m for m in msgs)
+    assert any("rebuild a: 10/100 (loading, stage sync)" in m for m in msgs)
+
 
 def test_loading_progress_flows_to_snapshot():
     mgr, _ = _make_manager([ProgressRebuildSource("p")])

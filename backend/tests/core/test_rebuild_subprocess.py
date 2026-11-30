@@ -662,3 +662,119 @@ def test_cancel_with_staging_left_logs_inventory(tmp_path, monkeypatch, caplog):
         for p in icpt.procs:
             if p.poll() is None:
                 p.kill()
+
+
+# ── #670:重建成功的日志行 ──
+
+def test_child_stderr_carries_committed_line_per_leg(tmp_path, monkeypatch):
+    """#670:每条腿提交完成有一行 committed info,纪元号、键数、行数、
+    两段秒数都在对应行里(grep 面直接可查)。子进程车道里这行随子进程
+    stderr 落地(rebuild_lmdb 的 logger,子进程 basicConfig(INFO));
+    v6 空腿(allow_empty,n4>0)也提交,也有一行 keys=0。"""
+    import re
+    monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path))
+    raw = tmp_path / "greensnow.txt"
+    raw.write_text("1.2.3.4\n5.6.7.8\n9.9.9.9\n")
+    r = subprocess.run(
+        [sys.executable, "-m", "ipdb._rebuild_child", "greensnow"],
+        cwd=str(BACKEND), capture_output=True, text=True, timeout=120)
+    assert r.returncode == 0, r.stderr[-400:]
+    committed = [ln for ln in r.stderr.splitlines() if " committed:" in ln]
+    assert len(committed) == 2, r.stderr[-800:]   # v4 腿 + v6 空腿
+    v4 = next(ln for ln in committed if " v4 committed:" in ln)
+    v6 = next(ln for ln in committed if " v6 committed:" in ln)
+    # 键数 = 主库实际键数(3 个 /32 → 3 键),行数 = 流式读到 3 行
+    assert re.search(r"committed: epoch=\d+ keys=3 rows=3 "
+                     r"build_s=[\d.]+ commit_s=[\d.]+$", v4), v4
+    assert re.search(r"committed: epoch=\d+ keys=0 rows=0 "
+                     r"build_s=[\d.]+ commit_s=[\d.]+$", v6), v6
+
+
+def test_subprocess_lane_forwards_committed_and_done_summary(
+        tmp_path, monkeypatch, caplog):
+    """#670:父进程子进程车道成功路径——committed 行随 stderr 整段转发,
+    行带「forwarded at child exit」说明(转发时机 ≠ 行发生时间,#659 的
+    IO priority 行曾被误读);双腿完成后再有一行 done 汇总(源名 +
+    两族键数 + 总秒数)。"""
+    import logging
+    monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("IP_RADAR_REBUILD_SUBPROCESS", "1")
+    from ipdb._sources.greensnow import GreensnowSource
+    raw = tmp_path / "greensnow.txt"
+    raw.write_text("1.2.3.4\n5.6.7.8\n")
+    src = GreensnowSource(tmp_path)
+    mgr = _make_manager({"greensnow": src})
+    with caplog.at_level(logging.INFO, logger="ipdb._tasks"):
+        task = mgr.enqueue_one_detached("greensnow", rebuild_only=True)
+        assert _wait_terminal(mgr, task) == "done"
+    msgs = [rec.getMessage() for rec in caplog.records]
+    # 子进程的 stderr 是 logging basicConfig 原文(INFO:logger:<行>),
+    # committed 行本体是 `rebuild <base> v4 committed: ...`。
+    fwd = [m for m in msgs if "v4 committed:" in m]
+    assert fwd, msgs
+    assert "rebuild child greensnow (forwarded at child exit)" in fwd[0]
+    assert "epoch=" in fwd[0] and "keys=2" in fwd[0]
+    summary = [m for m in msgs if m.startswith("rebuild greensnow: done:")]
+    assert len(summary) == 1
+    assert "keys4=2" in summary[0] and "keys6=0" in summary[0]
+    assert "elapsed_s=" in summary[0]
+
+
+@pytest.mark.parametrize("lane", ["stalled", "cancelled"])
+def test_failed_lane_still_forwards_committed_lines(
+        tmp_path, monkeypatch, caplog, lane):
+    """#670 返工(评审必须改 2):cancelled/reader_error/stalled 三条失败
+    车道此前整段丢弃 stderr 缓冲,已提交腿的 committed 行跟着丢——
+    「v4 腿已提交、v6 腿被停顿线杀」正是 #658 事故的形状。现在失败车道
+    收口前只转发含 ` committed:` 的行(前缀与成功车道同款),其余行
+    维持现状不扩面(孩子多打一行杂音,断言它不被转发)。
+    参数化 stalled(停顿线杀)/ cancelled(手动取消)两条车道;
+    reader_error 车道与 stalled 同一收口点(同一处 _forward_stderr 调用),
+    变异同处覆盖。假子进程先往 stderr 打一行 committed 再写哨兵文件、
+    然后睡:哨兵保证取消发生在行已落地之后。"""
+    import logging
+    committed_line = ("INFO:ipdb._sources._lmdb:rebuild x.txt.lmdb "
+                      "v4 committed: epoch=7 keys=3 rows=3 "
+                      "build_s=0.1 commit_s=0.2")
+    sentinel = tmp_path / "committed-written"
+    child = (
+        "import sys, time\n"
+        f"sys.stderr.write({committed_line!r} + chr(10))\n"
+        "sys.stderr.write('INFO:root:uncommitted noise line' + chr(10))\n"
+        "sys.stderr.flush()\n"
+        f"open({str(sentinel)!r}, 'w').close()\n"
+        "time.sleep(600)\n")
+    monkeypatch.setenv("IP_RADAR_REBUILD_SUBPROCESS", "1")
+    if lane == "stalled":
+        monkeypatch.setenv("IP_RADAR_REBUILD_QUIET_MAX_MIN", "0.1")  # 6s
+    icpt = _PopenIntercept([sys.executable, "-c", child])
+    monkeypatch.setattr(subprocess, "Popen", icpt)
+    raw = tmp_path / "greensnow.txt"
+    raw.write_text("x")
+    from ipdb._sources.greensnow import GreensnowSource
+    mgr = _make_manager({"greensnow": GreensnowSource(tmp_path)})
+    try:
+        with caplog.at_level(logging.INFO, logger="ipdb._tasks"):
+            task = mgr.enqueue_one_detached("greensnow", rebuild_only=True)
+            # 30s 只盖负载下的子进程启动延迟(#568 同款余量)
+            deadline = time.monotonic() + 30
+            while not sentinel.exists():
+                assert time.monotonic() < deadline, "假子进程未在时限内写出 committed 行"
+                assert mgr.task_state(task.id) not in ("failed",)
+                time.sleep(0.01)
+            if lane == "stalled":
+                assert _wait_terminal(mgr, task, timeout=30) == "failed"
+                assert "停顿" in task.error
+            else:
+                mgr.cancel(task.id)
+                assert _wait_terminal(mgr, task, timeout=30) == "cancelled"
+            msgs = [r.getMessage() for r in caplog.records]
+            fwd = [m for m in msgs if "v4 committed: epoch=7" in m]
+            assert fwd, f"失败车道({lane})丢已提交腿的 committed 行: {msgs}"
+            assert ("rebuild child greensnow (forwarded at child exit)" in fwd[0])
+            # 其余行不扩面:杂音行在失败车道不得被转发
+            assert not any("uncommitted noise line" in m for m in msgs), msgs
+    finally:
+        for p in icpt.procs:
+            if p.poll() is None:
+                p.kill()
