@@ -30,46 +30,36 @@ def _cluster(s: str) -> str:
     return config.LINEAGE_CLUSTERS.get(s, s)
 
 
-def _republishes_parent() -> dict[str, str]:
-    """转载链并查集父表(卡2上半,#464):边 = LINEAGE_ANCHORS(registry
-    按 republishes 类属性灌装——计分与评测读同一份声明;无 registry 时
-    读兜底种子)。仅声明边入集(现存 ~6 条),每次调用重建不缓存——
-    registry fill-in-place 只改内容不改对象身份,身份键缓存会脏读。"""
-    parent: dict[str, str] = {}
-
-    def find(x: str) -> str:
-        parent.setdefault(x, x)
-        while parent[x] != x:
-            parent[x] = parent[parent[x]]   # 路径减半
-            x = parent[x]
-        return x
-
-    for target, anchors in _logodds.LINEAGE_ANCHORS.items():
-        for a in anchors:
-            rt, ra = find(target), find(a)
-            if rt != ra:
-                parent[rt] = ra
-    return parent
-
-
 def same_republish_chain(i: str, j: str) -> bool:
-    """i、j 是否经转载声明相连(含传递:转载链传递闭包,#464 卡2上半)。
+    """i、j 是否有祖先/后代关系(沿 republishes 声明边有向可达,#662
+    2026-11-30 改判式):转载者→上游任一方向可达即同链(传递:链上
+    相邻边复合)。同一转载者的两个上游是兄弟,不相连——此前并查集
+    无向连通(#464 卡2上半)会把兄弟并进一条链,误判 spamhaus 与
+    ciarm 不独立(两者被 ziyadnz 各自整份照搬,但彼此互不相抄)。
     评测判独立(independent / oc_suspicion_pairs)与生产计分
     (LINEAGE_ANCHORS)读同一份声明;链外源(未入任何声明)恒独立。
-    评测闭包 ⊇ 生产表由 test_eval_config 钉(两边漂移即红)。"""
+    评测闭包 ⊇ 生产表由 test_eval_config 钉(两边漂移即红)。
+    edges 每次调用重建、不缓存(#464 评审留下的理由):注册表灌装
+    (`_registry._apply_lineage_anchors`)只改表的内容不改对象身份,
+    按对象身份做键的缓存会脏读;表只有几条边,重建成本可忽略。"""
     if i == j:
         return False
-    parent = _republishes_parent()
-    if i not in parent or j not in parent:
+    edges: dict[str, tuple[str, ...]] = {
+        t: anchors for t, anchors in _logodds.LINEAGE_ANCHORS.items() if anchors}
+
+    def reaches(src: str, dst: str) -> bool:
+        seen: set[str] = set()
+        stack = [src]
+        while stack:
+            for nxt in edges.get(stack.pop(), ()):
+                if nxt == dst:
+                    return True
+                if nxt not in seen:
+                    seen.add(nxt)
+                    stack.append(nxt)
         return False
 
-    def find(x: str) -> str:
-        while parent[x] != x:
-            parent[x] = parent[parent[x]]
-            x = parent[x]
-        return x
-
-    return find(i) == find(j)
+    return reaches(i, j) or reaches(j, i)
 
 
 def independent(i: str, j: str, oc_table: dict) -> bool:
