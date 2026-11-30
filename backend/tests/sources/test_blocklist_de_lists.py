@@ -214,3 +214,43 @@ def test_cancel_mid_download_leaves_no_scratch(tmp_path):
             src.download(token=token)
     assert old.read_text() == "1.2.3.4\n"
     assert not (src._path / "ssh.txt.dl").exists()
+
+
+def test_rebuild_aborts_when_list_file_swapped_mid_read(tmp_path, monkeypatch):
+    """#675 返工必改 1:blocklist_de 先把清单文件全读进内存再调提交,
+    签名一取若留在 rebuild_lmdb 入口就发生在读完之后,读窗口守卫看不见。
+    现由 rebuild() 在读循环之前预取签名(raw_sig0):读途中(经
+    InfraNoiseGate.blocks 钩子,读循环每行都过)换掉另一个清单内文件 →
+    预取签名与提交前比对不符 → RuntimeError 弃提交,ptr 与 .count 旁表
+    不动。去掉源侧预取此用例红(换完才取,恰好对上)。"""
+    import os
+    import pytest
+    from ipdb._sources._lmdb import count_path, read_ptr
+    from ipdb._sources._rebuild_tail import InfraNoiseGate
+    src = BlocklistDeSource(tmp_path, selected_lists=["ssh", "all"])
+    src._path.mkdir(parents=True)
+    (src._path / "ssh.txt").write_text("1.2.3.0/24\n")
+    (src._path / "all.txt").write_text("5.6.7.0/24\n")
+    src.rebuild()                                  # 种子纪元
+    old_ptr = read_ptr(src._lmdb_base)
+    old_count = count_path(src._lmdb_base).read_text()
+
+    def swap_file(path, body="9.9.9.0/32\n"):      # 下载同款落盘形态:tmp + rename
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_text(body)
+        os.replace(tmp, path)
+
+    calls = {"n": 0}
+
+    def fake_blocks(self, net):                    # 读循环内首行触发换文件
+        calls["n"] += 1
+        if calls["n"] == 1:
+            swap_file(src._path / "all.txt")       # 换另一个清单内文件
+        return False
+
+    monkeypatch.setattr(InfraNoiseGate, "blocks", fake_blocks)
+    with pytest.raises(RuntimeError, match="raw file changed during rebuild"):
+        src.rebuild()
+    assert read_ptr(src._lmdb_base) == old_ptr
+    assert count_path(src._lmdb_base).read_text() == old_count
+    assert not list(tmp_path.glob("*.new.*"))      # 弃提交不留纪元/暂存目录
