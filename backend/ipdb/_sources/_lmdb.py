@@ -45,6 +45,7 @@ import hashlib
 import ipaddress
 import logging
 import os
+import stat
 import threading
 import weakref
 from pathlib import Path
@@ -859,7 +860,8 @@ def rebuild_lmdb(records, base: Path, on_commit: Callable[[object, bool], None],
                  total_est: int = 0,
                  allow_empty: bool = False,
                  intern_payloads: bool = True,
-                 stage: "Callable[[str], None] | None" = None) -> int:
+                 stage: "Callable[[str], None] | None" = None,
+                 raw: Path | None = None) -> int:
     """Stream-build a fresh epoch env, then atomically swap via ptr.
 
     Commit order (crash invariant): rename closed env dir → sidecars (staged
@@ -922,11 +924,33 @@ def rebuild_lmdb(records, base: Path, on_commit: Callable[[object, bool], None],
     输出行即重置、阶段名落任务记录与日志(#658:提交段天然无 PROG,
     2026-11-29 线上 v6 腿静默 60 分钟被停顿线杀,死在 sync 还是
     compact 只能靠 .cmp 目录在不在反推)。
+
+    raw:原始数据路径(#669 混代守卫,2026-11-30)。重建是一条流:读
+    原始文件 → 建暂存库 → 换 .ptr,读文件与换指针之间隔了整个建库时间
+    (小源几秒,ipinfo_lite 十几分钟);期间原始文件若被换成新一代
+    (下载写 .tmp 再 os.replace),暂存库就成了「前半旧行 + 后半新行」
+    的混代,而 .ptr 提交后恒比新 raw mtime 新 → needs_convert 判已收敛,
+    混代纪元一直用到下次重建。给出 raw(普通文件)时进函数先记
+    (st_mtime_ns, st_size) 签名、提交段再对一次,不同即抛 RuntimeError
+    弃这次提交(.ptr 与 sidecar 不动;孤儿 epoch 目录由下轮重建开头的
+    target.exists() rmtree 清——弃提交后 raw 比 .ptr 新,needs_convert
+    恒真,下轮必重跑必然清到)。目录型 raw(firehol._path=目录)与
+    不存在的路径不记签名、不设防,行为与改前逐位一致;第二次取不到
+    签名(文件重建中途被删)按「签名不同」处理——那本身就该失败。
     """
     import shutil
     import time
     if ip_version not in (4, 6):
         raise ValueError(f"ip_version must be 4 or 6, got {ip_version!r}")
+    # #669 签名一取:开始读之前(理由与弃提交语义见 docstring raw 段)。
+    raw_sig: tuple[int, int] | None = None
+    if raw is not None:
+        try:
+            st = raw.stat()
+            if stat.S_ISREG(st.st_mode):
+                raw_sig = (st.st_mtime_ns, st.st_size)
+        except OSError:
+            raw_sig = None
     epoch = next_epoch(base)
     target = env_dir(base, epoch)
     staging = base.parent / f"{target.name}.new.{os.getpid()}"
@@ -1181,6 +1205,26 @@ def rebuild_lmdb(records, base: Path, on_commit: Callable[[object, bool], None],
                        "rename: %s", base.name, compact_err,
                        exc_info=compact_err)  # 带栈,只文本不知错在哪行(返工建议 7)
 
+    # #669 签名二取:任务书定的抛点窗口 = compact/rename 之后、写 sidecar
+    # 和换 .ptr 之前,取窗口内最早点(此处)。理由:昂贵的 compact 已按
+    # 正常提交路径做完(此前放弃等于白做),再往后只剩毫秒级的 sidecar
+    # 写入 + .ptr 换名——残留 TOCTOU 窗口最小;raise 后 .ptr 与 sidecar
+    # 全未动,孤儿 epoch 目录由下轮重建开头清理(docstring raw 段)。
+    if raw_sig is not None:
+        try:
+            st = raw.stat()
+            new_sig: tuple[int, int] | None = (st.st_mtime_ns, st.st_size)
+        except OSError:
+            new_sig = None        # 文件中途被删:按「签名不同」收失败
+        if new_sig != raw_sig:
+            logger.warning(
+                "rebuild %s: raw file changed during rebuild — aborting "
+                "commit (ptr/sidecars untouched): %s %s -> %s",
+                base.name, raw, raw_sig, new_sig)
+            raise RuntimeError(
+                f"raw file changed during rebuild: {raw} "
+                f"{raw_sig} -> {new_sig}")
+
     staged = []
     if covered is Auto:
         covered = cov                  # 归一:此后 covered 恒为 int
@@ -1283,7 +1327,10 @@ def rebuild_dual_family(records, v4_base: Path, v6_base: Path, *,
     _needs_rebuild_of 同谓词,触发车道与跳过判定恒一致。v6 ptr 缺失
     照建(needs_convert 对缺 ptr 恒 True,Q3 不变量不破)。
     intern_payloads/stage:原样透传两条腿的 rebuild_lmdb(#658;
-    ipinfo_lite 关字典化、提交段阶段心跳都经此处下传)。
+    ipinfo_lite 关字典化、提交段阶段心跳都经此处下传)。raw 也原样透传
+    两腿(#669 混代守卫:每条腿各自记 raw 签名,建库期间 raw 被换 →
+    该腿弃提交;守卫在 rebuild_lmdb 里,子进程车道与进程内车道同盖,
+    此处只传参不另设防)。
     """
     if callable(records):
         # 注意 PEP 289:genexp 最外层 iterable 在创建时即求值 —— 分区必须
@@ -1300,7 +1347,8 @@ def rebuild_dual_family(records, v4_base: Path, v6_base: Path, *,
                           covered=covered4,
                           progress=progress, covered_setter=covered_setter4,
                           total_est=total_est,
-                          intern_payloads=intern_payloads, stage=stage)
+                          intern_payloads=intern_payloads, stage=stage,
+                          raw=raw)   # #669 混代守卫透传
     progress6 = None
     if progress is not None:
         def progress6(done, total):           # 闭包捕 n4(v4 pass 已返回)
@@ -1317,7 +1365,8 @@ def rebuild_dual_family(records, v4_base: Path, v6_base: Path, *,
                           covered_setter=covered_setter6,
                           total_est=max(0, total_est - n4),
                           allow_empty=n4 > 0,
-                          intern_payloads=intern_payloads, stage=stage)
+                          intern_payloads=intern_payloads, stage=stage,
+                          raw=raw)   # #669 混代守卫透传
     return n4, n6
 
 
