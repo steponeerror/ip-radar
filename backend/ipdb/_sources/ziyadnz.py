@@ -80,8 +80,9 @@ class ZiyadnzSource(CsvSource):
     #   收录、封顶 1 万,gorkemgun 被覆盖 60.30%(10,000/16,583)。
     #   gorkemgun 无逐行类别,对照只在条目恒等面(type 列全 ipv4;
     #   category 是 ziyadnz 自家分类法,不与整份 blacklist 对表)。
-    #   效果:同场 gorkemgun(r 0.60 > 本源 0.55)在场即剔本源票
-    #   (_logodds.dedup_lineage 锚判式);评测侧两源不再算独立印证。
+    #   效果:生产计分不变(本源 derived、gorkemgun 非派生且 r 更高,同场时
+    #   派生剔除先剔本源票,锚边是冗余保险,同 ciarm / spamhaus 两条);
+    #   评测侧两源不再算独立印证、共识份额并组。
     republishes = ("ciarm", "spamhaus", "ipsum",
                    "gorkemgun_sgb_blocklist")   # #641/#662/#687(2026-11-29/30)
     infra_noise_filter = True

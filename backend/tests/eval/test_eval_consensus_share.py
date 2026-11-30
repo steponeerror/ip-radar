@@ -41,7 +41,7 @@ def test_merge_groups_lineage_and_republish_chains():
     srcs = (sorted(config.LINEAGE_CLUSTERS)
             + ["spamhaus", "emerging_threats", "ustc_blackip",
                "protonvpn", "x4bnet_vpn", "tor_exits", "danmeuk_tor",
-               "fake_a", "fake_b"])
+               "gorkemgun_sgb_blocklist", "fake_a", "fake_b"])
     g = merge_groups(srcs)
     # 组数:聚合器家族与 spamhaus 链 2 组(#464 时代)→ #662 起 ziyadnz
     # 声明转载 spamhaus/ipsum 且 ziyadnz 在家族簇里,两并一 + protonvpn 链
@@ -50,6 +50,9 @@ def test_merge_groups_lineage_and_republish_chains():
     assert len(groups) == 5
     assert g["spamhaus"] == g["ustc_blackip"] == g["emerging_threats"]
     assert g["spamhaus"] == g["ziyadnz"] == g["ipsum"]   # #662:ziyadnz 声明转载,链并簇
+    # #687:ziyadnz 声明转载 gorkemgun,链并簇;gorkemgun 并进已有家族组,
+    # 组数不变(仍 5)
+    assert g["gorkemgun_sgb_blocklist"] == g["ziyadnz"]
     assert g["firehol"] == g["ipsum"] == g["greensnow"]  # 同簇同组
     assert g["x4bnet_vpn"] == g["protonvpn"]
     assert g["danmeuk_tor"] == g["tor_exits"]
