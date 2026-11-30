@@ -136,6 +136,21 @@ class SourceBase:
     # 读源对象的同名属性,子类把它设为 False 时生效;属性不存在按 True
     # (字典化)。
     intern_payloads: bool = True
+    # 重建写法选择(#658 PR3b):"legacy"(缺省)= LegacyWriteMode
+    # (writemap + 提交前压实,今日行为);"batched" = BatchedWriteMode
+    # (no-writemap、有序输入走 put(append=True)、不压实)。消费方
+    # commit_dual_family 读源对象同名属性,非法值 fail-loud 不静默回落;
+    # 其他源一律不动(翻缺省 = PR3b',另开票)。读数出处见
+    # BatchedWriteMode 类注释与文档仓
+    # docs/reports/2026-11-29-lookup-parallel/658/。
+    rebuild_write_mode: str = "legacy"
+    # 输入有序声明(#658 PR3b):True = harvest/records 产出的 (cidr,
+    # evidence) 流经编码后按键不降,可安全走追加写;由
+    # commit_dual_family 读源对象同名属性,经 rebuild_lmdb 透传给写法的
+    # sorted_input。声明错了不会丢数据(BatchedWriteMode 逐行退普通
+    # 写,回退次数落日志 append_fallback=N),只是少挣追加的顺序 IO;
+    # 不声明(缺省 False)= 普通写,行为与今日逐位相同。
+    records_sorted: bool = False
 
     def __init__(self, data_dir: Path):
         self._data_dir = data_dir
