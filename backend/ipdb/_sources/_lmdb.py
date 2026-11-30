@@ -1053,7 +1053,11 @@ class BatchedWriteMode:
         if not sorted_input:
             txn.put(k, val)
             return
-        appended = txn.put(k, val, append=True)
+        appended = False
+        try:
+            appended = txn.put(k, val, append=True)
+        except lmdb.KeyExistsError:          # 旧版绑定对降序键抛错而非返回 False
+            appended = False
         if not appended:                     # 键 ≤ 末键(False / KeyExistsError,见类 docstring ②)
             self.append_fallbacks += 1
             txn.put(k, val)
