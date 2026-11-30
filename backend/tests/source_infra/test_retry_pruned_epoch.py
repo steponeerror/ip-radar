@@ -44,8 +44,8 @@ class _S(IpListSource):
 
 
 def _build_epoch(base, records, ip_version=4):
-    """真实 rebuild 提交一个纪元(reader_setter 不动槽——槽归测试管)。"""
-    rebuild_lmdb(iter(records), base, reader_setter=lambda e: None,
+    """真实 rebuild 提交一个纪元(on_commit 不动槽——槽归测试管)。"""
+    rebuild_lmdb(iter(records), base, on_commit=lambda e, d: None,
                  ip_version=ip_version)
 
 

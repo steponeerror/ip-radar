@@ -16,7 +16,7 @@ def test_progress_known_total_initial_then_flush_ticks(tmp_path):
     n_total = 2 * BATCH_SIZE + 5_000          # 两永 mid-flush 边界 + 余数
     calls = []
     rebuild_lmdb(_records(n_total), _base(tmp_path),
-                 reader_setter=lambda e: None,
+                 on_commit=lambda e, d: None,
                  progress=lambda n, t: calls.append((n, t)))
     assert calls == [(0, n_total), (BATCH_SIZE, n_total),
                      (2 * BATCH_SIZE, n_total), (n_total, n_total)]
@@ -30,21 +30,21 @@ def test_progress_generator_total_unknown_no_initial(tmp_path):
     calls = []
     gen = (r for r in _records(2 * BATCH_SIZE + 5_000))
     rebuild_lmdb(gen, _base(tmp_path),
-                 reader_setter=lambda e: None,
+                 on_commit=lambda e, d: None,
                  progress=lambda n, t: calls.append((n, t)))
     assert calls == [(BATCH_SIZE, 0), (2 * BATCH_SIZE, 0),
                      (2 * BATCH_SIZE + 5_000, 0)]
 
 
 def test_progress_none_smoke(tmp_path):
-    n = rebuild_lmdb(_records(50), _base(tmp_path), reader_setter=lambda e: None)
+    n = rebuild_lmdb(_records(50), _base(tmp_path), on_commit=lambda e, d: None)
     assert n == 50
 
 
 def test_progress_survives_map_growth(tmp_path):
     calls = []
     n = rebuild_lmdb(_records(30_000, val=b"y" * 512), _base(tmp_path),
-                     reader_setter=lambda e: None, map_size=4 * 1024 * 1024,
+                     on_commit=lambda e, d: None, map_size=4 * 1024 * 1024,
                      progress=lambda dn, t: calls.append((dn, t)))
     assert n == 30_000
     ns = [c[0] for c in calls]

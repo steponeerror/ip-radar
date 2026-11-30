@@ -26,7 +26,7 @@ def build_lmdb(records, base):
     """测试构库:rebuild 后立即关闭 env,避免同进程双开。"""
     from ipdb._sources._lmdb import rebuild_lmdb
     envs = []
-    rebuild_lmdb(records, base, envs.append)
+    rebuild_lmdb(records, base, lambda e, d: envs.append(e))
     envs[0].close()
 
 
@@ -105,7 +105,7 @@ def tiny_db(tmp_path, monkeypatch):
     rebuild_lmdb([
         ("8.8.8.0/24", {"country_code": "US", "_net": "8.8.8.0/24", "has_asn": False}),
         ("1.1.1.0/24", {"country_code": "AU", "_net": "1.1.1.0/24", "has_asn": False}),
-    ], tmp_path / "ipinfo_lite.csv.lmdb", envs.append)
+    ], tmp_path / "ipinfo_lite.csv.lmdb", lambda e, d: envs.append(e))
     envs[0].close()  # py-lmdb 同路径双开禁止, rebuild 句柄先关
     monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path))
     _registry.install_sources(_registry.discover_sources(tmp_path))
@@ -129,12 +129,12 @@ def tiny_db_v6(tmp_path, monkeypatch):
     rebuild_lmdb([
         ("8.8.8.0/24", {"country_code": "US", "_net": "8.8.8.0/24",
                         "has_asn": False, "asn": "N/A"}),
-    ], tmp_path / "ipinfo_lite.csv.lmdb", envs.append)
+    ], tmp_path / "ipinfo_lite.csv.lmdb", lambda e, d: envs.append(e))
     rebuild_lmdb([
         ("2a00:1450:4001::/48", {"country_code": "DE",
                                  "_net": "2a00:1450:4001::/48",
                                  "has_asn": False, "asn": "N/A"}),
-    ], tmp_path / "ipinfo_lite.csv.v6.lmdb", envs.append, ip_version=6)
+    ], tmp_path / "ipinfo_lite.csv.v6.lmdb", lambda e, d: envs.append(e), ip_version=6)
     for e in envs:
         e.close()  # py-lmdb 同路径双开禁止, rebuild 句柄先关
     monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path))

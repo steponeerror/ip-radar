@@ -107,7 +107,7 @@ def bench(data_dir: Path, source: str) -> dict:
         t0 = time.perf_counter()
         holder = {}
         n = rebuild_lmdb(rows_ipinfo(csv_path), base,
-                         lambda e: holder.__setitem__("env", e))
+                         lambda e, d: holder.__setitem__("env", e))
         build_s = time.perf_counter() - t0
     finally:
         stop.set()
@@ -116,7 +116,7 @@ def bench(data_dir: Path, source: str) -> dict:
     size_mb = sum(f.stat().st_size for f in env_dir_of(base).iterdir()) / 1024**2
 
     # py-lmdb 禁止同进程对同一路径双开(cffi 进程级去重表, 与 lock 参数无关):
-    # 直接复用 rebuild_lmdb 经 reader_setter 交出的 env 做查询基准, 不再二次 open。
+    # 直接复用 rebuild_lmdb 经 on_commit 交出的 env 做查询基准, 不再二次 open。
     env = holder["env"]
 
     with open(csv_path, newline="") as f:
