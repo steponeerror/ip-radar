@@ -1297,19 +1297,11 @@ def rebuild_lmdb(records, base: Path, on_commit: Callable[[object, bool], None],
     重建中途被删,或路径中途变成非普通文件)按「签名不同」处理——
     那本身就该失败。
 
-    write_mode:写法适配器(#658 PR3a 抽接缝)。None = DEFAULT_WRITE_MODE
-    (LegacyWriteMode,今日行为);非 None 时六步(open/put_batch/sync/
-    count_keys/seal/abort)全部改走它。只换「怎么写一个纪元」,键、值、
-    旁表与提交顺序一个不动。现有两个实现:LegacyWriteMode(writemap +
-    提交前压实)与 BatchedWriteMode(#658 PR3b:no-writemap + 有序输入
-    追加 + 不压实)。
-
-    records_sorted(#658 PR3b):声明 records 按族按键有序(编码后键不
-    降)。透传给 write_mode.put_batch 的 sorted_input;BatchedWriteMode
-    据此走 put(append=True)(被拒逐行退普通写),LegacyWriteMode
-    忽略。缺省 False,单族直接调用方不受影响;谁声明有序由源属性
-    SourceBase.records_sorted 经 commit_dual_family/rebuild_dual_family
-    下传(ipinfo_lite 两族 100% 有序,事实包 fact-pack-impl3.md §2)。
+    write_mode:写法适配器(#658 PR3a 抽接缝)。None = DEFAULT_WRITE_MODE(Legacy);非 None
+    时六步(open/put_batch/sync/count_keys/seal/abort)全改走它,只换「怎么写一个纪元」,键、
+    值、旁表、提交顺序不动;两实现 = Legacy / Batched(#658 PR3b),records_sorted 透传其
+    put_batch 的 sorted_input(有序声明:Batched 追加、被拒退普通写,Legacy 忽略;声明经
+    SourceBase.records_sorted 属性下传,缺省 False)。
     """
     import time
     if stage is None:
@@ -1354,8 +1346,7 @@ def rebuild_lmdb(records, base: Path, on_commit: Callable[[object, bool], None],
             try:
                 with env.begin(write=True) as txn:
                     next_id = mode.put_batch(txn, batch, pidx_db, pay_db,
-                                             next_id,
-                                             sorted_input=records_sorted)
+                                             next_id, sorted_input=records_sorted)
                 batch = []
             except lmdb.MapFullError:
                 env.set_mapsize(env.info()["map_size"] * 2)
