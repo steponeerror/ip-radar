@@ -25,6 +25,7 @@ import ipaddress
 
 from .._evidence import Evidence
 from .._source_base import Source
+from ._base import DEFAULT_USER_AGENT
 from ._download import download_file
 
 logger = logging.getLogger(__name__)
@@ -149,7 +150,7 @@ class RirDelegatedSource(Source):
             scratch = dest.with_name(dest.name + ".dl")
             try:
                 download_file(url, scratch, token=token, timeout=300,
-                              headers={"User-Agent": "ip-lookup-tool/1.0"})
+                              headers={"User-Agent": DEFAULT_USER_AGENT})
                 text = scratch.read_text(encoding="utf-8", errors="replace")
                 # 守卫数原始 ipv4 行(格式健全性),口径独立于状态过滤
                 n4 = _count_ipv4_rows(text)
