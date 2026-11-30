@@ -466,11 +466,14 @@ def _reserved_result(ip: str) -> LookupResult:
         is_reserved=True,
     )
 
-def _expand_payloads(records: list) -> list:
+def expand_payloads(records: list) -> list:
     """记录列表 → 证据 dict 平铺列表。载荷两态:证据 dict,或多证据源
     (CsvSource 同 CIDR 合并键)的证据 dict 列表;#575 步 2 起 source.query
     返回的是记录列表(每元素 = 一个载荷),展开后与旧格式「载荷直接就是
-    证据列表」的 ingest 输入逐字同形。"""
+    证据列表」的 ingest 输入逐字同形。
+    #654 起公开(原名 _expand_payloads):评测 other% 的类型分布
+    (_eval/metrics.compute_other_distribution)与查询接口吃的是同一批
+    载荷形状,平铺只此一份,评测侧改调这里不再自抄循环。"""
     out: list = []
     for rec in records:
         if isinstance(rec, list):
@@ -888,7 +891,7 @@ class Registry:
         records = raw if isinstance(raw, list) else [raw]
         if not records:
             return
-        items = _expand_payloads(records)
+        items = expand_payloads(records)
         # #575 步 2 裁决 A(主会话 2026-11-29 05:05):同起点两条并存时,
         # 描述地址的字段(ip_range / country_code / asn / as_name / city /
         # abuse_contact / org_name 及下挂行、旁路 stash)只从代表记录收——
@@ -903,7 +906,7 @@ class Registry:
         # 回滚窗口存在,该窗口内同源多证据 dict 列表的字段从「后者覆盖」
         # 变「先到的赢」,与裁决 A 字面一致)。观测、资产陈述逐条全收:
         # 同源多观测不复合(_merge.py:300-310),details 双条都展示。
-        donor = _expand_payloads([representative_record(records)])
+        donor = expand_payloads([representative_record(records)])
         for d in donor:
             d = route_record(d)
             for key in _LOOKUP_SLOTS:
