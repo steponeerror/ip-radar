@@ -1,12 +1,13 @@
-# TODO(#497 第二张):本源是 71 源里唯一绕开全部公共传输层的——下方
-# download 函数直连 urllib.request.urlopen,无重试、无截断检测、无
-# 重定向绊线;收口见工单 #497。
 import logging
-import urllib.request
 from pathlib import Path
 
 from .._source_base import Source
-from ._download import CancelToken, CancelledError, atomic_write_bytes, redact_url
+from ._download import (
+    CancelToken, CancelledError, atomic_write_bytes, download_file, redact_url)
+# #497 第二张:裸 urlopen 收回公共传输层(此前全仓唯一绕开传输层的源:
+# 无重试、无截断检测、无重定向绊线——事实包 §8 第 5 条),经 _retry
+# 共享件,判据/次数/退避与其余 70 源同一套。
+from ._retry import with_retries
 # #630:load/query 覆写删除、随基类(SourceBase);仅剩整形钩子用的代表
 # 记录帮手保留在模块级(_lmdb 无反向 import,模块级安全)。
 from ._lmdb import representative_record
@@ -53,7 +54,15 @@ class ChineseISPSource(Source):
     def download(self, token: CancelToken | None = None) -> None:
         """逐 feed 下载(SA-F1,cloud_ranges 模式):单 feed 失败/空响应 →
         保留旧文件不再 unlink,失败 feed 名记 self.last_partial_failure;
-        全挂才 raise。旧实现失败即删旧文件 — 捕获异常路径删旧好证据。"""
+        全挂才 raise。旧实现失败即删旧文件 — 捕获异常路径删旧好证据。
+
+        #497 第二张:传输改走 download_file(经 with_retries)——截断
+        检测与重定向绊线随公共层到位;每个 feed 先落 scratch 再读字节,
+        空响应判断(内容判断,不重试)与 atomic_write_bytes 落地顺序
+        不变。逐 feed 失败只记 warning、保留旧文件,全挂才 raise;
+        last_partial_failure 语义不变。CancelledError 在记账前原样上抛
+        (折进 failed 会吞取消:#497 第一张评审返工同款,otx 分页循环
+        同判例)。"""
         self._isp_dir.mkdir(parents=True, exist_ok=True)
         logger.info(f"Downloading Chinese ISP data from {redact_url(_ISP_BASE_URL)}...")
         failed: list[str] = []
@@ -62,12 +71,14 @@ class ChineseISPSource(Source):
                 raise CancelledError(f"{self.name} download cancelled")
             url = f"{_ISP_BASE_URL}/{isp_name}.txt"
             dest = self._isp_dir / f"{isp_name}.txt"
+            scratch = dest.with_name(dest.name + ".dl")
             try:
-                req = urllib.request.Request(
-                    url, headers={"User-Agent": "ip-lookup-tool/1.0"}
-                )
-                with urllib.request.urlopen(req, timeout=30) as resp:
-                    data = resp.read()
+                with_retries(
+                    lambda: download_file(
+                        url, scratch, token=token,
+                        headers={"User-Agent": "ip-lookup-tool/1.0"}),
+                    what=self.name, token=token, log=logger)
+                data = scratch.read_bytes()
                 if not data.strip():
                     logger.warning(f"Empty response for {isp_name}")
                     failed.append(isp_name)
@@ -75,10 +86,14 @@ class ChineseISPSource(Source):
                 atomic_write_bytes(dest, data)
                 newline = b'\n'
                 logger.info(f"Downloaded {isp_name}.txt ({data.count(newline)} lines)")
+            except CancelledError:
+                raise
             except Exception as e:
                 failed.append(isp_name)
                 logger.warning(
                     f"Failed to download {isp_name}.txt: {e} — keeping existing file")
+            finally:
+                scratch.unlink(missing_ok=True)
         self.last_partial_failure = failed
         if len(failed) == len(_ISP_FILES):
             raise RuntimeError("all CN ISP files failed to download")

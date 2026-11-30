@@ -186,16 +186,25 @@ def test_cn_isp_download_keeps_file_on_per_file_failure(tmp_path, monkeypatch):
     fail_name = next(iter(mod._ISP_FILES))
     ok_name = next(n for n in mod._ISP_FILES if n != fail_name)
 
-    class _Resp:
-        def __init__(self, b): self._b = b
-        def read(self): return self._b
+    class _StreamResp:
+        # #497 第二张:传输改走 download_file(按 chunk_size 分块读到空),
+        # 一次性全文 _Resp 会让分块循环死循环——流式桩(test_cn_isp 同款)。
+        def __init__(self, b):
+            self._b = b
+            self._pos = 0
+            self.headers = {}
+        def read(self, n=-1):
+            chunk = self._b[self._pos:] if n < 0 else self._b[self._pos:self._pos + n]
+            self._pos += len(chunk)
+            return chunk
+        def geturl(self): return "https://ispip.clang.cn/x.txt"
         def __enter__(self): return self
         def __exit__(self, *a): return False
 
     def fake_urlopen(req, timeout=30):
         if fail_name in req.full_url:
             raise OSError("network blip")
-        return _Resp(b"5.6.7.0/24\n")
+        return _StreamResp(b"5.6.7.0/24\n")
     monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
 
     src.download()                                     # 部分失败不 raise

@@ -474,14 +474,25 @@ class IpListSource(SourceBase):
         cleaned, never the old evidence (旧实现 except 分支 unlink 会把刚
         顶掉旧文件的好证据一并删光). Empty/no-entries RuntimeError
         signals are preserved.
+
+        #497 第二张:传输步(download_file)包 ``with_retries``(全部
+        IpListSource 子类共用;判据/次数 3/退避 2s/4s/取消语义全用共
+        享件,不另写)——原先
+        网络类失败一次即抛,整个任务进失败退避。空体/零条目两个
+        RuntimeError 在重试层之外,不重试(内容判断不是传输失败)。
         """
         from ._download import download_file, atomic_write_bytes, redact_url
         self._data_dir.mkdir(parents=True, exist_ok=True)
         logger.info(f"Downloading {self.name}...")
         scratch = self._path.with_name(self._path.name + ".dl")
         try:
-            download_file(self.url, scratch, token=token,
-                          headers={"User-Agent": "ip-lookup-tool/1.0"})
+            # #497:只包传输这一步;重试日志 what 用源名(不带完整地址,
+            # 与 _http_get 的脱敏契约对齐——这里连 URL 都不进日志)。
+            with_retries(
+                lambda: download_file(
+                    self.url, scratch, token=token,
+                    headers={"User-Agent": "ip-lookup-tool/1.0"}),
+                what=self.name, token=token, log=logger)
             raw = scratch.read_bytes()
             if not raw.strip():
                 raise RuntimeError(f"Empty response from {redact_url(self.url)}")
