@@ -39,9 +39,9 @@ def test_query_dispatches_by_family(tmp_path):
     # query() 契约:evidence source 返回 list[dict](见 test_source_query_shapes)
     assert src.query("10.0.0.5")[0].get("country_code") == "XX"
     assert src.query("2001:db8::9")[0].get("country_code") == "YY"
-    src._reader6 = None
+    src._set_reader6(None, False)
     assert src.query("2001:db8::9") == {}          # 无 v6 env → 安静空
-    src._reader = None
+    src._set_reader4(None, False)
     assert src.query("10.0.0.5") == {}             # v4 路径现状不变
 
 
@@ -49,7 +49,8 @@ def test_load_reads_v6_sidecars(tmp_path):
     src = _mk(tmp_path)
     src.rebuild()
     src._reader.close(); src._reader6.close()
-    src._reader = src._reader6 = None
+    src._set_reader4(None, False)
+    src._set_reader6(None, False)
     src._count = src._count6 = src._covered_ips = src._covered_v6_nets = 0
     n = src.load()
     assert n == 1
