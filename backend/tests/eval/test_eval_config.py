@@ -48,6 +48,12 @@ def test_republishes_closure_covers_production_anchors():
         # #687(2026-11-30)补 gorkemgun_sgb_blocklist:「SGB (Turkiye)」标签
         # 行 10,000(每来源上限 1 万)与 sgb_ipv4.txt 逐条精确相等 100%;
         # 读数 docs/reports/2026-11-30-add-sources-mw/usom/fact-pack.md。
+        # #685(2026-11-30):maltrail_mass_scanner 名单 19,200 条里 5,453 条
+        # (28.4%)落在 scanner_ranges 自报段内,censys 等块的出处行直接
+        # 指向 MISP censys-scanning 列表(设计读数 2026-11-30,主会话
+        # 代裁可否决);逐地址生效:同地址 scanner_ranges 在场时本源当
+        # 回声不投票。
+        "maltrail_mass_scanner": ("scanner_ranges",),
     }
     assert lo.LINEAGE_ANCHORS == expected     # 声明面冻结(mutation ① 钉)
     for target, anchors in lo.LINEAGE_ANCHORS.items():

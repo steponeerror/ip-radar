@@ -13,6 +13,10 @@
 //     不猜不重建;
 //   - 「累计超帽」= 追加后当月总额严格大于帽才拦(与 admitTrialSpend 同边界)。
 //   差异面(推广点):月窗 = 记账 at 的 ISO 年月与「现在」同月才计入(票面月帽语义;
+//     「现在」取 UTC 年月,#695:入账戳是 UTC,月窗读数若用本地年月,两个日历基
+//     混用会在月初「本地已翻月、UTC 未翻」窗口(UTC+8 每月 8 小时)把当月新条目
+//     滤成「上月」→ 月帽少算,超帽不拦(fail-open);当月语义 = UTC 月,要按北京
+//     时间计费边界另开票);
 //     trial 台账是累计-无窗,两帽并存两律,各自执法)。落位 dev/evolution/spend.json
 //     (主检出锚,worktree 跑法下证据不随树删——spendDirFor 同律),env
 //     EVOLVE_DEV_ROOT 覆写(测试/搬家隔离缝)。
@@ -55,7 +59,9 @@ export function monthSpendTotalCny(ledgerPath = EVOLUTION_LEDGER_FILE, now = new
   }
   if (!j || !Array.isArray(j.entries) || j.entries.some((e) => typeof e?.cost_cny !== "number" || !Number.isFinite(e.cost_cny) || typeof e?.at !== "string"))
     throw Object.assign(new Error("dev/evolution/spend.json 坏了(entries 缺席或 cost_cny/at 非法)"), { code: "infra" });
-  const month = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+  // 月窗键与入账戳同基(#695):toISOString 的年月 = monthKeyIso 同一 UTC 日历基;
+  // 旧写法 getFullYear/getMonth 是本地年月,混基见文件头注释
+  const month = now.toISOString().slice(0, 7);
   return j.entries.filter((e) => monthKeyIso(e.at) === month).reduce((a, e) => a + e.cost_cny, 0);
 }
 
