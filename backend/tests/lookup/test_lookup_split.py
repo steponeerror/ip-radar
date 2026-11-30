@@ -159,9 +159,9 @@ def test_fuse_items_guard_paths(split_env):
     # _loaded_cache 只缓存 True 且键是 _sources 身份,卸 reader 不触发
     # 重算——卸 reader 不经写门(写门清不了这里的 stale True),手动清
     # 缺省实例的缓存(#556 9b:缓存在实例上)。
-    saved = [(s, s._reader) for s in split_env]
+    saved = [(s, s._pair4) for s in split_env]
     for s in split_env:
-        s._reader = None
+        s._set_reader4(None, False)
     _registry.default._loaded_cache["entry"] = None
     try:
         got = _registry.fuse_items("9.9.9.9", [], asof=ASOF)
@@ -170,7 +170,7 @@ def test_fuse_items_guard_paths(split_env):
             _registry.lookup("9.9.9.9")
     finally:
         for s, r in saved:
-            s._reader = r
+            s._set_reader4(*r)
 
 
 def test_new_input_container_shapes(split_env):

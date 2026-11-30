@@ -103,7 +103,7 @@ def test_reload_leaves_prior_reader_to_refcount(tmp_path, monkeypatch):
     from types import SimpleNamespace
     closed = []
     prior = SimpleNamespace(close=lambda: closed.append(1))
-    src._reader = prior
+    src._set_reader4(prior, src._pair4[1])
 
     # 族级增量(2026-10-14 收敛批):same-raw 的重复 rebuild 是已收敛
     # no-op(不动 reader);推进 raw mtime 模拟新下载,才会真正换纪元。

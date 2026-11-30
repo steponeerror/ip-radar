@@ -265,7 +265,7 @@ def test_load_v6_side_lands_in_slot(tmp_path, records, flag):
     assert base == s._lmdb6_base            # 建错路径立刻炸,不再空跑
     s._load_v6_side()
     assert s._reader6 is not None
-    assert s._disjoint6 is flag
+    assert s._pair6[1] is flag
     assert s._pair6 == (s._reader6, flag)
     env.close()
 
