@@ -2,9 +2,10 @@
 import json
 
 import lmdb
+import orjson
 import pytest
 
-from ipdb._sources._lmdb import encode_key, encode_value, decode_value, lookup
+from ipdb._sources._lmdb import encode_key, encode_value, decode_value, lookup, rebuild_lmdb, PAYLOADS_NAME
 
 
 # ── ptr/epoch helpers ──────────────────────────────────────────
@@ -252,6 +253,36 @@ def test_rebuild_grows_map_on_full(tmp_path):
     rows = [(f"10.{i // 256}.{i % 256}.0/24", {"i": i}) for i in range(2000)]
     n = rebuild_lmdb(rows, base, lambda e, d: None, map_size=64 * 1024)
     assert n == 2000
+
+
+def test_ref_ids_dense_after_map_growth_retry(tmp_path):
+    """扩映射重试后 ref_id 稠密(#658 PR3a 评审必改 1 的钉子)。
+
+    同 test_rebuild_grows_map_on_full 夹具(64KB 图、字典化缺省、2000
+    行足以触发扩映射):put_batch 抽异常(MapFullError)时 next_id 回到
+    批前值,重试同批从头再分;改前闭包变量已推进会跳号。断言 payloads
+    命名库键集合恰为 1..n(n = 不同载荷数),且主库值里引用的 ref_id
+    全落在这个集合里。不 patch 私名。"""
+    base = tmp_path / BASE
+    rows = [(f"10.{i // 256}.{i % 256}.0/24", {"i": i}) for i in range(2000)]
+    envs = []
+    n = rebuild_lmdb(rows, base, lambda e, d: envs.append(e),
+                     map_size=64 * 1024)
+    assert n == 2000
+    env = envs[0]
+    pay = env.open_db(PAYLOADS_NAME)
+    ref_ids = set()
+    with env.begin() as txn:
+        for k, _ in txn.cursor(pay):
+            ref_ids.add(int.from_bytes(k, "big"))
+    assert ref_ids == set(range(1, n + 1))   # 2000 个不同载荷,稠密 1..2000
+    with env.begin() as txn:
+        for k, v in txn.cursor():            # 主库:跳过命名库描述符键
+            if k == PAYLOADS_NAME:
+                continue
+            _, ref = orjson.loads(v)
+            assert isinstance(ref, int) and ref in ref_ids
+    env.close()
 
 
 def test_rebuild_commit_order_sidecar_before_ptr(tmp_path):

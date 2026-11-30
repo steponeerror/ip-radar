@@ -98,11 +98,10 @@ class IPinfoLiteSource(SourceBase):
             if self._gz_path.exists():
                 self._gz_path.unlink(missing_ok=True)
 
-    def rebuild(self, progress=None, stage=None) -> int:
-        """stage:提交段阶段心跳回调(#658,_rebuild_child 车道下发,
-        透传 rebuild_dual_family → rebuild_lmdb)。字典化在类属性
-        intern_payloads 上关(本源 = False),rebuild 传属性不写死
-        (#667);理由与数字见类属性 intern_payloads 的注释(#658)。"""
+    def rebuild(self, progress=None) -> int:
+        """字典化在类属性 intern_payloads 上关(本源 = False),
+        commit_dual_family 读这个属性(#658 PR3a 起 rebuild 不转传);
+        理由与数字见类属性 intern_payloads 的注释(#658/#667)。"""
         import ipaddress as _ipa
         import csv as _csv
         from ._lmdb import Auto, commit_dual_family
@@ -155,15 +154,12 @@ class IPinfoLiteSource(SourceBase):
         # 流式双族(3.4M 行 OOM 纪律):_records 为生成器函数,每次调用
         # 返回新迭代器,partition 不物化。覆盖数经 cov=Auto 循环内统计;
         # 六态回写收口 commit_dual_family(#656)。
-        # #658:关字典化(理由见本方法 docstring);stage 透传提交段
-        # 阶段心跳。缺省 True 不变,其它源不经过这里。
-        # total_est 不传(缺省 0,进度条不定态 --%):与收口前逐字相同
-        # (#656 评审必改 1——原直调就没传,加了就是新行为)。
+        # #658:关字典化(理由见本方法 docstring)。total_est 不传(缺省
+        # 0,进度条不定态 --%):与收口前逐字相同(#656 评审必改 1——
+        # 原直调就没传,加了就是新行为)。
         return commit_dual_family(
             self, _records, cov4=Auto, cov6=Auto,
-            progress=progress,
-            intern_payloads=self.intern_payloads,   # #667:类属性(首例 #658,rebuild 不再写死)
-            stage=stage)
+            progress=progress)
 
     @staticmethod
     def _shape(node: dict) -> dict:

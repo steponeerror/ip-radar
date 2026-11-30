@@ -212,8 +212,7 @@ class Source(SourceBase):
             self, factory, cov4=Auto, cov6=Auto,
             progress=progress,
             total_est=self._count + self._count6,
-            intern_payloads=self.intern_payloads,   # #667:底座属性,缺省 True 行为不变
-            raw_sig0=raw_sig0)     # #675 返工必改 1:读前预取签名透传(raw/raw_files 由 commit_dual_family 从 owner 取)
+            raw_sig0=raw_sig0)     # #675 返工必改 1:读前预取签名透传(raw/raw_files 由 commit_dual_family 从 owner 取;intern_payloads 由本函数从 owner 读,#658 PR3a)
         gate.flush()
         if bad_ts_both:
             logger.warning(

@@ -115,6 +115,8 @@ class BlocklistNetUaSource(Source):
                 if not ip:
                     continue
                 # 显式解封 = 出库:仅可解析且已到期的 UNBAN 才丢行
+                # 产物随建库时刻变(到期待否随 time.time() 漂移);逐字节
+                # 门须冻结时钟或排除本源(#658 PR3a 发现)
                 unban_raw = (row.get("UNBAN_DATE") or "").strip()
                 if unban_raw.isdigit() and int(unban_raw) <= time.time():
                     continue

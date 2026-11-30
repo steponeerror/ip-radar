@@ -46,6 +46,8 @@ def _grade(last_seen: str | None, total: int) -> tuple[str, int]:
     only — fusion posterior stays log-odds."""
     age = None
     if last_seen:
+        # 产物随建库时刻变(recency 分随 now() 漂移);逐字节门须冻结时钟
+        # 或排除本源(#658 PR3a 发现)
         try:
             age = (datetime.datetime.now()
                    - datetime.datetime.strptime(last_seen, _TS_FMT)).days
