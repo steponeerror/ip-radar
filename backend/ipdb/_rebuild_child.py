@@ -27,9 +27,10 @@ _PROG_INTERVAL_S = 0.15
 # 把磁盘读写占满,服务进程的读和日志写排不上队,/api/version 20 秒
 # 超时。设 best-effort 最低档(ioprio_set(IOPRIO_CLASS_BE, 7),等同
 # ionice -c2 -n7);不用空闲档(IOPRIO_CLASS_IDLE):空闲档只在盘完全
-# 没人用时才给带宽,站点一直有查询时重建一点不走,最后被停顿线杀掉
-# 再重试,永远建不完;BE 最低档最忙时也分一小份(bfq 按权重分,最低
-# 档约为默认进程的 1%),没人用时照样独占。在 mq-deadline/none 这类
+# 没人用时才给带宽;按这个语义推断,站点一直有查询时重建几乎不走,
+# 最后被停顿线(IP_RADAR_REBUILD_QUIET_MAX_MIN)杀掉再重试——这条是
+# 从空闲档语义推出来的,没有线上实测;BE 最低档最忙时也分一小份
+# (bfq 按权重分,最低档权重最小),没人用时照样独占。在 mq-deadline/none 这类
 # 不理 ioprio 的调度器下是空操作,bfq/cfq 下生效(手册运维节:机械盘
 # 机器建议 udev 规则设 bfq)。
 _IOPRIO_CLASS_BE = 2           # linux/ioprio.h IOPRIO_CLASS_BE
@@ -56,15 +57,25 @@ def _set_io_low_priority() -> bool:
     nr_set, nr_get = _IOPRIO_SYSCALLS.get(platform.machine(), (None, None))
     if nr_set is None:
         return False
-    import ctypes
-    libc = ctypes.CDLL(None, use_errno=True)
-    libc.syscall.restype = ctypes.c_long
     value = (_IOPRIO_CLASS_BE << _IOPRIO_CLASS_SHIFT) | _IOPRIO_BE_LEVEL
-    rc = libc.syscall(ctypes.c_long(nr_set),
-                      ctypes.c_int(_IOPRIO_WHO_PROCESS),
-                      ctypes.c_int(0),              # pid 0 = 本进程
-                      ctypes.c_uint(value))
-    return rc == 0
+    return _set_io_priority_raw(nr_set, value) is True
+
+
+def _set_io_priority_raw(nr_set: int, value: int) -> bool:
+    """按 syscall 编号直接 ioprio_set 本进程(pid 0)。返回是否成功;
+    任何异常(取不到 libc/syscall 属性等)一律 False——契约是「任何
+    失败都不挡重建」(#657 评审 S3)。测试也用它把进程优先级还原。"""
+    try:
+        import ctypes
+        libc = ctypes.CDLL(None, use_errno=True)
+        libc.syscall.restype = ctypes.c_long
+        rc = libc.syscall(ctypes.c_long(nr_set),
+                          ctypes.c_int(_IOPRIO_WHO_PROCESS),
+                          ctypes.c_int(0),              # pid 0 = 本进程
+                          ctypes.c_uint(value))
+        return rc == 0
+    except Exception:
+        return False
 
 
 def _get_io_priority() -> int | None:
@@ -97,11 +108,18 @@ def _maybe_set_io_low_priority() -> None:
                      "skip low IO priority")
         return
     if _set_io_low_priority():
+        import ctypes
+        got = _get_io_priority()
         logging.info("rebuild child: IO priority set to best-effort "
-                     "lowest (ioprio_set IOPRIO_CLASS_BE, 7)")
+                     "lowest (ioprio_set IOPRIO_CLASS_BE, 7; read back "
+                     f"{got:#x}; effective only under bfq/cfq "
+                     "schedulers)")
     else:
+        import ctypes
         logging.info("rebuild child: low IO priority not applied "
-                     "(non-Linux or ioprio_set failed); continuing")
+                     f"(platform={platform.system()}/{platform.machine()}, "
+                     f"errno={ctypes.get_errno()}: non-Linux, arch not in "
+                     "table, or ioprio_set failed); continuing")
 
 
 def _main(argv: list[str]) -> int:
