@@ -20,6 +20,7 @@ from pathlib import Path
 
 from .._evidence import Evidence  # noqa: F401 — fields 契约可见性
 from .._source_base import Source
+from ._base import DEFAULT_USER_AGENT
 from .._types import SourceHealth
 from ._download import download_file, CancelToken
 
@@ -57,7 +58,7 @@ class CaidaAsorgSource(Source):
         logger.info("Downloading caida_asorg...")
         try:
             download_file(_URL, gz, token=token,
-                          headers={"User-Agent": "ip-lookup-tool/1.0"})
+                          headers={"User-Agent": DEFAULT_USER_AGENT})
             with gzip.open(gz, "rb") as f_in, open(tmp, "wb") as f_out:
                 shutil.copyfileobj(f_in, f_out)
             n = self._count_aut_rows(tmp)

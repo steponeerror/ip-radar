@@ -7,7 +7,7 @@ from pathlib import Path
 # 源底座(#248):本类原为唯一无基类源,手抄全套生命周期;现挂
 # SourceBase(load/_load_v6_side/health 随底座),自有 download/parse/rebuild
 # 与查询整形(经 _shape_result 钩子调 _shape)保留。
-from ._base import SourceBase
+from ._base import DEFAULT_USER_AGENT, SourceBase
 from ._download import download_file, CancelToken
 # #630:query/_query6 覆写删除、随基类;仅剩整形钩子用的代表记录帮手
 # 保留在模块级(_lmdb 无反向 import,模块级安全)。
@@ -34,7 +34,8 @@ class IPinfoLiteSource(SourceBase):
     infra_noise_filter = False
     # #667:字典化在类属性上关(底座 SourceBase.intern_payloads,rebuild 传
     # 属性不再写死),本源是首例(#658)。本源载荷带原始网段 _net(_records
-    # 里逐行带上),330 万行全唯一(dedup_table.py payloads/键 ≈ 1.000),
+    # 里逐行带上),330 万行全唯一(dedup_table.py payloads/键 ≈ 1.000;
+    # dedup_table.py 真身 = 文档仓 docs/reports/2026-11-29-lookup-parallel/658/,不入主仓),
     # 字典化零收益,却要每批把 pidx 随机序反查树整棵弄脏——本地写盘
     # 11,337MB(产物 10 倍)、服务器(2GB 内存 + 机械盘)100 万行后每秒
     # <350 行、v6 腿建不完;关掉后写盘 2,259MB、双腿 77.1s(vs 96.6s)。
@@ -74,7 +75,7 @@ class IPinfoLiteSource(SourceBase):
         logger.info("Downloading IPinfo Lite...")
         try:
             download_file(self._url, self._gz_path, token=token,
-                          headers={"User-Agent": "ip-lookup-tool/1.0"})
+                          headers={"User-Agent": DEFAULT_USER_AGENT})
             # F-5: 解压流式落 scratch 再 replace(atomic_write_bytes 同款
             # 语义;解压后 ~2M 行不整体进内存)。旧直写在 copyfileobj 半途
             # kill/ENOSPC 会留下半份 CSV、mtime 新鲜 → 重启后当新证据提交。

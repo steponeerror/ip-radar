@@ -42,6 +42,7 @@ import logging
 
 from .._evidence import Evidence
 from .._source_base import Source
+from ._base import DEFAULT_USER_AGENT
 from ._download import atomic_write_bytes, redact_url
 
 logger = logging.getLogger(__name__)
@@ -128,7 +129,7 @@ class VoipblSource(Source):
             # timeout=120 与基底默认下载同档(_source_base._http_get 同值);
             # 重试不在此接(#497/#650 共享件 with_retries 留给后续票)
             download_file(self.url, scratch, token=token, timeout=120,
-                          headers={"User-Agent": "ip-lookup-tool/1.0"})
+                          headers={"User-Agent": DEFAULT_USER_AGENT})
             raw = scratch.read_bytes()
             if not raw.strip():
                 raise RuntimeError(

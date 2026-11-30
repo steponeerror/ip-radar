@@ -35,6 +35,7 @@ from collections import Counter
 from urllib.parse import urlparse
 
 from .._source_base import Source
+from ._base import DEFAULT_USER_AGENT
 from .._evidence import Evidence
 from .._classification import normalize_counted, unmapped_summary
 from ._download import (
@@ -143,7 +144,7 @@ class URLhausSource(Source):
         scratch = self._path.with_name(self._path.name + ".dl")
         try:
             download_file(keyed_url, scratch, token=token,
-                          headers={"User-Agent": "ip-lookup-tool/1.0"},
+                          headers={"User-Agent": DEFAULT_USER_AGENT},
                           secret=auth_key)
             data = scratch.read_bytes()
             if not data.strip():

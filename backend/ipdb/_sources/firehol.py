@@ -15,7 +15,7 @@ import os
 from pathlib import Path
 from urllib.parse import urlparse
 
-from ._base import IpListSource
+from ._base import DEFAULT_USER_AGENT, IpListSource
 from ._download import download_file, CancelToken, CancelledError
 
 _BASE_URL = "https://raw.githubusercontent.com/firehol/blocklist-ipsets/master"
@@ -94,7 +94,7 @@ class FireholBlocklistSource(IpListSource):
             logger.info(f"Downloading {list_name}...")
             try:
                 download_file(url, scratch, token=token,
-                              headers={"User-Agent": "ip-lookup-tool/1.0"})
+                              headers={"User-Agent": DEFAULT_USER_AGENT})
                 if not scratch.read_bytes().strip():
                     failed.append(list_name)
                     logger.warning(f"Empty response for {list_name}")

@@ -2,6 +2,7 @@ import logging
 from pathlib import Path
 
 from .._source_base import Source
+from ._base import DEFAULT_USER_AGENT
 from ._download import (
     CancelToken, CancelledError, atomic_write_bytes, download_file, redact_url)
 # #497 第二张:裸 urlopen 收回公共传输层(此前全仓唯一绕开传输层的源:
@@ -41,7 +42,9 @@ class ChineseISPSource(Source):
     # 本源覆写 rebuild,infra_noise_filter 开关不生效(#567);只产网段的
     # 地理类源用不上,显式声明是 #531 契约(基类默认已翻 True)
     infra_noise_filter = False
-    # #667:载荷去重率 ≈ 1.011(v4,带 _net;dev/dedup_table.py 同口径)
+    # #667:载荷去重率 ≈ 1.011(v4,带 _net;文档仓
+    # docs/reports/2026-11-29-lookup-parallel/658/ 下的 dedup_table.py
+    # 同口径,文档仓,不入主仓)
     # ≥ 0.9 → 证据内联,不字典化。原 #658 时显式豁免另票处理,本票(#667,
     # 主人裁 2026-11-30)兑现。读数出处(文档仓,不入主仓;数字记在工单 #667) docs/reports/2026-11-29-lookup-
     # parallel/667/work-log.md。
@@ -81,7 +84,7 @@ class ChineseISPSource(Source):
                 with_retries(
                     lambda: download_file(
                         url, scratch, token=token,
-                        headers={"User-Agent": "ip-lookup-tool/1.0"}),
+                        headers={"User-Agent": DEFAULT_USER_AGENT}),
                     what=self.name, token=token, log=logger)
                 data = scratch.read_bytes()
                 if not data.strip():

@@ -33,6 +33,12 @@ from ._lmdb import (
 
 logger = logging.getLogger(__name__)
 
+# 对外身份 UA(#679 单源点):对外发出的 User-Agent 一律引用本常量,不在别处
+# 重写字面量(守卫 tests/source_infra/test_user_agent_one_source.py)。这是
+# 「对外身份」不是随手字面量——otx_subscribed.py 有靠改这个串过 WAF 的
+# 先例(2026-10-07 实测);改值要主人点头。
+DEFAULT_USER_AGENT = "ip-lookup-tool/1.0"
+
 
 class SourceBase:
     """源底座(issue #248,形态 A:抽共享底座、钩子分家):Source(A 家族,
@@ -410,7 +416,7 @@ class SourceBase:
         不变:次数(retries,默认 3)、退避 2s/4s、warn_if_redirected
         绊线、最后一次失败原样 re-raise。
         """
-        h = {"User-Agent": "ip-lookup-tool/1.0"}
+        h = {"User-Agent": DEFAULT_USER_AGENT}   # #679:对外身份单源点
         if headers:
             h.update(headers)
 
@@ -504,7 +510,7 @@ class IpListSource(SourceBase):
             with_retries(
                 lambda: download_file(
                     self.url, scratch, token=token,
-                    headers={"User-Agent": "ip-lookup-tool/1.0"}),
+                    headers={"User-Agent": DEFAULT_USER_AGENT}),
                 what=self.name, token=token, log=logger)
             raw = scratch.read_bytes()
             if not raw.strip():
