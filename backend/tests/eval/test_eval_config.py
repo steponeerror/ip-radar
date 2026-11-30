@@ -38,13 +38,16 @@ def test_republishes_closure_covers_production_anchors():
         "x4bnet_vpn": ("protonvpn",),
         "danmeuk_tor": ("tor_exits",),
         "firehol": ("greensnow",),
-        "ziyadnz": ("ciarm", "spamhaus", "ipsum"),
+        "ziyadnz": ("ciarm", "spamhaus", "ipsum", "gorkemgun_sgb_blocklist"),
         # #641(2026-11-29):整份照搬 CINS Army;#662(2026-11-30)补 spamhaus
         # (DROP 行单标签逐条精确相等)与 ipsum(「Stamparm IPsum」标签行逐条
         # 相等);读数 docs/reports/2026-11-29-add-sources/662-ziyadnz-转载
         # 关系/fact-pack.md §3。emerging_threats 不声明——自标 ET 标签行
         # 与 ET 名单条目级零交集(事实包 §3.2);有向可达下 ziyadnz 与 ET
         # 是兄弟、不同链(test_eval_events.py 钉)。
+        # #687(2026-11-30)补 gorkemgun_sgb_blocklist:「SGB (Turkiye)」标签
+        # 行 10,000(每来源上限 1 万)与 sgb_ipv4.txt 逐条精确相等 100%;
+        # 读数 docs/reports/2026-11-30-add-sources-mw/usom/fact-pack.md。
         # #685(2026-11-30):maltrail_mass_scanner 名单 19,200 条里 5,453 条
         # (28.4%)落在 scanner_ranges 自报段内,censys 等块的出处行直接
         # 指向 MISP censys-scanning 列表(设计读数 2026-11-30,主会话
