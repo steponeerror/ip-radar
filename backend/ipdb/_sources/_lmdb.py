@@ -1225,6 +1225,11 @@ def rebuild_lmdb(records, base: Path, on_commit: Callable[[object, bool], None],
     # 进程内车道本行直达容器日志。纪元/键数/行数/两段秒数此后不再需要
     # 翻 .ptr/.count 与 stage 行时间戳反推。行数字段 = 流式读到的行数 n,
     # 键数 = 主库实际键数(重复行归并,与 .count sidecar 同源,见上)。
+    # 计时口径(#670 返工,评审建议):build_s 含开头清孤儿暂存/目标
+    # 目录、initial_map_size 读 .count、零记录守卫与等内存窗口的停顿
+    # (小机上这段可达分钟级,无单独标记);commit_s 含 drop-pidx/sync/
+    # detect_disjoint/compact/rename/写 sidecar(staged+fsync+换入)
+    # 与换 ptr——不是「压实用时」,别拿它当单段秒数。
     logger.info("rebuild %s v%d committed: epoch=%d keys=%d rows=%d "
                 "build_s=%.1f commit_s=%.1f",
                 base.name, ip_version, epoch, n_keys, n,
