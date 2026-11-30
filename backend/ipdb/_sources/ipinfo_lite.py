@@ -35,7 +35,7 @@ class IPinfoLiteSource(SourceBase):
     # #667:字典化在类属性上关(底座 SourceBase.intern_payloads,rebuild 传
     # 属性不再写死),本源是首例(#658)。本源载荷带原始网段 _net(_records
     # 里逐行带上),330 万行全唯一(dedup_table.py payloads/键 ≈ 1.000;
-    # dedup_table.py 真身 = 文档仓 docs/reports/2026-11-29-lookup-parallel/658/,不入主仓),
+    # dedup_table.py 真身在文档仓 docs/reports/2026-11-29-lookup-parallel/658/dev/ 下),
     # 字典化零收益,却要每批把 pidx 随机序反查树整棵弄脏——本地写盘
     # 11,337MB(产物 10 倍)、服务器(2GB 内存 + 机械盘)100 万行后每秒
     # <350 行、v6 腿建不完;关掉后写盘 2,259MB、双腿 77.1s(vs 96.6s)。

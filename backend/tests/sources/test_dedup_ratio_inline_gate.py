@@ -1,8 +1,8 @@
 """离线体检(#658 补充②,主人裁 2026-11-30):载荷去重率 ≥ 0.9 的源必须
 开内联(不字典化)。
 
-口径 = 文档仓 docs/reports/2026-11-29-lookup-parallel/658/ 下的
-dedup_table.py(文档仓,不入主仓):去重率 = 不同载荷数(payloads 库条数)/ 主库
+口径 = 文档仓 docs/reports/2026-11-29-lookup-parallel/658/dev/ 下的
+dedup_table.py:去重率 = 不同载荷数(payloads 库条数)/ 主库
 键数。≈ 1.000 表示载荷行行唯一,字典化零收益,却要每批把 pidx 随机序
 反查树整棵弄脏(本地写盘 10 倍于产物,#658 设计草案 §1);≤ 0.063 的
 源(firehol/geolite/ip2proxy 等)字典化仍在挣钱,缺省不变。

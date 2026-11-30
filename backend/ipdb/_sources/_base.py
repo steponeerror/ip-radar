@@ -37,6 +37,8 @@ logger = logging.getLogger(__name__)
 # 重写字面量(守卫 tests/source_infra/test_user_agent_one_source.py)。这是
 # 「对外身份」不是随手字面量——otx_subscribed.py 有靠改这个串过 WAF 的
 # 先例(2026-10-07 实测);改值要主人点头。
+# 已知同串副本:ops/pipeline-core/lib.sh 的 _ff_probe_once 里两处
+# curl -A(健康轮探测;shell 不能 import,改值要同步)。
 DEFAULT_USER_AGENT = "ip-lookup-tool/1.0"
 
 

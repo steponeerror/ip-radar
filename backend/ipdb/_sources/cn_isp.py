@@ -43,8 +43,8 @@ class ChineseISPSource(Source):
     # 地理类源用不上,显式声明是 #531 契约(基类默认已翻 True)
     infra_noise_filter = False
     # #667:载荷去重率 ≈ 1.011(v4,带 _net;文档仓
-    # docs/reports/2026-11-29-lookup-parallel/658/ 下的 dedup_table.py
-    # 同口径,文档仓,不入主仓)
+    # docs/reports/2026-11-29-lookup-parallel/658/dev/ 下的 dedup_table.py
+    # 同口径)
     # ≥ 0.9 → 证据内联,不字典化。原 #658 时显式豁免另票处理,本票(#667,
     # 主人裁 2026-11-30)兑现。读数出处(文档仓,不入主仓;数字记在工单 #667) docs/reports/2026-11-29-lookup-
     # parallel/667/work-log.md。

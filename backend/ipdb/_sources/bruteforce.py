@@ -32,8 +32,8 @@ class BruteforceSource(Source):
     authoritative_for = ()
     infra_noise_filter = False         # 显式关:存量源行为不变(#531;基类默认已翻 True)
     # #667:载荷去重率 1.000(v4,2026-11-30 主检出真纪元量得,文档仓
-    # docs/reports/2026-11-29-lookup-parallel/658/ 下的 dedup_table.py 同口径;
-    # 文档仓,不入主仓)≥ 0.9 → 证据内联,不字典化。读数出处(文档仓,不入主仓;数字记在工单 #667) docs/reports/2026-11-29-
+    # docs/reports/2026-11-29-lookup-parallel/658/dev/ 下的 dedup_table.py
+    # 同口径)≥ 0.9 → 证据内联,不字典化。读数出处(文档仓,不入主仓;数字记在工单 #667) docs/reports/2026-11-29-
     # lookup-parallel/667/work-log.md。
     intern_payloads = False
 
