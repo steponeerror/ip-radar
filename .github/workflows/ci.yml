@@ -15,6 +15,13 @@ jobs:
   frontend:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # #693:跑测试的 job 预置 IP_RADAR_E2E_NETWORK=1(pytest network 标记 /
+    # ops smoke-glm 的门);本地门缺省跳过。CI 没有 zai 凭证,真起模型的用例
+    # 在 CI 仍按凭证门跳——给这些 job 配凭证前先想清楚:backend_toplevel
+    # (持门)与 backend_reference 会各真跑一发健康轮,push+pull_request 双触发
+    # (ci.yml:4/8)= 每次推送最多 4 发。六个 job 里跑测试的五个都预置(docker 不跑测试)。
+    env:
+      IP_RADAR_E2E_NETWORK: "1"
     defaults:
       run:
         working-directory: frontend
@@ -101,6 +108,8 @@ jobs:
     needs: frontend
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    env:
+      IP_RADAR_E2E_NETWORK: "1"   # #693 同上(预置;本 job 今天没有 network 打标用例)
     defaults:
       run:
         working-directory: backend
@@ -169,6 +178,8 @@ jobs:
     needs: frontend
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      IP_RADAR_E2E_NETWORK: "1"   # #693 同上
     defaults:
       run:
         working-directory: backend
@@ -252,6 +263,8 @@ jobs:
   ops_unit:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    env:
+      IP_RADAR_E2E_NETWORK: "1"   # #693 同上(ops smoke-glm 的 network 门;CI 无凭证仍按原凭证门跳)
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -289,6 +302,8 @@ jobs:
     needs: frontend
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    env:
+      IP_RADAR_E2E_NETWORK: "1"   # #693 同上(test_ops_rounds_e2e 在这档被收集;无凭证仍跳)
     defaults:
       run:
         working-directory: backend

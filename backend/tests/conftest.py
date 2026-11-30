@@ -265,3 +265,19 @@ def pytest_configure(config):
         "markers",
         "thread_exception_expected(reason): 本用例的 worker/后台线程按被测现象"
         "带异常退出,豁免 no_thread_exception_leaks 的卸载断言;reason 必填")
+
+
+# ── network 标记缺省跳过(#693,2026-12-01)──
+# 真起外网连接的用例(打标规则见 pytest.ini 头注)默认退场:网络一抖就红、
+# 红位随网络漂移(2026-11-30 夜同一用例三工作树红在三个不同的门,#693),
+# 与代码回归无关。设 IP_RADAR_E2E_NETWORK=1(本地手跑/CI)后照常真跑;
+# 显式 -m network 选中同样吃本钩子(要真跑就设变量,不另设旁门)。
+def pytest_collection_modifyitems(config, items):
+    if os.environ.get("IP_RADAR_E2E_NETWORK", "").strip() == "1":
+        return
+    skip_network = pytest.mark.skip(
+        reason="network: 用例真起外网连接,缺省跳过(#693;"
+               "设 IP_RADAR_E2E_NETWORK=1 打开)")
+    for item in items:
+        if item.get_closest_marker("network") is not None:
+            item.add_marker(skip_network)

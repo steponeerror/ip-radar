@@ -24,7 +24,13 @@ function hasZaiCredential() {
   } catch { /* 无 auth.json → 只看 env */ }
   return Boolean(process.env.ZAI_CODING_CN_API_KEY);
 }
-const SKIP = hasZaiCredential() ? false : "无 zai 凭证(auth.json/ZAI_CODING_CN_API_KEY 均缺)——SKIP(CI 无凭证判例)";
+// network 门(#693,2026-12-01):真模型面真发起外网调用(凭证在场时 `npm test`
+// 曾默认真发)——与 smoke-glm 同口径,缺 IP_RADAR_E2E_NETWORK=1 先跳,理由串带
+// network: 字样(门尾 TAP 可见);设变量后落到凭证门,行为同前。
+const NETWORK_OPT_IN = process.env.IP_RADAR_E2E_NETWORK === "1";
+const SKIP = !NETWORK_OPT_IN
+  ? "network: 真模型面真起外网调用,缺省跳过(#693;设 IP_RADAR_E2E_NETWORK=1 打开)"
+  : hasZaiCredential() ? false : "无 zai 凭证(auth.json/ZAI_CODING_CN_API_KEY 均缺)——SKIP(CI 无凭证判例)";
 
 const ANSWER_TOKEN = "V2RES";
 const PROMPT = `只回复五个字符:${ANSWER_TOKEN}(不要任何其他内容)`;
