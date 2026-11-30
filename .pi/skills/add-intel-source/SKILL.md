@@ -203,7 +203,10 @@ the drift-aware diff you'll need it for).
    `data_dir`. Never expect the registry to hand you a key. **If the key must go
    in an HTTP header** (most APIs), override `download()` to send it; the
    `Source` base exposes `_http_get(url, headers=...)` (retries + `User-Agent`
-   + auth headers). See `references/source-archetypes.md` §3.
+   + auth headers). See `references/source-archetypes.md` §3. Always import
+   the UA: `from ._base import DEFAULT_USER_AGENT` — pass it when calling
+   `download_file` directly too; never paste the literal (guard:
+   `backend/tests/source_infra/test_user_agent_one_source.py`).
 4. **Implement the parse hook** for your archetype (`parse_raw` / `parse_row` /
    `harvest` / `query_api`). Preserve raw native values per the three-way rule
    and normalize the classification — see `references/classification.md`.

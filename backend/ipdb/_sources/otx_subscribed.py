@@ -26,8 +26,9 @@
   与 urlhaus 源存在观测重叠——derived 标记 + 谱系去重兜底,不单独剔除
   (Botnet List 卷为 malware-traffic-analysis 谱系,非重复数据,保留)。
 
-WAF 注(2026-10-07 实测):OTX 拦 Python-urllib 指纹(403),带 ip-lookup-tool/1.0
-UA 的 urllib 请求在 per-pulse indicators 端点被拦;subscribed 端点同 UA 可过。
+WAF 注(2026-10-07 实测):OTX 拦 Python-urllib 指纹(403),带本工具 UA
+(_base.DEFAULT_USER_AGENT,对外身份串,#679 单源点)的 urllib 请求在
+per-pulse indicators 端点被拦;subscribed 端点同 UA 可过。
 若线上 403 频发,备选 = 换 UA 复测(风险栏,未启用)。
 """
 import csv
@@ -38,6 +39,7 @@ import os
 import time
 
 from .._source_base import Source
+from ._base import DEFAULT_USER_AGENT
 from .._evidence import Evidence
 from .._classification import normalize
 from ._download import CancelToken, CancelledError, atomic_write_bytes
@@ -130,7 +132,7 @@ class OtxSubscribedSource(Source):
         headers = {
             "X-OTX-API-KEY": key,
             "Accept": "application/json",
-            "User-Agent": "ip-lookup-tool/1.0",
+            "User-Agent": DEFAULT_USER_AGENT,
         }
         budget = int(os.environ.get(
             "OTX_SUBSCRIBED_BUDGET_SECONDS", _DEFAULT_BUDGET_SECONDS))

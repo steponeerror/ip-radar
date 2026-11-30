@@ -161,11 +161,13 @@ _ff_code() {
 _ff_probe_once() {
   local url="$1"
   _PR_RC=0
+  # 与 backend/ipdb/_sources/_base.py 的 DEFAULT_USER_AGENT 同串,改值要同步
   _PR_HDR="$(curl -sS -L -A ip-lookup-tool/1.0 --max-time "$FEED_TIMEOUT_S" \
         -I -o /dev/null -D - "$url" 2>/dev/null)" || _PR_RC=$?
   _PR_CODE="$(_ff_code "$_PR_HDR")"
   if (( _PR_RC )) || (( _PR_CODE >= 400 )); then    # HEAD 被拒/不支持 → GET Range 0-0
     _PR_RC=0
+    # 与 backend/ipdb/_sources/_base.py 的 DEFAULT_USER_AGENT 同串,改值要同步
     _PR_HDR="$(curl -sS -L -A ip-lookup-tool/1.0 --max-time "$FEED_TIMEOUT_S" \
           -H 'Range: bytes=0-0' -o /dev/null -D - "$url" 2>/dev/null)" || _PR_RC=$?
     _PR_CODE="$(_ff_code "$_PR_HDR")"
