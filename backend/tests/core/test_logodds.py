@@ -468,3 +468,69 @@ def test_corroborated_after_dedup_derived_stronger_still_counts_first_hands():
     披露,不影响旗)。"""
     assert corroborated_after_dedup(
         [("abuseipdb", 1.386), ("spamhaus", 1.0), ("ziyadnz", 2.197)]) is True
+
+
+# ── #543/#698 半衰期表绊线(票 B 第三件)──
+
+def test_decay_overrides_keys_must_be_classification_types():
+    """绊线(#543 §3.5②):DECAY_OVERRIDES 键拼错类型名会经
+    half_life_for.get 无声回落 60d 缺省——表有行没效果,还让人以为
+    「该类型已特殊处理」。键集必须 ⊆ CLASSIFICATION_TYPES。
+    变异证据(#698):临时把表改成 {"scaner": 30.0}(拼错)→ 本测试红,
+    见 work-log-B 变异记录。"""
+    import ipdb._logodds as lo
+    from ipdb._classification import CLASSIFICATION_TYPES
+    bad = set(lo.DECAY_OVERRIDES) - CLASSIFICATION_TYPES
+    assert not bad, (
+        f"DECAY_OVERRIDES 有不在 CLASSIFICATION_TYPES 里的键(拼错类型名"
+        f"会无声回落 60d,该行等于没写): {sorted(bad)}")
+
+
+def test_threat_summary_top_confidence_with_filled_table_hand_calc(monkeypatch):
+    """#543 §3.5① 生产链路端到端(票 B):表非空时 _types.threat_summary
+    顶层 confidence = 手算池(同一张表、同一锚刻)的 σ(Σcoeff)——
+    此前只有 accuser_pool 函数级(test_threat_summary_pool_uses_last_seen
+    _hand_calc,test_last_seen_chain.py),本用例把链补穿到 threat_summary。
+    用例形状同上条(threatfox + stopforumspam 双源 c2-server,asof 固定,
+    龄 91d 让 30d/60d 两表的差距大过 round 整数化);注入
+    {"c2-server": 30.0} 让表可分辨,并加空表对照(30d 半衰期压得更低,
+    证明表确实流进了生产链)。"""
+    from datetime import datetime, timezone
+
+    from ipdb._logodds import accuser_pool, asof_to_now, assertion_confidence
+    from ipdb._merge import _ACCUSING, _assess_classification
+    from ipdb._types import EvidenceObservation, LookupResult, MergedField
+
+    asof = datetime(2026, 8, 2, tzinfo=timezone.utc).timestamp()
+    monkeypatch.setattr("ipdb._logodds.DECAY_OVERRIDES", {"c2-server": 30.0})
+
+    def _mf():
+        return MergedField("N/A", 0, "voting", [])
+
+    obs_a = EvidenceObservation(source="threatfox",
+                                classification_type="c2-server",
+                                verdict="malicious", reliability=0.85,
+                                first_seen="2026-05-03T00:00:00+00:00",
+                                last_seen="2026-05-03T00:00:00+00:00")
+    obs_b = EvidenceObservation(source="stopforumspam",
+                                classification_type="c2-server",
+                                verdict="malicious", reliability=0.70,
+                                last_seen="2026-05-03T00:00:00+00:00")
+    ca = _assess_classification([obs_a, obs_b], asof=asof)
+    r = LookupResult(ip="1.2.3.4", country=_mf(), city=_mf(), asn=_mf(),
+                     as_name=_mf(), ip_range=_mf(), is_isp=False,
+                     classifications={"c2-server": ca}, asof=asof)
+    ts = r.threat_summary()
+
+    # 手算池:同一条目序列、同一张表、同一锚刻
+    now = asof_to_now(asof)
+    ents = [(d["source"], d["reliability"], d.get("first_seen"), "c2-server",
+             d.get("last_seen")) for d in ca.details
+            if d.get("verdict") in _ACCUSING]
+    pool = accuser_pool(ents, now=now)
+    assert len(pool) == 2
+    assert ts["confidence"] == assertion_confidence([c for _, c in pool])
+
+    # 表确实生效:换回空表(全 60d)重算同一载荷,30d 半衰期压得更低
+    monkeypatch.setattr("ipdb._logodds.DECAY_OVERRIDES", {})
+    assert ts["confidence"] < r.threat_summary()["confidence"]

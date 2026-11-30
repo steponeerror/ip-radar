@@ -7,6 +7,11 @@
   C3  benign 语料(指控 IP ∩ MISP warning lists 云/CDN/DNS 基础设施)
       分数 ≥70 占比:新 ≤ 旧(良性误报不升高)
   C4  Spearman ρ(分数 × dedup 后独立指控源数):新 ≥ 旧(佐证区分度不下降)
+  C5  半衰期表位移(#543 §3.4,票 B):同一份语料的指控池按「空表 / 当前表」
+      各算一遍 Σ系数 → 分数;判据三条——①池里没有带时间证据的地址分数
+      逐位不变(影响面钉子,空表下自动成立,先验证腿本身);②良性语料
+      ≥70 数量 当前表 ≤ 空表;③当前表只缩短(≤60d)时「升」= 0。
+      表空时腿必须 PASS 且位移全 0。
 
 语料 = 31 个指控源(malicious/suspicious)LMDB v4 键起点(CIDR 起点)的
 并集,k 路归并流式遍历,不物化 —— 每个起点代表该源一条区间证据;任意
@@ -51,6 +56,7 @@ import resource
 import sys
 import time
 from collections import Counter
+from datetime import datetime, timezone
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]          # scripts/ -> 仓库根
@@ -79,23 +85,46 @@ def old_rule(result) -> int:
     return max(v.confidence for v in detected if v.verdict == worst.verdict)
 
 
+def pool_entries(result, accusing_verdicts):
+    """指控池条目(与 _types.threat_summary 同构)。fusion_pool 与 C5 腿
+    共用同一份条目构造,防两处形制漂移(xcheck 兜底)。返回 list——
+    C5 腿要按两张表各算一遍,生成器只能消费一次。"""
+    return [
+        (d["source"], d["reliability"], d.get("first_seen"), v.type,
+         d.get("last_seen"))   # 末位 last_seen(#523,与 _types.threat_summary 同步)
+        for v in result.classifications.values()
+        if v.verdict in accusing_verdicts
+        for d in v.details
+        if d.get("verdict") in accusing_verdicts]
+
+
 def fusion_pool(result, accuser_pool, asof_to_now, accusing_verdicts):
     """镜像 _types.threat_summary 的指控池(同源跨组取 max);指控章集合用
-    _types._ACCUSING live 导入（与本脚本重算交叉核对，
-    失配会计入 xcheck_bad，防镜像与实现漂移）。池化数学单源化到
-    _logodds.accuser_pool 后(issue #246 同改),本函数只剩入口构造:
+    _types._ACCUSING live 导入(与本脚本重算交叉核对,
+    失配会计入 xcheck_bad,防镜像与实现漂移)。池化数学单源化到
+    _logodds.accuser_pool 后(issue #246 同改),本函数只剩入口构造
+    (pool_entries,fusion_pool 与 C5 腿共用):
     组级 + detail 级双滤与跨组 ctype 携带(第 4 元);asof 锚同生产
     ——回放 lookup 未传 asof → None → 墙钟,与生产 None 路径同刻。
     返回 dedup+sorted 后池列表(池非空 ⟹ dedup 非空:现行谱系表下
     最强非 derived 源必存活)。"""
-    return accuser_pool(
-        ((d["source"], d["reliability"], d.get("first_seen"), v.type,
-          d.get("last_seen"))   # 末位 last_seen(#523,与 _types.threat_summary 同步)
-         for v in result.classifications.values()
-         if v.verdict in accusing_verdicts
-         for d in v.details
-         if d.get("verdict") in accusing_verdicts),
-        now=asof_to_now(result.asof))
+    return accuser_pool(pool_entries(result, accusing_verdicts),
+                        now=asof_to_now(result.asof))
+
+
+def shift_pools(entries, accuser_pool, lo, now):
+    """C5 腿机械(#543 §3.4):同一份指控池条目按「空表 / 当前表」各算
+    一遍池。表切换原位 clear/update(表按模块属性被 half_life_for 读,
+    与 _logodds.DERIVED_SOURCES 同纪律,不重新赋值),try/finally 保证
+    恢复。两遍共用调用方给的同一 now——墙钟两次取刻差微秒,_age_days
+    的浮点龄逐位漂移,判据①(位等价)就钉不住。返回 (空表池, 当前表池)。"""
+    saved = dict(lo.DECAY_OVERRIDES)
+    lo.DECAY_OVERRIDES.clear()
+    try:
+        empty = accuser_pool(entries, now=now)
+    finally:
+        lo.DECAY_OVERRIDES.update(saved)
+    return empty, accuser_pool(entries, now=now)
 
 
 def spearman_from_contingency(counts: dict[tuple[int, int], int]) -> float:
@@ -222,8 +251,9 @@ def fmt_ip(v: int) -> str:
     return str(ipaddress.IPv4Address(v))
 
 
-def gate_rc(c2_pass, c2_strict_n, c2_loose_n, c3_pass, c4_pass):
-    """rc 聚合单源(#193 C5,评审D P1-1「回放门=死门」修):
+def gate_rc(c2_pass, c2_strict_n, c2_loose_n, c3_pass, c4_pass,
+            c5_pass, c5_n):
+    """rc 聚合单源(#193 C5,评审D P1-1「回放门=死门」修;C5 腿 #543 票 B):
 
     rc 0 = 全 PASS 且语料充分;rc 1 = 任一腿真 FAIL(真 FAIL 优先于
     语料不足——带病≠没测);rc 2 = 无真 FAIL 但语料不足/空语料
@@ -249,6 +279,12 @@ def gate_rc(c2_pass, c2_strict_n, c2_loose_n, c3_pass, c4_pass):
         fail_legs.append("C4")
     elif c4_pass is None:
         insufficient_legs.append("C4")
+    if c5_pass is False:
+        fail_legs.append("C5")
+    elif c5_pass is None:
+        insufficient_legs.append("C5")
+    if c5_n < 1:
+        insufficient_legs.append("C5")   # 双保险:池空 = 判据 vacuous(与 C2 同律)
     if fail_legs:
         return 1, fail_legs, insufficient_legs
     if insufficient_legs:
@@ -355,6 +391,15 @@ def main() -> int:
     benign_ge70_new_prov: Counter = Counter()
     xcheck_bad = 0                      # 本地重算融合分 vs threat_summary 失配
     n_err = 0
+    # ── C5 半衰期表位移腿(#543 票 B)聚合器 ──
+    c5_n_pooled = 0                     # 两表都算出分的地址数(= 指控池非空)
+    c5_nail_bad = 0                     # 判据①违例:池内无带时间证据但分数变了
+    c5_nail_examples: list[dict] = []
+    c5_by_ctype: dict[str, dict] = {}   # ctype → {n, up, flat, down, delta_sum, cross70_up, cross70_down}
+    c5_benign_ge70_empty = c5_benign_ge70_cur = 0   # 判据②两计数
+    # 类型归属规则一次说明:按当前表下系数最强的池条目所属类型(并列取
+    # 更早条目;单源地址 k=1 占 94%,天然无歧义;多源地址归最强票类型)。
+    decay_table = dict(_lo.DECAY_OVERRIDES)          # 本轮生效表(运行中恒定)
     n_movers70 = 0                       # C3 补证:上行穿越 old<70≤new 计数(与落盘独立)
     n_movers_down = 0                    # 终审 Important-1:下行穿越 old≥70>new 计数(fail2ban 退封方向)
     # 落盘句柄交给 with 托管(nullcontext 兼容未开 --dump-movers 的运行):
@@ -395,6 +440,44 @@ def main() -> int:
                     xcheck_bad += 1
 
             k = len(deduped)
+
+            # ── C5 半衰期表位移(空表 vs 当前表;#543 §3.4)──
+            c5_cur = c5_empty = None
+            if deduped:
+                now_c5 = _lo.asof_to_now(result.asof) or datetime.now(timezone.utc)
+                entries5 = pool_entries(result, _types._ACCUSING)
+                pool_empty, pool_cur = shift_pools(
+                    entries5, _lo.accuser_pool, _lo, now_c5)
+                c5_empty = _lo.assertion_confidence([c for _, c in pool_empty])
+                c5_cur = _lo.assertion_confidence([c for _, c in pool_cur])
+                c5_n_pooled += 1
+                d5 = c5_cur - c5_empty
+                # 判据①影响面钉子:池内无带时间证据 → 两表同分逐位不变
+                # (时钟口径照抄 _logodds._age_days:首见/最近见到取晚,
+                # 不另写判式)
+                if not any(_lo._age_days(e[2], now_c5, e[4]) is not None
+                           for e in entries5) \
+                        and pool_cur != pool_empty:      # 位等价:整池逐位比,不比 round 后整数
+                    c5_nail_bad += 1
+                    if len(c5_nail_examples) < 10:
+                        c5_nail_examples.append(
+                            {"ip": ip, "cur": c5_cur, "empty": c5_empty})
+                dom_src = max(pool_cur, key=lambda e: e[1])[0]
+                ctype = max((_lo.coefficient(r, fs, ct, now=now_c5,
+                                             last_seen=ls), i, ct)
+                            for i, (s, r, fs, ct, ls)
+                            in enumerate(entries5)
+                            if s == dom_src)[2]
+                st = c5_by_ctype.setdefault(
+                    ctype, {"n": 0, "up": 0, "flat": 0, "down": 0,
+                            "delta_sum": 0, "cross70_up": 0, "cross70_down": 0})
+                st["n"] += 1
+                st["delta_sum"] += d5
+                st["up" if d5 > 0 else "down" if d5 < 0 else "flat"] += 1
+                if c5_empty < C3_THRESHOLD <= c5_cur:
+                    st["cross70_up"] += 1
+                elif c5_empty >= C3_THRESHOLD > c5_cur:
+                    st["cross70_down"] += 1
 
             # C2:恒等计数(严格/宽两口径)
             detected = [v for v in result.classifications.values() if v.detected]
@@ -446,6 +529,12 @@ def main() -> int:
                     benign_ge90_old += 1
                 if new_conf >= C3_THRESHOLD_HI:
                     benign_ge90_new += 1
+                # C5 判据②:良性语料 ≥70 数量,当前表 ≤ 空表
+                if c5_cur is not None:
+                    if c5_empty >= C3_THRESHOLD:
+                        c5_benign_ge70_empty += 1
+                    if c5_cur >= C3_THRESHOLD:
+                        c5_benign_ge70_cur += 1
 
             # C3 补证 + 终审 Important-1:阈值穿越画像流式落盘(provider 可为 null)
             # direction="up"   = 新晋 ≥70(old<70≤new),沿用 C3 补证口径;
@@ -488,11 +577,25 @@ def main() -> int:
     c3_rate_new = benign_ge70_new / benign_n if benign_n else None
     c3_pass = None if benign_n == 0 else (c3_rate_new <= c3_rate_old)
     c4_pass = None if (rho_old != rho_old or rho_new != rho_new) else (rho_new >= rho_old)
+    # ── C5 判据(#543 §3.4)──
+    only_shortens = all(v <= _lo.DEFAULT_HALF_LIFE_DAYS
+                        for v in _lo.DECAY_OVERRIDES.values())
+    c5_up_total = sum(st["up"] for st in c5_by_ctype.values())
+    c5_delta_mean = (sum(st["delta_sum"] for st in c5_by_ctype.values())
+                     / c5_n_pooled) if c5_n_pooled else None
+    c5_nail_pass = c5_nail_bad == 0
+    c5_benign_pass = (None if benign_n == 0
+                      else c5_benign_ge70_cur <= c5_benign_ge70_empty)
+    c5_up_pass = None if not only_shortens else (c5_up_total == 0)
+    # 腿级 pass:判据①②③全在才算绿;池空/良性语料空 = vacuous → None(没测成)
+    c5_pass = (None if (c5_n_pooled == 0 or benign_n == 0)
+               else (c5_nail_pass and c5_benign_pass and c5_up_pass))
     # rc 聚合(#193 C5):判据→退出码单源(0=全绿/1=真 FAIL/2=语料不足);
     # 空/半空语料=vacuous PASS 不得冒充绿(评审D P1-1 空语料下限护栏)
     rc, fail_legs, insufficient_legs = gate_rc(
         c2_pass=c2_pass, c2_strict_n=c2_strict_n, c2_loose_n=c2_loose_n,
-        c3_pass=c3_pass, c4_pass=c4_pass)
+        c3_pass=c3_pass, c4_pass=c4_pass,
+        c5_pass=c5_pass, c5_n=c5_n_pooled)
 
     def bucket(h: list[int]) -> list[int]:
         return [sum(h[b * 10:(b + 1) * 10]) for b in range(11)]  # 0-9,...,90-99,100
@@ -522,6 +625,19 @@ def main() -> int:
                "rho_all_old": None if rho_all_old != rho_all_old else round(rho_all_old, 6),
                "rho_all_new": None if rho_all_new != rho_all_new else round(rho_all_new, 6),
                "pass": c4_pass},
+        "C5": {"table": decay_table,
+               "only_shortens": only_shortens,
+               "n_pooled": c5_n_pooled,
+               "nail_bad": c5_nail_bad, "nail_pass": c5_nail_pass,
+               "nail_examples": c5_nail_examples,
+               "benign_ge70_empty": c5_benign_ge70_empty,
+               "benign_ge70_cur": c5_benign_ge70_cur,
+               "benign_pass": c5_benign_pass,
+               "up_total": c5_up_total, "up_pass": c5_up_pass,
+               "mean_delta": None if c5_delta_mean is None else round(c5_delta_mean, 4),
+               "by_ctype": {t: {**st, "mean_delta": round(st["delta_sum"] / st["n"], 4) if st["n"] else None}
+                            for t, st in sorted(c5_by_ctype.items())},
+               "pass": c5_pass},
         "movement": {"up": moved_up, "same": moved_same, "down": moved_down,
                      "mean_delta": round(delta_sum / n_accused, 4) if n_accused else None},
         "movers70": {"n": n_movers70, "n_down": n_movers_down,
@@ -582,6 +698,33 @@ def main() -> int:
                  f"vs 新 {summary['C4']['rho_all_new']}")
     lines.append(f"- k 分布 top: {summary['k_hist_top']}")
     lines.append("")
+    c5_head = ("**PASS**" if c5_pass else "**FAIL**" if c5_pass is not None
+               else "**N/A(池/良性语料空)**")
+    lines.append(f"### C5 半衰期表位移(空表 vs 当前表;#543 票 B)—— {c5_head}")
+    lines.append(f"- 当前表: {json.dumps(decay_table, ensure_ascii=False)};"
+                 f"只缩短(所有值 ≤ {_lo.DEFAULT_HALF_LIFE_DAYS:g}d 缺省): {only_shortens}")
+    lines.append(f"- 判据① 影响面钉子(池内无带时间证据的地址分数逐位不变):"
+                 f"违例 {c5_nail_bad}(应 0)—— {'PASS' if c5_nail_pass else 'FAIL'}"
+                 + (f";样例 {json.dumps(c5_nail_examples, ensure_ascii=False)}" if c5_nail_examples else ""))
+    lines.append(f"- 判据② 良性语料 ≥70 数量 当前表≤空表: "
+                 f"空表 {c5_benign_ge70_empty:,} vs 当前表 {c5_benign_ge70_cur:,} —— "
+                 + ("PASS" if c5_benign_pass else "FAIL" if c5_benign_pass is not None else "N/A(良性语料空)"))
+    lines.append(f"- 判据③ 当前表只缩短时「升」= 0:升合计 {c5_up_total:,} —— "
+                 + ("PASS" if c5_up_pass else "FAIL" if c5_up_pass is not None else "N/A(表含放宽行,判据不适用)"))
+    lines.append(f"- 全语料:两表都算分 {c5_n_pooled:,} 地址;平均 Δ(当前−空表) = "
+                 f"{None if c5_delta_mean is None else round(c5_delta_mean, 4)}")
+    if c5_by_ctype:
+        lines.append("- 按类型位移(类型归属 = 当前表下最强池条目的类型;平均Δ = 该型 Δ 之和/n):")
+        lines.append("")
+        lines.append("| 类型 | n | 升 | 平 | 降 | 平均Δ | 跨70上 | 跨70下 |")
+        lines.append("|---|---:|---:|---:|---:|---:|---:|---:|")
+        for t, st in sorted(c5_by_ctype.items()):
+            lines.append(
+                f"| {t} | {st['n']:,} | {st['up']:,} | {st['flat']:,} | "
+                f"{st['down']:,} | "
+                f"{round(st['delta_sum'] / st['n'], 4) if st['n'] else '—'} | "
+                f"{st['cross70_up']:,} | {st['cross70_down']:,} |")
+    lines.append("")
     lines.append("### 门裁决(#193 C5 rc 机检化)")
     lines.append("")
     lines.append(f"- **rc={rc}**(0=全 PASS 且语料充分 / 1=真 FAIL / 2=语料不足)"
@@ -633,6 +776,7 @@ def main() -> int:
         f"C2={'PASS' if c2_pass else 'FAIL'} "
         f"C3={'PASS' if c3_pass else 'FAIL' if c3_pass is not None else 'N/A'} "
         f"C4={'PASS' if c4_pass else 'FAIL' if c4_pass is not None else 'N/A'} "
+        f"C5={'PASS' if c5_pass else 'FAIL' if c5_pass is not None else 'N/A'} "
         f"| 门裁决 rc={rc}"
         + (f"({why})" if why else ""))
     return rc
