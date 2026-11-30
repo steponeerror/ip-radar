@@ -184,6 +184,33 @@ def first_hand_votes(entries: Iterable[tuple[str, float, str | None]
     return _first_hand_names(accuser_pool(entries, ctype, now=now))
 
 
+# 源时间语义缓存(#701):源名 → SourceBase.single_timestamp_means 取值
+# ("first_seen" 缺省 / "last_seen")。声明面只在各源 class attr
+# (_base.py:125;现行五个 last_seen 语义源 = tor_exits / abuseipdb /
+# reportedip / dataplane / stopforumspam),首次调用 accuser_pool 时经
+# _registry 灌装一次——不学 DERIVED_SOURCES/LINEAGE_ANCHORS 的 import 期
+# fill-in-place 是因为消费时机在打分热路径,懒灌装让纯 _logodds 单测
+# 不必拖起整个注册表;灌装后查不到的名字(测试假源名/未登记名)按
+# 缺省 first_seen。
+_ts_semantics: dict[str, str] = {}
+_ts_semantics_filled = False
+
+
+def _source_ts_semantics(src: str) -> str:
+    """查源的上游唯一时间语义(#701,#523 裁决 Q27 的消费侧):注册表
+    函数内延迟导入(模块级会循环:_registry → _merge → _logodds),按
+    default 注册表源实例的 class attr 灌缓存;灌装失败/查不到的名字
+    按缺省 "first_seen"(保守 = 取最早,宁少算)。"""
+    global _ts_semantics_filled
+    if not _ts_semantics_filled:
+        from . import _registry   # 延迟导入,理由见上表注
+        _ts_semantics.update(
+            {s.name: getattr(s, "single_timestamp_means", "first_seen")
+             for s in _registry.default.sources()})
+        _ts_semantics_filled = True
+    return _ts_semantics.get(src, "first_seen")
+
+
 def accuser_pool(entries: Iterable[tuple[str, float, str | None]
                                    | tuple[str, float, str | None, str | None]
                                    | tuple[str, float, str | None, str | None,
@@ -215,14 +242,54 @@ def accuser_pool(entries: Iterable[tuple[str, float, str | None]
     ④ 生产 _types.threat_summary 组级 + detail 级双滤(跨组池化)。
     now 非 None = F2/S37 时钟锚(生产 _merge/_types 传 asof;eval
     快照重算走默认墙钟)。
+
+    同源多观测先并钟再计系数(#701,2026-12-01;量与对拍见 fact-pack
+    docs/reports/2026-11-26-arch-r4-landing/_prep/701-first-seen-min/):
+    旧逐行计系数取 max 会把同源胜出行留在 fs 最新的一行——钟被喂年轻,
+    系数偏高(threatfox 镜像实测 4,170 地址、Σ系数损 286.47,与哲学 3
+    「宁少算」相反)。合并规则按源时间语义分(#523 裁决 Q27):
+    first_seen 语义(缺省)取 min(fs 可解析者),last_seen 语义取
+    max(fs);ls 一律取 max(ls 可解析者);再用 (fs*, ls*) 算该源系数
+    (同源各行同系数,取 max 循环退化为每 (r, 有效 ctype) 组合一次)。
+    last_seen 语义源合并钟 = max(max fs, max ls) = 旧逐行最大有效钟,
+    系数逐位不变(镜像读数:dataplane 等 drop=0);first_seen 语义源
+    合并钟 ≤ 旧钟,r>0.5 时系数只降不升(镜像:cross-70 线 −245、
+    corroborated 翻转 0、无地址分数上升)。边界:r<0.5(logit 负)时
+    钟变老让负系数绝对值变小(系数向 0 升),「只降不升」只在正系数
+    指控域成立——现网多观测冲突源(threatfox/otx/urlhaus/tweetfeed)
+    均 r>0.5 或系数恒 0。ls* < fs* 的上游错值组合由 _age_days 既有钳制
+    (取较晚者,#523 返工裁决)兜住,不在此另判。胜出行概念对系数失效
+    (同源各行同系数);details 展示逐观测自己的 fs/ls,不经本函数,
+    不受影响。
     """
-    by_source: dict[str, float] = {}
+    merged: dict[str, tuple[float, list, list, set]] = {}
+    # 值 = (首行 r, 可解析 fs 列表, 可解析 ls 列表, (r, 有效ctype) 组合集)。
+    # r 取首行——真实路径按源恒定(注册表声明面);组合集仍逐行收,跨组
+    # 池化下同源不同 ctype 各算一次取 max(半衰期按各行类型,旧语义)。
     for src, r, first_seen, *per_entry in entries:
-        c = coefficient(r, first_seen, per_entry[0] if per_entry else ctype,
-                        now=now,
-                        last_seen=per_entry[1] if len(per_entry) > 1 else None)
-        if src not in by_source or c > by_source[src]:
-            by_source[src] = c
+        row = merged.get(src)
+        if row is None:
+            row = merged[src] = (r, [], [], set())
+        eff_ctype = per_entry[0] if per_entry else ctype
+        row[3].add((r, eff_ctype))
+        ts_fs = parse_ts(first_seen)
+        if ts_fs is not None:
+            row[1].append(ts_fs)
+        ts_ls = parse_ts(per_entry[1]) if len(per_entry) > 1 else None
+        if ts_ls is not None:
+            row[2].append(ts_ls)
+    by_source: dict[str, float] = {}
+    for src, (r, fss, lss, rctypes) in merged.items():
+        if _source_ts_semantics(src) == "last_seen":
+            fs = max(fss) if fss else None      # 最近见到语义:最晚 fs
+        else:
+            fs = min(fss) if fss else None      # 真首见语义:最早 fs(宁少算)
+        ls = max(lss) if lss else None          # last_seen 一律取最晚
+        fs_s = fs.isoformat() if fs else None
+        ls_s = ls.isoformat() if ls else None
+        by_source[src] = max(
+            coefficient(r, fs_s, ct, now=now, last_seen=ls_s)
+            for r, ct in rctypes)
     return dedup_lineage(sorted(by_source.items()))
 
 

@@ -468,3 +468,105 @@ def test_corroborated_after_dedup_derived_stronger_still_counts_first_hands():
     披露,不影响旗)。"""
     assert corroborated_after_dedup(
         [("abuseipdb", 1.386), ("spamhaus", 1.0), ("ziyadnz", 2.197)]) is True
+
+
+# ── #701 同源多观测时钟合并(首见取最早、最近见到取最晚)──────────
+
+def test_source_ts_semantics_lookup():
+    """语义查法(#701):注册表按源名查 single_timestamp_means——真实
+    声明源(abuseipdb,#523 五改键之一)返回 last_seen;未登记名按缺省
+    first_seen。真路径接线钉子(测试不打桩,#615 基线闸:新增测试
+    不加 monkeypatch.setattr)。"""
+    from ipdb._logodds import _source_ts_semantics
+    assert _source_ts_semantics("abuseipdb") == "last_seen"
+    assert _source_ts_semantics("no-such-source-in-registry") == "first_seen"
+
+
+def test_accuser_pool_clock_merge_first_seen_takes_min(monkeypatch):
+    """#701 主案:同源两行 fs 新旧不同、ls 全缺(first_seen 语义源)→
+    系数按最早 fs 算,不再落在最新行(旧取法 = fs_max,钟被喂年轻)。
+    threatfox 镜像形状(多行 IOC,fs 漂移)的函数级钉子;把 min 改回
+    max 本用例必红(变异证据见 findings-impl.md)。源名未注册 →
+    缺省 first_seen 语义,免注册表桩(#615)。"""
+    now = datetime(2026, 12, 1, tzinfo=timezone.utc)
+    old_fs, new_fs = "2026-04-07T00:00:00+00:00", "2026-09-14T00:00:00+00:00"
+    entries = [
+        ("logodds-701-src", 0.85, new_fs),   # 新 fs 在先(旧取法胜出行)
+        ("logodds-701-src", 0.85, old_fs),
+    ]
+    pool = accuser_pool(entries, "c2-server", now=now)
+    assert pool == [("logodds-701-src",
+                     coefficient(0.85, old_fs, "c2-server", now=now))]
+    assert pool[0][1] < coefficient(0.85, new_fs, "c2-server", now=now)
+
+
+def test_accuser_pool_clock_merge_last_seen_takes_max():
+    """#701:同源两行 ls 不同 → 取最晚(last_seen 一律 max);合并钟
+    = max(max fs, max ls) = 旧逐行最大有效钟,系数与旧取法逐位同值
+    (fact-pack Q3:「last_seen 取 max 在钟龄意义上已是现状」)。"""
+    now = datetime(2026, 12, 1, tzinfo=timezone.utc)
+    entries = [
+        ("logodds-701-src", 0.9, "2026-06-01T00:00:00+00:00", "scanner",
+         "2026-08-01T00:00:00+00:00"),
+        ("logodds-701-src", 0.9, "2026-07-01T00:00:00+00:00", "scanner",
+         "2026-08-15T00:00:00+00:00"),
+    ]
+    pool = accuser_pool(entries, now=now)
+    assert pool == [("logodds-701-src", coefficient(
+        0.9, "2026-06-01T00:00:00+00:00", "scanner", now=now,
+        last_seen="2026-08-15T00:00:00+00:00"))]
+
+
+def test_accuser_pool_clock_merge_last_seen_semantics_fs_takes_max(monkeypatch):
+    """#701:last_seen 语义源(真实注册源 abuseipdb,#523 五改键之一)
+    的「唯一时间」= 最近一次见到,多行取 max(fs) 而非 min——取错方向
+    会把钟退回最早一行。本用例与 min 变异互斥(变异红位见
+    findings-impl.md)。"""
+    now = datetime(2026, 12, 1, tzinfo=timezone.utc)
+    entries = [
+        ("abuseipdb", 0.9, "2026-01-01T00:00:00+00:00", "abuse"),
+        ("abuseipdb", 0.9, "2026-10-01T00:00:00+00:00", "abuse"),
+    ]
+    pool = accuser_pool(entries, now=now)
+    assert pool == [("abuseipdb",
+                     coefficient(0.9, "2026-10-01T00:00:00+00:00", "abuse",
+                                 now=now))]
+
+
+def test_accuser_pool_clock_merge_ls_older_than_fs_clamped():
+    """#701 + #523 返工裁决既有钳制:合并出 ls* < fs* 的上游错值组合
+    (行 A 只有旧 fs,行 B 新 fs + 更早 ls)→ _age_days 取较晚者,
+    保守退回首见钟,不另判。"""
+    now = datetime(2026, 12, 1, tzinfo=timezone.utc)
+    entries = [
+        ("logodds-701-src", 0.85, "2026-06-01T00:00:00+00:00"),
+        ("logodds-701-src", 0.85, "2026-08-01T00:00:00+00:00", "scanner",
+         "2026-05-01T00:00:00+00:00"),   # ls 早于合并后 fs*
+    ]
+    pool = accuser_pool(entries, now=now)
+    assert pool == [("logodds-701-src",
+                     coefficient(0.85, "2026-06-01T00:00:00+00:00", "scanner",
+                                 now=now))]
+
+
+def test_accuser_pool_clock_merge_never_raises_positive_coeff():
+    """#701 「只降不升」:任一同源多行输入,合并后系数 ≤ 旧逐行 max
+    取法(正系数指控域 r>0.5;fact-pack §1 全镜像实测无地址分数上升)。
+    边界:logit 为负(r<0.5)时钟变老会让负系数向 0 升,不在本判式域
+    ——现网多观测冲突源均 r>0.5 或系数恒 0,见 accuser_pool docstring。"""
+    now = datetime(2026, 12, 1, tzinfo=timezone.utc)
+    fss = ["2026-01-01T00:00:00+00:00", "2026-05-01T00:00:00+00:00",
+           "2026-09-01T00:00:00+00:00", None, "not-a-date"]
+    lss = [None, "2026-07-01T00:00:00+00:00", "2026-11-01T00:00:00+00:00",
+           "junk"]
+    for r in (0.55, 0.7, 0.85, 0.95):
+        for fs_a in fss:
+            for ls_a in lss:
+                for fs_b in fss:
+                    entries = [("logodds-701-src", r, fs_a, "abuse", ls_a),
+                               ("logodds-701-src", r, fs_b, "abuse")]
+                    merged_c = accuser_pool(entries, now=now)[0][1]
+                    old_c = max(
+                        coefficient(r, fs_a, "abuse", now=now, last_seen=ls_a),
+                        coefficient(r, fs_b, "abuse", now=now))
+                    assert merged_c <= old_c + 1e-12, (r, fs_a, ls_a, fs_b)
