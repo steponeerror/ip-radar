@@ -38,7 +38,10 @@ def same_republish_chain(i: str, j: str) -> bool:
     ciarm 不独立(两者被 ziyadnz 各自整份照搬,但彼此互不相抄)。
     评测判独立(independent / oc_suspicion_pairs)与生产计分
     (LINEAGE_ANCHORS)读同一份声明;链外源(未入任何声明)恒独立。
-    评测闭包 ⊇ 生产表由 test_eval_config 钉(两边漂移即红)。"""
+    评测闭包 ⊇ 生产表由 test_eval_config 钉(两边漂移即红)。
+    edges 每次调用重建、不缓存(#464 评审留下的理由):注册表灌装
+    (`_registry._apply_lineage_anchors`)只改表的内容不改对象身份,
+    按对象身份做键的缓存会脏读;表只有几条边,重建成本可忽略。"""
     if i == j:
         return False
     edges: dict[str, tuple[str, ...]] = {

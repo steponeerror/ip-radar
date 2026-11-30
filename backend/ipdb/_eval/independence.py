@@ -16,9 +16,10 @@ def oc_suspicion_pairs(pair_oc) -> list[tuple[tuple[str, str], float]]:
     threshold. Keys may be tuples or frozensets (pairwise.py emits frozensets);
     returned pairs are normalized to sorted tuples. Pairs inside one declared
     LINEAGE_CLUSTERS cluster (firehol x ipsum) share upstream by declaration
-    and are NOT suspicious. Same for pairs on one republish chain (same
-    transitive closure over the declared republishes links, #464 card-2
-    first half): the echo is expected, not a discovery. Advisory: high OC can
+    and are NOT suspicious. Same for pairs on one republish chain
+    (ancestor/descendant over the declared republishes links, directed
+    reachability since #662; #464 card-2 first half): the echo is expected,
+    not a discovery. Advisory: high OC can
     also mean two independent feeds tracking the same popular botnet, so we
     FLAG rather than auto-downgrade."""
     out = []

@@ -48,6 +48,8 @@ def test_independent_respects_republish_chain():
     assert same_republish_chain("ziyadnz", "spamhaus")          # #662(2026-11-30)有向可达:转载者→上游
     assert not independent("ziyadnz", "spamhaus", oc)
     assert same_republish_chain("ziyadnz", "ipsum")             # #662(2026-11-30)
+    # 下面这条在判式改前也过:两者同在 aggregated-threat 簇,簇判先于
+    # 转载链判就返 False——钉住 ipsum 边的只有上面 same_republish_chain 那条
     assert not independent("ziyadnz", "ipsum", oc)
     # 兄弟不相连(#662 判式改有向可达):ziyadnz 抄 spamhaus、ipsum、
     # ciarm 三家互相独立的源;ET 与 ziyadnz 都抄 spamhaus,是兄弟。
@@ -75,7 +77,7 @@ def test_same_republish_chain_is_directed_reachability(monkeypatch):
     assert same_republish_chain("a", "c")         # 传递(祖先/后代跨多边)
 
 
-def test_same_republish_chain_transitive_closure(monkeypatch):
+def test_same_republish_chain_transitive_reach(monkeypatch):
     """传递可达(#464 卡2上半;#662 改有向可达后仍真:a→b、b→c ⇒
     a~c);链外源不相连;空表恒独立;平凡同源 False(谓词只对成对
     证人有意义)。"""
