@@ -22,7 +22,17 @@ function hasZaiCredential() {
   } catch { /* 无 auth.json → 只看 env */ }
   return Boolean(process.env.ZAI_CODING_CN_API_KEY);
 }
-const SKIP = hasZaiCredential() ? false : "无 zai 凭证(auth.json/ZAI_CODING_CN_API_KEY 均缺)——SKIP(CI 无凭证判例)";
+// network 门(#693,2026-12-01):本用例真发起一次外网模型调用——凭证在场时
+// `npm test` 曾默认真发(本地门随网络抖动而红的同类面,与 backend 的
+// test_ops_rounds_e2e 同源)。缺 IP_RADAR_E2E_NETWORK=1 先跳,skip 理由串
+// 带 network: 字样(门尾 TAP/摘要可见,与 pytest 侧尾行提示同口径);
+// CI 跑测试的 job 显式设该变量,行为不变。
+const NETWORK_OPT_IN = process.env.IP_RADAR_E2E_NETWORK === "1";
+const SKIP = !NETWORK_OPT_IN
+  ? "network: 真起外网模型调用,缺省跳过(#693;设 IP_RADAR_E2E_NETWORK=1 打开)"
+  : !hasZaiCredential()
+    ? "无 zai 凭证(auth.json/ZAI_CODING_CN_API_KEY 均缺)——SKIP(CI 无凭证判例)"
+    : false;
 
 const ANSWER_TOKEN = "V2OK";
 const PROMPT = `只回复四个字符:${ANSWER_TOKEN}(不要任何其他内容)`;
