@@ -45,7 +45,7 @@ class TorExitSource(IpListSource):
         """重建 LMDB。覆写基类：文件行为 `ip[,ts]`（parse_raw 归一化产物），
         ts → last_seen（per-row，基类单一 insert_data 不支持）。"""
         import ipaddress as _ipa
-        from ._lmdb import rebuild_dual_family, commit_dual_family
+        from ._lmdb import commit_dual_family
         from ._rebuild_tail import InfraNoiseGate, covered_counts
         from .._evidence import Evidence
         if not self._path.exists():

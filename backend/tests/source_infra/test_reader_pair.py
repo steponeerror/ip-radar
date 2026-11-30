@@ -416,6 +416,41 @@ def test_rebuild_commit_is_one_pair_callback():
     assert not offenders, offenders
 
 
+def test_rebuild_dual_family_only_inside_commit_dual_family():
+    """#656 结构性守卫:产品代码(ipdb/**/*.py)里名为 rebuild_dual_family
+    的调用或导入只许出现在 _lmdb.commit_dual_family 函数体内。
+
+    本票删掉的模式 = 源直调 rebuild_dual_family 再手写六态回写尾巴;
+    现有规则(:389 起的 on_commit 接线扫描)只盖四个旧文件,新源文件
+    不在扫面内,抓不住回潮。走本门:新源重建一律经 commit_dual_family。
+    """
+    import ipdb._sources._lmdb as _lmdb
+
+    backend_root = Path(inspect.getfile(_lmdb)).parents[2]   # …/backend
+    offences = []
+    for p in sorted((backend_root / "ipdb").rglob("*.py")):
+        rel = p.relative_to(backend_root).as_posix()
+        tree = ast.parse(p.read_text())
+        # 豁免面 = commit_dual_family 函数体内的节点(按节点身份比对)
+        exempt_ids = set()
+        if rel == "ipdb/_sources/_lmdb.py":
+            cdf = next(n for n in tree.body
+                       if isinstance(n, ast.FunctionDef)
+                       and n.name == "commit_dual_family")
+            exempt_ids = {id(n) for n in ast.walk(cdf)}
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and any(
+                    a.name == "rebuild_dual_family" for a in node.names):
+                offences.append(f"{rel}:{node.lineno} import rebuild_dual_family")
+            elif (isinstance(node, ast.Call)
+                  and getattr(node.func, "id",
+                              getattr(node.func, "attr", None))
+                  == "rebuild_dual_family"
+                  and id(node) not in exempt_ids):
+                offences.append(f"{rel}:{node.lineno} call rebuild_dual_family")
+    assert not offences, offences
+
+
 # ── 不许拷贝回来(先例 tests/source_infra/test_source_query_shapes.py:26-32)──
 
 def test_no_copied_lifecycle_overrides():

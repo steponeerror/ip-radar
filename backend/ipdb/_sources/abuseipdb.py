@@ -119,7 +119,7 @@ class AbuseIPDBSource(IpListSource):
         """重建 LMDB。JSON 内容 → per-row Evidence（last_seen 逐 IP 不同，
         基类单一 insert_data 不支持，故覆写）。"""
         import ipaddress as _ipa
-        from ._lmdb import rebuild_dual_family, commit_dual_family
+        from ._lmdb import commit_dual_family
         from ._rebuild_tail import InfraNoiseGate, covered_counts
         from .._evidence import Evidence
         if not self._path.exists():
