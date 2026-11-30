@@ -41,6 +41,11 @@ class ChineseISPSource(Source):
     # 本源覆写 rebuild,infra_noise_filter 开关不生效(#567);只产网段的
     # 地理类源用不上,显式声明是 #531 契约(基类默认已翻 True)
     infra_noise_filter = False
+    # #667:载荷去重率 ≈ 1.011(v4,带 _net;dev/dedup_table.py 同口径)
+    # ≥ 0.9 → 证据内联,不字典化。原 #658 时显式豁免另票处理,本票(#667,
+    # 主人裁 2026-11-30)兑现。读数出处(文档仓,不入主仓;数字记在工单 #667) docs/reports/2026-11-29-lookup-
+    # parallel/667/work-log.md。
+    intern_payloads = False
 
     def __init__(self, data_dir: Path):
         super().__init__(data_dir)   # _data_dir, _path, _lmdb_base, _pair4, _count, _loaded_at
@@ -125,7 +130,8 @@ class ChineseISPSource(Source):
                     best[line] = {"country_code": country, "isp": label, "_net": line}
         cov4, cov6 = covered_counts(best)
         return commit_dual_family(
-            self, best.items(), cov4=cov4, cov6=cov6, progress=progress)
+            self, best.items(), cov4=cov4, cov6=cov6, progress=progress,
+            intern_payloads=self.intern_payloads)   # #667:底座属性
 
     def _shape_result(self, raw, *, ip_version: int):
         """整形钩子(#630,原 query 覆写的尾段上收):代表记录 → 四键 dict

@@ -906,17 +906,11 @@ def rebuild_lmdb(records, base: Path, on_commit: Callable[[object, bool], None],
     pidx/payloads 两个命名库**一个都不打开**(打开即留命名库描述符键,
     .count 与逐键对拍都会差 1),主库值直接写 [end, evidence] 内联
     证据;读侧 encode_value/resolve_evidence/lookup 双形态兼容,零改动。
-    为什么 ipinfo_lite 要关:它的载荷带原始网段 _net(ipinfo_lite.py),
-    330 万行全唯一(dedup_table.py payloads/键 ≈ 1.000),字典化零收益,
-    却要每批把按 blake2b 序的 pidx 随机反查树整棵弄脏——本地实测写盘
-    11,337MB(产物 1,074MB 的 10 倍)、RSS 峰值 2,034MB;服务器(2GB
-    内存 + 机械盘)100 万行后每秒 <350 行、v6 腿建不完被停顿线杀。
-    内联后同一 CSV:写盘 2,259MB、RSS 929MB、双腿 77.1s(现状 96.6s),
-    服务器构建段 + sync 249s 全程不衰减;产物尺寸实测反而更小(v4
-    −14.6%、v6 −25.0%,v4 树深 3→4;镜像 4.1M 行,#658 工作日志 G3 ——
-    草案的 +6.6%/+10.9% 出自原型 V9 旧 CSV,与实测相反)。数字出处:
-    docs/reports/2026-11-29-lookup-parallel/658/设计草案-658.md §1。其它源去重率 0.002–0.063,字典化仍在挣钱,
-    缺省不变(只有显式关掉才内联)。
+    哪些源关:由底座属性 SourceBase.intern_payloads(_base.py,含门槛
+    与代价口径)与名册规则(离线体检
+    backend/tests/sources/test_dedup_ratio_inline_gate.py)决定——
+    名册外源(去重率低,字典化仍在挣钱)缺省不变,只有属性显式关才
+    内联;数字出处见属性注释(#658/#667)。
 
     stage:可选 (name) 回调,提交段每一步开始前调一次:"drop-pidx"(仅
     字典化时)、"sync"、"compact"、"rename"。子进程车道经
@@ -948,6 +942,8 @@ def rebuild_lmdb(records, base: Path, on_commit: Callable[[object, bool], None],
     """
     import shutil
     import time
+    t_build0 = time.monotonic()   # #670:build_s 起点(进函数即起表,含
+    # staging 建库与全部写库循环;提交段另有起点,见下方 t_commit0)。
     if ip_version not in (4, 6):
         raise ValueError(f"ip_version must be 4 or 6, got {ip_version!r}")
 
@@ -1184,6 +1180,10 @@ def rebuild_lmdb(records, base: Path, on_commit: Callable[[object, bool], None],
             raise RuntimeError(
                 f"raw file changed during rebuild: {raw} "
                 f"{raw_sig} -> {new_sig}")
+    # #670:构建段到此为止,提交段(drop-pidx/sync/compact/rename/写
+    # sidecar/换 ptr)从这里起表——此前「提交用了多久」只能拿 stage
+    # 阶段行的时间戳去减。
+    t_commit0 = time.monotonic()
     # 反查索引使命终结(字典闭合,主库 ref 已落定):提交前整体 drop,读侧
     # 只见主库 + payloads(n==0 raise 分支在上文已退出,空建也走到这)。
     # 不字典化没有 pidx,连 drop 事务都省(#658)。
@@ -1294,6 +1294,22 @@ def rebuild_lmdb(records, base: Path, on_commit: Callable[[object, bool], None],
     finally:
         for s, _ in staged:
             Path(s).unlink(missing_ok=True)
+
+    # #670:每条腿提交完成落一行 info(ptr 已换 = 提交点)。源名只有
+    # base.name(本函数不知源名),子进程车道里父进程转发时再加
+    # `rebuild child <源>` 前缀(见 _tasks._rebuild_via_subprocess),
+    # 进程内车道本行直达容器日志。纪元/键数/行数/两段秒数此后不再需要
+    # 翻 .ptr/.count 与 stage 行时间戳反推。行数字段 = 流式读到的行数 n,
+    # 键数 = 主库实际键数(重复行归并,与 .count sidecar 同源,见上)。
+    # 计时口径(#670 返工,评审建议):build_s 含开头清孤儿暂存/目标
+    # 目录、initial_map_size 读 .count、零记录守卫与等内存窗口的停顿
+    # (小机上这段可达分钟级,无单独标记);commit_s 含 drop-pidx/sync/
+    # detect_disjoint/compact/rename/写 sidecar(staged+fsync+换入)
+    # 与换 ptr——不是「压实用时」,别拿它当单段秒数。
+    logger.info("rebuild %s v%d committed: epoch=%d keys=%d rows=%d "
+                "build_s=%.1f commit_s=%.1f",
+                base.name, ip_version, epoch, n_keys, n,
+                t_commit0 - t_build0, time.monotonic() - t_commit0)
 
     cleanup_legacy_mmdb(base)               # 提交成功后:清 MMDB 时代孤儿
 
