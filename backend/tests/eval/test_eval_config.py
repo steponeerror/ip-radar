@@ -45,6 +45,12 @@ def test_republishes_closure_covers_production_anchors():
         # 关系/fact-pack.md §3。emerging_threats 不声明——自标 ET 标签行
         # 与 ET 名单条目级零交集(事实包 §3.2);有向可达下 ziyadnz 与 ET
         # 是兄弟、不同链(test_eval_events.py 钉)。
+        # #685(2026-11-30):maltrail_mass_scanner 名单 19,200 条里 5,453 条
+        # (28.4%)落在 scanner_ranges 自报段内,censys 等块的出处行直接
+        # 指向 MISP censys-scanning 列表(设计读数 2026-11-30,主会话
+        # 代裁可否决);逐地址生效:同地址 scanner_ranges 在场时本源当
+        # 回声不投票。
+        "maltrail_mass_scanner": ("scanner_ranges",),
     }
     assert lo.LINEAGE_ANCHORS == expected     # 声明面冻结(mutation ① 钉)
     for target, anchors in lo.LINEAGE_ANCHORS.items():
