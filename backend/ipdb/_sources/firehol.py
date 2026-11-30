@@ -152,7 +152,8 @@ class FireholBlocklistSource(IpListSource):
             # 964MB 机子进程车道(interp ~70MB + acc ~18MB)+ Task 1
             # stall 窗口后可过 8% 水线。
             bit_of = {name: 1 << i for i, name in enumerate(self._lists)}
-            acc: dict[str, int] = {}
+            # 键 = 已解析网络对象(#658 PR3c 起;改前是 str(net))
+            acc: dict[_ipa.IPv4Network | _ipa.IPv6Network, int] = {}
             ordered = ([n for n in self._lists if n not in _STREAMED]
                        + [n for n in self._lists if n in _STREAMED])
             # 名字 → 模板 (cls, verdict, extras);未列入 _LIST_SPEC 的
@@ -199,16 +200,20 @@ class FireholBlocklistSource(IpListSource):
                         except (ValueError, _ipa.AddressValueError,
                                 _ipa.NetmaskValueError):
                             continue
-                        net = str(parsed)
                         # 载入期基础设施过滤(#183/#291;#567 覆写 rebuild 接线);
-                        # 流式 factory 每族各过一遍,重复命中由 log 端 set 去重吸收
+                        # 一遍分流后工厂只过一遍(#658 PR3c),重复命中由
+                        # log 端 set 去重吸收
                         if gate.blocks(parsed):
                             continue
-                        if streamed and net not in acc:
-                            yield net, [_ev(list_name)]   # 流式直吐,不落 acc
+                        # #658 PR3c:交出已解析的网络对象(本就在解析,别
+                        # 解析完又转回字符串);acc 以网络对象为键 —— dict
+                        # 迭代序 = 首次插入序、与键的哈希无关,插入序不变,
+                        # 产物不变(评审二-6:「同散列同序」说法不对,已改)。
+                        if streamed and parsed not in acc:
+                            yield parsed, [_ev(list_name)]   # 流式直吐,不落 acc
                         else:
                             # 同列表重复行 |= 幂等(internal dup=0 天花板不变)
-                            acc[net] = acc.get(net, 0) | bit
+                            acc[parsed] = acc.get(parsed, 0) | bit
             # ponytail: 两个已知天花板(均为保守方向,审计脚本可观测):
             # ① 流式文件内部重复行未设防(实测 5 文件 internal dup=0;非流
             #    式侧 |= 幂等,掩码不会重复置位);

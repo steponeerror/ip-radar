@@ -344,9 +344,10 @@ def test_rebuild_commit_is_one_pair_callback():
     """rebuild 提交尾一对值一次交出(#646)的源码级守卫:
 
     1. `rebuild_lmdb` 参数表里没有旧回调名(换句柄/标记两个旧可选回调,
-       名字下方用拼接构造:残留检查门 rg 0 命中),函数体里对 `on_commit`
-       的调用恰好 1 处(分两次交出即旧三步舞回潮);两个函数的回调参数都
-       必填、无默认值(改成可选即红);
+       名字下方用拼接构造:残留检查门 rg 0 命中),提交尾函数 `_commit_lane`
+       (#658 PR3c 从 rebuild_lmdb 提出,单族/双族共用)函数体里对
+       `on_commit` 的调用恰好 1 处(分两次交出即旧三步舞回潮);两个函数的
+       回调参数都必填、无默认值(改成可选即红);
     2. 四个产品文件不许出现 `setattr(<对象>, "_reader"/"_disjoint"/…, …)`
        字符串形式的属性写。四文件扫描盖 `_lmdb.py`/`_source_base.py`/
        `firehol.py`/`ipinfo_lite.py`,与上面只盖 SourceBase 的
@@ -357,7 +358,8 @@ def test_rebuild_commit_is_one_pair_callback():
     # 名字拼接构造:#646 残留检查门要求仓根 rg 旧名 0 命中(见 brief 门清单),
     # 守卫自身不得出现字面量
     old_setter_names = {"reader_" + "setter", "flag_" + "setter"}
-    src = inspect.getsource(_lmdb.rebuild_lmdb)
+    # 提交尾函数(#658 PR3c 从 rebuild_lmdb 提出):on_commit 恰一次
+    src = inspect.getsource(_lmdb._commit_lane)
     tree = ast.parse(src)
     fn = tree.body[0]
     argnames = {a.arg for a in fn.args.args} | {a.arg for a in fn.args.kwonlyargs}
@@ -368,12 +370,19 @@ def test_rebuild_commit_is_one_pair_callback():
         and node.func.id == "on_commit"
     ]
     assert len(on_commit_calls) == 1, len(on_commit_calls)
+    # rebuild_lmdb 本身不经手回调(提交尾已提出去);钉它不许再出现
+    # on_commit 调用(回归即 = 尾巴回潮)。
+    rl_src = inspect.getsource(_lmdb.rebuild_lmdb)
+    assert not any(isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+                   and node.func.id == "on_commit"
+                   for node in ast.walk(ast.parse(rl_src)))
     backend_root = Path(inspect.getfile(_lmdb)).parents[2]   # …/backend
     # 3. 「必填」这条——#646 真正堵的洞——要钉住:rebuild_lmdb 的三个
     #    positional 都没有默认值;rebuild_dual_family 的 on_commit4/6 是
     #    keyword-only 且无默认值(改成「可选、缺省跳过」上面两条都不会红)。
-    assert not fn.args.defaults, fn.args.defaults
-    assert [a.arg for a in fn.args.args][:3] == ["records", "base", "on_commit"]
+    rl_fn = ast.parse(rl_src).body[0]
+    assert not rl_fn.args.defaults, rl_fn.args.defaults
+    assert [a.arg for a in rl_fn.args.args][:3] == ["records", "base", "on_commit"]
     dfn = ast.parse(inspect.getsource(_lmdb.rebuild_dual_family)).body[0]
     kw = [a.arg for a in dfn.args.kwonlyargs]
     assert "on_commit4" in kw and "on_commit6" in kw, kw
