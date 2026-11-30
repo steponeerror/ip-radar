@@ -220,9 +220,11 @@ def _compare_epochs(dir_a: Path, dir_b: Path, base_name: str) -> None:
         fa = dir_a / (base_name + suffix)
         fb = dir_b / (base_name + suffix)
         assert fa.read_bytes() == fb.read_bytes(), suffix
-    # 无 .cmp 残留、无 staging 残留
-    assert not list(dir_a.glob(base_name + ".*.cmp"))
-    assert not list(dir_a.glob(base_name + ".*.new.*"))
+    # 无 .cmp 残留、无 staging 残留(评审返工建议 1:两侧目录都查,
+    # 原来只查 legacy 侧,batched 侧的 staging 残留没人看)
+    for d in (dir_a, dir_b):
+        assert not list(d.glob(base_name + ".*.cmp"))
+        assert not list(d.glob(base_name + ".*.new.*"))
 
 
 _CONTRACT_RECORDS = [
@@ -276,13 +278,15 @@ def test_batched_and_legacy_same_contract(tmp_path, caplog):
 
 def test_batched_append_fallback_keeps_unsorted_rows(tmp_path):
     """乱序输入(含同键重复)在声明有序时逐行退回普通写,两键都在、
-    回退计数落实例;MapFullError 不在此路(只接 KeyExistsError/False,
-    见 test_batched_mapfull_not_swallowed)。变异 M1(回退删掉)红。"""
+    回退计数落实例、重复键后者覆盖;MapFullError 不在此路(只接
+    KeyExistsError/False,见 test_batched_mapfull_not_swallowed)。变异
+    M1(回退删掉)红;第三行与第二行值不同(返工建议 2):钉住
+    「重复键后者覆盖」——丢了或没覆盖都会读到旧值而红。"""
     from ipdb._sources._lmdb import BatchedWriteMode, open_env_read, \
         rebuild_lmdb
     recs = [("10.2.0.0/24", {"v": 2}),      # 先大后小:追加被拒 → 退普通写
             ("10.1.0.0/24", {"v": 1}),
-            ("10.1.0.0/24", {"v": 1})]      # 同键重复:再退一次(覆盖)
+            ("10.1.0.0/24", {"v": 1, "x": 2})]   # 同键重复、异值:再退一次
     mode = BatchedWriteMode()
     envs = []
     n = rebuild_lmdb(recs, tmp_path / "t.lmdb",
@@ -293,14 +297,18 @@ def test_batched_append_fallback_keeps_unsorted_rows(tmp_path):
     assert mode.append_fallbacks == 2        # 10.1 首写 + 重复覆盖,各退一次
     env = open_env_read(tmp_path / "t.lmdb.1")
     try:
-        keys = []
+        keys = {}
         with env.begin() as txn:
             cur = txn.cursor()
             ok = cur.first()
             while ok:
-                keys.append(cur.key())
+                keys[cur.key()] = cur.value()
                 ok = cur.next()
         assert len(keys) == 2
+        # 重复键的终值 = 后者(评审亲核:append 同键异值返 False 不写,
+        # 退普通 put 后覆盖 —— 丢了或没覆盖都会读到 b'{"v":1}' 而红)
+        assert b'"x":2' in next(v for k, v in keys.items()
+                                if k.endswith(bytes([24])))
     finally:
         env.close()
 
@@ -332,27 +340,46 @@ def test_batched_mapfull_not_swallowed():
 
 
 def test_rebuild_lmdb_body_free_of_write_mode_details():
-    """AST 守卫(#658 PR3b):rebuild_lmdb 函数体内(文档串除外)不得
-    出现 writemap / append=True / compact —— 写法细节全在两个实现里,
-    接缝本身保持写法无关。"""
+    """AST 守卫(#658 PR3b;返工建议 3 扩四函数):rebuild_lmdb、
+    _dual_rebuild_one_pass、_commit_lane、_Lane.flush 四个函数体内(文档
+    串除外)不得出现 writemap / append=True / compact —— 写法细节全在
+    两个实现里,接缝与一遍分流保持写法无关(PR3c 把写库循环搬进
+    _Lane.flush、提交段搬进 _commit_lane 后,守卫跟着搬家的段落走)。"""
     import ipdb._sources._lmdb as _lmdb_mod
     src = Path(inspect.getfile(_lmdb_mod)).read_text()
     tree = ast.parse(src)
-    fn = next(n for n in ast.walk(tree)
-              if isinstance(n, ast.FunctionDef) and n.name == "rebuild_lmdb")
-    body = fn.body
-    if (body and isinstance(body[0], ast.Expr)
-            and isinstance(body[0].value, ast.Constant)):
-        body = body[1:]                      # 剥文档串
-    offences = []
-    for node in ast.walk(ast.Module(body=body, type_ignores=[])):
-        if isinstance(node, ast.keyword) and node.arg in (
-                "writemap", "append", "compact"):
-            offences.append(f"keyword {node.arg}= line {node.value.lineno}")
-        name = getattr(node, "id", None) or getattr(node, "attr", None)
-        if isinstance(name, str) and ("writemap" in name or "compact" in name):
-            offences.append(f"name {name} line {getattr(node, 'lineno', '?')}")
-    assert not offences, offences
+    wanted = {"rebuild_lmdb", "_dual_rebuild_one_pass", "_commit_lane"}
+    found: dict = {}
+
+    def _visit(node, cls):
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, ast.ClassDef):
+                _visit(child, child.name)
+            elif isinstance(child, ast.FunctionDef):
+                qual = f"{cls}.{child.name}" if cls else child.name
+                if qual in wanted or (cls == "_Lane" and child.name == "flush"):
+                    found[qual] = child
+                _visit(child, cls)
+            else:
+                _visit(child, cls)
+
+    _visit(tree, "")
+    missing = (wanted | {"_Lane.flush"}) - set(found)
+    assert not missing, f"守卫没找到目标函数(函数被改名/搬家时同步改本用例): {sorted(missing)}"
+    for qual, fn in found.items():
+        body = fn.body
+        if (body and isinstance(body[0], ast.Expr)
+                and isinstance(body[0].value, ast.Constant)):
+            body = body[1:]                  # 剥文档串
+        offences = []
+        for node in ast.walk(ast.Module(body=body, type_ignores=[])):
+            if isinstance(node, ast.keyword) and node.arg in (
+                    "writemap", "append", "compact"):
+                offences.append(f"{qual}: keyword {node.arg}= line {node.value.lineno}")
+            name = getattr(node, "id", None) or getattr(node, "attr", None)
+            if isinstance(name, str) and ("writemap" in name or "compact" in name):
+                offences.append(f"{qual}: name {name} line {getattr(node, 'lineno', '?')}")
+        assert not offences, offences
 
 
 def test_selection_switch_via_greensnow(tmp_path, caplog):
@@ -376,3 +403,33 @@ def test_selection_switch_via_greensnow(tmp_path, caplog):
     assert "append_fallback=" in caplog.text
     assert not list(tmp_path.glob("greensnow.txt.lmdb.*.cmp"))
     s._reader.close()
+
+
+def test_one_pass_dual_family_uses_batched_mode(tmp_path, caplog):
+    """一遍分流路径的写法接线(#658 PR3b 评审返工必改 3):两族都未收敛
+    时 rebuild_dual_family 走 _dual_rebuild_one_pass,那里吃同一份
+    write_mode / records_sorted(与单族路径同一个解析,不另写第二份);
+    显式传 BatchedWriteMode 时两个 lane 都走新写法:提交段心跳无 compact、
+    seal 日志 append_fallback= 在场、两侧目录无 .cmp。
+    变异 M7(解析改回恒 DEFAULT_WRITE_MODE)→ lane 换 Legacy → compact
+    段出现在场,本用例红。"""
+    import logging
+    from ipdb._sources._lmdb import BatchedWriteMode, rebuild_dual_family
+
+    recs = [("1.0.0.0/24", {"v": 1}),
+            ("1.0.1.0/24", {"v": 2}),
+            ("::1/128", {"v": 3})]
+    stages: list = []
+    caplog.clear()
+    with caplog.at_level(logging.INFO, logger="ipdb._sources._lmdb"):
+        n4, n6 = rebuild_dual_family(
+            recs, tmp_path / "t4.lmdb", tmp_path / "t6.lmdb",
+            on_commit4=lambda e, d: None, on_commit6=lambda e, d: None,
+            intern_payloads=False, stage=_stage_collector(stages),
+            write_mode=BatchedWriteMode(), records_sorted=True)
+    assert (n4, n6) == (2, 1)
+    assert "compact" not in stages           # 两个 lane 都 batched(M7 红)
+    assert "sync" in stages and "rename" in stages
+    assert "append_fallback=" in caplog.text  # 两条 seal 日志都在场
+    assert not list(tmp_path.glob("t4.lmdb.*.cmp"))
+    assert not list(tmp_path.glob("t6.lmdb.*.cmp"))
