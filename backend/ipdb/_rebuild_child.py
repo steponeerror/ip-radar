@@ -8,6 +8,9 @@ worker 线程执行,acc dicts + LMDB 写缓冲把堆高水位推上去后 glibc/
 协议(父进程 `ipdb._tasks.UpdateManager._rebuild_via_subprocess` 逐行解析,
 格式勿改):
     stdout  "PROG <received> <total>"   进度(时间节流 ≥0.15s 或终值)
+    stdout  "STAGE <name>"              提交段阶段心跳(#658:drop-pidx/
+                                        sync/compact/rename,任何一行都会
+                                        重置父进程停顿计时并落任务记录)
     stdout  "OK <count>"                成功,随后 exit 0
     stderr  人类可读诊断(traceback / 未知名),失败时父进程取尾部入 error
     rc      0 成功 | 1 rebuild 异常(traceback 已落 stderr)| 2 源名未找到
@@ -155,13 +158,22 @@ def _main(argv: list[str]) -> int:
         last_emit = now
         print(f"PROG {received} {total}", flush=True)
 
+    def _stage(name: str) -> None:
+        # 提交段阶段心跳(#658):sync/compact 拷贝天然无 PROG,停顿线
+        # 60 分钟一视同仁曾把静默提交段的 v6 腿整条杀掉。任何一行 stdout
+        # 都会重置父进程停顿计时,阶段名由父进程落任务记录 + 日志。
+        print(f"STAGE {name}", flush=True)
+
     try:
         # 预检而非 try/except TypeError 回退(同 _run_task:后者会吞 rebuild
         # 内部真实 TypeError)。
-        if "progress" in inspect.signature(src.rebuild).parameters:
-            count = src.rebuild(progress=_progress)
-        else:
-            count = src.rebuild()
+        params = inspect.signature(src.rebuild).parameters
+        kwargs = {}
+        if "progress" in params:
+            kwargs["progress"] = _progress
+        if "stage" in params:
+            kwargs["stage"] = _stage
+        count = src.rebuild(**kwargs) if kwargs else src.rebuild()
     except Exception:
         import traceback
         traceback.print_exc()
