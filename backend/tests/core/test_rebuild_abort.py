@@ -10,7 +10,9 @@ from pathlib import Path
 
 import pytest
 
-from ipdb._sources._lmdb import rebuild_lmdb, read_ptr, RebuildAborted, count_path
+from ipdb._sources._lmdb import (rebuild_lmdb, read_ptr, read_disjoint_flag,
+                                 env_dir, open_env_read, RebuildAborted,
+                                 count_path)
 
 
 @pytest.fixture(autouse=True)
@@ -42,12 +44,12 @@ def test_low_memory_aborts_and_keeps_old_epoch(monkeypatch, tmp_path):
     monkeypatch.setattr("ipdb._sources._lmdb.BATCH_SIZE", 10)
     base = tmp_path / "t.lmdb"
     _set_ratio(monkeypatch, 0.9)
-    rebuild_lmdb(_recs(12), base, lambda e: None)          # 先建成功 epoch=1
+    rebuild_lmdb(_recs(12), base, lambda e, d: None)          # 先建成功 epoch=1
     before_ptr, before_epochs = read_ptr(base), _epochs(base)
 
     _set_ratio(monkeypatch, 0.05)                          # 5% < 8%
     with pytest.raises(RebuildAborted):
-        rebuild_lmdb(_recs(50), base, lambda e: None)
+        rebuild_lmdb(_recs(50), base, lambda e, d: None)
 
     assert read_ptr(base) == before_ptr                    # ptr 不动 = 旧库原样
     assert _epochs(base) == before_epochs                  # 无新 epoch 目录
@@ -59,7 +61,7 @@ def test_healthy_ratio_never_aborts(monkeypatch, tmp_path):
     monkeypatch.setattr("ipdb._sources._lmdb.BATCH_SIZE", 10)
     base = tmp_path / "t.lmdb"
     _set_ratio(monkeypatch, 0.9)
-    n = rebuild_lmdb(_recs(25), base, lambda e: None)      # ≥2 次 flush
+    n = rebuild_lmdb(_recs(25), base, lambda e, d: None)      # ≥2 次 flush
     assert n == 25
     assert read_ptr(base) is not None
 
@@ -69,7 +71,7 @@ def test_boundary_ratio_exact_threshold_passes(monkeypatch, tmp_path):
     monkeypatch.setattr("ipdb._sources._lmdb.BATCH_SIZE", 10)
     base = tmp_path / "t.lmdb"
     _set_ratio(monkeypatch, 0.08)
-    assert rebuild_lmdb(_recs(25), base, lambda e: None) == 25
+    assert rebuild_lmdb(_recs(25), base, lambda e, d: None) == 25
 
 
 def test_mid_band_ratio_0p10_no_longer_aborts(monkeypatch, tmp_path):
@@ -79,7 +81,7 @@ def test_mid_band_ratio_0p10_no_longer_aborts(monkeypatch, tmp_path):
     monkeypatch.setattr("ipdb._sources._lmdb.BATCH_SIZE", 10)
     base = tmp_path / "t.lmdb"
     _set_ratio(monkeypatch, 0.10)
-    assert rebuild_lmdb(_recs(25), base, lambda e: None) == 25
+    assert rebuild_lmdb(_recs(25), base, lambda e, d: None) == 25
     assert read_ptr(base) is not None
 
 
@@ -88,12 +90,12 @@ def test_retry_after_abort_completes(monkeypatch, tmp_path):
     monkeypatch.setattr("ipdb._sources._lmdb.BATCH_SIZE", 10)
     base = tmp_path / "t.lmdb"
     _set_ratio(monkeypatch, 0.9)
-    rebuild_lmdb(_recs(12), base, lambda e: None)
+    rebuild_lmdb(_recs(12), base, lambda e, d: None)
     _set_ratio(monkeypatch, 0.05)
     with pytest.raises(RebuildAborted):
-        rebuild_lmdb(_recs(50), base, lambda e: None)
+        rebuild_lmdb(_recs(50), base, lambda e, d: None)
     _set_ratio(monkeypatch, 0.9)
-    assert rebuild_lmdb(_recs(50), base, lambda e: None) == 50
+    assert rebuild_lmdb(_recs(50), base, lambda e, d: None) == 50
     assert read_ptr(base) is not None
 
 
@@ -109,7 +111,7 @@ def test_sync_before_abort_recovers_and_completes(monkeypatch, tmp_path):
 
     monkeypatch.setattr("ipdb._sources._lmdb._avail_ratio", fake_ratio)
     base = tmp_path / "t.lmdb"
-    assert rebuild_lmdb(_recs(25), base, lambda e: None) == 25   # ≥2 次 flush 边界
+    assert rebuild_lmdb(_recs(25), base, lambda e, d: None) == 25   # ≥2 次 flush 边界
     assert read_ptr(base) is not None
 
 
@@ -119,11 +121,11 @@ def test_persistent_low_ratio_still_aborts_after_sync(monkeypatch, tmp_path):
     monkeypatch.setattr("ipdb._sources._lmdb.BATCH_SIZE", 10)
     base = tmp_path / "t.lmdb"
     _set_ratio(monkeypatch, 0.9)
-    rebuild_lmdb(_recs(12), base, lambda e: None)
+    rebuild_lmdb(_recs(12), base, lambda e, d: None)
     before_ptr, before_epochs = read_ptr(base), _epochs(base)
     _set_ratio(monkeypatch, 0.05)                          # 恒低:sync 也救不回
     with pytest.raises(RebuildAborted):
-        rebuild_lmdb(_recs(50), base, lambda e: None)
+        rebuild_lmdb(_recs(50), base, lambda e, d: None)
     assert read_ptr(base) == before_ptr
     assert _epochs(base) == before_epochs
     assert not list(base.parent.glob(f"{base.name}.*.new.*"))  # staging 已清
@@ -145,7 +147,7 @@ def test_stall_waits_for_window_and_completes(monkeypatch, tmp_path):
     sleeps: list[float] = []
     monkeypatch.setattr("time.sleep", lambda s: sleeps.append(s))
     base = tmp_path / "t.lmdb"
-    assert rebuild_lmdb(_recs(25), base, lambda e: None) == 25  # ≥2 次 flush 边界
+    assert rebuild_lmdb(_recs(25), base, lambda e, d: None) == 25  # ≥2 次 flush 边界
     assert read_ptr(base) is not None
     assert len(sleeps) >= 1                   # 确实在检查点等过,而非直接中止
 
@@ -159,13 +161,13 @@ def test_stall_budget_exhaustion_aborts(monkeypatch, tmp_path):
     monkeypatch.setattr("ipdb._sources._lmdb.BATCH_SIZE", 10)
     _set_ratio(monkeypatch, 0.9)
     base = tmp_path / "t.lmdb"
-    rebuild_lmdb(_recs(12), base, lambda e: None)          # 先建成功 epoch=1
+    rebuild_lmdb(_recs(12), base, lambda e, d: None)          # 先建成功 epoch=1
     before_ptr, before_epochs = read_ptr(base), _epochs(base)
     sleeps: list[float] = []
     monkeypatch.setattr("time.sleep", lambda s: sleeps.append(s))
     _set_ratio(monkeypatch, 0.05)                         # 恒低:等穿预算
     with pytest.raises(RebuildAborted, match="stall budget"):
-        rebuild_lmdb(_recs(50), base, lambda e: None)
+        rebuild_lmdb(_recs(50), base, lambda e, d: None)
     assert len(sleeps) >= 2                               # 多等了 ≥2 个 poll
     assert read_ptr(base) == before_ptr                   # ptr 不动 = 旧库原样
     assert _epochs(base) == before_epochs                 # 无新 epoch 目录
@@ -178,26 +180,37 @@ def test_zero_records_corrupt_count_sidecar_raises(monkeypatch, tmp_path):
     修复前:int() 失败静默回退 prev=0 → 空重建照常提交清空数据。"""
     _set_ratio(monkeypatch, 0.9)
     base = tmp_path / "t.lmdb"
-    rebuild_lmdb(_recs(3), base, lambda e: None)          # count sidecar 落盘
+    rebuild_lmdb(_recs(3), base, lambda e, d: None)       # count sidecar 落盘
     count_path(base).write_text("not-a-number")
     before_ptr, before_epochs = read_ptr(base), _epochs(base)
     with pytest.raises(RuntimeError, match="corrupted"):
-        rebuild_lmdb([], base, lambda e: None)            # 零记录 rebuild
+        rebuild_lmdb([], base, lambda e, d: None)            # 零记录 rebuild
     assert read_ptr(base) == before_ptr                   # ptr 不动 = 旧库原样
     assert _epochs(base) == before_epochs
     assert not list(base.parent.glob(f"{base.name}.*.new.*"))  # staging 已清
 
 
-def test_commit_order_flag_false_before_reader_swap(monkeypatch, tmp_path):
-    """提交序:flag_setter(False) → reader_setter → flag_setter(disjoint)。
-    False 只是慢不是错:换 reader 前先把 disjoint 快路径压保守,防上 epoch
-    的 True 残留值对可能嵌套的新库在窗口内走快路径静默漏报(2026-10-11)。"""
+@pytest.mark.parametrize("recs,expected", [
+    pytest.param(_recs(3), True, id="disjoint"),      # 不相交单批 → True
+    pytest.param([("10.0.0.0/8", {"verdict": "malicious", "reliability": 0.8}),
+                  ("10.1.0.0/16", {"verdict": "malicious", "reliability": 0.8})],
+                 False, id="nested"),
+])
+def test_commit_hands_over_one_pair_once(monkeypatch, tmp_path, recs, expected):
+    """提交尾只调一次 on_commit,交出 (新 env, 盘上真值) 一对值(#646)。
+
+    #646 前是三步(flag 先压 False → 换 reader → 放真值)且标记回调可漏
+    传;现在一对值一次交出,回调次数与取值都钉死在盘上 sidecar 真值
+    (structural 证据:并发窗口在 GIL 下不可观测,见 #630 M2a 实测)。"""
     _set_ratio(monkeypatch, 0.9)
     base = tmp_path / "t.lmdb"
-    calls: list[tuple[str, object]] = []
-    rebuild_lmdb(_recs(3), base,                          # 不相交单批 → True
-                 reader_setter=lambda e: calls.append(("reader", e)),
-                 flag_setter=lambda v: calls.append(("flag", v)))
-    assert [c[0] for c in calls] == ["flag", "reader", "flag"]
-    assert calls[0] == ("flag", False)
-    assert calls[2] == ("flag", True)
+    calls = []
+    rebuild_lmdb(recs, base, lambda e, d: calls.append((e, d)))
+    assert len(calls) == 1
+    env, d = calls[0]
+    epoch = read_ptr(base)
+    assert d is read_disjoint_flag(base, epoch) is expected
+    # 同路径同实例(_OPEN_ENVS 复用表);close 后复用表允许重开新 handle,
+    # 不影响本文件其它用例(各用例各自 tmp_path)。
+    assert env is open_env_read(env_dir(base, epoch))
+    env.close()

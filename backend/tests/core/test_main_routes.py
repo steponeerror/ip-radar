@@ -765,7 +765,7 @@ def test_get_lookup_classified_ip_details_is_list(tmp_path, monkeypatch):
         [("9.9.9.0/24", [{"classification_type": "blacklist",
                           "verdict": "malicious", "reliability": 0.5,
                           "tags": ["binarydefense"]}])],
-        tmp_path / "binarydefense_banlist.txt.lmdb", envs.append)
+        tmp_path / "binarydefense_banlist.txt.lmdb", lambda e, d: envs.append(e))
     envs[0].close()
     monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path))
     _registry.install_sources(_registry.discover_sources(tmp_path))

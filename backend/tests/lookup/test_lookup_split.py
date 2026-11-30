@@ -82,10 +82,10 @@ def split_env(tmp_path, monkeypatch):
     for name in SOURCES:
         if name in V4_RECORDS:
             rebuild_lmdb(V4_RECORDS[name], by_name[name]._lmdb_base,
-                         envs.append)
+                         lambda e, d: envs.append(e))
         if name in V6_RECORDS:
             rebuild_lmdb(V6_RECORDS[name], by_name[name]._lmdb6_base,
-                         envs.append, ip_version=6)
+                         lambda e, d: envs.append(e), ip_version=6)
     for e in envs:
         e.close()   # py-lmdb 同进程同路径禁双开,rebuild 句柄先关(conftest 同款)
     _registry.install_sources(insts)
