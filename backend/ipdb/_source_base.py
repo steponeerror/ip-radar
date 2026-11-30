@@ -152,8 +152,9 @@ class Source(SourceBase):
         # 载入期 infra 噪声排除(issue #183;harvest 车道,与
         # _sources/_base.py 的 IpListSource/CsvSource 车道平行):排除只挡
         # 投影,数据文件零改写;宁少算 = 仅 curated 单址精确指控,更大
-        # CIDR 不排。single_evidence 双遍 harvest 的重复 append 由
-        # log_exclusions 的 set 去重吸收。
+        # CIDR 不排。single_evidence 的重复 append 由 log_exclusions 的
+        # set 去重吸收(#658 PR3c 起工厂只调一次,「双遍 harvest」不再
+        # 存在,评审二-6 改口径)。
         # 过滤+记账收共享 #291(InfraNoiseGate,三车道同源)。
         gate = InfraNoiseGate(self.name, self.infra_noise_filter)
 
@@ -190,7 +191,8 @@ class Source(SourceBase):
         if self.single_evidence:
             # factory 零参 callable,每次调用返回新迭代器(rebuild_dual_family
             # 只调一次做一遍分流,#658 PR3c;严禁传裸生成器对象)。harvest
-            # 重复解析是既有模式(CPU 换内存,OOM 纪律见旧注释)。
+            # 型源的解析次数见 _harvest_checked(InfraNoiseGate 一遍 + lane
+            # 一遍,评审三-3 记一笔:将来让 gate 连解析结果一起交出可再省)。
             def factory():
                 for cidr, ev in _harvest_checked():
                     yield cidr, [self.normalize(ev).to_dict()]

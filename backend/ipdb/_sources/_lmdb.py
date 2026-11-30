@@ -984,21 +984,34 @@ def set_stage_sink(cb: "Callable[[str], None] | None",
 DEFAULT_WRITE_MODE = LegacyWriteMode()
 
 
-def _parse_record(cidr, ip_version: int):
-    """一条记录的 CIDR 解析(#658 PR3c:每条恰解析一次)。
+def _parse_any(cidr):
+    """一条记录的 CIDR 解析公共段(#658 PR3c 评审返工:两份解析合一份)。
 
-    字符串 → ip_network(strict=False);已是 IPv4/IPv6Network 直接用
-    (rebuild_lmdb 两种都收:字符串路径留给直调它的测试与 harvest 型源,
-    网络对象路径给本来就解析过的工厂 —— ipinfo_lite/firehol,#658)。
-    族不符(v4 腿遇 v6 网络)与字符串路径 net_cls 解析失败同判:静默
-    跳过(test_lmdb_codec.test_rebuild_lmdb_v4_rejects_v6_cidr_unchanged)。
+    字符串 → ip_network(strict=False);非字符串原样返回(族判由调用方
+    做)。解析失败 → None = 跳过该条(与改前 net_cls(cidr) 抛
+    AddressValueError 被吞同判)。records 契约是 str/网络对象:其余类型
+    在调用方的族判处 AttributeError 上抛(评审二-9 记一笔,不改行为)。
+    """
+    if isinstance(cidr, str):
+        try:
+            return ipaddress.ip_network(cidr, strict=False)
+        except (ipaddress.AddressValueError, ValueError):
+            return None
+    return cidr
+
+
+def _parse_record(cidr, ip_version: int):
+    """一条记录的 CIDR 解析(#658 PR3c:每条恰解析一次;_parse_any + 族判)。
+
+    字符串与已是 IPv4/IPv6Network 的都收(rebuild_lmdb 两种都收:字符串
+    路径留给直调它的测试与 harvest 型源,网络对象路径给本来就解析过的
+    工厂 —— ipinfo_lite/firehol,#658)。族不符(v4 腿遇 v6 网络)与
+    字符串路径解析失败同判:静默跳过
+    (test_lmdb_codec.test_rebuild_lmdb_v4_rejects_v6_cidr_unchanged)。
     返回 None = 跳过该条。
     """
-    if not isinstance(cidr, str):
-        return cidr if cidr.version == ip_version else None
-    try:
-        net = ipaddress.ip_network(cidr, strict=False)
-    except (ipaddress.AddressValueError, ValueError):
+    net = _parse_any(cidr)
+    if net is None:
         return None
     return net if net.version == ip_version else None
 
@@ -1074,7 +1087,10 @@ class _Lane:
         if e > self.max_end:
             self.max_end = e
         # #575 步 2:键尾带前缀长度字节,同起点异长各占一键;同键重复行
-        # (同起点同长)仍 LMDB put 后写覆盖,行为面不扩大。
+        # (同起点同长)仍 LMDB put 后写覆盖,行为面不扩大。同起点异长
+        # 的绊线已删(#575 步 2,grill Q5,2026-10-11):新键格式下不再
+        # 丢失,WARNING 会刷屏,scripts/audit_same_start.py 降级为信息性
+        # 盘点、退出码恒 0。
         self.batch.append((self.key_enc(s, net.prefixlen), e, payload))
         self.plens_seen.add(net.prefixlen)
         self.n += 1
@@ -1097,8 +1113,10 @@ class _Lane:
 
     def maybe_abort(self) -> None:
         """批边界低内存检查(调用方保证只在批满边界调)。#658 PR3c:哪个
-        lane 的批满了就在哪个 lane 的 flush 边界判,mode.sync 只同步本
-        lane 的 env;中止连兄弟 lane 一起 abort_all(旧 epoch/ptr 原样)。"""
+        lane 的批满了就在哪个 lane 的 flush 边界判;低内存分支先把两个
+        lane 的 staging 脏页都写回再复查(中止范围是两个 lane,写回也该
+        是两个,评审二-1 补);中止连兄弟 lane 一起 abort_all(旧
+        epoch/ptr 原样)。"""
         import time
         ratio = _avail_ratio()
         if ratio < REBUILD_ABORT_RATIO:
@@ -1111,6 +1129,8 @@ class _Lane:
                 "staging dirty pages before abort decision",
                 self.base.name, ratio * 100, REBUILD_ABORT_RATIO * 100, self.n)
             self.mode.sync(self.env)
+            for other in self.companions:   # 中止范围是两个 lane,写回也该是两个
+                other.mode.sync(other.env)   # (评审二-1:兄弟已 flush 未 sync 的脏页一并写回再判)
             ratio = _avail_ratio()
         if ratio < REBUILD_ABORT_RATIO:
             budget = _stall_budget_s()
@@ -1214,10 +1234,15 @@ def _zero_records_guard(lane, allow_empty: bool) -> None:
 
 
 def _commit_lane(lane, *, stage, covered, covered_setter, on_commit,
-                 raw_sig, raw, raw_files, t_build0) -> int:
+                 raw_sig, raw, raw_files, t_build0,
+                 build_end: "float | None" = None) -> int:
     """一个 lane 的提交尾(#658 PR3c 从 rebuild_lmdb 提出,单族/双族共用;
     顺序不变量照旧:drop-pidx → sync → compact/rename → raw 二取 →
     sidecars → ptr LAST → on_commit → covered_setter → prune)。
+
+    build_end = 构建循环结束点(评审二-2):一遍路径传,#670 行的
+    build_s 量到它为止,不再把兄弟 lane 的提交尾灌进去;单族路径不传,
+    build_s 回落到 t_commit0(= 改前行为)。
 
     二取失败只弃本 lane(抛前自删 target:ptr 从未指向它、on_commit 未调、
     同 base 重建被源锁串行,删它安全)——此时兄弟 lane 可能已提交
@@ -1246,7 +1271,11 @@ def _commit_lane(lane, *, stage, covered, covered_setter, on_commit,
     # #669 签名二取(兜底):任务书定的抛点窗口 = compact/rename 之后、
     # 写 sidecar 和换 .ptr 之前,取窗口内最早点(距 .ptr 换名只剩毫秒级
     # 的 sidecar 写入 + 换名,残留 TOCTOU 窗口最小)。中取是经济主查
-    # (调用方循环结束后),此处保留当兜底。
+    # (调用方循环结束后),此处保留当兜底。不同即弃提交:抛前先 rmtree
+    # 本次 target(ptr 从未指向它、on_commit 未调、同 base 重建被源锁
+    # 串行,删它安全)——弃提交不留纪元目录;不能指望下轮清:next_epoch
+    # 取现存最大纪元 + 1,下轮开头的 exists() rmtree 碰不到本轮编号
+    # (评审必改 1,改前注释搬家时丢过,返工补回)。
     changed, new_sig = _raw_sig_mismatch(raw_sig, raw, raw_files)
     if changed:
         shutil.rmtree(lane.target, ignore_errors=True)
@@ -1288,15 +1317,25 @@ def _commit_lane(lane, *, stage, covered, covered_setter, on_commit,
     finally:
         for s, _ in staged:
             Path(s).unlink(missing_ok=True)
-    # #670:每条腿提交完成落一行 info(ptr 已换 = 提交点)。计时口径
-    # (#670 返工,评审建议):build_s 含开头清孤儿暂存/目标目录、
-    # initial_map_size 读 .count、零记录守卫与等内存窗口的停顿;commit_s
-    # 含 drop-pidx/sync/detect_disjoint/compact/rename/写 sidecar 与换
-    # ptr——不是「压实用时」,别拿它当单段秒数。
+    # #670:每条腿提交完成落一行 info(ptr 已换 = 提交点)。源名只有
+    # lane.base.name(本函数不知源名),子进程车道里父进程转发时再加
+    # `rebuild child <源>` 前缀(见 _tasks._rebuild_via_subprocess),
+    # 进程内车道本行直达容器日志。纪元/键数/行数/两段秒数此后不再需要
+    # 翻 .ptr/.count 与 stage 行时间戳反推。行数字段 = 流式读到的行数 n,
+    # 键数 = 主库实际键数(重复行归并,与 .count sidecar 同源)——两者
+    # 可不等(tor_exits 实测 3328 行 vs 1431 键)。
+    # 计时口径(#670 返工,评审建议;评审二-2 补):build_s 到 build_end
+    # (一遍路径 = 构建循环结束点,两腿量同一段交错窗口、不可相加;
+    # 缺省 = t_commit0,单族路径 = 改前行为)为止,含开头清孤儿暂存/
+    # 目标目录、initial_map_size 读 .count、零记录守卫与等内存窗口的
+    # 停顿;commit_s 含 drop-pidx/sync/detect_disjoint/compact/rename/
+    # 写 sidecar(staged+fsync+换入)与换 ptr——不是「压实用时」,
+    # 别拿它当单段秒数。
     logger.info("rebuild %s v%d committed: epoch=%d keys=%d rows=%d "
                 "build_s=%.1f commit_s=%.1f",
                 lane.base.name, lane.ip_version, lane.epoch, n_keys, lane.n,
-                t_commit0 - t_build0, time.monotonic() - t_commit0)
+                (build_end if build_end is not None else t_commit0) - t_build0,
+                time.monotonic() - t_commit0)
     cleanup_legacy_mmdb(lane.base)          # 提交成功后:清 MMDB 时代孤儿
     new_env = open_env_read(lane.target)
     # 一对值一次交出(#646):ptr+sidecar 已提交 → race-free,不存在「新
@@ -1608,8 +1647,9 @@ def rebuild_dual_family(records, v4_base: Path, v6_base: Path, *,
     raw: 原始数据路径(族级增量,2026-10-14 收敛批)。给出时每族先判
     needs_convert(raw, 族 base):ptr ≥ raw mtime 且 .rev 版本戳匹配
     (ADR 0009;该族已收敛)→ 跳过 —— 不建新纪元不动 reader,返回计数取
-    现有 count sidecar。重试场景(v6 被 memory valve 中止)只重做未收敛族,
-    v4 不再每次全量重做;与 registry
+    现有 count sidecar。重试场景:单腿路径(一族已收敛)重试只做未收敛
+    族,v4 不再每次全量重做;两族同建的一遍路径构建段中止则两族都弃、
+    重试两族都重建(评审二-3 披露);与 registry
     _needs_rebuild_of 同谓词,触发车道与跳过判定恒一致。v6 ptr 缺失
     照建(needs_convert 对缺 ptr 恒 True,Q3 不变量不破)。
     intern_payloads/stage:原样透传(#658;字典化开关经此处下传,提交段
@@ -1735,13 +1775,9 @@ def _dual_rebuild_one_pass(records, v4_base: Path, v6_base: Path, *,
             progress(done, max(total, done) if total > 0 else 0)
 
     for cidr, evidence in records:
-        if isinstance(cidr, str):
-            try:
-                net = ipaddress.ip_network(cidr, strict=False)
-            except (ipaddress.AddressValueError, ValueError):
-                continue
-        else:
-            net = cidr
+        net = _parse_any(cidr)   # 解析每条恰一次(评审二-9:两份解析合一份)
+        if net is None:
+            continue
         lane = lane6 if net.version == 6 else lane4
         lane.add(net, orjson.dumps(evidence))   # 解析/序列化每条恰一次(M2 钉)
         # 哪个 lane 的批满了就在哪个 lane 的 flush 边界判停顿/提交。
@@ -1751,6 +1787,8 @@ def _dual_rebuild_one_pass(records, v4_base: Path, v6_base: Path, *,
             _prog()
     lane4.flush()
     lane6.flush()
+    t_built = time.monotonic()   # 构建循环结束点(评审二-2:两腿 build_s 用它,
+    # 不再把 v4 提交尾灌进 v6 的 build_s;单腿路径不传,行为不变)
     _zero_records_guard(lane4, allow_empty=False)      # v4 主族守卫恒严格
     # v6 空重建仅当 v4 主族健康(n4>0)允许提交 —— v4-only feed 的 v6
     # 幻影 count 随下次重建归零(Q3/T4,语义不变)。
@@ -1770,14 +1808,22 @@ def _dual_rebuild_one_pass(records, v4_base: Path, v6_base: Path, *,
             f"{raw_sig} -> {new_sig}")
     cov4 = lane4.cov if covered4 is Auto else covered4
     cov6 = lane6.cov if covered6 is Auto else covered6
-    n4 = _commit_lane(lane4, stage=stage, covered=cov4,
-                      covered_setter=covered_setter4, on_commit=on_commit4,
-                      raw_sig=raw_sig, raw=raw, raw_files=raw_files,
-                      t_build0=t_build0)
+    # v4 提交尾抛错(二取失败/seal 双失败/写旁表 ENOSPC 等)时 lane6 的
+    # env 还开着、.new.<pid> 暂存还在盘上——v4 未提交或已提交,v6 都不
+    # 提交,善后兄弟 lane(评审二-4;不动 lane4:它可能已 ptr 换名,
+    # 不碰 target)。
+    try:
+        n4 = _commit_lane(lane4, stage=stage, covered=cov4,
+                          covered_setter=covered_setter4, on_commit=on_commit4,
+                          raw_sig=raw_sig, raw=raw, raw_files=raw_files,
+                          t_build0=t_build0, build_end=t_built)
+    except BaseException:
+        lane6.mode.abort(lane6.env, lane6.staging)
+        raise
     n6 = _commit_lane(lane6, stage=stage, covered=cov6,
                       covered_setter=covered_setter6, on_commit=on_commit6,
                       raw_sig=raw_sig, raw=raw, raw_files=raw_files,
-                      t_build0=t_build0)
+                      t_build0=t_build0, build_end=t_built)
     return n4, n6
 
 

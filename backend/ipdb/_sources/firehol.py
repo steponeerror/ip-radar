@@ -152,7 +152,8 @@ class FireholBlocklistSource(IpListSource):
             # 964MB 机子进程车道(interp ~70MB + acc ~18MB)+ Task 1
             # stall 窗口后可过 8% 水线。
             bit_of = {name: 1 << i for i, name in enumerate(self._lists)}
-            acc: dict[str, int] = {}
+            # 键 = 已解析网络对象(#658 PR3c 起;改前是 str(net))
+            acc: dict[_ipa.IPv4Network | _ipa.IPv6Network, int] = {}
             ordered = ([n for n in self._lists if n not in _STREAMED]
                        + [n for n in self._lists if n in _STREAMED])
             # 名字 → 模板 (cls, verdict, extras);未列入 _LIST_SPEC 的
@@ -205,8 +206,9 @@ class FireholBlocklistSource(IpListSource):
                         if gate.blocks(parsed):
                             continue
                         # #658 PR3c:交出已解析的网络对象(本就在解析,别
-                        # 解析完又转回字符串);acc 以网络对象为键(与旧
-                        # str(net) 键同散列同序 —— 插入序不变,产物不变)。
+                        # 解析完又转回字符串);acc 以网络对象为键 —— dict
+                        # 迭代序 = 首次插入序、与键的哈希无关,插入序不变,
+                        # 产物不变(评审二-6:「同散列同序」说法不对,已改)。
                         if streamed and parsed not in acc:
                             yield parsed, [_ev(list_name)]   # 流式直吐,不落 acc
                         else:
