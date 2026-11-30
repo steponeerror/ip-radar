@@ -10,8 +10,8 @@ import 本模块,不再各抄一遍;#310 起五个 bespoke 预扫描源
 (git_rev=a5c9c1ba,PYTHONHASHSEED=0)。
 
 车道差异按票面裁决保留,勿在此「统一」:
-- commit 双形态:A 流式 factory(rebuild_dual_family 调用两次做族分区,
-  内存纪律判例)/ B 先物化 records 再 commit_dual_family —— 两个入口
+- commit 双形态:A 流式 factory(经 rebuild_dual_family 一遍分流,#658
+  PR3c 起工厂只调一次)/ B 先物化 records 再 commit_dual_family —— 两个入口
   语义不同(后者含 owner 六态回写),接线维持原样;
 - A 车道 covered=Auto 写库循环内统计(免预扫描,流式位点口径),不经
   本模块 covered_counts;B/C 预扫描后经 covered_counts 分流;
