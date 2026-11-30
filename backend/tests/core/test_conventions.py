@@ -10,6 +10,15 @@ _sources = sources()
 from ipdb._classification import CLASSIFICATION_TYPES
 
 
+def test_real_network_e2e_carries_network_marker():
+    """#693 守卫:健康轮端到端真探测全部源 URL,必须带 pytest network 标记,
+    否则 conftest 的缺省跳过钩子不生效、本地门又会随网络抖动而红。"""
+    src = (Path(__file__).resolve().parents[1] / "test_ops_rounds_e2e.py").read_text(
+        encoding="utf-8"
+    )
+    assert "pytest.mark.network" in src
+
+
 def test_every_typed_source_preserves_native_type():
     for s in _sources:
         ctype = getattr(s, "classification_type", None)
