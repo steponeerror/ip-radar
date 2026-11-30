@@ -84,6 +84,19 @@ def _rebuild_quiet_max_s() -> float | None:
     return val * 60.0
 
 
+def _dir_size_bytes(path: Path) -> int:
+    """目录字节总量(rglob 普通文件求和;staging 里就是 data.mdb/lock.mdb)。
+    #658 D 兕底专用:盘点失败已由调用方吞掉,不可反噬清扫。"""
+    total = 0
+    for p in path.rglob("*"):
+        try:
+            if p.is_file():
+                total += p.stat().st_size
+        except OSError:
+            pass
+    return total
+
+
 @dataclass
 class Task:
     id: str
@@ -103,6 +116,11 @@ class Task:
     # 阶段切换由 _run_task 在 _set_state 之前清零(事件不得携带上一相位计数)。
     received: int = 0
     total: int = 0
+    # 提交段阶段心跳(#658):子进程 `STAGE <name>` 行的最后一个阶段名
+    # (drop-pidx/sync/compact/rename)。停顿被杀时随暂存目录状态一起落
+    # 日志,「死在提交段哪一步」不再靠 .cmp 目录在不在反推;诊断面,
+    # 不入 to_dict(非前端契约)。
+    stage: Optional[str] = None
     token: CancelToken = field(default_factory=CancelToken)
     # rebuild-only 车道(2026-10-14 收敛批):scheduler needs_rebuild 触发、
     # raw 已最新时跳过 download 直进 loading。刻意不入 to_dict:前端照旧
@@ -154,6 +172,10 @@ class UpdateManager:
         # Per-task download-progress throttle state: task_id -> (last_ts, last_pct).
         # Reset whenever a task (re-)enters the downloading phase.
         self._prog: dict[str, tuple[float, int]] = {}
+        # PROG 落日志节流(#658 F3):task_id -> last info 时间戳。PROG
+        # 原先只进任务字段 + SSE,速率曲线事后无日志可回放(2026-11-29
+        # 事故复盘即缺此数据)。
+        self._prog_info_log: dict[str, float] = {}
 
         self._host_locks: dict[str, threading.Lock] = {}
         self._host_guard = threading.Lock()
@@ -758,6 +780,14 @@ class UpdateManager:
         task.received = received
         task.total = total
         now = time.time()
+        # F3(#658):PROG 只进任务字段 + SSE 不落容器日志,事后无法回放
+        # 速率曲线(2026-11-29 事故复盘即缺此数据)。每 60 秒至多一条 info:
+        # 源名、received/total、当前阶段(若有)。
+        if now - self._prog_info_log.get(task.id, 0.0) >= 60.0:
+            self._prog_info_log[task.id] = now
+            logger.info("rebuild %s: %d/%d%s", task.source_name, received,
+                        total,
+                        f" (stage {task.stage})" if task.stage else "")
         pct = int(received * 100 / total) if total > 0 else 0
         last_ts, last_pct = self._prog.get(task.id, (0.0, -1))
         finished = total > 0 and received >= total
@@ -779,6 +809,34 @@ class UpdateManager:
         drop = getattr(source, "drop_staging", None)
         if drop is None:
             return
+        # D 兕底(#658):删之前把每个暂存目录的完整路径、大小、有无 .cmp
+        # 目录、任务记录里最后一条 STAGE 落 warning——2026-11-29 事故「死在
+        # 提交段哪一步」只能靠 .cmp 目录在不在反推;此日志让下一次事故
+        # 直接有答案。best-effort:盘点失败不挡清扫本身。
+        try:
+            inv = []
+            for attr in ("_lmdb_base", "_lmdb6_base"):
+                b = getattr(source, attr, None)
+                if b is None or not b.parent.exists():
+                    continue
+                for child in sorted(b.parent.glob(b.name + ".*")):
+                    tail = child.name[len(b.name) + 1:]
+                    parts = tail.split(".")
+                    if not child.is_dir():
+                        continue
+                    if tail.endswith(".cmp") or (
+                            parts[-1].isdigit() and len(parts) >= 2
+                            and parts[-2] == "new"):
+                        cmp_sib = Path(str(child) + ".cmp")
+                        inv.append(f"{child} size={_dir_size_bytes(child)} "
+                                   f"cmp={'yes' if cmp_sib.exists() else 'no'}")
+            if inv or task.stage:
+                logger.warning(
+                    "rebuild %s: dropping staging dirs [%s]; last stage: %s",
+                    task.source_name, "; ".join(inv), task.stage or "none")
+        except Exception:
+            logger.warning("staging inventory failed for %s",
+                           task.source_name, exc_info=True)
         try:
             n = drop()
         except Exception:
@@ -797,8 +855,9 @@ class UpdateManager:
         见该模块头);数据目录经继承的 IP_RADAR_DATA_DIR 解析,与父进程
         一致。rc==0 后父进程 source.load() 把 reader/count 重同步到子进程
         提交的新 epoch(子进程不回写父进程对象状态);load 抛 → failed。
-        rc!=0 → failed(stderr 尾部 ~300 字入 error,足够定位 traceback 末段
-        又不把任务快照变日志倾倒场)。
+        rc!=0 → failed(stderr 保留异常链末段入 error:尾部 2000 字与
+        最后 40 行取先到者,#658 F2——原 300 字常只剩最后一行,调用栈
+        帧丢失;2026-11-29 第一次事故根因因此不可考)。
 
         取消:主循环 get 至多等 1 秒(#478:stdout 挪进读线程 + 队列),
         取消标记在子进程安静时也每秒被看一次;命中即 terminate + 30 秒
@@ -830,6 +889,7 @@ class UpdateManager:
         永久卡 loading、batch 永不完成。
         """
         stderr_buf: list[str] = []
+        task.stage = None          # 车道起点清上一轮阶段(#658;Task.stage 字段)
         try:
             proc = subprocess.Popen(
                 [sys.executable, "-m", "ipdb._rebuild_child",
@@ -914,6 +974,14 @@ class UpdateManager:
                         break               # stdout EOF:子进程退出中
                     last_output = time.monotonic()
                     parts = line.split()
+                    if len(parts) == 2 and parts[0] == "STAGE":
+                        # C(#658):提交段阶段心跳。停顿计时已被上方任意行
+                        # 重置;这里把阶段名落任务记录 + 容器日志("死在
+                        # sync 还是 compact"从事后反推变成当场可查)。与
+                        # PROG(len 3)和 OK(len 2 但首词不同)不冲突。
+                        task.stage = parts[1]
+                        logger.info("rebuild %s: stage %s",
+                                    task.source_name, parts[1])
                     if len(parts) == 3 and parts[0] == "PROG":
                         try:
                             r, t = int(parts[1]), int(parts[2])
@@ -1001,7 +1069,13 @@ class UpdateManager:
                 self._set_state(task, "failed", str(e), error_code="rebuild")
                 return False
             return True
-        tail = "".join(stderr_buf).strip()[-300:]
+        # F2(#658):原截尾 [-300:] 只留最后一行——Python traceback 调用栈
+        # 在前、异常在末尾,300 字常常只剩最后一行,2026-11-29 第一次事故
+        # 的根因帧因此丢失。保留异常链最后几帧:尾部 2000 字与最后 40 行
+        # 取先到者(哪个上限先触到用哪个,两者都不超时取更大面)。
+        text = "".join(stderr_buf).strip()
+        tail_40 = "\n".join(text.splitlines()[-40:])
+        tail = tail_40 if len(tail_40) <= 2000 else text[-2000:]
         logger.warning("rebuild subprocess failed for %s: %s",
                        task.source_name, tail)
         self._set_state(task, "failed", tail or f"rc={rc}",

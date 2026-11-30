@@ -1,4 +1,7 @@
 """Payload interning write path: dedup, ref layout, compact, guards."""
+import traceback
+
+import orjson
 import pytest
 lmdb = pytest.importorskip("lmdb")
 
@@ -21,6 +24,59 @@ def test_rebuild_interns_duplicate_payloads(tmp_path):
         assert txn.stat(db=pay)["entries"] == 2
         with pytest.raises(lmdb.NotFoundError):
             env.open_db(b"pidx", create=False)
+    env.close()
+
+def test_rebuild_inline_no_intern_dbs_and_count_exact(tmp_path):
+    """#658 不字典化形态(intern_payloads=False):pidx/payloads 两个命名库
+    一个都不存在(open_db 即留主库描述符键,entries/对拍都要为它特判);
+    主库值第二元素是内联证据(dict,非 int ref);.count 与主库键数精确
+    相等(无描述符键,entries 不再减 1)。"""
+    from ipdb._sources._lmdb import (rebuild_lmdb, lookup, ip_to_int,
+                                     count_path)
+    recs = [(f"10.{i}.0.0/24", [{"u": i}]) for i in range(1, 20)]
+    envs = []
+    n = rebuild_lmdb(recs, tmp_path / "i.lmdb", lambda e, d: envs.append(e),
+                     intern_payloads=False)
+    assert n == len(recs)
+    env = envs[0]
+    with pytest.raises(lmdb.NotFoundError):
+        env.open_db(b"payloads", create=False)
+    with pytest.raises(lmdb.NotFoundError):
+        env.open_db(b"pidx", create=False)
+    assert env.stat()["entries"] == len(recs)   # 无描述符键:entries 即键数
+    with env.begin() as txn:
+        for k, v in txn.cursor():
+            end, ev = orjson.loads(v)
+            assert isinstance(ev, list) and isinstance(ev[0], dict)
+            assert isinstance(end, int)
+    assert int(count_path(tmp_path / "i.lmdb").read_text()) == len(recs)
+    # 读侧对内联值零改动即可用:disjoint 回扫命中,证据原样返回
+    assert lookup(env, ip_to_int("10.5.0.1"), disjoint=True) == [{"u": 5}]
+    env.close()
+
+
+def test_rebuild_inline_v6_wide_endpoint_roundtrip(tmp_path):
+    """#658 不字典化 + v6 端点(>64-bit)往返:内联拼接的值与 encode_value
+    同构(端点字符串形式),_end_int 回扫快路径与 decode_value 读回正确。"""
+    import ipaddress
+    from ipdb._sources._lmdb import (rebuild_lmdb, lookup, ip_to_int6,
+                                     _end_int, decode_value)
+    ev = {"v": "inline6"}
+    envs = []
+    rebuild_lmdb([("2001:db8::/32", [ev])], tmp_path / "i.v6.lmdb",
+                 lambda e, d: envs.append(e), ip_version=6,
+                 intern_payloads=False)
+    env = envs[0]
+    want_end = int(ipaddress.IPv6Network("2001:db8::/32").broadcast_address)
+    assert want_end > 2**64            # 端点超 orjson 整数上限,须字符串形式
+    with env.begin() as txn:
+        cur = txn.cursor()
+        assert cur.first()
+        raw = cur.value()
+    assert _end_int(raw) == want_end          # 回扫快路径(字符串端点剥离引号)
+    assert decode_value(raw) == (want_end, [ev])
+    assert lookup(env, ip_to_int6("2001:db8::5"), disjoint=True,
+                  ip_version=6) == [ev]
     env.close()
 
 # (尺寸缩减不在合成数据上断言:writemap 预分配使小 env 文件尺寸失真,
@@ -99,6 +155,73 @@ def test_interned_descriptor_key_does_not_poison_scans(tmp_path):
     # 判定结果为真不相交
     assert read_disjoint_flag(base, read_ptr(base)) is True
 
+
+def test_compact_fallback_rename_failure_chains_both_exceptions(tmp_path):
+    """F1(#658):compact 段任一步失败、回退 rename 也失败时,最终异常的
+    格式化 traceback 里两个异常文本都必须可见(raise … from 显式成链;
+    原写法只有隐式 __context__,且日志层面原始异常被整个吞掉——2026-11-29
+    线上第一次重建 FileNotFoundError 根因因此不可考)。复现事故形状:
+    第一次 os.rename(cmp_dir, target) 抛(compact 段),回退
+    os.rename(staging, target) 前 staging 已被 rmtree → FileNotFoundError。
+    注:显式链断言(__cause__ is not None)是本用例对 M5 变异的真正刀口
+    ——隐式 __context__ 在旧写法下也会让两段文本出现在 traceback 里。"""
+    import os as _os
+    from ipdb._sources._lmdb import rebuild_lmdb
+    calls = {"n": 0}
+
+    def always_raise_rename(src, dst):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise OSError(2, "compact boom: cmp rename failed")
+        raise FileNotFoundError(2, "rename boom")
+
+    envs = []
+    import os
+    monkey = pytest.MonkeyPatch()
+    monkey.setattr(os, "rename", always_raise_rename)
+    try:
+        with pytest.raises(Exception) as ei:
+            rebuild_lmdb([("10.0.0.0/24", [{"a": 1}])],
+                         tmp_path / "f.lmdb", lambda e, d: envs.append(e))
+    finally:
+        monkey.undo()
+    assert calls["n"] == 2                        # compact 腿 + 回退腿都试过
+    tb = "".join(traceback.format_exception(
+        type(ei.value), ei.value, ei.value.__traceback__))
+    assert "compact boom" in tb and "rename boom" in tb
+    assert ei.value.__cause__ is not None        # 显式链(compact 段异常)
+    assert "compact boom" in str(ei.value.__cause__)
+    for e in envs:
+        e.close()
+
+
+def test_compact_fallback_success_logs_compact_error(tmp_path, caplog):
+    """F1(#658)回退成功腿:compact 段失败但回退 rename 成功时,warning
+    日志必须带 compact 异常全文(原写法静默吞掉,只少回收盘不伤正确性
+    不等于可以不留痕)。让只读重开失败(lmdb.open 的 readonly 调用)在
+    rmtree(staging) 之前抛,回退 rename 自然成功——事故当晚正是
+    「compact 段失败 → 回退 rename」的形状。"""
+    import logging
+    import lmdb
+    from ipdb._sources._lmdb import rebuild_lmdb
+    real_open = lmdb.open
+
+    def readonly_open_boom(path, *a, **k):
+        # 只炸 compact 段的只读重开(staging 目录名带 .new.);提交后的
+        # open_env_read(target) 是另一处 readonly open,不能误伤。
+        if k.get("readonly") and ".new." in str(path):
+            raise RuntimeError("compact boom: readonly reopen failed")
+        return real_open(path, *a, **k)
+
+    envs = []
+    with caplog.at_level(logging.WARNING, logger="ipdb._sources._lmdb"):
+        with pytest.MonkeyPatch().context() as m:
+            m.setattr(lmdb, "open", readonly_open_boom)
+            rebuild_lmdb([("10.0.0.0/24", [{"a": 1}])],
+                         tmp_path / "g.lmdb", lambda e, d: envs.append(e))
+    assert any("compact boom" in r.getMessage() for r in caplog.records)
+    for e in envs:
+        e.close()
 
 # ── #478 返工必须改 5:drop_staging 定点暂存清扫 ──
 

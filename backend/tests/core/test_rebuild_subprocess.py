@@ -450,3 +450,99 @@ def test_reader_crash_fails_fast(tmp_path, monkeypatch):
         for p in icpt.procs:
             if p.poll() is None:
                 p.kill()
+
+
+# ── #658:提交段阶段心跳(STAGE 行)+ stderr 保留异常链末段 ──
+
+
+def test_stage_line_recorded_and_not_counted_as_progress(tmp_path, monkeypatch):
+    """STAGE 行解析(#658):`STAGE sync` 不报错、不进 received/total,
+    但落任务记录(Task.stage);随后 OK 行照常收口 done。"""
+    monkeypatch.setenv("IP_RADAR_REBUILD_SUBPROCESS", "1")
+    monkeypatch.delenv("IP_RADAR_REBUILD_QUIET_MAX_MIN", raising=False)
+    icpt = _PopenIntercept([
+        sys.executable, "-c",
+        "print('STAGE sync', flush=True)\n"
+        "print('STAGE compact', flush=True)\n"
+        "print('OK 0', flush=True)\n"])
+    monkeypatch.setattr(subprocess, "Popen", icpt)
+
+    class _LoadOk(_QuietSrc):
+        load_calls = 0
+
+        def load(self):
+            _LoadOk.load_calls += 1
+            return 0
+
+    raw = tmp_path / "quiet_src.raw"
+    raw.write_text("x")
+    mgr = _make_manager({"quiet_src": _LoadOk(raw)})
+    task = mgr.enqueue_one_detached("quiet_src", rebuild_only=True)
+    assert _wait_terminal(mgr, task) == "done"
+    assert task.stage == "compact"               # 最后一条 STAGE 落任务记录
+    assert task.received == 0 and task.total == 0  # STAGE 不计进度
+    assert _LoadOk.load_calls == 1
+
+
+def test_stderr_tail_keeps_last_frames_not_300_chars(tmp_path, monkeypatch):
+    """F2(#658):失败终态的 error 保留异常链最后几帧——合成 60 行
+    traceback 形状的 stderr,断言 error 含多行 `File "…", line N`;
+    旧写法 [-300:] 只剩最后一行,变异时本用例红。"""
+    monkeypatch.setenv("IP_RADAR_REBUILD_SUBPROCESS", "1")
+    monkeypatch.delenv("IP_RADAR_REBUILD_QUIET_MAX_MIN", raising=False)
+    frame_lines = "".join(
+        f'  File "/app/lib/mod{i}.py", line {100 + i}, in fn{i}\n'
+        f"    call{i}()\n" for i in range(60))
+    child_code = (
+        "import sys\n"
+        f"sys.stderr.write({frame_lines + 'ValueError: boom at the end'!r})\n"
+        "sys.exit(1)\n")
+    icpt = _PopenIntercept([sys.executable, "-c", child_code])
+    monkeypatch.setattr(subprocess, "Popen", icpt)
+    raw = tmp_path / "quiet_src.raw"
+    raw.write_text("x")
+    mgr = _make_manager({"quiet_src": _QuietSrc(raw)})
+    task = mgr.enqueue_one_detached("quiet_src", rebuild_only=True)
+    try:
+        assert _wait_terminal(mgr, task, timeout=15) == "failed"
+        assert task.error_code == "rebuild"
+        file_lines = [ln for ln in (task.error or "").splitlines()
+                      if ln.strip().startswith('File "')]
+        assert len(file_lines) >= 2, f"异常链帧丢失: {task.error!r}"
+        assert "boom at the end" in task.error
+    finally:
+        for p in icpt.procs:
+            if p.poll() is None:
+                p.kill()
+
+
+def test_stage_heartbeat_keeps_quiet_line_at_bay(tmp_path, monkeypatch):
+    """心跳不停顿线(#658 C 的行为面):quiet_max_s 压到 1 秒,子进程只
+    每 0.3 秒打一行 STAGE(无 PROG)——2.5 秒后任务仍在 loading,不被
+    停顿线杀;取消后正常收口 cancelled。停顿计时对任何输出行重置。"""
+    monkeypatch.setenv("IP_RADAR_REBUILD_SUBPROCESS", "1")
+    monkeypatch.setenv("IP_RADAR_REBUILD_QUIET_MAX_MIN", "0.0166")   # ≈1s
+    icpt = _PopenIntercept([
+        sys.executable, "-c",
+        "import time\n"
+        "for i in range(10):\n"
+        "    print(f'STAGE tick{i}', flush=True)\n"
+        "    time.sleep(0.3)\n"
+        "time.sleep(600)\n"])
+    monkeypatch.setattr(subprocess, "Popen", icpt)
+    raw = tmp_path / "quiet_src.raw"
+    raw.write_text("x")
+    mgr = _make_manager({"quiet_src": _QuietSrc(raw)})
+    task = mgr.enqueue_one_detached("quiet_src", rebuild_only=True)
+    try:
+        assert _wait_loading(mgr, task)
+        time.sleep(2.5)                  # 阈值 1s 的 2.5 倍,期间 8 行 STAGE
+        assert mgr.task_state(task.id) == "loading", \
+            f"只打 STAGE 行的子进程被停顿线杀了: state={mgr.task_state(task.id)}"
+        assert (task.stage or "").startswith("tick")   # 最后一条 STAGE 已落记录
+    finally:
+        mgr.cancel(task.id)
+        _wait_terminal(mgr, task, timeout=10)
+        for p in icpt.procs:
+            if p.poll() is None:
+                p.kill()
