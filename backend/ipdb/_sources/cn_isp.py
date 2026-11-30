@@ -105,7 +105,7 @@ class ChineseISPSource(Source):
 
     def rebuild(self, progress=None) -> int:
         import ipaddress as _ipa
-        from ._lmdb import rebuild_dual_family, commit_dual_family
+        from ._lmdb import commit_dual_family
         from ._rebuild_tail import covered_counts
 
         best: dict[str, dict] = {}

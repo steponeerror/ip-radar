@@ -18,7 +18,6 @@ mmap query, health (file-mtime staleness), HTTP get with retries + auth
 header + atomic tmp→rename write,__init__ 状态槽与 v6 双族 sidecar。
 """
 import logging
-import time
 from pathlib import Path
 from typing import Iterator
 
@@ -133,7 +132,7 @@ class Source(SourceBase):
         env 时,显式 close 是文档化的段错误路径;而 rebuild 失败时 finally
         里 close 掉的其实是现役 reader(自残)。旧 epoch 目录的磁盘清理由
         rebuild_lmdb 的 prune rmtree 负责(Linux 上 fd 未关亦可删)。"""
-        from ._sources._lmdb import Auto, rebuild_dual_family
+        from ._sources._lmdb import Auto, commit_dual_family
         from ._logodds import parse_ts
         if not self._path.exists():
             return 0
@@ -199,23 +198,16 @@ class Source(SourceBase):
                 if d not in bucket:
                     bucket.append(d)
             factory = lambda: iter(acc.items())   # 已物化;统一 callable 形态
-        # 覆盖数不再预扫描(省两次全量 harvest):covered=Auto 在写库循环内
-        # 统计实际入库记录,ptr 提交后经 setter 落内存。
+        # 覆盖数不再预扫描(省两次全量 harvest):cov=Auto 在写库循环内
+        # 统计实际入库记录,ptr 提交后经 setter 落内存(#656 起经
+        # commit_dual_family 接线,六态回写收口一处)。
         # 流式 factory 无 __len__:total 用上一轮计数估计(刷新场景极准);
         # 首次重建无历史 → 0,UI --% 不变。
-        n4, n6 = rebuild_dual_family(
-            factory, self._lmdb_base, self._lmdb6_base,
-            on_commit4=self._set_reader4, on_commit6=self._set_reader6,
-            covered4=Auto, covered6=Auto,
-            covered_setter4=lambda v: setattr(self, "_covered_ips", v),
-            covered_setter6=lambda v: setattr(self, "_covered_v6_nets", v),
+        n4 = commit_dual_family(
+            self, factory, cov4=Auto, cov6=Auto,
             progress=progress,
             total_est=self._count + self._count6,
-            intern_payloads=self.intern_payloads,   # #667:底座属性,缺省 True 行为不变
-            raw=self._path)   # 族级增量:已收敛族跳过,重试只做未收敛族
-        self._count = n4
-        self._count6 = n6
-        self._loaded_at = time.time()
+            intern_payloads=self.intern_payloads)   # #667:底座属性,缺省 True 行为不变
         gate.flush()
         if bad_ts_both:
             logger.warning(
