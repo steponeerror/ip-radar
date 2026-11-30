@@ -444,8 +444,9 @@ class IpListSource(SourceBase):
         顶掉旧文件的好证据一并删光). Empty/no-entries RuntimeError
         signals are preserved.
 
-        #497 第二张:传输步(download_file)包 ``with_retries``(29 个源共
-        用;判据/次数 3/退避 2s/4s/取消语义全用共享件,不另写)——原先
+        #497 第二张:传输步(download_file)包 ``with_retries``(全部
+        IpListSource 子类共用;判据/次数 3/退避 2s/4s/取消语义全用共
+        享件,不另写)——原先
         网络类失败一次即抛,整个任务进失败退避。空体/零条目两个
         RuntimeError 在重试层之外,不重试(内容判断不是传输失败)。
         """
