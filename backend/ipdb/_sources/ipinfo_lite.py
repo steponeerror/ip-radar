@@ -105,7 +105,7 @@ class IPinfoLiteSource(SourceBase):
         (#667);理由与数字见类属性 intern_payloads 的注释(#658)。"""
         import ipaddress as _ipa
         import csv as _csv
-        from ._lmdb import rebuild_dual_family, Auto
+        from ._lmdb import Auto, commit_dual_family
         if not self._path.exists():
             return 0
 
@@ -153,23 +153,16 @@ class IPinfoLiteSource(SourceBase):
                     yield network, val
 
         # 流式双族(3.4M 行 OOM 纪律):_records 为生成器函数,每次调用
-        # 返回新迭代器,partition 不物化。覆盖数经 Auto 循环内统计。
-        n4, n6 = rebuild_dual_family(
-            _records, self._lmdb_base, self._lmdb6_base,
-            on_commit4=self._set_reader4, on_commit6=self._set_reader6,
-            covered4=Auto, covered6=Auto,
-            covered_setter4=lambda v: setattr(self, "_covered_ips", v),
-            covered_setter6=lambda v: setattr(self, "_covered_v6_nets", v),
+        # 返回新迭代器,partition 不物化。覆盖数经 cov=Auto 循环内统计;
+        # 六态回写收口 commit_dual_family(#656)。
+        # #658:关字典化(理由见本方法 docstring);stage 透传提交段
+        # 阶段心跳。缺省 True 不变,其它源不经过这里。
+        return commit_dual_family(
+            self, _records, cov4=Auto, cov6=Auto,
             progress=progress,
-            # #658:关字典化(理由见本方法 docstring);stage 透传提交段
-            # 阶段心跳。缺省 True 不变,其它源不经过这里。
+            total_est=self._count + self._count6,
             intern_payloads=self.intern_payloads,   # #667:类属性(首例 #658,rebuild 不再写死)
-            stage=stage,
-            raw=self._path)   # 族级增量:已收敛族跳过,重试只做未收敛族
-        self._count = n4
-        self._count6 = n6
-        self._loaded_at = time.time()
-        return n4
+            stage=stage)
 
     @staticmethod
     def _shape(node: dict) -> dict:
