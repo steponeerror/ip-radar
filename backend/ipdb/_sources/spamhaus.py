@@ -51,11 +51,14 @@ class SpamhausSource(IpListSource):
         """重建 LMDB。覆写基类：保留 `;` 后的 SBL 案件编号 → extra.sbl_id
         （基类直接截断丢弃）。"""
         import ipaddress as _ipa
-        from ._lmdb import commit_dual_family
+        from ._lmdb import commit_dual_family, raw_signature
         from ._rebuild_tail import InfraNoiseGate, covered_counts
         from .._evidence import Evidence
         if not self._path.exists():
             return 0
+        # #684:先整读进 records 再提交(#675 同款读窗口缺口),读循环
+        # 之前预取签名经 raw_sig0 传下去。
+        raw_sig0 = raw_signature(self._path, self._data_files)
         # 载入期基础设施过滤(语义与接线要求见 _rebuild_tail.InfraNoiseGate docstring;#567 覆写 rebuild 接线,今天显式 False,行为不变)。
         gate = InfraNoiseGate(self.name, self.infra_noise_filter)
         records = []
@@ -93,4 +96,5 @@ class SpamhausSource(IpListSource):
         cov4, cov6 = covered_counts(covered)
         gate.flush()   # 排除留痕(#183;B/C 车道同位:提交前)
         return commit_dual_family(
-            self, records, cov4=cov4, cov6=cov6, progress=progress)
+            self, records, cov4=cov4, cov6=cov6, progress=progress,
+            raw_sig0=raw_sig0)   # #684:读前预取签名透传
