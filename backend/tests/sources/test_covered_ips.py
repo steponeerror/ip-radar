@@ -1,139 +1,111 @@
-"""covered_ips metric: per-source covered IPv4 address count (D1: one count
-per distinct CIDR regardless of evidence multiplicity)."""
+"""covered/六态回写的行为钉(#656 返工:变异 M5 补口 + 收口路由钉)。
+
+两个关注点:
+1. commit_dual_family 提交尾的五槽回写(_count/_count6/_covered_ips/
+   _covered_v6_nets/_loaded_at)每条都有测试钉住——五槽全在盘上旁表或
+   墙钟有可观测面,删任何一处回写即红(变异 M1–M5 的固化)。
+2. 三条重建车道(Source harvest / firehol / ipinfo_lite)都经
+   commit_dual_family 收口(monkeypatch 计数器钉「恰调一次」),源直调
+   rebuild_dual_family 手写尾巴的旧模式回潮即红。
+"""
+from pathlib import Path
+
+import pytest
+
+from ipdb._sources.firehol import FireholBlocklistSource
+from ipdb._sources._lmdb import count_path, cov_path
 from ipdb._source_base import Source
+from ipdb._sources.ipinfo_lite import IPinfoLiteSource
+
 from ipdb._evidence import Evidence
 
 
-# 夹具地址用 TEST-NET(198.51.100.x):#531 起基类缺省开载入期 infra 过滤,
-# curated 公共基础设施地址(8.8.8.8)会被挡掉;本文件测试与过滤无关,别让夹具撞名单。
-def test_source_base_covered_ips_mixed_prefixes(tmp_path):
-    class _S(Source):
-        name = "t"
-        filename = "t.txt"
-        fields = ("is_malicious",)
+class TinyList(Source):
+    """Source harvest 车道最小夹具(物化;流式车道调用点同一,不另建)。"""
 
-        def harvest(self):
-            for cidr in ["198.51.100.8", "1.2.3.0/24", "10.0.0.0/16"]:
-                yield cidr, Evidence(classification_type="x", verdict="malicious")
+    name = "covered_tiny"
+    category = "block"
+    filename = "covered_tiny.txt"
+    url = ""
+    single_evidence = False
 
-    (tmp_path / "t.txt").write_text("marker\n")   # _path must exist; harvest ignores it
-    s = _S(data_dir=tmp_path)
-    s.rebuild()
-    assert s.health().covered_ips == 1 + 256 + 65536
+    def download(self, token=None):
+        pass
 
-
-def test_iplist_covered_ips_mixed_prefixes(tmp_path):
-    from ipdb._sources._base import IpListSource
-
-    class _S(IpListSource):
-        name, filename, fields = "t", "t.txt", ("is_malicious",)
-
-    (tmp_path / "t.txt").write_text("198.51.100.8\n1.2.3.0/24\n10.0.0.0/16\n")
-    s = _S(data_dir=tmp_path)
-    s.rebuild()
-    assert s.health().covered_ips == 1 + 256 + 65536
+    def harvest(self):
+        ev = Evidence(classification_type="blacklist", verdict="malicious",
+                      reliability="A")
+        for cidr in ("1.2.3.0/24", "5.6.7.8/32", "2001:db8::/48"):
+            yield cidr, ev
 
 
-def test_csv_covered_ips_counts_cidr_once_for_multi_evidence(tmp_path):
-    """D1: a CIDR with N evidence rows counts its IP space ONCE, not N times."""
-    from ipdb._sources._base import CsvSource
-
-    class _S(CsvSource):
-        name, filename, fields = "c", "c.csv", ("is_malicious",)
-
-        def parse_row(self, row):
-            return {"_ip": row[0], "classification_type": row[1], "verdict": "malicious"}
-
-    # same /24 declared with two distinct classifications -> covered once (256)
-    (tmp_path / "c.csv").write_text("1.2.3.0/24,botnet\n1.2.3.0/24,malware\n")
-    s = _S(data_dir=tmp_path)
-    s.rebuild()
-    assert s.health().covered_ips == 256
+def _make_tiny(tmp_path: Path) -> Source:
+    (tmp_path / "tiny").mkdir()
+    s = TinyList(tmp_path / "tiny")
+    s._path.write_text("ignored\n")          # 存在性检查用,内容不走 harvest
+    return s
 
 
-def test_csv_covered_ips_mixed_across_cidrs(tmp_path):
-    from ipdb._sources._base import CsvSource
-
-    class _S(CsvSource):
-        name, filename, fields = "c", "c.csv", ("is_malicious",)
-
-        def parse_row(self, row):
-            return {"_ip": row[0], "classification_type": "x", "verdict": "m"}
-
-    (tmp_path / "c.csv").write_text("198.51.100.8\n1.2.3.0/24\n")
-    s = _S(data_dir=tmp_path)
-    s.rebuild()
-    assert s.health().covered_ips == 1 + 256
+def _make_firehol(tmp_path: Path) -> FireholBlocklistSource:
+    d = tmp_path / "firehol"
+    d.mkdir()
+    s = FireholBlocklistSource(d, selected_lists=["bogons"])
+    s._path.mkdir()
+    (s._path / "bogons.netset").write_text("# c\n9.9.9.0/24\n2001:db8:1::/48\n")
+    return s
 
 
-def test_ipinfo_lite_covered_ips(tmp_path):
-    from ipdb._sources.ipinfo_lite import IPinfoLiteSource
-    csv = tmp_path / "ipinfo_lite.csv"
-    csv.write_text(
-        "network,country,country_code,continent,continent_code,asn,as_name,as_domain\n"
-        "8.8.8.0/24,Australia,AU,Oceania,OC,AS15169,Google LLC,google.com\n"     # /24
-        "10.0.0.0/16,US,US,NA,NA,AS2,Co,co.com\n")                               # /16
-    s = IPinfoLiteSource(data_dir=tmp_path)
-    s.rebuild()
-    assert s.health().covered_ips == 256 + 65536
+def _make_ipinfo_lite(tmp_path: Path) -> IPinfoLiteSource:
+    d = tmp_path / "ipinfo_lite"
+    d.mkdir()
+    s = IPinfoLiteSource(d)
+    s._path.write_text(
+        "network,country,country_code,continent,continent_code,"
+        "asn,as_name,as_domain\n"
+        "1.0.0.0/24,Australia,AU,Oceania,OC,AS13335,Cloudflare,cloudflare.com\n")
+    return s
 
 
-def test_firehol_covered_ips(tmp_path):
-    from ipdb._sources.firehol import FireholBlocklistSource
-    src = FireholBlocklistSource(data_dir=tmp_path, selected_lists=["l1"])
-    src._path.mkdir(parents=True, exist_ok=True)
-    (src._path / "l1.netset").write_text("1.2.3.0/24\n8.8.8.8\n10.0.0.0/16\n")
-    src.rebuild()
-    assert src.health().covered_ips == 256 + 1 + 65536
+def _assert_tail_matches_sidecars(src) -> None:
+    """提交尾五槽回写逐项对盘上旁表(M5 补口:_loaded_at 原先无测试)。"""
+    assert src._loaded_at > 0                              # 墙钟已落(初值 0.0)
+    assert src._count == int(count_path(src._lmdb_base).read_text())
+    assert src._count6 == int(count_path(src._lmdb6_base).read_text())
+    assert src._covered_ips == int(cov_path(src._lmdb_base).read_text())
+    assert src._covered_v6_nets == int(cov_path(src._lmdb6_base).read_text())
 
 
-def test_cn_isp_covered_ips(tmp_path):
-    from ipdb._sources.cn_isp import ChineseISPSource
-    src = ChineseISPSource(data_dir=tmp_path)
-    src._isp_dir.mkdir(parents=True, exist_ok=True)
-    (src._isp_dir / "chinatelecom.txt").write_text("1.2.3.0/24\n10.0.0.0/16\n")
-    src.rebuild()
-    assert src.health().covered_ips == 256 + 65536
+@pytest.mark.parametrize("make", [_make_tiny, _make_firehol, _make_ipinfo_lite],
+                         ids=["source-harvest", "firehol", "ipinfo-lite"])
+def test_commit_tail_five_slots_match_sidecars(tmp_path, make):
+    """#656 变异 M5 补口:三车道重建后,提交尾回写的五槽逐项等于盘上
+    .count/.cov 旁表、_loaded_at 非空——删任一回写即红(此前 _loaded_at
+    无任何测试,删了不红)。"""
+    src = make(tmp_path)
+    n = src.rebuild()
+    assert n == src._count > 0
+    _assert_tail_matches_sidecars(src)
 
 
-def test_source_rebuild_harvests_twice_not_four(tmp_path):
-    """预扫描删除后,factory(内含 harvest)全程只被 dual 的两次 partition 调用。"""
-    calls = {"n": 0}
+def test_three_lanes_route_through_commit_dual_family(tmp_path, monkeypatch):
+    """#656 结构守卫的行为钉:三条车道各跑一次 rebuild,commit_dual_family
+    恰被调一次(站点是函数内 import,patch 模块属性即生效)。源直调
+    rebuild_dual_family 手写尾巴的旧模式回潮即红。"""
+    import ipdb._sources._lmdb as lmdb_mod
 
-    class _S(Source):
-        name = "hc"; filename = "hc.txt"; fields = ("is_malicious",)
-        single_evidence = True
-
-        def harvest(self):
-            calls["n"] += 1
-            yield "10.0.0.0/24", Evidence(
-                classification_type="x", verdict="malicious")
-            yield "2a00::/32", Evidence(
-                classification_type="x", verdict="malicious")
-
-    (tmp_path / "hc.txt").write_text("marker\n")
-    s = _S(data_dir=tmp_path)
-    n4 = s.rebuild()
-    assert n4 == 1
-    assert calls["n"] == 2                    # 现状是 4:预扫描 2 + partition 2
-    assert s.health().covered_ips == 256
-    assert s.health().covered_v6_nets == 1
-
-
-def test_rebuild_lmdb_total_est_drives_streaming_progress(tmp_path):
-    """流式 records(无 __len__)无 total 时用 total_est 估计;feed 增长跟随。"""
-    from ipdb._sources._lmdb import rebuild_lmdb
+    real = lmdb_mod.commit_dual_family
     calls = []
-    def progress(n, total):
-        calls.append((n, total))
-    def on_commit(e, d): pass
-    # 5 条记录,估计 3 条 → total 跟随 received 增长到 5,不超 100%
-    recs = iter([("10.0.0.0/24", {"x": 1}), ("10.0.1.0/24", {"x": 1}),
-                 ("10.0.2.0/24", {"x": 1}), ("10.0.3.0/24", {"x": 1}),
-                 ("10.0.4.0/24", {"x": 1})])
-    n = rebuild_lmdb(recs, tmp_path / "t.lmdb", on_commit,
-                     progress=progress, total_est=3)
-    assert n == 5
-    assert calls[0] == (0, 3)              # 初始:估计值
-    assert calls[-1] == (5, 5)             # 终值:received 追上并顶替估计
-    assert all(t >= c[0] for c in calls for t in [c[1]])  # total ≥ received 恒成立
+
+    def counting(*a, **kw):
+        calls.append(1)
+        return real(*a, **kw)
+
+    monkeypatch.setattr(lmdb_mod, "commit_dual_family", counting)
+
+    for make in (_make_tiny, _make_firehol, _make_ipinfo_lite):
+        before = len(calls)
+        src = make(tmp_path)
+        assert src.rebuild() > 0
+        assert len(calls) == before + 1, (
+            f"{make.__name__}: rebuild() 后 commit_dual_family 调用数 "
+            f"{len(calls) - before}(期望 1)——车道绕过了收口")

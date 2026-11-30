@@ -51,7 +51,7 @@ class SpamhausSource(IpListSource):
         """重建 LMDB。覆写基类：保留 `;` 后的 SBL 案件编号 → extra.sbl_id
         （基类直接截断丢弃）。"""
         import ipaddress as _ipa
-        from ._lmdb import rebuild_dual_family, commit_dual_family
+        from ._lmdb import commit_dual_family
         from ._rebuild_tail import InfraNoiseGate, covered_counts
         from .._evidence import Evidence
         if not self._path.exists():

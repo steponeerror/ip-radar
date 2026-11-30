@@ -12,7 +12,6 @@ firehol_webserver 已退订(2026-10-19 矩阵案一裁决:8.8.8.8 权威 DNS 经
 """
 import logging
 import os
-import time
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -125,7 +124,7 @@ class FireholBlocklistSource(IpListSource):
         (scripts/audit_same_start.py,拦截 records 流;#476 起唯一审计)。
         """
         import ipaddress as _ipa
-        from ._lmdb import rebuild_dual_family, Auto
+        from ._lmdb import Auto, commit_dual_family
         from ._rebuild_tail import InfraNoiseGate
         from .._evidence import Evidence
         if not self._path.exists():
@@ -220,18 +219,12 @@ class FireholBlocklistSource(IpListSource):
             for net, mask in acc.items():
                 yield net, _evidence(mask)
 
-        n4, n6 = rebuild_dual_family(
-            _factory, self._lmdb_base, self._lmdb6_base,
-            on_commit4=self._set_reader4, on_commit6=self._set_reader6,
-            covered4=Auto, covered6=Auto,
-            covered_setter4=lambda v: setattr(self, "_covered_ips", v),
-            covered_setter6=lambda v: setattr(self, "_covered_v6_nets", v),
+        # 六态回写收口 commit_dual_family(#656);cov=Auto 循环内统计,
+        # 族级增量 raw=owner._path(列表目录,与 _needs_rebuild_of 同基准)。
+        n4 = commit_dual_family(
+            self, _factory, cov4=Auto, cov6=Auto,
             progress=progress,
-            total_est=self._count + self._count6,
-            raw=self._path)   # 族级增量:_path=列表目录,与 _needs_rebuild_of 同基准
-        self._count = n4
-        self._count6 = n6
-        self._loaded_at = time.time()
+            total_est=self._count + self._count6)
         gate.flush()   # 排除留痕(#183;A 车道同位:提交后)
         return n4
 
