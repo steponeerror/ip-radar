@@ -31,6 +31,10 @@
 #
 # 便捷开关 --no-env-dep := 追加 -m 'not env_dep'(环境依赖用例退场;
 # marker 定义见 backend/pytest.ini)。与显式 -m 同用会静默互相覆盖 → 直接报错。
+#
+# network 尾行提示(#693,2026-12-01):跑完后若有用例被 network 门跳过
+# (缺 IP_RADAR_E2E_NETWORK=1,conftest 钩子打 skip),往 stderr 打一行
+# 计数,不让跳过藏在汇总数里。
 set -euo pipefail
 
 usage() {
@@ -101,5 +105,27 @@ if shadowing:
     print("pytest_ipradar: 已剥离外来 tests 正则包路径: %s" % ", ".join(sorted(shadowing)), file=sys.stderr)
 
 import pytest
-sys.exit(int(pytest.main(sys.argv[1:])))
+
+
+class _NetworkSkipCounter:
+    """数 setup 阶段因 network 门被跳的用例(#693;理由串含 network: 前缀)。"""
+
+    def __init__(self):
+        self.n = 0
+
+    def pytest_runtest_logreport(self, report):
+        if report.when == "setup" and report.skipped and "network:" in str(report.longrepr):
+            self.n += 1
+
+
+counter = _NetworkSkipCounter()
+rc = int(pytest.main(sys.argv[1:], plugins=[counter]))
+if counter.n:
+    sys.stdout.flush()  # 管道下 stdout 块缓冲,先清干再打尾行,保证它落在最后一行
+    print(
+        f"pytest_ipradar: network 门跳过 {counter.n} 条"
+        f"(设 IP_RADAR_E2E_NETWORK=1 真跑;#693)",
+        file=sys.stderr,
+    )
+sys.exit(rc)
 ' "${ARGS[@]+"${ARGS[@]}"}"

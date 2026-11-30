@@ -54,6 +54,10 @@ pytestmark = [
     # docstring)。无环境必跳、脏 worktree 必红,均与代码回归无关;
     # scripts/pytest_ipradar.sh --no-env-dep 可整体退场。
     pytest.mark.env_dep,
+    # network(#693,2026-12-01):健康轮真跑真探测全部源 URL(2026-11-30 夜
+    # 三工作树各红一次、红位随网络漂移的元凶);缺省 skip,设
+    # IP_RADAR_E2E_NETWORK=1(本地手跑/CI)显式打开。
+    pytest.mark.network,
     pytest.mark.skipif(shutil.which("node") is None,
                        reason="node 不在 PATH(后端 CI runner 无 node;P5 镜像形态才有)"),
     pytest.mark.skipif(shutil.which("flock") is None,
