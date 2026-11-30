@@ -42,7 +42,7 @@ class ChineseISPSource(Source):
     infra_noise_filter = False
 
     def __init__(self, data_dir: Path):
-        super().__init__(data_dir)   # _data_dir, _path, _lmdb_base, _reader, _count, _loaded_at
+        super().__init__(data_dir)   # _data_dir, _path, _lmdb_base, _pair4, _count, _loaded_at
         self._isp_dir = data_dir / "isp"
         # 多 feed 源:数据在 isp/ 子目录,基类 _path(data_dir/cn_isp)从不落盘。
         # 指向目录让 scheduler._read_mtime 拿到真实内容 mtime(目录 mtime 随

@@ -233,6 +233,8 @@ class SourceBase:
         # #630:四元组先解到局部变量,(reader6, disjoint6) 一次写槽。
         # 不许保留对兼容属性的四目标解包——那会变成四次读-改-写 setter,
         # 第 1 次到第 2 次之间就是「新 reader6 + 旧 disjoint6」,窗口原地留下。
+        # #645 起兼容 setter 已删,分步写只剩直接写槽一条路,由
+        # tests/source_infra/test_reader_pair.py 的槽守卫拦。
         reader6, disjoint6, count6, covered6 = (
             load_v6_side_state(self._lmdb6_base))
         self._count6 = count6
