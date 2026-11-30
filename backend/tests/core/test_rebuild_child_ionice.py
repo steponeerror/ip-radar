@@ -42,7 +42,7 @@ def test_set_io_low_priority_reads_back_be_n7(restore_io_priority):
     """设 best-effort 最低档后 ioprio_get 读回 0x4007:class=BE(2)、数据=7。"""
     before = _rebuild_child._get_io_priority()
     assert before is not None, "ioprio_get 读不到:检查架构编号表"
-    assert _rebuild_child._set_io_low_priority() is True, \
+    assert _rebuild_child.set_io_low_priority() is True, \
         "ioprio_set 失败:降到 BE 最低档无需 CAP_SYS_NICE,不该失败"
     after = _rebuild_child._get_io_priority()
     assert after == _BE_N7, \
@@ -52,7 +52,7 @@ def test_set_io_low_priority_reads_back_be_n7(restore_io_priority):
 def test_maybe_set_skips_when_env_zero(monkeypatch):
     """IP_RADAR_REBUILD_IONICE=0 时开关函数不碰 syscall(探针计数为 0)。"""
     calls = []
-    monkeypatch.setattr(_rebuild_child, "_set_io_low_priority",
+    monkeypatch.setattr(_rebuild_child, "set_io_low_priority",
                         lambda: calls.append(1) or True)
     monkeypatch.setenv("IP_RADAR_REBUILD_IONICE", "0")
     _rebuild_child._maybe_set_io_low_priority()
@@ -62,7 +62,7 @@ def test_maybe_set_skips_when_env_zero(monkeypatch):
 def test_maybe_set_default_on_calls_setter(monkeypatch):
     """缺省(未设 env)开关打开:探针被调一次。"""
     calls = []
-    monkeypatch.setattr(_rebuild_child, "_set_io_low_priority",
+    monkeypatch.setattr(_rebuild_child, "set_io_low_priority",
                         lambda: calls.append(1) or True)
     monkeypatch.delenv("IP_RADAR_REBUILD_IONICE", raising=False)
     _rebuild_child._maybe_set_io_low_priority()

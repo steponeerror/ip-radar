@@ -45,8 +45,9 @@ _IOPRIO_SYSCALLS = {           # (nr_ioprio_set, nr_ioprio_get)
 }
 
 
-def _set_io_low_priority() -> bool:
-    """把本进程 IO 优先级设成 best-effort 最低档(ioprio_set
+def set_io_low_priority() -> bool:
+    """把本进程 IO 优先级设成 best-effort 最低档(公开名 = 测试缝:#557/#633 起
+    测试只打桩公开名,私名补丁闸不升;ioprio_set
     IOPRIO_CLASS_BE + 数据 7,等同 ionice -c2 -n7;ctypes 直调 syscall)。
     返回是否设置成功;非 Linux、架构编号表外、syscall 失败一律 False,
     调用方记一行日志后照常跑(不许为优先级挂掉重建)。降到 BE 最低档
@@ -82,7 +83,7 @@ def _get_io_priority() -> int | None:
     """ioprio_get 读回本进程当前 IO 优先级原始值(高 3 位 class:
     0=None/1=RT/2=BE/3=IDLE;低 13 位层内数据);读不到(非 Linux/
     架构表外/syscall 失败)返回 None。测试面(#657):
-    _set_io_low_priority 后读回断言 BE+7;生产路径不用它。"""
+    set_io_low_priority 后读回断言 BE+7;生产路径不用它。"""
     if platform.system() != "Linux":
         return None
     nr_set, nr_get = _IOPRIO_SYSCALLS.get(platform.machine(), (None, None))
@@ -107,7 +108,7 @@ def _maybe_set_io_low_priority() -> None:
         logging.info("rebuild child: IP_RADAR_REBUILD_IONICE=0, "
                      "skip low IO priority")
         return
-    if _set_io_low_priority():
+    if set_io_low_priority():
         import ctypes
         got = _get_io_priority()
         logging.info("rebuild child: IO priority set to best-effort "
