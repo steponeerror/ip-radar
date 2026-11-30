@@ -54,6 +54,8 @@ def test_dataplane_new_signal_categories_map(tmp_path):
         "7552         |  VIETEL-AS-AP - Viettel Group    |  171.225.223.108  |  2026-11-30 00:04:58  |  dnsrdany",
         "14           |  COLUMBIA-GW - Columbia Univers  |  128.59.65.44     |  2026-11-30 01:33:15  |  sshclient",
         "174          |  COGENT-174 - Cogent Communicat  |  104.153.208.185  |  2026-11-30 10:56:05  |  vncrfb",
+        # sshclient 是本源第一个带成规模 v6 行的信号(576 行),夹具抄存证 sshclient.txt:2692
+        "6939         |  HURRICANE - Hurricane Electric  |  2001:470:1:332::157  |  2026-11-26 04:10:14  |  sshclient",
     ])
     (tmp_path / "dataplane.txt").write_text(lines)
     s = DataplaneSource(data_dir=tmp_path)
@@ -69,6 +71,10 @@ def test_dataplane_new_signal_categories_map(tmp_path):
     assert s.query("128.59.65.44")[0]["native_categories"] == ["sshclient"]
     assert s.query("104.153.208.185")[0]["classification_type"] == "scanner"
     assert s.query("104.153.208.185")[0]["native_categories"] == ["vncrfb"]
+    # v6 行按键后缀 /128 入库,查询命中且信号名原词
+    v6 = s.query("2001:470:1:332::157")
+    assert len(v6) == 1 and v6[0]["classification_type"] == "scanner"
+    assert v6[0]["native_categories"] == ["sshclient"]
 
 
 def test_dataplane_signals_dict_has_eleven_feeds():

@@ -256,7 +256,7 @@ test("§7 extract_feed_urls:真实清单 ≥EFU_BASELINE=124 全 https+排除面
   const r = sh("extract_feed_urls");
   assert.equal(r.status, 0, r.stderr);
   const lines = r.stdout.trim().split("\n").filter((l) => l !== "");
-  const EFU_BASELINE = 124; // selftest.sh:276 基线(2026-11-30 上调 121→124,#686 补 dataplane dnsrdany/sshclient/vncrfb 端点行 3 条);合法缩量须同 PR 显式下调
+  const EFU_BASELINE = 124; // selftest.sh 的 EFU_BASELINE 钉(2026-11-30 上调 121→124,#686 补 dataplane dnsrdany/sshclient/vncrfb 端点行 3 条);合法缩量须同 PR 显式下调
   assert.ok(lines.length >= EFU_BASELINE, `清单条数 ${lines.length} ≥ 基线 ${EFU_BASELINE}(防漂移)`);
   assert.ok(lines.every((l) => l.startsWith("https://")), "清单全 https(防劣质增量)");
   assert.ok(lines.includes("https://www.binarydefense.com/banlist.txt"), "binarydefense feed 在场");
