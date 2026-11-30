@@ -69,6 +69,7 @@ https://blocklist.net.ua/blocklist.csv # blocklist_netua(UNBAN_DATE 到期即出
 https://raw.githubusercontent.com/gorkemgun/sgb-blocklist/main/ipv4.txt # gorkemgun_sgb_blocklist(土官 SGB 官方源社区逐时镜像)
 https://honeypot.fyi/data/blocklist.csv # honeypot_fyi(蜜罐舰队块表;档案 /blocklist.csv 旧路径已 404;2026-11-26 生产服务器实测可达)
 https://www.voipbl.org/update/ # voipbl(一行一个 IPv4 网段;首行 `# TOTAL NETBLOCK` 总数;无 Last-Modified 头)
+https://raw.githubusercontent.com/stamparm/maltrail/master/data/mass_scanner.txt # maltrail_mass_scanner(一行一个 IP,行尾 # 组织名;无内部时间戳)
 https://feeds.offseq.com/mirage-feed/latest/attackers-7d.csv # mirage_feed(仅全记录面;ipv4-1d/30d 同数据面不双收,#359)
 https://nerd.cesnet.cz/nerd/data/bad_ips_med_conf.txt # nerd_medconf(CESNET NERD 中置信;上游礼貌 ≤1 次/h,健康轮日探不违)
 https://api.abuseipdb.com/api/v2/blacklist # abuseipdb(无 key 探测=401→TOKEN_REQUIRED 读数)

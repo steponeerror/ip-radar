@@ -274,7 +274,8 @@ grep -qx 'https://www.binarydefense.com/banlist.txt' <<<"$EFU" \
 # 2026-11-26 上调 97→120:为 12 源补端点行 23 条(写出「N 个源」形状会被 #457 的源数通扫当成源总数,故这样措辞;az0_vpn_ip/blocklist_netua/echelon×6/gaoyifan_china_operator_ip×2/gorkemgun_sgb_blocklist/honeypot_fyi/insightflare_asn_blocklist/metowolf_iplist/mirage_feed/misakaio_chnroutes2/nerd_medconf/scanner_ranges×6,#456;伞 #451);多端点源超 10 条收代表(echelon 6/61 标签,scanner_ranges 6/67 路)行尾注明;同 PR 加双向同步门 backend/tests/source_infra/test_feeds_manifest_sync.py(登记→清单、清单→登记)。
 # 2026-11-29 上调 120→121:补 voipbl(#642)端点行 1 条。
 # 2026-11-30 上调 121→124:补 dataplane dnsrdany / sshclient / vncrfb 端点行 3 条(#686)。
-EFU_BASELINE=124
+# 2026-11-30 上调 124→125:补 maltrail_mass_scanner 端点行 1 条(#685)。
+EFU_BASELINE=125
 [[ "$(wc -l <<<"$EFU")" -ge "$EFU_BASELINE" ]] \
   && ok "urls:清单条数 ≥ 基线 $EFU_BASELINE(防漂移)" || bad "urls:清单条数 ≥ 基线 $EFU_BASELINE(防漂移)"
 ! grep -qv '^https://' <<<"$EFU" \
