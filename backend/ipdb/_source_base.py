@@ -133,10 +133,15 @@ class Source(SourceBase):
         env 时,显式 close 是文档化的段错误路径;而 rebuild 失败时 finally
         里 close 掉的其实是现役 reader(自残)。旧 epoch 目录的磁盘清理由
         rebuild_lmdb 的 prune rmtree 负责(Linux 上 fd 未关亦可删)。"""
-        from ._sources._lmdb import Auto, rebuild_dual_family
+        from ._sources._lmdb import Auto, raw_signature, rebuild_dual_family
         from ._logodds import parse_ts
         if not self._path.exists():
             return 0
+        # #675 返工必改 1:签名在读之前预取(经 raw_sig0 当一取),读窗口
+        # 纳入守卫。cloud_ranges 走本路且是先物化后提交(先读后提交型);
+        # rir_abuse/rir_delegated 是流式(single_evidence),预取只是把
+        # 窗口起点从 rebuild_lmdb 入口提前到 harvest 之前,无害。
+        raw_sig0 = raw_signature(self._path, self._data_files)
         # 绊线(2026-09-05 IntelMQ 审计;#523 扩到 last_seen + 返工文案
         # 2026-11-28):脏时间戳按字段分档出声——两个字段都不可解析的行
         # 才是「衰减已关」(decay_factor(None)=1.0=最大权重);只有一个
@@ -213,7 +218,8 @@ class Source(SourceBase):
             total_est=self._count + self._count6,
             intern_payloads=self.intern_payloads,   # #667:底座属性,缺省 True 行为不变
             raw=self._path,        # 族级增量:已收敛族跳过,重试只做未收敛族
-            raw_files=self._data_files)   # #675:目录型源(rir_* / cloud_ranges)清单钩子
+            raw_files=self._data_files,   # #675:目录型源(rir_* / cloud_ranges)清单钩子
+            raw_sig0=raw_sig0)            # #675 返工必改 1:读前预取签名透传
         self._count = n4
         self._count6 = n6
         self._loaded_at = time.time()

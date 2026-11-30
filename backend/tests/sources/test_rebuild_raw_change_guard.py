@@ -2,11 +2,16 @@
 
 rebuild_lmdb(raw=...) 在开始读之前记签名(单文件 = (st_ino, st_mtime_ns,
 st_size);#675 目录型 raw = ("dir", (清单内每文件签名, …)),清单由
-raw_files 钩子给——生产调用方传 source._data_files),
-读循环结束后中取一次(变了当场弃,不进提交段、不产生纪元目录),
+raw_files 钩子给——生产调用方传 source._data_files;返工必改 1 起可经
+raw_sig0 传预取签名当一取),读循环结束后中取一次(变了当场弃,不进
+提交段、不产生纪元目录),
 compact/rename 之后二取一次兜底;任一次不同即抛 RuntimeError 弃提交
 (.ptr 与 sidecar 不动,弃提交不留纪元目录:二取路径抛前自删本次
-target,中取路径根本不产生 target)。守卫在 rebuild_lmdb 里,子进程
+target,中取路径根本不产生 target)。守卫窗口 = 从一取到换 .ptr:流式源
+(firehol、rir_abuse、rir_delegated)一取 = 进 rebuild_lmdb 入口,读在
+窗口内;先读后提交的 blocklist_de/echelon/cn_isp/cloud_ranges 四源由
+各自 rebuild 读循环之前预取(见各源测试文件)。守卫在 rebuild_lmdb
+里,子进程
 车道与进程内车道同盖(两条车道最终都经 rebuild_dual_family →
 rebuild_lmdb,raw=owner._path 由 commit_dual_family/_source_base/
 ipinfo_lite/firehol 四处传入;本文件钉 rebuild_lmdb 语义本身、
@@ -17,8 +22,8 @@ import os
 
 import pytest
 
-from ipdb._sources._lmdb import (commit_dual_family, count_path, read_ptr,
-                                 rebuild_dual_family, rebuild_lmdb)
+from ipdb._sources._lmdb import (commit_dual_family, count_path, raw_signature,
+                                 read_ptr, rebuild_dual_family, rebuild_lmdb)
 
 RECORDS = [("1.2.3.0/24", ["a"]), ("5.6.7.0/24", ["b"])]
 # 双族用:两个 v4 + 一个 v6(v6 记录含 ':' 被分到 v6 腿)。
@@ -269,7 +274,9 @@ def test_aborts_when_declared_list_changes_mid_read(tmp_path):
 
 class _DirOwner:
     """最小目录型 owner(commit_dual_family 接线测试用):_path=目录,
-    _data_files 返回声明清单,六个状态槽 + 两个写入口齐备。"""
+    _data_files 返回声明清单;写入口两个(_set_reader4/_set_reader6)
+    齐备,状态槽(_count/_count6/_covered_ips/_covered_v6_nets/
+    _loaded_at)由 commit_dual_family 提交后动态写,无需预置。"""
 
     def __init__(self, root):
         self._lmdb_base = root / "d.lmdb"
@@ -312,8 +319,8 @@ def test_commit_dual_family_passes_owner_data_files(tmp_path):
     with pytest.raises(RuntimeError, match="raw file changed during rebuild"):
         commit_dual_family(owner, DUAL_RECORDS, cov4=1, cov6=1,
                            progress=touch)
-    assert read_ptr(owner._lmdb_base) == v4_ptr    # 双腿都弃提交
-    assert read_ptr(owner._lmdb6_base) == v6_ptr
+    assert read_ptr(owner._lmdb_base) == v4_ptr    # v4 腿弃提交
+    assert read_ptr(owner._lmdb6_base) == v6_ptr   # v6 腿未起跑(v4 中取抛出即冒出)
 
 
 def test_dual_family_v6_leg_abort_keeps_v4_commit(tmp_path):
@@ -356,3 +363,126 @@ def test_dual_family_v6_leg_abort_keeps_v4_commit(tmp_path):
     assert commits == ["v4", "v6", "v4"]          # 种子双腿 + 第二次只有 v4 腿提交
     assert read_ptr(v4_base) == v4_ptr_1 + 1      # v4 ptr 前进
     assert read_ptr(v6_base) == v6_ptr_1          # v6 ptr 不动(弃提交)
+
+
+def test_dual_family_directory_v6_leg_abort_keeps_v4_commit(tmp_path):
+    """#675 返工必改 2:目录版 v6 腿透传判别(照单文件版写)。先立一代
+    (双腿纪元 1);换文件令两腿判未收敛重跑;在 v4 腿已提交后的 v6 腿
+    进度点再换 → v6 腿弃提交抛出、v6 ptr 不动、v4 ptr 前进——删掉
+    rebuild_dual_family v6 腿的 raw_files 透传此用例红。"""
+    v4_base = tmp_path / "src.lmdb"
+    v6_base = tmp_path / "src.lmdb6"
+    raw_dir = tmp_path / "lists"
+    raw_dir.mkdir()
+    (raw_dir / "a.txt").write_text("1.2.3.0/24\n2001:db8::/32\n")
+    files = lambda: [raw_dir / "a.txt"]
+    commits = []
+    rebuild_dual_family(DUAL_RECORDS, v4_base, v6_base,
+                        on_commit4=lambda e, d: commits.append("v4"),
+                        on_commit6=lambda e, d: commits.append("v6"),
+                        raw=raw_dir, raw_files=files)
+    v4_ptr_1 = read_ptr(v4_base)
+    v6_ptr_1 = read_ptr(v6_base)
+    assert v4_ptr_1 == 1 and v6_ptr_1 == 1
+
+    _replace_raw(raw_dir / "a.txt",
+                 "8.8.8.0/32\n2001:db8::/32\n")   # 目录 mtime 前进:两腿都要重跑
+    state = {"v4_committed": False, "changed": False}
+
+    def on_commit4(env, disjoint):
+        state["v4_committed"] = True
+        commits.append("v4")
+
+    def progress(done, total):
+        if state["v4_committed"] and not state["changed"]:
+            state["changed"] = True
+            _replace_raw(raw_dir / "a.txt")       # v6 腿读窗口内再换
+
+    with pytest.raises(RuntimeError, match="raw file changed during rebuild"):
+        rebuild_dual_family(DUAL_RECORDS, v4_base, v6_base,
+                            on_commit4=on_commit4,
+                            on_commit6=lambda e, d: commits.append("v6"),
+                            progress=progress, raw=raw_dir, raw_files=files)
+    assert commits == ["v4", "v6", "v4"]          # 第二次只有 v4 腿提交
+    assert read_ptr(v4_base) == v4_ptr_1 + 1      # v4 ptr 前进
+    assert read_ptr(v6_base) == v6_ptr_1          # v6 ptr 不动(弃提交)
+
+
+def test_directory_signature_order_insensitive(tmp_path):
+    """#675 返工必改 5:清单按路径排序——声明顺序不同、文件相同 →
+    同签名(七个源的清单今天都来自定序表,排序是钉住不因声明顺序
+    误弃提交)。"""
+    raw_dir = tmp_path / "lists"
+    raw_dir.mkdir()
+    (raw_dir / "a.txt").write_text("1.2.3.0/24\n")
+    (raw_dir / "b.txt").write_text("5.6.7.0/24\n")
+    sig1 = raw_signature(raw_dir, lambda: [raw_dir / "a.txt", raw_dir / "b.txt"])
+    sig2 = raw_signature(raw_dir, lambda: [raw_dir / "b.txt", raw_dir / "a.txt"])
+    assert sig1 is not None and sig1 == sig2
+
+
+def test_aborts_when_listed_file_appears_mid_read(tmp_path):
+    """#675 返工记一笔 1(缺变在):清单声明 a、b 但 b 缺失,一取记
+    (b, None) 占位;读到一半 b 出现 → 占位变实签名 → 弃提交。"""
+    base = tmp_path / "t.csv.lmdb"
+    raw_dir = tmp_path / "lists"
+    raw_dir.mkdir()
+    (raw_dir / "a.txt").write_text("1.2.3.0/24\n")
+    files = lambda: [raw_dir / "a.txt", raw_dir / "b.txt"]   # b.txt 不存在
+    _rebuild(tmp_path, raw_dir, raw_files=files)             # 种子纪元(缺 b 照常)
+    old_ptr = read_ptr(base)
+    old_dirs = _epoch_dirs(base)
+
+    def grow_records():
+        yield RECORDS[0]
+        (raw_dir / "b.txt").write_text("7.7.7.0/32\n")   # 缺变在
+        yield RECORDS[1]
+
+    with pytest.raises(RuntimeError, match="raw file changed during rebuild"):
+        rebuild_lmdb(grow_records(), base, lambda e, d: None,
+                     raw=raw_dir, raw_files=files)
+    assert read_ptr(base) == old_ptr
+    assert _epoch_dirs(base) == old_dirs
+
+
+def test_aborts_when_listed_file_vanishes_mid_read(tmp_path):
+    """#675 返工记一笔 1(在变缺):清单内文件读到一半被删 → 实签名变
+    (路径, None) 占位 → 弃提交。"""
+    base = tmp_path / "t.csv.lmdb"
+    raw_dir = tmp_path / "lists"
+    raw_dir.mkdir()
+    (raw_dir / "a.txt").write_text("1.2.3.0/24\n")
+    (raw_dir / "b.txt").write_text("5.6.7.0/24\n")
+    files = lambda: [raw_dir / "a.txt", raw_dir / "b.txt"]
+    _rebuild(tmp_path, raw_dir, raw_files=files)
+    old_ptr = read_ptr(base)
+    old_dirs = _epoch_dirs(base)
+
+    def shrink_records():
+        yield RECORDS[0]
+        (raw_dir / "b.txt").unlink()             # 在变缺
+        yield RECORDS[1]
+
+    with pytest.raises(RuntimeError, match="raw file changed during rebuild"):
+        rebuild_lmdb(shrink_records(), base, lambda e, d: None,
+                     raw=raw_dir, raw_files=files)
+    assert read_ptr(base) == old_ptr
+    assert _epoch_dirs(base) == old_dirs
+
+
+def test_directory_list_item_disables_guard_with_warning(tmp_path, caplog):
+    """#675 返工必改 4:清单项是目录 → 签名 None(不设防)+ warning 一声
+    (基类缺省 _data_files 返回 [_path],目录源漏覆写时守卫不该无声上
+    膛);清单钩子抛非 OSError 异常同样 None(放宽到 Exception,调度器
+    同款)。"""
+    import logging
+    raw_dir = tmp_path / "lists"
+    raw_dir.mkdir()
+    (raw_dir / "sub").mkdir()                    # 清单项是目录
+    with caplog.at_level(logging.WARNING):
+        assert raw_signature(raw_dir, lambda: [raw_dir / "sub"]) is None
+        assert raw_signature(raw_dir, lambda: (_ for _ in ()).throw(
+            ValueError("boom"))) is None         # 钩子抛 ValueError → None
+    warnings = [r for r in caplog.records
+                if r.levelname == "WARNING" and "guard disabled" in r.message]
+    assert len(warnings) == 2

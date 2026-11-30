@@ -851,6 +851,64 @@ def _write_staged(path: Path, text: str) -> Path:
 Auto = object()  # covered=Auto 哨兵:写库循环内统计覆盖数(见 rebuild_lmdb docstring)
 
 
+def raw_signature(raw: Path | None,
+                  raw_files: "Callable[[], list[Path]] | None" = None
+                  ) -> tuple | None:
+    """#669/#675 raw 签名,模块级(返工必改 1,2026-11-30 评审:先前是
+    rebuild_lmdb 的局部函数,先读后提交的四源没法在读循环之前取同一把
+    尺;提成模块级后 rebuild_lmdb 三处比对与源侧预取共用,防两份代码
+    漂移)。
+
+    单文件 raw → (st_ino, st_mtime_ns, st_size);目录 raw 且给了
+    raw_files 清单钩子(生产调用方传 source._data_files,#465 卡16)→
+    ("dir", (每文件签名, …)),首元标类型,两种形态永不碰撞。清单
+    按路径排序(声明顺序不同、文件相同 → 同签名,返工必改 5);清单内
+    缺文件/非普通文件记 (路径, None) 占位、补上即变;清单项本身是
+    目录 → None 不设防并 warning 一声——基类缺省 _data_files 返回
+    [_path],目录源漏覆写时签名恒 ("dir", ((目录, None),)) 不响也不出
+    声,与其无声上膛不如不设防(返工必改 4,与调度器
+    _data_files_or_legacy 记 warning 同口径)。取不到返回 None =
+    不设防:raw 不存在/OSError;清单钩子抛异常(except Exception,
+    调度器同款放宽)。但中取/二取取不到即 None != 已记签名,按
+    「签名不同」弃提交——文件重建中途被删本身就该失败。st_ino 进
+    签名理由见 rebuild_lmdb docstring raw 段(rename(2) 不改 mtime,
+    换文件必是新 inode)。
+    """
+    if raw is None:
+        return None
+    try:
+        st = raw.stat()
+    except OSError:
+        return None
+    if stat.S_ISREG(st.st_mode):
+        return (st.st_ino, st.st_mtime_ns, st.st_size)
+    if not (stat.S_ISDIR(st.st_mode) and raw_files is not None):
+        return None
+    try:
+        files = list(raw_files())
+    except Exception as e:        # Exception 同调度器口径(返工必改 4)
+        logger.warning("raw_signature: data-file list hook failed for %s "
+                       "(%s: %s) — raw change guard disabled", raw,
+                       type(e).__name__, e)
+        return None
+    entries = []
+    for p in files:
+        try:
+            fst = p.stat()
+        except OSError:
+            entries.append((str(p), None))     # 缺文件占位,补上即变
+            continue
+        if stat.S_ISDIR(fst.st_mode):
+            logger.warning(
+                "raw_signature: %s data-file list contains directory %s "
+                "— raw change guard disabled", raw, p)
+            return None
+        entries.append((str(p), fst.st_ino, fst.st_mtime_ns, fst.st_size)
+                       if stat.S_ISREG(fst.st_mode) else (str(p), None))
+    entries.sort(key=lambda e: e[0])   # 声明顺序无关(返工必改 5)
+    return ("dir", tuple(entries))
+
+
 def rebuild_lmdb(records, base: Path, on_commit: Callable[[object, bool], None], *,
                  covered: "int | Auto | None" = None,
                  map_size: int | None = None,
@@ -862,7 +920,8 @@ def rebuild_lmdb(records, base: Path, on_commit: Callable[[object, bool], None],
                  intern_payloads: bool = True,
                  stage: "Callable[[str], None] | None" = None,
                  raw: Path | None = None,
-                 raw_files: "Callable[[], list[Path]] | None" = None) -> int:
+                 raw_files: "Callable[[], list[Path]] | None" = None,
+                 raw_sig0: tuple | None = None) -> int:
     """Stream-build a fresh epoch env, then atomically swap via ptr.
 
     Commit order (crash invariant): rename closed env dir → sidecars (staged
@@ -937,20 +996,25 @@ def rebuild_lmdb(records, base: Path, on_commit: Callable[[object, bool], None],
     .ptr 与 sidecar 全未动,且弃提交不留纪元目录——中取路径关 env 弃
     staging(与零记录守卫同款收尾),二取路径抛前自删本次 target(ptr
     从未指向它、on_commit 未调、同 base 重建被源锁串行,删它安全)。
-    目录型 raw(#675,#669 守卫扩目录,2026-11-30):raw 是目录
-    (firehol/blocklist_de/echelon/cn_isp/rir_abuse/rir_delegated/
-    cloud_ranges 七源 _path=目录)时单文件签名没法用,改取
-    raw_files(零参可调用,生产调用方传 source._data_files——#465
-    卡16 的数据文件清单钩子)清单,签名 =「清单本身 + 清单内每个
-    文件的 (st_ino, st_mtime_ns, st_size)」,与单文件签名同过三处
-    比对:清单内文件被换(新 inode)、补上或消失(清单内缺文件记
-    (路径, None) 占位)、清单本身变短变长,任一都算变。不给
-    raw_files 的目录型 raw(直调 rebuild_lmdb 的脚本/测试)维持
-    #669 行为不设防——没有清单就没有签名可比。清单可调用体
-    OSError 按取不到签名处理:一取不设防,中取/二取按「签名不同」
-    弃(与 raw 本体取不到同款)。不存在的路径不记签名、不设防;
-    取不到签名(raw 重建中途被删,或路径中途变成非普通文件)按
-    「签名不同」处理——那本身就该失败。
+    目录型 raw(#675,#669 守卫扩目录,2026-11-30;窗口说法返工必改 1
+    修真,同日评审):raw 是目录(firehol/blocklist_de/echelon/cn_isp/
+    rir_abuse/rir_delegated/cloud_ranges 七源 _path=目录)时单文件
+    签名没法用,签名取 raw_files 清单钩子(source._data_files,#465
+    卡16)清单。**守卫窗口 = 从签名一取到换 .ptr**;一取有两个来处:
+    流式源(firehol、rir_abuse、rir_delegated 的 records 生成器)读
+    文件发生在进本函数之后,入口一取就盖住读窗口;先读后提交的四源
+    (blocklist_de/echelon/cn_isp/cloud_ranges)由各自 rebuild() 在
+    读循环之前调模块级 raw_signature 预取、经 raw_sig0 传进来当一取,
+    窗口从读之前起算——读途中被换同样弃提交。不传 raw_sig0 则照旧
+    在入口取;目录型 raw 不给 raw_files(直调脚本/测试)维持 #669
+    行为不设防。目录签名 =「清单本身 + 清单内每个文件的 (st_ino,
+    st_mtime_ns, st_size)」,与单文件签名同过三处比对(一取/读循环
+    后中取/compact-rename 后二取):清单内文件被换(新 inode)、补上
+    或消失(缺文件记 (路径, None) 占位)、清单本身变短变长,任一都
+    算变;清单项是目录或清单钩子抛异常 → 不设防 + warning(见
+    raw_signature)。不存在的路径不记签名、不设防;取不到签名(raw
+    重建中途被删,或路径中途变成非普通文件)按「签名不同」处理——
+    那本身就该失败。
     """
     import shutil
     import time
@@ -960,42 +1024,14 @@ def rebuild_lmdb(records, base: Path, on_commit: Callable[[object, bool], None],
         raise ValueError(f"ip_version must be 4 or 6, got {ip_version!r}")
 
     def _raw_resign() -> tuple | None:
-        # #669 取 raw 签名(收成局部函数、两处比对共用一个取法,防两份
-        # 代码漂移——评审建议改 2)。#675:普通文件照旧返回三元组;目录
-        # 且给了 raw_files 清单钩子时返回 ("dir", (每文件签名, …)) ——
-        # 首元标类型,两种形态永不碰撞。文件被换必是新 inode,同理
-        # 清单内缺文件记 (路径, None) 占位、补上即变。取不到(不存在/
-        # OSError)或既非普通文件又无清单钩子返回 None = 不设防;中取/
-        # 二取对同判(评审记一笔 7:路径中途变目录时置 None,与一取
-        # 对称,不拿目录的 mtime/size 去比)。
-        if raw is None:
-            return None
-        try:
-            st = raw.stat()
-        except OSError:
-            return None
-        if stat.S_ISREG(st.st_mode):
-            return (st.st_ino, st.st_mtime_ns, st.st_size)
-        if not (stat.S_ISDIR(st.st_mode) and raw_files is not None):
-            return None
-        try:
-            files = list(raw_files())
-        except OSError:               # 清单取不到:一取 None 不设防,中取/
-            return None               # 二取 None != 已记签名 → 按变处理
-        entries = []
-        for p in files:
-            try:
-                fst = p.stat()
-            except OSError:
-                entries.append((str(p), None))     # 缺文件占位,补上即变
-                continue
-            entries.append(
-                (str(p), fst.st_ino, fst.st_mtime_ns, fst.st_size)
-                if stat.S_ISREG(fst.st_mode) else (str(p), None))
-        return ("dir", tuple(entries))
+        # 三处比对共用一个取法,防两份代码漂移(评审建议改 2);本体在
+        # 模块级 raw_signature(返工必改 1:源侧预取同一把尺)。
+        return raw_signature(raw, raw_files)
 
     # #669 签名一取:开始读之前(理由与弃提交语义见 docstring raw 段)。
-    raw_sig = _raw_resign()
+    # 返工必改 1:传了 raw_sig0(先读后提交的源在读之前预取)就用它当
+    # 一取,窗口前移到读循环之前;没传照旧入口取。
+    raw_sig = raw_sig0 if raw_sig0 is not None else _raw_resign()
     epoch = next_epoch(base)
     target = env_dir(base, epoch)
     staging = base.parent / f"{target.name}.new.{os.getpid()}"
@@ -1389,6 +1425,7 @@ def rebuild_dual_family(records, v4_base: Path, v6_base: Path, *,
                         total_est: int = 0,
                         raw: Path | None = None,
                         raw_files: "Callable[[], list[Path]] | None" = None,
+                        raw_sig0: tuple | None = None,
                         intern_payloads: bool = True,
                         stage: "Callable[[str], None] | None" = None
                         ) -> tuple[int, int]:
@@ -1418,7 +1455,9 @@ def rebuild_dual_family(records, v4_base: Path, v6_base: Path, *,
     此处只传参不另设防)。raw_files 同透传(#675:目录型 raw 的清单
     钩子——firehol 直调本函数自传 self._data_files,其余目录型源经
     commit_dual_family 拿 owner._data_files,清单内文件被换/清单本身
-    变即弃该腿提交)。
+    变即弃该腿提交)。raw_sig0 同透传(返工必改 1:先读后提交的源在
+    自己 rebuild 里读循环之前预取的签名,每腿拿它当一取——不传则
+    各腿入口照旧自取,窗口从进 rebuild_lmdb 起算)。
     """
     if callable(records):
         # 注意 PEP 289:genexp 最外层 iterable 在创建时即求值 —— 分区必须
@@ -1437,7 +1476,8 @@ def rebuild_dual_family(records, v4_base: Path, v6_base: Path, *,
                           total_est=total_est,
                           intern_payloads=intern_payloads, stage=stage,
                           raw=raw,                       # #669 混代守卫透传
-                          raw_files=raw_files)           # #675 目录清单透传
+                          raw_files=raw_files,           # #675 目录清单透传
+                          raw_sig0=raw_sig0)             # 返工必改 1:预取签名透传
     progress6 = None
     if progress is not None:
         def progress6(done, total):           # 闭包捕 n4(v4 pass 已返回)
@@ -1456,13 +1496,15 @@ def rebuild_dual_family(records, v4_base: Path, v6_base: Path, *,
                           allow_empty=n4 > 0,
                           intern_payloads=intern_payloads, stage=stage,
                           raw=raw,                       # #669 混代守卫透传
-                          raw_files=raw_files)           # #675 目录清单透传
+                          raw_files=raw_files,           # #675 目录清单透传
+                          raw_sig0=raw_sig0)             # 返工必改 1:预取签名透传
     return n4, n6
 
 
 def commit_dual_family(owner, records, *, cov4, cov6, progress=None,
                        intern_payloads: bool = True,
-                       stage: "Callable[[str], None] | None" = None) -> int:
+                       stage: "Callable[[str], None] | None" = None,
+                       raw_sig0: tuple | None = None) -> int:
     """rebuild_dual_family 提交 + owner 六态回写(9 个覆写 rebuild 的共同尾巴)。
 
     owner: 任一 Source/IpListSource 实例(_lmdb_base/_lmdb6_base + 六个
@@ -1473,7 +1515,10 @@ def commit_dual_family(owner, records, *, cov4, cov6, progress=None,
     docstring)。raw_files = owner._data_files(#675:SourceBase 底座
     钩子 #465 卡16,单文件源返回 [_path] 被普通文件分支忽略,目录型
     源返回声明清单供 #675 目录签名;每次取签名都重调,清单本身变了
-    也算变)。
+    也算变)。raw_sig0 原样透传(返工必改 1:先读后提交的源——
+    blocklist_de/echelon/cn_isp 经本函数传,cloud_ranges/rir_* 经
+    Source.rebuild 直调 rebuild_dual_family 传——在自己 rebuild 里读
+    之前预取签名传入,读窗口纳入守卫;不传则各腿入口自取)。
     """
     import time
     n4, n6 = rebuild_dual_family(
@@ -1483,7 +1528,8 @@ def commit_dual_family(owner, records, *, cov4, cov6, progress=None,
         progress=progress,
         intern_payloads=intern_payloads, stage=stage,
         raw=owner._path,      # 族级增量:raw 已收敛的族跳过(两基类契约 _path=原始数据)
-        raw_files=owner._data_files)   # #675:目录型源清单钩子,目录签名之尺
+        raw_files=owner._data_files,   # #675:目录型源清单钩子,目录签名之尺
+        raw_sig0=raw_sig0)             # 返工必改 1:源侧读前预取签名透传
     owner._count = n4
     owner._count6 = n6
     owner._covered_ips = cov4
