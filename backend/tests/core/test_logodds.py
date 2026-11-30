@@ -351,10 +351,12 @@ def test_dedup_lineage_ziyadnz_declared_upstreams():
     → 转载者剔回声,锚都留(两个第一手源可亮印证旗);全派生池
     {ziyadnz, ipsum} 里两者 r 同为 0.55、系数相等也剔(宁少算)。
     变异钉:去掉 ziyadnz.py 的 ipsum 锚 → 全派生池那条断言红(实测)。
-    spamhaus、ciarm 两条锚在生产是空操作——非派生锚在场时派生剔除规则
-    (_logodds.py:138-140)先于锚规则触发,前三条断言只钉行为、钉不住
-    声明;声明面由 tests/eval/test_eval_config.py 的冻结表钉。"""
-    z = logit(0.55); sp = logit(0.90); ci = logit(0.60)
+    #687:第四个上游 gorkemgun_sgb_blocklist(r 0.60,非派生)同场同剔。
+    spamhaus、ciarm、gorkemgun 三条锚在生产是空操作——非派生锚在场时派生剔除规则
+    (_logodds.py:138-140)先于锚规则触发,前几条断言只钉行为、钉不住
+    声明;声明面由 tests/eval/test_eval_config.py 的冻结表钉。
+    全派生池那条(ipsum)才走锚判式。"""
+    z = logit(0.55); sp = logit(0.90); ci = logit(0.60); sg = logit(0.60)
     assert dedup_lineage([("ziyadnz", z), ("spamhaus", sp)]) == [
         ("spamhaus", sp)]
     assert dedup_lineage([("ziyadnz", z), ("ciarm", ci)]) == [("ciarm", ci)]
@@ -362,6 +364,8 @@ def test_dedup_lineage_ziyadnz_declared_upstreams():
                           ("ciarm", ci)]) == [("spamhaus", sp), ("ciarm", ci)]
     assert dedup_lineage([("ziyadnz", z), ("ipsum", z)]) == [("ipsum", z)]
     assert dedup_lineage([("ziyadnz", z)]) == [("ziyadnz", z)]
+    assert dedup_lineage([("ziyadnz", z), ("gorkemgun_sgb_blocklist", sg)]) == [
+        ("gorkemgun_sgb_blocklist", sg)]
 
 
 def test_dedup_lineage_never_empties_nonempty_pool():
