@@ -115,6 +115,14 @@ class SourceBase:
     # 见到(返工裁决 2026-11-28,_age_days 取小年龄)。AST 契约测试
     # 钉住声明与写法一致(tests/source_infra/test_single_timestamp_contract.py)。
     single_timestamp_means: str = "first_seen"
+    # 载荷字典化开关(#667,#658 后续):True = rebuild 走 payloads/pidx 字典
+    # (缺省,firehol/geolite 等低去重率源仍在挣钱);去重率 ≥ 0.9 的源(载荷
+    # 行行唯一,字典化零收益却要每批把 pidx 反查树弄脏)在子类翻 False =
+    # 证据内联(主库值直接 [end, evidence])。读侧双形态兼容,不迁移。
+    # 名册与规则 = 离线体检 backend/tests/sources/test_dedup_ratio_inline_gate.py
+    # (#658 补充②,主人裁 2026-11-30);读数出处 docs/reports/2026-11-29-
+    # lookup-parallel/667/work-log.md。
+    intern_payloads: bool = True
 
     def __init__(self, data_dir: Path):
         self._data_dir = data_dir
@@ -545,7 +553,8 @@ class IpListSource(SourceBase):
         cov4, cov6 = covered_counts(covered)
         gate.flush()
         return commit_dual_family(
-            self, records, cov4=cov4, cov6=cov6, progress=progress)
+            self, records, cov4=cov4, cov6=cov6, progress=progress,
+            intern_payloads=self.intern_payloads)   # #667:底座属性,缺省 True 行为不变
 
 
 class CsvSource(IpListSource):
@@ -620,4 +629,5 @@ class CsvSource(IpListSource):
         # 回写);旧「count=证据数」覆写已删——同 CIDR 多证据并单键,计数
         # 不再随证据数虚增,record_count 恒等于 env 键数。
         return commit_dual_family(
-            self, acc.items(), cov4=cov4, cov6=cov6, progress=progress)
+            self, acc.items(), cov4=cov4, cov6=cov6, progress=progress,
+            intern_payloads=self.intern_payloads)   # #667:底座属性,缺省 True 行为不变

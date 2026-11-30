@@ -26,6 +26,10 @@ class DshieldSource(Source):
     stale_days = 1
     reliability = 0.70
     infra_noise_filter = False         # 显式关:存量源行为不变(#531;基类默认已翻 True)
+    # #667:载荷去重率 0.900(v4,2026-11-30 主检出真纪元量得,dev/dedup_table.py
+    # 同口径)≥ 0.9 → 证据内联,不字典化。读数出处 docs/reports/2026-11-29-
+    # lookup-parallel/667/work-log.md。
+    intern_payloads = False
 
     def download(self, token: CancelToken | None = None) -> None:
         self._data_dir.mkdir(parents=True, exist_ok=True)

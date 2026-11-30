@@ -89,6 +89,10 @@ class DataplaneSource(Source):
     # 1 行(dnsrd)。数据文件零改写,关 IP_RADAR_INFRA_NOISE_FILTER
     # 重建即复原。
     infra_noise_filter = True
+    # #667:载荷去重率 0.935/0.952(v4/v6,2026-11-30 主检出真纪元量得,
+    # dev/dedup_table.py 同口径)≥ 0.9 → 证据内联,不字典化;读数出处
+    # docs/reports/2026-11-29-lookup-parallel/667/work-log.md。
+    intern_payloads = False
 
     SIGNALS = {
         "sshpwauth": "https://dataplane.org/signals/sshpwauth.txt",

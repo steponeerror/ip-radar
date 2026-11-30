@@ -10,8 +10,8 @@
 本地没有可算纪元的源逐个跳过(写明原因)。键数/载荷数用 env/txn stat
 (O(1)),不逐键游标——体检是门,不是全量盘点。
 
-cn_isp 实测 ≈ 1.011(同样带 _net),显式豁免:另票处理(#658 范围外,
-主人 2026-11-30 裁「cn_isp 另票」),不在本票改。
+cn_isp 原在 #658 时显式豁免(另票处理);本票(#667,主人 2026-11-30 裁
+「规则做干净」)已兑现:六个过线源全部内联,EXEMPT 清空。
 """
 from pathlib import Path
 
@@ -20,19 +20,17 @@ import pytest
 lmdb = pytest.importorskip("lmdb")
 
 DEDUP_GATE = 0.9
-# 去重率过线的源必须开内联(行为绑定见 test_required_inline_sources_are_inline)
-REQUIRED_INLINE = {"ipinfo_lite"}
-# 显式豁免(值 = 豁免理由,必须带票号去向)
-EXEMPT = {"cn_isp": "另票:cn_isp 与 ipinfo_lite 同病(载荷带 _net,实测"
-                     "≈1.011),按主人 2026-11-30 裁决另票处理,不进 #658 第一张"}
-# 本票外但实测过线的源(2026-11-30 主检出真实纪元量得,真实读数:
-# dataplane 0.935/0.952、bruteforce_blocker 1.000、dshield 0.900、
-# f3csystems 0.997),第一张票不碰(任务书:只有 ipinfo_lite 开开关)。
-# 显式钉在此处:谁把缺省改掉、或把它们加进 REQUIRED_INLINE,都必须动
-# 这里留痕;哪天它们不再过线(如已开内联),名册会红提醒清册。去向待
-# 主人裁(另票还是择日开内联),见 work-log-impl1.md「待裁」。
-PENDING_DECISION = {"dataplane", "bruteforce_blocker", "dshield",
-                    "f3csystems"}
+# 去重率过线的源必须开内联(行为绑定见 test_required_inline_sources_are_inline)。
+# 实测读数(2026-11-30 主检出真实纪元,dev/dedup_table.py 同口径):
+# ipinfo_lite ≈1.000、cn_isp ≈1.011、dataplane 0.935/0.952、
+# bruteforce_blocker 1.000、dshield 0.900、f3csystems 0.997。
+REQUIRED_INLINE = {"ipinfo_lite", "cn_isp", "dataplane",
+                   "bruteforce_blocker", "dshield", "f3csystems"}
+# 显式豁免(值 = 豁免理由,必须带票号去向);#667 兑现后清空。
+EXEMPT: dict[str, str] = {}
+# 机制留着:以后新发现的过线源先登记在这里(带票号去向),裁决后再
+# 挪进 REQUIRED_INLINE 或 EXEMPT。
+PENDING_DECISION: set[str] = set()
 
 
 def _real_data_dir() -> Path | None:
@@ -197,10 +195,32 @@ def test_partial_local_samples_do_not_falsely_flag_roster(tmp_path):
 
 def test_required_inline_sources_are_inline(tmp_path):
     """REQUIRED_INLINE 里的源必须真的在产品路径上开内联(行为绑定,不靠
-    名册自觉):小样本走源自己的 rebuild() 后,产物不得有 payloads 命名库。
-    本地旧纪元还是字典形态不影响本条——绑定的是代码行为,不是盘上存量。"""
+    名册自觉):两层绑定。
+
+    ① 属性层:每个名册源的类 intern_payloads 必须是 False(#667 起走底座
+    SourceBase.intern_payloads 属性,三条 rebuild 车道都把它传下去);
+    再钉一个非名册代表(firehol)仍是缺省 True——防止有人把底座缺省
+    翻掉让「其他源不变」变成空话。
+
+    ② 产物层:小样本走源自己的 rebuild() 后,产物不得有 payloads 命名库
+    (拿 ipinfo_lite 钉直调 rebuild_dual_family 车道)。本地旧纪元还是
+    字典形态不影响本条——绑定的是代码行为,不是盘上存量。"""
+    from ipdb._sources._base import SourceBase
+    from ipdb._sources.bruteforce import BruteforceSource
+    from ipdb._sources.cn_isp import ChineseISPSource
+    from ipdb._sources.dataplane import DataplaneSource
+    from ipdb._sources.dshield import DshieldSource
+    from ipdb._sources.f3csystems import F3cSystemsSource
+    from ipdb._sources.firehol import FireholBlocklistSource
     from ipdb._sources.ipinfo_lite import IPinfoLiteSource
+    assert SourceBase.intern_payloads is True          # 底座缺省:其他源不变
+    assert FireholBlocklistSource.intern_payloads is True   # 非名册代表,低去重率源仍在挣钱
     assert "ipinfo_lite" in REQUIRED_INLINE     # 名册自检:豁免表不得收编它
+    for cls in (IPinfoLiteSource, ChineseISPSource, DataplaneSource,
+                BruteforceSource, DshieldSource, F3cSystemsSource):
+        assert cls.intern_payloads is False, (
+            f"{cls.__name__} 在 REQUIRED_INLINE 名册里但 intern_payloads"
+            "不是 False——名册与产品路径脱钩了")
     (tmp_path / "ipinfo_lite.csv").write_text(
         "network,country,country_code,continent,continent_code,"
         "asn,as_name,as_domain\n"
