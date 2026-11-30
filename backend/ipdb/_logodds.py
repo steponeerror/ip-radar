@@ -4,9 +4,12 @@
 语义:r = 该源单独作证时答对的频率(单源 conf = r);证据随龄指数衰减,
 方向不变强度衰减;多类别带背景质量(未观测答案的隐含概率)。
 """
+import logging
 import math
 from collections.abc import Iterable
 from datetime import datetime, timezone
+
+logger = logging.getLogger(__name__)
 
 DEFAULT_HALF_LIFE_DAYS: float = 60.0
 # 按类型的半衰期表继续空着 = 全类型统一 60d(spec §3.1;#523 裁决 2026-11-28
@@ -20,6 +23,10 @@ DEFAULT_HALF_LIFE_DAYS: float = 60.0
 # ③ 没有阳性锚可以校准——表填错方向比不填更糟(宁少算哲学;票 #350)。
 # 钟已在 #523 修(这些中位数是旧 first_seen 时钟下量的),重扫(约
 # 11 分钟)前不估;填表要过的流程(口径、数据、人裁点)见工单 #543。
+# 填表前先看 accuser_pool(#701/#702 评审 M1):同源跨 ctype 共享合并
+# 钟,按类型半衰期落地后别的 ctype 会借到最年轻一行的钟、系数可能高于
+# 旧逐行 max(反例见 #702 评审报告 ①),届时须同步改按 (r, ctype) 各取
+# 各的 ls 或另票。
 DECAY_OVERRIDES: dict[str, float] = {}
 # 谱系去重的派生源集合(R1-F1):种子 = 无 _registry 导入时的兜底;
 # _registry 导入时按源 class attr(derived=True)fill-in-place 覆盖
@@ -186,27 +193,39 @@ def first_hand_votes(entries: Iterable[tuple[str, float, str | None]
 
 # 源时间语义缓存(#701):源名 → SourceBase.single_timestamp_means 取值
 # ("first_seen" 缺省 / "last_seen")。声明面只在各源 class attr
-# (_base.py:125;现行五个 last_seen 语义源 = tor_exits / abuseipdb /
-# reportedip / dataplane / stopforumspam),首次调用 accuser_pool 时经
-# _registry 灌装一次——不学 DERIVED_SOURCES/LINEAGE_ANCHORS 的 import 期
-# fill-in-place 是因为消费时机在打分热路径,懒灌装让纯 _logodds 单测
-# 不必拖起整个注册表;灌装后查不到的名字(测试假源名/未登记名)按
-# 缺省 first_seen。
+# (SourceBase.single_timestamp_means;现值五个 last_seen 语义源 =
+# tor_exits / abuseipdb / reportedip / dataplane / stopforumspam,名单
+# 以声明面 grep single_timestamp_means 为准),首次调用 accuser_pool
+# 时经 _registry 灌装——不学 DERIVED_SOURCES/LINEAGE_ANCHORS 的 import
+# 期 fill-in-place 是因为消费时机在打分热路径,懒灌装让纯 _logodds
+# 单测不必拖起整个注册表;查不到的名字(测试假源名/未登记名)按缺省
+# first_seen。缓存记灌装时的 default 对象(#702 评审 ②):default 换
+# 实例(测试 monkeypatch 单源注册表)即重灌,不读旧表。
 _ts_semantics: dict[str, str] = {}
+_ts_semantics_reg: object | None = None
 _ts_semantics_filled = False
 
 
 def _source_ts_semantics(src: str) -> str:
     """查源的上游唯一时间语义(#701,#523 裁决 Q27 的消费侧):注册表
     函数内延迟导入(模块级会循环:_registry → _merge → _logodds),按
-    default 注册表源实例的 class attr 灌缓存;灌装失败/查不到的名字
-    按缺省 "first_seen"(保守 = 取最早,宁少算)。"""
-    global _ts_semantics_filled
-    if not _ts_semantics_filled:
-        from . import _registry   # 延迟导入,理由见上表注
-        _ts_semantics.update(
-            {s.name: getattr(s, "single_timestamp_means", "first_seen")
-             for s in _registry.default.sources()})
+    default 注册表源实例的 class attr 灌缓存,default 换实例即重灌;
+    发现失败 warning 后按空表继续——所有名字落缺省 "first_seen"
+    (取最早,宁少算)。"""
+    global _ts_semantics_filled, _ts_semantics_reg
+    from . import _registry   # 延迟导入,理由见上表注
+    if not _ts_semantics_filled or _ts_semantics_reg is not _registry.default:
+        try:
+            semantics = {
+                s.name: getattr(s, "single_timestamp_means", "first_seen")
+                for s in _registry.default.sources()}
+        except Exception as e:
+            logger.warning("accuser_pool 源时间语义表灌装失败(%r),"
+                           "全部按缺省 first_seen(宁少算)", e)
+            semantics = {}
+        _ts_semantics.clear()
+        _ts_semantics.update(semantics)
+        _ts_semantics_reg = _registry.default
         _ts_semantics_filled = True
     return _ts_semantics.get(src, "first_seen")
 
@@ -251,35 +270,41 @@ def accuser_pool(entries: Iterable[tuple[str, float, str | None]
     first_seen 语义(缺省)取 min(fs 可解析者),last_seen 语义取
     max(fs);ls 一律取 max(ls 可解析者);再用 (fs*, ls*) 算该源系数
     (同源各行同系数,取 max 循环退化为每 (r, 有效 ctype) 组合一次)。
+
+    「只降不升」两条性质的前提是各 ctype 半衰期相同(DECAY_OVERRIDES
+    为空,2026-12-01 现状;#702 评审 M1/①):
     last_seen 语义源合并钟 = max(max fs, max ls) = 旧逐行最大有效钟,
     系数逐位不变(镜像读数:dataplane 等 drop=0);first_seen 语义源
-    合并钟 ≤ 旧钟,r>0.5 时系数只降不升(镜像:cross-70 线 −245、
-    corroborated 翻转 0、无地址分数上升)。边界:r<0.5(logit 负)时
-    钟变老让负系数绝对值变小(系数向 0 升),「只降不升」只在正系数
-    指控域成立——现网多观测冲突源(threatfox/otx/urlhaus/tweetfeed)
-    均 r>0.5 或系数恒 0。ls* < fs* 的上游错值组合由 _age_days 既有钳制
-    (取较晚者,#523 返工裁决)兜住,不在此另判。胜出行概念对系数失效
-    (同源各行同系数);details 展示逐观测自己的 fs/ls,不经本函数,
+    合并钟 ≤ 旧逐行最大有效钟,且 r 取任何符号都不升——正系数变老变
+    小;负系数池取 max 本落在最老一行(最接近 0),合并钟不早于最早
+    一行的钟,只会更负或不变(#702 评审 M2 更正:初版「r<0.5 向 0 升」
+    方向写反)。一旦按类型半衰期落地(#543 填 DECAY_OVERRIDES),跨组
+    池化下同源不同 ctype 共享最年轻一行的合并钟,系数可能高于旧逐行
+    max(反例见 #702 评审报告 ①)——届时须改为按 (r, ctype) 各取各的
+    ls 或另票。ls* < fs* 的上游错值组合由 _age_days 既有钳制兜住(取
+    较晚者 = fs*,#523 返工裁决;能合并出该组合必追溯到某行自身 ls<fs,
+    属入库绊线辖区,不在此另判也不在计分路径告警)。胜出行概念对系数
+    失效(同源各行同系数);details 展示逐观测自己的 fs/ls,不经本函数,
     不受影响。
     """
-    merged: dict[str, tuple[float, list, list, set]] = {}
-    # 值 = (首行 r, 可解析 fs 列表, 可解析 ls 列表, (r, 有效ctype) 组合集)。
-    # r 取首行——真实路径按源恒定(注册表声明面);组合集仍逐行收,跨组
-    # 池化下同源不同 ctype 各算一次取 max(半衰期按各行类型,旧语义)。
+    merged: dict[str, tuple[list, list, set]] = {}
+    # 值 = (可解析 fs 列表, 可解析 ls 列表, (r, 有效ctype) 组合集);
+    # 组合集逐行收,跨组池化下同源不同 ctype 各按合并钟算一次取 max
+    # ——半衰期查表仍按各行类型,钟是全源共享的(M1 前提见 docstring)。
     for src, r, first_seen, *per_entry in entries:
         row = merged.get(src)
         if row is None:
-            row = merged[src] = (r, [], [], set())
+            row = merged[src] = ([], [], set())
         eff_ctype = per_entry[0] if per_entry else ctype
-        row[3].add((r, eff_ctype))
+        row[2].add((r, eff_ctype))
         ts_fs = parse_ts(first_seen)
         if ts_fs is not None:
-            row[1].append(ts_fs)
+            row[0].append(ts_fs)
         ts_ls = parse_ts(per_entry[1]) if len(per_entry) > 1 else None
         if ts_ls is not None:
-            row[2].append(ts_ls)
+            row[1].append(ts_ls)
     by_source: dict[str, float] = {}
-    for src, (r, fss, lss, rctypes) in merged.items():
+    for src, (fss, lss, rctypes) in merged.items():
         if _source_ts_semantics(src) == "last_seen":
             fs = max(fss) if fss else None      # 最近见到语义:最晚 fs
         else:
