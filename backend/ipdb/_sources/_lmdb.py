@@ -904,17 +904,11 @@ def rebuild_lmdb(records, base: Path, on_commit: Callable[[object, bool], None],
     pidx/payloads 两个命名库**一个都不打开**(打开即留命名库描述符键,
     .count 与逐键对拍都会差 1),主库值直接写 [end, evidence] 内联
     证据;读侧 encode_value/resolve_evidence/lookup 双形态兼容,零改动。
-    为什么 ipinfo_lite 要关:它的载荷带原始网段 _net(ipinfo_lite.py),
-    330 万行全唯一(dedup_table.py payloads/键 ≈ 1.000),字典化零收益,
-    却要每批把按 blake2b 序的 pidx 随机反查树整棵弄脏——本地实测写盘
-    11,337MB(产物 1,074MB 的 10 倍)、RSS 峰值 2,034MB;服务器(2GB
-    内存 + 机械盘)100 万行后每秒 <350 行、v6 腿建不完被停顿线杀。
-    内联后同一 CSV:写盘 2,259MB、RSS 929MB、双腿 77.1s(现状 96.6s),
-    服务器构建段 + sync 249s 全程不衰减;产物尺寸实测反而更小(v4
-    −14.6%、v6 −25.0%,v4 树深 3→4;镜像 4.1M 行,#658 工作日志 G3 ——
-    草案的 +6.6%/+10.9% 出自原型 V9 旧 CSV,与实测相反)。数字出处:
-    docs/reports/2026-11-29-lookup-parallel/658/设计草案-658.md §1。其它源去重率 0.002–0.063,字典化仍在挣钱,
-    缺省不变(只有显式关掉才内联)。
+    哪些源关:由底座属性 SourceBase.intern_payloads(_base.py,含门槛
+    与代价口径)与名册规则(离线体检
+    backend/tests/sources/test_dedup_ratio_inline_gate.py)决定——
+    名册外源(去重率低,字典化仍在挣钱)缺省不变,只有属性显式关才
+    内联;数字出处见属性注释(#658/#667)。
 
     stage:可选 (name) 回调,提交段每一步开始前调一次:"drop-pidx"(仅
     字典化时)、"sync"、"compact"、"rename"。子进程车道经
