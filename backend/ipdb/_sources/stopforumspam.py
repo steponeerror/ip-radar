@@ -23,6 +23,7 @@ import math
 import zipfile
 
 from .._source_base import Source
+from ._base import DEFAULT_USER_AGENT
 from .._evidence import Evidence
 from ._download import download_file, CancelToken, redact_url, atomic_write_bytes
 
@@ -126,7 +127,7 @@ class StopForumSpamSource(Source):
         zip_path = self._data_dir / "stopforumspam.zip"
         try:
             download_file(self.url, zip_path, token=token,
-                          headers={"User-Agent": "ip-lookup-tool/1.0"})
+                          headers={"User-Agent": DEFAULT_USER_AGENT})
             data = zip_path.read_bytes()
             if not data.strip():
                 raise RuntimeError(f"Empty response from {redact_url(self.url)}")

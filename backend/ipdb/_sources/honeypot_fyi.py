@@ -40,6 +40,7 @@ import logging
 
 from .._evidence import Evidence
 from .._source_base import Source
+from ._base import DEFAULT_USER_AGENT
 
 logger = logging.getLogger(__name__)
 
@@ -109,7 +110,7 @@ class HoneypotFyiSource(Source):
         scratch = self._path.with_name(self._path.name + ".dl")
         try:
             download_file(self.url, scratch, token=token,
-                          headers={"User-Agent": "ip-lookup-tool/1.0"})
+                          headers={"User-Agent": DEFAULT_USER_AGENT})
             raw = scratch.read_bytes()
             if not raw.strip():
                 raise RuntimeError(

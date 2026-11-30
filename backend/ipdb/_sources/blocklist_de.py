@@ -11,7 +11,7 @@ import os
 import shutil
 from pathlib import Path
 
-from ._base import IpListSource
+from ._base import DEFAULT_USER_AGENT, IpListSource
 from ._download import download_file, CancelToken, CancelledError
 
 _BASE_URL = "https://lists.blocklist.de/lists"
@@ -113,7 +113,7 @@ class BlocklistDeSource(IpListSource):
                 logger.info(f"Downloading blocklist_de/{list_name}...")
                 try:
                     download_file(url, scratch, token=token,
-                                  headers={"User-Agent": "ip-lookup-tool/1.0"})
+                                  headers={"User-Agent": DEFAULT_USER_AGENT})
                     landed.append((scratch, dest))
                 except Exception as e:
                     failed.append(list_name)
