@@ -432,3 +432,45 @@ def test_health_no_files_stale(tmp_path):
 def test_download_host_is_none(tmp_path):
     """五家出版方无单一权威主机(cn_isp 先例)——registry 名册落 '-'。"""
     assert CloudRangesSource(data_dir=tmp_path).download_host is None
+
+
+def test_rebuild_aborts_when_feed_swapped_mid_harvest(tmp_path):
+    """#675 返工必改 1:cloud_ranges 走基类 Source.rebuild——harvest 先
+    把五家 feed 全物化进 acc 再提交,签名一取若留在 rebuild_lmdb 入口就
+    在物化之后,读窗口守卫看不见。现由 Source.rebuild 在 harvest 之前
+    预取签名(raw_sig0):harvest 途中换一家 feed → 弃提交,ptr 与
+    .count 不动。换文件同时把目录 mtime 推到 ptr 之后,双腿判未收敛,
+    重建照跑——守卫窗口现在盖住整个 harvest。"""
+    import json
+    import os
+    import pytest
+    from ipdb._sources._lmdb import count_path, read_ptr
+    _write_all(tmp_path)
+    s = CloudRangesSource(data_dir=tmp_path)
+    s.rebuild()                                    # 种子纪元
+    old_ptr = read_ptr(s._lmdb_base)
+    old_count = count_path(s._lmdb_base).read_text()
+
+    def swap_oracle():                             # 下载同款落盘形态:tmp +
+        tmp = (tmp_path / _DIR / "oracle.json.with_new")  # rename(rename 改
+        tmp.write_text(json.dumps(                 # 目录项 → 目录 mtime 前进,
+            {"regions": [{"region": "us-langley-1",          # 双腿判未收敛};
+                          "cidrs": [{"cidr": "198.19.0.0/16"}]}]}))  # 原地
+        os.replace(tmp, tmp_path / _DIR / "oracle.json")  # write_text 不改
+                                                           # 目录 mtime,会被
+                                                           # 收敛判定跳过)
+    orig_harvest = s.harvest
+    seen = {"n": 0}
+
+    def harvest():
+        for cidr, ev in orig_harvest():
+            seen["n"] += 1
+            if seen["n"] == 1:                     # harvest 途中换另一家 feed
+                swap_oracle()
+            yield cidr, ev
+
+    s.harvest = harvest
+    with pytest.raises(RuntimeError, match="raw file changed during rebuild"):
+        s.rebuild()
+    assert read_ptr(s._lmdb_base) == old_ptr
+    assert count_path(s._lmdb_base).read_text() == old_count

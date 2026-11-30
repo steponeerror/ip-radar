@@ -194,3 +194,41 @@ def test_three_list_cross_hit_union_and_coexistence(tmp_path):
     # 异模板共存 + 流式撞 acc 合并 + extras 保留
     assert by_cls["proxy"]["tags"] == ["firehol_proxies"]
     assert by_cls["proxy"]["is_proxy"] is True
+
+
+def test_rebuild_aborts_when_netset_swapped_mid_read(tmp_path):
+    """#675 接线钉子(返工必改 3):firehol rebuild 把 raw_files=
+    self._data_files 传进 rebuild_dual_family——删掉那一行此用例红
+    (目录 raw 无清单钩子 = 守卫不设防,照常提交)。firehol 是流式源,
+    读发生在 rebuild_lmdb 窗口内:先换一个文件令双腿判未收敛重跑,再在
+    进度点(签名一取之后、读循环之中)换另一个 → RuntimeError 弃提交,
+    ptr 与 .count 不动。"""
+    from ipdb._sources._lmdb import count_path, read_ptr
+    src = FireholBlocklistSource(tmp_path, selected_lists=["firehol_level1",
+                                                           "firehol_level2"])
+    src._path.mkdir(parents=True)
+    (src._path / "firehol_level1.netset").write_text("1.2.3.0/24\n")
+    (src._path / "firehol_level2.netset").write_text("5.6.7.0/24\n")
+    src.rebuild()                                  # 种子纪元
+    old_ptr = read_ptr(src._lmdb_base)
+    old_count = count_path(src._lmdb_base).read_text()
+
+    import os
+    def swap(path, body):
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_text(body)
+        os.replace(tmp, path)
+
+    swap(src._path / "firehol_level2.netset",
+         "5.6.8.0/24\n")                           # raw 比 ptr 新:双腿都要重跑
+    state = {"n": 0}
+
+    def touch(done, total):                        # 首个进度点换另一个文件
+        state["n"] += 1
+        if state["n"] == 1:
+            swap(src._path / "firehol_level1.netset", "9.9.9.0/32\n")
+
+    with pytest.raises(RuntimeError, match="raw file changed during rebuild"):
+        src.rebuild(progress=touch)
+    assert read_ptr(src._lmdb_base) == old_ptr
+    assert count_path(src._lmdb_base).read_text() == old_count
