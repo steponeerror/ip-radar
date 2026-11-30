@@ -39,6 +39,8 @@ def test_write_mode_adapter_drives_writes(tmp_path, monkeypatch):
         def __init__(self):
             self.batch_sizes = []
             self.seals = 0
+            self.syncs = 0
+            self.aborts = 0
             self.rows = 0
 
         def open(self, staging, map_size, intern_payloads):
@@ -51,7 +53,7 @@ def test_write_mode_adapter_drives_writes(tmp_path, monkeypatch):
             return next_id
 
         def sync(self, env):
-            pass
+            self.syncs += 1
 
         def count_keys(self, env, intern_payloads):
             return self.rows        # 假适配器自己数的总行数
@@ -60,7 +62,7 @@ def test_write_mode_adapter_drives_writes(tmp_path, monkeypatch):
             self.seals += 1
 
         def abort(self, env, staging):
-            pass
+            self.aborts += 1
 
     fake = FakeMode()
     recs = [(f"10.{i}.0.0/24", [{"u": i}]) for i in range(7)]
@@ -75,6 +77,8 @@ def test_write_mode_adapter_drives_writes(tmp_path, monkeypatch):
     assert all(b <= BATCH_SIZE for b in fake.batch_sizes)
     assert sum(fake.batch_sizes) == len(recs)
     assert fake.seals == 1                          # seal 恰一次
+    assert fake.syncs >= 1                          # 提交段必调一次 sync
+    assert fake.aborts == 0                         # 正常路径不调 abort
     assert len(committed) == 1                      # on_commit 恰一次
     assert committed[0] is None                     # on_commit 收到的 env 是 None
     assert n == len(recs)                           # count_keys 的返回值就是函数返回值
@@ -151,8 +155,12 @@ def test_commit_dual_family_calls_pass_no_owner_attributes():
     tests/source_infra/test_reader_pair.py::test_rebuild_dual_family_only_inside_commit_dual_family。
     """
     import ipdb._sources._lmdb as _lmdb
+    from ipdb._sources._lmdb import commit_dual_family
 
     backend_root = Path(inspect.getfile(_lmdb)).parents[2]   # …/backend
+    # 签名面(建议改 5):有人把参数加回签名时,守卫本身要改(显式决策)
+    sig_names = set(inspect.signature(commit_dual_family).parameters)
+    assert not ({"intern_payloads", "stage"} & sig_names), sorted(sig_names)
     offences = []
     for p in sorted((backend_root / "ipdb").rglob("*.py")):
         rel = p.relative_to(backend_root).as_posix()

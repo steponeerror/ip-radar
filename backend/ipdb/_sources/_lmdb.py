@@ -856,7 +856,9 @@ class LegacyWriteMode:
     """「怎么写一个纪元」的六步收在一处(#658 PR3a 抽接缝)。
 
     open / put_batch / sync / count_keys / seal / abort 六个方法各自 =
-    rebuild_lmdb 原来内联的同段代码原样搬入,逻辑一行不改:写法集中
+    rebuild_lmdb 原来内联的同段代码原样搬入;唯一差别:put_batch 经返回
+    值交回 next_id,扩映射重试后 ref_id 不再跳号(语义等价:失败事务的
+    pidx / payloads / 主库写入全回滚,重试同批从头再分)。写法集中
     一处,#658 第三张要在这里换第二种写法(小批量提交型),本票行为
     不变——五个源的重建产物逐字节相同是验收门(出处:设计草案
     658-第三张定稿 §3)。
@@ -983,7 +985,6 @@ DEFAULT_WRITE_MODE = LegacyWriteMode()
 
 
 def rebuild_lmdb(records, base: Path, on_commit: Callable[[object, bool], None], *,
-
                  covered: "int | Auto | None" = None,
                  map_size: int | None = None,
                  progress: Callable[[int, int], None] | None = None,
@@ -1046,7 +1047,9 @@ def rebuild_lmdb(records, base: Path, on_commit: Callable[[object, bool], None],
     内联;数字出处见属性注释(#658/#667)。
 
     stage:可选 (name) 回调,提交段每一步开始前调一次:"drop-pidx"(仅
-    字典化时)、"sync"、"compact"、"rename"。子进程车道经
+    字典化时)、"sync"、"compact"、"rename";`None` 时回落到模块级
+    `_STAGE_SINK`(子进程车道经 `_lmdb.set_stage_sink` 注册,#658 PR3a)。
+    子进程车道经
     _rebuild_child 以 `STAGE <name>` 行上报,父进程的停顿计时见任何
     输出行即重置、阶段名落任务记录与日志(#658:提交段天然无 PROG,
     2026-11-29 线上 v6 腿静默 60 分钟被停顿线杀,死在 sync 还是
@@ -1078,10 +1081,9 @@ def rebuild_lmdb(records, base: Path, on_commit: Callable[[object, bool], None],
     count_keys/seal/abort)全部改走它。只换「怎么写一个纪元」,键、值、
     旁表与提交顺序一个不动。
     """
-    import shutil
     import time
     if stage is None:
-        stage = _STAGE_SINK   # #658 PR3a:子进程车道经 set_stage_sink 注册
+        stage = _STAGE_SINK   # 子进程车道经 set_stage_sink 注册(#658 PR3a)
     mode = write_mode if write_mode is not None else DEFAULT_WRITE_MODE
     t_build0 = time.monotonic()   # #670:build_s 起点(进函数即起表,含
     # staging 建库与全部写库循环;提交段另有起点,见下方 t_commit0)。
@@ -1136,8 +1138,11 @@ def rebuild_lmdb(records, base: Path, on_commit: Callable[[object, bool], None],
                 batch = []
             except lmdb.MapFullError:
                 env.set_mapsize(env.info()["map_size"] * 2)
-                # retry same batch after growth(abort 已回滚本批全部写入,
-                # 重分配仅可能跳号无碰撞,next_id 无需回退)
+                # retry same batch after growth(abort 已回滚本批全部写入)。
+                # put_batch 抛异常时赋值不发生,next_id 回到批前值,ref_id
+                # 从头再分(改前闭包变量已推进会跳号;#658 PR3a 起稠密,
+                # 语义等价:失败事务的 pidx / payloads / 主库写入全回滚;
+                # 钉子 = test_lmdb_helpers.test_ref_ids_dense_after_map_growth_retry)
 
     net_cls = (ipaddress.IPv6Network if ip_version == 6
                else ipaddress.IPv4Network)
@@ -1448,8 +1453,9 @@ def rebuild_dual_family(records, v4_base: Path, v6_base: Path, *,
     v4 不再每次全量重做;与 registry
     _needs_rebuild_of 同谓词,触发车道与跳过判定恒一致。v6 ptr 缺失
     照建(needs_convert 对缺 ptr 恒 True,Q3 不变量不破)。
-    intern_payloads/stage:原样透传两条腿的 rebuild_lmdb(#658;
-    ipinfo_lite 关字典化、提交段阶段心跳都经此处下传)。raw 也原样透传
+    intern_payloads/stage:原样透传两条腿的 rebuild_lmdb(#658;字典化
+    开关经此处下传,提交段心跳改走 `_lmdb.set_stage_sink` 注册口,
+    `stage` 参数留给直接调用方和测试)。raw 也原样透传
     两腿(#669 混代守卫:每条腿各自记 raw 签名,建库期间 raw 被换 →
     该腿弃提交;守卫在 rebuild_lmdb 里,子进程车道与进程内车道同盖,
     此处只传参不另设防)。

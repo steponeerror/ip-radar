@@ -560,8 +560,7 @@ def test_child_main_emits_stage_for_ipinfo_lite(tmp_path, monkeypatch):
     """子进程端接线(#658 PR3a):python -m ipdb._rebuild_child 把 _stage
     回调经 _lmdb.set_stage_sink 注册口交出,ipinfo_lite 的提交段照常在
     stdout 发 STAGE sync/compact/rename 行 —— 心跳由底层发,不再依赖源
-    签名带 stage。此前只有父进程解析半截有测试,评审变异 M8(删
-    _rebuild_child.py 的 kwargs["stage"] = _stage)全绿;变异时本用例红。
+    签名带 stage。上一轮评审的变异(删 stage 探针)全绿;变异时本用例红。
     走真子进程:registry 在导入期解析 IP_RADAR_DATA_DIR,进程内调
     _main 会拿到旧导入的环境,只有新解释器才是产品路径。"""
     import subprocess as _sp
