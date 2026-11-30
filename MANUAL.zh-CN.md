@@ -379,6 +379,10 @@ docker compose start ipradar      # 永远不要 `down -v` ——那会删卷
 - **怎么判断开不开**:和查询并行是同一个判断,跑 `docker compose exec ipradar python -m ipdb._disk_tier`(读 32 个随机块两遍,给出要不要开的建议)。
 - **怎么量**:每轮打一行 INFO,形如 `ssd-cache warm: 70 files, 1793 MiB in 25.0 s (72 MiB/s)`——看 MiB/s 和每轮耗时。
 
+### 重建 IO 优先级(best-effort 最低档)
+
+子进程重建(`IP_RADAR_REBUILD_SUBPROCESS=1`)的子进程启动时把本进程 IO 优先级设成 best-effort 最低档(`ioprio_set(IOPRIO_CLASS_BE, 7)`,等同 `ionice -c2 -n7`;`IP_RADAR_REBUILD_IONICE=0` 可关)。`mq-deadline`/`none` 这类不理 IO 优先级的调度器下是空操作;`bfq`/`cfq` 下生效,最忙时重建只分到一小份(bfq 按权重算,最低档约为默认进程的 1%),没人用时照样独占整盘。刻意不用空闲档(`ionice -c3`):空闲档只在盘完全没人用时才给带宽,查询不断的机器上大源重建永远走不完,会被停顿看门狗反复杀掉重试。**机械盘机器建议把这块盘的调度器设成 `bfq`(udev 规则),否则 IO 优先级不生效**——用 `cat /sys/block/<盘>/queue/scheduler` 查看当前调度器。
+
 ### 维护者注记
 
 发版两个坑:release commit 必须含至少一个非 markdown 文件变更(CI 的 `paths-ignore` 跳过纯 `**.md` 推送,纯 md 的发版 commit 不会触发 tag↔CHANGELOG↔GitHub Release 一致性检查闸);部署服务器上构建前先 `git fetch --tags`,否则版本端点回落旧基线、横幅谎报更新。

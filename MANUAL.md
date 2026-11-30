@@ -379,6 +379,10 @@ The same switch as for parallel lookups (see **Spinning-disk deployments** above
 - **Should you enable it?** Same decision as for parallel lookups: run `docker compose exec ipradar python -m ipdb._disk_tier` (reads 32 random blocks twice and prints a recommendation).
 - **How to measure it?** Each round logs one INFO line like `ssd-cache warm: 70 files, 1793 MiB in 25.0 s (72 MiB/s)` — watch the MiB/s and the wall time per round.
 
+### Rebuild IO priority (best-effort lowest)
+
+Rebuilds running in a child process (`IP_RADAR_REBUILD_SUBPROCESS=1`) set their own IO priority to best-effort lowest — `ioprio_set(IOPRIO_CLASS_BE, 7)`, the same as `ionice -c2 -n7` — at startup (disable with `IP_RADAR_REBUILD_IONICE=0`). On schedulers that ignore IO priorities (`mq-deadline`, `none`) this is a no-op; on `bfq`/`cfq` a big rebuild only gets a small share (roughly 1% of the default weight on bfq) while other work competes, and the full disk when nothing else wants it. The idle class (`ionice -c3`) was deliberately rejected: it only grants bandwidth when the disk is otherwise unused, so on a box with steady query traffic a big rebuild never progresses and gets killed by the stall watchdog in a loop. **On a spinning-disk machine, set the disk's scheduler to `bfq` (a udev rule), otherwise the IO priority has no effect** — check the current scheduler with `cat /sys/block/<disk>/queue/scheduler`.
+
 ### Maintainer notes
 
 Two traps when cutting a release: the release commit must include at least one non-markdown file change (CI's `paths-ignore` skips `**.md`-only pushes, so an md-only release commit never triggers the tag↔CHANGELOG↔GitHub Release consistency gate); and on the deploy server `git fetch --tags` before build, or the version endpoint falls back to an older baseline and the banner false-announces.
