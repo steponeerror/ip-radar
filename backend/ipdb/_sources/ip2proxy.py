@@ -19,6 +19,7 @@ import os
 import zipfile
 
 from .._source_base import Source
+from ._base import DEFAULT_USER_AGENT
 from .._evidence import Evidence
 from ._download import download_file, CancelToken, atomic_write_bytes
 
@@ -77,7 +78,7 @@ class IP2ProxySource(Source):
         zip_path = self._data_dir / "ip2proxy_px2.zip"
         try:
             download_file(self._url, zip_path, token=token, timeout=900,
-                          headers={"User-Agent": "ip-lookup-tool/1.0"})
+                          headers={"User-Agent": DEFAULT_USER_AGENT})
             data = zip_path.read_bytes()
             if not data:
                 raise RuntimeError("Empty response")

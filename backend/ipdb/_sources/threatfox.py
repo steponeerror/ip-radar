@@ -33,6 +33,7 @@ import os
 import zipfile
 
 from .._source_base import Source
+from ._base import DEFAULT_USER_AGENT
 from .._evidence import Evidence
 from .._classification import normalize
 from ._download import download_file, CancelToken, atomic_write_bytes, redact_url
@@ -94,7 +95,7 @@ class ThreatFoxSource(Source):
         zip_path = self._data_dir / "threatfox.zip"
         try:
             download_file(self._keyed_url(auth_key), zip_path, token=token,
-                          headers={"User-Agent": "ip-lookup-tool/1.0"},
+                          headers={"User-Agent": DEFAULT_USER_AGENT},
                           secret=auth_key)
             data = zip_path.read_bytes()
             if not data.strip():

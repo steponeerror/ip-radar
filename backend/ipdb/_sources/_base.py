@@ -29,9 +29,17 @@ from ._rebuild_tail import InfraNoiseGate, covered_counts
 # stdlib/lmdb/orjson,无对本模块的反向 import,模块级提升安全(PR-2 Task 3)
 from ._lmdb import (
     ip_to_int, ip_to_int6, lookup, read_ptr, open_env_read,
-    read_disjoint_flag, load_v6_side_state)
+    read_disjoint_flag, load_v6_side_state, raw_signature)
 
 logger = logging.getLogger(__name__)
+
+# 对外身份 UA(#679 单源点):对外发出的 User-Agent 一律引用本常量,不在别处
+# 重写字面量(守卫 tests/source_infra/test_user_agent_one_source.py)。这是
+# 「对外身份」不是随手字面量——otx_subscribed.py 有靠改这个串过 WAF 的
+# 先例(2026-10-07 实测);改值要主人点头。
+# 已知同串副本:ops/pipeline-core/lib.sh 的 _ff_probe_once 里两处
+# curl -A(健康轮探测;shell 不能 import,改值要同步)。
+DEFAULT_USER_AGENT = "ip-lookup-tool/1.0"
 
 
 class SourceBase:
@@ -410,7 +418,7 @@ class SourceBase:
         不变:次数(retries,默认 3)、退避 2s/4s、warn_if_redirected
         绊线、最后一次失败原样 re-raise。
         """
-        h = {"User-Agent": "ip-lookup-tool/1.0"}
+        h = {"User-Agent": DEFAULT_USER_AGENT}   # #679:对外身份单源点
         if headers:
             h.update(headers)
 
@@ -504,7 +512,7 @@ class IpListSource(SourceBase):
             with_retries(
                 lambda: download_file(
                     self.url, scratch, token=token,
-                    headers={"User-Agent": "ip-lookup-tool/1.0"}),
+                    headers={"User-Agent": DEFAULT_USER_AGENT}),
                 what=self.name, token=token, log=logger)
             raw = scratch.read_bytes()
             if not raw.strip():
@@ -524,6 +532,10 @@ class IpListSource(SourceBase):
         from ._lmdb import commit_dual_family
         if not self._path.exists():
             return 0
+        # #684:本基类先把整份文件逐行读进 records 再调提交,#675 同款
+        # 读窗口缺口——签名一取若留在 rebuild_lmdb 入口就发生在读完之后,
+        # 读途中被换看不见。读循环之前预取签名经 raw_sig0 传下去。
+        raw_sig0 = raw_signature(self._path, self._data_files)
         insert_data = self.get_insert_data()
         gate = InfraNoiseGate(self.name, self.infra_noise_filter)
         records = []
@@ -558,7 +570,8 @@ class IpListSource(SourceBase):
         cov4, cov6 = covered_counts(covered)
         gate.flush()
         return commit_dual_family(
-            self, records, cov4=cov4, cov6=cov6, progress=progress)
+            self, records, cov4=cov4, cov6=cov6, progress=progress,
+            raw_sig0=raw_sig0)   # #684:读前预取签名透传
 
 
 class CsvSource(IpListSource):
@@ -586,6 +599,8 @@ class CsvSource(IpListSource):
         from ._lmdb import commit_dual_family
         if not self._path.exists():
             return 0
+        # #684:先整读进 acc 再提交(同 IpListSource,读前预取签名)。
+        raw_sig0 = raw_signature(self._path, self._data_files)
         gate = InfraNoiseGate(self.name, self.infra_noise_filter)
         # cidr_str -> list[evidence dict], deduped by full-evidence equality
         acc: dict[str, list[dict]] = {}
@@ -633,4 +648,5 @@ class CsvSource(IpListSource):
         # 回写);旧「count=证据数」覆写已删——同 CIDR 多证据并单键,计数
         # 不再随证据数虚增,record_count 恒等于 env 键数。
         return commit_dual_family(
-            self, acc.items(), cov4=cov4, cov6=cov6, progress=progress)
+            self, acc.items(), cov4=cov4, cov6=cov6, progress=progress,
+            raw_sig0=raw_sig0)   # #684:读前预取签名透传

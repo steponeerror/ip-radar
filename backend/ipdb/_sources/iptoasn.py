@@ -5,6 +5,7 @@ from pathlib import Path
 
 from .._evidence import Evidence
 from .._source_base import Source
+from ._base import DEFAULT_USER_AGENT
 from ._download import download_file, CancelToken
 
 logger = logging.getLogger(__name__)
@@ -32,7 +33,7 @@ class IPtoASNSource(Source):
         logger.info("Downloading IPtoASN...")
         try:
             download_file(_TSV_URL, gz_path, token=token,
-                          headers={"User-Agent": "ip-lookup-tool/1.0"})
+                          headers={"User-Agent": DEFAULT_USER_AGENT})
             with gzip.open(gz_path, "rb") as f_in:
                 with open(tmp, "wb") as f_out:
                     shutil.copyfileobj(f_in, f_out)

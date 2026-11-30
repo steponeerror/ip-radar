@@ -112,6 +112,9 @@ https://dataplane.org/signals/sipregistration.txt # dataplane
 https://dataplane.org/signals/smtpgreet.txt # dataplane
 https://dataplane.org/signals/smtpdata.txt # dataplane
 https://dataplane.org/signals/ntpmode7.txt # dataplane
+https://dataplane.org/signals/dnsrdany.txt # dataplane
+https://dataplane.org/signals/sshclient.txt # dataplane
+https://dataplane.org/signals/vncrfb.txt # dataplane
 
 # ── 代理 / Tor / VPN ────────────────────────────────────────
 https://www.dan.me.uk/torlist/ # danmeuk_tor
