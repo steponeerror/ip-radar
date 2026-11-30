@@ -2,7 +2,6 @@ import gzip
 import logging
 import os
 import shutil
-import time
 from pathlib import Path
 
 # 源底座(#248):本类原为唯一无基类源,手抄全套生命周期;现挂
@@ -157,10 +156,11 @@ class IPinfoLiteSource(SourceBase):
         # 六态回写收口 commit_dual_family(#656)。
         # #658:关字典化(理由见本方法 docstring);stage 透传提交段
         # 阶段心跳。缺省 True 不变,其它源不经过这里。
+        # total_est 不传(缺省 0,进度条不定态 --%):与收口前逐字相同
+        # (#656 评审必改 1——原直调就没传,加了就是新行为)。
         return commit_dual_family(
             self, _records, cov4=Auto, cov6=Auto,
             progress=progress,
-            total_est=self._count + self._count6,
             intern_payloads=self.intern_payloads,   # #667:类属性(首例 #658,rebuild 不再写死)
             stage=stage)
 

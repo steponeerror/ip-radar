@@ -149,6 +149,7 @@ def test_same_cidr_different_classification_keeps_both(tmp_path):
         "firehol_abusers_30d", "firehol_proxies"])
     n = src.rebuild()
     assert n == 1
+    assert src._covered_ips == 256   # #656 建议改 5:firehol 车道 covered 断言(/24 → 256 地址)
     recs = src.query("10.0.0.5")
     assert len(recs) == 2
     by_cls = {r["classification_type"]: r for r in recs}

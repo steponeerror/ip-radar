@@ -1337,7 +1337,10 @@ def rebuild_dual_family(records, v4_base: Path, v6_base: Path, *,
     return n4, n6
 
 
-def commit_dual_family(owner, records, *, cov4, cov6, progress=None,
+def commit_dual_family(owner, records, *,
+                       cov4: "int | Auto | None",
+                       cov6: "int | Auto | None",
+                       progress=None,
                        intern_payloads: bool = True,
                        stage: "Callable[[str], None] | None" = None,
                        total_est: int = 0) -> int:
@@ -1350,10 +1353,12 @@ def commit_dual_family(owner, records, *, cov4, cov6, progress=None,
     sidecar 同源;owner._count/_count6 直采,无行数/证据数覆写通道)。
     intern_payloads/stage:原样透传 rebuild_dual_family(#658,见彼处
     docstring)。
-    cov4/cov6:int(显式覆盖数,提交后回写 owner._covered_*;基类物化车道
+    cov4/cov6:三态,语义与 rebuild_dual_family 的 covered4/6 一致:
+    int(显式覆盖数,提交后回写 owner._covered_*;基类物化车道
     covered_counts 的产物)= Auto 哨兵(写库循环内统计,#656 起接线:
     setter 回调落 owner._covered_*,提交时序与直调站点逐位相同,提交后
-    不再覆写)。
+    不再覆写)= None(不写 .cov 旁表,提交尾把 None 回写 _covered_*;
+    现役调用方不触发,与被调方同语义留通道)。
     total_est:原样透传 rebuild_dual_family(流式源无 __len__,进度条用
     上一轮计数估计;调用方须在重建前读好 owner._count+_count6——本函数
     提交尾会覆写这两个槽)。
