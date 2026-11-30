@@ -33,6 +33,7 @@ services:
       #   # IP_RADAR_ALERT_URLS: "mailto:you@example.com,https://larksuite.com/api/v2/hooks/xxx"   # 源停更/连续失败/库未加载告警(apprise 多接收者逗号分隔;默认空=静音)
       #   # IP_RADAR_REBUILD_SUBPROCESS: "1"   # 小内存机防 RSS 棘轮:重建挪子进程,完成即归还 OS
       #   # IP_RADAR_REBUILD_STALL_S: "3600"   # 重建检查点低内存时预算内等待(秒)而非弃进度;0=立即中止(旧行为)
+      #   # IP_RADAR_REBUILD_IONICE: "0"   # 重建子进程启动即把 IO 优先级设成 best-effort 最低档(只在 bfq/cfq 调度器下有效,机械盘机器用 udev 规则设 bfq);"0" 关
       #   # IP_RADAR_REBUILD_QUIET_MAX_MIN: "60"   # 子进程车道停顿阈值(分钟;多久没读到输出判挂死);0=关掉;注意不是 IP_RADAR_REBUILD_STALL_S(那是重建检查点低内存预算,单位秒,0=立即中止)
       #   # IP_RADAR_DISK_CACHE_TIER: "1"   # 查询并行总开关:只有值恰为 "1" 才开;机械盘 + SSD 缓存层的机器专用,SSD/内存缓存机器开了白付线程成本(开前先量盘:docker compose exec ipradar python -m ipdb._disk_tier)
       #   # IPRADAR_LOOKUP_THREADS: "16"   # 查询并行线程数,仅上面的总开关开启时生效;缺省 16
