@@ -787,9 +787,14 @@ class UpdateManager:
         # 源名、received/total、当前阶段(若有)。
         if now - self._prog_info_log.get(task.id, 0.0) >= 60.0:
             self._prog_info_log[task.id] = now
-            logger.info("rebuild %s: %d/%d%s", task.source_name, received,
-                        total,
-                        f" (stage {task.stage})" if task.stage else "")
+            # 相位随行(#670):下载期的 `rebuild <源>: n/n` 曾被误读成
+            # 重建已在跑(2026-11-29 读数「二之四」,据此错开过 #669)。
+            # 带上任务相位(downloading/loading),数字与单位含义不变;
+            # stage 后缀保留。无消费方解析此行(backend/ops/scripts
+            # 全查过,#670 工作日志)。
+            logger.info("rebuild %s: %d/%d (%s%s)", task.source_name,
+                        received, total, task.state,
+                        f", stage {task.stage}" if task.stage else "")
         pct = int(received * 100 / total) if total > 0 else 0
         last_ts, last_pct = self._prog.get(task.id, (0.0, -1))
         finished = total > 0 and received >= total
@@ -895,6 +900,27 @@ class UpdateManager:
         永久卡 loading、batch 永不完成。
         """
         stderr_buf: list[str] = []
+
+        def _forward_stderr(committed_only: bool) -> None:
+            """子进程 stderr 缓冲 → 父 logger(容器日志面)。
+
+            成功车道(committed_only=False)全量转发(载入期 infra 排除
+            计数等人类可读行,issue #183;正常子进程 stderr 为空,零噪
+            音)。三条失败车道(cancelled/reader_error/stalled,均在
+            rc==0 收口前返回)只捞含 ` committed:` 的行(#670 返工,
+            评审必须改 2):「v4 腿已提交、v6 腿被停顿线杀」正是 #658
+            事故的形状,已提交腿的提交行不能跟着整段缓冲一起丢;其余
+            行维持现状不扩面。转发时机都是子进程退出后,行出现时间 ≠
+            行发生时间(#659 的 IO priority 行曾被误读)。"""
+            for ln in stderr_buf:
+                if not ln.strip():
+                    continue
+                if committed_only and " committed:" not in ln:
+                    continue
+                logger.info("rebuild child %s (forwarded at child "
+                            "exit): %s",
+                            task.source_name, ln.rstrip())
+
         task.stage = None          # 车道起点清上一轮阶段(#658;Task.stage 字段)
         try:
             proc = subprocess.Popen(
@@ -1039,6 +1065,7 @@ class UpdateManager:
             # #488(2026-11-28):已 cancelled 不重写(取消写入与子进程车道收尾的窄窗口)。
             if task.state != "cancelled":
                 self._set_state(task, "cancelled")
+            _forward_stderr(committed_only=True)   # #670:已提交腿的提交行
             self._drop_child_staging(source, task)
             return False
         if reader_error is not None:
@@ -1047,6 +1074,7 @@ class UpdateManager:
                            task.source_name, reader_error)
             self._set_state(task, "failed", str(reader_error),
                             error_code="rebuild")
+            _forward_stderr(committed_only=True)   # #670:已提交腿的提交行
             self._drop_child_staging(source, task)
             return False
         if stalled:
@@ -1057,16 +1085,14 @@ class UpdateManager:
             logger.warning("rebuild subprocess stalled for %s: %s",
                            task.source_name, error)
             self._set_state(task, "failed", error, error_code="rebuild")
+            _forward_stderr(committed_only=True)   # #670:已提交腿的提交行
             self._drop_child_staging(source, task)
             return False
         if rc == 0:
             # 成功路径也留痕子进程 stderr 人类可读行(如载入期 infra 排除
             # 计数,issue #183):原先只在失败尾摘 300 字,成功即丢 ——
             # 排除日志在生产容器将不可见。正常子进程 stderr 为空,零噪音。
-            for ln in stderr_buf:
-                if ln.strip():
-                    logger.info("rebuild child %s: %s",
-                                task.source_name, ln.rstrip())
+            _forward_stderr(committed_only=False)
             try:
                 source.load()
             except Exception as e:
@@ -1157,6 +1183,7 @@ class UpdateManager:
             task.received = task.total = 0
             self._set_state(task, "loading")
             self._prog[task.id] = (0.0, -1)
+            t_loading = time.monotonic()    # #670:done 汇总行的总秒数起点
             if os.environ.get("IP_RADAR_REBUILD_SUBPROCESS") == "1":
                 # 子进程车道(2026-10 小机 RSS 棘轮根修):rebuild 在一次性
                 # 子进程执行,退出即归还堆高水位(动因见 _rebuild_child
@@ -1192,6 +1219,14 @@ class UpdateManager:
                 if task.state != "cancelled":
                     self._set_state(task, "cancelled")
                 return
+            # #670:双腿都提交完成后的一行汇总(源名 + 两族键数 + 总秒
+            # 数;键数读 owner._count/_count6,两条车道都在收尾重同步;
+            # 测试假源没有这对槽 → "?")。成功重建此前在任务面没有任何
+            # 收尾行,哪一刻建完只能拿 stage rename 的时间反推。
+            logger.info("rebuild %s: done: keys4=%s keys6=%s elapsed_s=%.1f",
+                        task.source_name, getattr(source, "_count", "?"),
+                        getattr(source, "_count6", "?"),
+                        time.monotonic() - t_loading)
             self._set_state(task, "done")
         finally:
             src_lock.release()
