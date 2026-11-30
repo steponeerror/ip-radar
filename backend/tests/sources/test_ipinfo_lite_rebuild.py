@@ -2,6 +2,8 @@
 import builtins
 from pathlib import Path
 
+import pytest
+
 from ipdb._sources._lmdb import rebuild_lmdb, ptr_path
 
 
@@ -32,6 +34,91 @@ def test_ipinfo_lite_rebuild_from_csv(tmp_path):
     assert n == 1
     assert s.query("1.0.0.1")["country_code"] == "AU"
     s._reader.close()
+
+
+def test_ipinfo_lite_rebuild_inline_form_and_keywise_equal(tmp_path):
+    """#658:ipinfo_lite 重建产物是不字典化形态(无 payloads/pidx 命名库、
+    主库值第二元素是内联证据),且同一份小样本用开关两边各建一次,逐键
+    (end, evidence) 全等(字典化侧经 payloads 解引用)。"""
+    import lmdb as _lmdb
+    import orjson as _orjson
+    from ipdb._sources.ipinfo_lite import IPinfoLiteSource
+    from ipdb._sources._lmdb import rebuild_lmdb
+    header = ("network,country,country_code,continent,continent_code,"
+              "asn,as_name,as_domain\n")
+    rows = (
+        '1.0.0.0/24,Australia,AU,Oceania,OC,AS13335,"Cloudflare, Inc.",cloudflare.com\n'
+        '8.8.8.0/24,,US,,,AS15169,Google,google.com\n'
+        "2001:db8::/32,,,JP,AS,AS65531,V6 AS,v6.example\n")
+    (tmp_path / "ipinfo_lite.csv").write_text(header + rows)
+    s = IPinfoLiteSource(tmp_path)
+    s.rebuild()                                   # 产品路径:开关关着
+
+    def _check_inline_form(env, expect_keys):
+        with pytest.raises(_lmdb.NotFoundError):
+            env.open_db(b"payloads", create=False)
+        with pytest.raises(_lmdb.NotFoundError):
+            env.open_db(b"pidx", create=False)
+        assert env.stat()["entries"] == expect_keys
+        with env.begin() as txn:
+            for _, v in txn.cursor():
+                end, ev = _orjson.loads(v)
+                assert isinstance(ev, dict)       # 内联证据,非 int ref
+
+    _check_inline_form(s._reader, 2)
+    _check_inline_form(s._reader6, 1)
+
+    # 同一份样本手工建一份字典化形态,逐键解引用对拍
+    val4 = {"country_code": "AU", "asn": 13335,
+            "as_name": "Cloudflare, Inc.",
+            "has_asn": True, "_net": "1.0.0.0/24",
+            "continent_code": "OC", "country_name": "Australia",
+            "as_domain": "cloudflare.com"}
+    val4b = {"country_code": "US", "asn": 15169, "as_name": "Google",
+             "has_asn": True, "_net": "8.8.8.0/24",
+             "as_domain": "google.com"}
+    val6 = {"country_code": "", "asn": 65531, "as_name": "V6 AS",
+            "has_asn": True, "_net": "2001:db8::/32", "continent_code": "AS",
+            "as_domain": "v6.example"}
+    recs4 = [("1.0.0.0/24", val4), ("8.8.8.0/24", val4b)]
+    envs4 = []
+    rebuild_lmdb(recs4, tmp_path / "interned4.lmdb",
+                 lambda e, d: envs4.append(e))          # 缺省 True
+    envs6 = []
+    rebuild_lmdb([("2001:db8::/32", val6)], tmp_path / "interned6.lmdb",
+                 lambda e, d: envs6.append(e), ip_version=6)
+    for inline, interned in ((s._reader, envs4[0]),
+                             (s._reader6, envs6[0])):
+        pay = interned.open_db(b"payloads")
+        with inline.begin() as ta, interned.begin() as tb:
+            ca, cb = ta.cursor(), tb.cursor()
+            ka, va = ca.item() if ca.first() else (None, None)
+            kb, vb = cb.item() if cb.first() else (None, None)
+            while ka is not None:
+                if kb is None or ka < kb:
+                    if ka == b"payloads":          # 字典化侧描述符键,预期差异
+                        ka, va = ca.item() if ca.next() else (None, None)
+                        continue
+                    pytest.fail(f"only in inline: {ka!r}")
+                if ka == b"payloads":
+                    ka, va = ca.item() if ca.next() else (None, None)
+                    continue
+                if kb == b"payloads":              # 字典化侧描述符键排在中间的形态
+                    kb, vb = cb.item() if cb.next() else (None, None)
+                    continue
+                assert ka == kb, (ka, kb)
+                end_a, ev_a = _orjson.loads(va)
+                end_b, ref_b = _orjson.loads(vb)
+                raw = tb.get(ref_b.to_bytes(8, "big"), db=pay)
+                assert int(end_a) == int(end_b)
+                assert ev_a == _orjson.loads(raw)
+                ka, va = ca.item() if ca.next() else (None, None)
+                kb, vb = cb.item() if cb.next() else (None, None)
+            assert kb is None or kb == b"payloads"
+    envs4[0].close()
+    envs6[0].close()
+    s._reader.close()
+    s._reader6.close()
 
 
 def test_ipinfo_lite_not_built_returns_empty(tmp_path):

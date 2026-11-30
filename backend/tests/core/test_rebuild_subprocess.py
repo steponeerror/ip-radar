@@ -450,3 +450,215 @@ def test_reader_crash_fails_fast(tmp_path, monkeypatch):
         for p in icpt.procs:
             if p.poll() is None:
                 p.kill()
+
+
+# ── #658:提交段阶段心跳(STAGE 行)+ stderr 保留异常链末段 ──
+
+
+def test_stage_line_recorded_and_not_counted_as_progress(tmp_path, monkeypatch):
+    """STAGE 行解析(#658):`STAGE sync` 不报错、不进 received/total,
+    但落任务记录(Task.stage);随后 OK 行照常收口 done。"""
+    monkeypatch.setenv("IP_RADAR_REBUILD_SUBPROCESS", "1")
+    monkeypatch.delenv("IP_RADAR_REBUILD_QUIET_MAX_MIN", raising=False)
+    icpt = _PopenIntercept([
+        sys.executable, "-c",
+        "print('STAGE sync', flush=True)\n"
+        "print('STAGE compact', flush=True)\n"
+        "print('OK 0', flush=True)\n"])
+    monkeypatch.setattr(subprocess, "Popen", icpt)
+
+    class _LoadOk(_QuietSrc):
+        load_calls = 0
+
+        def load(self):
+            _LoadOk.load_calls += 1
+            return 0
+
+    raw = tmp_path / "quiet_src.raw"
+    raw.write_text("x")
+    mgr = _make_manager({"quiet_src": _LoadOk(raw)})
+    task = mgr.enqueue_one_detached("quiet_src", rebuild_only=True)
+    assert _wait_terminal(mgr, task) == "done"
+    assert task.stage == "compact"               # 最后一条 STAGE 落任务记录
+    assert task.received == 0 and task.total == 0  # STAGE 不计进度
+    assert _LoadOk.load_calls == 1
+
+
+def test_stderr_tail_keeps_last_frames_not_300_chars(tmp_path, monkeypatch):
+    """F2(#658):失败终态的 error 保留异常链最后几帧——合成 60 行
+    traceback 形状的 stderr,断言 error 含多行 `File "…", line N`;
+    旧写法 [-300:] 只剩最后一行,变异时本用例红。"""
+    monkeypatch.setenv("IP_RADAR_REBUILD_SUBPROCESS", "1")
+    monkeypatch.delenv("IP_RADAR_REBUILD_QUIET_MAX_MIN", raising=False)
+    # 帧行故意拉长(每帧 ~300 字):旧写法 [-300:] 只够最后一帧的尾巴 +
+    # 异常行 —— 真实 traceback 调用栈帧往往远比 300 字长,这正是事故当晚
+    # 根因帧丢失的形状;帧短时 300 字也能容下好几帧,测试就测不穿变异。
+    frame_lines = "".join(
+        f'  File "/app/lib/mod{i}.py", line {100 + i}, in fn{i}\n'
+        f"    call{i}()  # {'x' * 260}\n" for i in range(60))
+    child_code = (
+        "import sys\n"
+        f"sys.stderr.write({frame_lines + 'ValueError: boom at the end'!r})\n"
+        "sys.exit(1)\n")
+    icpt = _PopenIntercept([sys.executable, "-c", child_code])
+    monkeypatch.setattr(subprocess, "Popen", icpt)
+    raw = tmp_path / "quiet_src.raw"
+    raw.write_text("x")
+    mgr = _make_manager({"quiet_src": _QuietSrc(raw)})
+    task = mgr.enqueue_one_detached("quiet_src", rebuild_only=True)
+    try:
+        assert _wait_terminal(mgr, task, timeout=15) == "failed"
+        assert task.error_code == "rebuild"
+        file_lines = [ln for ln in (task.error or "").splitlines()
+                      if ln.strip().startswith('File "')]
+        assert len(file_lines) >= 2, f"异常链帧丢失: {task.error!r}"
+        assert "boom at the end" in task.error
+        assert len(task.error) <= 2000, (
+            f"error 超 2000 字(2000 字帽失效): {len(task.error)} 字")
+    finally:
+        for p in icpt.procs:
+            if p.poll() is None:
+                p.kill()
+
+
+def test_stage_heartbeat_keeps_quiet_line_at_bay(tmp_path, monkeypatch):
+    """心跳不停顿线(#658 C 的行为面):quiet_max_s 压到 1 秒,子进程只
+    每 0.3 秒打一行 STAGE(无 PROG)——2.5 秒后任务仍在 loading,不被
+    停顿线杀;取消后正常收口 cancelled。停顿计时对任何输出行重置。"""
+    monkeypatch.setenv("IP_RADAR_REBUILD_SUBPROCESS", "1")
+    monkeypatch.setenv("IP_RADAR_REBUILD_QUIET_MAX_MIN", "0.0166")   # ≈1s
+    icpt = _PopenIntercept([
+        sys.executable, "-c",
+        "import time\n"
+        "for i in range(10):\n"
+        "    print(f'STAGE tick{i}', flush=True)\n"
+        "    time.sleep(0.3)\n"
+        "time.sleep(600)\n"])
+    monkeypatch.setattr(subprocess, "Popen", icpt)
+    raw = tmp_path / "quiet_src.raw"
+    raw.write_text("x")
+    mgr = _make_manager({"quiet_src": _QuietSrc(raw)})
+    task = mgr.enqueue_one_detached("quiet_src", rebuild_only=True)
+    try:
+        assert _wait_loading(mgr, task)
+        time.sleep(2.5)                  # 阈值 1s 的 2.5 倍,期间 8 行 STAGE
+        assert mgr.task_state(task.id) == "loading", \
+            f"只打 STAGE 行的子进程被停顿线杀了: state={mgr.task_state(task.id)}"
+        assert (task.stage or "").startswith("tick")   # 最后一条 STAGE 已落记录
+    finally:
+        mgr.cancel(task.id)
+        _wait_terminal(mgr, task, timeout=10)
+        for p in icpt.procs:
+            if p.poll() is None:
+                p.kill()
+
+
+# ── #658 返工(评审后):子进程端 stage 接线、F2 40 行分支、D 兜底盘点 ──
+
+
+def test_child_main_passes_stage_to_source_with_stage_param(tmp_path, monkeypatch):
+    """子进程端接线(返工必须改 1):python -m ipdb._rebuild_child 对签名
+    带 stage 的源(ipinfo_lite)真把 _stage 回调传进 rebuild() —— stdout
+    有 STAGE sync/compact/rename 行。此前只有父进程解析半截有测试,评审
+    变异 M8(删 _rebuild_child.py 的 kwargs["stage"] = _stage)全绿;变异
+    时本用例红。走真子进程:registry 在导入期解析 IP_RADAR_DATA_DIR,
+    进程内调 _main 会拿到旧导入的环境,只有新解释器才是产品路径。"""
+    import subprocess as _sp
+    monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path))
+    (tmp_path / "ipinfo_lite.csv").write_text(
+        "network,country,country_code,continent,continent_code,"
+        "asn,as_name,as_domain\n"
+        "1.0.0.0/24,Australia,AU,Oceania,OC,AS13335,Cloudflare,cloudflare.com\n")
+    r = _sp.run([sys.executable, "-m", "ipdb._rebuild_child", "ipinfo_lite"],
+                cwd=str(BACKEND), capture_output=True, text=True, timeout=120)
+    assert r.returncode == 0, r.stderr[-400:]
+    assert "STAGE sync" in r.stdout, f"子进程没发 STAGE 行(M8 面): {r.stdout!r}"
+    assert "STAGE compact" in r.stdout and "STAGE rename" in r.stdout
+    assert "OK 1" in r.stdout
+
+
+def test_child_main_omits_stage_for_source_without_stage_param(tmp_path, monkeypatch):
+    """反向腿(返工必须改 1):签名不带 stage 的源(greensnow,基类
+    rebuild 只有 progress)不传回调、不发 STAGE 行,照常 OK —— 老源
+    兼容是 signature 预检保证的,不是 try/except。"""
+    import subprocess as _sp
+    monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path))
+    (tmp_path / "greensnow.txt").write_text("1.2.3.4\n")
+    r = _sp.run([sys.executable, "-m", "ipdb._rebuild_child", "greensnow"],
+                cwd=str(BACKEND), capture_output=True, text=True, timeout=120)
+    assert r.returncode == 0, r.stderr[-400:]
+    assert "STAGE" not in r.stdout, f"老源不该有 STAGE 行: {r.stdout!r}"
+    assert "OK 1" in r.stdout
+
+
+def test_stderr_tail_short_frames_use_last_40_lines(tmp_path, monkeypatch):
+    """F2 的 40 行分支(返工建议 4):帧短、总长 < 2000 字、行数 > 40 时
+    error 恰好是最后 40 行 —— 只按 2000 字截(不留 40 行帽)或全留的
+    写法都会让本用例红;旧 [-300:] 由上一条长帧用例钉。"""
+    monkeypatch.setenv("IP_RADAR_REBUILD_SUBPROCESS", "1")
+    monkeypatch.delenv("IP_RADAR_REBUILD_QUIET_MAX_MIN", raising=False)
+    lines = [f"frame line {i:02d}" for i in range(60)]     # 60 行 ≈ 840 字 < 2000
+    text = "\n".join(lines) + "\nValueError: boom at the end"
+    icpt = _PopenIntercept([
+        sys.executable, "-c",
+        "import sys\n"
+        f"sys.stderr.write({text!r})\n"
+        "sys.exit(1)\n"])
+    monkeypatch.setattr(subprocess, "Popen", icpt)
+    raw = tmp_path / "quiet_src.raw"
+    raw.write_text("x")
+    mgr = _make_manager({"quiet_src": _QuietSrc(raw)})
+    task = mgr.enqueue_one_detached("quiet_src", rebuild_only=True)
+    try:
+        assert _wait_terminal(mgr, task, timeout=15) == "failed"
+        assert task.error_code == "rebuild"
+        want = (lines + ["ValueError: boom at the end"])[-40:]
+        got = (task.error or "").splitlines()
+        assert got == want, ("40 行帽没生效或截错段:\n"
+                             f"got {len(got)} 行, want {len(want)} 行\n"
+                             f"first got={got[:1]!r} want={want[:1]!r}")
+    finally:
+        for p in icpt.procs:
+            if p.poll() is None:
+                p.kill()
+
+
+def test_cancel_with_staging_left_logs_inventory(tmp_path, monkeypatch, caplog):
+    """D 兜底盘点(返工建议 5,变异 M12:if inv or task.stage → if False
+    时红):取消一个已留下暂存目录的子进程,清扫前的 warning 要含目录
+    路径、size= 与 last stage: —— 2026-11-29 事故「死在提交段哪一步」
+    由此直接有答案,不再靠 .cmp 目录在不在反推。"""
+    import logging
+    monkeypatch.setenv("IP_RADAR_REBUILD_SUBPROCESS", "1")
+    monkeypatch.delenv("IP_RADAR_REBUILD_QUIET_MAX_MIN", raising=False)
+    staging = tmp_path / "greensnow.txt.lmdb.41.new.99999"
+    icpt = _PopenIntercept([
+        sys.executable, "-c",
+        f"import os, time; os.makedirs({str(staging)!r}, exist_ok=True); "
+        "time.sleep(600)"])
+    monkeypatch.setattr(subprocess, "Popen", icpt)
+    raw = tmp_path / "greensnow.txt"
+    raw.write_text("x")
+    from ipdb._sources.greensnow import GreensnowSource
+    mgr = _make_manager({"greensnow": GreensnowSource(tmp_path)})
+    task = mgr.enqueue_one_detached("greensnow", rebuild_only=True)
+    try:
+        with caplog.at_level(logging.WARNING, logger="ipdb._tasks"):
+            # 30s 盖负载下的子进程启动延迟(#568 同款余量),不是被测行为
+            deadline = time.monotonic() + 30
+            while not staging.exists():
+                assert time.monotonic() < deadline, "假子进程未在时限内造出暂存"
+                assert mgr.task_state(task.id) not in ("done", "failed",
+                                                       "cancelled")
+                time.sleep(0.01)
+            mgr.cancel(task.id)
+            assert _wait_terminal(mgr, task, timeout=10) == "cancelled"
+            warns = [r.getMessage() for r in caplog.records
+                     if "dropping staging dirs" in r.getMessage()]
+            assert warns, "清扫暂存前没有盘点 warning(M12 面本用例红)"
+            assert "size=" in warns[0] and "last stage:" in warns[0]
+            assert str(staging) in warns[0]
+    finally:
+        for p in icpt.procs:
+            if p.poll() is None:
+                p.kill()

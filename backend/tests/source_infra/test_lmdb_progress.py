@@ -49,3 +49,21 @@ def test_progress_survives_map_growth(tmp_path):
     assert n == 30_000
     ns = [c[0] for c in calls]
     assert ns[0] == 0 and ns[-1] == 30_000 and ns == sorted(ns)
+
+
+def test_stage_callback_order_interning(tmp_path):
+    """#658 提交段阶段心跳(字典化缺省):drop-pidx → sync → compact →
+    rename,各一步开始前恰好一次。"""
+    stages = []
+    rebuild_lmdb(_records(50), _base(tmp_path),
+                 on_commit=lambda e, d: None, stage=stages.append)
+    assert stages == ["drop-pidx", "sync", "compact", "rename"]
+
+
+def test_stage_callback_order_inline_skips_drop_pidx(tmp_path):
+    """#658 不字典化:没有 pidx,连 drop 事务都没有,阶段序少了 drop-pidx。"""
+    stages = []
+    rebuild_lmdb(_records(50), _base(tmp_path),
+                 on_commit=lambda e, d: None, stage=stages.append,
+                 intern_payloads=False)
+    assert stages == ["sync", "compact", "rename"]
