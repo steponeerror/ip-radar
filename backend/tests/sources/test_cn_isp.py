@@ -2,6 +2,8 @@
 """cn_isp cross-file priority dedup (具体 ISP overrides '其他') + Source subclass."""
 from pathlib import Path
 
+import pytest
+
 from ipdb._sources.cn_isp import ChineseISPSource
 
 
@@ -107,7 +109,10 @@ def test_all_isp_files_failed_raises_even_with_old_files(tmp_path):
 def test_partial_failure_flags_without_touching_old_file(tmp_path):
     """SA-F1(A1/Task 3):单 feed 空响应/失败 → 旧文件保留 + flag 记名
     (空响应路径与网络失败同语义;bytes 级验证见 test_storage_helpers.py
-    同款测试)。"""
+    同款测试)。
+
+    #497 第二张:传输改走 download_file 后 urlopen 桩必须是流式响应
+    (download_file 按 chunk_size 分块读到空,一次性全文 _Resp 会死循环)。"""
     from unittest.mock import patch
     from ipdb._sources.cn_isp import ChineseISPSource, _ISP_FILES
     src = ChineseISPSource(tmp_path)
@@ -116,18 +121,70 @@ def test_partial_failure_flags_without_touching_old_file(tmp_path):
     for name in _ISP_FILES:
         (src._isp_dir / f"{name}.txt").write_text("1.2.3.0/24\n")
 
-    class _Resp:
-        def __init__(self, b): self._b = b
-        def read(self): return self._b
+    class _StreamResp:
+        def __init__(self, b):
+            self._b = b
+            self._pos = 0
+            self.headers = {}
+        def read(self, n=-1):
+            chunk = self._b[self._pos:] if n < 0 else self._b[self._pos:self._pos + n]
+            self._pos += len(chunk)
+            return chunk
+        def geturl(self): return "https://ispip.clang.cn/x.txt"
         def __enter__(self): return self
         def __exit__(self, *a): return False
 
     def fake_urlopen(req, timeout=30):
         if empty_name in req.full_url:
-            return _Resp(b"   \n")          # 空 body(200-OK)
-        return _Resp(b"5.6.7.0/24\n")
+            return _StreamResp(b"   \n")     # 空 body(200-OK)
+        return _StreamResp(b"5.6.7.0/24\n")
 
     with patch("urllib.request.urlopen", side_effect=fake_urlopen):
         src.download()
     assert (src._isp_dir / f"{empty_name}.txt").read_text() == "1.2.3.0/24\n"
     assert src.last_partial_failure == [empty_name]
+
+
+def test_single_feed_retry_success_not_flagged(tmp_path, monkeypatch):
+    """#497 第二张:单 feed 第一次传输失败(可重试判据)、经 with_retries
+    重试成功 → 不计入 last_partial_failure(SA-F1 记账只在最终失败;
+    变异靶:重试次数改 1 时此用例红)。"""
+    from ipdb._sources.cn_isp import ChineseISPSource, _ISP_FILES
+    src = ChineseISPSource(tmp_path)
+    calls = []
+
+    def _fake(url, dest, token=None, headers=None, **kw):
+        calls.append(1)
+        if "chinatelecom" in str(url) and len(calls) == 1:
+            raise ConnectionResetError("reset")
+        from pathlib import Path as _P
+        _P(dest).write_bytes(b"5.6.7.0/24\n")
+
+    monkeypatch.setattr("time.sleep", lambda s: None)
+    monkeypatch.setattr("ipdb._sources.cn_isp.download_file", _fake)
+    src.download()
+    # 10 个 feed 各一次 + chinatelecom 重试一次
+    assert len(calls) == len(_ISP_FILES) + 1
+    assert src.last_partial_failure == []
+    assert (src._isp_dir / "chinatelecom.txt").read_text() == "5.6.7.0/24\n"
+    assert not (src._isp_dir / "chinatelecom.txt.dl").exists()
+
+
+def test_single_feed_cancel_during_retry_propagates(tmp_path, monkeypatch):
+    """#497 第二张:退避期间取消 → CancelledError 原样上抛,不折进
+    failed 记账(折进去 = 吞取消,otx 分页循环同判例)。确定性写法:
+    失败桩抛异常前置位令牌,time.sleep 桩成 pytest.fail。"""
+    from ipdb._sources._download import CancelToken, CancelledError
+    from ipdb._sources.cn_isp import ChineseISPSource
+    src = ChineseISPSource(tmp_path)
+    token = CancelToken()
+
+    def _fake(url, dest, token=None, headers=None, **kw):
+        token.cancel()
+        raise ConnectionResetError("reset")
+
+    monkeypatch.setattr(
+        "time.sleep", lambda s: pytest.fail("slept through backoff"))
+    monkeypatch.setattr("ipdb._sources.cn_isp.download_file", _fake)
+    with pytest.raises(CancelledError):
+        src.download(token=token)

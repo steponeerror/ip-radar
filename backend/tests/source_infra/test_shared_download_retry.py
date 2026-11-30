@@ -19,10 +19,12 @@ import logging
 import threading
 import time
 import urllib.error
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
 
+from ipdb._sources._base import IpListSource
 from ipdb._sources._download import (
     CancelToken, CancelledError, DownloadTruncated)
 from ipdb._sources._retry import (
@@ -349,3 +351,129 @@ def test_otx_download_propagates_cancel_from_fetch(tmp_path, monkeypatch):
     with _patch_urlopen_side(_open):
         with pytest.raises(CancelledError):
             src.download(token=token)
+
+
+# ── IpListSource.download 传输步包 with_retries(#497 第二张)───────
+# 29 个 IpListSource 子类共用的 download:原先传输失败一次即抛;#497 起
+# 只把 download_file 这一步包进共享重试件(判据/次数/退避/取消全用共
+# 享件)。打桩缝沿用 test_base_sources.py 的公开名
+# ipdb._sources._download.download_file(download 方法体内 import,#615
+# 闸口径:最后一段无下划线,不计私名)。
+
+
+class _List(IpListSource):
+    name = "iplist_retry_probe"
+    url = "https://example.com/list.txt"
+    filename = "list.txt"
+    fields = ("is_malicious",)
+
+
+def _patch_download_file_seq(monkeypatch, effects):
+    """按序消费 effects:Exception 原样抛,bytes 写进 dest(scratch)。
+    次数超出 effects 视为坏实现,直接断言失败。返回调用计数列表。"""
+    calls = []
+
+    def _fake(url, dest, token=None, headers=None, **kw):
+        calls.append(1)
+        if len(calls) > len(effects):
+            pytest.fail(f"unexpected extra attempt #{len(calls)}")
+        eff = effects[len(calls) - 1]
+        if isinstance(eff, Exception):
+            raise eff
+        Path(dest).write_bytes(eff)
+
+    monkeypatch.setattr("ipdb._sources._download.download_file", _fake)
+    return calls
+
+
+def test_iplist_download_retryable_failure_then_success(
+        tmp_path, monkeypatch, caplog):
+    """①第一次连接类失败、第二次成功 → 最终成功;记一条重试 warning
+    (what=源名,不带完整地址);scratch 清掉;传输失败期间旧文件字节
+    未动,成功后才被替换。"""
+    old = b"1.2.3.0/24\n"
+    (tmp_path / "list.txt").write_bytes(old)
+    src = _List(data_dir=tmp_path)
+    seen_old_intact = []
+
+    def _fake(url, dest, token=None, headers=None, **kw):
+        n = len(seen_old_intact) + 1
+        seen_old_intact.append(1)
+        if n == 1:
+            # 第一次尝试(传输中)旧文件必须原样——「成功后才替换」。
+            assert (tmp_path / "list.txt").read_bytes() == old
+            raise ConnectionResetError("reset")
+        Path(dest).write_bytes(b"5.6.7.0/24\n")
+
+    monkeypatch.setattr("time.sleep", lambda s: None)
+    monkeypatch.setattr("ipdb._sources._download.download_file", _fake)
+    with caplog.at_level(logging.WARNING, logger="ipdb._sources._base"):
+        src.download()
+    assert len(seen_old_intact) == 2
+    assert (tmp_path / "list.txt").read_bytes() == b"5.6.7.0/24\n"
+    assert not (tmp_path / "list.txt.dl").exists()
+    warns = [r for r in caplog.records if "retrying" in r.message]
+    assert len(warns) == 1
+    assert "iplist_retry_probe" in warns[0].getMessage()
+    assert "ConnectionResetError" in warns[0].getMessage()
+
+
+def test_iplist_download_truncated_retried(tmp_path, monkeypatch):
+    """②第一次抛 DownloadTruncated(截断,可重试判据)→ 重试成功。"""
+    (tmp_path / "list.txt").write_bytes(b"1.2.3.0/24\n")
+    src = _List(data_dir=tmp_path)
+    calls = _patch_download_file_seq(monkeypatch, [
+        DownloadTruncated(
+            "truncated download: https://example.com/list.txt — got 1 of 2 bytes"),
+        b"5.6.7.0/24\n",
+    ])
+    monkeypatch.setattr("time.sleep", lambda s: None)
+    src.download()
+    assert len(calls) == 2
+    assert (tmp_path / "list.txt").read_bytes() == b"5.6.7.0/24\n"
+
+
+def test_iplist_download_404_no_retry_task_fails(tmp_path, monkeypatch):
+    """③404(确定性服务端答案)不重试:一次即抛,任务失败;旧文件
+    字节级完好,scratch 清理(finally 契约不变)。"""
+    old = b"1.2.3.0/24\n"
+    (tmp_path / "list.txt").write_bytes(old)
+    src = _List(data_dir=tmp_path)
+    calls = _patch_download_file_seq(monkeypatch, [
+        urllib.error.HTTPError("http://x/y", 404, "Not Found", None, None),
+    ])
+    monkeypatch.setattr("time.sleep", lambda s: None)
+    with pytest.raises(urllib.error.HTTPError):
+        src.download()
+    assert len(calls) == 1
+    assert (tmp_path / "list.txt").read_bytes() == old
+    assert not (tmp_path / "list.txt.dl").exists()
+
+
+def test_iplist_download_empty_body_still_no_retry(tmp_path, monkeypatch):
+    """空体/零条目 RuntimeError 在重试层之外(内容判断不是传输失败,
+    任务书第二节第 2 条):一次即抛,行为与收口前一致。"""
+    (tmp_path / "list.txt").write_bytes(b"1.2.3.0/24\n")
+    src = _List(data_dir=tmp_path)
+    calls = _patch_download_file_seq(monkeypatch, [b"   \n"])
+    with pytest.raises(RuntimeError, match="Empty response"):
+        src.download()
+    assert len(calls) == 1
+
+
+def test_iplist_download_cancel_during_backoff(tmp_path, monkeypatch):
+    """④退避期间令牌置位 → CancelledError。确定性写法(与 otx 同款):
+    失败桩抛异常前置位令牌,time.sleep 桩成 pytest.fail——不看令牌的
+    坏实现睡满 2s 必红,零时序依赖。"""
+    src = _List(data_dir=tmp_path)
+    token = CancelToken()
+
+    def _fake(url, dest, token=None, headers=None, **kw):
+        token.cancel()
+        raise ConnectionResetError("reset")
+
+    monkeypatch.setattr(
+        "time.sleep", lambda secs: pytest.fail("slept through backoff"))
+    monkeypatch.setattr("ipdb._sources._download.download_file", _fake)
+    with pytest.raises(CancelledError):
+        src.download(token=token)
