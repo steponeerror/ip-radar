@@ -69,7 +69,22 @@ class ZiyadnzSource(CsvSource):
     #   可达下 ziyadnz 与 ET 是兄弟(都抄 spamhaus)、不同链
     #   (tests/eval/test_eval_events.py 钉),实际靠 OC 线(月轮语料
     #   OC=0.95)不互证,并留在可疑对披露面(#662 裁决,事实包 §6)。
-    republishes = ("ciarm", "spamhaus", "ipsum")   # #641/#662(2026-11-29/30)
+    # 转载声明(续三,#687/MW-C,2026-11-30):补 gorkemgun_sgb_blocklist,
+    # 口径同上(逐行 sources 标签,非同场共现率;事实包
+    # docs/reports/2026-11-30-add-sources-mw/usom/fact-pack.md):
+    # - 带「SGB (Turkiye)」标签的行恰好 10,000(ziyadnz 每来源上限 1 万,
+    #   整数即撞限,同 #641 的 15,000 形状),与镜像快照 sgb_ipv4.txt
+    #   (.eval-prod-data 2026-11-25,16,583 条)逐条精确相等
+    #   10,000/10,000 = 100%(≥98% 声明线);唯一来源 SGB 的 9,647 行也
+    #   100% 精确相等。方向与 #641/#662 不同:非整份照搬,是按来源标签
+    #   收录、封顶 1 万,gorkemgun 被覆盖 60.30%(10,000/16,583)。
+    #   gorkemgun 无逐行类别,对照只在条目恒等面(type 列全 ipv4;
+    #   category 是 ziyadnz 自家分类法,不与整份 blacklist 对表)。
+    #   效果:生产计分不变(本源 derived、gorkemgun 非派生且 r 更高,同场时
+    #   派生剔除先剔本源票,锚边是冗余保险,同 ciarm / spamhaus 两条);
+    #   评测侧两源不再算独立印证、共识份额并组。
+    republishes = ("ciarm", "spamhaus", "ipsum",
+                   "gorkemgun_sgb_blocklist")   # #641/#662/#687(2026-11-29/30)
     infra_noise_filter = True
     skip_lines = 1   # header: ip,type,is_cidr,sources,source_count,category,confidence,first_seen,last_seen
 

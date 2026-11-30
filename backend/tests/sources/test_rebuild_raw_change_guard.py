@@ -487,3 +487,115 @@ def test_directory_list_item_disables_guard_with_warning(tmp_path, caplog):
     warnings = [r for r in caplog.records
                 if r.levelname == "WARNING" and "guard disabled" in r.message]
     assert len(warnings) == 2
+
+
+# ── #684:先整读后提交的单文件 rebuild 路径,读前预取签名 ──────────────
+# 名单(#684 逐源核):IpListSource.rebuild 与 CsvSource.rebuild 两个基类
+# (30 个无 own-rebuild 的单文件源共用)+ abuseipdb/spamhaus/tor_exits 三个
+# own-rebuild 源。它们的读循环先于 commit_dual_family,签名一取若留在
+# rebuild_lmdb 入口就发生在读完之后(#675 评审点名的同一类缺口,abuseipdb
+# 是评审例)。修法 = #675 同款:读循环之前 raw_signature(self._path,
+# self._data_files) 预取,经 raw_sig0 传下去,守卫窗口前移覆盖整个读。
+# 本节用例统一形态:种子纪元 → 读途中换文件(InfraNoiseGate.blocks 每解析
+# 一条记录被调一次,首调时按下载落盘形态 .tmp + os.replace 换 raw)→
+# 断言 RuntimeError 弃提交、ptr 与 .count 不动。变异 = 把对应 rebuild 里
+# 的预取行改成 raw_sig0 = None,该源用例即红(DID NOT RAISE)。
+
+
+def _swap_during_read(raw_path, body, monkeypatch) -> dict:
+    """把「读到一半换文件」钉进读循环:换法与生产下载落盘同形(写 .tmp
+    再 os.replace —— rename(2) 换目录项,新文件 = 新 inode + 新 mtime,
+    签名必变)。返回计数旗标(供用例断言换确实发生)。"""
+    from ipdb._sources._rebuild_tail import InfraNoiseGate
+    orig_blocks = InfraNoiseGate.blocks
+    state = {"n": 0}
+    def blocks(self_gate, net):
+        state["n"] += 1
+        if state["n"] == 1:
+            tmp = raw_path.with_name(raw_path.name + ".tmp")
+            tmp.write_text(body)
+            os.replace(tmp, raw_path)
+        return orig_blocks(self_gate, net)
+    monkeypatch.setattr(InfraNoiseGate, "blocks", blocks)
+    return state
+
+
+def _assert_abort_keeps_old_epoch(s, monkeypatch, raw, body):
+    """共用断言:种子纪元 → 读途中换 → RuntimeError 弃提交,ptr/.count 不动。"""
+    old_ptr = read_ptr(s._lmdb_base)
+    old_count = count_path(s._lmdb_base).read_text()
+    state = _swap_during_read(raw, body, monkeypatch)
+    with pytest.raises(RuntimeError, match="raw file changed during rebuild"):
+        s.rebuild()
+    assert state["n"] >= 1                        # 换文件确实发生在读途中
+    assert read_ptr(s._lmdb_base) == old_ptr
+    assert count_path(s._lmdb_base).read_text() == old_count
+
+
+def test_iplist_base_rebuild_aborts_when_raw_swapped_mid_read(tmp_path, monkeypatch):
+    """IpListSource.rebuild(基类;ciarm 等 21 个单文件行式源共用):
+    逐行整读进 records 才调 commit_dual_family,预取把守卫窗口盖住读。"""
+    from ipdb._sources.ciarm import CiarmSource
+    raw = tmp_path / "ciarm_badguys.txt"
+    raw.write_text("203.0.113.5\n203.0.113.6\n")
+    s = CiarmSource(data_dir=tmp_path)
+    s.rebuild()                                   # 种子纪元
+    _assert_abort_keeps_old_epoch(s, monkeypatch, raw, "9.9.9.9\n")
+
+
+def test_csvsource_rebuild_aborts_when_raw_swapped_mid_read(tmp_path, monkeypatch):
+    """CsvSource.rebuild(基类;ziyadnz 等 9 个 CSV 源共用,honyport 经
+    super() 也走此路):CSV 整读进 acc 才调 commit_dual_family。"""
+    from ipdb._sources.ziyadnz import ZiyadnzSource
+    raw = tmp_path / "ziyadnz.csv"
+    raw.write_text(
+        "ip,type,is_cidr,sources,source_count,category,confidence,"
+        "first_seen,last_seen\n"
+        "203.0.113.5,ipv4,0,srcA,1,cat,50,2026-01-01,2026-01-02\n"
+        "203.0.113.6,ipv4,0,srcB,1,cat,50,2026-01-01,2026-01-02\n")
+    s = ZiyadnzSource(data_dir=tmp_path)
+    s.rebuild()                                   # 种子纪元
+    _assert_abort_keeps_old_epoch(
+        s, monkeypatch, raw,
+        "ip,type,is_cidr,sources,source_count,category,confidence,"
+        "first_seen,last_seen\n"
+        "9.9.9.9,ipv4,0,srcA,1,cat,50,2026-01-01,2026-01-02\n")
+
+
+def test_abuseipdb_rebuild_aborts_when_raw_swapped_mid_read(tmp_path, monkeypatch):
+    """abuseipdb(own rebuild,#675 评审点名例):read_bytes 整读 + json
+    解析后才提交;预取行在 read_bytes 之前,读-提交窗口纳入守卫。"""
+    from ipdb._sources.abuseipdb import AbuseIPDBSource
+    raw = tmp_path / "abuseipdb.txt"
+    raw.write_text('{"meta": {"generatedAt": "2026-11-30T00:00:00Z"}, "data": ['
+                   '{"ipAddress": "203.0.113.5", "lastReportedAt": '
+                   '"2026-11-30T00:00:00+00:00", "totalReports": 12}, '
+                   '{"ipAddress": "203.0.113.6", "lastReportedAt": '
+                   '"2026-11-30T00:00:00+00:00", "totalReports": 3}]}')
+    s = AbuseIPDBSource(data_dir=tmp_path)
+    s.rebuild()                                   # 种子纪元
+    _assert_abort_keeps_old_epoch(
+        s, monkeypatch, raw,
+        '{"data": [{"ipAddress": "9.9.9.9", "lastReportedAt": '
+        '"2026-12-01T00:00:00+00:00", "totalReports": 1}]}')
+
+
+def test_spamhaus_rebuild_aborts_when_raw_swapped_mid_read(tmp_path, monkeypatch):
+    """spamhaus(own rebuild):双 URL 拼接的单 join 文件整读进 records。"""
+    from ipdb._sources.spamhaus import SpamhausSource
+    raw = tmp_path / "spamhaus_drop.txt"
+    raw.write_text("203.0.113.5;SBL1\n203.0.113.6\n")
+    s = SpamhausSource(data_dir=tmp_path)
+    s.rebuild()                                   # 种子纪元
+    _assert_abort_keeps_old_epoch(s, monkeypatch, raw, "9.9.9.9;SBL2\n")
+
+
+def test_tor_exits_rebuild_aborts_when_raw_swapped_mid_read(tmp_path, monkeypatch):
+    """tor_exits(own rebuild):`ip[,ts]` 行整读进 records。"""
+    from ipdb._sources.tor_exits import TorExitSource
+    raw = tmp_path / "tor-exit-addresses.txt"
+    raw.write_text("203.0.113.5,2026-11-30\n203.0.113.6\n")
+    s = TorExitSource(data_dir=tmp_path)
+    s.rebuild()                                   # 种子纪元
+    _assert_abort_keeps_old_epoch(
+        s, monkeypatch, raw, "9.9.9.9,2026-12-01\n")

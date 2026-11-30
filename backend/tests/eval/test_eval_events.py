@@ -51,6 +51,8 @@ def test_independent_respects_republish_chain():
     # 下面这条在判式改前也过:两者同在 aggregated-threat 簇,簇判先于
     # 转载链判就返 False——钉住 ipsum 边的只有上面 same_republish_chain 那条
     assert not independent("ziyadnz", "ipsum", oc)
+    assert same_republish_chain("ziyadnz", "gorkemgun_sgb_blocklist")  # #687(2026-11-30)
+    assert not independent("ziyadnz", "gorkemgun_sgb_blocklist", oc)
     # 兄弟不相连(#662 判式改有向可达):ziyadnz 抄 spamhaus、ipsum、
     # ciarm 三家互相独立的源;ET 与 ziyadnz 都抄 spamhaus,是兄弟。
     assert not same_republish_chain("spamhaus", "ciarm")
