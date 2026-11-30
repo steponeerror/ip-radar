@@ -121,6 +121,22 @@ def _expected_v4() -> int:
     return 2 * (5 + n)
 
 
+def test_other_sources_still_intern_payloads(tmp_path):
+    """#658 反向守卫:只有 ipinfo_lite 关字典化;其它源(rebuild_lmdb 缺省
+    intern_payloads=True)重建后必须仍有 payloads 命名库 —— 防有人把缺省
+    改掉后所有源静默变成内联形态(产物尺寸与读侧剖面都会漂)。"""
+    from ipdb._sources._lmdb import PAYLOADS_NAME
+    src = _write_source(tmp_path)
+    n = src.rebuild()
+    assert n > 0
+    env = src._reader
+    pay = env.open_db(PAYLOADS_NAME, create=False)   # 无此库会 NotFoundError
+    with env.begin() as txn:
+        assert txn.stat(db=pay)["entries"] >= 1      # 字典非空:字典化在挣钱
+    src._reader.close()
+    src._reader6.close()
+
+
 def test_rebuild_count_and_health_record_count(tmp_path):
     src = _write_source(tmp_path)
     n = src.rebuild()

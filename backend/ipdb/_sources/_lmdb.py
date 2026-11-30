@@ -283,6 +283,23 @@ def encode_value(end_int: int, evidence: Any) -> bytes:
     return orjson.dumps([end_int, evidence])
 
 
+def _encode_value_inline(end_int: int, payload: bytes) -> bytes:
+    """内联值拼接(#658,不字典化形态):``[end, evidence]``。end 段与
+    encode_value 同构(>64-bit 的 v6 端点加引号成字符串形式);evidence 段
+    直接复用写库循环里已 orjson.dumps 的载荷字节,免二次序列化(3.3M 行
+    的 ipinfo_lite 上每次重 dumps 是纯浪费)。读侧 orjson.loads 后与
+    encode_value 产物逐位同构,_end_int 回扫快路径(``[end,`` 前缀)成立。
+    约束:evidence 不能是裸整数 —— 读侧 isinstance(ev, int) 是形态判别
+    (ref vs 结构化证据),内联纪元没有 payloads 库,裸整数会被当 ref
+    去查 → ValueError("payload dictionary missing ref");与字典化分支
+    「写侧无裸标量 evidence」的注释同源(ipinfo_lite 证据恒为 dict,
+    今天安全;将来把别的源翻内联时这句值钱)。"""
+    end_b = str(end_int).encode()
+    if end_int > _JSON_INT_MAX:
+        end_b = b'"' + end_b + b'"'
+    return b"[" + end_b + b"," + payload + b"]"
+
+
 def encode_value_ref(end_int: int, ref_id: int) -> bytes:
     """字典引用编码:``[end, ref_id]``,与 encode_value 同构(含 _JSON_INT_MAX
     超限字符串端点处理),ref_id 取代 inline 证据。读侧经 resolve_evidence
@@ -840,7 +857,9 @@ def rebuild_lmdb(records, base: Path, on_commit: Callable[[object, bool], None],
                  ip_version: int = 4,
                  covered_setter: Callable[[int], None] | None = None,
                  total_est: int = 0,
-                 allow_empty: bool = False) -> int:
+                 allow_empty: bool = False,
+                 intern_payloads: bool = True,
+                 stage: "Callable[[str], None] | None" = None) -> int:
     """Stream-build a fresh epoch env, then atomically swap via ptr.
 
     Commit order (crash invariant): rename closed env dir → sidecars (staged
@@ -878,6 +897,31 @@ def rebuild_lmdb(records, base: Path, on_commit: Callable[[object, bool], None],
     v4-only feed 的空 v6 重建若按历史 count 拒绝,v6 幻影纪元(如
     2026-10-11 build 留下的 stopforumspam v6 count=1)永困旧 epoch;
     v4 主族永不传,守卫保持严格(feed 改格式仍拒绝空重建)。
+
+    intern_payloads:字典化开关(缺省 True = 现状)。True:载荷首见入
+    payloads 值字典(pidx 反查 + payloads 本体),主库值 [end, ref_id],
+    提交前 drop pidx,读侧经 resolve_evidence 解引用。False(#658):
+    pidx/payloads 两个命名库**一个都不打开**(打开即留命名库描述符键,
+    .count 与逐键对拍都会差 1),主库值直接写 [end, evidence] 内联
+    证据;读侧 encode_value/resolve_evidence/lookup 双形态兼容,零改动。
+    为什么 ipinfo_lite 要关:它的载荷带原始网段 _net(ipinfo_lite.py),
+    330 万行全唯一(dedup_table.py payloads/键 ≈ 1.000),字典化零收益,
+    却要每批把按 blake2b 序的 pidx 随机反查树整棵弄脏——本地实测写盘
+    11,337MB(产物 1,074MB 的 10 倍)、RSS 峰值 2,034MB;服务器(2GB
+    内存 + 机械盘)100 万行后每秒 <350 行、v6 腿建不完被停顿线杀。
+    内联后同一 CSV:写盘 2,259MB、RSS 929MB、双腿 77.1s(现状 96.6s),
+    服务器构建段 + sync 249s 全程不衰减;产物尺寸实测反而更小(v4
+    −14.6%、v6 −25.0%,v4 树深 3→4;镜像 4.1M 行,#658 工作日志 G3 ——
+    草案的 +6.6%/+10.9% 出自原型 V9 旧 CSV,与实测相反)。数字出处:
+    docs/reports/2026-11-29-lookup-parallel/658/设计草案-658.md §1。其它源去重率 0.002–0.063,字典化仍在挣钱,
+    缺省不变(只有显式关掉才内联)。
+
+    stage:可选 (name) 回调,提交段每一步开始前调一次:"drop-pidx"(仅
+    字典化时)、"sync"、"compact"、"rename"。子进程车道经
+    _rebuild_child 以 `STAGE <name>` 行上报,父进程的停顿计时见任何
+    输出行即重置、阶段名落任务记录与日志(#658:提交段天然无 PROG,
+    2026-11-29 线上 v6 腿静默 60 分钟被停顿线杀,死在 sync 还是
+    compact 只能靠 .cmp 目录在不在反推)。
     """
     import shutil
     import time
@@ -898,8 +942,12 @@ def rebuild_lmdb(records, base: Path, on_commit: Callable[[object, bool], None],
     # 前一次保证,commit 不变量(sidecar→ptr 顺序)不变。勿"修复"回默认刷盘。
     env = lmdb.open(str(staging), map_size=size, writemap=True, subdir=True,
                     sync=False, metasync=False, map_async=True, max_dbs=3)
-    pidx_db = env.open_db(PIDX_NAME)      # 写侧反查 payload→ref_id(提交前 drop)
-    pay_db = env.open_db(PAYLOADS_NAME)   # 值字典 ref_id→payload(随主库提交)
+    # 不字典化时两个命名库一个都不能 open_db(#658):open_db 即在主库
+    # 键空间留 8 字节描述符键,entries/对拍/逐键扫描都要为它多一处特判。
+    pidx_db = pay_db = None
+    if intern_payloads:
+        pidx_db = env.open_db(PIDX_NAME)      # 写侧反查 payload→ref_id(提交前 drop)
+        pay_db = env.open_db(PAYLOADS_NAME)   # 值字典 ref_id→payload(随主库提交)
     n = 0
     next_id = 1                           # ref_id 分配器:单调递增,不复用
     batch: list[tuple[bytes, int, bytes]] = []
@@ -914,21 +962,27 @@ def rebuild_lmdb(records, base: Path, on_commit: Callable[[object, bool], None],
         while batch:
             try:
                 with env.begin(write=True) as txn:
-                    for k, end_int, payload in batch:
-                        # 字典化:payload 首见入典(pidx 反查 + payloads 本体),
-                        # 已见则复用其 ref_id;写入值一律 encode_value_ref
-                        # 编码(写侧无裸标量 evidence,天然隔离读侧判定)
-                        hit = txn.get(_pidx_key(payload), db=pidx_db)
-                        if hit is not None and hit[8:] == payload:
-                            pid = hit[:8]
-                        else:
-                            pid = next_id.to_bytes(8, "big")
-                            txn.put(_pidx_key(payload), pid + payload,
-                                    db=pidx_db)
-                            txn.put(pid, payload, db=pay_db)
-                            next_id += 1
-                        txn.put(k, encode_value_ref(
-                            end_int, int.from_bytes(pid, "big")))
+                    if intern_payloads:
+                        for k, end_int, payload in batch:
+                            # 字典化:payload 首见入典(pidx 反查 + payloads 本体),
+                            # 已见则复用其 ref_id;写入值一律 encode_value_ref
+                            # 编码(写侧无裸标量 evidence,天然隔离读侧判定)
+                            hit = txn.get(_pidx_key(payload), db=pidx_db)
+                            if hit is not None and hit[8:] == payload:
+                                pid = hit[:8]
+                            else:
+                                pid = next_id.to_bytes(8, "big")
+                                txn.put(_pidx_key(payload), pid + payload,
+                                        db=pidx_db)
+                                txn.put(pid, payload, db=pay_db)
+                                next_id += 1
+                            txn.put(k, encode_value_ref(
+                                end_int, int.from_bytes(pid, "big")))
+                    else:
+                        # 不字典化(#658):证据内联进主库值,pidx 随机序
+                        # 反查树零写入;键序插入使写盘 ≈ 产物(放大 ≈ 1)。
+                        for k, end_int, payload in batch:
+                            txn.put(k, _encode_value_inline(end_int, payload))
                 batch = []
             except lmdb.MapFullError:
                 env.set_mapsize(env.info()["map_size"] * 2)
@@ -1071,9 +1125,15 @@ def rebuild_lmdb(records, base: Path, on_commit: Callable[[object, bool], None],
     if progress is not None:
         progress(n, max(total, n) if total > 0 else 0)
     # 反查索引使命终结(字典闭合,主库 ref 已落定):提交前整体 drop,读侧
-    # 只见主库 + payloads(n==0 raise 分支在上文已退出,空建也走到这)
-    with env.begin(write=True) as txn:
-        txn.drop(pidx_db, delete=True)
+    # 只见主库 + payloads(n==0 raise 分支在上文已退出,空建也走到这)。
+    # 不字典化没有 pidx,连 drop 事务都省(#658)。
+    if stage is not None and intern_payloads:
+        stage("drop-pidx")
+    if intern_payloads:
+        with env.begin(write=True) as txn:
+            txn.drop(pidx_db, delete=True)
+    if stage is not None:
+        stage("sync")
     env.sync(True)
     # DQ-2:count sidecar 从提交 env 的主库键数回写。stat()["entries"] 数
     # 主库(含 payloads 命名库描述符键 —— pidx 已 drop,主库内恰余 1 个
@@ -1081,7 +1141,9 @@ def rebuild_lmdb(records, base: Path, on_commit: Callable[[object, bool], None],
     # 数据键数;本地实测与跳过描述符键的全键游标逐位一致。流式行数 n 在
     # 重复行/同起点碰撞下 > 键数(tor_exits 实测 3328 行 vs 1431 键,
     # 57% 虚高)。
-    n_keys = env.stat()["entries"] - 1
+    # 不字典化时主库没有 payloads 描述符键,entries 即纯数据键数,不减 1
+    # (#658:减了会让 .count 恒少 1,test_count_sidecar_invariant 红)。
+    n_keys = env.stat()["entries"] - (1 if intern_payloads else 0)
     # 预判干净(必真不相交)直接采信;预判报可疑才跑 O(n) key 序扫描定谁。
     disjoint = True if disjoint_ok else detect_disjoint(env)
     env.close()                        # closed BEFORE rename — Windows-safe
@@ -1090,6 +1152,8 @@ def rebuild_lmdb(records, base: Path, on_commit: Callable[[object, bool], None],
     # 退回直 rename(只少回收磁盘,不伤正确性)。残留 .cmp 由 prune 与
     # cleanup_stale 兜底。
     cmp_dir = staging.parent / (staging.name + ".cmp")
+    if stage is not None:
+        stage("compact")
     shutil.rmtree(cmp_dir, ignore_errors=True)
     cmp_dir.mkdir(parents=True)
     try:
@@ -1097,9 +1161,25 @@ def rebuild_lmdb(records, base: Path, on_commit: Callable[[object, bool], None],
         renv.copy(str(cmp_dir), compact=True)
         renv.close()
         shutil.rmtree(staging, ignore_errors=True)
+        if stage is not None:
+            stage("rename")
         os.rename(cmp_dir, target)
-    except Exception:
-        os.rename(staging, target)   # compact 失败退回直 rename(只少回收,不伤正确性)
+    except Exception as compact_err:
+        # F1(#658):原写法 `except Exception: os.rename(...)` 把 compact
+        # 段的原始异常整个吞掉——2026-11-29 线上 ipinfo_lite 第一次重建
+        # 死在本分支回退 rename 的 FileNotFoundError,根因(谁删了 staging
+        # 与 .cmp)至今未定位,原始 traceback 已不可考。现在:回退 rename
+        # 成功也要把 compact 异常全文记进日志;回退也失败则两个异常一起抛
+        # (raise from 成链,traceback 两段都可见)。
+        try:
+            if stage is not None:
+                stage("rename")
+            os.rename(staging, target)   # compact 失败退回直 rename(只少回收,不伤正确性)
+        except Exception as rename_err:
+            raise rename_err from compact_err
+        logger.warning("rebuild %s: compact copy failed, fell back to plain "
+                       "rename: %s", base.name, compact_err,
+                       exc_info=compact_err)  # 带栈,只文本不知错在哪行(返工建议 7)
 
     staged = []
     if covered is Auto:
@@ -1179,7 +1259,10 @@ def rebuild_dual_family(records, v4_base: Path, v6_base: Path, *,
                         covered_setter4: Callable[[int], None] | None = None,
                         covered_setter6: Callable[[int], None] | None = None,
                         total_est: int = 0,
-                        raw: Path | None = None) -> tuple[int, int]:
+                        raw: Path | None = None,
+                        intern_payloads: bool = True,
+                        stage: "Callable[[str], None] | None" = None
+                        ) -> tuple[int, int]:
     """One records source → both family envs (spec §3).
 
     records: list[(cidr, evidence)] 或零参 callable 返回 iterable(流式源用,
@@ -1199,6 +1282,8 @@ def rebuild_dual_family(records, v4_base: Path, v6_base: Path, *,
     v4 不再每次全量重做;与 registry
     _needs_rebuild_of 同谓词,触发车道与跳过判定恒一致。v6 ptr 缺失
     照建(needs_convert 对缺 ptr 恒 True,Q3 不变量不破)。
+    intern_payloads/stage:原样透传两条腿的 rebuild_lmdb(#658;
+    ipinfo_lite 关字典化、提交段阶段心跳都经此处下传)。
     """
     if callable(records):
         # 注意 PEP 289:genexp 最外层 iterable 在创建时即求值 —— 分区必须
@@ -1214,7 +1299,8 @@ def rebuild_dual_family(records, v4_base: Path, v6_base: Path, *,
         n4 = rebuild_lmdb(_recs(False), v4_base, on_commit=on_commit4,
                           covered=covered4,
                           progress=progress, covered_setter=covered_setter4,
-                          total_est=total_est)
+                          total_est=total_est,
+                          intern_payloads=intern_payloads, stage=stage)
     progress6 = None
     if progress is not None:
         def progress6(done, total):           # 闭包捕 n4(v4 pass 已返回)
@@ -1230,17 +1316,22 @@ def rebuild_dual_family(records, v4_base: Path, v6_base: Path, *,
                           progress=progress6, ip_version=6,
                           covered_setter=covered_setter6,
                           total_est=max(0, total_est - n4),
-                          allow_empty=n4 > 0)
+                          allow_empty=n4 > 0,
+                          intern_payloads=intern_payloads, stage=stage)
     return n4, n6
 
 
-def commit_dual_family(owner, records, *, cov4, cov6, progress=None) -> int:
+def commit_dual_family(owner, records, *, cov4, cov6, progress=None,
+                       intern_payloads: bool = True,
+                       stage: "Callable[[str], None] | None" = None) -> int:
     """rebuild_dual_family 提交 + owner 六态回写(9 个覆写 rebuild 的共同尾巴)。
 
     owner: 任一 Source/IpListSource 实例(_lmdb_base/_lmdb6_base + 六个
     状态槽 + `_set_reader4`/`_set_reader6` 两个写入口,本函数把这对值经
     它们一次交出)。返回 n4 = rebuild 的返回值 = v4 主库键数(DQ-2:与 .count
     sidecar 同源;owner._count/_count6 直采,无行数/证据数覆写通道)。
+    intern_payloads/stage:原样透传 rebuild_dual_family(#658,见彼处
+    docstring)。
     """
     import time
     n4, n6 = rebuild_dual_family(
@@ -1248,6 +1339,7 @@ def commit_dual_family(owner, records, *, cov4, cov6, progress=None) -> int:
         on_commit4=owner._set_reader4, on_commit6=owner._set_reader6,
         covered4=cov4, covered6=cov6,
         progress=progress,
+        intern_payloads=intern_payloads, stage=stage,
         raw=owner._path)   # 族级增量:raw 已收敛的族跳过(两基类契约 _path=原始数据)
     owner._count = n4
     owner._count6 = n6

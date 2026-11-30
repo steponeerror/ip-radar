@@ -87,7 +87,18 @@ class IPinfoLiteSource(SourceBase):
             if self._gz_path.exists():
                 self._gz_path.unlink(missing_ok=True)
 
-    def rebuild(self, progress=None) -> int:
+    def rebuild(self, progress=None, stage=None) -> int:
+        """stage:提交段阶段心跳回调(#658,_rebuild_child 车道下发,
+        透传 rebuild_dual_family → rebuild_lmdb)。字典化在这里关掉:
+        本源载荷带原始网段 _net(_records 里逐行带上),330 万行全唯一
+        (dedup_table.py payloads/键 ≈ 1.000),字典化零收益,却要每批
+        把 pidx 随机序反查树整棵弄脏——本地写盘 11,337MB(产物 10 倍)、
+        服务器(2GB 内存 + 机械盘)100 万行后每秒 <350 行、v6 腿建不完;
+        关掉后写盘 2,259MB、双腿 77.1s(vs 96.6s)。数字出处:
+        docs/reports/2026-11-29-lookup-parallel/658/设计草案-658.md §1
+        (原型旧 CSV;产物尺寸实测见同目录 work-log-impl1.md G3:镜像
+        4.1M 行上内联产物反而小 v4 −14.6% / v6 −25.0%)。
+        读侧双形态兼容,其它源不受影响(rebuild_lmdb 缺省仍字典化)。"""
         import ipaddress as _ipa
         import csv as _csv
         from ._lmdb import rebuild_dual_family, Auto
@@ -146,6 +157,10 @@ class IPinfoLiteSource(SourceBase):
             covered_setter4=lambda v: setattr(self, "_covered_ips", v),
             covered_setter6=lambda v: setattr(self, "_covered_v6_nets", v),
             progress=progress,
+            # #658:关字典化(理由见本方法 docstring);stage 透传提交段
+            # 阶段心跳。缺省 True 不变,其它源不经过这里。
+            intern_payloads=False,
+            stage=stage,
             raw=self._path)   # 族级增量:已收敛族跳过,重试只做未收敛族
         self._count = n4
         self._count6 = n6
