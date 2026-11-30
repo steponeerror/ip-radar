@@ -77,8 +77,8 @@ comment 的两行是两条独立证据，都必须存活（convention 3）。
 继承其余。**写之前通读 `iptoasn.py` 全文**——canonical 最小模板。
 **继承表（不要重实现）：** `grep "def " backend/ipdb/_source_base.py`
 逐个看：`load()` 纯 mmap、`rebuild()` 唯一写路径（分组/流式 +
-`rebuild_lmdb` + `reader_setter`/**必须带 `flag_setter`**——漏了会在
-disjoint→nested 翻转时静默漏父覆盖命中）、`query()` 关闭-env 重开重试、
+`rebuild_lmdb` + `on_commit=self._set_reader4`——一对值由必填回调一次交出，
+#646 起没有可漏的标记回调）、`query()` 关闭-env 重开重试、
 `health()` mtime 计算 stale、`_http_get()`（GET-only，重试+UA+auth 头；
 POST/JSON-body 需手写 HTTP）。
 **`single_evidence`：** 类属性（默认 False）。True 时 `rebuild()` 流式
@@ -94,8 +94,8 @@ POST/JSON-body 需手写 HTTP）。
 （先例：`spamhaus.py` 保 `; SBL-id` 尾注、`tor_exits.py` 保 `ip,ts` 行）。
 覆写即手工重实现基类解析环，因此**独占四件事**：每行 Evidence 构造、
 `rebuild_lmdb()` 的 records 列表、finally 里关旧 reader、
-`flag_setter=lambda v: setattr(self, "_disjoint", v)`（与
-`reader_setter` 并排，缺即重现 stale-flag 静默漏命中缺陷）。
+`on_commit=self._set_reader4`（必填回调，一次交出 env 与 disjoint 一对值，
+#646；`rebuild_dual_family` 直调则传 `on_commit4`/`on_commit6`）。
 **抄真实实现：** 通读 `spamhaus.py` 的 `rebuild()`——四件事的完整活例。
 多文件变体（mtime 门控跨文件 rebuild）看 `cn_isp.py`。
 

@@ -9,7 +9,7 @@ def test_rebuild_interns_duplicate_payloads(tmp_path):
     recs = [(f"10.{i}.0.0/16", [ev_a]) for i in range(1, 200)] + \
            [(f"172.16.{i}.0/24", [ev_b]) for i in range(1, 50)]
     envs = []
-    n = rebuild_lmdb(recs, tmp_path / "t.lmdb", envs.append)
+    n = rebuild_lmdb(recs, tmp_path / "t.lmdb", lambda e, d: envs.append(e))
     assert n == len(recs)
     env = envs[0]
     for i in (1, 42, 199):
@@ -34,7 +34,7 @@ def test_rebuild_mapfull_grows_with_interning(tmp_path):
     recs = [(f"10.{i // 256}.{i % 256}.0/24", [{"k": i, "pad": "y" * 200}])
             for i in range(1, 900)]
     envs = []
-    n = rebuild_lmdb(recs, tmp_path / "g.lmdb", envs.append, map_size=1 << 18)
+    n = rebuild_lmdb(recs, tmp_path / "g.lmdb", lambda e, d: envs.append(e), map_size=1 << 18)
     assert n == 899
     assert lookup(envs[0], ip_to_int("10.1.244.1"), disjoint=True) \
         == [{"k": 500, "pad": "y" * 200}]   # 500 = 1*256+244 → 10.1.244.0/24
@@ -47,12 +47,12 @@ def test_rebuild_zero_guard_cleans_staging_and_cmp(tmp_path):
     envs = []
     stale_cmp = tmp_path / "z.lmdb.0.new.123.cmp"
     stale_cmp.mkdir()      # 崩溃残留 .cmp:成功 rebuild 的 prune 兜底(head<新 epoch)
-    rebuild_lmdb([("10.0.0.0/24", [{"a": 1}])], base, envs.append)
+    rebuild_lmdb([("10.0.0.0/24", [{"a": 1}])], base, lambda e, d: envs.append(e))
     envs[0].close()
     assert not stale_cmp.exists()
     count_path(base).write_text("1")
     with pytest.raises(RuntimeError, match="zero records"):
-        rebuild_lmdb([], base, envs.append)
+        rebuild_lmdb([], base, lambda e, d: envs.append(e))
     boot_cmp = tmp_path / "z.lmdb.1.new.999.cmp"
     boot_cmp.mkdir()       # 启动残留 .cmp:cleanup_stale 后缀匹配兜底
     cleanup_stale(base)
@@ -63,7 +63,7 @@ def test_rebuild_zero_guard_cleans_staging_and_cmp(tmp_path):
 def test_rebuild_empty_env_compact_writes_ptr(tmp_path):
     from ipdb._sources._lmdb import rebuild_lmdb, read_ptr
     envs = []
-    n = rebuild_lmdb([], tmp_path / "e.lmdb", envs.append)
+    n = rebuild_lmdb([], tmp_path / "e.lmdb", lambda e, d: envs.append(e))
     assert n == 0
     assert read_ptr(tmp_path / "e.lmdb") is not None
     envs[0].close()
@@ -73,7 +73,7 @@ def test_rebuild_v6_interned_roundtrip(tmp_path):
     ev = {"classification_type": "scanner"}
     envs = []
     rebuild_lmdb([("2001:db8::/32", [ev]), ("2001:db9::/48", [ev])],
-                 tmp_path / "t.v6.lmdb", envs.append, ip_version=6)
+                 tmp_path / "t.v6.lmdb", lambda e, d: envs.append(e), ip_version=6)
     assert lookup(envs[0], ip_to_int6("2001:db8::1"), disjoint=True,
                   ip_version=6) == [ev]
     envs[0].close()
@@ -87,7 +87,7 @@ def test_interned_descriptor_key_does_not_poison_scans(tmp_path):
                                      read_ptr, read_disjoint_flag)
     envs = []
     rebuild_lmdb([("2a00::/32", [{"v": 1}]), ("2001:db8::/32", [{"v": 2}])],
-                 tmp_path / "d.v6.lmdb", envs.append, ip_version=6)
+                 tmp_path / "d.v6.lmdb", lambda e, d: envs.append(e), ip_version=6)
     env = envs[0]
     assert lookup(env, ip_to_int6("8000::1"), disjoint=True,
                   ip_version=6) is None      # past-end miss:回扫跨过描述符

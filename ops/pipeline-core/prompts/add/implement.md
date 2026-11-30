@@ -52,7 +52,7 @@
   并存)用它的 query() 实测对照。你的记录面照**运行时观测到的形状**落——字段集、
   缺值省略面、计数类型、列表组法——不照从代码想象出来的形状。
 - 生命周期硬契约:`download()` 只取数据不碰存储;`rebuild()` 是唯一写路径
-  (rebuild_lmdb+reader_setter+flag_setter 原样拷);`load()` 纯 mmap;
+  (rebuild_lmdb+on_commit=self._set_reader4 原样抄,#646 起一对值一次交出);`load()` 纯 mmap;
   `query(ip)` 读 env。ApiSource 基类已删(PR #13,逐 IP 计费红线)——不存在,别找。
 - 元数据在源文件内声明(类属性):`category` / `reliability` / `authoritative_for`
   ——注册表与融合表从这些属性派生,不手编 _registry/_merge 的表。**取值惯例:沙箱内

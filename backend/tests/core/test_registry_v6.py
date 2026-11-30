@@ -38,13 +38,13 @@ def v6_db(tmp_path, monkeypatch):
     envs = []
     rebuild_lmdb([("8.8.8.0/24", {"country_code": "US", "_net": "8.8.8.0/24",
                                   "has_asn": False, "asn": "N/A"})],
-                 tmp_path / "ipinfo_lite.csv.lmdb", envs.append)
+                 tmp_path / "ipinfo_lite.csv.lmdb", lambda e, d: envs.append(e))
     rebuild_lmdb([("2a00:1450:4001::/48", {"country_code": "DE",
                                           "_net": "2a00:1450:4001::/48",
                                           "has_asn": False, "asn": "N/A"}),
                   ("2001:db8::/32", {"country_code": "XX", "_net": "2001:db8::/32",
                                      "has_asn": False, "asn": "N/A"})],
-                 tmp_path / "ipinfo_lite.csv.v6.lmdb", envs.append, ip_version=6)
+                 tmp_path / "ipinfo_lite.csv.v6.lmdb", lambda e, d: envs.append(e), ip_version=6)
     for e in envs:
         e.close()
     monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path))

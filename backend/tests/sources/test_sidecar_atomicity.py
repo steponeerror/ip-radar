@@ -40,7 +40,7 @@ def test_rebuild_lmdb_leaves_no_fresh_epoch_without_sidecars(tmp_path):
     # Seed an OLD committed state (epoch1 + stale sidecars) so we can detect a
     # fresh-epoch/stale-sidecar split.
     records_old = [("9.9.9.0/24", [{"x": 1}])]
-    rebuild_lmdb(iter(records_old), base, lambda e: e.close())
+    rebuild_lmdb(iter(records_old), base, lambda e, d: e.close())
     count_path(base).write_text("1")
     cov_path(base).write_text("256")
 
@@ -48,7 +48,7 @@ def test_rebuild_lmdb_leaves_no_fresh_epoch_without_sidecars(tmp_path):
     # non-atomic, can leave a fresh 2-record epoch with the stale "1"/"256"
     # sidecars.
     records_new = [("1.2.3.0/24", [{"x": 1}]), ("10.0.0.0/16", [{"x": 1}])]
-    n = rebuild_lmdb(iter(records_new), base, lambda e: e.close(), covered=512)
+    n = rebuild_lmdb(iter(records_new), base, lambda e, d: e.close(), covered=512)
 
     # The count returned must already be reflected on disk (not left to a caller).
     count_on_disk = count_path(base)

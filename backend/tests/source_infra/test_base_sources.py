@@ -180,7 +180,7 @@ def test_load_pure_mmap_does_not_rebuild(tmp_path, monkeypatch):
     s = _S(tmp_path)
     # 预置一个已建库(双 buffer 的"旧 epoch"场景);立即 close 避免同进程双开
     rebuild_lmdb([("9.9.9.0/24", [{"k": "v"}])], tmp_path / "t.txt.lmdb",
-                 reader_setter=lambda e: e.close())
+                 on_commit=lambda e, d: e.close())
 
     n = s.load()
     assert n == 1
@@ -266,7 +266,7 @@ def test_iplistsource_load_pure_mmap(tmp_path):
     s = _S(tmp_path)
     # 预置一个已建库(立即 close 避免同进程双开)
     rebuild_lmdb([("9.9.9.0/24", [{"is_x": True}])], tmp_path / "t.txt.lmdb",
-                 reader_setter=lambda e: e.close())
+                 on_commit=lambda e, d: e.close())
     assert s.load() == 1
     assert s.query("9.9.9.9") == [{"is_x": True}]
     s._reader.close()
@@ -283,7 +283,7 @@ def test_query_tolerates_closed_reader(tmp_path, monkeypatch):
             yield from []
     s = _S(tmp_path)
     rebuild_lmdb([("9.9.9.0/24", {"k": "v"})], tmp_path / "t.txt.lmdb",
-                 reader_setter=lambda e: e.close())
+                 on_commit=lambda e, d: e.close())
     s.load()
     s._reader.close()                       # 模拟 rebuild 期间被 close
     # query 应容错重开
