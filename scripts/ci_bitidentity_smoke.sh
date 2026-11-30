@@ -42,13 +42,13 @@ envs = []
 rebuild_lmdb([                                    # 标量场源:country 融合路径
     ("8.8.8.0/24", {"country_code": "US", "_net": "8.8.8.0/24", "has_asn": False}),
     ("1.1.1.0/24", {"country_code": "AU", "_net": "1.1.1.0/24", "has_asn": False}),
-], data / "ipinfo_lite.csv.lmdb", envs.append)
+], data / "ipinfo_lite.csv.lmdb", lambda e, d: envs.append(e))
 rebuild_lmdb([                                    # 指控源:classification 融合路径
     ("1.2.4.0/24", [{"classification_type": "blacklist", "verdict": "malicious",
                      "reliability": 0.5, "tags": ["binarydefense"]}]),
     ("5.9.182.96/32", [{"classification_type": "bruteforce", "verdict": "suspicious",
                         "reliability": 0.4}]),
-], data / "binarydefense_banlist.txt.lmdb", envs.append)
+], data / "binarydefense_banlist.txt.lmdb", lambda e, d: envs.append(e))
 for e in envs:
     e.close()                                     # py-lmdb 同路径双开禁止
 print(f"tiny db: {data}")

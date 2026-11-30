@@ -48,15 +48,15 @@ contract, and the merge maps — read them alongside this skill when implementin
    - **`rebuild()` is the ONLY write path.** It parses the data file into
      `(cidr, [evidence])` records and calls `rebuild_lmdb()`, which writes a
      brand-new epoch directory, atomically swaps the pointer file, and hands the
-     source the new read-only env via `reader_setter`. It also refreshes the
-     source's in-memory disjoint fast-path flag via `flag_setter` — a
-     `rebuild_lmdb()` call that omits
-     `flag_setter=lambda v: setattr(self, "_disjoint", v)` leaves a stale
-     flag when the data shape flips disjoint→nested, and the fast path then
-     silently misses parent-covered hits until process restart (real defect,
-     final review of the query-pipeline project). If you override
-     `rebuild()`, copy the `flag_setter` line verbatim alongside
-     `reader_setter`. Rebuild runs through the UpdateManager queue — never
+     source the new read-only env and the in-memory disjoint fast-path flag
+     in ONE required callback, `on_commit(env, disjoint)` (#646): the pair is
+     handed over once after the commit, so there is no separate flag callback
+     to forget (the pre-#646 three-step hand-over could leave a stale flag
+     when the data shape flipped disjoint→nested). If you override
+     `rebuild()` and call `rebuild_lmdb(...)` directly, pass
+     `on_commit=self._set_reader4` (or `_set_reader6`); `rebuild_dual_family`
+     takes `on_commit4=self._set_reader4, on_commit6=self._set_reader6`.
+     Rebuild runs through the UpdateManager queue — never
      call it from `load()` or `__init__`.
    - **`load()` is pure mmap.** It opens whatever env the pointer names (returns
      0 if none exists), reads the sidecar count/cov files, and never parses or
@@ -260,8 +260,8 @@ the drift-aware diff you'll need it for).
        big list merging into an in-memory acc for the small lists). The factory
        is invoked twice (v4 + v6 pass);
        per-pass re-parsing is the accepted CPU-for-memory trade.
-     The `flag_setter`-copy rule in Phase 4 applies ONLY to a direct
-     `rebuild_lmdb(...)` call — both idioms above already bind it.
+     The `on_commit=self._set_reader4` rule in Phase 4 applies ONLY to a
+     direct `rebuild_lmdb(...)` call — both idioms above already bind it.
 8. **Scheduling & memory constraints:**
    - Never call `rebuild()` from `load()` or `__init__` — the UpdateManager
      queue owns rebuilds (parallelism governed by `IP_RADAR_UPDATE_CONCURRENCY`).
@@ -296,11 +296,10 @@ set — discovery will pick it up automatically on next load.
   (`s._reader.close()`) or drop the instance before constructing the next.
 - if your source overrides `rebuild()` and calls `rebuild_lmdb(...)`
   **directly** (rare — prefer `commit_dual_family` / `rebuild_dual_family`,
-  see Phase 3 step 7), grep your file for `flag_setter` —
-  the call must carry
-  `flag_setter=lambda v: setattr(self, "_disjoint", v)` next to
-  `reader_setter`; a missing line reproduces the stale-flag silent-miss
-  defect on the first data-shape flip.
+  see Phase 3 step 7), the call must carry
+  `on_commit=self._set_reader4` (or `self._set_reader6`): the callback is a
+  required argument and hands over the env and the disjoint flag as one
+  pair (#646), so a missing or partial hand-over cannot compile.
 
 Then run, from `backend/`:
 

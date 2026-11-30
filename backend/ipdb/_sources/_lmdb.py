@@ -851,8 +851,9 @@ def rebuild_lmdb(records, base: Path, on_commit: Callable[[object, bool], None],
 
     on_commit:成功提交后一次交出 (新 env, 本 epoch 判定的 disjoint) 一对
     值(rebuild 后无 load 重读,全靠它同步调用方内存;ptr+sidecar 已提交
-    → race-free)。#646 前是换句柄与标记两个可选回调分三步,漏传标记
-    回调不报错、内存里永留「新库配旧标记」。
+    → race-free)。#646 前是必填的换句柄回调 + 可选的标记回调分三步,
+    漏传标记回调不报错、内存里一直留到下次下载或进程重启的都是
+    「新库配旧标记」。
 
     progress:可选 (done, total) 回调。total 经 __len__ 检测(list/dict 视图
     可知,生成器为 0);已知 total 时循环前首发 (0, total) 保证前端 0.5 无缝
@@ -1237,7 +1238,8 @@ def commit_dual_family(owner, records, *, cov4, cov6, progress=None) -> int:
     """rebuild_dual_family 提交 + owner 六态回写(9 个覆写 rebuild 的共同尾巴)。
 
     owner: 任一 Source/IpListSource 实例(_lmdb_base/_lmdb6_base + 六个
-    状态槽)。返回 n4 = rebuild 的返回值 = v4 主库键数(DQ-2:与 .count
+    状态槽 + `_set_reader4`/`_set_reader6` 两个写入口,本函数把这对值经
+    它们一次交出)。返回 n4 = rebuild 的返回值 = v4 主库键数(DQ-2:与 .count
     sidecar 同源;owner._count/_count6 直采,无行数/证据数覆写通道)。
     """
     import time

@@ -332,7 +332,8 @@ def test_rebuild_commit_is_one_pair_callback():
 
     1. `rebuild_lmdb` 参数表里没有旧回调名(换句柄/标记两个旧可选回调,
        名字下方用拼接构造:残留检查门 rg 0 命中),函数体里对 `on_commit`
-       的调用恰好 1 处(分两次交出即旧三步舞回潮);
+       的调用恰好 1 处(分两次交出即旧三步舞回潮);两个函数的回调参数都
+       必填、无默认值(改成可选即红);
     2. 四个产品文件不许出现 `setattr(<对象>, "_reader"/"_disjoint"/…, …)`
        字符串形式的属性写(#645 同源:字符串写法绕过写入口名单,上面的槽
        守卫抓不到,这里按调用形状补位)。先例:
@@ -353,10 +354,42 @@ def test_rebuild_commit_is_one_pair_callback():
         and node.func.id == "on_commit"
     ]
     assert len(on_commit_calls) == 1, len(on_commit_calls)
+    backend_root = Path(inspect.getfile(_lmdb)).parents[2]   # …/backend
+    # 3. 「必填」这条——#646 真正堵的洞——要钉住:rebuild_lmdb 的三个
+    #    positional 都没有默认值;rebuild_dual_family 的 on_commit4/6 是
+    #    keyword-only 且无默认值(改成「可选、缺省跳过」上面两条都不会红)。
+    assert not fn.args.defaults, fn.args.defaults
+    assert [a.arg for a in fn.args.args][:3] == ["records", "base", "on_commit"]
+    dfn = ast.parse(inspect.getsource(_lmdb.rebuild_dual_family)).body[0]
+    kw = [a.arg for a in dfn.args.kwonlyargs]
+    assert "on_commit4" in kw and "on_commit6" in kw, kw
+    for name, default in zip(kw, dfn.args.kw_defaults):
+        if name in ("on_commit4", "on_commit6"):
+            assert default is None, (name, ast.dump(default))
+    assert not (old_setter_names & (set(kw) | {a.arg for a in dfn.args.args}))
+    # 4. 四个产品文件里每个 rebuild_dual_family( 调用的 on_commit4= /
+    #    on_commit6= 必须是 `<x>._set_reader4` / `<x>._set_reader6`(或转发的
+    #    形参名),不许是丢值的 lambda(直调站点漏接,上面的 setattr 扫描抓不到)。
+    allowed = {"_set_reader4", "_set_reader6", "on_commit4", "on_commit6"}
+    weak = []
+    for rel in ("ipdb/_sources/_lmdb.py", "ipdb/_source_base.py",
+                "ipdb/_sources/firehol.py", "ipdb/_sources/ipinfo_lite.py"):
+        ptree = ast.parse((backend_root / rel).read_text())
+        for node in ast.walk(ptree):
+            if not (isinstance(node, ast.Call)
+                    and getattr(node.func, "id", getattr(node.func, "attr", None))
+                    == "rebuild_dual_family"):
+                continue
+            for kw_ in node.keywords:
+                if kw_.arg in ("on_commit4", "on_commit6"):
+                    v = kw_.value
+                    name = getattr(v, "attr", None) or getattr(v, "id", None)
+                    if name not in allowed:
+                        weak.append(f"{rel}:{node.lineno} {kw_.arg}={ast.dump(v)[:40]}")
+    assert not weak, weak
 
     banned = {"_reader", "_disjoint", "_reader6", "_disjoint6"}
     offenders = []
-    backend_root = Path(inspect.getfile(_lmdb)).parents[2]   # …/backend
     for rel in ("ipdb/_sources/_lmdb.py", "ipdb/_source_base.py",
                 "ipdb/_sources/firehol.py", "ipdb/_sources/ipinfo_lite.py"):
         ptree = ast.parse((backend_root / rel).read_text())
