@@ -379,6 +379,10 @@ docker compose start ipradar      # 永远不要 `down -v` ——那会删卷
 - **怎么判断开不开**:和查询并行是同一个判断,跑 `docker compose exec ipradar python -m ipdb._disk_tier`(读 32 个随机块两遍,给出要不要开的建议)。
 - **怎么量**:每轮打一行 INFO,形如 `ssd-cache warm: 70 files, 1793 MiB in 25.0 s (72 MiB/s)`——看 MiB/s 和每轮耗时。
 
+### 重建 IO 优先级(best-effort 最低档)
+
+为什么:机械盘机器上(2026-11-30 线上实测,2 GB 内存 + 机械盘 + `mq-deadline`),大源的子进程重建会把磁盘占满,服务进程的读和日志写排不上队,连 `/api/version` 都 20 秒超时。做法:子进程重建(`IP_RADAR_REBUILD_SUBPROCESS=1`)的子进程一启动就把本进程 IO 优先级设成 best-effort 最低档(`ioprio_set(IOPRIO_CLASS_BE, 7)`,等同 `ionice -c2 -n7`;`IP_RADAR_REBUILD_IONICE=0` 可关)。`mq-deadline`/`none` 这类不理 IO 优先级的调度器下是空操作;`bfq` 下生效,最忙时重建只分到一小份(bfq 按权重分,最低档权重最小),没人用时照样独占整盘。刻意不用空闲档(`ionice -c3`):空闲档只在盘完全没人用时才给带宽;按这个语义推断,查询不断的机器上大源重建几乎不走,最后被停顿线(`IP_RADAR_REBUILD_QUIET_MAX_MIN`,60 分钟没读到子进程输出判挂死)杀掉再重试——这条是从语义推出来的,没有专门实测。**机械盘机器把这块盘的调度器设成 `bfq`,否则 IO 优先级不生效**:写两条规则,重启后仍在——开机加载模块 `/etc/modules-load.d/bfq.conf`(内容一行 `bfq`),udev 规则 `/etc/udev/rules.d/60-io-scheduler.rules`(一行 `ACTION=="add|change", KERNEL=="sd[a-z]", ATTR{queue/rotational}=="1", ATTR{queue/scheduler}="bfq"`);不重启的临时办法是 `echo bfq > /sys/block/<盘>/queue/scheduler`。查看当前调度器:`cat /sys/block/<盘>/queue/scheduler`,方括号里的就是。怎么确认生效:宿主机上 `ionice -p <子进程 pid>` 应答 `best-effort: prio 7`;重建结束后容器日志里有 `rebuild child: IO priority set to best-effort lowest`(后面带读回值)。重建因此变慢、逼近 60 分钟静默线报「重建停顿」时,调大 `IP_RADAR_REBUILD_QUIET_MAX_MIN`。这张票只管优先级;重建本身的内存映射抖动(大源在这类机器上七小时没建完)另见 #658。
+
 ### 维护者注记
 
 发版两个坑:release commit 必须含至少一个非 markdown 文件变更(CI 的 `paths-ignore` 跳过纯 `**.md` 推送,纯 md 的发版 commit 不会触发 tag↔CHANGELOG↔GitHub Release 一致性检查闸);部署服务器上构建前先 `git fetch --tags`,否则版本端点回落旧基线、横幅谎报更新。
