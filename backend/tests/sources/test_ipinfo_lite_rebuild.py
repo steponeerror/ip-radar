@@ -169,8 +169,8 @@ def test_ipinfo_lite_empty_geo_columns_omit_keys(tmp_path):
     s._reader.close()
 
 
-def test_ipinfo_rebuild_parses_csv_twice_not_four(tmp_path, monkeypatch):
-    """预扫描(_cidrs)删除后,CSV 只被 _records 解析两次(族分区)。"""
+def test_ipinfo_rebuild_parses_csv_once(tmp_path, monkeypatch):
+    """一遍分流(#658 PR3c)后 CSV 只被 _records 解析一次(改前按族两遍)。"""
     from ipdb._sources import ipinfo_lite as mod
     (tmp_path / "ipinfo_lite.csv").write_text(
         "ip,network_start,network_end,country,continent,asn,as_name,as_domain\n"
@@ -186,7 +186,7 @@ def test_ipinfo_rebuild_parses_csv_twice_not_four(tmp_path, monkeypatch):
     monkeypatch.setattr(builtins, "open", counting_open)
     src = mod.IPinfoLiteSource(tmp_path)
     src.rebuild()
-    assert opened["n"] == 2                  # 旧行为 4:_cidrs 2 + _records 2
+    assert opened["n"] == 1                  # 一遍分流(#658 PR3c);旧行为 4:_cidrs 2 + _records 2
     assert src._covered_ips == 256
     assert src._covered_v6_nets == 1
 
