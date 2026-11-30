@@ -219,8 +219,7 @@ def test_cn_isp_query_on_new_width_lib_returns_narrow_shaped(tmp_path):
                                  {"country_code": "CN", "isp": isp,
                                   "_net": net}))
         src = ChineseISPSource(tmp_path / f"cn{i}_data")
-        src._reader = env
-        src._disjoint = detect_disjoint(env)          # False → 嵌套探测路径
+        src._set_reader4(env, detect_disjoint(env))   # False → 嵌套探测路径
         assert src.query("1.119.199.7") == {
             "country_code": "CN", "is_isp": True,
             "carrier": "中国电信", "ip_range": "1.119.192.0/21"}
@@ -251,11 +250,11 @@ def test_ipinfo_lite_query_and_query6_on_new_width_lib(tmp_path):
                                   "has_asn": True, "asn": asn,
                                   "as_name": f"AS{asn}"}))
     src = IPinfoLiteSource(tmp_path / "ip_data")
-    src._reader, src._disjoint = env4, False
+    src._set_reader4(env4, False)
     assert src.query("198.51.100.7") == {
         "country_code": "US", "ip_range": "198.51.100.0/24",
         "asn": 200, "as_name": "AS200"}
-    src._reader6, src._disjoint6 = env6, False
+    src._set_reader6(env6, False)
     assert src.query("2001:db8::1") == {
         "country_code": "US", "ip_range": "2001:db8::/64",
         "asn": 400, "as_name": "AS400"}

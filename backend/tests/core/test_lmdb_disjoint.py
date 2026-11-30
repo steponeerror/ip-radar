@@ -73,18 +73,18 @@ def test_sidecar_invalid_flag_token_is_untrusted(tmp_path):
 
 
 @pytest.mark.parametrize(
-    "ip_version,first_cidrs,next_cidrs,query_ip,flag_attr",
+    "ip_version,first_cidrs,next_cidrs,query_ip,flag_slot",
     [
         pytest.param(4, ["10.0.0.0/24", "20.0.0.0/24"],
                      ["10.0.0.0/8", "10.1.0.0/16"], "10.255.0.9",
-                     "_disjoint", id="v4"),
+                     "_pair4", id="v4"),
         pytest.param(6, ["2001:db8::/32", "2001:db9::/32"],
                      ["2001:db8::/32", "2001:db8:1::/48"], "2001:db8:ff::1",
-                     "_disjoint6", id="v6"),
+                     "_pair6", id="v6"),
     ])
 def test_rebuild_refreshes_in_memory_disjoint_flag(tmp_path, ip_version,
                                                    first_cidrs, next_cidrs,
-                                                   query_ip, flag_attr):
+                                                   query_ip, flag_slot):
     """终审 C1 回归: load(disjoint) → rebuild(nested) 后,内存 flag 必须跟随新 epoch,
     否则 disjoint 快路径在嵌套数据上静默漏报父段命中直到进程重启。
 
@@ -115,10 +115,10 @@ def test_rebuild_refreshes_in_memory_disjoint_flag(tmp_path, ip_version,
                  ip_version=ip_version)         # 盘上 disjoint epoch(回调不持句柄;
     # 位置传参 + *a:master 旧名回调收 1 参、分支 on_commit 收 2 参都兼容)
     s.load()                                    # 生产形态:启动时 load 读 sidecar
-    assert getattr(s, flag_attr) is True
+    assert getattr(s, flag_slot)[1] is True
     (tmp_path / "t.csv").write_text(stage2)                        # 嵌套换代
     s.rebuild()                                 # 进程内 refresh:无后续 load
-    assert getattr(s, flag_attr) is False       # ← 修复前这里 True(陈旧)
+    assert getattr(s, flag_slot)[1] is False    # ← 修复前这里 True(陈旧)
     # query_ip 仅父段覆盖(被下一级起点遮蔽):陈旧 disjoint=True 时
     # 首候选不覆盖即判 miss → query() 返回 {}(静默漏报);
     # #575 步 2:新格式嵌套库恒返回 list(命中载荷列表,窄在前),载荷
