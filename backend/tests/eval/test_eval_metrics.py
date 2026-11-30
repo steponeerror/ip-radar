@@ -294,7 +294,8 @@ def test_other_distribution_new_format_nested_payloads(tmp_path):
     source.query(ip) 回「记录列表、每元素 = 一个载荷」,而多证据源的
     载荷本身是证据列表——逐元素 .get("classification_type") 会把类型
     全记成 "blacklist",单源评测 other% 静默算错。改后平铺一层再取
-    (与 _registry._expand_payloads 同义)。"""
+    (改后平铺一层再取,展开函数 = _registry.expand_payloads,#654 起
+    两处共用一份)。"""
     import random as _random
     from ipdb import _registry
     from ipdb._eval.metrics import compute_other_distribution
@@ -314,3 +315,47 @@ def test_other_distribution_new_format_nested_payloads(tmp_path):
     inst.load()
     counts = compute_other_distribution(inst, rng=_random.Random(7))
     assert counts == {"abuse-reports": 2}
+
+
+def test_other_distribution_first_typed_evidence_wins(tmp_path):
+    """#654 评审建议 1:异构证据序列上「第一个非空类型胜出」。旧的自抄
+    循环内层 break 后外层继续跑,后面一条缺类型的证据会把类型改写成空
+    (记成 "blacklist");多条类型不同时取最后一条。现在与查询接口同一份
+    展开,取第一条非空类型就停(新格式多条覆盖记录窄在前,第一条 = 代表
+    记录,与 _registry.ingest 只从代表记录收字段同向)。"""
+    import random as _random
+    from ipdb._eval.metrics import compute_other_distribution
+
+    d = tmp_path / "d"
+    d.mkdir()
+    (d / "a.txt").write_text("1.1.1.1\n")
+    rng = _random.Random(1)
+    table = {"1.1.1.1": [{"classification_type": "scanner"}, {}]}
+    assert compute_other_distribution(_DirFakeSource(d, table), rng=rng) == {"scanner": 1}
+    table = {"1.1.1.1": [[{"classification_type": "a"}], {"classification_type": "b"}]}
+    assert compute_other_distribution(_DirFakeSource(d, table), rng=rng) == {"a": 1}
+
+
+def test_other_distribution_uses_registry_expander(tmp_path, monkeypatch):
+    """#654 评审建议 2:平铺规则只此一份——compute_other_distribution 必须
+    调 _registry.expand_payloads(有人把平铺循环抄回 metrics.py 时本条红;
+    只钉行为的用例对「又抄一份」是看不见的)。"""
+    import random as _random
+    from ipdb import _registry
+    from ipdb._eval.metrics import compute_other_distribution
+
+    d = tmp_path / "d"
+    d.mkdir()
+    (d / "a.txt").write_text("1.1.1.1\n")
+    calls = []
+    real = _registry.expand_payloads
+
+    def _spy(records):
+        calls.append(len(records))
+        return real(records)
+
+    monkeypatch.setattr(_registry, "expand_payloads", _spy)
+    table = {"1.1.1.1": [[{"classification_type": "a"}], {"classification_type": "b"}]}
+    counts = compute_other_distribution(_DirFakeSource(d, table), rng=_random.Random(1))
+    assert counts == {"a": 1}
+    assert calls, "compute_other_distribution 没有调 _registry.expand_payloads"

@@ -164,6 +164,7 @@ def compute_other_distribution(source, rng=None) -> dict[str, int]:
     Uses the same archetype-agnostic regex sampler as corpus.sample_source_ips
     plus a per-IP query to resolve the type."""
     from .corpus import _source_raw_text, sample_source_ips
+    from .._registry import expand_payloads
     if source is None or _source_raw_text(source) is None:
         return {}
     counts: dict[str, int] = {}
@@ -172,16 +173,12 @@ def compute_other_distribution(source, rng=None) -> dict[str, int]:
         ctype = None
         if isinstance(res, list):
             # 步 2 返工 5:载荷两态(#575)——元素是证据 dict,或多证据
-            # 源的「证据 dict 列表」;平铺一层再取类型(与
-            # _registry._expand_payloads 同义),否则嵌套新格式库上类型
-            # 全记成 "blacklist",other% 静默算错。
-            for item in res:
-                evs = item if isinstance(item, list) else [item]
-                for ev in evs:
-                    ctype = (ev.get("classification_type")
-                             if isinstance(ev, dict) else None)
-                    if ctype:
-                        break
+            # 源的「证据 dict 列表」;平铺一层再取类型。展开函数与查询
+            # 接口同一份(#654:原这里自抄循环,与注册表展开同义),
+            # 否则嵌套新格式库上类型全记成 "blacklist",other% 静默算错。
+            for ev in expand_payloads(res):
+                ctype = (ev.get("classification_type")
+                         if isinstance(ev, dict) else None)
                 if ctype:
                     break
         elif isinstance(res, dict):

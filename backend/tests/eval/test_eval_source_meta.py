@@ -24,6 +24,7 @@ TIER_PRECEDENTS = {
     "greensnow": "C",
     "drb_ra": "C",
     "ciarm": "B",
+    "voipbl": "B",   # 2026-11-29 voipbl.org 社区汇总(#642)
 }
 
 # sblam 已剔(2026-11-22 撤源 #402);蜜罐族与 config.HONEYPOT_METHODOLOGY
