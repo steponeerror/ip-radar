@@ -49,6 +49,11 @@ def test_dataplane_new_signal_categories_map(tmp_path):
         "174 |  COGENT-174 - Cogent  |  154.3.40.77  |  2026-08-22 00:31:31  |  sipquery",
         "174 |  COGENT-174 - Cogent  |  154.3.40.78  |  2026-08-22 00:31:31  |  sipregistration",
         "174 |  COGENT-174 - Cogent  |  207.90.244.10  |  2026-08-22 14:39:14  |  smtpgreet",
+        # #686 三行夹具逐字抄自 2026-11-30 全量存证
+        # (docs/reports/2026-11-30-add-sources-mw/dataplane-20261130/),行尾对齐空格照抄
+        "7552         |  VIETEL-AS-AP - Viettel Group    |  171.225.223.108  |  2026-11-30 00:04:58  |  dnsrdany",
+        "14           |  COLUMBIA-GW - Columbia Univers  |  128.59.65.44     |  2026-11-30 01:33:15  |  sshclient",
+        "174          |  COGENT-174 - Cogent Communicat  |  104.153.208.185  |  2026-11-30 10:56:05  |  vncrfb",
     ])
     (tmp_path / "dataplane.txt").write_text(lines)
     s = DataplaneSource(data_dir=tmp_path)
@@ -57,14 +62,57 @@ def test_dataplane_new_signal_categories_map(tmp_path):
     assert s.query("154.3.40.78")[0]["classification_type"] == "brute-force"
     assert s.query("207.90.244.10")[0]["classification_type"] == "scanner"
     assert s.query("154.3.40.77")[0]["native_categories"] == ["sipquery"]
+    # #686:三个新信号都归 scanner(探测行为);native_categories 存信号名原词
+    assert s.query("171.225.223.108")[0]["classification_type"] == "scanner"
+    assert s.query("171.225.223.108")[0]["native_categories"] == ["dnsrdany"]
+    assert s.query("128.59.65.44")[0]["classification_type"] == "scanner"
+    assert s.query("128.59.65.44")[0]["native_categories"] == ["sshclient"]
+    assert s.query("104.153.208.185")[0]["classification_type"] == "scanner"
+    assert s.query("104.153.208.185")[0]["native_categories"] == ["vncrfb"]
 
 
-def test_dataplane_signals_dict_has_eight_feeds():
+def test_dataplane_signals_dict_has_eleven_feeds():
     from ipdb._sources.dataplane import DataplaneSource
     assert set(DataplaneSource.SIGNALS) == {
         "sshpwauth", "telnetlogin", "dnsrd",
         "sipquery", "sipregistration", "smtpgreet",
-        "smtpdata", "ntpmode7"}
+        "smtpdata", "ntpmode7",
+        "dnsrdany", "sshclient", "vncrfb"}
+
+
+def test_dataplane_signals_order_new_signals_at_tail():
+    """#686:download() 按 SIGNALS 顺序拼接,新信号放表尾 → 旧 8 份在
+    dataplane.txt 里的先后顺序不变。"""
+    old_eight = ["sshpwauth", "telnetlogin", "dnsrd", "sipquery",
+                 "sipregistration", "smtpgreet", "smtpdata", "ntpmode7"]
+    assert list(DataplaneSource.SIGNALS)[:8] == old_eight
+    assert list(DataplaneSource.SIGNALS)[-3:] == ["dnsrdany", "sshclient", "vncrfb"]
+
+
+def test_dataplane_map_and_signals_stay_in_sync():
+    """#686 最该有的测试:SIGNALS 加了信号而 DATAPLANE_MAP 没加(或反过来)
+    时,上万行会在 harvest() 落 other 并告警——两处必须同票改。"""
+    from ipdb._sources.dataplane import DATAPLANE_MAP
+    assert set(DataplaneSource.SIGNALS) == set(DATAPLANE_MAP)
+
+
+def test_dataplane_same_ip_two_signals_two_evidence_not_self_corroboration(tmp_path):
+    """#686:同一地址在两个信号下 = 两条证据(证据保留,不算自我印证——
+    同一源的多条观测从不互相印证,#523 的同款口径)。rebuild() 计数
+    只多 1(同一个 CIDR 键),但 query() 返回 2 条证据,分类同 scanner、
+    native_categories 不同。"""
+    lines = "\n".join([
+        "# test",
+        "174          |  COGENT-174 - Cogent Communicat  |  170.75.162.201   |  2026-07-31 19:52:41  |  dnsrd",
+        "7552         |  VIETEL-AS-AP - Viettel Group    |  170.75.162.201   |  2026-11-30 00:04:58  |  dnsrdany",
+    ])
+    (tmp_path / "dataplane.txt").write_text(lines)
+    s = DataplaneSource(data_dir=tmp_path)
+    assert s.rebuild() == 1   # 同一 CIDR 键
+    hits = s.query("170.75.162.201")
+    assert len(hits) == 2     # 两条证据
+    assert {h["native_categories"][0] for h in hits} == {"dnsrd", "dnsrdany"}
+    assert all(h["classification_type"] == "scanner" for h in hits)
 
 
 # ── download 部分失败语义(SA-F1,A1/Task 3)──

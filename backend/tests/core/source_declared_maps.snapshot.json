@@ -12,13 +12,16 @@
  },
  "DATAPLANE_MAP": {
   "dnsrd": "scanner",
+  "dnsrdany": "scanner",
   "ntpmode7": "scanner",
   "sipquery": "brute-force",
   "sipregistration": "brute-force",
   "smtpdata": "spam",
   "smtpgreet": "scanner",
+  "sshclient": "scanner",
   "sshpwauth": "brute-force",
-  "telnetlogin": "brute-force"
+  "telnetlogin": "brute-force",
+  "vncrfb": "scanner"
  },
  "ECHELON_MAP": {
   "admin-panel-hunt": "scanner",
