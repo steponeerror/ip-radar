@@ -124,9 +124,9 @@ class SourceBase:
     # backend/tests/sources/test_dedup_ratio_inline_gate.py(#658 补充②,
     # 主人裁 2026-11-30);读数出处(文档仓,不入主仓;数字记在工单 #667)
     # docs/reports/2026-11-29-lookup-parallel/667/work-log.md。
-    # 覆写 rebuild 的源(#656 起重建统一经 commit_dual_family 收口,产品
-    # 代码已无源直调 rebuild_dual_family)必须自己传
-    # intern_payloads=self.intern_payloads,不传就是缺省 True(字典化)。
+    # 覆写 rebuild 的源不需要转传这个(#658 PR3a 起):commit_dual_family
+    # 读源对象的同名属性,子类把它设为 False 时生效;属性不存在按 True
+    # (字典化)。
     intern_payloads: bool = True
 
     def __init__(self, data_dir: Path):
@@ -558,8 +558,7 @@ class IpListSource(SourceBase):
         cov4, cov6 = covered_counts(covered)
         gate.flush()
         return commit_dual_family(
-            self, records, cov4=cov4, cov6=cov6, progress=progress,
-            intern_payloads=self.intern_payloads)   # #667:底座属性,缺省 True 行为不变
+            self, records, cov4=cov4, cov6=cov6, progress=progress)
 
 
 class CsvSource(IpListSource):
@@ -634,5 +633,4 @@ class CsvSource(IpListSource):
         # 回写);旧「count=证据数」覆写已删——同 CIDR 多证据并单键,计数
         # 不再随证据数虚增,record_count 恒等于 env 键数。
         return commit_dual_family(
-            self, acc.items(), cov4=cov4, cov6=cov6, progress=progress,
-            intern_payloads=self.intern_payloads)   # #667:底座属性,缺省 True 行为不变
+            self, acc.items(), cov4=cov4, cov6=cov6, progress=progress)
