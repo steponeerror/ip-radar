@@ -126,8 +126,9 @@ class SourceBase:
         self._mmdb_path = _ptr_path(self._lmdb_base)
         # reader/disjoint 配对槽(#630,#619 评审 N1):每族一个二元组
         # (reader, disjoint),一次赋值 = 一次完整替换(CPython 单条
-        # STORE_ATTR 原子)。旧名字 _reader/_disjoint/_reader6/_disjoint6
-        # 是下面的兼容属性,读写都落在槽上,内存里不再存在「半对」状态。
+        # STORE_ATTR 原子)。写入口只许 _set_reader4/_set_reader6(下
+        # 面);旧名字 _reader/_reader6 是只读兼容属性(#645),内存里
+        # 不再存在「半对」状态。
         self._pair4: tuple[object, bool] = (None, False)
         self._count: int = 0
         self._covered_ips: int = 0
@@ -150,18 +151,21 @@ class SourceBase:
     # N1,全库唯一并发错误状态);lookup 按 disjoint 决定走不走嵌套前缀
     # 探测,错配一次查询就少查(漏报)或多查(白付探测)。收成一个二元组
     # 槽后,读侧一次解包、写侧一次赋值,「半对」在内存里不存在。
-    # 兼容属性是给旧名字用的 transitional 面:setter 是读-改-写(读旧槽、
-    # 换一个分量、一次写回)。#646 起 rebuild 经必填回调 on_commit(env,
-    # disjoint) 一次交出一对值,产品代码里经 setter 写的个数是 0,只剩
-    # 测试在用;#645 删 setter、getter 留只读。查询热路径不走属性——
-    # 直接解包槽。
+    # 写入口只有 _set_reader4/_set_reader6:load()、_load_v6_side、query()
+    # /_query6() 重试路径,以及 rebuild 提交尾经必填回调 on_commit(env,
+    # disjoint)(#646)都落在这里。#645 退役 #630 的四个兼容属性:
+    # _reader/_reader6 留只读 getter(.close() 与 health() 经它拿句柄,
+    # fusion_replay_gate.py 只读),setter 与 _disjoint/_disjoint6 整体
+    # 删除——setter 是读-改-写,是代码里唯一还能把一对值分两次写的路。
+    # 查询热路径不走属性——直接解包槽。
 
     def _set_reader4(self, env: object, disjoint: bool) -> None:
         """一次写 v4 槽:产品代码写这对值的唯一入口,不许在别处分两次写。
-        调用方 = load()、query() 重试路径与并发测试;v6 同款入口
-        _set_reader6 的调用方 = load()(经 _load_v6_side)、_query6()
-        重试路径与并发测试。源码级守卫:
-        tests/source_infra/test_reader_pair.py(写点只收口在本名单)。"""
+        调用方 = load()、query() 重试路径、rebuild 提交尾的 on_commit
+        回调(#646 接线)与并发测试;v6 同款入口 _set_reader6 的调用方
+        = load()(经 _load_v6_side)、_query6() 重试路径与并发测试。
+        源码级守卫:tests/source_infra/test_reader_pair.py(写点只收口
+        在本名单;_reader/_reader6 只读、_disjoint/_disjoint6 已删,#645)。"""
         self._pair4 = (env, disjoint)
 
     def _set_reader6(self, env: object, disjoint: bool) -> None:
@@ -170,43 +174,14 @@ class SourceBase:
 
     @property
     def _reader(self):
-        """LMDB env (readonly, lock=False);兼容属性,真身是 _pair4[0]。"""
+        """LMDB env (readonly, lock=False);只读属性(#645 退役 setter),
+        真身是 _pair4[0]。"""
         return self._pair4[0]
-
-    @_reader.setter
-    def _reader(self, env) -> None:
-        r, d = self._pair4
-        self._pair4 = (env, d)
-
-    @property
-    def _disjoint(self) -> bool:
-        """epoch-bound sidecar flag(load/retry 时重读);真身是 _pair4[1]。"""
-        return self._pair4[1]
-
-    @_disjoint.setter
-    def _disjoint(self, flag: bool) -> None:
-        r, d = self._pair4
-        self._pair4 = (r, flag)
 
     @property
     def _reader6(self):
-        """v6 并行族 reader;兼容属性,真身是 _pair6[0]。"""
+        """v6 并行族 reader;只读属性(#645 退役 setter),真身是 _pair6[0]。"""
         return self._pair6[0]
-
-    @_reader6.setter
-    def _reader6(self, env) -> None:
-        r, d = self._pair6
-        self._pair6 = (env, d)
-
-    @property
-    def _disjoint6(self) -> bool:
-        """v6 并行族 disjoint flag;真身是 _pair6[1]。"""
-        return self._pair6[1]
-
-    @_disjoint6.setter
-    def _disjoint6(self, flag: bool) -> None:
-        r, d = self._pair6
-        self._pair6 = (r, flag)
 
     def drop_staging(self) -> int:
         """定点暂存清扫(#478 返工裁决):两族 base 的 .new.<pid>/.cmp

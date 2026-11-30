@@ -223,34 +223,16 @@ def test_load_swap_never_tears_query(tmp_path, fast_switch):
             os.environ["IP_RADAR_POOL_CHILD"] = old_flag
 
 
-# ── 兼容属性回环 ──
+# ── 兼容属性退役后的形状(#645)──
 
-def test_compat_properties_roundtrip(tmp_path):
-    import lmdb
-    s = _S(tmp_path)
-    env = lmdb.open(str(tmp_path / "raw4.lmdb"), map_size=1 << 20)
-    # 逐个赋值
-    s._reader = env
-    s._disjoint = True
-    assert s._reader is env
-    assert s._disjoint is True
-    assert s.health().loaded is True
-    # 置 None:loaded 翻 False,_disjoint 不变
-    s._reader = None
-    assert s.health().loaded is False
-    assert s._disjoint is True
-    # 元组赋值写法(tests/core/test_same_start_store_both.py:254 同款)
-    s._reader, s._disjoint = env, False
-    assert s._reader is env and s._disjoint is False
-    env.close()
-    # v6 同款
-    env6 = lmdb.open(str(tmp_path / "raw6.lmdb"), map_size=1 << 20)
-    s._reader6 = env6
-    s._disjoint6 = True
-    assert s._reader6 is env6 and s._disjoint6 is True
-    s._reader6 = None
-    assert s._disjoint6 is True
-    env6.close()
+def test_compat_attrs_retired_shape():
+    """#645 退役后的面就是长的这样:_reader/_reader6 只读(getter 在挣
+    钱:.close() 与 health() 经它拿句柄),setter 与 _disjoint/_disjoint6
+    整体删除;写入口只剩 _set_reader4/_set_reader6(上面的槽守卫钉死)。"""
+    assert SourceBase._reader.fset is None
+    assert SourceBase._reader6.fset is None
+    assert "_disjoint" not in SourceBase.__dict__
+    assert "_disjoint6" not in SourceBase.__dict__
 
 
 # ── _load_v6_side 的落点 ──
@@ -279,10 +261,8 @@ def test_load_v6_side_lands_in_slot(tmp_path, records, flag):
 # tests/core/test_registry_front_door.py:126-150(AST 契约同款)。
 
 _PAIR_SLOTS = ("_pair4", "_pair6")
-_PAIR_WRITER_FUNCS = frozenset({
-    "_set_reader4", "_set_reader6",
-    "_reader", "_disjoint", "_reader6", "_disjoint6",   # setter 与 property 同名
-})
+_PAIR_WRITER_FUNCS = frozenset({"_set_reader4", "_set_reader6"})
+_RETIRED_ATTRS = frozenset({"_reader", "_reader6", "_disjoint", "_disjoint6"})
 
 
 def _direct_pair_writes(fn):
@@ -311,6 +291,7 @@ def test_pair_slots_assigned_only_in_entry_points():
     for node in ast.walk(tree):
         if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             continue
+        _banned_setattr_self(node, offences)
         writes = _direct_pair_writes(node)
         if not writes:
             continue
@@ -322,9 +303,19 @@ def test_pair_slots_assigned_only_in_entry_points():
             offences.append(
                 f"{node.name} 对槽赋值 {len(writes)} 次(入口只许写一次)")
     assert not offences, offences
-    # 六个合法写点各恰好一处,少了同样是漂移(__init__ 是 AnnAssign,不在表里)
-    assert set(per_func) == {"_set_reader4", "_set_reader6",
-                             "_reader", "_disjoint", "_reader6", "_disjoint6"}
+    # 两个写入口各恰好一处,少了同样是漂移(__init__ 是 AnnAssign,不在表里)
+    assert set(per_func) == {"_set_reader4", "_set_reader6"}
+
+
+def _banned_setattr_self(fn, offences):
+    """#645:setter 已删,`setattr(self, "_reader"/"_disjoint"/…, …)` 是
+    绕开写入口名单的字符串写法(槽守卫抓不到)——出现即红。"""
+    for node in ast.walk(fn):
+        if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+                and node.func.id == "setattr" and len(node.args) >= 2
+                and isinstance(node.args[1], ast.Constant)
+                and node.args[1].value in _RETIRED_ATTRS):
+            offences.append(f"{fn.name}:{node.lineno} setattr 复活兼容属性")
 
 
 def test_rebuild_commit_is_one_pair_callback():
