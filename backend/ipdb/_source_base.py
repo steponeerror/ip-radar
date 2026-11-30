@@ -212,7 +212,8 @@ class Source(SourceBase):
             progress=progress,
             total_est=self._count + self._count6,
             intern_payloads=self.intern_payloads,   # #667:底座属性,缺省 True 行为不变
-            raw=self._path)   # 族级增量:已收敛族跳过,重试只做未收敛族
+            raw=self._path,        # 族级增量:已收敛族跳过,重试只做未收敛族
+            raw_files=self._data_files)   # #675:目录型源(rir_* / cloud_ranges)清单钩子
         self._count = n4
         self._count6 = n6
         self._loaded_at = time.time()
