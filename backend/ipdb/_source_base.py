@@ -206,8 +206,7 @@ class Source(SourceBase):
         n4 = commit_dual_family(
             self, factory, cov4=Auto, cov6=Auto,
             progress=progress,
-            total_est=self._count + self._count6,
-            intern_payloads=self.intern_payloads)   # #667:底座属性,缺省 True 行为不变
+            total_est=self._count + self._count6)
         gate.flush()
         if bad_ts_both:
             logger.warning(
