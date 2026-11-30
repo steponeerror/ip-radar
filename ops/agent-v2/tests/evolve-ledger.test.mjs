@@ -64,6 +64,31 @@ test("原子写(P2-①):rename 前崩=旧台账原样可解析,不撕裂;正常�
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 });
 
+test("月窗 UTC 基(#695):混基窗口(本地已翻月、UTC 未翻)当月条目不丢;超帽拒启", () => {
+  // 冻结钟钉在混基窗口:UTC 2026-11-30T18:00Z,UTC+8 本地已是 12-01T02:00。
+  // 入账戳是 UTC(2026-11),旧实现读数用本地年月 → UTC+8 下读成 2026-12,当月条目
+  // 被滤光(total=0)→ 月帽 fail-open 不拦。本用例把宿主时区钉在 Asia/Shanghai
+  // (评审必改 ①):判别力不随宿主时区漂——CI 跑在 UTC,不钉则新旧实现读数同值、
+  // 把修复改回去用例照样绿(这正是 bug 能潜伏的原因)。
+  const tmp = tmpDir("evolve-mixedbase-");
+  const ledger = path.join(tmp, "spend.json");
+  const prevTz = process.env.TZ;
+  process.env.TZ = "Asia/Shanghai";
+  try {
+    const now = new Date("2026-11-30T18:00:00Z");
+    assert.equal(now.getMonth(), 11, "前提:钉住的本地日历已到 12 月(钉子失效则此处红,不让用例退化成摆设");
+    appendEvolutionSpend({ ledgerPath: ledger, roundId: "r1", domain: "add-domain", costCny: 200.01, now: new Date("2026-11-30T17:00:00Z") });
+    assert.equal(monthSpendTotalCny(ledger, now), 200.01, "读数与入账戳同 UTC 基,月初窗口不丢条目");
+    const over = admitEvolutionRound({ ledgerPath: ledger, env: {}, now });
+    assert.equal(over.ok, false, "超帽拒启(混基下旧实现读 0,不拦)");
+    assert.equal(over.code, "spend_cap");
+    assert.match(over.message, /¥200\.0100 超月帽 ¥200/);
+  } finally {
+    if (prevTz === undefined) delete process.env.TZ; else process.env.TZ = prevTz;
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
 test("admit:帽内放行;当月累计严格大于帽才拒(边界同 run-trial #337);拒启零建面", () => {
   const tmp = tmpDir("evolve-admit-");
   const ledger = path.join(tmp, "spend.json");
