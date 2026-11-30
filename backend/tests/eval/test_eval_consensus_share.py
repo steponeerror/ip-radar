@@ -35,19 +35,21 @@ from ipdb._eval.suite import spearman
 
 def test_merge_groups_lineage_and_republish_chains():
     """真键 + 真转载链源名 + 两个不相关假名:同 LINEAGE_CLUSTERS 簇并成
-    一组;spamhaus→emerging_threats→ustc_blackip 传递闭包同组;
-    转载链与家族簇互不连通。"""
+    一组;spamhaus→emerging_threats→ustc_blackip 传递可达同组(#662 起
+    same_republish_chain 为有向可达,组合并面不变:转载者 ziyadnz 同簇
+    又同链,把 spamhaus 链并进聚合器家族组)。"""
     srcs = (sorted(config.LINEAGE_CLUSTERS)
             + ["spamhaus", "emerging_threats", "ustc_blackip",
                "protonvpn", "x4bnet_vpn", "tor_exits", "danmeuk_tor",
                "fake_a", "fake_b"])
     g = merge_groups(srcs)
-    # 组数:聚合器家族 1 组 + spamhaus 链 1 组(含传递)+ protonvpn 链
+    # 组数:聚合器家族与 spamhaus 链 2 组(#464 时代)→ #662 起 ziyadnz
+    # 声明转载 spamhaus/ipsum 且 ziyadnz 在家族簇里,两并一 + protonvpn 链
     # + tor 链 + 两个假名各一组
     groups = {v for v in g.values()}
-    assert len(groups) == 6
+    assert len(groups) == 5
     assert g["spamhaus"] == g["ustc_blackip"] == g["emerging_threats"]
-    assert g["spamhaus"] != g["greensnow"]      # 转载链 ≠ 家族簇
+    assert g["spamhaus"] == g["ziyadnz"] == g["ipsum"]   # #662:ziyadnz 声明转载,链并簇
     assert g["firehol"] == g["ipsum"] == g["greensnow"]  # 同簇同组
     assert g["x4bnet_vpn"] == g["protonvpn"]
     assert g["danmeuk_tor"] == g["tor_exits"]
