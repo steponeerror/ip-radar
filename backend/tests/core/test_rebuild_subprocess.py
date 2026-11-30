@@ -556,13 +556,13 @@ def test_stage_heartbeat_keeps_quiet_line_at_bay(tmp_path, monkeypatch):
 # ── #658 返工(评审后):子进程端 stage 接线、F2 40 行分支、D 兜底盘点 ──
 
 
-def test_child_main_passes_stage_to_source_with_stage_param(tmp_path, monkeypatch):
-    """子进程端接线(返工必须改 1):python -m ipdb._rebuild_child 对签名
-    带 stage 的源(ipinfo_lite)真把 _stage 回调传进 rebuild() —— stdout
-    有 STAGE sync/compact/rename 行。此前只有父进程解析半截有测试,评审
-    变异 M8(删 _rebuild_child.py 的 kwargs["stage"] = _stage)全绿;变异
-    时本用例红。走真子进程:registry 在导入期解析 IP_RADAR_DATA_DIR,
-    进程内调 _main 会拿到旧导入的环境,只有新解释器才是产品路径。"""
+def test_child_main_emits_stage_for_ipinfo_lite(tmp_path, monkeypatch):
+    """子进程端接线(#658 PR3a):python -m ipdb._rebuild_child 把 _stage
+    回调经 _lmdb.set_stage_sink 注册口交出,ipinfo_lite 的提交段照常在
+    stdout 发 STAGE sync/compact/rename 行 —— 心跳由底层发,不再依赖源
+    签名带 stage。上一轮评审的变异(删 stage 探针)全绿;变异时本用例红。
+    走真子进程:registry 在导入期解析 IP_RADAR_DATA_DIR,进程内调
+    _main 会拿到旧导入的环境,只有新解释器才是产品路径。"""
     import subprocess as _sp
     monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path))
     (tmp_path / "ipinfo_lite.csv").write_text(
@@ -577,17 +577,18 @@ def test_child_main_passes_stage_to_source_with_stage_param(tmp_path, monkeypatc
     assert "OK 1" in r.stdout
 
 
-def test_child_main_omits_stage_for_source_without_stage_param(tmp_path, monkeypatch):
-    """反向腿(返工必须改 1):签名不带 stage 的源(greensnow,基类
-    rebuild 只有 progress)不传回调、不发 STAGE 行,照常 OK —— 老源
-    兼容是 signature 预检保证的,不是 try/except。"""
+def test_child_main_emits_stage_for_source_without_stage_param(tmp_path, monkeypatch):
+    """反向腿(#658 PR3a):greensnow 的 rebuild 只有 progress,心跳由
+    _rebuild_child 注册(set_stage_sink)、rebuild_lmdb 发,不再依赖源
+    签名 —— 不传 stage 形参也照常发 STAGE 行、照常 OK。"""
     import subprocess as _sp
     monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path))
     (tmp_path / "greensnow.txt").write_text("1.2.3.4\n")
     r = _sp.run([sys.executable, "-m", "ipdb._rebuild_child", "greensnow"],
                 cwd=str(BACKEND), capture_output=True, text=True, timeout=120)
     assert r.returncode == 0, r.stderr[-400:]
-    assert "STAGE" not in r.stdout, f"老源不该有 STAGE 行: {r.stdout!r}"
+    assert "STAGE sync" in r.stdout and "STAGE rename" in r.stdout, \
+        f"心跳注册口没生效: {r.stdout!r}"
     assert "OK 1" in r.stdout
 
 
