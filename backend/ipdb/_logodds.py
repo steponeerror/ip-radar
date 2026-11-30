@@ -226,6 +226,29 @@ def accuser_pool(entries: Iterable[tuple[str, float, str | None]
     return dedup_lineage(sorted(by_source.items()))
 
 
+def strongest_ctype(entries, pool, *, now=None) -> str | None:
+    """地址→类型归属(#543 票 B,C5 腿与月轮两列共用一份口径,评审返工
+    必改 1 收口成纯函数——此前回放门脚本与 _eval/layered.py 各写一份
+    归属表达式,且 `max((coef, i, ct))` 元组比较在系数并列时取 i 更大的
+    = 更晚条目,与两处注释「并列取更早条目」相反;同源同地址跨组证据
+    在空表下系数恒并列,归属取决于插入序,必须钉死成真「更早」)。
+
+    规则:pool = accuser_pool 输出的 (source, coeff) 池(非空,调用方
+    自判);归属 = 池中系数最强的源条目所属类型;同源多条证据按
+    coefficient(同表同钟)取最大,系数并列取条目序更早的一条
+    (min((-coef, i, ct)):系数取大、序取小)。entries = (source,
+    reliability, first_seen, ctype, last_seen) 五元组序列(同
+    accuser_pool 形制);now 同 accuser_pool 语义(None = 墙钟)。
+    池空/没有匹配条目(不可能,防御)→ None,调用方宁少算不记。"""
+    if not pool:
+        return None
+    dom_src = max(pool, key=lambda e: e[1])[0]
+    cand = [(-coefficient(r, fs, ct, now=now, last_seen=ls), i, ct)
+            for i, (s, r, fs, ct, ls) in enumerate(entries)
+            if s == dom_src]
+    return min(cand)[2] if cand else None
+
+
 def corroborated_after_dedup(deduped: list[tuple[str, float]]) -> bool:
     """印证旗判式单一真源(生产 _merge 与评测重算共用,禁止各算各的):
     入参池(谱系去重后的池)过 _first_hand_names 资格滤——「非派生

@@ -37,22 +37,22 @@ function countsBy(rows, key) {
   return m;
 }
 
-test("split.jsonl 结构不变式:49 演化 + 15 留出,类别分层覆盖,名单行全带行级豁免标记", () => {
+test("split.jsonl 结构不变式:50 演化 + 15 留出,类别分层覆盖,名单行全带行级豁免标记", () => {
   const { meta, rows, nameLines } = loadSplit();
   assert.equal(meta.kind, "ipradar-rrsi-split");
   assert.equal(meta.frozen, true, "名单钉死:meta.frozen 必须为真(重生成须重走裁决)");
-  assert.equal(meta.evolve, 49);
+  assert.equal(meta.evolve, 50);
   assert.equal(meta.heldout, 15);
 
-  assert.equal(rows.length, 64, "考题总数 = 64(72 源 − 8 免考;2026-11-29 #642 voipbl 接入重冻:+1;2026-11-22 #414 再冻结:撤 sblam #404 − 1,echelon/blocklist_netua/nerd_medconf #397 + 3)");
+  assert.equal(rows.length, 65, "考题总数 = 65(73 源 − 8 免考;2026-11-30 #685 maltrail_mass_scanner 接入重冻:+1;2026-11-29 #642 voipbl 接入重冻:+1;2026-11-22 #414 再冻结:撤 sblam #404 − 1,echelon/blocklist_netua/nerd_medconf #397 + 3)");
   const evolve = rows.filter((r) => r.set === "evolve");
   const heldout = rows.filter((r) => r.set === "heldout");
-  assert.equal(evolve.length, 49);
+  assert.equal(evolve.length, 50);
   assert.equal(heldout.length, 15);
   for (const r of rows) assert.ok(r.set === "evolve" || r.set === "heldout");
 
   const names = rows.map((r) => r.name);
-  assert.equal(new Set(names).size, 64, "无重复");
+  assert.equal(new Set(names).size, 65, "无重复");
   const evoSet = new Set(evolve.map((r) => r.name));
   const heldSet = new Set(heldout.map((r) => r.name));
   for (const n of evoSet) assert.ok(!heldSet.has(n), `跨集重复:${n}`);
@@ -292,7 +292,7 @@ test("split.jsonl 名单 ⊆ 真 roster 考题集,类别一致,且域目录过 l
   // 免考面单源:exam-rules.json exempt[].name(票面 8 内部/派生源免考;判据=download_host '-')
   const exemptNames = new Set((examRules.exempt ?? []).map((e) => e.name));
   const exam = roster.filter((r) => !exemptNames.has(r.name));
-  assert.equal(exam.length, 64, `真 roster 考题数漂移:${exam.length} ≠ 64——冻结名单须重裁(2026-11-29 #642 voipbl 接入重冻;2026-11-22 #414 再冻结)`);
+  assert.equal(exam.length, 65, `真 roster 考题数漂移:${exam.length} ≠ 65——冻结名单须重裁(2026-11-30 #685 maltrail_mass_scanner 接入重冻;2026-11-29 #642 voipbl 接入重冻;2026-11-22 #414 再冻结)`);
   const byName = new Map(exam.map((r) => [r.name, r]));
   for (const r of rows) {
     const src = byName.get(r.name);
