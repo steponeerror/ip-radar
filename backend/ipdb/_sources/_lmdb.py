@@ -934,7 +934,7 @@ def rebuild_lmdb(records, base: Path, on_commit: Callable[[object, bool], None],
     判已收敛,混代纪元一直用到下次重建。给出 raw(普通文件)时比对两
     次:进函数先记签名;读循环结束后中取一次(变了当场弃——省掉提交段
     sync + compact 且根本不产生纪元目录,评审建议改 2);compact/rename
-    之后二取一次兕底(任务书定的抛点窗口:距 .ptr 换名只剩毫秒级的
+    之后二取一次兜底(任务书定的抛点窗口:距 .ptr 换名只剩毫秒级的
     sidecar 写入 + 换名,残留 TOCTOU 窗口最小)。签名 = (st_ino,
     st_mtime_ns, st_size):加 st_ino 是因为 rename(2) 不改 mtime,换文件
     必是新 inode,「同字节数 + mtime 落在同一时钟粒度」的漏判由此关死
@@ -1171,7 +1171,7 @@ def rebuild_lmdb(records, base: Path, on_commit: Callable[[object, bool], None],
     # —— 省掉整个提交段的 sync + compact(ipinfo_lite v6 compact 约 7
     # 分半,2026-11-30 服务器验收读数)且根本不产生纪元目录;收尾纪律与
     # 零记录守卫同款:关 env、弃 staging,旧 epoch/ptr 原样。提交段二取
-    # (下文,任务书定的抛点)保留当 TOCTOU 兕底。
+    # (下文,任务书定的抛点)保留当 TOCTOU 兜底。
     if raw_sig is not None:
         new_sig = _raw_resign()
         if new_sig != raw_sig:
@@ -1245,7 +1245,7 @@ def rebuild_lmdb(records, base: Path, on_commit: Callable[[object, bool], None],
     # 和换 .ptr 之前,取窗口内最早点(此处):距 .ptr 换名只剩毫秒级的
     # sidecar 写入 + 换名,残留 TOCTOU 窗口最小(原注释里「此前放弃等于
     # 白做」半句说反了——compact 之前放弃 compact 才不用做,已删;真正
-    # 沦没的建库在哪弃都已沦没)。上文中取是经济主查,此处保留是兕底。
+    # 沦没的建库在哪弃都已沦没)。上文中取是经济主查,此处保留是兜底。
     # 不同即弃提交:抛前先 rmtree 本次 target(ptr 从未指向它、on_commit
     # 未调、同 base 重建被源锁串行,删它安全)——弃提交不留纪元目录;
     # 不能指望下轮清:next_epoch 取现存最大纪元 + 1,下轮开头的
