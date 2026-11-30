@@ -1501,18 +1501,33 @@ def rebuild_dual_family(records, v4_base: Path, v6_base: Path, *,
     return n4, n6
 
 
-def commit_dual_family(owner, records, *, cov4, cov6, progress=None,
+def commit_dual_family(owner, records, *,
+                       cov4: "int | Auto | None",
+                       cov6: "int | Auto | None",
+                       progress=None,
                        intern_payloads: bool = True,
                        stage: "Callable[[str], None] | None" = None,
-                       raw_sig0: tuple | None = None) -> int:
-    """rebuild_dual_family 提交 + owner 六态回写(9 个覆写 rebuild 的共同尾巴)。
+                       raw_sig0: tuple | None = None,
+                       total_est: int = 0) -> int:
+    """rebuild_dual_family 提交 + owner 六态回写(全部覆写 rebuild 的共同尾巴;
+    #656 起收编原三处直调 rebuild_dual_family 的站点尾巴)。
 
     owner: 任一 Source/IpListSource 实例(_lmdb_base/_lmdb6_base + 六个
     状态槽 + `_set_reader4`/`_set_reader6` 两个写入口,本函数把这对值经
     它们一次交出)。返回 n4 = rebuild 的返回值 = v4 主库键数(DQ-2:与 .count
     sidecar 同源;owner._count/_count6 直采,无行数/证据数覆写通道)。
     intern_payloads/stage:原样透传 rebuild_dual_family(#658,见彼处
-    docstring)。raw_files = owner._data_files(#675:SourceBase 底座
+    docstring)。
+    cov4/cov6:三态,语义与 rebuild_dual_family 的 covered4/6 一致:
+    int(显式覆盖数,提交后回写 owner._covered_*;基类物化车道
+    covered_counts 的产物)= Auto 哨兵(写库循环内统计,#656 起接线:
+    setter 回调落 owner._covered_*,提交时序与直调站点逐位相同,提交后
+    不再覆写)= None(不写 .cov 旁表,提交尾把 None 回写 _covered_*;
+    现役调用方不触发,与被调方同语义留通道)。
+    total_est:原样透传 rebuild_dual_family(流式源无 __len__,进度条用
+    上一轮计数估计;调用方须在重建前读好 owner._count+_count6——本函数
+    提交尾会覆写这两个槽)。
+    raw_files = owner._data_files(#675:SourceBase 底座
     钩子 #465 卡16,单文件源返回 [_path] 被普通文件分支忽略,目录型
     源返回声明清单供 #675 目录签名;每次取签名都重调,清单本身变了
     也算变)。raw_sig0 原样透传(返工必改 1:先读后提交的源——
@@ -1521,19 +1536,27 @@ def commit_dual_family(owner, records, *, cov4, cov6, progress=None,
     之前预取签名传入,读窗口纳入守卫;不传则各腿入口自取)。
     """
     import time
+    auto4, auto6 = cov4 is Auto, cov6 is Auto
     n4, n6 = rebuild_dual_family(
         records, owner._lmdb_base, owner._lmdb6_base,
         on_commit4=owner._set_reader4, on_commit6=owner._set_reader6,
         covered4=cov4, covered6=cov6,
+        covered_setter4=(lambda v: setattr(owner, "_covered_ips", v))
+        if auto4 else None,
+        covered_setter6=(lambda v: setattr(owner, "_covered_v6_nets", v))
+        if auto6 else None,
         progress=progress,
+        total_est=total_est,
         intern_payloads=intern_payloads, stage=stage,
         raw=owner._path,      # 族级增量:raw 已收敛的族跳过(两基类契约 _path=原始数据)
         raw_files=owner._data_files,   # #675:目录型源清单钩子,目录签名之尺
         raw_sig0=raw_sig0)             # 返工必改 1:源侧读前预取签名透传
     owner._count = n4
     owner._count6 = n6
-    owner._covered_ips = cov4
-    owner._covered_v6_nets = cov6
+    if not auto4:
+        owner._covered_ips = cov4      # Auto 已由 covered_setter 提交时落槽
+    if not auto6:
+        owner._covered_v6_nets = cov6
     owner._loaded_at = time.time()
     return n4
 

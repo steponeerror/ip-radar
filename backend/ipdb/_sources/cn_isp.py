@@ -105,7 +105,7 @@ class ChineseISPSource(Source):
 
     def rebuild(self, progress=None) -> int:
         import ipaddress as _ipa
-        from ._lmdb import rebuild_dual_family, commit_dual_family, raw_signature
+        from ._lmdb import commit_dual_family, raw_signature
         from ._rebuild_tail import covered_counts
 
         # #675 返工必改 1:先读后提交(同 blocklist_de),签名在读循环

@@ -148,7 +148,7 @@ class BlocklistDeSource(IpListSource):
         """重建 LMDB(唯一重建入口)。多列表累积:同 CIDR 按优先级裁决
         classification_type,全部认领列表名进 native_categories。"""
         import ipaddress as _ipa
-        from ._lmdb import rebuild_dual_family, commit_dual_family, raw_signature
+        from ._lmdb import commit_dual_family, raw_signature
         from ._rebuild_tail import InfraNoiseGate, covered_counts
         from .._evidence import Evidence
         if not self._path.exists():

@@ -124,9 +124,9 @@ class SourceBase:
     # backend/tests/sources/test_dedup_ratio_inline_gate.py(#658 补充②,
     # 主人裁 2026-11-30);读数出处(文档仓,不入主仓;数字记在工单 #667)
     # docs/reports/2026-11-29-lookup-parallel/667/work-log.md。
-    # 覆写 rebuild、自己调 commit_dual_family / rebuild_dual_family 的源
-    # 必须自己传 intern_payloads=self.intern_payloads,不传就是缺省 True
-    # (字典化)。
+    # 覆写 rebuild 的源(#656 起重建统一经 commit_dual_family 收口,产品
+    # 代码已无源直调 rebuild_dual_family)必须自己传
+    # intern_payloads=self.intern_payloads,不传就是缺省 True(字典化)。
     intern_payloads: bool = True
 
     def __init__(self, data_dir: Path):
