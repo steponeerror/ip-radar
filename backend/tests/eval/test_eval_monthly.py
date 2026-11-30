@@ -557,3 +557,30 @@ def test_md_leg_status_lines_position_and_default_none():
     default = compose_monthly_md(_readout(), [], [], [], ["- 池大小: 570"],
                                  _header_meta())
     assert "腿级状态" not in default   # 缺省 None 不出(schema-stable)
+
+
+# ── #543 票 B 月轮两列渲染 ─────────────────────────────────────
+
+
+def test_md_decay_two_columns_rendered_when_keys_present():
+    ro = _readout()
+    ro["layers"]["truth"]["decay_factor_by_ctype"] = {
+        "scanner": {"mean": 0.5, "median": 0.5, "n": 3}}
+    ro["layers"]["truth"]["decay_shift_by_ctype"] = {"scanner": {"7->6": 3}}
+    md = compose_monthly_md(ro, [], [], [], [], _header_meta())
+    assert "truth 每类型平均衰减因子" in md
+    assert "mean 0.500 / median 0.500 (n=3条证据)" in md
+    assert "只测量不持门" in md                       # 锚读数族同律声明
+    assert "truth 单源地址分数段转移" in md and "7->6:3" in md
+
+
+def test_md_decay_two_columns_absent_without_keys():
+    # 旧工件无键 → schema-stable 不出行; 空块(无证据)也不行(缺证据≠0)
+    md = compose_monthly_md(_readout(), [], [], [], [], _header_meta())
+    assert "每类型平均衰减因子" not in md
+    assert "分数段转移" not in md
+    ro = _readout()
+    ro["layers"]["truth"]["decay_factor_by_ctype"] = {}
+    ro["layers"]["truth"]["decay_shift_by_ctype"] = {}
+    md2 = compose_monthly_md(ro, [], [], [], [], _header_meta())
+    assert "每类型平均衰减因子" not in md2 and "分数段转移" not in md2
