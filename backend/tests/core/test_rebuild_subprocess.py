@@ -490,9 +490,12 @@ def test_stderr_tail_keeps_last_frames_not_300_chars(tmp_path, monkeypatch):
     旧写法 [-300:] 只剩最后一行,变异时本用例红。"""
     monkeypatch.setenv("IP_RADAR_REBUILD_SUBPROCESS", "1")
     monkeypatch.delenv("IP_RADAR_REBUILD_QUIET_MAX_MIN", raising=False)
+    # 帧行故意拉长(每帧 ~300 字):旧写法 [-300:] 只够最后一帧的尾巴 +
+    # 异常行 —— 真实 traceback 调用栈帧往往远比 300 字长,这正是事故当晚
+    # 根因帧丢失的形状;帧短时 300 字也能容下好几帧,测试就测不穿变异。
     frame_lines = "".join(
         f'  File "/app/lib/mod{i}.py", line {100 + i}, in fn{i}\n'
-        f"    call{i}()\n" for i in range(60))
+        f"    call{i}()  # {'x' * 260}\n" for i in range(60))
     child_code = (
         "import sys\n"
         f"sys.stderr.write({frame_lines + 'ValueError: boom at the end'!r})\n"
