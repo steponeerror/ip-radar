@@ -49,3 +49,4 @@
 | #669 目录型 raw(firehol 等)不设防——目录内逐文件换文件,混代形态比单文件更易出现 | 2026-11-30 | open(#669 评审记一笔 3/问 5) | 后续票做逐文件签名:目录内普通文件取排序后 (文件名, st_ino, st_mtime_ns, st_size) 列表,语义与单文件同构 |
 | #669 跨族一代错位的毫秒级边缘(.tmp 写完→v4 二取过→v4 ptr 落盘→replace:重试时 v4 被 _converged_count 跳过,v4 旧代与 v6 新代并存到下次下载;既有 mtime 收敛语义,非本票引入) | 2026-11-30 | open(#669 评审记一笔 1) | _converged_count/_needs_rebuild_of 的 mtime 收敛判定值得单独想 |
 | ziyadnz 对 spamhaus(99.84%)、emerging_threats(99.18%)、ipsum(96.08%)的照搬要不要也声明 republishes | 2026-11-30 | open(等用户定) | 读数在文档仓 `#451-卡2-转载关系/impl-report.md`;评测现仍把 ziyadnz × spamhaus 算独立印证 |
+| 域名 / URL / 文件哈希的查询(非 IP 键空间) | 2026-11-30 | open(后续要做;2026-11-30 用户令「记下,现在不管」) | 2026-09-05 普查候选:openphish / phishtank / zone-h / calidog / 微软租户导出(IntelMQ parser 覆盖比对);前置决策 = 键空间与解析路线(「域名→IP 解析」路线 2026-09-05 已因新鲜度与纯本地红线否决);立项时先走 discover-intel-sources;MalwareWorld 清单里的域名 / URL / 哈希类条目见文档仓 docs/research/2026-11-30-malwareworld/ |
