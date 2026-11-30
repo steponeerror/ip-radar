@@ -26,7 +26,7 @@ import logging
 import os
 from pathlib import Path
 
-from ._base import IpListSource
+from ._base import DEFAULT_USER_AGENT, IpListSource
 from ._download import download_file, CancelToken, CancelledError
 from ._lmdb import commit_dual_family
 from ._rebuild_tail import covered_counts
@@ -208,7 +208,7 @@ class EchelonSource(IpListSource):
                 logger.info(f"Downloading echelon/{slug}...")
                 try:
                     download_file(f"{_BASE_URL}/{slug}", scratch, token=token,
-                                  headers={"User-Agent": "ip-lookup-tool/1.0"})
+                                  headers={"User-Agent": DEFAULT_USER_AGENT})
                     landed.append((scratch, dest))
                 except Exception as e:
                     failed.append(slug)

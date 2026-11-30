@@ -30,7 +30,7 @@ from ._sources._rebuild_tail import InfraNoiseGate
 # download_host)与两家族同款类属性收敛在 _sources/_base.SourceBase;
 # 本模块只留 A 家族钩子(download/harvest/normalize)与 harvest 驱动的
 # rebuild。import 方向与既有 _lmdb/_download 一致(ipdb 层 → _sources 内部)。
-from ._sources._base import SourceBase
+from ._sources._base import SourceBase, DEFAULT_USER_AGENT
 from ._sources._download import (
     CancelledError, download_file, redact_url)
 # #497 第一张:重试判据与退避收口到共享件 _sources/_retry(原 #491 的
@@ -100,7 +100,7 @@ class Source(SourceBase):
             try:
                 download_file(
                     self.url, self._path, token=token, timeout=120,
-                    headers={"User-Agent": "ip-lookup-tool/1.0"},
+                    headers={"User-Agent": DEFAULT_USER_AGENT},
                     validate=_reject_blank)
                 return
             except CancelledError:
