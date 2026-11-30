@@ -559,10 +559,18 @@ def test_stage_heartbeat_keeps_quiet_line_at_bay(tmp_path, monkeypatch):
 def test_child_main_emits_stage_for_ipinfo_lite(tmp_path, monkeypatch):
     """子进程端接线(#658 PR3a):python -m ipdb._rebuild_child 把 _stage
     回调经 _lmdb.set_stage_sink 注册口交出,ipinfo_lite 的提交段照常在
-    stdout 发 STAGE sync/compact/rename 行 —— 心跳由底层发,不再依赖源
-    签名带 stage。上一轮评审的变异(删 stage 探针)全绿;变异时本用例红。
-    走真子进程:registry 在导入期解析 IP_RADAR_DATA_DIR,进程内调
-    _main 会拿到旧导入的环境,只有新解释器才是产品路径。"""
+    stdout 发 STAGE 行 —— 心跳由底层发,不再依赖源签名带 stage。上一轮
+    评审的变异(删 stage 探针)全绿;变异时本用例红。走真子进程:
+    registry 在导入期解析 IP_RADAR_DATA_DIR,进程内调 _main 会拿到旧
+    导入的环境,只有新解释器才是产品路径。
+
+    #658 PR3b 起 ipinfo_lite 走 BatchedWriteMode,seal 不压实 → 没有
+    compact 段(sync/rename 照旧);compact 段的心跳由 legacy 写法的源
+    (greensnow,下一条用例的真子进程经 LegacyWriteMode)继续盖。
+    新建数据目录 → 两族都未收敛 → 本用例走的是 PR3c 的一遍分流路径
+    (_dual_rebuild_one_pass),评审返工必改 3 后那里吃同一份写法解析;
+    紧邻的 test_one_pass_dual_family_uses_batched_mode 用进程内断言钉
+    同一面,变异 M7 两处都红。"""
     import subprocess as _sp
     monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path))
     (tmp_path / "ipinfo_lite.csv").write_text(
@@ -573,14 +581,18 @@ def test_child_main_emits_stage_for_ipinfo_lite(tmp_path, monkeypatch):
                 cwd=str(BACKEND), capture_output=True, text=True, timeout=120)
     assert r.returncode == 0, r.stderr[-400:]
     assert "STAGE sync" in r.stdout, f"子进程没发 STAGE 行(M8 面): {r.stdout!r}"
-    assert "STAGE compact" in r.stdout and "STAGE rename" in r.stdout
+    assert "STAGE rename" in r.stdout
+    assert "STAGE compact" not in r.stdout   # PR3b:batched 写法不压实
     assert "OK 1" in r.stdout
 
 
 def test_child_main_emits_stage_for_source_without_stage_param(tmp_path, monkeypatch):
     """反向腿(#658 PR3a):greensnow 的 rebuild 只有 progress,心跳由
     _rebuild_child 注册(set_stage_sink)、rebuild_lmdb 发,不再依赖源
-    签名 —— 不传 stage 形参也照常发 STAGE 行、照常 OK。"""
+    签名 —— 不传 stage 形参也照常发 STAGE 行、照常 OK。greensnow 走
+    LegacyWriteMode(缺省属性),返工必改 2 补 compact 断言:legacy 的
+    压实段心跳在场 —— 仓库里钉住「legacy 有 compact」的用例就这一条
+    (ipinfo_lite 翻 batched 后自身不再发)。"""
     import subprocess as _sp
     monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path))
     (tmp_path / "greensnow.txt").write_text("1.2.3.4\n")
@@ -589,6 +601,8 @@ def test_child_main_emits_stage_for_source_without_stage_param(tmp_path, monkeyp
     assert r.returncode == 0, r.stderr[-400:]
     assert "STAGE sync" in r.stdout and "STAGE rename" in r.stdout, \
         f"心跳注册口没生效: {r.stdout!r}"
+    assert "STAGE compact" in r.stdout, \
+        f"legacy 压实段心跳不在场(greensnow 应走 Legacy): {r.stdout!r}"
     assert "OK 1" in r.stdout
 
 
