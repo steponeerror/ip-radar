@@ -172,19 +172,110 @@ export async function enqueueStageIssueExit(ctx) {
     candidates_file: written.candidates_file, n_candidates: written.n,
   };
   writeAtomic(path.join(ctx.dir, ENQUEUE_ISSUES_ARTIFACT), { ...record, phase: "candidates" });
-  return record; // issues_opened=0(清单时代);点扫开票数在 #563 第 3 件接入后从这里出
+  // 点头清扫(#563 第 3 件):扫旧轮 selected.txt,被选中且未开过的开票(fail-soft:
+  // 任何异常不炸轮;faux 面零 spawn)。信封 issues_opened=本轮实际开票数(点扫产物)。
+  let sweep = { status: "skip", reason: "faux_zero_emit(点扫零外发;清单件/选中文件均纯本地,#563)", issues_opened: 0, issues_failed: 0, rounds: [] };
+  if (!faux) {
+    try {
+      sweep = await sweepSelectedRounds({ opsRoot: ctx.opsRoot, currentRoundId: ctx.roundId, modelFace: ctx.modelFace ?? "real", env: ctx.env ?? process.env, exec: ctx.exec });
+    } catch (e) { // 防御面(理论不可达=同旧 fail-soft 律)
+      sweep = { status: "error", reason: String(e?.message ?? e).slice(0, 200), issues_opened: 0, issues_failed: 0, rounds: [] };
+    }
+  }
+  return { ...record, issues_opened: sweep.issues_opened, issues_failed: sweep.issues_failed, issues: sweep.rounds, sweep_status: sweep.status, sweep_reason: sweep.reason }; // 清单时代出口本体 issues_opened=0,计数据点扫
+}
+
+// ── 点头清扫(#563;点头入口=轮目录 selected.txt,#562 七件之 3 推荐项,所有者可改)──
+// 选中文件格式:一行一个候选名(或 URL),# 开头注释;所有者写入即点头,下一轮发现轮
+// ENQUEUE 相位扫旧轮清单件:被选中且 enqueue-issues.json 未记 created 的 → 开
+// needs-triage 工单(正文带「所有者已在 <文件> 选中」);没选中不开;已开不重开
+// (宁少算;选中了清单里没有的名字 → unmatched_selections 留痕,不猜不弃)。
+export function parseSelections(text) {
+  return String(text ?? "").split("\n").map((l) => l.replace(/#.*$/, "").trim()).filter(Boolean);
+}
+const dedupe = (xs) => [...new Set(xs.map(String))];
+export async function sweepSelectedRounds({ opsRoot, currentRoundId = null, modelFace = "real", env = process.env, exec = execFileP } = {}) {
+  const zero = { status: "skip", reason: null, issues_opened: 0, issues_failed: 0, rounds: [] };
+  if (modelFace === "faux") return { ...zero, reason: "faux_zero_emit(点扫零外发;清单件/选中文件均纯本地,#563)" };
+  const roundsDir = path.join(opsRoot, "rounds");
+  let entries;
+  try { entries = fs.readdirSync(roundsDir, { withFileTypes: true }); }
+  catch { return { ...zero, reason: "rounds_dir_missing(轮目录读不到=零旧轮可扫,不猜)" }; }
+  let opened = 0, failed = 0;
+  const rounds = [];
+  for (const ent of [...entries].sort((a, b) => (a.name < b.name ? -1 : 1))) {
+    if (!ent.isDirectory() || ent.name === currentRoundId) continue; // 本轮清单刚落,点扫只看旧轮
+    const dir = path.join(roundsDir, ent.name);
+    const cands = j(path.join(dir, A.DISCOVER_CANDIDATES_JSON)); // 无清单件轮(旧时代/健康轮)=跳过
+    if (!cands || !Array.isArray(cands.candidates) || !cands.candidates.length) continue;
+    const selPath = path.join(dir, SELECTED_FILE);
+    let selText = null;
+    try { selText = fs.readFileSync(selPath, "utf8"); } catch { continue; } // 无选中文件=没点头(#528:不开票)
+    const selLines = parseSelections(selText);
+    if (!selLines.length) continue; // 空文件/全注释=没点名
+    const prev = j(path.join(dir, ENQUEUE_ISSUES_ARTIFACT));
+    const done = new Set((Array.isArray(prev?.issues) ? prev.issues : []).filter((x) => x?.status === "created").map((x) => String(x.candidate))); // 重复运行不重开
+    const byKey = new Map();
+    for (const c of cands.candidates) {
+      if (c?.name) byKey.set(String(c.name).toLowerCase(), c);
+      if (c?.url) byKey.set(String(c.url), c);
+    }
+    const selRows = [], unmatched = [];
+    for (const line of selLines) {
+      const c = byKey.get(line) ?? byKey.get(line.toLowerCase());
+      if (c && !done.has(String(c.candidate))) selRows.push(c);
+      else if (!c) unmatched.push(line);
+    }
+    const mergedUnmatched = dedupe([...(Array.isArray(prev?.unmatched_selections) ? prev.unmatched_selections : []), ...unmatched]);
+    if (!selRows.length) {
+      if (unmatched.length) { // 只有点空名的轮:留痕不改其余面(证据不灭失),不开票
+        writeAtomic(path.join(dir, ENQUEUE_ISSUES_ARTIFACT), { ...prev, unmatched_selections: mergedUnmatched });
+        rounds.push({ round_id: ent.name, opened: 0, failed: 0, unmatched: unmatched.length, status: "skip" });
+      }
+      continue;
+    }
+    const r = await runEnqueueIssueExit({ roundId: ent.name, dir, modelFace, env, exec,
+      rows: selRows.map((c) => ({ candidate: c.candidate, name: c.name, reasons: Array.isArray(c.reasons) ? c.reasons : [] })),
+      shortlist: { candidates: selRows }, // candidates.json 行带七键全集,issue 草稿直取
+      measure: { results: selRows.map((c) => ({ candidate: c.candidate, exclusivity_estimate: c.exclusivity_estimate ?? null,
+        evidence_local_ok: !(c.reasons ?? []).includes("evidence"), control_executable: !(c.reasons ?? []).includes("control") })) },
+      selectedFile: selPath,
+      extraArtifact: mergedUnmatched.length ? { unmatched_selections: mergedUnmatched } : {} });
+    opened += r.issues_opened ?? 0;
+    failed += r.issues_failed ?? 0;
+    rounds.push({ round_id: ent.name, opened: r.issues_opened ?? 0, failed: r.issues_failed ?? 0, unmatched: unmatched.length, status: r.status });
+  }
+  return { status: "done", reason: null, issues_opened: opened, issues_failed: failed, rounds };
 }
 
 // issue 出口编排(永不抛;三 skip 面+emit 守卫+逐条外发)。#563 起唯一调用方=点头清扫
 // (旧轮 selected.txt 被选中的行);「把全部达标候选开票」的旧用法已从出口拿掉。
+// selectedFile:点头路径传入,正文加「所有者已在 <文件> 选中」行;extraArtifact:调用方
+// 追加面(如 unmatched_selections 留痕),随每次工件写合入;同轮 prev 工件的 candidates_file/
+// n_candidates 在重写时保留(清单件指向是审计面,不因点扫重写丢失)。
 // 返回记录同时是 enqueue-issues.json 体。
 export async function runEnqueueIssueExit({ roundId, dir, rows = [], shortlist = null, measure = null,
-  modelFace = "real", env = process.env, exec = execFileP } = {}) {
+  modelFace = "real", env = process.env, exec = execFileP, selectedFile = null, extraArtifact = {} } = {}) {
   const artifactPath = dir ? path.join(dir, ENQUEUE_ISSUES_ARTIFACT) : null;
   const record = { round_id: roundId, model_face: modelFace, status: null, reason: null, issues_opened: 0, issues_failed: 0, issues: [] };
+  let prevExtra = {};
+  if (artifactPath) {
+    try {
+      const prev = JSON.parse(fs.readFileSync(artifactPath, "utf8"));
+      if (prev?.round_id === roundId) {
+        if (prev.candidates_file) prevExtra.candidates_file = prev.candidates_file; // #563 清单件指向不丢
+        if (Number.isFinite(prev.n_candidates)) prevExtra.n_candidates = prev.n_candidates;
+        // emit 守卫:同轮出口工件已记 emitting/emitted → 不重开(崩溃窗内外发状态不可知,宁少算
+        // 交人工核对);不重写工件(已开全稿存活=证据不灭失,finding-exit M4 同律)。
+        if (prev.phase === "emitting" || prev.phase === "emitted")
+          return { ...record, status: "skip", reason: `emit_guard(出口工件已记 phase=${prev.phase};resume 防重开,不自动重开——人工核对,漏开下轮补)`,
+            issues_opened: prev.issues_opened ?? 0, issues_failed: prev.issues_failed ?? 0, issues: [] };
+      }
+    } catch { /* 无工件=首程,照发 */ }
+  }
   const writeArtifact = (extra = {}) => { if (!artifactPath) return;
-    fs.writeFileSync(`${artifactPath}.tmp`, JSON.stringify({ ...record, ...extra }, null, 2) + "\n");
-    fs.renameSync(`${artifactPath}.tmp`, artifactPath); }; // 原子写(沿 _ops_store 判例)
+    fs.writeFileSync(`${artifactPath}.tmp`, JSON.stringify({ ...prevExtra, ...record, ...extraArtifact, ...extra }, null, 2) + "\n");
+    fs.renameSync(`${artifactPath}.tmp`, artifactPath); }; // 原子写(沿 _ops_store 判例;extraArtifact=点扫追加入面)
   const skip = (reason) => { record.status = "skip"; record.reason = reason; writeArtifact({ phase: "skip" }); return record; };
   if (!rows.length) return skip("candidates=0(无达标候选,出口不触发)");
   if (modelFace === "faux") return skip("faux_zero_emit(--fixtures 罐装轮零网络零外发;real 面才开票,#384)");
@@ -206,7 +297,7 @@ export async function runEnqueueIssueExit({ roundId, dir, rows = [], shortlist =
   const shBy = new Map((shortlist?.candidates ?? []).map((c) => [String(c?.name ?? "").toLowerCase(), c]));
   const mBy = new Map((measure?.results ?? []).map((r) => [String(r?.candidate ?? ""), r]));
   for (const row of rows) {
-    const draft = candidateIssueDraft({ roundId, row, c: shBy.get(String(row?.name ?? "").toLowerCase()), m: mBy.get(String(row?.candidate ?? "")) });
+    const draft = candidateIssueDraft({ roundId, row, c: shBy.get(String(row?.name ?? "").toLowerCase()), m: mBy.get(String(row?.candidate ?? "")), selectedFile });
     const r = await ghIssueCreate(draft, { exec, repo: ghRepo }); // 分类信封,永不抛(#184 律)
     if (r.ok) {
       record.issues.push({ candidate: row.candidate, status: "created", title: draft.title, ...(r.issue_url ? { issue_url: r.issue_url } : {}) });
