@@ -662,17 +662,25 @@ def test_audit_report_pure_read_ignores_invalid_env(tmp_path, monkeypatch):
             and not (tmp_path / "model").exists())
 
 
-def test_cli_audit_persists_but_json_stdout_unchanged(
-        tmp_path, monkeypatch, capsys):
-    # CLI 位等价:--audit --json stdout 仍是纯审计 payload(无 eval_env/
-    # report_path 等落盘侧键);件落 REPORT_DIR/model 并带 eval_env;
-    # #569:--keysets-dir 缺省 = REPORT_DIR/keysets-full(缺目录不报错)
+def _stub_audit_cli(monkeypatch, tmp_path):
+    """CLI 审计用例共用的三个桩(registry 前门 / 报告根 / 环境位);
+    抽一处是给 #557 私名 patch 计数闸:三条用例各拄一遍会把
+    M._real_registry 抬过基线(基线只能降)。"""
     from types import SimpleNamespace
     import ipdb._eval.__main__ as M
     monkeypatch.setattr(M, "_real_registry", lambda: SimpleNamespace(
         load_db=lambda: None, lookup=lambda ip: {}))
     monkeypatch.setattr(M, "REPORT_DIR", tmp_path)
     monkeypatch.setenv("IP_RADAR_EVAL_ENV", "monthly")
+
+
+def test_cli_audit_persists_but_json_stdout_unchanged(
+        tmp_path, monkeypatch, capsys):
+    # CLI 位等价:--audit --json stdout 仍是纯审计 payload(无 eval_env/
+    # report_path 等落盘侧键);件落 REPORT_DIR/model 并带 eval_env;
+    # #569:--keysets-dir 缺省 = REPORT_DIR/keysets-full(缺目录不报错)
+    import ipdb._eval.__main__ as M
+    _stub_audit_cli(monkeypatch, tmp_path)
     (tmp_path / "model").mkdir()
     _mk_run(tmp_path / "model", "20260801-000000",
             {"a": _pl("10.0.0", 10)})
@@ -683,3 +691,127 @@ def test_cli_audit_persists_but_json_stdout_unchanged(
     files = list((tmp_path / "model").glob("audit-*.json"))
     assert len(files) == 1
     assert json.loads(files[0].read_text())["eval_env"] == "monthly"
+
+
+# ── #731:无 schema 版本的快照轮跳过并记 skipped_runs ─────────────
+
+def _mk_bare_run(ks_dir, run_id, sources_lines):
+    """合成一轮「月报裸单元键集」形状的目录:meta.json 可读但没有
+    schema.version,行 = 裸单元(无「|类型」)——backend/data/eval/
+    keysets/ 就是这个形状(#731 指错目录的复现形状)。"""
+    run = ks_dir / run_id
+    run.mkdir(parents=True)
+    counts = {}
+    for src, lines in sources_lines.items():
+        counts[src] = len(lines)
+        with gzip.open(run / f"{src}.txt.gz", "wb") as gz:
+            gz.write(("\n".join(lines) + "\n").encode("utf-8"))
+    meta = {"run_id": run_id, "asof": 1_765_000_000.0, "counts": counts}
+    (run / "meta.json").write_text(json.dumps(meta), encoding="utf-8")
+    return run
+
+
+def test_full_mixed_unschema_run_skipped(tmp_path, monkeypatch):
+    """#731①混合目录(裸单元轮 + 版本 99 轮 + 新口径轮):只量新轮,
+    skipped_runs 列名,skipped_reasons 逐轮带原因。"""
+    import ipdb._eval.audit as A
+    monkeypatch.setattr(A, "DERIVED_SOURCES", frozenset())
+    monkeypatch.setattr(A, "LINEAGE_ANCHORS", {})
+    U = _snapshot_units("25.1", 120)
+    C = U[:110] + _snapshot_units("25.2", 10)
+    ks = tmp_path / "keysets-full"
+    _mk_bare_run(ks, "20260101T000000Z",
+                 {"u": [u.split("|")[0] for u in U],
+                  "c": [u.split("|")[0] for u in C]})
+    v99 = _mk_snapshot(ks, "20260102T000000Z", {"u": U, "c": C})
+    meta = json.loads((v99 / "meta.json").read_text())
+    meta["schema"]["version"] = 99
+    (v99 / "meta.json").write_text(json.dumps(meta, sort_keys=True),
+                                   encoding="utf-8")
+    _mk_snapshot(ks, "20260103T000000Z", {"u": U, "c": C})
+    res = A.lineage_audit(tmp_path, ks)
+    assert res["keyset"]["available"] is True
+    assert res["n_rounds_full"] == 1
+    assert res["keyset"]["skipped_runs"] == ["20260101T000000Z",
+                                             "20260102T000000Z"]
+    why = res["keyset"]["skipped_reasons"]
+    assert "schema.version" in why["20260101T000000Z"]
+    assert "99" in why["20260102T000000Z"]
+
+
+def test_full_all_unschema_dir_reason_and_cli_nonzero(
+        tmp_path, monkeypatch, capsys):
+    """#731②全新旧格式目录:纯函数面 available=False、reason 带提示;
+    CLI 面报告照落盘、stderr 提示(含 keysets-full 指路)、SystemExit(2),
+    不栈崩(改前在 _iter_groups 裸抛 ValueError)。"""
+    import pytest
+    from types import SimpleNamespace
+    import ipdb._eval.audit as A
+    import ipdb._eval.__main__ as M
+    monkeypatch.setattr(A, "DERIVED_SOURCES", frozenset())
+    monkeypatch.setattr(A, "LINEAGE_ANCHORS", {})
+    U = _snapshot_units("25.1", 120)
+    ks = tmp_path / "keysets"
+    _mk_bare_run(ks, "20260101T000000Z",
+                 {"u": [u.split("|")[0] for u in U],
+                  "c": [u.split("|")[0] for u in U[:110]]})
+    res = A.lineage_audit(tmp_path, ks)
+    assert res["keyset"]["available"] is False
+    assert res["keyset"]["skipped_runs"] == ["20260101T000000Z"]
+    assert "keysets-full" in res["keyset"]["reason"]
+    assert res["verdict_basis"] == "none"
+    _stub_audit_cli(monkeypatch, tmp_path)
+    (tmp_path / "model").mkdir()
+    _mk_run(tmp_path / "model", "20260801-000000", {"a": _pl("10.0.0", 10)})
+    with pytest.raises(SystemExit) as ei:
+        M.main(["--audit", "--keysets-dir", str(ks)])
+    assert ei.value.code == 2
+    err = capsys.readouterr().err
+    assert "没有可用的新口径快照轮" in err
+    assert "keysets-full" in err and "月报裸单元键集" in err
+    # 报告件照落盘(证据不灭)
+    assert list((tmp_path / "model").glob("audit-*.json"))
+    # --json 同一目录:stdout 仍是可解析 payload(rc=2 路径的 json 面)
+    with pytest.raises(SystemExit) as ei2:
+        M.main(["--audit", "--json", "--keysets-dir", str(ks)])
+    assert ei2.value.code == 2
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["keyset"]["available"] is False
+    assert payload["keyset"]["skipped_reasons"]
+
+
+def test_cli_pure_bad_meta_all_skipped_stays_rc0(
+        tmp_path, monkeypatch, capsys):
+    """#731 必须改 1(主会话裁定):纯坏 meta 全跳过维持 #569 裁决 ——
+    rc 0 + 老口径提示(bad meta.json in …),不进 rc=2 闸门、不打
+    「不是月报裸单元键集」误指路;闸门变异回「skipped 非空即 rc 2」
+    → 本测红。"""
+    import ipdb._eval.__main__ as M
+    _stub_audit_cli(monkeypatch, tmp_path)
+    (tmp_path / "model").mkdir()
+    _mk_run(tmp_path / "model", "20260801-000000", {"a": _pl("10.0.0", 10)})
+    ks = tmp_path / "keysets-full"
+    run = ks / "20260101T000000Z"
+    run.mkdir(parents=True)
+    (run / "meta.json").write_text("{not json", encoding="utf-8")
+    M.main(["--audit", "--keysets-dir", str(ks)])  # 不抛 SystemExit
+    captured = capsys.readouterr()
+    assert "bad meta.json in" in captured.out
+    assert "裸单元键集" not in captured.out + captured.err
+    assert list((tmp_path / "model").glob("audit-*.json"))
+
+
+def test_full_valid_dir_no_skip_reasons(tmp_path, monkeypatch):
+    """#731③正常目录行为不变:skipped_runs 空表、不出 skipped_reasons
+    键,审计照旧在新口径轮上出全量读数。"""
+    import ipdb._eval.audit as A
+    monkeypatch.setattr(A, "DERIVED_SOURCES", frozenset())
+    monkeypatch.setattr(A, "LINEAGE_ANCHORS", {})
+    U = _snapshot_units("25.1", 120)
+    C = U[:110] + _snapshot_units("25.2", 10)
+    ks = tmp_path / "keysets-full"
+    _mk_snapshot(ks, "20260101T000000Z", {"u": U, "c": C})
+    res = A.lineage_audit(tmp_path, ks)
+    assert res["keyset"]["available"] is True
+    assert res["keyset"]["skipped_runs"] == []
+    assert "skipped_reasons" not in res["keyset"]
