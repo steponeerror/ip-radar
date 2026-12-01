@@ -4,7 +4,7 @@ import { useTasks } from "../tasks/useTasks";
 import { Modal } from "../components/Modal";
 import {
   readOpsLedger, listOpsPrecedents, readOpsPrecedent, exportOpsPrecedents,
-  getOpsAgentConfig, putOpsAgentConfig,
+  getOpsAgentConfig, putOpsAgentConfig, clearOpsApiKey,
   isUnauthorized,
   type OpsAgentConfig, type TaskState,
 } from "../api";
@@ -30,19 +30,39 @@ import { opsErrorText } from "./opsErrorText";
 // OpsCockpit)+ 过往轮次表;原独立「轮次」触发节撤除。
 
 // 票 #140「agent 配置」子区(票 #142 起驻「设置」子 tab;票 #143 多供应商;
-// 票 #150 视觉修约):两轮次 {provider, model} 双下拉(目录由后端 GET catalog
-// 驱动,单一真相源;缺 key 的 provider 在下拉内标「需先填 key」——零硬闸只
-// 标注不阻断,ADR 0005 裁③)+ 模型行参考成本提示(cost 来自目录数据,无价
-// 即隐)+ 逐 provider key write-only 输入(状态只显 configured+tail4,永不
-// 回填;保存成功后清空)。
+// 票 #150 视觉修约;票 #742 key 格子重做):两轮次 {provider, model} 双下拉
+// (目录由后端 GET catalog 驱动,单一真相源;缺 key 的 provider 在下拉内标
+// 「需先填 key」——零硬闸只标注不阻断,ADR 0005 裁③)+ 模型行参考成本提示
+// (cost 来自目录数据,无价即隐)+ 逐 provider key write-only 输入(状态只显
+// configured+tail4,永不回填;保存成功后清空)。
+// 票 #742 key 格子三改:①默认列出全部厂商(不只已配置——「列出全部厂商」
+// 票面明写,搜索框保留作过滤);②每格配置后带「清除」(打桩 DELETE
+// /api/ops/agent-config/keys/{kind}/{id},主会话裁 B 案、后端口在 #741;
+// 404 = 后端未跟上前,按钮变灰 + 文案,不弹错——「更换」即输入框本身,
+// write-only 恒空就是更换面);③补 jina 工具 key 格子(tool_keys 槽闭集
+// {"jina"} 真源在后端,前端镜像 "jina" 一格,后端扩槽时这里跟)。
 // 票 #150:①四字段同一基线容器(items-start 网格,标签在上/控件在下/帮助行
 // 在控件下方——成本行不再抬高标签);②「保存全部」上移节头(节级主操作,
 // 实心非描边;一行说明明示单次 PUT 同交模型与 key,契约不变);③API 密钥面
-// = 搜索 + 已配置置顶(默认仅已配置家,其余按搜索唤出)+「只写不回显」说明
-// 仅节头一次 + 网格入等宽通栏容器(硬规①,与全站内容列对齐);④术语对齐
-// 全站词汇(「API 密钥」与 keys tab 同词;节标题纯中文)。
+// 说明「只写不回显」仅节头一次 + 网格入等宽通栏容器(硬规①,与全站内容列
+// 对齐);④术语对齐全站词汇(「API 密钥」与 keys tab 同词;节标题纯中文)。
 // 改完即生效由后端每次 spawn 现读保证;catalog_source=fallback 显式提示
 // (不伪装动态)。
+
+// 票 #742:agent 配置模块级缓存——设置 tab 条件渲染每次重挂重拉(fact-pack
+// ④:目录 TTL 300s 过期后首开最长 15s node 子进程窗);先显缓存再后台刷新,
+// 切 tab 零等待、后台到期数据静默跟上。缓存 = 模块级单例;测试隔离走下方
+// 导出的重置钩子。
+let agentConfigCache: OpsAgentConfig | null = null;
+
+// 测试隔离钩子(模块级缓存跨用例持久;vitest mock reset 不触及本模块状态)
+export function resetAgentConfigCacheForTests(): void {
+  agentConfigCache = null;
+}
+
+// tool key 槽闭集前端镜像(真源 backend/ipdb/_ops_config.py _TOOL_KEY_IDS;
+// 后端扩槽时这里跟——格子恒显,未配置也可见,「列出全部」同律)
+const TOOL_KEY_IDS = ["jina"] as const;
 function ConfigSection({ onUnauthorized }: { onUnauthorized: () => void }) {
   const { t } = useI18n();
   const [cfg, setCfg] = useState<OpsAgentConfig | null>(null);
@@ -53,8 +73,13 @@ function ConfigSection({ onUnauthorized }: { onUnauthorized: () => void }) {
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState(false);
+  // 清除面状态(#742 B 案):清除中格子 + 后端未支持(404)格子闭集——
+  // 变灰不弹错,per-cell 不用全局 error 横幅(后果随键,贴着格子说)
+  const [clearingId, setClearingId] = useState<string | null>(null);
+  const [clearUnsupported, setClearUnsupported] = useState<ReadonlySet<string>>(new Set());
 
   const apply = (c: OpsAgentConfig) => {
+    agentConfigCache = c;
     setCfg(c);
     setModelHealth(c.model_health);
     setModelDiscover(c.model_discover);
@@ -63,10 +88,13 @@ function ConfigSection({ onUnauthorized }: { onUnauthorized: () => void }) {
   const load = useCallback(async () => {
     setError(null);
     try {
+      // 先显缓存再后台刷新(#742):缓存命中即刻呈现,fetch 继续在飞,
+      // 返回后覆盖(目录 TTL 过期场景首开零等待)
+      if (agentConfigCache) apply(agentConfigCache);
       apply(await getOpsAgentConfig());
     } catch (e) {
       if (isUnauthorized(e)) { onUnauthorized(); return; }
-      setError(opsErrorText(t, e, t("ops.cfg.loadFailed")));
+      if (!agentConfigCache) setError(opsErrorText(t, e, t("ops.cfg.loadFailed")));
     }
   }, [t, onUnauthorized]);
 
@@ -75,10 +103,19 @@ function ConfigSection({ onUnauthorized }: { onUnauthorized: () => void }) {
 
   const save = () => {
     if (busy || !modelHealth || !modelDiscover) return;
+    // #742:keyInputs 键 = "{kind}:{id}",提交时按 kind 分捅 api_keys/tool_keys
+    // (空串 = 该家保持不改;tool_keys 空串后端 422,前端同律不发)
     const api_keys: Record<string, string> = {};
-    for (const [pid, raw] of Object.entries(keyInputs)) {
+    const tool_keys: Record<string, string> = {};
+    for (const [cellKey, raw] of Object.entries(keyInputs)) {
       const key = raw.trim();
-      if (key) api_keys[pid] = key; // 空串 = 该家保持不改(无清除面)
+      if (!key) continue; // 空串 = 该家保持不改
+      if (cellKey.startsWith("tool_keys:")) {
+        const tid = cellKey.slice("tool_keys:".length);
+        if (TOOL_KEY_IDS.includes(tid as (typeof TOOL_KEY_IDS)[number])) tool_keys[tid] = key;
+      } else {
+        api_keys[cellKey.slice("api_keys:".length)] = key;
+      }
     }
     setBusy(true);
     setSaved(false);
@@ -87,6 +124,7 @@ function ConfigSection({ onUnauthorized }: { onUnauthorized: () => void }) {
       model_health: modelHealth,
       model_discover: modelDiscover,
       ...(Object.keys(api_keys).length ? { api_keys } : {}),
+      ...(Object.keys(tool_keys).length ? { tool_keys } : {}),
     })
       .then((c) => {
         apply(c);
@@ -165,21 +203,41 @@ function ConfigSection({ onUnauthorized }: { onUnauthorized: () => void }) {
     );
   };
 
-  // key 面行序 = 目录家 ∪ 已配置家(别家 key 在目录消失时状态仍可见,诚实呈现)
-  const keyProviders = cfg
-    ? [...new Set([...Object.keys(cfg.catalog), ...Object.keys(cfg.api_keys)])]
+  // 清除单格(#742 B 案):204 → 重拉(回落 env/未配置);404 → 后端未支持,
+  // 该格变灰 + 文案,不弹错(主会话裁;后端口在 #741)
+  const clearCell = (kind: "api_keys" | "tool_keys", id: string) => {
+    const cellKey = `${kind}:${id}`;
+    setClearingId(cellKey);
+    clearOpsApiKey(kind, id)
+      .then(() => load())
+      .catch((e) => {
+        if (isUnauthorized(e)) { onUnauthorized(); return; }
+        if ((e as { status?: number }).status === 404) {
+          setClearUnsupported((s) => new Set(s).add(cellKey));
+        }
+      })
+      .finally(() => setClearingId(null));
+  };
+
+  // #742 key 面行序 = 全部格子(目录家 ∪ 已配置家 ∪ tool 槽),不只已配置
+  // (票面明写「列出全部厂商」);已配置置顶(稳定排序保目录序)。清除钮只
+  // 给已配置格(未配置无可清除之物,不占位)。
+  type KeyCell = { kind: "api_keys" | "tool_keys"; id: string; cellKey: string };
+  const keyCells: KeyCell[] = cfg
+    ? [
+        ...[...new Set([...Object.keys(cfg.catalog), ...Object.keys(cfg.api_keys)])]
+          .map((id) => ({ kind: "api_keys" as const, id, cellKey: `api_keys:${id}` })),
+        ...TOOL_KEY_IDS.map((id) => ({ kind: "tool_keys" as const, id, cellKey: `tool_keys:${id}` })),
+      ]
     : [];
 
-  // #150 已配置置顶 + 搜索唤出:默认仅列已配置家(配 1 家 key 不用滚过 40 格,
-  // spec #146 user story 12/13);搜索词命中时唤出其余,过滤后仍已配置在前
-  // (稳定排序保目录序);无匹配/零配置显「暂无」式空态(硬规⑥)。
+  // 已配置置顶(#150 保留),其余按目录序;搜索词命中才留
   const q = keySearch.trim().toLowerCase();
-  const visibleKeys = q
-    ? keyProviders
-        .filter((p) => p.toLowerCase().includes(q))
-        .sort((a, b) =>
-          Number(cfg?.api_keys[b]?.configured ?? false) - Number(cfg?.api_keys[a]?.configured ?? false))
-    : keyProviders.filter((p) => cfg?.api_keys[p]?.configured);
+  const visibleKeys = keyCells
+    .filter((c) => !q || c.id.toLowerCase().includes(q))
+    .sort((a, b) =>
+      Number(cfg?.[b.kind]?.[b.id]?.configured ?? false)
+        - Number(cfg?.[a.kind]?.[a.id]?.configured ?? false));
 
   return (
     <section aria-label={t("ops.cfg.title")}>
@@ -238,11 +296,13 @@ function ConfigSection({ onUnauthorized }: { onUnauthorized: () => void }) {
             <div className="mt-3 overflow-hidden rounded-md border border-zinc-800">
               {visibleKeys.length > 0 ? (
                 <div className="grid grid-cols-[repeat(auto-fit,minmax(13rem,1fr))] gap-px bg-zinc-800">
-                  {visibleKeys.map((pid) => {
-                    const st = cfg.api_keys[pid];
+                  {visibleKeys.map(({ kind, id, cellKey }) => {
+                    const st = cfg[kind]?.[id];
+                    const configured = st?.configured ?? false;
+                    const unsupported = clearUnsupported.has(cellKey);
                     return (
-                      <label key={pid} className="flex flex-col gap-1 bg-zinc-950 p-3 text-xs text-zinc-400">
-                        <span className="font-mono">{pid}</span>
+                      <label key={cellKey} className="flex flex-col gap-1 bg-zinc-950 p-3 text-xs text-zinc-400">
+                        <span className="font-mono">{id}</span>
                         <input
                           type="password"
                           // #399:密码框上的 off 被 Chromium 历来忽略,站点已存
@@ -250,17 +310,33 @@ function ConfigSection({ onUnauthorized }: { onUnauthorized: () => void }) {
                           // 表单勿灌已存凭据」的标准契约(登录页 AdminPage 的
                           // username/current-password 语义不动)
                           autoComplete="new-password"
-                          aria-label={pid}
-                          value={keyInputs[pid] ?? ""}
+                          aria-label={id}
+                          value={keyInputs[cellKey] ?? ""}
                           onChange={(e) =>
-                            setKeyInputs((v) => ({ ...v, [pid]: e.target.value }))}
+                            setKeyInputs((v) => ({ ...v, [cellKey]: e.target.value }))}
                           className="w-full rounded-md border border-zinc-700 bg-zinc-950 px-3 py-1.5 font-mono text-xs text-zinc-200 focus:border-emerald-600 focus:outline-none"
                         />
                         <span className="text-[11px] text-zinc-500">
-                          {st?.configured
-                            ? t("ops.cfg.keyConfigured", { tail4: st.tail4 ?? "" })
+                          {configured
+                            ? t("ops.cfg.keyConfigured", { tail4: st?.tail4 ?? "" })
                             : t("ops.cfg.keyMissing")}
                         </span>
+                        {/* #742 B 案:清除只给已配置格;后端未支持(404)变灰 +
+                            文案贴格子,不弹全局错(后果随键;接口在 #741) */}
+                        {configured && (
+                          unsupported ? (
+                            <span className="text-[11px] text-zinc-600">{t("ops.cfg.clearUnsupported")}</span>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={clearingId === cellKey}
+                              onClick={() => clearCell(kind, id)}
+                              className="self-start rounded-md border border-zinc-700 px-2.5 py-0.5 text-[11px] text-zinc-400 transition-colors hover:border-red-400/40 hover:text-red-400 disabled:cursor-not-allowed disabled:opacity-40"
+                            >
+                              {t("ops.cfg.keyClear")}
+                            </button>
+                          )
+                        )}
                       </label>
                     );
                   })}

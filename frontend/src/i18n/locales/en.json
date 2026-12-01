@@ -172,9 +172,9 @@
   "ops.cfg.keyConfigured": "Configured (•••• {tail4})",
   "ops.cfg.keyMissing": "No key configured",
   "ops.cfg.keySearch": "Search providers",
-  "ops.cfg.keysEmpty": "No API keys configured yet — search a provider name to add one",
+  "ops.cfg.keysEmpty": "No configurable keys yet (empty catalog)",
   "ops.cfg.keysNoMatch": "No matching providers",
-  "ops.cfg.keysNote": "Keys are write-only and never echoed; leave blank to keep. Configured keys show only the last 4 chars",
+  "ops.cfg.keysNote": "Keys are write-only and never echoed; typing replaces, leave blank to keep. Configured keys show only the last 4 chars; Clear removes the key from the config, falling back to the environment variable / unconfigured",
   "ops.cfg.keysTitle": "API Keys",
   "ops.cfg.loadFailed": "Failed to load agent config",
   "ops.cfg.modelDiscover": "Discover-round model",
@@ -459,5 +459,7 @@
   "ipDetail.abuseCtx.notify": "Notify",
   "ipDetail.abuseCtx.created": "Registered",
   "ipDetail.abuseCtx.modified": "Last Maintained",
-  "ipDetail.orgName": "Registered Org"
+  "ipDetail.orgName": "Registered Org",
+  "ops.cfg.keyClear": "Clear",
+  "ops.cfg.clearUnsupported": "Clear not supported by the backend yet (#741)"
 }

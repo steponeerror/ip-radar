@@ -1,13 +1,13 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import type { ReactElement } from "react";
 import { screen, fireEvent, waitFor, act, within } from "@testing-library/react";
-import OpsPage from "../OpsPage";
+import OpsPage, { resetAgentConfigCacheForTests } from "../OpsPage";
 import { TasksContext, type TasksCtxValue } from "../../tasks/useTasks";
 import type { TaskState } from "../../api";
 import { renderWithI18n } from "../../test/i18nTestUtils";
 import {
   startOpsRound, readOpsLedger, listOpsPrecedents, readOpsPrecedent, exportOpsPrecedents,
-  getOpsAgentConfig, putOpsAgentConfig, listOpsPackages,
+  getOpsAgentConfig, putOpsAgentConfig, clearOpsApiKey, listOpsPackages,
 } from "../../api";
 import en from "../../i18n/locales/en.json";
 import zhCN from "../../i18n/locales/zh-CN.json";
@@ -33,6 +33,7 @@ vi.mock("../../api", async () => {
     exportOpsPrecedents: vi.fn(),
     getOpsAgentConfig: vi.fn(),
     putOpsAgentConfig: vi.fn(),
+    clearOpsApiKey: vi.fn(),
     getOpsItems: vi.fn().mockResolvedValue([]),
     readOpsItem: vi.fn(),
     postOpsReview: vi.fn(),
@@ -79,6 +80,7 @@ const goSubTab = (name: string | RegExp) =>
 
 beforeEach(() => {
   vi.clearAllMocks();
+  resetAgentConfigCacheForTests(); // #742 模块级缓存跨用例隔离
   vi.mocked(readOpsLedger).mockResolvedValue(LEDGER_MD);
   vi.mocked(listOpsPrecedents).mockResolvedValue(["2026-10-18-a-case.md"]);
 });
@@ -560,6 +562,7 @@ const CFG_MOCK = {
   model_health: "zai-coding-cn/glm-5.3-flash",
   model_discover: "zai-coding-cn/glm-5.3",
   api_keys: { "zai-coding-cn": { configured: true, tail4: "9988" } },
+  tool_keys: { jina: { configured: true, tail4: "abcd" } },
   catalog: {
     "zai-coding-cn": [
       { id: "glm-4.6v", name: "GLM-4.6V", cost: null },
@@ -625,12 +628,9 @@ describe("OpsPage — agent config section (票 #143,「设置」子 tab)", () =
     expect(fakeOpt?.textContent).toMatch(/needs key first/i);
     const zaiOpt = [...provider.querySelectorAll("option")].find((o) => o.value === "zai-coding-cn");
     expect(zaiOpt?.textContent).not.toMatch(/needs key first/i);
-    // #150 key 面:默认仅已配置家;未配置家按搜索唤出后显「No key configured」
-    expect(screen.queryByLabelText("fake-prov")).toBeNull();
-    fireEvent.change(screen.getByRole("searchbox", { name: /search providers/i }), {
-      target: { value: "fake" },
-    });
-    expect(await screen.findByText(/No key configured/i)).toBeTruthy();
+    // #742 key 格子:全部厂商默认在场(不只已配置);未配置家显「No key configured」
+    expect(screen.getByLabelText("fake-prov")).toBeTruthy();
+    expect(screen.getByText(/No key configured/i)).toBeTruthy();
   });
 
   it("cost hint shows for models with cost data and hides when null (目录可得才显)", async () => {
@@ -655,10 +655,7 @@ describe("OpsPage — agent config section (票 #143,「设置」子 tab)", () =
     });
     renderOps();
     goSubTab("Settings");
-    // #150:未配置家默认不渲染,搜索唤出后可填
-    fireEvent.change(await screen.findByRole("searchbox", { name: /search providers/i }), {
-      target: { value: "fake" },
-    });
+    // #742:全部厂商默认在场,搜索步骤不再需要;未配置家可直填
     fireEvent.change(await screen.findByLabelText("fake-prov"), { target: { value: "sk-ant-4321" } });
     fireEvent.click(screen.getByRole("button", { name: "Save all" }));
     await waitFor(() => expect(vi.mocked(putOpsAgentConfig)).toHaveBeenCalledWith({
@@ -761,9 +758,6 @@ describe("OpsPage — settings 视觉修约(票 #150)", () => {
     // 一行说明:同时提交模型与 key(单次提交)
     expect(screen.getByText(/in one request/i)).toBeTruthy();
     // 契约不变:填 key 后单次 PUT 同交 model_* 与 api_keys(ADR 0005 面)
-    fireEvent.change(screen.getByRole("searchbox", { name: /search providers/i }), {
-      target: { value: "fake" },
-    });
     fireEvent.change(await screen.findByLabelText("fake-prov"), { target: { value: "sk-1" } });
     fireEvent.click(saveAll);
     await waitFor(() => expect(vi.mocked(putOpsAgentConfig)).toHaveBeenCalledTimes(1));
@@ -774,19 +768,22 @@ describe("OpsPage — settings 视觉修约(票 #150)", () => {
     });
   });
 
-  it("API 密钥面:默认仅已配置家;搜索唤出其余且已配置置顶;无匹配空态", async () => {
+  it("API 密钥面:全部厂商默认在场且已配置置顶;搜索过滤;无匹配空态(#742 改:不只已配置)", async () => {
     renderOps();
     goSubTab("Settings");
-    // 默认:已配置家在场(现值只显尾 4),未配置家不渲染(配 1 家不滚 40 格)
+    // 默认:全部格子在场(已配置 + 未配置),现值只显尾 4
     expect(await screen.findByText(/Configured \(•••• 9988\)/)).toBeTruthy();
-    expect(screen.queryByLabelText("fake-prov")).toBeNull();
-    // 搜索唤出:命中的未配置家出现,已配置家仍置顶(文档序在前)
+    expect(screen.getByLabelText("fake-prov")).toBeTruthy();
+    // 已配置置顶(文档序在前)
+    const zai = screen.getByLabelText("zai-coding-cn");
+    expect(zai.compareDocumentPosition(screen.getByLabelText("fake-prov"))
+      & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // 搜索过滤:命中才留
     fireEvent.change(screen.getByRole("searchbox", { name: /search providers/i }), {
-      target: { value: "o" },
+      target: { value: "zai" },
     });
-    const zai = await screen.findByLabelText("zai-coding-cn");
-    const fake = screen.getByLabelText("fake-prov");
-    expect(zai.compareDocumentPosition(fake) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getByLabelText("zai-coding-cn")).toBeTruthy();
+    expect(screen.queryByLabelText("fake-prov")).toBeNull();
     // 无匹配:基准「暂无」式空态(硬规⑥)
     fireEvent.change(screen.getByRole("searchbox", { name: /search providers/i }), {
       target: { value: "nonexistent" },
@@ -794,20 +791,18 @@ describe("OpsPage — settings 视觉修约(票 #150)", () => {
     expect(await screen.findByText(/no matching providers/i)).toBeTruthy();
   });
 
-  it("API 密钥面:零已配置时默认显「暂无」式空态(硬规⑥)", async () => {
-    vi.mocked(getOpsAgentConfig).mockResolvedValue({ ...CFG_MOCK, api_keys: {} });
+  it("API 密钥面:零已配置时全部格子仍在场,逐格显「No key configured」(#742:不再空态整面)", async () => {
+    vi.mocked(getOpsAgentConfig).mockResolvedValue({ ...CFG_MOCK, api_keys: {}, tool_keys: {} });
     renderOps();
     goSubTab("Settings");
-    expect(await screen.findByText(/no api keys configured yet/i)).toBeTruthy();
+    expect(await screen.findByLabelText("fake-prov")).toBeTruthy();
+    expect(screen.getAllByText(/No key configured/i).length).toBeGreaterThan(0);
   });
 
   it("「只写不回显」说明仅节头一次;输入框不再各挂占位文案(噪音清零)", async () => {
     renderOps();
     goSubTab("Settings");
-    fireEvent.change(await screen.findByRole("searchbox", { name: /search providers/i }), {
-      target: { value: "o" },
-    });
-    const zai = screen.getByLabelText("zai-coding-cn") as HTMLInputElement;
+    const zai = (await screen.findByLabelText("zai-coding-cn")) as HTMLInputElement;
     const fake = screen.getByLabelText("fake-prov") as HTMLInputElement;
     expect(zai.placeholder).toBe("");
     expect(fake.placeholder).toBe("");
@@ -835,7 +830,7 @@ describe("OpsPage — settings 视觉修约(票 #150)", () => {
     });
     // 等宽通栏容器/描边面板属样式面(硬规①)——DOM 测试不断样式类名
     // (spec #146 Testing Decisions),视觉合规由截屏复评门验证;
-    // 此处只断行为:搜索唤出的未配置家输入框在场 + 两节标题。
+    // 此处只断行为:搜索过滤后配置家输入框在场 + 两节标题。
     expect(await screen.findByLabelText("zai-coding-cn")).toBeTruthy();
     expect(screen.getByRole("heading", { name: "API Keys" })).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Model config" })).toBeTruthy();
@@ -852,6 +847,74 @@ describe("OpsPage — settings 视觉修约(票 #150)", () => {
     expect(await screen.findByRole("heading", { name: "模型配置" })).toBeTruthy();
     expect(screen.getByRole("heading", { name: "API 密钥" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "保存全部" })).toBeTruthy();
+  });
+});
+
+// ── 票 #742:key 格子三改(全部厂商/清除/jina)+ 模块级缓存 ────────────
+
+describe("OpsPage — key 格子与模块缓存(票 #742)", () => {
+  beforeEach(() => {
+    vi.mocked(getOpsAgentConfig).mockResolvedValue(CFG_MOCK);
+  });
+
+  it("jina 工具 key 格子在场(configured+tail4);填写后走 tool_keys 分捅提交", async () => {
+    vi.mocked(putOpsAgentConfig).mockResolvedValue(CFG_MOCK);
+    renderOps();
+    goSubTab("Settings");
+    // tool_keys 同型遮蔽(GET 已回 tool_keys,_ops_config.status):尾 4 回显
+    expect(await screen.findByText(/Configured \(•••• abcd\)/)).toBeTruthy();
+    // 填写 jina 后保存:PUT 带的是 tool_keys 而非 api_keys(槽闭集 {"jina"} 在后端)
+    fireEvent.change(await screen.findByLabelText("jina"), { target: { value: "jina_xyz_9" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save all" }));
+    await waitFor(() => expect(vi.mocked(putOpsAgentConfig)).toHaveBeenCalledWith({
+      model_health: "zai-coding-cn/glm-5.3-flash",
+      model_discover: "zai-coding-cn/glm-5.3",
+      tool_keys: { jina: "jina_xyz_9" },
+    }));
+  });
+
+  it("清除钮只给已配置格;点击调 clearOpsApiKey(kind,id) 后重拉", async () => {
+    vi.mocked(clearOpsApiKey).mockResolvedValue(undefined);
+    renderOps();
+    goSubTab("Settings");
+    // 已配置两格(api zai + tool jina)各带清除;未配置 fake-prov 不带
+    await screen.findByText(/Configured \(•••• 9988\)/);
+    expect(screen.queryByLabelText("fake-prov")?.closest("label")?.querySelector("button"))
+      .toBeNull();
+    fireEvent.click(screen.getAllByRole("button", { name: "Clear" })[0]);
+    await waitFor(() => expect(vi.mocked(clearOpsApiKey)).toHaveBeenCalledWith("api_keys", "zai-coding-cn"));
+    // 成功后重拉(回落 env/未配置的读数由后端返回)
+    await waitFor(() => expect(vi.mocked(getOpsAgentConfig).mock.calls.length).toBeGreaterThan(1));
+  });
+
+  it("清除后端未支持(404):该格变灰 + 「未支持」文案贴格子,不弹全局错(#741 前的优雅降级)", async () => {
+    vi.mocked(clearOpsApiKey).mockRejectedValue(
+      Object.assign(new Error("Not Found"), { status: 404, code: "not_found" }));
+    renderOps();
+    goSubTab("Settings");
+    // 点击 zai 格的清除(首格 = 已配置置顶的 api 家)
+    fireEvent.click((await screen.findAllByRole("button", { name: "Clear" }))[0]);
+    expect(await screen.findByText(/not supported by the backend yet/i)).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+    // 该格清除钮被 404 文案替换;其他格(jina)的清除钮不受牵连
+    expect(screen.getByLabelText("zai-coding-cn").closest("label")?.querySelector("button"))
+      .toBeNull();
+    expect(screen.getAllByRole("button", { name: "Clear" })).toHaveLength(1);
+  });
+
+  it("模块级缓存:第二次挂载先显缓存再后台刷新(fetch 在飞也立即可见)", async () => {
+    // 第一挂载正常加载 → 缓存落盘
+    const first = renderOps();
+    goSubTab("Settings");
+    await screen.findByText(/Configured \(•••• 9988\)/);
+    first.unmount();
+    // 第二挂载:fetch 挂起(手动 Promise 不解),缓存即刻呈现(切 tab 零等待)
+    let resolveSecond!: (c: typeof CFG_MOCK) => void;
+    vi.mocked(getOpsAgentConfig).mockReturnValue(new Promise((res) => { resolveSecond = res; }));
+    renderOps();
+    goSubTab("Settings");
+    expect(screen.getByText(/Configured \(•••• 9988\)/)).toBeTruthy(); // 同步断言:缓存先行
+    resolveSecond(CFG_MOCK);
   });
 });
 

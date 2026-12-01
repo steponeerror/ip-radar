@@ -172,9 +172,9 @@
   "ops.cfg.keyConfigured": "已配置（•••• {tail4}）",
   "ops.cfg.keyMissing": "未配置 key",
   "ops.cfg.keySearch": "搜索供应商名",
-  "ops.cfg.keysEmpty": "暂无已配置的 API 密钥——用搜索框按供应商名唤出",
+  "ops.cfg.keysEmpty": "暂无可配置的 key（目录为空）",
   "ops.cfg.keysNoMatch": "无匹配的供应商",
-  "ops.cfg.keysNote": "密钥只写不回显，留空保持不变；已配置仅显尾 4 位",
+  "ops.cfg.keysNote": "密钥只写不回显，输入即更换，留空保持不变；已配置仅显尾 4 位；「清除」从配置删该键，回落环境变量/未配置",
   "ops.cfg.keysTitle": "API 密钥",
   "ops.cfg.loadFailed": "加载 agent 配置失败",
   "ops.cfg.modelDiscover": "发现轮模型",
@@ -459,5 +459,7 @@
   "ipDetail.abuseCtx.notify": "备用渠道",
   "ipDetail.abuseCtx.created": "登记于",
   "ipDetail.abuseCtx.modified": "最后维护",
-  "ipDetail.orgName": "注册组织"
+  "ipDetail.orgName": "注册组织",
+  "ops.cfg.keyClear": "清除",
+  "ops.cfg.clearUnsupported": "后端未支持清除（需 #741）"
 }
