@@ -61,16 +61,16 @@
     {
       "id": "recall-positive-anchors",
       "dimension": "召回",
-      "metric": "阳性锚召回率(蜜罐真值层抽 20-30 条正例「必须指控」探针,Clopper-Pearson 区间)",
+      "metric": "阳性锚召回率:30 条蜜罐真值层正例锚(清单 positive_anchors.json,#350 v0)中至少 1 个非蜜罐派生源指控的条数,Clopper-Pearson 95% 双侧精确界附区间;逐源命中表+漏报锚逐条在工件/月报「召回(阳性锚)」节",
       "oracle": {
-        "kind": "none",
-        "reason": "待 #350:阳性锚未建——现行 33 锚全阴性(2026-11-15 盘点时是 32 锚,#439 后 33 锚)(漏报面 FN 零覆盖,存在数月到 2026-11-15 盘点才显形);覆盖账本首笔,报告单必须显形不许静默省略"
+        "kind": "subprocess",
+        "argv": ["-m", "ipdb._eval", "--positive-recall", "--json"]
       },
-      "expectation": "无读数=阳性锚待补 #350;建成后期望=「≥k 个独立源指控」分级(ADR 0021 决策4),v0 只测量不持门(ADR 0013 纪律)",
+      "expectation": "值 = 命中条数/30 附区间;v0 只测量不持门(月轮 rc 不受它影响,verdict=score 腿无 gate 语义,ADR 0013 纪律/ADR 0021 决策4;阈值冻结另走验收门);清单 status=draft-awaiting-owner-review 期间读数仅试算,主人过目改 final 后才作正式基线;rir 重分配闸过滤的锚单列,不计命中也不计漏报",
       "verdict": "score",
       "track": "improvement",
       "trigger": "round",
-      "provenance": "ADR 0021 决策3/4; #349; #350; docs/notes/quality-tools-research-2026-11-15.md(覆盖账本缺失实证)"
+      "provenance": "ADR 0021 决策3/4; ADR 0002(rir 闸/蜜罐派生双口径); ADR 0013(CP+rule of three, 接入关复用 anchor_readouts.clopper_pearson); #349; #350; docs/reports/2026-11-26-arch-r4-landing/350-阳性锚第一版/(候选清单草案,seed 350); backend/ipdb/_eval/positive_anchors.json; backend/ipdb/_eval/positive_recall.py(--positive-recall 月轮腿;不进 ANCHORS/ops 锚镜像/08-anchor-sweep 三面)"
     },
     {
       "id": "incident-replay-myip-ms-8888",
