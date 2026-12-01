@@ -511,6 +511,18 @@ async function ANCHOR_SWEEP(def, ctx) {
 // rc≠0 → gh issue needs-triage 一张;超阈降级 SKIP 只落工件不开票;emit 守卫防 resume 重发;
 // fail-soft 永不败轮,replay 零外发)。env IP_RADAR_SAME_START_AUDIT=1 显式开,缺省关:
 // 测试/golden/本地零成本零意外(工件 status=skip 留痕 + 门旁路),生产 cron 开。
+// 工件拼装纯函数(修批评审必改 1 抽出;测试直钉「开启路径产物 → evalStageGate 必过」+计数回算):
+// 门验 rc/dur_ms 数字、n_collision_sources/n_oversize 回算自洽——拼装与门同字面,单点漂移即测试红。
+export function sameStartAuditArtifact({ roundId, rc, cmd, durMs, sources, parseReason = null, generatedAt = new Date().toISOString() }) {
+  return {
+    status: "ok", round_id: roundId, generated_at: generatedAt,
+    rc, cmd, dur_ms: durMs,
+    n_collision_sources: sources.filter((s) => (s.same_start_groups ?? 0) > 0).length,
+    n_oversize: sources.filter((s) => s.status === "oversize").length, sources,
+    ...(parseReason ? { parse_reason: parseReason } : {}),
+  };
+}
+
 async function SAME_START_AUDIT(def, ctx) {
   const auditEnv = ctx.env ?? {};
   const enabled = String(auditEnv.IP_RADAR_SAME_START_AUDIT ?? process.env.IP_RADAR_SAME_START_AUDIT ?? "") === "1";
@@ -528,19 +540,20 @@ async function SAME_START_AUDIT(def, ctx) {
     }, null, 2)}\n`);
     return { degraded: "same_start_audit_disabled(IP_RADAR_SAME_START_AUDIT=0 缺省关,双工件 skip 留痕)", skipGate: true }; // reason 带数字可回算(门留痕哨,selftest 钉面)
   }
-  const r = await sameStartAuditCli(); // rc 0/1/2 都是读数(round.sh T3 判例);超时/spawn 死=审计面死
+  // 阈值旋钮(修批评审建议 7):OPS_SAME_START_MAX_RAW_BYTES,缺省 1 GiB 与 Python --max-raw-bytes
+  // 缺省同值(保持现状;生产开乙前调小是主人的决定,如 64 MiB 跳过 ipinfo_lite——非碰撞源)。
+  const maxRawBytes = Number(auditEnv.OPS_SAME_START_MAX_RAW_BYTES ?? process.env.OPS_SAME_START_MAX_RAW_BYTES ?? 1 << 30);
+  const auditT0 = Date.now();
+  const r = await sameStartAuditCli({ maxRawBytes }); // rc 0/1/2 都是读数(round.sh T3 判例);超时/spawn 死=审计面死
+  const durMs = Date.now() - auditT0; // 修批评审必改 1:门 G_SAME_START_AUDIT 验 dur_ms,步侧必须真写(开启路径不再恒红)
   if (!r.ok) {
     fs.writeFileSync(path.join(ctx.dir, A.SAME_START_AUDIT), `${JSON.stringify(r.env, null, 2)}\n`);
     return { degraded: `same_start_audit_degraded:${r.env.code}(审计面死,失败信封落件;出口零触发)`, skipGate: true };
   }
   const parsed = parseAuditStdout(r.stdout);
   const sources = parsed.ok ? parsed.sources : [];
-  fs.writeFileSync(path.join(ctx.dir, A.SAME_START_AUDIT), `${JSON.stringify({
-    status: "ok", round_id: ctx.roundId, generated_at: new Date().toISOString(),
-    rc: r.rc, cmd: r.cmd, n_collision_sources: sources.filter((s) => (s.same_start_groups ?? 0) > 0).length,
-    n_oversize: sources.filter((s) => s.status === "oversize").length, sources,
-    ...(parsed.ok ? {} : { parse_reason: parsed.reason }),
-  }, null, 2)}\n`);
+  fs.writeFileSync(path.join(ctx.dir, A.SAME_START_AUDIT), `${JSON.stringify(
+    sameStartAuditArtifact({ roundId: ctx.roundId, rc: r.rc, cmd: r.cmd, durMs, sources, parseReason: parsed.ok ? null : parsed.reason }), null, 2)}\n`);
   ctx.state.same_start_audit_exits = await runSameStartExits({ roundId: ctx.roundId,
     audit: parsed.ok ? { ok: true, rc: r.rc, stdout: r.stdout } : null,
     dir: ctx.dir, env: ctx.env, replayOf: ctx.state?.replay_of ?? null }); // 信封留痕(skip/failed 同合法态)

@@ -9,8 +9,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { parseAuditStdout, auditNeedsTicket, auditIssueDraft, runSameStartExits } from "../../pipeline-core/pipeline/same-start-exit.mjs";
-import { runStage } from "../../pipeline-core/pipeline/steps.mjs";
+import { parseAuditStdout, auditNeedsTicket, auditIssueDraft, runSameStartExits, ghSearchOpenSameStartIssues } from "../../pipeline-core/pipeline/same-start-exit.mjs";
+import { runStage, sameStartAuditArtifact } from "../../pipeline-core/pipeline/steps.mjs";
+import { evalStageGate } from "../../pipeline-core/pipeline/gates.mjs";
 
 const AUDIT_DEF = { name: "SAME_START_AUDIT", kind: "script", gate: "G_SAME_START_AUDIT",
   out: ["08b-same-start-audit.json", "08b-same-start-audit-exits.json"] };
@@ -140,4 +141,108 @@ test("SAME_START_AUDIT 步缺省关:双工件 skip 留痕 + skipGate 降级返�
     const exits = JSON.parse(fs.readFileSync(path.join(dir, "08b-same-start-audit-exits.json"), "utf8"));
     assert.equal(exits.phase, "skip");
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+// ── ⑤ 修批(评审必改 1/2 + 建议 2):开启路径产物 → 门必过;解析失败不持门;开票跨轮去重 ──
+const AUDIT_DUR_MS = 1_195_000; // 开启路径计时面(实测 19:55 同量级;门只验数字不验值)
+
+test("sameStartAuditArtifact:开启路径产物 → evalStageGate 必过;计数回算自洽;缺 dur_ms 即红(修批评审必改 1)", async () => {
+  const dir = tmpDir();
+  try {
+    const stdout = "src_a: rows=2 keys=1 SAME_START_GROUPS=1\nsrc_b: rows=5 keys=5 NO_SAME_START_GROUPS\nsrc_e: SKIPPED not audited: 9 > 4 bytes";
+    const { sources } = parseAuditStdout(stdout);
+    const art = sameStartAuditArtifact({ roundId: "2026-12-01-0400-health", rc: 0, cmd: "nice -n 10 python scripts/audit_same_start.py", durMs: AUDIT_DUR_MS, sources });
+    fs.writeFileSync(path.join(dir, "08b-same-start-audit.json"), JSON.stringify(art, null, 2));
+    const rec = evalStageGate(AUDIT_DEF, { dir, roundId: "2026-12-01-0400-health" });
+    assert.equal(rec.pass, true, `reason=${rec.reason}`); // 开启路径(审计真跑完)不再恒 infra 红
+    assert.match(rec.reason, /rc=0/); // 门 reason 不再走恒真三元(dur_ms>=0 ? …),直接回显 rc
+    // 计数回算哨顺手钉面:1 碰撞源 + 1 超阈降级
+    assert.equal(art.n_collision_sources, 1);
+    assert.equal(art.n_oversize, 1);
+    // 变异面:去掉 dur_ms 写入 → 门红(同修前缺陷形状)
+    const { dur_ms: _dropped, ...withoutDur } = art;
+    fs.writeFileSync(path.join(dir, "08b-same-start-audit.json"), JSON.stringify(withoutDur, null, 2));
+    const red = evalStageGate(AUDIT_DEF, { dir, roundId: "2026-12-01-0400-health" });
+    assert.equal(red.pass, false);
+    assert.match(red.reason, /rc\/dur_ms 缺席或非数字/);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("sameStartAuditArtifact:parse_reason 在场 → 门红不持门(修批评审必改 2:解析失败零碰撞不可当盘点全绿)", async () => {
+  const dir = tmpDir();
+  try {
+    const art = sameStartAuditArtifact({ roundId: "r", rc: 0, cmd: "c", durMs: 1, sources: [], parseReason: "审计 stdout 零逐源行(形状漂移?),出口不动作" });
+    assert.equal(art.parse_reason, "审计 stdout 零逐源行(形状漂移?),出口不动作");
+    fs.writeFileSync(path.join(dir, "08b-same-start-audit.json"), JSON.stringify(art, null, 2));
+    const rec = evalStageGate(AUDIT_DEF, { dir, roundId: "r" });
+    assert.equal(rec.pass, false);
+    assert.match(rec.reason, /解析失败/);
+    // 对照:parseReason 缺省 null 不写键,同形状过门
+    const ok = sameStartAuditArtifact({ roundId: "r", rc: 0, cmd: "c", durMs: 1, sources: [{ name: "s", rows: 1, keys: 1, same_start_groups: 0, status: "audited" }] });
+    assert.ok(!("parse_reason" in ok));
+    fs.writeFileSync(path.join(dir, "08b-same-start-audit.json"), JSON.stringify(ok, null, 2));
+    assert.equal(evalStageGate(AUDIT_DEF, { dir, roundId: "r" }).pass, true);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("runSameStartExits:已有 open 同题工单 → 不建票,dedup_against 记 URL(修批评审建议 2·主裁①)", async () => {
+  const dir = tmpDir();
+  try {
+    const calls = [];
+    const exec = async (_cmd, argv) => {
+      calls.push(argv);
+      if (argv[0] === "search")
+        return { stdout: JSON.stringify([{ number: 9, title: "[same-start-audit] 8 碰撞源(上轮)", url: "https://github.com/o/r/issues/9" }]) };
+      throw new Error("ghIssueCreate 不该被调(去重命中即不外发)");
+    };
+    const audit = { ok: true, rc: 0, stdout: "src_a: rows=2 keys=1 SAME_START_GROUPS=1" };
+    const rec = await runSameStartExits({ roundId: "r", audit, dir, env: { OPS_SWEEP_DRY_RUN: "" }, exec });
+    assert.equal(rec.triggered, false);
+    assert.equal(rec.dedup_against, "https://github.com/o/r/issues/9");
+    assert.equal(rec.gh_issue.status, "skip");
+    assert.match(rec.reason, /dedup_against/);
+    assert.equal(calls.length, 1, "只有 search 一次,无 create");
+    const artifact = JSON.parse(fs.readFileSync(path.join(dir, "08b-same-start-audit-exits.json"), "utf8"));
+    assert.equal(artifact.phase, "skip");
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("runSameStartExits:无 open 同题工单 → 照常开票(去重查询先行,create 在后);查询败=不知有无照旧开", async () => {
+  const dir = tmpDir();
+  try {
+    const order = [];
+    const exec = async (_cmd, argv) => {
+      order.push(argv[0]);
+      if (argv[0] === "search") return { stdout: "[]" };
+      return { stdout: "https://github.com/o/r/issues/10\n" }; // ghIssueCreate 末行 URL 同形
+    };
+    const audit = { ok: true, rc: 0, stdout: "src_a: rows=2 keys=1 SAME_START_GROUPS=1" };
+    const rec = await runSameStartExits({ roundId: "r", audit, dir, env: { OPS_SWEEP_DRY_RUN: "", OPS_GH_REPO: "o/r" }, exec });
+    assert.equal(rec.triggered, true);
+    assert.deepEqual(order, ["search", "issue"]); // ghIssueCreate argv[0]="issue"(argv=["issue","create",…])
+    assert.equal(rec.gh_issue.status, "created");
+    assert.equal(rec.gh_issue.issue_url, "https://github.com/o/r/issues/10");
+    // 查询败(gh 缺席/限流抛错)→ 不知有无,照旧开(票面语义不破)
+    const order2 = [];
+    const execFail = async (_cmd, argv) => {
+      order2.push(argv[0]);
+      if (argv[0] === "search") { const e = new Error("gh: command not found"); e.code = 127; throw e; }
+      return { stdout: "https://github.com/o/r/issues/11\n" };
+    };
+    const rec2 = await runSameStartExits({ roundId: "r2", audit, dir, env: { OPS_SWEEP_DRY_RUN: "" }, exec: execFail });
+    assert.equal(rec2.triggered, true);
+    assert.equal(rec2.gh_issue.status, "created");
+    assert.deepEqual(order2, ["search", "issue"]);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("ghSearchOpenSameStartIssues:标题前缀过滤(命中 [same-start-audit] 前缀,其他 open 票不算)", async () => {
+  const exec = async () => ({ stdout: JSON.stringify([
+    { number: 3, title: "别的票", url: "https://github.com/o/r/issues/3" },
+    { number: 5, title: "[same-start-audit] 1 碰撞源(x)", url: "https://github.com/o/r/issues/5" },
+  ]) });
+  const r = await ghSearchOpenSameStartIssues({ repo: "o/r", exec });
+  assert.equal(r.url, "https://github.com/o/r/issues/5");
+  const r2 = await ghSearchOpenSameStartIssues({ repo: "o/r", exec: async () => ({ stdout: "[]" }) });
+  assert.equal(r2.url, null);
 });

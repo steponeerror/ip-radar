@@ -183,6 +183,7 @@ const addUsage = (to, from) => { for (const k of ["input", "output", "totalToken
 function composeEnvelope(ctx, { ok, code, message }) { // 现有形状只增 pipeline 扩展字段(C稿 §4.4;旧消费方透传零改)
   const pipeline = { round_id: ctx.roundId, resumed_from: ctx.resumedFrom ?? null, replayed_of: ctx.state.replay_of, stages: ctx.state.stages };
   if (ctx.state.finding_exits) pipeline.finding_exits = ctx.state.finding_exits; // #184:出口三件套信封留痕(webhook 未配置=skip 痕;RESUME 面经 state 持久)
+  if (ctx.state.same_start_audit_exits) pipeline.same_start_audit_exits = ctx.state.same_start_audit_exits; // 修批评审建议 4:审计出口信封留痕(finding-exit 同构)
   if (ok) return { ok: true, round: ctx.type, pkg: ctx.pkg, usage: { ...ctx.usage }, queue_writes: [],
     verify: ctx.verify ?? { ok: true, cited: 0 }, pipeline };
   const e = { ok: false, round: ctx.type, error: { code, message } };
@@ -439,7 +440,7 @@ export async function runReplay(opts = {}) {
   const type = typeOfRoundId(roundId); // 后缀集=轮型集(#207 T1);发现轮重放闭集同构
   const RUNNABLE = runnableOf(type), STAGE_PREFIX = STAGE_PREFIXES[type];
   const fromStage = from ?? RUNNABLE[0]; // 缺省=首步(health=PROBE/discover=SCAN)
-  const toStage = to ?? RUNNABLE[RUNNABLE.length - 1]; // 缺省=末可跑步(health=#479 乙起=SAME_START_AUDIT;CLOSE 书挡不入重放——旧字面 "RETRO" 在 #479 乙插步后语义不再等于「CLOSE 前全部」)
+  const toStage = to ?? "RETRO"; // 缺省停笔 RETRO(修批评审记一笔·主会话裁:#479 乙曾改末可跑步,不带 --to 重放会再跑 20 分钟审计;要重放到审计相位显式 --to SAME_START_AUDIT)
   for (const s of [fromStage, toStage]) if (!RUNNABLE.includes(s))
     throw Object.assign(new Error(`replay 步名须 ∈ {${RUNNABLE.join("|")}}(CLOSE 属原轮时序不入重放;FAILED 非可跑步),得到:${s}`), { usage: true });
   if (RUNNABLE.indexOf(fromStage) > RUNNABLE.indexOf(toStage)) throw Object.assign(new Error(`--from(${fromStage}) 不得晚于 --to(${toStage})`), { usage: true });

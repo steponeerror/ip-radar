@@ -327,6 +327,8 @@ export const GATES = {
         : fail("status=skip 缺 reason(无证据即无话)", inputs);
     if (d.round_id !== ctx.roundId) return fail(`round_id=${d.round_id}≠${ctx.roundId}`, inputs);
     if (typeof d.rc !== "number" || typeof d.dur_ms !== "number") return fail("rc/dur_ms 缺席或非数字", inputs);
+    if (typeof d.parse_reason === "string" && d.parse_reason)
+      return fail(`审计 stdout 解析失败:${d.parse_reason}(零碰撞不可当盘点全绿,修批评审必改 2)`, inputs);
     if (!Array.isArray(d.sources)) return fail("sources 非数组", inputs);
     const collide = d.sources.filter((r) => (r?.same_start_groups ?? 0) > 0).length;
     if (d.n_collision_sources !== collide)
@@ -334,7 +336,7 @@ export const GATES = {
     const oversize = d.sources.filter((r) => r?.status === "oversize").length;
     if (d.n_oversize !== oversize)
       return fail(`n_oversize=${d.n_oversize}≠回算 ${oversize}(超阈值只落日志不开票面,须可对账)`, inputs);
-    return pass(`审计 ${d.sources.length} 源 rc=${d.dur_ms >= 0 ? d.rc : "?"} 碰撞源 ${d.n_collision_sources} 超阈跳过 ${d.n_oversize}(开票出口 fail-soft,见 exits 工件)`, inputs);
+    return pass(`审计 ${d.sources.length} 源 rc=${d.rc} 碰撞源 ${d.n_collision_sources} 超阈跳过 ${d.n_oversize}(开票出口 fail-soft,见 exits 工件)`, inputs);
   },
   // G_CLOSE:信封单行 JSON 落 stdout(书挡门;重放不入 CLOSE)
   G_CLOSE: (ctx) => {

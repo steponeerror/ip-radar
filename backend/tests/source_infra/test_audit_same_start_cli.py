@@ -188,3 +188,47 @@ def test_sources_empty_list_rc2(tmp_path):
     assert "ERROR" in r.stdout
     # 没回落:连审计表头都不该出现。
     assert "auditing" not in r.stdout
+
+
+def _load_audit_module():
+    """进程内加载脚本模块(导入零副作用:spy/registry 都在函数内延迟导入)。"""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("audit_same_start", _SCRIPT)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_raw_size_sums_directory_source_files(tmp_path):
+    """修批评审建议 5:目录型源的阈值是空转的——_path 是目录、st_size 恒
+    4096,再大也过阈。_raw_size 对 _data_files() 求和:目录型假源两文件各
+    20 字节 → 40(阈 30 不过阈,阈 40 恰好过;超阈分支的 rc1/SKIPPED 语义
+    与文件源同,已由上面 subprocess 用例覆盖);单文件源同旧值(底座缺省
+    _data_files()=[_path])。变异面:_raw_size 改回 _path.stat().st_size
+    → 本用例红(4096 ≠ 40)。"""
+    mod = _load_audit_module()
+    d = tmp_path / "dir_src_data"
+    d.mkdir()
+    f1 = d / "a.list"
+    f2 = d / "b.list"
+    f1.write_text("x" * 20, encoding="utf-8")
+    f2.write_text("y" * 20, encoding="utf-8")
+
+    class _DirSrc:
+        name = "dir_src"
+        _path = d  # 目录型源:_path 指目录
+        def _data_files(self):
+            return [f1, f2]
+
+    size = mod._raw_size(_DirSrc())
+    assert size == 40
+    assert size > 30   # 阈 30 → 不过阈(计「审不了」)
+    assert size <= 40  # 阈 40 → 过阈(照常审)
+
+    class _FileSrc:
+        name = "file_src"
+        _path = f1  # 单文件源:_path 指文件
+        def _data_files(self):
+            return [f1]
+
+    assert mod._raw_size(_FileSrc()) == 20

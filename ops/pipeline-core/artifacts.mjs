@@ -44,16 +44,15 @@ export const ARTIFACTS = Object.freeze({
   DISCOVER_CANDIDATES_MD: "candidates.md",
 });
 
-// 名表闭包面(清单遍历/闭包哨差集都用它;禁止 Object.keys 当名字用)。全量 26 名(#563 候选清单件两形 + #479 乙审计两件)。 (#479 乙:健康轮定时同起点审计相位——SAME_START_AUDIT(RETRO 后 CLOSE 前,缺省关),sameStartAuditCli+开票出口(有碰撞/rc≠0→needs-triage 一张,超阈只落日志),--skip-large 降级旗,契约面同步)
+// 名表闭包面(清单遍历/闭包哨差集都用它;禁止 Object.keys 当名字用)。全量 26 名(#563 候选清单件两形 + #479 乙审计两件)。(#479 乙:健康轮定时同起点审计相位——SAME_START_AUDIT(RETRO 后 CLOSE 前,缺省关),sameStartAuditCli+开票出口(有碰撞/rc≠0→needs-triage 一张,超阈只落日志),--skip-large 降级旗,契约面同步)
 export const ARTIFACT_NAMES = Object.freeze(Object.values(ARTIFACTS));
 
-// 轮型固定面派生(#207 T1):闭包哨/门对拍按轮型取面,不拿全量 24 名错拍他轮目录。
+// 轮型固定面派生(#207 T1):闭包哨/门对拍按轮型取面,不拿全量 26 名错拍他轮目录。
 const DISCOVER_FIXED = ["DISCOVER_SCAN", "DISCOVER_SHORTLIST", "DISCOVER_MEASURE", "DISCOVER_ENQUEUE"];
 // #563 v2 出口件键(不入 DISCOVER_FIXED=不进 v1 轮目录闭包;HEALTH 排除面要含它——
 // 健康轮 18 名位等价冻结面不得被新增键污染)。
 const DISCOVER_V2_EXIT_KEYS = ["DISCOVER_CANDIDATES_JSON", "DISCOVER_CANDIDATES_MD"];
 export const HEALTH_ARTIFACT_NAMES = Object.freeze(ARTIFACT_NAMES.filter((n) => ![...DISCOVER_FIXED, ...DISCOVER_V2_EXIT_KEYS].some((k) => ARTIFACTS[k] === n))); // 健康轮 20 固定名(#202 C1 18 名 + #479 乙审计两件;#563 两件键同入排除面)
- (#479 乙:健康轮定时同起点审计相位——SAME_START_AUDIT(RETRO 后 CLOSE 前,缺省关),sameStartAuditCli+开票出口(有碰撞/rc≠0→needs-triage 一张,超阈只落日志),--skip-large 降级旗,契约面同步)
 export const discoverArtifactNames = () => DISCOVER_FIXED.map((k) => ARTIFACTS[k]).concat([ARTIFACTS.BUDGET, ARTIFACTS.GATES, ARTIFACTS.STATE]); // 发现轮 7 固定名(d1-d4+09/gates/state)
 
 // 发现轮 SHORTLIST transcript 名(#217 T3.5):real/faux 同名;不入 ARTIFACTS 固定表(表=健康轮 18 名

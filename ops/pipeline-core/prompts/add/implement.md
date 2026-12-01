@@ -15,7 +15,7 @@
    filename>`,不能只存临时件、更不能留在沙箱外**——GATE 第三道命令
    `scripts/audit_same_start.py --sources <stem>` 会读沙箱 `backend/data/` 里源类
    声明位置(`_path` = data_dir / filename)的原始文件真审;文件缺席/超阈值
-   (#479 起缺省上限 1 GiB)→ 这道门红,轮终态失败。临时副本可以另存,但
+   (#479 起缺省上限 1 GiB;运维可设 env `OPS_ADD_AUDIT_MAX_RAW_BYTES` 调,不设即 1 GiB)→ 这道门红,轮终态失败。临时副本可以另存,但
    backend/data 里那份必须是完整的真数据。
    **样张是预告不是全集**:列表型源的输入面
    通用惯例是裸 IP 与 CIDR(/nn)记法并存、注释/表头行跳过——解析器两类都处理,

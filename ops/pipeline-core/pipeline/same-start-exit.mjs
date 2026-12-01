@@ -10,6 +10,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { ghIssueCreate } from "../tools.mjs";
+import { execFileP } from "../tools/shared.mjs";
 
 const EXITS_ARTIFACT = "08b-same-start-audit-exits.json"; // 步侧同字面(pipeline.mjs out 单源)
 
@@ -75,6 +76,20 @@ export function auditIssueDraft({ roundId, rc, sources, collisions, oversizeN })
   return { title, body, labels: ["needs-triage"] };
 }
 
+// 跨轮开票去重(修批评审建议 2,主会话裁①):开票前 gh search(只读子命令,不入
+// GH_WRITE_SUBCOMMANDS 写面)查同标题前缀 [same-start-audit] 的 open 工单——碰撞源是常量
+// (8 源约 4,663 组,#480 已在落盘处置置),每天三轮各开一张同内容票是噪音;票面「有碰撞开工单」
+// 语义不变,只是不重开。查询败/gh 缺席=不知有无 → 调用方照旧开(宁开不漏)。
+export async function ghSearchOpenSameStartIssues({ repo = "", exec = execFileP, timeoutMs = 30_000 } = {}) {
+  const argv = ["search", "issues", "[same-start-audit] in:title state:open",
+    "--json", "number,title,url", "--limit", "10", ...(repo ? ["--repo", String(repo)] : [])];
+  const cmd = `gh ${argv.map((a) => (/\s/.test(a) ? `"${a}"` : a)).join(" ")}`;
+  const { stdout } = await exec("gh", argv, { timeout: timeoutMs, maxBuffer: 8 * 1024 * 1024 });
+  const rows = JSON.parse(String(stdout ?? "[]"));
+  const hit = (Array.isArray(rows) ? rows : []).find((r) => String(r?.title ?? "").startsWith("[same-start-audit]"));
+  return { ok: true, url: hit?.url ?? null, cmd };
+}
+
 // 出口编排(SAME_START_AUDIT 步消费;永不抛永不败轮)。返回 lean 记录(入 state/信封);
 // 全稿(issue 草稿)只落 08b-same-start-audit-exits.json 工件(证据不灭失)。
 export async function runSameStartExits({ roundId, audit, dir, env = process.env, replayOf = null, exec } = {}) {
@@ -104,10 +119,19 @@ export async function runSameStartExits({ roundId, audit, dir, env = process.env
           { keepArtifact: true });
     } catch { /* 无工件=首程,照发 */ }
   }
-  record.triggered = true;
   const dryRun = String(env.OPS_SWEEP_DRY_RUN ?? process.env.OPS_SWEEP_DRY_RUN ?? "") === "1";
   const ghRepo = String(env.OPS_GH_REPO ?? process.env.OPS_GH_REPO ?? "").trim(); // #348 同面:仓址定向透传
   record.dry_run = dryRun;
+  if (!dryRun) { // 跨轮去重(修批评审建议 2 主裁①):dry-run 零 spawn 不查;查询败=不知有无照旧开
+    try {
+      const dup = await ghSearchOpenSameStartIssues({ repo: ghRepo, exec });
+      if (dup.url) {
+        record.dedup_against = dup.url;
+        return skipAll(`dedup_against(已有 open 同题工单 ${dup.url},不重开;碰撞源是常量,#480 已处置)`);
+      }
+    } catch { /* 查询败=不知有无 → 照旧开(票面「有碰撞开工单」语义不破) */ }
+  }
+  record.triggered = true;
   const draft = auditIssueDraft({ roundId, rc: audit.rc, sources: parsed.sources, collisions: verdict.collisions, oversizeN: record.n_oversize });
   writeArtifact({ phase: "emitting" }); // 先记意图再外发(emit 守卫的崩溃窗依据)
   const issue = await ghIssueCreate(draft, { dryRun, exec, repo: ghRepo });

@@ -14,7 +14,12 @@ harvester 漂移;自 #476 起是全仓唯一同起点盘点,替代已退役的�
 审,缺文件 = 实现提示词硬规定没执行,要让门红),或文件超过
 --max-raw-bytes(审计在进程内 src.rebuild() 拦截 records 流,大文件会
 撞门超时或被内存杀——「明确说没审到」比静默放行诚实;--skip-large
-把它降级成 SKIP 行不计数,定时腿用,沙箱门不用);2 = 配置错误
+把它降级成 SKIP 行不计数,定时腿用,沙箱门不用)。修批澄清
+(2026-12-01 评审记一笔):超阈计 rc 1 不分模式——全量模式手动跑超阈
+同样 rc 1(原先全量只有 0/2);--skip-large 只在定时腿把它降级回去。
+另:阈值按原始文件的落盘字节量(压缩包按压缩后大小,解压后内存代价
+不在尺子上);大小对源的全部数据文件求和(目录型源逐子文件累加,
+修批评审建议 5,不再对目录 stat 恒 4096);2 = 配置错误
 (数据目录不存在 / --sources 空清单 / 点名没登记或禁用的名字)或某源
 rebuild 抛错(审到一半不是信息,静默 0 会把半途而废的盘点当合格放行;
 #575 步 2 返工落地)。
@@ -126,6 +131,16 @@ def _install_spy() -> None:
     lmdb_mod.rebuild_dual_family = spy
 
 
+def _raw_size(src) -> int:
+    """源原始数据面总字节数(修批评审建议 5):优先对 _data_files() 求和——
+    目录型源的 _path 是目录、stat().st_size 恒 4096,阈值会空转(再大也过);
+    单文件源底座缺省返回 [_path],同旧值。无 _data_files 的接口同形源
+    (faux 罐装 seam 源只有 name/_path/rebuild 最小面)回落 [_path] 单文件语义。
+    提取成函数=变异/单测接缝。"""
+    files = src._data_files() if hasattr(src, "_data_files") else [src._path]
+    return sum(p.stat().st_size for p in files)
+
+
 def main() -> int:
     default_data = BACKEND_DIR / "data"
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
@@ -140,9 +155,11 @@ def main() -> int:
                          "不该红)。给了 --sources 但切出空清单(如 ,)→ "
                          "ERROR + 退出码 2,不回落全量;缺省 = 全部启用源")
     ap.add_argument("--max-raw-bytes", type=int, default=1 << 30,  # 1 GiB
-                    help="单源原始文件大小上限,超过 → ERROR not audited 行计「审不了」"
-                         "(退出码 1;#479:审计在进程内 rebuild,大文件会撞门超时或被 "
-                         "内存杀,明确说没审到比静默放行诚实;缺省 1 GiB)")
+                    help="单源原始数据文件总大小上限(目录型源逐子文件求和,修批),超过 → "
+                         "ERROR not audited 行计「审不了」(退出码 1;全量模式同样计——"
+                         "--skip-large 只在定时腿降级;#479:审计在进程内 rebuild,大文件会"
+                         "撞门超时或被内存杀,明确说没审到比静默放行诚实;压缩包按压缩后"
+                         "大小量;缺省 1 GiB)")
     ap.add_argument("--skip-large", action="store_true",
                     help="超 --max-raw-bytes 降级为 SKIP 行不计数(rc 仍 0):定时健康腿用"
                          "(超阈只落日志不开票,#479 乙);接入关门不用(超阈要红)")
@@ -210,7 +227,9 @@ def main() -> int:
                 continue
             print(f"{src.name}: SKIPPED no raw file ({src._path.name})")
             continue
-        size = src._path.stat().st_size
+        # 修批评审建议 5:目录型源 _path 是目录、st_size 恒 4096,阈值会空转——
+        # 改对 _data_files()(底座新鲜度同一文件集,_base.py 钩子)求和。
+        size = _raw_size(src)
         if size > args.max_raw_bytes:
             # #479:审计在进程内 src.rebuild() 拦 records 流,大文件会撞接入门
             # 超时(10 分钟)或被小机内存杀——「明确说没审到」比静默放行诚实。

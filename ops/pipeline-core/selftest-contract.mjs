@@ -129,6 +129,7 @@ await t("表:SPAWN_CONTRACT_ENV 名集=规格 16 项+…(增补链见 agent.mjs 
     "OPS_BREAKER_THRESHOLD", "OPS_BREAKER_COOLDOWN_S", // #199 交付B:tools/breaker.mjs readBreakerKnobs 单源实读
     "OPS_GH_REPO", // #348 修法 A:gh 开票仓址定向(finding-exit.mjs 透传 --repo)
     "IP_RADAR_SAME_START_AUDIT", "OPS_SAME_START_AUDIT_TIMEOUT_MS", // #479 乙:定时同起点审计开关/超时(steps.mjs SAME_START_AUDIT 步 + sameStartAuditCli 单源实读)
+    "OPS_SAME_START_MAX_RAW_BYTES", "OPS_ADD_AUDIT_MAX_RAW_BYTES", // #479 修批:审计原始文件阈值两旋钮(steps.mjs / add-round.mjs gateCommandsFor 单源实读)
     "OPS_MODEL_MAX_INFLIGHT", "OPS_MODEL_RETRY_BACKOFF_S" // #490:模型并发闸/退避(model-errors.mjs 单源实读)
   ].sort());
 });
@@ -179,7 +180,10 @@ await t("表:元素形状 {name,default,consumer,phase}/phase 闭集/名唯一",
 });
 
 await t("表对拍:表内每项真被读(GH_TOKEN/JINA_API_KEY/PI_CODING_AGENT_DIR 豁免——外部自读:gh CLI/pi-web-access 包在子进程读,tools.mjs 不读)", () => {
-  const EXTERN = new Set(["GH_TOKEN", "JINA_API_KEY", "PI_CODING_AGENT_DIR"]); // PR3a 后两名同 GH_TOKEN 豁免型
+  const EXTERN = new Set(["GH_TOKEN", "JINA_API_KEY", "PI_CODING_AGENT_DIR", // PR3a 后两名同 GH_TOKEN 豁免型
+    // OPS_ADD_AUDIT_MAX_RAW_BYTES:真读方在 agent-v2/tasks/add-round.mjs gateCommandsFor(修批评审建议 7),
+    // 不在本扫描清单(SRCS 只扫 pipeline-core);agent-v2/tests/spawn-contract.test.mjs 的 v2 扫描面已管。
+    "OPS_ADD_AUDIT_MAX_RAW_BYTES"]);
   const missing = [...tableNames()].filter((n) => !EXTERN.has(n) && !READS.reads.has(n));
   assert.deepEqual(missing, [], "表内名字无人读(死表项)");
 });

@@ -1177,7 +1177,8 @@ await t("位等价门(#163):同 stub 下 legacy health 轮工件 = 管线 PROBE 
 
 await t("replay --dry 全程可跑(CLI 子进程):门全重算 PASS,产物写 -r1/,原件逐字不变", async () => {
   const before = treeMd5(roundDir(R1));
-  const r = await spawnPipe(["replay", R1, "--dry"]);
+  // 修批后缺省 --to=RETRO:全程(含 SAME_START_AUDIT 门重算)须显式 --to SAME_START_AUDIT
+  const r = await spawnPipe(["replay", R1, "--dry", "--to", "SAME_START_AUDIT"]);
   assert.equal(r.rc, 0, `rc=${r.rc} stderr=${r.stderr.slice(-300)}`);
   const env = JSON.parse(r.stdout.trim().split("\n").pop());
   assert.equal(env.ok, true);
@@ -1226,6 +1227,17 @@ await t("finding 出口:replay 零外发(段重放 ANCHOR_SWEEP..RETRO:finding �
   const d = roundDir(`${R1}-r3`);
   const art = j(path.join(d, "08-anchor-sweep-exits.json"));
   assert.equal(art.phase, "skip", "重放侧出口工件=skip 记录(零外发可审计)");
+  assert.equal(treeMd5(roundDir(R1)), before, "原件零改写");
+});
+
+await t("replay 缺省停笔 RETRO(修批:不带 --to 不再隐式多跑审计相位)", async () => {
+  const before = treeMd5(roundDir(R1));
+  const r = await spawnPipe(["replay", R1, "--dry"]); // 缺省 --to=RETRO(修批改回)
+  assert.equal(r.rc, 0, `rc=${r.rc} stderr=${r.stderr.slice(-300)}`);
+  const env = JSON.parse(r.stdout.trim().split("\n").pop());
+  assert.equal(env.ok, true);
+  assert.equal(env.pipeline.stages.at(-1).name, "RETRO", "末步=RETRO(审计相位不入缺省重放)");
+  assert.ok(env.pipeline.stages.every((s) => s.name !== "SAME_START_AUDIT"), "审计相位不在段内");
   assert.equal(treeMd5(roundDir(R1)), before, "原件零改写");
 });
 
