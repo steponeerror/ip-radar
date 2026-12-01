@@ -7,17 +7,24 @@ backend/ 的源文件路径 + 锚字符串);文档侧 = 文档仓
 
 ①文档 ``### N.`` 条目数 == ``len(SCHEDULING_SPECIAL_CASES)``——新增/收掉
   特例必须两头同改,清单漂移即红;
-②文档全文含每个枚举键名(键名漂移即红);
+②文档 ``### N. <key>`` 标题键序列 == 枚举键序列(同名同序,键名漂移
+  即红;钉标题而非全文子串,后缀改名也红);
 ③剥掉常量块后,每个锚字符串仍能在对应源文件里找到(实现被挪走/改名
-  即红;剥块是防止常量表自己的字符串把断言③喂成自证)。
+  即红;剥块是防止常量表自己的字符串把断言③喂成自证,剥块是否真的
+  发生有显式断言,头标记措辞漂移即红)。
 
-worktree 里跑(缺文档仓时①② skip,只跑③;跑法见本文件尾部):
-    IP_RADAR_DOCS_REPO=/home/huxiao/dev/pi-ip-lookup-tool/docs \\
-      backend/.venv/bin/python -m pytest \\
-      backend/tests/core/test_scheduling_special_cases.py
+CI 上永远 skip ①②(嵌套 docs 仓不入 CI checkout,ci.yml 既有静默 skip
+判例),CI 只跑③;①②是本地/主检出门,合并前跑一次带
+``IP_RADAR_DOCS_REPO`` 的全量。
 
-主检出不设 IP_RADAR_DOCS_REPO 也能跑全量(文档仓按 repo 根的 ``docs/``
-解析)。
+跑法(cwd 必须 = backend/:``import ipdb`` 靠 ``python -m`` 把 cwd 放进
+sys.path,从仓根跑会 ModuleNotFoundError: No module named 'ipdb'):
+    cd backend && IP_RADAR_DOCS_REPO=<主检出>/docs \
+      <主检出>/backend/.venv/bin/python -m pytest \
+      tests/core/test_scheduling_special_cases.py
+
+主检出不设 IP_RADAR_DOCS_REPO 也能跑全量(文档仓按 backend 上级的
+``docs/`` 解析;cwd 仍须 = backend/)。
 """
 import os
 import re
@@ -64,8 +71,9 @@ def test_doc_entry_count_matches_code_enumeration() -> None:
     if doc is None:
         pytest.skip(
             "文档仓不在(worktree 缺嵌套 docs 仓);全量跑法:"
-            "IP_RADAR_DOCS_REPO=<主检出>/docs pytest "
-            "backend/tests/core/test_scheduling_special_cases.py")
+            "cd backend && IP_RADAR_DOCS_REPO=<主检出>/docs "
+            "<主检出>/backend/.venv/bin/python -m pytest "
+            "tests/core/test_scheduling_special_cases.py")
     text = doc.read_text(encoding="utf-8")
     headings = re.findall(r"^### \d+\. ", text, flags=re.M)
     assert len(headings) == len(SCHEDULING_SPECIAL_CASES), (
@@ -79,19 +87,31 @@ def test_doc_contains_every_key() -> None:
     if doc is None:
         pytest.skip(
             "文档仓不在(worktree 缺嵌套 docs 仓);全量跑法:"
-            "IP_RADAR_DOCS_REPO=<主检出>/docs pytest "
-            "backend/tests/core/test_scheduling_special_cases.py")
+            "cd backend && IP_RADAR_DOCS_REPO=<主检出>/docs "
+            "<主检出>/backend/.venv/bin/python -m pytest "
+            "tests/core/test_scheduling_special_cases.py")
     text = doc.read_text(encoding="utf-8")
-    for key in SCHEDULING_SPECIAL_CASES:
-        assert key in text, (
-            f"特例键 {key!r} 在文档 {doc} 找不到——键名漂移,文档条目与 "
-            f"_scheduler.SCHEDULING_SPECIAL_CASES 必须同名")
+    # 钉 `### N. <key>` 标题本身,不是全文子串:全文含键名挡不住
+    # 「标题改名 + 正文残留旧键」式漂移(评审建议改 5)。
+    heads = re.findall(r"^### \d+\. ([a-z0-9-]+)", text, flags=re.M)
+    assert heads == list(SCHEDULING_SPECIAL_CASES), (
+        f"特例键漂移:文档标题键序列 {heads} vs 代码枚举 "
+        f"{list(SCHEDULING_SPECIAL_CASES)}(须同名同序)——文档 ({doc}) "
+        f"与 _scheduler.SCHEDULING_SPECIAL_CASES 必须同改")
 
 
 def test_code_anchor_still_greppable() -> None:
     for key, (rel, needle) in SCHEDULING_SPECIAL_CASES.items():
         src = (BACKEND_DIR / rel).read_text(encoding="utf-8")
-        assert needle in _strip_pin_block(src), (
+        stripped = _strip_pin_block(src)
+        # 防呆:头标记一次都没命中时剥块原样返回全文,锚断言会拿常量
+        # 表自己的字符串自证、恒绿零信号(评审必改 4)。模块 docstring
+        # 只含 ``SCHEDULING_SPECIAL_CASES,``对拍``,不含 ``: dict``,
+        # 不会误伤。
+        assert "SCHEDULING_SPECIAL_CASES: dict" not in stripped, (
+            "剥块失效:头标记 _PIN_HEADER 与 _scheduler.py 常量块头注释"
+            "不一致——先同步两处措辞,否则锚断言③退化为自证")
+        assert needle in stripped, (
             f"特例 {key!r} 的锚 {needle!r} 在 {rel} 找不到——实现被挪走/"
             f"改名,同步改 _scheduler.SCHEDULING_SPECIAL_CASES 与文档仓 "
             f"docs/ops/scheduling-special-cases.md")
