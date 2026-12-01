@@ -276,7 +276,7 @@ def test_run_positive_recall_writes_artifact(tmp_path):
     assert doc["kind"] == "positive_recall"
     assert doc["hits"] == 30
     assert doc["gate"].startswith("v0 measurement only (#350")
-    assert doc["anchors"]["status"] == "draft-awaiting-owner-review"
+    assert doc["anchors"]["status"] == "final"
 
 
 def test_render_section_and_na_sentinel():
@@ -291,7 +291,8 @@ def test_render_section_and_na_sentinel():
     assert "## 召回(阳性锚)(#350, v0 只测量不持门)" in text
     assert "29/30" in text and "CP95" in text
     assert "只测量不持门" in text                     # 月报面自带声明
-    assert "draft-awaiting-owner-review" in text      # 未过目=试算声明
+    assert "final" in text                        # 定稿声明(2026-12-01 过目)
+    assert "owner_ruling" in text                 # 换锚账目指引在渲染面
     assert f"{ips[29]}" in text                       # 漏报锚逐条
     assert "| src_a | 29 " in text                    # 逐源命中表
     assert "读数源 本件" in text                      # 无 artifact 回退「本件」
