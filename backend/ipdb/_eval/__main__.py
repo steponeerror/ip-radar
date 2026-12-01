@@ -488,7 +488,8 @@ def run_readout(registry, out_dir, *, assets_dir=None, keysets_dir=None,
                           load_discover_proposals, load_dispositions,
                           load_leg_status, load_prev_northstar,
                           northstar_record, render_anchor_oc,
-                          load_truth_v2_readout, render_consensus_diag, render_leg_status,
+                          load_truth_v2_readout, load_positive_recall,
+                          render_consensus_diag, render_leg_status,
                           render_northstar, render_scorecard,
                           render_steal_parking_diag)
     from .._ops_store import ops_root  # #210 T4:发现轨北星读面 ops 树根(单源)
@@ -595,6 +596,12 @@ def run_readout(registry, out_dir, *, assets_dir=None, keysets_dir=None,
     from .truth_v2_readout import render_truth_v2_appendix
     truth_v2_lines = render_truth_v2_appendix(
         load_truth_v2_readout(out_dir / "model"))
+    # 召回(阳性锚)节(#350): 读最新腿工件嵌月报(truth_v2 附录同律:
+    # 本管线只读工件, 件由 quality-contract recall-positive-anchors 腿
+    # 先于本腿落 model/);只测量不持门, 缺件 → None → N/A 哨兵
+    from .positive_recall import render_positive_recall_section
+    recall_lines = render_positive_recall_section(
+        load_positive_recall(out_dir / "model"))
     items = compose_action_block(readout, prev_items, dispositions, today)
 
     model_dir = out_dir / "model"
@@ -626,6 +633,7 @@ def run_readout(registry, out_dir, *, assets_dir=None, keysets_dir=None,
         north_star_lines=north_star_lines,
         leg_status_lines=leg_status_lines,
         truth_v2_lines=truth_v2_lines,
+        recall_lines=recall_lines,
         eval_excluded_names=[s.name for s in excluded_srcs])
     md_path = out_dir / f"monthly-{run_id}.md"
     md_path.write_text(md, encoding="utf-8")
@@ -685,6 +693,15 @@ def main(argv=None):
                         "触发判定——逐轮锚回归工件判连续两轮全绿(人裁执行"
                         "不自动换), 落 model/truth-v2-swap-<ts>.json。全部只"
                         "观测不持门(缺件/哨兵态 rc 恒 0 渲染 N/A, 工件照写)")
+    p.add_argument("--positive-recall", action="store_true",
+                   help="阳性锚召回读数(#350, ADR 0013 v0 纪律): 对 30 条"
+                        "蜜罐真值层正例锚逐条查评估面, 判据 = 至少 1 个"
+                        "非蜜罐源指控(k_all/k_nonhoneypot 双口径), 逐源"
+                        "命中 + Clopper-Pearson 95% 精确界 + rir 重分配闸"
+                        "(复用 truth_v2 的 rir 闸,三闸之二), 落 model/positive-recall-"
+                        "<ts>.json, 月报 readout 腿读最新件嵌「召回(阳性锚)」"
+                        "节;只测量不持门——不进 ANCHORS 判定门/ops 锚镜像"
+                        "/健康轮锚巡检, 月轮 rc 不受它影响")
     p.add_argument("--dsem", action="store_true",
                    help="DS-EM fair fight: market vs declared vs pi-hat T3 (advisory)")
     p.add_argument("--temporal", action="store_true",
@@ -1274,6 +1291,42 @@ def main(argv=None):
                   f"({swap['rounds_seen']} 轮锚回归在案;人裁执行, "
                   f"判定不触发自动动作)")
             print(f"  artifact: {swap.get('artifact')}")
+        return
+    if args.positive_recall:
+        # 阳性锚召回腿(#350): 只测量不持门 —— 无阈值、不进回归族、
+        # 月轮 rc 不受它影响(score 轨;观测腿律, truth-v2-readout 同形)。
+        # 工件恒落 model/positive-recall-<ts>.json(run_readout 读最新
+        # 件嵌月报「召回(阳性锚)」节, 件先于月报落盘同律);清单坏件
+        # 照炸 = 操作失败族(不装假零)。quality-contract 的
+        # recall-positive-anchors 行(subprocess oracle)是本腿的月轮
+        # 唯一载体——LEG_ORDER 里 quality-contract 先于 readout。
+        from .positive_recall import run_positive_recall
+        # report_dir() call-time 解析(truth-v2-readout 同律;REPORT_DIR
+        # 常量 import 期冻结, 测试 monkeypatch env 后常量不跟);DB 装载
+        # 由 main 的无条件 load_db 前置(上方 --json 前置失败也走信封)
+        rd = report_dir()
+        res = run_positive_recall(
+            registry, out_dir=rd,
+            rir_dir=(Path(args.rir_dir) if args.rir_dir else None))
+        if args.json:
+            print(json.dumps(res, ensure_ascii=False, indent=1))
+        else:
+            cp = res["cp95"]
+            rate_s = ("N/A" if res["rate"] is None
+                      else f"{res['rate'] * 100:.1f}%")
+            # n_measured=0(全部锚被 rir 闸过滤)→ clopper_pearson 返回
+            # (None, None),CP95 无读数显形 N/A(渲染面 positive_recall
+            # .py 同态同律,评审必改 1)
+            cp_s = ("N/A" if res["n_measured"] == 0
+                    else f"[{cp['lo']:.4f}, {cp['hi']:.4f}]")
+            print(f"positive-recall: 清单 v{res['anchors']['version']}"
+                  f"({res['anchors']['status']}) 命中 {res['hits']}/"
+                  f"{res['n_measured']}(测;清单 {res['n_total']}), "
+                  f"rate={rate_s} "
+                  f"CP95 {cp_s} "
+                  f"漏报 {len(res['missed'])} "
+                  f"rir过滤 {res['rir']['n_filtered']}(只测量不持门)")
+            print(f"  artifact: {res.get('artifact')}")
         return
     if args.dsem:
         from ipdb._merge import SOURCE_RELIABILITY

@@ -74,12 +74,17 @@ def test_packaged_table_validates_and_covers_five_dimensions():
 
 
 def test_packaged_recall_row_is_coverage_ledger_first_entry():
+    """#350 后:召回行从「无读数」变 subprocess 读数腿(--positive-recall),
+    只测量不持门(verdict=score)不变——覆盖账本首笔补员到位。
+    """
     doc = load_contract(CONTRACT_PATH)
     recall = next(r for r in doc["rows"] if r["dimension"] == "召回")
-    assert recall["oracle"]["kind"] == "none"
-    assert recall["expectation"].startswith("无读数")
-    assert "#350" in recall["expectation"]
-    assert "覆盖账本" in recall["oracle"]["reason"]
+    assert recall["oracle"] == {
+        "kind": "subprocess",
+        "argv": ["-m", "ipdb._eval", "--positive-recall", "--json"]}
+    assert recall["verdict"] == "score"          # 只测量:无 gate 语义
+    assert "只测量不持门" in recall["expectation"]
+    assert "#350" in recall["provenance"]
 
 
 def test_packaged_rows_declare_oracle_faces():
@@ -339,7 +344,9 @@ def test_runner_func_legs(tmp_path, monkeypatch):
     assert by_id["f-missing"]["status"] == "failure"
 
 
-def test_markdown_shows_no_reading_for_real_recall_row():
+def test_markdown_shows_no_reading_for_none_oracle_row():
+    """召回行已接读数(#350);本用例改钉「无读数显形」通用面(oracle=none
+    的一致性行,现行=一致性 c2 行)。"""
     doc = load_contract(CONTRACT_PATH)
     rows = []
     for r in doc["rows"]:
@@ -354,8 +361,8 @@ def test_markdown_shows_no_reading_for_real_recall_row():
         "rows": rows, "failures": [],
         # 汇总走真 _summarize 单源(手拼 dict 会漂:评审 P2-2 加键后曾红)
         "summary": C._summarize(rows)})
-    recall_line = next(ln for ln in md.splitlines() if "| 召回 |" in ln)
-    assert "无读数(待 #350" in recall_line
+    c2_line = next(ln for ln in md.splitlines() if "| 一致性 |" in ln)
+    assert "无读数(" in c2_line and "c2" in c2_line
 
 
 # ── CLI:--quality-contract 分发 ──────────────────────────────────────

@@ -1,0 +1,2936 @@
+{
+ "version": 1,
+ "status": "draft-awaiting-owner-review",
+ "sampled_at": "2026-11-29",
+ "seed": 350,
+ "anchors": [
+  {
+   "ip": "152.32.192.13",
+   "layer": "2-3",
+   "components_seen": [
+    "smallbox"
+   ],
+   "nonhoneypot_sources_at_sampling": [
+    "malicious_ip",
+    "otx"
+   ],
+   "evidence": {
+    "ip": "152.32.192.13",
+    "k_nonhoneypot": 2,
+    "k_all": 2,
+    "stratum": "2-3",
+    "sources_nonhoneypot": [
+     "malicious_ip",
+     "otx"
+    ],
+    "sources_all": [
+     "malicious_ip",
+     "otx"
+    ],
+    "components": {
+     "honyport": null,
+     "smallbox": {
+      "snapshots": [
+       "2026-11-08",
+       "2026-11-15",
+       "2026-11-22"
+      ],
+      "attempts_sum_note": "周快照重叠期重复计入,只作量级读数;逐份见 snapshots",
+      "attempts_sum": 3,
+      "per_snapshot": {
+       "2026-11-08": 1,
+       "2026-11-15": 1,
+       "2026-11-22": 1
+      }
+     }
+    },
+    "both_components": false,
+    "cloud_provider": null
+   }
+  },
+  {
+   "ip": "160.251.232.162",
+   "layer": "2-3",
+   "components_seen": [
+    "honyport",
+    "smallbox"
+   ],
+   "nonhoneypot_sources_at_sampling": [
+    "data_shield",
+    "malicious_ip"
+   ],
+   "evidence": {
+    "ip": "160.251.232.162",
+    "k_nonhoneypot": 2,
+    "k_all": 2,
+    "stratum": "2-3",
+    "sources_nonhoneypot": [
+     "data_shield",
+     "malicious_ip"
+    ],
+    "sources_all": [
+     "data_shield",
+     "malicious_ip"
+    ],
+    "components": {
+     "honyport": {
+      "services": [
+       "beelzebub/ssh"
+      ],
+      "events_total": 72,
+      "first_seen": "2026-11-07T16:06:29Z",
+      "last_seen": "2026-11-07T16:14:40Z",
+      "days": [
+       "2026-11-08",
+       "2026-11-09",
+       "2026-11-10",
+       "2026-11-11",
+       "2026-11-12",
+       "2026-11-13",
+       "2026-11-14",
+       "2026-11-15",
+       "2026-11-16",
+       "2026-11-17",
+       "2026-11-18",
+       "2026-11-19",
+       "2026-11-20",
+       "2026-11-21",
+       "2026-11-22",
+       "2026-11-23",
+       "2026-11-24",
+       "2026-11-25"
+      ]
+     },
+     "smallbox": {
+      "snapshots": [
+       "2026-11-08",
+       "2026-11-15",
+       "2026-11-22"
+      ],
+      "attempts_sum_note": "周快照重叠期重复计入,只作量级读数;逐份见 snapshots",
+      "attempts_sum": 6,
+      "per_snapshot": {
+       "2026-11-08": 2,
+       "2026-11-15": 2,
+       "2026-11-22": 2
+      }
+     }
+    },
+    "both_components": true,
+    "cloud_provider": null
+   }
+  },
+  {
+   "ip": "182.156.18.146",
+   "layer": "2-3",
+   "components_seen": [
+    "honyport",
+    "smallbox"
+   ],
+   "nonhoneypot_sources_at_sampling": [
+    "honeypot_fyi",
+    "malicious_ip"
+   ],
+   "evidence": {
+    "ip": "182.156.18.146",
+    "k_nonhoneypot": 2,
+    "k_all": 2,
+    "stratum": "2-3",
+    "sources_nonhoneypot": [
+     "honeypot_fyi",
+     "malicious_ip"
+    ],
+    "sources_all": [
+     "honeypot_fyi",
+     "malicious_ip"
+    ],
+    "components": {
+     "honyport": {
+      "services": [
+       "beelzebub/smb"
+      ],
+      "events_total": 300,
+      "first_seen": "2026-11-13T22:34:04Z",
+      "last_seen": "2026-11-13T22:34:15Z",
+      "days": [
+       "2026-11-14",
+       "2026-11-15",
+       "2026-11-16",
+       "2026-11-17",
+       "2026-11-18",
+       "2026-11-19",
+       "2026-11-20",
+       "2026-11-21",
+       "2026-11-22",
+       "2026-11-23",
+       "2026-11-24",
+       "2026-11-25"
+      ]
+     },
+     "smallbox": {
+      "snapshots": [
+       "2026-11-15",
+       "2026-11-22"
+      ],
+      "attempts_sum_note": "周快照重叠期重复计入,只作量级读数;逐份见 snapshots",
+      "attempts_sum": 1746,
+      "per_snapshot": {
+       "2026-11-15": 873,
+       "2026-11-22": 873
+      }
+     }
+    },
+    "both_components": true,
+    "cloud_provider": null
+   }
+  },
+  {
+   "ip": "196.219.73.27",
+   "layer": "2-3",
+   "components_seen": [
+    "honyport"
+   ],
+   "nonhoneypot_sources_at_sampling": [
+    "data_shield",
+    "malicious_ip"
+   ],
+   "evidence": {
+    "ip": "196.219.73.27",
+    "k_nonhoneypot": 2,
+    "k_all": 2,
+    "stratum": "2-3",
+    "sources_nonhoneypot": [
+     "data_shield",
+     "malicious_ip"
+    ],
+    "sources_all": [
+     "data_shield",
+     "malicious_ip"
+    ],
+    "components": {
+     "honyport": {
+      "services": [
+       "beelzebub/mssql"
+      ],
+      "events_total": 108,
+      "first_seen": "2026-11-13T12:05:15Z",
+      "last_seen": "2026-11-13T12:11:05Z",
+      "days": [
+       "2026-11-14",
+       "2026-11-15",
+       "2026-11-16",
+       "2026-11-17",
+       "2026-11-18",
+       "2026-11-19",
+       "2026-11-20",
+       "2026-11-21",
+       "2026-11-22",
+       "2026-11-23",
+       "2026-11-24",
+       "2026-11-25"
+      ]
+     },
+     "smallbox": null
+    },
+    "both_components": false,
+    "cloud_provider": null
+   }
+  },
+  {
+   "ip": "45.163.19.98",
+   "layer": "2-3",
+   "components_seen": [
+    "honyport",
+    "smallbox"
+   ],
+   "nonhoneypot_sources_at_sampling": [
+    "malicious_ip",
+    "otx"
+   ],
+   "evidence": {
+    "ip": "45.163.19.98",
+    "k_nonhoneypot": 2,
+    "k_all": 2,
+    "stratum": "2-3",
+    "sources_nonhoneypot": [
+     "malicious_ip",
+     "otx"
+    ],
+    "sources_all": [
+     "malicious_ip",
+     "otx"
+    ],
+    "components": {
+     "honyport": {
+      "services": [
+       "beelzebub/smb"
+      ],
+      "events_total": 296,
+      "first_seen": "2026-11-17T10:44:03Z",
+      "last_seen": "2026-11-17T10:44:13Z",
+      "days": [
+       "2026-11-18",
+       "2026-11-19",
+       "2026-11-20",
+       "2026-11-21",
+       "2026-11-22",
+       "2026-11-23",
+       "2026-11-24",
+       "2026-11-25"
+      ]
+     },
+     "smallbox": {
+      "snapshots": [
+       "2026-11-22"
+      ],
+      "attempts_sum_note": "周快照重叠期重复计入,只作量级读数;逐份见 snapshots",
+      "attempts_sum": 873,
+      "per_snapshot": {
+       "2026-11-22": 873
+      }
+     }
+    },
+    "both_components": true,
+    "cloud_provider": null
+   }
+  },
+  {
+   "ip": "47.108.192.141",
+   "layer": "2-3",
+   "components_seen": [
+    "honyport",
+    "smallbox"
+   ],
+   "nonhoneypot_sources_at_sampling": [
+    "data_shield",
+    "dataplane",
+    "malicious_ip"
+   ],
+   "evidence": {
+    "ip": "47.108.192.141",
+    "k_nonhoneypot": 3,
+    "k_all": 3,
+    "stratum": "2-3",
+    "sources_nonhoneypot": [
+     "data_shield",
+     "dataplane",
+     "malicious_ip"
+    ],
+    "sources_all": [
+     "data_shield",
+     "dataplane",
+     "malicious_ip"
+    ],
+    "components": {
+     "honyport": {
+      "services": [
+       "beelzebub/ssh"
+      ],
+      "events_total": 24,
+      "first_seen": "2026-11-19T07:39:02Z",
+      "last_seen": "2026-11-19T07:39:03Z",
+      "days": [
+       "2026-11-20",
+       "2026-11-21",
+       "2026-11-22",
+       "2026-11-23",
+       "2026-11-24",
+       "2026-11-25"
+      ]
+     },
+     "smallbox": {
+      "snapshots": [
+       "2026-11-22"
+      ],
+      "attempts_sum_note": "周快照重叠期重复计入,只作量级读数;逐份见 snapshots",
+      "attempts_sum": 14,
+      "per_snapshot": {
+       "2026-11-22": 14
+      }
+     }
+    },
+    "both_components": true,
+    "cloud_provider": null
+   }
+  },
+  {
+   "ip": "83.110.148.36",
+   "layer": "2-3",
+   "components_seen": [
+    "smallbox"
+   ],
+   "nonhoneypot_sources_at_sampling": [
+    "data_shield",
+    "malicious_ip"
+   ],
+   "evidence": {
+    "ip": "83.110.148.36",
+    "k_nonhoneypot": 2,
+    "k_all": 3,
+    "stratum": "2-3",
+    "sources_nonhoneypot": [
+     "data_shield",
+     "malicious_ip"
+    ],
+    "sources_all": [
+     "data_shield",
+     "knock_knock",
+     "malicious_ip"
+    ],
+    "components": {
+     "honyport": null,
+     "smallbox": {
+      "snapshots": [
+       "2026-11-01",
+       "2026-11-08",
+       "2026-11-15",
+       "2026-11-22"
+      ],
+      "attempts_sum_note": "周快照重叠期重复计入,只作量级读数;逐份见 snapshots",
+      "attempts_sum": 24,
+      "per_snapshot": {
+       "2026-11-01": 6,
+       "2026-11-08": 6,
+       "2026-11-15": 6,
+       "2026-11-22": 6
+      }
+     }
+    },
+    "both_components": false,
+    "cloud_provider": null
+   }
+  },
+  {
+   "ip": "84.54.75.116",
+   "layer": "2-3",
+   "components_seen": [
+    "honyport",
+    "smallbox"
+   ],
+   "nonhoneypot_sources_at_sampling": [
+    "honeypot_fyi",
+    "malicious_ip"
+   ],
+   "evidence": {
+    "ip": "84.54.75.116",
+    "k_nonhoneypot": 2,
+    "k_all": 2,
+    "stratum": "2-3",
+    "sources_nonhoneypot": [
+     "honeypot_fyi",
+     "malicious_ip"
+    ],
+    "sources_all": [
+     "honeypot_fyi",
+     "malicious_ip"
+    ],
+    "components": {
+     "honyport": {
+      "services": [
+       "beelzebub/ssh"
+      ],
+      "events_total": 316003,
+      "first_seen": "2026-11-05T21:40:29Z",
+      "last_seen": "2026-11-06T03:39:43Z",
+      "days": [
+       "2026-11-06",
+       "2026-11-07",
+       "2026-11-08",
+       "2026-11-09",
+       "2026-11-10",
+       "2026-11-11",
+       "2026-11-12",
+       "2026-11-13",
+       "2026-11-14",
+       "2026-11-15",
+       "2026-11-16",
+       "2026-11-17",
+       "2026-11-18",
+       "2026-11-19",
+       "2026-11-20",
+       "2026-11-21",
+       "2026-11-22",
+       "2026-11-23",
+       "2026-11-24",
+       "2026-11-25"
+      ]
+     },
+     "smallbox": {
+      "snapshots": [
+       "2026-11-08",
+       "2026-11-15",
+       "2026-11-22"
+      ],
+      "attempts_sum_note": "周快照重叠期重复计入,只作量级读数;逐份见 snapshots",
+      "attempts_sum": 13710,
+      "per_snapshot": {
+       "2026-11-08": 4570,
+       "2026-11-15": 4570,
+       "2026-11-22": 4570
+      }
+     }
+    },
+    "both_components": true,
+    "cloud_provider": null
+   }
+  },
+  {
+   "ip": "89.44.241.78",
+   "layer": "2-3",
+   "components_seen": [
+    "smallbox"
+   ],
+   "nonhoneypot_sources_at_sampling": [
+    "data_shield",
+    "malicious_ip",
+    "otx_subscribed"
+   ],
+   "evidence": {
+    "ip": "89.44.241.78",
+    "k_nonhoneypot": 3,
+    "k_all": 4,
+    "stratum": "2-3",
+    "sources_nonhoneypot": [
+     "data_shield",
+     "malicious_ip",
+     "otx_subscribed"
+    ],
+    "sources_all": [
+     "data_shield",
+     "knock_knock",
+     "malicious_ip",
+     "otx_subscribed"
+    ],
+    "components": {
+     "honyport": null,
+     "smallbox": {
+      "snapshots": [
+       "2026-11-01",
+       "2026-11-08",
+       "2026-11-15",
+       "2026-11-22"
+      ],
+      "attempts_sum_note": "周快照重叠期重复计入,只作量级读数;逐份见 snapshots",
+      "attempts_sum": 20,
+      "per_snapshot": {
+       "2026-11-01": 5,
+       "2026-11-08": 5,
+       "2026-11-15": 5,
+       "2026-11-22": 5
+      }
+     }
+    },
+    "both_components": false,
+    "cloud_provider": null
+   }
+  },
+  {
+   "ip": "91.205.220.65",
+   "layer": "2-3",
+   "components_seen": [
+    "honyport"
+   ],
+   "nonhoneypot_sources_at_sampling": [
+    "data_shield",
+    "malicious_ip",
+    "otx_subscribed"
+   ],
+   "evidence": {
+    "ip": "91.205.220.65",
+    "k_nonhoneypot": 3,
+    "k_all": 4,
+    "stratum": "2-3",
+    "sources_nonhoneypot": [
+     "data_shield",
+     "malicious_ip",
+     "otx_subscribed"
+    ],
+    "sources_all": [
+     "data_shield",
+     "knock_knock",
+     "malicious_ip",
+     "otx_subscribed"
+    ],
+    "components": {
+     "honyport": {
+      "services": [
+       "beelzebub/ssh"
+      ],
+      "events_total": 30,
+      "first_seen": "2026-11-15T16:31:13Z",
+      "last_seen": "2026-11-15T16:31:39Z",
+      "days": [
+       "2026-11-16",
+       "2026-11-17",
+       "2026-11-18",
+       "2026-11-19",
+       "2026-11-20",
+       "2026-11-21",
+       "2026-11-22",
+       "2026-11-23",
+       "2026-11-24",
+       "2026-11-25"
+      ]
+     },
+     "smallbox": null
+    },
+    "both_components": false,
+    "cloud_provider": null
+   }
+  },
+  {
+   "ip": "115.191.62.15",
+   "layer": "4-8",
+   "components_seen": [
+    "honyport",
+    "smallbox"
+   ],
+   "nonhoneypot_sources_at_sampling": [
+    "data_shield",
+    "dataplane",
+    "malicious_ip",
+    "otx_subscribed",
+    "ziyadnz"
+   ],
+   "evidence": {
+    "ip": "115.191.62.15",
+    "k_nonhoneypot": 5,
+    "k_all": 5,
+    "stratum": "4-8",
+    "sources_nonhoneypot": [
+     "data_shield",
+     "dataplane",
+     "malicious_ip",
+     "otx_subscribed",
+     "ziyadnz"
+    ],
+    "sources_all": [
+     "data_shield",
+     "dataplane",
+     "malicious_ip",
+     "otx_subscribed",
+     "ziyadnz"
+    ],
+    "components": {
+     "honyport": {
+      "services": [
+       "beelzebub/ssh"
+      ],
+      "events_total": 3600,
+      "first_seen": "2026-11-07T17:39:25Z",
+      "last_seen": "2026-11-07T21:08:55Z",
+      "days": [
+       "2026-11-08",
+       "2026-11-09",
+       "2026-11-10",
+       "2026-11-11",
+       "2026-11-12",
+       "2026-11-13",
+       "2026-11-14",
+       "2026-11-15",
+       "2026-11-16",
+       "2026-11-17",
+       "2026-11-18",
+       "2026-11-19",
+       "2026-11-20",
+       "2026-11-21",
+       "2026-11-22",
+       "2026-11-23",
+       "2026-11-24",
+       "2026-11-25"
+      ]
+     },
+     "smallbox": {
+      "snapshots": [
+       "2026-11-08",
+       "2026-11-15",
+       "2026-11-22"
+      ],
+      "attempts_sum_note": "周快照重叠期重复计入,只作量级读数;逐份见 snapshots",
+      "attempts_sum": 1200,
+      "per_snapshot": {
+       "2026-11-08": 400,
+       "2026-11-15": 400,
+       "2026-11-22": 400
+      }
+     }
+    },
+    "both_components": true,
+    "cloud_provider": null
+   }
+  },
+  {
+   "ip": "115.245.122.146",
+   "layer": "4-8",
+   "components_seen": [
+    "honyport",
+    "smallbox"
+   ],
+   "nonhoneypot_sources_at_sampling": [
+    "data_shield",
+    "firehol",
+    "ipsum",
+    "malicious_ip",
+    "nerd_medconf",
+    "rtbh",
+    "ziyadnz"
+   ],
+   "evidence": {
+    "ip": "115.245.122.146",
+    "k_nonhoneypot": 7,
+    "k_all": 8,
+    "stratum": "4-8",
+    "sources_nonhoneypot": [
+     "data_shield",
+     "firehol",
+     "ipsum",
+     "malicious_ip",
+     "nerd_medconf",
+     "rtbh",
+     "ziyadnz"
+    ],
+    "sources_all": [
+     "data_shield",
+     "firehol",
+     "ipsum",
+     "knock_knock",
+     "malicious_ip",
+     "nerd_medconf",
+     "rtbh",
+     "ziyadnz"
+    ],
+    "components": {
+     "honyport": {
+      "services": [
+       "beelzebub/ssh"
+      ],
+      "events_total": 4,
+      "first_seen": "2026-11-21T17:13:35Z",
+      "last_seen": "2026-11-21T17:13:35Z",
+      "days": [
+       "2026-11-22",
+       "2026-11-23",
+       "2026-11-24",
+       "2026-11-25"
+      ]
+     },
+     "smallbox": {
+      "snapshots": [
+       "2026-11-22"
+      ],
+      "attempts_sum_note": "周快照重叠期重复计入,只作量级读数;逐份见 snapshots",
+      "attempts_sum": 2,
+      "per_snapshot": {
+       "2026-11-22": 2
+      }
+     }
+    },
+    "both_components": true,
+    "cloud_provider": null
+   }
+  },
+  {
+   "ip": "120.141.27.68",
+   "layer": "4-8",
+   "components_seen": [
+    "honyport",
+    "smallbox"
+   ],
+   "nonhoneypot_sources_at_sampling": [
+    "blocklist_de",
+    "data_shield",
+    "firehol",
+    "ipsum",
+    "malicious_ip",
+    "nerd_medconf",
+    "rtbh",
+    "ziyadnz"
+   ],
+   "evidence": {
+    "ip": "120.141.27.68",
+    "k_nonhoneypot": 8,
+    "k_all": 9,
+    "stratum": "4-8",
+    "sources_nonhoneypot": [
+     "blocklist_de",
+     "data_shield",
+     "firehol",
+     "ipsum",
+     "malicious_ip",
+     "nerd_medconf",
+     "rtbh",
+     "ziyadnz"
+    ],
+    "sources_all": [
+     "blocklist_de",
+     "data_shield",
+     "firehol",
+     "ipsum",
+     "knock_knock",
+     "malicious_ip",
+     "nerd_medconf",
+     "rtbh",
+     "ziyadnz"
+    ],
+    "components": {
+     "honyport": {
+      "services": [
+       "beelzebub/ssh"
+      ],
+      "events_total": 3,
+      "first_seen": "2026-11-23T21:41:55Z",
+      "last_seen": "2026-11-25T00:13:22Z",
+      "days": [
+       "2026-11-24",
+       "2026-11-25"
+      ]
+     },
+     "smallbox": {
+      "snapshots": [
+       "2026-11-15",
+       "2026-11-22"
+      ],
+      "attempts_sum_note": "周快照重叠期重复计入,只作量级读数;逐份见 snapshots",
+      "attempts_sum": 4,
+      "per_snapshot": {
+       "2026-11-15": 2,
+       "2026-11-22": 2
+      }
+     }
+    },
+    "both_components": true,
+    "cloud_provider": null
+   }
+  },
+  {
+   "ip": "125.23.203.138",
+   "layer": "4-8",
+   "components_seen": [
+    "honyport",
+    "smallbox"
+   ],
+   "nonhoneypot_sources_at_sampling": [
+    "blocklist_de",
+    "data_shield",
+    "firehol",
+    "ipsum",
+    "malicious_ip",
+    "nerd_medconf",
+    "rtbh",
+    "ziyadnz"
+   ],
+   "evidence": {
+    "ip": "125.23.203.138",
+    "k_nonhoneypot": 8,
+    "k_all": 9,
+    "stratum": "4-8",
+    "sources_nonhoneypot": [
+     "blocklist_de",
+     "data_shield",
+     "firehol",
+     "ipsum",
+     "malicious_ip",
+     "nerd_medconf",
+     "rtbh",
+     "ziyadnz"
+    ],
+    "sources_all": [
+     "blocklist_de",
+     "data_shield",
+     "firehol",
+     "ipsum",
+     "knock_knock",
+     "malicious_ip",
+     "nerd_medconf",
+     "rtbh",
+     "ziyadnz"
+    ],
+    "components": {
+     "honyport": {
+      "services": [
+       "beelzebub/ssh"
+      ],
+      "events_total": 7,
+      "first_seen": "2026-11-18T09:12:08Z",
+      "last_seen": "2026-11-18T09:12:08Z",
+      "days": [
+       "2026-11-19",
+       "2026-11-20",
+       "2026-11-21",
+       "2026-11-22",
+       "2026-11-23",
+       "2026-11-24",
+       "2026-11-25"
+      ]
+     },
+     "smallbox": {
+      "snapshots": [
+       "2026-11-22"
+      ],
+      "attempts_sum_note": "周快照重叠期重复计入,只作量级读数;逐份见 snapshots",
+      "attempts_sum": 4,
+      "per_snapshot": {
+       "2026-11-22": 4
+      }
+     }
+    },
+    "both_components": true,
+    "cloud_provider": null
+   }
+  },
+  {
+   "ip": "160.154.84.192",
+   "layer": "4-8",
+   "components_seen": [
+    "honyport",
+    "smallbox"
+   ],
+   "nonhoneypot_sources_at_sampling": [
+    "data_shield",
+    "dataplane",
+    "malicious_ip",
+    "nerd_medconf",
+    "rtbh",
+    "ziyadnz"
+   ],
+   "evidence": {
+    "ip": "160.154.84.192",
+    "k_nonhoneypot": 6,
+    "k_all": 7,
+    "stratum": "4-8",
+    "sources_nonhoneypot": [
+     "data_shield",
+     "dataplane",
+     "malicious_ip",
+     "nerd_medconf",
+     "rtbh",
+     "ziyadnz"
+    ],
+    "sources_all": [
+     "data_shield",
+     "dataplane",
+     "knock_knock",
+     "malicious_ip",
+     "nerd_medconf",
+     "rtbh",
+     "ziyadnz"
+    ],
+    "components": {
+     "honyport": {
+      "services": [
+       "beelzebub/ssh"
+      ],
+      "events_total": 8,
+      "first_seen": "2026-11-21T10:37:44Z",
+      "last_seen": "2026-11-21T19:00:11Z",
+      "days": [
+       "2026-11-22",
+       "2026-11-23",
+       "2026-11-24",
+       "2026-11-25"
+      ]
+     },
+     "smallbox": {
+      "snapshots": [
+       "2026-11-15",
+       "2026-11-22"
+      ],
+      "attempts_sum_note": "周快照重叠期重复计入,只作量级读数;逐份见 snapshots",
+      "attempts_sum": 4,
+      "per_snapshot": {
+       "2026-11-15": 2,
+       "2026-11-22": 2
+      }
+     }
+    },
+    "both_components": true,
+    "cloud_provider": null
+   }
+  },
+  {
+   "ip": "180.163.65.14",
+   "layer": "4-8",
+   "components_seen": [
+    "honyport",
+    "smallbox"
+   ],
+   "nonhoneypot_sources_at_sampling": [
+    "data_shield",
+    "dataplane",
+    "firehol",
+    "ipsum",
+    "malicious_ip",
+    "otx_subscribed",
+    "rtbh",
+    "ziyadnz"
+   ],
+   "evidence": {
+    "ip": "180.163.65.14",
+    "k_nonhoneypot": 8,
+    "k_all": 8,
+    "stratum": "4-8",
+    "sources_nonhoneypot": [
+     "data_shield",
+     "dataplane",
+     "firehol",
+     "ipsum",
+     "malicious_ip",
+     "otx_subscribed",
+     "rtbh",
+     "ziyadnz"
+    ],
+    "sources_all": [
+     "data_shield",
+     "dataplane",
+     "firehol",
+     "ipsum",
+     "malicious_ip",
+     "otx_subscribed",
+     "rtbh",
+     "ziyadnz"
+    ],
+    "components": {
+     "honyport": {
+      "services": [
+       "beelzebub/ssh"
+      ],
+      "events_total": 459,
+      "first_seen": "2026-11-08T13:47:22Z",
+      "last_seen": "2026-11-08T13:49:25Z",
+      "days": [
+       "2026-11-09",
+       "2026-11-10",
+       "2026-11-11",
+       "2026-11-12",
+       "2026-11-13",
+       "2026-11-14",
+       "2026-11-15",
+       "2026-11-16",
+       "2026-11-17",
+       "2026-11-18",
+       "2026-11-19",
+       "2026-11-20",
+       "2026-11-21",
+       "2026-11-22",
+       "2026-11-23",
+       "2026-11-24",
+       "2026-11-25"
+      ]
+     },
+     "smallbox": {
+      "snapshots": [
+       "2026-11-22"
+      ],
+      "attempts_sum_note": "周快照重叠期重复计入,只作量级读数;逐份见 snapshots",
+      "attempts_sum": 185,
+      "per_snapshot": {
+       "2026-11-22": 185
+      }
+     }
+    },
+    "both_components": true,
+    "cloud_provider": null
+   }
+  },
+  {
+   "ip": "195.161.21.219",
+   "layer": "4-8",
+   "components_seen": [
+    "honyport",
+    "smallbox"
+   ],
+   "nonhoneypot_sources_at_sampling": [
+    "data_shield",
+    "dataplane",
+    "honeypot_fyi",
+    "malicious_ip",
+    "ziyadnz"
+   ],
+   "evidence": {
+    "ip": "195.161.21.219",
+    "k_nonhoneypot": 5,
+    "k_all": 5,
+    "stratum": "4-8",
+    "sources_nonhoneypot": [
+     "data_shield",
+     "dataplane",
+     "honeypot_fyi",
+     "malicious_ip",
+     "ziyadnz"
+    ],
+    "sources_all": [
+     "data_shield",
+     "dataplane",
+     "honeypot_fyi",
+     "malicious_ip",
+     "ziyadnz"
+    ],
+    "components": {
+     "honyport": {
+      "services": [
+       "beelzebub/ssh"
+      ],
+      "events_total": 76,
+      "first_seen": "2026-11-07T01:07:48Z",
+      "last_seen": "2026-11-07T01:07:48Z",
+      "days": [
+       "2026-11-07",
+       "2026-11-08",
+       "2026-11-09",
+       "2026-11-10",
+       "2026-11-11",
+       "2026-11-12",
+       "2026-11-13",
+       "2026-11-14",
+       "2026-11-15",
+       "2026-11-16",
+       "2026-11-17",
+       "2026-11-18",
+       "2026-11-19",
+       "2026-11-20",
+       "2026-11-21",
+       "2026-11-22",
+       "2026-11-23",
+       "2026-11-24",
+       "2026-11-25"
+      ]
+     },
+     "smallbox": {
+      "snapshots": [
+       "2026-11-08",
+       "2026-11-15",
+       "2026-11-22"
+      ],
+      "attempts_sum_note": "周快照重叠期重复计入,只作量级读数;逐份见 snapshots",
+      "attempts_sum": 42,
+      "per_snapshot": {
+       "2026-11-08": 14,
+       "2026-11-15": 14,
+       "2026-11-22": 14
+      }
+     }
+    },
+    "both_components": true,
+    "cloud_provider": null
+   }
+  },
+  {
+   "ip": "60.168.129.10",
+   "layer": "4-8",
+   "components_seen": [
+    "honyport",
+    "smallbox"
+   ],
+   "nonhoneypot_sources_at_sampling": [
+    "blocklist_de",
+    "data_shield",
+    "ipsum",
+    "malicious_ip",
+    "nerd_medconf",
+    "rtbh",
+    "ziyadnz"
+   ],
+   "evidence": {
+    "ip": "60.168.129.10",
+    "k_nonhoneypot": 7,
+    "k_all": 8,
+    "stratum": "4-8",
+    "sources_nonhoneypot": [
+     "blocklist_de",
+     "data_shield",
+     "ipsum",
+     "malicious_ip",
+     "nerd_medconf",
+     "rtbh",
+     "ziyadnz"
+    ],
+    "sources_all": [
+     "blocklist_de",
+     "data_shield",
+     "echelon",
+     "ipsum",
+     "malicious_ip",
+     "nerd_medconf",
+     "rtbh",
+     "ziyadnz"
+    ],
+    "components": {
+     "honyport": {
+      "services": [
+       "beelzebub/ssh"
+      ],
+      "events_total": 16,
+      "first_seen": "2026-11-17T10:32:32Z",
+      "last_seen": "2026-11-17T10:32:42Z",
+      "days": [
+       "2026-11-18",
+       "2026-11-19",
+       "2026-11-20",
+       "2026-11-21",
+       "2026-11-22",
+       "2026-11-23",
+       "2026-11-24",
+       "2026-11-25"
+      ]
+     },
+     "smallbox": {
+      "snapshots": [
+       "2026-11-22"
+      ],
+      "attempts_sum_note": "周快照重叠期重复计入,只作量级读数;逐份见 snapshots",
+      "attempts_sum": 2,
+      "per_snapshot": {
+       "2026-11-22": 2
+      }
+     }
+    },
+    "both_components": true,
+    "cloud_provider": null
+   }
+  },
+  {
+   "ip": "62.201.212.54",
+   "layer": "4-8",
+   "components_seen": [
+    "honyport",
+    "smallbox"
+   ],
+   "nonhoneypot_sources_at_sampling": [
+    "blocklist_de",
+    "data_shield",
+    "firehol",
+    "ipsum",
+    "malicious_ip",
+    "nerd_medconf",
+    "rtbh",
+    "ziyadnz"
+   ],
+   "evidence": {
+    "ip": "62.201.212.54",
+    "k_nonhoneypot": 8,
+    "k_all": 9,
+    "stratum": "4-8",
+    "sources_nonhoneypot": [
+     "blocklist_de",
+     "data_shield",
+     "firehol",
+     "ipsum",
+     "malicious_ip",
+     "nerd_medconf",
+     "rtbh",
+     "ziyadnz"
+    ],
+    "sources_all": [
+     "blocklist_de",
+     "data_shield",
+     "firehol",
+     "ipsum",
+     "knock_knock",
+     "malicious_ip",
+     "nerd_medconf",
+     "rtbh",
+     "ziyadnz"
+    ],
+    "components": {
+     "honyport": {
+      "services": [
+       "beelzebub/ssh"
+      ],
+      "events_total": 13,
+      "first_seen": "2026-11-19T01:48:54Z",
+      "last_seen": "2026-11-19T23:18:28Z",
+      "days": [
+       "2026-11-19",
+       "2026-11-20",
+       "2026-11-21",
+       "2026-11-22",
+       "2026-11-23",
+       "2026-11-24",
+       "2026-11-25"
+      ]
+     },
+     "smallbox": {
+      "snapshots": [
+       "2026-11-22"
+      ],
+      "attempts_sum_note": "周快照重叠期重复计入,只作量级读数;逐份见 snapshots",
+      "attempts_sum": 4,
+      "per_snapshot": {
+       "2026-11-22": 4
+      }
+     }
+    },
+    "both_components": true,
+    "cloud_provider": null
+   }
+  },
+  {
+   "ip": "63.40.189.154",
+   "layer": "4-8",
+   "components_seen": [
+    "honyport",
+    "smallbox"
+   ],
+   "nonhoneypot_sources_at_sampling": [
+    "data_shield",
+    "malicious_ip",
+    "nerd_medconf",
+    "rtbh",
+    "ziyadnz"
+   ],
+   "evidence": {
+    "ip": "63.40.189.154",
+    "k_nonhoneypot": 5,
+    "k_all": 7,
+    "stratum": "4-8",
+    "sources_nonhoneypot": [
+     "data_shield",
+     "malicious_ip",
+     "nerd_medconf",
+     "rtbh",
+     "ziyadnz"
+    ],
+    "sources_all": [
+     "data_shield",
+     "echelon",
+     "knock_knock",
+     "malicious_ip",
+     "nerd_medconf",
+     "rtbh",
+     "ziyadnz"
+    ],
+    "components": {
+     "honyport": {
+      "services": [
+       "beelzebub/ssh"
+      ],
+      "events_total": 10,
+      "first_seen": "2026-11-20T02:21:09Z",
+      "last_seen": "2026-11-20T23:36:25Z",
+      "days": [
+       "2026-11-21",
+       "2026-11-22",
+       "2026-11-23",
+       "2026-11-24",
+       "2026-11-25"
+      ]
+     },
+     "smallbox": {
+      "snapshots": [
+       "2026-11-15",
+       "2026-11-22"
+      ],
+      "attempts_sum_note": "周快照重叠期重复计入,只作量级读数;逐份见 snapshots",
+      "attempts_sum": 6,
+      "per_snapshot": {
+       "2026-11-15": 3,
+       "2026-11-22": 3
+      }
+     }
+    },
+    "both_components": true,
+    "cloud_provider": null
+   }
+  },
+  {
+   "ip": "122.179.163.27",
+   "layer": "9+",
+   "components_seen": [
+    "honyport",
+    "smallbox"
+   ],
+   "nonhoneypot_sources_at_sampling": [
+    "blocklist_de",
+    "data_shield",
+    "dataplane",
+    "firehol",
+    "ipsum",
+    "malicious_ip",
+    "nerd_medconf",
+    "rtbh",
+    "sw_threats",
+    "ziyadnz"
+   ],
+   "evidence": {
+    "ip": "122.179.163.27",
+    "k_nonhoneypot": 10,
+    "k_all": 11,
+    "stratum": "9+",
+    "sources_nonhoneypot": [
+     "blocklist_de",
+     "data_shield",
+     "dataplane",
+     "firehol",
+     "ipsum",
+     "malicious_ip",
+     "nerd_medconf",
+     "rtbh",
+     "sw_threats",
+     "ziyadnz"
+    ],
+    "sources_all": [
+     "blocklist_de",
+     "data_shield",
+     "dataplane",
+     "firehol",
+     "ipsum",
+     "knock_knock",
+     "malicious_ip",
+     "nerd_medconf",
+     "rtbh",
+     "sw_threats",
+     "ziyadnz"
+    ],
+    "components": {
+     "honyport": {
+      "services": [
+       "beelzebub/ssh"
+      ],
+      "events_total": 3,
+      "first_seen": "2026-11-23T09:51:46Z",
+      "last_seen": "2026-11-24T14:28:01Z",
+      "days": [
+       "2026-11-24",
+       "2026-11-25"
+      ]
+     },
+     "smallbox": {
+      "snapshots": [
+       "2026-11-15",
+       "2026-11-22"
+      ],
+      "attempts_sum_note": "周快照重叠期重复计入,只作量级读数;逐份见 snapshots",
+      "attempts_sum": 6,
+      "per_snapshot": {
+       "2026-11-15": 3,
+       "2026-11-22": 3
+      }
+     }
+    },
+    "both_components": true,
+    "cloud_provider": null
+   }
+  },
+  {
+   "ip": "187.6.56.226",
+   "layer": "9+",
+   "components_seen": [
+    "honyport",
+    "smallbox"
+   ],
+   "nonhoneypot_sources_at_sampling": [
+    "blocklist_de",
+    "data_shield",
+    "dataplane",
+    "firehol",
+    "ipsum",
+    "malicious_ip",
+    "nerd_medconf",
+    "rtbh",
+    "sw_threats",
+    "turris_greylist",
+    "ziyadnz"
+   ],
+   "evidence": {
+    "ip": "187.6.56.226",
+    "k_nonhoneypot": 11,
+    "k_all": 12,
+    "stratum": "9+",
+    "sources_nonhoneypot": [
+     "blocklist_de",
+     "data_shield",
+     "dataplane",
+     "firehol",
+     "ipsum",
+     "malicious_ip",
+     "nerd_medconf",
+     "rtbh",
+     "sw_threats",
+     "turris_greylist",
+     "ziyadnz"
+    ],
+    "sources_all": [
+     "blocklist_de",
+     "data_shield",
+     "dataplane",
+     "firehol",
+     "ipsum",
+     "knock_knock",
+     "malicious_ip",
+     "nerd_medconf",
+     "rtbh",
+     "sw_threats",
+     "turris_greylist",
+     "ziyadnz"
+    ],
+    "components": {
+     "honyport": {
+      "services": [
+       "beelzebub/ssh"
+      ],
+      "events_total": 5,
+      "first_seen": "2026-11-20T21:17:38Z",
+      "last_seen": "2026-11-20T21:17:38Z",
+      "days": [
+       "2026-11-21",
+       "2026-11-22",
+       "2026-11-23",
+       "2026-11-24",
+       "2026-11-25"
+      ]
+     },
+     "smallbox": {
+      "snapshots": [
+       "2026-11-22"
+      ],
+      "attempts_sum_note": "周快照重叠期重复计入,只作量级读数;逐份见 snapshots",
+      "attempts_sum": 1,
+      "per_snapshot": {
+       "2026-11-22": 1
+      }
+     }
+    },
+    "both_components": true,
+    "cloud_provider": null
+   }
+  },
+  {
+   "ip": "191.241.142.217",
+   "layer": "9+",
+   "components_seen": [
+    "honyport",
+    "smallbox"
+   ],
+   "nonhoneypot_sources_at_sampling": [
+    "blocklist_de",
+    "data_shield",
+    "dataplane",
+    "firehol",
+    "ipsum",
+    "malicious_ip",
+    "nerd_medconf",
+    "rtbh",
+    "sw_threats",
+    "turris_greylist",
+    "ziyadnz"
+   ],
+   "evidence": {
+    "ip": "191.241.142.217",
+    "k_nonhoneypot": 11,
+    "k_all": 13,
+    "stratum": "9+",
+    "sources_nonhoneypot": [
+     "blocklist_de",
+     "data_shield",
+     "dataplane",
+     "firehol",
+     "ipsum",
+     "malicious_ip",
+     "nerd_medconf",
+     "rtbh",
+     "sw_threats",
+     "turris_greylist",
+     "ziyadnz"
+    ],
+    "sources_all": [
+     "blocklist_de",
+     "data_shield",
+     "dataplane",
+     "echelon",
+     "firehol",
+     "ipsum",
+     "knock_knock",
+     "malicious_ip",
+     "nerd_medconf",
+     "rtbh",
+     "sw_threats",
+     "turris_greylist",
+     "ziyadnz"
+    ],
+    "components": {
+     "honyport": {
+      "services": [
+       "beelzebub/ssh"
+      ],
+      "events_total": 14,
+      "first_seen": "2026-11-19T22:13:39Z",
+      "last_seen": "2026-11-23T23:20:31Z",
+      "days": [
+       "2026-11-20",
+       "2026-11-21",
+       "2026-11-22",
+       "2026-11-23",
+       "2026-11-24",
+       "2026-11-25"
+      ]
+     },
+     "smallbox": {
+      "snapshots": [
+       "2026-11-15",
+       "2026-11-22"
+      ],
+      "attempts_sum_note": "周快照重叠期重复计入,只作量级读数;逐份见 snapshots",
+      "attempts_sum": 4,
+      "per_snapshot": {
+       "2026-11-15": 2,
+       "2026-11-22": 2
+      }
+     }
+    },
+    "both_components": true,
+    "cloud_provider": null
+   }
+  },
+  {
+   "ip": "2.184.237.250",
+   "layer": "9+",
+   "components_seen": [
+    "honyport",
+    "smallbox"
+   ],
+   "nonhoneypot_sources_at_sampling": [
+    "blocklist_de",
+    "data_shield",
+    "firehol",
+    "ipsum",
+    "malicious_ip",
+    "nerd_medconf",
+    "rtbh",
+    "turris_greylist",
+    "ziyadnz"
+   ],
+   "evidence": {
+    "ip": "2.184.237.250",
+    "k_nonhoneypot": 9,
+    "k_all": 10,
+    "stratum": "9+",
+    "sources_nonhoneypot": [
+     "blocklist_de",
+     "data_shield",
+     "firehol",
+     "ipsum",
+     "malicious_ip",
+     "nerd_medconf",
+     "rtbh",
+     "turris_greylist",
+     "ziyadnz"
+    ],
+    "sources_all": [
+     "blocklist_de",
+     "data_shield",
+     "firehol",
+     "ipsum",
+     "knock_knock",
+     "malicious_ip",
+     "nerd_medconf",
+     "rtbh",
+     "turris_greylist",
+     "ziyadnz"
+    ],
+    "components": {
+     "honyport": {
+      "services": [
+       "beelzebub/ssh"
+      ],
+      "events_total": 2,
+      "first_seen": "2026-11-23T12:38:33Z",
+      "last_seen": "2026-11-23T12:38:33Z",
+      "days": [
+       "2026-11-24",
+       "2026-11-25"
+      ]
+     },
+     "smallbox": {
+      "snapshots": [
+       "2026-11-15",
+       "2026-11-22"
+      ],
+      "attempts_sum_note": "周快照重叠期重复计入,只作量级读数;逐份见 snapshots",
+      "attempts_sum": 4,
+      "per_snapshot": {
+       "2026-11-15": 2,
+       "2026-11-22": 2
+      }
+     }
+    },
+    "both_components": true,
+    "cloud_provider": null
+   }
+  },
+  {
+   "ip": "58.57.154.146",
+   "layer": "9+",
+   "components_seen": [
+    "honyport",
+    "smallbox"
+   ],
+   "nonhoneypot_sources_at_sampling": [
+    "abuseipdb",
+    "blocklist_de",
+    "data_shield",
+    "dataplane",
+    "firehol",
+    "ipsum",
+    "malicious_ip",
+    "nerd_medconf",
+    "rtbh",
+    "sw_threats",
+    "ziyadnz"
+   ],
+   "evidence": {
+    "ip": "58.57.154.146",
+    "k_nonhoneypot": 11,
+    "k_all": 12,
+    "stratum": "9+",
+    "sources_nonhoneypot": [
+     "abuseipdb",
+     "blocklist_de",
+     "data_shield",
+     "dataplane",
+     "firehol",
+     "ipsum",
+     "malicious_ip",
+     "nerd_medconf",
+     "rtbh",
+     "sw_threats",
+     "ziyadnz"
+    ],
+    "sources_all": [
+     "abuseipdb",
+     "blocklist_de",
+     "data_shield",
+     "dataplane",
+     "firehol",
+     "ipsum",
+     "knock_knock",
+     "malicious_ip",
+     "nerd_medconf",
+     "rtbh",
+     "sw_threats",
+     "ziyadnz"
+    ],
+    "components": {
+     "honyport": {
+      "services": [
+       "beelzebub/ssh"
+      ],
+      "events_total": 6,
+      "first_seen": "2026-11-19T16:53:13Z",
+      "last_seen": "2026-11-19T16:53:13Z",
+      "days": [
+       "2026-11-20",
+       "2026-11-21",
+       "2026-11-22",
+       "2026-11-23",
+       "2026-11-24",
+       "2026-11-25"
+      ]
+     },
+     "smallbox": {
+      "snapshots": [
+       "2026-11-15",
+       "2026-11-22"
+      ],
+      "attempts_sum_note": "周快照重叠期重复计入,只作量级读数;逐份见 snapshots",
+      "attempts_sum": 6,
+      "per_snapshot": {
+       "2026-11-15": 2,
+       "2026-11-22": 4
+      }
+     }
+    },
+    "both_components": true,
+    "cloud_provider": null
+   }
+  },
+  {
+   "ip": "64.53.7.231",
+   "layer": "9+",
+   "components_seen": [
+    "honyport",
+    "smallbox"
+   ],
+   "nonhoneypot_sources_at_sampling": [
+    "abuseipdb",
+    "blocklist_de",
+    "data_shield",
+    "dataplane",
+    "firehol",
+    "ipsum",
+    "malicious_ip",
+    "nerd_medconf",
+    "rtbh",
+    "sw_threats",
+    "turris_greylist",
+    "ziyadnz"
+   ],
+   "evidence": {
+    "ip": "64.53.7.231",
+    "k_nonhoneypot": 12,
+    "k_all": 13,
+    "stratum": "9+",
+    "sources_nonhoneypot": [
+     "abuseipdb",
+     "blocklist_de",
+     "data_shield",
+     "dataplane",
+     "firehol",
+     "ipsum",
+     "malicious_ip",
+     "nerd_medconf",
+     "rtbh",
+     "sw_threats",
+     "turris_greylist",
+     "ziyadnz"
+    ],
+    "sources_all": [
+     "abuseipdb",
+     "blocklist_de",
+     "data_shield",
+     "dataplane",
+     "firehol",
+     "ipsum",
+     "knock_knock",
+     "malicious_ip",
+     "nerd_medconf",
+     "rtbh",
+     "sw_threats",
+     "turris_greylist",
+     "ziyadnz"
+    ],
+    "components": {
+     "honyport": {
+      "services": [
+       "beelzebub/ssh"
+      ],
+      "events_total": 6,
+      "first_seen": "2026-11-21T18:53:48Z",
+      "last_seen": "2026-11-23T07:42:29Z",
+      "days": [
+       "2026-11-22",
+       "2026-11-23",
+       "2026-11-24",
+       "2026-11-25"
+      ]
+     },
+     "smallbox": {
+      "snapshots": [
+       "2026-11-22"
+      ],
+      "attempts_sum_note": "周快照重叠期重复计入,只作量级读数;逐份见 snapshots",
+      "attempts_sum": 2,
+      "per_snapshot": {
+       "2026-11-22": 2
+      }
+     }
+    },
+    "both_components": true,
+    "cloud_provider": null
+   }
+  },
+  {
+   "ip": "73.183.115.109",
+   "layer": "9+",
+   "components_seen": [
+    "honyport",
+    "smallbox"
+   ],
+   "nonhoneypot_sources_at_sampling": [
+    "blocklist_de",
+    "blocklist_netua",
+    "data_shield",
+    "dataplane",
+    "firehol",
+    "ipsum",
+    "malicious_ip",
+    "nerd_medconf",
+    "rtbh",
+    "sw_threats",
+    "turris_greylist",
+    "ziyadnz"
+   ],
+   "evidence": {
+    "ip": "73.183.115.109",
+    "k_nonhoneypot": 12,
+    "k_all": 14,
+    "stratum": "9+",
+    "sources_nonhoneypot": [
+     "blocklist_de",
+     "blocklist_netua",
+     "data_shield",
+     "dataplane",
+     "firehol",
+     "ipsum",
+     "malicious_ip",
+     "nerd_medconf",
+     "rtbh",
+     "sw_threats",
+     "turris_greylist",
+     "ziyadnz"
+    ],
+    "sources_all": [
+     "blocklist_de",
+     "blocklist_netua",
+     "data_shield",
+     "dataplane",
+     "echelon",
+     "firehol",
+     "ipsum",
+     "knock_knock",
+     "malicious_ip",
+     "nerd_medconf",
+     "rtbh",
+     "sw_threats",
+     "turris_greylist",
+     "ziyadnz"
+    ],
+    "components": {
+     "honyport": {
+      "services": [
+       "beelzebub/ssh"
+      ],
+      "events_total": 12,
+      "first_seen": "2026-11-19T08:24:30Z",
+      "last_seen": "2026-11-19T18:07:26Z",
+      "days": [
+       "2026-11-20",
+       "2026-11-21",
+       "2026-11-22",
+       "2026-11-23",
+       "2026-11-24",
+       "2026-11-25"
+      ]
+     },
+     "smallbox": {
+      "snapshots": [
+       "2026-11-15",
+       "2026-11-22"
+      ],
+      "attempts_sum_note": "周快照重叠期重复计入,只作量级读数;逐份见 snapshots",
+      "attempts_sum": 4,
+      "per_snapshot": {
+       "2026-11-15": 2,
+       "2026-11-22": 2
+      }
+     }
+    },
+    "both_components": true,
+    "cloud_provider": null
+   }
+  },
+  {
+   "ip": "80.65.90.155",
+   "layer": "9+",
+   "components_seen": [
+    "honyport",
+    "smallbox"
+   ],
+   "nonhoneypot_sources_at_sampling": [
+    "blocklist_de",
+    "data_shield",
+    "dataplane",
+    "firehol",
+    "ipsum",
+    "malicious_ip",
+    "nerd_medconf",
+    "rtbh",
+    "ziyadnz"
+   ],
+   "evidence": {
+    "ip": "80.65.90.155",
+    "k_nonhoneypot": 9,
+    "k_all": 10,
+    "stratum": "9+",
+    "sources_nonhoneypot": [
+     "blocklist_de",
+     "data_shield",
+     "dataplane",
+     "firehol",
+     "ipsum",
+     "malicious_ip",
+     "nerd_medconf",
+     "rtbh",
+     "ziyadnz"
+    ],
+    "sources_all": [
+     "blocklist_de",
+     "data_shield",
+     "dataplane",
+     "firehol",
+     "ipsum",
+     "knock_knock",
+     "malicious_ip",
+     "nerd_medconf",
+     "rtbh",
+     "ziyadnz"
+    ],
+    "components": {
+     "honyport": {
+      "services": [
+       "beelzebub/ssh"
+      ],
+      "events_total": 3,
+      "first_seen": "2026-11-22T16:35:24Z",
+      "last_seen": "2026-11-22T16:35:24Z",
+      "days": [
+       "2026-11-23",
+       "2026-11-24",
+       "2026-11-25"
+      ]
+     },
+     "smallbox": {
+      "snapshots": [
+       "2026-11-15",
+       "2026-11-22"
+      ],
+      "attempts_sum_note": "周快照重叠期重复计入,只作量级读数;逐份见 snapshots",
+      "attempts_sum": 4,
+      "per_snapshot": {
+       "2026-11-15": 2,
+       "2026-11-22": 2
+      }
+     }
+    },
+    "both_components": true,
+    "cloud_provider": null
+   }
+  },
+  {
+   "ip": "80.94.95.116",
+   "layer": "9+",
+   "components_seen": [
+    "honyport",
+    "smallbox"
+   ],
+   "nonhoneypot_sources_at_sampling": [
+    "blocklist_de",
+    "blocklist_netua",
+    "cps_collected_iocs",
+    "data_shield",
+    "dataplane",
+    "emerging_threats",
+    "firehol",
+    "honeypot_fyi",
+    "ipsum",
+    "malicious_ip",
+    "nerd_medconf",
+    "otx_subscribed",
+    "reportedip",
+    "rtbh",
+    "siberkapan",
+    "spamhaus",
+    "sw_threats",
+    "ustc_blackip",
+    "ziyadnz"
+   ],
+   "evidence": {
+    "ip": "80.94.95.116",
+    "k_nonhoneypot": 19,
+    "k_all": 21,
+    "stratum": "9+",
+    "sources_nonhoneypot": [
+     "blocklist_de",
+     "blocklist_netua",
+     "cps_collected_iocs",
+     "data_shield",
+     "dataplane",
+     "emerging_threats",
+     "firehol",
+     "honeypot_fyi",
+     "ipsum",
+     "malicious_ip",
+     "nerd_medconf",
+     "otx_subscribed",
+     "reportedip",
+     "rtbh",
+     "siberkapan",
+     "spamhaus",
+     "sw_threats",
+     "ustc_blackip",
+     "ziyadnz"
+    ],
+    "sources_all": [
+     "blocklist_de",
+     "blocklist_netua",
+     "cps_collected_iocs",
+     "data_shield",
+     "dataplane",
+     "echelon",
+     "emerging_threats",
+     "firehol",
+     "honeypot_fyi",
+     "ipsum",
+     "knock_knock",
+     "malicious_ip",
+     "nerd_medconf",
+     "otx_subscribed",
+     "reportedip",
+     "rtbh",
+     "siberkapan",
+     "spamhaus",
+     "sw_threats",
+     "ustc_blackip",
+     "ziyadnz"
+    ],
+    "components": {
+     "honyport": {
+      "services": [
+       "beelzebub/ssh"
+      ],
+      "events_total": 165,
+      "first_seen": "2026-11-04T15:53:17Z",
+      "last_seen": "2026-11-19T23:31:37Z",
+      "days": [
+       "2026-11-05",
+       "2026-11-06",
+       "2026-11-07",
+       "2026-11-08",
+       "2026-11-09",
+       "2026-11-10",
+       "2026-11-11",
+       "2026-11-12",
+       "2026-11-13",
+       "2026-11-14",
+       "2026-11-15",
+       "2026-11-16",
+       "2026-11-17",
+       "2026-11-18",
+       "2026-11-19",
+       "2026-11-20",
+       "2026-11-21",
+       "2026-11-22",
+       "2026-11-23",
+       "2026-11-24",
+       "2026-11-25"
+      ]
+     },
+     "smallbox": {
+      "snapshots": [
+       "2026-11-01",
+       "2026-11-08",
+       "2026-11-15",
+       "2026-11-22"
+      ],
+      "attempts_sum_note": "周快照重叠期重复计入,只作量级读数;逐份见 snapshots",
+      "attempts_sum": 351,
+      "per_snapshot": {
+       "2026-11-01": 57,
+       "2026-11-08": 102,
+       "2026-11-15": 115,
+       "2026-11-22": 77
+      }
+     }
+    },
+    "both_components": true,
+    "cloud_provider": null
+   }
+  },
+  {
+   "ip": "98.168.101.144",
+   "layer": "9+",
+   "components_seen": [
+    "honyport",
+    "smallbox"
+   ],
+   "nonhoneypot_sources_at_sampling": [
+    "abuseipdb",
+    "blocklist_de",
+    "data_shield",
+    "dataplane",
+    "firehol",
+    "ipsum",
+    "malicious_ip",
+    "nerd_medconf",
+    "rtbh",
+    "ziyadnz"
+   ],
+   "evidence": {
+    "ip": "98.168.101.144",
+    "k_nonhoneypot": 10,
+    "k_all": 11,
+    "stratum": "9+",
+    "sources_nonhoneypot": [
+     "abuseipdb",
+     "blocklist_de",
+     "data_shield",
+     "dataplane",
+     "firehol",
+     "ipsum",
+     "malicious_ip",
+     "nerd_medconf",
+     "rtbh",
+     "ziyadnz"
+    ],
+    "sources_all": [
+     "abuseipdb",
+     "blocklist_de",
+     "data_shield",
+     "dataplane",
+     "firehol",
+     "ipsum",
+     "knock_knock",
+     "malicious_ip",
+     "nerd_medconf",
+     "rtbh",
+     "ziyadnz"
+    ],
+    "components": {
+     "honyport": {
+      "services": [
+       "beelzebub/ssh"
+      ],
+      "events_total": 10,
+      "first_seen": "2026-11-19T01:34:43Z",
+      "last_seen": "2026-11-22T05:48:34Z",
+      "days": [
+       "2026-11-19",
+       "2026-11-20",
+       "2026-11-21",
+       "2026-11-22",
+       "2026-11-23",
+       "2026-11-24",
+       "2026-11-25"
+      ]
+     },
+     "smallbox": {
+      "snapshots": [
+       "2026-11-22"
+      ],
+      "attempts_sum_note": "周快照重叠期重复计入,只作量级读数;逐份见 snapshots",
+      "attempts_sum": 2,
+      "per_snapshot": {
+       "2026-11-22": 2
+      }
+     }
+    },
+    "both_components": true,
+    "cloud_provider": null
+   }
+  }
+ ],
+ "alternates": [
+  {
+   "ip": "125.84.250.148",
+   "layer": "2-3",
+   "components_seen": [
+    "honyport"
+   ],
+   "nonhoneypot_sources_at_sampling": [
+    "blocklist_netua",
+    "malicious_ip"
+   ],
+   "evidence": {
+    "ip": "125.84.250.148",
+    "k_nonhoneypot": 2,
+    "k_all": 2,
+    "stratum": "2-3",
+    "sources_nonhoneypot": [
+     "blocklist_netua",
+     "malicious_ip"
+    ],
+    "sources_all": [
+     "blocklist_netua",
+     "malicious_ip"
+    ],
+    "components": {
+     "honyport": {
+      "services": [
+       "beelzebub/redis"
+      ],
+      "events_total": 34,
+      "first_seen": "2026-11-08T03:02:00Z",
+      "last_seen": "2026-11-08T03:02:07Z",
+      "days": [
+       "2026-11-09",
+       "2026-11-10",
+       "2026-11-11",
+       "2026-11-12",
+       "2026-11-13",
+       "2026-11-14",
+       "2026-11-15",
+       "2026-11-16",
+       "2026-11-17",
+       "2026-11-18",
+       "2026-11-19",
+       "2026-11-20",
+       "2026-11-21",
+       "2026-11-22",
+       "2026-11-23",
+       "2026-11-24",
+       "2026-11-25"
+      ]
+     },
+     "smallbox": null
+    },
+    "both_components": false,
+    "cloud_provider": null
+   }
+  },
+  {
+   "ip": "165.22.178.214",
+   "layer": "2-3",
+   "components_seen": [
+    "honyport"
+   ],
+   "nonhoneypot_sources_at_sampling": [
+    "data_shield",
+    "malicious_ip",
+    "reportedip"
+   ],
+   "evidence": {
+    "ip": "165.22.178.214",
+    "k_nonhoneypot": 3,
+    "k_all": 3,
+    "stratum": "2-3",
+    "sources_nonhoneypot": [
+     "data_shield",
+     "malicious_ip",
+     "reportedip"
+    ],
+    "sources_all": [
+     "data_shield",
+     "malicious_ip",
+     "reportedip"
+    ],
+    "components": {
+     "honyport": {
+      "services": [
+       "beelzebub/redis"
+      ],
+      "events_total": 304,
+      "first_seen": "2026-11-06T02:33:52Z",
+      "last_seen": "2026-11-06T02:34:32Z",
+      "days": [
+       "2026-11-07",
+       "2026-11-08",
+       "2026-11-09",
+       "2026-11-10",
+       "2026-11-11",
+       "2026-11-12",
+       "2026-11-13",
+       "2026-11-14",
+       "2026-11-15",
+       "2026-11-16",
+       "2026-11-17",
+       "2026-11-18",
+       "2026-11-19",
+       "2026-11-20",
+       "2026-11-21",
+       "2026-11-22",
+       "2026-11-23",
+       "2026-11-24",
+       "2026-11-25"
+      ]
+     },
+     "smallbox": null
+    },
+    "both_components": false,
+    "cloud_provider": null
+   }
+  },
+  {
+   "ip": "189.1.172.209",
+   "layer": "2-3",
+   "components_seen": [
+    "honyport"
+   ],
+   "nonhoneypot_sources_at_sampling": [
+    "honeypot_fyi",
+    "malicious_ip"
+   ],
+   "evidence": {
+    "ip": "189.1.172.209",
+    "k_nonhoneypot": 2,
+    "k_all": 2,
+    "stratum": "2-3",
+    "sources_nonhoneypot": [
+     "honeypot_fyi",
+     "malicious_ip"
+    ],
+    "sources_all": [
+     "honeypot_fyi",
+     "malicious_ip"
+    ],
+    "components": {
+     "honyport": {
+      "services": [
+       "beelzebub/redis"
+      ],
+      "events_total": 30,
+      "first_seen": "2026-11-10T05:09:31Z",
+      "last_seen": "2026-11-10T05:09:35Z",
+      "days": [
+       "2026-11-11",
+       "2026-11-12",
+       "2026-11-13",
+       "2026-11-14",
+       "2026-11-15",
+       "2026-11-16",
+       "2026-11-17",
+       "2026-11-18",
+       "2026-11-19",
+       "2026-11-20",
+       "2026-11-21",
+       "2026-11-22",
+       "2026-11-23",
+       "2026-11-24",
+       "2026-11-25"
+      ]
+     },
+     "smallbox": null
+    },
+    "both_components": false,
+    "cloud_provider": null
+   }
+  },
+  {
+   "ip": "36.106.167.170",
+   "layer": "2-3",
+   "components_seen": [
+    "honyport"
+   ],
+   "nonhoneypot_sources_at_sampling": [
+    "blocklist_netua",
+    "honeypot_fyi",
+    "malicious_ip"
+   ],
+   "evidence": {
+    "ip": "36.106.167.170",
+    "k_nonhoneypot": 3,
+    "k_all": 3,
+    "stratum": "2-3",
+    "sources_nonhoneypot": [
+     "blocklist_netua",
+     "honeypot_fyi",
+     "malicious_ip"
+    ],
+    "sources_all": [
+     "blocklist_netua",
+     "honeypot_fyi",
+     "malicious_ip"
+    ],
+    "components": {
+     "honyport": {
+      "services": [
+       "beelzebub/redis"
+      ],
+      "events_total": 26,
+      "first_seen": "2026-11-12T09:47:33Z",
+      "last_seen": "2026-11-12T09:47:38Z",
+      "days": [
+       "2026-11-13",
+       "2026-11-14",
+       "2026-11-15",
+       "2026-11-16",
+       "2026-11-17",
+       "2026-11-18",
+       "2026-11-19",
+       "2026-11-20",
+       "2026-11-21",
+       "2026-11-22",
+       "2026-11-23",
+       "2026-11-24",
+       "2026-11-25"
+      ]
+     },
+     "smallbox": null
+    },
+    "both_components": false,
+    "cloud_provider": null
+   }
+  },
+  {
+   "ip": "170.64.224.151",
+   "layer": "4-8",
+   "components_seen": [
+    "honyport",
+    "smallbox"
+   ],
+   "nonhoneypot_sources_at_sampling": [
+    "blocklist_netua",
+    "data_shield",
+    "f3csystems",
+    "honeypot_fyi",
+    "malicious_ip"
+   ],
+   "evidence": {
+    "ip": "170.64.224.151",
+    "k_nonhoneypot": 5,
+    "k_all": 6,
+    "stratum": "4-8",
+    "sources_nonhoneypot": [
+     "blocklist_netua",
+     "data_shield",
+     "f3csystems",
+     "honeypot_fyi",
+     "malicious_ip"
+    ],
+    "sources_all": [
+     "blocklist_netua",
+     "data_shield",
+     "f3csystems",
+     "honeypot_fyi",
+     "knock_knock",
+     "malicious_ip"
+    ],
+    "components": {
+     "honyport": {
+      "services": [
+       "beelzebub/http"
+      ],
+      "events_total": 9,
+      "first_seen": "2026-11-16T08:55:24Z",
+      "last_seen": "2026-11-16T08:55:24Z",
+      "days": [
+       "2026-11-17",
+       "2026-11-18",
+       "2026-11-19",
+       "2026-11-20",
+       "2026-11-21",
+       "2026-11-22",
+       "2026-11-23",
+       "2026-11-24",
+       "2026-11-25"
+      ]
+     },
+     "smallbox": {
+      "snapshots": [
+       "2026-11-22"
+      ],
+      "attempts_sum_note": "周快照重叠期重复计入,只作量级读数;逐份见 snapshots",
+      "attempts_sum": 1,
+      "per_snapshot": {
+       "2026-11-22": 1
+      }
+     }
+    },
+    "both_components": true,
+    "cloud_provider": null
+   }
+  },
+  {
+   "ip": "182.66.211.2",
+   "layer": "4-8",
+   "components_seen": [
+    "honyport",
+    "smallbox"
+   ],
+   "nonhoneypot_sources_at_sampling": [
+    "data_shield",
+    "dataplane",
+    "malicious_ip",
+    "rtbh",
+    "sw_threats",
+    "ziyadnz"
+   ],
+   "evidence": {
+    "ip": "182.66.211.2",
+    "k_nonhoneypot": 6,
+    "k_all": 7,
+    "stratum": "4-8",
+    "sources_nonhoneypot": [
+     "data_shield",
+     "dataplane",
+     "malicious_ip",
+     "rtbh",
+     "sw_threats",
+     "ziyadnz"
+    ],
+    "sources_all": [
+     "data_shield",
+     "dataplane",
+     "knock_knock",
+     "malicious_ip",
+     "rtbh",
+     "sw_threats",
+     "ziyadnz"
+    ],
+    "components": {
+     "honyport": {
+      "services": [
+       "beelzebub/ssh"
+      ],
+      "events_total": 6,
+      "first_seen": "2026-11-23T16:41:37Z",
+      "last_seen": "2026-11-23T22:23:33Z",
+      "days": [
+       "2026-11-24",
+       "2026-11-25"
+      ]
+     },
+     "smallbox": {
+      "snapshots": [
+       "2026-11-15",
+       "2026-11-22"
+      ],
+      "attempts_sum_note": "周快照重叠期重复计入,只作量级读数;逐份见 snapshots",
+      "attempts_sum": 4,
+      "per_snapshot": {
+       "2026-11-15": 2,
+       "2026-11-22": 2
+      }
+     }
+    },
+    "both_components": true,
+    "cloud_provider": null
+   }
+  },
+  {
+   "ip": "61.2.246.139",
+   "layer": "4-8",
+   "components_seen": [
+    "honyport",
+    "smallbox"
+   ],
+   "nonhoneypot_sources_at_sampling": [
+    "data_shield",
+    "malicious_ip",
+    "nerd_medconf",
+    "rtbh",
+    "ziyadnz"
+   ],
+   "evidence": {
+    "ip": "61.2.246.139",
+    "k_nonhoneypot": 5,
+    "k_all": 6,
+    "stratum": "4-8",
+    "sources_nonhoneypot": [
+     "data_shield",
+     "malicious_ip",
+     "nerd_medconf",
+     "rtbh",
+     "ziyadnz"
+    ],
+    "sources_all": [
+     "data_shield",
+     "knock_knock",
+     "malicious_ip",
+     "nerd_medconf",
+     "rtbh",
+     "ziyadnz"
+    ],
+    "components": {
+     "honyport": {
+      "services": [
+       "beelzebub/ssh"
+      ],
+      "events_total": 4,
+      "first_seen": "2026-11-23T21:11:07Z",
+      "last_seen": "2026-11-23T21:21:43Z",
+      "days": [
+       "2026-11-24",
+       "2026-11-25"
+      ]
+     },
+     "smallbox": {
+      "snapshots": [
+       "2026-11-15",
+       "2026-11-22"
+      ],
+      "attempts_sum_note": "周快照重叠期重复计入,只作量级读数;逐份见 snapshots",
+      "attempts_sum": 4,
+      "per_snapshot": {
+       "2026-11-15": 2,
+       "2026-11-22": 2
+      }
+     }
+    },
+    "both_components": true,
+    "cloud_provider": null
+   }
+  },
+  {
+   "ip": "121.135.47.141",
+   "layer": "9+",
+   "components_seen": [
+    "honyport",
+    "smallbox"
+   ],
+   "nonhoneypot_sources_at_sampling": [
+    "abuseipdb",
+    "blocklist_de",
+    "data_shield",
+    "dataplane",
+    "firehol",
+    "ipsum",
+    "malicious_ip",
+    "nerd_medconf",
+    "rtbh",
+    "sw_threats",
+    "ziyadnz"
+   ],
+   "evidence": {
+    "ip": "121.135.47.141",
+    "k_nonhoneypot": 11,
+    "k_all": 13,
+    "stratum": "9+",
+    "sources_nonhoneypot": [
+     "abuseipdb",
+     "blocklist_de",
+     "data_shield",
+     "dataplane",
+     "firehol",
+     "ipsum",
+     "malicious_ip",
+     "nerd_medconf",
+     "rtbh",
+     "sw_threats",
+     "ziyadnz"
+    ],
+    "sources_all": [
+     "abuseipdb",
+     "blocklist_de",
+     "data_shield",
+     "dataplane",
+     "echelon",
+     "firehol",
+     "ipsum",
+     "knock_knock",
+     "malicious_ip",
+     "nerd_medconf",
+     "rtbh",
+     "sw_threats",
+     "ziyadnz"
+    ],
+    "components": {
+     "honyport": {
+      "services": [
+       "beelzebub/ssh"
+      ],
+      "events_total": 3,
+      "first_seen": "2026-11-22T12:23:53Z",
+      "last_seen": "2026-11-22T12:23:53Z",
+      "days": [
+       "2026-11-23",
+       "2026-11-24",
+       "2026-11-25"
+      ]
+     },
+     "smallbox": {
+      "snapshots": [
+       "2026-11-22"
+      ],
+      "attempts_sum_note": "周快照重叠期重复计入,只作量级读数;逐份见 snapshots",
+      "attempts_sum": 2,
+      "per_snapshot": {
+       "2026-11-22": 2
+      }
+     }
+    },
+    "both_components": true,
+    "cloud_provider": null
+   }
+  },
+  {
+   "ip": "138.226.239.234",
+   "layer": "9+",
+   "components_seen": [
+    "honyport",
+    "smallbox"
+   ],
+   "nonhoneypot_sources_at_sampling": [
+    "abuseipdb",
+    "blocklist_de",
+    "blocklist_netua",
+    "data_shield",
+    "dataplane",
+    "firehol",
+    "honeypot_fyi",
+    "ipsum",
+    "malicious_ip",
+    "nerd_medconf",
+    "otx_subscribed",
+    "reportedip",
+    "rtbh",
+    "siberkapan",
+    "sw_threats",
+    "turris_greylist",
+    "ustc_blackip",
+    "ziyadnz"
+   ],
+   "evidence": {
+    "ip": "138.226.239.234",
+    "k_nonhoneypot": 18,
+    "k_all": 21,
+    "stratum": "9+",
+    "sources_nonhoneypot": [
+     "abuseipdb",
+     "blocklist_de",
+     "blocklist_netua",
+     "data_shield",
+     "dataplane",
+     "firehol",
+     "honeypot_fyi",
+     "ipsum",
+     "malicious_ip",
+     "nerd_medconf",
+     "otx_subscribed",
+     "reportedip",
+     "rtbh",
+     "siberkapan",
+     "sw_threats",
+     "turris_greylist",
+     "ustc_blackip",
+     "ziyadnz"
+    ],
+    "sources_all": [
+     "abuseipdb",
+     "blocklist_de",
+     "blocklist_netua",
+     "data_shield",
+     "dataplane",
+     "echelon",
+     "firehol",
+     "honeypot_fyi",
+     "ipsum",
+     "knock_knock",
+     "malicious_ip",
+     "mirage_feed",
+     "nerd_medconf",
+     "otx_subscribed",
+     "reportedip",
+     "rtbh",
+     "siberkapan",
+     "sw_threats",
+     "turris_greylist",
+     "ustc_blackip",
+     "ziyadnz"
+    ],
+    "components": {
+     "honyport": {
+      "services": [
+       "beelzebub/ssh"
+      ],
+      "events_total": 610,
+      "first_seen": "2026-11-04T16:10:08Z",
+      "last_seen": "2026-11-25T00:12:49Z",
+      "days": [
+       "2026-11-05",
+       "2026-11-06",
+       "2026-11-07",
+       "2026-11-08",
+       "2026-11-09",
+       "2026-11-10",
+       "2026-11-11",
+       "2026-11-12",
+       "2026-11-13",
+       "2026-11-14",
+       "2026-11-15",
+       "2026-11-16",
+       "2026-11-17",
+       "2026-11-18",
+       "2026-11-19",
+       "2026-11-20",
+       "2026-11-21",
+       "2026-11-22",
+       "2026-11-23",
+       "2026-11-24",
+       "2026-11-25"
+      ]
+     },
+     "smallbox": {
+      "snapshots": [
+       "2026-11-01",
+       "2026-11-08",
+       "2026-11-15",
+       "2026-11-22"
+      ],
+      "attempts_sum_note": "周快照重叠期重复计入,只作量级读数;逐份见 snapshots",
+      "attempts_sum": 642,
+      "per_snapshot": {
+       "2026-11-01": 153,
+       "2026-11-08": 199,
+       "2026-11-15": 205,
+       "2026-11-22": 85
+      }
+     }
+    },
+    "both_components": true,
+    "cloud_provider": null
+   }
+  },
+  {
+   "ip": "196.190.180.18",
+   "layer": "9+",
+   "components_seen": [
+    "honyport",
+    "smallbox"
+   ],
+   "nonhoneypot_sources_at_sampling": [
+    "blocklist_de",
+    "blocklist_netua",
+    "data_shield",
+    "dataplane",
+    "firehol",
+    "ipsum",
+    "malicious_ip",
+    "nerd_medconf",
+    "rtbh",
+    "turris_greylist",
+    "ziyadnz"
+   ],
+   "evidence": {
+    "ip": "196.190.180.18",
+    "k_nonhoneypot": 11,
+    "k_all": 12,
+    "stratum": "9+",
+    "sources_nonhoneypot": [
+     "blocklist_de",
+     "blocklist_netua",
+     "data_shield",
+     "dataplane",
+     "firehol",
+     "ipsum",
+     "malicious_ip",
+     "nerd_medconf",
+     "rtbh",
+     "turris_greylist",
+     "ziyadnz"
+    ],
+    "sources_all": [
+     "blocklist_de",
+     "blocklist_netua",
+     "data_shield",
+     "dataplane",
+     "firehol",
+     "ipsum",
+     "knock_knock",
+     "malicious_ip",
+     "nerd_medconf",
+     "rtbh",
+     "turris_greylist",
+     "ziyadnz"
+    ],
+    "components": {
+     "honyport": {
+      "services": [
+       "beelzebub/ssh"
+      ],
+      "events_total": 3,
+      "first_seen": "2026-11-23T01:12:41Z",
+      "last_seen": "2026-11-23T01:12:41Z",
+      "days": [
+       "2026-11-23",
+       "2026-11-24",
+       "2026-11-25"
+      ]
+     },
+     "smallbox": {
+      "snapshots": [
+       "2026-11-15",
+       "2026-11-22"
+      ],
+      "attempts_sum_note": "周快照重叠期重复计入,只作量级读数;逐份见 snapshots",
+      "attempts_sum": 4,
+      "per_snapshot": {
+       "2026-11-15": 2,
+       "2026-11-22": 2
+      }
+     }
+    },
+    "both_components": true,
+    "cloud_provider": null
+   }
+  }
+ ]
+}
