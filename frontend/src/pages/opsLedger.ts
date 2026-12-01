@@ -32,7 +32,11 @@ export function splitUsage(usage: string): { usage: string; cost: string | null 
   return m ? { usage: m[1].trim(), cost: m[2] } : { usage, cost: null };
 }
 
-// 包名是否挂在该台账行上(日期+轮型前缀匹配;ledger_append 与包时间戳同刻落盘)
+// 包名是否挂在该台账行上(日期+轮型双认;ledger_append 与包时间戳同刻落盘)
+// #741 包名统一轮号后新名 = <date>-<HHMM>-<round>[-rN].md;旧名
+// <date>-<round>-<HHMM>.md 历史件仍要挂对行(过渡期双认,不迁移旧件)
 export function pkgMatchesRow(pkgName: string, date: string, round: string): boolean {
-  return pkgName.startsWith(`${date}-${round}-`);
+  if (pkgName.startsWith(`${date}-${round}-`)) return true;
+  const m = pkgName.match(/^(\d{4}-\d{2}-\d{2})-(\d{4})-([a-z]+)(-r\d+)?\.md$/);
+  return m !== null && m[1] === date && m[3] === round;
 }

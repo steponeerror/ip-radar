@@ -166,12 +166,13 @@ test("健康轮链路 E2E:TRIAGE→WAIT_MODEL(join)→DEEP(evidence)→SYNTH→�
       assert.equal(retro.mutation_check_due.due, true);
       assert.equal(retro.mutation_check_due.last_run, null);
       assert.match(retro.mutation_check_due.note, /未见上次运行/);
-      // #403:轮报告件入 packages/(断供修复;命名=<date>-health-<HHMM>.md);#420 起结论
-      // 先行+概览表——轮次/引擎折入标题/概览行,旧「轮次:/类型:/引擎:」行断言随之改向
-      const repPath = path.join(w.ops, "packages", "2026-10-28-health-0100.md");
+      // #403:轮报告件入 packages/(断供修复;#741 起命名=轮号原样
+      // <date>-<HHMM>-<type>.md);#420 起结论先行+概览表——#741 起标题带
+      // 轮型中文+钟面+结论
+      const repPath = path.join(w.ops, "packages", "2026-10-28-0100-health.md");
       assert.ok(fs.existsSync(repPath), "#403:报告件未落 packages/");
       const rep = fs.readFileSync(repPath, "utf8");
-      assert.match(rep, /^# 运营轮报告 2026-10-28-0100-health$/m, "#420:标题含轮次 id");
+      assert.match(rep, /^# 健康轮 10-28 01:00 — /m, "#741:标题带轮型中文+钟面+结论");
       assert.match(rep, /^\*\*结论:/m, "#420:结论行置顶");
       assert.match(rep, /## 概览/);
       assert.match(rep, /\| 类型 \| health\(引擎 pipeline-v2/, "#420:概览类型行含引擎");

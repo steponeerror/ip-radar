@@ -38,12 +38,14 @@ const humanDur = (ms) => {
 
 const ROUND_ID_RE = /^(\d{4}-\d{2}-\d{2})-(\d{4})-(health|discover)(-r\d+)?$/; // 旧 pipeline.mjs mkCtx 轮 id 律同形(后缀集=轮型集;-rN=replay 派生轮)
 
-// 轮 id → 报告件名(2026-11-22-0500-discover → 2026-11-22-discover-0500.md)。
+// 轮 id → 报告件名(#741 包名统一轮号:2026-11-22-0500-discover →
+// 2026-11-22-0500-discover.md,轮 id 原样即件名;回放 -rN 后缀自然保留)。
+// 旧名 <date>-<type>-<HHMM>.md 读取面零改动,前端 pkgMatchesRow 双认。
 // 形状不合掷错(宁响不猜:名字是 pkgMatchesRow 关联面,猜一个=失联)。
 export function reportNameOf(roundId) {
   const m = ROUND_ID_RE.exec(String(roundId));
   if (!m) throw Object.assign(new Error(`round_id 形状须 YYYY-MM-DD-HHMM-(health|discover):${roundId}`), { code: "bad_round" });
-  return `${m[1]}-${m[3]}-${m[2]}${m[4] ?? ""}.md`;
+  return `${roundId}.md`;
 }
 
 // ── 分型读数(现读轮目录工件;缺席条目跳过=宁少算,缺席≠零 ──
@@ -146,9 +148,14 @@ function conclusionOf({ type, dir, stages }) {
 // 两任务,共三接线今日恒传 ctx.envelope,未来接线勿裸调,评审 #420 P3-3)。
 function renderRoundReport({ roundId, type, engine, ctx, stages }) {
   const st = ctx.state ?? {};
+  const conclusion = conclusionOf({ type, dir: ctx.dir, stages: stages ?? st.stages });
+  // #741 标题带结论(design §报告首屏):首屏即「这轮有没有事」;
+  // 正文结论行保留(同一次推导,不两算)。轮型中文对照 health=健康轮/discover=发现轮。
+  const [rd, rt] = String(roundId).split("-");
+  const typeCn = type === "health" ? "健康轮" : type === "discover" ? "发现轮" : type;
   const L = [
-    `# 运营轮报告 ${roundId}`, "",
-    `**结论:${conclusionOf({ type, dir: ctx.dir, stages: stages ?? st.stages })}**`, "",
+    `# ${typeCn} ${rd.slice(5)} ${rt} — ${conclusion}`, "",
+    `**结论:${conclusion}**`, "",
     "## 概览", "",
     "| 项 | 值 |", "|---|---|",
     `| 类型 | ${type}(引擎 ${engine} · 模型面 ${st.model_face ?? "—"}) |`,
