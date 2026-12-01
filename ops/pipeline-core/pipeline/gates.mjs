@@ -122,7 +122,9 @@ export const GATES = {
     const need = (d?.bundles ?? []).map((b) => b.hid);
     const got = [...v.verdicts.map((x) => x.hid), ...(v.degraded ?? []).map((x) => x.hid)];
     if (!eqSet(need, got)) return fail(`深验不穷尽 bundle:${need.length}≠${got.length}`, inputs);
-    const reg = deepSeeds(ctx.dir); // 登记表重建:各假设 transcript 的 registry_seed 行(P4 faux 工具面;deepConsume 宿主回填同源单一解析)
+    let reg;
+    try { reg = deepSeeds(ctx.dir); } // 登记表重建:各假设 transcript 的 registry_seed 行(P4 faux 工具面;deepConsume 宿主回填同源单一解析)
+    catch (e) { return fail(e.message, inputs); } // #722:重复 call_id fail-loud(deepSeeds 掷错)→ 门败同口径(整面:任一 transcript 重复即红)
     const seedN = new Map(); // 微探针计数:transcript → seed 行数(≤3/假设,deep.md 预算段机检面)
     for (const f of fs.readdirSync(ctx.dir).filter((f) => DEEP_TRANSCRIPT_RE.test(f)))
       seedN.set(f, jsonl(path.join(ctx.dir, f)).filter((r) => r.type === "registry_seed").length);
@@ -132,7 +134,9 @@ export const GATES = {
     for (const x of v.verdicts) {
       if (!CLOSED_SETS.verdict.includes(x.verdict)) return fail(`verdict 闭集外:${x.verdict}(${x.hid})`, inputs);
       if (x.verdict !== "unresolved" && !(x.evidence ?? []).length) return fail(`${x.verdict} 无证据腿(${x.hid};confirmed/refuted 必带 evidence)`, inputs);
-      const regH = deepSeeds(ctx.dir, x.hid); // 审后修 P2-2:逐假设登记表——邻假设 call_id 不得借道过门(回填按 hid,门同口径)
+      let regH;
+      try { regH = deepSeeds(ctx.dir, x.hid); } // 审后修 P2-2:逐假设登记表——邻假设 call_id 不得借道过门(回填按 hid,门同口径)
+      catch (e) { return fail(e.message, inputs); } // #722 同上(逐假设面重复同样红)
       for (const e of x.evidence ?? []) {
         const r = regH.get(e.call_id);
         if (!r) return fail(`evidence 引用未知 call_id:${e.call_id}(${x.hid})`, inputs);

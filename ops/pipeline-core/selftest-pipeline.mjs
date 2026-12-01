@@ -775,6 +775,29 @@ await t("G_DEEP A 一律单元例(直构工件):选择对回填/复述漂移/未
   writeTranscript([seed]);
   writeVerdicts([{ call_id: "c9", field: "age_days", value: 220 }], { golden_track: [{ hid: "golden-track-canned", verdict: "unresolved", evidence: [], one_line: "g" }] });
   assert.match(GATES.G_DEEP({ dir: d }).reason, /金轨迹与真假设同轮/);
+  // 重复 call_id 拒(#722,#719 SHORTLIST 面 transcriptFace 同口径):同 call_id 两行,旧 deepSeeds
+  // m.set 后写覆盖先写=登记表取行取决于行序;fail-loud 门败,reason 带重复 call_id 与两行下标
+  writeTranscript([seed, { ...seed, sc: { ...seed.sc, age_days: 999 } }]);
+  writeVerdicts([{ call_id: "c9", field: "age_days", value: 220 }]);
+  assert.match(GATES.G_DEEP({ dir: d }).reason, /call_id 重复/);
+  assert.match(GATES.G_DEEP({ dir: d }).reason, /c9/); // 错误信息打出重复的 call_id
+  assert.match(GATES.G_DEEP({ dir: d }).reason, /行 0 与行 1/); // 两行下标(文件内过滤空行后)
+  // 整面策略钉:重复=登记表本身损坏,任一 transcript 重复即红,与本假设引哪行无关
+  // (deepSeeds(ctx.dir) 全局重建先于逐假设面;与 bench-shortlist.test.mjs 整面钉同形,
+  // #719 步 2 评审建议改 3)。邻假设 transcript 含重复、本假设证据全合法 → 仍红。
+  // 文件名=真hidSlug(https://y/g.txt)=https-y-g.txt;仅重复面在邻文件,不入 verdicts。
+  const other = "05-deep-https-y-g.txt-transcript.jsonl";
+  fs.writeFileSync(path.join(d, other), [seed, { ...seed, sc: { ...seed.sc, age_days: 999 } }].map((l) => JSON.stringify(l)).join("\n") + "\n");
+  writeTranscript([seed]); // 本假设面无重复
+  writeVerdicts([{ call_id: "c9", field: "age_days", value: 220 }]);
+  assert.match(GATES.G_DEEP({ dir: d }).reason, /call_id 重复/); // 邻假设重复也红(整面)
+  fs.rmSync(path.join(d, other));
+  // 两面等效去重钉(call_deadbeef × c-deadbeef 同 hex 体两行 → 红;与 bench-shortlist 同形,
+  // #719 步 2 评审建议改 4;callIdBody 单一实现复用自 citation.mjs)
+  writeTranscript([{ ...seed, call_id: "call_deadbeef" }, { ...seed, call_id: "c-deadbeef", sc: { ...seed.sc, age_days: 999 } }]);
+  writeVerdicts([{ call_id: "call_deadbeef", field: "age_days", value: 220 }]);
+  assert.match(GATES.G_DEEP({ dir: d }).reason, /call_id 重复/);
+  assert.match(GATES.G_DEEP({ dir: d }).reason, /c-deadbeef/); // reason 打第二行原串 id(同体双面,一面报出即够定位)
   fs.rmSync(d, { recursive: true, force: true });
 });
 

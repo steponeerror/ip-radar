@@ -24,7 +24,7 @@ import { ARTIFACTS as A, deepArtifactName, deepTranscriptName, DEEP_TRANSCRIPT_R
 import { appendQueueRowLocked } from "../tools/queue-lock.mjs"; // #139 flock 互锁队列写口(#207 T1 ENQUEUE 消费;与 python 侧 append_queue 同构互锁)
 import { B } from "../tools/shared.mjs"; // #528 记一笔(评审):发现通道每轮帽生效值随 CLOSE 落盘(import 期值与宿主执法面同源同读数)
 import { CANDIDATE_ACTION } from "./discover-candidate.mjs"; // #210 T4:action 词单源 PROPOSE(一词一拼,与 T3 appendCandidateCard 同源;#217 T3.5 接线后 MEASURE 可出 control_executable:true——三判据活路,候选行真写入)
-import { evidenceFace } from "./citation.mjs"; // #208 T2 证据面解析唯一入口(#562 步 2:转录指针面真轮同路)→span 级存在性
+import { evidenceFace, callIdBody } from "./citation.mjs"; // #208 T2 证据面解析唯一入口(#562 步 2:转录指针面真轮同路)→span 级存在性;callIdBody=#722 DEEP 面重复检测同口径(call_/c- 两面体等效单一实现)
 import { ensureDiscoverHost, fixtureDiscoveryMethods, discoverChannelReadings, aggregateChannelCalls, replayDiscoverSeeds, breakerFileOf, DISCOVERY_TOOLS } from "./discovery-host.mjs"; // #217 T3.5:MEASURE 宿主补发/faux 罐装方法面/CLOSE 读数构造+回放重算/breaker 文件名单源
 
 const execFileP = promisify(execFileCb);
@@ -626,14 +626,25 @@ const deepItems = (ctx) => {
 };
 // DEEP 登记表重建(P4 #166):逐假设 transcript 的 registry_seed 行 → Map(call_id → {tool, sc});
 // 宿主回填(G_DEEP 写前语义门同源重算)与门重算共用本面(单一解析语义,不另起炉灶)。
+// 重复 call_id 拒(#722,#719 SHORTLIST 面 transcriptFace 同口径):同 call_id(两面体等效,
+// call_/c- 同 hex 体算同一调用)出现两行时旧 m.set 后写覆盖先写=登记表取行取决于行序而非
+// 证据;fail-loud 掷错,错误信息带重复 call_id 与两行下标(文件内过滤空行后的行下标,同
+// transcriptFace rows 语义)。G_DEEP 捕错转门败;deepConsume 直调路径=步面 fail-loud。
 export function deepSeeds(dir, hid = null) {
   const m = new Map();
+  const firstIdx = new Map(); // callIdBody → 首见行 {f, i}
+  const dup = (r, f, i, prev) => { throw new Error(`DEEP 转录面 call_id 重复:${r.call_id}(${f} 行 ${prev.i} 与行 ${i};同 call_id 两行=登记表取行取决于行序,面损坏)`); };
   const files = fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => DEEP_TRANSCRIPT_RE.test(f)
     && (hid === null || f === deepTranscriptName(hidSlug(hid)))) : [];
   for (const f of files)
-    for (const line of fs.readFileSync(path.join(dir, f), "utf8").split("\n").filter(Boolean)) {
+    for (const [i, line] of fs.readFileSync(path.join(dir, f), "utf8").split("\n").filter(Boolean).entries()) {
       let r; try { r = JSON.parse(line); } catch { continue; }
-      if (r?.type === "registry_seed") m.set(r.call_id, { tool: r.tool, sc: r.sc });
+      if (r?.type !== "registry_seed") continue;
+      const body = callIdBody(r.call_id);
+      const prev = firstIdx.get(body);
+      if (prev !== undefined) dup(r, f, i, prev);
+      firstIdx.set(body, { f, i });
+      m.set(r.call_id, { tool: r.tool, sc: r.sc });
     }
   return m;
 }
