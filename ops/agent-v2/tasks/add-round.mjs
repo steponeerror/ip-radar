@@ -507,10 +507,10 @@ export function gateCommandsFor({ stem, modelFace, fixturesDir }) {
     // #476:同起点盘点只留一份,改跑拦截 records 流的 audit_same_start.py(--sources
     // 点名候选源)。#575 步 2 起脚本降级为信息性盘点(新键格式下同起点异长
     // 各占一键,是常态不是违例):盘点本身恒 rc0,门不再靠它拦碰撞;名字没
-    // 登记/禁用 → 脚本 ERROR + rc2(配置错误档)= 门红,仍拦「审不了」的候选源。
-    // 注意:这判据只在名字层面成立——沙箱 backend/data 没有候选源的数据文件,
-    // 轮内实际走 SKIPPED 放行(评审①查实:旧门历史六轮同样空转),这道门在轮内
-    // 实际不审,补法见 #479。
+    // 登记/禁用 → 脚本 ERROR + rc2(配置错误档)= 门红;#479 起点名源缺原始
+    // 数据文件或超 --max-raw-bytes → ERROR + rc1 = 门红(实现提示词硬规定把
+    // 完整数据文件存沙箱 backend/data/<声明的 filename>,缺了=没执行=红;
+    // 评审①:修前沙箱无文件走 SKIPPED 放行 rc0,这道门历史六轮空转)。
     { args: ["scripts/audit_same_start.py", "--sources", stem], cwd: "" },
   ];
 }

@@ -9,9 +9,15 @@
 harvester 漂移;自 #476 起是全仓唯一同起点盘点,替代已退役的逐文件嗅探
 审计,退役记录见 CHANGELOG #476)——按 start 分组,组内 >1 种 prefixlen
 即一个同起点组,逐组明细照列。退出码:0 = 盘点完成(信息性盘点,
-不拦任何人);2 = 配置错误(数据目录不存在 / --sources 空清单 / 点名
-没登记或禁用的名字)或某源 rebuild 抛错(审到一半不是信息,静默 0
-会把半途而废的盘点当合格放行;#575 步 2 返工落地)。
+不拦任何人);1 = 「审不了」数据面档(#479,2026-11-28 裁决·主次对调后
+以甲为主):--sources 点名源的原始文件不在数据目录(接入关沙箱必须真
+审,缺文件 = 实现提示词硬规定没执行,要让门红),或文件超过
+--max-raw-bytes(审计在进程内 src.rebuild() 拦截 records 流,大文件会
+撞门超时或被内存杀——「明确说没审到」比静默放行诚实;--skip-large
+把它降级成 SKIP 行不计数,定时腿用,沙箱门不用);2 = 配置错误
+(数据目录不存在 / --sources 空清单 / 点名没登记或禁用的名字)或某源
+rebuild 抛错(审到一半不是信息,静默 0 会把半途而废的盘点当合格放行;
+#575 步 2 返工落地)。
 
 数据目录只读(fusion_replay_gate 同款保证):
   - IP_RADAR_POOL_CHILD=1:cleanup_stale 直返,不 rmtree 镜像(caida_asorg
@@ -21,8 +27,11 @@ harvester 漂移;自 #476 起是全仓唯一同起点盘点,替代已退役的�
   - rebuild_dual_family 换 spy:不建 staging、不写 ptr/sidecar,零写调用。
 
 用法:python scripts/audit_same_start.py [--data DIR] [--sources 名1,名2]
+     [--max-raw-bytes N] [--skip-large]
 (主仓 venv:/home/huxiao/dev/pi-ip-lookup-tool/backend/.venv/bin/python)
 退出码:0 = 盘点完成(#575 步 2:信息性盘点,同起点组是常态不是违例)/
+1 = 点名源缺原始文件或超 --max-raw-bytes(「审不了」数据面档,#479;
+--skip-large 在场时超阈值降级不计)/
 2 = 名字未登记/被禁用,或某源 rebuild 抛错。
 """
 from __future__ import annotations
@@ -125,11 +134,15 @@ def main() -> int:
     ap.add_argument("--sources", default="",
                     help="逗号分隔的源名清单:只审这些源(#476,接入关按候选源跑,"
                          "免得每接一个源全量重建一遍);名字没登记或登记了但禁用 → "
-                         "ERROR 行 + 退出码 1(「审不了」判不合格只在名字层面成立:"
-                         "原始数据文件不在数据目录里时是 SKIPPED 放行、退出码 0——"
-                         "接入关沙箱目前没有候选源的数据文件,这道门在轮内实际不审,"
-                         "补法见 #479)。给了 --sources 但切出空清单(如 ,)→ "
+                         "ERROR + 退出码 2(配置错误档);#479 起点名源缺原始数据文件 "
+                         "→ ERROR + 退出码 1(门红,#479 裁决:接入关必须真审,不再 "
+                         "SKIPPED 放行——全量模式仍 SKIPPED,生产上有的源就是没文件,"
+                         "不该红)。给了 --sources 但切出空清单(如 ,)→ "
                          "ERROR + 退出码 2,不回落全量;缺省 = 全部启用源")
+    ap.add_argument("--max-raw-bytes", type=int, default=1 << 30,  # 1 GiB
+                    help="单源原始文件大小上限,超过 → ERROR not audited 行计「审不了」"
+                         "(退出码 1;#479:审计在进程内 rebuild,大文件会撞门超时或被 "
+                         "内存杀,明确说没审到比静默放行诚实;缺省 1 GiB)")
     args = ap.parse_args()
     data_dir: Path = args.data.resolve()
     if not data_dir.is_dir():
@@ -179,11 +192,27 @@ def main() -> int:
     print(f"auditing {len(audited)} enabled sources under {data_dir}"
           + (f" ({len(disabled)} disabled skipped: {','.join(disabled)})"
              if disabled else ""))
-    errors = 0
+    errors = 0      # rebuild 抛错档(退出码 2)
+    blocked = 0     # 「审不了」数据面档(退出码 1;#479):点名缺文件/超阈值
     for src in audited:
         _last = None
         if not src._path.exists():
+            if requested:
+                # #479(2026-11-28 裁决,主次对调后以甲为主):接入关点名审计必须
+                # 真审——沙箱 backend/data 没有候选源原始文件 = 实现提示词硬规定
+                # 没执行,门要红(rc 1),不能像全量模式那样 SKIPPED 放行(评审①:
+                # 旧门历史六轮全空转就是这条 SKIPPED 放行造成的)。
+                print(f"{src.name}: ERROR no raw file ({src._path.name})")
+                blocked += 1
+                continue
             print(f"{src.name}: SKIPPED no raw file ({src._path.name})")
+            continue
+        size = src._path.stat().st_size
+        if size > args.max_raw_bytes:
+            # #479:审计在进程内 src.rebuild() 拦 records 流,大文件会撞接入门
+            # 超时(10 分钟)或被小机内存杀——「明确说没审到」比静默放行诚实。
+            print(f"{src.name}: ERROR not audited: {size} > {args.max_raw_bytes} bytes")
+            blocked += 1
             continue
         try:
             src.rebuild()
@@ -207,12 +236,16 @@ def main() -> int:
                   "NO_SAME_START_GROUPS")
     print(f"--- summary: {len(audited)} enabled sources, "
           f"informational census (#575 step 2): same-start groups listed "
-          f"above, {errors} errored")
+          f"above, {errors} errored, {blocked} not audited")
     # 步 2 返工(评审必改 1):同起点组是信息性,不再影响退出码;但
     # 「审到一半 rebuild 抛错」不是信息——接入关(ops add-round)把任何
     # 非 0 当红,静默 0 会把半途而废的盘点当合格放行。报错 → rc 2,
     # 与「配置错误」同档(都是审不了,不是审出了碰撞)。
-    return 2 if errors else 0
+    # #479:「审不了」数据面档(点名缺文件/超阈值)→ rc 1,门同样红,
+    # 但与 rc 2(配置错/抛错)分开,定时腿按档分票(碰撞/错才开票)。
+    if errors:
+        return 2
+    return 1 if blocked else 0
 
 
 if __name__ == "__main__":

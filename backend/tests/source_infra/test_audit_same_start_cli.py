@@ -14,6 +14,11 @@
   (#575 步 2:新键格式下同起点异长各占一键,是常态不是违例);
 - 某个源 rebuild() 抛错 → ERROR 行 + 退出码 2(步 2 返工:审到一半炸了
   不是信息,不能静默 0 放行);
+- #479(裁决主次对调后甲为主):`--sources` 点名源的原始文件不在数据目录
+  → ERROR no raw file 行 + 退出码 1(门红,不再 SKIPPED 放行);
+- 原始文件超过 --max-raw-bytes → ERROR not audited 行 + 退出码 1
+  (审计在进程内 rebuild,大文件会超时/被内存杀,明确说没审到);全量模式
+  缺文件仍 SKIPPED 放行、退出码 0(生产上有的源就是没文件,不该红);
 - 不给 `--sources` 时全部登记源都出现在输出里(缺省行为不变)。
 """
 import os
@@ -129,6 +134,37 @@ def test_no_sources_flag_lists_all_registered(tmp_path):
     assert f"auditing {len(_sources)} enabled sources" in r.stdout
     for s in _sources:
         assert f"{s.name}:" in r.stdout
+
+
+def test_sources_missing_raw_file_rc1(tmp_path):
+    """#479:点名源的原始文件不在数据目录 → ERROR no raw file 行 + rc1(门红)。
+    修前 = SKIPPED 放行 rc0,接入关第三道门历史六轮全空转(评审①查实);
+    裁决(2026-11-28,主次对调后甲为主):沙箱必须真审,缺文件 = 实现提示词
+    硬规定没执行,要让门红。全量模式的 SKIPPED 放行不变(见全量用例)。"""
+    r = _run(tmp_path, "--sources", _PLAIN_SOURCE)
+    assert r.returncode == 1
+    assert f"{_PLAIN_SOURCE}: ERROR no raw file ({_PLAIN_FILE})" in r.stdout
+    assert "--- summary" in r.stdout  # 逐源活着,盘点照常收尾
+
+
+def test_over_max_raw_bytes_rc1(tmp_path):
+    """#479:原始文件超过 --max-raw-bytes → ERROR not audited 行 + rc1。
+    审计在进程内 src.rebuild() 拦 records 流,大文件会撞接入门超时或被内存杀——
+    「明确说没审到」比静默放行诚实。阈值面走 --max-raw-bytes 显式给小值。"""
+    payload = "203.0.113.5\n198.51.100.7\n"  # 25 字节
+    (tmp_path / _PLAIN_FILE).write_text(payload, encoding="utf-8")
+    r = _run(tmp_path, "--sources", _PLAIN_SOURCE, "--max-raw-bytes", "4")
+    assert r.returncode == 1
+    assert f"{_PLAIN_SOURCE}: ERROR not audited: {len(payload)} > 4 bytes" in r.stdout
+
+
+def test_full_mode_missing_raw_file_still_skipped_rc0(tmp_path):
+    """#479 反面:全量模式(没给 --sources)缺文件保持 SKIPPED 放行 + rc0。
+    生产数据目录上有的源就是没文件(密钥源/目录型源),定时腿不该红。"""
+    r = _run(tmp_path)
+    assert r.returncode == 0
+    assert f"{_PLAIN_SOURCE}: SKIPPED no raw file ({_PLAIN_FILE})" in r.stdout
+    assert "ERROR" not in r.stdout
 
 
 def test_sources_empty_list_rc2(tmp_path):

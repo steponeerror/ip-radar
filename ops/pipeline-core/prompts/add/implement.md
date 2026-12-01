@@ -8,9 +8,15 @@
 1. 先写 `backend/tests/sources/test_<stem>.py`:断言解析/查询行为(模块尚不存在)。
    夹具取材先扩样:交接单 `samples` 只是 3-5 行预告——动笔前先用 `run_bash` 抓
    交接单 `url` 的**完整实数据文件**通读全文件形态(表头/注释/空行、脏行形态:
-   缺列/坏 IP/占位符 '-'/'.'/空字段、裸 IP 与 CIDR 并存面;大文件可分段 head/tail,
-   存沙箱内临时件);夹具行=从实抓全量里**逐字选**的行,实数据里有脏行/边界行
+   缺列/坏 IP/占位符 '-'/'.'/空字段、裸 IP 与 CIDR 并存面;大文件可分段 head/tail
+   通读);夹具行=从实抓全量里**逐字选**的行,实数据里有脏行/边界行
    则至少各选一条入夹具。抓不到(网络拒/超时)如实退回卡内样张为限,不手编假行。
+   **硬规定(#479):抓到的完整数据文件必须存到沙箱 `backend/data/<源类声明的
+   filename>`,不能只存临时件、更不能留在沙箱外**——GATE 第三道命令
+   `scripts/audit_same_start.py --sources <stem>` 会读沙箱 `backend/data/` 里源类
+   声明位置(`_path` = data_dir / filename)的原始文件真审;文件缺席/超阈值
+   (#479 起缺省上限 1 GiB)→ 这道门红,轮终态失败。临时副本可以另存,但
+   backend/data 里那份必须是完整的真数据。
    **样张是预告不是全集**:列表型源的输入面
    通用惯例是裸 IP 与 CIDR(/nn)记法并存、注释/表头行跳过——解析器两类都处理,
    测试各形态至少一条断言(仓内 roster 惯例,不是某源特性)。
@@ -54,6 +60,10 @@
 - 生命周期硬契约:`download()` 只取数据不碰存储;`rebuild()` 是唯一写路径
   (rebuild_lmdb+on_commit=self._set_reader4 原样抄,#646 起一对值一次交出);`load()` 纯 mmap;
   `query(ip)` 读 env。ApiSource 基类已删(PR #13,逐 IP 计费红线)——不存在,别找。
+- **数据文件落位(#479 硬规定,同 GATE 门直连)**:源类 `filename` 类属性声明的文件名
+  就是审计面真源——实抓的完整数据文件存沙箱 `backend/data/<filename>`;`_path`
+  由基类按 filename 派生(data_dir / filename),不要自己重定义路径。缺这份文件,
+  GATE 第三道同起点审计直接红(no raw file / not audited)。
 - 元数据在源文件内声明(类属性):`category` / `reliability` / `authoritative_for`
   ——注册表与融合表从这些属性派生,不手编 _registry/_merge 的表。**取值惯例:沙箱内
   同 category 兄弟源的 declared 取值就是惯例真源**——写 2-3 个同 category 源的
