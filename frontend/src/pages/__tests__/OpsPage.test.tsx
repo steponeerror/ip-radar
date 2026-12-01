@@ -8,6 +8,7 @@ import { renderWithI18n } from "../../test/i18nTestUtils";
 import {
   startOpsRound, readOpsLedger, listOpsPrecedents, readOpsPrecedent, exportOpsPrecedents,
   getOpsAgentConfig, putOpsAgentConfig, clearOpsApiKey, listOpsPackages,
+  getOpsItems, decideOpsItem,
 } from "../../api";
 import en from "../../i18n/locales/en.json";
 import zhCN from "../../i18n/locales/zh-CN.json";
@@ -37,6 +38,7 @@ vi.mock("../../api", async () => {
     getOpsItems: vi.fn().mockResolvedValue([]),
     readOpsItem: vi.fn(),
     postOpsReview: vi.fn(),
+    decideOpsItem: vi.fn(),
   };
 });
 
@@ -88,29 +90,31 @@ beforeEach(() => {
 // ── 票 #142:二级子 tab 重组 ─────────────────────────────────────────────
 
 describe("OpsPage — 子 tab 重组(票 #142)", () => {
-  it("默认子 tab=轮次:驾驶舱+过去轮次在场;裁决/档案/设置内容不在 DOM", () => {
+  it("默认子 tab=轮次:驾驶舱+过去轮次在场;待处理/档案/设置内容不在 DOM", () => {
     renderOps();
     expect(screen.getByRole("heading", { name: "Cockpit" })).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Past rounds" })).toBeTruthy();
     // 票 #148:触发动作入驾驶舱单卡,独立「轮次」节头撤除
     expect(screen.queryByRole("heading", { name: "Rounds" })).toBeNull();
-    // 非活动子 tab 不渲染(顶 tab 同款范式;#149 标题去「(只读)」限定词)
-    expect(screen.queryByRole("heading", { name: /^Pending review items( \(\d+\))?$/ })).toBeNull();
+    // 非活动子 tab 不渲染(顶 tab 同款范式;#742 审阅面退役,待处理顶上)
+    expect(screen.queryByRole("heading", { name: /^Pending( \(\d+\))?$/ })).toBeNull();
     expect(screen.queryByRole("heading", { name: "History" })).toBeNull();
-    expect(screen.queryByRole("heading", { name: "Rules" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: /Precedents/ })).toBeNull();
     expect(screen.queryByRole("combobox", { name: /health-round model/i })).toBeNull();
-    // 四个子 tab 在场,默认选中轮次
+    // 五个子 tab 在场(#742:轮次/待处理/档案/设置/通知),默认选中轮次
     const rounds = screen.getByRole("tab", { name: "Rounds" });
     expect(rounds).toHaveAttribute("aria-selected", "true");
-    expect(screen.getByRole("tab", { name: "Review" })).toHaveAttribute("aria-selected", "false");
+    expect(screen.getByRole("tab", { name: "Pending" })).toHaveAttribute("aria-selected", "false");
     expect(screen.getByRole("tab", { name: "Archive" })).toBeTruthy();
     expect(screen.getByRole("tab", { name: "Settings" })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "Notifications" })).toBeTruthy();
+    expect(screen.queryByRole("tab", { name: "Review" })).toBeNull(); // #742 审阅退役
   });
 
-  it("切「审阅」→ 审阅面让位其余子 tab 面板(票 #156)", async () => {
+  it("切「待处理」→ active 条目列表让位其余子 tab 面板(#742 两键面)", async () => {
     renderOps();
-    goSubTab("Review");
-    expect(await screen.findByRole("heading", { name: /^Pending review items( \(\d+\))?$/ })).toBeTruthy();
+    goSubTab("Pending");
+    expect(await screen.findByRole("heading", { name: /^Pending( \(\d+\))?$/ })).toBeTruthy();
     expect(screen.queryByRole("heading", { name: "Cockpit" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Run health round" })).toBeNull();
   });
@@ -145,9 +149,9 @@ describe("OpsPage — 子 tab 重组(票 #142)", () => {
     expect(screen.getByRole("button", { name: "Save all" })).toBeTruthy();
   });
 
-  it("裁⑦ 仅立项横幅恒挂(子 tab 重组不撤横幅)", () => {
+  it("恒挂注记不撤(#742 措辞改两键/Lark/判例库)", () => {
     renderOps();
-    expect(screen.getByText(/Four-key review/i)).toBeTruthy();
+    expect(screen.getByText(/Lark card or right here/i)).toBeTruthy();
   });
 });
 
@@ -165,17 +169,18 @@ describe("OpsPage — 壳层视觉修约(票 #147)", () => {
     });
   });
 
-  it("注记降级不撤除:「仅立项」一行注记恒挂于全部四个子 tab(裁⑦ 语义不变)", () => {
+  it("注记降级不撤除:一行注记恒挂于全部五个子 tab(#742 措辞改两键/Lark)", () => {
     renderOps();
-    for (const name of ["Rounds", "Review", "Archive", "Settings"] as const) {
+    const names = ["Rounds", "Pending", "Archive", "Settings", "Notifications"] as const;
+    for (const name of names) {
       if (name !== "Rounds") goSubTab(name);
-      expect(screen.getByText(/Four-key review/i)).toBeTruthy();
+      expect(screen.getByText(/Lark card or right here/i)).toBeTruthy();
     }
   });
 
   it("underline 子 tab:切换后 aria-selected 仅激活项为 true(role=tab 语义不弱化)", () => {
     renderOps();
-    const names = ["Rounds", "Review", "Archive", "Settings"] as const;
+    const names = ["Rounds", "Pending", "Archive", "Settings", "Notifications"] as const;
     for (const active of names) {
       if (active !== "Rounds") goSubTab(active);
       for (const name of names) {
@@ -975,6 +980,93 @@ describe("OpsPage — archive: precedents & export", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Export rules (.zip)" }));
     await waitFor(() => expect(createObjectURL).toHaveBeenCalled());
     expect(vi.mocked(exportOpsPrecedents)).toHaveBeenCalled();
+  });
+});
+
+// ── 票 #742:待处理横幅 + 待处理两键面 + 裁完即消 ───────────────────
+
+const PENDING_ITEM = {
+  id: "2026-12-01-item-aaaa000001", action: "retry_download",
+  args: { source: "spamhaus_drop" },
+  evidence: { consecutive_failures: 3, error_code: "HTTP 403" },
+  impact: "spamhaus_drop 数据停更,威胁覆盖面收缩",
+  rollback: "重新触发下载即可恢复;无不可逆变更",
+  dedup_key: { source: "spamhaus_drop", probe_class: "download", error_signature: "http_403" },
+  severity: "high", cause_group: "download_failure", status: "active",
+  supersedes: null, modified: "2026-12-01T10:00:00Z",
+};
+
+describe("OpsPage — 待处理横幅与裁完即消(票 #742)", () => {
+  it("横幅:N>0 显「N 条等你裁」(琥珀只给事件,硬规⑤);点击进待处理子 tab", async () => {
+    vi.mocked(getOpsItems).mockResolvedValue([
+      PENDING_ITEM,
+      { ...PENDING_ITEM, id: "2026-12-01-item-bbbb000002", args: { source: "greensnow" } },
+    ]);
+    renderOps();
+    fireEvent.click(await screen.findByRole("button", { name: /2 items awaiting your ruling/ }));
+    expect(screen.getByRole("heading", { name: /^Pending( \(\d+\))?$/ })).toBeTruthy();
+  });
+
+  it("N=0 不显横幅(默认 mock 空列表;琥珀不挂恒态,硬规⑤)", async () => {
+    vi.mocked(getOpsItems).mockResolvedValue([]);
+    renderOps();
+    await screen.findByRole("heading", { name: "Past rounds" });
+    expect(screen.queryByRole("button", { name: /awaiting your ruling/ })).toBeNull();
+  });
+
+  it("裁完即消:点「停用」→ 行即时移除 + 回执 + 横幅重拉归零消失(变异①锚:去掉 onDecided 重拉本用例红)", async () => {
+    // 前两次调用 = 挂载横幅 + 待处理面各自 load(同一条目);之后 = 裁完重拉(空)
+    vi.mocked(getOpsItems).mockResolvedValueOnce([PENDING_ITEM])
+      .mockResolvedValueOnce([PENDING_ITEM]).mockResolvedValue([]);
+    vi.mocked(decideOpsItem).mockResolvedValue({
+      item: PENDING_ITEM.id, decision: "disable", status: "done", executed: true,
+      precedent: "2026-12-01-ruling-abc.md", wake_at: null, already_done: false,
+    });
+    renderOps();
+    // 横幅先在场(1 条 active);切进待处理
+    await screen.findByRole("button", { name: /1 items awaiting your ruling/ });
+    goSubTab("Pending");
+    expect(await screen.findByRole("heading", { name: "Pending (1)" })).toBeTruthy();
+    // 问句一句 + 后果随键 + 两键并排
+    expect(screen.getByText("Disable source spamhaus_drop?")).toBeTruthy();
+    expect(screen.getByText(/stops downloading and disappears from lookups/)).toBeTruthy();
+    expect(screen.getByText(/no reminders for 7 days/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Disable" }));
+    expect(vi.mocked(decideOpsItem)).toHaveBeenCalledWith(PENDING_ITEM.id, "disable", undefined);
+    // 回执(role=status)+ 行即时移除(裁完即消)
+    expect(await screen.findByText("Disabled spamhaus_drop")).toBeTruthy();
+    expect(screen.queryByText("Disable source spamhaus_drop?")).toBeNull();
+    expect(screen.getByRole("heading", { name: "Pending (0)" })).toBeTruthy();
+    // 横幅重拉:第二次 getOpsItems 返回空 → 横幅消失(与 Lark 卡片同一份状态)
+    await waitFor(() => expect(
+      screen.queryByRole("button", { name: /awaiting your ruling/ }),
+    ).toBeNull());
+  });
+
+  it("继续观察:decide 带 days:7;回执「继续观察到 {date}」", async () => {
+    vi.mocked(getOpsItems).mockResolvedValueOnce([PENDING_ITEM])
+      .mockResolvedValueOnce([PENDING_ITEM]).mockResolvedValue([]);
+    vi.mocked(decideOpsItem).mockResolvedValue({
+      item: PENDING_ITEM.id, decision: "watch", status: "snoozed", executed: false,
+      precedent: null, wake_at: "2026-12-08T10:00:00Z", already_done: false,
+    });
+    renderOps();
+    goSubTab("Pending");
+    fireEvent.click(await screen.findByRole("button", { name: "Watch for 7 more days" }));
+    expect(vi.mocked(decideOpsItem)).toHaveBeenCalledWith(PENDING_ITEM.id, "watch", { days: 7 });
+    expect(await screen.findByText(/Watching until 2026-12-08/)).toBeTruthy();
+  });
+
+  it("decide 失败:红条 alert 人话化,行不消失", async () => {
+    vi.mocked(getOpsItems).mockResolvedValue([PENDING_ITEM]);
+    vi.mocked(decideOpsItem).mockRejectedValue(Object.assign(
+      new Error("unknown source"), { status: 500, code: "internal" }));
+    renderOps();
+    goSubTab("Pending");
+    fireEvent.click(await screen.findByRole("button", { name: "Disable" }));
+    await waitFor(() => expect(screen.getByRole("alert")).toBeTruthy());
+    expect(screen.getByRole("alert").textContent).toMatch(/Action failed/);
+    expect(screen.getByText("Disable source spamhaus_drop?")).toBeTruthy();
   });
 });
 

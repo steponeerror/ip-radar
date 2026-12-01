@@ -5,12 +5,13 @@ import { Modal } from "../components/Modal";
 import {
   readOpsLedger, listOpsPrecedents, readOpsPrecedent, exportOpsPrecedents,
   getOpsAgentConfig, putOpsAgentConfig, clearOpsApiKey,
+  getOpsItems,
   isUnauthorized,
   type OpsAgentConfig, type TaskState,
 } from "../api";
 import OpsPackagesSection from "./OpsPackagesSection";
 import OpsNotifySection from "./OpsNotifySection";
-import OpsReviewSection from "./OpsReviewSection";
+import OpsPendingSection from "./OpsPendingSection";
 import { OpsCockpit, OpsPastRounds } from "./OpsCockpit";
 import { OpsSearchInput } from "./OpsSearchInput";
 import { SectionHead } from "./OpsSectionHead";
@@ -603,11 +604,50 @@ function PrecedentsSection({ onUnauthorized }: { onUnauthorized: () => void }) {
   );
 }
 
-// 二级子 tab(票 #142):轮次(默认)/审阅/档案/设置。票 #156(P1 T4,
-// ADR 0006 术语双层):旧「裁决」→「审阅」——机制层 key 保留原词
-// (rulings/archive/UI 别名映射),UI 文案走 ops.tab.* 词条;待审条目
-// 的审阅面不在旧包里(包 = 只读报告,驻档案)。
-type OpsSubTab = "rounds" | "rulings" | "archive" | "settings" | "notify";
+// 二级子 tab(票 #142 → 票 #742 重组):轮次(默认)/待处理/档案/设置/通知。
+// 票 #742:「审阅」撤除(OpsReviewSection 删,四键面退役——Lark 卡片直裁 +
+// 待处理两键取代,旧 review 接口保留不显示,#739 §7);「待处理」新设
+// (OpsPendingSection);「通知」新设(渠道设置页)。机制层名 goRulings
+// 保留:目标 = 档案子 tab(轮次产物 = 报告,只读渲染驻彼处)。
+type OpsSubTab = "rounds" | "pending" | "archive" | "settings" | "notify";
+
+// 票 #742 待处理横幅:GET /api/ops/items 的 active 数 N;N=0 不显;N>0 琥珀
+// 一行「N 条等你裁 →」点进待处理子 tab(琥珀只给事件,票 #147 硬规⑤——
+// 待裁正是事件)。刷新时机 = 轮次收口(roundTick 下降沿,设计稿 §5)+
+// 待处理页裁完(onDecided,与 Lark 卡片同一份状态)。
+function OpsPendingBanner({ goPending, onUnauthorized, refreshTick }: {
+  goPending: () => void;
+  onUnauthorized: () => void;
+  refreshTick: number;
+}) {
+  const { t } = useI18n();
+  const [count, setCount] = useState<number | null>(null);
+
+  const load = useCallback(async () => {
+    try {
+      const items = await getOpsItems();
+      setCount(items.filter((it) => it.status === "active").length);
+    } catch (e) {
+      if (isUnauthorized(e)) onUnauthorized();
+      // 横幅计数拉取失败静默降级(非阻塞事件面;列表面有显式错误条)
+    }
+  }, [onUnauthorized]);
+
+  // eslint-disable-next-line react-hooks/set-state-in-effect
+  useEffect(() => { load(); }, [load, refreshTick]);
+
+  if (count == null || count === 0) return null;
+  return (
+    <button
+      type="button"
+      onClick={goPending}
+      className="flex w-full items-center gap-2 rounded-md border border-amber-400/40 bg-amber-400/10 px-3 py-2 text-left text-xs text-amber-400 transition-colors hover:bg-amber-400/15"
+    >
+      <span>{t("ops.pending.banner", { n: count })}</span>
+      <span aria-hidden>→</span>
+    </button>
+  );
+}
 
 export default function OpsPage({ onUnauthorized }: { onUnauthorized: () => void }) {
   const { t } = useI18n();
@@ -628,21 +668,31 @@ export default function OpsPage({ onUnauthorized }: { onUnauthorized: () => void
     if (prev === "running" && cur && cur !== "running") setRoundTick((n) => n + 1);
   }, [opsTask?.state]);
 
-  const subTabs: Array<{ id: OpsSubTab; key: "ops.tab.rounds" | "ops.tab.rulings" | "ops.tab.archive" | "ops.tab.settings" | "ops.tab.notify" }> = [
+  const subTabs: Array<{ id: OpsSubTab; key: "ops.tab.rounds" | "ops.tab.pending" | "ops.tab.archive" | "ops.tab.settings" | "ops.tab.notify" }> = [
     { id: "rounds", key: "ops.tab.rounds" },
-    { id: "rulings", key: "ops.tab.rulings" },
+    { id: "pending", key: "ops.tab.pending" },
     { id: "archive", key: "ops.tab.archive" },
     { id: "settings", key: "ops.tab.settings" },
     { id: "notify", key: "ops.tab.notify" },
   ];
 
+  // 票 #742:待处理横幅刷新拍——轮次收口(roundTick 上升)+ 页内裁完(onDecided)
+  const [pendingTick, setPendingTick] = useState(0);
+  useEffect(() => {
+    if (roundTick > 0) setPendingTick((n) => n + 1);
+  }, [roundTick]);
+  const onPendingDecided = useCallback(() => setPendingTick((n) => n + 1), []);
+
   return (
     <div>
-      {/* 恒挂注记(票 #156 随 ADR 0006 措辞修约:审阅四键——可逆动作同意即
-          执行,其余仅立项;旧「零自动执行」声明已被分级自动化推翻)。票 #147:
-          一行无底色小字注记;恒挂声明非事件,琥珀只留给事件性警示(硬规⑤)。
-          位置在子 tab 上方,四个子 tab 恒见。 */}
+      {/* 恒挂注记(票 #742 措辞修约:四键审阅退役,两键待处理 + Lark 卡片;
+          裁过的进判例库)。票 #147:一行无底色小字注记;琥珀只留给事件性
+          警示(硬规⑤)。位置在横幅与子 tab 之上。 */}
       <p className="text-[11px] text-zinc-500">{t("ops.disclaimer")}</p>
+      {/* 票 #742:待处理横幅(N=0 不显;琥珀只给事件,硬规⑤) */}
+      <div className="mt-2">
+        <OpsPendingBanner goPending={() => setSubTab("pending")} onUnauthorized={onUnauthorized} refreshTick={pendingTick} />
+      </div>
       {/* 票 #147:二级子 tab underline 式——去 chip 容器、字号较一级 tab
           (text-sm)降一级、与内容列左对齐;与一级 tab 的容器形态拉开两级
           视觉。role=tab / aria-selected 语义不弱化(underline 只换皮肤)。 */}
@@ -673,8 +723,8 @@ export default function OpsPage({ onUnauthorized }: { onUnauthorized: () => void
             <OpsPastRounds onGoRulings={goRulings} onUnauthorized={onUnauthorized} />
           </>
         )}
-        {subTab === "rulings" && (
-          <OpsReviewSection onUnauthorized={onUnauthorized} />
+        {subTab === "pending" && (
+          <OpsPendingSection onUnauthorized={onUnauthorized} onDecided={onPendingDecided} />
         )}
         {subTab === "archive" && (
           <>
