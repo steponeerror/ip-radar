@@ -64,21 +64,25 @@ def test_merge_groups_lineage_and_republish_chains():
 
 def test_build_votes_merges_same_family_to_single_vote():
     """firehol+ipsum 同家族 → 合并后一组 → 章不进样本,单票丢弃 +1;
-    spamhaus+ipsum 两组 → 进样本。"""
+    ciarm+ipsum 两组 → 进样本。#665(2026-12-01)起 firehol 声明转载
+    spamhaus 后 firehol×spamhaus 同族,第三方组换 ciarm(非派生、无
+    链边到 firehol)。夹具只放这三源:全名册下 ciarm 经 ziyadnz→ciarm
+    并入聚合器家族组(ziyadnz.py 注释同口径),此处「两组」依赖源清单
+    不含 ziyadnz。"""
     def ps(rows):
         out = {}
         for src, ip, ctype in rows:
             out.setdefault(src, set()).add((ip, ctype))
         return out
 
-    groups = merge_groups(["firehol", "ipsum", "spamhaus"])
+    groups = merge_groups(["firehol", "ipsum", "ciarm"])
     pair_sets = ps([("firehol", "1.1.1.1", "bot"), ("ipsum", "1.1.1.1", "bot"),
-                    ("spamhaus", "2.2.2.2", "bot"), ("ipsum", "2.2.2.2", "bot")])
+                    ("ciarm", "2.2.2.2", "bot"), ("ipsum", "2.2.2.2", "bot")])
     votes, dropped, oc_share = build_votes(pair_sets, groups)
-    # 1.1.1.1 合并后只剩聚合器一组 → 丢;2.2.2.2 spamhaus 链 + 聚合器两组 → 留
-    assert votes == [frozenset({"grp:spamhaus", "grp:firehol"})]
+    # 1.1.1.1 合并后只剩聚合器一组 → 丢;2.2.2.2 ciarm + 聚合器两组 → 留
+    assert votes == [frozenset({"grp:ciarm", "grp:firehol"})]
     assert dropped == 1
-    # oc_entangled_share:2.2.2.2 被 spamhaus/ipsum 同列,小集合 OC =
+    # oc_entangled_share:2.2.2.2 被 ciarm/ipsum 同列,小集合 OC =
     # 1/2 = 0.5 > OC_EXCLUSION(0.30),且分属不同组 → 该章被计缠绕
     assert oc_share == 1.0
 
@@ -358,17 +362,20 @@ def test_bootstrap_ci_brackets_point_estimate():
 # ── 10. 评审返工补测试(M1/S1/S6)────
 
 def _m1_model_doc():
-    """M1 用:25 个多票章(合并后 grp:firehol 与 grp:spamhaus 各 n_multi=25,
-    过 N_FLOOR=20)使 eligible_sources 非空;greensnow 的 declared_r 为空。"""
+    """M1 用:25 个多票章(合并后 grp:firehol 与 grp:ciarm 各 n_multi=25,
+    过 N_FLOOR=20)使 eligible_sources 非空;greensnow 的 declared_r 为空。
+    #665(2026-12-01)起 firehol 声明转载 spamhaus 后两源同族,第二组源
+    换 ciarm(非派生、无链边到 firehol;夹具只放这两组,全名册下 ciarm
+    经 ziyadnz→ciarm 并入聚合器家族组,见 test_build_votes… 注)。"""
     pairs = {"firehol": [[f"10.0.0.{i}", "bot", None] for i in range(25)],
-             "spamhaus": [[f"10.0.0.{i}", "bot", None] for i in range(25)],
+             "ciarm": [[f"10.0.0.{i}", "bot", None] for i in range(25)],
              "greensnow": [[f"10.9.9.{i}", "bot", None] for i in range(3)],
              "ipsum": [[f"10.8.8.{i}", "bot", None] for i in range(2)]}
     scores = [
         {"source": "firehol", "theta": 0.6, "declared_r": 0.6},
         {"source": "ipsum", "theta": 0.55, "declared_r": 0.55},
         {"source": "greensnow", "theta": 0.4, "declared_r": None},
-        {"source": "spamhaus", "theta": 0.7, "declared_r": 0.8},
+        {"source": "ciarm", "theta": 0.7, "declared_r": 0.8},
     ]
     return {"kind": "model", "generated_at": "2026-11-25",
             "corpus": {"n_ips": 30, "sha8": "deadbeef"},
