@@ -1,4 +1,4 @@
-// 工件名表单源(#202 C1 / spec C1;#207 T1 扩双管线):轮目录工件名的唯一真源(健康轮+发现轮)。
+// 工件名表单源(#202 C1 / spec C1;#207 T1 扩双管线;#563 扩发现轮候选清单件):轮目录工件名的唯一真源(健康轮+发现轮)。
 // 为什么:gates.mjs(inputs 声明/读面)、steps.mjs(写出面)、selftest-pipeline.mjs(清单面)三层
 // 曾各持手抄字符串(同名字符串 ~70 处),漂移即静默错位;单源后漂移由闭包哨
 // (selftest「工件名表单源」测)双向拦截:名表加项不更新写出面=红;步面新写工件不入表=红。
@@ -33,14 +33,23 @@ export const ARTIFACTS = Object.freeze({
   DISCOVER_SHORTLIST: "d2-shortlist.json",
   DISCOVER_MEASURE: "d3-measure.json",
   DISCOVER_ENQUEUE: "d4-enqueue.json",
+  // #563:发现轮候选清单件两形(ENQUEUE 出口写;机读+人读)。v2 出口件,不入
+  // discoverArtifactNames 闭包(同 enqueue-issues.json 判例:那件连本表都不入,v2 侧单源;
+  // 这里入表是因为 digest/日报经工件名读、禁手抄磁盘名)——v1 管线闭包(selftest 固定面
+  // 闭包/gate-contract 钉)不认识这两件,入闭包=假红。
+  DISCOVER_CANDIDATES_JSON: "candidates.json",
+  DISCOVER_CANDIDATES_MD: "candidates.md",
 });
 
-// 名表闭包面(清单遍历/闭包哨差集都用它;禁止 Object.keys 当名字用)。全量 22 名。
+// 名表闭包面(清单遍历/闭包哨差集都用它;禁止 Object.keys 当名字用)。全量 24 名(#563 起含候选清单件两形)。
 export const ARTIFACT_NAMES = Object.freeze(Object.values(ARTIFACTS));
 
-// 轮型固定面派生(#207 T1):闭包哨/门对拍按轮型取面,不拿全量 22 名错拍他轮目录。
+// 轮型固定面派生(#207 T1):闭包哨/门对拍按轮型取面,不拿全量 24 名错拍他轮目录。
 const DISCOVER_FIXED = ["DISCOVER_SCAN", "DISCOVER_SHORTLIST", "DISCOVER_MEASURE", "DISCOVER_ENQUEUE"];
-export const HEALTH_ARTIFACT_NAMES = Object.freeze(ARTIFACT_NAMES.filter((n) => !DISCOVER_FIXED.some((k) => ARTIFACTS[k] === n))); // 健康轮 18 固定名(位等价:与 #202 C1 表逐字节同)
+// #563 v2 出口件键(不入 DISCOVER_FIXED=不进 v1 轮目录闭包;HEALTH 排除面要含它——
+// 健康轮 18 名位等价冻结面不得被新增键污染)。
+const DISCOVER_V2_EXIT_KEYS = ["DISCOVER_CANDIDATES_JSON", "DISCOVER_CANDIDATES_MD"];
+export const HEALTH_ARTIFACT_NAMES = Object.freeze(ARTIFACT_NAMES.filter((n) => ![...DISCOVER_FIXED, ...DISCOVER_V2_EXIT_KEYS].some((k) => ARTIFACTS[k] === n))); // 健康轮 18 固定名(位等价:与 #202 C1 表逐字节同;#563 两件键同入排除面)
 export const discoverArtifactNames = () => DISCOVER_FIXED.map((k) => ARTIFACTS[k]).concat([ARTIFACTS.BUDGET, ARTIFACTS.GATES, ARTIFACTS.STATE]); // 发现轮 7 固定名(d1-d4+09/gates/state)
 
 // 发现轮 SHORTLIST transcript 名(#217 T3.5):real/faux 同名;不入 ARTIFACTS 固定表(表=健康轮 18 名
