@@ -212,14 +212,32 @@ export function fixtureDiscoveryMethods(fx = {}) {
 // 不回放);坏行跳过不掷错(回放是补面非门面——门面吞坏行才是假读数,回放面宁少算)。
 // 工具名过滤=DISCOVERY_TOOLS 闭集(健康轮 probe 工具不混入)。
 export function replayDiscoverSeeds(ctx) {
-  const rows = readJsonl(path.join(ctx.dir, DISCOVER_SHORTLIST_TRANSCRIPT)) // 缺席/坏行/空行=[]或跳过(宁少算,jsonl.mjs 同判)
+  const cand = readJsonl(path.join(ctx.dir, DISCOVER_SHORTLIST_TRANSCRIPT)) // 缺席/坏行/空行=[]或跳过(宁少算,jsonl.mjs 同判)
     .filter((o) => o?.type === "registry_seed" && DISCOVERY_TOOLS.includes(o.tool) && o.sc && typeof o.sc.ok === "boolean")
-    .map((o) => ({ tool: o.tool, ok: o.sc.ok }));
+    .map((o) => ({ call_id: o.call_id, tool: o.tool, ok: o.sc.ok }));
   let m = null;
   try { m = JSON.parse(fs.readFileSync(path.join(ctx.dir, A.DISCOVER_MEASURE), "utf8")); } catch { /* 缺席=步未达 */ }
   if (m && Array.isArray(m.tool_seeds))
     for (const s of m.tool_seeds)
-      if (s && DISCOVERY_TOOLS.includes(s.tool) && s.sc && typeof s.sc.ok === "boolean") rows.push({ tool: s.tool, ok: s.sc.ok });
+      if (s && DISCOVERY_TOOLS.includes(s.tool) && s.sc && typeof s.sc.ok === "boolean") cand.push({ call_id: s.call_id, tool: s.tool, ok: s.sc.ok });
+  // call_id 首见胜出去重(#722):真面(v1 单 ctx 律,faux.mjs runRealStep SHORTLIST ensureDiscoverHost)
+  // SHORTLIST 与 MEASURE 共用轮级宿主单例,d3 tool_seeds=宿主快照混入 SHORTLIST 种子,d2 转录
+  // 已有同 call_id 行——不去重=回放重复登记,通道计数翻倍。活宿主面 shortlistSeedRowsNotInHost
+  // (steps.mjs)同口径 call_id 去重;首见=d2 转录行在前(真面留痕)。无 call_id 行不过滤(旧
+  // 工件兼容,宁少算律不涉);本面是补面非门面,重复不掷错只去重(回放面宁少算,同坏行跳过律)。
+  // 两种「重复」别混(#722 评审建议改 5):转录内同 id 两行=面损坏(写入层不可能合法产生)→
+  // G_DEEP 门红;此处 d2 与 tool_seeds 同 id=工件的合法形状(宿主快照按设计含 SHORTLIST 种子,
+  // 同源)→ 只去重。
+  const seen = new Set();
+  const rows = [];
+  for (const r of cand) {
+    if (r.call_id === undefined) rows.push({ tool: r.tool, ok: r.ok });
+    else {
+      if (seen.has(r.call_id)) continue;
+      seen.add(r.call_id);
+      rows.push({ tool: r.tool, ok: r.ok });
+    }
+  }
   return rows;
 }
 

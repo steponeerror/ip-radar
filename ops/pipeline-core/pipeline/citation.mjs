@@ -29,7 +29,7 @@ const TRANSCRIPT_PTR_RE = new RegExp(`^${DISCOVER_SHORTLIST_TRANSCRIPT.replace(/
 
 // call id 双面等效(同上判例):剥 `call_`/`c-` 前缀比 hex 体;两形皆非的 id 原串比(照旧拒幽灵)。
 const CALL_ID_FACES = /^(?:call_|c-)([0-9a-f]{8,})$/;
-function callIdBody(id) {
+export function callIdBody(id) { // 导出=#722:DEEP 转录面(deepSeeds)重复检测同口径复用(两面体等效去重单一实现)
   if (typeof id !== "string") return id;
   const m = CALL_ID_FACES.exec(id);
   return m ? m[1] : id;
