@@ -75,6 +75,7 @@ function ConfigSection({ onUnauthorized }: { onUnauthorized: () => void }) {
     setCfg(c);
     setModelHealth(c.model_health);
     setModelDiscover(c.model_discover);
+    setClearUnsupported(new Set()); // 评审④:重拉成功即复位变灰(404 是 #741 未上线的过渡态,不是永久态)
   };
 
   const load = useCallback(async () => {
@@ -197,7 +198,8 @@ function ConfigSection({ onUnauthorized }: { onUnauthorized: () => void }) {
   };
 
   // 清除单格(#742 B 案):204 → 重拉(回落 env/未配置);404 → 后端未支持,
-  // 该格变灰 + 文案,不弹错(主会话裁;后端口在 #741)
+  // 该格变灰 + 文案,不弹错(主会话裁;后端口在 #741);其余错误(500/网络,
+  // #741 后可达)→ 全局错条人话化,不静默吞(评审③)
   const clearCell = (kind: "api_keys" | "tool_keys", id: string) => {
     const cellKey = `${kind}:${id}`;
     setClearingId(cellKey);
@@ -207,6 +209,8 @@ function ConfigSection({ onUnauthorized }: { onUnauthorized: () => void }) {
         if (isUnauthorized(e)) { onUnauthorized(); return; }
         if ((e as { status?: number }).status === 404) {
           setClearUnsupported((s) => new Set(s).add(cellKey));
+        } else {
+          setError(t("ops.cfg.clearFailed", { msg: opsErrorText(t, e, t("ops.cfg.loadFailed")) }));
         }
       })
       .finally(() => setClearingId(null));
@@ -336,7 +340,9 @@ function ConfigSection({ onUnauthorized }: { onUnauthorized: () => void }) {
                 </div>
               ) : (
                 <p className="px-3 py-6 text-center text-xs text-zinc-500">
-                  {q ? t("ops.cfg.keysNoMatch") : t("ops.cfg.keysEmpty")}
+                  {cfg != null
+                    ? (q ? t("ops.cfg.keysNoMatch") : t("ops.cfg.keysEmpty"))
+                    : null /* 加载失败无目录:错误条已在,不谎报「目录为空」(评审③附带) */}
                 </p>
               )}
             </div>

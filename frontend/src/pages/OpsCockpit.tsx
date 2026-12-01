@@ -7,7 +7,7 @@ import {
   type OpsPackageInfo, type OpsRoundType, type TaskState,
 } from "../api";
 import { opsErrorText, roundErrorText, humanizeRoundMessage } from "./opsErrorText";
-import { ledgerRows, splitUsage, pkgMatchesRow, type LedgerRow } from "./opsLedger";
+import { ledgerRows, splitUsage, pkgMatchesRow, roundTimeOf, type LedgerRow } from "./opsLedger";
 import { LEDGER_CELL, LEDGER_COL_KEYS, PAST_EXTRA_COL_KEYS, relTime, noteText, thClass, tdNumClass, tdTimeClass, usageText } from "./opsTable";
 import { SectionHead } from "./OpsSectionHead";
 import { useArrivalNow } from "./useArrivalNow";
@@ -437,7 +437,7 @@ export function OpsPastRounds({ onGoRulings, onUnauthorized }: {
                 return (
                   <tr key={p.name}>
                     <td className={tdTimeClass} title={rt.title}>{t(rt.key, rt.vars)}</td>
-                    <td className="px-3 py-1.5">{p.name.split("-")[3] ?? "—"}</td>
+                    <td className="px-3 py-1.5">{roundTimeOf(p.name)}</td>
                     <td className="px-3 py-1.5">—</td>
                     <td className={tdNumClass}>—</td>
                     <td className={tdNumClass}>—</td>

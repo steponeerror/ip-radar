@@ -92,11 +92,13 @@ export default function OpsNotifySection({ onUnauthorized }: { onUnauthorized: (
 
   const saveAll = () => {
     if (busy) return;
+    // #739 §4 契约句(#743 评审必改①):value 缺省 = 保持现值。未重填行只回
+    // {id},绝不回填 scheme 串——写口只回尾 4,原值不可重填,回填即覆盖真值。
     const uiRows = [
-      ...urlRows.filter((c) => c.from === "ui").map((c) => ({
-        id: c.id,
-        value: (drafts[c.id] ?? "").trim() || c.scheme, // 未重填 = 保持现值(尾 4 所在行)
-      })),
+      ...urlRows.filter((c) => c.from === "ui").map((c) => {
+        const v = (drafts[c.id] ?? "").trim();
+        return v ? { id: c.id, value: v } : { id: c.id };
+      }),
       ...added.map((value) => ({ value })),
     ];
     const larkFields = LARK_APP_FIELDS.map((f) => (larkDraft[f.id] ?? "").trim());

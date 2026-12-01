@@ -41,3 +41,15 @@ export function pkgMatchesRow(pkgName: string, date: string, round: string): boo
   if (pkgName.startsWith(`${date}-${round}-`)) return true; // 旧名
   return new RegExp(`^${date}-\\d{4}-${round}(?:-r\\d+)?\\.md$`).test(pkgName); // 新名
 }
+
+// 轮次包名里的 HHMM(过去轮次孤儿行「轮次」列用,评审⑥:不再用裸
+// split("-")[3] 取段)——与 pkgMatchesRow 同一套双写兼容:新名
+// YYYY-MM-DD-HHMM-<round>[-rN].md 的 HHMM 紧跟日期段(纯数字 4 位),旧名
+// YYYY-MM-DD-<round>-HHMM.md 的 HHMM 在轮名之后;都不是轮次包名如实显「—」。
+export function roundTimeOf(pkgName: string): string {
+  const m = pkgName.replace(/\.md$/, "").match(/^(\d{4}-\d{2}-\d{2})-(.+)$/);
+  if (!m) return "—";
+  const rest = m[2].split("-");
+  if (/^\d{4}$/.test(rest[0])) return rest[0]; // 新名:HHMM 在日期后
+  return rest[1] ?? "—"; // 旧名:HHMM 在轮名后
+}

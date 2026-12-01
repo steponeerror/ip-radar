@@ -118,7 +118,9 @@ export default function OpsPendingSection({ onUnauthorized, onDecided }: {
             const source = typeof it.args?.source === "string" ? it.args.source : "—";
             return (
               <li key={it.id} className="px-4 py-2.5 text-xs">
-                {/* 一句问句(设计稿 §5):问句 + impact 原文(title 留底) */}
+                {/* 标题直述 + impact 原文(title 留底)。评审⑤:#740 规范「问句式待办」
+                    条 = 动词短语直述,不写确认话术(停用可逆,非危险动作);设计稿 §5
+                    的「问句」指条目自己的 summary 首行,前端不另造问句 */}
                 <p className="text-zinc-200">{t("ops.pending.ask", { source })}</p>
                 <p className="mt-1 text-[11px] text-zinc-500" title={it.impact}>
                   {it.impact}

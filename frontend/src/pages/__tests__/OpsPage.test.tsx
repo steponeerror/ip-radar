@@ -193,7 +193,7 @@ describe("OpsPage — 壳层视觉修约(票 #147)", () => {
     }
   });
 
-  it("节头计数:孤儿折叠时口径如实「可见行数 + N 包」;展开后计入行数;空表如实显 (0)(票 #742;视觉门 2026-10-21 微5)", async () => {
+  it("节头计数:孤儿折叠时口径如实「可见行数 + N 包」;展开后计入行数;空表如实显 (0)(票 #742;视觉门 G-05)", async () => {
     vi.mocked(listOpsPackages).mockResolvedValue([
       { name: "2026-10-21-health-0800.md", size: 512, modified: "2026-10-21T08:00:00Z" },
     ]);
@@ -961,6 +961,20 @@ describe("OpsPage — key 格子与模块缓存(票 #742)", () => {
     expect(screen.getByLabelText("zai-coding-cn").closest("label")?.querySelector("button"))
       .toBeNull();
     expect(screen.getAllByRole("button", { name: "Clear" })).toHaveLength(1);
+    // 评审④:后续 load() 成功(#741 上线重拉)→ 变灰复位,清除钮回来
+    vi.mocked(clearOpsApiKey).mockResolvedValue(undefined);
+    fireEvent.click(screen.getAllByRole("button", { name: "Clear" })[0]); // 剩下的一格 = jina
+    await waitFor(() =>
+      expect(screen.queryByText(/not supported by the backend yet/i)).toBeNull());
+    expect(screen.getAllByRole("button", { name: "Clear" })).toHaveLength(2);
+  });
+
+  it("清除 500:全局错条人话化「清除失败:{msg}」,不静默吞(评审③;#741 后可达)", async () => {
+    vi.mocked(clearOpsApiKey).mockRejectedValue(new Error("boom"));
+    renderOps();
+    goSubTab("Settings");
+    fireEvent.click((await screen.findAllByRole("button", { name: "Clear" }))[0]);
+    expect(await screen.findByText(/Clear failed: boom/)).toBeTruthy();
   });
 
   it("模块级缓存:第二次挂载先显缓存再后台刷新(fetch 在飞也立即可见)", async () => {
@@ -1052,7 +1066,7 @@ const PENDING_ITEM = {
   supersedes: null, modified: "2026-12-01T10:00:00Z",
 };
 
-describe("OpsPage — 待处理横幅与裁完即消(票 #742)", () => {
+describe("OpsPage — 待处理横幅与裁完即消(票 #742;视觉门 G-05)", () => {
   it("横幅:N>0 显「N 条等你裁」(琥珀只给事件,硬规⑤);点击进待处理子 tab", async () => {
     vi.mocked(getOpsItems).mockResolvedValue([
       PENDING_ITEM,
@@ -1084,14 +1098,14 @@ describe("OpsPage — 待处理横幅与裁完即消(票 #742)", () => {
     goSubTab("Pending");
     expect(await screen.findByRole("heading", { name: "Pending (1)" })).toBeTruthy();
     // 问句一句 + 后果随键 + 两键并排
-    expect(screen.getByText("Disable source spamhaus_drop?")).toBeTruthy();
+    expect(screen.getByText("Source spamhaus_drop keeps failing")).toBeTruthy();
     expect(screen.getByText(/stops downloading and disappears from lookups/)).toBeTruthy();
     expect(screen.getByText(/no reminders for 7 days/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Disable" }));
     expect(vi.mocked(decideOpsItem)).toHaveBeenCalledWith(PENDING_ITEM.id, "disable", undefined);
     // 回执(role=status)+ 行即时移除(裁完即消)
     expect(await screen.findByText("Disabled spamhaus_drop")).toBeTruthy();
-    expect(screen.queryByText("Disable source spamhaus_drop?")).toBeNull();
+    expect(screen.queryByText("Source spamhaus_drop keeps failing")).toBeNull();
     expect(screen.getByRole("heading", { name: "Pending (0)" })).toBeTruthy();
     // 横幅重拉:第二次 getOpsItems 返回空 → 横幅消失(与 Lark 卡片同一份状态)
     await waitFor(() => expect(
@@ -1122,7 +1136,7 @@ describe("OpsPage — 待处理横幅与裁完即消(票 #742)", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Disable" }));
     await waitFor(() => expect(screen.getByRole("alert")).toBeTruthy());
     expect(screen.getByRole("alert").textContent).toMatch(/Action failed/);
-    expect(screen.getByText("Disable source spamhaus_drop?")).toBeTruthy();
+    expect(screen.getByText("Source spamhaus_drop keeps failing")).toBeTruthy();
   });
 });
 

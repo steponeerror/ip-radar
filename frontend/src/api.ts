@@ -1033,11 +1033,13 @@ export async function listAlertChannels(): Promise<AlertChannels> {
   return requestJson("/api/admin/alert-channels", undefined, "Failed to load alert channels");
 }
 
-// 整表替换(#739 §4:与设置页「保存全部」习惯一致):id 有 = 改该行 value,
-// id 无 = 增;ui 列表非空时覆盖 env 兜底(同 token 面裁决)。lark_app 凭据
-// 有填才随 PUT 带(五字段全填,后端 422 挡半填)。返回写后列表(回显尾 4)。
+// 整表替换(#739 §4:与设置页「保存全部」习惯一致):id 有且 value 缺省 =
+// 保持现值(前端只回尾 4,不可能重填原值,#743 评审必改①补的契约句,#741 同律),
+// id 有且 value 在 = 改,id 无 = 增(value 必填);ui 列表非空时覆盖 env 兜底
+// (同 token 面裁决)。lark_app 凭据有填才随 PUT 带(五字段全填,后端 422 挡半填)。
+// 返回写后列表(回显尾 4)。
 export async function putAlertChannels(
-  payload: { channels?: Array<{ id?: string; value: string }>; lark_app?: LarkAppCredentials },
+  payload: { channels?: Array<{ id?: string; value?: string }>; lark_app?: LarkAppCredentials },
 ): Promise<AlertChannels> {
   return requestJson("/api/admin/alert-channels", {
     method: "PUT",

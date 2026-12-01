@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { ledgerRows, pkgMatchesRow } from "../opsLedger";
+import { ledgerRows, pkgMatchesRow, roundTimeOf } from "../opsLedger";
 
 // 票 #148:台账解析小件纯函数单测——「冻结表头行被跳过」钉死。伪表头 bug
 // 根因:过往轮次表取「末 N 行」时把解析结果首行(T4 冻结表头
@@ -53,5 +53,19 @@ describe("pkgMatchesRow — 新旧包名双兼容(票 #742)", () => {
     expect(pkgMatchesRow("2026-10-20-1126-health-r2.md", "2026-10-20", "health")).toBe(true);
     expect(pkgMatchesRow("2026-10-20-1126-health-r12.md", "2026-10-20", "health")).toBe(true);
     expect(pkgMatchesRow("2026-10-20-1126-health-r.md", "2026-10-20", "health")).toBe(false);
+  });
+});
+
+// ── 票 #742 评审⑥:roundTimeOf 抽轮次包名的 HHMM(「轮次」列列位,双写兼容同源)──
+describe("roundTimeOf — 包名 HHMM 抽取(新旧名双兼容,票 #742)", () => {
+  it("新名取第 2 段(含 -rN 回放后缀),旧名取第 3 段", () => {
+    expect(roundTimeOf("2026-12-01-1130-health.md")).toBe("1130");
+    expect(roundTimeOf("2026-12-01-0930-discover-r2.md")).toBe("0930");
+    expect(roundTimeOf("2026-12-01-health-1130.md")).toBe("1130");
+    expect(roundTimeOf("2026-12-01-discover-0930.md")).toBe("0930");
+  });
+
+  it("两格式都不匹配返回「—」(任意包名不崩)", () => {
+    expect(roundTimeOf("random-report.md")).toBe("—");
   });
 });

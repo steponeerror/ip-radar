@@ -70,7 +70,7 @@ describe("OpsNotifySection — URL 类渠道列表(票 #742)", () => {
     expect(await screen.findByText(/No channels yet/i)).toBeTruthy();
   });
 
-  it("更换 = 行内密码框(new-password,write-only);填写后保存走 PUT 对应行", async () => {
+  it("更换 = 行内密码框(new-password,write-only;视觉门 G-09);填写后保存走 PUT 对应行", async () => {
     vi.mocked(putAlertChannels).mockResolvedValue({ channels: CHANNELS });
     renderSection();
     const rows = await screen.findAllByRole("listitem");
@@ -113,8 +113,12 @@ describe("OpsNotifySection — URL 类渠道列表(票 #742)", () => {
     expect(screen.getAllByRole("listitem")).toHaveLength(3);
     fireEvent.click(screen.getByRole("button", { name: "Save all" }));
     await waitFor(() => expect(vi.mocked(putAlertChannels)).toHaveBeenCalledWith({
-      channels: [{ id: "ch-1", value: "lark://" }, { value: "https://example.com/hook" }],
+      // 未重填行只回 {id}(value 缺省 = 保持现值,#739 §4 契约句,#743 评审必改①)
+      channels: [{ id: "ch-1" }, { value: "https://example.com/hook" }],
     }));
+    // 显式断言:未重填行不带 value(回填 scheme 串会覆盖真 webhook,写口无法找回)
+    expect(vi.mocked(putAlertChannels).mock.calls[0][0].channels?.[0])
+      .not.toHaveProperty("value");
   });
 
   it("发条测试:按钮态 idle→testing→已发;失败态红字可重点", async () => {
