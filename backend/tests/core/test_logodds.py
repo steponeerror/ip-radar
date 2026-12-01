@@ -470,6 +470,146 @@ def test_corroborated_after_dedup_derived_stronger_still_counts_first_hands():
         [("abuseipdb", 1.386), ("spamhaus", 1.0), ("ziyadnz", 2.197)]) is True
 
 
+# ── #701 同源多观测时钟合并(首见取最早、最近见到取最晚)──────────
+
+def test_source_ts_semantics_lookup():
+    """语义查法(#701):注册表按源名查 single_timestamp_means——真实
+    声明源(abuseipdb,#523 五改键之一)返回 last_seen;未登记名按缺省
+    first_seen。真路径接线钉子(测试不打桩,#615 基线闸:新增测试
+    不加 monkeypatch.setattr)。"""
+    from ipdb._logodds import _source_ts_semantics
+    assert _source_ts_semantics("abuseipdb") == "last_seen"
+    assert _source_ts_semantics("no-such-source-in-registry") == "first_seen"
+
+
+def test_accuser_pool_clock_merge_first_seen_takes_min():
+    """#701 主案:同源两行 fs 新旧不同、ls 全缺(first_seen 语义源)→
+    系数按最早 fs 算,不再落在最新行(旧取法 = fs_max,钟被喂年轻)。
+    threatfox 镜像形状(多行 IOC,fs 漂移)的函数级钉子;把 min 改回
+    max 本用例必红。源名未注册 → 缺省 first_seen 语义,免注册表桩
+    (#615)。"""
+    now = datetime(2026, 12, 1, tzinfo=timezone.utc)
+    old_fs, new_fs = "2026-04-07T00:00:00+00:00", "2026-09-14T00:00:00+00:00"
+    entries = [
+        ("logodds-701-src", 0.85, new_fs),   # 新 fs 在先(旧取法胜出行)
+        ("logodds-701-src", 0.85, old_fs),
+    ]
+    pool = accuser_pool(entries, "c2-server", now=now)
+    assert pool == [("logodds-701-src",
+                     coefficient(0.85, old_fs, "c2-server", now=now))]
+    assert pool[0][1] < coefficient(0.85, new_fs, "c2-server", now=now)
+
+
+def test_accuser_pool_clock_merge_last_seen_takes_max():
+    """#701:同源两行 ls 不同 → 取最晚(last_seen 一律 max);合并钟
+    = max(max fs, max ls) = 旧逐行最大有效钟,系数与旧取法逐位同值
+    (fact-pack Q3:「last_seen 取 max 在钟龄意义上已是现状」)。"""
+    now = datetime(2026, 12, 1, tzinfo=timezone.utc)
+    entries = [
+        ("logodds-701-src", 0.9, "2026-06-01T00:00:00+00:00", "scanner",
+         "2026-08-01T00:00:00+00:00"),
+        ("logodds-701-src", 0.9, "2026-07-01T00:00:00+00:00", "scanner",
+         "2026-08-15T00:00:00+00:00"),
+    ]
+    pool = accuser_pool(entries, now=now)
+    assert pool == [("logodds-701-src", coefficient(
+        0.9, "2026-06-01T00:00:00+00:00", "scanner", now=now,
+        last_seen="2026-08-15T00:00:00+00:00"))]
+
+
+def test_accuser_pool_clock_merge_last_seen_semantics_fs_takes_max():
+    """#701:last_seen 语义源(真实注册源 abuseipdb,#523 五改键之一)
+    的「唯一时间」= 最近一次见到,多行取 max(fs) 而非 min——取错方向
+    会把钟退回最早一行。本用例与 min 变异互斥(max 改 min 本用例红)。
+    带 first_seen 是镜像滞后期的形状(生产里 #523 后 abuseipdb 只写
+    last_seen,#702 评审 N5);作为语义分支的单元测试成立。"""
+    now = datetime(2026, 12, 1, tzinfo=timezone.utc)
+    entries = [
+        ("abuseipdb", 0.9, "2026-01-01T00:00:00+00:00", "abuse"),
+        ("abuseipdb", 0.9, "2026-10-01T00:00:00+00:00", "abuse"),
+    ]
+    pool = accuser_pool(entries, now=now)
+    assert pool == [("abuseipdb",
+                     coefficient(0.9, "2026-10-01T00:00:00+00:00", "abuse",
+                                 now=now))]
+
+
+def test_accuser_pool_clock_merge_ls_older_than_fs_clamped():
+    """#701 + #523 返工裁决既有钳制:合并出 ls* < fs* 的上游错值组合
+    (行 A 只有旧 fs,行 B 新 fs + 更早 ls)→ _age_days 取较晚者
+    (= fs*,#702 评审 N4:正系数域里是较高系数的那个选择,仍 ≤ 旧逐行
+    max),不另判。"""
+    now = datetime(2026, 12, 1, tzinfo=timezone.utc)
+    entries = [
+        ("logodds-701-src", 0.85, "2026-06-01T00:00:00+00:00"),
+        ("logodds-701-src", 0.85, "2026-08-01T00:00:00+00:00", "scanner",
+         "2026-05-01T00:00:00+00:00"),   # ls 早于合并后 fs*
+    ]
+    pool = accuser_pool(entries, now=now)
+    assert pool == [("logodds-701-src",
+                     coefficient(0.85, "2026-06-01T00:00:00+00:00", "scanner",
+                                 now=now))]
+
+
+def test_accuser_pool_clock_merge_never_raises_any_coeff():
+    """#701 「只降不升」:任一同源多行输入,合并后系数 ≤ 旧逐行 max
+    取法,r 取任何符号(fact-pack §1 全镜像模拟无地址分数上升;
+    #702 评审 M2 更正:负系数域同样成立——池取 max 本落在最老一行,
+    合并钟不早于最早行钟,只会更负或不变,不存在「向 0 升」)。
+    前提 = 各 ctype 半衰期相同(DECAY_OVERRIDES 空,本用例同 ctype);
+    跨 ctype × 按类型半衰期的已知边界另见
+    test_accuser_pool_cross_ctype_shared_clock。严格档(两行 fs 可解析
+    且不同、ls 全不可解析)用严格 <,让 min→max 主变异必红(#702
+    评审 S3:原版在该档取 ≤ 是恒真式)。"""
+    now = datetime(2026, 12, 1, tzinfo=timezone.utc)
+    fss = ["2026-01-01T00:00:00+00:00", "2026-05-01T00:00:00+00:00",
+           "2026-09-01T00:00:00+00:00", None, "not-a-date"]
+    lss = [None, "2026-07-01T00:00:00+00:00", "2026-11-01T00:00:00+00:00",
+           "junk"]
+    for r in (0.4, 0.55, 0.7, 0.85, 0.95):   # 0.4 = 负系数域(M2 更正后入域)
+        for fs_a in fss:
+            for ls_a in lss:
+                for fs_b in fss:
+                    entries = [("logodds-701-src", r, fs_a, "abuse", ls_a),
+                               ("logodds-701-src", r, fs_b, "abuse")]
+                    merged_c = accuser_pool(entries, now=now)[0][1]
+                    old_c = max(
+                        coefficient(r, fs_a, "abuse", now=now, last_seen=ls_a),
+                        coefficient(r, fs_b, "abuse", now=now))
+                    strict = (r > 0.5
+                              and fs_a in fss[:3] and fs_b in fss[:3]
+                              and fs_a != fs_b
+                              and ls_a in (None, "junk"))
+                    # r ≤ 0.5 时该形状合并钟 = 最老行钟,合并 = 旧 max
+                    # (相等非严格),严格档只设在正系数域
+                    if strict:
+                        assert merged_c < old_c, (r, fs_a, ls_a, fs_b)
+                    else:
+                        assert merged_c <= old_c + 1e-12, (r, fs_a, ls_a, fs_b)
+
+
+def test_accuser_pool_cross_ctype_shared_clock():
+    """跨组池化下同源不同 ctype(#702 评审 S3/M1 反例档):合并钟全源
+    共享,半衰期查表仍按各行类型(空表现状 = 同值)。按类型半衰期
+    (#543 填 DECAY_OVERRIDES)落地后,最年轻一行的钟会借给别的 ctype、
+    系数可能高于旧逐行 max——这里会升,是已知边界(反例推导见 #702
+    评审报告 ①);届时须改按 (r, ctype) 各取各的 ls 或另票。
+    空表现状逐位钉:两 ctype 同值 = 最早 fs 的系数,不随新 fs 行变年轻。"""
+    now = datetime(2026, 12, 1, tzinfo=timezone.utc)
+    entries = [
+        ("logodds-701-src", 0.85, "2026-01-01T00:00:00+00:00", "c2-server"),
+        ("logodds-701-src", 0.85, "2026-09-01T00:00:00+00:00", "scanner"),
+    ]
+    pool = accuser_pool(entries, now=now)
+    assert pool == [("logodds-701-src",
+                     coefficient(0.85, "2026-01-01T00:00:00+00:00",
+                                 "c2-server", now=now))]
+    assert pool[0][1] == coefficient(0.85, "2026-01-01T00:00:00+00:00",
+                                     "scanner", now=now)   # 空 = 同半衰期
+    assert pool[0][1] < coefficient(0.85, "2026-09-01T00:00:00+00:00",
+                                    "scanner", now=now)    # 未被新行喂年轻
+
+
 # ── #543/#698 半衰期表绊线(票 B 第三件)──
 
 def test_decay_overrides_keys_must_be_classification_types():
