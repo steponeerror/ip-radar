@@ -269,24 +269,30 @@ def test_anchor_oc_uses_latest_run_and_renders_values(tmp_path):
     })
     lines = render_anchor_oc(root)
     # #714 起 ANCHOR_PAIRS 从 LINEAGE_ANCHORS 派生(15 对),按对名取行,
-    # 不再按位取(位置随声明面漂)
-    et_sh = next(l for l in lines if l.startswith("锚对 OC: emerging_threats×spamhaus"))
+    # 不再按位取(位置随声明面漂);节首多一行计数行,不占对位
+    assert lines[0].startswith("锚对 OC:") and "有读数" in lines[0]
+    pair_lines = lines[1:]
+    assert len(pair_lines) == len(ANCHOR_PAIRS)
+    et_sh = next(l for l in pair_lines if l.startswith("锚对 OC: emerging_threats×spamhaus"))
     assert et_sh == "锚对 OC: emerging_threats×spamhaus = 0.50(只监测不设门)"
-    fh_gs = next(l for l in lines if l.startswith("锚对 OC: firehol×greensnow"))
+    fh_gs = next(l for l in pair_lines if l.startswith("锚对 OC: firehol×greensnow"))
     assert "N/A(名单缺失)" in fh_gs
-    assert len(lines) == len(ANCHOR_PAIRS)
+    # r1 只有 et/sh/firehol 三源在→3 对有读数,其余 12 对 N/A
+    assert f"有读数 3 / N/A {len(ANCHOR_PAIRS) - 3}" in lines[0]
 
 
 def test_anchor_oc_missing_dir_never_crashes(tmp_path):
     lines = render_anchor_oc(tmp_path / "nope")
-    assert len(lines) == len(ANCHOR_PAIRS)
-    assert all("N/A(名单缺失)" in l for l in lines)
+    # 全部 N/A 折一行(名单缺失),不再 15 行同文
+    assert lines == [f"锚对 OC:{len(ANCHOR_PAIRS)} 对全部 N/A(名单缺失)"]
 
 
 # ── ANCHOR_PAIRS 派生钉(#714)──────────────────────────────────
 # 字面清单 = 派生式 `(r, a) for r, os in sorted(LINEAGE_ANCHORS.items())
 # for a in os` 在声明面现状(#665 后 15 对)下的应有结果;声明面或派生式
-# 漂移即红(提醒同步改这里)。
+# 漂移即红(提醒同步改这里)。声明面冻结的正主是
+# `tests/eval/test_eval_config.py::test_republishes_closure_covers_production_anchors`;
+# 本钉独有的是派生结果(排序/方向)。
 _EXPECTED_ANCHOR_PAIRS = (
     ("danmeuk_tor", "tor_exits"),
     ("emerging_threats", "spamhaus"),

@@ -39,8 +39,9 @@ RESET_NOTE_KINDS = frozenset({"truth", "infra", "neutral"})
 
 # S24 转载锚对 OC 监测(只监测不设门): OC = |A∩B|/min(|A|,|B|)
 # 清单从 LINEAGE_ANCHORS 派生(#714,#665 评审「手抄清单未跟上声明账目」;
-# 声明面真源 = 各源类 republishes 属性,_registry import 时灌装——评审
-# B8「抄一份漂移一份」同律,本处不再手抄)。每对 = (转载者, 原创锚);
+# 声明面真源 = 各源类 republishes 属性,_registry import 时灌装,
+# import 期快照一次(生产 registry 只灌装一次,见 `_registry.py:1288`)
+# ——#469 评审 B8「抄一份漂移一份」同律,本处不再手抄)。每对 = (转载者, 原创锚);
 # 序 = 转载者名排序,同转载者内锚按声明序。清单漂移由
 # test_eval_monthly.test_anchor_pairs_track_lineage_anchors 字面钉住。
 ANCHOR_PAIRS: tuple[tuple[str, str], ...] = tuple(
@@ -215,19 +216,27 @@ def _load_keyset(run_dir: Path, name: str) -> set[str] | None:
 
 
 def render_anchor_oc(keyset_dir: Path) -> list[str]:
-    """S24 两现役锚对 OC 行(只监测不设门); 最新轮任一成员名单缺失 →
-    "N/A(名单缺失)", 恒不炸报告。"""
+    """S24 转载锚对(清单 = ANCHOR_PAIRS,#714 起自 LINEAGE_ANCHORS 派生;
+    只监测不设门)OC 行; 最新轮任一成员名单缺失 → "N/A(名单缺失)",
+    恒不炸报告。全部 N/A 折一行(名单缺失),否则节首加计数行。"""
     run = _latest_keyset_run(Path(keyset_dir)) if Path(keyset_dir).is_dir() \
         else None
     lines = []
+    n_na = 0
     for a, b in ANCHOR_PAIRS:
         ka = _load_keyset(run, a) if run else None
         kb = _load_keyset(run, b) if run else None
         if ka is None or kb is None:
             lines.append(f"锚对 OC: {a}×{b} = N/A(名单缺失)")
+            n_na += 1
             continue
         oc = len(ka & kb) / min(len(ka), len(kb))
         lines.append(f"锚对 OC: {a}×{b} = {oc:.2f}(只监测不设门)")
+    if n_na == len(ANCHOR_PAIRS):
+        # 全部 N/A 时 15 行同文无信息量,折一行声明(不炸报告)
+        return [f"锚对 OC:{len(ANCHOR_PAIRS)} 对全部 N/A(名单缺失)"]
+    lines.insert(0, f"锚对 OC:{len(ANCHOR_PAIRS)} 对,"
+                    f"有读数 {len(ANCHOR_PAIRS) - n_na} / N/A {n_na}")
     return lines
 
 
