@@ -62,13 +62,23 @@ class ZiyadnzSource(CsvSource):
     #   prod 38,009/39,324 = 96.6%;本仓存库口径(count≥3)的 ipsum 条目
     #   落在 ziyadnz 里的——gate 19,786/19,786、prod 16,850/17,537 =
     #   96.09%。全量条目级只有约一半,声明面只覆盖存库口径的重叠。
-    # - emerging_threats 不声明:声明要有数据,而 ziyadnz 自标「Emerging
-    #   Threats」标签行与本仓 ET 名单条目级零交集(gate 497 行精确相等
-    #   0 条),标签指哪个上游流仓内无据;ziyadnz ⊇ ET 的重叠(ET 1,705
-    #   条中 1,683 条本就是 DROP)已由 spamhaus 那条边覆盖。评测侧有向
-    #   可达下 ziyadnz 与 ET 是兄弟(都抄 spamhaus)、不同链
-    #   (tests/eval/test_eval_events.py 钉),实际靠 OC 线(月轮语料
-    #   OC=0.95)不互证,并留在可疑对披露面(#662 裁决,事实包 §6)。
+    # - emerging_threats:#662 曾裁不声明(自标「Emerging Threats」标签行
+    #   与本仓 ET 名单条目级零交集,gate 497 行精确相等 0 条,标签指哪个
+    #   上游流仓内无据;当时按兄弟不同链靠 OC 线兜,留可疑对披露面)。
+    #   #665(2026-12-01,主人裁)推翻改声明:直接条目级包含读数不看
+    #   标签归属——五源两两矩阵唯一「未声明且条目级 ≥95%」的新对
+    #   ziyadnz ⊇ emerging_threats = 1,752/1,774 = 98.76%(地址级
+    #   99.99%;重叠内容即 DROP 同批网段,与 #662 事实包 §3.2 读数一致——
+    #   那份快照 ET 1,777 条里 1,738 条本是 DROP,本票快照 ET
+    #   1,774 条);读数与口径
+    #   docs/reports/2026-11-29-add-sources/665-firehol-republish/
+    #   fact-pack.md §5。声明后 same_republish_chain("ziyadnz",
+    #   "emerging_threats") 真表值翻 True(test_eval_events.py 同步
+    #   翻钉),评测侧两源不再算独立、可疑对披露改记已声明回声。
+    #   效果:生产计分不变——结构论证,本票未单独实测:本源 derived、
+    #   ET 非派生且 r 更高(0.85),ET 在场时派生剔除先剔本源票,锚边
+    #   是冗余保险(同 ciarm / spamhaus / gorkemgun 三条);事实包 §3.2/§4
+    #   的改前改后读数只盖 firehol 半边(模拟场景其余声明面不动)。
     # 转载声明(续三,#687/MW-C,2026-11-30):补 gorkemgun_sgb_blocklist,
     # 口径同上(逐行 sources 标签,非同场共现率;事实包
     # docs/reports/2026-11-30-add-sources-mw/usom/fact-pack.md):
@@ -83,8 +93,8 @@ class ZiyadnzSource(CsvSource):
     #   效果:生产计分不变(本源 derived、gorkemgun 非派生且 r 更高,同场时
     #   派生剔除先剔本源票,锚边是冗余保险,同 ciarm / spamhaus 两条);
     #   评测侧两源不再算独立印证、共识份额并组。
-    republishes = ("ciarm", "spamhaus", "ipsum",
-                   "gorkemgun_sgb_blocklist")   # #641/#662/#687(2026-11-29/30)
+    republishes = ("ciarm", "spamhaus", "ipsum", "emerging_threats",
+                   "gorkemgun_sgb_blocklist")   # #641/#662/#665/#687(2026-11-29~12-01)
     infra_noise_filter = True
     skip_lines = 1   # header: ip,type,is_cidr,sources,source_count,category,confidence,first_seen,last_seen
 
