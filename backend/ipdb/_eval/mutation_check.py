@@ -228,7 +228,7 @@ def _mut_field_malformed(td: Path) -> dict:
     int→'many',parse_row 逐行弃 → rebuild 提交 _N_IPSUM→40% 键(700→280);
     字节面净变远低于 S7 的 20% 阈(LMDB data.mdb 8KB 页粒度收缩,被原始件
     增字节部分抵消),且生产面单源坍塌占总字节份额更小更不可见。宪章捕获者
-    =阳性锚召回(#350 未建);全量错形(→0 键)另有载入层零记录守卫
+    =阳性锚召回(#350 v0 建成但只测量不持门,未接入本自检门族,捕获者仍未到位);全量错形(→0 键)另有载入层零记录守卫
     响亮拒提交(_lmdb.py rebuild_lmdb,实测 RuntimeError keeping old
     epoch),非静默。今日诚实读数:全部可跑门绿 = survived。"""
     ips = _doc_ips(_N_IPSUM)
@@ -248,7 +248,7 @@ def _mut_field_malformed(td: Path) -> dict:
                 "全部可跑门:锚门宪章=误报克制(无新指控)、S7 宪章=数据面"
                 "字节骤降 20%(净变低于阈;生产面单源坍塌占总字节份额更"
                 "小,总面 20% 阈更不可见)——键级语义坍塌两门皆盲;宪章"
-                "捕获者=阳性锚召回(recall-positive-anchors,#350 未建);"
+                "捕获者=阳性锚召回(recall-positive-anchors,#350 v0 建成但只测量不持门,未接入本自检门族,捕获者仍未到位);"
                 "全量字段错形(→0 键)被载入层零记录守卫响亮拒提交"
                 "(_lmdb.py rebuild_lmdb,留旧证据),非静默漏放行。"
                 "处置=开 finding 票人裁(绝不自动改门)")
