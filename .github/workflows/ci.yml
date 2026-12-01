@@ -344,6 +344,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: docker build -t ipradar:ci .
+      # #712:审计脚本进镜像的存在性断言——#479 乙相位的 sameStartAuditCli
+      # (ops/pipeline-core/tools/measurement.mjs)按仓库根拼
+      # /app/scripts/audit_same_start.py,镜像缺该文件时乙相位一开每轮 infra 失败
+      # (2026-12-01 手动排程发现的 gap;build 绿不代表拷到了,单独 test -f 钉住)。
+      # --entrypoint test 必须:entrypoint.sh 无条件 set -- 重写参数面(不吃 $@),
+      # 裸 `docker run … test -f …` 会拉起整个 uvicorn 而永不跑 test,步骤只能挂到超时。
+      - name: Audit script present in image (#712)
+        run: docker run --rm --entrypoint test ipradar:ci -f /app/scripts/audit_same_start.py
       # CI-F2: 入口/compose 面回归 —— compose YAML 解析错也红(不止 build 绿)。
       # .env 是被跟踪的安全默认文件(checkout 即有,真密钥走 gitignored .env.local),
       # 故无需 touch 即可 config。

@@ -81,8 +81,13 @@ export async function anchorSweepCli({ evalPy = EVAL_PY, dataDir = DATA_DIR, tim
 // rc 2=rebuild 抛错/配置错(审计面半死,同读数交出口开票)。返回:
 //   {ok:true, rc, stdout, cmd}  读数(rc 0/1/2 都是读数,round.sh T3 判例)
 //   {ok:false, env, cmd, trace} 超时/spawn 死(审计面死,步降级旁路)
+// #712:审计脚本路径单源常量(sameStartAuditCli 的路径约定可断言:仓库根下
+// scripts/audit_same_start.py,容器内 ROOT=/app → /app/scripts/audit_same_start.py;
+// ops/agent-v2/tests/same-start-audit-image.test.mjs 钉 existsSync + Dockerfile COPY 行,
+// CI docker job 钉镜像内存在性——三层防这个约定再漂)。
+export const SAME_START_AUDIT_SCRIPT = path.join(ROOT, "scripts", "audit_same_start.py");
 export async function sameStartAuditCli({ evalPy = EVAL_PY, dataDir = DATA_DIR, timeoutMs = B.sameStartAuditTimeoutMs, maxRawBytes = 1 << 30 } = {}) {
-  const args = ["nice", "-n", "10", evalPy, path.join(ROOT, "scripts", "audit_same_start.py"),
+  const args = ["nice", "-n", "10", evalPy, SAME_START_AUDIT_SCRIPT,
     "--data", dataDir, "--max-raw-bytes", String(maxRawBytes), "--skip-large"];
   const cmd = args.map((a) => (/\s/.test(a) ? `"${a}"` : a)).join(" ");
   try {
