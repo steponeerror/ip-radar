@@ -84,12 +84,17 @@ def _channels_of(data: dict) -> list[dict]:
     return raw if isinstance(raw, list) else []
 
 
-def load() -> None:
+_FROM_MODULE = object()   # boot_snapshot 哨兵:缺省 = 用导入期捕获的快照
+
+
+def load(boot_snapshot=_FROM_MODULE) -> None:
     """lifespan 早期调用(#741 接线表 main.py lifespan 一行)。
 
     UI 列表非空 → 覆盖 env(UI 优先裁决);列表空/文件缺 → 回落启动快照
     (部署零变化门槛:文件不存在 = 环境与现状逐字节等价)。防御:非 dict
-    行/空白值跳过(手工改过的文件不得 brick 启动)。"""
+    行/空白值跳过(手工改过的文件不得 brick 启动)。
+    boot_snapshot:测试注入缝(显式传值/None 免私有名 patch;#615 纪律),
+    生产一律缺省 = 导入期捕获的 _BOOT_SNAPSHOT。"""
     channels = _channels_of(_read_store())
     values = []
     for ch in channels:
@@ -98,8 +103,10 @@ def load() -> None:
             values.append(ch["value"])
     if values:
         os.environ["IP_RADAR_ALERT_URLS"] = ",".join(values)
-    elif _BOOT_SNAPSHOT is not None:
-        os.environ["IP_RADAR_ALERT_URLS"] = _BOOT_SNAPSHOT
+        return
+    snap = _BOOT_SNAPSHOT if boot_snapshot is _FROM_MODULE else boot_snapshot
+    if snap is not None:
+        os.environ["IP_RADAR_ALERT_URLS"] = snap
     else:
         os.environ.pop("IP_RADAR_ALERT_URLS", None)
 

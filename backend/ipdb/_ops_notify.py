@@ -18,7 +18,8 @@ Lark 细节在 _lark,条目读面在 _ops_items,推送文本腿在 _alerts.push�
 故障隔离:全部公开函数吞异常 log warning(挂点在轮次收口/下载终态/调度
 扫描线程,通知面故障不得反噬主链路;_ops_detectors 模块头同律)。
 跨产源抑制(同一病因不因两探测器都看见就推两张卡)与「要裁不重发」
-由 _alerts.evaluate_ops 状态机承担。测试缝:_deliver / _now 可 monkeypatch。
+由 _alerts.evaluate_ops 状态机承担。测试缝:各公开函数 deliver= 关键字
+注入(显式参数,免私有名 patch;#615 纪律)/ _now 可 monkeypatch。
 """
 import json
 import logging
@@ -104,7 +105,7 @@ def _render_recovered(key: str, kind: str, outcome: None = None) -> dict:
             "body": f"{key} 的异常已消失,本轮起不再提醒。"}
 
 
-def after_round(round_id: str, round_type: str) -> list[dict]:
+def after_round(round_id: str, round_type: str, *, deliver=None) -> list[dict]:
     """健康轮收口后(design §2.1 推荐接线:后端读 manifest,node 侧零改动)。
     echo 行(replay 回声)不喂(design「replay 不重推」)。"""
     try:
@@ -127,14 +128,14 @@ def after_round(round_id: str, round_type: str) -> list[dict]:
         # bad 为空(本轮零坏键)= 全体缺席 → evaluate_ops 恢复分支接管
         return _alerts.evaluate_ops(
             f"{ITEMIZE_SCOPE_PREFIX}{round_type}", bad, _now(),
-            _render_any, deliver=_deliver)
+            _render_any, deliver=_deliver if deliver is None else deliver)
     except Exception:
         logger.warning("ops notify after_round 失败(round %s)", round_id,
                        exc_info=True)
         return []
 
 
-def item_created(res: dict, fm: dict) -> list[dict]:
+def item_created(res: dict, fm: dict, *, deliver=None) -> list[dict]:
     """后端探测器产条挂点(create_item 返回值 + 条目字段面)。outcome 映射:
     created∧supersedes = reopened(裁过又坏);created = 首见;其余 = deduped。
     缺 key 族即时类(design §1.2):首见即推、同族在飞不重推(push_first),
@@ -149,14 +150,14 @@ def item_created(res: dict, fm: dict) -> list[dict]:
         immediate = fm["dedup_key"]["error_signature"] in KEY_FAMILIES
         return _alerts.evaluate_ops(
             DETECTOR_SCOPE, {key: outcome}, _now(),
-            _render_event, deliver=_deliver, push_first=immediate,
+            _render_event, deliver=_deliver if deliver is None else deliver, push_first=immediate,
             recover_absent=False)   # 单键事件:他键缺席不是恢复证据
     except Exception:
         logger.warning("ops notify item_created 失败", exc_info=True)
         return []
 
 
-def source_recovered(source: str) -> list[dict]:
+def source_recovered(source: str, *, deliver=None) -> list[dict]:
     """下载 done 终态挂点(design §2.4):该源名下 detector 键全部按「已恢复」
     关掉(推过才推恢复,挂起未推的静默删;定点恢复不碰他源键)。"""
     try:
@@ -167,14 +168,15 @@ def source_recovered(source: str) -> list[dict]:
         if not keys:
             return []
         return _alerts.recover_ops_keys(
-            DETECTOR_SCOPE, keys, _now(), _render_recovered, deliver=_deliver)
+            DETECTOR_SCOPE, keys, _now(), _render_recovered,
+            deliver=_deliver if deliver is None else deliver)
     except Exception:
         logger.warning("ops notify source_recovered 失败(%s)", source,
                        exc_info=True)
         return []
 
 
-def round_failed(round_type: str, code: str) -> list[dict]:
+def round_failed(round_type: str, code: str, *, deliver=None) -> list[dict]:
     """轮次收口失败挂点(design §1.2:每个 (轮型,错误码) 事件 1 次)。"""
     try:
         key = f"{round_type}|{code or 'infra'}"
@@ -186,7 +188,7 @@ def round_failed(round_type: str, code: str) -> list[dict]:
                 "body": f"运营{round_type}轮收口失败(code={code or 'infra'})。"
                         "去运营页→过去轮次 看。",
             },
-            deliver=_deliver, push_on=("created", "reopened"),
+            deliver=_deliver if deliver is None else deliver, push_on=("created", "reopened"),
             recover_absent=False)   # 单键事件:他键缺席不是恢复证据
     except Exception:
         logger.warning("ops notify round_failed 失败(%s)", round_type,
@@ -194,7 +196,7 @@ def round_failed(round_type: str, code: str) -> list[dict]:
         return []
 
 
-def round_ok(round_type: str) -> list[dict]:
+def round_ok(round_type: str, *, deliver=None) -> list[dict]:
     """轮次 ok 挂点:该轮型失败键全部推「已恢复」后关(design §1.2)。"""
     try:
         return _alerts.evaluate_ops(
@@ -203,7 +205,7 @@ def round_ok(round_type: str) -> list[dict]:
                 "title": f"ipradar: {round_type} 轮已恢复",
                 "body": f"运营{round_type}轮本轮成功,失败(code=键后段)不再提醒。",
             },
-            deliver=_deliver)
+            deliver=_deliver if deliver is None else deliver)
     except Exception:
         logger.warning("ops notify round_ok 失败(%s)", round_type,
                        exc_info=True)

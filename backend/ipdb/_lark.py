@@ -140,10 +140,10 @@ def verify_headers(headers, raw_body: bytes, cfg: dict, now_ts: float | None = N
 
 # ── 发卡(两条腿)与改卡 ────────────────────────────────────────────────
 
-def tenant_access_token(cfg: dict) -> str:
+def tenant_access_token(cfg: dict, *, transport=None) -> str:
     """应用 tenant_access_token(2h 有效;本实现不缓存——发卡/改卡频率极低,
     每次现取,免缓存失效面)。失败 RuntimeError(调用方退化为文本腿)。"""
-    status, body = _http_json(
+    status, body = (transport or _http_json)(
         "POST", f"{LARK_BASE}/auth/v3/tenant_access_token/internal",
         payload={"app_id": cfg["app_id"], "app_secret": cfg["app_secret"]})
     token = (body or {}).get("tenant_access_token")
@@ -152,20 +152,21 @@ def tenant_access_token(cfg: dict) -> str:
     return token
 
 
-def _auth_headers(cfg: dict) -> dict:
-    return {"Authorization": f"Bearer {tenant_access_token(cfg)}"}
+def _auth_headers(cfg: dict, *, transport=None) -> dict:
+    return {"Authorization": f"Bearer {tenant_access_token(cfg, transport=transport)}"}
 
 
-def send_card(cfg: dict, card: dict) -> str | None:
+def send_card(cfg: dict, card: dict, *, transport=None) -> str | None:
     """应用机器人发交互卡片(im/v1/messages;receive_id_type=chat_id),
     返回 message_id(回写/PATCH 的锚);失败 None(调用方退化文本腿,
-    design §3.5)。"""
+    design §3.5)。transport:HTTP 缝显式注入(测试用,免私有名 patch,
+    #615 纪律;缺省 = _http_json)。"""
     try:
-        status, body = _http_json(
+        status, body = (transport or _http_json)(
             "POST", f"{LARK_BASE}/im/v1/messages?receive_id_type=chat_id",
             payload={"receive_id": cfg["chat_id"], "msg_type": "interactive",
                      "content": json.dumps(card, ensure_ascii=False)},
-            headers=_auth_headers(cfg))
+            headers=_auth_headers(cfg, transport=transport))
         mid = ((body or {}).get("data") or {}).get("message_id")
         return mid if status in (200, 201) and mid else None
     except Exception:
@@ -173,14 +174,15 @@ def send_card(cfg: dict, card: dict) -> str | None:
         return None
 
 
-def patch_card(cfg: dict, message_id: str, card: dict) -> bool:
+def patch_card(cfg: dict, message_id: str, card: dict, *,
+               transport=None) -> bool:
     """事后无条件改卡(PATCH /im/v1/messages/{id};仅发卡身份、14 天内、
-    5 QPS——lark-protocol-check ③)。失败 False 不抛。"""
+    5 QPS——lark-protocol-check ③)。失败 False 不抛。transport 同 send_card。"""
     try:
-        status, _ = _http_json(
+        status, _ = (transport or _http_json)(
             "PATCH", f"{LARK_BASE}/im/v1/messages/{message_id}",
             payload={"content": json.dumps(card, ensure_ascii=False)},
-            headers=_auth_headers(cfg))
+            headers=_auth_headers(cfg, transport=transport))
         return status == 200
     except Exception:
         logger.warning("lark patch_card 失败(message_id=%s)", message_id,

@@ -102,15 +102,18 @@ def test_send_card_and_patch_via_http_seam(monkeypatch):
             return 200, {"data": {"message_id": "om_9"}}
         return 200, {}
 
-    monkeypatch.setattr(_lark, "_http_json", fake_http)
-    assert _lark.send_card(CFG, {"elements": []}) == "om_9"
+    # transport 缝显式注入(#615 纪律:免私有名 patch)
+    assert _lark.send_card(CFG, {"elements": []}, transport=fake_http) == "om_9"
     assert calls[-1][1].endswith("/im/v1/messages?receive_id_type=chat_id")
     assert json.loads(calls[-1][2]["content"]) == {"elements": []}
-    assert _lark.patch_card(CFG, "om_9", {"elements": []}) is True
-    monkeypatch.setattr(_lark, "_http_json",
-                        lambda *a, **k: (_ for _ in ()).throw(RuntimeError("net")))
-    assert _lark.send_card(CFG, {}) is None
-    assert _lark.patch_card(CFG, "om_9", {}) is False
+    assert _lark.patch_card(CFG, "om_9", {"elements": []},
+                            transport=fake_http) is True
+
+    def boom(*a, **k):
+        raise RuntimeError("net")
+
+    assert _lark.send_card(CFG, {}, transport=boom) is None
+    assert _lark.patch_card(CFG, "om_9", {}, transport=boom) is False
 
 
 def test_webhook_card_and_cards_shapes():

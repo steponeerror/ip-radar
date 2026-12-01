@@ -287,7 +287,8 @@ def review_item(item_id: str, verdict: str, *, args=None, reason=None,
 # ── 二键直裁(#741;design #739 §3.3)─────────────────────────────────────
 
 def decide(item_id: str, decision: str, *, days: int = 7,
-           origin: str | None = None, today: date | None = None) -> dict:
+           origin: str | None = None, today: date | None = None,
+           execute=None) -> dict:
     """「停用 / 继续观察」二键直裁编排(POST /api/ops/items/{id}/decide 本体;
     Lark 卡片回调与待处理页两端同经此函数,保证「卡片点了停用,页面横幅同时
     消」是同一份状态)。不复用 review_item 的原因见 design §3.3:四键 agree
@@ -303,7 +304,8 @@ def decide(item_id: str, decision: str, *, days: int = 7,
       design §9 分叉 E)。
     - 幂等(design §3.4):条目已终态 → already_done=True 原样返回(200),
       不在 422/500 上让 Lark 反复重试;并发两端后到者看到终态走同一条。
-    """
+    execute:可逆闭集执行缝(缺省 = _execute_action;测试显式注入免私有名
+    patch,#615 纪律;review_item 的 T3 seam 同律)。"""
     if decision not in DECIDE_DECISIONS:
         raise ReviewValidationError(
             f"decision 必须在闭集内: {'/'.join(DECIDE_DECISIONS)},实际 {decision!r}")
@@ -321,7 +323,7 @@ def decide(item_id: str, decision: str, *, days: int = 7,
     source = fm["dedup_key"]["source"]
     if decision == "disable":
         try:
-            _execute_action("disable_source", {"source": source})
+            (execute or _execute_action)("disable_source", {"source": source})
         except ReviewValidationError:
             raise
         except Exception as e:   # 不吞:执行失败 = 500,判例/状态零写(review_item 同律)

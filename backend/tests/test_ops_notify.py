@@ -2,7 +2,7 @@
 
 状态机本体的判定细则(挂起窗/恢复/跨产源抑制)归 tests/alerts/test_ops_
 alerts_state.py(evaluate_ops 直测);本文件钉编排接线:事件入口 →
-键形 → 推送次序。deliver 全部 monkeypatch(不真发网络)。
+键形 → 推送次序。deliver 经各公开函数的 deliver= 缝注入(不真发网络)。
 """
 import json
 import time
@@ -22,16 +22,19 @@ def ops_env(tmp_path, monkeypatch):
     return tmp_path
 
 
+class _DeliverCalls(list):
+    """可调用的推送清单:当 deliver= 缝的注入件,同时当断言用的列表
+    (#615 纪律:免私有名 patch)。卡片腿未配置形态:返回 None 不回写
+    message_id。"""
+
+    def __call__(self, key, kind, msg):
+        self.append((key, kind, msg["title"]))
+        return None
+
+
 @pytest.fixture
-def delivered(monkeypatch):
-    calls: list[tuple] = []
-
-    def fake_deliver(key, kind, msg):
-        calls.append((key, kind, msg["title"]))
-        return None   # 卡片腿未配置形态:返回 None 不回写 message_id
-
-    monkeypatch.setattr(_ops_notify, "_deliver", fake_deliver)
-    return calls
+def delivered():
+    return _DeliverCalls()
 
 
 def _write_manifest(round_id: str, rows: list[dict]) -> None:
@@ -52,14 +55,14 @@ def _row(key: str, outcome: str, echo: bool = False) -> dict:
 
 def test_after_round_deduped_pushes_on_second_sighting(ops_env, delivered):
     _write_manifest("r1", [_row(KEYGEN, "created")])
-    assert _ops_notify.after_round("r1", "health") == []   # 首见不推
+    assert _ops_notify.after_round("r1", "health", deliver=delivered) == []   # 首见不推
     _write_manifest("r2", [_row(KEYGEN, "deduped")])
-    pushed = _ops_notify.after_round("r2", "health")
+    pushed = _ops_notify.after_round("r2", "health", deliver=delivered)
     assert [(c[0], c[1]) for c in delivered] == [(KEYGEN, "event")]
     assert pushed[0]["dedup_key"] == KEYGEN
     # 已推永不重发(design 分叉 C)
     _write_manifest("r3", [_row(KEYGEN, "deduped")])
-    assert _ops_notify.after_round("r3", "health") == []
+    assert _ops_notify.after_round("r3", "health", deliver=delivered) == []
     assert len(delivered) == 1
 
 
@@ -67,25 +70,25 @@ def test_after_round_echo_rows_not_fed(ops_env, delivered):
     # replay 回声行不喂状态机(design §1.2):即便两轮同键也不推
     _write_manifest("r1", [_row(KEYGEN, "created", echo=True)])
     _write_manifest("r2", [_row(KEYGEN, "deduped", echo=True)])
-    assert _ops_notify.after_round("r1", "health") == []
-    assert _ops_notify.after_round("r2", "health") == []
+    assert _ops_notify.after_round("r1", "health", deliver=delivered) == []
+    assert _ops_notify.after_round("r2", "health", deliver=delivered) == []
     assert delivered == []
 
 
 def test_after_round_missing_key_recovers(ops_env, delivered):
     _write_manifest("r1", [_row(KEYGEN, "created")])
-    _ops_notify.after_round("r1", "health")
+    _ops_notify.after_round("r1", "health", deliver=delivered)
     _write_manifest("r2", [_row(KEYGEN, "deduped")])
-    _ops_notify.after_round("r2", "health")
+    _ops_notify.after_round("r2", "health", deliver=delivered)
     _write_manifest("r3", [])   # 本轮缺席
-    pushed = _ops_notify.after_round("r3", "health")
+    pushed = _ops_notify.after_round("r3", "health", deliver=delivered)
     assert [(c[1], c[2]) for c in delivered[-1:]] == [("recovered",
                                                        "ipradar: uribl 已恢复")]
     assert pushed[0]["kind"] == "recovered"
 
 
 def test_after_round_no_manifest_silent(ops_env, delivered):
-    assert _ops_notify.after_round("absent", "health") == []
+    assert _ops_notify.after_round("absent", "health", deliver=delivered) == []
 
 
 # ── item_created(后端探测器接线)──
@@ -95,7 +98,7 @@ def test_item_created_key_family_pushes_first_sighting(ops_env, delivered):
     res = _ops_notify.item_created(
         {"created": True, "item": None},
         {"dedup_key": {"source": "spamhaus_drop", "probe_class": "download",
-                       "error_signature": "http_403"}})
+                       "error_signature": "http_403"}}, deliver=delivered)
     assert len(delivered) == 1
     assert delivered[0][0] == KEY403
     assert "401/403" in delivered[0][2] or "要 key" in delivered[0][2]
@@ -104,7 +107,7 @@ def test_item_created_key_family_pushes_first_sighting(ops_env, delivered):
     _ops_notify.item_created(
         {"created": False}, {"dedup_key": {"source": "spamhaus_drop",
                                            "probe_class": "download",
-                                           "error_signature": "http_403"}})
+                                           "error_signature": "http_403"}}, deliver=delivered)
     assert len(delivered) == 1
 
 
@@ -112,12 +115,12 @@ def test_item_created_judgment_class_second_sighting(ops_env, delivered):
     _ops_notify.item_created({"created": True},
                              {"dedup_key": {"source": "uribl",
                                             "probe_class": "probe",
-                                            "error_signature": "timeout"}})
+                                            "error_signature": "timeout"}}, deliver=delivered)
     assert delivered == []   # 首见不推
     _ops_notify.item_created({"created": False},
                              {"dedup_key": {"source": "uribl",
                                             "probe_class": "probe",
-                                            "error_signature": "timeout"}})
+                                            "error_signature": "timeout"}}, deliver=delivered)
     assert len(delivered) == 1
 
 
@@ -126,7 +129,7 @@ def test_item_created_supersedes_is_reopened(ops_env, delivered):
     _ops_notify.item_created(
         {"created": True, "supersedes": "x"},
         {"dedup_key": {"source": "uribl", "probe_class": "probe",
-                       "error_signature": "timeout"}})
+                       "error_signature": "timeout"}}, deliver=delivered)
     assert len(delivered) == 1
 
 
@@ -136,16 +139,16 @@ def test_source_recovered_targeted(ops_env, delivered):
     _ops_notify.item_created({"created": True},
                              {"dedup_key": {"source": "uribl",
                                             "probe_class": "probe",
-                                            "error_signature": "timeout"}})
+                                            "error_signature": "timeout"}}, deliver=delivered)
     _ops_notify.item_created({"created": True},
                              {"dedup_key": {"source": "other_src",
                                             "probe_class": "probe",
-                                            "error_signature": "timeout"}})
+                                            "error_signature": "timeout"}}, deliver=delivered)
     _ops_notify.item_created({"created": False},
                              {"dedup_key": {"source": "uribl",
                                             "probe_class": "probe",
-                                            "error_signature": "timeout"}})
-    _ops_notify.source_recovered("uribl")
+                                            "error_signature": "timeout"}}, deliver=delivered)
+    _ops_notify.source_recovered("uribl", deliver=delivered)
     rec = [c for c in delivered if c[1] == "recovered"]
     assert len(rec) == 1 and rec[0][0] == "uribl|probe|timeout"
     # 他源键不受牵连(定点,不整表清)
@@ -155,26 +158,26 @@ def test_source_recovered_targeted(ops_env, delivered):
             " 'other_src|%'", ).fetchone()[0]
     assert left == 1
     # 挂起未推过的键:静默删,不推恢复
-    _ops_notify.source_recovered("other_src")
+    _ops_notify.source_recovered("other_src", deliver=delivered)
     assert len([c for c in delivered if c[1] == "recovered"]) == 1
 
 
 # ── round_failed / round_ok(轮次事件)──
 
 def test_round_failed_then_ok(ops_env, delivered):
-    _ops_notify.round_failed("health", "G_DEEP")
+    _ops_notify.round_failed("health", "G_DEEP", deliver=delivered)
     assert [(c[0], c[1]) for c in delivered] == [("health|G_DEEP", "event")]
     # 同 (轮型, 错误码) 不重发
-    _ops_notify.round_failed("health", "G_DEEP")
+    _ops_notify.round_failed("health", "G_DEEP", deliver=delivered)
     assert len(delivered) == 1
     # 换错误码 = 新事件,再推
-    _ops_notify.round_failed("health", "G_SYNTH")
+    _ops_notify.round_failed("health", "G_SYNTH", deliver=delivered)
     assert len(delivered) == 2
     # ok → 失败键推恢复并关
-    _ops_notify.round_ok("health")
+    _ops_notify.round_ok("health", deliver=delivered)
     rec = [c for c in delivered if c[1] == "recovered"]
     assert len(rec) == 2
-    _ops_notify.round_ok("health")   # 已空:零操作
+    _ops_notify.round_ok("health", deliver=delivered)   # 已空:零操作
     assert len(delivered) == 4
 
 

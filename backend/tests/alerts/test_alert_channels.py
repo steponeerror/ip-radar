@@ -18,7 +18,6 @@ from ipdb import _alert_channels as ac
 def chan_env(tmp_path, monkeypatch):
     monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path))
     monkeypatch.delenv("IP_RADAR_ALERT_URLS", raising=False)
-    monkeypatch.setattr(ac, "_BOOT_SNAPSHOT", None)
     return tmp_path
 
 
@@ -29,11 +28,9 @@ def _store(tmp_path):
 
 def test_load_absent_file_restores_boot_snapshot(chan_env, monkeypatch):
     """文件缺 → 回落启动快照(部署零变化门槛);快照 None → env 移除。"""
-    monkeypatch.setattr(ac, "_BOOT_SNAPSHOT", "lark://boot-token-abcd")
-    ac.load()
+    ac.load(boot_snapshot="lark://boot-token-abcd")
     assert os.environ["IP_RADAR_ALERT_URLS"] == "lark://boot-token-abcd"
-    monkeypatch.setattr(ac, "_BOOT_SNAPSHOT", None)
-    ac.load()
+    ac.load(boot_snapshot=None)
     assert "IP_RADAR_ALERT_URLS" not in os.environ
 
 
@@ -130,11 +127,10 @@ def test_lark_app_credentials_write_only_and_0600(chan_env):
 
 def test_load_lark_app_only_does_not_touch_env(chan_env, monkeypatch):
     """文件只有 lark_app、无渠道行 → 回落快照语义(渠道面空 = env 兜底)。"""
-    monkeypatch.setattr(ac, "_BOOT_SNAPSHOT", "lark://boot-abcd")
     ac.set_lark_app({"app_id": "a", "app_secret": "b",
                      "verification_token": "c", "encrypt_key": "d",
                      "chat_id": "e"})
-    ac.load()
+    ac.load(boot_snapshot="lark://boot-abcd")
     assert os.environ["IP_RADAR_ALERT_URLS"] == "lark://boot-abcd"
 
 
