@@ -626,26 +626,28 @@ const deepItems = (ctx) => {
 };
 // DEEP 登记表重建(P4 #166):逐假设 transcript 的 registry_seed 行 → Map(call_id → {tool, sc});
 // 宿主回填(G_DEEP 写前语义门同源重算)与门重算共用本面(单一解析语义,不另起炉灶)。
-// 重复 call_id 拒(#722,#719 SHORTLIST 面 transcriptFace 同口径):同 call_id(两面体等效,
-// call_/c- 同 hex 体算同一调用)出现两行时旧 m.set 后写覆盖先写=登记表取行取决于行序而非
-// 证据;fail-loud 掷错,错误信息带重复 call_id 与两行下标(文件内过滤空行后的行下标,同
-// transcriptFace rows 语义)。G_DEEP 捕错转门败;deepConsume 直调路径=步面 fail-loud。
+// 重复 call_id 拒(#722,#719 SHORTLIST 面 transcriptFace 同口径):同一文件内同 call_id(两面体
+// 等效,call_/c- 同 hex 体算同一调用)出现两行时旧 m.set 后写覆盖先写=登记表取行取决于行序而非
+// 证据;fail-loud 掷错,错误信息带重复 call_id 与两行下标(文件内过滤空行后的行下标,空行已滤、
+// 坏行占位)。重复=同一份登记表内两行,检测半径收在文件内(#722 评审建议改 1):跨文件同 id 各
+// 一行合法——各假设登记表是独立 Map,没有「行序决定取行」的歧义,不该由面判重。G_DEEP 捕错
+// 转门败;deepConsume 直调路径=步面 fail-loud。
 export function deepSeeds(dir, hid = null) {
-  const m = new Map();
-  const firstIdx = new Map(); // callIdBody → 首见行 {f, i}
-  const dup = (r, f, i, prev) => { throw new Error(`DEEP 转录面 call_id 重复:${r.call_id}(${f} 行 ${prev.i} 与行 ${i};同 call_id 两行=登记表取行取决于行序,面损坏)`); };
+  const m = new Map(); // 跨文件合并面(last-wins,既有):只喂 reg.size(pass 文案)与工具闭集巡检;逐假设回引用 regH
   const files = fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => DEEP_TRANSCRIPT_RE.test(f)
     && (hid === null || f === deepTranscriptName(hidSlug(hid)))) : [];
-  for (const f of files)
+  for (const f of files) {
+    const firstIdx = new Map(); // callIdBody → 首见行下标;每文件重置=「重复」只在同一份登记表内判(#722 评审建议改 1)
     for (const [i, line] of fs.readFileSync(path.join(dir, f), "utf8").split("\n").filter(Boolean).entries()) {
       let r; try { r = JSON.parse(line); } catch { continue; }
       if (r?.type !== "registry_seed") continue;
       const body = callIdBody(r.call_id);
       const prev = firstIdx.get(body);
-      if (prev !== undefined) dup(r, f, i, prev);
-      firstIdx.set(body, { f, i });
+      if (prev !== undefined) throw new Error(`DEEP 转录面 call_id 重复:${r.call_id}(${f} 行 ${prev} 与行 ${i};同 call_id 两行=登记表取行取决于行序,面损坏)`);
+      firstIdx.set(body, i);
       m.set(r.call_id, { tool: r.tool, sc: r.sc });
     }
+  }
   return m;
 }
 function deepInput(ctx, item) {

@@ -775,22 +775,33 @@ await t("G_DEEP A 一律单元例(直构工件):选择对回填/复述漂移/未
   writeTranscript([seed]);
   writeVerdicts([{ call_id: "c9", field: "age_days", value: 220 }], { golden_track: [{ hid: "golden-track-canned", verdict: "unresolved", evidence: [], one_line: "g" }] });
   assert.match(GATES.G_DEEP({ dir: d }).reason, /金轨迹与真假设同轮/);
-  // 重复 call_id 拒(#722,#719 SHORTLIST 面 transcriptFace 同口径):同 call_id 两行,旧 deepSeeds
-  // m.set 后写覆盖先写=登记表取行取决于行序;fail-loud 门败,reason 带重复 call_id 与两行下标
-  writeTranscript([seed, { ...seed, sc: { ...seed.sc, age_days: 999 } }]);
+  // 重复 call_id 拒(#722,#719 SHORTLIST 面 transcriptFace 同口径):字节相同的重复行
+  // writeTranscript([seed, seed])=翻转钉——旧 deepSeeds m.set 后写覆盖先写但值一样,静默过门
+  // (pass===true);新代码 fail-loud 门败,reason 带重复 call_id 与两行下标(#722 评审建议改 3)
+  writeTranscript([seed, seed]);
   writeVerdicts([{ call_id: "c9", field: "age_days", value: 220 }]);
   assert.match(GATES.G_DEEP({ dir: d }).reason, /call_id 重复/);
   assert.match(GATES.G_DEEP({ dir: d }).reason, /c9/); // 错误信息打出重复的 call_id
   assert.match(GATES.G_DEEP({ dir: d }).reason, /行 0 与行 1/); // 两行下标(文件内过滤空行后)
-  // 整面策略钉:重复=登记表本身损坏,任一 transcript 重复即红,与本假设引哪行无关
-  // (deepSeeds(ctx.dir) 全局重建先于逐假设面;与 bench-shortlist.test.mjs 整面钉同形,
-  // #719 步 2 评审建议改 3)。邻假设 transcript 含重复、本假设证据全合法 → 仍红。
-  // 文件名=真hidSlug(https://y/g.txt)=https-y-g.txt;仅重复面在邻文件,不入 verdicts。
+  // 整面钉:重复=登记表本身损坏,任一 transcript 文件内部重复即红,与本假设引哪行无关
+  // (deepSeeds(ctx.dir) 全文件重建先于逐假设面;与 bench-shortlist.test.mjs 整面钉同形,
+  // #719 步 2 评审建议改 3)。邻假设 transcript 内部含重复、本假设证据全合法 → 仍红。
+  // 文件名=真hidSlug(https://y/g.txt)=https-y-g.txt;邻文件用独立 id(c-neigh ×2,#722 评审
+  // 建议改 2),唯一重复在邻文件内部——红不靠跨文件同 id(检测半径=文件内,建议改 1)。
   const other = "05-deep-https-y-g.txt-transcript.jsonl";
-  fs.writeFileSync(path.join(d, other), [seed, { ...seed, sc: { ...seed.sc, age_days: 999 } }].map((l) => JSON.stringify(l)).join("\n") + "\n");
+  const neigh = { type: "registry_seed", call_id: "c-neigh", tool: "reprobe_get", sc: { ok: true, age_days: 1 } };
+  fs.writeFileSync(path.join(d, other), [neigh, { ...neigh, sc: { ...neigh.sc, age_days: 2 } }].map((l) => JSON.stringify(l)).join("\n") + "\n");
   writeTranscript([seed]); // 本假设面无重复
   writeVerdicts([{ call_id: "c9", field: "age_days", value: 220 }]);
-  assert.match(GATES.G_DEEP({ dir: d }).reason, /call_id 重复/); // 邻假设重复也红(整面)
+  assert.match(GATES.G_DEEP({ dir: d }).reason, /call_id 重复/); // 邻文件内部重复也红(整面)
+  assert.match(GATES.G_DEEP({ dir: d }).reason, /c-neigh/); // reason 打邻文件重复 id(定位到面,不涉本假设 c9)
+  fs.rmSync(path.join(d, other));
+  // 跨文件同 id 不红(#722 评审建议改 2,重复检测收进文件内):两个假设转录各一行同 call_id、
+  // 各自文件内无重复 → pass(各假设登记表是独立 Map,无「行序决定取行」歧义)
+  fs.writeFileSync(path.join(d, other), JSON.stringify(seed) + "\n");
+  writeTranscript([seed]);
+  writeVerdicts([{ call_id: "c9", field: "age_days", value: 220 }]);
+  assert.equal(GATES.G_DEEP({ dir: d }).pass, true, "跨文件同 call_id 各一行=合法形状,不红(文件内半径)");
   fs.rmSync(path.join(d, other));
   // 两面等效去重钉(call_deadbeef × c-deadbeef 同 hex 体两行 → 红;与 bench-shortlist 同形,
   // #719 步 2 评审建议改 4;callIdBody 单一实现复用自 citation.mjs)

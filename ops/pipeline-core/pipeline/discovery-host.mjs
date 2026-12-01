@@ -225,6 +225,9 @@ export function replayDiscoverSeeds(ctx) {
   // 已有同 call_id 行——不去重=回放重复登记,通道计数翻倍。活宿主面 shortlistSeedRowsNotInHost
   // (steps.mjs)同口径 call_id 去重;首见=d2 转录行在前(真面留痕)。无 call_id 行不过滤(旧
   // 工件兼容,宁少算律不涉);本面是补面非门面,重复不掷错只去重(回放面宁少算,同坏行跳过律)。
+  // 两种「重复」别混(#722 评审建议改 5):转录内同 id 两行=面损坏(写入层不可能合法产生)→
+  // G_DEEP 门红;此处 d2 与 tool_seeds 同 id=工件的合法形状(宿主快照按设计含 SHORTLIST 种子,
+  // 同源)→ 只去重。
   const seen = new Set();
   const rows = [];
   for (const r of cand) {
