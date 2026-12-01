@@ -232,6 +232,12 @@ def test_demo_hidden_table_derived_full_sweep():
     import re
     from unittest.mock import AsyncMock
     import main
+    # 修批 D4:回调未配置 → 应用层 404 信封(非演示面具)。给桩凭据让它走
+    # 验签失败 → 401(合法后续层应答),与面具 404 可区分
+    monkeypatch_ek = {"app_id": "a", "app_secret": "b",
+                      "verification_token": "c", "encrypt_key": "d",
+                      "chat_id": "e"}
+    from unittest.mock import patch as _patch
     routes = _api_routes()
     expected = _expected_hidden_from_frozen()
     assert len(routes) >= 40, f"路由表异常地小: {len(routes)}"
@@ -242,8 +248,10 @@ def test_demo_hidden_table_derived_full_sweep():
     assert hidden_count, "FROZEN 推导无隐藏路由,规则失效?"
     assert hidden_count < len(routes), "FROZEN 推导全是隐藏路由,可见面被吞?"
     # /api/version 匿名可达;fetch_latest 桩掉免网络(同 test_version_reports_demo_flag)
-    with patch.object(main._ipdb_version, "fetch_latest",
-                      AsyncMock(return_value=None)):
+    with _patch.object(main._ipdb_alert_channels, "lark_app_credentials",
+                       lambda: dict(monkeypatch_ek)), \
+            patch.object(main._ipdb_version, "fetch_latest",
+                         AsyncMock(return_value=None)):
         with _client("1") as c:
             for path, methods in routes:
                 url = re.sub(r"\{[^}]+\}", "x", path)  # 路径参数样例(全表 str 转换器)

@@ -97,13 +97,13 @@ test("全链 faux 轮:信封 ok + 六步工件 + issue 出口留痕(faux 零外�
   assert.equal(tor?.evidence_local_ok, true, "转录指针候选存在性真面:MEASURE 走转录行复算(#562 步 2,v2 全链)");
   const ledger = fs.readFileSync(path.join(tree.opsRoot, "ledger.md"), "utf8");
   assert.match(ledger, /pipeline-discover:2026-06-01-0400-discover/, "台账轮次行缺失");
-  // #403:轮报告件入 packages/(UI「查看报告」面;命名=<date>-<type>-<HHMM>.md 保
-  // pkgMatchesRow 前缀关联);#420 起结论先行+概览表——轮次/引擎折入标题/概览行,旧
-  // 「轮次:/引擎:」行断言随之改向;结论行=分型工件确定性推导(d4 入队读数+issue 出口)。
-  const pkgPath = path.join(tree.opsRoot, "packages", "2026-06-01-discover-0400.md");
+  // #403:轮报告件入 packages/(UI「查看报告」面;#741 起命名=轮号原样
+  // <date>-<HHMM>-<type>.md);#420 起结论先行+概览表;#741 起标题带轮型
+  // 中文+钟面+结论;结论行=分型工件确定性推导(d4 入队读数+issue 出口)。
+  const pkgPath = path.join(tree.opsRoot, "packages", "2026-06-01-0400-discover.md");
   assert.ok(fs.existsSync(pkgPath), "#403:报告件未落 packages/(断供修复面)");
   const rep = fs.readFileSync(pkgPath, "utf8");
-  assert.match(rep, /^# 运营轮报告 2026-06-01-0400-discover$/m, "#420:标题含轮次 id(旧轮次:行折入)");
+  assert.match(rep, /^# 发现轮 06-01 04:00 — /m, "#741:标题带轮型中文+钟面+结论");
   assert.match(rep, /^\*\*结论:发现轮入队 2\(跳过 1 \/ 标记 0\);issue 出口 skip\(开 0 \/ 败 0\)。\*\*$/m, "#420:结论先行(d4+enqueue-issues 确定性推导,不造数字;#562 步 2 后 tor 转录指针候选也入队)");
   assert.match(rep, /\| 类型 \| discover\(引擎 pipeline-v2/, "#420:概览类型行含引擎(旧引擎:行折入)");
   assert.match(rep, /\| SCAN \| done \|/, "相位表含 SCAN 行");

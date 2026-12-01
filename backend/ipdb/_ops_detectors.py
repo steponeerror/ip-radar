@@ -116,6 +116,8 @@ def make_download_fail_detector():
         if state == "done":
             with lock:
                 streaks.pop(source, None)   # 成功清连败(_alerts 恢复判定同律)
+            from . import _ops_notify   # #741:done → 该源 detector 键推恢复并关
+            _ops_notify.source_recovered(source)
             return
         if state != "failed":
             return                           # cancelled:无证据不动
@@ -131,7 +133,7 @@ def make_download_fail_detector():
             streak = streaks[source]
         error_text = str(task.get("error") or "")
         family = _error_family(error_code, error_text)
-        _ops_items.create_item(
+        res = _ops_items.create_item(
             source=source,
             probe_class="download",
             error_signature=family,
@@ -155,6 +157,12 @@ def make_download_fail_detector():
                 f"建议动作 retry_download(可逆);失败画像与时间戳见 evidence。\n"
             ),
         )
+        # 通知链挂点(#741):产条后喂编排面(缺 key 族即时文本,其余要裁类
+        # 连续第 2 见推);编排面自身吞异常,产条主链路零影响
+        from . import _ops_notify
+        _ops_notify.item_created(res, {
+            "dedup_key": {"source": source, "probe_class": "download",
+                          "error_signature": family}})
 
     return on_task_terminal
 

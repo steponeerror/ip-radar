@@ -23,7 +23,7 @@ BINARY = {"/api/ops/precedents/export.zip"}
 # fastapi-users 库路由(Task 2):错误声明不经 ErrorEnvelope,见模块 docstring。
 AUTH_LIB = {"/api/auth/jwt/login", "/api/auth/jwt/logout",
             "/api/users/me", "/api/users/{id}"}
-BUSINESS_ROUTES = 39  # 票 #155 +1：审阅四键（POST /api/ops/items/{item_id}/review）；票 #153 +2：待审条目读面（GET /api/ops/items 与 /api/ops/items/{id}）；票 #140 +1：ops agent 配置（GET/PUT 共路径）；P3(票 #135)前 35
+BUSINESS_ROUTES = 46  # 票 #155 +1：审阅四键（POST /api/ops/items/{item_id}/review）；票 #153 +2：待审条目读面（GET /api/ops/items 与 /api/ops/items/{id}）；票 #140 +1：ops agent 配置（GET/PUT 共路径）；票 #741 +7：alert-channels 4 路径（列表 GET/PUT 共路径、{cid} DELETE、lark-app PUT/DELETE 共路径、{cid}/test）+ agent-config 键清除 1 + decide 1 + lark 回调 1；P3(票 #135)前 35
 
 
 class TestOpenAPIContract:

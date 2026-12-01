@@ -309,6 +309,8 @@ class RefreshScheduler:
             if msg is not None:
                 _alerts.push(msg["title"], msg["body"])
             _alerts.prune(now)
+            from . import _ops_notify   # #741:每日摘要 09:00 Europe/Berlin 惰性判到
+            _ops_notify.daily_digest_tick(now)
         except Exception:
             logger.exception("scheduler: alert cycle raised; continuing")
 

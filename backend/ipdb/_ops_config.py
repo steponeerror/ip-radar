@@ -275,3 +275,33 @@ def update(model_health: str | None = None, model_discover: str | None = None,
     _ops_store.atomic_write_text(
         _config_path(), json.dumps(cfg, ensure_ascii=False, indent=2) + "\n")
     return status()
+
+
+def delete_key(kind: str, key_id: str) -> dict:
+    """DELETE /api/ops/agent-config/keys/{kind}/{id}(主会话追加裁,与 #742
+    前端合拍,#741 批):从 agent-config.json 删该键,之后回落 env / 显示
+    未配置(补 update()「无清除面」留下的缺口;此前唯一途径是手改盘)。
+
+    kind 闭集 {api_keys, tool_keys};id 校验同 PUT(api_keys = provider id
+    形状正则,tool_keys = 槽闭集);id 不在盘上 = ValueError(422,拼写错
+    不用 204 掩盖);写前校验 + 原子写同 PUT;返回写后 status()(204 路由
+    不用回参,留给测试钉状态面)。"""
+    if kind not in ("api_keys", "tool_keys"):
+        raise ValueError(f"kind 闭集外: {kind!r}(只认 api_keys/tool_keys)")
+    if kind == "api_keys":
+        if not isinstance(key_id, str) or not _PROVIDER_ID_RE.match(key_id):
+            raise ValueError(f"api_keys provider id 形状坏: {key_id!r}")
+    else:
+        if key_id not in _TOOL_KEY_IDS:   # 槽闭集(update 同律,防拼写静默失效)
+            raise ValueError(
+                f"tool_keys 槽未知: {key_id!r}(闭集: {'/'.join(_TOOL_KEY_IDS)})")
+    cfg = read_config()   # 坏文件 RuntimeError → 路由 500(不伪装未配置)
+    bucket = cfg.get(kind)
+    if not isinstance(bucket, dict) or key_id not in bucket:
+        raise ValueError(f"{kind}[{key_id}] 不在配置里(未配置无删除面)")
+    bucket.pop(key_id)
+    if not bucket:   # 空桶不落键面(与 read_config 缺键同形)
+        cfg.pop(kind, None)
+    _ops_store.atomic_write_text(
+        _config_path(), json.dumps(cfg, ensure_ascii=False, indent=2) + "\n")
+    return status()

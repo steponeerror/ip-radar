@@ -458,10 +458,15 @@ def _parse_precedent(path: Path) -> dict:
 
 
 def _round_from_package(package: str) -> str:
-    """包名 YYYY-MM-DD-<round>-HHMM.md → 轮次段;异形回落 'ruling'(不猜)。"""
+    """包名 → 轮次段(#741 起双形):旧 YYYY-MM-DD-<round>-HHMM.md 轮次在
+    parts[3];新 YYYY-MM-DD-HHMM-<round>[-rN].md 在 parts[4]。判别 = 首个
+    字母段(轮次段恒字母;异形回落 'ruling' 不猜)。"""
     stem = package[:-3] if package.endswith(".md") else package
     parts = stem.split("-")
-    return parts[3] if len(parts) >= 5 else "ruling"
+    for part in parts[3:5]:
+        if part.isalpha():
+            return part
+    return "ruling"
 
 
 def _render_precedent(fm: dict, body: str) -> str:
