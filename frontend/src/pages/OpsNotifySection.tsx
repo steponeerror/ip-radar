@@ -106,8 +106,15 @@ export default function OpsNotifySection({ onUnauthorized }: { onUnauthorized: (
     setError(null);
     putAlertChannels({
       channels: uiRows,
-      ...(larkComplete ? { lark_app: Object.fromEntries(
-        LARK_APP_FIELDS.map((f, i) => [f.id, larkFields[i]])) as LarkAppCredentials } : {}),
+      ...(larkComplete ? {
+        lark_app: {
+          app_id: larkFields[0],
+          app_secret: larkFields[1],
+          verification_token: larkFields[2],
+          encrypt_key: larkFields[3],
+          chat_id: larkFields[4],
+        } satisfies LarkAppCredentials,
+      } : {}),
     })
       .then((r) => {
         setChannels(r.channels);

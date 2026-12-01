@@ -19,6 +19,7 @@ import { ledgerRows, splitUsage } from "./opsLedger";
 import { LEDGER_CELL, LEDGER_COL_KEYS, relTime, noteText, precDate, thClass, tdNumClass, tdTimeClass, usageText } from "./opsTable";
 import { useArrivalNow } from "./useArrivalNow";
 import { opsErrorText } from "./opsErrorText";
+import { getAgentConfigCache, setAgentConfigCache } from "./agentConfigCache"; // 票 #742 模块级缓存(独立模块:react-refresh/only-export-components)
 
 // P4 admin 第四 tab「运营」(票 #136):①轮次触发 ②裁决包区(OpsPackagesSection)
 // ③台账只读 ④判例浏览+检索只读 ⑤导出。裁⑦:顶部恒挂「仅立项」注记;无在线
@@ -51,17 +52,6 @@ import { opsErrorText } from "./opsErrorText";
 // 改完即生效由后端每次 spawn 现读保证;catalog_source=fallback 显式提示
 // (不伪装动态)。
 
-// 票 #742:agent 配置模块级缓存——设置 tab 条件渲染每次重挂重拉(fact-pack
-// ④:目录 TTL 300s 过期后首开最长 15s node 子进程窗);先显缓存再后台刷新,
-// 切 tab 零等待、后台到期数据静默跟上。缓存 = 模块级单例;测试隔离走下方
-// 导出的重置钩子。
-let agentConfigCache: OpsAgentConfig | null = null;
-
-// 测试隔离钩子(模块级缓存跨用例持久;vitest mock reset 不触及本模块状态)
-export function resetAgentConfigCacheForTests(): void {
-  agentConfigCache = null;
-}
-
 // tool key 槽闭集前端镜像(真源 backend/ipdb/_ops_config.py _TOOL_KEY_IDS;
 // 后端扩槽时这里跟——格子恒显,未配置也可见,「列出全部」同律)
 const TOOL_KEY_IDS = ["jina"] as const;
@@ -81,7 +71,7 @@ function ConfigSection({ onUnauthorized }: { onUnauthorized: () => void }) {
   const [clearUnsupported, setClearUnsupported] = useState<ReadonlySet<string>>(new Set());
 
   const apply = (c: OpsAgentConfig) => {
-    agentConfigCache = c;
+    setAgentConfigCache(c);
     setCfg(c);
     setModelHealth(c.model_health);
     setModelDiscover(c.model_discover);
@@ -92,11 +82,12 @@ function ConfigSection({ onUnauthorized }: { onUnauthorized: () => void }) {
     try {
       // 先显缓存再后台刷新(#742):缓存命中即刻呈现,fetch 继续在飞,
       // 返回后覆盖(目录 TTL 过期场景首开零等待)
-      if (agentConfigCache) apply(agentConfigCache);
+      const cached = getAgentConfigCache();
+      if (cached) apply(cached);
       apply(await getOpsAgentConfig());
     } catch (e) {
       if (isUnauthorized(e)) { onUnauthorized(); return; }
-      if (!agentConfigCache) setError(opsErrorText(t, e, t("ops.cfg.loadFailed")));
+      if (!getAgentConfigCache()) setError(opsErrorText(t, e, t("ops.cfg.loadFailed")));
     }
   }, [t, onUnauthorized]);
 
@@ -682,6 +673,7 @@ export default function OpsPage({ onUnauthorized }: { onUnauthorized: () => void
   // 票 #742:待处理横幅刷新拍——轮次收口(roundTick 上升)+ 页内裁完(onDecided)
   const [pendingTick, setPendingTick] = useState(0);
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- 轮次下降沿转拍(文件内既有同律)
     if (roundTick > 0) setPendingTick((n) => n + 1);
   }, [roundTick]);
   const onPendingDecided = useCallback(() => setPendingTick((n) => n + 1), []);

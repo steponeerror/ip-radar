@@ -1,7 +1,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import type { ReactElement } from "react";
 import { screen, fireEvent, waitFor, act, within } from "@testing-library/react";
-import OpsPage, { resetAgentConfigCacheForTests } from "../OpsPage";
+import OpsPage from "../OpsPage";
+import { resetAgentConfigCacheForTests } from "../agentConfigCache";
 import { TasksContext, type TasksCtxValue } from "../../tasks/useTasks";
 import type { TaskState } from "../../api";
 import { renderWithI18n } from "../../test/i18nTestUtils";
@@ -139,7 +140,7 @@ describe("OpsPage — 子 tab 重组(票 #142)", () => {
   it("切「设置」→ 配置面(#140 ConfigSection 移入,票 #143 多供应商形状;#150 保存全部)", async () => {
     vi.mocked(getOpsAgentConfig).mockResolvedValue({
       model_health: "zai-coding-cn/glm-5.3", model_discover: "zai-coding-cn/glm-5.3",
-      api_keys: {},
+      api_keys: {}, tool_keys: {},
       catalog: { "zai-coding-cn": [{ id: "glm-5.3", name: "GLM-5.3", cost: null }] },
       catalog_source: "dynamic" as const,
     });
@@ -163,7 +164,7 @@ describe("OpsPage — 壳层视觉修约(票 #147)", () => {
     vi.mocked(getOpsAgentConfig).mockResolvedValue({
       model_health: "zai-coding-cn/glm-5.3-flash",
       model_discover: "zai-coding-cn/glm-5.3-flash",
-      api_keys: {},
+      api_keys: {}, tool_keys: {},
       catalog: { "zai-coding-cn": [{ id: "glm-5.3-flash", name: "GLM-5.3-Flash", cost: null }] },
       catalog_source: "fallback" as const,
     });
@@ -735,7 +736,7 @@ describe("OpsPage — agent config section (票 #143,「设置」子 tab)", () =
   it("catalog fallback is surfaced, not disguised (catalog_source=fallback)", async () => {
     vi.mocked(getOpsAgentConfig).mockResolvedValue({
       model_health: "zai-coding-cn/glm-5.3", model_discover: "zai-coding-cn/glm-5.3",
-      api_keys: {},
+      api_keys: {}, tool_keys: {},
       catalog: { "zai-coding-cn": [{ id: "glm-5.3", name: "GLM-5.3", cost: null }] },
       catalog_source: "fallback" as const,
     });
