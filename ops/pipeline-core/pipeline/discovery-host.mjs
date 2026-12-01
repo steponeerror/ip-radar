@@ -29,9 +29,11 @@ import { readJsonl } from "./jsonl.mjs"; // JSONL 读面单源(#562 收尾二:�
 
 // 发现宿主工具闭集(=BREAKER_CHANNELS 的 web 三员;gh_search 留 legacy 面,spec T3)
 export const DISCOVERY_TOOLS = Object.freeze(["web_read", "web_search", "rss_parse"]);
-// 每轮帽缺省=tools/shared.mjs B 常量单源(与 legacy discover 轮 ToolHost budgets 同源,
+// 每相位帽缺省=tools/shared.mjs B 常量单源(与 legacy discover 轮 ToolHost budgets 同源,
 // tools.mjs:31——两宿主同一事实,不另立数字);#528 B 三值已旋钮化(OPS_DISCOVER_*_PER_ROUND,
 // 缺省 搜索 6 / 读页 8 / 解析 6 不变=import 期读 env);显式覆盖仍走 opts.budgets 注入。
+// 「每相位」(#734 主裁 B,出处 #722 评审问 6):v2 发现轮 SHORTLIST 模型面与 MEASURE 探测
+// 各建一个宿主,帽各一份不互抢;旋钮名 *_PER_ROUND 现状不改(运维面契约)。
 export const DEFAULT_DISCOVERY_BUDGETS = Object.freeze({
   web_read: B.webReadPerRound,
   web_search: B.webSearchPerRound,
@@ -120,8 +122,9 @@ export function mkDiscoveryHost({
 // ——两处各自手拼=漂移即双态(一文件一拼)。ctx 面与 steps.mjs CLOSE 原判例同形。
 export const breakerFileOf = (ctx) => path.join(ctx.opsRoot ?? path.dirname(ctx.dir), "breaker.json");
 
-// 轮级发现宿主单例:惰性建于 ctx.discoverHost——SHORTLIST(真面工具直装 initialState.tools)
-// 与 MEASURE(host.call 补发 measure-N)共用同一实例=同守卫链同配额面。dupRegistry=ctx 级
+// 相位级(ctx 级)发现宿主单例:惰性建于 ctx.discoverHost——同 ctx 内 SHORTLIST(真面工具
+// 直装 initialState.tools)与 MEASURE(host.call 补发 measure-N)共用同一实例=同守卫链同配
+// 额面;v2 buildCtx 每相位重建 ctx → 每相位各建宿主、帽各一份(#734 主裁 B)。dupRegistry=ctx 级
 // Map(与模型调用同 registry,dup 判例 #199 A4 同律);dupLimit=发现旋钮 dupCallLimit
 // (readDiscoverKnobs,#217 T3.5 追键);breaker=轮级 mkBreaker() 绑 ops/breaker.json(与
 // CLOSE 快照同文件同旋钮)。resume 后宿主缺席=常态(已录步跳过),CLOSE 读数走工件回放

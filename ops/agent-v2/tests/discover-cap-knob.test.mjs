@@ -47,6 +47,18 @@ test("帽生效:旋钮设 2,第三次 web_search 被帽拒(code=budget,零执行
   assert.equal(host.seeds.length, 2, "被帽拒调用零登记(seeds 只剩两次已执行)");
 });
 
+test("每相位各一份帽(#734 主裁 B):SHORTLIST 模型面与 MEASURE 探测面各建宿主,帽各从零计不互抢", async () => {
+  const shortlistHost = mkDiscoveryHost({ methods: fixtureDiscoveryMethods(FIXTURE), breaker: null });
+  await shortlistHost.call("web_search", { query: cannedQuery }); // ok,占帽 1
+  await shortlistHost.call("web_search", { query: "uncanned shortlist probe" }); // io_error,已执行也占帽 2(帽用满)
+  const measureHost = mkDiscoveryHost({ methods: fixtureDiscoveryMethods(FIXTURE), breaker: null }); // = MEASURE 相位新 ctx 另建宿主(steps.mjs ensureDiscoverHost 同缝)
+  const first = await measureHost.call("web_search", { query: cannedQuery });
+  assert.equal(first.structuredContent.ok, true,
+    "SHORTLIST 面已用满帽 2,MEASURE 面首次调用照常执行——每相位各一份,探测不与模型面抢帽(#734 B)");
+  assert.deepEqual(measureHost.channelCounts.web_search,
+    { executed: 1, ok: 1, failed: 0, blocked: 0 }, "MEASURE 面计数从零起,不继承 SHORTLIST 面的账");
+});
+
 test("显式 0 合法=帽 0 全拒(#528 裁定语义;#562 步 3 补格)", async () => {
   const host = mkDiscoveryHost({ methods: fixtureDiscoveryMethods(FIXTURE), breaker: null });
   const r = await host.call("web_read", { url: "https://tor.example.org/exit-list" });
