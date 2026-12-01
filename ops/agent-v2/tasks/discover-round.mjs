@@ -226,7 +226,7 @@ function composeEnvelope(checkpoint, ctx) {
     },
     pkg: null,
     queue_writes: [],
-    issues_opened: checkpoint.issuesOpened ?? 0, // #384:enqueue 相位出口读数(真源=checkpoint;崩溃重入由 emit 守卫回补)
+    issues_opened: checkpoint.issuesOpened ?? 0, // #384:enqueue 相位出口读数;#563 修批评审 #9 语义 = 本轮点扫为**旧轮**开的票数(本轮工件恒 0,开票记录在目标轮);重入防重开靠点扫 done 集
     usage: { ...ctx.usage },
     verify: { ok: true, cited: 0 },
   };
@@ -284,7 +284,7 @@ async function scriptPhase(task, runtime, context, phase) {
   if (!gate.pass) // 门红=终态(旧 fail-closed);#415:镜像同写(含 G_CLOSE 红=#408 评审 P2-2 第二出口)
     return finishFailed(runtime, context, { message: `GATE:${def.name}:${gate.reason}`, detail: { code: gate.code ?? "infra", stage: def.name } }, ctx);
   const next = nextPhase(phase);
-  // #384:enqueue 相位把 issue 出口读数入 checkpoint(信封 issues_opened 真源;崩溃重入由 emit 守卫回补)
+  // #384:enqueue 相位把 issue 出口读数入 checkpoint(信封 issues_opened 真源;#563 修批评审 #9:语义=本轮点扫为旧轮开的票数,本轮工件恒 0)
   const issuesPatch = phase === "enqueue" && typeof rec?.issues_opened === "number" ? { issuesOpened: rec.issues_opened } : {};
   const checkpoint = { ...cur, ...(next ? { phase: next } : {}), stages: [...cur.stages, stage], modelCalls: ctx.modelCalls, usage: { ...ctx.usage }, ...issuesPatch }; // 相位推进=phase 字段前移(缺它=同相位重跑死循环)
   if (!next) { // close 终态:#403 先落轮报告件(packages 断供修复;stages=staged 记录面,ctx.state.stages 是名字镜像),再 result=信封

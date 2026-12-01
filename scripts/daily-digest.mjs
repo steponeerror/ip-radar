@@ -174,6 +174,8 @@ export function summarizeServerRound(roundId, gates, exits, enqueue, discovery =
     issues_opened: typeof enqueue?.issues_opened === "number" ? enqueue.issues_opened : 0, // #384:与轮信封字段同名直读;缺工件(健康轮/旧发现轮)=0
     issues_failed: typeof enqueue?.issues_failed === "number" ? enqueue.issues_failed : 0,
     issue_candidates: Array.isArray(enqueue?.issues) ? enqueue.issues.filter((x) => x?.status === "created").map((x) => x.candidate) : [],
+    // #563 修批评审 #17:点空名留痕透传(sweep 落盘该轮工件;旧轮无此键=空数组不猜)
+    unmatched_selections: Array.isArray(enqueue?.unmatched_selections) ? enqueue.unmatched_selections : [],
     ...(String(roundId).endsWith("-discover") ? { discover_conv: discoverConversion(discovery),
       // #563:发现轮候选清单件直读(机读形;健康轮/旧发现轮缺工件=空数组如实「本轮无候选」)
       discover_candidates: Array.isArray(discovery?.cands?.candidates) ? discovery.cands.candidates : [] } : {}),
@@ -243,7 +245,9 @@ export function discoverCandidatesLines(r) {
   lines.push(`- 发现轮候选(待所有者筛,最近一轮 ${shortId(r.round_id)}):${cands.length} 条`);
   for (const c of cands)
     lines.push(`  - ${c.name ?? c.candidate ?? "?"} ${c.url ?? "(无链接)"};排他率 ${c.exclusivity_estimate ?? "?"};门:排他率 ${gv(c.gates, "exclusivity")} 停更 ${gv(c.gates, "stale")} 同发布者 ${gv(c.gates, "publisher")} 回声 ${gv(c.gates, "echo")}${c.classification === "flagged" ? "(FLAG 面)" : ""}`);
-  lines.push(`  - 点头办法:在轮目录 selected.txt 写候选名(/app/data/ops/rounds/${r.round_id}/selected.txt,一行一个,# 注释);格式见 ops/agent-v2/SHADOW-RUNBOOK.md`);
+  lines.push(`  - 点头办法:在轮目录 selected.txt 写候选名(/app/data/ops/rounds/${r.round_id}/selected.txt,一行一个,# 注释,名称与清单「名称」列逐字相同或完整 URL);格式见 ops/agent-v2/SHADOW-RUNBOOK.md`);
+  if (Array.isArray(r.unmatched_selections) && r.unmatched_selections.length) // #563 修批评审 #17:点空名透一行(明细只能读该轮 enqueue-issues.json)
+    lines.push(`  - ⚠ 点空名 ${r.unmatched_selections.length} 条未开票(留痕 unmatched_selections,明细见该轮 enqueue-issues.json):${r.unmatched_selections.slice(0, 5).join("、")}${r.unmatched_selections.length > 5 ? " …" : ""}`);
   return lines;
 }
 
@@ -445,6 +449,11 @@ export function renderDigest({ dateLabel, server, local, reds, cadence }) {
   const convLine = discoverConversionLine(latestDiscover);
   if (convLine) lines.push(`- 发现轮转化(最近一轮 ${shortId(latestDiscover.round_id)}):${convLine}`);
   // #563:发现轮候选节(最近一轮清单件;所有者筛选用,没候选如实「本轮无候选」)
+  // #563 修批评审 #18:隔天没筛的前轮候选不从日报消失——多轮有待筛清单时先报轮数+最早轮
+  const pendingDiscover = [...discover].filter((r) => Array.isArray(r.discover_candidates) && r.discover_candidates.length)
+    .sort((a, b) => (a.round_id < b.round_id ? -1 : 1));
+  if (pendingDiscover.length > 1)
+    lines.push(`- 发现轮待筛 ${pendingDiscover.length} 轮(最早 ${shortId(pendingDiscover[0].round_id)};清单在各轮 candidates.md,下方只列最近一轮)`);
   lines.push(...discoverCandidatesLines(latestDiscover));
   lines.push(
     `- cost(窗)${fmtCny(server.ledger?.window_cost_cny ?? 0)};当月 ${fmtCny(server.ledger?.month_cost_cny ?? 0)}${server.refusals?.length ? `;⚠ 拒启 ×${server.refusals.length}` : ""}`,
