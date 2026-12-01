@@ -73,6 +73,30 @@ export async function anchorSweepCli({ evalPy = EVAL_PY, dataDir = DATA_DIR, tim
   }
 }
 // ghIssueCreate——开 gh issue(出口只写不动作两写口之一;失败永不抛,分类信封同 gh_search 四码)。
+// #479 乙:同起点审计定时腿 CLI 单源(scripts/audit_same_start.py 全量模式;零模型零网络,
+// 数据目录只读——脚本内置 spy+POOL_CHILD+投影 no-op 三重只读保证,读数即生产读数)。nice -n 10
+// (后台定时活,不抢查询进程池);--skip-large:超阈降级 SKIP 只落日志不开票(判断面在出口,
+// 本 CLI 只测量)。rc 0=盘点完成;rc 1=「审不了」数据面档(定时腿 --skip-large 后超阈降级不计、全量模式缺
+// 文件 SKIPPED 不计——故 rc1 定时腿不该出现,出现=意外,仍算读数交出口开票);
+// rc 2=rebuild 抛错/配置错(审计面半死,同读数交出口开票)。返回:
+//   {ok:true, rc, stdout, cmd}  读数(rc 0/1/2 都是读数,round.sh T3 判例)
+//   {ok:false, env, cmd, trace} 超时/spawn 死(审计面死,步降级旁路)
+export async function sameStartAuditCli({ evalPy = EVAL_PY, dataDir = DATA_DIR, timeoutMs = B.sameStartAuditTimeoutMs, maxRawBytes = 1 << 30 } = {}) {
+  const args = ["nice", "-n", "10", evalPy, path.join(ROOT, "scripts", "audit_same_start.py"),
+    "--data", dataDir, "--max-raw-bytes", String(maxRawBytes), "--skip-large"];
+  const cmd = args.map((a) => (/\s/.test(a) ? `"${a}"` : a)).join(" ");
+  try {
+    const { stdout } = await execFileP(args[0], args.slice(1),
+      { cwd: ROOT, timeout: timeoutMs, maxBuffer: 32 * 1024 * 1024 });
+    return { ok: true, rc: 0, stdout, cmd };
+  } catch (e) {
+    const rc = typeof e.code === "number" ? e.code : -1;
+    if (rc === 1 || rc === 2) return { ok: true, rc, stdout: String(e.stdout ?? ""), cmd }; // 逐源读数(审计面活,ERROR 行交出口分票)
+    const c = classifyChannelError(e, "python");
+    return { ok: false, env: envelope("same_start_audit_timeout", `审计面死(超时/spawn 败,rc=${rc}):${String(e.stderr ?? e.message ?? "").slice(0, 200)}`), cmd, trace: { cmd, rc } };
+  }
+}
+
 // dryRun=只记将发命令零 spawn(OPS_SWEEP_DRY_RUN 面的执行侧;测试恒 dry-run)。
 // repo=仓址定向(#348 修法 A:生产容器 /app/.git 是无 remote 的运行时快照仓,gh 从 cwd remote
 // 推目标仓必败 no git remotes found;调用方 finding-exit.mjs 从 env.OPS_GH_REPO 透传,owner/repo

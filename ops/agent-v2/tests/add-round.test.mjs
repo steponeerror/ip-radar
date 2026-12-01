@@ -34,6 +34,7 @@ import { roundKnobs, knobNames } from "../tasks/budget-guard.mjs";
 import { loadRosterText } from "../bench/leak-check.mjs"; // #338 复算面:真 roster 取数(条件 skip 同 add-universe 律)
 import { DUMP_META_SCRIPT } from "../bench/add-domain/gen-universe.mjs"; // url 证据面判据单源(修后运行时判据)
 import { addTools, addHosts, ADD_TOOL_NAMES } from "../tools/add-tools.mjs";
+import { seedAuditSeam, AUDIT_FILENAME } from "./helpers/audit-seam.mjs"; // #479:faux 第三道门(同起点审计真读真审)的接缝种子
 
 const execFile = promisify(execFileCb);
 const HERE = path.resolve(import.meta.dirname, "..");
@@ -71,9 +72,12 @@ function seedWorld(prefix, { approve = true, cardUrl = "https://blocklist.exampl
   fs.writeFileSync(path.join(opsRoot, "queue.md"), QUEUE_HEADER + rows.join("\n") + "\n");
   // 沙箱:最小 repo 形树(REPORT 分支指针走真 git 面;ipdb 包骨架让 python -m pytest
   // 的 cwd sys.path 面 importable——红面=ModuleNotFoundError 正确理由)
+  // #479:再种同起点审计接缝(真脚本副本+接口同形三桩+合成原始文件),GATE 第三道
+  // 命令真读 backend/data 原始文件真审;种子在首根提交前落,不进轮内变更面。
   const sandbox = path.join(tmp, "sandbox");
   fs.mkdirSync(path.join(sandbox, "backend", "ipdb"), { recursive: true });
   fs.writeFileSync(path.join(sandbox, "backend", "ipdb", "__init__.py"), "");
+  seedAuditSeam(sandbox);
   const git = (...a) => execFileSync("git", ["-C", sandbox, ...a], { stdio: "ignore" });
   git("init", "-q");
   git("-c", "user.email=t@t", "-c", "user.name=t", "add", "-A");
@@ -139,11 +143,15 @@ test("faux 全链冒烟:六相位全绿;沙箱真产物+分支指针+台账行+0
     // 沙箱真产物(TDD 硬序两文件;工具真执行非罐装)
     assert.ok(fs.existsSync(path.join(w.sandbox, "backend", "tests", "sources", "test_sample_block_list.py")), "测试文件应落沙箱");
     assert.ok(fs.existsSync(path.join(w.sandbox, "backend", "ipdb", "_sources", "sample_block_list.py")), "源文件应落沙箱");
-    // GATE 工件:命令真执行 rc=0
+    // GATE 工件:命令真执行 rc=0(#479 起罐装三连:逐源 pytest + 同起点审计真读真审)
     const a4 = JSON.parse(fs.readFileSync(path.join(dir, "a4-gate.json"), "utf8"));
     assert.equal(a4.passed, true);
-    assert.equal(a4.results.length, 1);
+    assert.equal(a4.results.length, 2);
     assert.equal(a4.results[0].rc, 0, `faux 门命令应绿:${JSON.stringify(a4.results[0].tail)}`);
+    const audit = a4.results[1]; // faux 罐装两连:逐源 pytest + 同起点审计(真实面三连含 source_infra)
+    assert.equal(audit.rc, 0, `faux 第三道门应真审到:${JSON.stringify(audit.tail)}`);
+    assert.match(audit.tail, /sample_block_list: rows=2 keys=2 NO_SAME_START_GROUPS/,
+      "审计应真读到合成原始文件两行并经接缝截流");
     // REPORT:git 分支指针真路径(轮提交推进 sha)
     assert.notEqual(env.sandbox.sha, w.sha0, "REPORT 轮提交应推进沙箱 HEAD");
     assert.equal(env.sandbox.root, w.sandbox);
@@ -203,6 +211,26 @@ test("未 APPROVE 卡=fail-closed card_not_approved;轮零写 queue(写口仅人
     assert.equal(mirror.round_id, ROUND);
     assert.equal(mirror.status, "failed", "#415:自家建轮骨架在盘=属主,失败镜像同写(修前=停在 running)");
     assert.deepEqual(mirror.stages, [], "VERIFY 未过门不造名(骨架 stages 原样)");
+  } finally { fs.rmSync(w.tmp, { recursive: true, force: true }); }
+});
+
+// ── #479 文件缺席 → 第三道门红(faux 用例:门测的是门不是提示词;硬规定删掉本用例仍绿)──
+test("#479 点名源缺原始文件 → 第三道门红=轮终态失败(a4 rc=1,ERROR no raw file)", async () => {
+  const w = seedWorld("v2-add-audit-red-");
+  try {
+    fs.unlinkSync(path.join(w.sandbox, "backend", "data", AUDIT_FILENAME));
+    const r = await runRound(w);
+    assert.equal(r.status, "failed", JSON.stringify(r.error ?? r));
+    assert.equal(r.error?.detail?.code, "gate_failed", JSON.stringify(r.error));
+    assert.match(r.error?.message ?? "", /no raw file/, `门红理由应带脚本 ERROR 行:${r.error?.message}`);
+    const a4 = JSON.parse(fs.readFileSync(path.join(w.opsRoot, "rounds", ROUND, "a4-gate.json"), "utf8"));
+    assert.equal(a4.passed, false);
+    assert.equal(a4.results[1].rc, 1);
+    assert.match(a4.results[1].tail, /sample_block_list: ERROR no raw file \(sample_block_list.txt\)/);
+    const gates = JSON.parse(fs.readFileSync(path.join(w.opsRoot, "rounds", ROUND, "gates.json"), "utf8"));
+    const rec = gates.records.at(-1);
+    assert.equal(rec.name, "G_GATE");
+    assert.equal(rec.pass, false);
   } finally { fs.rmSync(w.tmp, { recursive: true, force: true }); }
 });
 

@@ -27,7 +27,7 @@ const { HEALTH_PIPELINE, DISCOVER_PIPELINE, PIPELINES, ctxShape, typeOfRoundId }
 test("GATE_SEQUENCE/GATE_COUNT/GATE_NAMES:全部从 GATES 注册表派生,零手抄", () => {
   assert.deepEqual([...GATE_SEQUENCE], Object.keys(GATES), "GATE_SEQUENCE=Object.keys(GATES)(禁手抄)");
   assert.equal(GATE_COUNT, GATE_SEQUENCE.length, "GATE_COUNT 派生(禁手写数字)");
-  assert.equal(GATE_COUNT, 14, "现值:健康十门+发现四门(值漂移走单源定义文件纪律,此处只钉派生面)");
+  assert.equal(GATE_COUNT, 15, "现值:健康十一门(#479 乙 +G_SAME_START_AUDIT)+发现四门(值漂移走单源定义文件纪律,此处只钉派生面)");
   assert.deepEqual(GATE_NAMES, Object.fromEntries(GATE_SEQUENCE.map((g) => [g.replace(/^G_/, ""), g])));
   assert.equal(GATE_NAMES.PROBE, "G_PROBE");
   assert.equal(GATE_NAMES.ANCHOR_SWEEP, "G_ANCHOR_SWEEP");
@@ -47,18 +47,18 @@ test("双射:GATES 注册键序 ↔ 两管线 def.gate 执行序(任一侧单改
   const union = new Set([...healthOrder, ...discoverOrder]);
   assert.deepEqual([...union].sort(), [...GATE_SEQUENCE].sort(), "两管线门并集=GATES 全集(无未接线门/无幽灵门)");
   assert.deepEqual(seqOf(HEALTH_PIPELINE),
-    ["G_PROBE", "G_VERIFY", "G_TRIAGE", "G_DISPATCH", "G_DEEP", "G_ITEMIZE", "G_SYNTH", "G_ANCHOR_SWEEP", "G_RETRO", "G_CLOSE"]);
+    ["G_PROBE", "G_VERIFY", "G_TRIAGE", "G_DISPATCH", "G_DEEP", "G_ITEMIZE", "G_SYNTH", "G_ANCHOR_SWEEP", "G_RETRO", "G_SAME_START_AUDIT", "G_CLOSE"]); // #479 乙:审计门 RETRO 后 CLOSE 前
   assert.deepEqual(seqOf(DISCOVER_PIPELINE), ["G_SCAN", "G_SHORTLIST", "G_MEASURE", "G_ENQUEUE", "G_RETRO", "G_CLOSE"]);
-  assert.equal(PIPELINES.health.length, 11, "健康轮 11 态(C稿 §2.2:跑步态集+CLOSE+FAILED)");
+  assert.equal(PIPELINES.health.length, 12, "健康轮 12 态(C稿 §2.2:跑步态集+CLOSE+FAILED;#479 乙 +SAME_START_AUDIT)");
   assert.equal(PIPELINES.discover.length, 7, "发现轮 7 态(ADR 0010 六步骨架+CLOSE+FAILED)");
   assert.equal(PIPELINES.health.find((d) => d.name === "DISPATCH").skipWhen, "no_need_deep");
 });
 
 // ③ 工件名闭包
-test("工件名闭包:步 out ∈ ARTIFACTS 值集;健康 18 固定名/发现 7 固定名/全量 24;序号前缀=步序;DEEP 参数族正则", () => {
+test("工件名闭包:步 out ∈ ARTIFACTS 值集;健康 20 固定名/发现 7 固定名/全量 26;序号前缀=步序;DEEP 参数族正则", () => {
   const valueSet = new Set(ARTIFACT_NAMES);
-  assert.equal(ARTIFACT_NAMES.length, 24, "全量 24 名(固定表+发现四名+#563 候选清单件两形)");
-  assert.equal(HEALTH_ARTIFACT_NAMES.length, 18);
+  assert.equal(ARTIFACT_NAMES.length, 26, "全量 26 名(固定表+发现四名+#563 候选清单件两形+#479 乙审计两件)");
+  assert.equal(HEALTH_ARTIFACT_NAMES.length, 20); // #479 乙:18+审计两件
   assert.deepEqual(discoverArtifactNames(), ["d1-scan.json", "d2-shortlist.json", "d3-measure.json", "d4-enqueue.json", "09-budget.json", "gates.json", "state.json"]);
   for (const [type, defs] of Object.entries(PIPELINES))
     for (const def of defs)
@@ -69,7 +69,7 @@ test("工件名闭包:步 out ∈ ARTIFACTS 值集;健康 18 固定名/发现 7 
       }
   // 序号前缀=固定步序(C稿 §4.1):步序号前缀 01→08 单调
   const numbered = HEALTH_PIPELINE.filter((d) => /^\d/.test(d.out[0] ?? "")).map((d) => d.out[0].slice(0, 3));
-  assert.deepEqual(numbered, ["01-", "02-", "03-", "04-", "05-", "06-", "07-", "08-"], "健康轮步序号前缀单调");
+  assert.deepEqual(numbered, ["01-", "02-", "03-", "04-", "05-", "06-", "07-", "08-", "08b"], "健康轮步序号前缀单调(#479 乙 08b=08 族尾,09 归 CLOSE)");
   // DEEP 参数族:逐假设 slug 名由正则收;逐字对照 deepArtifactName/deepTranscriptName
   assert.ok(DEEP_ARTIFACT_RE.test(deepArtifactName("tor_exit_ip")), "05-deep-<slug>.json 入正则");
   assert.ok(DEEP_ARTIFACT_RE.test("05-deep-a_b-c.json"));

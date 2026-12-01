@@ -17,6 +17,7 @@ import { runTrial } from "../bench/add-domain/run-trial.mjs";
 import { readEvolutionState, writeEvolutionState, domainStateOf, evolutionStatePath } from "../bench/evolution/state.mjs";
 import { monthSpendTotalCny } from "../bench/evolution/ledger.mjs";
 import { resolveAddPython } from "../run-add.mjs";
+import { seedAuditSeam } from "./helpers/audit-seam.mjs"; // #479:faux 第三道门(同起点审计真读真审)的接缝种子(fixture repo 侧)
 
 const realExec = promisify(execFileCb);
 const HERE = path.resolve(import.meta.dirname, "..");
@@ -59,6 +60,7 @@ function makeEvolveFixture(prefix) {
   fs.writeFileSync(path.join(repo, "backend", "ipdb", "__init__.py"), "");
   fs.writeFileSync(path.join(repo, "backend", "ipdb", "_sources", `${NAME}.py`), ANSWER_SRC);
   fs.writeFileSync(path.join(repo, "backend", "tests", "sources", `test_${NAME}.py`), KEY_TEST);
+  seedAuditSeam(repo); // #479:同起点审计接缝,git archive 前种=沙箱基真源,不在剥答案清单
   // SKILL.md 占位(驱动器读 repo/<skillRel> 作提案者工作指令;内容面本测试不消费)
   fs.writeFileSync(path.join(repo, "ops", "agent-v2", "bench", "add-domain", "SKILL.md"), "# fixture 工作指令占位(e2e)\n");
   const git = (...a) => execFileSync("git", ["-C", repo, ...a], { stdio: "ignore" });

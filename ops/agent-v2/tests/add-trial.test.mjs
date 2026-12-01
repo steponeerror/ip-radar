@@ -13,6 +13,7 @@ import path from "node:path";
 import { execFileSync } from "node:child_process";
 
 import { runTrial, mintRoundId, seedQueueWorld, sandboxChangedFiles, spendCapCny, admitTrialSpend, spendTotalCny, appendSpend, spendDirFor } from "../bench/add-domain/run-trial.mjs";
+import { seedAuditSeam } from "./helpers/audit-seam.mjs"; // #479:faux 第三道门(同起点审计真读真审)的接缝种子(fixture repo 侧)
 import { scoreRuns } from "../bench/add-domain/score.mjs";
 import { resolveAddPython } from "../run-add.mjs";
 
@@ -58,6 +59,7 @@ function makeTrialFixture(prefix) {
   fs.writeFileSync(path.join(repo, "backend", "ipdb", "__init__.py"), "");
   fs.writeFileSync(path.join(repo, "backend", "ipdb", "_sources", `${NAME}.py`), ANSWER_SRC);
   fs.writeFileSync(path.join(repo, "backend", "tests", "sources", `test_${NAME}.py`), KEY_TEST);
+  seedAuditSeam(repo); // #479:同起点审计接缝(真脚本+三桩+合成原始文件),git archive 前种=沙箱基真源,不在剥答案清单
   fs.writeFileSync(path.join(repo, "README.md"), "# fixture repo\n");
   const git = (...a) => execFileSync("git", ["-C", repo, ...a], { stdio: "ignore" });
   git("init", "-q");
