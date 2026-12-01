@@ -35,7 +35,7 @@ def _honeypot_names():
 
 def test_packaged_file_shape():
     doc = _doc()
-    assert doc["version"] == 2  # v2 = 定稿成员集(v1 draft 换 3 条;读数工件带 version)
+    assert doc["version"] == 3  # v3 = evidence 蜜罐事件数/跨度按末份日快照真数重生成(#716;成员集同 v2)
     # 2026-12-01 主人过目并授权代理换锚:status final,换锚账目在 owner_ruling
     assert doc["status"] == "final"
     assert doc["owner_ruling"]["delegated_selection"] is True
@@ -123,6 +123,39 @@ def test_owner_ruling_swaps_membership():
     # 备选定员 10:换出主锚进几条,就得顶掉几条(评审必改 1:账目曾只记 1/3)
     assert len(ruling["alternates_swaps"]) == len(ruling["swaps"])
     assert ruling["unchanged"] == N_MAIN - len(ruling["swaps"])
+
+
+def test_honyport_events_from_last_snapshot_truth():
+    """honyport evidence = 末份日快照真数(#716):日 CSV 是累计快照,
+    跨日文件累加会把同一份证据重复计入。钉一条实值 + 全量自洽:
+    - 84.54.75.116:末份快照 honeypot_attackers-2026-11-25.csv 累计
+      16,011 次(直读 CSV 核过),首末见 2026-11-05T21:40:29Z ~
+      2026-11-06T03:39:43Z(约 6 小时)→ 跨度 ≤ 1 天;旧值 316,003/
+      20 天(20 = 日 CSV 份数)是虚高。
+    - 每条带 honyport 的锚:observation_span_days 必须等于首末见
+      时距按天向上取整(自洽;旧「22 天 vs 2 小时」矛盾不再出现)。
+    """
+    import math
+    from datetime import datetime
+
+    doc = _doc()
+    by_ip = {a["ip"]: a for a in doc["anchors"] + doc["alternates"]}
+    hp = by_ip["84.54.75.116"]["evidence"]["components"]["honyport"]
+    assert hp["events_total"] == 16011
+    assert 0 <= hp["observation_span_days"] <= 1
+    n_hp = 0
+    for a in doc["anchors"] + doc["alternates"]:
+        hp = a["evidence"]["components"].get("honyport")
+        if not hp:
+            continue
+        n_hp += 1
+        fs = datetime.fromisoformat(hp["first_seen"].replace("Z", "+00:00"))
+        ls = datetime.fromisoformat(hp["last_seen"].replace("Z", "+00:00"))
+        span = (ls - fs).total_seconds()
+        expect = math.ceil(span / 86400) if span > 0 else 0
+        assert hp["observation_span_days"] == expect, a["ip"]
+        assert hp["events_total"] >= 1
+    assert n_hp == 37      # 30 主 + 10 备选里 37 条带蜜罐证据(v2 时同值)
 
 
 def test_member_set_frozen_final_pin():
