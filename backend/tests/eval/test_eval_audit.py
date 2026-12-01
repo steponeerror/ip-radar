@@ -766,6 +766,38 @@ def test_full_all_unschema_dir_reason_and_cli_nonzero(
     assert "keysets-full" in err and "月报裸单元键集" in err
     # 报告件照落盘(证据不灭)
     assert list((tmp_path / "model").glob("audit-*.json"))
+    # --json 同一目录:stdout 仍是可解析 payload(rc=2 路径的 json 面)
+    with pytest.raises(SystemExit) as ei2:
+        M.main(["--audit", "--json", "--keysets-dir", str(ks)])
+    assert ei2.value.code == 2
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["keyset"]["available"] is False
+    assert payload["keyset"]["skipped_reasons"]
+
+
+def test_cli_pure_bad_meta_all_skipped_stays_rc0(
+        tmp_path, monkeypatch, capsys):
+    """#731 必须改 1(主会话裁定):纯坏 meta 全跳过维持 #569 裁决 ——
+    rc 0 + 老口径提示(bad meta.json in …),不进 rc=2 闸门、不打
+    「不是月报裸单元键集」误指路;闸门变异回「skipped 非空即 rc 2」
+    → 本测红。"""
+    from types import SimpleNamespace
+    import ipdb._eval.__main__ as M
+    monkeypatch.setattr(M, "_real_registry", lambda: SimpleNamespace(
+        load_db=lambda: None, lookup=lambda ip: {}))
+    monkeypatch.setattr(M, "REPORT_DIR", tmp_path)
+    monkeypatch.setenv("IP_RADAR_EVAL_ENV", "monthly")
+    (tmp_path / "model").mkdir()
+    _mk_run(tmp_path / "model", "20260801-000000", {"a": _pl("10.0.0", 10)})
+    ks = tmp_path / "keysets-full"
+    run = ks / "20260101T000000Z"
+    run.mkdir(parents=True)
+    (run / "meta.json").write_text("{not json", encoding="utf-8")
+    M.main(["--audit", "--keysets-dir", str(ks)])  # 不抛 SystemExit
+    captured = capsys.readouterr()
+    assert "bad meta.json in" in captured.out
+    assert "裸单元键集" not in captured.out + captured.err
+    assert list((tmp_path / "model").glob("audit-*.json"))
 
 
 def test_full_valid_dir_no_skip_reasons(tmp_path, monkeypatch):

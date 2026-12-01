@@ -127,7 +127,10 @@ def collect(args) -> int:
         "asof": args.asof,
         # 口径随件走(S3,评审 2026-11-28;设计稿 §2.4「口径细节写进
         # meta.json 和报告」):拿到快照目录的人不必翻脚本 docstring 就
-        # 知道它是什么口径、哪个版本写的。改口径先升 version。
+        # 知道它是什么口径、哪个版本写的。改口径先升 version——读侧
+        # audit.SCHEMA_VERSION(backend/ipdb/_eval/audit.py)须同 PR
+        # 同步,否则下次月轮 audit 全轮被跳过、AGG_RC=2(#731;响是
+        # 有意的,但别让它靠漂移触发)。
         "schema": {
             "version": 1,
             "sources": "扫描器读集(#444):启用、非私、非地理,类别不限;"

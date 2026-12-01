@@ -45,9 +45,12 @@ MAX_ROUNDS_FULL = 12   # 审计只读最新 12 轮快照(裁决④:全留不清,
 # keyset_snapshot.py 目前只写 version=1;快照口径随件走(S3),缺 version
 # 或版本不认识的轮不是新口径快照,审计不量(#731)。
 SCHEMA_VERSION = 1
-_SKIP_BAD_META = "meta.json 坏"
-_SKIP_NO_SCHEMA = "meta.json 无 schema.version(不是 keysets-full 新口径快照)"
-_SKIP_BAD_VERSION = "schema 版本不支持"
+# 跳过原因常数不带前导下划线:#731 起读侧 CLI(__main__.py)按
+# SKIP_BAD_META 判别 rc(rc=2 只对 schema 类跳过,纯坏 meta 维持
+# #569 裁决 rc 0),要跨模块复用。
+SKIP_BAD_META = "meta.json 坏"
+SKIP_NO_SCHEMA = "meta.json 无 schema.version(不是 keysets-full 新口径快照)"
+SKIP_BAD_VERSION = "schema 版本不支持"
 
 _FULL_COLS = ("full_shared", "full_contain_a", "full_contain_b", "full_oc",
               "full_shared_pairs", "full_shared_by_class", "full_fab",
@@ -183,20 +186,20 @@ def _snapshot_rounds(keysets_dir) -> tuple[list, list, str | None]:
         try:
             meta = load_meta(d)
         except (OSError, ValueError):
-            skipped.append((d.name, _SKIP_BAD_META))
+            skipped.append((d.name, SKIP_BAD_META))
             continue
         ver = (meta.get("schema") or {}).get("version")
         if ver is None:
-            skipped.append((d.name, _SKIP_NO_SCHEMA))
+            skipped.append((d.name, SKIP_NO_SCHEMA))
             continue
         if ver != SCHEMA_VERSION:
-            skipped.append((d.name, f"{_SKIP_BAD_VERSION}: {ver}"))
+            skipped.append((d.name, f"{SKIP_BAD_VERSION}: {ver}"))
             continue
         rounds.append((d, meta))
     if not rounds:
         if skipped:
             names = ", ".join(n for n, _ in skipped)
-            if all(w == _SKIP_BAD_META for _, w in skipped):
+            if all(w == SKIP_BAD_META for _, w in skipped):
                 # 纯坏 meta:老口径字符串不动(既有报告/测试位等价)
                 reason = f"bad meta.json in {names}"
             else:
