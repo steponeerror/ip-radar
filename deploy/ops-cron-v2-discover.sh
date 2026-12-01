@@ -21,6 +21,9 @@
 #       /OPS_MODEL_DISCOVER(agent-config 现读;发现轮面不注 OPS_MODEL_HEALTH);
 #   unset:IP_RADAR_ADMIN_PASSWORD/IP_RADAR_API_JWT_SECRET(管理密钥,C4 判例);
 #   继承不摘:GH_TOKEN/IP_RADAR_ALERT_URLS(出口契约员)+PATH/HOME 等运行必需面;
+#   可选覆写(容器 env 继承,cron 不设=缺省):OPS_DISCOVER_WEB_SEARCH_PER_ROUND/
+#       OPS_DISCOVER_WEB_READ_PER_ROUND/OPS_DISCOVER_RSS_PARSE_PER_ROUND(发现轮三帽,
+#       缺省 搜索 6/读页 8/解析 6 不变;#528 旋钮化,#562 步 3 记档;import 期读一次);
 #   不设:OPS_SWEEP_DRY_RUN(finding 出口生产语义真开,#184)。
 #
 # 退出码透传 v2 信封面(ENVELOPE.md):0=completed;1=failed/refused/parked(月帽拒启
