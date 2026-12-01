@@ -55,26 +55,28 @@ def test_verify_plain_url_verification_and_token():
 
 
 def test_verify_encrypted_event_and_challenge():
-    """加密场景:验签 + AES-256-CBC 解密(IV=前16B)+ url_verification 解密后
-    明文回 challenge;签名不符/时间戳超窗/坏 padding 各自 401 面。"""
+    """加密场景:url_verification 加密但**不带签名**也过(P1-2 修批:签名
+    是否随 url_verification 发送拿不准,按不带处理,只比 token);token 错
+    仍 401 面;坏 padding 401 面。(签名/时间戳窗行为钉在卡事件用例)。"""
     payload = {"type": "url_verification", "challenge": "ch-2", "token": "vtok"}
     enc = _encrypt(json.dumps(payload).encode(), "ek")
-    headers = {"X-Lark-Request-Timestamp": "1700000000",
-               "X-Lark-Request-Nonce": "n1", "X-Lark-Signature": ""}
     body = json.dumps({"encrypt": enc}).encode()
-    headers["X-Lark-Signature"] = _lark.compute_signature(
-        "1700000000", "n1", "ek", body)
+    headers = {"X-Lark-Request-Timestamp": "1700000000",
+               "X-Lark-Request-Nonce": "n1"}   # 无签名头
     ev = _lark.verify_headers(headers, body, CFG, now_ts=1700000000.0)
     assert ev["challenge"] == "ch-2"
-    bad_sig = dict(headers, **{"X-Lark-Signature": "0" * 64})
+    bad_token = {**CFG, "verification_token": "x"}
     with pytest.raises(_lark.LarkAuthError):
-        _lark.verify_headers(bad_sig, body, CFG, now_ts=1700000000.0)
+        _lark.verify_headers(headers, body, bad_token, now_ts=1700000000.0)
+    bad_pad = json.dumps({"encrypt": _encrypt(b"not-json", "ek")}).encode()
     with pytest.raises(_lark.LarkAuthError):
-        _lark.verify_headers(headers, body, CFG, now_ts=1700000000.0 + 301)
+        _lark.verify_headers(headers, bad_pad, CFG, now_ts=1700000000.0)
 
 
 def test_verify_encrypted_card_action_event():
-    """card.action.trigger 事件端到端(加密):解密出 action.value/operator。"""
+    """card.action.trigger 事件端到端(加密):解密出 action.value/operator;
+    签名不符/时间戳超窗各自 401 面(卡事件必须验签——与 url_verification
+    的豁免相对照,P1-2 修批)。"""
     event = {"header": {"event_type": "card.action.trigger", "event_id": "e1",
                         "token": "vtok"},
              "event": {"action": {"value": {"item": "it", "decision": "disable"}},
@@ -87,6 +89,11 @@ def test_verify_encrypted_card_action_event():
     ev = _lark.verify_headers(headers, body, CFG, now_ts=1700000000.0)
     assert ev["event"]["action"]["value"] == {"item": "it", "decision": "disable"}
     assert ev["event"]["operator"]["open_id"] == "ou_1"
+    bad_sig = dict(headers, **{"X-Lark-Signature": "0" * 64})
+    with pytest.raises(_lark.LarkAuthError):
+        _lark.verify_headers(bad_sig, body, CFG, now_ts=1700000000.0)
+    with pytest.raises(_lark.LarkAuthError):
+        _lark.verify_headers(headers, body, CFG, now_ts=1700000000.0 + 301)
 
 
 def test_send_card_and_patch_via_http_seam(monkeypatch):

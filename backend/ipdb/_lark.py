@@ -10,7 +10,12 @@ design.md §3/§12,协议事实 = 同目录 lark-protocol-check.md 直读官方�
 协议要点(adapter 注释记档,出处 lark-protocol-check.md):
 - 验签(除 url_verification 外):X-Lark-Signature = sha256(timestamp+nonce+
   encrypt_key+原始 body) hexdigest;时间戳偏差 >5 分钟拒绝是本实现自选防线
-  (文档只要求比对,防重放保留并注明)。
+  (文档只要求比对,防重放保留并注明)。url_verification 是否带签名官方文档
+  口径拿不准(lark-protocol-check.md ② 引文写「除 url_verification 外」),
+  拿真机核后回填;此处按**不带签名**处理:解密后 type==url_verification
+  跳过签名/时间戳窗(仍比 verification token),否则开发者后台回调地址校验
+  会被我们自己的验签挡死(P1-2 修批)。比对一律 hmac.compare_digest
+  (常数时间;签名/token 都是远程可比对秘密,P1-1 修批)。
 - 加密:AES-256-CBC,key = SHA256(Encrypt Key),IV = base64 解码后前 16 字节,
   余下为密文;PKCS7 padding。url_verification 同样 {"encrypt":…} 进来、
   解密后明文回 {"challenge":…}(1 秒内)。
@@ -24,6 +29,7 @@ design.md §3/§12,协议事实 = 同目录 lark-protocol-check.md 直读官方�
 """
 import base64
 import hashlib
+import hmac
 import json
 import logging
 import os
@@ -92,10 +98,13 @@ def verify_headers(headers, raw_body: bytes, cfg: dict, now_ts: float | None = N
 
     headers = 请求头映射(大小写不敏感取值);cfg = _alert_channels.
     lark_app_credentials() 形(app_id/app_secret/verification_token/
-    encrypt_key/chat_id)。流程:设了 encrypt_key → 先验签 + 时间戳窗 →
-    解密;未设 → 明文直解。url_verification(明/密同形)原样带出,由调用方
-    回 challenge;token 与 verification_token 比对(url_verification 也查,
-    官方样例 body 自带 token)。任一不符 / 坏 JSON → LarkAuthError(401)。
+    encrypt_key/chat_id)。流程:设了 encrypt_key → 先解密;解密后
+    type==url_verification → 只比 token 直接返回(签名是否随
+    url_verification 发送拿不准,按不带处理,见模块头 P1-2 修批注);
+    其余事件 → 验签 + 时间戳窗(常数时间比对)。未设 encrypt_key → 明文
+    直解(生产五值任缺即 None 走不到这,路由 503 钉死)。token 与
+    verification_token 比对(url_verification 也查,官方样例 body 自带
+    token)。任一不符 / 坏 JSON → LarkAuthError(401)。
     """
     def _h(name: str) -> str:
         for k, v in headers.items():
@@ -106,23 +115,11 @@ def verify_headers(headers, raw_body: bytes, cfg: dict, now_ts: float | None = N
     encrypt_key = cfg.get("encrypt_key") or ""
     token = cfg.get("verification_token") or ""
     if encrypt_key:
-        ts, nonce = _h("x-lark-request-timestamp"), _h("x-lark-request-nonce")
-        sig = _h("x-lark-signature")
-        now = now_ts if now_ts is not None else datetime.now(timezone.utc).timestamp()
-        try:
-            if abs(now - float(ts)) > _MAX_TS_DRIFT_S:
-                raise LarkAuthError("时间戳偏差超窗(防重放,实现自选)")
-        except (TypeError, ValueError) as e:
-            raise LarkAuthError(f"时间戳头非法: {ts!r}") from e
-        if sig != compute_signature(ts, nonce, encrypt_key, raw_body):
-            raise LarkAuthError("签名不符")
         try:
             text = decrypt_payload(
                 json.loads(raw_body.decode("utf-8")).get("encrypt", ""),
                 encrypt_key).decode("utf-8")
             body = json.loads(text)
-        except LarkAuthError:
-            raise
         except Exception as e:
             raise LarkAuthError(f"解密失败: {e}") from None
     else:
@@ -132,8 +129,29 @@ def verify_headers(headers, raw_body: bytes, cfg: dict, now_ts: float | None = N
             raise LarkAuthError(f"body 非合法 JSON: {e}") from None
     if not isinstance(body, dict):
         raise LarkAuthError("回调 body 非映射")
-    if token and body.get("token") != token \
-            and (body.get("header") or {}).get("token") != token:
+    if body.get("type") == "url_verification":
+        # P1-2(修批):签名是否随 url_verification 发送拿不准,按不带
+        # 处理;只比 token,challenge 回显无副作用,跳过验签无安全代价
+        if not hmac.compare_digest(str(body.get("token") or ""), token):
+            raise LarkAuthError("verification token 不符")
+        return body
+    if encrypt_key:
+        ts, nonce = _h("x-lark-request-timestamp"), _h("x-lark-request-nonce")
+        sig = _h("x-lark-signature")
+        now = now_ts if now_ts is not None else datetime.now(timezone.utc).timestamp()
+        try:
+            if abs(now - float(ts)) > _MAX_TS_DRIFT_S:
+                raise LarkAuthError("时间戳偏差超窗(防重放,实现自选)")
+        except (TypeError, ValueError) as e:
+            raise LarkAuthError(f"时间戳头非法: {ts!r}") from e
+        # P1-1(修批):常数时间比对(前缀短路可逐字节恢复合法摘要)
+        if not hmac.compare_digest(sig.encode("utf-8"),
+                                   compute_signature(ts, nonce, encrypt_key,
+                                                     raw_body).encode("utf-8")):
+            raise LarkAuthError("签名不符")
+    if not hmac.compare_digest(
+            str(body.get("token")
+                or (body.get("header") or {}).get("token") or ""), token):
         raise LarkAuthError("verification token 不符")
     return body
 

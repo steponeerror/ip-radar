@@ -161,10 +161,7 @@ def source_recovered(source: str, *, deliver=None) -> list[dict]:
     """下载 done 终态挂点(design §2.4):该源名下 detector 键全部按「已恢复」
     关掉(推过才推恢复,挂起未推的静默删;定点恢复不碰他源键)。"""
     try:
-        with _alerts._connect() as conn:
-            keys = [r[0] for r in conn.execute(
-                "SELECT dedup_key FROM ops_alert_state WHERE scope = ?"
-                " AND dedup_key LIKE ?", (DETECTOR_SCOPE, f"{source}|%"))]
+        keys = _alerts.list_ops_keys(DETECTOR_SCOPE, source)
         if not keys:
             return []
         return _alerts.recover_ops_keys(
@@ -212,11 +209,12 @@ def round_ok(round_type: str, *, deliver=None) -> list[dict]:
         return []
 
 
-def _render_digest() -> dict:
-    """每日摘要文案(design §1.2:昨日轮次 N 及结果/花费/坏源数/等你裁数)。"""
-    from datetime import datetime, timedelta, timezone
+def _render_digest(now: float) -> dict:
+    """每日摘要文案(design §1.2:昨日轮次 N 及结果/花费/坏源数/等你裁数)。
+    now 由调用方注入(P1-3 修批:不摸真实墙钟,测试可钉任意日期)。"""
+    from datetime import datetime, timedelta
     from zoneinfo import ZoneInfo
-    local_now = datetime.now(tz=ZoneInfo("Europe/Berlin"))
+    local_now = datetime.fromtimestamp(now, tz=ZoneInfo("Europe/Berlin"))
     yesterday = (local_now - timedelta(days=1)).strftime("%Y-%m-%d")
     rounds, cost = 0, 0.0
     try:
@@ -231,8 +229,7 @@ def _render_digest() -> dict:
                         cost += float(part[5:])
     except Exception:
         logger.warning("ops digest 台账读面失败", exc_info=True)
-    with _alerts._connect() as conn:
-        bad_sources = conn.execute("SELECT COUNT(*) FROM ops_alert_state").fetchone()[0]
+    bad_sources = _alerts.count_ops_state()
     pending = sum(1 for it in _ops_items.list_items() if it["status"] == "active")
     return {
         "title": f"ipradar: 每日摘要 {local_now.strftime('%m-%d')}",
@@ -247,7 +244,7 @@ def daily_digest_tick(now: float | None = None) -> bool:
         digest_id = _alerts.digest_due(now if now is not None else _now())
         if digest_id is None:
             return False
-        msg = _render_digest()
+        msg = _render_digest(now if now is not None else _now())
         _alerts.push(msg["title"], msg["body"])
         _alerts.digest_mark(digest_id, now if now is not None else _now())
         return True

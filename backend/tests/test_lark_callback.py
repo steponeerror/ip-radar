@@ -3,6 +3,9 @@
 无 _ADMIN_DEPS,鉴权 = 验签三件套(签名/时间戳/token);Lark 重试幂等靠
 lark_events(event_id PK);语义幂等靠 decide already_done。网络零真发:
 decide 走 _execute_action stub(同 test_ops_decide 先例)。
+
+修批 S-8:夹具 CFG 带非空 encrypt_key —— 生产五值全配才可达回调,HTTP
+回调测试统一走 _encrypted_body 加密路(明文路生产不可达,路由 503 钉死)。
 """
 import base64
 import hashlib
@@ -17,7 +20,7 @@ from ipdb import _alerts, _lark, _ops_store
 from ipdb._lark import compute_signature
 
 CFG = {"app_id": "cli_a", "app_secret": "s", "verification_token": "vtok",
-       "encrypt_key": "", "chat_id": "oc_x"}
+       "encrypt_key": "ek-test", "chat_id": "oc_x"}
 
 
 @pytest.fixture
@@ -86,33 +89,65 @@ def _card_event(item_id: str, decision: str, event_id: str = "ev1",
     }
 
 
-def _post_plain(client, payload: dict):
-    return client.post("/api/ops/lark/callback", json=payload)
+def _post_enc(client, payload: dict, *, sign: bool = True):
+    """加密 POST(修批 S-8:HTTP 回调测试统一走加密路);sign=False =
+    不带签名头(P1-2:url_verification 按不带签名处理,只有它这么发)。"""
+    raw, headers = _encrypted_body(payload, CFG["encrypt_key"])
+    if not sign:
+        headers = {k: v for k, v in headers.items()
+                   if k != "X-Lark-Signature"}
+    return client.post("/api/ops/lark/callback", content=raw, headers=headers)
 
 
-# ── url_verification ──
+# ── url_verification(加密但不签名——P1-2 修批口径)──
 
 def test_url_verification_echoes_challenge(client):
-    r = _post_plain(client, {"type": "url_verification", "token": "vtok",
-                             "challenge": "ajls384kdd"})
+    r = _post_enc(client, {"type": "url_verification", "token": "vtok",
+                           "challenge": "ajls384kdd"}, sign=False)
     assert r.status_code == 200
     assert r.json() == {"challenge": "ajls384kdd"}
+
+
+def test_url_verification_bad_token_401(client):
+    r = _post_enc(client, {"type": "url_verification", "token": "wrong",
+                           "challenge": "x"}, sign=False)
+    assert r.status_code == 401
 
 
 # ── 鉴权 ──
 
 def test_rejects_bad_token(client):
-    r = _post_plain(client, {"header": {"event_type": "card.action.trigger"},
-                             "token": "wrong"})
+    r = _post_enc(client, {"header": {"event_type": "card.action.trigger"},
+                           "token": "wrong"})
     assert r.status_code == 401
 
 
-def test_rejects_when_unconfigured(ops_env, monkeypatch):
+def test_unconfigured_returns_404_envelope(ops_env, monkeypatch):
+    """D4/S-9 修批:未配置 → 404 通用信封(不泄露「通知配了没」),运维看日志。"""
     monkeypatch.setattr("ipdb._alert_channels.lark_app_credentials",
                         lambda: None)
     from main import app
     r = TestClient(app).post("/api/ops/lark/callback", json={})
+    assert r.status_code == 404
+    assert r.json()["error"]["code"] == "not_found"
+
+
+def test_missing_encrypt_key_503(ops_env, monkeypatch):
+    """S-8 修批:配置在但缺 encrypt_key → 503(明文降级钉死,防御面)。"""
+    plain = dict(CFG, encrypt_key="")
+    monkeypatch.setattr("ipdb._alert_channels.lark_app_credentials",
+                        lambda: dict(plain))
+    from main import app
+    r = TestClient(app).post("/api/ops/lark/callback", json={})
     assert r.status_code == 503
+
+
+def test_oversized_body_413_before_verify(client):
+    """S-1 修批:验签前拒超大 body(64KB 紧帽)→ 413,不进验签/解密。"""
+    r = client.post("/api/ops/lark/callback",
+                    content=b"x" * (64 * 1024 + 1),
+                    headers={"Content-Type": "application/json"})
+    assert r.status_code == 413
 
 
 # ── 卡片动作 → decide(加密全链)──
@@ -136,19 +171,12 @@ def _encrypted_body(event: dict, encrypt_key: str, nonce: str = "n1") -> tuple:
     return raw, headers
 
 
-def test_card_click_disable_end_to_end(client, ops_env, no_execute):
+def test_card_click_disable_end_to_end(client, no_execute):
+    """夹具 CFG 已带 encrypt_key(修批 S-8),无需测试内再 patch 凭据
+    (修批 P1-4:原测试内 MonkeyPatch 泄漏点随夹具修正一并消除)。"""
     item_id = _item_id()
-    ek = "ek123"
-    import ipdb._alert_channels as ac
-    orig = ac.lark_app_credentials
-    # 换带 encrypt_key 的配置
-    import main as _main  # noqa: F401  (确认 app 可导入)
-    cfg = dict(CFG, encrypt_key=ek)
-    from ipdb import _alert_channels
-    import pytest as _pytest
-    _pytest.MonkeyPatch().setattr(_alert_channels, "lark_app_credentials",
-                                  lambda: dict(cfg))
-    raw, headers = _encrypted_body(_card_event(item_id, "disable"), ek)
+    raw, headers = _encrypted_body(_card_event(item_id, "disable"),
+                                   CFG["encrypt_key"])
     r = client.post("/api/ops/lark/callback", content=raw, headers=headers)
     assert r.status_code == 200
     body = r.json()
@@ -163,46 +191,46 @@ def test_card_click_disable_end_to_end(client, ops_env, no_execute):
                for p in precedents)
 
 
-def test_event_id_replay_returns_same_response(client, ops_env, no_execute):
+def test_event_id_replay_returns_same_response(client, no_execute):
     item_id = _item_id()
-    r1 = _post_plain(client, _card_event(item_id, "disable", event_id="ev9"))
+    r1 = _post_enc(client, _card_event(item_id, "disable", event_id="ev9"))
     assert r1.status_code == 200
-    r2 = _post_plain(client, _card_event(item_id, "disable", event_id="ev9"))
+    r2 = _post_enc(client, _card_event(item_id, "disable", event_id="ev9"))
     assert r2.status_code == 200
     assert r1.json() == r2.json()
     assert len(no_execute) == 1   # decide 只跑一次
 
 
-def test_already_done_toast(client, ops_env, no_execute):
+def test_already_done_toast(client, no_execute):
     item_id = _item_id()
-    _post_plain(client, _card_event(item_id, "disable", event_id="evA"))
-    r = _post_plain(client, _card_event(item_id, "watch", event_id="evB"))
+    _post_enc(client, _card_event(item_id, "disable", event_id="evA"))
+    r = _post_enc(client, _card_event(item_id, "watch", event_id="evB"))
     assert r.status_code == 200
     body = r.json()
     assert "已处理过" in body["toast"]["content"]
 
 
-def test_watch_decision_snoozes(client, ops_env, no_execute):
+def test_watch_decision_snoozes(client, no_execute):
     item_id = _item_id()
-    r = _post_plain(client, _card_event(item_id, "watch", event_id="evC"))
+    r = _post_enc(client, _card_event(item_id, "watch", event_id="evC"))
     assert r.status_code == 200
     assert r.json()["toast"]["type"] == "success"
     assert no_execute == []   # watch 不执行停源
 
 
-def test_bad_value_error_toast_not_5xx(client, ops_env, no_execute):
+def test_bad_value_error_toast_not_5xx(client, no_execute):
     # 非法 decision / 缺 item:200 + error toast(Lark 重试风暴防护,§3.4)
-    r = _post_plain(client, _card_event("nope", "explode", event_id="evD"))
+    r = _post_enc(client, _card_event("nope", "explode", event_id="evD"))
     assert r.status_code == 200
     assert r.json()["toast"]["type"] == "error"
-    r = _post_plain(client, _card_event("missing-item", "disable",
-                                        event_id="evE"))
+    r = _post_enc(client, _card_event("missing-item", "disable",
+                                      event_id="evE"))
     assert r.status_code == 200
     assert r.json()["toast"]["type"] == "error"
 
 
 def test_unknown_event_type_ack_200(client):
-    r = _post_plain(client, {"token": "vtok",
-                             "header": {"event_id": "evF",
-                                        "event_type": "im.message.receive_v1"}})
+    r = _post_enc(client, {"token": "vtok",
+                           "header": {"event_id": "evF",
+                                      "event_type": "im.message.receive_v1"}})
     assert r.status_code == 200

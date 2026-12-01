@@ -1,7 +1,8 @@
 """_ops_notify 编排面测试(#741;design #739 §1/§2/§3)。
 
-状态机本体的判定细则(挂起窗/恢复/跨产源抑制)归 tests/alerts/test_ops_
-alerts_state.py(evaluate_ops 直测);本文件钉编排接线:事件入口 →
+状态机本体的判定细则(挂起窗/恢复/跨产源抑制)在本文件 evaluate_ops
+直测四用例(S-5 修批,原 docstring 指向不存在的 tests/alerts/test_ops_
+alerts_state.py 已纠);本文件钉编排接线:事件入口 →
 键形 → 推送次序。deliver 经各公开函数的 deliver= 缝注入(不真发网络)。
 """
 import json
@@ -179,6 +180,78 @@ def test_round_failed_then_ok(ops_env, delivered):
     assert len(rec) == 2
     _ops_notify.round_ok("health", deliver=delivered)   # 已空:零操作
     assert len(delivered) == 4
+
+
+# ── evaluate_ops 状态机直测(S-5 修批:两个 design mandated 分支补钉)──
+# 36h 重记窗(_alerts._OPS_REARM_S)与跨产源抑制(ops_state_notified_elsewhere);
+# 经 _ops_notify 各入口已间接走到的分支在这里直接钉判定细则。
+
+_T0 = 1_800_000_000.0
+
+
+def _rend(key, kind, outcome):
+    return {"title": f"t {key}", "body": "b"}
+
+
+def _sink(key, kind, msg):
+    return "mid-1"   # 卡片腿 message_id 形(测试不真发)
+
+
+def _read_state(scope, key):
+    import sqlite3
+    with sqlite3.connect(_alerts._db_path()) as conn:
+        return conn.execute(
+            "SELECT active_since, last_notified FROM ops_alert_state"
+            " WHERE scope = ? AND dedup_key = ?", (scope, key)).fetchone()
+
+
+def test_evaluate_ops_within_window_pushes_once_keeps_active_since(ops_env):
+    """36h 窗内再見:第 2 见推一次,active_since 不重记;已推永不重发。"""
+    key = KEYGEN
+    assert _alerts.evaluate_ops("detector", {key: "created"}, _T0,
+                                _rend, deliver=_sink) == []   # 首见不推
+    pushed = _alerts.evaluate_ops("detector", {key: "deduped"}, _T0 + 3600,
+                                  _rend, deliver=_sink)
+    assert len(pushed) == 1
+    active_since, last_notified = _read_state("detector", key)
+    assert active_since == _T0            # 窗内不重记
+    assert last_notified == _T0 + 3600
+    assert _alerts.evaluate_ops("detector", {key: "deduped"}, _T0 + 7200,
+                                _rend, deliver=_sink) == []   # 永不重发
+
+
+def test_evaluate_ops_beyond_window_rerecords_active_since(ops_env):
+    """超 36h 再見:重记 active_since 当新事件(不推),新窗第 2 见才推。"""
+    key = KEYGEN
+    _alerts.evaluate_ops("detector", {key: "created"}, _T0, _rend, deliver=_sink)
+    _t2 = _T0 + 37 * 3600   # > 36h(active_since 仍 _T0)
+    assert _alerts.evaluate_ops("detector", {key: "deduped"}, _t2,
+                                _rend, deliver=_sink) == []   # 超窗不推
+    assert _read_state("detector", key)[0] == _t2   # 重记首见时刻
+    pushed = _alerts.evaluate_ops("detector", {key: "deduped"}, _t2 + 3600,
+                                  _rend, deliver=_sink)
+    assert len(pushed) == 1   # 新窗第 2 见才推
+
+
+def test_evaluate_ops_cross_scope_suppression_when_notified_elsewhere(ops_env):
+    """跨产源抑制:他 scope 已推过同键 → 本 scope 只记不推(宁少算勿多算)。"""
+    key = KEYGEN
+    _alerts.evaluate_ops("detector", {key: "created"}, _T0, _rend, deliver=_sink)
+    assert len(_alerts.evaluate_ops("detector", {key: "deduped"}, _T0 + 1,
+                                   _rend, deliver=_sink)) == 1   # detector 推
+    assert _alerts.evaluate_ops("itemize:health", {key: "deduped"}, _T0 + 2,
+                                _rend, deliver=_sink) == []   # 本 scope 被抑制
+    assert _read_state("itemize:health", key)[1] is None   # 只记,未推
+
+
+def test_evaluate_ops_no_suppression_when_elsewhere_unnotified(ops_env):
+    """他 scope 只挂起未推(last_notified NULL)→ 不构成抑制,本 scope 照推
+    (reopened 新键推前查跨产源抑制;对照上一用例的抑制分支)。"""
+    key = KEYGEN
+    _alerts.evaluate_ops("detector", {key: "created"}, _T0, _rend, deliver=_sink)
+    pushed = _alerts.evaluate_ops("itemize:health", {key: "reopened"}, _T0 + 1,
+                                  _rend, deliver=_sink)
+    assert len(pushed) == 1
 
 
 # ── daily_digest_tick(digest_on 重开 autouse 熄火)──

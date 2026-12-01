@@ -694,6 +694,35 @@ def close_ops_state_for_source(source: str) -> int:
         return cur.rowcount
 
 
+def list_ops_keys(scope: str, source_prefix: str | None = None) -> list[str]:
+    """读口(S-2 修批):scope 下全部键;source_prefix 给定时只回该源前缀
+    (LIKE "prefix|%",_ops_notify.source_recovered 消费)。公有名替代跨模块
+    私用 _connect(),连接 closing() 同模块内律。"""
+    with closing(_connect()) as conn:
+        if source_prefix is None:
+            rows = conn.execute(
+                "SELECT dedup_key FROM ops_alert_state WHERE scope = ?",
+                (scope,))
+        else:
+            rows = conn.execute(
+                "SELECT dedup_key FROM ops_alert_state WHERE scope = ?"
+                " AND dedup_key LIKE ?", (scope, f"{source_prefix}|%"))
+        return [r[0] for r in rows]
+
+
+def count_ops_state(scope: str | None = None) -> int:
+    """读口(S-2 修批):ops_alert_state 行数(scope None = 全表);
+    _ops_notify._render_digest 消费。"""
+    with closing(_connect()) as conn:
+        if scope is None:
+            row = conn.execute("SELECT COUNT(*) FROM ops_alert_state").fetchone()
+        else:
+            row = conn.execute(
+                "SELECT COUNT(*) FROM ops_alert_state WHERE scope = ?",
+                (scope,)).fetchone()
+        return int(row[0])
+
+
 def ops_state_notified_elsewhere(scope: str, dedup_key: str) -> bool:
     """另一产源(scope)是否已推过同键(design §2.2 跨产源抑制:同一病因
     不因为两个探测器都看见就推两张卡——宁少算勿多算)。"""
