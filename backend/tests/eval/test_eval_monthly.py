@@ -14,6 +14,7 @@ from pathlib import Path
 
 from ipdb._eval.keysets import export_source_keysets
 from ipdb._eval.monthly import (
+    ANCHOR_PAIRS,
     CARRIED,
     DONE,
     OPEN,
@@ -267,15 +268,58 @@ def test_anchor_oc_uses_latest_run_and_renders_values(tmp_path):
         "firehol": ["9.9.9.9"],
     })
     lines = render_anchor_oc(root)
-    assert lines[0] == ("锚对 OC: emerging_threats×spamhaus = 0.50"
-                        "(只监测不设门)")
-    assert "firehol×greensnow" in lines[1] and "N/A(名单缺失)" in lines[1]
+    # #714 起 ANCHOR_PAIRS 从 LINEAGE_ANCHORS 派生(15 对),按对名取行,
+    # 不再按位取(位置随声明面漂);节首多一行计数行,不占对位
+    assert lines[0].startswith("锚对 OC:") and "有读数" in lines[0]
+    pair_lines = lines[1:]
+    assert len(pair_lines) == len(ANCHOR_PAIRS)
+    et_sh = next(l for l in pair_lines if l.startswith("锚对 OC: emerging_threats×spamhaus"))
+    assert et_sh == "锚对 OC: emerging_threats×spamhaus = 0.50(只监测不设门)"
+    fh_gs = next(l for l in pair_lines if l.startswith("锚对 OC: firehol×greensnow"))
+    assert "N/A(名单缺失)" in fh_gs
+    # r1 只有 et/sh/firehol 三源在→3 对有读数,其余 12 对 N/A
+    assert f"有读数 3 / N/A {len(ANCHOR_PAIRS) - 3}" in lines[0]
 
 
 def test_anchor_oc_missing_dir_never_crashes(tmp_path):
     lines = render_anchor_oc(tmp_path / "nope")
-    assert len(lines) == 2
-    assert all("N/A(名单缺失)" in l for l in lines)
+    # 全部 N/A 折一行(名单缺失),不再 15 行同文
+    assert lines == [f"锚对 OC:{len(ANCHOR_PAIRS)} 对全部 N/A(名单缺失)"]
+
+
+# ── ANCHOR_PAIRS 派生钉(#714)──────────────────────────────────
+# 字面清单 = 派生式 `(r, a) for r, os in sorted(LINEAGE_ANCHORS.items())
+# for a in os` 在声明面现状(#665 后 15 对)下的应有结果;声明面或派生式
+# 漂移即红(提醒同步改这里)。声明面冻结的正主是
+# `tests/eval/test_eval_config.py::test_republishes_closure_covers_production_anchors`;
+# 本钉独有的是派生结果(排序/方向)。
+_EXPECTED_ANCHOR_PAIRS = (
+    ("danmeuk_tor", "tor_exits"),
+    ("emerging_threats", "spamhaus"),
+    ("firehol", "greensnow"),
+    ("firehol", "spamhaus"),
+    ("firehol", "emerging_threats"),
+    ("firehol", "ustc_blackip"),
+    ("maltrail_mass_scanner", "scanner_ranges"),
+    ("ustc_blackip", "spamhaus"),
+    ("ustc_blackip", "emerging_threats"),
+    ("x4bnet_vpn", "protonvpn"),
+    ("ziyadnz", "ciarm"),
+    ("ziyadnz", "spamhaus"),
+    ("ziyadnz", "ipsum"),
+    ("ziyadnz", "emerging_threats"),
+    ("ziyadnz", "gorkemgun_sgb_blocklist"),
+)
+
+
+def test_anchor_pairs_track_lineage_anchors():
+    from ipdb._logodds import LINEAGE_ANCHORS
+    assert ANCHOR_PAIRS == _EXPECTED_ANCHOR_PAIRS
+    # 方向一致性:每对必是 (转载者, 其声明的锚),不与 LINEAGE_ANCHORS
+    # 反向或漏员(轻量交叉,不做全量重推导)
+    for republisher, anchor in ANCHOR_PAIRS:
+        assert anchor in LINEAGE_ANCHORS.get(republisher, ())
+    assert {r for r, _ in ANCHOR_PAIRS} == set(LINEAGE_ANCHORS)
 
 
 # ── render_steal_parking_diag (S34) ────────────────────────────
