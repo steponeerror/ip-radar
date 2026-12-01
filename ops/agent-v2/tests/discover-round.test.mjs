@@ -14,7 +14,7 @@ import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite
 import { runDiscoverRound, fauxBundle, RoundsDoc } from "../run-discover.mjs";
 import { writeFaultedMirror } from "../tasks/discover-round.mjs"; // #445:覆写钉位与属主负例直调(链面被建轮守卫拦,见用例注)
 import { openHarness } from "../entry.mjs";
-import { DISCOVERY_REPLAY, ensureRoundHost, roundHosts, executeDiscoveryTool } from "../tools/discovery-tools.mjs";
+import { DISCOVERY_REPLAY, ensureRoundHost, roundHosts, roundDupRegistries, executeDiscoveryTool } from "../tools/discovery-tools.mjs"; // roundDupRegistries:#562 步 2 后罐装轮会真调 web_search,轮级宿主/登记表跨用例必须清(进程级缓存,convId 跨测试可撞)
 import { breakerFileOf } from "../../pipeline-core/pipeline/discovery-host.mjs";
 import { parseBreakerState } from "../../pipeline-core/tools/breaker.mjs";
 
@@ -44,6 +44,7 @@ async function withRoundEnv(tree, extraEnv, fn) {
   }
 }
 async function runRound(tree, db, fixturesDir = FIXTURES, extraEnv = {}) { // fixturesDir 可覆盖(P0-③ 重试测:罐装短表首回合空文本)
+  roundHosts.clear(); roundDupRegistries.clear(); // #562 步 2:罐装轮真执行 web_search;进程级宿主/dup 登记表跨用例清零(同 convId 撞缓存=repeat_storm 假红)
   return withRoundEnv(tree, extraEnv, () => runDiscoverRound({
     roundId: ROUND,
     fixturesDir,
@@ -90,7 +91,10 @@ test("全链 faux 轮:信封 ok + 六步工件 + issue 出口留痕(faux 零外�
   assert.equal(gates.records.length, 6, "六步各一门留痕(appendGateBypass 降级旁路同入 records;P2-⑨ 原恒真 filter 删)");
   for (const rec of gates.records) assert.equal(rec.pass, true, `${rec.stage} 门红:${rec.reason}`);
   const budget = JSON.parse(fs.readFileSync(path.join(dir, "09-budget.json"), "utf8"));
-  assert.equal(budget.readings.discover_channels.channels.web_read.calls, 1);
+  assert.equal(budget.readings.discover_channels.channels.web_read.calls, 2, "rdns+tor 两个有 url 候选各一次探测(#562 步 2 后)");
+  assert.equal(budget.readings.discover_channels.channels.web_search.calls, 1, "SHORTLIST 会话罐装 SERP 回合留痕(#562 步 2)");
+  const tor = JSON.parse(fs.readFileSync(path.join(dir, "d3-measure.json"), "utf8")).results.find((x) => x.name === "Example Tor Exit List");
+  assert.equal(tor?.evidence_local_ok, true, "转录指针候选存在性真面:MEASURE 走转录行复算(#562 步 2,v2 全链)");
   const ledger = fs.readFileSync(path.join(tree.opsRoot, "ledger.md"), "utf8");
   assert.match(ledger, /pipeline-discover:2026-06-01-0400-discover/, "台账轮次行缺失");
   // #403:轮报告件入 packages/(UI「查看报告」面;命名=<date>-<type>-<HHMM>.md 保
@@ -100,7 +104,7 @@ test("全链 faux 轮:信封 ok + 六步工件 + issue 出口留痕(faux 零外�
   assert.ok(fs.existsSync(pkgPath), "#403:报告件未落 packages/(断供修复面)");
   const rep = fs.readFileSync(pkgPath, "utf8");
   assert.match(rep, /^# 运营轮报告 2026-06-01-0400-discover$/m, "#420:标题含轮次 id(旧轮次:行折入)");
-  assert.match(rep, /^\*\*结论:发现轮入队 1\(跳过 1 \/ 标记 0\);issue 出口 skip\(开 0 \/ 败 0\)。\*\*$/m, "#420:结论先行(d4+enqueue-issues 确定性推导,不造数字)");
+  assert.match(rep, /^\*\*结论:发现轮入队 2\(跳过 1 \/ 标记 0\);issue 出口 skip\(开 0 \/ 败 0\)。\*\*$/m, "#420:结论先行(d4+enqueue-issues 确定性推导,不造数字;#562 步 2 后 tor 转录指针候选也入队)");
   assert.match(rep, /\| 类型 \| discover\(引擎 pipeline-v2/, "#420:概览类型行含引擎(旧引擎:行折入)");
   assert.match(rep, /\| SCAN \| done \|/, "相位表含 SCAN 行");
   assert.match(rep, /\| CLOSE \| done \| 0\.0s \|/, "评审 P2-1 → #420:用时列人读化,CLOSE dur_ms=0 → 0.0s(无时钟入文=幂等重写逐字节同;毫秒精确值在信封 stages,证据不灭失)");
@@ -109,6 +113,33 @@ test("全链 faux 轮:信封 ok + 六步工件 + issue 出口留痕(faux 零外�
   assert.match(rep, /## 信封/, "信封节在场(证据不灭失)");
   const fenced = rep.split("```json\n")[1]?.split("\n```")[0];
   assert.equal(JSON.parse(fenced).pipeline.round_id, ROUND, "信封 fenced JSON 可解析且 round_id 对上");
+  fs.rmSync(tree.tmp, { recursive: true, force: true });
+});
+
+// #562 步 2 修批(评审必改 1)真写入路径用例:罐装 snippet 含双引号/反斜杠/换行,宿主 seeds
+// 带 text(discovery-host.mjs finish 原样入行)→ v2 转录行(really discover-round.mjs 写入)
+// 落 text → G_SHORTLIST quote 逐字门吃原文面过。变异验收:写入侧去掉 text → 本例红
+// (quote 的 "/\\/换行在 canonicalJson 转义形里必然不逐字);v1 全链同夹具覆盖在
+// selftest-pipeline「发现轮全 faux 六步」与 golden-discover-parity(faux.mjs 写入侧)。
+test("转录行带 text 模型可见文本面:罐装 snippet 含双引号/反斜杠/换行,v2 全链 G_SHORTLIST 照过(真写入路径)", async () => {
+  const tree = tmpTree("v2-disc-quotetext-");
+  const r = await runRound(tree);
+  assert.equal(r.status, "completed", JSON.stringify(r));
+  const dir = path.join(tree.opsRoot, "rounds", ROUND);
+  const rows = fs.readFileSync(path.join(dir, "d2-shortlist-transcript.jsonl"), "utf8")
+    .split("\n").filter(Boolean).map((l) => JSON.parse(l));
+  const seed = rows.find((o) => o.type === "registry_seed");
+  assert.ok(seed, "转录行有 registry_seed 行(罐装 SERP 回合)");
+  assert.equal(typeof seed.text, "string", "registry_seed 行带 text(模型可见全文;缺=门退 canonicalJson 转义形,#322 假红判例路)");
+  assert.ok(seed.text.includes('"'), "text 含原始双引号");
+  assert.ok(seed.text.includes("\\"), "text 含原始反斜杠");
+  assert.ok(seed.text.includes("\n"), "text 含换行");
+  const sh = JSON.parse(fs.readFileSync(path.join(dir, "d2-shortlist.json"), "utf8"));
+  const tor = sh.candidates.find((c) => c.name === "Example Tor Exit List");
+  assert.ok(tor && tor.quote.includes('"') && tor.quote.includes("\\") && tor.quote.includes("\n"),
+    "夹具罐装面:tor 候选 quote 含特殊字符(逐字回引考题)");
+  const gs = JSON.parse(fs.readFileSync(path.join(dir, "gates.json"), "utf8")).records.find((x) => x.name === "G_SHORTLIST");
+  assert.equal(gs.pass, true, `含特殊字符回引过逐字门:${gs.reason}`);
   fs.rmSync(tree.tmp, { recursive: true, force: true });
 });
 

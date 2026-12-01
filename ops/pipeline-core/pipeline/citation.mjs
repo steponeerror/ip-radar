@@ -23,7 +23,8 @@ import { ARTIFACTS, DISCOVER_SHORTLIST_TRANSCRIPT } from "../artifacts.mjs"; // 
 // 转成 \" 使逐字 span 恒红=假红),缺 text 的行兑底 canonicalJson(结构性面,确定性同源;
 // 证据永不灭失:quote 逐字子串可回算);仅 type=registry_seed 行合法(input/message 行非工具
 // 证据——自引不是印证)。
-// 零 IO 律保持:行数组由门读盘传入(gates.mjs jsonl() 同源);仅 bench 轮可至(G_SHORTLIST 旗标门)。
+// 零 IO 律保持:行数组由门读盘传入(gates.mjs jsonl() 同源);#562 步 2 起真轮与 bench 同面
+//(G_SHORTLIST 的 bench 旗标门废除),#319 的「仅 bench 可至」律随之退役。
 const TRANSCRIPT_PTR_RE = new RegExp(`^${DISCOVER_SHORTLIST_TRANSCRIPT.replace(/[.]/g, "\\.")}:call/([^\\s#\/]+)$`);
 
 // call id 双面等效(同上判例):剥 `call_`/`c-` 前缀比 hex 体;两形皆非的 id 原串比(照旧拒幽灵)。
@@ -40,8 +41,9 @@ export function transcriptPtrCall(ptr) {
   return m ? m[1] : null;
 }
 
-// benchTranscriptFace(rows, ptr) → {ok:true,text,row} | {ok:false,reason};rows=已解析转录行数组。
-export function benchTranscriptFace(rows, ptr) {
+// transcriptFace(rows, ptr) → {ok:true,text,row} | {ok:false,reason};rows=已解析转录行数组。
+// (原名 benchTranscriptFace;#562 步 2 起面不再 bench 专属,更名一词一拼。)
+export function transcriptFace(rows, ptr) {
   const callId = transcriptPtrCall(ptr);
   if (callId === null) return { ok: false, reason: `转录指针形外:${ptr}(须 ${DISCOVER_SHORTLIST_TRANSCRIPT}:call/<call_id>)` };
   const row = Array.isArray(rows)
@@ -112,6 +114,13 @@ export function canonicalJson(v) {
 function entryFace(entry) {
   if (typeof entry?.text === "string" && entry.text.length > 0) return entry.text;
   return canonicalJson(entry);
+}
+
+// evidenceFace(scan, transcriptRows, ptr):证据面解析唯一入口(G_SHORTLIST/G_MEASURE/MEASURE 步
+// 同源消费,#562 步 2)——转录指针形(transcriptPtrCall 命中)走转录行面(真轮与 bench 同一条路),
+// 其余走 scanEvidenceFace 三形(透传/工件/URL)。调用方自读转录行(零 IO 律同上)。
+export function evidenceFace(scan, transcriptRows, ptr) {
+  return transcriptPtrCall(ptr) !== null ? transcriptFace(transcriptRows, ptr) : scanEvidenceFace(scan, ptr);
 }
 
 // scanEvidenceFace(scan, ptr) → {ok:true,text,entry} | {ok:false,reason}
