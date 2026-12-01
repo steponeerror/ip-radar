@@ -2,12 +2,14 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import type { ReactElement } from "react";
 import { screen, fireEvent, waitFor, act, within } from "@testing-library/react";
 import OpsPage from "../OpsPage";
+import { resetAgentConfigCacheForTests } from "../agentConfigCache";
 import { TasksContext, type TasksCtxValue } from "../../tasks/useTasks";
 import type { TaskState } from "../../api";
 import { renderWithI18n } from "../../test/i18nTestUtils";
 import {
   startOpsRound, readOpsLedger, listOpsPrecedents, readOpsPrecedent, exportOpsPrecedents,
-  getOpsAgentConfig, putOpsAgentConfig, listOpsPackages,
+  getOpsAgentConfig, putOpsAgentConfig, clearOpsApiKey, listOpsPackages,
+  getOpsItems, decideOpsItem,
 } from "../../api";
 import en from "../../i18n/locales/en.json";
 import zhCN from "../../i18n/locales/zh-CN.json";
@@ -33,9 +35,11 @@ vi.mock("../../api", async () => {
     exportOpsPrecedents: vi.fn(),
     getOpsAgentConfig: vi.fn(),
     putOpsAgentConfig: vi.fn(),
+    clearOpsApiKey: vi.fn(),
     getOpsItems: vi.fn().mockResolvedValue([]),
     readOpsItem: vi.fn(),
     postOpsReview: vi.fn(),
+    decideOpsItem: vi.fn(),
   };
 });
 
@@ -79,6 +83,7 @@ const goSubTab = (name: string | RegExp) =>
 
 beforeEach(() => {
   vi.clearAllMocks();
+  resetAgentConfigCacheForTests(); // #742 模块级缓存跨用例隔离
   vi.mocked(readOpsLedger).mockResolvedValue(LEDGER_MD);
   vi.mocked(listOpsPrecedents).mockResolvedValue(["2026-10-18-a-case.md"]);
 });
@@ -86,29 +91,31 @@ beforeEach(() => {
 // ── 票 #142:二级子 tab 重组 ─────────────────────────────────────────────
 
 describe("OpsPage — 子 tab 重组(票 #142)", () => {
-  it("默认子 tab=轮次:驾驶舱+过去轮次在场;裁决/档案/设置内容不在 DOM", () => {
+  it("默认子 tab=轮次:驾驶舱+过去轮次在场;待处理/档案/设置内容不在 DOM", () => {
     renderOps();
     expect(screen.getByRole("heading", { name: "Cockpit" })).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Past rounds" })).toBeTruthy();
     // 票 #148:触发动作入驾驶舱单卡,独立「轮次」节头撤除
     expect(screen.queryByRole("heading", { name: "Rounds" })).toBeNull();
-    // 非活动子 tab 不渲染(顶 tab 同款范式;#149 标题去「(只读)」限定词)
-    expect(screen.queryByRole("heading", { name: /^Pending review items( \(\d+\))?$/ })).toBeNull();
+    // 非活动子 tab 不渲染(顶 tab 同款范式;#742 审阅面退役,待处理顶上)
+    expect(screen.queryByRole("heading", { name: /^Pending( \(\d+\))?$/ })).toBeNull();
     expect(screen.queryByRole("heading", { name: "History" })).toBeNull();
-    expect(screen.queryByRole("heading", { name: "Rules" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: /Precedents/ })).toBeNull();
     expect(screen.queryByRole("combobox", { name: /health-round model/i })).toBeNull();
-    // 四个子 tab 在场,默认选中轮次
+    // 五个子 tab 在场(#742:轮次/待处理/档案/设置/通知),默认选中轮次
     const rounds = screen.getByRole("tab", { name: "Rounds" });
     expect(rounds).toHaveAttribute("aria-selected", "true");
-    expect(screen.getByRole("tab", { name: "Review" })).toHaveAttribute("aria-selected", "false");
+    expect(screen.getByRole("tab", { name: "Pending" })).toHaveAttribute("aria-selected", "false");
     expect(screen.getByRole("tab", { name: "Archive" })).toBeTruthy();
     expect(screen.getByRole("tab", { name: "Settings" })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "Notifications" })).toBeTruthy();
+    expect(screen.queryByRole("tab", { name: "Review" })).toBeNull(); // #742 审阅退役
   });
 
-  it("切「审阅」→ 审阅面让位其余子 tab 面板(票 #156)", async () => {
+  it("切「待处理」→ active 条目列表让位其余子 tab 面板(#742 两键面)", async () => {
     renderOps();
-    goSubTab("Review");
-    expect(await screen.findByRole("heading", { name: /^Pending review items( \(\d+\))?$/ })).toBeTruthy();
+    goSubTab("Pending");
+    expect(await screen.findByRole("heading", { name: /^Pending( \(\d+\))?$/ })).toBeTruthy();
     expect(screen.queryByRole("heading", { name: "Cockpit" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Run health round" })).toBeNull();
   });
@@ -117,8 +124,8 @@ describe("OpsPage — 子 tab 重组(票 #142)", () => {
     renderOps();
     goSubTab("Archive");
     expect(await screen.findByRole("heading", { name: /^History( \(\d+\))?$/ })).toBeTruthy();
-    expect(screen.getByRole("heading", { name: /^Rules( \(\d+\))?$/ })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Export rules (.zip)" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: /^Precedents( \(\d+\))?$/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Export precedents (.zip)" })).toBeTruthy();
     // 票 #156:旧包档案化——报告区驻档案 tab(只读;裁决交互已移除)
     expect(screen.getByRole("heading", { name: /^Reports( \(\d+\))?$/ })).toBeTruthy();
     // 票 #148:台账表统一件列名(与轮次表同集 ops.col.*)+ 相对时间 title 完整戳
@@ -133,7 +140,7 @@ describe("OpsPage — 子 tab 重组(票 #142)", () => {
   it("切「设置」→ 配置面(#140 ConfigSection 移入,票 #143 多供应商形状;#150 保存全部)", async () => {
     vi.mocked(getOpsAgentConfig).mockResolvedValue({
       model_health: "zai-coding-cn/glm-5.3", model_discover: "zai-coding-cn/glm-5.3",
-      api_keys: {},
+      api_keys: {}, tool_keys: {},
       catalog: { "zai-coding-cn": [{ id: "glm-5.3", name: "GLM-5.3", cost: null }] },
       catalog_source: "dynamic" as const,
     });
@@ -143,9 +150,9 @@ describe("OpsPage — 子 tab 重组(票 #142)", () => {
     expect(screen.getByRole("button", { name: "Save all" })).toBeTruthy();
   });
 
-  it("裁⑦ 仅立项横幅恒挂(子 tab 重组不撤横幅)", () => {
+  it("恒挂注记不撤(#742 措辞改两键/Lark/判例库)", () => {
     renderOps();
-    expect(screen.getByText(/Four-key review/i)).toBeTruthy();
+    expect(screen.getByText(/Lark card or right here/i)).toBeTruthy();
   });
 });
 
@@ -157,23 +164,24 @@ describe("OpsPage — 壳层视觉修约(票 #147)", () => {
     vi.mocked(getOpsAgentConfig).mockResolvedValue({
       model_health: "zai-coding-cn/glm-5.3-flash",
       model_discover: "zai-coding-cn/glm-5.3-flash",
-      api_keys: {},
+      api_keys: {}, tool_keys: {},
       catalog: { "zai-coding-cn": [{ id: "glm-5.3-flash", name: "GLM-5.3-Flash", cost: null }] },
       catalog_source: "fallback" as const,
     });
   });
 
-  it("注记降级不撤除:「仅立项」一行注记恒挂于全部四个子 tab(裁⑦ 语义不变)", () => {
+  it("注记降级不撤除:一行注记恒挂于全部五个子 tab(#742 措辞改两键/Lark)", () => {
     renderOps();
-    for (const name of ["Rounds", "Review", "Archive", "Settings"] as const) {
+    const names = ["Rounds", "Pending", "Archive", "Settings", "Notifications"] as const;
+    for (const name of names) {
       if (name !== "Rounds") goSubTab(name);
-      expect(screen.getByText(/Four-key review/i)).toBeTruthy();
+      expect(screen.getByText(/Lark card or right here/i)).toBeTruthy();
     }
   });
 
   it("underline 子 tab:切换后 aria-selected 仅激活项为 true(role=tab 语义不弱化)", () => {
     renderOps();
-    const names = ["Rounds", "Review", "Archive", "Settings"] as const;
+    const names = ["Rounds", "Pending", "Archive", "Settings", "Notifications"] as const;
     for (const active of names) {
       if (active !== "Rounds") goSubTab(active);
       for (const name of names) {
@@ -185,14 +193,16 @@ describe("OpsPage — 壳层视觉修约(票 #147)", () => {
     }
   });
 
-  it("节头计数:过往轮次头显渲染行数(台账行+孤儿包);空表如实显 (0)(视觉门 2026-10-21 微5)", async () => {
+  it("节头计数:孤儿折叠时口径如实「可见行数 + N 包」;展开后计入行数;空表如实显 (0)(票 #742;视觉门 G-05)", async () => {
     vi.mocked(listOpsPackages).mockResolvedValue([
       { name: "2026-10-21-health-0800.md", size: 512, modified: "2026-10-21T08:00:00Z" },
     ]);
     const withData = renderOps();
-    // 2 台账数据行 + 1 孤儿包 = 3(#148 修伪表头后冻结表头行不再切入表体,
-    // 计数随解析修正从 4 收敛为 3)
-    expect(await withData.findByRole("heading", { name: /Past rounds \(3\)/ })).toBeTruthy();
+    // 孤儿折叠:可见行 = 2 台账行,计数如实写「2 + 1 pkgs」(不谎报不隐藏,G-05/D-04)
+    expect(await withData.findByRole("heading", { name: /Past rounds \(2 \+ 1 pkgs\)/ })).toBeTruthy();
+    // 展开:孤儿行入场,计数收敛为可见行数 3
+    fireEvent.click(screen.getByRole("button", { name: /1 unrecorded round package/ }));
+    expect(withData.getByRole("heading", { name: "Past rounds (3)" })).toBeTruthy();
     withData.unmount();
     // 无数据(台账空+包空):计数如实显 (0)(空表不谎报 = 显真 0,非隐藏)
     vi.mocked(readOpsLedger).mockResolvedValue("");
@@ -287,7 +297,7 @@ describe("OpsPage — 档案面修约(票 #149)", () => {
     renderOps(); // LEDGER_MD 2 行;beforeEach 判例 1 篇
     goSubTab("Archive");
     expect(await screen.findByRole("heading", { name: "History (2)" })).toBeTruthy();
-    expect(screen.getByRole("heading", { name: "Rules (1)" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Precedents (1)" })).toBeTruthy();
   });
 
   it("空列表显基准「暂无」式空态(历史空/规则空),不留纯空白;空表计数如实显 (0)(视觉门 2026-10-21 微5)", async () => {
@@ -296,10 +306,10 @@ describe("OpsPage — 档案面修约(票 #149)", () => {
     renderOps();
     goSubTab("Archive");
     expect(await screen.findByText("No history entries yet")).toBeTruthy();
-    expect(await screen.findByText("No rules yet")).toBeTruthy();
+    expect(await screen.findByText("No precedents yet")).toBeTruthy();
     // 空表不谎报 = 如实显 (0)(基准「数据源 (60)」式在空态同样成立)
     expect(screen.getByRole("heading", { name: "History (0)" })).toBeTruthy();
-    expect(screen.getByRole("heading", { name: "Rules (0)" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Precedents (0)" })).toBeTruthy();
   });
 
   it("「(只读)」限定词移出标题:标题无括号限定词,只读声明入档案面副注(一次,不逐节重复)", async () => {
@@ -309,6 +319,14 @@ describe("OpsPage — 档案面修约(票 #149)", () => {
     // 副注一次覆盖两节(反噪音纪律,同 #150 占位说明只现一次)
     expect(screen.getAllByText(/read-only audit face/i)).toHaveLength(1);
     expect(screen.queryByText(/\(read-only\)/)).toBeNull();
+  });
+
+  it("判例库页顶一句(票 #742):agent 消费方与配额(DEEP ≤3/假设、SYNTH ≤8)一次说明", async () => {
+    renderOps();
+    goSubTab("Archive");
+    expect(await screen.findByText(/reads these every round/i)).toBeTruthy();
+    expect(screen.getByText(/reads these every round/i).textContent).toMatch(/≤3/);
+    expect(screen.getByText(/reads these every round/i).textContent).toMatch(/≤8/);
   });
 
   it("判例行元数据:文件名日期派生相对时间(title=日期原文,证据不灭失);无日期名不显时间(零大小 = API 降级,零后端红线)", async () => {
@@ -478,6 +496,8 @@ describe("OpsPage — 过去轮次(票 #142)", () => {
     // 匹配包(日期+轮型前缀)挂为跳包按钮且与该台账行同列;异日包不入该行(孤行)
     const discBtn = screen.getByRole("button", { name: "2026-10-20-discover-1126.md" });
     expect(discBtn.closest("tr")?.textContent).toContain("glm-4.7");
+    // 异日包 = 孤儿 → 折叠行(#742),点开后再断言其独立成行不挂 glm-4.7 行
+    fireEvent.click(screen.getByRole("button", { name: /1 unrecorded round package/ }));
     const healthBtn = screen.getByRole("button", { name: "2026-10-18-health-0912.md" });
     expect(healthBtn.closest("tr")?.textContent).not.toContain("glm-4.7");
     fireEvent.click(discBtn);
@@ -485,13 +505,56 @@ describe("OpsPage — 过去轮次(票 #142)", () => {
     expect(screen.getByRole("heading", { name: /^Reports( \(\d+\))?$/ })).toBeTruthy();
   });
 
-  it("无台账行的包(失败先于记账等)不灭失:并入列表,缺列显 —", async () => {
+  it("无台账行的包(失败先于记账等)不灭失:折一行「点开看」,展开后逐行全出缺列显 —(#742)", async () => {
     vi.mocked(listOpsPackages).mockResolvedValue([
       { name: "2026-10-21-health-0800.md", size: 512, modified: "2026-10-21T08:00:00Z" },
     ]);
     renderOps();
+    // 默认折叠:孤儿包名不在表里,只有折叠行(证据不灭失——展开即全出)
+    expect(screen.queryByRole("button", { name: "2026-10-21-health-0800.md" })).toBeNull();
+    fireEvent.click(await screen.findByRole("button", { name: /1 unrecorded round package/ }));
     const orphan = await screen.findByRole("button", { name: "2026-10-21-health-0800.md" });
     expect(orphan).toBeTruthy();
+  });
+
+  it("孤儿判定对全量台账算,不限于可见窗口(票 #742 生产读数:33「孤儿」全在台账)——窗口外行的包不算孤儿", async () => {
+    vi.mocked(listOpsPackages).mockResolvedValue([
+      // 属于窗口外第一行(2026-10-10)的包:窗口(末10行)看不到它,但它有账,不是孤儿
+      { name: "2026-10-10-health-0800.md", size: 512, modified: "2026-10-10T08:00:00Z" },
+    ]);
+    vi.mocked(readOpsLedger).mockResolvedValue([
+      "# 运营轮次台账", "",
+      "| 日期 | 轮次 | model | 用量 | 备注 |",
+      "|---|---|---|---|---|",
+      ...Array.from({ length: 12 }, (_, i) => {
+        const d = `2026-10-${String(10 + i).padStart(2, "0")}`;
+        return `| ${d} | health | m | in=1 out=1 total=2 cost=0.1 | n |`;
+      }),
+    ].join("\n"));
+    renderOps();
+    expect(await screen.findByRole("button", { name: "Show 20 more rows" })).toBeTruthy();
+    // 窗口外包不被误判孤儿:折叠行不存在;计数=可见行数 10,如实
+    expect(screen.queryByRole("button", { name: /unrecorded round package/ })).toBeNull();
+    expect(screen.getByRole("heading", { name: "Past rounds (10)" })).toBeTruthy();
+  });
+
+  it("表末「再显示 20 行」(#742):12 行台账先显 10,点击后全显且按钮消失", async () => {
+    vi.mocked(readOpsLedger).mockResolvedValue([
+      "# 运营轮次台账", "",
+      "| 日期 | 轮次 | model | 用量 | 备注 |",
+      "|---|---|---|---|---|",
+      ...Array.from({ length: 12 }, (_, i) => {
+        const d = `2026-10-${String(10 + i).padStart(2, "0")}`;
+        return `| ${d} | health | m | in=1 out=1 total=2 cost=0.1 | n |`;
+      }),
+    ].join("\n"));
+    renderOps();
+    expect(await screen.findByRole("button", { name: "Show 20 more rows" })).toBeTruthy();
+    // 可见行 = 10(表头行不入计数;时间列 title=日期)
+    expect(screen.getAllByRole("row")).toHaveLength(11); // 列头 + 10 数据行
+    fireEvent.click(screen.getByRole("button", { name: "Show 20 more rows" }));
+    expect(screen.getAllByRole("row")).toHaveLength(13); // 列头 + 12 数据行
+    expect(screen.queryByRole("button", { name: "Show 20 more rows" })).toBeNull();
   });
 
   it("结果码列:仅最新行在有内存证据(ok 且包名日期+轮型对上)时标 ok,其余 —", async () => {
@@ -560,6 +623,7 @@ const CFG_MOCK = {
   model_health: "zai-coding-cn/glm-5.3-flash",
   model_discover: "zai-coding-cn/glm-5.3",
   api_keys: { "zai-coding-cn": { configured: true, tail4: "9988" } },
+  tool_keys: { jina: { configured: true, tail4: "abcd" } },
   catalog: {
     "zai-coding-cn": [
       { id: "glm-4.6v", name: "GLM-4.6V", cost: null },
@@ -625,12 +689,9 @@ describe("OpsPage — agent config section (票 #143,「设置」子 tab)", () =
     expect(fakeOpt?.textContent).toMatch(/needs key first/i);
     const zaiOpt = [...provider.querySelectorAll("option")].find((o) => o.value === "zai-coding-cn");
     expect(zaiOpt?.textContent).not.toMatch(/needs key first/i);
-    // #150 key 面:默认仅已配置家;未配置家按搜索唤出后显「No key configured」
-    expect(screen.queryByLabelText("fake-prov")).toBeNull();
-    fireEvent.change(screen.getByRole("searchbox", { name: /search providers/i }), {
-      target: { value: "fake" },
-    });
-    expect(await screen.findByText(/No key configured/i)).toBeTruthy();
+    // #742 key 格子:全部厂商默认在场(不只已配置);未配置家显「No key configured」
+    expect(screen.getByLabelText("fake-prov")).toBeTruthy();
+    expect(screen.getByText(/No key configured/i)).toBeTruthy();
   });
 
   it("cost hint shows for models with cost data and hides when null (目录可得才显)", async () => {
@@ -655,10 +716,7 @@ describe("OpsPage — agent config section (票 #143,「设置」子 tab)", () =
     });
     renderOps();
     goSubTab("Settings");
-    // #150:未配置家默认不渲染,搜索唤出后可填
-    fireEvent.change(await screen.findByRole("searchbox", { name: /search providers/i }), {
-      target: { value: "fake" },
-    });
+    // #742:全部厂商默认在场,搜索步骤不再需要;未配置家可直填
     fireEvent.change(await screen.findByLabelText("fake-prov"), { target: { value: "sk-ant-4321" } });
     fireEvent.click(screen.getByRole("button", { name: "Save all" }));
     await waitFor(() => expect(vi.mocked(putOpsAgentConfig)).toHaveBeenCalledWith({
@@ -699,7 +757,7 @@ describe("OpsPage — agent config section (票 #143,「设置」子 tab)", () =
   it("catalog fallback is surfaced, not disguised (catalog_source=fallback)", async () => {
     vi.mocked(getOpsAgentConfig).mockResolvedValue({
       model_health: "zai-coding-cn/glm-5.3", model_discover: "zai-coding-cn/glm-5.3",
-      api_keys: {},
+      api_keys: {}, tool_keys: {},
       catalog: { "zai-coding-cn": [{ id: "glm-5.3", name: "GLM-5.3", cost: null }] },
       catalog_source: "fallback" as const,
     });
@@ -761,9 +819,6 @@ describe("OpsPage — settings 视觉修约(票 #150)", () => {
     // 一行说明:同时提交模型与 key(单次提交)
     expect(screen.getByText(/in one request/i)).toBeTruthy();
     // 契约不变:填 key 后单次 PUT 同交 model_* 与 api_keys(ADR 0005 面)
-    fireEvent.change(screen.getByRole("searchbox", { name: /search providers/i }), {
-      target: { value: "fake" },
-    });
     fireEvent.change(await screen.findByLabelText("fake-prov"), { target: { value: "sk-1" } });
     fireEvent.click(saveAll);
     await waitFor(() => expect(vi.mocked(putOpsAgentConfig)).toHaveBeenCalledTimes(1));
@@ -774,19 +829,22 @@ describe("OpsPage — settings 视觉修约(票 #150)", () => {
     });
   });
 
-  it("API 密钥面:默认仅已配置家;搜索唤出其余且已配置置顶;无匹配空态", async () => {
+  it("API 密钥面:全部厂商默认在场且已配置置顶;搜索过滤;无匹配空态(#742 改:不只已配置)", async () => {
     renderOps();
     goSubTab("Settings");
-    // 默认:已配置家在场(现值只显尾 4),未配置家不渲染(配 1 家不滚 40 格)
+    // 默认:全部格子在场(已配置 + 未配置),现值只显尾 4
     expect(await screen.findByText(/Configured \(•••• 9988\)/)).toBeTruthy();
-    expect(screen.queryByLabelText("fake-prov")).toBeNull();
-    // 搜索唤出:命中的未配置家出现,已配置家仍置顶(文档序在前)
+    expect(screen.getByLabelText("fake-prov")).toBeTruthy();
+    // 已配置置顶(文档序在前)
+    const zai = screen.getByLabelText("zai-coding-cn");
+    expect(zai.compareDocumentPosition(screen.getByLabelText("fake-prov"))
+      & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // 搜索过滤:命中才留
     fireEvent.change(screen.getByRole("searchbox", { name: /search providers/i }), {
-      target: { value: "o" },
+      target: { value: "zai" },
     });
-    const zai = await screen.findByLabelText("zai-coding-cn");
-    const fake = screen.getByLabelText("fake-prov");
-    expect(zai.compareDocumentPosition(fake) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getByLabelText("zai-coding-cn")).toBeTruthy();
+    expect(screen.queryByLabelText("fake-prov")).toBeNull();
     // 无匹配:基准「暂无」式空态(硬规⑥)
     fireEvent.change(screen.getByRole("searchbox", { name: /search providers/i }), {
       target: { value: "nonexistent" },
@@ -794,20 +852,18 @@ describe("OpsPage — settings 视觉修约(票 #150)", () => {
     expect(await screen.findByText(/no matching providers/i)).toBeTruthy();
   });
 
-  it("API 密钥面:零已配置时默认显「暂无」式空态(硬规⑥)", async () => {
-    vi.mocked(getOpsAgentConfig).mockResolvedValue({ ...CFG_MOCK, api_keys: {} });
+  it("API 密钥面:零已配置时全部格子仍在场,逐格显「No key configured」(#742:不再空态整面)", async () => {
+    vi.mocked(getOpsAgentConfig).mockResolvedValue({ ...CFG_MOCK, api_keys: {}, tool_keys: {} });
     renderOps();
     goSubTab("Settings");
-    expect(await screen.findByText(/no api keys configured yet/i)).toBeTruthy();
+    expect(await screen.findByLabelText("fake-prov")).toBeTruthy();
+    expect(screen.getAllByText(/No key configured/i).length).toBeGreaterThan(0);
   });
 
   it("「只写不回显」说明仅节头一次;输入框不再各挂占位文案(噪音清零)", async () => {
     renderOps();
     goSubTab("Settings");
-    fireEvent.change(await screen.findByRole("searchbox", { name: /search providers/i }), {
-      target: { value: "o" },
-    });
-    const zai = screen.getByLabelText("zai-coding-cn") as HTMLInputElement;
+    const zai = (await screen.findByLabelText("zai-coding-cn")) as HTMLInputElement;
     const fake = screen.getByLabelText("fake-prov") as HTMLInputElement;
     expect(zai.placeholder).toBe("");
     expect(fake.placeholder).toBe("");
@@ -835,7 +891,7 @@ describe("OpsPage — settings 视觉修约(票 #150)", () => {
     });
     // 等宽通栏容器/描边面板属样式面(硬规①)——DOM 测试不断样式类名
     // (spec #146 Testing Decisions),视觉合规由截屏复评门验证;
-    // 此处只断行为:搜索唤出的未配置家输入框在场 + 两节标题。
+    // 此处只断行为:搜索过滤后配置家输入框在场 + 两节标题。
     expect(await screen.findByLabelText("zai-coding-cn")).toBeTruthy();
     expect(screen.getByRole("heading", { name: "API Keys" })).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Model config" })).toBeTruthy();
@@ -852,6 +908,88 @@ describe("OpsPage — settings 视觉修约(票 #150)", () => {
     expect(await screen.findByRole("heading", { name: "模型配置" })).toBeTruthy();
     expect(screen.getByRole("heading", { name: "API 密钥" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "保存全部" })).toBeTruthy();
+  });
+});
+
+// ── 票 #742:key 格子三改(全部厂商/清除/jina)+ 模块级缓存 ────────────
+
+describe("OpsPage — key 格子与模块缓存(票 #742)", () => {
+  beforeEach(() => {
+    vi.mocked(getOpsAgentConfig).mockResolvedValue(CFG_MOCK);
+  });
+
+  it("jina 工具 key 格子在场(configured+tail4);填写后走 tool_keys 分捅提交", async () => {
+    vi.mocked(putOpsAgentConfig).mockResolvedValue(CFG_MOCK);
+    renderOps();
+    goSubTab("Settings");
+    // tool_keys 同型遮蔽(GET 已回 tool_keys,_ops_config.status):尾 4 回显
+    expect(await screen.findByText(/Configured \(•••• abcd\)/)).toBeTruthy();
+    // 填写 jina 后保存:PUT 带的是 tool_keys 而非 api_keys(槽闭集 {"jina"} 在后端)
+    fireEvent.change(await screen.findByLabelText("jina"), { target: { value: "jina_xyz_9" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save all" }));
+    await waitFor(() => expect(vi.mocked(putOpsAgentConfig)).toHaveBeenCalledWith({
+      model_health: "zai-coding-cn/glm-5.3-flash",
+      model_discover: "zai-coding-cn/glm-5.3",
+      tool_keys: { jina: "jina_xyz_9" },
+    }));
+  });
+
+  it("清除钮只给已配置格;点击调 clearOpsApiKey(kind,id) 后重拉", async () => {
+    vi.mocked(clearOpsApiKey).mockResolvedValue(undefined);
+    renderOps();
+    goSubTab("Settings");
+    // 已配置两格(api zai + tool jina)各带清除;未配置 fake-prov 不带
+    await screen.findByText(/Configured \(•••• 9988\)/);
+    expect(screen.queryByLabelText("fake-prov")?.closest("label")?.querySelector("button"))
+      .toBeNull();
+    fireEvent.click(screen.getAllByRole("button", { name: "Clear" })[0]);
+    await waitFor(() => expect(vi.mocked(clearOpsApiKey)).toHaveBeenCalledWith("api_keys", "zai-coding-cn"));
+    // 成功后重拉(回落 env/未配置的读数由后端返回)
+    await waitFor(() => expect(vi.mocked(getOpsAgentConfig).mock.calls.length).toBeGreaterThan(1));
+  });
+
+  it("清除后端未支持(404):该格变灰 + 「未支持」文案贴格子,不弹全局错(#741 前的优雅降级)", async () => {
+    vi.mocked(clearOpsApiKey).mockRejectedValue(
+      Object.assign(new Error("Not Found"), { status: 404, code: "not_found" }));
+    renderOps();
+    goSubTab("Settings");
+    // 点击 zai 格的清除(首格 = 已配置置顶的 api 家)
+    fireEvent.click((await screen.findAllByRole("button", { name: "Clear" }))[0]);
+    expect(await screen.findByText(/not supported by the backend yet/i)).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+    // 该格清除钮被 404 文案替换;其他格(jina)的清除钮不受牵连
+    expect(screen.getByLabelText("zai-coding-cn").closest("label")?.querySelector("button"))
+      .toBeNull();
+    expect(screen.getAllByRole("button", { name: "Clear" })).toHaveLength(1);
+    // 评审④:后续 load() 成功(#741 上线重拉)→ 变灰复位,清除钮回来
+    vi.mocked(clearOpsApiKey).mockResolvedValue(undefined);
+    fireEvent.click(screen.getAllByRole("button", { name: "Clear" })[0]); // 剩下的一格 = jina
+    await waitFor(() =>
+      expect(screen.queryByText(/not supported by the backend yet/i)).toBeNull());
+    expect(screen.getAllByRole("button", { name: "Clear" })).toHaveLength(2);
+  });
+
+  it("清除 500:全局错条人话化「清除失败:{msg}」,不静默吞(评审③;#741 后可达)", async () => {
+    vi.mocked(clearOpsApiKey).mockRejectedValue(new Error("boom"));
+    renderOps();
+    goSubTab("Settings");
+    fireEvent.click((await screen.findAllByRole("button", { name: "Clear" }))[0]);
+    expect(await screen.findByText(/Clear failed: boom/)).toBeTruthy();
+  });
+
+  it("模块级缓存:第二次挂载先显缓存再后台刷新(fetch 在飞也立即可见)", async () => {
+    // 第一挂载正常加载 → 缓存落盘
+    const first = renderOps();
+    goSubTab("Settings");
+    await screen.findByText(/Configured \(•••• 9988\)/);
+    first.unmount();
+    // 第二挂载:fetch 挂起(手动 Promise 不解),缓存即刻呈现(切 tab 零等待)
+    let resolveSecond!: (c: typeof CFG_MOCK) => void;
+    vi.mocked(getOpsAgentConfig).mockReturnValue(new Promise((res) => { resolveSecond = res; }));
+    renderOps();
+    goSubTab("Settings");
+    expect(screen.getByText(/Configured \(•••• 9988\)/)).toBeTruthy(); // 同步断言:缓存先行
+    resolveSecond(CFG_MOCK);
   });
 });
 
@@ -909,9 +1047,96 @@ describe("OpsPage — archive: precedents & export", () => {
     vi.mocked(exportOpsPrecedents).mockResolvedValue(new Blob(["zip"]));
     renderOps();
     goSubTab("Archive");
-    fireEvent.click(await screen.findByRole("button", { name: "Export rules (.zip)" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Export precedents (.zip)" }));
     await waitFor(() => expect(createObjectURL).toHaveBeenCalled());
     expect(vi.mocked(exportOpsPrecedents)).toHaveBeenCalled();
+  });
+});
+
+// ── 票 #742:待处理横幅 + 待处理两键面 + 裁完即消 ───────────────────
+
+const PENDING_ITEM = {
+  id: "2026-12-01-item-aaaa000001", action: "retry_download",
+  args: { source: "spamhaus_drop" },
+  evidence: { consecutive_failures: 3, error_code: "HTTP 403" },
+  impact: "spamhaus_drop 数据停更,威胁覆盖面收缩",
+  rollback: "重新触发下载即可恢复;无不可逆变更",
+  dedup_key: { source: "spamhaus_drop", probe_class: "download", error_signature: "http_403" },
+  severity: "high", cause_group: "download_failure", status: "active",
+  supersedes: null, modified: "2026-12-01T10:00:00Z",
+};
+
+describe("OpsPage — 待处理横幅与裁完即消(票 #742;视觉门 G-05)", () => {
+  it("横幅:N>0 显「N 条等你裁」(琥珀只给事件,硬规⑤);点击进待处理子 tab", async () => {
+    vi.mocked(getOpsItems).mockResolvedValue([
+      PENDING_ITEM,
+      { ...PENDING_ITEM, id: "2026-12-01-item-bbbb000002", args: { source: "greensnow" } },
+    ]);
+    renderOps();
+    fireEvent.click(await screen.findByRole("button", { name: /2 items awaiting your ruling/ }));
+    expect(screen.getByRole("heading", { name: /^Pending( \(\d+\))?$/ })).toBeTruthy();
+  });
+
+  it("N=0 不显横幅(默认 mock 空列表;琥珀不挂恒态,硬规⑤)", async () => {
+    vi.mocked(getOpsItems).mockResolvedValue([]);
+    renderOps();
+    await screen.findByRole("heading", { name: "Past rounds" });
+    expect(screen.queryByRole("button", { name: /awaiting your ruling/ })).toBeNull();
+  });
+
+  it("裁完即消:点「停用」→ 行即时移除 + 回执 + 横幅重拉归零消失(变异①锚:去掉 onDecided 重拉本用例红)", async () => {
+    // 前两次调用 = 挂载横幅 + 待处理面各自 load(同一条目);之后 = 裁完重拉(空)
+    vi.mocked(getOpsItems).mockResolvedValueOnce([PENDING_ITEM])
+      .mockResolvedValueOnce([PENDING_ITEM]).mockResolvedValue([]);
+    vi.mocked(decideOpsItem).mockResolvedValue({
+      item: PENDING_ITEM.id, decision: "disable", status: "done", executed: true,
+      precedent: "2026-12-01-ruling-abc.md", wake_at: null, already_done: false,
+    });
+    renderOps();
+    // 横幅先在场(1 条 active);切进待处理
+    await screen.findByRole("button", { name: /1 items awaiting your ruling/ });
+    goSubTab("Pending");
+    expect(await screen.findByRole("heading", { name: "Pending (1)" })).toBeTruthy();
+    // 问句一句 + 后果随键 + 两键并排
+    expect(screen.getByText("Source spamhaus_drop keeps failing")).toBeTruthy();
+    expect(screen.getByText(/stops downloading and disappears from lookups/)).toBeTruthy();
+    expect(screen.getByText(/no reminders for 7 days/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Disable" }));
+    expect(vi.mocked(decideOpsItem)).toHaveBeenCalledWith(PENDING_ITEM.id, "disable", undefined);
+    // 回执(role=status)+ 行即时移除(裁完即消)
+    expect(await screen.findByText("Disabled spamhaus_drop")).toBeTruthy();
+    expect(screen.queryByText("Source spamhaus_drop keeps failing")).toBeNull();
+    expect(screen.getByRole("heading", { name: "Pending (0)" })).toBeTruthy();
+    // 横幅重拉:第二次 getOpsItems 返回空 → 横幅消失(与 Lark 卡片同一份状态)
+    await waitFor(() => expect(
+      screen.queryByRole("button", { name: /awaiting your ruling/ }),
+    ).toBeNull());
+  });
+
+  it("继续观察:decide 带 days:7;回执「继续观察到 {date}」", async () => {
+    vi.mocked(getOpsItems).mockResolvedValueOnce([PENDING_ITEM])
+      .mockResolvedValueOnce([PENDING_ITEM]).mockResolvedValue([]);
+    vi.mocked(decideOpsItem).mockResolvedValue({
+      item: PENDING_ITEM.id, decision: "watch", status: "snoozed", executed: false,
+      precedent: null, wake_at: "2026-12-08T10:00:00Z", already_done: false,
+    });
+    renderOps();
+    goSubTab("Pending");
+    fireEvent.click(await screen.findByRole("button", { name: "Watch for 7 more days" }));
+    expect(vi.mocked(decideOpsItem)).toHaveBeenCalledWith(PENDING_ITEM.id, "watch", { days: 7 });
+    expect(await screen.findByText(/Watching until 2026-12-08/)).toBeTruthy();
+  });
+
+  it("decide 失败:红条 alert 人话化,行不消失", async () => {
+    vi.mocked(getOpsItems).mockResolvedValue([PENDING_ITEM]);
+    vi.mocked(decideOpsItem).mockRejectedValue(Object.assign(
+      new Error("unknown source"), { status: 500, code: "internal" }));
+    renderOps();
+    goSubTab("Pending");
+    fireEvent.click(await screen.findByRole("button", { name: "Disable" }));
+    await waitFor(() => expect(screen.getByRole("alert")).toBeTruthy());
+    expect(screen.getByRole("alert").textContent).toMatch(/Action failed/);
+    expect(screen.getByText("Source spamhaus_drop keeps failing")).toBeTruthy();
   });
 });
 

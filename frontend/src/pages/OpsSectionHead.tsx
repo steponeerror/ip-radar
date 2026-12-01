@@ -11,7 +11,7 @@ import type { ReactNode } from "react";
 // 与右簇动作区分,状态不入动作位。
 export function SectionHead({ title, count, lead, children }: {
   title: string;
-  count?: number | null;
+  count?: number | string | null; // 票 #742 容字符串:孤儿折叠口径「10 + 33 包」如实入计数
   lead?: ReactNode;
   children?: ReactNode; // 右排动作(描边次级为主;节级主操作可实心)
 }) {
