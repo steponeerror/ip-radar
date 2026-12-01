@@ -1,13 +1,14 @@
-// enqueue-issues.test.mjs — #384 发现轮 ENQUEUE 出口改 GH issue 测试面。
+// enqueue-issues.test.mjs — #384/#563 发现轮 ENQUEUE 出口测试面。
 // 三态 stub 测试(票面验收:成功/fail-soft/无 token,零真网——exec 注入替身,不打 gh 二进制)
 // + 纯函数 dry(issue 草稿 title/body/label 断言)+ faux 零外发 + emit 守卫 + 相位步集成
-// (d4-enqueue.json 与 v1 同形、queue.md 零写口)。
+// (d4-enqueue.json 与 v1 同形、queue.md 零写口)+ #563 清单件两形(机读/人读)与
+// 「真实面不再自动开票」断言。
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { candidateIssueDraft, runEnqueueIssueExit, enqueueStageIssueExit, ENQUEUE_ISSUES_ARTIFACT } from "../tools/enqueue-issues.mjs";
+import { candidateIssueDraft, runEnqueueIssueExit, enqueueStageIssueExit, ENQUEUE_ISSUES_ARTIFACT, SELECTED_FILE } from "../tools/enqueue-issues.mjs";
 import { ARTIFACTS as A } from "../../pipeline-core/artifacts.mjs";
 
 const ROUND = "2026-06-01-0400-discover";
@@ -139,6 +140,7 @@ test("相位步集成:enqueueStageIssueExit 写 d4-enqueue.json(v1 同形:计数
   const ctx = { dir, opsRoot, roundId: ROUND, env: {}, modelFace: "faux" };
   const r = await enqueueStageIssueExit(ctx);
   assert.equal(r.status, "skip", "faux 面(本集成测零网络)");
+  assert.equal(r.issues_opened, 0, "#563 清单时代出口零开票(faux 同)");
   const d4 = JSON.parse(fs.readFileSync(path.join(dir, A.DISCOVER_ENQUEUE), "utf8"));
   assert.equal(d4.round_id, ROUND);
   assert.equal(d4.gate_exclusivity, 0.25, "门槛常量在场(G_ENQUEUE 判据单源)");
@@ -148,5 +150,44 @@ test("相位步集成:enqueueStageIssueExit 写 d4-enqueue.json(v1 同形:计数
   assert.equal(d4.n_flagged, 0);
   assert.deepEqual(Object.keys(d4), ["round_id", "generated_at", "gate_exclusivity", "enqueued", "skipped", "flagged", "n_enqueued", "n_skipped", "n_flagged"], "d4 键序与 v1 ENQUEUE 写面逐字段同形");
   assert.ok(!fs.existsSync(path.join(opsRoot, "queue.md")), "#384:PROPOSE 停写,queue.md 不建");
+  // #563:清单件两形都在(机读+人读);审计件 issues_opened 恒 0、candidates_file 指向清单件
+  const cands = JSON.parse(fs.readFileSync(path.join(dir, A.DISCOVER_CANDIDATES_JSON), "utf8"));
+  assert.equal(cands.n, 1, "达标面行数=enqueued+flagged(faux 夹具 1 条)");
+  assert.equal(cands.candidates[0].candidate, "rdns");
+  assert.equal(cands.candidates[0].url, "https://ip.thc.org");
+  assert.equal(cands.candidates[0].classification, "enqueued");
+  assert.equal(cands.selected_file, SELECTED_FILE, "点头文件名单源(工具面 SELECTED_FILE)");
+  assert.match(cands.note, /加源轮实测填/, "三栏留空注(无证据即无话)");
+  const md = fs.readFileSync(path.join(dir, A.DISCOVER_CANDIDATES_MD), "utf8");
+  assert.match(md, /^# 发现轮候选清单\(/m, "人读表标题");
+  assert.match(md, /\| rDNS 主机名 \| https:\/\/ip\.thc\.org \|/, "表行:名称+链接");
+  assert.match(md, /未量/, "四道门栏如实未量(机械化第 4 件前)");
+  assert.match(md, /selected\.txt/, "点头办法入表");
+  const art = JSON.parse(fs.readFileSync(path.join(dir, ENQUEUE_ISSUES_ARTIFACT), "utf8"));
+  assert.equal(art.status, "skip");
+  assert.match(art.reason, /faux_zero_emit/);
+  assert.equal(art.issues_opened, 0);
+  assert.equal(art.candidates_file, A.DISCOVER_CANDIDATES_JSON, "#563:审计件指向清单件");
+  assert.equal(art.n_candidates, 1);
+  assert.equal(art.phase, "candidates", "清单时代 phase(emit 守卫只认 emitting/emitted,不误伤)");
+  fs.rmSync(tmp, { recursive: true, force: true });
+});
+
+test("#563 真实面:达标候选不再自动开票(零 spawn)——清单件照写、审计件 reason=no_auto_emit", async () => {
+  const tmp = tmpDir();
+  const opsRoot = path.join(tmp, "docs", "ops");
+  const dir = path.join(opsRoot, "rounds", ROUND);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, A.DISCOVER_SHORTLIST), JSON.stringify(FX_SH, null, 2) + "\n");
+  fs.writeFileSync(path.join(dir, A.DISCOVER_MEASURE), JSON.stringify(FX_ME, null, 2) + "\n");
+  let spawned = 0;
+  const exec = async () => { spawned += 1; return { stdout: "" }; };
+  const ctx = { dir, opsRoot, roundId: ROUND, env: { GH_TOKEN: "ghp_test", OPS_GH_REPO: "steponeerror/ip-radar" }, modelFace: "real" };
+  const r = await enqueueStageIssueExit(ctx);
+  assert.equal(r.status, "skip");
+  assert.match(r.reason, /no_auto_emit/, "真实面也不再自动开票(#528:没点头不开票)");
+  assert.equal(spawned, 0, "gh 零 spawn(token 在场也不开——出口只剩清单件)");
+  assert.ok(fs.existsSync(path.join(dir, A.DISCOVER_CANDIDATES_JSON)), "清单件机读形在场");
+  assert.ok(fs.existsSync(path.join(dir, A.DISCOVER_CANDIDATES_MD)), "清单件人读表在场");
   fs.rmSync(tmp, { recursive: true, force: true });
 });

@@ -71,7 +71,7 @@ test("全链 faux 轮:信封 ok + 六步工件 + issue 出口留痕(faux 零外�
   for (const s of env.pipeline.stages) if (s.usage) for (const k of Object.keys(sum)) sum[k] += s.usage[k];
   assert.deepEqual(sum, env.usage);
   const dir = path.join(tree.opsRoot, "rounds", ROUND);
-  for (const f of ["d1-scan.json", "d2-shortlist.json", "d2-shortlist-transcript.jsonl", "d3-measure.json", "d4-enqueue.json", "enqueue-issues.json", "09-budget.json", "gates.json", "state.json"])
+  for (const f of ["d1-scan.json", "d2-shortlist.json", "d2-shortlist-transcript.jsonl", "d3-measure.json", "d4-enqueue.json", "candidates.json", "candidates.md", "enqueue-issues.json", "09-budget.json", "gates.json", "state.json"])
     assert.ok(fs.existsSync(path.join(dir, f)), `工件缺:${f}`);
   // #408:CLOSE 终态回写——state.json 镜像不得停在 running(轮实际已结束,状态文件在
   // 说谎;#405 报告件补上后的同位遗留)。终态词沿用 v1 status 流(done/failed),
