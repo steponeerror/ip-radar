@@ -186,7 +186,10 @@ def first_hand_votes(entries: Iterable[tuple[str, float, str | None]
     ① 系数 0 的源(生产里 r=0.5 的 hookzof/proxyscrape/thespeedx/
        tweetfeed)不算第一手指控源——系数恒 0 不贡献分数,印证旗
        本来就不数它们(#522);
-    ② 转载者比原创强时(例:emerging_threats 0.9 对 spamhaus 0.55),
+    ② 转载者比原创强时(数字示意,非现值——#723 核对:现声明
+       emerging_threats 0.85 < spamhaus 0.90,声明 r 域无此形状;
+       行为方向不变:衰减路径 accuser_pool 新鲜转载者仍可压过陈旧
+       原创),
        dedup_lineage 现行取舍是两个都留(锚弱于 target 才剔 target),
        徽标 2、旗亮——按 dedup_lineage 现行取舍是主人裁决明说允许的;
        改 dedup_lineage 本身走同数据重跑比对,另票。
