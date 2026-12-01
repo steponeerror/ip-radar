@@ -153,11 +153,15 @@ PY_STUB = textwrap.dedent(
     # model/quality-report-<ts>.json(rc 0=报告产出,腿级失败留在报告内);
     # 红形态(契约表不合法 rc=2/崩溃)由 QUALITY_CONTRACT_MODE 模拟;
     # 行级失败条数由 QUALITY_CONTRACT_FAILURES 模拟(failures 数组 N 条,
-    # 真实形状 = 报告根 failures 数组;0=全绿报告)
+    # 真实形状 = 报告根 failures 数组;0=全绿报告);quality-contract 腿
+    # 的 oracle(--positive-recall)恒落召回工件(#350,真实现
+    # run_positive_recall 先于报告件落 model/positive-recall-<ts>.json,
+    # 修批起该族入 check_family,桩按生产语义对齐)
     if leg quality-contract; then
       n="${QUALITY_CONTRACT_FAILURES:-0}"; items=""; sep=""; i=0
       while [ "$i" -lt "$n" ]; do items="$items$sep{\"id\":\"f$i\"}"; sep=","; i=$((i + 1)); done
       printf '{"kind":"quality-report","failures":[%s]}' "$items" > "$out/model/quality-report-$ts.json"
+      printf '{"kind":"positive_recall"}' > "$out/model/positive-recall-$ts.json"
       QUALITY_CONTRACT_RC="${QUALITY_CONTRACT_MODE:-0}"
     fi
     if leg readout;   then printf '# monthly\\n'          > "$out/monthly-$ts.md"

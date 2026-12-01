@@ -325,6 +325,15 @@ def load_truth_v2_readout(model_dir: Path) -> dict | None:
     return _load_latest_json(model_dir, "truth-v2-readout-*.json")
 
 
+def load_positive_recall(model_dir: Path) -> dict | None:
+    """阳性锚召回读数件最新一件: positive-recall-*.json(#350;quality-
+    contract recall-positive-anchors 腿先于 --readout 落 model/, 本轮件 =
+    最新一件;load_truth_v2_readout 同律)。取最新三律 = _load_latest_json
+    单源(#353 折并);无件 → None(召回节渲染 N/A 哨兵, 缺读数不静默
+    省略)。"""
+    return _load_latest_json(model_dir, "positive-recall-*.json")
+
+
 def load_prev_northstar(out_dir: Path, run_id: str) -> dict | None:
     """上轮北星件: <out_dir>/northstar-*.json 排除本轮工件
     (northstar-{run_id}.json, 同 run 重跑不喂自身环比)后的最新一件;
@@ -588,6 +597,7 @@ def compose_monthly_md(readout: dict, disclosures_lines: list[str],
                        north_star_lines: list[str] | None = None,
                        leg_status_lines: list[str] | None = None,
                        truth_v2_lines: list[str] | None = None,
+                       recall_lines: list[str] | None = None,
                        eval_excluded_names: list[str] | None = None) -> str:
     """组装月轮报告 v2 markdown。头块 = 环境指纹 + 语料版本/指纹逐层 +
     S12/S17 换版注记(仅稳定层指纹实变才出, F2 趋势纪律; 共识代理层=
@@ -601,7 +611,9 @@ def compose_monthly_md(readout: dict, disclosures_lines: list[str],
     leg_status_lines 缺省 None 不出, schema-stable; 腿级红随工件可见,
     红态外显靠月轮壳结尾聚合退出码)/真值语料 v2 附录节(#261 T2,
     truth_v2_lines 缺省 None 不出 schema-stable; run_readout 恒传——
-    缺件/哨兵态渲染 N/A 哨兵不静默省略)。F1: 无任何总分列。"""
+    缺件/哨兵态渲染 N/A 哨兵不静默省略)/召回(阳性锚)节(#350,
+    recall_lines 缺省 None 不出 schema-stable; run_readout 恒传——
+    只测量不持门, 缺件渲染 N/A 哨兵)。F1: 无任何总分列。"""
     lines: list[str] = ["# 月轮读数报告 v2", ""]
     lines.append(f"- 环境指纹(eval_env): {header_meta.get('eval_env', '—')}")
     corpus = header_meta.get("corpus") or {}
@@ -737,6 +749,12 @@ def compose_monthly_md(readout: dict, disclosures_lines: list[str],
         # 主判定权仍归 Hornet;run_readout 恒传(缺件/哨兵态渲染 N/A
         # 哨兵不静默省略), 直接调用方缺省 None 不出(schema-stable)
         lines += ["", *truth_v2_lines]
+    if recall_lines:
+        # 召回(阳性锚)节(#350, ADR 0013 v0 纪律 + ADR 0021 决策 4):
+        # 只测量不持门——月轮 rc 不受它影响(verdict=score 腿), 行文
+        # 自带声明;run_readout 恒传(缺件渲染 N/A 哨兵), 直接调用方
+        # 缺省 None 不出(schema-stable)
+        lines += ["", *recall_lines]
 
     # 声明 r(report.py 脚注纪律同款斜体行): 测量建言, 人裁终局
     lines += ["", "_声明 r: 本报告为测量建言,人裁终局;读数不自动触发任何"
