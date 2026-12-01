@@ -19,6 +19,7 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from pathlib import Path
 
+from .._logodds import LINEAGE_ANCHORS  # 声明面真源(registry 灌装,禁手抄)
 from .layered import PRIORITY  # 层序真源, 勿手拼
 from .truth_v2_parallel import _ROUND_MONTH_RE  # noqa: PLC2701  # 轮归属月正则单源(#550 评审必须改1 与 load_anchor_rounds 同律,禁两套拼法)
 
@@ -36,8 +37,16 @@ POOL_EXHAUSTION = 0.10
 # 注记, 由 compose_monthly_md 的声明行显式交代(非静默省略)。
 RESET_NOTE_KINDS = frozenset({"truth", "infra", "neutral"})
 
-# S24 两现役锚对(只监测不设门): OC = |A∩B|/min(|A|,|B|)
-ANCHOR_PAIRS = (("emerging_threats", "spamhaus"), ("firehol", "greensnow"))
+# S24 转载锚对 OC 监测(只监测不设门): OC = |A∩B|/min(|A|,|B|)
+# 清单从 LINEAGE_ANCHORS 派生(#714,#665 评审「手抄清单未跟上声明账目」;
+# 声明面真源 = 各源类 republishes 属性,_registry import 时灌装——评审
+# B8「抄一份漂移一份」同律,本处不再手抄)。每对 = (转载者, 原创锚);
+# 序 = 转载者名排序,同转载者内锚按声明序。清单漂移由
+# test_eval_monthly.test_anchor_pairs_track_lineage_anchors 字面钉住。
+ANCHOR_PAIRS: tuple[tuple[str, str], ...] = tuple(
+    (republisher, anchor)
+    for republisher, anchors in sorted(LINEAGE_ANCHORS.items())
+    for anchor in anchors)
 
 # Q22 诊断层统计行: (stats 键, 中文标签)
 _CONSENSUS_KEYS = (
