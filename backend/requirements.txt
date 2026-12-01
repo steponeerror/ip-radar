@@ -21,3 +21,4 @@ aiosqlite==0.20.0                   # async sqlite driver for auth.db
 pyjwt==2.15.0                       # API key sign/verify (auth tier 3)
 slowapi==0.1.10                     # auth endpoint rate limiting (0.1.10: 1.0.1 not on PyPI)
 apprise>=2.0                       # 源活性告警推送出口(IP_RADAR_ALERT_URLS,空=不通知)
+cryptography>=42          # Lark 回调 AES-256-CBC 解密(#741;_lark.decrypt_payload)

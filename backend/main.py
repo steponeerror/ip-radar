@@ -42,6 +42,8 @@ from ipdb import _auth as _ipdb_auth
 from ipdb import _apikeys as _ipdb_apikeys  # noqa: F401  (ApiKeyMeta 注册进 Base.metadata,lifespan init_auth_db 建表)
 from ipdb import _ratelimit as _ipdb_ratelimit  # noqa: F401  (Task 7 限流;装饰器引用见各查询端点)
 from ipdb import _tokens as _ipdb_tokens
+from ipdb import _alert_channels as _ipdb_alert_channels   # 通知渠道读写口(#741)
+from ipdb import _lark as _ipdb_lark   # Lark 协议 adapter(#741 渠道测试卡片腿)
 from ipdb import _ops_rounds as _ipdb_ops_rounds
 from ipdb import _ops_read as _ipdb_ops_read
 from ipdb import _ops_config as _ipdb_ops_config
@@ -59,6 +61,7 @@ from ipdb._api_models import (
     BatchOut, DbStatusOut,
     ErrorEnvelope, EvalDetailOut, EvalJobAcceptedOut, EvalModelOut,
     EvalOverviewOut, LookupResultOut, OpsAgentConfigIn, OpsAgentConfigOut,
+    AlertChannelPutIn, AlertChannelsOut, LarkAppCredentialsIn,
     OpsFileTextOut, OpsPackagesOut,
     OpsItemReviewIn, OpsItemReviewOut,
     OpsPackageOut, OpsPrecedentsOut, OpsRoundIn, OpsRulingIn, OpsRulingOut,
@@ -450,6 +453,7 @@ async def lifespan(app: FastAPI):
     _warn_public_demo_misconfig()
     _cleanup_orphan_tmp(_ipdb_paths.data_dir())
     _ipdb_tokens.load()   # tokens.json → env(UI 优先裁决;须先于任何下载任务)
+    _ipdb_alert_channels.load()   # 渠道列表 → IP_RADAR_ALERT_URLS(UI 优先;#741)
     _startup()
     _ensure_ops_detectors()
     _recover_ops_rounds()
@@ -1470,6 +1474,66 @@ async def admin_clear_token(env_var: str):
     _ipdb_tokens.clear_token(env_var)
 
 
+# ── 通知渠道列表(#741;照 token 面形态:UI 优先覆盖 env/write-only/尾 4)──
+# 存储与加载语义见 ipdb/_alert_channels.py;完整值永不回显(硬约束)。
+# lark-app 静态段路由必须先于 /{cid}(FastAPI 按声明序匹配)。
+
+@app.get("/api/admin/alert-channels", response_model=AlertChannelsOut,
+         dependencies=[*_ADMIN_DEPS], responses=_ERRS_422_500)
+async def admin_list_alert_channels():
+    return _ipdb_alert_channels.status()
+
+
+@app.put("/api/admin/alert-channels", response_model=AlertChannelsOut,
+         dependencies=[*_ADMIN_DEPS], responses=_ERRS_422_500)
+async def admin_set_alert_channels(payload: AlertChannelPutIn):
+    """整表替换(id 有 = 改该行 value,id 无 = 增);每次落盘后 load() 重写
+    IP_RADAR_ALERT_URLS(UI 优先裁决,即时生效)。"""
+    try:
+        _ipdb_alert_channels.set_all(
+            [it.model_dump() for it in payload.channels])
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    return _ipdb_alert_channels.status()
+
+
+@app.put("/api/admin/alert-channels/lark-app", response_model=AlertChannelsOut,
+         dependencies=[*_ADMIN_DEPS], responses=_ERRS_422_500)
+async def admin_set_lark_app(payload: LarkAppCredentialsIn):
+    """应用机器人五凭据整存(write-only;#739 §12 第 5 点)。"""
+    try:
+        _ipdb_alert_channels.set_lark_app(payload.model_dump())
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    return _ipdb_alert_channels.status()
+
+
+@app.delete("/api/admin/alert-channels/lark-app", status_code=204,
+            dependencies=[*_ADMIN_DEPS], responses=_ERRS_422_500)
+async def admin_clear_lark_app():
+    _ipdb_alert_channels.clear_lark_app()
+
+
+@app.delete("/api/admin/alert-channels/{cid}", status_code=204,
+            dependencies=[*_ADMIN_DEPS], responses=_ERRS_422_500)
+async def admin_delete_alert_channel(cid: str):
+    try:
+        _ipdb_alert_channels.delete_channel(cid)
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+
+
+@app.post("/api/admin/alert-channels/{cid}/test", dependencies=[*_ADMIN_DEPS],
+          responses=_ERRS_422_500)
+async def admin_test_alert_channel(cid: str):
+    """单渠道测试发送(文本走 _alerts.push urls= 单条;kind=lark 且 https 形
+    webhook 时同时发一张测试卡片;返回 {ok, card_sent(True/False/None)}）。"""
+    try:
+        return await asyncio.to_thread(_ipdb_alert_channels.test_channel, cid)
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+
+
 # ── ops 轮次端点（P2，票 #134；产品化批 Task P2）──
 # 串行车道（裁①闸二）：源更新在飞/ops 轮在飞 → 409 eval_busy（一轮一车道，
 # 拒绝不排队——重活互斥，admin 见状可重试）；围栏/zai key/轮次信封/台账语义
@@ -1682,6 +1746,20 @@ async def update_ops_agent_config(payload: OpsAgentConfigIn):
             _ipdb_ops_config.update,
             payload.model_health, payload.model_discover, payload.api_keys,
             payload.tool_keys)
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    except RuntimeError as e:
+        raise ApiError(ErrorCode.internal, str(e))
+
+
+@app.delete("/api/ops/agent-config/keys/{kind}/{key_id}", status_code=204,
+            dependencies=[*_ADMIN_DEPS], responses=_ERRS_422_500)
+async def delete_ops_agent_config_key(kind: str, key_id: str):
+    """删单家 key(主会话追加裁,#741 批):从 agent-config.json 删该键,
+    之后回落 env / 显示未配置;kind/id 闭集外或不在盘上 422;校验与原子写
+    同 PUT(语义见 _ops_config.delete_key)。"""
+    try:
+        await asyncio.to_thread(_ipdb_ops_config.delete_key, kind, key_id)
     except ValueError as e:
         raise HTTPException(422, str(e))
     except RuntimeError as e:

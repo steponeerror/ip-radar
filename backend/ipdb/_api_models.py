@@ -285,6 +285,49 @@ class TokenSetIn(BaseModel):
     value: str = Field(min_length=1)
 
 
+# ── 通知渠道列表（#741；照 token 面形态：UI 优先/write-only/尾 4 回显）──
+class AlertChannelIn(BaseModel):
+    """PUT /api/admin/alert-channels 行：id 缺 = 新增（id 服务端生成），
+    id 有 = 改该行 value；scheme 白名单/长度 ≤512 在 _alert_channels 校验
+    （write-only 同律：长度错误信封不带值）。"""
+    id: Optional[str] = None
+    value: str = Field(min_length=1)
+
+
+class AlertChannelPutIn(BaseModel):
+    """PUT /api/admin/alert-channels 入参：整表替换（design §4 裁：与设置页
+    「保存全部」同习惯，少一个路由）。"""
+    channels: list[AlertChannelIn]
+
+
+class AlertChannelOut(_Out):
+    """渠道行出参：完整值永不回显，只 kind/scheme/tail4 + 来源面。"""
+    id: str
+    kind: str
+    scheme: str
+    tail4: Optional[str] = None
+    configured_from: str   # "ui" | "env"
+
+
+class AlertChannelsOut(_Out):
+    """GET/PUT /api/admin/alert-channels 出参。effective_env = env 兜底值
+    （脱敏尾 4，UI 列表非空时它被覆盖仅作回显）；lark_app = 应用机器人
+    五凭据逐字段 {configured, tail4}（write-only）。"""
+    channels: list[AlertChannelOut]
+    effective_env: Optional[str] = None
+    lark_app: dict[str, dict]
+
+
+class LarkAppCredentialsIn(BaseModel):
+    """PUT /api/admin/alert-channels/lark-app 入参：五值全必填（write-only，
+    长度校验在 _alert_channels.set_lark_app，信封不带值）。"""
+    app_id: str = Field(min_length=1)
+    app_secret: str = Field(min_length=1)
+    verification_token: str = Field(min_length=1)
+    encrypt_key: str = Field(min_length=1)
+    chat_id: str = Field(min_length=1)
+
+
 class OpsRoundIn(BaseModel):
     """POST /api/ops/rounds 入参（P2，票 #134）。type 闭集 {health, discover}
     在 handler 校验（422；闭集真源 = agent.mjs KWS，桥不复制

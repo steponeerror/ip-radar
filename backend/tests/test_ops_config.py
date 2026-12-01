@@ -423,3 +423,45 @@ def test_corrupt_config_routes_500(admin_env, client_as_admin):
     p = client_as_admin.put("/api/ops/agent-config", json={"model_health": "glm-5.3"})
     assert p.status_code == 500
     assert p.json()["error"]["code"] == "internal"
+
+
+# ── D. 清除面(#741 批,主会话追加裁):DELETE /api/ops/agent-config/keys/{kind}/{id} ──
+
+def test_delete_key_roundtrip_and_env_fallback(cfg, ops_env, monkeypatch):
+    """删 api_keys 单家:盘上键消失、status 不再报 configured;tool_keys 同型;
+    空桶不落键面。zai env 兜底链照旧(status 侧 _PROVIDER_ID 回落不受影响)。"""
+    cfg.update(api_keys={"fake-prov": "sk-live-AAAA", "zai-coding-cn": "sk-zai-BBBB"},
+               tool_keys={"jina": "jkey-CCCC"})
+    st = cfg.delete_key("api_keys", "fake-prov")
+    assert "fake-prov" not in st["api_keys"]
+    assert st["api_keys"]["zai-coding-cn"]["tail4"] == "BBBB"
+    disk = json.loads((ops_env / "ops" / CONFIG_FILE).read_text(encoding="utf-8"))
+    assert disk["api_keys"] == {"zai-coding-cn": "sk-zai-BBBB"}
+    st = cfg.delete_key("tool_keys", "jina")
+    assert st["tool_keys"] == {}
+    assert "tool_keys" not in json.loads(
+        (ops_env / "ops" / CONFIG_FILE).read_text(encoding="utf-8"))
+
+
+def test_delete_key_rejections(cfg, ops_env):
+    """kind 闭集外 / 槽外 id / 不在盘上的 id → ValueError(路由 422 面);
+    校验在写前(坏入参零写)。"""
+    cfg.update(api_keys={"fake-prov": "sk-live-AAAA"})
+    before = (ops_env / "ops" / CONFIG_FILE).read_text(encoding="utf-8")
+    for kind, kid in (("rules", "x"), ("api_keys", "Bad_Prov"), ("api_keys", "no-such-prov"),
+                      ("tool_keys", "not-jina")):
+        with pytest.raises(ValueError):
+            cfg.delete_key(kind, kid)
+    assert (ops_env / "ops" / CONFIG_FILE).read_text(encoding="utf-8") == before
+
+
+def test_delete_key_route_204_and_422(admin_env, client_as_admin):
+    _plant(admin_env, {"api_keys": {"fake-prov": "sk-live-AAAA"}})
+    r = client_as_admin.delete("/api/ops/agent-config/keys/api_keys/fake-prov")
+    assert r.status_code == 204
+    disk = json.loads((admin_env / "ops" / CONFIG_FILE).read_text(encoding="utf-8"))
+    assert "api_keys" not in disk
+    r = client_as_admin.delete("/api/ops/agent-config/keys/api_keys/fake-prov")
+    assert r.status_code == 422   # 已不在盘上(幂等删除不用 204 掩盖拼写)
+    r = client_as_admin.delete("/api/ops/agent-config/keys/rules/x")
+    assert r.status_code == 422

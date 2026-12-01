@@ -628,18 +628,20 @@ def _redact_url(url: str) -> str:
     return f"{scheme}://{tail}"
 
 
-def push(title: str, body: str) -> bool:
+def push(title: str, body: str, urls: list[str] | None = None) -> bool:
     """apprise 推送出口(约束 5):notify 结果 bool() 化透传,任何异常 False 不抛。
 
     实测 apprise 2.0 的 notify() 返回 AppriseResult 对象,不是 bool;
     bool() 取其 __bool__(status==SUCCESS),与签名 -> bool 一致。
 
     IP_RADAR_ALERT_URLS 逗号/空白分隔多个 URL;空/未设 → False 且不 import
-    apprise(历史照记,只是不通知)。单 URL add 失败仅 log.debug(经
+    apprise(历史照记,只是不通知)。urls(#741 渠道测试面)非 None 时
+    只发这几条,env 不参与(单渠道测试发送);既有调用不传 = 行为逐位同。单 URL add 失败仅 log.debug(经
     _redact_url 脱敏)跳过,notify 对其余 URL 照发。本函数会跑在 scheduler 守护线程里,故全路径
     吞异常(含 apprise 未安装的 ImportError),warning 后返回 False。
     """
-    urls = [u for u in re.split(r",\s*|\s+", os.environ.get("IP_RADAR_ALERT_URLS", "")) if u]
+    if urls is None:
+        urls = [u for u in re.split(r",\s*|\s+", os.environ.get("IP_RADAR_ALERT_URLS", "")) if u]
     if not urls:
         return False
     try:
