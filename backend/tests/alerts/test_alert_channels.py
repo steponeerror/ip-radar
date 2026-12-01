@@ -70,6 +70,19 @@ def test_set_all_replace_and_delete_and_id_semantics(chan_env):
     assert "IP_RADAR_ALERT_URLS" not in os.environ
 
 
+def test_set_all_id_without_value_keeps_current(chan_env):
+    """#743 评审必改①契约钉:带已有 id、value 缺省 = 保持现值(前端只回
+    尾 4,不可能重填原值,硬约束);行不带 id 且 value 缺 = 422。"""
+    cid = ac.set_all([{"value": "lark://keep-9999"}])[0]["id"]
+    rows = ac.set_all([{"id": cid}, {"value": "lark://added-2"}])
+    assert len(rows) == 2
+    kept = [r for r in rows if r["id"] == cid][0]
+    assert kept["tail4"] == "9999"   # 原值保持,未被空值清掉
+    assert "lark://added-2" in os.environ["IP_RADAR_ALERT_URLS"]
+    with pytest.raises(ValueError):
+        ac.set_all([{"value": None}])   # 新增行缺 value
+
+
 def test_validation_whitelist_and_len(chan_env):
     """scheme 白名单外 / 超长 → ValueError;先全量校验再落盘(坏入参零写)。"""
     for bad in ("ftp://x", "", "lark://" + "x" * 600):

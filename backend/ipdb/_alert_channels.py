@@ -105,26 +105,32 @@ def load() -> None:
 
 
 def set_all(items: list[dict]) -> list[dict]:
-    """整表替换(design §4:少一个路由,与设置页「保存全部」同习惯)。
-
-    items = [{id?, value}];id 有 = 改该行 value,id 无 = 增(新 id 生成);
-    未知 id = ValueError(路由 422)。先全量校验再落盘(写前门,坏入参零写);
-    每次落盘后 load() 重写 env(即时生效)。返回 status() 行。"""
+    """整表替换(design §4:少一个路由,与设置页「保存全部」同习惯;#743
+    评审必改①契约钉死):列表里没带的 id → 删;行带已有 id 且 value 缺省 →
+    **保持现值**(前端只回尾 4,不可能重填原值,这条是硬约束);带已有 id
+    且 value 在 → 改;行不带 id → 增(value 必填,缺 = 422);未知 id =
+    ValueError(路由 422)。先全量校验再落盘(写前门,坏入参零写);每次
+    落盘后 load() 重写 env(即时生效)。返回 status() 行。"""
     if not isinstance(items, list):
         raise ValueError("channels 必须是数组(整表替换)")
     data = _read_store()
-    channels = _channels_of(data)
-    known = {ch.get("id") for ch in channels if isinstance(ch, dict)}
+    channels = [ch for ch in _channels_of(data) if isinstance(ch, dict)]
+    current = {ch["id"]: ch.get("value") for ch in channels if ch.get("id")}
     validated: list[dict] = []
     for it in items:
         if not isinstance(it, dict):
             raise ValueError("channels 行必须是映射 {id?, value}")
-        value = _validate_value(it.get("value"))
+        value = it.get("value")
         cid = it.get("id")
         if cid is None:
-            validated.append({"id": secrets.token_hex(4), "value": value})
-        elif cid in known:
-            validated.append({"id": cid, "value": value})
+            if value is None:
+                raise ValueError("新增行必须带 value(行不带 id = 新增;value 缺 = 422)")
+            validated.append({"id": secrets.token_hex(4),
+                              "value": _validate_value(value)})
+        elif cid in current:
+            # 带已有 id、value 缺省 = 保持现值(前端不可能重填原值;#743 ①)
+            validated.append({"id": cid, "value": _validate_value(value)
+                              if value is not None else current[cid]})
         else:
             raise ValueError(f"未知渠道 id(只能改已有行或省略 id 新增): {cid!r}")
     data["channels"] = validated
