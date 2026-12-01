@@ -123,8 +123,8 @@ describe("OpsPage — 子 tab 重组(票 #142)", () => {
     renderOps();
     goSubTab("Archive");
     expect(await screen.findByRole("heading", { name: /^History( \(\d+\))?$/ })).toBeTruthy();
-    expect(screen.getByRole("heading", { name: /^Rules( \(\d+\))?$/ })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Export rules (.zip)" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: /^Precedents( \(\d+\))?$/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Export precedents (.zip)" })).toBeTruthy();
     // 票 #156:旧包档案化——报告区驻档案 tab(只读;裁决交互已移除)
     expect(screen.getByRole("heading", { name: /^Reports( \(\d+\))?$/ })).toBeTruthy();
     // 票 #148:台账表统一件列名(与轮次表同集 ops.col.*)+ 相对时间 title 完整戳
@@ -294,7 +294,7 @@ describe("OpsPage — 档案面修约(票 #149)", () => {
     renderOps(); // LEDGER_MD 2 行;beforeEach 判例 1 篇
     goSubTab("Archive");
     expect(await screen.findByRole("heading", { name: "History (2)" })).toBeTruthy();
-    expect(screen.getByRole("heading", { name: "Rules (1)" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Precedents (1)" })).toBeTruthy();
   });
 
   it("空列表显基准「暂无」式空态(历史空/规则空),不留纯空白;空表计数如实显 (0)(视觉门 2026-10-21 微5)", async () => {
@@ -303,10 +303,10 @@ describe("OpsPage — 档案面修约(票 #149)", () => {
     renderOps();
     goSubTab("Archive");
     expect(await screen.findByText("No history entries yet")).toBeTruthy();
-    expect(await screen.findByText("No rules yet")).toBeTruthy();
+    expect(await screen.findByText("No precedents yet")).toBeTruthy();
     // 空表不谎报 = 如实显 (0)(基准「数据源 (60)」式在空态同样成立)
     expect(screen.getByRole("heading", { name: "History (0)" })).toBeTruthy();
-    expect(screen.getByRole("heading", { name: "Rules (0)" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Precedents (0)" })).toBeTruthy();
   });
 
   it("「(只读)」限定词移出标题:标题无括号限定词,只读声明入档案面副注(一次,不逐节重复)", async () => {
@@ -316,6 +316,14 @@ describe("OpsPage — 档案面修约(票 #149)", () => {
     // 副注一次覆盖两节(反噪音纪律,同 #150 占位说明只现一次)
     expect(screen.getAllByText(/read-only audit face/i)).toHaveLength(1);
     expect(screen.queryByText(/\(read-only\)/)).toBeNull();
+  });
+
+  it("判例库页顶一句(票 #742):agent 消费方与配额(DEEP ≤3/假设、SYNTH ≤8)一次说明", async () => {
+    renderOps();
+    goSubTab("Archive");
+    expect(await screen.findByText(/reads these every round/i)).toBeTruthy();
+    expect(screen.getByText(/reads these every round/i).textContent).toMatch(/≤3/);
+    expect(screen.getByText(/reads these every round/i).textContent).toMatch(/≤8/);
   });
 
   it("判例行元数据:文件名日期派生相对时间(title=日期原文,证据不灭失);无日期名不显时间(零大小 = API 降级,零后端红线)", async () => {
@@ -977,7 +985,7 @@ describe("OpsPage — archive: precedents & export", () => {
     vi.mocked(exportOpsPrecedents).mockResolvedValue(new Blob(["zip"]));
     renderOps();
     goSubTab("Archive");
-    fireEvent.click(await screen.findByRole("button", { name: "Export rules (.zip)" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Export precedents (.zip)" }));
     await waitFor(() => expect(createObjectURL).toHaveBeenCalled());
     expect(vi.mocked(exportOpsPrecedents)).toHaveBeenCalled();
   });

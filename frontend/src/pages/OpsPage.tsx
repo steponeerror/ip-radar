@@ -518,6 +518,9 @@ function PrecedentsSection({ onUnauthorized }: { onUnauthorized: () => void }) {
           {t("ops.export")}
         </button>
       </SectionHead>
+      {/* 票 #742:判例库页顶一句(消费方与配额:DEEP ≤3/假设、SYNTH ≤8;
+          数字出处 fact-pack-2 §(c)) */}
+      <p className="mt-1 text-[11px] text-zinc-500">{t("ops.prec.note")}</p>
       <div className="mt-3 flex gap-2">
         {/* 视觉门 2026-10-21 同根因补收口:原生蓝清除钮 → 搜索输入统一件
             (OpsSearchInput);Enter 即查行为经 onKeyDown 透传保留 */}
