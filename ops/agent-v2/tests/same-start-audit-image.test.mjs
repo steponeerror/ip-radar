@@ -43,6 +43,8 @@ test("Dockerfile COPY scripts/ 行在场且在最终阶段 /app;.dockerignore �
   const globToRe = (p) => new RegExp(`^${p.split("*").map((s) => s.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join(".*")}$`);
   const ignoring = fs.readFileSync(ig, "utf8").split("\n").map((l) => l.trim())
     .filter((l) => l && !l.startsWith("#") && !l.startsWith("!")) // "!"/"!*"/!x = 取反行,不排除
-    .filter((l) => globToRe(l).test("scripts/audit_same_start.py"));
+    // 目标两枚:全路径 + 裸目录名(「scripts」「scripts/」「/scripts」这类目录式排除对全路径全匹配是盲的;评审建议 1)
+    .filter((l) => ["scripts/audit_same_start.py", "scripts"]
+      .some((t) => globToRe(l.replace(/^\/+|\/+$/g, "")).test(t)));
   assert.deepEqual(ignoring, [], `.dockerignore 这些模式会排除审计脚本(COPY 拷不到且 build 不报错):${ignoring.join("、")}`);
 });
