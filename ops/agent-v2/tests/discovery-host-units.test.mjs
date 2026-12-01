@@ -152,6 +152,25 @@ test("replayDiscoverSeeds:transcript registry_seed+d3 tool_seeds 合流;闭集�
   ], "transcript 行 + d3 tool_seeds(闭集外 fetch_url 过滤)");
 });
 
+// #722:真面(v1 单 ctx 律,faux.mjs runRealStep SHORTLIST ensureDiscoverHost)SHORTLIST 与
+// MEASURE 共用轮级宿主单例,d3 tool_seeds=宿主快照混入 SHORTLIST 种子,同 call_id 在 d2 转录
+// 与 tool_seeds 各一行——回放不去重=重复登记,通道计数翻倍(变异:去掉 replayDiscoverSeeds
+// 的 call_id 去重,本条红)。
+test("replayDiscoverSeeds:SHORTLIST 种子 + MEASURE 回放不重复登记(call_id 首见胜出;#722)", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "v2-dhost-replay-dup-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const ctx = { dir };
+  const seed = { type: "registry_seed", call_id: "c-1a2b3c4d5e6f", tool: "web_search", sc: { ok: true, query: "q" } };
+  fs.writeFileSync(path.join(dir, "d2-shortlist-transcript.jsonl"), JSON.stringify(seed) + "\n");
+  fs.writeFileSync(path.join(dir, "d3-measure.json"), JSON.stringify({ tool_seeds: [
+    { call_id: "c-1a2b3c4d5e6f", tool: "web_search", sc: { ok: true, query: "q" } }, // 宿主快照混入的同一 SHORTLIST 种子
+    { call_id: "measure-1", tool: "web_read", sc: { ok: true } },
+  ] }));
+  assert.deepEqual(replayDiscoverSeeds(ctx), [
+    { tool: "web_search", ok: true }, { tool: "web_read", ok: true },
+  ], "同 call_id 只登记一次(d2 行胜出,tool_seeds 同 id 行跳过);无 call_id 行不受去重面影响");
+});
+
 // ⑤ 纯聚合 + 构造器
 test("aggregateChannelCalls:扁平行与 sc 行两形皆聚;坏行(缺 tool/ok 非布尔)掷错不吞", () => {
   const agg = aggregateChannelCalls([
