@@ -66,6 +66,18 @@ FROZEN = {
     ("GET", "/api/ops/items"): "admin",
     ("GET", "/api/ops/items/{item_id}"): "admin",
     ("POST", "/api/ops/items/{item_id}/review"): "admin",
+    # #741:渠道读写口/二键直裁 admin 面;lark 回调无 admin 依赖(鉴权=验签,
+    # 设计明示),agent-config 键清除沿配置面 admin
+    ("GET", "/api/admin/alert-channels"): "admin",
+    ("PUT", "/api/admin/alert-channels"): "admin",
+    ("DELETE", "/api/admin/alert-channels/{cid}"): "admin",
+    ("PUT", "/api/admin/alert-channels/lark-app"): "admin",
+    ("DELETE", "/api/admin/alert-channels/lark-app"): "admin",
+    ("POST", "/api/admin/alert-channels/{cid}/test"): "admin",
+    ("DELETE", "/api/ops/agent-config/keys/{kind}/{key_id}"): "admin",
+    ("POST", "/api/ops/items/{item_id}/decide"): "admin",
+    # lark 回调:无 admin 依赖(鉴权=验签三件套,设计明示),FROZEN 类别 "open-?"
+    ("POST", "/api/ops/lark/callback"): "open-?",
     # 票 #140:agent 配置面全部 admin 面
     ("GET", "/api/ops/agent-config"): "admin",
     ("PUT", "/api/ops/agent-config"): "admin",
@@ -165,6 +177,17 @@ _ADMIN_PROBES = [
     ("DELETE", "/api/admin/keys/deadbeef", None),
     ("GET", "/api/update/status", None),
     ("POST", "/api/auth/jwt/logout", None),
+    # S-4(修批):#741 新 admin 路由的行为面也钉(冻结表测试只查依赖存在)
+    ("GET", "/api/admin/alert-channels", None),
+    ("PUT", "/api/admin/alert-channels", {"channels": []}),
+    ("DELETE", "/api/admin/alert-channels/deadbeef", None),
+    ("PUT", "/api/admin/alert-channels/lark-app",
+     {"app_id": "a", "app_secret": "b", "verification_token": "c",
+      "encrypt_key": "d", "chat_id": "e"}),
+    ("DELETE", "/api/admin/alert-channels/lark-app", None),
+    ("POST", "/api/ops/items/2026-01-01-item-0000000000/decide",
+     {"decision": "watch"}),
+    ("DELETE", "/api/ops/agent-config/keys/api_keys/deadbeef", None),
 ]
 
 

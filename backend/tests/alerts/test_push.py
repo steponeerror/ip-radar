@@ -117,3 +117,15 @@ def test_failed_add_skipped_others_still_notified(monkeypatch, inject):
     # 三个都尝试 add;坏 URL 只是跳过,notify 仍对其余发出
     assert calls["adds"] == ["good://a", "bad://x", "good://b"]
     assert calls["notifies"] == [("t", "b")]
+
+
+def test_push_urls_param_single_target(inject, monkeypatch):
+    """#741 渠道测试面:urls 非空时只发这几条,env 不参与;既有调用不传 =
+    行为逐位同(env 解析)。"""
+    calls = inject(notify_result=True)
+    monkeypatch.setenv("IP_RADAR_ALERT_URLS", "mailto://env@x.y")
+    from ipdb import _alerts
+    assert _alerts.push("t", "b", urls=["mailto://one@x.y"]) is True
+    assert calls["adds"] == ["mailto://one@x.y"]
+    assert _alerts.push("t", "b") is True
+    assert calls["adds"] == ["mailto://one@x.y", "mailto://env@x.y"]

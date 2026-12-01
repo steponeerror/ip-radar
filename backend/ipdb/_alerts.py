@@ -55,6 +55,7 @@ push 是唯一出站出口(约束 5):apprise 多 URL 推送,env IP_RADAR_ALERT_U
 吞掉永不 raise——跑在 scheduler 守护线程里,推送失败不得杀死调度。
 """
 import hashlib
+import json
 import logging
 import math
 import os
@@ -96,6 +97,17 @@ CREATE TABLE IF NOT EXISTS alert_state (
   PRIMARY KEY (source, condition));
 CREATE TABLE IF NOT EXISTS source_watermark (
   source TEXT PRIMARY KEY, mtime REAL NOT NULL);  -- #455:已记账的文件 mtime 水位
+CREATE TABLE IF NOT EXISTS ops_alert_state (
+  scope TEXT NOT NULL, dedup_key TEXT NOT NULL,     -- scope = 产源(detector / itemize:<轮型>)
+  active_since REAL NOT NULL, last_notified REAL,   -- last_notified NULL = 首见未推(第 2 见才推)
+  message_id TEXT, meta_json TEXT,
+  PRIMARY KEY (scope, dedup_key));  -- #741 运营通知状态机(与 alert_state 分表:节律/重发策略不同)
+CREATE INDEX IF NOT EXISTS ix_ops_alert_state_key ON ops_alert_state(dedup_key);
+CREATE TABLE IF NOT EXISTS lark_events (
+  event_id TEXT PRIMARY KEY, handled_at REAL NOT NULL,
+  response_json TEXT NOT NULL);  -- #741 卡片回调幂等(同 event_id 重放回同响应)
+CREATE TABLE IF NOT EXISTS digest_state (
+  digest_id TEXT PRIMARY KEY, sent_at REAL NOT NULL);  -- #741 每日摘要已发日(本地日期键)
 """
 
 
@@ -628,18 +640,20 @@ def _redact_url(url: str) -> str:
     return f"{scheme}://{tail}"
 
 
-def push(title: str, body: str) -> bool:
+def push(title: str, body: str, urls: list[str] | None = None) -> bool:
     """apprise 推送出口(约束 5):notify 结果 bool() 化透传,任何异常 False 不抛。
 
     实测 apprise 2.0 的 notify() 返回 AppriseResult 对象,不是 bool;
     bool() 取其 __bool__(status==SUCCESS),与签名 -> bool 一致。
 
     IP_RADAR_ALERT_URLS 逗号/空白分隔多个 URL;空/未设 → False 且不 import
-    apprise(历史照记,只是不通知)。单 URL add 失败仅 log.debug(经
+    apprise(历史照记,只是不通知)。urls(#741 渠道测试面)非 None 时
+    只发这几条,env 不参与(单渠道测试发送);既有调用不传 = 行为逐位同。单 URL add 失败仅 log.debug(经
     _redact_url 脱敏)跳过,notify 对其余 URL 照发。本函数会跑在 scheduler 守护线程里,故全路径
     吞异常(含 apprise 未安装的 ImportError),warning 后返回 False。
     """
-    urls = [u for u in re.split(r",\s*|\s+", os.environ.get("IP_RADAR_ALERT_URLS", "")) if u]
+    if urls is None:
+        urls = [u for u in re.split(r",\s*|\s+", os.environ.get("IP_RADAR_ALERT_URLS", "")) if u]
     if not urls:
         return False
     try:
@@ -652,3 +666,259 @@ def push(title: str, body: str) -> bool:
     except Exception:
         logger.warning("apprise 推送失败(title=%r)", title, exc_info=True)
         return False
+
+
+# ── #741 运营通知状态面(ops_alert_state 表的读写原语;编排语义归 _ops_notify)──
+
+def close_ops_state(scope: str, dedup_key: str) -> bool:
+    """关单键(人裁 disable/watch;design §1.2「条目被人裁 → 关」):静默
+    DELETE,不推恢复。scope="*" = 跨产源关同键(两产源同键空间,裁一次即
+    两面都不再提醒)。返回是否真有行被关。"""
+    with closing(_connect()) as conn, conn:
+        if scope == "*":
+            cur = conn.execute(
+                "DELETE FROM ops_alert_state WHERE dedup_key = ?", (dedup_key,))
+        else:
+            cur = conn.execute(
+                "DELETE FROM ops_alert_state WHERE scope = ? AND dedup_key = ?",
+                (scope, dedup_key))
+        return cur.rowcount > 0
+
+
+def close_ops_state_for_source(source: str) -> int:
+    """关该源名下全部键(停源连带,#741 分叉 F;停用后不推恢复,静默关)。"""
+    with closing(_connect()) as conn, conn:
+        cur = conn.execute(
+            "DELETE FROM ops_alert_state WHERE dedup_key LIKE ?",
+            (f"{source}|%",))
+        return cur.rowcount
+
+
+def list_ops_keys(scope: str, source_prefix: str | None = None) -> list[str]:
+    """读口(S-2 修批):scope 下全部键;source_prefix 给定时只回该源前缀
+    (LIKE "prefix|%",_ops_notify.source_recovered 消费)。公有名替代跨模块
+    私用 _connect(),连接 closing() 同模块内律。"""
+    with closing(_connect()) as conn:
+        if source_prefix is None:
+            rows = conn.execute(
+                "SELECT dedup_key FROM ops_alert_state WHERE scope = ?",
+                (scope,))
+        else:
+            rows = conn.execute(
+                "SELECT dedup_key FROM ops_alert_state WHERE scope = ?"
+                " AND dedup_key LIKE ?", (scope, f"{source_prefix}|%"))
+        return [r[0] for r in rows]
+
+
+def count_ops_state(scope: str | None = None) -> int:
+    """读口(S-2 修批):ops_alert_state 行数(scope None = 全表);
+    _ops_notify._render_digest 消费。"""
+    with closing(_connect()) as conn:
+        if scope is None:
+            row = conn.execute("SELECT COUNT(*) FROM ops_alert_state").fetchone()
+        else:
+            row = conn.execute(
+                "SELECT COUNT(*) FROM ops_alert_state WHERE scope = ?",
+                (scope,)).fetchone()
+        return int(row[0])
+
+
+def ops_state_notified_elsewhere(scope: str, dedup_key: str) -> bool:
+    """另一产源(scope)是否已推过同键(design §2.2 跨产源抑制:同一病因
+    不因为两个探测器都看见就推两张卡——宁少算勿多算)。"""
+    with closing(_connect()) as conn:
+        row = conn.execute(
+            "SELECT 1 FROM ops_alert_state WHERE scope != ? AND dedup_key = ?"
+            " AND last_notified IS NOT NULL LIMIT 1", (scope, dedup_key)).fetchone()
+        return row is not None
+
+
+# ── #741 运营事件状态机(design #739 §1/§2;编排文案归 _ops_notify.render)──
+
+# 「连续两轮」时间窗(design §2.3):健康轮一天 3 轮,两轮 ≈ 8h;首见后
+# 36h 内再犯才算连续,隔了一整天按新事件重记 active_since(不推不重发)。
+_OPS_REARM_S = 36 * 3600.0
+# 运营「要裁」事件不重发(design §9 分叉 C 裁:推一次,持续状态进每日摘要)
+# ——由 evaluate_ops 的 last_notified 已置非空即跳过实现,无重发定时器。
+
+
+def evaluate_ops(scope: str, bad_set: dict, now: float, render,
+                 deliver=None, push_on: tuple = ("deduped", "reopened"),
+                 push_first: bool = False,
+                 recover_absent: bool = True) -> list[dict]:
+    """运营事件状态机(evaluate 的姊妹函数;不复用 evaluate 的三条理由见
+    design §1.1:键形/节律/重发策略不同,且 evaluate 有位等价红线)。
+
+    bad_set = {dedup_key: outcome},outcome ∈ {"created","deduped","reopened"}
+    (同一键被 ITEMIZE 与后端探测器各看见时以 scope 分行,跨产源已推抑制查
+    ops_state_notified_elsewhere——宁少算勿多算)。状态机(design §2.2):
+    新键 INSERT(active_since=now,last_notified=NULL,首见不推);挂起键
+    再见 → 在窗内(≤36h)推送并置 last_notified,超窗 → 重记 active_since
+    当新事件;已推键 → 永不重发(分叉 C);本轮缺席的键 → 推「已恢复」
+    (已推过的)或静默删(从未推过的挂起键,无证据不发声)后 DELETE。
+    reopened 在新键上直接推(裁过又坏,比连续两轮更强)。
+
+    push_first(缺 key 族即时类,design §1.2「即时·缺 key」首见即推):
+    新键 INSERT 即推送(跳过挂起一轮);要裁类缺省 False(连续第 2 见才推)。
+    recover_absent(单键事件入口置 False):bad_set 是全集时(ITEMIZE manifest)
+    缺席键 = 事件消失 → 推恢复并删;单键事件入口(item_created / round_failed)
+    只见一钥,缺席不构成「恢复」证据(宁少算),置 False 跳过缺席分支。
+    render(dedup_key, kind, outcome) -> {"title","body","card"?};
+    deliver(dedup_key, kind, msg) -> message_id|None(缺省 = push 文本腿;
+    _ops_notify 传入双腿版:文本 + 应用机器人卡片,返回卡片 message_id 供
+    回写锚)。push_on = 哪些 outcome 在挂起键再见时触发推送(缺 key 类
+    即时事件传 ("created","reopened"),要裁类缺省)。返回推送清单
+    [{dedup_key, kind, title, message_id}](观测面/测试断言用)。
+    """
+    _deliver = deliver if deliver is not None else (
+        lambda key, kind, msg: push(msg["title"], msg["body"]) and None)
+    with closing(_connect()) as conn:
+        existing = {
+            row[0]: {"active_since": row[1], "last_notified": row[2],
+                     "message_id": row[3]}
+            for row in conn.execute(
+                "SELECT dedup_key, active_since, last_notified, message_id"
+                " FROM ops_alert_state WHERE scope = ?", (scope,))
+        }
+
+    # 先纯读定案,再在事务外推送(网络面不持写事务),最后一事务落写
+    # (evaluate 同律:先读后写,一事务提交;约束 3 本操作单连接)
+    writes: list[tuple] = []   # (sql, params)
+    pushed: list[dict] = []
+    inserts: list[tuple] = []
+    for key, outcome in bad_set.items():
+        st = existing.get(key)
+        if st is None:
+            inserts.append((scope, key, now, outcome))
+            continue
+        if st["last_notified"] is None:
+            if now - st["active_since"] > _OPS_REARM_S:
+                # 隔了一整天的轮没见着(中间大概率好过一轮)= 新事件,
+                # 重记首见时刻,不当连续(design §2.3)
+                writes.append((
+                    "UPDATE ops_alert_state SET active_since = ?"
+                    " WHERE scope = ? AND dedup_key = ?", (now, scope, key)))
+                continue
+            if outcome not in push_on:
+                continue   # 挂起键、本轮 outcome 不触发(如 created 重复快照)
+        else:
+            continue   # 已推过:永不重发(分叉 C);reopened 场景见新键分支
+        if ops_state_notified_elsewhere(scope, key):
+            continue   # 跨产源已推(design §2.2):只记不推
+        msg = render(key, "event", outcome)
+        mid = _deliver(key, "event", msg)
+        writes.append((
+            "UPDATE ops_alert_state SET last_notified = ?, message_id = ?,"
+            " meta_json = ? WHERE scope = ? AND dedup_key = ?",
+            (now, mid, outcome, scope, key)))
+        pushed.append({"dedup_key": key, "kind": "event",
+                       "title": msg["title"], "message_id": mid})
+    for key, st in existing.items() if recover_absent else ():
+        if key in bad_set:
+            continue
+        writes.append((
+            "DELETE FROM ops_alert_state WHERE scope = ? AND dedup_key = ?",
+            (scope, key)))
+        if st["last_notified"] is None:
+            continue   # 从未推过的挂起键:静默删(无证据不发声)
+        msg = render(key, "recovered", None)
+        _deliver(key, "recovered", msg)
+        pushed.append({"dedup_key": key, "kind": "recovered",
+                       "title": msg["title"], "message_id": None})
+    reopen_pushes: list[tuple] = []
+    for row in inserts:
+        writes.append((
+            "INSERT INTO ops_alert_state"
+            " (scope, dedup_key, active_since, last_notified, meta_json)"
+            " VALUES (?,?,?,NULL,?)", row))
+        if row[3] == "reopened" or push_first:   # 裁过又坏 / 即时类:新键直接推
+            if ops_state_notified_elsewhere(scope, row[1]):
+                continue
+            reopen_pushes.append(row)
+    for row in reopen_pushes:
+        msg = render(row[1], "event", "reopened")
+        mid = _deliver(row[1], "event", msg)
+        writes.append((
+            "UPDATE ops_alert_state SET last_notified = ?, message_id = ?"
+            " WHERE scope = ? AND dedup_key = ?", (now, mid, scope, row[1])))
+        pushed.append({"dedup_key": row[1], "kind": "event",
+                       "title": msg["title"], "message_id": mid})
+    with closing(_connect()) as conn, conn:
+        for sql, params in writes:
+            conn.execute(sql, params)
+    return pushed
+
+
+def digest_due(now: float, tz_name: str = "Europe/Berlin",
+               hour: int = 9) -> str | None:
+    """每日摘要判到(design §1.2):已过当地 09:00 且今天(digest_id = 本地
+    日期)未发 → digest_id;否则 None。时区用 ZoneInfo(容器 tzdata 缺失时
+    ZoneInfoNotFoundError 上抛 = 配置错误显式失败,不静默改 UTC)。"""
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    local = datetime.fromtimestamp(now, tz=ZoneInfo(tz_name))
+    digest_id = local.strftime("%Y-%m-%d")
+    due_at = local.replace(hour=hour, minute=0, second=0,
+                           microsecond=0).timestamp()
+    if now < due_at:
+        return None
+    with closing(_connect()) as conn:
+        row = conn.execute("SELECT 1 FROM digest_state WHERE digest_id = ?",
+                           (digest_id,)).fetchone()
+    return None if row else digest_id
+
+
+def digest_mark(digest_id: str, now: float) -> None:
+    with closing(_connect()) as conn, conn:
+        conn.execute("INSERT OR REPLACE INTO digest_state VALUES (?,?)",
+                     (digest_id, now))
+
+
+def recover_ops_keys(scope: str, keys: list[str], now: float, render,
+                     deliver=None) -> list[dict]:
+    """定点恢复(design §2.4 探测器面:源 done 终态关该源名下键;不删同
+    scope 其他源/其他类型的键)。键不在表 = 零操作;推过的推「已恢复」,
+    挂起未推的静默删(与 evaluate_ops 恢复分支同规)。"""
+    _deliver = deliver if deliver is not None else (
+        lambda key, kind, msg: push(msg["title"], msg["body"]) and None)
+    pushed: list[dict] = []
+    with closing(_connect()) as conn:
+        states = {r[0]: r[1] for r in conn.execute(
+            "SELECT dedup_key, last_notified FROM ops_alert_state"
+            " WHERE scope = ? AND dedup_key IN (%s)"
+            % ",".join("?" * len(keys)), [scope, *keys])} if keys else {}
+    for key in keys:
+        if key not in states:
+            continue
+        if states[key] is not None:
+            msg = render(key, "recovered", None)
+            _deliver(key, "recovered", msg)
+            pushed.append({"dedup_key": key, "kind": "recovered",
+                           "title": msg["title"], "message_id": None})
+    if states:
+        with closing(_connect()) as conn, conn:
+            conn.execute(
+                "DELETE FROM ops_alert_state WHERE scope = ? AND dedup_key"
+                " IN (%s)" % ",".join("?" * len(keys)), [scope, *keys])
+    return pushed
+
+
+def lark_event_seen(event_id: str) -> dict | None:
+    """卡片回调幂等读面(design §3.4):同 event_id 重放回存过的响应副本。"""
+    if not event_id:
+        return None
+    with closing(_connect()) as conn:
+        row = conn.execute(
+            "SELECT response_json FROM lark_events WHERE event_id = ?",
+            (event_id,)).fetchone()
+    return json.loads(row[0]) if row else None
+
+
+def lark_event_record(event_id: str, response: dict) -> None:
+    if not event_id:
+        return
+    import time as _time
+    with closing(_connect()) as conn, conn:
+        conn.execute("INSERT OR REPLACE INTO lark_events VALUES (?,?,?)",
+                     (event_id, _time.time(),
+                      json.dumps(response, ensure_ascii=False)))

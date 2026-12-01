@@ -18,7 +18,7 @@ worktree 干净——与本仓未提交改动同批跑会 sandbox_violation,这�
 断言面(桥可见的独立真源,不解析信封内部再自证):
 - 轮次信封 ok=true(stdout 单行 JSON,成功面);
 - 报告件落 <ops_root>/packages/(裁④;v2 信封 pkg 位恒 null,件名由 round_id 经
-  reportNameOf 换算:<date>-<HHMM>-health → <date>-health-<HHMM>.md);
+  reportNameOf 换算;#741 起包名统一轮号:<date>-<HHMM>-health → <date>-<HHMM>-health.md);
 - 台账行落 <ops_root>/ledger.md(v2 RETRO 步经 lib.sh ledger_append 记账:
   model 列=pipeline-real,usage 含 cost=——九裁决 9 每轮记账)。
 """
@@ -90,7 +90,7 @@ def test_health_round_real_run(rounds, tmp_path, monkeypatch):
     round_id = result["pipeline"]["round_id"]
     m = re.fullmatch(r"(\d{4}-\d{2}-\d{2})-(\d{4})-health", round_id)
     assert m is not None, round_id
-    pkg = tmp_path / "ops" / "packages" / f"{m[1]}-health-{m[2]}.md"
+    pkg = tmp_path / "ops" / "packages" / f"{m[1]}-{m[2]}-health.md"
     assert pkg.is_file(), f"报告件未落盘: {pkg}"
     assert round_id in pkg.read_text(encoding="utf-8"), "报告件不含本轮 round_id(件与本轮不同源)"
     # 台账:引擎 RETRO 步经 lib.sh ledger_append 已记(桥成功路径零追加,恰一行;

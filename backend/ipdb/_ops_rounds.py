@@ -1016,9 +1016,20 @@ def run_round(manager, task, round_type: str, input_text: str) -> None:
                 manager.finish_ops_round(task.id, "cancelled")
                 return
             if result.get("ok") is True:
+                # 通知链挂点(#741):done → ITEMIZE manifest 喂状态机
+                # (deduped 第 2 见推 / reopened 直接推 / 缺席键推恢复);
+                # round_ok → 该轮型失败键推恢复。编排面吞异常。
+                from . import _ops_notify
+                rid = (result.get("pipeline") or {}).get("round_id")
+                if rid:
+                    _ops_notify.after_round(rid, round_type)
+                _ops_notify.round_ok(round_type)
                 manager.finish_ops_round(task.id, "done")
                 return
             err = result.get("error") or {}
+            from . import _ops_notify   # #741:失败 → 即时轮次失败通知
+            _ops_notify.round_failed(round_type,
+                                     err.get("code") if isinstance(err.get("code"), str) else "infra")
             manager.finish_ops_round(
                 task.id, "failed",
                 err.get("message") or json.dumps(result, ensure_ascii=False),

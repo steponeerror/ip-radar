@@ -266,7 +266,9 @@ ${input}`;
   // ── host 收口四件 ──
   const stamp = new Date();
   const p2 = (x) => String(x).padStart(2, "0");
-  const pkgName = `${stamp.getFullYear()}-${p2(stamp.getMonth() + 1)}-${p2(stamp.getDate())}-${round}-${p2(stamp.getHours())}${p2(stamp.getMinutes())}.md`;
+  // #741 包名统一轮号同形:v1 无轮号,取 date-HHMM-round(reportNameOf 新名
+  // 2026-12-01-1432-health.md 的无 rN 形;前端 pkgMatchesRow 双认两代)
+  const pkgName = `${stamp.getFullYear()}-${p2(stamp.getMonth() + 1)}-${p2(stamp.getDate())}-${p2(stamp.getHours())}${p2(stamp.getMinutes())}-${round}.md`;
   fs.mkdirSync(PACKAGES_DIR, { recursive: true });
   const pkg = path.join(PACKAGES_DIR, pkgName);
   const toolCounts = Object.entries(toolCalls.reduce((a, n) => ({ ...a, [n]: (a[n] ?? 0) + 1 }), {}));
