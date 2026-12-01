@@ -948,6 +948,9 @@ export interface OpsAgentConfig {
   model_health: string; // 有效值:配置 > env > models.mjs 缺省(qualified)
   model_discover: string;
   api_keys: Record<string, OpsAgentKeyStatus>; // 逐 provider key 状态
+  // 发现通道工具 key(#742 起入 UI;jina 格子):同型 configured+tail4
+  // (真源 _ops_config.status(),槽闭集 {"jina"} 在后端)
+  tool_keys: Record<string, OpsAgentKeyStatus>;
   catalog: Record<string, OpsCatalogModel[]>; // 后端驱动的双下拉目录
   catalog_source: "dynamic" | "fallback"; // 兜底闭集显式标注,不伪装动态
 }
@@ -957,9 +960,16 @@ export async function getOpsAgentConfig(): Promise<OpsAgentConfig> {
 }
 
 // PUT:字段缺省 = 保持不改;api_keys 逐家 {providerId:key},未输入/空串家 =
-// 该家保持不改(无清除面);目录外模型 422。成功返回写后状态(与 GET 同形)。
+// 该家保持不改(清除走下方专用 DELETE);tool_keys 槽闭集 {"jina"}、空串 422
+// (真源 backend/ipdb/_ops_config.py update());目录外模型 422。成功返回写后
+// 状态(与 GET 同形)。
 export async function putOpsAgentConfig(
-  payload: { model_health: string; model_discover: string; api_keys?: Record<string, string> },
+  payload: {
+    model_health: string;
+    model_discover: string;
+    api_keys?: Record<string, string>;
+    tool_keys?: Record<string, string>;
+  },
 ): Promise<OpsAgentConfig> {
   return requestJson("/api/ops/agent-config", {
     method: "PUT",
@@ -969,8 +979,127 @@ export async function putOpsAgentConfig(
       model_discover: payload.model_discover,
       ...(payload.api_keys && Object.keys(payload.api_keys).length
         ? { api_keys: payload.api_keys } : {}),
+      ...(payload.tool_keys && Object.keys(payload.tool_keys).length
+        ? { tool_keys: payload.tool_keys } : {}),
     }),
   }, "Failed to save agent config");
+}
+
+// 清除单家 key(#742;主会话裁 B 案,后端口已加进 #741 范围):
+// DELETE /api/ops/agent-config/keys/{kind}/{id}(kind ∈ api_keys|tool_keys)。
+// 语义 = 从 agent-config.json 删该键,回落 env / 未配置;204 = 已清除。
+// 后端契约现状无清除面(_ops_config.py「无清除面;清除=直接改盘」)——后端
+// 未跟上前该口 404,调用方按 404 优雅降级(按钮变灰,不弹错)。
+export async function clearOpsApiKey(
+  kind: "api_keys" | "tool_keys",
+  id: string,
+): Promise<void> {
+  return requestVoid(
+    `/api/ops/agent-config/keys/${encodeURIComponent(kind)}/${encodeURIComponent(id)}`,
+    { method: "DELETE" },
+    "Failed to clear key",
+  );
+}
+
+// ── 通知渠道面(#742;契约真源 = #739 设计稿 §10/§12,后端 #741 并行开发
+// 中,形状照设计稿先行)── URL 类渠道条目 {id,kind,scheme,tail4,from}:
+// 完整值(write-only)永不回显,只出 scheme + 尾 4;from=env 的兜底行不可删
+// (设计稿 §4:清空 ui 列表 = 回落 env)。lark_app 条目(#739 §12 补遗)=
+// 五凭据逐字段 write-only(app_id/app_secret/verification_token/encrypt_key/
+// chat_id),fields 只出 configured+tail4。
+export interface AlertChannel {
+  id: string;
+  kind: string; // "lark" | "email" | "generic" | "lark_app"(scheme 推导真源在后端)
+  scheme: string; // URL 类:lark:// https:// mailto: json:// form://;lark_app 恒 "lark_app"
+  tail4: string | null; // URL 类:完整值尾 4;lark_app 恒 null
+  from: "ui" | "env";
+  fields?: Record<string, { configured: boolean; tail4: string | null }>; // 仅 lark_app
+}
+
+export interface AlertChannels {
+  channels: AlertChannel[];
+}
+
+// lark_app 五凭据(全部必填,后端 422 校验;write-only,GET 永不回显)
+export interface LarkAppCredentials {
+  app_id: string;
+  app_secret: string;
+  verification_token: string;
+  encrypt_key: string;
+  chat_id: string;
+}
+
+export async function listAlertChannels(): Promise<AlertChannels> {
+  return requestJson("/api/admin/alert-channels", undefined, "Failed to load alert channels");
+}
+
+// 整表替换(#739 §4:与设置页「保存全部」习惯一致):id 有且 value 缺省 =
+// 保持现值(前端只回尾 4,不可能重填原值,#743 评审必改①补的契约句,#741 同律),
+// id 有且 value 在 = 改,id 无 = 增(value 必填);ui 列表非空时覆盖 env 兜底
+// (同 token 面裁决)。lark_app 凭据有填才随 PUT 带(五字段全填,后端 422 挡半填)。
+// 返回写后列表(回显尾 4)。
+export async function putAlertChannels(
+  payload: { channels?: Array<{ id?: string; value?: string }>; lark_app?: LarkAppCredentials },
+): Promise<AlertChannels> {
+  return requestJson("/api/admin/alert-channels", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      ...(payload.channels?.length ? { channels: payload.channels } : {}),
+      ...(payload.lark_app ? { lark_app: payload.lark_app } : {}),
+    }),
+  }, "Failed to save alert channels");
+}
+
+export async function deleteAlertChannel(id: string): Promise<void> {
+  return requestVoid(
+    `/api/admin/alert-channels/${encodeURIComponent(id)}`,
+    { method: "DELETE" },
+    "Failed to delete alert channel",
+  );
+}
+
+// 发条测试:只发该一条渠道;lark 类同时发测试卡片(#739 §4)。
+export interface AlertChannelTestResult {
+  ok: boolean;
+  card_sent: boolean | null; // 非 lark 类恒 null(无卡片腿)
+}
+
+export async function testAlertChannel(id: string): Promise<AlertChannelTestResult> {
+  return requestJson(
+    `/api/admin/alert-channels/${encodeURIComponent(id)}/test`,
+    { method: "POST" },
+    "Failed to send test notification",
+  );
+}
+
+// ── ops 待处理条目直裁(#742;契约真源 = #739 设计稿 §10:POST decide,
+// 后端 _ops_review.decide 编排,两端同函数保证 Lark 卡片与页面同一份状态)──
+export type OpsItemDecision = "disable" | "watch";
+
+export interface OpsItemDecideResult {
+  item: string;
+  decision: OpsItemDecision;
+  status: string; // "done" | "snoozed"
+  executed: boolean;
+  precedent: string | null;
+  wake_at: string | null; // 仅 watch:归一 UTC 唤醒时刻
+  already_done: boolean; // 幂等面:终态再 decide → true(渲染「已处理过」)
+}
+
+export async function decideOpsItem(
+  itemId: string,
+  decision: OpsItemDecision,
+  extra?: { days?: number },
+): Promise<OpsItemDecideResult> {
+  return requestJson(`/api/ops/items/${encodeURIComponent(itemId)}/decide`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      decision,
+      ...(extra?.days != null ? { days: extra.days } : {}),
+    }),
+  }, "Failed to submit decision");
 }
 
 // ── token 界面配置(sources-redesign T3;契约见 backend/main.py admin_token_*

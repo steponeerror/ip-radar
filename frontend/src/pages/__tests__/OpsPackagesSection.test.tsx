@@ -57,6 +57,12 @@ const PKG_TEXT = [
   "",
   "无",
   "",
+  "## 门",
+  "",
+  "| 门 | 结果 |",
+  "|---|---|",
+  "| G_SYNTH | PASS |",
+  "",
   "## 摘要",
   "",
   "整体判断:与在案判例一致。",
@@ -95,6 +101,8 @@ describe("OpsPackagesSection — list → detail", () => {
     vi.mocked(readOpsPrecedent).mockResolvedValue(PRECEDENT_TEXT);
     renderSection();
     await openDetail();
+    // 票 #742:门节之后的「## 摘要」随门表折叠——先展开再断言全文在场
+    fireEvent.click(screen.getByText("Gates (click to expand)"));
     // #420:受控 markdown 渲染——形状断言(标题/表格成结构,不再逐字 <pre>)
     expect(screen.getByRole("heading", { level: 1, name: "裁决包" })).toBeTruthy();
     expect(screen.getByRole("columnheader", { name: "出版方" })).toBeTruthy();
@@ -105,6 +113,25 @@ describe("OpsPackagesSection — list → detail", () => {
     fireEvent.click(screen.getByRole("button", { name: "2026-10-18-blocklist-de-legit.md" }));
     expect(vi.mocked(readOpsPrecedent)).toHaveBeenCalledWith("2026-10-18-blocklist-de-legit.md");
     expect(await screen.findByText(/# 判例:blocklist-de-legit/)).toBeTruthy();
+  });
+
+  it("门表默认折叠,点击展开(票 #742 报告首屏:结论/概览/相位在前)", async () => {
+    renderSection();
+    await openDetail();
+    // 首屏在:门节标题之前的结论文字可见;门表内容不可见(默认折叠)
+    expect(screen.getByText(/call_12:exclusive_rate=0.587/)).toBeTruthy();
+    expect(screen.queryByText("G_SYNTH")).toBeNull();
+    // 展开:门表内容逐字在场(证据不灭失——折叠是呈现层,不裁证据)
+    fireEvent.click(screen.getByText("Gates (click to expand)"));
+    expect(screen.getByText("G_SYNTH")).toBeTruthy();
+  });
+
+  it("旧报告无「## 门」节:全文直出,不渲染折叠壳", async () => {
+    vi.mocked(readOpsPackage).mockResolvedValue("# 裁决包\n\n无门节的旧包全文\n");
+    renderSection();
+    await openDetail();
+    expect(screen.getByText(/无门节的旧包全文/)).toBeTruthy();
+    expect(screen.queryByText("Gates (click to expand)")).toBeNull();
   });
 
   it("re-fetches the list when a round settles (roundTick bump)", async () => {
