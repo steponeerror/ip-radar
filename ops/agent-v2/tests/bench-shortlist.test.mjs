@@ -258,10 +258,10 @@ test("shortlist.md 形状(#562 步 2):搜索框定/假设驱动/site: 算符/停
 
 test("shortlist.md「候选攒到 N 条」== SHORTLIST_CANDIDATE_SOFT_CAP(#562 步 3 对拍:停条件裸数字与代码常量漂移即红;停条件不是入队判据,不新增门)", () => {
   const p = fs.readFileSync(PROD_PROMPT, "utf8");
-  const m = p.match(/候选攒到 (\d+) 条/);
-  assert.ok(m, "提示词停条件「候选攒到 N 条」句在场");
-  assert.equal(Number(m[1]), SHORTLIST_CANDIDATE_SOFT_CAP,
-    `裸数字(${m?.[1]})与 steps.mjs SHORTLIST_CANDIDATE_SOFT_CAP(${SHORTLIST_CANDIDATE_SOFT_CAP})漂移——改数须提示词与常量同 PR`);
+  const ms = [...p.matchAll(/候选攒到 (\d+) 条/g)];
+  assert.equal(ms.length, 1, `「候选攒到 N 条」句须恰好一处(现 ${ms.length} 处,多处=停条件口径歧义)`);
+  assert.equal(Number(ms[0]?.[1]), SHORTLIST_CANDIDATE_SOFT_CAP,
+    `裸数字(${ms[0]?.[1]})与 steps.mjs SHORTLIST_CANDIDATE_SOFT_CAP(${SHORTLIST_CANDIDATE_SOFT_CAP})漂移——改数须提示词与常量同 PR`);
 });
 
 test("G_SCAN 渠道闭集(#562 步 2):web_search/web_read/rss_parse 入集,web 渠道候选过门;web.status 闭集 session/placeholder/missing(#562 步 2 修批,评审必改 3)+web.n 计数复算", () => {

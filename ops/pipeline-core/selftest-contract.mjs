@@ -146,7 +146,7 @@ await t("#528:发现通道每轮帽缺省 6/8/6(B 单源实读;旋钮化不改�
 // #528 返工(评审必改 1,主会话裁规则 1;建议 5 顺带钉「旋钮真能调」):三帽 import 期读一次,
 // 进程内改不动 → 子进程多态(五态)。不设=安静缺省(import 期常态不告警,见 shared.mjs discoverCapKnob 注);
 // 空串/abc=缺省+stderr 告警(空串一元加号变 0、非数 NaN 比帽恒 false,两面都在评审报告);
-// 3=真调得动(DEFAULT_DISCOVERY_BUDGETS 攺回写死数字时此例红);0=合法全拒(#528 裁定语义,
+// 3=真调得动(DEFAULT_DISCOVERY_BUDGETS 改回写死数字时此例红);0=合法全拒(#528 裁定语义,
 // #562 步 3 补格;帽生效/罐装 SERP 面在 agent-v2/tests/discover-cap-knob.test.mjs)。
 await t("#528:帽旋钮读法子进程五态(不设/空串/abc/3/0 → 8/6/6、8/6/6+告警、8/6/6+告警、3/3/3、0/0/0)", async () => {
   const mod = JSON.stringify("file://" + path.join(AGENT, "tools", "shared.mjs").replaceAll("\\", "/"));
@@ -161,7 +161,10 @@ await t("#528:帽旋钮读法子进程五态(不设/空串/abc/3/0 → 8/6/6、8
   const run = (vals) => execFileP(process.execPath, ["-e", script], { timeout: 30_000, env: mkEnv(vals) })
     .then(({ stdout }) => JSON.parse(stdout))
     .catch((e) => { throw new Error(`子进程败:${e.stderr?.slice(0, 200) ?? e.message}`); });
-  assert.deepEqual(await run(), [8, 6, 6], "不设=缺省(import 期常态不告警)");
+  // 不设/0 两格「不告警」要真断言(run() 只回 stdout 丢 stderr),直取 execFileP(评审 2026-11-30 #710)
+  const unset = await execFileP(process.execPath, ["-e", script], { timeout: 30_000, env: mkEnv() });
+  assert.deepEqual(JSON.parse(unset.stdout), [8, 6, 6], "不设=缺省");
+  assert.doesNotMatch(unset.stderr, /\[knob\]/, "不设=import 期常态不告警");
   assert.deepEqual(await run({ read: "", search: "", rss: "" }), [8, 6, 6], "空串≠0(Number(\"\")===0 的暗面),缺省");
   const bad = await execFileP(process.execPath, ["-e", script],
     { timeout: 30_000, env: mkEnv({ read: "abc", search: "abc", rss: "abc" }) });
@@ -169,7 +172,10 @@ await t("#528:帽旋钮读法子进程五态(不设/空串/abc/3/0 → 8/6/6、8
   assert.match(bad.stderr, /\[knob\] OPS_DISCOVER_WEB_READ_PER_ROUND/, "非法值 stderr 一行告警");
   assert.match(bad.stderr, /\[knob\] OPS_DISCOVER_RSS_PARSE_PER_ROUND/, "三帽各自告警(rss)");
   assert.deepEqual(await run({ read: "3", search: "3", rss: "3" }), [3, 3, 3], "旋钮真能调(评审建议 5:DEFAULT_DISCOVERY_BUDGETS 改回写死时此例红)");
-  assert.deepEqual(await run({ read: "0", search: "0", rss: "0" }), [0, 0, 0], "显式 0 合法=帽 0 全拒(不告警;#562 步 3 补格)");
+  const zero = await execFileP(process.execPath, ["-e", script],
+    { timeout: 30_000, env: mkEnv({ read: "0", search: "0", rss: "0" }) });
+  assert.deepEqual(JSON.parse(zero.stdout), [0, 0, 0], "显式 0 合法=帽 0 全拒(#562 步 3 补格)");
+  assert.doesNotMatch(zero.stderr, /\[knob\]/, "显式 0 不告警(合法值走非告警分支)");
 });
 
 await t("表:元素形状 {name,default,consumer,phase}/phase 闭集/名唯一", () => {

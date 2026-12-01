@@ -2,7 +2,7 @@
 // env 是 import 期读一次(tools/shared.mjs B 单源,#528);node --test 每测试文件独立进程,
 // 本文件顶层先设 env 再动态 import = 本进程内生效值 web_read=0 / web_search=2 / rss_parse=6
 // (rss 不设=缺省)。缺省不变(6/8/6)的锁在 pipeline-core selftest-contract.mjs;垃圾值/
-// 空串告警回退同样在彼处(四态子进程)。本文件只补两格:①帽生效——旋钮设 2,第三次
+// 空串告警回退同样在彼处(五态子进程)。本文件只补两格:①帽生效——旋钮设 2,第三次
 // web_search 被帽拒(code=budget,零执行零登记);②显式 0 合法=帽 0 全拒(#528 裁定语义,
 // 任务书四格之「设 0」)。罐装 SERP 面 = fixtureDiscoveryMethods + fixtures/pipeline/
 // measure.json(#562 步 2;零网络律)。
@@ -11,6 +11,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
+delete process.env.OPS_DISCOVER_RSS_PARSE_PER_ROUND; // 第三键先删净:开发机 shell 若带值会假红(同 selftest-contract.mjs mkEnv 先删净)
 process.env.OPS_DISCOVER_WEB_SEARCH_PER_ROUND = "2";
 process.env.OPS_DISCOVER_WEB_READ_PER_ROUND = "0"; // 0 合法=全拒(#528 shared.mjs discoverCapKnob 注)
 
