@@ -286,3 +286,95 @@ def test_accusing_sources_missing_verdict_detail_not_counted():
         "details": [{"source": "nokey"},
                     {"source": "yes", "verdict": "malicious"}]}}}
     assert _accusing_sources(payload) == {"yes"}
+
+
+# ── #543 票 B 月轮两列: 衰减因子 + 单源地址分数段转移 ────────────
+
+
+def _hit_timed(ctype, entries):
+    """entries: [(source, reliability, first_seen, last_seen)];与 _group
+    同载荷形状, 另携 first_seen/last_seen(衰减两列需要)。"""
+    return {"classifications": {ctype: {
+        "type": ctype, "verdict": "malicious", "detected": True,
+        "sources": [{"source": s} for s, _, _, _ in entries],
+        "details": [{"source": s, "verdict": "malicious", "reliability": r,
+                     "first_seen": fs, "last_seen": ls}
+                    for s, r, fs, ls in entries]}},
+        "threat": {"verdict": "malicious", "confidence": 90,
+                   "types": [ctype], "is_cdn": False}}
+
+
+def test_decay_columns_hand_calc_anchor(tmp_path, monkeypatch):
+    """手算锚(#543 票 B 验收读数):asof 固定, 单源单证据龄 60d,
+    h=60d → 因子 0.5(均值/中位/n 逐一钉); 分数段转移 = 手算池分段的
+    转移(70→σ(logit(.7)/2) 的段)。monkeypatch 空表(公开名,#615
+    patch 基线不计入):钉死「h=60d 缺省」前提——票 C 一填表,没钉的
+    手算锚会无声变成别的 h 的锚。"""
+    from datetime import datetime, timezone
+
+    import ipdb._logodds as lo
+    monkeypatch.setattr(lo, "DECAY_OVERRIDES", {})
+    from ipdb._logodds import assertion_confidence, coefficient
+    asof = datetime(2026, 11, 25, tzinfo=timezone.utc).timestamp()
+    fs = "2026-09-26T00:00:00+00:00"              # 龄恰 60d
+    payload = _hit_timed("scanner", [("blocklist_netua", 0.7, fs, None)])
+
+    def lookup(ip, asof=None):
+        return payload
+
+    _save_layer(tmp_path, "truth", ["1.1.1.1"])
+    readout = layered_readout(lookup, assemble_four_layers(tmp_path),
+                              out_dir=tmp_path, run_id="r", asof=asof)
+    t = readout["layers"]["truth"]
+    assert t["decay_factor_by_ctype"]["scanner"] == \
+        {"mean": 0.5, "median": 0.5, "n": 1}      # 2^(−60/60) = 0.5 手算
+    now = datetime.fromtimestamp(asof, tz=timezone.utc)
+    s_dec = assertion_confidence(
+        [coefficient(0.7, fs, "scanner", now=now)])   # 手算衰减后分数
+    assert s_dec < 70                             # 确实被 60d 钟压过线
+    assert t["decay_shift_by_ctype"]["scanner"] == {f"7->{s_dec // 10}": 1}
+
+
+def test_decay_columns_no_timed_evidence_empty_not_zero(tmp_path):
+    """无带时间证据 → 衰减因子列为空 dict(缺证据 ≠ 0 读数, 不冒充);
+    单源地址转移仍在(无时间 = 不衰减与衰减后同段, "7->7" 一票)。"""
+    payload = _hit_timed("blacklist", [("spamhaus", 0.9, None, None)])
+
+    def lookup(ip, asof=None):
+        return payload
+
+    _save_layer(tmp_path, "truth", ["1.1.1.1"])
+    readout = layered_readout(lookup, assemble_four_layers(tmp_path),
+                              out_dir=tmp_path, run_id="r")
+    t = readout["layers"]["truth"]
+    assert t["decay_factor_by_ctype"] == {}
+    assert t["decay_shift_by_ctype"] == {"blacklist": {"9->9": 1}}   # σ(logit(.9))=90→段9
+
+
+def test_decay_shift_skips_multi_source_addresses(tmp_path):
+    """多源地址不进转移列(设计 §3.3「对单源地址」); 衰减因子列照收
+    (逐证据量, 与源数无关)。"""
+    payload = _hit_timed("c2-server", [
+        ("threatfox", 0.85, "2026-09-26T00:00:00+00:00", None),
+        ("tweetfeed", 0.50, "2026-10-26T00:00:00+00:00", None)])
+
+    def lookup(ip, asof=None):
+        return payload
+
+    _save_layer(tmp_path, "truth", ["1.1.1.1"])
+    readout = layered_readout(lookup, assemble_four_layers(tmp_path),
+                              out_dir=tmp_path, run_id="r")
+    t = readout["layers"]["truth"]
+    assert t["decay_factor_by_ctype"]["c2-server"]["n"] == 2
+    assert t["decay_shift_by_ctype"] == {}
+
+
+def test_no_layer_blocks_carry_decay_keys_none(tmp_path):
+    """哨兵贯穿: NO-LAYER 层块的新两键 = None(缺层 ≠ 0 读数)。"""
+    _save_layer(tmp_path, "truth", ["1.1.1.1"])
+    readout = layered_readout(_lookup({}), assemble_four_layers(tmp_path),
+                              out_dir=tmp_path, run_id="r")
+    nl = readout["layers"]["infra"]
+    assert nl["status"] == "NO-LAYER"
+    assert nl["decay_factor_by_ctype"] is None
+    assert nl["decay_shift_by_ctype"] is None

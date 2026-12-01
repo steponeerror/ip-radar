@@ -608,3 +608,108 @@ def test_accuser_pool_cross_ctype_shared_clock():
                                      "scanner", now=now)   # 空 = 同半衰期
     assert pool[0][1] < coefficient(0.85, "2026-09-01T00:00:00+00:00",
                                     "scanner", now=now)    # 未被新行喂年轻
+
+
+# ── #543/#698 半衰期表绊线(票 B 第三件)──
+
+def test_decay_overrides_keys_must_be_classification_types():
+    """绊线(#543 §3.5②):DECAY_OVERRIDES 键拼错类型名会经
+    half_life_for.get 无声回落 60d 缺省——表有行没效果,还让人以为
+    「该类型已特殊处理」。键集必须 ⊆ CLASSIFICATION_TYPES。
+    变异证据(#698):临时把表改成 {"scaner": 30.0}(拼错)→ 本测试红,
+    见 work-log-B 变异记录。"""
+    import ipdb._logodds as lo
+    from ipdb._classification import CLASSIFICATION_TYPES
+    bad = set(lo.DECAY_OVERRIDES) - CLASSIFICATION_TYPES
+    assert not bad, (
+        f"DECAY_OVERRIDES 有不在 CLASSIFICATION_TYPES 里的键(拼错类型名"
+        f"会无声回落 60d,该行等于没写): {sorted(bad)}")
+
+
+def test_decay_overrides_values_must_be_positive():
+    """绊线值域(评审返工建议 2):h≤0 会两处炸/反向——h=0 时
+    decay_factor 的 2^(−age/0) 除零;负 h 给出 >1 的因子(越老越强,
+    钟反向)。值必须 > 0;「≤ 60(比缺省还短)是否钉死」等主人另裁,
+    不在本绊线范围。"""
+    import ipdb._logodds as lo
+    bad = {k: v for k, v in lo.DECAY_OVERRIDES.items() if not v > 0}
+    assert not bad, (
+        f"DECAY_OVERRIDES 有非正数值(h=0 会除零,负 h 因子>1 钟反向): "
+        f"{bad}")
+
+
+def test_strongest_ctype_tie_takes_earlier_entry():
+    """类型归属并列规则(评审返工必改 1):同源多条证据系数并列时取
+    条目序更早的一条(min((-coef, i, ct)):系数取大、序取小)。
+    旧回放门/layered 各写的 max((coef, i, ct)) 元组比较并列取 i 更大
+    = 更晚条目,与注释相反——本用例把真「更早」钉死。"""
+    from datetime import datetime, timezone
+    from ipdb._logodds import accuser_pool, strongest_ctype
+    now = datetime(2026, 11, 25, tzinfo=timezone.utc)
+    # 同源两条无时间戳证据(系数恒并列,不随表/钟动):更早条目是 scanner
+    entries = [("blocklist_netua", 0.70, None, "scanner", None),
+               ("blocklist_netua", 0.70, None, "blacklist", None)]
+    pool = accuser_pool(entries, now=now)
+    assert strongest_ctype(entries, pool, now=now) == "scanner"
+    # 反转条目序 → 归属跟着翻(证明钉的是「条目序」不是类型名字典序)
+    entries_rev = list(reversed(entries))
+    pool_rev = accuser_pool(entries_rev, now=now)
+    assert strongest_ctype(entries_rev, pool_rev, now=now) == "blacklist"
+
+
+def test_strongest_ctype_empty_pool_and_no_match_none():
+    """池空 / 条目不匹配(防御面)→ None,调用方宁少算不记(#543 票 B)。"""
+    from ipdb._logodds import strongest_ctype
+    entries = [("s", 0.7, None, "scanner", None)]
+    assert strongest_ctype(entries, [], now=None) is None
+    assert strongest_ctype([], [("s", 1.0)], now=None) is None
+
+
+def test_threat_summary_top_confidence_with_filled_table_hand_calc(monkeypatch):
+    """#543 §3.5① 生产链路端到端(票 B):表非空时 _types.threat_summary
+    顶层 confidence = 手算池(同一张表、同一锚刻)的 σ(Σcoeff)——
+    此前只有 accuser_pool 函数级(test_threat_summary_pool_uses_last_seen
+    _hand_calc,test_last_seen_chain.py),本用例把链补穿到 threat_summary。
+    用例形状同上条(threatfox + stopforumspam 双源 c2-server,asof 固定,
+    龄 91d 让 30d/60d 两表的差距大过 round 整数化);注入
+    {"c2-server": 30.0} 让表可分辨,并加空表对照(30d 半衰期压得更低,
+    证明表确实流进了生产链)。"""
+    from datetime import datetime, timezone
+
+    from ipdb._logodds import accuser_pool, asof_to_now, assertion_confidence
+    from ipdb._merge import _ACCUSING, _assess_classification
+    from ipdb._types import EvidenceObservation, LookupResult, MergedField
+
+    asof = datetime(2026, 8, 2, tzinfo=timezone.utc).timestamp()
+    monkeypatch.setattr("ipdb._logodds.DECAY_OVERRIDES", {"c2-server": 30.0})
+
+    def _mf():
+        return MergedField("N/A", 0, "voting", [])
+
+    obs_a = EvidenceObservation(source="threatfox",
+                                classification_type="c2-server",
+                                verdict="malicious", reliability=0.85,
+                                first_seen="2026-05-03T00:00:00+00:00",
+                                last_seen="2026-05-03T00:00:00+00:00")
+    obs_b = EvidenceObservation(source="stopforumspam",
+                                classification_type="c2-server",
+                                verdict="malicious", reliability=0.70,
+                                last_seen="2026-05-03T00:00:00+00:00")
+    ca = _assess_classification([obs_a, obs_b], asof=asof)
+    r = LookupResult(ip="1.2.3.4", country=_mf(), city=_mf(), asn=_mf(),
+                     as_name=_mf(), ip_range=_mf(), is_isp=False,
+                     classifications={"c2-server": ca}, asof=asof)
+    ts = r.threat_summary()
+
+    # 手算池:同一条目序列、同一张表、同一锚刻
+    now = asof_to_now(asof)
+    ents = [(d["source"], d["reliability"], d.get("first_seen"), "c2-server",
+             d.get("last_seen")) for d in ca.details
+            if d.get("verdict") in _ACCUSING]
+    pool = accuser_pool(ents, now=now)
+    assert len(pool) == 2
+    assert ts["confidence"] == assertion_confidence([c for _, c in pool])
+
+    # 表确实生效:换回空表(全 60d)重算同一载荷,30d 半衰期压得更低
+    monkeypatch.setattr("ipdb._logodds.DECAY_OVERRIDES", {})
+    assert ts["confidence"] < r.threat_summary()["confidence"]

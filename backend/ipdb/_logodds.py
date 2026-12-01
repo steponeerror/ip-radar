@@ -21,12 +21,16 @@ DEFAULT_HALF_LIFE_DAYS: float = 60.0
 #    拒绝服务约 120 天;命令控制 45 天),统一 60d 对哪一端都在错配,
 #    但没有阳性锚(下条)就不该猜;
 # ③ 没有阳性锚可以校准——表填错方向比不填更糟(宁少算哲学;票 #350)。
-# 钟已在 #523 修(这些中位数是旧 first_seen 时钟下量的),重扫(约
-# 11 分钟)前不估;填表要过的流程(口径、数据、人裁点)见工单 #543。
-# 填表前先看 accuser_pool(#701/#702 评审 M1):同源跨 ctype 共享合并
-# 钟,按类型半衰期落地后别的 ctype 会借到最年轻一行的钟、系数可能高于
-# 旧逐行 max(反例见 #702 评审报告 ①),届时须同步改按 (r, ctype) 各取
-# 各的 ls 或另票。
+# 钟已在 #523 修;改钟后重扫的读数(#697 票 A,2026-12-01,生产镜像
+# 5.5M 单元):留存率仍只有蜜罐看得见的类型(scanner / brute-force)
+# 接近 30 天半衰期,spam / ddos / c2-server 在 60 天下系数只剩
+# 16–42%,「假设 30 天」不支持;设计稿里按首见槽算的年龄放大了 2 倍
+# (半数首见槽存的是「最近见到」),已勘误。结论(主人点头前不填):
+# 表继续空着;填表的三个前提 = 阳性锚(真值层)、按语义分开的首见 /
+# 最近见到两列、人裁;流程与判据见工单 #543 与 PR #700(回放门 C5
+# 腿 + 月轮两列已就位,表空时 C5 是空表对空表)。
+# 另:#701/#702 的时钟合并让同源跨 ctype 共享合并钟,按类型半衰期落地后
+# 须同步改成按 (r, ctype) 各取各的 ls(#702 评审报告 ① 的反例)。
 DECAY_OVERRIDES: dict[str, float] = {}
 # 谱系去重的派生源集合(R1-F1):种子 = 无 _registry 导入时的兜底;
 # _registry 导入时按源 class attr(derived=True)fill-in-place 覆盖
@@ -316,6 +320,29 @@ def accuser_pool(entries: Iterable[tuple[str, float, str | None]
             coefficient(r, fs_s, ct, now=now, last_seen=ls_s)
             for r, ct in rctypes)
     return dedup_lineage(sorted(by_source.items()))
+
+
+def strongest_ctype(entries, pool, *, now=None) -> str | None:
+    """地址→类型归属(#543 票 B,C5 腿与月轮两列共用一份口径,评审返工
+    必改 1 收口成纯函数——此前回放门脚本与 _eval/layered.py 各写一份
+    归属表达式,且 `max((coef, i, ct))` 元组比较在系数并列时取 i 更大的
+    = 更晚条目,与两处注释「并列取更早条目」相反;同源同地址跨组证据
+    在空表下系数恒并列,归属取决于插入序,必须钉死成真「更早」)。
+
+    规则:pool = accuser_pool 输出的 (source, coeff) 池(非空,调用方
+    自判);归属 = 池中系数最强的源条目所属类型;同源多条证据按
+    coefficient(同表同钟)取最大,系数并列取条目序更早的一条
+    (min((-coef, i, ct)):系数取大、序取小)。entries = (source,
+    reliability, first_seen, ctype, last_seen) 五元组序列(同
+    accuser_pool 形制);now 同 accuser_pool 语义(None = 墙钟)。
+    池空/没有匹配条目(不可能,防御)→ None,调用方宁少算不记。"""
+    if not pool:
+        return None
+    dom_src = max(pool, key=lambda e: e[1])[0]
+    cand = [(-coefficient(r, fs, ct, now=now, last_seen=ls), i, ct)
+            for i, (s, r, fs, ct, ls) in enumerate(entries)
+            if s == dom_src]
+    return min(cand)[2] if cand else None
 
 
 def corroborated_after_dedup(deduped: list[tuple[str, float]]) -> bool:
