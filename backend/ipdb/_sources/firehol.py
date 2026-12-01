@@ -64,7 +64,19 @@ class FireholBlocklistSource(IpListSource):
     # aggregated-threat),这条声明今天不动任何分数,留着为声明面完整;
     # _calibrated.json 把 firehol r 抬离 0.5 时须重验 C2 恒等(剔它即
     # 动分数)。
-    republishes = ("greensnow",)
+    # #665(2026-12-01,主人裁)扩四锚补 spamhaus / emerging_threats /
+    # ustc_blackip(production 镜像 .eval-prod-data 实测,读数
+    # docs/reports/2026-11-29-add-sources/665-firehol-republish/
+    # fact-pack.md):level1 对链并集面库内覆盖 92.31%(DROP 面 97.65%,
+    # §3.1;条目级 level1 ⊇ spamhaus 99.94% / ET 99.77% / ustc 45.22%
+    # ——ustc 大网段聚合行拉低条目级,地址级 99.91%,§2);生产计分
+    # 模拟 conf 直方图逐桶相同、corroborated 翻转 0、DROP 上 k 变化
+    # 0(§3.2/§3.3),回放门改前改后 diff 逐位相同(§4)——链同场单元
+    # 里现行派生抑制判式(_logodds.py:143-146)今天就已把 firehol 剔
+    # 掉,新锚边是冗余保险,声明不动分数,只动评测独立性与可疑对披露
+    # 面;firehol r 抬离 0.5 时须重验(§3.4 同口径)。
+    republishes = ("greensnow", "spamhaus", "emerging_threats",
+                   "ustc_blackip")   # #464/#665(2026-12-01)
     infra_noise_filter = False         # 显式关:存量源行为不变(#531;基类默认已翻 True)
 
     def __init__(self, data_dir: Path, selected_lists: list[str] | None = None):

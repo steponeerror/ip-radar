@@ -54,13 +54,15 @@ def test_independent_respects_republish_chain():
     assert same_republish_chain("ziyadnz", "gorkemgun_sgb_blocklist")  # #687(2026-11-30)
     assert not independent("ziyadnz", "gorkemgun_sgb_blocklist", oc)
     # 兄弟不相连(#662 判式改有向可达):ziyadnz 抄 spamhaus、ipsum、
-    # ciarm 三家互相独立的源;ET 与 ziyadnz 都抄 spamhaus,是兄弟。
+    # ciarm 三家互相独立的源,这些上游对之间无声明边。ET 与 ziyadnz
+    # 原也只靠都抄 spamhaus 成兄弟(#662 钉 not same_chain);#665
+    # (2026-12-01)给 ziyadnz→ET 直接声明边后不再是兄弟对。
     assert not same_republish_chain("spamhaus", "ciarm")
     assert independent("spamhaus", "ciarm", oc)
     assert not same_republish_chain("spamhaus", "ipsum")
     assert independent("spamhaus", "ipsum", oc)
-    assert not same_republish_chain("ziyadnz", "emerging_threats")
-    assert independent("ziyadnz", "emerging_threats", oc)
+    assert same_republish_chain("ziyadnz", "emerging_threats")  # #665(2026-12-01)直接声明边
+    assert not independent("ziyadnz", "emerging_threats", oc)
 
 
 def test_same_republish_chain_is_directed_reachability(monkeypatch):
