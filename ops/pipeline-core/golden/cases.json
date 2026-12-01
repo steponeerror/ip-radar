@@ -1035,7 +1035,7 @@
         "pipeline",
         "discover"
       ],
-      "desc": "发现轮状态机全链 faux 跑通到 CLOSE(spec 发现管线化 T1 #207 + T2 #208 + T3.5 #217 工具面真接线):真 SCAN(源注册表+NEEDS 缺口行,needs 条目带 text 原文行快照=证据永不灭失)→faux SHORTLIST(罐装 2 候选,quote=NEEDS 行逐字 span)→真 MEASURE(#217 接线:存在性重算+宿主补发 web_read 罐装读数——rDNS 候选三面全算出 measured/控制面阳性对照 ok,carrier 无 URL+排他率 null=uncertainty 显式原因勿虚构)→真 ENQUEUE(#217 正例:三判据活路 1 入队 PROPOSE 候选行落 queue.md,1 skip 留痕)→RETRO/CLOSE(#217 readings.discover_channels 读数第三键);四门强化面(G_SCAN 指针自洽/G_SHORTLIST span 级逐字回引/G_MEASURE 数字复算/G_ENQUEUE 三判据+穷尽哨)全机检留 gates.json。",
+      "desc": "发现轮状态机全链 faux 跑通到 CLOSE(spec 发现管线化 T1 #207 + T2 #208 + T3.5 #217 工具面真接线):真 SCAN(源注册表+NEEDS 缺口行,needs 条目带 text 原文行快照=证据永不灭失)→faux SHORTLIST(#562 步 2 罐装 3 候选:2 条 NEEDS 行锚 + 1 条罐装 SERP web_search 转录指针候选,quote=工具返回逐字 span)→真 MEASURE(#217 接线:存在性重算+宿主补发 web_read 罐装读数——rDNS 候选三面全算出 measured/控制面阳性对照 ok,carrier 无 URL+排他率 null=uncertainty 显式原因勿虚构)→真 ENQUEUE(#217 正例:三判据活路 1 入队 PROPOSE 候选行落 queue.md,1 skip 留痕)→RETRO/CLOSE(#217 readings.discover_channels 读数第三键);四门强化面(G_SCAN 指针自洽/G_SHORTLIST span 级逐字回引/G_MEASURE 数字复算/G_ENQUEUE 三判据+穷尽哨)全机检留 gates.json。",
       "stubs": {},
       "pipeline": {
         "round": "discover",
@@ -1083,7 +1083,7 @@
             "round_id": "2026-06-01-0400-discover",
             "channels.registry.n": 1,
             "channels.needs.n": 2,
-            "channels.web.status": "placeholder"
+            "channels.web.status": "session"
           },
           "matches": [
             "rDNS 主机名",
@@ -1096,7 +1096,7 @@
           "kind": "pipeline_artifact",
           "file": "d2-shortlist.json",
           "json": {
-            "candidates.length": 2
+            "candidates.length": 3
           },
           "matches": [
             "ip.thc.org"
@@ -1107,7 +1107,7 @@
           "file": "d3-measure.json",
           "json": {
             "hold_n": 1,
-            "results.length": 2,
+            "results.length": 3,
             "results.0.evidence_local_ok": true,
             "results.0.status": "measured",
             "results.0.control_executable": true,
@@ -1123,7 +1123,7 @@
           "file": "d4-enqueue.json",
           "json": {
             "gate_exclusivity": 0.25,
-            "n_enqueued": 1,
+            "n_enqueued": 2,
             "n_skipped": 1
           }
         },
@@ -1142,8 +1142,8 @@
             "env.OPS_DISCOVER_WALL_CLOCK_S": 3600,
             "env.OPS_PIPELINE_BUDGET_CNY": 0.05,
             "env.OPS_PIPELINE_MONTHLY_CAP_CNY": 30,
-            "readings.discover_channels.channels.web_read.calls": 1,
-            "readings.discover_channels.calls_total": 1,
+            "readings.discover_channels.channels.web_read.calls": 2,
+            "readings.discover_channels.calls_total": 3,
             "readings.discover_channels.blocked_total": 0
           },
           "matches": [

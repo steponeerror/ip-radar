@@ -4,11 +4,49 @@
       "role": "assistant",
       "content": [
         {
+          "type": "toolCall",
+          "id": "c-1a2b3c4d5e6f",
+          "name": "web_search",
+          "arguments": {
+            "query": "free tor exit node list download txt"
+          }
+        }
+      ],
+      "stopReason": "toolUse"
+    },
+    {
+      "role": "assistant",
+      "content": [
+        {
           "type": "text",
-          "text": "{\"candidates\":[{\"name\":\"rDNS 主机名\",\"url\":\"https://ip.thc.org\",\"quote\":\"ip.thc.org 月度全量 parquet(49.5GB,HF+镜像双源实测活;FLAG=商用条款模糊+小机 1B 行重建未裁)\",\"evidence_ptr\":\"NEEDS.md:L14\",\"source_channel\":\"needs\",\"exclusivity_estimate\":0.42,\"notes\":\"#217 T3.5 罐装:模型估值 0.42(≥门槛 0.25);URL 探测/阳性对照走 measure.json 罐装 web_read\"},{\"name\":\"carrier / is_isp 出中国段\",\"url\":null,\"quote\":\"IPinfo carrier 批量库 1.18MB CSV 存在但 standard 付费 token 档,无免费路径\",\"evidence_ptr\":\"NEEDS.md:L17\",\"source_channel\":\"needs\",\"exclusivity_estimate\":null,\"notes\":\"#217 T3.5 罐装:无 URL+排他率 null=双面不可算,钉 uncertainty hold 面\"}]}"
+          "text": "{\"candidates\":[{\"name\":\"rDNS 主机名\",\"url\":\"https://ip.thc.org\",\"quote\":\"ip.thc.org 月度全量 parquet(49.5GB,HF+镜像双源实测活;FLAG=商用条款模糊+小机 1B 行重建未裁)\",\"evidence_ptr\":\"NEEDS.md:L14\",\"source_channel\":\"needs\",\"exclusivity_estimate\":0.42,\"notes\":\"#217 T3.5 罐装:模型估值 0.42(≥门槛 0.25);URL 探测/阳性对照走 measure.json 罐装 web_read\"},{\"name\":\"carrier / is_isp 出中国段\",\"url\":null,\"quote\":\"IPinfo carrier 批量库 1.18MB CSV 存在但 standard 付费 token 档,无免费路径\",\"evidence_ptr\":\"NEEDS.md:L17\",\"source_channel\":\"needs\",\"exclusivity_estimate\":null,\"notes\":\"#217 T3.5 罐装:无 URL+排他率 null=双面不可算,钉 uncertainty hold 面\"},{\"name\":\"Example Tor Exit List\",\"url\":\"https://tor.example.org/exit-list\",\"quote\":\"Free tor exit node list, daily updated CSV download\",\"evidence_ptr\":\"d2-shortlist-transcript.jsonl:call/c-1a2b3c4d5e6f\",\"source_channel\":\"web_search\",\"exclusivity_estimate\":0.3,\"notes\":\"#562 步 2 罐装:转录指针候选(web_search SERP snippet 逐字回引);URL 探测走 measure.json 罐装 web_read\"}]}"
         }
       ],
       "stopReason": "stop"
+    }
+  ],
+  "seeds": [
+    {
+      "id": "c-1a2b3c4d5e6f",
+      "tool": "web_search",
+      "sc": {
+        "ok": true,
+        "query": "free tor exit node list download txt",
+        "n": 1,
+        "truncated": false,
+        "provider": "faux-serp",
+        "results": [
+          {
+            "url": "https://tor.example.org/exit-list",
+            "title": "Example Tor Exit List",
+            "snippet": "Free tor exit node list, daily updated CSV download"
+          }
+        ],
+        "trace": {
+          "cmd": "faux",
+          "rc": 0
+        }
+      }
     }
   ]
 }

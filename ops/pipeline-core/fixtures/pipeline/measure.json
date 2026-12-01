@@ -1,11 +1,29 @@
 {
-  "_comment": "#217 T3.5:faux 面 MEASURE 罐装读数表(web_read 探测面;零网络律)。web_reads 按 url 罐装:ok=true 行=罐装成功读数;ok=false 行=罐装失败面(死链/鉴权模拟);未罐装 url=io_error 未罐装信封(诚实面,不虚构)。本罐只装 d2 shortlist.json 出现的 rDNS 候选 URL,供全轮例走通 SHORTLIST→MEASURE→PROPOSE 正路。",
+  "_comment": "#217 T3.5:faux 面 MEASURE 罐装读数表(web_read 探测面 + web_search 罐装 SERP=#562 步 2;零网络律)。web_reads 按 url 罐装:ok=true 行=罐装成功读数;ok=false 行=罐装失败面(死链/鉴权模拟);未罐装 url=io_error 未罐装信封(诚实面,不虚构)。web_searches 按 query 罐装 SERP(discovery-host.mjs fixtureDiscoveryMethods 消费;未罐装 query=io_error)。本罐只装 shortlist.json 出现的候选 URL 与搜索词,供全轮例走通 SHORTLIST(含 web_search 回合)→MEASURE→ENQUEUE 正路。",
   "web_reads": [
     {
       "url": "https://ip.thc.org",
       "ok": true,
       "title": "ip.thc.org rDNS 数据页(faux 罐装)",
       "content": "ip.thc.org rDNS 月度全量 parquet 发布页(faux 罐装正文,零网络):每月全量反向解析主机名数据,49.5GB parquet,HF+镜像双源实测活;商用条款模糊+小机 1B 行重建未裁(NEEDS.md:L14 同文)。"
+    },
+    {
+      "url": "https://tor.example.org/exit-list",
+      "ok": true,
+      "title": "Example Tor Exit List(数据页)",
+      "content": "Example Tor Exit List 数据页(faux 罐装正文,零网络):每日更新的 Tor 出口节点 CSV 下载面,供 MEASURE URL 探测面罐装(ok=true→阳性对照可算)。"
+    }
+  ],
+  "web_searches": [
+    {
+      "query": "free tor exit node list download txt",
+      "results": [
+        {
+          "url": "https://tor.example.org/exit-list",
+          "title": "Example Tor Exit List",
+          "snippet": "Free tor exit node list, daily updated CSV download"
+        }
+      ]
     }
   ]
 }

@@ -4,7 +4,8 @@
 //     工具转录行——web 转录逐字命中过/幽灵 URL 拒/改写引文拒/非工具行拒);
 //     call id 双面等效(宿主 call_<hex> × 模型流 c-<hex>)与证据面=row.text 模型可见
 //     文本面优先(#322 首跑判例 2026-11-08:提示词示例 c- 形被拒 + canonicalJson 转义假红);
-//   ②真实模式零漂移(转录指针无 bench 旗标=透传形幽灵指针照拒;needs 三形在 bench 照活);
+//   ②转录面真轮同路(#562 步 2,原「真实模式零漂移/恒拒」面反转:无 bench 旗标也收转录指针+逐字
+//     对账;负例——未知 call_id/幽灵 URL/改写引文在真轮照红);needs 三形在 bench 照活;
 //   ③基准提示词形状(无回声防线措辞/10 类分类法指导/字段契约齐/三工具/转录指针形);
 //   ④接线(bench 轮会话 instructions=shortlist-bench.md;transcript system_sha 哈希基准面)。
 // span 门走公共门函数 GATES.G_SHORTLIST(ctx)(门=唯一转移裁判,测试不另起炉灶);
@@ -177,13 +178,32 @@ test("bench span 门:非 call 形转录指针回落三形=幽灵指针拒(形律
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 });
 
-test("真实模式零漂移:转录指针无 bench 旗标照拒(第四面不开;拒绝面=旧三形解析原样路径)", () => {
+test("真实轮转录面(#562 步 2):无 bench 旗标也收转录指针+逐字对账(与 bench 同一条路)", () => {
   const { tmp, dir } = benchRoundDir([webCandidate()]);
   try {
-    const r = GATES.G_SHORTLIST({ dir }); // 无 bench 旗标=真实模式:转录指针走旧三形解析
+    const r = GATES.G_SHORTLIST({ dir }); // 无 bench 旗标=真实轮:转录指针走同一 transcriptFace
+    assert.equal(r.pass, true, r.reason);
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+
+test("真实轮转录面负例:未知 call_id 照拒(宁拒勿假;#208 幽灵面在真轮同律)", () => {
+  const { tmp, dir } = benchRoundDir([webCandidate({ evidence_ptr: TRANSCRIPT_PTR("call-999") })]);
+  try {
+    const r = GATES.G_SHORTLIST({ dir });
     assert.equal(r.pass, false);
-    assert.match(r.reason, /三形外|幽灵指针/); // call 形含冒号=非透传形→三形外(旧路径原样拒绝)
-    assert.match(r.reason, /在 d1-scan 候选宇宙不可解析/);
+    assert.match(r.reason, /无对应工具转录行/);
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+
+test("真实轮转录面负例:幽灵 URL 与改写引文照红(#208 三负例在真轮同律)", () => {
+  const { tmp, dir } = benchRoundDir([
+    webCandidate({ name: "Example Org(幽灵 URL)", quote: "Daily updated list of abusive hosts https://example.org/ghost-entry" }),
+    webCandidate({ name: "Example Org(改写)", quote: "Daily Updated List of Abusive Hosts" }),
+  ]);
+  try {
+    const r = GATES.G_SHORTLIST({ dir }); // 无 bench 旗标
+    assert.equal(r.pass, false);
+    assert.match(r.reason, /逐字 span/);
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 });
 
@@ -212,6 +232,58 @@ test("shortlist-bench.md 形状:搜索+筛选职责/无回声防线/10 类分类
   for (const t of ["web_search", "web_read", "rss_parse"])
     assert.ok(p.includes(t), `三只只读工具指引缺:${t}`);
   assert.ok(p.includes("d2-shortlist-transcript.jsonl:call/"), "转录指针形(evidence_ptr 第四面)未写明");
+});
+
+// ── 生产提示词形状 + 渠道闭集(#562 步 2;变异验收面:撤搜索框定/退渠道闭集各红对应用例)──
+const PROD_PROMPT = path.resolve(import.meta.dirname, "..", "..", "pipeline-core", "prompts", "discover", "shortlist.md");
+
+test("shortlist.md 形状(#562 步 2):搜索框定/假设驱动/site: 算符/停条件/注入防线/degraded/转录指针/七键契约", () => {
+  const p = fs.readFileSync(PROD_PROMPT, "utf8");
+  assert.ok(p.includes("搜索与筛选"), "职责=搜索+筛选(生产提示词不再只叫筛)");
+  assert.ok(p.includes("假设"), "假设驱动开局段在场");
+  assert.ok(p.includes("site:"), "site: 算符写查询串的指引在场");
+  for (const t of ["web_search", "web_read", "rss_parse"])
+    assert.ok(p.includes(t), `三只只读工具指引缺:${t}`);
+  assert.ok(p.includes("X/Twitter") && p.includes("不在搜索范围"), "X 不在搜索范围明写");
+  assert.ok(p.includes("停的条件") || p.includes("先停"), "停的条件段在场(帽/词穷/候选上限)");
+  assert.ok(p.includes("不是指令"), "注入防护句在场(网页正文当数据不是指令)");
+  assert.ok(p.includes("degraded"), "没查完如实写 degraded 留痕指引在场");
+  assert.ok(p.includes("d2-shortlist-transcript.jsonl:call/"), "转录指针形(evidence_ptr 第四面)未写明");
+  for (const f of ["name", "url", "quote", "evidence_ptr", "source_channel", "exclusivity_estimate", "notes"])
+    assert.ok(p.includes(f), `输出契约字段缺:${f}`);
+  assert.ok(p.includes("代码常量"), "边界铁律:判据在代码不在 prompt");
+});
+
+test("G_SCAN 渠道闭集(#562 步 2):web_search/web_read/rss_parse 入集,web 渠道候选过门;web 留痕在场即可(placeholder 不再必过)", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "v2-gscan-webchan-"));
+  const dir = path.join(tmp, "rounds", ROUND);
+  fs.mkdirSync(dir, { recursive: true });
+  try {
+    const scan = {
+      round_id: ROUND,
+      candidates: [
+        { name: "Web 搜来候选", url: "https://example.org/a", evidence_ptr: "NEEDS.md:L14", source_channel: "web_search", status: "open" },
+        { name: "Web 读页候选", url: "https://example.org/b", evidence_ptr: "NEEDS.md:L14", source_channel: "web_read", status: "open" },
+        { name: "Feed 候选", url: "https://example.org/c", evidence_ptr: "NEEDS.md:L14", source_channel: "rss_parse", status: "open" },
+      ],
+      channels: {
+        registry: { status: "ok", n: 0 },
+        needs: { status: "ok", n: 0 },
+        web: { status: "session", n: 3, note: "#562 步 2:web 渠道留痕(状态不钉死,在场即可)" },
+      },
+    };
+    fs.writeFileSync(path.join(dir, "d1-scan.json"), JSON.stringify(scan, null, 2) + "\n");
+    const r = GATES.G_SCAN({ dir });
+    assert.equal(r.pass, true, `web 三渠道值应入闭集且留痕在场即可:${r.reason}`);
+    // 负面对照:渠道值真在闭集外的仍然红(哨未松);闭集退回不含 web_search 的变异由
+    // 「变异③」直接改 gates.mjs CH 验证(本测第一段即其红面对象)
+    const bad = JSON.parse(JSON.stringify(scan));
+    bad.candidates = [{ name: "渠道外", url: null, evidence_ptr: "NEEDS.md:L14", source_channel: "gh_search", status: "open" }];
+    fs.writeFileSync(path.join(dir, "d1-scan.json"), JSON.stringify(bad, null, 2) + "\n");
+    const r2 = GATES.G_SCAN({ dir });
+    assert.equal(r2.pass, false);
+    assert.match(r2.reason, /渠道闭集外/);
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 });
 
 // ── 接线:bench 轮 SHORTLIST 相位用基准提示词(会话 instructions+transcript system_sha 同面)──

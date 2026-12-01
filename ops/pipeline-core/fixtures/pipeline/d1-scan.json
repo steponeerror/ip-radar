@@ -8,6 +8,6 @@
   "channels": {
     "registry": { "status": "ok", "n": 1 },
     "needs": { "status": "ok", "n": 2 },
-    "web": { "status": "placeholder", "n": 0, "note": "T3 #209 接线(PR3a web_search 渠道;T1 只留占位留痕)" }
+    "web": { "status": "session", "n": 0, "note": "#562 步 2:web 渠道=SHORTLIST 会话真面工具(web_search/web_read/rss_parse);调用留痕=d2-shortlist-transcript.jsonl registry_seed 行,计数=09-budget.json readings.discover_channels(SCAN 零网络不计数,n=候选宇宙内 web 渠道条目数)" }
   }
 }
