@@ -42,6 +42,15 @@ RECALL_BAR = 0.8       # C-3: recall >= 4/5 of known DERIVED_SOURCES
 MIN_SHARED_FULL = 100  # 全量键集上 no-relation 的下限
 CONTAIN_FULL = 0.9     # 小侧被大侧盖住的线
 MAX_ROUNDS_FULL = 12   # 审计只读最新 12 轮快照(裁决④:全留不清,读 12)
+# keyset_snapshot.py 目前只写 version=1;快照口径随件走(S3),缺 version
+# 或版本不认识的轮不是新口径快照,审计不量(#731)。
+SCHEMA_VERSION = 1
+# 跳过原因常数不带前导下划线:#731 起读侧 CLI(__main__.py)按
+# SKIP_BAD_META 判别 rc(rc=2 只对 schema 类跳过,纯坏 meta 维持
+# #569 裁决 rc 0),要跨模块复用。
+SKIP_BAD_META = "meta.json 坏"
+SKIP_NO_SCHEMA = "meta.json 无 schema.version(不是 keysets-full 新口径快照)"
+SKIP_BAD_VERSION = "schema 版本不支持"
 
 _FULL_COLS = ("full_shared", "full_contain_a", "full_contain_b", "full_oc",
               "full_shared_pairs", "full_shared_by_class", "full_fab",
@@ -152,32 +161,54 @@ def _corpus_audit(model_dir: Path) -> dict:
 
 def _snapshot_rounds(keysets_dir) -> tuple[list, list, str | None]:
     """按 run_id 升序收快照轮(最多 MAX_ROUNDS_FULL 轮):只收带有效
-    meta.json 的 run 目录——keyset_snapshot 先写 <run_id>.partial 再整
-    目录改名,半截目录不收;meta.json 坏(OSError/ValueError)的目录
-    跳过。返回 (rounds, skipped, reason):skipped = 坏 meta 的目录名
-    (写进报告 keyset.skipped_runs——有好有坏的混合情况也要记,不算
-    静默:#569 设计稿 §3.1 + 2026-11-29 评审建议改 1);reason 只在
-    一轮都不剩时才有值。目录不在 / 一轮都没有 → ([], …, reason),
-    审计侧降级为「没有快照」。"""
+    meta.json 且 schema.version = SCHEMA_VERSION 的 run 目录——
+    keyset_snapshot 先写 <run_id>.partial 再整目录改名,半截目录不收;
+    meta.json 坏(OSError/ValueError)的目录跳过。返回 (rounds, skipped,
+    reason):skipped = [(目录名, 原因), …],覆盖三类——坏 meta、缺
+    schema.version(#731:meta 可读但没有 schema 的轮以前收进 rounds,
+    到 _iter_groups 才裸抛 ValueError;月报裸单元键集 backend/data/
+    eval/keysets/ 就是这个形状,指错目录不该栈崩)、版本不认识——写进
+    报告 keyset.skipped_runs(名字)+ keyset.skipped_reasons(原因),
+    有好有坏的混合情况也要记,不算静默(#569 设计稿 §3.1 + 2026-11-29
+    评审建议改 1 + #714 评审建议 4);reason 只在一轮都不剩时才有值。
+    目录不在 / 一轮都没有 → ([], …, reason),审计侧降级为「没有快照」。
+    """
     if keysets_dir is None:
         return [], [], "no keysets dir given"
     root = Path(keysets_dir)
     if not root.is_dir():
         return [], [], f"keysets dir missing: {root}"
     rounds = []
-    skipped = []
+    skipped: list[tuple[str, str]] = []   # (目录名, 原因)
     for d in sorted(root.iterdir()):
         if not d.is_dir() or d.name.endswith(".partial"):
             continue
         try:
             meta = load_meta(d)
         except (OSError, ValueError):
-            skipped.append(d.name)
+            skipped.append((d.name, SKIP_BAD_META))
+            continue
+        ver = (meta.get("schema") or {}).get("version")
+        if ver is None:
+            skipped.append((d.name, SKIP_NO_SCHEMA))
+            continue
+        if ver != SCHEMA_VERSION:
+            skipped.append((d.name, f"{SKIP_BAD_VERSION}: {ver}"))
             continue
         rounds.append((d, meta))
     if not rounds:
-        reason = (f"bad meta.json in {', '.join(skipped)}" if skipped
-                  else f"no snapshot run with meta.json in {root}")
+        if skipped:
+            names = ", ".join(n for n, _ in skipped)
+            if all(w == SKIP_BAD_META for _, w in skipped):
+                # 纯坏 meta:老口径字符串不动(既有报告/测试位等价)
+                reason = f"bad meta.json in {names}"
+            else:
+                detail = "; ".join(f"{n}: {w}" for n, w in skipped)
+                reason = (f"没有可用的新口径快照轮(跳过 {len(skipped)} 轮:"
+                          f"{detail});要的是 keysets-full(`单元|类型`),"
+                          "不是月报裸单元键集")
+        else:
+            reason = f"no snapshot run with meta.json in {root}"
         return [], skipped, reason
     return rounds[-MAX_ROUNDS_FULL:], skipped, None
 
@@ -373,7 +404,9 @@ def lineage_audit(model_dir: Path, keysets_dir=None) -> dict:
     Returns the report dict: top-level verdict_basis / n_rounds_full /
     recommended_derived / relations / c3 are the FULL-keyset verdict
     (语义改名不改名:#569 设计稿 §3.6);keyset 块写口径、样本量、阈值、
-    耗时、峰值内存、skipped_runs(坏 meta 被跳过的 run 目录名);corpus
+    耗时、峰值内存、skipped_runs(被跳过的 run 目录名:#569 起 = 坏
+    meta,#731 起还含缺 schema.version / 版本不认识的轮,逐轮原因见
+    skipped_reasons);corpus
     块是旧逻辑原样;每对带 full_* 列 + corpus_* 对照列 + declared +
     四个在场旗标;行集 = 语料源名 ∪ 所有有效轮出现过的源名(语料含
     infra_services 这类非指控组,快照只含指控源)。审计只
@@ -392,7 +425,9 @@ def lineage_audit(model_dir: Path, keysets_dir=None) -> dict:
     names = sorted(corpus_names | full_ever)
     keyset, full_index, relations, recommended = \
         _full_keyset_audit(rounds, names)
-    keyset["skipped_runs"] = skipped
+    keyset["skipped_runs"] = [n for n, _ in skipped]
+    if skipped:
+        keyset["skipped_reasons"] = dict(skipped)
     if not keyset["available"]:
         keyset["reason"] = reason
     n_rounds_full = len(rounds)

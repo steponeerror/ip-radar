@@ -1107,15 +1107,30 @@ def main(argv=None):
         # model/audit-<ts>.json；stdout/退出码位等价（advisory 不拦）
         # #569 第二张：--keysets-dir 缺省拼装在调用方（月轮脚本执行行
         # 不用改，REPORT_DIR 在月轮里就是报告根）；无快照不报错不回退。
-        from .audit import audit_report
+        from .audit import SKIP_BAD_META, audit_report
         keysets_dir = (Path(args.keysets_dir) if args.keysets_dir
                        else REPORT_DIR / "keysets-full")
         res = audit_report(REPORT_DIR / "model", out_dir=REPORT_DIR,
                            keysets_dir=keysets_dir)
+        ks = res["keyset"]
+        # #731:rc=2 只对「全部轮被跳过且至少一轮是 schema 类原因」——
+        # 典型 = 把 --keysets-dir 指到月报裸单元键集 backend/data/eval/
+        # keysets/(meta 可读但没有 schema.version),操作失误要有响;
+        # 纯坏 meta 全跳过维持 #569 裁决 rc 0 + 老提示(没证据不是
+        # 检查不过)。提示串在 audit.py 的 reason 里拼好,这里只透传,
+        # 不重拼(两份同文案 = 抄一份漂移一份)。报告已落盘(证据不灭)。
+        # 目录缺 / 本来就没有快照不在此列(首轮常态,走下方「没有快照」
+        # 提示,rc 恒 0)。
+        if not ks["available"] and any(
+                w != SKIP_BAD_META
+                for w in ks.get("skipped_reasons", {}).values()):
+            print(ks["reason"], file=sys.stderr)
+            if args.json:
+                print(json.dumps(res, ensure_ascii=False, indent=1))
+            sys.exit(2)
         if args.json:
             print(json.dumps(res, ensure_ascii=False, indent=1))
         else:
-            ks = res["keyset"]
             print("lineage audit (advisory):")
             if not ks["available"]:
                 # #569:没证据不是检查不过,报告照写、这里只提示
