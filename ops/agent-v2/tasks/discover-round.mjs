@@ -136,7 +136,7 @@ function buildCtx(input, checkpoint) {
   ctx.usage = { ...checkpoint.usage };
   if (isBench(input)) { // bench 台账随沙箱派生(runner admitRound 同路径;防 env 兜底漏到真实 docs);
     ctx.ledgerFile = path.join(input.benchOpsRoot, "ledger.md");
-    ctx.bench = true; // bench 旗标(G_SHORTLIST 第四证据面开关,票 #319:转录行指针仅 bench 轮可过;真实轮恒缺席=零漂移)
+    ctx.bench = true; // bench 旗标(保留=历史面,无门消费者:#319 建时曾作 G_SHORTLIST 第四证据面开关,#562 步 2 旗标门废除(gates.mjs 恒收转录指针,全仓无读者);删旗标须同改 bench-shortlist.test.mjs 十处 bench:true 实参,择机另票)
   }
   return ctx;
 }
@@ -371,7 +371,11 @@ async function shortlistSubmit(task, runtime, context, s) {
   const host = s.ctx.discoverHost;
   const lines = [
     JSON.stringify({ type: "input", stage: "SHORTLIST", system_sha: sha(s.systemPrompt), user_sha: sha(s.userMsg), meta: null }),
-    ...(host?.seeds ?? []).map((sd) => JSON.stringify({ type: "registry_seed", call_id: sd.call_id, tool: sd.tool, sc: sd.sc })),
+    // text=模型可见文本面(#562 步 2 修批,评审必改 1:宿主 seeds 带正文(discovery-host.mjs finish
+    // 原样入行),转录行不得丢——丢行=quote 逐字门退 canonicalJson 转义形(#322 假红判例路:含
+    // "/\\/换行的回引必红,发现轮整轮 finishFailed)。JSON.stringify 对 undefined 键整键省略,
+    // 无 text 的种子行字节形不变(v1/v2 对拍不受扰)。
+    ...(host?.seeds ?? []).map((sd) => JSON.stringify({ type: "registry_seed", call_id: sd.call_id, tool: sd.tool, sc: sd.sc, text: sd.text })),
     ...messages.map((m) => JSON.stringify({ type: "message", role: m.role, content: m.content, stopReason: m.stopReason ?? null })),
   ];
   fs.appendFileSync(path.join(s.ctx.dir, "d2-shortlist-transcript.jsonl"), lines.join("\n") + "\n");

@@ -48,8 +48,9 @@ export function benchScan(ctx) {
 
 // channels 留痕(G_SCAN 同律:registry/needs/web 三渠在场;#584 判法同真实 SCAN:面读不到→
 // status=missing+路径留痕,不静默 ok/0。registry.n 恒 0=零注册表面不变——missing 只动留痕
-// 形态,候选宇宙仍零注册行(spec Q2①:答案表=已接源池,不得入候选宇宙);web 占位同真实
-// SCAN,Q9 裁决搜索职责在 SHORTLIST)。
+// 形态,候选宇宙仍零注册行(spec Q2①:答案表=已接源池,不得入候选宇宙)。web 留痕=历史冻结
+// 面:#562 步 2 起真实 SCAN status=session(bench/scan.mjs 不跟改=G_SCAN 闭集仍收 placeholder;
+// Q9 裁决搜索职责在 SHORTLIST,两处 SCAN 均确定性零网络)。
 const benchChannels = (regMissing, needsMissing, needsN) => ({
   registry: regMissing
     ? { status: "missing", n: 0, note: regMissing }
@@ -57,5 +58,5 @@ const benchChannels = (regMissing, needsMissing, needsN) => ({
   needs: needsMissing
     ? { status: "missing", n: 0, note: needsMissing }
     : { status: "ok", n: needsN },
-  web: { status: "placeholder", n: 0, note: "bench 同真实 SCAN:web 渠道占位(Q9:搜索职责在 SHORTLIST 模型驱动三工具;SCAN 确定性零网络)" },
+  web: { status: "placeholder", n: 0, note: "bench web 渠道留痕用 placeholder(历史冻结面,非「同真实 SCAN」:真实 SCAN #562 步 2 起=session;G_SCAN web.status 闭集 session/placeholder/missing 三值均收,bench 轮不跟改)" },
 });

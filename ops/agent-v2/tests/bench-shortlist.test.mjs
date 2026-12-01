@@ -146,7 +146,8 @@ test("bench span 门:证据面=模型可见文本面(row.text 原文优先;canon
     text: `[call_id=call_${hex}] {"totalCount":501602,"count":20}` };
   const { tmp, dir } = benchRoundDirTx(seed, [
     // quote 含原始双引号:在 text 面逐字在场;在 canonicalJson 面必然被 \" 转义=旧门假红
-    webCandidate({ quote: "{\"totalCount\":501602,\"count\":20}", evidence_ptr: TRANSCRIPT_PTR(`c-${hex}`) }),
+    // source_channel=web_read(与行 tool 互证,#562 步 2 修批渠道互证律)
+    webCandidate({ source_channel: "web_read", quote: "{\"totalCount\":501602,\"count\":20}", evidence_ptr: TRANSCRIPT_PTR(`c-${hex}`) }),
   ]);
   try {
     const r = GATES.G_SHORTLIST({ dir, bench: true });
@@ -254,7 +255,7 @@ test("shortlist.md 形状(#562 步 2):搜索框定/假设驱动/site: 算符/停
   assert.ok(p.includes("代码常量"), "边界铁律:判据在代码不在 prompt");
 });
 
-test("G_SCAN 渠道闭集(#562 步 2):web_search/web_read/rss_parse 入集,web 渠道候选过门;web 留痕在场即可(placeholder 不再必过)", () => {
+test("G_SCAN 渠道闭集(#562 步 2):web_search/web_read/rss_parse 入集,web 渠道候选过门;web.status 闭集 session/placeholder/missing(#562 步 2 修批,评审必改 3)+web.n 计数复算", () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "v2-gscan-webchan-"));
   const dir = path.join(tmp, "rounds", ROUND);
   fs.mkdirSync(dir, { recursive: true });
@@ -283,7 +284,66 @@ test("G_SCAN 渠道闭集(#562 步 2):web_search/web_read/rss_parse 入集,web �
     const r2 = GATES.G_SCAN({ dir });
     assert.equal(r2.pass, false);
     assert.match(r2.reason, /渠道闭集外/);
+    // web.n 计数复算(#562 步 2 修批,评审必改 3):工件写 n:99 实数 3=计数漂移红(与 registry/needs 同形)
+    const badN = JSON.parse(JSON.stringify(scan));
+    badN.channels.web.n = 99;
+    fs.writeFileSync(path.join(dir, "d1-scan.json"), JSON.stringify(badN, null, 2) + "\n");
+    const r3 = GATES.G_SCAN({ dir });
+    assert.equal(r3.pass, false);
+    assert.match(r3.reason, /渠道计数不符/);
+    assert.match(r3.reason, /web 工件=99\/实数=3/);
+    // web.status 拼写漂移红(闭集 session/placeholder/missing 外;原「在场即可」形状哨的补强)
+    const badStatus = JSON.parse(JSON.stringify(scan));
+    badStatus.channels.web.status = "sessoin";
+    fs.writeFileSync(path.join(dir, "d1-scan.json"), JSON.stringify(badStatus, null, 2) + "\n");
+    const r4 = GATES.G_SCAN({ dir });
+    assert.equal(r4.pass, false);
+    assert.match(r4.reason, /web\.status 闭集/);
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+
+// ── G_SHORTLIST 渠道互证(#562 步 2 修批,评审必改 2):source_channel 不再是自由标签──
+// 闭集外拒;web 三员候选=证据面在转录行,声明渠道须=转录行 tool;web 渠道配扫描三形指针拒。
+const NEEDS_PTR_CAND = { name: "web 渠道扫描指针", url: null, quote: "某情报缺口", evidence_ptr: "NEEDS.md:L14",
+  source_channel: "web_search", exclusivity_estimate: null, notes: "声明 web_search 但指针指 NEEDS.md:L14=渠道与指针形不互证" };
+
+test("G_SHORTLIST 渠道闭集:闭集外 source_channel(github)拒(与 G_SCAN 同一闭集单源)", () => {
+  const { tmp, dir } = benchRoundDir([webCandidate({ name: "闭集外渠道", source_channel: "github", evidence_ptr: "NEEDS.md:L14", quote: "某情报缺口" })]);
+  try {
+    const r = GATES.G_SHORTLIST({ dir });
+    assert.equal(r.pass, false);
+    assert.match(r.reason, /渠道闭集外/);
+    assert.match(r.reason, /github/);
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+
+test("G_SHORTLIST 渠道↔指针形互证:声明 web_search 但指针指 NEEDS.md:L14(扫描透传形)拒", () => {
+  const { tmp, dir } = benchRoundDir([NEEDS_PTR_CAND]);
+  try {
+    const r = GATES.G_SHORTLIST({ dir });
+    assert.equal(r.pass, false);
+    assert.match(r.reason, /渠道与指针形互证/);
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+
+test("G_SHORTLIST 渠道↔转录行互证:声明 web_read 但指针指 web_search 行=红(行里就有 tool,零成本宁拒勿假)", () => {
+  const { tmp, dir } = benchRoundDir([webCandidate({ source_channel: "web_read" })]); // call-1 行 tool=web_search
+  try {
+    const r = GATES.G_SHORTLIST({ dir });
+    assert.equal(r.pass, false);
+    assert.match(r.reason, /渠道与证据行互证/);
+    assert.match(r.reason, /web_read[\s\S]*web_search/);
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+
+// ── 罐装 SERP 单源(#562 步 2 修批,评审必改 6):shortlist.json 与 measure.json 两份手抄,──
+// 漂移=golden 对拍只打 DIFF 不红(观察面),单测在这里钉死。
+test("罐装 SERP 单源:shortlist.json seeds[0].sc.results 与 measure.json web_searches[0].results deep-equal;seeds[0].text 含同一 snippet", () => {
+  const sl = JSON.parse(fs.readFileSync(path.resolve(FIXTURES, "shortlist.json"), "utf8"));
+  const ms = JSON.parse(fs.readFileSync(path.resolve(FIXTURES, "measure.json"), "utf8"));
+  assert.deepEqual(sl.seeds[0].sc.results, ms.web_searches[0].results);
+  assert.ok(typeof sl.seeds[0].text === "string" && sl.seeds[0].text.includes(ms.web_searches[0].results[0].snippet),
+    "seeds[0].text=模型可见全文(设计 §3:seeds 存 call_id+tool+结构化面+模型可见全文;v1 fixture 面/v2 宿主面转录 seed 行对齐源)");
 });
 
 // ── 接线:bench 轮 SHORTLIST 相位用基准提示词(会话 instructions+transcript system_sha 同面)──

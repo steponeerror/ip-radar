@@ -21,7 +21,7 @@
         {
           "url": "https://tor.example.org/exit-list",
           "title": "Example Tor Exit List",
-          "snippet": "Free tor exit node list, daily updated CSV download"
+          "snippet": "The \"free\" tor exit list,\n\\ daily updated CSV download"
         }
       ]
     }

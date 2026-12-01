@@ -116,6 +116,33 @@ test("全链 faux 轮:信封 ok + 六步工件 + issue 出口留痕(faux 零外�
   fs.rmSync(tree.tmp, { recursive: true, force: true });
 });
 
+// #562 步 2 修批(评审必改 1)真写入路径用例:罐装 snippet 含双引号/反斜杠/换行,宿主 seeds
+// 带 text(discovery-host.mjs finish 原样入行)→ v2 转录行(really discover-round.mjs 写入)
+// 落 text → G_SHORTLIST quote 逐字门吃原文面过。变异验收:写入侧去掉 text → 本例红
+// (quote 的 "/\\/换行在 canonicalJson 转义形里必然不逐字);v1 全链同夹具覆盖在
+// selftest-pipeline「发现轮全 faux 六步」与 golden-discover-parity(faux.mjs 写入侧)。
+test("转录行带 text 模型可见文本面:罐装 snippet 含双引号/反斜杠/换行,v2 全链 G_SHORTLIST 照过(真写入路径)", async () => {
+  const tree = tmpTree("v2-disc-quotetext-");
+  const r = await runRound(tree);
+  assert.equal(r.status, "completed", JSON.stringify(r));
+  const dir = path.join(tree.opsRoot, "rounds", ROUND);
+  const rows = fs.readFileSync(path.join(dir, "d2-shortlist-transcript.jsonl"), "utf8")
+    .split("\n").filter(Boolean).map((l) => JSON.parse(l));
+  const seed = rows.find((o) => o.type === "registry_seed");
+  assert.ok(seed, "转录行有 registry_seed 行(罐装 SERP 回合)");
+  assert.equal(typeof seed.text, "string", "registry_seed 行带 text(模型可见全文;缺=门退 canonicalJson 转义形,#322 假红判例路)");
+  assert.ok(seed.text.includes('"'), "text 含原始双引号");
+  assert.ok(seed.text.includes("\\"), "text 含原始反斜杠");
+  assert.ok(seed.text.includes("\n"), "text 含换行");
+  const sh = JSON.parse(fs.readFileSync(path.join(dir, "d2-shortlist.json"), "utf8"));
+  const tor = sh.candidates.find((c) => c.name === "Example Tor Exit List");
+  assert.ok(tor && tor.quote.includes('"') && tor.quote.includes("\\") && tor.quote.includes("\n"),
+    "夹具罐装面:tor 候选 quote 含特殊字符(逐字回引考题)");
+  const gs = JSON.parse(fs.readFileSync(path.join(dir, "gates.json"), "utf8")).records.find((x) => x.name === "G_SHORTLIST");
+  assert.equal(gs.pass, true, `含特殊字符回引过逐字门:${gs.reason}`);
+  fs.rmSync(tree.tmp, { recursive: true, force: true });
+});
+
 test("#408 CLOSE 失败面终态:报告件写败(packages 被占为文件)→ 镜像 failed,stages 止于 RETRO", async () => {
   const tree = tmpTree("v2-disc-closefail-");
   fs.mkdirSync(tree.opsRoot, { recursive: true });

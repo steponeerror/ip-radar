@@ -89,7 +89,9 @@ async function runFauxStep(def, ctx, item, input) {
   await agent.prompt(input.userMsg);
   const lines = [
     JSON.stringify({ type: "input", stage: def.name, system_sha: sha(input.systemPrompt), user_sha: sha(input.userMsg), meta: input.meta ?? null }),
-    ...(fx.seeds ?? (fx.seed ? [fx.seed] : [])).map((sd) => JSON.stringify({ type: "registry_seed", call_id: sd.id, tool: sd.tool, sc: sd.sc })), // 微探针登记行(P4 ≤3/假设,G_DEEP 计数面;fx.seed 单腿向后兼容)
+    // text=模型可见文本面(#562 步 2 修批,评审必改 1:与 discover-round.mjs 转录行同律——
+    // fixture seeds 带正文则落行;JSON.stringify 对 undefined 键整键省略,无 text 字节形不变)
+    ...(fx.seeds ?? (fx.seed ? [fx.seed] : [])).map((sd) => JSON.stringify({ type: "registry_seed", call_id: sd.id, tool: sd.tool, sc: sd.sc, text: sd.text })), // 微探针登记行(P4 ≤3/假设,G_DEEP 计数面;fx.seed 单腿向后兼容)
     ...rec.messages.map((m) => JSON.stringify({ type: "message", ...m })),
   ];
   fs.writeFileSync(path.join(ctx.dir, transcriptName(def, item)), lines.join("\n") + "\n"); // 留痕先于失败面判定
@@ -133,7 +135,9 @@ async function runRealStep(def, ctx, item, input) {
   await agent.prompt(input.userMsg);
   const lines = [
     JSON.stringify({ type: "input", stage: def.name, model: `${model.provider}/${model.id}`, system_sha: sha(input.systemPrompt), user_sha: sha(input.userMsg), meta: input.meta ?? null }), // 真面增 model 字段(门不读 input 行;faux 面行型不变)
-    ...(probes?.seeds ?? []).map((sd) => JSON.stringify({ type: "registry_seed", call_id: sd.call_id, tool: sd.tool, sc: sd.sc })), // 真面微探针登记行(#173:行型与 faux 面同型;≤3 由工具面预算闸先拒,门重算双执法)
+    // text=模型可见文本面(#562 步 2 修批,评审必改 1:发现宿主 seeds 恒带正文
+    // (discovery-host.mjs finish 原样入行),真面转录行同 faux 面行型,不丢正文)
+    ...(probes?.seeds ?? []).map((sd) => JSON.stringify({ type: "registry_seed", call_id: sd.call_id, tool: sd.tool, sc: sd.sc, text: sd.text })), // 真面微探针登记行(#173:行型与 faux 面同型;≤3 由工具面预算闸先拒,门重算双执法)
     ...rec.messages.map((m) => JSON.stringify({ type: "message", ...m })), // 零探针步(TRIAGE/SYNTH/无调用 DEEP)=零 seed 行
   ];
   fs.writeFileSync(path.join(ctx.dir, transcriptName(def, item)), lines.join("\n") + "\n"); // 留痕先于失败面判定(同 faux)
