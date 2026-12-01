@@ -20,7 +20,7 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { loadModels } from "../models.mjs";
 import { mkMicroprobeHost } from "./microprobes.mjs";
-import { ensureDiscoverHost } from "./discovery-host.mjs"; // #217 T3.5:SHORTLIST 真面工具注入(发现宿主=ctx 级单例,与 MEASURE 同守卫链同配额面)
+import { ensureDiscoverHost } from "./discovery-host.mjs"; // #217 T3.5:SHORTLIST 真面工具注入(发现宿主=ctx 级单例,同相位内与直调面同守卫链同配额;v2 每相位各建一份,#734 B)
 import { DISCOVER_SHORTLIST_TRANSCRIPT } from "../artifacts.mjs"; // 工件名单源(回放读面共用)
 import { hidSlug, modelIO } from "./steps.mjs";
 
