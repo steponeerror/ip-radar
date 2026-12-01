@@ -55,6 +55,7 @@ push 是唯一出站出口(约束 5):apprise 多 URL 推送,env IP_RADAR_ALERT_U
 吞掉永不 raise——跑在 scheduler 守护线程里,推送失败不得杀死调度。
 """
 import hashlib
+import json
 import logging
 import math
 import os
@@ -871,3 +872,24 @@ def recover_ops_keys(scope: str, keys: list[str], now: float, render,
                 "DELETE FROM ops_alert_state WHERE scope = ? AND dedup_key"
                 " IN (%s)" % ",".join("?" * len(keys)), [scope, *keys])
     return pushed
+
+
+def lark_event_seen(event_id: str) -> dict | None:
+    """卡片回调幂等读面(design §3.4):同 event_id 重放回存过的响应副本。"""
+    if not event_id:
+        return None
+    with closing(_connect()) as conn:
+        row = conn.execute(
+            "SELECT response_json FROM lark_events WHERE event_id = ?",
+            (event_id,)).fetchone()
+    return json.loads(row[0]) if row else None
+
+
+def lark_event_record(event_id: str, response: dict) -> None:
+    if not event_id:
+        return
+    import time as _time
+    with closing(_connect()) as conn, conn:
+        conn.execute("INSERT OR REPLACE INTO lark_events VALUES (?,?,?)",
+                     (event_id, _time.time(),
+                      json.dumps(response, ensure_ascii=False)))

@@ -247,7 +247,10 @@ def decided_card(result: dict) -> dict:
                    if result.get("related_closed") else ""))
         template = "green"
     else:
-        text = f"继续观察到 {result.get('wake_date', '?')} · 期间不提醒"
+        # wake_at = UTC ISO(decide 返回面);取日期 10 字符 = 本地语义粗粒度
+        # (toast/卡片文案精度足够,不引时区面)
+        wake_day = (result.get("wake_at") or "?")[:10]
+        text = f"继续观察到 {wake_day} · 期间不提醒"
         template = "green"
     return {
         "config": {"wide_screen_mode": True},

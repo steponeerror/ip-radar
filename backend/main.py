@@ -47,9 +47,10 @@ from ipdb import _lark as _ipdb_lark   # Lark 协议 adapter(#741 渠道测试�
 from ipdb import _ops_rounds as _ipdb_ops_rounds
 from ipdb import _ops_read as _ipdb_ops_read
 from ipdb import _ops_config as _ipdb_ops_config
+from ipdb import _alerts as _ipdb_alerts   # lark_events 幂等读/写(#741 回调)
+from ipdb import _ops_review as _ipdb_ops_review
 from ipdb import _ops_store as _ipdb_ops_store
 from ipdb import _ops_items as _ipdb_ops_items
-from ipdb import _ops_review as _ipdb_ops_review
 from slowapi.errors import RateLimitExceeded
 from ipdb import _update as _ipdb_update
 from ipdb import _paths as _ipdb_paths
@@ -1799,3 +1800,69 @@ if _static_dir.exists():
 else:
     logging.info("No frontend build at %s — API only", _static_dir)
 
+
+
+@app.post("/api/ops/lark/callback",
+          responses={"401": {"description": "验签/解密/token 不符"},
+                     "503": {"description": "lark_app 渠道未配置"}})
+async def ops_lark_callback(request: Request):
+    """Lark 卡片回调(#741;design #739 §3.2/§3.4)。**无 _ADMIN_DEPS**
+    (Lark 服务器没有管理员会话),鉴权 = 验签三件套(签名/时间戳窗 5min/
+    verification token);加密策略与解密在 _lark.verify_headers。
+
+    - url_verification → 原样回 challenge(开发者在 Lark 后台填回调地址用);
+    - card.action.trigger → lark_events 按 event_id 幂等(design §3.4:同 id
+      重放回存过的响应副本),动作经 _ops_review.decide(与待处理页同一份
+      状态),3 秒内同响应回 toast + 新卡片(Lark 原位回写);
+    - 非法 decision / 条目缺失 / 执行失败 → 200 + error toast,卡片不回写
+      (§3.5:不在 4xx/5xx 上让 Lark 反复重试;卡片保留两键可重点)。
+    """
+    raw = await request.body()
+    cfg = _ipdb_alert_channels.lark_app_credentials()
+    if cfg is None:
+        raise HTTPException(503, "lark_app 渠道未配置,回调不可用")
+    try:
+        event = _ipdb_lark.verify_headers(request.headers, raw, cfg)
+    except _ipdb_lark.LarkAuthError:
+        raise HTTPException(401, "lark 回调校验失败")   # 不回显 body(含 open_id)
+    if event.get("type") == "url_verification":
+        return {"challenge": event.get("challenge", "")}
+    header = event.get("header") or {}
+    if header.get("event_type") != "card.action.trigger":
+        return {}   # 未订阅的事件类型:200 空回(免 Lark 重试)
+    event_id = header.get("event_id") or ""
+    seen = _ipdb_alerts.lark_event_seen(event_id)
+    if seen is not None:
+        return seen
+
+    def _error_toast(text: str) -> dict:
+        return {"toast": {"type": "error", "content": text}}
+
+    action = (event.get("event") or {}).get("action") or {}
+    value = action.get("value") or {}
+    operator = ((event.get("event") or {}).get("operator") or {}).get("open_id")
+    if not isinstance(value.get("item"), str) \
+            or value.get("decision") not in _ipdb_ops_review.DECIDE_DECISIONS:
+        return _error_toast("按钮数据不合法;去运营页→待处理处理")
+    try:
+        result = await asyncio.to_thread(
+            _ipdb_ops_review.decide, value["item"], value["decision"],
+            origin=f"lark:{operator or 'unknown'}")
+    except _ipdb_ops_review.ReviewValidationError as e:
+        return _error_toast(f"操作被拒:{e}")
+    except FileNotFoundError:
+        return _error_toast("条目不存在(可能已清理);去运营页→待处理处理")
+    except Exception:   # ExecutionError/存储面故障:不吞成 5xx(Lark 重试风暴)
+        logging.getLogger("uvicorn.error").warning(
+            "lark 回调 decide 执行失败 event_id=%s", event_id, exc_info=True)
+        return _error_toast("停用失败:执行面故障;去运营页→待处理处理")
+    if result.get("already_done"):
+        toast = "已处理过(停用/观察),无需重复操作。"
+    elif result["decision"] == "disable":
+        toast = f"已停用 {result.get('source', '?')}"
+    else:
+        toast = f"继续观察 {(result.get('wake_at') or '?')[:10]}"
+    resp = {"toast": {"type": "success", "content": toast},
+            "card": {"type": "raw", "data": _ipdb_lark.decided_card(result)}}
+    _ipdb_alerts.lark_event_record(event_id, resp)
+    return resp
