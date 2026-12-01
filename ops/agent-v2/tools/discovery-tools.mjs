@@ -4,14 +4,16 @@
 // 零复制律:工具实现/守卫链/熔断写侧/种子登记全部经旧管线 discovery-host.mjs 的
 // mkDiscoveryHost 复用——真网络/解析/信封(dup→breaker→cap 同序同义)、breaker.record
 // (五通道写侧,2026-10-28 steer:写侧随迁归 T3)、channelCounts、seeds 一概不 fork。
-// 本文件只做两件事:①轮级宿主按 conversation 缓存(同轮 SHORTLIST 模型面与 MEASURE
-// 宿主补发共用同一守卫链同配额面——旧 ctx.discoverHost 单例律的 v2 等价);②把宿主
+// 本文件只做两件事:①相位级宿主按 conversation 缓存(SHORTLIST 模型面经 ensureRoundHost
+// 建宿主;MEASURE 探测走 steps.mjs 的 ensureDiscoverHost 另建一份——v2 每相位各一个宿主,
+// 帽/计数各从零起,探测不与模型面抢帽(#734 主裁 B;出处 #722 评审问 6;旋钮名
+// OPS_DISCOVER_*_PER_ROUND 现状不改=运维面契约));②把宿主
 // 工具适配成 pi-durable ToolRegistration(defineTool),挂 "ops-discover-tools" 扩展
 // 进 registry(registry.mjs;仅发现轮会话选装,root/健康轮面不选——见 tasks/discover-round.mjs)。
 //
 // replay 声明逐工具裁(t1-notes 风险13;缺省 unsafe 是安全侧,逐个升格):
 //   web_read  = "safe"  纯读 GET(r.jina.ai 无鉴权无计费,实测 2026-10-24 裸调用可用);
-//                        崩溃重放至多补发一次,守卫链在重放路径同样执行(每轮帽+dup 拦截兜);
+//                        崩溃重放至多补发一次,守卫链在重放路径同样执行(每相位帽+dup 拦截兜,#734 B);
 //                        重放读数=新鲜证据,无副作用面。
 //   web_search= "unsafe" 重查询烧 provider 配额(duckduckgo/jina 回退链限速;ADR 0010:
 //                        配额是发现侧第一现实约束),且结果非确定——崩溃交 interrupted
@@ -45,9 +47,10 @@ export const roundHosts = new Map();
 // 次重建,登记表必须跨相位同对象(CLOSE dup_top3 读数才不空;旧 mkCtx 同律)。
 export const roundDupRegistries = new Map();
 
-// 取/建轮级发现宿主:首轮(SHORTLIST 相位)创建并写回 ctx.discoverHost——旧
-// ensureDiscoverHost 见 ctx.discoverHost 在场即原样返回,MEASURE(runStage 驱动旧步)
-// 因此与模型面共用同一实例/守卫链/配额。faux 面=罐装方法(measure.json web_reads 表,
+// 取/建相位级发现宿主:SHORTLIST 相位创建并写回 ctx.discoverHost——v2 的 MEASURE 是另
+// 一次 buildCtx 的新 ctx,走 steps.mjs 的 ensureDiscoverHost 自建宿主,与模型面不共用
+// 实例/配额(帽每相位各一份,#734 主裁 B;「共用同一实例」只是 v1 单 ctx 律的旧意图)。
+// faux 面=罐装方法(measure.json web_reads 表,
 // 零网络律);真面=discoveryMethods 真网络。breaker 写侧:mkDiscoveryHost 适配器 finish
 // 内 breaker.record(ops/breaker.json,breakerFileOf(ctx) 同文件)——零复制随迁。
 export function ensureRoundHost(ctx, conversationId) {
