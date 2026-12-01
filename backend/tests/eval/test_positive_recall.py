@@ -276,7 +276,7 @@ def test_run_positive_recall_writes_artifact(tmp_path):
     assert doc["kind"] == "positive_recall"
     assert doc["hits"] == 30
     assert doc["gate"].startswith("v0 measurement only (#350")
-    assert doc["anchors"]["status"] == "draft-awaiting-owner-review"
+    assert doc["anchors"]["status"] == "final"
 
 
 def test_render_section_and_na_sentinel():
@@ -291,7 +291,8 @@ def test_render_section_and_na_sentinel():
     assert "## 召回(阳性锚)(#350, v0 只测量不持门)" in text
     assert "29/30" in text and "CP95" in text
     assert "只测量不持门" in text                     # 月报面自带声明
-    assert "draft-awaiting-owner-review" in text      # 未过目=试算声明
+    assert "final;定稿" in text                   # 定稿声明(2026-12-01 裁决定稿)
+    assert "owner_ruling" in text                 # 换锚账目指引在渲染面
     assert f"{ips[29]}" in text                       # 漏报锚逐条
     assert "| src_a | 29 " in text                    # 逐源命中表
     assert "读数源 本件" in text                      # 无 artifact 回退「本件」
@@ -428,3 +429,15 @@ def test_cli_positive_recall_zero_measured_prints_na(tmp_path, monkeypatch,
     assert "rate=N/A" in out
     assert "CP95 N/A" in out                       # 必改 1:不 TypeError
     assert "rir过滤 30" in out
+
+
+def test_render_section_draft_status_wording():
+    """status 驱动的 draft 分支(真清单翻 final 后无覆盖,评审建议 4):
+    清单未过目时清单行必须仍说「未过目读数仅试算」,且不得写「定稿」。"""
+    doc = load_positive_anchors()
+    res = positive_recall(_FakeRegistry({}).lookup, doc,
+                          sources=[], asof=_asof_from_sampled("2026-11-29"))
+    res["anchors"]["status"] = "draft-awaiting-owner-review"
+    text = "\n".join(render_positive_recall_section(res))
+    assert "未过目读数仅试算" in text
+    assert "定稿" not in text

@@ -2,9 +2,8 @@
 """阳性锚召回读数(#350, v0 只测量不持门;ADR 0013 统计纪律 + ADR 0002
 真值三闸之 rir 分配日期过滤闸)。
 
-清单 = 同目录 positive_anchors.json(30 主 + 10 备选,主人过目前
-status=draft-awaiting-owner-review;过目后由主会话改 final 并记
-ADR 0017 修订——本票不做)。口径与 truth_v2 读数腿同一:评估面
+清单 = 同目录 positive_anchors.json(30 主 + 10 备选;2026-12-01 主人
+过目并授权代理换锚,status=final,换锚账目在清单顶层 owner_ruling)。口径与 truth_v2 读数腿同一:评估面
 lookup(honyport 恒禁用由 _real_registry 剥离)、指控源集
 layered._accusing_sources(#529 单一口径)、蜜罐派生源剔除双口径
 k_all / k_nonhoneypot(config.HONEYPOT_METHODOLOGY ∪ 源属性
@@ -225,9 +224,12 @@ def render_positive_recall_section(res: dict | None) -> list[str]:
                 "recall-positive-anchors 腿未跑或未产出——附录不虚构, "
                 "只测量不持门, ADR 0013)"]
     a = res["anchors"]
+    # 定稿后不再说「未过目读数仅试算」(status 驱动, 避免事实错报)
+    status_note = ("未过目读数仅试算" if a["status"] != "final"
+                   else "定稿(主人 2026-12-01 裁决授权代理按规则选, 换锚账目见清单 owner_ruling)")
     lines = [
         header, "",
-        f"- 清单 v{a['version']}({a['status']};未过目读数仅试算) "
+        f"- 清单 v{a['version']}({a['status']};{status_note}) "
         f"seed={a['seed']} 采样 {a['sampled_at']} "
         f"N={res['n_total']}(测 {res['n_measured']},"
         f"备选 {a['n_alternates']})(只测量不持门, 月轮 rc 不受影响)",
