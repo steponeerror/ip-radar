@@ -1794,16 +1794,6 @@ async def delete_ops_agent_config_key(kind: str, key_id: str):
         raise ApiError(ErrorCode.internal, str(e))
 
 
-_env_static = _ipdb_paths.static_dir()
-if _env_static:
-    _static_dir = _env_static
-if _static_dir.exists():
-    app.mount("/", SpaStaticFiles(directory=str(_static_dir), html=True), name="frontend")
-    logging.info("Serving frontend from %s", _static_dir)
-else:
-    logging.info("No frontend build at %s — API only", _static_dir)
-
-
 
 @app.post("/api/ops/lark/callback", response_model=LarkCallbackOut,
           response_model_exclude_none=True,
@@ -1872,3 +1862,19 @@ async def ops_lark_callback(request: Request):
             "card": {"type": "raw", "data": _ipdb_lark.decided_card(result)}}
     _ipdb_alerts.lark_event_record(event_id, resp)
     return resp
+
+
+# SPA 静态挂载：必须最后注册——starlette 按声明序匹配，Mount("/") 在前会拦截
+# 之后才注册的 API 路由：StaticFiles 对非 GET/HEAD 回 405 Method Not Allowed，
+# CI backend_toplevel（供 frontend/dist）上 test_lark_callback 九条 405 即此
+# 根因（run 46686997245；本地无 dist 不挂载而假绿，#741 CI 修批）。挪到全部
+# API 路由之后：API 先匹配，静态只兜剩余路径；对既有的 GET/静态行为面不变。
+# frontend/dist 存在才挂（docker 镜像/CI 供 dist；纯 API 环境不挂）。
+_env_static = _ipdb_paths.static_dir()
+if _env_static:
+    _static_dir = _env_static
+if _static_dir.exists():
+    app.mount("/", SpaStaticFiles(directory=str(_static_dir), html=True), name="frontend")
+    logging.info("Serving frontend from %s", _static_dir)
+else:
+    logging.info("No frontend build at %s — API only", _static_dir)
