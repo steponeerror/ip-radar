@@ -48,6 +48,9 @@ from . import _ops_items, _ops_store
 REVIEW_VERDICTS = ("agree", "modify", "ignore", "snooze")
 # 可逆闭集(spec #152 §3):agree/modify 落此集 → 直接执行;集外 → 仅立项
 REVERSIBLE_ACTIONS = ("retry_download", "disable_source", "pause_source")
+# 二键直裁闭集(#741 卡片直裁/待处理页;design #739 §3.3):停用 = 可逆闭集
+# disable_source 直接执行 + 判例 agreed;观察 = snooze 7 天(不落判例)
+DECIDE_DECISIONS = ("disable", "watch")
 # 四键 → 判例 verdict 映射(snooze 不落判例,故无映射)
 _RULING_OF = {"agree": "agreed", "modify": "amended", "ignore": "overruled"}
 
@@ -279,3 +282,84 @@ def review_item(item_id: str, verdict: str, *, args=None, reason=None,
             "precedent": ruling["precedent"], "created": ruling["created"],
             "superseded": ruling["superseded"],
             "queue_appended": ruling["queue_appended"], "wake_at": None}
+
+
+# ── 二键直裁(#741;design #739 §3.3)─────────────────────────────────────
+
+def decide(item_id: str, decision: str, *, days: int = 7,
+           origin: str | None = None, today: date | None = None,
+           execute=None) -> dict:
+    """「停用 / 继续观察」二键直裁编排(POST /api/ops/items/{id}/decide 本体;
+    Lark 卡片回调与待处理页两端同经此函数,保证「卡片点了停用,页面横幅同时
+    消」是同一份状态)。不复用 review_item 的原因见 design §3.3:四键 agree
+    对 human_ruling/refresh_source/watch 只会「仅立项」,对 retry_download
+    只入队——都不是「停用」;review_item 一字不动(旧四键接口保留不显示)。
+
+    - disable:可逆闭集 disable_source 直接执行(_execute_action 同缝)+
+      判例 agreed(amendment 带 origin 溯源)+ set_status done;停源连带关
+      同源其他 active/snoozed 条目(#741 分叉 F,各落判例「随源停用」);
+      通知状态面静默关该源全部键(停用后不推恢复)。
+    - watch:snooze days 天(不落判例,snooze 语义同四键);通知状态面关
+      该条目键(观察期内不提醒;到期回 active 后下轮再坏按新事件再推,
+      design §9 分叉 E)。
+    - 幂等(design §3.4):条目已终态 → already_done=True 原样返回(200),
+      不在 422/500 上让 Lark 反复重试;并发两端后到者看到终态走同一条。
+    execute:可逆闭集执行缝(缺省 = _execute_action;测试显式注入免私有名
+    patch,#615 纪律;review_item 的 T3 seam 同律)。"""
+    if decision not in DECIDE_DECISIONS:
+        raise ReviewValidationError(
+            f"decision 必须在闭集内: {'/'.join(DECIDE_DECISIONS)},实际 {decision!r}")
+    if days is None or not isinstance(days, int) or not 1 <= days <= 90:
+        raise ReviewValidationError(f"days 必须是 1–90 整数,实际 {days!r}")
+    try:
+        _ops_items.validate_item_id(item_id)
+    except ValueError as e:
+        raise ReviewValidationError(str(e)) from None
+    fm = _ops_items.load_item(item_id)   # FileNotFoundError → 404;坏文件 → 500
+    if fm["status"] in ("done", "dismissed"):
+        return {"item": item_id, "decision": decision, "status": fm["status"],
+                "executed": False, "precedent": None, "wake_at": None,
+                "already_done": True, "related_closed": 0, "source": None}
+    source = fm["dedup_key"]["source"]
+    if decision == "disable":
+        try:
+            (execute or _execute_action)("disable_source", {"source": source})
+        except ReviewValidationError:
+            raise
+        except Exception as e:   # 不吞:执行失败 = 500,判例/状态零写(review_item 同律)
+            raise ExecutionError(f"停用执行失败(disable_source {source!r}): {e}") from e
+        # write_ruling 四律「修正案只随 amended」:origin 溯源进 suggestion
+        # 载体(判例逐字留痕),不动 agreed 的修正案约束
+        ruling = _ops_store.write_ruling(
+            None, _suggestion_line(fm)
+            + f";卡片直裁:停用(origin={origin or 'unknown'})",
+            "agreed", today=today, item_id=item_id)
+        _ops_items.set_status(item_id, "done")
+        related = 0
+        for other in _ops_items.list_items():
+            if other["status"] not in ("active", "snoozed") \
+                    or other["id"] == item_id \
+                    or other["dedup_key"]["source"] != source:
+                continue
+            _ops_store.write_ruling(
+                None, _suggestion_line(other)
+                + f";随源停用 {source}(连带关同源条目;#741 分叉 F)",
+                "agreed", today=today, item_id=other["id"])
+            _ops_items.set_status(other["id"], "done")
+            related += 1
+        from . import _alerts   # 惰性(告警库不参与查询链;同 _registry 惰性惯例)
+        _alerts.close_ops_state_for_source(source)
+        return {"item": item_id, "decision": "disable", "status": "done",
+                "executed": True, "precedent": ruling["precedent"],
+                "wake_at": None, "already_done": False,
+                "related_closed": related, "source": source}
+    # watch:snooze days 天(design §3.3;到期回 active = 读取面惰性判定)
+    wake = (datetime.now(timezone.utc) + timedelta(days=days)).isoformat()
+    res = _ops_items.snooze_item(item_id, wake)
+    from . import _alerts
+    _alerts.close_ops_state("*", "|".join((
+        source, fm["dedup_key"]["probe_class"],
+        fm["dedup_key"]["error_signature"])))
+    return {"item": item_id, "decision": "watch", "status": res["to"],
+            "executed": False, "precedent": None, "wake_at": res["wake_at"],
+            "already_done": False, "related_closed": 0, "source": source}

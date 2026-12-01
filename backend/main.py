@@ -42,12 +42,15 @@ from ipdb import _auth as _ipdb_auth
 from ipdb import _apikeys as _ipdb_apikeys  # noqa: F401  (ApiKeyMeta 注册进 Base.metadata,lifespan init_auth_db 建表)
 from ipdb import _ratelimit as _ipdb_ratelimit  # noqa: F401  (Task 7 限流;装饰器引用见各查询端点)
 from ipdb import _tokens as _ipdb_tokens
+from ipdb import _alert_channels as _ipdb_alert_channels   # 通知渠道读写口(#741)
+from ipdb import _lark as _ipdb_lark   # Lark 协议 adapter(#741 渠道测试卡片腿)
 from ipdb import _ops_rounds as _ipdb_ops_rounds
 from ipdb import _ops_read as _ipdb_ops_read
 from ipdb import _ops_config as _ipdb_ops_config
+from ipdb import _alerts as _ipdb_alerts   # lark_events 幂等读/写(#741 回调)
+from ipdb import _ops_review as _ipdb_ops_review
 from ipdb import _ops_store as _ipdb_ops_store
 from ipdb import _ops_items as _ipdb_ops_items
-from ipdb import _ops_review as _ipdb_ops_review
 from slowapi.errors import RateLimitExceeded
 from ipdb import _update as _ipdb_update
 from ipdb import _paths as _ipdb_paths
@@ -59,8 +62,11 @@ from ipdb._api_models import (
     BatchOut, DbStatusOut,
     ErrorEnvelope, EvalDetailOut, EvalJobAcceptedOut, EvalModelOut,
     EvalOverviewOut, LookupResultOut, OpsAgentConfigIn, OpsAgentConfigOut,
+    AlertChannelPutIn, AlertChannelsOut, AlertChannelTestOut,
+    LarkCallbackOut,
+    LarkAppCredentialsIn,
     OpsFileTextOut, OpsPackagesOut,
-    OpsItemReviewIn, OpsItemReviewOut,
+    OpsItemReviewIn, OpsItemReviewOut, OpsItemDecideIn, OpsItemDecideOut,
     OpsPackageOut, OpsPrecedentsOut, OpsRoundIn, OpsRulingIn, OpsRulingOut,
     OpsItemOut, OpsItemsOut,
     SourceInfoOut,
@@ -450,6 +456,7 @@ async def lifespan(app: FastAPI):
     _warn_public_demo_misconfig()
     _cleanup_orphan_tmp(_ipdb_paths.data_dir())
     _ipdb_tokens.load()   # tokens.json → env(UI 优先裁决;须先于任何下载任务)
+    _ipdb_alert_channels.load()   # 渠道列表 → IP_RADAR_ALERT_URLS(UI 优先;#741)
     _startup()
     _ensure_ops_detectors()
     _recover_ops_rounds()
@@ -775,11 +782,16 @@ def _carries_admin_credentials(request) -> bool:
     return bool(request.headers.get("authorization"))
 
 
-# 拒超大请求体只覆盖这两条可见流接口(它们的 body 无声明上限即 OOM 面);
+# 拒超大请求体只覆盖这三条可见/公开接口(它们的 body 无声明上限即 OOM 面);
 # 提成模块常量是为了让 test_middleware_order.py 能 monkeypatch 把隐藏端点
 # 临时加进来,钉「守卫先于大小检查」的顺序(评审返工·必须改 2:行为腿
 # 要有牙——写死在函数体里时那条用例对叠放顺序不敏感)。
-_SIZE_CHECKED_PATHS = ("/api/upload/stream", "/api/query/stream")
+_SIZE_CHECKED_PATHS = ("/api/upload/stream", "/api/query/stream",
+                       # S-1(修批):lark 回调验签前整读 body,匿名可打的 OOM 面
+                       "/api/ops/lark/callback")
+# lark 回调体真实上限(回调卡动作 JSON ≤几 KB;>50MB 已由上面中间层拒,
+# 这里再收 64KB 紧帽,验签前就拒 —— S-1 修批裁决)
+_LARK_CALLBACK_MAX_BODY = 64 * 1024
 
 
 @app.middleware("http")
@@ -1470,6 +1482,71 @@ async def admin_clear_token(env_var: str):
     _ipdb_tokens.clear_token(env_var)
 
 
+# ── 通知渠道列表(#741;照 token 面形态:UI 优先覆盖 env/write-only/尾 4)──
+# 存储与加载语义见 ipdb/_alert_channels.py;完整值永不回显(硬约束)。
+# lark-app 静态段路由必须先于 /{cid}(FastAPI 按声明序匹配)。
+
+@app.get("/api/admin/alert-channels", response_model=AlertChannelsOut,
+         dependencies=[*_ADMIN_DEPS], responses=_ERRS_422_500)
+async def admin_list_alert_channels():
+    return _ipdb_alert_channels.status()
+
+
+@app.put("/api/admin/alert-channels", response_model=AlertChannelsOut,
+         dependencies=[*_ADMIN_DEPS], responses=_ERRS_422_500)
+async def admin_set_alert_channels(payload: AlertChannelPutIn):
+    """channels 整表替换(id 有 = 改该行 value,value 缺 = 保持;省略
+    channels = 整表替换成空 = 清空 UI 列表、回落 env)+ lark_app 五凭据
+    同一 PUT(#743 前端契约,修批 P0-3a)。每次落盘后 load() 重写
+    IP_RADAR_ALERT_URLS(UI 优先裁决,即时生效)。"""
+    try:
+        if payload.lark_app is not None:
+            _ipdb_alert_channels.set_lark_app(payload.lark_app.model_dump())
+        _ipdb_alert_channels.set_all(
+            [it.model_dump() for it in payload.channels])
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    return _ipdb_alert_channels.status()
+
+
+@app.put("/api/admin/alert-channels/lark-app", response_model=AlertChannelsOut,
+         dependencies=[*_ADMIN_DEPS], responses=_ERRS_422_500)
+async def admin_set_lark_app(payload: LarkAppCredentialsIn):
+    """应用机器人五凭据整存(write-only;#739 §12 第 5 点)。"""
+    try:
+        _ipdb_alert_channels.set_lark_app(payload.model_dump())
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    return _ipdb_alert_channels.status()
+
+
+@app.delete("/api/admin/alert-channels/lark-app", status_code=204,
+            dependencies=[*_ADMIN_DEPS], responses=_ERRS_422_500)
+async def admin_clear_lark_app():
+    _ipdb_alert_channels.clear_lark_app()
+
+
+@app.delete("/api/admin/alert-channels/{cid}", status_code=204,
+            dependencies=[*_ADMIN_DEPS], responses=_ERRS_422_500)
+async def admin_delete_alert_channel(cid: str):
+    try:
+        _ipdb_alert_channels.delete_channel(cid)
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+
+
+@app.post("/api/admin/alert-channels/{cid}/test",
+          response_model=AlertChannelTestOut, dependencies=[*_ADMIN_DEPS],
+          responses=_ERRS_422_500)
+async def admin_test_alert_channel(cid: str):
+    """单渠道测试发送(文本走 _alerts.push urls= 单条;kind=lark 且 https 形
+    webhook 时同时发一张测试卡片;返回 {ok, card_sent(True/False/None)}）。"""
+    try:
+        return await asyncio.to_thread(_ipdb_alert_channels.test_channel, cid)
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+
+
 # ── ops 轮次端点（P2，票 #134；产品化批 Task P2）──
 # 串行车道（裁①闸二）：源更新在飞/ops 轮在飞 → 409 eval_busy（一轮一车道，
 # 拒绝不排队——重活互斥，admin 见状可重试）；围栏/zai key/轮次信封/台账语义
@@ -1655,6 +1732,30 @@ async def review_ops_item(item_id: str, payload: OpsItemReviewIn):
         raise ApiError(ErrorCode.internal, str(e))
 
 
+@app.post("/api/ops/items/{item_id}/decide", response_model=OpsItemDecideOut,
+          dependencies=[*_ADMIN_DEPS],
+          responses={**_ERRS_422_500,
+                     "404": {"model": ErrorEnvelope,
+                             "description": "unknown item"}})
+async def decide_ops_item(item_id: str, payload: OpsItemDecideIn):
+    """二键直裁(#741;design #739 §3.3):Lark 卡片与待处理页两端同经
+    _ops_review.decide(同一份状态)。disable = 可逆闭集直接执行 + 判例
+    agreed + 停源连带关同源条目(分叉 F);watch = snooze days 天不落判例;
+    已终态 → already_done 200(design §3.4 语义幂等,Lark 重试不炸 4xx)。"""
+    try:
+        return await asyncio.to_thread(
+            _ipdb_ops_review.decide, item_id, payload.decision,
+            days=payload.days, origin="web")   # 溯源固定 web,不收客户端自报(S-3)
+    except _ipdb_ops_review.ReviewValidationError as e:
+        raise HTTPException(422, str(e))
+    except FileNotFoundError as e:
+        raise ApiError(ErrorCode.not_found, str(e))
+    except _ipdb_ops_review.ExecutionError as e:
+        raise ApiError(ErrorCode.internal, str(e))
+    except ValueError as e:
+        raise ApiError(ErrorCode.internal, str(e))
+
+
 # ── ops agent 配置面（票 #140 立：选模型 + 填 key；票 #143 多供应商扩面：
 # 动态目录 + api_keys + qualified 模型值）── 全部 admin 面（沿 P2/P3
 # _ADMIN_DEPS 惯例）；出参永不回显完整 key（configured+tail4，沿 token 面先例）；
@@ -1688,6 +1789,110 @@ async def update_ops_agent_config(payload: OpsAgentConfigIn):
         raise ApiError(ErrorCode.internal, str(e))
 
 
+@app.delete("/api/ops/agent-config/keys/{kind}/{key_id}", status_code=204,
+            dependencies=[*_ADMIN_DEPS], responses=_ERRS_422_500)
+async def delete_ops_agent_config_key(kind: str, key_id: str):
+    """删单家 key(主会话追加裁,#741 批):从 agent-config.json 删该键,
+    之后回落 env / 显示未配置;kind/id 闭集外或不在盘上 422;校验与原子写
+    同 PUT(语义见 _ops_config.delete_key)。"""
+    try:
+        await asyncio.to_thread(_ipdb_ops_config.delete_key, kind, key_id)
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    except RuntimeError as e:
+        raise ApiError(ErrorCode.internal, str(e))
+
+
+
+@app.post("/api/ops/lark/callback", response_model=LarkCallbackOut,
+          response_model_exclude_none=True,
+          responses={"401": {"model": ErrorEnvelope,
+                             "description": "验签/解密/token 不符"},
+                     "404": {"model": ErrorEnvelope,
+                             "description": "lark_app 未配置(不泄露配置态,运维看日志)"},
+                     "503": {"model": ErrorEnvelope,
+                             "description": "lark_app 缺 encrypt_key(明文降级钉死,防御面)"}})
+async def ops_lark_callback(request: Request):
+    """Lark 卡片回调(#741;design #739 §3.2/§3.4)。**无 _ADMIN_DEPS**
+    (Lark 服务器没有管理员会话),鉴权 = 验签三件套(签名/时间戳窗 5min/
+    verification token);加密策略与解密在 _lark.verify_headers。
+
+    - url_verification → 原样回 challenge(开发者在 Lark 后台填回调地址用);
+    - card.action.trigger → lark_events 按 event_id 幂等(design §3.4:同 id
+      重放回存过的响应副本),动作经 _ops_review.decide(与待处理页同一份
+      状态),3 秒内同响应回 toast + 新卡片(Lark 原位回写);
+    - 非法 decision / 条目缺失 / 执行失败 → 200 + error toast,卡片不回写
+      (§3.5:不在 4xx/5xx 上让 Lark 反复重试;卡片保留两键可重点)。
+    """
+    # S-1(修批):验签前先拒超大 body —— 回调体实际 ≤几 KB,64KB 紧帽
+    # (>50MB 已被 _SIZE_CHECKED_PATHS 中间层拒,这里收紧到回调语义的真实上限)
+    cl = request.headers.get("content-length")
+    if cl and cl.isdigit() and int(cl) > _LARK_CALLBACK_MAX_BODY:
+        raise HTTPException(413, "lark callback body too large")
+    raw = await request.body()
+    cfg = _ipdb_alert_channels.lark_app_credentials()
+    if cfg is None:
+        # D4/S-9:404 通用信封,不向匿名调用方泄露「通知配了没」;运维看日志
+        logging.getLogger("uvicorn.error").warning(
+            "lark_app 未配置,回调被调用(通用 404 信封返回)")
+        raise ApiError(ErrorCode.not_found, "Not Found")
+    if not cfg.get("encrypt_key"):
+        # S-8:明文降级钉死 —— 生产五值任缺本就 lark_app_credentials()=None,
+        # 这里只是防御(手工改盘出半套凭据时不走无验签明文路)
+        raise HTTPException(503, "lark 回调不可用")
+    try:
+        event = _ipdb_lark.verify_headers(request.headers, raw, cfg)
+    except _ipdb_lark.LarkAuthError:
+        raise HTTPException(401, "lark 回调校验失败")   # 不回显 body(含 open_id)
+    if event.get("type") == "url_verification":
+        return {"challenge": event.get("challenge", "")}
+    header = event.get("header") or {}
+    if header.get("event_type") != "card.action.trigger":
+        return {}   # 未订阅的事件类型:200 空回(免 Lark 重试)
+    event_id = header.get("event_id") or ""
+    seen = _ipdb_alerts.lark_event_seen(event_id)
+    if seen is not None:
+        return seen
+
+    def _error_toast(text: str) -> dict:
+        return {"toast": {"type": "error", "content": text}}
+
+    action = (event.get("event") or {}).get("action") or {}
+    value = action.get("value") or {}
+    operator = ((event.get("event") or {}).get("operator") or {}).get("open_id")
+    if not isinstance(value.get("item"), str) \
+            or value.get("decision") not in _ipdb_ops_review.DECIDE_DECISIONS:
+        return _error_toast("按钮数据不合法;去运营页→待处理处理")
+    try:
+        result = await asyncio.to_thread(
+            _ipdb_ops_review.decide, value["item"], value["decision"],
+            origin=f"lark:{operator or 'unknown'}")
+    except _ipdb_ops_review.ReviewValidationError as e:
+        return _error_toast(f"操作被拒:{e}")
+    except FileNotFoundError:
+        return _error_toast("条目不存在(可能已清理);去运营页→待处理处理")
+    except Exception:   # ExecutionError/存储面故障:不吞成 5xx(Lark 重试风暴)
+        logging.getLogger("uvicorn.error").warning(
+            "lark 回调 decide 执行失败 event_id=%s", event_id, exc_info=True)
+        return _error_toast("停用失败:执行面故障;去运营页→待处理处理")
+    if result.get("already_done"):
+        toast = "已处理过(停用/观察),无需重复操作。"
+    elif result["decision"] == "disable":
+        toast = f"已停用 {result.get('source', '?')}"
+    else:
+        toast = f"继续观察 {(result.get('wake_at') or '?')[:10]}"
+    resp = {"toast": {"type": "success", "content": toast},
+            "card": {"type": "raw", "data": _ipdb_lark.decided_card(result)}}
+    _ipdb_alerts.lark_event_record(event_id, resp)
+    return resp
+
+
+# SPA 静态挂载：必须最后注册——starlette 按声明序匹配，Mount("/") 在前会拦截
+# 之后才注册的 API 路由：StaticFiles 对非 GET/HEAD 回 405 Method Not Allowed，
+# CI backend_toplevel（供 frontend/dist）上 test_lark_callback 九条 405 即此
+# 根因（run 46686997245；本地无 dist 不挂载而假绿，#741 CI 修批）。挪到全部
+# API 路由之后：API 先匹配，静态只兜剩余路径；对既有的 GET/静态行为面不变。
+# frontend/dist 存在才挂（docker 镜像/CI 供 dist；纯 API 环境不挂）。
 _env_static = _ipdb_paths.static_dir()
 if _env_static:
     _static_dir = _env_static
@@ -1696,4 +1901,3 @@ if _static_dir.exists():
     logging.info("Serving frontend from %s", _static_dir)
 else:
     logging.info("No frontend build at %s — API only", _static_dir)
-

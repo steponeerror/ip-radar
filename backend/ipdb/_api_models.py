@@ -285,6 +285,61 @@ class TokenSetIn(BaseModel):
     value: str = Field(min_length=1)
 
 
+# ── 通知渠道列表（#741；照 token 面形态：UI 优先/write-only/尾 4 回显）──
+# 行字段名 = "from"（#743 前端 api.ts 契约，修批裁决 D1：两端形状以前端为准；
+# python 保留字故属性名 configured_from + alias="from"，序列化/校验都走 "from"）。
+class AlertChannelIn(BaseModel):
+    """PUT /api/admin/alert-channels 行：id 缺 = 新增（id 服务端生成，value
+    必填）；id 有 = 改该行 value，**value 缺省 = 保持现值**（前端只回尾 4
+    不可能重填原值，#743 评审必改①硬约束 —— 故 Optional，给字串时仍 ≥1）；
+    scheme 白名单/长度 ≤512 在 _alert_channels 校验（write-only 同律：
+    长度错误信封不带值）。"""
+    id: Optional[str] = None
+    value: Optional[str] = Field(default=None, min_length=1)
+
+
+class LarkAppCredentialsIn(BaseModel):
+    """lark_app 五凭据入参：五值全必填（write-only，长度校验在
+    _alert_channels.set_lark_app，信封不带值）。走 PUT /alert-channels 同
+    body 的 lark_app 键（#743 前端同 PUT 携带）；/lark-app 独立路由保留。"""
+    app_id: str = Field(min_length=1)
+    app_secret: str = Field(min_length=1)
+    verification_token: str = Field(min_length=1)
+    encrypt_key: str = Field(min_length=1)
+    chat_id: str = Field(min_length=1)
+
+
+class AlertChannelPutIn(BaseModel):
+    """PUT /api/admin/alert-channels 入参：channels 整表替换（design §4 裁：
+    与设置页「保存全部」同习惯，少一个路由）+ lark_app 五凭据同一 PUT。
+    **省略 channels = 整表替换成空 = 清空 UI 列表、回落 env 兜底**（与前端
+    「uiRows 空就省略键」写法同语义，#743 契约）。"""
+    channels: list[AlertChannelIn] = []
+    lark_app: Optional[LarkAppCredentialsIn] = None
+
+
+class AlertChannelOut(_Out):
+    """渠道行出参：完整值永不回显，只 kind/scheme/tail4 + 来源面。
+    configured_from 序列化名 = "from"（#743 前端契约，D1 裁决）。"""
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+    id: str
+    kind: str
+    scheme: str
+    tail4: Optional[str] = None
+    configured_from: str = Field(alias="from")   # "ui" | "env"
+    # lark_app 合成行专有：五凭据逐字段 {configured, tail4}（write-only）
+    fields: Optional[dict[str, dict]] = None
+
+
+class AlertChannelsOut(_Out):
+    """GET/PUT /api/admin/alert-channels 出参。channels 含三类行：UI 行、
+    lark_app 合成行（kind=lark_app，fields 逐字段）、env 兜底行（from=env
+    只读不可删）；effective_env/lark_app 顶层键保留（回调/测试消费）。"""
+    channels: list[AlertChannelOut]
+    effective_env: Optional[str] = None
+    lark_app: dict[str, dict]
+
+
 class OpsRoundIn(BaseModel):
     """POST /api/ops/rounds 入参（P2，票 #134）。type 闭集 {health, discover}
     在 handler 校验（422；闭集真源 = agent.mjs KWS，桥不复制
@@ -388,6 +443,31 @@ class OpsItemReviewOut(_Out):
     wake_at: Optional[str] = None
 
 
+class OpsItemDecideIn(BaseModel):
+    """POST /api/ops/items/{id}/decide 入参(#741 二键直裁)。decision 闭集
+    {disable, watch} 在 handler 校验(422;真源 = _ops_review.DECIDE_DECISIONS);
+    origin = 溯源面("lark:<open_id>"|"web"),逐字进判例修正案。"""
+    decision: str
+    days: int = 7                   # watch 睡眠天数(闭集 1–90)
+    # origin 已删(S-3,修批裁决):HTTP 侧溯源固定 "web",不收客户端自报;
+    # 卡片回调侧仍由路由写 lark:<open_id>。
+
+
+class OpsItemDecideOut(_Out):
+    """二键直裁结果(design §10 接口形状)。already_done = 条目已终态的
+    语义幂等回执(200,不在 4xx/5xx 上让 Lark 反复重试);related_closed =
+    停源连带关同源条目数(分叉 F)。"""
+    item: str
+    decision: str
+    status: str
+    executed: bool
+    already_done: bool
+    precedent: Optional[str] = None
+    wake_at: Optional[str] = None
+    related_closed: int = 0
+    source: Optional[str] = None
+
+
 # ── ops agent 配置面（票 #140 立；票 #143 多供应商扩面；永不回显约束同
 # token 面 sources-redesign T1）──
 class OpsAgentKeyStatusOut(_Out):
@@ -481,6 +561,22 @@ class ErrorBody(_Out):
     message: str
     detail: Any = None
     retry_after: Optional[int] = None
+
+
+class LarkCallbackOut(_Out):
+    """Lark 回调响应(#741):url_verification 回 challenge;卡片动作回
+    toast + card(Lark 原位回写两键换一行结果文案)。"""
+    challenge: Optional[str] = None
+    toast: Optional[dict] = None
+    card: Optional[dict] = None
+
+
+class AlertChannelTestOut(_Out):
+    """单渠道测试发送回执(#741):card_sent True/False/None——None = 非卡片
+    腿(纯文本 webhook),False = 卡片腿在场但发送失败(文本腿已发)。"""
+    ok: bool
+    card_sent: Optional[bool] = None
+    detail: str = ""
 
 
 class ErrorEnvelope(_Out):

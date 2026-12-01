@@ -65,8 +65,8 @@ HEALTH_CMD_BODY = ("node --max-old-space-size=256 ops/agent-v2/lock-proxy.mjs "
 DISCOVER_CMD_BODY = ("node --max-old-space-size=256 ops/agent-v2/lock-proxy.mjs "
                      "ops/agent-v2/run-discover.mjs")
 PIPELINE_FIXTURES = "ops/pipeline-core/fixtures/pipeline"
-# 报告件命名契约(ops/pipeline-core/pipeline/round-report.mjs reportNameOf):
-# <date>-<HHMM>-health → <date>-health-<HHMM>.md
+# 报告件命名契约(ops/pipeline-core/pipeline/round-report.mjs reportNameOf;#741 起
+# 包名统一轮号):<date>-<HHMM>-health → <date>-<HHMM>-health.md(轮 id 原样即件名)
 _ROUND_ID_RE = re.compile(r"(\d{4}-\d{2}-\d{2})-(\d{4})-health")
 
 # shim(#558 修约):桥追加参数 = 轮号一位($1;<UTC 分钟戳>-<轮型>),按轮号后缀分发
@@ -244,7 +244,7 @@ def test_health_round_close_publishes_report_to_ui_read_face(bridge_sandbox, rou
     m = _ROUND_ID_RE.fullmatch(round_id)
     if m is None:
         pytest.fail(f"round_id 形状非 <date>-<HHMM>-health: {round_id!r}")
-    expected = f"{m[1]}-health-{m[2]}.md"   # reportNameOf 命名契约(独立真源抄录)
+    expected = f"{m[1]}-{m[2]}-health.md"   # reportNameOf 命名契约(独立真源抄录;#741 起轮号原样)
     published = [p["name"] for p in reader.list_packages()]
     if expected not in published:
         pytest.fail(_diagnose(f"轮已 CLOSE 成功,但 UI 读面缺本轮报告件(期望 {expected})",
@@ -270,20 +270,21 @@ def test_discover_round_close_publishes_report_to_ui_read_face(bridge_sandbox, r
     if result.get("ok") is not True:
         pytest.fail(_diagnose("轮未成功(门的前提不成立;非产出契约本身的红)",
                               result, logs, reader, rounds))
-    # 报告件命名契约(#558):v2 信封 pkg 位恒 null(discover-round.mjs 不设 ctx.pkg),
-    # 件名由本轮 round_id 经 round-report.mjs reportNameOf 换算——
-    # <date>-<HHMM>-discover → <date>-discover-<HHMM>.md(独立真源抄录,不导入被测模块)。
+    # 报告件命名契约(#558;#741 起包名统一轮号):v2 信封 pkg 位恒 null
+    # (discover-round.mjs 不设 ctx.pkg),件名由本轮 round_id 经
+    # round-report.mjs reportNameOf 换算——<date>-<HHMM>-discover →
+    # <date>-<HHMM>-discover.md(独立真源抄录,不导入被测模块)。
     round_id = (result.get("pipeline") or {}).get("round_id") or ""
     m = re.fullmatch(r"(\d{4}-\d{2}-\d{2})-(\d{4})-discover", round_id)
     if m is None:
         pytest.fail(f"round_id 形状非 <date>-<HHMM>-discover: {round_id!r}")
-    pkg_name = f"{m[1]}-discover-{m[2]}.md"
+    pkg_name = f"{m[1]}-{m[2]}-discover.md"
     published = [p["name"] for p in reader.list_packages()]
     if pkg_name not in published:
         pytest.fail(_diagnose(f"轮已成功,但 UI 读面缺本轮报告件(期望 {pkg_name})",
                               result, logs, reader, rounds))
     body = reader.read_package(pkg_name)
-    # 同源标记:报告标题行含本轮 round_id(renderRoundReport 首行「# 运营轮报告 <id>」;
-    # 起点已断言零报告件,无陈旧件干扰)。
-    assert f"# 运营轮报告 {round_id}" in body, (
+    # 同源标记:正文含本轮 round_id(#741 标题改「健康轮 MM-DD HH:MM — 结论」,
+    # round_id 移概览「轮次」行;起点已断言零报告件,无陈旧件干扰)。
+    assert round_id in body, (
         f"UI 读面读到的 {pkg_name} 不含本轮 round_id {round_id!r}(件与本轮不同源;标题格式改版须同步本断言)")
