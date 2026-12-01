@@ -32,7 +32,24 @@ export function splitUsage(usage: string): { usage: string; cost: string | null 
   return m ? { usage: m[1].trim(), cost: m[2] } : { usage, cost: null };
 }
 
-// 包名是否挂在该台账行上(日期+轮型前缀匹配;ledger_append 与包时间戳同刻落盘)
+// 包名是否挂在该台账行上(日期+轮型前缀匹配;ledger_append 与包时间戳同刻落盘)。
+// 票 #742 起双写兼容:新名(#741 起 round-report.mjs 唯一写口)=
+// YYYY-MM-DD-HHMM-<round>[-rN].md(回放带 -rN 后缀),日期列相等才挂行
+// (同日多轮不并错行);旧名(agent.mjs 写口)= YYYY-MM-DD-<round>-HHMM.md,
+// 前缀匹配保留(旧包读取零改动,#739 设计稿 §5)。
 export function pkgMatchesRow(pkgName: string, date: string, round: string): boolean {
-  return pkgName.startsWith(`${date}-${round}-`);
+  if (pkgName.startsWith(`${date}-${round}-`)) return true; // 旧名
+  return new RegExp(`^${date}-\\d{4}-${round}(?:-r\\d+)?\\.md$`).test(pkgName); // 新名
+}
+
+// 轮次包名里的 HHMM(过去轮次孤儿行「轮次」列用,评审⑥:不再用裸
+// split("-")[3] 取段)——与 pkgMatchesRow 同一套双写兼容:新名
+// YYYY-MM-DD-HHMM-<round>[-rN].md 的 HHMM 紧跟日期段(纯数字 4 位),旧名
+// YYYY-MM-DD-<round>-HHMM.md 的 HHMM 在轮名之后;都不是轮次包名如实显「—」。
+export function roundTimeOf(pkgName: string): string {
+  const m = pkgName.replace(/\.md$/, "").match(/^(\d{4}-\d{2}-\d{2})-(.+)$/);
+  if (!m) return "—";
+  const rest = m[2].split("-");
+  if (/^\d{4}$/.test(rest[0])) return rest[0]; // 新名:HHMM 在日期后
+  return rest[1] ?? "—"; // 旧名:HHMM 在轮名后
 }

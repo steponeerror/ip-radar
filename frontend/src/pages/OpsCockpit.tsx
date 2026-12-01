@@ -7,7 +7,7 @@ import {
   type OpsPackageInfo, type OpsRoundType, type TaskState,
 } from "../api";
 import { opsErrorText, roundErrorText, humanizeRoundMessage } from "./opsErrorText";
-import { ledgerRows, splitUsage, pkgMatchesRow, type LedgerRow } from "./opsLedger";
+import { ledgerRows, splitUsage, pkgMatchesRow, roundTimeOf, type LedgerRow } from "./opsLedger";
 import { LEDGER_CELL, LEDGER_COL_KEYS, PAST_EXTRA_COL_KEYS, relTime, noteText, thClass, tdNumClass, tdTimeClass, usageText } from "./opsTable";
 import { SectionHead } from "./OpsSectionHead";
 import { useArrivalNow } from "./useArrivalNow";
@@ -309,7 +309,13 @@ export function OpsCockpit({ onGoRulings, onUnauthorized }: {
 // 时间相对 + title 完整戳、备注人话化(title 留原文)、「—」附宁少算 title。
 // 视觉门 2026-10-21:低2 用量人话化(title 挂台账原始串,证据不灭失);
 // 低3 表头/时间零折行(thClass whitespace-nowrap + tdTimeClass)。
+// 票 #742:①表末「再显示 20 行」(showN 初始 PAST_N,每次 +20;整表渲染
+// 43+ 行的「堆积」感来自孤儿包与旧行一次全量,fact-pack ①);②孤儿包折成
+// 一行「N 个未记账的轮次包,点开看」(证据不灭失:折叠是呈现层,展开逐行
+// 全出);③节头计数口径 = 可见行数——孤儿折叠时如实写「10 + 33 包」
+// (SectionHead 计数容字符串;展开后孤儿计入行数,G-05 计数属列表面)。
 const PAST_N = 10;
+const PAST_STEP = 20;
 
 export function OpsPastRounds({ onGoRulings, onUnauthorized }: {
   onGoRulings: () => void;
@@ -321,6 +327,9 @@ export function OpsPastRounds({ onGoRulings, onUnauthorized }: {
   const [text, setText] = useState<string | null>(null);
   const [packages, setPackages] = useState<OpsPackageInfo[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // 票 #742:可见行数与孤儿折叠态
+  const [showN, setShowN] = useState(PAST_N);
+  const [orphansOpen, setOrphansOpen] = useState(false);
   // 相对时间基准 = 数据抵达时刻(useArrivalNow,Date.now 不入 render);行
   // 渲染晚于两回调置位,不闪初值
   const [now, markArrived] = useArrivalNow();
@@ -337,21 +346,36 @@ export function OpsPastRounds({ onGoRulings, onUnauthorized }: {
   }, []);
 
   const rows = text != null ? ledgerRows(text) : [];
-  const dataRows = rows.length > 0 ? rows.slice(-PAST_N).reverse() : []; // 末 N 行,新在前
+  const dataRows = rows.length > 0 ? rows.slice(-showN).reverse() : []; // 末 N 行,新在前(#742:N 可增)
   const pkgs = packages ?? [];
 
   // 行↔包关联先算后渲染(纯函数):匹配包记录在集合,未匹配包(失败先于
-  // 记账等)不灭失——入孤行置顶,缺列显 —
+  // 记账等)不灭失——入孤行置顶,缺列显 —。
+  // 票 #742 读数修正(生产实测 2026-12-01:42 包 33「孤儿」):关联必须对
+  // 全量台账行算,不能只对可见窗口(末 N 行)——旧写法把窗口外行的包全判成
+  // 孤儿,生产 33 个「孤儿」100% 在台账有行(0 真失败)。孤儿 = 台账全量
+  // 都挂不上的包(失败先于记账等),这才是「未记账」的本义。
   const matchedPkgs = new Set<string>();
+  for (const cells of rows) {
+    for (const p of pkgs) {
+      if (pkgMatchesRow(p.name, cells[LEDGER_CELL.time] ?? "", cells[LEDGER_CELL.round] ?? "")) {
+        matchedPkgs.add(p.name);
+      }
+    }
+  }
   const rowsWithPkgs = dataRows.map((cells) => {
     const hit = pkgs.filter((p) => pkgMatchesRow(p.name, cells[LEDGER_CELL.time] ?? "", cells[LEDGER_CELL.round] ?? ""));
-    hit.forEach((p) => matchedPkgs.add(p.name));
     return { cells, pkgs: hit };
   });
   const orphans = pkgs.filter((p) => !matchedPkgs.has(p.name));
-  // 节头计数(票 #147):渲染行 = 台账行 + 孤儿包;空表显 (0)(视觉门
-  // 2026-10-21 微5);台账未到 text=null → 计数 null 不显(无证据不显 0)
-  const pastCount = text != null ? dataRows.length + orphans.length : null;
+  // 节头计数(票 #147/#742):口径 = 可见行数——孤儿展开时孤儿计入行数,
+  // 折叠时如实写「10 + 33 包」(不谎报不隐藏,G-05/D-04);空表显 (0)
+  // (视觉门 2026-10-21 微5);台账未到 text=null → 计数 null 不显
+  const pastCount = text != null
+    ? orphansOpen || orphans.length === 0
+      ? dataRows.length + (orphansOpen ? orphans.length : 0)
+      : t("ops.past.foldedCount", { shown: dataRows.length, orphans: orphans.length })
+    : null;
 
   // 最新行结果码:终态任务的完成行包名与行(日期+轮型)对上 → ok(唯一可证关联);
   // 失败/旧行无证据恒 —(台账行不载成败;无证据≠清白,不伪造)
@@ -394,12 +418,26 @@ export function OpsPastRounds({ onGoRulings, onUnauthorized }: {
               </tr>
             </thead>
             <tbody className="divide-y divide-zinc-800/60 font-mono text-zinc-400">
-              {orphans.map((p) => {
+              {/* 票 #742:孤儿包折叠行(置顶;展开后逐行全出,证据不灭失) */}
+              {orphans.length > 0 && !orphansOpen && (
+                <tr>
+                  <td colSpan={cols.length} className="px-3 py-2">
+                    <button
+                      type="button"
+                      onClick={() => setOrphansOpen(true)}
+                      className="text-emerald-400 transition-colors hover:text-emerald-300"
+                    >
+                      {t("ops.past.orphans", { n: orphans.length })}
+                    </button>
+                  </td>
+                </tr>
+              )}
+              {orphansOpen && orphans.map((p) => {
                 const rt = relTime(p.modified, now);
                 return (
                   <tr key={p.name}>
                     <td className={tdTimeClass} title={rt.title}>{t(rt.key, rt.vars)}</td>
-                    <td className="px-3 py-1.5">{p.name.split("-")[3] ?? "—"}</td>
+                    <td className="px-3 py-1.5">{roundTimeOf(p.name)}</td>
                     <td className="px-3 py-1.5">—</td>
                     <td className={tdNumClass}>—</td>
                     <td className={tdNumClass}>—</td>
@@ -447,6 +485,18 @@ export function OpsPastRounds({ onGoRulings, onUnauthorized }: {
               })}
             </tbody>
           </table>
+        </div>
+      )}
+      {/* 票 #742:台账行多于可见数 → 表末「再显示 20 行」 */}
+      {rows.length > showN && (
+        <div className="mt-2">
+          <button
+            type="button"
+            onClick={() => setShowN((n) => n + PAST_STEP)}
+            className="rounded-md border border-zinc-700 px-4 py-1.5 text-xs text-zinc-300 transition-colors hover:border-emerald-500/50 hover:text-emerald-400"
+          >
+            {t("ops.past.more")}
+          </button>
         </div>
       )}
     </section>
