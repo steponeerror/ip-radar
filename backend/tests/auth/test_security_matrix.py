@@ -177,6 +177,17 @@ _ADMIN_PROBES = [
     ("DELETE", "/api/admin/keys/deadbeef", None),
     ("GET", "/api/update/status", None),
     ("POST", "/api/auth/jwt/logout", None),
+    # S-4(修批):#741 新 admin 路由的行为面也钉(冻结表测试只查依赖存在)
+    ("GET", "/api/admin/alert-channels", None),
+    ("PUT", "/api/admin/alert-channels", {"channels": []}),
+    ("DELETE", "/api/admin/alert-channels/deadbeef", None),
+    ("PUT", "/api/admin/alert-channels/lark-app",
+     {"app_id": "a", "app_secret": "b", "verification_token": "c",
+      "encrypt_key": "d", "chat_id": "e"}),
+    ("DELETE", "/api/admin/alert-channels/lark-app", None),
+    ("POST", "/api/ops/items/2026-01-01-item-0000000000/decide",
+     {"decision": "watch"}),
+    ("DELETE", "/api/ops/agent-config/keys/api_keys/deadbeef", None),
 ]
 
 

@@ -182,14 +182,23 @@ def test_disable_closes_alert_state_for_source(review, ops_env):
 # ── 路由面(POST /api/ops/items/{id}/decide)───────────────────────────
 
 def test_route_decide_disable(admin, review, ops_env, monkeypatch):
+    """S-3 修批:HTTP 侧溯源固定 origin=web(不收客户端自报,判例钉住)。
+    卡片回调侧仍 lark:<open_id>(test_lark_callback 端到端断言)。"""
     r1 = _mk()
     _registry_knows(monkeypatch)
     r = admin.post(f"/api/ops/items/{r1['item']}/decide",
-                   json={"decision": "disable", "origin": "web"})
+                   json={"decision": "disable", "origin": "lark:ou_fake"})
     assert r.status_code == 200
     body = r.json()
     assert body["decision"] == "disable" and body["executed"] is True
     assert body["already_done"] is False and body["status"] == "done"
+    # 客户端自报的 origin 被忽略,判例修正案恒 origin=web
+    from ipdb import _ops_store
+    precedents = list((_ops_store.ops_root() / "precedents").glob("*.md"))
+    assert any("origin=web" in p.read_text(encoding="utf-8")
+               for p in precedents)
+    assert not any("ou_fake" in p.read_text(encoding="utf-8")
+                   for p in precedents)
 
 
 def test_route_decide_already_done_200_and_errors(admin, review, ops_env, monkeypatch):
