@@ -36,6 +36,11 @@ class BruteforceSource(Source):
     # 同口径)≥ 0.9 → 证据内联,不字典化。读数出处(文档仓,不入主仓;数字记在工单 #667) docs/reports/2026-11-29-
     # lookup-parallel/667/work-log.md。
     intern_payloads = False
+    # #704 PR3b':批量写法。内联源无描述符键,翻了安全:v4 51.5% 有序
+    # (乱序,fact-pack-pr3bprime.md §2.1),不开 records_sorted(乱序
+    # 无追加红利);本票读数:产物 159,744=159,744(±0)、逐键 SAME
+    # (704-pr3bprime/work-log-impl.md 对拍表)。
+    rebuild_write_mode = "batched"
 
     def harvest(self):
         with open(self._path, "r", encoding="utf-8") as f:

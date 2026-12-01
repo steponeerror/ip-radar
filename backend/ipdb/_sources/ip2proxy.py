@@ -46,6 +46,21 @@ class IP2ProxySource(Source):
     single_evidence = True   # one evidence per CIDR → stream load() (OOM guard)
     authoritative_for = ("is_proxy",)
     infra_noise_filter = False         # 良性源用不上;显式声明是 #531 契约(基类默认已翻 True)
+    # #704 PR3b':批量写法——字典化源白名单唯一成员(_base.py
+    # _BATCHED_DICTIONARY_ALLOWLIST,含不翻字典化源的三条理由)。例外
+    # 依据:载荷字典实测仅 212 条,pidx 空页膨胀 ∝ 条数所以可忽略
+    # (裸批量不膨胀 −0.1%、峰值内存 −39%,均 fact-pack-seal-compact.md
+    # 读数;#704 本票对拍 −42%;pr3bprime §2.1:v4 输入 100% 有序
+    # dup 0)。追加并非全额:字典化主库常驻 payloads/pidx 描述符键
+    # (首字节 0x70),首字节 < 0x70 的 v4 键追不进、退普通写——实测
+    # append_fallback=1,736,589(n4 3,183,085 的 54.5%;修批重跑
+    # 704-pr3bprime/work-log-impl.md 修批节,fact-pack-seal-compact.md
+    # §1 同数),records_sorted 只让描述符键以上的约 45% 走追加。
+    # 复评信号:payloads/主库键比值 > 1%(守卫规则③机检,
+    # test_batched_write_mode_guard.py;绝对数会随纪元时代漂,
+    # 口径论证见 _base.py 名单注释)。
+    rebuild_write_mode = "batched"
+    records_sorted = True
     # ADR 0001(2026-10-12, grill Q1):全量资产弃权 —— 类级不再声明
     # classification_type/verdict,对齐 cloud_ranges 全弃权样板(DCH 时代
     # 残留的 "proxy"/"suspicious" 随 VPN/PUB/TOR 一并弃)。指控语料枚举
