@@ -683,3 +683,102 @@ def test_cli_audit_persists_but_json_stdout_unchanged(
     files = list((tmp_path / "model").glob("audit-*.json"))
     assert len(files) == 1
     assert json.loads(files[0].read_text())["eval_env"] == "monthly"
+
+
+# ── #731:无 schema 版本的快照轮跳过并记 skipped_runs ─────────────
+
+def _mk_bare_run(ks_dir, run_id, sources_lines):
+    """合成一轮「月报裸单元键集」形状的目录:meta.json 可读但没有
+    schema.version,行 = 裸单元(无「|类型」)——backend/data/eval/
+    keysets/ 就是这个形状(#731 指错目录的复现形状)。"""
+    run = ks_dir / run_id
+    run.mkdir(parents=True)
+    counts = {}
+    for src, lines in sources_lines.items():
+        counts[src] = len(lines)
+        with gzip.open(run / f"{src}.txt.gz", "wb") as gz:
+            gz.write(("\n".join(lines) + "\n").encode("utf-8"))
+    meta = {"run_id": run_id, "asof": 1_765_000_000.0, "counts": counts}
+    (run / "meta.json").write_text(json.dumps(meta), encoding="utf-8")
+    return run
+
+
+def test_full_mixed_unschema_run_skipped(tmp_path, monkeypatch):
+    """#731①混合目录(裸单元轮 + 版本 99 轮 + 新口径轮):只量新轮,
+    skipped_runs 列名,skipped_reasons 逐轮带原因。"""
+    import ipdb._eval.audit as A
+    monkeypatch.setattr(A, "DERIVED_SOURCES", frozenset())
+    monkeypatch.setattr(A, "LINEAGE_ANCHORS", {})
+    U = _snapshot_units("25.1", 120)
+    C = U[:110] + _snapshot_units("25.2", 10)
+    ks = tmp_path / "keysets-full"
+    _mk_bare_run(ks, "20260101T000000Z",
+                 {"u": [u.split("|")[0] for u in U],
+                  "c": [u.split("|")[0] for u in C]})
+    v99 = _mk_snapshot(ks, "20260102T000000Z", {"u": U, "c": C})
+    meta = json.loads((v99 / "meta.json").read_text())
+    meta["schema"]["version"] = 99
+    (v99 / "meta.json").write_text(json.dumps(meta, sort_keys=True),
+                                   encoding="utf-8")
+    _mk_snapshot(ks, "20260103T000000Z", {"u": U, "c": C})
+    res = A.lineage_audit(tmp_path, ks)
+    assert res["keyset"]["available"] is True
+    assert res["n_rounds_full"] == 1
+    assert res["keyset"]["skipped_runs"] == ["20260101T000000Z",
+                                             "20260102T000000Z"]
+    why = res["keyset"]["skipped_reasons"]
+    assert "schema.version" in why["20260101T000000Z"]
+    assert "99" in why["20260102T000000Z"]
+
+
+def test_full_all_unschema_dir_reason_and_cli_nonzero(
+        tmp_path, monkeypatch, capsys):
+    """#731②全新旧格式目录:纯函数面 available=False、reason 带提示;
+    CLI 面报告照落盘、stderr 提示(含 keysets-full 指路)、SystemExit(2),
+    不栈崩(改前在 _iter_groups 裸抛 ValueError)。"""
+    import pytest
+    from types import SimpleNamespace
+    import ipdb._eval.audit as A
+    import ipdb._eval.__main__ as M
+    monkeypatch.setattr(A, "DERIVED_SOURCES", frozenset())
+    monkeypatch.setattr(A, "LINEAGE_ANCHORS", {})
+    U = _snapshot_units("25.1", 120)
+    ks = tmp_path / "keysets"
+    _mk_bare_run(ks, "20260101T000000Z",
+                 {"u": [u.split("|")[0] for u in U],
+                  "c": [u.split("|")[0] for u in U[:110]]})
+    res = A.lineage_audit(tmp_path, ks)
+    assert res["keyset"]["available"] is False
+    assert res["keyset"]["skipped_runs"] == ["20260101T000000Z"]
+    assert "keysets-full" in res["keyset"]["reason"]
+    assert res["verdict_basis"] == "none"
+    monkeypatch.setattr(M, "_real_registry", lambda: SimpleNamespace(
+        load_db=lambda: None, lookup=lambda ip: {}))
+    monkeypatch.setattr(M, "REPORT_DIR", tmp_path)
+    monkeypatch.setenv("IP_RADAR_EVAL_ENV", "monthly")
+    (tmp_path / "model").mkdir()
+    _mk_run(tmp_path / "model", "20260801-000000", {"a": _pl("10.0.0", 10)})
+    with pytest.raises(SystemExit) as ei:
+        M.main(["--audit", "--keysets-dir", str(ks)])
+    assert ei.value.code == 2
+    err = capsys.readouterr().err
+    assert "没有可用的新口径快照轮" in err
+    assert "keysets-full" in err and "月报裸单元键集" in err
+    # 报告件照落盘(证据不灭)
+    assert list((tmp_path / "model").glob("audit-*.json"))
+
+
+def test_full_valid_dir_no_skip_reasons(tmp_path, monkeypatch):
+    """#731③正常目录行为不变:skipped_runs 空表、不出 skipped_reasons
+    键,审计照旧在新口径轮上出全量读数。"""
+    import ipdb._eval.audit as A
+    monkeypatch.setattr(A, "DERIVED_SOURCES", frozenset())
+    monkeypatch.setattr(A, "LINEAGE_ANCHORS", {})
+    U = _snapshot_units("25.1", 120)
+    C = U[:110] + _snapshot_units("25.2", 10)
+    ks = tmp_path / "keysets-full"
+    _mk_snapshot(ks, "20260101T000000Z", {"u": U, "c": C})
+    res = A.lineage_audit(tmp_path, ks)
+    assert res["keyset"]["available"] is True
+    assert res["keyset"]["skipped_runs"] == []
+    assert "skipped_reasons" not in res["keyset"]

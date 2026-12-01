@@ -1112,10 +1112,26 @@ def main(argv=None):
                        else REPORT_DIR / "keysets-full")
         res = audit_report(REPORT_DIR / "model", out_dir=REPORT_DIR,
                            keysets_dir=keysets_dir)
+        ks = res["keyset"]
+        if not ks["available"] and ks.get("skipped_runs"):
+            # #731:目录里的轮全部被跳过(典型 = 把 --keysets-dir 指到
+            # 月报裸单元键集 backend/data/eval/keysets/,meta 可读但没有
+            # schema.version)→ 没有可量对象。报告已落盘(证据不灭),但
+            # 不能沉默降级成纯语料对照让裸格式冒充审计读数:带原因提示、
+            # rc=2,不栈崩。目录缺 / 本来就没有快照不在此列(首轮常态,
+            # 走下方「没有快照」提示,rc 恒 0)。
+            reasons = ks.get("skipped_reasons", {})
+            detail = "; ".join(f"{n}: {reasons.get(n, '原因未记录')}"
+                               for n in ks["skipped_runs"])
+            print(f"没有可用的新口径快照轮(跳过 {len(ks['skipped_runs'])} 轮:"
+                  f"{detail});要的是 keysets-full(`单元|类型`),"
+                  "不是月报裸单元键集", file=sys.stderr)
+            if args.json:
+                print(json.dumps(res, ensure_ascii=False, indent=1))
+            sys.exit(2)
         if args.json:
             print(json.dumps(res, ensure_ascii=False, indent=1))
         else:
-            ks = res["keyset"]
             print("lineage audit (advisory):")
             if not ks["available"]:
                 # #569:没证据不是检查不过,报告照写、这里只提示
