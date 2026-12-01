@@ -120,6 +120,8 @@ def test_owner_ruling_swaps_membership():
         assert s["out"]["ip"] not in anchor_ips
     for s in ruling["swaps"]:
         assert s["out"]["ip"] in alt_ips             # 换出的合格主锚进备选
+    # 备选定员 10:换出主锚进几条,就得顶掉几条(评审必改 1:账目曾只记 1/3)
+    assert len(ruling["alternates_swaps"]) == len(ruling["swaps"])
     assert ruling["unchanged"] == N_MAIN - len(ruling["swaps"])
 
 

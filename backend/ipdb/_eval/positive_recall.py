@@ -226,7 +226,7 @@ def render_positive_recall_section(res: dict | None) -> list[str]:
     a = res["anchors"]
     # 定稿后不再说「未过目读数仅试算」(status 驱动, 避免事实错报)
     status_note = ("未过目读数仅试算" if a["status"] != "final"
-                   else "定稿(主人已过目, 换锚账目见清单 owner_ruling)")
+                   else "定稿(主人 2026-12-01 裁决授权代理按规则选, 换锚账目见清单 owner_ruling)")
     lines = [
         header, "",
         f"- 清单 v{a['version']}({a['status']};{status_note}) "
