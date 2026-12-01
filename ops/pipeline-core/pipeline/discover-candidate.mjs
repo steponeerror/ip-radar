@@ -8,17 +8,19 @@
 // 「queue_action 唯一写口」旧句随本写口+ENQUEUE 候选行两新写口退役;
 // #0006 人裁交互律不动——只写不动作,开票/接源全人裁)。
 // 消费方:T1(发现轮管线骨架,并行工位)SHORTLIST/ENQUEUE 步;接线协议见 worktree
-// 根 reports/DP-T3-REPORT.md。本文件零仓依赖(queue-lock 是 tools/ 自含零 node_modules 面)。
+// 根 reports/DP-T3-REPORT.md。本文件零 npm 依赖(queue-lock 是 tools/ 自含零 node_modules 面;
+// channels.mjs=同目录闭集单源,#562 收尾三,同零依赖)。
 import { createHash } from "node:crypto";
 import { appendQueueRowLocked } from "../tools/queue-lock.mjs";
+import { SOURCE_CHANNELS } from "./channels.mjs"; // 渠道闭集单源(#562 收尾三:原此处手抄,改同源派生;本文件 validateCandidate 同用此名,故 import 后转出口)
 
 // 候选字段闭集(spec T3 节钉死的七键;未知键=拒——模型输出漂移要在形状层响,不静默吞)
 export const CANDIDATE_FIELDS = Object.freeze(
   ["name", "url", "source_channel", "quote", "evidence_ptr", "exclusivity_estimate", "notes"]);
-// 来源渠道闭集=SCAN 三来源(spec T1 节:源注册表现状/NEEDS.md 缺口行/外部目录面)。
-// 协议面:与 T1 d1-scan.json 条目的来源渠道字段同闭集——T1/T3 合流时若 SCAN 扩来源,
-// 此闭集与 T1 侧同批扩(单源裁决留合流批,此处先钉三员)。
-export const SOURCE_CHANNELS = Object.freeze(["registry", "needs", "web"]);
+// 来源渠道闭集(#562 收尾三:原此处手抄 ["registry","needs","web"])改 channels.mjs 单源
+// 转出口(候选粗类视图;派生律见 channels.mjs 头注)。两处引用同一对象,
+// 手抄回流由 channels-single-source 钉拒。
+export { SOURCE_CHANNELS };
 // 长度帽(表格/工件面防失控;与工具面 url maxLength=500 同量级)
 export const CANDIDATE_MAX = Object.freeze({ name: 200, url: 500, quote: 1000, notes: 2000, evidence_ptr: 600 });
 
