@@ -9,6 +9,7 @@ import {
   type OpsAgentConfig, type TaskState,
 } from "../api";
 import OpsPackagesSection from "./OpsPackagesSection";
+import OpsNotifySection from "./OpsNotifySection";
 import OpsReviewSection from "./OpsReviewSection";
 import { OpsCockpit, OpsPastRounds } from "./OpsCockpit";
 import { OpsSearchInput } from "./OpsSearchInput";
@@ -606,7 +607,7 @@ function PrecedentsSection({ onUnauthorized }: { onUnauthorized: () => void }) {
 // ADR 0006 术语双层):旧「裁决」→「审阅」——机制层 key 保留原词
 // (rulings/archive/UI 别名映射),UI 文案走 ops.tab.* 词条;待审条目
 // 的审阅面不在旧包里(包 = 只读报告,驻档案)。
-type OpsSubTab = "rounds" | "rulings" | "archive" | "settings";
+type OpsSubTab = "rounds" | "rulings" | "archive" | "settings" | "notify";
 
 export default function OpsPage({ onUnauthorized }: { onUnauthorized: () => void }) {
   const { t } = useI18n();
@@ -627,11 +628,12 @@ export default function OpsPage({ onUnauthorized }: { onUnauthorized: () => void
     if (prev === "running" && cur && cur !== "running") setRoundTick((n) => n + 1);
   }, [opsTask?.state]);
 
-  const subTabs: Array<{ id: OpsSubTab; key: "ops.tab.rounds" | "ops.tab.rulings" | "ops.tab.archive" | "ops.tab.settings" }> = [
+  const subTabs: Array<{ id: OpsSubTab; key: "ops.tab.rounds" | "ops.tab.rulings" | "ops.tab.archive" | "ops.tab.settings" | "ops.tab.notify" }> = [
     { id: "rounds", key: "ops.tab.rounds" },
     { id: "rulings", key: "ops.tab.rulings" },
     { id: "archive", key: "ops.tab.archive" },
     { id: "settings", key: "ops.tab.settings" },
+    { id: "notify", key: "ops.tab.notify" },
   ];
 
   return (
@@ -686,6 +688,9 @@ export default function OpsPage({ onUnauthorized }: { onUnauthorized: () => void
           </>
         )}
         {subTab === "settings" && <ConfigSection onUnauthorized={onUnauthorized} />}
+        {/* 票 #742:通知渠道子 tab(URL 类增删改 + 发条测试 + lark_app 五凭据卡;
+            后端 #741 并行开发,接口形状照 #739 设计稿 §10/§12) */}
+        {subTab === "notify" && <OpsNotifySection onUnauthorized={onUnauthorized} />}
       </div>
     </div>
   );
