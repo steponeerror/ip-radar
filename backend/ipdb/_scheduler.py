@@ -12,6 +12,10 @@ Backoff is inferred on the NEXT scan: a float-mtime diff plus one task_state
 lookup distinguishes "didn't run yet" (valve-throttled) from "ran and failed".
 
 Started/stopped from main.lifespan, mirroring _ensure_valve_sampler.
+
+「一个源何时刷新」要叠着跑的 11 个判定特例，逐条总述在文档仓
+docs/ops/scheduling-special-cases.md（review round4 卡 13 尾款，#727）；
+代码侧可枚举标记 = 下方 SCHEDULING_SPECIAL_CASES，对拍测试钉两头漂移。
 """
 import hashlib
 import logging
@@ -32,6 +36,47 @@ SLOT_GRID = 43200  # 12h slot grid — per-source deterministic refresh anchors
 # ponytail: guard covers slot-fire→file-mtime lag (scan ≤1800s + download);
 # downloads >1h skip one slot that day and self-recover next cycle
 REFRESH_GUARD = 3600
+
+# ── #727 漂移钉（review round4 卡 13 尾款）─────────────────────
+# 调度模型的 11 个判定特例（卡 13：「一个源何时刷新推不出来」）逐条总述
+# 在文档仓 docs/ops/scheduling-special-cases.md：触发条件、影响面、为什么
+# 存在（出处票号/实测）、能不能收掉。本表是代码侧的可枚举标记：
+#   键 = 特例名（必须与文档条目标题中的键一致）
+#   值 = （相对 backend/ 的源文件路径, 该特例实现里必须仍 grep 得到的锚）
+# 对拍测试 backend/tests/core/test_scheduling_special_cases.py 核三件事：
+# ①文档条目数 == len(本表)；②文档含每个键名；③每个锚仍在源文件里。
+# 新增/收掉/挪动特例必须表 + 文档 + 实现三处同改，漂移即红。只收「影响
+# 一个源何时刷新」的判定规则；扫描间隔、去重、失败分类等机制面不计入
+# （清单边界见文档「边界」节）。只读常量，不参与任何运行时判定——
+# 纯枚举面，调度行为零影响。
+SCHEDULING_SPECIAL_CASES: dict[str, tuple[str, str]] = {
+    # 12h 槽网格 + sha256(源名) 确定性偏移（_slot_of/_due_at）
+    "slot-grid": ("ipdb/_scheduler.py", "SLOT_GRID = 43200"),
+    # 日更档（stale_days<=1）period=12h，一天两刷（_period_of）
+    "daily-double-refresh": ("ipdb/_scheduler.py", "stale_days <= 1"),
+    # 到期线回拨 1h 护栏，吸收槽位触发→mtime 落地滞后（_due_at）
+    "refresh-guard": ("ipdb/_scheduler.py", "REFRESH_GUARD = 3600"),
+    # 周更及以上档 deadline 提前一整格（#398 告警抖动判例）
+    "weekly-slot-lead":
+        ("ipdb/_scheduler.py", "lead = SLOT_GRID if period > SLOT_GRID else 0"),
+    # 失败退避梯 1h→2h→4h→8h→12h 封顶（_BACKOFF_SECONDS/_escalate_backoff）
+    "backoff-ladder":
+        ("ipdb/_scheduler.py", "_BACKOFF_SECONDS = [3600, 7200, 14400, 28800, 43200]"),
+    # 多 feed 部分失败绕过槽位立即重试（spec 2026-10-02 §2.3 自愈）
+    "partial-immediate-retry": ("ipdb/_scheduler.py", "hiding the dead one"),
+    # 完整性未恢复（raw 在 ptr 缺）立即重建且跳下载（2026-10-14 收敛批）
+    "needs-rebuild-immediate": ("ipdb/_scheduler.py", "needs_rebuild is immediate"),
+    # lmdb_backed=False 源豁免重建判定（2026-10-14 demo 幻影环，registry）
+    "lmdb-backed-exempt":
+        ("ipdb/_registry.py", 'getattr(source, "lmdb_backed", True)'),
+    # mtime None（下载失败残缺/声明文件全缺席）立即到期，退避限速（#509）
+    "mtime-none-immediately-due":
+        ("ipdb/_scheduler.py", "residue) is immediately due"),
+    # 目录型源取声明清单最新 mtime，暂存件不参与（#465 卡16/#509）
+    "dir-mtime-newest": ("ipdb/_scheduler.py", "_freshness.newest_mtime"),
+    # 热启动补账按数据足迹升序，小源先收敛查询门（main._catchup_footprint）
+    "startup-small-first": ("main.py", "def _catchup_footprint"),
+}
 
 
 def _slot_of(name: str) -> int:
