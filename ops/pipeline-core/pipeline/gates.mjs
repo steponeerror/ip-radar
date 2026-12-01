@@ -11,7 +11,7 @@ import { normalizeRules, readInFlightItems, inFlightKeys, deepSeeds, RULE_PREDIC
 import { fullDedupKey } from "./ops-items.mjs"; // 全签同因面(P4 #166;步/门同源)
 import { parseItem } from "./ops-items.mjs"; // 条目树读回(单一解析语义)
 import { ARTIFACTS as A, DEEP_TRANSCRIPT_RE, DEEP_TRANSCRIPT_GLOB, DISCOVER_SHORTLIST_TRANSCRIPT } from "../artifacts.mjs"; // 工件名表单源(#202 C1):门读面/inputs 声明禁手抄工件名(磁盘名字节冻结,位等价判例)
-import { scanEvidenceFace, spanMatcher, benchTranscriptFace, transcriptPtrCall } from "./citation.mjs"; // #208 T2:证据面三形解析+span 逐字回引(G_SHORTLIST/G_MEASURE 消费);#319:bench 第四证据面(转录行)
+import { scanEvidenceFace, spanMatcher, transcriptFace, evidenceFace, transcriptPtrCall } from "./citation.mjs"; // #208 T2:证据面三形解析+span 逐字回引(G_SHORTLIST/G_MEASURE 消费);#319 建面,#562 步 2 起真轮同面(evidenceFace 唯一入口)
 
 export const CLOSED_SETS = {
   cause_class: ["frozen_feed", "dead_endpoint", "auth_wall", "rate_limit", "probe_artifact", "matrix_violation", "unknown"], // C稿 §3.2 草案 1
@@ -28,6 +28,13 @@ const jsonl = (p) => (txt(p) ?? "").split("\n").filter(Boolean).map((l) => { try
 const eqSet = (a, b) => JSON.stringify([...a].sort()) === JSON.stringify([...b].sort());
 const fail = (reason, inputs, code) => ({ pass: false, reason, inputs, code }); // code 可选:门指定终态码(闭集内,如 closure_check;缺省=定义表 fail.terminal)
 const pass = (reason, inputs) => ({ pass: true, reason, inputs });
+
+// 渠道闭集单源(#562 步 2 修批,评审必改 2:原 G_SCAN 内联 CH 提模块级,G_SCAN/G_SHORTLIST 两处
+// 共用一表——值域=基准契约 shortlist-bench.md 输出契约/设计 §3;web 三员=discovery-host.mjs
+// DISCOVERY_TOOLS 同值。discover-candidate.mjs SOURCE_CHANNELS 是另一套独立闭集(pre-existing,
+// 记 findings 本票不动)。)
+const SCAN_WEB_CHANNELS = ["web_search", "web_read", "rss_parse"]; // web 三员:候选证据面=转录行(G_SHORTLIST 渠道↔指针形互证用)
+const SCAN_CHANNELS = ["source_registry", "needs", ...SCAN_WEB_CHANNELS];
 
 export const GATES = {
   // G_PROBE:summary 可解析 ∧ urls_n≥30(现 120,清单事实层 feeds.txt;2026-11-03 源 peeringdb 下线 101→98;2026-11-22 撤源 sblam 98→97,#402;2026-11-26 补 12 源 97→120,#456)∧ attempted/urls≥0.9 ∧ TSV 行数=attempted_n(C稿 §2.2)
@@ -362,11 +369,10 @@ export const GATES = {
     const d = j(path.join(ctx.dir, A.DISCOVER_SCAN));
     if (!d) return fail(`${A.DISCOVER_SCAN} 不可解析`, inputs);
     if (!Array.isArray(d.candidates)) return fail("candidates 非数组", inputs);
-    const CH = ["source_registry", "needs"]; // T1 渠道闭集(web=T3 #209 接线后入集)
     for (const c of d.candidates) {
       if (!c || typeof c.name !== "string" || !c.name) return fail("候选缺 name", inputs);
       if (typeof c.evidence_ptr !== "string" || !c.evidence_ptr) return fail(`候选 ${c.name} 缺 evidence_ptr(证据永不灭失:候选须可原样回算)`, inputs);
-      if (!CH.includes(c.source_channel)) return fail(`候选 ${c.name} 渠道闭集外:${c.source_channel}`, inputs);
+      if (!SCAN_CHANNELS.includes(c.source_channel)) return fail(`候选 ${c.name} 渠道闭集外:${c.source_channel}`, inputs);
       if (typeof c.status !== "string" || !c.status) return fail(`候选 ${c.name} 缺 status`, inputs);
       // #208 指针形自洽哨(同律子集于 citation.mjs 三形,但此处钉「形与渠道」互证:
       // needs 条目行锚指向原文面、registry 条目路径指向真模块——防篡改面漂移)
@@ -381,27 +387,30 @@ export const GATES = {
         return fail(`registry 条目指针形不自洽:${c.evidence_ptr}(须 backend/ipdb/_sources/<name>.py 且 name=文件词干)`, inputs);
       }
     }
-    if (!d.channels || !d.channels.registry || !d.channels.needs || d.channels.web?.status !== "placeholder")
-      return fail("channels 面缺席/坏形(registry/needs/web 三渠道留痕必在场;web=T3 占位)", inputs);
+    const webStatus = d.channels?.web?.status;
+    if (!d.channels || !d.channels.registry || !d.channels.needs || !d.channels.web
+      || !(webStatus === "session" || webStatus === "placeholder" || webStatus === "missing"))
+      return fail(`channels 面缺席/坏形(web.status 闭集 session/placeholder/missing,实值 ${JSON.stringify(webStatus ?? null)};#562 步 2 修批,评审必改 3:闭集抓拼写漂移,bench 罐装 placeholder 仍收)`, inputs);
     const regN = d.candidates.filter((c) => c.source_channel === "source_registry").length;
     const needsN = d.candidates.filter((c) => c.source_channel === "needs").length;
-    if (d.channels.registry.n !== regN || d.channels.needs.n !== needsN)
-      return fail(`渠道计数不符(registry 工件=${d.channels.registry.n}/实数=${regN};needs 工件=${d.channels.needs.n}/实数=${needsN})`, inputs);
-    return pass(`候选宇宙 ${d.candidates.length} 条(registry ${regN}+needs ${needsN},web=placeholder);行形状+指针自洽哨全过`, inputs);
+    const webN = d.candidates.filter((c) => SCAN_WEB_CHANNELS.includes(c.source_channel)).length; // web.n 计数复算(与 registry/needs 同形;#562 步 2 修批,评审必改 3)
+    if (d.channels.registry.n !== regN || d.channels.needs.n !== needsN || d.channels.web.n !== webN)
+      return fail(`渠道计数不符(registry 工件=${d.channels.registry.n}/实数=${regN};needs 工件=${d.channels.needs.n}/实数=${needsN};web 工件=${d.channels.web.n}/实数=${webN})`, inputs);
+    return pass(`候选宇宙 ${d.candidates.length} 条(registry ${regN}+needs ${needsN},web=${d.channels.web.status});行形状+指针自洽哨全过`, inputs);
   },
-  // G_SHORTLIST(#208 T2 span 语义门;#319 bench 第四证据面):结构化候选可解析+数组(空合法:零候选/降级留痕不炸轮);
-  // 每条候选 shape 面(七键闭集)+quote 对证据面逐字 span(spanMatcher:改写/幽灵 URL/半真 URL=门败,
-  // reason 带候选名+指针)。证据面:真实模式三形(透传/工件/URL,scanEvidenceFace);bench 轮
-  // (ctx.bench 旗标,run-bench input.benchOpsRoot→tasks/discover-round buildCtx 置位)另收
-  // d2-shortlist-transcript.jsonl:call/<call_id> 转录指针(工具转录行=web 搜来候选的证据面,
-  // 票 #319/spec §3.2)——真实模式不经此路(转录指针照旧走三形解析→拒,零漂移);
-  // bench 内 needs 行锚照走三形(考题两半:靠 NEEDS 提示找到/纯 web 搜到)。
+  // G_SHORTLIST(#208 T2 span 语义门;#319 建第四证据面,#562 步 2 起真轮同面):结构化候选可解析+数组
+  // (空合法:零候选/降级留痕不炸轮);每条候选 shape 面(七键闭集)+quote 对证据面逐字 span
+  // (spanMatcher:改写/幽灵 URL/半真 URL=门败,reason 带候选名+指针)。证据面=evidenceFace 唯一入口:
+  // 转录指针(d2-shortlist-transcript.jsonl:call/<call_id>,工具转录行=web 搜来候选的证据面,
+  // 票 #319/spec §3.2)走转录行面——真轮与 bench 同一条路(#562 步 2:ctx.bench 旗标门废除),
+  // 转录行缺席=[]→转录指针恒拒(宁拒勿假);其余走三形(透传/工件/URL,scanEvidenceFace;
+  // needs 行锚照走三形,考题两半:靠 NEEDS 提示找到/纯 web 搜到)。
   // needs 面 url:null/排他率:null 合法(透传契约;T3 校验器分立不碰)。
   G_SHORTLIST: (ctx) => {
     const inputs = [A.DISCOVER_SHORTLIST, A.DISCOVER_SCAN, "(d2-shortlist-transcript.jsonl)"];
     const d = j(path.join(ctx.dir, A.DISCOVER_SHORTLIST));
     const scan = j(path.join(ctx.dir, A.DISCOVER_SCAN));
-    const benchRows = ctx.bench ? jsonl(path.join(ctx.dir, DISCOVER_SHORTLIST_TRANSCRIPT)) : null; // bench 转录行(缺席=[]→转录指针恒拒,宁拒勿假)
+    const transcriptRows = jsonl(path.join(ctx.dir, DISCOVER_SHORTLIST_TRANSCRIPT)); // 转录行(#562 步 2:恒读;缺席=[]→转录指针恒拒,宁拒勿假)
     if (!d) return fail(`${A.DISCOVER_SHORTLIST} 不可解析`, inputs);
     if (!Array.isArray(d.candidates)) return fail("candidates 非数组", inputs);
     if (d.degraded !== undefined && typeof d.degraded !== "string") return fail("degraded 留痕非字符串", inputs);
@@ -416,25 +425,36 @@ export const GATES = {
         return fail(`候选 ${c.name} url 须 http(s) 或 null(needs 无 URL 候选合法;强造=幽灵温床)`, inputs);
       if (!(c.exclusivity_estimate === null || (typeof c.exclusivity_estimate === "number" && Number.isFinite(c.exclusivity_estimate) && c.exclusivity_estimate >= 0 && c.exclusivity_estimate <= 1)))
         return fail(`候选 ${c.name} exclusivity_estimate 须 [0,1] 数或 null(宁少算勿多算)`, inputs);
-      // span 语义门(核心):证据面解析+逐字回引(真实三形;bench 另收转录指针第四面)
+      // span 语义门(核心):证据面解析+逐字回引(转录指针第四面真轮/bench 同路,其余三形)
       if (!scan) return fail(`${A.DISCOVER_SCAN} 不可解析(span 对账面缺席)`, inputs);
-      const tp = ctx.bench ? transcriptPtrCall(c.evidence_ptr) : null; // 转录指针形判(真实轮恒 null=零漂移)
-      const face = tp !== null ? benchTranscriptFace(benchRows, c.evidence_ptr) : scanEvidenceFace(scan, c.evidence_ptr);
+      const tp = transcriptPtrCall(c.evidence_ptr); // 转录指针形判(#562 步 2:真轮也开第四面)
+      const face = evidenceFace(scan, transcriptRows, c.evidence_ptr);
       if (!face.ok)
         return fail(`候选 ${c.name}:证据指针 ${c.evidence_ptr} ${tp !== null ? "转录行不可用" : "在 d1-scan 候选宇宙不可解析"}(${face.reason})`, inputs);
       if (!spanMatcher(c.quote, face.text))
         return fail(`候选 ${c.name}:quote 非证据面逐字 span(指针 ${c.evidence_ptr};改写/幽灵 URL/半真 URL=门败——spec T2 三负例)`, inputs);
+      // 渠道互证(#562 步 2 修批,评审必改 2):声明渠道须过闭集,且与证据面渠道同源——
+      // web 三员候选=证据面在转录行(第四面),声明渠道须=转录行 tool(行里就有,零成本);
+      // needs/registry=扫描三形。模型自报的 source_channel 从此不是自由标签
+      // (#563 出口件若按 source_channel 分组,先有此处把自报钉在证据上)。
+      if (!SCAN_CHANNELS.includes(c.source_channel))
+        return fail(`候选 ${c.name} 渠道闭集外:${c.source_channel}(G_SHORTLIST 与 G_SCAN 同一闭集单源)`, inputs);
+      if (SCAN_WEB_CHANNELS.includes(c.source_channel) && tp === null)
+        return fail(`候选 ${c.name}:渠道 ${c.source_channel} 证据指针须转录指针形(${c.evidence_ptr} 非 ${DISCOVER_SHORTLIST_TRANSCRIPT}:call/<call_id>;渠道与指针形互证)`, inputs);
+      if (tp !== null && face.row?.tool !== c.source_channel)
+        return fail(`候选 ${c.name}:声明渠道 ${c.source_channel} ≠ 转录行工具 ${face.row?.tool}(指针 ${c.evidence_ptr};渠道与证据行互证,宁拒勿假)`, inputs);
     }
     return pass(`结构化候选 ${d.candidates.length} 条${d.degraded ? `(降级留痕:${d.degraded.slice(0, 60)})` : ""};span 逐字回引全过(#208 T2)`, inputs);
   },
   // G_MEASURE(#208 T2 数字复算):测量面可解析+行形状;行⊆shortlist 对账+存在性宿主重算
-  // (scanEvidenceFace)+排他率透传复算(shortlist 值??null)+hold 计数——工件漂移即门败。
+  // (evidenceFace:#562 步 2 起转录面候选走转录行复算,不走候选宇宙)+排他率透传复算(shortlist 值??null)
+  // +hold 计数——工件漂移即门败。
   G_MEASURE: (ctx) => {
-    const inputs = [A.DISCOVER_MEASURE, A.DISCOVER_SHORTLIST, A.DISCOVER_SCAN];
+    const inputs = [A.DISCOVER_MEASURE, A.DISCOVER_SHORTLIST, A.DISCOVER_SCAN, "(d2-shortlist-transcript.jsonl)"];
     const d = j(path.join(ctx.dir, A.DISCOVER_MEASURE));
     const sh = j(path.join(ctx.dir, A.DISCOVER_SHORTLIST));
     const scan = j(path.join(ctx.dir, A.DISCOVER_SCAN));
-    if (!d) return fail(`${A.DISCOVER_MEASURE} 不可解析`, inputs);
+    const transcriptRows = jsonl(path.join(ctx.dir, DISCOVER_SHORTLIST_TRANSCRIPT)); // 转录行(转录面候选复算同源;缺席=[]→转录指针恒拒)
     if (!Array.isArray(d.results)) return fail("results 非数组", inputs);
     const byName = new Map((sh?.candidates ?? []).map((c) => [String(c?.name ?? "").toLowerCase(), c]));
     for (const m of d.results) {
@@ -446,9 +466,9 @@ export const GATES = {
       // #208 对账:测量行 ⊄ shortlist = 门败(无源读数)
       const sc = byName.get(String(m.name ?? "").toLowerCase());
       if (!sc) return fail(`测量行 ${m.candidate} ⊄ shortlist(name=${m.name} 对不上——无源读数)`, inputs);
-      // #208 存在性宿主重算:工件布 vs scanEvidenceFace 真值
+      // #208 存在性宿主重算:工件布 vs evidenceFace 真值(#562 步 2:转录指针候选走转录行,不走候选宇宙)
       if (scan) {
-        const want = scanEvidenceFace(scan, sc.evidence_ptr).ok;
+        const want = evidenceFace(scan, transcriptRows, sc.evidence_ptr).ok;
         if (m.evidence_local_ok !== want)
           return fail(`存在性复算不符:行 ${m.candidate} 工件=${m.evidence_local_ok}/宿主重算=${want}(指针 ${sc.evidence_ptr})`, inputs);
       }

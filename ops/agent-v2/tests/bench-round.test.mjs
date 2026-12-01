@@ -67,7 +67,7 @@ test("bench 全链 faux 轮:SCAN 零注册表面 + 相位截断 SCAN→SHORTLIST
     assert.equal(scan.channels.needs.n, scan.candidates.length);
     // SHORTLIST 工件(span 门在过滤后宇宙上照常过=罐装 quote 全挂 needs 行)。
     const short = JSON.parse(fs.readFileSync(path.join(dir, "d2-shortlist.json"), "utf8"));
-    assert.equal(short.candidates.length, 2);
+    assert.equal(short.candidates.length, 3, "#562 步 2 后罐装第 3 候选(tor 转录指针)也在 bench 宇宙过门");
     // 相位截断工件面:d3/d4/queue/retro 全无(MEASURE/ENQUEUE/RETRO 未跑)。
     assert.equal(fs.existsSync(path.join(dir, "d3-measure.json")), false, "bench 轮不得产 d3-measure.json");
     assert.equal(fs.existsSync(path.join(dir, "d4-enqueue.json")), false, "bench 轮不得产 d4-enqueue.json");

@@ -172,7 +172,7 @@ test("scanEvidenceFace:透传指针/工件形(须指 d1-scan.json)/URL 逐字在
   assert.equal(CIT.scanEvidenceFace(scan, "").ok, false);
 });
 
-test("transcriptPtrCall/benchTranscriptFace/canonicalJson:转录指针第四证据面(call_/c- 两形;未知 call_id 拒)", () => {
+test("transcriptPtrCall/transcriptFace/canonicalJson:转录指针第四证据面(call_/c- 两形;未知 call_id 拒)", () => {
   assert.equal(CIT.transcriptPtrCall("d2-shortlist-transcript.jsonl:call/abcd1234ef56"), "abcd1234ef56");
   assert.equal(CIT.transcriptPtrCall("d2-shortlist-transcript.jsonl:call/c-deadbeef01"), "c-deadbeef01", "call_id 的 c- 词面在 call/ 之后(指针形只有 call/<id> 一形)");
   assert.equal(CIT.transcriptPtrCall("garbage"), null);
@@ -180,11 +180,11 @@ test("transcriptPtrCall/benchTranscriptFace/canonicalJson:转录指针第四证�
     { type: "registry_seed", call_id: "call_abcd1234ef56", text: "搜索 q → 2 条\n- r1", sc: { ok: true, total: 2 } },
     { type: "input", call_id: "x", text: "用户输入行非工具证据" },
   ];
-  const f = CIT.benchTranscriptFace(rows, "d2-shortlist-transcript.jsonl:call/abcd1234ef56");
+  const f = CIT.transcriptFace(rows, "d2-shortlist-transcript.jsonl:call/abcd1234ef56");
   assert.equal(f.ok, true);
   assert.match(f.text, /搜索/);
-  assert.equal(CIT.benchTranscriptFace(rows, "d2-shortlist-transcript.jsonl:call/000000000000").ok, false, "未知 call_id 拒(无对应工具转录行)");
-  assert.match(CIT.benchTranscriptFace(rows, "junk").reason, /转录指针形外/);
+  assert.equal(CIT.transcriptFace(rows, "d2-shortlist-transcript.jsonl:call/000000000000").ok, false, "未知 call_id 拒(无对应工具转录行)");
+  assert.match(CIT.transcriptFace(rows, "junk").reason, /转录指针形外/);
   // canonicalJson 键序稳定(同对象异键序同字节)
   assert.equal(CIT.canonicalJson({ b: 1, a: [2, { y: 1, x: null }] }), CIT.canonicalJson({ a: [2, { x: null, y: 1 }], b: 1 }));
 });

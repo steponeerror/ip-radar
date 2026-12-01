@@ -18,12 +18,12 @@ import { runFindingExits } from "./finding-exit.mjs"; // #184 finding 出口三�
 import * as budget from "./budget.mjs"; // #199 A5:09-budget.json 读数面(零环:budget 只依赖 node 内置)
 import { mkBreaker, readBreakerKnobs } from "../tools/breaker.mjs"; // #199 B:breaker 观察快照(只读零写;零环:breaker 只依赖 node 内置+lib.sh)
 import { itemSignature, fullDedupKey, createOpsItem, parseItemsTree, CAUSE_GROUP_BY_BUCKET } from "./ops-items.mjs"; // 条目库桥(P4 #166:接 _ops_items 同空间)
-import { ARTIFACTS as A, deepArtifactName, deepTranscriptName, DEEP_TRANSCRIPT_RE } from "../artifacts.mjs"; // 工件名表单源(#202 C1):步写出/读面禁手抄工件名(磁盘名字节冻结,位等价判例)
+import { ARTIFACTS as A, deepArtifactName, deepTranscriptName, DEEP_TRANSCRIPT_RE, DISCOVER_SHORTLIST_TRANSCRIPT } from "../artifacts.mjs"; // 工件名表单源(#202 C1):步写出/读面禁手抄工件名(磁盘名字节冻结,位等价判例)
 import { appendQueueRowLocked } from "../tools/queue-lock.mjs"; // #139 flock 互锁队列写口(#207 T1 ENQUEUE 消费;与 python 侧 append_queue 同构互锁)
 import { B } from "../tools/shared.mjs"; // #528 记一笔(评审):发现通道每轮帽生效值随 CLOSE 落盘(import 期值与宿主执法面同源同读数)
 import { CANDIDATE_ACTION } from "./discover-candidate.mjs"; // #210 T4:action 词单源 PROPOSE(一词一拼,与 T3 appendCandidateCard 同源;#217 T3.5 接线后 MEASURE 可出 control_executable:true——三判据活路,候选行真写入)
-import { scanEvidenceFace } from "./citation.mjs"; // #208 T2:证据面三形解析(透传/工件/URL)→span 级存在性
-import { ensureDiscoverHost, fixtureDiscoveryMethods, discoverChannelReadings, aggregateChannelCalls, replayDiscoverSeeds, breakerFileOf } from "./discovery-host.mjs"; // #217 T3.5:MEASURE 宿主补发/faux 罐装方法面/CLOSE 读数构造+回放重算/breaker 文件名单源
+import { evidenceFace } from "./citation.mjs"; // #208 T2 证据面解析唯一入口(#562 步 2:转录指针面真轮同路)→span 级存在性
+import { ensureDiscoverHost, fixtureDiscoveryMethods, discoverChannelReadings, aggregateChannelCalls, replayDiscoverSeeds, breakerFileOf, DISCOVERY_TOOLS } from "./discovery-host.mjs"; // #217 T3.5:MEASURE 宿主补发/faux 罐装方法面/CLOSE 读数构造+回放重算/breaker 文件名单源
 
 const execFileP = promisify(execFileCb);
 const AGENT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -62,6 +62,25 @@ const sh = (fn, args = [], timeoutMs = 600_000, env = process.env) => execFileP(
   ["-c", `. "$0"; ${fn} "$@"`, LIBSH, ...args], { timeout: timeoutMs, maxBuffer: 32 * 1024 * 1024, env: { ...env } });
 
 const j = (p) => { try { return JSON.parse(fs.readFileSync(p, "utf8")); } catch { return null; } };
+const jsonl = (p) => { try { return fs.readFileSync(p, "utf8").split("\n").filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean); } catch { return []; } }; // 缺席/坏行=空(宁拒勿假;gates.mjs 同形)
+// #562 步 2 CLOSE 读数合并面:d2 transcript 里宿主没记过的 SHORTLIST 种子行(工具闭集内,
+// 宁少算同回放判)+逐通道求和(host 面 {executed,ok,failed,blocked};回放面 {calls,ok,failed};
+// discoverChannelReadings 两形皆收)。真面行 host.seeds 已含(call_id 去重=零重算,两面不重不漏)。
+const shortlistSeedRowsNotInHost = (ctx) => {
+  const seen = new Set((ctx.discoverHost?.seeds ?? []).map((s) => s.call_id));
+  return jsonl(path.join(ctx.dir, DISCOVER_SHORTLIST_TRANSCRIPT))
+    .filter((o) => o?.type === "registry_seed" && DISCOVERY_TOOLS.includes(o.tool) && o.sc && typeof o.sc.ok === "boolean" && !seen.has(o.call_id))
+    .map((o) => ({ tool: o.tool, ok: o.sc.ok }));
+};
+const mergeChannelCounts = (hostCounts, replayCounts) => {
+  const out = {};
+  for (const [tool, c] of Object.entries({ ...hostCounts, ...replayCounts })) {
+    const h = hostCounts?.[tool] ?? {}, r = replayCounts?.[tool] ?? {};
+    out[tool] = { executed: (h.executed ?? h.calls ?? 0) + (r.executed ?? r.calls ?? 0),
+      ok: (h.ok ?? 0) + (r.ok ?? 0), failed: (h.failed ?? 0) + (r.failed ?? 0), blocked: (h.blocked ?? 0) + (r.blocked ?? 0) };
+  }
+  return out;
+};
 const writeJson = (p, obj) => fs.writeFileSync(p, JSON.stringify(obj, null, 2) + "\n");
 const host = (u) => { try { return new URL(u).hostname; } catch { return u; } };
 export const hidSlug = (hid) => String(hid).replace(/[^A-Za-z0-9.-]+/g, "-").replace(/^-+|-+$/g, "");
@@ -450,9 +469,12 @@ async function CLOSE(def, ctx) { // 书挡步:存在性校验(闭合双层的外
       // #217 T3.5:发现轮配额第三读数键(纯增量;健康轮不展开=字节不变位等价)。活宿主优先
       // (含 blocked 观察面);宿主缺席(resume 后 MEASURE 已录跳过)=工件回放重算(d2 transcript
       // registry_seed+d3 tool_seeds;被拒不入种子=回放面恒宁少算;证据永不灭失:读数可回算)。
-      ...(isDiscover ? { discover_channels: ctx.discoverHost
-        ? discoverChannelReadings(ctx.discoverHost.channelCounts)
-        : discoverChannelReadings(aggregateChannelCalls(replayDiscoverSeeds(ctx))) } : {}),
+      // #562 步 2:faux 面 SHORTLIST 罐装工具调用不走宿主(faux.mjs tools=[],seeds 脚本化直入
+      // transcript),活宿主面只含 MEASURE 补发——合并 d2 transcript 里宿主没记过的行(call_id
+      // 去重;真面行 host.seeds 已含=零重算,两面不重不漏)。
+      ...(isDiscover ? { discover_channels: discoverChannelReadings(ctx.discoverHost
+        ? mergeChannelCounts(ctx.discoverHost.channelCounts, aggregateChannelCalls(shortlistSeedRowsNotInHost(ctx)))
+        : aggregateChannelCalls(replayDiscoverSeeds(ctx))) } : {}),
     },
   });
   if (isDiscover) { ctx.pkg = null; return; } // 发现轮无报告步/无判例校验面(#207 T1;信封 pkg=null 恒)
@@ -642,7 +664,7 @@ function synthConsume(ctx, _item, { text }) {
 function shortlistInput(ctx) {
   const scan = j(path.join(ctx.dir, A.DISCOVER_SCAN)) ?? { candidates: [] };
   return { systemPrompt: fs.readFileSync(promptFile("discover/shortlist"), "utf8"),
-    userMsg: JSON.stringify({ candidates: scan.candidates, note: "T1 候选宇宙=registry+needs 两面(web 面 T3 #209 接线);产出结构化候选 JSON" }) };
+    userMsg: JSON.stringify({ candidates: scan.candidates, note: "候选宇宙=registry+needs 两面快照;web 渠道=#562 步 2 真面接线(搜索框定见系统提示);产出结构化候选 JSON" }) };
 }
 function shortlistConsume(ctx, _item, { text }) {
   let out;
@@ -738,11 +760,11 @@ async function SCAN(def, ctx) {
     candidates: [...registry, ...needsRows],
     channels: { registry: regFace.missing ? { status: "missing", n: 0, note: regFace.missing } : { status: "ok", n: registry.length },
       needs: needsMissing ? { status: "missing", n: 0, note: needsMissing } : { status: "ok", n: needsRows.length },
-      web: { status: "placeholder", n: 0, note: "T3 #209 接线(PR3a web_search 渠道;T1 只留占位留痕)" } } });
+      web: { status: "session", n: 0, note: "#562 步 2:web 渠道=SHORTLIST 会话真面工具(web_search/web_read/rss_parse);调用留痕=d2-shortlist-transcript.jsonl registry_seed 行,计数=09-budget.json readings.discover_channels(SCAN 零网络不计数,n=候选宇宙内 web 渠道条目数)" } } });
 }
 
 // MEASURE(#217 T3.5 真接线):确定性测量步(零模型),两测量面:
-//   ①证据存在性:scanEvidenceFace 本地重算(d1 工件零网络;#208 T2 三形);
+//   ①证据存在性:evidenceFace 本地重算(转录指针候选=转录行面,#562 步 2;其余三形=d1 工件零网络;#208 T2);
 //   ②URL 探测:发现宿主 host.call("web_read") 真证据面补发(有 url 候选;faux 面=measure.json
 //     罐装读数零网络,未罐装=io_error 诚实面,永不真联网)。
 // 排他率=SHORTLIST 估值透传(G_MEASURE 钉:测量面无改估权——勿虚构);control_executable=
@@ -754,6 +776,7 @@ const MEASURE_GUARD_CODES = new Set(["repeat_storm", "channel_open", "budget"]);
 async function MEASURE(def, ctx) {
   const scan = j(path.join(ctx.dir, A.DISCOVER_SCAN)) ?? { candidates: [] };
   const shortlist = j(path.join(ctx.dir, A.DISCOVER_SHORTLIST)) ?? { candidates: [] };
+  const transcriptRows = jsonl(path.join(ctx.dir, DISCOVER_SHORTLIST_TRANSCRIPT)); // 转录行(转录面候选复算;缺席=[]→转录指针恒 not ok,宁拒勿假)
   // faux 面方法恒罐装(零网络律:fixture 缺 measure.json=全 io_error 未罐装,不落真网络);
   // 真面=discoveryMethods 真网络(spawn/fetch)。
   const fauxFace = ctx.modelFace === "faux" && typeof ctx.fixturesDir === "string";
@@ -761,7 +784,7 @@ async function MEASURE(def, ctx) {
     ? { methods: fixtureDiscoveryMethods(j(path.join(ctx.fixturesDir, "measure.json")) ?? {}) } : {});
   const results = [];
   for (const c of shortlist.candidates) {
-    const evidence_local_ok = scanEvidenceFace(scan, c.evidence_ptr).ok; // ①本地重算(幽灵指针/幽灵 URL=not ok)
+    const evidence_local_ok = evidenceFace(scan, transcriptRows, c.evidence_ptr).ok; // ①本地重算(幽灵指针/幽灵 URL/未知 call_id=not ok)
     let url_read_ok = null, url_read_code = null; // ②探测三态:true/false=实测量,null=不可算(无 url/被拒/无结构面)
     if (c.url) {
       const sc = (await host.call("web_read", { url: c.url }))?.structuredContent;

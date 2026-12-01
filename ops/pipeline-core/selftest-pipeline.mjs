@@ -2196,15 +2196,18 @@ await t("发现轮全 faux 六步(#207 T1):SCAN..CLOSE 全绿,信封 round=disco
   assert.equal(rdns.control_executable, true, "阳性对照:探测 ok=true 才 true");
   assert.equal(rdns.exclusivity_estimate, 0.42, "排他率透传(SHORTLIST 值)");
   assert.equal(d3.hold_n, 1, "carrier 双面不可算=hold 1(#217 后不再全 hold)");
-  assert.ok(Array.isArray(d3.tool_seeds) && d3.tool_seeds.length === 1
+  assert.ok(Array.isArray(d3.tool_seeds) && d3.tool_seeds.length === 2
     && d3.tool_seeds[0].call_id === "measure-1" && d3.tool_seeds[0].tool === "web_read"
-    && d3.tool_seeds[0].sc.ok === true, "宿主补发留痕 tool_seeds(measure-N call_id)");
+    && d3.tool_seeds[0].sc.ok === true, "宿主补发留痕 tool_seeds(measure-N call_id;#562 步 2 后两个有 url 候选各一次 web_read)");
+  const tor = d3.results.find((x) => x.name === "Example Tor Exit List");
+  assert.equal(tor.evidence_local_ok, true, "转录指针候选存在性:宿主重算走转录行面(#562 步 2),非候选宇宙");
   const d4 = j(path.join(tr.root, "ops", "rounds", RD, "d4-enqueue.json"));
-  assert.deepEqual([d4.n_enqueued, d4.n_skipped], [1, 1], "三判据活路:1 入队 1 skip");
+  assert.deepEqual([d4.n_enqueued, d4.n_skipped], [2, 1], "三判据活路:2 入队(rdns+tor 转录指针候选),carrier 仍 skip(排他率 null;#562 步 2 后)");
   const q = fs.readFileSync(path.join(tr.root, "ops", "queue.md"), "utf8");
   assert.ok(q.includes(`| ${RD} | PROPOSE | rdns |`), "queue.md PROPOSE 候选行真写入(端到端正例)");
-  assert.equal(b.readings.discover_channels.channels.web_read.calls, 1, "CLOSE 读数第三键:web_read 实测 1 调(活宿主面)");
-  assert.deepEqual([b.readings.discover_channels.calls_total, b.readings.discover_channels.blocked_total], [1, 0], "读数总面");
+  assert.equal(b.readings.discover_channels.channels.web_read.calls, 2, "CLOSE 读数第三键:web_read 实测 2 调(rdns+tor 探测;活宿主面)");
+  assert.equal(b.readings.discover_channels.channels.web_search.calls, 1, "CLOSE 读数:web_search 实测 1 调(SHORTLIST 会话罐装 SERP 回合,#562 步 2)");
+  assert.deepEqual([b.readings.discover_channels.calls_total, b.readings.discover_channels.blocked_total], [3, 0], "读数总面");
 });
 
 await t("发现轮工件闭包+SCAN 确定性(#207 T1):轮目录=发现轮固定面(d1-d4+09/gates/state)∪shortlist transcript;候选宇宙两面=源注册表(≥40 已接源,repo 相对 evidence 指针)+NEEDS 缺口行(open/候选),web 面占位留痕;独立树重扫候选名单逐字节同", async () => {
@@ -2221,7 +2224,7 @@ await t("发现轮工件闭包+SCAN 确定性(#207 T1):轮目录=发现轮固定
   assert.ok(needs.every((c) => typeof c.text === "string" && c.text.includes("|")), "needs 条目带 text 原文行证据面(#208 T2:证据永不灭失,面入 d1)");
   assert.ok(reg.every((c) => /^backend\/ipdb\/_sources\/[a-z0-9_]+\.py$/.test(c.evidence_ptr)), "registry 指针=repo 相对模块路径");
   assert.ok(needs.every((c) => /^NEEDS\.md:L\d+$/.test(c.evidence_ptr) && ["open", "候选"].includes(c.status)), "needs 指针=NEEDS.md 行锚+缺口状态闭集");
-  assert.equal(scan.channels.web.status, "placeholder", "web 面占位留痕(T3 #209 接线)");
+  assert.equal(scan.channels.web.status, "session", "web 渠道留痕=SHORTLIST 会话真面(#562 步 2;placeholder 占位退役)");
   const tr2 = mkTree("discover-scan-det");
   await runPipeline({ roundId: "2026-10-26-0942-discover", fixturesDir: DEFAULT_FIXTURES_DIR, env: tr2.env, ...mkIo() });
   const s2 = j(path.join(tr2.root, "ops", "rounds", "2026-10-26-0942-discover", ARTIFACTS.DISCOVER_SCAN));
