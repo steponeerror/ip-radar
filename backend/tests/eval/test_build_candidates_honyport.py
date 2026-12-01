@@ -78,9 +78,6 @@ def test_span_ceil_across_day_boundary(tmp_path):
 def test_bad_header_fails_loud(tmp_path):
     (tmp_path / "honeypot_attackers-2026-11-01.csv").write_text(
         "ip,service\n", encoding="utf-8")
-    try:
+    import pytest
+    with pytest.raises(ValueError, match="bad header"):
         bc.load_honyport(tmp_path)
-    except ValueError as e:
-        assert "bad header" in str(e)
-    else:
-        raise AssertionError("坏表头必须 fail-loud")

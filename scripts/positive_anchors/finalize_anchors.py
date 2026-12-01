@@ -6,6 +6,10 @@
 CSV 份数、`events` 跨日累加);#716 后 load_honyport 口径改为末份
 快照累计值 + observation_span_days,若将来再换锚,先用新口径重建
 候选池并对齐本脚本的 hp_days/hp_last 取数,再跑。
+对齐时的具体坑(#716 评审必改 2):hp_days 第二键若直接换成
+observation_span_days(按天 ceil),511 次平局的 102.68.84.104(约 2 小时)
+与 169.58.196.50(12 分钟)会同分,顺位落到「最近仍活跃」会换成后者;
+2026-12-01 的定稿以首末见原值定胜负,换锚结论以原值为准。
 
 换人规则(任务书原文):
 - 只换「现锚里 honyport 没看到、只有 smallbox 粗出处」的主锚;
@@ -24,7 +28,7 @@ import json
 import sys
 from pathlib import Path
 
-REPO = Path(__file__).resolve().parents[1]
+REPO = Path(__file__).resolve().parents[2]   # scripts/positive_anchors/<本文件> → 仓根
 CAND = REPO / "dev/arch-r4-scan/350/candidates.json"
 DRAFT = REPO / "backend/ipdb/_eval/positive_anchors.json"
 STRATA = ["2-3", "4-8", "9+"]
@@ -34,7 +38,12 @@ from ipdb._eval.config import LINEAGE_CLUSTERS  # noqa: E402
 
 
 def hp_days(e):
+    """旧形状的 days = 日 CSV 份数(#716 前口径)。新形状没有 days → 直接炸,
+    不静默归零(头注释「重跑前须对齐」的机器门;#716 评审建议 5)。"""
     hp = e["components"]["honyport"]
+    if hp and "days" not in hp:
+        raise ValueError(
+            "候选池已是 #716 后形状(无 days):先对齐 hp_days/hp_last 取数再跑(见头注释)")
     return len(hp["days"]) if hp and hp.get("days") else 0
 
 

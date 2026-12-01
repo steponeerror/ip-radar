@@ -1,3 +1,4 @@
+#!/usr/bin/env python3
 """#350 第一步:阳性锚候选清单构建(只读;设计稿 2026-12 §1.3 逐字照做)。
 
 入仓来历:原为 dev/arch-r4-scan/350/build_candidates.py(untracked),
@@ -51,7 +52,7 @@ from datetime import datetime
 from pathlib import Path
 
 REPO = Path(os.environ.get(
-    "IP_RADAR_REPO", Path(__file__).resolve().parents[1]))
+    "IP_RADAR_REPO", Path(__file__).resolve().parents[2]))  # scripts/positive_anchors/<本文件> → 仓根
 MIRROR = REPO / ".eval-prod-data"
 TRUTH_DIR = REPO / "backend/data/eval/monthly/truth-v2/truthv2-202611"
 OUT_DIR = REPO / "dev/arch-r4-scan/350"
@@ -61,10 +62,6 @@ SB_DIR = MIRROR / "truth-v2-capture/snapshots"
 
 # 与月轮 truth-v2-readout-20261125-125945.json 同锚(语料 created_at 派生)
 ASOF = 1795564800.0
-
-os.environ.setdefault("IP_RADAR_DATA_DIR", str(MIRROR))
-os.environ.setdefault("PYTHONHASHSEED", "0")
-sys.path.insert(0, str(REPO / "backend"))
 
 HP_HEADER = ["ip", "service", "protocol", "events", "first_seen", "last_seen"]
 
@@ -118,12 +115,15 @@ def load_honyport(hp_dir=None):
                                                "first": None, "last": None})
                 rec["services"].add(svc)
                 rec["events"] += int(ev)
-                if rec["first"] is None or fs < rec["first"]:
+                # 比较用解析后的时间(评审建议 2:毫秒行「…02.599Z」与整秒行
+                # 「…02Z」按字符串比大小会错 ≤1 秒);输出仍用原串
+                if rec["first"] is None or _hp_ts(fs) < _hp_ts(rec["first"]):
                     rec["first"] = fs
-                if rec["last"] is None or ls > rec["last"]:
+                if rec["last"] is None or _hp_ts(ls) > _hp_ts(rec["last"]):
                     rec["last"] = ls
             for ip, rec in snapshot.items():
                 span = (_hp_ts(rec["last"]) - _hp_ts(rec["first"]))
+                assert span.total_seconds() >= 0, f"{p}: last_seen < first_seen for {ip}"
                 out[ip] = {
                     "services": rec["services"],
                     "events_total": rec["events"],
@@ -166,6 +166,11 @@ def load_smallbox():
 
 
 def main():
+    # 环境只在真正运行时设置(评审必改 1:模块级 setdefault 会在 pytest 收集期
+    # 经 importlib 执行,把 IP_RADAR_DATA_DIR 指到真镜像、绕过 conftest 的 #606 兜底)
+    os.environ.setdefault("IP_RADAR_DATA_DIR", str(MIRROR))
+    os.environ.setdefault("PYTHONHASHSEED", "0")
+    sys.path.insert(0, str(REPO / "backend"))
     ap = argparse.ArgumentParser()
     ap.add_argument("--from-lookup", action="store_true",
                     help="载入 lookup_per_ip.json(lookup 口径)重建候选池"

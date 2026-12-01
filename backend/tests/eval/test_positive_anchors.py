@@ -128,10 +128,13 @@ def test_owner_ruling_swaps_membership():
 def test_honyport_events_from_last_snapshot_truth():
     """honyport evidence = 末份日快照真数(#716):日 CSV 是累计快照,
     跨日文件累加会把同一份证据重复计入。钉一条实值 + 全量自洽:
-    - 84.54.75.116:末份快照 honeypot_attackers-2026-11-25.csv 累计
-      16,011 次(直读 CSV 核过),首末见 2026-11-05T21:40:29Z ~
-      2026-11-06T03:39:43Z(约 6 小时)→ 跨度 ≤ 1 天;旧值 316,003/
-      20 天(20 = 日 CSV 份数)是虚高。
+    - 84.54.75.116:末份快照 .eval-prod-data/truth-v2-honyport/
+      honeypot_attackers-2026-11-25.csv 累计 16,011 次(直读 CSV 核过),
+      首末见 2026-11-05T21:40:29Z ~ 2026-11-06T03:39:43Z(约 6 小时)
+      → 跨度 ≤ 1 天;旧值 316,003/20 天(20 = 日 CSV 份数)是虚高。
+    - 80.94.95.116:同文件 :663 首末见 2026-11-04T15:53:17Z ~
+      2026-11-19T23:31:37Z(15 天 7 小时 38 分)→ 跨度 16(跨日 ceil
+      的实值钉;公式自洽钉抓不住 ceil/floor 同错)。
     - 每条带 honyport 的锚:observation_span_days 必须等于首末见
       时距按天向上取整(自洽;旧「22 天 vs 2 小时」矛盾不再出现)。
     """
@@ -143,6 +146,8 @@ def test_honyport_events_from_last_snapshot_truth():
     hp = by_ip["84.54.75.116"]["evidence"]["components"]["honyport"]
     assert hp["events_total"] == 16011
     assert 0 <= hp["observation_span_days"] <= 1
+    hp2 = by_ip["80.94.95.116"]["evidence"]["components"]["honyport"]
+    assert hp2["observation_span_days"] == 16
     n_hp = 0
     for a in doc["anchors"] + doc["alternates"]:
         hp = a["evidence"]["components"].get("honyport")
