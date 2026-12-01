@@ -73,6 +73,16 @@ COPY backend/ ./backend/
 COPY ops/ ./ops/
 COPY --from=opsagent /opsagent/node_modules ./ops/node_modules
 COPY --from=opsagent /usr/local/bin/node /usr/local/bin/node
+# #712:审计脚本进镜像——#479 乙相位(健康轮同起点盘点定时腿)的
+# sameStartAuditCli(ops/pipeline-core/tools/measurement.mjs)按仓库根拼
+# path.join(ROOT, "scripts", "audit_same_start.py"),容器内 ROOT=/app;镜像此前只
+# COPY backend/ frontend/ ops/ NEEDS.md(.dockerignore 未排除 scripts/,只是没人拷),
+# 2026-12-01 排手动读数时发现:脚本缺席 → python 退出码 2 → 被归为「审计面半死」
+# → 乙相位一开每轮 infra 失败。整个 scripts/ 目录拷入(别的运维脚本顺带可用);
+# scripts/ 不在 sandbox_assert 红线 `git status -- backend/ frontend/` 的路径内,
+# 下方运行时快照仓只 add backend/,不受影响(存在性断言:CI docker job +
+# ops/agent-v2/tests/same-start-audit-image.test.mjs)。
+COPY scripts/ ./scripts/
 COPY .gitignore ./.gitignore
 # #528:发现轮 SCAN needs 面真源(steps.mjs SCAN 经 repoRoot=AGENT_DIR/../.. 解析出 /app/NEEDS.md;
 # 缺文件时步产物留 needs_file: missing——留痕可留,证据面不能因镜像缺文件而恒缺)
