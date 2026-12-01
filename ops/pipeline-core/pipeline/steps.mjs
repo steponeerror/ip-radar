@@ -869,6 +869,11 @@ async function MEASURE(def, ctx) {
 // ENQUEUE_QUALITY_FLAG),不进 skipped。不开票不接源。判据=常量(spec:判据在代码不在
 // prompt,模型无权改)。写败=fail-closed infra(证据不灭失优先于轮成功)。
 export const ENQUEUE_EXCLUSIVITY_GATE = 0.25; // spec T1:排他率预估门槛(常量,步/门同源导出;模型无权改判据——判据在代码不在 prompt;T4 北星校准走旋钮前不动)
+// #562 步 3:提示词「候选攒到 10 条先停」(prompts/discover/shortlist.md 停条件第四条)的
+// 裸数字单源——对拍测试把 shortlist.md 里的数字与本常量比对,漂移即红。停条件≠入队判据:
+// 入队判据仍是上面的代码常量(排他率门等),本值不被任何门消费,不新增门(步 2 评审记一笔
+// 的处理;数值=2026-12-01 提示词现值,改数须提示词与本常量同 PR)。
+export const SHORTLIST_CANDIDATE_SOFT_CAP = 10;
 // #358 同维度不拒收律:FLAG 行标记(非判据常量——0.25 主门槛不动,只改「排他率单项不过」
 // 候选的处置面:notes 声明质量案(机械判定=非空)→ 不静默 skipped,改 FLAG 行人裁,与
 // 运营轮 tools.mjs overlap-REJECT「无实测不得拒,最多 FLAG」同精神;行带排他率读数=人裁可原样回算)。

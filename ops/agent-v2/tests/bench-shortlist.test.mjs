@@ -17,6 +17,7 @@ import os from "node:os";
 import path from "node:path";
 import crypto from "node:crypto";
 import { GATES } from "../../pipeline-core/pipeline/gates.mjs";
+import { SHORTLIST_CANDIDATE_SOFT_CAP } from "../../pipeline-core/pipeline/steps.mjs"; // #562 步 3:提示词停条件裸数字单源
 import { runBenchRound } from "../bench/run-bench.mjs";
 import { shortlistBenchPromptPath } from "../run-discover.mjs";
 
@@ -253,6 +254,14 @@ test("shortlist.md 形状(#562 步 2):搜索框定/假设驱动/site: 算符/停
   for (const f of ["name", "url", "quote", "evidence_ptr", "source_channel", "exclusivity_estimate", "notes"])
     assert.ok(p.includes(f), `输出契约字段缺:${f}`);
   assert.ok(p.includes("代码常量"), "边界铁律:判据在代码不在 prompt");
+});
+
+test("shortlist.md「候选攒到 N 条」== SHORTLIST_CANDIDATE_SOFT_CAP(#562 步 3 对拍:停条件裸数字与代码常量漂移即红;停条件不是入队判据,不新增门)", () => {
+  const p = fs.readFileSync(PROD_PROMPT, "utf8");
+  const m = p.match(/候选攒到 (\d+) 条/);
+  assert.ok(m, "提示词停条件「候选攒到 N 条」句在场");
+  assert.equal(Number(m[1]), SHORTLIST_CANDIDATE_SOFT_CAP,
+    `裸数字(${m?.[1]})与 steps.mjs SHORTLIST_CANDIDATE_SOFT_CAP(${SHORTLIST_CANDIDATE_SOFT_CAP})漂移——改数须提示词与常量同 PR`);
 });
 
 test("G_SCAN 渠道闭集(#562 步 2):web_search/web_read/rss_parse 入集,web 渠道候选过门;web.status 闭集 session/placeholder/missing(#562 步 2 修批,评审必改 3)+web.n 计数复算", () => {
