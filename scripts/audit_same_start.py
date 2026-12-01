@@ -143,6 +143,9 @@ def main() -> int:
                     help="单源原始文件大小上限,超过 → ERROR not audited 行计「审不了」"
                          "(退出码 1;#479:审计在进程内 rebuild,大文件会撞门超时或被 "
                          "内存杀,明确说没审到比静默放行诚实;缺省 1 GiB)")
+    ap.add_argument("--skip-large", action="store_true",
+                    help="超 --max-raw-bytes 降级为 SKIP 行不计数(rc 仍 0):定时健康腿用"
+                         "(超阈只落日志不开票,#479 乙);接入关门不用(超阈要红)")
     args = ap.parse_args()
     data_dir: Path = args.data.resolve()
     if not data_dir.is_dir():
@@ -211,6 +214,11 @@ def main() -> int:
         if size > args.max_raw_bytes:
             # #479:审计在进程内 src.rebuild() 拦 records 流,大文件会撞接入门
             # 超时(10 分钟)或被小机内存杀——「明确说没审到」比静默放行诚实。
+            if args.skip_large:
+                # #479 乙:定时健康腿——超阈降级 SKIP(只落日志不开票,rc 不红;
+                # 接入门不带本旗,超阈仍 ERROR rc 1 门红)。
+                print(f"{src.name}: SKIPPED not audited: {size} > {args.max_raw_bytes} bytes")
+                continue
             print(f"{src.name}: ERROR not audited: {size} > {args.max_raw_bytes} bytes")
             blocked += 1
             continue

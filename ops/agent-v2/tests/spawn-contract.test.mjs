@@ -36,7 +36,7 @@ const listV2Prod = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap
 const V2_PROD_FILES = [...listV2Prod(V2_PROD_DIR)]; // run-health/run-discover 在 agent-v2/ 内,目录遍历已含
 
 // 点式读法扫描(process.env.X / env.X / ctx.env.X 之 X ∈ OPS_*|ZAI_*|DOCS_ROOT|PRECEDENTS_DIR|LEDGER_FILE)
-const INTEREST = /^(OPS_[A-Z0-9_]+|ZAI_[A-Z0-9_]+|DOCS_ROOT|PRECEDENTS_DIR|LEDGER_FILE|IP_RADAR_ALERT_URLS)$/;
+const INTEREST = /^(OPS_[A-Z0-9_]+|ZAI_[A-Z0-9_]+|DOCS_ROOT|PRECEDENTS_DIR|LEDGER_FILE|IP_RADAR_ALERT_URLS|IP_RADAR_SAME_START_AUDIT)$/; // #479 乙:+审计开关
 function scanFile(rel) {
   const text = fs.readFileSync(path.join(OPS, rel), "utf8");
   const hits = new Set();
@@ -143,10 +143,10 @@ test("下标读法词法面:process.env[·]/env[·] 形只出现在已知三文�
   }, "process.env[·] 下标读法面漂移:新读点须入契约表(或带理由入本哨兵清单)");
 });
 
-test("表形状:52 行 name 唯一;行四字段(name/default/consumer/phase);首 41 行与 agent.mjs 原表逐字同序(票 C 删前双源)", () => {
+test("表形状:54 行 name 唯一(#479 乙 +2);行四字段(name/default/consumer/phase);首 43 行与 agent.mjs 原表逐字同序(票 C 删前双源)", () => {
   const names = SPAWN_CONTRACT_ENV.map((r) => r.name);
   assert.equal(names.length, new Set(names).size, "表内无重复键");
-  assert.equal(names.length, 52, `现值 52(原 41 含 PI_CODING_AGENT_DIR + 契约收口 11:7 键裁决清单 + OPS_V2_DB/OPS_ADD_PYTHON 点式扫描实测补 + OPS_V2_DB_LOCK_HELD/OPS_V2_DB_LOCK_WAIT_S 下标读法实测补);值漂移走单源定义文件纪律`);
+  assert.equal(names.length, 54, `现值 54(原 41 含 PI_CODING_AGENT_DIR + 契约收口 11:7 键裁决清单 + OPS_V2_DB/OPS_ADD_PYTHON 点式扫描实测补 + OPS_V2_DB_LOCK_HELD/OPS_V2_DB_LOCK_WAIT_S 下标读法实测补 + #479 乙 IP_RADAR_SAME_START_AUDIT/OPS_SAME_START_AUDIT_TIMEOUT_MS);值漂移走单源定义文件纪律`);
   for (const row of SPAWN_CONTRACT_ENV) {
     for (const k of ["name", "default", "consumer", "phase"]) assert.ok(typeof row[k] === "string" && row[k], `行 ${row?.name} 缺 ${k}`);
     assert.ok(["import-time", "call-time"].includes(row.phase), `行 ${row.name} phase 闭集`);
@@ -154,7 +154,7 @@ test("表形状:52 行 name 唯一;行四字段(name/default/consumer/phase);首
   // 逐字副本锚:表首 41 行与 agent.mjs 原表全名有序相等(agent.mjs 票 C 删前双源;漂移即红)
   const agentSrc = fs.readFileSync(path.join(CORE, "agent.mjs"), "utf8");
   const agentNames = [...agentSrc.matchAll(/\{ name: "([A-Z0-9_]+)"/g)].map((m) => m[1]);
-  assert.equal(agentNames.length, 41, "agent.mjs 原表 41 行(票 C 删后本锚与清单断言随删)");
+  assert.equal(agentNames.length, 43, "agent.mjs 原表 43 行(票 C 删后本锚与清单断言随删;#479 乙 +IP_RADAR_SAME_START_AUDIT/OPS_SAME_START_AUDIT_TIMEOUT_MS)");
   assert.deepEqual(names.slice(0, agentNames.length), agentNames,
     `表首 ${agentNames.length} 行与 agent.mjs 原表逐字同序(双源对拍;2026-11-29 评审建议改 3)`);
   assert.ok(agentSrc.includes("SPAWN_CONTRACT_ENV"), "agent.mjs 原表仍在场(票 C 删前双源)");

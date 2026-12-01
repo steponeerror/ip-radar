@@ -118,7 +118,7 @@ test("健康轮链路 E2E:TRIAGE→WAIT_MODEL(join)→DEEP(evidence)→SYNTH→�
       assert.equal(env.round, "health");
       assert.equal(env.pipeline.round_id, roundId);
       const stageNames = env.pipeline.stages.map((s) => s.name);
-      assert.deepEqual(stageNames, ["TRIAGE", "DISPATCH", "DEEP", "ITEMIZE", "SYNTH", "ANCHOR_SWEEP", "RETRO", "CLOSE"], "TRIAGE 起步→CLOSE 全相位留痕");
+      assert.deepEqual(stageNames, ["TRIAGE", "DISPATCH", "DEEP", "ITEMIZE", "SYNTH", "ANCHOR_SWEEP", "RETRO", "SAME_START_AUDIT", "CLOSE"], "TRIAGE 起步→CLOSE 全相位留痕");
       assert.ok(env.pipeline.stages.every((s) => ["done", "skipped", "degraded"].includes(s.status)), `成功轮 stage 状态闭集:${JSON.stringify(env.pipeline.stages)}`);
       assert.equal(env.pipeline.stages.find((s) => s.name === "ANCHOR_SWEEP").status, "degraded", "锚巡检面死=降级旁路(零网络世界)");
       assert.ok(env.usage.totalTokens > 0, `轮 usage 数字回传(faux 估算面):${JSON.stringify(env.usage)}`);
@@ -490,7 +490,7 @@ test("#430 崩溃恢复重入 CLOSE 成功出口:残留的失败 stages 被本�
       assert.equal(mirror.status, "done");
       assert.equal(mirror.stage, "CLOSE");
       assert.deepEqual(mirror.stages.map((x) => x.name),
-        ["TRIAGE", "DISPATCH", "DEEP", "ITEMIZE", "SYNTH", "ANCHOR_SWEEP", "RETRO", "CLOSE"],
+        ["TRIAGE", "DISPATCH", "DEEP", "ITEMIZE", "SYNTH", "ANCHOR_SWEEP", "RETRO", "SAME_START_AUDIT", "CLOSE"],
         "#430:stages 以本次成功轮 checkpoint 为准(修前=盘上件为底,失败那刻的 [TRIAGE] 残留)");
       assert.equal(mirror.updated_at, STALE_MIRROR_AT, "updated_at 保盘值:终态镜像写不读时钟(#408;读新时钟=重入重写破字节级幂等)");
     } finally { await harness.close(context); }
@@ -795,7 +795,7 @@ test("#490 并发闸=1:DEEP 子任务串行分批(任一时点至多 1 个在途
       assert.equal(outcome.status, "completed", `分批链应照常完成:${JSON.stringify(outcome)}`);
       assert.equal(track.max, 1, `任一时点至多 1 个模型子任务在途(实测峰值 ${track.max})`);
       const env = outcome.result.envelope;
-      assert.deepEqual(env.pipeline.stages.map((s) => s.name), ["TRIAGE", "DISPATCH", "DEEP", "ITEMIZE", "SYNTH", "ANCHOR_SWEEP", "RETRO", "CLOSE"], "分批不改相位面");
+      assert.deepEqual(env.pipeline.stages.map((s) => s.name), ["TRIAGE", "DISPATCH", "DEEP", "ITEMIZE", "SYNTH", "ANCHOR_SWEEP", "RETRO", "SAME_START_AUDIT", "CLOSE"], "分批不改相位面(#479 乙:SAME_START_AUDIT 定时审计相位 RETRO 后 CLOSE 前,缺省关=降级旁路)");
       const verdicts = jsonOf(path.join(w.roundDir, "05-deep-verdicts.json"));
       assert.deepEqual(verdicts.verdicts.map((v) => v.verdict).sort(), ["confirmed", "refuted"], "两批收编照常");
       assert.equal(jsonOf(path.join(w.roundDir, "09-budget.json")).readings.model_calls, 4, "轮累计不变(TRIAGE+DEEP×2+SYNTH)");

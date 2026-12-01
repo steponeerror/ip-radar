@@ -74,6 +74,10 @@ export const SPAWN_CONTRACT_ENV = [
   { name: "OPS_PROBE_CLI_TIMEOUT_MS", default: "1800000", consumer: "tools.mjs(探针 CLI 超时)", phase: "import-time" },
   { name: "OPS_MATRIX_TIMEOUT_MS", default: "1200000", consumer: "tools.mjs(matrix 扫描超时)", phase: "import-time" },
   { name: "OPS_ANCHOR_SWEEP_TIMEOUT_MS", default: "300000", consumer: "tools.mjs anchorSweepCli(锚巡检 CLI 超时,#182;19 锚直调 lookup 远轻于 matrix 全扫)", phase: "import-time" },
+  // #479 乙(定时同起点审计):开关与超时真读方=pipeline/steps.mjs SAME_START_AUDIT 步 +
+  // tools/measurement.mjs sameStartAuditCli(经 ctx.env 传导,param-env 缺省回退点形同上)。
+  { name: "IP_RADAR_SAME_START_AUDIT", default: "0(缺省关:测试/golden/本地零成本;生产 cron 设 1 显式开)", consumer: "pipeline/steps.mjs SAME_START_AUDIT(缺省关=双工件 skip 留痕+门旁路,#479 乙)", phase: "call-time" },
+  { name: "OPS_SAME_START_AUDIT_TIMEOUT_MS", default: "1800000", consumer: "tools.mjs sameStartAuditCli(全量启用源逐个进程内 rebuild,实测见 08b 工件;超=审计面死降级不开票)", phase: "import-time" },
   // #184(finding 出口三件套;spec #180 首批租户 Q6):出口双开关真读方=pipeline/finding-exit.mjs
   // (经 ctx.env 传导;param-env 缺省回退点形——对拍扫描面同名)。IP_RADAR_ALERT_URLS 与 backend
   // _alerts.push 同 env 同 apprise 形(容器 env 经 _round_env 继承透传,双消费面共用一份配置)。

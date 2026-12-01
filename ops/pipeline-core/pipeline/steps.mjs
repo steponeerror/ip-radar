@@ -12,9 +12,10 @@ import path from "node:path";
 import { execFile as execFileCb } from "node:child_process";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
-import { FROZEN_DAYS, matrixScanCli, matrixArtifactText, resolveField, anchorSweepCli } from "../tools.mjs";
+import { FROZEN_DAYS, matrixScanCli, matrixArtifactText, resolveField, anchorSweepCli, sameStartAuditCli } from "../tools.mjs";
 import { loadAnchors, anchorSelect, HIT_CAP } from "./anchors.mjs"; // 锚域词表×旗标选锚(B 三件②;DISPATCH 逐假设判例命中 ≤3,P4 #166)
 import { runFindingExits } from "./finding-exit.mjs"; // #184 finding 出口三件套(gh issue+webhook;RETRO 摘要行在本文件 RETRO)
+import { runSameStartExits, parseAuditStdout } from "./same-start-exit.mjs"; // #479 乙:同起点审计开票出口+stdout 解析单源(步写面/出口同源禁手抄;超阈只落日志不开票)
 import * as budget from "./budget.mjs"; // #199 A5:09-budget.json 读数面(零环:budget 只依赖 node 内置)
 import { mkBreaker, readBreakerKnobs } from "../tools/breaker.mjs"; // #199 B:breaker 观察快照(只读零写;零环:breaker 只依赖 node 内置+lib.sh)
 import { itemSignature, fullDedupKey, createOpsItem, parseItemsTree, CAUSE_GROUP_BY_BUCKET } from "./ops-items.mjs"; // 条目库桥(P4 #166:接 _ops_items 同空间)
@@ -504,6 +505,48 @@ async function ANCHOR_SWEEP(def, ctx) {
   return { degraded: `anchor_sweep_degraded:${r.env.code}(巡检面死,失败信封落件;出口三件套零触发)`, skipGate: true };
 }
 
+// ── SAME_START_AUDIT(#479 乙):生产数据目录定时同起点审计(零模型零网络,只读)──
+// 求值=tools.mjs sameStartAuditCli(scripts/audit_same_start.py 全量模式 + --skip-large;nice
+// 后台活;数据目录只读三重保证见脚本头)。判断面=开票出口 runSameStartExits(有碰撞源或
+// rc≠0 → gh issue needs-triage 一张;超阈降级 SKIP 只落工件不开票;emit 守卫防 resume 重发;
+// fail-soft 永不败轮,replay 零外发)。env IP_RADAR_SAME_START_AUDIT=1 显式开,缺省关:
+// 测试/golden/本地零成本零意外(工件 status=skip 留痕 + 门旁路),生产 cron 开。
+async function SAME_START_AUDIT(def, ctx) {
+  const auditEnv = ctx.env ?? {};
+  const enabled = String(auditEnv.IP_RADAR_SAME_START_AUDIT ?? process.env.IP_RADAR_SAME_START_AUDIT ?? "") === "1";
+  if (!enabled) { // 缺省关:双工件 skip 留痕(无证据即无话;名表闭包面两件都在)+ 门旁路(零成本轮不背审计面)
+    // emit 守卫同律:同轮出口工件已记 emitting/emitted → 不重写(中途关开关的 resume 窗,宁少算交人工)
+    const exitsPath = path.join(ctx.dir, A.SAME_START_AUDIT_EXITS);
+    let prevPhase = null;
+    try { prevPhase = JSON.parse(fs.readFileSync(exitsPath, "utf8"))?.phase ?? null; } catch { /* 无工件=首程 */ }
+    if (prevPhase !== "emitting" && prevPhase !== "emitted")
+      fs.writeFileSync(exitsPath, `${JSON.stringify({ phase: "skip", round_id: ctx.roundId,
+        reason: "IP_RADAR_SAME_START_AUDIT 未开(缺省关;生产 cron 显式开,#479 乙)" }, null, 2)}\n`);
+    fs.writeFileSync(path.join(ctx.dir, A.SAME_START_AUDIT), `${JSON.stringify({
+      status: "skip", round_id: ctx.roundId, generated_at: new Date().toISOString(),
+      reason: "IP_RADAR_SAME_START_AUDIT 未开(缺省关;生产 cron 显式开,#479 乙)",
+    }, null, 2)}\n`);
+    return { degraded: "same_start_audit_disabled(IP_RADAR_SAME_START_AUDIT=0 缺省关,双工件 skip 留痕)", skipGate: true }; // reason 带数字可回算(门留痕哨,selftest 钉面)
+  }
+  const r = await sameStartAuditCli(); // rc 0/1/2 都是读数(round.sh T3 判例);超时/spawn 死=审计面死
+  if (!r.ok) {
+    fs.writeFileSync(path.join(ctx.dir, A.SAME_START_AUDIT), `${JSON.stringify(r.env, null, 2)}\n`);
+    return { degraded: `same_start_audit_degraded:${r.env.code}(审计面死,失败信封落件;出口零触发)`, skipGate: true };
+  }
+  const parsed = parseAuditStdout(r.stdout);
+  const sources = parsed.ok ? parsed.sources : [];
+  fs.writeFileSync(path.join(ctx.dir, A.SAME_START_AUDIT), `${JSON.stringify({
+    status: "ok", round_id: ctx.roundId, generated_at: new Date().toISOString(),
+    rc: r.rc, cmd: r.cmd, n_collision_sources: sources.filter((s) => (s.same_start_groups ?? 0) > 0).length,
+    n_oversize: sources.filter((s) => s.status === "oversize").length, sources,
+    ...(parsed.ok ? {} : { parse_reason: parsed.reason }),
+  }, null, 2)}\n`);
+  ctx.state.same_start_audit_exits = await runSameStartExits({ roundId: ctx.roundId,
+    audit: parsed.ok ? { ok: true, rc: r.rc, stdout: r.stdout } : null,
+    dir: ctx.dir, env: ctx.env, replayOf: ctx.state?.replay_of ?? null }); // 信封留痕(skip/failed 同合法态)
+  return undefined; // 读数面照常评门(门验形状+计数自洽,不持碰撞)
+}
+
 // ── 模型步装配/收编(faux.mjs 真 Agent 循环的上下文与落盘;判断仍全在模型步+门)────────
 // 空转金轨迹(#162 审 P2-2,2026-10-23 裁定①):零 need_deep 轮 DEEP 仍跑一条 canned-假设 faux 回路,
 // 零成本保模型步回路活性;金轨迹 hid 不入 verdicts(不污染条目),由 deepFinalize 收编为 golden_track。
@@ -867,7 +910,7 @@ async function ENQUEUE(def, ctx) {
     gate_exclusivity: ENQUEUE_EXCLUSIVITY_GATE, enqueued, skipped, flagged, n_enqueued: enqueued.length, n_skipped: skipped.length, n_flagged: flagged.length });
 }
 
-const SCRIPT = { PROBE, VERIFY, DISPATCH, ITEMIZE, RETRO, ANCHOR_SWEEP, CLOSE, SCAN, MEASURE, ENQUEUE };
+const SCRIPT = { PROBE, VERIFY, DISPATCH, ITEMIZE, RETRO, ANCHOR_SWEEP, SAME_START_AUDIT, CLOSE, SCAN, MEASURE, ENQUEUE };
 export async function runStage(def, ctx) {
   const fn = SCRIPT[def.name];
   if (!fn) throw Object.assign(new Error(`脚本步未实现:${def.name}(定义表与实现漂移)`), { code: "infra" });

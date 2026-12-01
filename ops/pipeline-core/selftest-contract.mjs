@@ -128,6 +128,7 @@ await t("表:SPAWN_CONTRACT_ENV 名集=规格 16 项+…(增补链见 agent.mjs 
     "OPS_DISCOVER_WEB_SEARCH_PER_ROUND", "OPS_DISCOVER_WEB_READ_PER_ROUND", "OPS_DISCOVER_RSS_PARSE_PER_ROUND", // #528 发现通道每轮帽三旋钮(tools/shared.mjs B 单源)
     "OPS_BREAKER_THRESHOLD", "OPS_BREAKER_COOLDOWN_S", // #199 交付B:tools/breaker.mjs readBreakerKnobs 单源实读
     "OPS_GH_REPO", // #348 修法 A:gh 开票仓址定向(finding-exit.mjs 透传 --repo)
+    "IP_RADAR_SAME_START_AUDIT", "OPS_SAME_START_AUDIT_TIMEOUT_MS", // #479 乙:定时同起点审计开关/超时(steps.mjs SAME_START_AUDIT 步 + sameStartAuditCli 单源实读)
     "OPS_MODEL_MAX_INFLIGHT", "OPS_MODEL_RETRY_BACKOFF_S" // #490:模型并发闸/退避(model-errors.mjs 单源实读)
   ].sort());
 });

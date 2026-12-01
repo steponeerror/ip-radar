@@ -19,6 +19,8 @@
 - 原始文件超过 --max-raw-bytes → ERROR not audited 行 + 退出码 1
   (审计在进程内 rebuild,大文件会超时/被内存杀,明确说没审到);全量模式
   缺文件仍 SKIPPED 放行、退出码 0(生产上有的源就是没文件,不该红);
+- #479 乙:--skip-large 在场时超阈降级 SKIPPED not audited 行 + 退出码 0
+  (定时健康腿专用:超阈只落日志不开票);
 - 不给 `--sources` 时全部登记源都出现在输出里(缺省行为不变)。
 """
 import os
@@ -156,6 +158,17 @@ def test_over_max_raw_bytes_rc1(tmp_path):
     r = _run(tmp_path, "--sources", _PLAIN_SOURCE, "--max-raw-bytes", "4")
     assert r.returncode == 1
     assert f"{_PLAIN_SOURCE}: ERROR not audited: {len(payload)} > 4 bytes" in r.stdout
+
+
+def test_skip_large_downgrades_to_skipped_rc0(tmp_path):
+    """#479 乙:--skip-large 在场时超阈降级 SKIPPED not audited 行 + rc0(定时健康腿
+    专用:超阈只落日志不开票,rc 不红;接入门不带本旗仍 ERROR rc1,见上条)。"""
+    payload = "203.0.113.5\n198.51.100.7\n"  # 25 字节
+    (tmp_path / _PLAIN_FILE).write_text(payload, encoding="utf-8")
+    r = _run(tmp_path, "--sources", _PLAIN_SOURCE, "--max-raw-bytes", "4", "--skip-large")
+    assert r.returncode == 0
+    assert f"{_PLAIN_SOURCE}: SKIPPED not audited: {len(payload)} > 4 bytes" in r.stdout
+    assert "ERROR" not in r.stdout
 
 
 def test_full_mode_missing_raw_file_still_skipped_rc0(tmp_path):

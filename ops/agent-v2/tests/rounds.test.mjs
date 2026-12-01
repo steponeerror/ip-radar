@@ -126,12 +126,12 @@ test("ops-model-round E2E:TRIAGE 一发→03-triage-hypotheses.json 落盘→G_T
 });
 
 // ── ④ 健康轮结构面:相位闭集 + 轮始旋钮判例 ──────────────────────────────────
-test("健康轮相位闭集=旧 runnableOf(PROBE…RETRO)+CLOSE+WAIT_MODEL+FAILED;stage 闭集;requestId 形状", () => {
+test("健康轮相位闭集=旧 runnableOf(PROBE…SAME_START_AUDIT)+CLOSE+WAIT_MODEL+FAILED;stage 闭集;requestId 形状", () => {
   const oldRunnable = HEALTH_PIPELINE.filter((d) => d.kind === "script" || d.kind === "model").map((d) => d.name);
   assert.deepEqual(RUNNABLE, oldRunnable, "v2 相位序=旧 runnableOf 单源推导");
-  assert.equal(RUNNABLE[RUNNABLE.length - 1], "RETRO");
+  assert.equal(RUNNABLE[RUNNABLE.length - 1], "SAME_START_AUDIT"); // #479 乙:RETRO 后 CLOSE 前插审计步
   const phases = Object.keys(OPS_HEALTH_ROUND.definition.phases).sort();
-  assert.deepEqual(phases, [...oldRunnable, "CLOSE", "WAIT_MODEL", "FAILED"].sort(), "相位闭集=十态+join+书挡");
+  assert.deepEqual(phases, [...oldRunnable, "CLOSE", "WAIT_MODEL", "FAILED"].sort(), "相位闭集=可跑步态+join+书挡(#479 乙 12 态)");
   assert.deepEqual(MODEL_STAGES.sort(), ["DEEP", "SYNTH", "TRIAGE"]);
   assert.equal(modelRequestId("r1", "TRIAGE"), "round-r1-TRIAGE");
   assert.equal(modelRequestId("r1", "DEEP", "hyp 2"), "round-r1-DEEP-hyp-2", "hid 经 hidSlug(hyp 2→hyp-2)");
