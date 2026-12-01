@@ -110,7 +110,8 @@ LMDB sidecar 两形态：epoch 目录 rmtree、ptr/count/cov 文件 unlink）。
 并集）；per-list tags 归属 + mtime 门控看 `firehol.py`。
 **实现后必跑：** `python scripts/audit_same_start.py --sources <源名>`（**从仓库根**，
 脚本在 `scripts/` 不在 `backend/`；目录源是 same-start CIDR 冲突的已知高发面）。
-输出 `SKIPPED no raw file` 等于没审到，不算过；原始文件不在默认的 `backend/data`
+输出 `ERROR no raw file`（退出码 1）等于没审到，门红不算过；原始文件超
+`--max-raw-bytes`（缺省 1 GiB）同样退出码 1；原始文件不在默认的 `backend/data`
 时要加 `--data <数据目录>`（`--data` 会覆盖 `IP_RADAR_DATA_DIR`）。
 
 ## 5. `field_map`（声明式列→槽路由）

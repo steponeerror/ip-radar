@@ -961,8 +961,8 @@ const C6_EXPORT_FACE = [
   "classifyChannelError", "classifyMcpSearchError", "classifyWebStatus", "closureCheck",
   "countFeedKeys", "fmField", "ghIssueCreate", "matrixArtifactText", "matrixScanCli",
   "normalizeJinaRead", "parseMcpSearchText", "parseRss", "parseSerp", "pinnedLookup",
-  "resolveField", "resolvePrecedentsDir", "safeFetch", "searchPrecedentsCore",
-];
+  "resolveField", "resolvePrecedentsDir", "safeFetch", "sameStartAuditCli", "searchPrecedentsCore",
+]; // #479 乙:+sameStartAuditCli(同起点审计定时腿 CLI 单源)
 
 
 // ── #199 交付B:跨轮通道熔断器(纯核 + 有态壳 + ToolHost 接线)────────────────

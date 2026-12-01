@@ -8,6 +8,14 @@
         "-q"
       ],
       "cwd": "backend"
+    },
+    {
+      "args": [
+        "scripts/audit_same_start.py",
+        "--sources",
+        "sample_block_list"
+      ],
+      "cwd": ""
     }
   ]
 }

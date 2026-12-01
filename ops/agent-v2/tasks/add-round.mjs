@@ -488,6 +488,17 @@ export function implementSummaryShape(s) {
 // GATE 命令集:真实面=定案 8 三连(逐源测试+source_infra+同起点审计;解释器由调用方
 // 传入=主检出 venv 绝对路径);faux 面=fixtures/add/gate.json 罐装清单(命令真执行,
 // 只是最小沙箱树跑不了全仓三连——机制面等价:执行+记录+门红绿)。
+// 接入关审计阈值旋钮(修批评审建议 7):env OPS_ADD_AUDIT_MAX_RAW_BYTES 可调,缺省不旋——
+// 未设时不带旗,argv 与修批前字节级同形(脚本缺省 1 GiB 同值);设了必须是正整数,否则
+// fail-loud 不静默回落(候选原始文件 > 上限走 ERROR not audited rc1 门红,只能调 env 不能改代码)。
+const addAuditMaxRawBytes = () => {
+  const v = process.env.OPS_ADD_AUDIT_MAX_RAW_BYTES;
+  if (v === undefined || v === "") return null;
+  const n = Number(v);
+  if (!Number.isInteger(n) || n <= 0)
+    throw Object.assign(new Error(`OPS_ADD_AUDIT_MAX_RAW_BYTES 必须是正整数字节数,得到:${v}`), { code: "infra" });
+  return n;
+};
 export function gateCommandsFor({ stem, modelFace, fixturesDir }) {
   if (modelFace === "faux" && typeof fixturesDir === "string") {
     const p = path.join(fixturesDir, "gate.json");
@@ -506,12 +517,14 @@ export function gateCommandsFor({ stem, modelFace, fixturesDir }) {
     { args: ["-m", "pytest", "tests/source_infra/", "-q", "--ignore=tests/source_infra/test_feeds_manifest_sync.py"], cwd: "backend" },
     // #476:同起点盘点只留一份,改跑拦截 records 流的 audit_same_start.py(--sources
     // 点名候选源)。#575 步 2 起脚本降级为信息性盘点(新键格式下同起点异长
-    // 各占一键,是常态不是违例):盘点本身恒 rc0,门不再靠它拦碰撞;名字没
-    // 登记/禁用 → 脚本 ERROR + rc2(配置错误档)= 门红,仍拦「审不了」的候选源。
-    // 注意:这判据只在名字层面成立——沙箱 backend/data 没有候选源的数据文件,
-    // 轮内实际走 SKIPPED 放行(评审①查实:旧门历史六轮同样空转),这道门在轮内
-    // 实际不审,补法见 #479。
-    { args: ["scripts/audit_same_start.py", "--sources", stem], cwd: "" },
+    // 各占一键,是常态不是违例):碰撞不持门;名字没登记/禁用 → 脚本 ERROR +
+    // rc2(配置错误档)= 门红;#479 起点名源缺原始数据文件或超 --max-raw-bytes
+    // → ERROR + rc1 = 门红(实现提示词硬规定把完整数据文件存沙箱 backend/data/<
+    // 声明的 filename>,缺了=没执行=红;评审①:修前沙箱无文件走 SKIPPED 放行
+    // rc0,这道门历史六轮空转。修批:盘点「本身恒 rc0」措辞不准——超阈不分模式
+    // 都计 rc1,见脚本 docstring;阈值旋钮见下方 OPS_ADD_AUDIT_MAX_RAW_BYTES 注)。
+    { args: ["scripts/audit_same_start.py", "--sources", stem,
+      ...(addAuditMaxRawBytes() == null ? [] : ["--max-raw-bytes", String(addAuditMaxRawBytes())])], cwd: "" },
   ];
 }
 

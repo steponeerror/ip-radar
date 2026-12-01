@@ -314,6 +314,30 @@ export const GATES = {
     if (ledger === null || !ledger.includes(`${LEDGER_TAGS[ctx.type ?? "health"]}:${key}`)) return fail("台账读回缺本轮行", inputs);
     return pass(`retro schema 过(${(r.candidates ?? []).length} 候选,到点复审 ${(r.rules_due_review ?? []).length},通道矛盾 ${(r.channel_conflicts ?? []).length});台账行读回;sandbox rc=0`, inputs);
   },
+  // G_SAME_START_AUDIT(#479 乙):定时同起点审计工件可解析+计数自洽(审计判断面=开票出口
+  // fail-soft,不持门,同 ANCHOR_SWEEP 谱系:门验形状不验碰撞数);skip 态(环境未开/数据目录
+  // 缺席)只验 reason 在场。键序=执行序(RETRO 后 CLOSE 前)。
+  G_SAME_START_AUDIT: (ctx) => {
+    const inputs = [A.SAME_START_AUDIT];
+    const d = j(path.join(ctx.dir, A.SAME_START_AUDIT));
+    if (!d) return fail(`${A.SAME_START_AUDIT} 不可解析`, inputs);
+    if (d.status === "skip")
+      return typeof d.reason === "string" && d.reason
+        ? pass(`skip 留痕:${d.reason}(不持门)`, inputs)
+        : fail("status=skip 缺 reason(无证据即无话)", inputs);
+    if (d.round_id !== ctx.roundId) return fail(`round_id=${d.round_id}≠${ctx.roundId}`, inputs);
+    if (typeof d.rc !== "number" || typeof d.dur_ms !== "number") return fail("rc/dur_ms 缺席或非数字", inputs);
+    if (typeof d.parse_reason === "string" && d.parse_reason)
+      return fail(`审计 stdout 解析失败:${d.parse_reason}(零碰撞不可当盘点全绿,修批评审必改 2)`, inputs);
+    if (!Array.isArray(d.sources)) return fail("sources 非数组", inputs);
+    const collide = d.sources.filter((r) => (r?.same_start_groups ?? 0) > 0).length;
+    if (d.n_collision_sources !== collide)
+      return fail(`n_collision_sources=${d.n_collision_sources}≠回算 ${collide}(工件自洽哨)`, inputs);
+    const oversize = d.sources.filter((r) => r?.status === "oversize").length;
+    if (d.n_oversize !== oversize)
+      return fail(`n_oversize=${d.n_oversize}≠回算 ${oversize}(超阈值只落日志不开票面,须可对账)`, inputs);
+    return pass(`审计 ${d.sources.length} 源 rc=${d.rc} 碰撞源 ${d.n_collision_sources} 超阈跳过 ${d.n_oversize}(开票出口 fail-soft,见 exits 工件)`, inputs);
+  },
   // G_CLOSE:信封单行 JSON 落 stdout(书挡门;重放不入 CLOSE)
   G_CLOSE: (ctx) => {
     const inputs = ["(stdout 轮次信封)", A.BUDGET];
