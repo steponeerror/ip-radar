@@ -1,5 +1,6 @@
 // channels.mjs — 渠道闭集单源(#562 收尾三件之三:原 gates.mjs SCAN_CHANNELS/SCAN_WEB_CHANNELS
-// 与 discover-candidate.mjs SOURCE_CHANNELS 两套手抄闭集收一份,窄集从宽集派生,不再手抄)。
+// 与 discover-candidate.mjs SOURCE_CHANNELS 两套手抄闭集收一份,窄集从宽集派生,不再手抄;
+// #719 / 步 2 评审记一笔:562-step2/review-report.md)。
 // 两套语义面不同:
 //  SCAN_* = 转录/扫描面细粒度渠道(G_SHORTLIST/G_SCAN 渠道↔转录行 tool 互证;web 三员=
 //    discovery-host.mjs DISCOVERY_TOOLS 同值)。值域=基准契约 shortlist-bench.md 输出契约/设计 §3。

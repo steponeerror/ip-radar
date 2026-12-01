@@ -1,4 +1,4 @@
-// citation.mjs — #208 T2:span 级逐字回引(发现轮)。
+// citation.mjs — #208 T2:span 级逐字回引(发现轮;#719 / 步 2 评审记一笔:562-step2/review-report.md)。
 // 定位:纯函数面,零 IO/零模型/零网络。三律:
 //  ① 逐字律:quote 必须是证据面的原样子串(不 trim/不规范化/不改写);
 //  ② URL 边界律(判例自铸,spec T2 三负例):quote 里的 URL 形 token 须在证据面以

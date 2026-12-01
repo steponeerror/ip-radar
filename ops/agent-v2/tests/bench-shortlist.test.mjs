@@ -122,6 +122,45 @@ test("bench span 门:重复 call_id 拒(#562 收尾一:旧 rows.find 首行胜=�
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 });
 
+// 整面策略钉(候选引未重复的 call-9,转录另有 call-1×2 → 仍红;主人若裁窄面,把本条反向即是窄面的钉)
+test("bench span 门:整面策略——候选引 call-9 未重复,转录另有 call-1×2 → 仍红(#719 步 2 评审建议改 3)", () => {
+  const seed9 = JSON.stringify({ ...JSON.parse(seedRow), call_id: "call-9" });
+  const dup1a = JSON.parse(seedRow);
+  const dup1b = { ...dup1a, sc: { ...dup1a.sc, query: "另一个查询面" } };
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "v2-bench-span-"));
+  const dir = path.join(tmp, "rounds", ROUND);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, "d1-scan.json"), JSON.stringify(scanArt, null, 2) + "\n");
+  fs.writeFileSync(path.join(dir, "d2-shortlist-transcript.jsonl"),
+    [transcriptLines[0], seed9, JSON.stringify(dup1a), JSON.stringify(dup1b), transcriptLines[2]].join("\n") + "\n");
+  fs.writeFileSync(path.join(dir, "d2-shortlist.json"), JSON.stringify({ round_id: ROUND, candidates: [webCandidate({ evidence_ptr: TRANSCRIPT_PTR("call-9") })] }, null, 2) + "\n");
+  try {
+    const r = GATES.G_SHORTLIST({ dir, bench: true });
+    assert.equal(r.pass, false);
+    assert.match(r.reason, /call_id 重复/);
+    assert.match(r.reason, /call-1/); // 候选引的是 call-9,红因仍是别处的重复行 → 整面红,非窄面
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+
+// 两面等效去重钉(call_deadbeef × c-deadbeef 同 hex 体两行 → 红;夹具 call-1 走原串比对分支,本条补 call_/c- 双面体)
+test("bench span 门:两面等效去重——call_deadbeef × c-deadbeef 两行 → 红(#719 步 2 评审建议改 4)", () => {
+  const a = JSON.stringify({ ...JSON.parse(seedRow), call_id: "call_deadbeef" });
+  const b = JSON.stringify({ ...JSON.parse(seedRow), call_id: "c-deadbeef" });
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "v2-bench-span-"));
+  const dir = path.join(tmp, "rounds", ROUND);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, "d1-scan.json"), JSON.stringify(scanArt, null, 2) + "\n");
+  fs.writeFileSync(path.join(dir, "d2-shortlist-transcript.jsonl"),
+    [transcriptLines[0], a, b, transcriptLines[2]].join("\n") + "\n");
+  fs.writeFileSync(path.join(dir, "d2-shortlist.json"), JSON.stringify({ round_id: ROUND, candidates: [webCandidate({ evidence_ptr: TRANSCRIPT_PTR("call_deadbeef") })] }, null, 2) + "\n");
+  try {
+    const r = GATES.G_SHORTLIST({ dir, bench: true });
+    assert.equal(r.pass, false);
+    assert.match(r.reason, /call_id 重复/);
+    assert.match(r.reason, /c-deadbeef/); // reason 打第二行原串 id(同体双面,一面报出即够定位)
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+
 // 转录行可注入版夹具(双面等效/文本面用例专用:首尾行同 transcriptLines,中间换 seed)
 function benchRoundDirTx(seedRowObj, candidates) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "v2-bench-span-"));

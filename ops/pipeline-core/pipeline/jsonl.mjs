@@ -1,4 +1,4 @@
-// jsonl.mjs — JSONL 行读面单源(#562 收尾三件之二:原四份手抄拷贝收一份)。
+// jsonl.mjs — JSONL 行读面单源(#562 收尾三件之二:原四份手抄拷贝收一份;#719 / 步 2 评审记一笔:562-step2/review-report.md)。
 // 旧拷贝(行为判据逐字节一致,以 gates.mjs 表达式为母本):pipeline/gates.mjs jsonl /
 // pipeline/steps.mjs jsonl / pipeline/discovery-host.mjs replayDiscoverSeeds 内联循环 /
 // agent-v2 tasks/add-round.mjs jsonlOf。契约:
