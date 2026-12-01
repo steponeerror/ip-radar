@@ -344,7 +344,7 @@ def test_runner_func_legs(tmp_path, monkeypatch):
     assert by_id["f-missing"]["status"] == "failure"
 
 
-def test_markdown_shows_no_reading_for_real_recall_row():
+def test_markdown_shows_no_reading_for_none_oracle_row():
     """召回行已接读数(#350);本用例改钉「无读数显形」通用面(oracle=none
     的一致性行,现行=一致性 c2 行)。"""
     doc = load_contract(CONTRACT_PATH)

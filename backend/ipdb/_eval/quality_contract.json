@@ -150,7 +150,7 @@
         "kind": "func",
         "ref": "ipdb._eval.mutation_check.run_mutation_check"
       },
-      "expectation": "survived=0 零容忍:门漏放行=开 finding 票人裁,绝不自动改门(验门不持门,故 verdict=finding);本轮已知盲区=字段错形部分坍塌(键 500→200,字节面净变低于 S7 的 20% 阈)逃逸全部可跑门,宪章捕获者=阳性锚召回(#350 未建);c2 幂等/golden 对拍两门前提未成熟如实无读数",
+      "expectation": "survived=0 零容忍:门漏放行=开 finding 票人裁,绝不自动改门(验门不持门,故 verdict=finding);本轮已知盲区=字段错形部分坍塌(键 500→200,字节面净变低于 S7 的 20% 阈)逃逸全部可跑门,宪章捕获者=阳性锚召回(#350 v0 建成但只测量不持门,未接入本自检门族,捕获者仍未到位);c2 幂等/golden 对拍两门前提未成熟如实无读数",
       "verdict": "finding",
       "track": "baseline",
       "trigger": "round",

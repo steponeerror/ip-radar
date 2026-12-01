@@ -168,6 +168,23 @@ def test_honeypot_derived_sources_do_not_count_as_hits():
     assert missed["203.0.113.2"]["k_all"] == 2       # 回声不是印证,但留痕
 
 
+def test_derived_only_cluster_disclosure():
+    """derived_only(评审必改 2): 只被同一派生簇(config.LINEAGE_CLUSTERS)
+    内源指控的锚单列披露;k_nonhoneypot 原样双报不折减(truth_v2 同律)。"""
+    doc = _synthetic_doc()
+    reg = _FakeRegistry(
+        {"203.0.113.1": ["firehol", "ipsum"],   # 全属声明派生簇 → 计入
+         "203.0.113.2": ["firehol", "src_a"],   # 簇内 + 独立源 → 不计
+         "203.0.113.3": ["src_c"]},             # 单源 k=1 → 不计
+        sources=[_FakePlainSource("src_a"), _FakePlainSource("src_c")])
+    res = positive_recall(reg.lookup, doc, sources=reg.sources, asof=None)
+    assert res["derived_only"] == 1
+    assert res["hits"] == 3                     # 判据不因派生簇变
+    by_ip = {r["ip"]: r for r in res["per_anchor"]}
+    assert by_ip["203.0.113.1"]["k_nonhoneypot"] == 2   # 原样双报不折减
+    assert by_ip["203.0.113.1"]["hit"] is True
+
+
 def test_missed_anchor_reports_sampling_sources_fate():
     doc = _synthetic_doc()
     reg = _FakeRegistry({"203.0.113.3": ["src_c"]})   # .1/.2 本次零指控
@@ -216,6 +233,23 @@ def test_rir_gate_stale_allocation_keeps_anchor():
     assert res["hits"] == 1
 
 
+def test_rir_gate_boundary_date():
+    """边界(评审建议 ④): 分配日 == cutoff(采样日当天)也剔,
+    前一天保留 —— 实现 = YYYYMMDD 整数 >= 比较,措辞「采样日起
+    (含当日)」,不是「采样日后」。"""
+    import ipaddress
+    doc = _synthetic_doc()
+    start = int(ipaddress.IPv4Address("203.0.113.2"))
+    reg = _FakeRegistry({"203.0.113.2": ["src_a"]})
+    eq = positive_recall(reg.lookup, doc, sources=reg.sources, asof=None,
+                         rir_ranges=[(start, 1, "20261129")])
+    assert [f["ip"] for f in eq["rir"]["filtered"]] == ["203.0.113.2"]
+    assert eq["n_measured"] == 2 and eq["hits"] == 0
+    lt = positive_recall(reg.lookup, doc, sources=reg.sources, asof=None,
+                         rir_ranges=[(start, 1, "20261128")])
+    assert lt["rir"]["n_filtered"] == 0 and lt["hits"] == 1
+
+
 # ── 4. CP 精确界数值锚(变异面:换正态近似必红)────────────────────
 
 
@@ -260,6 +294,9 @@ def test_render_section_and_na_sentinel():
     assert "draft-awaiting-owner-review" in text      # 未过目=试算声明
     assert f"{ips[29]}" in text                       # 漏报锚逐条
     assert "| src_a | 29 " in text                    # 逐源命中表
+    assert "读数源 本件" in text                      # 无 artifact 回退「本件」
+    assert "证据面=本轮库(非采样期快照)" in text      # 证据面声明(评审建议 3)
+    assert "其中只被同一派生簇指控的锚:0" in text     # derived_only 行(评审必改 2)
     assert render_positive_recall_section(None)[-1].startswith(
         "- 阳性锚召回 N/A")
 
@@ -335,7 +372,6 @@ def test_monthly_dry_run_report_carries_recall_section(tmp_path):
     (rep / "model").mkdir(parents=True)
     doc = load_positive_anchors()
     res = positive_recall(reg.lookup, doc, sources=sources, asof=None)
-    res["anchors"] = res["anchors"] | {}
     (rep / "model" / "positive-recall-20260101-000000.json").write_text(
         json.dumps(res, ensure_ascii=False), encoding="utf-8")
     md, _items, _readout = run_readout(reg, rep, assets_dir=assets,
@@ -351,3 +387,44 @@ def test_monthly_dry_run_report_carries_recall_section(tmp_path):
     md2, _i2, _r2 = run_readout(reg, rep2, assets_dir=assets,
                                 keysets_dir=kdir, run_seed=1, run_id="r2")
     assert "阳性锚召回 N/A" in md2.read_text(encoding="utf-8")
+
+
+# ── 7. CLI 级(#350 评审必改 1 + 建议 ⑧)──────────────────────────
+
+
+def test_cli_positive_recall_zero_measured_prints_na(tmp_path, monkeypatch,
+                                                     capsys):
+    """全部锚被 rir 闸过滤 → 非 --json 跑法 rc 0、rate/CP95 无读数显形
+    N/A,不 TypeError(clopper_pearson(0,0) = (None, None),渲染面同态
+    同律)。桩打在公有名缝(positive_recall.run_positive_recall /
+    __main__.report_dir):私名 patch 计数基线不升(#557 基线只能降,
+    评审建议的 _real_registry 桩会把 M._real_registry 计数抬到 15,
+    与任务书「基线 195 不许升」硬线冲突,取硬线)。"""
+    from ipdb._eval import __main__ as M
+    from ipdb._eval import positive_recall as pr
+
+    def _fake_run(registry, out_dir=None, *, rir_dir=None):
+        assert rir_dir is None                     # 生产缺省闸面,非测试后门
+        return {
+            "kind": "positive_recall",
+            "anchors": {"version": 1,
+                        "status": "draft-awaiting-owner-review",
+                        "n_total": 30, "n_alternates": 10},
+            "hits": 0, "n_measured": 0, "rate": None,
+            "n_total": 30,
+            "cp95": {"level": 0.95, "lo": None, "hi": None},
+            "missed": [],
+            "rir": {"applied": True, "cutoff": "2026-11-29",
+                    "n_filtered": 30},
+            "eval_env": "dev",
+        }
+
+    monkeypatch.setattr(pr, "run_positive_recall", _fake_run)
+    monkeypatch.setattr(M, "report_dir", lambda: tmp_path)
+    rc = M.main(["--positive-recall"])
+    assert rc is None                              # 分支正常 return = rc 0
+    out = capsys.readouterr().out
+    assert "命中 0/0(测;清单 30)" in out
+    assert "rate=N/A" in out
+    assert "CP95 N/A" in out                       # 必改 1:不 TypeError
+    assert "rir过滤 30" in out

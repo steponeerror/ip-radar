@@ -12,6 +12,7 @@ from collections import Counter
 from ipdb import _registry
 from ipdb._eval import config
 from ipdb._eval.positive_recall import load_positive_anchors
+from ipdb._reserved import is_reserved
 
 LAYERS = {"2-3", "4-8", "9+"}
 N_MAIN, N_ALT = 30, 10
@@ -49,6 +50,8 @@ def test_members_unique_and_valid_ips():
     assert len(ips) == len(set(ips)) == N_MAIN + N_ALT      # 无重复
     for ip in ips:
         assert ipaddress.ip_address(ip).version == 4
+        # 红线: 锚里不能有保留段(#350 评审建议 ⑨;mutation_check 同源判法)
+        assert not is_reserved(ip)
 
 
 def test_each_anchor_carries_projection_and_evidence():

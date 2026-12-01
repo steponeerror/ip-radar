@@ -519,7 +519,7 @@ echo
 # 不持门, 不另设族员):model/dsem/agg-share/sinkhole-probe/
 # anchor-readouts/truth-v2/truth-v2-readout/audit/anchors 落 model/
 # 子目录,all/temporal/readout 落报告根(monthly-*.md 缺月轮读数即缺员)。
-echo "==> 报告族齐全校验(model/all/anchors/dsem/agg-share/sinkhole-probe/anchor-readouts/truth-v2/truth-v2-readout/audit/temporal/readout)"
+echo "==> 报告族齐全校验(model/all/anchors/dsem/agg-share/sinkhole-probe/anchor-readouts/truth-v2/truth-v2-readout/audit/temporal/positive-recall/readout)"
 check_family model    model 'model-*.json'
 # all 腿排除: temporal-*/northstar-* 同带 ts 后缀形状但不属逐源 verdict
 # 件 —— northstar(#185 能力轨观测件)若不排除, 会顶替 all 腿满足校验
@@ -529,6 +529,12 @@ check_family anchors  model 'anchors-*.json'
 check_family dsem     model 'dsem-*.json'
 check_family agg-share model 'agg-share-*.json'
 check_family sinkhole-probe model 'sinkhole-probe-*.json'
+# #350 阳性锚召回工件(quality-contract 腿 oracle --positive-recall 产出,
+# 被月报「召回(阳性锚)」节消费 —— #544 裁决 3 的「读数件不进 check_family」
+# 只覆盖没人消费的 consensus-share,本件有读者,与 truth-v2-readout 同情形):
+# 陈旧件可见性(评审建议 3):腿崩了上轮件仍在,rc 非零已覆盖崩溃,族校验
+# 免缺员即死双把关(#544 同款理由)
+check_family positive-recall model 'positive-recall-*.json'
 # anchor-readouts 一腿双工件:两件分别验在场(缺任一=族缺员)
 check_family anchor-readouts model 'anchor-fp-*.json'
 check_family anchor-readouts model 'scanner-recall-*.json'

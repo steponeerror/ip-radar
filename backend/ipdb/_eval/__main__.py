@@ -698,7 +698,7 @@ def main(argv=None):
                         "蜜罐真值层正例锚逐条查评估面, 判据 = 至少 1 个"
                         "非蜜罐源指控(k_all/k_nonhoneypot 双口径), 逐源"
                         "命中 + Clopper-Pearson 95% 精确界 + rir 重分配闸"
-                        "(复用 truth_v2 三闸), 落 model/positive-recall-"
+                        "(复用 truth_v2 的 rir 闸,三闸之二), 落 model/positive-recall-"
                         "<ts>.json, 月报 readout 腿读最新件嵌「召回(阳性锚)」"
                         "节;只测量不持门——不进 ANCHORS 判定门/ops 锚镜像"
                         "/健康轮锚巡检, 月轮 rc 不受它影响")
@@ -1314,11 +1314,16 @@ def main(argv=None):
             cp = res["cp95"]
             rate_s = ("N/A" if res["rate"] is None
                       else f"{res['rate'] * 100:.1f}%")
+            # n_measured=0(全部锚被 rir 闸过滤)→ clopper_pearson 返回
+            # (None, None),CP95 无读数显形 N/A(渲染面 positive_recall
+            # .py 同态同律,评审必改 1)
+            cp_s = ("N/A" if res["n_measured"] == 0
+                    else f"[{cp['lo']:.4f}, {cp['hi']:.4f}]")
             print(f"positive-recall: 清单 v{res['anchors']['version']}"
                   f"({res['anchors']['status']}) 命中 {res['hits']}/"
                   f"{res['n_measured']}(测;清单 {res['n_total']}), "
                   f"rate={rate_s} "
-                  f"CP95 [{cp['lo']:.4f}, {cp['hi']:.4f}] "
+                  f"CP95 {cp_s} "
                   f"漏报 {len(res['missed'])} "
                   f"rir过滤 {res['rir']['n_filtered']}(只测量不持门)")
             print(f"  artifact: {res.get('artifact')}")
