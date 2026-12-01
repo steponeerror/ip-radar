@@ -55,9 +55,9 @@ test("双射:GATES 注册键序 ↔ 两管线 def.gate 执行序(任一侧单改
 });
 
 // ③ 工件名闭包
-test("工件名闭包:步 out ∈ ARTIFACTS 值集;健康 18 固定名/发现 7 固定名/全量 22;序号前缀=步序;DEEP 参数族正则", () => {
+test("工件名闭包:步 out ∈ ARTIFACTS 值集;健康 18 固定名/发现 7 固定名/全量 24;序号前缀=步序;DEEP 参数族正则", () => {
   const valueSet = new Set(ARTIFACT_NAMES);
-  assert.equal(ARTIFACT_NAMES.length, 22, "全量 22 名(固定表+发现四名)");
+  assert.equal(ARTIFACT_NAMES.length, 24, "全量 24 名(固定表+发现四名+#563 候选清单件两形)");
   assert.equal(HEALTH_ARTIFACT_NAMES.length, 18);
   assert.deepEqual(discoverArtifactNames(), ["d1-scan.json", "d2-shortlist.json", "d3-measure.json", "d4-enqueue.json", "09-budget.json", "gates.json", "state.json"]);
   for (const [type, defs] of Object.entries(PIPELINES))

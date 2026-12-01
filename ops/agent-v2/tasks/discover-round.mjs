@@ -49,7 +49,7 @@ import * as gates from "../../pipeline-core/pipeline/gates.mjs"; // 零复制:�
 import { readBreakerKnobs } from "../../pipeline-core/tools/breaker.mjs"; // 零复制(写侧经宿主适配器,见 tools/discovery-tools.mjs)
 import { preModelCall, postModelCall, stepBoundary } from "./budget-guard.mjs"; // T2 执法面(文案/界值零漂移;token/cost 之和在本文件 roundUsage 逐字段展开)
 import { ensureRoundHost, roundDupRegistries } from "../tools/discovery-tools.mjs"; // 轮级发现宿主(工具面+熔断写侧随迁)
-import { enqueueStageIssueExit } from "../tools/enqueue-issues.mjs"; // #384:ENQUEUE 出口改 GH issue(PROPOSE 行停写;判据分类 v1 classifyEnqueue 单源)
+import { enqueueStageIssueExit } from "../tools/enqueue-issues.mjs"; // #563:ENQUEUE 出口改候选清单件(不再自动开票;判据分类 v1 classifyEnqueue 单源)
 import { benchScan } from "../bench/scan.mjs"; // bench SCAN 变体(票 #318:候选宇宙=仅 NEEDS 面;real 面走 runStage 旧步不受影响)
 import { writeRoundReport } from "../../pipeline-core/pipeline/round-report.mjs"; // #403:轮报告件单源(v2 零复制 import v1;bench 轮照写=沙箱 opsRoot 天然隔离)
 import { writeTerminalRoundState, writeOwnedRoundState, writeAbortRoundState } from "./round-state.mjs"; // #408:CLOSE 终态回写 state.json 镜像(与报告件同接线点);#415:失败/中止出口同写(属主校验/中止不掷错包装在内)
@@ -226,7 +226,7 @@ function composeEnvelope(checkpoint, ctx) {
     },
     pkg: null,
     queue_writes: [],
-    issues_opened: checkpoint.issuesOpened ?? 0, // #384:enqueue 相位出口读数(真源=checkpoint;崩溃重入由 emit 守卫回补)
+    issues_opened: checkpoint.issuesOpened ?? 0, // #384:enqueue 相位出口读数;#563 修批评审 #9 语义 = 本轮点扫为**旧轮**开的票数(本轮工件恒 0,开票记录在目标轮);重入防重开靠点扫 done 集
     usage: { ...ctx.usage },
     verify: { ok: true, cited: 0 },
   };
@@ -258,10 +258,11 @@ async function scriptPhase(task, runtime, context, phase) {
   const t0 = Date.now();
   let rec;
   try {
-    // #384:enqueue 相位走 v2 issue 出口变体(benchScan 先例):达标候选(enqueued+
-    // flagged)开 GH issue(needs-triage 人裁),queue.md PROPOSE 行停写;d4-enqueue.json
-    // 与 v1 逐字段同形(判据分类 classifyEnqueue 单源),G_ENQUEUE 门面不变;issue 出口
-    // fail-soft 永不败轮(工具面注释见 tools/enqueue-issues.mjs 头注)。
+    // #563(#528 裁决):enqueue 相位走 v2 清单件出口变体:达标候选(enqueued+flagged)
+    // 写轮目录 candidates.json/candidates.md(四道门栏+证据指针),**不再自动开票**——
+    // 所有者在轮目录 selected.txt 点头后,下一轮 enqueue 相位点扫开票(见工具面头注)。
+    // d4-enqueue.json 与 v1 逐字段同形(判据分类 classifyEnqueue 单源),G_ENQUEUE 门面
+    // 不变;出口 fail-soft 永不败轮(清单件写败除外=fail-closed,同 d4 证据不灭失律)。
     rec = isBench(input) && phase === "scan" ? benchScan(ctx)
       : phase === "enqueue" ? await enqueueStageIssueExit(ctx)
       : await runStage(def, ctx); // bench SCAN 变体(零复制旧步;RETRO 可能 {degraded}
@@ -283,7 +284,7 @@ async function scriptPhase(task, runtime, context, phase) {
   if (!gate.pass) // 门红=终态(旧 fail-closed);#415:镜像同写(含 G_CLOSE 红=#408 评审 P2-2 第二出口)
     return finishFailed(runtime, context, { message: `GATE:${def.name}:${gate.reason}`, detail: { code: gate.code ?? "infra", stage: def.name } }, ctx);
   const next = nextPhase(phase);
-  // #384:enqueue 相位把 issue 出口读数入 checkpoint(信封 issues_opened 真源;崩溃重入由 emit 守卫回补)
+  // #384:enqueue 相位把 issue 出口读数入 checkpoint(信封 issues_opened 真源;#563 修批评审 #9:语义=本轮点扫为旧轮开的票数,本轮工件恒 0)
   const issuesPatch = phase === "enqueue" && typeof rec?.issues_opened === "number" ? { issuesOpened: rec.issues_opened } : {};
   const checkpoint = { ...cur, ...(next ? { phase: next } : {}), stages: [...cur.stages, stage], modelCalls: ctx.modelCalls, usage: { ...ctx.usage }, ...issuesPatch }; // 相位推进=phase 字段前移(缺它=同相位重跑死循环)
   if (!next) { // close 终态:#403 先落轮报告件(packages 断供修复;stages=staged 记录面,ctx.state.stages 是名字镜像),再 result=信封
