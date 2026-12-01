@@ -350,11 +350,21 @@ export function OpsPastRounds({ onGoRulings, onUnauthorized }: {
   const pkgs = packages ?? [];
 
   // 行↔包关联先算后渲染(纯函数):匹配包记录在集合,未匹配包(失败先于
-  // 记账等)不灭失——入孤行置顶,缺列显 —
+  // 记账等)不灭失——入孤行置顶,缺列显 —。
+  // 票 #742 读数修正(生产实测 2026-12-01:42 包 33「孤儿」):关联必须对
+  // 全量台账行算,不能只对可见窗口(末 N 行)——旧写法把窗口外行的包全判成
+  // 孤儿,生产 33 个「孤儿」100% 在台账有行(0 真失败)。孤儿 = 台账全量
+  // 都挂不上的包(失败先于记账等),这才是「未记账」的本义。
   const matchedPkgs = new Set<string>();
+  for (const cells of rows) {
+    for (const p of pkgs) {
+      if (pkgMatchesRow(p.name, cells[LEDGER_CELL.time] ?? "", cells[LEDGER_CELL.round] ?? "")) {
+        matchedPkgs.add(p.name);
+      }
+    }
+  }
   const rowsWithPkgs = dataRows.map((cells) => {
     const hit = pkgs.filter((p) => pkgMatchesRow(p.name, cells[LEDGER_CELL.time] ?? "", cells[LEDGER_CELL.round] ?? ""));
-    hit.forEach((p) => matchedPkgs.add(p.name));
     return { cells, pkgs: hit };
   });
   const orphans = pkgs.filter((p) => !matchedPkgs.has(p.name));

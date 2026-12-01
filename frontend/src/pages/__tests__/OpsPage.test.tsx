@@ -517,6 +517,27 @@ describe("OpsPage — 过去轮次(票 #142)", () => {
     expect(orphan).toBeTruthy();
   });
 
+  it("孤儿判定对全量台账算,不限于可见窗口(票 #742 生产读数:33「孤儿」全在台账)——窗口外行的包不算孤儿", async () => {
+    vi.mocked(listOpsPackages).mockResolvedValue([
+      // 属于窗口外第一行(2026-10-10)的包:窗口(末10行)看不到它,但它有账,不是孤儿
+      { name: "2026-10-10-health-0800.md", size: 512, modified: "2026-10-10T08:00:00Z" },
+    ]);
+    vi.mocked(readOpsLedger).mockResolvedValue([
+      "# 运营轮次台账", "",
+      "| 日期 | 轮次 | model | 用量 | 备注 |",
+      "|---|---|---|---|---|",
+      ...Array.from({ length: 12 }, (_, i) => {
+        const d = `2026-10-${String(10 + i).padStart(2, "0")}`;
+        return `| ${d} | health | m | in=1 out=1 total=2 cost=0.1 | n |`;
+      }),
+    ].join("\n"));
+    renderOps();
+    expect(await screen.findByRole("button", { name: "Show 20 more rows" })).toBeTruthy();
+    // 窗口外包不被误判孤儿:折叠行不存在;计数=可见行数 10,如实
+    expect(screen.queryByRole("button", { name: /unrecorded round package/ })).toBeNull();
+    expect(screen.getByRole("heading", { name: "Past rounds (10)" })).toBeTruthy();
+  });
+
   it("表末「再显示 20 行」(#742):12 行台账先显 10,点击后全显且按钮消失", async () => {
     vi.mocked(readOpsLedger).mockResolvedValue([
       "# 运营轮次台账", "",
