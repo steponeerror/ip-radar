@@ -38,14 +38,27 @@ def client(ops_env):
 
 @pytest.fixture
 def no_execute(monkeypatch):
-    calls: list[tuple] = []
+    """路由/回调面测不到 decide 的 execute= 缝(HTTP 位置实参透传),改经
+    registry 正门 find_source(公有名,#615 口径不计数)让条目源名被认得:
+    真 _execute_action 走通但只落 tmp state(autouse registry_snapshot_restore
+    兜底还原);顺带记录被停的源名供断言。"""
+    calls: list[str] = []
+    from ipdb import _registry
+    from ipdb._types import SourceHealth
 
-    def fake_execute(action, args):
-        calls.append((action, args.get("source")))
-        return {"ok": True}
+    class _FakeSrc:
+        def __init__(self, name):
+            self.name = name
 
-    from ipdb import _ops_review
-    monkeypatch.setattr(_ops_review, "_execute_action", fake_execute)
+        def health(self):
+            return SourceHealth(name=self.name, loaded=False, record_count=0,
+                                last_updated=None, is_stale=False)
+
+    def fake_find(name):
+        calls.append(name)
+        return _FakeSrc(name)
+
+    monkeypatch.setattr(_registry.default, "find_source", fake_find)
     return calls
 
 
@@ -142,7 +155,7 @@ def test_card_click_disable_end_to_end(client, ops_env, no_execute):
     assert body["toast"]["type"] == "success"
     assert "已停用" in body["toast"]["content"]
     assert body["card"]["type"] == "raw"
-    assert no_execute == [("disable_source", "greensnow")]
+    assert no_execute == ["greensnow"]
     # 判例落了 agreed(带 origin 溯源)
     from ipdb import _ops_store
     precedents = list((_ops_store.ops_root() / "precedents").glob("*.md"))
