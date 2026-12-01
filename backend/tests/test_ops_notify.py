@@ -1,0 +1,225 @@
+"""_ops_notify 编排面测试(#741;design #739 §1/§2/§3)。
+
+状态机本体的判定细则(挂起窗/恢复/跨产源抑制)归 tests/alerts/test_ops_
+alerts_state.py(evaluate_ops 直测);本文件钉编排接线:事件入口 →
+键形 → 推送次序。deliver 全部 monkeypatch(不真发网络)。
+"""
+import json
+import time
+
+import pytest
+
+from ipdb import _alerts, _ops_notify, _ops_store
+
+KEY403 = "spamhaus_drop|download|http_403"
+KEYGEN = "uribl|probe|timeout"   # 要裁类(非缺 key 族)
+
+
+@pytest.fixture
+def ops_env(tmp_path, monkeypatch):
+    monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path))
+    _ops_store.init_ops_tree()
+    return tmp_path
+
+
+@pytest.fixture
+def delivered(monkeypatch):
+    calls: list[tuple] = []
+
+    def fake_deliver(key, kind, msg):
+        calls.append((key, kind, msg["title"]))
+        return None   # 卡片腿未配置形态:返回 None 不回写 message_id
+
+    monkeypatch.setattr(_ops_notify, "_deliver", fake_deliver)
+    return calls
+
+
+def _write_manifest(round_id: str, rows: list[dict]) -> None:
+    d = _ops_store.ops_root() / "rounds" / round_id
+    d.mkdir(parents=True, exist_ok=True)
+    (d / _ops_notify._ITEMIZE_MANIFEST).write_text(
+        json.dumps({"created": 0, "reopened": 0, "deduped": 0,
+                    "suppressed": 0, "rows": rows}), encoding="utf-8")
+
+
+def _row(key: str, outcome: str, echo: bool = False) -> dict:
+    source = key.split("|")[0]
+    return {"hid": "h", "source": source, "dedup_key": key,
+            "outcome": outcome, "echo": echo}
+
+
+# ── after_round(manifest 接线)──
+
+def test_after_round_deduped_pushes_on_second_sighting(ops_env, delivered):
+    _write_manifest("r1", [_row(KEYGEN, "created")])
+    assert _ops_notify.after_round("r1", "health") == []   # 首见不推
+    _write_manifest("r2", [_row(KEYGEN, "deduped")])
+    pushed = _ops_notify.after_round("r2", "health")
+    assert [(c[0], c[1]) for c in delivered] == [(KEYGEN, "event")]
+    assert pushed[0]["dedup_key"] == KEYGEN
+    # 已推永不重发(design 分叉 C)
+    _write_manifest("r3", [_row(KEYGEN, "deduped")])
+    assert _ops_notify.after_round("r3", "health") == []
+    assert len(delivered) == 1
+
+
+def test_after_round_echo_rows_not_fed(ops_env, delivered):
+    # replay 回声行不喂状态机(design §1.2):即便两轮同键也不推
+    _write_manifest("r1", [_row(KEYGEN, "created", echo=True)])
+    _write_manifest("r2", [_row(KEYGEN, "deduped", echo=True)])
+    assert _ops_notify.after_round("r1", "health") == []
+    assert _ops_notify.after_round("r2", "health") == []
+    assert delivered == []
+
+
+def test_after_round_missing_key_recovers(ops_env, delivered):
+    _write_manifest("r1", [_row(KEYGEN, "created")])
+    _ops_notify.after_round("r1", "health")
+    _write_manifest("r2", [_row(KEYGEN, "deduped")])
+    _ops_notify.after_round("r2", "health")
+    _write_manifest("r3", [])   # 本轮缺席
+    pushed = _ops_notify.after_round("r3", "health")
+    assert [(c[1], c[2]) for c in delivered[-1:]] == [("recovered",
+                                                       "ipradar: uribl 已恢复")]
+    assert pushed[0]["kind"] == "recovered"
+
+
+def test_after_round_no_manifest_silent(ops_env, delivered):
+    assert _ops_notify.after_round("absent", "health") == []
+
+
+# ── item_created(后端探测器接线)──
+
+def test_item_created_key_family_pushes_first_sighting(ops_env, delivered):
+    # 即时·缺 key(design §1.2):首见即推、纯文本指路不带卡片
+    res = _ops_notify.item_created(
+        {"created": True, "item": None},
+        {"dedup_key": {"source": "spamhaus_drop", "probe_class": "download",
+                       "error_signature": "http_403"}})
+    assert len(delivered) == 1
+    assert delivered[0][0] == KEY403
+    assert "401/403" in delivered[0][2] or "要 key" in delivered[0][2]
+    assert res[0]["dedup_key"] == KEY403
+    # 同族在飞不重推
+    _ops_notify.item_created(
+        {"created": False}, {"dedup_key": {"source": "spamhaus_drop",
+                                           "probe_class": "download",
+                                           "error_signature": "http_403"}})
+    assert len(delivered) == 1
+
+
+def test_item_created_judgment_class_second_sighting(ops_env, delivered):
+    _ops_notify.item_created({"created": True},
+                             {"dedup_key": {"source": "uribl",
+                                            "probe_class": "probe",
+                                            "error_signature": "timeout"}})
+    assert delivered == []   # 首见不推
+    _ops_notify.item_created({"created": False},
+                             {"dedup_key": {"source": "uribl",
+                                            "probe_class": "probe",
+                                            "error_signature": "timeout"}})
+    assert len(delivered) == 1
+
+
+def test_item_created_supersedes_is_reopened(ops_env, delivered):
+    # 裁过又坏:supersedes 非空 → reopened 新键直接推
+    _ops_notify.item_created(
+        {"created": True, "supersedes": "x"},
+        {"dedup_key": {"source": "uribl", "probe_class": "probe",
+                       "error_signature": "timeout"}})
+    assert len(delivered) == 1
+
+
+# ── source_recovered(done 终态定点恢复)──
+
+def test_source_recovered_targeted(ops_env, delivered):
+    _ops_notify.item_created({"created": True},
+                             {"dedup_key": {"source": "uribl",
+                                            "probe_class": "probe",
+                                            "error_signature": "timeout"}})
+    _ops_notify.item_created({"created": True},
+                             {"dedup_key": {"source": "other_src",
+                                            "probe_class": "probe",
+                                            "error_signature": "timeout"}})
+    _ops_notify.item_created({"created": False},
+                             {"dedup_key": {"source": "uribl",
+                                            "probe_class": "probe",
+                                            "error_signature": "timeout"}})
+    _ops_notify.source_recovered("uribl")
+    rec = [c for c in delivered if c[1] == "recovered"]
+    assert len(rec) == 1 and rec[0][0] == "uribl|probe|timeout"
+    # 他源键不受牵连(定点,不整表清)
+    with _alerts._connect() as conn:
+        left = conn.execute(
+            "SELECT COUNT(*) FROM ops_alert_state WHERE dedup_key LIKE"
+            " 'other_src|%'", ).fetchone()[0]
+    assert left == 1
+    # 挂起未推过的键:静默删,不推恢复
+    _ops_notify.source_recovered("other_src")
+    assert len([c for c in delivered if c[1] == "recovered"]) == 1
+
+
+# ── round_failed / round_ok(轮次事件)──
+
+def test_round_failed_then_ok(ops_env, delivered):
+    _ops_notify.round_failed("health", "G_DEEP")
+    assert [(c[0], c[1]) for c in delivered] == [("health|G_DEEP", "event")]
+    # 同 (轮型, 错误码) 不重发
+    _ops_notify.round_failed("health", "G_DEEP")
+    assert len(delivered) == 1
+    # 换错误码 = 新事件,再推
+    _ops_notify.round_failed("health", "G_SYNTH")
+    assert len(delivered) == 2
+    # ok → 失败键推恢复并关
+    _ops_notify.round_ok("health")
+    rec = [c for c in delivered if c[1] == "recovered"]
+    assert len(rec) == 2
+    _ops_notify.round_ok("health")   # 已空:零操作
+    assert len(delivered) == 4
+
+
+# ── daily_digest_tick(digest_on 重开 autouse 熄火)──
+
+# autouse ops_digest_off(conftest)把 daily_digest_tick 换成了 no-op;
+# digest 用例经本 fixture 换回真身(模块收集期捕获,先于任何 patch)。
+_ORIG_DIGEST_TICK = _ops_notify.daily_digest_tick
+
+
+@pytest.fixture
+def digest_on(monkeypatch):
+    monkeypatch.setattr(_ops_notify, "daily_digest_tick", _ORIG_DIGEST_TICK)
+
+
+def test_daily_digest_once_per_day(ops_env, monkeypatch, digest_on):
+    from ipdb import _ops_read
+    sent: list[tuple] = []
+    monkeypatch.setattr(_alerts, "push",
+                        lambda title, body: sent.append((title, body)))
+    monkeypatch.setattr(_ops_read, "read_ledger",
+                        lambda: "| 2026-11-30 | 1100-health | glm | in=1 out=2 total=3 cost=0.05000000 | tools=2 |\n"
+                                "| 2026-11-30 | 1500-health | glm | in=1 out=2 total=3 cost=0.10000000 | tools=1 |\n")
+    # 2026-12-01 10:00 Europe/Berlin(已过 09:00)
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    now = datetime(2026, 12, 1, 10, 0,
+                   tzinfo=ZoneInfo("Europe/Berlin")).timestamp()
+    assert _ops_notify.daily_digest_tick(now) is True
+    assert len(sent) == 1
+    assert "昨日轮次 2 轮" in sent[0][1]
+    assert _ops_notify.daily_digest_tick(now) is False   # 今日已发
+    # 次日再判到
+    now2 = now + 24 * 3600
+    assert _ops_notify.daily_digest_tick(now2) is True
+    assert len(sent) == 2
+
+
+def test_daily_digest_not_due_before_9am(ops_env, monkeypatch, digest_on):
+    sent: list[tuple] = []
+    monkeypatch.setattr(_alerts, "push",
+                        lambda title, body: sent.append((title, body)))
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    now = datetime(2026, 12, 1, 5, 0,
+                   tzinfo=ZoneInfo("Europe/Berlin")).timestamp()
+    assert _ops_notify.daily_digest_tick(now) is False
+    assert sent == []

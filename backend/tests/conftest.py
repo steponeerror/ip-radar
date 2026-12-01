@@ -194,6 +194,18 @@ def alerts_db_isolated(tmp_path, monkeypatch):
     monkeypatch.setenv("IP_RADAR_ALERTS_DB", str(tmp_path / "alerts.db"))
 
 
+# ── 运营每日摘要(#741):测试期默认关闭 ──
+# digest hook 挂在 scheduler scan 尾部,判「已过 09:00 Europe/Berlin 且今日
+# 未发」即真发推送(真实时钟)。时钟依赖会让任何驱动 scan 的既有测试在
+# 上午 9 点后新增一条预期外推送 → autouse 熄火;digest 用例(test_ops_
+# notify.py)经依赖本 fixture 的 digest_on 重开并注入可测时钟。
+@pytest.fixture(autouse=True)
+def ops_digest_off(monkeypatch):
+    import ipdb._ops_notify as _ops_notify
+    monkeypatch.setattr(_ops_notify, "daily_digest_tick", lambda now=None: False)
+    yield
+
+
 # ── rate limiting(Task 7):测试期默认关闭 ──
 # 全套件测试共用 TestClient 地址 "testclient"(limiter 存储是进程级,跨
 # TestClient 实例共享):匿名 6/min 会让既有 ~1100 条测试级联 429。生产
