@@ -14,6 +14,13 @@
   (#575 步 2:新键格式下同起点异长各占一键,是常态不是违例);
 - 某个源 rebuild() 抛错 → ERROR 行 + 退出码 2(步 2 返工:审到一半炸了
   不是信息,不能静默 0 放行);
+- #479(裁决主次对调后甲为主):`--sources` 点名源的原始文件不在数据目录
+  → ERROR no raw file 行 + 退出码 1(门红,不再 SKIPPED 放行);
+- 原始文件超过 --max-raw-bytes → ERROR not audited 行 + 退出码 1
+  (审计在进程内 rebuild,大文件会超时/被内存杀,明确说没审到);全量模式
+  缺文件仍 SKIPPED 放行、退出码 0(生产上有的源就是没文件,不该红);
+- #479 乙:--skip-large 在场时超阈降级 SKIPPED not audited 行 + 退出码 0
+  (定时健康腿专用:超阈只落日志不开票);
 - 不给 `--sources` 时全部登记源都出现在输出里(缺省行为不变)。
 """
 import os
@@ -131,6 +138,48 @@ def test_no_sources_flag_lists_all_registered(tmp_path):
         assert f"{s.name}:" in r.stdout
 
 
+def test_sources_missing_raw_file_rc1(tmp_path):
+    """#479:点名源的原始文件不在数据目录 → ERROR no raw file 行 + rc1(门红)。
+    修前 = SKIPPED 放行 rc0,接入关第三道门历史六轮全空转(评审①查实);
+    裁决(2026-11-28,主次对调后甲为主):沙箱必须真审,缺文件 = 实现提示词
+    硬规定没执行,要让门红。全量模式的 SKIPPED 放行不变(见全量用例)。"""
+    r = _run(tmp_path, "--sources", _PLAIN_SOURCE)
+    assert r.returncode == 1
+    assert f"{_PLAIN_SOURCE}: ERROR no raw file ({_PLAIN_FILE})" in r.stdout
+    assert "--- summary" in r.stdout  # 逐源活着,盘点照常收尾
+
+
+def test_over_max_raw_bytes_rc1(tmp_path):
+    """#479:原始文件超过 --max-raw-bytes → ERROR not audited 行 + rc1。
+    审计在进程内 src.rebuild() 拦 records 流,大文件会撞接入门超时或被内存杀——
+    「明确说没审到」比静默放行诚实。阈值面走 --max-raw-bytes 显式给小值。"""
+    payload = "203.0.113.5\n198.51.100.7\n"  # 25 字节
+    (tmp_path / _PLAIN_FILE).write_text(payload, encoding="utf-8")
+    r = _run(tmp_path, "--sources", _PLAIN_SOURCE, "--max-raw-bytes", "4")
+    assert r.returncode == 1
+    assert f"{_PLAIN_SOURCE}: ERROR not audited: {len(payload)} > 4 bytes" in r.stdout
+
+
+def test_skip_large_downgrades_to_skipped_rc0(tmp_path):
+    """#479 乙:--skip-large 在场时超阈降级 SKIPPED not audited 行 + rc0(定时健康腿
+    专用:超阈只落日志不开票,rc 不红;接入门不带本旗仍 ERROR rc1,见上条)。"""
+    payload = "203.0.113.5\n198.51.100.7\n"  # 25 字节
+    (tmp_path / _PLAIN_FILE).write_text(payload, encoding="utf-8")
+    r = _run(tmp_path, "--sources", _PLAIN_SOURCE, "--max-raw-bytes", "4", "--skip-large")
+    assert r.returncode == 0
+    assert f"{_PLAIN_SOURCE}: SKIPPED not audited: {len(payload)} > 4 bytes" in r.stdout
+    assert "ERROR" not in r.stdout
+
+
+def test_full_mode_missing_raw_file_still_skipped_rc0(tmp_path):
+    """#479 反面:全量模式(没给 --sources)缺文件保持 SKIPPED 放行 + rc0。
+    生产数据目录上有的源就是没文件(密钥源/目录型源),定时腿不该红。"""
+    r = _run(tmp_path)
+    assert r.returncode == 0
+    assert f"{_PLAIN_SOURCE}: SKIPPED no raw file ({_PLAIN_FILE})" in r.stdout
+    assert "ERROR" not in r.stdout
+
+
 def test_sources_empty_list_rc2(tmp_path):
     """给了 --sources 但切出空清单(`,` / 全空白)→ rc2 + ERROR,不静默回落
     「全部启用源」(#476 评审建议5:回落会让人以为在审点名源,实际跑了全量)。"""
@@ -139,3 +188,47 @@ def test_sources_empty_list_rc2(tmp_path):
     assert "ERROR" in r.stdout
     # 没回落:连审计表头都不该出现。
     assert "auditing" not in r.stdout
+
+
+def _load_audit_module():
+    """进程内加载脚本模块(导入零副作用:spy/registry 都在函数内延迟导入)。"""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("audit_same_start", _SCRIPT)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_raw_size_sums_directory_source_files(tmp_path):
+    """修批评审建议 5:目录型源的阈值是空转的——_path 是目录、st_size 恒
+    4096,再大也过阈。_raw_size 对 _data_files() 求和:目录型假源两文件各
+    20 字节 → 40(阈 30 不过阈,阈 40 恰好过;超阈分支的 rc1/SKIPPED 语义
+    与文件源同,已由上面 subprocess 用例覆盖);单文件源同旧值(底座缺省
+    _data_files()=[_path])。变异面:_raw_size 改回 _path.stat().st_size
+    → 本用例红(4096 ≠ 40)。"""
+    mod = _load_audit_module()
+    d = tmp_path / "dir_src_data"
+    d.mkdir()
+    f1 = d / "a.list"
+    f2 = d / "b.list"
+    f1.write_text("x" * 20, encoding="utf-8")
+    f2.write_text("y" * 20, encoding="utf-8")
+
+    class _DirSrc:
+        name = "dir_src"
+        _path = d  # 目录型源:_path 指目录
+        def _data_files(self):
+            return [f1, f2]
+
+    size = mod._raw_size(_DirSrc())
+    assert size == 40
+    assert size > 30   # 阈 30 → 不过阈(计「审不了」)
+    assert size <= 40  # 阈 40 → 过阈(照常审)
+
+    class _FileSrc:
+        name = "file_src"
+        _path = f1  # 单文件源:_path 指文件
+        def _data_files(self):
+            return [f1]
+
+    assert mod._raw_size(_FileSrc()) == 20

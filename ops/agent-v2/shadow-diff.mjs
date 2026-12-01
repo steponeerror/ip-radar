@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // shadow-diff.mjs — shadow 对拍 harness(票 #229 T5;spec 定案 2 安全轨的执行面)。
 // 双面同种子同罐装世界、停笔面同构(均止于 RETRO):OLD = 旧管线 pipeline.mjs replay
-// --from TRIAGE(旧 replay 契约缺省 --to RETRO;新开 -rN 目录,原件零改写);NEW =
+// --from TRIAGE --to RETRO(停笔面显式钉死;#479 乙起旧引擎 replay 缺省 to=末可跑步=SAME_START_AUDIT,载具不跟;新开 -rN 目录,原件零改写);NEW =
 // run-health.mjs --from-phase TRIAGE --to-phase RETRO(toPhase=旧 --to 镜像)。
 // 载具判例:全链载具不可行——旧 PROBE 天生联网(extract_feed_urls→feed_freshness 真网,
 // golden 亦从罐装断点进),shadow 恒零网络红线 → 只能断点进。CLOSE 面不入载具(旧
@@ -123,7 +123,8 @@ export async function shadowDiff(opts = {}) {
   fs.writeFileSync(path.join(old.roundDir, "state.json"), JSON.stringify({ schema: 1, round_id: roundId, type: "health", pipeline_mode: "pipeline",
     status: "in_flight", stage: "VERIFY", stages: [{ name: "PROBE", status: "done", attempts: 1, dur_ms: 0, usage: null }, { name: "VERIFY", status: "done", attempts: 1, dur_ms: 0, usage: null }],
     budget_knobs: null, fixtures_dir: fixtures, model_face: "faux", prompt_hashes: {}, updated_at: new Date().toISOString(), started_at: new Date().toISOString() }, null, 2) + "\n");
-  const oldR = await runSide("node", [path.join(AGENT, "pipeline.mjs"), "replay", roundId, "--from", "TRIAGE", "--fixtures", fixtures], old.env, "OLD");
+  // --to 显式钉:载具停笔 RETRO(#479 乙起 replay 缺省 to=末可跑步,不再隐含 RETRO)
+  const oldR = await runSide("node", [path.join(AGENT, "pipeline.mjs"), "replay", roundId, "--from", "TRIAGE", "--to", "RETRO", "--fixtures", fixtures], old.env, "OLD");
   const newR = await runSide("node", [path.join(HERE, "run-health.mjs"), roundId, "--from-phase", "TRIAGE", "--to-phase", "RETRO", "--fixtures", fixtures, "--db", path.join(neu.tmp, "s.sqlite")], neu.env, "NEW");
   // 双面目录:OLD=rounds/<id>-rN(replay 新目录);NEW=rounds/<id>(任务原目录)
   const rounds = path.join(old.ops, "rounds");

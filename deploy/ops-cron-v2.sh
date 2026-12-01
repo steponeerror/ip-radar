@@ -23,6 +23,9 @@
 #       (+agent-config 在场的 OPS_MODEL_HEALTH/OPS_MODEL_DISCOVER);
 #   unset:IP_RADAR_ADMIN_PASSWORD/IP_RADAR_API_JWT_SECRET(管理密钥,C4 判例);
 #   继承不摘:GH_TOKEN/IP_RADAR_ALERT_URLS(出口契约员)+PATH/HOME 等运行必需面。
+#   审计面(#479):IP_RADAR_SAME_START_AUDIT=1 开同起点审计相位(缺省关;compose 设
+#   即随 docker exec 继承,本脚本不设不摘);阈值旋钮 OPS_SAME_START_MAX_RAW_BYTES /
+#   OPS_ADD_AUDIT_MAX_RAW_BYTES(原始数据文件大小上限,缺省各 1 GiB,修批评审建议 7)。
 #
 # 旧 ops-cron 的 409(eval_busy)/403(鉴权败)跳过语义在直跑形无 API 面对应物,
 # 同精神面保留:缺件不硬跑,明确跳过留痕 exit 0,下窗自愈(内层凭证预检)。

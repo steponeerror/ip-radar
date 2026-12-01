@@ -101,7 +101,7 @@ esac
 // 十门名单(门契约逐字面自 gates.mjs GATE_SEQUENCE 的注册键序;此处手抄字面 = 对独立
 // 全链测试零引擎 import 红线的取舍:门序漂移由 tests/gate-contract.test.mjs 钉,本测
 // 只钉「这些门在真跑里全闭」。若 gate-contract 红而本测绿,以 gate-contract 为准查门面)
-const TEN_GATES = ["G_PROBE", "G_VERIFY", "G_TRIAGE", "G_DISPATCH", "G_DEEP", "G_ITEMIZE", "G_SYNTH", "G_ANCHOR_SWEEP", "G_RETRO", "G_CLOSE"];
+const TEN_GATES = ["G_PROBE", "G_VERIFY", "G_TRIAGE", "G_DISPATCH", "G_DEEP", "G_ITEMIZE", "G_SYNTH", "G_ANCHOR_SWEEP", "G_RETRO", "G_SAME_START_AUDIT", "G_CLOSE"]; // #479 乙:+G_SAME_START_AUDIT(RETRO 后 CLOSE 前;缺省关=旁路记录 pass=true 同名同数)
 
 test("v2 全链 PROBE→CLOSE(run-health.mjs 子进程):工件形状/gates 十门全闭/09-budget", async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "v2-probe-chain-"));

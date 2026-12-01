@@ -51,6 +51,7 @@ export function rebuildRoundCtx(input, ck) {
     started_at: ck.startedAtIso, updated_at: nowIso(), resume_count: 0, replay_of: null,
     ...(ck.state?.monthly_admission != null ? { monthly_admission: ck.state.monthly_admission } : {}),
     ...(ck.state?.finding_exits != null ? { finding_exits: ck.state.finding_exits } : {}),
+    ...(ck.state?.same_start_audit_exits != null ? { same_start_audit_exits: ck.state.same_start_audit_exits } : {}), // 修批评审建议 4:finding_exits 同构镜像,否则 v2 路径下次 commit 即丢
   };
   return buildRoundCtx({
     type: "health", roundId: input.roundId, opsRoot, env, log: (l) => process.stderr.write(`${l}\n`),
@@ -490,6 +491,7 @@ async function runScriptPhase(def, input, ck, runtime, context) {
   // ANCHOR_SWEEP 写 finding_exits 入 state(旧步内 ctx.state 直写;v2 面同步回 checkpoint)
   const nextCk = stageDone(ck, rec);
   if (ctx.state.finding_exits != null) nextCk.state = { ...nextCk.state, finding_exits: ctx.state.finding_exits };
+  if (ctx.state.same_start_audit_exits != null) nextCk.state = { ...nextCk.state, same_start_audit_exits: ctx.state.same_start_audit_exits }; // 修批评审建议 4:同上镜像回写
   // toPhase 停笔(脚本相位版;与 stageDone 同 commit 原子落——P2-4:停在门后,不丢台账/工件)
   if (input.toPhase && input.toPhase === def.name)
     return void await runtime.commit(() => stopOutcome(input, nextCk, def), context);

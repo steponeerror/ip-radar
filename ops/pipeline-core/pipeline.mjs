@@ -93,6 +93,14 @@ export const HEALTH_PIPELINE = [
   { name: "RETRO", kind: "script", model: null,
     out: ["../retro/<round_id>.json"], gate: "G_RETRO", artifact: "retro/<round_id>.json",
     fail: { retry: 0, degrade: "skip_retro", terminal: "ledger_failed" } }, // 候选失败=降级;台账/sandbox=终态
+  { name: "SAME_START_AUDIT", kind: "script", model: null,
+    out: ["08b-same-start-audit.json", "08b-same-start-audit-exits.json"], gate: "G_SAME_START_AUDIT", artifact: "08b-same-start-audit.json",
+    fail: { retry: 0, degrade: "same_start_audit_degraded", terminal: "infra" } }, // #479 乙(2026-11-28 裁决,乙为辅):
+  // 生产数据目录定时同起点审计(零模型零网络;env IP_RADAR_SAME_START_AUDIT=1 显式开,缺省关——
+  // 测试/golden/本地零成本零意外,生产 cron 开)。审计判断面=开票出口(fail-soft:碰撞/审计错
+  // → gh issue needs-triage 一张,超阈值(--skip-large)只落工件不开票),不持门;门只防
+  // 工件漂移(同 ANCHOR_SWEEP 谱系)。步内全捕异常降级旁路,永不败轮。位置=RETRO 后 CLOSE 前
+  // (RETRO「台账收口」断言面冻结,审计不接台账,排在台账后;08b 序号=08 族尾,09 归 CLOSE)。
   { name: "CLOSE", kind: "bookend", model: null, out: [], gate: "G_CLOSE", artifact: "(envelope)",
     fail: { retry: 0, terminal: "infra" } }, // 信封写失败=infra;重放不入 CLOSE(原轮次时序)
   { name: "FAILED", kind: "terminal", model: null, out: [], gate: null, artifact: null,
@@ -175,6 +183,7 @@ const addUsage = (to, from) => { for (const k of ["input", "output", "totalToken
 function composeEnvelope(ctx, { ok, code, message }) { // 现有形状只增 pipeline 扩展字段(C稿 §4.4;旧消费方透传零改)
   const pipeline = { round_id: ctx.roundId, resumed_from: ctx.resumedFrom ?? null, replayed_of: ctx.state.replay_of, stages: ctx.state.stages };
   if (ctx.state.finding_exits) pipeline.finding_exits = ctx.state.finding_exits; // #184:出口三件套信封留痕(webhook 未配置=skip 痕;RESUME 面经 state 持久)
+  if (ctx.state.same_start_audit_exits) pipeline.same_start_audit_exits = ctx.state.same_start_audit_exits; // 修批评审建议 4:审计出口信封留痕(finding-exit 同构)
   if (ok) return { ok: true, round: ctx.type, pkg: ctx.pkg, usage: { ...ctx.usage }, queue_writes: [],
     verify: ctx.verify ?? { ok: true, cited: 0 }, pipeline };
   const e = { ok: false, round: ctx.type, error: { code, message } };
@@ -427,13 +436,14 @@ const copyTree = (src, dst, skip) => { // 原件零改写:只读复制(哲学①
 };
 export async function runReplay(opts = {}) {
   const io = bindIo(opts);
-  const { roundId, from = null, to = "RETRO", dry = false } = opts;
+  const { roundId, from = null, to = null, dry = false } = opts;
   const type = typeOfRoundId(roundId); // 后缀集=轮型集(#207 T1);发现轮重放闭集同构
   const RUNNABLE = runnableOf(type), STAGE_PREFIX = STAGE_PREFIXES[type];
   const fromStage = from ?? RUNNABLE[0]; // 缺省=首步(health=PROBE/discover=SCAN)
-  for (const s of [fromStage, to]) if (!RUNNABLE.includes(s))
+  const toStage = to ?? "RETRO"; // 缺省停笔 RETRO(修批评审记一笔·主会话裁:#479 乙曾改末可跑步,不带 --to 重放会再跑 20 分钟审计;要重放到审计相位显式 --to SAME_START_AUDIT)
+  for (const s of [fromStage, toStage]) if (!RUNNABLE.includes(s))
     throw Object.assign(new Error(`replay 步名须 ∈ {${RUNNABLE.join("|")}}(CLOSE 属原轮时序不入重放;FAILED 非可跑步),得到:${s}`), { usage: true });
-  if (RUNNABLE.indexOf(fromStage) > RUNNABLE.indexOf(to)) throw Object.assign(new Error(`--from(${fromStage}) 不得晚于 --to(${to})`), { usage: true });
+  if (RUNNABLE.indexOf(fromStage) > RUNNABLE.indexOf(toStage)) throw Object.assign(new Error(`--from(${fromStage}) 不得晚于 --to(${toStage})`), { usage: true });
   const OPS_ROOT = opsRootOf(io.env);
   const srcDir = path.join(OPS_ROOT, "rounds", String(roundId));
   if (!fs.existsSync(path.join(srcDir, "state.json"))) throw Object.assign(new Error(`rounds/${roundId} 无 state.json(无可重放轮次)`), { usage: true });
@@ -464,7 +474,7 @@ export async function runReplay(opts = {}) {
   const ctx = mkCtx({ ...opts, roundId: replayId, replayOf: roundId, inheritedModelFace: origFace ?? "faux" }, io);
   ctx.retroAuditKey = dry ? roundId : replayId; // dry 审原件工件;重执行审重放自产
   writeState(ctx);
-  const failure = await runStages(ctx, { fromIdx: RUNNABLE.indexOf(fromStage), toIdx: RUNNABLE.indexOf(to), dry, skippedInOriginal: origSkipped });
+  const failure = await runStages(ctx, { fromIdx: RUNNABLE.indexOf(fromStage), toIdx: RUNNABLE.indexOf(toStage), dry, skippedInOriginal: origSkipped });
   ctx.state.status = failure ? "failed" : "done"; // 重放目录必终态(#167:boot 恢复扫描不把 -rN 目录误当活轮)
   writeState(ctx);
   const rp = path.join(dir, ctx.type === "discover" ? "d4-enqueue.json" : "07-synth-report.md"); // per-type 末步工件(#207 T1;发现轮无报告步)

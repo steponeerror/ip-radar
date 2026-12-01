@@ -86,7 +86,7 @@ function seedSide(tag) {
 // 可比工件闭集(shadow-diff COMPARABLE 同源 + 01/02/09:全链双侧均在——shadow 载具停笔
 // RETRO 才排除 09,本对拍双侧跑全链到 CLOSE,09-budget 双侧落件)。NEW 侧白名单
 // .v2-claim.json(跨库撞轮认领件,shadow-diff isUndeclaredNewFile 同声明)。
-const COMPARABLE = ["01-", "02-", "03-", "04-", "05-", "06-", "07-", "08-", "09-budget.json", "gates.json"];
+const COMPARABLE = ["01-", "02-", "03-", "04-", "05-", "06-", "07-", "08-", "08b-", "09-budget.json", "gates.json"]; // 08b=#479 乙审计两件(双侧同走 steps.mjs,缺省关=skip 留痕字节同构)
 
 test("golden 对拍 pipeline_health_full_faux:旧 runPipeline 全链 vs v2 run-health 全链,工件闭集字节级一致", async () => {
   const old = seedSide("old");
