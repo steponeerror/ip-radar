@@ -12,6 +12,8 @@ import { fullDedupKey } from "./ops-items.mjs"; // 全签同因面(P4 #166;步/�
 import { parseItem } from "./ops-items.mjs"; // 条目树读回(单一解析语义)
 import { ARTIFACTS as A, DEEP_TRANSCRIPT_RE, DEEP_TRANSCRIPT_GLOB, DISCOVER_SHORTLIST_TRANSCRIPT } from "../artifacts.mjs"; // 工件名表单源(#202 C1):门读面/inputs 声明禁手抄工件名(磁盘名字节冻结,位等价判例)
 import { scanEvidenceFace, spanMatcher, transcriptFace, evidenceFace, transcriptPtrCall } from "./citation.mjs"; // #208 T2:证据面三形解析+span 逐字回引(G_SHORTLIST/G_MEASURE 消费);#319 建面,#562 步 2 起真轮同面(evidenceFace 唯一入口)
+import { readJsonl as jsonl } from "./jsonl.mjs"; // JSONL 读面单源(#562 收尾二:原本文件内联 jsonl 拷贝收一份,行为逐字节一致)
+import { SCAN_CHANNELS, SCAN_WEB_CHANNELS } from "./channels.mjs"; // 渠道闭集单源(#562 收尾三:原本文件两表手抄收一份;SOURCE_CHANNELS 粗类视图同源派生,见 channels.mjs)
 
 export const CLOSED_SETS = {
   cause_class: ["frozen_feed", "dead_endpoint", "auth_wall", "rate_limit", "probe_artifact", "matrix_violation", "unknown"], // C稿 §3.2 草案 1
@@ -24,17 +26,9 @@ export const CLOSED_SETS = {
 
 const j = (p) => { try { return JSON.parse(fs.readFileSync(p, "utf8")); } catch { return null; } };
 const txt = (p) => { try { return fs.readFileSync(p, "utf8"); } catch { return null; } };
-const jsonl = (p) => (txt(p) ?? "").split("\n").filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
 const eqSet = (a, b) => JSON.stringify([...a].sort()) === JSON.stringify([...b].sort());
 const fail = (reason, inputs, code) => ({ pass: false, reason, inputs, code }); // code 可选:门指定终态码(闭集内,如 closure_check;缺省=定义表 fail.terminal)
 const pass = (reason, inputs) => ({ pass: true, reason, inputs });
-
-// 渠道闭集单源(#562 步 2 修批,评审必改 2:原 G_SCAN 内联 CH 提模块级,G_SCAN/G_SHORTLIST 两处
-// 共用一表——值域=基准契约 shortlist-bench.md 输出契约/设计 §3;web 三员=discovery-host.mjs
-// DISCOVERY_TOOLS 同值。discover-candidate.mjs SOURCE_CHANNELS 是另一套独立闭集(pre-existing,
-// 记 findings 本票不动)。)
-const SCAN_WEB_CHANNELS = ["web_search", "web_read", "rss_parse"]; // web 三员:候选证据面=转录行(G_SHORTLIST 渠道↔指针形互证用)
-const SCAN_CHANNELS = ["source_registry", "needs", ...SCAN_WEB_CHANNELS];
 
 export const GATES = {
   // G_PROBE:summary 可解析 ∧ urls_n≥30(现 120,清单事实层 feeds.txt;2026-11-03 源 peeringdb 下线 101→98;2026-11-22 撤源 sblam 98→97,#402;2026-11-26 补 12 源 97→120,#456)∧ attempted/urls≥0.9 ∧ TSV 行数=attempted_n(C稿 §2.2)

@@ -1,4 +1,4 @@
-// citation.mjs — #208 T2:span 级逐字回引(发现轮)。
+// citation.mjs — #208 T2:span 级逐字回引(发现轮;#719 / 步 2 评审记一笔:562-step2/review-report.md)。
 // 定位:纯函数面,零 IO/零模型/零网络。三律:
 //  ① 逐字律:quote 必须是证据面的原样子串(不 trim/不规范化/不改写);
 //  ② URL 边界律(判例自铸,spec T2 三负例):quote 里的 URL 形 token 须在证据面以
@@ -46,6 +46,21 @@ export function transcriptPtrCall(ptr) {
 export function transcriptFace(rows, ptr) {
   const callId = transcriptPtrCall(ptr);
   if (callId === null) return { ok: false, reason: `转录指针形外:${ptr}(须 ${DISCOVER_SHORTLIST_TRANSCRIPT}:call/<call_id>)` };
+  // 重复 call_id 拒(#562 收尾三件之一):同 call_id 出现两行工具调用时,旧 rows.find 首行
+  // 胜出=逐字核对拿哪一行取决于行序而非证据;fail-loud,reason 带重复 call_id 与两行下标
+  // (rows 数组下标,jsonl() 空行/坏行已滤,非磁盘行号)。体等效双面(call_/c-)同算重复。
+  if (Array.isArray(rows)) {
+    const firstIdx = new Map(); // callIdBody → 首见行下标
+    for (let i = 0; i < rows.length; i++) {
+      const r = rows[i];
+      if (!r || r.type !== "registry_seed" || typeof r.call_id !== "string") continue;
+      const body = callIdBody(r.call_id);
+      const prev = firstIdx.get(body);
+      if (prev !== undefined)
+        return { ok: false, reason: `转录面 call_id 重复:${r.call_id}(行 ${prev} 与行 ${i};同 call_id 两行=逐字核对取决于行序,面损坏)` };
+      firstIdx.set(body, i);
+    }
+  }
   const row = Array.isArray(rows)
     ? rows.find((r) => r && r.type === "registry_seed" && (r.call_id === callId || callIdBody(r.call_id) === callIdBody(callId)))
     : null;
