@@ -41,6 +41,21 @@ logger = logging.getLogger(__name__)
 # curl -A(健康轮探测;shell 不能 import,改值要同步)。
 DEFAULT_USER_AGENT = "ip-lookup-tool/1.0"
 
+# 字典化源允许用 batched 写法的白名单(#704 PR3b')。规则:内联源
+# (intern_payloads = False)翻 batched 不需要进名单;字典化源原则不翻,
+# 理由三条(实测出处:docs/reports/2026-11-29-lookup-parallel/658/
+# fact-pack-pr3bprime.md §0/§2.2、704-pr3bprime/server-stopforumspam-
+# summary.txt):①追加条件是「新键 > 库中当前最大键」,主库常驻 payloads
+# 描述符键,首字节 < 0x70 的 v4 键(约 44%)和几乎全部 v6 键永远追不进;
+# ②batched 收尾只 rename 不压实,pidx 反查树 drop 后的空页全留文件里,
+# 产物膨胀 2.3–4.1×(stopforumspam 服务器实测 94→395MB);③加回收尾
+# 压实拷贝后尺寸回来了但时间没有净赚(80.3→77.3s),常驻内存反而翻倍
+# (139→273MB)。唯一例外 = 载荷字典极小的源:ip2proxy 实测 212 条,
+# 膨胀量 ∝ payloads 条数所以可忽略(裸批量不膨胀、峰值内存 −39%)。
+# 复评条件:ip2proxy 载荷字典超过 1,000 条要重新量产物尺寸再决定去留。
+# 守卫:backend/tests/source_infra/test_batched_write_mode_guard.py。
+_BATCHED_DICTIONARY_ALLOWLIST = frozenset({"ip2proxy"})
+
 
 class SourceBase:
     """源底座(issue #248,形态 A:抽共享底座、钩子分家):Source(A 家族,

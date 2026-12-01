@@ -46,6 +46,14 @@ class IP2ProxySource(Source):
     single_evidence = True   # one evidence per CIDR → stream load() (OOM guard)
     authoritative_for = ("is_proxy",)
     infra_noise_filter = False         # 良性源用不上;显式声明是 #531 契约(基类默认已翻 True)
+    # #704 PR3b':批量写法——字典化源白名单唯一成员(_base.py
+    # _BATCHED_DICTIONARY_ALLOWLIST,含不翻字典化源的三条理由)。例外
+    # 依据:载荷字典实测仅 212 条,pidx 空页膨胀 ∝ 条数所以可忽略
+    # (裸批量不膨胀、峰值内存 −39%);输入 v4 100% 有序 dup 0
+    # (fact-pack-pr3bprime.md §2.1)→ records_sorted 同开。复评条件:
+    # 载荷字典超过 1,000 条要重新量产物尺寸再决定去留。
+    rebuild_write_mode = "batched"
+    records_sorted = True
     # ADR 0001(2026-10-12, grill Q1):全量资产弃权 —— 类级不再声明
     # classification_type/verdict,对齐 cloud_ranges 全弃权样板(DCH 时代
     # 残留的 "proxy"/"suspicious" 随 VPN/PUB/TOR 一并弃)。指控语料枚举

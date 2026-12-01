@@ -35,6 +35,12 @@ class F3cSystemsSource(CsvSource):
     # 同口径)≥ 0.9 → 证据内联,不字典化。读数出处(文档仓,不入主仓;数字记在工单 #667) docs/reports/2026-11-29-
     # lookup-parallel/667/work-log.md。
     intern_payloads = False
+    # #704 PR3b':批量写法(no-writemap + 有序追加 + 不压实)。内联源
+    # 无描述符键,输入 100% 有序(fact-pack-pr3bprime.md §2.1:v4 2,827
+    # 行 100% 有序 dup 0)→ 追加全额生效,实测 append_fallback=0、产物
+    # −5%、逐键 SAME(§2.2)。records_sorted 同开:实测唯一零回退前提。
+    rebuild_write_mode = "batched"
+    records_sorted = True
 
     def parse_row(self, row: list[str]) -> dict | None:
         if len(row) < 6:

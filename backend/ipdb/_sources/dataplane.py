@@ -119,6 +119,12 @@ class DataplaneSource(Source):
     # 同口径)≥ 0.9 → 证据内联,不字典化;读数出处(文档仓,不入主仓;数字记在工单 #667)
     # docs/reports/2026-11-29-lookup-parallel/667/work-log.md。
     intern_payloads = False
+    # #704 PR3b':批量写法。内联源无描述符键,翻了安全:乱序(v4 82.9%
+    # / v6 94.4% 有序)→ 追加条件「新键 > 库中最大键」只在新最大键处
+    # 成功,实测时间 0.88×、产物 +0.2%、逐键 SAME、append_fallback 落
+    # 日志(fact-pack-pr3bprime.md §2.2);乱序源不开 records_sorted
+    # (开了也只有新最大键处尝试,无收益,徒增回退计数)。
+    rebuild_write_mode = "batched"
 
     SIGNALS = {
         "sshpwauth": "https://dataplane.org/signals/sshpwauth.txt",
