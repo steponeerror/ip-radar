@@ -66,7 +66,9 @@ def test_build_votes_merges_same_family_to_single_vote():
     """firehol+ipsum 同家族 → 合并后一组 → 章不进样本,单票丢弃 +1;
     ciarm+ipsum 两组 → 进样本。#665(2026-12-01)起 firehol 声明转载
     spamhaus 后 firehol×spamhaus 同族,第三方组换 ciarm(非派生、无
-    链边到 firehol,组划分不受声明面漂移影响)。"""
+    链边到 firehol)。夹具只放这三源:全名册下 ciarm 经 ziyadnz→ciarm
+    并入聚合器家族组(ziyadnz.py 注释同口径),此处「两组」依赖源清单
+    不含 ziyadnz。"""
     def ps(rows):
         out = {}
         for src, ip, ctype in rows:
@@ -363,7 +365,8 @@ def _m1_model_doc():
     """M1 用:25 个多票章(合并后 grp:firehol 与 grp:ciarm 各 n_multi=25,
     过 N_FLOOR=20)使 eligible_sources 非空;greensnow 的 declared_r 为空。
     #665(2026-12-01)起 firehol 声明转载 spamhaus 后两源同族,第二组源
-    换 ciarm(非派生、无链边到 firehol)。"""
+    换 ciarm(非派生、无链边到 firehol;夹具只放这两组,全名册下 ciarm
+    经 ziyadnz→ciarm 并入聚合器家族组,见 test_build_votes… 注)。"""
     pairs = {"firehol": [[f"10.0.0.{i}", "bot", None] for i in range(25)],
              "ciarm": [[f"10.0.0.{i}", "bot", None] for i in range(25)],
              "greensnow": [[f"10.9.9.{i}", "bot", None] for i in range(3)],

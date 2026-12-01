@@ -68,12 +68,17 @@ class ZiyadnzSource(CsvSource):
     #   #665(2026-12-01,主人裁)推翻改声明:直接条目级包含读数不看
     #   标签归属——五源两两矩阵唯一「未声明且条目级 ≥95%」的新对
     #   ziyadnz ⊇ emerging_threats = 1,752/1,774 = 98.76%(地址级
-    #   99.99%;重叠内容即 DROP 同批网段,与 #662 事实包 §3.2 的 ET
-    #   1,774 条里 1,738 条本是 DROP 一致);读数与口径
+    #   99.99%;重叠内容即 DROP 同批网段,与 #662 事实包 §3.2 读数一致——
+    #   那份快照 ET 1,777 条里 1,738 条本是 DROP,本票快照 ET
+    #   1,774 条);读数与口径
     #   docs/reports/2026-11-29-add-sources/665-firehol-republish/
     #   fact-pack.md §5。声明后 same_republish_chain("ziyadnz",
     #   "emerging_threats") 真表值翻 True(test_eval_events.py 同步
     #   翻钉),评测侧两源不再算独立、可疑对披露改记已声明回声。
+    #   效果:生产计分不变——结构论证,本票未单独实测:本源 derived、
+    #   ET 非派生且 r 更高(0.85),ET 在场时派生剔除先剔本源票,锚边
+    #   是冗余保险(同 ciarm / spamhaus / gorkemgun 三条);事实包 §3.2/§4
+    #   的改前改后读数只盖 firehol 半边(模拟场景其余声明面不动)。
     # 转载声明(续三,#687/MW-C,2026-11-30):补 gorkemgun_sgb_blocklist,
     # 口径同上(逐行 sources 标签,非同场共现率;事实包
     # docs/reports/2026-11-30-add-sources-mw/usom/fact-pack.md):

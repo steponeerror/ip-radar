@@ -72,7 +72,7 @@ class FireholBlocklistSource(IpListSource):
     # ——ustc 大网段聚合行拉低条目级,地址级 99.91%,§2);生产计分
     # 模拟 conf 直方图逐桶相同、corroborated 翻转 0、DROP 上 k 变化
     # 0(§3.2/§3.3),回放门改前改后 diff 逐位相同(§4)——链同场单元
-    # 里现行派生抑制判式(_logodds.py:143-146)今天就已把 firehol 剔
+    # 里现行派生抑制判式(_logodds.py dedup_lineage,149-151 行)今天就已把 firehol 剔
     # 掉,新锚边是冗余保险,声明不动分数,只动评测独立性与可疑对披露
     # 面;firehol r 抬离 0.5 时须重验(§3.4 同口径)。
     republishes = ("greensnow", "spamhaus", "emerging_threats",
