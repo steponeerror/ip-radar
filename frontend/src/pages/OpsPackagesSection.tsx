@@ -49,6 +49,17 @@ function PackageText({ text, onOpenPrecedent }: {
   return <MarkdownDoc text={text} renderInline={renderInline} />;
 }
 
+// 票 #742 报告首屏:结论/概览/相位在前,「## 门」表及之后默认折叠(点击展开,
+// ops.pkg.gates;#739 设计稿 §5「报告第一屏」)。切分 = 第一个门节标题行
+// (^## 门,行可带尾注,逐字保留);无门节的旧报告全文直出——折叠不制造空壳。
+const GATES_HEADING_RE = /^## 门.*$/m;
+
+function splitGates(text: string): { head: string; gates: string | null } {
+  const m = text.match(GATES_HEADING_RE);
+  if (!m || m.index == null) return { head: text, gates: null };
+  return { head: text.slice(0, m.index), gates: text.slice(m.index) };
+}
+
 export default function OpsPackagesSection({ onUnauthorized, roundTick }: {
   onUnauthorized: () => void;
   roundTick: number; // 轮次收口(done/failed/cancelled)时 +1 → 重拉列表
@@ -65,6 +76,8 @@ export default function OpsPackagesSection({ onUnauthorized, roundTick }: {
   const [precName, setPrecName] = useState<string | null>(null);
   const [precText, setPrecText] = useState<string | null>(null);
   const [precError, setPrecError] = useState<string | null>(null);
+  // 票 #742:门表折叠态(受控 details——jsdom/浏览器双可测;换详情重置收起)
+  const [gatesOpen, setGatesOpen] = useState(false);
 
   const failWith = (set: (s: string) => void, fallback: string) => (e: unknown) => {
     if (isUnauthorized(e)) { onUnauthorized(); return; }
@@ -88,6 +101,7 @@ export default function OpsPackagesSection({ onUnauthorized, roundTick }: {
 
   const openDetail = (name: string) => {
     setDetailName(name); setDetailText(null); setDetailError(null);
+    setGatesOpen(false); // 换详情重置:每份报告首屏都从收起开始
     readOpsPackage(name)
       .then(setDetailText)
       .catch(failWith(setDetailError, t("ops.pkgs.loadFailed")));
@@ -125,8 +139,33 @@ export default function OpsPackagesSection({ onUnauthorized, roundTick }: {
             {detailError}
           </p>
         )}
-        {/* 只读渲染:报告文逐字,零审阅交互(人裁面已迁「审阅」子 tab) */}
-        {detailText != null && <PackageText text={detailText} onOpenPrecedent={openPrecedent} />}
+        {/* 只读渲染:报告文逐字,零审阅交互(人裁面已迁「审阅」子 tab;票 #742:
+            门表及之后默认折叠,首屏 = 结论/概览/相位) */}
+        {detailText != null && (() => {
+          const { head, gates } = splitGates(detailText);
+          return (
+            <>
+              <PackageText text={head} onOpenPrecedent={openPrecedent} />
+              {gates != null && (
+                <details open={gatesOpen} className="mt-3 rounded-md border border-zinc-800">
+                  {/* 受控折叠(onClick 抢原生 toggle):折叠 = 呈现层,证据仍
+                      在包文件里;展开后内容挂载,逐字渲染不裁证据 */}
+                  <summary
+                    onClick={(e) => { e.preventDefault(); setGatesOpen((v) => !v); }}
+                    className="cursor-pointer px-3 py-2 text-xs text-zinc-400 transition-colors hover:text-zinc-200"
+                  >
+                    {t("ops.pkg.gates")}
+                  </summary>
+                  {gatesOpen && (
+                    <div className="px-3 pb-3">
+                      <PackageText text={gates} onOpenPrecedent={openPrecedent} />
+                    </div>
+                  )}
+                </details>
+              )}
+            </>
+          );
+        })()}
         <Modal
           open={precName != null}
           title={precName ?? ""}

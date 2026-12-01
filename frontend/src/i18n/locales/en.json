@@ -471,5 +471,6 @@
   "ops.pending.done.disable": "Disabled {source}",
   "ops.pending.done.watch": "Watching until {date}",
   "ops.pending.failed": "Action failed: {msg}",
-  "ops.prec.note": "The agent reads these every round during deep verification (≤3 per hypothesis, ≤8 in the report phase)"
+  "ops.prec.note": "The agent reads these every round during deep verification (≤3 per hypothesis, ≤8 in the report phase)",
+  "ops.pkg.gates": "Gates (click to expand)"
 }

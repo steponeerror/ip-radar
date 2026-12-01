@@ -32,7 +32,12 @@ export function splitUsage(usage: string): { usage: string; cost: string | null 
   return m ? { usage: m[1].trim(), cost: m[2] } : { usage, cost: null };
 }
 
-// 包名是否挂在该台账行上(日期+轮型前缀匹配;ledger_append 与包时间戳同刻落盘)
+// 包名是否挂在该台账行上(日期+轮型前缀匹配;ledger_append 与包时间戳同刻落盘)。
+// 票 #742 起双写兼容:新名(#741 起 round-report.mjs 唯一写口)=
+// YYYY-MM-DD-HHMM-<round>[-rN].md(回放带 -rN 后缀),日期列相等才挂行
+// (同日多轮不并错行);旧名(agent.mjs 写口)= YYYY-MM-DD-<round>-HHMM.md,
+// 前缀匹配保留(旧包读取零改动,#739 设计稿 §5)。
 export function pkgMatchesRow(pkgName: string, date: string, round: string): boolean {
-  return pkgName.startsWith(`${date}-${round}-`);
+  if (pkgName.startsWith(`${date}-${round}-`)) return true; // 旧名
+  return new RegExp(`^${date}-\\d{4}-${round}(?:-r\\d+)?\\.md$`).test(pkgName); // 新名
 }

@@ -471,5 +471,6 @@
   "ops.pending.done.disable": "已停用 {source}",
   "ops.pending.done.watch": "继续观察到 {date}",
   "ops.pending.failed": "操作失败：{msg}",
-  "ops.prec.note": "agent 每轮深验会读这些（每个假设 ≤3 条、报告相位 ≤8 条）"
+  "ops.prec.note": "agent 每轮深验会读这些（每个假设 ≤3 条、报告相位 ≤8 条）",
+  "ops.pkg.gates": "门（点击展开）"
 }
