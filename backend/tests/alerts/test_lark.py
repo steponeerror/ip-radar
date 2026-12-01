@@ -127,8 +127,8 @@ def test_webhook_card_and_cards_shapes():
                                "already_done": False, "related_closed": 2})
     assert "已停用 greensnow" in done["elements"][0]["text"]["content"]
     watch = _lark.decided_card({"decision": "watch", "already_done": False,
-                                "wake_date": "12-08"})
-    assert "继续观察到 12-08" in watch["elements"][0]["text"]["content"]
+                                "wake_at": "2026-12-08T07:00:00+00:00"})
+    assert "继续观察到 2026-12-08" in watch["elements"][0]["text"]["content"]
     again = _lark.decided_card({"already_done": True})
     assert "已处理过" in again["elements"][0]["text"]["content"]
     assert not any("actions" in e for e in _lark.test_card()["elements"])
