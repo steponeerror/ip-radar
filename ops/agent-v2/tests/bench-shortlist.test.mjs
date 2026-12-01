@@ -103,6 +103,25 @@ test("bench span 门:未知 call_id 拒(转录无此工具行)", () => {
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 });
 
+test("bench span 门:重复 call_id 拒(#562 收尾一:旧 rows.find 首行胜=逐字核对取决于行序,fail-loud)", () => {
+  const dup = JSON.parse(seedRow); // 同 call_id 两行 web_search 行,sc 面不同(正文相异=引第二条核第一条的病灶面)
+  const dup2 = { ...dup, sc: { ...dup.sc, query: "另一个查询面" } };
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "v2-bench-span-"));
+  const dir = path.join(tmp, "rounds", ROUND);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, "d1-scan.json"), JSON.stringify(scanArt, null, 2) + "\n");
+  fs.writeFileSync(path.join(dir, "d2-shortlist-transcript.jsonl"),
+    [transcriptLines[0], JSON.stringify(dup), JSON.stringify(dup2), transcriptLines[2]].join("\n") + "\n");
+  fs.writeFileSync(path.join(dir, "d2-shortlist.json"), JSON.stringify({ round_id: ROUND, candidates: [webCandidate()] }, null, 2) + "\n");
+  try {
+    const r = GATES.G_SHORTLIST({ dir, bench: true });
+    assert.equal(r.pass, false);
+    assert.match(r.reason, /call_id 重复/);
+    assert.match(r.reason, /call-1/); // 错误信息打出重复的 call_id
+    assert.match(r.reason, /行 1 与行 2/); // 两行位置(rows 解析后下标)
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+
 // 转录行可注入版夹具(双面等效/文本面用例专用:首尾行同 transcriptLines,中间换 seed)
 function benchRoundDirTx(seedRowObj, candidates) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "v2-bench-span-"));
