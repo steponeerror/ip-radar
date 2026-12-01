@@ -96,6 +96,17 @@ CREATE TABLE IF NOT EXISTS alert_state (
   PRIMARY KEY (source, condition));
 CREATE TABLE IF NOT EXISTS source_watermark (
   source TEXT PRIMARY KEY, mtime REAL NOT NULL);  -- #455:已记账的文件 mtime 水位
+CREATE TABLE IF NOT EXISTS ops_alert_state (
+  scope TEXT NOT NULL, dedup_key TEXT NOT NULL,     -- scope = 产源(detector / itemize:<轮型>)
+  active_since REAL NOT NULL, last_notified REAL,   -- last_notified NULL = 首见未推(第 2 见才推)
+  message_id TEXT, meta_json TEXT,
+  PRIMARY KEY (scope, dedup_key));  -- #741 运营通知状态机(与 alert_state 分表:节律/重发策略不同)
+CREATE INDEX IF NOT EXISTS ix_ops_alert_state_key ON ops_alert_state(dedup_key);
+CREATE TABLE IF NOT EXISTS lark_events (
+  event_id TEXT PRIMARY KEY, handled_at REAL NOT NULL,
+  response_json TEXT NOT NULL);  -- #741 卡片回调幂等(同 event_id 重放回同响应)
+CREATE TABLE IF NOT EXISTS digest_state (
+  digest_id TEXT PRIMARY KEY, sent_at REAL NOT NULL);  -- #741 每日摘要已发日(本地日期键)
 """
 
 
@@ -654,3 +665,39 @@ def push(title: str, body: str, urls: list[str] | None = None) -> bool:
     except Exception:
         logger.warning("apprise 推送失败(title=%r)", title, exc_info=True)
         return False
+
+
+# ── #741 运营通知状态面(ops_alert_state 表的读写原语;编排语义归 _ops_notify)──
+
+def close_ops_state(scope: str, dedup_key: str) -> bool:
+    """关单键(人裁 disable/watch;design §1.2「条目被人裁 → 关」):静默
+    DELETE,不推恢复。scope="*" = 跨产源关同键(两产源同键空间,裁一次即
+    两面都不再提醒)。返回是否真有行被关。"""
+    with closing(_connect()) as conn, conn:
+        if scope == "*":
+            cur = conn.execute(
+                "DELETE FROM ops_alert_state WHERE dedup_key = ?", (dedup_key,))
+        else:
+            cur = conn.execute(
+                "DELETE FROM ops_alert_state WHERE scope = ? AND dedup_key = ?",
+                (scope, dedup_key))
+        return cur.rowcount > 0
+
+
+def close_ops_state_for_source(source: str) -> int:
+    """关该源名下全部键(停源连带,#741 分叉 F;停用后不推恢复,静默关)。"""
+    with closing(_connect()) as conn, conn:
+        cur = conn.execute(
+            "DELETE FROM ops_alert_state WHERE dedup_key LIKE ?",
+            (f"{source}|%",))
+        return cur.rowcount
+
+
+def ops_state_notified_elsewhere(scope: str, dedup_key: str) -> bool:
+    """另一产源(scope)是否已推过同键(design §2.2 跨产源抑制:同一病因
+    不因为两个探测器都看见就推两张卡——宁少算勿多算)。"""
+    with closing(_connect()) as conn:
+        row = conn.execute(
+            "SELECT 1 FROM ops_alert_state WHERE scope != ? AND dedup_key = ?"
+            " AND last_notified IS NOT NULL LIMIT 1", (scope, dedup_key)).fetchone()
+        return row is not None

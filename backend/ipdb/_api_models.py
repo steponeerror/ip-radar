@@ -431,6 +431,30 @@ class OpsItemReviewOut(_Out):
     wake_at: Optional[str] = None
 
 
+class OpsItemDecideIn(BaseModel):
+    """POST /api/ops/items/{id}/decide 入参(#741 二键直裁)。decision 闭集
+    {disable, watch} 在 handler 校验(422;真源 = _ops_review.DECIDE_DECISIONS);
+    origin = 溯源面("lark:<open_id>"|"web"),逐字进判例修正案。"""
+    decision: str
+    days: int = 7                   # watch 睡眠天数(闭集 1–90)
+    origin: Optional[str] = None    # 卡片回调带 lark:<open_id>;页面带 "web"
+
+
+class OpsItemDecideOut(_Out):
+    """二键直裁结果(design §10 接口形状)。already_done = 条目已终态的
+    语义幂等回执(200,不在 4xx/5xx 上让 Lark 反复重试);related_closed =
+    停源连带关同源条目数(分叉 F)。"""
+    item: str
+    decision: str
+    status: str
+    executed: bool
+    already_done: bool
+    precedent: Optional[str] = None
+    wake_at: Optional[str] = None
+    related_closed: int = 0
+    source: Optional[str] = None
+
+
 # ── ops agent 配置面（票 #140 立；票 #143 多供应商扩面；永不回显约束同
 # token 面 sources-redesign T1）──
 class OpsAgentKeyStatusOut(_Out):

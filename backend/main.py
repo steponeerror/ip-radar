@@ -63,7 +63,7 @@ from ipdb._api_models import (
     EvalOverviewOut, LookupResultOut, OpsAgentConfigIn, OpsAgentConfigOut,
     AlertChannelPutIn, AlertChannelsOut, LarkAppCredentialsIn,
     OpsFileTextOut, OpsPackagesOut,
-    OpsItemReviewIn, OpsItemReviewOut,
+    OpsItemReviewIn, OpsItemReviewOut, OpsItemDecideIn, OpsItemDecideOut,
     OpsPackageOut, OpsPrecedentsOut, OpsRoundIn, OpsRulingIn, OpsRulingOut,
     OpsItemOut, OpsItemsOut,
     SourceInfoOut,
@@ -1716,6 +1716,30 @@ async def review_ops_item(item_id: str, payload: OpsItemReviewIn):
         raise ApiError(ErrorCode.internal, str(e))
     except ValueError as e:
         # 坏条目文件/存储层意外:500 显式失败,不伪装空(无证据≠清白)
+        raise ApiError(ErrorCode.internal, str(e))
+
+
+@app.post("/api/ops/items/{item_id}/decide", response_model=OpsItemDecideOut,
+          dependencies=[*_ADMIN_DEPS],
+          responses={**_ERRS_422_500,
+                     "404": {"model": ErrorEnvelope,
+                             "description": "unknown item"}})
+async def decide_ops_item(item_id: str, payload: OpsItemDecideIn):
+    """二键直裁(#741;design #739 §3.3):Lark 卡片与待处理页两端同经
+    _ops_review.decide(同一份状态)。disable = 可逆闭集直接执行 + 判例
+    agreed + 停源连带关同源条目(分叉 F);watch = snooze days 天不落判例;
+    已终态 → already_done 200(design §3.4 语义幂等,Lark 重试不炸 4xx)。"""
+    try:
+        return await asyncio.to_thread(
+            _ipdb_ops_review.decide, item_id, payload.decision,
+            days=payload.days, origin=payload.origin, )
+    except _ipdb_ops_review.ReviewValidationError as e:
+        raise HTTPException(422, str(e))
+    except FileNotFoundError as e:
+        raise ApiError(ErrorCode.not_found, str(e))
+    except _ipdb_ops_review.ExecutionError as e:
+        raise ApiError(ErrorCode.internal, str(e))
+    except ValueError as e:
         raise ApiError(ErrorCode.internal, str(e))
 
 
