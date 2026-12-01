@@ -31,9 +31,11 @@ import fs from "node:fs";
 import path from "node:path";
 import { execFile as execFileCb } from "node:child_process";
 import { promisify } from "node:util";
+import { fileURLToPath } from "node:url";
 import { ghIssueCreate } from "../../pipeline-core/tools/measurement.mjs"; // #184/#348 既有 issue 通道(REST 新造面=禁)
 import { ARTIFACTS as A } from "../../pipeline-core/artifacts.mjs"; // 工件名表单源(#202 C1:写出/读面禁手抄)
 import { classifyEnqueue, ENQUEUE_EXCLUSIVITY_GATE } from "../../pipeline-core/pipeline/steps.mjs"; // #384 提取:三判据分类单源
+import { parseRoster } from "../bench/roster.mjs"; // 名册 dump 行解析单源(#563 第 4 件同享;leak-check/score 同源)
 
 const execFileP = promisify(execFileCb);
 export const ENQUEUE_ISSUES_ARTIFACT = "enqueue-issues.json"; // v2 侧新工件名单源(本模块;daily-digest 经轮目录路径读)
@@ -146,6 +148,100 @@ export function writeCandidateList({ roundId, dir, rows, shBy, mBy, gatesByCand 
   return { n: doc.n, candidates_file: A.DISCOVER_CANDIDATES_JSON, candidates_md: A.DISCOVER_CANDIDATES_MD };
 }
 
+// ── 四道硬门机械化(#563 第 4 件;判据锚 = .pi/skills/discover-intel-sources/SKILL.md
+// 「Hard gates」表,对拍测试 discover-gates.test.mjs 把四行判据原文铸进夹具钉漂移)──
+// 纪律:发现轮不下载,能算的才算(SKILL:无实测数字不得 REJECT);不能算如实「未量」,
+// 实测归加源轮(`python -m ipdb._eval --exclusive`)。verdict ∈ pass|flag|unmeasured
+// (机械化门永不 REJECT——REJECT 是人裁终局,#528「没点头不开票」)。
+const GH_HOST_RE = /(^|\.)(github\.com|githubusercontent\.com|github\.io)$/; // github 族(发布者=owner 段;SKILL:裸 download_host 不算——raw.githubusercontent.com 12 行共享)
+const normHost = (h) => String(h ?? "").toLowerCase().replace(/^www\./, "");
+// 候选 URL(或名册裸 host)→ { host, segs };解析败返 null。裸 host(名册行)无路径。
+const parseUrlish = (urlOrHost) => {
+  const t = String(urlOrHost ?? "").trim();
+  if (!t || t === "-") return null;
+  if (/^https?:\/\//i.test(t)) {
+    try { const u = new URL(t); return { host: normHost(u.hostname), segs: u.pathname.split("/").filter(Boolean) }; } catch { return null; }
+  }
+  return { host: normHost(t.split("/")[0]), segs: [] };
+};
+// 发布者(SKILL「Publisher already integrated」判据:repo owner/organization/project 相同才算
+// 同发布者,**不是裸 download_host 相等**——raw.githubusercontent.com 被 12 名册行共享,主机
+// 相等会假杀;github 族取 owner 段,专属主机取主机名本体)
+export function publisherOf(urlOrHost) {
+  const u = parseUrlish(urlOrHost);
+  if (!u) return null;
+  if (GH_HOST_RE.test(u.host)) return u.segs[0] ? u.segs[0].toLowerCase() : null;
+  return u.host;
+}
+// 上游根(回声门的发现轮侧代理:名册 dump 无上游列/republishes 面——深度回声(独立发布者
+// 转载同一上游)发现轮量不出,由加源轮排他率实测兜底(SKILL:无实测最多 FLAG)。
+// 本函数=download_host 派生的「上游根」:github 族 host+owner/repo 两段(名册裸 host 无路径
+// → null 不可比);专属主机归一 www. 后取主机名本体(名册行只有 host 列,路径段不可达)。
+export function upstreamRootOf(urlOrHost) {
+  const u = parseUrlish(urlOrHost);
+  if (!u) return null;
+  if (GH_HOST_RE.test(u.host)) return u.segs.length >= 2 ? `${u.host}/${u.segs[0].toLowerCase()}/${u.segs[1].toLowerCase()}` : null;
+  return u.host;
+}
+export function discoverGates(candidate, m, rosterRows) {
+  const gate = (verdict, detail) => ({ verdict, detail });
+  // ① 排他率(ENQUEUE_EXCLUSIVITY_GATE ≥0.25 估值面;SKILL 同名门:无实测数字不得 REJECT,
+  //    本门只 PASS/FLAG;实测=加源轮 `python -m ipdb._eval --exclusive`)
+  const est = m?.exclusivity_estimate ?? candidate?.exclusivity_estimate ?? null;
+  const exclusivity = typeof est === "number" && Number.isFinite(est)
+    ? (est >= ENQUEUE_EXCLUSIVITY_GATE
+      ? gate("pass", `估值 ${est} ≥ 门槛 ${ENQUEUE_EXCLUSIVITY_GATE}(SHORTLIST 估值面;实测由加源轮 python -m ipdb._eval --exclusive)`)
+      : gate("flag", `估值 ${est} < 门槛 ${ENQUEUE_EXCLUSIVITY_GATE}(SHORTLIST 估值面;SKILL:无实测不得拒,最多 FLAG——实测由加源轮)`))
+    : gate("unmeasured", "缺 SHORTLIST 排他率估值(测量面无改估权,勿虚构)");
+  // ② 停更门(SKILL「Sunset/frozen feed」:数据内时间戳 >30 天,或发布面 30 天无提交/更新
+  //    且跨日两次取数无变化)——判据全部要下载数据/看发布面,发现轮不下载,MEASURE 工件
+  //    也无鲜活度字段(d3 results 实测只有 evidence/url_read/control/exclusivity)→ 恒未量
+  const stale = gate("unmeasured", "发现轮不下载(无数据内时间戳/无跨日两次取数/无发布面提交),30 天判据不可算——由加源轮实测");
+  // ③ 同发布者门
+  const pub = publisherOf(candidate?.url);
+  const rows = Array.isArray(rosterRows) ? rosterRows : null;
+  let publisher;
+  if (!rows || !rows.length) publisher = gate("unmeasured", "名册不可得(取数失败/faux 面/名册空)——无证据即无话,不装 PASS");
+  else if (!pub) publisher = gate("unmeasured", "候选无 URL,发布者不可比");
+  else {
+    const hits = rows.filter((r) => publisherOf(r?.host) === pub).map((r) => r.name);
+    const ghUnc = rows.filter((r) => publisherOf(r?.host) === null).length; // 名册 github 族行(裸 host 无 owner 路径)
+    const candGh = GH_HOST_RE.test(parseUrlish(candidate?.url)?.host ?? "");
+    publisher = hits.length
+      ? gate("flag", `同发布者:名册源 ${hits.slice(0,5).join("、")}(SKILL「Publisher already integrated」:repo owner/organization 相同;是扩既有源 SIGNALS 候选,不是新源;裸 download_host 相等不算——raw.githubusercontent.com 共享主机已按 owner 段拆)`)
+      : (candGh && ghUnc)
+        ? gate("unmeasured", `候选是 github 族(owner=${pub});名册 github 族 ${ghUnc} 行无路径,owner 级同发布者比对不可达——由加源轮/人裁核(宁少算,不装 PASS)`)
+        : gate("pass", `与名册 ${rows.length} 行发布者无重合(${pub}${ghUnc ? `;github 族 ${ghUnc} 行无路径不可比` : ""})`);
+  }
+  // ④ 回声门(同上游根;SKILL「~100% overlap」:无实测只能 FLAG)
+  const root = upstreamRootOf(candidate?.url);
+  let echo;
+  if (!rows || !rows.length) echo = gate("unmeasured", "名册不可得(取数失败/faux 面/名册空)——无证据即无话,不装 PASS");
+  else if (!root) echo = gate("unmeasured", "候选无 URL 或上游根不可派生,回声不可比");
+  else {
+    const hits = rows.map((r) => ({ name: r?.name, root: upstreamRootOf(r?.host) })).filter((x) => x.root && x.root === root).map((x) => x.name);
+    echo = hits.length
+      ? gate("flag", `同上游根 ${root}:名册源 ${hits.slice(0,5).join("、")}(深度回声=转载关系,发现轮量不出——由加源轮 python -m ipdb._eval --exclusive 排他率实测兜底;SKILL:无实测不得拒,最多 FLAG)`)
+      : gate("pass", `与名册可派生上游根无重合(${root});深度回声(转载关系)仍由加源轮 python -m ipdb._eval --exclusive 实测兜底`);
+  }
+  return { exclusivity, stale, publisher, echo };
+}
+// 名册取数(#563 第 4 件;add-lift.mjs:295 判例同命令):python -m ipdb._registry --roster
+// (OPS_EVAL_PY 缺省回退 python3——容器 PYTHONPATH=/app/backend 任意目录可跑,deploy cron
+// 面已显式 export;解释器坏/超时/名册空 → null=两门如实「未量」,不炸轮)。bench/roster.mjs
+// parseRoster 共享解析器(行形 name|category|download_host|fields[|sublists];无上游列)。
+export async function loadRosterRows({ repoRoot, env = process.env, exec = execFileP, modelFace = "real" } = {}) {
+  if (modelFace === "faux") return null; // faux 零 spawn 纪律(纯本地清单件照写)
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const root = typeof repoRoot === "string" ? path.resolve(repoRoot) : path.resolve(here, "..", "..", ".."); // 工具在 ops/agent-v2/tools/,仓根三级上
+  const py = String(env.OPS_EVAL_PY ?? "python3").trim() || "python3"; // spawn-contract 表内键(名字沿用 eval 面)
+  try {
+    const r = await exec(py, ["-m", "ipdb._registry", "--roster"],
+      { cwd: path.join(root, "backend"), timeout: 120_000, maxBuffer: 16 * 1024 * 1024 }); // add-lift 同参
+    return parseRoster(r.stdout);
+  } catch { return null; } // fail-soft:名册不可得 ≠ 轮炸;清单件如实「未量」
+}
+
 // ENQUEUE 相位步(v2 变体;benchScan 先例):分类(d4 与 v1 逐字段同形)→ **清单件出口
 // (#563,不再自动开票)** → 旧轮点头清扫(fail-soft)。返回 { issues_opened, ... } 供
 // scriptPhase 记 checkpoint(信封 issues_opened=本轮实际开票数,点扫产物)——开票出口
@@ -160,7 +256,13 @@ export async function enqueueStageIssueExit(ctx) {
   const rows = [...enqueued, ...flagged]; // 清单件写全部面:主路径+#358 FLAG 面(证据永不灭失)
   const shBy = new Map((shortlist.candidates ?? []).map((c) => [String(c?.name ?? "").toLowerCase(), c]));
   const mBy = new Map((measure.results ?? []).map((r) => [String(r?.candidate ?? ""), r]));
-  const written = writeCandidateList({ roundId: ctx.roundId, dir: ctx.dir, rows, shBy, mBy }); // #563 核心出口
+  // #563 第 4 件:四道硬门机械化(SKILL Hard gates 表可算面;ctx.rosterRows=测试缝,同 repoRoot 先例)
+  const rosterRows = ctx.rosterRows !== undefined
+    ? ctx.rosterRows
+    : await loadRosterRows({ repoRoot: ctx.repoRoot, env: ctx.env ?? process.env, exec: ctx.exec, modelFace: ctx.modelFace });
+  const gatesByCand = new Map(rows.map((row) => [String(row?.candidate ?? ""),
+    discoverGates(shBy.get(String(row?.name ?? "").toLowerCase()) ?? {}, mBy.get(String(row?.candidate ?? "")) ?? {}, rosterRows)]));
+  const written = writeCandidateList({ roundId: ctx.roundId, dir: ctx.dir, rows, shBy, mBy, gatesByCand }); // #563 核心出口
   // 审计件:issues_opened 恒 0(清单时代),candidates_file 指向清单件(#563);原子写
   const faux = ctx.modelFace === "faux";
   const record = {

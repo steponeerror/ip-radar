@@ -164,7 +164,7 @@ test("相位步集成:enqueueStageIssueExit 写 d4-enqueue.json(v1 同形:计数
   const md = fs.readFileSync(path.join(dir, A.DISCOVER_CANDIDATES_MD), "utf8");
   assert.match(md, /^# 发现轮候选清单\(/m, "人读表标题");
   assert.match(md, /\| rDNS 主机名 \| https:\/\/ip\.thc\.org \|/, "表行:名称+链接");
-  assert.match(md, /未量/, "四道门栏如实未量(机械化第 4 件前)");
+  assert.match(md, /未量/, "faux 面名册不可得:停更/同发布者/回声三栏如实未量(第 4 件纪律:不能算不装 PASS)");
   assert.match(md, /selected\.txt/, "点头办法入表");
   const art = JSON.parse(fs.readFileSync(path.join(dir, ENQUEUE_ISSUES_ARTIFACT), "utf8"));
   assert.equal(art.status, "skip");
@@ -185,7 +185,7 @@ test("#563 真实面:达标候选不再自动开票(零 spawn)——清单件照
   fs.writeFileSync(path.join(dir, A.DISCOVER_MEASURE), JSON.stringify(FX_ME, null, 2) + "\n");
   let spawned = 0;
   const exec = async () => { spawned += 1; return { stdout: "" }; };
-  const ctx = { dir, opsRoot, roundId: ROUND, env: { GH_TOKEN: "ghp_test", OPS_GH_REPO: "steponeerror/ip-radar" }, modelFace: "real" };
+  const ctx = { dir, opsRoot, roundId: ROUND, env: { GH_TOKEN: "ghp_test", OPS_GH_REPO: "steponeerror/ip-radar" }, modelFace: "real", exec, rosterRows: null };
   const r = await enqueueStageIssueExit(ctx);
   assert.equal(r.status, "skip");
   assert.match(r.reason, /no_auto_emit/, "真实面也不再自动开票(#528:没点头不开票)");
@@ -313,7 +313,7 @@ test("#563 集成:真实面 enqueue 相位点扫旧轮点头候选(经 ctx.exec 
   assert.equal(r.status, "skip", "本轮出口本体=清单件 skip");
   assert.match(r.reason, /no_auto_emit/);
   assert.equal(r.issues_opened, 1, "信封 issues_opened=点扫开票数");
-  assert.equal(calls.length, 1);
+  assert.equal(calls.filter((c) => c[0] === "gh").length, 1, "gh 恰一发(名册取数走同一 exec 注入缝,不计入)");
   assert.equal(JSON.parse(fs.readFileSync(path.join(curDir, ENQUEUE_ISSUES_ARTIFACT), "utf8")).issues_opened, 0, "本轮审计件仍 0(开票记在目标轮)");
   assert.equal(JSON.parse(fs.readFileSync(path.join(prevDir, ENQUEUE_ISSUES_ARTIFACT), "utf8")).issues_opened, 1, "目标轮工件记 created");
   fs.rmSync(tmp, { recursive: true, force: true });
