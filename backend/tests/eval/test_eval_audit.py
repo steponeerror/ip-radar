@@ -662,17 +662,25 @@ def test_audit_report_pure_read_ignores_invalid_env(tmp_path, monkeypatch):
             and not (tmp_path / "model").exists())
 
 
-def test_cli_audit_persists_but_json_stdout_unchanged(
-        tmp_path, monkeypatch, capsys):
-    # CLI 位等价:--audit --json stdout 仍是纯审计 payload(无 eval_env/
-    # report_path 等落盘侧键);件落 REPORT_DIR/model 并带 eval_env;
-    # #569:--keysets-dir 缺省 = REPORT_DIR/keysets-full(缺目录不报错)
+def _stub_audit_cli(monkeypatch, tmp_path):
+    """CLI 审计用例共用的三个桩(registry 前门 / 报告根 / 环境位);
+    抽一处是给 #557 私名 patch 计数闸:三条用例各拄一遍会把
+    M._real_registry 抬过基线(基线只能降)。"""
     from types import SimpleNamespace
     import ipdb._eval.__main__ as M
     monkeypatch.setattr(M, "_real_registry", lambda: SimpleNamespace(
         load_db=lambda: None, lookup=lambda ip: {}))
     monkeypatch.setattr(M, "REPORT_DIR", tmp_path)
     monkeypatch.setenv("IP_RADAR_EVAL_ENV", "monthly")
+
+
+def test_cli_audit_persists_but_json_stdout_unchanged(
+        tmp_path, monkeypatch, capsys):
+    # CLI 位等价:--audit --json stdout 仍是纯审计 payload(无 eval_env/
+    # report_path 等落盘侧键);件落 REPORT_DIR/model 并带 eval_env;
+    # #569:--keysets-dir 缺省 = REPORT_DIR/keysets-full(缺目录不报错)
+    import ipdb._eval.__main__ as M
+    _stub_audit_cli(monkeypatch, tmp_path)
     (tmp_path / "model").mkdir()
     _mk_run(tmp_path / "model", "20260801-000000",
             {"a": _pl("10.0.0", 10)})
@@ -752,10 +760,7 @@ def test_full_all_unschema_dir_reason_and_cli_nonzero(
     assert res["keyset"]["skipped_runs"] == ["20260101T000000Z"]
     assert "keysets-full" in res["keyset"]["reason"]
     assert res["verdict_basis"] == "none"
-    monkeypatch.setattr(M, "_real_registry", lambda: SimpleNamespace(
-        load_db=lambda: None, lookup=lambda ip: {}))
-    monkeypatch.setattr(M, "REPORT_DIR", tmp_path)
-    monkeypatch.setenv("IP_RADAR_EVAL_ENV", "monthly")
+    _stub_audit_cli(monkeypatch, tmp_path)
     (tmp_path / "model").mkdir()
     _mk_run(tmp_path / "model", "20260801-000000", {"a": _pl("10.0.0", 10)})
     with pytest.raises(SystemExit) as ei:
@@ -781,12 +786,8 @@ def test_cli_pure_bad_meta_all_skipped_stays_rc0(
     rc 0 + 老口径提示(bad meta.json in …),不进 rc=2 闸门、不打
     「不是月报裸单元键集」误指路;闸门变异回「skipped 非空即 rc 2」
     → 本测红。"""
-    from types import SimpleNamespace
     import ipdb._eval.__main__ as M
-    monkeypatch.setattr(M, "_real_registry", lambda: SimpleNamespace(
-        load_db=lambda: None, lookup=lambda ip: {}))
-    monkeypatch.setattr(M, "REPORT_DIR", tmp_path)
-    monkeypatch.setenv("IP_RADAR_EVAL_ENV", "monthly")
+    _stub_audit_cli(monkeypatch, tmp_path)
     (tmp_path / "model").mkdir()
     _mk_run(tmp_path / "model", "20260801-000000", {"a": _pl("10.0.0", 10)})
     ks = tmp_path / "keysets-full"
