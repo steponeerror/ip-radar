@@ -112,7 +112,7 @@
 - **疑似共同上游**:≥2 个源被它包含比例 ≥0.9——嫌疑是它在上游污染整个同池基准。出处:_eval/model.py(_fountain_suspect)
 - **未见答案保底**:给「没观测到的答案」预留的一小块概率。multicategory posterior(多类别后验分布)里 +1 的"未观测答案"概率质量(mass,非品质);没有它单源 conf 会到 100,违反单源 conf=r。出处:_logodds.py(multicategory_posterior)
 - **单源 conf = r**:校准公理——一个源单独作证,置信度等于它自己的可靠度,永远到不了 100;适用校准族(log-odds 标量/威胁断言、as_name r×100),city 单源恒 50 与 ip_range 50/85 是品质阶梯/几何锚的有意设计(spec 2026-08-29 §4),公理字面不适用此二族。出处:backend/tests/core/test_confidence.py
-- **衰减**:威胁断言随 first_seen 指数衰减(2^(-age/h),默认 60d 半衰期);方向不变、强度衰减;标量字段不衰减。出处:_logodds.py(decay_factor)
+- **衰减**:威胁断言随时间指数衰减(2^(-age/h),默认 60d 半衰期);年龄 = 现在 − 「首见 / 最近见到里较晚的那个」(#523 起按最近见到算,不再只看 first_seen;只有一个能解析就用那一个,两个都没有不衰减,系数恒 1.0);方向不变、强度衰减;标量字段不衰减。出处:_logodds.py(_age_days、decay_factor)、ADR 0022
 - **声明 r**:SOURCE_RELIABILITY 手定可靠度;永不自动派生自 eval,采纳走人审 PR 且 diff 引用 eval 报告编号;`DATA_DIR/_calibrated.json` 为后验覆盖通道,覆盖直达全融合面(threat details.r 与置信度、标量、STIX;lookup 表优先,DM-1)。出处:_merge.py:65 教义、_registry.py(_apply_calibrated、to_observation 表优先)
 - **平滑淡出**:纯存档组(无指控源)的 confidence 退回全量 Σ 而非跳变——数字渐变,不闪断。出处:_merge.py(_assess_classification)、tests/core/test_archive_abstention.py
 - **合并策略**:四种标量策略——加权投票(city)/ log-odds 多类别(country/asn)/ 权威(as_name)/ 最长前缀(ip_range);威胁断言走独立路径 _assess_classification(转载去重+按源衰减),不在标量策略表内。算法跟着字段语义走。出处:_merge.py、_registry.py(_strategies)
