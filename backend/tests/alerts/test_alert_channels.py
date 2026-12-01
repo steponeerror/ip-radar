@@ -2,7 +2,7 @@
 """照 _tokens 形态的契约钉:env 覆盖/回落、整表替换、write-only 回显、
 0600 落盘、lark_app 五凭据、单渠道测试(push(urls=) 单发)。
 
-env 隔离:IP_RADAL_ALERT_URLS 兜底快照是模块导入期捕获的,monkeypatch
+env 隔离:IP_RADAR_ALERT_URLS 兜底快照是模块导入期捕获的,monkeypatch
 setenv/delenv 后必须调 load()/set_all() 走被测面还原;用例自持。
 """
 import json
@@ -40,7 +40,8 @@ def test_set_all_overrides_env_and_writes_0600(chan_env):
                        {"id": None, "value": "mailto://a@b.c"}])
     assert os.environ["IP_RADAR_ALERT_URLS"] == \
         "lark://token-1234,mailto://a@b.c"
-    assert len(rows) == 2 and all(r["configured_from"] == "ui" for r in rows)
+    ui = [r for r in rows if r["id"] not in ("env", "lark_app")]
+    assert len(ui) == 2 and all(r["from"] == "ui" for r in ui)
     mode = stat.S_IMODE((chan_env / "alert_channels.json").stat().st_mode)
     assert mode == 0o600
 
@@ -52,8 +53,9 @@ def test_set_all_replace_and_delete_and_id_semantics(chan_env):
     cid = rows[0]["id"]
     rows = ac.set_all([{"id": cid, "value": "lark://cccc"},
                        {"value": "lark://dddd"}])
-    assert len(rows) == 2   # 改不增行
-    assert {r["id"] for r in rows} >= {cid}
+    ui = [r for r in rows if r["id"] not in ("env", "lark_app")]
+    assert len(ui) == 2   # 改不增行
+    assert {r["id"] for r in ui} >= {cid}
     assert os.environ["IP_RADAR_ALERT_URLS"].count("lark://") == 2
     with pytest.raises(ValueError):
         ac.set_all([{"id": "no-such", "value": "lark://x"}])
@@ -61,8 +63,13 @@ def test_set_all_replace_and_delete_and_id_semantics(chan_env):
     assert os.environ["IP_RADAR_ALERT_URLS"] == "lark://cccc"
     with pytest.raises(ValueError):
         ac.delete_channel("no-such")
-    with pytest.raises(ValueError):
-        ac.delete_channel("lark_app")   # env 兜底行不可删
+    # lark_app 合成行的「清除」= 清五凭据(修批 P0-3c;#743 前端
+    # deleteAlertChannel("lark_app") 走通用 /{cid} 路由,不再 422)
+    ac.set_lark_app({"app_id": "a", "app_secret": "b",
+                     "verification_token": "c", "encrypt_key": "d",
+                     "chat_id": "e"})
+    ac.delete_channel("lark_app")
+    assert ac.lark_app_credentials() is None
     ac.set_all([])   # 清空 → 回落快照(None → 移除)
     assert "IP_RADAR_ALERT_URLS" not in os.environ
 
@@ -72,7 +79,8 @@ def test_set_all_id_without_value_keeps_current(chan_env):
     尾 4,不可能重填原值,硬约束);行不带 id 且 value 缺 = 422。"""
     cid = ac.set_all([{"value": "lark://keep-9999"}])[0]["id"]
     rows = ac.set_all([{"id": cid}, {"value": "lark://added-2"}])
-    assert len(rows) == 2
+    assert len([r for r in rows
+                if r["id"] not in ("env", "lark_app")]) == 2
     kept = [r for r in rows if r["id"] == cid][0]
     assert kept["tail4"] == "9999"   # 原值保持,未被空值清掉
     assert "lark://added-2" in os.environ["IP_RADAR_ALERT_URLS"]
@@ -89,19 +97,52 @@ def test_validation_whitelist_and_len(chan_env):
 
 
 def test_status_redaction_and_kind(chan_env):
-    """出参只 kind/scheme/tail4,完整值永不出现;kind 推导闭集。"""
+    """出参只 kind/scheme/tail4/from,完整值永不出现;kind 推导闭集;
+    lark_app 合成行恒在尾部(fields 逐字段)。"""
     ac.set_all([{"value": "lark://token-abcd"},
                 {"value": "mailto://a@bcd"},
                 {"value": "https://open.feishu.cn/open-apis/bot/v2/hook/xyz9"}])
     st = ac.status()
     kinds = {r["kind"] for r in st["channels"]}
-    assert kinds == {"lark", "email"}
+    assert kinds == {"lark", "email", "lark_app"}
     for r in st["channels"]:
-        assert set(r) == {"id", "kind", "scheme", "tail4", "configured_from"}
-        assert r["tail4"] in ("abcd", "@bcd", "xyz9")
+        assert set(r) == {"id", "kind", "scheme", "tail4", "from", "fields"} or \
+            set(r) == {"id", "kind", "scheme", "tail4", "from"}
+        assert r["tail4"] in ("abcd", "@bcd", "xyz9", None)
     assert st["effective_env"] is None or st["effective_env"].startswith("…")
     raw = json.dumps(st)
     assert "token-abcd" not in raw   # 完整值不回显
+    lark_row = [r for r in st["channels"] if r["kind"] == "lark_app"][0]
+    assert lark_row["id"] == "lark_app" and lark_row["from"] == "ui"
+    assert all(f["configured"] is False for f in lark_row["fields"].values())
+    assert st["channels"][-1]["id"] == "lark_app"   # 合成行恒在末尾
+
+
+def test_status_env_fallback_row(chan_env, monkeypatch):
+    """env 兜底行(修批 P0-3d):env 有值时 channels[] 出 from=env 只读行;
+    env 无值时不发(无可展示的生效值)。"""
+    monkeypatch.setenv("IP_RADAR_ALERT_URLS", "lark://env-hook-8888")
+    st = ac.status()
+    env_rows = [r for r in st["channels"] if r["id"] == "env"]
+    assert len(env_rows) == 1
+    row = env_rows[0]
+    assert row["from"] == "env" and row["kind"] == "lark"
+    assert row["tail4"] == "8888" and row["scheme"] == "lark://"
+    monkeypatch.delenv("IP_RADAR_ALERT_URLS")
+    assert [r for r in ac.status()["channels"] if r["id"] == "env"] == []
+
+
+def test_set_all_ignores_reserved_ids(chan_env):
+    """保留 id 行(env/lark_app 合成行)PUT 收到一律忽略不写(修批 P0-3d
+    只读行):不报错、不落盘、不顶掉真渠道。"""
+    first = ac.set_all([{"value": "lark://real-0001"}])
+    cid = [r for r in first if r["id"] not in ("env", "lark_app")][0]["id"]
+    rows = ac.set_all([{"id": "env"}, {"id": "lark_app"},
+                       {"id": cid}, {"value": "lark://added-02"}])
+    real = [r for r in rows if r["id"] not in ("env", "lark_app")]
+    assert len(real) == 2
+    assert "lark://added-02" in os.environ["IP_RADAR_ALERT_URLS"]
+    assert not any(r["id"] == "env" for r in real)
 
 
 def test_lark_app_credentials_write_only_and_0600(chan_env):
@@ -167,3 +208,78 @@ def test_test_channel_lark_card_leg(chan_env, monkeypatch):
     assert cards["card"]["elements"]   # 测试卡片是合法卡形(无按钮——webhook 收不到回调)
     monkeypatch.setattr(lark, "send_webhook_card", lambda *a, **k: None)
     assert ac.test_channel(rows[0]["id"])["card_sent"] is False
+
+
+# ── HTTP 级 PUT(修批 P0-1/P0-3:pydantic 面在直调 set_all 时绕过,必须钉)──
+
+LARK_VALS = {"app_id": "cli_pid", "app_secret": "sec0000",
+             "verification_token": "vtok0000", "encrypt_key": "ekey0000",
+             "chat_id": "oc_chat00"}
+
+
+def test_http_put_id_without_value_keeps_current(chan_env, client_as_admin):
+    """P0-1 修批契约钉(HTTP 层):带已有 id、不带 value 的行 pydantic 不再
+    422,走「保持现值」;同 PUT 里带 value 的行正常改。"""
+    rows = ac.set_all([{"value": "lark://keep-7777"}])
+    cid = rows[0]["id"]
+    r = client_as_admin.put("/api/admin/alert-channels", json={
+        "channels": [{"id": cid}, {"id": None, "value": "lark://new-9999"}]})
+    assert r.status_code == 200
+    body = r.json()
+    kept = [c for c in body["channels"] if c["id"] == cid][0]
+    assert kept["tail4"] == "7777"   # 原值保持
+    assert kept["from"] == "ui"      # 序列化名 = from(#743 前端契约,D1)
+    assert "lark://keep-7777,lark://new-9999" == os.environ["IP_RADAR_ALERT_URLS"]
+
+
+def test_http_put_lark_app_without_channels(chan_env, client_as_admin):
+    """P0-3a/e 修批契约钉:同一 PUT 带 lark_app 五值、省略 channels(= 整表
+    替换成空,清 UI 列表回落 env)→ 200;status channels 有 kind=lark_app
+    合成行且五字段 configured。"""
+    monkey_free_env = "lark://boot-abcd"
+    ac.load(boot_snapshot=monkey_free_env)
+    r = client_as_admin.put("/api/admin/alert-channels",
+                            json={"lark_app": LARK_VALS})
+    assert r.status_code == 200
+    body = r.json()
+    row = [c for c in body["channels"] if c["kind"] == "lark_app"][0]
+    assert row["id"] == "lark_app" and row["from"] == "ui"
+    assert all(f["configured"] for f in row["fields"].values())
+    assert ac.lark_app_credentials() == LARK_VALS
+    # 省略 channels = UI 列表清空 → 回落 boot 快照;本进程快照 None →
+    # env 移除、env 兕底行不发(无可展示的生效值;env 行在场见单测)
+    assert [c for c in body["channels"] if c["id"] not in ("lark_app",)] == []
+    assert "IP_RADAR_ALERT_URLS" not in os.environ
+
+
+def test_http_put_lark_app_half_values_422(chan_env, client_as_admin):
+    """五值任缺 → 422 且说清缺哪个(set_lark_app 逐字段校验);零写。"""
+    bad = dict(LARK_VALS)
+    bad.pop("chat_id")
+    r = client_as_admin.put("/api/admin/alert-channels",
+                            json={"lark_app": bad})
+    assert r.status_code == 422
+    assert "chat_id" in r.text   # 信封说清缺哪个字段;值不回显
+    assert _store(chan_env) == {}
+
+
+def test_http_delete_lark_app_clears(chan_env, client_as_admin):
+    """DELETE /api/admin/alert-channels/lark_app → 204 且五值清空(P0-3e)。"""
+    ac.set_lark_app(LARK_VALS)
+    r = client_as_admin.delete("/api/admin/alert-channels/lark_app")
+    assert r.status_code == 204
+    assert ac.lark_app_credentials() is None
+    row = [c for c in ac.status()["channels"] if c["kind"] == "lark_app"][0]
+    assert all(f["configured"] is False for f in row["fields"].values())
+
+
+def test_http_put_env_row_readonly(chan_env, client_as_admin, monkeypatch):
+    """env 行只读(修批 P0-3d):PUT 带 id=env 的行被忽略不写(200 非 422)。"""
+    monkeypatch.setenv("IP_RADAR_ALERT_URLS", "lark://env-only-4321")
+    r = client_as_admin.put("/api/admin/alert-channels",
+                            json={"channels": [{"id": "env"}]})
+    assert r.status_code == 200
+    assert _store(chan_env).get("channels", []) == []   # 零写
+    # 忽略后 UI 列表为空 → 回落本进程 None 快照 → env 移除(env 值不被
+    # UI 行顶掉,也不被写入盘 —— 只读行语义)
+    assert "IP_RADAR_ALERT_URLS" not in os.environ

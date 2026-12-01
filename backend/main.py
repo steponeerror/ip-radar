@@ -782,11 +782,16 @@ def _carries_admin_credentials(request) -> bool:
     return bool(request.headers.get("authorization"))
 
 
-# 拒超大请求体只覆盖这两条可见流接口(它们的 body 无声明上限即 OOM 面);
+# 拒超大请求体只覆盖这三条可见/公开接口(它们的 body 无声明上限即 OOM 面);
 # 提成模块常量是为了让 test_middleware_order.py 能 monkeypatch 把隐藏端点
 # 临时加进来,钉「守卫先于大小检查」的顺序(评审返工·必须改 2:行为腿
 # 要有牙——写死在函数体里时那条用例对叠放顺序不敏感)。
-_SIZE_CHECKED_PATHS = ("/api/upload/stream", "/api/query/stream")
+_SIZE_CHECKED_PATHS = ("/api/upload/stream", "/api/query/stream",
+                       # S-1(修批):lark 回调验签前整读 body,匿名可打的 OOM 面
+                       "/api/ops/lark/callback")
+# lark 回调体真实上限(回调卡动作 JSON ≤几 KB;>50MB 已由上面中间层拒,
+# 这里再收 64KB 紧帽,验签前就拒 —— S-1 修批裁决)
+_LARK_CALLBACK_MAX_BODY = 64 * 1024
 
 
 @app.middleware("http")
@@ -1490,9 +1495,13 @@ async def admin_list_alert_channels():
 @app.put("/api/admin/alert-channels", response_model=AlertChannelsOut,
          dependencies=[*_ADMIN_DEPS], responses=_ERRS_422_500)
 async def admin_set_alert_channels(payload: AlertChannelPutIn):
-    """整表替换(id 有 = 改该行 value,id 无 = 增);每次落盘后 load() 重写
+    """channels 整表替换(id 有 = 改该行 value,value 缺 = 保持;省略
+    channels = 整表替换成空 = 清空 UI 列表、回落 env)+ lark_app 五凭据
+    同一 PUT(#743 前端契约,修批 P0-3a)。每次落盘后 load() 重写
     IP_RADAR_ALERT_URLS(UI 优先裁决,即时生效)。"""
     try:
+        if payload.lark_app is not None:
+            _ipdb_alert_channels.set_lark_app(payload.lark_app.model_dump())
         _ipdb_alert_channels.set_all(
             [it.model_dump() for it in payload.channels])
     except ValueError as e:
@@ -1736,7 +1745,7 @@ async def decide_ops_item(item_id: str, payload: OpsItemDecideIn):
     try:
         return await asyncio.to_thread(
             _ipdb_ops_review.decide, item_id, payload.decision,
-            days=payload.days, origin=payload.origin, )
+            days=payload.days, origin="web")   # 溯源固定 web,不收客户端自报(S-3)
     except _ipdb_ops_review.ReviewValidationError as e:
         raise HTTPException(422, str(e))
     except FileNotFoundError as e:
@@ -1799,8 +1808,10 @@ async def delete_ops_agent_config_key(kind: str, key_id: str):
           response_model_exclude_none=True,
           responses={"401": {"model": ErrorEnvelope,
                              "description": "验签/解密/token 不符"},
+                     "404": {"model": ErrorEnvelope,
+                             "description": "lark_app 未配置(不泄露配置态,运维看日志)"},
                      "503": {"model": ErrorEnvelope,
-                             "description": "lark_app 渠道未配置,回调不可用"}})
+                             "description": "lark_app 缺 encrypt_key(明文降级钉死,防御面)"}})
 async def ops_lark_callback(request: Request):
     """Lark 卡片回调(#741;design #739 §3.2/§3.4)。**无 _ADMIN_DEPS**
     (Lark 服务器没有管理员会话),鉴权 = 验签三件套(签名/时间戳窗 5min/
@@ -1813,10 +1824,22 @@ async def ops_lark_callback(request: Request):
     - 非法 decision / 条目缺失 / 执行失败 → 200 + error toast,卡片不回写
       (§3.5:不在 4xx/5xx 上让 Lark 反复重试;卡片保留两键可重点)。
     """
+    # S-1(修批):验签前先拒超大 body —— 回调体实际 ≤几 KB,64KB 紧帽
+    # (>50MB 已被 _SIZE_CHECKED_PATHS 中间层拒,这里收紧到回调语义的真实上限)
+    cl = request.headers.get("content-length")
+    if cl and cl.isdigit() and int(cl) > _LARK_CALLBACK_MAX_BODY:
+        raise HTTPException(413, "lark callback body too large")
     raw = await request.body()
     cfg = _ipdb_alert_channels.lark_app_credentials()
     if cfg is None:
-        raise HTTPException(503, "lark_app 渠道未配置,回调不可用")
+        # D4/S-9:404 通用信封,不向匿名调用方泄露「通知配了没」;运维看日志
+        logging.getLogger("uvicorn.error").warning(
+            "lark_app 未配置,回调被调用(通用 404 信封返回)")
+        raise ApiError(ErrorCode.not_found, "Not Found")
+    if not cfg.get("encrypt_key"):
+        # S-8:明文降级钉死 —— 生产五值任缺本就 lark_app_credentials()=None,
+        # 这里只是防御(手工改盘出半套凭据时不走无验签明文路)
+        raise HTTPException(503, "lark 回调不可用")
     try:
         event = _ipdb_lark.verify_headers(request.headers, raw, cfg)
     except _ipdb_lark.LarkAuthError:

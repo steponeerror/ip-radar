@@ -29,7 +29,9 @@ MAX_URL_LEN = 512
 LARK_APP_FIELDS = ("app_id", "app_secret", "verification_token",
                    "encrypt_key", "chat_id")
 _LARK_APP_KEY = "lark_app"          # 渠道列表 JSON 里的保留键
-_ENV_FALLBACK = "lark_app"          # 路由段保留 id(env 兜底无 UI 行,不可删)
+# status() channels[] 里的两个合成/保留 id:行不存在盘上,"from" 标只读;
+# PUT 收到这两 id 的行一律忽略不写(delete_channel("lark_app") = 清五凭据)。
+_RESERVED_IDS = ("lark_app", "env")
 
 # 启动快照:模块导入期捕获(_tokens._BOOT_SNAPSHOT 同律)。「列表清空」回落
 # .env/compose 注入的启动值;无启动值(None)→ 清空即从 environ 移除。
@@ -115,8 +117,9 @@ def set_all(items: list[dict]) -> list[dict]:
     """整表替换(design §4:少一个路由,与设置页「保存全部」同习惯;#743
     评审必改①契约钉死):列表里没带的 id → 删;行带已有 id 且 value 缺省 →
     **保持现值**(前端只回尾 4,不可能重填原值,这条是硬约束);带已有 id
-    且 value 在 → 改;行不带 id → 增(value 必填,缺 = 422);未知 id =
-    ValueError(路由 422)。先全量校验再落盘(写前门,坏入参零写);每次
+    且 value 在 → 改;行不带 id → 增(value 必填,缺 = 422);保留 id 行
+    (env/lark_app 合成行,from=env 只读,#743 契约)一律忽略不写;
+    未知 id = ValueError(路由 422)。先全量校验再落盘(写前门,坏入参零写);每次
     落盘后 load() 重写 env(即时生效)。返回 status() 行。"""
     if not isinstance(items, list):
         raise ValueError("channels 必须是数组(整表替换)")
@@ -129,6 +132,8 @@ def set_all(items: list[dict]) -> list[dict]:
             raise ValueError("channels 行必须是映射 {id?, value}")
         value = it.get("value")
         cid = it.get("id")
+        if cid in _RESERVED_IDS:
+            continue   # 合成/只读行(#743 from=env/lark_app):忽略不写,不报错
         if cid is None:
             if value is None:
                 raise ValueError("新增行必须带 value(行不带 id = 新增;value 缺 = 422)")
@@ -147,8 +152,11 @@ def set_all(items: list[dict]) -> list[dict]:
 
 
 def delete_channel(cid: str) -> None:
-    if cid == _ENV_FALLBACK:
-        raise ValueError("env 兜底行不可删(清空 UI 列表即回到 env 值)")
+    if cid == "lark_app":
+        # lark_app 合成行的「清除」= 清五凭据(修批 P0-3c:#743 前端
+        # deleteAlertChannel("lark_app") 走通用 /{cid} 路由;不报 422)
+        clear_lark_app()
+        return
     data = _read_store()
     channels = _channels_of(data)
     kept = [ch for ch in channels
@@ -172,8 +180,12 @@ def _kind_of(value: str) -> str:
 
 
 def status() -> dict:
-    """UI 列表逐行 + env 兜底值(脱敏)+ lark_app 五凭据(脱敏)。
+    """UI 列表逐行 + lark_app 合成行 + env 兜底行 + 顶层脱敏面。
 
+    channels[] 三类行(#743 前端契约,修批 P0-3b/d):UI 行(from=ui)、
+    lark_app 合成行(kind=lark_app,fields 五凭据逐字段,id="lark_app")、
+    env 兜底行(from=env,只读不可删 —— 页面上能看到「当前生效的 Lark
+    webhook 来自环境变量」;env 无值时不发该行,无可展示的生效值)。
     硬约束:完整值永不回显;tail4 = 尾 4 字符(_alerts._redact_url 同口径)。"""
     channels = []
     for ch in _channels_of(_read_store()):
@@ -186,9 +198,17 @@ def status() -> dict:
             "kind": _kind_of(value),
             "scheme": scheme,
             "tail4": value[-4:] if value else None,
-            "configured_from": "ui",
+            "from": "ui",
         })
     env = (os.environ.get("IP_RADAR_ALERT_URLS") or "").strip()
+    if env:
+        channels.append({
+            "id": "env",
+            "kind": _kind_of(env),
+            "scheme": env.split("://", 1)[0] + "://" if "://" in env else "?",
+            "tail4": env[-4:],
+            "from": "env",
+        })
     lark_app = _read_store().get(_LARK_APP_KEY)
     lark_app_out: dict = {}
     if isinstance(lark_app, dict):
@@ -201,6 +221,11 @@ def status() -> dict:
     else:
         lark_app_out = {f: {"configured": False, "tail4": None}
                         for f in LARK_APP_FIELDS}
+    # lark_app 合成行(#743 前端 channels.find(kind=="lark_app");顶层键保留)
+    channels.append({
+        "id": "lark_app", "kind": "lark_app", "scheme": "lark_app",
+        "tail4": None, "from": "ui", "fields": lark_app_out,
+    })
     return {
         "channels": channels,
         "effective_env": (f"…{env[-4:]}" if env else None),
