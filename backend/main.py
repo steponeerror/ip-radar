@@ -62,7 +62,9 @@ from ipdb._api_models import (
     BatchOut, DbStatusOut,
     ErrorEnvelope, EvalDetailOut, EvalJobAcceptedOut, EvalModelOut,
     EvalOverviewOut, LookupResultOut, OpsAgentConfigIn, OpsAgentConfigOut,
-    AlertChannelPutIn, AlertChannelsOut, LarkAppCredentialsIn,
+    AlertChannelPutIn, AlertChannelsOut, AlertChannelTestOut,
+    LarkCallbackOut,
+    LarkAppCredentialsIn,
     OpsFileTextOut, OpsPackagesOut,
     OpsItemReviewIn, OpsItemReviewOut, OpsItemDecideIn, OpsItemDecideOut,
     OpsPackageOut, OpsPrecedentsOut, OpsRoundIn, OpsRulingIn, OpsRulingOut,
@@ -1524,7 +1526,8 @@ async def admin_delete_alert_channel(cid: str):
         raise HTTPException(422, str(e))
 
 
-@app.post("/api/admin/alert-channels/{cid}/test", dependencies=[*_ADMIN_DEPS],
+@app.post("/api/admin/alert-channels/{cid}/test",
+          response_model=AlertChannelTestOut, dependencies=[*_ADMIN_DEPS],
           responses=_ERRS_422_500)
 async def admin_test_alert_channel(cid: str):
     """单渠道测试发送(文本走 _alerts.push urls= 单条;kind=lark 且 https 形
@@ -1802,9 +1805,12 @@ else:
 
 
 
-@app.post("/api/ops/lark/callback",
-          responses={"401": {"description": "验签/解密/token 不符"},
-                     "503": {"description": "lark_app 渠道未配置"}})
+@app.post("/api/ops/lark/callback", response_model=LarkCallbackOut,
+          response_model_exclude_none=True,
+          responses={"401": {"model": ErrorEnvelope,
+                             "description": "验签/解密/token 不符"},
+                     "503": {"model": ErrorEnvelope,
+                             "description": "lark_app 渠道未配置,回调不可用"}})
 async def ops_lark_callback(request: Request):
     """Lark 卡片回调(#741;design #739 §3.2/§3.4)。**无 _ADMIN_DEPS**
     (Lark 服务器没有管理员会话),鉴权 = 验签三件套(签名/时间戳窗 5min/

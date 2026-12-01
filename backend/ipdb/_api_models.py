@@ -550,5 +550,21 @@ class ErrorBody(_Out):
     retry_after: Optional[int] = None
 
 
+class LarkCallbackOut(_Out):
+    """Lark 回调响应(#741):url_verification 回 challenge;卡片动作回
+    toast + card(Lark 原位回写两键换一行结果文案)。"""
+    challenge: Optional[str] = None
+    toast: Optional[dict] = None
+    card: Optional[dict] = None
+
+
+class AlertChannelTestOut(_Out):
+    """单渠道测试发送回执(#741):card_sent True/False/None——None = 非卡片
+    腿(纯文本 webhook),False = 卡片腿在场但发送失败(文本腿已发)。"""
+    ok: bool
+    card_sent: Optional[bool] = None
+    detail: str = ""
+
+
 class ErrorEnvelope(_Out):
     error: ErrorBody
