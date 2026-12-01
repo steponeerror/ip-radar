@@ -25,6 +25,7 @@ import { BREAKER_CHANNELS, mkBreaker, readBreakerKnobs } from "../tools/breaker.
 import { B } from "../tools/shared.mjs";
 import { dupRecord } from "./budget.mjs";
 import { ARTIFACTS as A, DISCOVER_SHORTLIST_TRANSCRIPT } from "../artifacts.mjs"; // 工件名单源(C1 判例:回放读面禁手抄磁盘名)
+import { readJsonl } from "./jsonl.mjs"; // JSONL 读面单源(#562 收尾二:原 replayDiscoverSeeds 内联循环收一份,行为逐字节一致)
 
 // 发现宿主工具闭集(=BREAKER_CHANNELS 的 web 三员;gh_search 留 legacy 面,spec T3)
 export const DISCOVERY_TOOLS = Object.freeze(["web_read", "web_search", "rss_parse"]);
@@ -211,15 +212,9 @@ export function fixtureDiscoveryMethods(fx = {}) {
 // 不回放);坏行跳过不掷错(回放是补面非门面——门面吞坏行才是假读数,回放面宁少算)。
 // 工具名过滤=DISCOVERY_TOOLS 闭集(健康轮 probe 工具不混入)。
 export function replayDiscoverSeeds(ctx) {
-  const rows = [];
-  try {
-    for (const line of fs.readFileSync(path.join(ctx.dir, DISCOVER_SHORTLIST_TRANSCRIPT), "utf8").split("\n")) {
-      if (!line.trim()) continue;
-      let o; try { o = JSON.parse(line); } catch { continue; } // 坏行跳过(宁少算)
-      if (o?.type === "registry_seed" && DISCOVERY_TOOLS.includes(o.tool) && o.sc && typeof o.sc.ok === "boolean")
-        rows.push({ tool: o.tool, ok: o.sc.ok });
-    }
-  } catch { /* transcript 缺席=零真面工具调用(faux 轮常态) */ }
+  const rows = readJsonl(path.join(ctx.dir, DISCOVER_SHORTLIST_TRANSCRIPT)) // 缺席/坏行/空行=[]或跳过(宁少算,jsonl.mjs 同判)
+    .filter((o) => o?.type === "registry_seed" && DISCOVERY_TOOLS.includes(o.tool) && o.sc && typeof o.sc.ok === "boolean")
+    .map((o) => ({ tool: o.tool, ok: o.sc.ok }));
   let m = null;
   try { m = JSON.parse(fs.readFileSync(path.join(ctx.dir, A.DISCOVER_MEASURE), "utf8")); } catch { /* 缺席=步未达 */ }
   if (m && Array.isArray(m.tool_seeds))
