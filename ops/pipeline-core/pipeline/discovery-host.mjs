@@ -141,14 +141,18 @@ export function ensureDiscoverHost(ctx, { methods = discoveryMethods } = {}) {
 
 // faux 罐装方法面(零网络律):fixtures measure.json web_reads 表→web_read 罐装读数
 // (未罐装 URL=io_error 未罐装信封;罐 ok:false 行=罐装失败面,供测试确定性模拟死链/鉴权);
-// web_search/rss_parse faux 面恒 io_error 未罐装——faux 宇宙只罐 MEASURE 消费的读面,
-// 不罐不虚构。方法形状与 discoveryMethods 同构(name/label/description/annotations/
-// parameters/execute;this.finish 收口同注入协议)。
+// web_search 罐装 SERP(#562 步 2:web_searches 表按 query 罐装,sc 形状=真面 web_search 信封
+// {ok,query,n,truncated,provider,results,trace},trace.cmd="faux";未罐装 query=io_error 不变);
+// rss_parse faux 面恒 io_error 未罐装——faux 宇宙只罐测试消费的读面,不罐不虚构。方法形状与
+// discoveryMethods 同构(name/label/description/annotations/parameters/execute;this.finish 收口
+// 同注入协议)。
 export function fixtureDiscoveryMethods(fx = {}) {
   const reads = new Map((Array.isArray(fx.web_reads) ? fx.web_reads : []).map((r) => [String(r?.url ?? ""), r]));
+  const serps = new Map((Array.isArray(fx.web_searches) ? fx.web_searches : []).map((r) => [String(r?.query ?? ""), r]));
   const miss = (code, reason) => ({ ok: false, code, reason });
   const cannedFail = (r, url) => ({ ok: false, code: String(r?.code ?? "channel_missing"), reason: String(r?.reason ?? "faux 罐装失败面(measure.json web_reads ok:false)"), url, trace: { channel: "faux", status: Number(r?.status ?? 0) } });
   const uncanned = (url) => ({ ok: false, code: "io_error", reason: `faux 未罐装该 URL(零网络律;fixtures measure.json web_reads 补)`, url, trace: { channel: "faux", status: 0 } });
+  const uncannedSearch = (query) => ({ ok: false, code: "io_error", reason: `faux 未罐装该 query(零网络律;fixtures measure.json web_searches 补)`, query, trace: { cmd: "faux", rc: 1 } });
   // 注意方法形:this=适配器(Object.assign 挂 adapter 后经 adapter.<factory>() 调用,
   // execute 箭头捕获方法 this——与 discoveryMethods 同注入协议,勿改成脱对象工厂函数;
   // notCannedTool 须常规函数:.call(this) 传导 adapter 进闭包(箭头函数 .call 无效)
@@ -180,7 +184,23 @@ export function fixtureDiscoveryMethods(fx = {}) {
         },
       };
     },
-    webSearch() { return notCannedTool.call(this, "web_search"); },
+    webSearch() {
+      return {
+        name: "web_search", label: "网络搜索(faux 罐装 SERP)",
+        description: "faux 面罐装 SERP(measure.json web_searches 表按 query;未罐装=io_error,零网络)",
+        annotations: { readOnlyHint: true, idempotentHint: false, openWorldHint: true },
+        parameters: Type.Object({ query: Type.String({ maxLength: 500 }) }),
+        execute: async (callId, p) => {
+          const r = serps.get(p.query);
+          if (!r) return this.finish(callId, "web_search", uncannedSearch(p.query), `web_search 失败信封(faux):io_error: 未罐装 ${p.query}`);
+          const results = (Array.isArray(r.results) ? r.results : []).map((x) => ({ url: String(x?.url ?? ""), title: String(x?.title ?? ""), snippet: String(x?.snippet ?? "") }));
+          return this.finish(callId, "web_search",
+            { ok: true, query: p.query, n: results.length, truncated: false, provider: "faux-serp", results, trace: { cmd: "faux", rc: 0 } },
+            `搜索 "${p.query}" → ${results.length} 条(provider=faux-serp)\n`
+            + results.map((x) => `- ${x.title || x.url}\n  ${x.url}${x.snippet ? `\n  ${x.snippet}` : ""}`).join("\n"));
+        },
+      };
+    },
     rssParse() { return notCannedTool.call(this, "rss_parse"); },
   };
 }
