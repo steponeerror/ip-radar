@@ -21,7 +21,7 @@
 # 冻结门(#327):NEEDS.md(考题宇宙)与验证面(golden/selftest*/fixtures/v2-tests
 # +leak gate 执法件 leak-check.mjs/exam-rules.json,Standards P1 修批)两道 git diff
 # 对 incumbent 分支必为空——评估器不许候选改;演化可编面另表
-# EDIT_ALLOWLIST(策略面 66 文件,#327 Q1 推翻 #322 R5 全放开;#333 +4、#332 +5、#334 +2、#346 +2、#356 +6、#384 +1、#403 +1、#408 +1、#490 +1)。
+# EDIT_ALLOWLIST(策略面 68 文件,#327 Q1 推翻 #322 R5 全放开;#333 +4、#332 +5、#334 +2、#346 +2、#356 +6、#384 +1、#403 +1、#408 +1、#490 +1、#562 +2)。
 import fnmatch
 import json
 import os
@@ -71,9 +71,11 @@ BENCH_PYTHON = os.environ.get("IPRADAR_BENCH_PYTHON",
 #   #384 2026-11-22 +1 发现轮 issue 出口 tools/enqueue-issues.mjs;
 #   #403 2026-11-22 +1 轮报告件 pipeline/round-report.mjs(glob pipeline/** 原裁继承,零新增 glob);
 #   #408 2026-11-22 +1 终态回写单源 tasks/round-state.mjs(glob tasks/** 原裁继承,零新增 glob);
-#   #490 2026-11-27 +1 模型限流分类/并发旋钮 tasks/model-errors.mjs(glob tasks/** 原裁继承,零新增 glob)。
+#   #490 2026-11-27 +1 模型限流分类/并发旋钮 tasks/model-errors.mjs(glob tasks/** 原裁继承,零新增 glob);
+#   #562 2026-12-01 +2 JSONL 读面单源 pipeline/jsonl.mjs + 渠道闭集单源 pipeline/channels.mjs
+#   (收尾三件之二/之三;两件均 glob pipeline/** 原裁继承,零新增 glob)。
 #   调研笔记 docs/notes/ops-tree-as-harness-2026-11-08.md:验证/环境/文档面 72% 是演化不该碰的):
-#   ops/pipeline-core/pipeline/** 12 + ops/pipeline-core/prompts/** 12
+#   ops/pipeline-core/pipeline/** 14 + ops/pipeline-core/prompts/** 12
 #   + ops/agent-v2/{tools,tasks,bench}/** 40 + ops/pipeline-core/{agent.mjs,models.mjs} 2
 # 其余(v1 根散件/验证面/环境面/文档面)一律只读;验证面另有 _guardrails 冻结门,
 # 不靠本表拒绝。名单外输入 fail-closed(edit_allowed 返回 False)。
