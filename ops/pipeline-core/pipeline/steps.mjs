@@ -17,6 +17,7 @@ import { loadAnchors, anchorSelect, HIT_CAP } from "./anchors.mjs"; // 锚域词
 import { runFindingExits } from "./finding-exit.mjs"; // #184 finding 出口三件套(gh issue+webhook;RETRO 摘要行在本文件 RETRO)
 import { runSameStartExits, parseAuditStdout } from "./same-start-exit.mjs"; // #479 乙:同起点审计开票出口+stdout 解析单源(步写面/出口同源禁手抄;超阈只落日志不开票)
 import * as budget from "./budget.mjs"; // #199 A5:09-budget.json 读数面(零环:budget 只依赖 node 内置)
+import { readJsonl as jsonl } from "./jsonl.mjs"; // JSONL 读面单源(#562 收尾二:原本文件内联 jsonl 拷贝收一份,行为逐字节一致)
 import { mkBreaker, readBreakerKnobs } from "../tools/breaker.mjs"; // #199 B:breaker 观察快照(只读零写;零环:breaker 只依赖 node 内置+lib.sh)
 import { itemSignature, fullDedupKey, createOpsItem, parseItemsTree, CAUSE_GROUP_BY_BUCKET } from "./ops-items.mjs"; // 条目库桥(P4 #166:接 _ops_items 同空间)
 import { ARTIFACTS as A, deepArtifactName, deepTranscriptName, DEEP_TRANSCRIPT_RE, DISCOVER_SHORTLIST_TRANSCRIPT } from "../artifacts.mjs"; // 工件名表单源(#202 C1):步写出/读面禁手抄工件名(磁盘名字节冻结,位等价判例)
@@ -63,7 +64,6 @@ const sh = (fn, args = [], timeoutMs = 600_000, env = process.env) => execFileP(
   ["-c", `. "$0"; ${fn} "$@"`, LIBSH, ...args], { timeout: timeoutMs, maxBuffer: 32 * 1024 * 1024, env: { ...env } });
 
 const j = (p) => { try { return JSON.parse(fs.readFileSync(p, "utf8")); } catch { return null; } };
-const jsonl = (p) => { try { return fs.readFileSync(p, "utf8").split("\n").filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean); } catch { return []; } }; // 缺席/坏行=空(宁拒勿假;gates.mjs 同形)
 // #562 步 2 CLOSE 读数合并面:d2 transcript 里宿主没记过的 SHORTLIST 种子行(工具闭集内,
 // 宁少算同回放判)+逐通道求和(host 面 {executed,ok,failed,blocked};回放面 {calls,ok,failed};
 // discoverChannelReadings 两形皆收)。真面行 host.seeds 已含(call_id 去重=零重算,两面不重不漏)。

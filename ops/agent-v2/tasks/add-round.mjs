@@ -62,6 +62,7 @@ import { elapsedWallS } from "../budget.mjs"; // 零复制 re-export seam(旧管
 import { preModelCall, postModelCall, stepBoundary } from "./budget-guard.mjs"; // 执法面(文案/界值零漂移)
 import { writeTerminalRoundState, writeOwnedRoundState, writeAbortRoundState } from "./round-state.mjs"; // #415:终态镜像单源——done 出口无条件写(close 已过建轮守卫);失败/中止出口经属主校验(finishFailed 每出口带 ctx);中止经不掷错包装
 import * as gates from "../../pipeline-core/pipeline/gates.mjs"; // 零复制:gates.json 留痕件(appendGate 通用面)
+import { readJsonl as jsonlOf } from "../../pipeline-core/pipeline/jsonl.mjs"; // JSONL 读面单源(#562 收尾二:原本文件内联 jsonlOf 拷贝收一份,行为逐字节一致)
 import { addPromptPath } from "../run-add.mjs"; // 提示词路径(run-add 定义面;函数声明循环安全:运行时互引,discover 同律)
 import { ensureAddHost } from "../tools/add-tools.mjs"; // 轮级编码宿主(工具面种子登记)
 import { DUMP_META_SCRIPT } from "../bench/add-domain/gen-universe.mjs"; // roster 侧 url 证据面判据单源(#337 F4;gen-exam-cards 同源消费)
@@ -530,7 +531,6 @@ export function gateCommandsFor({ stem, modelFace, fixturesDir }) {
 
 const writeJson = (p, o) => fs.writeFileSync(p, JSON.stringify(o, null, 2) + "\n"); // 旧 steps.mjs writeJson 同形
 const readJson = (p) => { try { return JSON.parse(fs.readFileSync(p, "utf8")); } catch { return null; } };
-const jsonlOf = (p) => (fs.existsSync(p) ? fs.readFileSync(p, "utf8").split("\n").filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean) : []);
 
 function resolveOpsRoot(env = process.env) { // 旧 opsRootOf 同算式(discover-round 同形)
   return path.join(env.DOCS_ROOT ?? path.join(REPO_ROOT, "docs"), "ops");
