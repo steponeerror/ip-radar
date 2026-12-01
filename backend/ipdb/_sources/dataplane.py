@@ -119,6 +119,14 @@ class DataplaneSource(Source):
     # 同口径)≥ 0.9 → 证据内联,不字典化;读数出处(文档仓,不入主仓;数字记在工单 #667)
     # docs/reports/2026-11-29-lookup-parallel/667/work-log.md。
     intern_payloads = False
+    # #704 PR3b':批量写法。内联源无描述符键,翻了安全:乱序(v4 82.9%
+    # / v6 94.4% 有序,fact-pack-pr3bprime.md §2.1)→ 追加条件「新键 >
+    # 库中最大键」只在新最大键处成功;乱序源不开 records_sorted(开了
+    # 也只有新最大键处尝试,无收益,徒增回退计数)。本票读数(提交
+    # 配置,不开 sorted):时间 1.10×(3.35→3.67s)、产物 ±0、逐键 SAME
+    # (704-pr3bprime/work-log-impl.md 对拍表);pr3bprime §2.2 的
+    # 0.88×/+0.2% 是 records_sorted=True 配置的读数,不是本配置。
+    rebuild_write_mode = "batched"
 
     SIGNALS = {
         "sshpwauth": "https://dataplane.org/signals/sshpwauth.txt",
