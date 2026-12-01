@@ -192,14 +192,16 @@ describe("OpsPage — 壳层视觉修约(票 #147)", () => {
     }
   });
 
-  it("节头计数:过往轮次头显渲染行数(台账行+孤儿包);空表如实显 (0)(视觉门 2026-10-21 微5)", async () => {
+  it("节头计数:孤儿折叠时口径如实「可见行数 + N 包」;展开后计入行数;空表如实显 (0)(票 #742;视觉门 2026-10-21 微5)", async () => {
     vi.mocked(listOpsPackages).mockResolvedValue([
       { name: "2026-10-21-health-0800.md", size: 512, modified: "2026-10-21T08:00:00Z" },
     ]);
     const withData = renderOps();
-    // 2 台账数据行 + 1 孤儿包 = 3(#148 修伪表头后冻结表头行不再切入表体,
-    // 计数随解析修正从 4 收敛为 3)
-    expect(await withData.findByRole("heading", { name: /Past rounds \(3\)/ })).toBeTruthy();
+    // 孤儿折叠:可见行 = 2 台账行,计数如实写「2 + 1 pkgs」(不谎报不隐藏,G-05/D-04)
+    expect(await withData.findByRole("heading", { name: /Past rounds \(2 \+ 1 pkgs\)/ })).toBeTruthy();
+    // 展开:孤儿行入场,计数收敛为可见行数 3
+    fireEvent.click(screen.getByRole("button", { name: /1 unrecorded round package/ }));
+    expect(withData.getByRole("heading", { name: "Past rounds (3)" })).toBeTruthy();
     withData.unmount();
     // 无数据(台账空+包空):计数如实显 (0)(空表不谎报 = 显真 0,非隐藏)
     vi.mocked(readOpsLedger).mockResolvedValue("");
@@ -493,6 +495,8 @@ describe("OpsPage — 过去轮次(票 #142)", () => {
     // 匹配包(日期+轮型前缀)挂为跳包按钮且与该台账行同列;异日包不入该行(孤行)
     const discBtn = screen.getByRole("button", { name: "2026-10-20-discover-1126.md" });
     expect(discBtn.closest("tr")?.textContent).toContain("glm-4.7");
+    // 异日包 = 孤儿 → 折叠行(#742),点开后再断言其独立成行不挂 glm-4.7 行
+    fireEvent.click(screen.getByRole("button", { name: /1 unrecorded round package/ }));
     const healthBtn = screen.getByRole("button", { name: "2026-10-18-health-0912.md" });
     expect(healthBtn.closest("tr")?.textContent).not.toContain("glm-4.7");
     fireEvent.click(discBtn);
@@ -500,13 +504,35 @@ describe("OpsPage — 过去轮次(票 #142)", () => {
     expect(screen.getByRole("heading", { name: /^Reports( \(\d+\))?$/ })).toBeTruthy();
   });
 
-  it("无台账行的包(失败先于记账等)不灭失:并入列表,缺列显 —", async () => {
+  it("无台账行的包(失败先于记账等)不灭失:折一行「点开看」,展开后逐行全出缺列显 —(#742)", async () => {
     vi.mocked(listOpsPackages).mockResolvedValue([
       { name: "2026-10-21-health-0800.md", size: 512, modified: "2026-10-21T08:00:00Z" },
     ]);
     renderOps();
+    // 默认折叠:孤儿包名不在表里,只有折叠行(证据不灭失——展开即全出)
+    expect(screen.queryByRole("button", { name: "2026-10-21-health-0800.md" })).toBeNull();
+    fireEvent.click(await screen.findByRole("button", { name: /1 unrecorded round package/ }));
     const orphan = await screen.findByRole("button", { name: "2026-10-21-health-0800.md" });
     expect(orphan).toBeTruthy();
+  });
+
+  it("表末「再显示 20 行」(#742):12 行台账先显 10,点击后全显且按钮消失", async () => {
+    vi.mocked(readOpsLedger).mockResolvedValue([
+      "# 运营轮次台账", "",
+      "| 日期 | 轮次 | model | 用量 | 备注 |",
+      "|---|---|---|---|---|",
+      ...Array.from({ length: 12 }, (_, i) => {
+        const d = `2026-10-${String(10 + i).padStart(2, "0")}`;
+        return `| ${d} | health | m | in=1 out=1 total=2 cost=0.1 | n |`;
+      }),
+    ].join("\n"));
+    renderOps();
+    expect(await screen.findByRole("button", { name: "Show 20 more rows" })).toBeTruthy();
+    // 可见行 = 10(表头行不入计数;时间列 title=日期)
+    expect(screen.getAllByRole("row")).toHaveLength(11); // 列头 + 10 数据行
+    fireEvent.click(screen.getByRole("button", { name: "Show 20 more rows" }));
+    expect(screen.getAllByRole("row")).toHaveLength(13); // 列头 + 12 数据行
+    expect(screen.queryByRole("button", { name: "Show 20 more rows" })).toBeNull();
   });
 
   it("结果码列:仅最新行在有内存证据(ok 且包名日期+轮型对上)时标 ok,其余 —", async () => {

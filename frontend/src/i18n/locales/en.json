@@ -472,5 +472,8 @@
   "ops.pending.done.watch": "Watching until {date}",
   "ops.pending.failed": "Action failed: {msg}",
   "ops.prec.note": "The agent reads these every round during deep verification (≤3 per hypothesis, ≤8 in the report phase)",
-  "ops.pkg.gates": "Gates (click to expand)"
+  "ops.pkg.gates": "Gates (click to expand)",
+  "ops.past.more": "Show 20 more rows",
+  "ops.past.orphans": "{n} unrecorded round package(s) — click to view",
+  "ops.past.foldedCount": "{shown} + {orphans} pkgs"
 }
