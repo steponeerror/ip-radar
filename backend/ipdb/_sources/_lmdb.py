@@ -997,8 +997,11 @@ class LegacyWriteMode:
 
 class BatchedWriteMode:
     """第二种写法(#658 PR3b):小批量提交、不预映射、有序输入走追加、
-    不压实。经 WriteMode 接缝与 LegacyWriteMode 可互换,先只在 ipinfo_lite
-    打开(翻缺省 PR3b' 另开票)。
+    不压实。经 WriteMode 接缝与 LegacyWriteMode 可互换。开法规则
+    (#704 起五源已翻缺省):缺省 legacy;内联源可翻 batched(无需
+    名单);字典化源须进 _sources/_base.py 的
+    _BATCHED_DICTIONARY_ALLOWLIST,守卫
+    backend/tests/source_infra/test_batched_write_mode_guard.py。
 
     出发点(服务器原型读数 README-pr3b-proto.md,2026-11-30/12-01,
     新机 203.88.116.84):不用 writemap + 有序追加 + 不压实,ipinfo_lite

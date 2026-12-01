@@ -38,7 +38,9 @@ class F3cSystemsSource(CsvSource):
     # #704 PR3b':批量写法(no-writemap + 有序追加 + 不压实)。内联源
     # 无描述符键,输入 100% 有序(fact-pack-pr3bprime.md §2.1:v4 2,827
     # 行 100% 有序 dup 0)→ 追加全额生效,实测 append_fallback=0、产物
-    # −5%、逐键 SAME(§2.2)。records_sorted 同开:实测唯一零回退前提。
+    # −5%、逐键 SAME(§2.2)。records_sorted 同开;声明不是正确性前提
+    # (见 _base.py records_sorted 注释:声明错了退普通写并计数),
+    # seal 日志 append_fallback>0 即复评信号。
     rebuild_write_mode = "batched"
     records_sorted = True
 

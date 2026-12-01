@@ -51,8 +51,10 @@ class IPinfoLiteSource(SourceBase):
     # 新机 203.88.116.84):不用 writemap + 追加 + 不压实,两腿 319 秒
     # 建完、RSS 峰值 anon 170MB + file 13MB(现行写法本机峰值 844MB)、
     # 产物不比压实后大、接口看护最慢 78ms(README-pr3b-proto.md);
-    # ③追加回退逐行安全,回退次数落日志 append_fallback=N。其他源不
-    # 动;翻缺省(PR3b')另开票。
+    # ③追加回退逐行安全,回退次数落日志 append_fallback=N。开法规则
+    # (#704 起五源已翻缺省):缺省 legacy;内联源可翻 batched(无需
+    # 名单);字典化源须进 _BATCHED_DICTIONARY_ALLOWLIST,守卫
+    # backend/tests/source_infra/test_batched_write_mode_guard.py。
     rebuild_write_mode = "batched"
     records_sorted = True
     # eval 元数据(S21/S33):默认 B/False 随源底座继承(原手抄同款值)。

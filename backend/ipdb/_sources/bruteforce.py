@@ -37,8 +37,9 @@ class BruteforceSource(Source):
     # lookup-parallel/667/work-log.md。
     intern_payloads = False
     # #704 PR3b':批量写法。内联源无描述符键,翻了安全:v4 51.5% 有序
-    # (乱序),逐键 SAME(fact-pack-pr3bprime.md §2.2,与 dshield 同批
-    # 内联乱序组);不开 records_sorted(乱序无追加红利)。
+    # (乱序,fact-pack-pr3bprime.md §2.1),不开 records_sorted(乱序
+    # 无追加红利);本票读数:产物 159,744=159,744(±0)、逐键 SAME
+    # (704-pr3bprime/work-log-impl.md 对拍表)。
     rebuild_write_mode = "batched"
 
     def harvest(self):

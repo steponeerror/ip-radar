@@ -44,15 +44,21 @@ DEFAULT_USER_AGENT = "ip-lookup-tool/1.0"
 # 字典化源允许用 batched 写法的白名单(#704 PR3b')。规则:内联源
 # (intern_payloads = False)翻 batched 不需要进名单;字典化源原则不翻,
 # 理由三条(实测出处:docs/reports/2026-11-29-lookup-parallel/658/
-# fact-pack-pr3bprime.md §0/§2.2、704-pr3bprime/server-stopforumspam-
-# summary.txt):①追加条件是「新键 > 库中当前最大键」,主库常驻 payloads
+# fact-pack-pr3bprime.md §0/§2.2、fact-pack-seal-compact.md(212 条、
+# 峰值内存 −39%、裸批量不膨胀 −0.1% 来自它)、
+# 704-pr3bprime/server-stopforumspam-summary.txt):①追加条件是「新键 > 库中当前最大键」,主库常驻 payloads
 # 描述符键,首字节 < 0x70 的 v4 键(约 44%)和几乎全部 v6 键永远追不进;
 # ②batched 收尾只 rename 不压实,pidx 反查树 drop 后的空页全留文件里,
-# 产物膨胀 2.3–4.1×(stopforumspam 服务器实测 94→395MB);③加回收尾
+# 产物膨胀 2.3–4.1×(开发机区间,pr3bprime §2.2;服务器单点
+# stopforumspam 实测 94→395MB,server summary);③加回收尾
 # 压实拷贝后尺寸回来了但时间没有净赚(80.3→77.3s),常驻内存反而翻倍
 # (139→273MB)。唯一例外 = 载荷字典极小的源:ip2proxy 实测 212 条,
-# 膨胀量 ∝ payloads 条数所以可忽略(裸批量不膨胀、峰值内存 −39%)。
-# 复评条件:ip2proxy 载荷字典超过 1,000 条要重新量产物尺寸再决定去留。
+# 膨胀量 ∝ payloads 条数所以可忽略(裸批量不膨胀 −0.1%、峰值内存
+# −39%,均 seal-compact 读数;#704 本票对拍同向 −42%)。
+# 复评信号:payloads/主库键比值 > 1%(守卫 test_batched_write_mode_guard.py
+# 规则③机检;绝对数会随纪元时代漂:现役纪元 6,374 条 = 0.20% 是
+# 2026-09-29 旧载荷 schema 时代建的,当前代码全新重建回落 212 条 =
+# 0.007%,2026-12-01 修批重跑实测,两者都过线)。
 # 守卫:backend/tests/source_infra/test_batched_write_mode_guard.py。
 _BATCHED_DICTIONARY_ALLOWLIST = frozenset({"ip2proxy"})
 
@@ -155,7 +161,11 @@ class SourceBase:
     # (writemap + 提交前压实,今日行为);"batched" = BatchedWriteMode
     # (no-writemap、有序输入走 put(append=True)、不压实)。消费方
     # commit_dual_family 读源对象同名属性,非法值 fail-loud 不静默回落;
-    # 其他源一律不动(翻缺省 = PR3b',另开票)。读数出处见
+    # 开法规则(#704 起五源已翻缺省):缺省 legacy;内联源可翻 batched
+    # (无需名单);字典化源须进本文件头部的
+    # _BATCHED_DICTIONARY_ALLOWLIST,守卫
+    # backend/tests/source_infra/test_batched_write_mode_guard.py。
+    # 读数出处见
     # BatchedWriteMode 类注释与文档仓
     # docs/reports/2026-11-29-lookup-parallel/658/。
     rebuild_write_mode: str = "legacy"

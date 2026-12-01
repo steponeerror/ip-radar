@@ -120,10 +120,12 @@ class DataplaneSource(Source):
     # docs/reports/2026-11-29-lookup-parallel/667/work-log.md。
     intern_payloads = False
     # #704 PR3b':批量写法。内联源无描述符键,翻了安全:乱序(v4 82.9%
-    # / v6 94.4% 有序)→ 追加条件「新键 > 库中最大键」只在新最大键处
-    # 成功,实测时间 0.88×、产物 +0.2%、逐键 SAME、append_fallback 落
-    # 日志(fact-pack-pr3bprime.md §2.2);乱序源不开 records_sorted
-    # (开了也只有新最大键处尝试,无收益,徒增回退计数)。
+    # / v6 94.4% 有序,fact-pack-pr3bprime.md §2.1)→ 追加条件「新键 >
+    # 库中最大键」只在新最大键处成功;乱序源不开 records_sorted(开了
+    # 也只有新最大键处尝试,无收益,徒增回退计数)。本票读数(提交
+    # 配置,不开 sorted):时间 1.10×(3.35→3.67s)、产物 ±0、逐键 SAME
+    # (704-pr3bprime/work-log-impl.md 对拍表);pr3bprime §2.2 的
+    # 0.88×/+0.2% 是 records_sorted=True 配置的读数,不是本配置。
     rebuild_write_mode = "batched"
 
     SIGNALS = {
