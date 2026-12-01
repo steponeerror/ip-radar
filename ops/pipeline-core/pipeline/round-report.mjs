@@ -150,11 +150,13 @@ function renderRoundReport({ roundId, type, engine, ctx, stages }) {
   const st = ctx.state ?? {};
   const conclusion = conclusionOf({ type, dir: ctx.dir, stages: stages ?? st.stages });
   // #741 标题带结论(design §报告首屏):首屏即「这轮有没有事」;
-  // 正文结论行保留(同一次推导,不两算)。轮型中文对照 health=健康轮/discover=发现轮。
-  const [rd, rt] = String(roundId).split("-");
+  // 正文结论行保留(同一次推导,不两算)。轮型中文对照 health=健康轮/discover=发现轮;
+  // 钟面取 round_id 前段(YYYY-MM-DD-HHMM)。
+  const idm = ROUND_ID_RE.exec(String(roundId));
   const typeCn = type === "health" ? "健康轮" : type === "discover" ? "发现轮" : type;
+  const clock = idm ? `${idm[1].slice(5)} ${idm[2].slice(0, 2)}:${idm[2].slice(2)}` : "";
   const L = [
-    `# ${typeCn} ${rd.slice(5)} ${rt} — ${conclusion}`, "",
+    `# ${typeCn} ${clock} — ${conclusion}`, "",
     `**结论:${conclusion}**`, "",
     "## 概览", "",
     "| 项 | 值 |", "|---|---|",
