@@ -35,9 +35,10 @@ def _honeypot_names():
 
 def test_packaged_file_shape():
     doc = _doc()
-    assert doc["version"] == 1
-    # 主人过目前 status 保持 draft;过目后由主会话改 final(本票不做)
-    assert doc["status"] == "draft-awaiting-owner-review"
+    assert doc["version"] == 2  # v2 = 定稿成员集(v1 draft 换 3 条;读数工件带 version)
+    # 2026-12-01 主人过目并授权代理换锚:status final,换锚账目在 owner_ruling
+    assert doc["status"] == "final"
+    assert doc["owner_ruling"]["delegated_selection"] is True
     assert doc["seed"] == 350
     assert doc["sampled_at"] == "2026-11-29"   # 草案生成日(候选清单 work-log)
     assert len(doc["anchors"]) == N_MAIN
@@ -99,14 +100,39 @@ def test_no_honeypot_derived_source_as_nonhoneypot():
         assert not bad, f"{a['ip']}: 蜜罐派生源混入非蜜罐清单 {bad}"
 
 
-def test_member_set_frozen_draft_pin():
-    """草案冻结钉:30+10 成员 IP 集 sha256 前 16 位。清单是
-    draft-awaiting-owner-review 的冻结草案,任何成员变动(含换锚、
-    换干净地址)都必须是有意识的清单改版 + 本钉同步更新 + 主人过目,
-    不许静默漂移(status/sampled_at/seed 形状钉同律)。"""
+def test_owner_ruling_swaps_membership():
+    """换锚账目与成员集一致(#350 定稿):owner_ruling.swaps 里 out 的
+    都不在 anchors、in 的都在 anchors 且层位与换出相同(层数守恒)、
+    unchanged = 30 − 换出数;alternates_swaps 的 out 都不在备选里,
+    换出的主锚都进了备选(主+备 40 不重复由无重复用例背书)。"""
+    doc = _doc()
+    ruling = doc["owner_ruling"]
+    anchor_ips = {a["ip"]: a for a in doc["anchors"]}
+    alt_ips = {a["ip"] for a in doc["alternates"]}
+    for s in ruling["swaps"]:
+        out, inn = s["out"], s["in"]
+        assert out["ip"] not in anchor_ips, f"换出 {out['ip']} 仍在主锚"
+        assert inn["ip"] in anchor_ips, f"换入 {inn['ip']} 不在主锚"
+        assert anchor_ips[inn["ip"]]["layer"] == inn["layer"] == out["layer"]
+        assert out["reason"] and inn["why"]          # 换锚必带一行理由
+    for s in ruling["alternates_swaps"]:
+        assert s["out"]["ip"] not in alt_ips         # 被顶掉的弱备选已不在
+        assert s["out"]["ip"] not in anchor_ips
+    for s in ruling["swaps"]:
+        assert s["out"]["ip"] in alt_ips             # 换出的合格主锚进备选
+    # 备选定员 10:换出主锚进几条,就得顶掉几条(评审必改 1:账目曾只记 1/3)
+    assert len(ruling["alternates_swaps"]) == len(ruling["swaps"])
+    assert ruling["unchanged"] == N_MAIN - len(ruling["swaps"])
+
+
+def test_member_set_frozen_final_pin():
+    """定稿冻结钉:30+10 成员 IP 集 sha256 前 16 位(2026-12-01 定稿换
+    锚后)。任何成员变动(含再换锚、换干净地址)都必须是有意识的
+    清单改版 + 本钉同步更新 + 主人过目,不许静默漂移(status/
+    sampled_at/seed 形状钉同律)。"""
     import hashlib
     doc = _doc()
     ips = sorted(a["ip"] for a in doc["anchors"] + doc["alternates"])
     assert len(ips) == N_MAIN + N_ALT
     assert (hashlib.sha256("\n".join(ips).encode()).hexdigest()[:16]
-            == "ac79d9b7c8b4ddbc")
+            == "0ed79ce8f7e13015")
