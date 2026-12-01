@@ -174,7 +174,9 @@ export function summarizeServerRound(roundId, gates, exits, enqueue, discovery =
     issues_opened: typeof enqueue?.issues_opened === "number" ? enqueue.issues_opened : 0, // #384:与轮信封字段同名直读;缺工件(健康轮/旧发现轮)=0
     issues_failed: typeof enqueue?.issues_failed === "number" ? enqueue.issues_failed : 0,
     issue_candidates: Array.isArray(enqueue?.issues) ? enqueue.issues.filter((x) => x?.status === "created").map((x) => x.candidate) : [],
-    ...(String(roundId).endsWith("-discover") ? { discover_conv: discoverConversion(discovery) } : {}),
+    ...(String(roundId).endsWith("-discover") ? { discover_conv: discoverConversion(discovery),
+      // #563:发现轮候选清单件直读(机读形;健康轮/旧发现轮缺工件=空数组如实「本轮无候选」)
+      discover_candidates: Array.isArray(discovery?.cands?.candidates) ? discovery.cands.candidates : [] } : {}),
   };
 }
 
@@ -217,6 +219,32 @@ export function discoverConversionLine(r) {
   const miss = c.needs_file_missing ? `;⚠ NEEDS.md 读不到(${missingFacePath(c.needs_file_missing)})` : "";
   const regMiss = c.sources_dir_missing ? `;⚠ 已接源目录读不到(${missingFacePath(c.sources_dir_missing)})` : ""; // #584
   return `${head}${miss}${regMiss}`;
+}
+
+// #563:发现轮候选节(读清单件 candidates.json 直传面;#528/#563 所有者筛选用)。
+// 每行名称+链接+排他率+四道门门果,末行点头办法(选中文件=轮目录 selected.txt,
+// #562 七件之 3 推荐入口;路径=SSH_INNER 同款容器路径 /app/data/ops/rounds/<id>)。
+// 健康轮/无发现轮=空数组(不出节);旧发现轮缺清单件=「本轮无候选」(旧轮无此工件,如实措辞)。
+export function discoverCandidatesLines(r) {
+  if (!r || r.round_id?.endsWith("-discover") !== true || !Array.isArray(r.discover_candidates)) return [];
+  const cands = r.discover_candidates;
+  const gv = (g, k) => {
+    const x = g?.[k];
+    if (!x) return "未量";
+    if (x.verdict === "pass") return "PASS";
+    if (x.verdict === "flag") return `FLAG(${String(x.detail ?? "").slice(0, 60)})`;
+    return "未量";
+  };
+  const lines = [];
+  if (!cands.length) {
+    lines.push(`- 发现轮候选(待所有者筛,最近一轮 ${shortId(r.round_id)}):本轮无候选`);
+    return lines;
+  }
+  lines.push(`- 发现轮候选(待所有者筛,最近一轮 ${shortId(r.round_id)}):${cands.length} 条`);
+  for (const c of cands)
+    lines.push(`  - ${c.name ?? c.candidate ?? "?"} ${c.url ?? "(无链接)"};排他率 ${c.exclusivity_estimate ?? "?"};门:排他率 ${gv(c.gates, "exclusivity")} 停更 ${gv(c.gates, "stale")} 同发布者 ${gv(c.gates, "publisher")} 回声 ${gv(c.gates, "echo")}${c.classification === "flagged" ? "(FLAG 面)" : ""}`);
+  lines.push(`  - 点头办法:在轮目录 selected.txt 写候选名(/app/data/ops/rounds/${r.round_id}/selected.txt,一行一个,# 注释);格式见 ops/agent-v2/SHADOW-RUNBOOK.md`);
+  return lines;
 }
 
 // 台账行解析:`| 日期 | 轮型 | model | 用量(…cost=x) | 备注(pipeline:<round_id>) |`
@@ -416,6 +444,8 @@ export function renderDigest({ dateLabel, server, local, reds, cadence }) {
   const latestDiscover = [...discover].sort((a, b) => (a.round_id < b.round_id ? -1 : a.round_id > b.round_id ? 1 : 0)).at(-1);
   const convLine = discoverConversionLine(latestDiscover);
   if (convLine) lines.push(`- 发现轮转化(最近一轮 ${shortId(latestDiscover.round_id)}):${convLine}`);
+  // #563:发现轮候选节(最近一轮清单件;所有者筛选用,没候选如实「本轮无候选」)
+  lines.push(...discoverCandidatesLines(latestDiscover));
   lines.push(
     `- cost(窗)${fmtCny(server.ledger?.window_cost_cny ?? 0)};当月 ${fmtCny(server.ledger?.month_cost_cny ?? 0)}${server.refusals?.length ? `;⚠ 拒启 ×${server.refusals.length}` : ""}`,
   );
@@ -651,6 +681,12 @@ export function renderDigestPush({ dateLabel, server, local, reds, cadence }) {
         (c.sources_dir_missing ? `;⚠ 已接源目录读不到(${missingFacePath(c.sources_dir_missing)})` : ""), // 叫法统一「已接源目录」(2026-11-28 返工评审建议 1)
     );
   }
+  // #563:候选大白话一行(有候选才出;零候选转化行已显「候选 0」,不重复;清单全文在落盘日报)
+  const dCands = Array.isArray(latestD?.discover_candidates) ? latestD.discover_candidates : [];
+  if (dCands.length)
+    lines.push(
+      `- 发现轮有 ${dCands.length} 条候选等你筛:${dCands.map((c) => c.name ?? c.candidate).join("、")};点头办法:在该轮目录建 selected.txt 写候选名(详见落盘日报)`,
+    );
   lines.push(
     `- 花费:近 24h ${fmtCny(server.ledger?.window_cost_cny ?? 0)},本月累计 ${fmtCny(server.ledger?.month_cost_cny ?? 0)}` +
       (server.refusals?.length ? `;另有 ${server.refusals.length} 次到帽拒启(见红项)` : ""),
@@ -730,6 +766,7 @@ const SSH_INNER = [
   '  echo "__D1__$(cat "$p/d1-scan.json" 2>/dev/null | tr -d "\\n")";',
   '  echo "__D2__$(cat "$p/d2-shortlist.json" 2>/dev/null | tr -d "\\n")";',
   '  echo "__D4__$(cat "$p/d4-enqueue.json" 2>/dev/null | tr -d "\\n")";',
+  '  echo "__CANDS__$(cat "$p/candidates.json" 2>/dev/null | tr -d "\\n")";', // #563:发现轮候选清单件(健康轮/旧轮缺文件=空串,null 不猜)
   '  echo "__BUDGET__$(cat "$p/09-budget.json" 2>/dev/null | tr -d "\\n")";',
   "done;",
   `echo __LEDGER__; cat ${OPS_LEDGER} 2>/dev/null;`,
@@ -747,7 +784,7 @@ export function parseSshSections(text) {
   for (const line of String(text).split("\n")) {
     if (line.startsWith("__ROUND__")) {
       cur = `ROUND:${line.slice("__ROUND__".length).trim()}`;
-      sections.set(cur, { gates: null, state: null, exits: null, enqueue: null, d1: null, d2: null, d4: null, budget: null });
+      sections.set(cur, { gates: null, state: null, exits: null, enqueue: null, d1: null, d2: null, d4: null, budget: null, cands: null });
     } else if (line.startsWith("__GATES__")) {
       if (cur?.startsWith("ROUND:")) sections.get(cur).gates = line.slice("__GATES__".length);
     } else if (line.startsWith("__STATE__")) { // #475
@@ -762,6 +799,8 @@ export function parseSshSections(text) {
       if (cur?.startsWith("ROUND:")) sections.get(cur).d2 = line.slice("__D2__".length);
     } else if (line.startsWith("__D4__")) {
       if (cur?.startsWith("ROUND:")) sections.get(cur).d4 = line.slice("__D4__".length);
+    } else if (line.startsWith("__CANDS__")) { // #563:发现轮候选清单件
+      if (cur?.startsWith("ROUND:")) sections.get(cur).cands = line.slice("__CANDS__".length);
     } else if (line.startsWith("__BUDGET__")) {
       if (cur?.startsWith("ROUND:")) sections.get(cur).budget = line.slice("__BUDGET__".length);
     } else if (line.startsWith("__HEARTBEAT__")) {
@@ -800,10 +839,9 @@ async function readServerFace(nowMs) {
   for (const [key, body] of sec) {
     if (!key.startsWith("ROUND:")) continue;
     const id = key.slice("ROUND:".length);
-    if (winIds.includes(id)) rounds.push(summarizeServerRound(id, parseJsonOrNull(body.gates), parseJsonOrNull(body.exits), parseJsonOrNull(body.enqueue),
-      { scan: parseJsonOrNull(body.d1), shortlist: parseJsonOrNull(body.d2), d4: parseJsonOrNull(body.d4), budget: parseJsonOrNull(body.budget) }, parseJsonOrNull(body.state)));
-    else if (odIds.includes(id)) overdue_rounds.push(summarizeServerRound(id, parseJsonOrNull(body.gates), parseJsonOrNull(body.exits), parseJsonOrNull(body.enqueue),
-      { scan: parseJsonOrNull(body.d1), shortlist: parseJsonOrNull(body.d2), d4: parseJsonOrNull(body.d4), budget: parseJsonOrNull(body.budget) }, parseJsonOrNull(body.state)));
+    const disc = { scan: parseJsonOrNull(body.d1), shortlist: parseJsonOrNull(body.d2), d4: parseJsonOrNull(body.d4), budget: parseJsonOrNull(body.budget), cands: parseJsonOrNull(body.cands) }; // #563:候选清单件同批 cat
+    if (winIds.includes(id)) rounds.push(summarizeServerRound(id, parseJsonOrNull(body.gates), parseJsonOrNull(body.exits), parseJsonOrNull(body.enqueue), disc, parseJsonOrNull(body.state)));
+    else if (odIds.includes(id)) overdue_rounds.push(summarizeServerRound(id, parseJsonOrNull(body.gates), parseJsonOrNull(body.exits), parseJsonOrNull(body.enqueue), disc, parseJsonOrNull(body.state)));
   }
   const ledgerRows = parseLedgerRows((sec.get("LEDGER") ?? []).join("\n"));
   const shadowIds = (sec.get("SHADOW") ?? []).map((s) => s.trim()).filter(Boolean);

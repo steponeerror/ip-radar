@@ -27,6 +27,7 @@ import {
   plainRedItem,
   discoverConversion,
   discoverConversionLine,
+  discoverCandidatesLines,
   parseSshSections,
 } from "./daily-digest.mjs";
 
@@ -214,6 +215,48 @@ test("discoverConversionLine:四数行+needs ⚠ 同行;零候选照实「候选
   assert.ok(!missingArt.includes("搜 0 次"), "缺件行不得出现四个 0");
   assert.equal(discoverConversionLine(summarizeServerRound("2026-11-22-0300-health", { records: [] }, null, null, convArtifacts)), null);
   assert.equal(discoverConversionLine(null), null);
+});
+
+// —— #563 发现轮候选节 ——
+
+const candFixture = { candidates: [
+  { candidate: "rdns", name: "rDNS 主机名", url: "https://ip.thc.org", source_channel: "needs", quote: "q", evidence_ptr: "NEEDS.md:L14",
+    exclusivity_estimate: 0.42, notes: "缺口:反解析维度无本地源", classification: "enqueued", reasons: [],
+    gates: { exclusivity: { verdict: "pass", detail: "估值 0.42 ≥ 0.25" }, stale: { verdict: "unmeasured", detail: "发现轮不下载" },
+      publisher: { verdict: "pass", detail: "无重合" }, echo: { verdict: "flag", detail: "同上游根:ip.thc.org(名册源 x)" } } },
+  { candidate: "carrier", name: "carrier / is_isp", url: null, source_channel: "needs", quote: null, evidence_ptr: "NEEDS.md:L17",
+    exclusivity_estimate: null, notes: "无 URL", classification: "flagged", reasons: ["exclusivity"], gates: null },
+] };
+
+test("discoverCandidatesLines 有候选:名称+链接+排他率+四道门门果+点头办法;renderDigest 出节(#563)", () => {
+  const r = summarizeServerRound("2026-11-22-2200-discover", { records: [] }, null, null, { ...convArtifacts, cands: candFixture });
+  assert.equal(r.discover_candidates.length, 2, "清单件直传面挂 discover_candidates");
+  const lines = discoverCandidatesLines(r);
+  assert.match(lines[0], /发现轮候选\(待所有者筛,最近一轮 2200\):2 条/);
+  assert.ok(lines.some((l) => l.includes("rDNS 主机名") && l.includes("https://ip.thc.org") && l.includes("排他率 0.42")), "名称+链接+排他率");
+  assert.ok(lines.some((l) => l.includes("排他率 PASS") && l.includes("停更 未量") && l.includes("回声 FLAG")), "四道门门果入行");
+  assert.ok(lines.some((l) => l.includes("(FLAG 面)")), "#358 FLAG 面标注");
+  assert.ok(lines.some((l) => l.includes("/app/data/ops/rounds/2026-11-22-2200-discover/selected.txt") && l.includes("SHADOW-RUNBOOK")), "点头办法行带选中文件路径");
+  const server = { ...greenServer(), rounds: [r] };
+  const { body } = renderDigest({ dateLabel: "2026-11-22", server, local: greenLocal(), reds: [] });
+  assert.match(body, /发现轮候选\(待所有者筛,最近一轮 2200\):2 条/, "日报出候选节");
+  assert.match(body, /selected\.txt/);
+  const push = renderDigestPush({ dateLabel: "2026-11-22", server, local: greenLocal(), reds: [] });
+  assert.match(push.body, /发现轮有 2 条候选等你筛:rDNS 主机名、carrier \/ is_isp/, "推送面大白话一行");
+});
+
+test("discoverCandidatesLines 无候选/缺清单件/健康轮:如实「本轮无候选」;健康轮不出节(#563)", () => {
+  // 旧发现轮缺 candidates.json(cands=null)→ 空数组 → 本轮无候选
+  const old = summarizeServerRound("2026-11-22-2200-discover", { records: [] }, null, null, convArtifacts);
+  assert.deepEqual(old.discover_candidates, []);
+  assert.match(discoverCandidatesLines(old)[0], /本轮无候选/);
+  const { body } = renderDigest({ dateLabel: "2026-11-22", server: { ...greenServer(), rounds: [old] }, local: greenLocal(), reds: [] });
+  assert.match(body, /本轮无候选/);
+  // 健康轮:不出节(discover_candidates 不挂)
+  const h = summarizeServerRound("2026-11-22-0300-health", { records: [] }, null, null, { cands: candFixture });
+  assert.equal(h.discover_candidates, undefined);
+  assert.deepEqual(discoverCandidatesLines(h), []);
+  assert.ok(!renderDigest({ dateLabel: "2026-11-22", server: { ...greenServer(), rounds: [h] }, local: greenLocal(), reds: [] }).body.includes("发现轮候选"));
 });
 
 // —— 影子零增轮 ——
@@ -439,9 +482,9 @@ test("plainRedItem:已接源目录读不到红项大白话两件套(#584)", () =
   assert.match(plain, /镜像没带进去/);
 });
 
-test("parseSshSections:手写 ssh 样本七标记逐节对号(#528 返工建议 7;#475 增 STATE 八标记)", () => {
-  // 样本=SSH_INNER 协议形:节头(__ROUNDS__/__LEDGER__/__SHADOW__)+ 逐轮八内容标记
-  // (ROUND/GATES/STATE/EXITS/ENQUEUE/D1/D2/D4/BUDGET;健康轮四件=空串)。JSON 坋 tr -d "\n" 压单行。
+test("parseSshSections:手写 ssh 样本七标记逐节对号(#528 返工建议 7;#475 增 STATE,#563 增 CANDS)", () => {
+  // 样本=SSH_INNER 协议形:节头(__ROUNDS__/__LEDGER__/__SHADOW__)+ 逐轮九内容标记
+  // (ROUND/GATES/STATE/EXITS/ENQUEUE/D1/D2/D4/CANDS/BUDGET;健康轮四件=空串)。JSON 坋 tr -d "\n" 压单行。
   const sample = [
     "__ROUNDS__",
     "2026-11-19-2200-discover",
@@ -454,6 +497,7 @@ test("parseSshSections:手写 ssh 样本七标记逐节对号(#528 返工建议 
     '__D1__{"candidates":[],"needs_file":"missing (/app/NEEDS.md)"}',
     '__D2__{"candidates":[{"name":"rdns"}]}',
     '__D4__{"n_enqueued":1,"n_skipped":0}',
+    '__CANDS__{"n":1,"candidates":[{"candidate":"rdns","name":"rDNS 主机名"}]}',
     '__BUDGET__{"readings":{"discover_channels":{"channels":{"web_search":{"calls":6}}}}}',
     "__ROUND__2026-11-20-0300-health",
     '__GATES__{"records":[]}',
@@ -463,6 +507,7 @@ test("parseSshSections:手写 ssh 样本七标记逐节对号(#528 返工建议 
     "__D1__",
     "__D2__",
     "__D4__",
+    "__CANDS__",
     "__BUDGET__",
     "__LEDGER__",
     "| 2026-11-20 | discover | m | cost=0.5 | pipeline:2026-11-19-2200-discover |",
@@ -477,12 +522,14 @@ test("parseSshSections:手写 ssh 样本七标记逐节对号(#528 返工建议 
   assert.equal(JSON.parse(d.d1).needs_file, "missing (/app/NEEDS.md)", "D1 标记");
   assert.equal(JSON.parse(d.d2).candidates.length, 1, "D2 标记");
   assert.equal(JSON.parse(d.d4).n_enqueued, 1, "D4 标记");
+  assert.equal(JSON.parse(d.cands).n, 1, "CANDS 标记(#563 候选清单件)");
   assert.equal(JSON.parse(d.budget).readings.discover_channels.channels.web_search.calls, 6, "BUDGET 标记");
   const h = sec.get("ROUND:2026-11-20-0300-health");
   assert.equal(h.gates, '{"records":[]}', "健康轮 gates 照读");
   assert.equal(h.state, "", "健康轮 state 缺席=空串(#475:解析面 null 不猜)");
   assert.equal(h.d1, "", "健康轮四件缺席=空串");
   assert.equal(h.budget, "");
+  assert.equal(h.cands, "", "健康轮 candidates.json 缺席=空串(#563)");
   assert.ok(sec.get("LEDGER").some((l) => l.includes("cost=0.5")), "LEDGER 节");
   assert.deepEqual(sec.get("SHADOW"), [], "SHADOW 节(样本无尾行=空清单;消费面 trim 过滤)");
 });
