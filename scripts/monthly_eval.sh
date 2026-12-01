@@ -479,8 +479,12 @@ fi
 # ── S5(裁决 A / spec §4.1):报告族齐全校验 → 心跳推送 ──
 # 命令族齐全=活:逐腿写者均查本轮工件(mtime 晚于脚本启动)。audit/anchors
 # json 落盘已清偿(Phase 2 T8,原 T14 缓议)→ 从退出码门升格报告族写者
-# (anchors 失败仍 sys.exit(1) 双保险;audit advisory 按设计不拦退出码,
-# 靠工件缺席即死把关)。agg-share 入族(#183 终审修单 F6):exit 恒 0
+# (anchors 失败仍 sys.exit(1) 双保险;audit advisory 缺省 rc 0——#569:
+# 没证据不是检查不过,#731 起「快照轮全被跳过且至少一轮是 schema 类
+# 原因(缺/不认识 schema.version)= 指错目录/写侧升版未同步」时 rc=2,
+# 经 run_step 显式捕 rc 进 LEG_RC,后续腿照跑不中止,但结尾 AGG_RC
+# 取首个非零 → 整月轮退出码 2(有意:操作失误要响);工件照落盘,
+# 靠工件缺席即死把关的老口径只对 rc 0 面仍成立)。agg-share 入族(#183 终审修单 F6):exit 恒 0
 # 只测量不持门,但工件缺席即族缺员(写者身份≠门身份,同 northstar 反向
 # 面的对称律:观测件不得触活族门,族员工件缺席仍是死)。
 # sinkhole-probe/anchor-readouts 同律入族(#233 T4,ADR 0013 只测量不
