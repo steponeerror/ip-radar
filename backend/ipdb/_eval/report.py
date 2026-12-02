@@ -17,6 +17,7 @@ def _metric_to_json(m: Metric) -> dict:
 def render_json(source: str, verdict: Verdict, metrics: dict[str, Metric],
                 run_seed: int | None = None,
                 sampling_fingerprint: str | None = None,
+                candidate_n: int | None = None,
                 eval_env: str | None = None,
                 sampling_stats: dict[str, int] | None = None) -> dict:
     return {
@@ -25,6 +26,9 @@ def render_json(source: str, verdict: Verdict, metrics: dict[str, Metric],
         # S36:run 级采样 seed + 被采键集指纹(存 metrics 旁)入报告 —— 防投伪证
         "run_seed": run_seed,
         "sampling_fingerprint": sampling_fingerprint,
+        # #754 修批 G:候选个数记在指纹旁 —— 指纹是哈希,「非空」只证明 ≥1;
+        # 读工件的人得知道该源采到的是 3 个还是 100 个
+        "candidate_n": candidate_n,
         # S37:环境标识(monthly|gate|dev);键恒在、缺省 null(T2 schema 稳定同款)
         "eval_env": eval_env,
         # #747:采样跳过统计(skipped_binary_files / invalid_ip_tokens;键恒在,
@@ -71,14 +75,18 @@ def render_md(source: str, verdict: Verdict, metrics: dict[str, Metric],
         for pair, ocval in verdict.suspicion_flags:
             lines.append(f"- `{pair[0]}` × `{pair[1]}`: OC={ocval:.2f} (> threshold; probable shared upstream)")
     # #747/#754:人读工件带采样统计行(有跳过或有解压读取时占一行;数字
-    # 永远在 JSON 件里;行文案 = 任务书钦定)
+    # 永远在 JSON 件里;行文案 = 任务书钦定 + 修批 D/G 扩:解压失败单列、
+    # 头部窗口写明 —— 读者看到「截断」要知道截的是头不是随机)
     st = sampling_stats or {}
     if (st.get("skipped_binary_files", 0) or st.get("invalid_ip_tokens", 0)
-            or st.get("gz_files_read", 0) or st.get("gz_truncated_files", 0)):
+            or st.get("gz_files_read", 0) or st.get("gz_truncated_files", 0)
+            or st.get("gz_failed_decompress_files", 0)):
         lines += ["", f"采样跳过: 二进制 {st.get('skipped_binary_files', 0)} 文件, "
                       f"非法 token {st.get('invalid_ip_tokens', 0)};"
                       f"解压读取 {st.get('gz_files_read', 0)} 文件"
-                      f"(截断 {st.get('gz_truncated_files', 0)})"]
+                      f"(截断 {st.get('gz_truncated_files', 0)},"
+                      f"解压失败 {st.get('gz_failed_decompress_files', 0)} 文件,"
+                      f"只读解压体前 64 MiB 头部窗口)"]
     lines += ["", "_Verdict gates are weight-invariant; SOURCE_RELIABILITY is not a verdict lever._",
               "_FP-proxy is a collateral-damage proxy, not absolute precision._"]
     return "\n".join(lines) + "\n"
@@ -99,5 +107,6 @@ def write_report(source: str, verdict: Verdict, metrics: dict[str, Metric],
     js.write_text(__import__("json").dumps(
         render_json(source, verdict, metrics, run_seed=run_seed,
                     sampling_fingerprint=sampling_fingerprint,
+                    candidate_n=len(corpus.candidate_ips),
                     eval_env=eval_env, sampling_stats=sampling_stats), indent=2))
     return md, js

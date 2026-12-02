@@ -389,12 +389,15 @@ def _print_sampling_skip(js, source_name: str | None = None) -> None:
     except (OSError, ValueError):
         return
     if (st.get("skipped_binary_files", 0) or st.get("invalid_ip_tokens", 0)
-            or st.get("gz_files_read", 0) or st.get("gz_truncated_files", 0)):
+            or st.get("gz_files_read", 0) or st.get("gz_truncated_files", 0)
+            or st.get("gz_failed_decompress_files", 0)):
         prefix = f"  {source_name}: " if source_name else ""
         print(f"{prefix}采样跳过: 二进制 {st.get('skipped_binary_files', 0)} 文件, "
               f"非法 token {st.get('invalid_ip_tokens', 0)};"
               f"解压读取 {st.get('gz_files_read', 0)} 文件"
-              f"(截断 {st.get('gz_truncated_files', 0)})")
+              f"(截断 {st.get('gz_truncated_files', 0)},"
+              f"解压失败 {st.get('gz_failed_decompress_files', 0)} 文件,"
+              f"只读解压体前 64 MiB 头部窗口)")
 
 
 def _load_prev_action_block(out_dir: Path) -> tuple[list, dict]:
