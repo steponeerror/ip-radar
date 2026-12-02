@@ -189,7 +189,7 @@ export default function OpsLarkAppCard({ larkApp, onChanged, onUnauthorized }: P
                     <span className="text-[11px] text-zinc-500">
                       {st?.configured
                         ? t("ops.cfg.keyConfigured", { tail4: st.tail4 ?? "" })
-                        : t("ops.cfg.keyMissing")}
+                        : t("ops.notify.keyMissing")}
                     </span>
                   </label>
                 );
