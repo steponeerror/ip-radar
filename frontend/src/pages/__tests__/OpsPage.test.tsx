@@ -909,6 +909,45 @@ describe("OpsPage — 设置页 combobox + 密钥跟供应商走(票 #767)", () 
     expect(key.type).toBe("password");
   });
 
+  // 票 #781 孤儿草稿(review S-1 / 设计稿 §1.3):草稿按供应商 id 存、不清,
+  // 某家两轮都不用时草稿页面看不见但「保存全部」照提交——加提示行列名,
+  // 点名字把健康轮切到那家让草稿可见(默认健康轮;已在任一轮选中就不是孤儿)。
+  it("#781·a:选 A 填 key → 切 B → 保存前提示行显 A 的名字;无孤儿时不显", async () => {
+    vi.mocked(getOpsAgentConfig).mockResolvedValue({ ...CFG_MOCK, api_keys: {} });
+    renderOps();
+    goSubTab("Settings");
+    const provider = await screen.findByRole("combobox", { name: /health-round provider/i });
+    // 无草稿无孤儿 → 行不在
+    expect(screen.queryByText(/Unsaved key drafts:/i)).toBeNull();
+    await openCombobox(provider);
+    fireEvent.click(screen.getByRole("option", { name: /^fake-prov/ }));
+    const key = await screen.findByPlaceholderText("Enter the API key for fake-prov");
+    fireEvent.change(key, { target: { value: "sk-ant-4321" } });
+    // 切回 zai:fake-prov 的草稿变孤儿(页面看不见),提示行显名字
+    await openCombobox(provider);
+    fireEvent.click(screen.getByRole("option", { name: /^zai-coding-cn/ }));
+    expect(await screen.findByText(/Unsaved key drafts:/i)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "fake-prov" })).toBeTruthy();
+  });
+
+  it("#781·b:点名字把健康轮切到那家,草稿值随选可见", async () => {
+    vi.mocked(getOpsAgentConfig).mockResolvedValue({ ...CFG_MOCK, api_keys: {} });
+    renderOps();
+    goSubTab("Settings");
+    const provider = await screen.findByRole("combobox", { name: /health-round provider/i });
+    await openCombobox(provider);
+    fireEvent.click(screen.getByRole("option", { name: /^fake-prov/ }));
+    const key = await screen.findByPlaceholderText("Enter the API key for fake-prov");
+    fireEvent.change(key, { target: { value: "sk-ant-4321" } });
+    await openCombobox(provider);
+    fireEvent.click(screen.getByRole("option", { name: /^zai-coding-cn/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "fake-prov" }));
+    expect((screen.getByRole("combobox", { name: /health-round provider/i }) as HTMLInputElement).value).toMatch(/fake-prov/);
+    expect(((await screen.findByLabelText("fake-prov")) as HTMLInputElement).value).toBe("sk-ant-4321");
+    // 草稿随选可见 → 孤儿行消失
+    await waitFor(() => expect(screen.queryByText(/Unsaved key drafts:/i)).toBeNull());
+  });
+
   it("S13:成本提示有价显 / 无价隐(目录可得才显)", async () => {
     renderOps();
     goSubTab("Settings");

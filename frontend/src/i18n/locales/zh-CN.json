@@ -184,6 +184,7 @@
   "ops.cfg.saveFailed": "保存 agent 配置失败",
   "ops.cfg.saved": "已保存——下一轮即生效",
   "ops.cfg.title": "模型配置",
+  "ops.cfg.unsavedKeyDrafts": "未保存的密钥草稿：",
   "ops.cockpit.elapsed": "已耗时",
   "ops.cockpit.goRulings": "查看报告",
   "ops.cockpit.idle": "空闲",

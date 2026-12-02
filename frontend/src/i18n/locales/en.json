@@ -184,6 +184,7 @@
   "ops.cfg.saveFailed": "Failed to save agent config",
   "ops.cfg.saved": "Saved — the next round picks it up",
   "ops.cfg.title": "Model config",
+  "ops.cfg.unsavedKeyDrafts": "Unsaved key drafts: ",
   "ops.cockpit.elapsed": "Elapsed",
   "ops.cockpit.goRulings": "Open reports",
   "ops.cockpit.idle": "Idle",
