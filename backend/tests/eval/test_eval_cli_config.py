@@ -1,20 +1,30 @@
-"""#726 评测 CLI 旗标面合同测试:argv → 解析结果快照(缺省不漂)。
+"""#726 评测 CLI 旗标面合同测试:两层等价证明。
 
-被钉对象 = `ipdb._eval.__main__.build_parser()`(第②笔起 = cli_config 的
-同一构建点)。两层等价证明里的第二层「缺省不漂」:任何人改旗标缺省、
-`type=`、`dest` 名,本测试当场红。夹具 25 条 argv 全部取自仓内真实调用
-形态(月轮 LEG_ORDER 14 腿 / gate 族 / materialize_source.sh / 排他率
-探针 / ops measurement.mjs / _eval_manager.py / 契约 runner 覆盖)。
+被钉对象 = `ipdb._eval.cli_config.build_parser()` + `EvalConfig` +
+`load_config`(cli_config.py 与 __main__.py 共用同一构建点,两条路不可
+能漂)。两层:
+- 第一层「映射不漏」:asdict(load_config(argv)) == vars(parse_args(argv))
+  —— EvalConfig 少字段/多字段/改名字段当场 TypeError 红。
+- 第二层「缺省不漂」:asdict(load_config(argv)) == 快照 —— 改旗标缺省、
+  `type=`、`dest` 名当场红。快照 = 第①笔「纯移动」后的 parser 输出。
+
+夹具 25 条 argv 全部取自仓内真实调用形态(月轮 LEG_ORDER 14 腿 / gate
+族 / materialize_source.sh / 排他率探针 / ops measurement.mjs /
+_eval_manager.py / 契约 runner 覆盖)。
 
 快照再生:只在「有意改旗标面」的工单里做(勿手改 json),命令见文件尾
 「快照再生指南」块。
 """
+import dataclasses
 import json
+import sys
+from dataclasses import asdict
 from pathlib import Path
 
 import pytest
 
-from ipdb._eval.__main__ import build_parser
+from ipdb._eval import exclusive
+from ipdb._eval.cli_config import EvalConfig, build_parser, load_config
 
 _SNAPSHOT_PATH = Path(__file__).parent / "eval_cli_config.snapshot.json"
 _SNAPSHOT = json.loads(_SNAPSHOT_PATH.read_text(encoding="utf-8"))
@@ -72,8 +82,35 @@ _ARGV_CASES: list[tuple[str, list[str]]] = [
 @pytest.mark.parametrize("case_id,argv", _ARGV_CASES,
                          ids=[c[0] for c in _ARGV_CASES])
 def test_parse_matches_snapshot(case_id, argv):
-    """第二层「缺省不漂」:解析结果与快照逐键相等(值含类型:int≠str)。"""
-    assert vars(build_parser().parse_args(argv)) == _SNAPSHOT[case_id]
+    """第一层「映射不漏」+ 第二层「缺省不漂」(值含类型:int≠str)。"""
+    cfg = load_config(argv)
+    assert asdict(cfg) == vars(build_parser().parse_args(argv))
+    assert asdict(cfg) == _SNAPSHOT[case_id]
+
+
+def test_seed_default_is_exclusive_contract():
+    """--seed 缺省 = exclusive.DEFAULT_SEED(import 的常量,不是抄的数字)。"""
+    assert load_config([]).seed == exclusive.DEFAULT_SEED == 20261018
+
+
+def test_load_config_defaults_to_sys_argv(monkeypatch):
+    """argv=None 时读 sys.argv[1:](与 main() 缺省同式)。"""
+    monkeypatch.setattr(sys, "argv", ["prog", "--canary"])
+    assert load_config().canary is True
+    assert load_config(None).canary is True
+
+
+def test_eval_config_is_frozen():
+    """frozen:handler 里顺手改配置 = 报错(设计稿 §1.2 裁决)。"""
+    cfg = load_config([])
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        cfg.canary = True
+
+
+def test_eval_config_has_exactly_parser_fields():
+    """字段集合 = 解析结果键集合(35 个,不多不少,名字逐字 = dest)。"""
+    ns = vars(build_parser().parse_args([]))
+    assert set(EvalConfig.__dataclass_fields__) == set(ns)
 
 
 def test_snapshot_covers_all_cases():

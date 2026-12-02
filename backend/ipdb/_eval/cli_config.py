@@ -1,0 +1,202 @@
+"""评测 CLI 的旗标面单一真源(#726):build_parser() + EvalConfig + load_config。
+
+为什么收出来:__main__.main() 约 968 行里 126 行 argparse 构建 + 121 处
+args.* 读取无法 import、无法对拍;本模块让「评测配置」变成一个能 import、
+能对拍的纯函数面 —— 同一 argv 的解析结果由 tests/eval/test_eval_cli_config.py
+的快照合同钉死(缺省不漂),进程外行为零变化(--help 逐字节同)。
+
+形状裁决(#726 设计稿 §2,勿改):字段名 = argparse dest 逐字(含 `json`
+这个不顺眼的名字,改名会迫使等价测试加映射表);类型 = argparse 原生输出,
+路径字段保持 str 不转 Path(转了会吃掉「没传(None)」与「传空串("")」的
+区别,且 run_gate(assets_dir=...) 以 str 收参);缺省值只住在 parser 里,
+dataclass 字段无缺省 —— EvalConfig(**vars(ns)) 多/少一个参数当场
+TypeError,等价测试第一层天然红;frozen = handler 里顺手改配置是报错。
+单向依赖:cli_config → exclusive(DEFAULT_SEED 常量,不抄数字);本模块
+不 import __main__ 的任何东西。
+"""
+import argparse
+import sys
+from dataclasses import dataclass
+
+from .exclusive import DEFAULT_SEED
+
+
+def build_parser() -> argparse.ArgumentParser:  # #726:自 __main__ 纯移动,旗标面唯一构建点
+    p = argparse.ArgumentParser(prog="python -m ipdb._eval")
+    p.add_argument("source", nargs="?", help="source name to evaluate")
+    p.add_argument("--rebuild", action="store_true", help="rebuild frozen benchmark corpus")
+    p.add_argument("--all", action="store_true", help="evaluate every source (no ranking in v1)")
+    p.add_argument("--model", action="store_true",
+                   help="corroboration-contrast model over all sources + acceptance suite")
+    p.add_argument("--audit", action="store_true",
+                   help="lineage audit over persisted model history (advisory, B1)")
+    p.add_argument("--keysets-dir", default=None, metavar="DIR",
+                   help="#569:全量键集快照目录(缺省 = <报告根>/keysets-"
+                        "full);无有效快照时审计不报错,只出语料对照读数")
+    p.add_argument("--anchors", action="store_true",
+                   help="known-answer anchor set regression gate (spec §5.2)")
+    p.add_argument("--anchor-sweep", action="store_true",
+                   help="ops 轮锚巡检件(#182):逐锚详查 verdict/confidence/"
+                        "accusers 读数,失败=finding 不持门(rc 恒 0;判定门腿"
+                        "=--anchors 月轮 rc 1,双轨分立 ADR 0008 决策2)")
+    p.add_argument("--agg-share", action="store_true",
+                   help="印证对聚合器占比披露(spec #180 Q4;issue #183):"
+                        "只测量不持门,落 model/agg-share-<ts>.json")
+    p.add_argument("--sinkhole-probe", action="store_true",
+                   help="sinkhole 污染探针(ADR 0013/#233):指控源命中"
+                        "MISP sinkholes 语料(203 项 eval-only)记污染分"
+                        "不记恶意分;只测量不持门,落 model/sinkhole-"
+                        "probe-<ts>.json")
+    p.add_argument("--anchor-readouts", action="store_true",
+                   help="锚读数族双读数(#233 交付块3,ADR 0013):干净锚"
+                        "误报率(census+CP95)+扫描锚召回(scanner_ranges "
+                        "leave-out,段成员稳定采样);只测量不持门,落 "
+                        "model/anchor-fp-<ts>.json + scanner-recall-<ts>.json")
+    p.add_argument("--truth-v2-readout", action="store_true",
+                   help="真值语料 v2 读数腿(ADR 0017 §4 §5/#261 T2+T3):"
+                        "①附录读数——对出版 v2 语料逐成员查池, 试算 θ̂ 与"
+                        "独有指控核查, 落 model/truth-v2-readout-<ts>.json, "
+                        "月报 readout 腿读最新件嵌附录节;②并排对照——同轮"
+                        "对 Hornet 现行卷与 v2 卷各实算 θ̂/k 记分+33 锚回归"
+                        "(#262), 落 model/truth-v2-parallel-<ts>.json;③换卷"
+                        "触发判定——逐轮锚回归工件判连续两轮全绿(人裁执行"
+                        "不自动换), 落 model/truth-v2-swap-<ts>.json。全部只"
+                        "观测不持门(缺件/哨兵态 rc 恒 0 渲染 N/A, 工件照写)")
+    p.add_argument("--positive-recall", action="store_true",
+                   help="阳性锚召回读数(#350, ADR 0013 v0 纪律): 对 30 条"
+                        "蜜罐真值层正例锚逐条查评估面, 判据 = 至少 1 个"
+                        "非蜜罐源指控(k_all/k_nonhoneypot 双口径), 逐源"
+                        "命中 + Clopper-Pearson 95% 精确界 + rir 重分配闸"
+                        "(复用 truth_v2 的 rir 闸,三闸之二), 落 model/positive-recall-"
+                        "<ts>.json, 月报 readout 腿读最新件嵌「召回(阳性锚)」"
+                        "节;只测量不持门——不进 ANCHORS 判定门/ops 锚镜像"
+                        "/健康轮锚巡检, 月轮 rc 不受它影响")
+    p.add_argument("--dsem", action="store_true",
+                   help="DS-EM fair fight: market vs declared vs pi-hat T3 (advisory)")
+    p.add_argument("--temporal", action="store_true",
+                   help="λ_s prequential confirmation rate over model history (W1)")
+    p.add_argument("--consensus-share", action="store_true",
+                   help="源可靠度试算:合并成组后在多票章上跑 Dawid-Skene 式 EM,"
+                        "落 model/consensus-share-<ts>.json + .md;只测量不持门")
+    p.add_argument("--truth-v2", action="store_true",
+                   help="真值语料 v2 构建器(ADR 0017/#260 T1): 周快照 CSV"
+                        "→ 90 天滚动窗→清洗链→组件闸→版本化双 pin 资产;"
+                        "纯文件零网络, 产物落 report_dir/truth-v2/<version>/;"
+                        "全部组件不过闸→哨兵 status.json 不 raise;published/"
+                        "哨兵两态均落 model/truth-v2-build-<ts>.json 摘要件"
+                        "(月轮报告族写者, #262 T3 接线)")
+    p.add_argument("--truth-v2-component", action="append", default=None,
+                   metavar="NAME=DIR",
+                   help="真值组件(可重复): smallbox=<周快照目录>; honyport "
+                        "CSV 已落地同名机制并入(#265, ADR 0017 §2)")
+    p.add_argument("--ops-allowlist", default=None, metavar="PATH",
+                   help="自家运维源白名单(一行一个 v4; ADR 0017 §8);"
+                        "缺省 = 无白名单")
+    p.add_argument("--scanner-csv", default=None, metavar="PATH",
+                   help="scanner_ranges.csv 路径(缺省 <data_dir>/"
+                        "scanner_ranges.csv; 缺件 raise 不静默缩水)")
+    p.add_argument("--rir-dir", default=None, metavar="DIR",
+                   help="rir_delegated 数据面目录(缺省 <data_dir>/"
+                        "rir_delegated; 滚动 cutoff 用, ADR 0017 §6)")
+    p.add_argument("--demand", action="store_true",
+                   help="答案率探针:双队列(全部源语料+随机可路由)per-field "
+                        "answer-rate(罗盘批 2026-10-10,discover Step 1 四输入之一)")
+    p.add_argument("--readout", action="store_true",
+                   help="月轮四层读数管线(§4.2/S26): 三件套资产构建+四层"
+                        "读数+行动区块+月报 monthly-*.md")
+    p.add_argument("--assets-dir", default=None,
+                   help="语料资产根目录(默认 <repo>/backend/data/eval/assets, "
+                        "跨 env 共享; truth 层由 ops 侧经三闸产出)")
+    p.add_argument("--gate", metavar="SOURCE",
+                   help="接入关(spec §3.1): S7 镜像对齐后跑双口径报告, "
+                        "EVAL_ENV=gate 强制; 报告必附 PR")
+    p.add_argument("--canary", action="store_true",
+                   help="季度 canary(S10): 冻结判例复跑, all_match=False → "
+                        "rc=1(腐化告警可见)但报告照写")
+    p.add_argument("--sentinel", metavar="SOURCE",
+                   help="生效性哨兵(Q18 §3.2): pass=True→rc 0, False→rc 1, "
+                        "N/A(geo_asn)→rc 0+说明行; materialize_source.sh 消费")
+    p.add_argument("--exclusive", metavar="FEED_FILE",
+                   help="候选 feed 实测排他率探针(2026-10-18 两起翻案探针产品化): "
+                        "阳性对照闸(binarydefense 前 20 bare IP 池命中 ≥18,否则 "
+                        "exit 2)→ 稳定 seed 采样 300 逐点查池;排他 = 池内无任何"
+                        "指控 detail。只读装载(不动数据面)")
+    p.add_argument("--matrix-scan", action="store_true",
+                   help="语义契约矩阵现状扫描(ADR 0003 Task 2): 四层取样→"
+                        "逐通道显形观测→matrix.json 裁决 diff 三桶;退出码 "
+                        "0/1/2 = 干净/有 pending/有 violation;只读不落盘")
+    p.add_argument("--quality-contract", action="store_true",
+                   help="质量要求表 runner(ADR 0021/#349):读包内 "
+                        "quality_contract.json 逐腿执行现有质量读数"
+                        "(腿=subprocess 旧子命令或函数引用,行为不改),"
+                        "产质量报告 JSON+md 落 model/quality-report-"
+                        "<ts>.*;无 oracle 维度显形「无读数」不静默省略;"
+                        "坏腿留痕 failures 面不炸整单;rc 0=报告产出"
+                        "(编排面不持门)/2=契约表不合法")
+    p.add_argument("--contract-path", default=None, metavar="PATH",
+                   help="契约表路径覆盖(缺省=包内 quality_contract.json;"
+                        "测试/巡检面)")
+    p.add_argument("--contract-param", action="append", default=None,
+                   metavar="K=V",
+                   help="oracle argv 占位符绑定(可重复,如 FEED_FILE=/tmp/"
+                        "feed.txt;内置缺省 DATA_DIR/MANIFEST;未绑定占位"
+                        "符 → 该腿无读数,不虚构)")
+    p.add_argument("--seed", type=int, default=DEFAULT_SEED,
+                   help="--exclusive/--matrix-scan 采样 seed(默认 20261018 = "
+                        "翻案探针同口径;同 seed 逐字节可复现)")
+    p.add_argument("--run-seed", type=int, default=None,
+                   help="run 级 seed(T2 纪律: 显式传则可复现; 缺省 = "
+                        "各入口稳定缺省 —— sentinel 名派生 / gate 随机但落报告)")
+    p.add_argument("--json", action="store_true", help="机器可读 JSON 到 stdout")
+    return p
+
+
+@dataclass(frozen=True)
+class EvalConfig:
+    """评测命令的解析结果(35 字段,顺序 = parser 声明顺序,名字 = dest)。"""
+
+    source: str | None                    # 位置参数
+    rebuild: bool
+    all: bool
+    model: bool
+    audit: bool
+    keysets_dir: str | None
+    anchors: bool
+    anchor_sweep: bool
+    agg_share: bool
+    sinkhole_probe: bool
+    anchor_readouts: bool
+    truth_v2_readout: bool
+    positive_recall: bool
+    dsem: bool
+    temporal: bool
+    consensus_share: bool
+    truth_v2: bool
+    truth_v2_component: list[str] | None  # --truth-v2-component 可重复;原始 NAME=DIR 串
+    ops_allowlist: str | None
+    scanner_csv: str | None
+    rir_dir: str | None
+    demand: bool
+    readout: bool
+    assets_dir: str | None
+    gate: str | None                      # 带值动作旗标:值既是动作选择又是输入;None = 未选
+    canary: bool
+    sentinel: str | None
+    exclusive: str | None
+    matrix_scan: bool
+    quality_contract: bool
+    contract_path: str | None
+    contract_param: list[str] | None      # 可重复 K=V 原始串;拆分与报错信封留在 main if 链(动作级校验,非配置)
+    seed: int                             # 缺省 = DEFAULT_SEED(只住 parser)
+    run_seed: int | None
+    json: bool                            # 名字 = dest(--json);字段名与模块名(import json)分属两个命名空间,本票不改
+
+    @staticmethod
+    def from_namespace(ns: argparse.Namespace) -> "EvalConfig":
+        return EvalConfig(**vars(ns))
+
+
+def load_config(argv: list[str] | None = None) -> EvalConfig:
+    """一步入口:parse 与容器构造走同一条路(from_namespace),不可能漂。"""
+    argv = list(sys.argv[1:] if argv is None else argv)
+    return EvalConfig.from_namespace(build_parser().parse_args(argv))

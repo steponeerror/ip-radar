@@ -27,6 +27,9 @@ from . import gate_mirror
 from .ablation import run_ablation
 from .assets import fingerprint
 from .benign import BenignChecker
+# #726:旗标面与解析容器住 cli_config;build_parser 一并 re-export,
+# 第①笔快照测试与 main 内两处 p.error 的替代写法都用它
+from .cli_config import build_parser, load_config
 from .corpus import (Corpus, build_benchmark, sample_source_ips_with_stats,
                      stable_seed)
 from .exclusive import ControlAbort, DEFAULT_SEED
@@ -681,136 +684,6 @@ def run_readout(registry, out_dir, *, assets_dir=None, keysets_dir=None,
     return md_path, items, readout
 
 
-def build_parser() -> argparse.ArgumentParser:  # #726:自 main 纯移动,旗标面唯一构建点
-    p = argparse.ArgumentParser(prog="python -m ipdb._eval")
-    p.add_argument("source", nargs="?", help="source name to evaluate")
-    p.add_argument("--rebuild", action="store_true", help="rebuild frozen benchmark corpus")
-    p.add_argument("--all", action="store_true", help="evaluate every source (no ranking in v1)")
-    p.add_argument("--model", action="store_true",
-                   help="corroboration-contrast model over all sources + acceptance suite")
-    p.add_argument("--audit", action="store_true",
-                   help="lineage audit over persisted model history (advisory, B1)")
-    p.add_argument("--keysets-dir", default=None, metavar="DIR",
-                   help="#569:全量键集快照目录(缺省 = <报告根>/keysets-"
-                        "full);无有效快照时审计不报错,只出语料对照读数")
-    p.add_argument("--anchors", action="store_true",
-                   help="known-answer anchor set regression gate (spec §5.2)")
-    p.add_argument("--anchor-sweep", action="store_true",
-                   help="ops 轮锚巡检件(#182):逐锚详查 verdict/confidence/"
-                        "accusers 读数,失败=finding 不持门(rc 恒 0;判定门腿"
-                        "=--anchors 月轮 rc 1,双轨分立 ADR 0008 决策2)")
-    p.add_argument("--agg-share", action="store_true",
-                   help="印证对聚合器占比披露(spec #180 Q4;issue #183):"
-                        "只测量不持门,落 model/agg-share-<ts>.json")
-    p.add_argument("--sinkhole-probe", action="store_true",
-                   help="sinkhole 污染探针(ADR 0013/#233):指控源命中"
-                        "MISP sinkholes 语料(203 项 eval-only)记污染分"
-                        "不记恶意分;只测量不持门,落 model/sinkhole-"
-                        "probe-<ts>.json")
-    p.add_argument("--anchor-readouts", action="store_true",
-                   help="锚读数族双读数(#233 交付块3,ADR 0013):干净锚"
-                        "误报率(census+CP95)+扫描锚召回(scanner_ranges "
-                        "leave-out,段成员稳定采样);只测量不持门,落 "
-                        "model/anchor-fp-<ts>.json + scanner-recall-<ts>.json")
-    p.add_argument("--truth-v2-readout", action="store_true",
-                   help="真值语料 v2 读数腿(ADR 0017 §4 §5/#261 T2+T3):"
-                        "①附录读数——对出版 v2 语料逐成员查池, 试算 θ̂ 与"
-                        "独有指控核查, 落 model/truth-v2-readout-<ts>.json, "
-                        "月报 readout 腿读最新件嵌附录节;②并排对照——同轮"
-                        "对 Hornet 现行卷与 v2 卷各实算 θ̂/k 记分+33 锚回归"
-                        "(#262), 落 model/truth-v2-parallel-<ts>.json;③换卷"
-                        "触发判定——逐轮锚回归工件判连续两轮全绿(人裁执行"
-                        "不自动换), 落 model/truth-v2-swap-<ts>.json。全部只"
-                        "观测不持门(缺件/哨兵态 rc 恒 0 渲染 N/A, 工件照写)")
-    p.add_argument("--positive-recall", action="store_true",
-                   help="阳性锚召回读数(#350, ADR 0013 v0 纪律): 对 30 条"
-                        "蜜罐真值层正例锚逐条查评估面, 判据 = 至少 1 个"
-                        "非蜜罐源指控(k_all/k_nonhoneypot 双口径), 逐源"
-                        "命中 + Clopper-Pearson 95% 精确界 + rir 重分配闸"
-                        "(复用 truth_v2 的 rir 闸,三闸之二), 落 model/positive-recall-"
-                        "<ts>.json, 月报 readout 腿读最新件嵌「召回(阳性锚)」"
-                        "节;只测量不持门——不进 ANCHORS 判定门/ops 锚镜像"
-                        "/健康轮锚巡检, 月轮 rc 不受它影响")
-    p.add_argument("--dsem", action="store_true",
-                   help="DS-EM fair fight: market vs declared vs pi-hat T3 (advisory)")
-    p.add_argument("--temporal", action="store_true",
-                   help="λ_s prequential confirmation rate over model history (W1)")
-    p.add_argument("--consensus-share", action="store_true",
-                   help="源可靠度试算:合并成组后在多票章上跑 Dawid-Skene 式 EM,"
-                        "落 model/consensus-share-<ts>.json + .md;只测量不持门")
-    p.add_argument("--truth-v2", action="store_true",
-                   help="真值语料 v2 构建器(ADR 0017/#260 T1): 周快照 CSV"
-                        "→ 90 天滚动窗→清洗链→组件闸→版本化双 pin 资产;"
-                        "纯文件零网络, 产物落 report_dir/truth-v2/<version>/;"
-                        "全部组件不过闸→哨兵 status.json 不 raise;published/"
-                        "哨兵两态均落 model/truth-v2-build-<ts>.json 摘要件"
-                        "(月轮报告族写者, #262 T3 接线)")
-    p.add_argument("--truth-v2-component", action="append", default=None,
-                   metavar="NAME=DIR",
-                   help="真值组件(可重复): smallbox=<周快照目录>; honyport "
-                        "CSV 已落地同名机制并入(#265, ADR 0017 §2)")
-    p.add_argument("--ops-allowlist", default=None, metavar="PATH",
-                   help="自家运维源白名单(一行一个 v4; ADR 0017 §8);"
-                        "缺省 = 无白名单")
-    p.add_argument("--scanner-csv", default=None, metavar="PATH",
-                   help="scanner_ranges.csv 路径(缺省 <data_dir>/"
-                        "scanner_ranges.csv; 缺件 raise 不静默缩水)")
-    p.add_argument("--rir-dir", default=None, metavar="DIR",
-                   help="rir_delegated 数据面目录(缺省 <data_dir>/"
-                        "rir_delegated; 滚动 cutoff 用, ADR 0017 §6)")
-    p.add_argument("--demand", action="store_true",
-                   help="答案率探针:双队列(全部源语料+随机可路由)per-field "
-                        "answer-rate(罗盘批 2026-10-10,discover Step 1 四输入之一)")
-    p.add_argument("--readout", action="store_true",
-                   help="月轮四层读数管线(§4.2/S26): 三件套资产构建+四层"
-                        "读数+行动区块+月报 monthly-*.md")
-    p.add_argument("--assets-dir", default=None,
-                   help="语料资产根目录(默认 <repo>/backend/data/eval/assets, "
-                        "跨 env 共享; truth 层由 ops 侧经三闸产出)")
-    p.add_argument("--gate", metavar="SOURCE",
-                   help="接入关(spec §3.1): S7 镜像对齐后跑双口径报告, "
-                        "EVAL_ENV=gate 强制; 报告必附 PR")
-    p.add_argument("--canary", action="store_true",
-                   help="季度 canary(S10): 冻结判例复跑, all_match=False → "
-                        "rc=1(腐化告警可见)但报告照写")
-    p.add_argument("--sentinel", metavar="SOURCE",
-                   help="生效性哨兵(Q18 §3.2): pass=True→rc 0, False→rc 1, "
-                        "N/A(geo_asn)→rc 0+说明行; materialize_source.sh 消费")
-    p.add_argument("--exclusive", metavar="FEED_FILE",
-                   help="候选 feed 实测排他率探针(2026-10-18 两起翻案探针产品化): "
-                        "阳性对照闸(binarydefense 前 20 bare IP 池命中 ≥18,否则 "
-                        "exit 2)→ 稳定 seed 采样 300 逐点查池;排他 = 池内无任何"
-                        "指控 detail。只读装载(不动数据面)")
-    p.add_argument("--matrix-scan", action="store_true",
-                   help="语义契约矩阵现状扫描(ADR 0003 Task 2): 四层取样→"
-                        "逐通道显形观测→matrix.json 裁决 diff 三桶;退出码 "
-                        "0/1/2 = 干净/有 pending/有 violation;只读不落盘")
-    p.add_argument("--quality-contract", action="store_true",
-                   help="质量要求表 runner(ADR 0021/#349):读包内 "
-                        "quality_contract.json 逐腿执行现有质量读数"
-                        "(腿=subprocess 旧子命令或函数引用,行为不改),"
-                        "产质量报告 JSON+md 落 model/quality-report-"
-                        "<ts>.*;无 oracle 维度显形「无读数」不静默省略;"
-                        "坏腿留痕 failures 面不炸整单;rc 0=报告产出"
-                        "(编排面不持门)/2=契约表不合法")
-    p.add_argument("--contract-path", default=None, metavar="PATH",
-                   help="契约表路径覆盖(缺省=包内 quality_contract.json;"
-                        "测试/巡检面)")
-    p.add_argument("--contract-param", action="append", default=None,
-                   metavar="K=V",
-                   help="oracle argv 占位符绑定(可重复,如 FEED_FILE=/tmp/"
-                        "feed.txt;内置缺省 DATA_DIR/MANIFEST;未绑定占位"
-                        "符 → 该腿无读数,不虚构)")
-    p.add_argument("--seed", type=int, default=DEFAULT_SEED,
-                   help="--exclusive/--matrix-scan 采样 seed(默认 20261018 = "
-                        "翻案探针同口径;同 seed 逐字节可复现)")
-    p.add_argument("--run-seed", type=int, default=None,
-                   help="run 级 seed(T2 纪律: 显式传则可复现; 缺省 = "
-                        "各入口稳定缺省 —— sentinel 名派生 / gate 随机但落报告)")
-    p.add_argument("--json", action="store_true", help="机器可读 JSON 到 stdout")
-    return p
-
-
 def main(argv=None):
     # #489: mirror-sync 子动作先行分派(同步契约单源入口, 月轮三拉取面
     # 调用):动作词不是 source 名, 主 parser 的旗标面对它无意义;独立
@@ -818,22 +691,21 @@ def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     if argv and argv[0] == "mirror-sync":
         sys.exit(mirror_sync_cli(argv[1:]))
-    p = build_parser()
-    args = p.parse_args(argv)
+    cfg = load_config(argv)
 
     # --temporal 只读已落盘 model 历史,不碰 registry/DB —— 前置于 load_db
-    if args.temporal:
+    if cfg.temporal:
         from .temporal import temporal_report
         rep = temporal_report(REPORT_DIR / "model", out_dir=REPORT_DIR)
         if rep["n_rounds"] < 2:
-            if args.json:
+            if cfg.json:
                 print(json.dumps({"error": {"code": "insufficient_rounds",
                       "message": "insufficient rounds (need >= 2)",
                       "hint": "每月 --model 落盘后轮次自然累积"}}, ensure_ascii=False))
             else:
                 print("insufficient rounds")
             sys.exit(2)
-        if args.json:
+        if cfg.json:
             print(json.dumps(rep, ensure_ascii=False, indent=1))
             return
         print(f"temporal λ_s: {rep['n_rounds']} rounds, "
@@ -863,7 +735,7 @@ def main(argv=None):
     # 同律)。坏输入族(缺件/过旧/坏 JSON/无 pairs)→ StaleModelInput →
     # 人话 stderr + rc=2;其余非 0 = 崩溃。0 = 读数件落盘(不论 F 码——
     # 撑不住/没增量是读数不是红,观测腿律)。
-    if args.consensus_share:
+    if cfg.consensus_share:
         from .consensus_share import (StaleModelInput, consensus_share_report,
                                       write_artifacts)
         try:
@@ -872,7 +744,7 @@ def main(argv=None):
         except StaleModelInput as e:
             print(f"consensus-share: {e}", file=sys.stderr)
             sys.exit(2)
-        if args.json:
+        if cfg.json:
             print(json.dumps(rep, ensure_ascii=False, indent=1))
             return
         c = rep["criteria"]
@@ -903,14 +775,14 @@ def main(argv=None):
     # DB → 前置于 load_db(--temporal 同律);坏输入族(缺件/坏快照/坏
     # 组件拼写)→ §5.2 信封 rc=2(--matrix-scan 先例);全部组件不过闸 =
     # 合法读数(哨兵件), rc 恒 0(ADR 0017 §4: 不足=不装配不 raise)。
-    if args.truth_v2:
+    if cfg.truth_v2:
         from .truth_v2 import run_truth_v2
         comps: dict[str, Path] = {}
-        for spec in args.truth_v2_component or []:
+        for spec in cfg.truth_v2_component or []:
             name, eq, d = spec.partition("=")
             if not eq or not name or not d:
                 msg = (f"bad --truth-v2-component {spec!r}: 期望 NAME=DIR")
-                if args.json:
+                if cfg.json:
                     _json_error("truth_v2_failed", msg,
                                 "例: --truth-v2-component smallbox=dev/truth-v2/snapshots",
                                 rc=2)
@@ -918,7 +790,7 @@ def main(argv=None):
                 sys.exit(2)
             if name in comps:
                 msg = f"duplicate --truth-v2-component {name!r}"
-                if args.json:
+                if cfg.json:
                     _json_error("truth_v2_failed", msg,
                                 "每组件只传一次", rc=2)
                 print(f"拒绝: {msg}", file=sys.stderr)
@@ -928,21 +800,21 @@ def main(argv=None):
         try:
             res = run_truth_v2(
                 comps,
-                rir_dir=(Path(args.rir_dir) if args.rir_dir
+                rir_dir=(Path(cfg.rir_dir) if cfg.rir_dir
                          else data_dir / "rir_delegated"),
-                scanner_csv=(Path(args.scanner_csv) if args.scanner_csv
+                scanner_csv=(Path(cfg.scanner_csv) if cfg.scanner_csv
                              else data_dir / "scanner_ranges.csv"),
-                allowlist=(Path(args.ops_allowlist)
-                           if args.ops_allowlist else None),
+                allowlist=(Path(cfg.ops_allowlist)
+                           if cfg.ops_allowlist else None),
                 out_root=report_dir() / "truth-v2",   # 产物按 report_dir 约定
                 eval_env=eval_env())
         except (ValueError, OSError) as e:
-            if args.json:
+            if cfg.json:
                 _json_error("truth_v2_failed", str(e),
                             "核对快照/rir/scanner 输入路径与文件格式", rc=2)
             print(f"拒绝: {e}", file=sys.stderr)
             sys.exit(2)
-        if args.json:
+        if cfg.json:
             print(json.dumps(res, ensure_ascii=False, indent=1))
         else:
             gate = ", ".join(
@@ -980,14 +852,14 @@ def main(argv=None):
     # 不碰 registry/DB(前置于 _real_registry/load_db,--temporal/--truth-v2
     # 同律)。rc 0=报告产出(腿红态在报告内,failures 面留痕,编排面不持
     # 门);rc 2=契约表/参数不合法(fail loud,§5.2 信封同款)。
-    if args.quality_contract:
+    if cfg.quality_contract:
         from .contract import ContractError, run_contract
         params: dict[str, str] = {}
-        for kv in args.contract_param or []:
+        for kv in cfg.contract_param or []:
             key, eq, val = kv.partition("=")
             if not eq or not key:
                 msg = f"bad --contract-param {kv!r}: 期望 K=V"
-                if args.json:
+                if cfg.json:
                     _json_error("bad_contract_param", msg,
                                 "例: --contract-param FEED_FILE=/tmp/feed.txt",
                                 rc=2)
@@ -995,17 +867,17 @@ def main(argv=None):
                 sys.exit(2)
             params[key] = val
         try:
-            report = run_contract(args.contract_path, params=params,
+            report = run_contract(cfg.contract_path, params=params,
                                   out_dir=REPORT_DIR)
         except ContractError as e:
-            if args.json:
+            if cfg.json:
                 _json_error("bad_contract", str(e),
                             "核对契约表: schema quality-contract/1,字段 "
                             "id/dimension/metric/oracle/expectation/verdict/"
                             "track/trigger/provenance", rc=2)
             print(f"拒绝: 契约表不合法: {e}", file=sys.stderr)
             sys.exit(2)
-        if args.json:
+        if cfg.json:
             print(json.dumps({"summary": report["summary"],
                               "paths": report.get("paths")},
                              ensure_ascii=False, indent=1))
@@ -1034,10 +906,10 @@ def main(argv=None):
     if excluded:
         print(f"eval: eval-excluded sources force-disabled: "
               f"{', '.join(sorted(excluded))}", file=sys.stderr)
-    if args.source is not None and args.source in excluded:
-        msg = (f"{args.source} is eval-excluded — evaluation is permanently "
+    if cfg.source is not None and cfg.source in excluded:
+        msg = (f"{cfg.source} is eval-excluded — evaluation is permanently "
                f"disabled for this source (spec 2026-11-02 §3)")
-        if args.json:
+        if cfg.json:
             _json_error("eval_excluded_source", msg,
                         "评估禁用源不进 θ/消融/verdict;查月报记分卡「评估禁用源」行")
         print(f"拒绝: {msg}", file=sys.stderr)
@@ -1045,7 +917,7 @@ def main(argv=None):
 
     # ── --exclusive 排他率探针(2026-10-18 malicious-ip 82.7%/ziyadnz 44.7%
     # 两起翻案 /tmp 探针产品化;协议逐字见 exclusive.py 模块注释)────────
-    if args.exclusive:
+    if cfg.exclusive:
         from ipdb._sources.infra_services import InfraServicesSource
         # 只读装载(audit_same_start.py 判例):投影自愈是写路径,load_db 前置 no-op
         InfraServicesSource._sync_projection = lambda self: None
@@ -1056,12 +928,12 @@ def main(argv=None):
         if cpath is None or not cpath.is_file():
             msg = ("ABORT: control failed —— binarydefense 原始文件缺失"
                    "(数据面未物化或 IP_RADAR_DATA_DIR 错位),不出数字")
-            if args.json:
+            if cfg.json:
                 _json_error("control_failed", msg,
                             "先 materialize_source.sh binarydefense 或核对数据目录", rc=2)
             print(msg, file=sys.stderr)
             sys.exit(2)
-        if args.json:
+        if cfg.json:
             try:
                 registry.load_db()
             except Exception as e:
@@ -1069,10 +941,10 @@ def main(argv=None):
         else:
             registry.load_db()
         try:
-            res = exclusive_run(args.exclusive, registry.lookup,
-                                seed=args.seed, control_path=cpath)
+            res = exclusive_run(cfg.exclusive, registry.lookup,
+                                seed=cfg.seed, control_path=cpath)
         except ControlAbort as e:
-            if args.json:
+            if cfg.json:
                 _json_error("control_failed", str(e), _JSON_HINT, rc=2)
             print(str(e), file=sys.stderr)
             sys.exit(2)
@@ -1081,11 +953,11 @@ def main(argv=None):
             # (终审 I-1 2026-10-18,OSError 含 IsADirectoryError,str 自带
             # 路径),§5.2 要信封不裸栈;消息含 feed 路径可有数字
             # (no-digit 约束只及对照闸)
-            if args.json:
+            if cfg.json:
                 _json_error("bad_feed", str(e), _JSON_HINT, rc=2)
             print(str(e), file=sys.stderr)
             sys.exit(2)
-        if args.json:
+        if cfg.json:
             print(json.dumps(res, ensure_ascii=False, indent=1))
         else:
             c = res["control"]
@@ -1101,7 +973,7 @@ def main(argv=None):
             print(f"[exclusive-sample] {res['exclusive_sample']}")
         return
 
-    if args.json:
+    if cfg.json:
         # --json 下前置失败也必须走 stdout JSON 信封,不许 stderr 裸栈(spec §5.2)
         try:
             registry.load_db()
@@ -1110,17 +982,17 @@ def main(argv=None):
     else:
         registry.load_db()
 
-    if args.demand:
+    if cfg.demand:
         from .demand import run as demand_run
         print(demand_run(registry.lookup, registry.sources,
-                         as_json=args.json))
+                         as_json=cfg.json))
         return
-    if args.rebuild:
+    if cfg.rebuild:
         bench = build_benchmark(registry.sources, config.CORPUS_PER_TYPE_N)
         bench.save(CORPUS_PATH)
         print(f"rebuilt corpus -> {CORPUS_PATH}")
         return
-    if args.model:
+    if cfg.model:
         from ipdb._merge import SOURCE_RELIABILITY
         corpus = _load_corpus()
         # W0 层1:自采样偏差治理 —— 语料成员在源 raw 文件内的佐证剔除
@@ -1132,23 +1004,23 @@ def main(argv=None):
         result = run_suite(registry.lookup, corpus,
                            declared_r=dict(SOURCE_RELIABILITY), origin=origin,
                            sources=registry.sources,
-                           matrix_assets=(Path(args.assets_dir) if args.assets_dir
+                           matrix_assets=(Path(cfg.assets_dir) if cfg.assets_dir
                                           else _ASSETS_ROOT_DEFAULT))
         md, js = write_model_report(result, REPORT_DIR)
-        if args.json:
+        if cfg.json:
             print(Path(js).read_text())
         else:
             print(f"model suite: "
                   f"{sum(1 for c in result['checks'].values() if c['pass'])}"
                   f"/{len(result['checks'])} checks pass\n  report: {md}")
         return
-    if args.audit:
+    if cfg.audit:
         # T8（T14 缓议清偿）：audit 升格报告族写者 —— audit_report 落
         # model/audit-<ts>.json；stdout/退出码位等价（advisory 不拦）
         # #569 第二张：--keysets-dir 缺省拼装在调用方（月轮脚本执行行
         # 不用改，REPORT_DIR 在月轮里就是报告根）；无快照不报错不回退。
         from .audit import SKIP_BAD_META, audit_report
-        keysets_dir = (Path(args.keysets_dir) if args.keysets_dir
+        keysets_dir = (Path(cfg.keysets_dir) if cfg.keysets_dir
                        else REPORT_DIR / "keysets-full")
         res = audit_report(REPORT_DIR / "model", out_dir=REPORT_DIR,
                            keysets_dir=keysets_dir)
@@ -1165,10 +1037,10 @@ def main(argv=None):
                 w != SKIP_BAD_META
                 for w in ks.get("skipped_reasons", {}).values()):
             print(ks["reason"], file=sys.stderr)
-            if args.json:
+            if cfg.json:
                 print(json.dumps(res, ensure_ascii=False, indent=1))
             sys.exit(2)
-        if args.json:
+        if cfg.json:
             print(json.dumps(res, ensure_ascii=False, indent=1))
         else:
             print("lineage audit (advisory):")
@@ -1206,12 +1078,12 @@ def main(argv=None):
                       f"known-missing: {c3['missing_known']}, "
                       f"recall: {rs})")
         return
-    if args.anchors:
+    if cfg.anchors:
         # T8（T14 缓议清偿）：anchors 升格报告族写者 —— anchors_report 落
         # model/anchors-<ts>.json（失败也落盘，证据不灭）；stdout/退出码位等价
         from .anchors import ANCHORS, anchors_report
         fails = anchors_report(registry.lookup, out_dir=REPORT_DIR)
-        if args.json:
+        if cfg.json:
             print(json.dumps({"failures": fails}, ensure_ascii=False))
         else:
             for f in fails:
@@ -1219,14 +1091,14 @@ def main(argv=None):
             total = len(ANCHORS)
             print(f"anchors: {total - len(fails)}/{total} pass")
         sys.exit(1 if fails else 0)
-    if args.anchor_sweep:
+    if cfg.anchor_sweep:
         # ops 轮 ANCHOR-SWEEP 求值面(#182):失败=finding 不持门(rc 恒 0);
         # 判定门腿=--anchors(月轮 sys.exit(1)),双轨分立(ADR 0008 决策2)。
         # stdout 恰为 sweep JSON(--anchors 纯 JSON 同纪律,无杂行);不落盘
         # (巡检件由管线步落轮目录 08-anchor-sweep.json,本面只出读数)。
         from .anchors import anchor_sweep
         sweep = anchor_sweep(registry.lookup)
-        if args.json:
+        if cfg.json:
             print(json.dumps(sweep, ensure_ascii=False, indent=1))
         else:
             for r in sweep["results"]:
@@ -1238,12 +1110,12 @@ def main(argv=None):
             print(f"anchor_sweep: {sweep['n_total'] - sweep['n_fail']}"
                   f"/{sweep['n_total']} pass (findings do not gate)")
         return
-    if args.agg_share:
+    if cfg.agg_share:
         # 印证对聚合器占比披露(spec #180 Q4;issue #183):只测量不持门
         # (回归轨/能力轨分立,ADR 0008 决策 2)—— exit 恒 0,报告照落。
         from .agg_share import run_agg_share
         res = run_agg_share(registry, out_dir=REPORT_DIR)
-        if args.json:
+        if cfg.json:
             print(json.dumps(res, ensure_ascii=False))
         else:
             share = res["derived_vote_share"]
@@ -1252,12 +1124,12 @@ def main(argv=None):
                   f"derived vote share {share}, "
                   f"pure-derived echo groups {res['n_pure_derived_groups']}")
         return
-    if args.sinkhole_probe:
+    if cfg.sinkhole_probe:
         # sinkhole 污染探针(ADR 0013/#233 T2):只测量不持门(同 agg-share
         # 律,ADR 0008 决策 2)—— exit 恒 0,报告照落;月轮接线归 T4。
         from .sinkhole_probe import run_sinkhole_probe
         res = run_sinkhole_probe(registry, out_dir=REPORT_DIR)
-        if args.json:
+        if cfg.json:
             print(json.dumps(res, ensure_ascii=False))
         else:
             print(f"sinkhole-probe: probed {res['n_probe']} IPs, "
@@ -1265,13 +1137,13 @@ def main(argv=None):
                   f"(cidr {res['n_members_cidr']}, ip {res['n_members_ip']}), "
                   f"polluted sources {len(res['polluted_sources'])}")
         return
-    if args.anchor_readouts:
+    if cfg.anchor_readouts:
         # 锚读数族双读数(#233 交付块3,ADR 0013):只测量不持门——
         # exit 恒 0,读数工件照落;单旗双读数 = 同族同装载面同月轮腿
         # (票块3「两读数+月轮腿」一腿),拆旗无独立运维价值。
         from .anchor_readouts import run_anchor_readouts
         res = run_anchor_readouts(registry, out_dir=REPORT_DIR)
-        if args.json:
+        if cfg.json:
             print(json.dumps(res, ensure_ascii=False, default=str))
         else:
             fp = res["clean_anchor_fp"]
@@ -1289,7 +1161,7 @@ def main(argv=None):
                 print("scanner-recall: scanner_ranges CSV 缺失——"
                       "显式缺层不报 0")
         return
-    if args.truth_v2_readout:
+    if cfg.truth_v2_readout:
         # v2 读数腿(#261 T2 + #262 T3): 只观测不持门 —— 无阈值、不进
         # 回归族、缺件/哨兵态 rc 恒 0(观测腿律)。一腿三工件(anchor-
         # readouts 一腿双工件先例): ①附录读数 model/truth-v2-readout-
@@ -1310,13 +1182,13 @@ def main(argv=None):
         res = run_truth_v2_readout(registry, out_dir=rd)
         par = run_truth_v2_parallel(
             registry, out_dir=rd,
-            assets_root=(Path(args.assets_dir) if args.assets_dir
+            assets_root=(Path(cfg.assets_dir) if cfg.assets_dir
                          else None))
         swap = run_truth_v2_swap(
             rd / "model", out_dir=rd,
-            assets_root=(Path(args.assets_dir) if args.assets_dir
+            assets_root=(Path(cfg.assets_dir) if cfg.assets_dir
                          else None))
-        if args.json:
+        if cfg.json:
             print(json.dumps({"readout": res, "parallel": par, "swap": swap},
                              ensure_ascii=False, indent=1))
         else:
@@ -1347,7 +1219,7 @@ def main(argv=None):
                   f"判定不触发自动动作)")
             print(f"  artifact: {swap.get('artifact')}")
         return
-    if args.positive_recall:
+    if cfg.positive_recall:
         # 阳性锚召回腿(#350): 只测量不持门 —— 无阈值、不进回归族、
         # 月轮 rc 不受它影响(score 轨;观测腿律, truth-v2-readout 同形)。
         # 工件恒落 model/positive-recall-<ts>.json(run_readout 读最新
@@ -1362,8 +1234,8 @@ def main(argv=None):
         rd = report_dir()
         res = run_positive_recall(
             registry, out_dir=rd,
-            rir_dir=(Path(args.rir_dir) if args.rir_dir else None))
-        if args.json:
+            rir_dir=(Path(cfg.rir_dir) if cfg.rir_dir else None))
+        if cfg.json:
             print(json.dumps(res, ensure_ascii=False, indent=1))
         else:
             cp = res["cp95"]
@@ -1383,7 +1255,7 @@ def main(argv=None):
                   f"rir过滤 {res['rir']['n_filtered']}(只测量不持门)")
             print(f"  artifact: {res.get('artifact')}")
         return
-    if args.dsem:
+    if cfg.dsem:
         from ipdb._merge import SOURCE_RELIABILITY
         from .dsem_cli import run_dsem_report
         corpus = _load_corpus()
@@ -1391,7 +1263,7 @@ def main(argv=None):
         res = run_dsem_report(registry.lookup, corpus,
                               declared_r=dict(SOURCE_RELIABILITY),
                               out_dir=REPORT_DIR, origin=origin)
-        if args.json:
+        if cfg.json:
             print(json.dumps(res, ensure_ascii=False, indent=1))
         else:
             ff = res["fair_fight"]
@@ -1402,43 +1274,43 @@ def main(argv=None):
             print(f"pi-hat:   {ff['pihat_t3']}  "
                   f"(beats declared: {ff['pihat_beats_declared']})")
         return
-    if args.readout:
+    if cfg.readout:
         md_path, items, res = run_readout(registry, REPORT_DIR,
-                                          assets_dir=args.assets_dir)
+                                          assets_dir=cfg.assets_dir)
         print(f"readout: {len(items)} action items, "
               f"degraded={'yes' if res['degraded'] else 'no'}")
         print(f"  report: {md_path}")
         return
     # ── 矩阵现状扫描(Task 2, ADR 0003)──────────────────────
-    if args.matrix_scan:
+    if cfg.matrix_scan:
         # --assets-dir 缺省同 run_readout(四层资产根, 跨 env 共享);只读
         # (lookup + 资产 + matrix.json)stdout 报告不落盘(stix 黑盒最小面
         # 同纪律);退出码 0/1/2 = 干净/有 pending/有 violation 或坏输入
         # 信封(--exclusive 先例, violation 优先)。不写文件 → 无目录隔
         # 离面, eval_env 只进报告头(call-time fail-loud 同族)。
         from .matrix_scan import render_md, run_matrix_scan
-        assets_root = (Path(args.assets_dir) if args.assets_dir
+        assets_root = (Path(cfg.assets_dir) if cfg.assets_dir
                        else _ASSETS_ROOT_DEFAULT)
         try:
-            res = run_matrix_scan(registry.lookup, assets_root, seed=args.seed)
+            res = run_matrix_scan(registry.lookup, assets_root, seed=cfg.seed)
         except (ValueError, OSError) as e:
             # 坏输入族:matrix.json 缺失/坏 JSON(load_matrix →
             # FileNotFoundError/JSONDecodeError)+ 层资产损坏 → §5.2 要
             # 信封不裸栈(--exclusive 先例, 终审 M-1)。rc 2 与 violation
             # 同码但信封可辨成因;pending=1 语义保持无歧义。
-            if args.json:
+            if cfg.json:
                 _json_error("matrix_scan_failed", str(e),
                             "核对 --assets-dir 与 matrix.json 存在/合法",
                             rc=2)
             print(str(e), file=sys.stderr)
             sys.exit(2)
-        if args.json:
+        if cfg.json:
             print(json.dumps(res, ensure_ascii=False, indent=1, default=str))
         else:
             print(render_md(res))
         sys.exit(res["exit_code"])
     # ── T9 gate 族子命令(spec §3.1/§3.2; 镜像前置 S7)────────────
-    if args.gate is not None:
+    if cfg.gate is not None:
         # 接入关 CLI: ensure_gate_mirror(S7: 跑前镜像对齐, 失配拒跑
         # fail-closed)→ 测量对齐校验(终审 Issue-1: registry 数据目录与镜像
         # epoch 逐源比对, 失配拒跑 —— 镜像对齐了、测的却是本地 dev 数据
@@ -1456,12 +1328,12 @@ def main(argv=None):
                                   ensure_gate_mirror)
         # 评估禁用源拒跑(先于镜像前置,便宜失败):gate 会对候选做
         # 双口径评估且消融 finally 会 re-enable —— 恒禁用红线不允许。
-        if args.gate in excluded:
+        if cfg.gate in excluded:
             _gate_cli_fail(
                 1, "eval_excluded_source",
-                f"{args.gate} is eval-excluded — 恒禁用源不走接入关评估",
+                f"{cfg.gate} is eval-excluded — 恒禁用源不走接入关评估",
                 "评估禁用源不进 θ/消融/verdict(spec 2026-11-02 §3)",
-                args.json)
+                cfg.json)
         try:
             with _gate_env():
                 # review-loop r2 P1: preserve(--exclude=<name> / <name>.*)
@@ -1471,19 +1343,19 @@ def main(argv=None):
                 # 签名), gate 变成拿生产数据当候选全绿 —— fail-closed 先于
                 # 任何 rsync 拒跑; 未知源不走此口(维持 run_gate 既有出口)。
                 cand = next((s for s in registry.sources
-                             if s.name == args.gate), None)
+                             if s.name == cfg.gate), None)
                 if cand is not None:
                     fname = Path(getattr(cand, "_path", "")).name
-                    if fname != args.gate and not fname.startswith(
-                            f"{args.gate}."):
+                    if fname != cfg.gate and not fname.startswith(
+                            f"{cfg.gate}."):
                         _gate_cli_fail(
                             3, "gate_candidate_filename_uncovered",
-                            f"S7 fail-closed: gate 拒跑 —— 候选 {args.gate} "
+                            f"S7 fail-closed: gate 拒跑 —— 候选 {cfg.gate} "
                             f"raw 文件名 {fname!r} 不被 gate preserve 覆盖"
                             "(仅支持 filename==<name> 或 <name>.* house "
                             "style 源)",
                             "老命名源不支持镜像流, 人工接入裁决(扩展 "
-                            "preserve 语义属 scope 决策)", args.json)
+                            "preserve 语义属 scope 决策)", cfg.json)
                 try:
                     # 镜像参数从 env/常量读(见 gate_prod_host/gate_mirror_dir
                     # 出处注释; 不发明新配置面)。preserve=候选 → sync
@@ -1491,49 +1363,49 @@ def main(argv=None):
                     # 否则前置 sync 会删掉镜像内刚物化的候选)。
                     mirror = ensure_gate_mirror(gate_prod_host(),
                                                 gate_mirror_dir(),
-                                                preserve=args.gate)
+                                                preserve=cfg.gate)
                 except GateMirrorMisalignedError as e:
                     _gate_cli_fail(3, "gate_mirror_misaligned",
                                    f"S7 fail-closed: gate 拒跑 —— {e}",
                                    "重跑本命令重试 rsync, 或人工比对生产/镜像 .ptr",
-                                   args.json)
+                                   cfg.json)
                 except RuntimeError as e:
                     # rsync/ssh 失败族与 epoch 失配拆信封码(同名会误导排障;
                     # rc 同为 3, review-loop r1 P2)
                     _gate_cli_fail(3, "gate_mirror_sync_failed",
                                    f"S7 fail-closed: gate 拒跑 —— {e}",
                                    "检查 ssh/rsync 可达性后重跑本命令(网络/主机)",
-                                   args.json)
+                                   cfg.json)
                 # S7 测量对齐(终审 Issue-1): registry 数据目录漂移(未设
                 # IP_RADAR_DATA_DIR → 缺省读本地 dev backend/data)时 S7 对
                 # 测量真值零约束 → fail-closed 拒跑; candidate 自身豁免
                 # (check_measurement_alignment 口径, 其新 ptr 只在物化侧)。
                 m_align = check_measurement_alignment(
-                    registry_data_dir(), mirror["mirror_epochs"], args.gate)
+                    registry_data_dir(), mirror["mirror_epochs"], cfg.gate)
                 if not m_align["aligned"]:
                     _gate_cli_fail(3, "measurement_misaligned",
                                    f"S7 fail-closed: 测量数据目录与镜像 epoch "
                                    f"不对齐 —— {m_align['detail']}",
                                    f"设 IP_RADAR_DATA_DIR={gate_mirror_dir()} "
                                    "或先物化进镜像工作副本",
-                                   args.json)
-                res = run_gate(args.gate, registry, report_dir(),
-                               run_seed=args.run_seed,
-                               assets_dir=args.assets_dir)
+                                   cfg.json)
+                res = run_gate(cfg.gate, registry, report_dir(),
+                               run_seed=cfg.run_seed,
+                               assets_dir=cfg.assets_dir)
         except ValueError as e:
             _gate_cli_fail(1, "bad_request", str(e),
                            "gate 族命令须 IP_RADAR_EVAL_ENV=gate 或未设(S37); "
-                           "源名查 GET /api/sources", args.json)
-        if args.json:
+                           "源名查 GET /api/sources", cfg.json)
+        if cfg.json:
             print(json.dumps(res, ensure_ascii=False, indent=1, default=str))
         else:
             n_rev = len(res["triggers"]["mandatory_review"])
-            print(f"gate: {args.gate} "
+            print(f"gate: {cfg.gate} "
                   f"verdict={res['candidate_stratum']['verdict']['state']} "
                   f"(强制人裁旗标 {n_rev} 条, 详见报告)")
             print(f"  report: {res['report']['md']}")
         return
-    if args.canary:
+    if cfg.canary:
         # 季度 canary CLI(S10): run_canary → 报告;all_match=False →
         # rc=1(腐化告警须可见)但报告照写(run_canary 恒落盘, 证据不灭)。
         from .canary import run_canary
@@ -1543,8 +1415,8 @@ def main(argv=None):
         except ValueError as e:
             _gate_cli_fail(1, "bad_request", str(e),
                            "canary 须 IP_RADAR_EVAL_ENV=gate 或未设(S37)",
-                           args.json)
-        if args.json:
+                           cfg.json)
+        if cfg.json:
             print(json.dumps(res, ensure_ascii=False, indent=1))
         else:
             ok = sum(1 for c in res["cases"] if c["matched"])
@@ -1554,14 +1426,14 @@ def main(argv=None):
                 print(f"  {a}")
             print(f"  report: {res['report']['md']}")
         sys.exit(0 if res["all_match"] else 1)
-    if args.sentinel is not None:
+    if cfg.sentinel is not None:
         # 评估禁用源拒跑(先于探针):禁用态下哨兵 lookup 读不到本源证据,
         # 读数恒假阴性 —— 不出误导读数,直接拒。
-        if args.sentinel in excluded:
-            msg = (f"{args.sentinel} is eval-excluded — evaluation is "
+        if cfg.sentinel in excluded:
+            msg = (f"{cfg.sentinel} is eval-excluded — evaluation is "
                    f"permanently disabled for this source "
                    f"(spec 2026-11-02 §3)")
-            if args.json:
+            if cfg.json:
                 _json_error("eval_excluded_source", msg,
                             "评估禁用源不进评估面;查询面验证走 #273 验收脚本")
             print(f"拒绝: {msg}", file=sys.stderr)
@@ -1577,17 +1449,17 @@ def main(argv=None):
         from .keysets import _source_ips
         from .sentinel import coverage_check, sentinel_probe
         src = next((s for s in registry.sources
-                    if s.name == args.sentinel), None)
+                    if s.name == cfg.sentinel), None)
         if src is None:
-            if args.json:
+            if cfg.json:
                 _json_error("source_not_found",
-                            f"no source named {args.sentinel!r}",
+                            f"no source named {cfg.sentinel!r}",
                             "GET /api/sources 或查 backend/ipdb/_sources/ 确认源名")
-            p.error(f"no source named {args.sentinel!r}")
-        r = sentinel_probe(src, registry.lookup, seed=args.run_seed)
+            build_parser().error(f"no source named {cfg.sentinel!r}")
+        r = sentinel_probe(src, registry.lookup, seed=cfg.run_seed)
         cov = (coverage_check(src, _source_ips(src))
                if r["pass"] is None else None)
-        if args.json:
+        if cfg.json:
             out = dict(r)
             out["coverage_check"] = cov
             print(json.dumps(out, ensure_ascii=False, indent=1))
@@ -1608,11 +1480,11 @@ def main(argv=None):
                 print(f"  coverage_check(键集口径, 信息行不改 rc): "
                       f"covered={c} (n={cov['n']}, hits={cov['hits']})")
         sys.exit(0 if r["pass"] is not False else 1)
-    if args.all:
+    if cfg.all:
         # 源清单含禁用行(验收 §6-5;真注册表 sources 已剥离,禁用行从
         # 禁用面补;替身形状禁用源内联 .sources,faces 归一)
         _evaluable, _excluded_srcs = _eval_source_faces(registry)
-        if args.json:
+        if cfg.json:
             results = []
             for s in _evaluable:
                 try:
@@ -1633,24 +1505,24 @@ def main(argv=None):
         for s in _excluded_srcs:
             print(f"{s.name:<20} eval-excluded(评估面恒禁用)")
         return
-    if not args.source:
-        if args.json:
+    if not cfg.source:
+        if cfg.json:
             _json_error("bad_request", "source required (or pass --all / --rebuild)",
                         "用法:python -m ipdb._eval <source> [--all|--rebuild] --json")
-        p.error("source required (or pass --all / --rebuild)")
-    if args.json:
-        if next((s for s in registry.sources if s.name == args.source), None) is None:
-            _json_error("source_not_found", f"no source named {args.source!r}",
+        build_parser().error("source required (or pass --all / --rebuild)")
+    if cfg.json:
+        if next((s for s in registry.sources if s.name == cfg.source), None) is None:
+            _json_error("source_not_found", f"no source named {cfg.source!r}",
                         "GET /api/sources 或查 backend/ipdb/_sources/ 确认源名")
         try:
-            md, js, v = run_for_source(args.source, registry=registry)
+            md, js, v = run_for_source(cfg.source, registry=registry)
         except Exception as e:
             _json_error("internal", str(e), _JSON_HINT)
         # 复用 write_report 的 render_json 序列化(顶层已含 source/generated_at)
         print(json.dumps(json.loads(Path(js).read_text()), ensure_ascii=False))
         return
-    md, js, v = run_for_source(args.source, registry=registry)
-    print(f"{args.source}: {v.state}\n  report: {md}")
+    md, js, v = run_for_source(cfg.source, registry=registry)
+    print(f"{cfg.source}: {v.state}\n  report: {md}")
     _print_sampling_skip(js)                  # #747:有跳过才占一行
 
 
