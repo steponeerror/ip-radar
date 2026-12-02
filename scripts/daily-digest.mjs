@@ -900,6 +900,43 @@ function listRoundIds(dir, suffix) {
   }
 }
 
+// #752 ③ 修批评审建议6:月轮自 dispatch(#752)起在独立 worktree
+// .worktrees/monthly-eval 里跑,质量件(quality-report-*.json)落 worktree;
+// 主检出的 backend/data/eval/monthly 不再增长,只读它会 35 天后假红。
+// 候选序:worktree 在场优先,缺席退主检出(旧检出/未建 worktree 不假红)。
+export function qualityMonthlyDirs(root) {
+  return [
+    path.join(root, ".worktrees", "monthly-eval", "backend", "data", "eval", "monthly", "model"),
+    path.join(root, "backend", "data", "eval", "monthly", "model"),
+  ];
+}
+
+// 按候选序取第一个可读目录里的最新 quality-report-*.json mtime(#550 节拍
+// 锚)。ENOENT 退下一个候选;最后一个也缺 = 「从没跑过」(never,合法);
+// 其余读错(权限等)= 读不到(quality_unreadable,#550 评审建议改6:
+// 无证据≠清白)。
+export function readQualityFace(root, dirs = qualityMonthlyDirs(root)) {
+  let quality_mtime_ms = null;
+  let quality_unreadable = false;
+  for (let i = 0; i < dirs.length; i++) {
+    try {
+      const qnames = fs.readdirSync(dirs[i])
+        .filter((n) => /^quality-report-\d{8}-\d{6}\.(json|md)$/.test(n));
+      for (const n of qnames) {
+        const t = fs.statSync(path.join(dirs[i], n)).mtimeMs;
+        if (t > (quality_mtime_ms ?? 0)) quality_mtime_ms = t;
+      }
+      break; // 第一个可读的候选定锚,不再往下混读(宁少算,勿多算)
+    } catch (err) {
+      if (err?.code !== "ENOENT") {
+        quality_unreadable = true;
+        break;
+      }
+    }
+  }
+  return { quality_mtime_ms, quality_unreadable };
+}
+
 function readLocalFace(root, nowMs) {
   const cst = { utcOffsetMin: CST_OFFSET_MIN };
   const evolveState = readJsonSafe(path.join(root, "dev/evolution/state.json"));
@@ -948,23 +985,10 @@ function readLocalFace(root, nowMs) {
   );
   // #550 节拍:质量契约上次运行 = 最新 quality-report-*.json 的 mtime(--quality-contract
   // 落 backend/data/eval/monthly/model/,contract.py run_contract)。目录读不了与
-  // 「没文件」分开显形(读不到≠从没跑过,无证据≠清白)。
-  const qualityDir = path.join(root, "backend", "data", "eval", "monthly", "model");
-  let quality_mtime_ms = null;
-  let quality_unreadable = false;
-  try {
-    const qnames = fs.readdirSync(qualityDir)
-      .filter((n) => /^quality-report-\d{8}-\d{6}\.(json|md)$/.test(n));
-    for (const n of qnames) {
-      const t = fs.statSync(path.join(qualityDir, n)).mtimeMs;
-      if (t > (quality_mtime_ms ?? 0)) quality_mtime_ms = t;
-    }
-  } catch (err) {
-    // 目录不存在(新检出/还没跑过)=「从没跑过」(ENOENT 归 never,#550 评审
-    // 建议改6:让「从没跑过」语义覆盖新检出;其余读错(权限等)才归「读不到」
-    // —— 无证据≠清白)
-    if (err?.code !== "ENOENT") quality_unreadable = true;
-  }
+  // 「没文件」分开显形(读不到≠从没跑过,无证据≠清白)。候选目录序见
+  // qualityMonthlyDirs(#752 ③修批评审建议6:月轮改走独立 worktree 后
+  // 质量件落 worktree,主检出台本变陈旧——否则 35 天后假红)。
+  const { quality_mtime_ms, quality_unreadable } = readQualityFace(root);
   return { evolve, add_rounds, overdue_add_rounds,
            quality_mtime_ms, quality_unreadable };
 }

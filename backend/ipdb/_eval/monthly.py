@@ -466,15 +466,26 @@ def render_same_start_section(res: dict | None) -> list[str]:
         return [header, "",
                 "- 同起点审计 N/A(无 same-start-audit 工件;月轮 "
                 "same-start-audit 腿未跑或未产出——附录不虚构)"]
-    return [header, "",
+    lines = [header, "",
             f"- 同起点审计:{res.get('same_start_groups_total', 0)} 对碰撞 / "
             f"跳过 {res.get('skipped', 0)} 源"
             f"(审 {res.get('audited', 0)} 源 / immune {res.get('immune', 0)} / "
             f"errored {res.get('errored', 0)};同起点组是常态 #575 步 2,"
-            "是否处置人裁终局;碰撞票走 #479 needs-triage 通道,去重同题)",
-            # 陈旧工件可见性(#350 评审建议 3 同律):读者要能看见本节读
-            # 的是哪个件;腿崩了上轮件仍在,红态外显靠腿级状态行/AGG_RC。
-            f"- 读数源 {Path(res.get('artifact', '')).name if res.get('artifact') else '本件'}"]
+            "是否处置人裁终局;碰撞票走 #479 needs-triage 通道,去重同题)"]
+    # 跳过源名单(修批评审必改12):名单此前只在工件 sources[] 与腿日志,
+    # 月报读者看不出「跳过了哪些源」;≤10 个逐个点名,更多时指路工件
+    # (名单过长把月报节撑爆,证据面在 sources[],不丢)。
+    skipped_names = [str(s.get("name", "?")) for s in res.get("sources", [])
+                     if s.get("status") in ("no_raw", "oversize")]
+    if skipped_names:
+        shown = ("、".join(skipped_names) if len(skipped_names) <= 10
+                 else f"{len(skipped_names)} 源(名单见工件 sources[])")
+        lines.append(f"- 跳过源名单: {shown}")
+    # 陈旧工件可见性(#350 评审建议 3 同律):读者要能看见本节读
+    # 的是哪个件;腿崩了上轮件仍在,红态外显靠腿级状态行/AGG_RC。
+    lines.append(
+        f"- 读数源 {Path(res.get('artifact', '')).name if res.get('artifact') else '本件'}")
+    return lines
 
 
 def northstar_record(readout: dict, anchor_hist: list[dict],

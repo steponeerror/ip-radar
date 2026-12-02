@@ -8,7 +8,9 @@
 #   (独立备份动作);心跳件 backend/data/eval/mirror-sync-heartbeat 与
 #   ~/.ipradar-server-bundle/bundle-heartbeat。
 # PATH:脚本直调 python3(mirror-sync 单源入口)与 ssh/apprise,须命中带
-#   后端依赖的解释器(同 ipradar-monthly-eval 的 systemd PATH 判例)。
+#   后端依赖的解释器(修批评审必改5:改 <python-bin> 占位符,同
+#   ipradar-monthly-eval.service 判例;原硬编码 miniforge3 无 ipdb,
+#   原样装机每周一 ImportError)。装机人现场改:填 backend/.venv/bin。
 # Lark 失败告警:OnFailure= 打 ipradar-lark-alert@.service 模板;通道 env
 #   IP_RADAR_ALERT_URLS 与 daily-digest 同一配置——装机人把
 #   ipradar-digest.service 里同名 Environment 值抄进
@@ -22,7 +24,9 @@ OnFailure=ipradar-lark-alert@%n.service
 [Service]
 Type=oneshot
 EnvironmentFile=-%h/.config/ipradar/alert.env
-Environment="PATH=/home/huxiao/miniforge3/bin:/home/huxiao/.local/bin:/usr/local/bin:/usr/bin:/bin"
+# 现场改:<python-bin> = 带后端依赖的解释器目录(如 backend/.venv/bin;
+# 同 ipradar-monthly-eval.service 律,装机清单见 docs/agents/working-rules.md)
+Environment="PATH=<python-bin>:/home/huxiao/.local/bin:/usr/local/bin:/usr/bin:/bin"
 WorkingDirectory=/home/huxiao/dev/pi-ip-lookup-tool
 ExecStart=/usr/bin/bash scripts/mirror_sync.sh
 Nice=10

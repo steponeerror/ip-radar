@@ -355,6 +355,8 @@ def _run_monthly(repo: Path, stubs: Path, tmp_path: Path, *args: str,
                  quality_contract_failures: str = "0",
                  rsync_pull_mode: str = "0",
                  honyport_probe_mode: str = "1",
+                 dispatch: bool = False,
+                 timeout_s: int = 120,
                  ) -> tuple[int, str]:
     env = dict(os.environ)
     env["PATH"] = f"{stubs}:{env['PATH']}"
@@ -404,8 +406,13 @@ def _run_monthly(repo: Path, stubs: Path, tmp_path: Path, *args: str,
     if scan_equiv_single_every:  # #500 评审返工 7:覆盖抽样密度(校验在脚本侧)
         env["IP_RADAR_SCAN_EQUIV_SINGLE_EVERY"] = scan_equiv_single_every
     env["TMPDIR"] = str(tmp_path)   # #500:样本体落测试临时目录,断言「比完即删」不碰真 /tmp
-    r = subprocess.run(["bash", "scripts/monthly_eval.sh", "stub-host", *args],
-                       cwd=repo, env=env, capture_output=True, text=True, timeout=120)
+    # 修批评审必改1:dispatch 壳端到端(真 git fetch + worktree add 路径,
+    # 断言 exec 后仓根落在 worktree);其余桩/环境与直跑 monthly_eval.sh
+    # 全同(同一套腿桩,绿灯同判)。
+    cmd = (["bash", "scripts/monthly_eval_dispatch.sh", "stub-host", *args]
+           if dispatch else ["bash", "scripts/monthly_eval.sh", "stub-host", *args])
+    r = subprocess.run(cmd, cwd=repo, env=env, capture_output=True, text=True,
+                       timeout=timeout_s)
     return r.returncode, r.stdout + r.stderr
 
 
@@ -1276,6 +1283,60 @@ def test_mirror_sync_standalone_dry_run_touches_nothing(tmp_path):
         "dry-run 不落心跳件"
     handoff = (tmp_path / "mirror-sync.log").read_text(encoding="utf-8")
     assert "--dry-run" in handoff, "DRY_FLAG 必须透传给 sync_face(漏透传=干跑变真跑)"
+
+
+def test_dispatch_runs_monthly_eval_inside_worktree(tmp_path):
+    """修批评审必改1(P0-1):dispatch exec 前必须 cd 进 worktree——
+    monthly_eval.sh 的 REPO=$(git rev-parse --show-toplevel) 按当前目录找
+    仓根,不 cd 的话月轮全在主检出跑(worktree 白建,「工作区脏挡掉月轮」
+    原样重演)。端到端:真 git 临时仓 + 本地 origin 远端,dispatch 走真
+    fetch/worktree add 路径,断言 exec 后 rev-parse --show-toplevel 落在
+    WT、报告/工件落 WT、主检出零工件。变异面:删 dispatch 的 cd "$WT"
+    本用例红(REPO 落主检出)。"""
+    repo = _make_repo(tmp_path)
+    stubs = _make_stubs(tmp_path)
+    # dispatch 壳本件也进临时仓(_make_repo 只拷 monthly_eval/mirror_sync/
+    # pull_server_bundle 三件;git add -A 在下面补丁提交里一并纳入)。
+    (repo / "scripts" / "monthly_eval_dispatch.sh").write_text(
+        (REPO / "scripts" / "monthly_eval_dispatch.sh").read_text(encoding="utf-8"),
+        encoding="utf-8")
+    # backend/ 目录在临时仓提交里存在(真 checkout 的 worktree 才有
+    # backend/ 供 run_step cd;空目录不入 git,补一个种子文件再对齐远端)。
+    (repo / "backend" / "keep.txt").write_text("x", encoding="utf-8")
+    subprocess.run(["git", "add", "-A"], cwd=repo, check=True)
+    subprocess.run(["git", "commit", "-qm", "backend dir seed"], cwd=repo, check=True)
+    # 本地 origin:clone 临时仓为远端,dispatch 的 git fetch origin master
+    # 走真 git(零网络;worktree add --detach origin/master 同走真路径)。
+    origin = tmp_path / "origin-clone"
+    subprocess.run(["git", "clone", "-q", str(repo), str(origin)], check=True)
+    subprocess.run(["git", "remote", "add", "origin", str(origin)], cwd=repo, check=True)
+    subprocess.run(["git", "fetch", "-q", "origin"], cwd=repo, check=True)
+    wt = repo / ".worktrees" / "monthly-eval"
+    rc, out = _run_monthly(repo, stubs, tmp_path, dispatch=True, timeout_s=300)
+    assert rc == 0, out
+    # 核心断言:exec 后 monthly_eval.sh 看到的仓根 = worktree(不在主检出)
+    assert f"repo:   {wt}" in out, out
+    assert list(wt.glob("backend/data/eval/monthly/monthly-*.md")), \
+        "月报必须落 worktree 报告树"
+    assert not (repo / "backend" / "data" / "eval" / "monthly").exists(), \
+        "主检出不得出工件(worktree 白建 = 必改1 修前的形态)"
+    # worktree 里的 HEAD == origin/master 守卫照过(fetch 后同 sha)
+    assert "拒绝" not in out, out
+
+
+# ── #752 C:pull_server_bundle.sh 脚本面钉(实路径零覆盖,文本钉兜底)──
+
+def test_bundle_umask_pinned_in_script():
+    """修批评审建议7:密钥落盘权限窗口收口——umask 077 必须在 set -euo
+    pipefail 之后、任何 mkdir/rsync 之前(建件当下即 700/600,不等尾部
+    chmod 兜底)。文本钉:实路径(真 ssh/rsync)零测试覆盖,删 umask 行
+    本用例红(变异③)。"""
+    text = (REPO / "scripts" / "pull_server_bundle.sh").read_text(encoding="utf-8")
+    assert "umask 077" in text, "pull_server_bundle.sh 丢了 umask 077(权限窗口收口)"
+    assert text.index("set -euo pipefail") < text.index("umask 077"), \
+        "umask 077 必须在 set -euo pipefail 之后"
+    assert text.index("umask 077") < text.index('mkdir -p "$BUNDLE'), \
+        "umask 077 必须在首个 mkdir(建束目录)之前"
 
 
 # ── #755:同起点审计腿(非 LEG_ORDER 旗标腿,接线同 scan-equiv + 入族)──

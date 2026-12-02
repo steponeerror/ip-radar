@@ -31,8 +31,16 @@ echo "tree:  $WT"
 git -C "$MAIN" fetch origin master
 
 registered() {  # registered <wt路径> — 是否登记在案的 worktree
-  git -C "$MAIN" worktree list --porcelain \
-    | grep -q "^worktree $(realpath -m "$1")\$"
+  # 评审记一笔(修批落地):原 `--porcelain | grep -q` 在 pipefail 下列表很大
+  # 时理论上 SIGPIPE rc=141 → 误报「不是登记的 worktree」。改为先整读进
+  # 变量再逐行精确比对(锚形 ^worktree <path>$ 语义保持,不吃 SIGPIPE)。
+  local list want line
+  list=$(git -C "$MAIN" worktree list --porcelain)
+  want="worktree $(realpath -m "$1")"
+  while IFS= read -r line; do
+    [ "$line" = "$want" ] && return 0
+  done <<< "$list"
+  return 1
 }
 
 if [ -d "$WT" ] && registered "$WT"; then
@@ -53,4 +61,11 @@ else
   fi
 fi
 
+# 评审 P0-1(修批必改 1):exec 前必须切进 worktree——monthly_eval.sh 的
+# REPO=$(git rev-parse --show-toplevel) 按当前目录找仓根,不 cd 的话月轮
+# 全在主检出跑(worktree 白建,「工作区脏挡掉月轮」原样重演;服务单元的
+# WorkingDirectory 也是主检出)。cd 后 REPO=worktree,守卫与报告全落
+# worktree;MAIN_ROOT(git-common-dir 上溯)仍是主检出,55GB 镜像不复制
+# 的设计照旧成立。级联测试钉:dispatch 后 rev-parse --show-toplevel == WT。
+cd "$WT"
 exec bash "$WT/scripts/monthly_eval.sh" "$@"

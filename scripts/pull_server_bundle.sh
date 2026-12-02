@@ -15,6 +15,8 @@
 # 用法: scripts/pull_server_bundle.sh [--host H] [--dry-run]
 # 自验: bash -n scripts/pull_server_bundle.sh
 set -euo pipefail
+umask 077   # 修批评审建议7:密钥落盘权限窗口收口——mkdir/rsync 建出的件
+            # 当下就是 700/600,不等尾部 chmod(那个是兜底不信任远端位)
 
 usage() {
   echo "用法: scripts/pull_server_bundle.sh [--host H] [--dry-run]"
@@ -35,8 +37,8 @@ done
 echo "host:   $HOST"
 echo "bundle: $BUNDLE"
 
-# 密钥三件套(逐文件:rsync -R 保相对路径;缺文件 = 探测缺席记录,不让
-# rsync 的 rc 噪音遮住「哪一件缺」)。
+# 密钥三件套(逐文件 ssh test -e 探测 + rsync -az 拉到 secrets/ 平铺
+# basename;缺文件 = 探测缺席记录,不让 rsync 的 rc 噪音遮住「哪一件缺」。)
 SECRETS=(
   "/opt/ip-lookup-tool/.env.local"
   "/opt/ip-lookup-tool/docker-compose.override.yml"
@@ -63,7 +65,7 @@ for f in "${SECRETS[@]}"; do
   probe_rc=0
   ssh "$HOST" test -e "$f" 2>/dev/null || probe_rc=$?
   if [ "$probe_rc" = 255 ]; then
-    echo "拒绝: 密钥面探测 ssh 失败(rc=255, 连接/认证): $f" >&2
+    echo "跳过: 密钥面探测 ssh 失败(rc=255, 连接/认证): $f(记红 RC_SECRETS,其余面照跑;评审记一笔:原「拒绝」措辞偏重——实际 continue 跑其他面)" >&2
     RC_SECRETS=1
     continue
   fi
@@ -79,7 +81,11 @@ done
   RC_SECRETS=1
 }
 
-rsync -az "$HOST:/opt/honyport/data/" "$BUNDLE/honyport-data/" || RC_HP=$?
+# 蜜罐面 rc 容忍与 CLI 入口同律(#489 判例):写事件时文件轮转出 rsync
+# rc 24 = 源侧文件消失,合法态不假红(修批评审建议8);其余 rc 记红。
+rsync -az "$HOST:/opt/honyport/data/" "$BUNDLE/honyport-data/" || {
+  rc=$?; [ "$rc" = 24 ] || RC_HP=$rc
+}
 rsync -az "$HOST:/opt/ip-truth-capture/snapshots/" "$BUNDLE/truth-snapshots/" \
   || RC_TRUTH=$?
 

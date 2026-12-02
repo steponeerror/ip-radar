@@ -4,6 +4,9 @@
 // 只测纯函数:ssh/文件 IO 面由装机冒烟(票面「手动触发一次真收 lark」)覆盖。
 import test from "node:test";
 import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import {
   roundIdMs,
   inWindow,
@@ -29,6 +32,8 @@ import {
   discoverConversionLine,
   discoverCandidatesLines,
   parseSshSections,
+  qualityMonthlyDirs,
+  readQualityFace,
 } from "./daily-digest.mjs";
 
 // —— 轮 id 钟面与 24h 窗 ——
@@ -884,4 +889,49 @@ test("pushLark:argv 形状=--body 直传且不含 --body-file;env 缺省=skip �
   } finally {
     delete process.env.IP_RADAR_ALERT_URLS;
   }
+});
+
+// —— #752 ③ 修批评审建议6:月轮质量件目录 worktree 优先 ——
+// 月轮自 dispatch(#752 ③)起在 .worktrees/monthly-eval 独立 worktree 跑,
+// 质量件(quality-report-*.json)落 worktree;只读主检出会拿不再增长的
+// 旧台本,35 天后「质量契约上次运行」假红。候选序:worktree 在场优先,
+// 缺席退主检出(未建 worktree 的旧环境不假红)。
+
+test("readQualityFace:worktree 在场优先读 worktree,主检出不混读(#752 ③修批建议6)", () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "digest-quality-"));
+  try {
+    const wtModel = path.join(root, ".worktrees/monthly-eval/backend/data/eval/monthly/model");
+    const mainModel = path.join(root, "backend/data/eval/monthly/model");
+    // 两处都有:只取 worktree(第一可读候选定锚;主检出旧台本不混读,
+    // 宁少算勿多算——mtime 取新会掩盖 worktree 断更)
+    mkdirSync(wtModel, { recursive: true });
+    mkdirSync(mainModel, { recursive: true });
+    writeFileSync(path.join(wtModel, "quality-report-20261201-120000.json"), "{}");
+    writeFileSync(path.join(mainModel, "quality-report-20261101-120000.json"), "{}");
+    const face = readQualityFace(root);
+    assert.equal(face.quality_unreadable, false);
+    const wtOnly = readQualityFace(root, [wtModel]);
+    assert.ok(wtOnly.quality_mtime_ms > 0);
+    assert.equal(face.quality_mtime_ms, wtOnly.quality_mtime_ms,
+      "两处都在时读数必须等于 worktree 那份(不得混入主检出)");
+    // worktree 缺席退主检出
+    rmSync(path.join(root, ".worktrees"), { recursive: true, force: true });
+    const fallback = readQualityFace(root);
+    assert.ok(fallback.quality_mtime_ms > 0, "worktree 缺席退主检出");
+    assert.equal(fallback.quality_unreadable, false);
+    // 两处都缺 = 从没跑过(never),不是读不到(无证据≠清白,#550 律)
+    rmSync(path.join(root, "backend"), { recursive: true, force: true });
+    const never = readQualityFace(root);
+    assert.equal(never.quality_mtime_ms, null);
+    assert.equal(never.quality_unreadable, false);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("qualityMonthlyDirs:候选序 = worktree 先、主检出后(#752 ③修批建议6)", () => {
+  const dirs = qualityMonthlyDirs("/repo");
+  assert.equal(dirs.length, 2);
+  assert.match(dirs[0], /\.worktrees[/\\]monthly-eval[/\\]backend[/\\]data[/\\]eval[/\\]monthly[/\\]model$/);
+  assert.match(dirs[1], /backend[/\\]data[/\\]eval[/\\]monthly[/\\]model$/);
 });

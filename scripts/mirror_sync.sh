@@ -13,8 +13,8 @@
 #
 # 本脚本不吃 clean 守卫(独立备份动作,与评估读数解耦,#752 ①);
 # monthly_eval.sh 委托本脚本跑三面(带 --no-bundle,月轮不拉服务器束)。
-# 缺省(无 --face... 本版只有全三面模式)末尾顺序调用 pull_server_bundle.sh
-# (密钥/蜜罐/真值落开发机,#752 C;--no-bundle 跳过)。
+# 末尾顺序调用 pull_server_bundle.sh(密钥/蜜罐/真值落开发机,#752 C;
+# --no-bundle 跳过)。
 #
 # 用法: scripts/mirror_sync.sh [--host H] [--target DIR] [--dry-run] [--no-bundle]
 #   --host      生产机(缺省 root@203.88.116.84,gate_mirror.PROD_HOST_DEFAULT 同值)
