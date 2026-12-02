@@ -47,6 +47,7 @@ FROZEN = {
     ("GET", "/api/eval/model"): "admin",
     ("GET", "/api/eval/{source}"): "admin",
     ("POST", "/api/eval/{source}/run"): "admin",
+    ("POST", "/api/eval/jobs/{job_id}/cancel"): "admin",  # 票 #778:eval job 取消
     ("POST", "/api/update-db"): "admin",
     ("POST", "/api/update-db/cancel"): "admin",
     ("POST", "/api/update-db/pause"): "admin",
@@ -160,6 +161,7 @@ _ADMIN_PROBES = [
     ("PATCH", "/api/sources/x", {"enabled": False}),
     ("POST", "/api/sources/x/update", None),
     ("POST", "/api/eval/x/run", None),
+    ("POST", "/api/eval/jobs/x/cancel", None),  # 票 #778:eval job 取消
     ("GET", "/api/eval", None),
     ("GET", "/api/eval/model", None),
     ("GET", "/api/eval/{source}", None),
