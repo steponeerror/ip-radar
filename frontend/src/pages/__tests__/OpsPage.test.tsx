@@ -11,8 +11,6 @@ import {
   getOpsAgentConfig, putOpsAgentConfig, clearOpsApiKey, listOpsPackages,
   getOpsItems, decideOpsItem,
 } from "../../api";
-import en from "../../i18n/locales/en.json";
-import zhCN from "../../i18n/locales/zh-CN.json";
 
 // P4 admin 第四 tab「运营」(票 #136):渲染面 + 轮次触发 + 历史/规则只读 +
 // 导出 + 错误信封可读呈现(不裸抛 code)。审阅面四键交互见
@@ -614,11 +612,19 @@ describe("OpsPage — round trigger panel", () => {
   });
 });
 
-// ── 票 #140 立:agent 配置子区;票 #143 多供应商形状(双下拉 + 逐家 key)──
-// 目录由后端 GET catalog 驱动(单一真相源:node 子调用 dump,失败兜底闭集,
-// catalog_source 显式不伪装);qualified "provider/model" 现值驱动选中;key
-// write-only 不回显,状态只显 configured+tail4;保存后下一轮即生效(后端每次
-// spawn 现读)。票 #142 起该面驻「设置」子 tab。
+// ── 票 #767:设置页重做(可搜 combobox + 密钥跟供应商走;取代 #143/#150/#742
+// 旧面)。目录由后端 GET catalog 驱动(单一真相源:node 子调用 dump,失败
+// 兜底闭集,catalog_source 显式不伪装);qualified "provider/model" 现值驱动
+// 选中;key write-only 不回显,状态只显 configured+tail4;保存后下一轮即生效
+// (后端每次 spawn 现读)。设计稿 docs/reports/2026-12-02-settings-ux/design.md
+// §1/§8.1:四个可搜下拉(shadcn base-nova combobox,Base UI 内建过滤/键盘)+
+// 每供应商密钥格(放第一个用到该供应商的轮块下,两轮同一家只一格,§9 分叉 J
+// 裁)+ 工具密钥行(jina);「全部厂商网格 + 搜索框 + API 密钥节头」删。
+// jsdom 弹层注记(设计稿 §11.5 实测落点):Base UI Positioner/Portal 在 jsdom
+// 能渲染,但 click/pointerDown 不触发开弹(aria-expanded 恒 false,实测),
+// keyDown ArrowDown 可开——开弹统一走 openCombobox 助手;输入过滤/点选/
+// 空态在 jsdom 全部真实走到(非打桩)。弹层开着时点弹层外的钮会被 Base UI
+// 的 aria-hidden 外层面吞掉(实测),凡点「保存全部」前先以选中选项收起弹层。
 const CFG_MOCK = {
   model_health: "zai-coding-cn/glm-5.3-flash",
   model_discover: "zai-coding-cn/glm-5.3",
@@ -640,73 +646,113 @@ const CFG_MOCK = {
   catalog_source: "dynamic" as const,
 };
 
-describe("OpsPage — agent config section (票 #143,「设置」子 tab)", () => {
+// 开弹助手:Base UI 的 open 交互在 jsdom 只响应 keyDown ArrowDown(见上方注记);
+// await 确认选项经 Portal 挂载后再继续。
+async function openCombobox(input: HTMLElement) {
+  fireEvent.keyDown(input, { key: "ArrowDown" });
+  await screen.findAllByRole("option");
+}
+
+// 字段容器助手(G-08 基线断言用):标签 span + 控件同入一个 flex-col 容器
+const fieldOf = (el: HTMLElement) => el.closest("div.flex.flex-col.gap-1") as HTMLElement;
+
+describe("OpsPage — 设置页 combobox + 密钥跟供应商走(票 #767)", () => {
   beforeEach(() => {
     vi.mocked(getOpsAgentConfig).mockResolvedValue(CFG_MOCK);
   });
 
-  it("renders dual dropdowns driven by the backend catalog + configured key status", async () => {
+  it("S1:四个可搜下拉在场,aria-label = 四个词条;值 = 现值拆 provider/model", async () => {
     renderOps();
     goSubTab("Settings");
     const healthProvider = await screen.findByRole("combobox", { name: /health-round provider/i });
-    const health = screen.getByRole("combobox", { name: /health-round model/i });
-    const discover = screen.getByRole("combobox", { name: /discover-round model/i });
-    // provider 下拉两家齐(qualified 现值驱动选中)
-    expect([...healthProvider.querySelectorAll("option")].map((o) => o.value))
-      .toEqual(["zai-coding-cn", "fake-prov"]);
-    expect((healthProvider as HTMLSelectElement).value).toBe("zai-coding-cn");
-    // model 下拉 = 现选中 provider 的目录(id 单拼写)
-    expect([...health.querySelectorAll("option")].map((o) => o.value))
-      .toEqual(["glm-4.6v", "glm-5.3", "glm-5.3-flash", "glm-5.3-highspeed", "glm-5.3-flashx"]);
-    expect((health as HTMLSelectElement).value).toBe("glm-5.3-flash");
-    expect((discover as HTMLSelectElement).value).toBe("glm-5.3");
+    const healthModel = screen.getByRole("combobox", { name: /health-round model/i });
+    const discoverProvider = screen.getByRole("combobox", { name: /discover-round provider/i });
+    const discoverModel = screen.getByRole("combobox", { name: /discover-round model/i });
+    expect((healthProvider as HTMLInputElement).value).toBe("zai-coding-cn");
+    expect((healthModel as HTMLInputElement).value).toBe("glm-5.3-flash");
+    expect((discoverProvider as HTMLInputElement).value).toBe("zai-coding-cn");
+    expect((discoverModel as HTMLInputElement).value).toBe("glm-5.3");
+    // 已配置密钥只显尾 4(S8 在场半边)
     expect(screen.getByText(/Configured \(•••• 9988\)/)).toBeTruthy();
   });
 
-  it("switching provider cascades the model list and saves a qualified value", async () => {
+  it("S2:供应商下拉选项 = 目录键;缺 key 家带「needs key first」标注(零硬闸,ADR 0005 裁③)", async () => {
+    renderOps();
+    goSubTab("Settings");
+    await openCombobox(await screen.findByRole("combobox", { name: /health-round provider/i }));
+    const opts = await screen.findAllByRole("option");
+    expect(opts.map((o) => o.textContent)).toEqual([
+      "zai-coding-cn",
+      "fake-prov (needs key first)",
+    ]);
+  });
+
+  it("S3:切供应商级联模型落该家首项;保存 PUT 发 qualified 值(跨家同名按 provider 作用域)", async () => {
     vi.mocked(putOpsAgentConfig).mockResolvedValue(CFG_MOCK);
     renderOps();
     goSubTab("Settings");
-    fireEvent.change(await screen.findByRole("combobox", { name: /health-round provider/i }), {
-      target: { value: "fake-prov" },
-    });
-    const health = screen.getByRole("combobox", { name: /health-round model/i });
-    expect([...health.querySelectorAll("option")].map((o) => o.value))
-      .toEqual(["fake-7b", "glm-5.3"]); // 跨家同名模型按 provider 作用域
-    expect((health as HTMLSelectElement).value).toBe("fake-7b"); // 级联落首家
+    const provider = await screen.findByRole("combobox", { name: /health-round provider/i });
+    await openCombobox(provider);
+    fireEvent.click(screen.getByRole("option", { name: /^fake-prov/ }));
+    const model = screen.getByRole("combobox", { name: /health-round model/i });
+    expect((model as HTMLInputElement).value).toBe("fake-7b"); // 级联落首家
+    await openCombobox(model);
+    expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["fake-7b", "glm-5.3"]);
+    fireEvent.click(screen.getByRole("option", { name: "glm-5.3" })); // 点选即收起弹层
     fireEvent.click(screen.getByRole("button", { name: "Save all" }));
     await waitFor(() => expect(vi.mocked(putOpsAgentConfig)).toHaveBeenCalledWith({
-      model_health: "fake-prov/fake-7b",
+      model_health: "fake-prov/glm-5.3",
       model_discover: "zai-coding-cn/glm-5.3",
     }));
   });
 
-  it("providers without a key are marked in the dropdown (零硬闸:只标注不阻断)", async () => {
+  it("S4:现值不在目录 → 补项「(current, not in catalog)」在、可选中、可保存", async () => {
+    vi.mocked(getOpsAgentConfig).mockResolvedValue({
+      ...CFG_MOCK,
+      model_health: "legacy-llc/old-model",
+      catalog: { "zai-coding-cn": CFG_MOCK.catalog["zai-coding-cn"] },
+    });
     renderOps();
     goSubTab("Settings");
     const provider = await screen.findByRole("combobox", { name: /health-round provider/i });
-    const fakeOpt = [...provider.querySelectorAll("option")].find((o) => o.value === "fake-prov");
-    expect(fakeOpt?.textContent).toMatch(/needs key first/i);
-    const zaiOpt = [...provider.querySelectorAll("option")].find((o) => o.value === "zai-coding-cn");
-    expect(zaiOpt?.textContent).not.toMatch(/needs key first/i);
-    // #742 key 格子:全部厂商默认在场(不只已配置);未配置家显「No key configured」
-    expect(screen.getByLabelText("fake-prov")).toBeTruthy();
-    expect(screen.getByText(/No key configured/i)).toBeTruthy();
+    // combobox 输入框回显 = 选项文字(装饰后),含现值 id
+    expect((provider as HTMLInputElement).value).toMatch(/legacy-llc/);
+    await openCombobox(provider);
+    const opts = screen.getAllByRole("option");
+    expect(opts[0].textContent).toContain("legacy-llc");
+    expect(opts[0].textContent).toMatch(/current, not in catalog/);
+    fireEvent.click(opts[0]); // 可选中
+    fireEvent.click(screen.getByRole("button", { name: "Save all" }));
+    await waitFor(() => expect(vi.mocked(putOpsAgentConfig)).toHaveBeenCalledWith({
+      model_health: "legacy-llc/old-model", // 补项可保存(级联无目录回落现值模型)
+      model_discover: "zai-coding-cn/glm-5.3",
+    }));
   });
 
-  it("cost hint shows for models with cost data and hides when null (目录可得才显)", async () => {
+  it("S5:过滤 = 大小写不敏感子串,只剩匹配项;无匹配显「No matches」空态(G-06)", async () => {
     renderOps();
     goSubTab("Settings");
-    const health = await screen.findByRole("combobox", { name: /health-round model/i });
-    const healthWrap = health.closest("label") as HTMLElement;
-    expect(within(healthWrap).queryByText(/Reference cost/i)).toBeNull(); // glm-5.3-flash cost=null
-    fireEvent.change(health, { target: { value: "glm-5.3" } });
-    const hint = within(healthWrap).getByText(/Reference cost/i);
-    expect(hint.textContent).toMatch(/1\.4/);
-    expect(hint.textContent).toMatch(/4\.4/);
+    const model = await screen.findByRole("combobox", { name: /health-round model/i });
+    await openCombobox(model);
+    expect(screen.getAllByRole("option")).toHaveLength(5);
+    fireEvent.change(model, { target: { value: "Flash" } });
+    expect((await screen.findAllByRole("option")).map((o) => o.textContent))
+      .toEqual(["glm-5.3-flash", "glm-5.3-flashx"]);
+    fireEvent.change(model, { target: { value: "zzz" } });
+    await waitFor(() => expect(screen.queryAllByRole("option")).toHaveLength(0));
+    expect(screen.getByText("No matches")).toBeTruthy();
   });
 
-  it("per-provider key inputs send api_keys, write-only cleared after save", async () => {
+  it("S6:两轮同一供应商 → 密钥格只出一格(健康块),另一块显归属指引(§9 分叉 J 裁)", async () => {
+    vi.mocked(getOpsAgentConfig).mockResolvedValue({ ...CFG_MOCK, api_keys: {} });
+    renderOps();
+    goSubTab("Settings");
+    expect(await screen.findByLabelText("zai-coding-cn")).toBeTruthy();
+    expect(screen.getAllByLabelText("zai-coding-cn")).toHaveLength(1); // 两轮同一家只一格
+    expect(screen.getByText(/entered in the Health round block/)).toBeTruthy(); // 发现块一行指引
+  });
+
+  it("S7:未配置格 placeholder「Enter the API key …」;填后保存 → api_keys[pid];成功后框收起(草稿清空)", async () => {
     vi.mocked(putOpsAgentConfig).mockResolvedValue({
       ...CFG_MOCK,
       api_keys: {
@@ -716,26 +762,179 @@ describe("OpsPage — agent config section (票 #143,「设置」子 tab)", () =
     });
     renderOps();
     goSubTab("Settings");
-    // #742:全部厂商默认在场,搜索步骤不再需要;未配置家可直填
-    fireEvent.change(await screen.findByLabelText("fake-prov"), { target: { value: "sk-ant-4321" } });
+    // fake-prov 不在任一轮:先切健康轮供应商到 fake-prov(密钥格跟供应商走)
+    const provider = await screen.findByRole("combobox", { name: /health-round provider/i });
+    await openCombobox(provider);
+    fireEvent.click(screen.getByRole("option", { name: /^fake-prov/ }));
+    const key = await screen.findByPlaceholderText("Enter the API key for fake-prov");
+    fireEvent.change(key, { target: { value: "sk-ant-4321" } });
     fireEvent.click(screen.getByRole("button", { name: "Save all" }));
     await waitFor(() => expect(vi.mocked(putOpsAgentConfig)).toHaveBeenCalledWith({
-      model_health: "zai-coding-cn/glm-5.3-flash",
+      model_health: "fake-prov/fake-7b",
       model_discover: "zai-coding-cn/glm-5.3",
       api_keys: { "fake-prov": "sk-ant-4321" },
     }));
     expect(await screen.findByText(/Saved — the next round picks it up/i)).toBeTruthy();
-    expect((screen.getByLabelText("fake-prov") as HTMLInputElement).value).toBe(""); // write-only
-    expect(screen.getByText(/Configured \(•••• 4321\)/)).toBeTruthy();
+    // write-only:配置落地后该格转「已配置」态,输入框收起(有值也不会回填)
+    // apply(写后状态)把模型值拉回服务端现值(zai),fake-prov 密钥格随之收起
+    expect(screen.queryByLabelText("fake-prov")).toBeNull();
+    expect(screen.getByText(/Configured \(•••• 9988\)/)).toBeTruthy();
+  });
+
+  it("S8:已配置格 = 尾 4 + 更换 + 清除,无输入框", async () => {
+    renderOps();
+    goSubTab("Settings");
+    await screen.findByText(/Configured \(•••• 9988\)/);
+    expect(screen.queryByLabelText("zai-coding-cn")).toBeNull();
+    expect(screen.getAllByRole("button", { name: "Replace" })).toHaveLength(2); // zai(api)+ jina(tool)
+    expect(screen.getAllByRole("button", { name: "Clear" })).toHaveLength(2);
+  });
+
+  it("S9:更换 = 点「更换」出恒空输入框,填后保存走 PUT;保存收起;「取消更换」收起", async () => {
+    vi.mocked(putOpsAgentConfig).mockResolvedValue(CFG_MOCK);
+    renderOps();
+    goSubTab("Settings");
+    fireEvent.click((await screen.findAllByRole("button", { name: "Replace" }))[0]); // 健康块 zai 格
+    const key = screen.getByLabelText("zai-coding-cn") as HTMLInputElement;
+    expect(key.value).toBe(""); // 更换框恒空(write-only,永不回填)
+    fireEvent.change(key, { target: { value: "sk-new-1" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save all" }));
+    await waitFor(() => expect(vi.mocked(putOpsAgentConfig)).toHaveBeenCalledWith({
+      model_health: "zai-coding-cn/glm-5.3-flash",
+      model_discover: "zai-coding-cn/glm-5.3",
+      api_keys: { "zai-coding-cn": "sk-new-1" },
+    }));
+    // 保存成功:草稿清空 + 更换面收起
+    expect(await screen.findByText(/Saved — the next round picks it up/i)).toBeTruthy();
+    expect(screen.queryByLabelText("zai-coding-cn")).toBeNull();
+    // 取消更换路径
+    fireEvent.click(screen.getAllByRole("button", { name: "Replace" })[0]);
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByLabelText("zai-coding-cn")).toBeNull();
+  });
+
+  it("S10·204:清除调 clearOpsApiKey(kind,id) 后重拉(回落读数由后端返回)", async () => {
+    vi.mocked(clearOpsApiKey).mockResolvedValue(undefined);
+    renderOps();
+    goSubTab("Settings");
+    await screen.findByText(/Configured \(•••• 9988\)/);
+    fireEvent.click(screen.getAllByRole("button", { name: "Clear" })[0]); // 健康块 zai(api)
+    await waitFor(() => expect(vi.mocked(clearOpsApiKey)).toHaveBeenCalledWith("api_keys", "zai-coding-cn"));
+    await waitFor(() => expect(vi.mocked(getOpsAgentConfig).mock.calls.length).toBeGreaterThan(1));
+  });
+
+  it("S10·404:该格变灰「not supported by the backend yet」贴格子,不弹全局错(#741 前的优雅降级)", async () => {
+    vi.mocked(clearOpsApiKey).mockRejectedValue(
+      Object.assign(new Error("Not Found"), { status: 404, code: "not_found" }));
+    renderOps();
+    goSubTab("Settings");
+    fireEvent.click((await screen.findAllByRole("button", { name: "Clear" }))[0]); // zai 格
+    // 断言用 /supported by the backend yet/i:文案是「isn't supported」,
+    // 不能写成 /not supported…/(子串永不命中,曾在此空转多轮)
+    expect(await screen.findByText(/supported by the backend yet/i)).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+    // 该格清除钮被 404 文案替换;其他格(jina)不受牵连
+    expect(screen.getAllByRole("button", { name: "Clear" })).toHaveLength(1);
+    // 评审④:后续 load() 成功(#741 上线重拉)→ 变灰复位,清除钮回来
+    vi.mocked(clearOpsApiKey).mockResolvedValue(undefined);
+    fireEvent.click(screen.getAllByRole("button", { name: "Clear" })[0]); // 剩下的一格 = jina
+    await waitFor(() =>
+      expect(screen.queryByText(/supported by the backend yet/i)).toBeNull());
+    expect(screen.getAllByRole("button", { name: "Clear" })).toHaveLength(2);
+  });
+
+  it("S10·422:env 兜底键显「nothing to clear here」解释(无按钮),重拉复位(#767 §1.3 新分支)", async () => {
+    vi.mocked(clearOpsApiKey).mockRejectedValue(
+      Object.assign(new Error("api_keys[zai-coding-cn] 不在配置里"), { status: 422, code: "validation_error" }));
+    renderOps();
+    goSubTab("Settings");
+    fireEvent.click((await screen.findAllByRole("button", { name: "Clear" }))[0]); // zai 格
+    expect(await screen.findByText(/nothing to clear here/i)).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull(); // 事后解释贴格子,不弹全局红条
+    expect(screen.getAllByRole("button", { name: "Clear" })).toHaveLength(1); // 该格无按钮;jina 不受牵连
+    // 重拉成功复位(apply 内)
+    vi.mocked(clearOpsApiKey).mockResolvedValue(undefined);
+    fireEvent.click(screen.getAllByRole("button", { name: "Clear" })[0]); // jina
+    await waitFor(() => expect(screen.getAllByRole("button", { name: "Clear" })).toHaveLength(2));
+    expect(screen.queryByText(/nothing to clear here/i)).toBeNull();
+  });
+
+  it("S10·500:全局红条人话化「Clear failed: boom」,不静默吞(评审③)", async () => {
+    vi.mocked(clearOpsApiKey).mockRejectedValue(new Error("boom"));
+    renderOps();
+    goSubTab("Settings");
+    fireEvent.click((await screen.findAllByRole("button", { name: "Clear" }))[0]);
+    expect(await screen.findByText(/Clear failed: boom/)).toBeTruthy();
+  });
+
+  it("S11:jina 工具密钥行;未配置可填,保存走 tool_keys 分捅", async () => {
+    vi.mocked(getOpsAgentConfig).mockResolvedValue({ ...CFG_MOCK, tool_keys: {} });
+    vi.mocked(putOpsAgentConfig).mockResolvedValue({ ...CFG_MOCK, tool_keys: { jina: { configured: true, tail4: "9999" } } });
+    renderOps();
+    goSubTab("Settings");
+    const key = await screen.findByLabelText("jina");
+    expect((key as HTMLInputElement).placeholder).toBe("Enter the API key for jina");
+    fireEvent.change(key, { target: { value: "jina_xyz_9" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save all" }));
+    await waitFor(() => expect(vi.mocked(putOpsAgentConfig)).toHaveBeenCalledWith({
+      model_health: "zai-coding-cn/glm-5.3-flash",
+      model_discover: "zai-coding-cn/glm-5.3",
+      tool_keys: { jina: "jina_xyz_9" }, // 槽闭集 {"jina"} 在后端
+    }));
+    expect(await screen.findByText(/Configured \(•••• 9999\)/)).toBeTruthy();
+  });
+
+  it("S12+#399:密钥框 new-password、type=password(搜索框已随网格删除)", async () => {
+    vi.mocked(getOpsAgentConfig).mockResolvedValue({ ...CFG_MOCK, api_keys: {} });
+    renderOps();
+    goSubTab("Settings");
+    const key = (await screen.findByLabelText("zai-coding-cn")) as HTMLInputElement;
+    // #399:密码框上的 off 被 Chromium 历来忽略,new-password = 「非登录表单
+    // 勿灌已存凭据」的标准契约(登录页 AdminPage 的 current-password 语义不动)
+    expect(key.autocomplete).toBe("new-password");
+    expect(key.type).toBe("password");
+  });
+
+  it("S13:成本提示有价显 / 无价隐(目录可得才显)", async () => {
+    renderOps();
+    goSubTab("Settings");
+    const model = await screen.findByRole("combobox", { name: /health-round model/i });
+    // 初始:健康轮 glm-5.3-flash 无价 → 健康块无提示(发现轮 glm-5.3 有价,其提示不掺断言)
+    expect(within(fieldOf(model)).queryByText(/Reference cost/i)).toBeNull();
+    await openCombobox(model);
+    fireEvent.click(screen.getByRole("option", { name: "glm-5.3" }));
+    const hint = await within(fieldOf(model)).findByText(/Reference cost/i);
+    expect(hint.textContent).toMatch(/1\.4/);
+    expect(hint.textContent).toMatch(/4\.4/);
+    await openCombobox(model);
+    fireEvent.click(screen.getByRole("option", { name: "glm-5.3-flash" }));
+    await waitFor(() => expect(within(fieldOf(model)).queryByText(/Reference cost/i)).toBeNull());
+  });
+
+  it("S14:删除的面不在 = 无 searchbox、无「API Keys」节头;Model config / Tool keys 节头在", async () => {
+    renderOps();
+    goSubTab("Settings");
+    await screen.findByRole("combobox", { name: /health-round provider/i });
+    expect(screen.queryByRole("searchbox")).toBeNull();
+    expect(screen.queryByRole("heading", { name: "API Keys" })).toBeNull();
+    expect(screen.getByRole("heading", { name: "Model config" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Tool keys" })).toBeTruthy();
+  });
+
+  it("S15:「只写不回显」说明全节只出现一次(D-08)", async () => {
+    renderOps();
+    goSubTab("Settings");
+    await screen.findByText(/write-only/i);
+    expect(screen.getAllByText(/write-only/i)).toHaveLength(1);
   });
 
   it("blank key inputs omit api_keys from the payload (保持不改)", async () => {
     vi.mocked(putOpsAgentConfig).mockResolvedValue(CFG_MOCK);
     renderOps();
     goSubTab("Settings");
-    fireEvent.change(await screen.findByRole("combobox", { name: /discover-round model/i }), {
-      target: { value: "glm-5.3-flashx" },
-    });
+    const model = await screen.findByRole("combobox", { name: /discover-round model/i });
+    await openCombobox(model);
+    fireEvent.click(screen.getByRole("option", { name: "glm-5.3-flashx" }));
     fireEvent.click(screen.getByRole("button", { name: "Save all" }));
     await waitFor(() => expect(vi.mocked(putOpsAgentConfig)).toHaveBeenCalledWith({
       model_health: "zai-coding-cn/glm-5.3-flash", model_discover: "zai-coding-cn/glm-5.3-flashx",
@@ -765,46 +964,35 @@ describe("OpsPage — agent config section (票 #143,「设置」子 tab)", () =
     goSubTab("Settings");
     expect(await screen.findByText(/fell back/i)).toBeTruthy();
   });
-
-  it("#399 防浏览器自动填充:密钥框 new-password、供应商搜索框 off", async () => {
-    renderOps();
-    goSubTab("Settings");
-    // 密钥框(type=password):Chromium 历来忽略密码框上的 off,站点已存
-    // 登录密码被自动灌入密钥框;new-password = 「非登录表单勿灌已存凭据」的
-    // 标准契约(登录页 AdminPage 的 current-password 语义不动,见票 #399)
-    const key = (await screen.findByLabelText("zai-coding-cn")) as HTMLInputElement;
-    expect(key.autocomplete).toBe("new-password");
-    // 搜索框(type=text 无属性):密码管理器把它当登录用户名框灌明文邮箱;
-    // off 显式声明非凭据框(OpsSearchInput 统一作用于三处调用面)
-    const box = screen.getByRole("searchbox", { name: /search providers/i }) as HTMLInputElement;
-    expect(box.autocomplete).toBe("off");
-  });
 });
 
+// ── 表单基线与保存全部(票 #150 G-08 保留面,#767 载体换 combobox)──────
 
-// ── 票 #150:设置子 tab 视觉修约(表单基线/保存全部/key 搜索置顶/术语)──
-
-describe("OpsPage — settings 视觉修约(票 #150)", () => {
+describe("OpsPage — 设置页基线与节头(票 #150 保留,#767 载体换)", () => {
   beforeEach(() => {
     vi.mocked(getOpsAgentConfig).mockResolvedValue(CFG_MOCK);
   });
 
-  it("表单基线:四字段同属单一基线容器;成本帮助行在控件下方(纵向节奏一致)", async () => {
+  it("G-08:块内 provider+model 同一基线行容器;标签在上/控件在下;成本帮助行在控件下方", async () => {
     renderOps();
     goSubTab("Settings");
     const healthProv = await screen.findByRole("combobox", { name: /health-round provider/i });
     const healthModel = screen.getByRole("combobox", { name: /health-round model/i });
     const discProv = screen.getByRole("combobox", { name: /discover-round provider/i });
     const discModel = screen.getByRole("combobox", { name: /discover-round model/i });
-    // 四控件同一基线容器(旧 renderRound=每轮各自包裹,模型组成本行抬高标签 → 两级错落)
-    const row = healthProv.closest("div");
-    expect(healthModel.closest("div")).toBe(row);
-    expect(discProv.closest("div")).toBe(row);
-    expect(discModel.closest("div")).toBe(row);
-    // 帮助行在控件下方:选中带价模型后,成本提示位于同字段 select 之后(不抬标签)
-    fireEvent.change(healthModel, { target: { value: "glm-5.3" } });
-    const hint = within(healthModel.closest("label") as HTMLElement).getByText(/Reference cost/i);
-    expect(hint.compareDocumentPosition(healthModel) & Node.DOCUMENT_POSITION_PRECEDING)
+    // 块内同容器(两块分立:#767 §1.1 两轮各一块,四控件跨块不再同格)
+    const rowOf = (el: HTMLElement) => fieldOf(el).parentElement!;
+    expect(rowOf(healthProv)).toBe(rowOf(healthModel));
+    expect(rowOf(discProv)).toBe(rowOf(discModel));
+    expect(rowOf(healthProv)).not.toBe(rowOf(discProv));
+    // 标签在上、控件在下(同一字段容器内,标签 span 先于 combobox)
+    expect(fieldOf(healthProv).firstChild?.textContent).toMatch(/health-round provider/i);
+    // 帮助行在控件下方:选中带价模型后,成本提示位于同字段控件之后(不抬标签)
+    const model = healthModel;
+    await openCombobox(model);
+    fireEvent.click(screen.getByRole("option", { name: "glm-5.3" }));
+    const hint = await within(fieldOf(model)).findByText(/Reference cost/i);
+    expect(hint.compareDocumentPosition(model) & Node.DOCUMENT_POSITION_PRECEDING)
       .toBeTruthy();
   });
 
@@ -819,162 +1007,33 @@ describe("OpsPage — settings 视觉修约(票 #150)", () => {
     // 一行说明:同时提交模型与 key(单次提交)
     expect(screen.getByText(/in one request/i)).toBeTruthy();
     // 契约不变:填 key 后单次 PUT 同交 model_* 与 api_keys(ADR 0005 面)
-    fireEvent.change(await screen.findByLabelText("fake-prov"), { target: { value: "sk-1" } });
+    const provider = await screen.findByRole("combobox", { name: /health-round provider/i });
+    await openCombobox(provider);
+    fireEvent.click(screen.getByRole("option", { name: /^fake-prov/ }));
+    fireEvent.change(screen.getByLabelText("fake-prov"), { target: { value: "sk-1" } });
     fireEvent.click(saveAll);
     await waitFor(() => expect(vi.mocked(putOpsAgentConfig)).toHaveBeenCalledTimes(1));
     expect(vi.mocked(putOpsAgentConfig)).toHaveBeenCalledWith({
-      model_health: "zai-coding-cn/glm-5.3-flash",
+      model_health: "fake-prov/fake-7b",
       model_discover: "zai-coding-cn/glm-5.3",
       api_keys: { "fake-prov": "sk-1" },
     });
   });
 
-  it("API 密钥面:全部厂商默认在场且已配置置顶;搜索过滤;无匹配空态(#742 改:不只已配置)", async () => {
-    renderOps();
-    goSubTab("Settings");
-    // 默认:全部格子在场(已配置 + 未配置),现值只显尾 4
-    expect(await screen.findByText(/Configured \(•••• 9988\)/)).toBeTruthy();
-    expect(screen.getByLabelText("fake-prov")).toBeTruthy();
-    // 已配置置顶(文档序在前)
-    const zai = screen.getByLabelText("zai-coding-cn");
-    expect(zai.compareDocumentPosition(screen.getByLabelText("fake-prov"))
-      & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    // 搜索过滤:命中才留
-    fireEvent.change(screen.getByRole("searchbox", { name: /search providers/i }), {
-      target: { value: "zai" },
-    });
-    expect(screen.getByLabelText("zai-coding-cn")).toBeTruthy();
-    expect(screen.queryByLabelText("fake-prov")).toBeNull();
-    // 无匹配:基准「暂无」式空态(硬规⑥)
-    fireEvent.change(screen.getByRole("searchbox", { name: /search providers/i }), {
-      target: { value: "nonexistent" },
-    });
-    expect(await screen.findByText(/no matching providers/i)).toBeTruthy();
-  });
-
-  it("API 密钥面:零已配置时全部格子仍在场,逐格显「No key configured」(#742:不再空态整面)", async () => {
-    vi.mocked(getOpsAgentConfig).mockResolvedValue({ ...CFG_MOCK, api_keys: {}, tool_keys: {} });
-    renderOps();
-    goSubTab("Settings");
-    expect(await screen.findByLabelText("fake-prov")).toBeTruthy();
-    expect(screen.getAllByText(/No key configured/i).length).toBeGreaterThan(0);
-  });
-
-  it("「只写不回显」说明仅节头一次;输入框不再各挂占位文案(噪音清零)", async () => {
-    renderOps();
-    goSubTab("Settings");
-    const zai = (await screen.findByLabelText("zai-coding-cn")) as HTMLInputElement;
-    const fake = screen.getByLabelText("fake-prov") as HTMLInputElement;
-    expect(zai.placeholder).toBe("");
-    expect(fake.placeholder).toBe("");
-    expect(screen.getAllByText(/write-only/i)).toHaveLength(1);
-  });
-
-  it("API 密钥搜索清除钮:输入后在场,点击清空(视觉门 2026-10-21 阻断1;type=text 无原生钮,清除走统一件)", async () => {
-    renderOps();
-    goSubTab("Settings");
-    const box = await screen.findByRole("searchbox", { name: /search providers/i });
-    // 空输入无清除钮(无动作不占位)
-    expect(screen.queryByRole("button", { name: /clear search/i })).toBeNull();
-    fireEvent.change(box, { target: { value: "o" } });
-    const clear = screen.getByRole("button", { name: /clear search/i });
-    fireEvent.click(clear);
-    expect((box as HTMLInputElement).value).toBe("");
-    expect(screen.queryByRole("button", { name: /clear search/i })).toBeNull();
-  });
-
-  it("keys 面搜索态在场 + 节标题与 keys tab 同词(样式类名不断言,视觉规走复评门)", async () => {
-    renderOps();
-    goSubTab("Settings");
-    fireEvent.change(await screen.findByRole("searchbox", { name: /search providers/i }), {
-      target: { value: "o" },
-    });
-    // 等宽通栏容器/描边面板属样式面(硬规①)——DOM 测试不断样式类名
-    // (spec #146 Testing Decisions),视觉合规由截屏复评门验证;
-    // 此处只断行为:搜索过滤后配置家输入框在场 + 两节标题。
-    expect(await screen.findByLabelText("zai-coding-cn")).toBeTruthy();
-    expect(screen.getByRole("heading", { name: "API Keys" })).toBeTruthy();
-    expect(screen.getByRole("heading", { name: "Model config" })).toBeTruthy();
-  });
-
-  it("术语同词(两 locale):ops keys 节标题 = admin keys tab 词条", () => {
-    expect(en["ops.cfg.keysTitle"]).toBe(en["admin.tab.keys"]);
-    expect(zhCN["ops.cfg.keysTitle"]).toBe(zhCN["admin.tab.keys"]);
-  });
-
-  it("zh-CN:节标题纯中文(「模型配置」「API 密钥」)+「保存全部」", async () => {
+  it("zh-CN:节标题纯中文(「模型配置」「工具密钥」)+「保存全部」", async () => {
     renderWithI18n(wrapCtx({}, <OpsPage onUnauthorized={vi.fn()} />), { locale: "zh-CN" });
     fireEvent.click(screen.getByRole("tab", { name: "设置" }));
     expect(await screen.findByRole("heading", { name: "模型配置" })).toBeTruthy();
-    expect(screen.getByRole("heading", { name: "API 密钥" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "工具密钥" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "保存全部" })).toBeTruthy();
   });
 });
 
-// ── 票 #742:key 格子三改(全部厂商/清除/jina)+ 模块级缓存 ────────────
+// ── 模块级缓存(票 #742 立,#767 沿用;key 格子交互测试已并入上两 describe)──
 
-describe("OpsPage — key 格子与模块缓存(票 #742)", () => {
+describe("OpsPage — agent config 模块缓存(票 #742)", () => {
   beforeEach(() => {
     vi.mocked(getOpsAgentConfig).mockResolvedValue(CFG_MOCK);
-  });
-
-  it("jina 工具 key 格子在场(configured+tail4);填写后走 tool_keys 分捅提交", async () => {
-    vi.mocked(putOpsAgentConfig).mockResolvedValue(CFG_MOCK);
-    renderOps();
-    goSubTab("Settings");
-    // tool_keys 同型遮蔽(GET 已回 tool_keys,_ops_config.status):尾 4 回显
-    expect(await screen.findByText(/Configured \(•••• abcd\)/)).toBeTruthy();
-    // 填写 jina 后保存:PUT 带的是 tool_keys 而非 api_keys(槽闭集 {"jina"} 在后端)
-    fireEvent.change(await screen.findByLabelText("jina"), { target: { value: "jina_xyz_9" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save all" }));
-    await waitFor(() => expect(vi.mocked(putOpsAgentConfig)).toHaveBeenCalledWith({
-      model_health: "zai-coding-cn/glm-5.3-flash",
-      model_discover: "zai-coding-cn/glm-5.3",
-      tool_keys: { jina: "jina_xyz_9" },
-    }));
-  });
-
-  it("清除钮只给已配置格;点击调 clearOpsApiKey(kind,id) 后重拉", async () => {
-    vi.mocked(clearOpsApiKey).mockResolvedValue(undefined);
-    renderOps();
-    goSubTab("Settings");
-    // 已配置两格(api zai + tool jina)各带清除;未配置 fake-prov 不带
-    await screen.findByText(/Configured \(•••• 9988\)/);
-    expect(screen.queryByLabelText("fake-prov")?.closest("label")?.querySelector("button"))
-      .toBeNull();
-    fireEvent.click(screen.getAllByRole("button", { name: "Clear" })[0]);
-    await waitFor(() => expect(vi.mocked(clearOpsApiKey)).toHaveBeenCalledWith("api_keys", "zai-coding-cn"));
-    // 成功后重拉(回落 env/未配置的读数由后端返回)
-    await waitFor(() => expect(vi.mocked(getOpsAgentConfig).mock.calls.length).toBeGreaterThan(1));
-  });
-
-  it("清除后端未支持(404):该格变灰 + 「未支持」文案贴格子,不弹全局错(#741 前的优雅降级)", async () => {
-    vi.mocked(clearOpsApiKey).mockRejectedValue(
-      Object.assign(new Error("Not Found"), { status: 404, code: "not_found" }));
-    renderOps();
-    goSubTab("Settings");
-    // 点击 zai 格的清除(首格 = 已配置置顶的 api 家)
-    fireEvent.click((await screen.findAllByRole("button", { name: "Clear" }))[0]);
-    expect(await screen.findByText(/not supported by the backend yet/i)).toBeTruthy();
-    expect(screen.queryByRole("alert")).toBeNull();
-    // 该格清除钮被 404 文案替换;其他格(jina)的清除钮不受牵连
-    expect(screen.getByLabelText("zai-coding-cn").closest("label")?.querySelector("button"))
-      .toBeNull();
-    expect(screen.getAllByRole("button", { name: "Clear" })).toHaveLength(1);
-    // 评审④:后续 load() 成功(#741 上线重拉)→ 变灰复位,清除钮回来
-    vi.mocked(clearOpsApiKey).mockResolvedValue(undefined);
-    fireEvent.click(screen.getAllByRole("button", { name: "Clear" })[0]); // 剩下的一格 = jina
-    await waitFor(() =>
-      expect(screen.queryByText(/not supported by the backend yet/i)).toBeNull());
-    expect(screen.getAllByRole("button", { name: "Clear" })).toHaveLength(2);
-  });
-
-  it("清除 500:全局错条人话化「清除失败:{msg}」,不静默吞(评审③;#741 后可达)", async () => {
-    vi.mocked(clearOpsApiKey).mockRejectedValue(new Error("boom"));
-    renderOps();
-    goSubTab("Settings");
-    fireEvent.click((await screen.findAllByRole("button", { name: "Clear" }))[0]);
-    expect(await screen.findByText(/Clear failed: boom/)).toBeTruthy();
   });
 
   it("模块级缓存:第二次挂载先显缓存再后台刷新(fetch 在飞也立即可见)", async () => {
