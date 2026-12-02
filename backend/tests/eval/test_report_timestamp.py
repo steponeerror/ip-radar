@@ -36,8 +36,12 @@ def test_second_level_timestamp_two_runs_no_overwrite(tmp_path, monkeypatch):
                               reason="", suspicion_flags=[], action="keep")
     metrics = {"MC": SimpleNamespace(value=0.1, n=5)}
 
-    md1, js1 = rpt.write_report("spamhaus", verdict, metrics, SimpleNamespace(), tmp_path)
-    md2, js2 = rpt.write_report("spamhaus", verdict, metrics, SimpleNamespace(), tmp_path)
+    # #754 修批 G:write_report 会取 len(corpus.candidate_ips) 写 candidate_n,
+    # 夹具带上该属性
+    md1, js1 = rpt.write_report("spamhaus", verdict, metrics,
+                                SimpleNamespace(candidate_ips=[]), tmp_path)
+    md2, js2 = rpt.write_report("spamhaus", verdict, metrics,
+                                SimpleNamespace(candidate_ips=[]), tmp_path)
 
     assert js1 != js2 and md1 != md2
     assert js1.name.startswith("spamhaus-2026")
