@@ -308,9 +308,11 @@ export default function OpsNotifySection({ onUnauthorized }: { onUnauthorized: (
                   className={primaryInput}
                 />
                 <span className="text-[11px] text-zinc-500">
+                  {/* 专用键 ops.notify.keyMissing(票 #767 主会话裁 A):不再复用
+                      ops.cfg.keyMissing,后者文案归设置页 design §7.1 管 */}
                   {st?.configured
                     ? t("ops.cfg.keyConfigured", { tail4: st.tail4 ?? "" })
-                    : t("ops.cfg.keyMissing")}
+                    : t("ops.notify.keyMissing")}
                 </span>
               </label>
             );
