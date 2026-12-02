@@ -1033,22 +1033,51 @@ export async function listAlertChannels(): Promise<AlertChannels> {
   return requestJson("/api/admin/alert-channels", undefined, "Failed to load alert channels");
 }
 
-// 整表替换(#739 §4:与设置页「保存全部」习惯一致):id 有且 value 缺省 =
-// 保持现值(前端只回尾 4,不可能重填原值,#743 评审必改①补的契约句,#741 同律),
-// id 有且 value 在 = 改,id 无 = 增(value 必填);ui 列表非空时覆盖 env 兜底
-// (同 token 面裁决)。lark_app 凭据有填才随 PUT 带(五字段全填,后端 422 挡半填)。
+// 整表替换(单表单保存,#768 设计稿 §2.5):id 有且 value 缺省 = 保持现值
+// (前端只回尾 4,不可能重填原值,#743 评审必改①补的契约句),
+// id 有且 value 在 = 改,id 无 = 增(value 必填);载荷必须带全现有 ui 行的
+// {id}(后端 channels 缺省 = [] = 清空 UI 列表回落 env,_api_models.py
+// AlertChannelPutIn 契约)。lark_app 五凭据不走这里(#768 分叉 I 裁独立路由
+// putLarkApp——合并 PUT 的 channels 缺省 [] 会顺手清空 URL 列表)。
 // 返回写后列表(回显尾 4)。
 export async function putAlertChannels(
-  payload: { channels?: Array<{ id?: string; value?: string }>; lark_app?: LarkAppCredentials },
+  payload: { channels: Array<{ id?: string; value?: string }> },
 ): Promise<AlertChannels> {
   return requestJson("/api/admin/alert-channels", {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      ...(payload.channels?.length ? { channels: payload.channels } : {}),
-      ...(payload.lark_app ? { lark_app: payload.lark_app } : {}),
-    }),
+    body: JSON.stringify({ channels: payload.channels }),
   }, "Failed to save alert channels");
+}
+
+// 飞书应用五凭据(#768 §3.4,独立路由不走合并 PUT:合并 PUT 的 channels
+// 缺省 [] 会清空 URL 列表;五值全填才发,后端 422 挡半填)。write-only:
+// 保存成功后调用方清草稿,后端永不回填。
+export async function putLarkApp(creds: LarkAppCredentials): Promise<AlertChannels> {
+  return requestJson("/api/admin/alert-channels/lark-app", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(creds),
+  }, "Failed to save Lark app credentials");
+}
+
+// 清除飞书应用五凭据(#768 §3.4):静态段路由,204。
+export async function clearLarkApp(): Promise<void> {
+  return requestVoid("/api/admin/alert-channels/lark-app", {
+    method: "DELETE",
+  }, "Failed to clear Lark app credentials");
+}
+
+// 应用机器人「发张测试卡片」(#768 §4.2):sent = send_card 拿到 message_id;
+// 五凭据未配置 → 422。
+export interface LarkAppTestResult {
+  sent: boolean;
+}
+
+export async function testLarkApp(): Promise<LarkAppTestResult> {
+  return requestJson("/api/admin/alert-channels/lark-app/test", {
+    method: "POST",
+  }, "Failed to send test card");
 }
 
 export async function deleteAlertChannel(id: string): Promise<void> {
@@ -1063,6 +1092,7 @@ export async function deleteAlertChannel(id: string): Promise<void> {
 export interface AlertChannelTestResult {
   ok: boolean;
   card_sent: boolean | null; // 非 lark 类恒 null(无卡片腿)
+  detail: string; // 后端人话原因(#768 §2.5:失败时展示;恒带,缺省空串)
 }
 
 export async function testAlertChannel(id: string): Promise<AlertChannelTestResult> {
