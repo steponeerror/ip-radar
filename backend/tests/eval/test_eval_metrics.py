@@ -160,10 +160,10 @@ def test_eval_corroborated_flag_matches_production():
         ("zero_coeff_lift", [obs("threatfox", 0.50)],
          [obs("threatfox", 0.50), obs("tweetfeed", 0.50)], "tweetfeed"),
         ("first_hand_plus_derived", [obs("abuseipdb", 0.80)],
-         [obs("abuseipdb", 0.80), obs("ziyadnz", 0.90)], "ziyadnz"),
+         [obs("abuseipdb", 0.80), obs("otx", 0.90)], "otx"),  # 原用 ziyadnz,2026-12-02 撤源换同形 otx
         ("derived_no_dilute", [obs("abuseipdb", 0.80), obs("spamhaus", 0.70)],
-         [obs("abuseipdb", 0.80), obs("spamhaus", 0.70), obs("ziyadnz", 0.90)],
-         "ziyadnz"),
+         [obs("abuseipdb", 0.80), obs("spamhaus", 0.70), obs("otx", 0.90)],
+         "otx"),  # 原用 ziyadnz,2026-12-02 撤源换同形 otx
         ("accusing_plus_archive", [obs("threatfox", 0.85)],
          [obs("threatfox", 0.85), obs("stopforumspam", 0.70, "informational")],
          "stopforumspam"),

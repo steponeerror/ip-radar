@@ -28,19 +28,20 @@ def _payload(groups):
             "is_reserved": False, "attributes": {}}
 
 
-# 事故形状(2026-10-24 114DNS 机制正身):纯 derived 组互证(ziyadnz
-# 0.55 + cps 0.50)。#522 起生产不再给这类组亮旗(qualifying=0);此处
+# 事故形状(2026-10-24 114DNS 机制正身):纯 derived 组互证(历史源
+# ziyadnz 0.55 + cps 0.50;ziyadnz 撤源 2026-12-02 后夹具以同 derived
+# 同 r=0.55 的 otx 替形)。#522 起生产不再给这类组亮旗(qualifying=0);此处
 # 保留 corroborated=True 旧载荷,钉「镜像重算不一致 → 计数显形、不计入」
 # 的防漂移腿(若生产回退旧判式,本 fixture 会重新计入 → 测试红)。
 _INCIDENT = _payload([("blacklist", "malicious", True, [
-    ("ziyadnz", 0.55, "malicious"),
+    ("otx", 0.55, "malicious"),
     ("cps_collected_iocs", 0.50, "malicious"),
 ])])
 # 纯 derived 双源且两个都非零(评审 #572 #10):agg_share 单独去掉
 # 「非派生」条件时,_INCIDENT(cps 系数 0)仍会被旧判式拒,本对不会——
 # 钉死「去掉非派生」这类漂移也要红。
 _PURE_DERIVED_NZ = _payload([("blacklist", "malicious", True, [
-    ("ziyadnz", 0.55, "malicious"),
+    ("ipsum", 0.55, "malicious"),
     ("otx", 0.55, "malicious"),
 ])])
 # 混合印证:两个非 derived 证人 + 更强的聚合器票(derived 系数 ≤ 最强
@@ -49,7 +50,7 @@ _PURE_DERIVED_NZ = _payload([("blacklist", "malicious", True, [
 _MIXED = _payload([("blacklist", "malicious", True, [
     ("abuseipdb", 0.80, "malicious"),
     ("spamhaus", 0.70, "malicious"),
-    ("ziyadnz", 0.90, "malicious"),
+    ("otx", 0.90, "malicious"),
 ])])
 # 单源未印证
 _SINGLE = _payload([("blacklist", "malicious", False, [
@@ -108,7 +109,7 @@ def test_mixed_corroboration_counts_votes_not_echo():
     res = corroboration_agg_share(lambda ip: _MIXED, ["203.0.113.7"])
     assert res["n_corroborated_groups"] == 1
     assert res["n_pure_derived_groups"] == 0
-    assert res["derived_vote_share"] == 1 / 3       # 池内 3 票(abuseipdb/spamhaus/ziyadnz)中 1 票是聚合器;旗由两个非 derived 非零证人抬(#522)
+    assert res["derived_vote_share"] == 1 / 3       # 池内 3 票(abuseipdb/spamhaus/otx)中 1 票是聚合器;旗由两个非 derived 非零证人抬(#522)
     assert res["examples"] == []            # 纯 derived 互证结构性不可亮旗 → 无例
 
 

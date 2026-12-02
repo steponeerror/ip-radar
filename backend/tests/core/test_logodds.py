@@ -345,27 +345,33 @@ def test_dedup_lineage_ustc_blackip_declared_chain():
         ("ustc_blackip", logit(0.55))]
 
 
-def test_dedup_lineage_ziyadnz_declared_upstreams():
-    """#662 实声明计分面:ziyadnz 转载 ciarm(#641)、spamhaus、ipsum
-    (#662),三个上游彼此不相干。同场时任一非派生锚在场且系数不低于它
-    → 转载者剔回声,锚都留(两个第一手源可亮印证旗);全派生池
-    {ziyadnz, ipsum} 里两者 r 同为 0.55、系数相等也剔(宁少算)。
-    变异钉:去掉 ziyadnz.py 的 ipsum 锚 → 全派生池那条断言红(实测)。
-    #687:第四个上游 gorkemgun_sgb_blocklist(r 0.60,非派生)同场同剔。
-    spamhaus、ciarm、gorkemgun 三条锚在生产是空操作——非派生锚在场时派生剔除规则
-    (_logodds.py:138-140)先于锚规则触发,前几条断言只钉行为、钉不住
-    声明;声明面由 tests/eval/test_eval_config.py 的冻结表钉。
-    全派生池那条(ipsum)才走锚判式。"""
-    z = logit(0.55); sp = logit(0.90); ci = logit(0.60); sg = logit(0.60)
-    assert dedup_lineage([("ziyadnz", z), ("spamhaus", sp)]) == [
+def test_dedup_lineage_declared_republisher_dropped(monkeypatch):
+    """转载声明计分面(现役声明):firehol 转载 greensnow/spamhaus/
+    emerging_threats/ustc_blackip(firehol.py republishes)。同场任一锚
+    在场且系数不低于它 → 转载者被剔,锚都留(两个第一手源可亮印证旗);
+    锚全缺席 → 转载者自留。
+
+    历史注:本测试原钉 ziyadnz 四锚(#641/#662/#687/#665,含「全派生池
+    系数相等也剔」的 ipsum 平手腿);ziyadnz 随 2026-12-02 撤源退场,
+    声明冻结面由 tests/eval/test_eval_config.py 钉,平手边界改由下方
+    合成锚钉判式本身(现役声明无平手对,#723 前提钉同律)。
+    """
+    fh = logit(0.50); gs = logit(0.60); sp = logit(0.90)
+    assert dedup_lineage([("firehol", fh), ("spamhaus", sp)]) == [
         ("spamhaus", sp)]
-    assert dedup_lineage([("ziyadnz", z), ("ciarm", ci)]) == [("ciarm", ci)]
-    assert dedup_lineage([("ziyadnz", z), ("spamhaus", sp),
-                          ("ciarm", ci)]) == [("spamhaus", sp), ("ciarm", ci)]
-    assert dedup_lineage([("ziyadnz", z), ("ipsum", z)]) == [("ipsum", z)]
-    assert dedup_lineage([("ziyadnz", z)]) == [("ziyadnz", z)]
-    assert dedup_lineage([("ziyadnz", z), ("gorkemgun_sgb_blocklist", sg)]) == [
-        ("gorkemgun_sgb_blocklist", sg)]
+    assert dedup_lineage([("firehol", fh), ("spamhaus", sp),
+                          ("greensnow", gs)]) == [("spamhaus", sp)]
+    # greensnow 同场被派生剔除规则先剔(系数 ≤ 最强非 derived);
+    # 纯派生池里 greensnow 幸存(无非 derived 参照,锚判式接管):
+    assert dedup_lineage([("firehol", fh), ("greensnow", gs)]) == [
+        ("greensnow", gs)]
+    assert dedup_lineage([("firehol", fh)]) == [("firehol", fh)]
+    # 「相等也剔」边界(宁少算):锚系数 == 转载者系数同样剔转载侧。
+    # 现役声明域无平手对,合成锚钉判式(不碰注册表)。
+    import ipdb._logodds as _lo
+    monkeypatch.setattr(_lo, "LINEAGE_ANCHORS", {"tie_rep": ("tie_orig",)})
+    t = logit(0.60)
+    assert dedup_lineage([("tie_rep", t), ("tie_orig", t)]) == [("tie_orig", t)]
 
 
 def test_dedup_lineage_never_empties_nonempty_pool():
@@ -426,7 +432,7 @@ def test_corroborated_after_dedup_pure_derived_pair_false():
     assert corroborated_after_dedup(
         [("otx", 0.2), ("otx_subscribed", 0.4)]) is False
     assert corroborated_after_dedup(
-        [("ziyadnz", 0.1872), ("cps_collected_iocs", 0.0)]) is False
+        [("otx", 0.1872), ("cps_collected_iocs", 0.0)]) is False
 
 
 def test_corroborated_after_dedup_negative_coeff_not_a_vote():
@@ -455,7 +461,7 @@ def test_corroborated_after_dedup_first_hand_plus_derived_echo_false():
     """1 个第一手正系数票 + 派生回声(即使派生更强、dedup 幸存)不足两票
     (读数①形 157 组)。"""
     assert corroborated_after_dedup(
-        [("abuseipdb", 1.386), ("ziyadnz", 2.197)]) is False
+        [("abuseipdb", 1.386), ("otx", 2.197)]) is False
 
 
 def test_corroborated_after_dedup_empty_and_solo_false():
@@ -467,7 +473,7 @@ def test_corroborated_after_dedup_derived_stronger_still_counts_first_hands():
     """派生源在场不稀释:非派生且系数 > 0 ≥2 照样 True(派生幸存票只进占比
     披露,不影响旗)。"""
     assert corroborated_after_dedup(
-        [("abuseipdb", 1.386), ("spamhaus", 1.0), ("ziyadnz", 2.197)]) is True
+        [("abuseipdb", 1.386), ("spamhaus", 1.0), ("otx", 2.197)]) is True
 
 
 # ── #701 同源多观测时钟合并(首见取最早、最近见到取最晚)──────────
