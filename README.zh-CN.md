@@ -76,7 +76,7 @@ docker compose build --build-arg PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn
 - 端口默认只绑 `127.0.0.1`；要上局域网/公网，改 `docker-compose.yml` 的 `ports`——同源网页使用免 key；程序化/API 调用需要 `/admin` 签发的 API key（在 `docker-compose.yml` 的管理员 env 注释块里解锁）。
 - 反代部署时设置 `IP_RADAR_PROXY_HEADERS=1`（受信代理默认 `172.16.0.0/12`，可用 `IP_RADAR_FORWARDED_ALLOW_IPS` 覆盖，见 `docker-compose.yml`）——否则 per-IP 限流只能看到代理 IP。
 - 各源有自己的使用条款，商用责任自负（本仓库的 AGPL-3.0 只管代码）。
-- 升级：`git pull && docker compose up -d --build`，数据卷原地保留。
+- 升级：`git pull && docker compose up -d --build`，数据卷原地保留。**升到非 root 版有一次性例外**：先停容器，对现役卷执行一次 `docker run --rm -v ip-lookup-tool_ipradar-data:/mnt alpine chown -R 10001:10001 /mnt`，再 `up -d`；详见[版本通知与一键更新](#版本通知与一键更新)。
 - 磁盘：给数据卷留够 ≥6 GB。
 
 `docker compose up` 之后的一切——读懂结果页、管理台、完整 API、备份/升级/告警 runbook——都在**《使用手册》**（[MANUAL.zh-CN.md](MANUAL.zh-CN.md) / [English](MANUAL.md)）。
@@ -313,7 +313,9 @@ cd frontend && npm test
 git pull && docker compose up -d --build
 ```
 
-数据卷原地保留，升级无数据迁移。页面顶部横幅会提示新版本（「检查更新」手动查询）并给出这条命令；取消注释自更新挂载后横幅上还会出现「立即更新」按钮。选配挂载的安全注意（docker.sock）、绝对路径要求、维护者发版坑：见《使用手册》[运维章](MANUAL.zh-CN.md#9-运维)。
+数据卷原地保留，升级无数据迁移——**升到非 root 版（容器以 uid 10001 跑）有一次性例外**：旧卷文件是 root 属主，升到本版前按顺序做一次——`git pull` → `docker compose build` → `docker compose stop ipradar` → `docker run --rm -v ip-lookup-tool_ipradar-data:/mnt alpine chown -R 10001:10001 /mnt` → `docker compose up -d`。不做 chown 不会崩：读照常、healthcheck 照绿，但所有写（重建、告警、登录）静默失败——现版 entrypoint 对此 fail-loud（`docker logs` 首屏 `FATAL` 后退出 1），在此之前升级请按上面顺序。
+
+页面顶部横幅会提示新版本（「检查更新」手动查询）并给出这条命令；取消注释自更新挂载后横幅上还会出现「立即更新」按钮。**注意：非 root 容器下一键更新不可用**——uid 10001 对 docker socket 与 root 属主的 `/app/repo` 均无写权限，按钮会静默消失；确需一键更新，在 compose 里覆写 `user: "0:0"`（放弃非 root 加固），或把容器加进 docker 组并把 repo 目录属主改成 10001。选配挂载的安全注意（docker.sock）、绝对路径要求、维护者发版坑：见《使用手册》[运维章](MANUAL.zh-CN.md#9-运维)。
 
 ### 备份与恢复
 

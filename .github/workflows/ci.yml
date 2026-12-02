@@ -352,11 +352,31 @@ jobs:
       # 裸 `docker run … test -f …` 会拉起整个 uvicorn 而永不跑 test,步骤只能挂到超时。
       - name: Audit script present in image (#712)
         run: docker run --rm --entrypoint test ipradar:ci -f /app/scripts/audit_same_start.py
+      # #761(#19 加固):非 root 运行面断言——镜像 USER 恒 uid 10001,漂回
+      # root(误删 USER 行/改基础镜像)当场红,不靠部署后人工 docker exec id。
+      - name: Image runs as non-root uid 10001 (#761)
+        run: |
+          uid="$(docker run --rm --entrypoint id ipradar:ci -u)"
+          echo "container uid: $uid"
+          test "$uid" = "10001"
+      # #761 修批(评审必改 1):sandbox git 快照仓非 root 可读断言——git
+      # ≥2.35.2 对属主≠euid 的仓库先按属主拒(dubious ownership,exit 128),
+      # 缺 safe.directory 时运营轮 sandbox_assert 每轮必败。输出必须为空
+      # (基线干净)且 rc=0;改前这条在旧镜像上必红。
+      - name: Sandbox git repo readable as non-root (#761)
+        run: |
+          out="$(docker run --rm --entrypoint git ipradar:ci -C /app status --porcelain -- backend/ frontend/)"
+          echo "snapshot git status output: ${out:-<empty>}"
+          test -z "$out"
       # CI-F2: 入口/compose 面回归 —— compose YAML 解析错也红(不止 build 绿)。
       # .env 是被跟踪的安全默认文件(checkout 即有,真密钥走 gitignored .env.local),
       # 故无需 touch 即可 config。
       - name: Compose file sanity (CI-F2)
         run: docker compose config -q
+      # #761 修批(评审建议 4):cap_drop 是 compose 层面的,config -q 只验
+      # 语法——钉住 ipradar 服务的 cap_drop == ["ALL"],误删加固块当场红。
+      - name: Compose cap_drop ALL pinned (#761)
+        run: docker compose config --format json | jq -e '.services.ipradar.cap_drop == ["ALL"]'
       # CI-F2: 运行面健康门 —— 生产式端口/env:镜像自带 ENTRYPOINT(uvicorn :8000)
       # + ENV IP_RADAR_DATA_DIR=/app/data,compose 默认部署的 env 面即镜像默认
       # (其余 environment 块全为注释态),裸 run 即对齐生产默认面。
