@@ -1499,13 +1499,18 @@ def main(argv=None):
             _json_error("source_not_found", f"no source named {cfg.source!r}",
                         "GET /api/sources 或查 backend/ipdb/_sources/ 确认源名")
         try:
-            md, js, v = run_for_source(cfg.source, registry=registry)
+            # #757 修批:--run-seed 此前只在 gate/sentinel 路生效,单源入口
+            # 静默丢弃(每次 randbits(64))—— 同数据重跑对拍没动线。补上
+            # 透传;不传旗标时行为不变(仍 randbits),--all 腿不动。
+            md, js, v = run_for_source(cfg.source, registry=registry,
+                                       run_seed=cfg.run_seed)
         except Exception as e:
             _json_error("internal", str(e), _JSON_HINT)
         # 复用 write_report 的 render_json 序列化(顶层已含 source/generated_at)
         print(json.dumps(json.loads(Path(js).read_text()), ensure_ascii=False))
         return
-    md, js, v = run_for_source(cfg.source, registry=registry)
+    md, js, v = run_for_source(cfg.source, registry=registry,
+                               run_seed=cfg.run_seed)   # #757 修批:透传,原被静默丢弃
     print(f"{cfg.source}: {v.state}\n  report: {md}")
     _print_sampling_skip(js)                  # #747:有跳过才占一行
 
