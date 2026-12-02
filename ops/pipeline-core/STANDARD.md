@@ -23,7 +23,7 @@
 | P7 | 预扣结算 | Latentism 2026-10(调用前检查印证;旧单列词条已并入,见 GLOSSARY「改名对照」) | 已有 | ops/pipeline-core/pipeline/definitions.mjs(budget_truncate) |
 | P8 | 阶段门 | promptfoo 2026-10(CI fail-PR) | 已有 | ops/pipeline-core/pipeline/gates.mjs(gates.json 留痕) |
 | P9 | 判例转正通道 | Agentic Auditing 2026-10(人验签核平行;外部无直接对应) | 已有 | ops/pipeline-core/promote-detect.mjs |
-| P10 | 标准答案集 | Anthropic 2026-01(回归语义);promptfoo 2026-10(golden 数据集) | 已有 | backend/ipdb/_eval/anchors.py(faux 零花费;#782/#559:行为回路件 golden/cases.json 已退役,anchors-health.json 系判例速查表非答案集) |
+| P10 | 标准答案集 | Anthropic 2026-01(回归语义);promptfoo 2026-10(golden 数据集) | 已有 | backend/ipdb/_eval/anchors.py(ANCHORS/anchor_sweep;本地查表零 API 花费;#782/#559:行为回路件 golden/cases.json 已退役,anchors-health.json 系判例速查表非答案集) |
 | P11 | 放行阈值≈100% | Anthropic 2026-01-09(保底轨/爬坡轨分立) | 半缺 | 已知答案集+ops 轮巡检已接线(#182 ANCHOR_SWEEP/G_ANCHOR_SWEEP);补课=生产 cron 灰度开启+223.5.5.5 残留(#188) |
 | P12 | 安静失败探针 | IEEE Spectrum 2026-04 | 半缺 | 判例=8.8.8.8 门不响;接线已落(#182);补课=生产 cron 灰度开启 |
 | P13 | 发现固化 | Agentic Auditing 2026-10-22 | 半缺 | 首批标准答案=§四;当天固化+人验签核流程门未建制 |
@@ -31,7 +31,7 @@
 | P15 | 预算四界 | Formation 四界论 2026-09;Latentism 2026-10-05(reserve-then-settle) | 已有 | 四界环内执法+月度 kill switch 双面准入(#199 交付A:budget.mjs 单源旋钮/G_CLOSE 回声哨/09-budget.json 读数面) |
 | P16 | 跨轮熔断 | Agent Internals 2026-09(通道/工具粒度) | 已有 | 五通道闭集跨轮熔断+半开探活(#199 交付B:breaker.mjs 跨轮态/计数码恰三员宁少算/channel_open 结果单拦/09-budget.json 快照) |
 | P17 | 并排对打 | Braintrust 2026-09-26(quality/latency/cost) | 半缺 | 字节级一致对拍在;三轴数值门缺 |
-| P18 | EDD开发环 | web.dev 2026-01-29(OpenAI EDD 日期 unknown 不计) | 半缺 | selftest/TDD 在;灰度影子轮 N≥3 门待验收 |
+| P18 | EDD开发环 | web.dev 2026-01-29(OpenAI EDD 日期 unknown 不计) | 半缺 | ops 单测/TDD 在;灰度影子轮 N≥3 门待验收 |
 | P19 | 弃权校准 | Cost-Aware Abstention 2026-10(AUROC/ECE 分立) | 半缺 | 弃权语义在(无证据即无话);校准度量缺 |
 | P20 | OTel投影 | OTel GenAI semconv 2026-05→10(独立仓) | 缺 | 轮次结果单外发投影;另票(ADR 0008 决策5) |
 | P21 | 跨轮级评测 | LangChain 2026-06-23(Run/Trace/Thread) | 缺 | 跨轮 Trace/Thread 评测缺 |
@@ -128,7 +128,7 @@
 |---|---|---|
 | CI 腿 | .github/workflows/ci.yml(ops_unit job:ops npm test;#559 票 C 起 golden/selftest 步退役) | CI 绿(paths-ignore 已去 **.md,#9f60ce23:纯典章变更亦过 standard-check) |
 | ops 单测伞 | ops/agent-v2/tests(#559 票 C:旧 selftest 伞退役) | ops npm test 全绿 |
-| 已知答案对拍 | backend/ipdb/_eval/anchors.py(标准答案集来源)。anchors-health.json 另有他用=判例速查表,只做查询不做答案(#782 拆句) | faux 巡检全绿零 API 花费(golden 字节基线随 #559 票 C 退役) |
+| 已知答案对拍 | backend/ipdb/_eval/anchors.py(标准答案集来源)。anchors-health.json 另有他用=判例速查表,只做查询不做答案(#782 拆句) | 本地查表巡检全绿零 API 花费(golden 字节基线随 #559 票 C 退役) |
 | ops 轮门 | backend/ipdb/_eval/anchors.py + ops/pipeline-core/pipeline/steps.mjs#ANCHOR_SWEEP(接线已落=#182) | 每轮全已知答案巡检(G_ANCHOR_SWEEP 门);启用=生产 cron 随 OPS_PIPELINE 灰度 |
 
 ## 四、标准答案层(首批)
