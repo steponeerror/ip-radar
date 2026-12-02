@@ -111,3 +111,69 @@ def test_real_registry_strips_eval_excluded_sources(monkeypatch):
     assert "honyport" in [s.name for s in ns.eval_excluded_sources]
     # 可评估面与禁用面互斥不重不漏(真注册表形状)
     assert not (set(names) & {s.name for s in ns.eval_excluded_sources})
+
+
+# ---- #757:标量槽源走 field_pairs 分流端到端 ----
+
+class _FakeScalarSource:
+    """同 _FakeSource,但不设 classification_type 类属性——#757 分流谓词
+    (getattr(...) is None)下走 field_pairs 新路。lookup 由 registry 替身给。"""
+    def __init__(self, name, path):
+        self.name = name
+        self._path = path
+        self._rc = 1000
+    def query(self, ip):
+        return []   # compute_other_distribution 读原始分布,标量源无分类类型
+    def health(self):
+        from types import SimpleNamespace
+        return SimpleNamespace(record_count=self._rc, is_stale=False)
+
+
+class _FakeScalarRegistry:
+    """候选源 'geo_cand' 在 _CAND_IPS 上填 country 字段归因(无分类组);
+    其余 ip 零贡献。快照形状 = to_dict() 真子集(field_pairs 只读字段键)。"""
+    def __init__(self):
+        self.disabled = set()
+        self.sources = [_FakeScalarSource("geo_cand", Path("/nonexistent"))]
+    def lookup(self, ip):
+        if "geo_cand" in self.disabled or ip not in set(_CAND_IPS):
+            return {"ip": ip, "classifications": {}}
+        return {"ip": ip,
+                "country": {"value": "US", "confidence": 50,
+                            "algorithm": "voting",
+                            "sources": [{"source": "geo_cand", "value": "US",
+                                         "reliability": 0.5,
+                                         "authoritative": False}]},
+                "classifications": {}}
+    def toggle(self, name, enabled):
+        self.disabled = (self.disabled - {name}) if enabled else (self.disabled | {name})
+
+
+def test_run_for_source_scalar_source_marginal(tmp_path):
+    # 25 个 ip × 1 字段 = 25 ≥ N_FLOOR=20 → 标量源过地板后五指标全 0,
+    # 结构性落 MARGINAL;工件顶层 candidate_touched_n = 25。
+    reg = _FakeScalarRegistry()
+    reg.sources[0]._path = tmp_path / "geo_cand.txt"
+    reg.sources[0]._path.write_text("\n".join(_CAND_IPS) + "\n")
+    md, js, verdict = run_for_source("geo_cand", registry=reg,
+                                     corpus_path=tmp_path / "c.json",
+                                     out_dir=tmp_path, benign=_FakeBenign())
+    assert verdict.state == "MARGINAL"
+    assert verdict.insufficient is False
+    import json as _json
+    assert _json.loads(js.read_text())["candidate_touched_n"] == 25
+
+
+def test_run_for_source_scalar_source_below_floor(tmp_path):
+    # 3 个 ip × 1 字段 = 3 < 20 → INSUFFICIENT-SAMPLE 不变,真数照记。
+    reg = _FakeScalarRegistry()
+    few = _CAND_IPS[:3]
+    reg.sources[0]._path = tmp_path / "geo_cand.txt"
+    reg.sources[0]._path.write_text("\n".join(few) + "\n")
+    md, js, verdict = run_for_source("geo_cand", registry=reg,
+                                     corpus_path=tmp_path / "c.json",
+                                     out_dir=tmp_path, benign=_FakeBenign())
+    assert verdict.state == "INSUFFICIENT-SAMPLE"
+    assert verdict.insufficient is True
+    import json as _json
+    assert _json.loads(js.read_text())["candidate_touched_n"] == 3
