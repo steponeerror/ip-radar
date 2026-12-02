@@ -73,6 +73,7 @@ FROZEN = {
     ("DELETE", "/api/admin/alert-channels/{cid}"): "admin",
     ("PUT", "/api/admin/alert-channels/lark-app"): "admin",
     ("DELETE", "/api/admin/alert-channels/lark-app"): "admin",
+    ("POST", "/api/admin/alert-channels/lark-app/test"): "admin",
     ("POST", "/api/admin/alert-channels/{cid}/test"): "admin",
     ("DELETE", "/api/ops/agent-config/keys/{kind}/{key_id}"): "admin",
     ("POST", "/api/ops/items/{item_id}/decide"): "admin",
@@ -185,6 +186,7 @@ _ADMIN_PROBES = [
      {"app_id": "a", "app_secret": "b", "verification_token": "c",
       "encrypt_key": "d", "chat_id": "e"}),
     ("DELETE", "/api/admin/alert-channels/lark-app", None),
+    ("POST", "/api/admin/alert-channels/lark-app/test", None),   # #768:静态段测试卡路由,同 admin 面
     ("POST", "/api/ops/items/2026-01-01-item-0000000000/decide",
      {"decision": "watch"}),
     ("DELETE", "/api/ops/agent-config/keys/api_keys/deadbeef", None),

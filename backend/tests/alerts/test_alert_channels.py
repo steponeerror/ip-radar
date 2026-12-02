@@ -229,9 +229,9 @@ def test_test_lark_app_unconfigured_valueerror(chan_env):
         ac.test_lark_app()
 
 
-def test_test_lark_app_sends_test_card(chan_env, monkeypatch):
+def test_test_lark_app_sends_test_card(chan_env):
     """#768 §4.2:凭据配置后 test_lark_app 走 _lark.send_card(transport 缝
-    = _http_json 模块名 monkeypatch,#615 纪律);message_id 拿到 = True,
+    显式注入,免私有名 patch,#615 纪律);message_id 拿到 = True,
     拿不到 = False;收件人是第 3 组的 chat_id。"""
     ac.set_lark_app(LARK_VALS)
     import ipdb._lark as lark
@@ -244,14 +244,14 @@ def test_test_lark_app_sends_test_card(chan_env, monkeypatch):
             return 200, {"tenant_access_token": "tt-fake"}
         return 200, {"data": {"message_id": "om_test"}}
 
-    monkeypatch.setattr(lark, "_http_json", fake_transport)
-    assert ac.test_lark_app() == {"sent": True}
+    def null_transport(*_a, **_k):
+        return 200, {"data": {}}
+
+    assert ac.test_lark_app(transport=fake_transport) == {"sent": True}
     assert "/im/v1/messages" in seen["url"]
     assert seen["payload"]["receive_id"] == LARK_VALS["chat_id"]
     assert seen["payload"]["msg_type"] == "interactive"
-    monkeypatch.setattr(lark, "_http_json",
-                        lambda *a, **k: (200, {"data": {}}))
-    assert ac.test_lark_app() == {"sent": False}
+    assert ac.test_lark_app(transport=null_transport) == {"sent": False}
 
 
 # ── HTTP 级 PUT(修批 P0-1/P0-3:pydantic 面在直调 set_all 时绕过,必须钉)──
@@ -317,28 +317,14 @@ def test_http_delete_lark_app_clears(chan_env, client_as_admin):
     assert all(f["configured"] is False for f in row["fields"].values())
 
 
-def test_http_lark_app_test_route(chan_env, client_as_admin, monkeypatch):
+def test_http_lark_app_test_route(chan_env, client_as_admin):
     """#768 §4.2 HTTP 层:静态段 /lark-app/test 先于 /{cid}/test 匹配
-    (声明序;若被 /{cid}/test 吃掉 cid="lark-app" 会变 422 未知 id);
-    未配置 → 422;配置后 → 200 {sent}。"""
+    (声明序)。序的证明 = 422 原因话术:静态路由回「未配置」;若被
+    /{cid}/test 吃掉(cid="lark-app"),test_channel 会回「未知渠道 id」。
+    发卡成功腿在单测(transport 缝),HTTP 层不再私有名 patch。"""
     r = client_as_admin.post("/api/admin/alert-channels/lark-app/test")
     assert r.status_code == 422
-    assert "lark_app" in r.text
-    ac.set_lark_app(LARK_VALS)
-    import ipdb._lark as lark
-    calls = []
-
-    def fake_transport(method, url, *, payload=None, headers=None):
-        calls.append(url)
-        if "/auth/v3/tenant_access_token" in url:
-            return 200, {"tenant_access_token": "tt-fake"}
-        return 200, {"data": {"message_id": "om_x"}}
-
-    monkeypatch.setattr(lark, "_http_json", fake_transport)
-    r = client_as_admin.post("/api/admin/alert-channels/lark-app/test")
-    assert r.status_code == 200
-    assert r.json() == {"sent": True}
-    assert any("/im/v1/messages" in u for u in calls)
+    assert "未配置" in r.text and "lark_app" in r.text
 
 
 def test_http_put_env_row_readonly(chan_env, client_as_admin, monkeypatch):

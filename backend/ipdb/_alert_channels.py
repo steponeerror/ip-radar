@@ -293,14 +293,16 @@ def test_channel(cid: str) -> dict:
     return {"ok": ok, "card_sent": card_sent}
 
 
-def test_lark_app() -> dict:
+def test_lark_app(*, transport=None) -> dict:
     """应用机器人「发张测试卡片」(#768 设计稿 §4.2/分叉 B):五凭据未配置
     → ValueError(路由 422,与 test_channel 未知 id 同形);配置了 →
     _lark.send_card 发 _lark.test_card()(无按钮测试卡),拿到 message_id
-    = sent True。返回 {sent: bool}。"""
+    = sent True。返回 {sent: bool}。
+    transport:HTTP 缝显式注入(send_card 同名参数透传,测试用,
+    免私有名 patch,#615 纪律);生产缺省 = _http_json。"""
     cfg = lark_app_credentials()
     if cfg is None:
         raise ValueError("lark_app 未配置:五项凭据要先在页面里填全并保存")
     from . import _lark   # 惰性:协议 adapter 独立可测
-    sent = _lark.send_card(cfg, _lark.test_card()) is not None
+    sent = _lark.send_card(cfg, _lark.test_card(), transport=transport) is not None
     return {"sent": sent}
