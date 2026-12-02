@@ -98,7 +98,7 @@ test("appendQueueRowLocked:失败面 fail-closed io_error(绝不无锁写)", asy
 // DOCS_ROOT=ops_root().parent ↔ node opsRootOf = DOCS_ROOT/ops ≡ python ops_root()。
 test("queue 落位对拍:python ops_root()/queue.md+QUEUE_LOCK_NAME ↔ node opsRootOf/queueLockPath 同址同文件", () => {
   const pyStore = fs.readFileSync(path.join(HERE, "..", "..", "..", "backend", "ipdb", "_ops_store.py"), "utf8");
-  const m = pyStore.match(/QUEUE_LOCK_NAME = "([^"]+)"/);
+  const m = pyStore.match(/^QUEUE_LOCK_NAME = "([^"]+)"/m);
   assert.ok(m, "_ops_store.py 缺 QUEUE_LOCK_NAME 字面量(锁路径契约漂移)");
   assert.equal(m[1], "queue.md.lock", "python 锁名漂移(须 = queue.md+'.lock')");
   assert.ok(pyStore.includes('ops_root() / "queue.md"'),
@@ -109,6 +109,9 @@ test("queue 落位对拍:python ops_root()/queue.md+QUEUE_LOCK_NAME ↔ node ops
   const pyRounds = fs.readFileSync(path.join(HERE, "..", "..", "..", "backend", "ipdb", "_ops_rounds.py"), "utf8");
   assert.match(pyRounds, /"DOCS_ROOT": str\(root\.parent\)/,
     "桥 _round_env 未注入 DOCS_ROOT=ops_root().parent(JS↔Python 同址链断)");
+  // root 绑定钉死(#784 评审 S-1):root 被改绑(不再 = python ops_root())时同址链断而上一行照绿
+  assert.match(pyRounds, /root = _ops_store\.ops_root\(\)/,
+    "_round_env 的 root 必须绑定 python ops_root()(改绑 = 同址链断)");
   // JS 侧实跑:opsRootOf({DOCS_ROOT}) → queue.md → 锁路径,与 python 字面量同址
   const docs = fs.mkdtempSync(path.join(os.tmpdir(), "v2-qpath-"));
   try {
@@ -118,9 +121,11 @@ test("queue 落位对拍:python ops_root()/queue.md+QUEUE_LOCK_NAME ↔ node ops
       "node 锁路径 = queue.md 同目录同名+.lock,须与 python ops_root()/QUEUE_LOCK_NAME 同址");
   } finally { fs.rmSync(docs, { recursive: true, force: true }); }
   // v2 写口接线钉死:ENQUEUE 步(steps.mjs)与候选卡(discover-candidate.mjs)两写口
-  // 都真消费锁封装(绕开 = queue_action 竞态窗复活)
+  // 真 import 锁封装(#784 评审 S-2:includes 会被文件头注释骗过,钉 import 语句本身;
+  // 绕开 = queue_action 竞态窗复活)
   for (const f of ["pipeline/steps.mjs", "pipeline/discover-candidate.mjs"]) {
     const src = fs.readFileSync(path.join(HERE, "../../pipeline-core", f), "utf8");
-    assert.ok(src.includes("appendQueueRowLocked"), `${f} 未消费 appendQueueRowLocked(竞态窗复活)`);
+    assert.match(src, /import \{ appendQueueRowLocked \} from "\.\.\/tools\/queue-lock\.mjs"/,
+      `${f} 未从 queue-lock.mjs import appendQueueRowLocked(竞态窗复活)`);
   }
 });
