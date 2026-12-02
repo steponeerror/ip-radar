@@ -166,10 +166,10 @@ def _gate_env():
 
 # 导入期快照:CLI 每次进程启动即等价 report_dir();保留模块属性作为
 # main() 的读取点与既有测试 monkeypatch 缝(tests/eval/test_eval_temporal)。
-# 定义已搬 cli_config(#726 第③笔);__main__ 经顶部 from .cli_config import re-export ——
-# 14 处包内惰性 import 与 15 处 monkeypatch(M.REPORT_DIR/M.report_dir)打的都是
-# __main__ 的名字,re-export 后 patch 缝与导入期快照时机一概不变。
-REPORT_DIR = report_dir()
+# 定义已搬 cli_config(#726 第③笔),顶部 from .cli_config import 的 REPORT_DIR 就是
+# 唯一定义(评审 S-1 删掉了这里重复的一次 report_dir());14 处包内惰性 import 与
+# 15 处 monkeypatch(M.REPORT_DIR/M.report_dir)打的都是 __main__ 的名字,re-export 后
+# patch 缝与导入期快照时机一概不变。
 CORPUS_PATH = _PKG_DIR / "corpus.json"                  # curated in-package asset (spec §5)
 NEUTRAL_ASSET = _PKG_DIR / "neutral_ips.json"           # W0 中性层静态资产(T1)
 
