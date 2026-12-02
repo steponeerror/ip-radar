@@ -338,6 +338,7 @@ function ConfigSection({ onUnauthorized }: { onUnauthorized: () => void }) {
     for (const [cellKey, raw] of Object.entries(keyInputs)) {
       if (!raw.trim()) continue; // 空串/空格 = save() 同口径跳过
       const [kind, id] = cellKey.split(":");
+      if (kind !== "api_keys" && kind !== "tool_keys") continue; // 收窄成 OpsAgentConfig 的键
       const displayed = kind === "api_keys" ? selected.has(id) : true;
       if (!displayed || (cfg![kind]?.[id]?.configured && !replacing.has(cellKey))) out.push(id);
     }
