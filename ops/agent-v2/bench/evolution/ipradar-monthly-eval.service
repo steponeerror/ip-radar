@@ -24,10 +24,13 @@
 [Unit]
 Description=ip-radar 月轮全量评估(每月 1 日)
 OnFailure=ipradar-lark-alert@%n.service
-EnvironmentFile=-%h/.config/ipradar/alert.env
 
 [Service]
 Type=oneshot
+# 修批(建议13装机自验发现):EnvironmentFile 只在 [Service] 节有效,
+# 写在 [Unit] 会被 systemd 静默忽略(alert.env 永远装不上,Lark 告警
+# 永远走退化文件路径)——挪进 [Service]。
+EnvironmentFile=-%h/.config/ipradar/alert.env
 # 现场改:<python-bin> = 带后端依赖的解释器目录(同 ipradar-digest 律)
 Environment="PATH=<python-bin>:/usr/local/bin:/usr/bin:/bin"
 # 现场改:<repo> = 主检出根
