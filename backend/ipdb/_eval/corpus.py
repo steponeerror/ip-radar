@@ -4,11 +4,13 @@ reserved) + a frozen neutral stratum (W0 layer 2) + a dynamic candidate
 stratum. The frozen part is a curated asset tracked in git for
 reproducibility; the candidate stratum is sampled fresh per evaluation.
 """
+import gzip
 import hashlib
 import ipaddress
 import json
 import random
 import re
+import zlib
 from dataclasses import dataclass, field, asdict
 from ipaddress import IPv4Address
 from pathlib import Path
@@ -26,18 +28,69 @@ _IP_RE = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}(?:/\d+)?\b")
 # errors="ignore") 当文本采样,偏移 ~4242186 处 0xFC 丢失拼出 460.0.3.4,
 # 12 月月轮 all 腿 AddressValueError 崩(11 月没崩是字节运气)。压缩类
 # 扩展名直接判;无扩展名的二进制(首 8 KiB 含 NUL 或 gzip magic)兜底。
+# #754:.gz 移出直跳集合 —— gzip 可流式解压(rir_abuse / dbip_city /
+# geolite_city 原始件全是 gzip,#753 后一直 INSUFFICIENT-SAMPLE),改走
+# _read_gz_text 可解压分支;其余压缩后缀(.zip/.bz2/.xz/…)本期仍整文件
+# 跳过(留扩展位:需要时按各自库同型加分支,不动守卫语义)。
 _BINARY_SUFFIXES = frozenset(
-    {".gz", ".zip", ".bz2", ".xz", ".zst", ".7z", ".tar"})
+    {".zip", ".bz2", ".xz", ".zst", ".7z", ".tar"})
 _GZIP_MAGIC = b"\x1f\x8b"
+
+# #754:.gz 可流式解压采样后缀(扩展名精确匹配;无扩展名的 gzip 件仍由
+# _is_binary_file 的 magic 兜底判二进制跳过,不在此列)。
+_DECOMPRESS_SUFFIXES = frozenset({".gz"})
+
+# #754:.gz 解压后单文件读入上限(哲学 9「性能是预算出来的」:流式有上限,
+# 不许整文件解到内存/盘;64 MiB 原始字节 + 逐行解码副本 ≈ 128 MB 峰值,
+# 在 200 MB 解压预算内;377 MB 的 ripe.db.gz 读前 64 MiB 即停)。
+GZ_SAMPLE_BYTES = 64 * 1024 * 1024
+
+
+def _read_gz_text(path: Path, stats: dict[str, int] | None) -> str:
+    """流式解压 .gz 原始件(#754):按行解、逐行解码,解压后字节累计到
+    GZ_SAMPLE_BYTES 即停并计 gz_truncated_files(哲学 9:不许整文件解到
+    内存/盘);截断前已解出的行仍返回 —— 证据不灭失(哲学 1)。成功读入
+    (含截断)计 gz_files_read;解压失败(伪 gz / 坏块:BadGzipFile⊂
+    OSError / EOFError / zlib.error)回退 #747 守卫语义计
+    skipped_binary_files,已解出的部分文本仍返回、无部分则空文本。"""
+    chunks: list[str] = []
+    total = 0
+    try:
+        with gzip.open(path, "rb") as f:
+            for raw in f:
+                chunks.append(raw.decode("utf-8", errors="ignore"))
+                total += len(raw)
+                if total >= GZ_SAMPLE_BYTES:
+                    _count_skip(stats, "gz_truncated_files")
+                    break
+    except (OSError, EOFError, zlib.error):
+        _count_skip(stats, "skipped_binary_files")
+        return "".join(chunks)
+    _count_skip(stats, "gz_files_read")
+    return "".join(chunks)
 
 
 def _is_binary_file(path: Path) -> bool:
-    """原始文件是否二进制(#747 采样守卫;判据见 _BINARY_SUFFIXES 注)。"""
+    """原始文件是否二进制(#747 采样守卫;判据见 _BINARY_SUFFIXES 注)。
+    #754:.gz 不在此判(走 _read_gz_text 可解压分支);无扩展名的 gzip 件
+    仍被下面 gzip magic 兜底判出。"""
     if path.suffix.lower() in _BINARY_SUFFIXES:
         return True
     with path.open("rb") as f:
         head = f.read(8192)
     return b"\x00" in head or head.startswith(_GZIP_MAGIC)
+
+
+def _read_source_file(path: Path,
+                      stats: dict[str, int] | None) -> str:
+    """单原始文件读入统一口(#754 抽出):.gz 走流式解压分支,其余过
+    #747 二进制守卫,再当文本读。目录源与单文件源共用,守卫语义一致。"""
+    if path.suffix.lower() in _DECOMPRESS_SUFFIXES:
+        return _read_gz_text(path, stats)
+    if _is_binary_file(path):
+        _count_skip(stats, "skipped_binary_files")
+        return ""   # 在场但整文件不可读:空文本,非「缺路径」
+    return path.read_text(errors="ignore")
 
 
 def _count_skip(stats: dict[str, int] | None, key: str) -> None:
@@ -109,7 +162,10 @@ def _source_raw_text(source,
     静默空转(gate 候选键集排除 0/0 判例)。
     #747:二进制文件整文件跳过(rir_abuse 的 ripe.db.gz 判例),传入
     stats 时把跳过数记进 stats["skipped_binary_files"] —— 无 stats 的
-    调用方(keysets/metrics 快照面)同样受守卫保护,只是不计数。"""
+    调用方(keysets/metrics 快照面)同样受守卫保护,只是不计数。
+    #754:.gz 原始件不再跳过,改走 _read_gz_text 流式解压(上限
+    GZ_SAMPLE_BYTES,截断/计数见其注);解压后的文本仍受二进制守卫语义
+    约束(伪 gz 解压失败 = skipped_binary_files)。"""
     path = getattr(source, "_path", None)
     if not path:
         return None
@@ -118,16 +174,10 @@ def _source_raw_text(source,
         for p in sorted(path.iterdir()):
             if not p.is_file():
                 continue
-            if _is_binary_file(p):
-                _count_skip(stats, "skipped_binary_files")
-                continue
-            chunks.append(p.read_text(errors="ignore"))
+            chunks.append(_read_source_file(p, stats))
         return "\n".join(chunks)
     if path.is_file():
-        if _is_binary_file(path):
-            _count_skip(stats, "skipped_binary_files")
-            return ""        # 在场但整文件不可读:空文本,非「缺路径」
-        return path.read_text(errors="ignore")
+        return _read_source_file(path, stats)
     return None
 
 
@@ -171,9 +221,11 @@ def sample_source_ips_with_stats(source, n: int,
                                  run_seed: int | None = None,
                                  ) -> tuple[list[str], dict[str, int]]:
     """sample_source_ips + 采样跳过统计(#747:二进制文件/非法 token 的
-    跳过写进该源样本工件,宁少算 + 一切声明可证伪)。stats 两键恒在,
-    无跳过时值 0(工件 schema 稳定)。"""
-    stats = {"skipped_binary_files": 0, "invalid_ip_tokens": 0}
+    跳过写进该源样本工件,宁少算 + 一切声明可证伪;#754 增 .gz 流式解压
+    计数 gz_files_read / gz_truncated_files)。stats 四键恒在,无跳过时
+    值 0(工件 schema 稳定)。"""
+    stats = {"skipped_binary_files": 0, "invalid_ip_tokens": 0,
+             "gz_files_read": 0, "gz_truncated_files": 0}
     ips = sample_source_ips(source, n, rng, run_seed, stats)
     return ips, stats
 

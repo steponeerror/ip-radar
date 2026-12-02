@@ -189,34 +189,96 @@ def test_run_for_source_records_run_seed(tmp_path):
 def test_sample_source_ips_skips_binary_files_and_invalid_tokens(tmp_path):
     """#747:二进制原始文件整文件跳过 + 非法 IP token 丢弃,跳过必须计数
     进 stats,不静默(12 月月轮 all 腿崩在 ripe.db.gz 被 read_text(
-    errors="ignore") 当文本、0xFC 丢失拼出 460.0.3.4 的判例)。"""
+    errors="ignore") 当文本、0xFC 丢失拼出 460.0.3.4 的判例)。
+    #754:.gz 改走流式解压分支后,伪 gz(魔数不对)解压失败仍回退守卫
+    计数 skipped_binary_files,#747 判例的字节构不回退成文本采样。"""
     from ipdb._eval.corpus import sample_source_ips_with_stats
     d = tmp_path / "rir"
     d.mkdir()
     # 正常文本文件,含一条正则放行但 ip_address 拒收的 token(460 八位组)
     (d / "good.txt").write_text("1.2.3.4\n460.0.3.4\n5.6.7.8\n")
     # 假 .gz:字节与 12 月判例同构(b'$460.0.3' + 0xFC + b'4'),9.9.9.9 在场
+    # (#754 后:非 gzip 魔数 → 解压失败 → 回退守卫计数,token 仍不采)
     (d / "ripe.db.gz").write_bytes(b"$460.0.3" + b"\xfc" + b"4 and 9.9.9.9\n")
     # 无扩展名二进制:首 8 KiB 含 NUL 兜底判
     (d / "blob").write_bytes(b"7.7.7.7\x00binaryish")
     src = _FakeSource("rir", d)
     ips, stats = sample_source_ips_with_stats(src, n=10, rng=random.Random(0))
     assert set(ips) == {"1.2.3.4", "5.6.7.8"}   # 二进制文件里的 token 全不采
-    assert stats == {"skipped_binary_files": 2, "invalid_ip_tokens": 1}
+    assert stats == {"skipped_binary_files": 2, "invalid_ip_tokens": 1,
+                     "gz_files_read": 0, "gz_truncated_files": 0}
     # 旧签名(不带 stats)行为不变:仍回列表,守卫照常生效
     assert sample_source_ips(src, n=10, rng=random.Random(0)) == ips
 
 
 def test_sample_source_ips_single_binary_file_returns_empty(tmp_path):
-    """#747:单文件源整个是二进制 → 空文本(非「缺路径」的 None 语义),
-    rir_abuse 整目录 .gz 的目录源同走 skipped 计数。"""
+    """#747:单文件源整个是二进制 → 空文本(非「缺路径」的 None 语义)。
+    #754 后:gzip 魔数开头的坏 gz 走解压分支,解压失败(zlib.error)回退
+    守卫计数,返回同样是空文本、非「缺路径」。"""
     from ipdb._eval.corpus import sample_source_ips_with_stats
     raw = tmp_path / "feed.gz"
     raw.write_bytes(b"\x1f\x8b" + b"\x00" * 64)
     ips, stats = sample_source_ips_with_stats(
         _FakeSource("s", raw), n=10, rng=random.Random(0))
     assert ips == []
-    assert stats == {"skipped_binary_files": 1, "invalid_ip_tokens": 0}
+    assert stats == {"skipped_binary_files": 1, "invalid_ip_tokens": 0,
+                     "gz_files_read": 0, "gz_truncated_files": 0}
+
+
+def test_sample_source_ips_reads_real_gzip_streaming(tmp_path):
+    """#754:真 gzip 原始件(rir_abuse/dbip_city/geolite_city 判例)流式
+    解压采样:合法 IP 采得到,gz_files_read = 1,不再永远
+    INSUFFICIENT-SAMPLE。"""
+    import gzip as _gzip
+    from ipdb._eval.corpus import sample_source_ips_with_stats
+    raw = tmp_path / "ripe.db.gz"
+    raw.write_bytes(_gzip.compress(
+        b"# comment\n203.0.113.5\n198.51.100.7\n"))
+    ips, stats = sample_source_ips_with_stats(
+        _FakeSource("s", raw), n=10, rng=random.Random(0))
+    assert set(ips) == {"203.0.113.5", "198.51.100.7"}
+    assert stats == {"skipped_binary_files": 0, "invalid_ip_tokens": 0,
+                     "gz_files_read": 1, "gz_truncated_files": 0}
+
+
+def test_sample_source_ips_gz_truncates_at_cap_bounded_memory(
+        tmp_path, monkeypatch):
+    """#754:解压后字节超 GZ_SAMPLE_BYTES 即停,计 gz_truncated_files;
+    峰值内存(tracemalloc)远小于解压全量 —— 流式,不许整文件进内存
+    (哲学 9;夹具把帽 monkeypatch 到 1 MiB,解压体 70 MiB)。"""
+    import gzip as _gzip
+    import tracemalloc
+    import ipdb._eval.corpus as corpus_mod
+    from ipdb._eval.corpus import sample_source_ips_with_stats
+    monkeypatch.setattr(corpus_mod, "GZ_SAMPLE_BYTES", 1024 * 1024)
+    line = b"203.0.113.9\n"
+    block = line * (1024 * 1024 // len(line))          # ~1 MiB 重复行
+    data = block * 70                                   # ~70 MiB 解压后
+    raw = tmp_path / "big.gz"
+    raw.write_bytes(_gzip.compress(data))
+    tracemalloc.start()
+    ips, stats = sample_source_ips_with_stats(
+        _FakeSource("s", raw), n=10, rng=random.Random(0))
+    _, peak = tracemalloc.get_traced_memory()
+    tracemalloc.stop()
+    assert stats == {"skipped_binary_files": 0, "invalid_ip_tokens": 0,
+                     "gz_files_read": 1, "gz_truncated_files": 1}
+    assert ips                                          # 截断前已解出的 token 仍采(证据不灭失)
+    assert peak < 50 * 1024 * 1024
+
+
+def test_bz2_still_skipped_as_binary(tmp_path):
+    """#754:可流式解压本期只开 .gz;.bz2 仍按二进制整文件跳过并计数
+    (留扩展位,同型新格式需要时按各自库加分支)。"""
+    import bz2
+    from ipdb._eval.corpus import sample_source_ips_with_stats
+    raw = tmp_path / "feed.bz2"
+    raw.write_bytes(bz2.compress(b"203.0.113.5\n198.51.100.7\n"))
+    ips, stats = sample_source_ips_with_stats(
+        _FakeSource("s", raw), n=10, rng=random.Random(0))
+    assert ips == []
+    assert stats == {"skipped_binary_files": 1, "invalid_ip_tokens": 0,
+                     "gz_files_read": 0, "gz_truncated_files": 0}
 
 
 def test_run_for_source_writes_sampling_stats_into_artifact(tmp_path):
@@ -233,7 +295,9 @@ def test_run_for_source_writes_sampling_stats_into_artifact(tmp_path):
                               out_dir=tmp_path, benign=_FakeBenign())
     rep = json.loads(Path(js).read_text())
     assert rep["sampling_stats"] == {"skipped_binary_files": 0,
-                                     "invalid_ip_tokens": 0}
+                                     "invalid_ip_tokens": 0,
+                                     "gz_files_read": 0,
+                                     "gz_truncated_files": 0}
     md = Path(js).with_suffix(".md")
     if md.exists():
         assert "采样跳过" not in md.read_text()   # 无跳过不占人读行

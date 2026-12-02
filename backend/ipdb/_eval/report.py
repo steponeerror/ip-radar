@@ -70,11 +70,15 @@ def render_md(source: str, verdict: Verdict, metrics: dict[str, Metric],
         lines += ["", "## Independence-suspicion FLAGS", ""]
         for pair, ocval in verdict.suspicion_flags:
             lines.append(f"- `{pair[0]}` × `{pair[1]}`: OC={ocval:.2f} (> threshold; probable shared upstream)")
-    # #747:人读工件带采样跳过行(只在有跳过时占一行;数字永远在 JSON 件里)
-    if sampling_stats and (sampling_stats.get("skipped_binary_files", 0)
-                           or sampling_stats.get("invalid_ip_tokens", 0)):
-        lines += ["", f"采样跳过: 二进制 {sampling_stats.get('skipped_binary_files', 0)} 文件, "
-                      f"非法 token {sampling_stats.get('invalid_ip_tokens', 0)}"]
+    # #747/#754:人读工件带采样统计行(有跳过或有解压读取时占一行;数字
+    # 永远在 JSON 件里;行文案 = 任务书钦定)
+    st = sampling_stats or {}
+    if (st.get("skipped_binary_files", 0) or st.get("invalid_ip_tokens", 0)
+            or st.get("gz_files_read", 0) or st.get("gz_truncated_files", 0)):
+        lines += ["", f"采样跳过: 二进制 {st.get('skipped_binary_files', 0)} 文件, "
+                      f"非法 token {st.get('invalid_ip_tokens', 0)};"
+                      f"解压读取 {st.get('gz_files_read', 0)} 文件"
+                      f"(截断 {st.get('gz_truncated_files', 0)})"]
     lines += ["", "_Verdict gates are weight-invariant; SOURCE_RELIABILITY is not a verdict lever._",
               "_FP-proxy is a collateral-damage proxy, not absolute precision._"]
     return "\n".join(lines) + "\n"
