@@ -1,11 +1,12 @@
 // steps-units.test.mjs — steps.mjs 纯函数面 + ops-items.mjs 折叠族/镜像 digest 单元
-// (#607 票 A;设计稿 §2.2:被 VERIFY/RETRO 编排面消费,此前无独立单测)。五面:
+// (#607 票 A;设计稿 §2.2:被 VERIFY/RETRO 编排面消费,此前无独立单测)。六面:
 // ①normalizeRules 闭集校验+review_at 缺省补采纳+90 天;②retroDiff 四产出(命中统计/
 //   到点复审/机械误判候选/两通道矛盾);③hidSlug/LEDGER_TAGS/RULE_* 闭集派生面;
 // ④跨语言字面量:foldErrorFamily FOLD_GOLDEN 全表 + mirrorDigestForTest 金常量
 //   (Python 半 = backend/tests/test_ops_mirror_literals.py,#559 票 B 已加,
 //   对拍半边——2026-11-29 评审问题 7 改口径:现在还没有,不是已经有了);
-//   ⑤itemSignature 查表(bucket 闭集外掷错)。
+//   ⑤itemSignature 查表(bucket 闭集外掷错);⑥classifyEnqueue 三判据分类
+//   (#772:S-8 票 A 残留补钉——旧 selftest-pipeline 两例已退役)。
 import test from "node:test";
 import assert from "node:assert/strict";
 import path from "node:path";
@@ -169,4 +170,38 @@ test("itemSignature:unreachable→download 族/frozen→staleness age_gt_2x_refr
   assert.throws(() => itemSignature({ bucket: "slow" }), (e) => e.code === "infra" && /bucket 闭集外/.test(e.message));
   assert.equal(fullDedupKey({ source: "ciarm", bucket: "frozen" }), "ciarm|staleness|age_gt_2x_refresh");
   assert.deepEqual(CAUSE_GROUP_BY_BUCKET, { frozen: "staleness", unreachable: "download_failure" });
+});
+
+// ⑥ classifyEnqueue 三判据分类纯函数(#384 提取;#772:S-8 票 A 残留补钉——旧
+// selftest-pipeline 两例已退役,生产双消费:发现轮 ENQUEUE 步 steps.mjs:921 +
+// v2 issue 出口 enqueue-issues.mjs:301)。判据=常量在代码(排他率门
+// ENQUEUE_EXCLUSIVITY_GATE=0.25,模型无权改):改坏任一判据行(如门槛 0.25→0.99、
+// evidence 判式取反)本测即红。#358 三出口面:enqueued / skipped(带 reasons) /
+// flagged(仅排他单项不过+notes 声明质量案,不进 skipped=证据不静默丢)。
+test("classifyEnqueue:全过=enqueued;缺判据=skipped 带 reasons;仅排他不过+质量案=flagged;缺席 measure=三因", () => {
+  const shortlist = { candidates: [
+    { name: "Example Feed ABC", notes: "" },             // 三判据全过 → enqueued
+    { name: "Skipped_Evidence", notes: "" },             // 证据不过 → skipped["evidence"]
+    { name: "Flag Quality Case", notes: "同维度质量案" }, // 仅排他不过+质量案 → flagged
+    { name: "No-Notes Excl", notes: "" },                // 仅排他不过无质量案 → skipped["exclusivity"]
+    { name: "Ghost Candidate", notes: "" },              // measure 无此候选 → skipped 三因
+  ] };
+  const measure = { results: [
+    { candidate: "example_feed_abc", evidence_local_ok: true, exclusivity_estimate: 0.4, control_executable: true },
+    { candidate: "skipped_evidence", evidence_local_ok: false, exclusivity_estimate: 0.9, control_executable: true },
+    { candidate: "flag_quality_case", evidence_local_ok: true, exclusivity_estimate: 0.1, control_executable: true },
+    { candidate: "no_notes_excl", evidence_local_ok: true, exclusivity_estimate: 0.1, control_executable: true },
+  ] };
+  const { enqueued, skipped, flagged } = S.classifyEnqueue(shortlist, measure);
+  assert.deepEqual(enqueued,
+    [{ candidate: "example_feed_abc", name: "Example Feed ABC", reasons: [] }], "全过候选入 enqueued 且零 reasons");
+  assert.deepEqual(skipped, [
+    { candidate: "skipped_evidence", name: "Skipped_Evidence", reasons: ["evidence"] },
+    { candidate: "no_notes_excl", name: "No-Notes Excl", reasons: ["exclusivity"] },
+    { candidate: "ghost_candidate", name: "Ghost Candidate", reasons: ["evidence", "exclusivity", "control"] },
+  ], "skipped 行带 reasons(人裁可回算),缺席 measure=三因齐发");
+  assert.deepEqual(flagged,
+    [{ candidate: "flag_quality_case", name: "Flag Quality Case", reasons: ["exclusivity"], exclusivity_estimate: 0.1 }],
+    "FLAG 面:仅排他单项不过+质量案声明,带排他率读数(不进 skipped)");
+  assert.equal(S.ENQUEUE_EXCLUSIVITY_GATE, 0.25, "判据常量钉死(spec T1;T4 北星校准走旋钮前不动)");
 });
