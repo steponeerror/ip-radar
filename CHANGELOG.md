@@ -4,6 +4,11 @@
 
 ## Unreleased
 
+### 变更 Changed
+
+  - **CORS 从 `*` 收窄为白名单(#761,#19 公网暴露面加固)**:`backend/main.py` 的 `allow_origins` 改为从环境 `IP_RADAR_CORS_ORIGINS`(逗号分隔)读,缺省 = 演示站域 `https://ipradar.huxiao0207.dpdns.org` + 桌面端 Tauri 三形 origin(`tauri://localhost`/`http://tauri.localhost`)+ 开发源(`http://localhost:1420`/`http://localhost:5173`);白名单外的跨源请求不再拿到 `access-control-allow-origin`(预检直接 400)。`allow_credentials` 维持缺省 False(与显式白名单共存无冲突);env 置了但无有效源(带 scheme 才算)回落缺省,手误不灭 CORS。**部署前在 `.env.local` 加 `IP_RADAR_CORS_ORIGINS=https://ipradar.huxiao0207.dpdns.org`(缺省已含演示站域,不加也能跑)**。桌面端主链路走 Rust reqwest(不发 Origin),不受影响。测试:`backend/tests/core/test_cors_origins.py`(缺省表逐源、非白名单无头、预检两头、env 整表替换/空回落)。
+  - **CORS narrowed from `*` to an allowlist (#761, #19 public-exposure hardening)**: `allow_origins` in `backend/main.py` now reads `IP_RADAR_CORS_ORIGINS` (comma-separated); default = the demo domain `https://ipradar.huxiao0207.dpdns.org` + Tauri v2 webview origins (`tauri://localhost` / `http://tauri.localhost`) + dev origins (`http://localhost:1420` / `http://localhost:5173`). Cross-origin requests from non-listed origins no longer receive `access-control-allow-origin` (preflights answer 400). `allow_credentials` stays default False (no conflict with an explicit allowlist); an env value with no valid entries (scheme required) falls back to the default so a deploy typo cannot kill CORS entirely. **Before deploying, add `IP_RADAR_CORS_ORIGINS=https://ipradar.huxiao0207.dpdns.org` to `.env.local` (the default already includes the demo domain)**. The desktop app's main path goes through Rust reqwest (no Origin header) and is unaffected. Tests: `backend/tests/core/test_cors_origins.py`.
+
 ### 新增 Added
 
   - **镜像同步拆出独立周跑(#752 ①)**:生产卷镜像三面同步(main → truth-v2 → honyport,面顺序坑照旧)从月轮壳拆成独立入口 `scripts/mirror_sync.sh`(不吃「工作区 clean」守卫,独立备份动作与评估读数解耦;写心跳件 `backend/data/eval/mirror-sync-heartbeat`:时间 + 三面 rc + 字节数),配套 systemd user 单元 `scripts/systemd/ipradar-mirror-sync.{service,timer}`(每周一 03:30 本地时区,`Persistent=true` 补跑)与失败告警模板 `ipradar-lark-alert@.service`(OnFailure= 推 Lark,通道 env 同 daily-digest;未配则退化为写 `~/.ipradar/alerts/mirror-sync-failed.log`)。**工具已就位,定时器装机后生效(装机步骤见 `docs/agents/working-rules.md`「备份与月轮」节);装机之前备份节奏仍是月轮陪跑,本文不写「备份已完成」。**月轮不再自带同步逻辑,改为委托同一脚本(带 `--no-bundle`)。
