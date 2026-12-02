@@ -12,6 +12,7 @@ import path from "node:path";
 const HERE = import.meta.dirname;
 const { appendQueueRowCore, appendQueueRowLocked, queueLockPath, QUEUE_LOCK_SUFFIX, LOCK_WAIT_S } =
   await import(path.join(HERE, "../../pipeline-core/tools/queue-lock.mjs"));
+const { opsRootOf } = await import(path.join(HERE, "../round-ctx.mjs"));
 
 const ev = (v = 1) => [{ call_id: "test", field: "k", value: v }];
 const HEADER_FIRST_LINE = "# 源生命周期动作队列(三写口:ops 轮 queue_action · 发现轮 ENQUEUE 候选行 · 发现轮候选卡 appendCandidateCard;后两路 action=PROPOSE 一词一拼;行由 host 模板渲染,rationale 只落工件)";
@@ -87,4 +88,44 @@ test("appendQueueRowLocked:失败面 fail-closed io_error(绝不无锁写)", asy
     const good = await appendQueueRowLocked({ queueFile: qf, action: "ENQUEUE", source: "ok_src", round: "r", evidence: ev() });
     assert.equal(good.ok, true);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+// ── #772:JS↔Python queue 落位路径对拍哨(#559 票 A 删 selftest-contract 时一并退役
+// 的对拍哨复刻,适配 v2 落位链 opsRootOf(round-ctx.mjs:14);形制沿旧哨=python 文本
+// 解析抽字面量 ↔ JS 实跑,CI frontend job 无 backend python 依赖,不 import ipdb)。
+// 两侧各自推导 queue.md/锁路径会漂移 = 双边锁开窗互不互认(#139 挂账②),同址链:
+// python ops_root()/queue.md(+锁名 QUEUE_LOCK_NAME)↔ 桥 _ops_rounds._round_env 注入
+// DOCS_ROOT=ops_root().parent ↔ node opsRootOf = DOCS_ROOT/ops ≡ python ops_root()。
+test("queue 落位对拍:python ops_root()/queue.md+QUEUE_LOCK_NAME ↔ node opsRootOf/queueLockPath 同址同文件", () => {
+  const pyStore = fs.readFileSync(path.join(HERE, "..", "..", "..", "backend", "ipdb", "_ops_store.py"), "utf8");
+  const m = pyStore.match(/^QUEUE_LOCK_NAME = "([^"]+)"/m);
+  assert.ok(m, "_ops_store.py 缺 QUEUE_LOCK_NAME 字面量(锁路径契约漂移)");
+  assert.equal(m[1], "queue.md.lock", "python 锁名漂移(须 = queue.md+'.lock')");
+  assert.ok(pyStore.includes('ops_root() / "queue.md"'),
+    "python queue.md 落位必须 = ops_root()/queue.md(_ops_store.append_queue)");
+  assert.ok(pyStore.includes("ops_root() / QUEUE_LOCK_NAME"),
+    "queue_lock_path 必须 = ops_root()/QUEUE_LOCK_NAME(与 queue.md 同目录)");
+  // 同址链桥钉死:桥不注入 DOCS_ROOT=ops_root().parent → node 侧落位失锚
+  const pyRounds = fs.readFileSync(path.join(HERE, "..", "..", "..", "backend", "ipdb", "_ops_rounds.py"), "utf8");
+  assert.match(pyRounds, /"DOCS_ROOT": str\(root\.parent\)/,
+    "桥 _round_env 未注入 DOCS_ROOT=ops_root().parent(JS↔Python 同址链断)");
+  // root 绑定钉死(#784 评审 S-1):root 被改绑(不再 = python ops_root())时同址链断而上一行照绿
+  assert.match(pyRounds, /root = _ops_store\.ops_root\(\)/,
+    "_round_env 的 root 必须绑定 python ops_root()(改绑 = 同址链断)");
+  // JS 侧实跑:opsRootOf({DOCS_ROOT}) → queue.md → 锁路径,与 python 字面量同址
+  const docs = fs.mkdtempSync(path.join(os.tmpdir(), "v2-qpath-"));
+  try {
+    const opsRoot = opsRootOf({ DOCS_ROOT: docs });
+    assert.equal(opsRoot, path.join(docs, "ops"), "node ops 树落位漂移(须 = DOCS_ROOT/ops)");
+    assert.equal(queueLockPath(path.join(opsRoot, "queue.md")), path.join(docs, "ops", m[1]),
+      "node 锁路径 = queue.md 同目录同名+.lock,须与 python ops_root()/QUEUE_LOCK_NAME 同址");
+  } finally { fs.rmSync(docs, { recursive: true, force: true }); }
+  // v2 写口接线钉死:ENQUEUE 步(steps.mjs)与候选卡(discover-candidate.mjs)两写口
+  // 真 import 锁封装(#784 评审 S-2:includes 会被文件头注释骗过,钉 import 语句本身;
+  // 绕开 = queue_action 竞态窗复活)
+  for (const f of ["pipeline/steps.mjs", "pipeline/discover-candidate.mjs"]) {
+    const src = fs.readFileSync(path.join(HERE, "../../pipeline-core", f), "utf8");
+    assert.match(src, /import \{ appendQueueRowLocked \} from "\.\.\/tools\/queue-lock\.mjs"/,
+      `${f} 未从 queue-lock.mjs import appendQueueRowLocked(竞态窗复活)`);
+  }
 });
