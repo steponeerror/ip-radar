@@ -53,9 +53,15 @@ import { enqueueStageIssueExit } from "../tools/enqueue-issues.mjs"; // #563:ENQ
 import { benchScan } from "../bench/scan.mjs"; // bench SCAN 变体(票 #318:候选宇宙=仅 NEEDS 面;real 面走 runStage 旧步不受影响)
 import { writeRoundReport } from "../../pipeline-core/pipeline/round-report.mjs"; // #403:轮报告件单源(v2 零复制 import v1;bench 轮照写=沙箱 opsRoot 天然隔离)
 import { writeTerminalRoundState, writeOwnedRoundState, writeAbortRoundState } from "./round-state.mjs"; // #408:CLOSE 终态回写 state.json 镜像(与报告件同接线点);#415:失败/中止出口同写(属主校验/中止不掷错包装在内)
+import { classifyModelError } from "./model-errors.mjs"; // #777:模型失败面限流分类(账户级 429 直落终态不重试;分类判定单源在彼)
 import { shortlistBenchPromptPath } from "../run-discover.mjs"; // bench SHORTLIST 基准提示词路径(票 #319;函数声明面循环安全:run-discover↔tasks 仅运行时互引)
 
 const sha = (s) => crypto.createHash("sha256").update(s).digest("hex").slice(0, 16);
+// 末条 pi.assistant 的 errorMessage(pi-ai formatProviderError 形 "<status>: <body>";#777 分类输入,
+// model-round.mjs:49 lastErrorMessage 同形拷形;块级缺省 null=faux 面无此字段)。取不到(读败)=
+// 分类缺席,宁少算。
+const lastErrorMessageOf = (view) =>
+  (view?.entries?.filter((e) => e.kind === "pi.assistant").at(-1)?.model ?? [])[0]?.errorMessage ?? null;
 
 export const DISCOVER_TASK_NAME = "ops.discover-round";
 export const DISCOVER_PHASES = Object.freeze(["scan", "shortlist", "measure", "enqueue", "retro", "close"]);
@@ -342,8 +348,27 @@ async function shortlistSubmit(task, runtime, context, s) {
 
   const submission = await conversation.submit({ type: "input", content: s.userMsg, requestId }, context);
   const settled = await submission.wait(context); // 恰好一次;同 key 崩溃重放不双花
-  if (settled.status !== "done") { // unanswered(中止/机故障)→ 旧 retry≤1:attempt+1 新 requestId 再来
-    if (attempt >= 2) return finishFailed(runtime, context, { message: `SHORTLIST:submission_${settled.status}`, detail: { code: "model_face", stage: "SHORTLIST" } }, s.ctx);
+  if (settled.status !== "done") { // unanswered(中止/机故障)/会话层重试耗尽 → 旧 retry≤1 面(#777:先过失败分类,账户级直落终态不重试)
+    // #777:失败先过模型失败面分类(分类件单源 model-errors.mjs;errorMessage 在末条助手消息
+    // ——submission 层失败时 generation.js classify 的失败 commit 也已 appendAssistant,model-round.mjs
+    // lastErrorMessage 同源取法,本文件拷形为 lastErrorMessageOf)。账户级 429(1302/1308/配额耗尽
+    // 文案;2026-12-02 16:28 实测 1308「已达到 5 小时的使用上限」)=同账户时间窗配额尽,等待重试
+    // 要到重置点,任务级再重试=白烧(AGENTS.md 并行派发纪律:账户级 429 判不可重试,停批不自行重试)
+    // → 直落终态(终态名/出口同旧 failed 面),错误原因带分类名与上游文案摘要;读败/分类缺席=维持
+    // 旧重试面(宁少算)。单请求 429 等其余失败照旧 attempt+1 重发新 requestId(失败回合同计入账,
+    // P0-③ 旧律不变)。
+    let errMsg = null;
+    try { errMsg = lastErrorMessageOf(await runtime.context(s.convId, context)); } catch { errMsg = null; } // 读败=分类缺席,宁少算
+    const cls = classifyModelError(errMsg);
+    if (cls === "account_rate_limited" || attempt >= 2) {
+      const account = cls === "account_rate_limited";
+      return finishFailed(runtime, context, {
+        message: account
+          ? `SHORTLIST:submission_${settled.status}:账户级限流(account_rate_limited)不重试:${errMsg ?? "上游文案不可读"}`
+          : `SHORTLIST:submission_${settled.status}`,
+        detail: { code: account ? "account_rate_limited" : "model_face", stage: "SHORTLIST" },
+      }, s.ctx);
+    }
     // P0-③ attempt 即调用(旧律 budget.mjs:34「重试同计」):失败 attempt 同步入账 modelCalls,
     // 否则相位边界提交的 cur.modelCalls+1 会漏掉全部失败回合;usage 不补(UsageDoc 会话
     // 累计面,失败回合 usage 已自然含在下一次 usageNow 读数里)

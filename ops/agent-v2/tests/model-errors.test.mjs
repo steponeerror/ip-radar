@@ -42,6 +42,23 @@ test("classifyModelError:429+1302=账户级;429 非 1302/限流说法=单请求;
   assert.equal(classifyModelError(42), null);
 });
 
+// ── #777 账户级扩面:code 1308/配额耗尽文案=账户级;普通 429 仍=单请求 ─────────
+test("#777 classifyModelError:429+1308/使用上限文案=账户级;普通 429=单请求;1308 在别处≠code 键", () => {
+  // 实测账户级报文(2026-12-02 16:28,智谱 5 小时窗配额耗尽;formatProviderError 两形)
+  assert.equal(classifyModelError('429: {"code":"1308","message":"已达到 5 小时的使用上限，请等待重置"}'), "account_rate_limited");
+  assert.equal(classifyModelError('glm-4.7 (429): {"code":"1308","message":"已达到 5 小时的使用上限"}'), "account_rate_limited", "括号前缀形同认");
+  // 等价文案兑底(code 键缺席):配额耗尽/使用上限的说法(pi-ai retry.js 同类判订阅级)
+  assert.equal(classifyModelError('429: {"message":"usage limit reached, resets in 3h"}'), "account_rate_limited");
+  // 收紧同律(#490 评审建议1):1308 出现在别处(请求编号/时间戳)≠code 键,仍归单请求
+  assert.equal(classifyModelError('429: {"req_id":"1308-a","code":"1210","message":"limited"}'), "rate_limited", "1308 在请求编号里≠code 键");
+  assert.equal(classifyModelError("429: window reset at 1308ms, retry later"), "rate_limited", "1308 在时间戳里≠code 键");
+  // 普通 429(无 1302/1308/配额文案)仍=单请求
+  assert.equal(classifyModelError('429: {"code":"1210","message":"并发other"}'), "rate_limited");
+  assert.equal(classifyModelError("429: rate limit exceeded, slow down"), "rate_limited");
+  // 非 429 的使用上限说法不判账户级(宁少判:维持现状分类面)
+  assert.equal(classifyModelError("usage limit reached"), null, "无 429 前缀不判账户级");
+});
+
 // ── 旋钮取值:缺省/合法/非法+告警 ──────────────────────────────────────────────
 test("maxModelInflight:未设=2;整数≥1 照用;非法=缺省 2+一行 stderr 告警", () => {
   const prev = process.env.OPS_MODEL_MAX_INFLIGHT;
