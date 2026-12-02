@@ -449,6 +449,45 @@ def render_leg_status(leg: dict | None) -> list[str]:
     return lines
 
 
+def load_same_start_audit(audit_dir: Path) -> dict | None:
+    """月轮「同起点审计」腿工件 loader(#755):报告根 same-start-audit/ 下
+    same-start-audit-*.json 取最新。三律 = _load_latest_json 单源(#353
+    折并);无件 → None(首轮/腿未跑不虚构——渲染面出 N/A 哨兵)。"""
+    return _load_latest_json(audit_dir, "same-start-audit-*.json")
+
+
+def render_same_start_section(res: dict | None) -> list[str]:
+    """月报「同起点审计」节渲染(#755,纯函数,run_readout 与工件消费方
+    同一真源)。None / 缺件 → N/A 哨兵,缺读数不静默省略(#261/#350 同律)。
+    同起点组是信息性盘点(#575 步 2):只测量不持门,碰撞票走 #479 既有
+    needs-triage 通道(月轮壳去重同题开票,不月月重开)。"""
+    header = "## 同起点审计(#755,信息性盘点只测量不持门)"
+    if res is None:
+        return [header, "",
+                "- 同起点审计 N/A(无 same-start-audit 工件;月轮 "
+                "same-start-audit 腿未跑或未产出——附录不虚构)"]
+    lines = [header, "",
+            f"- 同起点审计:{res.get('same_start_groups_total', 0)} 对碰撞 / "
+            f"跳过 {res.get('skipped', 0)} 源"
+            f"(审 {res.get('audited', 0)} 源 / immune {res.get('immune', 0)} / "
+            f"errored {res.get('errored', 0)};同起点组是常态 #575 步 2,"
+            "是否处置人裁终局;碰撞票走 #479 needs-triage 通道,去重同题)"]
+    # 跳过源名单(修批评审必改12):名单此前只在工件 sources[] 与腿日志,
+    # 月报读者看不出「跳过了哪些源」;≤10 个逐个点名,更多时指路工件
+    # (名单过长把月报节撑爆,证据面在 sources[],不丢)。
+    skipped_names = [str(s.get("name", "?")) for s in res.get("sources", [])
+                     if s.get("status") in ("no_raw", "oversize")]
+    if skipped_names:
+        shown = ("、".join(skipped_names) if len(skipped_names) <= 10
+                 else f"{len(skipped_names)} 源(名单见工件 sources[])")
+        lines.append(f"- 跳过源名单: {shown}")
+    # 陈旧工件可见性(#350 评审建议 3 同律):读者要能看见本节读
+    # 的是哪个件;腿崩了上轮件仍在,红态外显靠腿级状态行/AGG_RC。
+    lines.append(
+        f"- 读数源 {Path(res.get('artifact', '')).name if res.get('artifact') else '本件'}")
+    return lines
+
+
 def northstar_record(readout: dict, anchor_hist: list[dict],
                      prev_ns: dict | None, *, run_id: str, eval_env: str,
                      today: date, proposed: list[str] | None = None,
@@ -616,6 +655,7 @@ def compose_monthly_md(readout: dict, disclosures_lines: list[str],
                        leg_status_lines: list[str] | None = None,
                        truth_v2_lines: list[str] | None = None,
                        recall_lines: list[str] | None = None,
+                       same_start_lines: list[str] | None = None,
                        eval_excluded_names: list[str] | None = None) -> str:
     """组装月轮报告 v2 markdown。头块 = 环境指纹 + 语料版本/指纹逐层 +
     S12/S17 换版注记(仅稳定层指纹实变才出, F2 趋势纪律; 共识代理层=
@@ -631,7 +671,9 @@ def compose_monthly_md(readout: dict, disclosures_lines: list[str],
     truth_v2_lines 缺省 None 不出 schema-stable; run_readout 恒传——
     缺件/哨兵态渲染 N/A 哨兵不静默省略)/召回(阳性锚)节(#350,
     recall_lines 缺省 None 不出 schema-stable; run_readout 恒传——
-    只测量不持门, 缺件渲染 N/A 哨兵)。F1: 无任何总分列。"""
+    只测量不持门, 缺件渲染 N/A 哨兵)/同起点审计节(#755,
+    same_start_lines 同 recall_lines 缺省 None 不出 schema-stable;
+    run_readout 恒传——信息性盘点只测量不持门, 缺件渲染 N/A 哨兵)。F1: 无任何总分列。"""
     lines: list[str] = ["# 月轮读数报告 v2", ""]
     lines.append(f"- 环境指纹(eval_env): {header_meta.get('eval_env', '—')}")
     corpus = header_meta.get("corpus") or {}
@@ -773,6 +815,11 @@ def compose_monthly_md(readout: dict, disclosures_lines: list[str],
         # 自带声明;run_readout 恒传(缺件渲染 N/A 哨兵), 直接调用方
         # 缺省 None 不出(schema-stable)
         lines += ["", *recall_lines]
+    if same_start_lines:
+        # 同起点审计节(#755): 只测量不持门(同起点组是信息性盘点
+        # #575 步 2);run_readout 恒传(缺件渲染 N/A 哨兵), 直接调用
+        # 方缺省 None 不出(schema-stable)
+        lines += ["", *same_start_lines]
 
     # 声明 r(report.py 脚注纪律同款斜体行): 测量建言, 人裁终局
     lines += ["", "_声明 r: 本报告为测量建言,人裁终局;读数不自动触发任何"

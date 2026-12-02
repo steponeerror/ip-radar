@@ -54,7 +54,18 @@ from pathlib import Path
 REPO = Path(os.environ.get(
     "IP_RADAR_REPO", Path(__file__).resolve().parents[2]))  # scripts/positive_anchors/<本文件> → 仓根
 MIRROR = REPO / ".eval-prod-data"
-TRUTH_DIR = REPO / "backend/data/eval/monthly/truth-v2/truthv2-202611"
+
+
+def monthly_root() -> Path:
+    """月轮质量件根目录,worktree 优先(#752 ③修批评审建议6):月轮改在
+    .worktrees/monthly-eval 独立 worktree 跑后,质量件(truth-v2-readout
+    等)落 worktree,主检出副本不再增长;只读主检出会拿陈旧件对拍。候选
+    在场优先 worktree,缺席(未建 worktree/旧环境)退主检出。"""
+    wt = REPO / ".worktrees/monthly-eval/backend/data/eval/monthly"
+    return wt if wt.is_dir() else REPO / "backend/data/eval/monthly"
+
+
+TRUTH_DIR = monthly_root() / "truth-v2/truthv2-202611"
 OUT_DIR = REPO / "dev/arch-r4-scan/350"
 HP_DIR = Path(os.environ.get(
     "IP_RADAR_HONYPORT_DIR", MIRROR / "truth-v2-honyport"))
@@ -266,8 +277,8 @@ def main():
     for ip, acc in per_ip.items():
         k_all_hist[len(acc)] += 1
         k_nh_hist[len(set(acc) - honeypot)] += 1
-    art_path = (REPO / "backend/data/eval/monthly/model/"
-                "truth-v2-readout-20261125-125945.json")
+    art_path = (monthly_root() / "model"
+                / "truth-v2-readout-20261125-125945.json")
     art = json.loads(art_path.read_text())["readout"]
     ref_all = {int(k): v for k, v in art["k_all_hist"].items()}
     ref_nh = {int(k): v for k, v in art["k_nonhoneypot_hist"].items()}

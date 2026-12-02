@@ -1,0 +1,36 @@
+# ipradar-mirror-sync.service — 每周镜像同步 + 服务器束拉取(#752 ①/C)。
+# 装机由人(同 ipradar-digest / ipradar-monthly-eval 律):拷贝本件+timer 到
+#   ~/.config/systemd/user/ 并 systemctl --user daemon-reload +
+#   enable --now ipradar-mirror-sync.timer(只 enable timer,service 由 timer 拉)。
+# 跑法:scripts/mirror_sync.sh 三面同步(main→truth-v2→honyport,面顺序坑
+#   注释在该脚本)+ 末尾顺序调用 scripts/pull_server_bundle.sh(密钥/蜜罐/
+#   真值落 ~/.ipradar-server-bundle,不在仓库目录内)。不吃 clean 守卫
+#   (独立备份动作);心跳件 backend/data/eval/mirror-sync-heartbeat 与
+#   ~/.ipradar-server-bundle/bundle-heartbeat。
+# PATH:脚本直调 python3(mirror-sync 单源入口)与 ssh/apprise,须命中带
+#   后端依赖的解释器(修批评审必改5:改 <python-bin> 占位符,同
+#   ipradar-monthly-eval.service 判例;原硬编码 miniforge3 无 ipdb,
+#   原样装机每周一 ImportError)。装机人现场改:填 backend/.venv/bin。
+# Lark 失败告警:OnFailure= 打 ipradar-lark-alert@.service 模板;通道 env
+#   IP_RADAR_ALERT_URLS 与 daily-digest 同一配置——装机人把
+#   ipradar-digest.service 里同名 Environment 值抄进
+#   ~/.config/ipradar/alert.env(凭据不入仓,全仓 lark:// 律),没配则
+#   模板退化为写 ~/.ipradar/alerts/mirror-sync-failed.log。
+
+[Unit]
+Description=ip-radar 每周镜像同步+服务器束拉取(#752)
+OnFailure=ipradar-lark-alert@%n.service
+
+[Service]
+Type=oneshot
+EnvironmentFile=-%h/.config/ipradar/alert.env
+# 现场改:<python-bin> = 带后端依赖的解释器目录(如 backend/.venv/bin;
+# 同 ipradar-monthly-eval.service 律,装机清单见 docs/agents/working-rules.md)
+Environment="PATH=<python-bin>:/home/huxiao/.local/bin:/usr/local/bin:/usr/bin:/bin"
+WorkingDirectory=/home/huxiao/dev/pi-ip-lookup-tool
+ExecStart=/usr/bin/bash scripts/mirror_sync.sh
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
+# 全量首拉 55GB + 蜜罐/真值面 + 束拉取;增量周拍远小于此,留足余量
+TimeoutStartSec=4h

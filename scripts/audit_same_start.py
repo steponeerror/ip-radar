@@ -43,6 +43,7 @@ from __future__ import annotations
 
 import argparse
 import ipaddress
+import json
 import os
 import sys
 from array import array
@@ -163,6 +164,11 @@ def main() -> int:
     ap.add_argument("--skip-large", action="store_true",
                     help="超 --max-raw-bytes 降级为 SKIP 行不计数(rc 仍 0):定时健康腿用"
                          "(超阈只落日志不开票,#479 乙);接入关门不用(超阈要红)")
+    ap.add_argument("--json", type=Path, default=None,
+                    help="机器可读工件落盘路径(月轮 same-start-audit 腿/#755 用;"
+                         "缺省不落盘只 stdout)。形状:schema/utc/顶层计数行"
+                         "(一键一行——月轮壳 sed 计数开票与月报渲染都吃它)"
+                         "+ sources[] 逐源;盘点完成即落盘(含 rc 1/2 面,证据不灭)")
     args = ap.parse_args()
     data_dir: Path = args.data.resolve()
     if not data_dir.is_dir():
@@ -214,6 +220,13 @@ def main() -> int:
              if disabled else ""))
     errors = 0      # rebuild 抛错档(退出码 2)
     blocked = 0     # 「审不了」数据面档(退出码 1;#479):点名缺文件/超阈值
+    # --json 工件面(#755 月轮腿消费):逐源行 + 顶层计数行(一键一行,
+    # 月轮壳 sed 计数开票不引 python 解析)。盘点完成即落盘(含 rc 1/2 面)。
+    rows: list[dict] = []
+    groups_total = 0
+
+    def _row(name: str, status: str, **extra) -> None:
+        rows.append({"name": name, "status": status, **extra})
     for src in audited:
         _last = None
         if not src._path.exists():
@@ -224,8 +237,10 @@ def main() -> int:
                 # 旧门历史六轮全空转就是这条 SKIPPED 放行造成的)。
                 print(f"{src.name}: ERROR no raw file ({src._path.name})")
                 blocked += 1
+                _row(src.name, "error_no_raw", file=src._path.name)
                 continue
             print(f"{src.name}: SKIPPED no raw file ({src._path.name})")
+            _row(src.name, "no_raw", file=src._path.name)
             continue
         # 修批评审建议 5:目录型源 _path 是目录、st_size 恒 4096,阈值会空转——
         # 改对 _data_files()(底座新鲜度同一文件集,_base.py 钩子)求和。
@@ -237,18 +252,22 @@ def main() -> int:
                 # #479 乙:定时健康腿——超阈降级 SKIP(只落日志不开票,rc 不红;
                 # 接入门不带本旗,超阈仍 ERROR rc 1 门红)。
                 print(f"{src.name}: SKIPPED not audited: {size} > {args.max_raw_bytes} bytes")
+                _row(src.name, "oversize", bytes=size, max=args.max_raw_bytes)
                 continue
             print(f"{src.name}: ERROR not audited: {size} > {args.max_raw_bytes} bytes")
             blocked += 1
+            _row(src.name, "oversize_error", bytes=size, max=args.max_raw_bytes)
             continue
         try:
             src.rebuild()
         except Exception as e:        # noqa: BLE001 — 审计逐源活着,不整体死
             print(f"{src.name}: ERROR {type(e).__name__}: {e} FAIL")
             errors += 1
+            _row(src.name, "error", detail=f"{type(e).__name__}: {e}")
             continue
         if _last is None:
             print(f"{src.name}: IMMUNE no records flow (no LMDB per-IP face)")
+            _row(src.name, "immune")
             continue
         viols, keys = _last.analyze()
         if viols:
@@ -258,12 +277,46 @@ def main() -> int:
                   f"SAME_START_GROUPS={len(viols)}")
             for v in viols:
                 print(f"    {v}")
+            groups_total += len(viols)
+            _row(src.name, "audited", rows=_last.rows, keys=keys,
+                 same_start_groups=len(viols), groups=viols)
         else:
             print(f"{src.name}: rows={_last.rows} keys={keys} "
                   "NO_SAME_START_GROUPS")
+            _row(src.name, "audited", rows=_last.rows, keys=keys,
+                 same_start_groups=0)
     print(f"--- summary: {len(audited)} enabled sources, "
           f"informational census (#575 step 2): same-start groups listed "
           f"above, {errors} errored, {blocked} not audited")
+    # --json 工件(#755):盘点完成即落盘(含 rc 1/2 面,证据不灭);
+    # 写失败 = rc 2(工件缺席月轮侧是报告族缺员即死,不能静默 0)。
+    if args.json is not None:
+        import datetime as _dt
+        doc = {
+            "schema": "same-start-audit/1",
+            "utc": _dt.datetime.now(_dt.timezone.utc).isoformat(
+                timespec="seconds"),
+            "data_dir": str(data_dir),
+            "max_raw_bytes": args.max_raw_bytes,
+            "skip_large": args.skip_large,
+            "same_start_groups_total": groups_total,
+            "skipped": sum(1 for r in rows
+                           if r["status"] in ("no_raw", "oversize")),
+            "errored": errors,
+            "not_audited": blocked,
+            "audited": sum(1 for r in rows if r["status"] == "audited"),
+            "immune": sum(1 for r in rows if r["status"] == "immune"),
+            "sources": rows,
+            "artifact": str(args.json),
+        }
+        try:
+            args.json.parent.mkdir(parents=True, exist_ok=True)
+            args.json.write_text(
+                json.dumps(doc, ensure_ascii=False, indent=1) + "\n",
+                encoding="utf-8")
+        except OSError as e:
+            print(f"ERROR: cannot write --json artifact: {e}", file=sys.stderr)
+            return 2
     # 步 2 返工(评审必改 1):同起点组是信息性,不再影响退出码;但
     # 「审到一半 rebuild 抛错」不是信息——接入关(ops add-round)把任何
     # 非 0 当红,静默 0 会把半途而废的盘点当合格放行。报错 → rc 2,
