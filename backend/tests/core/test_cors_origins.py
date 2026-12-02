@@ -119,3 +119,36 @@ def test_cors_origins_parse(monkeypatch):
     assert main._cors_origins() == ["https://a.example", "https://b.example"]
     monkeypatch.setenv("IP_RADAR_CORS_ORIGINS", "")
     assert main._cors_origins() == list(main._DEFAULT_CORS_ORIGINS)
+
+
+# ── 修批补钉(#762 评审建议 5)────────────────────────
+
+def test_env_mixed_valid_and_garbage_keeps_valid(monkeypatch):
+    # 混合输入:垃圾逐个丢、有效留用——不因一颗老鼠屎整表作废回落缺省
+    c = _fresh_client(monkeypatch, "https://mine.example, ;junk, no-scheme.example")
+    assert c.get("/ping", headers={"Origin": "https://mine.example"}
+                 ).headers.get("access-control-allow-origin") == "https://mine.example"
+    # 剩下的名单仍是整表替换语义(缺省域不在内),只是少了两条垃圾
+    assert "access-control-allow-origin" not in c.get(
+        "/ping", headers={"Origin": "https://ipradar.huxiao0207.dpdns.org"}).headers
+
+
+def test_env_garbage_logs_warning(monkeypatch, caplog):
+    import logging
+    monkeypatch.setenv("IP_RADAR_CORS_ORIGINS", " ;junk ")
+    with caplog.at_level(logging.WARNING):
+        main._cors_origins()
+    messages = [r.getMessage() for r in caplog.records]
+    assert any("dropping" in m and ";junk" in m for m in messages), messages
+
+
+def test_live_app_real_route_carries_acao():
+    # 现网 app(import 期定型)也真挂上了中间件:打真路由(/api/db-status,
+    # compose healthcheck 同一条)断言 ACAO,不只钉 fresh app 走 configure_cors。
+    # 测试环境非 demo 模式,db-status 对匿名 200。
+    c = TestClient(main.app)
+    r = c.get("/api/db-status",
+              headers={"Origin": "https://ipradar.huxiao0207.dpdns.org"})
+    assert r.status_code == 200
+    assert r.headers.get("access-control-allow-origin") == \
+        "https://ipradar.huxiao0207.dpdns.org"

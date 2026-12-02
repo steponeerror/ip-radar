@@ -4,6 +4,24 @@ set -e
 # 镜像里预建并归 10001。mkdir -p 只兜目录缺席的怪形状;现役旧卷(root 属主
 # 文件)要先在容器外一次性 chown,见 Dockerfile 注释与部署清单。
 mkdir -p /app/data
+
+# Fail-loud(#761 修批,评审必改 2):现役旧卷 root 属主且没 chown 时,非 root
+# 容器对目录/库文件全无写权限——查询只读面照样 200、compose healthcheck 照样
+# healthy,但 SQLite/新纪元/告警全写不了,是静默半残。这里直接退出,让
+# restart 的退避重启把这句话顶在 docker logs 首屏。修复要用不带 cap_drop 的
+# 临时容器(compose run 继承服务的 cap_drop ALL,--user root 也拿不回
+# CAP_CHOWN):
+#   docker run --rm -v ip-lookup-tool_ipradar-data:/mnt alpine chown -R 10001:10001 /mnt
+if ! [ -w /app/data ]; then
+    echo "FATAL: /app/data not writable by uid $(id -u); legacy volume is root-owned — run once: docker run --rm -v ip-lookup-tool_ipradar-data:/mnt alpine chown -R 10001:10001 /mnt" >&2
+    exit 1
+fi
+for db in /app/data/auth.db /app/data/alerts.db; do
+    if [ -f "$db" ] && ! [ -w "$db" ]; then
+        echo "FATAL: $db not writable by uid $(id -u); legacy volume is root-owned — run once: docker run --rm -v ip-lookup-tool_ipradar-data:/mnt alpine chown -R 10001:10001 /mnt" >&2
+        exit 1
+    fi
+done
 cd /app/backend
 
 # Behind a reverse proxy (Caddy/Nginx), set IP_RADAR_PROXY_HEADERS=1 so uvicorn
