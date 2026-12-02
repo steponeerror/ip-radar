@@ -36,6 +36,40 @@ def pairs(snapshot: Snapshot, candidate_src: str | None = None) -> set[tuple[str
     return out
 
 
+#757:8 个标量合并字段在 to_dict() 里的键(_types.py _field_to_dict)。写死
+# 而不从 _evidence.SCALAR_SLOTS 推导——槽名 country_code 序列化成键 country
+# (展示契约 ≠ 槽名),推导要维护一张映射表,不如写死 + 键集钉子测试
+# (test_eval_metrics::test_field_pairs_keys_match_to_dict)防 to_dict 改键名
+# 时本函数静默漏数。is_isp 不在集合:槽收集进 field_values 但融合结果是
+# 裸 bool,无 sources 归因,数不了(宁少算,哲学 3)。
+_FIELD_KEYS = frozenset({
+    "country", "city", "asn", "as_name", "ip_range",
+    "as_org", "abuse_contact", "org_name",
+})
+
+
+def field_pairs(snapshot: Snapshot, source_name: str) -> set[tuple[str, str]]:
+    """All (ip, field) pairs where source_name appears in any of the 8 scalar
+    merged fields' sources[] attribution. Sibling of pairs(): pairs() reads
+    classifications[type].sources (classification sources), this reads the
+    merged-field sources[] (geo/asn scalar sources). #757: scalar-slot
+    sources (category="geo_asn") have no classification_type, so pairs()
+    is structurally empty for them and the n-floor never saw their field
+    testimony. Fields counted here are the to_dict() keys listed in
+    _FIELD_KEYS (see comment there for why it is not derived from
+    SCALAR_SLOTS, and why is_isp is excluded — under-count on purpose).
+    """
+    out: set[tuple[str, str]] = set()
+    for ip, res in snapshot.items():
+        for key in _FIELD_KEYS:
+            # as_org / abuse_contact / org_name 在 to_dict 里可能是 None
+            # (_types.py _field_to_dict 对无融合结果的槽返 None),or-{} 兜住
+            for s in (res.get(key) or {}).get("sources", []):
+                if s.get("source") == source_name:
+                    out.add((ip, key))
+    return out
+
+
 def mc(baseline: Snapshot, candidate: Snapshot, candidate_src: str,
        total_corpus_pairs: int) -> Metric:
     """Marginal Coverage = pairs present with candidate, absent in baseline
