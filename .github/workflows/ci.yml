@@ -51,6 +51,9 @@ jobs:
         run: |
           command -v rg >/dev/null 2>&1 || sudo apt-get install -y -q ripgrep
           npm ci --no-fund --no-audit
+          # 硬断言(#771):下一步 output-contract 门靠本步沉淀的 node_modules 持门;
+          # 本步被删/改名/npm ci 静默失败时,门会静默 skip、CI 照绿——缺位必须当场红。
+          test -d "${GITHUB_WORKSPACE}/ops/node_modules"
       # #413:ops 跨目录产出契约对拍门——UI 健康轮经后端桥真跑到 CLOSE 后,UI 读面
       # (GET /api/ops/packages 的函数体)必有本轮报告件;#434 起 UI 发现轮同门同持。
       # 拆掉 writeRoundReport 接线或挪走桥的
