@@ -223,13 +223,14 @@ function ConfigSection({ onUnauthorized }: { onUnauthorized: () => void }) {
             <div className="flex gap-2">
               <button
                 type="button"
+                disabled={clearingId === cellKey} // S-6:清除中与清除钮同禁(设计稿 §1.3)
                 onClick={() =>
                   setReplacing((s) => {
                     const next = new Set(s);
                     if (next.has(cellKey)) next.delete(cellKey); else next.add(cellKey);
                     return next;
                   })}
-                className="self-start rounded-md border border-zinc-700 px-2.5 py-0.5 text-[11px] text-zinc-400 transition-colors hover:border-emerald-500/40 hover:text-emerald-400"
+                className="self-start rounded-md border border-zinc-700 px-2.5 py-0.5 text-[11px] text-zinc-400 transition-colors hover:border-emerald-500/40 hover:text-emerald-400 disabled:cursor-not-allowed disabled:opacity-40"
               >
                 {isReplacing ? t("ops.cfg.keyCancelReplace") : t("ops.cfg.keyReplace")}
               </button>
@@ -274,27 +275,32 @@ function ConfigSection({ onUnauthorized }: { onUnauthorized: () => void }) {
       <div key={`${kind}-block`} className="flex flex-col gap-3">
         <div className="grid grid-cols-1 items-start gap-3 sm:grid-cols-2">
           <div className="flex flex-col gap-1">
-            <span className="text-xs text-zinc-400">{providerLabel}</span>
-            <OpsProviderCombobox
-              items={providerItems(pid)}
-              value={pid}
-              onChange={(next) => {
-                const nextEntries = cfg!.catalog[next] ?? [];
-                setValue(`${next}/${nextEntries[0]?.id ?? mid}`); // 级联落首家
-              }}
-              label={providerLabel}
-              placeholder={t("ops.cfg.comboPlaceholder")}
-            />
+            {/* S-4:label 包住标签 + 控件(点标签聚焦输入框);combobox 自带 aria-label 同词保留 */}
+            <label className="text-xs text-zinc-400">
+              {providerLabel}
+              <OpsProviderCombobox
+                items={providerItems(pid)}
+                value={pid}
+                onChange={(next) => {
+                  const nextEntries = cfg!.catalog[next] ?? [];
+                  setValue(`${next}/${nextEntries[0]?.id ?? mid}`); // 级联落首家
+                }}
+                label={providerLabel}
+                placeholder={t("ops.cfg.comboPlaceholder")}
+              />
+            </label>
           </div>
           <div className="flex flex-col gap-1">
-            <span className="text-xs text-zinc-400">{modelLabel}</span>
-            <OpsProviderCombobox
-              items={modelItems(pid, mid)}
-              value={mid}
-              onChange={(m) => setValue(`${pid}/${m}`)}
-              label={modelLabel}
-              placeholder={t("ops.cfg.comboPlaceholder")}
-            />
+            <label className="text-xs text-zinc-400">
+              {modelLabel}
+              <OpsProviderCombobox
+                items={modelItems(pid, mid)}
+                value={mid}
+                onChange={(m) => setValue(`${pid}/${m}`)}
+                label={modelLabel}
+                placeholder={t("ops.cfg.comboPlaceholder")}
+              />
+            </label>
             {/* 帮助行在控件下方(基准表单节奏);不抬任何标签基线 */}
             {showCost && (
               <span className="text-[11px] text-zinc-500">

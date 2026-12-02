@@ -749,7 +749,7 @@ describe("OpsPage — 设置页 combobox + 密钥跟供应商走(票 #767)", () 
     goSubTab("Settings");
     expect(await screen.findByLabelText("zai-coding-cn")).toBeTruthy();
     expect(screen.getAllByLabelText("zai-coding-cn")).toHaveLength(1); // 两轮同一家只一格
-    expect(screen.getByText(/entered in the Health round block/)).toBeTruthy(); // 发现块一行指引
+    expect(screen.getByText(/entered in the Health-round block/)).toBeTruthy(); // 发现块一行指引(S-2 与 modelHealth 同形)
   });
 
   it("S7:未配置格 placeholder「Enter the API key …」;填后保存 → api_keys[pid];成功后框收起(草稿清空)", async () => {
@@ -776,7 +776,7 @@ describe("OpsPage — 设置页 combobox + 密钥跟供应商走(票 #767)", () 
     }));
     expect(await screen.findByText(/Saved — the next round picks it up/i)).toBeTruthy();
     // write-only:配置落地后该格转「已配置」态,输入框收起(有值也不会回填)
-    // apply(写后状态)把模型值拉回服务端现值(zai),fake-prov 密钥格随之收起
+    // 写后已配置 → 无输入框(mock 返回值造成的拉回不是生产行为)
     expect(screen.queryByLabelText("fake-prov")).toBeNull();
     expect(screen.getByText(/Configured \(•••• 9988\)/)).toBeTruthy();
   });
@@ -821,6 +821,20 @@ describe("OpsPage — 设置页 combobox + 密钥跟供应商走(票 #767)", () 
     fireEvent.click(screen.getAllByRole("button", { name: "Clear" })[0]); // 健康块 zai(api)
     await waitFor(() => expect(vi.mocked(clearOpsApiKey)).toHaveBeenCalledWith("api_keys", "zai-coding-cn"));
     await waitFor(() => expect(vi.mocked(getOpsAgentConfig).mock.calls.length).toBeGreaterThan(1));
+  });
+
+  it("S10·清除中:同格「更换」与「清除」都禁用(评审修 S-6)", async () => {
+    let release!: () => void;
+    vi.mocked(clearOpsApiKey).mockReturnValue(new Promise<void>((r) => { release = r; }));
+    renderOps();
+    goSubTab("Settings");
+    await screen.findByText(/Configured \(•••• 9988\)/);
+    fireEvent.click(screen.getAllByRole("button", { name: "Clear" })[0]); // 健康块 zai(api)
+    // 清除在飞:同格更换钮与清除钮都禁用
+    expect((screen.getAllByRole("button", { name: "Replace" })[0] as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getAllByRole("button", { name: "Clear" })[0] as HTMLButtonElement).disabled).toBe(true);
+    release();
+    await waitFor(() => expect((screen.getAllByRole("button", { name: "Replace" })[0] as HTMLButtonElement).disabled).toBe(false));
   });
 
   it("S10·404:该格变灰「not supported by the backend yet」贴格子,不弹全局错(#741 前的优雅降级)", async () => {

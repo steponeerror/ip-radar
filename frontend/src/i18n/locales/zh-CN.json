@@ -480,7 +480,7 @@
   "ops.cfg.keyClearEnv": "这把 key 不在页面配置里(多半来自环境变量),页面没有可清除的;要让它失效,删掉环境变量再重启",
   "ops.cfg.keyElsewhere": "{provider} 的密钥在「{round}」块里填",
   "ops.cfg.toolKeysTitle": "工具密钥",
-  "ops.cfg.comboPlaceholder": "输入搜或点开选",
+  "ops.cfg.comboPlaceholder": "输入筛选，或点开选择",
   "ops.cfg.comboNoMatch": "没有匹配项",
   "ops.cfg.currentNotInCatalog": "{id}(当前值,不在目录里)",
   "ops.cfg.roundHealth": "健康轮",

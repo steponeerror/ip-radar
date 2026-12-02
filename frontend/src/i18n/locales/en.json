@@ -483,6 +483,6 @@
   "ops.cfg.comboPlaceholder": "Type to search or open to pick",
   "ops.cfg.comboNoMatch": "No matches",
   "ops.cfg.currentNotInCatalog": "{id} (current, not in catalog)",
-  "ops.cfg.roundHealth": "Health round",
-  "ops.cfg.roundDiscover": "Discover round"
+  "ops.cfg.roundHealth": "Health-round",
+  "ops.cfg.roundDiscover": "Discover-round"
 }

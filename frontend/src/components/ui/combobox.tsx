@@ -1,5 +1,9 @@
 "use client"
 
+// 与上游 shadcn base-nova 的差异(评审修 S-5):上游有 `useComboboxAnchor`,
+// 本仓 @base-ui/react 1.8.0 无此导出,删(chips 多选变体勿用——弹层不再
+// 挂到 chips 行;本仓四个实例均为单选 ComboboxInput,不受影响)。
+
 import * as React from "react"
 import { Combobox as ComboboxPrimitive } from "@base-ui/react"
 import { cn } from "cn"
