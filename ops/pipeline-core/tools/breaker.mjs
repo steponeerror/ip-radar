@@ -115,11 +115,17 @@ export const breakerSnapshot = (state, knobs) => ({
 const LIBSH = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "lib.sh"); // ops/pipeline-core/lib.sh(steps.mjs sh()/budget.mjs appendRefusalTrace 同形)
 const docsRootOf = (env) => env?.DOCS_ROOT ?? process.env.DOCS_ROOT ?? DOCS_ROOT;
 
+// ledger_append 超时(#778):本地 bash 秒级,300s 帽 = 卡死止损;超时抛错由
+// ledgerNote 既有 catch 接住(写败不炸轮,appendRefusalTrace 判例)。可经
+// mkBreaker 第三选参覆盖(单测短帽用;生产零处传参)。
+export const LEDGER_TIMEOUT_MS = 300_000;
+
 // 有态壳:每次操作重读状态文件(跨进程可见,last-write-wins;轮内频度低,同步 fs 足够——自决)。
-export function mkBreaker({ file, env, round = "discover", ledgerFile: ledgerOpt, knobs: knobsOpt, log = () => {} } = {}) {
+export function mkBreaker({ file, env, round = "discover", ledgerFile: ledgerOpt, knobs: knobsOpt, ledgerTimeoutMs: ledgerTimeoutOpt, log = () => {} } = {}) {
   const e = env ?? process.env;
   const filePath = file ?? path.join(docsRootOf(e), "ops", "breaker.json");
   const knobs = knobsOpt ?? readBreakerKnobs(e); // 构造期读=轮次调用期(同 dupLimit 判例);调用方已轮始校验可注入
+  const ledgerTimeoutMs = ledgerTimeoutOpt ?? LEDGER_TIMEOUT_MS;
   const ledgerFile = ledgerOpt ?? e.LEDGER_FILE ?? process.env.LEDGER_FILE ?? path.join(docsRootOf(e), "ops", "ledger.md");
   const now = () => Date.now();
   const load = () => {
@@ -139,7 +145,7 @@ export function mkBreaker({ file, env, round = "discover", ledgerFile: ledgerOpt
     try {
       execFileSync("bash", ["-c", '. "$0"; ledger_append "$@"', LIBSH, round, "—", "—",
         `breaker_${transition} channel=${name} code=${code ?? "ok"} consec=${consec ?? 0}(OPS_BREAKER_THRESHOLD=${knobs.threshold})`],
-        { env: { ...process.env, ...e, LEDGER_FILE: ledgerFile }, stdio: "ignore" });
+        { env: { ...process.env, ...e, LEDGER_FILE: ledgerFile }, stdio: "ignore", timeout: ledgerTimeoutMs });
     } catch (err) { log(`breaker 台账留痕写败(不炸轮):${err.message}`); }
   };
   return {

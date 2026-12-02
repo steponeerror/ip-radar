@@ -346,3 +346,24 @@ test("spendDirFor 缺省锚主检出(#337 评审 P2):前缀=mainCheckoutRoot(ROO
   assert.ok(dir.startsWith(base + path.sep), `spendDirFor 应锚 ${base},实得 ${dir}`);
   assert.ok(dir.endsWith(path.join("dev", "add-bench")), `应以 dev/add-bench 结尾,实得 ${dir}`);
 });
+
+// #778:git 解析超时 — resolveAddPython 第二参短帽 + PATH 桩 git 卡住:超时抛错
+// 被既有 catch 接住落缺省解释器路径(不裸抛到进程顶)。红证据:去掉 timeout
+// 参数,本用例卡满桩 sleep 时长,elapsed 断言红。
+test("resolveAddPython:git 卡住短帽 → 超时落缺省 venv 路径(既有 catch 接住)", () => {
+  const stubDir = fs.mkdtempSync(path.join(os.tmpdir(), "v2-git-stub-"));
+  const oldPath = process.env.PATH;
+  try {
+    fs.writeFileSync(path.join(stubDir, "git"), "#!/bin/sh\nsleep 5\n");
+    fs.chmodSync(path.join(stubDir, "git"), 0o755);
+    process.env.PATH = `${stubDir}${path.delimiter}${oldPath}`;
+    const t0 = Date.now();
+    const py = resolveAddPython({ OPS_ADD_PYTHON: "" }, 300);
+    assert.ok(Date.now() - t0 < 3000, `应在超时帽附近返回,实际 ${Date.now() - t0}ms`);
+    const repoRoot = path.resolve(import.meta.dirname, "..", "..", ".."); // tests/ → agent-v2 → ops → 仓根(run-add.mjs ROOT 同算式)
+    assert.equal(py, path.join(repoRoot, "backend", ".venv", "bin", "python"));
+  } finally {
+    process.env.PATH = oldPath;
+    fs.rmSync(stubDir, { recursive: true, force: true });
+  }
+});

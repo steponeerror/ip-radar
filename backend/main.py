@@ -1240,6 +1240,18 @@ async def eval_run_route(source: str):
     return {"job_id": job["job_id"]}
 
 
+@app.post("/api/eval/jobs/{job_id}/cancel", response_model=AckOut,
+          dependencies=[*_ADMIN_DEPS],
+          responses=_ERRS_422_500)
+async def eval_cancel_job_route(job_id: str):
+    """取消在跑的 eval job(#778):杀评测进程组,job 落 cancelled 终态。
+    job 不在跑/不存在时同样 ack(tasks cancel 同款幂等语义;路由不用返回
+    值区分)。路径是静态段 jobs + 动态尾,不会被 /api/eval/{source} 吃掉
+    (后者只一段)。"""
+    eval_manager.cancel(job_id)
+    return {"ok": True}
+
+
 @app.post("/api/tasks/{task_id}/cancel", response_model=AckOut,
            dependencies=[*_ADMIN_DEPS],
            responses=_ERRS_422_500)

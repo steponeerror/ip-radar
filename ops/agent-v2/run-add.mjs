@@ -38,6 +38,11 @@ export const AddRoundsDoc = defineDoc({ kind: "ops.add-rounds", scope: "session"
 const promptsRoot = () => path.join(ROOT, "ops", "pipeline-core", "prompts");
 export const addPromptPath = (file) => path.join(promptsRoot(), "add", file);
 
+// git 解析超时(#778):本地 git 元数据读是秒级命令,120s 帽 = git 环境异常
+// (锁/钩子卡死)的止损线;超时抛错由下方既有 catch 接住落缺省解释器路径,
+// 不裸抛到进程顶。可经第二参覆盖(单测短帽用;生产零处传参)。
+export const GIT_RESOLVE_TIMEOUT_MS = 120_000;
+
 // faux 模型面(fauxBundle 同构:fixtures/add/turns.json 罐装回合驱动真工具,零网络零花费)
 export async function fauxAddBundle(fixturesDir) {
   const { fauxProvider, createModels } = await import("@earendil-works/pi-ai");
@@ -52,10 +57,10 @@ export async function fauxAddBundle(fixturesDir) {
 // 沙箱测试解释器:OPS_ADD_PYTHON 显式优先;缺省=主检出 venv 绝对路径(spec 定案 8
 // GATE 跑法;worktree 检出自 .git 文件指向主检出 .git,git-common-dir=主检出 .git,
 // dirname 即主检出根;主检出自身时同算式退化为自身——单一代码路径两形态都对)。
-export function resolveAddPython(env = process.env) {
+export function resolveAddPython(env = process.env, timeoutMs = GIT_RESOLVE_TIMEOUT_MS) {
   if (env.OPS_ADD_PYTHON) return env.OPS_ADD_PYTHON;
   try {
-    const out = execFileSync("git", ["-C", ROOT, "rev-parse", "--path-format=absolute", "--git-common-dir"], { encoding: "utf8" }).trim();
+    const out = execFileSync("git", ["-C", ROOT, "rev-parse", "--path-format=absolute", "--git-common-dir"], { encoding: "utf8", timeout: timeoutMs }).trim();
     return path.join(path.dirname(path.resolve(out)), "backend", ".venv", "bin", "python");
   } catch {
     return path.join(ROOT, "backend", ".venv", "bin", "python");

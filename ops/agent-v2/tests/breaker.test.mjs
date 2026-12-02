@@ -153,3 +153,27 @@ test("mkBreaker:threshold=0 禁用面(verdict allow/record null)非通道名直 
     assert.equal(b2.record("not_a_channel", { ok: false, code: "quota" }), null);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+// #778:ledger_append 超时 — 短帽 + PATH 桩 bash 卡住:超时抛错被 ledgerNote
+// 既有 catch 接住(写败不炸轮,appendRefusalTrace 判例),record 照常返回转移。
+// 红证据:去掉 timeout 参数,本用例卡满桩 sleep 时长,elapsed 断言红。
+test("mkBreaker:ledger_append 卡住短帽 → timeout 被既有 catch 接住,record 不炸轮、log 留写败痕", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "v2-breaker-timeout-"));
+  const stubDir = fs.mkdtempSync(path.join(os.tmpdir(), "v2-bash-stub-"));
+  const oldPath = process.env.PATH;
+  try {
+    fs.writeFileSync(path.join(stubDir, "bash"), "#!/bin/sh\nsleep 5\n");
+    fs.chmodSync(path.join(stubDir, "bash"), 0o755);
+    process.env.PATH = `${stubDir}${path.delimiter}${oldPath}`;
+    const logs = [];
+    const b = mkBreaker({ file: path.join(dir, "breaker.json"), env: {}, knobs: { threshold: 1, cooldownS: 1 }, round: "discover", ledgerTimeoutMs: 300, log: (l) => logs.push(l) });
+    const t0 = Date.now();
+    assert.equal(b.record("web_search", { ok: false, code: "channel_auth" }), "opened", "转移照常(台账写败不炸轮)");
+    assert.ok(Date.now() - t0 < 3000, `record 应在超时帽附近返回,实际 ${Date.now() - t0}ms`);
+    assert.ok(logs.some((l) => /台账留痕写败/.test(l)), "写败留痕进 log");
+  } finally {
+    process.env.PATH = oldPath;
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(stubDir, { recursive: true, force: true });
+  }
+});

@@ -211,6 +211,19 @@ class TestEvalRoutes:
         assert r.status_code == 409
         assert "otx" in r.json()["error"]["message"]
 
+    # ── POST /api/eval/jobs/{job_id}/cancel(#778)──
+
+    def test_cancel_job_acks_and_delegates(self, tmp_path, monkeypatch, client_as_admin):
+        """取消路由把 job_id 交给 eval_manager.cancel,统一 ack;
+        不在跑/不存在也 ack(管理器层返回 False,路由不区分,幂等)。"""
+        import main
+        monkeypatch.setenv("IP_RADAR_EVAL_DIR", str(tmp_path))
+        with patch.object(main.eval_manager, "cancel", return_value=False) as m:
+            r = client_as_admin.post("/api/eval/jobs/deadbeef/cancel")
+        assert r.status_code == 200
+        assert r.json() == {"ok": True}
+        m.assert_called_once_with("deadbeef")
+
     # ── /api/sources 聚合 eval 字段 ──
 
     def test_sources_aggregates_eval(self, tmp_path, monkeypatch, client_as_admin):

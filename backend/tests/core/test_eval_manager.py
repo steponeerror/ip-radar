@@ -1,8 +1,13 @@
-"""EvalManager 单槽状态机测试(spec 2026-08-28 §5.2):done/busy/failed/timeout。
+"""EvalManager 单槽状态机测试(spec 2026-08-28 §5.2):done/busy/failed/timeout/cancelled。
+
+cancellation 用例(#778):假评测脚本再起一个睡 60s 的孙进程并把 pid 落盘;
+取消后验证 job=cancelled 且整棵进程树(子+孙)都已不在 —— 钉住
+start_new_session + killpg 的整树杀语义,不只直接子进程。
 
 monkeypatch 目标是 ipdb._eval_manager.subprocess.Popen(模块内引用);假脚本
 经临时 .py 文件 + [sys.executable, str(path)] 命令替换执行。
 """
+import os
 import sys
 import textwrap
 import time
@@ -11,6 +16,17 @@ from pathlib import Path
 import pytest
 
 from ipdb._eval_manager import EvalManager, EvalBusyError
+
+
+def _pid_gone(pid: int) -> bool:
+    """进程已不在 = kill(pid,0) 报 ProcessLookupError(不自收的隔代 pid 也适用)。"""
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return True
+    except PermissionError:
+        return False  # 在但非我子(不该出现在本测试) — 视为未消亡
+    return False
 
 
 def _fake_script(tmp_path: Path, name: str, body: str) -> list:
@@ -30,7 +46,10 @@ def _patch_popen(monkeypatch, cmd: list) -> None:
     monkeypatch.setattr(
         em.subprocess, "Popen",
         lambda *a, **k: real(cmd, stdout=k.get("stdout"),
-                             stderr=k.get("stderr"), text=k.get("text")))
+                             stderr=k.get("stderr"), text=k.get("text"),
+                             start_new_session=k.get("start_new_session")))
+    # start_new_session 必须透传(#778):eval manager 靠独立进程组 killpg 整树杀;
+    # 丢了这个 kwargs,假子进程留在 pytest 自己的进程组,killpg 会连测试进程一起杀。
 
 
 def _wait_terminal(m: EvalManager, seconds: float = 15.0) -> dict:
@@ -90,3 +109,51 @@ def test_timeout(tmp_path, monkeypatch):
     final = _wait_terminal(m)
     assert final["state"] == "failed"
     assert final["error"] == "timeout"
+
+
+def test_cancel_kills_tree_and_marks_cancelled(tmp_path, monkeypatch):
+    """#778:取消 → job 落 cancelled(非 failed)且整棵进程树消亡(2s 内)。
+    孙进程 pid 经临时文件回传:killpg 若只杀直接子进程,孙进程仍活 → 红。"""
+    grandpid_file = tmp_path / "grandpid.txt"
+    body = textwrap.dedent(f"""
+        import subprocess, sys, time
+        p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+        Path = __import__("pathlib").Path
+        Path({str(grandpid_file)!r}).write_text(str(p.pid))
+        time.sleep(60)
+    """)
+    _patch_popen(monkeypatch, _fake_script(tmp_path, "fake_spawning.py", body))
+    m = EvalManager()
+    job = m.run("spamhaus")
+    # 等孙进程 pid 落盘(子进程确已在跑),再取消
+    for _ in range(100):
+        if grandpid_file.exists():
+            break
+        time.sleep(0.05)
+    assert grandpid_file.exists(), "假评测子进程未在预期窗口内起孙进程"
+    grandpid = int(grandpid_file.read_text())
+
+    assert m.cancel(job["job_id"]) is True
+    child_pid = m._proc.pid if m._proc else None  # cancel 后 communicate 收尾前的窄窗;None 则跳过(孙进程断言才是承重墙)
+
+    deadline = time.monotonic() + 2.0
+    while time.monotonic() < deadline:
+        if m.current and m.current["state"] != "running":
+            break
+        time.sleep(0.05)
+    assert m.current["state"] == "cancelled"
+    assert m.current["error"] is None
+    # 整树消亡:直接子进程与孙进程都已不在
+    assert _pid_gone(grandpid), "孙进程未死:killpg 整树杀未生效"
+    if child_pid:
+        assert _pid_gone(child_pid), "直接子进程未死"
+
+
+def test_cancel_unknown_or_finished_job_is_false(tmp_path, monkeypatch):
+    """非在跑 job_id 取消 → False(幂等安全面,路由层统一 ack 不区分)。"""
+    _patch_popen(monkeypatch, _fake_script(tmp_path, "fake_ok.py", "print('{}')\n"))
+    m = EvalManager()
+    assert m.cancel("nonexistent") is False
+    job = m.run("spamhaus")
+    _wait_terminal(m)
+    assert m.cancel(job["job_id"]) is False
