@@ -1,0 +1,46 @@
+# Caddyfile 模板(参考件,不入部署路径)
+#
+# 服务器上真正生效的是宿主 systemd Caddy 的 /etc/caddy/Caddyfile——那是
+# 服务器本地 untracked 文件,含非仓面段(admin off、openGym 站点等),改它
+# 属部署后手动步骤(见下)。本文件是 ipradar 站点段的权威模板,2026-12-02
+# 从生产 /etc/caddy/Caddyfile 实况(2026-11-29 迁机版,2026-12-02 核对)誊录,
+# 与实况的差异只有一处:HSTS header 段(#761,#19 加固)。
+#
+# 部署后手动步骤(HSTS):
+#   1. 把下面 ipradar 两个站点段里的 header 块同步进 /etc/caddy/Caddyfile
+#   2. caddy validate --config /etc/caddy/Caddyfile
+#   3. systemctl restart caddy(新机 admin off,reload 不生效;openGym 同机
+#      会跟着抖一下,~1 秒)
+#
+# HSTS 说明:CF 代理模式 Full(源站自签),浏览器看到的是 CF 边缘证书,
+# 但源站响应头会原样穿过 CF 到浏览器,所以 HSTS 由源站发即可生效;CF 免费层
+# 默认不发 HSTS,不存在双发冲突。includeSubDomains 只覆盖
+# ipradar.huxiao0207.dpdns.org 的下级,不波及同域其他子域。
+
+{
+	admin off
+}
+
+http://ipradar.huxiao0207.dpdns.org:80 {
+	redir https://ipradar.huxiao0207.dpdns.org{uri} permanent
+}
+
+https://ipradar.huxiao0207.dpdns.org:443 {
+	tls internal
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+	}
+	# CF 来的连接用 CF-Connecting-IP 作 XFF(限流键真相);其他直连用真实对端。
+	@from_cf remote_ip 173.245.48.0/20 103.21.244.0/22 103.22.200.0/22 103.31.4.0/22 141.101.64.0/18 108.162.192.0/18 190.93.240.0/20 188.114.96.0/20 197.234.240.0/22 198.41.128.0/17 162.158.0.0/15 104.16.0.0/13 104.24.0.0/14 172.64.0.0/13 131.0.72.0/22
+	handle @from_cf {
+		reverse_proxy 127.0.0.1:8000 {
+			header_up X-Forwarded-For {http.request.header.CF-Connecting-IP}
+		}
+	}
+	handle {
+		reverse_proxy 127.0.0.1:8000 {
+			header_up X-Forwarded-For {remote_host}
+		}
+	}
+	log
+}

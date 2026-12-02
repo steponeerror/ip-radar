@@ -108,7 +108,13 @@ RUN rm -rf /app/.git && git init -q -b main \
     && git -c user.email=ipradar-image@localhost -c user.name=ipradar-image add backend/ \
     && git -c user.email=ipradar-image@localhost -c user.name=ipradar-image \
        commit -qm "runtime snapshot: sandbox_assert baseline (P5)" \
-    && test -z "$(git status --porcelain -- backend/ frontend/)"
+    && test -z "$(git status --porcelain -- backend/ frontend/)" \
+    && git config --system --add safe.directory /app
+# safe.directory(#761 修批,评审必改 1):.git 保持 root 属主(agent 改不了基线,
+# 刻意不 chown),但 git ≥2.35.2 对「仓库属主 ≠ 当前 euid」在碰 index 之前就按
+# 属主直接拒(fatal: detected dubious ownership,exit 128)——USER 10001 下
+# sandbox_assert 的 git status 每轮必败。这里仍以 root 写 /etc/gitconfig(系统级,
+# 全 uid 可读),非 root 下照常认仓。CI docker job 有对应非 root 断言。
 COPY --from=frontend /build/dist ./frontend/dist
 COPY docker/entrypoint.sh /entrypoint.sh
 # P5 验收锚:node(桥 spawn 面)/rg(检索面)在此层真跑一次,缺库缺二进制构建即红;
@@ -120,6 +126,28 @@ RUN chmod +x /entrypoint.sh \
     && rg --version | head -1 \
     && gh --version | head -1 \
     && node -e 'import("./ops/agent-v2/registry.mjs").then(()=>console.log("v2 registry import ok"))'
+# ── 非 root 运行(#761,#19 公网暴露面加固,2026-12-02)─────────
+# 固定 uid/gid 10001(名字随意,uid 才是卷属主真相):镜像内预建 /app/data
+# 并归该用户 —— 命名卷首用从镜像目录继承属主,新卷开箱可写;compose 加
+# cap_drop/security_opt(docker-compose.yml)。现役生产卷里的文件是 root
+# 属主(LMDB/auth.db/alerts.db 全在卷上,backend _paths data_dir 唯一根),
+# 升版前要一次性 chown(部署清单):docker run --rm -v
+# ip-lookup-tool_ipradar-data:/mnt alpine sh -c 'chown -R 10001:10001 /mnt'
+# (得用不带 cap_drop 的临时容器,本容器自己 drop 了 CAP_CHOWN 做不了)。
+# 不 chown frontend/dist:静态面只读,无写方。__pycache__:.dockerignore 挡掉
+# (**/__pycache__)且非 root 写不进 /app/backend——不预编译则 uvicorn 和每个
+# 重建子进程(_rebuild_child 每次重建新起 python)都要重编整个 ipdb,构建期
+# (USER 之前,root 侧)compileall 一次解决;pyc 全 uid 可读,根 .gitignore 已
+# 静音 __pycache__,快照仓不受影响。sandbox 的 git 快照仓只读用(.git 保持
+# root 属主,agent 改不了基线;非 root 认仓靠上方 safe.directory,git ≥2.35.2
+# 先按属主拒仓库,index 能不能写无关)。
+RUN groupadd -g 10001 ipradar && useradd -u 10001 -g 10001 -M -s /usr/sbin/nologin ipradar \
+    && install -d -o ipradar -g ipradar -m 0755 /app/data \
+    && install -d -o ipradar -g ipradar -m 0700 /home/ipradar
+# HOME(#761 修批,评审建议 6):useradd -M 不建家目录,gh 等工具可能要写
+# ~/.config——预建 700 归 10001,一行保险。
+RUN python -m compileall -q /app/backend
+USER 10001:10001
 EXPOSE 8000
 # N3(#558 第二轮记一笔):PID 1 = uvicorn,compose 未开 init、后端无 subreaper——
 # 组杀后父先死的孙进程挂 PID 1 成 defunct 至容器重启;量小(每次取消几条),本票不处理。

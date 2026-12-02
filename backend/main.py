@@ -617,12 +617,56 @@ async def _unhandled_error_handler(request, exc: Exception):
     )
 
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_methods=["*"],
-    allow_headers=["*"],
+# ── CORS 白名单(#761,#19 公网暴露面加固,2026-12-02)──────────
+# 旧值 allow_origins=["*"]:任何网站都能带 Origin 跨源打查询接口(现状
+# allow_credentials=False 无实际洞,但「*」是一旦改凭据策略就要出事的暗雷)。
+# 白名单从 IP_RADAR_CORS_ORIGINS(逗号分隔)读;缺省 = 演示站域 + 桌面端
+# (Tauri v2 webview 的 origin 三形:macOS/Linux = tauri://localhost,
+# Windows WebView2 = http://tauri.localhost)+ 前端开发源(桌面端 devUrl
+# 1420、vite 缺省 5173)。桌面端主链路走 Rust reqwest(native 请求不发
+# Origin,根本不进 CORS),留 tauri 源是给 webview 内直 fetch 的旁路留位。
+# allow_credentials 维持缺省 False:与显式白名单共存无冲突,改 True 是
+# 将来单独的裁决。env 置了但过滤后为空(手滑如 ";" 一串标点)→ 回落缺省,
+# 不让部署手误把演示站 CORS 全灭。import 期定型(Starlette 中间件参数面);
+# 测试走 configure_cors 造 fresh app 复用同一份入口(test_cors_origins.py)。
+_DEFAULT_CORS_ORIGINS = (
+    "https://ipradar.huxiao0207.dpdns.org",
+    "tauri://localhost",
+    "http://tauri.localhost",
+    "http://localhost:1420",
+    "http://localhost:5173",
 )
+
+
+def _cors_origins() -> list[str]:
+    """IP_RADAR_CORS_ORIGINS(逗号分隔)→ 白名单;未设/无有效源 → 缺省表。
+
+    有效源 = 带 scheme("://")的 token;裸域名/标点垃圾逐个 warning 后丢弃,
+    丢完为空 → 回落缺省,不让部署手误把演示站 CORS 全灭。"""
+    raw = os.environ.get("IP_RADAR_CORS_ORIGINS")
+    if raw is not None:
+        origins = [o for o in (t.strip() for t in raw.split(",")) if o]
+        bad = [o for o in origins if "://" not in o]
+        for o in bad:
+            logging.warning("IP_RADAR_CORS_ORIGINS: dropping %r (no scheme; "
+                            "entries must look like https://host)", o)
+        origins = [o for o in origins if o not in bad]
+        if origins:
+            return origins
+    return list(_DEFAULT_CORS_ORIGINS)
+
+
+def configure_cors(app) -> None:
+    """CORS 挂中间件的唯一入口(现网 app 与测试的 fresh app 同源)。"""
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=_cors_origins(),
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+
+
+configure_cors(app)
 
 
 # ---- 公共 demo 模式（docs/superpowers/specs/2026-08-23-public-demo-mode-design.md）----
