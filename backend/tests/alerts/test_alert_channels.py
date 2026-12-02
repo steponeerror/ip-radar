@@ -90,10 +90,22 @@ def test_set_all_id_without_value_keeps_current(chan_env):
 
 def test_validation_whitelist_and_len(chan_env):
     """scheme 白名单外 / 超长 → ValueError;先全量校验再落盘(坏入参零写)。"""
-    for bad in ("ftp://x", "", "lark://" + "x" * 600):
+    for bad in ("ftp://x", "", "lark://" + "x" * 600, "xml://nope"):
         with pytest.raises(ValueError):
             ac.set_all([{"value": "lark://ok"}, {"value": bad}])
     assert _store(chan_env) == {}   # 零写
+
+
+def test_whitelist_jsons_forms_generic_kind(chan_env):
+    """#768 §4.1:通用 webhook 的 https / 表单编码变体 jsons:// forms://
+    入白名单;_kind_of 不动,jsons/forms 落 generic;反例(xml://)照旧拒。"""
+    ac.set_all([{"value": "jsons://h.example.com:8443/x?-token=a"},
+                {"value": "forms://h.example.com/hook?-b=c"}])
+    st = ac.status()
+    generic = [r for r in st["channels"] if r["kind"] == "generic"]
+    assert {r["scheme"] for r in generic} == {"jsons://", "forms://"}
+    with pytest.raises(ValueError):
+        ac.set_all([{"value": "xml://nope"}])
 
 
 def test_status_redaction_and_kind(chan_env):
@@ -210,6 +222,38 @@ def test_test_channel_lark_card_leg(chan_env, monkeypatch):
     assert ac.test_channel(rows[0]["id"])["card_sent"] is False
 
 
+def test_test_lark_app_unconfigured_valueerror(chan_env):
+    """#768 §4.2:五凭据未配置 → ValueError(路由 422,与 test_channel
+    未知 id 同形)。"""
+    with pytest.raises(ValueError):
+        ac.test_lark_app()
+
+
+def test_test_lark_app_sends_test_card(chan_env, monkeypatch):
+    """#768 §4.2:凭据配置后 test_lark_app 走 _lark.send_card(transport 缝
+    = _http_json 模块名 monkeypatch,#615 纪律);message_id 拿到 = True,
+    拿不到 = False;收件人是第 3 组的 chat_id。"""
+    ac.set_lark_app(LARK_VALS)
+    import ipdb._lark as lark
+    seen = {}
+
+    def fake_transport(method, url, *, payload=None, headers=None):
+        seen["url"] = url
+        seen["payload"] = payload
+        if "/auth/v3/tenant_access_token" in url:
+            return 200, {"tenant_access_token": "tt-fake"}
+        return 200, {"data": {"message_id": "om_test"}}
+
+    monkeypatch.setattr(lark, "_http_json", fake_transport)
+    assert ac.test_lark_app() == {"sent": True}
+    assert "/im/v1/messages" in seen["url"]
+    assert seen["payload"]["receive_id"] == LARK_VALS["chat_id"]
+    assert seen["payload"]["msg_type"] == "interactive"
+    monkeypatch.setattr(lark, "_http_json",
+                        lambda *a, **k: (200, {"data": {}}))
+    assert ac.test_lark_app() == {"sent": False}
+
+
 # ── HTTP 级 PUT(修批 P0-1/P0-3:pydantic 面在直调 set_all 时绕过,必须钉)──
 
 LARK_VALS = {"app_id": "cli_pid", "app_secret": "sec0000",
@@ -271,6 +315,30 @@ def test_http_delete_lark_app_clears(chan_env, client_as_admin):
     assert ac.lark_app_credentials() is None
     row = [c for c in ac.status()["channels"] if c["kind"] == "lark_app"][0]
     assert all(f["configured"] is False for f in row["fields"].values())
+
+
+def test_http_lark_app_test_route(chan_env, client_as_admin, monkeypatch):
+    """#768 §4.2 HTTP 层:静态段 /lark-app/test 先于 /{cid}/test 匹配
+    (声明序;若被 /{cid}/test 吃掉 cid="lark-app" 会变 422 未知 id);
+    未配置 → 422;配置后 → 200 {sent}。"""
+    r = client_as_admin.post("/api/admin/alert-channels/lark-app/test")
+    assert r.status_code == 422
+    assert "lark_app" in r.text
+    ac.set_lark_app(LARK_VALS)
+    import ipdb._lark as lark
+    calls = []
+
+    def fake_transport(method, url, *, payload=None, headers=None):
+        calls.append(url)
+        if "/auth/v3/tenant_access_token" in url:
+            return 200, {"tenant_access_token": "tt-fake"}
+        return 200, {"data": {"message_id": "om_x"}}
+
+    monkeypatch.setattr(lark, "_http_json", fake_transport)
+    r = client_as_admin.post("/api/admin/alert-channels/lark-app/test")
+    assert r.status_code == 200
+    assert r.json() == {"sent": True}
+    assert any("/im/v1/messages" in u for u in calls)
 
 
 def test_http_put_env_row_readonly(chan_env, client_as_admin, monkeypatch):
