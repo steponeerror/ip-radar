@@ -127,14 +127,44 @@ _SUPPRESSIONS_FIXTURE = {
 
 # 供给面(可跳过)vs 仓内受控文件(路径漂移要当场红,不许静默跳过——#412 终审 P1 判例):
 # node/bash/git/rg/flock = 引擎 CLI 与其 shell 步的外部供给;ops/node_modules =
-# gitignored 安装件(CI 的 backend job 不装,缺则跳过;frontend job 有,由那里持门跑——
-# ci.yml「Ops output-contract gate」步)。本测试不走 env_dep:faux 面零网络
-# 零凭证零花费,不符合 pytest.ini 对 env_dep 的定义。
+# gitignored 安装件(CI 的 backend job 不装,缺则跳过——GITHUB_ACTIONS 下缺位 =
+# fail,#771;frontend job 有,由那里持门跑——ci.yml「Ops output-contract gate」步)。
+# 本测试不走 env_dep:faux 面零网络零凭证零花费,不符合 pytest.ini 对 env_dep 的定义。
+
+
+def _supply_missing(repo_root: Path = REPO_ROOT) -> list[str]:
+    """供给面缺失清单(空 = 齐备)。repo_root 参数供测试注入假根模拟缺目录(#771)。"""
+    missing = [t for t in ("node", "bash", "git", "rg", "flock") if shutil.which(t) is None]
+    if not (repo_root / "ops" / "node_modules").is_dir():
+        missing.append("ops/node_modules")
+    return missing
+
+
+def _supply_gate_outcome(repo_root: Path = REPO_ROOT) -> str | None:
+    """门供给判定:None = 放行;返回字符串 = skip 理由。
+
+    #771:CI 里 ops/node_modules 由本 job 的 npm ci 步沉淀(frontend job 的「ops deps」
+    步 / backend_toplevel 的裸 npm ci);那类步被删/改名时,旧 skipif 会让本门静默
+    skip、CI 照绿(票面引用 #559 票 C 评审 S-9 与实现者变异测试②)。故 GITHUB_ACTIONS
+    下缺这一项不再返回 skip 理由,而是当场 pytest.fail(收集期抛出 = collection error,
+    CI 红);skip 只留给本机缺外部工具的正常情形。
+    """
+    missing = _supply_missing(repo_root)
+    if not missing:
+        return None
+    reason = ("供给面缺位: " + ", ".join(missing)
+              + "(worktree 用 scripts/worktree-prep.sh 拷齐;CI 各 job 由本 job 的 "
+                "npm ci 步沉淀(frontend「ops deps」/ backend_toplevel),缺位 = 该步被删或改名)")
+    if os.environ.get("GITHUB_ACTIONS") == "true" and "ops/node_modules" in missing:
+        pytest.fail(reason + ";CI(GITHUB_ACTIONS)下 ops/node_modules 缺位按 fail 处理,"
+                              "不许静默 skip(#771)")
+    return reason
+
+
+_SUPPLY_GATE_REASON = _supply_gate_outcome()
 pytestmark = pytest.mark.skipif(
-    any(shutil.which(tool) is None for tool in ("node", "bash", "git", "rg", "flock"))
-    or not (REPO_ROOT / "ops" / "node_modules").is_dir(),
-    reason="供给面缺位:node/bash/git/rg/flock 或 ops/node_modules(worktree 用 "
-           "scripts/worktree-prep.sh 拷齐;CI 的 backend job 不装,frontend job 持门跑)",
+    _SUPPLY_GATE_REASON is not None,
+    reason=_SUPPLY_GATE_REASON or "供给面齐备",
 )
 
 
@@ -288,3 +318,25 @@ def test_discover_round_close_publishes_report_to_ui_read_face(bridge_sandbox, r
     # round_id 移概览「轮次」行;起点已断言零报告件,无陈旧件干扰)。
     assert round_id in body, (
         f"UI 读面读到的 {pkg_name} 不含本轮 round_id {round_id!r}(件与本轮不同源;标题格式改版须同步本断言)")
+
+
+def test_github_actions_missing_node_modules_fails_not_skips(monkeypatch, tmp_path):
+    """#771 红线用例:GITHUB_ACTIONS=true + ops/node_modules 缺位 → 供给判定必须 fail
+    (pytest.fail 抛出),而非返回 skip 理由;非 CI 环境保持 skip(返回理由字符串)。"""
+    fake_root = tmp_path / "repo"
+    fake_root.mkdir()
+
+    # 对照:非 CI 环境 → 返回 skip 理由字符串(旧行为保留)
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    reason = _supply_gate_outcome(fake_root)
+    assert reason is not None and "ops/node_modules" in reason
+
+    # CI 环境 + 缺目录 → 当场 fail(不许静默 skip)
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    with pytest.raises(pytest.fail.Exception, match="ops/node_modules"):
+        _supply_gate_outcome(fake_root)
+
+    # 补全目录(并替which补齐工具,免依赖宿主机装没装齐)→ 放行(None)
+    (fake_root / "ops" / "node_modules").mkdir(parents=True)
+    monkeypatch.setattr(shutil, "which", lambda name: "/usr/bin/fake-" + name)
+    assert _supply_gate_outcome(fake_root) is None
