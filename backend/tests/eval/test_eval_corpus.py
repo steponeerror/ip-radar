@@ -184,3 +184,56 @@ def test_run_for_source_records_run_seed(tmp_path):
     assert rep["sampling_fingerprint"] == fingerprint(_CAND_IPS)
     _, js2, _ = _run(tmp_path / "r2")
     assert json.loads(Path(js2).read_text())["run_seed"] != rep["run_seed"]  # 缺省显式随机
+
+
+def test_sample_source_ips_skips_binary_files_and_invalid_tokens(tmp_path):
+    """#747:二进制原始文件整文件跳过 + 非法 IP token 丢弃,跳过必须计数
+    进 stats,不静默(12 月月轮 all 腿崩在 ripe.db.gz 被 read_text(
+    errors="ignore") 当文本、0xFC 丢失拼出 460.0.3.4 的判例)。"""
+    from ipdb._eval.corpus import sample_source_ips_with_stats
+    d = tmp_path / "rir"
+    d.mkdir()
+    # 正常文本文件,含一条正则放行但 ip_address 拒收的 token(460 八位组)
+    (d / "good.txt").write_text("1.2.3.4\n460.0.3.4\n5.6.7.8\n")
+    # 假 .gz:字节与 12 月判例同构(b'$460.0.3' + 0xFC + b'4'),9.9.9.9 在场
+    (d / "ripe.db.gz").write_bytes(b"$460.0.3" + b"\xfc" + b"4 and 9.9.9.9\n")
+    # 无扩展名二进制:首 8 KiB 含 NUL 兜底判
+    (d / "blob").write_bytes(b"7.7.7.7\x00binaryish")
+    src = _FakeSource("rir", d)
+    ips, stats = sample_source_ips_with_stats(src, n=10, rng=random.Random(0))
+    assert set(ips) == {"1.2.3.4", "5.6.7.8"}   # 二进制文件里的 token 全不采
+    assert stats == {"skipped_binary_files": 2, "invalid_ip_tokens": 1}
+    # 旧签名(不带 stats)行为不变:仍回列表,守卫照常生效
+    assert sample_source_ips(src, n=10, rng=random.Random(0)) == ips
+
+
+def test_sample_source_ips_single_binary_file_returns_empty(tmp_path):
+    """#747:单文件源整个是二进制 → 空文本(非「缺路径」的 None 语义),
+    rir_abuse 整目录 .gz 的目录源同走 skipped 计数。"""
+    from ipdb._eval.corpus import sample_source_ips_with_stats
+    raw = tmp_path / "feed.gz"
+    raw.write_bytes(b"\x1f\x8b" + b"\x00" * 64)
+    ips, stats = sample_source_ips_with_stats(
+        _FakeSource("s", raw), n=10, rng=random.Random(0))
+    assert ips == []
+    assert stats == {"skipped_binary_files": 1, "invalid_ip_tokens": 0}
+
+
+def test_run_for_source_writes_sampling_stats_into_artifact(tmp_path):
+    """#747:该源的样本工件(报告 JSON)带 sampling_stats 键(键恒在,
+    未采样 null;有采样时两键恒在),人读 MD 有跳过才占一行。"""
+    from test_eval_cli import _FakeRegistry, _FakeBenign, _CAND_IPS
+    from ipdb._eval.__main__ import run_for_source
+
+    reg = _FakeRegistry()
+    reg.sources[0]._path = tmp_path / "cand.txt"
+    reg.sources[0]._path.write_text("\n".join(_CAND_IPS) + "\n")
+    _, js, _ = run_for_source("cand", registry=reg,
+                              corpus_path=tmp_path / "c.json",
+                              out_dir=tmp_path, benign=_FakeBenign())
+    rep = json.loads(Path(js).read_text())
+    assert rep["sampling_stats"] == {"skipped_binary_files": 0,
+                                     "invalid_ip_tokens": 0}
+    md = Path(js).with_suffix(".md")
+    if md.exists():
+        assert "采样跳过" not in md.read_text()   # 无跳过不占人读行

@@ -17,7 +17,8 @@ def _metric_to_json(m: Metric) -> dict:
 def render_json(source: str, verdict: Verdict, metrics: dict[str, Metric],
                 run_seed: int | None = None,
                 sampling_fingerprint: str | None = None,
-                eval_env: str | None = None) -> dict:
+                eval_env: str | None = None,
+                sampling_stats: dict[str, int] | None = None) -> dict:
     return {
         "source": source,
         "generated_at": _dt.datetime.now(_dt.timezone.utc).date().isoformat(),
@@ -26,6 +27,9 @@ def render_json(source: str, verdict: Verdict, metrics: dict[str, Metric],
         "sampling_fingerprint": sampling_fingerprint,
         # S37:环境标识(monthly|gate|dev);键恒在、缺省 null(T2 schema 稳定同款)
         "eval_env": eval_env,
+        # #747:采样跳过统计(skipped_binary_files / invalid_ip_tokens;键恒在,
+        # 未采样时 null)—— 跳过必须计数写进工件,不静默(哲学 3/6)
+        "sampling_stats": sampling_stats,
         "verdict": {
             "state": verdict.state,
             "benefit_high": verdict.benefit_high,
@@ -41,7 +45,8 @@ def render_json(source: str, verdict: Verdict, metrics: dict[str, Metric],
 
 
 def render_md(source: str, verdict: Verdict, metrics: dict[str, Metric],
-              corpus: Corpus) -> str:
+              corpus: Corpus,
+              sampling_stats: dict[str, int] | None = None) -> str:
     lines = [
         f"# Net-Impact Eval: `{source}`",
         "",
@@ -65,6 +70,11 @@ def render_md(source: str, verdict: Verdict, metrics: dict[str, Metric],
         lines += ["", "## Independence-suspicion FLAGS", ""]
         for pair, ocval in verdict.suspicion_flags:
             lines.append(f"- `{pair[0]}` × `{pair[1]}`: OC={ocval:.2f} (> threshold; probable shared upstream)")
+    # #747:人读工件带采样跳过行(只在有跳过时占一行;数字永远在 JSON 件里)
+    if sampling_stats and (sampling_stats.get("skipped_binary_files", 0)
+                           or sampling_stats.get("invalid_ip_tokens", 0)):
+        lines += ["", f"采样跳过: 二进制 {sampling_stats.get('skipped_binary_files', 0)} 文件, "
+                      f"非法 token {sampling_stats.get('invalid_ip_tokens', 0)}"]
     lines += ["", "_Verdict gates are weight-invariant; SOURCE_RELIABILITY is not a verdict lever._",
               "_FP-proxy is a collateral-damage proxy, not absolute precision._"]
     return "\n".join(lines) + "\n"
@@ -73,15 +83,17 @@ def render_md(source: str, verdict: Verdict, metrics: dict[str, Metric],
 def write_report(source: str, verdict: Verdict, metrics: dict[str, Metric],
                  corpus: Corpus, out_dir: Path, run_seed: int | None = None,
                  sampling_fingerprint: str | None = None,
-                 eval_env: str | None = None) -> tuple[Path, Path]:
+                 eval_env: str | None = None,
+                 sampling_stats: dict[str, int] | None = None) -> tuple[Path, Path]:
     out_dir = Path(out_dir); out_dir.mkdir(parents=True, exist_ok=True)
     # 秒级时间戳(spec §5.2 修正):同日重跑不再覆盖同名文件,历史自然累积
     ts = _dt.datetime.now(_dt.timezone.utc).strftime("%Y%m%d-%H%M%S")
     md = out_dir / f"{source}-{ts}.md"
     js = out_dir / f"{source}-{ts}.json"
-    md.write_text(render_md(source, verdict, metrics, corpus))
+    md.write_text(render_md(source, verdict, metrics, corpus,
+                            sampling_stats=sampling_stats))
     js.write_text(__import__("json").dumps(
         render_json(source, verdict, metrics, run_seed=run_seed,
                     sampling_fingerprint=sampling_fingerprint,
-                    eval_env=eval_env), indent=2))
+                    eval_env=eval_env, sampling_stats=sampling_stats), indent=2))
     return md, js

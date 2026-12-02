@@ -5,11 +5,13 @@ stratum. The frozen part is a curated asset tracked in git for
 reproducibility; the candidate stratum is sampled fresh per evaluation.
 """
 import hashlib
+import ipaddress
 import json
 import random
 import re
 from dataclasses import dataclass, field, asdict
 from ipaddress import IPv4Address
+from pathlib import Path
 
 # SR-T2 D2(#213 / ADR 0011): benchmark 装配侧剔除自报段 —— 取表走
 # layer_builders.scanner_ranges_prefixes(原始 CSV 直读), 段匹配复用
@@ -19,6 +21,29 @@ from .layer_builders import scanner_ranges_prefixes
 from .truth_layer import apply_scanner_filter
 
 _IP_RE = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}(?:/\d+)?\b")
+
+# #747:二进制原始文件守卫 —— rir_abuse 的 ripe.db.gz 被 read_text(
+# errors="ignore") 当文本采样,偏移 ~4242186 处 0xFC 丢失拼出 460.0.3.4,
+# 12 月月轮 all 腿 AddressValueError 崩(11 月没崩是字节运气)。压缩类
+# 扩展名直接判;无扩展名的二进制(首 8 KiB 含 NUL 或 gzip magic)兜底。
+_BINARY_SUFFIXES = frozenset(
+    {".gz", ".zip", ".bz2", ".xz", ".zst", ".7z", ".tar"})
+_GZIP_MAGIC = b"\x1f\x8b"
+
+
+def _is_binary_file(path: Path) -> bool:
+    """原始文件是否二进制(#747 采样守卫;判据见 _BINARY_SUFFIXES 注)。"""
+    if path.suffix.lower() in _BINARY_SUFFIXES:
+        return True
+    with path.open("rb") as f:
+        head = f.read(8192)
+    return b"\x00" in head or head.startswith(_GZIP_MAGIC)
+
+
+def _count_skip(stats: dict[str, int] | None, key: str) -> None:
+    """跳过必须计数不静默(#747;哲学 3「宁少算」+ 6「一切声明可证伪」)。"""
+    if stats is not None:
+        stats[key] = stats.get(key, 0) + 1
 
 
 @dataclass
@@ -75,44 +100,82 @@ def generate_neutral(n: int = 600, seed: int = 20260928) -> list[str]:
     return out
 
 
-def _source_raw_text(source) -> str | None:
+def _source_raw_text(source,
+                     stats: dict[str, int] | None = None) -> str | None:
     """源原始文本统一提取件(2026-11-22 评审 P1 下沉):目录源
     (archetypes §3c:firehol/blocklist_de/echelon)拼接目录内全部常规
     文件;文件源读单文件;缺路径/异径返 None。哨兵语料采样、月轮键集
     快照、other 分布探针三处共用以消除各自 is_file() 守卫对目录源的
-    静默空转(gate 候选键集排除 0/0 判例)。"""
+    静默空转(gate 候选键集排除 0/0 判例)。
+    #747:二进制文件整文件跳过(rir_abuse 的 ripe.db.gz 判例),传入
+    stats 时把跳过数记进 stats["skipped_binary_files"] —— 无 stats 的
+    调用方(keysets/metrics 快照面)同样受守卫保护,只是不计数。"""
     path = getattr(source, "_path", None)
     if not path:
         return None
     if path.is_dir():
-        return "\n".join(p.read_text(errors="ignore")
-                          for p in sorted(path.iterdir()) if p.is_file())
+        chunks: list[str] = []
+        for p in sorted(path.iterdir()):
+            if not p.is_file():
+                continue
+            if _is_binary_file(p):
+                _count_skip(stats, "skipped_binary_files")
+                continue
+            chunks.append(p.read_text(errors="ignore"))
+        return "\n".join(chunks)
     if path.is_file():
+        if _is_binary_file(path):
+            _count_skip(stats, "skipped_binary_files")
+            return ""        # 在场但整文件不可读:空文本,非「缺路径」
         return path.read_text(errors="ignore")
     return None
 
 
 def sample_source_ips(source, n: int, rng: random.Random | None = None,
-                      run_seed: int | None = None) -> list[str]:
+                      run_seed: int | None = None,
+                      stats: dict[str, int] | None = None) -> list[str]:
     """Archetype-agnostic: regex-extract IP/CIDR tokens from the source's raw
     file and sample n (without replacement, capped at available).
     run_seed(S36)非 None 时覆盖 rng:run 级采样不随源名/文件内容可预测。
     目录源(archetypes §3c:firehol/blocklist_de/echelon)经
     _source_raw_text 拼接目录内全部常规文件(哨兵/语料采样对目录源同样
     生效,2026-11-22 echelon 首个目录源过哨兵时补;此前目录源在此返
-    NO-MEMBERS)。"""
+    NO-MEMBERS)。
+    #747:抽出的每个 token 过 ipaddress.ip_address 校验(正则 \d{1,3}
+    放行 460 这类超 255 八位组),非法丢弃;传 stats 时记进
+    stats["invalid_ip_tokens"],不静默。"""
     if run_seed is not None:
         rng = random.Random(run_seed)   # run 级 seed 优先于外部 rng(S36 反定向策展)
     rng = rng or random.Random()
-    text = _source_raw_text(source)
+    text = _source_raw_text(source, stats)
     if text is None:
         return []
     tokens = _IP_RE.findall(text)
     ips = [t.split("/")[0] for t in tokens]            # strip CIDR mask
     ips = [ip for ip in ips if ip.count(".") == 3]
-    uniq = list(dict.fromkeys(ips))
+    valid: list[str] = []
+    for ip in ips:
+        try:
+            ipaddress.ip_address(ip)
+        except ValueError:
+            _count_skip(stats, "invalid_ip_tokens")
+            continue
+        valid.append(ip)
+    uniq = list(dict.fromkeys(valid))
     rng.shuffle(uniq)
     return uniq[:n]
+
+
+def sample_source_ips_with_stats(source, n: int,
+                                 rng: random.Random | None = None,
+                                 run_seed: int | None = None,
+                                 ) -> tuple[list[str], dict[str, int]]:
+    """sample_source_ips + 采样跳过统计(#747:二进制文件/非法 token 的
+    跳过写进该源样本工件,宁少算 + 一切声明可证伪)。stats 两键恒在,
+    无跳过时值 0(工件 schema 稳定)。"""
+    stats = {"skipped_binary_files": 0, "invalid_ip_tokens": 0}
+    ips = sample_source_ips(source, n, rng, run_seed, stats)
+    return ips, stats
 
 
 def build_benchmark(sources, per_type_n: int,

@@ -6,6 +6,7 @@ attribution under classifications[type].sources[], so set-membership metrics
 (MC/CG/Conflict/OC) derive from snapshots; FP-proxy runs over the candidate's
 MC IPs; other% runs over the candidate source's raw distribution.
 """
+import ipaddress
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -125,10 +126,12 @@ def fp_proxy(candidate_mc_ips: list[str], benign) -> Metric:
 
 
 def other_pct(source_pairs_by_type: dict[str, int]) -> Metric:
-    """Fraction of the candidate source's rows mapping to 'other'."""
-    total = sum(source_pairs_by_type.values()) or 1
+    """Fraction of the candidate source's rows mapping to 'other'.
+    #747:invalid_ips 是跳过计数不是类型票,不入分母(other% 不被稀释)。"""
+    total = sum(v for k, v in source_pairs_by_type.items()
+                if k != "invalid_ips") or 1
     other = source_pairs_by_type.get("other", 0)
-    return Metric(value=other / total, n=sum(source_pairs_by_type.values()))
+    return Metric(value=other / total, n=total)
 
 
 def confidence_uplift(baseline: Snapshot, candidate: Snapshot) -> Metric:
@@ -168,7 +171,17 @@ def compute_other_distribution(source, rng=None) -> dict[str, int]:
     if source is None or _source_raw_text(source) is None:
         return {}
     counts: dict[str, int] = {}
+    invalid = 0
     for ip in sample_source_ips(source, 200, rng):
+        # #747 查询层第二道闸(采样层守卫之外):非法键不许进
+        # source.query → ip_to_int(12 月月轮 all 腿 AddressValueError:
+        # Octet 460 (> 255) in '460.0.3.4' 判例);跳过计数进返回结构,
+        # 不静默(哲学 3/6)。
+        try:
+            ipaddress.ip_address(ip)
+        except ValueError:
+            invalid += 1
+            continue
         res = source.query(ip)
         ctype = None
         if isinstance(res, list):
@@ -184,4 +197,6 @@ def compute_other_distribution(source, rng=None) -> dict[str, int]:
         elif isinstance(res, dict):
             ctype = res.get("classification_type")
         counts[ctype or "blacklist"] = counts.get(ctype or "blacklist", 0) + 1
+    if invalid:
+        counts["invalid_ips"] = invalid
     return counts
