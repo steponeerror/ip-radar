@@ -14,6 +14,7 @@ import OpsNotifySection from "./OpsNotifySection";
 import OpsPendingSection from "./OpsPendingSection";
 import { OpsCockpit, OpsPastRounds } from "./OpsCockpit";
 import { OpsSearchInput } from "./OpsSearchInput";
+import { OpsProviderCombobox, type OpsComboItem } from "./OpsProviderCombobox";
 import { SectionHead } from "./OpsSectionHead";
 import { ledgerRows, splitUsage } from "./opsLedger";
 import { LEDGER_CELL, LEDGER_COL_KEYS, relTime, noteText, precDate, thClass, tdNumClass, tdTimeClass, usageText } from "./opsTable";
@@ -32,25 +33,27 @@ import { getAgentConfigCache, setAgentConfigCache } from "./agentConfigCache"; /
 // 降级只读报告驻档案。票 #148:轮次 tab = 驾驶舱单卡(触发入卡,
 // OpsCockpit)+ 过往轮次表;原独立「轮次」触发节撤除。
 
-// 票 #140「agent 配置」子区(票 #142 起驻「设置」子 tab;票 #143 多供应商;
-// 票 #150 视觉修约;票 #742 key 格子重做):两轮次 {provider, model} 双下拉
-// (目录由后端 GET catalog 驱动,单一真相源;缺 key 的 provider 在下拉内标
-// 「需先填 key」——零硬闸只标注不阻断,ADR 0005 裁③)+ 模型行参考成本提示
-// (cost 来自目录数据,无价即隐)+ 逐 provider key write-only 输入(状态只显
-// configured+tail4,永不回填;保存成功后清空)。
-// 票 #742 key 格子三改:①默认列出全部厂商(不只已配置——「列出全部厂商」
-// 票面明写,搜索框保留作过滤);②每格配置后带「清除」(打桩 DELETE
-// /api/ops/agent-config/keys/{kind}/{id},主会话裁 B 案、后端口在 #741;
-// 404 = 后端未跟上前,按钮变灰 + 文案,不弹错——「更换」即输入框本身,
-// write-only 恒空就是更换面);③补 jina 工具 key 格子(tool_keys 槽闭集
-// {"jina"} 真源在后端,前端镜像 "jina" 一格,后端扩槽时这里跟)。
-// 票 #150:①四字段同一基线容器(items-start 网格,标签在上/控件在下/帮助行
-// 在控件下方——成本行不再抬高标签);②「保存全部」上移节头(节级主操作,
-// 实心非描边;一行说明明示单次 PUT 同交模型与 key,契约不变);③API 密钥面
-// 说明「只写不回显」仅节头一次 + 网格入等宽通栏容器(硬规①,与全站内容列
-// 对齐);④术语对齐全站词汇(「API 密钥」与 keys tab 同词;节标题纯中文)。
-// 改完即生效由后端每次 spawn 现读保证;catalog_source=fallback 显式提示
-// (不伪装动态)。
+// 票 #140「agent 配置」子区(票 #142 起驻「设置」子 tab)。票 #767 重做
+// (设计稿 docs/reports/2026-12-02-settings-ux/design.md §1;所有者 2026-12-02
+// 两轮裁决全按推荐):①两轮各一块(健康/发现左右并排),块内供应商
+// combobox → 模型 combobox → 成本提示 → 该供应商密钥格;②可搜下拉 =
+// shadcn base-nova combobox(包 Base UI Combobox,@base-ui/react 已有,
+// 零新依赖)替原生 select,过滤/键盘为 Base UI 内建;③密钥格跟供应商走
+// (裁决 2):放第一个用到该供应商的轮块下(健康轮优先),另一块一行指引,
+// 两轮同一家只出一格;④「全部厂商密钥网格 + 搜索框 + API 密钥节头」删,
+// 工具密钥(jina)单独一行;⑤密钥格状态机(§1.3):未配置 = 密码输入框 /
+// 已配置 = 尾 4 + 更换 + 清除(描边)/ 更换中 = 输入框恒空(write-only)+
+// 取消更换 / 清除中 = 按钮禁用;DELETE 404 = 后端未支持变灰(#741 过渡态);
+// 422 = env 兕底键页面无可清除,事后解释(#767 新分支,「清除」后回落
+// 环境变量或变为未配置)。
+// 不变契约:保存全部仍单次 PUT 同交两轮模型 + 非空草稿(api_keys/tool_keys
+// 分捅;空串 = 保持不改,tool_keys 空串后端 422 前端同律不发);清除走专用
+// DELETE;key write-only 永不回显,保存成功草稿清空(更换面随草稿收起);
+// 缺 key 供应商只标注不阻断(ADR 0005 裁③);现值家/型不在目录补现值选项
+// (可选中可保存);供应商切换级联模型落该家首项;模型行参考成本提示(无价
+// 即隐);catalog_source=fallback 显式提示;#399 new-password 同律;模块级
+// 缓存(agentConfigCache)先显缓存再后台刷新;改完即生效由后端每次 spawn
+// 现读保证。
 
 // tool key 槽闭集前端镜像(真源 backend/ipdb/_ops_config.py _TOOL_KEY_IDS;
 // 后端扩槽时这里跟——格子恒显,未配置也可见,「列出全部」同律)
@@ -61,14 +64,20 @@ function ConfigSection({ onUnauthorized }: { onUnauthorized: () => void }) {
   const [modelHealth, setModelHealth] = useState("");
   const [modelDiscover, setModelDiscover] = useState("");
   const [keyInputs, setKeyInputs] = useState<Record<string, string>>({});
-  const [keySearch, setKeySearch] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState(false);
-  // 清除面状态(#742 B 案):清除中格子 + 后端未支持(404)格子闭集——
-  // 变灰不弹错,per-cell 不用全局 error 横幅(后果随键,贴着格子说)
+  // 清除面状态(#742 B 案,#767 扩):清除中格子 + 两个贴格子闭集——变灰/解释
+  // 不弹全局错(后果随键):clearUnsupported = DELETE 404(后端未跟上前,
+  // #741 过渡态);clearEnvOnly = DELETE 422(env 兕底键:_ops_config 把
+  // ZAI_CODING_CN_API_KEY 兑进 api_keys 且 configured:true,delete_key 只删
+  // 盘上的,盘上没有就 422——页面无法事先分辨,只能事后解释,#767 §1.3 新分支)
   const [clearingId, setClearingId] = useState<string | null>(null);
   const [clearUnsupported, setClearUnsupported] = useState<ReadonlySet<string>>(new Set());
+  const [clearEnvOnly, setClearEnvOnly] = useState<ReadonlySet<string>>(new Set());
+  // 更换中格子闭集(#767 §1.3):已配置格点「更换」出输入框(恒空),
+  // 「取消更换」收起;保存成功随草稿清空一并收起
+  const [replacing, setReplacing] = useState<ReadonlySet<string>>(new Set());
 
   const apply = (c: OpsAgentConfig) => {
     setAgentConfigCache(c);
@@ -76,6 +85,7 @@ function ConfigSection({ onUnauthorized }: { onUnauthorized: () => void }) {
     setModelHealth(c.model_health);
     setModelDiscover(c.model_discover);
     setClearUnsupported(new Set()); // 评审④:重拉成功即复位变灰(404 是 #741 未上线的过渡态,不是永久态)
+    setClearEnvOnly(new Set()); // #767:422 解释态同律,重拉复位
   };
 
   const load = useCallback(async () => {
@@ -123,6 +133,7 @@ function ConfigSection({ onUnauthorized }: { onUnauthorized: () => void }) {
       .then((c) => {
         apply(c);
         setKeyInputs({}); // write-only:保存后即清,后端永不回填
+        setReplacing(new Set()); // #767:更换面随草稿清空一并收起
         setSaved(true);
       })
       .catch((e) => {
@@ -132,73 +143,191 @@ function ConfigSection({ onUnauthorized }: { onUnauthorized: () => void }) {
       .finally(() => setBusy(false));
   };
 
-  // 表单字段(渲染助手非组件,避免重挂我):#150 四字段同入一个 items-start
-  // 网格——单一基线,标签在上/控件在下/帮助行(成本)在控件下方;现值
-  // qualified 拆 {provider, model};provider 切换级联模型落该家首项;现值家/型
-  // 不在目录(如兜底闭集期存了别家)时补现值选项防空选。
-  const renderSelect = (kind: "health" | "discover", part: "provider" | "model") => {
-    if (!cfg) return null;
-    const value = kind === "health" ? modelHealth : modelDiscover;
-    const onChange = kind === "health" ? setModelHealth : setModelDiscover;
+  // 表单字段(#767 重做):combobox 替原生 select(载体换,逻辑保留);
+  // qualified 拆 {provider, model};供应商切换级联模型落该家首项;现值家/型
+  // 不在目录(如兜底闭集期存了别家)时补现值选项(「当前值,不在目录里」,
+  // 可选中可保存);缺 key 家标注「(需先填 key)」只标注不阻断(ADR 0005 裁③)。
+  const notInCatalogLabel = (id: string) => t("ops.cfg.currentNotInCatalog", { id });
+
+  const splitQualified = (value: string) => {
     const slash = value.indexOf("/");
-    const pid = slash >= 0 ? value.slice(0, slash) : "";
-    const mid = slash >= 0 ? value.slice(slash + 1) : value;
-    if (part === "provider") {
-      const inCatalog = (p: string) => Object.prototype.hasOwnProperty.call(cfg.catalog, p);
-      const providers = pid && !inCatalog(pid)
-        ? [...Object.keys(cfg.catalog), pid] : Object.keys(cfg.catalog);
-      const needsKey = (p: string) => !cfg.api_keys[p]?.configured;
-      return (
-        <label key={`${kind}-provider`} className="flex flex-col gap-1 text-xs text-zinc-400">
-          {kind === "health" ? t("ops.cfg.providerHealth") : t("ops.cfg.providerDiscover")}
-          <select
-            value={pid}
-            onChange={(e) => {
-              const next = e.target.value;
-              const nextEntries = cfg.catalog[next] ?? [];
-              onChange(`${next}/${nextEntries[0]?.id ?? mid}`); // 级联落首家
-            }}
-            className="rounded-md border border-zinc-700 bg-zinc-950 px-3 py-1.5 font-mono text-xs text-zinc-200 focus:border-emerald-600 focus:outline-none"
-          >
-            {providers.map((p) => (
-              <option key={p} value={p}>
-                {needsKey(p) ? `${p} ${t("ops.cfg.needsKey")}` : p}
-              </option>
-            ))}
-          </select>
-        </label>
-      );
-    }
-    const rawEntries = cfg.catalog[pid] ?? [];
-    const entries = rawEntries.some((e) => e.id === mid)
-      ? rawEntries : [{ id: mid, name: mid, cost: null }, ...rawEntries];
-    const cost = entries.find((e) => e.id === mid)?.cost;
-    const showCost = cost && cost.input != null && cost.output != null;
+    return {
+      pid: slash >= 0 ? value.slice(0, slash) : "",
+      mid: slash >= 0 ? value.slice(slash + 1) : value,
+    };
+  };
+
+  const providerItems = (pid: string): OpsComboItem[] => {
+    const inCatalog = (p: string) => Object.prototype.hasOwnProperty.call(cfg!.catalog, p);
+    // 现值不在目录 → 补成第一项(设计稿 §1.2「补成第一项」)后再接目录序
+    const ids = pid && !inCatalog(pid)
+      ? [pid, ...Object.keys(cfg!.catalog)]
+      : Object.keys(cfg!.catalog);
+    return ids.map((p) => ({
+      id: p,
+      // 现值补项文字恒用「当前值,不在目录里」(§1.2),不再叠 needsKey 标注;
+      // 目录内缺 key 家才标注「(需先填 key)」(ADR 0005 裁③)
+      label: !inCatalog(p)
+        ? notInCatalogLabel(p)
+        : !cfg!.api_keys[p]?.configured ? `${p} ${t("ops.cfg.needsKey")}` : p,
+    }));
+  };
+
+  const modelItems = (pid: string, mid: string): OpsComboItem[] => {
+    const raw = cfg!.catalog[pid] ?? [];
+    const inRaw = raw.some((e) => e.id === mid);
+    const entries = inRaw ? raw : [{ id: mid, name: mid, cost: null }, ...raw];
+    return entries.map((m) => ({ id: m.id, label: !inRaw && m.id === mid ? notInCatalogLabel(mid) : m.id }));
+  };
+
+  // 密钥格(#767 §1.3 状态机;api_keys/tool_keys 两桶同型):状态来源 =
+  // cfg.{api_keys,tool_keys}[id] + 本地草稿 keyInputs["{kind}:{id}"]。
+  // 输入框恒空起步(write-only,永不回填),#399 new-password 同律;草稿按
+  // id 存,换供应商再换回来草稿还在。404 变灰 / 422 解释贴格子,不弹全局错。
+  const renderKeyCell = (kind: "api_keys" | "tool_keys", id: string) => {
+    const cellKey = `${kind}:${id}`;
+    const st = cfg![kind]?.[id];
+    const configured = st?.configured ?? false;
+    const draft = keyInputs[cellKey] ?? "";
+    const unsupported = clearUnsupported.has(cellKey);
+    const envOnly = clearEnvOnly.has(cellKey);
+    const isReplacing = replacing.has(cellKey);
     return (
-      <label key={`${kind}-model`} className="flex flex-col gap-1 text-xs text-zinc-400">
-        {kind === "health" ? t("ops.cfg.modelHealth") : t("ops.cfg.modelDiscover")}
-        <select
-          value={mid}
-          onChange={(e) => onChange(`${pid}/${e.target.value}`)}
-          className="rounded-md border border-zinc-700 bg-zinc-950 px-3 py-1.5 font-mono text-xs text-zinc-200 focus:border-emerald-600 focus:outline-none"
-        >
-          {entries.map((m) => <option key={m.id} value={m.id}>{m.id}</option>)}
-        </select>
-        {/* 帮助行在控件下方(基准表单节奏);不抬任何标签基线 */}
-        {showCost && (
-          <span className="text-[11px] text-zinc-500">
-            {t("ops.cfg.costHint", {
-              input: String(cost!.input),
-              output: String(cost!.output),
-            })}
-          </span>
+      <div key={cellKey} className="flex flex-col gap-2 rounded-md border border-zinc-800 bg-zinc-950 p-3 text-xs text-zinc-400">
+        <span className="font-mono">{id}</span>
+        {(!configured || isReplacing) && (
+          <input
+            type="password"
+            // #399:密码框上的 off 被 Chromium 历来忽略,new-password 是
+            // 「非登录表单勿灌已存凭据」的标准契约(登录页 AdminPage 的
+            // username/current-password 语义不动)
+            autoComplete="new-password"
+            aria-label={id}
+            placeholder={t("ops.cfg.keyPlaceholder", { provider: id })}
+            value={draft}
+            onChange={(e) => setKeyInputs((v) => ({ ...v, [cellKey]: e.target.value }))}
+            className="w-full rounded-md border border-zinc-700 bg-zinc-950 px-3 py-1.5 font-mono text-xs text-zinc-200 focus:border-emerald-600 focus:outline-none"
+          />
         )}
-      </label>
+        <span className="text-[11px] text-zinc-500">
+          {configured
+            ? t("ops.cfg.keyConfigured", { tail4: st?.tail4 ?? "" })
+            : t("ops.cfg.keyMissing")}
+        </span>
+        {configured && (
+          unsupported || envOnly ? (
+            <span className="text-[11px] text-zinc-600">
+              {unsupported ? t("ops.cfg.clearUnsupported") : t("ops.cfg.keyClearEnv")}
+            </span>
+          ) : (
+            <div className="flex gap-2">
+              <button
+                type="button"
+                disabled={clearingId === cellKey} // S-6:清除中与清除钮同禁(设计稿 §1.3)
+                onClick={() =>
+                  setReplacing((s) => {
+                    const next = new Set(s);
+                    if (next.has(cellKey)) next.delete(cellKey); else next.add(cellKey);
+                    return next;
+                  })}
+                className="self-start rounded-md border border-zinc-700 px-2.5 py-0.5 text-[11px] text-zinc-400 transition-colors hover:border-emerald-500/40 hover:text-emerald-400 disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                {isReplacing ? t("ops.cfg.keyCancelReplace") : t("ops.cfg.keyReplace")}
+              </button>
+              <button
+                type="button"
+                disabled={clearingId === cellKey}
+                onClick={() => clearCell(kind, id)}
+                className="self-start rounded-md border border-zinc-700 px-2.5 py-0.5 text-[11px] text-zinc-400 transition-colors hover:border-red-400/40 hover:text-red-400 disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                {t("ops.cfg.keyClear")}
+              </button>
+            </div>
+          )
+        )}
+      </div>
     );
   };
 
-  // 清除单格(#742 B 案):204 → 重拉(回落 env/未配置);404 → 后端未支持,
-  // 该格变灰 + 文案,不弹错(主会话裁;后端口在 #741);其余错误(500/网络,
+  // 密钥格归属(裁决 2 + 设计稿 §9 分叉 J 裁「按推荐」):放第一个用到该
+  // 供应商的轮块下(健康轮优先,块序健康在左),另一块一行指引;两轮同一家
+  // 只出一格。换供应商时,格跟着挪。
+  const keyOwner = (pid: string): "health" | "discover" | null => {
+    if (modelHealth.startsWith(`${pid}/`)) return "health";
+    if (modelDiscover.startsWith(`${pid}/`)) return "discover";
+    return null;
+  };
+
+  // 轮块(#767 §1.1):供应商 combobox → 模型 combobox(+成本提示)→ 该
+  // 供应商密钥格或归属指引。标签在上/控件在下/帮助行在控件下方(表单基线
+  // G-08);成本提示 cost.input/output 都非 null 才显(现状保留)。
+  const renderRoundBlock = (kind: "health" | "discover") => {
+    const value = kind === "health" ? modelHealth : modelDiscover;
+    const setValue = kind === "health" ? setModelHealth : setModelDiscover;
+    const { pid, mid } = splitQualified(value);
+    const raw = cfg!.catalog[pid] ?? [];
+    const cost = raw.find((e) => e.id === mid)?.cost;
+    const showCost = cost && cost.input != null && cost.output != null;
+    const owner = keyOwner(pid);
+    const providerLabel = kind === "health" ? t("ops.cfg.providerHealth") : t("ops.cfg.providerDiscover");
+    const modelLabel = kind === "health" ? t("ops.cfg.modelHealth") : t("ops.cfg.modelDiscover");
+    return (
+      <div key={`${kind}-block`} className="flex flex-col gap-3">
+        <div className="grid grid-cols-1 items-start gap-3 sm:grid-cols-2">
+          <div className="flex flex-col gap-1">
+            {/* S-4:label 包住标签 + 控件(点标签聚焦输入框);combobox 自带 aria-label 同词保留 */}
+            <label className="text-xs text-zinc-400">
+              {providerLabel}
+              <OpsProviderCombobox
+                items={providerItems(pid)}
+                value={pid}
+                onChange={(next) => {
+                  const nextEntries = cfg!.catalog[next] ?? [];
+                  setValue(`${next}/${nextEntries[0]?.id ?? mid}`); // 级联落首家
+                }}
+                label={providerLabel}
+                placeholder={t("ops.cfg.comboPlaceholder")}
+              />
+            </label>
+          </div>
+          <div className="flex flex-col gap-1">
+            <label className="text-xs text-zinc-400">
+              {modelLabel}
+              <OpsProviderCombobox
+                items={modelItems(pid, mid)}
+                value={mid}
+                onChange={(m) => setValue(`${pid}/${m}`)}
+                label={modelLabel}
+                placeholder={t("ops.cfg.comboPlaceholder")}
+              />
+            </label>
+            {/* 帮助行在控件下方(基准表单节奏);不抬任何标签基线 */}
+            {showCost && (
+              <span className="text-[11px] text-zinc-500">
+                {t("ops.cfg.costHint", {
+                  input: String(cost!.input),
+                  output: String(cost!.output),
+                })}
+              </span>
+            )}
+          </div>
+        </div>
+        {pid && owner === kind
+          ? renderKeyCell("api_keys", pid)
+          : pid && owner != null && (
+              <p className="text-[11px] text-zinc-500">
+                {t("ops.cfg.keyElsewhere", {
+                  provider: pid,
+                  round: owner === "health" ? t("ops.cfg.roundHealth") : t("ops.cfg.roundDiscover"),
+                })}
+              </p>
+            )}
+      </div>
+    );
+  };
+
+  // 清除单格(#742 B 案,#767 扩):204 → 重拉(回落 env/未配置);404 → 后端未支持,
+  // 该格变灰 + 文案;422 → env 兕底键事后解释(#767 §1.3);其余错误(500/网络,
   // #741 后可达)→ 全局错条人话化,不静默吞(评审③)
   const clearCell = (kind: "api_keys" | "tool_keys", id: string) => {
     const cellKey = `${kind}:${id}`;
@@ -207,34 +336,21 @@ function ConfigSection({ onUnauthorized }: { onUnauthorized: () => void }) {
       .then(() => load())
       .catch((e) => {
         if (isUnauthorized(e)) { onUnauthorized(); return; }
-        if ((e as { status?: number }).status === 404) {
+        const status = (e as { status?: number }).status;
+        if (status === 404) {
+          // 后端未支持(#741 前的过渡态):该格变灰 + 文案,不弹全局错
           setClearUnsupported((s) => new Set(s).add(cellKey));
+        } else if (status === 422) {
+          // #767 §1.3:env 兕底键盘上无可清除(多半来自环境变量),事后解释,
+          // 下次重拉复位(apply 内)
+          setClearEnvOnly((s) => new Set(s).add(cellKey));
         } else {
+          // 其余错误(500/网络,#741 后可达)→ 全局错条人话化,不静默吞(评审③)
           setError(t("ops.cfg.clearFailed", { msg: opsErrorText(t, e, t("ops.cfg.loadFailed")) }));
         }
       })
       .finally(() => setClearingId(null));
   };
-
-  // #742 key 面行序 = 全部格子(目录家 ∪ 已配置家 ∪ tool 槽),不只已配置
-  // (票面明写「列出全部厂商」);已配置置顶(稳定排序保目录序)。清除钮只
-  // 给已配置格(未配置无可清除之物,不占位)。
-  type KeyCell = { kind: "api_keys" | "tool_keys"; id: string; cellKey: string };
-  const keyCells: KeyCell[] = cfg
-    ? [
-        ...[...new Set([...Object.keys(cfg.catalog), ...Object.keys(cfg.api_keys)])]
-          .map((id) => ({ kind: "api_keys" as const, id, cellKey: `api_keys:${id}` })),
-        ...TOOL_KEY_IDS.map((id) => ({ kind: "tool_keys" as const, id, cellKey: `tool_keys:${id}` })),
-      ]
-    : [];
-
-  // 已配置置顶(#150 保留),其余按目录序;搜索词命中才留
-  const q = keySearch.trim().toLowerCase();
-  const visibleKeys = keyCells
-    .filter((c) => !q || c.id.toLowerCase().includes(q))
-    .sort((a, b) =>
-      Number(cfg?.[b.kind]?.[b.id]?.configured ?? false)
-        - Number(cfg?.[a.kind]?.[a.id]?.configured ?? false));
 
   return (
     <section aria-label={t("ops.cfg.title")}>
@@ -264,87 +380,20 @@ function ConfigSection({ onUnauthorized }: { onUnauthorized: () => void }) {
           {cfg.catalog_source === "fallback" && (
             <p className="mt-3 text-[11px] text-amber-400/90">{t("ops.cfg.fallbackNote")}</p>
           )}
-          {/* #150 单一基线容器:四字段 items-start 网格(窄屏两列成对,
-              lg 一行四列),成本帮助行只下延不抬标签——四标签同一基线 */}
-          <div className="mt-3 grid grid-cols-2 items-start gap-x-4 gap-y-3 lg:grid-cols-4">
-            {renderSelect("health", "provider")}
-            {renderSelect("health", "model")}
-            {renderSelect("discover", "provider")}
-            {renderSelect("discover", "model")}
+          {/* 两轮块左右并排(窄屏上下;#767 §1.1),块内标签在上/控件在下/
+              帮助行在下(表单基线 G-08);密钥格跟各自轮块的当前供应商走 */}
+          <div className="mt-3 grid grid-cols-1 items-start gap-x-4 gap-y-3 lg:grid-cols-2">
+            {renderRoundBlock("health")}
+            {renderRoundBlock("discover")}
           </div>
-          <section aria-label={t("ops.cfg.keysTitle")} className="mt-8">
-            <SectionHead title={t("ops.cfg.keysTitle")} />
-            {/* 视觉门 2026-10-21 阻断1(硬规⑤):搜索输入统一件(原生蓝清除钮
-                同根因,见 OpsSearchInput 头注——含 Chromium UA shadow 不可作者化
-                实测结论);此处仅声明调用面。 */}
-            <OpsSearchInput
-              label={t("ops.cfg.keySearch")}
-              placeholder={t("ops.cfg.keySearch")}
-              value={keySearch}
-              onChange={setKeySearch}
-              wrapperClass="mt-3"
-            />
-            {/* 「只写不回显」说明仅此一次(#150):替代旧 41 格逐格占位噪音 */}
-            <p className="mt-2 text-[11px] text-zinc-500">{t("ops.cfg.keysNote")}</p>
-            {/* 等宽通栏容器(硬规①):网格填满内容列,不再裸奔页面背景。
-                视觉门 2026-10-21 低4:auto-fit 塌空轨道——过滤后空槽不再露
-                gap-px 的 zinc-800 底板((39,39,42) 读作无内容灰卡),卡片
-                自适应填满行,右侧零灰板。 */}
-            <div className="mt-3 overflow-hidden rounded-md border border-zinc-800">
-              {visibleKeys.length > 0 ? (
-                <div className="grid grid-cols-[repeat(auto-fit,minmax(13rem,1fr))] gap-px bg-zinc-800">
-                  {visibleKeys.map(({ kind, id, cellKey }) => {
-                    const st = cfg[kind]?.[id];
-                    const configured = st?.configured ?? false;
-                    const unsupported = clearUnsupported.has(cellKey);
-                    return (
-                      <label key={cellKey} className="flex flex-col gap-1 bg-zinc-950 p-3 text-xs text-zinc-400">
-                        <span className="font-mono">{id}</span>
-                        <input
-                          type="password"
-                          // #399:密码框上的 off 被 Chromium 历来忽略,站点已存
-                          // 登录密码会被自动灌入密钥框;new-password 是「非登录
-                          // 表单勿灌已存凭据」的标准契约(登录页 AdminPage 的
-                          // username/current-password 语义不动)
-                          autoComplete="new-password"
-                          aria-label={id}
-                          value={keyInputs[cellKey] ?? ""}
-                          onChange={(e) =>
-                            setKeyInputs((v) => ({ ...v, [cellKey]: e.target.value }))}
-                          className="w-full rounded-md border border-zinc-700 bg-zinc-950 px-3 py-1.5 font-mono text-xs text-zinc-200 focus:border-emerald-600 focus:outline-none"
-                        />
-                        <span className="text-[11px] text-zinc-500">
-                          {configured
-                            ? t("ops.cfg.keyConfigured", { tail4: st?.tail4 ?? "" })
-                            : t("ops.cfg.keyMissing")}
-                        </span>
-                        {/* #742 B 案:清除只给已配置格;后端未支持(404)变灰 +
-                            文案贴格子,不弹全局错(后果随键;接口在 #741) */}
-                        {configured && (
-                          unsupported ? (
-                            <span className="text-[11px] text-zinc-600">{t("ops.cfg.clearUnsupported")}</span>
-                          ) : (
-                            <button
-                              type="button"
-                              disabled={clearingId === cellKey}
-                              onClick={() => clearCell(kind, id)}
-                              className="self-start rounded-md border border-zinc-700 px-2.5 py-0.5 text-[11px] text-zinc-400 transition-colors hover:border-red-400/40 hover:text-red-400 disabled:cursor-not-allowed disabled:opacity-40"
-                            >
-                              {t("ops.cfg.keyClear")}
-                            </button>
-                          )
-                        )}
-                      </label>
-                    );
-                  })}
-                </div>
-              ) : (
-                <p className="px-3 py-6 text-center text-xs text-zinc-500">
-                  {cfg != null
-                    ? (q ? t("ops.cfg.keysNoMatch") : t("ops.cfg.keysEmpty"))
-                    : null /* 加载失败无目录:错误条已在,不谎报「目录为空」(评审③附带) */}
-                </p>
-              )}
+          {/* 「只写不回显」说明全节只此一次(D-08;#150 同律,位置升到两轮块下) */}
+          <p className="mt-2 text-[11px] text-zinc-500">{t("ops.cfg.keysNote")}</p>
+          {/* 工具密钥行(#767 §1.4):槽闭集真源在后端(_TOOL_KEY_IDS),前端
+              镜像;状态机同密钥格,走 tool_keys 桶(空串后端 422,不填就不发) */}
+          <section aria-label={t("ops.cfg.toolKeysTitle")} className="mt-6">
+            <h3 className="text-sm font-medium text-zinc-400">{t("ops.cfg.toolKeysTitle")}</h3>
+            <div className="mt-2 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:max-w-2xl">
+              {TOOL_KEY_IDS.map((id) => renderKeyCell("tool_keys", id))}
             </div>
           </section>
         </>
