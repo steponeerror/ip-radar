@@ -15,8 +15,10 @@ TypeError,等价测试第一层天然红;frozen = handler 里顺手改配置是�
 不 import __main__ 的任何东西。
 """
 import argparse
+import os
 import sys
 from dataclasses import dataclass
+from pathlib import Path
 
 from .exclusive import DEFAULT_SEED
 
@@ -200,3 +202,45 @@ def load_config(argv: list[str] | None = None) -> EvalConfig:
     """一步入口:parse 与容器构造走同一条路(from_namespace),不可能漂。"""
     argv = list(sys.argv[1:] if argv is None else argv)
     return EvalConfig.from_namespace(build_parser().parse_args(argv))
+
+
+# ── env 助手(#726 第③笔自 __main__ 原文搬入;__main__ 顶部 re-export)──
+# 为什么搬进本文件:评测配置不止 argv,还有 env 两轨(REPORT_DIR 导入期
+# 快照 / report_dir() call-time),先收进同一处;统一时机是另一张票,
+# 本笔一个字不改函数体。__main__ re-export 后,14 处包内惰性 import 与
+# 15 处 monkeypatch(M.REPORT_DIR / M.report_dir)打的仍是 __main__ 的
+# 名字,patch 缝与导入期快照时机(REPORT_DIR = report_dir() 随本模块
+# 首次 import 执行)一概不变。
+# 报告目录(spec 2026-08-28 §5.2):运行时状态区,env 可覆盖;write_report 自带 mkdir
+# S37 环境隔离(spec 待办9):REPORT_DIR = base/<env>,env ∈ monthly|gate|dev
+# (默认 dev)——rc_history 读的 model/ 历史随目录命名空间天然不跨环境混读;
+# 非法 env fail loud:静默回落 dev 会让 dev/gate 读到 monthly 的模型历史。
+def eval_env() -> str:
+    env = os.environ.get("IP_RADAR_EVAL_ENV", "dev")
+    if env not in ("monthly", "gate", "dev"):
+        raise ValueError(
+            f"IP_RADAR_EVAL_ENV must be one of monthly|gate|dev, got {env!r}")
+    return env
+
+
+def report_dir() -> Path:
+    """call-time 解析(测试免 reload;月轮脚本经 monthly_eval.sh 注入 env)。
+
+    报告根 = _paths.eval_dir() 单真源(#453):本函数不再自持
+    <仓根>/backend/data/eval 第二份缺省 —— 读写同规(读侧 _eval_reader
+    同根并看根/monthly/dev),容器里由镜像 ENV IP_RADAR_EVAL_DIR=/app/data/
+    eval 把报告根定到数据卷(页面上手动跑的评估落卷上 dev/,重建不丢)。"""
+    from .._paths import eval_dir
+    return eval_dir() / eval_env()
+
+
+def registry_data_dir() -> Path:
+    """registry 测量数据目录(S7 测量对齐消费, 终审 Issue-1): 取
+    _paths.data_dir 单源(#406 折并;原取 ipdb._registry.DATA_DIR 导入期
+    落地值, 现改 call-time 解析)—— 不另设第二真源; 测试经 monkeypatch
+    本函数注入(模块属性快照免 reload, REPORT_DIR 同款缝)。"""
+    from .._paths import data_dir
+    return data_dir()
+
+
+REPORT_DIR = report_dir()

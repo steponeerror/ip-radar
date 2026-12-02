@@ -27,9 +27,13 @@ from . import gate_mirror
 from .ablation import run_ablation
 from .assets import fingerprint
 from .benign import BenignChecker
-# #726:旗标面与解析容器住 cli_config;build_parser 一并 re-export,
-# 第①笔快照测试与 main 内两处 p.error 的替代写法都用它
-from .cli_config import build_parser, load_config
+# #726:旗标面与解析容器住 cli_config;build_parser 一并 re-export
+#(第①笔快照测试与 main 内两处 p.error 的替代写法都用它)。
+# 第③笔起 eval_env/report_dir/registry_data_dir/REPORT_DIR 定义已搬
+# cli_config,在此 re-export:14 处包内惰性 import 与 15 处 monkeypatch
+# 打的都是 __main__ 的名字,re-export 后 patch 缝与导入期快照时机不变。
+from .cli_config import (REPORT_DIR, build_parser, eval_env, load_config,
+                         registry_data_dir, report_dir)
 from .corpus import (Corpus, build_benchmark, sample_source_ips_with_stats,
                      stable_seed)
 from .exclusive import ControlAbort, DEFAULT_SEED
@@ -48,29 +52,6 @@ _REPO_ROOT = _PKG_DIR.parents[2]                        # _eval -> ipdb -> backe
 # 四层资产根缺省(run_readout / --model / --matrix-scan 三口同值;资产跨
 # env 共享是事实不是报告, spec §4.2)—— 终审 M-3: 三处 inline 副本收口
 _ASSETS_ROOT_DEFAULT = _REPO_ROOT / "backend" / "data" / "eval" / "assets"
-# 报告目录(spec 2026-08-28 §5.2):运行时状态区,env 可覆盖;write_report 自带 mkdir
-# S37 环境隔离(spec 待办9):REPORT_DIR = base/<env>,env ∈ monthly|gate|dev
-# (默认 dev)——rc_history 读的 model/ 历史随目录命名空间天然不跨环境混读;
-# 非法 env fail loud:静默回落 dev 会让 dev/gate 读到 monthly 的模型历史。
-def eval_env() -> str:
-    env = os.environ.get("IP_RADAR_EVAL_ENV", "dev")
-    if env not in ("monthly", "gate", "dev"):
-        raise ValueError(
-            f"IP_RADAR_EVAL_ENV must be one of monthly|gate|dev, got {env!r}")
-    return env
-
-
-def report_dir() -> Path:
-    """call-time 解析(测试免 reload;月轮脚本经 monthly_eval.sh 注入 env)。
-
-    报告根 = _paths.eval_dir() 单真源(#453):本函数不再自持
-    <仓根>/backend/data/eval 第二份缺省 —— 读写同规(读侧 _eval_reader
-    同根并看根/monthly/dev),容器里由镜像 ENV IP_RADAR_EVAL_DIR=/app/data/
-    eval 把报告根定到数据卷(页面上手动跑的评估落卷上 dev/,重建不丢)。"""
-    from .._paths import eval_dir
-    return eval_dir() / eval_env()
-
-
 # T9 gate 镜像参数(S7/Q11, spec 2026-10-12-eval-loop-hardening-design.md §3.1):
 # prod host 缺省 = gate_mirror.PROD_HOST_DEFAULT(#489 起唯一真源在镜像契约,
 # 原 _PROD_HOST_DEFAULT 第二份已删;月轮脚本同值由对拍测试钉)—— 生产卷
@@ -163,15 +144,6 @@ def mirror_sync_cli(argv: list[str] | None = None, *,
     return 0
 
 
-def registry_data_dir() -> Path:
-    """registry 测量数据目录(S7 测量对齐消费, 终审 Issue-1): 取
-    _paths.data_dir 单源(#406 折并;原取 ipdb._registry.DATA_DIR 导入期
-    落地值, 现改 call-time 解析)—— 不另设第二真源; 测试经 monkeypatch
-    本函数注入(模块属性快照免 reload, REPORT_DIR 同款缝)。"""
-    from .._paths import data_dir
-    return data_dir()
-
-
 @contextmanager
 def _gate_env():
     """--gate/--canary CLI 的 env 钉(S37;run_gate/run_canary 内嵌 pin 的
@@ -194,6 +166,9 @@ def _gate_env():
 
 # 导入期快照:CLI 每次进程启动即等价 report_dir();保留模块属性作为
 # main() 的读取点与既有测试 monkeypatch 缝(tests/eval/test_eval_temporal)。
+# 定义已搬 cli_config(#726 第③笔);__main__ 经顶部 from .cli_config import re-export ——
+# 14 处包内惰性 import 与 15 处 monkeypatch(M.REPORT_DIR/M.report_dir)打的都是
+# __main__ 的名字,re-export 后 patch 缝与导入期快照时机一概不变。
 REPORT_DIR = report_dir()
 CORPUS_PATH = _PKG_DIR / "corpus.json"                  # curated in-package asset (spec §5)
 NEUTRAL_ASSET = _PKG_DIR / "neutral_ips.json"           # W0 中性层静态资产(T1)
