@@ -1,8 +1,8 @@
 // spawn-contract.test.mjs — spawn 契约 env 表双向对拍(#607 票 A;selftest-contract.mjs
 // 核心规矩「生产代码读到的每个 env 键都在契约表里」的承接件;原 selftest-contract 只被
-// selftest.sh §11 调,票 C 删后本件是唯一机检面)。四条(2026-11-29 主会话裁决 ①–④):
-// ①表本体不测内容,测「表与代码双向一致」;②扫描面=selftest-contract 原 17 个 pipeline-core
-//   生产文件 + agent-v2 生产 .mjs(排除 tests/、bench/、evolve 供试线;清单写死并断言在场);
+// selftest.sh §11 调,#559 票 C 删 selftest/agent.mjs 后本件是唯一机检面,单源=spawn-contract.mjs)。四条(2026-11-29 主会话裁决 ①–④):
+// ①表本体不测内容,测「表与代码双向一致」;②扫描面=15 个 pipeline-core
+//   生产文件(#559 票 C:selftest-contract 原 17,删 agent.mjs/pipeline.mjs 后补接班的 pipeline/definitions.mjs)+ agent-v2 生产 .mjs(排除 tests/、bench/、evolve 供试线;清单写死并断言在场);
 // ③表内每项真被读(豁免=显式豁免表:OPS_PIPELINE/PI_CODING_AGENT_DIR/JINA_API_KEY,
 //   各带理由,均外部自读/桥已不读;GH_TOKEN 不豁免——enqueue-issues.mjs:108 真读,
 //   2026-11-29 评审建议改 4 改准);
@@ -21,8 +21,8 @@ const CORE = path.join(OPS, "pipeline-core");
 const { SPAWN_CONTRACT_ENV } = await import(path.join(CORE, "spawn-contract.mjs"));
 
 // 扫描面清单(selftest-contract 原 17 文件 + v2 生产面;单侧移动文件名即红,逼同步本清单)
-const PIPELINE_CORE_FILES = [
-  "agent.mjs", "pipeline.mjs", "models.mjs", "pipeline/steps.mjs", "pipeline/gates.mjs", "pipeline/ops-items.mjs",
+const PIPELINE_CORE_FILES = [ // #559 票 C:agent.mjs/pipeline.mjs 已删,清单同步收缩(清单漂移即红)
+  "pipeline/definitions.mjs", "models.mjs", "pipeline/steps.mjs", "pipeline/gates.mjs", "pipeline/ops-items.mjs",
   "pipeline/budget.mjs", "pipeline/finding-exit.mjs", "pipeline/anchors.mjs", "pipeline/citation.mjs",
   "pipeline/discover-candidate.mjs", "pipeline/discovery-host.mjs", "pipeline/microprobes.mjs",
   "tools/shared.mjs", "tools/registry.mjs", "tools/measurement.mjs", "tools/breaker.mjs", "tools/queue-lock.mjs",
@@ -100,7 +100,9 @@ test("反向:代码读到的契约域键 ⊆ 表(含表尾 11 键收口;带文�
 
 test("正向:表内每项真被读(豁免表显式:OPS_PIPELINE/PI_CODING_AGENT_DIR/JINA_API_KEY)", () => {
   const EXEMPT = Object.freeze({
-    OPS_PIPELINE: "v1 桥 legacy 开关;v2 桥已不读,留作历史对照(票 C 裁去留)",
+    // #559 票 C 裁:OPS_PIPELINE 全仓零读点(旧引擎 pipeline.mjs/agent.mjs 已删),行留表=
+    // 详述部署残留 env 面(服务器 env 里可能还带着),无活读点故入豁免。
+    OPS_PIPELINE: "v1 引擎灰度开关已随 #559 退役,全仓零读点;行留表=部署残留 env 详述",
     PI_CODING_AGENT_DIR: "pi coding agent 外部自读(pi-web-access 面)",
     JINA_API_KEY: "pi-web-access 包外部自读(jina provider 可用性门)",
   });
@@ -143,7 +145,7 @@ test("下标读法词法面:process.env[·]/env[·] 形只出现在已知三文�
   }, "process.env[·] 下标读法面漂移:新读点须入契约表(或带理由入本哨兵清单)");
 });
 
-test("表形状:54 行 name 唯一(#479 乙 +2);行四字段(name/default/consumer/phase);首 43 行与 agent.mjs 原表逐字同序(票 C 删前双源)", () => {
+test("表形状:56 行 name 唯一(#479 乙 +2);行四字段(name/default/consumer/phase);单源=spawn-contract.mjs(旧 agent.mjs 双源已随 #559 删)", () => {
   const names = SPAWN_CONTRACT_ENV.map((r) => r.name);
   assert.equal(names.length, new Set(names).size, "表内无重复键");
   assert.equal(names.length, 56, `现值 56(原 41 含 PI_CODING_AGENT_DIR + 契约收口 11:7 键裁决清单 + OPS_V2_DB/OPS_ADD_PYTHON 点式扫描实测补 + OPS_V2_DB_LOCK_HELD/OPS_V2_DB_LOCK_WAIT_S 下标读法实测补 + #479 乙 IP_RADAR_SAME_START_AUDIT/OPS_SAME_START_AUDIT_TIMEOUT_MS + #479 修批 OPS_SAME_START_MAX_RAW_BYTES/OPS_ADD_AUDIT_MAX_RAW_BYTES);值漂移走单源定义文件纪律`);
@@ -151,11 +153,6 @@ test("表形状:54 行 name 唯一(#479 乙 +2);行四字段(name/default/consum
     for (const k of ["name", "default", "consumer", "phase"]) assert.ok(typeof row[k] === "string" && row[k], `行 ${row?.name} 缺 ${k}`);
     assert.ok(["import-time", "call-time"].includes(row.phase), `行 ${row.name} phase 闭集`);
   }
-  // 逐字副本锚:表首 41 行与 agent.mjs 原表全名有序相等(agent.mjs 票 C 删前双源;漂移即红)
-  const agentSrc = fs.readFileSync(path.join(CORE, "agent.mjs"), "utf8");
-  const agentNames = [...agentSrc.matchAll(/\{ name: "([A-Z0-9_]+)"/g)].map((m) => m[1]);
-  assert.equal(agentNames.length, 45, "agent.mjs 原表 45 行(票 C 删后本锚与清单断言随删;#479 乙 +IP_RADAR_SAME_START_AUDIT/OPS_SAME_START_AUDIT_TIMEOUT_MS;#479 修批 +OPS_SAME_START_MAX_RAW_BYTES/OPS_ADD_AUDIT_MAX_RAW_BYTES——正则扫全 agent.mjs 含表行,表增行本锚同步涨)");
-  assert.deepEqual(names.slice(0, agentNames.length), agentNames,
-    `表首 ${agentNames.length} 行与 agent.mjs 原表逐字同序(双源对拍;2026-11-29 评审建议改 3)`);
-  assert.ok(agentSrc.includes("SPAWN_CONTRACT_ENV"), "agent.mjs 原表仍在场(票 C 删前双源)");
+  // #559 票 C:表首 N 行与旧 agent.mjs 原表的逐字同序双源锚随 agent.mjs 删除而退役——
+  // spawn-contract.mjs 自此是唯一真源,表变更走单源定义文件纪律(本测只钉形状/唯一/四字段)。
 });

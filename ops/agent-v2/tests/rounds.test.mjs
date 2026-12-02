@@ -20,7 +20,7 @@ import { OPS_PROBE_TOOLS, bindProbeHost, unbindProbeHost } from "../tools/probes
 import { OPS_MODEL_ROUND, modelRequestId, MODEL_STAGES } from "../tasks/model-round.mjs";
 import { OPS_HEALTH_ROUND, RUNNABLE, rebuildRoundCtx } from "../tasks/health-round.mjs";
 import { buildRegistry } from "../registry.mjs";
-import { HEALTH_PIPELINE } from "../../pipeline-core/pipeline.mjs";
+import { HEALTH_PIPELINE } from "../../pipeline-core/pipeline/definitions.mjs"; // #559 票 C:定义表单源迁 definitions.mjs
 
 // ── ① breaker seam:五通道闭集 + 快照只读不造文件(Q3③;旧 CLOSE 步同面)──────────
 test("breaker seam:五通道闭集逐名;snapshot() 只读零写(回声律:不造文件)", async () => {

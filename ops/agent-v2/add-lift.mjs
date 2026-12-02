@@ -10,7 +10,7 @@
 //      (#440 4b:gen-split 缺省席位/用法文案 + rrsi.json _doc 首句题数;人工项=首句之后
 //      粒度/理由句与核对日期,见提醒日志)→ roster 钉同步
 //      (test_metadata_derivation.py 快照行 + 发现冒烟计数,mirage #359 同步面)→
-//      门三连(backend 全量 pytest / ops selftest / agent-v2 node --test)→
+//      门三连(backend 全量 pytest / ops lib-sh(#559 票 C 起,原 selftest)/ agent-v2 node --test)→
 //      push + gh pr create --draft(标题 add/<source>,正文含轮四行数)。
 //   与原 run-fleet ③ 的唯一差异=入口:队列轮询/沙箱构建/状态机/lark 告警随驱动器退役,
 //   沙箱与轮目录由人给定(--sandbox + --round-id|--round-dir);合并人裁不变。
@@ -169,12 +169,12 @@ export function countManifestLines(text) {
 }
 export function bumpEfuBaseline(text, { delta }) {
   if (delta === 0) return String(text);
-  return sub1(String(text), /(EFU_BASELINE=)(\d+)/, (m, a, n) => `${a}${Number(n) + delta}`, "selftest.sh EFU_BASELINE 钉");
+  // #559 票 C:钉搬家 selftest.sh → lib-sh.test.mjs;正则钉 `const EFU_BASELINE = 123`
+  // 赋值形(lib-sh 同文件测试名串里还有 `≥EFU_BASELINE=123` 字样,const 前缀区分,恰一命中)。
+  return sub1(String(text), /(const\s+EFU_BASELINE\s*=\s*)(\d+)/, (m, a, n) => `${a}${Number(n) + delta}`, "lib-sh.test.mjs EFU_BASELINE 钉");
 }
-export function bumpManifestPin(text, { delta }) {
-  if (delta === 0) return String(text);
-  return sub1(String(text), /(assert\.equal\(manifestN, )(\d+)(,)/, (m, a, n, c) => `${a}${Number(n) + delta}${c}`, "selftest-pipeline.mjs manifestN 钉");
-}
+// #559 票 C:bumpManifestPin 随 selftest-pipeline.mjs manifestN 钉退役删除——
+// 清单行数钉自此只剩 EFU_BASELINE 一处(bumpEfuBaseline 同步)。
 
 // roster 快照行插入(test_metadata_derivation.py OLD_CATEGORIES/OLD_RELIABILITY;已在=幂等跳过)
 export function insertSnapshotRow(text, dictName, line) {
@@ -193,8 +193,8 @@ export const clip = (s, n = 160) => { const t = String(s ?? "").replace(/\s+/g, 
 // CHANGELOG feed-add 条目(双语对;数据全取轮 a2-dossier.json;措辞如实=手动 lift:#375 起 fleet 驱动器
 // 退役,由人跑 add-lift.mjs;条目由脚本生成,合并前可润色。措辞=用户裁定 2026-11-24 #437)
 export function changelogEntries({ source, dossier, roundId, stats, prNumber }) {
-  const zh = `  - **威胁源接入:${source}(${dossier.name};手动 lift,加源轮 ${roundId}${prNumber ? `,draft PR #${prNumber}` : ""})**:加源轮全相位绿后手动 lift(#375 起 fleet 驱动器退役,由人跑 add-lift.mjs)——格式:${clip(dossier.format)};鉴权:${clip(dossier.auth, 100)};节奏:${clip(dossier.cadence, 100)};字段路由草案:${clip((dossier.field_routing ?? []).join(";"), 160)};样本 ${Array.isArray(dossier.samples) ? dossier.samples.length : 0} 行(实抓,见轮工件)。轮四行数:模型调用 ${stats.model_calls} / 总 tokens ${stats.totalTokens} / 花费 ¥${stats.cost.toFixed(8)} / 墙钟 ${stats.wall_s.toFixed(1)}s。门:backend 全量 pytest + ops selftest + agent-v2 node --test 三绿(沙箱分支);合并人裁(加源轮产出永不自并入 master)。本条目由脚本生成,合并前人面可润色。`;
-  const en = `  - **Threat-feed add: ${source} (${dossier.name}; manual lift, add-round ${roundId}${prNumber ? `, draft PR #${prNumber}` : ""})**: lifted manually after a fully green add-round (the fleet driver was retired in #375; a human runs add-lift.mjs) — format: ${clip(dossier.format)}; auth: ${clip(dossier.auth, 100)}; cadence: ${clip(dossier.cadence, 100)}; field-routing draft: ${clip((dossier.field_routing ?? []).join("; "), 160)}; ${Array.isArray(dossier.samples) ? dossier.samples.length : 0} sample rows (live-captured, see round artifacts). Round four numbers: model calls ${stats.model_calls} / total tokens ${stats.totalTokens} / cost ¥${stats.cost.toFixed(8)} / wall ${stats.wall_s.toFixed(1)}s. Gates: full backend pytest + ops selftest + agent-v2 node --test all green (sandbox branch); merge is a human ruling (add-round output never self-merges into master). This entry is script-generated; polish before merging is welcome.`;
+  const zh = `  - **威胁源接入:${source}(${dossier.name};手动 lift,加源轮 ${roundId}${prNumber ? `,draft PR #${prNumber}` : ""})**:加源轮全相位绿后手动 lift(#375 起 fleet 驱动器退役,由人跑 add-lift.mjs)——格式:${clip(dossier.format)};鉴权:${clip(dossier.auth, 100)};节奏:${clip(dossier.cadence, 100)};字段路由草案:${clip((dossier.field_routing ?? []).join(";"), 160)};样本 ${Array.isArray(dossier.samples) ? dossier.samples.length : 0} 行(实抓,见轮工件)。轮四行数:模型调用 ${stats.model_calls} / 总 tokens ${stats.totalTokens} / 花费 ¥${stats.cost.toFixed(8)} / 墙钟 ${stats.wall_s.toFixed(1)}s。门:backend 全量 pytest + ops lib-sh + agent-v2 node --test 三绿(沙箱分支);合并人裁(加源轮产出永不自并入 master)。本条目由脚本生成,合并前人面可润色。`;
+  const en = `  - **Threat-feed add: ${source} (${dossier.name}; manual lift, add-round ${roundId}${prNumber ? `, draft PR #${prNumber}` : ""})**: lifted manually after a fully green add-round (the fleet driver was retired in #375; a human runs add-lift.mjs) — format: ${clip(dossier.format)}; auth: ${clip(dossier.auth, 100)}; cadence: ${clip(dossier.cadence, 100)}; field-routing draft: ${clip((dossier.field_routing ?? []).join("; "), 160)}; ${Array.isArray(dossier.samples) ? dossier.samples.length : 0} sample rows (live-captured, see round artifacts). Round four numbers: model calls ${stats.model_calls} / total tokens ${stats.totalTokens} / cost ¥${stats.cost.toFixed(8)} / wall ${stats.wall_s.toFixed(1)}s. Gates: full backend pytest + ops lib-sh + agent-v2 node --test all green (sandbox branch); merge is a human ruling (add-round output never self-merges into master). This entry is script-generated; polish before merging is welcome.`;
   return { zh, en };
 }
 
@@ -387,13 +387,12 @@ export async function runLift({ sandbox, roundDir, fleetRoot, devRoot, python, s
   edit("backend/tests/core/test_metadata_derivation.py", (t) => insertSnapshotRow(insertSnapshotRow(t, "OLD_CATEGORIES",
     `    "${stem}": "${meta.category}",   # ${tag} 手动 lift`) , "OLD_RELIABILITY",
     `    "${stem}": ${meta.reliability},   # ${tag} 手动 lift`), "metadata 快照行");
-  // 5b. 探测清单行数钉(#456):清单数据行数相对基线变了(第 2b 步已保证人在沙箱补过行)→ 两处钉数按差值同步
+  // 5b. 探测清单行数钉(#456):清单数据行数相对基线变了(第 2b 步已保证人在沙箱补过行)→ 钉数按差值同步(#559 票 C 起:唯一钉=lib-sh.test.mjs EFU_BASELINE)
   const feeds = {
     before: countManifestLines(fs.readFileSync(path.join(fleetRoot, FEEDS_MANIFEST), "utf8")),
     after: countManifestLines(fs.readFileSync(path.join(sandbox, FEEDS_MANIFEST), "utf8")),
   };
-  edit("ops/pipeline-core/selftest.sh", (t) => bumpEfuBaseline(t, { delta: feeds.after - feeds.before }), `selftest 清单行数钉 ${feeds.before}→${feeds.after}`);
-  edit("ops/pipeline-core/selftest-pipeline.mjs", (t) => bumpManifestPin(t, { delta: feeds.after - feeds.before }), `selftest-pipeline 清单行数钉 ${feeds.before}→${feeds.after}`);
+  edit("ops/agent-v2/tests/lib-sh.test.mjs", (t) => bumpEfuBaseline(t, { delta: feeds.after - feeds.before }), `lib-sh 清单行数钉 ${feeds.before}→${feeds.after}`); // #559 票 C:两处钉收一处
   // 6. lift commit。提交人=执行者自己的 git 身份(#437:原先用 -c 项写死驱动器身份的 user.email / user.name,
   // 手动 lift 由人跑,没有驱动器身份可冒——执行者 git 未配身份时 git 在此报错=如实,不代填)
   await git(sandbox, ["add", "-A"]);
@@ -408,13 +407,13 @@ export async function runLift({ sandbox, roundDir, fleetRoot, devRoot, python, s
   //     全幅 1/63 与 1/64 取三位都是 0.016、演化席位 48 不变,_doc 里带旧数的句子会随 PR 出门。
   const gates = [
     { name: "backend 全量 pytest", cmd: [python, "-m", "pytest", "-q", "--durations=15"], cwd: path.join(sandbox, "backend"), timeoutMs: 30 * 60_000 },
-    { name: "ops selftest", cmd: ["bash", path.join(sandbox, "ops", "pipeline-core", "selftest.sh")], cwd: sandbox, timeoutMs: 15 * 60_000 },
+    // #559 票 C:selftest.sh 伞退役,lib.sh 唯一机检面=lib-sh.test.mjs(只用 node 内置,沙箱无 node_modules 也跑得动)
+    { name: "ops lib-sh", cmd: ["node", "--test", path.join(sandbox, "ops", "agent-v2", "tests", "lib-sh.test.mjs")], cwd: sandbox, timeoutMs: 15 * 60_000 },
     { name: "agent-v2 node --test", cmd: ["npm", "test"], cwd: path.join(sandbox, "ops"), timeoutMs: 15 * 60_000 }, // #412 单包:npm test 自 ops/ 包根跑(agent-v2/tests/ 相对包根)
   ];
   const gateResults = [];
   // 判例 2026-11-21(过夜五败根因):timer 单元为 lark 告警配了 IP_RADAR_ALERT_URLS,
-  // 门进程继承后 ops selftest 的 finding-出口两案例红(它们钉「未配置=降级跳过」行为面)。
-  // 门环境必须确定性:剥离该变量(实锤:unset 下 PASS=119/FAIL=0,配了 PASS=118/FAIL=1)。
+  // 门进程继承后 finding/出口类用例会红(它们钉「未配置=降级跳过」行为面)——门环境必须确定性,剥离该变量。
   const gateEnv = { ...process.env };
   delete gateEnv.IP_RADAR_ALERT_URLS;
   for (const g of gates) {

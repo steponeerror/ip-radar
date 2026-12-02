@@ -145,7 +145,8 @@ async function PROBE(def, ctx) {
   const tsv = (await sh("feed_freshness", urls, 1200_000, ctx.env)).stdout;
   fs.writeFileSync(path.join(ctx.dir, A.PROBE_FRESHNESS_TSV), tsv);
   // matrix(P1,#163)=真扫描单源 tools.mjs matrixScanCli(legacy health_snapshot 同路径同解析;位等价门=同 stub
-  // 下两腿产物逐字节同文,自测 selftest-pipeline 位等价例)。产物路径对照:legacy=<ts>-matrix-scan.json
+  // 下两腿产物逐字节同文——位等价例随 legacy 腿退役,PROBE 产物形状由 health-probe-chain.test 钉,#559 票 C)。
+  // 产物路径对照:legacy=<ts>-matrix-scan.json
   // (artifactPath ts-slug 族,ops/artifacts/);管线=01-probe-matrix.json(§4.1 序号前缀族)。
   // 失败=嵌套信封不阻轮(C稿 §2.2,legacy 同语义);差异仅落盘面:legacy 失败不落件只回 sc 嵌套信封,
   // 管线按 §4.1 工件契约落信封进件(证据不灭失)。
@@ -895,7 +896,7 @@ const qualityCaseDeclared = (c) => typeof c?.notes === "string" && c.notes.trim(
 const candidateSlug = (name) => String(name).toLowerCase().replace(/[^a-z0-9_]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 32) || "cand"; // queue source 面 ^[a-z0-9_]{1,32}$ 适配
 // 分类纯函数(#384 提取:三判据分类单源——v1 ENQUEUE 步与 v2 issue 出口
 // ops/agent-v2/tools/enqueue-issues.mjs 同源消费;循环体自原 ENQUEUE 逐字搬移,行为零变化,
-// v1 侧由 selftest-pipeline ENQUEUE 两例+golden 对拍钉字节不变)。判据仍=常量在代码:模型无权改。
+// 钉字节不变=#559 票 C:旧 selftest-pipeline 两例已退役,单元钉待补(#772))。判据仍=常量在代码:模型无权改。
 export function classifyEnqueue(shortlist, measure) {
   const byCand = new Map((measure?.results ?? []).map((r) => [r.candidate, r]));
   const enqueued = []; const skipped = []; const flagged = []; // #358:flagged=排他率单项不过+质量案声明的 FLAG 面(不进 skipped——证据永不灭失:不静默丢)

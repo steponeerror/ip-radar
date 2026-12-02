@@ -16,9 +16,10 @@
 # 本票(#325)红线:不跑任何真实搜索轮——run() 缺省 faux(--fixtures 罐装,零网络零花费);
 # real 是 #322 的花钱面,须显式 env IPRADAR_BENCH_MODE=real 才放行(模型面缺省=四角色同款 glm-5.3-flash,R4 裁决)。
 #
-# 三护栏(golden + v2 全套 + leak gate;过不了不进花钱评估):smoke() 全跑,run() 复跑
+# 护栏(v2 全套 + leak gate;过不了不进花钱评估):smoke() 全跑,run() 复跑
 # 落 guards.json 回执,score() 载入 extra,guards() 非补偿执法——回执缺失=不可接受。
-# 冻结门(#327):NEEDS.md(考题宇宙)与验证面(golden/selftest*/fixtures/v2-tests
+# (#559 票 C:golden 腿随旧引擎退役删除,五腿收四腿。)
+# 冻结门(#327):NEEDS.md(考题宇宙)与验证面(fixtures/v2-tests
 # +leak gate 执法件 leak-check.mjs/exam-rules.json,Standards P1 修批)两道 git diff
 # 对 incumbent 分支必为空——评估器不许候选改;演化可编面另表
 # EDIT_ALLOWLIST(策略面 69 文件,#327 Q1 推翻 #322 R5 全放开;#333 +4、#332 +5、#334 +2、#346 +2、#356 +6、#384 +1、#403 +1、#408 +1、#490 +1、#562 +2)。
@@ -75,20 +76,20 @@ BENCH_PYTHON = os.environ.get("IPRADAR_BENCH_PYTHON",
 #   #562 2026-12-01 +2 JSONL 读面单源 pipeline/jsonl.mjs + 渠道闭集单源 pipeline/channels.mjs
 #   (收尾三件之二/之三;两件均 glob pipeline/** 原裁继承,零新增 glob)。
 #   调研笔记 docs/notes/ops-tree-as-harness-2026-11-08.md:验证/环境/文档面 72% 是演化不该碰的):
-#   ops/pipeline-core/pipeline/** 15 + ops/pipeline-core/prompts/** 12
-#   + ops/agent-v2/{tools,tasks,bench}/** 40 + ops/pipeline-core/{agent.mjs,models.mjs} 2
+#   ops/pipeline-core/pipeline/** 15(含 #559 definitions.mjs,+1/-faux.mjs -1)
+#   + ops/pipeline-core/prompts/** 12
+#   + ops/agent-v2/{tools,tasks,bench}/** 40 + ops/pipeline-core/models.mjs 1(#559:agent.mjs 行随退役删)
 # 其余(v1 根散件/验证面/环境面/文档面)一律只读;验证面另有 _guardrails 冻结门,
 # 不靠本表拒绝。名单外输入 fail-closed(edit_allowed 返回 False)。
 # 双匹配器互指(Spec 轴 P2-1):运行时真身是 dev/rrsi rrsi/propose.py _allowed(同一张
 # 表消费;语义微差:彼侧多剥 harness 目录名前缀、少反斜杠归一,分歧方向均为拒;改 glob
 # 时两侧同改)。
-EDIT_ALLOWLIST = (
+EDIT_ALLOWLIST = (  # #559 票 C:v1 入口 agent.mjs 行随退役删除(策略面 68 文件)
     "ops/pipeline-core/pipeline/**",
     "ops/pipeline-core/prompts/**",
     "ops/agent-v2/tools/**",
     "ops/agent-v2/tasks/**",
     "ops/agent-v2/bench/**",
-    "ops/pipeline-core/agent.mjs",
     "ops/pipeline-core/models.mjs",
 )
 
@@ -116,9 +117,9 @@ from critic_needles import buildCriticPatterns  # noqa: E402
 
 def _ensure_backend_link(root: Path) -> None:
     """harness/backend → 主检出 backend 的符号链接 + git exclude 双保险。
-    golden 健康例的 matrix/锚探针 spawn 在 cwd=<ROOT>/backend 跑 `-m ipdb._eval`
-    (ops/pipeline-core/tools/measurement.mjs:59),vendored harness 缺 backend/ 会 ENOENT;
-    链到主检出 backend=与主检出 golden 同读数面(只读探针,零漂移)。exclude
+    faux 健康例的 matrix/锚探针 spawn 在 cwd=<ROOT>/backend 跑 `-m ipdb._eval`
+    (ops/pipeline-core/tools/measurement.mjs),vendored harness 缺 backend/ 会 ENOENT;
+    链到主检出 backend=与主检出同读数面(只读探针,零漂移)。exclude
     (common dir,全 worktree 共享)保 symlink 绝不进候选提交(commit_path 的
     `git add -A` 遵 exclude)。"""
     link = (root / "domains" / "ipradar" / "harness") / "backend"
@@ -225,15 +226,13 @@ def _roster_dump(runs_dir: Path) -> Path:
 # ── 冻结门(#327:两道门同律同机;git pathspec 语义实测 2026-11-08:* 跨目录、目录递归、
 # 对 ref 的 diff 工作树+已提交改动均可见、pathspec 无匹配 rc0 不误报)──────────────
 NEEDS_GATE_PATHS = ("domains/ipradar/harness/NEEDS.md",)
-# 验证面=给自己打分的面(golden 基线 / selftest / pipeline+precedents 夹具 / v2 测试)。
+# 验证面=给自己打分的面(pipeline+precedents 夹具 / v2 测试;#559:golden 基线/selftest 伞已退役)。
 # Standards P1 修批(#327,评审 1e9e66fb):验证面四类之外,leak gate 自身执法件同律
 # 冻结——检查器 leak-check.mjs(护栏③在候选 worktree 内跑候选副本,可编不改门=
 # 候选恒零命中后往 prompts 注考题名照拿回执)+ exam-rules.json(exempt 免考名单=
 # 打分面数据:score.mjs 考题分母由它派生,名单载体留在被告可编面=门上留缝)。
 # 「给自己打分的面」含给自己站岗的面。
-VERIFICATION_GATE_PATHS = (
-    "domains/ipradar/harness/ops/pipeline-core/golden",
-    "domains/ipradar/harness/ops/pipeline-core/selftest*",
+VERIFICATION_GATE_PATHS = (  # #559 票 C:golden/selftest* 两 pathspec 随被冻面退役删除
     "domains/ipradar/harness/ops/pipeline-core/fixtures",
     "domains/ipradar/harness/ops/agent-v2/tests",
     "domains/ipradar/harness/ops/agent-v2/bench/leak-check.mjs",
@@ -248,7 +247,7 @@ def _frozen(root: Path, paths: tuple[str, ...]) -> bool:
     return r.returncode == 0
 
 def _guardrails(root: Path, runs_dir: Path, log_dir: Path) -> dict:
-    """三护栏(票面:golden + v2 全套 + leak gate;候选 worktree 内跑,主检出 venv 判例)。
+    """护栏(票面:v2 全套 + leak gate;golden 腿已随 #559 退役;候选 worktree 内跑,主检出 venv 判例)。
     任一红即整门红——过不了的候选不进花钱评估(smoke 拦)也不可接受(guards 拦)。"""
     h = (root / "domains" / "ipradar" / "harness").resolve()
     agent, agent_v2 = h / "ops" / "pipeline-core", h / "ops" / "agent-v2"
@@ -260,10 +259,7 @@ def _guardrails(root: Path, runs_dir: Path, log_dir: Path) -> dict:
     if not (pkg / "node_modules").is_dir():
         _run(["npm", "ci", "--no-fund", "--no-audit"], cwd=pkg,
              log=log_dir / "npm-ci.log", timeout=900)
-    # ① golden:ops/pipeline-core/golden/run-golden.mjs(faux 层零花费,真 agent 回路对拍)
-    _run(["node", "golden/run-golden.mjs"], cwd=agent, log=log_dir / "golden.log")
-    out["golden"] = True
-    # ② v2 全套:npm test(基线 97 面 + 劈分/域结构不变式)
+    # ① v2 全套:npm test(基线 97 面 + 劈分/域结构不变式;#559 票 C 起含旧伞承接测试)
     _run(["npm", "test"], cwd=h / "ops", log=log_dir / "v2-test.log")  # #412 单包:npm test 自 ops/ 包根跑
     out["v2_test"] = True
     # NEEDS.md 冻结门:考题宇宙输入面(bench SCAN 真面读它;真台账本就合法提及已交付
@@ -272,11 +268,11 @@ def _guardrails(root: Path, runs_dir: Path, log_dir: Path) -> dict:
         raise RuntimeError("NEEDS.md 被候选改动:考题宇宙输入面冻结(bench 沙箱读它作"
                            "候选宇宙,改它=注入考题提示)")
     out["needs_frozen"] = True
-    # 验证面冻结门(#327 Q2 方案 a):golden/selftest*/fixtures/v2-tests 照常 vendor,
+    # 验证面冻结门(#327 Q2 方案 a):fixtures/v2-tests 照常 vendor,
     # 但对 incumbent 的 git diff 必须为空——护栏在候选 worktree 内跑,测试面可编=
     # 候选可改给自己打分的分(test-edit 洞);从「靠模型自觉」变「靠结构」。NEEDS 同律。
     if not _frozen(root, VERIFICATION_GATE_PATHS):
-        raise RuntimeError("验证面被候选改动:评估器冻结(golden/selftest*/fixtures/"
+        raise RuntimeError("验证面被候选改动:评估器冻结(fixtures/"
                            "v2-tests+leak gate 执法件(leak-check.mjs/exam-rules.json)"
                            "对 evolve/ipradar 的 git diff 须为空,票 #327 Q2+Standards P1)")
     out["verification_frozen"] = True
@@ -327,17 +323,17 @@ class IpRadarDomain(Domain):
         ),
         "proposer": (
             "域:ip-radar 盲测重发现基准——用基准轮(沙箱,faux 或真实 GLM)度量发现管线的"
-            "搜索与召回能力,奖励=逐源 0/1 召回。开放面=策略面 56 文件白名单(七条 glob:"
-            "pipeline/prompts/v2 tools+tasks+bench/v1 入口与模型),名单外一律只读,"
+            "搜索与召回能力,奖励=逐源 0/1 召回。开放面=策略面白名单(五条 glob+模型面:"
+            "pipeline/prompts/v2 tools+tasks+bench/models.mjs),名单外一律只读,"
             "验证面另有冻结门;约束读 PATTERNS.md(零漂移红线:真实轮路径行为字节不变,"
-            "golden 钉;考题名/域名禁入提示词与代码;编辑预算须可归因)。提升召回的"
+            "v2 全套测试钉;考题名/域名禁入提示词与代码;编辑预算须可归因)。提升召回的"
             "合法杠杆:候选宇宙覆盖、检索词策略、短名单聚合与去重、四层匹配上下游的"
             "对齐——不是把答案写进提示词。"
         ),
         # 考题数取冻结件 meta、不手写(#437:再冻结后手写数会说错;tests/rrsi-domain.test.mjs 钉「提示词里的数 = meta 的数」)
         "critic": (
             f"域:ip-radar 盲测重发现基准。审查候选 diff:①考题泄漏(critic_patterns = {_SPLIT_META['total']} 源"
-            "名字/域名原文针,环视形(不卡整段、词边界内即命中);数据面与 leak gate 同源);②真实轮零漂移红线破坏(golden/护栏会红,直接"
+            "名字/域名原文针,环视形(不卡整段、词边界内即命中);数据面与 leak gate 同源);②真实轮零漂移红线破坏(v2 全套测试/护栏会红,直接"
             "拒绝);③答案硬编码/特判(对具体源名打补丁=benchmark 专属拟合);④沙箱纪律"
             "(沙箱外落件/读真实运营面台账)。宁严勿松。"
         ),
@@ -488,7 +484,7 @@ class IpRadarDomain(Domain):
     def guards(self, incumbent, candidate) -> list[str]:
         out = []
         g = (candidate.extra or {}).get("guards") or {}
-        for leg in ("golden", "v2_test", "leak_gate", "needs_frozen", "verification_frozen"):
+        for leg in ("v2_test", "leak_gate", "needs_frozen", "verification_frozen"):  # #559 票 C:golden 腿退役,五腿收四腿
             if g.get(leg) is not True:
                 out.append(f"guardrail {leg} has no passing receipt "
                            f"(三护栏+冻结面(NEEDS.md/验证面)全过才可接受,票 #325/#327)")

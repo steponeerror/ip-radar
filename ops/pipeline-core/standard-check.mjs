@@ -4,7 +4,7 @@
 //   条文(#### X-n)必须带门挂点且指向的文件/测试真实存在,否则非零退出;
 //   「建议」类无门挂点,必须显式标「类:建议」;组合不出原语的条目=伪条目。
 // 零依赖纯 node(容器/CI 自带 node 即可跑);真源=ops/pipeline-core/STANDARD.md;
-// 本核对器自身挂 selftest 链(selftest.sh §13)。挂点路径一律主仓相对——
+// 本核对器自身挂 ops 单测链(agent-v2/tests/standard-check.test.mjs;#559 票 C 起旧 selftest.sh 退役)。挂点路径一律主仓相对——
 // 嵌套 docs 仓文件不可作门挂点(CI checkout 无 docs/,判例=test_precedent_schema.py skip 形)。
 // 附腿(#304④):根目录 AGENTS.md(本地不入库,CI checkout 无此文件)在场时,
 // 校验其中反引号内引用的仓内路径真实存在;缺席时该腿跳过(打印一行,不算账)。

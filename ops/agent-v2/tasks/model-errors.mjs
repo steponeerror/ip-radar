@@ -11,7 +11,7 @@
 // agent.js + generation.js classify 的 sleeping/retry 相位;429 文本命中 pi-ai
 // isRetryableAssistantError 的裸状态码模式)——本分类看到的是会话层重试耗尽之后的最终错误,
 // 在此再分账户级/单请求两级处置。
-// env 读取纪律(契约对拍 selftest-contract「每个 OPS_* 读取 ∈ SPAWN_CONTRACT_ENV」):两个旋钮
+// env 读取纪律(契约对拍 tests/spawn-contract.test.mjs「每个 OPS_* 读取 ∈ SPAWN_CONTRACT_ENV」):两个旋钮
 // 的 process.env 直读只在本文件这两个小函数,其余代码调函数取值(票面硬性要求)。
 
 // #490 评审建议1:1302 判定收紧——要求正文里 "code" 键的值才是账户级,别处出现 1302

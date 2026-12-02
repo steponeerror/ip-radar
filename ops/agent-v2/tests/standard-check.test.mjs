@@ -1,5 +1,5 @@
 // standard-check.test.mjs — 门挂点核对器(standard-check.mjs)19 例移植(#607 票 A;
-// 原 selftest-standard.mjs,§13 门;票 C 删后本件是唯一机检面)。全例纯内存 fixture
+// 原伞面 §13 门(selftest-standard.mjs,#559 票 C 已删;本件自此是唯一机检面)。全例纯内存 fixture
 // (DI 注入 exists/readFile),零依赖零网络。机检语义=票 #181 + #304④:
 // ①条文(#### X-n)缺门挂点字段/空挂点值 → FAIL ②挂点路径不存在(死锚)→ FAIL
 // ③挂点 path#fragment 片段不在文件内 → FAIL ④原语组成 token 不在原语表(伪条目)→ FAIL
@@ -24,7 +24,7 @@ const VALID_DOC = `# STANDARD.md — 合成有效样例
 | # | 原语 | 2026 出处 | 内部状态 | 内部锚 / 补课 |
 |---|---|---|---|---|
 | P1 | 转载去重 | swarm tax 2026-05 | 已有 | backend/ipdb/_logodds.py |
-| P2 | 标准答案集 | Anthropic 2026-01 | 已有 | ops/pipeline-core/golden/cases.json |
+| P2 | 标准答案集 | Anthropic 2026-01 | 已有 | ops/pipeline-core/anchors-health.json |
 
 ## 二、条文层(首批两维)
 
@@ -33,7 +33,7 @@ const VALID_DOC = `# STANDARD.md — 合成有效样例
 #### E-1 合成头条
 - 主张:先写失败评测再动 agent。
 - 原语组成:标准答案集;转载去重
-- 门挂点:ops/pipeline-core/golden/run-golden.mjs;ops/pipeline-core/pipeline.mjs#HEALTH_PIPELINE
+- 门挂点:ops/pipeline-core/standard-check.mjs;ops/pipeline-core/pipeline/definitions.mjs#HEALTH_PIPELINE
 - 判例链:web.dev 2026-01-29;ADR 0008
 
 ### 开发过程维(D)
@@ -61,10 +61,11 @@ const VALID_DOC = `# STANDARD.md — 合成有效样例
 - 类:建议 OTel 投影——轮次结果单外发词汇对齐(补课后转正)。
 `;
 
-const VALID_FILES = {
-  "ops/pipeline-core/golden/run-golden.mjs": "export {}",
-  "ops/pipeline-core/pipeline.mjs": "export const HEALTH_PIPELINE = [];",
+const VALID_FILES = { // #559 票 C:夹具路径字面量换活文件(旧入口路径会命中退役验收 grep;锚词 HEALTH_PIPELINE 随定义表迁 definitions.mjs)
+  "ops/pipeline-core/standard-check.mjs": "export {}",
+  "ops/pipeline-core/pipeline/definitions.mjs": "export const HEALTH_PIPELINE = [];",
   "ops/pipeline-core/gates.mjs": "export {}",
+  "ops/pipeline-core/anchors-health.json": "{}",
   "backend/ipdb/_eval/anchors.py": "ANCHORS = []",
 };
 
@@ -80,13 +81,13 @@ test("1 合成有效典章全绿(四层齐/挂点活/建议标类)", () => {
 
 // ---- 2-5. 门挂点字段/死锚/fragment ----
 test("2 空挂点条目被拒(门挂点值空)", () => {
-  const r = run(VALID_DOC.replace("门挂点:ops/pipeline-core/golden/run-golden.mjs;ops/pipeline-core/pipeline.mjs#HEALTH_PIPELINE", "门挂点:"));
+  const r = run(VALID_DOC.replace("门挂点:ops/pipeline-core/standard-check.mjs;ops/pipeline-core/pipeline/definitions.mjs#HEALTH_PIPELINE", "门挂点:"));
   assert.notEqual(r.exitCode, 0);
   assert.ok(r.results.some((x) => !x.ok && x.msg.includes("空挂点")));
 });
 
 test("3 缺门挂点字段被拒(条文无门=伪标准形态)", () => {
-  const r = run(VALID_DOC.replace("- 门挂点:ops/pipeline-core/golden/run-golden.mjs;ops/pipeline-core/pipeline.mjs#HEALTH_PIPELINE\n", ""));
+  const r = run(VALID_DOC.replace("- 门挂点:ops/pipeline-core/standard-check.mjs;ops/pipeline-core/pipeline/definitions.mjs#HEALTH_PIPELINE\n", ""));
   assert.notEqual(r.exitCode, 0);
   assert.ok(r.results.some((x) => !x.ok && x.msg.includes("缺门挂点")));
 });
@@ -98,7 +99,7 @@ test("4 死锚挂点被拒(文件不存在)", () => {
 });
 
 test("5 死锚fragment被拒(文件在而锚词不在)", () => {
-  const r = run(VALID_DOC.replace("ops/pipeline-core/pipeline.mjs#HEALTH_PIPELINE", "ops/pipeline-core/pipeline.mjs#NO_SUCH_CONST"));
+  const r = run(VALID_DOC.replace("ops/pipeline-core/pipeline/definitions.mjs#HEALTH_PIPELINE", "ops/pipeline-core/pipeline/definitions.mjs#NO_SUCH_CONST"));
   assert.notEqual(r.exitCode, 0);
   assert.ok(r.results.some((x) => !x.ok && x.msg.includes("fragment")));
 });
@@ -126,7 +127,7 @@ test("8 条文体混入建议区被拒(挂不上门不得称条文)", () => {
 
 // ---- 9-11. 原语表计数/状态词表/重名 ----
 test("9 原语计数闭集被钉(22 词 v0 冻结;缺行被拒)", () => {
-  const r = run(VALID_DOC.replace("| P2 | 标准答案集 | Anthropic 2026-01 | 已有 | ops/pipeline-core/golden/cases.json |", ""));
+  const r = run(VALID_DOC.replace("| P2 | 标准答案集 | Anthropic 2026-01 | 已有 | ops/pipeline-core/anchors-health.json |", ""));
   assert.notEqual(r.exitCode, 0);
   assert.ok(r.results.some((x) => !x.ok && x.msg.includes("原语计数")));
 });

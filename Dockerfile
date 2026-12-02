@@ -15,7 +15,7 @@ RUN npm run build
 # 自 2025-10 起恒 ≥22.19 且持续吃补丁;下方显式断言钉下界,基镜像漂移到 <22.19
 # 构建即红(不靠 npm engines 软警告)。
 # #412(ADR 0012 切流收尾)单包层:ops/agent + ops/agent-v2 两包合并为 ops/ 单包,
-# 一份 package.json/lock/node_modules(pipeline-core=共享管线引擎+legacy 宿主,
+# 一份 package.json/lock/node_modules(pipeline-core=共享管线引擎,
 # agent-v2=Pi Durable 宿主);旧双依赖层(opsagent/opsagent-v2 双 node_modules 拷贝)退役。
 FROM node:22-bookworm-slim AS opsagent
 WORKDIR /opsagent
@@ -64,12 +64,13 @@ COPY backend/constraints.txt ./backend/constraints.txt
 # #499:constraints.txt 记「当时验证过」的精确版本(-c 约束解析);范围与 why 仍在 requirements.txt
 RUN pip install --no-cache-dir -c backend/constraints.txt -r backend/requirements.txt ${PIP_INDEX_URL:+-i $PIP_INDEX_URL}
 COPY backend/ ./backend/
-# P5:运营 agent 源树 + 生产依赖(pi-agent-core/pi-ai/typebox/undici + pi-web-access
-# 0.44.0 树,#412 单包 lockfile 实测 309 包全 JS 无 native 二进制;包数变更大,改锁文件时同步本注
-# ——审后修 P2 2026-10-24:旧注「89 包」已陈旧)。node_modules 不进构建上下文
-# (.dockerignore 排除,本地也无需装),
+# P5:运营 agent 源树 + 生产依赖(pi-ai/typebox/undici + pi-web-access
+# 0.44.0 树,#412 单包 lockfile;pi-agent-core 已随 #559 旧引擎退役卸载(依赖行同批出 lock);
+# 包数变更大,改锁文件时同步本注——审后修 P2 2026-10-24:旧注「89 包」已陈旧)。
+# node_modules 不进构建上下文(.dockerignore 排除,本地也无需装),
 # 由 opsagent 层 npm ci 注入;node 二进制经 PATH 供 P2 桥 spawn(node --max-old-
-# space-size=256 ops/pipeline-core/pipeline.mjs|agent.mjs 按轮型选入口,#412;cwd=/app)。
+# space-size=256 ops/agent-v2/lock-proxy.mjs 链(#583)→ run-health.mjs / run-discover.mjs
+# 按轮型选入口,#599 切桥;cwd=/app)。
 COPY ops/ ./ops/
 COPY --from=opsagent /opsagent/node_modules ./ops/node_modules
 COPY --from=opsagent /usr/local/bin/node /usr/local/bin/node

@@ -10,6 +10,7 @@ import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { DOCS_ROOT } from "./shared.mjs";
+import { readKnob } from "../pipeline/budget.mjs"; // #559 票 C 待定项⑥:旋钮读面单源(空串回落缺省语义)
 
 // 通道闭集(spec #199 交付B:恰五员;探针三件 probe_head/reprobe_get/reprobe_ua 不属通道面)
 export const BREAKER_CHANNELS = ["fetch_url", "gh_search", "rss_parse", "web_read", "web_search"];
@@ -18,21 +19,12 @@ export const BREAKER_COUNTED_CODES = ["channel_auth", "channel_missing", "quota"
 export const BREAKER_STATE_VOCAB = ["closed", "open", "half_open"];
 const TRANSITIONS = ["opened", "reopened", "recovered"]; // 台账/RETRO 留痕面(恰三转移)
 
-// 旋钮读面(校验同 budget.readKnob 判例:非负有限,非法={usage:true} 由调用方转用法错;
-// threshold=0=禁用熔断,同 OPS_PIPELINE_DUP_CALL_LIMIT=0 停用判例——自决,记录 B-REPORT。
-// 字面点式读=spawn 契约扫描器收录形(selftest-contract 对拍:每个 OPS_* 读取 ∈ 表))
-// #558 readKnob 收编:本拷贝不收编、留本地——它与 budget.mjs:23 的版语义不同,引单源
-// 会改变行为:①空串 env(如 OPS_BREAKER_THRESHOLD="")此处回落缺省 3,旧 budget 版
-// 算 +""=0(熔断静默禁用,危险);②文案异形(「非法:…(须非负数)」vs「须为非负数,得到:…」),
-// selftest-t4:975 钉的是本版行为。任务书「三份拷贝行为逐字相同」对 breaker 不成立,
-// 以代码事实为准(通用规矩),退役票 #559 复审时再裁是否统一语义。
-const readKnob = (name, raw, fallback) => {
-  if (raw === undefined || raw === "") return fallback;
-  const n = Number(raw);
-  if (!Number.isFinite(n) || n < 0) throw Object.assign(new Error(`${name} 非法:${raw}(须非负数)`), { usage: true });
-  return n;
-};
-export function readBreakerKnobs(env = process.env) {
+// 旋钮读面(#559 票 C 待定项⑥收编单源:import pipeline/budget.mjs readKnob——该版经本票
+// 补上「空串回落缺省」后与 breaker 旧本地版语义一致(旧分叉:本地空串回落、budget `+""`=0
+// 熔断静默禁用,#558 评审留);文案统一为 budget 形「须为非负数,得到:…」,usage=true 不变。
+// threshold=0=禁用熔断(显式 "0"),同 OPS_PIPELINE_DUP_CALL_LIMIT=0 停用判例。
+// 字面点式读=spawn 契约扫描器收录形(spawn-contract 对拍:每个 OPS_* 读取 ∈ 表))
+export function readBreakerKnobs(env = process.env) {  // 空串/缺 undefined 回落缺省(breaker.test 钉)
   return {
     threshold: readKnob("OPS_BREAKER_THRESHOLD", env?.OPS_BREAKER_THRESHOLD ?? process.env.OPS_BREAKER_THRESHOLD, 3), // 连续计数码失败次数→开断
     cooldownS: readKnob("OPS_BREAKER_COOLDOWN_S", env?.OPS_BREAKER_COOLDOWN_S ?? process.env.OPS_BREAKER_COOLDOWN_S, 21600), // 6h 冷却;重开=新整窗,无指数退避(spec:冷却不变)

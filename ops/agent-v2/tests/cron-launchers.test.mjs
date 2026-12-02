@@ -1,8 +1,9 @@
 // cron-launchers.test.mjs — cron 入口 CLI 冻结面(票 #229 T5 任务书①:exit 码表 0/1/2/3、
 // 信封形状、stderr 进度行、幂等复用、toPhase 停笔、拒跑信封)。子进程真 CLI 面(spawn
-// run-health.mjs),世界=shadow-diff seedWorld 导出面(判例+规则+01/02 前置工件+永败
-// eval stub);CLOSE 面全链在此钉(shadow 对拍载具停笔 RETRO,CLOSE 同构由本测补)。
-// run-discover.mjs 同律,其信封面已由 golden-discover-parity 测钉,此处不重复。
+// run-health.mjs),世界=tests/helpers/seed-world.mjs seedWorld(判例+规则+01/02 前置工件+永败
+// eval stub);CLOSE 面全链在此钉(载具停笔 RETRO,CLOSE 同构由本测补)。
+// run-discover.mjs 同律,其信封面由 discover-round.test 钉,此处不重复。
+// (#559 票 C:旧 shadow-diff 对拍半边退役,原 P1-1 对拍闸门用例随被测对象删除。)
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -147,16 +148,4 @@ test("P2-5 轮 id 形状律:非 YYYY-MM-DD-HHMM-health → exit 1 bad_round(先�
     assert.equal(env.error.code, "bad_round");
     assert.doesNotMatch(r.err, /\[admission\]/, "形状错不触发准入拒跑(序:校验先于准入)");
   } finally { fs.rmSync(w.tmp, { recursive: true, force: true }); }
-});
-
-test("P1-1 对拍闸门:双面皆败 → SIDE-FAILED 判 DIFF exit 1(不假 SAME)", async () => {
-  // 评审员实证面:双面同因败(缺 fixtures)旧版 VERDICT SAME exit 0——闸门自身失败语义回归钉
-  const r = await new Promise((resolve) => {
-    const p = spawn("node", [path.join(HERE, "..", "shadow-diff.mjs"), rid(5), "--fixtures", "/tmp/definitely-missing-fixtures-t229"],
-      { cwd: path.resolve(HERE, "..", "..") });
-    let out = ""; p.stdout.on("data", (d) => (out += d)); p.on("error", (e) => resolve({ code: -1, out: String(e) })); p.on("close", (code) => resolve({ code, out }));
-  });
-  assert.equal(r.code, 1, `双面同因败不得 exit 0:\n${r.out}`);
-  assert.match(r.out, /SIDE-FAILED/);
-  assert.match(r.out, /VERDICT DIFF/);
 });

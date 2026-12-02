@@ -10,7 +10,7 @@ spec 定案 2 安全轨的运维面:旧管线原地不动,v2 在 `ops/agent-v2/`
 
 ## 同一时刻只许一个引擎进程(#579,2026-11-28)
 
-**为什么**:pi-durable 1.4.0 没有跨进程互斥——第二个进程一开库会把库里所有正在跑的任务改回待跑并重跑一遍(框架崩溃恢复语义),cron 在跑时手触=两边同时跑同一轮。所以引擎开库前先拿独占文件锁:`<库文件>.lock`(如 `agent-v2.sqlite.lock`,与库同目录;库落位与 `resolveDbPath()` 同源),做法 = spawn util-linux `flock(1)` 重拉自己(`ops/agent-v2/db-lock.mjs`;进程死锁自动释放,无残锁协议)。入口闭集 = 带「直接执行才跑」判断、且自己开 agent-v2 库的顶层 .mjs(现即 `run-health.mjs`/`run-discover.mjs`/`run-add.mjs`/`entry.mjs` 四口 + 锁薄壳 `lock-proxy.mjs`(#583,cron 面链首),tests/db-lock.test.mjs 扫描钉,清单不写死;add-lift.mjs 不开此库、shadow-diff.mjs 自己也不开——两侧子进程各带自己的 --db 临时库、已被锁覆盖,都不在闭集内),四个口第一件事都调 `withDbLock()`。
+**为什么**:pi-durable 1.4.0 没有跨进程互斥——第二个进程一开库会把库里所有正在跑的任务改回待跑并重跑一遍(框架崩溃恢复语义),cron 在跑时手触=两边同时跑同一轮。所以引擎开库前先拿独占文件锁:`<库文件>.lock`(如 `agent-v2.sqlite.lock`,与库同目录;库落位与 `resolveDbPath()` 同源),做法 = spawn util-linux `flock(1)` 重拉自己(`ops/agent-v2/db-lock.mjs`;进程死锁自动释放,无残锁协议)。入口闭集 = 带「直接执行才跑」判断、且自己开 agent-v2 库的顶层 .mjs(现即 `run-health.mjs`/`run-discover.mjs`/`run-add.mjs`/`entry.mjs` 四口 + 锁薄壳 `lock-proxy.mjs`(#583,cron 面链首),tests/db-lock.test.mjs 扫描钉,清单不写死;add-lift.mjs 不开此库(旧影子对拍载具同不入,#559 票 C 已删)——子进程各带自己的 --db 临时库、已被锁覆盖,都不在闭集内),四个口第一件事都调 `withDbLock()`。
 
 **手动 vs cron**:手动面(直接 `node run-*.mjs …`,无 `OPS_V2_DB_LOCK_WAIT_S`)拿不到锁当场拒,退出码 16、stdout 零信封、stderr 一句话(含只读查得的在飞任务:类型/轮号/开始时间;查不到就写「查不到」,不猜);cron 面(`deploy/ops-cron-v2*.sh` 出口 900 秒)每 15 秒试一次,等不到 exit 16,下个定时点照常。**轮号锁内生成(#601,2026-11-29 起)**:cron 两条脚本带 `--round-id-template health|discover` 起薄壳,flock 拿到手、引擎起之前才生成轮号(单源 `ops/agent-v2/round-id.mjs`:UTC 分钟戳形状律/报告件名换算律不变;只读查占用,被占等下一分钟重试,连续 3 次被占 exit 18 + stderr `[round-id-busy]` 留痕 cron 日志)——锁只挡「同时跑」
 不挡「先后」,拿锁前算好的号会重放同分钟先跑完的手触轮,故 cron 面不再提前算号。**进程链两条路(#583 起)**:cron 面 = 薄壳 `node lock-proxy.mjs <引擎> …` → flock → 引擎(带 #601 模板旗标时 flock 包的是薄壳的 held 再入:锁内生成轮号后以引擎为子进程等满生命周期再退,退出码/信号透传面与直包引擎一致;链首只背锁面,不背引擎本体,常驻 ≈141 MB → ≈49 MB(空 node ≈44 MB,同机实测;带模板时 ≈49 MB ×2 + 引擎——多一代薄壳,活到引擎退出,返工 M3 记法));手跑面 = 入口自代理(四口自己的 `withDbLock()` 兜底,行为同一条链,只是仍付那份内存)。
@@ -20,19 +20,16 @@ spec 定案 2 安全轨的运维面:旧管线原地不动,v2 在 `ops/agent-v2/`
 ## 观察面(每轮 cron 后)
 
 ```bash
-# 对拍闸门(罐装世界,零网络,~1min):旧 replay vs v2 checkpoint 任务
-node ops/agent-v2/shadow-diff.mjs <YYYY-MM-DD-HHMM-health>   # 退出 0=全 SAME
-# 全量测试套(52 测/51 绿+1 设计 SKIP,含 parity + cron-launchers + E2E + SIGKILL resume + 重试/跨库/exit 码面 + golden 三面)
-cd ops/agent-v2 && node --test 'tests/*.test.mjs'
+# 全量测试套(cron-launchers + E2E + SIGKILL resume + 重试/跨库/exit 码面;
+# #559 票 C:shadow 对拍与 golden 三面随旧引擎退役删除,唯一机检=cd ops && npm test)
+cd ops && npm test
 ```
 
-双轨 cron 形态(shadow 期):旧 `pipeline.mjs` cron 照跑(生产真源);v2 侧双轮型——健康轮 `run-health.mjs` 每日一轮、发现轮 `run-discover.mjs` 按旧发现轮节拍(周频/手触),各 `--db` 独库(缺省 `docs/ops/agent-v2.sqlite`),轮 id 独立命名,台账/queue 各自世界——**shadow 期 v2 不写生产台账与 queue、不进生产轮目录**。操作面差异:发现轮 real 面强制 `--model provider/modelId` 显式(旧管线自动 resolve;模型清单见 models.mjs),健康轮缺省自动 resolve 同旧。
+双轨 cron 形态(shadow 期,已成历史):shadow 期旧 `pipeline.mjs` cron 照跑(当时生产真源);v2 侧双轮型——健康轮 `run-health.mjs` 每日一轮、发现轮 `run-discover.mjs` 按旧发现轮节拍(周频/手触),各 `--db` 独库(缺省 `docs/ops/agent-v2.sqlite`),轮 id 独立命名,台账/queue 各自世界——**shadow 期 v2 不写生产台账与 queue、不进生产轮目录**。shadow 期已结束,`pipeline.mjs` 已随 #559 删除,现为 v2 双入口单轨。操作面差异:发现轮 real 面强制 `--model provider/modelId` 显式(旧管线自动 resolve;模型清单见 models.mjs),健康轮缺省自动 resolve 同旧。
 
 ## SAME 门槛
 
-- `shadow-diff.mjs` 退出 0(可比工件闭集 + 台账行,归一化窄面见其头注)。
-- 全量测试套 52 测 51 绿 + 1 设计 SKIP(smoke 凭证门)。
-- **golden 对拍(#232 已收口,切流硬门槛)**:管线面 2/2 字节级一致对拍(`pipeline_health_full_faux`+`pipeline_discover_full_faux`,tests/golden-health-parity/golden-discover-parity,归一化窄面同 shadow-diff)+ legacy 判断器 8 例回归钉(golden-judge-regression:判断器例驱动 legacy agent.mjs runRound 面,spec T3 明示不迁 v2——钉的是 v2 依赖世界保持 GOLDENPASS,非管线对拍;切流删旧时随 legacy 面退役)+ smoke 例凭证门(golden-smoke-gated:选层门恒钉,OLD 面双门手跑,NEW=N/A)。
+- 全量测试套 `cd ops && npm test` 绿(#559 票 C 后唯一机检面;原 shadow 对拍与 golden 对拍两闸已随旧引擎退役,门槛历史见 git log)。
 - 连续一个完整月轮周期内:零 infra 结果单(v2 侧)、零对拍 DIFF、SIGKILL/断电恢复演练至少一次通过(`tests/resume.test.mjs` + 人工 kill 面板)。
 
 ## 已知差异面(声明,非缺陷)
@@ -71,21 +68,21 @@ v2 无生产流量 → 回退=停 v2 cron 即可,零数据迁移。SQLite 库/�
    ③model_face 失败定性收口:4 起已定性同根=DEEP 终答 JSON 后尾随散文遭严格 parse 误杀(#355,2026-11-15 侦察);修不修、修后观察窗,以 #355 票面人裁为准。
 2. 切换 cron:旧 `pipeline.mjs` cron 下线,`run-health.mjs` 接同一轮 id 序列与生产台账世界(`DOCS_ROOT`/`LEDGER_FILE` 指生产)。
 3. 首两周双观察:v2 结果单/台账行抽查 + 月度准入读数对拍(月帽口径 ENVELOPE.md)。
-4. 观察期满后旧管线代码退役(单独 PR,先归档后删)。
+4. ~~观察期满后旧管线代码退役(单独 PR,先归档后删)~~ **已销账:#559 票 C(2026-12-02)退役删除**——判例用例随旧引擎一起删(2026-11-28 所有者裁),ADR 0008 补记由主会话落 docs 仓。
 
 ## 已切流(#364;2026-11-20 用户裁「把他转正」)
 
-切流实现件 = `deploy/ops-cron-v2.sh`(v2 run-health 直跑生产世界;cron 脚本冻结面钉在 `tests/ops-cron-v2.test.mjs`)。旧 v1 API 触发形(deploy/ops-cron.sh,POST /api/ops/rounds)从 crontab 下线留档;**ops/agent 代码不删**——退役=后续单独 PR(先归档后删)。
+切流实现件 = `deploy/ops-cron-v2.sh`(v2 run-health 直跑生产世界;cron 脚本冻结面钉在 `tests/ops-cron-v2.test.mjs`)。旧 v1 API 触发形(deploy/ops-cron.sh,POST /api/ops/rounds)从 crontab 下线留档;~~ops/agent 代码不删~~ **#559 票 C(2026-12-02)已退役删除旧引擎(pipeline.mjs/agent.mjs/自测伞/golden/对拍半边)与 v1 启动恢复面(#608)**——回退=回滚镜像。
 
 **手触自 #558 起也走新引擎**(2026-11-29 切桥):页面健康/发现轮经后端桥缺省命令 = 同一条 #583 薄壳链(lock-proxy.mjs → flock → run-health/run-discover,与 cron exec 行同路);轮号由桥生成(`<UTC 分钟戳>-<轮型>`,与 cron `date -u` 同钟同形);发现轮 `--model` 桥现读 agent-config 追加(cron 同款)。撞窗由 #579 锁挡:库被另一引擎进程持有时引擎链拒跑 exit 16,桥返回 `db_locked` 信封(页面文案「轮次进行中」),不再靠人工避窗。启动恢复(#558):boot 只读扫 agent-v2 库(`mode=ro`)——在飞状态 + startedAt>16h 的孤儿轮如实显示 + 台账留痕,不自动判死不自动续跑(收尾权在框架 restartLimit→parked 与下个 cron tick 的既定 resume 约定);v1 state.json 面保留不动。日历条件豁免:#355 十轮窗(修复 11-18 部署后全绿,残响不算新 infra)与满月 11-28,用户已明示豁免,以 SAME 记分板其余三项全绿为准。
 
 ### 服务器 crontab 变更(部署段动作;本节=操作单,非仓内动作)
 
 ```cron
-# 旧 v1 行注释留档(回退=去掉行首注释即恢复);/root/.ops-cron-env 随之闲置留档:
+# 旧 v1 行(#559 票 C 后 deploy/ops-cron.sh 已删,去掉注释不再能恢复;回退=回滚镜像):
 # 0 4-23/8 * * * . /root/.ops-cron-env && /opt/ip-lookup-tool/deploy/ops-cron.sh >> /var/log/ipradar-ops-cron.log 2>&1
 0 4-23/8 * * * /opt/ip-lookup-tool/deploy/ops-cron-v2.sh >> /var/log/ipradar-ops-cron.log 2>&1
-# 影子 cron 停用(切流后 v2 即生产,对拍失对象;shadow-diff.mjs 留仓供审计):
+# 影子 cron 停用(切流后 v2 即生产,对拍失对象;对拍载具已随 #559 票 C 删):
 # 40 4-23/8 * * * /opt/ip-lookup-tool/deploy/ops-shadow-cron.sh >> /var/log/ipradar-ops-shadow.log 2>&1
 # 发现轮定频(#367,2026-11-20 用户裁 Q3 每日一跑;v2 直跑形同健康轮律):
 0 6 * * * /opt/ip-lookup-tool/deploy/ops-cron-v2-discover.sh >> /var/log/ipradar-ops-cron.log 2>&1
@@ -110,7 +107,7 @@ v2 无生产流量 → 回退=停 v2 cron 即可,零数据迁移。SQLite 库/�
 - 旧判例仍适用:勿双活(两触发器并发起轮;锁会挡,但台账/观察面混);回退期间手触避窗等旧约束只对回退镜像里的旧触发形有意义,对 #558 后的生产面已无对象。
 - 同分钟先后触发(组5 现行为记档):v2 侧起跑前只读查轮号占用,撞号等下一分钟边界以新轮号起跑(同窗 cron 重启/复用不再复用同一任务);「cron 先后复用」的运维语义另开票面,此处只记现行为。
 
-v2 侧停跑即退——SQLite/轮目录原地留档供事后审计(证据永不灭失);影子对拍工具(shadow-diff.mjs)留仓,可对 v1/v2 历史轮做审计对拍。
+v2 侧停跑即退——SQLite/轮目录原地留档供事后审计(证据永不灭失);影子对拍工具已随 #559 票 C 删除,历史轮审计=回滚镜像后用旧工具面。
 
 ### 切流后 env 面逐键白名单(#364 裁定 2026-11-20;「逐键白名单,不笼统同环境」判例)
 

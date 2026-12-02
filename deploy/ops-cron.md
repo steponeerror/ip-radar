@@ -149,24 +149,21 @@ curl -X PUT http://127.0.0.1:8000/api/ops/agent-config \
 - 回环(容器内 127.0.0.1)+ `IP_RADAR_PUBLIC_DEMO=1` 演示守卫互不干扰
   (守卫只作用于匿名公网面;已登录 cookie 走真实鉴权依赖)。
 
-## 按轮型选入口(#412:原 OPS_PIPELINE 灰度开关退役)
+## 入口演进(#412 灰度开关退役 → #599 切桥 → #559 旧引擎退役)
 
-- 健康轮:后端桥(`_ops_rounds._agent_argv`)缺省直连 spawn
-  `node ops/pipeline-core/pipeline.mjs health <input>`(状态机宿主;input 透传但
-  pipeline 轮次自持输入面,与旧 agent.mjs 委派同语义)。discover 轮:缺省 spawn
-  `ops/pipeline-core/agent.mjs`(会话式引擎,消费 typed input)。
+- 健康轮/发现轮入口自 #599 起都是同一条 v2 薄壳链(`lock-proxy.mjs` → flock →
+  `run-health.mjs` / `run-discover.mjs`,按轮型选);本节原「按 v1 入口按轮型选」内容
+  已随旧引擎退役(#559)作废,历史见 git log。
 - 遗留部署面:服务器 docker-compose.override.yml 里的 `OPS_PIPELINE=pipeline` 行
-  在 #412 后**惰性无害**(agent.mjs 委派分支已删;pipeline.mjs 仅闭集校验该值)。
-  下次改 override 时可顺手删除;不删不影响行为。
+  在新代码下无人读取(纯惰性残留),下次改 override 时可顺手删除;不删不影响行为。
 - 测试入口(#412 单包):`cd ops && npm test`(canonical);旧写法 `cd ops/agent-v2 && npm test` 靠 npm 向上找包根同样能跑(2026-11-23 实测 305/304/0 红/1 跳),别依赖。
 - 模型步面(#170,不变):生产/cron 轮(无 `--fixtures`)真 provider——TRIAGE/SYNTH=
   `OPS_MODEL_HEALTH`(缺省 glm-5.3-flash),DEEP=`OPS_MODEL_DISCOVER`(缺省 glm-5.3);
-  手测/重放带 `--fixtures` 则 faux 零成本(重放缺省继承原件面)。真面 DEEP 微探针
-  工具=下票(工具面空,深验 verdict 预期 unresolved 占比高,见 GLOSSARY「微探针」)。
-- 回滚 = 代码面回退(桥按轮型常量;旧 env 开关回滚面随灰度开关退役消失);boot 恢复
-  扫描不受影响(state.json 只属于 pipeline 轮;遗留 in_flight 轮的恢复仍走
-  pipeline.mjs resume,把已开的轮跑完)。
-- 运行验收(不变):驾驶舱 SSE 可见 `[stage] PROBE start` 行族 + 结果单 `pipeline.stages`。
+  手测/重放带 `--fixtures` 则 faux 零成本。
+- 回滚 = 镜像回退(回滚代码版本;旧 env 开关回滚面与 v1 boot resume 恢复面已随
+  #559/#608 删除——boot 只做 v2 孤儿轮 display-only 扫描,不自动续跑)。
+- 运行验收(不变):驾驶舱 SSE 可见 `[stage] PROBE start` 行族;结果单形状见
+  `ops/agent-v2/ENVELOPE.md`。
 
 ## 部署段清单(本票不做,登记待办)
 

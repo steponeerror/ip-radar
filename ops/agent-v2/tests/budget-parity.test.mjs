@@ -1,6 +1,6 @@
 // budget-parity.test.mjs — T2 预算移植对拍(票 #226;spec 定案 3:budget.mjs 原样零复制 + 双点执法接线)
 // 全程零网络零模型调用:GLM usage 用固定数值样本(形状取 T0 smoke 实测:单次 cost.total ≈ ¥0.00003–0.00004)。
-// 对拍面:旧管线真源 ops/pipeline-core/pipeline/budget.mjs(只读 import)× v2 接线面(../budget.mjs 零复制 re-export
+// 对拍面:预算真源 ops/pipeline-core/pipeline/budget.mjs(只读 import)× v2 接线面(../budget.mjs 零复制 re-export
 // + ../tasks/budget-guard.mjs 双点执法 guard + ../entry.mjs runRound 接线)。
 // 断言口径:执法决策逐条一致(allow/deny/code/message)+ 剩余量逐条一致(帽−已用,符号值:负=超出)。
 // 语义真源:ops/pipeline-core/DESIGN.md §6 预算四界行(迭代上限/token 轨迹/墙钟/花费帽 每轮 ¥3 ∧ 月度 ¥30,
@@ -65,6 +65,9 @@ test("旋钮读面对拍:同 env → readBudgetKnobs/readDiscoverKnobs(旧)与 r
     const { monthlyCapCny: _v2Cap, ...v2Rest } = roundKnobs(env, "discover");
     assert.deepEqual(v2Rest, discoverRest, `discover 旋钮漂移(月帽键外):${name}`);
   }
+  // #559 票 C(待定项⑥):空串回落缺省——`+"" === 0` 会把「没设好」静默变帽 0=停用;显式 "0" 仍合法
+  assert.equal(oldBudget.readBudgetKnobs({ OPS_PIPELINE_MAX_MODEL_CALLS: "" }).maxModelCalls, 12);
+  assert.equal(roundKnobs({ OPS_PIPELINE_MAX_MODEL_CALLS: "" }, "health").maxModelCalls, 12);
   // discover 族无 tokenBudget 键(发现轮无 token 界,#207 T1);dup 仍共享同键
   assert.equal("tokenBudget" in roundKnobs({}, "discover"), false);
   // #367 独立月帽:缺省 ¥20 ≠ 健康轮共享键缺省 ¥30;独立键覆写只入 discover 面

@@ -7,7 +7,7 @@
 // 崩溃重启幂等:同键重放返回既有 submission 零新调用,T0 smoke 已证;门败重试 attempt+1 的
 // 重发不带 requestId——旧语义「同提示词重发」要新调用,requestId 只保 attempt 0 的 exactly-once)。
 // DEEP 的微探针:submit 前按 runtime.conversationId 绑定宿主(tools/probes.bindProbeHost;
-// 预算 ≤3/假设+轮次级 dup registry,旧 faux.mjs runRealStep 同口径;TRIAGE/SYNTH 无探针面=
+// 预算 ≤3/假设+轮次级 dup registry,旧引擎 faux.mjs(#559 退役) runRealStep 同口径;TRIAGE/SYNTH 无探针面=
 // 旧 tools=[] 同义,未绑定会话调用探针=拒绝信封)。G_DEEP 聚合门不在本任务:逐假设步门评收编尾
 // 后一次(旧 runModelStage forEach 语义),归健康轮 DEEP 相位(deepFinalize+G_DEEP)。
 // 预算执法(票 #226 双点之环内):每 attempt 前 preModelCall①③、结算后 postModelCall②④——
@@ -16,11 +16,11 @@
 import fs from "node:fs";
 import path from "node:path";
 import { defineTask } from "@earendil-works/pi-durable";
-import { HEALTH_PIPELINE } from "../../pipeline-core/pipeline.mjs"; // 零复制:定义表单源
+import { HEALTH_PIPELINE } from "../../pipeline-core/pipeline/definitions.mjs"; // 零复制:定义表单源(#559 票 C 迁此)
 import { modelIO, forEachItems } from "../../pipeline-core/pipeline/steps.mjs"; // 零复制:模型步装配/收编/逐假设枚举
 import { evalStageGate, appendGate } from "../../pipeline-core/pipeline/gates.mjs"; // 零复制:单发步门(G_TRIAGE/G_SYNTH)
 import { hidSlug } from "../../pipeline-core/pipeline/steps.mjs";
-import { loadFauxFixture, fauxFixtureSeeds, transcriptFile } from "../faux-face.mjs"; // MF3:faux 面分派件(fixture/seeds/transcript 名,旧 faux.mjs 字节级一致副本)
+import { loadFauxFixture, fauxFixtureSeeds, transcriptFile } from "../faux-face.mjs"; // MF3:faux 面分派件(fixture/seeds/transcript 名,旧引擎 faux.mjs(#559 退役) 字节级一致副本)
 import { ERROR_CODES } from "../../pipeline-core/error-codes.mjs";
 import { classifyModelError, retryBackoffS } from "./model-errors.mjs"; // #490:限流分类+退避旋钮(读取面单源在彼)
 import { buildRoundCtx, opsRootOf, sha16 } from "../round-ctx.mjs";
@@ -60,7 +60,7 @@ const usageSince = (view, n0) => {
   return u;
 };
 
-// transcript 工件留痕(MF3;旧 faux.mjs runFauxStep/runRealStep 的 transcript 写盘副作用面,
+// transcript 工件留痕(MF3;旧引擎 faux.mjs(#559 退役) runFauxStep/runRealStep 的 transcript 写盘副作用面,
 // 行型以旧源为准字节级一致:faux.mjs:87-94(faux 面)/faux.mjs:135-139(真面)——
 //   input 行:{type:"input",stage,model(仅真面:provider/modelId),system_sha,user_sha,meta}
 //   registry_seed 行:faux 面=fixture seeds(call_id=sd.id);真面=微探针宿主登记行(call_id=sd.call_id)
@@ -147,7 +147,7 @@ export const OPS_MODEL_ROUND = defineTask({
       const pre = preModelCall({ roundType: "health", knobs, modelCalls: (base.modelCalls ?? 0) + ck.modelCalls, startedAtIso: base.startedAtIso ?? ck.startedAtIso });
       if (!pre.ok)
         return void await runtime.commit(() => ({ status: "terminal", outcome: { status: "failed", error: { code: pre.code, message: `${input.stage}:${pre.message}` } } }), context);
-      // —— 微探针绑定(仅 DEEP;旧 faux.mjs runRealStep 同口径:≤3/假设+轮次级 dup registry)——
+      // —— 微探针绑定(仅 DEEP;旧引擎 faux.mjs(#559 退役) runRealStep 同口径:≤3/假设+轮次级 dup registry)——
       const conv = await runtime.conversation(runtime.conversationId, context); // 本任务会话句柄(handle 需显式 id)
       if (!conv) throw Object.assign(new Error(`会话句柄缺失(conv=${runtime.conversationId})`), { code: "infra" });
       if (input.stage === "DEEP")
@@ -181,7 +181,7 @@ export const OPS_MODEL_ROUND = defineTask({
         if (!def.forEach) {
           const gateRec = evalStageGate(def, ctx);
           appendGate(ctx.dir, ctx.roundId, gateRec);
-          if (!gateRec.pass) throw Object.assign(new Error(`门败 ${def.gate}:${gateRec.reason}`), { code: gateRec.code ?? def.fail.terminal, gateRec }); // 终审修复:附 gateRec(旧 pipeline.mjs:236 同律)——带闭集错误码的门败保留「与 schema 违例同面重试」语义
+          if (!gateRec.pass) throw Object.assign(new Error(`门败 ${def.gate}:${gateRec.reason}`), { code: gateRec.code ?? def.fail.terminal, gateRec }); // 终审修复:附 gateRec(旧引擎 pipeline.mjs(#559 退役):236 同律)——带闭集错误码的门败保留「与 schema 违例同面重试」语义
         }
         return void await runtime.commit(() => ({
           status: "terminal",
