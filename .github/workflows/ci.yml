@@ -171,11 +171,17 @@ jobs:
     # #431:全量单进程参考跑(#304③ 的抖动跟踪件)拆成独立 job——它一直不持门,但原先挂在
     # backend job 末尾(run 45184217040 实测 737s,占该 job 15.3 分钟的八成),可合并时间被它
     # 拖长。拆出后与 backend 并行;本 job 不在分支保护的必需检查里,结论不影响可合并。
-    # needs frontend 同 backend:部分测试断言 frontend/dist 内容。
+    # 不 needs frontend(#08,2026-12-02):本档不持门,无需等待 frontend 产物——
+    # 真断言 frontend/dist 内容的测试(test_spa_fallback 的 _requires_dist 两例)
+    # 在 dist 缺席时按环境守卫 skip(test_spa_fallback.py:21),SPA 挂载顺序回归
+    # (test_static_mount_order.py)自带 tmp_path 造假 dist(#748),全量参考跑
+    # 无 dist 只是 SPA 不挂载。原先 needs: frontend 把这份 6.4 分钟的参考跑
+    # 拖进关键路径(frontend → backend_reference ≈ 9.2 分钟),改后它与 frontend/
+    # backend 第一步即并行。不进分支保护必需检查(2026-12-02 只读核对:必需集
+    # = frontend/backend/docker/ops_unit/backend_toplevel),移除依赖不改门语义。
     # #557/#614:tests/core 的逐文件循环也搬进本档——backend 档改整目录合跑挡门后,
     # 逐文件跑只剩二分用途,不再是门,故 continue-on-error。
     name: Backend — reference runs, not a gate (full suite one process + core per-file)
-    needs: frontend
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -185,10 +191,6 @@ jobs:
         working-directory: backend
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          name: frontend-dist
-          path: frontend/dist
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
