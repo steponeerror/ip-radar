@@ -171,6 +171,7 @@
   "ops.cfg.fallbackNote": "模型目录处于兜底闭集（动态 dump 不可用）",
   "ops.cfg.keyConfigured": "已配置（•••• {tail4}）",
   "ops.cfg.keyMissing": "未配置",
+  "ops.notify.keyMissing": "未配置 key",
   "ops.cfg.keysNote": "密钥只写不回显;已配置只显尾 4 位;「清除」后回落环境变量或变为未配置",
   "ops.cfg.loadFailed": "加载 agent 配置失败",
   "ops.cfg.modelDiscover": "发现轮模型",

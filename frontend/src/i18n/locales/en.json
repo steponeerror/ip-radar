@@ -171,6 +171,7 @@
   "ops.cfg.fallbackNote": "Catalog fell back to the closed set — dynamic dump unavailable",
   "ops.cfg.keyConfigured": "Configured (•••• {tail4})",
   "ops.cfg.keyMissing": "Not configured",
+  "ops.notify.keyMissing": "No key configured",
   "ops.cfg.keysNote": "Keys are write-only and never echoed; configured keys show only the last 4 characters; Clear falls back to the environment variable or to unconfigured",
   "ops.cfg.loadFailed": "Failed to load agent config",
   "ops.cfg.modelDiscover": "Discover-round model",
