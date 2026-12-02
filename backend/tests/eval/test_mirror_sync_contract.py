@@ -67,15 +67,22 @@ def test_monthly_pull_faces_have_no_local_rsync():
 
 
 def test_honyport_probe_path_pinned_in_script():
-    """honyport 远端路径(返工二-3):脚本非注释行里恰 3 处(干跑提示/
-    缺席提示/ssh 探测),且出现的字面量就是契约常量——常量改名而脚本
-    不改时这里红,路径漂移不出单源。"""
+    """honyport 远端路径(返工二-3;#752 ① 探测逻辑拆到 mirror_sync.sh 后
+    钉随逻辑走):mirror_sync.sh 非注释行里恰 3 处(干跑提示/缺席提示/
+    ssh 探测),月轮脚本仅剩 dry-run 提词 1 处;出现的字面量就是契约
+    常量——常量改名而脚本不改时这里红,路径漂移不出单源。"""
     needle = gate_mirror.HONYPORT_OUT_DIR          # == "/opt/honyport/out"
-    hits = [ln for ln in SCRIPT.read_text(encoding="utf-8").splitlines()
+    sync_script = REPO / "scripts" / "mirror_sync.sh"
+    hits = [ln for ln in sync_script.read_text(encoding="utf-8").splitlines()
             if not ln.strip().startswith("#") and needle in ln]
     assert len(hits) == 3, (
-        f"月轮脚本非注释行里 {needle} 出现 {len(hits)} 次"
+        f"mirror_sync.sh 非注释行里 {needle} 出现 {len(hits)} 次"
         "(应恰 3:干跑提示/缺席提示/ssh 探测):\n" + "\n".join(hits))
+    monthly_hits = [ln for ln in SCRIPT.read_text(encoding="utf-8").splitlines()
+                    if not ln.strip().startswith("#") and needle in ln]
+    assert len(monthly_hits) == 1, (
+        f"月轮脚本非注释行里 {needle} 出现 {len(monthly_hits)} 次"
+        "(探测已拆出,应只剩 dry-run 提词 1 处):\n" + "\n".join(monthly_hits))
 
 
 def test_three_face_command_items(tmp_path):

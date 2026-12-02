@@ -515,9 +515,11 @@ def run_readout(registry, out_dir, *, assets_dir=None, keysets_dir=None,
                           load_leg_status, load_prev_northstar,
                           northstar_record, render_anchor_oc,
                           load_truth_v2_readout, load_positive_recall,
+                          load_same_start_audit,
                           render_consensus_diag, render_leg_status,
                           render_northstar, render_scorecard,
-                          render_steal_parking_diag)
+                          render_steal_parking_diag,
+                          render_same_start_section)
     from .._ops_store import ops_root  # #210 T4:发现轨北星读面 ops 树根(单源)
 
     out_dir = Path(out_dir)
@@ -628,6 +630,12 @@ def run_readout(registry, out_dir, *, assets_dir=None, keysets_dir=None,
     from .positive_recall import render_positive_recall_section
     recall_lines = render_positive_recall_section(
         load_positive_recall(out_dir / "model"))
+    # 同起点审计节(#755): 读最新腿工件嵌月报(positive_recall 同律:
+    # 本管线只读工件,件由月轮壳 same-start-audit 腿先于本腿落盘——
+    # 本腿执行序在 readout 前);只测量不持门(信息性盘点 #575 步 2),
+    # 缺件 → None → N/A 哨兵
+    same_start_lines = render_same_start_section(
+        load_same_start_audit(out_dir / "same-start-audit"))
     items = compose_action_block(readout, prev_items, dispositions, today)
 
     model_dir = out_dir / "model"
@@ -660,6 +668,7 @@ def run_readout(registry, out_dir, *, assets_dir=None, keysets_dir=None,
         leg_status_lines=leg_status_lines,
         truth_v2_lines=truth_v2_lines,
         recall_lines=recall_lines,
+        same_start_lines=same_start_lines,
         eval_excluded_names=[s.name for s in excluded_srcs])
     md_path = out_dir / f"monthly-{run_id}.md"
     md_path.write_text(md, encoding="utf-8")

@@ -625,3 +625,84 @@ def test_md_decay_two_columns_absent_without_keys():
     ro["layers"]["truth"]["decay_shift_by_ctype"] = {}
     md2 = compose_monthly_md(ro, [], [], [], [], _header_meta())
     assert "每类型平均衰减因子" not in md2 and "分数段转移" not in md2
+
+
+# ── #755:月报「同起点审计」节(信息性盘点只测量不持门)────────────────
+
+def test_render_same_start_section_none_is_na_sentinel():
+    from ipdb._eval.monthly import render_same_start_section
+    lines = render_same_start_section(None)
+    assert lines[0].startswith("## 同起点审计")
+    assert "N/A" in "\n".join(lines) and "不虚构" in "\n".join(lines)
+
+
+def test_render_same_start_section_counts_line():
+    from ipdb._eval.monthly import render_same_start_section
+    lines = render_same_start_section({
+        "schema": "same-start-audit/1",
+        "same_start_groups_total": 4663,
+        "skipped": 2,
+        "audited": 8,
+        "immune": 1,
+        "errored": 0,
+        "artifact": "same-start-audit/same-start-audit-20200101T000000Z.json",
+    })
+    body = "\n".join(lines)
+    assert "4663 对碰撞 / 跳过 2 源" in body, body
+    assert "same-start-audit-20200101T000000Z.json" in body, "读数源行缺席"
+
+
+def test_render_same_start_section_lists_skipped_sources():
+    """修批评审必改12:跳过源名单出节——名单此前只在工件 sources[] 与腿
+    日志,月报读者看不出「跳过了哪些源」。≤10 个逐个点名(与顶层 skipped
+    计数同口径:no_raw/oversize 两态;error/oversize_error 是另一档不混)。"""
+    from ipdb._eval.monthly import render_same_start_section
+    lines = render_same_start_section({
+        "schema": "same-start-audit/1",
+        "same_start_groups_total": 0,
+        "skipped": 2,
+        "audited": 1,
+        "immune": 0,
+        "errored": 0,
+        "sources": [
+            {"name": "binarydefense", "status": "audited"},
+            {"name": "urlhaus", "status": "no_raw", "file": "urlhaus.txt"},
+            {"name": "cinsys", "status": "oversize", "bytes": 2 << 30},
+        ],
+        "artifact": "same-start-audit/same-start-audit-20200101T000000Z.json",
+    })
+    body = "\n".join(lines)
+    assert "- 跳过源名单: urlhaus、cinsys" in body, body
+
+
+def test_render_same_start_section_skipped_overflow_points_at_artifact():
+    """修批评审必改12:>10 个跳过源不逐个点名(节撑爆),写「名单见工件
+    sources[]」——证据面在工件,不丢。"""
+    from ipdb._eval.monthly import render_same_start_section
+    sources = [{"name": f"src_{i}", "status": "no_raw"} for i in range(11)]
+    lines = render_same_start_section({
+        "schema": "same-start-audit/1",
+        "same_start_groups_total": 0,
+        "skipped": 11,
+        "audited": 0,
+        "immune": 0,
+        "errored": 0,
+        "sources": sources,
+        "artifact": "same-start-audit/same-start-audit-20200101T000000Z.json",
+    })
+    body = "\n".join(lines)
+    assert "名单见工件 sources[]" in body, body
+    assert "src_0" not in body, "超帽不得再逐个点名"
+
+
+def test_md_same_start_lines_after_recall_default_none_absent():
+    """schema-stable:直接调用方缺省 None 不出节(既有调用零变化);
+    run_readout 恒传(缺件渲染 N/A 哨兵)由月轮壳级联覆盖。"""
+    md = compose_monthly_md(
+        _readout(), [], [], [], [], _header_meta())
+    assert "同起点审计" not in md
+    md2 = compose_monthly_md(
+        _readout(), [], [], [], [], _header_meta(),
+        same_start_lines=["## 同起点审计(#755,信息性盘点只测量不持门)", "",
+                          "- 同起点审计:0 对碰撞 / 跳过 0 源"])
+    assert md2.index("## 同起点审计") > md2.index("## 诊断层统计")
