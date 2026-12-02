@@ -1,0 +1,17 @@
+# ipradar-mirror-sync.timer — 每周镜像同步排程件(#752 ①;装机由人)。
+# 每周一 03:30(CST;OnCalendar 用本机本地时区)触发——错开整点,避开
+# 服务器侧 04/12/20 健康轮与本机其他 timer 的整点拍(探索 #744 §05 建议)。
+# Persistent=true 补跑错过的拍(停机跨拍只补一拍);RandomizedDelaySec 错峰。
+# 这条是「镜像同步从月轮拆出来」的载体:月轮被守卫挡掉时,生产卷唯一
+# 异地副本不再陪葬(2026-12-01 事故)。
+
+[Unit]
+Description=ip-radar 每周镜像同步排程(#752)
+
+[Timer]
+OnCalendar=Mon *-*-* 03:30
+Persistent=true
+RandomizedDelaySec=10min
+
+[Install]
+WantedBy=default.target

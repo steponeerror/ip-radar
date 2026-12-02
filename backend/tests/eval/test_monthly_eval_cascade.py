@@ -92,6 +92,19 @@ PY_STUB = textwrap.dedent(
       printf '{"mode": "collect", "run_id": "20200101T000000Z", "asof": 1765000000, "units_scanned": 2, "n_sources": 2, "lines": 2}\n'
       exit "${KEYSETS_FULL_MODE:-0}"
     fi
+    # #755 audit_same_start.py 调用桩:same-start-audit 腿记一行 argv 到
+    # SAME_START_LOG;按 SAME_START_AUDIT_GROUPS 写计数工件(真实现形状:
+    # 顶层计数键一行,月轮壳 sed 计数开票吃它);rc 按 SAME_START_AUDIT_MODE;
+    # SAME_START_AUDIT_SKIP=1 模拟崩溃缺件(check_family 缺员即死形态,
+    # 同 CONSENSUS_SHARE_SKIP 写法)。
+    if [[ "$*" == *"audit_same_start.py"* ]]; then
+      printf '%s\n' "$*" >> "${SAME_START_LOG:?}"
+      if [ "${SAME_START_AUDIT_SKIP:-0}" != 1 ]; then
+        re='--json ([^ ]+)'
+        [[ "$*" =~ $re ]] && printf '{"schema": "same-start-audit/1",\n "same_start_groups_total": %s,\n "skipped": 0,\n "errored": 0,\n "artifact": "%s"}\n' "${SAME_START_AUDIT_GROUPS:-0}" "${BASH_REMATCH[1]}" > "${BASH_REMATCH[1]}"
+      fi
+      exit "${SAME_START_AUDIT_MODE:-0}"
+    fi
     # #193 腿级状态件写手桩:shell 侧 write_leg_status 经 python3 heredoc
     # 调用(无 -m ipdb._eval);模拟真写手 argv 形状(path 腿 rc ...)落 JSON
     # python3 - args 调用形:$1="-" $2=path —— 守卫查 $2
@@ -255,6 +268,23 @@ DATE_STUB = textwrap.dedent(
     exec /usr/bin/date "$@"
     """
 )
+# gh 桩(#755 碰撞开票去重面):issue list 回显 open 计数(GH_OPEN_COUNT,
+# 缺省 0 = 无同题工单 → 走 create);issue create 触 GH_CREATE_MODE(rc);
+# 全部调用记 GH_LOG 供断言。永不触网。
+GH_STUB = textwrap.dedent(
+    """\
+    #!/usr/bin/env bash
+    printf '%s\n' "gh $*" >> "${GH_LOG:-/dev/null}"
+    if [[ "$*" == *"issue list"* ]]; then
+      echo "${GH_OPEN_COUNT:-0}"
+      exit 0
+    fi
+    if [[ "$*" == *"issue create"* ]]; then
+      exit "${GH_CREATE_MODE:-0}"
+    fi
+    exit 0
+    """
+)
 
 
 def _make_repo(tmp_path: Path) -> Path:
@@ -263,6 +293,10 @@ def _make_repo(tmp_path: Path) -> Path:
     (repo / "backend").mkdir()
     (repo / "scripts" / "monthly_eval.sh").write_text(
         SCRIPT.read_text(encoding="utf-8"), encoding="utf-8")
+    # #752 ①:月轮三面同步委托 scripts/mirror_sync.sh(单源),临时仓也要有
+    (repo / "scripts" / "mirror_sync.sh").write_text(
+        (REPO / "scripts" / "mirror_sync.sh").read_text(encoding="utf-8"),
+        encoding="utf-8")
     run = subprocess.run(["git", "init", "-q", "-b", "master"], cwd=repo)
     assert run.returncode == 0, "git init -b master 失败(git<2.28?)"
     for k, v in (("user.email", "t@example.com"), ("user.name", "t")):
@@ -270,6 +304,11 @@ def _make_repo(tmp_path: Path) -> Path:
     (repo / "seed.txt").write_text("x", encoding="utf-8")
     subprocess.run(["git", "add", "-A"], cwd=repo, check=True)
     subprocess.run(["git", "commit", "-qm", "seed"], cwd=repo, check=True)
+    # #752 ③:守卫改判 HEAD == origin/master(不再认分支名),临时仓造
+    # 同名远端追踪引用指向 seed(与 HEAD 同 sha = 「已与远端齐平」)。
+    subprocess.run(
+        ["git", "update-ref", "refs/remotes/origin/master", "HEAD"],
+        cwd=repo, check=True)
     return repo
 
 
@@ -277,7 +316,7 @@ def _make_stubs(tmp_path: Path) -> Path:
     stubs = tmp_path / "stubs"
     stubs.mkdir()
     for name, body in (("python3", PY_STUB), ("rsync", RSYNC_STUB), ("ssh", SSH_STUB),
-                       ("date", DATE_STUB)):
+                       ("date", DATE_STUB), ("gh", GH_STUB)):
         p = stubs / name
         p.write_text(body, encoding="utf-8")
         p.chmod(0o755)
@@ -301,6 +340,11 @@ def _run_monthly(repo: Path, stubs: Path, tmp_path: Path, *args: str,
                  scan_equiv_mode: str = "0",
                  scan_equiv_compare_mode: str = "0",
                  keysets_full_mode: str = "0",
+                 same_start_mode: str = "0",
+                 same_start_skip: bool = False,
+                 same_start_groups: str = "0",
+                 gh_open_count: str = "0",
+                 gh_create_mode: str = "0",
                  scan_equiv_single_every: str = "",
                  quality_contract_mode: str = "0",
                  quality_contract_failures: str = "0",
@@ -343,6 +387,13 @@ def _run_monthly(repo: Path, stubs: Path, tmp_path: Path, *args: str,
     env["SCAN_EQUIV_LOG"] = str(tmp_path / "scan-equiv-calls.log")  # #500 桩调用记录
     env["KEYSETS_FULL_MODE"] = keysets_full_mode      # #569 keysets-full 腿 rc
     env["KEYSETS_FULL_LOG"] = str(tmp_path / "keysets-full-calls.log")  # #569 桩调用记录
+    env["SAME_START_AUDIT_MODE"] = same_start_mode    # #755 same-start-audit 腿 rc
+    env["SAME_START_LOG"] = str(tmp_path / "same-start-calls.log")  # #755 桩调用记录
+    env["SAME_START_AUDIT_SKIP"] = "1" if same_start_skip else "0"   # 缺件形态(缺员即死)
+    env["SAME_START_AUDIT_GROUPS"] = same_start_groups  # 碰撞计数(开票判据)
+    env["GH_OPEN_COUNT"] = gh_open_count              # #755 去重:已 open 同题工单数
+    env["GH_CREATE_MODE"] = gh_create_mode            # #755 create rc(fail-soft 形态)
+    env["GH_LOG"] = str(tmp_path / "gh-calls.log")     # #755 gh 调用记录
     env["QUALITY_CONTRACT_MODE"] = quality_contract_mode          # #550 quality-contract 腿 rc
     env["QUALITY_CONTRACT_FAILURES"] = quality_contract_failures  # #550 行级失败条数(报告 failures 面)
     if scan_equiv_single_every:  # #500 评审返工 7:覆盖抽样密度(校验在脚本侧)
@@ -711,7 +762,7 @@ def test_leg_logs_land_in_report_tree_one_timestamp_per_round(tmp_path):
     assert rc == 0, out
     logs = _report_root(repo) / "logs"
     assert logs.is_dir(), f"腿日志目录缺席\n{out}"
-    leg_names = _script_leg_order() + ["scan-equiv", "keysets-full"]  # #500/#569:非旗标腿同样落一份腿日志
+    leg_names = _script_leg_order() + ["scan-equiv", "keysets-full", "same-start-audit"]  # #500/#569/#755:非旗标腿同样落一份腿日志
     assert len(list(logs.iterdir())) == len(leg_names), \
         f"每腿一份日志(LEG_ORDER + scan-equiv),实得 {len(list(logs.iterdir()))} 份\n{out}"
     stamps = set()
@@ -1127,3 +1178,156 @@ def test_pull_rc23_rejected_round_aborts(tmp_path):
     assert "拒绝: rsync 失败 (rc=23)" in out, out
     assert not (tmp_path / "heartbeat-marker").exists(), "拉取拒绝不得推心跳"
     assert not _report_root(repo).exists(), "拉取拒绝不得进读数"
+
+
+# ── #752 ③:守卫认 detached worktree(HEAD == origin/master)──────────
+
+def test_guard_accepts_detached_head_at_origin_master(tmp_path):
+    """#752 ③:detached HEAD 且 == origin/master 的新守卫放行(旧「分支
+    名必须 master」会把独立 worktree 的合法月轮错杀);全绿轮 rc=0。"""
+    repo = _make_repo(tmp_path)
+    stubs = _make_stubs(tmp_path)
+    subprocess.run(["git", "checkout", "-q", "--detach"], cwd=repo, check=True)
+    assert subprocess.run(
+        ["git", "rev-parse", "--abbrev-ref", "HEAD"], cwd=repo,
+        capture_output=True, text=True).stdout.strip() == "HEAD"
+    rc, out = _run_monthly(repo, stubs, tmp_path)
+    assert rc == 0, out
+    assert "完成" in out, out
+
+
+def test_guard_rejects_head_behind_origin_master(tmp_path):
+    """#752 ③:HEAD 落后 origin/master(detached 在旧提交)→ 拒绝,且
+    拒绝发生在任何拉取/腿之前(无 mirror-sync 交接、无报告根)。"""
+    repo = _make_repo(tmp_path)
+    stubs = _make_stubs(tmp_path)
+    subprocess.run(["git", "commit", "-q", "--allow-empty", "-m", "newest"],
+                   cwd=repo, check=True)
+    subprocess.run(["git", "update-ref", "refs/remotes/origin/master", "HEAD"],
+                   cwd=repo, check=True)
+    subprocess.run(["git", "checkout", "-q", "--detach", "HEAD~1"],
+                   cwd=repo, check=True)
+    rc, out = _run_monthly(repo, stubs, tmp_path)
+    assert rc != 0, out
+    assert "HEAD 不是 origin/master" in out, out
+    assert not (tmp_path / "mirror-sync.log").exists(), "拒绝须先于任何拉取"
+    assert not _report_root(repo).exists(), "拒绝不得进读数"
+
+
+# ── #752 ①:三面同步拆出 mirror_sync.sh(面顺序坑 + 心跳件)──────────
+
+def test_mirror_sync_face_order_main_before_component_faces(tmp_path):
+    """#752 ①:三面顺序 main→truth-v2→honyport(--delete-after 坑:main
+    后跑会把 target 根下先落好的组件面当 extraneous 删光);honyport 面
+    在场(探测放行)时拉第三面;心跳件落 backend/data/eval/(不在报告根
+    ——缺员即死的管辖外),honyport_present=true 进心跳供月轮 grep。"""
+    repo = _make_repo(tmp_path)
+    stubs = _make_stubs(tmp_path)
+    rc, out = _run_monthly(repo, stubs, tmp_path, honyport_probe_mode="0")
+    assert rc == 0, out
+    log = (tmp_path / "mirror-sync.log").read_text(encoding="utf-8").splitlines()
+    faces = [re.search(r"--face (\S+)", ln).group(1) for ln in log]
+    assert faces == ["main", "truth-v2", "honyport"], \
+        f"面顺序坑: main(--delete-after)必须最先,实得 {faces}"
+    hb = repo / "backend" / "data" / "eval" / "mirror-sync-heartbeat"
+    assert hb.is_dir() is False and hb.is_file(), f"心跳件缺席: {hb}"
+    assert '"honyport_present": true' in hb.read_text(encoding="utf-8"), \
+        hb.read_text(encoding="utf-8")
+
+
+def test_honyport_absent_heartbeat_gates_component_arg(tmp_path):
+    """#752 ①:远端目录缺席(探测 rc=1 哨兵态)→ 心跳 honyport_present
+    false → truth-v2 腿不带 honyport 组件参数(月轮不再自带 ssh test -d,
+    组件在否读心跳件)。"""
+    repo = _make_repo(tmp_path)
+    stubs = _make_stubs(tmp_path)
+    rc, out = _run_monthly(repo, stubs, tmp_path)  # 缺省 probe rc=1 = 缺席
+    assert rc == 0, out
+    hb = repo / "backend" / "data" / "eval" / "mirror-sync-heartbeat"
+    assert '"honyport_present": false' in hb.read_text(encoding="utf-8")
+    assert "honyport=" not in out, "缺席态不得传 honyport 组件参数"
+
+
+# ── #755:同起点审计腿(非 LEG_ORDER 旗标腿,接线同 scan-equiv + 入族)──
+
+def test_same_start_audit_leg_green_artifact_and_leg_status(tmp_path):
+    """#755:腿真跑一条 audit_same_start.py(--data 指镜像、--skip-large、
+    --max-raw-bytes 1GiB、--json 落 same-start-audit/),工件在、腿日志在、
+    腿级状态件记 0,红态行不出现。"""
+    repo = _make_repo(tmp_path)
+    stubs = _make_stubs(tmp_path)
+    rc, out = _run_monthly(repo, stubs, tmp_path)
+    assert rc == 0, out
+    assert "==> same-start-audit:" in out, out
+    calls = (tmp_path / "same-start-calls.log").read_text(
+        encoding="utf-8").splitlines()
+    assert len(calls) == 1, f"审计腿恰跑一次,实得 {calls}"
+    assert f"--data {_data_dir(tmp_path)}" in calls[0], calls[0]
+    assert "--skip-large" in calls[0] and "--max-raw-bytes 1073741824" in calls[0], calls[0]
+    root = _report_root(repo)
+    arts = sorted(root.glob("same-start-audit/same-start-audit-*.json"))
+    assert arts, f"审计工件缺席: {sorted(p.name for p in root.glob('same-start-audit/*'))}"
+    assert '"same_start_groups_total": 0' in arts[-1].read_text(encoding="utf-8")
+    assert list(root.glob("logs/same-start-audit-*.log")), "腿日志缺席"
+    leg = _latest_leg_status(root)
+    assert leg["legs"]["same-start-audit"] == 0, leg
+    assert "!! same-start-audit 腿" not in out, out
+    assert not (tmp_path / "gh-calls.log").exists(), "零碰撞零错不开票"
+
+
+def test_same_start_audit_red_cascades_nonzero(tmp_path):
+    """#755:腿 rc=2(rebuild 抛错档)→ 结尾 rc=2、红态行点名、后续 LEG_ORDER
+    腿照跑、工件照写(证据不灭)、腿级状态件记 2、心跳照推。"""
+    repo = _make_repo(tmp_path)
+    stubs = _make_stubs(tmp_path)
+    rc, out = _run_monthly(repo, stubs, tmp_path, same_start_mode="2")
+    assert rc == 2, f"审计腿红(2)须外显为结尾 rc,实得 {rc}\n{out}"
+    assert "!! same-start-audit 腿 rc=2" in out, out
+    assert "==> model:" in out, "审计腿红中止了后续腿\n" + out
+    assert (tmp_path / "heartbeat-marker").exists(), "腿级红≠缺员,须照推心跳"
+    leg = _latest_leg_status(_report_root(repo))
+    assert leg["legs"]["same-start-audit"] == 2, leg
+
+
+def test_same_start_audit_family_missing_is_fatal(tmp_path):
+    """#755:本件有月报读者(「同起点审计」节),入报告族 —— 桩缺件
+    (崩溃形态)时 check_family 拒绝、不推心跳(缺员即死,与 consensus-share
+    「没人消费不入族」裁决相反面)。"""
+    repo = _make_repo(tmp_path)
+    stubs = _make_stubs(tmp_path)
+    rc, out = _run_monthly(repo, stubs, tmp_path, same_start_skip=True)
+    assert rc != 0, out
+    assert "报告族不齐(same-start-audit" in out, out
+    assert not (tmp_path / "heartbeat-marker").exists(), "缺员即死不推心跳"
+
+
+def test_same_start_collision_opens_ticket_with_dedup(tmp_path):
+    """#755:碰撞(N>0)→ gh 开 needs-triage 一张;已 open 同题工单在
+    (GH_OPEN_COUNT>0)→ 不重开(去重同题,#479 乙 same-start-exit 同律)。"""
+    repo = _make_repo(tmp_path)
+    stubs = _make_stubs(tmp_path)
+    rc, out = _run_monthly(repo, stubs, tmp_path, same_start_groups="3")
+    assert rc == 0, out
+    gh_calls = (tmp_path / "gh-calls.log").read_text(encoding="utf-8")
+    assert " issue list " in gh_calls and " issue create " in gh_calls, gh_calls
+    assert "--label needs-triage" in gh_calls, gh_calls
+    # 去重面:已有一张 open 同题 → 只查不开
+    repo2 = _make_repo(tmp_path / "dedup")
+    rc2, out2 = _run_monthly(repo2, stubs, tmp_path / "dedup",
+                             same_start_groups="3", gh_open_count="1")
+    assert rc2 == 0, out2
+    gh_calls2 = (tmp_path / "dedup" / "gh-calls.log").read_text(encoding="utf-8")
+    assert " issue list " in gh_calls2, gh_calls2
+    assert " issue create " not in gh_calls2, "去重同题不得重开\n" + gh_calls2
+    assert "不重开" in out2, out2
+
+
+def test_same_start_ticket_failure_is_soft(tmp_path):
+    """#755:出口永不败轮(same-start-exit.mjs 同律)——gh create 失败只落
+    腿日志,腿 rc 与整轮 rc 不折算。"""
+    repo = _make_repo(tmp_path)
+    stubs = _make_stubs(tmp_path)
+    rc, out = _run_monthly(repo, stubs, tmp_path,
+                           same_start_groups="1", gh_create_mode="1")
+    assert rc == 0, out
+    assert "fail-soft 不败轮" in out, out
