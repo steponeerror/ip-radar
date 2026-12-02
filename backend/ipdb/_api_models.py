@@ -579,5 +579,12 @@ class AlertChannelTestOut(_Out):
     detail: str = ""
 
 
+class LarkAppTestOut(_Out):
+    """POST /api/admin/alert-channels/lark-app/test 回执(#768 §4.2):
+    sent = 应用机器人测试卡片发送成功(send_card 拿到 message_id);
+    五凭据未配置 = 422(路由层)。"""
+    sent: bool
+
+
 class ErrorEnvelope(_Out):
     error: ErrorBody

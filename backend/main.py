@@ -63,7 +63,7 @@ from ipdb._api_models import (
     ErrorEnvelope, EvalDetailOut, EvalJobAcceptedOut, EvalModelOut,
     EvalOverviewOut, LookupResultOut, OpsAgentConfigIn, OpsAgentConfigOut,
     AlertChannelPutIn, AlertChannelsOut, AlertChannelTestOut,
-    LarkCallbackOut,
+    LarkCallbackOut, LarkAppTestOut,
     LarkAppCredentialsIn,
     OpsFileTextOut, OpsPackagesOut,
     OpsItemReviewIn, OpsItemReviewOut, OpsItemDecideIn, OpsItemDecideOut,
@@ -1568,6 +1568,19 @@ async def admin_set_lark_app(payload: LarkAppCredentialsIn):
             dependencies=[*_ADMIN_DEPS], responses=_ERRS_422_500)
 async def admin_clear_lark_app():
     _ipdb_alert_channels.clear_lark_app()
+
+
+@app.post("/api/admin/alert-channels/lark-app/test",
+          response_model=LarkAppTestOut, dependencies=[*_ADMIN_DEPS],
+          responses=_ERRS_422_500)
+async def admin_test_lark_app():
+    """应用机器人发张测试卡片(#768 §4.2):五凭据未配置 → 422;send_card
+    拿到 message_id = sent=True。静态段路由,必须声明在 /{cid}/test 之前
+    (FastAPI 按声明序匹配,同上方 lark-app PUT/DELETE 注释同律)。"""
+    try:
+        return await asyncio.to_thread(_ipdb_alert_channels.test_lark_app)
+    except ValueError as e:
+        raise HTTPException(422, str(e))
 
 
 @app.delete("/api/admin/alert-channels/{cid}", status_code=204,
