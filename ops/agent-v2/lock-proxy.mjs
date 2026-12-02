@@ -36,7 +36,7 @@ import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { withDbLock, DB_LOCK_HELD_ENV } from "./db-lock.mjs";
 import { resolveDbPath, ROOT } from "./db-path.mjs";
-import { nextFreeRoundId, opsRootOf, ROUND_ID_TYPES } from "./round-id.mjs";
+import { clockSeamFromEnv, nextFreeRoundId, opsRootOf, ROUND_ID_TYPES } from "./round-id.mjs";
 
 // #601 专用退出码:锁内生成轮号连续 3 次被占(ENVELOPE.md 码表 #601 行;#601 首版取
 // 17,返工 M2 改 18——17 已被 abort-round.mjs:68 占用(「没找到该轮号的任务」,#558
@@ -51,7 +51,8 @@ const usage = () => `用法:node ${process.argv[1]} [--round-id-template health|
 // env 重新打 HELD=1 标记(与 spawnFlock 同律:标记只活一代,由直接持锁面各自打)。
 async function heldRoundId({ template, engineScript, engineArgs, dbPath, env }) {
   // 撞号重试(裁决 2):被占等下一分钟,3 次仍占=exit 18 弃跑,stderr 留痕 cron 日志。
-  const roundId = await nextFreeRoundId({ type: template, dbPath, opsRoot: opsRootOf(env) });
+  // env 设了假钟文件(仅测试,#787 缝)时换假钟 now/wait,生产缺省路径零变化。
+  const roundId = await nextFreeRoundId({ type: template, dbPath, opsRoot: opsRootOf(env), ...(clockSeamFromEnv(env) ?? {}) });
   if (roundId === null) {
     process.stderr.write(`[round-id-busy] 轮号连续 3 次被占(UTC 分钟戳撞号,type=${template}),弃跑下窗自愈\n`);
     process.exitCode = EXIT_ROUND_ID_BUSY;

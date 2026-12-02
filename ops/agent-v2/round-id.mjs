@@ -71,6 +71,27 @@ export function waitNextMinute(now = Date.now) {
   return new Promise((resolve) => setTimeout(resolve, 60_000 - (now() % 60_000) + 50));
 }
 
+// 测试缝(#787):真进程子测④的「被占等下一分钟」真钟等待最长近 60s,与前置 sleep、
+// 3s 持锁人、节点链启动、1.5s 慢桩叠加后最坏顶穿测试 60s 组杀帽(CI 首跑抖红,工单
+// #787)。env OPS_V2_ROUND_ID_CLOCK_FILE 指向 JSON {"ms":<假钟毫秒>} 文件(仅测试进程
+// 会设)时,now/wait 整套换假钟:now() 每次读该文件;wait() 把假钟直接拨到下一分钟
+// 边界(+50ms 护栏,waitNextMinute 同式)后即返——「被占→等边界→边界后候选必换号」
+// 的语义原样,真钟零等待。文件读不了=让异常裸抛(fail loud,单源在 nextFreeRoundId
+// 的调用链上自然变 exit 3,不静默按真钟猜)。env 未设 = 生产路径零变化(缺省参不动)。
+// 缝只落本文件:锁内轮号生成单源(#601 头注),薄壳经 clockSeamFromEnv 取用。
+export function clockSeamFromEnv(env = process.env) {
+  const file = env.OPS_V2_ROUND_ID_CLOCK_FILE;
+  if (!file) return null;
+  const readMs = () => JSON.parse(fs.readFileSync(file, "utf8")).ms;
+  return {
+    now: readMs,
+    wait: async () => {
+      const ms = readMs();
+      fs.writeFileSync(file, JSON.stringify({ ms: ms - (ms % 60_000) + 60_000 + 50 })); // 拨到下一分钟边界(+50 护栏,waitNextMinute 同式)
+    },
+  };
+}
+
 // 撞号重试(#601 裁决 2):从当前时刻起至多 maxAttempts=3 次生成,被占等下一分钟再生成
 // (分钟边界重试后轮号必变,轮号=UTC 分钟戳);3 次全占返回 null(薄壳换 exit 18 弃跑,
 // cron 日志留痕下窗自愈)。now/taken/wait 均注入缝:单测冻结时钟、罐装占用与零等待。

@@ -104,4 +104,5 @@ export const SPAWN_CONTRACT_ENV = [
   { name: "OPS_ADD_PYTHON", default: "(缺省主检出 backend/.venv/bin/python,经 git-common-dir 推算)", consumer: "agent-v2/run-add.mjs:56(add 轮沙箱解释器显式覆盖;票 A 契约收口,原表 v2 增键未回填)", phase: "call-time" },
   { name: "OPS_V2_DB_LOCK_HELD", default: "(锁代理 spawn 时打给业务子进程的「已持锁」标记;外部勿设)", consumer: "agent-v2/db-lock.mjs:154(withDbLock 已持锁判定;写点 db-lock.mjs:131 spawn env、lock-proxy.mjs:38 代理摘标;票 A 契约收口,原表 v2 增键未回填)", phase: "call-time" },
   { name: "OPS_V2_DB_LOCK_WAIT_S", default: "(缺席=手动侧等锁 0 秒当场拒;cron 侧旋钮,SHADOW-RUNBOOK.md:15)", consumer: "agent-v2/db-lock.mjs:143(waitSecondsFromEnv 等锁上限秒,变量下标读;票 A 契约收口,原表 v2 增键未回填)", phase: "call-time" },
+  { name: "OPS_V2_ROUND_ID_CLOCK_FILE", default: "(缺席=真钟;仅测试进程设,生产零设)", consumer: "agent-v2/round-id.mjs:83(clockSeamFromEnv 假钟文件,wait 拨假钟到下一分钟边界真钟零等待;读点透传 lock-proxy.mjs:55 heldRoundId;工单 #787 子测④真钟等边界顶穿杀帽的测试缝)", phase: "call-time" },
 ];
