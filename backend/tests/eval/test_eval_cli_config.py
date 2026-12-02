@@ -17,6 +17,8 @@ _eval_manager.py / 契约 runner 覆盖)。
 """
 import dataclasses
 import json
+import os
+import subprocess
 import sys
 from dataclasses import asdict
 from pathlib import Path
@@ -28,6 +30,8 @@ from ipdb._eval.cli_config import EvalConfig, build_parser, load_config
 
 _SNAPSHOT_PATH = Path(__file__).parent / "eval_cli_config.snapshot.json"
 _SNAPSHOT = json.loads(_SNAPSHOT_PATH.read_text(encoding="utf-8"))
+
+BACKEND = Path(__file__).resolve().parents[2]          # backend/ (test_eval_cli_json.py 同款)
 
 # 每条 = (case_id, argv)。路径一律 /tmp/x/... 占位(load_config 只解析,
 # 不检查文件存在;第②笔同款面)。case_id 进快照键,改名 = 快照 diff。
@@ -111,6 +115,31 @@ def test_eval_config_has_exactly_parser_fields():
     """字段集合 = 解析结果键集合(35 个,不多不少,名字逐字 = dest)。"""
     ns = vars(build_parser().parse_args([]))
     assert set(EvalConfig.__dataclass_fields__) == set(ns)
+
+
+def test_cli_help_exits_zero_and_keeps_percent_literal():
+    """#789:`python -m ipdb._eval --help` 必须退 0。argparse 对 help 文案
+    做 %-格式化, 文案里的裸 % 是格式符(--positive-recall 的「95% 精确界」
+    曾炸 ValueError: unsupported format character '?')。源写 %% 渲染回
+    单个 %(证据不丢:原文仍是 95%), 输出含 usage: 与 --anchor-sweep。"""
+    p = subprocess.run(
+        [sys.executable, "-m", "ipdb._eval", "--help"],
+        cwd=str(BACKEND), env={**os.environ},
+        capture_output=True, text=True, timeout=120)
+    assert p.returncode == 0
+    assert "usage:" in p.stdout
+    assert "--anchor-sweep" in p.stdout
+    assert "95%" in p.stdout
+
+
+def test_cli_mirror_sync_help_exits_zero():
+    """#789 同型面:mirror-sync 子 parser(--face/--dst 等)help 文案退 0。"""
+    p = subprocess.run(
+        [sys.executable, "-m", "ipdb._eval", "mirror-sync", "--help"],
+        cwd=str(BACKEND), env={**os.environ},
+        capture_output=True, text=True, timeout=120)
+    assert p.returncode == 0
+    assert "usage:" in p.stdout
 
 
 def test_snapshot_covers_all_cases():

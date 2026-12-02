@@ -68,7 +68,7 @@ def build_parser() -> argparse.ArgumentParser:  # #726:自 __main__ 纯移动,�
                    help="阳性锚召回读数(#350, ADR 0013 v0 纪律): 对 30 条"
                         "蜜罐真值层正例锚逐条查评估面, 判据 = 至少 1 个"
                         "非蜜罐源指控(k_all/k_nonhoneypot 双口径), 逐源"
-                        "命中 + Clopper-Pearson 95% 精确界 + rir 重分配闸"
+                        "命中 + Clopper-Pearson 95%% 精确界 + rir 重分配闸"  # %%: argparse %-格式化转义(#789;渲染回 95%)
                         "(复用 truth_v2 的 rir 闸,三闸之二), 落 model/positive-recall-"
                         "<ts>.json, 月报 readout 腿读最新件嵌「召回(阳性锚)」"
                         "节;只测量不持门——不进 ANCHORS 判定门/ops 锚镜像"
