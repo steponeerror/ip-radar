@@ -1,13 +1,13 @@
 # ENVELOPE.md — 轮次结果单契约(冻结面)
 
-票 #229 T5 任务书②裁定。本文件冻结 cron 入口 stdout 的结果单形状与 usage 口径；动此面前先过同数据重跑比对(golden + shadow 对拍)，否则视为破坏字节级一致红线。
+票 #229 T5 任务书②裁定。本文件冻结 cron 入口 stdout 的结果单形状与 usage 口径；动此面前先过同数据重跑比对(v2 全套测试含 rounds MF3 字节级行型钉)，否则视为破坏字节级一致红线。(#559 票 C:golden/shadow 对拍双闸随旧引擎退役删除,自更改冻结面的门=v2 测试全套+人裁。)
 
-> 术语注（#259）：本契约面已改称「轮次结果单」；代码注释/输出字符串面（如 composeEnvelope、probes/discovery-tools 输出）因与 agent v1 字节级一致冻结暂存旧称，切流退役时一并清理。
+> 术语注（#259）：本契约面已改称「轮次结果单」；代码注释/输出字符串面（如 composeEnvelope、probes/discovery-tools 输出）因字节级一致冻结暂存旧称——#559 票 C 旧引擎删除后「暂存」的清理动因消失,旧称留作历史对照不再改(键名=对外接口,一个不动)。
 
 ## stdout 契约(cron 面,`run-health.mjs` / `run-discover.mjs` / `run-add.mjs` 同律)
 
 - stdout **末行 = 单行 JSON 旧形结果单**,是 stdout 上唯一 JSON;wrapper 进度信息一律走 stderr(`[v2-health]` / `[v2-discover]` / `[stage]` / `[tool]` / `[admission]` 行)。
-- 旧形 = 与 `ops/pipeline-core/pipeline.mjs` 结果单逐字段同族;形状由对拍测试钉死(round-ctx `composeEnvelope` 逐字副本 + discover 第二副本,golden/shadow 双闸),cron 消费方(脚本、看门狗)零改动。
+- 旧形 = 与旧引擎(pipeline.mjs,#559 已删)结果单逐字段同族的形状,至今保持;形状由 v2 测试钉死(round-ctx `composeEnvelope` 单源 + discover 第二副本,rounds/cron-launchers 测试钉),cron 消费方(脚本、看门狗)零改动。
 
 | 面 | 成功 | 失败/拒跑 |
 |---|---|---|

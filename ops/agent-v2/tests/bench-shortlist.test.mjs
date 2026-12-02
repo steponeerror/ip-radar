@@ -9,7 +9,7 @@
 //   ③基准提示词形状(无回声防线措辞/10 类分类法指导/字段契约齐/三工具/转录指针形);
 //   ④接线(bench 轮会话 instructions=shortlist-bench.md;transcript system_sha 哈希基准面)。
 // span 门走公共门函数 GATES.G_SHORTLIST(ctx)(门=唯一转移裁判,测试不另起炉灶);
-// 真实模式全链零漂移主门=golden-discover-parity/golden-smoke-gated,不在本文件。
+// 真实模式全链零漂移由 discover-round.test 全链面与 npm test 门承担(旧 golden 对拍面已随 #559 退役)。
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";

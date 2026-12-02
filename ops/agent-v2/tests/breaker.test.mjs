@@ -23,7 +23,7 @@ test("readBreakerKnobs:缺省 3/21600;空串/缺 undefined 回落;0=禁用合法
   assert.deepEqual(readBreakerKnobs({ OPS_BREAKER_THRESHOLD: "", OPS_BREAKER_COOLDOWN_S: "" }), { threshold: 3, cooldownS: 21600 });
   assert.deepEqual(readBreakerKnobs({ OPS_BREAKER_THRESHOLD: "0", OPS_BREAKER_COOLDOWN_S: "60" }), { threshold: 0, cooldownS: 60 });
   for (const bad of ["-1", "abc"]) {
-    assert.throws(() => readBreakerKnobs({ OPS_BREAKER_THRESHOLD: bad }), (e) => e.usage === true && /非法/.test(e.message));
+    assert.throws(() => readBreakerKnobs({ OPS_BREAKER_THRESHOLD: bad }), (e) => e.usage === true && /须为非负数/.test(e.message)); // #559 票 C 待定项⑥:收编 budget readKnob 单源,文案随 budget 形
     assert.throws(() => readBreakerKnobs({ OPS_BREAKER_COOLDOWN_S: bad }), (e) => e.usage === true);
   }
   assert.deepEqual([...BREAKER_CHANNELS].sort(), ["fetch_url", "gh_search", "rss_parse", "web_read", "web_search"]);

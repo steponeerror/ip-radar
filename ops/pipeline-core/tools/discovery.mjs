@@ -10,7 +10,7 @@ import { envelope, classifyWebStatus, classifyMcpSearchError } from "./envelope.
 const nodeRequire = createRequire(import.meta.url); // ESM 下解析包内文件真路径(pi-web-access MCP CLI)
 
 // ── 发现通道三件纯函数核(PR3a 薄工具批;DESIGN §6 2026-10-24 修订裁定)──────────
-// web_read/web_search/rss_parse 的归一/解析核(离线单测面:selftest-t4 钉归一/截断/
+// web_read/web_search/rss_parse 的归一/解析核(离线单测面:agent-v2 全套单测钉归一/截断/;selftest-t4 随 #559 票 C 退役
 // 畸形行;网络层部署段真网验)。实测事实(2026-10-24,两行为勿写反):r.jina.ai 裸调用
 // (无 Authorization)正常,带欠费 key 反 402 → web_read 恒不带 key。
 // web_search 引擎 = pi-web-access(2026-10-24 用户令「用 pi-web-access 实现网络搜索」,
@@ -211,7 +211,7 @@ export function parseMcpSearchText(text) {
   return { provider, results, error };
 }
 
-// ── 工具方法(实现零改动,经门面 Object.assign 挂 ToolHost.prototype)────────
+// ── 工具方法(实现零改动;消费方 pipeline/discovery-host.mjs:23,原门面 Object.assign 挂 ToolHost.prototype 随 #559 退役)────────
 export const discoveryMethods = {
   // ── 发现通道三件(PR3a;DESIGN §6 2026-10-24 裁定;不进 MEASUREMENT_TOOLS——发现
   // 线索非硬门数字,evidence 语义门不因此放宽)──────────────────────────────

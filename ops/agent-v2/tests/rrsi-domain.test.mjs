@@ -73,8 +73,7 @@ test("SKILL.md 提案者技能:基准世界/奖励口径/编辑纪律三要素�
 test("adapter.py 接线面:三护栏+faux 门+leak 同源针+主检出取数判例,密钥零硬编码", () => {
   const py = read("adapter.py");
   for (const anchor of [
-    "run-golden.mjs",           // 护栏①golden
-    "npm",                      // 护栏②v2 全套(npm test)
+    "npm",                      // 护栏① v2 全套(npm test);#559 票 C:golden 腿退役,三腿收两腿
     "leak-check.mjs",           // 护栏③leak gate
     "needs_frozen",             // 考题宇宙输入面 NEEDS.md 冻结门(bench SCAN 真面读它)
     "verification_frozen",      // 验证面冻结门(#327 Q2:评估器不许候选改)
@@ -233,7 +232,7 @@ test("critic 提示词考题数 = 冻结件 meta 的 total(#437):真 import 读 
 
 // —— #327 harness 边界收口:演化编辑白名单(策略面 48 文件)+ 验证面冻结门 ——
 // Q1 裁定(推翻 #322 R5 全放开):可编面收窄到策略面 48 文件,read/edit/write 同表;
-// Q2 方案 a:验证面(golden/selftest*/fixtures/v2-tests)照常 vendor + git diff 冻结门,
+// Q2 方案 a:验证面(fixtures/v2-tests;#559 票 C 起,原 golden/selftest* 两面随退役出表)照常 vendor + git diff 冻结门,
 // NEEDS.md 门同律同机——「候选可改给自己打分的测试」从靠模型自觉变靠结构(调研笔记
 // docs/notes/ops-tree-as-harness-2026-11-08.md:护栏在候选 worktree 内跑)。
 // 探针同 adapter 门红面判例(dev/rrsi venv 导入 adapter;CI 无 python 面 → skip);
@@ -252,24 +251,21 @@ rep["has"] = {n: hasattr(m, n) for n in ("EDIT_ALLOWLIST", "edit_allowed", "_fro
 rep["domainAttr"] = getattr(m.DOMAIN, "edit_allowlist", None) is getattr(m, "EDIT_ALLOWLIST", None)
 if rep["has"]["edit_allowed"]:
     allow = ("ops/pipeline-core/pipeline/steps.mjs",
+             "ops/pipeline-core/pipeline/definitions.mjs",
              "ops/pipeline-core/prompts/discover-system.md",
              "ops/pipeline-core/prompts/discover/shortlist.md",
-             "ops/pipeline-core/agent.mjs",
              "ops/pipeline-core/models.mjs",
              "ops/agent-v2/tools/probes.mjs",
              "ops/agent-v2/tasks/discover-round.mjs",
              "ops/agent-v2/bench/score.mjs",
              "ops/agent-v2/bench/rrsi-domain/adapter.py")
-    deny = ("ops/pipeline-core/golden/cases.json",
-            "ops/pipeline-core/selftest-pipeline.mjs",
-            "ops/pipeline-core/fixtures/pipeline/d1-scan.json",
+    deny = ("ops/pipeline-core/fixtures/pipeline/d1-scan.json",
             "ops/agent-v2/tests/rrsi-domain.test.mjs",
             "ops/package-lock.json",
             "README.md",
-            "ops/pipeline-core/pipeline.mjs",
             "ops/pipeline-core/tools.mjs",
             "ops/agent-v2/entry.mjs",
-            "ops/pipeline-core/feeds.txt")
+            "ops/pipeline-core/feeds.txt")  # ticket #559-C: 三个死例(金轨迹/自测伞/旧入口)随被冻面退役删
     rep["allow"] = {p: bool(m.edit_allowed(p)) for p in allow}
     rep["deny"] = {p: bool(m.edit_allowed(p)) for p in deny}
     rep["normBackslash"] = bool(m.edit_allowed("ops\\\\pipeline-core\\\\prompts\\\\discover-system.md"))
@@ -282,12 +278,10 @@ if rep["has"]["edit_allowed"]:
     rep["allowlistCount"] = sum(1 for f in files if m.edit_allowed(f))
 if all(rep["has"].values()):
     # ② 冻结门红性:临时 git 仓(incumbent 分支 evolve/ipradar)真改文件验门;
-    #    四红例各盖一条 pathspec(golden 目录 / selftest* glob / fixtures 深层 / v2 tests)
+    #    两红例各盖一条 pathspec(fixtures 深层 / v2 tests;#559 票 C:golden 目录/selftest* glob 随被冻面退役删)
     d = Path(tempfile.mkdtemp(prefix="gate327-"))
     h = d / "domains" / "ipradar" / "harness"
     for rel, body in (("NEEDS.md", "n\\n"),
-                      ("ops/pipeline-core/golden/cases.json", "g\\n"),
-                      ("ops/pipeline-core/selftest-pipeline.mjs", "st\\n"),
                       ("ops/pipeline-core/fixtures/pipeline/d1-scan.json", "f\\n"),
                       ("ops/agent-v2/tests/x.test.mjs", "t\\n"),
                       ("ops/agent-v2/bench/leak-check.mjs", "lc\\n"),
@@ -310,9 +304,7 @@ if all(rep["has"].values()):
         return m._frozen(d, m.NEEDS_GATE_PATHS)
     rep["gateClean"] = vf()
     rep["gateRed"] = {}
-    for rel in ("ops/pipeline-core/golden/cases.json",
-                "ops/pipeline-core/selftest-pipeline.mjs",
-                "ops/pipeline-core/fixtures/pipeline/d1-scan.json",
+    for rel in ("ops/pipeline-core/fixtures/pipeline/d1-scan.json",
                 "ops/agent-v2/tests/x.test.mjs"):
         p = h / rel
         p.write_text(p.read_text() + "touched\\n")
@@ -324,7 +316,7 @@ if all(rep["has"].values()):
     (h / "NEEDS.md").write_text("n2\\n")
     rep["gateNeedsOnly"] = [nf(), vf()]
     git("checkout", "-q", "--", ".")
-    (h / "ops/pipeline-core/golden/cases.json").write_text("g2\\n")
+    (h / "ops/pipeline-core/fixtures/pipeline/d1-scan.json").write_text("g2\\n")  # #559 票 C:提交态红例改 fixtures 深层(golden 面已退役)
     git("add", "-A")
     git("-c", "commit.gpgsign=false", "commit", "-q", "-m", "cand")
     rep["gateCommittedRed"] = vf()
@@ -344,8 +336,8 @@ if all(rep["has"].values()):
         rep["gateLeakEnforce"][rel] = [red, vf()]
 # ③ guards() 非补偿执法:receipt 缺 verification_frozen = 不可接受(与 needs_frozen 同律)
 from types import SimpleNamespace
-ok = {"golden": True, "v2_test": True, "leak_gate": True,
-      "needs_frozen": True, "verification_frozen": True}
+ok = {"v2_test": True, "leak_gate": True,
+      "needs_frozen": True, "verification_frozen": True}  # ticket #559-C: golden 腿退役
 rep["guardsAllPass"] = m.DOMAIN.guards(None, SimpleNamespace(extra={"guards": dict(ok)}))
 rep["guardsMissingNewLeg"] = m.DOMAIN.guards(
     None, SimpleNamespace(extra={"guards": {k: v for k, v in ok.items()
@@ -374,8 +366,8 @@ test("adapter 边界收口(#327):白名单 48 文件面 + 验证面冻结门红�
     assert.equal(v, false, `名单外路径须拒(只读):${p}`);
   assert.equal(boundaryProbe.normBackslash, true, "反斜杠路径须归一(\\ → /)");
   assert.equal(
-    boundaryProbe.allowlistCount, 69,
-    "策略面构成=68 文件(#327 原裁 43;#333 P2a +4 加源基准器 add-domain;#332 P1 2026-11-11 +5 加源轮 tasks/add-round.mjs+tools/add-tools.mjs+prompts/add/ 三只;#334 P2b 2026-11-11 +2 考题卡生成器+试跑接线器 bench/add-domain/{gen-exam-cards,run-trial}.mjs;#346 2026-11-13 +2 提案者接线对 bench/add-domain/{SKILL.md,mine-failures.mjs};#356 2026-11-17 +6 自演化循环骨架 bench/evolution/{run-round,ledger,state,judge,exits,domains}.mjs(glob bench/** 原裁继承,零新增 glob);#384 2026-11-22 +1 发现轮 issue 出口 tools/enqueue-issues.mjs(glob tools/** 原裁继承);#403 2026-11-22 +1 轮报告件 pipeline/round-report.mjs(glob pipeline/** 原裁继承);#408 2026-11-22 +1 终态回写单源 tasks/round-state.mjs(glob tasks/** 原裁继承);#490 2026-11-27 +1 模型限流分类/并发旋钮 tasks/model-errors.mjs(glob tasks/** 原裁继承);#562 2026-12-01 +2 JSONL 读面单源 pipeline/jsonl.mjs + 渠道闭集单源 pipeline/channels.mjs(收尾三件之二/之三,glob pipeline/** 原裁继承):pipeline 14+prompts 12+v2 tools/tasks/bench 40+v1 入口/模型 2;source_exts 计数面;漂移须重裁并同步 EDIT_ALLOWLIST 注释与本测)",
+    boundaryProbe.allowlistCount, 68,
+    "策略面构成=68 文件(#327 原裁 43;#333 P2a +4 加源基准器 add-domain;#332 P1 2026-11-11 +5 加源轮 tasks/add-round.mjs+tools/add-tools.mjs+prompts/add/ 三只;#334 P2b 2026-11-11 +2 考题卡生成器+试跑接线器 bench/add-domain/{gen-exam-cards,run-trial}.mjs;#346 2026-11-13 +2 提案者接线对 bench/add-domain/{SKILL.md,mine-failures.mjs};#356 2026-11-17 +6 自演化循环骨架 bench/evolution/{run-round,ledger,state,judge,exits,domains}.mjs(glob bench/** 原裁继承,零新增 glob);#384 2026-11-22 +1 发现轮 issue 出口 tools/enqueue-issues.mjs(glob tools/** 原裁继承);#403 2026-11-22 +1 轮报告件 pipeline/round-report.mjs(glob pipeline/** 原裁继承);#408 2026-11-22 +1 终态回写单源 tasks/round-state.mjs(glob tasks/** 原裁继承);#490 2026-11-27 +1 模型限流分类/并发旋钮 tasks/model-errors.mjs(glob tasks/** 原裁继承);#562 2026-12-01 +2 JSONL 读面单源 pipeline/jsonl.mjs + 渠道闭集单源 pipeline/channels.mjs(收尾三件之二/之三,glob pipeline/** 原裁继承):pipeline 14+prompts 12+v2 tools/tasks/bench 40+models.mjs 1(#559 票 C:faux.mjs 删 -1、definitions.mjs 增 +1、v1 入口 agent.mjs 行随退役删 -1);source_exts 计数面;漂移须重裁并同步 EDIT_ALLOWLIST 注释与本测)",
   );
   assert.equal(boundaryProbe.gateClean, true, "净树=冻结完好(rc0)");
   for (const [rel, v] of Object.entries(boundaryProbe.gateRed))
@@ -386,7 +378,7 @@ test("adapter 边界收口(#327):白名单 48 文件面 + 验证面冻结门红�
     "NEEDS.md 改动只红 NEEDS 门、不红验证面门(两门正交)",
   );
   assert.equal(boundaryProbe.gateCommittedRed, false, "提交态改动须仍红(真实路径:候选 commit_path 提交后 guards 才跑)");
-  assert.deepEqual(boundaryProbe.guardsAllPass, [], "五腿全过 receipt=可接受");
+  assert.deepEqual(boundaryProbe.guardsAllPass, [], "四腿全过 receipt=可接受(#559 票 C:golden 腿退役)");
   assert.ok(
     boundaryProbe.guardsMissingNewLeg.some((s) => s.includes("verification_frozen")),
     "receipt 缺 verification_frozen=不可接受(非补偿执法,#327 与 needs_frozen 同律)",

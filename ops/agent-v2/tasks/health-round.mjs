@@ -1,4 +1,4 @@
-// tasks/health-round.mjs — 健康轮 v2 任务(票 #228 T4):pipeline.mjs HEALTH_PIPELINE 十态
+// tasks/health-round.mjs — 健康轮 v2 任务(票 #228 T4):pipeline/definitions.mjs HEALTH_PIPELINE 十态(原宿主 pipeline.mjs 随 #559 退役)
 // → defineTask 相位机,每态一相位;脚本步零复制调旧 steps.runStage/gates.evalStageGate(旧实现
 // 单源,本文件只造 ctx 喂它们);模型步=创建 ops-model-round 子任务(逐假设一实例,票 Q1),
 // WAIT_MODEL join 相位收口 usage → deepFinalize(零复制)+G_DEEP 聚合门。
@@ -16,10 +16,10 @@ import fs from "node:fs";
 import path from "node:path"; // MF1:rebuildRoundCtx 建轮目录用 path.join(漏 import 首相位即 ReferenceError;旧遗漏修复)
 import { randomUUID } from "node:crypto";
 import { defineTask, configure } from "@earendil-works/pi-durable";
-import { HEALTH_PIPELINE } from "../../pipeline-core/pipeline.mjs";
+import { HEALTH_PIPELINE } from "../../pipeline-core/pipeline/definitions.mjs"; // 零复制:定义表单源(#559 票 C 迁此)
 import * as steps from "../../pipeline-core/pipeline/steps.mjs";
 import { evalStageGate, appendGate, appendGateBypass } from "../../pipeline-core/pipeline/gates.mjs";
-import { STEP_ROUND } from "../../pipeline-core/pipeline/faux.mjs"; // 零复制:步→轮键映射(TRIAGE/SYNTH=health、DEEP=discover)
+import { STEP_ROUND } from "../../pipeline-core/pipeline/definitions.mjs"; // 零复制:步→轮键映射(自旧 faux.mjs 迁 definitions,#559 票 C)
 import { readBreakerKnobs } from "../../pipeline-core/tools/breaker.mjs"; // 零复制读面(轮始校验同旧 mkCtx)
 import { ERROR_CODES } from "../../pipeline-core/error-codes.mjs";
 import { loadModels } from "../models.mjs"; // 零复制 seam(定案 7:装载器不动)
@@ -165,7 +165,7 @@ const claimGuard = (h) => async (task, runtime, context) => {
   return h(task, runtime, context);
 };
 
-// 起步相位缝(修复⑥ E2E 面;旧 pipeline.mjs replay --from STAGE 同义语义):生产 cron
+// 起步相位缝(修复⑥ E2E 面;旧引擎 pipeline.mjs(#559 退役) replay --from STAGE 同义语义):生产 cron
 // 不传(缺省 PROBE 全十态);测试/faux 审计用前置工件面从指定相位起步(零网络红线下
 // PROBE 的真探测/矩阵面不可入测试)。闭集=RUNNABLE+CLOSE(WAIT_MODEL=join 态/FAILED=终态
 // 书挡,不可起步);非法=bad_round(闭集成员)。
@@ -173,7 +173,7 @@ const startPhaseOf = (p, input) => {
   if (p == null) return "PROBE";
   if (![...RUNNABLE, "CLOSE"].includes(p))
     throw Object.assign(new Error(`fromPhase 须 ∈ {${[...RUNNABLE, "CLOSE"].join("|")}}:${p}`), { code: "bad_round" });
-  // toPhase(旧 pipeline.mjs replay --to 镜像;shadow 载具用):停在 toPhase 完成后(含其门+台账),
+  // toPhase(旧引擎 pipeline.mjs(#559 退役) replay --to 镜像;shadow 载具用):停在 toPhase 完成后(含其门+台账),
   // 不入 CLOSE 书挡。默认 CLOSE=全链。合法性:toPhase 须晚于 fromPhase(否则零相位空转)。
   const tp = input?.toPhase ?? "CLOSE";
   if (![...RUNNABLE, "CLOSE"].includes(tp))
@@ -460,7 +460,7 @@ async function runScriptPhase(def, input, ck, runtime, context) {
     writeTerminalRoundState(ctx, { status: "failed", stage: "FAILED" });
     return void await runtime.commit(() => ({ status: "terminal", outcome: { status: "failed", error: { code: sb.code, message: `${def.name}:${sb.message}` } } }), context);
   }
-  // DISPATCH skipWhen(旧 SKIP_WHEN.no_need_deep 零谓词重写,round-ctx 逐字副本)
+  // DISPATCH skipWhen(SKIP_WHEN.no_need_deep 零谓词重写,round-ctx 逐字副本)
   if (def.skipWhen === "no_need_deep" && skipWhenNoNeedDeep(ctx)) {
     const rec = { name: def.name, status: "skipped", attempts: 0, dur_ms: 0, usage: null };
     return void await runtime.commit((tx, cur) => ({ status: "running", checkpoint: stageDone(cur.state.checkpoint, rec) }), context);
@@ -586,7 +586,7 @@ export const OPS_HEALTH_ROUND = defineTask({
     // P1-5:admission 读数入链——submitter(Entry/T5)把 admitRound 的 admission 读数对象
     // 入任务 input.monthlyAdmission → initial → ck.state.monthly_admission(rebuildRoundCtx
     // 已透传)→ CLOSE 09-budget.json readings.monthly(旧轮=月度准入投影对象;缺席=null
-    // =replay 面旧同形)。旧 pipeline.mjs:396 ctx.state.monthly_admission 同位。
+    // =replay 面旧同形)。旧引擎 pipeline.mjs(#559 退役):396 ctx.state.monthly_admission 同位。
     state: { stages: [], prompt_hashes: {}, ...(input.monthlyAdmission != null ? { monthly_admission: input.monthlyAdmission } : {}) },
   }),
   phases: PHASES,

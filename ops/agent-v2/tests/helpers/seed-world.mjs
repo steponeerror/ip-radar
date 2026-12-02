@@ -1,6 +1,6 @@
 // helpers/seed-world.mjs — 测试世界种子单源(#607 票 A「seedWorld 搬家」)。
-// seedWorld/normalizeText = shadow-diff.mjs:44/:102 的逐字副本(本票不删 shadow-diff.mjs,
-// 它仍被 shadow-health-parity 用;票 C 删 shadow-diff 时本件已成唯一真源,对拍半边随删)。
+// seedWorld/normalizeText = 旧对拍载具(已随 #559 票 C 整件删除)原 :44/:102 的逐字副本;
+// 本件自此是唯一真源(旧对拍半边随退役删)。
 // 消费方=cron-launchers.test.mjs / db-lock.test.mjs(票 A 改 import;原 shadow-diff 导出面停用)。
 import fs from "node:fs";
 import os from "node:os";

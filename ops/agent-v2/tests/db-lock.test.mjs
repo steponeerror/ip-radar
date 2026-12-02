@@ -9,7 +9,7 @@
 // ⑨⑩经薄壳起的两路变体(拒跑 16/信号透传,与入口自代理对外行为一致)。#600 新增:
 // ⑪拒跑消息 startedAt 可读 UTC(record 顶层毫秒→ISO Z;夹具=引擎真跑落下的库,
 // 不手写 startedAt 位置——旧①曾把 ISO 串手写进 record.state 与实现一起看错位,已改)。
-// 载具=shadow-diff seedWorld faux 面,零网络零花费(cron-launchers.test.mjs 同判例)。
+// 载具=helpers/seed-world.mjs seedWorld faux 面,零网络零花费(cron-launchers.test.mjs 同判例)。
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -53,8 +53,8 @@ const awaitClose = (c) => c.done;
 // 扫描集判定(返工裁决 B 2026-11-28):带「直接执行才跑」判断(process.argv[1] 共有形状)
 // 且自己开 agent-v2 库(信号=文件内 import openHarness 或 resolveDbPath)的顶层 .mjs。
 // 边界(评审指认后裁决):add-lift.mjs 不开此库(#375 封存的手动 lift 工具链,全文件无
-// openHarness/resolveDbPath);shadow-diff.mjs 自己也不开——两侧子进程各 spawn run-health
-// 且各带自己的 --db 临时库,锁面在子进程已覆盖。两者都不入扫描集(不要求上锁)。
+// openHarness/resolveDbPath),不入扫描集(不要求上锁)。(旧对拍载具 CLI 已随 #559 票 C
+// 退役删除;负例只留 add-lift.mjs 防同形 CLI 复活被误要求上锁。)
 test("入口闭集:顶层直接执行且开 agent-v2 库的 .mjs 都有 await withDbLock( 调用", () => {
   const dir = path.resolve(HERE, "..");
   const required = [];
@@ -65,7 +65,7 @@ test("入口闭集:顶层直接执行且开 agent-v2 库的 .mjs 都有 await wi
   }
   assert.ok(["entry.mjs", "run-health.mjs", "run-discover.mjs", "run-add.mjs", "lock-proxy.mjs"].every((f) => required.includes(f)),
     `四入口+锁薄壳(#583,链首进程也开库面)应都在扫描集内(实得 ${required.join(",")})——开库信号判定漂了`);
-  assert.ok(!required.includes("add-lift.mjs") && !required.includes("shadow-diff.mjs"),
+  assert.ok(!required.includes("add-lift.mjs"),
     `不开 agent-v2 库的 CLI 不应被要求上锁(实得 ${required.join(",")})`);
   for (const f of required) {
     const code = fs.readFileSync(path.join(dir, f), "utf8")
