@@ -102,7 +102,7 @@ TASK_TRANSITIONS: dict[str, frozenset[str]] = {
     #   → cancelled  子进程车道逐行查 token / 重建返回后 token 已取消
     "loading": frozenset({"done", "failed", "cancelled"}),
     #   运营轮收口 finish_ops_round 的实参(_ops_rounds.py:run_round /
-    #   _run_recovery_round / _settle_crash / ops_lane_guard 保险丝)
+    #   _settle_crash / ops_lane_guard 保险丝;boot 恢复轮线程已随 #559 票 B 删)
     "running": frozenset({"done", "failed", "cancelled"}),
     "done": frozenset(),
     "failed": frozenset(),

@@ -320,11 +320,11 @@ def _ensure_warm_hooks() -> None:
 
 
 def _recover_ops_rounds() -> None:
-    """P5 #167 boot 恢复扫描(lifespan 单点;C稿 §4.6)。
+    """boot 孤儿扫描(lifespan 单点;#558 切桥;v1 恢复面已随 #559 票 B 删)。
 
-    in_flight 管线轮的准入裁决与处置(stale/twice → FAILED(infra)+台账;
-    其余 → 后台 resume 占串行车道)全在 ipdb/_ops_rounds.recover_inflight_rounds;
-    此处只接线 + 失败不阻塞启动(恢复自身失败轮保持 in_flight,下次启动再扫)。
+    新引擎(agent-v2)孤儿轮的只读扫描与台账留痕(如实显示,不判死不续跑)
+    全在 ipdb/_ops_rounds.recover_inflight_rounds;此处只接线 + 失败不阻塞
+    启动(扫描自身失败当没有孤儿,下次启动再扫)。
     """
     from ipdb import _ops_rounds
     from ipdb._registry import manager
@@ -332,7 +332,7 @@ def _recover_ops_rounds() -> None:
         _ops_rounds.recover_inflight_rounds(manager)
     except Exception:
         logging.getLogger(__name__).warning(
-            "ops boot 恢复接线失败(轮次保持 in_flight)", exc_info=True)
+            "ops boot 孤儿扫描接线失败(当没有孤儿,下次启动再扫)", exc_info=True)
 
 
 def _ensure_refresh_scheduler() -> None:

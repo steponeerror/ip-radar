@@ -70,7 +70,10 @@ def test_rows_roundtrip_matches_materialized_csv(tmp_path):
 def test_quad9_expansion_439():
     """#439(2026-11-28 裁决):名单扩员 Quad9 两档六地址,巡检锚弃 9.9.9.4
     换官方 Unsecured 两员。变异面:①锚表回填 9.9.9.4 → 末条断言红
-    (selftest.sh §14 锚集对拍哨同批红:py↔JS 单源镜像漂移);
+    (锚集对拍哨(py↔JS)随 selftest.sh §14 退役,无承接(2026-11-29 裁决:
+    判例用例随旧引擎退役);backend/ipdb/_eval/anchors.py 自此 Python 单源,
+    本用例是唯一机检;health-probe-chain.test.mjs 只用 3 锚桩钉锚巡检步
+    在新引擎接得通,不镜像 anchors.py);
     ②名单删 9.9.9.11 行 → 计数断言红(61≠64;整行针随名单自动走,
     test_roster_text_lives_in_exactly_one_file 不会红——针从 rows() 生成,
     源删行针同删,test_infra_services 的 48/14 族计数钉同批红)。

@@ -57,7 +57,6 @@ import contextlib
 import json
 import logging
 import os
-import re as _re
 import shlex
 import signal
 import sqlite3
@@ -301,20 +300,27 @@ def _round_env() -> dict[str, str]:
     return env
 
 
-# C4(#196)spawn env 白名单:契约单源 = ops/pipeline-core/agent.mjs SPAWN_CONTRACT_ENV
-# (OPS_*/PI_* 前缀名 + 精确名 ZAI_CODING_CN_API_KEY/JINA_API_KEY/GH_TOKEN/
-# DOCS_ROOT/PRECEDENTS_DIR/LEDGER_FILE/IP_RADAR_ALERT_URLS)。此前
-# {**os.environ, **_round_env()} 全量继承把 ADMIN_PASSWORD/JWT_SECRET 等
-# 仓外密钥全传子进程,违 least-privilege(arch 评审 C4)。契约外一概不透传;
-# 改契约表须同步本面 + test_ops_rounds 白名单对拍(独立真源)。运行必需非密钥
-# 面:PATH/HOME(node/gh CLI 找位)、TMPDIR(os.tmpdir)、IP_RADAR_DATA_DIR
-# (数据面单根,_ops_store 同名回路面)。IP_RADAR_ALERT_URLS = #184 finding
-# webhook 出口契约员(与 backend _alerts.push 双消费面,agent 侧自读),保留。
+# C4(#196)spawn env 白名单:契约单源 = ops/pipeline-core/spawn-contract.mjs
+# SPAWN_CONTRACT_ENV(#559 票 B 改指;原 agent.mjs 表已由 #607 票 A 搬家,票 C 删
+# agent.mjs 后本件是唯一详述点;对拍机检 = backend/tests/test_spawn_contract.py
+# + ops/agent-v2/tests/spawn-contract.test.mjs)。精确名 ZAI_CODING_CN_API_KEY/
+# JINA_API_KEY/GH_TOKEN/DOCS_ROOT/PRECEDENTS_DIR/LEDGER_FILE/IP_RADAR_ALERT_URLS
+# /IP_RADAR_SAME_START_AUDIT + OPS_*/PI_* 前缀名。此前 {**os.environ,
+# **_round_env()} 全量继承把 ADMIN_PASSWORD/JWT_SECRET 等仓外密钥全传子进程,
+# 违 least-privilege(arch 评审 C4)。契约外一概不透传;改契约表须同步本面 +
+# test_spawn_contract 白名单对拍。运行必需非密钥面:PATH/HOME(node/gh CLI 找位)、
+# TMPDIR(os.tmpdir)、IP_RADAR_DATA_DIR(数据面单根,_ops_store 同名回路面;
+# 四键是运行面非契约行,JS 表无此四行,test_spawn_contract 显式豁免)。
+# IP_RADAR_ALERT_URLS = #184 finding webhook 出口契约员(与 backend _alerts.push
+# 双消费面,agent 侧自读)。IP_RADAR_SAME_START_AUDIT = #479 乙审计开关(#559 票 B
+# 主会话裁甲:契约表已列 consumer=pipeline/steps.mjs SAME_START_AUDIT 而本面漏列,
+# 对齐;缺省关,显式设 1 才起审计;cron 直起 node 路径本就全量 env 不经本面)。
 _SPAWN_ENV_EXACT = frozenset({
     "PATH", "HOME", "TMPDIR",
     "GH_TOKEN", "IP_RADAR_DATA_DIR", "IP_RADAR_ALERT_URLS",
     "ZAI_CODING_CN_API_KEY", "JINA_API_KEY",
     "DOCS_ROOT", "PRECEDENTS_DIR", "LEDGER_FILE",
+    "IP_RADAR_SAME_START_AUDIT",
 })
 _SPAWN_ENV_PREFIXES = ("OPS_", "PI_")
 
@@ -335,8 +341,8 @@ def _infra(round_type: str, message: str) -> dict:
 
 
 def _drain_stderr(proc, on_log):
-    """stderr 泵线程(spawn_round/_spawn_resume 共用):tail 留痕 + on_log 进度回调,
-    回调炸不截断泵(进度面尽力而为)。"""
+    """stderr 泵线程(spawn_round 用;原 boot resume 面已随 #559 票 B 删):tail 留痕
+    + on_log 进度回调,回调炸不截断泵(进度面尽力而为)。"""
     stderr_lines: deque[str] = deque(maxlen=_STDERR_KEEP_LINES)
 
     def _drain() -> None:
@@ -355,7 +361,8 @@ def _drain_stderr(proc, on_log):
 
 
 def _stdout_envelope(stdout_text: str) -> dict | None:
-    """轮次 CLI stdout 单行 JSON 信封解析(契约违背返回 None;两 spawn 面共用)。"""
+    """轮次 CLI stdout 单行 JSON 信封解析(契约违背返回 None;spawn_round 用;
+    原 boot resume 面已随 #559 票 B 删)。"""
     lines = [ln for ln in stdout_text.splitlines() if ln.strip()]
     if len(lines) != 1:
         return None
@@ -428,7 +435,7 @@ def spawn_round(
     # C1(#196):Popen 后整段异常逃生而 → 终止子进程防孤儿(任务兑底在
     # 线程入口 _settle_crash,不在此重复收口)
     try:
-        stderr_lines, reader = _drain_stderr(proc, on_log)  # 两 spawn 面共用泵(终审 smell 收口)
+        stderr_lines, reader = _drain_stderr(proc, on_log)  # spawn_round 用泵(原 boot resume 面已随 #559 票 B 删;终审 smell 收口)
 
         cancelled = threading.Event()
         cancel_flags: dict[str, bool] = {}
@@ -554,72 +561,14 @@ def spawn_round(
         raise
 
 
-# ── P5 #167 boot 恢复扫描(C稿 §4.6;轮次路由语义零改动——独立恢复面)──────────
-# backend lifespan 启动时扫描 rounds/*/state.json 的 in_flight 轮:
-#   ① 龄 >16h(2×8h cron)→ 标 FAILED(infra, stale)+台账(陈旧快照无恢复意义);
-#   ② 自动恢复已用尽(resume_count≥1)→ 标 FAILED(infra)+台账留 replay 提示,
-#      交人(每轮至多一次自动恢复);
-#   ③ 其余 → 后台拉起 pipeline.mjs resume(经串行车道:借 manager.start_ops_round
-#      占道,恢复轮与手动/cron 轮同一互斥面;stderr stage 行经 ops_log 进 SSE)。
-# 恢复三规则在 pipeline.mjs resume 侧实施(脚本步幂等重入/工件齐补门不重花
-# token/工件缺重跑);本面只做准入裁决与处置留痕。永不抛异常(启动面尽力而为;
-# 处置失败轮保持 in_flight,下次 boot 再扫)。
-# #558 切桥:另加一条只读读新引擎 SQLite 的路(scan_v2_orphan_rounds)——v2 轮
-# 真源是 agent-v2.sqlite,硬杀任务停在中途态,对 state.json 面全盲。孤儿(在飞
+# ── boot 孤儿扫描(#558 切桥;v1 state.json 恢复面已随 #559 票 B 删)──────────
+# backend lifespan 启动时只读扫新引擎(agent-v2)SQLite 的孤儿轮:在飞状态闭集
+# (pi-durable LIVE_STATUSES 原样,闭集抄录见 _V2_LIVE_STATUSES)。孤儿(在飞
 # 状态集 + startedAt 距今 >16h)只如实显示 + 台账留痕,不自动判死、不自动续跑
 # (裁决 #558:判死权在框架 restartLimit→parked,自动 resume=下个 cron tick 的
-# 既定约定 ADR 0012 定案 5,boot 抢着收会造第二个收尾人)。v1 面与 v2 面并存
-# 互不混淆,退役票 #559 再删 v1 面。
-_RESUME_ARGV_HEAD = ["node", "--max-old-space-size=256",
-                     "ops/pipeline-core/pipeline.mjs", "resume"]
-_STALE_HOURS = 16.0        # 2× 8h cron 周期(C稿 §4.6 规则 5)
-_REPLAY_DIR_RE = _re.compile(r"-r\d+$")  # 重放目录不入恢复(终态语义,pipeline 侧已终态化)
-
-
-def scan_inflight_rounds(now: datetime | None = None) -> list[dict]:
-    """纯读扫描:rounds/*/state.json 的 in_flight 轮 → 处置建议清单。
-
-    action ∈ {resume, fail_stale, fail_twice, skip_unreadable};-rN 重放目录
-    与非 in_flight 轮不入清单。age_h=None 表示 updated_at 不可解析(按 stale 处置:
-    无证据≠清白,不赌陈旧态可恢复)。
-    """
-    root = _ops_store.ops_root() / "rounds"
-    if not root.is_dir():
-        return []
-    now = now or datetime.now(timezone.utc)
-    rows: list[dict] = []
-    for d in sorted(root.iterdir()):
-        if not d.is_dir() or _REPLAY_DIR_RE.search(d.name):
-            continue
-        sp = d / "state.json"
-        if not sp.is_file():
-            continue
-        try:
-            state = json.loads(sp.read_text(encoding="utf-8"))
-        except ValueError:
-            rows.append({"round_id": d.name, "dir": d,
-                         "action": "skip_unreadable"})
-            continue
-        if not isinstance(state, dict) or state.get("status") != "in_flight":
-            continue
-        try:
-            updated = datetime.fromisoformat(str(state.get("updated_at")))
-            if updated.tzinfo is None:
-                updated = updated.replace(tzinfo=timezone.utc)
-            age_h = (now - updated).total_seconds() / 3600.0
-        except ValueError:
-            age_h = None
-        if age_h is None or age_h > _STALE_HOURS:
-            rows.append({"round_id": d.name, "dir": d, "action": "fail_stale",
-                         "age_h": age_h})
-        elif (state.get("resume_count") or 0) >= 1:
-            rows.append({"round_id": d.name, "dir": d, "action": "fail_twice"})
-        else:
-            rows.append({"round_id": d.name, "dir": d, "action": "resume"})
-    return rows
-
-
-# ── #558 切桥:boot 扫描加读新引擎(agent-v2)SQLite 的孤儿轮 ─────────────────
+# 既定约定 ADR 0012 定案 5,boot 抢着收会造第二个收尾人)。永不抛异常(启动面
+# 尽力而为;扫描失败当没有孤儿,下次 boot 再扫)。
+_STALE_HOURS = 16.0        # 2×8h cron 周期(原 v1/v2 共用阈值;v1 恢复面已随 #559 票 B 删)
 # 在飞状态闭集:pi-durable LIVE_STATUSES 原样(scheduler.js:10;open 扫描面
 # scheduler.js:184-187 同集;db-lock.mjs LIVE_TASK_STATUSES 同表抄录)。漏一个词,
 # 孤儿就少报一类(诊断口径与「开库即抢」的改写面一字不差)。
@@ -645,8 +594,7 @@ def scan_v2_orphan_rounds(now: datetime | None = None) -> list[dict]:
     Python 标准库 sqlite3,以只读 file: URI 打开(路径段带转义,_sqlite_ro_uri;
     WAL 库只读打开不与写方抢锁,db-lock.mjs liveTasksReport 同款)。孤儿判定 =
     kind ∈ 轮任务种类闭集(#558 建议改8:子任务如 model-round 不单列)且
-    status ∈ 在飞状态闭集 且 startedAt 距今 >16h(与 v1 面同阈值:_STALE_HOURS,
-    2×8h cron 周期);同一轮号只出一行(去重)。返回 {round_id, kind, status,
+    status ∈ 在飞状态闭集 且 startedAt 距今 >16h(阈值 _STALE_HOURS = 2×8h cron 周期;原与 v1 面同值,v1 恢复面已随 #559 票 B 删);同一轮号只出一行(去重)。返回 {round_id, kind, status,
     started_at, age_h} 清单;处置权不在本面——调用方(recover_inflight_rounds)
     只如实显示 + 台账留痕。
 
@@ -720,137 +668,19 @@ def scan_v2_orphan_rounds(now: datetime | None = None) -> list[dict]:
     return rows
 
 
-def _mark_round_failed(rd: Path, state: dict, reason: str) -> None:
-    """in_flight → FAILED(infra) 就地终态化(仅改 status/stage/updated_at 三行
-    + boot_marked 留痕字段——pipeline.mjs state schema 只增不改;原子写)。"""
-    state = dict(state)
-    now_iso = time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime())
-    state["status"] = "failed"
-    state["stage"] = "FAILED"
-    state["updated_at"] = now_iso
-    state["boot_marked"] = {"code": "infra", "reason": reason,
-                            "marked_at": now_iso}
-    _ops_store.atomic_write_text(
-        rd / "state.json",
-        json.dumps(state, ensure_ascii=False, indent=2) + "\n")
-
-
-def _spawn_resume(round_id: str, *, on_log: Callable[[str], None] | None = None,
-                  env: dict | None = None) -> dict:
-    """拉起 pipeline.mjs resume <round_id>(boot 恢复专用;不经 IP_RADAR_OPS_AGENT_CMD
-    ——该覆盖面是轮次 spawn 契约「命令体+轮号」一位形,#558 后无 input 位)。
-    返回轮次信封(同 spawn_round 单行 JSON 契约;形状违背 → infra 兜底信封)。"""
-    argv = _RESUME_ARGV_HEAD + [round_id]
-    try:
-        proc = subprocess.Popen(
-            argv, cwd=str(_REPO_ROOT), stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE, text=True, encoding="utf-8",
-            errors="replace", env=env or _spawn_env())  # C4(#196):回落面同白名单
-    except OSError as e:
-        return _infra("health", f"resume 拉起失败: {e}")
-    # C1(#196):Popen 后异常逃生 → 终止子进程防孤儿(收口在 _run_recovery_round)
-    try:
-        stderr_tail, reader = _drain_stderr(proc, on_log)  # 同 spawn_round 泵(终审 smell 收口)
-        stdout_text = proc.stdout.read()
-        proc.stdout.close()
-        rc = proc.wait()
-        reader.join(timeout=5)
-        envelope = _stdout_envelope(stdout_text)
-        if envelope is None or "ok" not in envelope:
-            tail = " | ".join(list(stderr_tail)[-3:])[-_STDERR_TAIL_CHARS:]
-            return _infra("health", f"resume 信封契约违背(rc={rc}): {tail or '(stderr 空)'}")
-        if envelope.get("ok") is not True:
-            err = envelope.get("error")
-            if isinstance(err, dict):
-                _ops_store.append_ledger(
-                    "health", "—", "—",
-                    f"boot 恢复失败 error_code={err.get('code')}; {err.get('message')}")
-        return envelope
-    except BaseException:
-        if proc.poll() is None:
-            proc.terminate()  # 异常逃生不留守孤儿 agent 进程
-        raise
-
-
-def _run_recovery_round(manager, round_id: str) -> None:
-    """恢复轮线程入口:占串行车道(与手动/cron 轮同一互斥面)→ resume spawn → 收口。"""
-    task, busy = manager.start_ops_round("health")
-    if task is None:
-        logger.warning("boot 恢复:车道忙(%s),%s 留待下次启动扫描", busy, round_id)
-        return
-
-    def on_log(line: str) -> None:
-        manager.ops_log(task.id, line)
-
-    # C1(#196):恢复轮线程入口同面兑底——占道后链上任何异常也落终态+放车道。
-    # #411:兑底结构化——轮体在 ops_lane_guard 内运行(同 run_round;C1
-    # 降级为 guard 内保险丝面,预期不可达)。
-    with ops_lane_guard(manager, task, "health", label="boot 恢复轮线程"):
-        try:
-            env = _spawn_env()  # C4(#196):同 spawn_round 白名单面
-        except RuntimeError as e:
-            manager.finish_ops_round(task.id, "failed", f"agent 配置读取失败: {e}", "infra")
-            return
-        result = _spawn_resume(round_id, on_log=on_log, env=env)
-        if result.get("ok") is True:
-            manager.finish_ops_round(task.id, "done")
-            return
-        err = result.get("error") or {}
-        manager.finish_ops_round(
-            task.id, "failed",
-            err.get("message") or json.dumps(result, ensure_ascii=False),
-            err.get("code") if isinstance(err.get("code"), str) else "infra")
-
-
 def recover_inflight_rounds(manager=None) -> list[dict]:
-    """boot 处置入口(lifespan 调用;返回处置清单供测试/日志断言)。"""
+    """boot 孤儿扫描入口(lifespan 调用;返回扫描清单供测试/日志断言)。
+
+    v1 半边(rounds/*/state.json 的 in_flight 扫描→标死/resume)已随 #559
+    票 B 删;现只做 v2 孤儿扫描(#558):只读扫新引擎库的孤儿轮,如实显示
+    + 台账留一行,不改状态、不续跑、不判死(裁决:孤儿处置=显示+留痕,
+    判死权在框架/restart 恢复语义)。
+    """
     handled: list[dict] = []
-    try:
-        rows = scan_inflight_rounds()
-    except Exception:
-        logger.warning("boot 恢复扫描失败(轮次保持 in_flight,下次启动再扫)",
-                       exc_info=True)
-        return handled
-    for row in rows:
-        rid = row["round_id"]
-        try:
-            if row["action"] == "skip_unreadable":
-                logger.warning("boot 恢复:state.json 不可解析,跳过 %s", rid)
-                handled.append({**row, "done": False})
-            elif row["action"] in ("fail_stale", "fail_twice"):
-                state = json.loads((row["dir"] / "state.json")
-                                   .read_text(encoding="utf-8"))
-                _age = row.get("age_h")
-                age = f"{_age:.1f}h" if _age is not None else "不可解析"
-                reason = (f"in_flight 龄 {age}>16h(2×8h cron,stale)"
-                          if row["action"] == "fail_stale"
-                          else f"自动恢复已用尽(resume_count={state.get('resume_count')})")
-                _mark_round_failed(row["dir"], state, reason)
-                _ops_store.append_ledger(
-                    "health", "—", "—",
-                    f"boot 恢复:{reason} 标 FAILED(infra)——审计走 "
-                    f"node ops/pipeline-core/pipeline.mjs replay {rid}(replay 可救,交人)")
-                logger.info("boot 恢复:%s → FAILED(infra):%s", rid, reason)
-                handled.append({**row, "done": True})
-            elif row["action"] == "resume" and manager is not None:
-                threading.Thread(
-                    target=_run_recovery_round, args=(manager, rid),
-                    daemon=True, name=f"ops-boot-resume-{rid}").start()
-                logger.info("boot 恢复:%s → 后台 resume(车道互斥,SSE 可见)", rid)
-                handled.append({**row, "done": True})
-            elif row["action"] == "resume":
-                logger.info("boot 恢复:%s 可 resume 但无 manager(测试面),跳过拉起", rid)
-                handled.append({**row, "done": False})
-        except Exception:
-            logger.warning("boot 恢复处置失败:%s(轮保持 in_flight)",
-                           rid, exc_info=True)
-            handled.append({**row, "done": False})
-    # v2 面(#558):只读扫新引擎库的孤儿轮,如实显示 + 台账留一行,不改状态、
-    # 不续跑、不判死(裁决:孤儿处置=显示+留痕,判死权在框架/restart 恢复语义)。
     try:
         for row in scan_v2_orphan_rounds():
             rid = row["round_id"]
-            note = (f"boot 恢复:v2 孤儿轮 {rid} 在飞 {row['age_h']:.1f}h>16h"
+            note = (f"boot 扫描:v2 孤儿轮 {rid} 在飞 {row['age_h']:.1f}h>16h"
                     f"(status={row['status']},kind={row['kind']},"
                     f"startedAt={row['started_at']})——如实记录,不判死不续跑"
                     f"(#558:收尾权在框架,下个 cron tick resume 既定约定)")
