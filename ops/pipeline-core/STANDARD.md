@@ -23,7 +23,7 @@
 | P7 | 预扣结算 | Latentism 2026-10(调用前检查印证;旧单列词条已并入,见 GLOSSARY「改名对照」) | 已有 | ops/pipeline-core/pipeline/definitions.mjs(budget_truncate) |
 | P8 | 阶段门 | promptfoo 2026-10(CI fail-PR) | 已有 | ops/pipeline-core/pipeline/gates.mjs(gates.json 留痕) |
 | P9 | 判例转正通道 | Agentic Auditing 2026-10(人验签核平行;外部无直接对应) | 已有 | ops/pipeline-core/promote-detect.mjs |
-| P10 | 标准答案集 | Anthropic 2026-01(回归语义);promptfoo 2026-10(golden 数据集) | 已有 | ops/pipeline-core/anchors-health.json(faux 零花费;#559 票 C:golden/cases.json 退役) |
+| P10 | 标准答案集 | Anthropic 2026-01(回归语义);promptfoo 2026-10(golden 数据集) | 已有 | backend/ipdb/_eval/anchors.py(ANCHORS/anchor_sweep;本地查表零 API 花费;#782/#559:行为回路件 golden/cases.json 已退役,anchors-health.json 系判例速查表非答案集) |
 | P11 | 放行阈值≈100% | Anthropic 2026-01-09(保底轨/爬坡轨分立) | 半缺 | 已知答案集+ops 轮巡检已接线(#182 ANCHOR_SWEEP/G_ANCHOR_SWEEP);补课=生产 cron 灰度开启+223.5.5.5 残留(#188) |
 | P12 | 安静失败探针 | IEEE Spectrum 2026-04 | 半缺 | 判例=8.8.8.8 门不响;接线已落(#182);补课=生产 cron 灰度开启 |
 | P13 | 发现固化 | Agentic Auditing 2026-10-22 | 半缺 | 首批标准答案=§四;当天固化+人验签核流程门未建制 |
@@ -31,7 +31,7 @@
 | P15 | 预算四界 | Formation 四界论 2026-09;Latentism 2026-10-05(reserve-then-settle) | 已有 | 四界环内执法+月度 kill switch 双面准入(#199 交付A:budget.mjs 单源旋钮/G_CLOSE 回声哨/09-budget.json 读数面) |
 | P16 | 跨轮熔断 | Agent Internals 2026-09(通道/工具粒度) | 已有 | 五通道闭集跨轮熔断+半开探活(#199 交付B:breaker.mjs 跨轮态/计数码恰三员宁少算/channel_open 结果单拦/09-budget.json 快照) |
 | P17 | 并排对打 | Braintrust 2026-09-26(quality/latency/cost) | 半缺 | 字节级一致对拍在;三轴数值门缺 |
-| P18 | EDD开发环 | web.dev 2026-01-29(OpenAI EDD 日期 unknown 不计) | 半缺 | selftest/TDD 在;灰度影子轮 N≥3 门待验收 |
+| P18 | EDD开发环 | web.dev 2026-01-29(OpenAI EDD 日期 unknown 不计) | 半缺 | ops 单测/TDD 在;灰度影子轮 N≥3 门待验收 |
 | P19 | 弃权校准 | Cost-Aware Abstention 2026-10(AUROC/ECE 分立) | 半缺 | 弃权语义在(无证据即无话);校准度量缺 |
 | P20 | OTel投影 | OTel GenAI semconv 2026-05→10(独立仓) | 缺 | 轮次结果单外发投影;另票(ADR 0008 决策5) |
 | P21 | 跨轮级评测 | LangChain 2026-06-23(Run/Trace/Thread) | 缺 | 跨轮 Trace/Thread 评测缺 |
@@ -46,14 +46,14 @@
 #### E-1 EDD 开发环(头条)
 - 主张:先写失败评测,再动 agent——环=失败评测先行→spec 对齐→实现→并排对打(quality/latency/cost 三轴)→放行阈值≈100%→灰度影子轮 N≥3→发现固化人验;已挂面=保底轨门(已知答案巡检)+ops 全套测试+CI(golden 字节基线与 selftest 伞随 #559 票 C 退役),三轴对打与影子轮门=在建项(P17/P18,影子轮判例 #176-178),挂上门即转正
 - 原语组成:EDD开发环;标准答案集;并排对打;放行阈值≈100%;发现固化
-- 门挂点:backend/ipdb/_eval/anchors.py;ops/pipeline-core/anchors-health.json;.github/workflows/ci.yml
-- 判例链:web.dev 2026-01-29(EDD=TDD 的 AI 同构);Braintrust 2026-09-26(prompt CI/CD);Anthropic 2026-01-09(回归≈100%);2026-10-24 8.8.8.8/114DNS 事故(ADR 0008);#176-178 三轮影子复验判例
+- 门挂点:backend/ipdb/_eval/anchors.py;.github/workflows/ci.yml
+- 判例链:web.dev 2026-01-29(EDD=TDD 的 AI 同构);Braintrust 2026-09-26(prompt CI/CD);Anthropic 2026-01-09(回归≈100%);2026-10-24 8.8.8.8/114DNS 事故(ADR 0008);#176-178 三轮影子复验判例;#782(2026-12-02):行为回路件 golden 已随 #559 退役,标准答案集挂点单指 anchors.py(anchors-health.json 是判例速查表,只做查询不做答案)
 
 #### E-2 双轨分立
 - 主张:保底轨(标准答案集+行为探针,≈100% 通过才放行,持 CI+运营轮巡检)与爬坡轨(主指标=整体情报更准,爬坡观测,不持门)阈值语义不同,不得互相原谅
 - 原语组成:放行阈值≈100%;爬坡轨主指标;标准答案集
-- 门挂点:backend/ipdb/_eval/anchors.py;ops/pipeline-core/anchors-health.json
-- 判例链:Anthropic 2026-01-09(能力评测刻意低通过率起步爬坡 vs 回归要求≈100%);对撞表「主指标=爬坡轨,已知答案=保底轨,阈值语义不同」
+- 门挂点:backend/ipdb/_eval/anchors.py
+- 判例链:Anthropic 2026-01-09(能力评测刻意低通过率起步爬坡 vs 回归要求≈100%);对撞表「主指标=爬坡轨,已知答案=保底轨,阈值语义不同」;#782:golden 行为回路件随 #559 退役,挂点单指 anchors.py
 
 #### E-3 安静失败探针
 - 主张:监控面板全绿不构成行为正确的证据——活路径已知答案查询(行为探针)必须挂生产查询路径巡检,失败=finding 不持门、自动开 issue 人裁;接线已落(#182:ops 轮 ANCHOR_SWEEP 步+G_ANCHOR_SWEEP 门在案,生产查询路径逐已知答案IP读数);启用语义=生产 cron 随 OPS_PIPELINE 灰度(接线≠已启用,部署后首个巡检轮起运行面转正)
@@ -65,8 +65,8 @@
 #### E-4 发现固化
 - 主张:生产事故与运营 finding 当天固化为保底轨标准答案集,agent 提名、人验签核(人裁终局);标准答案增补落已知答案集/标准答案集并过本核对器,禁「就事论事修个案」
 - 原语组成:发现固化;标准答案集;放行阈值≈100%
-- 门挂点:backend/ipdb/_eval/anchors.py;ops/pipeline-core/anchors-health.json
-- 判例链:Agentic Auditing 2026-10-22(发现→可执行测试→人验,$2-3/轮);ADR 0008 决策3;首批标准答案=§四 G-1/G-2
+- 门挂点:backend/ipdb/_eval/anchors.py
+- 判例链:Agentic Auditing 2026-10-22(发现→可执行测试→人验,$2-3/轮);ADR 0008 决策3;首批标准答案=§四 G-1/G-2;#782:golden 行为回路件随 #559 退役,挂点单指 anchors.py
 
 #### E-5 爬坡轨主指标(只观测不持门)
 - 主张:主指标=「整体情报更准」的方向性指标,v0 可计算代理两项=已知答案集全绿率(19 员已知答案投影,读月轮 anchors-*.json 工件)+转载去重后 corroborated 精度(OK 层 k≥2 命中剔除派生簇独证,114DNS 假印证面折减)月环比;代理可换(换代理≠本典章版本变更),记录落 eval 月轮 readout 子步骤工件(northstar-*.json+monthly-*.md 主指标行)——只观测不持门:零阈值、零 CI 面、不拦月轮退出码,与保底轨(E-2)阈值语义分立不得互相原谅
@@ -128,7 +128,7 @@
 |---|---|---|
 | CI 腿 | .github/workflows/ci.yml(ops_unit job:ops npm test;#559 票 C 起 golden/selftest 步退役) | CI 绿(paths-ignore 已去 **.md,#9f60ce23:纯典章变更亦过 standard-check) |
 | ops 单测伞 | ops/agent-v2/tests(#559 票 C:旧 selftest 伞退役) | ops npm test 全绿 |
-| 已知答案对拍 | backend/ipdb/_eval/anchors.py + ops/pipeline-core/anchors-health.json | faux 巡检全绿零 API 花费(golden 字节基线随 #559 票 C 退役) |
+| 已知答案对拍 | backend/ipdb/_eval/anchors.py(标准答案集来源)。anchors-health.json 另有他用=判例速查表,只做查询不做答案(#782 拆句) | 本地查表巡检全绿零 API 花费(golden 字节基线随 #559 票 C 退役) |
 | ops 轮门 | backend/ipdb/_eval/anchors.py + ops/pipeline-core/pipeline/steps.mjs#ANCHOR_SWEEP(接线已落=#182) | 每轮全已知答案巡检(G_ANCHOR_SWEEP 门);启用=生产 cron 随 OPS_PIPELINE 灰度 |
 
 ## 四、标准答案层(首批)
