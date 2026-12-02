@@ -544,22 +544,21 @@ def test_iplist_base_rebuild_aborts_when_raw_swapped_mid_read(tmp_path, monkeypa
 
 
 def test_csvsource_rebuild_aborts_when_raw_swapped_mid_read(tmp_path, monkeypatch):
-    """CsvSource.rebuild(基类;ziyadnz 等 9 个 CSV 源共用,honyport 经
-    super() 也走此路):CSV 整读进 acc 才调 commit_dual_family。"""
-    from ipdb._sources.ziyadnz import ZiyadnzSource
-    raw = tmp_path / "ziyadnz.csv"
+    """CsvSource.rebuild(基类;turris_greylist 等 CSV 源共用,honyport 经
+    super() 也走此路;原代表 ziyadnz 已撤源 2026-12-02,换现役同基类源):
+    CSV 整读进 acc 才调 commit_dual_family。"""
+    from ipdb._sources.turris_greylist import TurrisGreylistSource
+    raw = tmp_path / "turris_greylist.csv"
     raw.write_text(
-        "ip,type,is_cidr,sources,source_count,category,confidence,"
-        "first_seen,last_seen\n"
-        "203.0.113.5,ipv4,0,srcA,1,cat,50,2026-01-01,2026-01-02\n"
-        "203.0.113.6,ipv4,0,srcB,1,cat,50,2026-01-01,2026-01-02\n")
-    s = ZiyadnzSource(data_dir=tmp_path)
+        "Address,Tags\n"
+        "203.0.113.5,http\n"
+        "203.0.113.6,smtp\n")
+    s = TurrisGreylistSource(data_dir=tmp_path)
     s.rebuild()                                   # 种子纪元
     _assert_abort_keeps_old_epoch(
         s, monkeypatch, raw,
-        "ip,type,is_cidr,sources,source_count,category,confidence,"
-        "first_seen,last_seen\n"
-        "9.9.9.9,ipv4,0,srcA,1,cat,50,2026-01-01,2026-01-02\n")
+        "Address,Tags\n"
+        "9.9.9.9,http\n")
 
 
 def test_abuseipdb_rebuild_aborts_when_raw_swapped_mid_read(tmp_path, monkeypatch):

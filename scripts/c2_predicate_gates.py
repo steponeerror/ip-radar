@@ -16,6 +16,11 @@
 
 产物:notes/c2-predicate-ablation-2026-10-25.md 由本脚本打印的表格手工
 汇编(脚本只输出机检结论,人读叙述在 notes)。
+
+2026-12-02 起腿前提过期,仅留档:ziyadnz 已撤源(#759),SOURCES 该腿
+import 必 ModuleNotFoundError;本脚本是 #192/ADR 0009 一次性历史闸
+(quality_contract.json 与 mutation_check.py 同注「一次性…恒红」,CI/测试
+均不调),不换腿——换源会改写 2026-10-25 实测的历史面(证据永不灭失)。
 """
 from __future__ import annotations
 
@@ -35,6 +40,8 @@ import ipdb._sources._lmdb as lm                       # noqa: E402
 
 SOURCES = [                                            # (模块, 类, raw 文件名)
     ("ipdb._sources.myip_ms", "MyipMsSource", "myip_ms"),
+    # 2026-12-02 撤源 ziyadnz(#759):本腿 import 必 ModuleNotFoundError——
+    # 一次性历史闸仅留档,不再运行(见文件头注)。
     ("ipdb._sources.ziyadnz", "ZiyadnzSource", "ziyadnz.csv"),
     ("ipdb._sources.cps_collected_iocs", "CpsCollectedIocsSource",
      "cps_collected_iocs.txt"),
