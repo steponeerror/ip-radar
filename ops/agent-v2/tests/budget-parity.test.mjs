@@ -1,6 +1,6 @@
 // budget-parity.test.mjs — T2 预算移植对拍(票 #226;spec 定案 3:budget.mjs 原样零复制 + 双点执法接线)
 // 全程零网络零模型调用:GLM usage 用固定数值样本(形状取 T0 smoke 实测:单次 cost.total ≈ ¥0.00003–0.00004)。
-// 对拍面:旧管线真源 ops/pipeline-core/pipeline/budget.mjs(只读 import)× v2 接线面(../budget.mjs 零复制 re-export
+// 对拍面:预算真源 ops/pipeline-core/pipeline/budget.mjs(只读 import)× v2 接线面(../budget.mjs 零复制 re-export
 // + ../tasks/budget-guard.mjs 双点执法 guard + ../entry.mjs runRound 接线)。
 // 断言口径:执法决策逐条一致(allow/deny/code/message)+ 剩余量逐条一致(帽−已用,符号值:负=超出)。
 // 语义真源:ops/pipeline-core/DESIGN.md §6 预算四界行(迭代上限/token 轨迹/墙钟/花费帽 每轮 ¥3 ∧ 月度 ¥30,

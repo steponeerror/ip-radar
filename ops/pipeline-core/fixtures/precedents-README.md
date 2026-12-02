@@ -14,17 +14,15 @@ PR #177「ops 工具通道修复」随建:2026-10-24 一次性拷贝嵌套 docs 
   `backend/ipdb/_ops_store.py rg_search_precedents`(argv 逐字对齐的参考实现)
   命中集必须相等。
 
-再生(判例库语义演进、golden 需重钉时;禁止无声再生——须同 PR 显式重钉并说明):
+再生(判例库语义演进时;禁止无声再生——须同 PR 显式重拷并说明):
 
 ```sh
 cp /path/to/docs/ops/precedents/*.md ops/pipeline-core/fixtures/precedents/
-PRECEDENTS_DIR=ops/pipeline-core/fixtures/precedents bash -c \
-  '. ops/pipeline-core/lib.sh; inject_precedents 排他率 聚合器 许可 体量 冻结 sunset' \
-  > ops/pipeline-core/golden/inject-block.discover-kws.golden.txt
-PRECEDENTS_DIR=ops/pipeline-core/fixtures/precedents bash -c \
-  '. ops/pipeline-core/lib.sh; inject_precedents 不存在的词xyz' \
-  > ops/pipeline-core/golden/inject-block.zerohit.golden.txt
 ```
 
+机检:lib.sh inject_precedents 用例在 ops/agent-v2/tests/lib-sh.test.mjs §1(内存临时
+判例树,不读本快照)。(#559 票 C:旧引擎对拍与 inject-block 基准件已随 golden/ 退役,
+原「逐字节等价对拍」再生流程作废。)
+
 注意:本快照是测试 fixture 不是判例真源——判例追加只进 docs 仓,此处仅在
-golden 基准漂移(输出格式变更等)时整批重拷重钉。
+注入格式/判例形状变更时整批重拷。

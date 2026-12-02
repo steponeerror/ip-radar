@@ -21,7 +21,7 @@ const { ARTIFACTS, ARTIFACT_NAMES, HEALTH_ARTIFACT_NAMES, discoverArtifactNames,
   DEEP_ARTIFACT_RE, DEEP_TRANSCRIPT_RE, deepArtifactName, deepTranscriptName } =
   await import(path.join(CORE, "artifacts.mjs"));
 const { HEALTH_PIPELINE, DISCOVER_PIPELINE, PIPELINES, ctxShape, typeOfRoundId } =
-  await import(path.join(CORE, "pipeline.mjs"));
+  await import(path.join(CORE, "pipeline/definitions.mjs")); // #559 票 C:定义表第 6 个 import 点迁 definitions.mjs
 
 // ① 派生面
 test("GATE_SEQUENCE/GATE_COUNT/GATE_NAMES:全部从 GATES 注册表派生,零手抄", () => {

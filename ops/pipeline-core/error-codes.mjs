@@ -7,12 +7,12 @@
 // "unsettled top-level await" 退出 13、stdout 无信封。灰度切换后首个 cron 健康轮
 // 即此形态(rc=13,spawn 契约违背);e2e 不设 OPS_PIPELINE(tests/test_ops_rounds_e2e.py
 // 注释),该路径 CI 从未走过。断环 = 常量下沉本模块,pipeline.mjs 改自此导入,
-// agent.mjs re-export 保导出面契约(selftest-contract「ERROR_CODES 导出面」)。
+// #559 票 C:原 agent.mjs re-export 面随退役删除,ERROR_CODES 导出与回归钉在 tests/spawn-contract.test.mjs。
 // #412(2026-11-22)起 agent.mjs 的 OPS_PIPELINE 委派分支已删(灰度开关退役),上面这段回环的
 // 成因不复存在,「e2e 不设 OPS_PIPELINE」一句随之作古;拆分保留——两引擎互不静态 import 是
 // 防回环的结构保证,勿并回。
 // 事故与裁决:2026-10-24 判例 2026-10-24-discover-dual-channel-dead 同日;
-// 回归测试 = selftest-contract「委派可落定」spawn 探针(usage 前置 throw,零网)。
+// 回归测试 = tests/spawn-contract.test.mjs「委派可落定」spawn 探针(usage 前置 throw,零网;#559 票 C 承接)。
 // 闭集 16 词(#199 交付A 9→13:budget_exceeded/wall_clock_exceeded=A1 四界,budget_monthly
 // =A2 月度准入,repeat_storm=A4 同参拦;#199 交付B 13→14:channel_open=跨轮熔断开断拦,
 // 同 repeat_storm 形=beforeToolCall 结构化拦非轮终态错;#490 14→15:account_rate_limited=

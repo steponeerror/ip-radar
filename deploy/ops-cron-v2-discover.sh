@@ -45,12 +45,12 @@ docker exec "$CONTAINER" sh -c '
   set -e
   OPS='"$OPS_Q"'
   APP='"$APP_Q"'
-  # —— 凭证预检(缺件不硬跑,明确跳过留痕 exit 0,下窗自愈;旧 ops-cron 409 判例直跑形)——
+  # —— 凭证预检(缺件不硬跑,明确跳过留痕 exit 0,下窗自愈;切流前 ops-cron 409 判例直跑形)——
   if [ ! -f "$OPS/auth.json" ]; then
     echo "[$(date -u -Is)] ops-cron-v2: 生产 auth.json 未物化,本轮跳过,下窗自愈"
     exit 0
   fi
-  # 模型引用从生产 agent-config 现读(v1 桥 _round_env 同源;发现轮 real 面须显式
+  # 模型引用从生产 agent-config 现读(桥 _round_env 同源;发现轮 real 面须显式
   # --model,缺配置=不带病跑(裸跑落用法错 exit 2),明确跳过留痕 exit 0 下窗自愈)
   MODEL_DISCOVER=$(python3 -c "import json;print(json.load(open(\"$OPS/agent-config.json\")).get(\"model_discover\",\"\"))" 2>/dev/null || true)
   if [ -z "$MODEL_DISCOVER" ]; then
@@ -58,12 +58,12 @@ docker exec "$CONTAINER" sh -c '
     exit 0
   fi
   cd "$APP"
-  export DOCS_ROOT="$(dirname "$OPS")"   # v1 桥同律:str(root.parent)——ops 根的父
+  export DOCS_ROOT="$(dirname "$OPS")"   # 桥同律:str(root.parent)——ops 根的父
   export OPS_AUTH="$OPS/auth.json"       # 生产物化凭证件,只读消费
   # 桥 _round_env 同源两键:OPS_EVAL_PY/OPS_DATA_DIR 是 shared.mjs 模块加载期
   # 常量,缺省指开发机路径(venv/本地 data),容器内不物化必死 PROBE
   export OPS_EVAL_PY="$(command -v python3)" OPS_DATA_DIR=/app/data
-  export PI_CODING_AGENT_DIR="$OPS"      # v1 桥同键:pi-web-access 读 web-search.json(jina 路由)
+  export PI_CODING_AGENT_DIR="$OPS"      # 桥同键:pi-web-access 读 web-search.json(jina 路由)
   export LANG=C.UTF-8                    # C4 判例:bash 面 locale 确定性(CJK %q)
   # 管理密钥摘除(C4 判例:docker exec 继承容器全量 env,管理密钥不带进模型进程)。
   # GH_TOKEN/IP_RADAR_ALERT_URLS 不摘——finding 出口契约员(#364 裁定,见头注)

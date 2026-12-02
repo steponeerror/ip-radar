@@ -49,7 +49,7 @@ export function reportNameOf(roundId) {
 }
 
 // ── 分型读数(现读轮目录工件;缺席条目跳过=宁少算,缺席≠零 ──
-// 导出(#528 返工评审建议 3 同批):selftest-pipeline 缺 NEEDS.md 用例直接钉渲染面,
+// 导出(#528 返工评审建议 3 同批):rounds.test.mjs 缺 NEEDS.md 用例直接钉渲染面(#559 票 C 承接),
 // 不为测试走完整 writeRoundReport 装配。
 export function discoverReadings(dir) {
   const out = [];

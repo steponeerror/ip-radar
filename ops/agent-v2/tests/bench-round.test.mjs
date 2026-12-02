@@ -3,8 +3,8 @@
 // ①bench SCAN 变体(候选宇宙=仅 NEEDS.md 行,零注册表面)②相位截断到 SHORTLIST
 // (MEASURE/ENQUEUE/RETRO 跳过,CLOSE 保留=usage/花费读数工件)③沙箱 opsRoot=
 // dev/bench-rediscover/<roundId>/(台账/熔断/工件全进沙箱,绝不写真实 docs/ops/)。
-// 全部 faux 面(零网络零花费,CI 可跑);真实模式零漂移由既有 golden 对拍面钉
-// (golden-discover-parity/golden-smoke-gated 等,不在本文件)。
+// 全部 faux 面(零网络零花费,CI 可跑);真实模式零漂移由 discover-round.test 全链面承担
+// (旧 golden 对拍面已随 #559 退役,不在本文件)。
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";

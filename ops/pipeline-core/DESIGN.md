@@ -6,6 +6,8 @@
 
 > **路径与开关口径更新(#412,2026-11-22)**:管线树 `ops/agent/` 已纯改名为 `ops/pipeline-core/`;`OPS_PIPELINE` 灰度开关退役,UI 健康轮经桥缺省直连 pipeline.mjs——下文 P0-P5 增量迁移里的灰度/回滚开关表述是迁移期历史。
 
+> **v1 引擎退役(#559 票 C,2026-12-02)**:上句「直连 pipeline.mjs」的历史亦告终——pipeline.mjs/agent.mjs 宿主删除,健康/发现轮入口=run-health.mjs/run-discover.mjs(Pi Durable 宿主,#599 切桥),管线定义表在 pipeline/definitions.mjs;三层职责线与状态机编排语义不变,只换宿主载体。
+
 # 运营 agent 设计(DESIGN)
 
 一句话:**给模型回路,不给模型结论**——模型的能力花在消耗可证伪的信号上,不花在复述喂给它的读数上。摘要员时代(2026-10-19 七裁的保守产物)就此退役:确定性归脚本,判断归模型步,裁决归人。

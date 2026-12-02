@@ -7,8 +7,8 @@
 //     IP_RADAR_ALERT_URLS 逗号/空白分隔多 URL,空=静音跳过)。
 //   #383 双面律:webhook 推送面走 findingLarkDraft 大白话稿(发生了什么/怎么办三选一人裁/证据指针),
 //   issue 面技术模板(findingIssueDraft)字节不变;两稿同源同轮,exits 工件记实际外发全稿。无任何调权/停源/写数据面/规则库写口可达
-//   ——依赖面闭集由 selftest-pipeline 结构性断言钉死(本模块 spawn 目标恰 apprise;gh 面在 tools.mjs 由
-//   t4 注入 exec 捕获 argv 钉死;禁面符号零在场)。
+//   ——依赖面闭集由 tests/rounds.test.mjs 结构性断言钉死(#559 票 C 承接;本模块 spawn 目标恰 apprise;gh 面在 tools.mjs 由
+//   v2 注入 exec 捕获 argv 钉死;禁面符号零在场)。
 // 触发面:ANCHOR_SWEEP 读数 ok 且 finding>0(#184 要点);finding=0/求值面死/replay 重放 → 全 skip 留痕
 //   (审计重放零外发,ITEMIZE 回声律同款;无证据即无话)。工件形状破(逐行/计数自洽)也=不动作,
 //   交 G_ANCHOR_SWEEP 门拦(宁少算)。

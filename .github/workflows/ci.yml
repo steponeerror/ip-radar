@@ -4,7 +4,7 @@ on:
   push:
     branches: [master, demo]   # demo = 生产分支,push 面同样过 CI(CI-F1)
     tags: ['v*']        # tag push 也跑构建验证(spec Changes Checklist)
-    paths-ignore: ["assets/**", "LICENSE"]  # 纯图片/LICENSE 变更不跑 5 分钟 CI;**.md 不再忽略——STANDARD.md/GLOSSARY.md 变更须过 standard-check 审计门(终审修单 M5:md 全忽略曾使审计门恰在自家目标变更上永不运行)
+    paths-ignore: ["assets/**", "LICENSE"]  # 纯图片/LICENSE 变更不跑 5 分钟 CI;**.md 不再忽略——STANDARD.md 变更须过 ops_unit 的 standard-check 单测(终审修单 M5:md 全忽略曾使该门恰在自家目标变更上永不运行;#559 票 C:原 standard-check CI 审计步退役,单测在 ops_unit)
   pull_request:
     paths-ignore: ["assets/**", "LICENSE"]
 
@@ -42,20 +42,18 @@ jobs:
           name: frontend-dist
           path: frontend/dist
           retention-days: 1
-      # T6(2026-10-19): ops 标准答案集回归探针(golden cases)——faux provider 跑真 agent 回路,零 API 花费;
-      # 自带 fixture 判例树,不依赖嵌套 docs 仓(T1 docs skip 判例同型问题不存在),仅依赖
-      # node+npm 供给(本 job 已具备)+rg(ubuntu runner 不预装,#427 实测;下一步守卫装)。真模型 smoke 层
-      # 单列不进 CI(计划书 Task 6 Step 2)。沙箱断言面对 checkout 干净仓(同 仓内 step 均落 ignore 面)。
-      - name: Ops agent golden set (faux, no API spend)
+      # 依赖沉淀步(#559 票 C 起:旧 golden 回归探针与 selftest 伞面随 v1 引擎退役删除;
+      # 本步只剩 rg 安装守卫 + npm ci——下一步 output-contract 门靠它沉淀的 node_modules)。
+      # rg ubuntu runner 不预装(#427 实测,ops 测试真 spawn rg)。真模型 smoke 层单列不进 CI。
+      - name: ops deps (npm ci + rg)
         # #412 单包:依赖在 ops/ 包根一份 node_modules(旧 ops/agent 局部 npm ci 退役)
         working-directory: ops
         run: |
           command -v rg >/dev/null 2>&1 || sudo apt-get install -y -q ripgrep
           npm ci --no-fund --no-audit
-          node pipeline-core/golden/run-golden.mjs
       # #413:ops 跨目录产出契约对拍门——UI 健康轮经后端桥真跑到 CLOSE 后,UI 读面
-      # (GET /api/ops/packages 的函数体)必有本轮报告件;#434 起 UI 发现轮(agent.mjs 自写包的
-      # 接线,经 --fixtures faux 面)同门同持。拆掉 writeRoundReport 接线或挪走桥的
+      # (GET /api/ops/packages 的函数体)必有本轮报告件;#434 起 UI 发现轮同门同持。
+      # 拆掉 writeRoundReport 接线或挪走桥的
       # DOCS_ROOT 注入即红(#403 静默断供那一类)。门不通电等于没有门(ADR 0008):本门要三样
       # 供给凑齐——python + backend 依赖(本步装)、node 22(本 job 已有)、ops/node_modules
       # (上步 npm ci 沉淀)。backend job 不装 ops/node_modules,全量参考跑里它是 skip,所以
@@ -72,16 +70,8 @@ jobs:
         run: |
           python -m pip install -c constraints.txt -r requirements-dev.txt
           python -m pytest tests/test_ops_output_contract.py -q -p no:cacheprovider
-      # T2(2026-10-20): selftest 伞面入闸(架构审查 R3 候选 2)——lib.sh 四函数/语义门
-      # 24+ 例单测/prompt↔工具面同步闸/spawn 契约三层,此前全靠手跑。供给已就绪:
-      # node+node_modules(golden 步 npm ci 沉淀)/rg(上步守卫)/python3+curl+git
-      # (ubuntu-latest 自带,§7 feed fixture 用 http.server)。§1/§2/§6 真实 docs 仓
-      # 依赖断言在 CI checkout 无嵌套 docs 仓 → SKIP 行显式计 PASS
-      # (test_precedent_schema.py 同型)。§10 会再跑一遍 golden(faux,秒级)——
-      # 接受重复,不加条件分支:伞面绿=全部绿。
-      - name: Ops agent selftest (lib.sh + gate units + contract)
-        working-directory: ops
-        run: bash pipeline-core/selftest.sh
+      # (#559 票 C:原 selftest 伞面步随 v1 引擎退役整步删除——lib.sh/standard-check/
+      # spawn-contract 三个有用面已由 ops_unit job 里的 ops/agent-v2/tests/ 承接件覆盖。)
       # 说人话闸单测(pi 扩展 plain-language-gate 的纯扫描函数):词表语义与
       # ~/.pi/agent/scripts/check_plain_language.py 逐条对齐,防两侧漂移
       # (2026-11-03 黑话复发诊断的机制腿)。node ≥22.18 默认剥类型。
@@ -260,7 +250,8 @@ jobs:
   # #427:两套此前不在任何持门步里的测试进 CI,各自成 job、与 frontend/backend 并行,
   # 都在 backend job 跑完之前结束,可合并时间不变。
   # ① ops_unit:agent-v2 整套单测(`cd ops && npm test`;CI 实测 324 测 58 秒,8 条跳过逐条带
-  #    原因)——此前 CI 只跑 golden 对拍与 selftest 伞面。要四样供给:node + ops/node_modules、
+  #    原因)——#559 票 C 起它是 ops 唯一机检 job(旧 golden 对拍与 selftest 伞面已退役)。
+  #    要四样供给:node + ops/node_modules、
   #    rg、带 backend 依赖的 python(经 OPS_ADD_PYTHON 指给测试)。
   ops_unit:
     runs-on: ubuntu-latest

@@ -23,7 +23,10 @@ const LIBSH = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "lib
 // #558 收编:导出单源(原三份拷贝中 tools/breaker.mjs 的那份与本版语义不同——空串回
 // 落缺省而非 0、文案异形——不收编,留本地拷贝并自注;同形的只有 budget-guard readAddKnob)。
 export const readKnob = (name, raw, def) => { // raw=env 优先(测试注入)与 process.env 字面兜底的合成;非法=用法错
-  const s = raw ?? def;
+  // #559 票 C(待定项⑥):空串回落缺省(与 tools/breaker.mjs 旧 readKnob 判例同语义,#558
+  // 评审留的分叉就地收口)——`+"" === 0` 会把「没设好」静默变成帽 0=停用,危险;显式 "0" 仍合法。
+  let s = raw ?? def;
+  if (s === "") s = def;
   const v = +s;
   if (!Number.isFinite(v) || v < 0)
     throw Object.assign(new Error(`${name} 须为非负数,得到:${s}`), { usage: true });

@@ -6,7 +6,7 @@
 // Conversation.commit(tx.createTask) 绑 ops.discover-round 任务 → waitForTask → stdout
 // 末行=轮次信封 JSON(旧契约形;T5 冻结前不增删)。
 // 模型面:缺省=real(loadModels resolve("discover"));--fixtures DIR / FAUX_FIXTURES=faux
-// (fauxProvider 罐装 shortlist turns,零网络零花费——同旧 pipeline.mjs 显式 fixtures 律)。
+// (fauxProvider 罐装 shortlist turns,零网络零花费——同旧引擎 pipeline.mjs(#559 退役) 显式 fixtures 律)。
 // 轮 id 形状律(P2-5 对称面,旧 mkCtx:156 同律):YYYY-MM-DD-HHMM-discover(-rN),
 // 先于准入拒跑(note-9 同序:调用方错不被月帽掩蔽)。
 // 用法:node run-discover.mjs <roundId> [--fixtures DIR] [--db PATH] [--model provider/modelId]
@@ -21,7 +21,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { defineDoc } from "@earendil-works/pi-durable";
-import { DISCOVER_PIPELINE } from "../pipeline-core/pipeline.mjs"; // 零复制:SHORTLIST def(提示词键单源)
+import { DISCOVER_PIPELINE } from "../pipeline-core/pipeline/definitions.mjs"; // 零复制:SHORTLIST def(提示词键单源;#559 票 C 定义表单源迁此)
 import { DISCOVER_SHORTLIST_BENCH_PROMPT } from "../pipeline-core/artifacts.mjs"; // 基准提示词文件名单源(终审 P2-1:leak-check.mjs 缺省扫描面同源消费)
 import { DISCOVER_TOOLS_EXTENSION } from "./registry.mjs";
 import { openHarness } from "./entry.mjs";
@@ -52,7 +52,7 @@ export function shortlistBenchPromptPath() {
   return path.join(promptsRoot(), DISCOVER_SHORTLIST_BENCH_PROMPT);
 }
 
-// faux 模型面(旧 faux.mjs runFauxStep 同构:faux-discover-<键> + fixtures turns 罐装)
+// faux 模型面(旧引擎 faux.mjs(#559 退役) runFauxStep 同构:faux-discover-<键> + fixtures turns 罐装)
 export async function fauxBundle(fixturesDir) {
   const { fauxProvider, createModels } = await import("@earendil-works/pi-ai");
   const fx = JSON.parse(fs.readFileSync(path.join(fixturesDir, "shortlist.json"), "utf8"));
@@ -149,7 +149,7 @@ async function cliMain() {
   const args = process.argv.slice(2);
   const roundId = args[0] && !args[0].startsWith("--") ? args[0] : undefined // 位置首参=roundId(终审修复:flag 先于位置参时原 find 会把 flag 值误当 id);
   const flag = (name) => { const i = args.indexOf(`--${name}`); return i >= 0 ? args[i + 1] : undefined; };
-  if (!roundId) { usage(); process.exitCode = 2; } // exitCode 而非 exit:stdout 写入异步落管,process.exit 可截断单行信封(旧 pipeline.mjs:547 判例)
+  if (!roundId) { usage(); process.exitCode = 2; } // exitCode 而非 exit:stdout 写入异步落管,process.exit 可截断单行信封(旧引擎 pipeline.mjs(#559 退役):547 判例)
   else {
     if (flag("crash-after-phase")) process.env.OPS_V2_CRASH_AFTER_PHASE = flag("crash-after-phase");
     try {

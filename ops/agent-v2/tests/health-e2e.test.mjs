@@ -37,8 +37,7 @@ const BDEF = "https://www.binarydefense.com/banlist.txt";
 const CINS_SLUG = "https-cinsscore.com-list-ci-badguys.txt";
 const BDEF_SLUG = "https-www.binarydefense.com-banlist.txt";
 
-// 判例 fixture 文件(旧 selftest-pipeline.mjs PREC 逐字副本——synth.json 引用+锚域词表
-// 检索词双命中面;动它须同步旧 selftest)。
+// 判例 fixture 文件(判例库真形状——synth.json 引用+锚域词表检索词双命中面;机检=lib-sh.test §1)。
 const PREC_BODY = `---\nid: 2026-06-01-golden-aggregator\ndate: 2026-06-01\nsubject: fixture — 聚合器候选必须实测排他率\ncontext: >\n  聚合器形状候选,上游映射推断重叠不可信。\nhuman_ruling: >\n  实测排他率 50.0%,推翻 REJECT,立项。\nreward:\n  hard_gates:\n    exclusive_rate: "50.0%"\n  ruling_agreement: overruled\n---\n\n正文检索词:聚合器 排他率 回声 冻结 违例。\n`;
 
 // 世界装配:tmp DOCS 树 + 前置工件(01/02)+ 判例/规则库 + env 面。返回恢复函数。
