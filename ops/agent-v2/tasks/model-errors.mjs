@@ -18,12 +18,22 @@
 // (请求编号、时间戳、上游透传的限流计数)不算。实测形状 {"code":"1302"}(值带引号),
 // 宽容数字不带引号的写法。
 // 智谱账户级并发上限的正文码形:code 键值为 1302(2026-11-27 实测;单请求限流不带)
-const ACCOUNT_LIMIT_RE = /"code"\s*:\s*"?1302"?/;
+// #777:同 regex 收编 1308——账户级「使用上限」(时间窗配额耗尽,2026-12-02 16:28 实测报文:
+// 429 + 正文 {"code":"1308","message":"已达到 5 小时的使用上限…重置"})。等待重试要到重置点,
+// 同 1302 一样重试无效(AGENTS.md 并行派发纪律:账户级 429 判不可重试);1308 出现在别处
+// (请求编号/时间戳)不算,与 1302 收紧同律。
+const ACCOUNT_LIMIT_RE = /"code"\s*:\s*"?(?:1302|1308)"?/;
 const RATE_LIMIT_RE = /rate.?limit|too many requests/i; // 单请求限流的常见正文说法(无状态码前缀时兜底)
+// #777:账户级等价文案兜底——code 键缺席时,429 正文出现配额耗尽/使用上限的说法也判账户级
+// (pi-ai retry.js NON_RETRYABLE_PROVIDER_LIMIT_ERROR_PATTERN 同类判:quota exceeded/usage
+// limit 归订阅级不可重试)。措辞判不准的(泛 limit/速率说法)一律不收,且只在 429 分支生效
+// ——宁少判,判不准的维持现状重试。
+const ACCOUNT_QUOTA_TEXT_RE = /quota exceeded|usage (?:limit|cap)|使用上限/i;
 
 // classifyModelError(errorMessage) → "account_rate_limited" | "rate_limited" | null。
-//   account_rate_limited:HTTP 429 且正文 code 键值为 1302(账户级,不可重试)。
-//   rate_limited:429(非 code:"1302")或正文是限流的说法(单请求,可退避重试)。
+//   account_rate_limited:HTTP 429 且正文 code 键值为 1302/1308,或正文是配额耗尽/使用上限
+//     的说法(账户级,不可重试——#777 扩 1308/配额文案,2026-12-02 实测出处见 ACCOUNT_LIMIT_RE 注)。
+//   rate_limited:429(非账户级)或正文是限流的说法(单请求,可退避重试)。
 //   null:其余失败(500、普通异常文案、空串/非字符串)——分类缺席,走原 model_face 失败面。
 // 状态码取自前缀形状 "<status>:" / "(<status>):"(formatProviderError 两形);正文取首个
 // 冒号之后,避免把请求 id 之类的数字误当状态码("req 4292: …" 不匹配)。
@@ -33,7 +43,7 @@ export function classifyModelError(errorMessage) {
   const status = m ? m[1] : null;
   const body = m ? errorMessage.slice(m.index + m[0].length) : errorMessage;
   if (status === "429")
-    return ACCOUNT_LIMIT_RE.test(body) ? "account_rate_limited" : "rate_limited";
+    return (ACCOUNT_LIMIT_RE.test(body) || ACCOUNT_QUOTA_TEXT_RE.test(body)) ? "account_rate_limited" : "rate_limited";
   return RATE_LIMIT_RE.test(errorMessage) ? "rate_limited" : null;
 }
 
