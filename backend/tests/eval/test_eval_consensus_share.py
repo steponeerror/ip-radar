@@ -36,23 +36,24 @@ from ipdb._eval.suite import spearman
 def test_merge_groups_lineage_and_republish_chains():
     """真键 + 真转载链源名 + 两个不相关假名:同 LINEAGE_CLUSTERS 簇并成
     一组;spamhaus→emerging_threats→ustc_blackip 传递可达同组(#662 起
-    same_republish_chain 为有向可达,组合并面不变:转载者 ziyadnz 同簇
-    又同链,把 spamhaus 链并进聚合器家族组)。"""
+    same_republish_chain 为有向可达,组合并面不变)。ziyadnz 时代它经
+    簇+链把 spamhaus 链与 gorkemgun 并进家族组;随 2026-12-02 撤源
+    退场后,spamhaus 链改由 firehol(#665 直接声明 spamhaus)并簇,
+    gorkemgun 自成一组。"""
     srcs = (sorted(config.LINEAGE_CLUSTERS)
             + ["spamhaus", "emerging_threats", "ustc_blackip",
                "protonvpn", "x4bnet_vpn", "tor_exits", "danmeuk_tor",
                "gorkemgun_sgb_blocklist", "fake_a", "fake_b"])
     g = merge_groups(srcs)
-    # 组数:聚合器家族与 spamhaus 链 2 组(#464 时代)→ #662 起 ziyadnz
-    # 声明转载 spamhaus/ipsum 且 ziyadnz 在家族簇里,两并一 + protonvpn 链
-    # + tor 链 + 两个假名各一组
+    # 组数:家族簇+spamhaus 链(firehol→spamhaus,#665)并 1 + gorkemgun
+    # 独立 1 + protonvpn 链 + tor 链 + 两个假名各一组
     groups = {v for v in g.values()}
-    assert len(groups) == 5
+    assert len(groups) == 6
     assert g["spamhaus"] == g["ustc_blackip"] == g["emerging_threats"]
-    assert g["spamhaus"] == g["ziyadnz"] == g["ipsum"]   # #662:ziyadnz 声明转载,链并簇
-    # #687:ziyadnz 声明转载 gorkemgun,链并簇;gorkemgun 并进已有家族组,
-    # 组数不变(仍 5)
-    assert g["gorkemgun_sgb_blocklist"] == g["ziyadnz"]
+    assert g["spamhaus"] == g["firehol"] == g["ipsum"]   # #665:firehol 声明转载,链并簇
+    # ziyadnz 撤源(2026-12-02)后 gorkemgun 无链边,不再并进家族组
+    assert g["gorkemgun_sgb_blocklist"] == "grp:gorkemgun_sgb_blocklist"
+    assert g["spamhaus"] != g["gorkemgun_sgb_blocklist"]
     assert g["firehol"] == g["ipsum"] == g["greensnow"]  # 同簇同组
     assert g["x4bnet_vpn"] == g["protonvpn"]
     assert g["danmeuk_tor"] == g["tor_exits"]
@@ -66,9 +67,8 @@ def test_build_votes_merges_same_family_to_single_vote():
     """firehol+ipsum 同家族 → 合并后一组 → 章不进样本,单票丢弃 +1;
     ciarm+ipsum 两组 → 进样本。#665(2026-12-01)起 firehol 声明转载
     spamhaus 后 firehol×spamhaus 同族,第三方组换 ciarm(非派生、无
-    链边到 firehol)。夹具只放这三源:全名册下 ciarm 经 ziyadnz→ciarm
-    并入聚合器家族组(ziyadnz.py 注释同口径),此处「两组」依赖源清单
-    不含 ziyadnz。"""
+    链边到 firehol)。夹具只放这三源;旧注「全名册下 ciarm 经
+    ziyadnz→ciarm 并入聚合器家族组」随 2026-12-02 撤源失效。"""
     def ps(rows):
         out = {}
         for src, ip, ctype in rows:
@@ -365,8 +365,8 @@ def _m1_model_doc():
     """M1 用:25 个多票章(合并后 grp:firehol 与 grp:ciarm 各 n_multi=25,
     过 N_FLOOR=20)使 eligible_sources 非空;greensnow 的 declared_r 为空。
     #665(2026-12-01)起 firehol 声明转载 spamhaus 后两源同族,第二组源
-    换 ciarm(非派生、无链边到 firehol;夹具只放这两组,全名册下 ciarm
-    经 ziyadnz→ciarm 并入聚合器家族组,见 test_build_votes… 注)。"""
+    换 ciarm(非派生、无链边到 firehol;夹具只放这两组;旧注「全名册下
+    ciarm 经 ziyadnz→ciarm 并入聚合器家族组」随 2026-12-02 撤源失效)。"""
     pairs = {"firehol": [[f"10.0.0.{i}", "bot", None] for i in range(25)],
              "ciarm": [[f"10.0.0.{i}", "bot", None] for i in range(25)],
              "greensnow": [[f"10.9.9.{i}", "bot", None] for i in range(3)],

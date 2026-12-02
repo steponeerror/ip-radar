@@ -39,21 +39,10 @@ def test_republishes_closure_covers_production_anchors():
         "danmeuk_tor": ("tor_exits",),
         "firehol": ("greensnow", "spamhaus", "emerging_threats",
                     "ustc_blackip"),
-        "ziyadnz": ("ciarm", "spamhaus", "ipsum", "emerging_threats",
-                    "gorkemgun_sgb_blocklist"),
-        # #641(2026-11-29):整份照搬 CINS Army;#662(2026-11-30)补 spamhaus
-        # (DROP 行单标签逐条精确相等)与 ipsum(「Stamparm IPsum」标签行逐条
-        # 相等);读数 docs/reports/2026-11-29-add-sources/662-ziyadnz-转载
-        # 关系/fact-pack.md §3。#687(2026-11-30)补 gorkemgun_sgb_blocklist:
-        # 「SGB (Turkiye)」标签行 10,000(每来源上限 1 万)与 sgb_ipv4.txt
-        # 逐条精确相等 100%;读数 docs/reports/2026-11-30-add-sources-mw/
-        # usom/fact-pack.md。#665(2026-12-01)补 emerging_threats(#662 曾裁
-        # 不声明,标签归属无据;改按直接条目级包含读数 1,752/1,774 =
-        # 98.76% ≥95% 声明线,主人裁;读数 docs/reports/2026-11-29-
-        # add-sources/665-firehol-republish/fact-pack.md §5)。firehol
-        # 同票扩四锚:level1 对链并集面库内覆盖 92.31%,计分模拟与回放门
-        # 改前改后读数逐位不变(同上 fact-pack §3/§4),声明只动评测
-        # 独立性。
+        # ziyadnz 五锚(ciarm/spamhaus/ipsum/emerging_threats/
+        # gorkemgun_sgb_blocklist,#641/#662/#687/#665)随 2026-12-02 撤源
+        # 退场;历史读数 docs/reports/2026-11-29-add-sources/662-ziyadnz-转载
+        # 关系/fact-pack.md §3 与 CHANGELOG 2026-10-18/2026-12-02 条。
         # #685(2026-11-30):maltrail_mass_scanner 名单 19,200 条里 5,453 条
         # (28.4%)落在 scanner_ranges 自报段内,censys 等块的出处行直接
         # 指向 MISP censys-scanning 列表(设计读数 2026-11-30,主会话

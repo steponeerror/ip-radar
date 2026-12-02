@@ -38,7 +38,6 @@ https://www.binarydefense.com/banlist.txt # binarydefense
 https://danger.rulez.sk/projects/bruteforceblocker/blist.php # bruteforce
 https://cinsscore.com/list/ci-badguys.txt # ciarm
 https://raw.githubusercontent.com/CriticalPathSecurity/Public-Intelligence-Feeds/master/cps-collected-iocs.txt # cps_collected_iocs
-https://raw.githubusercontent.com/duggytuxy/Data-Shield_IPv4_Blocklist/main/prod_data-shield_ipv4_blocklist.txt # data_shield
 https://feeds.dshield.org/block.txt # dshield
 https://rules.emergingthreats.net/fwrules/emerging-Block-IPs.txt # emerging_threats
 https://raw.githubusercontent.com/f3cSystems/BlockList_IP/main/blacklist.csv # f3csystems
@@ -82,7 +81,6 @@ https://raw.githubusercontent.com/firehol/blocklist-ipsets/master/firehol_level2
 https://raw.githubusercontent.com/firehol/blocklist-ipsets/master/firehol_abusers_30d.netset # firehol
 https://raw.githubusercontent.com/firehol/blocklist-ipsets/master/firehol_proxies.netset # firehol
 https://raw.githubusercontent.com/romainmarcoux/malicious-ip/master/full-300k-aa.txt # malicious_ip
-https://raw.githubusercontent.com/ziyadnz/threat-intel-ip-feeds/master/output/blacklist.csv # ziyadnz(审后补 reviewer P1-1,旧扫描截断形修全)
 https://raw.githubusercontent.com/romainmarcoux/malicious-ip/master/full-300k-ab.txt # malicious_ip
 https://raw.githubusercontent.com/romainmarcoux/malicious-ip/master/full-300k-ac.txt # malicious_ip
 https://raw.githubusercontent.com/romainmarcoux/malicious-ip/master/full-300k-ad.txt # malicious_ip

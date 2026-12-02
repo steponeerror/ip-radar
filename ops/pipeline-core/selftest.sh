@@ -275,7 +275,8 @@ grep -qx 'https://www.binarydefense.com/banlist.txt' <<<"$EFU" \
 # 2026-11-29 上调 120→121:补 voipbl(#642)端点行 1 条。
 # 2026-11-30 上调 121→124:补 dataplane dnsrdany / sshclient / vncrfb 端点行 3 条(#686)。
 # 2026-11-30 上调 124→125:补 maltrail_mass_scanner 端点行 1 条(#685)。
-EFU_BASELINE=125
+# 2026-12-02 下调 125→123:撤源 data_shield/ziyadnz(净影响评估 #18,删 2 行 URL;同族第五处联动,manifest 同步门随票改)。
+EFU_BASELINE=123
 [[ "$(wc -l <<<"$EFU")" -ge "$EFU_BASELINE" ]] \
   && ok "urls:清单条数 ≥ 基线 $EFU_BASELINE(防漂移)" || bad "urls:清单条数 ≥ 基线 $EFU_BASELINE(防漂移)"
 ! grep -qv '^https://' <<<"$EFU" \

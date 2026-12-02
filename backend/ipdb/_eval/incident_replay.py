@@ -99,37 +99,40 @@ def replay_dns114_false_corroboration() -> dict:
     载入面:两事故源都 opt-in infra 排除,114.114.114.114 的指控根本
     进不了投影(回声无从形成)。评分面:dedup_lineage 把系数不高于
     最强非 derived 源的聚合器剔掉(派生指控不双计)。
+
+    夹具源注:历史事故源 = cps+ziyadnz(2026-10-24);ziyadnz 已于
+    2026-12-02 撤源(净影响 #18),回放改用 cps+otx——同为 derived=True
+    + infra_noise_filter=True 的聚合器(r 均 0.55),机制形状不变,
+    防线钉的仍是「双聚合器互证」这个形状而非具体源名。
     """
     from .._sources.cps_collected_iocs import CpsCollectedIocsSource
-    from .._sources.ziyadnz import ZiyadnzSource
+    from .._sources.otx import OtxSource
     fs = None                      # first_seen=None → 衰减系数 1.0,纯形状
     pool_alone = accuser_pool([(_INDEPENDENT, 0.80, fs)])
     pool_echo = accuser_pool(
         [(_INDEPENDENT, 0.80, fs),
-         ("ziyadnz", 0.55, fs), ("cps_collected_iocs", 0.50, fs)])
+         ("otx", 0.55, fs), ("cps_collected_iocs", 0.50, fs)])
     conf_alone = assertion_confidence([c for _, c in pool_alone])
     conf_echo = assertion_confidence([c for _, c in pool_echo])
     with tempfile.TemporaryDirectory() as td:
         d = Path(td)
-        (d / "ziyadnz.csv").write_text(
-            "ip,type,is_cidr,sources,source_count,category,confidence,"
-            "first_seen,last_seen\n"
-            "114.114.114.114,ipv4,no,\"RTBH|DROP\",2,spamhaus,50,"
-            "2026-10-24,2026-10-24\n"
-            f"{_CTRL}23,ipv4,no,\"RTBH\",1,spamhaus,50,"
-            "2026-10-24,2026-10-24\n", encoding="utf-8")
+        # otx 落盘形状 = download() 的累积 csv:[indicator, ctype, protocol,
+        # modified](otx.py harvest 同口径;数据自造,非原值拷贝)
+        (d / "otx_ips.csv").write_text(
+            "114.114.114.114,blacklist,,2026-10-24T00:00:00\n"
+            f"{_CTRL}23,blacklist,,2026-10-24T00:00:00\n", encoding="utf-8")
         (d / "cps_collected_iocs.txt").write_text(
             f"114.114.114.114\n{_CTRL}24\n", encoding="utf-8")
-        zs = ZiyadnzSource(data_dir=d)
+        os_ = OtxSource(data_dir=d)
         cs = CpsCollectedIocsSource(data_dir=d)
-        nz, nc = zs.rebuild(), cs.rebuild()
+        nz, nc = os_.rebuild(), cs.rebuild()
         checks = [
             _chk("echo_cannot_form_at_load",
                  nz == 1 and nc == 1,
-                 f"rebuild 键数 ziyadnz={nz}/cps={nc}(各剩 1 对照键,"
+                 f"rebuild 键数 otx={nz}/cps={nc}(各剩 1 对照键,"
                  "114.114.114.114 双双载入面被排)"),
             _chk("incident_ip_absent_from_both_projections",
-                 not zs.query("114.114.114.114")
+                 not os_.query("114.114.114.114")
                  and not cs.query("114.114.114.114"),
                  "两源投影均无 114.114.114.114 指控 → corroborated 无从为真"),
             _chk("scoring_dedup_drops_derived_echo",
@@ -138,7 +141,7 @@ def replay_dns114_false_corroboration() -> dict:
                  f"独立票 {len(pool_alone)}→{len(pool_echo)},"
                  f"conf {conf_alone}→{conf_echo}(聚合器派生不双计)"),
             _chk("raw_files_untouched",
-                 "114.114.114.114" in (d / "ziyadnz.csv").read_text(
+                 "114.114.114.114" in (d / "otx_ips.csv").read_text(
                      encoding="utf-8")
                  and "114.114.114.114" in (d / "cps_collected_iocs.txt")
                  .read_text(encoding="utf-8"),
@@ -147,8 +150,9 @@ def replay_dns114_false_corroboration() -> dict:
     return _report(
         "dns114-false-corroboration",
         "114.114.114.114 被 cps+ziyadnz 互相印证打惡意(2026-10-24,"
-        "#183/ADR 0008 事故②)——转载回声被算独立印证",
-        "载入面:两源 infra_noise_filter=True(ziyadnz.py/"
+        "#183/ADR 0008 事故②)——转载回声被算独立印证;ziyadnz 撤源后"
+        "回放夹具换同形状的 cps+otx(2026-12-02)",
+        "载入面:两源 infra_noise_filter=True(otx.py/"
         "cps_collected_iocs.py);评分面:_logodds.dedup_lineage"
         "(DERIVED_SOURCES 派生剔除)",
         checks,
@@ -177,7 +181,7 @@ def replay_aggregator_derived_reversal() -> dict:
     pool_alone = accuser_pool([(_INDEPENDENT, 0.80, fs)])
     pool_plus = accuser_pool(
         [(_INDEPENDENT, 0.80, fs),
-         ("ziyadnz", 0.55, fs), ("cps_collected_iocs", 0.50, fs)])
+         ("otx", 0.55, fs), ("cps_collected_iocs", 0.50, fs)])
     with tempfile.TemporaryDirectory() as td:
         d = Path(td)
         (d / "ctrl.txt").write_text(
@@ -192,9 +196,9 @@ def replay_aggregator_derived_reversal() -> dict:
             aborted, abort_detail = True, "对照闸拒 → 不出排他率数字"
     checks = [
         _chk("aggregators_in_runtime_derived_set",
-             {"ziyadnz", "cps_collected_iocs", "malicious_ip"} <= derived_now,
-             f"运行时 DERIVED_SOURCES 含双翻案源+malicious_ip"
-             f"(共 {len(derived_now)} 员)"),
+             {"otx", "cps_collected_iocs", "malicious_ip"} <= derived_now,
+             f"运行时 DERIVED_SOURCES 含聚合器成员(ziyadnz 撤源后以"
+             f" otx 替形;共 {len(derived_now)} 员)"),
         _chk("derived_echo_adds_no_independent_vote",
              len(pool_alone) == len(pool_plus) == 1
              and assertion_confidence([c for _, c in pool_alone])
@@ -206,7 +210,8 @@ def replay_aggregator_derived_reversal() -> dict:
     return _report(
         "aggregator-derived-reversal",
         "聚合器派生指控被映射推断当独立源计(或被推断当纯回声拒收),"
-        "2026-10-18 实测排他率双翻案:malicious-ip 82.7%/ziyadnz 44.7%",
+        "2026-10-18 实测排他率双翻案:malicious-ip 82.7%/ziyadnz 44.7%"
+        "(ziyadnz 已撤源,2026-12-02;翻案史实与读数见 CHANGELOG/注 18)",
         "registry 的 _apply_derived_sources(derived=True 灌装)+ _logodds."
         "dedup_lineage + _eval/exclusive.py 对照闸;门表实测律在 ops "
         "discover SKILL(人环节)",

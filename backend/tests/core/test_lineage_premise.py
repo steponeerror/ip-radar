@@ -1,7 +1,8 @@
 """转载判式「剔弱侧」前提钉(#723;事实包
 docs/reports/2026-11-26-arch-r4-landing/723-facts/findings.md §2–3,
 2026-12-01 逐对实测 15 对:「转载者 > 原创者」0 对、平手 1 对
-ziyadnz×ipsum 0.55=0.55)。
+ziyadnz×ipsum 0.55=0.55;该平手对随 2026-12-02 撤源消失,断言按性质
+写,再现平手对自动进钉)。
 
 钉住的前提:声明 r 域里,`LINEAGE_ANCHORS` 全集(registry 按 republishes
 声明灌装,#464 卡2上半)不存在转载者比原创者更可靠的对——锚判式
@@ -41,9 +42,9 @@ def test_lineage_anchor_declared_r_at_least_target():
 
 def test_lineage_tie_pair_drops_republisher_side():
     """平手对(声明 r 相等)单独断言:判式「相等也剔」必须剔转载侧
-    (宁少算),不许剔原创。现状唯一平手 = ziyadnz×ipsum 0.55=0.55
-    (#723 事实包 §3 #13);断言按性质写,不点名源——新平手对自动
-    进本断言。"""
+    (宁少算),不许剔原创。#723 时代唯一平手 = ziyadnz×ipsum 0.55=0.55
+    (事实包 §3 #13;2026-12-02 撤源后现役声明域无平手对,本断言
+    按性质写不点名源——新平手对自动进本断言)。"""
     for target in sorted(LINEAGE_ANCHORS):
         for anchor in LINEAGE_ANCHORS[target]:
             r_target = SOURCE_RELIABILITY[target]
