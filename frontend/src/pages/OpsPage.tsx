@@ -59,7 +59,7 @@ import { getAgentConfigCache, setAgentConfigCache } from "./agentConfigCache"; /
 // 后端扩槽时这里跟——格子恒显,未配置也可见,「列出全部」同律)
 const TOOL_KEY_IDS = ["jina"] as const;
 function ConfigSection({ onUnauthorized }: { onUnauthorized: () => void }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [cfg, setCfg] = useState<OpsAgentConfig | null>(null);
   const [modelHealth, setModelHealth] = useState("");
   const [modelDiscover, setModelDiscover] = useState("");
@@ -327,21 +327,32 @@ function ConfigSection({ onUnauthorized }: { onUnauthorized: () => void }) {
   };
 
   // #781 孤儿草稿(review S-1):草稿按供应商 id 存、不清(design §1.3),
-  // 某家两轮都不用时草稿页面看不见但「保存全部」照提交。行内列名字可点:
-  // 默认把健康轮切到那家让草稿可见(已在任一轮选中就不是孤儿,防御再判;
-  // tool_keys 不进此行——工具密钥格恒显,草稿永远可见,无孤儿形态)。
+  // 某家两轮都不用时草稿页面看不见但「保存全部」照提交。行内列名字可点。
+  // 判据(#792 评审 P1)=「草稿对应的输入框当前没渲染」:输入框只在
+  // (!configured || isReplacing) 且格子在场时渲染(OpsPage renderKeyCell),
+  // 所以隐藏 = api_keys 格不在两轮选中集合,或已配置且不在更换态;
+  // 工具密钥格恒显,只看后半句(已配置+取消更换的 jina 草稿同样要列)。
   const hiddenDrafts = () => {
     const selected = new Set([splitQualified(modelHealth).pid, splitQualified(modelDiscover).pid]);
-    return [...new Set(Object.entries(keyInputs)
-      .filter(([cellKey, raw]) => raw.trim() && cellKey.startsWith("api_keys:")
-        && !selected.has(cellKey.slice("api_keys:".length)))
-      .map(([cellKey]) => cellKey.slice("api_keys:".length)))];
+    const out: string[] = [];
+    for (const [cellKey, raw] of Object.entries(keyInputs)) {
+      if (!raw.trim()) continue; // 空串/空格 = save() 同口径跳过
+      const [kind, id] = cellKey.split(":");
+      const displayed = kind === "api_keys" ? selected.has(id) : true;
+      if (!displayed || (cfg![kind]?.[id]?.configured && !replacing.has(cellKey))) out.push(id);
+    }
+    return [...new Set(out)];
   };
 
   const jumpToDraft = (pid: string) => {
-    if (keyOwner(pid) != null) return; // 已在某轮选中:不重复切(孤儿判据已排除,防御)
-    const first = cfg!.catalog[pid]?.[0]?.id;
-    setModelHealth(`${pid}/${first ?? splitQualified(modelHealth).mid}`); // 级联落首家,同供应商 onChange
+    if (keyOwner(pid) == null) {
+      const first = cfg!.catalog[pid]?.[0]?.id;
+      setModelHealth(`${pid}/${first ?? splitQualified(modelHealth).mid}`); // 级联落首家,同供应商 onChange
+    }
+    // P1(#792 评审):已配置格的输入框只在更换态渲染——点名字先把更换框
+    // 撩开,草稿才真的可见(未配置格本就渲染输入框,加进集合无副作用)
+    const cellKey = `api_keys:${pid}`;
+    if (!replacing.has(cellKey)) setReplacing((s) => new Set(s).add(cellKey));
   };
 
   // 清除单格(#742 B 案,#767 扩):204 → 重拉(回落 env/未配置);404 → 后端未支持,
@@ -369,6 +380,9 @@ function ConfigSection({ onUnauthorized }: { onUnauthorized: () => void }) {
       })
       .finally(() => setClearingId(null));
   };
+
+  // S-1(#792 评审):提示行判据每渲染算一次,存常量,不在 JSX 里算两遍
+  const drafts = hiddenDrafts();
 
   return (
     <section aria-label={t("ops.cfg.title")}>
@@ -407,13 +421,14 @@ function ConfigSection({ onUnauthorized }: { onUnauthorized: () => void }) {
           {/* 「只写不回显」说明全节只此一次(D-08;#150 同律,位置升到两轮块下) */}
           <p className="mt-2 text-[11px] text-zinc-500">{t("ops.cfg.keysNote")}</p>
           {/* #781 孤儿草稿提示行(review S-1 / design §1.3):保存成功草稿
-              清空后自然消失;名字可点切回对应轮块 */}
-          {hiddenDrafts().length > 0 && (
+              清空后自然消失;名字可点切回对应轮块/撩开更换框。P2:分隔符
+              按界面语言,英文用逗号,中文用顿号(useI18n locale,不加键) */}
+          {drafts.length > 0 && (
             <p className="mt-2 text-[11px] text-zinc-500">
               {t("ops.cfg.unsavedKeyDrafts")}
-              {hiddenDrafts().map((pid, i) => (
+              {drafts.map((pid, i) => (
                 <span key={pid}>
-                  {i > 0 && "、"}
+                  {i > 0 && (locale === "en" ? ", " : "、")}
                   <button
                     type="button"
                     onClick={() => jumpToDraft(pid)}
