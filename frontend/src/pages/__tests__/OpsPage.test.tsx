@@ -909,6 +909,88 @@ describe("OpsPage — 设置页 combobox + 密钥跟供应商走(票 #767)", () 
     expect(key.type).toBe("password");
   });
 
+  // 票 #781 孤儿草稿(review S-1 / 设计稿 §1.3):草稿按供应商 id 存、不清,
+  // 某家两轮都不用时草稿页面看不见但「保存全部」照提交——加提示行列名,
+  // 点名字把健康轮切到那家让草稿可见(默认健康轮;已在任一轮选中就不是孤儿)。
+  it("#781·a:选 A 填 key → 切 B → 保存前提示行显 A 的名字;无孤儿时不显", async () => {
+    vi.mocked(getOpsAgentConfig).mockResolvedValue({ ...CFG_MOCK, api_keys: {} });
+    renderOps();
+    goSubTab("Settings");
+    const provider = await screen.findByRole("combobox", { name: /health-round provider/i });
+    // 无草稿无孤儿 → 行不在
+    expect(screen.queryByText(/Unsaved key drafts:/i)).toBeNull();
+    await openCombobox(provider);
+    fireEvent.click(screen.getByRole("option", { name: /^fake-prov/ }));
+    const key = await screen.findByPlaceholderText("Enter the API key for fake-prov");
+    fireEvent.change(key, { target: { value: "sk-ant-4321" } });
+    // 切回 zai:fake-prov 的草稿变孤儿(页面看不见),提示行显名字
+    await openCombobox(provider);
+    fireEvent.click(screen.getByRole("option", { name: /^zai-coding-cn/ }));
+    expect(await screen.findByText(/Unsaved key drafts:/i)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "fake-prov" })).toBeTruthy();
+  });
+
+  it("#781·b:点名字把健康轮切到那家,草稿值随选可见", async () => {
+    vi.mocked(getOpsAgentConfig).mockResolvedValue({ ...CFG_MOCK, api_keys: {} });
+    renderOps();
+    goSubTab("Settings");
+    const provider = await screen.findByRole("combobox", { name: /health-round provider/i });
+    await openCombobox(provider);
+    fireEvent.click(screen.getByRole("option", { name: /^fake-prov/ }));
+    const key = await screen.findByPlaceholderText("Enter the API key for fake-prov");
+    fireEvent.change(key, { target: { value: "sk-ant-4321" } });
+    await openCombobox(provider);
+    fireEvent.click(screen.getByRole("option", { name: /^zai-coding-cn/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "fake-prov" }));
+    expect((screen.getByRole("combobox", { name: /health-round provider/i }) as HTMLInputElement).value).toMatch(/fake-prov/);
+    expect(((await screen.findByLabelText("fake-prov")) as HTMLInputElement).value).toBe("sk-ant-4321");
+    // 草稿随选可见 → 孤儿行消失
+    await waitFor(() => expect(screen.queryByText(/Unsaved key drafts:/i)).toBeNull());
+  });
+
+  // P1(#792 评审):已配置格「更换 → 填新值 → 取消更换」输入框收起但草稿
+  // 还在、保存照提交——提示行列出该家;点名字撐开更换框让草稿可见;
+  // 保存载荷里确有新值。修前(判据只看「不在两轮选中集合」)红。
+  it("#781·c:已配置→更换→填→取消更换 → 提示行列出;点名字撐开更换框;保存载荷有新值", async () => {
+    vi.mocked(putOpsAgentConfig).mockResolvedValue(CFG_MOCK);
+    renderOps();
+    goSubTab("Settings");
+    // 修前:行不在(判据漏了这个形态)
+    expect(screen.queryByText(/Unsaved key drafts:/i)).toBeNull();
+    fireEvent.click((await screen.findAllByRole("button", { name: "Replace" }))[0]); // 健康块 zai 格
+    const key = screen.getByLabelText("zai-coding-cn") as HTMLInputElement;
+    fireEvent.change(key, { target: { value: "sk-new-777" } });
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" })); // 取消更换:输入框收起,草稿还在
+    expect(screen.queryByLabelText("zai-coding-cn")).toBeNull();
+    expect(await screen.findByText(/Unsaved key drafts:/i)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "zai-coding-cn" })).toBeTruthy();
+    // 点名字:撐开更换框,草稿值随选可见
+    fireEvent.click(screen.getByRole("button", { name: "zai-coding-cn" }));
+    expect(((await screen.findByLabelText("zai-coding-cn")) as HTMLInputElement).value).toBe("sk-new-777");
+    fireEvent.click(screen.getByRole("button", { name: "Save all" }));
+    await waitFor(() => expect(vi.mocked(putOpsAgentConfig)).toHaveBeenCalledWith({
+      model_health: "zai-coding-cn/glm-5.3-flash",
+      model_discover: "zai-coding-cn/glm-5.3",
+      api_keys: { "zai-coding-cn": "sk-new-777" },
+    }));
+  });
+
+  it("#781·d:S-3:只打空格的草稿不列;jina 已配置+取消更换的草稿列进提示行", async () => {
+    renderOps();
+    goSubTab("Settings");
+    fireEvent.click((await screen.findAllByRole("button", { name: "Replace" }))[1]); // jina 格
+    fireEvent.change(screen.getByLabelText("jina"), { target: { value: "   " } });
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    // 只打空格 = 空草稿(save() 同口径跳过):行不出现
+    expect(screen.queryByText(/Unsaved key drafts:/i)).toBeNull();
+    fireEvent.click(screen.getAllByRole("button", { name: "Replace" })[1]);
+    fireEvent.change(screen.getByLabelText("jina"), { target: { value: "jina_new_9" } });
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    // jina 草稿有值、输入框已收起 → 列进提示行(工具密钥同判)
+    expect(await screen.findByText(/Unsaved key drafts:/i)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "jina" })).toBeTruthy();
+  });
+
   it("S13:成本提示有价显 / 无价隐(目录可得才显)", async () => {
     renderOps();
     goSubTab("Settings");
