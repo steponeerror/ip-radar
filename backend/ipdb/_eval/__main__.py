@@ -681,13 +681,7 @@ def run_readout(registry, out_dir, *, assets_dir=None, keysets_dir=None,
     return md_path, items, readout
 
 
-def main(argv=None):
-    # #489: mirror-sync 子动作先行分派(同步契约单源入口, 月轮三拉取面
-    # 调用):动作词不是 source 名, 主 parser 的旗标面对它无意义;独立
-    # 小 parser 免去主 parser 全家旗标的重量, 且零环境变量依赖。
-    argv = list(sys.argv[1:] if argv is None else argv)
-    if argv and argv[0] == "mirror-sync":
-        sys.exit(mirror_sync_cli(argv[1:]))
+def build_parser() -> argparse.ArgumentParser:  # #726:自 main 纯移动,旗标面唯一构建点
     p = argparse.ArgumentParser(prog="python -m ipdb._eval")
     p.add_argument("source", nargs="?", help="source name to evaluate")
     p.add_argument("--rebuild", action="store_true", help="rebuild frozen benchmark corpus")
@@ -814,6 +808,17 @@ def main(argv=None):
                    help="run 级 seed(T2 纪律: 显式传则可复现; 缺省 = "
                         "各入口稳定缺省 —— sentinel 名派生 / gate 随机但落报告)")
     p.add_argument("--json", action="store_true", help="机器可读 JSON 到 stdout")
+    return p
+
+
+def main(argv=None):
+    # #489: mirror-sync 子动作先行分派(同步契约单源入口, 月轮三拉取面
+    # 调用):动作词不是 source 名, 主 parser 的旗标面对它无意义;独立
+    # 小 parser 免去主 parser 全家旗标的重量, 且零环境变量依赖。
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if argv and argv[0] == "mirror-sync":
+        sys.exit(mirror_sync_cli(argv[1:]))
+    p = build_parser()
     args = p.parse_args(argv)
 
     # --temporal 只读已落盘 model 历史,不碰 registry/DB —— 前置于 load_db
