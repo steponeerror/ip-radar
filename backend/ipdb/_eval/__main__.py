@@ -27,7 +27,8 @@ from . import gate_mirror
 from .ablation import run_ablation
 from .assets import fingerprint
 from .benign import BenignChecker
-from .corpus import Corpus, build_benchmark, sample_source_ips, stable_seed
+from .corpus import (Corpus, build_benchmark, sample_source_ips_with_stats,
+                     stable_seed)
 from .exclusive import ControlAbort, DEFAULT_SEED
 from .independence import oc_suspicion_pairs
 from .metrics import (compute_other_distribution, mc, cg, conflict, oc,
@@ -333,9 +334,11 @@ def run_for_source(source_name: str, registry=None, corpus_path=CORPUS_PATH,
     run_seed = run_seed if run_seed is not None else secrets.randbits(64)
     # dynamic candidate stratum: fresh sample each run.
     src_obj = next((s for s in registry.sources if s.name == source_name), None)
+    sampling_stats = None
     if src_obj is not None:
-        corpus.candidate_ips = sample_source_ips(src_obj, config.CORPUS_CANDIDATE_N,
-                                                 rng, run_seed=run_seed)
+        # #747:采样带跳过统计(二进制文件/非法 token 计数写进该源样本工件)
+        corpus.candidate_ips, sampling_stats = sample_source_ips_with_stats(
+            src_obj, config.CORPUS_CANDIDATE_N, rng, run_seed=run_seed)
 
     baseline, candidate_snap = run_ablation(registry.lookup, registry.toggle,
                                             source_name, corpus)
@@ -370,8 +373,24 @@ def run_for_source(source_name: str, registry=None, corpus_path=CORPUS_PATH,
                      rc_history=_rc_history(source_name, Path(out_dir) / "model"))
     md, js = write_report(source_name, verdict, metrics, corpus, out_dir,
                           run_seed=run_seed, eval_env=eval_env(),
-                          sampling_fingerprint=fingerprint(corpus.candidate_ips))
+                          sampling_fingerprint=fingerprint(corpus.candidate_ips),
+                          sampling_stats=sampling_stats)
     return md, js, verdict
+
+
+def _print_sampling_skip(js, source_name: str | None = None) -> None:
+    """#747:人读路径末尾打采样跳过行(工件里键恒在,stdout 只在有跳过时
+    占一行;行文案 = 任务书钦定「采样跳过: 二进制 N 文件, 非法 token M」)。
+    source_name 缺省 None(单源路径自名);--all 传源名,免得行被 grep/tail
+    单独拽出来时无主(评审建议 4)。"""
+    try:
+        st = json.loads(Path(js).read_text()).get("sampling_stats") or {}
+    except (OSError, ValueError):
+        return
+    if st.get("skipped_binary_files", 0) or st.get("invalid_ip_tokens", 0):
+        prefix = f"  {source_name}: " if source_name else ""
+        print(f"{prefix}采样跳过: 二进制 {st.get('skipped_binary_files', 0)} 文件, "
+              f"非法 token {st.get('invalid_ip_tokens', 0)}")
 
 
 def _load_prev_action_block(out_dir: Path) -> tuple[list, dict]:
@@ -1587,8 +1606,9 @@ def main(argv=None):
             print(json.dumps(results, ensure_ascii=False))
             return
         for s in _evaluable:
-            _, _, v = run_for_source(s.name, registry=registry)
+            _, js, v = run_for_source(s.name, registry=registry)
             print(f"{s.name:<20} {v.state}")
+            _print_sampling_skip(js, source_name=s.name)   # #747:有跳过才占一行
         for s in _excluded_srcs:
             print(f"{s.name:<20} eval-excluded(评估面恒禁用)")
         return
@@ -1608,8 +1628,9 @@ def main(argv=None):
         # 复用 write_report 的 render_json 序列化(顶层已含 source/generated_at)
         print(json.dumps(json.loads(Path(js).read_text()), ensure_ascii=False))
         return
-    md, _, v = run_for_source(args.source, registry=registry)
+    md, js, v = run_for_source(args.source, registry=registry)
     print(f"{args.source}: {v.state}\n  report: {md}")
+    _print_sampling_skip(js)                  # #747:有跳过才占一行
 
 
 if __name__ == "__main__":
