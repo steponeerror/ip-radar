@@ -378,15 +378,18 @@ def run_for_source(source_name: str, registry=None, corpus_path=CORPUS_PATH,
     return md, js, verdict
 
 
-def _print_sampling_skip(js) -> None:
+def _print_sampling_skip(js, source_name: str | None = None) -> None:
     """#747:人读路径末尾打采样跳过行(工件里键恒在,stdout 只在有跳过时
-    占一行;行文案 = 任务书钦定「采样跳过: 二进制 N 文件, 非法 token M」)。"""
+    占一行;行文案 = 任务书钦定「采样跳过: 二进制 N 文件, 非法 token M」)。
+    source_name 缺省 None(单源路径自名);--all 传源名,免得行被 grep/tail
+    单独拽出来时无主(评审建议 4)。"""
     try:
         st = json.loads(Path(js).read_text()).get("sampling_stats") or {}
     except (OSError, ValueError):
         return
     if st.get("skipped_binary_files", 0) or st.get("invalid_ip_tokens", 0):
-        print(f"采样跳过: 二进制 {st.get('skipped_binary_files', 0)} 文件, "
+        prefix = f"  {source_name}: " if source_name else ""
+        print(f"{prefix}采样跳过: 二进制 {st.get('skipped_binary_files', 0)} 文件, "
               f"非法 token {st.get('invalid_ip_tokens', 0)}")
 
 
@@ -1605,7 +1608,7 @@ def main(argv=None):
         for s in _evaluable:
             _, js, v = run_for_source(s.name, registry=registry)
             print(f"{s.name:<20} {v.state}")
-            _print_sampling_skip(js)          # #747:有跳过才占一行
+            _print_sampling_skip(js, source_name=s.name)   # #747:有跳过才占一行
         for s in _excluded_srcs:
             print(f"{s.name:<20} eval-excluded(评估面恒禁用)")
         return

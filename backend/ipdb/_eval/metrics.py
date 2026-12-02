@@ -127,11 +127,14 @@ def fp_proxy(candidate_mc_ips: list[str], benign) -> Metric:
 
 def other_pct(source_pairs_by_type: dict[str, int]) -> Metric:
     """Fraction of the candidate source's rows mapping to 'other'.
-    #747:invalid_ips 是跳过计数不是类型票,不入分母(other% 不被稀释)。"""
-    total = sum(v for k, v in source_pairs_by_type.items()
-                if k != "invalid_ips") or 1
+    #747:`_invalid_ips` 是跳过计数不是类型票,不入分母(other% 不被稀释)。
+    下划线前缀 = 标记键,不与 classification_type 命名空间共用(评审记一笔
+    B:今天没有叫 invalid_ips 的类型,一旦有就撞,前缀根除)。"""
+    counted = sum(v for k, v in source_pairs_by_type.items()
+                  if k != "_invalid_ips")
     other = source_pairs_by_type.get("other", 0)
-    return Metric(value=other / total, n=total)
+    # 分母 or 1 只防除零;n 报真数(评审建议 1:空分布 n=0,不把兜底值泄进读数)。
+    return Metric(value=other / (counted or 1), n=counted)
 
 
 def confidence_uplift(baseline: Snapshot, candidate: Snapshot) -> Metric:
@@ -198,5 +201,6 @@ def compute_other_distribution(source, rng=None) -> dict[str, int]:
             ctype = res.get("classification_type")
         counts[ctype or "blacklist"] = counts.get(ctype or "blacklist", 0) + 1
     if invalid:
-        counts["invalid_ips"] = invalid
+        # 下划线前缀标记键:跳过计数不是 classification_type(评审记一笔 B)。
+        counts["_invalid_ips"] = invalid
     return counts
