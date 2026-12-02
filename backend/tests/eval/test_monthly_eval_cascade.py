@@ -293,9 +293,14 @@ def _make_repo(tmp_path: Path) -> Path:
     (repo / "backend").mkdir()
     (repo / "scripts" / "monthly_eval.sh").write_text(
         SCRIPT.read_text(encoding="utf-8"), encoding="utf-8")
-    # #752 ①:月轮三面同步委托 scripts/mirror_sync.sh(单源),临时仓也要有
+    # #752 ①:月轮三面同步委托 scripts/mirror_sync.sh(单源),临时仓也要有;
+    # mirror_sync.sh 缺省尾部顺序调 pull_server_bundle.sh(--no-bundle 才跳),
+    # 独立入口用例也要全链,拷齐(#752 C)
     (repo / "scripts" / "mirror_sync.sh").write_text(
         (REPO / "scripts" / "mirror_sync.sh").read_text(encoding="utf-8"),
+        encoding="utf-8")
+    (repo / "scripts" / "pull_server_bundle.sh").write_text(
+        (REPO / "scripts" / "pull_server_bundle.sh").read_text(encoding="utf-8"),
         encoding="utf-8")
     run = subprocess.run(["git", "init", "-q", "-b", "master"], cwd=repo)
     assert run.returncode == 0, "git init -b master 失败(git<2.28?)"
@@ -1246,6 +1251,31 @@ def test_honyport_absent_heartbeat_gates_component_arg(tmp_path):
     hb = repo / "backend" / "data" / "eval" / "mirror-sync-heartbeat"
     assert '"honyport_present": false' in hb.read_text(encoding="utf-8")
     assert "honyport=" not in out, "缺席态不得传 honyport 组件参数"
+
+
+def test_mirror_sync_standalone_dry_run_touches_nothing(tmp_path):
+    """#752 ①:mirror_sync.sh 独立入口 --dry-run 只回显——三面不 rsync
+    (RSYNC_LOG 零行)、不写心跳件;--dry-run 必须透传给 sync_face 的
+    mirror-sync 调用(漏透传=干跑变真跑,2026-12-02 实装自查修的回归钉)。"""
+    repo = _make_repo(tmp_path)
+    stubs = _make_stubs(tmp_path)
+    env = dict(os.environ)
+    env["PATH"] = f"{stubs}:{env['PATH']}"
+    env["MIRROR_SYNC_LOG"] = str(tmp_path / "mirror-sync.log")
+    env["MIRROR_SYNC_REAL_PY"] = sys.executable
+    env["MIRROR_SYNC_BACKEND_DIR"] = str(_BACKEND_DIR_FOR_MIRROR_SYNC)
+    env["RSYNC_LOG"] = str(tmp_path / "rsync.log")
+    r = subprocess.run(
+        ["bash", "scripts/mirror_sync.sh", "--host", "stub-host",
+         "--dry-run", "--target", str(tmp_path / "mirror-target")],
+        cwd=repo, env=env, capture_output=True, text=True, timeout=120)
+    assert r.returncode == 0, r.stdout + r.stderr
+    rsync_log = tmp_path / "rsync.log"
+    assert not rsync_log.exists() or rsync_log.read_text() == "", "dry-run 不得 rsync"
+    assert not (repo / "backend" / "data" / "eval" / "mirror-sync-heartbeat").exists(), \
+        "dry-run 不落心跳件"
+    handoff = (tmp_path / "mirror-sync.log").read_text(encoding="utf-8")
+    assert "--dry-run" in handoff, "DRY_FLAG 必须透传给 sync_face(漏透传=干跑变真跑)"
 
 
 # ── #755:同起点审计腿(非 LEG_ORDER 旗标腿,接线同 scan-equiv + 入族)──

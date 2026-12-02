@@ -28,13 +28,14 @@ usage() {
 
 HOST="root@203.88.116.84"
 DRY_RUN=0
+DRY_FLAG=""    # mirror-sync 单源入口的干跑旗标(#489 同款;空=实跑;不透传=干跑变真跑,勿删)
 NO_BUNDLE=0
 TARGET_ARG=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --host) HOST="$2"; shift 2 ;;
     --target) TARGET_ARG="$2"; shift 2 ;;
-    --dry-run) DRY_RUN=1; shift ;;
+    --dry-run) DRY_RUN=1; DRY_FLAG="--dry-run"; shift ;;
     --no-bundle) NO_BUNDLE=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) echo "未知参数: $1" >&2; usage >&2; exit 2 ;;
