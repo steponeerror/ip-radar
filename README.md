@@ -72,7 +72,7 @@ Notes:
 - The port binds to `127.0.0.1` by default; to go LAN/public, edit `ports` in `docker-compose.yml` — same-origin web use needs no key; programmatic/API access requires an API key issued from `/admin` (unlock it via the admin env block in `docker-compose.yml`).
 - Behind a reverse proxy set `IP_RADAR_PROXY_HEADERS=1` (trusted proxies default `172.16.0.0/12`, override via `IP_RADAR_FORWARDED_ALLOW_IPS`, see `docker-compose.yml`) — otherwise per-IP rate limits only see the proxy IP.
 - Each feed has its own usage terms; commercial use is your responsibility (this repo's AGPL-3.0 covers code only).
-- Upgrade: `git pull && docker compose up -d --build` — the data volume stays right where it is.
+- Upgrade: `git pull && docker compose up -d --build` — the data volume stays in place. **One-time exception for upgrades to the non-root release**: stop the container and chown the existing volume once — `docker run --rm -v ip-lookup-tool_ipradar-data:/mnt alpine chown -R 10001:10001 /mnt` — before `up -d`; see [Updating](#updating).
 - Disk: budget ≥6 GB for the data volume.
 
 Everything after `docker compose up` — reading the results page, the admin console, the full API surface, backup/upgrade/alert runbooks — lives in the **[User Manual](MANUAL.md)** ([简体中文](MANUAL.zh-CN.md)).
@@ -308,7 +308,9 @@ cd frontend && npm test
 git pull && docker compose up -d --build
 ```
 
-The data volume stays in place — no data migration on upgrades. The banner at the top tells you when a new release lands (hit "Check for updates" to refresh) with this exact command; an in-page "Update now" button can be enabled via the self-update mounts. The opt-in setup, its security caveats (docker.sock), and the maintainer release traps: [User Manual → Operations](MANUAL.md#9-operations).
+The data volume stays in place — no data migration on upgrades, **with a one-time exception**: upgrading to the non-root release (container runs as uid 10001) requires a one-time chown of the existing volume first, in order — `git pull` → `docker compose build` → `docker compose stop ipradar` → `docker run --rm -v ip-lookup-tool_ipradar-data:/mnt alpine chown -R 10001:10001 /mnt` → `docker compose up -d`. Skipping the chown does not crash anything: reads keep working and the healthcheck stays green while every write (rebuilds, alerts, auth) silently fails — the entrypoint now fails loud on this (`FATAL` in `docker logs`, exit 1), so upgrade before the fix-up release only via the order above.
+
+The banner at the top tells you when a new release lands (hit "Check for updates" to refresh) with this exact command; an in-page "Update now" button can be enabled via the self-update mounts. **Note: under the non-root container the self-update mounts are non-functional** — uid 10001 can write neither the docker socket nor the root-owned `/app/repo`, so the button silently disappears. If you need one-click updates, override `user: "0:0"` in compose (abandoning the non-root hardening) or add the container to the docker group and chown the repo dir to 10001. The opt-in setup, its security caveats (docker.sock), and the maintainer release traps: [User Manual → Operations](MANUAL.md#9-operations).
 
 ### Backup & restore
 

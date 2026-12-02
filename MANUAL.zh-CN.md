@@ -339,13 +339,14 @@ curl -s -b jar.txt -N http://127.0.0.1:8000/api/events
 git pull && docker compose up -d --build
 ```
 
-`ipradar-data` 卷原地不动——升级无数据迁移。公开页横幅会告知新版本并给出命令("Check for updates" 刷新检查)。
+`ipradar-data` 卷原地不动，升级无数据迁移——**升到非 root 版（容器以 uid 10001 跑）有一次性例外**：旧卷文件是 root 属主，`up -d` 之前先 `docker compose stop ipradar`，然后执行一次 `docker run --rm -v ip-lookup-tool_ipradar-data:/mnt alpine chown -R 10001:10001 /mnt`。不做 chown 应用不会崩，但会半残：读照常、healthcheck 照绿，所有写（重建、告警、管理员登录）静默失败；现版 entrypoint 对此 fail-loud（`docker logs` 首屏 `FATAL` 后退出 1）。公开页横幅会告知新版本并给出命令（"Check for updates" 刷新检查）。
 
 **页内自更新(选配)**:取消 `docker-compose.yml` 里自更新挂载的注释(docker.sock + 仓库目录 + `IP_RADAR_UPDATE_TOKEN`),重启后横幅上出现 "Update now" 按钮。三个值得单列的注意点:
 
 - 仓库目录挂载必须是**绝对宿主路径**(`/home/you/ip-radar:/app/repo`)——`./` 相对路径会破坏容器内的 compose 回放。
 - 挂 docker.sock 等于给容器宿主级 root 控制权——该模式适合局域网自托管,不适合公开机器。
 - 容器内 git pull 写的文件属主是 root(宿主侧操作可能需要 `sudo` / `git safe.directory`);而且改了被跟踪的文件(如 `.env`)后 `git pull --ff-only` 会按设计拒绝更新——本地覆盖放 `.env.local`。
+- **非 root 容器（本版起）：页内自更新不可用**——uid 10001 对 docker socket 与 root 属主的 `/app/repo` 均无写权限，"Update now" 按钮不会出现。确需保留，在 compose 里覆写 `user: "0:0"`（放弃非 root 加固），或把容器加进 docker 组并把 repo 目录属主改成 10001。
 
 ### 备份与恢复
 

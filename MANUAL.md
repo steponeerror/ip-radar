@@ -339,13 +339,14 @@ curl -s -b jar.txt -N http://127.0.0.1:8000/api/events
 git pull && docker compose up -d --build
 ```
 
-The `ipradar-data` volume stays put — no data migration on upgrades. The public page's banner tells you when a new release lands and shows the command ("Check for updates" refreshes the check).
+The `ipradar-data` volume stays put — no data migration on upgrades, **with a one-time exception for upgrades to the non-root release** (container runs as uid 10001): legacy volume files are root-owned, so before `up -d` run once — `docker run --rm -v ip-lookup-tool_ipradar-data:/mnt alpine chown -R 10001:10001 /mnt` (after `docker compose stop ipradar`). Without it the app starts half-broken: reads work and the healthcheck stays green while every write (rebuilds, alerts, admin login) silently fails; the entrypoint now fails loud on this (`FATAL` in `docker logs`, exit 1). The public page's banner tells you when a new release lands and shows the command ("Check for updates" refreshes the check).
 
 **In-page self-update (optional)**: uncomment the self-update mounts in `docker-compose.yml` (docker.sock + repo dir + `IP_RADAR_UPDATE_TOKEN`), restart, and an "Update now" button appears on the banner. Three caveats worth their bullets:
 
 - The repo-dir mount must be an **absolute host path** (`/home/you/ip-radar:/app/repo`) — a `./` relative path breaks the in-container compose replay.
 - Mounting docker.sock grants the container host-level root control — this mode is for LAN self-hosting, not public boxes.
 - Files written by in-container git pull are owned by root (host-side operations may need `sudo` / `git safe.directory`), and if you edit tracked files like `.env`, `git pull --ff-only` refuses by design — put local overrides in `.env.local`.
+- **Non-root containers (this release onward): the in-page self-update is non-functional** — uid 10001 can write neither the docker socket nor the root-owned `/app/repo`, so the "Update now" button never appears. To keep it, override `user: "0:0"` in compose (abandoning the non-root hardening) or add the container to the docker group and chown the repo dir to 10001.
 
 ### Backup & restore
 
