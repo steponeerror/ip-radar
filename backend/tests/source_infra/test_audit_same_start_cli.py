@@ -23,6 +23,7 @@
   (定时健康腿专用:超阈只落日志不开票);
 - 不给 `--sources` 时全部登记源都出现在输出里(缺省行为不变)。
 """
+import json
 import os
 import subprocess
 import sys
@@ -162,13 +163,27 @@ def test_over_max_raw_bytes_rc1(tmp_path):
 
 def test_skip_large_downgrades_to_skipped_rc0(tmp_path):
     """#479 乙:--skip-large 在场时超阈降级 SKIPPED not audited 行 + rc0(定时健康腿
-    专用:超阈只落日志不开票,rc 不红;接入门不带本旗仍 ERROR rc1,见上条)。"""
+    专用:超阈只落日志不开票,rc 不红;接入门不带本旗仍 ERROR rc1,见上条)。
+    修批评审必改2:同跑加 --json 并断言工件键——审计真跑要能落机器可读件
+    (月轮 same-start-audit 腿吃它;P0-2 曾因脚本缺 import json 落盘必炸
+    NameError,工件写不出来,装上就是每月红,现有用例从没传过 --json 才
+    全绿)。"""
     payload = "203.0.113.5\n198.51.100.7\n"  # 25 字节
     (tmp_path / _PLAIN_FILE).write_text(payload, encoding="utf-8")
-    r = _run(tmp_path, "--sources", _PLAIN_SOURCE, "--max-raw-bytes", "4", "--skip-large")
+    artifact = tmp_path / "same-start-audit" / "audit.json"
+    r = _run(tmp_path, "--sources", _PLAIN_SOURCE, "--max-raw-bytes", "4",
+             "--skip-large", "--json", str(artifact))
     assert r.returncode == 0
     assert f"{_PLAIN_SOURCE}: SKIPPED not audited: {len(payload)} > 4 bytes" in r.stdout
     assert "ERROR" not in r.stdout
+    # 工件真落盘(修批评审必改2):顶层计数键 + 逐源行都在,
+    # 超阈降级计 skipped、rc 0 面盘点完成即落盘(证据不灭)。
+    doc = json.loads(artifact.read_text(encoding="utf-8"))
+    assert doc["schema"] == "same-start-audit/1"
+    assert doc["skipped"] == 1
+    assert doc["errored"] == 0 and doc["not_audited"] == 0
+    assert [s["status"] for s in doc["sources"]] == ["oversize"]
+    assert doc["sources"][0]["name"] == _PLAIN_SOURCE
 
 
 def test_full_mode_missing_raw_file_still_skipped_rc0(tmp_path):

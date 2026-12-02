@@ -4,9 +4,12 @@
 # 断史红线(2026-10-29 判例):temporal 腿需 ≥2 个 model 轮历史——必须在带
 # backend/data/eval/monthly/ 累积历史的副本上跑(仓主 worktree 即有;干净
 # worktree 会断供致 rc=2 insufficient rounds 且不落工件,报告族被拒)。
-# 流程:① 守卫(须在 master 且工作区 clean)② rsync 生产 volume 镜像到本地
-# (+truth-v2 周快照面拉取, ADR 0017 T0 采集器/#262 T3 接线;+honyport
-# 日 CSV 面拉取, ADR 0017 §2 第二组件/issue #265)
+# 流程:① 守卫(HEAD == origin/master 且工作区 clean;detached worktree
+# 也认——#752 ③ 月轮在 .worktrees/monthly-eval 独立跑,派发壳
+# scripts/monthly_eval_dispatch.sh;master 直跑仍合法但须已与远端齐平)
+# ② 生产 volume 镜像三面同步——逻辑拆出 scripts/mirror_sync.sh 单源(#752
+# ①: 周 timer ipradar-mirror-sync.timer 与月轮共用;月轮带 --no-bundle
+# 不拉服务器束),本脚本不再自带 rsync/ssh 探测同步逻辑
 # ③ 镜像 manifest 守卫(S7: 塕缩即止, 先于读数)④ 逐腿 eval 命令
 # (条数随 LEG_ORDER 实际腿数,不写死数字;#544 评审 S7)
 # (--model 先落盘本轮;--audit/--anchors 只读 model 历史但各落己件
@@ -72,15 +75,24 @@ done
 
 REPO=$(git rev-parse --show-toplevel)
 BRANCH=$(git rev-parse --abbrev-ref HEAD)
+HEAD_SHA=$(git rev-parse HEAD)
+ORIGIN_MASTER=$(git rev-parse --verify refs/remotes/origin/master 2>/dev/null || :)
 if [ -n "$(git status --porcelain)" ]; then DIRTY=yes; else DIRTY=no; fi
-DATA_DIR="$(realpath -m "${EVAL_DATA_DIR:-$REPO/.eval-prod-data}")"  # 绝对化:防 run_step cd backend 后相对路径漂移
-# #489:拉取面源路径/旗标/rc 容忍收口到 backend/ipdb/_eval/gate_mirror.py
-# 的 SYNC_FACES 契约(原 RSYNC_SRC/RSYNC_TV2_SRC/RSYNC_HP_SRC 三份字面量
-# 已删),三面统一经 `python -m ipdb._eval mirror-sync` 单源入口调用。
-mirror_sync() {  # mirror_sync <face> <本地目标目录> — 回显/建目录/容忍/留痕都在入口
-  ( cd "$REPO/backend" && \
-      python3 -m ipdb._eval mirror-sync --host "$PROD_HOST" --face "$1" \
-        --dst "$2" $DRY_FLAG )
+# #752 ③: detached worktree 里跑时,55GB 镜像数据目录落主检出(worktree
+# 不复制不重拉;git-common-dir 上溯 = 主仓根;主检出直跑时两值相同)。
+GIT_COMMON_DIR=$(git rev-parse --git-common-dir)
+MAIN_ROOT=$(cd "$GIT_COMMON_DIR/.." && pwd)
+DATA_DIR="$(realpath -m "${EVAL_DATA_DIR:-$MAIN_ROOT/.eval-prod-data}")"  # 绝对化:防 run_step cd backend 后相对路径漂移
+# #752 ①:三面同步逻辑拆出 scripts/mirror_sync.sh 单源(周 timer
+# ipradar-mirror-sync.timer 与月轮共用同一实现;面顺序 main→truth-v2→
+# honyport 的 --delete-after 坑、心跳件、honyport 探测都在那边)。月轮
+# 带 --no-bundle:服务器密钥/蜜罐/真值束只走每周 timer,不进月轮。
+# honyport 组件在场与否读心跳件 honyport_present(mirror_sync.sh 探测
+# 后落盘;grep 对拍面,键名与取值字面勿漂)。
+MIRROR_HB="$REPO/backend/data/eval/mirror-sync-heartbeat"
+mirror_sync() {  # 无参:三面一次跑(main→truth-v2→honyport,顺序契约在 mirror_sync.sh 内)
+  bash "$REPO/scripts/mirror_sync.sh" --host "$PROD_HOST" \
+    --target "$DATA_DIR" ${DRY_FLAG:+"$DRY_FLAG"} --no-bundle
 }
 
 echo "repo:   $REPO"
@@ -90,10 +102,17 @@ echo "data:   $DATA_DIR"
 START_S=$(date +%s)  # S5:报告族"本轮"锚 —— 工件 mtime 须晚于此才算本轮产物
 ROUND_TS=$(date -u +%Y%m%dT%H%M%SZ)  # #468:一轮一个 UTC 时间戳(脚本开头取一次),全部腿日志文件名共用;一轮一个时间戳,不覆盖上一轮
 
-# 守卫:月轮在 master 基线上跑,树必须 clean(防把未提交代码的评估当月轮结论)
+# 守卫:月轮在 origin/master 基线上跑,树必须 clean(防把未提交代码的
+# 评估当月轮结论)。#752 ③:基线判据从「分支名=master」改为「HEAD 指向
+# origin/master」——独立 worktree 的 detached HEAD 不叫 master,分支名
+# 判据会把合法月轮错杀;sha 判据同时保住「不许跑在落后远端的本地
+# master」的旧语义(旧「不在 master」的分支照样落进 HEAD != origin/master)。
 if [ "$DRY_RUN" != 1 ]; then
-  if [ "$BRANCH" != "master" ]; then
-    echo "拒绝:不在 master(当前 $BRANCH)" >&2; exit 1
+  if [ -z "$ORIGIN_MASTER" ]; then
+    echo "拒绝:无 origin/master 引用(先 git fetch origin master)" >&2; exit 1
+  fi
+  if [ "$HEAD_SHA" != "$ORIGIN_MASTER" ]; then
+    echo "拒绝:HEAD 不是 origin/master(当前 $BRANCH @ ${HEAD_SHA:0:12};先 fetch 对齐)" >&2; exit 1
   fi
   if [ "$DIRTY" = "yes" ]; then
     echo "拒绝:工作区未 clean" >&2; exit 1
@@ -214,52 +233,110 @@ run_keysets_full() {  # #569 每源全量键集快照腿:keyset_snapshot.py 单�
   return "$rc"
 }
 
-echo
-# #489:主卷镜像拉取收口单源入口。旗标、容忍集、留痕文案见
-# gate_mirror.SYNC_FACES;回显行在入口内逐字同改前;实跑前自建目录。
-mirror_sync main "$DATA_DIR"
+run_same_start_audit() {  # #755:月轮「同起点审计」腿(scripts/audit_same_start.py 节拍化)
+  # 不进 LEG_ORDER:那个数组的每一项都对应一条 `python3 -m ipdb._eval
+  # <旗标>` 腿(级联测试 _LEG_ORDER_RE 按此解析、leg-status/红态行迭代
+  # 共用),本腿跑独立工具件,rc 经 LEG_RC[same-start-audit] 单列(接线
+  # 四处同 scan-equiv/#569 keysets-full:红态行、write_leg_status、结尾
+  # AGG_RC、执行序;报告族另入 check_family,本件有月报读者)。
+  # 位置:镜像同步 + mirror-check 之后、LEG_ORDER 各腿之前(任务书「在
+  # 镜像同步之后」:读新鲜镜像,先于一切读数)。
+  # 旗标与 #479 乙定时腿同律(--skip-large:超阈降级 SKIP 只落日志,
+  # rc 不红——镜像里大源常在,不带它会月月红;「跳过 M」计数进工件,
+  # 宁少算)。工件 = same-start-audit/same-start-audit-<ts>.json(计数
+  # 行月报渲染吃,月轮壳 grep 计数行开票也吃)。
+  # 碰撞开票(#755):走 #479 既有 needs-triage 通道(ghIssueCreate 同款
+  # gh issue create),去重同题 = 先搜同前缀 [same-start-audit] 的 open
+  # 工单,有一张就不重开(同起点组是常态 #575 步 2,月月重开是噪音);
+  # 出口永不败轮(same-start-exit.mjs 同律):gh 失败只落腿日志,rc 不折算。
+  local label=same-start-audit
+  local log="$LOG_DIR/$label-$ROUND_TS.log"
+  local json_dir="$REPORT_ROOT/same-start-audit"
+  local json="$json_dir/same-start-audit-$ROUND_TS.json"
+  local rc=0
+  echo
+  echo "==> $label: python3 scripts/audit_same_start.py --data <镜像> --max-raw-bytes 1073741824 --skip-large --json same-start-audit/same-start-audit-$ROUND_TS.json"
+  if [ "$DRY_RUN" = 1 ]; then return 0; fi  # 干跑不建目录不写文件(#468)
+  mkdir -p "$LOG_DIR" "$json_dir"
+  ( cd "$REPO" && python3 scripts/audit_same_start.py \
+      --data "$DATA_DIR" --max-raw-bytes 1073741824 --skip-large \
+      --json "$json" ) 2>&1 | tee "$log" || rc=$?
+  echo "-- [$label 尾行] $(tail -n 2 "$log" | tr '\n' ' ')"
+  file_same_start_ticket "$rc" "$json" "$log"
+  return "$rc"
+}
 
-# ── truth-v2 周快照面拉取(ADR 0017 T0 采集器 / #262 T3 接线):小机
-# auth.log 周快照在服务器 /opt/ip-truth-capture/(卷外, 周日 04:17 cron),
-# 单独拉到本地镜像供 --truth-v2 构建腿消费;rc 容忍与卷镜像同律
-# (rc=24 源侧活文件消失良性)。采集断供 → 构建腿 rc=2 坏输入族
-# fail-loud(不静默跳过: 真值层断供是采集健康事故, 须人见)。
+file_same_start_ticket() {  # file_same_start_ticket <rc> <json工件> <腿日志>
+  # 碰撞/审计面红 → 去重开票(fail-soft 永不败轮);计数从工件 grep
+  # (月轮壳不引 python 解析——级联测试 python3 是桩,见同文件桩注释)。
+  [ "$DRY_RUN" = 1 ] && return 0
+  local arc=$1 json=$2 log=$3
+  local n_groups skipped
+  n_groups=$(sed -n 's/.*"same_start_groups_total": *\([0-9]*\).*/\1/p' "$json" 2>/dev/null | head -1)
+  skipped=$(sed -n 's/.*"skipped": *\([0-9]*\).*/\1/p' "$json" 2>/dev/null | head -1)
+  n_groups=${n_groups:-0}
+  skipped=${skipped:-0}
+  if [ "$arc" = 0 ] && [ "$n_groups" = 0 ]; then return 0; fi  # 零碰撞零错不开票(#479 乙 auditNeedsTicket 同判)
+  local n_open
+  # 修批评审建议11:去重查询带方括号精确搜 + 标题前缀核对(与 ops
+  # same-start-exit.mjs ghSearchOpenSameStartIssues 同律:裸 "same-start-audit
+  # in:title" 连字符分词,可能把别的票误判成同题跳开)。
+  n_open=$(gh issue list \
+            --search "[same-start-audit] in:title state:open" \
+            --json number,title \
+            --jq '[.[] | select(.title | startswith("[same-start-audit]"))] | length' \
+            2>/dev/null || echo 0)
+  if [ "${n_open:-0}" != 0 ]; then
+    echo "  [same-start-audit] 已有 open 的 [same-start-audit] 工单(${n_open} 张),不重开(去重同题,#479 乙同律)" | tee -a "$log"
+    return 0
+  fi
+  local body
+  # 修批评审建议9/10:正文走命令替换(真换行;原双引号里 \n 不转义,
+  # GitHub 上显示字面 \n);计数口径改「碰撞组数」—— n_groups 取的是工件
+  # same_start_groups_total(组数),组≠源,逐源明细在 sources[]。
+  body=$(cat <<EOF
+月轮 same-start-audit 腿读数(#755;同起点组是信息性盘点 #575 步 2,是否处置人裁终局)。
+- 碰撞组数(组=同起点异长前缀一组,组≠源;逐源明细在工件 sources[]): ${n_groups}
+- 跳过(超阈/缺原始文件): ${skipped}
+- 审计退出码: ${arc}
+- 工件: backend/data/eval/monthly/same-start-audit/、腿日志 backend/data/eval/monthly/logs/same-start-audit-*
+- 盘点核真源: scripts/audit_same_start.py(spy 拦 rebuild_dual_family records 流,零写)
+EOF
+)
+  if gh issue create \
+      --title "[same-start-audit] 月轮同起点审计:${n_groups} 碰撞组 / 跳过 ${skipped} 源" \
+      --body "$body" \
+      --label needs-triage >> "$log" 2>&1; then
+    echo "  [same-start-audit] 已开 needs-triage 工单(碰撞/审计面红,人裁终局)" | tee -a "$log"
+  else
+    echo "  [same-start-audit] gh 开票失败(fail-soft 不败轮,明细在腿日志)" | tee -a "$log"
+  fi
+}
+
+echo
+# #752 ①:三面同步一次委托(main→truth-v2→honyport;顺序与面顺序坑都
+# 在 mirror_sync.sh 内)。两个组件面本地目录定义保留在此(truth-v2 腿
+# 参数消费;与 mirror_sync.sh 内 realpath 同值)。
 TRUTH_V2_CAPTURE_DIR="$(realpath -m "${TRUTH_V2_CAPTURE_DIR:-$DATA_DIR/truth-v2-capture}")"
-echo
-mirror_sync truth-v2 "$TRUTH_V2_CAPTURE_DIR"
-
-# ── honyport 日 CSV 面拉取(issue #265, ADR 0017 §2 第二组件):服务器
-# /opt/honyport/out/ 蜜罐舰队日 CSV(表头 ip,service,protocol,events,
-# first_seen,last_seen, 文件名 honeypot_attackers-<YYYY-MM-DD>.csv)。与
-# 快照面的差异: 远端目录缺席 = 合法态(数据未到/舰队未上线), 跳过拉取
-# 且不传 honyport 组件参数 —— 组件闸哨兵吸收起步个位数 IP(#265 验收线
-# 「缺目录=哨兵不持死」);目录在场则 rsync 容忍规则与快照面同律(rc=24
-# 良性), 其余非零照 fail-loud。探测用 ssh test -d: rc=255(ssh 自身连
-# 接/认证失败)与目录缺席(rc=1)分开 —— 网络断不得伪装成哨兵态静默
-# 跳过(静默缩水)。
 HONYPORT_CSV_DIR="$(realpath -m "${TRUTH_V2_HONYPORT_DIR:-$DATA_DIR/truth-v2-honyport}")"
-HP_COMPONENT_ARG=()   # 远端目录在场才填充;空 = truth-v2 腿只跑 smallbox
-                      # (展开处用 ${A[@]+"${A[@]}"} 形: bash<4.4 set -u 下空
-                      #  数组裸展开报 unbound variable, 评审环条目 5a)
+mirror_sync
+
+# honyport 组件参数(#265):读心跳件 honyport_present(mirror_sync.sh
+# 已探测过,月轮不再自带 ssh test -d)。dry-run 不落心跳,沿用旧文案
+# 说明、不传组件。空数组 = truth-v2 腿只跑 smallbox(展开处用
+# ${A[@]+"${A[@]}"} 形: bash<4.4 set -u 下空数组裸展开报 unbound
+# variable, 评审环条目 5a)。
+HP_COMPONENT_ARG=()
 if [ "$DRY_RUN" = 1 ]; then
   echo
-  mirror_sync honyport "$HONYPORT_CSV_DIR"
-  echo "  [dry-run] 实跑时先 ssh 探测远端 /opt/honyport/out:在场→rsync+传"
+  echo "  [dry-run] 实跑时 mirror_sync.sh 先 ssh 探测远端 /opt/honyport/out:在场→传"
   echo "  honyport 组件参数;缺席→只跑 smallbox(哨兵态不持死,#265)"
+elif grep -q '"honyport_present": true' "$MIRROR_HB"; then
+  HP_COMPONENT_ARG=(--truth-v2-component "honyport=$HONYPORT_CSV_DIR")
 else
-  hp_probe_rc=0
-  ssh "$PROD_HOST" test -d /opt/honyport/out 2>/dev/null || hp_probe_rc=$?
-  if [ "$hp_probe_rc" = 255 ]; then
-    echo "拒绝: honyport 面探测 ssh 失败(rc=255, 连接/认证)" >&2; exit 1
-  elif [ "$hp_probe_rc" != 0 ]; then
-    echo
-    echo "==> honyport 面: 远端 /opt/honyport/out 缺席, 不接 honyport 组件"
-    echo "    (合法哨兵态不持死: 数据未到, 组件闸哨兵吸收;#265/ADR 0017 §2)"
-  else
-    echo
-    mirror_sync honyport "$HONYPORT_CSV_DIR"
-    HP_COMPONENT_ARG=(--truth-v2-component "honyport=$HONYPORT_CSV_DIR")
-  fi
+  echo
+  echo "==> honyport 面: 远端缺席(心跳 honyport_present=false), 不接 honyport 组件"
+  echo "    (合法哨兵态不持死: 数据未到, 组件闸哨兵吸收;#265/ADR 0017 §2)"
 fi
 
 # 守卫序(S7): rsync 后、读数前校验 manifest(文件数+字节+epoch 指纹+抽样
@@ -326,6 +403,7 @@ declare -A LEG_RC=()
 for _leg in "${LEG_ORDER[@]}"; do LEG_RC[$_leg]=0; done
 LEG_RC[scan-equiv]=0  # #500:非 LEG_ORDER 腿的 rc 槽(接线见红态行、write_leg_status 与 AGG_RC 处)
 LEG_RC[keysets-full]=0  # #569:非 LEG_ORDER 腿的 rc 槽(接线同 scan-equiv 四处)
+LEG_RC[same-start-audit]=0  # #755:非 LEG_ORDER 腿的 rc 槽(接线同 scan-equiv 四处 + check_family)
 # #500 scan-equiv 抽样密度(--single-every 缺省)。2026-11-27 生产镜像实测
 # (dev 机 .eval-prod-data 只读,PYTHONHASHSEED=0,/usr/bin/time -v;读数全文
 # 在 docs/reports/2026-11-26-arch-r4-landing/14-月轮加扫描查询对拍腿/
@@ -344,6 +422,7 @@ SINGLE_EVERY="${IP_RADAR_SCAN_EQUIV_SINGLE_EVERY:-20}"
   exit 1
 }
 LEG_STATUS_TS=""  # 渲染前件 ts 锚(write_leg_status 单调钉用,#377)
+run_same_start_audit || LEG_RC[same-start-audit]=$?  # #755 同起点审计(镜像同步后、读数腿前;信息性盘点不持门)
 run_step model    --model    || LEG_RC[model]=$?      # 舰队模型+验收套件(model-*.json)
 run_step all      --all      || LEG_RC[all]=$?        # 逐源 verdict 表
 run_step anchors  --anchors  || LEG_RC[anchors]=$?    # 锚点回归(判定门:失败 rc=1 照写工件)
@@ -394,6 +473,7 @@ write_leg_status() {  # write_leg_status <readout_rc|null> — 腿级状态件(#
   done
   argv+=("scan-equiv" "${LEG_RC[scan-equiv]}")  # #500:非旗标腿也进腿级状态(评审返工 8;渲染按 legs 字典通用)
   argv+=("keysets-full" "${LEG_RC[keysets-full]}")  # #569:同上
+  argv+=("same-start-audit" "${LEG_RC[same-start-audit]}")  # #755:同上
   python3 - "${argv[@]}" <<'PYEOF'
 import json, sys
 from datetime import datetime, timezone
@@ -470,6 +550,10 @@ fi
 if [ "$DRY_RUN" != 1 ] && [ "${LEG_RC[keysets-full]}" != 0 ]; then
   echo "!! keysets-full 腿 rc=${LEG_RC[keysets-full]}:红态记录(工件照写留证)——红态记录≠管线中止,腿级状态入 leg-status 工件,结尾外显此 rc"
 fi
+# #755 same-start-audit 腿红态行(不在 LEG_ORDER,单列外显;工件=same-start-audit/ 计数 JSON+腿日志)
+if [ "$DRY_RUN" != 1 ] && [ "${LEG_RC[same-start-audit]}" != 0 ]; then
+  echo "!! same-start-audit 腿 rc=${LEG_RC[same-start-audit]}:红态记录(工件照写留证)——红态记录≠管线中止,腿级状态入 leg-status 工件,结尾外显此 rc"
+fi
 # #550 评审必须改2:行级失败红态行(rc=0 报告照产出,红在 failures 面;不进
 # AGG_RC,整轮不受影响 —— 与 rc2/崩溃的挡轮分开显形;腿级状态件里记 1)
 if [ "$DRY_RUN" != 1 ] && [ "${QUALITY_CONTRACT_FAIL_N:-0}" -gt 0 ]; then
@@ -523,7 +607,7 @@ echo
 # 不持门, 不另设族员):model/dsem/agg-share/sinkhole-probe/
 # anchor-readouts/truth-v2/truth-v2-readout/audit/anchors 落 model/
 # 子目录,all/temporal/readout 落报告根(monthly-*.md 缺月轮读数即缺员)。
-echo "==> 报告族齐全校验(model/all/anchors/dsem/agg-share/sinkhole-probe/anchor-readouts/truth-v2/truth-v2-readout/audit/temporal/positive-recall/readout)"
+echo "==> 报告族齐全校验(model/all/anchors/dsem/agg-share/sinkhole-probe/anchor-readouts/truth-v2/truth-v2-readout/audit/temporal/positive-recall/same-start-audit/readout)"
 check_family model    model 'model-*.json'
 # all 腿排除: temporal-*/northstar-* 同带 ts 后缀形状但不属逐源 verdict
 # 件 —— northstar(#185 能力轨观测件)若不排除, 会顶替 all 腿满足校验
@@ -550,6 +634,10 @@ check_family truth-v2-readout model 'truth-v2-parallel-*.json'
 check_family truth-v2-readout model 'truth-v2-swap-*.json'
 check_family audit    model 'audit-*.json'
 check_family temporal ''     'temporal-*.json'
+# #755 同起点审计腿:月报「同起点审计」节有读者(与 positive-recall/
+# truth-v2-readout 同情形),入报告族;限深 1 = 只验自身层,「旧件不可
+# 见」靠 -newermt START_S(本轮新件才计数)把关。
+check_family same-start-audit same-start-audit 'same-start-audit-*.json'
 check_family readout  ''     'monthly-*.md'
 
 # ── #453:评估报告推送(报告族齐全校验之后、心跳之前)──
@@ -628,6 +716,7 @@ done
 # readout)都优先于 scan-equiv 红,按 LEG_ORDER 序、不按执行序
 if [ "$AGG_RC" = 0 ] && [ "${LEG_RC[scan-equiv]}" != 0 ]; then AGG_RC=${LEG_RC[scan-equiv]}; fi
 if [ "$AGG_RC" = 0 ] && [ "${LEG_RC[keysets-full]}" != 0 ]; then AGG_RC=${LEG_RC[keysets-full]}; fi  # #569
+if [ "$AGG_RC" = 0 ] && [ "${LEG_RC[same-start-audit]}" != 0 ]; then AGG_RC=${LEG_RC[same-start-audit]}; fi  # #755(序同 #569 判例:按 LEG_ORDER/单列序,不按执行序)
 # #453:推送红态经同一出口外显(腿级红优先;腿全绿时结尾取推送 rc)
 if [ "$AGG_RC" = 0 ] && [ "$PUSH_RC" != 0 ]; then AGG_RC="$PUSH_RC"; fi
 exit "$AGG_RC"

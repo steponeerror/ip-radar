@@ -1,27 +1,43 @@
-# ipradar-monthly-eval.service — 月轮全量评估(scripts/monthly_eval.sh;2026-11-25 用户裁:
-# 重开 2026-09-28 评测方案决策 #6「手动触发,不做静默 cron」——10-29 后 27 天没跑、
-# 生产上一份评估报告都没有;读数自动跑,裁决仍归人)。
-# 装机由人(同 ipradar-digest / ipradar-evolve 律):把本件和 .timer 拷到
-#   ~/.config/systemd/user/,现场改下面两处尖括号占位,再
+# ipradar-monthly-eval.service — 月轮全量评估(scripts/monthly_eval_dispatch.sh;2026-11-25 用户裁:
+# 重开 2026-09-28 评测方案决策 #6「手动触发,不做静默 cron」——读数自动跑,
+# 裁决仍归人)。
+# #752 ③(2026-12-02):ExecStart 改派发壳——先 fetch 再在独立 detached
+# worktree .worktrees/monthly-eval 里跑 monthly_eval.sh(守卫改认
+# 「HEAD == origin/master 且 clean」,主检出工作区从此与月轮解耦:
+# 2026-12-01 月轮被「工作区未 clean」挡掉、镜像同步陪葬的教训);
+# OnFailure= 接 scripts/systemd/ipradar-lark-alert@.service 同一条 Lark
+# 告警,当天就推(不再等 35 天心跳告警兜底)。
+# 装机由人(同 ipradar-digest / ipradar-evolve 律):仓内源件
+#   ops/agent-v2/bench/evolution/ipradar-monthly-eval.{service,timer} 拷到这里,
 #   systemctl --user daemon-reload + enable --now ipradar-monthly-eval.timer(只 enable timer)。
-# 跑法:先 rsync 生产卷镜像到 <repo>/.eval-prod-data,再跑评估各腿,报告落
-#   backend/data/eval/monthly/,报告族齐全才把心跳写回生产卷(脚本自带守卫:
-#   不在 master 或工作区不干净即拒跑——拒跑不代跑,兜底是生产侧 35 天心跳告警)。
-# PATH:脚本直接调 python3,须先命中带后端依赖的解释器;systemd 用户单元缺省
-#   PATH 不含它(同 ipradar-digest 的 rc=127 判例)。
+#   #752 ③ 起另需 scripts/systemd/ipradar-lark-alert@.service(OnFailure
+#   依赖;alert env 凭据不入仓,见该模板头注)。
+# 跑法:派发壳 fetch+worktree → mirror_sync.sh 三面镜像同步(#752 ①)→
+#   评估各腿,报告落 .worktrees/monthly-eval/backend/data/eval/monthly/
+#   (断史红线:首建 worktree 时从主检出播种历史,此后在 worktree 累积;
+#   数据目录 = 主检出 .eval-prod-data),报告族齐全才把心跳写回生产卷
+#   (脚本自带守卫:HEAD != origin/master 或工作区不干净即拒跑——拒跑
+#   不代跑,兜底是 OnFailure 告警 + 生产侧 35 天心跳告警)。
+# PATH:脚本直接调 python3,须先命中带后端依赖的解释器;
+#   systemd 用户单元缺省 PATH 不含它(同 ipradar-digest 的 rc=127 判例)。
 
 [Unit]
 Description=ip-radar 月轮全量评估(每月 1 日)
+OnFailure=ipradar-lark-alert@%n.service
 
 [Service]
 Type=oneshot
-# 现场改:<python-bin> = 带后端依赖的解释器所在的 bin 目录(系统的 /usr/bin/python3 没有那些依赖)
+# 修批(建议13装机自验发现):EnvironmentFile 只在 [Service] 节有效,
+# 写在 [Unit] 会被 systemd 静默忽略(alert.env 永远装不上,Lark 告警
+# 永远走退化文件路径)——挪进 [Service]。
+EnvironmentFile=-%h/.config/ipradar/alert.env
+# 现场改:<python-bin> = 带后端依赖的解释器目录(同 ipradar-digest 律)
 Environment="PATH=<python-bin>:/usr/local/bin:/usr/bin:/bin"
 # 现场改:<repo> = 主检出根
 WorkingDirectory=<repo>
-ExecStart=/usr/bin/bash scripts/monthly_eval.sh
+ExecStart=/usr/bin/bash scripts/monthly_eval_dispatch.sh
 Nice=10
 IOSchedulingClass=best-effort
 IOSchedulingPriority=7
-# 镜像同步 + 评估各腿,留足半天;超时即杀(红腿明细在 leg-status 工件与 journal;已跑完的腿日志也在 monthly/logs/)
+# 镜像同步 + 评估各腿,留足半天;超时即杀(红腿明细在 leg-status 工件与 journal)
 TimeoutStartSec=8h

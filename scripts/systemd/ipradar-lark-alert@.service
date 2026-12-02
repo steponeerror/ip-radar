@@ -1,0 +1,17 @@
+# ipradar-lark-alert@.service — timer 失败 Lark 告警模板(#752 ①/③)。
+# 被 OnFailure=ipradar-lark-alert@%n.service 拉起(%i = 失败单元名);
+# 通道 = env IP_RADAR_ALERT_URLS(EnvironmentFile,同 daily-digest 配置;
+# 凭据不入仓,装机人自填 ~/.config/ipradar/alert.env),没配则退化为
+# 追加写 ~/.ipradar/alerts/mirror-sync-failed.log(漏跑也要有痕)。
+
+[Unit]
+Description=ip-radar timer 失败 Lark 告警(%i)
+
+[Service]
+Type=oneshot
+EnvironmentFile=-%h/.config/ipradar/alert.env
+Environment="PATH=/home/huxiao/.local/bin:/usr/local/bin:/usr/bin:/bin"
+# 单引号整段交 bash(%% = systemd 转义 %;apprise 在 ~/.local/bin,同
+# ipradar-digest rc=127 判例的 PATH 缺省问题)
+ExecStart=/usr/bin/bash -c 'if [ -n "${IP_RADAR_ALERT_URLS:-}" ]; then apprise --title "ipradar timer 失败: %i" --body "%i 于 $(date -u +%%FT%%TZ) 非零退出;journalctl --user -u %i 看明细"; else mkdir -p "${HOME}/.ipradar/alerts" && printf "%%s %%s\\n" "$(date -u +%%FT%%TZ)" "%i" >> "${HOME}/.ipradar/alerts/mirror-sync-failed.log"; fi'
+TimeoutStartSec=5min
