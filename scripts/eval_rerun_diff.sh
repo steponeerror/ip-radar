@@ -7,8 +7,12 @@
 #
 # 做什么:同一个 seed + 同一份生产镜像数据(.eval-prod-data,只读)上,
 # 在「改动前」worktree(.worktrees/base-<sha8>,缺则自动从该 sha 建)与
-# 当前仓树各跑一遍 `python -m ipdb._eval <源> --run-seed <seed> --json`,
-# 然后逐源 diff <(json.tool old) <(json.tool new)。
+# 当前仓树各跑一遍 `run_for_source(源, run_seed=seed)`,然后逐源
+# diff <(json.tool old) <(json.tool new)。
+#
+# 注意:两侧行都经 run_for_source 的 run_seed 形参注入,不走 CLI 的
+# --run-seed——#757 修批之前旧侧 CLI 会静默丢弃旗标(每次 randbits(64)),
+# 而 run_seed 形参在旧侧就已存在,程序化注入对两侧行同样有效。
 #
 # 期望 diff 形状(verdict 层改动):
 #   - 受影响源:diff 只许 verdict 三键(state/insufficient/action)变化
@@ -69,10 +73,15 @@ for side in old new; do
   echo "==> [$side] backend = $B"
   for s in $SRCS; do
     echo "    run $s"
-    (cd "$B" && IP_RADAR_EVAL_ENV=dev IP_RADAR_EVAL_DIR="$OUT/$side" \
+    JS="$(cd "$B" && IP_RADAR_EVAL_ENV=dev IP_RADAR_EVAL_DIR="$OUT/$side" \
       IP_RADAR_DATA_DIR="$DATA_DIR" \
-      "$PY" -m ipdb._eval "$s" --run-seed "$SEED" --json \
-      > "$OUT/$side/$s.json") || echo "FAIL $side $s" | tee -a "$OUT/failures.txt"
+      "$PY" -c 'import sys
+from ipdb._eval.__main__ import run_for_source, _real_registry
+reg = _real_registry()
+reg.load_db()   # main() 的无条件前置,这里照做
+md, js, v = run_for_source(sys.argv[1], registry=reg, run_seed=int(sys.argv[2]))
+print(js)' "$s" "$SEED")" || { echo "FAIL $side $s" | tee -a "$OUT/failures.txt"; continue; }
+    cp "$JS" "$OUT/$side/$s.json" || echo "FAIL $side $s (copy)" | tee -a "$OUT/failures.txt"
   done
 done
 
