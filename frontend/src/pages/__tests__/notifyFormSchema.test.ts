@@ -72,6 +72,12 @@ describe("notifyFormSchema — 通用 Webhook(N7)", () => {
     }).value).toBe("form://h.example.com/hook");
   });
 
+  it("值里字面 + 不改写成 %20(S-7:query 原串带过去,不经 searchParams)", () => {
+    expect(buildChannelValue("webhook", {
+      ...base, url: "https://h.example.com/x?sig=a+b&n=50%25",
+    }).value).toBe("jsons://h.example.com/x?-sig=a+b&-n=50%25");
+  });
+
   it("Basic Auth:用户名密码各 encodeURIComponent 进 userinfo", () => {
     expect(buildChannelValue("webhook", {
       ...base, url: "https://h.example.com/x", authUser: "u:1", authPassword: "p@ss",
@@ -118,8 +124,12 @@ describe("notifyFormSchema — 邮件(N8,§2.4 裁决口径:默认端口省略)"
       "mailto://u%40x.com:p%40ss@smtp.x.com/a%40x.com/b%40y.com?mode=insecure");
   });
 
-  it("校验:必填 / 邮箱形状 / 端口范围", () => {
+  it("校验:必填 / 邮箱形状 / 端口范围 / 主机形状(S-6)", () => {
     expect(validateForm("email", { ...base, host: "" }).host).toBe("ops.notify.required");
+    expect(validateForm("email", { ...base, host: "smtp.example.com/x" }).host)
+      .toBe("ops.notify.hostShape");
+    expect(validateForm("email", { ...base, host: "[2001:db8::1]" }).host)
+      .toBeUndefined();
     expect(validateForm("email", { ...base, user: "no-at-sign" }).user)
       .toBe("ops.notify.emailShape");
     expect(validateForm("email", { ...base, to: "a@x.com,bad" }).to)

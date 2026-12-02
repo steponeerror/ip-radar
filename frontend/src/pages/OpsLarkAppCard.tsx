@@ -240,11 +240,12 @@ export default function OpsLarkAppCard({ larkApp, onChanged, onUnauthorized }: P
 
       {/* 动作行:测试卡片 / 清除(有确认)/ 保存(五项全填才可点) */}
       <div className="mt-3 flex flex-wrap items-center gap-2">
+        {/* S-1(PR #773 评审):五项没填全时测试必然 422,按钮与保存同条件禁用 */}
         <button
           type="button"
-          disabled={testPhase === "sending"}
+          disabled={testPhase === "sending" || !complete}
           onClick={sendTestCard}
-          className={`rounded-md border px-3 py-1.5 text-xs transition-colors disabled:opacity-40 ${
+          className={`whitespace-pre-line rounded-md border px-3 py-1.5 text-xs transition-colors disabled:opacity-40 ${
             testPhase === "ok"
               ? "border-emerald-500/40 text-emerald-400"
               : testPhase === "fail"

@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { screen, fireEvent, waitFor, within } from "@testing-library/react";
 import OpsNotifySection from "../OpsNotifySection";
 import { renderWithI18n } from "../../test/i18nTestUtils";
@@ -63,6 +63,12 @@ async function openAddForm(typeName: string) {
 beforeEach(() => {
   vi.resetAllMocks();
   vi.mocked(listAlertChannels).mockResolvedValue({ channels: CHANNELS });
+});
+
+// S-13(PR #773 评审):N18 给 navigator 定义的 clipboard 桩用完删掉,
+// 不泄漏到同文件后续用例(本文件内其他用例不碰 clipboard,删无副作用)
+afterEach(() => {
+  delete (navigator as { clipboard?: unknown }).clipboard;
 });
 
 describe("N1–N2 · 渠道列表与空态", () => {
@@ -218,6 +224,13 @@ describe("N9–N12 · 保存 / 更换 / 删除 / 先保存再测", () => {
     fireEvent.click(within(screen.getByRole("region", { name: "Choose a channel type" }))
       .getByRole("button", { name: "Send test" }));
     expect(await screen.findByText("Send failed: backend says no")).toBeTruthy();
+    // P1-1(PR #773 评审):第二次点击是「重点」,不是再加一条——载荷必须
+    // 把已保存行替换成 {id:"new-9", value},不含裸 {value}(否则后端无去重,
+    // 每点一次多一条同值渠道)
+    await waitFor(() => expect(vi.mocked(putAlertChannels)).toHaveBeenCalledTimes(2));
+    expect(vi.mocked(putAlertChannels).mock.calls[1][0].channels).toEqual([
+      { id: "ch-1" }, { id: "new-9", value: "feishu://abc" },
+    ]);
   });
 });
 
@@ -240,14 +253,18 @@ describe("N14 · autoComplete 纪律", () => {
   it("N14 凭据框(webhook 地址 / Basic Auth 密码 / SMTP 密码)new-password;非凭据框 off", async () => {
     renderSection();
     let form = await openAddForm("Generic webhook");
+    // S-9(PR #773 评审):三个凭据框除 autocomplete 外还要断 type=password
+    expect(within(form).getByLabelText("Target URL")).toHaveAttribute("type", "password");
     expect(within(form).getByLabelText("Target URL")).toHaveAttribute("autocomplete", "new-password");
     expect(within(form).getByLabelText("Basic Auth username")).toHaveAttribute("autocomplete", "off");
+    expect(within(form).getByLabelText("Basic Auth password")).toHaveAttribute("type", "password");
     expect(within(form).getByLabelText("Basic Auth password")).toHaveAttribute("autocomplete", "new-password");
     fireEvent.click(within(form).getByRole("button", { name: "Cancel" }));
     form = await openAddForm("Email");
     expect(within(form).getByLabelText("SMTP server")).toHaveAttribute("autocomplete", "off");
     expect(within(form).getByLabelText("Port")).toHaveAttribute("autocomplete", "off");
     expect(within(form).getByLabelText("Account (email address)")).toHaveAttribute("autocomplete", "off");
+    expect(within(form).getByLabelText("Password or app password")).toHaveAttribute("type", "password");
     expect(within(form).getByLabelText("Password or app password")).toHaveAttribute("autocomplete", "new-password");
     expect(within(form).getByLabelText("Recipients (separate with commas)")).toHaveAttribute("autocomplete", "off");
     expect(within(form).getByLabelText("From address (blank = account)")).toHaveAttribute("autocomplete", "off");
@@ -360,10 +377,15 @@ describe("N15–N21 · 飞书 / Lark 应用卡", () => {
     expect(within(details as HTMLElement).getAllByRole("code").length).toBe(2);
   });
 
-  it("N20 发张测试卡片 → testLarkApp;已发 / 没发出去两态", async () => {
+  it("N20 发张测试卡片 → testLarkApp;已发 / 没发出去两态(S-1:五项没填全按钮禁用)", async () => {
     vi.mocked(testLarkApp).mockResolvedValue({ sent: true });
     renderSection();
-    fireEvent.click(within(card()).getByRole("button", { name: "Send a test card" }));
+    const c = card();
+    // S-1:五项没填全时测试必然 422,按钮禁用(点击无效)——先填全
+    expect((within(c).getByRole("button", { name: "Send a test card" }) as HTMLButtonElement).disabled)
+      .toBe(true);
+    await fillAllFive();
+    fireEvent.click(within(c).getByRole("button", { name: "Send a test card" }));
     expect(within(card()).getByRole("button", { name: "Sending…" })).toBeTruthy();
     expect(await within(card()).findByRole("button", { name: "Card sent — check the group" }))
       .toBeTruthy();

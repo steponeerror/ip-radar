@@ -302,7 +302,9 @@ def test_lark_app(*, transport=None) -> dict:
     免私有名 patch,#615 纪律);生产缺省 = _http_json。"""
     cfg = lark_app_credentials()
     if cfg is None:
-        raise ValueError("lark_app 未配置:五项凭据要先在页面里填全并保存")
+        # S-1(PR #773 评审):不把实现名 lark_app 甩给用户(前端原样透出 422 message);
+        # 「飞书应用」「未配置」仍是序钉话术——被 /{cid}/test 吃掉时回「未知渠道 id」
+        raise ValueError("飞书应用五项凭据还没配置:先在上面填全并保存")
     from . import _lark   # 惰性:协议 adapter 独立可测
     sent = _lark.send_card(cfg, _lark.test_card(), transport=transport) is not None
     return {"sent": sent}

@@ -51,9 +51,14 @@ export const MAX_URL_LEN = 512;
 // 邮箱形状(校验用宽口径:非空白@非空白.非空白,不做 RFC 级)
 const EMAIL_SHAPE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-// 飞书 webhook 两种官方域 + token 形(设计稿 §2.3 ①;token = [A-Za-z0-9_-]+)
+// 主机形状(设计 §2.3「像主机名 / IP」;S-6,PR #773 评审):普通主机名 /
+// IP = 字母数字点连字符,或方括号 IPv6 字面量;含 / @ ? 空格的主机会拼出坏地址
+const HOST_SHAPE_RE = /^(?:[A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])$/;
+
+// 飞书 webhook 两种官方域 + token 形(设计稿 §2.3 ①;token = [A-Za-z0-9_-]+;
+// S-8,#773 评审:尾部 / 可选——飞书后台复制偶带)
 const LARK_WEBHOOK_RE =
-  /^https:\/\/(open\.feishu\.cn|open\.larksuite\.com)\/open-apis\/bot\/v2\/hook\/([A-Za-z0-9_-]+)$/;
+  /^https:\/\/(open\.feishu\.cn|open\.larksuite\.com)\/open-apis\/bot\/v2\/hook\/([A-Za-z0-9_-]+)\/?$/;
 
 // 邮件加密方式 → apprise 默认端口(email/smtp.py:60-64)
 const MODE_DEFAULT_PORT: Record<EmailMode, number> = {
@@ -113,6 +118,7 @@ export function validateForm(
   // email
   const v = values as EmailValues;
   if (!v.host.trim()) errors.host = "ops.notify.required";
+  else if (!HOST_SHAPE_RE.test(v.host.trim())) errors.host = "ops.notify.hostShape";
   if (v.port.trim() !== "") {
     const p = Number(v.port);
     if (!Number.isInteger(p) || p < 1 || p > 65535) {
@@ -172,10 +178,17 @@ function buildWebhook(v: WebhookValues): string {
   const port = parsed.port !== "" && Number(parsed.port) !== defaultPort
     ? `:${parsed.port}`
     : "";
-  // 用户地址 query 键逐个加 `-` 前缀(apprise 只消费带前缀键,§2.4);
-  // 键值各自 encodeURIComponent,原样语义由 apprise 解码还原。
-  const qs = [...parsed.searchParams.entries()]
-    .map(([k, val]) => `-${encodeURIComponent(k)}=${encodeURIComponent(val)}`)
+  // 用户地址 query 原串按键加 `-` 前缀(apprise 只消费带前缀键,§2.4);
+  // 不经 searchParams 解码再编码(S-7,PR #773 评审:那会把值里字面 +
+  // 改写成 %20),键值保持原样逐段处理,重复键各自保留。
+  const rawQuery = parsed.search.startsWith("?") ? parsed.search.slice(1) : "";
+  const qs = rawQuery
+    .split("&")
+    .filter((pair) => pair !== "")
+    .map((pair) => {
+      const eq = pair.indexOf("=");
+      return eq === -1 ? `-${pair}=` : `-${pair.slice(0, eq)}=${pair.slice(eq + 1)}`;
+    })
     .join("&");
   // hostname = host 去端口(端口已按默认省略规则单独拼)
   return `${base}://${userinfo}${parsed.hostname}${port}${parsed.pathname}${qs ? `?${qs}` : ""}`;

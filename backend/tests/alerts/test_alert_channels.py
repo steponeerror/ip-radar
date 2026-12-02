@@ -324,7 +324,8 @@ def test_http_lark_app_test_route(chan_env, client_as_admin):
     发卡成功腿在单测(transport 缝),HTTP 层不再私有名 patch。"""
     r = client_as_admin.post("/api/admin/alert-channels/lark-app/test")
     assert r.status_code == 422
-    assert "未配置" in r.text and "lark_app" in r.text
+    # S-1(#773 评审):话术去实现名;「飞书应用/还没配置」仍能区分「未知渠道 id」
+    assert "飞书应用" in r.text and "还没配置" in r.text
 
 
 def test_http_put_env_row_readonly(chan_env, client_as_admin, monkeypatch):

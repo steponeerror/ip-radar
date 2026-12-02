@@ -72,24 +72,26 @@ export default function OpsChannelForm(
     const value: string = built.value;
     setErrors({});
     // 载荷契约(§2.5):现有 ui 行只回 {id}(value 缺省 = 保持现值,前端
-    // 不可能重填原值);更换行回 {id, value};新增行只回 {value}。
+    // 不可能重填原值);目标行回 {id, value}。目标 = 更换行,或新增模式
+    // 已保存过的 savedId(P1-1,PR #773 评审:后端 set_all 对无 id 行一律
+    // 新增且无去重,新增后重复点「发条测试」若再 push 裸 {value},每次都
+    // 会多加一条同值渠道;targetId 命中已有行即改为替换)。
+    // targetId 为空(新增模式首次提交)才追加 {value} 新行。
+    const targetId = mode === "replace" ? replaceRow?.id : savedId;
     const payload: Array<{ id?: string; value?: string }> = uiRows.map((r) =>
-      mode === "replace" && r.id === replaceRow?.id
-        ? { id: r.id, value }
-        : { id: r.id });
-    if (mode === "add") payload.push({ value });
+      r.id === targetId ? { id: r.id, value } : { id: r.id });
+    if (targetId == null) payload.push({ value });
     setBusy(true);
     setTestPhase(thenTest ? "busy" : "idle");
     try {
       const r = await putAlertChannels({ channels: payload });
       onSaved(r.channels, { keepOpen: thenTest });
       if (!thenTest) return;
-      // 新增行 id = 返回列表里不在旧集合中的 ui 行(或本表单先前已保存到的
-      // 那条);更换行 id 已知
+      // 目标行 id:更换行 / savedId 已知;新增首次提交 = 返回列表里不在
+      // 旧集合中的 ui 行,存进 savedId 供下一轮直接命中
       const prevIds = new Set(uiRows.map((row) => row.id));
-      const newId = mode === "replace"
-        ? replaceRow?.id
-        : (savedId ?? r.channels.find((c) => c.from === "ui" && !prevIds.has(c.id))?.id);
+      const newId = targetId
+        ?? r.channels.find((c) => c.from === "ui" && !prevIds.has(c.id))?.id;
       if (mode === "add" && newId) setSavedId(newId);
       if (!newId) { setTestPhase("fail"); setTestDetail(t("ops.notify.saveFailed")); return; }
       const tr = await testAlertChannel(newId);
@@ -156,7 +158,6 @@ export default function OpsChannelForm(
 
       {type === "lark" && (
         <div className="mt-3 flex flex-col gap-2">
-          <p className="text-[11px] text-zinc-500">{t("ops.notify.larkWantButtons")}</p>
           {field("ops.notify.larkWebhook", errors.url, {
             type: "password",
             autoComplete: "new-password",
@@ -174,6 +175,8 @@ export default function OpsChannelForm(
               feishu.cn/hc/zh-CN/articles/360024984973
             </a>
           </p>
+          {/* 设计 §2.2:「表单下方一行」(S-11,PR #773 评审;原在地址字段上方) */}
+          <p className="text-[11px] text-zinc-500">{t("ops.notify.larkWantButtons")}</p>
         </div>
       )}
 
