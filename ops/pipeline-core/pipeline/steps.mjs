@@ -896,7 +896,7 @@ const qualityCaseDeclared = (c) => typeof c?.notes === "string" && c.notes.trim(
 const candidateSlug = (name) => String(name).toLowerCase().replace(/[^a-z0-9_]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 32) || "cand"; // queue source 面 ^[a-z0-9_]{1,32}$ 适配
 // 分类纯函数(#384 提取:三判据分类单源——v1 ENQUEUE 步与 v2 issue 出口
 // ops/agent-v2/tools/enqueue-issues.mjs 同源消费;循环体自原 ENQUEUE 逐字搬移,行为零变化,
-// 钉字节不变=#559 票 C:旧 selftest-pipeline 两例已退役,单元钉待补(#772))。判据仍=常量在代码:模型无权改。
+// 钉字节不变=#559 票 C:旧 selftest-pipeline 两例已退役,单元钉已补(steps-units.test.mjs ⑥,#772))。判据仍=常量在代码:模型无权改。
 export function classifyEnqueue(shortlist, measure) {
   const byCand = new Map((measure?.results ?? []).map((r) => [r.candidate, r]));
   const enqueued = []; const skipped = []; const flagged = []; // #358:flagged=排他率单项不过+质量案声明的 FLAG 面(不进 skipped——证据永不灭失:不静默丢)
