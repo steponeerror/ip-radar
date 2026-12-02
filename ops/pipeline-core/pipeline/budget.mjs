@@ -20,8 +20,8 @@ const LIBSH = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "lib
 // 旋钮读面(#199;名字=env 键,缺省=生产口径;改缺省=spec 变更须过票)。点形字面读是刻意的:
 // 对拍扫描器(computeReads)只认 process.env.NAME 字面点形,计算下标 env[name] 是已声明盲区
 // ——旋钮名单因此不抽象成表驱动(BUDGET_KNOBS 曾试,扫描面丢失即契约对拍丢管)。
-// #558 收编:导出单源(原三份拷贝中 tools/breaker.mjs 的那份与本版语义不同——空串回
-// 落缺省而非 0、文案异形——不收编,留本地拷贝并自注;同形的只有 budget-guard readAddKnob)。
+// #558 收编:导出单源。#559 票 C:breaker 本地拷贝已删、收编本版(空串回落缺省已并入,
+// 文案统一);同形的另有 budget-guard readAddKnob。
 export const readKnob = (name, raw, def) => { // raw=env 优先(测试注入)与 process.env 字面兜底的合成;非法=用法错
   // #559 票 C(待定项⑥):空串回落缺省(与 tools/breaker.mjs 旧 readKnob 判例同语义,#558
   // 评审留的分叉就地收口)——`+"" === 0` 会把「没设好」静默变成帽 0=停用,危险;显式 "0" 仍合法。

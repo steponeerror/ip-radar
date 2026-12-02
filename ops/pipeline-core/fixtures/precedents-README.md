@@ -6,7 +6,7 @@ PR #177「ops 工具通道修复」随建:2026-10-24 一次性拷贝嵌套 docs 
 
 用途与纪律:
 
-- `golden/inject-block.*.golden.txt` 的字节基准 = 本快照上的 lib.sh
+- (历史纪律,#559 票 C 后 golden 基准件与 JS 对拍已退役,见文末注记)`golden/inject-block.*.golden.txt` 的字节基准 = 本快照上的 lib.sh
   `inject_precedents` 现行输出(改造前钉死);tools.mjs `searchPrecedentsCore`
   的 JS 重实现必须与该快照逐字节等价(含隐藏细节:YAML 折叠字段 `>` 拍平后
   「context:  」双空格、字段块内空行即终止等,以现行为准不顺手修正)。

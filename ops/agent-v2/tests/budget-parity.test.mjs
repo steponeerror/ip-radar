@@ -65,6 +65,9 @@ test("旋钮读面对拍:同 env → readBudgetKnobs/readDiscoverKnobs(旧)与 r
     const { monthlyCapCny: _v2Cap, ...v2Rest } = roundKnobs(env, "discover");
     assert.deepEqual(v2Rest, discoverRest, `discover 旋钮漂移(月帽键外):${name}`);
   }
+  // #559 票 C(待定项⑥):空串回落缺省——`+"" === 0` 会把「没设好」静默变帽 0=停用;显式 "0" 仍合法
+  assert.equal(oldBudget.readBudgetKnobs({ OPS_PIPELINE_MAX_MODEL_CALLS: "" }).maxModelCalls, 12);
+  assert.equal(roundKnobs({ OPS_PIPELINE_MAX_MODEL_CALLS: "" }, "health").maxModelCalls, 12);
   // discover 族无 tokenBudget 键(发现轮无 token 界,#207 T1);dup 仍共享同键
   assert.equal("tokenBudget" in roundKnobs({}, "discover"), false);
   // #367 独立月帽:缺省 ¥20 ≠ 健康轮共享键缺省 ¥30;独立键覆写只入 discover 面

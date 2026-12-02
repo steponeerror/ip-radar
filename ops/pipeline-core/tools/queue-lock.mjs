@@ -23,7 +23,7 @@
 // 两侧各自从自家 queue.md 落位推导(本侧 queueFile 即 host 的 DOCS_ROOT/ops/
 // queue.md,tools.mjs:33;python 侧 ops_root()/queue.md),生产形态 P2 桥
 // _ops_rounds._round_env 注入 DOCS_ROOT=ops_root().parent 使两落位同址同文件。
-// 路径漂移防线 = tests/spawn-contract.test.mjs 锁路径哨(#559 票 C 承接)。
+// 路径漂移防线 = tests/queue-lock.test.mjs:19 lock 路径推导测;JS↔Python 路径对拍哨已随 selftest-contract 退役(#559 票 C)。
 //
 // 失败面 fail-closed(铁律②):锁不可得/临界段崩 → 结构化信封 {ok:false,
 // code:"io_error"},绝不无锁写——无锁写 = 重开本票要关的竞态窗。

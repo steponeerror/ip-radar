@@ -211,7 +211,7 @@ export function parseMcpSearchText(text) {
   return { provider, results, error };
 }
 
-// ── 工具方法(实现零改动,经门面 Object.assign 挂 ToolHost.prototype)────────
+// ── 工具方法(实现零改动;消费方 pipeline/discovery-host.mjs:23,原门面 Object.assign 挂 ToolHost.prototype 随 #559 退役)────────
 export const discoveryMethods = {
   // ── 发现通道三件(PR3a;DESIGN §6 2026-10-24 裁定;不进 MEASUREMENT_TOOLS——发现
   // 线索非硬门数字,evidence 语义门不因此放宽)──────────────────────────────

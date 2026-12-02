@@ -14,7 +14,7 @@
 // 作防复活绊线。
 export const SPAWN_CONTRACT_ENV = [
   { name: "DOCS_ROOT", default: "<worktree 根>/docs", consumer: "tools.mjs 模块顶(docs 根,派生包/队列/工件落位)+ lib.sh 落位", phase: "import-time" },
-  { name: "PRECEDENTS_DIR", default: "<DOCS_ROOT>/ops/precedents", consumer: "tools.mjs searchPrecedentsCore(判例检索单源,PR #177)+lib.sh(inject_precedents/verify_cited_precedents)", phase: "call-time" },
+  { name: "PRECEDENTS_DIR", default: "<DOCS_ROOT>/ops/precedents", consumer: "lib.sh inject_precedents/verify_cited_precedents(判例检索单源;tools.mjs searchPrecedentsCore 已随 #559 退役)", phase: "call-time" },
   { name: "LEDGER_FILE", default: "<DOCS_ROOT>/ops/ledger.md", consumer: "lib.sh(ledger_append)", phase: "call-time" },
   { name: "OPS_MODELS", default: "~/.pi/agent/models.json", consumer: "models.mjs loadModels(用户 models.json 路径)", phase: "call-time" },
   { name: "OPS_MODELS_STORE", default: "~/.pi/agent/models-store.json", consumer: "models.mjs loadModels(models-store 路径)", phase: "call-time" },

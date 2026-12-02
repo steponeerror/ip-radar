@@ -1,8 +1,8 @@
 // spawn-contract.test.mjs — spawn 契约 env 表双向对拍(#607 票 A;selftest-contract.mjs
 // 核心规矩「生产代码读到的每个 env 键都在契约表里」的承接件;原 selftest-contract 只被
 // selftest.sh §11 调,#559 票 C 删 selftest/agent.mjs 后本件是唯一机检面,单源=spawn-contract.mjs)。四条(2026-11-29 主会话裁决 ①–④):
-// ①表本体不测内容,测「表与代码双向一致」;②扫描面=selftest-contract 原 17 个 pipeline-core
-//   生产文件 + agent-v2 生产 .mjs(排除 tests/、bench/、evolve 供试线;清单写死并断言在场);
+// ①表本体不测内容,测「表与代码双向一致」;②扫描面=15 个 pipeline-core
+//   生产文件(#559 票 C:selftest-contract 原 17,删 agent.mjs/pipeline.mjs 后补接班的 pipeline/definitions.mjs)+ agent-v2 生产 .mjs(排除 tests/、bench/、evolve 供试线;清单写死并断言在场);
 // ③表内每项真被读(豁免=显式豁免表:OPS_PIPELINE/PI_CODING_AGENT_DIR/JINA_API_KEY,
 //   各带理由,均外部自读/桥已不读;GH_TOKEN 不豁免——enqueue-issues.mjs:108 真读,
 //   2026-11-29 评审建议改 4 改准);
@@ -22,7 +22,7 @@ const { SPAWN_CONTRACT_ENV } = await import(path.join(CORE, "spawn-contract.mjs"
 
 // 扫描面清单(selftest-contract 原 17 文件 + v2 生产面;单侧移动文件名即红,逼同步本清单)
 const PIPELINE_CORE_FILES = [ // #559 票 C:agent.mjs/pipeline.mjs 已删,清单同步收缩(清单漂移即红)
-  "models.mjs", "pipeline/steps.mjs", "pipeline/gates.mjs", "pipeline/ops-items.mjs",
+  "pipeline/definitions.mjs", "models.mjs", "pipeline/steps.mjs", "pipeline/gates.mjs", "pipeline/ops-items.mjs",
   "pipeline/budget.mjs", "pipeline/finding-exit.mjs", "pipeline/anchors.mjs", "pipeline/citation.mjs",
   "pipeline/discover-candidate.mjs", "pipeline/discovery-host.mjs", "pipeline/microprobes.mjs",
   "tools/shared.mjs", "tools/registry.mjs", "tools/measurement.mjs", "tools/breaker.mjs", "tools/queue-lock.mjs",

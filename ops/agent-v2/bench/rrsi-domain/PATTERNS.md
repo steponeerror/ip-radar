@@ -14,7 +14,7 @@
 - `ops/agent-v2/tools/**` + `ops/agent-v2/tasks/**` + `ops/agent-v2/bench/**`(40 文件)
 - `ops/pipeline-core/pipeline/definitions.mjs`、`ops/pipeline-core/models.mjs`(管线定义面与模型面,v2 经 re-export 复用;#559 票 C:旧入口 agent.mjs 退役)
 
-名单外一律只读。叠加冻结门:验证面(golden/selftest*/fixtures/v2-tests)、
+名单外一律只读。叠加冻结门:验证面(fixtures/v2-tests)、
 leak gate 执法件(leak-check.mjs/exam-rules.json)与 NEEDS.md 对 incumbent 分支的
 git diff 必须为空——编辑在名单内但落冻结面的动作(如改 `bench/leak-check.mjs`)
 会被评估拒收(guards 回执 verification_frozen 腿)。

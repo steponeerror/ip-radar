@@ -15,7 +15,7 @@ RUN npm run build
 # 自 2025-10 起恒 ≥22.19 且持续吃补丁;下方显式断言钉下界,基镜像漂移到 <22.19
 # 构建即红(不靠 npm engines 软警告)。
 # #412(ADR 0012 切流收尾)单包层:ops/agent + ops/agent-v2 两包合并为 ops/ 单包,
-# 一份 package.json/lock/node_modules(pipeline-core=共享管线引擎+legacy 宿主,
+# 一份 package.json/lock/node_modules(pipeline-core=共享管线引擎,
 # agent-v2=Pi Durable 宿主);旧双依赖层(opsagent/opsagent-v2 双 node_modules 拷贝)退役。
 FROM node:22-bookworm-slim AS opsagent
 WORKDIR /opsagent
