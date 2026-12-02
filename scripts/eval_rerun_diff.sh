@@ -1,0 +1,89 @@
+#!/usr/bin/env bash
+# eval 同数据重跑比对(#757 笔 3;可复用 —— 任何 verdict 层改动都要跑它)
+#
+# 用法(在特性 worktree 根或主检出根跑):
+#   scripts/eval_rerun_diff.sh --base-sha <改动前 sha> \
+#     [--seed 20261202] [--sources "源名1 源名2 ..."] [--out <输出目录>]
+#
+# 做什么:同一个 seed + 同一份生产镜像数据(.eval-prod-data,只读)上,
+# 在「改动前」worktree(.worktrees/base-<sha8>,缺则自动从该 sha 建)与
+# 当前仓树各跑一遍 `python -m ipdb._eval <源> --run-seed <seed> --json`,
+# 然后逐源 diff <(json.tool old) <(json.tool new)。
+#
+# 期望 diff 形状(verdict 层改动):
+#   - 受影响源:diff 只许 verdict 三键(state/insufficient/action)变化
+#     + 新增测量条件键;metrics 八键、suspicion_flags、sampling_fingerprint、
+#     candidate_n、run_seed、sampling_stats 逐字节相同。多出任何别的行 = 红。
+#   - 对照源(不受影响的源):整份相同(或只差新增键)。
+#   - --all 腿不作对拍单位(每源 seed 随机且不接 --run-seed,对不上)。
+#
+# 输出落 <主检出>/dev/eval-rerun-<时间戳>/(dev/ 是 gitignore 的一次性数据区,
+# 不落 /tmp —— 文件放置规范 2026-10-28 / 2026-11-26)。
+set -uo pipefail
+
+SEED="20261202"
+SRCS="rir_abuse dbip_city geolite_city caida_asorg cn_isp gaoyifan_china_operator_ip ipinfo_lite iptoasn metowolf_iplist misakaio_chnroutes2 rir_delegated abuseipdb spamhaus"
+BASE_SHA=""
+OUT=""
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --base-sha) BASE_SHA="$2"; shift 2 ;;
+    --seed) SEED="$2"; shift 2 ;;
+    --sources) SRCS="$2"; shift 2 ;;
+    --out) OUT="$2"; shift 2 ;;
+    *) echo "未知参数: $1" >&2; exit 2 ;;
+  esac
+done
+
+# 主检出根(worktree 里跑也能定位):git-common-dir 的上级
+GIT_COMMON="$(git rev-parse --path-format=absolute --git-common-dir)"
+MAIN="$(dirname "$GIT_COMMON")"
+PY="$MAIN/backend/.venv/bin/python"
+DATA_DIR="$MAIN/.eval-prod-data"
+[ -x "$PY" ] || { echo "FATAL: venv 解释器不存在: $PY" >&2; exit 1; }
+[ -d "$DATA_DIR" ] || { echo "FATAL: 镜像数据目录不存在: $DATA_DIR" >&2; exit 1; }
+
+if [ -z "$BASE_SHA" ]; then
+  echo "FATAL: --base-sha <改动前 sha> 必填(对拍要有一个『改动前』基线)" >&2
+  exit 2
+fi
+
+# 「改动前」worktree:缺则从该 sha 建 detached 检出(目录名取 sha 前 8 位)
+SHA8="$(printf '%s' "$BASE_SHA" | cut -c1-8)"
+BASE_WT="$MAIN/.worktrees/base-$SHA8"
+if [ ! -d "$BASE_WT" ]; then
+  git -C "$MAIN" worktree add "$BASE_WT" --detach "$BASE_SHA" || exit 1
+fi
+
+TS="$(date +%Y%m%d-%H%M%S)"
+OUT="${OUT:-$MAIN/dev/eval-rerun-$TS}"
+mkdir -p "$OUT/old" "$OUT/new"
+
+CUR="$(git rev-parse --show-toplevel)"
+NEW_BACKEND="$(cd "$CUR/backend" && pwd)"
+OLD_BACKEND="$BASE_WT/backend"
+
+for side in old new; do
+  if [ "$side" = old ]; then B="$OLD_BACKEND"; else B="$NEW_BACKEND"; fi
+  echo "==> [$side] backend = $B"
+  for s in $SRCS; do
+    echo "    run $s"
+    (cd "$B" && IP_RADAR_EVAL_ENV=dev IP_RADAR_EVAL_DIR="$OUT/$side" \
+      IP_RADAR_DATA_DIR="$DATA_DIR" \
+      "$PY" -m ipdb._eval "$s" --run-seed "$SEED" --json \
+      > "$OUT/$side/$s.json") || echo "FAIL $side $s" | tee -a "$OUT/failures.txt"
+  done
+done
+
+echo ""
+echo "==> 逐源 diff(old → new;输出同时存 $OUT/diff.txt)"
+: > "$OUT/diff.txt"
+rc=0
+for s in $SRCS; do
+  echo "== $s" | tee -a "$OUT/diff.txt"
+  diff <("$PY" -m json.tool "$OUT/old/$s.json") \
+       <("$PY" -m json.tool "$OUT/new/$s.json") | tee -a "$OUT/diff.txt"
+done
+echo ""
+echo "结果目录: $OUT(diff 汇总: $OUT/diff.txt;失败清单(如有): $OUT/failures.txt)"
