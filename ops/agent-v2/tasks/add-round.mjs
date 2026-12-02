@@ -61,6 +61,7 @@ import { defineTask, UsageDoc } from "@earendil-works/pi-durable";
 import { elapsedWallS } from "../budget.mjs"; // 零复制 re-export seam(旧管线纯函数单一真源)
 import { preModelCall, postModelCall, stepBoundary } from "./budget-guard.mjs"; // 执法面(文案/界值零漂移)
 import { writeTerminalRoundState, writeOwnedRoundState, writeAbortRoundState } from "./round-state.mjs"; // #415:终态镜像单源——done 出口无条件写(close 已过建轮守卫);失败/中止出口经属主校验(finishFailed 每出口带 ctx);中止经不掷错包装
+import { classifyModelError } from "./model-errors.mjs"; // #777:模型失败面限流分类(账户级 429 直落终态不重试;分类判定单源在彼)
 import * as gates from "../../pipeline-core/pipeline/gates.mjs"; // 零复制:gates.json 留痕件(appendGate 通用面)
 import { readJsonl as jsonlOf } from "../../pipeline-core/pipeline/jsonl.mjs"; // JSONL 读面单源(#562 收尾二:原本文件内联 jsonlOf 拷贝收一份,行为逐字节一致)
 import { addPromptPath } from "../run-add.mjs"; // 提示词路径(run-add 定义面;函数声明循环安全:运行时互引,discover 同律)
@@ -70,6 +71,11 @@ import { mainCheckoutRoot } from "../bench/leak-check.mjs"; // #340 缓存文件
 
 const execFileP = promisify(execFileCb);
 const sha = (s) => crypto.createHash("sha256").update(s).digest("hex").slice(0, 16);
+// 末条 pi.assistant 的 errorMessage(pi-ai formatProviderError 形 "<status>: <body>";#777 分类输入,
+// model-round.mjs:49 lastErrorMessage 同形拷形;块级缺省 null=faux 面无此字段)。取不到=
+// 分类缺席,宁少算。
+const lastErrorMessageOf = (view) =>
+  (view?.entries?.filter((e) => e.kind === "pi.assistant").at(-1)?.model ?? [])[0]?.errorMessage ?? null;
 
 export const ADD_TASK_NAME = "ops.add-round";
 export const ADD_PHASES = Object.freeze(["verify", "dossier", "implement", "gate", "report", "close"]);
@@ -1166,7 +1172,24 @@ async function modelLeg(task, runtime, context, phase) {
   const retryOr = (code, message) => attempt < 2 // 旧 retry≤1 面:结算坏/空文本/形状坏重发新 requestId;失败 attempt 计数同步入账(旧律重试同计)
     ? advance(runtime, context, cur, { attempt: attempt + 1, modelCalls: modelCallsNow }, ctx)
     : finishFailed(runtime, context, { message, detail: { code, stage: leg.stage } }, ctx);
-  if (settled.status !== "done") return retryOr("model_face", `${leg.stage}:submission_${settled.status}`);
+  if (settled.status !== "done") {
+    // #777:失败先过模型失败面分类(分类件单源 model-errors.mjs;errorMessage 在末条助手消息
+    // ——submission 层失败时 generation.js classify 的失败 commit 也已 appendAssistant,model-round.mjs
+    // lastErrorMessage 同源取法,本文件拷形为 lastErrorMessageOf)。账户级 429(1302/1308/配额耗尽
+    // 文案;2026-12-02 16:28 实测 1308「已达到 5 小时的使用上限」)=同账户时间窗配额尽,等待重试
+    // 要到重置点,任务级再重试=白烧(AGENTS.md 并行派发纪律:账户级 429 判不可重试,停批不自行重试)
+    // → 直落终态(终态名/出口同旧 failed 面),错误原因带分类名与上游文案摘要;分类缺席=维持旧重试面
+    // (宁少算)。单请求 429 等其余失败照旧 retryOr 一次。空文本/形状坏面不经分类(非限流形状,
+    // 行为面与改动前同)。
+    const errMsg = lastErrorMessageOf(view); // view 已读(上文);读不出=分类缺席,宁少算
+    const cls = classifyModelError(errMsg);
+    if (cls === "account_rate_limited")
+      return finishFailed(runtime, context, {
+        message: `${leg.stage}:submission_${settled.status}:账户级限流(account_rate_limited)不重试:${errMsg ?? "上游文案不可读"}`,
+        detail: { code: "account_rate_limited", stage: leg.stage },
+      }, ctx);
+    return retryOr("model_face", `${leg.stage}:submission_${settled.status}`);
+  }
   if (!text) return retryOr("empty_text", `${leg.stage}:empty_text`);
 
   const usageNow = await roundUsage(runtime, runtime.conversationId, context);

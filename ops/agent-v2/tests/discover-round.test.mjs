@@ -253,6 +253,54 @@ test("#430 SHORTLIST 第二次 empty_text 出口:两回合皆空文本 → attem
   } finally { rm(tree); }
 });
 
+// ── #777 模型失败面分类接线:账户级 429 直落终态不重试,单请求 429 照旧重试一次 ──
+// 夹具报文=2026-12-02 16:28 实测智谱账户级报文形(429 + code 1308「已达到 5 小时的使用上限」);
+// 正文附英文注记 quota exceeded 是给 pi-durable 会话层自动重试看的:pi-ai
+// NON_RETRYABLE_PROVIDER_LIMIT_ERROR_PATTERN 认配额耗尽词即不重试(fail fast),测试免吃
+// 会话层 3 次指数退避(~14s);语义不失真——1308 本就是配额耗尽,pi-ai 对该类也判不可重试。
+const ACC_1308_ERR = '429: {"code":"1308","message":"已达到 5 小时的使用上限 (quota exceeded),请等待重置"}';
+
+function fixtureTurnsPrepended(tree, extraTurns) { // 罐装短表头部插回合(#430 empty2 同法;返回 fixturesDir)
+  const fxDir = path.join(tree.tmp, "fixtures");
+  fs.cpSync(FIXTURES, fxDir, { recursive: true });
+  const shortlist = JSON.parse(fs.readFileSync(path.join(fxDir, "shortlist.json"), "utf8"));
+  fs.writeFileSync(path.join(fxDir, "shortlist.json"), JSON.stringify({ ...shortlist, turns: [...extraTurns, ...shortlist.turns] }));
+  return fxDir;
+}
+
+test("#777 SHORTLIST 账户级 429(1308):不重试直落终态 failed code=account_rate_limited(镜像 failed,stages=[SCAN])", async () => {
+  const tree = tmpTree("v2-disc-acct777-");
+  try {
+    const r = await runRound(tree, undefined, fixtureTurnsPrepended(tree, [
+      { role: "assistant", content: [], stopReason: "error", errorMessage: ACC_1308_ERR },
+    ]));
+    assert.equal(r.status, "failed", JSON.stringify(r.error ?? r));
+    assert.equal(r.error.detail?.code, "account_rate_limited", "错误码=分类名(#490 model-round 同词,诚实码)");
+    assert.match(r.error.message, /账户级限流/, "错误原因带分类名");
+    assert.match(r.error.message, /1308/, "上游文案摘要随消息出海(证据不灭失)");
+    const mirror = mirrorOf(tree);
+    assert.equal(mirror.status, "failed", "镜像同写 failed");
+    assert.deepEqual(mirror.stages, ["SCAN"], "attempt 1 即终态(重试过就会走到第二次失败面);SHORTLIST 未成不造名");
+    assert.equal(jsonOf(tree, "gates.json").records.at(-1).stage, "SCAN", "出口在门前:SHORTLIST 无门记录");
+  } finally { rm(tree); }
+});
+
+test("#777 单请求 429(非 1302/1308/配额文案)仍重试一次:会话层重试耗尽后 attempt+1 再来,第二轮成功", async () => {
+  const tree = tmpTree("v2-disc-req777-");
+  const REQ_429 = '429: {"code":"1210","message":"您的账户已达到速率限制"}'; // 无账户级标记=单请求(2026-11-27 实测单请求形同族)
+  // 会话层(pi-durable DEFAULT_RETRY_POLICY,生产缺省开,maxRetries=3,base 2s 指数)对 429
+  // 文本先自动重试耗尽,本分类看到的才是最终错误(model-errors.mjs 头注同源)——4 条错误
+  // 回合喂满会话层重试,第 5 回合=罐装好答案,被任务级 attempt 2 消费(attempts=2 即钉
+  // 「重试恰一次」;若把单请求误判成账户级,attempt 1 就终态,本测必红)。
+  try {
+    const r = await runRound(tree, undefined, fixtureTurnsPrepended(tree, Array.from({ length: 4 }, () =>
+      ({ role: "assistant", content: [], stopReason: "error", errorMessage: REQ_429 }))));
+    assert.equal(r.status, "completed", JSON.stringify(r.error ?? r));
+    const short = r.envelope.pipeline.stages.find((s) => s.name === "SHORTLIST");
+    assert.equal(short.attempts, 2, "任务级重试恰一次:attempts=2");
+  } finally { rm(tree); }
+});
+
 // #430 评估记录:SHORTLIST postModelCall 花费帽红出口(④)在 faux 世界写不出诚实的 E2E,不钉。
 // 实测卡点(2026-11-24,/tmp/gate430/probe-cost.mjs):pi-ai fauxProvider 活路径自算 usage 且
 // cost 恒 0(罐装回合带 usage 只在 cloneMessage 回放面透传,活路径不读)→ 轮 usageNow.cost

@@ -370,6 +370,34 @@ test("#415 加轮模型相位失败终态:DOSSIER 两 attempt 终答形状坏 �
   } finally { fs.rmSync(w.tmp, { recursive: true, force: true }); }
 });
 
+test("#777 DOSSIER 账户级 429(1308):不重试直落终态 failed code=account_rate_limited(镜像 failed,stages=[VERIFY])", async () => {
+  const w = seedWorld("v2-add-acct777-");
+  // 夹具报文=2026-12-02 16:28 实测智谱账户级报文形(429 + code 1308「已达到 5 小时的使用上限」);
+  // 英文注记 quota exceeded 是给 pi-durable 会话层自动重试看的(pi-ai
+  // NON_RETRYABLE_PROVIDER_LIMIT_ERROR_PATTERN 认配额耗尽词即 fail fast 不重试,测试免吃
+  // 3 次指数退避;1308 本就是配额耗尽,语义不失真)。
+  const ACC_1308_ERR = '429: {"code":"1308","message":"已达到 5 小时的使用上限 (quota exceeded),请等待重置"}';
+  const fxDir = path.join(w.tmp, "fixtures");
+  fs.cpSync(FIXTURES, fxDir, { recursive: true });
+  const turns = JSON.parse(fs.readFileSync(path.join(fxDir, "turns.json"), "utf8"));
+  fs.writeFileSync(path.join(fxDir, "turns.json"), JSON.stringify({ turns: [
+    { role: "assistant", content: [], stopReason: "error", errorMessage: ACC_1308_ERR },
+    ...turns.turns,
+  ] }));
+  try {
+    const r = await runRound(w, { fixturesDir: fxDir });
+    assert.equal(r.status, "failed", JSON.stringify(r.error ?? r));
+    assert.equal(r.error.detail?.code, "account_rate_limited", "错误码=分类名(#490 model-round 同词,诚实码)");
+    assert.equal(r.error.detail?.stage, "DOSSIER", JSON.stringify(r.error));
+    assert.match(r.error.message, /账户级限流/, "错误原因带分类名");
+    assert.match(r.error.message, /1308/, "上游文案摘要随消息出海(证据不灭失)");
+    assert.equal(fs.existsSync(path.join(w.opsRoot, "rounds", ROUND, "a2-dossier-transcript.jsonl")), false, "失败回合零 transcript(retryOr 路出口在转录写入前)");
+    const mirror = mirrorOf(w);
+    assert.equal(mirror.status, "failed", "镜像同写 failed");
+    assert.deepEqual(mirror.stages, ["VERIFY"], "attempt 1 即终态;DOSSIER 未成不造名");
+  } finally { fs.rmSync(w.tmp, { recursive: true, force: true }); }
+});
+
 test("#415 加轮属主校验:同 id 旧轮的 done 镜像不被跨库新任务改判;首相位头预算墙(未建轮)不造件", async () => {
   const w = seedWorld("v2-add-owns-");
   try {
