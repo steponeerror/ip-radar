@@ -359,3 +359,48 @@ def test_other_distribution_uses_registry_expander(tmp_path, monkeypatch):
     counts = compute_other_distribution(_DirFakeSource(d, table), rng=_random.Random(1))
     assert counts == {"a": 1}
     assert calls, "compute_other_distribution 没有调 _registry.expand_payloads"
+
+
+def test_other_distribution_skips_invalid_ips_and_counts_them(tmp_path, monkeypatch):
+    """#747 查询层第二道闸:非法 IP 键不许进 source.query(→ ip_to_int,
+    12 月月轮 all 腿 AddressValueError: Octet 460 (> 255) in '460.0.3.4'
+    判例);跳过计数进返回结构 _invalid_ips,不静默。采样器经 monkeypatch
+    定点绕过(采样层自己的守卫由 test_eval_corpus 钉),单测查询闸。"""
+    import ipaddress as _ipa
+    import random as _random
+    from ipdb._eval import corpus as corpus_mod
+    from ipdb._eval.metrics import compute_other_distribution
+
+    d = tmp_path / "d"
+    d.mkdir()
+    (d / "a.txt").write_text("1.1.1.1\n")
+    queried: list[str] = []
+
+    class _Q:
+        _path = d
+        def query(self, ip):
+            queried.append(ip)
+            if ip == "460.0.3.4":   # 生产 ip_to_int 同款炸法
+                raise _ipa.AddressValueError("Octet 460 (> 255)")
+            return [{"classification_type": "scanner"}]
+
+    monkeypatch.setattr(corpus_mod, "sample_source_ips",
+                        lambda source, n, rng=None: ["460.0.3.4", "1.1.1.1"])
+    counts = compute_other_distribution(_Q(), rng=_random.Random(1))
+    assert counts == {"scanner": 1, "_invalid_ips": 1}
+    assert queried == ["1.1.1.1"]          # 非法键从未到查询层
+
+
+def test_other_pct_excludes_invalid_ips_counter():
+    """#747:_invalid_ips 是跳过计数不是类型票,other% 分子分母都不收。"""
+    from ipdb._eval.metrics import other_pct
+    m = other_pct({"scanner": 3, "other": 1, "_invalid_ips": 2})
+    assert m.value == 0.25 and m.n == 4
+
+
+def test_other_pct_empty_distribution_n_is_zero():
+    """评审建议 1:空分布 n=0(11 月工件判例),or-1 兜底只进分母防除零,
+    不泄进 n——n 在 MD 表里读作「数了多少行」,空样本必须报 0。"""
+    from ipdb._eval.metrics import other_pct
+    m = other_pct({})
+    assert m.value == 0.0 and m.n == 0
