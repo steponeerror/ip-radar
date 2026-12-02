@@ -193,6 +193,6 @@ def test_zero_coefficient_first_hands_no_flag():
 
 def test_first_hand_plus_stronger_derived_survivor_no_flag():
     """1 个第一手非零 + 更强派生(dedup 幸存)不足两票(读数①形)。"""
-    grp = [_obs("abuseipdb", reliability=0.80), _obs("ziyadnz", reliability=0.90)]
+    grp = [_obs("abuseipdb", reliability=0.80), _obs("otx", reliability=0.90)]
     a = _assess_classification(grp)
     assert a.corroborated is False

@@ -11,8 +11,8 @@
    返工评审 5 扩面:类体内(跳过各级 docstring)出现的字符串键用法
    ——字典字面量键、下标 `d["last_seen"]`、`.get("last_seen")` 参数
    ——同样计入:含 last_seen 而全文无 first_seen 也红(盖住
-   parse_row 返回字典的取数路径:ziyadnz/sw_threats/f3csystems/
-   threatcluster/honyport)。
+   parse_row 返回字典的取数路径:sw_threats/f3csystems/
+   threatcluster/honyport;原例 ziyadnz 随 2026-12-02 撤源出列)。
 
 仍看不见的盲区(docstring 留痕,评审 5 要求点名):`Evidence(**d)`
 这种字典展开构造——字典 d 在模块级函数或别的模块拼装时,本测试

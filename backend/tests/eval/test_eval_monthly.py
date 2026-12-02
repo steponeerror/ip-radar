@@ -304,11 +304,8 @@ _EXPECTED_ANCHOR_PAIRS = (
     ("ustc_blackip", "spamhaus"),
     ("ustc_blackip", "emerging_threats"),
     ("x4bnet_vpn", "protonvpn"),
-    ("ziyadnz", "ciarm"),
-    ("ziyadnz", "spamhaus"),
-    ("ziyadnz", "ipsum"),
-    ("ziyadnz", "emerging_threats"),
-    ("ziyadnz", "gorkemgun_sgb_blocklist"),
+    # ziyadnz 五对(ciarm/spamhaus/ipsum/emerging_threats/gorkemgun)
+    # 随 2026-12-02 撤源退场
 )
 
 

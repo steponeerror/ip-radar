@@ -19,11 +19,10 @@ OLD_CATEGORIES = {
     "threatcluster": "threat", "drb_ra": "threat",
     "honyport": "threat",      # 蜜罐观测查询源(#272,2026-11-02,eval_excluded)
     "knock_knock": "threat", "rtbh": "threat",
-    "ziyadnz": "threat",        # 波1 聚合源(2026-10-18)
     "malicious_ip": "threat",   # 波1 T2 5 片联合体(2026-10-18)
     "sw_threats": "threat",     # 波1 T3 ShadowWhisperer Threats(2026-10-18,自采策展非 derived)
     "sw_scanners": "threat",    # 波2 T1 ShadowWhisperer Scanners(2026-10-19,自采策展非 derived)
-    "data_shield": "threat",    # 波2 T2 duggytuxy Data-Shield(2026-10-19,derived 聚合源)
+    # ziyadnz(波1)/data_shield(波2)两行随 2026-12-02 撤源出列
     "cps_collected_iocs": "threat",  # 波3 T3 CPS 自有聚合(2026-10-19,derived 聚合源)
     "ustc_blackip": "threat",   # 波4 T1 USTC 校园自保黑名单(2026-10-19,非 derived)
     "myip_ms": "threat",        # 波4 T2 myip.ms htaccess 黑名单(2026-10-19,非 derived)
@@ -67,11 +66,10 @@ OLD_RELIABILITY = {
     "proxyscrape": 0.50, "infra_services": 0.95, "cdn_edges": 0.95,
     "siberkapan": 0.60, "turris_greylist": 0.60, "threatcluster": 0.70,
     "knock_knock": 0.70, "rtbh": 0.70,
-    "ziyadnz": 0.55,            # 波1 聚合源(2026-10-18)
     "malicious_ip": 0.50,       # 波1 T2 5 片联合体(2026-10-18)
     "sw_threats": 0.55,         # 波1 T3 ShadowWhisperer Threats(2026-10-18)
     "sw_scanners": 0.55,        # 波2 T1 ShadowWhisperer Scanners(2026-10-19)
-    "data_shield": 0.50,        # 波2 T2 duggytuxy Data-Shield(2026-10-19)
+    # ziyadnz 0.55(波1)/data_shield 0.50(波2)两行随 2026-12-02 撤源出列
     "cps_collected_iocs": 0.50,  # 波3 T3 CPS 自有聚合(2026-10-19)
     "ustc_blackip": 0.55,       # 波4 T1 USTC 校园自保黑名单(2026-10-19)
     "myip_ms": 0.55,            # 波4 T2 myip.ms htaccess 黑名单(2026-10-19)

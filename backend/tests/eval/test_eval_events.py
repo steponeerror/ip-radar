@@ -18,8 +18,9 @@ def _snap(rows):
 
 def test_independent_respects_lineage_cluster():
     oc = {}   # no OC overlap at all
-    # #662 后仍真:同链判式已改有向可达(祖先/后代),spamhaus 与 ciarm
-    # 只是同一转载者 ziyadnz 的两个上游,兄弟互相独立。
+    # 同链判式 = 有向可达(祖先/后代);spamhaus 与 ciarm 互不相干(旧
+    # 判例「同转载者 ziyadnz 的两上游兄弟对」随 2026-12-02 撤源退场,
+    # 判式语义由 test_same_republish_chain_is_directed_reachability 钉)。
     assert independent("spamhaus", "ciarm", oc)
     assert not independent("firehol", "ipsum", oc)     # same cluster
     assert independent("firehol", "ciarm", oc)
@@ -43,26 +44,19 @@ def test_independent_respects_republish_chain():
     assert not independent("danmeuk_tor", "tor_exits", oc)
     assert not independent("firehol", "greensnow", oc)           # 原锚仍闭
     assert independent("ustc_blackip", "abuseipdb", oc)          # 链外仍独立
-    assert same_republish_chain("ziyadnz", "ciarm")             # #641(2026-11-29)
-    assert not independent("ziyadnz", "ciarm", oc)
-    assert same_republish_chain("ziyadnz", "spamhaus")          # #662(2026-11-30)有向可达:转载者→上游
-    assert not independent("ziyadnz", "spamhaus", oc)
-    assert same_republish_chain("ziyadnz", "ipsum")             # #662(2026-11-30)
-    # 下面这条在判式改前也过:两者同在 aggregated-threat 簇,簇判先于
-    # 转载链判就返 False——钉住 ipsum 边的只有上面 same_republish_chain 那条
-    assert not independent("ziyadnz", "ipsum", oc)
-    assert same_republish_chain("ziyadnz", "gorkemgun_sgb_blocklist")  # #687(2026-11-30)
-    assert not independent("ziyadnz", "gorkemgun_sgb_blocklist", oc)
-    # 兄弟不相连(#662 判式改有向可达):ziyadnz 抄 spamhaus、ipsum、
-    # ciarm 三家互相独立的源,这些上游对之间无声明边。ET 与 ziyadnz
-    # 原也只靠都抄 spamhaus 成兄弟(#662 钉 not same_chain);#665
-    # (2026-12-01)给 ziyadnz→ET 直接声明边后不再是兄弟对。
+    # ziyadnz 五锚(ciarm/spamhaus/ipsum/gorkemgun/emerging_threats,
+    # #641/#662/#687/#665)随 2026-12-02 撤源退场;链面顶用真源是
+    # firehol→spamhaus(#665 同批声明)。
+    assert same_republish_chain("firehol", "spamhaus")
+    assert not independent("firehol", "spamhaus", oc)
+    # 兄弟不相连(判式 = 有向可达):ziyadnz 曾抄 spamhaus、ipsum、ciarm
+    # 三家互相独立的源,上游对之间无声明边;#665 起 firehol 直接声明
+    # spamhaus 边(转载者→上游可达),firehol 与 spamhaus 链同组。
     assert not same_republish_chain("spamhaus", "ciarm")
     assert independent("spamhaus", "ciarm", oc)
     assert not same_republish_chain("spamhaus", "ipsum")
-    assert independent("spamhaus", "ipsum", oc)
-    assert same_republish_chain("ziyadnz", "emerging_threats")  # #665(2026-12-01)直接声明边
-    assert not independent("ziyadnz", "emerging_threats", oc)
+    assert independent("spamhaus", "ipsum", oc)   # spamhaus 未入簇,簇判不咬
+    assert not independent("firehol", "ipsum", oc)  # 同簇;#665 后与 spamhaus 链同族
 
 
 def test_same_republish_chain_is_directed_reachability(monkeypatch):
