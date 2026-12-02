@@ -66,7 +66,8 @@ _C2_NO_READING = (
     "只读注入面;前提过期(票尾已知)→ 本轮无读数,常驻化待人裁")
 _GOLDEN_NO_READING = (
     "golden 对拍门 = ops/pipeline-core JS 面(原 run-golden.mjs 字节等价基线;"
-    "#559 票 C 退役,承接 = ops/agent-v2/tests/health-probe-chain.test.mjs 全链测试):需 "
+    "#559 票 C 退役,无承接——字节等价基线随 #559 退役(2026-11-29 裁决:"
+    "判例用例随旧引擎退役);全链形状面 = ops/agent-v2/tests/health-probe-chain.test.mjs):需 "
     "ops 运行时(gitignored node_modules)与 ops 轮工件,后端 Python 注入"
     " runner 无法在隔离沙箱执行其数据面 → 本轮无读数,跨栈接线待人裁")
 

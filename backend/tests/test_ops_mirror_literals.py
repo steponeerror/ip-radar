@@ -49,6 +49,9 @@ FAMILY_TO_TEXT = {
 def test_error_family_fold_golden_rows():
     from ipdb import _ops_detectors
 
+    # 计数哨:字典被清空/折行会使下面循环零断言也绿,先钉字面量行数(#559 票 B 评审 S-5)
+    assert len(FAMILY_TO_TEXT) == 9
+
     for fam, want in FOLD_GOLDEN:
         if fam in FAMILY_TO_TEXT:
             got = _ops_detectors._error_family("download", FAMILY_TO_TEXT[fam])

@@ -397,7 +397,7 @@ def load_discover_exclusivity(ops_dir: Path) -> list[float]:
     """发现轮北星②输入: rounds/*-discover*/d3-measure.json 的
     results[].exclusivity_estimate 读数袋(逐件升序, 轮序稳定)。
 
-    round-id 后缀 -discover(-rN)? 同 pipeline.mjs 轮型派生; 非发现轮
+    round-id 后缀 -discover(-rN)? 同 v1 轮型派生(#559 退役); 非发现轮
     目录不入(宁少算)。None/缺键/非数读数跳过(缺读数 ≠ 0); 坏件跳过
     不炸(同 load_prev_northstar 宽容律)。无 rounds/无件 → [](分布面
     N/A 哨兵)。只读永不写。"""

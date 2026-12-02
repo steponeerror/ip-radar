@@ -332,7 +332,7 @@ def _recover_ops_rounds() -> None:
         _ops_rounds.recover_inflight_rounds(manager)
     except Exception:
         logging.getLogger(__name__).warning(
-            "ops boot 恢复接线失败(轮次保持 in_flight)", exc_info=True)
+            "ops boot 孤儿扫描接线失败(当没有孤儿,下次启动再扫)", exc_info=True)
 
 
 def _ensure_refresh_scheduler() -> None:

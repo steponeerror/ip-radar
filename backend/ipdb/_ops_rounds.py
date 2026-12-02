@@ -57,7 +57,6 @@ import contextlib
 import json
 import logging
 import os
-import re as _re
 import shlex
 import signal
 import sqlite3
@@ -342,7 +341,7 @@ def _infra(round_type: str, message: str) -> dict:
 
 
 def _drain_stderr(proc, on_log):
-    """stderr 泵线程(spawn_round 共用;boot resume 面已随 #559 票 B 删):tail 留痕
+    """stderr 泵线程(spawn_round 用;原 boot resume 面已随 #559 票 B 删):tail 留痕
     + on_log 进度回调,回调炸不截断泵(进度面尽力而为)。"""
     stderr_lines: deque[str] = deque(maxlen=_STDERR_KEEP_LINES)
 
@@ -362,7 +361,8 @@ def _drain_stderr(proc, on_log):
 
 
 def _stdout_envelope(stdout_text: str) -> dict | None:
-    """轮次 CLI stdout 单行 JSON 信封解析(契约违背返回 None;两 spawn 面共用)。"""
+    """轮次 CLI stdout 单行 JSON 信封解析(契约违背返回 None;spawn_round 用;
+    原 boot resume 面已随 #559 票 B 删)。"""
     lines = [ln for ln in stdout_text.splitlines() if ln.strip()]
     if len(lines) != 1:
         return None
@@ -435,7 +435,7 @@ def spawn_round(
     # C1(#196):Popen 后整段异常逃生而 → 终止子进程防孤儿(任务兑底在
     # 线程入口 _settle_crash,不在此重复收口)
     try:
-        stderr_lines, reader = _drain_stderr(proc, on_log)  # 两 spawn 面共用泵(终审 smell 收口)
+        stderr_lines, reader = _drain_stderr(proc, on_log)  # spawn_round 用泵(原 boot resume 面已随 #559 票 B 删;终审 smell 收口)
 
         cancelled = threading.Event()
         cancel_flags: dict[str, bool] = {}
@@ -680,7 +680,7 @@ def recover_inflight_rounds(manager=None) -> list[dict]:
     try:
         for row in scan_v2_orphan_rounds():
             rid = row["round_id"]
-            note = (f"boot 恢复:v2 孤儿轮 {rid} 在飞 {row['age_h']:.1f}h>16h"
+            note = (f"boot 扫描:v2 孤儿轮 {rid} 在飞 {row['age_h']:.1f}h>16h"
                     f"(status={row['status']},kind={row['kind']},"
                     f"startedAt={row['started_at']})——如实记录,不判死不续跑"
                     f"(#558:收尾权在框架,下个 cron tick resume 既定约定)")

@@ -548,7 +548,7 @@ def test_recover_inflight_reports_v2_orphans_display_only(rounds, engine_v2_worl
 
 
 class _FakeManager:
-    """恢复轮线程入口的 manager 替身(车道占用/ops_log/收口三面)。"""
+    """轮次线程入口(run_round / ops_lane_guard)的 manager 替身(车道占用/ops_log/收口三面)。"""
 
     def __init__(self, busy=None):
         self.busy = busy
@@ -901,12 +901,15 @@ def test_spawn_env_allowlist_excludes_secrets(
 def test_spawn_env_exactly_contract_face(
         rounds, ops_env, fake_agent, monkeypatch):
     """C4(#196):子进程 env 键集恰为白名单面(前缀 OPS_/PI_ + 精确名集),
-    契约外一概不透传;契约员 GH_TOKEN 保留(gh CLI 自读)。"""
+    契约外一概不透传;契约员 GH_TOKEN 保留(gh CLI 自读);正向透传:
+    IP_RADAR_SAME_START_AUDIT 设 1 时原值过桥(#559 票 B 裁甲)。"""
     monkeypatch.setenv("GH_TOKEN", "gh-contract-token-1")
+    monkeypatch.setenv("IP_RADAR_SAME_START_AUDIT", "1")
     rounds.spawn_round("health", "输入")
     env = _read_dump(fake_agent[1])["env"]
     env.pop("LC_CTYPE", None)  # python 假 agent PEP 538 locale 强注(C.UTF-8)非桥透传面;真实 node agent 无此注入
     assert env["GH_TOKEN"] == "gh-contract-token-1"      # 契约员透传
+    assert env["IP_RADAR_SAME_START_AUDIT"] == "1"      # 裁甲白名单正向透传
     extra = [k for k in env if k not in SPAWN_ENV_EXACT
              and not (k.startswith("OPS_") or k.startswith("PI_"))]
     assert extra == [], f"白名单外 env 透传子进程: {extra}"
@@ -1158,7 +1161,7 @@ def test_cancel_marks_round_aborted_and_next_engine_does_not_resume(
     monkeypatch.setenv("IP_RADAR_OPS_AGENT_CMD", f"bash {shim}")
     # M1(#558 第二轮):轮号钉死(桥内生成缝 new_round_id 逐次出列),第一轮的
     # rounds/<轮号>/ 前置工件起跑前种好——TRIAGE 起步必件(01-/02-,形状与
-    # health-e2e.test.mjs / shadow-diff.mjs 两个真用面逐字段同款)。缺件时
+    # health-e2e.test.mjs 真用面逐字段同款)。缺件时
     # TRIAGE 模型面秒败(faux 罐装回合耗尽「No more faux responses queued」→
     # submission unanswered),引擎在取消落地前就自己终态,取消/中止链路根本
     # 走不到。第二轮不种:本测不消费第二轮信封成败(中止相位照跑,镜像断言
