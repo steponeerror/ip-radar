@@ -279,24 +279,61 @@ def test_knob_parsing(monkeypatch, caplog):
 
 # ── 7. 接线钩子(触发点 1 冷启 / 2 单源)───────────────────────
 
+def _task_dict(source, state="done"):
+    """真 Task.to_dict() 出的终态快照(#746):保温钩子吃的是这个形状。
+    不再手写假字典——手写字典写了 to_dict 里不存在的 "source_name" 键,
+    把键名错位一直藏绿(生产 14/14 源保温全丢就是这么漏的)。"""
+    from ipdb._tasks import Task
+    return Task(id=f"t-{source}", source_name=source, host=None,
+                state=state).to_dict()
+
+
 def test_on_task_terminal_triggers_source_warm(monkeypatch):
     monkeypatch.setenv("IP_RADAR_DISK_CACHE_TIER", "1")
     reqs = []
     monkeypatch.setattr(warm, "request_round", lambda **kw: reqs.append(kw))
-    warm.on_task_terminal({"state": "done", "source_name": "cn_isp"})
+    warm.on_task_terminal(_task_dict("cn_isp"))
     assert reqs == [{"names": ["cn_isp"]}]
     reqs.clear()
-    warm.on_task_terminal({"state": "failed", "source_name": "cn_isp"})
-    warm.on_task_terminal({"state": "cancelled", "source_name": "cn_isp"})
-    warm.on_task_terminal({"state": "done", "source_name": "ops"})   # ops 轮不是源
-    warm.on_task_terminal({"state": "done", "source_name": None})
+    warm.on_task_terminal(_task_dict("cn_isp", state="failed"))
+    warm.on_task_terminal(_task_dict("cn_isp", state="cancelled"))
+    warm.on_task_terminal(_task_dict("ops"))             # ops 轮不是源
     assert reqs == []
+
+
+def test_on_task_terminal_missing_source_key_warns_and_skips(monkeypatch, caplog):
+    """#746:终态快照缺 "source" 键 → 不保温,打一条带任务号的 warning,
+    不静默(静默 = 该源新库整段冷页没人知道)。"""
+    monkeypatch.setenv("IP_RADAR_DISK_CACHE_TIER", "1")
+    reqs = []
+    monkeypatch.setattr(warm, "request_round", lambda **kw: reqs.append(kw))
+    with caplog.at_level(logging.WARNING, logger="ipdb._warm"):
+        warm.on_task_terminal({"id": "t-broken", "state": "done"})
+    assert reqs == []
+    assert any("t-broken" in r.getMessage() and "source" in r.getMessage()
+               and r.levelno == logging.WARNING for r in caplog.records)
+
+
+def test_source_warm_files_are_that_sources_v4_data(tmp_path, monkeypatch):
+    """#746 回归:单源 done 后保温的文件集 = 该源的 v4 数据文件。
+    上半(on_task_terminal → request_round 的键名)在 triggers 用例钉;
+    本条钉下半:name→文件。_round_names 是 request_round 消化侧的真件,
+    只把 warm_files 换成记录器、enabled_sources 换成 tmp_path 假源
+    (真 enabled_sources 依赖生产注册表与库文件)。"""
+    monkeypatch.setenv("IP_RADAR_DISK_CACHE_TIER", "1")
+    src = _make_source(tmp_path, "cn_isp", with_ptr=True, epoch=9)
+    warmed = []
+    monkeypatch.setattr(warm, "warm_files", lambda paths: warmed.extend(paths))
+    import ipdb._registry as registry
+    monkeypatch.setattr(registry, "enabled_sources", lambda: [src])
+    warm._round_names(["cn_isp"])
+    assert warmed == [tmp_path / "cn_isp.lmdb.9" / "data.mdb"]
 
 
 def test_on_task_terminal_noop_when_disabled(monkeypatch):
     reqs = []
     monkeypatch.setattr(warm, "request_round", lambda **kw: reqs.append(kw))
-    warm.on_task_terminal({"state": "done", "source_name": "cn_isp"})
+    warm.on_task_terminal(_task_dict("cn_isp"))
     assert reqs == []
 
 
