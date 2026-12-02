@@ -1,5 +1,8 @@
 #!/bin/sh
 set -e
+# 容器以 uid 10001 跑(#761,#19 加固;Dockerfile USER 面),/app/data 已在
+# 镜像里预建并归 10001。mkdir -p 只兜目录缺席的怪形状;现役旧卷(root 属主
+# 文件)要先在容器外一次性 chown,见 Dockerfile 注释与部署清单。
 mkdir -p /app/data
 cd /app/backend
 

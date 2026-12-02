@@ -352,6 +352,13 @@ jobs:
       # 裸 `docker run … test -f …` 会拉起整个 uvicorn 而永不跑 test,步骤只能挂到超时。
       - name: Audit script present in image (#712)
         run: docker run --rm --entrypoint test ipradar:ci -f /app/scripts/audit_same_start.py
+      # #761(#19 加固):非 root 运行面断言——镜像 USER 恒 uid 10001,漂回
+      # root(误删 USER 行/改基础镜像)当场红,不靠部署后人工 docker exec id。
+      - name: Image runs as non-root uid 10001 (#761)
+        run: |
+          uid="$(docker run --rm --entrypoint id ipradar:ci -u)"
+          echo "container uid: $uid"
+          test "$uid" = "10001"
       # CI-F2: 入口/compose 面回归 —— compose YAML 解析错也红(不止 build 绿)。
       # .env 是被跟踪的安全默认文件(checkout 即有,真密钥走 gitignored .env.local),
       # 故无需 touch 即可 config。

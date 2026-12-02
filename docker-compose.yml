@@ -50,6 +50,14 @@ services:
       #   IP_RADAR_DEMO_ADMIN_IPS: "203.0.113.7,198.51.100.9"
       #   IP_RADAR_DEMO_TRUST_XFF: "0"
     restart: unless-stopped
+    # ── 容器加固(#761,#19 公网暴露面加固,2026-12-02)────────
+    # 非 root 由镜像 USER 面(uid 10001,Dockerfile)定;这里 drop 全部
+    # Linux capabilities + 禁提权 —— 应用绑 8000 非特权口,不需要任何 cap。
+    # 不加 read_only:LMDB/SQLite(卷)要写;一次性 chown 现役旧卷见部署清单。
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/api/db-status', timeout=5)"]
       interval: 30s

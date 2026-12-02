@@ -120,6 +120,20 @@ RUN chmod +x /entrypoint.sh \
     && rg --version | head -1 \
     && gh --version | head -1 \
     && node -e 'import("./ops/agent-v2/registry.mjs").then(()=>console.log("v2 registry import ok"))'
+# ── 非 root 运行(#761,#19 公网暴露面加固,2026-12-02)─────────
+# 固定 uid/gid 10001(名字随意,uid 才是卷属主真相):镜像内预建 /app/data
+# 并归该用户 —— 命名卷首用从镜像目录继承属主,新卷开箱可写;compose 加
+# cap_drop/security_opt(docker-compose.yml)。现役生产卷里的文件是 root
+# 属主(LMDB/auth.db/alerts.db 全在卷上,backend _paths data_dir 唯一根),
+# 升版前要一次性 chown(部署清单):docker run --rm -v
+# ip-lookup-tool_ipradar-data:/mnt alpine sh -c 'chown -R 10001:10001 /mnt'
+# (得用不带 cap_drop 的临时容器,本容器自己 drop 了 CAP_CHOWN 做不了)。
+# 不 chown frontend/dist:静态面只读,无写方。__pycache__ 写不进(root 属主)
+# 是可接受的代价(python 静默跳过,只慢启动不报错);sandbox 的 git 快照仓
+# 只读用(git status 刷不了 index 也照样过)。
+RUN groupadd -g 10001 ipradar && useradd -u 10001 -g 10001 -M -s /usr/sbin/nologin ipradar \
+    && install -d -o ipradar -g ipradar -m 0755 /app/data
+USER 10001:10001
 EXPOSE 8000
 # N3(#558 第二轮记一笔):PID 1 = uvicorn,compose 未开 init、后端无 subreaper——
 # 组杀后父先死的孙进程挂 PID 1 成 defunct 至容器重启;量小(每次取消几条),本票不处理。
