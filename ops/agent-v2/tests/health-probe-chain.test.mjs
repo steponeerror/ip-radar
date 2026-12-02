@@ -3,7 +3,7 @@
 // --from-phase TRIAGE,01/02 前置工件是手种的)。世界=golden-health-parity 同构桩
 // (curl 桩/py-matrix 桩/fixture 判例树/抑制规则,三段桩字面量抄自 golden/cases.json,
 // 见下方 CASE 注;票 C 删 golden/ 后本件字面量即真源),唯两处不同:
-// ①锚巡检桩不 import pipeline-core/anchor-mirror.mjs(票 C 随 golden 面删),测试里自带
+// ①锚巡检桩不 import 旧锚镜像件(已随 #559 票 C 删),测试里自带
 //   小锚表(字面量,3 锚:2 clean + 1 reserved,行键与 anchors.py anchor_sweep 同词面);
 // ②只跑新引擎 run-health.mjs 子进程,不对拍旧引擎、不 import pipeline.mjs(票 C 删旧面后
 //   本测即全链真源)。断言:退出码 0;01-*/02-* 工件存在且形状对(名=artifacts.mjs 单源,
@@ -18,7 +18,7 @@ import { promisify } from "node:util";
 
 const execFile = promisify(execFileCb);
 const V2 = path.resolve(import.meta.dirname, "..");
-// 三段桩字面量(CASE),抄自 pipeline-core/golden/cases.json 的 pipeline_health_full_faux 例
+// 三段桩字面量(CASE),抄自旧判例集 pipeline_health_full_faux 例(原文件已随 #559 票 C 删)
 // (stubs.curl_age_days / stubs.matrix / pipeline.rules 三段,2026-11-29 抄录,#607 票 A
 // 评审必须改 3:原先模块装载时读 golden 文件,票 C 删 golden/ 后会在 import 阶段死;
 // 抄录后本件不再 import golden 目录——票 C 删 golden 前 golden 仍是语义真源,本测红=逼同步)

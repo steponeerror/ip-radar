@@ -1,7 +1,7 @@
 // tools/shared.mjs — 跨面基建(票 #195 C6:tools.mjs 单体按面分层,行为零变化)。
 // 落位/边界常量/SSRF 安全取数/lib 助手:被各面文件与门面单向共享(面不互指、不回导入
-// 门面)。env 读取面(OPSEVAL_PY/DATA_DIR 等)全部集中本文件(selftest-contract 扫描集
-// 随 SRCS 扩至 tools/*.mjs)。
+// 门面)。env 读取面(OPSEVAL_PY/DATA_DIR 等)全部集中本文件(spawn-contract 扫描集,#559 票 C 起
+// 单源 spawn-contract.mjs,随 SRCS 扩至 tools/*.mjs)。
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import fs from "node:fs";
@@ -55,7 +55,7 @@ export const B = {
   // DEFAULT_DISCOVERY_BUDGETS)。#528 返工(评审必改 1,主会话裁规则 1):读法走 discoverCapKnob
   // 单源——空串(Number("")===0 的暗面)/非数/负数不再静默变 0 或 NaN(比帽恒 false=帽失效),
   // 改为缺省+stderr 一行告警;显式 0 合法(帽 0=全拒,budget.mjs 同义)。字面 process.env.名字
-  // 点形写法保留在调用行——契约扫描器只认这种(selftest-contract.mjs computeReads)。
+  // 点形写法保留在调用行——契约扫描器只认这种(spawn-contract.mjs computeReads)。
   webReadPerRound: discoverCapKnob("OPS_DISCOVER_WEB_READ_PER_ROUND", process.env.OPS_DISCOVER_WEB_READ_PER_ROUND, 8),
   webSearchPerRound: discoverCapKnob("OPS_DISCOVER_WEB_SEARCH_PER_ROUND", process.env.OPS_DISCOVER_WEB_SEARCH_PER_ROUND, 6),
   rssParsePerRound: discoverCapKnob("OPS_DISCOVER_RSS_PARSE_PER_ROUND", process.env.OPS_DISCOVER_RSS_PARSE_PER_ROUND, 6),

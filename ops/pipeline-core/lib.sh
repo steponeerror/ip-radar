@@ -46,7 +46,9 @@ fm_block() {
 # 新单源修复,本函数体零改动)。agent.mjs 宿主预注入与 search_precedents 工具已改调同源。
 # 保留唯一理由 = pipeline/steps.mjs synthInput 仍调用(pipeline 面本批冻结不触);
 # 两路输出 golden 字节等价由 selftest-t4 三方对拍钉死(JS 核心 = 本函数现行输出 = 入库
-# 快照);pipeline 迁移 JS 单源后随 pipeline 批删除。新调用方一律用 JS 核心,勿再引本函数。
+# 快照)。#559 票 C:searchPrecedentsCore 已随旧引擎退役删除,判例检索单源回本函数
+# (inject_precedents/verify_cited_precedents,见 spawn-contract.mjs PRECEDENTS_DIR 行);
+# 旧「随 pipeline 批删除、勿再引本函数」结论随之作废。
 inject_precedents() {
   local kws=("$@")
   echo "### 注入判例(检索词: ${kws[*]})"

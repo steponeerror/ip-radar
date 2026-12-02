@@ -31,7 +31,7 @@ entry/registry/tasks/bench 全套)。红线与免碰面见 PATTERNS.md——尤�
    负证据,不要原样重提)。
 2. 提 ≤b_t 个可归因编辑(每个编辑一个假设:「这个改动预期救回哪些落空源」),
    编辑预算随轮退火——晚轮只允许单点改动。
-3. 候选过三护栏才算活:golden(`ops/pipeline-core/golden/run-golden.mjs`)+ v2 全套
+3. 候选过两护栏才算活(#559 票 C:golden 腿随旧引擎退役):v2 全套
    (`npm test`)+ leak gate(`bench/leak-check.mjs` exit 0)。
 4. 本接线期只有 faux 冒烟轮(罐装模型面,零网络零花费);真实 GLM 轮是花钱面,
    由人批准后单独跑。你的编辑要同时经得起两种模式的护栏。

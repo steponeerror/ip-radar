@@ -1,6 +1,7 @@
 // tasks/budget-guard.mjs — v2 双点执法接线面(票 #226;spec 定案 3:接线点在 entry/tasks 层,
-// 不 hook/memo 化)。旧管线接线参考(读码定位,ops/pipeline-core/pipeline.mjs):
-//   步前准入  = runPipeline/agent.mjs runRound 的 budget.admitOrRefuse(月度 kill switch;
+// 不 hook/memo 化)。接线参考(读码定位;旧引擎 pipeline.mjs/agent.mjs 已随 #559 退役,
+// 历史接线见 git log;共享纯函数真源 ops/pipeline-core/pipeline/budget.mjs 活):
+//   步前准入  = budget.admitOrRefuse(月度 kill switch;
 //               拒跑零花费,先于模型装载/harness 开启)
 //   环内①③ attempt 前查 = runModelStage 检查点(calls+1>帽、墙钟超=违界即停,不重试不降级)
 //   环内②④ 结算后查     = runModelStage 检查点(token 轨迹/花费;发现轮 tokenBudget

@@ -43,7 +43,7 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { defineTask, UsageDoc } from "@earendil-works/pi-durable";
-import { ctxShape, DISCOVER_PIPELINE } from "../../pipeline-core/pipeline.mjs"; // 零复制:ctx 形状+步定义表(单一真源)
+import { ctxShape, DISCOVER_PIPELINE } from "../../pipeline-core/pipeline/definitions.mjs"; // 零复制:ctx 形状+步定义表(单一真源;#559 票 C 迁此)
 import { runStage, modelIO } from "../../pipeline-core/pipeline/steps.mjs"; // 零复制:脚本步+模型 IO
 import * as gates from "../../pipeline-core/pipeline/gates.mjs"; // 零复制:门评估+工件(gates.json)
 import { readBreakerKnobs } from "../../pipeline-core/tools/breaker.mjs"; // 零复制(写侧经宿主适配器,见 tools/discovery-tools.mjs)

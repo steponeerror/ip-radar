@@ -1,7 +1,7 @@
 // 工件名表单源(#202 C1 / spec C1;#207 T1 扩双管线;#563 扩发现轮候选清单件):轮目录工件名的唯一真源(健康轮+发现轮)。
-// 为什么:gates.mjs(inputs 声明/读面)、steps.mjs(写出面)、selftest-pipeline.mjs(清单面)三层
+// 为什么:gates.mjs(inputs 声明/读面)、steps.mjs(写出面)、gate-contract.test.mjs(清单面,#559 票 C 承接)三层
 // 曾各持手抄字符串(同名字符串 ~70 处),漂移即静默错位;单源后漂移由闭包哨
-// (selftest「工件名表单源」测)双向拦截:名表加项不更新写出面=红;步面新写工件不入表=红。
+// (gate-contract.test.mjs「工件名闭包」测,#559 票 C 承接)双向拦截:名表加项不更新写出面=红;步面新写工件不入表=红。
 // 红线:磁盘工件文件名逐字节冻结(位等价判例)——本表改值=改磁盘名,须过重放/位等价双门。
 // 范围:轮目录(ctx.dir)固定名 + 逐假设 DEEP 参数族;retro/<round>.json(ctx.opsRoot 级)、
 // breaker.json(opsRoot 级)、state.json 之外的 opsRoot 面不在本表(见 #201 C1-C3 分工)。
