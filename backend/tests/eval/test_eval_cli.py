@@ -111,3 +111,106 @@ def test_real_registry_strips_eval_excluded_sources(monkeypatch):
     assert "honyport" in [s.name for s in ns.eval_excluded_sources]
     # 可评估面与禁用面互斥不重不漏(真注册表形状)
     assert not (set(names) & {s.name for s in ns.eval_excluded_sources})
+
+
+# ---- #757:标量槽源走 field_pairs 分流端到端 ----
+
+class _FakeScalarSource:
+    """同 _FakeSource,但不设 classification_type 类属性——#757 分流谓词
+    (getattr(...) is None)下走 field_pairs 新路。lookup 由 registry 替身给。"""
+    def __init__(self, name, path):
+        self.name = name
+        self._path = path
+        self._rc = 1000
+        self._ips: set[str] = set()   # 真登记表替身非空时才作答的 ip 集(空 = 恒不作答)
+    def query(self, ip):
+        # 标量槽载荷:无 classification_type(不进观测/分类组);country_code
+        # 在 ALL_KNOWN → route_record 保留顶层,ingest 收进 country_code 槽。
+        # compute_other_distribution 侧无类型的行落 blacklist 桶,other% 仍 0。
+        return [{"country_code": "US"}] if ip in self._ips else []
+    def health(self):
+        from types import SimpleNamespace
+        # loaded=True:install_sources 整表替换后 db_loaded() 靠它判 True,
+        # 真 lookup 门不拒(替身无库,load_db 的逐源 try/except 兼住缺 load)
+        return SimpleNamespace(record_count=self._rc, is_stale=False, loaded=True)
+
+
+class _FakeScalarRegistry:
+    """候选源 'geo_cand' 在 _CAND_IPS 上填 country 字段归因(无分类组);
+    其余 ip 零贡献。快照形状 = to_dict() 真子集(field_pairs 只读字段键)。"""
+    def __init__(self):
+        self.disabled = set()
+        self.sources = [_FakeScalarSource("geo_cand", Path("/nonexistent"))]
+    def lookup(self, ip):
+        if "geo_cand" in self.disabled or ip not in set(_CAND_IPS):
+            return {"ip": ip, "classifications": {}}
+        return {"ip": ip,
+                "country": {"value": "US", "confidence": 50,
+                            "algorithm": "voting",
+                            "sources": [{"source": "geo_cand", "value": "US",
+                                         "reliability": 0.5,
+                                         "authoritative": False}]},
+                "classifications": {}}
+    def toggle(self, name, enabled):
+        self.disabled = (self.disabled - {name}) if enabled else (self.disabled | {name})
+    def load_db(self):
+        pass   # main() 源分派前有无条件 load_db 前置;替身无库可装
+
+
+def test_run_for_source_scalar_source_marginal(tmp_path):
+    # 25 个 ip × 1 字段 = 25 ≥ N_FLOOR=20 → 标量源过地板后五指标全 0,
+    # 结构性落 MARGINAL;工件顶层 candidate_touched_n = 25。
+    reg = _FakeScalarRegistry()
+    reg.sources[0]._path = tmp_path / "geo_cand.txt"
+    reg.sources[0]._path.write_text("\n".join(_CAND_IPS) + "\n")
+    md, js, verdict = run_for_source("geo_cand", registry=reg,
+                                     corpus_path=tmp_path / "c.json",
+                                     out_dir=tmp_path, benign=_FakeBenign())
+    assert verdict.state == "MARGINAL"
+    assert verdict.insufficient is False
+    import json as _json
+    assert _json.loads(js.read_text())["candidate_touched_n"] == 25
+
+
+def test_run_for_source_scalar_source_below_floor(tmp_path):
+    # 3 个 ip × 1 字段 = 3 < 20 → INSUFFICIENT-SAMPLE 不变,真数照记。
+    reg = _FakeScalarRegistry()
+    few = _CAND_IPS[:3]
+    reg.sources[0]._path = tmp_path / "geo_cand.txt"
+    reg.sources[0]._path.write_text("\n".join(few) + "\n")
+    md, js, verdict = run_for_source("geo_cand", registry=reg,
+                                     corpus_path=tmp_path / "c.json",
+                                     out_dir=tmp_path, benign=_FakeBenign())
+    assert verdict.state == "INSUFFICIENT-SAMPLE"
+    assert verdict.insufficient is True
+    import json as _json
+    assert _json.loads(js.read_text())["candidate_touched_n"] == 3
+
+
+def test_cli_single_source_run_seed_reaches_artifact(tmp_path, monkeypatch, capsys):
+    """#757 修批(裁 A):单源入口的 --run-seed 必须真透传进 run_for_source。
+    修前 main() 两处调 run_for_source(cfg.source, registry=registry)不传
+    run_seed,旗标被静默丢弃(每次 secrets.randbits(64)),同数据重跑对拍
+    没有可复现锚;--run-seed 只在 gate/sentinel 路生效。断言 --run-seed 7
+    → 工件顶层 run_seed == 7(修前红:值是随机 64 位)。
+    注册表换表走公开正门 install_sources(#555;autouse 夹具快照恢复),
+    整表只装替身源 → lookup 只查它,零真库依赖,不打私名 patch(patch
+    基线不升)。IP 用公网段:真 lookup 门对保留地址短路,不达源。"""
+    import json as _json
+    import ipdb._registry as reg_mod
+    from ipdb._eval.__main__ import main
+
+    cli_ips = [f"45.76.10.{i}" for i in range(1, 26)]   # 公网段,避开保留短路
+    src = _FakeScalarSource("geo_cand", tmp_path / "geo_cand.txt")
+    src._path.write_text("\n".join(cli_ips) + "\n")
+    src._ips = set(cli_ips)
+    # 消融基线腿会把候选源 toggle 关掉;整表只有它一个时 enabled 集变空,
+    # db_loaded() 翻 False → 真 lookup 门拒。装个不参选的陪衬源垫住 db_loaded。
+    ctrl = _FakeScalarSource("geo_ctrl_pad", tmp_path / "ctrl.txt")
+    (tmp_path / "ctrl.txt").write_text("45.76.10.1\n")
+    reg_mod.install_sources([ctrl, src])
+    monkeypatch.setenv("IP_RADAR_EVAL_DIR", str(tmp_path))
+    main(["geo_cand", "--run-seed", "7", "--json"])
+    out = _json.loads(capsys.readouterr().out)
+    assert out["run_seed"] == 7
+    assert out["candidate_touched_n"] == 25

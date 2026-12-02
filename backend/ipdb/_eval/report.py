@@ -19,7 +19,8 @@ def render_json(source: str, verdict: Verdict, metrics: dict[str, Metric],
                 sampling_fingerprint: str | None = None,
                 candidate_n: int | None = None,
                 eval_env: str | None = None,
-                sampling_stats: dict[str, int] | None = None) -> dict:
+                sampling_stats: dict[str, int] | None = None,
+                candidate_touched_n: int | None = None) -> dict:
     return {
         "source": source,
         "generated_at": _dt.datetime.now(_dt.timezone.utc).date().isoformat(),
@@ -29,6 +30,11 @@ def render_json(source: str, verdict: Verdict, metrics: dict[str, Metric],
         # #754 修批 G:候选个数记在指纹旁 —— 指纹是哈希,「非空」只证明 ≥1;
         # 读工件的人得知道该源采到的是 3 个还是 100 个
         "candidate_n": candidate_n,
+        # #757:n-floor 分母真数(标量源 = (ip, 字段) 对,分类源 = (ip, 类型)
+        # 对)。放顶层不进 verdict 块:verdict 8 键是 Verdict dataclass 镜像,
+        # 这里和 run_seed/candidate_n 同类 = 测量条件;键恒在、缺省 null
+        # (T2 schema 稳定同款,旧调用方不传 = None 不造 0)
+        "candidate_touched_n": candidate_touched_n,
         # S37:环境标识(monthly|gate|dev);键恒在、缺省 null(T2 schema 稳定同款)
         "eval_env": eval_env,
         # #747:采样跳过统计(skipped_binary_files / invalid_ip_tokens;键恒在,
@@ -50,7 +56,8 @@ def render_json(source: str, verdict: Verdict, metrics: dict[str, Metric],
 
 def render_md(source: str, verdict: Verdict, metrics: dict[str, Metric],
               corpus: Corpus,
-              sampling_stats: dict[str, int] | None = None) -> str:
+              sampling_stats: dict[str, int] | None = None,
+              candidate_touched_n: int | None = None) -> str:
     lines = [
         f"# Net-Impact Eval: `{source}`",
         "",
@@ -69,7 +76,9 @@ def render_md(source: str, verdict: Verdict, metrics: dict[str, Metric],
               f"- benefit_high: {verdict.benefit_high}",
               f"- cost_high: {verdict.cost_high}",
               f"- verified (CG≥θ): {verdict.verified}",
-              f"- insufficient (n<floor): {verdict.insufficient}"]
+              f"- insufficient (n<floor): {verdict.insufficient}",
+              # #757:n-floor 分母真数同行出海(None = 旧调用方,不造 0)
+              f"- candidate_touched_n (ip×field | ip×type): {candidate_touched_n}"]
     if verdict.suspicion_flags:
         lines += ["", "## Independence-suspicion FLAGS", ""]
         for pair, ocval in verdict.suspicion_flags:
@@ -96,17 +105,20 @@ def write_report(source: str, verdict: Verdict, metrics: dict[str, Metric],
                  corpus: Corpus, out_dir: Path, run_seed: int | None = None,
                  sampling_fingerprint: str | None = None,
                  eval_env: str | None = None,
-                 sampling_stats: dict[str, int] | None = None) -> tuple[Path, Path]:
+                 sampling_stats: dict[str, int] | None = None,
+                 candidate_touched_n: int | None = None) -> tuple[Path, Path]:
     out_dir = Path(out_dir); out_dir.mkdir(parents=True, exist_ok=True)
     # 秒级时间戳(spec §5.2 修正):同日重跑不再覆盖同名文件,历史自然累积
     ts = _dt.datetime.now(_dt.timezone.utc).strftime("%Y%m%d-%H%M%S")
     md = out_dir / f"{source}-{ts}.md"
     js = out_dir / f"{source}-{ts}.json"
     md.write_text(render_md(source, verdict, metrics, corpus,
-                            sampling_stats=sampling_stats))
+                            sampling_stats=sampling_stats,
+                            candidate_touched_n=candidate_touched_n))
     js.write_text(__import__("json").dumps(
         render_json(source, verdict, metrics, run_seed=run_seed,
                     sampling_fingerprint=sampling_fingerprint,
                     candidate_n=len(corpus.candidate_ips),
-                    eval_env=eval_env, sampling_stats=sampling_stats), indent=2))
+                    eval_env=eval_env, sampling_stats=sampling_stats,
+                    candidate_touched_n=candidate_touched_n), indent=2))
     return md, js

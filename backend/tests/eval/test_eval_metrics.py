@@ -1,5 +1,5 @@
 # backend/test_eval_metrics.py
-from ipdb._eval.metrics import (Metric, pairs, mc, cg,
+from ipdb._eval.metrics import (Metric, pairs, field_pairs, _FIELD_KEYS, mc, cg,
     conflict, oc, dead_slot_fill, _effective_votes)
 from ipdb._eval.ablation import Snapshot
 
@@ -33,6 +33,56 @@ def test_pairs_extracts_ip_type():
     p = pairs(CANDIDATE)
     assert ("1.1.1.1", "c2-server") in p
     assert ("2.2.2.2", "phishing") in p
+
+# ---- #757:field_pairs —— 标量槽源的 (ip, 字段) 证人计数 ----
+
+# 快照形状 = to_dict() 的真子集(本测试只读 field_pairs 读的那些键):
+# 合并字段各带 sources[] 归因;as_org=None 钉 to_dict 缺席语义(or-{} 兜底)。
+FIELD_SNAP: Snapshot = {
+    "1.1.1.1": {
+        "country": {"sources": [{"source": "geo_a"}]},
+        "asn": {"sources": [{"source": "geo_a"}]},
+        "city": {"sources": [{"source": "other"}]},
+        "as_org": None,
+        "classifications": {},
+    },
+    "2.2.2.2": {
+        "country": {"sources": [{"source": "geo_a"}]},
+        "classifications": {"phishing": {"sources": [{"source": "geo_a"}]}},
+    },
+}
+
+
+def test_field_pairs_counts_ip_field_attribution():
+    # ①源 A 在 ip1 的 country+asn、ip2 的 country 有字段归因 → 3 对;
+    # 别人的 city 不计;每 ip 每字段最多 1。
+    p = field_pairs(FIELD_SNAP, "geo_a")
+    assert p == {("1.1.1.1", "country"), ("1.1.1.1", "asn"),
+                 ("2.2.2.2", "country")}
+
+
+def test_field_pairs_ignores_classification_attribution():
+    # ②源只在 classifications[].sources 出现、不在合并字段 → 空集
+    # (钉住「读的是字段归因不是分类归因」——变异②读错列表时本条红)。
+    snap = {"3.3.3.3": {"classifications": {"phishing": {
+        "sources": [{"source": "geo_a"}]}}}}
+    assert field_pairs(snap, "geo_a") == set()
+
+
+def test_field_pairs_keys_match_to_dict():
+    # ③键集钉子:_FIELD_KEYS 必须等于 to_dict() 实际序列化的 8 个合并
+    # 字段键(防将来 to_dict 改键名时 helper 静默漏数)。
+    from ipdb._types import LookupResult, MergedField
+    d = LookupResult(
+        ip="1.1.1.1", country=MergedField(None, 0), city=MergedField(None, 0),
+        asn=MergedField(None, 0), as_name=MergedField(None, 0),
+        ip_range=MergedField(None, 0), is_isp=False, classifications={},
+    ).to_dict()
+    literal = {"country", "city", "asn", "as_name", "ip_range",
+               "as_org", "abuse_contact", "org_name"}
+    assert _FIELD_KEYS == literal
+    assert literal <= set(d)   # to_dict 8 键恒在(缺席槽序列化成 None)
+
 
 def test_mc_counts_pairs_in_candidate_not_baseline():
     # candidate adds (2.2.2.2, phishing) which baseline lacks -> MC=1 pair.
