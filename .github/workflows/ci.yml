@@ -295,10 +295,10 @@ jobs:
         env:
           OPS_ADD_PYTHON: ${{ env.pythonLocation }}/bin/python
   # ② backend_toplevel:backend/tests 顶层的测试文件(backend 档自 #557/#614 起对
-  #    tests/core 整目录合跑挡门,另有七个子目录(含 core 共八个);顶层 11 个文件
-  #    此前只有不持门的全量参考跑会跑到。CI 实测
-  #    249 过/2 跳,17 秒;下面的 glob 展开成 12 个文件=顶层 11 个加 #413 那一个,共 251 条,两条跳过=
-  #    真模型 e2e 无凭证、判例 schema 无嵌套 docs 仓)。桥相关用例要 node + ops/node_modules;
+  #    tests/core 整目录合跑挡门,另有七个子目录(含 core 共八个);顶层文件
+  #    此前只有不持门的全量参考跑会跑到。#559 票 B 评审修后实测(#609 后本地收集):
+  #    18 个文件,309 条(跳过数以运行为准:network 标记缺省跳、真模型 e2e 无凭证、
+  #    判例 schema 无嵌套 docs 仓)。桥相关用例要 node + ops/node_modules;
   #    路由用例要 frontend/dist(与 backend job 同一份产物),故 needs frontend。
   backend_toplevel:
     needs: frontend

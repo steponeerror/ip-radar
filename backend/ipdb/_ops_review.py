@@ -61,7 +61,8 @@ _RULING_OF = {"agree": "agreed", "modify": "amended", "ignore": "overruled"}
 # 到点 RETRO 报复审(防规则腐烂)。
 ADOPT_RULE_ACTION = "adopt_rule"
 # 谓词/动作闭集与 Node 侧 steps.mjs RULE_PREDICATES/RULE_ACTIONS 同词表镜像
-# (双向注释律:两侧改词表须先过 selftest-pipeline G_RETRO 闭集断言)
+# (双向注释律:两侧改词表须先过 ops/agent-v2/tests/steps-units.test.mjs 的
+# RULE_* 闭集断言,#559 票 A 承接原 selftest-pipeline G_RETRO 面)
 RULE_PREDICATES = ("bucket", "url_shape", "source", "error_family")
 RULE_ACTIONS = ("suppress", "annotate")
 _RULE_ID_RE = re.compile(r"^R(\d+)$")

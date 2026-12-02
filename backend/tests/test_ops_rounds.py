@@ -211,76 +211,6 @@ def _ledger_text(tmp_path: Path) -> str:
     return p.read_text(encoding="utf-8") if p.exists() else ""
 
 
-# ── P5 #167 boot 恢复扫描(C稿 §4.6;三规则实施在 pipeline.mjs resume,本面=准入裁决)──
-
-
-def _write_state(ops_env, round_id, *, status="in_flight", stage="TRIAGE",
-                 resume_count=0, updated_at="2026-10-24T04:05:00.000Z",
-                 **over):
-    import json as _json
-    d = ops_env / "ops" / "rounds" / round_id
-    d.mkdir(parents=True, exist_ok=True)
-    state = {"schema": 1, "round_id": round_id, "type": "health",
-             "status": status, "stage": stage, "stages": [],
-             "budget_cny": 0.05, "resume_count": resume_count,
-             "updated_at": updated_at, **over}
-    (d / "state.json").write_text(
-        _json.dumps(state, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    return d
-
-
-def test_scan_inflight_classifies_actions(rounds, ops_env):
-    """纯读扫描分类:resume / fail_stale(>16h)/ fail_twice(resume_count≥1)/
-    重放目录(-rN)与终态轮不入清单;updated_at 不可解析按 stale(不赌陈旧态)。"""
-    from datetime import datetime, timezone
-    now = datetime(2026, 10, 24, 20, 0, 0, tzinfo=timezone.utc)
-    _write_state(ops_env, "2026-10-24-0400-health")                     # 龄 16h→15h58m,resume
-    _write_state(ops_env, "2026-10-23-0400-health",
-                 updated_at="2026-10-23T04:05:00.000Z")              # 龄 ~40h,fail_stale
-    _write_state(ops_env, "2026-10-24-1200-health", resume_count=1)     # 二次崩溃
-    _write_state(ops_env, "2026-10-24-0400-health-r1")                  # 重放目录:忽略
-    _write_state(ops_env, "2026-10-22-0400-health", status="done", stage="CLOSE")
-    bad = ops_env / "ops" / "rounds" / "2026-10-24-0800-health"
-    bad.mkdir(parents=True)
-    (bad / "state.json").write_text("{not json", encoding="utf-8")
-    rows = {r["round_id"]: r["action"] for r in rounds.scan_inflight_rounds(now)}
-    assert rows["2026-10-24-0400-health"] == "resume"
-    assert rows["2026-10-23-0400-health"] == "fail_stale"
-    assert rows["2026-10-24-1200-health"] == "fail_twice"
-    assert rows["2026-10-24-0800-health"] == "skip_unreadable"
-    assert "2026-10-24-0400-health-r1" not in rows
-    assert "2026-10-22-0400-health" not in rows
-
-
-def test_recover_marks_failed_states_and_ledger(rounds, ops_env):
-    """stale/twice → state 就地终态化(failed/FAILED/boot_marked 留痕)+ 台账行带
-    replay 提示(交人);resume 无 manager 时不拉起(轮保持 in_flight 待产线接线)。"""
-    import json as _json
-    from datetime import datetime, timedelta, timezone
-    _now = datetime.now(timezone.utc)
-    stale_dir = _write_state(
-        ops_env, "2026-10-23-0400-health",
-        updated_at=(_now - timedelta(hours=17)).isoformat())   # 龄 17h>16h:不赌真实钟面
-    twice_dir = _write_state(ops_env, "2026-10-24-1200-health", resume_count=1,
-                             updated_at=_now.isoformat())   # 新鲜+resume_count≥1:fail_twice
-    live_dir = _write_state(ops_env, "2026-10-24-1900-health",
-                           updated_at=_now.isoformat())   # 新鲜 in_flight:不动(钟面相对化,防时间炸弹)
-    handled = rounds.recover_inflight_rounds()   # manager=None:resume 档不拉起
-    by = {h["round_id"]: h for h in handled}
-    assert by["2026-10-23-0400-health"]["done"] is True
-    assert by["2026-10-24-1200-health"]["done"] is True
-    for d, frag in ((stale_dir, "stale"), (twice_dir, "自动恢复已用尽")):
-        st = _json.loads((d / "state.json").read_text(encoding="utf-8"))
-        assert st["status"] == "failed" and st["stage"] == "FAILED"
-        assert st["boot_marked"]["code"] == "infra"
-        assert frag in st["boot_marked"]["reason"]
-    led = _ledger_text(ops_env)
-    assert led.count("boot 恢复:") == 2
-    assert "replay 2026-10-23-0400-health" in led   # 台账 replay 提示(交人)
-    live = _json.loads((live_dir / "state.json").read_text(encoding="utf-8"))
-    assert live["status"] == "in_flight"            # 无 manager 不动活轮
-
-
 # ── #558 切桥:boot 扫描加读 v2 引擎 SQLite 孤儿轮(只读面)────────────────
 # #558 返工组1(评审必须改1):夹具不许手写 record 形状——旧 _v2_record 把
 # startedAt 手写进 record.state(ISO 串),与实现共享同一个错误假设,四条用例
@@ -618,7 +548,7 @@ def test_recover_inflight_reports_v2_orphans_display_only(rounds, engine_v2_worl
 
 
 class _FakeManager:
-    """恢复轮线程入口的 manager 替身(车道占用/ops_log/收口三面)。"""
+    """轮次线程入口(run_round / ops_lane_guard)的 manager 替身(车道占用/ops_log/收口三面)。"""
 
     def __init__(self, busy=None):
         self.busy = busy
@@ -636,55 +566,6 @@ class _FakeManager:
 
     def finish_ops_round(self, task_id, state, error=None, error_code=None):
         self.finished.append((task_id, state, error, error_code))
-
-
-def test_recovery_round_occupies_lane_and_settles(rounds, ops_env, monkeypatch):
-    """恢复轮与手动/cron 轮同一互斥面:占车道 → resume spawn(stderr 进 ops_log)→
-    收口 done;失败信封 → failed(error_code 透传)。"""
-    _write_state(ops_env, "2026-10-24-1900-health")
-    envelopes = [
-        {"ok": True, "round": "health"},
-        {"ok": False, "round": "health",
-         "error": {"code": "model_face", "message": "TRIAGE 重试尽"}},
-    ]
-
-    def fake_spawn(round_id, *, on_log=None, env=None):
-        assert round_id == "2026-10-24-1900-health"
-        assert on_log is not None
-        on_log("[stage] TRIAGE start")
-        return envelopes.pop(0)
-
-    monkeypatch.setattr(rounds, "_spawn_resume", fake_spawn)
-    for want, code in (("done", None), ("failed", "model_face")):
-        mgr = _FakeManager()
-        rounds._run_recovery_round(mgr, "2026-10-24-1900-health")
-        assert mgr.finished == [(mgr.task_id, want, None if want == "done" else "TRIAGE 重试尽", code)]
-        assert mgr.logs and mgr.logs[0][1] == "[stage] TRIAGE start"
-
-    mgr_busy = _FakeManager(busy="round")
-    rounds._run_recovery_round(mgr_busy, "2026-10-24-1900-health")
-    assert mgr_busy.finished == []       # 车道忙:不拉起,轮留待下次启动
-
-
-def test_recover_dispatches_resume_thread(rounds, ops_env, monkeypatch):
-    """resume 档 → 后台线程拉起 _run_recovery_round(recover 编排面);扫描面零异常总兜底。"""
-    import json as _json
-    from datetime import datetime, timezone
-    calls = []
-
-    class _T:
-        def __init__(self, target=None, args=(), **_kw):
-            self.target, self.args = target, args
-
-        def start(self):
-            calls.append(self.args)
-
-    _write_state(ops_env, "2026-10-24-1900-health",
-                 updated_at=datetime.now(timezone.utc).isoformat())   # 新鲜:resume 档(钟面相对化,防时间炸弹)
-    monkeypatch.setattr(rounds.threading, "Thread", _T)
-    handled = rounds.recover_inflight_rounds(manager="mgr")
-    assert calls == [("mgr", "2026-10-24-1900-health")]
-    assert handled[0]["done"] is True
 
 
 # ── B4. #196 C1:轮次线程兜底(链上异常也落终态+放车道,不停摆源 worker)──
@@ -717,22 +598,6 @@ def test_run_round_crash_settles_task_and_frees_lane(
     again, again_busy = mgr.start_ops_round("health")  # 车道可再占 = 源 worker 不停摆
     assert again is not None and again_busy is None
     mgr.finish_ops_round(again.id, "done")
-
-
-def test_recovery_round_crash_settles_task(rounds, ops_env, monkeypatch):
-    """C1 兑底(#196):boot 恢复轮线程同面——_spawn_resume 抛 OSError → 任务落
-    failed/infra 终态,原因照实透出且留 task_log 痕,不静默不裸抛。"""
-    def disk_full(*_a, **_k):
-        raise OSError(28, "No space left on device")
-
-    monkeypatch.setattr(rounds, "_spawn_resume", disk_full)
-    mgr = _FakeManager()
-    rounds._run_recovery_round(mgr, "2026-10-24-1900-health")
-    assert len(mgr.finished) == 1
-    task_id, state, error, code = mgr.finished[0]
-    assert state == "failed" and code == "infra"
-    assert "No space left on device" in error
-    assert mgr.logs, "兑底路径留痕 task_log(不吞异常信息)"
 
 
 # ── #411 车道结构化收口:轮体退出未调 finish 时,车道由 guard 兜底释放 ──────
@@ -1002,16 +867,20 @@ def test_spawn_env_injects_ops_tree_and_fences(rounds, ops_env, fake_agent):
 
 
 # C4(#196)spawn env 白名单面(独立真源硬编码,不从被测模块导入——防套套逻辑):
-# 契约单源 = ops/pipeline-core/agent.mjs SPAWN_CONTRACT_ENV(OPS_*/PI_* 前缀 + 精确名)
-# + 运行必需(PATH/HOME/TMPDIR/IP_RADAR_DATA_DIR)。IP_RADAR_ALERT_URLS 是
-# #184 finding webhook 出口契约员(与 backend _alerts.push 双消费面),保留透传。
+# 契约单源 = ops/pipeline-core/spawn-contract.mjs SPAWN_CONTRACT_ENV(#559 票 B
+# 改指,票 A 搬家后唯一详述点;跨语言对拍 = test_spawn_contract.py)
+# (OPS_*/PI_* 前缀 + 精确名)+ 运行必需(PATH/HOME/TMPDIR/IP_RADAR_DATA_DIR)。
+# IP_RADAR_ALERT_URLS 是 #184 finding webhook 出口契约员(与 backend _alerts.push
+# 双消费面),保留透传。IP_RADAR_SAME_START_AUDIT = #479 乙审计开关(#559 票 B
+# 主会话裁甲:桥白名单补列,对齐契约表已声明 consumer)。
 # LANG = _round_env 桥注入面(2026-10-26 判例:C4 白名单剔 LANG→子进程 bash 退
 # C locale,%q 给 CJK 包 ANSI-C 字面量→rg rc=2 健康轮 SYNTH 全灭;继承操作员值
 # 缺省 C.UTF-8,DOCS_ROOT 族同型)。
 SPAWN_ENV_EXACT = {"PATH", "HOME", "TMPDIR", "GH_TOKEN",
                    "IP_RADAR_DATA_DIR", "IP_RADAR_ALERT_URLS",
                    "ZAI_CODING_CN_API_KEY", "JINA_API_KEY",
-                   "DOCS_ROOT", "PRECEDENTS_DIR", "LEDGER_FILE", "LANG"}
+                   "DOCS_ROOT", "PRECEDENTS_DIR", "LEDGER_FILE",
+                   "IP_RADAR_SAME_START_AUDIT", "LANG"}
 
 
 def test_spawn_env_allowlist_excludes_secrets(
@@ -1032,12 +901,15 @@ def test_spawn_env_allowlist_excludes_secrets(
 def test_spawn_env_exactly_contract_face(
         rounds, ops_env, fake_agent, monkeypatch):
     """C4(#196):子进程 env 键集恰为白名单面(前缀 OPS_/PI_ + 精确名集),
-    契约外一概不透传;契约员 GH_TOKEN 保留(gh CLI 自读)。"""
+    契约外一概不透传;契约员 GH_TOKEN 保留(gh CLI 自读);正向透传:
+    IP_RADAR_SAME_START_AUDIT 设 1 时原值过桥(#559 票 B 裁甲)。"""
     monkeypatch.setenv("GH_TOKEN", "gh-contract-token-1")
+    monkeypatch.setenv("IP_RADAR_SAME_START_AUDIT", "1")
     rounds.spawn_round("health", "输入")
     env = _read_dump(fake_agent[1])["env"]
     env.pop("LC_CTYPE", None)  # python 假 agent PEP 538 locale 强注(C.UTF-8)非桥透传面;真实 node agent 无此注入
     assert env["GH_TOKEN"] == "gh-contract-token-1"      # 契约员透传
+    assert env["IP_RADAR_SAME_START_AUDIT"] == "1"      # 裁甲白名单正向透传
     extra = [k for k in env if k not in SPAWN_ENV_EXACT
              and not (k.startswith("OPS_") or k.startswith("PI_"))]
     assert extra == [], f"白名单外 env 透传子进程: {extra}"
@@ -1289,7 +1161,7 @@ def test_cancel_marks_round_aborted_and_next_engine_does_not_resume(
     monkeypatch.setenv("IP_RADAR_OPS_AGENT_CMD", f"bash {shim}")
     # M1(#558 第二轮):轮号钉死(桥内生成缝 new_round_id 逐次出列),第一轮的
     # rounds/<轮号>/ 前置工件起跑前种好——TRIAGE 起步必件(01-/02-,形状与
-    # health-e2e.test.mjs / shadow-diff.mjs 两个真用面逐字段同款)。缺件时
+    # health-e2e.test.mjs 真用面逐字段同款)。缺件时
     # TRIAGE 模型面秒败(faux 罐装回合耗尽「No more faux responses queued」→
     # submission unanswered),引擎在取消落地前就自己终态,取消/中止链路根本
     # 走不到。第二轮不种:本测不消费第二轮信封成败(中止相位照跑,镜像断言

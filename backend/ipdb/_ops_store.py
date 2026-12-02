@@ -91,15 +91,17 @@ QUEUE_HEADER = (
 # node 侧 ops/pipeline-core/tools/queue-lock.mjs QUEUE_LOCK_SUFFIX=".lock" 从其 queueFile
 # 落位(DOCS_ROOT/ops/queue.md)同式推导;生产形态 P2 桥 _ops_rounds._round_env
 # 注入 DOCS_ROOT=ops_root().parent 使两侧落位同址同文件。路径漂移防线 =
-# selftest-contract.mjs「锁路径对拍」哨(抽本文件 QUEUE_LOCK_NAME 字面量与
-# node queueLockPath 实跑值对拍,形制同 selftest.sh §14)。
+# ops/agent-v2/tests/queue-lock.test.mjs 锁路径契约用例(#559 票 A 承接;node 侧
+# queueLockPath 形状钉死,py 侧本字面量独立钉;原 selftest-contract.mjs「锁路径
+# 对拍」哨随 #559 票 C 退役)。
 QUEUE_LOCK_NAME = "queue.md.lock"
 
 # 台账锁(#199 交付A A3):ledger.md 双写面(python append_ledger × bash lib.sh
 # ledger_append,node 轮次经 spawn 调)互斥锁名;形制同 QUEUE_LOCK_NAME——同目录
 # 同名+.lock,与 node 侧 budget.mjs readLedgerTextLocked(flock(1) 读面)/lib.sh
-# flock(1) 写面同一 flock(2) 锁域互认互斥。对拍哨 = selftest-contract.mjs
-# 「锁路径对拍:python LEDGER_LOCK_NAME」(形制同 queue 哨)。
+# flock(1) 写面同一 flock(2) 锁域互认互斥。对拍哨原 = selftest-contract.mjs
+# 「锁路径对拍:python LEDGER_LOCK_NAME」(#559 票 C 退役;票 A 承接面
+# queue-lock.test.mjs 未覆盖 ledger,双侧字面量对称靠本注释律 + queue 哨同型维系)。
 LEDGER_LOCK_NAME = "ledger.md.lock"
 
 
