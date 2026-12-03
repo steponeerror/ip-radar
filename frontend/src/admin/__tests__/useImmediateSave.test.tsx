@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { screen, fireEvent, act } from "@testing-library/react";
 import { useImmediateSave } from "../useImmediateSave";
+import SaveReceipt from "../../components/settings/SaveReceipt";
 import { renderWithI18n } from "../../test/i18nTestUtils";
 
 // #815 PR①:行内立即保存状态机(设计稿 §C)。假计时器钉「saved 2.5 秒回
@@ -26,7 +27,8 @@ function Probe({ run, onApplied, onUnauthorized }: {
       <button type="button" onClick={() => { void save(); }}>save</button>
       <button type="button" onClick={reset}>reset</button>
       <span data-testid="state">{state}</span>
-      {error && <span role="alert">{error}</span>}
+      {/* 回执 = SettingsRow.status 槽的实装形态(SaveReceipt) */}
+      <SaveReceipt state={state} error={error} />
     </div>
   );
 }
@@ -67,8 +69,8 @@ describe("useImmediateSave", () => {
     const run = vi.fn(async (): Promise<string> => { throw { status: 500, code: "internal", message: "boom" }; });
     renderWithI18n(<Probe run={run} />);
     await clickSave();
-    // ops.err.internal 无映射 → opsErrorText 落信封 message(不裸抛 code)
-    expect(screen.getByRole("alert").textContent).toBe("boom");
+    // ops.err.internal 有映射(en: "Server error"):错误码走 ops.err.* 人话化
+    expect(screen.getByRole("alert").textContent).toBe("Server error");
     act(() => { vi.advanceTimersByTime(10_000); });
     expect(screen.getByRole("alert")).toBeTruthy(); // 错误不自动清除
     run.mockResolvedValueOnce("ok");

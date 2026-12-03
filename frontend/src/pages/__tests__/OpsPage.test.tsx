@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import type { ReactElement } from "react";
+import { useState } from "react";
 import { screen, fireEvent, waitFor, act, within } from "@testing-library/react";
 import OpsPage from "../OpsPage";
 import { resetAgentConfigCacheForTests } from "../agentConfigCache";
@@ -60,14 +61,24 @@ function wrapCtx(overrides: Partial<TasksCtxValue>, ui: ReactElement): ReactElem
   return <TasksContext.Provider value={ctx}>{ui}</TasksContext.Provider>;
 }
 
-function renderOps(overrides: Partial<TasksCtxValue> = {}, sub: string | null = null) {
-  const { rerender, ...rest } = renderWithI18n(
-    wrapCtx(overrides, <OpsPage sub={sub} onSubChange={vi.fn()} onUnauthorized={vi.fn()} />),
-  );
+// OpsPage 壳(#815 PR①:subTab 由地址栏 props 供给)——测试里用一座小壳
+// 持有 sub state 模拟 AdminShell(onSubChange → setState → 重渲染),
+// 点 SubNav 链接才会真的换面板。onUnauthorized 必须恒定:banner / 待处理面
+// 的 load useCallback 以它为依赖,换新引用会多打一次 getOpsItems,
+// 弄歪 Once 序列。
+const handleUnauthorized = vi.fn();
+
+function OpsHost({ overrides }: { overrides: Partial<TasksCtxValue> }) {
+  const [sub, setSub] = useState<string | null>(null);
+  return wrapCtx(overrides, <OpsPage sub={sub} onSubChange={setSub} onUnauthorized={handleUnauthorized} />);
+}
+
+function renderOps(overrides: Partial<TasksCtxValue> = {}) {
+  const { rerender, ...rest } = renderWithI18n(<OpsHost overrides={overrides} />);
   return {
     ...rest,
     rerenderOps: (next: Partial<TasksCtxValue>) =>
-      rerender(wrapCtx(next, <OpsPage sub={sub} onSubChange={vi.fn()} onUnauthorized={vi.fn()} />)),
+      rerender(<OpsHost overrides={next} />),
   };
 }
 
@@ -1118,7 +1129,7 @@ describe("OpsPage — 设置页基线与节头(票 #150 保留,#767 载体换)",
   });
 
   it("zh-CN:节标题纯中文(「模型配置」「工具密钥」)+「保存全部」", async () => {
-    renderWithI18n(wrapCtx({}, <OpsPage sub={null} onSubChange={vi.fn()} onUnauthorized={vi.fn()} />), { locale: "zh-CN" });
+    renderWithI18n(<OpsHost overrides={{}} />, { locale: "zh-CN" });
     fireEvent.click(screen.getByRole("link", { name: "设置" }));
     expect(await screen.findByRole("heading", { name: "模型配置" })).toBeTruthy();
     expect(screen.getByRole("heading", { name: "工具密钥" })).toBeTruthy();

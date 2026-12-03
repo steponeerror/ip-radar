@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from "vitest";
-import { render, screen, fireEvent } from "@testing-library/react";
+import { render, screen, fireEvent, act } from "@testing-library/react";
 import { parseAdminUrl, useAdminRoute } from "../useAdminRoute";
 
 // #815 PR①:地址栏 hook(设计稿 §A)。jsdom 支持 pushState / replaceState 与
@@ -71,7 +71,7 @@ describe("useAdminRoute", () => {
     expect(screen.getByTestId("route").textContent).toBe("ops/archive");
     // 模拟浏览器后退:location 已被浏览器恢复为上一条(/admin),popstate 触发重 parse
     window.history.replaceState(null, "", "/admin");
-    window.dispatchEvent(new PopStateEvent("popstate"));
+    act(() => { window.dispatchEvent(new PopStateEvent("popstate")); });
     expect(screen.getByTestId("route").textContent).toBe("sources/-");
     expect(window.location.search).toBe("");
   });
@@ -95,7 +95,7 @@ describe("useAdminRoute", () => {
     fireEvent.click(screen.getByRole("button", { name: "go-ops-archive" }));
     // 模拟后退到一条带病历史(旧链接 / 手改):手动恢复地址 + 派 popstate
     window.history.replaceState(null, "", "/admin?tab=settings&sub=nope");
-    window.dispatchEvent(new PopStateEvent("popstate"));
+    act(() => { window.dispatchEvent(new PopStateEvent("popstate")); });
     expect(screen.getByTestId("route").textContent).toBe("settings/-");
     expect(window.location.search).toBe("?tab=settings");
   });
