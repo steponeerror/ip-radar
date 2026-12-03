@@ -1569,8 +1569,11 @@ async def admin_set_alert_channels(payload: AlertChannelPutIn):
     try:
         if payload.lark_app is not None:
             _ipdb_alert_channels.set_lark_app(payload.lark_app.model_dump())
+        # exclude_unset(#814):行入参的 name 缺省与显式 null 必须区分 ——
+        # 缺省 = 保持现名,显式 null/空串 = 清名;裸 model_dump 会给所有未带
+        # name 的行塞 name=None,把整表未动行的名字顺手清光
         _ipdb_alert_channels.set_all(
-            [it.model_dump() for it in payload.channels])
+            [it.model_dump(exclude_unset=True) for it in payload.channels])
     except ValueError as e:
         raise HTTPException(422, str(e))
     return _ipdb_alert_channels.status()

@@ -296,6 +296,10 @@ class AlertChannelIn(BaseModel):
     长度错误信封不带值）。"""
     id: Optional[str] = None
     value: Optional[str] = Field(default=None, min_length=1)
+    # 显示名(#814):缺省 = 保持该行现名(路由用 model_dump(exclude_unset=True)
+    # 保住「键缺省」与「显式 null」的区分——未动行只回 {id} 不能被顺手清名);
+    # None/空串 = 清名;非空 strip 后 ≤40 字,校验在 _alert_channels.set_all)
+    name: Optional[str] = None
 
 
 class LarkAppCredentialsIn(BaseModel):
@@ -327,6 +331,9 @@ class AlertChannelOut(_Out):
     scheme: str
     tail4: Optional[str] = None
     configured_from: str = Field(alias="from")   # "ui" | "env"
+    # name 刻意不声明(#816 评审 S-8,同 FieldOut 理由):status() 只对有名行
+    # 写键,声明 default=None 会给每行恒补 name:null(老文件形状红线);
+    # 无名行靠 extra=allow 透传时自然不带键,HTTP 层有断言钉住。
     # lark_app 合成行专有：五凭据逐字段 {configured, tail4}（write-only）
     fields: Optional[dict[str, dict]] = None
 

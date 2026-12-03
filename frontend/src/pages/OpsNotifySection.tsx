@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { useI18n } from "../i18n";
 import {
-  listAlertChannels, deleteAlertChannel, testAlertChannel, isUnauthorized,
-  type AlertChannel,
+  listAlertChannels, deleteAlertChannel, testAlertChannel, testLarkApp,
+  isUnauthorized, type AlertChannel,
 } from "../api";
 import { opsErrorText } from "./opsErrorText";
 import { SectionHead } from "./OpsSectionHead";
@@ -11,55 +11,38 @@ import OpsChannelForm from "./OpsChannelForm";
 import OpsLarkAppCard from "./OpsLarkAppCard";
 import { typeOfKind, type ChannelType } from "./notifyFormSchema";
 
-// 通知渠道面(#768 设计稿 §2/§3;#808 重做为「每渠道一张可点开的卡」,
-// 所有者原话:每一个渠道的配置可以点开,里面再填详细的):
-// - 三张渠道卡(飞书 / Webhook / 邮件),默认全部收起;卡头一行 = 渠道名 +
-//   状态摘要(已配置 N 条 / 仅环境变量 / 未配置)+ 展开箭头(aria-expanded);
-// - 展开状态记 localStorage(ipradar.notify.open),刷新不丢;
-// - 卡内:该类型地址列表(ui 行可更换/删除/发条测试,env 行只读灰字——
-//   后端 test 不认合成 id 必 422,分叉 C 不放测试钮)+「添加」内联表单
-//   (OpsChannelForm fixedType,「添加渠道」三张单选卡不再作为入口);
-// - 飞书卡展开后分两段(#812):段①「群机器人」= 地址列表 + 添加
-//   (OpsChannelForm fixedType,直接填 key 或 Webhook 地址);border-t 分隔
-//   线下段②「应用机器人(可选)」= OpsLarkAppCard 全部内容(五凭据向导,
-//   原页面底部独立卡整段搬进卡里);
-// - 保存(非「保存并测试」)→ 收起该卡并显示 saved 提示;「保存并测试」
-//   保持展开显示测试结果(keepOpen 语义);删除确认仍用 Modal(值只写不回显,
-//   误删找不回,分叉 H);
-// - lark_app 合成行不出现在 URL 列表(kind=lark_app 已 filter),它的呈现
-//   就是飞书卡内的 OpsLarkAppCard。
+// 通知渠道面(#814 重做,参考 Uptime Kuma 通知页;取代 #808 的三张折叠卡):
+// - 节头 = 标题「通知」+ 右侧实心主操作「添加通知」(票 #147 节头规范);
+// - 已配置列表一行一条:类型 chip + 标题(有名显名,无名回落「类型 ·•••• 尾 4」)
+//   + 来源(env 行标「来自环境变量」)+ 操作(测试 / 更换 / 删除;env 行只读,
+//   只给测试——后端 test_channel 认 env 合成 id,#814 起 env 值可测);
+// - 飞书应用机器人(五凭据)已配置才算一行:测试卡片 / 更换 / 清除(清除 =
+//   deleteAlertChannel("lark_app") 走通用删除路由,后端转清五凭据,修批 P0-3c);
+// - 添加 = 节头按钮下方内联表单:类型下拉(四种;应用机器人已配置时选项标
+//   「已配置,更换」)→ 显示名(可选,≤40 字,lark_app 除外)→ 该类型字段
+//   (URL 类 = OpsChannelForm fixedType;lark_app = OpsLarkAppCard 字段体);
+// - 载荷契约不变(api.ts #768 §2.5):PUT 是整表替换,必须带全【所有类型】
+//   的 ui 行 {id} 保现值——只带本类型的行会把别的类型的渠道清空(#808 踩过);
+//   #814 起目标行带 name(空串 = 清名),未动行不带 name 键(后端保持现名);
+// - 删除确认仍用 Modal(值只写不回显,误删找不回,分叉 H)。
 
-// 渠道卡闭集:id ↔ 渠道 kind 对齐(notifyFormSchema typeOfKind:generic=webhook)
-const CARDS: ReadonlyArray<{
-  id: ChannelType; kind: string; nameKey: string; addKey: string;
-}> = [
-  { id: "lark", kind: "lark", nameKey: "ops.notify.type.lark", addKey: "ops.notify.addGroupBot" },
-  { id: "webhook", kind: "generic", nameKey: "ops.notify.type.webhook", addKey: "ops.notify.addAddress" },
-  { id: "email", kind: "email", nameKey: "ops.notify.type.email", addKey: "ops.notify.addPlain" },
-];
-
-// 展开状态持久化(#808):值 = 打开的卡 id 数组 JSON;解析失败回落空集
-// (坏值不炸页面,回「默认全收起」)。写入口只此两处(toggle/collapse)。
-const OPEN_KEY = "ipradar.notify.open";
-
-function readOpenSet(): ReadonlySet<string> {
-  try {
-    const raw = localStorage.getItem(OPEN_KEY);
-    if (!raw) return new Set();
-    const arr: unknown = JSON.parse(raw);
-    if (!Array.isArray(arr)) return new Set();
-    return new Set(arr.filter((x): x is string => typeof x === "string"));
-  } catch {
-    return new Set();
-  }
-}
+// 表单类型闭集:三种 URL 类 + lark_app(应用机器人)
+type NotifyType = ChannelType | "lark_app";
 
 type FormOpen =
   | null
-  | { mode: "add"; card: ChannelType }
+  | { mode: "add" }
   | { mode: "replace"; row: AlertChannel };
 
 type TestState = "idle" | "testing" | "ok" | "fail";
+
+// 类型下拉选项(lark_app 的选项文案在渲染时按已配置态加「已配置,更换」)
+const TYPE_OPTIONS: ReadonlyArray<{ id: NotifyType; nameKey: string }> = [
+  { id: "lark", nameKey: "ops.notify.type.lark" },
+  { id: "webhook", nameKey: "ops.notify.type.webhook" },
+  { id: "email", nameKey: "ops.notify.type.email" },
+  { id: "lark_app", nameKey: "ops.notify.larkApp.title" },
+];
 
 export default function OpsNotifySection({ onUnauthorized }: { onUnauthorized: () => void }) {
   const { t } = useI18n();
@@ -68,9 +51,10 @@ export default function OpsNotifySection({ onUnauthorized }: { onUnauthorized: (
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(false);
   const [formOpen, setFormOpen] = useState<FormOpen>(null);
+  const [addType, setAddType] = useState<NotifyType>("lark");
+  const [name, setName] = useState("");
   const [deleteTarget, setDeleteTarget] = useState<AlertChannel | null>(null);
   const [testState, setTestState] = useState<Record<string, TestState>>({});
-  const [openCards, setOpenCards] = useState<ReadonlySet<string>>(readOpenSet);
 
   const failWith = (fallback: string) => (e: unknown) => {
     if (isUnauthorized(e)) { onUnauthorized(); return; }
@@ -92,35 +76,63 @@ export default function OpsNotifySection({ onUnauthorized }: { onUnauthorized: (
   useEffect(() => { load(); }, [load]);
 
   const larkApp = channels?.find((c) => c.kind === "lark_app") ?? null;
-  // URL 类渠道列表(env 行只读兜底;lark_app 合成行在飞书卡内)。载荷契约
-  // (api.ts #768 §2.5):PUT 是整表替换,必须带全【所有类型】的 ui 行 {id}
-  // 保现值——只带本卡的行会把别的类型的渠道清空(#808 卡化时踩过,自查纠)
-  const urlRows = (channels ?? []).filter((c) => c.kind !== "lark_app");
-  const allUiRows = urlRows.filter((c) => c.from === "ui");
-  const rowsOf = (kind: string) => urlRows.filter((c) => c.kind === kind);
+  const larkAppConfigured =
+    larkApp != null && Object.values(larkApp.fields ?? {}).some((f) => f.configured);
+  // 列表 = URL 类行 + 已配置的应用机器人行(env 兜底行是后端合成行,照列);
+  // lark_app 未配置不出行(fields 五项全 configured=false),列表干净(#814)
+  const listRows = (channels ?? []).filter(
+    (c) => c.kind !== "lark_app"
+      || Object.values(c.fields ?? {}).some((f) => f.configured));
+  // 载荷保现值行:全类型 ui 行(env 合成行 / lark_app 合成行不入——后端忽略)
+  const allUiRows = (channels ?? []).filter((c) => c.from === "ui" && c.kind !== "lark_app");
 
-  // 展开状态写盘在 setState 外做(PR #809 评审 S-4:updater 要纯,
-  // StrictMode 双调 updater 会写两次——幂等,但纪律上不该)
-  const toggleCard = (id: string) => {
-    const next = new Set(openCards);
-    if (next.has(id)) next.delete(id); else next.add(id);
-    setOpenCards(next);
-    localStorage.setItem(OPEN_KEY, JSON.stringify([...next]));
+  const openAdd = () => {
+    setFormOpen({ mode: "add" });
+    setAddType("lark");
+    setName("");
+    setSaved(false);
   };
+  const openReplace = (row: AlertChannel) => {
+    setFormOpen({ mode: "replace", row });
+    setName(row.name ?? "");
+    setSaved(false);
+  };
+  const closeForm = () => setFormOpen(null);
 
-  const collapseCard = (id: string) => {
-    if (!openCards.has(id)) return;
-    const next = new Set(openCards);
-    next.delete(id);
-    setOpenCards(next);
-    localStorage.setItem(OPEN_KEY, JSON.stringify([...next]));
+  // 表单类型:add = 下拉所选;replace = 被换行 kind(URL 行 typeOfKind,
+  // lark_app 行恒 "lark_app";未知 kind 不该出现,保守落 "lark_app" 之外不成立
+  // ——所以先判 lark_app 再 fallback)
+  const formType: NotifyType | null =
+    formOpen?.mode === "add" ? addType
+      : formOpen?.mode === "replace"
+        ? (typeOfKind(formOpen.row.kind) ?? (formOpen.row.kind === "lark_app" ? "lark_app" : null))
+      : null;
+
+  const onChannelFormSaved = (rows: AlertChannel[], opts: { keepOpen: boolean }) => {
+    setChannels(rows);
+    setSaved(true);
+    setError(null);
+    if (!opts.keepOpen) closeForm();
+  };
+  // 应用机器人字段体回调(#814):保存 / 清除后表单收起;节头 saved 提示
+  // (卡片内部的「已保存」细字随卸载消失,节头这句兜底)。清除不是保存
+  // (#816 评审 S-2):返回行已无 configured 字段(= 刚清除)不挂「已保存——
+  // 通知即刻走新渠道」,那句话对清除不成立
+  const onLarkAppChanged = (rows: AlertChannel[]) => {
+    setChannels(rows);
+    const app = rows.find((c) => c.kind === "lark_app");
+    if (app != null && Object.values(app.fields ?? {}).some((f) => f.configured)) {
+      setSaved(true);
+    }
+    setError(null);
+    closeForm();
   };
 
   const removeConfirmed = () => {
     if (!deleteTarget || busy) return;
     setBusy(true);
     setError(null);
-    deleteAlertChannel(deleteTarget.id)
+    deleteAlertChannel(deleteTarget.id)   // lark_app 行同路由:后端转清五凭据(P0-3c)
       .then(() => listAlertChannels())
       .then((r) => {
         setChannels(r.channels);
@@ -131,58 +143,65 @@ export default function OpsNotifySection({ onUnauthorized }: { onUnauthorized: (
       .finally(() => setBusy(false));
   };
 
-  const runTest = (id: string) => {
-    setTestState((m) => ({ ...m, [id]: "testing" }));
-    testAlertChannel(id)
-      .then((r) => setTestState((m) => ({ ...m, [id]: r.ok ? "ok" : "fail" })))
-      .catch(() => setTestState((m) => ({ ...m, [id]: "fail" })));
+  const runTest = (c: AlertChannel) => {
+    setTestState((m) => ({ ...m, [c.id]: "testing" }));
+    const call = c.kind === "lark_app"
+      ? testLarkApp().then((r) => r.sent)
+      : testAlertChannel(c.id).then((r) => r.ok);
+    call
+      .then((ok) => setTestState((m) => ({ ...m, [c.id]: ok ? "ok" : "fail" })))
+      .catch(() => setTestState((m) => ({ ...m, [c.id]: "fail" })));
   };
 
-  const testLabel = (id: string) => {
-    const st = testState[id] ?? "idle";
-    return st === "testing" ? t("ops.notify.testing")
-      : st === "ok" ? t("ops.notify.testOk")
-      : st === "fail" ? t("ops.notify.testFail")
-      : t("ops.notify.test");
+  const testLabel = (c: AlertChannel) => {
+    const st = testState[c.id] ?? "idle";
+    if (st === "testing") return t("ops.notify.testing");
+    if (st === "ok") return t("ops.notify.testOk");
+    if (st === "fail") return t("ops.notify.testFail");
+    // 应用机器人行 idle 态按钮 = 「测试卡片」(与 URL 类「发条测试」区分)
+    return c.kind === "lark_app" ? t("ops.notify.larkApp.testCard") : t("ops.notify.test");
   };
 
   // 行类型名(与更换标题共用;未知 kind 兜底显示原始 scheme)
   const kindName = (c: AlertChannel) => {
+    if (c.kind === "lark_app") return t("ops.notify.larkApp.title");
     const type = typeOfKind(c.kind);
     return type ? t(`ops.notify.kind.${c.kind}`) : c.scheme;
   };
 
-  // 卡头状态摘要(#808):有 ui 行 = 已配置 N 条;只有 env 行 = 仅环境变量
-  // (env 行也占一条渠道,计入 N);都没有 = 未配置。
-  // channels 还没载入(或载入失败)时返回空串、卡头不渲染摘要(PR #809
-  // 评审 P2-1,哲学 2:无证据≠清白——不知道就别说「未配置」)
-  const cardSummary = (kind: string) => {
-    if (channels == null) return "";
-    const rows = rowsOf(kind);
-    if (rows.length === 0) return t("ops.notify.cardUnset");
-    const uiCount = rows.filter((c) => c.from === "ui").length;
-    return uiCount > 0
-      ? t("ops.notify.cardConfigured", { n: rows.length })
-      : t("ops.notify.cardEnvOnly");
+  // 行标题(#814):有名显名,无名回落「类型 ·•••• 尾4」;应用机器人行
+  // 无名字无整体尾 4,但配了 app_id 就显「类型 ·•••• 尾4」(#816 评审 S-9:
+  // 旧卡「已配置(•••• cli_a1)」的信息别丢,列表能看出配的是哪个 app_id)
+  const rowTitle = (c: AlertChannel) => {
+    if (c.kind === "lark_app") {
+      return c.fields?.app_id?.configured
+        ? `${kindName(c)} · •••• ${c.fields.app_id.tail4}` : null;
+    }
+    return c.name || `${kindName(c)} · •••• ${c.tail4 ?? ""}`;
   };
 
-  const onFormSaved = (rows: AlertChannel[], opts: { keepOpen: boolean }) => {
-    setChannels(rows);
-    setSaved(true);
-    setError(null);
-    if (!opts.keepOpen) {
-      // 非「保存并测试」→ 表单收起 + 该卡一并收起(#808),saved 提示留节头
-      const card = formOpen?.mode === "add"
-        ? formOpen.card
-        : formOpen?.mode === "replace" ? typeOfKind(formOpen.row.kind) : null;
-      setFormOpen(null);
-      if (card) collapseCard(card);
-    }
-  };
+  // 父层表单 region 标题:添加 = 「添加通知」,更换 = 「更换」(内层
+  // OpsChannelForm 自带「更换渠道 · {type}」region 标题,两层不重名)
+  const formTitle = formOpen?.mode === "add"
+    ? t("ops.notify.add")
+    : formOpen?.mode === "replace" ? t("ops.notify.replace") : "";
+
+  const inputCls =
+    "w-full rounded-md border border-zinc-700 bg-zinc-950 px-3 py-1.5 text-xs text-zinc-200 focus:border-emerald-600 focus:outline-none";
+  const rowBtnCls =
+    "rounded-md border border-zinc-700 px-2.5 py-0.5 text-[11px] transition-colors";
 
   return (
     <section aria-label={t("ops.notify.title")}>
-      <SectionHead title={t("ops.notify.title")} />
+      <SectionHead title={t("ops.notify.title")}>
+        <button
+          type="button"
+          onClick={openAdd}
+          className="rounded-md bg-emerald-500 px-4 py-1.5 text-xs font-semibold text-zinc-950 transition-transform hover:scale-[1.02]"
+        >
+          {t("ops.notify.add")}
+        </button>
+      </SectionHead>
       <p className="mt-1 text-[11px] text-zinc-500">{t("ops.notify.note")}</p>
       {saved && <p className="mt-1 text-xs text-emerald-400">{t("ops.notify.saved")}</p>}
       {error && (
@@ -191,173 +210,191 @@ export default function OpsNotifySection({ onUnauthorized }: { onUnauthorized: (
         </p>
       )}
 
-      {/* 三张渠道卡(#808):默认全收起;卡头可点,展开状态记 localStorage */}
-      {CARDS.map((card) => {
-        const rows = rowsOf(card.kind);
-        const open = openCards.has(card.id);
-        const panelId = `notify-card-${card.id}`;
-        // 更换表单归属:被更换行的 kind 落在这张卡才在卡内渲染
-        const replacing = formOpen?.mode === "replace"
-          && typeOfKind(formOpen.row.kind) === card.id ? formOpen.row : null;
-        return (
-          <section key={card.id} aria-label={t(card.nameKey)} className="mt-3 rounded-md border border-zinc-800">
-            {/* APG 手风琴:标题 heading 内包 button(PR #809 评审 S-3) */}
-            <h3 className="m-0">
-              <button
-                type="button"
-                aria-expanded={open}
-                aria-controls={panelId}
-                onClick={() => toggleCard(card.id)}
-                className="flex w-full items-center gap-x-3 px-4 py-3 text-left"
-              >
-                <span
-                  aria-hidden
-                  className={`shrink-0 text-[10px] text-zinc-500 transition-transform ${open ? "rotate-90" : ""}`}
-                >
-                  ▶
-                </span>
-                <span className="text-xs font-semibold text-zinc-200">{t(card.nameKey)}</span>
-                {cardSummary(card.kind) !== "" && (
-                  <span className="ml-auto shrink-0 text-[11px] text-zinc-500">{cardSummary(card.kind)}</span>
-                )}
-              </button>
-            </h3>
-            {/* 面板常挂用 hidden 收合(PR #809 评审 P2-2/S-3):收起只藏
-                不卸载——卡内 OpsChannelForm / OpsLarkAppCard 的未保存草稿
-                (五凭据向导等)不随收起丢失;aria-controls 的 id 也恒存在 */}
-            <div id={panelId} hidden={!open} className="border-t border-zinc-800 px-4 py-3">
-                {/* 飞书卡段①(#812):群机器人(自定义机器人)——地址列表 + 添加
-                    都归这段;webhook / 邮件卡不分段,无此标题 */}
-                {card.id === "lark" && (
-                  <>
-                    <h4 className="text-xs font-medium text-zinc-300">{t("ops.notify.larkSeg.groupBot")}</h4>
-                    <p className="mt-1 text-[11px] text-zinc-500">{t("ops.notify.larkSeg.groupBotDesc")}</p>
-                  </>
-                )}
-                {/* 地址列表(ui 行可换/删/测,env 行只读灰字) */}
-                {rows.length > 0 && (
-                  <ul className="divide-y divide-zinc-800/60">
-                    {rows.map((c) => (
-                      <li key={c.id} className="py-2.5 text-xs">
-                        <div className="flex items-baseline gap-x-3">
-                          <span
-                            className="font-semibold text-emerald-400"
-                            title={`${c.scheme} •••• ${c.tail4 ?? ""}`}
-                          >
-                            {kindName(c)}
-                          </span>
-                          {c.tail4 != null && (
-                            <span className="min-w-0 truncate font-mono text-zinc-400">•••• {c.tail4}</span>
-                          )}
-                          {c.from === "env" ? (
-                            <span className="ml-auto text-right text-[11px] text-zinc-500">
-                              {t("ops.notify.envRowHint")}
-                            </span>
-                          ) : (
-                            <span className="ml-auto flex shrink-0 gap-2">
-                              <button
-                                type="button"
-                                onClick={() => { setFormOpen({ mode: "replace", row: c }); setSaved(false); }}
-                                className="rounded-md border border-zinc-700 px-2.5 py-0.5 text-[11px] text-zinc-300 transition-colors hover:border-emerald-500/50 hover:text-emerald-400"
-                              >
-                                {t("ops.notify.replace")}
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setDeleteTarget(c)}
-                                className="rounded-md border border-zinc-700 px-2.5 py-0.5 text-[11px] text-zinc-400 transition-colors hover:border-red-400/40 hover:text-red-400"
-                              >
-                                {t("ops.notify.remove")}
-                              </button>
-                              <button
-                                type="button"
-                                disabled={testState[c.id] === "testing"}
-                                onClick={() => runTest(c.id)}
-                                className={`shrink-0 rounded-md border px-2.5 py-0.5 text-[11px] transition-colors ${
-                                  testState[c.id] === "ok"
-                                    ? "border-emerald-500/40 text-emerald-400"
-                                    : testState[c.id] === "fail"
-                                      ? "border-red-400/40 text-red-400"
-                                      : "border-zinc-700 text-zinc-300 hover:border-emerald-500/50 hover:text-emerald-400"
-                                } disabled:opacity-40`}
-                              >
-                                {testLabel(c.id)}
-                              </button>
-                            </span>
-                          )}
-                        </div>
-                      </li>
-                    ))}
-                  </ul>
-                )}
+      {/* 空状态(#814):一行都没有 = 一句话 + 添加钮放近处 */}
+      {channels != null && listRows.length === 0 && (
+        <div className="mt-4 rounded-md border border-dashed border-zinc-800 px-4 py-6 text-center">
+          <p className="text-xs text-zinc-500">{t("ops.notify.empty")}</p>
+          <button
+            type="button"
+            onClick={openAdd}
+            className="mt-3 rounded-md bg-emerald-500 px-4 py-1.5 text-xs font-semibold text-zinc-950 transition-transform hover:scale-[1.02]"
+          >
+            {t("ops.notify.add")}
+          </button>
+        </div>
+      )}
 
-                {/* 添加(卡自带入口,fixedType 直进字段,无单选卡;§2.1) */}
-                <div className="mt-3">
-                  {formOpen?.mode === "add" && formOpen.card === card.id ? (
-                    <OpsChannelForm
-                      mode="add"
-                      fixedType={card.id}
-                      uiRows={allUiRows}
-                      onSaved={onFormSaved}
-                      onCancel={() => setFormOpen(null)}
-                      onUnauthorized={onUnauthorized}
-                    />
-                  ) : (
+      {/* 已配置列表(#814):一行一条,env 行只读只给测试 */}
+      {listRows.length > 0 && (
+        <ul className="mt-2 divide-y divide-zinc-800/60">
+          {listRows.map((c) => (
+            <li key={c.id} className="flex items-baseline gap-x-3 py-2.5 text-xs">
+              <span
+                className="shrink-0 rounded border border-emerald-500/30 px-1.5 py-0.5 text-[10px] text-emerald-400"
+                title={c.kind === "lark_app" ? undefined : `${c.scheme} •••• ${c.tail4 ?? ""}`}
+              >
+                {kindName(c)}
+              </span>
+              {rowTitle(c) != null && (
+                <span className="min-w-0 truncate font-semibold text-zinc-200">{rowTitle(c)}</span>
+              )}
+              {c.from === "env" && (
+                <span className="shrink-0 text-[11px] text-zinc-500">{t("ops.notify.envRowHint")}</span>
+              )}
+              <span className="ml-auto flex shrink-0 gap-2">
+                {/* URL 类 ui 行:更换 / 删除;env 行只读不给(#814) */}
+                {c.from === "ui" && c.kind !== "lark_app" && (
+                  <>
                     <button
                       type="button"
-                      onClick={() => { setFormOpen({ mode: "add", card: card.id }); setSaved(false); }}
-                      className="rounded-md border border-emerald-400/40 px-3 py-1.5 text-xs text-emerald-400 transition-colors hover:bg-emerald-400/10"
+                      onClick={() => openReplace(c)}
+                      className={`${rowBtnCls} text-zinc-300 hover:border-emerald-500/50 hover:text-emerald-400`}
                     >
-                      {t(card.addKey)}
+                      {t("ops.notify.replace")}
                     </button>
-                  )}
-                  {replacing && (
-                    <OpsChannelForm
-                      mode="replace"
-                      replaceRow={replacing}
-                      uiRows={allUiRows}
-                      onSaved={onFormSaved}
-                      onCancel={() => setFormOpen(null)}
-                      onUnauthorized={onUnauthorized}
-                    />
-                  )}
-                </div>
-
-                {/* 飞书卡专属(#812 段②):border-t 分隔线下是应用机器人——
-                    小标题 + 一句说明(原 larkWantButtons 句,从 OpsChannelForm
-                    搬来,避免同屏两份)+ 五凭据向导(原页面底部独立卡整段搬
-                    进卡,#808;lark_app 合成行不在上面列表里) */}
-                {card.id === "lark" && (
-                  <div className="mt-4 border-t border-zinc-800 pt-3">
-                    <h4 className="text-xs font-medium text-zinc-300">{t("ops.notify.larkSeg.appBot")}</h4>
-                    <p className="mt-1 text-[11px] text-zinc-500">{t("ops.notify.larkWantButtons")}</p>
-                    <OpsLarkAppCard
-                      larkApp={larkApp}
-                      onChanged={(next) => setChannels(next)}
-                      onUnauthorized={onUnauthorized}
-                    />
-                  </div>
+                    <button
+                      type="button"
+                      onClick={() => setDeleteTarget(c)}
+                      className={`${rowBtnCls} text-zinc-400 hover:border-red-400/40 hover:text-red-400`}
+                    >
+                      {t("ops.notify.remove")}
+                    </button>
+                  </>
                 )}
-            </div>
-          </section>
-        );
-      })}
+                {/* 应用机器人行:更换(进五凭据表单)/ 清除(确认后清五凭据) */}
+                {c.kind === "lark_app" && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => openReplace(c)}
+                      className={`${rowBtnCls} text-zinc-300 hover:border-emerald-500/50 hover:text-emerald-400`}
+                    >
+                      {t("ops.notify.replace")}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDeleteTarget(c)}
+                      className={`${rowBtnCls} text-zinc-400 hover:border-red-400/40 hover:text-red-400`}
+                    >
+                      {t("ops.notify.larkApp.clear")}
+                    </button>
+                  </>
+                )}
+                {/* 测试:所有行都有(env 行后端认 env 合成 id;应用机器人 = 测试卡片) */}
+                <button
+                  type="button"
+                  disabled={testState[c.id] === "testing"}
+                  onClick={() => runTest(c)}
+                  className={`${rowBtnCls} ${
+                    testState[c.id] === "ok"
+                      ? "border-emerald-500/40 text-emerald-400"
+                      : testState[c.id] === "fail"
+                        ? "border-red-400/40 text-red-400"
+                        : "text-zinc-300 hover:border-emerald-500/50 hover:text-emerald-400"
+                  } disabled:opacity-40`}
+                >
+                  {testLabel(c)}
+                </button>
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
 
-      {/* 删除确认(危险动作才用确认对话框,分叉 H) */}
+      {/* 内联表单(#814):添加 / 更换共用;类型下拉 + 显示名 + 类型字段 */}
+      {formOpen && formType != null && (
+        <section aria-label={formTitle} className="mt-3 flex flex-col gap-3 rounded-md border border-zinc-800 p-4">
+          <label className="flex flex-col gap-1 text-xs text-zinc-400">
+            <span>{t("ops.notify.selectType")}</span>
+            <select
+              value={formType}
+              disabled={formOpen.mode === "replace"}
+              aria-label={t("ops.notify.selectType")}
+              onChange={(e) => { setAddType(e.target.value as NotifyType); setSaved(false); }}
+              className={inputCls}
+            >
+              {TYPE_OPTIONS.map(({ id, nameKey }) => (
+                <option key={id} value={id}>
+                  {id === "lark_app" && larkAppConfigured
+                    ? t("ops.notify.larkApp.replaceOption")
+                    : t(nameKey)}
+                </option>
+              ))}
+            </select>
+          </label>
+          {/* 显示名:可选,≤40 字(maxLength 前端挡,后端 422 兜底);lark_app 无名字 */}
+          {formType !== "lark_app" && (
+            <label className="flex flex-col gap-1 text-xs text-zinc-400">
+              <span>{t("ops.notify.nameLabel")}</span>
+              <input
+                type="text"
+                autoComplete="off"
+                maxLength={40}
+                aria-label={t("ops.notify.nameLabel")}
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                className={inputCls}
+              />
+            </label>
+          )}
+          {formType === "lark_app" ? (
+            <>
+              {/* larkWantButtons(#813 评审 P2-1 改口):一句不打架的说明,
+                  群机器人「只能发文字」口径统一 */}
+              <p className="text-[11px] text-zinc-500">{t("ops.notify.larkWantButtons")}</p>
+              <OpsLarkAppCard
+                larkApp={larkApp}
+                onChanged={onLarkAppChanged}
+                onUnauthorized={onUnauthorized}
+              />
+            </>
+          ) : formOpen.mode === "add" ? (
+            <OpsChannelForm
+              key={`${formOpen.mode}:${formType}`}
+              mode="add"
+              fixedType={formType}
+              uiRows={allUiRows}
+              name={name}
+              onSaved={onChannelFormSaved}
+              onCancel={closeForm}
+              onUnauthorized={onUnauthorized}
+            />
+          ) : (
+            <OpsChannelForm
+              key={`${formOpen.mode}:${formType}`}
+              mode="replace"
+              replaceRow={formOpen.row}
+              uiRows={allUiRows}
+              name={name}
+              onSaved={onChannelFormSaved}
+              onCancel={closeForm}
+              onUnauthorized={onUnauthorized}
+            />
+          )}
+        </section>
+      )}
+
+      {/* 删除 / 清除确认(危险动作才用确认对话框,分叉 H) */}
       <Modal
         open={deleteTarget != null}
         title={deleteTarget ? kindName(deleteTarget) : ""}
         onClose={() => setDeleteTarget(null)}
         closeLabel={t("ops.notify.formCancel")}
       >
-        <p>{t("ops.notify.deleteConfirm")}</p>
+        <p>
+          {deleteTarget?.kind === "lark_app"
+            ? t("ops.notify.larkApp.clearConfirm")
+            : t("ops.notify.deleteConfirm")}
+        </p>
         <button
           type="button"
           disabled={busy}
           onClick={removeConfirmed}
           className="mt-3 rounded-md border border-red-400/40 px-4 py-1.5 text-xs text-red-400 transition-colors hover:bg-red-400/10 disabled:opacity-40"
         >
-          {t("ops.notify.deleteConfirmYes")}
+          {deleteTarget?.kind === "lark_app"
+            ? t("ops.notify.larkApp.clear")
+            : t("ops.notify.deleteConfirmYes")}
         </button>
       </Modal>
     </section>
