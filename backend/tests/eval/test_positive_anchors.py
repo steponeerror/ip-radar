@@ -37,7 +37,7 @@ def _honeypot_names():
 
 def test_packaged_file_shape():
     doc = _doc()
-    assert doc["version"] == 3  # v3 = evidence 蜜罐事件数/跨度按末份日快照真数重生成(#716;成员集同 v2)
+    assert doc["version"] == 4  # v4 = 按 #796 声明剔 honeypot_fyi / siberkapan 后重算非蜜罐源与 k(#798;锚集合同 v3)
     # 2026-12-01 主人过目并授权代理换锚:status final,换锚账目在 owner_ruling
     assert doc["status"] == "final"
     assert doc["owner_ruling"]["delegated_selection"] is True
@@ -95,38 +95,31 @@ def test_main_layers_ten_each():
 def test_no_honeypot_derived_source_as_nonhoneypot():
     """ADR 0002 红线:蜜罐方法学源不得出现在「非蜜罐源」清单里。
 
-    #796 裁 2026-12-03:清单 v3 是 2026-11-29 采样时点的历史记录
-    (主人过目的即那份快照,不为新旗标回头改),siberkapan /
-    honeypot_fyi 补声明前已入逐锚记录,宽限显式点名这两源、不宽免
-    整条;现行口径剔除断言独立钉在
-    test_reclassified_sources_excluded_from_nonhoneypot。"""
+    v4(#798)按 #796 声明把两源从逐锚记录剔净后,红线恢复整条
+    严格——v3 时代的显名单宽限随 v3 退役,不再有历史例外。"""
     hp = _honeypot_names()
     assert hp >= {"knock_knock", "binarydefense"}   # config 兜底在场
-    grandfather = {"siberkapan", "honeypot_fyi"}    # #796:v3 采样时点历史,显式名单
     doc = _doc()
     for a in doc["anchors"] + doc["alternates"]:
-        bad = (set(a["nonhoneypot_sources_at_sampling"]) & hp) - grandfather
+        bad = set(a["nonhoneypot_sources_at_sampling"]) & hp
         assert not bad, f"{a['ip']}: 蜜罐派生源混入非蜜罐清单 {bad}"
 
 
 def test_reclassified_sources_excluded_from_nonhoneypot():
-    """#796 断言(裁 ②):按现行声明重算,两源必被剔出 nonhoneypot
-    口径——走 layered._honeypot_excluded 全合并通路(真 registry 源
-    对象,非只测属性):①现行剔除集必含两源;②v3 记录里两源的每处
-    出现,重算集(现行剔除集)∩ 逐锚非蜜罐记录 = 恰好宽限名单内成员,
-    不漏不添;③两源在记录里真实出现过(宽限名单不空挂)。"""
+    """#798(v4)断言:两源在 v4 清单的 nonhoneypot 口径里剔净——
+    走 layered._honeypot_excluded 全合并通路(真 registry 源对象,
+    非只测属性):①现行剔除集必含两源;②v4 的
+    nonhoneypot_sources_at_sampling ∩ 蜜罐派生源 = ∅,逐条交集为空
+    (剔净,不是靠宽限名单过门)。"""
     from ipdb._eval.layered import _honeypot_excluded
     reclassified = {"siberkapan", "honeypot_fyi"}
     hp = _honeypot_excluded(_registry.sources())
     assert hp >= reclassified                      # ① 全通路现行剔除集含两源
     doc = _doc()
-    seen: set[str] = set()
     for a in doc["anchors"] + doc["alternates"]:
         nh = set(a["nonhoneypot_sources_at_sampling"])
         overlap = nh & hp
-        assert overlap <= reclassified, (a["ip"], overlap)   # ② 不漏不添
-        seen |= overlap
-    assert seen == reclassified                    # ③ 宽限名单不空挂
+        assert not overlap, (a["ip"], overlap)     # ② v4 逐条交集为空
 
 
 def test_owner_ruling_swaps_membership():

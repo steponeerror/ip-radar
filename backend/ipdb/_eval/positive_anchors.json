@@ -1,5 +1,5 @@
 {
- "version": 3,
+ "version": 4,
  "status": "final",
  "sampled_at": "2026-11-29",
  "seed": 350,
@@ -104,16 +104,14 @@
     "smallbox"
    ],
    "nonhoneypot_sources_at_sampling": [
-    "honeypot_fyi",
     "malicious_ip"
    ],
    "evidence": {
     "ip": "182.156.18.146",
-    "k_nonhoneypot": 2,
+    "k_nonhoneypot": 1,
     "k_all": 2,
     "stratum": "2-3",
     "sources_nonhoneypot": [
-     "honeypot_fyi",
      "malicious_ip"
     ],
     "sources_all": [
@@ -373,16 +371,14 @@
     "smallbox"
    ],
    "nonhoneypot_sources_at_sampling": [
-    "honeypot_fyi",
     "malicious_ip"
    ],
    "evidence": {
     "ip": "84.54.75.116",
-    "k_nonhoneypot": 2,
+    "k_nonhoneypot": 1,
     "k_all": 2,
     "stratum": "2-3",
     "sources_nonhoneypot": [
-     "honeypot_fyi",
      "malicious_ip"
     ],
     "sources_all": [
@@ -867,19 +863,17 @@
    "nonhoneypot_sources_at_sampling": [
     "data_shield",
     "dataplane",
-    "honeypot_fyi",
     "malicious_ip",
     "ziyadnz"
    ],
    "evidence": {
     "ip": "195.161.21.219",
-    "k_nonhoneypot": 5,
+    "k_nonhoneypot": 4,
     "k_all": 5,
     "stratum": "4-8",
     "sources_nonhoneypot": [
      "data_shield",
      "dataplane",
-     "honeypot_fyi",
      "malicious_ip",
      "ziyadnz"
     ],
@@ -1750,14 +1744,12 @@
     "dataplane",
     "emerging_threats",
     "firehol",
-    "honeypot_fyi",
     "ipsum",
     "malicious_ip",
     "nerd_medconf",
     "otx_subscribed",
     "reportedip",
     "rtbh",
-    "siberkapan",
     "spamhaus",
     "sw_threats",
     "ustc_blackip",
@@ -1765,7 +1757,7 @@
    ],
    "evidence": {
     "ip": "80.94.95.116",
-    "k_nonhoneypot": 19,
+    "k_nonhoneypot": 17,
     "k_all": 21,
     "stratum": "9+",
     "sources_nonhoneypot": [
@@ -1776,14 +1768,12 @@
      "dataplane",
      "emerging_threats",
      "firehol",
-     "honeypot_fyi",
      "ipsum",
      "malicious_ip",
      "nerd_medconf",
      "otx_subscribed",
      "reportedip",
      "rtbh",
-     "siberkapan",
      "spamhaus",
      "sw_threats",
      "ustc_blackip",
@@ -2051,16 +2041,14 @@
     "honyport"
    ],
    "nonhoneypot_sources_at_sampling": [
-    "honeypot_fyi",
     "malicious_ip"
    ],
    "evidence": {
     "ip": "189.1.172.209",
-    "k_nonhoneypot": 2,
+    "k_nonhoneypot": 1,
     "k_all": 2,
     "stratum": "2-3",
     "sources_nonhoneypot": [
-     "honeypot_fyi",
      "malicious_ip"
     ],
     "sources_all": [
@@ -2091,17 +2079,15 @@
    ],
    "nonhoneypot_sources_at_sampling": [
     "blocklist_netua",
-    "honeypot_fyi",
     "malicious_ip"
    ],
    "evidence": {
     "ip": "36.106.167.170",
-    "k_nonhoneypot": 3,
+    "k_nonhoneypot": 2,
     "k_all": 3,
     "stratum": "2-3",
     "sources_nonhoneypot": [
      "blocklist_netua",
-     "honeypot_fyi",
      "malicious_ip"
     ],
     "sources_all": [
@@ -2233,19 +2219,17 @@
     "blocklist_netua",
     "data_shield",
     "f3csystems",
-    "honeypot_fyi",
     "malicious_ip"
    ],
    "evidence": {
     "ip": "170.64.224.151",
-    "k_nonhoneypot": 5,
+    "k_nonhoneypot": 4,
     "k_all": 6,
     "stratum": "4-8",
     "sources_nonhoneypot": [
      "blocklist_netua",
      "data_shield",
      "f3csystems",
-     "honeypot_fyi",
      "malicious_ip"
     ],
     "sources_all": [
@@ -2359,14 +2343,12 @@
     "data_shield",
     "dataplane",
     "firehol",
-    "honeypot_fyi",
     "ipsum",
     "malicious_ip",
     "nerd_medconf",
     "otx_subscribed",
     "reportedip",
     "rtbh",
-    "siberkapan",
     "sw_threats",
     "turris_greylist",
     "ustc_blackip",
@@ -2374,7 +2356,7 @@
    ],
    "evidence": {
     "ip": "138.226.239.234",
-    "k_nonhoneypot": 18,
+    "k_nonhoneypot": 16,
     "k_all": 21,
     "stratum": "9+",
     "sources_nonhoneypot": [
@@ -2384,14 +2366,12 @@
      "data_shield",
      "dataplane",
      "firehol",
-     "honeypot_fyi",
      "ipsum",
      "malicious_ip",
      "nerd_medconf",
      "otx_subscribed",
      "reportedip",
      "rtbh",
-     "siberkapan",
      "sw_threats",
      "turris_greylist",
      "ustc_blackip",
@@ -2519,5 +2499,8 @@
    }
   ],
   "unchanged": 27
- }
+ },
+ "changelog": [
+  "v4(2026-12-03,#798):按 #796 声明剔除 honeypot_fyi / siberkapan 后重算非蜜罐源与 k;锚集合与 v3 相同"
+ ]
 }
