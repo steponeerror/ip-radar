@@ -502,10 +502,12 @@ def run_readout(registry, out_dir, *, assets_dir=None, keysets_dir=None,
                           load_leg_status, load_prev_northstar,
                           northstar_record, render_anchor_oc,
                           load_truth_v2_readout, load_positive_recall,
-                          load_same_start_audit,
+                          load_same_start_audit, load_anchor_conflict,
+                          report_month,
                           render_consensus_diag, render_leg_status,
                           render_northstar, render_scorecard,
                           render_steal_parking_diag,
+                          render_anchor_conflict,
                           render_same_start_section)
     from .._ops_store import ops_root  # #210 T4:发现轨北星读面 ops 树根(单源)
 
@@ -623,6 +625,15 @@ def run_readout(registry, out_dir, *, assets_dir=None, keysets_dir=None,
     # 缺件 → None → N/A 哨兵
     same_start_lines = render_same_start_section(
         load_same_start_audit(out_dir / "same-start-audit"))
+    # 冲突地址行(#803): 读 ops 健康轮锚巡检件 results[].conflict(#188)
+    # 嵌月报(判定门旁只观测不持门); 缺件/降级信封 → 「巡检件缺」哨兵,
+    # 不把「没数据」写成 0(哲学 2)。月键 = 报告月 = 运行日的前一个月
+    # (评审 P1-1: 月轮 timer 每月 1 日跑,当月尚零个健康轮); 按报告月
+    # 全月聚合记账,非末轮快照(评审 P1-2: 冲突是瞬态,快照会把有过
+    # 冲突的月报成 0)。
+    conflict_month = report_month(today)
+    conflict_lines = render_anchor_conflict(
+        load_anchor_conflict(ops_root(), conflict_month), conflict_month)
     items = compose_action_block(readout, prev_items, dispositions, today)
 
     model_dir = out_dir / "model"
@@ -656,6 +667,7 @@ def run_readout(registry, out_dir, *, assets_dir=None, keysets_dir=None,
         truth_v2_lines=truth_v2_lines,
         recall_lines=recall_lines,
         same_start_lines=same_start_lines,
+        conflict_lines=conflict_lines,
         eval_excluded_names=[s.name for s in excluded_srcs])
     md_path = out_dir / f"monthly-{run_id}.md"
     md_path.write_text(md, encoding="utf-8")
