@@ -8,6 +8,7 @@
 """
 import base64
 import json
+from datetime import date, timedelta
 from pathlib import Path
 
 import pytest
@@ -297,6 +298,30 @@ def test_readout_embeds_leg_status_lines(tmp_path):
     assert "腿级状态" in text
     assert "anchors" in text and "1" in text.split("腿级状态")[1].splitlines()[0]
     assert "进行中" in text            # readout=null → 渲染时在飞
+
+
+def test_readout_conflict_line_uses_report_month(tmp_path, monkeypatch):
+    """#803 评审 P1-1 接线钉: 月键 = 报告月 = 运行日的前一个月
+    (report_month 纯函数),非运行当月。上月落带 conflict 的巡检件、
+    当月也落另一 IP 的 → 月报只出上月的 IP;月份用 date.today() 现算,
+    不依赖跑测日期。"""
+    monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path))
+    today = date.today()
+    prev_month = (today.replace(day=1) - timedelta(days=1)).strftime("%Y-%m")
+    cur_month = today.strftime("%Y-%m")
+    rounds = tmp_path / "ops" / "rounds"
+    for month, ip in ((prev_month, "9.9.9.9"), (cur_month, "8.8.8.8")):
+        d = rounds / f"{month}-15-1100-health"
+        d.mkdir(parents=True)
+        (d / "08-anchor-sweep.json").write_text(json.dumps(
+            {"results": [{"ip": ip, "conflict": True}]}), encoding="utf-8")
+    assets, kdir, rep = tmp_path / "assets", tmp_path / "keysets", tmp_path / "rep"
+    reg = _FakeRegistry(_build_sources(tmp_path))
+    md, _, _ = run_readout(reg, rep, assets_dir=assets, keysets_dir=kdir,
+                           run_seed=1, run_id="r803")
+    text = md.read_text(encoding="utf-8")
+    assert f"冲突地址(锚巡检件 {prev_month} 月)" in text, text
+    assert "9.9.9.9" in text and "8.8.8.8" not in text  # 当月轮不入报告月
 
 
 def test_readout_without_leg_status_file_omits_section(tmp_path):
