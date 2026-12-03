@@ -36,8 +36,9 @@ from pathlib import Path
 
 from . import config
 # _accusing_sources 私有名跨模块借道(口径同源勿复刻, canary/sentinel
-# 同款先例): 全部指控源名集, 组级 verdict ∈ _ACCUSING 门控
-from .layered import _accusing_sources
+# 同款先例): 全部指控源名集, 组级 verdict ∈ _ACCUSING 门控;
+# _honeypot_excluded 同款借道(#796 折并: 蜜罐派生剔除集单一真源)
+from .layered import _accusing_sources, _honeypot_excluded
 
 ARTIFACT_PREFIX = "truth-v2-readout"
 
@@ -73,10 +74,7 @@ def truth_v2_corpus_readout(lookup_fn, members: list[str], *,
     —— 同一函数、同一 lookup = 对照口径同源, 两卷读数可直接并排。
 
     单个 lookup 失败原样上抛(不 except-continue, 假零判例)。"""
-    honeypot = set(config.HONEYPOT_METHODOLOGY)
-    for s in sources or ():
-        if getattr(s, "honeypot_methodology", False):
-            honeypot.add(s.name)
+    honeypot = _honeypot_excluded(sources)   # 单一真源(#796 折并)
     # 声明派生簇(config.LINEAGE_CLUSTERS, layered F6 同款判定): θ̂/k 的
     # 印证计数不剔派生簇内互证 —— 派生对(转载关系)互证仍计入 k, 计数
     # 单列披露不折减。T3 对照读数喂换卷人裁时, 该计数应同读(issue #261

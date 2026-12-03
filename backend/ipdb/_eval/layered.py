@@ -113,6 +113,22 @@ def _accusing_types(payload: dict) -> list[str]:
             if ca.get("verdict") in _ACCUSING]
 
 
+def _honeypot_excluded(sources: Iterable | None) -> set[str]:
+    """蜜罐派生剔除集单一真源(k_all/k_nonhoneypot 双报共用判法,
+    #796 折并 2026-12-03): config.HONEYPOT_METHODOLOGY 兜底 ∪ 源属性
+    honeypot_methodology 声明(属性优先, 集收敛漏报)。折并前同判法
+    字面量四写(layered_readout / positive_recall /
+    truth_v2_corpus_readout / scripts/positive_anchors/
+    build_candidates),逐行对拍相同后原位折并防漂移;钉测
+    tests/eval/test_eval_honeypot_excluded_source.py(身份+接线,
+    免私有名 patch)。"""
+    honeypot = set(config.HONEYPOT_METHODOLOGY)
+    for s in sources or ():
+        if getattr(s, "honeypot_methodology", False):
+            honeypot.add(s.name)
+    return honeypot
+
+
 def _accusing_sources(payload: dict) -> set[str]:
     """指控源名集(跨全部组): 组 details 逐源 verdict ∈ _ACCUSING;
     缺 verdict 键 = 不算指控(#529 裁决 2026-11-28,旧口径兑底
@@ -222,10 +238,7 @@ def layered_readout(lookup_fn, layers: dict[str, LayerResult], *,
     链无该形参)。sources 给源对象(.name/.honeypot_methodology)时并入
     蜜罐排除集, None 时仅 config.HONEYPOT_METHODOLOGY 兜底。
     """
-    honeypot = set(config.HONEYPOT_METHODOLOGY)
-    for s in sources or ():
-        if getattr(s, "honeypot_methodology", False):
-            honeypot.add(s.name)
+    honeypot = _honeypot_excluded(sources)   # 单一真源(#796 折并)
     derived = set(config.LINEAGE_CLUSTERS)
 
     layer_blocks: dict[str, dict] = {}
