@@ -1,6 +1,7 @@
-import { useState, type FormEvent } from "react";
+import { useCallback, useState, type FormEvent } from "react";
 import { useI18n } from "../i18n";
 import { useAdminSession, type LoginOutcome } from "../admin/AdminSession";
+import { useAdminRoute } from "../admin/useAdminRoute";
 import { TaskProvider } from "../tasks/TaskProvider";
 import { useTasks } from "../tasks/useTasks";
 import { BatchPanel } from "../admin/BatchPanel";
@@ -8,6 +9,7 @@ import { BatchMiniBar } from "../admin/BatchMiniBar";
 import KeysSection from "../admin/KeysSection";
 import SourcesPage from "./SourcesPage";
 import OpsPage from "./OpsPage";
+import SettingsPage from "./SettingsPage";
 import { ThemeToggle } from "../components/ThemeToggle";
 import { LocaleSwitcher } from "../components/LocaleSwitcher";
 import type { AdminUserRead } from "../api";
@@ -32,8 +34,11 @@ function loginErrorText(t: (k: string, v?: Record<string, string | number>) => s
 // TaskProvider 包在整壳外层(见 AdminPage)：tasks tab 与 SourcesPage 的
 // 进度徽章共用任务上下文，切 tab 不卸载 provider。
 // tab 顺序 = 使用频率：Sources → API Keys → Tasks → 运营(P4 票 #136,
-// 99 行预留位启用;轮次/裁决/台账/判例恒 admin 面),默认 Sources。
-type AdminTab = "sources" | "keys" | "tasks" | "ops";
+// 99 行预留位启用;轮次/裁决/台账/判例恒 admin 面)→ 设置(#815 PR①:
+// 供应商/模型/通知三张子页,PR① 先挂通知),默认 Sources。
+// tab 与子页记地址栏(#815 PR①:useAdminRoute,?tab=&sub=,刷新不丢、
+// 可发链接;未知值回落缺省并 replaceState 改写成规范形)。
+type AdminTab = "sources" | "keys" | "tasks" | "ops" | "settings";
 
 function AdminShell({ user, onLogout, onUnauthorized }: {
   user: AdminUserRead;
@@ -42,7 +47,10 @@ function AdminShell({ user, onLogout, onUnauthorized }: {
 }) {
   const { t } = useI18n();
   const { tasks, batch } = useTasks();
-  const [tab, setTab] = useState<AdminTab>("sources");
+  // 地址栏即路由(#815 PR①):tab/sub/goTo 全归 hook,本地 tab state 拆除
+  const { tab, sub, goTo } = useAdminRoute();
+  const goOps = useCallback((id: string) => goTo("ops", id), [goTo]);
+  const goSettings = useCallback((id: string) => goTo("settings", id), [goTo]);
   // 票 #142:ops 轮在飞(任务链 running)→ ops nav tab 红点;不看运营页
   // 也能知道 agent 在跑(轮次可观察性入口,驾驶舱面的壳层信号灯)。
   const opsRunning = tasks.some((tk) => tk.source === "ops" && tk.state === "running");
@@ -52,11 +60,12 @@ function AdminShell({ user, onLogout, onUnauthorized }: {
       tab === id ? "bg-zinc-800 text-emerald-400" : "text-zinc-500 hover:text-zinc-300"
     }`;
 
-  const tabs: Array<{ id: AdminTab; key: "admin.tab.sources" | "admin.tab.keys" | "admin.tab.tasks" | "admin.tab.ops" }> = [
+  const tabs: Array<{ id: AdminTab; key: "admin.tab.sources" | "admin.tab.keys" | "admin.tab.tasks" | "admin.tab.ops" | "admin.tab.settings" }> = [
     { id: "sources", key: "admin.tab.sources" },
     { id: "keys", key: "admin.tab.keys" },
     { id: "tasks", key: "admin.tab.tasks" },
     { id: "ops", key: "admin.tab.ops" },
+    { id: "settings", key: "admin.tab.settings" },
   ];
 
   return (
@@ -91,7 +100,7 @@ function AdminShell({ user, onLogout, onUnauthorized }: {
               role="tab"
               aria-selected={tab === id}
               className={tabBtn(id)}
-              onClick={() => setTab(id)}
+              onClick={() => goTo(id)}
             >
               {t(key)}
               {id === "ops" && opsRunning && (
@@ -104,7 +113,7 @@ function AdminShell({ user, onLogout, onUnauthorized }: {
             </button>
           ))}
         </div>
-        <BatchMiniBar onOpen={() => setTab("tasks")} />
+        <BatchMiniBar onOpen={() => goTo("tasks")} />
       </nav>
       <div className="mt-6">
         {tab === "sources" && (
@@ -112,8 +121,11 @@ function AdminShell({ user, onLogout, onUnauthorized }: {
         )}
         {tab === "keys" && <KeysSection onUnauthorized={onUnauthorized} />}
         {tab === "tasks" && <BatchPanel onUnauthorized={onUnauthorized} />}
-        {/* 第四 tab 运营(P4):轮次触发/待审条目四键审阅/历史/规则/报告,分级自动化(ADR 0006;集外仅立项) */}
-        {tab === "ops" && <OpsPage onUnauthorized={onUnauthorized} />}
+        {/* 第四 tab 运营(P4):轮次触发/待审条目四键审阅/历史/规则/报告,分级自动化(ADR 0006;集外仅立项)。
+            #815 PR①:子页接地址栏(sub/onSubChange),子页导航换共用 SubNav */}
+        {tab === "ops" && <OpsPage sub={sub} onSubChange={goOps} onUnauthorized={onUnauthorized} />}
+        {/* 第五 tab 设置(#815 PR①):外壳 + 通知子页(供应商/模型归 PR②) */}
+        {tab === "settings" && <SettingsPage sub={sub} onSubChange={goSettings} onUnauthorized={onUnauthorized} />}
       </div>
     </div>
   );

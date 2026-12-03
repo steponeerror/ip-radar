@@ -60,14 +60,14 @@ function wrapCtx(overrides: Partial<TasksCtxValue>, ui: ReactElement): ReactElem
   return <TasksContext.Provider value={ctx}>{ui}</TasksContext.Provider>;
 }
 
-function renderOps(overrides: Partial<TasksCtxValue> = {}) {
+function renderOps(overrides: Partial<TasksCtxValue> = {}, sub: string | null = null) {
   const { rerender, ...rest } = renderWithI18n(
-    wrapCtx(overrides, <OpsPage onUnauthorized={vi.fn()} />),
+    wrapCtx(overrides, <OpsPage sub={sub} onSubChange={vi.fn()} onUnauthorized={vi.fn()} />),
   );
   return {
     ...rest,
     rerenderOps: (next: Partial<TasksCtxValue>) =>
-      rerender(wrapCtx(next, <OpsPage onUnauthorized={vi.fn()} />)),
+      rerender(wrapCtx(next, <OpsPage sub={sub} onSubChange={vi.fn()} onUnauthorized={vi.fn()} />)),
   };
 }
 
@@ -75,9 +75,10 @@ const opsTask = (state: TaskState["state"]): TaskState => ({
   id: "t1", source: "ops", host: null, state, error: null, batch_id: null,
 });
 
-// 子 tab 切换助手(轮次内二级 tab,role=tab 与壳层顶 tab 同范式)
+// 子 tab 切换助手(#815 PR①:子页导航 = SubNav 真链接,role=link;
+// 顶 tab 仍是 role=tab 不受影响)
 const goSubTab = (name: string | RegExp) =>
-  fireEvent.click(screen.getByRole("tab", { name }));
+  fireEvent.click(screen.getByRole("link", { name }));
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -100,13 +101,14 @@ describe("OpsPage — 子 tab 重组(票 #142)", () => {
     expect(screen.queryByRole("heading", { name: "History" })).toBeNull();
     expect(screen.queryByRole("heading", { name: /Precedents/ })).toBeNull();
     expect(screen.queryByRole("combobox", { name: /health-round model/i })).toBeNull();
-    // 五个子 tab 在场(#742:轮次/待处理/档案/设置/通知),默认选中轮次
-    const rounds = screen.getByRole("tab", { name: "Rounds" });
-    expect(rounds).toHaveAttribute("aria-selected", "true");
-    expect(screen.getByRole("tab", { name: "Pending" })).toHaveAttribute("aria-selected", "false");
-    expect(screen.getByRole("tab", { name: "Archive" })).toBeTruthy();
-    expect(screen.getByRole("tab", { name: "Settings" })).toBeTruthy();
-    expect(screen.getByRole("tab", { name: "Notifications" })).toBeTruthy();
+    // 子页导航(#815 PR①:SubNav 真链接 + aria-current;通知子页已搬去设置顶 tab)
+    const rounds = screen.getByRole("link", { name: "Rounds" });
+    expect(rounds).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("link", { name: "Pending" }).getAttribute("aria-current")).toBeNull();
+    expect(screen.getByRole("link", { name: "Archive" })).toBeTruthy();
+    // ①→② 过渡:设置子页暂留运营页(设计稿 §F);通知不在(搬设置页)
+    expect(screen.getByRole("link", { name: "Settings" })).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "Notifications" })).toBeNull();
     expect(screen.queryByRole("tab", { name: "Review" })).toBeNull(); // #742 审阅退役
   });
 
@@ -168,25 +170,24 @@ describe("OpsPage — 壳层视觉修约(票 #147)", () => {
     });
   });
 
-  it("注记降级不撤除:一行注记恒挂于全部五个子 tab(#742 措辞改两键/Lark)", () => {
+  it("注记降级不撤除:一行注记恒挂于全部子页(#742 措辞改两键/Lark;#815 PR① 通知搬设置后四个)", () => {
     renderOps();
-    const names = ["Rounds", "Pending", "Archive", "Settings", "Notifications"] as const;
+    const names = ["Rounds", "Pending", "Archive", "Settings"] as const;
     for (const name of names) {
       if (name !== "Rounds") goSubTab(name);
       expect(screen.getByText(/Lark card or right here/i)).toBeTruthy();
     }
   });
 
-  it("underline 子 tab:切换后 aria-selected 仅激活项为 true(role=tab 语义不弱化)", () => {
+  it("SubNav 子页导航:切换后 aria-current 仅激活项为 page(真链接语义,设计稿 §B)", () => {
     renderOps();
-    const names = ["Rounds", "Pending", "Archive", "Settings", "Notifications"] as const;
+    const names = ["Rounds", "Pending", "Archive", "Settings"] as const;
     for (const active of names) {
       if (active !== "Rounds") goSubTab(active);
       for (const name of names) {
-        expect(screen.getByRole("tab", { name })).toHaveAttribute(
-          "aria-selected",
-          name === active ? "true" : "false",
-        );
+        const link = screen.getByRole("link", { name });
+        if (name === active) expect(link).toHaveAttribute("aria-current", "page");
+        else expect(link.getAttribute("aria-current")).toBeNull();
       }
     }
   });
@@ -1117,8 +1118,8 @@ describe("OpsPage — 设置页基线与节头(票 #150 保留,#767 载体换)",
   });
 
   it("zh-CN:节标题纯中文(「模型配置」「工具密钥」)+「保存全部」", async () => {
-    renderWithI18n(wrapCtx({}, <OpsPage onUnauthorized={vi.fn()} />), { locale: "zh-CN" });
-    fireEvent.click(screen.getByRole("tab", { name: "设置" }));
+    renderWithI18n(wrapCtx({}, <OpsPage sub={null} onSubChange={vi.fn()} onUnauthorized={vi.fn()} />), { locale: "zh-CN" });
+    fireEvent.click(screen.getByRole("link", { name: "设置" }));
     expect(await screen.findByRole("heading", { name: "模型配置" })).toBeTruthy();
     expect(screen.getByRole("heading", { name: "工具密钥" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "保存全部" })).toBeTruthy();

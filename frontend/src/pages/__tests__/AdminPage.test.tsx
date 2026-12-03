@@ -33,10 +33,17 @@ vi.mock("../../api", async () => {
     getOpsItems: vi.fn().mockResolvedValue([]),
     readOpsItem: vi.fn(),
     postOpsReview: vi.fn(),
+    // #815 PR①:设置页深链用例会挂载通知子页(OpsNotifySection 从运营页搬入)
+    listAlertChannels: vi.fn().mockResolvedValue([]),
   };
 });
 
-beforeEach(() => { mockFetch.mockReset(); });
+beforeEach(() => {
+  mockFetch.mockReset();
+  // 地址栏 hook(#815 PR①)读真实 location:上一用例的地址会漏进来
+  // (setup 的 cleanup 只卸载组件,不重置 location),每用例前重置
+  window.history.replaceState(null, "", "/admin");
+});
 
 const me401 = { ok: false, status: 401 };
 const me200 = { ok: true, status: 200, json: async () => ({ id: "u1", email: "admin@ipradar.local" }) };
@@ -115,6 +122,38 @@ describe("AdminPage", () => {
     fireEvent.click(mini.closest("button")!);
     expect(screen.getByRole("tab", { name: "Tasks" })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByRole("button", { name: "Pause" })).toBeTruthy();
+    // #815 PR①:MiniBar 跳转也走地址栏(能直接发链接)
+    expect(window.location.search).toBe("?tab=tasks");
+  });
+
+  // 票 #815 PR①:第五顶 tab 设置;深链直落通知子页(OpsNotifySection 从运营页搬入)
+  it("fifth tab Settings renders the settings shell; deep link ?tab=settings&sub=notify lands on Notifications", async () => {
+    window.history.replaceState(null, "", "/admin?tab=settings&sub=notify");
+    mockFetch.mockResolvedValueOnce(me200);
+    renderWithI18n(<AdminPage />);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Sign out" })).toBeTruthy());
+    // 顶 tab 第五页选中;其余内容(源列表)不在
+    expect(screen.getByRole("tab", { name: "Settings" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.queryByText(/no sources discovered/i)).toBeNull();
+    // 设置页子页导航 = 真链接,当前子页 aria-current;深链直落通知面
+    const link = screen.getByRole("link", { name: "Notifications" });
+    expect(link).toHaveAttribute("href", "/admin?tab=settings&sub=notify");
+    expect(link).toHaveAttribute("aria-current", "page");
+    expect(await screen.findByRole("heading", { name: "Notification channels" })).toBeTruthy();
+    // 点导航链接:地址栏跟跳且组件不卸载重挂(heading 仍在)
+    fireEvent.click(link);
+    expect(window.location.search).toBe("?tab=settings&sub=notify");
+    expect(screen.getByRole("heading", { name: "Notification channels" })).toBeTruthy();
+  });
+
+  // 票 #815 PR①:未知 tab 回落源管理,地址栏被 replaceState 改写成规范形
+  it("unknown tab falls back to Sources and the address bar is rewritten to the canonical form", async () => {
+    window.history.replaceState(null, "", "/admin?tab=nope");
+    mockFetch.mockResolvedValueOnce(me200);
+    renderWithI18n(<AdminPage />);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Sign out" })).toBeTruthy());
+    expect(screen.getByRole("tab", { name: "Sources" })).toHaveAttribute("aria-selected", "true");
+    expect(window.location.search).toBe("");
   });
 
   it("header carries theme + locale switchers in BOTH login and shell states", async () => {
@@ -140,12 +179,15 @@ describe("AdminPage", () => {
     const tabOps = screen.getByRole("tab", { name: "Operations" });
     expect(tabOps).toHaveAttribute("aria-selected", "false");
     fireEvent.click(tabOps);
-    // 票 #142:运营页内二级子 tab(轮次默认/裁决/档案/设置),默认面 = 触发按钮在场
+    // 票 #815 PR①:顶 tab 接地址栏(点 Operations → ?tab=ops)
+    expect(window.location.search).toBe("?tab=ops");
+    // 票 #142:运营页子页导航 = SubNav 真链接(#815 PR①),默认面 = 触发按钮在场
     expect(await screen.findByRole("button", { name: "Run health round" })).toBeTruthy();
-    expect(screen.getByRole("tab", { name: "Rounds" })).toHaveAttribute("aria-selected", "true");
-    // 票 #742:审阅退役 →「待处理」两键面(两键 + 裁完即消)
-    fireEvent.click(screen.getByRole("tab", { name: "Pending" }));
+    expect(screen.getByRole("link", { name: "Rounds" })).toHaveAttribute("aria-current", "page");
+    // 票 #742:待处理两键面(两键 + 裁完即消);点链接 → 地址栏跟跳
+    fireEvent.click(screen.getByRole("link", { name: "Pending" }));
     expect(screen.getByRole("heading", { name: /^Pending( \(\d+\))?$/ })).toBeTruthy();
+    expect(window.location.search).toBe("?tab=ops&sub=pending");
     expect(tabOps).toHaveAttribute("aria-selected", "true");
     // 非活动 tab 不渲染:sources 空态让位
     expect(screen.queryByText(/no sources discovered/i)).toBeNull();
