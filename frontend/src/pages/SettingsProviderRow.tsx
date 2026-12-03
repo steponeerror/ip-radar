@@ -9,6 +9,7 @@ import SaveReceipt from "../components/settings/SaveReceipt";
 import { useImmediateSave } from "../admin/useImmediateSave";
 import { Modal } from "../components/Modal";
 import type { AgentConfigHandle } from "./useAgentConfig";
+import { type ProviderKeyKind } from "./toolKeyIds";
 
 // 供应商 / 工具密钥行(#815 PR②,设计稿 §E 状态表逐格):每行一个组件实例,
 // 一家的保存中不禁用别家(§C「每行一个 hook 实例」)。状态来源 = 服务端
@@ -23,8 +24,6 @@ import type { AgentConfigHandle } from "./useAgentConfig";
 //   退役(DELETE 路由已在 master,#741 过渡期结束)。
 // - 输入框恒空起步(write-only,永不回填),#399 new-password 同律;tool_keys
 //   空串后端 422,前端「输入为空禁用保存」挡在前面。
-
-import { type ProviderKeyKind } from "./toolKeyIds";
 
 const KIND_BUCKET: Record<ProviderKeyKind, "api_keys" | "tool_keys"> = {
   api_keys: "api_keys",
@@ -130,11 +129,15 @@ export default function SettingsProviderRow({ kind, id, st, agent, onUnauthorize
         title={title}
         status={statusSlot}
         description={
-          configured && !replacing && (
+          // 状态行固定在左列(P2-3):configured/未配置两种状态都走 description,
+          // 不随状态在左右两列漂位;更换中(replacing)不显状态字
+          configured && !replacing ? (
             <span className="text-[11px] text-zinc-500">
               {t("settings.providers.rowConfigured", { tail4: st?.tail4 ?? "" })}
             </span>
-          )
+          ) : !configured ? (
+            <span className="text-[11px] text-zinc-500">{t("settings.providers.rowMissing")}</span>
+          ) : undefined
         }
       >
         {(!configured || replacing) && (
@@ -148,11 +151,11 @@ export default function SettingsProviderRow({ kind, id, st, agent, onUnauthorize
             value={input}
             disabled={saving}
             onChange={(e) => { setInput(e.target.value); saveState.reset(); }}
-            className="w-full rounded-md border border-zinc-700 bg-zinc-950 px-3 py-1.5 font-mono text-xs text-zinc-200 focus:border-emerald-600 focus:outline-none disabled:opacity-40"
+            className="w-64 rounded-md border border-zinc-700 bg-zinc-950 px-3 py-1.5 font-mono text-xs text-zinc-200 focus:border-emerald-600 focus:outline-none disabled:opacity-40"
           />
         )}
         {(!configured || replacing) ? (
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <button
               type="button"
               disabled={saving || emptyInput}
@@ -173,7 +176,7 @@ export default function SettingsProviderRow({ kind, id, st, agent, onUnauthorize
             )}
           </div>
         ) : (
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <button
               type="button"
               disabled={saving}
@@ -192,16 +195,13 @@ export default function SettingsProviderRow({ kind, id, st, agent, onUnauthorize
             </button>
           </div>
         )}
-        {!configured && (
-          <span className="text-[11px] text-zinc-500">{t("settings.providers.rowMissing")}</span>
-        )}
       </SettingsRow>
       {/* 清除确认框(危险动作才用确认对话框;值只写不回显,误删找不回) */}
       <Modal
         open={confirming}
         title={id}
         onClose={() => setConfirming(false)}
-        closeLabel={t("settings.providers.cancelReplace")}
+        closeLabel={t("settings.providers.clearConfirmNo")}
       >
         <p className="text-xs">{t("settings.providers.clearConfirm")}</p>
         <button

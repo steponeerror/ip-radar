@@ -93,7 +93,6 @@ function ModelRoundRow({ kind, cfg, agent, onUnauthorized, goTo }: {
               })}
             </span>
           )}
-          <span className="text-[11px]">{t("settings.models.saveNote")}</span>
           {missingKey && (
             <button
               type="button"

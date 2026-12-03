@@ -101,7 +101,7 @@ with sync_playwright() as p:
     assert "清除后页面无法找回这把 key" in body_text, "清除确认框未渲染:" + body_text[:600]
     page.screenshot(path=str(OUT_DIR / "settings-clear-confirm.png"), full_page=True)
     print("saved:", OUT_DIR / "settings-clear-confirm.png")
-    page.get_by_role("button", name="取消更换").click(timeout=5000)
+    page.get_by_role("button", name="取消", exact=True).click(timeout=5000)  # P2-2:确认框关闭钮不再误用「取消更换」
     page.wait_for_timeout(200)
     assert "清除后页面无法找回这把 key" not in page.inner_text("body"), "确认框未收回"
 

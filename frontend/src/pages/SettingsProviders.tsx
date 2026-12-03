@@ -27,8 +27,13 @@ export default function SettingsProviders({ agent, onUnauthorized, anchor }: {
   // 已消费锚点(同 anchor 不重触发——重拉 cfg 后 effect 重跑不能把高亮再撩
   // 一次;anchor 变 null(切走/后退)时复位,再点「去供应商页填」仍能重新触发)
   const consumedRef = useRef<string | null>(null);
+  // 撤高亮计时器存 ref(P2-1):effect 依赖 [anchor, cfg],2 秒内任一 PUT 回包
+  // 换 cfg 引用会跑上一轮 cleanup——timer 若是局部变量 + 返回 cleanup,一清
+  // 之后新 effect 轮因 consumedRef === anchor 早返回不再补挂,高亮永不撤、
+  // hash 残留;故只在卸载时清(下方独立 effect),同 anchor 的 cfg 重跑不清
+  const highlightTimer = useRef<number | null>(null);
 
-  // 锚点 effect:cfg 就绪且行已渲染后滚 + 高亮;计时器清理即撤高亮
+  // 锚点 effect:cfg 就绪且行已渲染后滚 + 高亮
   useEffect(() => {
     if (!anchor || !cfg) {
       if (!anchor) consumedRef.current = null;
@@ -43,16 +48,21 @@ export default function SettingsProviders({ agent, onUnauthorized, anchor }: {
       // 仓库既有 load effect 同律)
       // eslint-disable-next-line react-hooks/set-state-in-effect
       setHighlightId(anchor);
-      const timer = window.setTimeout(() => {
+      highlightTimer.current = window.setTimeout(() => {
         setHighlightId(null);
         // hash 抹掉(replaceState 不产生历史),地址栏回到规范形
         window.history.replaceState(null, "", window.location.pathname + window.location.search);
       }, HIGHLIGHT_MS);
-      return () => window.clearTimeout(timer);
+      return;
     }
     // 行不在(目录兜底期、或那家已不在目录也没配 key):不高亮不报错,hash 照抹
     window.history.replaceState(null, "", window.location.pathname + window.location.search);
   }, [anchor, cfg]);
+
+  // 计时器只在卸载时清(P2-1,理由见 highlightTimer 注)
+  useEffect(() => () => {
+    if (highlightTimer.current != null) window.clearTimeout(highlightTimer.current);
+  }, []);
 
   if (!cfg) return null;
 

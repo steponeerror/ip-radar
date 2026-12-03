@@ -51,11 +51,11 @@ export function useAgentConfig(onUnauthorized: () => void): AgentConfigHandle {
     const seq = beginRequest();
     try {
       // 先显缓存再后台刷新(#742 同律):缓存命中即刻呈现,fetch 继续在飞。
-      // 缓存恒等于已应用最新态(每次 apply 同步写),不序号登记(不抬不降
+      // 缓存恒等于已应用最新态(每次 apply 同步写),这里只 setCfg 不回写
+      // (S-5:cached 本就来自缓存,回写是冗余);不序号登记(不抬不降
       // appliedRef,免得压低守卫基线)
       const cached = getAgentConfigCache();
       if (cached) {
-        setAgentConfigCache(cached);
         setCfg(cached);
       }
       applyIfCurrent(seq, await getOpsAgentConfig());

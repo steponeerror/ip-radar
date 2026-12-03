@@ -1,11 +1,12 @@
 import { it, expect, vi, beforeEach, afterEach } from "vitest";
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import { screen, fireEvent, waitFor, within, act } from "@testing-library/react";
 import SettingsPage from "../SettingsPage";
 import { resetAgentConfigCacheForTests } from "../agentConfigCache";
 import { renderWithI18n } from "../../test/i18nTestUtils";
-import { getOpsAgentConfig, putOpsAgentConfig } from "../../api";
+import { getOpsAgentConfig, putOpsAgentConfig, clearOpsApiKey } from "../../api";
 import type { OpsAgentConfig } from "../../api";
+import type { SettingsSubId } from "../../admin/useAdminRoute";
 
 // 设置 › 模型(#815 PR②,设计稿 §D 用例 17–23):两行(健康/发现)各自
 // 只发改掉的字段、级联落首项、保存期间行内下拉禁用、失败回服务端值、
@@ -46,17 +47,23 @@ const CFG_MOCK = {
 } satisfies OpsAgentConfig;
 
 // 跨页用例(21)的可切换宿主:goTo 把 sub/anchor 喂回 SettingsPage
-// (AdminPage 真实接线行为的测试替身)
+// (AdminPage 真实接线行为的测试替身)。三回调 useCallback 钉稳:useAgentConfig
+// 的 load 依赖 onUnauthorized,内联箭头每渲染换新会每渲染重拉 GET——既抬
+// GET 计数,又会在窗口内意外换 cfg 引用(G21 靠清除流程的重拉换引用,
+// 必须让它是唯一的窗口内换引通路)
 function SwitchingHost() {
   const [sub, setSub] = useState<string | null>("models");
   const [anchor, setAnchor] = useState<string | null>(null);
+  const onSubChange = useCallback((id: SettingsSubId) => { setSub(id); setAnchor(null); }, []);
+  const onUnauthorized = useCallback(() => {}, []);
+  const goTo = useCallback((_tab: "settings", s?: SettingsSubId, a?: string) => { setSub(s ?? null); setAnchor(a ?? null); }, []);
   return (
     <SettingsPage
       sub={sub}
       anchor={anchor}
-      onSubChange={(id) => { setSub(id); setAnchor(null); }}
-      onUnauthorized={() => {}}
-      goTo={(_tab, s, a) => { setSub(s ?? null); setAnchor(a ?? null); }}
+      onSubChange={onSubChange}
+      onUnauthorized={onUnauthorized}
+      goTo={goTo}
     />
   );
 }
@@ -158,8 +165,9 @@ it("保存期间该行两下拉 disabled、他行不受限;失败回服务端值
   expect(within(health).getByRole("alert").textContent).not.toContain("ignored");
 });
 
-// 用例 21:缺 key 家 → 行内「Go to providers」跨页;锚行高亮 2 秒后撤
-it("缺 key → 行内链接去供应商页;锚行 data-highlighted,2 秒后撤(§G21)", async () => {
+// 用例 21:缺 key 家 → 行内「Go to providers」跨页;锚行高亮 2 秒后撤;
+// 窗口内 cfg 换引用不卡高亮(P2-1 变异锚)
+it("缺 key → 行内链接去供应商页;锚行 data-highlighted,2 秒后撤;2 秒内 applyIfCurrent 换 cfg 引用不卡高亮(§G21)", async () => {
   vi.mocked(getOpsAgentConfig).mockResolvedValue({
     ...CFG_MOCK,
     model_health: "fake-prov/fake-7b",
@@ -169,12 +177,27 @@ it("缺 key → 行内链接去供应商页;锚行 data-highlighted,2 秒后撤(
     screen.getByText("Health-round model").closest("div.grid.scroll-mt-24") as HTMLElement);
   // 先上假钟再点,让高亮计时器挂假钟上;已切到供应商页,锚行高亮
   vi.useFakeTimers();
+  // P2-1:2 秒窗口内 applyIfCurrent 换 cfg 引用不清掉计时器——走真实可达路径
+  // (供应商行 PUT 不回写共享 cfg;清除流程 204 后重拉 GET 才 applyIfCurrent,
+  // SettingsProviderRow.tsx:63-64——2 秒内清另一家是可达通路)
+  vi.mocked(clearOpsApiKey).mockResolvedValueOnce();
+  vi.mocked(getOpsAgentConfig).mockResolvedValueOnce({
+    ...CFG_MOCK,
+    model_health: "fake-prov/fake-7b",
+    api_keys: { "fake-prov": { configured: false, tail4: null } }, // 新引用
+  });
   fireEvent.click(within(row).getByRole("button", { name: "Go to providers" }));
   const anchorRow = document.getElementById("fake-prov") as HTMLElement;
   expect(anchorRow.getAttribute("data-highlighted")).toBe("true");
-  // 2 秒后撤(设计稿 §E:高亮瞬态)
+  // 2 秒内清除另一家(zai):确认框 → DELETE → 重拉 GET 回新引用 → applyIfCurrent
+  // (同 anchor 的 cfg 重跑)
+  fireEvent.click(within(document.getElementById("zai-coding-cn") as HTMLElement).getByRole("button", { name: "Clear" }));
+  fireEvent.click(screen.getAllByRole("button", { name: "Clear" }).at(-1)!);
+  await act(async () => {}); // 冲微任务:DELETE → GET → applyIfCurrent → setCfg
+  // 2 秒后仍按时撤(设计稿 §E:高亮瞬态);hash 照抹
   act(() => { vi.advanceTimersByTime(2000); });
   expect(anchorRow.getAttribute("data-highlighted")).toBeNull();
+  expect(window.location.hash).toBe("");
 });
 
 // 用例 22:现值不在目录 → 供应商/模型下拉都补「current, not in catalog」首项,可保存

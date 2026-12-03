@@ -142,21 +142,29 @@ it("更换→保存载荷只带一家;取消更换收起输入框、不发请求
   fireEvent.click(within(row2).getByRole("button", { name: "Cancel" }));
   expect(within(row2).queryByLabelText("extra-prov")).toBeNull();
   expect(vi.mocked(putOpsAgentConfig)).not.toHaveBeenCalled();
+  // S-2:取消更换后状态字回左列(已配置 ·•••• abcd)
+  expect(within(row2).getByText(/Configured ·•••• abcd/)).toBeTruthy();
 });
 
 // 用例 13:清除先出确认框,未确认 DELETE 不发;确认后 DELETE + 重拉 GET
 it("清除:先确认框(未确认不发);确认后调 clearOpsApiKey 并重拉 getOpsAgentConfig(§G13)", async () => {
+  // S-2:第二次 GET 回包去掉 zai 的 key,钉「清除后行回未配置」
+  vi.mocked(getOpsAgentConfig)
+    .mockResolvedValueOnce(CFG_MOCK)
+    .mockResolvedValueOnce({ ...CFG_MOCK, api_keys: { "extra-prov": { configured: true, tail4: "abcd" } } });
   renderWithI18n(<SettingsHost />);
   const row = await rowAsync("zai-coding-cn");
   fireEvent.click(await within(row).findByRole("button", { name: "Clear" }));
-  // 确认框文案在场;未点确认前 DELETE 未发
+  // 确认框文案在场;未点确认前 DELETE 未发;P2-2:关闭钮是「Cancel」,不再是「取消更换」错位文案
   expect(screen.getByText(/can't recover this key/i)).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Cancel" })).toBeTruthy();
   expect(vi.mocked(clearOpsApiKey)).not.toHaveBeenCalled();
   // 弹层最后渲染,确认钮 = 最后一个「Clear」
   fireEvent.click(screen.getAllByRole("button", { name: "Clear" }).at(-1)!);
   await waitFor(() => expect(vi.mocked(clearOpsApiKey)).toHaveBeenCalledWith("api_keys", "zai-coding-cn"));
-  // 204 无 body → 重拉 GET 取写后状态
+  // 204 无 body → 重拉 GET 取写后状态;重拉后行回未配置(S-2:输入框回场)
   await waitFor(() => expect(vi.mocked(getOpsAgentConfig)).toHaveBeenCalledTimes(2));
+  await within(row).findByLabelText("zai-coding-cn");
 });
 
 // 用例 14:422 → 行内 alert 固定文案(不甩后端中文原文);500 → 人话化
