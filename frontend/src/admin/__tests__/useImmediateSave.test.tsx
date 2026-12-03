@@ -64,7 +64,7 @@ describe("useImmediateSave", () => {
   });
 
   it("失败 → role=alert 人话化文案;不自动清除,直到下次 save", async () => {
-    const run = vi.fn(async () => { throw { status: 500, code: "internal", message: "boom" }; });
+    const run = vi.fn(async (): Promise<string> => { throw { status: 500, code: "internal", message: "boom" }; });
     renderWithI18n(<Probe run={run} />);
     await clickSave();
     // ops.err.internal 无映射 → opsErrorText 落信封 message(不裸抛 code)
@@ -99,7 +99,7 @@ describe("useImmediateSave", () => {
 
   it("401 不进 error,交给页面 onUnauthorized 约定", async () => {
     const onUnauthorized = vi.fn();
-    const run = vi.fn(async () => { throw { status: 401 }; });
+    const run = vi.fn(async (): Promise<string> => { throw { status: 401 }; });
     renderWithI18n(<Probe run={run} onUnauthorized={onUnauthorized} />);
     await clickSave();
     expect(onUnauthorized).toHaveBeenCalledTimes(1);
@@ -117,7 +117,7 @@ describe("useImmediateSave", () => {
   });
 
   it("无映射且无 message 的错误 → 兜底固定文案(settings.row.saveFailed),不裸抛 code", async () => {
-    const run = vi.fn(async () => { throw { status: 500, code: "weird_code" }; });
+    const run = vi.fn(async (): Promise<string> => { throw { status: 500, code: "weird_code" }; });
     renderWithI18n(<Probe run={run} />);
     await clickSave();
     expect(screen.getByRole("alert").textContent).toBe("Save failed");

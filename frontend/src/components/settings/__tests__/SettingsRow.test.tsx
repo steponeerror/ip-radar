@@ -3,7 +3,7 @@ import { render, screen } from "@testing-library/react";
 import SettingsRow from "../SettingsRow";
 import SettingsList from "../SettingsList";
 import SaveReceipt from "../SaveReceipt";
-import { renderWithI18n } from "../../test/i18nTestUtils";
+import { renderWithI18n } from "../../../test/i18nTestUtils";
 
 // #815 PR①:共用设置件(设计稿 §C)——PR① 只落地带单测,PR② 的供应商 /
 // 模型页直接复用(避免 ② 的评审包混进组件基础设施)。
