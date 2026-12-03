@@ -61,18 +61,21 @@ function AdminShell({ user, onLogout, onUnauthorized }: {
 
   return (
     <div>
-      <div className="flex items-center justify-between gap-4">
-        <h1 className="text-xl font-bold tracking-tight text-zinc-100">IP Radar Admin</h1>
-        <div className="flex items-center gap-3">
-          <div className="flex items-center gap-2">
+      {/* 品牌行(#808 排版修复):flex-wrap —— 窄屏 390px 下原来 h1 折三行、
+          「退出登录」被挤成竖排一字一行;nowrap/truncate + 收缩禁用后整行
+          两行内收敛,email 超长截断(title 保原文)。 */}
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+        <h1 className="whitespace-nowrap text-xl font-bold tracking-tight text-zinc-100">IP Radar Admin</h1>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+          <div className="flex shrink-0 items-center gap-2">
             <ThemeToggle />
             <LocaleSwitcher />
           </div>
-          <span className="text-sm text-zinc-500">{user.email}</span>
+          <span className="max-w-[10rem] truncate text-sm text-zinc-500 sm:max-w-none" title={user.email}>{user.email}</span>
           <button
             type="button"
             onClick={onLogout}
-            className="rounded-md border border-zinc-700 px-3 py-1.5 text-sm text-zinc-300 transition-colors hover:border-red-500/50 hover:text-red-400"
+            className="shrink-0 whitespace-nowrap rounded-md border border-zinc-700 px-3 py-1.5 text-sm text-zinc-300 transition-colors hover:border-red-500/50 hover:text-red-400"
           >
             {t("admin.logout")}
           </button>
@@ -148,9 +151,10 @@ export default function AdminPage() {
     <div>
       {/* 品牌行落在 AdminPage(admin-main.tsx 只留框)——登录态与登录后壳同头;
           右缘常驻主题/语言切换器(独立文档无公开页导航可借,恢复/写入共享 localStorage) */}
-      <div className="mb-6 flex items-center justify-between gap-4">
-        <h1 className="text-xl font-bold tracking-tight text-zinc-100">IP Radar Admin</h1>
-        <div className="flex items-center gap-2">
+      {/* 品牌行(#808 同 AdminShell:wrap + nowrap,窄屏不折行) */}
+      <div className="mb-6 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+        <h1 className="whitespace-nowrap text-xl font-bold tracking-tight text-zinc-100">IP Radar Admin</h1>
+        <div className="flex shrink-0 items-center gap-2">
           <ThemeToggle />
           <LocaleSwitcher />
         </div>

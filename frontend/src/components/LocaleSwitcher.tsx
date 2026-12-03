@@ -12,7 +12,7 @@ export function LocaleSwitcher() {
     <div
       role="group"
       aria-label="language"
-      className="relative flex gap-1 rounded-lg bg-zinc-900 p-1"
+      className="relative flex shrink-0 gap-1 rounded-lg bg-zinc-900 p-1"
     >
       {OPTIONS.map((o) => {
         const active = locale === o.value;
@@ -22,7 +22,7 @@ export function LocaleSwitcher() {
             type="button"
             aria-pressed={active}
             onClick={() => setLocale(o.value)}
-            className={`relative rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+            className={`relative whitespace-nowrap rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
               active ? "text-emerald-400" : "text-zinc-500 hover:text-zinc-300"
             }`}
           >
