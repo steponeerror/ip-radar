@@ -24,8 +24,10 @@ def _doc():
 
 def _honeypot_names():
     """蜜罐派生剔除集(config.HONEYPOT_METHODOLOGY ∪ 源属性
-    honeypot_methodology;positive_recall 同一判法,实测含
-    binarydefense / echelon / honyport / knock_knock / mirage_feed)。"""
+    honeypot_methodology;positive_recall 同一判法,#796 折并后即
+    layered._honeypot_excluded,实测含 binarydefense / echelon /
+    honyport / knock_knock / mirage_feed + #796 补声明的
+    honeypot_fyi / siberkapan)。"""
     names = set(config.HONEYPOT_METHODOLOGY)
     for s in _registry.sources():
         if getattr(s, "honeypot_methodology", False):
@@ -91,13 +93,40 @@ def test_main_layers_ten_each():
 
 
 def test_no_honeypot_derived_source_as_nonhoneypot():
-    """ADR 0002 红线:蜜罐方法学源不得出现在「非蜜罐源」清单里。"""
+    """ADR 0002 红线:蜜罐方法学源不得出现在「非蜜罐源」清单里。
+
+    #796 裁 2026-12-03:清单 v3 是 2026-11-29 采样时点的历史记录
+    (主人过目的即那份快照,不为新旗标回头改),siberkapan /
+    honeypot_fyi 补声明前已入逐锚记录,宽限显式点名这两源、不宽免
+    整条;现行口径剔除断言独立钉在
+    test_reclassified_sources_excluded_from_nonhoneypot。"""
     hp = _honeypot_names()
     assert hp >= {"knock_knock", "binarydefense"}   # config 兜底在场
+    grandfather = {"siberkapan", "honeypot_fyi"}    # #796:v3 采样时点历史,显式名单
     doc = _doc()
     for a in doc["anchors"] + doc["alternates"]:
-        bad = set(a["nonhoneypot_sources_at_sampling"]) & hp
+        bad = (set(a["nonhoneypot_sources_at_sampling"]) & hp) - grandfather
         assert not bad, f"{a['ip']}: 蜜罐派生源混入非蜜罐清单 {bad}"
+
+
+def test_reclassified_sources_excluded_from_nonhoneypot():
+    """#796 断言(裁 ②):按现行声明重算,两源必被剔出 nonhoneypot
+    口径——走 layered._honeypot_excluded 全合并通路(真 registry 源
+    对象,非只测属性):①现行剔除集必含两源;②v3 记录里两源的每处
+    出现,重算集(现行剔除集)∩ 逐锚非蜜罐记录 = 恰好宽限名单内成员,
+    不漏不添;③两源在记录里真实出现过(宽限名单不空挂)。"""
+    from ipdb._eval.layered import _honeypot_excluded
+    reclassified = {"siberkapan", "honeypot_fyi"}
+    hp = _honeypot_excluded(_registry.sources())
+    assert hp >= reclassified                      # ① 全通路现行剔除集含两源
+    doc = _doc()
+    seen: set[str] = set()
+    for a in doc["anchors"] + doc["alternates"]:
+        nh = set(a["nonhoneypot_sources_at_sampling"])
+        overlap = nh & hp
+        assert overlap <= reclassified, (a["ip"], overlap)   # ② 不漏不添
+        seen |= overlap
+    assert seen == reclassified                    # ③ 宽限名单不空挂
 
 
 def test_owner_ruling_swaps_membership():

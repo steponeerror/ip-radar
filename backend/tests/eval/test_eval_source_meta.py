@@ -28,9 +28,10 @@ TIER_PRECEDENTS = {
     "maltrail_mass_scanner": "B",   # 2026-11-30 maltrail 社区策展扫描商名单(#685)
 }
 
-# sblam 已剔(2026-11-22 撤源 #402);蜜罐族与 config.HONEYPOT_METHODOLOGY
-# 同步仅剩 knock_knock/binarydefense
-HONEYPOT_SOURCES = ("knock_knock", "binarydefense")
+# sblam 已剔(2026-11-22 撤源 #402)。#796 起 siberkapan/honeypot_fyi 走
+# 源类属性声明;config 兜底集仍只含原始种子 knock_knock/binarydefense,
+# 子集关系由 test_config_honeypot_fallback_set 钉
+HONEYPOT_SOURCES = ("knock_knock", "binarydefense", "siberkapan", "honeypot_fyi")
 
 
 def _threat_sources():
@@ -60,5 +61,6 @@ def test_tier_precedents_match():
 
 
 def test_config_honeypot_fallback_set():
-    # k 排除集兜底:源声明优先,config 收敛漏报(读侧合并语义)
-    assert config.HONEYPOT_METHODOLOGY == set(HONEYPOT_SOURCES)
+    # k 排除集兜底:源声明优先,config 收敛漏报(读侧合并语义);
+    # 兜底集 ⊆ 蜜罐族声明全集(#796 起新成员走源类属性,不进兜底集)
+    assert set(config.HONEYPOT_METHODOLOGY) <= set(HONEYPOT_SOURCES)

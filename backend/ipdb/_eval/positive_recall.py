@@ -25,8 +25,8 @@ rir 闸(ADR 0002 三闸之二):采样日起(含当日)该 IP 所在段有新近
 
 只测量不持门:无阈值、月轮 rc 不受它影响(verdict=score 腿)、不进
 回归族;阈值冻结另走验收门(ADR 0013 v0 纪律)。**不进** ANCHORS
-判定门、不进 ops anchor-mirror.mjs 对拍面、不进健康轮
-08-anchor-sweep(三个面一字不动,PR 正文声明)。锚成员资格公开 →
+判定门、不进健康轮 08-anchor-sweep(两个面一字不动,PR 正文声明;
+旧第三面 ops anchor-mirror.mjs 已随 #559 退役,#796 顺手从本句移除)。锚成员资格公开 →
 可操纵面注记同锚读数族(HADES NDSS'25 式投毒,只测量即无可焚毁面)。
 """
 from __future__ import annotations
@@ -36,7 +36,7 @@ import json
 from pathlib import Path
 
 from .anchor_readouts import CP_LEVEL, _zero_event_upper, clopper_pearson
-from .layered import _accusing_sources
+from .layered import _accusing_sources, _honeypot_excluded
 
 ARTIFACT_PREFIX = "positive-recall"
 ANCHORS_PATH = Path(__file__).resolve().parent / "positive_anchors.json"
@@ -66,11 +66,8 @@ def positive_recall(lookup_fn, doc: dict, *, sources=None, asof=None,
     单个 lookup 失败原样上抛(不 except-continue, 假零判例)。
     rir_ranges=None = 不套闸(测试/调用方显式选择);套闸时 cutoff
     缺省取清单 sampled_at。"""
-    from . import config   # HONEYPOT_METHODOLOGY 单源(truth_v2 readout 同款)
-    honeypot = set(config.HONEYPOT_METHODOLOGY)
-    for s in sources or ():
-        if getattr(s, "honeypot_methodology", False):
-            honeypot.add(s.name)
+    from . import config   # LINEAGE_CLUSTERS 单源
+    honeypot = _honeypot_excluded(sources)   # 蜜罐派生剔除集单一真源(#796 折并)
     # 派生簇披露面(truth_v2_readout derived_only 同律): k 不折减,
     # 只被同一派生簇内源指控的锚数单列披露(评审必改 2)
     derived = set(config.LINEAGE_CLUSTERS)
@@ -200,8 +197,8 @@ def run_positive_recall(registry, out_dir=None, *,
     res["eval_env"] = eval_env()
     res["gate"] = ("v0 measurement only (#350, ADR 0013): 不设阈值、"
                    "月轮 rc 不受影响、不进回归族; 阈值冻结另走验收门。"
-                   "不进 ANCHORS 判定门 / ops anchor-mirror / 健康轮 "
-                   "08-anchor-sweep(三面不动)")
+                   "不进 ANCHORS 判定门 / 健康轮 "
+                   "08-anchor-sweep(两面不动)")
     if out_dir is not None:
         d = Path(out_dir) / "model"
         d.mkdir(parents=True, exist_ok=True)
