@@ -10,3 +10,8 @@
 - `finalize_anchors.py`:#350 一次性换锚脚本,**留档**(2026-12-01 定稿
   已跑完,不再改成员集)。它读 #716 之前的候选池形状(`days`/跨日累加),
   重跑前须先用新口径重建候选池并对齐取数,见脚本头注释。
+- `recompute_v4.py`:#798 一次性重算脚本,**留档**(v4 已落位,不再
+  跑):v3 清单 + 现行蜜罐派生声明(`layered._honeypot_excluded`)→
+  v4,只剔 `nonhoneypot_sources_at_sampling` / `evidence.
+  sources_nonhoneypot` 两面并重算 k,锚集合与其余字段不动;幂等,
+  被剔源集断言恰为两源,`--out` 必填。
