@@ -449,6 +449,51 @@ def render_leg_status(leg: dict | None) -> list[str]:
     return lines
 
 
+def load_anchor_conflict(ops_dir: Path, month: str) -> dict | None:
+    """本月最新健康轮锚巡检件读数(#803): <ops_dir>/rounds/<month>-*-health*/
+    08-anchor-sweep.json(ops/pipeline-core/artifacts.mjs ARTIFACTS.
+    ANCHOR_SWEEP 单一磁盘名)文件名(=轮目录,YYYY-MM-DD-HHMM-health)升序取
+    末次,坏件跳过不炸(_load_latest_json 三律同款,不复用因其不回传件名
+    ——巡检件无自标识字段,轮目录名即读数源,月报行显形 #350 同律)。无件
+    → None(缺件 ≠ 0 例,渲染面出「巡检件缺」哨兵;巡检面降级时 ANCHOR_SWEEP
+    步落的是失败信封,无 results 键,同走哨兵)。conflict 字段语义 =
+    anchors.py anchor_sweep(#188):该锚任一分类组 verdict_conflict=True
+    (同时被说坏和说干净)。"""
+    rounds = Path(ops_dir) / "rounds"
+    if not rounds.is_dir():
+        return None
+    latest = None
+    for p in sorted(rounds.glob(f"{month}-*-health*/08-anchor-sweep.json")):
+        try:
+            d = json.loads(p.read_text(encoding="utf-8"))
+        except (json.JSONDecodeError, OSError, ValueError):
+            continue
+        if isinstance(d, dict):
+            latest = {"artifact": f"{p.parent.name}/{p.name}", "sweep": d}
+    return latest
+
+
+def render_anchor_conflict(res: dict | None) -> list[str]:
+    """月报冲突地址行(#803,判定门旁只观测不持门): 锚巡检件
+    results[].conflict(#188)计数 = 本月同时被说坏和说干净的锚地址数。
+    缺件 / 巡检面降级信封(无 results)/ results 全无 conflict 字段(#188
+    2026-10-24 前旧件形状)→ 「巡检件缺」哨兵 —— 无证据即无话(哲学 2),
+    「没数据」不得写成「0 例」。"""
+    if not isinstance(res, dict) or not isinstance(res.get("sweep"), dict):
+        return ["- 冲突地址(锚巡检件): 巡检件缺"]
+    results = (res["sweep"].get("results") or [])
+    if not isinstance(results, list) or not any(
+            isinstance(r, dict) and "conflict" in r for r in results):
+        return ["- 冲突地址(锚巡检件): 巡检件缺"]
+    conflicts = [r for r in results
+                 if isinstance(r, dict) and r.get("conflict") is True]
+    if not conflicts:
+        return ["- 冲突地址(锚巡检件): 本月 0 例"]
+    ips = sorted({str(r.get("ip")) for r in conflicts})
+    return [f"- 冲突地址(锚巡检件): 本月 {len(conflicts)} 例"
+            f"({'、'.join(ips)};同时被说坏和说干净,#188 只观测不持门)"]
+
+
 def load_same_start_audit(audit_dir: Path) -> dict | None:
     """月轮「同起点审计」腿工件 loader(#755):报告根 same-start-audit/ 下
     same-start-audit-*.json 取最新。三律 = _load_latest_json 单源(#353
@@ -656,6 +701,7 @@ def compose_monthly_md(readout: dict, disclosures_lines: list[str],
                        truth_v2_lines: list[str] | None = None,
                        recall_lines: list[str] | None = None,
                        same_start_lines: list[str] | None = None,
+                       conflict_lines: list[str] | None = None,
                        eval_excluded_names: list[str] | None = None) -> str:
     """组装月轮报告 v2 markdown。头块 = 环境指纹 + 语料版本/指纹逐层 +
     S12/S17 换版注记(仅稳定层指纹实变才出, F2 趋势纪律; 共识代理层=
@@ -673,7 +719,9 @@ def compose_monthly_md(readout: dict, disclosures_lines: list[str],
     recall_lines 缺省 None 不出 schema-stable; run_readout 恒传——
     只测量不持门, 缺件渲染 N/A 哨兵)/同起点审计节(#755,
     same_start_lines 同 recall_lines 缺省 None 不出 schema-stable;
-    run_readout 恒传——信息性盘点只测量不持门, 缺件渲染 N/A 哨兵)。F1: 无任何总分列。"""
+    run_readout 恒传——信息性盘点只测量不持门, 缺件渲染 N/A 哨兵)/冲突
+    地址行(#803, conflict_lines 缺省 None 不出 schema-stable; 判定门旁
+    只观测不持门, 缺件渲染「巡检件缺」哨兵)。F1: 无任何总分列。"""
     lines: list[str] = ["# 月轮读数报告 v2", ""]
     lines.append(f"- 环境指纹(eval_env): {header_meta.get('eval_env', '—')}")
     corpus = header_meta.get("corpus") or {}
@@ -721,6 +769,8 @@ def compose_monthly_md(readout: dict, disclosures_lines: list[str],
         lines += north_star_lines
     if leg_status_lines:  # 腿级状态行(#193 C5): 北星行后, 同律只观测
         lines += leg_status_lines
+    if conflict_lines:  # 冲突地址行(#803): 判定门(锚集全绿率)旁, 只观测
+        lines += conflict_lines
     # 锚读数族可操纵面常驻注记(#233 交付块4 / ADR 0013 / HADES
     # NDSS'25): 锚/探针成员资格是公开知识, 读数可被针对性投毒操纵 →
     # 只测量不持门、eval 不回流权重(声明 r 人审)。静态披露行, 不随
