@@ -12,9 +12,11 @@ import {
 } from "./notifyFormSchema";
 
 // 添加 / 更换渠道的内联表单(#768 设计稿 §2.2–§2.5;#808 扩 fixedType):
-// - Props 是判别联合(PR #809 评审 P2-3 选 A):add 恒带 fixedType(每个
-//   渠道卡自带添加入口,直进该类型字段),replace 恒带 replaceRow——原
-//   「三张单选卡选类型」路径自 #808 起零调用方,已删除;
+// - Props 是判别联合(PR #809 评审 P2-3 选 A):add 恒带 fixedType、
+//   replace 恒带 replaceRow——原「三张单选卡选类型」路径自 #808 起零调
+//   用方,已删除。#814 重做后渠道卡不存在了:类型由父级(OpsNotifySection)
+//   的下拉定,fixedType 即父级所选;父层还负责用 key={`${mode}:${type}`}
+//   换类型时重挂本表单(否则 savedId 跨类型泄漏,#816 评审 P1-1);
 // - 地址在前端拼(notifyFormSchema 纯函数,拼法表 §2.4),提交值只有一条
 //   白名单 scheme 开头的串;
 // - 保存 = 一次 PUT(载荷带全现有 ui 行 {id} 保现值,新增行只带 value);
@@ -36,6 +38,7 @@ type Props =
       mode: "add";
       fixedType: ChannelType;   // 渠道卡自带入口,直进该类型字段
       uiRows: AlertChannel[];   // 现有 ui 行(from === "ui";载荷保现值用)
+      name: string;             // 显示名(#814;受控,状态在父级——类型下拉/名字框都在父级)
       onSaved: (channels: AlertChannel[], opts: { keepOpen: boolean }) => void;
       onCancel: () => void;
       onUnauthorized: () => void;
@@ -44,6 +47,7 @@ type Props =
       mode: "replace";
       replaceRow: AlertChannel; // 被更换的行(kind 定表单类型)
       uiRows: AlertChannel[];
+      name: string;             // 显示名(#814;父级预填 replaceRow.name,可清空)
       onSaved: (channels: AlertChannel[], opts: { keepOpen: boolean }) => void;
       onCancel: () => void;
       onUnauthorized: () => void;
@@ -85,16 +89,22 @@ export default function OpsChannelForm(props: Props) {
     if (!built.value) { setErrors(built.errors); return; }
     const value: string = built.value;
     setErrors({});
-    // 载荷契约(§2.5):现有 ui 行只回 {id}(value 缺省 = 保持现值,前端
-    // 不可能重填原值);目标行回 {id, value}。目标 = 更换行,或新增模式
-    // 已保存过的 savedId(P1-1,PR #773 评审:后端 set_all 对无 id 行一律
-    // 新增且无去重,新增后重复点「发条测试」若再 push 裸 {value},每次都
-    // 会多加一条同值渠道;targetId 命中已有行即改为替换)。
-    // targetId 为空(新增模式首次提交)才追加 {value} 新行。
+    // 载荷契约(§2.5;#814 加 name):现有 ui 行只回 {id}(value 缺省 =
+    // 保持现值;name 键缺省 = 保持现名——未动行绝不能被顺手清名)。目标 =
+    // 更换行或已保存过的 savedId(P1-1,PR #773 评审:后端 set_all 对无 id
+    // 行一律新增且无去重,targetId 命中已有行即改为替换)。目标行 name:
+    // replace 恒带(name 空串 = 后端清名;预填名被清空时必须送得到);
+    // 新增行只在名字非空时带(空串不带键 = 后端无名,老文件形状不变)。
+    const trimmedName = props.name.trim();
     const targetId = props.mode === "replace" ? props.replaceRow.id : savedId;
-    const payload: Array<{ id?: string; value?: string }> = uiRows.map((r) =>
-      r.id === targetId ? { id: r.id, value } : { id: r.id });
-    if (targetId == null) payload.push({ value });
+    const payload: Array<{ id?: string; value?: string; name?: string | null }> =
+      uiRows.map((r) =>
+        r.id === targetId
+          ? { id: r.id, value, name: trimmedName }
+          : { id: r.id });
+    if (targetId == null) {
+      payload.push(trimmedName ? { value, name: trimmedName } : { value });
+    }
     setBusy(true);
     setTestPhase(thenTest ? "busy" : "idle");
     try {
@@ -102,10 +112,13 @@ export default function OpsChannelForm(props: Props) {
       onSaved(r.channels, { keepOpen: thenTest });
       if (!thenTest) return;
       // 目标行 id:更换行 / savedId 已知;新增首次提交 = 返回列表里不在
-      // 旧集合中的 ui 行,存进 savedId 供下一轮直接命中
+      // 旧集合中的 ui 行,存进 savedId 供下一轮直接命中。合成行 lark_app
+      // from 恒 "ui" 且不在 prevIds(#814 起 fixture/真实列表都可能带),
+      // 不排除会被误当新行去测 —— 后端 /{cid}/test 对 lark_app 必 422
       const prevIds = new Set(uiRows.map((row) => row.id));
       const newId = targetId
-        ?? r.channels.find((c) => c.from === "ui" && !prevIds.has(c.id))?.id;
+        ?? r.channels.find((c) => c.from === "ui" && !prevIds.has(c.id)
+          && !["lark_app", "env"].includes(c.id))?.id;
       if (mode === "add" && newId) setSavedId(newId);
       if (!newId) { setTestPhase("fail"); setTestDetail(t("ops.notify.saveFailed")); return; }
       const tr = await testAlertChannel(newId);
@@ -163,8 +176,8 @@ export default function OpsChannelForm(props: Props) {
               feishu.cn/hc/zh-CN/articles/360024984973
             </a>
           </p>
-          {/* larkWantButtons 句已搬进飞书卡段②的小标题下(#812 分两段),
-              不再随表单出现——否则同屏两份 */}
+          {/* larkWantButtons(#813 P2-1 改口)只在 lark_app 表单体上方渲染
+              (父级 OpsNotifySection),URL 类表单不带——否则同屏两份 */}
         </div>
       )}
 
