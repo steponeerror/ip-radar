@@ -11,7 +11,8 @@ import {
 // 三张卡(飞书 / Webhook / 邮件)默认全收起,卡头 = 渠道名 + 状态摘要 +
 // 箭头(aria-expanded),展开状态记 localStorage(ipradar.notify.open);
 // 卡内 = 该类型地址列表 + 「添加」内联表单(OpsChannelForm fixedType,
-// 无三张单选卡入口);飞书卡分隔线下是五凭据向导(OpsLarkAppCard);
+// 无三张单选卡入口);飞书卡(#812 起分两段):段①群机器人 = 列表 + 添加,
+// border-t 分隔线下段②应用机器人 = 五凭据向导(OpsLarkAppCard);
 // 保存(非「保存并测试」)收起该卡,保存并测试保持展开;删除有确认。
 // 契约夹具照后端 status() 行;地址拼法纯函数另测 notifyFormSchema.test.ts。
 vi.mock("../../api", async () => {
@@ -244,7 +245,7 @@ describe("N5–N6 · 飞书表单(卡内):地址转换与校验", () => {
   async function openLarkAdd() {
     renderSection();
     expandCard(LARK_CARD);
-    fireEvent.click(within(cardRegion(LARK_CARD)).getByRole("button", { name: "Add address" }));
+    fireEvent.click(within(cardRegion(LARK_CARD)).getByRole("button", { name: "Add group bot" }));
     return screen.getByRole("region", { name: "Add channel · Feishu / Lark group bot" });
   }
 
@@ -261,12 +262,12 @@ describe("N5–N6 · 飞书表单(卡内):地址转换与校验", () => {
     ];
     for (const [input, expected] of cases) {
       expandCard(LARK_CARD);
-      fireEvent.click(within(cardRegion(LARK_CARD)).getByRole("button", { name: "Add address" }));
+      fireEvent.click(within(cardRegion(LARK_CARD)).getByRole("button", { name: "Add group bot" }));
       const form = screen.getByRole("region", { name: "Add channel · Feishu / Lark group bot" });
       // S-1(PR #809 评审):飞书官方帮助链接随表单在场(N4 删除时把断言带丢了)
       expect(within(form).getByRole("link")).toHaveAttribute(
         "href", "https://www.feishu.cn/hc/zh-CN/articles/360024984973");
-      fireEvent.change(within(form).getByLabelText("Webhook URL"),
+      fireEvent.change(within(form).getByLabelText("Bot key or webhook URL"),
         { target: { value: input } });
       fireEvent.click(within(form).getByRole("button", { name: "Save" }));
       await waitFor(() => expect(vi.mocked(putAlertChannels)).toHaveBeenLastCalledWith({
@@ -282,11 +283,45 @@ describe("N5–N6 · 飞书表单(卡内):地址转换与校验", () => {
 
   it("N6 飞书地址不合形 → 字段下红字,不 PUT", async () => {
     const form = await openLarkAdd();
-    fireEvent.change(within(form).getByLabelText("Webhook URL"),
+    fireEvent.change(within(form).getByLabelText("Bot key or webhook URL"),
       { target: { value: "https://evil.example.com/hook/abc" } });
     fireEvent.click(within(form).getByRole("button", { name: "Save" }));
-    expect(await screen.findByText(/group-bot webhook URL/i)).toBeTruthy();
+    expect(await screen.findByText(/group bot key/i)).toBeTruthy();
     expect(vi.mocked(putAlertChannels)).not.toHaveBeenCalled();
+  });
+});
+
+describe("#812 · 飞书卡分两段 + 直接填机器人 key", () => {
+  it("展开后两段标题都在:段①「Group bot (custom bot)」在段②「App bot (optional)」之前;段②带一句说明", async () => {
+    const { container } = renderSection();
+    expandCard(LARK_CARD);
+    expect(await within(cardRegion(LARK_CARD)).findByText("Group bot (custom bot)")).toBeTruthy();
+    expect(within(cardRegion(LARK_CARD)).getByText("Just paste the bot key — text messages only")).toBeTruthy();
+    expect(within(cardRegion(LARK_CARD)).getByText("App bot (optional)")).toBeTruthy();
+    // 段序:段①小标题在段②小标题之前(同一张卡内按 DOM 位置)
+    const panel = container.querySelector("#notify-card-lark") as HTMLElement;
+    const headings = Array.from(panel.querySelectorAll("h4"))
+      .map((h) => h.textContent);
+    expect(headings).toEqual(["Group bot (custom bot)", "App bot (optional)"]);
+    // 段②说明 = larkWantButtons 句(从表单搬到段②小标题下;别的措辞会撞
+    // OpsLarkAppCard 自己的标题/说明,用独有片段定位)
+    expect(within(panel).getByText(/set up the Feishu app below/i)).toBeTruthy();
+  });
+
+  it("添加表单只贴裸 token 保存 → PUT 载荷 value = feishu://<token>", async () => {
+    vi.mocked(putAlertChannels).mockResolvedValue({ channels: CHANNELS });
+    renderSection();
+    await waitFor(() =>
+      expect(within(cardRegion(LARK_CARD)).getByText("1 configured")).toBeTruthy());
+    expandCard(LARK_CARD);
+    fireEvent.click(within(cardRegion(LARK_CARD)).getByRole("button", { name: "Add group bot" }));
+    const form = screen.getByRole("region", { name: "Add channel · Feishu / Lark group bot" });
+    fireEvent.change(within(form).getByLabelText("Bot key or webhook URL"),
+      { target: { value: "tok-812Abcdefghijk" } });
+    fireEvent.click(within(form).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(vi.mocked(putAlertChannels)).toHaveBeenLastCalledWith({
+      channels: [{ id: "ch-1" }, { value: "feishu://tok-812Abcdefghijk" }],
+    }));
   });
 });
 
@@ -298,7 +333,7 @@ describe("N9–N12 · 保存 / 更换 / 删除 / 先保存再测", () => {
 
   async function openLarkAdd() {
     expandCard(LARK_CARD);
-    fireEvent.click(within(cardRegion(LARK_CARD)).getByRole("button", { name: "Add address" }));
+    fireEvent.click(within(cardRegion(LARK_CARD)).getByRole("button", { name: "Add group bot" }));
     return screen.getByRole("region", { name: "Add channel · Feishu / Lark group bot" });
   }
 
@@ -308,7 +343,7 @@ describe("N9–N12 · 保存 / 更换 / 删除 / 先保存再测", () => {
     });
     renderSection();
     const form = await openLarkAdd();
-    fireEvent.change(within(form).getByLabelText("Webhook URL"),
+    fireEvent.change(within(form).getByLabelText("Bot key or webhook URL"),
       { target: { value: "https://open.feishu.cn/open-apis/bot/v2/hook/abc" } });
     fireEvent.click(within(form).getByRole("button", { name: "Save" }));
     await waitFor(() => expect(vi.mocked(putAlertChannels)).toHaveBeenLastCalledWith({
@@ -325,7 +360,7 @@ describe("N9–N12 · 保存 / 更换 / 删除 / 先保存再测", () => {
     const rows = await channelRows(container);
     fireEvent.click(within(rows[0]).getByRole("button", { name: "Replace" }));
     const form = screen.getByRole("region", { name: "Replace channel · Feishu / Lark group bot" });
-    const box = within(form).getByLabelText("Webhook URL") as HTMLInputElement;
+    const box = within(form).getByLabelText("Bot key or webhook URL") as HTMLInputElement;
     expect(box.type).toBe("password");
     expect(box.value).toBe("");
     fireEvent.change(box, { target: { value: "https://open.larksuite.com/open-apis/bot/v2/hook/abc" } });
@@ -364,7 +399,7 @@ describe("N9–N12 · 保存 / 更换 / 删除 / 先保存再测", () => {
     vi.mocked(testAlertChannel).mockResolvedValue({ ok: true, card_sent: null, detail: "" });
     renderSection();
     const form = await openLarkAdd();
-    fireEvent.change(within(form).getByLabelText("Webhook URL"),
+    fireEvent.change(within(form).getByLabelText("Bot key or webhook URL"),
       { target: { value: "https://open.feishu.cn/open-apis/bot/v2/hook/abc" } });
     fireEvent.click(within(form).getByRole("button", { name: "Send test" }));
     expect(await screen.findByText("Saving and sending…")).toBeTruthy();
