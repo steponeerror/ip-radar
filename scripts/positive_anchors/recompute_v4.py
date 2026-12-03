@@ -9,14 +9,15 @@
 换人,#798 票面明确不做。
 
 用法(仓根或工作树根):
-  python3 scripts/positive_anchors/recompute_v4.py \
-      [--in backend/ipdb/_eval/positive_anchors.json] [--out PATH]
-缺省 --in = 仓内清单;--out 缺省 = 同目录 ``positive_anchors.v4.json``
-(不覆盖原件,核对 diff 后再落位)。幂等:对 v4 输入重跑一遍 =
-零剔除、逐字节不变。
+  python3 scripts/positive_anchors/recompute_v4.py --out PATH \
+      [--in backend/ipdb/_eval/positive_anchors.json]
+缺省 --in = 仓内清单;--out 必填(#798 评审 S-1:不再缺省落到
+包目录,免得 v4 落位后顺手跑一遍就多出没跟踪的文件)。
+幂等:对 v4 输入重跑一遍 = 零剔除、逐字节不变。
 
 核对纪律(#798):脚本断言被剔源集恰为 {honeypot_fyi, siberkapan}
-(与 #796 三臂重算读数对账:4 条主锚 k 降 2→1 ×2、5→4、21→19);
+(与 #796 三臂重算读数对账:4 条主锚 k 降 2→1 ×2、5→4、19→17,
+清单口径;12-01 活库读数是 21→19,两张证据面见 impl 报告 §三);
 投影自洽(nonhoneypot_sources_at_sampling == evidence.
 sources_nonhoneypot,k_nonhoneypot == 长度)破坏即上抛。
 """
@@ -29,18 +30,25 @@ REPO = Path(__file__).resolve().parents[2]   # scripts/positive_anchors/<本文�
 sys.path.insert(0, str(REPO / "backend"))
 
 EXPECTED_REMOVED = {"honeypot_fyi", "siberkapan"}   # #796 补声明的两源
+# 行尾披露句(#798 评审 P1-1):3 条降到 k=1,低于选锚门槛 ≥2
+# (build_candidates.py:310 `if k_nh < 2: continue`),按所有者
+# 裁决「切」= 锚集合不换而保留,层标签沿用 v3。
 CHANGELOG_LINE = ("v4(2026-12-03,#798):按 #796 声明剔除 "
                   "honeypot_fyi / siberkapan 后重算非蜜罐源与 k;"
-                  "锚集合与 v3 相同")
+                  "锚集合与 v3 相同。3 条(主锚 182.156.18.146 / "
+                  "84.54.75.116,备选 189.1.172.209)降到 "
+                  "k_nonhoneypot=1,低于选锚时的 ≥2 门槛;按所有者裁决"
+                  "保留,层标签沿用 v3")
 
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--in", dest="inp", type=Path,
                     default=REPO / "backend/ipdb/_eval/positive_anchors.json")
-    ap.add_argument("--out", dest="out", type=Path, default=None)
+    ap.add_argument("--out", dest="out", type=Path, required=True,
+                    help="输出路径(必填;不覆盖 --in 原件)")
     args = ap.parse_args()
-    out = args.out or args.inp.with_name("positive_anchors.v4.json")
+    out = args.out
 
     from ipdb import _registry
     from ipdb._eval.layered import _honeypot_excluded

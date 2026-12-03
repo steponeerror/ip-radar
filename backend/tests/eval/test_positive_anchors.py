@@ -66,7 +66,7 @@ def test_each_anchor_carries_projection_and_evidence():
             assert a["layer"] in LAYERS
             assert set(a["components_seen"]) <= {"honyport", "smallbox"}
             assert a["components_seen"]                     # 至少一个组件
-            assert a["nonhoneypot_sources_at_sampling"]     # 草案全 ≥2
+            assert a["nonhoneypot_sources_at_sampling"]     # 非空;v4 重算后 3 条降到 1(低于选锚时 ≥2,见 test_below_two_k_pin),按所有者裁决保留
             assert isinstance(a["evidence"], dict) and a["evidence"]
 
 
@@ -120,6 +120,19 @@ def test_reclassified_sources_excluded_from_nonhoneypot():
         nh = set(a["nonhoneypot_sources_at_sampling"])
         overlap = nh & hp
         assert not overlap, (a["ip"], overlap)     # ② v4 逐条交集为空
+
+
+def test_below_two_k_pin():
+    """#798 评审 P1-1 钉:v4 重算后 k_nonhoneypot < 2 的记录恰为
+    3 条(主锚 182.156.18.146 / 84.54.75.116,备选 189.1.172.209)
+    ——低于选锚时的 ≥2 门槛(build_candidates.py rules
+    "k_nonhoneypot>=2"),按所有者裁决「切」= 锚集合不换而保留,
+    层标签沿用 v3。以后再多掉一条(或这份披露过时)即红。"""
+    doc = _doc()
+    low = {a["ip"] for grp in ("anchors", "alternates") for a in doc[grp]
+           if a["evidence"]["k_nonhoneypot"] < 2}
+    assert low == {"182.156.18.146", "84.54.75.116", "189.1.172.209"}
+    assert "3 条" in doc["changelog"][-1]   # 清单 changelog 行同句披露
 
 
 def test_owner_ruling_swaps_membership():
