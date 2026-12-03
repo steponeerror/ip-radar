@@ -10,7 +10,6 @@ import {
   type OpsAgentConfig, type TaskState,
 } from "../api";
 import OpsPackagesSection from "./OpsPackagesSection";
-import OpsNotifySection from "./OpsNotifySection";
 import OpsPendingSection from "./OpsPendingSection";
 import { OpsCockpit, OpsPastRounds } from "./OpsCockpit";
 import { OpsSearchInput } from "./OpsSearchInput";
@@ -21,6 +20,7 @@ import { LEDGER_CELL, LEDGER_COL_KEYS, relTime, noteText, precDate, thClass, tdN
 import { useArrivalNow } from "./useArrivalNow";
 import { opsErrorText } from "./opsErrorText";
 import { getAgentConfigCache, setAgentConfigCache } from "./agentConfigCache"; // 票 #742 模块级缓存(独立模块:react-refresh/only-export-components)
+import SubNav from "../admin/SubNav";
 
 // P4 admin 第四 tab「运营」(票 #136):①轮次触发 ②裁决包区(OpsPackagesSection)
 // ③台账只读 ④判例浏览+检索只读 ⑤导出。裁⑦:顶部恒挂「仅立项」注记;无在线
@@ -30,7 +30,13 @@ import { getAgentConfigCache, setAgentConfigCache } from "./agentConfigCache"; /
 // 票 #142 子 tab 重组:轮次(默认)/审阅(四键动作面)/档案(历史+规则
 // +报告,只读审计面)/设置(#140 配置)。票 #156(P1 T4,ADR 0006):旧
 // 「裁决」子 tab →「审阅」(OpsReviewSection);旧包(OpsPackagesSection)
-// 降级只读报告驻档案。票 #148:轮次 tab = 驾驶舱单卡(触发入卡,
+// 降级只读报告驻档案。票 #742:审阅退役,加「待处理」与「通知」子 tab。
+// 票 #815 PR①:「通知」搬去新设置顶 tab(SettingsPage,设计稿 docs/reports/
+// 2026-12-03-day-batch/815-settings/design.md §F);子页导航换共用 SubNav
+// (真链接 + aria-current,§B);subTab 由地址栏 hook(useAdminRoute)经
+// props 供给,不再本地 state;aria-label 从误用的 ops.cockpit.title 换
+// ops.subnav.label。设置子页为 ①→② 过渡态暂留(§F「照旧能用」),不进
+// 地址栏合法集,② 拆走。票 #148:轮次 tab = 驾驶舱单卡(触发入卡,
 // OpsCockpit)+ 过往轮次表;原独立「轮次」触发节撤除。
 
 // 票 #140「agent 配置」子区(票 #142 起驻「设置」子 tab)。票 #767 重做
@@ -716,12 +722,14 @@ function PrecedentsSection({ onUnauthorized }: { onUnauthorized: () => void }) {
   );
 }
 
-// 二级子 tab(票 #142 → 票 #742 重组):轮次(默认)/待处理/档案/设置/通知。
+// 二级子 tab(票 #142 → 票 #742 重组):轮次(默认)/待处理/档案/设置。
 // 票 #742:「审阅」撤除(OpsReviewSection 删,四键面退役——Lark 卡片直裁 +
 // 待处理两键取代,旧 review 接口保留不显示,#739 §7);「待处理」新设
 // (OpsPendingSection);「通知」新设(渠道设置页)。机制层名 goRulings
 // 保留:目标 = 档案子 tab(轮次产物 = 报告,只读渲染驻彼处)。
-type OpsSubTab = "rounds" | "pending" | "archive" | "settings" | "notify";
+// 票 #815 PR①:「通知」搬去设置顶 tab(type 去掉 notify);「设置」为
+// ①→② 过渡子页暂留(ConfigSection 原样不动,② 拆)。
+type OpsSubTab = "rounds" | "pending" | "archive" | "settings";
 
 // 票 #742 待处理横幅:GET /api/ops/items 的 active 数 N;N=0 不显;N>0 琥珀
 // 一行「N 条等你裁 →」点进待处理子 tab(琥珀只给事件,票 #147 硬规⑤——
@@ -761,14 +769,23 @@ function OpsPendingBanner({ goPending, onUnauthorized, refreshTick }: {
   );
 }
 
-export default function OpsPage({ onUnauthorized }: { onUnauthorized: () => void }) {
+export default function OpsPage({ sub, onSubChange, onUnauthorized }: {
+  /** 地址栏 hook 解析出的子页(合法集见 useAdminRoute.ts SUB_TABLE;null = 缺省轮次)。 */
+  sub: string | null;
+  onSubChange: (id: OpsSubTab) => void;
+  onUnauthorized: () => void;
+}) {
   const { t } = useI18n();
   const { tasks } = useTasks();
   const opsTask = tasks.find((tk) => tk.source === "ops");
-  const [subTab, setSubTab] = useState<OpsSubTab>("rounds");
+  // subTab 由地址栏(props)供给(#815 PR①):无参数 = 缺省轮次。
+  // "settings" 是 ①→② 过渡子页:不在 SUB_TABLE 合法集,仅经 goTo 瞬时可达,
+  // 刷新 / popstate 被规范形改写回落轮次(useAdminRoute.ts 注)。
+  const subTab: OpsSubTab =
+    sub === "pending" || sub === "archive" || sub === "settings" ? sub : "rounds";
   // 机制层名保留 goRulings;目标 = 档案子 tab(轮次产物 = 报告,只读渲染
   // 驻彼处;审阅面由条目探测器驱动,与轮次收口无联动)
-  const goRulings = useCallback(() => setSubTab("archive"), []);
+  const goRulings = useCallback(() => onSubChange("archive"), [onSubChange]);
 
   // 轮次收口(running → done/failed/cancelled)→ 报告列表重拉(新报告先见)
   const prevRef = useRef<string | undefined>(undefined);
@@ -780,12 +797,12 @@ export default function OpsPage({ onUnauthorized }: { onUnauthorized: () => void
     if (prev === "running" && cur && cur !== "running") setRoundTick((n) => n + 1);
   }, [opsTask?.state]);
 
-  const subTabs: Array<{ id: OpsSubTab; key: "ops.tab.rounds" | "ops.tab.pending" | "ops.tab.archive" | "ops.tab.settings" | "ops.tab.notify" }> = [
+  const subTabs: Array<{ id: OpsSubTab; key: "ops.tab.rounds" | "ops.tab.pending" | "ops.tab.archive" | "ops.tab.settings" }> = [
     { id: "rounds", key: "ops.tab.rounds" },
     { id: "pending", key: "ops.tab.pending" },
     { id: "archive", key: "ops.tab.archive" },
+    // ①→② 过渡:设置子页暂留运营页(设计稿 §F「照旧能用」),② 拆走
     { id: "settings", key: "ops.tab.settings" },
-    { id: "notify", key: "ops.tab.notify" },
   ];
 
   // 票 #742:待处理横幅刷新拍——轮次收口(roundTick 上升)+ 页内裁完(onDecided)
@@ -804,30 +821,19 @@ export default function OpsPage({ onUnauthorized }: { onUnauthorized: () => void
       <p className="text-[11px] text-zinc-500">{t("ops.disclaimer")}</p>
       {/* 票 #742:待处理横幅(N=0 不显;琥珀只给事件,硬规⑤) */}
       <div className="mt-2">
-        <OpsPendingBanner goPending={() => setSubTab("pending")} onUnauthorized={onUnauthorized} refreshTick={pendingTick} />
+        <OpsPendingBanner goPending={() => onSubChange("pending")} onUnauthorized={onUnauthorized} refreshTick={pendingTick} />
       </div>
-      {/* 票 #147:二级子 tab underline 式——去 chip 容器、字号较一级 tab
-          (text-sm)降一级、与内容列左对齐;与一级 tab 的容器形态拉开两级
-          视觉。role=tab / aria-selected 语义不弱化(underline 只换皮肤)。 */}
-      <div role="tablist" aria-label={t("ops.cockpit.title")} className="mt-4 flex gap-5 border-b border-zinc-800">
-        {subTabs.map(({ id, key }) => (
-          <button
-            key={id}
-            type="button"
-            role="tab"
-            aria-selected={subTab === id}
-            className={`border-b-2 px-1 pb-2 pt-1 text-xs font-medium transition-colors ${
-              subTab === id
-                ? "border-emerald-500 text-emerald-400"
-                : "border-transparent text-zinc-500 hover:text-zinc-300"
-            }`}
-            onClick={() => setSubTab(id)}
-          >
-            {t(key)}
-          </button>
-        ))}
-      </div>
-      <div className="mt-6">
+      {/* 票 #147 underline 子 tab → 票 #815 PR① 换共用 SubNav(真链接 +
+          aria-current,设计稿 §B;href 为真地址,中键/复制可用)。外层 flex:
+          窄屏导航横排在顶,md: 起左侧竖排(与设置页同款骨架)。 */}
+      <div className="mt-4 flex flex-col gap-6 md:flex-row">
+        <SubNav
+          ariaLabel={t("ops.subnav.label")}
+          items={subTabs.map(({ id, key }) => ({ id, label: t(key), href: `/admin?tab=ops&sub=${id}` }))}
+          current={subTab}
+          onSelect={onSubChange}
+        />
+        <div className="min-w-0 flex-1">
         {subTab === "rounds" && (
           <>
             {/* 票 #148:驾驶舱单卡(状态 chip 内联节头/上一轮结果人话化+原始
@@ -851,9 +857,7 @@ export default function OpsPage({ onUnauthorized }: { onUnauthorized: () => void
           </>
         )}
         {subTab === "settings" && <ConfigSection onUnauthorized={onUnauthorized} />}
-        {/* 票 #742:通知渠道子 tab(URL 类增删改 + 发条测试 + lark_app 五凭据卡;
-            后端 #741 并行开发,接口形状照 #739 设计稿 §10/§12) */}
-        {subTab === "notify" && <OpsNotifySection onUnauthorized={onUnauthorized} />}
+      </div>
       </div>
     </div>
   );
