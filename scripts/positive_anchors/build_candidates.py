@@ -219,15 +219,12 @@ def main():
     # eval 面 + 蜜罐方法学集(动态派生,与 readout 同口径)
     from ipdb import _registry as reg
     from ipdb._eval import config
-    from ipdb._eval.layered import _accusing_sources
+    from ipdb._eval.layered import _accusing_sources, _honeypot_excluded
     sources = [s for s in reg.enabled_sources()
                if not getattr(s, "eval_excluded", False)]
     excluded = {s.name for s in reg.enabled_sources()
                 if getattr(s, "eval_excluded", False)}
-    honeypot = set(config.HONEYPOT_METHODOLOGY)
-    for s in sources:
-        if getattr(s, "honeypot_methodology", False):
-            honeypot.add(s.name)
+    honeypot = _honeypot_excluded(sources)   # 单一真源(#796 折并,truth_v2_readout 同款)
     log(f"[4] eval-face sources={len(sources)} "
         f"(eval_excluded={sorted(excluded)}); "
         f"honeypot-set={sorted(honeypot)}")

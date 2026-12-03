@@ -21,8 +21,11 @@ URL 勘误(实数据自查改档案,票 #360 允许):dossier 原记
 
 蜜罐族对照:siberkapan(r=0.60)/knock_knock(r=0.70,方法论代码公开
 = 可审计溢价)。本源方法学页在但检测代码不公开 → siberkapan 档 0.60。
-S33 蜜罐旗标(honeypot_methodology)照 siberkapan 先例不声明——那是
-eval k_nonhoneypot 语义面,另行裁决,不在本票。
+S33 蜜罐旗标(honeypot_methodology)= True(#796 裁 2026-12-03,旧
+「照 siberkapan 先例不声明」注记作废):本源即蜜罐舰队一手采集,派生
+成员不计入 k_nonhoneypot 证人(宁少算)。阳性锚清单 v3 采样日
+(2026-11-29)尚未声明,8 条锚的 nonhoneypot_sources_at_sampling 历史
+记录含本源——记录不改,现行口径自本声明起剔除。
 
 A 系流式(评审 P1-2,2026-11-18):CsvSource 物化 rebuild 路径全量实测
 807,843 行峰值 RSS 550MB(19.0s),超 stopforumspam 流式化先例(-246MB
@@ -63,6 +66,8 @@ class HoneypotFyiSource(Source):
     # 声明纪律)。基类 factory 被调两次(v4/v6 族分区),harvest 重复
     # 解析是既有模式(CPU 换内存)。
     single_evidence = True
+    # 蜜罐派生声明(#796 裁 2026-12-03,详见 docstring):蜜罐舰队一手采集
+    honeypot_methodology = True
 
     def harvest(self):
         """逐行 yield ``(ip, Evidence)``。行形 ``<ip>, <hits>``(逗号后
