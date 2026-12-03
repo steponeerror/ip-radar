@@ -36,6 +36,7 @@ type Props =
       mode: "add";
       fixedType: ChannelType;   // 渠道卡自带入口,直进该类型字段
       uiRows: AlertChannel[];   // 现有 ui 行(from === "ui";载荷保现值用)
+      name: string;             // 显示名(#814;受控,状态在父级——类型下拉/名字框都在父级)
       onSaved: (channels: AlertChannel[], opts: { keepOpen: boolean }) => void;
       onCancel: () => void;
       onUnauthorized: () => void;
@@ -44,6 +45,7 @@ type Props =
       mode: "replace";
       replaceRow: AlertChannel; // 被更换的行(kind 定表单类型)
       uiRows: AlertChannel[];
+      name: string;             // 显示名(#814;父级预填 replaceRow.name,可清空)
       onSaved: (channels: AlertChannel[], opts: { keepOpen: boolean }) => void;
       onCancel: () => void;
       onUnauthorized: () => void;
@@ -85,16 +87,22 @@ export default function OpsChannelForm(props: Props) {
     if (!built.value) { setErrors(built.errors); return; }
     const value: string = built.value;
     setErrors({});
-    // 载荷契约(§2.5):现有 ui 行只回 {id}(value 缺省 = 保持现值,前端
-    // 不可能重填原值);目标行回 {id, value}。目标 = 更换行,或新增模式
-    // 已保存过的 savedId(P1-1,PR #773 评审:后端 set_all 对无 id 行一律
-    // 新增且无去重,新增后重复点「发条测试」若再 push 裸 {value},每次都
-    // 会多加一条同值渠道;targetId 命中已有行即改为替换)。
-    // targetId 为空(新增模式首次提交)才追加 {value} 新行。
+    // 载荷契约(§2.5;#814 加 name):现有 ui 行只回 {id}(value 缺省 =
+    // 保持现值;name 键缺省 = 保持现名——未动行绝不能被顺手清名)。目标 =
+    // 更换行或已保存过的 savedId(P1-1,PR #773 评审:后端 set_all 对无 id
+    // 行一律新增且无去重,targetId 命中已有行即改为替换)。目标行 name:
+    // replace 恒带(name 空串 = 后端清名;预填名被清空时必须送得到);
+    // 新增行只在名字非空时带(空串不带键 = 后端无名,老文件形状不变)。
+    const trimmedName = props.name.trim();
     const targetId = props.mode === "replace" ? props.replaceRow.id : savedId;
-    const payload: Array<{ id?: string; value?: string }> = uiRows.map((r) =>
-      r.id === targetId ? { id: r.id, value } : { id: r.id });
-    if (targetId == null) payload.push({ value });
+    const payload: Array<{ id?: string; value?: string; name?: string | null }> =
+      uiRows.map((r) =>
+        r.id === targetId
+          ? { id: r.id, value, name: trimmedName }
+          : { id: r.id });
+    if (targetId == null) {
+      payload.push(trimmedName ? { value, name: trimmedName } : { value });
+    }
     setBusy(true);
     setTestPhase(thenTest ? "busy" : "idle");
     try {
@@ -102,10 +110,13 @@ export default function OpsChannelForm(props: Props) {
       onSaved(r.channels, { keepOpen: thenTest });
       if (!thenTest) return;
       // 目标行 id:更换行 / savedId 已知;新增首次提交 = 返回列表里不在
-      // 旧集合中的 ui 行,存进 savedId 供下一轮直接命中
+      // 旧集合中的 ui 行,存进 savedId 供下一轮直接命中。合成行 lark_app
+      // from 恒 "ui" 且不在 prevIds(#814 起 fixture/真实列表都可能带),
+      // 不排除会被误当新行去测 —— 后端 /{cid}/test 对 lark_app 必 422
       const prevIds = new Set(uiRows.map((row) => row.id));
       const newId = targetId
-        ?? r.channels.find((c) => c.from === "ui" && !prevIds.has(c.id))?.id;
+        ?? r.channels.find((c) => c.from === "ui" && !prevIds.has(c.id)
+          && !["lark_app", "env"].includes(c.id))?.id;
       if (mode === "add" && newId) setSavedId(newId);
       if (!newId) { setTestPhase("fail"); setTestDetail(t("ops.notify.saveFailed")); return; }
       const tr = await testAlertChannel(newId);

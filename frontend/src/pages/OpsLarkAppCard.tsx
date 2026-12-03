@@ -7,7 +7,10 @@ import {
 import { opsErrorText } from "./opsErrorText";
 import { Modal } from "../components/Modal";
 
-// 飞书 / Lark 应用卡(#768 设计稿 §3):应用机器人五凭据,write-only。
+// 飞书 / Lark 应用表单体(#768 设计稿 §3;#814 重构:可见标题与两段说明
+// 已拆掉——#813 评审 P2-2 同屏两套标题,整卡作为「飞书应用机器人」类型的
+// 表单嵌在通知页添加/更换表单里,类型名/说明由父级渲染;aria-label 保留
+// 给测试定位):
 // - 字段分三组(裁决 6):回调(Token/Encrypt Key)→ 凭证(App ID/Secret)→ 群(chat_id),
 //   组序 = 向导步骤顺序;
 // - 旁边 <details> 折叠九步说明(文案搬 lark-app-wizard.md,§3.3;仓库先例
@@ -146,10 +149,6 @@ export default function OpsLarkAppCard({ larkApp, onChanged, onUnauthorized }: P
 
   return (
     <section aria-label={t("ops.notify.larkApp.title")} className="mt-2">
-      {/* #808:本卡整段搬进飞书渠道卡内(原页面底部独立卡),间距收窄 */}
-      <p className="text-xs font-semibold text-zinc-200">{t("ops.notify.larkApp.title")}</p>
-      <p className="mt-1 text-[11px] text-zinc-500">{t("ops.notify.larkApp.botNote")}</p>
-      <p className="mt-1 text-[11px] text-zinc-500">{t("ops.notify.larkApp.note")}</p>
       {error && (
         <p role="alert" className="mt-3 rounded-md border border-red-400/30 bg-red-400/10 px-3 py-2 text-xs text-red-400">
           {error}
