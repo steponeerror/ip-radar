@@ -32,6 +32,12 @@ MAX_URL_LEN = 512
 LARK_APP_FIELDS = ("app_id", "app_secret", "verification_token",
                    "encrypt_key", "chat_id")
 _LARK_APP_KEY = "lark_app"          # 渠道列表 JSON 里的保留键
+# 显示名长度上限(#814;strip 后计;超长 ValueError → 路由 422)
+MAX_NAME_LEN = 40
+# name 键缺省哨兵(#814):it 里没有 "name" 键 = 保持该行现名 —— 与
+# value 的「缺省 = 保持现值」同习惯;显式 null/空串才是清名(pydantic
+# 侧靠 model_dump(exclude_unset=True) 保住这个区分,见 main.py 路由)
+_KEEP_NAME = object()
 # status() channels[] 里的两个合成/保留 id:行不存在盘上,"from" 标只读;
 # PUT 收到这两 id 的行一律忽略不写(delete_channel("lark_app") = 清五凭据)。
 _RESERVED_IDS = ("lark_app", "env")
@@ -116,36 +122,63 @@ def load(boot_snapshot=_FROM_MODULE) -> None:
         os.environ.pop("IP_RADAR_ALERT_URLS", None)
 
 
+def _clean_name(raw) -> str | None:
+    """显示名规约(#814):None/空白串 = 清名(返回 None);非空白 strip 后
+    >MAX_NAME_LEN 字拒(ValueError → 422);否则返回 strip 后的名字。"""
+    if raw is None:
+        return None
+    if not isinstance(raw, str):
+        raise ValueError("渠道名必须是字符串")
+    name = raw.strip()
+    if not name:
+        return None   # 空白 = 清名(空串/纯空格同义;不落 name 键)
+    if len(name) > MAX_NAME_LEN:
+        raise ValueError("渠道名最长 40 字")
+    return name
+
+
 def set_all(items: list[dict]) -> list[dict]:
     """整表替换(design §4:少一个路由,与设置页「保存全部」同习惯;#743
     评审必改①契约钉死):列表里没带的 id → 删;行带已有 id 且 value 缺省 →
     **保持现值**(前端只回尾 4,不可能重填原值,这条是硬约束);带已有 id
     且 value 在 → 改;行不带 id → 增(value 必填,缺 = 422);保留 id 行
     (env/lark_app 合成行,from=env 只读,#743 契约)一律忽略不写;
-    未知 id = ValueError(路由 422)。先全量校验再落盘(写前门,坏入参零写);每次
-    落盘后 load() 重写 env(即时生效)。返回 status() 行。"""
+    未知 id = ValueError(路由 422)。#814 起行可带 name:键缺省 = 保持该行
+    现名(前端未动行只回 {id},不带 name);None/空串 = 清名;非空 strip 后
+    1–40 字,超长 ValueError(路由 422)。先全量校验再落盘(写前门,坏入参零
+    写);每次落盘后 load() 重写 env(即时生效)。返回 status() 行。"""
     if not isinstance(items, list):
         raise ValueError("channels 必须是数组(整表替换)")
     data = _read_store()
     channels = [ch for ch in _channels_of(data) if isinstance(ch, dict)]
-    current = {ch["id"]: ch.get("value") for ch in channels if ch.get("id")}
+    current = {ch["id"]: ch for ch in channels if ch.get("id")}
     validated: list[dict] = []
     for it in items:
         if not isinstance(it, dict):
             raise ValueError("channels 行必须是映射 {id?, value}")
         value = it.get("value")
         cid = it.get("id")
+        raw_name = it.get("name", _KEEP_NAME)   # 键缺省 = 保持现名(#814)
         if cid in _RESERVED_IDS:
             continue   # 合成/只读行(#743 from=env/lark_app):忽略不写,不报错
         if cid is None:
             if value is None:
                 raise ValueError("新增行必须带 value(行不带 id = 新增;value 缺 = 422)")
-            validated.append({"id": secrets.token_hex(4),
-                              "value": _validate_value(value)})
+            row: dict = {"id": secrets.token_hex(4),
+                         "value": _validate_value(value)}
+            name = None if raw_name is _KEEP_NAME else _clean_name(raw_name)
+            if name:
+                row["name"] = name   # name 空/无名不落键(老文件形状不变)
+            validated.append(row)
         elif cid in current:
             # 带已有 id、value 缺省 = 保持现值(前端不可能重填原值;#743 ①)
-            validated.append({"id": cid, "value": _validate_value(value)
-                              if value is not None else current[cid]})
+            row = {"id": cid, "value": _validate_value(value)
+                   if value is not None else current[cid].get("value")}
+            name = (current[cid].get("name") if raw_name is _KEEP_NAME
+                    else _clean_name(raw_name))
+            if isinstance(name, str) and name.strip():
+                row["name"] = name
+            validated.append(row)
         else:
             raise ValueError(f"未知渠道 id(只能改已有行或省略 id 新增): {cid!r}")
     data["channels"] = validated
@@ -196,13 +229,17 @@ def status() -> dict:
             continue
         value = ch.get("value") or ""
         scheme = value.split("://", 1)[0] + "://" if "://" in value else "?"
-        channels.append({
+        row = {
             "id": ch.get("id", ""),
             "kind": _kind_of(value),
             "scheme": scheme,
             "tail4": value[-4:] if value else None,
             "from": "ui",
-        })
+        }
+        name = ch.get("name")
+        if isinstance(name, str) and name.strip():
+            row["name"] = name   # #814:有名才带键(合成行/env 行不带)
+        channels.append(row)
     env = (os.environ.get("IP_RADAR_ALERT_URLS") or "").strip()
     if env:
         channels.append({
@@ -275,12 +312,21 @@ def test_channel(cid: str) -> dict:
     """单渠道测试发送(design §4):文本走 _alerts.push(urls=[该条]);
     kind==lark 且是 https 形 webhook 时同时发一张测试卡片(验证 webhook 腿
     能收 interactive——按钮回调不可用是协议事实,卡片本身能收到即算通,
-    lark-protocol-check ①)。返回 {ok, card_sent(True/False/None)}。"""
-    target = None
-    for ch in _channels_of(_read_store()):
-        if isinstance(ch, dict) and ch.get("id") == cid:
-            target = ch.get("value")
-            break
+    lark-protocol-check ①)。#814 起 cid="env" = 测当前生效 env 值第一条
+    (列表 env 行只读但给测试)。返回 {ok, card_sent(True/False/None)}。"""
+    if cid == "env":
+        # env 合成行「发条测试」(#814:列表行 env 只读但给测试)。值 = 当前
+        # 生效 env 值(多条逗号拼串,测第一条;无生效值 = ValueError → 422)。
+        env = (os.environ.get("IP_RADAR_ALERT_URLS") or "").strip()
+        target = env.split(",")[0] if env else None
+        if not target:
+            raise ValueError("环境变量里没有生效的通知地址")
+    else:
+        target = None
+        for ch in _channels_of(_read_store()):
+            if isinstance(ch, dict) and ch.get("id") == cid:
+                target = ch.get("value")
+                break
     if target is None:
         raise ValueError(f"未知渠道 id: {cid!r}")
     ok = _alerts.push("ipradar: 测试通知", "通知渠道测试(#741);收到即通。",

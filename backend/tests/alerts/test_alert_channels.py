@@ -338,3 +338,87 @@ def test_http_put_env_row_readonly(chan_env, client_as_admin, monkeypatch):
     # 忽略后 UI 列表为空 → 回落本进程 None 快照 → env 移除(env 值不被
     # UI 行顶掉,也不被写入盘 —— 只读行语义)
     assert "IP_RADAR_ALERT_URLS" not in os.environ
+
+
+# ── 显示名 name(#814)──
+
+def test_set_all_name_write_keep_clear(chan_env):
+    """#814 name 契约:写名(strip 落盘);键缺省 = 保持现名;空串/None = 清名
+    且盘上不落 name 键。"""
+    rows = ac.set_all([{"value": "lark://tok-1111", "name": "  运维群 "}])
+    assert rows[0]["name"] == "运维群"
+    assert _store(chan_env)["channels"][0]["name"] == "运维群"
+    cid = rows[0]["id"]
+    # 键缺省 = 保持现名(前端未动行只回 {id},不能被顺手清名)
+    rows = ac.set_all([{"id": cid}])
+    assert rows[0]["name"] == "运维群"
+    # 空串清名;盘上/出参都不带 name 键(老文件形状不变)
+    ac.set_all([{"id": cid, "name": ""}])
+    assert "name" not in _store(chan_env)["channels"][0]
+    assert "name" not in ac.status()["channels"][0]
+    # 显式 None 同空串
+    ac.set_all([{"id": cid, "name": None}])
+    assert "name" not in _store(chan_env)["channels"][0]
+
+
+def test_set_all_name_too_long_rejected_zero_write(chan_env):
+    """strip 后 >40 字 → ValueError;先全量校验再落盘(坏入参零写)。"""
+    with pytest.raises(ValueError):
+        ac.set_all([{"value": "lark://ok", "name": "x" * 41}])
+    assert _store(chan_env) == {}
+
+
+def test_http_put_name_target_row_only(chan_env, client_as_admin):
+    """HTTP 层(#814):未动行 {id}(无 name 键)名字保持;目标行改值带新名
+    生效;路由 model_dump(exclude_unset=True) 保住缺省/显式 null 的区分。"""
+    rows = ac.set_all([{"value": "lark://aaa-1111", "name": "A"},
+                       {"value": "lark://bbb-2222", "name": "B"}])
+    id0, id1 = rows[0]["id"], rows[1]["id"]
+    r = client_as_admin.put("/api/admin/alert-channels", json={
+        "channels": [{"id": id0},
+                     {"id": id1, "value": "lark://ccc-3333", "name": "B2"}]})
+    assert r.status_code == 200
+    body = {c["id"]: c for c in r.json()["channels"]}
+    assert body[id0]["name"] == "A"          # 未动行:名字保持
+    assert body[id1]["name"] == "B2"         # 目标行:新名回显
+    store_rows = _store(chan_env)["channels"]
+    assert [c["name"] for c in store_rows] == ["A", "B2"]
+
+
+def test_http_put_name_too_long_422(chan_env, client_as_admin):
+    """41 字名字 → 422(信封带原因);零写。"""
+    r = client_as_admin.put("/api/admin/alert-channels", json={
+        "channels": [{"value": "lark://ok", "name": "x" * 41}]})
+    assert r.status_code == 422
+    assert "40" in r.text
+    assert _store(chan_env) == {}
+
+
+def test_legacy_file_without_name_roundtrip(chan_env, client_as_admin):
+    """老文件(无 name)读写不变:status() 行不带 name 键;PUT 未动行
+    ({id}) 落盘字节不变(#814 兼容门槛)。"""
+    data = {"channels": [{"id": "old1", "value": "lark://old-9999"}]}
+    (chan_env / "alert_channels.json").write_text(
+        json.dumps(data, indent=2), encoding="utf-8")
+    row = [c for c in ac.status()["channels"] if c["id"] == "old1"][0]
+    assert "name" not in row
+    before = (chan_env / "alert_channels.json").read_text(encoding="utf-8")
+    r = client_as_admin.put("/api/admin/alert-channels",
+                            json={"channels": [{"id": "old1"}]})
+    assert r.status_code == 200
+    assert (chan_env / "alert_channels.json").read_text(encoding="utf-8") == before
+
+
+def test_test_channel_env_row(chan_env, monkeypatch):
+    """#814:env 合成行可发条测试(值 = 当前生效 env 值第一条);无生效值
+    → ValueError。"""
+    import ipdb._alerts as alerts
+    sent = {}
+    monkeypatch.setattr(alerts, "push", lambda t, b, urls=None: sent.update(urls=urls) or True)
+    monkeypatch.setenv("IP_RADAR_ALERT_URLS",
+                       "mailto://a@b.c,lark://second")
+    assert ac.test_channel("env") == {"ok": True, "card_sent": None}
+    assert sent["urls"] == ["mailto://a@b.c"]   # 只测第一条
+    monkeypatch.delenv("IP_RADAR_ALERT_URLS")
+    with pytest.raises(ValueError):
+        ac.test_channel("env")

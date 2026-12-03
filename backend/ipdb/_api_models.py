@@ -296,6 +296,10 @@ class AlertChannelIn(BaseModel):
     长度错误信封不带值）。"""
     id: Optional[str] = None
     value: Optional[str] = Field(default=None, min_length=1)
+    # 显示名(#814):缺省 = 保持该行现名(路由用 model_dump(exclude_unset=True)
+    # 保住「键缺省」与「显式 null」的区分——未动行只回 {id} 不能被顺手清名);
+    # None/空串 = 清名;非空 strip 后 ≤40 字,校验在 _alert_channels.set_all)
+    name: Optional[str] = None
 
 
 class LarkAppCredentialsIn(BaseModel):
