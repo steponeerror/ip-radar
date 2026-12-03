@@ -19,8 +19,10 @@ import { typeOfKind, type ChannelType } from "./notifyFormSchema";
 // - 卡内:该类型地址列表(ui 行可更换/删除/发条测试,env 行只读灰字——
 //   后端 test 不认合成 id 必 422,分叉 C 不放测试钮)+「添加」内联表单
 //   (OpsChannelForm fixedType,「添加渠道」三张单选卡不再作为入口);
-// - 飞书卡展开后:地址列表 + 添加地址,分隔线下是 OpsLarkAppCard 全部内容
-//   (五凭据向导,原页面底部独立卡整段搬进卡里);
+// - 飞书卡展开后分两段(#812):段①「群机器人」= 地址列表 + 添加
+//   (OpsChannelForm fixedType,直接填 key 或 Webhook 地址);border-t 分隔
+//   线下段②「应用机器人(可选)」= OpsLarkAppCard 全部内容(五凭据向导,
+//   原页面底部独立卡整段搬进卡里);
 // - 保存(非「保存并测试」)→ 收起该卡并显示 saved 提示;「保存并测试」
 //   保持展开显示测试结果(keepOpen 语义);删除确认仍用 Modal(值只写不回显,
 //   误删找不回,分叉 H);
@@ -31,7 +33,7 @@ import { typeOfKind, type ChannelType } from "./notifyFormSchema";
 const CARDS: ReadonlyArray<{
   id: ChannelType; kind: string; nameKey: string; addKey: string;
 }> = [
-  { id: "lark", kind: "lark", nameKey: "ops.notify.type.lark", addKey: "ops.notify.addAddress" },
+  { id: "lark", kind: "lark", nameKey: "ops.notify.type.lark", addKey: "ops.notify.addGroupBot" },
   { id: "webhook", kind: "generic", nameKey: "ops.notify.type.webhook", addKey: "ops.notify.addAddress" },
   { id: "email", kind: "email", nameKey: "ops.notify.type.email", addKey: "ops.notify.addPlain" },
 ];
@@ -224,6 +226,14 @@ export default function OpsNotifySection({ onUnauthorized }: { onUnauthorized: (
                 不卸载——卡内 OpsChannelForm / OpsLarkAppCard 的未保存草稿
                 (五凭据向导等)不随收起丢失;aria-controls 的 id 也恒存在 */}
             <div id={panelId} hidden={!open} className="border-t border-zinc-800 px-4 py-3">
+                {/* 飞书卡段①(#812):群机器人(自定义机器人)——地址列表 + 添加
+                    都归这段;webhook / 邮件卡不分段,无此标题 */}
+                {card.id === "lark" && (
+                  <>
+                    <h4 className="text-xs font-medium text-zinc-300">{t("ops.notify.larkSeg.groupBot")}</h4>
+                    <p className="mt-1 text-[11px] text-zinc-500">{t("ops.notify.larkSeg.groupBotDesc")}</p>
+                  </>
+                )}
                 {/* 地址列表(ui 行可换/删/测,env 行只读灰字) */}
                 {rows.length > 0 && (
                   <ul className="divide-y divide-zinc-800/60">
@@ -313,17 +323,20 @@ export default function OpsNotifySection({ onUnauthorized }: { onUnauthorized: (
                   )}
                 </div>
 
-                {/* 飞书卡专属:分隔线下是应用机器人五凭据向导(原页面底部
-                    独立卡整段搬进卡,#808;lark_app 合成行不在上面列表里) */}
+                {/* 飞书卡专属(#812 段②):border-t 分隔线下是应用机器人——
+                    小标题 + 一句说明(原 larkWantButtons 句,从 OpsChannelForm
+                    搬来,避免同屏两份)+ 五凭据向导(原页面底部独立卡整段搬
+                    进卡,#808;lark_app 合成行不在上面列表里) */}
                 {card.id === "lark" && (
-                  <>
-                    <hr className="my-4 border-zinc-800" />
+                  <div className="mt-4 border-t border-zinc-800 pt-3">
+                    <h4 className="text-xs font-medium text-zinc-300">{t("ops.notify.larkSeg.appBot")}</h4>
+                    <p className="mt-1 text-[11px] text-zinc-500">{t("ops.notify.larkWantButtons")}</p>
                     <OpsLarkAppCard
                       larkApp={larkApp}
                       onChanged={(next) => setChannels(next)}
                       onUnauthorized={onUnauthorized}
                     />
-                  </>
+                  </div>
                 )}
             </div>
           </section>
