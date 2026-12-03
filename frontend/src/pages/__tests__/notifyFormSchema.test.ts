@@ -39,6 +39,11 @@ describe("notifyFormSchema — 飞书群机器人(N5)", () => {
     expect(r.errors.url).toBe("ops.notify.larkUrlInvalid");
   });
 
+  it("裸 token 恰 15 位 → 不收(larkUrlInvalid;边界 = ≥16,#813 评审 S-1)", () => {
+    expect(buildChannelValue("lark", { url: "a1B2c3D4e5F6g7H" }).errors.url)
+      .toBe("ops.notify.larkUrlInvalid");
+  });
+
   it("裸 token 含下划线 → 不收(larkUrlInvalid;key 实际形状无下划线,#812)", () => {
     expect(buildChannelValue("lark", { url: "tok_with_underscore123" }).errors.url)
       .toBe("ops.notify.larkUrlInvalid");

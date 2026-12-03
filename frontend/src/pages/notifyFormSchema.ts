@@ -62,9 +62,11 @@ const LARK_WEBHOOK_RE =
   /^https:\/\/(open\.feishu\.cn|open\.larksuite\.com)\/open-apis\/bot\/v2\/hook\/([A-Za-z0-9_-]+)\/?$/;
 
 // 裸 token(#812):不带 scheme、不带斜杠,只有 [A-Za-z0-9-] 且 ≥16 位——
-// 飞书自定义机器人 key 的实际形状;下划线/更短的串不收,避免把别的串误当
-// token。归一成 feishu://(默认飞书国内版——所有者的站是飞书;国际版走
-// lark:// 或整条 larksuite 地址)。归一只发生在 buildLark,校验与拼装同源。
+// 飞书自定义机器人 key 的实际形状。正则出处(#813 评审 S-1):apprise
+// feishu.py:85 的 token 正则是 ^[A-Z0-9_-]+$(i),更宽;这里收窄(无 _、
+// ≥16)是防误收,不是飞书约束;官方示例 token 段为 UUID。归一成
+// feishu://(默认飞书国内版——所有者的站是飞书;国际版走 lark:// 或整条
+// larksuite 地址)。归一只发生在 buildLark,校验与拼装同源。
 const LARK_BARE_TOKEN_RE = /^[A-Za-z0-9-]{16,}$/;
 
 // 邮件加密方式 → apprise 默认端口(email/smtp.py:60-64)

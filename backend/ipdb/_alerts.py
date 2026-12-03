@@ -640,6 +640,14 @@ def _redact_url(url: str) -> str:
     return f"{scheme}://{tail}"
 
 
+def split_urls(raw: str) -> list[str]:
+    """IP_RADAR_ALERT_URLS 切分(#816 评审 P2-1 抽出,唯一真源):逗号/空白
+    分隔多个 URL。test_channel 的 env 分支同用本函数——那边若自行 split
+    (如 `split(",")`),空白分隔的 env 会整串当一条 URL 交给 apprise,
+    假报「发送失败」。空段丢弃。"""
+    return [u for u in re.split(r",\s*|\s+", raw) if u]
+
+
 def push(title: str, body: str, urls: list[str] | None = None) -> bool:
     """apprise 推送出口(约束 5):notify 结果 bool() 化透传,任何异常 False 不抛。
 
@@ -653,7 +661,7 @@ def push(title: str, body: str, urls: list[str] | None = None) -> bool:
     吞异常(含 apprise 未安装的 ImportError),warning 后返回 False。
     """
     if urls is None:
-        urls = [u for u in re.split(r",\s*|\s+", os.environ.get("IP_RADAR_ALERT_URLS", "")) if u]
+        urls = split_urls(os.environ.get("IP_RADAR_ALERT_URLS", ""))
     if not urls:
         return False
     try:
