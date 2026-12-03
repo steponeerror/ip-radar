@@ -315,12 +315,22 @@ function ConfigSection({ onUnauthorized }: { onUnauthorized: () => void }) {
         {pid && owner === kind
           ? renderKeyCell("api_keys", pid)
           : pid && owner != null && (
-              <p className="text-[11px] text-zinc-500">
-                {t("ops.cfg.keyElsewhere", {
-                  provider: pid,
-                  round: owner === "health" ? t("ops.cfg.roundHealth") : t("ops.cfg.roundDiscover"),
-                })}
-              </p>
+              // 归属指引格(#810,所有者 12-03:「这个字的格式下沉了」):原是一行
+              // 11px 灰字裸放在 combobox 下,左列是有边框的密钥格,右列像掉下去
+              // 一截。改成与密钥格同尺寸的外壳(同圆角/内边距/字号,虚线边框
+              // 表示「这里没有输入框」),供应商 id 同样用等宽字体起头,两列底边对齐。
+              <div
+                key={`key-elsewhere-${pid}`}
+                className="flex flex-col gap-2 rounded-md border border-dashed border-zinc-800 bg-zinc-950 p-3 text-xs text-zinc-400"
+              >
+                <span className="font-mono">{pid}</span>
+                <span className="text-[11px] text-zinc-500">
+                  {t("ops.cfg.keyElsewhere", {
+                    provider: pid,
+                    round: owner === "health" ? t("ops.cfg.roundHealth") : t("ops.cfg.roundDiscover"),
+                  })}
+                </span>
+              </div>
             )}
       </div>
     );
