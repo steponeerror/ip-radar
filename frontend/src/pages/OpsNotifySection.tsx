@@ -114,11 +114,16 @@ export default function OpsNotifySection({ onUnauthorized }: { onUnauthorized: (
     setError(null);
     if (!opts.keepOpen) closeForm();
   };
-  // 应用机器人字段体回调(#814):保存 / 清除后表单收起、节头留 saved 提示
-  // (卡片内部的「已保存」细字随卸载消失,节头这句兜底)
+  // 应用机器人字段体回调(#814):保存 / 清除后表单收起;节头 saved 提示
+  // (卡片内部的「已保存」细字随卸载消失,节头这句兜底)。清除不是保存
+  // (#816 评审 S-2):返回行已无 configured 字段(= 刚清除)不挂「已保存——
+  // 通知即刻走新渠道」,那句话对清除不成立
   const onLarkAppChanged = (rows: AlertChannel[]) => {
     setChannels(rows);
-    setSaved(true);
+    const app = rows.find((c) => c.kind === "lark_app");
+    if (app != null && Object.values(app.fields ?? {}).some((f) => f.configured)) {
+      setSaved(true);
+    }
     setError(null);
     closeForm();
   };
@@ -164,10 +169,14 @@ export default function OpsNotifySection({ onUnauthorized }: { onUnauthorized: (
     return type ? t(`ops.notify.kind.${c.kind}`) : c.scheme;
   };
 
-  // 行标题(#814):有名显名,无名回落「类型 ·•••• 尾4」;应用机器人行无
-  // 名字无尾 4,标题位留空(类型 chip 即全部)
+  // 行标题(#814):有名显名,无名回落「类型 ·•••• 尾4」;应用机器人行
+  // 无名字无整体尾 4,但配了 app_id 就显「类型 ·•••• 尾4」(#816 评审 S-9:
+  // 旧卡「已配置(•••• cli_a1)」的信息别丢,列表能看出配的是哪个 app_id)
   const rowTitle = (c: AlertChannel) => {
-    if (c.kind === "lark_app") return null;
+    if (c.kind === "lark_app") {
+      return c.fields?.app_id?.configured
+        ? `${kindName(c)} · •••• ${c.fields.app_id.tail4}` : null;
+    }
     return c.name || `${kindName(c)} · •••• ${c.tail4 ?? ""}`;
   };
 
@@ -341,6 +350,7 @@ export default function OpsNotifySection({ onUnauthorized }: { onUnauthorized: (
             </>
           ) : formOpen.mode === "add" ? (
             <OpsChannelForm
+              key={`${formOpen.mode}:${formType}`}
               mode="add"
               fixedType={formType}
               uiRows={allUiRows}
@@ -351,6 +361,7 @@ export default function OpsNotifySection({ onUnauthorized }: { onUnauthorized: (
             />
           ) : (
             <OpsChannelForm
+              key={`${formOpen.mode}:${formType}`}
               mode="replace"
               replaceRow={formOpen.row}
               uiRows={allUiRows}

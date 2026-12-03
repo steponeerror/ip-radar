@@ -258,7 +258,10 @@ export default function OpsLarkAppCard({ larkApp, onChanged, onUnauthorized }: P
             : testPhase === "fail" ? t("ops.notify.larkApp.testCardFail", { msg: testMsg })
             : t("ops.notify.larkApp.testCard")}
         </button>
-        {larkApp && (
+        {/* 「清除」只在已配置态可见(#816 评审 S-3):larkApp 是后端恒附的
+            合成行,载入后永真,不能拿它判——按存量字段判,首次添加也看得
+            到,才显眼 */}
+        {Object.values(larkApp?.fields ?? {}).some((f) => f.configured) && (
           <button
             type="button"
             disabled={busy}

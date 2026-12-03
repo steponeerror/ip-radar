@@ -91,7 +91,9 @@ describe("L1 · 已配置列表", () => {
     expect(within(rows[3]).queryByRole("button", { name: "Replace" })).toBeNull();
     expect(within(rows[3]).queryByRole("button", { name: "Remove" })).toBeNull();
     expect(within(rows[3]).getByRole("button", { name: "Send test" })).toBeTruthy();
-    // 应用机器人行(已配置):测试卡片 / 更换 / 清除,无「删除」
+    // 应用机器人行(已配置):测试卡片 / 更换 / 清除,无「删除」;标题位
+    // 显 app_id 尾 4(#816 评审 S-9:旧卡「已配置(•••• cli_a1)」的信息别丢)
+    expect(within(rows[4]).getByText("Feishu app bot · •••• cli_a1")).toBeTruthy();
     expect(within(rows[4]).getByRole("button", { name: "Send a test card" })).toBeTruthy();
     expect(within(rows[4]).getByRole("button", { name: "Replace" })).toBeTruthy();
     expect(within(rows[4]).getByRole("button", { name: "Clear" })).toBeTruthy();
@@ -173,6 +175,36 @@ describe("L2–L3 · 添加:载荷整表替换 + 显示名(#814 变异核锚点)
     expect(await screen.findByText("Sent — check the channel")).toBeTruthy();
     // keepOpen:表单保持打开
     expect(screen.getByRole("region", { name: "Add notification" })).toBeTruthy();
+    // P1-2(PR #773 评审回归):第二次点「发条测试」是「重发」——载荷替换
+    // new-9,不新增同值渠道
+    fireEvent.click(within(form).getByRole("button", { name: "Send test" }));
+    await waitFor(() => expect(vi.mocked(putAlertChannels)).toHaveBeenCalledTimes(2));
+    expect(vi.mocked(putAlertChannels).mock.calls[1][0].channels).toEqual([
+      { id: "ch-lark" }, { id: "ch-hook" }, { id: "ch-mail" },
+      { id: "new-9", value: "feishu://abc", name: "" },
+    ]);
+  });
+
+  it("L4b 发条测试后切类型再保存 = 新增一行,不覆盖刚存的行(P1-1:savedId 不跨类型泄漏)", async () => {
+    const saved = [...CHANNELS, { id: "new-9", kind: "lark", scheme: "feishu://", tail4: "zzzz", from: "ui" as const }];
+    vi.mocked(putAlertChannels).mockResolvedValue({ channels: saved });
+    vi.mocked(testAlertChannel).mockResolvedValue({ ok: true, card_sent: null, detail: "" });
+    const form = await openAddForm();
+    fireEvent.change(within(form).getByLabelText("Bot key or webhook URL"), { target: { value: "lark://abc" } });
+    fireEvent.click(within(form).getByRole("button", { name: "Send test" }));
+    await waitFor(() => expect(vi.mocked(testAlertChannel)).toHaveBeenCalledWith("new-9"));
+    // 切类型必须重挂表单(key):否则 savedId=new-9 泄漏到 webhook 保存,
+    // 载荷把 new-9 改值 = 静默覆盖刚存的飞书渠道(#816 评审 P1-1)
+    fireEvent.change(within(form).getByLabelText("Type"), { target: { value: "webhook" } });
+    fireEvent.change(within(form).getByLabelText("Target URL"), { target: { value: "https://example.com/hook" } });
+    fireEvent.click(within(form).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(vi.mocked(putAlertChannels)).toHaveBeenLastCalledWith({
+      channels: [
+        { id: "ch-lark" }, { id: "ch-hook" }, { id: "ch-mail" },
+        { id: "new-9" },   // 刚存的行只回 {id} 保现值
+        { value: "jsons://example.com/hook" },   // webhook 是新增行
+      ],
+    }));
   });
 
   it("L5 更换 = 类型锁定 + 名字预填;清空名字保存 → 载荷 name 空串(后端清名)", async () => {
@@ -183,6 +215,10 @@ describe("L2–L3 · 添加:载荷整表替换 + 显示名(#814 变异核锚点)
     const typeSel = within(form).getByLabelText("Type") as HTMLSelectElement;
     expect(typeSel.disabled).toBe(true);
     expect(typeSel.value).toBe("lark");
+    // write-only(承旧 N10,#816 评审 S-7):更换值框恒空 + 密文
+    const valBox = within(form).getByLabelText("Bot key or webhook URL") as HTMLInputElement;
+    expect(valBox.value).toBe("");
+    expect(valBox.type).toBe("password");
     const nameBox = within(form).getByLabelText("Display name (optional)") as HTMLInputElement;
     expect(nameBox.value).toBe("Ops group");   // 预填
     fireEvent.change(nameBox, { target: { value: "" } });
@@ -268,6 +304,13 @@ describe("L7 · 空状态与删除", () => {
     expect(empties.length).toBeGreaterThanOrEqual(2);   // 节头 + 空状态各一
   });
 
+  it("channels 未载入(挂起)时不渲染空状态(无证据≠清白,P2-2)", async () => {
+    vi.mocked(listAlertChannels).mockReturnValue(new Promise<never>(() => {}));
+    renderSection();
+    await waitFor(() => expect(vi.mocked(listAlertChannels)).toHaveBeenCalled());
+    expect(screen.queryByText(/No notifications yet/i)).toBeNull();
+  });
+
   it("URL 行删除仍走确认框;取消不调,确认后 deleteAlertChannel + 重拉", async () => {
     vi.mocked(deleteAlertChannel).mockResolvedValue(undefined);
     const { container } = renderSection();
@@ -334,8 +377,12 @@ describe("L9 · 应用机器人字段体(承旧 N17–N20,改到表单体语境)
     expect(within(details as HTMLElement).getAllByRole("listitem")).toHaveLength(9);
   });
 
-  it("五项没填全:保存与测试卡片都禁用;半填不发", async () => {
+  it("五项没填全:保存与测试卡片都禁用;半填不发;五凭据框 write-only 密文(承旧 N15,S-7)", async () => {
     const card = await openAppForm();
+    for (const label of ["Verification Token", "Encrypt Key", "App ID (starts with cli_)", "App Secret", "Group chat_id (starts with oc_)"] as const) {
+      expect(within(card).getByLabelText(label)).toHaveAttribute("type", "password");
+      expect(within(card).getByLabelText(label)).toHaveAttribute("autocomplete", "new-password");
+    }
     expect((within(card).getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(true);
     expect((within(card).getByRole("button", { name: "Send a test card" }) as HTMLButtonElement).disabled).toBe(true);
     fireEvent.change(within(card).getByLabelText("App ID (starts with cli_)"),

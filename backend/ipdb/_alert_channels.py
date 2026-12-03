@@ -238,7 +238,9 @@ def status() -> dict:
         }
         name = ch.get("name")
         if isinstance(name, str) and name.strip():
-            row["name"] = name   # #814:有名才带键(合成行/env 行不带)
+            # #814:有名才带键(合成行/env 行不带);回显 strip 与写路径齐
+            # (#816 评审 S-5:手改文件带空白不出海)
+            row["name"] = name.strip()
         channels.append(row)
     env = (os.environ.get("IP_RADAR_ALERT_URLS") or "").strip()
     if env:
@@ -316,9 +318,12 @@ def test_channel(cid: str) -> dict:
     (列表 env 行只读但给测试)。返回 {ok, card_sent(True/False/None)}。"""
     if cid == "env":
         # env 合成行「发条测试」(#814:列表行 env 只读但给测试)。值 = 当前
-        # 生效 env 值(多条逗号拼串,测第一条;无生效值 = ValueError → 422)。
+        # 生效 env 值第一条;切分同 _alerts.push 一源(_alerts.split_urls,
+        # #816 评审 P2-1:逗号/空白都认,自写 split 会假报发送失败);
+        # 无生效值 = ValueError → 422。
         env = (os.environ.get("IP_RADAR_ALERT_URLS") or "").strip()
-        target = env.split(",")[0] if env else None
+        targets = _alerts.split_urls(env)
+        target = targets[0] if targets else None
         if not target:
             raise ValueError("环境变量里没有生效的通知地址")
     else:

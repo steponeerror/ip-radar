@@ -331,6 +331,9 @@ class AlertChannelOut(_Out):
     scheme: str
     tail4: Optional[str] = None
     configured_from: str = Field(alias="from")   # "ui" | "env"
+    # name 刻意不声明(#816 评审 S-8,同 FieldOut 理由):status() 只对有名行
+    # 写键,声明 default=None 会给每行恒补 name:null(老文件形状红线);
+    # 无名行靠 extra=allow 透传时自然不带键,HTTP 层有断言钉住。
     # lark_app 合成行专有：五凭据逐字段 {configured, tail4}（write-only）
     fields: Optional[dict[str, dict]] = None
 

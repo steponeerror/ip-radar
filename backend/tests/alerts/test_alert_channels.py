@@ -359,6 +359,12 @@ def test_set_all_name_write_keep_clear(chan_env):
     # 显式 None 同空串
     ac.set_all([{"id": cid, "name": None}])
     assert "name" not in _store(chan_env)["channels"][0]
+    # 纯空格同空串 = 清名(#816 评审 S-4:_clean_name strip 后为空;直调 API
+    # 也送得进来,不回 422——「空串 = 清」的意图覆盖它)
+    ac.set_all([{"id": cid, "name": "  运维群 "}])
+    assert _store(chan_env)["channels"][0]["name"] == "运维群"
+    ac.set_all([{"id": cid, "name": "   "}])
+    assert "name" not in _store(chan_env)["channels"][0]
 
 
 def test_set_all_name_too_long_rejected_zero_write(chan_env):
@@ -402,6 +408,12 @@ def test_legacy_file_without_name_roundtrip(chan_env, client_as_admin):
         json.dumps(data, indent=2), encoding="utf-8")
     row = [c for c in ac.status()["channels"] if c["id"] == "old1"][0]
     assert "name" not in row
+    # HTTP 层同钉(#816 评审 S-8):响应经 AlertChannelOut(extra=allow 透传),
+    # 无名行也不许凭空造出 name 键
+    r = client_as_admin.get("/api/admin/alert-channels")
+    assert r.status_code == 200
+    http_row = [c for c in r.json()["channels"] if c["id"] == "old1"][0]
+    assert "name" not in http_row
     before = (chan_env / "alert_channels.json").read_text(encoding="utf-8")
     r = client_as_admin.put("/api/admin/alert-channels",
                             json={"channels": [{"id": "old1"}]})
@@ -419,6 +431,12 @@ def test_test_channel_env_row(chan_env, monkeypatch):
                        "mailto://a@b.c,lark://second")
     assert ac.test_channel("env") == {"ok": True, "card_sent": None}
     assert sent["urls"] == ["mailto://a@b.c"]   # 只测第一条
+    # 空白分隔同源切分(#816 评审 P2-1:与 _alerts.push 同用 split_urls,
+    # 自写 split(",") 会把整串当一条 URL 假报发送失败)
+    monkeypatch.setenv("IP_RADAR_ALERT_URLS",
+                       "mailto://a@b.c lark://second")
+    assert ac.test_channel("env") == {"ok": True, "card_sent": None}
+    assert sent["urls"] == ["mailto://a@b.c"]   # 只发首条
     monkeypatch.delenv("IP_RADAR_ALERT_URLS")
     with pytest.raises(ValueError):
         ac.test_channel("env")

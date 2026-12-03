@@ -12,9 +12,11 @@ import {
 } from "./notifyFormSchema";
 
 // 添加 / 更换渠道的内联表单(#768 设计稿 §2.2–§2.5;#808 扩 fixedType):
-// - Props 是判别联合(PR #809 评审 P2-3 选 A):add 恒带 fixedType(每个
-//   渠道卡自带添加入口,直进该类型字段),replace 恒带 replaceRow——原
-//   「三张单选卡选类型」路径自 #808 起零调用方,已删除;
+// - Props 是判别联合(PR #809 评审 P2-3 选 A):add 恒带 fixedType、
+//   replace 恒带 replaceRow——原「三张单选卡选类型」路径自 #808 起零调
+//   用方,已删除。#814 重做后渠道卡不存在了:类型由父级(OpsNotifySection)
+//   的下拉定,fixedType 即父级所选;父层还负责用 key={`${mode}:${type}`}
+//   换类型时重挂本表单(否则 savedId 跨类型泄漏,#816 评审 P1-1);
 // - 地址在前端拼(notifyFormSchema 纯函数,拼法表 §2.4),提交值只有一条
 //   白名单 scheme 开头的串;
 // - 保存 = 一次 PUT(载荷带全现有 ui 行 {id} 保现值,新增行只带 value);
@@ -174,8 +176,8 @@ export default function OpsChannelForm(props: Props) {
               feishu.cn/hc/zh-CN/articles/360024984973
             </a>
           </p>
-          {/* larkWantButtons 句已搬进飞书卡段②的小标题下(#812 分两段),
-              不再随表单出现——否则同屏两份 */}
+          {/* larkWantButtons(#813 P2-1 改口)只在 lark_app 表单体上方渲染
+              (父级 OpsNotifySection),URL 类表单不带——否则同屏两份 */}
         </div>
       )}
 
