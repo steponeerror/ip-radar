@@ -10,7 +10,8 @@
   IP_RADAR_OPS_CATALOG_CMD 测试面注入假 dump),dump 失败兜底 #140 五值闭集
   (catalog_source=fallback 显式标注);PUT 未知 provider/模型 422,先校验后
   落盘(坏入参零写);
-- key 永不回显:GET/PUT 出参 api_keys/tool_keys 只 {configured, tail4}(沿
+- key 永不回显:GET/PUT 出参 api_keys/tool_keys 只 {configured, tail4, from}
+  (api_keys;tool_keys 无 from——env 通道不入状态面,#815 PR② §E;沿
   TokenStatus 先例);响应/错误消息绝无完整 key;api_keys 空串/缺省 = 保持
   不改(无清除面);tool_keys 值非空校验(空串 422;槽闭集 {jina},PR3a);
 - 优先级链:配置 > 进程 effective env > models.mjs 缺省(env 兜底链不动);
@@ -169,8 +170,8 @@ def test_update_api_keys_persists_and_reports_tail4(cfg, ops_env, fake_catalog):
     JSON 无完整 key;部分更新未涉家保留。"""
     st = cfg.update(api_keys={"fake-prov": "sk-live-AAAA", "zai-coding-cn": "sk-zai-BBBB"})
     assert st["api_keys"] == {
-        "fake-prov": {"configured": True, "tail4": "AAAA"},
-        "zai-coding-cn": {"configured": True, "tail4": "BBBB"},
+        "fake-prov": {"configured": True, "tail4": "AAAA", "from": "config"},
+        "zai-coding-cn": {"configured": True, "tail4": "BBBB", "from": "config"},
     }
     assert "sk-live-AAAA" not in json.dumps(st, ensure_ascii=False)
     disk = json.loads((ops_env / "ops" / CONFIG_FILE).read_text(encoding="utf-8"))
@@ -186,7 +187,7 @@ def test_update_blank_key_keeps_current(cfg, ops_env, fake_catalog):
     cfg.update(api_keys={"fake-prov": "sk-first-AAAA"})
     cfg.update(api_keys={"fake-prov": "", "zai-coding-cn": "   "})
     st = cfg.status()
-    assert st["api_keys"] == {"fake-prov": {"configured": True, "tail4": "AAAA"}}
+    assert st["api_keys"] == {"fake-prov": {"configured": True, "tail4": "AAAA", "from": "config"}}
     disk = json.loads((ops_env / "ops" / CONFIG_FILE).read_text(encoding="utf-8"))
     assert disk["api_keys"] == {"fake-prov": "sk-first-AAAA"}
 
@@ -258,12 +259,29 @@ def test_legacy_zai_api_key_alias_read(cfg, ops_env, fake_catalog):
     同家并存时 api_keys 赢;update 不改写/不清除旧字段。"""
     _plant(ops_env, {"zai_api_key": "sk-legacy-7777"})
     st = cfg.status()
-    assert st["api_keys"]["zai-coding-cn"] == {"configured": True, "tail4": "7777"}
+    assert st["api_keys"]["zai-coding-cn"] == {"configured": True, "tail4": "7777", "from": "config"}
     cfg.update(api_keys={"zai-coding-cn": "sk-new-2222"})
     st = cfg.status()
     assert st["api_keys"]["zai-coding-cn"]["tail4"] == "2222"  # api_keys 赢
     disk = json.loads((ops_env / "ops" / CONFIG_FILE).read_text(encoding="utf-8"))
     assert disk["zai_api_key"] == "sk-legacy-7777"  # 旧字段原样保留
+
+
+def test_status_from_env_fallback_vs_disk_config(cfg, ops_env, fake_catalog, monkeypatch):
+    """#815 PR②(§E 选项 1)from 字段:ZAI_CODING_CN_API_KEY 在 env、盘上无该键
+    → 兜底兑入行 from="env"(页面只读不给清除,Q18);盘上有该键 → from="config"
+    (页面可更换/清除;盘上赢,even env 同时在)。tool_keys 无 from(env 通道
+    不入状态面,_ops_config 既有口径)。"""
+    monkeypatch.setenv("ZAI_CODING_CN_API_KEY", "sk-zai-EEEE")
+    st = cfg.status()
+    assert st["api_keys"]["zai-coding-cn"]["from"] == "env"
+    assert st["api_keys"]["zai-coding-cn"]["configured"] is True
+    cfg.update(api_keys={"zai-coding-cn": "sk-zai-DDDD"})
+    st = cfg.status()
+    assert st["api_keys"]["zai-coding-cn"] == {
+        "configured": True, "tail4": "DDDD", "from": "config"}
+    cfg.update(tool_keys={"jina": "jkey-FFFF"})
+    assert "from" not in cfg.status()["tool_keys"]["jina"]
 
 
 def test_status_env_fallback_key_and_models(cfg, ops_env, fake_catalog, monkeypatch):
@@ -272,7 +290,7 @@ def test_status_env_fallback_key_and_models(cfg, ops_env, fake_catalog, monkeypa
     monkeypatch.setenv("ZAI_CODING_CN_API_KEY", "env-fallback-key-7777")
     monkeypatch.setenv("OPS_MODEL_HEALTH", "fake-prov/fake-7b")
     st = cfg.status()
-    assert st["api_keys"]["zai-coding-cn"] == {"configured": True, "tail4": "7777"}
+    assert st["api_keys"]["zai-coding-cn"] == {"configured": True, "tail4": "7777", "from": "env"}
     assert st["model_health"] == "fake-prov/fake-7b"
     assert st["model_discover"] == DEFAULT_DISCOVER  # env 未设 → 缺省
     monkeypatch.setenv("OPS_MODEL_HEALTH", "glm-5.3-flash")  # 裸值 env 归一
@@ -377,7 +395,7 @@ def test_put_then_get_roundtrip_no_key_echo(admin_env, client_as_admin):
         "api_keys": {"fake-prov": "sk-route-SECRET-4321"}})
     assert r.status_code == 200
     assert "sk-route-SECRET-4321" not in r.text
-    assert r.json()["api_keys"]["fake-prov"] == {"configured": True, "tail4": "4321"}
+    assert r.json()["api_keys"]["fake-prov"] == {"configured": True, "tail4": "4321", "from": "config"}
     g = client_as_admin.get("/api/ops/agent-config")
     assert g.status_code == 200
     assert "sk-route-SECRET-4321" not in g.text
@@ -401,7 +419,7 @@ def test_put_blank_key_keeps_current(admin_env, client_as_admin):
     r = client_as_admin.put("/api/ops/agent-config",
                             json={"model_discover": "glm-5.3", "api_keys": {"fake-prov": ""}})
     assert r.status_code == 200
-    assert r.json()["api_keys"]["fake-prov"] == {"configured": True, "tail4": "ZZZZ"}
+    assert r.json()["api_keys"]["fake-prov"] == {"configured": True, "tail4": "ZZZZ", "from": "config"}
     assert r.json()["model_discover"] == "zai-coding-cn/glm-5.3"
 
 

@@ -7,7 +7,7 @@ STIX bundle、eval latest 原始报告)保持 dict/Any,漏建模的键也不丢,
 response_model 不会静默过滤掉未声明字段。
 """
 from datetime import datetime
-from typing import Any, Optional
+from typing import Any, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, model_serializer
 
@@ -479,9 +479,17 @@ class OpsItemDecideOut(_Out):
 # token 面 sources-redesign T1）──
 class OpsAgentKeyStatusOut(_Out):
     """key 状态：configured + tail4（≤4 字符）。硬约束：完整 key 永不回显
-    （沿 TokenStatusOut 先例）；空串/缺省 = 保持不改（无清除面）。"""
+    （沿 TokenStatusOut 先例）；空串/缺省 = 保持不改（无清除面）。
+
+    from(#815 PR②,设计稿 §E 所有者裁选项 1):key 来源面 —— "env" = env 兜底
+    链兑入(页面只读,不给清除),"config" = 盘上 agent-config.json(页面可
+    更换/清除)。纯加法:老前端忽略即可;只作用于 api_keys(zai 兜底是唯一
+    env 通道,tool_keys env 不入状态面,_ops_config.status 同律不标)。"""
     configured: bool
     tail4: Optional[str] = None
+    # python 保留字故属性名 key_from + alias="from"(AlertChannelOut 同款,
+    # #743 D1 裁决先例);缺省 None 兼老调用面构造,status() 恒显式标两值
+    key_from: Optional[Literal["config", "env"]] = Field(default=None, alias="from")
 
 
 class OpsModelCostOut(_Out):
@@ -499,6 +507,15 @@ class OpsCatalogModelOut(_Out):
     cost: Optional[OpsModelCostOut] = None
 
 
+class OpsToolKeyStatusOut(_Out):
+    """tool_keys 行(#815 PR② 拆出):同 configured+tail4 但**无 from** —— 工具
+    密钥的 env 通道不入状态面(_ops_config 既有口径),api_keys 的 from 标注
+    (§E 选项 1)只属于供应商 key;复用同模型会让 tool_keys 恒补 from:null
+    (声明 default 会恒补键的同款红线)。"""
+    configured: bool
+    tail4: Optional[str] = None
+
+
 class OpsAgentConfigOut(_Out):
     """GET/PUT /api/ops/agent-config 出参（票 #143 多供应商形状）。model_* =
     有效值（配置 > env > models.mjs 缺省，qualified "provider/model" 归一，
@@ -508,7 +525,7 @@ class OpsAgentConfigOut(_Out):
     model_health: str
     model_discover: str
     api_keys: dict[str, OpsAgentKeyStatusOut]
-    tool_keys: dict[str, OpsAgentKeyStatusOut]  # 发现通道工具 key(PR3a):同型遮蔽 configured+tail4
+    tool_keys: dict[str, OpsToolKeyStatusOut]  # 发现通道工具 key(PR3a):同型遮蔽 configured+tail4;无 from(#815 PR②)
     catalog: dict[str, list[OpsCatalogModelOut]]
     catalog_source: str
 

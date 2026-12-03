@@ -35,6 +35,15 @@ vi.mock("../../api", async () => {
     postOpsReview: vi.fn(),
     // #815 PR①:设置页深链用例会挂载通知子页(OpsNotifySection 从运营页搬入)
     listAlertChannels: vi.fn().mockResolvedValue([]),
+    // #815 PR②:缺省子页用例落供应商页(agent config 拉取接管)
+    getOpsAgentConfig: vi.fn().mockResolvedValue({
+      model_health: "zai-coding-cn/glm-5.3-flash",
+      model_discover: "zai-coding-cn/glm-5.3",
+      api_keys: {},
+      tool_keys: {},
+      catalog: {},
+      catalog_source: "dynamic",
+    }),
   };
 });
 
@@ -147,6 +156,20 @@ describe("AdminPage", () => {
     fireEvent.click(link);
     expect(window.location.search).toBe("?tab=settings&sub=notify");
     expect(screen.getByRole("heading", { name: "Notifications" })).toBeTruthy();
+  });
+
+  // #815 PR②(§A):?tab=settings 无 sub → 缺省落供应商页,地址栏改写规范形
+  it("?tab=settings without sub defaults to the providers sub-page (default sub stays out of the URL)", async () => {
+    window.history.replaceState(null, "", "/admin?tab=settings");
+    mockFetch.mockResolvedValueOnce(me200);
+    renderWithI18n(<AdminPage />);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Sign out" })).toBeTruthy());
+    // 供应商子页在场(Providers 链接 aria-current);缺省不回写进地址栏
+    // (canonicalUrl 只带显式 sub,页面自取第一项,同 §A 缺省口径)
+    expect(screen.getByRole("link", { name: "Providers" })).toHaveAttribute("aria-current", "page");
+    expect(window.location.search).toBe("?tab=settings");
+    // 供应商子页内容异步就绪(agent config 拉取后挂行)
+    expect(await screen.findByRole("heading", { name: "Providers" })).toBeTruthy();
   });
 
   // 票 #815 PR①:未知 tab 回落源管理,地址栏被 replaceState 改写成规范形

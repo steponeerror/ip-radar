@@ -30,12 +30,15 @@ export function OpsProviderCombobox({
   onChange,
   label,
   placeholder,
+  disabled,
 }: {
   items: OpsComboItem[];
   value: string;
   onChange: (id: string) => void;
   label: string;
   placeholder: string;
+  /** 保存期间禁用(#815 PR② 模型页行内两下拉;缺省不禁用)。 */
+  disabled?: boolean;
 }) {
   // 目录随 GET 刷新,collection 按 items 记忆化(createItems 契约:动态数据
   // 包 useMemo,静态才可模块级——Base UI createItems d.ts 注)
@@ -58,6 +61,7 @@ export function OpsProviderCombobox({
         placeholder={placeholder}
         className="w-full"
         showTrigger
+        disabled={disabled}
       />
       <ComboboxContent>
         <ComboboxList>
@@ -69,7 +73,7 @@ export function OpsProviderCombobox({
             )}
           </ComboboxCollection>
         </ComboboxList>
-        <ComboboxEmpty className="py-1 text-[11px]">{t("ops.cfg.comboNoMatch")}</ComboboxEmpty>
+        <ComboboxEmpty className="py-1 text-[11px]">{t("settings.comboNoMatch")}</ComboboxEmpty>
       </ComboboxContent>
     </Combobox.Root>
   );
