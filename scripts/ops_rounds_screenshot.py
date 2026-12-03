@@ -27,7 +27,9 @@ handle_api = build_handle_api({
 httpd = serve_dist(PORT)
 with sync_playwright() as p:
     browser, page = open_admin(p, PORT, handle_api)
-    page.get_by_role("tab", name="轮次").click(timeout=5000)
+    # S-7(#817 评审):子页深链直落(?tab=ops&sub=rounds),不点子页链接
+    page.goto(f"http://127.0.0.1:{PORT}/admin.html?tab=ops&sub=rounds")
+    page.wait_for_timeout(300)
     page.get_by_text("原始信封").click(timeout=8000)  # 展开原始信封(证据不灭失面入镜)
     page.wait_for_timeout(400)  # 相对时间渲染稳定
     body_text = page.inner_text("body")
@@ -36,12 +38,7 @@ with sync_playwright() as p:
     assert "in 3076 · out 854 · 计 3930" in body_text, "用量人话化未渲染:" + body_text[:600]
     page.screenshot(path=str(OUT), full_page=True)
     print("saved:", OUT)
-    # 视觉门 2026-10-21 同根因补收口:发现轮输入清除钮在场可清(role=searchbox 保留)
-    disc = page.get_by_role("searchbox", name="发现轮输入——候选/任务描述")
-    disc.fill("c2")
-    clear = page.get_by_role("button", name="清除搜索")
-    assert clear.is_visible(), "发现轮输入清除钮未渲染"
-    clear.click()
-    assert disc.input_value() == "", "发现轮输入清除钮未清空"
+    # 旧「发现轮输入清除钮」块随 #558 删除(发现轮输入下线;OpsPage.test
+    # 钉驾驶舱无 searchbox,#817 评审 S-7 修批时核实)
     browser.close()
 httpd.shutdown()
