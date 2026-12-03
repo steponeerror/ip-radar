@@ -400,12 +400,21 @@ def test_rank_vs_theta_same_source_set_no_silent_truncation(tmp_path):
     assert "rank_precision_vs_declared" in c
     assert "rank_precision_vs_theta" in c
     # #802 第一步:basin 只披露 —— model 段新键照出;evaluate/契约不碰。
-    # 本夹具 firehol 与 ciarm 票表全同 → EM 落两个对称解盆地(basin_count=2
-    # 是对称性不是 bug),这里钉形状不钉簇数;单解面由
+    # 本夹具 firehol 与 ciarm 票表全同 → s/f 一步贴夹值后 θ0 沿连续流
+    # 不再移动,各次重启 q 随初值散开,0.5 线在这条 θ0 连续流上切出
+    # 阈值性的簇(不是两个自洽解),这里钉形状不钉簇数;单解面由
     # test_basins_single_solution + test_render_md_basin_section 钉。
     m = rep["model"]
     assert m["basin_count"] == len(m["clusters"])
     assert 0.0 < m["modal_share"] <= 1.0
+    # P2-2(#807 修批):modal_share 的值钉死 = 最大簇次数 / 重启总数;
+    # 簇 1 计数与 restarts_detail 簇号同源对拍。
+    assert m["modal_share"] == pytest.approx(
+        max(c["count"] for c in m["clusters"]) / len(m["restarts_detail"]))
+    assert sum(rd["cluster"] == 1 for rd in m["restarts_detail"]) \
+        == m["clusters"][0]["count"]
+    # S-5(#807 修批):逐轮 q 落盘(够样本组口径),簇内极差可回算
+    assert all(rd["q"] for rd in m["restarts_detail"])
     assert all(1 <= rd["cluster"] <= m["basin_count"]
                for rd in m["restarts_detail"])
     # md 面:双解出对照表(簇表 + 够样本组逐组 q 对照)
@@ -457,6 +466,18 @@ def test_fit_two_basins_cluster_assignment():
     assert [c["cluster"] for c in clusters] == [1, 2]
     assert [c["count"] for c in clusters] == [17, 3]
     assert sorted(labels) == [1] * 17 + [2] * 3
+    # P2-2(#807 修批):modal_share 钉 ≈0.85(任务书原本就要求,工作日志
+    # 漏记;最大簇次数 / 重启总数)
+    assert max(c["count"] for c in clusters) / len(labels) \
+        == pytest.approx(0.85)
+    # P2-1(#807 修批):max_within_spread 从数据算 —— 与簇内逐轮 q 的
+    # 直接回算值逐位对拍(实现改成恒 0 即红)
+    elig = sorted(g for g, n in r["n_multi"].items() if n >= cs.N_FLOOR)
+    for cl in clusters:
+        qvals = [run["q"][g] for run, lb in zip(r["runs"], labels)
+                 if lb == cl["cluster"] for g in elig]
+        assert cl["max_within_spread"] == pytest.approx(
+            max(qvals) - min(qvals))
     # 两簇 θ0 不同;x 的 q 一簇高一簇低(0.603 / 0.393)
     assert clusters[0]["theta0"] != clusters[1]["theta0"]
     qx = [c["q"]["x"] for c in clusters]
@@ -504,7 +525,8 @@ def _md_rep(model: dict) -> dict:
 
 def test_render_md_basin_section():
     """#802 第一步:md 的「解盆地」面 —— 单解写「单解,basin_count=1」;
-    双解出对照表(簇号/次数/theta0/f/loglik/贴夹值 + 够样本组逐组 q)。"""
+    双解出对照表(簇号/次数/theta0/f/loglik/贴夹值/簇内极差,被选解在
+    簇号上显形 + 够样本组逐组 q;P2-3:重启表带簇列)。"""
     single = _md_rep({
         "basin_count": 1, "modal_share": 1.0, "clusters": [],
         "restarts_detail": [{"k": 0, "cluster": 1, "theta0": 0.5,
@@ -514,13 +536,15 @@ def test_render_md_basin_section():
     assert "解盆地对照" not in md
 
     two = _md_rep({
-        "basin_count": 2, "modal_share": 0.85,
+        "basin_count": 2, "modal_share": 0.85, "loglik": -413.8,
         "clusters": [
             {"cluster": 1, "count": 17, "theta0": 0.603, "f": 0.98,
              "loglik": -413.8, "n_at_clamp": 2,
+             "max_within_spread": 0.012,
              "q": {"grp:x": 0.603, "grp:a": 0.303}},
             {"cluster": 2, "count": 3, "theta0": 0.393, "f": 0.407,
              "loglik": -545.0, "n_at_clamp": 5,
+             "max_within_spread": 0.034,
              "q": {"grp:x": 0.393, "grp:a": 0.689}},
         ],
         "restarts_detail": [
@@ -531,9 +555,18 @@ def test_render_md_basin_section():
         ]})
     md2 = cs._render_md(two)
     assert "解盆地对照(basin_count=2,modal_share=0.850" in md2
-    assert "| 1 | 17 | 0.603 | 0.980 | -413.800 | 2 |" in md2
+    assert "簇 1 = 最大簇" in md2
+    assert "簇内极差 = 簇内各次重启、够样本组 q 的最大 − 最小" in md2
+    # P2-3:被选解(loglik = 点估计 loglik 的簇)在簇号上显形;
+    # P2-1:簇内极差逐簇打印,不再写死历史实测句
+    assert "| 1(被选) | 17 | 0.603 | 0.980 | -413.800 | 2 | 0.012 |" in md2
+    assert "| 2 | 3 | 0.393 | 0.407 | -545.000 | 5 | 0.034 |" in md2
     assert "| grp:x | 0.603 | 0.393 |" in md2
     assert "| grp:a | 0.303 | 0.689 |" in md2
+    # P2-3:重启表带簇列
+    assert "| k | theta0 | f | loglik | 贴夹值参数数 | 簇 |" in md2
+    assert "| 0 | 0.393 | 0.407 | -545.000 | 5 | 2 |" in md2
+    assert "| 1 | 0.603 | 0.980 | -413.800 | 2 | 1 |" in md2
 
 
 def test_numeric_boundary_cases():
