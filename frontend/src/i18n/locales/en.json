@@ -434,8 +434,6 @@
   "ops.notify.saved": "Saved — notifications use the new channels immediately",
   "ops.notify.loadFailed": "Failed to load notification channels",
   "ops.notify.saveFailed": "Failed to save notification channels",
-  "ops.notify.empty": "No channels yet — click \"Add channel\" to add one",
-  "ops.notify.add": "Add channel",
   "ops.notify.replace": "Replace",
   "ops.notify.remove": "Remove",
   "ops.notify.test": "Send test",
@@ -557,5 +555,11 @@
   "ops.cfg.comboNoMatch": "No matches",
   "ops.cfg.currentNotInCatalog": "{id} (current, not in catalog)",
   "ops.cfg.roundHealth": "Health-round",
-  "ops.cfg.roundDiscover": "Discover-round"
+  "ops.cfg.roundDiscover": "Discover-round",
+  "ops.notify.addAddress": "Add address",
+  "ops.notify.addPlain": "Add",
+  "ops.notify.addTitle": "Add channel · {type}",
+  "ops.notify.cardConfigured": "{n} configured",
+  "ops.notify.cardEnvOnly": "env only",
+  "ops.notify.cardUnset": "Not configured"
 }

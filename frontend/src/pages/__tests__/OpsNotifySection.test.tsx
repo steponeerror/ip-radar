@@ -7,11 +7,13 @@ import {
   putLarkApp, clearLarkApp, testLarkApp,
 } from "../../api";
 
-// 通知渠道面重写(#768;#766 伞票,设计稿 §2/§3/§8.2 N1–N21):
-// 添加 = 三张单选卡选类型 → 该类型表单(地址前端拼,纯函数另测
-// notifyFormSchema.test.ts);逐表单保存(先保存再测);删除有确认;
-// env 行只读无测试钮(后端必 422,分叉 C);飞书应用卡三组 + 九步折叠 +
-// 独立路由保存 / 清除 / 测试卡片(分叉 B/I)。契约夹具照后端 status() 行。
+// 通知渠道面(#768 设计稿 §2/§3;#808 重做为每渠道一张可点开的卡):
+// 三张卡(飞书 / Webhook / 邮件)默认全收起,卡头 = 渠道名 + 状态摘要 +
+// 箭头(aria-expanded),展开状态记 localStorage(ipradar.notify.open);
+// 卡内 = 该类型地址列表 + 「添加」内联表单(OpsChannelForm fixedType,
+// 无三张单选卡入口);飞书卡分隔线下是五凭据向导(OpsLarkAppCard);
+// 保存(非「保存并测试」)收起该卡,保存并测试保持展开;删除有确认。
+// 契约夹具照后端 status() 行;地址拼法纯函数另测 notifyFormSchema.test.ts。
 vi.mock("../../api", async () => {
   const real = await vi.importActual<typeof import("../../api")>("../../api");
   return {
@@ -41,27 +43,35 @@ const LARK_APP = {
   },
 };
 
+// 渠道卡 region aria-label = 渠道类型名(与卡头按钮文案同源)
+const LARK_CARD = "Feishu / Lark group bot";
+const WEBHOOK_CARD = "Generic webhook";
+const EMAIL_CARD = "Email";
+const OPEN_KEY = "ipradar.notify.open";
+
 function renderSection() {
   return renderWithI18n(<OpsNotifySection onUnauthorized={vi.fn()} />);
 }
 
-// 渠道列表行:必须从 ul 取——页面下方九步说明的 <ol> 也是 listitem,
-// 全页找会抢在 channels 载入前命中步骤行(race,曾连坑 N1/N10/N11/N13)
+function cardRegion(name: string): HTMLElement {
+  return screen.getByRole("region", { name });
+}
+
+// 展开某张渠道卡(点卡头)
+function expandCard(name: string) {
+  fireEvent.click(within(cardRegion(name)).getByRole("button", { name: new RegExp(name) }));
+}
+
+// 渠道行:必须从 ul 取——飞书卡内九步说明的 <ol> 也是 listitem,
+// 全页找会抢命中步骤行(#768 时代连坑 N1/N10/N11/N13 的同款 race)
 async function channelRows(container: HTMLElement): Promise<HTMLElement[]> {
   await waitFor(() => expect(container.querySelector("ul > li")).not.toBeNull());
   return Array.from(container.querySelectorAll("ul > li")) as HTMLElement[];
 }
 
-// 打开「添加渠道」表单并选中某张类型卡
-async function openAddForm(typeName: string) {
-  fireEvent.click(await screen.findByRole("button", { name: "Add channel" }));
-  const form = screen.getByRole("region", { name: "Choose a channel type" });
-  fireEvent.click(within(form).getByRole("radio", { name: typeName }));
-  return form;
-}
-
 beforeEach(() => {
   vi.resetAllMocks();
+  localStorage.clear();
   vi.mocked(listAlertChannels).mockResolvedValue({ channels: CHANNELS });
 });
 
@@ -71,11 +81,28 @@ afterEach(() => {
   delete (navigator as { clipboard?: unknown }).clipboard;
 });
 
-describe("N1–N2 · 渠道列表与空态", () => {
-  it("N1 列表行:类型中文名 + 尾 4(title 留原始 scheme 证据);ui 行有更换/删除/发条测试,env 行只有灰字提示", async () => {
+describe("C1–C4 · 渠道卡结构(默认收起 / 展开 / 摘要 / localStorage)", () => {
+  it("C1 默认三张卡全收起:卡头在场、aria-expanded=false,卡内内容不在 DOM", async () => {
     const { container } = renderSection();
+    await waitFor(() => expect(vi.mocked(listAlertChannels)).toHaveBeenCalled());
+    for (const name of [LARK_CARD, WEBHOOK_CARD, EMAIL_CARD]) {
+      expect(cardRegion(name)).toBeTruthy();
+      expect(within(cardRegion(name)).getByRole("button", { expanded: false })).toBeTruthy();
+    }
+    // 收起 = 地址列表与五凭据向导都不在
+    expect(container.querySelector("ul > li")).toBeNull();
+    expect(screen.queryByRole("region", { name: /Lark app/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Replace" })).toBeNull();
+  });
+
+  it("C2 点飞书卡头展开:地址列表(ui 行可换/删/测)+ 五凭据向导在场;再点收起", async () => {
+    const { container } = renderSection();
+    expandCard(LARK_CARD);
+    const header = within(cardRegion(LARK_CARD))
+      .getByRole("button", { name: new RegExp(LARK_CARD) });
+    expect(header.getAttribute("aria-expanded")).toBe("true");
     const rows = await channelRows(container);
-    expect(rows).toHaveLength(2);
+    expect(rows).toHaveLength(1);
     const ui = within(rows[0]);
     expect(ui.getByText("Feishu bot")).toBeTruthy();
     expect(ui.getByText("•••• abcd")).toBeTruthy();
@@ -83,62 +110,113 @@ describe("N1–N2 · 渠道列表与空态", () => {
     expect(ui.getByRole("button", { name: "Replace" })).toBeTruthy();
     expect(ui.getByRole("button", { name: "Remove" })).toBeTruthy();
     expect(ui.getByRole("button", { name: "Send test" })).toBeTruthy();
-    const env = within(rows[1]);
-    expect(env.getByText(/from the environment variable; to test it, add it above/i))
-      .toBeTruthy();
-    expect(env.queryByRole("button", { name: "Remove" })).toBeNull();
-    expect(env.queryByRole("button", { name: "Replace" })).toBeNull();
-    expect(env.queryByRole("button", { name: "Send test" })).toBeNull();
+    // 五凭据向导整段搬进飞书卡内(不再作为页面底部独立卡)
+    expect(screen.getByRole("region", { name: "Feishu / Lark app (decide right on the card)" })).toBeTruthy();
+    // 飞书卡展开不影响别的卡:email 卡仍收起,env 行仍不在 DOM
+    expect(within(cardRegion(EMAIL_CARD)).getByRole("button", { expanded: false })).toBeTruthy();
+    expect(container.textContent).not.toContain("•••• ef01");
+    // 再点收起
+    fireEvent.click(header);
+    expect(container.querySelector("ul > li")).toBeNull();
+    expect(screen.queryByRole("region", { name: /Lark app/i })).toBeNull();
   });
 
-  it("N2 空态:暂无渠道——点「添加渠道」加一条", async () => {
-    vi.mocked(listAlertChannels).mockResolvedValue({ channels: [] });
+  it("C3 卡头状态摘要:有 ui 行 = 已配置 N 条(env 行计入);只有 env 行 = 仅环境变量;没有 = 未配置", async () => {
     renderSection();
-    expect(await screen.findByText(/No channels yet — click "Add channel"/i)).toBeTruthy();
+    await waitFor(() =>
+      expect(within(cardRegion(LARK_CARD)).getByText("1 configured")).toBeTruthy());
+    expect(within(cardRegion(EMAIL_CARD)).getByText("env only")).toBeTruthy();
+    expect(within(cardRegion(WEBHOOK_CARD)).getByText("Not configured")).toBeTruthy();
+  });
+
+  it("C4 展开状态记 localStorage(ipradar.notify.open),重新挂载不丢;收起后清除", async () => {
+    const first = renderSection();
+    expandCard(LARK_CARD);
+    await waitFor(() =>
+      expect(JSON.parse(localStorage.getItem(OPEN_KEY) ?? "[]")).toEqual(["lark"]));
+    first.unmount();
+    const second = renderSection();
+    expect(
+      within(cardRegion(LARK_CARD)).getByRole("button", { expanded: true }),
+    ).toBeTruthy();
+    await waitFor(() =>
+      expect(second.container.querySelector("ul > li")).not.toBeNull()); // 刷新不丢(等 channels 载入)
+    fireEvent.click(within(cardRegion(LARK_CARD)).getByRole("button", { name: new RegExp(LARK_CARD) }));
+    expect(JSON.parse(localStorage.getItem(OPEN_KEY) ?? "[]")).toEqual([]);
   });
 });
 
-describe("N3–N6 · 添加流程:类型卡与飞书表单", () => {
-  it("N3 点「添加渠道」→ 三张类型卡在场,默认未选,字段未出", async () => {
+describe("C5–C6 · 卡内添加(fixedType 直进字段,无单选卡)", () => {
+  it("C5 Webhook 卡「Add address」直接出接收地址字段,不出三张单选卡", async () => {
     renderSection();
-    fireEvent.click(await screen.findByRole("button", { name: "Add channel" }));
-    const form = screen.getByRole("region", { name: "Choose a channel type" });
-    const radios = within(form).getAllByRole("radio");
-    expect(radios).toHaveLength(3);
-    for (const r of radios) expect(r).not.toBeChecked();
-    expect(within(form).queryByLabelText("Webhook URL")).toBeNull();
+    expandCard(WEBHOOK_CARD);
+    fireEvent.click(within(cardRegion(WEBHOOK_CARD)).getByRole("button", { name: "Add address" }));
+    const form = screen.getByRole("region", { name: "Add channel · Generic webhook" });
+    expect(within(form).getByLabelText("Target URL")).toBeTruthy();
+    // 单选卡不再是入口(卡内只有编码方式的 radio,无三张类型卡)
+    for (const typeName of [LARK_CARD, WEBHOOK_CARD, EMAIL_CARD]) {
+      expect(within(form).queryByRole("radio", { name: typeName })).toBeNull();
+    }
   });
 
-  it("N4 选飞书 → 只出 Webhook 地址一个字段 + 官方链接", async () => {
+  it("C6 保存(非保存并测试)→ 该卡收起 + saved 提示", async () => {
+    vi.mocked(putAlertChannels).mockResolvedValue({ channels: CHANNELS });
     renderSection();
-    const form = await openAddForm("Feishu / Lark group bot");
-    expect(within(form).getByLabelText("Webhook URL")).toBeTruthy();
-    const link = within(form).getByRole("link");
-    expect(link.getAttribute("href")).toBe("https://www.feishu.cn/hc/zh-CN/articles/360024984973");
+    expandCard(WEBHOOK_CARD);
+    fireEvent.click(within(cardRegion(WEBHOOK_CARD)).getByRole("button", { name: "Add address" }));
+    const form = screen.getByRole("region", { name: "Add channel · Generic webhook" });
+    fireEvent.change(within(form).getByLabelText("Target URL"),
+      { target: { value: "https://example.com/hook" } });
+    fireEvent.click(within(form).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(vi.mocked(putAlertChannels)).toHaveBeenCalled());
+    expect(await screen.findByText(/Saved — notifications use the new channels immediately/i))
+      .toBeTruthy();
+    await waitFor(() =>
+      expect(within(cardRegion(WEBHOOK_CARD)).getByRole("button", { expanded: false }))
+        .toBeTruthy());
+    expect(screen.queryByRole("region", { name: /Add channel/ })).toBeNull();
   });
+});
+
+describe("N5–N6 · 飞书表单(卡内):地址转换与校验", () => {
+  async function openLarkAdd() {
+    renderSection();
+    expandCard(LARK_CARD);
+    fireEvent.click(within(cardRegion(LARK_CARD)).getByRole("button", { name: "Add address" }));
+    return screen.getByRole("region", { name: "Add channel · Feishu / Lark group bot" });
+  }
 
   it("N5 飞书地址转换:feishu.cn → feishu://;larksuite → lark://;直贴 lark:// 原样(裁决 A)", async () => {
     vi.mocked(putAlertChannels).mockResolvedValue({ channels: CHANNELS });
     renderSection();
+    // 等 channels 载入后再开表单(否则 uiRows 空,保存丢 {id} 保现值行)
+    await waitFor(() =>
+      expect(within(cardRegion(LARK_CARD)).getByText("1 configured")).toBeTruthy());
     const cases: Array<[string, string]> = [
       ["https://open.feishu.cn/open-apis/bot/v2/hook/abc", "feishu://abc"],
       ["https://open.larksuite.com/open-apis/bot/v2/hook/abc", "lark://abc"],
       ["lark://raw-tok", "lark://raw-tok"],
     ];
     for (const [input, expected] of cases) {
-      const form = await openAddForm("Feishu / Lark group bot");
+      expandCard(LARK_CARD);
+      fireEvent.click(within(cardRegion(LARK_CARD)).getByRole("button", { name: "Add address" }));
+      const form = screen.getByRole("region", { name: "Add channel · Feishu / Lark group bot" });
       fireEvent.change(within(form).getByLabelText("Webhook URL"),
         { target: { value: input } });
       fireEvent.click(within(form).getByRole("button", { name: "Save" }));
       await waitFor(() => expect(vi.mocked(putAlertChannels)).toHaveBeenLastCalledWith({
         channels: [{ id: "ch-1" }, { value: expected }],
       }));
+      // C6:保存后卡收起,下一轮重新撩开
+      await waitFor(() =>
+        expect(within(cardRegion(LARK_CARD)).getByRole("button", { expanded: false }))
+          .toBeTruthy());
+      vi.mocked(putAlertChannels).mockClear();
     }
   });
 
   it("N6 飞书地址不合形 → 字段下红字,不 PUT", async () => {
-    renderSection();
-    const form = await openAddForm("Feishu / Lark group bot");
+    const form = await openLarkAdd();
     fireEvent.change(within(form).getByLabelText("Webhook URL"),
       { target: { value: "https://evil.example.com/hook/abc" } });
     fireEvent.click(within(form).getByRole("button", { name: "Save" }));
@@ -153,12 +231,18 @@ describe("N9–N12 · 保存 / 更换 / 删除 / 先保存再测", () => {
     vi.mocked(deleteAlertChannel).mockResolvedValue(undefined);
   });
 
+  async function openLarkAdd() {
+    expandCard(LARK_CARD);
+    fireEvent.click(within(cardRegion(LARK_CARD)).getByRole("button", { name: "Add address" }));
+    return screen.getByRole("region", { name: "Add channel · Feishu / Lark group bot" });
+  }
+
   it("N9 新增保存 = PUT 带全现有 ui 行 {id} + 新 {value};env 行与 lark_app 行不入载荷", async () => {
     vi.mocked(listAlertChannels).mockResolvedValue({
       channels: [...CHANNELS, LARK_APP],
     });
     renderSection();
-    const form = await openAddForm("Feishu / Lark group bot");
+    const form = await openLarkAdd();
     fireEvent.change(within(form).getByLabelText("Webhook URL"),
       { target: { value: "https://open.feishu.cn/open-apis/bot/v2/hook/abc" } });
     fireEvent.click(within(form).getByRole("button", { name: "Save" }));
@@ -170,8 +254,9 @@ describe("N9–N12 · 保存 / 更换 / 删除 / 先保存再测", () => {
     expect(payload?.some((c) => c.id === "lark_app")).toBe(false);
   });
 
-  it("N10 更换 = 打开同类型表单(值框恒空),PUT [{id,value}, …{id}],保存后表单收起", async () => {
+  it("N10 更换 = 卡内打开同类型表单(值框恒空),PUT [{id,value}, …{id}],保存后卡收起", async () => {
     const { container } = renderSection();
+    expandCard(LARK_CARD);
     const rows = await channelRows(container);
     fireEvent.click(within(rows[0]).getByRole("button", { name: "Replace" }));
     const form = screen.getByRole("region", { name: "Replace channel · Feishu / Lark group bot" });
@@ -183,11 +268,15 @@ describe("N9–N12 · 保存 / 更换 / 删除 / 先保存再测", () => {
     await waitFor(() => expect(vi.mocked(putAlertChannels)).toHaveBeenLastCalledWith({
       channels: [{ id: "ch-1", value: "lark://abc" }],
     }));
+    await waitFor(() =>
+      expect(within(cardRegion(LARK_CARD)).getByRole("button", { expanded: false }))
+        .toBeTruthy());
     expect(screen.queryByRole("region", { name: /Replace channel/ })).toBeNull();
   });
 
   it("N11 删除 = 确认框 → deleteAlertChannel → 重拉;取消不调", async () => {
     const { container } = renderSection();
+    expandCard(LARK_CARD);
     const rows = await channelRows(container);
     fireEvent.click(within(rows[0]).getByRole("button", { name: "Remove" }));
     const dialog = screen.getByRole("dialog");
@@ -203,25 +292,26 @@ describe("N9–N12 · 保存 / 更换 / 删除 / 先保存再测", () => {
     await waitFor(() => expect(vi.mocked(listAlertChannels)).toHaveBeenCalledTimes(2));
   });
 
-  it("N12 表单「发条测试」= 先 putAlertChannels 再 testAlertChannel(新 id);ok / fail(+detail)两态", async () => {
+  it("N12 表单「发条测试」= 先 putAlertChannels 再 testAlertChannel(新 id);ok / fail(+detail)两态;卡保持展开", async () => {
     const saved = [...CHANNELS,
       { id: "new-9", kind: "lark", scheme: "feishu://", tail4: "zzzz", from: "ui" as const }];
     vi.mocked(putAlertChannels).mockResolvedValue({ channels: saved });
     vi.mocked(testAlertChannel).mockResolvedValue({ ok: true, card_sent: null, detail: "" });
     renderSection();
-    const form = await openAddForm("Feishu / Lark group bot");
+    const form = await openLarkAdd();
     fireEvent.change(within(form).getByLabelText("Webhook URL"),
       { target: { value: "https://open.feishu.cn/open-apis/bot/v2/hook/abc" } });
     fireEvent.click(within(form).getByRole("button", { name: "Send test" }));
     expect(await screen.findByText("Saving and sending…")).toBeTruthy();
     await waitFor(() => expect(vi.mocked(testAlertChannel)).toHaveBeenCalledWith("new-9"));
     expect(await screen.findByText("Sent — check the channel")).toBeTruthy();
-    // 表单保持打开(保存按钮才收起),列表已更新
-    expect(screen.getByRole("region", { name: "Choose a channel type" })).toBeTruthy();
+    // keepOpen 语义:卡保持展开、表单保持打开(保存按钮才收起)
+    expect(screen.getByRole("region", { name: "Add channel · Feishu / Lark group bot" })).toBeTruthy();
+    expect(within(cardRegion(LARK_CARD)).getByRole("button", { expanded: true })).toBeTruthy();
     // 失败分支:detail 人话透出
     vi.mocked(testAlertChannel).mockResolvedValue(
       { ok: false, card_sent: null, detail: "backend says no" });
-    fireEvent.click(within(screen.getByRole("region", { name: "Choose a channel type" }))
+    fireEvent.click(within(screen.getByRole("region", { name: "Add channel · Feishu / Lark group bot" }))
       .getByRole("button", { name: "Send test" }));
     expect(await screen.findByText("Send failed: backend says no")).toBeTruthy();
     // P1-1(PR #773 评审):第二次点击是「重点」,不是再加一条——载荷必须
@@ -235,9 +325,10 @@ describe("N9–N12 · 保存 / 更换 / 删除 / 先保存再测", () => {
 });
 
 describe("N13 · 列表行发条测试", () => {
-  it("N13 三态 idle→testing→已发 / 失败;env 行无测试钮(N1 已断)", async () => {
+  it("N13 三态 idle→testing→已发 / 失败;env 行无测试钮(C2 语境)", async () => {
     vi.mocked(testAlertChannel).mockResolvedValue({ ok: true, card_sent: true, detail: "" });
     const { container } = renderSection();
+    expandCard(LARK_CARD);
     const rows = await channelRows(container);
     fireEvent.click(within(rows[0]).getByRole("button", { name: "Send test" }));
     expect(within(rows[0]).getByRole("button", { name: "Sending…" })).toBeTruthy();
@@ -252,7 +343,9 @@ describe("N13 · 列表行发条测试", () => {
 describe("N14 · autoComplete 纪律", () => {
   it("N14 凭据框(webhook 地址 / Basic Auth 密码 / SMTP 密码)new-password;非凭据框 off", async () => {
     renderSection();
-    let form = await openAddForm("Generic webhook");
+    expandCard(WEBHOOK_CARD);
+    fireEvent.click(within(cardRegion(WEBHOOK_CARD)).getByRole("button", { name: "Add address" }));
+    let form = screen.getByRole("region", { name: "Add channel · Generic webhook" });
     // S-9(PR #773 评审):三个凭据框除 autocomplete 外还要断 type=password
     expect(within(form).getByLabelText("Target URL")).toHaveAttribute("type", "password");
     expect(within(form).getByLabelText("Target URL")).toHaveAttribute("autocomplete", "new-password");
@@ -260,7 +353,9 @@ describe("N14 · autoComplete 纪律", () => {
     expect(within(form).getByLabelText("Basic Auth password")).toHaveAttribute("type", "password");
     expect(within(form).getByLabelText("Basic Auth password")).toHaveAttribute("autocomplete", "new-password");
     fireEvent.click(within(form).getByRole("button", { name: "Cancel" }));
-    form = await openAddForm("Email");
+    expandCard(EMAIL_CARD);
+    fireEvent.click(within(cardRegion(EMAIL_CARD)).getByRole("button", { name: "Add" }));
+    form = screen.getByRole("region", { name: "Add channel · Email" });
     expect(within(form).getByLabelText("SMTP server")).toHaveAttribute("autocomplete", "off");
     expect(within(form).getByLabelText("Port")).toHaveAttribute("autocomplete", "off");
     expect(within(form).getByLabelText("Account (email address)")).toHaveAttribute("autocomplete", "off");
@@ -271,7 +366,7 @@ describe("N14 · autoComplete 纪律", () => {
   });
 });
 
-describe("N15–N21 · 飞书 / Lark 应用卡", () => {
+describe("N15–N21 · 飞书 / Lark 应用卡(飞书渠道卡展开后)", () => {
   const CARD_NAME = "Feishu / Lark app (decide right on the card)";
   const FIVE = [
     ["Verification Token", "vtok_new"],
@@ -291,6 +386,11 @@ describe("N15–N21 · 飞书 / Lark 应用卡", () => {
     return screen.getByRole("region", { name: CARD_NAME });
   }
 
+  /** 展开飞书渠道卡(向导驻卡内,#808) */
+  function expandLark() {
+    expandCard(LARK_CARD);
+  }
+
   async function fillAllFive() {
     for (const [label, value] of FIVE) {
       fireEvent.change(await screen.findByLabelText(label), { target: { value } });
@@ -299,6 +399,7 @@ describe("N15–N21 · 飞书 / Lark 应用卡", () => {
 
   it("N15 三组标题 + 五框 write-only 密码型;组序 = 回调两个 → 凭证两个 → chat_id", async () => {
     const { container } = renderSection();
+    expandLark();
     const c = card();
     await within(c).findByText("Configured (•••• cli_a1)");   // 等 channels 载入
     expect(within(c).getByText(/Group 1 · Callback/)).toBeTruthy();
@@ -322,6 +423,7 @@ describe("N15–N21 · 飞书 / Lark 应用卡", () => {
 
   it("N16/N21 五项全填保存 → putLarkApp(五字段,独立路由)且五框清空;半填保存禁用不发", async () => {
     renderSection();
+    expandLark();
     await fillAllFive();
     fireEvent.click(within(card()).getByRole("button", { name: "Save" }));
     await waitFor(() => expect(vi.mocked(putLarkApp)).toHaveBeenLastCalledWith({
@@ -340,13 +442,14 @@ describe("N15–N21 · 飞书 / Lark 应用卡", () => {
 
   it("N17 清除 → 确认框 → clearLarkApp → 重拉;URL 行不受牵连", async () => {
     const { container } = renderSection();
+    expandLark();
     const clearBtn = await within(card()).findByRole("button", { name: "Clear" });
     fireEvent.click(clearBtn);
     const dialog = screen.getByRole("dialog");
     fireEvent.click(within(dialog).getByRole("button", { name: "Remove" }));
     await waitFor(() => expect(vi.mocked(clearLarkApp)).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(vi.mocked(listAlertChannels)).toHaveBeenCalledTimes(2));
-    expect(container.querySelectorAll("ul > li")).toHaveLength(2); // URL 行原样
+    expect(container.querySelectorAll("ul > li")).toHaveLength(1); // URL 行原样(只有 lark 卡展开)
     expect(vi.mocked(deleteAlertChannel)).not.toHaveBeenCalled();
   });
 
@@ -355,6 +458,7 @@ describe("N15–N21 · 飞书 / Lark 应用卡", () => {
     Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
     const url = `${window.location.origin}/api/ops/lark/callback`;
     renderSection();
+    expandLark();
     const c = card();
     expect(await within(c).findByText(url)).toBeTruthy();
     const copyBtns = within(c).getAllByRole("button", { name: "Copy" });
@@ -365,6 +469,7 @@ describe("N15–N21 · 飞书 / Lark 应用卡", () => {
 
   it("N19 折叠面板默认收起;展开后 9 步编号在;第 4/7/8 步含对应组指引", async () => {
     const { container } = renderSection();
+    expandLark();
     const details = container.querySelector("details");
     expect(details).not.toHaveAttribute("open");
     fireEvent.click(within(card()).getByText("Setup steps (9)"));
@@ -380,6 +485,7 @@ describe("N15–N21 · 飞书 / Lark 应用卡", () => {
   it("N20 发张测试卡片 → testLarkApp;已发 / 没发出去两态(S-1:五项没填全按钮禁用)", async () => {
     vi.mocked(testLarkApp).mockResolvedValue({ sent: true });
     renderSection();
+    expandLark();
     const c = card();
     // S-1:五项没填全时测试必然 422,按钮禁用(点击无效)——先填全
     expect((within(c).getByRole("button", { name: "Send a test card" }) as HTMLButtonElement).disabled)

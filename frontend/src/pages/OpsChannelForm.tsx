@@ -11,8 +11,10 @@ import {
   type LarkValues, type WebhookValues, type EmailValues,
 } from "./notifyFormSchema";
 
-// 添加 / 更换渠道的内联表单(#768 设计稿 §2.2–§2.5):
-// - 先三张单选卡选类型(原生 radio,只有三类不上拉),再按类型渲染字段;
+// 添加 / 更换渠道的内联表单(#768 设计稿 §2.2–§2.5;#808 扩 fixedType):
+// - 未传 fixedType 时先三张单选卡选类型(原生 radio,只有三类不上拉),
+//   再按类型渲染字段;#808 起每个渠道卡自带添加入口,传 fixedType 后不渲染
+//   单选卡,直接进该类型字段(三张单选卡不再是入口);
 // - 地址在前端拼(notifyFormSchema 纯函数,拼法表 §2.4),提交值只有一条
 //   白名单 scheme 开头的串;
 // - 保存 = 一次 PUT(载荷带全现有 ui 行 {id} 保现值,新增行只带 value);
@@ -32,6 +34,7 @@ type TestPhase = "idle" | "busy" | "ok" | "fail";
 interface Props {
   mode: "add" | "replace";
   replaceRow?: AlertChannel;   // mode === "replace" 时必带(kind 定表单类型)
+  fixedType?: ChannelType;     // #808:固定类型(渠道卡自带入口),不渲染单选卡
   uiRows: AlertChannel[];      // 现有 ui 行(from === "ui";载荷保现值用)
   onSaved: (channels: AlertChannel[], opts: { keepOpen: boolean }) => void;
   onCancel: () => void;
@@ -39,11 +42,11 @@ interface Props {
 }
 
 export default function OpsChannelForm(
-  { mode, replaceRow, uiRows, onSaved, onCancel, onUnauthorized }: Props,
+  { mode, replaceRow, fixedType, uiRows, onSaved, onCancel, onUnauthorized }: Props,
 ) {
   const { t } = useI18n();
   const [type, setType] = useState<ChannelType | null>(
-    mode === "replace" ? typeOfKind(replaceRow?.kind ?? "") : null);
+    mode === "replace" ? typeOfKind(replaceRow?.kind ?? "") : fixedType ?? null);
   const [larkUrl, setLarkUrl] = useState("");
   const [webhook, setWebhook] = useState<WebhookValues>(
     { url: "", encoding: "json", authUser: "", authPassword: "" });
@@ -120,14 +123,16 @@ export default function OpsChannelForm(
   return (
     <section aria-label={mode === "replace"
       ? t("ops.notify.replaceTitle", { type: type != null ? t(typeNameKey(type)) : "" })
-      : t("ops.notify.pickType")}
+      : fixedType != null
+        ? t("ops.notify.addTitle", { type: t(typeNameKey(fixedType)) })
+        : t("ops.notify.pickType")}
       className="mt-3 rounded-md border border-zinc-800 p-4"
     >
       {mode === "replace" ? (
         <p className="text-xs font-semibold text-zinc-200">
           {t("ops.notify.replaceTitle", { type: type != null ? t(typeNameKey(type)) : "" })}
         </p>
-      ) : (
+      ) : fixedType != null ? null : (
         <>
           <p className="text-xs font-semibold text-zinc-200">{t("ops.notify.pickType")}</p>
           <div className="mt-2 grid grid-cols-1 gap-2 md:grid-cols-3">
