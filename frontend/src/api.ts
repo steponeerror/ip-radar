@@ -1013,6 +1013,7 @@ export interface AlertChannel {
   scheme: string; // URL 类:lark:// https:// mailto: json:// form://;lark_app 恒 "lark_app"
   tail4: string | null; // URL 类:完整值尾 4;lark_app 恒 null
   from: "ui" | "env";
+  name?: string; // 显示名(#814;无名不带此键)
   fields?: Record<string, { configured: boolean; tail4: string | null }>; // 仅 lark_app
 }
 
@@ -1041,7 +1042,9 @@ export async function listAlertChannels(): Promise<AlertChannels> {
 // putLarkApp——合并 PUT 的 channels 缺省 [] 会顺手清空 URL 列表)。
 // 返回写后列表(回显尾 4)。
 export async function putAlertChannels(
-  payload: { channels: Array<{ id?: string; value?: string }> },
+  // #814:name = 显示名;未动行只回 {id}(name 键缺省 = 后端保持现名);
+  // 目标行 name 空串 = 清名
+  payload: { channels: Array<{ id?: string; value?: string; name?: string | null }> },
 ): Promise<AlertChannels> {
   return requestJson("/api/admin/alert-channels", {
     method: "PUT",
