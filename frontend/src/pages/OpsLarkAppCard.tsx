@@ -145,7 +145,8 @@ export default function OpsLarkAppCard({ larkApp, onChanged, onUnauthorized }: P
     "w-full rounded-md border border-zinc-700 bg-zinc-950 px-3 py-1.5 font-mono text-xs text-zinc-200 focus:border-emerald-600 focus:outline-none";
 
   return (
-    <section aria-label={t("ops.notify.larkApp.title")} className="mt-8">
+    <section aria-label={t("ops.notify.larkApp.title")} className="mt-2">
+      {/* #808:本卡整段搬进飞书渠道卡内(原页面底部独立卡),间距收窄 */}
       <p className="text-xs font-semibold text-zinc-200">{t("ops.notify.larkApp.title")}</p>
       <p className="mt-1 text-[11px] text-zinc-500">{t("ops.notify.larkApp.botNote")}</p>
       <p className="mt-1 text-[11px] text-zinc-500">{t("ops.notify.larkApp.note")}</p>
