@@ -163,8 +163,8 @@ export default function OpsChannelForm(props: Props) {
               feishu.cn/hc/zh-CN/articles/360024984973
             </a>
           </p>
-          {/* 设计 §2.2:「表单下方一行」(S-11,PR #773 评审;原在地址字段上方) */}
-          <p className="text-[11px] text-zinc-500">{t("ops.notify.larkWantButtons")}</p>
+          {/* larkWantButtons 句已搬进飞书卡段②的小标题下(#812 分两段),
+              不再随表单出现——否则同屏两份 */}
         </div>
       )}
 

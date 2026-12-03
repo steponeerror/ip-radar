@@ -6,7 +6,8 @@
 // 镜像 ipradar:latest / apprise 2.3.0 实测 add()=True,见实现报告):
 // - 飞书群机器人:https://open.feishu.cn/… → feishu://<token>;larksuite →
 //   lark://<token>(apprise 2.3.0 不认整条 feishu.cn URL,add()=False;
-//   用户直贴 feishu:// / lark:// 原样 —— 所有者裁决 A)。
+//   用户直贴 feishu:// / lark:// 原样 —— 所有者裁决 A)。#812 起另收裸
+//   token(≥16 位 [A-Za-z0-9-])→ 归一 feishu://<token>。
 // - 通用 webhook:json[s]:// / form[s]://{enc(u)}:{enc(p)}@host[:port]{path}
 //   ?-{k}={v};query 键加 `-` 前缀才被 apprise 当 GET 参数保留
 //   (custom_json.py:450-456 只消费 qsd-;裸 ?k=v 会被丢);默认端口省略。
@@ -60,6 +61,12 @@ const HOST_SHAPE_RE = /^(?:[A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])$/;
 const LARK_WEBHOOK_RE =
   /^https:\/\/(open\.feishu\.cn|open\.larksuite\.com)\/open-apis\/bot\/v2\/hook\/([A-Za-z0-9_-]+)\/?$/;
 
+// 裸 token(#812):不带 scheme、不带斜杠,只有 [A-Za-z0-9-] 且 ≥16 位——
+// 飞书自定义机器人 key 的实际形状;下划线/更短的串不收,避免把别的串误当
+// token。归一成 feishu://(默认飞书国内版——所有者的站是飞书;国际版走
+// lark:// 或整条 larksuite 地址)。归一只发生在 buildLark,校验与拼装同源。
+const LARK_BARE_TOKEN_RE = /^[A-Za-z0-9-]{16,}$/;
+
 // 邮件加密方式 → apprise 默认端口(email/smtp.py:60-64)
 const MODE_DEFAULT_PORT: Record<EmailMode, number> = {
   starttls: 587,
@@ -88,7 +95,8 @@ export function validateForm(
     else if (
       !LARK_WEBHOOK_RE.test(url) &&
       !url.startsWith("feishu://") &&
-      !url.startsWith("lark://")
+      !url.startsWith("lark://") &&
+      !LARK_BARE_TOKEN_RE.test(url)
     ) {
       errors.url = "ops.notify.larkUrlInvalid";
     }
@@ -159,6 +167,8 @@ export function buildChannelValue(
 function buildLark(v: LarkValues): string {
   const url = v.url.trim();
   if (url.startsWith("feishu://") || url.startsWith("lark://")) return url;
+  // 裸 token(#812):validateForm 已保证形状;默认按飞书国内版归一
+  if (LARK_BARE_TOKEN_RE.test(url)) return `feishu://${url}`;
   // validateForm 已保证匹配;非捕获组的第 2 段 = token
   const m = LARK_WEBHOOK_RE.exec(url)!;
   const scheme = m[1] === "open.feishu.cn" ? "feishu" : "lark";
