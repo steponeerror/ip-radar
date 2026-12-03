@@ -26,6 +26,24 @@ describe("notifyFormSchema — 飞书群机器人(N5)", () => {
     expect(buildChannelValue("lark", { url: "feishu://raw-tok" }).value).toBe("feishu://raw-tok");
   });
 
+  it("裸 token(≥16 位 [A-Za-z0-9-])→ 归一 feishu://<token>(#812,默认飞书国内版)", () => {
+    expect(buildChannelValue("lark", { url: "tok-Abc123456789xyz" }).value)
+      .toBe("feishu://tok-Abc123456789xyz");
+    expect(buildChannelValue("lark", { url: "  a1B2c3D4e5F6g7H8  " }).value)
+      .toBe("feishu://a1B2c3D4e5F6g7H8");
+  });
+
+  it("裸 token 太短(8 位)→ larkUrlInvalid,value null(#812)", () => {
+    const r = buildChannelValue("lark", { url: "shorttok" });
+    expect(r.value).toBeNull();
+    expect(r.errors.url).toBe("ops.notify.larkUrlInvalid");
+  });
+
+  it("裸 token 含下划线 → 不收(larkUrlInvalid;key 实际形状无下划线,#812)", () => {
+    expect(buildChannelValue("lark", { url: "tok_with_underscore123" }).errors.url)
+      .toBe("ops.notify.larkUrlInvalid");
+  });
+
   it("不合形 → 字段错 larkUrlInvalid,value null(不 PUT 由组件保证)", () => {
     const r = buildChannelValue("lark", { url: "https://evil.example.com/hook/abc" });
     expect(r.value).toBeNull();
