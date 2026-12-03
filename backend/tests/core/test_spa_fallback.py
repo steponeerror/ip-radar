@@ -77,6 +77,24 @@ def test_extensionless_admin_serves_admin_html(tmp_path: Path):
     assert resp.text == "ADMIN-SHELL"
 
 
+def test_html_shell_is_cached_but_revalidated(tmp_path: Path):
+    """#811:HTML 壳必须带 Cache-Control: no-cache(可缓存、每次校验)。
+    部署后浏览器拿旧壳子 + 旧哈希资源继续跑几小时的事故(2026-12-03,
+    #810 部署 23 分钟后所有者仍见旧页面)就是壳子没有 Cache-Control、被
+    启发式缓存造成的。三面都钉:/admin(MPA 入口)、/(目录 index)、未知
+    路径回退壳;非 HTML 资源不加这个头(带哈希 assets 照旧长缓存)。"""
+    (tmp_path / "app.js").write_text("console.log(1)")
+    client = _hermetic_client(tmp_path)
+    for path in ("/admin", "/", "/no-such-page"):
+        resp = client.get(path)
+        assert resp.status_code == 200, path
+        assert resp.headers["content-type"].startswith("text/html"), path
+        assert resp.headers["cache-control"] == "no-cache", path
+    asset = client.get("/app.js")
+    assert asset.status_code == 200
+    assert "cache-control" not in asset.headers
+
+
 def test_unknown_path_falls_back_to_index_html(tmp_path: Path):
     """Pretty-path retry must not break the original SPA contract: unknown
     extensionless paths (client-router deep links) still get index.html."""
