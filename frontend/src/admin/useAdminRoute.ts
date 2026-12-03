@@ -91,7 +91,12 @@ export function useAdminRoute() {
   // 自动滚,锚点滚动归供应商页自持(§A 6,PR② 落地)。
   const goTo = useCallback((tab: AdminTabId, sub?: string, anchor?: string) => {
     const next: AdminRoute = { tab, sub: sub ?? null, anchor: anchor ?? null };
-    window.history.pushState(null, "", canonicalUrl(next));
+    const url = canonicalUrl(next);
+    // 同地址不 pushState(评审 P2-2):重复点当前 tab / 当前子页不堆历史;
+    // setRoute 照旧(updater 返回 prev 时不重渲染)
+    if (window.location.pathname + window.location.search + window.location.hash !== url) {
+      window.history.pushState(null, "", url);
+    }
     setRoute(next);
   }, []);
 

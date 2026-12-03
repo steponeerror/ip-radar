@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, act } from "@testing-library/react";
 import { parseAdminUrl, useAdminRoute } from "../useAdminRoute";
 
@@ -102,9 +102,21 @@ describe("useAdminRoute", () => {
 
   it("地址已规范时 replaceState 不触发(链接可分享、无多余历史改写)", () => {
     window.history.replaceState(null, "", "/admin?tab=settings&sub=notify");
-    const before = window.location.href;
+    const replaceSpy = vi.spyOn(window.history, "replaceState");
     render(<RouteProbe />);
-    expect(window.location.href).toBe(before);
+    // 钉「没调」而非「地址相等」(评审 S-3):同 URL 调 replaceState 地址也相等
+    expect(replaceSpy).not.toHaveBeenCalled();
     expect(screen.getByTestId("route").textContent).toBe("settings/notify");
+    replaceSpy.mockRestore();
+  });
+
+  it("同一地址重复 goTo 不堆历史:连点两次 go-settings,history.length 只 +1", () => {
+    const before = window.history.length;
+    render(<RouteProbe />);
+    fireEvent.click(screen.getByRole("button", { name: "go-settings" }));
+    fireEvent.click(screen.getByRole("button", { name: "go-settings" }));
+    expect(screen.getByTestId("route").textContent).toBe("settings/notify");
+    // 评审 P2-2:重复点当前 tab 只留一条历史,后退不被同地址堆层吃掉
+    expect(window.history.length).toBe(before + 1);
   });
 });

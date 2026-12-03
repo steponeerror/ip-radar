@@ -106,6 +106,8 @@ describe("useImmediateSave", () => {
     await clickSave();
     expect(onUnauthorized).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole("alert")).toBeNull();
+    // 评审 S-1:401 分支先回 idle,回执不停在「保存中…」
+    expect(screen.getByTestId("state").textContent).toBe("idle");
   });
 
   it("reset 清错误回 idle(用户改控件后页面调用)", async () => {

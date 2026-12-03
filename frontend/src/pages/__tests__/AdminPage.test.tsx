@@ -139,11 +139,14 @@ describe("AdminPage", () => {
     const link = screen.getByRole("link", { name: "Notifications" });
     expect(link).toHaveAttribute("href", "/admin?tab=settings&sub=notify");
     expect(link).toHaveAttribute("aria-current", "page");
-    expect(await screen.findByRole("heading", { name: "Notification channels" })).toBeTruthy();
-    // 点导航链接:地址栏跟跳且组件不卸载重挂(heading 仍在)
+    // 子页导航可访问名有真键(评审 P1-1:缺键会退成裸键名 ops.subnav.label)
+    expect(screen.getByRole("navigation", { name: "Settings sub-pages" })).toBeTruthy();
+    // #816 重做后节头 = SectionHead h2「Notifications」(旧「Notification channels」标题已不存在)
+    expect(await screen.findByRole("heading", { name: "Notifications" })).toBeTruthy();
+    // 点当前子页链接:不卸载重挂(heading 仍在);同地址 goTo 不 pushState(P2-2)
     fireEvent.click(link);
     expect(window.location.search).toBe("?tab=settings&sub=notify");
-    expect(screen.getByRole("heading", { name: "Notification channels" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Notifications" })).toBeTruthy();
   });
 
   // 票 #815 PR①:未知 tab 回落源管理,地址栏被 replaceState 改写成规范形

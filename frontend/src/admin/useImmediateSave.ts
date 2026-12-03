@@ -71,7 +71,10 @@ export function useImmediateSave<T>(run: () => Promise<T>, options?: {
     } catch (e) {
       if (!mounted.current) return;
       if (isUnauthorized(e)) {
-        unauthRef.current?.(); // 401 不进 error(设计稿 §C),页面踢回登录页
+        // 401 先回 idle(评审 S-1):回执不能停在「保存中…」而实际无请求在飞;
+        // 再交 onUnauthorized 踢回登录页(不进 error,设计稿 §C)
+        setState("idle");
+        unauthRef.current?.();
         return;
       }
       // 错误人话化:opsErrorText 错误码走 ops.err.* 映射,兜底一句固定文案;

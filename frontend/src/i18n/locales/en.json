@@ -280,6 +280,7 @@
   "ops.round.title": "Rounds",
   "ops.round.triggerFailed": "Failed to start round",
   "ops.searchClear": "Clear search",
+  "ops.subnav.label": "Operations sub-pages",
   "ops.tab.archive": "Archive",
   "ops.tab.rounds": "Rounds",
   "ops.tab.settings": "Settings",

@@ -115,6 +115,8 @@ describe("OpsPage — 子 tab 重组(票 #142)", () => {
     // 子页导航(#815 PR①:SubNav 真链接 + aria-current;通知子页已搬去设置顶 tab)
     const rounds = screen.getByRole("link", { name: "Rounds" });
     expect(rounds).toHaveAttribute("aria-current", "page");
+    // 子页导航可访问名有真键(评审 P1-1:缺键会退成裸键名 ops.subnav.label)
+    expect(screen.getByRole("navigation", { name: "Operations sub-pages" })).toBeTruthy();
     expect(screen.getByRole("link", { name: "Pending" }).getAttribute("aria-current")).toBeNull();
     expect(screen.getByRole("link", { name: "Archive" })).toBeTruthy();
     // ①→② 过渡:设置子页暂留运营页(设计稿 §F);通知不在(搬设置页)

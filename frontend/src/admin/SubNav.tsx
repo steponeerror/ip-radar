@@ -21,6 +21,8 @@ export default function SubNav<T extends string>({ ariaLabel, items, current, on
   onSelect: (id: T) => void;
 }) {
   const handleClick = (id: T) => (e: MouseEvent<HTMLAnchorElement>) => {
+    // 修饰键/非左键点击放行浏览器默认(新开标签/窗口);React Router Link 同款条件
+    if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
     e.preventDefault();
     onSelect(id);
   };
