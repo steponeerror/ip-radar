@@ -1310,6 +1310,17 @@ class SpaStaticFiles(StaticFiles):
     /api/* 404s always propagate untouched."""
 
     async def get_response(self, path: str, scope):
+        resp = await self._resolve(path, scope)
+        # #811(2026-12-03):HTML 壳(index.html / admin.html / 回退壳)只许
+        # 「缓存但每次校验」。此前没有 Cache-Control,浏览器按 Last-Modified
+        # 启发式缓存,部署后老壳子引用的老带哈希资源(Caddy 给 assets 的
+        # max-age=14400)能一起再活几小时——#810 部署 23 分钟后所有者仍看到
+        # 旧页面。带哈希的 assets 不动,照旧长缓存。
+        if resp.headers.get("content-type", "").startswith("text/html"):
+            resp.headers["Cache-Control"] = "no-cache"
+        return resp
+
+    async def _resolve(self, path: str, scope):
         try:
             return await super().get_response(path, scope)
         except StarletteHTTPException as exc:
