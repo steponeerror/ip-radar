@@ -30,6 +30,7 @@ from ipdb._eval.monthly import (
     render_leg_status,
     render_scorecard,
     render_steal_parking_diag,
+    report_month,
 )
 
 DAY = 86400
@@ -725,74 +726,134 @@ def _write_sweep(root: Path, round_id: str, *, results=None, raw=None):
     (d / "08-anchor-sweep.json").write_text(body, encoding="utf-8")
 
 
-def test_load_anchor_conflict_picks_latest_health_round_of_month(tmp_path):
-    """本月健康轮(含 -rN 回放)文件名升序取末次;上月轮不入(本月键)。"""
+def test_report_month_is_previous_month():
+    """报告月 = 运行日的前一个月(#803 评审 P1-1 纯函数钉): 月轮 1 日
+    跑、新月零健康轮;越月/越年边界都钉住。变异钉②:改回当月本测红。"""
+    assert report_month(date(2027, 1, 1)) == "2026-12"
+    assert report_month(date(2026, 3, 15)) == "2026-02"
+    assert report_month(date(2026, 1, 31)) == "2025-12"
+
+
+def test_load_anchor_conflict_aggregates_whole_month_not_snapshot(tmp_path):
+    """按报告月聚合记账,非末轮快照(评审 P1-2): 月初轮有 conflict、
+    月末轮没有 → 仍出 1 例(冲突是瞬态,镜像实证 2026-11 三地址全在
+    月中、末轮全 False)。变异钉①:删聚合改回末轮快照本测红。
+    当月键不吃他月轮(月键过滤保持)。"""
     _write_sweep(tmp_path, "2026-12-01-0400-health",
-                 results=[{"ip": "1.1.1.1", "conflict": False}])
-    _write_sweep(tmp_path, "2026-12-02-0400-health-r2",
-                 results=[{"ip": "1.1.1.1", "conflict": True}])
-    _write_sweep(tmp_path, "2026-11-30-0400-health",
+                 results=[{"ip": "8.8.8.8", "conflict": True}])
+    _write_sweep(tmp_path, "2026-12-30-1900-health",
+                 results=[{"ip": "8.8.8.8", "conflict": False}])
+    _write_sweep(tmp_path, "2026-11-30-1900-health",
                  results=[{"ip": "9.9.9.9", "conflict": True}])
     res = load_anchor_conflict(tmp_path, "2026-12")
-    assert res["artifact"] == "2026-12-02-0400-health-r2/08-anchor-sweep.json"
-    assert res["sweep"]["results"][0]["conflict"] is True
+    assert res["ips"] == ["8.8.8.8"]          # 末轮 False 不抹月初的真
+    assert res["conflict_rounds"] == 1 and res["rounds"] == 2
+    assert res["month"] == "2026-12" and res["rounds_no_data"] == 0
 
 
-def test_load_anchor_conflict_no_rounds_none(tmp_path):
+def test_load_anchor_conflict_dedup_ips_and_replay_rounds(tmp_path):
+    """两轮同 IP → 1 例 2 轮;回放轮(-rN,原轮审计)按去尾基轮去重,
+    不抬轮数(宁少算,哲学 3)。"""
+    _write_sweep(tmp_path, "2026-12-05-0400-health",
+                 results=[{"ip": "8.8.8.8", "conflict": True}])
+    _write_sweep(tmp_path, "2026-12-05-0400-health-r2",
+                 results=[{"ip": "8.8.8.8", "conflict": True}])
+    _write_sweep(tmp_path, "2026-12-06-0400-health",
+                 results=[{"ip": "8.8.8.8", "conflict": True}])
+    res = load_anchor_conflict(tmp_path, "2026-12")
+    assert res["ips"] == ["8.8.8.8"]
+    assert res["rounds"] == 2                  # -r2 并入基轮 12-05
+    assert res["conflict_rounds"] == 2
+
+
+def test_load_anchor_conflict_degraded_last_round_still_counts(tmp_path):
+    """评审 P2-2 钉: 末轮是合法 JSON 的失败信封(steps.mjs ANCHOR_SWEEP
+    降级 skipGate 落 {ok:false})不得挡掉整月好件——聚合口径下自然消解:
+    出数 + 计「无读数」,不出哨兵。"""
+    _write_sweep(tmp_path, "2026-12-27-0300-health",
+                 results=[{"ip": "114.114.114.114", "conflict": True}])
+    _write_sweep(tmp_path, "2026-12-30-1900-health",
+                 raw='{"ok": false, "code": "degraded"}')
+    res = load_anchor_conflict(tmp_path, "2026-12")
+    assert res is not None and res["ips"] == ["114.114.114.114"]
+    assert res["rounds_no_data"] == 1 and res["rounds"] == 1
+
+
+def test_load_anchor_conflict_bad_file_skipped_good_kept(tmp_path):
+    """评审 S-1: 坏件跳过、好件照收(聚合口径下第③律:
+    _load_latest_json 同款「末件坏取次新」改写成全月口径)。"""
+    _write_sweep(tmp_path, "2026-12-01-0400-health", raw="{ bad json")
+    _write_sweep(tmp_path, "2026-12-02-0400-health",
+                 results=[{"ip": "1.0.0.1", "conflict": True}])
+    res = load_anchor_conflict(tmp_path, "2026-12")
+    assert res is not None and res["ips"] == ["1.0.0.1"]
+    assert res["rounds_no_data"] == 1
+
+
+def test_load_anchor_conflict_no_usable_rounds_none(tmp_path):
+    """无 rounds/ / 空目录 / 只坏件 → None(整月无可用件,缺件 ≠ 0 例,
+    渲染面出「巡检件缺」哨兵)。"""
     assert load_anchor_conflict(tmp_path, "2026-12") is None  # 无 rounds/
     (tmp_path / "rounds").mkdir()
     assert load_anchor_conflict(tmp_path, "2026-12") is None  # 空目录
     _write_sweep(tmp_path, "2026-12-01-0400-health", raw="{ bad json")
-    assert load_anchor_conflict(tmp_path, "2026-12") is None  # 坏件跳过
+    assert load_anchor_conflict(tmp_path, "2026-12") is None  # 只坏件
 
 
-def test_render_anchor_conflict_counts_conflict_entries():
-    """验收线:月报里的数 = 巡检件 conflict 条数(条数=地址数,一锚一行)。"""
-    res = {"artifact": "r/08-anchor-sweep.json", "sweep": {"results": [
-        {"ip": "8.8.8.8", "conflict": False},
-        {"ip": "223.5.5.5", "conflict": True},
-    ]}}
-    assert render_anchor_conflict(res) == [
-        "- 冲突地址(锚巡检件): 本月 1 例(223.5.5.5;"
+def test_render_anchor_conflict_line_shape_month_and_rounds():
+    """评审 P2-1: 行内显形月份与轮数(月报无月份标签,1 月 1 日出的报告
+    写「本月」会被读成 1 月);行数口径 = 去重地址数,附出现轮数
+    (行形状 = 镜像 2026-11 实证: 3 地址见于 7/91 轮)。"""
+    res = {"month": "2026-11", "rounds": 91, "rounds_no_data": 0,
+           "conflict_rounds": 7,
+           "ips": ["1.0.0.1", "114.114.114.114", "8.8.8.8"]}
+    assert render_anchor_conflict(res, "2026-11") == [
+        "- 冲突地址(锚巡检件 2026-11 月): 3 例(1.0.0.1、114.114.114.114、"
+        "8.8.8.8;出现于 7/91 轮;同时被说坏和说干净,#188 只观测不持门)"]
+
+
+def test_render_anchor_conflict_zero_and_no_data_notes():
+    """部分轮不可用(坏件/降级信封/无字段)→ 照报但写「M 轮无读数」
+    (有轮没证据只写 0 例 = 把缺证据当清白,哲学 2)。变异钉③:删该
+    注记本测红。"""
+    partial = {"month": "2026-12", "rounds": 3, "rounds_no_data": 2,
+               "conflict_rounds": 0, "ips": []}
+    assert render_anchor_conflict(partial, "2026-12") == [
+        "- 冲突地址(锚巡检件 2026-12 月): 0 例(0/3 轮;2 轮无读数;"
+        "同时被说坏和说干净,#188 只观测不持门)"]
+    clean = {"month": "2026-12", "rounds": 3, "rounds_no_data": 0,
+             "conflict_rounds": 0, "ips": []}
+    assert render_anchor_conflict(clean, "2026-12") == [
+        "- 冲突地址(锚巡检件 2026-12 月): 0 例(0/3 轮;"
         "同时被说坏和说干净,#188 只观测不持门)"]
 
 
-def test_render_anchor_conflict_zero_when_fields_present_all_false():
-    res = {"sweep": {"results": [
-        {"ip": "8.8.8.8", "conflict": False},
-        {"ip": "1.1.1.1", "conflict": False},
-    ]}}
-    assert render_anchor_conflict(res) == [
-        "- 冲突地址(锚巡检件): 本月 0 例"]
-
-
-def test_render_anchor_conflict_missing_artifact_or_field_sentinel():
-    """缺件/降级信封(无 results)/旧件无 conflict 字段 → 「巡检件缺」,
-    不得写成 0 例(哲学 2: 无证据即无话)。"""
-    missing = "- 冲突地址(锚巡检件): 巡检件缺"
-    assert render_anchor_conflict(None) == [missing]
-    assert render_anchor_conflict({"sweep": {"code": "degraded"}}) == [missing]
-    assert render_anchor_conflict({"sweep": {"results": [
-        {"ip": "8.8.8.8", "ok": True}]}}) == [missing]  # #188 前旧件形状
+def test_render_anchor_conflict_missing_sentinel_names_month():
+    """整月无可用件 → 「巡检件缺」哨兵,带月份(缺件 ≠ 0 例,哲学 2)。"""
+    assert render_anchor_conflict(None, "2026-12") == [
+        "- 冲突地址(锚巡检件 2026-12 月): 巡检件缺"]
 
 
 def test_monthly_count_equals_sweep_conflict_entries(tmp_path):
-    """盘→渲染往返:巡检件 1 条 conflict → 月报行「本月 1 例」
-    (全库现仅 1 例 223.5.5.5,首月预期 0 或 1;票面验收线)。"""
-    _write_sweep(tmp_path, "2026-12-01-0400-health", results=[
+    """盘→渲染往返(票面验收线): 巡检件 conflict 条数 → 月报「N 例」,
+    行内月份与轮数随件落定(评审 P1-1/P2-1)。"""
+    _write_sweep(tmp_path, "2026-12-15-1100-health", results=[
         {"ip": "8.8.8.8", "conflict": False},
         {"ip": "223.5.5.5", "conflict": True},
     ])
     line = render_anchor_conflict(
-        load_anchor_conflict(tmp_path, "2026-12"))[0]
-    assert "本月 1 例" in line and "223.5.5.5" in line, line
+        load_anchor_conflict(tmp_path, "2026-12"), "2026-12")[0]
+    assert "本月" not in line and "2026-12 月" in line
+    assert "1 例" in line and "223.5.5.5" in line, line
+    assert "出现于 1/1 轮" in line, line
 
 
 def test_md_conflict_lines_after_leg_status_default_none():
     """落点 = 腿级行后/HADES 注记前(判定门 = 锚集全绿率北星行旁);
     缺省 None 不出行(schema-stable)。变异钉:删 compose 里 conflict
     渲染块本测红。"""
-    line = "- 冲突地址(锚巡检件): 本月 0 例"
+    line = ("- 冲突地址(锚巡检件 2026-12 月): 0 例(0/1 轮;"
+            "同时被说坏和说干净,#188 只观测不持门)")
     md = compose_monthly_md(_readout(), [], [], [], [], _header_meta(),
                             conflict_lines=[line])
     assert line in md
