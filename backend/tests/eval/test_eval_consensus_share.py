@@ -18,6 +18,7 @@ from ipdb._eval import config
 from ipdb._eval import consensus_share as cs
 from ipdb._eval.consensus_share import (
     StaleModelInput,
+    _basins,
     bootstrap_ci,
     build_votes,
     em_step,
@@ -398,6 +399,21 @@ def test_rank_vs_theta_same_source_set_no_silent_truncation(tmp_path):
     assert len(rep["model"]["restarts_detail"]) == 20
     assert "rank_precision_vs_declared" in c
     assert "rank_precision_vs_theta" in c
+    # #802 第一步:basin 只披露 —— model 段新键照出;evaluate/契约不碰。
+    # 本夹具 firehol 与 ciarm 票表全同 → EM 落两个对称解盆地(basin_count=2
+    # 是对称性不是 bug),这里钉形状不钉簇数;单解面由
+    # test_basins_single_solution + test_render_md_basin_section 钉。
+    m = rep["model"]
+    assert m["basin_count"] == len(m["clusters"])
+    assert 0.0 < m["modal_share"] <= 1.0
+    assert all(1 <= rd["cluster"] <= m["basin_count"]
+               for rd in m["restarts_detail"])
+    # md 面:双解出对照表(簇表 + 够样本组逐组 q 对照)
+    jpath, mpath = cs.write_artifacts(rep, tmp_path)
+    md = mpath.read_text(encoding="utf-8")
+    assert "解盆地对照" in md
+    assert f"basin_count={m['basin_count']}" in md
+    assert "簇 2 的 q" in md
 
 
 def test_fit_runs_detail_and_selection_rule():
@@ -412,6 +428,112 @@ def test_fit_runs_detail_and_selection_rule():
     for run in r["runs"]:
         assert isinstance(run["n_at_clamp"], int)
         assert 0 <= run["n_at_clamp"] <= 2 + len(r["groups"])
+
+
+def _plant_two_basin_votes():
+    """双解夹具(#802 第一步):x 在**每**章都投票,「abcd 全票章」只占
+    四成、其余是「x + 单个 abcd」章。EM 由此落两个盆地:模态解
+    (θ0≈0.60,20 次重启里 17 次,f 贴 0.98 夹值)与少数解(θ0≈0.39,
+    3 次);x 的 q 一簇高一簇低(knock_knock 12-01 实测
+    q 0.9985/0.0013 的缩小版,出处 #802 设计稿 §1)。同种子同数据
+    → 17/3 划分确定性(random.Random 播种稳定)。"""
+    rng = random.Random(7)
+    votes = []
+    for _ in range(80):                       # 全票章:abcd + x
+        votes.append(frozenset({"a", "b", "c", "d", "x"}))
+    for _ in range(120):                      # 模糊章:x + 单个 abcd
+        votes.append(frozenset({"x", rng.choice("abcd")}))
+    return votes
+
+
+def test_fit_two_basins_cluster_assignment():
+    """#802 第一步:双解夹具上 EM 落两个盆地(17/3,确定性),簇号按
+    次数降序(簇 1 = 多数派);两簇 θ0 不同、x 的 q 一簇高一簇低。
+    选解规则不动:点估计仍取对数似然最高那次(本夹具恰是多数簇)。"""
+    votes = _plant_two_basin_votes()
+    r = fit(votes)
+    labels, clusters = _basins(r["runs"], r["n_multi"])
+    assert len(labels) == 20
+    assert [c["cluster"] for c in clusters] == [1, 2]
+    assert [c["count"] for c in clusters] == [17, 3]
+    assert sorted(labels) == [1] * 17 + [2] * 3
+    # 两簇 θ0 不同;x 的 q 一簇高一簇低(0.603 / 0.393)
+    assert clusters[0]["theta0"] != clusters[1]["theta0"]
+    qx = [c["q"]["x"] for c in clusters]
+    assert max(qx) > 0.55 and min(qx) < 0.45
+    # 选解规则不动:被选解 = 对数似然最高,恰落多数簇
+    best = max(r["runs"], key=lambda x: x["loglik"])
+    assert labels[best["k"]] == 1
+    assert r["loglik"] == clusters[0]["loglik"]
+
+
+def test_basins_single_solution():
+    """单解数据(_plant_votes)下 20 次重启全落一簇:簇 1 = 全部、
+    basin_count=1(报告面 model.basin_count 同源同值)。"""
+    votes = _plant_votes()
+    r = fit(votes)
+    labels, clusters = _basins(r["runs"], r["n_multi"])
+    assert labels == [1] * 20
+    assert len(clusters) == 1
+    assert clusters[0]["count"] == 20
+
+
+def _md_rep(model: dict) -> dict:
+    """_render_md 最小读数件(只带它会读的键;组/源行留空)。"""
+    return {
+        "trial_verdict": {"code": "F3-candidate", "message": "m",
+                          "survival_comparison": "未做"},
+        "criteria": {
+            "stability": [{"from_date": "r1", "to_date": "r2",
+                           "kendall_tau_b": 0.8, "median_abs_delta": 0.05,
+                           "n": 2, "pass": True}],
+            "rank_vs_declared": {"spearman": 0.7, "threshold": 0.6,
+                                 "n": 2, "pass": True},
+            "rank_precision_vs_declared": {"spearman": None,
+                                           "kendall_tau_b": None, "n": 0},
+            "rank_precision_vs_theta": {"spearman": None,
+                                        "kendall_tau_b": None, "n": 0},
+            "sample": {"n_multi_vote": 300, "n_eligible_groups": 2,
+                       "max_restart_spread": 0.1,
+                       "structure_found": True, "pass": True},
+        },
+        "model": {"oc_entangled_share": 0.5, "restarts": 20, **model},
+        "groups": [], "sources": [],
+    }
+
+
+def test_render_md_basin_section():
+    """#802 第一步:md 的「解盆地」面 —— 单解写「单解,basin_count=1」;
+    双解出对照表(簇号/次数/theta0/f/loglik/贴夹值 + 够样本组逐组 q)。"""
+    single = _md_rep({
+        "basin_count": 1, "modal_share": 1.0, "clusters": [],
+        "restarts_detail": [{"k": 0, "cluster": 1, "theta0": 0.5,
+                             "f": 0.1, "loglik": -100.0, "n_at_clamp": 0}]})
+    md = cs._render_md(single)
+    assert "单解,basin_count=1" in md
+    assert "解盆地对照" not in md
+
+    two = _md_rep({
+        "basin_count": 2, "modal_share": 0.85,
+        "clusters": [
+            {"cluster": 1, "count": 17, "theta0": 0.603, "f": 0.98,
+             "loglik": -413.8, "n_at_clamp": 2,
+             "q": {"grp:x": 0.603, "grp:a": 0.303}},
+            {"cluster": 2, "count": 3, "theta0": 0.393, "f": 0.407,
+             "loglik": -545.0, "n_at_clamp": 5,
+             "q": {"grp:x": 0.393, "grp:a": 0.689}},
+        ],
+        "restarts_detail": [
+            {"k": 0, "cluster": 2, "theta0": 0.393, "f": 0.407,
+             "loglik": -545.0, "n_at_clamp": 5},
+            {"k": 1, "cluster": 1, "theta0": 0.603, "f": 0.98,
+             "loglik": -413.8, "n_at_clamp": 2},
+        ]})
+    md2 = cs._render_md(two)
+    assert "解盆地对照(basin_count=2,modal_share=0.850" in md2
+    assert "| 1 | 17 | 0.603 | 0.980 | -413.800 | 2 |" in md2
+    assert "| grp:x | 0.603 | 0.393 |" in md2
+    assert "| grp:a | 0.303 | 0.689 |" in md2
 
 
 def test_numeric_boundary_cases():

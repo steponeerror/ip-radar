@@ -74,6 +74,11 @@ _CI_HOT_ITERS = 50    # bootstrap 热启动步数(设计草案 §4)
 _BUDGET_WALL_S = 300.0    # 预算:墙钟秒(超了只记 over_budget,不设硬闸)
 _BUDGET_RSS_MB = 512.0
 _CLAMP_LO, _CLAMP_HI = 0.02, 0.98   # 参数夹(dsem.py:71-72 同款)
+_BASIN_L1_TOL = 0.5  # 同解判线:两次重启的 q 向量(够样本组逐组)L1 距离
+# 小于它判同一解盆地。出处:#802 设计稿 §1 实测——六轮簇内极差全 0.000
+# (簇内 L1≈0);簇间 L1 实测 12-01 正式件 = 9.04(13 个够样本组)、
+# 双解夹具 = 1.96(5 个够样本组)。线取 0.5:比簇内噪声大两个量级、
+# 比簇间距离小一个量级,两侧都留足余量。只披露,不进任何判定。
 
 
 class StaleModelInput(Exception):
@@ -298,6 +303,54 @@ def _n_at_clamp(theta0: float, f: float, s: dict) -> int:
     (_clamp 返回精确端点,等值判定成立);退化解识别用(#544 评审 S1)。"""
     return sum(1 for v in [theta0, f, *s.values()]
                if v == _CLAMP_LO or v == _CLAMP_HI)
+
+
+def _basins(runs, n_multi):
+    """解盆地聚类(纯函数;#802 第一步,只披露不判定)。对每次重启的
+    q 向量(够样本组逐组)做最近代表聚类:与已有簇代表的 L1 距离
+    < _BASIN_L1_TOL 归该簇,否则自立新簇(按 k 序扫描,确定性)。
+    簇号按簇大小降序重排(并列按首现 k 小者在前),簇 1 = 多数派。
+    出处:#802 设计稿 §1——EM 簇内极差六轮全 0.000(收敛很准),
+    J4 失败 100% 在「簇与簇之间」,所以逐重启比对 q 向量足以分开盆地;
+    选解规则(取对数似然最高)一个字不动,这里只把「有两个解」摆出来。
+    返回 (labels, clusters):labels[i] = runs[i] 的簇号;clusters = 簇
+    摘要列表 {cluster, count, theta0, f, loglik, n_at_clamp, q},代表 =
+    簇内对数似然最高的重启(簇内极差 0.000 时任取同值,取最高是确定性
+    写法),q = 够样本组逐组(组不在 n_multi 时按全组退比,宁披露不缺席)。
+    runs 空返回 ([], [])。"""
+    if not runs:
+        return [], []
+    elig = sorted(g for g, n in n_multi.items() if n >= N_FLOOR) \
+        or sorted(n_multi)
+    reps: list[list[float]] = []
+    raw: list[int] = []
+    for r in runs:
+        qv = [r["q"][g] for g in elig]
+        for ci, rep in enumerate(reps):
+            if sum(abs(a - b) for a, b in zip(qv, rep)) < _BASIN_L1_TOL:
+                raw.append(ci)
+                break
+        else:
+            reps.append(qv)
+            raw.append(len(reps) - 1)
+    first_k: dict[int, int] = {}
+    for r, ci in zip(runs, raw):
+        first_k.setdefault(ci, r["k"])
+    order = sorted(range(len(reps)),
+                   key=lambda ci: (-sum(1 for c in raw if c == ci),
+                                   first_k[ci]))
+    label = {ci: n + 1 for n, ci in enumerate(order)}
+    labels = [label[ci] for ci in raw]
+    clusters = []
+    for ci in order:
+        members = [r for r, c in zip(runs, raw) if c == ci]
+        rep = max(members, key=lambda r: r["loglik"])
+        clusters.append({
+            "cluster": label[ci], "count": len(members),
+            "theta0": rep["theta0"], "f": rep["f"],
+            "loglik": rep["loglik"], "n_at_clamp": rep["n_at_clamp"],
+            "q": {g: rep["q"][g] for g in elig}})
+    return labels, clusters
 
 
 def bootstrap_ci(votes, fitted, B=_CI_B, seed=_CI_SEED):
@@ -655,6 +708,12 @@ def consensus_share_report(model_dir) -> dict:
             [theta_map[s] for s in prec_theta]),
         precision_theta_n=len(prec_theta))
 
+    # #802 第一步(只披露,不进 evaluate / quality_contract):20 次重启
+    # 的解盆地计数与摘要,写盘 restarts_detail 每条带簇号。选解规则、
+    # J4 线、EM 一个字不动;回滚 = 去掉 basin_count/modal_share/clusters
+    # 与 restarts_detail 的 cluster 键。
+    basin_labels, clusters = _basins(fitted["runs"], fitted["n_multi"])
+
     hist_index = _history_file_index(model_dir)   # 出处一次算好,别逐轮重读
     from .__main__ import eval_env as _current_env   # S37 惰导入,免循环
     elapsed = time.monotonic() - t0
@@ -684,10 +743,15 @@ def consensus_share_report(model_dir) -> dict:
             "loglik_gain": gain, "structure_found": structure_found,
             "restarts": _RESTARTS,
             "max_restart_spread": fitted["max_restart_spread"],
+            "basin_count": len(clusters),
+            "modal_share": (max(c["count"] for c in clusters)
+                            / len(fitted["runs"])) if clusters else None,
+            "clusters": clusters,
             "restarts_detail": [
-                {"k": r["k"], "theta0": r["theta0"], "f": r["f"],
+                {"k": r["k"], "cluster": basin_labels[i],
+                 "theta0": r["theta0"], "f": r["f"],
                  "loglik": r["loglik"], "n_at_clamp": r["n_at_clamp"]}
-                for r in fitted["runs"]],
+                for i, r in enumerate(fitted["runs"])],
             "oc_entangled_share": cur["oc_share"],
         },
         "groups": group_rows,
@@ -834,6 +898,39 @@ def _render_md(rep) -> str:
     for r in rep["model"]["restarts_detail"]:
         lines.append(f"| {r['k']} | {r['theta0']:.3f} | {r['f']:.3f} | "
                      f"{r['loglik']:.3f} | {r['n_at_clamp']} |")
+    # 解盆地对照(#802 第一步,只披露):重启表旁摆「两个解」,审查者
+    # 不用复现脚本就能看见 EM 落了几个盆地、各多少次。
+    clusters = rep["model"]["clusters"]
+    lines.append("")
+    if rep["model"]["basin_count"] <= 1:
+        lines.append("解盆地:单解,basin_count=1(各次重启同一解,"
+                     "无两簇对照;只披露不改判定)")
+    else:
+        lines.append(
+            f"解盆地对照(basin_count={rep['model']['basin_count']},"
+            f"modal_share={rep['model']['modal_share']:.3f};"
+            "簇号按次数降序,簇 1 = 多数派;θ0/f/loglik 取簇内对数似然"
+            "最高那次,簇内极差实测全 0.000;选解规则不动):")
+        lines.append("")
+        lines.append("| 簇 | 次数 | theta0 | f | loglik | 贴夹值参数数 |")
+        lines.append("|---|---|---|---|---|---|")
+        for cl in clusters:
+            lines.append(f"| {cl['cluster']} | {cl['count']} | "
+                         f"{cl['theta0']:.3f} | {cl['f']:.3f} | "
+                         f"{cl['loglik']:.3f} | {cl['n_at_clamp']} |")
+        if clusters[0]["q"]:
+            lines.append("")
+            lines.append("够样本组逐组 q 对照(列 = 簇号):")
+            lines.append("")
+            lines.append("| 组 | "
+                         + " | ".join(f"簇 {cl['cluster']} 的 q"
+                                      for cl in clusters) + " |")
+            lines.append("| " + " | ".join("---" for _ in
+                                           range(len(clusters) + 1))
+                         + " |")
+            for g in clusters[0]["q"]:
+                lines.append(f"| {g} | " + " | ".join(
+                    f"{cl['q'][g]:.3f}" for cl in clusters) + " |")
     movers = []
     for g in sorted(q_by_group):
         row = q_by_group[g]
