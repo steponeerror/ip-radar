@@ -97,23 +97,21 @@ export default function OpsNotifySection({ onUnauthorized }: { onUnauthorized: (
   const allUiRows = urlRows.filter((c) => c.from === "ui");
   const rowsOf = (kind: string) => urlRows.filter((c) => c.kind === kind);
 
+  // 展开状态写盘在 setState 外做(PR #809 评审 S-4:updater 要纯,
+  // StrictMode 双调 updater 会写两次——幂等,但纪律上不该)
   const toggleCard = (id: string) => {
-    setOpenCards((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id); else next.add(id);
-      localStorage.setItem(OPEN_KEY, JSON.stringify([...next]));
-      return next;
-    });
+    const next = new Set(openCards);
+    if (next.has(id)) next.delete(id); else next.add(id);
+    setOpenCards(next);
+    localStorage.setItem(OPEN_KEY, JSON.stringify([...next]));
   };
 
   const collapseCard = (id: string) => {
-    setOpenCards((prev) => {
-      if (!prev.has(id)) return prev;
-      const next = new Set(prev);
-      next.delete(id);
-      localStorage.setItem(OPEN_KEY, JSON.stringify([...next]));
-      return next;
-    });
+    if (!openCards.has(id)) return;
+    const next = new Set(openCards);
+    next.delete(id);
+    setOpenCards(next);
+    localStorage.setItem(OPEN_KEY, JSON.stringify([...next]));
   };
 
   const removeConfirmed = () => {
@@ -153,8 +151,11 @@ export default function OpsNotifySection({ onUnauthorized }: { onUnauthorized: (
   };
 
   // 卡头状态摘要(#808):有 ui 行 = 已配置 N 条;只有 env 行 = 仅环境变量
-  // (env 行也占一条渠道,计入 N);都没有 = 未配置
+  // (env 行也占一条渠道,计入 N);都没有 = 未配置。
+  // channels 还没载入(或载入失败)时返回空串、卡头不渲染摘要(PR #809
+  // 评审 P2-1,哲学 2:无证据≠清白——不知道就别说「未配置」)
   const cardSummary = (kind: string) => {
+    if (channels == null) return "";
     const rows = rowsOf(kind);
     if (rows.length === 0) return t("ops.notify.cardUnset");
     const uiCount = rows.filter((c) => c.from === "ui").length;
@@ -191,31 +192,38 @@ export default function OpsNotifySection({ onUnauthorized }: { onUnauthorized: (
       {/* 三张渠道卡(#808):默认全收起;卡头可点,展开状态记 localStorage */}
       {CARDS.map((card) => {
         const rows = rowsOf(card.kind);
-      const open = openCards.has(card.id);
+        const open = openCards.has(card.id);
         const panelId = `notify-card-${card.id}`;
         // 更换表单归属:被更换行的 kind 落在这张卡才在卡内渲染
         const replacing = formOpen?.mode === "replace"
           && typeOfKind(formOpen.row.kind) === card.id ? formOpen.row : null;
         return (
           <section key={card.id} aria-label={t(card.nameKey)} className="mt-3 rounded-md border border-zinc-800">
-            <button
-              type="button"
-              aria-expanded={open}
-              aria-controls={panelId}
-              onClick={() => toggleCard(card.id)}
-              className="flex w-full items-center gap-x-3 px-4 py-3 text-left"
-            >
-              <span
-                aria-hidden
-                className={`shrink-0 text-[10px] text-zinc-500 transition-transform ${open ? "rotate-90" : ""}`}
+            {/* APG 手风琴:标题 heading 内包 button(PR #809 评审 S-3) */}
+            <h3 className="m-0">
+              <button
+                type="button"
+                aria-expanded={open}
+                aria-controls={panelId}
+                onClick={() => toggleCard(card.id)}
+                className="flex w-full items-center gap-x-3 px-4 py-3 text-left"
               >
-                ▶
-              </span>
-              <span className="text-xs font-semibold text-zinc-200">{t(card.nameKey)}</span>
-              <span className="ml-auto shrink-0 text-[11px] text-zinc-500">{cardSummary(card.kind)}</span>
-            </button>
-            {open && (
-              <div id={panelId} className="border-t border-zinc-800 px-4 py-3">
+                <span
+                  aria-hidden
+                  className={`shrink-0 text-[10px] text-zinc-500 transition-transform ${open ? "rotate-90" : ""}`}
+                >
+                  ▶
+                </span>
+                <span className="text-xs font-semibold text-zinc-200">{t(card.nameKey)}</span>
+                {cardSummary(card.kind) !== "" && (
+                  <span className="ml-auto shrink-0 text-[11px] text-zinc-500">{cardSummary(card.kind)}</span>
+                )}
+              </button>
+            </h3>
+            {/* 面板常挂用 hidden 收合(PR #809 评审 P2-2/S-3):收起只藏
+                不卸载——卡内 OpsChannelForm / OpsLarkAppCard 的未保存草稿
+                (五凭据向导等)不随收起丢失;aria-controls 的 id 也恒存在 */}
+            <div id={panelId} hidden={!open} className="border-t border-zinc-800 px-4 py-3">
                 {/* 地址列表(ui 行可换/删/测,env 行只读灰字) */}
                 {rows.length > 0 && (
                   <ul className="divide-y divide-zinc-800/60">
@@ -317,8 +325,7 @@ export default function OpsNotifySection({ onUnauthorized }: { onUnauthorized: (
                     />
                   </>
                 )}
-              </div>
-            )}
+            </div>
           </section>
         );
       })}

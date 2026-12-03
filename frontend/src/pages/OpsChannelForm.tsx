@@ -12,9 +12,9 @@ import {
 } from "./notifyFormSchema";
 
 // 添加 / 更换渠道的内联表单(#768 设计稿 §2.2–§2.5;#808 扩 fixedType):
-// - 未传 fixedType 时先三张单选卡选类型(原生 radio,只有三类不上拉),
-//   再按类型渲染字段;#808 起每个渠道卡自带添加入口,传 fixedType 后不渲染
-//   单选卡,直接进该类型字段(三张单选卡不再是入口);
+// - Props 是判别联合(PR #809 评审 P2-3 选 A):add 恒带 fixedType(每个
+//   渠道卡自带添加入口,直进该类型字段),replace 恒带 replaceRow——原
+//   「三张单选卡选类型」路径自 #808 起零调用方,已删除;
 // - 地址在前端拼(notifyFormSchema 纯函数,拼法表 §2.4),提交值只有一条
 //   白名单 scheme 开头的串;
 // - 保存 = 一次 PUT(载荷带全现有 ui 行 {id} 保现值,新增行只带 value);
@@ -23,30 +23,41 @@ import {
 // 凭据框(webhook 地址 / 各密码)= type=password + new-password;
 // 非凭据(主机、端口、账号、收件人)= autoComplete="off"(#399 同律,G-09/D-06)。
 
-const TYPES: ReadonlyArray<{ id: ChannelType; nameKey: string; descKey: string }> = [
-  { id: "lark", nameKey: "ops.notify.type.lark", descKey: "ops.notify.type.larkDesc" },
-  { id: "webhook", nameKey: "ops.notify.type.webhook", descKey: "ops.notify.type.webhookDesc" },
-  { id: "email", nameKey: "ops.notify.type.email", descKey: "ops.notify.type.emailDesc" },
+const TYPES: ReadonlyArray<{ id: ChannelType; nameKey: string }> = [
+  { id: "lark", nameKey: "ops.notify.type.lark" },
+  { id: "webhook", nameKey: "ops.notify.type.webhook" },
+  { id: "email", nameKey: "ops.notify.type.email" },
 ];
 
 type TestPhase = "idle" | "busy" | "ok" | "fail";
 
-interface Props {
-  mode: "add" | "replace";
-  replaceRow?: AlertChannel;   // mode === "replace" 时必带(kind 定表单类型)
-  fixedType?: ChannelType;     // #808:固定类型(渠道卡自带入口),不渲染单选卡
-  uiRows: AlertChannel[];      // 现有 ui 行(from === "ui";载荷保现值用)
-  onSaved: (channels: AlertChannel[], opts: { keepOpen: boolean }) => void;
-  onCancel: () => void;
-  onUnauthorized: () => void;
-}
+type Props =
+  | {
+      mode: "add";
+      fixedType: ChannelType;   // 渠道卡自带入口,直进该类型字段
+      uiRows: AlertChannel[];   // 现有 ui 行(from === "ui";载荷保现值用)
+      onSaved: (channels: AlertChannel[], opts: { keepOpen: boolean }) => void;
+      onCancel: () => void;
+      onUnauthorized: () => void;
+    }
+  | {
+      mode: "replace";
+      replaceRow: AlertChannel; // 被更换的行(kind 定表单类型)
+      uiRows: AlertChannel[];
+      onSaved: (channels: AlertChannel[], opts: { keepOpen: boolean }) => void;
+      onCancel: () => void;
+      onUnauthorized: () => void;
+    };
 
-export default function OpsChannelForm(
-  { mode, replaceRow, fixedType, uiRows, onSaved, onCancel, onUnauthorized }: Props,
-) {
+export default function OpsChannelForm(props: Props) {
+  const { mode, uiRows, onSaved, onCancel, onUnauthorized } = props;
   const { t } = useI18n();
-  const [type, setType] = useState<ChannelType | null>(
-    mode === "replace" ? typeOfKind(replaceRow?.kind ?? "") : fixedType ?? null);
+  // 类型判别联合后恒定:P2-3 起无单选卡,add = fixedType、replace = 被换行
+  // 的 kind(未知 kind 回 null → 保存钮禁用,与旧行为一致)
+  const type: ChannelType | null =
+    props.mode === "add"
+      ? props.fixedType
+      : typeOfKind(props.replaceRow.kind);
   const [larkUrl, setLarkUrl] = useState("");
   const [webhook, setWebhook] = useState<WebhookValues>(
     { url: "", encoding: "json", authUser: "", authPassword: "" });
@@ -80,7 +91,7 @@ export default function OpsChannelForm(
     // 新增且无去重,新增后重复点「发条测试」若再 push 裸 {value},每次都
     // 会多加一条同值渠道;targetId 命中已有行即改为替换)。
     // targetId 为空(新增模式首次提交)才追加 {value} 新行。
-    const targetId = mode === "replace" ? replaceRow?.id : savedId;
+    const targetId = props.mode === "replace" ? props.replaceRow.id : savedId;
     const payload: Array<{ id?: string; value?: string }> = uiRows.map((r) =>
       r.id === targetId ? { id: r.id, value } : { id: r.id });
     if (targetId == null) payload.push({ value });
@@ -121,44 +132,16 @@ export default function OpsChannelForm(
   );
 
   return (
-    <section aria-label={mode === "replace"
-      ? t("ops.notify.replaceTitle", { type: type != null ? t(typeNameKey(type)) : "" })
-      : fixedType != null
-        ? t("ops.notify.addTitle", { type: t(typeNameKey(fixedType)) })
-        : t("ops.notify.pickType")}
+    <section
+      aria-label={props.mode === "replace"
+        ? t("ops.notify.replaceTitle", { type: type != null ? t(typeNameKey(type)) : "" })
+        : t("ops.notify.addTitle", { type: t(typeNameKey(props.fixedType)) })}
       className="mt-3 rounded-md border border-zinc-800 p-4"
     >
-      {mode === "replace" ? (
+      {props.mode === "replace" && (
         <p className="text-xs font-semibold text-zinc-200">
           {t("ops.notify.replaceTitle", { type: type != null ? t(typeNameKey(type)) : "" })}
         </p>
-      ) : fixedType != null ? null : (
-        <>
-          <p className="text-xs font-semibold text-zinc-200">{t("ops.notify.pickType")}</p>
-          <div className="mt-2 grid grid-cols-1 gap-2 md:grid-cols-3">
-            {TYPES.map((card) => (
-              <label key={card.id}
-                className={`flex cursor-pointer flex-col gap-1 rounded-md border px-3 py-2 text-xs transition-colors ${
-                  type === card.id
-                    ? "border-emerald-500/60 text-zinc-200"
-                    : "border-zinc-700 text-zinc-400 hover:border-emerald-500/40"
-                }`}
-              >
-                <span className="flex items-center gap-2 font-semibold">
-                  <input
-                    type="radio"
-                    name="channel-type"
-                    aria-label={t(card.nameKey)}
-                    checked={type === card.id}
-                    onChange={() => { setType(card.id); setErrors({}); }}
-                  />
-                  {t(card.nameKey)}
-                </span>
-                <span className="text-[11px] font-normal text-zinc-500">{t(card.descKey)}</span>
-              </label>
-            ))}
-          </div>
-        </>
       )}
 
       {type === "lark" && (

@@ -43,7 +43,8 @@ const LARK_APP = {
   },
 };
 
-// 渠道卡 region aria-label = 渠道类型名(与卡头按钮文案同源)
+// 渠道卡 region aria-label = 渠道类型名(与卡头按钮文案同源);
+// 面板常挂用 hidden 收合(PR #809 评审 P2-2:收起不卸载,草稿不丢)
 const LARK_CARD = "Feishu / Lark group bot";
 const WEBHOOK_CARD = "Generic webhook";
 const EMAIL_CARD = "Email";
@@ -63,10 +64,26 @@ function expandCard(name: string) {
 }
 
 // 渠道行:必须从 ul 取——飞书卡内九步说明的 <ol> 也是 listitem,
-// 全页找会抢命中步骤行(#768 时代连坑 N1/N10/N11/N13 的同款 race)
+// 全页找会抢命中步骤行(#768 时代连坑 N1/N10/N11/N13 的同款 race);
+// P2-2 起面板常挂,还要滤掉 hidden 面板里的行(如 email 卡的 env 行)
 async function channelRows(container: HTMLElement): Promise<HTMLElement[]> {
-  await waitFor(() => expect(container.querySelector("ul > li")).not.toBeNull());
-  return Array.from(container.querySelectorAll("ul > li")) as HTMLElement[];
+  const visibleRows = () => Array.from(container.querySelectorAll("ul > li"))
+    .filter((li) => li.closest("[id^='notify-card-']")?.hasAttribute("hidden") !== true);
+  await waitFor(() => expect(visibleRows().length).toBeGreaterThan(0));
+  return visibleRows() as HTMLElement[];
+}
+
+// P2-2:三张面板 hidden 态收合——收起 = 面板带 hidden,不卸载
+function panelsHidden(container: HTMLElement) {
+  for (const id of ["notify-card-lark", "notify-card-webhook", "notify-card-email"]) {
+    const panel = container.querySelector(`#${id}`);
+    expect(panel).not.toBeNull();
+    expect(panel?.hasAttribute("hidden")).toBe(true);
+  }
+}
+
+function panelOpen(container: HTMLElement, id: string) {
+  expect(container.querySelector(`#${id}`)?.hasAttribute("hidden")).toBe(false);
 }
 
 beforeEach(() => {
@@ -82,15 +99,16 @@ afterEach(() => {
 });
 
 describe("C1–C4 · 渠道卡结构(默认收起 / 展开 / 摘要 / localStorage)", () => {
-  it("C1 默认三张卡全收起:卡头在场、aria-expanded=false,卡内内容不在 DOM", async () => {
+  it("C1 默认三张卡全收起:卡头在场、aria-expanded=false,三张面板全带 hidden", async () => {
     const { container } = renderSection();
     await waitFor(() => expect(vi.mocked(listAlertChannels)).toHaveBeenCalled());
     for (const name of [LARK_CARD, WEBHOOK_CARD, EMAIL_CARD]) {
       expect(cardRegion(name)).toBeTruthy();
       expect(within(cardRegion(name)).getByRole("button", { expanded: false })).toBeTruthy();
     }
-    // 收起 = 地址列表与五凭据向导都不在
-    expect(container.querySelector("ul > li")).toBeNull();
+    // 收起 = 面板 hidden(P2-2 起面板常挂,不再是「不在 DOM」);hidden 使
+    // 卡内地址行 / 五凭据向导不可达(queryByRole 找不到)
+    panelsHidden(container);
     expect(screen.queryByRole("region", { name: /Lark app/i })).toBeNull();
     expect(screen.queryByRole("button", { name: "Replace" })).toBeNull();
   });
@@ -112,12 +130,12 @@ describe("C1–C4 · 渠道卡结构(默认收起 / 展开 / 摘要 / localStora
     expect(ui.getByRole("button", { name: "Send test" })).toBeTruthy();
     // 五凭据向导整段搬进飞书卡内(不再作为页面底部独立卡)
     expect(screen.getByRole("region", { name: "Feishu / Lark app (decide right on the card)" })).toBeTruthy();
-    // 飞书卡展开不影响别的卡:email 卡仍收起,env 行仍不在 DOM
+    // 飞书卡展开不影响别的卡:email 卡仍收起(hidden 面板内的 env 行不可达)
     expect(within(cardRegion(EMAIL_CARD)).getByRole("button", { expanded: false })).toBeTruthy();
-    expect(container.textContent).not.toContain("•••• ef01");
-    // 再点收起
+    expect(container.querySelector("#notify-card-email")?.hasAttribute("hidden")).toBe(true);
+    // 再点收起:面板只藏不卸载(P2-2)
     fireEvent.click(header);
-    expect(container.querySelector("ul > li")).toBeNull();
+    panelsHidden(container);
     expect(screen.queryByRole("region", { name: /Lark app/i })).toBeNull();
   });
 
@@ -127,6 +145,42 @@ describe("C1–C4 · 渠道卡结构(默认收起 / 展开 / 摘要 / localStora
       expect(within(cardRegion(LARK_CARD)).getByText("1 configured")).toBeTruthy());
     expect(within(cardRegion(EMAIL_CARD)).getByText("env only")).toBeTruthy();
     expect(within(cardRegion(WEBHOOK_CARD)).getByText("Not configured")).toBeTruthy();
+  });
+
+  it("P2-1 channels 未载入(挂起)时,三张卡头不渲染「未配置」摘要(无证据≠清白)", async () => {
+    vi.mocked(listAlertChannels).mockReturnValue(new Promise(() => {})); // 永挂起
+    renderSection();
+    await waitFor(() => expect(vi.mocked(listAlertChannels)).toHaveBeenCalled());
+    for (const name of [LARK_CARD, WEBHOOK_CARD, EMAIL_CARD]) {
+      expect(within(cardRegion(name)).queryByText("Not configured")).toBeNull();
+    }
+  });
+
+  it("S-2 localStorage 展开状态坏值({bad)回落全收起,不抛", async () => {
+    localStorage.setItem(OPEN_KEY, "{bad");
+    const { container } = renderSection();
+    await waitFor(() => expect(vi.mocked(listAlertChannels)).toHaveBeenCalled());
+    for (const name of [LARK_CARD, WEBHOOK_CARD, EMAIL_CARD]) {
+      expect(within(cardRegion(name)).getByRole("button", { expanded: false })).toBeTruthy();
+    }
+    panelsHidden(container);
+  });
+
+  it("P2-2 收起不丢草稿:五凭据框填入 → 点卡头收起 → 再展开,输入还在", async () => {
+    vi.mocked(listAlertChannels).mockResolvedValue({ channels: [...CHANNELS, LARK_APP] });
+    const { container } = renderSection();
+    expandCard(LARK_CARD);
+    await screen.findByLabelText("Verification Token"); // 等 channels 载入
+    fireEvent.change(screen.getByLabelText("Verification Token"), { target: { value: "vtok_draft" } });
+    fireEvent.change(screen.getByLabelText("App Secret"), { target: { value: "sec_draft" } });
+    // 点卡头收起:面板 hidden,组件不卸载(旧条件渲染这里会清掉草稿)
+    fireEvent.click(within(cardRegion(LARK_CARD)).getByRole("button", { name: new RegExp(LARK_CARD) }));
+    expect(container.querySelector("#notify-card-lark")?.hasAttribute("hidden")).toBe(true);
+    // 再展开,草稿还在
+    fireEvent.click(within(cardRegion(LARK_CARD)).getByRole("button", { name: new RegExp(LARK_CARD) }));
+    panelOpen(container, "notify-card-lark");
+    expect((screen.getByLabelText("Verification Token") as HTMLInputElement).value).toBe("vtok_draft");
+    expect((screen.getByLabelText("App Secret") as HTMLInputElement).value).toBe("sec_draft");
   });
 
   it("C4 展开状态记 localStorage(ipradar.notify.open),重新挂载不丢;收起后清除", async () => {
@@ -139,8 +193,7 @@ describe("C1–C4 · 渠道卡结构(默认收起 / 展开 / 摘要 / localStora
     expect(
       within(cardRegion(LARK_CARD)).getByRole("button", { expanded: true }),
     ).toBeTruthy();
-    await waitFor(() =>
-      expect(second.container.querySelector("ul > li")).not.toBeNull()); // 刷新不丢(等 channels 载入)
+    await waitFor(() => panelOpen(second.container, "notify-card-lark")); // 刷新不丢(等 channels 载入)
     fireEvent.click(within(cardRegion(LARK_CARD)).getByRole("button", { name: new RegExp(LARK_CARD) }));
     expect(JSON.parse(localStorage.getItem(OPEN_KEY) ?? "[]")).toEqual([]);
   });
@@ -162,6 +215,10 @@ describe("C5–C6 · 卡内添加(fixedType 直进字段,无单选卡)", () => {
   it("C6 保存(非保存并测试)→ 该卡收起 + saved 提示", async () => {
     vi.mocked(putAlertChannels).mockResolvedValue({ channels: CHANNELS });
     renderSection();
+    // 等 channels 载入后再开表单(否则 uiRows 空,载荷丢 {id} 保现值行;
+    // P1-1 断言抓的就是这个时序)
+    await waitFor(() =>
+      expect(within(cardRegion(LARK_CARD)).getByText("1 configured")).toBeTruthy());
     expandCard(WEBHOOK_CARD);
     fireEvent.click(within(cardRegion(WEBHOOK_CARD)).getByRole("button", { name: "Add address" }));
     const form = screen.getByRole("region", { name: "Add channel · Generic webhook" });
@@ -171,6 +228,11 @@ describe("C5–C6 · 卡内添加(fixedType 直进字段,无单选卡)", () => {
     await waitFor(() => expect(vi.mocked(putAlertChannels)).toHaveBeenCalled());
     expect(await screen.findByText(/Saved — notifications use the new channels immediately/i))
       .toBeTruthy();
+    // P1-1(PR #809 评审):跨类型载荷契约——Webhook 卡保存也必须带飞书 ui
+    // 行 {id}(PUT 是整表替换;只传本卡类型的 uiRows 会清空飞书渠道,即
+    // 工作日志里自查纠掉的那版。ch-1 是飞书行,只有全类型 uiRows 才带得上)
+    const payload = vi.mocked(putAlertChannels).mock.calls[0][0].channels;
+    expect(payload?.some((c) => c.id === "ch-1")).toBe(true);
     await waitFor(() =>
       expect(within(cardRegion(WEBHOOK_CARD)).getByRole("button", { expanded: false }))
         .toBeTruthy());
@@ -201,6 +263,9 @@ describe("N5–N6 · 飞书表单(卡内):地址转换与校验", () => {
       expandCard(LARK_CARD);
       fireEvent.click(within(cardRegion(LARK_CARD)).getByRole("button", { name: "Add address" }));
       const form = screen.getByRole("region", { name: "Add channel · Feishu / Lark group bot" });
+      // S-1(PR #809 评审):飞书官方帮助链接随表单在场(N4 删除时把断言带丢了)
+      expect(within(form).getByRole("link")).toHaveAttribute(
+        "href", "https://www.feishu.cn/hc/zh-CN/articles/360024984973");
       fireEvent.change(within(form).getByLabelText("Webhook URL"),
         { target: { value: input } });
       fireEvent.click(within(form).getByRole("button", { name: "Save" }));
@@ -441,7 +506,7 @@ describe("N15–N21 · 飞书 / Lark 应用卡(飞书渠道卡展开后)", () =>
   });
 
   it("N17 清除 → 确认框 → clearLarkApp → 重拉;URL 行不受牵连", async () => {
-    const { container } = renderSection();
+    renderSection();
     expandLark();
     const clearBtn = await within(card()).findByRole("button", { name: "Clear" });
     fireEvent.click(clearBtn);
@@ -449,7 +514,9 @@ describe("N15–N21 · 飞书 / Lark 应用卡(飞书渠道卡展开后)", () =>
     fireEvent.click(within(dialog).getByRole("button", { name: "Remove" }));
     await waitFor(() => expect(vi.mocked(clearLarkApp)).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(vi.mocked(listAlertChannels)).toHaveBeenCalledTimes(2));
-    expect(container.querySelectorAll("ul > li")).toHaveLength(1); // URL 行原样(只有 lark 卡展开)
+    // URL 行原样(P2-2 起面板常挂:只在展开的飞书卡内数 ul 行,别把
+    // hidden 的 email 卡 env 行数进来)
+    expect(cardRegion(LARK_CARD).querySelectorAll("ul > li")).toHaveLength(1);
     expect(vi.mocked(deleteAlertChannel)).not.toHaveBeenCalled();
   });
 
