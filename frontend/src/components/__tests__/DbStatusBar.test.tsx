@@ -85,3 +85,27 @@ describe("DbStatusBar read-only public bar", () => {
     waitFor(() => {});
   });
 });
+
+// #844:768 窄容器下「(过期)」被拆行、状态栏挤成 49px——时间戳+「(过期)」
+// 成组 whitespace-nowrap,外层 flex-wrap 落第二行。jsdom 量不了布局,钉类名。
+describe("DbStatusBar narrow-width two-line layout (#844)", () => {
+  it("groups updated-time + stale marker in a nowrap group inside a flex-wrap bar", async () => {
+    vi.mocked(getDbStatus).mockResolvedValueOnce({
+      last_updated: "2026-09-01T00:00:00Z", total_records: 1,
+      scalar_records: 1, threat_records: 0, asset_records: 0,
+      is_stale: true, warming_up: false, warnings: [],
+    });
+    const { container } = renderWithI18n(<DbStatusBar />);
+    // 等 stale 态上屏(状态请求落地后再查结构)
+    await screen.findByText(/\(stale\)/i);
+    // 外层条 flex-wrap(窄容器换两行)
+    expect(container.querySelector("div.flex-wrap")).not.toBeNull();
+    // 「(过期)」与时间戳同处一个 whitespace-nowrap 组(要拆一起拆)。
+    // #853 修批 S-6:组不再经 stale 文本反向定位(那样 toContain("(stale)")
+    // 恒真),直接取组元素按内容断言——变异(删 nowrap 组)本用例即红
+    const group = container.querySelector("div.whitespace-nowrap");
+    expect(group).not.toBeNull();
+    expect(group).toHaveTextContent(/\(stale\)|\(过期\)/);
+    expect(group!.textContent).toContain("2026-09-01");
+  });
+});
