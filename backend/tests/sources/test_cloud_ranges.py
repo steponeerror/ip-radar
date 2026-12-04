@@ -1,10 +1,11 @@
-"""cloud_ranges — 五家云厂商融合源(数据面:harvest/rebuild/query)。
+"""cloud_ranges — 八家云厂商融合源(数据面:harvest/rebuild/query)。
 
 fixture 中间文件逐家镜像真实格式(aws/gcp/azure/oracle 官方 JSON、
-alibaba CIDR-per-line 文本)落 tmp_path/cloud_ranges/,rebuild → query
-round-trip 钉住:冻结 Evidence 形状、per-provider reliability、缺家文件
-容忍、v6 双族路由、fixture 外 miss。断言写法移植自 test_alibaba_ranges.py
-的 round-trip 用例(query 返回 evidence dict 列表,verdict="" 弃权保留)。
+alibaba CIDR-per-line 文本、vultr/linode/digitalocean RFC 8805 geofeed
+CSV,#823)落 tmp_path/cloud_ranges/,rebuild → query round-trip 钉住:
+冻结 Evidence 形状、per-provider reliability、缺家文件容忍、v6 双族路由、
+fixture 外 miss。断言写法移植自 test_alibaba_ranges.py 的 round-trip
+用例(query 返回 evidence dict 列表,verdict="" 弃权保留)。
 """
 import json
 import os
@@ -19,11 +20,17 @@ from ipdb._types import AssetStatement
 from ipdb._sources.cloud_ranges import (
     _ALIBABA_URL,
     _AWS_URL,
+    _DIGITALOCEAN_URL,
     _GCP_URL,
+    _LINODE_URL,
     _ORACLE_URL,
     _PAGE,
+    _VULTR_URL,
     CloudRangesSource,
     _FEEDS,
+    _parse_digitalocean,
+    _parse_linode,
+    _parse_vultr,
     _provider_by_file,
 )
 
@@ -60,6 +67,26 @@ _ALIBABA = (
     "not-a-cidr\n"          # 守卫只要求 ≥1 行可解析;垃圾行由 parse 逐行跳过
     "2001:db8:cccc::/48\n"
 )
+# #823 三家官方 geofeed(RFC 8805:前缀,国,省,市,邮;# 注释/坏行容错),
+# 形态逐字镜像 2026-12-04 实抓首行;v4 用不重叠网段(vultr 用真实段
+# 45.32.0.0/21 —— 票面验收 IP 45.32.0.1 落此段),v6 走 db8 文档段
+_VULTR = (
+    "# Constant.com / Vultr.com GeoFeed (AS20473)\n"
+    "# Last Updated: 2026-12-03 10:05:11\n"
+    "45.32.0.0/21,US,US-NJ,Piscataway,08854\n"
+    "2001:db8:e000::/48,US,US-NJ,Piscataway,\n"
+)
+_LINODE = (
+    "# This file contains a self-published geofeed as defined in "
+    "https://datatracker.ietf.org/doc/html/rfc8805\n"
+    "# Last modified: 2026-12-03 10:00:05\n"
+    "198.51.101.0/24,US,US-TX,Richardson,\n"
+    "2001:db8:e001::/48,US,US-TX,Richardson,\n"
+)
+_DIGITALOCEAN = (
+    "198.51.102.0/24,US,US-NJ,North Bergen,1098 XH\n"
+    "2001:db8:e002::/48,US,US-NJ,North Bergen,\n"
+)
 
 
 def _write_all(tmp_path: Path) -> None:
@@ -70,14 +97,17 @@ def _write_all(tmp_path: Path) -> None:
     (d / "azure.json").write_text(json.dumps(_AZURE))
     (d / "oracle.json").write_text(json.dumps(_ORACLE))
     (d / "alibaba.txt").write_text(_ALIBABA)
+    (d / "vultr.csv").write_text(_VULTR)
+    (d / "linode.csv").write_text(_LINODE)
+    (d / "digitalocean.csv").write_text(_DIGITALOCEAN)
 
 
 def _build(tmp_path: Path) -> CloudRangesSource:
     _write_all(tmp_path)
     s = CloudRangesSource(data_dir=tmp_path)
     n = s.rebuild()
-    # v4 CIDR 数:每家 1 个(region tag 不入 = 5 而非 6);v6 行入并行族不计
-    assert n == 5
+    # v4 CIDR 数:每家 1 个(region tag 不入 = 8 而非 9);v6 行入并行族不计
+    assert n == 8
     return s
 
 
@@ -132,6 +162,11 @@ def test_v6_prefixes_route_to_v6_family(tmp_path: Path):
     assert r["service"] == "cloud"
     assert r["_native_types"] == {"service": "AWS"}
     assert s.query("2001:db8:bbbb::1")[0]["_native_types"] == {"service": "Google"}
+    # #823 三家 geofeed 的 v6 行同样入并行族
+    assert s.query("2001:db8:e000::9")[0]["_native_types"] == {"service": "Vultr"}
+    assert s.query("2001:db8:e001::1")[0]["_native_types"] == {"service": "Linode"}
+    assert s.query("2001:db8:e002::1")[0]["_native_types"] == {
+        "service": "DigitalOcean"}
 
 
 def test_non_cloud_ip_miss(tmp_path: Path):
@@ -195,18 +230,64 @@ def test_feeds_table_contract():
     """_FEEDS 六元组 = (provider, fetch_fn, parse_fn, filename, reliability,
     stale_days);provider 冻结名与 per-provider 值按 Global Constraints。"""
     assert [f[0] for f in _FEEDS] == [
-        "AWS", "Google", "Azure", "Oracle Cloud", "Alibaba"]
+        "AWS", "Google", "Azure", "Oracle Cloud", "Alibaba",
+        "Vultr", "Linode", "DigitalOcean"]
     assert [f[3] for f in _FEEDS] == [
-        "aws.json", "gcp.json", "azure.json", "oracle.json", "alibaba.txt"]
+        "aws.json", "gcp.json", "azure.json", "oracle.json", "alibaba.txt",
+        "vultr.csv", "linode.csv", "digitalocean.csv"]
     assert {f[0]: f[4] for f in _FEEDS} == {
         "AWS": 0.95, "Google": 0.95, "Azure": 0.95,
         "Oracle Cloud": 0.95, "Alibaba": 0.75,
+        "Vultr": 0.95, "Linode": 0.95, "DigitalOcean": 0.95,
     }
     assert {f[0]: f[5] for f in _FEEDS} == {
         "AWS": 7, "Google": 7, "Azure": 14, "Oracle Cloud": 7, "Alibaba": 7,
+        "Vultr": 7, "Linode": 7, "DigitalOcean": 7,
     }
     assert _provider_by_file("azure.json") == "Azure"
     assert _provider_by_file("cdn_edges.csv") is None
+
+
+def test_feeds_echo_guard():
+    """#823 回声守卫(宁少算,勿多算):①家名不得重复(同家两份 feed =
+    同一证据算两遍);②回声高危家各恰好一份 —— cloud_ranges 已收
+    AWS/Google/Azure/Alibaba 官方表、cdn_edges 已收 CloudFront/Cloudflare/
+    Fastly,moonetix 聚合仓对应文件再进 _FEEDS 即回声。新加家必须换新名。"""
+    providers = [f[0] for f in _FEEDS]
+    assert len(providers) == len(set(providers)), f"duplicate provider: {providers}"
+    for echo in ("AWS", "Google", "Azure", "Alibaba"):
+        assert providers.count(echo) == 1, (
+            f"{echo} 必须恰一份(官方表已收,moonetix 聚合文件不得再进)")
+    filenames = [f[3] for f in _FEEDS]
+    assert len(filenames) == len(set(filenames)), "duplicate intermediate filename"
+
+
+def test_parse_geofeed_families():
+    """#823 三家 geofeed 各一条解析用例(最小内联样本):只取第一列,
+    # 注释/空行/坏行容错;每家独立薄包装,单家可单独变异(见票面验收)。"""
+    assert list(_parse_vultr(
+        b"# comment\n45.32.0.0/21,US,US-NJ,Piscataway,08854\n"
+        b"2001:db8:e000::/48,US,US-NJ,\nbad-line-not-cidr,US\n\n")) == [
+        "45.32.0.0/21", "2001:db8:e000::/48"]
+    assert list(_parse_linode(
+        b"2600:3c00::/32,US,US-TX,Richardson,\n"
+        b"139.144.0.0/16,US,US-TX,Richardson,\n")) == [
+        "2600:3c00::/32", "139.144.0.0/16"]
+    assert list(_parse_digitalocean(
+        b"5.101.96.0/21,NL,NL-NH,Amsterdam,1098 XH\n"
+        b"# trailing comment\n")) == ["5.101.96.0/21"]
+
+
+def test_vultr_45_32_0_1_lands_vultr(tmp_path: Path):
+    """#823 验收原句:45.32.0.1(票面零资产陈述的样本)落在 Vultr 官方
+    geofeed 的 45.32.0.0/21 段内 → 查询出 service=cloud / Vultr。"""
+    s = _build(tmp_path)
+    rec = s.query("45.32.0.1")[0]
+    assert rec["service"] == "cloud"
+    assert rec["is_hosting"] is True
+    assert rec["_native_types"] == {"service": "Vultr"}
+    assert rec["reliability"] == 0.95
+    assert s.query("45.33.0.1") == {}            # 段外 miss(45.32.8.0/21 归 Vultr 别行,fixture 未收)
 
 
 def test_metadata_declared():
@@ -237,6 +318,9 @@ _OK_RESPONSES = {
     _ORACLE_URL: b'{"regions": [{"region": "us-ashburn-1", '
                  b'"cidrs": [{"cidr": "198.18.0.0/15"}]}]}',
     _ALIBABA_URL: b"203.0.114.0/24\n",
+    _VULTR_URL: b"45.32.0.0/21,US,US-NJ,Piscataway,08854\n",
+    _LINODE_URL: b"139.144.0.0/16,US,US-TX,Richardson,\n",
+    _DIGITALOCEAN_URL: b"5.101.96.0/21,NL,NL-NH,Amsterdam,1098 XH\n",
 }
 
 
@@ -293,7 +377,8 @@ def test_download_records_partial_failure_signal(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError, match="all cloud_ranges feeds"):
         s.download()
     assert s.last_partial_failure == [
-        "AWS", "Google", "Azure", "Oracle Cloud", "Alibaba"]
+        "AWS", "Google", "Azure", "Oracle Cloud", "Alibaba",
+        "Vultr", "Linode", "DigitalOcean"]
 
 
 # Rails 应用可能的 200-HTML 错误/维护页(旧 test_alibaba_ranges.py 同款)
@@ -347,6 +432,27 @@ def test_fetch_json_rejects_html_error_page(tmp_path, monkeypatch):
     assert (d / "gcp.json").read_text() == good    # 好中间文件原样保留
     assert (d / "gcp.json").stat().st_mtime_ns == old_mtime
     assert s.last_partial_failure == ["Google"]
+
+
+def test_fetch_geofeed_rejects_html_error_page(tmp_path, monkeypatch):
+    """#823:geofeed 三家的 _validate_geofeed 同守卫面(200-HTML 不得换掉
+    好中间文件);vultr 单家挂,其余七家照常落地 = 下载单家失败不影响
+    其余家(现有语义,新家形状核)。"""
+    d = tmp_path / _DIR
+    d.mkdir(parents=True)
+    good = "45.32.0.0/21,US,US-NJ,Piscataway,08854\n"
+    (d / "vultr.csv").write_text(good)
+    old_mtime = (d / "vultr.csv").stat().st_mtime_ns
+    monkeypatch.setattr(Source, "_http_get",
+                        _patch_http_with(_VULTR_URL, _ERROR_PAGE))
+    s = CloudRangesSource(data_dir=tmp_path)
+    s.download()
+    assert (d / "vultr.csv").read_text() == good
+    assert (d / "vultr.csv").stat().st_mtime_ns == old_mtime
+    assert s.last_partial_failure == ["Vultr"]
+    assert (d / "linode.csv").exists()
+    assert (d / "digitalocean.csv").exists()
+    assert not list(d.glob("*.dl"))
 
 
 def test_cleanup_legacy_deferred_until_fetch_lands(tmp_path, monkeypatch):

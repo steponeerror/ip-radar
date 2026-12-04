@@ -1,4 +1,4 @@
-"""Cloud provider public ranges — five publishers fused into one source.
+"""Cloud provider public ranges — eight publishers fused into one source.
 
 The five former per-provider sources (aws_ranges / gcp_ranges / azure_ranges
 / oracle_ranges / alibaba_ranges — identical asset contract: service="cloud",
@@ -6,6 +6,25 @@ is_hosting=True, provider identity on native_types, empty asset-only verdict)
 are fused into a single table-driven source (spec 2026-10-02
 cloud-ranges-fusion). Multi-feed single-source precedent: cdn_edges;
 directory intermediates + partial-failure tolerance precedent: blocklist_de.
+
+#823 (2026-12-04) appends three self-published geofeed publishers in the
+same contract — all RFC 8805 geofeed CSV (prefix,cc,region,city,postal;
+only column 1 is consumed), one shared parser, per-family wrappers:
+- Vultr geofeed.constant.com/ (AS20473, Vultr parent Constant) — official
+  self-published geofeed, internal "Last Updated" verified fresh
+  (2026-12-03 at integration); 45.32.0.0/21 covers the reported
+  zero-asset 45.32.0.1 (#823). NOT the moonetix aggregator file —
+  publisher-authoritative outranks aggregates (provenance first).
+- Linode geoip.linode.com/ — official self-published geofeed (RFC 8805
+  declared in its own header), internal "Last modified" verified fresh
+  (2026-12-03 at integration). Linode is Akamai-owned; display name
+  stays "Linode" (frontend #821 renders provider display names).
+- DigitalOcean www.digitalocean.com/geo/google.csv — official geofeed;
+  the previously documented geoip.digitalocean.com host is DEAD
+  (DNS NXDOMAIN, verified 2026-12-04), this www URL is the publisher's
+  live geo feed. No internal timestamp — liveness evidence = publisher
+  homepage alive + 1245-line range table served 2026-12-04 (skill
+  freshness gate: publisher-liveness path).
 
 Sources, verbatim from the five old files:
 - AWS   ip-ranges.amazonaws.com/ip-ranges.json — the full cloud footprint
@@ -21,13 +40,22 @@ Sources, verbatim from the five old files:
         Rails app; a 200-HTML error/maintenance page must never replace the
         intermediate (same P1 class as danmeuk's rate-limit page).
 
+Echo guard (#823): moonetix/datacenter-ip-ranges provider files for
+aws / google-cloud / azure / alibaba / cloudflare / fastly / github must
+NOT be added here — cloud_ranges already holds the same evidence from the
+publishers themselves and cdn_edges holds cloudflare/fastly; a second copy
+would count one evidence twice (宁少算,勿多算). Pinned by
+backend/tests/sources/test_cloud_ranges.py test_feeds_echo_guard.
+
 Each provider keeps the guards it always had (fetch verbatim-official JSON
 for aws/gcp/oracle/azure; alibaba validates ≥1 ipaddress-acceptable line and
-returns normalized CIDR-per-line text). Intermediates live per provider in
-<data_dir>/cloud_ranges/ (aws.json / gcp.json / azure.json / oracle.json /
-alibaba.txt), native format each; missing provider files are tolerated at
-rebuild (blocklist_de semantics). reliability is per-row from the table:
-publisher-self 0.95 ×4, Alibaba aggregator 0.75.
+returns normalized CIDR-per-line text; the three geofeed families validate
+≥1 CIDR-leadable line — an HTML error page must never replace a good
+intermediate). Intermediates live per provider in <data_dir>/cloud_ranges/
+(aws.json / gcp.json / azure.json / oracle.json / alibaba.txt / vultr.csv /
+linode.csv / digitalocean.csv), native format each; missing provider files
+are tolerated at rebuild (blocklist_de semantics). reliability is per-row
+from the table: publisher-self 0.95 ×7, Alibaba aggregator 0.75.
 """
 import ipaddress
 import json
@@ -50,6 +78,11 @@ _AWS_URL = "https://ip-ranges.amazonaws.com/ip-ranges.json"
 _GCP_URL = "https://www.gstatic.com/ipranges/goog.json"
 _ORACLE_URL = "https://docs.oracle.com/iaas/tools/public_ip_ranges.json"
 _ALIBABA_URL = "https://cloud-ip-ranges.com/download/alibaba.txt"
+# #823 三家官方自发布 geofeed(出处见模块 docstring;DigitalOcean 的旧
+# geoip.digitalocean.com 主机已死,DNS NXDOMAIN 2026-12-04 实测)
+_VULTR_URL = "https://geofeed.constant.com/"
+_LINODE_URL = "https://geoip.linode.com/"
+_DIGITALOCEAN_URL = "https://www.digitalocean.com/geo/google.csv"
 # details/confirmation page → current ServiceTags_Public_<date>.json link
 _PAGE = "https://www.microsoft.com/en-us/download/confirmation.aspx?id=56519"
 _LINK_RE = re.compile(r"https://download\.microsoft\.com/download/[^\s\"']+"
@@ -135,6 +168,41 @@ def _fetch_alibaba(token=None) -> bytes:
     return ("\n".join(entries) + "\n").encode("utf-8")
 
 
+def _validate_geofeed(raw: bytes) -> None:
+    """Content guard(geofeed 三家,#823):要求 ≥1 行首列 ipaddress 可接受
+    (与 _parse_geofeed 同一解析器);geofeed 行是「CIDR,国,省,市,邮」,
+    整行喂 ip_network 必败,故取逗号前第一列——alibaba _validate_raw 的
+    geofeed 变体,200-HTML 错误页不得换掉好中间文件。"""
+    for line in _iplist_lines(raw):
+        try:
+            ipaddress.ip_network(line.partition(",")[0], strict=False)
+            return
+        except ValueError:
+            continue
+    raise RuntimeError(
+        "no geofeed CIDR rows in response — likely an HTML error/maintenance page")
+
+
+def _fetch_geofeed(url: str, token=None) -> bytes:
+    """官方 geofeed 原文直取 + 守卫(中间文件保原文,parse 在 harvest 侧;
+    raise 由 download 计入单家失败,走部分容忍路径)。"""
+    raw = Source._http_get(url)
+    _validate_geofeed(raw)
+    return raw
+
+
+def _fetch_vultr(token=None) -> bytes:
+    return _fetch_geofeed(_VULTR_URL, token)
+
+
+def _fetch_linode(token=None) -> bytes:
+    return _fetch_geofeed(_LINODE_URL, token)
+
+
+def _fetch_digitalocean(token=None) -> bytes:
+    return _fetch_geofeed(_DIGITALOCEAN_URL, token)
+
+
 # ── parse: 中间文件字节 → CIDR 迭代器(逐字移植各旧 harvest) ──
 
 def _parse_aws(data: bytes) -> Iterator[str]:
@@ -186,9 +254,36 @@ def _parse_alibaba(data: bytes) -> Iterator[str]:
             continue
 
 
+def _parse_geofeed(data: bytes) -> Iterator[str]:
+    """RFC 8805 geofeed CSV 通用解析(三家共用,不拷贝):每行
+    「前缀,国家,省,市,邮编」只取第一列;# 注释与空行走 _iplist_lines,
+    首列非 CIDR 的坏行丢弃(容错不炸,vultr/linode/digitalocean 同构)。"""
+    for line in _iplist_lines(data):
+        cidr = line.partition(",")[0]
+        try:
+            ipaddress.ip_network(cidr, strict=False)
+        except ValueError:
+            continue
+        yield cidr
+
+
+# 每家独立薄包装(_FEEDS 按家挂号;变异核可单独改一家,不连坐另两家)
+def _parse_vultr(data: bytes) -> Iterator[str]:
+    return _parse_geofeed(data)
+
+
+def _parse_linode(data: bytes) -> Iterator[str]:
+    return _parse_geofeed(data)
+
+
+def _parse_digitalocean(data: bytes) -> Iterator[str]:
+    return _parse_geofeed(data)
+
+
 # (provider 展示名, fetch_fn, parse_fn, 中间文件名, reliability, stale_days)
 # provider 名冻结 = native_types.service 现值(零答案变化承诺的组成部分);
-# per-provider reliability:官方四家 0.95 / 第三方聚合商 Alibaba 0.75;
+# #823 新三家(Vultr/Linode/DigitalOcean)是新增值,不受冻结约束;
+# per-provider reliability:官方七家 0.95 / 第三方聚合商 Alibaba 0.75;
 # Azure stale 14 = 官方周更节奏放宽,其余 7。
 _FEEDS = (
     ("AWS", _fetch_aws, _parse_aws, "aws.json", 0.95, 7),
@@ -196,6 +291,12 @@ _FEEDS = (
     ("Azure", _fetch_azure, _parse_azure, "azure.json", 0.95, 14),
     ("Oracle Cloud", _fetch_oracle, _parse_oracle, "oracle.json", 0.95, 7),
     ("Alibaba", _fetch_alibaba, _parse_alibaba, "alibaba.txt", 0.75, 7),
+    # #823:官方自发布 geofeed 三家(provenance 最高;moonetix 聚合文件
+    # 不收——同源官方表在场,回声不是印证;守卫见 test_feeds_echo_guard)
+    ("Vultr", _fetch_vultr, _parse_vultr, "vultr.csv", 0.95, 7),
+    ("Linode", _fetch_linode, _parse_linode, "linode.csv", 0.95, 7),
+    ("DigitalOcean", _fetch_digitalocean, _parse_digitalocean,
+     "digitalocean.csv", 0.95, 7),
 )
 
 _BY_FILE = {entry[3]: entry for entry in _FEEDS}
@@ -219,8 +320,9 @@ def _provider_by_file(filename: str) -> str | None:
 
 
 class CloudRangesSource(Source):
-    """五家云厂商 range 源融合(见模块 docstring);rebuild 用基类
-    Source.rebuild(吃 harvest 累积,五旧源现状即如此)。"""
+    """八家云厂商 range 源融合(见模块 docstring;#823 起 + Vultr/Linode/
+    DigitalOcean 三家官方 geofeed);rebuild 用基类 Source.rebuild(吃
+    harvest 累积,五旧源现状即如此)。"""
 
     name = "cloud_ranges"
     category = "asset"
