@@ -12,7 +12,8 @@ export function ThemeToggle() {
   const [manual, setManual] = useState(hasManualThemeChoice);
 
   useEffect(() => {
-    if (manual) return;
+    // matchMedia 不存在的环境不跟系统(守卫,#837 评审 P2-3),保持首帧判定
+    if (manual || typeof window.matchMedia !== "function") return;
     const mq = window.matchMedia(LIGHT_QUERY);
     const onChange = (e: MediaQueryListEvent) => {
       setLight(e.matches);

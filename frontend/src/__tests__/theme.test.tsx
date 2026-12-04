@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { screen, fireEvent } from "@testing-library/react";
+import { screen, fireEvent, act } from "@testing-library/react";
 import { renderWithI18n } from "../test/i18nTestUtils";
 import { ThemeToggle } from "../components/ThemeToggle";
 import { applyInitialTheme } from "../theme";
@@ -10,13 +10,17 @@ import { applyInitialTheme } from "../theme";
 type ChangeListener = (e: { matches: boolean }) => void;
 let lightMatches = false;
 const listeners = new Set<ChangeListener>();
+const eventNames = new Set<string>();
 
 function stubMatchMedia(): void {
   vi.stubGlobal(
     "matchMedia",
     vi.fn().mockImplementation((query: string) => ({
       matches: query === "(prefers-color-scheme: light)" ? lightMatches : false,
-      addEventListener: (_: string, l: ChangeListener) => listeners.add(l),
+      addEventListener: (name: string, l: ChangeListener) => {
+        eventNames.add(name);
+        listeners.add(l);
+      },
       removeEventListener: (_: string, l: ChangeListener) => listeners.delete(l),
     }))
   );
@@ -31,6 +35,7 @@ function setSystemLight(v: boolean): void {
 beforeEach(() => {
   localStorage.clear();
   listeners.clear();
+  eventNames.clear();
   lightMatches = false;
   stubMatchMedia();
   document.documentElement.classList.remove("light");
@@ -80,15 +85,24 @@ describe("ThemeToggle(运行时跟系统,#837)", () => {
     renderWithI18n(<ThemeToggle />);
   }
 
-  it("未手选 + 系统浅 → 浅;系统变化跟着切", () => {
+  it("未手选 + 系统浅 → 浅;系统变化跟着切(aria-pressed 同步)", () => {
     lightMatches = true;
     renderToggle();
     expect(document.documentElement.classList.contains("light")).toBe(true);
+    expect(screen.getByRole("button")).toHaveAttribute("aria-pressed", "true");
 
-    setSystemLight(false);
+    // act 包住派发:监听里既有直接 DOM 切换也有 React setState,act 保证
+    // 两者都同步落定再断言
+    act(() => { setSystemLight(false); });
     expect(document.documentElement.classList.contains("light")).toBe(false);
-    setSystemLight(true);
+    expect(screen.getByRole("button")).toHaveAttribute("aria-pressed", "false");
+    act(() => { setSystemLight(true); });
     expect(document.documentElement.classList.contains("light")).toBe(true);
+    expect(screen.getByRole("button")).toHaveAttribute("aria-pressed", "true");
+
+    // 监听注册用的是 change 事件(#837 评审 P2-1:事件名写错要红)
+    expect(eventNames.size).toBeGreaterThan(0);
+    expect([...eventNames].every((n) => n === "change")).toBe(true);
   });
 
   it("手选深 + 系统浅 → 深;系统变化不影响", () => {
@@ -112,9 +126,10 @@ describe("ThemeToggle(运行时跟系统,#837)", () => {
     expect(document.documentElement.classList.contains("light")).toBe(false);
     expect(localStorage.getItem("ipradar-theme")).toBe("dark");
 
-    // 此后系统怎么变都不跟
-    setSystemLight(true);
+    // 此后系统怎么变都不跟。先往与当前态相反的方向切再回(P1-1:
+    // 滞留监听会在反向那一拍把页面翻回浅,正向收尾那拍断言才红)
     setSystemLight(false);
+    setSystemLight(true);
     expect(document.documentElement.classList.contains("light")).toBe(false);
 
     // 再点回浅,落盘 light
