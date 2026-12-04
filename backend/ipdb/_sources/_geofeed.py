@@ -26,7 +26,7 @@ from typing import Iterator
 def iplist_lines(raw: bytes) -> list[str]:
     """CIDR-per-line 文本 → 行列表(IpListSource.parse_raw 移植:去空白、
     跳过 # 注释与空行;不做逐行校验 — 校验在 _validate_raw/_parse_alibaba/
-    _validate_geofeed/_parse_geofeed)。"""
+    validate_geofeed/parse_geofeed)。"""
     return [
         line.strip()
         for line in raw.decode(errors="ignore").splitlines()
@@ -37,7 +37,7 @@ def iplist_lines(raw: bytes) -> list[str]:
 def geofeed_cidr(line: str) -> str | None:
     """geofeed 行「前缀,国,省,市,邮」→ 归一化 CIDR 串(首列,strict=False
     规范拼写,同 _parse_alibaba 的 yield str(net) 口径;非 CIDR 行 None)。
-    _validate_geofeed 与 _parse_geofeed 共用同一解析器(#825 评审 S-5:
+    validate_geofeed 与 parse_geofeed 共用同一解析器(#825 评审 S-5:
     让「同一解析器」字面成立,杜绝校验面与解析面漂移)。"""
     try:
         return str(ipaddress.ip_network(line.partition(",")[0], strict=False))
@@ -47,7 +47,7 @@ def geofeed_cidr(line: str) -> str | None:
 
 def validate_geofeed(raw: bytes) -> None:
     """Content guard(geofeed 三家,#823):要求 ≥1 行首列 ipaddress 可接受
-    (与 _parse_geofeed 同一解析器 _geofeed_cidr);geofeed 行是
+    (与 parse_geofeed 同一解析器 geofeed_cidr);geofeed 行是
     「CIDR,国,省,市,邮」,整行喂 ip_network 必败,故取逗号前第一列——
     alibaba _validate_raw 的 geofeed 变体,200-HTML 错误页不得换掉好中间文件。"""
     for line in iplist_lines(raw):
@@ -58,9 +58,10 @@ def validate_geofeed(raw: bytes) -> None:
 
 
 def parse_geofeed(data: bytes) -> Iterator[str]:
-    """RFC 8805 geofeed CSV 通用解析(三家共用,不拷贝):每行
+    """RFC 8805 geofeed CSV 通用解析(cloud_ranges(七家)+
+    vps_geofeeds(十三家)共用,不拷贝):每行
     「前缀,国家,省,市,邮编」只取第一列并归一化(#825 评审 S-5:yield
-    str(net),非规范拼写不另立 acc 键);# 注释与空行走 _iplist_lines,
+    str(net),非规范拼写不另立 acc 键);# 注释与空行走 iplist_lines,
     首列非 CIDR 的坏行丢弃(容错不炸,vultr/linode/digitalocean 同构)。"""
     for line in iplist_lines(data):
         cidr = geofeed_cidr(line)
