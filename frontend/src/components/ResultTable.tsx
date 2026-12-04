@@ -7,7 +7,7 @@ import {
 } from "./threatDisplay";
 import { useI18n } from "../i18n";
 import { IpDetailPanel } from "./IpDetailPanel";
-import { SERVICE_CHIP_KEY_PREFIX } from "./serviceFold";
+import { serviceChipKey } from "./serviceFold";
 import { assetChips } from "./assetChips";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "./ui/tooltip";
 
@@ -132,7 +132,8 @@ function scannerVendorTags(r: LookupResult): { label: string; source: string }[]
 
 // 标签列 = 该 IP 全部事实类徽章的家:威胁 chips 在前、资产 chips 在后、源数/存档/冲突殿后。
 // CDN 徽章合并裁定(防同列重复):threat.is_cdn 且存在 cdn-role service chip 时,不再渲染
-// 独立 CDN 徽章,该 chip 的 title 换成 cdn.notice(劝禁语义进 tooltip,provider 仍在 chip 文本);
+// 独立 CDN 徽章,该 chip 的 title 换成 cdn.notice(劝禁语义进 tooltip;正文 = `CDN · 厂商`,
+// #821 起厂商在正文,判据按 key 不按 label——正文已非裸角色词);
 // is_cdn 无 cdn chip 时才回退渲染独立徽章(样式逐字 #85)。
 function ThreatTags({
   r,
@@ -148,7 +149,7 @@ function ThreatTags({
     const ca = r.classifications[t];
     return ca.detected && ca.confidence > 0;
   });
-  const hasCdnServiceChip = badges.some((a) => a.key.startsWith(SERVICE_CHIP_KEY_PREFIX) && a.label === "cdn");
+  const hasCdnServiceChip = badges.some((a) => a.key === serviceChipKey("cdn"));
   const showCdnBadge = r.threat?.is_cdn && !hasCdnServiceChip;
   if (keys.length === 0 && badges.length === 0 && !showCdnBadge) {
     return <span className="text-zinc-700 text-[11px]">-</span>;
@@ -191,7 +192,7 @@ function ThreatTags({
       {badges.map((a, i) => (
           <span key={`asset-${a.key}`}
             className={`${i === 0 ? "" : "ml-1.5"} rounded px-1.5 py-0.5 text-[11px] bg-sky-500/12 text-sky-400 ring-1 ring-sky-500/20`}
-            title={r.threat?.is_cdn && a.key.startsWith(SERVICE_CHIP_KEY_PREFIX) && a.label === "cdn" ? t("cdn.notice") : a.detail}>
+            title={r.threat?.is_cdn && a.key === serviceChipKey("cdn") ? t("cdn.notice") : a.detail}>
             {a.label}
           </span>
         ))}
