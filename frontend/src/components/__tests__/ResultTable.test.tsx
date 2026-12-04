@@ -31,20 +31,20 @@ const lowConf: LookupResult = {
   is_isp: false, classifications: {},
 };
 
-describe("Expand disagreements toggle", () => {
+describe("Expand low-confidence rows toggle", () => {
   it("expands on first click, collapses on second", async () => {
     renderWithI18n(<ResultTable results={[lowConf]} />);
     // collapsed initially – detail panel not shown
     expect(screen.queryByText("Threat details")).not.toBeInTheDocument();
 
-    const expand = screen.getByRole("button", { name: /expand disagreements/i });
+    const expand = screen.getByRole("button", { name: /expand low-confidence rows/i });
     fireEvent.click(expand);
     expect(await screen.findByText("Threat details")).toBeInTheDocument();
 
     // button flipped to Collapse; clicking it collapses
-    const collapse = screen.getByRole("button", { name: /collapse disagreements/i });
+    const collapse = screen.getByRole("button", { name: /collapse low-confidence rows/i });
     fireEvent.click(collapse);
-    expect(screen.getByRole("button", { name: /expand disagreements/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /expand low-confidence rows/i })).toBeInTheDocument();
   });
 });
 
@@ -325,10 +325,11 @@ describe("pagination a11y (U3)", () => {
 describe("score-semantics legend", () => {
   it("renders exactly the four live algorithm entries", () => {
     renderWithI18n(<ResultTable results={[baseResult]} />);
-    expect(screen.getByText(/posterior probability/i)).toBeInTheDocument();
+    // #852 评审 P2-3:posterior/calibration 两句白话化
+    expect(screen.getByText(/merge by reliability/i)).toBeInTheDocument();
     // #846 M3:share/fixed 文案换人话("share:/fixed:" 前缀 + 一句白话)
     expect(screen.getByText(/multiple agreeing sources/i)).toBeInTheDocument();
-    expect(screen.getByText(/single trusted source/i)).toBeInTheDocument();
+    expect(screen.getByText(/score is its reliability/i)).toBeInTheDocument();
     expect(screen.getByText(/base score from source count/i)).toBeInTheDocument();
   });
 
@@ -341,7 +342,7 @@ describe("score-semantics legend", () => {
 
   it("hover titles carry the algorithm semantics", () => {
     renderWithI18n(<ResultTable results={[baseResult]} />);
-    const cell = screen.getAllByTitle(/posterior probability/i)[0];
+    const cell = screen.getAllByTitle(/merge by reliability/i)[0];
     expect(cell).toBeInTheDocument();
   });
 
@@ -356,7 +357,7 @@ describe("score-semantics legend", () => {
     renderWithI18n(<ResultTable results={[r]} />);
     fireEvent.click(screen.getByText("203.0.113.10"));
     // 1 = legend entry; >1 means the expanded field's algorithm glyph got one too
-    expect(screen.getAllByTitle(/posterior probability/i).length).toBeGreaterThan(1);
+    expect(screen.getAllByTitle(/merge by reliability/i).length).toBeGreaterThan(1);
   });
 });
 
@@ -399,7 +400,8 @@ describe("ResultTable STIX export (fetch+blob, Q1-B companion)", () => {
     vi.unstubAllGlobals();
   });
 
-  // #846 M1:失败不再 window.alert,改结果区上方 role=alert 提示条(3 秒自隐或 ✕ 关闭)
+  // #846 M1:失败不再 window.alert,改结果区上方 role=alert 提示条(✕ 手动关闭);
+  // #852 评审修批 P2-2:401 走会话过期专属文案,状态码留 title
   it("failure shows in-panel alert row (en), window.alert stays silent", async () => {
     const alertSpy = vi.spyOn(window, "alert").mockImplementation(() => {});
     const fetchMock = vi.fn().mockResolvedValue({ ok: false, status: 401 });
@@ -407,9 +409,11 @@ describe("ResultTable STIX export (fetch+blob, Q1-B companion)", () => {
     renderWithI18n(<ResultTable results={[lowConfSingle]} />);
     fireEvent.click(screen.getByRole("button", { name: /Export STIX/i }));
     await waitFor(() =>
-      expect(screen.getByRole("alert")).toHaveTextContent("STIX export failed — please try again"),
+      expect(screen.getByRole("alert")).toHaveTextContent("Your session has expired — refresh the page"),
     );
     expect(alertSpy).not.toHaveBeenCalled();
+    // 状态码留 title(P2-2)
+    expect(screen.getByRole("alert")).toHaveAttribute("title", "HTTP 401");
     // ✕ 手动关闭
     fireEvent.click(screen.getByRole("button", { name: /Close/i }));
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
@@ -422,10 +426,39 @@ describe("ResultTable STIX export (fetch+blob, Q1-B companion)", () => {
     const fetchMock = vi.fn().mockResolvedValue({ ok: false, status: 500 });
     vi.stubGlobal("fetch", fetchMock);
     renderWithI18n(<ResultTable results={[lowConfSingle]} />, { locale: "zh-CN" });
+    // #852 评审 P2-7:新文案「低置信优先」「关闭」补断言
+    expect(screen.getByRole("button", { name: "低置信优先" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /导出 STIX/i }));
     await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("STIX 导出失败,请重试"));
+    expect(screen.getByRole("button", { name: "关闭" })).toBeInTheDocument();
     expect(alertSpy).not.toHaveBeenCalled();
     alertSpy.mockRestore();
+    vi.unstubAllGlobals();
+  });
+
+  // #852 评审 P2-7:成功后清行(重试成功撤掉残留失败条)没有用例,补
+  it("retry success clears the stale alert row", async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce({ ok: false, status: 500 })
+      .mockResolvedValueOnce({
+        ok: true,
+        blob: async () => new Blob(["{}"], { type: "application/json" }),
+      });
+    vi.stubGlobal("fetch", fetchMock);
+    const urlCreateSpy = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:stix-mock");
+    const urlRevokeSpy = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+    const clickSpy = vi
+      .spyOn(HTMLAnchorElement.prototype, "click")
+      .mockImplementation(() => {});
+    renderWithI18n(<ResultTable results={[lowConfSingle]} />);
+    fireEvent.click(screen.getByRole("button", { name: /Export STIX/i }));
+    await waitFor(() => expect(screen.getByRole("alert")).toBeInTheDocument());
+    fireEvent.click(screen.getByRole("button", { name: /Export STIX/i }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    clickSpy.mockRestore();
+    urlCreateSpy.mockRestore();
+    urlRevokeSpy.mockRestore();
     vi.unstubAllGlobals();
   });
 });

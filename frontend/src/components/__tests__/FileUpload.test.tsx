@@ -100,7 +100,8 @@ describe("FileUpload #846 M1 in-panel rejection rows", () => {
     fireEvent.drop(dropZone(container), { dataTransfer: { files: [exeFile()] } });
     expect(onUpload).not.toHaveBeenCalled();
     const row = screen.getByRole("alert");
-    expect(row).toHaveTextContent("请拖放 .txt 或 .csv 文件");
+    // #852 评审 P2-2:第一行说事实(带被拒文件名),第二行留下一步
+    expect(row).toHaveTextContent("ips.exe 不是 .txt/.csv 文件");
     expect(row).toHaveTextContent("换一个 .txt 或 .csv 文件再试");
     expect(alertSpy).not.toHaveBeenCalled();
   });
@@ -112,7 +113,7 @@ describe("FileUpload #846 M1 in-panel rejection rows", () => {
     );
     fireEvent.drop(dropZone(container), { dataTransfer: { files: [exeFile()] } });
     const row = screen.getByRole("alert");
-    expect(row).toHaveTextContent("Please drop a .txt or .csv file");
+    expect(row).toHaveTextContent("ips.exe is not a .txt/.csv file");
     expect(row).toHaveTextContent("Try a .txt or .csv file");
     expect(alertSpy).not.toHaveBeenCalled();
   });
@@ -142,6 +143,31 @@ describe("FileUpload #846 M1 in-panel rejection rows", () => {
     expect(onUpload).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(alertSpy).not.toHaveBeenCalled();
+  });
+
+  // #852 评审 P2-7:点选路径(handleChange)的清残留没有用例,补
+  it("点选路径同清残留:先类型拒绝,再点选合法文件,错误行清掉", () => {
+    const onUpload = vi.fn();
+    const { container } = renderWithI18n(
+      <FileUpload onUpload={onUpload} loading={false} progress={null} />,
+    );
+    fireEvent.drop(dropZone(container), { dataTransfer: { files: [exeFile()] } });
+    expect(screen.getByRole("alert")).toBeInTheDocument();
+    fireEvent.change(fileInput(container), { target: { files: [txtFile()] } });
+    expect(onUpload).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  // #852 评审 P1-2:busy 行随查询结束清掉——组件常驻,不清会留失实文案
+  it("busy 行不残留:loading 态 drop 后查询结束(loading=false),提示行清掉", () => {
+    const onUpload = vi.fn();
+    const { container, rerender } = renderWithI18n(
+      <FileUpload onUpload={onUpload} loading progress={null} />,
+    );
+    fireEvent.drop(dropZone(container), { dataTransfer: { files: [txtFile()] } });
+    expect(screen.getByRole("alert")).toHaveTextContent("A lookup is in progress, please wait");
+    rerender(<FileUpload onUpload={onUpload} loading={false} progress={null} />);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
   it("空闲态拖放/点选放行:守卫不误伤,无错误行", () => {

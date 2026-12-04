@@ -1,5 +1,5 @@
-import { useState, useMemo, useRef, useEffect, Fragment } from "react";
-import { apiFetch, type LookupResult } from "../api";
+import { useState, useMemo, Fragment } from "react";
+import { apiFetch, isUnauthorized, type LookupResult } from "../api";
 import {
   confTextColor, VERDICT_STYLE, VERDICT_RANK, verdictLabelKey,
   normType, classLabel, familyShort, threatSummary, SCORE_SEMANTICS,
@@ -260,11 +260,13 @@ function lowestConfidence(r: LookupResult): number {
 // 同源 fetch → blob → 临时 object URL 触发下载(鉴权路径与页面一致)。
 // apiFetch 附带 demo 守卫要求的 x-ipradar-client(与其它查询同规)。
 // 端点无 Content-Disposition,文件名自定 stix-{ip}.json。
-// #846 M1:失败不再 window.alert,返回 false 由调用方在结果区上方亮提示条。
-async function exportStix(ip: string): Promise<boolean> {
+// #846 M1:失败不再 window.alert,由调用方在结果区上方亮提示条。
+// #852 评审修批 P2-2:不再吞状态码——布尔改回传 { ok, status },
+// catch 接住错误对象(网络层异常无状态码),401 由调用方走专属文案
+async function exportStix(ip: string): Promise<{ ok: true } | { ok: false; status?: number }> {
   try {
     const res = await apiFetch(`/api/lookup/${ip}/stix`);
-    if (!res.ok) throw new Error(`STIX export failed (${res.status})`);
+    if (!res.ok) return { ok: false, status: res.status };
     const url = URL.createObjectURL(await res.blob());
     const a = document.createElement("a");
     a.href = url;
@@ -273,9 +275,11 @@ async function exportStix(ip: string): Promise<boolean> {
     a.click();
     a.remove();
     URL.revokeObjectURL(url);
-    return true;
-  } catch {
-    return false;
+    return { ok: true };
+  } catch (err) {
+    // P2-2:错误对象不再整体吞掉(不再 catch {});apiFetch 网络层异常无状态码
+    console.warn("STIX export failed", err);
+    return { ok: false };
   }
 }
 
@@ -402,16 +406,15 @@ function ScoredCell({
 const PAGE_SIZE_OPTIONS = [20, 50, 100, 200];
 
 // C1: one compact line explaining what each algorithm's conf number means.
-// Static — legend-grade entries (color dot + plain sentence), never icon-only.
-// #846 M3:原 badge 是几何符号/emoji 混排(σ P / ▮ share / ★ r / ◇ fixed),
-// 换成色点 + 人话句子(dot 只作装饰,文案承载语义)。
+// Static — legend-grade entries (plain sentence), never icon-only.
+// #846 M3:原 badge 是几何符号/emoji 混排(σ P / ▮ share / ★ r / ◇ fixed),换人话句子。
+// #852 评审修批 P2-3:色点退役(emerald/amber 不作装饰,面板里无对应标记)。
 export function ScoreLegend() {
   const { t } = useI18n();
   return (
     <div className="mb-1 flex flex-wrap gap-3 text-xs text-muted-foreground">
       {Object.entries(SCORE_SEMANTICS).map(([algo, s]) => (
-        <span key={algo} className="inline-flex items-center gap-1.5" title={t(s.key)}>
-          <span aria-hidden="true" className={`inline-block h-2 w-2 rounded-full ${s.dot}`} />
+        <span key={algo} title={t(s.key)}>
           {t(s.key)}
         </span>
       ))}
@@ -501,13 +504,10 @@ export function ResultTable({ results, placeholderIps, streaming }: ResultTableP
   const [filter, setFilter] = useState("");
   const [page, setPage] = useState(0);
   const [pageSize, setPageSize] = useState(50);
-  // #846 M1:STIX 导出失败就地提示条(结果区上方),3 秒自隐或手动关闭;
-  // 计时器卸载时清,重试成功/失败都先撤旧计时器
-  const [stixFailed, setStixFailed] = useState(false);
-  const stixHideTimer = useRef<number | null>(null);
-  useEffect(() => () => {
-    if (stixHideTimer.current != null) window.clearTimeout(stixHideTimer.current);
-  }, []);
+  // #846 M1:STIX 导出失败就地提示条(结果区上方),手动 ✕ 关闭;
+  // #852 评审修批 P2-1:3 秒自隐计时器退役——自动消失是用户无法延长的时间限,
+  // 且与同批其余三条错误行(都不自隐)不一致、true→true 重试读屏不重播
+  const [stixFailed, setStixFailed] = useState<{ status?: number } | null>(null);
 
   // Reset to first page whenever the result set changes (render-time adjust,
   // React 官方「prop 变化时调 state」模式,替代 reset effect——后者触发
@@ -644,20 +644,12 @@ export function ResultTable({ results, placeholderIps, streaming }: ResultTableP
 
   // #846 M1:置于 memo 之后定义(闭包读 real;React Compiler 对先定义后
   // memo 的引用保不了 manual memoization,lint 既往同律)
-  const dismissStixFailed = () => {
-    if (stixHideTimer.current != null) window.clearTimeout(stixHideTimer.current);
-    stixHideTimer.current = null;
-    setStixFailed(false);
-  };
+  const dismissStixFailed = () => setStixFailed(null);
   const handleExportStix = async () => {
     const ip = real[0]?.ip;
     if (!ip) return;
-    const ok = await exportStix(ip);
-    dismissStixFailed();
-    if (!ok) {
-      setStixFailed(true);
-      stixHideTimer.current = window.setTimeout(() => setStixFailed(false), 3000);
-    }
+    const r = await exportStix(ip);
+    setStixFailed(r.ok ? null : { status: r.status });
   };
 
   const cols: { key: SortKey; label: string; className?: string }[] = [
@@ -725,19 +717,26 @@ export function ResultTable({ results, placeholderIps, streaming }: ResultTableP
           )}
         </div>
 
-        {/* #846 M1:STIX 导出失败提示条(role=alert 样式同 OpsPage/SettingsPage),
-            3 秒自隐(上方计时器)或点 ✕ 即隐 */}
+        {/* #846 M1:STIX 导出失败提示条(样式同 OpsPage/SettingsPage),✕ 关闭
+            (#852 评审修批 P2-1 去自隐计时器);role=alert 挪到文字 span(P2-1 小点:
+            挂在含按钮的容器会连「关闭,按钮」一起播报);状态码留 title(P2-2);
+            401 走会话过期专属文案(P2-2) */}
         {stixFailed && (
           <div
-            role="alert"
             className="flex items-center justify-between gap-2 rounded-md border border-red-400/30 bg-red-400/10 px-3 py-2 text-xs text-red-400"
           >
-            <span>{t("resultTable.stixFailed")}</span>
+            <span
+              role="alert"
+              title={stixFailed.status != null ? `HTTP ${stixFailed.status}` : undefined}
+            >
+              {/* 401 判定走 api.ts isUnauthorized 唯一入口(#486 巡检门禁手抄) */}
+              {t(isUnauthorized(stixFailed) ? "resultTable.stixAuthExpired" : "resultTable.stixFailed")}
+            </span>
             <button
               type="button"
               onClick={dismissStixFailed}
               aria-label={t("common.close")}
-              className="text-red-300 transition-colors hover:text-red-200"
+              className="inline-flex min-h-6 min-w-6 items-center justify-center text-red-300 transition-colors hover:text-red-200"
             >
               ✕
             </button>
