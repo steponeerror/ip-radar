@@ -634,14 +634,22 @@ export function ResultTable({ results, placeholderIps, streaming }: ResultTableP
     });
   };
 
+  // #844:窄容器(768)首屏判定/标签不可见(表 1194px vs 容器 736px)——IP 列
+  // sticky 左、判定/标签 sticky 右,其余列随容器 overflow-auto 横滚。选 sticky
+  // 而非挪列序/媒体查询:纯 CSS 无列序分支,宽屏(表不溢出)sticky 自然失效,
+  // 同一 DOM 宽窄两态通用;列一列不删(网段列横滚可达,证据不灭失)。粘住
+  // 单元格自带不透明底(横滚时下方内容不许透出),行悬停经 group-hover 同步。
   const cols: { key: SortKey; label: string; className?: string }[] = [
-    { key: "ip", label: "IP" },
+    { key: "ip", label: "IP", className: "sticky left-0 bg-zinc-900" },
     { key: "asn", label: "ASN", className: "w-24" },
     { key: "country", label: t("column.country"), className: "w-24" },
     { key: "city", label: t("column.city"), className: "w-28" },
     { key: "as_name", label: t("column.operator") },
-    { key: "verdict", label: t("column.verdict"), className: "w-20 text-center" },
-    { key: "threat", label: t("column.tags"), className: "min-w-[180px]" },
+    // #844:标签列定宽 180px——sticky 冻结列叠加法要求右侧邻列宽度确定,
+    // 判定列才能钉在 right-[180px] 不与标签重叠(两列同时常驻首屏右缘);
+    // 内容自身 flex-wrap,180px 内部换行吸收
+    { key: "verdict", label: t("column.verdict"), className: "w-20 text-center sticky right-[180px] border-l border-zinc-800 bg-zinc-900" },
+    { key: "threat", label: t("column.tags"), className: "w-[180px] sticky right-0 bg-zinc-900" },
     { key: "ip_range", label: t("ipDetail.range"), className: "w-44" },
   ];
 
@@ -705,9 +713,11 @@ export function ResultTable({ results, placeholderIps, streaming }: ResultTableP
         <ScoreLegend />
 
         <div className="overflow-auto rounded-lg border border-zinc-800" aria-busy={streaming || undefined}>
-          <table className="w-full text-left text-sm">
+          <table className="min-w-full w-max text-left text-sm">
             <thead>
-              <tr className="border-b border-zinc-800 bg-zinc-900/80">
+                {/* #844:表头行底改全不透明(bg-zinc-900/80 → bg-zinc-900):
+                    sticky th 自带不透明底,行底同步防第一列色差 */}
+                <tr className="border-b border-zinc-800 bg-zinc-900">
                 {cols.map((col) => (
                   <th
                     key={col.key}
@@ -738,7 +748,8 @@ export function ResultTable({ results, placeholderIps, streaming }: ResultTableP
                       aria-busy="true"
                       className="border-b border-zinc-800/40 font-mono text-xs"
                     >
-                      <td className="px-3 py-2 font-semibold text-muted-foreground">{row.label}</td>
+                      {/* #844:首列同 IP 列 sticky 左(占位行不例外) */}
+                      <td className="px-3 py-2 font-semibold text-muted-foreground sticky left-0 bg-zinc-950">{row.label}</td>
                       <td colSpan={7} className="px-3 py-2 text-muted-foreground">
                         <span className="inline-flex items-center gap-2">
                           <svg className="h-3 w-3 animate-spin" viewBox="0 0 24 24" fill="none">
@@ -757,7 +768,7 @@ export function ResultTable({ results, placeholderIps, streaming }: ResultTableP
                 return (
                 <Fragment key={r.ip + i}>
                   <tr
-                    className={`row-in cursor-pointer border-b border-zinc-800/40 font-mono text-xs transition-colors hover:bg-zinc-800/60 ${
+                    className={`row-in group cursor-pointer border-b border-zinc-800/40 font-mono text-xs transition-colors hover:bg-zinc-800/60 ${
                       expanded.has(r.ip) ? "bg-zinc-800/40" : ""
                     }`}
                     style={{ animationDelay: `${Math.min(i * 0.02, 0.4)}s` }}
@@ -766,7 +777,8 @@ export function ResultTable({ results, placeholderIps, streaming }: ResultTableP
                     tabIndex={0}
                     aria-expanded={expanded.has(r.ip)}
                   >
-                    <td className={`px-3 py-2 font-semibold ${r.is_reserved ? "text-muted-foreground" : "text-zinc-100"}`}>{r.ip}</td>
+                    {/* #844:三处粘住单元格,不透明底 + group-hover 悬停同步 */}
+                    <td className={`px-3 py-2 font-semibold sticky left-0 bg-zinc-950 group-hover:bg-zinc-900 ${r.is_reserved ? "text-muted-foreground" : "text-zinc-100"}`}>{r.ip}</td>
                     <ScoredCell value={r.asn.value} confidence={r.asn.confidence} />
                     <ScoredCell value={r.country.value} confidence={r.country.confidence} />
                     {r.city && r.city.value !== null && r.city.value !== "" && r.city.value !== "N/A" ? (
@@ -787,7 +799,7 @@ export function ResultTable({ results, placeholderIps, streaming }: ResultTableP
                         )}
                       </div>
                     </td>
-                    <td className="px-3 py-2 text-center">
+                    <td className="px-3 py-2 text-center sticky right-[180px] border-l border-zinc-800 bg-zinc-950 group-hover:bg-zinc-900">
                       {r.error ? (
                         <span title={r.error} className="inline-flex items-center rounded px-1.5 py-0.5 text-xs font-semibold bg-zinc-700/40 text-muted-foreground ring-1 ring-zinc-600/40">
                           {t("verdict.invalid")}
@@ -796,7 +808,7 @@ export function ResultTable({ results, placeholderIps, streaming }: ResultTableP
                         <VerdictCell summary={summary} />
                       )}
                     </td>
-                    <td className="px-3 py-2">
+                    <td className="px-3 py-2 w-[180px] sticky right-0 bg-zinc-950 group-hover:bg-zinc-900">
                       <ThreatTags r={r} summary={summary} badges={badges} />
                     </td>
                     <ScoredCell value={r.ip_range.value} confidence={r.ip_range.confidence} valueClass="text-muted-foreground" />

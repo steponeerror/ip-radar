@@ -752,3 +752,19 @@ describe("OpsPage — 待处理横幅与裁完即消(票 #742;视觉门 G-05)", 
 afterEach(() => {
   vi.useRealTimers();
 });
+
+// #844:包名(=en ops.col.pkg「报告」)列不折行——单元格 whitespace-nowrap,
+// 窄容器由表容器 overflow-auto 真横滚兜底,不再右缘裁字。
+describe("OpsPage — 报告(包名)列不折行(#844)", () => {
+  it("包名单元格 whitespace-nowrap", async () => {
+    vi.mocked(listOpsPackages).mockResolvedValue([
+      { name: "2026-12-04-0800-health.md", size: 512, modified: "2026-12-04T08:00:00Z" },
+    ]);
+    renderOps();
+    expect(await screen.findByRole("heading", { name: /Past rounds/ })).toBeTruthy();
+    // 孤儿包折叠行展开,包名按钮才入场(同 #147 计数用例的展开路径)
+    fireEvent.click(screen.getByRole("button", { name: /unrecorded round package/ }));
+    const pkgBtn = await screen.findByRole("button", { name: "2026-12-04-0800-health.md" });
+    expect(pkgBtn.closest("td")).toHaveClass("whitespace-nowrap");
+  });
+});

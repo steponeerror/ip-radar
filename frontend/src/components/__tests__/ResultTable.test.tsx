@@ -572,3 +572,24 @@ describe("ResultTable placeholder rows (#827 streaming)", () => {
     expect(screen.getByText("All 1 geo/ASN high conf")).toBeInTheDocument();
   });
 });
+
+// #844:768 宽容器首屏判定/标签不可见——IP 列 sticky 左、判定/标签 sticky 右,
+// 其余列随容器 overflow-auto 横滚。jsdom 量不了布局,钉类名/结构契约
+// (sticky 类 + 横滚容器);删 sticky 类本用例即红(变异验收锚点)。
+describe("ResultTable narrow-width sticky columns (#844)", () => {
+  it("pins IP left and verdict+tags right over a horizontally scrollable container", () => {
+    const { container } = renderWithI18n(<ResultTable results={[lowConf]} />);
+    const table = screen.getByRole("table");
+    // 容器真横滚(表超宽时的兑底面,#844 前提)
+    expect(table.parentElement).toHaveClass("overflow-auto");
+    // 表头:IP sticky 左;判定钉在 right-[180px](标签列定宽的冻结叠加位),
+    // 标签钉在 right-0——两列同时常驻首屏右缘不重叠
+    expect(screen.getByRole("columnheader", { name: "IP" })).toHaveClass("sticky", "left-0");
+    expect(screen.getByRole("columnheader", { name: "Verdict" })).toHaveClass("sticky", "right-[180px]");
+    expect(screen.getByRole("columnheader", { name: "Tags" })).toHaveClass("sticky", "right-0");
+    // 表体同步:首列 sticky 左,判定/标签两格 sticky 右(各自偏移位)
+    expect(container.querySelector("tbody td.sticky.left-0")).not.toBeNull();
+    expect(container.querySelector("tbody td.sticky.right-\\[180px\\]")).not.toBeNull();
+    expect(container.querySelector("tbody td.sticky.right-0")).not.toBeNull();
+  });
+});
