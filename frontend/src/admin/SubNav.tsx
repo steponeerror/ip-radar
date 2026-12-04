@@ -44,7 +44,7 @@ export default function SubNav<T extends string>({ ariaLabel, items, current, on
             className={`whitespace-nowrap border-b-2 px-1 pb-2 pt-1 text-xs font-medium transition-colors md:border-b-0 md:border-l-2 md:py-1 md:pl-3 md:pr-1 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-emerald-500 ${
               selected
                 ? "border-emerald-500 text-emerald-400"
-                : "border-transparent text-zinc-500 hover:text-zinc-300"
+                : "border-transparent text-muted-foreground hover:text-zinc-300"
             }`}
           >
             {it.label}

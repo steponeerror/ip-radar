@@ -90,7 +90,7 @@ function SourcePickerBody({ initial, onChange }: {
       {!all && (
         <div className="mt-3">
           <div className="flex items-center justify-between">
-            <p className="text-xs text-zinc-500">{t("admin.keys.pickSources")}</p>
+            <p className="text-xs text-muted-foreground">{t("admin.keys.pickSources")}</p>
             <div className="flex gap-3">
               <button
                 type="button"
@@ -116,11 +116,11 @@ function SourcePickerBody({ initial, onChange }: {
           {loadError ? (
             <p className="mt-2 text-xs text-red-400">{loadError}</p>
           ) : catalog === null ? (
-            <p className="mt-2 text-xs text-zinc-600">…</p>
+            <p className="mt-2 text-xs text-muted-foreground">…</p>
           ) : (
             grouped.map(({ cat, items }) => (
               <div key={cat} className="mt-3">
-                <p className="text-xs font-semibold uppercase tracking-wider text-zinc-600">
+                <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
                   {t(`sources.cat.${cat}`)}
                 </p>
                 <div className="mt-1 grid grid-cols-2 gap-x-3 gap-y-1">
@@ -297,7 +297,7 @@ export default function KeysSection({ onUnauthorized }: { onUnauthorized?: () =>
   return (
     <div>
       <div className="mb-3 flex items-center justify-between">
-        <p className="text-xs text-zinc-500">{t("admin.section.keys")}</p>
+        <p className="text-xs text-muted-foreground">{t("admin.section.keys")}</p>
         <button
           type="button"
           onClick={openCreate}
@@ -314,12 +314,12 @@ export default function KeysSection({ onUnauthorized }: { onUnauthorized?: () =>
       )}
 
       {loaded && keys.length === 0 ? (
-        <p className="py-6 text-center text-sm text-zinc-600">{t("admin.keys.empty")}</p>
+        <p className="py-6 text-center text-sm text-muted-foreground">{t("admin.keys.empty")}</p>
       ) : (
         <div className="overflow-x-auto rounded-lg border border-zinc-800">
           <table className="w-full text-left text-sm">
             <thead>
-              <tr className="border-b border-zinc-800 text-xs uppercase tracking-wider text-zinc-600">
+              <tr className="border-b border-zinc-800 text-xs uppercase tracking-wider text-muted-foreground">
                 <th className="px-4 py-2 font-semibold">{t("admin.keys.name")}</th>
                 <th className="px-4 py-2 font-semibold">{t("admin.keys.created")}</th>
                 <th className="px-4 py-2 font-semibold">{t("admin.keys.lastUsed")}</th>
@@ -338,13 +338,13 @@ export default function KeysSection({ onUnauthorized }: { onUnauthorized?: () =>
                       </span>
                     )}
                   </td>
-                  <td className="px-4 py-2 text-xs text-zinc-500">{fmtDate(k.created_at)}</td>
-                  <td className="px-4 py-2 text-xs text-zinc-500">
+                  <td className="px-4 py-2 text-xs text-muted-foreground">{fmtDate(k.created_at)}</td>
+                  <td className="px-4 py-2 text-xs text-muted-foreground">
                     {k.last_used_at ? fmtDate(k.last_used_at) : t("admin.keys.neverUsed")}
                   </td>
                   <td className="px-4 py-2">
                     {k.disabled ? (
-                      <span className="rounded-md border border-zinc-700 bg-zinc-800/50 px-2 py-0.5 text-center text-xs text-zinc-500">
+                      <span className="rounded-md border border-zinc-700 bg-zinc-800/50 px-2 py-0.5 text-center text-xs text-muted-foreground">
                         {t("admin.keys.disabled")}
                       </span>
                     ) : (
@@ -427,7 +427,7 @@ export default function KeysSection({ onUnauthorized }: { onUnauthorized?: () =>
           </div>
         ) : (
           <div>
-            <label className="block text-xs text-zinc-500" htmlFor="key-name">
+            <label className="block text-xs text-muted-foreground" htmlFor="key-name">
               {t("admin.keys.name")}
             </label>
             <input
@@ -437,7 +437,7 @@ export default function KeysSection({ onUnauthorized }: { onUnauthorized?: () =>
               onChange={(e) => { setName(e.target.value); setError(null); }}
               className="mt-1 w-full rounded-md border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-zinc-200 focus:border-emerald-600 focus:outline-none"
             />
-            <label className="mt-4 block text-xs text-zinc-500" htmlFor="key-expires">
+            <label className="mt-4 block text-xs text-muted-foreground" htmlFor="key-expires">
               {t("admin.keys.expiresDays")}
             </label>
             <input

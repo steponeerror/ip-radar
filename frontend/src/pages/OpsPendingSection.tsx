@@ -108,7 +108,7 @@ export default function OpsPendingSection({ onUnauthorized, onDecided }: {
       {/* 空态:基准「暂无」式居中提示(硬规⑥);加载中 items=null 不显 0 */}
       {items != null && items.length === 0 && !listError && (
         <div className="mt-3 rounded-md border border-zinc-800">
-          <p className="px-3 py-6 text-center text-xs text-zinc-500">{t("ops.pending.empty")}</p>
+          <p className="px-3 py-6 text-center text-xs text-muted-foreground">{t("ops.pending.empty")}</p>
         </div>
       )}
       {items != null && items.length > 0 && (
@@ -122,10 +122,10 @@ export default function OpsPendingSection({ onUnauthorized, onDecided }: {
                     条 = 动词短语直述,不写确认话术(停用可逆,非危险动作);设计稿 §5
                     的「问句」指条目自己的 summary 首行,前端不另造问句 */}
                 <p className="text-zinc-200">{t("ops.pending.ask", { source })}</p>
-                <p className="mt-1 text-xs text-zinc-500" title={it.impact}>
+                <p className="mt-1 text-xs text-muted-foreground" title={it.impact}>
                   {it.impact}
                 </p>
-                <p className="mt-1 font-mono text-xs text-zinc-500">
+                <p className="mt-1 font-mono text-xs text-muted-foreground">
                   <span className="whitespace-nowrap" title={rt.title}>{t(rt.key, rt.vars)}</span>
                   <span className="mx-2">·</span>
                   {it.action}
@@ -149,10 +149,10 @@ export default function OpsPendingSection({ onUnauthorized, onDecided }: {
                     {t("ops.pending.watch")}
                   </button>
                 </div>
-                <p className="mt-1 text-xs text-zinc-600">{t("ops.pending.consequence.disable")}</p>
-                <p className="mt-0.5 text-xs text-zinc-600">{t("ops.pending.consequence.watch")}</p>
+                <p className="mt-1 text-xs text-muted-foreground">{t("ops.pending.consequence.disable")}</p>
+                <p className="mt-0.5 text-xs text-muted-foreground">{t("ops.pending.consequence.watch")}</p>
                 {/* 条目 id(mono 分轨):人裁留痕的句柄,小字不占视觉主线 */}
-                <p className="mt-1 font-mono text-xs text-zinc-600">{it.id}</p>
+                <p className="mt-1 font-mono text-xs text-muted-foreground">{it.id}</p>
               </li>
             );
           })}

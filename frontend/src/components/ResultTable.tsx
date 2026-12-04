@@ -105,7 +105,7 @@ function VerdictCell({ summary }: { summary: ReturnType<typeof threatSummary> })
   // A1 (2026-10-03, 移植 4049f692):informational 是"有证据但无指控立场",不配占判断列徽章,
   // 与 hasThreats=false 同形退位渲染 '-';源级 informational 徽章(SourceDetailRow)不受影响。
   if (!summary.hasThreats || summary.verdict === "informational")
-    return <span className="text-zinc-700 text-xs">-</span>;
+    return <span className="text-muted-foreground text-xs">-</span>;
   return (
     <Tooltip>
       <TooltipTrigger
@@ -165,7 +165,7 @@ function ThreatTags({
   const hasCdnServiceChip = badges.some((a) => a.key === serviceChipKey("cdn"));
   const showCdnBadge = r.threat?.is_cdn && !hasCdnServiceChip;
   if (keys.length === 0 && badges.length === 0 && !showCdnBadge) {
-    return <span className="text-zinc-700 text-xs">-</span>;
+    return <span className="text-muted-foreground text-xs">-</span>;
   }
   return (
     <span className="inline-flex flex-wrap items-center gap-1">
@@ -198,7 +198,7 @@ function ThreatTags({
                 {localizeScannerLabel(v.label, t)}
               </span>
             ))}
-            {rest > 0 && <span className="text-xs text-zinc-500">+{rest}</span>}
+            {rest > 0 && <span className="text-xs text-muted-foreground">+{rest}</span>}
           </>
         );
       })()}
@@ -215,7 +215,7 @@ function ThreatTags({
         </span>
       )}
       {summary.sourceCount > 0 && (
-        <span className="text-xs text-zinc-500" title={t("common.sourcesHit")}>
+        <span className="text-xs text-muted-foreground" title={t("common.sourcesHit")}>
           {t("common.sourceCount", { n: summary.sourceCount })}{summary.corroborated && <span className="ml-px text-emerald-400">✓</span>}
         </span>
       )}
@@ -309,7 +309,7 @@ export function SummaryBar({ results }: { results: LookupResult[] }) {
     // U6:绿点=geo/ASN 字段置信面(中性语义,勿写成「全部安全」;
     // 口径对照 GLOSSARY benign 两层词条;title 说明统计面
     return (
-      <div className="flex items-center gap-3 text-xs text-zinc-500">
+      <div className="flex items-center gap-3 text-xs text-muted-foreground">
         <span
           className="flex items-center gap-1.5"
           title={t("summary.allHighTitle", { n: results.length.toLocaleString() })}
@@ -341,34 +341,34 @@ export function SummaryBar({ results }: { results: LookupResult[] }) {
           {t("summary.highConf", { n: stats.highConf.toLocaleString() })}
         </span>
       )}
-      {activeClasses.length > 0 && <span className="text-zinc-600">|</span>}
+      {activeClasses.length > 0 && <span className="text-muted-foreground">|</span>}
       {activeClasses.map((type) => (
         <span key={type} className="flex items-center gap-1">
           <span className={`rounded px-1 py-0.5 text-xs font-medium ${classPalette(type)}`}>
             {classLabel(type, t)}
           </span>
-          <span className="text-zinc-500">{stats.classTotals[type]}</span>
+          <span className="text-muted-foreground">{stats.classTotals[type]}</span>
         </span>
       ))}
       {stats.ispCount > 0 && (
         <>
-          <span className="text-zinc-600">|</span>
+          <span className="text-muted-foreground">|</span>
           <span className="flex items-center gap-1">
             <span className="rounded bg-emerald-500/15 px-1 py-0.5 text-xs font-medium text-emerald-400 ring-1 ring-emerald-500/25">
               ISP
             </span>
-            <span className="text-zinc-500">{stats.ispCount}</span>
+            <span className="text-muted-foreground">{stats.ispCount}</span>
           </span>
         </>
       )}
       {stats.reservedCount > 0 && (
         <>
-          <span className="text-zinc-600">|</span>
+          <span className="text-muted-foreground">|</span>
           <span className="flex items-center gap-1">
             <span className="rounded bg-zinc-600/40 px-1 py-0.5 text-xs font-medium text-zinc-400 ring-1 ring-zinc-500/30">
               {t("verdict.reserved")}
             </span>
-            <span className="text-zinc-500">{stats.reservedCount}</span>
+            <span className="text-muted-foreground">{stats.reservedCount}</span>
           </span>
         </>
       )}
@@ -403,7 +403,7 @@ const PAGE_SIZE_OPTIONS = [20, 50, 100, 200];
 export function ScoreLegend() {
   const { t } = useI18n();
   return (
-    <div className="mb-1 flex flex-wrap gap-3 text-xs text-zinc-500">
+    <div className="mb-1 flex flex-wrap gap-3 text-xs text-muted-foreground">
       {Object.entries(SCORE_SEMANTICS).map(([algo, s]) => (
         <span key={algo} title={t(s.key)}>
           <span className="mr-1 rounded bg-zinc-800 px-1 py-0.5 text-zinc-300">{s.badge}</span>
@@ -436,7 +436,7 @@ function Pagination({
   return (
     <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-zinc-400">
       <div className="flex items-center gap-2">
-        <span className="text-zinc-500">{t("pagination.perPage")}</span>
+        <span className="text-muted-foreground">{t("pagination.perPage")}</span>
         <select
           value={pageSize}
           onChange={(e) => onPageSize(Number(e.target.value))}
@@ -447,7 +447,7 @@ function Pagination({
             <option key={s} value={s}>{s}</option>
           ))}
         </select>
-        <span className="text-zinc-500 tabular-nums">
+        <span className="text-muted-foreground tabular-nums">
           {from.toLocaleString()}–{to.toLocaleString()} / {total.toLocaleString()}
         </span>
       </div>
@@ -665,7 +665,7 @@ export function ResultTable({ results, placeholderIps, streaming }: ResultTableP
             className={`rounded-md px-2.5 py-1.5 text-xs transition-colors ${
               disagreementsFirst
                 ? "bg-amber-500/15 text-amber-400 ring-1 ring-amber-500/25"
-                : "bg-zinc-800 text-zinc-500 hover:text-zinc-300"
+                : "bg-zinc-800 text-muted-foreground hover:text-zinc-300"
             }`}
           >
             {t("resultTable.disagreementsFirst")}
@@ -675,7 +675,7 @@ export function ResultTable({ results, placeholderIps, streaming }: ResultTableP
             className={`rounded-md px-2.5 py-1.5 text-xs transition-colors ${
               allDisagreementsExpanded
                 ? "bg-amber-500/15 text-amber-400 ring-1 ring-amber-500/25"
-                : "bg-zinc-800 text-zinc-500 hover:text-zinc-300"
+                : "bg-zinc-800 text-muted-foreground hover:text-zinc-300"
             }`}
           >
             {allDisagreementsExpanded ? t("resultTable.collapseAll") : t("resultTable.expandAll")}
@@ -686,13 +686,13 @@ export function ResultTable({ results, placeholderIps, streaming }: ResultTableP
               if (ip) void exportStix(t, ip);
             }}
             disabled={real.length !== 1}
-            className="rounded-md bg-zinc-800 px-2.5 py-1.5 text-xs text-zinc-500 hover:text-zinc-300 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+            className="rounded-md bg-zinc-800 px-2.5 py-1.5 text-xs text-muted-foreground hover:text-zinc-300 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
             title={real.length !== 1 ? t("resultTable.stixDisabledTitle") : t("resultTable.stixTitle")}
           >
             {t("resultTable.exportStix")}
           </button>
           {filter && (
-            <span className="text-xs text-zinc-500">
+            <span className="text-xs text-muted-foreground">
               {filtered.length.toLocaleString()} of {results.length.toLocaleString()}
             </span>
           )}
@@ -714,7 +714,7 @@ export function ResultTable({ results, placeholderIps, streaming }: ResultTableP
                     // 规范 §四 D-13(#836):本 th 贴在 overflow-auto 滚动容器
                     // (本文件 :703 附近)顶/左缘,外画焦点环会被裁——同
                     // #817 评审 S-8 的 SubNav 解法,改内画轮廓不被裁
-                    className={`cursor-pointer px-3 py-2.5 text-xs font-medium uppercase tracking-wider text-zinc-500 hover:text-emerald-400 transition-colors select-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-emerald-500 ${col.className ?? ""}`}
+                    className={`cursor-pointer px-3 py-2.5 text-xs font-medium uppercase tracking-wider text-muted-foreground hover:text-emerald-400 transition-colors select-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-emerald-500 ${col.className ?? ""}`}
                   >
                     {col.label}
                     {sortKey === col.key && (
@@ -734,8 +734,8 @@ export function ResultTable({ results, placeholderIps, streaming }: ResultTableP
                       aria-busy="true"
                       className="border-b border-zinc-800/40 font-mono text-xs"
                     >
-                      <td className="px-3 py-2 font-semibold text-zinc-500">{row.label}</td>
-                      <td colSpan={7} className="px-3 py-2 text-zinc-500">
+                      <td className="px-3 py-2 font-semibold text-muted-foreground">{row.label}</td>
+                      <td colSpan={7} className="px-3 py-2 text-muted-foreground">
                         <span className="inline-flex items-center gap-2">
                           <svg className="h-3 w-3 animate-spin" viewBox="0 0 24 24" fill="none">
                             <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="3" />
@@ -762,13 +762,13 @@ export function ResultTable({ results, placeholderIps, streaming }: ResultTableP
                     tabIndex={0}
                     aria-expanded={expanded.has(r.ip)}
                   >
-                    <td className={`px-3 py-2 font-semibold ${r.is_reserved ? "text-zinc-500" : "text-zinc-100"}`}>{r.ip}</td>
+                    <td className={`px-3 py-2 font-semibold ${r.is_reserved ? "text-muted-foreground" : "text-zinc-100"}`}>{r.ip}</td>
                     <ScoredCell value={r.asn.value} confidence={r.asn.confidence} />
                     <ScoredCell value={r.country.value} confidence={r.country.confidence} />
                     {r.city && r.city.value !== null && r.city.value !== "" && r.city.value !== "N/A" ? (
                       <ScoredCell value={r.city.value} confidence={r.city.confidence} />
                     ) : (
-                      <td className="px-3 py-2 text-zinc-600">-</td>
+                      <td className="px-3 py-2 text-muted-foreground">-</td>
                     )}
                     <td className="px-3 py-2">
                       <div className="whitespace-nowrap">
@@ -777,7 +777,7 @@ export function ResultTable({ results, placeholderIps, streaming }: ResultTableP
                         {r.is_isp && <span className="ml-1.5 rounded bg-emerald-500/15 px-1 py-0.5 text-xs text-emerald-400 ring-1 ring-emerald-500/25">ISP</span>}
                         {r.attributes?.as_domain?.[0]?.value && (
                           <span title={String(r.attributes.as_domain[0].value)}
-                            className="block max-w-[16rem] truncate text-xs text-zinc-600">
+                            className="block max-w-[16rem] truncate text-xs text-muted-foreground">
                             {String(r.attributes.as_domain[0].value)}
                           </span>
                         )}
@@ -785,7 +785,7 @@ export function ResultTable({ results, placeholderIps, streaming }: ResultTableP
                     </td>
                     <td className="px-3 py-2 text-center">
                       {r.error ? (
-                        <span title={r.error} className="inline-flex items-center rounded px-1.5 py-0.5 text-xs font-semibold bg-zinc-700/40 text-zinc-500 ring-1 ring-zinc-600/40">
+                        <span title={r.error} className="inline-flex items-center rounded px-1.5 py-0.5 text-xs font-semibold bg-zinc-700/40 text-muted-foreground ring-1 ring-zinc-600/40">
                           {t("verdict.invalid")}
                         </span>
                       ) : (
@@ -795,13 +795,13 @@ export function ResultTable({ results, placeholderIps, streaming }: ResultTableP
                     <td className="px-3 py-2">
                       <ThreatTags r={r} summary={summary} badges={badges} />
                     </td>
-                    <ScoredCell value={r.ip_range.value} confidence={r.ip_range.confidence} valueClass="text-zinc-500" />
+                    <ScoredCell value={r.ip_range.value} confidence={r.ip_range.confidence} valueClass="text-muted-foreground" />
                   </tr>
                   {expanded.has(r.ip) && (
                     <tr className="fade-in">
                       <td colSpan={8} className="px-5 py-3 bg-zinc-900/60 border-b border-zinc-800/40">
                         {r.is_reserved ? (
-                          <div className="text-xs text-zinc-500">{t("reserved.notice")}</div>
+                          <div className="text-xs text-muted-foreground">{t("reserved.notice")}</div>
                         ) : (
                           <IpDetailPanel r={r} />
                         )}
@@ -815,7 +815,7 @@ export function ResultTable({ results, placeholderIps, streaming }: ResultTableP
                   占位行还在屏上,不该同时出「没有匹配」 */}
               {displayRows.length === 0 && filter && (
                 <tr>
-                  <td colSpan={8} className="px-4 py-8 text-center text-xs text-zinc-600">
+                  <td colSpan={8} className="px-4 py-8 text-center text-xs text-muted-foreground">
                     {t("resultTable.noMatch", { filter })}
                   </td>
                 </tr>

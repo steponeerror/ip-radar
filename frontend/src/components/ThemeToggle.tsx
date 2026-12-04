@@ -25,7 +25,7 @@ export function ThemeToggle() {
         title={light ? t("layout.theme.dark") : t("layout.theme.light")}
         aria-label={light ? t("layout.theme.dark") : t("layout.theme.light")}
         onClick={toggle}
-        className="rounded-md px-2.5 py-1 text-xs font-medium text-zinc-500 transition-colors hover:text-zinc-300"
+        className="rounded-md px-2.5 py-1 text-xs font-medium text-muted-foreground transition-colors hover:text-zinc-300"
       >
         {light ? "☾" : "☀"}
       </button>

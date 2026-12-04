@@ -57,7 +57,7 @@ function AdminShell({ user, onLogout, onUnauthorized }: {
 
   const tabBtn = (id: AdminTab) =>
     `rounded-md px-4 py-2 text-sm font-medium transition-colors ${
-      tab === id ? "bg-zinc-800 text-emerald-400" : "text-zinc-500 hover:text-zinc-300"
+      tab === id ? "bg-zinc-800 text-emerald-400" : "text-muted-foreground hover:text-zinc-300"
     }`;
 
   const tabs: Array<{ id: AdminTab; key: "admin.tab.sources" | "admin.tab.keys" | "admin.tab.tasks" | "admin.tab.ops" | "admin.tab.settings" }> = [
@@ -80,7 +80,7 @@ function AdminShell({ user, onLogout, onUnauthorized }: {
             <ThemeToggle />
             <LocaleSwitcher />
           </div>
-          <span className="max-w-[10rem] truncate text-sm text-zinc-500 sm:max-w-none" title={user.email}>{user.email}</span>
+          <span className="max-w-[10rem] truncate text-sm text-muted-foreground sm:max-w-none" title={user.email}>{user.email}</span>
           <button
             type="button"
             onClick={onLogout}
@@ -142,7 +142,7 @@ export default function AdminPage() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  if (loading) return <div className="py-20 text-center text-sm text-zinc-500">{t("sources.pageLoading")}</div>;
+  if (loading) return <div className="py-20 text-center text-sm text-muted-foreground">{t("sources.pageLoading")}</div>;
 
   if (user) {
     return (
@@ -176,7 +176,7 @@ export default function AdminPage() {
       </div>
       <div className="mx-auto mt-10 max-w-sm">
         <form onSubmit={onSubmit} className="rounded-lg border border-zinc-800 bg-zinc-900/60 p-6">
-          <label className="block text-xs text-zinc-500" htmlFor="admin-email">{t("admin.email")}</label>
+          <label className="block text-xs text-muted-foreground" htmlFor="admin-email">{t("admin.email")}</label>
           <input
             id="admin-email"
             type="email"
@@ -185,7 +185,7 @@ export default function AdminPage() {
             onChange={(e) => setEmail(e.target.value)}
             className="mt-1 w-full rounded-md border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-zinc-200 focus-visible:outline-none focus-visible:ring-2 ring-ring"
           />
-          <label className="mt-4 block text-xs text-zinc-500" htmlFor="admin-password">{t("admin.password")}</label>
+          <label className="mt-4 block text-xs text-muted-foreground" htmlFor="admin-password">{t("admin.password")}</label>
           <input
             id="admin-password"
             type="password"

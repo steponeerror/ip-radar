@@ -16,12 +16,13 @@ export function ClassificationBlock({ type, ca }: { type: string; ca: Classifica
           {t(verdictLabelKey(ca.verdict))}
         </span>
         <span className={`text-xs ${confTextColor(ca.confidence)}`}>{ca.confidence}</span>
-        <span className="text-xs text-zinc-600">{ALGORITHM_ICONS[ca.algorithm] ?? ca.algorithm}</span>
+        <span className="text-xs text-muted-foreground">{ALGORITHM_ICONS[ca.algorithm] ?? ca.algorithm}</span>
         {ca.corroborated && (
           <span className="text-xs text-amber-400" title={t("common.corroboratedTitle")}>{t("common.corroborated")}</span>
         )}
         {ca.has_archive && (
-          <span className="text-xs text-amber-500/90" title={t("common.archiveTooltip")}>
+          // #842:text-amber-500/90 浅色 2.73:1 不过线,amber-400 浅色 4.81、深色不变,双轨过 4.5:1
+          <span className="text-xs text-amber-400" title={t("common.archiveTooltip")}>
             {t("common.archiveBadge")}
           </span>
         )}
@@ -29,7 +30,7 @@ export function ClassificationBlock({ type, ca }: { type: string; ca: Classifica
           <span className="text-xs text-red-400" title={t("common.conflictTitle")}>{t("common.conflict")}</span>
         )}
         {ca.reporter_total > 0 && (
-          <span className="text-xs text-zinc-500">·{t("classification.reporters", { n: ca.reporter_total })}</span>
+          <span className="text-xs text-muted-foreground">·{t("classification.reporters", { n: ca.reporter_total })}</span>
         )}
       </div>
 
