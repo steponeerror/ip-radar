@@ -2,7 +2,8 @@
 #
 # 输入:frontend/dist(vite build 产物,先跑 `npm run build`)+ /api/* 夹具
 # 拦截,不起后端。页面面 = 公开结果页(首屏空态 / 6 IP 结果 / 展开 1 行
-# 判定/类别/证据行芯片全上屏,三态都扫)+ 设置供应商页;深浅两套主题,
+# 判定/类别/证据行芯片全上屏,三态都扫;768 档另扫一次「N 个源过期」过期态
+# 状态栏,追夹项 #861 评审 S-1)+ 设置供应商页;深浅两套主题,
 # 视口 1440 与 768 两档都全量跑(#859:768 档 #844 评审 P2-5 要求;
 # 1440 档另跑悬停探针,见 hover_probe)。
 #
@@ -181,6 +182,16 @@ DB_STATUS = {"last_updated": "2026-12-04T00:00:00Z", "total_records": 1234567,
              "scalar_records": 1100000, "threat_records": 120000,
              "asset_records": 14567, "is_stale": False, "warnings": [],
              "warming_up": False}
+# 追加项(#861 评审 S-1,修批 #862):过期态夹具——DbStatusBar 新词
+# 「N 个源过期(名单)」是 text-yellow-500,从 #842 起就不在门内。长名单抄
+# review-report-861.md P1-1 里实证过 zh/en 都溢出的名字,盖住折行路径。
+# 只替换 /api/db-status 单键(见 make_handle_api 闭包读 API_ROUTES),
+# 不全局翻 is_stale,其余扫描的叶子基数不变。
+DB_STATUS_STALE = {**DB_STATUS, "is_stale": True, "stale_source_count": 7,
+                   "stale_sources": ["gaoyifan_china_operator_ip",
+                                     "insightflare_asn_blocklist",
+                                     "gorkemgun_sgb_blocklist",
+                                     "blocklist_netua", "turris_greylist"]}
 VERSION = {"current": "contrast-scan-mock", "latest": None,
            "update_available": False, "summary": None, "release_url": "",
            "self_update_enabled": False, "public_demo": False}
@@ -524,6 +535,7 @@ def main():
     total_leaves, canary_ok, canary_fail, scans = 0, 0, 0, 0
     hover_checked, hover_skipped, hover_canary_fail, hover_rounds = 0, 0, 0, 0
     geo_readings = []
+    stale_scans = 0
     try:
         with sync_playwright() as p:
             exe = os.environ.get("IP_RADAR_SCAN_CHROMIUM") or None
@@ -573,6 +585,19 @@ def main():
                         if geo is None:
                             return 4
                         geo_readings.append((theme, geo))
+                        # 追加项(#861 评审 S-1):过期态 DbStatusBar 黄字行,
+                        # 只在 768 档跑(余量最紧、会发生折行的那档),深浅各一次。
+                        # 自检「个源过期」在屏,不满足 exit 3;扫完立即切回夹具。
+                        API_ROUTES["/db-status"] = DB_STATUS_STALE
+                        page.reload(wait_until="networkidle", timeout=45000)
+                        if "个源过期" not in page.inner_text("body"):
+                            print("exit 3:过期态自检失败(db-status 夹具切到 STALE 后"
+                                  "「个源过期」不在屏)——扫描面失真,门结果不可信")
+                            API_ROUTES["/db-status"] = DB_STATUS
+                            return 3
+                        absorb(scan_page(page, f"public-stale@{width}", theme))
+                        stale_scans += 1
+                        API_ROUTES["/db-status"] = DB_STATUS
                     ctx.close()
                     ctx, page, ok = open_admin(browser, handle_api, theme, width)
                     if not ok:
@@ -620,7 +645,8 @@ def main():
         print(f"768 几何读数({theme}):容器右缘 {g['containerRight']:.1f}, "
               f"判定格右缘 {g['verdictRight']:.1f}, "
               f"标签格 [{g['tagsLeft']:.1f}, {g['tagsRight']:.1f}]")
-    print(f"对比度门通过:四态 × 深浅 × {VIEWPORTS[0]}/{VIEWPORTS[1]} 两档 = {scans} 次扫描、"
+    print(f"对比度门通过:四态 × 深浅 × {VIEWPORTS[0]}/{VIEWPORTS[1]} 两档 = {scans} 次扫描"
+          f"(含过期态 {stale_scans} 次,仅 768 档)、"
           f"{total_leaves} 个文本叶子;悬停 {hover_checked} 条(仅 1440 档;"
           f"禁用/隐藏跳过 {hover_skipped} 条);768 几何 3 条 × {len(geo_readings)} 主题全过;"
           f"金丝雀自检 {canary_ok}/{scans} 全报出;悬停金丝雀 {hover_rounds} 轮全报出;"
