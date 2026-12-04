@@ -529,4 +529,23 @@ describe("LookupView 空态(#845)", () => {
     expect(textarea.value).toBe("8.8.8.8\n1.1.1.1\n9.9.9.9");
     expect(document.activeElement).toBe(textarea);
   });
+
+  it("修批 P1-1 选法 (a)：文件 tab 下不渲染文本空态与「粘贴示例」钮（上传面板自带提示）", async () => {
+    vi.mocked(getDbStatus).mockResolvedValue({ warming_up: false, total_records: 100 } as DbStatus);
+    renderLookup();
+    await waitFor(() => expect(screen.getByPlaceholderText(/1\.1\.1\.1/i)).toBeInTheDocument());
+    fireEvent.click(screen.getByRole("tab", { name: "File Upload" }));
+    expect(await screen.findByLabelText("Choose File")).toBeInTheDocument();
+    // 旧码下空态不看 tab 恒渲染：这条在修前会红（文案失实 + 钮点了没反应）
+    expect(screen.queryByText("Enter IPs above, one per line, or switch to file upload")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Paste sample" })).toBeNull();
+  });
+
+  it("修批 P2-4：结果区头部 min-h-9，0 行时也在（导出钮出现/消失不再抖）", async () => {
+    vi.mocked(getDbStatus).mockResolvedValue({ warming_up: false, total_records: 100 } as DbStatus);
+    renderLookup();
+    await waitFor(() => expect(screen.getByPlaceholderText(/1\.1\.1\.1/i)).toBeInTheDocument());
+    const header = screen.getByText("Results").closest("div");
+    expect(header).toHaveClass("min-h-9");
+  });
 });

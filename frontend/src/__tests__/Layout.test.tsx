@@ -29,10 +29,12 @@ function renderShell() {
 
 describe("#845 公开页外壳:单 tab 退役与页脚", () => {
   it("壳顶没有单 tab 导航(旧「Lookup」钮与键一起退役),页脚无版权行、链接保留", () => {
-    renderShell();
+    const { container } = renderShell();
     // 旧单 tab 文案(layout.nav.lookup="Lookup")不得再出现
     expect(screen.queryByRole("button", { name: "Lookup" })).toBeNull();
     expect(screen.queryByText("Lookup")).toBeNull();
+    // 修批 S-2:按结构钉,不只按文案——header 里不得再有 nav 容器
+    expect(container.querySelector("header nav")).toBeNull();
     // 页脚:去「© 2026 steponeerror」,Desktop 与 GitHub 链接保留
     expect(screen.queryByText(/©/)).toBeNull();
     expect(screen.getByRole("link", { name: "Desktop" })).toBeInTheDocument();
@@ -54,5 +56,24 @@ describe("#845 输入方式分段控件", () => {
     expect(textTab).toHaveAttribute("aria-selected", "false");
     // 分段控件不只是换色:切到文件上传,文件选择面板真出现
     expect(screen.getByLabelText("Choose File")).toBeInTheDocument();
+  });
+
+  it("修批 P2-2 tab 语义补齐:aria-controls/tabindex 漫游,ArrowRight 切到文件 tab 且焦点跟随", () => {
+    renderShell();
+    const textTab = screen.getByRole("tab", { name: "Text Input" });
+    const fileTab = screen.getByRole("tab", { name: "File Upload" });
+    expect(textTab).toHaveAttribute("aria-controls", "lookup-tabpanel");
+    expect(fileTab).toHaveAttribute("aria-controls", "lookup-tabpanel");
+    const panel = screen.getByRole("tabpanel");
+    expect(panel).toHaveAttribute("aria-labelledby", "lookup-tab-text");
+    // roving tabindex:选中段可 Tab 到,未选中段跳过
+    expect(textTab).toHaveAttribute("tabindex", "0");
+    expect(fileTab).toHaveAttribute("tabindex", "-1");
+    // 箭头切换且焦点跟随(变异:删 onTabKeyDown 的 ArrowRight 分支此条红)
+    fireEvent.keyDown(textTab, { key: "ArrowRight" });
+    expect(fileTab).toHaveAttribute("aria-selected", "true");
+    expect(textTab).toHaveAttribute("aria-selected", "false");
+    expect(document.activeElement).toBe(fileTab);
+    expect(screen.getByRole("tabpanel")).toHaveAttribute("aria-labelledby", "lookup-tab-file");
   });
 });
