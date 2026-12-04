@@ -188,9 +188,9 @@ export default function OpsNotifySection({ onUnauthorized }: { onUnauthorized: (
     : formOpen?.mode === "replace" ? t("ops.notify.replace") : "";
 
   const inputCls =
-    "w-full rounded-md border border-zinc-700 bg-zinc-950 px-3 py-1.5 text-xs text-zinc-200 focus:border-emerald-600 focus:outline-none";
+    "w-full rounded-md border border-zinc-700 bg-zinc-950 px-3 py-1.5 text-xs text-zinc-200 focus-visible:outline-none focus-visible:ring-2 ring-ring";
   const rowBtnCls =
-    "rounded-md border border-zinc-700 px-2.5 py-0.5 text-[11px] transition-colors";
+    "rounded-md border border-zinc-700 px-2.5 py-0.5 min-h-6 text-xs transition-colors";
 
   return (
     <section aria-label={t("ops.notify.title")}>
@@ -203,7 +203,7 @@ export default function OpsNotifySection({ onUnauthorized }: { onUnauthorized: (
           {t("ops.notify.add")}
         </button>
       </SectionHead>
-      <p className="mt-1 text-[11px] text-zinc-500">{t("ops.notify.note")}</p>
+      <p className="mt-1 text-xs text-zinc-500">{t("ops.notify.note")}</p>
       {saved && <p className="mt-1 text-xs text-emerald-400">{t("ops.notify.saved")}</p>}
       {error && (
         <p role="alert" className="mt-3 rounded-md border border-red-400/30 bg-red-400/10 px-3 py-2 text-xs text-red-400">
@@ -231,7 +231,7 @@ export default function OpsNotifySection({ onUnauthorized }: { onUnauthorized: (
           {listRows.map((c) => (
             <li key={c.id} className="flex items-baseline gap-x-3 py-2.5 text-xs">
               <span
-                className="shrink-0 rounded border border-emerald-500/30 px-1.5 py-0.5 text-[10px] text-emerald-400"
+                className="shrink-0 rounded border border-emerald-500/30 px-1.5 py-0.5 text-xs text-emerald-400"
                 title={c.kind === "lark_app" ? undefined : `${c.scheme} •••• ${c.tail4 ?? ""}`}
               >
                 {kindName(c)}
@@ -240,7 +240,7 @@ export default function OpsNotifySection({ onUnauthorized }: { onUnauthorized: (
                 <span className="min-w-0 truncate font-semibold text-zinc-200">{rowTitle(c)}</span>
               )}
               {c.from === "env" && (
-                <span className="shrink-0 text-[11px] text-zinc-500">{t("ops.notify.envRowHint")}</span>
+                <span className="shrink-0 text-xs text-zinc-500">{t("ops.notify.envRowHint")}</span>
               )}
               <span className="ml-auto flex shrink-0 gap-2">
                 {/* URL 类 ui 行:更换 / 删除;env 行只读不给(#814) */}
@@ -342,7 +342,7 @@ export default function OpsNotifySection({ onUnauthorized }: { onUnauthorized: (
             <>
               {/* larkWantButtons(#813 评审 P2-1 改口):一句不打架的说明,
                   群机器人「只能发文字」口径统一 */}
-              <p className="text-[11px] text-zinc-500">{t("ops.notify.larkWantButtons")}</p>
+              <p className="text-xs text-zinc-500">{t("ops.notify.larkWantButtons")}</p>
               <OpsLarkAppCard
                 larkApp={larkApp}
                 onChanged={onLarkAppChanged}

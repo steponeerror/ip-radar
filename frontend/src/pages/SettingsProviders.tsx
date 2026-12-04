@@ -76,10 +76,10 @@ export default function SettingsProviders({ agent, onUnauthorized, anchor }: {
       <h2 className="text-lg font-semibold text-zinc-100">{t("settings.providers.title")}</h2>
       <p className="mt-1 text-xs text-zinc-500">{t("settings.providers.desc")}</p>
       {cfg.catalog_source === "fallback" && (
-        <p className="mt-2 text-[11px] text-amber-400/90">{t("settings.models.fallbackNote")}</p>
+        <p className="mt-2 text-xs text-amber-400/90">{t("settings.models.fallbackNote")}</p>
       )}
       {/* 「只写不回显」页顶说明一次(D-08;原 keysNote 收口到此) */}
-      <p className="mt-2 text-[11px] text-zinc-500">{t("settings.providers.writeOnlyNote")}</p>
+      <p className="mt-2 text-xs text-zinc-500">{t("settings.providers.writeOnlyNote")}</p>
       <div className="mt-4">
         <SettingsList variant="catalog">
           {providerIds.map((pid) => (

@@ -93,7 +93,7 @@ function VerdictCell({ summary }: { summary: ReturnType<typeof threatSummary> })
         <TooltipTrigger
           render={
             <span tabIndex={0}
-              className={`inline-flex whitespace-nowrap items-center rounded px-1.5 py-0.5 text-[11px] font-semibold ${VERDICT_STYLE.reserved}`} />
+              className={`inline-flex whitespace-nowrap items-center rounded px-1.5 py-0.5 text-xs font-semibold ${VERDICT_STYLE.reserved}`} />
           }
         >
           {t("verdict.reserved")}
@@ -105,16 +105,16 @@ function VerdictCell({ summary }: { summary: ReturnType<typeof threatSummary> })
   // A1 (2026-10-03, 移植 4049f692):informational 是"有证据但无指控立场",不配占判断列徽章,
   // 与 hasThreats=false 同形退位渲染 '-';源级 informational 徽章(SourceDetailRow)不受影响。
   if (!summary.hasThreats || summary.verdict === "informational")
-    return <span className="text-zinc-700 text-[11px]">-</span>;
+    return <span className="text-zinc-700 text-xs">-</span>;
   return (
     <Tooltip>
       <TooltipTrigger
         render={
-          <span tabIndex={0} className={`inline-flex whitespace-nowrap items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-semibold ${style}`} />
+          <span tabIndex={0} className={`inline-flex whitespace-nowrap items-center gap-1 rounded px-1.5 py-0.5 text-xs font-semibold ${style}`} />
         }
       >
         {label}
-        {showConf && <span className="font-mono text-[10px] opacity-80">{summary.confidence}</span>}
+        {showConf && <span className="font-mono text-xs opacity-80">{summary.confidence}</span>}
       </TooltipTrigger>
       <TooltipContent className={TOOLTIP_CONTENT_CLASS}>{tooltip}</TooltipContent>
     </Tooltip>
@@ -165,7 +165,7 @@ function ThreatTags({
   const hasCdnServiceChip = badges.some((a) => a.key === serviceChipKey("cdn"));
   const showCdnBadge = r.threat?.is_cdn && !hasCdnServiceChip;
   if (keys.length === 0 && badges.length === 0 && !showCdnBadge) {
-    return <span className="text-zinc-700 text-[11px]">-</span>;
+    return <span className="text-zinc-700 text-xs">-</span>;
   }
   return (
     <span className="inline-flex flex-wrap items-center gap-1">
@@ -177,7 +177,7 @@ function ThreatTags({
         return (
           <Tooltip key={type}>
             <TooltipTrigger
-              render={<span tabIndex={0} className={`rounded px-1.5 py-0.5 text-[11px] font-medium ${classPalette(type)}`} />}
+              render={<span tabIndex={0} className={`rounded px-1.5 py-0.5 text-xs font-medium ${classPalette(type)}`} />}
             >
               {label}{family && <span className="ml-0.5 opacity-70">·{family}</span>}
             </TooltipTrigger>
@@ -194,35 +194,35 @@ function ThreatTags({
           <>
             {shown.map((v) => (
               <span key={`vendor-${v.label}`} title={v.source}
-                className="rounded bg-orange-500/10 px-1.5 py-0.5 text-[11px] text-orange-300 ring-1 ring-orange-500/20">
+                className="rounded bg-orange-500/10 px-1.5 py-0.5 text-xs text-orange-300 ring-1 ring-orange-500/20">
                 {localizeScannerLabel(v.label, t)}
               </span>
             ))}
-            {rest > 0 && <span className="text-[10px] text-zinc-500">+{rest}</span>}
+            {rest > 0 && <span className="text-xs text-zinc-500">+{rest}</span>}
           </>
         );
       })()}
       {badges.map((a, i) => (
           <span key={`asset-${a.key}`}
-            className={`${i === 0 ? "" : "ml-1.5"} rounded px-1.5 py-0.5 text-[11px] bg-sky-500/12 text-sky-400 ring-1 ring-sky-500/20`}
+            className={`${i === 0 ? "" : "ml-1.5"} rounded px-1.5 py-0.5 text-xs bg-sky-500/12 text-sky-400 ring-1 ring-sky-500/20`}
             title={r.threat?.is_cdn && a.key === serviceChipKey("cdn") ? t("cdn.notice") : a.detail}>
             {a.label}
           </span>
         ))}
       {showCdnBadge && (
-        <span title={t("cdn.notice")} className="inline-flex items-center rounded px-1.5 py-0.5 text-[11px] font-semibold bg-sky-500/12 text-sky-400 ring-1 ring-sky-500/20">
+        <span title={t("cdn.notice")} className="inline-flex items-center rounded px-1.5 py-0.5 text-xs font-semibold bg-sky-500/12 text-sky-400 ring-1 ring-sky-500/20">
           {t("verdict.cdn")}
         </span>
       )}
       {summary.sourceCount > 0 && (
-        <span className="text-[10px] text-zinc-500" title={t("common.sourcesHit")}>
+        <span className="text-xs text-zinc-500" title={t("common.sourcesHit")}>
           {t("common.sourceCount", { n: summary.sourceCount })}{summary.corroborated && <span className="ml-px text-emerald-400">✓</span>}
         </span>
       )}
       {summary.archive && (
         <Tooltip>
           <TooltipTrigger
-            render={<span tabIndex={0} className="rounded bg-amber-500/15 px-1 py-0.5 text-[10px] font-medium text-amber-400 ring-1 ring-amber-500/25" />}
+            render={<span tabIndex={0} className="rounded bg-amber-500/15 px-1 py-0.5 text-xs font-medium text-amber-400 ring-1 ring-amber-500/25" />}
           >
             {t("common.archiveBadge")}
           </TooltipTrigger>
@@ -232,7 +232,7 @@ function ThreatTags({
       {summary.conflict && (
         <Tooltip>
           <TooltipTrigger
-            render={<span tabIndex={0} className="rounded bg-amber-500/15 px-1 py-0.5 text-[10px] font-medium text-amber-400 ring-1 ring-amber-500/25" />}
+            render={<span tabIndex={0} className="rounded bg-amber-500/15 px-1 py-0.5 text-xs font-medium text-amber-400 ring-1 ring-amber-500/25" />}
           >
             {t("common.conflictBadge")}
           </TooltipTrigger>
@@ -344,7 +344,7 @@ export function SummaryBar({ results }: { results: LookupResult[] }) {
       {activeClasses.length > 0 && <span className="text-zinc-600">|</span>}
       {activeClasses.map((type) => (
         <span key={type} className="flex items-center gap-1">
-          <span className={`rounded px-1 py-0.5 text-[10px] font-medium ${classPalette(type)}`}>
+          <span className={`rounded px-1 py-0.5 text-xs font-medium ${classPalette(type)}`}>
             {classLabel(type, t)}
           </span>
           <span className="text-zinc-500">{stats.classTotals[type]}</span>
@@ -354,7 +354,7 @@ export function SummaryBar({ results }: { results: LookupResult[] }) {
         <>
           <span className="text-zinc-600">|</span>
           <span className="flex items-center gap-1">
-            <span className="rounded bg-emerald-500/15 px-1 py-0.5 text-[10px] font-medium text-emerald-400 ring-1 ring-emerald-500/25">
+            <span className="rounded bg-emerald-500/15 px-1 py-0.5 text-xs font-medium text-emerald-400 ring-1 ring-emerald-500/25">
               ISP
             </span>
             <span className="text-zinc-500">{stats.ispCount}</span>
@@ -365,7 +365,7 @@ export function SummaryBar({ results }: { results: LookupResult[] }) {
         <>
           <span className="text-zinc-600">|</span>
           <span className="flex items-center gap-1">
-            <span className="rounded bg-zinc-600/40 px-1 py-0.5 text-[10px] font-medium text-zinc-400 ring-1 ring-zinc-500/30">
+            <span className="rounded bg-zinc-600/40 px-1 py-0.5 text-xs font-medium text-zinc-400 ring-1 ring-zinc-500/30">
               {t("verdict.reserved")}
             </span>
             <span className="text-zinc-500">{stats.reservedCount}</span>
@@ -391,7 +391,7 @@ function ScoredCell({
         title={typeof value === "string" ? value : String(value)}
         className={`inline-block max-w-[12rem] truncate align-bottom ${valueClass}`}
       >{value}</span>
-      <span className={`ml-1 text-[10px] ${confTextColor(confidence)}`}>({confidence})</span>
+      <span className={`ml-1 text-xs ${confTextColor(confidence)}`}>({confidence})</span>
     </td>
   );
 }
@@ -403,7 +403,7 @@ const PAGE_SIZE_OPTIONS = [20, 50, 100, 200];
 export function ScoreLegend() {
   const { t } = useI18n();
   return (
-    <div className="mb-1 flex flex-wrap gap-3 text-[10px] text-zinc-500">
+    <div className="mb-1 flex flex-wrap gap-3 text-xs text-zinc-500">
       {Object.entries(SCORE_SEMANTICS).map(([algo, s]) => (
         <span key={algo} title={t(s.key)}>
           <span className="mr-1 rounded bg-zinc-800 px-1 py-0.5 text-zinc-300">{s.badge}</span>
@@ -441,7 +441,7 @@ function Pagination({
           value={pageSize}
           onChange={(e) => onPageSize(Number(e.target.value))}
           aria-label={t("pagination.perPage")}
-          className="rounded-md border border-zinc-800 bg-zinc-900 px-2 py-1 text-xs text-zinc-300 focus:outline-none focus:ring-1 focus:ring-emerald-500/30"
+          className="rounded-md border border-zinc-800 bg-zinc-900 px-2 py-1 text-xs text-zinc-300 focus-visible:outline-none focus-visible:ring-2 ring-ring"
         >
           {PAGE_SIZE_OPTIONS.map((s) => (
             <option key={s} value={s}>{s}</option>
@@ -655,7 +655,7 @@ export function ResultTable({ results, placeholderIps, streaming }: ResultTableP
               setFilter(e.target.value);
               setPage(0);
             }}
-            className="flex-1 min-w-48 rounded-md border border-zinc-800 bg-zinc-900 px-3 py-1.5 text-xs text-zinc-300 placeholder:text-zinc-600 focus:border-emerald-500/40 focus:outline-none focus:ring-1 focus:ring-emerald-500/20"
+            className="flex-1 min-w-48 rounded-md border border-zinc-800 bg-zinc-900 px-3 py-1.5 text-xs text-zinc-300 placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 ring-ring"
           />
           <button
             onClick={() => {
@@ -711,7 +711,10 @@ export function ResultTable({ results, placeholderIps, streaming }: ResultTableP
                     onKeyDown={(e) => activateOnKey(e, () => handleSort(col.key))}
                     tabIndex={0}
                     aria-sort={sortKey === col.key ? (sortAsc ? "ascending" : "descending") : "none"}
-                    className={`cursor-pointer px-3 py-2.5 text-[11px] font-medium uppercase tracking-wider text-zinc-500 hover:text-emerald-400 transition-colors select-none ${col.className ?? ""}`}
+                    // 规范 §四 D-13(#836):本 th 贴在 overflow-auto 滚动容器
+                    // (本文件 :703 附近)顶/左缘,外画焦点环会被裁——同
+                    // #817 评审 S-8 的 SubNav 解法,改内画轮廓不被裁
+                    className={`cursor-pointer px-3 py-2.5 text-xs font-medium uppercase tracking-wider text-zinc-500 hover:text-emerald-400 transition-colors select-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-emerald-500 ${col.className ?? ""}`}
                   >
                     {col.label}
                     {sortKey === col.key && (
@@ -770,11 +773,11 @@ export function ResultTable({ results, placeholderIps, streaming }: ResultTableP
                     <td className="px-3 py-2">
                       <div className="whitespace-nowrap">
                         <span title={r.as_name.value} className="inline-block max-w-[16rem] truncate align-middle text-zinc-300">{r.as_name.value}</span>
-                        <span className={`ml-1 text-[10px] ${confTextColor(r.as_name.confidence)}`}>({r.as_name.confidence})</span>
-                        {r.is_isp && <span className="ml-1.5 rounded bg-emerald-500/15 px-1 py-0.5 text-[10px] text-emerald-400 ring-1 ring-emerald-500/25">ISP</span>}
+                        <span className={`ml-1 text-xs ${confTextColor(r.as_name.confidence)}`}>({r.as_name.confidence})</span>
+                        {r.is_isp && <span className="ml-1.5 rounded bg-emerald-500/15 px-1 py-0.5 text-xs text-emerald-400 ring-1 ring-emerald-500/25">ISP</span>}
                         {r.attributes?.as_domain?.[0]?.value && (
                           <span title={String(r.attributes.as_domain[0].value)}
-                            className="block max-w-[16rem] truncate text-[10px] text-zinc-600">
+                            className="block max-w-[16rem] truncate text-xs text-zinc-600">
                             {String(r.attributes.as_domain[0].value)}
                           </span>
                         )}
@@ -782,7 +785,7 @@ export function ResultTable({ results, placeholderIps, streaming }: ResultTableP
                     </td>
                     <td className="px-3 py-2 text-center">
                       {r.error ? (
-                        <span title={r.error} className="inline-flex items-center rounded px-1.5 py-0.5 text-[11px] font-semibold bg-zinc-700/40 text-zinc-500 ring-1 ring-zinc-600/40">
+                        <span title={r.error} className="inline-flex items-center rounded px-1.5 py-0.5 text-xs font-semibold bg-zinc-700/40 text-zinc-500 ring-1 ring-zinc-600/40">
                           {t("verdict.invalid")}
                         </span>
                       ) : (

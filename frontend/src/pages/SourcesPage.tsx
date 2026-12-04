@@ -578,7 +578,7 @@ export default function SourcesPage({ tasks, batch, onUnauthorized }: SourcesPag
                                       type="button"
                                       onClick={() => void handleTokenClear(tokenSt.env_var)}
                                       aria-label={t("sources.token.clearAria", { name: tokenSt.env_var })}
-                                      className="rounded border border-zinc-700 px-1.5 py-0.5 text-zinc-400 transition-colors hover:bg-zinc-800 hover:text-zinc-200"
+                                      className="rounded border border-zinc-700 px-1.5 py-0.5 min-h-6 text-zinc-400 transition-colors hover:bg-zinc-800 hover:text-zinc-200"
                                     >
                                       {t("sources.token.clear")}
                                     </button>

@@ -132,7 +132,7 @@ export default function OpsChannelForm(props: Props) {
   };
 
   const inputCls =
-    "w-full rounded-md border border-zinc-700 bg-zinc-950 px-3 py-1.5 font-mono text-xs text-zinc-200 focus:border-emerald-600 focus:outline-none";
+    "w-full rounded-md border border-zinc-700 bg-zinc-950 px-3 py-1.5 font-mono text-xs text-zinc-200 focus-visible:outline-none focus-visible:ring-2 ring-ring";
   const field = (
     labelKey: string, errKey: string | undefined,
     props: React.InputHTMLAttributes<HTMLInputElement>,
@@ -140,7 +140,7 @@ export default function OpsChannelForm(props: Props) {
     <label className="flex flex-col gap-1 text-xs text-zinc-400">
       <span>{t(labelKey)}</span>
       <input {...props} aria-label={t(labelKey)} className={inputCls} />
-      {errKey && <span className="text-[11px] text-red-400">{t(errKey)}</span>}
+      {errKey && <span className="text-xs text-red-400">{t(errKey)}</span>}
     </label>
   );
 
@@ -165,7 +165,7 @@ export default function OpsChannelForm(props: Props) {
             value: larkUrl,
             onChange: (e) => { setLarkUrl(e.target.value); setErrors((v) => ({ ...v, url: "" })); },
           })}
-          <p className="text-[11px] text-zinc-500">
+          <p className="text-xs text-zinc-500">
             {t("ops.notify.larkWebhookHelp")}{" "}
             <a
               href="https://www.feishu.cn/hc/zh-CN/articles/360024984973"
@@ -192,7 +192,7 @@ export default function OpsChannelForm(props: Props) {
               setErrors((s) => ({ ...s, url: "" }));
             },
           })}
-          <p className="text-[11px] text-zinc-500">{t("ops.notify.webhookUrlHelp")}</p>
+          <p className="text-xs text-zinc-500">{t("ops.notify.webhookUrlHelp")}</p>
           <fieldset className="flex flex-wrap items-center gap-4 text-xs text-zinc-400">
             <legend className="mb-1">{t("ops.notify.encoding")}</legend>
             {(["json", "form"] as const).map((enc) => (
@@ -253,8 +253,8 @@ export default function OpsChannelForm(props: Props) {
                 }}
                 className={inputCls}
               />
-              {errors.port && <span className="text-[11px] text-red-400">{t(errors.port)}</span>}
-              <span className="text-[11px] text-zinc-500">{t("ops.notify.smtpPortHint")}</span>
+              {errors.port && <span className="text-xs text-red-400">{t(errors.port)}</span>}
+              <span className="text-xs text-zinc-500">{t("ops.notify.smtpPortHint")}</span>
             </label>
           </div>
           <fieldset className="flex flex-wrap items-center gap-4 text-xs text-zinc-400">
@@ -310,12 +310,12 @@ export default function OpsChannelForm(props: Props) {
               },
             })}
           </div>
-          <p className="text-[11px] text-zinc-500">{t("ops.notify.emailHelp")}</p>
+          <p className="text-xs text-zinc-500">{t("ops.notify.emailHelp")}</p>
         </div>
       )}
 
       {errors.form && (
-        <p role="alert" className="mt-2 text-[11px] text-amber-400/90">{t(errors.form)}</p>
+        <p role="alert" className="mt-2 text-xs text-amber-400/90">{t(errors.form)}</p>
       )}
 
       <div className="mt-3 flex flex-wrap items-center gap-2">
@@ -329,7 +329,7 @@ export default function OpsChannelForm(props: Props) {
             >
               {t("ops.notify.formTest")}
             </button>
-            <span className="text-[11px] text-zinc-500">{t("ops.notify.formTestHint")}</span>
+            <span className="text-xs text-zinc-500">{t("ops.notify.formTestHint")}</span>
           </>
         )}
         <span className="ml-auto flex gap-2">
@@ -351,13 +351,13 @@ export default function OpsChannelForm(props: Props) {
         </span>
       </div>
       {testPhase === "busy" && (
-        <p className="mt-2 text-[11px] text-zinc-400">{t("ops.notify.testSending")}</p>
+        <p className="mt-2 text-xs text-zinc-400">{t("ops.notify.testSending")}</p>
       )}
       {testPhase === "ok" && (
-        <p className="mt-2 text-[11px] text-emerald-400">{t("ops.notify.testSent")}</p>
+        <p className="mt-2 text-xs text-emerald-400">{t("ops.notify.testSent")}</p>
       )}
       {testPhase === "fail" && (
-        <p role="alert" className="mt-2 text-[11px] text-red-400">
+        <p role="alert" className="mt-2 text-xs text-red-400">
           {t("ops.notify.testFailDetail", { detail: testDetail })}
         </p>
       )}
