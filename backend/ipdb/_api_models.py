@@ -202,6 +202,10 @@ class DbStatusOut(_Out):
     threat_records: int
     asset_records: int
     is_stale: bool
+    # #860:过期源名单(与 is_stale 同谓词、同收窄面;只回前 5 个,源目录
+    # 序)+ 总数。契约只加键不减键;老前端忽略新键不受影响。
+    stale_sources: list[str]
+    stale_source_count: int
     covered_v6_nets: int
     warming_up: bool
     auto_refresh: AutoRefreshOut

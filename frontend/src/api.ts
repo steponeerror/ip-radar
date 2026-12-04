@@ -126,6 +126,9 @@ export interface DbStatus {
   threat_records: number;
   asset_records: number;
   is_stale: boolean;
+  // #860:过期源名单(后端只回前 5 个)+ 总数;老后端缺省 → 回退「(stale)」
+  stale_sources?: string[];
+  stale_source_count?: number;
   warnings?: string[];
   warming_up: boolean;
 }

@@ -31,7 +31,8 @@ describe("DbStatusBar read-only public bar", () => {
     expect(screen.queryByRole("button")).toBeNull();
   });
 
-  it("renders the stale marker when the database is stale", async () => {
+  it("renders the stale marker fallback when old backend omits stale_sources (#860)", async () => {
+    // 老后端不回 stale_sources/stale_source_count → 回退旧词「(stale)」
     vi.mocked(getDbStatus).mockResolvedValueOnce({
       last_updated: "2026-09-01T00:00:00Z", total_records: 1,
       scalar_records: 1, threat_records: 0, asset_records: 0,
@@ -39,6 +40,36 @@ describe("DbStatusBar read-only public bar", () => {
     });
     renderWithI18n(<DbStatusBar />);
     expect(await screen.findByText(/\(stale\)/i)).toBeInTheDocument();
+  });
+
+  it("renders 'N stale sources (names)' when stale_sources is present (#860)", async () => {
+    vi.mocked(getDbStatus).mockResolvedValueOnce({
+      last_updated: "2026-09-01T00:00:00Z", total_records: 1,
+      scalar_records: 1, threat_records: 0, asset_records: 0,
+      is_stale: true, warming_up: false, warnings: [],
+      stale_sources: ["interserver", "x_src"],
+      stale_source_count: 2,
+    });
+    renderWithI18n(<DbStatusBar />);
+    // ≤5 全列名单;不再出现旧的整库口径「(stale)」
+    expect(await screen.findByText(/2 stale sources \(interserver, x_src\)/i))
+      .toBeInTheDocument();
+    expect(screen.queryByText(/\(stale\)/i)).toBeNull();
+  });
+
+  it("lists first 3 + etc. and puts the full list in title when count > 5 (#860)", async () => {
+    vi.mocked(getDbStatus).mockResolvedValueOnce({
+      last_updated: "2026-09-01T00:00:00Z", total_records: 1,
+      scalar_records: 1, threat_records: 0, asset_records: 0,
+      is_stale: true, warming_up: false, warnings: [],
+      stale_sources: ["s0", "s1", "s2", "s3", "s4"],
+      stale_source_count: 7,
+    });
+    renderWithI18n(<DbStatusBar />);
+    expect(await screen.findByText(/7 stale sources \(s0, s1, s2 etc\.\)/i))
+      .toBeInTheDocument();
+    // title 给完整名单(后端只回前 5,名单即 title 上限)
+    expect(screen.getByTitle("s0, s1, s2, s3, s4")).toBeInTheDocument();
   });
 
   it("renders a warning bar (no Retry button) when db-status reports warnings", async () => {

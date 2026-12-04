@@ -124,6 +124,8 @@
   "dbStatus.rows": "rows",
   "dbStatus.scalar": "scalar",
   "dbStatus.stale": "stale",
+  "dbStatus.staleSources": "{n} stale sources ({names})",
+  "dbStatus.staleSourcesMore": "{n} stale sources ({names} etc.)",
   "dbStatus.statusUnavailable": "Status unavailable",
   "dbStatus.threat": "threat",
   "dbStatus.updated": "Updated {time}",
