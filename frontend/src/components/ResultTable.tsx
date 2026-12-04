@@ -445,7 +445,7 @@ function Pagination({
           value={pageSize}
           onChange={(e) => onPageSize(Number(e.target.value))}
           aria-label={t("pagination.perPage")}
-          className="rounded-md border border-zinc-800 bg-zinc-900 px-2 py-1 text-xs text-zinc-300 focus-visible:outline-none focus-visible:ring-2 ring-ring"
+          className="rounded-md border border-zinc-800 bg-zinc-900 px-2 py-1 text-xs text-zinc-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           {PAGE_SIZE_OPTIONS.map((s) => (
             <option key={s} value={s}>{s}</option>
@@ -659,7 +659,7 @@ export function ResultTable({ results, placeholderIps, streaming }: ResultTableP
               setFilter(e.target.value);
               setPage(0);
             }}
-            className="flex-1 min-w-48 rounded-md border border-zinc-800 bg-zinc-900 px-3 py-1.5 text-xs text-zinc-300 placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 ring-ring"
+            className="flex-1 min-w-48 rounded-md border border-zinc-800 bg-zinc-900 px-3 py-1.5 text-xs text-zinc-300 placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           />
           <button
             onClick={() => {
@@ -717,8 +717,10 @@ export function ResultTable({ results, placeholderIps, streaming }: ResultTableP
                     aria-sort={sortKey === col.key ? (sortAsc ? "ascending" : "descending") : "none"}
                     // 规范 §四 D-13(#836):本 th 贴在 overflow-auto 滚动容器
                     // (本文件 :703 附近)顶/左缘,外画焦点环会被裁——同
-                    // #817 评审 S-8 的 SubNav 解法,改内画轮廓不被裁
-                    className={`cursor-pointer px-3 py-2.5 text-xs font-medium uppercase tracking-wider text-muted-foreground hover:text-emerald-400 transition-colors select-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-emerald-500 ${col.className ?? ""}`}
+                    // #817 评审 S-8 的 SubNav 解法,改内画轮廓不被裁。
+                    // #843:焦点色统一走语义令牌 outline-ring(禁色板色),
+                    // 巡检门 focus_vocabulary.test.ts 钉焦点色板类 = 0
+                    className={`cursor-pointer px-3 py-2.5 text-xs font-medium uppercase tracking-wider text-muted-foreground hover:text-emerald-400 transition-colors select-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring ${col.className ?? ""}`}
                   >
                     {col.label}
                     {sortKey === col.key && (
@@ -757,7 +759,10 @@ export function ResultTable({ results, placeholderIps, streaming }: ResultTableP
                 return (
                 <Fragment key={r.ip + i}>
                   <tr
-                    className={`row-in cursor-pointer border-b border-zinc-800/40 font-mono text-xs transition-colors hover:bg-zinc-800/60 ${
+                    // #843:行可聚焦(tabIndex=0)却无焦点样式,键盘用户看不到
+                    // 焦点在哪——同本文件 th 的 overflow-auto 内画轮廓解法
+                    // (#817 S-8),色走语义令牌 outline-ring(D-13 统一词汇)
+                    className={`row-in cursor-pointer border-b border-zinc-800/40 font-mono text-xs transition-colors hover:bg-zinc-800/60 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring ${
                       expanded.has(r.ip) ? "bg-zinc-800/40" : ""
                     }`}
                     style={{ animationDelay: `${Math.min(i * 0.02, 0.4)}s` }}
