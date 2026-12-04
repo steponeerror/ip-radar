@@ -150,6 +150,7 @@
   "layout.subtitle": "Batch IP to ASN lookup for threat analysis",
   "layout.theme.dark": "Switch to dark mode",
   "layout.theme.light": "Switch to light mode",
+  "layout.theme.system": "Follow system theme",
   "layout.title": "IP Lookup Tool",
   "lookup.cancelled": "Query cancelled",
   "lookup.connecting": "Connecting...",

@@ -53,9 +53,11 @@ httpd = serve_dist(PORT)
 with sync_playwright() as p:
     browser = p.chromium.launch()
 
-    # ② 模型页 1440 暗色(缺省主题即暗):健康轮缺 key(fake-prov)→ 行内
+    # ② 模型页 1440 暗色(color_scheme 钉暗:#837 起缺省跟系统,Playwright 缺省
+    # light):健康轮缺 key(fake-prov)→ 行内
     # 「去供应商页填」;发现轮 zai 带价 → 参考成本提示
-    page = browser.new_page(viewport={"width": 1440, "height": 900})
+    page = browser.new_page(viewport={"width": 1440, "height": 900},
+                            color_scheme="dark")
     page.route("**/api/**", handle_api)
     page.add_init_script("localStorage.setItem('iplookup.locale', 'zh-CN')")
     page.goto(f"http://127.0.0.1:{PORT}/admin.html?tab=settings&sub=models")
