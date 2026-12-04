@@ -20,6 +20,7 @@ import pytest
 
 from ipdb._evidence import Evidence
 from ipdb._source_base import Source
+from ipdb._sources._download import CancelToken, CancelledError
 from ipdb._types import AssetStatement
 from ipdb._sources.cloud_ranges import _FEEDS as _CLOUD_FEEDS
 # 共享 HTTP 桩(fixture 经 import 进本模块命名空间,pytest 由此识别;
@@ -332,6 +333,74 @@ def test_download_below_min_rows_rejected(tmp_path: Path, http_routes):
     s.download()
     assert old.read_bytes() == b"PREVIOUS INTERMEDIATE"
     assert s.last_partial_failure == [victim]
+
+
+def test_download_pre_cancelled_no_request(tmp_path: Path, http_routes):
+    """#835:预取消令牌 → CancelledError 在首次网络请求之前抛(download
+    循环顶预检,cn_isp/malicious_ip 同款);传输桩零调用 = 零网络请求,
+    旧中间文件原样(mtime 不变),scratch 不留。"""
+    d = tmp_path / _DIR
+    _write_all(tmp_path)
+    mtimes = {p.name: p.stat().st_mtime_ns for p in d.iterdir()}
+    token = CancelToken()
+    token.cancel()
+    s = VpsGeofeedsSource(data_dir=tmp_path)
+    with pytest.raises(CancelledError):
+        s.download(token=token)
+    assert http_routes.calls == []                    # 桩零调用
+    for name, m in mtimes.items():
+        assert (d / name).stat().st_mtime_ns == m     # 中间文件未动
+    assert not list(d.glob("*.dl"))
+
+
+def test_download_cancel_mid_run_propagates(tmp_path: Path, http_routes):
+    """#835:传输中取消(首家落地后令牌置位)→ CancelledError 原样上抛,
+    不折进 failed 记账(cn_isp 同判例:折进去 = 吞取消);桩恰被调 1 次。
+    变异:去掉 download 里 token=token → 此例红(本源唯一调用点,token
+    到不了桩,钩子 None.cancel() 抛 AttributeError 被折进 failed,令牌
+    永不取消,download 全绿返回);逐家在 fetch 内取消由下方参数化用例
+    钉住(含 except CancelledError: raise 的末家吞取消面)。"""
+    d = tmp_path / _DIR
+    d.mkdir(parents=True)
+    for vendor, (_p, url, _f, _a) in _BY_VENDOR.items():
+        http_routes[url] = _body_with_enough_rows(vendor)
+    token = CancelToken()
+    http_routes.cancel_hook = lambda t: t.cancel()
+    s = VpsGeofeedsSource(data_dir=tmp_path)
+    with pytest.raises(CancelledError):
+        s.download(token=token)
+    assert len(http_routes.calls) == 1          # 首家成功,第二家开跑前取消
+    assert s.last_partial_failure == []         # 取消不折进 failed
+    assert not list(d.glob("*.dl"))
+
+
+@pytest.mark.parametrize("victim", [url for _p, url, _f, _a in _FEEDS])
+def test_download_cancel_inside_fetch_propagates(tmp_path, http_routes, victim):
+    """#835 评审 P2-1:取消在任一家 fetch 内抛 → CancelledError 原样上抛、
+    不折进 failed(21 家逐家参数化钉住;本源唯一 _http_get 调用点在
+    download 体内)。变异:去掉 download 里 token=token(桩收 None,钩子
+    None.cancel() 抛 AttributeError 被折进 failed,取消永不触发,download
+    全绿返回)或去掉 except CancelledError: raise(末家 HostEONS 的取消
+    被折进 failed,download 正常返回)→ 对应参数红。哨兵值钉「不清不写」:
+    取消后 last_partial_failure 不被重写(S-1,保留上一轮语义)。"""
+    d = tmp_path / _DIR
+    d.mkdir(parents=True)
+    for vendor, (_p, url, _f, _a) in _BY_VENDOR.items():
+        http_routes[url] = _body_with_enough_rows(vendor)
+    token = CancelToken()
+
+    def hook(t):
+        if http_routes.calls[-1][0] == victim:
+            t.cancel()
+            raise CancelledError("cancelled inside fetch")
+
+    http_routes.cancel_hook = hook
+    s = VpsGeofeedsSource(data_dir=tmp_path)
+    s.last_partial_failure = [("sentinel",)]      # S-1:取消不清也不写
+    with pytest.raises(CancelledError):
+        s.download(token=token)
+    assert s.last_partial_failure == [("sentinel",)]
+    assert not list(d.glob("*.dl"))               # scratch 清干净
 
 
 def test_validate_feed_guard_thresholds():
