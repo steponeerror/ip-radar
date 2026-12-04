@@ -532,3 +532,70 @@ describe("isUnauthorized(401 判定唯一入口,#486)", () => {
     expect(isUnauthorized(401)).toBe(false);
   });
 });
+
+describe("queryIpsStream onRow (#827 streaming rows)", () => {
+  beforeEach(() => {
+    installFetchMock();
+    (globalThis as { EventSource?: unknown }).EventSource = vi.fn(() => ({ close: () => {} }));
+  });
+
+  it("table mode: onRow fires per row event in arrival order; outcome still idx-sorted", async () => {
+    const ndjson = [
+      `{"type":"start","total":2}`,
+      `{"type":"row","idx":1,"result":{"ip":"1.1.1.1"}}`,
+      `{"type":"row","idx":0,"result":{"ip":"8.8.8.8"}}`,
+      `{"type":"done","invalid_lines":0,"ipv6_unsupported":0}`,
+    ].join("\n");
+    const reader = (async function* () {
+      for (const line of ndjson.split("\n")) yield new TextEncoder().encode(line + "\n");
+    })();
+    fetchMock().mockResolvedValue({
+      ok: true,
+      body: { getReader: () => ({ read: () => reader.next() }) },
+    });
+
+    const seen: { idx: number; ip: string }[] = [];
+    const out = await queryIpsStream(["8.8.8.8", "1.1.1.1"], () => {}, (idx, r) => seen.push({ idx, ip: r.ip }));
+    expect(seen).toEqual([{ idx: 1, ip: "1.1.1.1" }, { idx: 0, ip: "8.8.8.8" }]);   // 到达序
+    expect(out.results.map((r) => r.ip)).toEqual(["8.8.8.8", "1.1.1.1"]);           // 返回值仍按 idx
+  });
+
+  it("csv mode: onRow is never invoked (no table to stream into)", async () => {
+    const n = TABLE_THRESHOLD + 1;
+    const lines = [`{"type":"start","total":${n}}`];
+    for (let i = 0; i < n; i++) {
+      const r = { ip: `10.0.0.${i}`, country: { value: "", confidence: 0, algorithm: "", sources: [] },
+        city: { value: "", confidence: 0, algorithm: "", sources: [] },
+        asn: { value: 0, confidence: 0, algorithm: "", sources: [] },
+        as_name: { value: "", confidence: 0, algorithm: "", sources: [] },
+        ip_range: { value: "", confidence: 0, algorithm: "", sources: [] },
+        is_isp: false, classifications: {} };
+      lines.push(`{"type":"row","idx":${i},"result":${JSON.stringify(r)}}`);
+    }
+    lines.push(`{"type":"done","invalid_lines":0,"ipv6_unsupported":0}`);
+    const ndjson = lines.join("\n");
+    const reader = (async function* () {
+      yield new TextEncoder().encode(ndjson + "\n");
+    })();
+    fetchMock().mockResolvedValue({
+      ok: true,
+      body: { getReader: () => ({ read: () => reader.next() }) },
+    });
+
+    const URL_CREATE = globalThis.URL.createObjectURL;
+    const REVOKE = globalThis.URL.revokeObjectURL;
+    globalThis.URL.createObjectURL = () => "blob:x";
+    globalThis.URL.revokeObjectURL = () => {};
+    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    const onRow = vi.fn();
+    try {
+      const out = await queryIpsStream(["10.0.0.0/20"], () => {}, onRow);
+      expect(out.csvDownloaded).toBe(true);
+      expect(onRow).not.toHaveBeenCalled();
+    } finally {
+      globalThis.URL.createObjectURL = URL_CREATE;
+      globalThis.URL.revokeObjectURL = REVOKE;
+      clickSpy.mockRestore();
+    }
+  });
+});

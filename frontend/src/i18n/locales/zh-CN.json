@@ -279,6 +279,7 @@
   "resultTable.disagreementsFirst": "分歧优先",
   "resultTable.expandAll": "展开分歧",
   "resultTable.exportStix": "导出 STIX",
+  "resultTable.querying": "查询中...",
   "resultTable.filterPlaceholder": "按 IP、机构、国家、网段过滤...",
   "resultTable.noMatch": "没有匹配「{filter}」的结果",
   "resultTable.stixDisabledTitle": "STIX 导出仅支持单 IP 查询",
