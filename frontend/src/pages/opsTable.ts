@@ -32,12 +32,15 @@ export const LEDGER_CELL: Record<(typeof LEDGER_COL_KEYS)[number], number> = (()
 
 // 统一件表格类(#149 从 OpsCockpit 收编入此:两表同一处施加,右对齐不漂移)。
 // 视觉门 2026-10-21(低3):表头一律不折行(「结果码」两字折行/时间单元格
-// 「6小时前」折行凸行)——列宽不足时由宽内容列(备注/包)内部换行吸收,
-// 表头与窄内容零折行;表容器自有 overflow-auto 横滚兑底。
+// 「6小时前」折行凸行);#844 起数字列(用量/成本)与包名也不折行——列宽
+// 不足时由宽内容列(备注)内部换行吸收,表容器自有 overflow-auto 横滚兑底。
 const NUMERIC_COLS = new Set(["usage", "cost"]);
 export const thClass = (k: string) =>
   `px-3 py-1.5 font-medium whitespace-nowrap${NUMERIC_COLS.has(k) ? " text-right" : ""}`;
-export const tdNumClass = "px-3 py-1.5 text-right";
+// #844:数字列 nowrap——用量串「in 3076 · out 854 · 计 3930」在窄容器
+// (768)折成每行 1–4 字符不可读;宽度不足由表容器 overflow-auto 真横滚
+// 兑底(头注「宽内容列吸收换行」自此只余备注列)。
+export const tdNumClass = "px-3 py-1.5 text-right whitespace-nowrap";
 // 时间单元格:相对时间短语(「6小时前」)不折行(title 挂完整戳由调用方施加)
 export const tdTimeClass = "px-3 py-1.5 whitespace-nowrap";
 

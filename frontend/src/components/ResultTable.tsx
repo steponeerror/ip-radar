@@ -642,6 +642,16 @@ export function ResultTable({ results, placeholderIps, streaming }: ResultTableP
     });
   };
 
+  // #844:窄容器(768)首屏判定/标签不可见(表 1194px vs 容器 736px)——IP 列
+  // sticky 左、判定/标签 sticky 右,其余列随容器 overflow-auto 横滚。选 sticky
+  // 而非挪列序/媒体查询:纯 CSS 无列序分支,宽屏(表不溢出)sticky 自然失效,
+  // 同一 DOM 宽窄两态通用;列一列不删(网段列横滚可达,证据不灭失)。粘住
+  // 单元格自带不透明底(横滚时下方内容不许透出),行悬停经 group-hover 同步。
+  // #853 评审修批 P1-1:冻结只从 sm(≥640px)起——390 手机上冻结列合计
+  // 382px > 容器 358px,中间五列可视窗口为负,IP 尾部被判定格盖住
+  // (PR #853 截图实证);<640px 全列横滚可达 = master 行为。不用 max-md:
+  // 验收宽度 768 ≥ 640 仍冻结。
+
   // #846 M1:置于 memo 之后定义(闭包读 real;React Compiler 对先定义后
   // memo 的引用保不了 manual memoization,lint 既往同律)
   const dismissStixFailed = () => setStixFailed(null);
@@ -653,13 +663,19 @@ export function ResultTable({ results, placeholderIps, streaming }: ResultTableP
   };
 
   const cols: { key: SortKey; label: string; className?: string }[] = [
-    { key: "ip", label: "IP" },
+    // #844+#853 修批 P1-1:冻结类全带 sm:(<640px 不冻结 = master 行为);
+    // S-5:IP 冻结列补右侧分隔线(否则左滚时运营商文字贴着 IP 格)
+    { key: "ip", label: "IP", className: "sm:sticky sm:left-0 sm:bg-zinc-900 sm:border-r sm:border-zinc-800" },
     { key: "asn", label: "ASN", className: "w-24" },
     { key: "country", label: t("column.country"), className: "w-24" },
     { key: "city", label: t("column.city"), className: "w-28" },
     { key: "as_name", label: t("column.operator") },
-    { key: "verdict", label: t("column.verdict"), className: "w-20 text-center" },
-    { key: "threat", label: t("column.tags"), className: "min-w-[180px]" },
+    // #844:标签列定宽 180px(变量 --frozen-tag,#853 修批 P1-2①:两个 180
+    // 收成一个)——sticky 冻结列叠加法要求右侧邻列宽度确定,判定列才能钉在
+    // right-(--frozen-tag) 不与标签重叠(两列同时常驻首屏右缘);芯片在
+    // 180px 内折行吸收(#853 修批 P1-2②:max-w + whitespace-normal)
+    { key: "verdict", label: t("column.verdict"), className: "w-20 text-center sm:sticky sm:right-(--frozen-tag) sm:border-l sm:border-zinc-800 sm:bg-zinc-900" },
+    { key: "threat", label: t("column.tags"), className: "w-(--frozen-tag) sm:sticky sm:right-0 sm:bg-zinc-900" },
     { key: "ip_range", label: t("ipDetail.range"), className: "w-44" },
   ];
 
@@ -746,9 +762,12 @@ export function ResultTable({ results, placeholderIps, streaming }: ResultTableP
         <ScoreLegend />
 
         <div className="overflow-auto rounded-lg border border-zinc-800" aria-busy={streaming || undefined}>
-          <table className="w-full text-left text-sm">
+          <table className="[--frozen-tag:180px] min-w-full w-max text-left text-sm">
             <thead>
-              <tr className="border-b border-zinc-800 bg-zinc-900/80">
+              {/* #844:表头行底改全不透明(bg-zinc-900/80 → bg-zinc-900):
+                  sticky th 自带不透明底,行底同步防第一列色差 */}
+              {/* #853 修批 S-3:修齐 thead tr 缩进 */}
+              <tr className="border-b border-zinc-800 bg-zinc-900">
                 {cols.map((col) => (
                   <th
                     key={col.key}
@@ -781,7 +800,8 @@ export function ResultTable({ results, placeholderIps, streaming }: ResultTableP
                       aria-busy="true"
                       className="border-b border-zinc-800/40 font-mono text-xs"
                     >
-                      <td className="px-3 py-2 font-semibold text-muted-foreground">{row.label}</td>
+                      {/* #844:首列同 IP 列 sticky 左(占位行不例外);P1-1 带 sm: */}
+                      <td className="px-3 py-2 font-semibold text-muted-foreground sm:sticky sm:left-0 sm:bg-zinc-950">{row.label}</td>
                       <td colSpan={7} className="px-3 py-2 text-muted-foreground">
                         <span className="inline-flex items-center gap-2">
                           <svg className="h-3 w-3 animate-spin" viewBox="0 0 24 24" fill="none">
@@ -803,7 +823,7 @@ export function ResultTable({ results, placeholderIps, streaming }: ResultTableP
                     // #843:行可聚焦(tabIndex=0)却无焦点样式,键盘用户看不到
                     // 焦点在哪——同本文件 th 的 overflow-auto 内画轮廓解法
                     // (#817 S-8),色走语义令牌 outline-ring(D-13 统一词汇)
-                    className={`row-in cursor-pointer border-b border-zinc-800/40 font-mono text-xs transition-colors hover:bg-zinc-800/60 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring ${
+                    className={`row-in group cursor-pointer border-b border-zinc-800/40 font-mono text-xs transition-colors hover:bg-zinc-800/60 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring ${
                       expanded.has(r.ip) ? "bg-zinc-800/40" : ""
                     }`}
                     style={{ animationDelay: `${Math.min(i * 0.02, 0.4)}s` }}
@@ -812,7 +832,14 @@ export function ResultTable({ results, placeholderIps, streaming }: ResultTableP
                     tabIndex={0}
                     aria-expanded={expanded.has(r.ip)}
                   >
-                    <td className={`px-3 py-2 font-semibold ${r.is_reserved ? "text-muted-foreground" : "text-zinc-100"}`}>{r.ip}</td>
+                    {/* #844:三处粘住单元格,不透明底 + group-hover 悬停同步;
+                        P1-1:冻结类带 sm:(<640px = master 无底无冻结),
+                        悬停底也带 sm: 同步;S-5:IP 格补右侧分隔线;
+                        #853b 追加修批(S-8 裁决「冻结格自己画焦点态」):
+                        行聚焦(group-focus-visible)时三块冻结格各画与 tr
+                        同款内画轮廓,把被不透明底盖住的行环补完整;带 sm:
+                        ——<640px 不冻结时 tr 环本来可见,td 再画会双线 */}
+                    <td className={`px-3 py-2 font-semibold sm:sticky sm:left-0 sm:bg-zinc-950 sm:border-r sm:border-zinc-800 sm:group-hover:bg-zinc-900 sm:group-focus-visible:outline-2 sm:group-focus-visible:-outline-offset-2 sm:group-focus-visible:outline-ring ${r.is_reserved ? "text-muted-foreground" : "text-zinc-100"}`}>{r.ip}</td>
                     <ScoredCell value={r.asn.value} confidence={r.asn.confidence} />
                     <ScoredCell value={r.country.value} confidence={r.country.confidence} />
                     {r.city && r.city.value !== null && r.city.value !== "" && r.city.value !== "N/A" ? (
@@ -833,7 +860,7 @@ export function ResultTable({ results, placeholderIps, streaming }: ResultTableP
                         )}
                       </div>
                     </td>
-                    <td className="px-3 py-2 text-center">
+                    <td className="px-3 py-2 text-center sm:sticky sm:right-(--frozen-tag) sm:border-l sm:border-zinc-800 sm:bg-zinc-950 sm:group-hover:bg-zinc-900 sm:group-focus-visible:outline-2 sm:group-focus-visible:-outline-offset-2 sm:group-focus-visible:outline-ring">
                       {r.error ? (
                         <span title={r.error} className="inline-flex items-center rounded px-1.5 py-0.5 text-xs font-semibold bg-zinc-700/40 text-muted-foreground ring-1 ring-zinc-600/40">
                           {t("verdict.invalid")}
@@ -842,7 +869,7 @@ export function ResultTable({ results, placeholderIps, streaming }: ResultTableP
                         <VerdictCell summary={summary} />
                       )}
                     </td>
-                    <td className="px-3 py-2">
+                    <td className="px-3 py-2 w-(--frozen-tag) max-w-(--frozen-tag) whitespace-normal sm:sticky sm:right-0 sm:bg-zinc-950 sm:group-hover:bg-zinc-900 sm:group-focus-visible:outline-2 sm:group-focus-visible:-outline-offset-2 sm:group-focus-visible:outline-ring">
                       <ThreatTags r={r} summary={summary} badges={badges} />
                     </td>
                     <ScoredCell value={r.ip_range.value} confidence={r.ip_range.confidence} valueClass="text-muted-foreground" />
