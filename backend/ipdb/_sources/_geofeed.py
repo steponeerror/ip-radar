@@ -9,7 +9,8 @@ iplist_lines as _iplist_lines` 等)——test_cloud_ranges.py 按
 - iplist_lines:CIDR-per-line 文本 → 行列表(去空白、跳 # 注释与空行,
   不做逐行校验——校验在 validate_geofeed/parse_geofeed);
 - geofeed_cidr:geofeed 行「前缀,国,省,市,邮」→ 归一化 CIDR 串
-  (首列,strict=False 规范拼写;非 CIDR 行 None);
+  (首列,strict=False 规范拼写;非 CIDR 行 None;首列成对引号剥除 +
+  引号内空白 strip 的容错——Limestone 全文引号 CSV 实抓,#830);
 - validate_geofeed:content guard,要求 ≥1 行首列 ipaddress 可接受
   (geofeed 行整行喂 ip_network 必败,故取逗号前第一列)——200-HTML
   错误页不得换掉好中间文件;
@@ -45,7 +46,9 @@ def geofeed_cidr(line: str) -> str | None:
     # 不剥引号则 0 行可解析,download 内容守卫会永久拒收。剥引号纯容错,
     # 现役 cloud_ranges/vps_geofeeds 各 feed 均无引号字段,零行为变化。
     if len(first) >= 2 and first[0] == '"' and first[-1] == '"':
-        first = first[1:-1]
+        # 引号内可能带尾空白(如 "64.31.5.0/24 ")——剥引号后 strip,
+        # 否则整行喂 ip_network 败、被当坏行丢弃(少报,#830 修批 S-4)
+        first = first[1:-1].strip()
     try:
         return str(ipaddress.ip_network(first, strict=False))
     except ValueError:

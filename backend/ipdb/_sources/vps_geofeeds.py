@@ -3,10 +3,11 @@
 数据:21 份商家自己发布的 RFC 8805 geofeed(前缀,国,省,市,邮;只消费
 首列前缀,共享解析器 _geofeed.parse_geofeed,cloud_ranges 同款),逐家
 核对 2026-12-04(docs/research/2026-12-04-vps-provider-sources/,40 家
-里 17 家有机器可读自报表;首版(#829)收 13 份,第二批(#830)加
+里 23 家自己发布 + 1 家上游覆盖;首版(#829)收 13 份,第二批(#830)加
 Hetzner / FlokiNET / UpCloud / Limestone Networks / IT7 / Namecheap /
 Spartan Host / HostEONS 8 份;Scaleway 只有文档页、Veesp 发布主体待
-确认、Alexhost 被反爬挡——三家核实后再加,宁少算)。
+确认、Alexhost 被反爬挡、Servarica 文件 404、HostSailor 只有租家的
+表——五家核实后再加,宁少算)。
 DMIT 响应是 text/plain、Enzu 是 octet-stream——content-type 不可信,
 守卫只看内容(合法 CIDR 行数)。
 
@@ -23,7 +24,7 @@ stale_days 7。
 客户 VirMach 的前缀:不推断,行归发布方 QuickPacket——这类 IP 前端只
 显「VPS」不带商家(两家不一致);Contabo 这类两家一致的显「VPS ·
 Contabo」。两个源都是 service="vps" 的 AssetStatement,同一 IP 两条
-陈述是正常的(与 Hetzner 今天 cloud_ranges + insightflare 双机房陈述
+陈述是正常的(与 insightflare 的机房陈述 + vps_geofeeds 的 vps 陈述
 同形),前端 foldServiceStatements 负责折叠,后端不去重。
 
 结构:目录中间件 <data_dir>/vps_geofeeds/<file>,每家一文件
@@ -52,7 +53,7 @@ logger = logging.getLogger(__name__)
 # 身份锚(#829 修批 S-6):商家名在 _PROVIDERS.values() 内填其主 ASN
 # (多 ASN 商家填主 ASN,DMIT 906 / xTom 3214),不在表内的 HostDare 等
 # 填 None——堵「两侧同时新增同家但拼写漂移」盲区(交集棘轮抓不住,
-# 测试断 _PROVIDERS[asn] == 商家名);#830 加新家时按同规则填。
+# 测试断 _PROVIDERS[asn] == 商家名);#830 第二批 8 家已按同规则填。
 # InterServer / DMIT 用 https 形(登记为 http;2026-12-04 主会话实测两条
 # https 均 200 且与 http 字节一致:14105B / 10728B,与 ops feeds.txt 同形)。
 # AdvinServers raw 路径 2026-12-04 实测(main 分支);DMIT 响应
@@ -78,6 +79,9 @@ _FEEDS = (
     # selfprefix-files/;商家名/主 ASN 与 _PROVIDERS 字面一致,测试钉):
     # Limestone 全文引号 CSV(geofeed_cidr 剥引号容错,同票修),
     # UpCloud 有 ##AU-SYD1## 分区注释头(# 开头,iplist_lines 自然滤)。
+    # 子集注明(方向是少报,不改行为,#830 修批 S-2):Namecheap 24 行疑
+    # 为子集(335 条公告前缀里 133 条登记指向它);Spartan Host 60 行同
+    # 记为子集(82 条前缀、指向自家文件的登记仅 1 条,自报为子集)。
     ("Hetzner", "https://www.hetzner.com/geofeed.csv", "hetzner.csv", 24940),
     ("FlokiNET", "https://flokinet.is/geofeed.csv", "flokinet.csv", 200651),
     ("UpCloud", "https://upcloud.com/geofeed.csv", "upcloud.csv", 202053),

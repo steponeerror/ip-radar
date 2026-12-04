@@ -23,6 +23,9 @@ def test_geofeed_cidr_quoted_first_column():
         "64.31.5.0/24"
     # 引号内非 CIDR(列名头行)仍丢弃
     assert geofeed_cidr('"ip_range","country_code","region"') is None
+    # 引号内带尾空格:剥引号后 strip(#830 修批 S-4)——否则非 CIDR 被丢弃
+    assert geofeed_cidr('"64.31.5.0/24 ","US","US-TX","Dallas",""') == \
+        "64.31.5.0/24"
 
 
 def test_geofeed_cidr_bad_rows():

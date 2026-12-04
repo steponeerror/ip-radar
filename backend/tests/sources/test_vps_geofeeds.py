@@ -137,6 +137,8 @@ _SAMPLES = {
     "Spartan Host": (
         "45.43.30.0/24,US,US-WA,Seattle,98168\n"
         "104.194.219.0/24,US,US-TX,Dallas,75247\n"
+        # 逐字原件第 3 行:大写十六进制 v6(归一化归到小写 2607:f8f8:1f00::/44)
+        "2607:F8F8:1F00::/44,US,US-WA,Seattle,98168\n"
     ),
     "HostEONS": (
         "66.225.226.0/24,US,US-CA,Los Angeles,\n"
@@ -185,8 +187,9 @@ def _write_all(tmp_path: Path, vendors=None) -> None:
 
 def _expected_v4_rows() -> int:
     # rebuild 返回值 = v4 族 CIDR 数(v6 入并行族不计,cloud_ranges 同口径);
-    # 每家 2 行,其中 Contabo/WebHorizon/QuickPacket/AEZA/UpCloud/IT7
-    # 各 1 行 v6。
+    # 每家 2 行(第一批)/2–3 行(第二批,#830 修批 S-3 给 Spartan Host 补
+    # 大写十六进制 v6 原件行后为 3 行),其中 Contabo/WebHorizon/QuickPacket/
+    # AEZA/UpCloud/IT7/Spartan Host 各 1 行 v6。
     return sum(1 for text in _SAMPLES.values()
                for line in text.splitlines()
                if line and not line.startswith("#") and ":" not in line)
@@ -223,6 +226,17 @@ def test_harvest_real_samples_per_vendor(tmp_path: Path):
     assert got["Kamatera"] == {"5.180.180.0/24", "5.180.181.0/24"}
     assert got["WebHorizon"] == {"194.5.98.0/24", "2a05:dfc1:4000::/40"}
     assert got["Limestone Networks"] == {"216.245.192.0/19", "64.31.0.0/18"}
+    # 第二批 8 家逐 CIDR 集合断言(#830 修批 S-3 对称性:每家都钉,不只钉
+    # 「有行」+探针;Limestone 在上,其余 7 家补齐)
+    assert got["Hetzner"] == {"2.28.0.0/19", "2.28.48.0/20"}
+    assert got["FlokiNET"] == {"37.156.68.0/24", "37.228.128.0/24"}
+    assert got["UpCloud"] == {"95.111.216.0/21", "2a04:3546:8000:1000::/64"}
+    assert got["IT7"] == {"162.211.224.0/22", "2607:8700:2200::/48"}
+    assert got["Namecheap"] == {"162.0.217.0/24", "198.177.120.0/24"}
+    # 大写十六进制 v6 行经归一化进小写集合
+    assert got["Spartan Host"] == {
+        "45.43.30.0/24", "104.194.219.0/24", "2607:f8f8:1f00::/44"}
+    assert got["HostEONS"] == {"66.225.226.0/24", "66.225.227.0/24"}
 
 
 def test_evidence_shape_frozen(tmp_path: Path):
@@ -330,6 +344,13 @@ def test_validate_feed_guard_thresholds():
         _validate_feed(rows.encode("utf-8"), "https://example.invalid/x")
     ok = rows + f"198.51.{_MIN_ROWS}.0/24,US,,,\n"
     _validate_feed(ok.encode("utf-8"), "https://example.invalid/x")  # 不 raise
+    # 全引号 10 行体不 raise(Limestone 形;首列引号内带尾空格——
+    # 剥引号后 .strip() 的直接证据,#830 修批 S-4:删 .strip() 此例红)
+    quoted = "".join(
+        f'"198.51.{i}.0/24 ","US","US-TX","Dallas",""\n'
+        for i in range(1, _MIN_ROWS + 1)
+    )
+    _validate_feed(quoted.encode("utf-8"), "https://example.invalid/x")  # 不 raise
 
 
 def test_download_all_failed_raises(tmp_path: Path, http_routes):

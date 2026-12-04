@@ -11,7 +11,10 @@
 # 下,#456)。
 # 行格式:<URL> # <source_name>(行内 # 后为标源注释,解析只取首词列);
 # 多端点源(一个源几十个下载地址的)只收代表、不超过 10 行,行尾注明全集在源
-# 模块的哪个常量里(echelon、scanner_ranges 是先例)。
+# 模块的哪个常量里(echelon、scanner_ranges 是先例)。唯一例外(#830):
+# vps_geofeeds 列全集 21 行(常量 backend/ipdb/_sources/vps_geofeeds.py::_FEEDS),
+# 不受 10 行上限约束(主会话裁 2026-12-04:保留全集行,不收回代表行;
+# 探测成本无虞——feed_freshness 先 HEAD,被拒才 Range: bytes=0-0)。
 # 自动加源流程:加源轮的门不看这条同步检查(清单行不由轮内模型写),
 # add-lift.mjs 在提交前跑它并按清单行数的变化同步两处钉数;人工开的 PR
 # 由 CI 拦(#456)。
