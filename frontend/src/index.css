@@ -71,6 +71,18 @@
   --color-emerald-300: #046c4e;
   --color-emerald-400: #046c4e;
   --color-emerald-500: #3f7157;
+  /* #854:主按钮 hover 底色(bg-emerald-500→hover:bg-emerald-600)浅色轨随标尺
+     加深——不覆写时 emerald-600 走 Tailwind 原色 #059669,对浅色正文
+     zinc-950(#fafaf9)只 3.61:1 不过线;#35604a 实算 6.88:1。深色轨走原色
+     #059669 对 zinc-950(#09090b)5.28:1,两轨 hover 态都过 4.5:1(手算,
+     同 scripts/contrast_scan.py 算法;#854 评审修批 S-1 复算确认 6.88/3.61,
+     评审报告手算 6.84/3.59 系其自身误差,门同公式三次复核一致)。
+     评审修批 S-2:这是全局覆写,波及面不止 14 处 hover——另有两处:
+     VersionBanner.tsx:52 「立即更新」白字浅色 3.77→7.18(顺手变好);
+     OpsCockpit.tsx:287 描边 border-emerald-600/50 浅色 1.88→2.30(仍低于
+     3:1,既有缺口非本批引入,按钮有文字名)——两处浅色轨都变好,深色轨不变,
+     故保留全局覆写、不另造悬停专用令牌。 */
+  --color-emerald-600: #35604a;
   --color-red-300: #b91c1c;
   --color-red-400: #b91c1c;
   --color-red-500: #dc2626;
@@ -182,12 +194,9 @@ body {
   /* #846 M7:旋转/脉冲/扩散(spinner、warmup、批量进度、DbStatus 红点)同停
      (#852 评审 P2-4 补 animate-ping) */
   .animate-spin, .animate-pulse, .animate-ping { animation: none; }
-  /* #846 M7:主按钮 hover 缩放 ×14 处(hover:scale-[1.02])reduce 下停用——
-     属性选择器一处管全,不必逐处加 motion-reduce: 变体。
-     #852 评审 P1-1 实测:Tailwind 4.3 的 scale-* 编译成独立 scale 属性
-     (.hover\:scale-\[1\.02\]:hover{scale:1.02}),transform: none 碰不到它
-     (修前 getComputedStyle(btn).scale 读数 1.02),必须置 scale: none(修后 none) */
-  [class*="hover:scale"]:hover { scale: none; }
+  /* #854:主按钮 hover 缩放(hover:scale-[1.02] ×14 处)退役——hover 只换背景色
+     (bg-emerald-500→emerald-600),active:scale-[0.98] 保留;reduce 块不再需要
+     hover:scale 规则,残源由 reducedMotion.test.ts 的源码巡检钉 0 */
   /* #852 评审 P2-4:shimmer 任意值动画(FileUpload 进度线、IpInput 输入线)同属
      无限动画,reduce 下同停;类名带 [ 只能走属性选择器 */
   [class*="animate-[shimmer"] { animation: none; }
