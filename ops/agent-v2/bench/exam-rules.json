@@ -8,6 +8,7 @@
     { "name": "infra_services", "reason": "内部派生基础设施服务面,无外部下载源", "reclaim": null },
     { "name": "rir_abuse", "reason": "RIR 数据派生 abuse 联系面,无外部下载源", "reclaim": null },
     { "name": "rir_delegated", "reason": "RIR delegated 数据派生,无外部下载源", "reclaim": null },
-    { "name": "scanner_ranges", "reason": "内部派生扫描器网段,无外部下载源", "reclaim": null }
+    { "name": "scanner_ranges", "reason": "内部派生扫描器网段,无外部下载源", "reclaim": null },
+    { "name": "vps_providers", "reason": "自建商家策展表(ASN 键,无 CIDR 面),无外部下载源", "reclaim": null }
   ]
 }

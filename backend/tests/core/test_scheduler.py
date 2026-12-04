@@ -244,6 +244,31 @@ def test_scan_mtime_none_enqueues(tmp_path):
     assert mgr.enqueued == ["gone"]
 
 
+def test_scan_refresh_exempt_skips_enqueue(tmp_path):
+    """refresh_exempt 源(#824,vps_providers)不入队:自建内存表、无 url
+    无数据文件,mtime None 否则掉进「立即到期」车道每 scan 周期空入队。
+    手动 enqueue 不受影响(本测试只钉 scan 车道)。"""
+    src = _make_src("static", tmp_path, mtime=NOW)
+    src._path.unlink()                              # mtime None = 否则必到期
+    src.refresh_exempt = True
+    sch, mgr = _make_scheduler([src])
+    sch.scan(now=NOW)
+    assert mgr.enqueued == []
+    sch.scan(now=NOW + 3600)                        # 连续两轮也不入队
+    assert mgr.enqueued == []
+
+
+def test_scan_refresh_exempt_absent_keeps_old_path(tmp_path):
+    """无该属性的普通源(mtime None)照旧立即到期——getattr 兜底 False,
+    存量源行为不变(与 test_scan_mtime_none_enqueues 同型对照)。"""
+    src = _make_src("legacy", tmp_path, mtime=NOW)
+    src._path.unlink()
+    assert not getattr(src, "refresh_exempt", False)
+    sch, mgr = _make_scheduler([src])
+    sch.scan(now=NOW)
+    assert mgr.enqueued == ["legacy"]
+
+
 def test_scan_needs_rebuild_ignores_slot(tmp_path):
     """needs_rebuild fires immediately even when mtime is fresh."""
     src = _make_src("rb", tmp_path, mtime=NOW)     # fresh: not slot-due

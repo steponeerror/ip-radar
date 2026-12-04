@@ -239,6 +239,14 @@ class RefreshScheduler:
                 self._reconcile(name, source, now)
                 if had_task:
                     continue  # just resolved (or still tracking); re-eligible next scan
+                # refresh_exempt 豁免源(#824,vps_providers):自建内存表、
+                # 无 url 无数据文件——mtime None 会掉进下方「立即到期」车道,
+                # 每 scan 周期空入队一次刷新任务(生产开子进程车道还白起
+                # 进程)。形式照 lmdb_backed=False 豁免 needs_rebuild 的
+                # getattr 兜底 False(存量源行为不变);手动重建仍可走
+                # (rebuild=load)。
+                if getattr(source, "refresh_exempt", False):
+                    continue
                 b = self._backoff.get(name)
                 if b is not None and now < b.next_attempt:
                     continue  # still backing off
@@ -279,6 +287,14 @@ class RefreshScheduler:
         try:
             snapshots = []
             for source in self._enabled_offline_sources():
+                # refresh_exempt 豁免源（#824 vps_providers 表即代码）不进快照：
+                # 无数据文件 → mtime None → content_age_h None，会被
+                # _alerts.evaluate 当「从未更新」必触发 stale（_STALE 判
+                # `age_h is None or age_h > thr`），落 alert_state 后每 24h
+                # 重发（_RE_NOTIFY_S）——表即代码源没有「过期」证据，无证据
+                # 即无话；快照缺席 = evaluate 对缺失源静默清态，同样安全。
+                if getattr(source, "refresh_exempt", False):
+                    continue
                 mtime = self._read_mtime(source)
                 b = self._backoff.get(source.name)
                 ptr = getattr(source, "_mmdb_path", None)   # ptr 文件(registry/scheduler 契约名)
