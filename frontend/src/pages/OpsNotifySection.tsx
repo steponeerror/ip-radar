@@ -188,7 +188,7 @@ export default function OpsNotifySection({ onUnauthorized }: { onUnauthorized: (
     : formOpen?.mode === "replace" ? t("ops.notify.replace") : "";
 
   const inputCls =
-    "w-full rounded-md border border-zinc-700 bg-zinc-950 px-3 py-1.5 text-xs text-zinc-200 focus-visible:outline-none focus-visible:ring-2 ring-ring";
+    "w-full rounded-md border border-zinc-700 bg-zinc-950 px-3 py-1.5 text-xs text-zinc-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
   const rowBtnCls =
     "rounded-md border border-zinc-700 px-2.5 py-0.5 min-h-6 text-xs transition-colors";
 
