@@ -62,8 +62,8 @@ EXEMPT: dict[str, str] = {
     # 2026-11-26 机读化时补入(#456)。
     "honyport": "自建蜜罐,bind mount 本地取件无上游 URL(#253 url_exempt)",
     # cloud_ranges 微软段 confirmation.aspx 是下载确认页非数据,真实 download.microsoft.com
-    # 链接运行时从页内解析,无常驻 URL——这是段级排除,不是豁免:源本身的四家云
-    # (AWS/GCP/Oracle/Alibaba)在清单里,所以它不进本表;整源从清单消失时
+    # 链接运行时从页内解析,无常驻 URL——这是段级排除,不是豁免:源本身的七家云
+    # (AWS/GCP/Oracle/Alibaba/Vultr/Linode/DigitalOcean)在清单里,所以它不进本表;整源从清单消失时
     # 「登记→清单」检查会红(#456 评审 P2-1)。
 }
 
