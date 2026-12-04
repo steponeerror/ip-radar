@@ -56,6 +56,11 @@ const SERVICE_PROVIDER_KEYS: Record<string, string> = {
   google: "google",
   azure: "azure",
   alibaba: "alibaba",
+  // #823:三家官方 geofeed 新家(显示名表与 _FEEDS 的 native_type 同步;
+  // native_type 原文 Vultr/Linode/DigitalOcean,归一小写命中)
+  vultr: "vultr",
+  linode: "linode",
+  digitalocean: "digitalocean",
 };
 
 // service chip 正文(#821):厂商一致时带厂商——cloud 用显示名(角色词已含在
