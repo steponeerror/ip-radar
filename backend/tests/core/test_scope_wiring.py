@@ -178,6 +178,40 @@ def test_db_status_bearer_soft_scope(scoped_registry, key_env):
     assert r.json()["total_records"] == 200   # 仅 priv_x
 
 
+def test_db_status_stale_names_private_scoped(scoped_registry, key_env, monkeypatch):
+    """私源置 stale:名单/计数/is_stale 三者同收窄(#861 评审 P2-2)。
+    匿名 → stale_sources=[] / 计数 0 / is_stale False(私源名不出海);
+    Bearer 点名 priv_x → ["priv_x"] / 1 / True。收窄线在
+    _registry.get_status 的 enabled 过滤(#860 修批 P2-3 后唯一防线),
+    变异核:去掉该过滤本例必红。"""
+    from ipdb._types import SourceHealth
+
+    priv = next(s for s in reg.enabled_sources() if s.name == "priv_x")
+
+    def stale_health():
+        return SourceHealth(name=priv.name, loaded=True, record_count=200,
+                            last_updated="2026-06-12T00:00:00Z", is_stale=True)
+
+    monkeypatch.setattr(priv, "health", stale_health)
+    client = TestClient(main.app)
+
+    anon = client.get("/api/db-status", headers={"x-ipradar-client": "web"})
+    assert anon.status_code == 200
+    body = anon.json()
+    assert body["stale_sources"] == []
+    assert body["stale_source_count"] == 0
+    assert body["is_stale"] is False
+
+    token = _issue("stale-scoped", sources=["priv_x"])
+    authed = client.get("/api/db-status",
+                        headers={"Authorization": f"Bearer {token}"})
+    assert authed.status_code == 200
+    body = authed.json()
+    assert body["stale_sources"] == ["priv_x"]
+    assert body["stale_source_count"] == 1
+    assert body["is_stale"] is True
+
+
 # ── T2 缓议 M1 补钉(controller ordered fix #2,Q10-A)──
 
 def test_resolve_allowed_none_pins_private_exclusion(monkeypatch):

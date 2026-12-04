@@ -1026,10 +1026,18 @@ async def upload_file_stream(request: Request, file: UploadFile = File(...)):
 async def db_status(request: Request):
     # 软收窄(Task 5):计数条非鉴权面 —— 匿名/无效凭证降级公开底线,
     # 合法凭证按其集合;私源计数绝不向未点名者泄露。
-    status = await asyncio.to_thread(get_status, await _soft_scope(request))
+    scope = await _soft_scope(request)
+    status = await asyncio.to_thread(get_status, scope)
     # 全源禁用不是 warming:报 False 隐藏横幅,查询走 require_ready 的诚实报错
     status["warming_up"] = _cold_gate.blocking_reason() == _coldstart.REASON_WARMING
     status["auto_refresh"] = _auto_refresh_status()
+    # #860:「(过期)」挂在整库更新时间后像整库旧了 → 前端改报「N 个源
+    # 过期(名单)」。名单与 is_stale 同谓词、同收窄面 —— get_status 在
+    # allowed 集合上一趟 health() 顺手算出(修批 P2-3;名单若取全注册表,
+    # 私源名会向未点名者泄露)。这里只做截断([:5])与总数,不再跑 health()。
+    stale_full = status["stale_sources"]
+    status["stale_source_count"] = len(stale_full)
+    status["stale_sources"] = stale_full[:5]
     return status
 
 

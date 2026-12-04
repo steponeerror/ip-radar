@@ -647,6 +647,63 @@ class TestLifespanColdStartNonBlocking:
                 assert r.json()["warming_up"] is False
 
 
+class TestDbStatusStaleSources:
+    """#860:db-status 带过期源名单(stale_sources 前 5 + stale_source_count
+    总数),与 is_stale 同谓词、同收窄面。前端凭它报「N 个源过期(名单)」。"""
+
+    @classmethod
+    def setup_class(cls):
+        import main
+        cls.client = TestClient(main.app, headers=SAME_ORIGIN)
+
+    @staticmethod
+    def _src(name, stale):
+        # _GateSrc 同款假源;get_status 还要 last_updated/record_count/
+        # covered_v6_nets,给齐避免 AttributeError。
+        from types import SimpleNamespace
+        return SimpleNamespace(
+            name=name,
+            health=lambda n=name, s=stale: SimpleNamespace(
+                name=n, loaded=True, record_count=10,
+                last_updated="2026-06-20T00:00:00Z", is_stale=s,
+                covered_ips=0, covered_v6_nets=0))
+
+    def _install(self, specs):
+        from ipdb import _registry
+        # registry_snapshot_restore(autouse)卸载时按快照恢复,免手工还原
+        _registry.install_sources([self._src(n, s) for n, s in specs])
+
+    def test_one_stale_source(self):
+        """一个源过期:is_stale=True + 名单单条 + 计数 1(#860 两种响应之一)。"""
+        self._install([("a_src", False), ("b_src", True), ("c_src", False)])
+        resp = self.client.get("/api/db-status")
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["is_stale"] is True
+        assert body["stale_sources"] == ["b_src"]
+        assert body["stale_source_count"] == 1
+
+    def test_all_fresh(self):
+        """全新鲜:名单空 + 计数 0 + is_stale=False(#860 两种响应之二)。"""
+        self._install([("a_src", False), ("b_src", False)])
+        resp = self.client.get("/api/db-status")
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["is_stale"] is False
+        assert body["stale_sources"] == []
+        assert body["stale_source_count"] == 0
+
+    def test_more_than_five_truncated_names_full_count(self):
+        """7 个过期:名单只回前 5 个(源目录序),计数仍是总数 7。"""
+        self._install([(f"s{i}", True) for i in range(7)])
+        resp = self.client.get("/api/db-status")
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["stale_sources"] == ["s0", "s1", "s2", "s3", "s4"]
+        assert body["stale_source_count"] == 7
+        assert body["is_stale"] is True
+
+
 # ── request body limits(防未认证 OOM:body 必须在进内存前被拒)──
 
 
