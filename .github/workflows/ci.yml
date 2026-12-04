@@ -41,9 +41,11 @@ jobs:
       - run: npm test
       - run: npm run build
       # #842:对比度视觉门 —— frontend/dist + /api/* 夹具(不起后端),公开结果页
-      # (6 IP 夹具、展开富证据行)+ 设置供应商页 × 深浅两套,1440;可见文本叶子
-      # WCAG 比值一律 ≥4.5:1,白名单仅纯分隔符,命中即红。playwright 由本步自装
-      # (pypi + chromium,首跑 ~1 分钟);脚本自身 stdlib + playwright,零其它依赖。
+      # (6 IP 夹具、展开富证据行)+ 设置供应商页 × 深浅两套 × 1440/768 两档,
+      # 1440 档另跑悬停探针、768 档另验判定格几何两条(单次调用,脚本内部跑完,
+      # #859);可见文本叶子 WCAG 比值一律 ≥4.5:1,白名单仅纯分隔符,命中即红。
+      # playwright 由本步自装(pypi + chromium,首跑 ~1 分钟);脚本自身
+      # stdlib + playwright,零其它依赖。
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
