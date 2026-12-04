@@ -13,6 +13,9 @@ import { useI18n } from "./i18n";
 
 type InputTab = "text" | "file";
 
+// #845 空态「粘贴示例」:三个公共 DNS,纯示例数据,无情报含义
+const SAMPLE_IPS = ["8.8.8.8", "1.1.1.1", "9.9.9.9"];
+
 // api 层非 2xx 抛错统一带 e.status + e.code(信封语义码,见 api.ts throwApiError);
 // code==="warming" 才是 warming 门(no_sources 是另一种 503)。
 const isWarming503 = (e: unknown) =>
@@ -255,21 +258,35 @@ function LookupViewInner() {
       && queryIps.every((line) => !line.includes("/"))
     ? queryIps : undefined;
 
+  // #845 空态给下一步(B3): IpInput 的 textarea 非受控(id=ips),直接写
+  // value + 聚焦,把视线带回输入框
+  const pasteSample = () => {
+    const el = document.getElementById("ips") as HTMLTextAreaElement | null;
+    if (!el) return;
+    el.value = SAMPLE_IPS.join("\n");
+    el.focus();
+  };
+
   return (
     <div className="space-y-6">
       {/* Input Section */}
       <section>
         <WarmupBanner />
         <div className="flex items-center gap-3">
-          <div className="flex gap-1 rounded-lg bg-zinc-900 p-1">
+          {/* #845 分段控件:选中实心填充,未选中描边;tab 语义补齐
+              (旧样式与壳顶退役的单 tab 同貌,分不清谁在切换什么) */}
+          <div className="flex gap-1" role="tablist" aria-label={t("lookup.tab.list")}>
             {(["text", "file"] as const).map((tabKey) => (
               <button
                 key={tabKey}
+                type="button"
+                role="tab"
+                aria-selected={tab === tabKey}
                 onClick={() => setTab(tabKey)}
                 className={`rounded-md px-4 py-2 text-sm font-medium transition-colors ${
                   tab === tabKey
-                    ? "bg-zinc-800 text-emerald-400"
-                    : "text-zinc-500 hover:text-zinc-300"
+                    ? "bg-primary text-primary-foreground"
+                    : "border border-zinc-700 text-zinc-400 hover:text-zinc-200"
                 }`}
               >
                 {tabKey === "text" ? t("lookup.tab.text") : t("lookup.tab.file")}
@@ -299,7 +316,8 @@ function LookupViewInner() {
               ? t("lookup.resultsCount", { n: realRows.length.toLocaleString() })
               : t("lookup.results")}
           </h2>
-          <ExportCsv results={realRows} disabled={streamingNow} />
+          {/* #845:0 行不渲染导出钮(旧版灰着,点击目标无意义) */}
+          {realRows.length > 0 && <ExportCsv results={realRows} disabled={streamingNow} />}
         </div>
 
         {loading && progress && (
@@ -368,8 +386,16 @@ function LookupViewInner() {
             streaming={streamingNow}
           />
         ) : (
-          <div className="flex h-48 items-center justify-center rounded-lg border border-zinc-800 text-sm text-zinc-600">
-            {t("lookup.noResults")}
+          // #845 空态给下一步(B3):不止「暂无结果」,给文案 + 粘贴示例钮
+          <div className="flex h-48 flex-col items-center justify-center gap-3 rounded-lg border border-zinc-800 text-sm text-zinc-600">
+            <span>{t("lookup.empty.hint")}</span>
+            <button
+              type="button"
+              onClick={pasteSample}
+              className="rounded-lg border border-zinc-700 px-4 py-2 text-sm font-medium text-zinc-300 transition-colors hover:bg-zinc-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              {t("lookup.empty.pasteSample")}
+            </button>
           </div>
         )}
       </section>

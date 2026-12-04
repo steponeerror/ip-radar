@@ -1,29 +1,13 @@
-import { useCallback, useEffect, useState } from "react";
 import Layout from "./Layout";
 import LookupView from "./LookupView";
 
 // Admin split + 公开数据源页退役:管理台(/admin)走独立文档,数据源
-// 管理只在管理台内 —— 公开壳的 hash 路由只剩 lookup。
-export type Page = "lookup";
-
-const pageFromHash = (): Page => "lookup";
-
+// 管理只在管理台内 —— 公开壳只剩 lookup。#845 起壳顶的单 tab 导航退役,
+// hash 路由(旧 Page/navigate)没了消费方,一并删除;#/xxx 深链直接落
+// lookup(App.test.tsx 钉住此契约)。
 export default function App() {
-  const [page, setPage] = useState<Page>(pageFromHash);
-
-  useEffect(() => {
-    const onHash = () => setPage(pageFromHash());
-    window.addEventListener("hashchange", onHash);
-    return () => window.removeEventListener("hashchange", onHash);
-  }, []);
-
-  // 单一事实源:导航只写 hash,状态由 hashchange 驱动(刷新/手输 URL 同路径)
-  const navigate = useCallback((p: Page) => {
-    location.hash = p === "lookup" ? "" : `#/${p}`;
-  }, []);
-
   return (
-    <Layout page={page} onNavigate={navigate}>
+    <Layout>
       <LookupView />
     </Layout>
   );

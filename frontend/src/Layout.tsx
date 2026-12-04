@@ -31,15 +31,10 @@ function useWarmupGate(): boolean {
   return open;
 }
 
-export default function Layout({
-  page,
-  onNavigate,
-  children,
-}: {
-  page: "lookup";
-  onNavigate: (p: "lookup") => void;
-  children: ReactNode;
-}) {
+export default function Layout({ children }: { children: ReactNode }) {
+  // #845:壳顶单 tab 导航退役(page/onNavigate props 与 App 的 hash 路由一并删)
+  // ——只有一个「查询」、点了只回到自己的 nav 不给信息量;输入方式切换
+  // 在 LookupView 的分段控件(role=tablist)里。
   const { t } = useI18n();
   const warmGate = useWarmupGate();
   const [demo, setDemo] = useState(false);
@@ -90,11 +85,6 @@ export default function Layout({
     }
   };
 
-  const navBtn = (p: "lookup") =>
-    `rounded-md px-4 py-2 text-sm font-medium transition-colors ${
-      page === p ? "bg-zinc-800 text-emerald-400" : "text-zinc-500 hover:text-zinc-300"
-    }`;
-
   // Task 9:TaskProvider 不再全局挂载 —— 公开页零任务上下文(匿名对
   // /api/events 的 401 重连循环随之消除),管理态在 AdminPage 登录壳内自挂。
   return (
@@ -114,12 +104,6 @@ export default function Layout({
               <LocaleSwitcher />
             </div>
           </div>
-          <nav className="mt-4">
-            <div className="flex gap-1 rounded-lg bg-zinc-900 p-1 sm:inline-flex">
-              <button type="button" className={navBtn("lookup")} onClick={() => onNavigate("lookup")}>{t("layout.nav.lookup")}</button>
-
-            </div>
-          </nav>
         </header>
         {demo && <DemoBanner />}
         {warmGate && !demo && (
@@ -129,9 +113,9 @@ export default function Layout({
           />
         )}
         {children}
+        {/* #845:去「© 2026 steponeerror」版权行(对访客没信息量);状态栏
+            数据(DbStatusBar)与 GitHub/Desktop 链接保留 */}
         <footer className="mt-10 flex items-center justify-center gap-2 text-xs text-zinc-600">
-          <span>© 2026 steponeerror</span>
-          <span aria-hidden="true">·</span>
           <a
             href="https://github.com/steponeerror/ip-radar-desktop"
             target="_blank"
