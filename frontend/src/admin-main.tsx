@@ -2,12 +2,11 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import "./index.css";
 import AdminPage from "./pages/AdminPage";
+import { applyInitialTheme } from "./theme";
 import { I18nProvider } from "./i18n/I18nProvider";
 
-// 首帧渲染前恢复用户主题选择(默认暗色,无记录不做任何事)
-if (localStorage.getItem("ipradar-theme") === "light") {
-  document.documentElement.classList.add("light");
-}
+// 首帧渲染前决定主题:手选过按手选,没手选跟系统 prefers-color-scheme(#837;默认暗色)
+applyInitialTheme();
 
 // 独立管理文档(admin.html 入口):无 Layout/导航/DbStatusBar/横幅,
 // 只留最小全屏框 —— 品牌行/登录卡/tab 壳由 AdminPage 自渲染(登录态与
