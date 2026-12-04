@@ -166,7 +166,7 @@ export default function Layout({ children }: { children: ReactNode }) {
       <button
         type="button"
         onClick={startUpdate}
-        className="mt-3 rounded-lg bg-emerald-500 px-5 py-2 text-sm font-semibold text-zinc-950 transition-transform hover:scale-[1.02] active:scale-[0.98]"
+        className="mt-3 rounded-lg bg-emerald-500 px-5 py-2 text-sm font-semibold text-zinc-950 transition-colors hover:bg-emerald-600 active:scale-[0.98]"
       >
         {t("update.start")}
       </button>

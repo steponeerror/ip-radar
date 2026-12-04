@@ -182,3 +182,43 @@ describe("FileUpload #846 M1 in-panel rejection rows", () => {
     expect(alertSpy).not.toHaveBeenCalled();
   });
 });
+
+// --- #854:点选路径与拖放路径同走 validateFile(此前点选零校验,#852 评审范围外观察) ---
+describe("FileUpload 点选路径校验(#854 validateFile 统一)", () => {
+  it("点选 .exe 被拒:不上抛,提示行带被拒文件名(与拖放同键同规)", () => {
+    const onUpload = vi.fn();
+    const { container } = renderWithI18n(
+      <FileUpload onUpload={onUpload} loading={false} progress={null} />,
+      { locale: "zh-CN" },
+    );
+    fireEvent.change(fileInput(container), { target: { files: [exeFile()] } });
+    expect(onUpload).not.toHaveBeenCalled();
+    expect(screen.getByRole("alert")).toHaveTextContent("ips.exe 不是 .txt/.csv 文件");
+    expect(alertSpy).not.toHaveBeenCalled();
+    // #854 评审修批 S-7:被拒后清 input value,重选同一文件能再触发 change
+    expect((fileInput(container) as HTMLInputElement).value).toBe("");
+  });
+
+  it("点选超 50MB 被拒:不上抛,给「下一步」提示行(与拖放同键同规)", () => {
+    const onUpload = vi.fn();
+    const { container } = renderWithI18n(
+      <FileUpload onUpload={onUpload} loading={false} progress={null} />,
+    );
+    fireEvent.change(fileInput(container), { target: { files: [bigFile()] } });
+    expect(onUpload).not.toHaveBeenCalled();
+    expect(screen.getByRole("alert")).toHaveTextContent(/50 ?MB/i);
+    expect(alertSpy).not.toHaveBeenCalled();
+  });
+
+  it("拖放超限文件后再点选合法文件:拒绝行清掉、放行上抛(同一条 validateFile 出口)", () => {
+    const onUpload = vi.fn();
+    const { container } = renderWithI18n(
+      <FileUpload onUpload={onUpload} loading={false} progress={null} />,
+    );
+    fireEvent.drop(dropZone(container), { dataTransfer: { files: [exeFile()] } });
+    expect(screen.getByRole("alert")).toBeInTheDocument();
+    fireEvent.change(fileInput(container), { target: { files: [txtFile()] } });
+    expect(onUpload).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+});

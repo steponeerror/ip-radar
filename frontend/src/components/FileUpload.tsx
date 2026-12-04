@@ -25,6 +25,23 @@ export function FileUpload({ onUpload, loading, progress, disabled }: FileUpload
   // handleDrop / handleChange / input disabled 三处守卫同源,禁两处布尔各写。
   const blocked = loading || disabled;
 
+// #854:类型/大小校验抽成单一入口——点选(handleChange)此前完全没有校验,
+// 与拖放路径不同规(#852 评审范围外观察)。两条路径都走 validateFile(纯函数,
+// 模块级,无闭包状态):拒绝 → 同一套 role=alert 红条 + 「下一步」提示;
+// 通过 → 清残留错误行后上抛。
+function validateFile(file: File): { ok: true } | { ok: false; key: string; name?: string } {
+  const validExtensions = [".txt", ".csv"];
+  const ext = file.name.substring(file.name.lastIndexOf(".")).toLowerCase();
+  if (!validExtensions.includes(ext)) {
+    // #852 评审 P2-2:第一行说事实(带文件名),第二步归提示行
+    return { ok: false, key: "fileUpload.invalidType", name: file.name };
+  }
+  if (file.size > 50 * 1024 * 1024) {
+    return { ok: false, key: "fileUpload.tooLarge" };
+  }
+  return { ok: true };
+}
+
   // #852 评审 P1-2:busy 行只在查询进行中成立;查询结束组件常驻,
   // 不清会留下失实文案——渲染前清,不动 state(查询中再拖仍可重新置上)
   const shown = error && error.key === "fileUpload.busy" && !loading ? null : error;
@@ -40,15 +57,9 @@ export function FileUpload({ onUpload, loading, progress, disabled }: FileUpload
       }
       const file = e.dataTransfer.files[0];
       if (!file) return;
-      const validExtensions = [".txt", ".csv"];
-      const ext = file.name.substring(file.name.lastIndexOf(".")).toLowerCase();
-      if (!validExtensions.includes(ext)) {
-        // #852 评审 P2-2:第一行说事实(带文件名),第二步归提示行
-        setError({ key: "fileUpload.invalidType", name: file.name });
-        return;
-      }
-      if (file.size > 50 * 1024 * 1024) {
-        setError({ key: "fileUpload.tooLarge" });
+      const v = validateFile(file);
+      if (!v.ok) {
+        setError({ key: v.key, name: v.name });
         return;
       }
       setError(null);
@@ -62,6 +73,13 @@ export function FileUpload({ onUpload, loading, progress, disabled }: FileUpload
       if (blocked) return;
       const file = e.target.files?.[0];
       if (file) {
+        const v = validateFile(file);
+        if (!v.ok) {
+          setError({ key: v.key, name: v.name });
+          // #854 评审修批 S-7:被拒后清 input value,否则重选同一文件不触发 change
+          e.target.value = "";
+          return;
+        }
         setError(null);
         onUpload(file);
       }
@@ -133,7 +151,7 @@ export function FileUpload({ onUpload, loading, progress, disabled }: FileUpload
         className={
           loading
             ? "hidden"
-            : "cursor-pointer rounded-lg bg-emerald-500 px-5 py-2 text-sm font-semibold text-zinc-950 transition-transform hover:scale-[1.02] active:scale-[0.98]"
+            : "cursor-pointer rounded-lg bg-emerald-500 px-5 py-2 text-sm font-semibold text-zinc-950 transition-colors hover:bg-emerald-600 active:scale-[0.98]"
         }
       >
         {t("fileUpload.choose")}

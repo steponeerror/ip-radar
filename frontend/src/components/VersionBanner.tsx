@@ -65,12 +65,13 @@ export function VersionBanner({ selfUpdateEnabled, onStartUpdate }: {
         className="rounded-md border border-zinc-700 px-3 py-1.5 text-xs text-zinc-300 hover:bg-zinc-800">
         {t("update.check")}
       </button>
+      {/* #854:✕ 补 24px 点击目标(同 #846 对 STIX ✕ 的处理,规范 §五 点击目标地板) */}
       <button onClick={() => {
           localStorage.setItem(DISMISS_KEY, info.latest!);
           setDismissed(info.latest!);
         }}
         aria-label={t("update.dismiss")}
-        className="px-2 text-muted-foreground hover:text-zinc-300">✕</button>
+        className="inline-flex min-h-6 min-w-6 items-center justify-center px-2 text-muted-foreground hover:text-zinc-300">✕</button>
     </div>
   );
 }

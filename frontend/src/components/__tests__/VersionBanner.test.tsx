@@ -43,6 +43,8 @@ describe("VersionBanner", () => {
   it("dismiss persists per version", async () => {
     render();
     const dismiss = await screen.findByRole("button", { name: /Dismiss this version/i });
+    // #854 评审修批 S-10:24px 点击目标类名钉一行(与 #854 本体对 ✕ 的处理同源)
+    expect(dismiss).toHaveClass("min-h-6");
     fireEvent.click(dismiss);
     expect(localStorage.getItem("dismissed_version")).toBe("v1.2.0");
   });
