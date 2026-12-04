@@ -252,11 +252,11 @@ test("§7 feed_freshness:179/180/200 边界+live+坏端口;freshness_flags 标�
   assert.match(flags.stdout, new RegExp(`不可达.*:${closedPort}/`));
 });
 
-test("§7 extract_feed_urls:真实清单 ≥EFU_BASELINE=139 全 https+排除面;-t 标源对 fixture", () => {
+test("§7 extract_feed_urls:真实清单 ≥EFU_BASELINE=147 全 https+排除面;-t 标源对 fixture", () => {
   const r = sh("extract_feed_urls");
   assert.equal(r.status, 0, r.stderr);
   const lines = r.stdout.trim().split("\n").filter((l) => l !== "");
-  const EFU_BASELINE = 139; // selftest.sh:279 基线(2026-11-30 上调 124→125,#685 补 maltrail_mass_scanner 端点行 1 条;2026-12-02 下调 125→123,撤源 data_shield/ziyadnz 删 2 行 URL;2026-12-04 上调 123→126,#823 cloud_ranges 补 Vultr/Linode/DigitalOcean 三条官方 geofeed 端点;2026-12-04 上调 126→139,#829 vps_geofeeds 补 13 条商家官方 geofeed 端点);合法缩量须同 PR 显式下调
+  const EFU_BASELINE = 147; // selftest.sh:279 基线(2026-11-30 上调 124→125,#685 补 maltrail_mass_scanner 端点行 1 条;2026-12-02 下调 125→123,撤源 data_shield/ziyadnz 删 2 行 URL;2026-12-04 上调 123→126,#823 cloud_ranges 补 Vultr/Linode/DigitalOcean 三条官方 geofeed 端点;2026-12-04 上调 126→139,#829 vps_geofeeds 补 13 条商家官方 geofeed 端点;2026-12-04 上调 139→147,#830 vps_geofeeds 第二批补 8 条商家官方 geofeed 端点);合法缩量须同 PR 显式下调
   assert.ok(lines.length >= EFU_BASELINE, `清单条数 ${lines.length} ≥ 基线 ${EFU_BASELINE}(防漂移)`);
   assert.ok(lines.every((l) => l.startsWith("https://")), "清单全 https(防劣质增量)");
   assert.ok(lines.includes("https://www.binarydefense.com/banlist.txt"), "binarydefense feed 在场");

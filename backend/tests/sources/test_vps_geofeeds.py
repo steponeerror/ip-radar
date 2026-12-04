@@ -1,4 +1,4 @@
-"""vps_geofeeds — 13 家 VPS 商家官方自报 geofeed 融合源(票 #829)。
+"""vps_geofeeds — 21 家 VPS 商家官方自报 geofeed 融合源(票 #829/#830)。
 
 fixture 中间文件逐字镜像 2026-12-04 实抓首行(docs/research/
 2026-12-04-vps-provider-sources/selfprefix-files/),rebuild → query
@@ -107,6 +107,43 @@ _SAMPLES = {
         "5.180.180.0/24,NL,,Amsterdam,1098 XH\n"
         "5.180.181.0/24,NL,,Amsterdam,1098 XH\n"
     ),
+    # 第二批 8 家(#830,2026-12-04 证据原件 selfprefix-files/ 逐字);
+    # Limestone 全文引号 CSV(geofeed_cidr 剥引号容错,同票修)、
+    # UpCloud 的 ##AU-SYD1## 分区注释头(# 开头)自然滤。
+    "Hetzner": (
+        "2.28.0.0/19,DE,DE-SN,Falkenstein,\n"
+        "2.28.48.0/20,DE,DE-BY,Nuremberg,\n"
+    ),
+    "FlokiNET": (
+        "37.156.68.0/24,IS,IS-1,Reykjavík,\n"
+        "37.228.128.0/24,RO,RO-B,Bucharest,\n"
+    ),
+    "UpCloud": (
+        "95.111.216.0/21,AU,AU-NSW,Sydney,\n"
+        "2a04:3546:8000:1000::/64,AU,AU-NSW,Sydney,\n"
+    ),
+    "Limestone Networks": (
+        "\"216.245.192.0/19\",\"US\",\"US-TX\",\"Dallas\",\"\"\n"
+        "\"64.31.0.0/18\",\"US\",\"US-TX\",\"Dallas\",\"\"\n"
+    ),
+    "IT7": (
+        "162.211.224.0/22,US,US-CA,Los Angeles,90017\n"
+        "2607:8700:2200::/48,US,US-NY,New York,10013\n"
+    ),
+    "Namecheap": (
+        "162.0.217.0/24,NL,NL-NH,Amsterdam,\n"
+        "198.177.120.0/24,NL,NL-NH,Amsterdam,\n"
+    ),
+    "Spartan Host": (
+        "45.43.30.0/24,US,US-WA,Seattle,98168\n"
+        "104.194.219.0/24,US,US-TX,Dallas,75247\n"
+        # 逐字原件第 3 行:大写十六进制 v6(归一化归到小写 2607:f8f8:1f00::/44)
+        "2607:F8F8:1F00::/44,US,US-WA,Seattle,98168\n"
+    ),
+    "HostEONS": (
+        "66.225.226.0/24,US,US-CA,Los Angeles,\n"
+        "66.225.227.0/24,US,US-CA,Los Angeles,\n"
+    ),
 }
 
 _BY_VENDOR = {entry[0]: entry for entry in _FEEDS}
@@ -128,6 +165,14 @@ _PROBE = {
     "AEZA": "2a01:e5c0::9",
     "xTom": "45.14.70.7",
     "Kamatera": "5.180.180.7",
+    "Hetzner": "2.28.0.7",
+    "FlokiNET": "37.156.68.7",
+    "UpCloud": "95.111.216.7",
+    "Limestone Networks": "216.245.192.7",
+    "IT7": "162.211.224.7",
+    "Namecheap": "162.0.217.7",
+    "Spartan Host": "45.43.30.7",
+    "HostEONS": "66.225.226.7",
 }
 
 
@@ -142,7 +187,9 @@ def _write_all(tmp_path: Path, vendors=None) -> None:
 
 def _expected_v4_rows() -> int:
     # rebuild 返回值 = v4 族 CIDR 数(v6 入并行族不计,cloud_ranges 同口径);
-    # 每家 2 行,其中 Contabo/WebHorizon/QuickPacket/AEZA 各 1 行 v6。
+    # 每家 2 行(第一批)/2–3 行(第二批,#830 修批 S-3 给 Spartan Host 补
+    # 大写十六进制 v6 原件行后为 3 行),其中 Contabo/WebHorizon/QuickPacket/
+    # AEZA/UpCloud/IT7/Spartan Host 各 1 行 v6。
     return sum(1 for text in _SAMPLES.values()
                for line in text.splitlines()
                if line and not line.startswith("#") and ":" not in line)
@@ -167,7 +214,7 @@ def _body_with_enough_rows(vendor: str) -> bytes:
 # ── 1. 数据面:harvest / query round-trip ──────────────────────────
 
 def test_harvest_real_samples_per_vendor(tmp_path: Path):
-    """13 家逐字实抓样本 → harvest 每家恰好出自己那两行 CIDR(含 v6)。"""
+    """21 家逐字实抓样本 → harvest 每家恰好出自己那两行 CIDR(含 v6)。"""
     got: dict[str, set[str]] = {}
     for cidr, ev in _build(tmp_path).harvest():
         got.setdefault(ev.native_types["service"], set()).add(cidr)
@@ -178,6 +225,18 @@ def test_harvest_real_samples_per_vendor(tmp_path: Path):
     assert got["BlueVPS"] == {"185.123.53.0/24", "193.109.120.0/24"}
     assert got["Kamatera"] == {"5.180.180.0/24", "5.180.181.0/24"}
     assert got["WebHorizon"] == {"194.5.98.0/24", "2a05:dfc1:4000::/40"}
+    assert got["Limestone Networks"] == {"216.245.192.0/19", "64.31.0.0/18"}
+    # 第二批 8 家逐 CIDR 集合断言(#830 修批 S-3 对称性:每家都钉,不只钉
+    # 「有行」+探针;Limestone 在上,其余 7 家补齐)
+    assert got["Hetzner"] == {"2.28.0.0/19", "2.28.48.0/20"}
+    assert got["FlokiNET"] == {"37.156.68.0/24", "37.228.128.0/24"}
+    assert got["UpCloud"] == {"95.111.216.0/21", "2a04:3546:8000:1000::/64"}
+    assert got["IT7"] == {"162.211.224.0/22", "2607:8700:2200::/48"}
+    assert got["Namecheap"] == {"162.0.217.0/24", "198.177.120.0/24"}
+    # 大写十六进制 v6 行经归一化进小写集合
+    assert got["Spartan Host"] == {
+        "45.43.30.0/24", "104.194.219.0/24", "2607:f8f8:1f00::/44"}
+    assert got["HostEONS"] == {"66.225.226.0/24", "66.225.227.0/24"}
 
 
 def test_evidence_shape_frozen(tmp_path: Path):
@@ -223,7 +282,7 @@ def test_rebuild_tolerates_missing_vendor_file(tmp_path: Path):
 # ── 2. 运维面:download 部分容忍 / 内容守卫 / 全挂 raise ───────────
 
 def test_download_full_green_writes_all(tmp_path: Path, http_routes):
-    """全绿:13 家文件全落地,scratch 清干净,last_partial_failure 空。"""
+    """全绿:21 家文件全落地,scratch 清干净,last_partial_failure 空。"""
     routes = http_routes
     for vendor, (_p, url, _f, _a) in _BY_VENDOR.items():
         routes[url] = _body_with_enough_rows(vendor)
@@ -285,6 +344,13 @@ def test_validate_feed_guard_thresholds():
         _validate_feed(rows.encode("utf-8"), "https://example.invalid/x")
     ok = rows + f"198.51.{_MIN_ROWS}.0/24,US,,,\n"
     _validate_feed(ok.encode("utf-8"), "https://example.invalid/x")  # 不 raise
+    # 全引号 10 行体不 raise(Limestone 形;首列引号内带尾空格——
+    # 剥引号后 .strip() 的直接证据,#830 修批 S-4:删 .strip() 此例红)
+    quoted = "".join(
+        f'"198.51.{i}.0/24 ","US","US-TX","Dallas",""\n'
+        for i in range(1, _MIN_ROWS + 1)
+    )
+    _validate_feed(quoted.encode("utf-8"), "https://example.invalid/x")  # 不 raise
 
 
 def test_download_all_failed_raises(tmp_path: Path, http_routes):
@@ -319,14 +385,16 @@ def test_vendor_names_match_vps_providers():
     """与 vps_providers._PROVIDERS 重合的商家名字面相同(#824/#829 对齐:
     前端「同角色商家一致才显名」规则依赖两侧字面一致,如 Enzu 的拼写)。
     重合名单冻结断言(2026-12-04 变异核:原 if-in-then-assert-in 写法恒真,
-    商家名漂移抓不住,改为冻结交集名单)。HostDare 在 #824 被剔(归属靠
+    商家名漂移抓不住,改为冻结交集名单;#830 第二批 8 家并入,交集 12→20)。
+    HostDare 在 #824 被剔(归属靠
     推测,宁少算),不在名单内;任一侧改名/新增都须显式改这里。"""
     values = set(_PROVIDERS.values())
     overlap = {p for p, _url, _f, _a in _FEEDS if p in values}
     assert overlap == {
         "AEZA", "AdvinServers", "BlueVPS", "Contabo", "DMIT", "Enzu",
-        "HostHatch", "InterServer", "Kamatera", "QuickPacket",
-        "WebHorizon", "xTom",
+        "FlokiNET", "Hetzner", "HostEONS", "HostHatch", "IT7",
+        "InterServer", "Kamatera", "Limestone Networks", "Namecheap",
+        "QuickPacket", "Spartan Host", "UpCloud", "WebHorizon", "xTom",
     }
     # 反向钉死:HostDare 不得悄悄混进 _PROVIDERS(#824 剔除决定不回潮)
     assert "HostDare" not in values
@@ -338,11 +406,16 @@ def test_feeds_table_contract():
     assert [f[0] for f in _FEEDS] == [
         "Contabo", "BlueVPS", "HostHatch", "WebHorizon", "InterServer",
         "HostDare", "AdvinServers", "DMIT", "QuickPacket", "Enzu",
-        "AEZA", "xTom", "Kamatera"]
+        "AEZA", "xTom", "Kamatera",
+        # 第二批(#830)
+        "Hetzner", "FlokiNET", "UpCloud", "Limestone Networks", "IT7",
+        "Namecheap", "Spartan Host", "HostEONS"]
     assert [f[2] for f in _FEEDS] == [
         "contabo.csv", "bluevps.csv", "hosthatch.csv", "webhorizon.csv",
         "interserver.csv", "hostdare.csv", "advinservers.csv", "dmit.csv",
-        "quickpacket.txt", "enzu.csv", "aeza.csv", "xtom.csv", "kamatera.csv"]
+        "quickpacket.txt", "enzu.csv", "aeza.csv", "xtom.csv", "kamatera.csv",
+        "hetzner.csv", "flokinet.csv", "upcloud.csv", "limestone.csv",
+        "it7.csv", "namecheap.csv", "spartanhost.csv", "hosteons.txt"]
     providers = [f[0] for f in _FEEDS]
     assert len(providers) == len(set(providers))
     filenames = [f[2] for f in _FEEDS]
@@ -355,7 +428,7 @@ def test_feeds_asn_identity_anchor():
     """ASN 身份锚(#829 修批 S-6,第 4 列):商家名已登记进 _PROVIDERS
     的条目 asn 必须非 None 且 _PROVIDERS[asn] == 商家名——堵「两侧同时
     新增同家但拼写漂移」盲区(交集棘轮交集里不会有新家,抓不住);
-    不在表内的商家(HostDare 等)asn 为 None。#830 加新家时按同规则填。"""
+    不在表内的商家(HostDare 等)asn 为 None。"""
     values = set(_PROVIDERS.values())
     for vendor, _url, _f, asn in _FEEDS:
         if asn is None:
@@ -368,7 +441,7 @@ def test_feeds_asn_identity_anchor():
 
 
 def test_feeds_echo_guard_vs_cloud_ranges():
-    """回声守卫(宁少算,勿多算):13 个 URL 的主机名不落在 cloud_ranges
+    """回声守卫(宁少算,勿多算):21 个 URL 的主机名不落在 cloud_ranges
     任何一家的 URL 里,商家名不与云厂商重名——同一证据不许算两遍。"""
     cloud_urls = [f[1] if isinstance(f[1], str) else "" for f in _CLOUD_FEEDS]
     from urllib.parse import urlparse

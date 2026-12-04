@@ -119,7 +119,7 @@ test("免考名单文件 = 规格冻结 10 名,不得增删(Q8;#824 重裁 vps_p
   assert.deepEqual([...rules.exempt.map((e) => e.name)].sort(), [
     "cdn_edges", "cloud_ranges", "cn_isp", "honyport",
     "infra_services", "rir_abuse", "rir_delegated", "scanner_ranges",
-    "vps_geofeeds",   // #829:多 host 源(13 家各自 host)同 cloud_ranges 先例,无单一 URL 面,主会话裁 2026-12-04
+    "vps_geofeeds",   // #829+#830:多 host 源(21 家各自 host)同 cloud_ranges 先例,无单一 URL 面,主会话裁 2026-12-04
     "vps_providers",   // #824:自建商家策展表,无下载面(download_host '-'),免考 8→9
   ]);
 });
