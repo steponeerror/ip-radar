@@ -225,7 +225,7 @@ def test_rebuild_tolerates_missing_vendor_file(tmp_path: Path):
 def test_download_full_green_writes_all(tmp_path: Path, http_routes):
     """全绿:13 家文件全落地,scratch 清干净,last_partial_failure 空。"""
     routes = http_routes
-    for vendor, (_p, url, _f) in _BY_VENDOR.items():
+    for vendor, (_p, url, _f, _a) in _BY_VENDOR.items():
         routes[url] = _body_with_enough_rows(vendor)
     s = VpsGeofeedsSource(data_dir=tmp_path)
     s.download()
@@ -244,7 +244,7 @@ def test_download_html_error_page_keeps_old_file(tmp_path: Path, http_routes):
     old = d / _FILE_OF[victim]
     old.write_text("PREVIOUS INTERMEDIATE")
     old_mtime = old.stat().st_mtime_ns
-    for vendor, (_p, url, _f) in _BY_VENDOR.items():
+    for vendor, (_p, url, _f, _a) in _BY_VENDOR.items():
         http_routes[url] = (
             b"<html><body>502 Bad Gateway</body></html>"
             if vendor == victim else _body_with_enough_rows(vendor))
@@ -266,7 +266,7 @@ def test_download_below_min_rows_rejected(tmp_path: Path, http_routes):
     old = d / _FILE_OF[victim]
     old.write_text("PREVIOUS INTERMEDIATE")
     rows = "".join(f"198.51.{i}.0/24,US,,,\n" for i in range(_MIN_ROWS - 1))
-    for vendor, (_p, url, _f) in _BY_VENDOR.items():
+    for vendor, (_p, url, _f, _a) in _BY_VENDOR.items():
         http_routes[url] = rows.encode("utf-8") if vendor == victim \
             else _body_with_enough_rows(vendor)
     s = VpsGeofeedsSource(data_dir=tmp_path)
@@ -300,7 +300,7 @@ def test_download_records_partial_failure_signal(tmp_path: Path, http_routes):
     (tmp_path / _DIR).mkdir(parents=True)
     s = VpsGeofeedsSource(data_dir=tmp_path)
     assert s.last_partial_failure == []       # 初始态(尚未 download)
-    for vendor, (_p, url, _f) in _BY_VENDOR.items():
+    for vendor, (_p, url, _f, _a) in _BY_VENDOR.items():
         http_routes[url] = _body_with_enough_rows(vendor)
     s.download()
     assert s.last_partial_failure == []
@@ -322,7 +322,7 @@ def test_vendor_names_match_vps_providers():
     商家名漂移抓不住,改为冻结交集名单)。HostDare 在 #824 被剔(归属靠
     推测,宁少算),不在名单内;任一侧改名/新增都须显式改这里。"""
     values = set(_PROVIDERS.values())
-    overlap = {p for p, _url, _f in _FEEDS if p in values}
+    overlap = {p for p, _url, _f, _a in _FEEDS if p in values}
     assert overlap == {
         "AEZA", "AdvinServers", "BlueVPS", "Contabo", "DMIT", "Enzu",
         "HostHatch", "InterServer", "Kamatera", "QuickPacket",
@@ -333,7 +333,8 @@ def test_vendor_names_match_vps_providers():
 
 
 def test_feeds_table_contract():
-    """_FEEDS 三元组 = (商家名, URL, 中间文件名);商家名/文件名无重复。"""
+    """_FEEDS 四元组 = (商家名, URL, 中间文件名, ASN);商家名/文件名无重复,
+    asn 非 None 时无重复(主 ASN 唯一)。"""
     assert [f[0] for f in _FEEDS] == [
         "Contabo", "BlueVPS", "HostHatch", "WebHorizon", "InterServer",
         "HostDare", "AdvinServers", "DMIT", "QuickPacket", "Enzu",
@@ -346,6 +347,24 @@ def test_feeds_table_contract():
     assert len(providers) == len(set(providers))
     filenames = [f[2] for f in _FEEDS]
     assert len(filenames) == len(set(filenames))
+    asns = [f[3] for f in _FEEDS if f[3] is not None]
+    assert len(asns) == len(set(asns))
+
+
+def test_feeds_asn_identity_anchor():
+    """ASN 身份锚(#829 修批 S-6,第 4 列):商家名已登记进 _PROVIDERS
+    的条目 asn 必须非 None 且 _PROVIDERS[asn] == 商家名——堵「两侧同时
+    新增同家但拼写漂移」盲区(交集棘轮交集里不会有新家,抓不住);
+    不在表内的商家(HostDare 等)asn 为 None。#830 加新家时按同规则填。"""
+    values = set(_PROVIDERS.values())
+    for vendor, _url, _f, asn in _FEEDS:
+        if asn is None:
+            assert vendor not in values, (
+                f"{vendor} 已登记进 _PROVIDERS 但 asn 为空(S-6 防漏填)")
+        else:
+            assert _PROVIDERS[asn] == vendor, (
+                f"{vendor} asn={asn} 指向 {_PROVIDERS.get(asn)!r},"
+                "与 _PROVIDERS 登记不一致(拼写漂移)")
 
 
 def test_feeds_echo_guard_vs_cloud_ranges():
@@ -354,7 +373,7 @@ def test_feeds_echo_guard_vs_cloud_ranges():
     cloud_urls = [f[1] if isinstance(f[1], str) else "" for f in _CLOUD_FEEDS]
     from urllib.parse import urlparse
     cloud_hosts = {urlparse(u).netloc for u in cloud_urls if u}
-    for _p, url, _f in _FEEDS:
+    for _p, url, _f, _a in _FEEDS:
         host = urlparse(url).netloc
         assert host not in cloud_hosts, f"{host} 与 cloud_ranges 同源(回声)"
         assert not any(host in u for u in cloud_urls), \

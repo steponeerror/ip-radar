@@ -45,29 +45,33 @@ from ._geofeed import geofeed_cidr, iplist_lines, parse_geofeed
 
 logger = logging.getLogger(__name__)
 
-# (商家名, URL, 中间文件名);商家名冻结 = native_types.service 现值,
-# 与 vps_providers._PROVIDERS 重合者字面相同(测试钉死)。
+# (商家名, URL, 中间文件名, ASN);商家名冻结 = native_types.service 现值,
+# 与 vps_providers._PROVIDERS 重合者字面相同(测试钉死)。第 4 列 asn =
+# 身份锚(#829 修批 S-6):商家名在 _PROVIDERS.values() 内填其主 ASN
+# (多 ASN 商家填主 ASN,DMIT 906 / xTom 3214),不在表内的 HostDare 等
+# 填 None——堵「两侧同时新增同家但拼写漂移」盲区(交集棘轮抓不住,
+# 测试断 _PROVIDERS[asn] == 商家名);#830 加新家时按同规则填。
 # InterServer / DMIT 用 https 形(登记为 http;2026-12-04 主会话实测两条
 # https 均 200 且与 http 字节一致:14105B / 10728B,与 ops feeds.txt 同形)。
 # AdvinServers raw 路径 2026-12-04 实测(main 分支);DMIT 响应
 # text/plain、Enzu # Last Updated 注释头、AEZA v6 行混排、xTom # 日期头、
 # Kamatera # 列名头 + 城市注释行——全走同一解析器,# 注释/坏行容错。
 _FEEDS = (
-    ("Contabo", "https://geofeed.contabo.de/geofeed.csv", "contabo.csv"),
-    ("BlueVPS", "https://geofeed.bluevps.com/geofeed.csv", "bluevps.csv"),
-    ("HostHatch", "https://hosthatch.com/geofeed", "hosthatch.csv"),
-    ("WebHorizon", "https://webhorizon.net/geofeed", "webhorizon.csv"),
-    ("InterServer", "https://my.interserver.net/geofeed.csv", "interserver.csv"),
-    ("HostDare", "https://hostdare.com/geofeed.csv", "hostdare.csv"),
+    ("Contabo", "https://geofeed.contabo.de/geofeed.csv", "contabo.csv", 51167),
+    ("BlueVPS", "https://geofeed.bluevps.com/geofeed.csv", "bluevps.csv", 62005),
+    ("HostHatch", "https://hosthatch.com/geofeed", "hosthatch.csv", 63473),
+    ("WebHorizon", "https://webhorizon.net/geofeed", "webhorizon.csv", 149020),
+    ("InterServer", "https://my.interserver.net/geofeed.csv", "interserver.csv", 19318),
+    ("HostDare", "https://hostdare.com/geofeed.csv", "hostdare.csv", None),
     ("AdvinServers",
      "https://raw.githubusercontent.com/Advin-Servers/geofeed/main/geofeed.csv",
-     "advinservers.csv"),
-    ("DMIT", "https://noc.dmit.com/dns/ipgeo", "dmit.csv"),
-    ("QuickPacket", "https://as46261.net/geofeed.txt", "quickpacket.txt"),
-    ("Enzu", "https://portal.enzu.com/geofeed/geofeed.csv", "enzu.csv"),
-    ("AEZA", "https://aeza.net/static/ipv4_f.csv", "aeza.csv"),
-    ("xTom", "https://geofeed.xtom.de/files/as-xtom.csv", "xtom.csv"),
-    ("Kamatera", "https://www.kamatera.com/geofeed.csv", "kamatera.csv"),
+     "advinservers.csv", 206216),
+    ("DMIT", "https://noc.dmit.com/dns/ipgeo", "dmit.csv", 906),
+    ("QuickPacket", "https://as46261.net/geofeed.txt", "quickpacket.txt", 46261),
+    ("Enzu", "https://portal.enzu.com/geofeed/geofeed.csv", "enzu.csv", 18978),
+    ("AEZA", "https://aeza.net/static/ipv4_f.csv", "aeza.csv", 210644),
+    ("xTom", "https://geofeed.xtom.de/files/as-xtom.csv", "xtom.csv", 3214),
+    ("Kamatera", "https://www.kamatera.com/geofeed.csv", "kamatera.csv", 36007),
 )
 
 _BY_FILE = {entry[2]: entry for entry in _FEEDS}
@@ -122,7 +126,7 @@ class VpsGeofeedsSource(Source):
         needs_convert 语义保持(cloud_ranges 同式)。"""
         self._path.mkdir(parents=True, exist_ok=True)
         failed: list[str] = []
-        for provider, url, filename in _FEEDS:
+        for provider, url, filename, _asn in _FEEDS:
             dest = self._path / filename
             scratch = dest.with_name(dest.name + ".dl")
             try:
@@ -147,7 +151,7 @@ class VpsGeofeedsSource(Source):
     def _data_files(self) -> list[Path]:
         # 数据文件清单 = _FEEDS 表各家文件;health() 逐家循环与
         # /api/sources content_age_h 同走本清单(#465 卡16 入口统一)。
-        return [self._path / filename for _p, _u, filename in _FEEDS]
+        return [self._path / filename for _p, _u, filename, _a in _FEEDS]
 
     def health(self) -> SourceHealth:
         """目录形覆写(cloud_ranges/rir_* 同式):逐家 mtime → FeedHealth,
@@ -155,7 +159,7 @@ class VpsGeofeedsSource(Source):
         文件即源级 stale;last_updated = max-mtime;其余字段沿基类语义。"""
         paths = self._data_files()
         specs = [(provider, path, self.stale_days)
-                 for (provider, _url, _filename), path in zip(_FEEDS, paths)]
+                 for (provider, _url, _filename, _a), path in zip(_FEEDS, paths)]
         feeds = feed_health(specs)
         file_mtime = newest_mtime(paths)
         return SourceHealth(
@@ -174,7 +178,7 @@ class VpsGeofeedsSource(Source):
     def harvest(self):
         if not self._path.exists():
             return
-        for provider, _url, filename in _FEEDS:
+        for provider, _url, filename, _a in _FEEDS:
             p = self._path / filename
             if not p.exists():
                 logger.warning(f"vps_geofeeds: missing {provider} "
