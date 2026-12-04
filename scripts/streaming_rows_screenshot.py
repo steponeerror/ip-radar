@@ -178,14 +178,14 @@ def main():
                     page.add_init_script(f"localStorage.setItem('ipradar-theme', '{theme}')")
                 page.add_init_script("localStorage.setItem('iplookup.locale', 'zh-CN')")
                 start_query(page, [f"203.0.113.{i + 1}" for i in range(N_ROWS)])
-                page.wait_for_selector("text=查询中…", timeout=15000)   # 占位行已上屏
+                page.wait_for_selector("text=查询中...", timeout=15000)   # 占位行已上屏
                 page.wait_for_function(f"{REAL_ROWS_JS} === {PAUSE_AFTER_ROWS}", timeout=30000)
                 stream_srv.paused.wait(timeout=30)                       # 流被掐在 8 行
                 page.wait_for_timeout(700)                               # flush(50ms)+进场动画消停
                 shot(page, f"streaming-{suffix}.png")
                 stream_srv.proceed.set()                                 # 放行剩余行 + done
                 page.wait_for_function(
-                    "() => !document.body.innerText.includes('查询中…')", timeout=60000)
+                    "() => !document.body.innerText.includes('查询中...')", timeout=60000)
                 page.wait_for_timeout(700)
                 shot(page, f"done-{suffix}.png")
                 page.close()
