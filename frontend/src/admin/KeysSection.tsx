@@ -96,7 +96,7 @@ function SourcePickerBody({ initial, onChange }: {
                 type="button"
                 onClick={selectAllSources}
                 disabled={catalog === null}
-                className="text-xs text-emerald-400 hover:underline disabled:cursor-not-allowed disabled:opacity-50"
+                className="min-h-6 text-xs text-emerald-400 hover:underline disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {t("admin.keys.selectAll")}
               </button>
@@ -104,7 +104,7 @@ function SourcePickerBody({ initial, onChange }: {
                 type="button"
                 onClick={invertSources}
                 disabled={catalog === null}
-                className="text-xs text-emerald-400 hover:underline disabled:cursor-not-allowed disabled:opacity-50"
+                className="min-h-6 text-xs text-emerald-400 hover:underline disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {t("admin.keys.invert")}
               </button>
