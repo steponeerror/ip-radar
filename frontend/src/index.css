@@ -69,13 +69,13 @@
   --color-zinc-100: #1c1917;
   /* accent 加深保对比 */
   --color-emerald-300: #046c4e;
-  --color-emerald-400: #047857;
+  --color-emerald-400: #046c4e;
   --color-emerald-500: #3f7157;
   --color-red-300: #b91c1c;
   --color-red-400: #b91c1c;
   --color-red-500: #dc2626;
   --color-amber-300: #92400e;
-  --color-amber-400: #b45309;
+  --color-amber-400: #92400e;
   --color-amber-500: #d97706;
   --color-cyan-400: #0e7490;
   --color-cyan-500: #0891b2;
@@ -94,7 +94,15 @@
      sky-300 #0ea5e9→#0c4a6e(原生类别芯片 1.40→4.77)、purple-400(新增覆写)默认#c084fc→#7e22ce(恶意软件名芯片 2.34→6.18)、
      rose-300(新增覆写)默认#fda4af→#500724(CVE 芯片 1.19→6.71)、
      orange-300(新增覆写)默认#fdba74→#9a3412(扫描器厂商名芯片 1.6→6.46)。
-     同族 bg/border/ring 工具类随变量同步加深(非文字面,不设阈值,已目验可接受)。 */
+     同族 bg/border/ring 工具类随变量同步加深(非文字面,不设阈值,已目验可接受)。
+
+     第一轮真扫描(scripts/contrast_scan.py,本仓 4 页面×深浅)发现的三处再加深
+     (候选值按「最暗底 #e7e5e4(zinc-800 浅色)上 ≥4.5」挑,留步进给 zinc-400 #57534e):
+     muted-foreground #78716c→#66605b(底 #f5f5f4/#e7e5e4 上实4.40/3.82→4.94/5.68,
+     最暗底过线;浅色正文元数据的实际底色不止白卡,还有 zinc-900/800 浅色面)、
+     emerald-400 #047857→#046c4e(选中 tab / 置信度,zinc-800 浅色底 4.37→5.13)、
+     amber-400 #b45309→#92400e(存档徽标芯片 amber-500/15 底 4.12→6.05;
+     amber-300 同值收敛,两档合一,深色轨不动)。 */
   --color-purple-400: #7e22ce;
   --color-rose-300: #500724;
   --color-orange-300: #9a3412;
@@ -110,7 +118,7 @@
   --secondary: #f5f5f4;
   --secondary-foreground: #1c1917;
   --muted: #f5f5f4;
-  --muted-foreground: #78716c;
+  --muted-foreground: #66605b;
   --accent: #f5f5f4;
   --accent-foreground: #1c1917;
   --destructive: #dc2626;
