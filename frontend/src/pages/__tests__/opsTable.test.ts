@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import { translate } from "../../i18n/translate";
 import type { TFn } from "../../i18n";
 import { tArgs } from "../../test/tArgs";
-import { relTime, noteText, precDate, usageText } from "../opsTable";
+import { relTime, noteText, precDate, usageText, thClass, tdNumClass } from "../opsTable";
 
 // 票 #148:表格统一件(本票首创,#149 档案面复用)。纯函数面 = 相对时间、
 // 台账备注人话化;列名映射 = ops.col.* 词条(组件测试断言列头)。t 注入
@@ -84,5 +84,13 @@ describe("noteText — 台账备注 key=value 人话化", () => {
   });
 });
 
-// relTime 返回 {key, vars?} → translate(key, vars) 调用形状适配:
-// 共享件 tArgs(src/test/tArgs.ts,终审 standards 重构收编)
+// #844:数字列(用量/成本)不折行——用量串窄容器折成每行 1–4 字符不可读,
+// 宽度不足由表容器 overflow-auto 真横滚兑底。类名是共享件契约面,这里钉住。
+describe("tdNumClass/thClass — 数字列不折行(#844)", () => {
+  it("用量/成本单元格与表头都带 whitespace-nowrap,数字列右对齐", () => {
+    expect(tdNumClass).toContain("whitespace-nowrap");
+    expect(thClass("usage")).toContain("whitespace-nowrap");
+    expect(thClass("usage")).toContain("text-right");
+    expect(thClass("cost")).toContain("text-right");
+  });
+});

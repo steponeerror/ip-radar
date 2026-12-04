@@ -649,4 +649,56 @@ describe("ResultTable keyboard focus (#843)", () => {
     expect(tr.className).toContain("focus-visible:-outline-offset-2");
     expect(tr.className).toContain("focus-visible:outline-ring");
   });
+
+  // #853b 追加修批(S-8 裁决「冻结格自己画焦点态」):行聚焦时三块不透明
+  // 冻结格(IP 左/判定/标签右)经 group-focus-visible 各画与 tr 同款内画
+  // 轮廓,把被实心底盖住的行环补完整;带 sm:(<640px 不冻结时 tr 环可见,
+  // td 再画会双线)。jsdom 钉类名存在,变异:删该类 → 本用例红。
+  it("行聚焦时冻结格带 group-focus-visible 内画环类名(#853b)", () => {
+    const row: LookupResult = {
+      ip: "203.0.113.5", country: mf("US"), city: mf("Mountain View"), asn: mf(64500),
+      as_name: mf("Example"), ip_range: mf("203.0.113.0/24"),
+      is_isp: false, classifications: {},
+    };
+    renderWithI18n(<ResultTable results={[row]} />);
+    const tr = screen.getByText("203.0.113.5").closest("tr")!;
+    tr.focus();
+    const tds = tr.querySelectorAll("td");
+    for (const td of [tds[0], tds[5], tds[6]]) {
+      expect(td).toHaveClass(
+        "sm:group-focus-visible:outline-2",
+        "sm:group-focus-visible:-outline-offset-2",
+        "sm:group-focus-visible:outline-ring",
+      );
+    }
+  });
+});
+
+// #844:768 宽容器首屏判定/标签不可见——IP 列 sticky 左、判定/标签 sticky 右,
+// 其余列随容器 overflow-auto 横滚。jsdom 量不了布局,钉类名/结构契约
+// (sticky 类 + 横滚容器);删 sticky 类本用例即红(变异验收锚点)。
+// #853 评审修批 P1-1:冻结类全带 sm:(<640px 不冻结 = master 行为);
+// P1-2①:两个 180 收成 table 变量 --frozen-tag;P2-2:补 w-max、
+// w-(--frozen-tag)、不透明底色三条承重类断言。
+describe("ResultTable narrow-width sticky columns (#844)", () => {
+  it("pins IP left and verdict+tags right over a horizontally scrollable container", () => {
+    const { container } = renderWithI18n(<ResultTable results={[lowConf]} />);
+    const table = screen.getByRole("table");
+    // 容器真横滚(表超宽时的兑底面,#844 前提);P2-2:w-max 钉表不限容器宽
+    expect(table.parentElement).toHaveClass("overflow-auto");
+    expect(table).toHaveClass("w-max", "[--frozen-tag:180px]");
+    // 表头:IP sticky 左;判定钉在 right-(--frozen-tag)(标签列定宽的冻结叠加位),
+    // 标签钉在 right-0——两列同时常驻首屏右缘不重叠;全部带 sm:(P1-1)
+    expect(screen.getByRole("columnheader", { name: "IP" })).toHaveClass("sm:sticky", "sm:left-0", "sm:bg-zinc-900");
+    expect(screen.getByRole("columnheader", { name: "Verdict" })).toHaveClass("sm:sticky", "sm:right-(--frozen-tag)", "sm:bg-zinc-900");
+    expect(screen.getByRole("columnheader", { name: "Tags" })).toHaveClass("sm:sticky", "sm:right-0", "w-(--frozen-tag)", "sm:bg-zinc-900");
+    // 表体同步:首列 sticky 左,判定/标签两格 sticky 右(各自偏移位);
+    // P2-2:冻结格不透明底色钉住(否则横滚时下方内容透出)
+    expect(container.querySelector("tbody td.sm\\:sticky.sm\\:left-0")).not.toBeNull();
+    expect(container.querySelector("tbody td.sm\\:sticky.sm\\:right-\\(--frozen-tag\\)")).not.toBeNull();
+    expect(container.querySelector("tbody td.sm\\:sticky.sm\\:right-0")).not.toBeNull();
+    expect(container.querySelector("tbody td.sm\\:bg-zinc-950")).not.toBeNull();
+    // P1-2②:标签格在 180px 内折行,不撑开、不盖判定
+    expect(container.querySelector("tbody td.w-\\(--frozen-tag\\).max-w-\\(--frozen-tag\\).whitespace-normal")).not.toBeNull();
+  });
 });

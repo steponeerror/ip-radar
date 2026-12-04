@@ -752,3 +752,42 @@ describe("OpsPage — 待处理横幅与裁完即消(票 #742;视觉门 G-05)", 
 afterEach(() => {
   vi.useRealTimers();
 });
+
+// #844:包名(=en ops.col.pkg「报告」)列不折行——单元格 whitespace-nowrap,
+// 窄容器由表容器 overflow-auto 真横滚兜底,不再右缘裁字。
+describe("OpsPage — 报告(包名)列不折行(#844)", () => {
+  it("包名单元格 whitespace-nowrap", async () => {
+    vi.mocked(listOpsPackages).mockResolvedValue([
+      { name: "2026-12-04-0800-health.md", size: 512, modified: "2026-12-04T08:00:00Z" },
+    ]);
+    renderOps();
+    expect(await screen.findByRole("heading", { name: /Past rounds/ })).toBeTruthy();
+    // 孤儿包折叠行展开,包名按钮才入场(同 #147 计数用例的展开路径)
+    fireEvent.click(screen.getByRole("button", { name: /unrecorded round package/ }));
+    const pkgBtn = await screen.findByRole("button", { name: "2026-12-04-0800-health.md" });
+    expect(pkgBtn.closest("td")).toHaveClass("whitespace-nowrap");
+  });
+
+  // #853 评审修批 P2-2:数据行包名 td(OpsCockpit.tsx:476)同钉 nowrap——
+  // 上例只走孤儿包路径,数据行挂包路径删 nowrap 会全绿(评审原话)
+  it("数据行挂包的包名 td 也 whitespace-nowrap(#853 P2-2)", async () => {
+    vi.mocked(readOpsLedger).mockResolvedValue([
+      "| 日期 | 轮次 | model | 用量 | 备注 |",
+      "|---|---|---|---|---|",
+      "| 2026-12-04 | full | glm-5.3-flash | in=2870 out=801 total=3671 cost=0.00000012 | tools=1 |",
+    ].join("\n"));
+    vi.mocked(listOpsPackages).mockResolvedValue([
+      { name: "2026-12-04-0800-full.md", size: 512, modified: "2026-12-04T08:00:00Z" },
+    ]);
+    renderOps();
+    expect(await screen.findByRole("heading", { name: /Past rounds/ })).toBeTruthy();
+    // 新写口包名(日期-HHMM-轮次.md)按 pkgMatchesRow 挂到数据行,
+    // 无孤儿 → 不出现折叠行,按钮直接在数据行 td 里
+    const pkgBtn = await screen.findByRole("button", { name: "2026-12-04-0800-full.md" });
+    expect(pkgBtn.closest("td")).toHaveClass("whitespace-nowrap");
+    // 顺手钉数字列 nowrap(tdNumClass,同批 P2-2 面内)
+    const usageCell = pkgBtn.closest("tr")!.querySelector("td.text-right.whitespace-nowrap");
+    expect(usageCell).not.toBeNull();
+    expect(usageCell!.textContent).toContain("2870");
+  });
+});
