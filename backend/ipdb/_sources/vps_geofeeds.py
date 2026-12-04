@@ -43,7 +43,7 @@ from pathlib import Path
 from .._evidence import Evidence
 from .._source_base import Source
 from .._types import SourceHealth
-from ._download import CancelledError
+from ._download import CancelToken, CancelledError
 from ._freshness import feed_health, newest_mtime
 from ._geofeed import geofeed_cidr, iplist_lines, parse_geofeed
 
@@ -143,14 +143,15 @@ class VpsGeofeedsSource(Source):
         # (cloud_ranges 同款信号,_source_base SA-F1)。
         self.last_partial_failure: list[str] = []
 
-    def download(self, token=None) -> None:
+    def download(self, token: CancelToken | None = None) -> None:
         """逐家:fetch → 内容守卫 → scratch `<file>.dl` → os.replace 原子
         落地。单家失败 logger.warning 计数且保留旧中间文件(harvest 容忍
         缺家,旧数据继续可用),失败家名记入 self.last_partial_failure;
         全挂才 raise。os.replace 落地新目录项,目录 mtime 随之前进 —
         needs_convert 语义保持(cloud_ranges 同式)。
 
-        #835:token 传进 Source._http_get(退避/传输期协作取消);预取消
+        #835:token 传进 Source._http_get(重试开跑前与退避期可取消,单次
+        读体不中断 —— #497 合同边界);预取消
         在首次请求前抛(cn_isp/malicious_ip 同款),CancelledError 不折进
         failed 记账(cn_isp 同判例:折进去 = 吞取消)。"""
         self._path.mkdir(parents=True, exist_ok=True)

@@ -70,7 +70,7 @@ from typing import Iterator
 from .._evidence import Evidence
 from .._source_base import Source
 from .._types import SourceHealth
-from ._download import CancelledError, redact_url
+from ._download import CancelToken, CancelledError, redact_url
 # geofeed 解析器收编共享模块 _geofeed(#829,vps_geofeeds 同用,不拷贝):
 # 四函数体原样搬出,本模块按旧私名别名引用 —— test_cloud_ranges.py 按
 # `cloud_ranges._xxx` 打桩/引用的测试一行不改、原样绿。(geofeed_cidr
@@ -97,7 +97,8 @@ _LINK_RE = re.compile(r"https://download\.microsoft\.com/download/[^\s\"']+"
 
 
 # ── fetch: HTTP 经 Source._http_get;返回写入中间文件的原始字节 ──
-# (token 形参一路传到 Source._http_get:传输层可取消,#835)
+# (token 形参一路传到 Source._http_get:重试开跑前与退避期可取消,单次
+# 读体不中断 —— #497 合同边界,#835)
 
 def _fetch_json(url: str, token=None) -> bytes:
     """官方 JSON 原文直取(守卫:空响应与非 JSON 均 raise —— 200-HTML 错误页
@@ -326,7 +327,7 @@ class CloudRangesSource(Source):
                     else:
                         side.unlink(missing_ok=True)
 
-    def download(self, token=None) -> None:
+    def download(self, token: CancelToken | None = None) -> None:
         """逐家:fetch → scratch `<file>.dl` → os.replace 原子落地。
 
         单家失败 logger.warning 计数且保留旧中间文件(cn_isp 部分容忍:
@@ -337,8 +338,9 @@ class CloudRangesSource(Source):
         fetch 循环之后(回滚安全:升级首跑 fetch 全挂时五个旧单源文件还在,
         回滚上一版本仍可用;旧中间文件对新源本就不可读,后置零差别)。
 
-        #835:token 一路传进各 _fetch_* → Source._http_get(退避/传输期
-        协作取消);预取消在首次请求前抛(cn_isp/malicious_ip 同款),
+        #835:token 一路传进各 _fetch_* → Source._http_get(重试开跑前与
+        退避期可取消,单次读体不中断 —— #497 合同边界);预取消在首次
+        请求前抛(cn_isp/malicious_ip 同款),
         CancelledError 不折进 failed 记账(cn_isp 同判例:折进去 = 吞
         取消,#497 评审返工同款)。"""
         self._path.mkdir(parents=True, exist_ok=True)
