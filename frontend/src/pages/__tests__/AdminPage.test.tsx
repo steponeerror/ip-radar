@@ -239,6 +239,8 @@ describe("AdminPage", () => {
     renderWithI18n(<AdminPage />);
     await waitFor(() => expect(screen.getByRole("button", { name: "Sign out" })).toBeTruthy());
     expect(await screen.findByTitle("An ops round is running")).toBeTruthy();
+    // 红点旁的 sr-only 文字(#842 H3;修批 S-5 可读名钉一行)
+    expect(screen.getByText("An ops round is running")).toBeTruthy();
     // 红点挂在 ops tab 内(与 Operations 同按钮)
     expect(screen.getByTitle("An ops round is running").closest("button")?.textContent).toContain("Operations");
   });

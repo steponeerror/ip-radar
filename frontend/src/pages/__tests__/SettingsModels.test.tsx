@@ -105,6 +105,9 @@ it("健康轮切供应商 → 级联落首项 fake-7b;载荷只带 model_health(
   vi.mocked(putOpsAgentConfig).mockResolvedValue({ ...CFG_MOCK, model_health: "fake-prov/fake-7b" });
   renderWithI18n(<SwitchingHost />);
   const row = await rowOf("Health-round model");
+  // 箭头钮可读名(triggerLabel;修批 S-5 可读名钉一行——showTrigger 缺省即必填,
+  // 漏传编译红,这里再钉真渲染面)
+  expect(within(row).getAllByRole("button", { name: "Open options list" }).length).toBe(2); // 供应商+模型两下拉各有可读名
   await openCombobox(combo(row, "Provider"));
   fireEvent.click(screen.getByRole("option", { name: /^fake-prov/ }));
   await waitFor(() => expect(vi.mocked(putOpsAgentConfig)).toHaveBeenCalledTimes(1));

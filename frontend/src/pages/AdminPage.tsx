@@ -90,7 +90,7 @@ function AdminShell({ user, onLogout, onUnauthorized }: {
           </button>
         </div>
       </div>
-      {/* sticky 长源列表滚动时 tab 常驻；样式镜像公开页导航 pill */}
+      {/* sticky 长源列表滚动时 tab 常驻 */}
       <nav className="sticky top-0 z-10 mt-6 bg-zinc-950/90 backdrop-blur">
         <div role="tablist" className="flex gap-1 rounded-lg bg-zinc-900 p-1 sm:inline-flex">
           {tabs.map(({ id, key }) => (
@@ -104,15 +104,15 @@ function AdminShell({ user, onLogout, onUnauthorized }: {
             >
               {t(key)}
               {id === "ops" && opsRunning && (
-                <span
-                  title={t("admin.tab.opsRunning")}
-                  className="ml-1.5 inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-red-500 align-middle"
-                />
-              )}
-              {id === "ops" && opsRunning && (
                 /* #842 H3:红点原 aria-hidden 且无文字,读屏拿不到「运营轮进行中」;
                    去 aria-hidden(空节点读屏不念,不误导),另补 sr-only 文字承状态 */
-                <span className="sr-only">{t("admin.tab.opsRunning")}</span>
+                <>
+                  <span
+                    title={t("admin.tab.opsRunning")}
+                    className="ml-1.5 inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-red-500 align-middle"
+                  />
+                  <span className="sr-only">{t("admin.tab.opsRunning")}</span>
+                </>
               )}
             </button>
           ))}

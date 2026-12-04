@@ -92,7 +92,7 @@ export default function Layout({
 
   const navBtn = (p: "lookup") =>
     `rounded-md px-4 py-2 text-sm font-medium transition-colors ${
-      page === p ? "bg-zinc-800 text-emerald-400" : "text-zinc-500 hover:text-zinc-300"
+      page === p ? "bg-zinc-800 text-emerald-400" : "text-muted-foreground hover:text-zinc-300"
     }`;
 
   // Task 9:TaskProvider 不再全局挂载 —— 公开页零任务上下文(匿名对
@@ -162,7 +162,7 @@ export default function Layout({
       title={t("update.confirmTitle")}
       onClose={() => setConfirmOpen(false)}
     >
-      <label className="block text-xs text-zinc-500" htmlFor="update-token">
+      <label className="block text-xs text-muted-foreground" htmlFor="update-token">
         {t("update.tokenLabel")}
       </label>
       <input

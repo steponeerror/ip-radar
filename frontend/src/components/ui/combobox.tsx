@@ -62,11 +62,14 @@ function ComboboxInput({
   triggerLabel,
   ...props
 }: ComboboxPrimitive.Input.Props & {
-  showTrigger?: boolean
   showClear?: boolean
-  /** #842 H4:箭头按钮是纯图标钮,读屏需要可读名;调用方传词条(如 a11y.combobox.openList)。 */
-  triggerLabel?: string
-}) {
+  /** #842 H4:箭头按钮是纯图标钮,读屏需要可读名;调用方传词条(如 a11y.combobox.openList)。
+   *  修批 S-5:showTrigger(含缺省)时必填,漏传即编译红;显式 showTrigger={false} 才可省。 */
+} & (
+    | { showTrigger?: true; triggerLabel: string }
+    | { showTrigger: false; triggerLabel?: string }
+  )
+) {
   return (
     <InputGroup className={cn("w-auto", className)}>
       <ComboboxPrimitive.Input

@@ -24,7 +24,8 @@ export function ClassificationBlock({ type, ca }: { type: string; ca: Classifica
           <span className="text-xs text-amber-400" title={t("common.corroboratedTitle")}>{t("common.corroborated")}</span>
         )}
         {ca.has_archive && (
-          // #842:text-amber-500/90 浅色 2.73:1 不过线,amber-400 浅色 4.81、深色不变,双轨过 4.5:1
+          // #842:text-amber-500/90 浅色 2.73:1 不过线,amber-400 浅色 6.05、深色也随存档徽标
+          // amber-500/90→amber-400 换色(评审修批 S-3 改准:旧注「浅色 4.81、深色不变」失实),双轨过 4.5:1
           <span className="text-xs text-amber-400" title={t("common.archiveTooltip")}>
             {t("common.archiveBadge")}
           </span>

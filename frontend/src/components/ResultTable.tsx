@@ -114,7 +114,9 @@ function VerdictCell({ summary }: { summary: ReturnType<typeof threatSummary> })
         }
       >
         {label}
-        {showConf && <span className="font-mono text-xs opacity-80">{summary.confidence}</span>}
+        {/* #842 修批 P2-4:opacity-80 压暗后实扫 3.78:1(浅)不过线——置信度是信息文字,
+           不许压暗,直接走芯片正文色(浅色红判定芯片 5.10、深色 5.10 全过) */}
+        {showConf && <span className="font-mono text-xs">{summary.confidence}</span>}
       </TooltipTrigger>
       <TooltipContent className={TOOLTIP_CONTENT_CLASS}>{tooltip}</TooltipContent>
     </Tooltip>
@@ -179,7 +181,9 @@ function ThreatTags({
             <TooltipTrigger
               render={<span tabIndex={0} className={`rounded px-1.5 py-0.5 text-xs font-medium ${classPalette(type)}`} />}
             >
-              {label}{family && <span className="ml-0.5 opacity-70">·{family}</span>}
+              {/* #842 修批 P2-4:opacity-70 压暗后实扫 3.22/3.66:1 不过线——恶意软件名是信息
+                 文字,不压暗,走芯片正文色(浅色红类芯片 6.19、深色 5.10 全过) */}
+              {label}{family && <span className="ml-0.5">·{family}</span>}
             </TooltipTrigger>
             <TooltipContent className={TOOLTIP_CONTENT_CLASS}>{tooltip}</TooltipContent>
           </Tooltip>
@@ -341,7 +345,7 @@ export function SummaryBar({ results }: { results: LookupResult[] }) {
           {t("summary.highConf", { n: stats.highConf.toLocaleString() })}
         </span>
       )}
-      {activeClasses.length > 0 && <span className="text-muted-foreground">|</span>}
+      {activeClasses.length > 0 && <span className="text-muted-foreground/70">|</span>}
       {activeClasses.map((type) => (
         <span key={type} className="flex items-center gap-1">
           <span className={`rounded px-1 py-0.5 text-xs font-medium ${classPalette(type)}`}>
@@ -352,7 +356,7 @@ export function SummaryBar({ results }: { results: LookupResult[] }) {
       ))}
       {stats.ispCount > 0 && (
         <>
-          <span className="text-muted-foreground">|</span>
+          <span className="text-muted-foreground/70">|</span>
           <span className="flex items-center gap-1">
             <span className="rounded bg-emerald-500/15 px-1 py-0.5 text-xs font-medium text-emerald-400 ring-1 ring-emerald-500/25">
               ISP
@@ -363,7 +367,7 @@ export function SummaryBar({ results }: { results: LookupResult[] }) {
       )}
       {stats.reservedCount > 0 && (
         <>
-          <span className="text-muted-foreground">|</span>
+          <span className="text-muted-foreground/70">|</span>
           <span className="flex items-center gap-1">
             <span className="rounded bg-zinc-600/40 px-1 py-0.5 text-xs font-medium text-zinc-400 ring-1 ring-zinc-500/30">
               {t("verdict.reserved")}

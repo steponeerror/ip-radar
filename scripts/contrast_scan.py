@@ -1,12 +1,19 @@
 # contrast_scan.py — 对比度视觉门(票 #842,Critical)。
 #
 # 输入:frontend/dist(vite build 产物,先跑 `npm run build`)+ /api/* 夹具
-# 拦截,不起后端。页面面 = 公开结果页(6 IP 夹具,展开 1 行,判定/类别/
-# 证据行芯片全上屏)+ 设置供应商页;深浅两套主题,视口 1440。
+# 拦截,不起后端。页面面 = 公开结果页(首屏空态 / 6 IP 结果 / 展开 1 行
+# 判定/类别/证据行芯片全上屏,三态都扫)+ 设置供应商页;深浅两套主题,视口 1440。
 #
-# 判定:对可见文本叶子算 WCAG 对比度(文字色 vs 向上第一个不透明背景,
-# alpha 逐层混合),阈值一律 4.5:1(本仓正文无 ≥18.66px bold 大字面,
-# 不按大字 3:1 放宽)。
+# 判定:对可见文本叶子算 WCAG 对比度(文字色 × 向上第一个不透明背景,
+# alpha 逐层混合;元素与祖先 opacity 累乘后计量——修批 P2-4),阈值一律
+# 4.5:1(本仓正文无 ≥18.66px bold 大字面,不按大字 3:1 放宽)。禁用控件
+# (disabled/aria-disabled,WCAG 1.4.3 豁免面)不计失败,单独列出并打印
+# 条数(修批 P2-4,不静默)。
+#
+# 自检(修批 P2-3):①每页注入一个已知低对比度的金丝雀节点(可见但极小),
+# 探针没报出它 = 扫描面失效,退出 3;②展开态断言富证据行真在屏(6 行全展开
+# + 恶意软件名可见),设置页断言供应商名可见,不满足退出 3。通过行打印扫过
+# 的文本叶子数。
 #
 # 白名单:纯分隔符文本(: · | — / 与空白)。分隔符不是正文,不持语义,
 # 豁免并逐条打印注明;除此之外任何命中都让本脚本退出 1。
@@ -34,6 +41,18 @@ IPS = ["1.1.1.1", "5.9.0.1", "173.212.193.1", "8.8.8.8", "185.220.101.1", "205.1
 
 # 纯分隔符白名单:仅由下列字符(含空白)组成的文本叶子
 SEPARATOR_CHARS = set(":·|—/-– ")
+
+# 修批 P2-3:每页注入一个已知低对比度的金丝雀节点(可见但极小),探针必须
+# 报出它——没报出 = 探针/扫描面失效,退出 3。#777 on #f5f5f4 ≈ 4.11:1 < 4.5。
+CANARY_TEXT = "canary"
+CANARY_JS = """() => {
+  document.getElementById('contrast-canary')?.remove();
+  const d = document.createElement('div');
+  d.id = 'contrast-canary';
+  d.textContent = 'canary';
+  d.style.cssText = 'position:fixed;bottom:26px;left:4px;font-size:6px;line-height:8px;background:#f5f5f4;color:#777;z-index:2147483647;';
+  document.body.appendChild(d);
+}"""
 
 # ---- /api/* 夹具(形状对齐 backend ipdb/_types.LookupResult.to_dict)----
 
@@ -202,23 +221,32 @@ PROBE = """() => {
     for (let i = layers.length-2; i >= 0; i--) { const [[r,g,b], a] = layers[i]; bg = [r*a+bg[0]*(1-a), g*a+bg[1]*(1-a), b*a+bg[2]*(1-a)]; }
     return bg;
   };
-  const out = [];
+  // 修批 P2-4:累乘元素与祖先链的 opacity(可见度受整条链透明度影响),
+  // 不再只看自身 opacity === '0'
+  const opOf = (el) => { let op = 1; let e = el; while (e) { op *= parseFloat(getComputedStyle(e).opacity); if (op === 0) return 0; e = e.parentElement; } return op; };
+  // WCAG 1.4.3 豁免面:禁用控件不计入门槛;单独收集、上层打印条数,不静默
+  const isDisabled = (el) => el.closest('[disabled],[aria-disabled="true"]') !== null;
+  const out = []; const dis = []; let leaves = 0;
   document.querySelectorAll('body *').forEach(el => {
     if (el.offsetParent === null && getComputedStyle(el).position !== 'fixed') return;
     const txt = [...el.childNodes].filter(n => n.nodeType === 3).map(n => n.textContent.trim()).join('');
     if (!txt) return;
+    leaves++;
     const cs = getComputedStyle(el);
     if (cs.visibility === 'hidden' || cs.opacity === '0') return;
     const [r,g,b,a] = parse(cs.color); const bg = bgOf(el);
-    const fg = [r*a+bg[0]*(1-a), g*a+bg[1]*(1-a), b*a+bg[2]*(1-a)];
+    const op = opOf(el); const fa = a * op;
+    if (fa <= 0) return;
+    const fg = [r*fa+bg[0]*(1-fa), g*fa+bg[1]*(1-fa), b*fa+bg[2]*(1-fa)];
     const cr = ratio(fg, bg);
     if (cr < 4.5) {
       const cls = String(el.className && el.className.baseVal !== undefined ? el.className.baseVal : el.className).trim().split(/\\s+/).slice(0, 4).join('.');
-      out.push({text: txt.slice(0, 24), selector: el.tagName.toLowerCase() + (cls ? '.' + cls : ''),
-                fg: cs.color, bg: `rgb(${bg.map(Math.round).join(',')})`, ratio: Math.round(cr*100)/100});
+      const item = {text: txt.slice(0, 24), selector: el.tagName.toLowerCase() + (cls ? '.' + cls : ''),
+                fg: cs.color, bg: `rgb(${bg.map(Math.round).join(',')})`, ratio: Math.round(cr*100)/100};
+      if (isDisabled(el)) dis.push(item); else out.push(item);
     }
   });
-  return out;
+  return {leaves, hits: out, disabled: dis};
 }"""
 
 def is_separator(text):
@@ -227,15 +255,20 @@ def is_separator(text):
 def scan_page(page, page_name, theme):
     page.mouse.move(2, 2)
     page.wait_for_timeout(150)
-    hits = page.evaluate(PROBE)
-    rows, whitelisted = [], []
-    for h in hits:
+    page.evaluate(CANARY_JS)
+    res = page.evaluate(PROBE)
+    rows, whitelisted, canary_hits = [], [], 0
+    for h in res["hits"]:
+        if h["text"] == CANARY_TEXT:
+            # 金丝雀被报出 = 探针工作正常,计入自检,不计失败
+            canary_hits += 1
+            continue
         if is_separator(h["text"]):
             # 白名单:纯分隔符(: · | — /),非正文不持语义,列出不计数
             whitelisted.append((page_name, theme, h))
         else:
             rows.append((page_name, theme, h))
-    return rows, whitelisted
+    return rows, whitelisted, [(page_name, theme, h) for h in res["disabled"]], res["leaves"], canary_hits
 
 def fmt_row(page_name, theme, h):
     return (f"{page_name:22s} {theme:5s} 「{h['text']}」 {h['selector'][:60]:60s} "
@@ -251,6 +284,9 @@ def open_public(pw_browser, handle_api, theme):
     page.route("**/api/**", handle_api)
     page.goto("http://127.0.0.1:%d/" % PORT, wait_until="networkidle",
               timeout=45000)
+    return ctx, page
+
+def run_public_query(page):
     page.fill("#ips", "\n".join(IPS))
     page.click("button[type=submit]")
     page.wait_for_selector("table tbody tr td", timeout=60000)
@@ -259,7 +295,17 @@ def open_public(pw_browser, handle_api, theme):
             break
         page.wait_for_timeout(500)
     page.wait_for_timeout(500)
-    return ctx, page
+
+def assert_public_expanded(page):
+    # 修批 P2-3:展开态自检——富证据行真在屏,别把折叠页当展开态扫一遍静默绿
+    n_rows = page.locator("tr[aria-expanded]").count()
+    n_open = page.locator("tr[aria-expanded=true]").count()
+    rich_visible = page.get_by_text("cobaltstrike").first.is_visible()
+    if n_rows != len(IPS) or n_open != 1 or not rich_visible:
+        print(f"exit 3:展开态自检失败(结果行 {n_rows},期望 {len(IPS)};展开行 {n_open},期望 1;"
+              f"恶意软件名 cobaltstrike 可见 = {rich_visible})——扫描面失真,门结果不可信")
+        return False
+    return True
 
 def open_admin(pw_browser, handle_api, theme):
     ctx = pw_browser.new_context(viewport={"width": 1440, "height": 900},
@@ -272,7 +318,13 @@ def open_admin(pw_browser, handle_api, theme):
     page.goto("http://127.0.0.1:%d/admin.html?tab=settings&sub=providers" % PORT)
     page.wait_for_selector("[role=tab]")
     page.wait_for_timeout(700)
-    return ctx, page
+    # 修批 P2-3:设置页自检——供应商行真渲染了才扫,别扫一张空设置页
+    body = page.inner_text("body")
+    if "fake-prov" not in body or "zai-coding-cn" not in body:
+        print("exit 3:设置页自检失败(夹具供应商名 fake-prov / zai-coding-cn 不在屏)"
+              "——页面未就绪,门结果不可信")
+        return ctx, page, False
+    return ctx, page, True
 
 def main():
     from playwright.sync_api import sync_playwright
@@ -285,7 +337,8 @@ def main():
     httpd = HTTPServer(("127.0.0.1", PORT), handler)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
 
-    all_rows, all_wl = [], []
+    all_rows, all_wl, all_dis = [], [], []
+    total_leaves, canary_ok, canary_fail, scans = 0, 0, 0, 0
     try:
         with sync_playwright() as p:
             exe = os.environ.get("IP_RADAR_SCAN_CHROMIUM") or None
@@ -293,25 +346,41 @@ def main():
                 else p.chromium.launch()
             for theme in ("light", "dark"):
                 ctx, page = open_public(browser, handle_api, theme)
-                rows, wl = scan_page(page, "public-results", theme)
-                all_rows += rows
-                all_wl += wl
+                rows, wl, dis, leaves, canary = scan_page(page, "public-initial", theme)
+                all_rows += rows; all_wl += wl; all_dis += dis
+                total_leaves += leaves; canary_ok += canary; canary_fail += (canary == 0); scans += 1
+                run_public_query(page)
+                rows, wl, dis, leaves, canary = scan_page(page, "public-results", theme)
+                all_rows += rows; all_wl += wl; all_dis += dis
+                total_leaves += leaves; canary_ok += canary; canary_fail += (canary == 0); scans += 1
                 # 展开 1 行(富证据行),判定/类别/证据芯片上屏
                 page.locator("tbody tr", has_text="185.220.101.1").first.click()
                 page.wait_for_timeout(500)
-                rows, wl = scan_page(page, "public-expanded", theme)
-                all_rows += rows
-                all_wl += wl
+                if not assert_public_expanded(page):
+                    return 3
+                rows, wl, dis, leaves, canary = scan_page(page, "public-expanded", theme)
+                all_rows += rows; all_wl += wl; all_dis += dis
+                total_leaves += leaves; canary_ok += canary; canary_fail += (canary == 0); scans += 1
                 ctx.close()
-                ctx, page = open_admin(browser, handle_api, theme)
-                rows, wl = scan_page(page, "settings-providers", theme)
-                all_rows += rows
-                all_wl += wl
+                ctx, page, ok = open_admin(browser, handle_api, theme)
+                if not ok:
+                    return 3
+                rows, wl, dis, leaves, canary = scan_page(page, "settings-providers", theme)
+                all_rows += rows; all_wl += wl; all_dis += dis
+                total_leaves += leaves; canary_ok += canary; canary_fail += (canary == 0); scans += 1
                 ctx.close()
             browser.close()
     finally:
         httpd.shutdown()
 
+    if canary_fail:
+        print(f"exit 3:金丝雀自检失败({canary_fail}/{scans} 次扫描未报出金丝雀,"
+              f"应每扫描至少命中一次)——探针失效,门结果不可信")
+        return 3
+    if all_dis:
+        print(f"禁用态豁免(disabled/aria-disabled,WCAG 1.4.3,修批 P2-4)共 {len(all_dis)} 条:")
+        for page_name, theme, h in all_dis:
+            print("  DIS", fmt_row(page_name, theme, h))
     if all_wl:
         print("白名单(纯分隔符,非正文豁免,票 #842):")
         for page_name, theme, h in all_wl:
@@ -322,8 +391,10 @@ def main():
             print(" ", fmt_row(page_name, theme, h))
         print(f"\nexit 1:{len(all_rows)} 条非分隔符文本低于 {THRESHOLD}:1")
         return 1
-    print(f"对比度门通过:4 页面 × 深浅主题 0 条 <{THRESHOLD}:1"
-          f"(白名单豁免 {len(all_wl)} 条纯分隔符)")
+    print(f"对比度门通过:公开 3 态 + 设置 1 态 × 深浅 = {scans} 次扫描,"
+          f"共扫 {total_leaves} 个文本叶子;金丝雀自检 {canary_ok}/{scans} 全报出;"
+          f"禁用态豁免 {len(all_dis)} 条;白名单豁免 {len(all_wl)} 条纯分隔符;"
+          f"0 条 <{THRESHOLD}:1")
     return 0
 
 if __name__ == "__main__":

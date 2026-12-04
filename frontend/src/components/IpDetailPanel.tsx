@@ -70,8 +70,8 @@ function FieldDetail<T>({
           <span className="text-xs flex items-center gap-1">
             {groups.map((g, i) => (
               <span key={String(g.value)} className="flex items-center gap-0.5">
-                {i > 0 && <span className="text-muted-foreground">·</span>}
-                <span className={g.value === field.value ? "text-muted-foreground" : "text-muted-foreground"}>
+                {i > 0 && <span className="text-muted-foreground/70">·</span>}
+                <span className={g.value === field.value ? "text-zinc-300" : "text-muted-foreground"}>
                   {format(g.value)} ({g.count})
                 </span>
                 {prob(g) !== undefined && (
@@ -97,7 +97,7 @@ function FieldDetail<T>({
             {s.authoritative && (
               <span className="text-amber-400 ml-0.5" title="authoritative">★</span>
             )}
-            <span className="text-muted-foreground mx-1">:</span>
+            <span className="text-muted-foreground/70 mx-1">:</span>
             <span className="text-zinc-400">{format(s.value)}</span>
           </span>
         ))}
