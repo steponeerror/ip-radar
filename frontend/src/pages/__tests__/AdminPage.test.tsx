@@ -66,7 +66,7 @@ describe("AdminPage", () => {
     renderWithI18n(<AdminPage />);
     const email = await screen.findByLabelText("Email");
     // 品牌行落在 AdminPage 登录态(admin-main.tsx 不再渲染 h1)
-    expect(screen.getByRole("heading", { level: 1, name: "IP Radar Admin" })).toBeTruthy();
+    expect(screen.getByRole("heading", { level: 1, name: "Admin" })).toBeTruthy();
     expect(email).toHaveValue(""); // 不预填:公开 demo 不泄露 admin 标识
     fireEvent.change(email, { target: { value: "admin@ipradar.local" } });
     fireEvent.change(screen.getByLabelText("Password"), { target: { value: "x".repeat(12) } });
@@ -91,7 +91,7 @@ describe("AdminPage", () => {
     renderWithI18n(<AdminPage />);
     await waitFor(() => expect(screen.getByRole("button", { name: "Sign out" })).toBeTruthy());
     // 头排:h1 品牌 + email + Sign out 同排
-    expect(screen.getByRole("heading", { level: 1, name: "IP Radar Admin" })).toBeTruthy();
+    expect(screen.getByRole("heading", { level: 1, name: "Admin" })).toBeTruthy();
     expect(screen.getByText("admin@ipradar.local")).toBeTruthy();
     // 三个 tab(Sources → API Keys → Tasks),默认选中 sources
     const tabSources = screen.getByRole("tab", { name: "Sources" });

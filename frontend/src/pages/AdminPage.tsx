@@ -74,7 +74,7 @@ function AdminShell({ user, onLogout, onUnauthorized }: {
           「退出登录」被挤成竖排一字一行;nowrap/truncate + 收缩禁用后整行
           两行内收敛,email 超长截断(title 保原文)。 */}
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-        <h1 className="whitespace-nowrap text-xl font-bold tracking-tight text-zinc-100">IP Radar Admin</h1>
+        <h1 className="whitespace-nowrap text-xl font-bold tracking-tight text-zinc-100">{t("admin.title")}</h1>
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
           <div className="flex shrink-0 items-center gap-2">
             <ThemeToggle />
@@ -172,7 +172,7 @@ export default function AdminPage() {
           右缘常驻主题/语言切换器(独立文档无公开页导航可借,恢复/写入共享 localStorage) */}
       {/* 品牌行(#808 同 AdminShell:wrap + nowrap,窄屏不折行) */}
       <div className="mb-6 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-        <h1 className="whitespace-nowrap text-xl font-bold tracking-tight text-zinc-100">IP Radar Admin</h1>
+        <h1 className="whitespace-nowrap text-xl font-bold tracking-tight text-zinc-100">{t("admin.title")}</h1>
         <div className="flex shrink-0 items-center gap-2">
           <ThemeToggle />
           <LocaleSwitcher />
