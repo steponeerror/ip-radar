@@ -13,7 +13,10 @@ permissions:
 
 jobs:
   frontend:
-    runs-on: ubuntu-latest
+    # 钉 24.04(#842 修批首跑实测):ubuntu-latest 已是 26.04,playwright 1.58.0
+    # 在 26.04 上连 chromium 下载都拒(「does not support chromium on
+    # ubuntu26.04-x64」);锁版不换,换 runner。
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     # #693:跑测试的 job 预置 IP_RADAR_E2E_NETWORK=1(pytest network 标记 /
     # ops smoke-glm 的门);本地门缺省跳过。CI 没有 zai 凭证,真起模型的用例
