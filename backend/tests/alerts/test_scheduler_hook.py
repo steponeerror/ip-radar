@@ -311,6 +311,31 @@ def test_snapshots_passed_to_evaluate(alerts_db, tmp_path, monkeypatch):
     assert seen[0][2] == hb
 
 
+def test_scan_alert_snapshot_skips_refresh_exempt(alerts_db, tmp_path):
+    """表即代码豁免源不进告警快照(P1 修,#826 评审):无数据文件 +
+    refresh_exempt=True → mtime None → content_age_h None,会被
+    _alerts.evaluate 当「从未更新」必触发 stale 并每 24h 重发——
+    不入快照、不入队、不落 (name, "stale")。"""
+    src = _make_src("table", tmp_path, mtime=NOW)
+    src._path.unlink()                    # 表即代码源:无数据文件
+    src.refresh_exempt = True
+    sch, mgr = _make_scheduler([src])
+    sch.scan(now=NOW)
+    assert mgr.enqueued == []
+    assert _alert_state(alerts_db) == []  # 不落 (table, "stale")
+
+
+def test_scan_alert_no_file_without_exempt_still_lands_stale(
+        alerts_db, tmp_path):
+    """对照:同形源不带 refresh_exempt 属性 → 无文件仍走「从未更新」
+    车道落 (name, "stale")(P1 跳过行的变异对照,删跳过行本条也红)。"""
+    src = _make_src("table", tmp_path, mtime=NOW)
+    src._path.unlink()
+    sch, mgr = _make_scheduler([src])
+    sch.scan(now=NOW)
+    assert _alert_state(alerts_db) == [("table", "stale")]
+
+
 def test_evaluate_exception_does_not_kill_scan(
         alerts_db, tmp_path, monkeypatch, caplog):
     """evaluate 抛异常 → 独立 try/except 吞掉(logger.exception),

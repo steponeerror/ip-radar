@@ -306,6 +306,7 @@
   "service.cloud": "云",
   "service.dns": "DNS",
   "service.ntp": "NTP",
+  "service.vps": "VPS",
   "service.provider.alibaba": "阿里云",
   "service.provider.aws": "AWS 云",
   "service.provider.azure": "Azure 云",
