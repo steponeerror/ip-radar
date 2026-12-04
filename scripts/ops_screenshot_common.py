@@ -88,7 +88,9 @@ def open_admin(playwright, port, handle_api):
     返回 (browser, page);收尾 browser.close()。子 tab 导航归各脚本自持。
     """
     browser = playwright.chromium.launch()
-    page = browser.new_page(viewport={"width": 1440, "height": 900})
+    # color_scheme 钉暗(#837 起缺省跟系统,Playwright 缺省 light;本壳截图本意暗色)
+    page = browser.new_page(viewport={"width": 1440, "height": 900},
+                            color_scheme="dark")
     page.route("**/api/**", handle_api)
     page.add_init_script("localStorage.setItem('iplookup.locale', 'zh-CN')")
     page.goto(f"http://127.0.0.1:{port}/admin.html")

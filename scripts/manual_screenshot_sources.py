@@ -38,7 +38,9 @@ def main() -> None:
     try:
         with sync_playwright() as pw:
             browser = pw.chromium.launch()
-            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            # color_scheme 钉暗(#837 起缺省跟系统,Playwright 缺省 light)
+            page = browser.new_page(viewport={"width": 1440, "height": 900},
+                                    color_scheme="dark")
             page.route("**/api/**", handle)
             page.add_init_script(
                 "localStorage.setItem('iplookup.locale', 'zh-CN')")
