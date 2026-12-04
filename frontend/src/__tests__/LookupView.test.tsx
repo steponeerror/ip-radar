@@ -385,6 +385,29 @@ describe("LookupView streaming rows (#827)", () => {
     resolveStream();
   });
 
+  it("falls back to #N labels when lengths match but input contains CIDR (#827 fix P1-1)", async () => {
+    // /32 展开仍是 1 个地址:行数与输入行数相等,但含 "/" 就降级——宁少标
+    // (cidr/32 文本行号与地址序号重合是巧合,不是不变量)。
+    vi.mocked(getDbStatus).mockResolvedValue({ warming_up: false, total_records: 100 } as DbStatus);
+    let resolveStream!: () => void;
+    vi.mocked(queryIpsStream).mockImplementation(async (_ips, onProgress) => {
+      onProgress?.({ done: 0, total: 2 });
+      return new Promise((resolve) => {
+        resolveStream = () => resolve({
+          results: [], csvDownloaded: false, invalidLines: 0, total: 2,
+        });
+      });
+    });
+
+    renderLookup();
+    await fillTextareaAndQuery(["1.2.3.4/32", "5.6.7.8"]);
+
+    await waitFor(() => expect(screen.getByText("#2")).toBeInTheDocument());
+    expect(screen.queryByText("5.6.7.8")).not.toBeInTheDocument();
+
+    resolveStream();
+  });
+
   it("keeps rows already received when the stream is truncated (#827-③⑥, fix P2-2 real streaming path)", async () => {
     // 修批 P2-2:mock 真走流式路径——row/progress 先到,再 resolve 截断
     // outcome;删掉全部流式逻辑这条必红(此前 mock 直接 resolve,没碰流)。
@@ -416,14 +439,25 @@ describe("LookupView streaming rows (#827)", () => {
     // 修批 P1-2:csv 模式不发 row 但 progress 照发(api.ts readStream 不分
     // 模式)——TABLE_THRESHOLD 守卫必须不激活占位表;去掉守卫这条红。
     vi.mocked(getDbStatus).mockResolvedValue({ warming_up: false, total_records: 100 } as DbStatus);
+    let resolveDone!: () => void;
     vi.mocked(queryIpsStream).mockImplementation(async (_ips, onProgress) => {
       onProgress?.({ done: 0, total: 60000 });
-      return { results: [], csvDownloaded: true, invalidLines: 0, total: 60000 };
+      // 流挂起由测试控制:保证中途断言窗口真实存在(真实流里 done 距
+      // progress 秒级;变异:去 TABLE_THRESHOLD 守卫 → 中途假表渲染,这里红)
+      return new Promise((resolve) => {
+        resolveDone = () => resolve({ results: [], csvDownloaded: true, invalidLines: 0, total: 60000 });
+      });
     });
 
     renderLookup();
     await fillTextareaAndQuery(["10.0.0.0/20"]);
 
+    // 流进行中:进度条在、占位表不许在
+    await waitFor(() => expect(screen.getByText(/Looking up/)).toBeInTheDocument());
+    expect(screen.queryByRole("table")).not.toBeInTheDocument();
+    expect(screen.queryByText("Querying...")).not.toBeInTheDocument();
+
+    resolveDone();
     expect(await screen.findByRole("dialog")).toBeInTheDocument();
     expect(screen.queryByRole("table")).not.toBeInTheDocument();
     expect(screen.queryByText("Querying...")).not.toBeInTheDocument();
@@ -460,8 +494,10 @@ describe("LookupView streaming rows (#827)", () => {
     fireEvent.submit(form);
     expect(queryIpsStream).toHaveBeenCalledTimes(2);
 
-    // 第一轮的 row 在第二轮开始后才到达 → 不得写进表
+    // 第一轮的 row 在第二轮开始后才到达 → 不得写进表(留过 50ms 批量窗,
+    // 若代次守卫失效,这行会在 flush 后真上屏)
     streams[0].onRow(0, mk("1.1.1.1"));
+    await new Promise((r) => setTimeout(r, 60));
     expect(screen.queryByText("1.1.1.1")).not.toBeInTheDocument();
 
     // 第二轮完成上屏
