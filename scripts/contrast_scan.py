@@ -6,6 +6,8 @@
 # 状态栏,追夹项 #861 评审 S-1)+ 设置供应商页;深浅两套主题,
 # 视口 1440 与 768 两档都全量跑(#859:768 档 #844 评审 P2-5 要求;
 # 1440 档另跑悬停探针,见 hover_probe)。
+# /api/version 夹具为「有新版本」态(#863):VersionBanner 连同「立即更新」钮
+# 上屏才量得到;横幅不在屏 exit 3(#864 评审 P1-1)。
 #
 # 判定:对可见文本叶子算 WCAG 对比度(文字色 × 向上第一个不透明背景,
 # alpha 逐层混合;元素与祖先 opacity 累乘后计量——修批 P2-4),阈值一律
@@ -198,6 +200,10 @@ DB_STATUS_STALE = {**DB_STATUS, "is_stale": True, "stale_source_count": 7,
 # emerald-500,只在 self_update_enabled=True 时渲染,所以三处都要给足)。
 # latest 高于 current + update_available=True 让横幅真上屏;summary/
 # release_url 给非空值,截断的 summary 行与 changelog <a> 同扫。
+# 口径注(P2-1/#864 评审):本夹具 = 自部署形态。演示站 public_demo=true 时
+# Layout 渲染 DemoBanner、不渲染 VersionBanner(VersionBanner.tsx 无「仅
+# self_update_enabled=false 时渲染」的分支,对它本夹具是超集);DemoBanner
+# 不在本门内,另开后续票。
 VERSION = {"current": "contrast-scan-mock", "latest": "v9.9.9",
            "update_available": True, "summary": "contrast-scan-mock release notes",
            "release_url": "https://github.com/steponeerror/ip-radar/releases",
@@ -311,9 +317,19 @@ def is_separator(text):
 # 不静默。
 HOVER_SEL = "button, [role=button], a, th[aria-sort], tbody tr"
 
-# S-2(#863):悬停前后自身 color+backgroundColor 快照;两值不变 = 该元素
-# 悬停不改色,跳过不计读数。
-HOVER_STATE_JS = """(el) => { const cs = getComputedStyle(el); return cs.color + '|' + cs.backgroundColor; }"""
+# S-2(#863):悬停前后快照比对,没变 = 该元素悬停不改色,跳过不计读数。
+# P2-2(#864 评审):快照与测量用同一目标集(自身直接文本 + 带文本后代 +
+# svg,与 HOVER_JS 同口径)并带上 opacity——只看容器自身 color/背景时,
+# 「容器不变、后代经 group-hover 变色」或「只变 opacity」的元素整片叶子
+# 都被跳过、记成「悬停无色变」而静默变绿。
+HOVER_STATE_JS = """(el) => {
+  const txt = (n) => [...n.childNodes].filter(c => c.nodeType === 3).map(c => c.textContent.trim()).join('');
+  const ts = []; if (txt(el)) ts.push(el);
+  el.querySelectorAll('*').forEach(n => { if (txt(n)) ts.push(n); });
+  el.querySelectorAll('svg').forEach(s => ts.push(s));
+  if (!ts.length) ts.push(el);
+  return ts.map(t => { const c = getComputedStyle(t); return c.color + '|' + c.backgroundColor + '|' + c.opacity; }).join(';');
+}"""
 
 # 禁用态判据:disabled/aria-disabled(WCAG 1.4.3 豁免面,与 PROBE 同口径)
 # 加 opacity-40(#858 用的禁用视觉);命中跳过不计量,由调用方计数打印。
@@ -352,9 +368,6 @@ HOVER_JS = """(el) => {
     return bg;
   };
   const opOf = (el) => { let op = 1; let e = el; while (e) { op *= parseFloat(getComputedStyle(e).opacity); if (op === 0) return 0; e = e.parentElement; } return op; };
-  const cs = getComputedStyle(el);
-  const [r,g,b,a] = parse(cs.color);
-  const bg = bgOf(el);
   const op = opOf(el);
   if (op === 0) return null; // 全透明(祖先链 opacity 乘积 0)无读数,调用方按不可达跳过
   const directText = (n) => [...n.childNodes].filter(c => c.nodeType === 3).map(c => c.textContent.trim()).join('');
@@ -419,7 +432,7 @@ def hover_probe(page, page_name, theme):
             # S-2(#863):悬停不改自身色/底(如 hover:underline),无读数可取
             skipped["no_color_change"] += 1
             continue
-        if res is None:  # 全透明(祖先链 opacity 乘积 0),无读数可取
+        if not res:  # 全透明(null:祖先链 opacity 乘积 0)或叶子全被透明丢弃(空数组),无读数可取
             skipped["transparent"] += 1
             continue
         checked += 1
@@ -613,6 +626,17 @@ def main():
             for width in VIEWPORTS:
                 for theme in ("light", "dark"):
                     ctx, page = open_public(browser, handle_api, theme, width)
+                    # P1-1(#864 评审):横幅上屏自检。渲染链三道关(Layout 的
+                    # warmGate && !demo、VersionBanner 的 update_available 与
+                    # dismissed)任何一道变了,横幅就消失、门静默回到 #863 修前
+                    # 的盲区——尾行只是数字变小,CI 不比基数。与过期态自检同做法。
+                    from playwright.sync_api import TimeoutError as BannerTimeout
+                    try:
+                        page.wait_for_selector("text=立即更新", timeout=5000)
+                    except BannerTimeout:
+                        print(f"exit 3:VersionBanner 夹具自检失败({width}/{theme}:「立即更新」"
+                              "不在屏)——扫描面失真,门结果不可信")
+                        return 3
                     absorb(scan_page(page, f"public-initial@{width}", theme))
                     # 悬停探针只在 1440 档跑(#859):悬停配色与视口无关,
                     # 两档都跑只翻倍时长不加覆盖面;尾行单独报条数
@@ -699,7 +723,7 @@ def main():
               f"标签格 [{g['tagsLeft']:.1f}, {g['tagsRight']:.1f}]")
     print(f"对比度门通过:四态 × 深浅 × {VIEWPORTS[0]}/{VIEWPORTS[1]} 两档 = {scans} 次扫描"
           f"(含过期态 {stale_scans} 次,仅 768 档)、"
-          f"{total_leaves} 个文本叶子;悬停 {hover_checked} 条(仅 1440 档;"
+          f"{total_leaves} 个文本叶子;悬停 {hover_checked} 个元素(仅 1440 档,含各轮金丝雀钮;"
           f"跳过 {sum(hover_skips.values())} 条:禁用 {hover_skips['disabled']} / "
           f"不可达 {hover_skips['hidden']} / 全透明 {hover_skips['transparent']} / "
           f"悬停无色变 {hover_skips['no_color_change']});"
