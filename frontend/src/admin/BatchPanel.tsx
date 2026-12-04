@@ -34,7 +34,7 @@ const BADGE: Record<string, string> = {
   loading: "text-emerald-400 border-emerald-500/20 bg-emerald-500/5",
   done: "text-emerald-400 border-emerald-500/20 bg-emerald-500/5",
   failed: "text-red-400 border-red-400/30 bg-red-400/10",
-  cancelled: "text-zinc-500 border-zinc-700 bg-zinc-800/50",
+  cancelled: "text-muted-foreground border-zinc-700 bg-zinc-800/50",
 };
 
 // (模块内部使用;原 DbStatusBar 的导出面已随迁移收窄)
@@ -107,7 +107,7 @@ export function BatchPanel({ onUnauthorized }: { onUnauthorized?: () => void } =
     }
     // 任务 tab 空闲态不留白(死页既感),给引导文案;冷加载 done batch 同此路径
     return (
-      <p className="py-16 text-center text-sm text-zinc-500">{t("admin.tasks.empty")}</p>
+      <p className="py-16 text-center text-sm text-muted-foreground">{t("admin.tasks.empty")}</p>
     );
   }
 
@@ -221,7 +221,7 @@ export function BatchPanel({ onUnauthorized }: { onUnauthorized?: () => void } =
                     return null;
                   })()}
                 </div>
-                <span className="w-10 shrink-0 text-right font-mono text-xs tabular-nums text-zinc-500">
+                <span className="w-10 shrink-0 text-right font-mono text-xs tabular-nums text-muted-foreground">
                   {/* resync/刷新后 frozenFrac 丢失(后端 to_dict 不携带):终态行
                       显示 --% 而非假 0%;frozenFrac===0(排队即死)是真实值仍显 0% */}
                   {(task.state === "failed" || task.state === "cancelled") && task.frozenFrac === undefined
@@ -231,7 +231,7 @@ export function BatchPanel({ onUnauthorized }: { onUnauthorized?: () => void } =
                       : `${Math.round(stagedFrac(task) * 100)}%`}
                 </span>
                 {(task.state === "downloading" || task.state === "loading") && (task.received ?? 0) > 0 && (
-                  <span className="shrink-0 font-mono text-xs tabular-nums text-zinc-500">
+                  <span className="shrink-0 font-mono text-xs tabular-nums text-muted-foreground">
                     {task.state === "downloading"
                       ? `${fmtBytes(task.received!)}${(task.total ?? 0) > 0 ? `/${fmtBytes(task.total!)}` : ""}`
                       : `${fmtRows(task.received!)}${(task.total ?? 0) > 0 ? `/${fmtRows(task.total!)}` : ""} ${t("dbStatus.rows")}`}
@@ -243,7 +243,7 @@ export function BatchPanel({ onUnauthorized }: { onUnauthorized?: () => void } =
                   </span>
                 )}
                 <button
-                  className="min-h-6 min-w-6 text-zinc-500 hover:text-red-400 disabled:opacity-30"
+                  className="min-h-6 min-w-6 text-muted-foreground hover:text-red-400 disabled:opacity-30"
                   onClick={() => run(() => cancelTask(task.id))}
                   disabled={!isTaskActive(task)}
                   aria-label={t("admin.tasks.cancelTask", { source: task.source })}

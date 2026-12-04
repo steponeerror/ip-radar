@@ -19,7 +19,7 @@ export function WarmupBanner() {
         <span className="animate-spin inline-block h-4 w-4 border-2 border-emerald-400 border-t-transparent rounded-full" />
         <span className="text-zinc-200 font-medium">{t("warmup.title")}</span>
       </div>
-      <div className="mt-2 text-xs text-zinc-500">{t("warmup.hint")}</div>
+      <div className="mt-2 text-xs text-muted-foreground">{t("warmup.hint")}</div>
     </div>
   );
 }

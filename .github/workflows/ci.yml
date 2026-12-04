@@ -13,7 +13,10 @@ permissions:
 
 jobs:
   frontend:
-    runs-on: ubuntu-latest
+    # 钉 24.04(#842 修批首跑实测):ubuntu-latest 已是 26.04,playwright 1.58.0
+    # 在 26.04 上连 chromium 下载都拒(「does not support chromium on
+    # ubuntu26.04-x64」);锁版不换,换 runner。
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     # #693:跑测试的 job 预置 IP_RADAR_E2E_NETWORK=1(pytest network 标记 /
     # ops smoke-glm 的门);本地门缺省跳过。CI 没有 zai 凭证,真起模型的用例
@@ -37,6 +40,27 @@ jobs:
       - run: npx eslint src   # CI-F5:lint 入闸(strictNullChecks 已开,0 错 0 例外)
       - run: npm test
       - run: npm run build
+      # #842:对比度视觉门 —— frontend/dist + /api/* 夹具(不起后端),公开结果页
+      # (6 IP 夹具、展开富证据行)+ 设置供应商页 × 深浅两套,1440;可见文本叶子
+      # WCAG 比值一律 ≥4.5:1,白名单仅纯分隔符,命中即红。playwright 由本步自装
+      # (pypi + chromium,首跑 ~1 分钟);脚本自身 stdlib + playwright,零其它依赖。
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      # #842 修批 P2-5:浏览器二进制缓存(pip 包本体很轻,chromium 下载占大头)
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: ms-playwright-${{ runner.os }}-1.58.0
+      - name: Contrast scan gate (#842) — visible text ≥ 4.5:1 in both themes
+        run: |
+          # 修批 P2-5:pip 包钉版(本机验证过的 1.58.0),不钉则上游发版即漂
+          pip install playwright==1.58.0
+          # --with-deps 在 ubuntu26.04 runner 上不被 playwright 1.58 支持(首跑实测
+          # "does not support chromium on ubuntu26.04-x64");runner 镜像自带 chromium
+          # 所需系统库,只拉浏览器
+          playwright install chromium
+          python ../scripts/contrast_scan.py
       - uses: actions/upload-artifact@v4
         with:
           name: frontend-dist

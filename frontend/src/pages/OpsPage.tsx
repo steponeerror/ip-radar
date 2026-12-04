@@ -101,7 +101,7 @@ function LedgerSection({ onUnauthorized }: { onUnauthorized: () => void }) {
               用量列人话化(title 挂台账原始串,证据不灭失);低3:表头/时间
               零折行(thClass whitespace-nowrap + tdTimeClass) */}
           <table className="w-full text-left text-xs">
-            <thead className="sticky top-0 bg-zinc-900 font-mono text-xs text-zinc-500">
+            <thead className="sticky top-0 bg-zinc-900 font-mono text-xs text-muted-foreground">
               <tr>
                 {LEDGER_COL_KEYS.map((k) => (
                   <th key={k} scope="col" className={thClass(k)}>
@@ -136,7 +136,7 @@ function LedgerSection({ onUnauthorized }: { onUnauthorized: () => void }) {
       {/* 票 #149:空台账显基准「暂无」式居中空态(硬规⑥),不留纯空白 */}
       {text != null && rows.length === 0 && !error && (
         <div className="mt-3 rounded-md border border-zinc-800">
-          <p className="px-3 py-6 text-center text-xs text-zinc-500">{t("ops.ledger.empty")}</p>
+          <p className="px-3 py-6 text-center text-xs text-muted-foreground">{t("ops.ledger.empty")}</p>
         </div>
       )}
     </section>
@@ -211,7 +211,7 @@ function PrecedentsSection({ onUnauthorized }: { onUnauthorized: () => void }) {
       </SectionHead>
       {/* 票 #742:判例库页顶一句(消费方与配额:DEEP ≤3/假设、SYNTH ≤8;
           数字出处 fact-pack-2 §(c)) */}
-      <p className="mt-1 text-xs text-zinc-500">{t("ops.prec.note")}</p>
+      <p className="mt-1 text-xs text-muted-foreground">{t("ops.prec.note")}</p>
       <div className="mt-3 flex gap-2">
         {/* 视觉门 2026-10-21 同根因补收口:原生蓝清除钮 → 搜索输入统一件
             (OpsSearchInput);Enter 即查行为经 onKeyDown 透传保留 */}
@@ -239,7 +239,7 @@ function PrecedentsSection({ onUnauthorized }: { onUnauthorized: () => void }) {
       {/* 票 #149:空库显基准「暂无」式居中空态(硬规⑥) */}
       {names != null && names.length === 0 && !listError && (
         <div className="mt-3 rounded-md border border-zinc-800">
-          <p className="px-3 py-6 text-center text-xs text-zinc-500">{t("ops.prec.empty")}</p>
+          <p className="px-3 py-6 text-center text-xs text-muted-foreground">{t("ops.prec.empty")}</p>
         </div>
       )}
       {names != null && names.length > 0 && (
@@ -264,7 +264,7 @@ function PrecedentsSection({ onUnauthorized }: { onUnauthorized: () => void }) {
                   <span className="font-mono text-sm text-emerald-400">{n}</span>
                   {rt && (
                     <span
-                      className="ml-auto whitespace-nowrap font-mono text-xs text-zinc-500"
+                      className="ml-auto whitespace-nowrap font-mono text-xs text-muted-foreground"
                       title={rt.title}
                     >
                       {t(rt.key, rt.vars)}
@@ -294,7 +294,7 @@ function PrecedentsSection({ onUnauthorized }: { onUnauthorized: () => void }) {
             {precText}
           </pre>
         ) : (
-          <p className="text-xs text-zinc-500">{t("sources.pageLoading")}</p>
+          <p className="text-xs text-muted-foreground">{t("sources.pageLoading")}</p>
         )}
       </Modal>
     </section>
@@ -393,7 +393,7 @@ export default function OpsPage({ sub, onSubChange, onUnauthorized }: {
       {/* 恒挂注记(票 #742 措辞修约:四键审阅退役,两键待处理 + Lark 卡片;
           裁过的进判例库)。票 #147:一行无底色小字注记;琥珀只留给事件性
           警示(硬规⑤)。位置在横幅与子 tab 之上。 */}
-      <p className="text-xs text-zinc-500">{t("ops.disclaimer")}</p>
+      <p className="text-xs text-muted-foreground">{t("ops.disclaimer")}</p>
       {/* 票 #742:待处理横幅(N=0 不显;琥珀只给事件,硬规⑤) */}
       <div className="mt-2">
         <OpsPendingBanner goPending={() => onSubChange("pending")} onUnauthorized={onUnauthorized} refreshTick={pendingTick} />
@@ -425,7 +425,7 @@ export default function OpsPage({ sub, onSubChange, onUnauthorized }: {
               {/* 票 #149:「(只读)」限定词移出节标题(标题收尾),档案面只读
                   声明入一行副注——三节共享一次,不逐节重复(反噪音纪律,
                   同 #150 占位说明只现一次);票 #156:旧包降级只读报告入驻 */}
-              <p className="text-xs text-zinc-500">{t("ops.archive.note")}</p>
+              <p className="text-xs text-muted-foreground">{t("ops.archive.note")}</p>
               <LedgerSection onUnauthorized={onUnauthorized} />
               <PrecedentsSection onUnauthorized={onUnauthorized} />
               <OpsPackagesSection onUnauthorized={onUnauthorized} roundTick={roundTick} />

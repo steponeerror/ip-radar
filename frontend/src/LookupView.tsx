@@ -348,7 +348,7 @@ function LookupViewInner() {
                 </svg>
                 {t("lookup.lookingUp", { done: progress.done.toLocaleString(), total: progress.total.toLocaleString() })}
               </span>
-              <span className="text-zinc-500 tabular-nums">
+              <span className="text-muted-foreground tabular-nums">
                 {progress.total > 0 ? Math.round((progress.done / progress.total) * 100) : 0}%
               </span>
             </div>
@@ -395,7 +395,7 @@ function LookupViewInner() {
         {loading && tableRows.length === 0 ? (
           <div className="flex h-48 flex-col items-center justify-center gap-3 rounded-lg border border-zinc-800">
             <div className="h-5 w-5 animate-spin rounded-full border-2 border-emerald-500 border-t-transparent" />
-            <span className="text-sm text-zinc-500">{t("lookup.waiting")}</span>
+            <span className="text-sm text-muted-foreground">{t("lookup.waiting")}</span>
           </div>
         ) : tableRows.length > 0 ? (
           <ResultTable

@@ -181,7 +181,7 @@ export default function OpsPackagesSection({ onUnauthorized, roundTick }: {
               {precText}
             </pre>
           ) : (
-            <p className="text-xs text-zinc-500">{t("sources.pageLoading")}</p>
+            <p className="text-xs text-muted-foreground">{t("sources.pageLoading")}</p>
           )}
         </Modal>
       </section>
@@ -200,7 +200,7 @@ export default function OpsPackagesSection({ onUnauthorized, roundTick }: {
       {/* 票 #149:空列表显基准「暂无」式居中空态(硬规⑥),不留纯空白 */}
       {packages != null && packages.length === 0 && !listError && (
         <div className="mt-3 rounded-md border border-zinc-800">
-          <p className="px-3 py-6 text-center text-xs text-zinc-500">{t("ops.pkgs.empty")}</p>
+          <p className="px-3 py-6 text-center text-xs text-muted-foreground">{t("ops.pkgs.empty")}</p>
         </div>
       )}
       {packages != null && packages.length > 0 && (
@@ -217,11 +217,11 @@ export default function OpsPackagesSection({ onUnauthorized, roundTick }: {
                   className="flex w-full items-baseline gap-x-3 px-4 py-2.5 text-left transition-colors hover:bg-zinc-900"
                 >
                   <span className="font-mono text-sm text-emerald-400">{p.name}</span>
-                  <span className="ml-auto whitespace-nowrap font-mono text-xs text-zinc-500">
+                  <span className="ml-auto whitespace-nowrap font-mono text-xs text-muted-foreground">
                     {(p.size / 1024).toFixed(1)} KB
                   </span>
                   <span
-                    className="whitespace-nowrap font-mono text-xs text-zinc-500"
+                    className="whitespace-nowrap font-mono text-xs text-muted-foreground"
                     title={rt.title}
                   >
                     {t(rt.key, rt.vars)}

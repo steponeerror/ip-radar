@@ -89,7 +89,7 @@ export function FileUpload({ onUpload, loading, progress, disabled }: FileUpload
               />
             </div>
           ) : (
-            <p className="text-xs text-zinc-500">{t("fileUpload.waiting")}</p>
+            <p className="text-xs text-muted-foreground">{t("fileUpload.waiting")}</p>
           )}
         </>
       ) : (

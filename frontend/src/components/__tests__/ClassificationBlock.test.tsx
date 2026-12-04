@@ -29,6 +29,13 @@ describe("ClassificationBlock", () => {
     expect(screen.getByText("Malicious")).toBeInTheDocument();
     expect(screen.getByText(/4 reporters/)).toBeInTheDocument();
     expect(screen.getByText(/Corroborated/)).toBeInTheDocument();
+    // 检出点可读名(#842 H3;修批 S-5 各新可读名钉一行)
+    expect(screen.getByText("Detected")).toBeInTheDocument();
+  });
+
+  it("检出点 sr-only 文案随 detected 翻转(修批 S-5:未检出可读名钉一行)", () => {
+    renderWithI18n(<ClassificationBlock type="c2_server" ca={{ ...ca, detected: false }} />);
+    expect(screen.getByText("Not detected")).toBeInTheDocument();
   });
 
   it("renders aggregated malware family chips", () => {

@@ -68,23 +68,44 @@
   --color-zinc-200: #292524;
   --color-zinc-100: #1c1917;
   /* accent 加深保对比 */
-  --color-emerald-300: #7fae98;
-  --color-emerald-400: #43806a;
+  --color-emerald-300: #046c4e;
+  --color-emerald-400: #046c4e;
   --color-emerald-500: #3f7157;
-  --color-red-300: #ef4444;
-  --color-red-400: #dc2626;
+  --color-red-300: #b91c1c;
+  --color-red-400: #b91c1c;
   --color-red-500: #dc2626;
-  --color-amber-300: #d97706;
-  --color-amber-400: #b45309;
+  --color-amber-300: #92400e;
+  --color-amber-400: #92400e;
   --color-amber-500: #d97706;
   --color-cyan-400: #0e7490;
   --color-cyan-500: #0891b2;
-  --color-sky-300: #0ea5e9;
+  --color-sky-300: #0c4a6e;
   --color-sky-400: #0369a1;
   --color-sky-500: #0284c7;
-  --color-orange-400: #c2410c;
+  --color-orange-400: #9a3412;
   --color-orange-500: #ea580c;
   --color-yellow-500: #a16207;
+  /* #842 芯片文字两轨各一档(上排新增的浅色覆写):深色保留 -300/-400 原色,浅色按
+     WCAG 4.5:1 实测加深。比值算法 = 文字色 × 芯片底(原色透明度层叠在白卡上),
+     与 scripts/contrast_scan.py 同算法。改前→改后(阈值 4.5):
+     red-300 #ef4444→#b91c1c(红判定芯片 2.97→5.10)、amber-300 #d97706→#92400e(黄判定芯片 2.72→6.05)、
+     emerald-300 #7fae98→#046c4e(绿判定芯片 2.04→5.26)、red-400 #dc2626→#b91c1c(素底 4.62、红类芯片 3.81→6.19、5.10)、
+     emerald-400 #43806a→#047857→#046c4e(置信度素底 4.43→5.25→6.17;中间值被下一轮取代,归并在本行)、orange-400 #c2410c→#9a3412(橙类芯片 4.31→6.08)、
+     sky-300 #0ea5e9→#0c4a6e(原生类别芯片 1.40→4.77)、purple-400(新增覆写)默认#c084fc→#7e22ce(恶意软件名芯片 2.34→6.18)、
+     rose-300(新增覆写)默认#fda4af→#500724(CVE 芯片 1.19→6.71)、
+     orange-300(新增覆写)默认#fdba74→#9a3412(扫描器厂商名芯片 1.6→6.46)。
+     同族 bg/border/ring 工具类随变量同步加深(非文字面,不设阈值,已目验可接受)。
+
+     第一轮真扫描(scripts/contrast_scan.py,公开 2 态 + 设置 1 态 × 深浅 = 6 次扫描)发现的三处再加深
+     (候选值按「最暗底 #e7e5e4(zinc-800 浅色)上 ≥4.5」挑,留步进给 zinc-400 #57534e):
+     muted-foreground #78716c→#66605b(底 #f5f5f4/#e7e5e4 上实4.40/3.82→4.94/5.68,
+     最暗底过线;浅色正文元数据的实际底色不止白卡,还有 zinc-900/800 浅色面)、
+     emerald-400 #047857→#046c4e(选中 tab / 置信度,zinc-800 浅色底 4.37→5.13)、
+     amber-400 #b45309→#92400e(存档徽标芯片 amber-500/15 底 4.12→6.05;
+     amber-300 同值收敛,两档合一,深色轨不动)。 */
+  --color-purple-400: #7e22ce;
+  --color-rose-300: #500724;
+  --color-orange-300: #9a3412;
   /* shadcn 语义令牌 · 浅色轨(与上方 warm stone 色阶同源: 背景/前景/边框按 brief,accent 用加深后的 emerald)。 */
   --background: #fafaf9;
   --foreground: #1c1917;
@@ -97,7 +118,7 @@
   --secondary: #f5f5f4;
   --secondary-foreground: #1c1917;
   --muted: #f5f5f4;
-  --muted-foreground: #78716c;
+  --muted-foreground: #66605b;
   --accent: #f5f5f4;
   --accent-foreground: #1c1917;
   --destructive: #dc2626;
