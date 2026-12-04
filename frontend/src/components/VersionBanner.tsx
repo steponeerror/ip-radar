@@ -44,8 +44,8 @@ export function VersionBanner({ selfUpdateEnabled, onStartUpdate }: {
         <span className="text-zinc-200">
           {t("update.bannerTitle", { latest: info.latest!, current: info.current })}
         </span>
-        {info.summary && <p className="truncate text-xs text-zinc-500">{info.summary}</p>}
-        <p className="text-xs text-zinc-600">{t("update.cmdHint")}</p>
+        {info.summary && <p className="truncate text-xs text-muted-foreground">{info.summary}</p>}
+        <p className="text-xs text-muted-foreground">{t("update.cmdHint")}</p>
       </div>
       {selfUpdateEnabled ? (
         <button onClick={onStartUpdate}
@@ -70,7 +70,7 @@ export function VersionBanner({ selfUpdateEnabled, onStartUpdate }: {
           setDismissed(info.latest!);
         }}
         aria-label={t("update.dismiss")}
-        className="px-2 text-zinc-500 hover:text-zinc-300">✕</button>
+        className="px-2 text-muted-foreground hover:text-zinc-300">✕</button>
     </div>
   );
 }

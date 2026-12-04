@@ -103,7 +103,7 @@ export default function SettingsProviderRow({ kind, id, st, agent, onUnauthorize
         <SettingsRow
           title={title}
           description={
-            <span className="text-xs text-zinc-500">
+            <span className="text-xs text-muted-foreground">
               {t("settings.providers.rowEnv", { tail4: st?.tail4 ?? "" })}
             </span>
           }
@@ -132,11 +132,11 @@ export default function SettingsProviderRow({ kind, id, st, agent, onUnauthorize
           // 状态行固定在左列(P2-3):configured/未配置两种状态都走 description,
           // 不随状态在左右两列漂位;更换中(replacing)不显状态字
           configured && !replacing ? (
-            <span className="text-xs text-zinc-500">
+            <span className="text-xs text-muted-foreground">
               {t("settings.providers.rowConfigured", { tail4: st?.tail4 ?? "" })}
             </span>
           ) : !configured ? (
-            <span className="text-xs text-zinc-500">{t("settings.providers.rowMissing")}</span>
+            <span className="text-xs text-muted-foreground">{t("settings.providers.rowMissing")}</span>
           ) : undefined
         }
       >

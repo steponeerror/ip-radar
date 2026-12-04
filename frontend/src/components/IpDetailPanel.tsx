@@ -70,34 +70,34 @@ function FieldDetail<T>({
           <span className="text-xs flex items-center gap-1">
             {groups.map((g, i) => (
               <span key={String(g.value)} className="flex items-center gap-0.5">
-                {i > 0 && <span className="text-zinc-700">·</span>}
-                <span className={g.value === field.value ? "text-zinc-500" : "text-zinc-600"}>
+                {i > 0 && <span className="text-muted-foreground/70">·</span>}
+                <span className={g.value === field.value ? "text-zinc-300" : "text-muted-foreground"}>
                   {format(g.value)} ({g.count})
                 </span>
                 {prob(g) !== undefined && (
-                  <span className="text-xs text-zinc-500" title="posterior">{prob(g)}%</span>
+                  <span className="text-xs text-muted-foreground" title="posterior">{prob(g)}%</span>
                 )}
               </span>
             ))}
           </span>
         ) : (
-          <span className="text-xs text-zinc-500">
+          <span className="text-xs text-muted-foreground">
             {format(field.value)}
-            {suffix && <span className="ml-1.5 text-zinc-600">· {suffix}</span>}
+            {suffix && <span className="ml-1.5 text-muted-foreground">· {suffix}</span>}
           </span>
         )}
         <span className={`inline-block h-1.5 w-1.5 rounded-full ${confColor(field.confidence)}`} />
         <span className={`text-xs ${confTextColor(field.confidence)}`}>{field.confidence}</span>
-        <span className="text-xs text-zinc-600" title={SCORE_SEMANTICS[field.algorithm] ? t(SCORE_SEMANTICS[field.algorithm].key) : undefined}>{ALGORITHM_ICONS[field.algorithm] ?? field.algorithm}</span>
+        <span className="text-xs text-muted-foreground" title={SCORE_SEMANTICS[field.algorithm] ? t(SCORE_SEMANTICS[field.algorithm].key) : undefined}>{ALGORITHM_ICONS[field.algorithm] ?? field.algorithm}</span>
       </div>
       <div className="ml-3 flex flex-wrap gap-x-4 gap-y-0.5">
         {entries.map((s) => (
           <span key={s.source} className="text-xs">
-            <span className="text-zinc-500">{s.source}</span>
+            <span className="text-muted-foreground">{s.source}</span>
             {s.authoritative && (
               <span className="text-amber-400 ml-0.5" title="authoritative">★</span>
             )}
-            <span className="text-zinc-700 mx-1">:</span>
+            <span className="text-muted-foreground/70 mx-1">:</span>
             <span className="text-zinc-400">{format(s.value)}</span>
           </span>
         ))}
@@ -133,7 +133,7 @@ export function IpDetailPanel({ r }: { r: LookupResult }) {
         suffix={r.city_zh ?? undefined}
       />
       {r.location && (
-        <div className="text-xs text-zinc-600"
+        <div className="text-xs text-muted-foreground"
           title={r.location.accuracy_radius ? `±${r.location.accuracy_radius} km` : undefined}>
           📍 {r.location.lat.toFixed(2)}, {r.location.lon.toFixed(2)}
           {r.location.time_zone && <span className="ml-1.5">🕒 {r.location.time_zone}</span>}
@@ -167,7 +167,7 @@ export function IpDetailPanel({ r }: { r: LookupResult }) {
             const v = r.abuse_contact?.context?.[key];
             if (!v) return null;   // 缺席键不造(宁少算)
             return (
-              <div key={key} className="text-xs text-zinc-600">
+              <div key={key} className="text-xs text-muted-foreground">
                 {t(label)}: {date ? v.slice(0, 10) : v}
               </div>
             );
@@ -185,7 +185,7 @@ export function IpDetailPanel({ r }: { r: LookupResult }) {
         <div className={SECTION}>
           <div className="flex items-center gap-2 mb-1">
             <span className="text-xs font-medium text-zinc-300">{t("ipDetail.registration")}</span>
-            <span className="text-xs text-zinc-500">
+            <span className="text-xs text-muted-foreground">
               {r.registration.registry}
               {r.registration.alloc_date && ` · ${r.registration.alloc_date}`}
               {r.registration.status && ` · ${r.registration.status}`}
@@ -210,7 +210,7 @@ export function IpDetailPanel({ r }: { r: LookupResult }) {
       <div className={SECTION}>
         <span className="text-xs font-medium text-zinc-300">{t("ipDetail.threatDetails")}</span>
         {classKeys.length === 0 ? (
-          <div className="ml-3 mt-1 text-xs text-zinc-600">{t("ipDetail.noHits")}</div>
+          <div className="ml-3 mt-1 text-xs text-muted-foreground">{t("ipDetail.noHits")}</div>
         ) : (
           <div className="ml-3 mt-1 space-y-2.5">
             {classKeys.map((type) => (

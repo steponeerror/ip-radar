@@ -27,7 +27,7 @@ export default function SettingsRow({ title, description, children, status, id, 
     >
       <div className="min-w-0">
         <div className="text-sm font-medium text-zinc-200">{title}</div>
-        {description != null && <div className="mt-1 text-xs text-zinc-500">{description}</div>}
+        {description != null && <div className="mt-1 text-xs text-muted-foreground">{description}</div>}
       </div>
       <div className="min-w-0">
         <div className={`flex flex-col gap-2 ${align === "center" ? "md:items-center" : "md:items-end"}`}>

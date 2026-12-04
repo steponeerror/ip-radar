@@ -96,8 +96,8 @@ export function SourceDetailRow({ detail: d }: { detail: ClassificationDetail })
   return (
     <div className="text-xs leading-relaxed">
       <div>
-        <span className="text-zinc-600">{d.source}</span>
-        <span className="text-zinc-700"> · rel {fmtRel(d.reliability)}</span>
+        <span className="text-muted-foreground">{d.source}</span>
+        <span className="text-muted-foreground"> · rel {fmtRel(d.reliability)}</span>
         {d.verdict && (
           <span
             className={`ml-1 rounded px-1 py-px ${VERDICT_STYLE[d.verdict] ?? VERDICT_STYLE.informational}`}
@@ -110,13 +110,13 @@ export function SourceDetailRow({ detail: d }: { detail: ClassificationDetail })
           <span key={`nc-${i}`} className="rounded bg-sky-800/40 px-1 py-px mr-0.5 ml-1 text-sky-300" title={t("sourceDetail.nativeTypeTitle")}>[{localizeScannerLabel(c, t)}]</span>
         ))}
         {d.native_confidence != null && (
-          <span className="text-zinc-500 ml-1">native {d.native_confidence}</span>
+          <span className="text-muted-foreground ml-1">native {d.native_confidence}</span>
         )}
         {d.first_seen && (
-          <span className="text-zinc-700 ml-1">first {fmtDate(d.first_seen)}</span>
+          <span className="text-muted-foreground ml-1">first {fmtDate(d.first_seen)}</span>
         )}
         {d.last_seen && (
-          <span className="text-zinc-700 ml-1">last {fmtDate(d.last_seen)}</span>
+          <span className="text-muted-foreground ml-1">last {fmtDate(d.last_seen)}</span>
         )}
       </div>
 
@@ -144,7 +144,7 @@ export function SourceDetailRow({ detail: d }: { detail: ClassificationDetail })
                   {techniques.commands.slice(0, TECHNIQUES_CMD_MAX).join(", ")}
                 </span>
                 {techniques.commands.length > TECHNIQUES_CMD_MAX && (
-                  <span className="text-zinc-500">
+                  <span className="text-muted-foreground">
                     {" · "}{t("sourceDetail.honeypotTotal", {
                       n: techniques.commands.length,
                     })}
@@ -181,16 +181,16 @@ export function SourceDetailRow({ detail: d }: { detail: ClassificationDetail })
           <button
             type="button"
             onClick={() => setShowTechniques((v) => !v)}
-            className="min-h-6 text-zinc-600 hover:text-zinc-400"
+            className="min-h-6 text-muted-foreground hover:text-zinc-400"
           >
             {showTechniques ? "▾" : "▸"}{" "}
             {t("sourceDetail.honeypotTechniques")}
           </button>
           {showTechniques && (
-            <div className="mt-0.5 text-zinc-500">
+            <div className="mt-0.5 text-muted-foreground">
               {techniques.fold.map(({ labelKey, items }) => (
                 <div key={labelKey} className="break-all">
-                  <span className="text-zinc-600">{t(labelKey)}:{" "}</span>
+                  <span className="text-muted-foreground">{t(labelKey)}:{" "}</span>
                   <span>{items.join(", ")}</span>
                 </div>
               ))}
@@ -205,7 +205,7 @@ export function SourceDetailRow({ detail: d }: { detail: ClassificationDetail })
             <span className="text-purple-400 font-mono">malware: {d.malware_name} </span>
           )}
           {d.comment && (
-            <span className="text-zinc-500" title={d.comment}>
+            <span className="text-muted-foreground" title={d.comment}>
               comment: "{d.comment.length > 40 ? d.comment.slice(0, 40) + "…" : d.comment}"
             </span>
           )}
@@ -222,7 +222,7 @@ export function SourceDetailRow({ detail: d }: { detail: ClassificationDetail })
             </span>
           )}
           {d.reporter_count != null && (
-            <span className="text-zinc-500">reporters: {d.reporter_count}</span>
+            <span className="text-muted-foreground">reporters: {d.reporter_count}</span>
           )}
         </div>
       )}
@@ -232,17 +232,17 @@ export function SourceDetailRow({ detail: d }: { detail: ClassificationDetail })
           <button
             type="button"
             onClick={() => setShowExtra((v) => !v)}
-            className="min-h-6 text-zinc-600 hover:text-zinc-400"
+            className="min-h-6 text-muted-foreground hover:text-zinc-400"
           >
             {showExtra ? "▾" : "▸"} {t("sourceDetail.extraKeys", { n: extraKeys.length })}
           </button>
           {showExtra && (
-            <div className="mt-0.5 text-zinc-500">
+            <div className="mt-0.5 text-muted-foreground">
               {extraKeys.map((k) => {
                 const href = extraHref(k, d.extra![k]);
                 return (
                   <div key={k} className="break-all">
-                    <span className="text-zinc-600">{k}: </span>
+                    <span className="text-muted-foreground">{k}: </span>
                     {href ? (
                       <a href={href} target="_blank" rel="noopener" className="text-sky-400 hover:underline">
                         {String(d.extra![k])}

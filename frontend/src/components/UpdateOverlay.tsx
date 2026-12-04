@@ -70,8 +70,8 @@ export function UpdateOverlay({ active, startedVersion, reload }: {
         <>
           <div className="h-10 w-10 animate-spin rounded-full border-2 border-emerald-500 border-t-transparent" />
           <p className="text-lg font-semibold text-zinc-100">{t("update.overlayTitle")}</p>
-          <p className="text-sm text-zinc-500">{t("update.overlayBody")}</p>
-          <p className="text-xs text-zinc-600">{t("update.overlayHint")}</p>
+          <p className="text-sm text-muted-foreground">{t("update.overlayBody")}</p>
+          <p className="text-xs text-muted-foreground">{t("update.overlayHint")}</p>
         </>
       )}
     </div>

@@ -269,7 +269,7 @@ function LookupViewInner() {
                 className={`rounded-md px-4 py-2 text-sm font-medium transition-colors ${
                   tab === tabKey
                     ? "bg-zinc-800 text-emerald-400"
-                    : "text-zinc-500 hover:text-zinc-300"
+                    : "text-muted-foreground hover:text-zinc-300"
                 }`}
               >
                 {tabKey === "text" ? t("lookup.tab.text") : t("lookup.tab.file")}
@@ -312,7 +312,7 @@ function LookupViewInner() {
                 </svg>
                 {t("lookup.lookingUp", { done: progress.done.toLocaleString(), total: progress.total.toLocaleString() })}
               </span>
-              <span className="text-zinc-500 tabular-nums">
+              <span className="text-muted-foreground tabular-nums">
                 {progress.total > 0 ? Math.round((progress.done / progress.total) * 100) : 0}%
               </span>
             </div>
@@ -359,7 +359,7 @@ function LookupViewInner() {
         {loading && tableRows.length === 0 ? (
           <div className="flex h-48 flex-col items-center justify-center gap-3 rounded-lg border border-zinc-800">
             <div className="h-5 w-5 animate-spin rounded-full border-2 border-emerald-500 border-t-transparent" />
-            <span className="text-sm text-zinc-500">{t("lookup.waiting")}</span>
+            <span className="text-sm text-muted-foreground">{t("lookup.waiting")}</span>
           </div>
         ) : tableRows.length > 0 ? (
           <ResultTable
@@ -368,7 +368,7 @@ function LookupViewInner() {
             streaming={streamingNow}
           />
         ) : (
-          <div className="flex h-48 items-center justify-center rounded-lg border border-zinc-800 text-sm text-zinc-600">
+          <div className="flex h-48 items-center justify-center rounded-lg border border-zinc-800 text-sm text-muted-foreground">
             {t("lookup.noResults")}
           </div>
         )}

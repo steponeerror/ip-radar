@@ -57,7 +57,7 @@ function AdminShell({ user, onLogout, onUnauthorized }: {
 
   const tabBtn = (id: AdminTab) =>
     `rounded-md px-4 py-2 text-sm font-medium transition-colors ${
-      tab === id ? "bg-zinc-800 text-emerald-400" : "text-zinc-500 hover:text-zinc-300"
+      tab === id ? "bg-zinc-800 text-emerald-400" : "text-muted-foreground hover:text-zinc-300"
     }`;
 
   const tabs: Array<{ id: AdminTab; key: "admin.tab.sources" | "admin.tab.keys" | "admin.tab.tasks" | "admin.tab.ops" | "admin.tab.settings" }> = [
@@ -74,13 +74,13 @@ function AdminShell({ user, onLogout, onUnauthorized }: {
           「退出登录」被挤成竖排一字一行;nowrap/truncate + 收缩禁用后整行
           两行内收敛,email 超长截断(title 保原文)。 */}
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-        <h1 className="whitespace-nowrap text-xl font-bold tracking-tight text-zinc-100">IP Radar Admin</h1>
+        <h1 className="whitespace-nowrap text-xl font-bold tracking-tight text-zinc-100">{t("admin.title")}</h1>
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
           <div className="flex shrink-0 items-center gap-2">
             <ThemeToggle />
             <LocaleSwitcher />
           </div>
-          <span className="max-w-[10rem] truncate text-sm text-zinc-500 sm:max-w-none" title={user.email}>{user.email}</span>
+          <span className="max-w-[10rem] truncate text-sm text-muted-foreground sm:max-w-none" title={user.email}>{user.email}</span>
           <button
             type="button"
             onClick={onLogout}
@@ -90,7 +90,7 @@ function AdminShell({ user, onLogout, onUnauthorized }: {
           </button>
         </div>
       </div>
-      {/* sticky 长源列表滚动时 tab 常驻；样式镜像公开页导航 pill */}
+      {/* sticky 长源列表滚动时 tab 常驻 */}
       <nav className="sticky top-0 z-10 mt-6 bg-zinc-950/90 backdrop-blur">
         <div role="tablist" className="flex gap-1 rounded-lg bg-zinc-900 p-1 sm:inline-flex">
           {tabs.map(({ id, key }) => (
@@ -104,11 +104,15 @@ function AdminShell({ user, onLogout, onUnauthorized }: {
             >
               {t(key)}
               {id === "ops" && opsRunning && (
-                <span
-                  title={t("admin.tab.opsRunning")}
-                  aria-hidden="true"
-                  className="ml-1.5 inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-red-500 align-middle"
-                />
+                /* #842 H3:红点原 aria-hidden 且无文字,读屏拿不到「运营轮进行中」;
+                   去 aria-hidden(空节点读屏不念,不误导),另补 sr-only 文字承状态 */
+                <>
+                  <span
+                    title={t("admin.tab.opsRunning")}
+                    className="ml-1.5 inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-red-500 align-middle"
+                  />
+                  <span className="sr-only">{t("admin.tab.opsRunning")}</span>
+                </>
               )}
             </button>
           ))}
@@ -142,7 +146,7 @@ export default function AdminPage() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  if (loading) return <div className="py-20 text-center text-sm text-zinc-500">{t("sources.pageLoading")}</div>;
+  if (loading) return <div className="py-20 text-center text-sm text-muted-foreground">{t("sources.pageLoading")}</div>;
 
   if (user) {
     return (
@@ -168,7 +172,7 @@ export default function AdminPage() {
           右缘常驻主题/语言切换器(独立文档无公开页导航可借,恢复/写入共享 localStorage) */}
       {/* 品牌行(#808 同 AdminShell:wrap + nowrap,窄屏不折行) */}
       <div className="mb-6 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-        <h1 className="whitespace-nowrap text-xl font-bold tracking-tight text-zinc-100">IP Radar Admin</h1>
+        <h1 className="whitespace-nowrap text-xl font-bold tracking-tight text-zinc-100">{t("admin.title")}</h1>
         <div className="flex shrink-0 items-center gap-2">
           <ThemeToggle />
           <LocaleSwitcher />
@@ -176,7 +180,7 @@ export default function AdminPage() {
       </div>
       <div className="mx-auto mt-10 max-w-sm">
         <form onSubmit={onSubmit} className="rounded-lg border border-zinc-800 bg-zinc-900/60 p-6">
-          <label className="block text-xs text-zinc-500" htmlFor="admin-email">{t("admin.email")}</label>
+          <label className="block text-xs text-muted-foreground" htmlFor="admin-email">{t("admin.email")}</label>
           <input
             id="admin-email"
             type="email"
@@ -185,7 +189,7 @@ export default function AdminPage() {
             onChange={(e) => setEmail(e.target.value)}
             className="mt-1 w-full rounded-md border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-zinc-200 focus-visible:outline-none focus-visible:ring-2 ring-ring"
           />
-          <label className="mt-4 block text-xs text-zinc-500" htmlFor="admin-password">{t("admin.password")}</label>
+          <label className="mt-4 block text-xs text-muted-foreground" htmlFor="admin-password">{t("admin.password")}</label>
           <input
             id="admin-password"
             type="password"
