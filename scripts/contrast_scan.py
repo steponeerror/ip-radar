@@ -303,8 +303,17 @@ def is_separator(text):
     return bool(text) and set(text) <= SEPARATOR_CHARS
 
 # ---- 悬停探针(#859;票源 #858 评审定级点 C:14 处主按钮悬停底色只有手算没门)----
+# S-2(#863,#862 评审):覆盖面从钮类扩到三类——排序表头(th[aria-sort],
+# hover:text-emerald-400)、数据行(tbody tr,hover:bg-zinc-800/60 + 冻结列
+# sm:group-hover:bg-zinc-900)、普通链接(a,含页脚 Desktop/GitHub 等真变色者);
+# a 吸收旧 a.btn。悬停时颜色/背景真的会变的才量——只变下划线或几何的
+# (hover:underline 类)无对比度读数可取,由调用方判「无色变」跳过并计数,
+# 不静默。
+HOVER_SEL = "button, [role=button], a, th[aria-sort], tbody tr"
 
-HOVER_SEL = "button, [role=button], a.btn"
+# S-2(#863):悬停前后自身 color+backgroundColor 快照;两值不变 = 该元素
+# 悬停不改色,跳过不计读数。
+HOVER_STATE_JS = """(el) => { const cs = getComputedStyle(el); return cs.color + '|' + cs.backgroundColor; }"""
 
 # 禁用态判据:disabled/aria-disabled(WCAG 1.4.3 豁免面,与 PROBE 同口径)
 # 加 opacity-40(#858 用的禁用视觉);命中跳过不计量,由调用方计数打印。
@@ -353,13 +362,16 @@ HOVER_JS = """(el) => {
 
 def hover_probe(page, page_name, theme):
     """逐个 hover 页面可点元素后量文字对有效背景,阈值同正文 4.5:1(#859)。
-    禁用态与不可达(隐藏)元素跳过并计数,不静默。读数输出格式与正文一致。
+    S-2(#863):悬停前后取自身 color+backgroundColor 快照比对,没变的计
+    「悬停无色变」跳过(只变下划线/几何的元素无读数可取)。跳过按原因
+    分开计数返回,不静默。读数输出格式与正文一致。
     P2-1(#862 评审):每轮开头注入悬停阳性对照钮,报出与否由返回值交给调用方
     (任一轮没报出 exit 3)。异常分流:playwright.TimeoutException = hover 不可达
     (遮挡/隐藏),计跳过;其它异常上抛,不吞成「跳过」。"""
     from playwright.sync_api import TimeoutError as HoverTimeout
 
-    rows, checked, skipped, canary_hits = [], 0, 0, 0
+    rows, checked, canary_hits = [], 0, 0
+    skipped = {"disabled": 0, "hidden": 0, "transparent": 0, "no_color_change": 0}
     page.evaluate(HOVER_CANARY_JS)
     # S-4(#862 评审):悬停前禁掉过渡动画,hover 后无需等 transition-colors
     # (150ms)走完,整门省约 20s;量完撤掉,不污染后续正文扫描
@@ -371,16 +383,22 @@ def hover_probe(page, page_name, theme):
         try:
             info = loc.evaluate(DISABLED_JS)
             if info["disabled"] or info["opacity40"]:
-                skipped += 1
+                skipped["disabled"] += 1
                 continue
+            before = loc.evaluate(HOVER_STATE_JS)
             loc.hover(timeout=3000)
             page.wait_for_timeout(10)  # S-4:transition 已禁,无需等过渡
+            after = loc.evaluate(HOVER_STATE_JS)
             res = loc.evaluate(HOVER_JS)
         except HoverTimeout:
-            skipped += 1  # 不可达:hover 被遮挡/元素不可稳定悬停
+            skipped["hidden"] += 1  # 不可达:hover 被遮挡/元素不可稳定悬停
+            continue
+        if before == after:
+            # S-2(#863):悬停不改自身色/底(如 hover:underline),无读数可取
+            skipped["no_color_change"] += 1
             continue
         if res is None:  # 全透明(祖先链 opacity 乘积 0),无读数可取
-            skipped += 1
+            skipped["transparent"] += 1
             continue
         checked += 1
         if res["ratio"] < THRESHOLD:
@@ -540,7 +558,8 @@ def main():
     t0 = time.monotonic()
     all_rows, all_wl, all_dis, all_hover = [], [], [], []
     total_leaves, canary_ok, canary_fail, scans = 0, 0, 0, 0
-    hover_checked, hover_skipped, hover_canary_fail, hover_rounds = 0, 0, 0, 0
+    hover_checked, hover_canary_fail, hover_rounds = 0, 0, 0
+    hover_skips = {"disabled": 0, "hidden": 0, "transparent": 0, "no_color_change": 0}
     geo_readings = []
     stale_scans = 0
     try:
@@ -558,9 +577,11 @@ def main():
                 canary_fail += (canary == 0); scans += 1
 
             def hover(page, pname, theme):
-                nonlocal all_hover, hover_checked, hover_skipped, hover_canary_fail, hover_rounds
-                hrows, hc, hs, hit = hover_probe(page, pname, theme)
-                all_hover += hrows; hover_checked += hc; hover_skipped += hs
+                nonlocal all_hover, hover_checked, hover_canary_fail, hover_rounds
+                hrows, hc, skips, hit = hover_probe(page, pname, theme)
+                all_hover += hrows; hover_checked += hc
+                for k, v in skips.items():
+                    hover_skips[k] += v
                 hover_rounds += 1
                 if not hit:
                     hover_canary_fail += 1
@@ -655,7 +676,10 @@ def main():
     print(f"对比度门通过:四态 × 深浅 × {VIEWPORTS[0]}/{VIEWPORTS[1]} 两档 = {scans} 次扫描"
           f"(含过期态 {stale_scans} 次,仅 768 档)、"
           f"{total_leaves} 个文本叶子;悬停 {hover_checked} 条(仅 1440 档;"
-          f"禁用/隐藏跳过 {hover_skipped} 条);768 几何 3 条 × {len(geo_readings)} 主题全过;"
+          f"跳过 {sum(hover_skips.values())} 条:禁用 {hover_skips['disabled']} / "
+          f"不可达 {hover_skips['hidden']} / 全透明 {hover_skips['transparent']} / "
+          f"悬停无色变 {hover_skips['no_color_change']});"
+          f"768 几何 3 条 × {len(geo_readings)} 主题全过;"
           f"金丝雀自检 {canary_ok}/{scans} 全报出;悬停金丝雀 {hover_rounds} 轮全报出;"
           f"禁用态豁免 {len(all_dis)} 条;白名单豁免 {len(all_wl)} 条纯分隔符;"
           f"总时长 {elapsed:.0f}s;0 条 <{THRESHOLD}:1")
