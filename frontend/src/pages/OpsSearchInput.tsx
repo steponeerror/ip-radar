@@ -36,7 +36,7 @@ export function OpsSearchInput({ label, placeholder, value, onChange, onKeyDown,
         value={value}
         onChange={(e) => onChange(e.target.value)}
         onKeyDown={onKeyDown}
-        className="w-full rounded-md border border-zinc-700 bg-zinc-950 py-1.5 pl-3 pr-8 text-xs text-zinc-200 focus:border-emerald-600 focus:outline-none"
+        className="w-full rounded-md border border-zinc-700 bg-zinc-950 py-1.5 pl-3 pr-8 text-xs text-zinc-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       />
       {value && (
         <button

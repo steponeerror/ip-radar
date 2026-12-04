@@ -8,14 +8,15 @@ import OpsChannelForm from "../pages/OpsChannelForm";
 // focus-{dark,light}.png,不入库):
 // - A2 placeholder 对比度:输入框文本域一律 placeholder:text-muted-foreground;
 // - A3 焦点环:弱焦点输入框统一 focus-visible:ring-2 ring-ring。
-// IpInput 不在 A3 六处之列(评审①判对):它本就是 focus:ring-2 硬环,未动,
-// 这里钉的是它的 A2 面与既有硬环不被回退。
+// IpInput 原是 focus:ring-2 硬环(#836 评审①判对当时未动),#843 统一焦点
+// 词汇后收编进 D-13 词汇(focus-visible + ring-ring),这里钉新词汇不被回退。
 describe("#836 A2/A3 数值底线:placeholder 与焦点环类名", () => {
-  it("IpInput 文本域:placeholder 用 muted-foreground,焦点硬环 focus:ring-2 在场", () => {
+  it("IpInput 文本域:placeholder 用 muted-foreground,焦点词汇硬环 focus-visible:ring-2 ring-ring 在场(#843 后)", () => {
     const { container } = renderWithI18n(<IpInput onQuery={vi.fn()} loading={false} />);
     const ta = container.querySelector("textarea") as HTMLTextAreaElement;
     expect(ta.className).toContain("placeholder:text-muted-foreground");
-    expect(ta.className).toContain("focus:ring-2");
+    expect(ta.className).toContain("focus-visible:ring-2");
+    expect(ta.className).toContain("focus-visible:ring-ring");
   });
 
   it("OpsChannelForm 输入框:统一焦点环 focus-visible:ring-2 ring-ring", () => {
