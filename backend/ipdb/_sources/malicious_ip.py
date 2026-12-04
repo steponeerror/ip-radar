@@ -68,7 +68,11 @@ class MaliciousIPSource(Source):
                 raise CancelledError(f"{self.name} download cancelled")
             url = f"{_BASE_URL}/{shard}.txt"
             try:
-                data = self._http_get(url)
+                # #850:token 传进 _http_get(#835 同款);CancelledError 不
+                # 折进 failed(折进去 = 吞取消,cn_isp 同判例)。
+                data = self._http_get(url, token=token)
+            except CancelledError:
+                raise
             except Exception as e:
                 failed.append(shard)
                 logger.warning(f"Failed to download {shard}: {e}")

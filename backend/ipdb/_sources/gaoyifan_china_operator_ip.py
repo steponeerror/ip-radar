@@ -49,18 +49,24 @@ class GaoyifanChinaOperatorIPSource(Source):
         self._data_dir.mkdir(parents=True, exist_ok=True)
         if token is not None and token.is_cancelled():
             raise CancelledError(f"{self.name} download cancelled")
+        # #850:token 传进两路 _http_get(#835 同款);CancelledError 不折进
+        # 部分失败记账(折进去 = 吞取消/误记信号,cn_isp 同判例)。
         try:
-            v4 = self._http_get(self.url)
+            v4 = self._http_get(self.url, token=token)
             if not v4.strip():
                 raise RuntimeError(f"empty response from {redact_url(self.url)}")
+        except CancelledError:
+            raise
         except Exception:
             self.last_partial_failure = ["china.txt"]
             raise
         try:
-            v6 = self._http_get(_V6_URL)
+            v6 = self._http_get(_V6_URL, token=token)
             if not v6.strip():
                 raise RuntimeError(
                     f"empty v6 sibling from {redact_url(_V6_URL)}")
+        except CancelledError:
+            raise
         except Exception as e:
             logger.warning(
                 f"{self.name}: china6 fetch failed: {e} — keeping existing file")
