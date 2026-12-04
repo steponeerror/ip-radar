@@ -304,8 +304,11 @@ def test_metadata_declared():
 
 
 # ── Task 3: 运维面(download 部分容忍 / legacy 清理 / feeds health) ──
-# monkeypatch Source._http_get(五家 fetch 的统一传输层):查表返回伪造响应,
-# fail_urls 直接 raise 模拟单家/全体传输故障,零真实网络。
+# monkeypatch Source._http_get(各家 fetch 的统一传输层)全文件只装一次
+# (#557 patch 计数门,#825 评审修法):http_routes fixture 装一个按 URL
+# 查表的假 _http_get,用例往 routes 表填响应;缺键 = 传输层 raise,即旧
+# fail_urls 的单家/全体传输故障语义,零真实网络;用例中可随时改表
+# (中途翻脸同表生效,替代旧的重复 setattr)。
 
 _AZURE_LINK = ("https://download.microsoft.com/download/x/"
                "ServiceTags_Public_20260101.json")
@@ -324,24 +327,36 @@ _OK_RESPONSES = {
 }
 
 
-def _patch_http(monkeypatch, fail_urls=()):
+@pytest.fixture
+def http_routes(monkeypatch):
+    """全文件唯一的 Source._http_get 装载点(#557 patch 计数门):返回按
+    URL 查表的路由 dict,用例自行填响应;缺键 raise = 旧 fail_urls 语义
+    (单家/全体传输故障);用例中改表即时生效(pop/clear/覆写)。"""
+    routes: dict = {}
+
     def fake_get(url, *, headers=None, timeout=120, retries=3):
-        if url in fail_urls:
+        if url not in routes:
             raise RuntimeError(f"network down: {url}")
-        return _OK_RESPONSES[url]
+        return routes[url]
 
     monkeypatch.setattr(Source, "_http_get", staticmethod(fake_get))
+    return routes
 
 
-def test_download_partial_failure_keeps_old_file(tmp_path, monkeypatch):
+def _fill(routes, *skip):
+    """routes 表铺满全绿响应;skip 里的 URL 留空(缺键 = 该家挂)。"""
+    routes.update({u: b for u, b in _OK_RESPONSES.items() if u not in skip})
+
+
+def test_download_partial_failure_keeps_old_file(tmp_path, http_routes):
     """azure 单家挂:download 整体成功;旧 azure.json 原样保留(内容+mtime
-    不变),其余四家新落地,scratch 不留(cn_isp 部分容忍先例)。"""
+    不变),其余各家新落地,scratch 不留(cn_isp 部分容忍先例)。"""
     d = tmp_path / _DIR
     d.mkdir(parents=True)
     old = d / "azure.json"
     old.write_text("PREVIOUS INTERMEDIATE")
     old_mtime = old.stat().st_mtime_ns
-    _patch_http(monkeypatch, fail_urls=(_PAGE,))      # azure 第一步即挂
+    _fill(http_routes, _PAGE)                 # azure 确认页缺键 = 第一步即挂
     CloudRangesSource(data_dir=tmp_path).download()
     assert old.read_bytes() == b"PREVIOUS INTERMEDIATE"
     assert old.stat().st_mtime_ns == old_mtime
@@ -352,28 +367,27 @@ def test_download_partial_failure_keeps_old_file(tmp_path, monkeypatch):
     assert not list(d.glob("*.dl"))                   # scratch 清干净
 
 
-def test_download_all_failed_raises(tmp_path, monkeypatch):
-    """五家全挂必须 raise(防空 rebuild 清库)。"""
-    _patch_http(monkeypatch, fail_urls=tuple(_OK_RESPONSES))
+def test_download_all_failed_raises(tmp_path, http_routes):
+    """全体挂必须 raise(防空 rebuild 清库);路由表空 = 缺键全挂。"""
     s = CloudRangesSource(data_dir=tmp_path)
     with pytest.raises(RuntimeError, match="all cloud_ranges feeds"):
         s.download()
 
 
-def test_download_records_partial_failure_signal(tmp_path, monkeypatch):
+def test_download_records_partial_failure_signal(tmp_path, http_routes):
     """终审 Important#1 源侧:download 把失败家记入 last_partial_failure
     (RefreshScheduler 的 done-但-部分失败信号):全绿 = 空列表,单家挂 =
-    该家名,全挂 raise 前同样记录。"""
+    该家名,全挂 raise 前同样记录。改表即时生效,一个用例走三态。"""
     (tmp_path / _DIR).mkdir(parents=True)
     s = CloudRangesSource(data_dir=tmp_path)
     assert s.last_partial_failure == []          # 初始态(尚未 download)
-    _patch_http(monkeypatch)
+    _fill(http_routes)
     s.download()
     assert s.last_partial_failure == []
-    _patch_http(monkeypatch, fail_urls=(_PAGE,))
+    http_routes.pop(_PAGE)                       # 只挖掉 azure = 单家挂
     s.download()
     assert s.last_partial_failure == ["Azure"]
-    _patch_http(monkeypatch, fail_urls=tuple(_OK_RESPONSES))
+    http_routes.clear()                          # 全体挂
     with pytest.raises(RuntimeError, match="all cloud_ranges feeds"):
         s.download()
     assert s.last_partial_failure == [
@@ -389,14 +403,7 @@ _ERROR_PAGE = (
 )
 
 
-def _patch_http_with(url, body):
-    """_patch_http 变体:单一 url 返回 body,其余照 _OK_RESPONSES。"""
-    def fake_get(u, *, headers=None, timeout=120, retries=3):
-        return body if u == url else _OK_RESPONSES[u]
-    return staticmethod(fake_get)
-
-
-def test_alibaba_html_error_page_end_to_end_guard(tmp_path, monkeypatch):
+def test_alibaba_html_error_page_end_to_end_guard(tmp_path, http_routes):
     """旧 test_alibaba_ranges.py 的 200-HTML 错误页端到端守卫移植(终审
     #6a):Rails 错误页(非空体)穿不透 _validate_raw —— 旧 alibaba.txt
     中间文件原样保留(内容+mtime),该家计失败(部分容忍,非整源炸)。"""
@@ -405,10 +412,10 @@ def test_alibaba_html_error_page_end_to_end_guard(tmp_path, monkeypatch):
     good = "203.0.113.0/24\n198.51.100.0/24\n"
     (d / "alibaba.txt").write_text(good)
     old_mtime = (d / "alibaba.txt").stat().st_mtime_ns
-    monkeypatch.setattr(Source, "_http_get",
-                        _patch_http_with(_ALIBABA_URL, _ERROR_PAGE))
+    _fill(http_routes)
+    http_routes[_ALIBABA_URL] = _ERROR_PAGE
     s = CloudRangesSource(data_dir=tmp_path)
-    s.download()                                    # 整体成功:其余四家照常
+    s.download()                                    # 整体成功:其余各家照常
     assert (d / "alibaba.txt").read_text() == good  # 旧中间文件原样保留
     assert (d / "alibaba.txt").stat().st_mtime_ns == old_mtime
     assert s.last_partial_failure == ["Alibaba"]    # 该家计失败
@@ -416,7 +423,7 @@ def test_alibaba_html_error_page_end_to_end_guard(tmp_path, monkeypatch):
     assert not list(d.glob("*.dl"))                 # scratch 清干净
 
 
-def test_fetch_json_rejects_html_error_page(tmp_path, monkeypatch):
+def test_fetch_json_rejects_html_error_page(tmp_path, http_routes):
     """终审 #4:aws/gcp/oracle 的 _fetch_json 补 JSON 可解析守卫 ——
     200-HTML 不得换掉好中间文件(azure/alibaba 已有守卫);失败走单家
     部分容忍路径。"""
@@ -425,8 +432,8 @@ def test_fetch_json_rejects_html_error_page(tmp_path, monkeypatch):
     good = json.dumps({"prefixes": [{"ipv4Prefix": "198.51.100.0/24"}]})
     (d / "gcp.json").write_text(good)
     old_mtime = (d / "gcp.json").stat().st_mtime_ns
-    monkeypatch.setattr(Source, "_http_get",
-                        _patch_http_with(_GCP_URL, _ERROR_PAGE))
+    _fill(http_routes)
+    http_routes[_GCP_URL] = _ERROR_PAGE
     s = CloudRangesSource(data_dir=tmp_path)
     s.download()                                    # 单家挂不炸整源
     assert (d / "gcp.json").read_text() == good    # 好中间文件原样保留
@@ -434,7 +441,7 @@ def test_fetch_json_rejects_html_error_page(tmp_path, monkeypatch):
     assert s.last_partial_failure == ["Google"]
 
 
-def test_fetch_geofeed_rejects_html_error_page(tmp_path, monkeypatch):
+def test_fetch_geofeed_rejects_html_error_page(tmp_path, http_routes):
     """#823:geofeed 三家的 _validate_geofeed 同守卫面(200-HTML 不得换掉
     好中间文件);vultr 单家挂,其余七家照常落地 = 下载单家失败不影响
     其余家(现有语义,新家形状核)。"""
@@ -443,8 +450,8 @@ def test_fetch_geofeed_rejects_html_error_page(tmp_path, monkeypatch):
     good = "45.32.0.0/21,US,US-NJ,Piscataway,08854\n"
     (d / "vultr.csv").write_text(good)
     old_mtime = (d / "vultr.csv").stat().st_mtime_ns
-    monkeypatch.setattr(Source, "_http_get",
-                        _patch_http_with(_VULTR_URL, _ERROR_PAGE))
+    _fill(http_routes)
+    http_routes[_VULTR_URL] = _ERROR_PAGE
     s = CloudRangesSource(data_dir=tmp_path)
     s.download()
     assert (d / "vultr.csv").read_text() == good
@@ -455,16 +462,16 @@ def test_fetch_geofeed_rejects_html_error_page(tmp_path, monkeypatch):
     assert not list(d.glob("*.dl"))
 
 
-def test_cleanup_legacy_deferred_until_fetch_lands(tmp_path, monkeypatch):
+def test_cleanup_legacy_deferred_until_fetch_lands(tmp_path, http_routes):
     """终审 #3 回滚安全:_cleanup_legacy 在 fetch 循环**之后** —— 升级首跑
     fetch 全挂(raise)时五个旧单源文件还在,回滚上一版本仍可用;旧中间
-    文件对新源本就不可读,后置对成功路径零差别(见上例
+    文件对新源本就不可读,后置对成功路径零差别(见下例
     test_cleanup_legacy_only_touches_five_families)。"""
     legacy = tmp_path / "aws_ranges.json"
     legacy.write_text("{}")
     orphan = tmp_path / "alibaba_ranges.txt"
     orphan.write_text("203.0.113.0/24\n")
-    _patch_http(monkeypatch, fail_urls=tuple(_OK_RESPONSES))
+    # http_routes 不填 = 缺键全挂
     s = CloudRangesSource(data_dir=tmp_path)
     with pytest.raises(RuntimeError, match="all cloud_ranges feeds"):
         s.download()
@@ -472,7 +479,7 @@ def test_cleanup_legacy_deferred_until_fetch_lands(tmp_path, monkeypatch):
     assert orphan.exists()
 
 
-def test_cleanup_legacy_only_touches_five_families(tmp_path, monkeypatch):
+def test_cleanup_legacy_only_touches_five_families(tmp_path, http_routes):
     """旧单源文件名 + .lmdb.*/.v6.lmdb.* sidecar(epoch 目录与 ptr 文件两
     形态)在首次 download 后全消失;旁源文件原样。"""
     legacy_file = tmp_path / "aws_ranges.json"
@@ -494,7 +501,7 @@ def test_cleanup_legacy_only_touches_five_families(tmp_path, monkeypatch):
     bystander_file = tmp_path / "blocklist_de.txt"
     bystander_file.write_text("1.2.3.4\n")
 
-    _patch_http(monkeypatch)          # 五家全成功;download 首步执行清理
+    _fill(http_routes)                # 全部成功;download 首步执行清理
     CloudRangesSource(data_dir=tmp_path).download()
 
     for gone in (legacy_file, epoch_dir, ptr, v6_dir, v6_ptr, orphan_txt):
