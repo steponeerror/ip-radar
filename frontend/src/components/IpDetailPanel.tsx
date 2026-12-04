@@ -1,5 +1,6 @@
 import type { LookupResult, MergedField } from "../api";
-import { confColor, confTextColor, ALGORITHM_ICONS, SCORE_SEMANTICS } from "./threatDisplay";
+import { confTextColor } from "./threatDisplay";
+import { AlgorithmIcon } from "./AlgorithmIcon";
 import { useI18n } from "../i18n";
 import { ClassificationBlock } from "./ClassificationBlock";
 import { assetChips } from "./assetChips";
@@ -55,7 +56,7 @@ function FieldDetail<T>({
   grouped?: boolean;
   suffix?: string;
 }) {
-  const { t } = useI18n();
+  // #854:算法标记换 AlgorithmIcon(组件内部自带 useI18n),此处不再直接用 t
   const entries = field.sources;
   if (entries.length === 0) return null;
   const groups = answerGroups(field);
@@ -86,9 +87,11 @@ function FieldDetail<T>({
             {suffix && <span className="ml-1.5 text-muted-foreground">· {suffix}</span>}
           </span>
         )}
-        <span className={`inline-block h-1.5 w-1.5 rounded-full ${confColor(field.confidence)}`} />
+        {/* #854:色点退役(emerald/amber 不作装饰,规范 §四 原则 2),置信度语义由
+            confTextColor 数字承担;emoji 算法标记换 AlgorithmIcon(线性图标 +
+            两语算法名 title/aria-label),SCORE_SEMANTICS 句子留在可展开的图例 */}
         <span className={`text-xs ${confTextColor(field.confidence)}`}>{field.confidence}</span>
-        <span className="text-xs text-muted-foreground" title={SCORE_SEMANTICS[field.algorithm] ? t(SCORE_SEMANTICS[field.algorithm].key) : undefined}>{ALGORITHM_ICONS[field.algorithm] ?? field.algorithm}</span>
+        <AlgorithmIcon algo={field.algorithm} />
       </div>
       <div className="ml-3 flex flex-wrap gap-x-4 gap-y-0.5">
         {entries.map((s) => (
