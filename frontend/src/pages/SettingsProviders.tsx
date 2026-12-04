@@ -78,8 +78,8 @@ export default function SettingsProviders({ agent, onUnauthorized, anchor }: {
       {cfg.catalog_source === "fallback" && (
         <p className="mt-2 text-xs text-amber-400/90">{t("settings.models.fallbackNote")}</p>
       )}
-      {/* 「只写不回显」页顶说明一次(D-08;原 keysNote 收口到此) */}
-      <p className="mt-2 text-xs text-muted-foreground">{t("settings.providers.writeOnlyNote")}</p>
+      {/* #846 M4:「只写不回显」说明已含在顶部 desc 里(settings.providers.desc),
+          原 writeOnlyNote 重复句删除(D-08 一次到位) */}
       <div className="mt-4">
         <SettingsList variant="catalog">
           {providerIds.map((pid) => (
