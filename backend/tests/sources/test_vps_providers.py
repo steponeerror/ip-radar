@@ -100,9 +100,9 @@ def test_rebuild_is_load(tmp_path):
 def test_download_is_noop_override_not_base(tmp_path):
     """download 必须是覆写的 no-op(表即代码,无远端可取);#557 patch 计数
     基线只许降,不用 monkeypatch 打桩 —— 直接钉「覆写了基类」这个事实。"""
-    from ipdb._sources._base import SourceBase
+    from ipdb._source_base import Source
     s = _make(tmp_path)
-    assert type(s).download is not SourceBase.download
+    assert type(s).download is not Source.download
     assert s.download() is None
 
 
