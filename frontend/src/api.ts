@@ -928,6 +928,10 @@ export async function postOpsReview(
 export interface OpsAgentKeyStatus {
   configured: boolean;
   tail4: string | null;
+  /** #815 PR②(§E 选项 1):来源面 —— "env" = env 兜底兑入(页面只读不给
+   * 清除),"config" = 盘上 agent-config.json(可更换/清除)。可缺省:老后端
+   * 不发该字段 → 按 config 行处理(点清除 422 → 行内固定文案兜底)。 */
+  from?: "config" | "env";
 }
 
 // pi-ai Model.cost 原样(单位 $/1M tokens;null = 目录无价 → UI 成本提示隐去)
@@ -959,14 +963,16 @@ export async function getOpsAgentConfig(): Promise<OpsAgentConfig> {
   return requestJson("/api/ops/agent-config", undefined, "Failed to load agent config");
 }
 
-// PUT:字段缺省 = 保持不改;api_keys 逐家 {providerId:key},未输入/空串家 =
+// PUT:字段缺省 = 保持不改(后端 _ops_config.update 本就支持,前端包装层
+// 曾把契约收窄成「两个模型字段必传」,#815 PR② 拆草稿机制后放开:每行立即
+// 保存只发改掉的字段,§D);api_keys/tool_keys 逐家 {id:key},未输入/空串家 =
 // 该家保持不改(清除走下方专用 DELETE);tool_keys 槽闭集 {"jina"}、空串 422
 // (真源 backend/ipdb/_ops_config.py update());目录外模型 422。成功返回写后
 // 状态(与 GET 同形)。
 export async function putOpsAgentConfig(
   payload: {
-    model_health: string;
-    model_discover: string;
+    model_health?: string;
+    model_discover?: string;
     api_keys?: Record<string, string>;
     tool_keys?: Record<string, string>;
   },
@@ -975,8 +981,8 @@ export async function putOpsAgentConfig(
     method: "PUT",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
-      model_health: payload.model_health,
-      model_discover: payload.model_discover,
+      ...(payload.model_health != null ? { model_health: payload.model_health } : {}),
+      ...(payload.model_discover != null ? { model_discover: payload.model_discover } : {}),
       ...(payload.api_keys && Object.keys(payload.api_keys).length
         ? { api_keys: payload.api_keys } : {}),
       ...(payload.tool_keys && Object.keys(payload.tool_keys).length
@@ -987,9 +993,9 @@ export async function putOpsAgentConfig(
 
 // 清除单家 key(#742;主会话裁 B 案,后端口已加进 #741 范围):
 // DELETE /api/ops/agent-config/keys/{kind}/{id}(kind ∈ api_keys|tool_keys)。
-// 语义 = 从 agent-config.json 删该键,回落 env / 未配置;204 = 已清除。
-// 后端契约现状无清除面(_ops_config.py「无清除面;清除=直接改盘」)——后端
-// 未跟上前该口 404,调用方按 404 优雅降级(按钮变灰,不弹错)。
+// 语义 = 从 agent-config.json 删该键,回落 env / 未配置;204 = 已清除(无 body,
+// 调用方随后重拉 GET 取写后状态);id 不在盘上 = 422(env 兑底键页面无可清除,
+// 调用方映射固定文案 settings.providers.clearNothing,#815 PR② §E)。
 export async function clearOpsApiKey(
   kind: "api_keys" | "tool_keys",
   id: string,

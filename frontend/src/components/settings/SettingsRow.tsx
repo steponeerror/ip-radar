@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 
-// 设置行(#815 PR①,设计稿 §C;结构照 OpenCode packages/app/src/settings/
-// row.tsx 的左 copy | 右 control 两列):三张设置子页共用一件,PR② 的
+// 设置行(#815 PR①,设计稿 §C;左 copy | 右 control 两列,交互借鉴来源只记在
+// 设计稿里):三张设置子页共用一件,PR② 的
 // 供应商 / 模型页直接用(设计稿 §4 PR① 清单第 3 条,先落地带单测)。
 // - 行标题是普通 div 不占文档大纲(设计稿 §B:行数多,大纲要短;子页标题
 //   h2、分节 h3 归页面)。

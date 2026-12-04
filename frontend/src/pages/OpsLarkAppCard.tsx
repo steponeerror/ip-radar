@@ -188,7 +188,10 @@ export default function OpsLarkAppCard({ larkApp, onChanged, onUnauthorized }: P
                     />
                     <span className="text-[11px] text-zinc-500">
                       {st?.configured
-                        ? t("ops.cfg.keyConfigured", { tail4: st.tail4 ?? "" })
+                        // #815 PR②:模型配置面的 cfg 键全退役,已配置文案换
+                        // 设置页同一把键(OpsLarkAppCard 是唯一的外溢使用点;
+                        // 文案微调「（）→ ··」入工作日志)
+                        ? t("settings.providers.rowConfigured", { tail4: st.tail4 ?? "" })
                         : t("ops.notify.keyMissing")}
                     </span>
                   </label>
