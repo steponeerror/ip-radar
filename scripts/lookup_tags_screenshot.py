@@ -48,7 +48,8 @@ def main():
             browser = p.chromium.launch()
             page = browser.new_page(viewport={"width": 1440, "height": 900})
             page.route("**/api/**", proxy_api)
-            # 缺省主题即暗;亮色需显式 ipradar-theme=light(main.tsx 首帧前读)
+            # 暗/亮都由 shot() 显式写 ipradar-theme(#837 起无存值时跟系统,
+            # 「缺省即暗」已不成立)
             shot(page, "dark", "lookup-tags-dark.png")
             shot(page, "light", "lookup-tags-light.png")
             browser.close()

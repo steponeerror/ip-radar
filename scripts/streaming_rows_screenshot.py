@@ -171,9 +171,11 @@ def main():
         with sync_playwright() as p:
             browser = p.chromium.launch()
 
-            # —— 截图腿:20 行,400ms/段,深浅色各一组 ——
+            # —— 截图腿:20 行,400ms/段,深浅色各一组(#837 起缺省跟系统,
+            # color_scheme 钉暗保住 dark 腿;light 腿有显式存值,不受影响)——
             for theme, suffix in ((None, "dark"), ("light", "light")):
-                page = browser.new_page(viewport={"width": 1440, "height": 900})
+                page = browser.new_page(viewport={"width": 1440, "height": 900},
+                                        color_scheme="dark")
                 if theme:
                     page.add_init_script(f"localStorage.setItem('ipradar-theme', '{theme}')")
                 page.add_init_script("localStorage.setItem('iplookup.locale', 'zh-CN')")
