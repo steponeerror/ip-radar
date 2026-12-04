@@ -101,7 +101,8 @@ class DnsPublicSource(Source):
         文件不动。不做镜像重试(留 docstring 升级注记)。
         """
         self._data_dir.mkdir(parents=True, exist_ok=True)
-        data = self._http_get(_URL)
+        # #850:token 传进 _http_get(重试开跑前与退避期可取消,#835 同款)。
+        data = self._http_get(_URL, token=token)
         text = data.decode("utf-8", errors="replace")
         # 守卫与 harvest 同口径:仅认行首 sdns://——重排/缩进的 feed 宁可
         # 守卫响(旧数据保留),也不放行后采到 0 行静默清源(fail-closed)

@@ -39,7 +39,9 @@ class DshieldSource(Source):
 
     def download(self, token: CancelToken | None = None) -> None:
         self._data_dir.mkdir(parents=True, exist_ok=True)
-        data = self._http_get(self.url)
+        # #850:token 传进 _http_get(重试开跑前与退避期可取消,单次读体
+        # 不中断 —— #497 合同边界;cloud_ranges #835 同款)。
+        data = self._http_get(self.url, token=token)
         if not data.strip():
             raise RuntimeError(f"Empty response from {redact_url(self.url)}")
         atomic_write_bytes(self._path, data)

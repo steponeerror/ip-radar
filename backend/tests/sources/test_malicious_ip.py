@@ -59,7 +59,7 @@ def _urls() -> list[str]:
 
 
 def _patch_http(monkeypatch, responses: dict[str, object]) -> None:
-    def fake_get(url, *, headers=None, timeout=120, retries=3):
+    def fake_get(url, *, headers=None, timeout=120, retries=3, token=None):
         r = responses[url]
         if isinstance(r, Exception):
             raise r

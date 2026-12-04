@@ -52,7 +52,8 @@ class RootServersSource(Source):
         落地会被下次 rebuild 静默清源);失败在写盘前抛出,既有数据文件不动。
         """
         self._data_dir.mkdir(parents=True, exist_ok=True)
-        data = self._http_get(_URL)
+        # #850:token 传进 _http_get(重试开跑前与退避期可取消,#835 同款)。
+        data = self._http_get(_URL, token=token)
         text = data.decode("utf-8", errors="replace")
         n_a = sum(1 for ln in text.splitlines()
                   if (m := _RECORD_RE.match(ln.strip()))
