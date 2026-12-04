@@ -62,7 +62,8 @@ class InsightflareAsnBlocklistSource(Source):
         """fail-closed 守卫:仅认可 AS<数字> 行;200-OK 坏页(HTML 错误页/
         空表)不落盘替换旧数据(cloudzy/dns_public 同款)。"""
         self._data_dir.mkdir(parents=True, exist_ok=True)
-        data = self._http_get(self.url)
+        # #850:token 传进 _http_get(重试开跑前与退避期可取消,#835 同款)。
+        data = self._http_get(self.url, token=token)
         n = sum(1 for ln in data.decode("utf-8", errors="replace").splitlines()
                 if _parse_asn(ln) is not None)
         if n < self._MIN_ASN_ROWS:
