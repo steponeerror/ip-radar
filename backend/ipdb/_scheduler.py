@@ -239,6 +239,14 @@ class RefreshScheduler:
                 self._reconcile(name, source, now)
                 if had_task:
                     continue  # just resolved (or still tracking); re-eligible next scan
+                # refresh_exempt 豁免源(#824,vps_providers):自建内存表、
+                # 无 url 无数据文件——mtime None 会掉进下方「立即到期」车道,
+                # 每 scan 周期空入队一次刷新任务(生产开子进程车道还白起
+                # 进程)。形式照 lmdb_backed=False 豁免 needs_rebuild 的
+                # getattr 兜底 False(存量源行为不变);手动重建仍可走
+                # (rebuild=load)。
+                if getattr(source, "refresh_exempt", False):
+                    continue
                 b = self._backoff.get(name)
                 if b is not None and now < b.next_attempt:
                     continue  # still backing off

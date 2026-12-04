@@ -535,6 +535,7 @@ class Registry:
         self._enabled_cache: dict = {"entry": None}
         self._org_hooks_cache: dict = {"entry": None}
         self._asset_hooks_cache: dict = {"entry": None}
+        self._service_hooks_cache: dict = {"entry": None}
         self._state_path = state_path
         self._enqueue = enqueue
         # 实例内版本号:写门每失效一次加一(_batch_pool._fp_cache 的
@@ -597,6 +598,7 @@ class Registry:
         self._enabled_cache["entry"] = None
         self._org_hooks_cache["entry"] = None
         self._asset_hooks_cache["entry"] = None
+        self._service_hooks_cache["entry"] = None
         self._loaded_cache["entry"] = None
         self._version += 1
 
@@ -674,6 +676,21 @@ class Registry:
             (s, fn) for s in self.enabled_sources()
             if (fn := getattr(s, "hosting_for_asn", None)) is not None]
         self._asset_hooks_cache["entry"] = (self._sources, self._disabled, value)
+        return value
+
+    # service-ASN join 钩子源预计算(票 #824,vps_providers):与
+    # _asset_hook_sources 同款缓存合同(enabled 过滤烘进缓存、键身份失配即
+    # 重算;禁用源不得旁路 join)。现役仅 vps_providers 有钩子。
+    # 键口径同上(#556 9b 删函数身份分量,#526 裁决②)。
+    def _service_hook_sources(self) -> list:
+        entry = self._service_hooks_cache["entry"]
+        if (entry is not None and entry[0] is self._sources
+                and entry[1] is self._disabled):
+            return entry[2]
+        value = [
+            (s, fn) for s in self.enabled_sources()
+            if (fn := getattr(s, "service_for_asn", None)) is not None]
+        self._service_hooks_cache["entry"] = (self._sources, self._disabled, value)
         return value
 
     def db_loaded(self) -> bool:
@@ -1062,6 +1079,28 @@ class Registry:
             if attributes.get("is_hosting"):
                 attributes["is_hosting"] = _order_asset_stmts(
                     attributes["is_hosting"])
+
+        # service-ASN join(票 #824,vps_providers):ASN 键资产源(自建 VPS
+        # 商家表)无 CIDR 面,无法走 per-IP 收集——在 asn 胜者解出后经
+        # service_for_asn 钩子注入 service="vps" 资产陈述(native_type = 商家
+        # 品牌名;只提示不评分,无分类组无威胁票);allowed_sources 白名单照常
+        # 过滤,同源同值去重(join 不旁路,hosting join 同款合同)。排序:
+        # service 值为字符串,_order_asset_stmts 对非全布尔键原序返回——不重排,
+        # cloud_ranges 等既有 service 陈述顺序不受扰(收集环已排过,原序即
+        # 排序后序)。
+        if asn.value:
+            for s, fn in self._service_hook_sources():
+                if allowed_sources is not None and s.name not in allowed_sources:
+                    continue
+                brand = fn(asn.value)
+                if brand:
+                    _stmt = AssetStatement(
+                        source=s.name, value="vps", native_type=brand)
+                    _stmts = attributes.setdefault("service", [])
+                    if not any(x.source == _stmt.source and x.value == _stmt.value
+                               and x.native_type == _stmt.native_type
+                               for x in _stmts):
+                        _stmts.append(_stmt)
         as_name = self._strategies["as_name"].merge(
             field_values.get("as_name", {}), context)
         ip_range = self._strategies["ip_range"].merge(
@@ -1368,6 +1407,10 @@ def _org_hook_sources() -> list:
 
 def _asset_hook_sources() -> list:
     return default._asset_hook_sources()
+
+
+def _service_hook_sources() -> list:
+    return default._service_hook_sources()
 
 
 def db_loaded() -> bool:

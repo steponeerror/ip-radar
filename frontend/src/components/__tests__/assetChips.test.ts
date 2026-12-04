@@ -17,6 +17,7 @@ const LABELS: Record<string, string> = {
   "service.cloud": "Cloud",
   "service.cdn": "CDN",
   "service.dns": "DNS",
+  "service.vps": "VPS",
   "service.provider.google": "Google Cloud",
 };
 const t = (k: string) => LABELS[k] ?? k;
@@ -113,6 +114,20 @@ describe("assetChips(#486 收编:两处各一份的资产标签)", () => {
     });
     expect(keys(got)).toEqual(["service-cdn"]);
     expect(got[0].label).toBe("CDN · Cloudflare");
+  });
+
+  it("service vps 在场压制 is_hosting chip(#824):商家 ASN 机房源重复不出机房", () => {
+    const got = chipsOf({
+      service: [stmt("vps_providers", "vps", "BuyVM")],
+      is_hosting: [stmt("insightflare_asn_blocklist", true, "hosting")],
+    });
+    expect(keys(got)).toEqual(["service-vps"]);
+  });
+
+  it("service vps(#824):非 cloud 角色 = `角色 · 厂商`", () => {
+    const got = chipsOf({ service: [stmt("vps_providers", "vps", "BuyVM")] });
+    expect(got[0].label).toBe("VPS · BuyVM");
+    expect(got[0].detail).toBe("vps_providers · BuyVM");
   });
 
   it("service cdn(#821):厂商一致 → 正文 = `CDN · 厂商`", () => {
