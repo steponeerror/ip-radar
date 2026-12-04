@@ -66,7 +66,7 @@ def validate_geofeed(raw: bytes) -> None:
 
 def parse_geofeed(data: bytes) -> Iterator[str]:
     """RFC 8805 geofeed CSV 通用解析(cloud_ranges(七家)+
-    vps_geofeeds(十三家)共用,不拷贝):每行
+    vps_geofeeds(二十一家)共用,不拷贝):每行
     「前缀,国家,省,市,邮编」只取第一列并归一化(#825 评审 S-5:yield
     str(net),非规范拼写不另立 acc 键);# 注释与空行走 iplist_lines,
     首列非 CIDR 的坏行丢弃(容错不炸,vultr/linode/digitalocean 同构)。"""
