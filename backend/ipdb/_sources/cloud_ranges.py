@@ -71,6 +71,13 @@ from .._evidence import Evidence
 from .._source_base import Source
 from .._types import SourceHealth
 from ._download import redact_url
+# geofeed 解析器收编共享模块 _geofeed(#829,vps_geofeeds 同用,不拷贝):
+# 四函数体原样搬出,本模块按旧私名别名引用 —— test_cloud_ranges.py 按
+# `cloud_ranges._xxx` 打桩/引用的测试一行不改、原样绿。(geofeed_cidr
+# 本模块无调用方,#829 修批 S-2 删其别名;其余三别名都有调用点。)
+from ._geofeed import iplist_lines as _iplist_lines
+from ._geofeed import parse_geofeed as _parse_geofeed
+from ._geofeed import validate_geofeed as _validate_geofeed
 
 logger = logging.getLogger(__name__)
 
@@ -135,17 +142,6 @@ def _fetch_azure(token=None) -> bytes:
     return data
 
 
-def _iplist_lines(raw: bytes) -> list[str]:
-    """CIDR-per-line 文本 → 行列表(IpListSource.parse_raw 移植:去空白、
-    跳过 # 注释与空行;不做逐行校验 — 校验在 _validate_raw/_parse_alibaba/
-    _validate_geofeed/_parse_geofeed)。"""
-    return [
-        line.strip()
-        for line in raw.decode(errors="ignore").splitlines()
-        if line.strip() and not line.strip().startswith("#")
-    ]
-
-
 def _validate_raw(raw: bytes) -> None:
     """Content guard(alibaba feed,逐字移植):要求 ≥1 行 ipaddress 可接受
     (与 parse 同一解析器);否则视为 200-HTML 错误/维护页并 raise —— 垃圾
@@ -167,29 +163,6 @@ def _fetch_alibaba(token=None) -> bytes:
     _validate_raw(raw)
     entries = _iplist_lines(raw)
     return ("\n".join(entries) + "\n").encode("utf-8")
-
-
-def _geofeed_cidr(line: str) -> str | None:
-    """geofeed 行「前缀,国,省,市,邮」→ 归一化 CIDR 串(首列,strict=False
-    规范拼写,同 _parse_alibaba 的 yield str(net) 口径;非 CIDR 行 None)。
-    _validate_geofeed 与 _parse_geofeed 共用同一解析器(#825 评审 S-5:
-    让「同一解析器」字面成立,杜绝校验面与解析面漂移)。"""
-    try:
-        return str(ipaddress.ip_network(line.partition(",")[0], strict=False))
-    except ValueError:
-        return None
-
-
-def _validate_geofeed(raw: bytes) -> None:
-    """Content guard(geofeed 三家,#823):要求 ≥1 行首列 ipaddress 可接受
-    (与 _parse_geofeed 同一解析器 _geofeed_cidr);geofeed 行是
-    「CIDR,国,省,市,邮」,整行喂 ip_network 必败,故取逗号前第一列——
-    alibaba _validate_raw 的 geofeed 变体,200-HTML 错误页不得换掉好中间文件。"""
-    for line in _iplist_lines(raw):
-        if _geofeed_cidr(line) is not None:
-            return
-    raise RuntimeError(
-        "no geofeed CIDR rows in response — likely an HTML error/maintenance page")
 
 
 def _fetch_geofeed(url: str, token=None) -> bytes:
@@ -261,17 +234,6 @@ def _parse_alibaba(data: bytes) -> Iterator[str]:
             yield str(ipaddress.ip_network(line, strict=False))
         except ValueError:
             continue
-
-
-def _parse_geofeed(data: bytes) -> Iterator[str]:
-    """RFC 8805 geofeed CSV 通用解析(三家共用,不拷贝):每行
-    「前缀,国家,省,市,邮编」只取第一列并归一化(#825 评审 S-5:yield
-    str(net),非规范拼写不另立 acc 键);# 注释与空行走 _iplist_lines,
-    首列非 CIDR 的坏行丢弃(容错不炸,vultr/linode/digitalocean 同构)。"""
-    for line in _iplist_lines(data):
-        cidr = _geofeed_cidr(line)
-        if cidr is not None:
-            yield cidr
 
 
 # 每家独立薄包装(_FEEDS 按家挂号;变异核可单独改一家,不连坐另两家)
