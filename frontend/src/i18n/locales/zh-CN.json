@@ -310,7 +310,7 @@
   "service.provider.azure": "Azure 云",
   "service.provider.digitalocean": "DigitalOcean 云",
   "service.provider.google": "谷歌云",
-  "service.provider.linode": "Linode 云(Akamai)",
+  "service.provider.linode": "Linode 云",
   "service.provider.vultr": "Vultr 云",
   "settings.loadFailed": "加载设置失败",
   "settings.row.saveFailed": "保存失败",

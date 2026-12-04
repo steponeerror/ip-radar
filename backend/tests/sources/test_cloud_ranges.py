@@ -32,6 +32,7 @@ from ipdb._sources.cloud_ranges import (
     _parse_linode,
     _parse_vultr,
     _provider_by_file,
+    _validate_geofeed,
 )
 
 _DIR = "cloud_ranges"
@@ -251,15 +252,32 @@ def test_feeds_table_contract():
 def test_feeds_echo_guard():
     """#823 回声守卫(宁少算,勿多算):①家名不得重复(同家两份 feed =
     同一证据算两遍);②回声高危家各恰好一份 —— cloud_ranges 已收
-    AWS/Google/Azure/Alibaba 官方表、cdn_edges 已收 CloudFront/Cloudflare/
-    Fastly,moonetix 聚合仓对应文件再进 _FEEDS 即回声。新加家必须换新名。"""
+    AWS/Google/Azure/Alibaba/Oracle 官方表、cdn_edges 已收 CloudFront/
+    Cloudflare/Fastly,moonetix 聚合仓对应文件再进 _FEEDS 即回声;
+    ③换名混入也拦:模块内 https:// 字面量不得指向聚合仓
+    (#825 评审 P2-2 加面:名字、cdn 家、URL 三张网)。"""
     providers = [f[0] for f in _FEEDS]
     assert len(providers) == len(set(providers)), f"duplicate provider: {providers}"
-    for echo in ("AWS", "Google", "Azure", "Alibaba"):
+    for echo in ("AWS", "Google", "Azure", "Alibaba", "Oracle Cloud"):
         assert providers.count(echo) == 1, (
             f"{echo} 必须恰一份(官方表已收,moonetix 聚合文件不得再进)")
+    for cdn_name in ("CloudFront", "Cloudflare", "Fastly", "GitHub"):
+        assert cdn_name not in providers, (
+            f"{cdn_name} 归 cdn_edges(官方表已收),进 cloud_ranges 即回声")
     filenames = [f[3] for f in _FEEDS]
     assert len(filenames) == len(set(filenames)), "duplicate intermediate filename"
+    # AST 扫模块源码里全部 https:// 字符串常量:聚合仓域名不得出现
+    # (换名塞 ("AWS (aggregator)", …, "aws-moonetix.csv") 也算回声)
+    import ast
+    import ipdb._sources.cloud_ranges as cr
+    tree = ast.parse(Path(cr.__file__).read_text(encoding="utf-8"))
+    urls = [n.value for n in ast.walk(tree)
+            if isinstance(n, ast.Constant) and isinstance(n.value, str)
+            and n.value.startswith("https://")]
+    assert len(urls) >= len(_FEEDS) - 1, "AST 扫描须真扫到 URL(空扫 = 断言空洞)"
+    for u in urls:
+        assert "moonetix" not in u and "datacenter-ip-ranges" not in u, (
+            f"聚合仓 URL 混进模块常量: {u}")
 
 
 def test_parse_geofeed_families():
@@ -288,6 +306,24 @@ def test_vultr_45_32_0_1_lands_vultr(tmp_path: Path):
     assert rec["_native_types"] == {"service": "Vultr"}
     assert rec["reliability"] == 0.95
     assert s.query("45.33.0.1") == {}            # 段外 miss(45.32.8.0/21 归 Vultr 别行,fixture 未收)
+
+
+def test_linode_digitalocean_v4_land_own_ranges(tmp_path: Path):
+    """#825 评审 S-3:linode/digitalocean 的 v4 行不只入库(算进 n==8),
+    还要能查回(原来只有 v6 被查)。"""
+    s = _build(tmp_path)
+    assert s.query("198.51.101.7")[0]["_native_types"] == {"service": "Linode"}
+    assert s.query("198.51.102.7")[0]["_native_types"] == {
+        "service": "DigitalOcean"}
+
+
+def test_validate_geofeed_rejects_empty_and_comment_only():
+    """#825 评审 S-2:守卫直测——空体与纯注释页(无任何 CIDR 行)都
+    raise(200-空响应/表头-only 错误页不得成为中间文件)。"""
+    with pytest.raises(RuntimeError, match="no geofeed CIDR rows"):
+        _validate_geofeed(b"")
+    with pytest.raises(RuntimeError, match="no geofeed CIDR rows"):
+        _validate_geofeed(b"# only a comment\n")
 
 
 def test_metadata_declared():
@@ -362,7 +398,9 @@ def test_download_partial_failure_keeps_old_file(tmp_path, http_routes):
     assert old.stat().st_mtime_ns == old_mtime
     for url, name in ((_AWS_URL, "aws.json"), (_GCP_URL, "gcp.json"),
                       (_ORACLE_URL, "oracle.json"),
-                      (_ALIBABA_URL, "alibaba.txt")):
+                      (_ALIBABA_URL, "alibaba.txt"),
+                      (_VULTR_URL, "vultr.csv"), (_LINODE_URL, "linode.csv"),
+                      (_DIGITALOCEAN_URL, "digitalocean.csv")):
         assert (d / name).read_bytes() == _OK_RESPONSES[url]
     assert not list(d.glob("*.dl"))                   # scratch 清干净
 
@@ -533,7 +571,7 @@ def test_health_any_stale(tmp_path):
 
 
 def test_health_no_files_stale(tmp_path):
-    """无任何文件(目录不存在):源级 stale、last_updated None,五家 feed
+    """无任何文件(目录不存在):源级 stale、last_updated None,各家 feed
     全部 last_updated=None / is_stale=True。"""
     h = CloudRangesSource(data_dir=tmp_path).health()
     assert h.is_stale is True
@@ -543,13 +581,13 @@ def test_health_no_files_stale(tmp_path):
 
 
 def test_download_host_is_none(tmp_path):
-    """五家出版方无单一权威主机(cn_isp 先例)——registry 名册落 '-'。"""
+    """八家出版方无单一权威主机(cn_isp 先例)——registry 名册落 '-'。"""
     assert CloudRangesSource(data_dir=tmp_path).download_host is None
 
 
 def test_rebuild_aborts_when_feed_swapped_mid_harvest(tmp_path):
     """#675 返工必改 1:cloud_ranges 走基类 Source.rebuild——harvest 先
-    把五家 feed 全物化进 acc 再提交,签名一取若留在 rebuild_lmdb 入口就
+    把各家 feed 全物化进 acc 再提交,签名一取若留在 rebuild_lmdb 入口就
     在物化之后,读窗口守卫看不见。现由 Source.rebuild 在 harvest 之前
     预取签名(raw_sig0):harvest 途中换一家 feed → 弃提交,ptr 与
     .count 不动。换文件同时把目录 mtime 推到 ptr 之后,双腿判未收敛,

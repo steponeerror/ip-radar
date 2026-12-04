@@ -137,7 +137,8 @@ def _fetch_azure(token=None) -> bytes:
 
 def _iplist_lines(raw: bytes) -> list[str]:
     """CIDR-per-line 文本 → 行列表(IpListSource.parse_raw 移植:去空白、
-    跳过 # 注释与空行;不做逐行校验 — 校验在 _validate_raw/_parse_alibaba)。"""
+    跳过 # 注释与空行;不做逐行校验 — 校验在 _validate_raw/_parse_alibaba/
+    _validate_geofeed/_parse_geofeed)。"""
     return [
         line.strip()
         for line in raw.decode(errors="ignore").splitlines()
@@ -168,17 +169,25 @@ def _fetch_alibaba(token=None) -> bytes:
     return ("\n".join(entries) + "\n").encode("utf-8")
 
 
+def _geofeed_cidr(line: str) -> str | None:
+    """geofeed 行「前缀,国,省,市,邮」→ 归一化 CIDR 串(首列,strict=False
+    规范拼写,同 _parse_alibaba 的 yield str(net) 口径;非 CIDR 行 None)。
+    _validate_geofeed 与 _parse_geofeed 共用同一解析器(#825 评审 S-5:
+    让「同一解析器」字面成立,杜绝校验面与解析面漂移)。"""
+    try:
+        return str(ipaddress.ip_network(line.partition(",")[0], strict=False))
+    except ValueError:
+        return None
+
+
 def _validate_geofeed(raw: bytes) -> None:
     """Content guard(geofeed 三家,#823):要求 ≥1 行首列 ipaddress 可接受
-    (与 _parse_geofeed 同一解析器);geofeed 行是「CIDR,国,省,市,邮」,
-    整行喂 ip_network 必败,故取逗号前第一列——alibaba _validate_raw 的
-    geofeed 变体,200-HTML 错误页不得换掉好中间文件。"""
+    (与 _parse_geofeed 同一解析器 _geofeed_cidr);geofeed 行是
+    「CIDR,国,省,市,邮」,整行喂 ip_network 必败,故取逗号前第一列——
+    alibaba _validate_raw 的 geofeed 变体,200-HTML 错误页不得换掉好中间文件。"""
     for line in _iplist_lines(raw):
-        try:
-            ipaddress.ip_network(line.partition(",")[0], strict=False)
+        if _geofeed_cidr(line) is not None:
             return
-        except ValueError:
-            continue
     raise RuntimeError(
         "no geofeed CIDR rows in response — likely an HTML error/maintenance page")
 
@@ -256,15 +265,13 @@ def _parse_alibaba(data: bytes) -> Iterator[str]:
 
 def _parse_geofeed(data: bytes) -> Iterator[str]:
     """RFC 8805 geofeed CSV 通用解析(三家共用,不拷贝):每行
-    「前缀,国家,省,市,邮编」只取第一列;# 注释与空行走 _iplist_lines,
+    「前缀,国家,省,市,邮编」只取第一列并归一化(#825 评审 S-5:yield
+    str(net),非规范拼写不另立 acc 键);# 注释与空行走 _iplist_lines,
     首列非 CIDR 的坏行丢弃(容错不炸,vultr/linode/digitalocean 同构)。"""
     for line in _iplist_lines(data):
-        cidr = line.partition(",")[0]
-        try:
-            ipaddress.ip_network(cidr, strict=False)
-        except ValueError:
-            continue
-        yield cidr
+        cidr = _geofeed_cidr(line)
+        if cidr is not None:
+            yield cidr
 
 
 # 每家独立薄包装(_FEEDS 按家挂号;变异核可单独改一家,不连坐另两家)
@@ -329,7 +336,7 @@ class CloudRangesSource(Source):
     filename = "cloud_ranges"      # → _path 为目录,blocklist_de 同式
     fields = ("service", "is_hosting")
     authoritative_for = ()
-    reliability = 0.95             # 源级 = 官方四家;per-row 查表(Alibaba 0.75)
+    reliability = 0.95             # 源级 = 官方七家;per-row 查表(Alibaba 0.75)
     url = None                     # 单源多 host,无单一权威 URL(cn_isp 先例)
     stale_days = 7                 # scheduler due 节奏消费此值;per-feed 阈值在 _FEEDS
     infra_noise_filter = False         # 良性源用不上;显式声明是 #531 契约(基类默认已翻 True)
@@ -357,12 +364,12 @@ class CloudRangesSource(Source):
                         side.unlink(missing_ok=True)
 
     def download(self, token=None) -> None:
-        """五家逐个:fetch → scratch `<file>.dl` → os.replace 原子落地。
+        """逐家:fetch → scratch `<file>.dl` → os.replace 原子落地。
 
         单家失败 logger.warning 计数且保留旧中间文件(cn_isp 部分容忍:
         harvest 本就容忍缺家,旧数据继续可用),失败家名记入
         self.last_partial_failure(scheduler 据此对 done-但-部分失败走
-        backoff 封顶重试);五家全挂才 raise。os.replace 落地新目录项,
+        backoff 封顶重试);全挂才 raise。os.replace 落地新目录项,
         目录 mtime 随之前进 — needs_convert 语义保持。_cleanup_legacy 在
         fetch 循环之后(回滚安全:升级首跑 fetch 全挂时五个旧单源文件还在,
         回滚上一版本仍可用;旧中间文件对新源本就不可读,后置零差别)。"""
