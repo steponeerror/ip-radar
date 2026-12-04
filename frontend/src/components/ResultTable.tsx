@@ -808,7 +808,9 @@ export function ResultTable({ results, placeholderIps, streaming }: ResultTableP
                 </Fragment>
                 );
               })}
-              {sorted.length === 0 && filter && (
+              {/* #827 修批 S-4:按含占位的全表判空——筛选词只匹配占位 label 时,
+                  占位行还在屏上,不该同时出「没有匹配」 */}
+              {displayRows.length === 0 && filter && (
                 <tr>
                   <td colSpan={8} className="px-4 py-8 text-center text-xs text-zinc-600">
                     {t("resultTable.noMatch", { filter })}
@@ -823,7 +825,9 @@ export function ResultTable({ results, placeholderIps, streaming }: ResultTableP
           page={safePage}
           pageCount={pageCount}
           pageSize={pageSize}
-          total={sorted.length}
+          // #827 修批 P2-1:口径与 pageCount/pageRows 一致——流进行中分页器
+          // 数含占位槽的全表(「1–3 / 5」),而不是只数已回来行。
+          total={displayRows.length}
           onPage={setPage}
           onPageSize={(n) => {
             setPageSize(n);

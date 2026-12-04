@@ -279,7 +279,7 @@
   "resultTable.disagreementsFirst": "Disagreements first",
   "resultTable.expandAll": "Expand disagreements",
   "resultTable.exportStix": "Export STIX",
-  "resultTable.querying": "Querying…",
+  "resultTable.querying": "Querying...",
   "resultTable.filterPlaceholder": "Filter by IP, org, country, range...",
   "resultTable.noMatch": "No results matching \"{filter}\"",
   "resultTable.stixDisabledTitle": "STIX export works on single-IP lookups",

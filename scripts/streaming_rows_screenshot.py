@@ -3,7 +3,10 @@
 # /api/query/stream 由本地 HTTP 服务逐段推 NDJSON(20 段、每段 400ms:
 # start → 20×[row+progress] → done),中途在 8 行时暂停截「进行中
 # (占位行 + 已回来的行)」、发完 done 截「完成」;另跑一遍 1000 行测
-# 流式渲染帧时间(MutationObserver 相邻提交间隔)。
+# 流式渲染帧时间(rAF 相邻提交间隔;行批量提交是 50ms setTimeout 节流,
+# 功能等价于合帧)。读数三条限定:①DOM 行数被分页钉在 ≤50,量的主要是
+# 四个 O(n) memo 重算 + 50 行 reconcile;②开发机 headless chromium,
+# 非低端设备;③50ms 节流窗口内的空闲帧计入分布。
 # 运行:cd frontend && npm run build && python3 scripts/streaming_rows_screenshot.py
 # 工件四张(报告引用,不提交):assets/verification/827-streaming-rows/
 #   {streaming,done}-{dark,light}.png;性能读数打 stdout,抄进 work-log。

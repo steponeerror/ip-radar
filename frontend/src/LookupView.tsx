@@ -6,7 +6,7 @@ import { Modal } from "./components/Modal";
 import { WarmupBanner } from "./components/WarmupBanner";
 import { WarmingProvider } from "./WarmingProvider";
 import { useWarming } from "./warming";
-import { queryIpsStream, uploadFileStream, type ApiError } from "./api";
+import { queryIpsStream, uploadFileStream, TABLE_THRESHOLD, type ApiError } from "./api";
 import type { LookupResult, Progress, StreamOutcome } from "./api";
 import { errorToBanner, outcomeToBanner, type BannerError } from "./lib/lookupError";
 import { useI18n } from "./i18n";
@@ -51,6 +51,9 @@ function LookupViewInner() {
   const pendingRowsRef = useRef<Map<number, LookupResult>>(new Map());
   const flushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const streamTotalRef = useRef(0);
+  // #827 修批 S-1:查询代次守卫——旧流迟到的 row/progress/outcome/收尾不得触碰
+  // 新一轮的流式视图(今天 UI 层连发不可达,纯防御;评审报告 S-1)。
+  const lookupSeqRef = useRef(0);
   // 文本路径的输入清单(占位行首列显 IP;文件路径拿不到清单 → null,占位行只显
   // 序号)。用 state 不用 ref:render 期要读它(react-hooks/refs 禁 render 读 ref)。
   const [queryIps, setQueryIps] = useState<string[] | null>(null);
@@ -84,6 +87,11 @@ function LookupViewInner() {
     streamTotalRef.current = p.total;
     setProgress(p);
     setStreamRows((prev) => {
+      // #827 修批 P1-2:csv 直下载模式(total > TABLE_THRESHOLD)不发 row 只发
+      // progress——不许把占位表激活,否则整个流期间是一张 60000 行纯占位假表
+      // (验收④「csv 模式不渲染表格」)。进度条与 spinner 照常(api.ts 的
+      // onProgress 不分模式,api.ts readStream)。
+      if (p.total > TABLE_THRESHOLD) return prev;
       if (prev !== null && prev.length >= p.total) return prev;
       const base = prev ?? [];
       return [...base, ...new Array(Math.max(0, p.total - base.length)).fill(null)];
@@ -124,7 +132,23 @@ function LookupViewInner() {
   // 第二次仍 503 不再重试(防乒乓)。no-sources 是配置态非瞬时门:本地化
   // 提示、不重试。其余错误主行必为 t() 键(errorToBanner 映射),信封
   // message 降级为次要行(U1)。
-  const runLookup = async (fetcher: () => Promise<StreamOutcome>, fallbackKey: string) => {
+  const runLookup = async (
+    fetcher: (
+      onProgress: (p: Progress) => void,
+      onRow: (idx: number, result: LookupResult) => void,
+    ) => Promise<StreamOutcome>,
+    fallbackKey: string,
+  ) => {
+    const seq = ++lookupSeqRef.current;
+    // 流回调带代次守卫:seq 过期的 row/progress 一律丢弃(S-1)。
+    const onProgress = (p: Progress) => {
+      if (seq !== lookupSeqRef.current) return;
+      handleStreamProgress(p);
+    };
+    const onRow = (idx: number, result: LookupResult) => {
+      if (seq !== lookupSeqRef.current) return;
+      handleStreamRow(idx, result);
+    };
     setLoading(true);
     setError(null);
     setSkipped(null);
@@ -141,7 +165,9 @@ function LookupViewInner() {
     try {
       for (let attempt = 0; ; attempt++) {
         try {
-          applyOutcome(await fetcher(), fallbackKey);
+          const outcome = await fetcher(onProgress, onRow);
+          // S-1:旧流迟到的 outcome 也不许覆盖新流的结果视图。
+          if (seq === lookupSeqRef.current) applyOutcome(outcome, fallbackKey);
           break;
         } catch (e) {
           if (e instanceof Error && e.name === "AbortError") {
@@ -167,6 +193,9 @@ function LookupViewInner() {
         }
       }
     } finally {
+      // S-1:旧流的收尾不清新流的占位视图/加载态(正条件而非 return,
+      // 避免 finally 吞异常)。
+      if (seq === lookupSeqRef.current) {
       setLoading(false);
       setProgress(null);
       // 流结束:占位视图退役,交还给 applyOutcome 已 setResults 的完整数组
@@ -177,13 +206,14 @@ function LookupViewInner() {
       }
       pendingRowsRef.current.clear();
       setStreamRows(null);
+      }
     }
   };
 
   const handleQuery = (ips: string[]) => {
     setQueryIps(ips);
     return runLookup(
-      () => queryIpsStream(ips, handleStreamProgress, handleStreamRow),
+      (onProgress, onRow) => queryIpsStream(ips, onProgress, onRow),
       "lookup.queryFailed",
     );
   };
@@ -204,7 +234,7 @@ function LookupViewInner() {
   const handleUpload = (file: File) => {
     setQueryIps(null);   // 文件路径拿不到输入清单,占位行只显序号
     return runLookup(
-      () => uploadFileStream(file, handleStreamProgress, handleStreamRow),
+      (onProgress, onRow) => uploadFileStream(file, onProgress, onRow),
       "lookup.uploadFailed",
     );
   };
@@ -214,6 +244,16 @@ function LookupViewInner() {
   const tableRows = streamRows ?? results;
   const realRows = tableRows.filter((r): r is LookupResult => r !== null);
   const streamingNow = streamRows !== null;
+  // #827 修批 P1-1:后端 row 事件的 idx 是展开后的地址序号(含 "/" 的行按
+  // net.num_addresses 展开计数、无效行不占号——_cidr.py LazyExpansion /
+  // _stream.py start_idx+i),不是输入行号;只在「行数 == 输入行数 且 无 "/"」
+  // (每行恰好一址)时才拿输入清单当占位标签,否则退到 #N,宁少标不错标。
+  // IPv6 文本规范化(同址不同写法)不算错位。
+  const placeholderIps =
+    streamingNow && queryIps !== null
+      && queryIps.length === tableRows.length
+      && queryIps.every((line) => !line.includes("/"))
+    ? queryIps : undefined;
 
   return (
     <div className="space-y-6">
@@ -324,7 +364,7 @@ function LookupViewInner() {
         ) : tableRows.length > 0 ? (
           <ResultTable
             results={tableRows}
-            placeholderIps={streamingNow ? queryIps ?? undefined : undefined}
+            placeholderIps={placeholderIps}
             streaming={streamingNow}
           />
         ) : (

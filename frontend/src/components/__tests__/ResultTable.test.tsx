@@ -521,17 +521,17 @@ describe("ResultTable placeholder rows (#827 streaming)", () => {
     renderStreaming({ placeholderIps: ["9.9.9.9"] });
     expect(screen.getByText("9.9.9.9")).toBeInTheDocument();
     expect(screen.getByText("#3")).toBeInTheDocument();   // 无清单槽位只显序号
-    expect(screen.getAllByText("Querying…")).toHaveLength(2);
+    expect(screen.getAllByText("Querying...")).toHaveLength(2);
     const ph = screen.getByText("9.9.9.9").closest("tr")!;
     expect(ph).toHaveAttribute("aria-busy", "true");
-    expect(within(ph).getByText("Querying…")).toBeInTheDocument();
+    expect(within(ph).getByText("Querying...")).toBeInTheDocument();
   });
 
   it("falls back to #idx labels when no input list is given", () => {
     renderStreaming();
     expect(screen.getByText("#1")).toBeInTheDocument();
     expect(screen.getByText("#3")).toBeInTheDocument();
-    expect(screen.getAllByText("Querying…")).toHaveLength(2);
+    expect(screen.getAllByText("Querying...")).toHaveLength(2);
   });
 
   it("marks the table container aria-busy while streaming", () => {
@@ -539,6 +539,13 @@ describe("ResultTable placeholder rows (#827 streaming)", () => {
     expect(container.querySelector("[aria-busy='true']")).not.toBeNull();
     const { container: c2 } = renderStreaming();
     expect(c2.querySelector("div[aria-busy]")).toBeNull();
+  });
+
+  it("pagination counts placeholder slots: mid-stream 3/5 shows «/ 5» (#827 fix P2-1)", () => {
+    // 分页器口径与 pageRows 一致——含占位槽的全表(此前 total=已回来行数,
+    // 「1–3 / 3」与 5 个表槽矛盾)。改回 sorted.length 这条红。
+    renderStreaming({ results: [lowConf, lowConf, lowConf, null, null], streaming: true });
+    expect(screen.getByText(/\/ 5$/)).toBeInTheDocument();
   });
 
   it("pushes placeholders after real rows when a sort is active, keeps input order otherwise", () => {
