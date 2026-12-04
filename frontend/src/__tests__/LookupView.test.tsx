@@ -216,7 +216,8 @@ describe("LookupView stream done.error", () => {
     fireEvent.click(screen.getByRole("button", { name: "Query" }));
 
     expect(await screen.findByText("boom")).toBeInTheDocument();
-    expect(queryIpsStream).toHaveBeenCalledWith(["8.8.8.8"], expect.anything());
+    // #827 起 queryIpsStream 第三参为 onRow 回调(流式上屏接线)
+    expect(queryIpsStream).toHaveBeenCalledWith(["8.8.8.8"], expect.anything(), expect.anything());
   });
 
   it("shows error banner alongside CSV modal in csv mode (csvDownloaded + error)", async () => {
@@ -299,5 +300,213 @@ describe("LookupView error banner i18n (U1)", () => {
 
     expect(await screen.findByText("The input contains an invalid IP address")).toBeInTheDocument();
     expect(screen.getByText("not a valid IP: 999.1.1.1")).toBeInTheDocument();
+  });
+});
+
+describe("LookupView streaming rows (#827)", () => {
+  const mf = <T,>(value: T, confidence = 95) => ({
+    value, confidence, algorithm: "cascade", sources: [],
+  });
+  const mk = (ip: string) => ({
+    ip,
+    country: mf("US"), city: mf("N/A", 0), asn: mf(64500, 90),
+    as_name: mf("Example", 90), ip_range: mf(`${ip}/24`, 90),
+    is_isp: false, classifications: {},
+  });
+  const fillTextareaAndQuery = async (ips: string[]) => {
+    const textarea = screen.getByPlaceholderText(/1\.1\.1\.1/i);
+    fireEvent.change(textarea, { target: { value: ips.join("\n") } });
+    fireEvent.click(screen.getByRole("button", { name: "Query" }));
+  };
+
+  it("renders rows as they arrive before done, placeholders for pending slots, export disabled (#827-①⑤)", async () => {
+    vi.mocked(getDbStatus).mockResolvedValue({ warming_up: false, total_records: 100 } as DbStatus);
+    let resolveStream!: () => void;
+    vi.mocked(queryIpsStream).mockImplementation(async (_ips, onProgress, onRow) => {
+      // 第 2 条先回(乱序到达),共 3 条 row、done 未推
+      onRow?.(1, mk("2.2.2.2"));
+      onRow?.(0, mk("1.1.1.1"));
+      onRow?.(2, mk("3.3.3.3"));
+      onProgress({ done: 3, total: 5 });
+      return new Promise((resolve) => {
+        resolveStream = () => resolve({
+          results: [mk("1.1.1.1"), mk("2.2.2.2"), mk("3.3.3.3"), mk("4.4.4.4"), mk("5.5.5.5")],
+          csvDownloaded: false, invalidLines: 0, total: 5,
+        });
+      });
+    });
+
+    renderLookup();
+    await fillTextareaAndQuery(["1.1.1.1", "2.2.2.2", "3.3.3.3", "4.4.4.4", "5.5.5.5"]);
+
+    // done 前:3 条已回来的行已在屏上(ASN 单元格 64500 每行一个;
+    // 不能等 IP 文本——占位行的首列标签也是 IP,先于行数据出现)
+    await waitFor(() => expect(screen.getAllByText("64500")).toHaveLength(3));
+    // 剩 2 个占位行(「查询中」;S-3 省略号与既有键统一为 ASCII 三点)
+    expect(screen.getAllByText("Querying...")).toHaveLength(2);
+    // ② 行按输入顺序原位:第 1 列顺序 = 输入顺序(2.2.2.2 先回也排第 2 位)
+    const firstCells = screen.getAllByRole("row").slice(1).map(
+      (r) => r.querySelector("td")?.textContent,
+    );
+    expect(firstCells).toEqual(["1.1.1.1", "2.2.2.2", "3.3.3.3", "4.4.4.4", "5.5.5.5"]);
+    // ⑤ done 前 Export CSV 禁用(避免导出半截)
+    expect(screen.getByRole("button", { name: /Export CSV/ })).toBeDisabled();
+
+    resolveStream();
+    // done 后:占位清空,导出可用
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: /Export CSV/ })).toBeEnabled(),
+    );
+    expect(screen.queryByText("Querying...")).not.toBeInTheDocument();
+  });
+
+  it("does not label placeholders from the input list when input contains CIDR (#827 fix P1-1)", async () => {
+    // 后端 row 的 idx 是展开后的地址序号(1.2.3.0/28 按 16 个地址展开计数,
+    // 8.8.8.8 是第 17 个),不是输入行号——含 "/" 时占位标签必须退到 #N,
+    // 否则短暂上屏错误 IP(占位行 1 标着「8.8.8.8」,实际是 1.2.3.1)。
+    vi.mocked(getDbStatus).mockResolvedValue({ warming_up: false, total_records: 100 } as DbStatus);
+    let resolveStream!: () => void;
+    vi.mocked(queryIpsStream).mockImplementation(async (_ips, onProgress) => {
+      onProgress?.({ done: 0, total: 17 });
+      return new Promise((resolve) => {
+        resolveStream = () => resolve({
+          results: [], csvDownloaded: false, invalidLines: 0, total: 17,
+        });
+      });
+    });
+
+    renderLookup();
+    await fillTextareaAndQuery(["1.2.3.0/28", "8.8.8.8"]);
+
+    // 占位表已出(17 槽),但不得把输入行号当标签:无「8.8.8.8」,末槽「#17」
+    await waitFor(() => expect(screen.getByText("#17")).toBeInTheDocument());
+    expect(screen.queryByText("8.8.8.8")).not.toBeInTheDocument();
+
+    resolveStream();
+  });
+
+  it("falls back to #N labels when lengths match but input contains CIDR (#827 fix P1-1)", async () => {
+    // /32 展开仍是 1 个地址:行数与输入行数相等,但含 "/" 就降级——宁少标
+    // (cidr/32 文本行号与地址序号重合是巧合,不是不变量)。
+    vi.mocked(getDbStatus).mockResolvedValue({ warming_up: false, total_records: 100 } as DbStatus);
+    let resolveStream!: () => void;
+    vi.mocked(queryIpsStream).mockImplementation(async (_ips, onProgress) => {
+      onProgress?.({ done: 0, total: 2 });
+      return new Promise((resolve) => {
+        resolveStream = () => resolve({
+          results: [], csvDownloaded: false, invalidLines: 0, total: 2,
+        });
+      });
+    });
+
+    renderLookup();
+    await fillTextareaAndQuery(["1.2.3.4/32", "5.6.7.8"]);
+
+    await waitFor(() => expect(screen.getByText("#2")).toBeInTheDocument());
+    expect(screen.queryByText("5.6.7.8")).not.toBeInTheDocument();
+
+    resolveStream();
+  });
+
+  it("keeps rows already received when the stream is truncated (#827-③⑥, fix P2-2 real streaming path)", async () => {
+    // 修批 P2-2:mock 真走流式路径——row/progress 先到,再 resolve 截断
+    // outcome;删掉全部流式逻辑这条必红(此前 mock 直接 resolve,没碰流)。
+    vi.mocked(getDbStatus).mockResolvedValue({ warming_up: false, total_records: 100 } as DbStatus);
+    vi.mocked(queryIpsStream).mockImplementation(async (_ips, onProgress, onRow) => {
+      onRow?.(0, mk("1.1.1.1"));
+      onRow?.(1, mk("2.2.2.2"));
+      onProgress?.({ done: 2, total: 3 });
+      return {
+        results: [mk("1.1.1.1"), mk("2.2.2.2")],
+        csvDownloaded: false, invalidLines: 0, total: 3,
+        error: "stream ended before done", error_code: "stream_truncated",
+      };
+    });
+
+    renderWithI18n(<LookupView />, { locale: "zh-CN" });
+    const textarea = screen.getByPlaceholderText(/1\.1\.1\.1/i);
+    fireEvent.change(textarea, { target: { value: "1.1.1.1\n2.2.2.2\n3.3.3.3" } });
+    fireEvent.click(screen.getByRole("button", { name: "查询" }));
+
+    // done 后:已回来的 2 行留在页面上,占位行清空,截断横幅出
+    await waitFor(() => expect(screen.getByText("1.1.1.1")).toBeInTheDocument());
+    expect(screen.getByText("2.2.2.2")).toBeInTheDocument();
+    expect(screen.queryByText("查询中...")).not.toBeInTheDocument();
+    expect(await screen.findByText("响应流意外中断，结果可能不完整，请重试")).toBeInTheDocument();
+  });
+
+  it("csv mode (>50000) downloads without rendering a table (#827-④⑤, fix P1-2 real onProgress path)", async () => {
+    // 修批 P1-2:csv 模式不发 row 但 progress 照发(api.ts readStream 不分
+    // 模式)——TABLE_THRESHOLD 守卫必须不激活占位表;去掉守卫这条红。
+    vi.mocked(getDbStatus).mockResolvedValue({ warming_up: false, total_records: 100 } as DbStatus);
+    let resolveDone!: () => void;
+    vi.mocked(queryIpsStream).mockImplementation(async (_ips, onProgress) => {
+      onProgress?.({ done: 0, total: 60000 });
+      // 流挂起由测试控制:保证中途断言窗口真实存在(真实流里 done 距
+      // progress 秒级;变异:去 TABLE_THRESHOLD 守卫 → 中途假表渲染,这里红)
+      return new Promise((resolve) => {
+        resolveDone = () => resolve({ results: [], csvDownloaded: true, invalidLines: 0, total: 60000 });
+      });
+    });
+
+    renderLookup();
+    await fillTextareaAndQuery(["10.0.0.0/20"]);
+
+    // 流进行中:进度条在、占位表不许在
+    await waitFor(() => expect(screen.getByText(/Looking up/)).toBeInTheDocument());
+    expect(screen.queryByRole("table")).not.toBeInTheDocument();
+    expect(screen.queryByText("Querying...")).not.toBeInTheDocument();
+
+    resolveDone();
+    expect(await screen.findByRole("dialog")).toBeInTheDocument();
+    expect(screen.queryByRole("table")).not.toBeInTheDocument();
+    expect(screen.queryByText("Querying...")).not.toBeInTheDocument();
+  });
+
+  it("drops rows and outcome of a superseded query (sequence guard, #827 fix S-1)", async () => {
+    // UI 层连发不可达(loading 禁用)——fireEvent 直发绕过 disabled,专测
+    // 代次守卫:第一轮的 row 在第二轮开始后到达,第一轮的 outcome/收尾在
+    // 第二轮完成后到达,都不得触碰第二轮的视图。
+    vi.mocked(getDbStatus).mockResolvedValue({ warming_up: false, total_records: 100 } as DbStatus);
+    const streams: Array<{
+      onProgress: NonNullable<Parameters<typeof queryIpsStream>[1]>;
+      onRow: NonNullable<Parameters<typeof queryIpsStream>[2]>;
+    }> = [];
+    let resolveFirst!: () => void;
+    let resolveSecond!: () => void;
+    vi.mocked(queryIpsStream).mockImplementation(async (_ips, onProgress, onRow) => {
+      streams.push({ onProgress: onProgress!, onRow: onRow! });
+      return new Promise((resolve) => {
+        if (streams.length === 1) {
+          resolveFirst = () => resolve({ results: [], csvDownloaded: false, invalidLines: 0, total: 1 });
+        } else {
+          resolveSecond = () => resolve({ results: [mk("2.2.2.2")], csvDownloaded: false, invalidLines: 0, total: 1 });
+        }
+      });
+    });
+
+    renderLookup();
+    const textarea = screen.getByPlaceholderText(/1\.1\.1\.1/i);
+    const form = textarea.closest("form")!;
+    fireEvent.change(textarea, { target: { value: "1.1.1.1" } });
+    fireEvent.click(screen.getByRole("button", { name: "Query" }));
+    // 第二轮:按钮已随 loading 改名/禁用(UI 层连发不可达),直接派发 submit
+    fireEvent.submit(form);
+    expect(queryIpsStream).toHaveBeenCalledTimes(2);
+
+    // 第一轮的 row 在第二轮开始后才到达 → 不得写进表(留过 50ms 批量窗,
+    // 若代次守卫失效,这行会在 flush 后真上屏)
+    streams[0].onRow(0, mk("1.1.1.1"));
+    await new Promise((r) => setTimeout(r, 60));
+    expect(screen.queryByText("1.1.1.1")).not.toBeInTheDocument();
+
+    // 第二轮完成上屏
+    resolveSecond();
+    await waitFor(() => expect(screen.getByText("2.2.2.2")).toBeInTheDocument());
+
+    // 第一轮才收尾:outcome 与 finally 都不得清掉第二轮的结果
+    resolveFirst();
+    await waitFor(() => expect(screen.getByText("2.2.2.2")).toBeInTheDocument());
+    expect(screen.queryByText("1.1.1.1")).not.toBeInTheDocument();
   });
 });

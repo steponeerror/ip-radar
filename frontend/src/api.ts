@@ -225,6 +225,9 @@ async function readStream(
   res: Response,
   onProgress: (p: Progress) => void,
   keepAlive?: () => void,
+  // #827 流式上屏:table 模式下每收到一条 row 事件即回调(到达序,不重排);
+  // csv 模式不回调(无表格可上屏)。返回值仍按 idx 重排,作一致性兜底。
+  onRow?: (idx: number, result: LookupResult) => void,
 ): Promise<StreamOutcome> {
   if (!res.body) throw new Error("Streaming not supported");
   const reader = res.body.getReader();
@@ -258,6 +261,7 @@ async function readStream(
         const r = evt.result as LookupResult;
         if (mode === "table") {
           resultsByIdx.set(evt.idx, r);
+          onRow?.(evt.idx, r);
         } else {
           // CSV 模式同样按 idx 重排(#495):先按 idx 暂存,流结束后
           // (包括被截断的情况)统一排序写盘,导出行序不再取决于各批
@@ -331,6 +335,7 @@ function timeoutError(cause: unknown): ApiError {
 export async function queryIpsStream(
   ips: string[],
   onProgress: (p: Progress) => void,
+  onRow?: (idx: number, result: LookupResult) => void,
 ): Promise<StreamOutcome> {
   const controller = new AbortController();
   const { resetIdle, clear } = streamFetchTimeout(controller);
@@ -343,7 +348,7 @@ export async function queryIpsStream(
     });
     if (!res.ok) return throwApiError(res, "Query failed");
     resetIdle();
-    return await readStream(res, onProgress, resetIdle);
+    return await readStream(res, onProgress, resetIdle, onRow);
   } catch (e) {
     if (e instanceof DOMException && e.name === "AbortError") {
       throw timeoutError(e);
@@ -357,6 +362,7 @@ export async function queryIpsStream(
 export async function uploadFileStream(
   file: File,
   onProgress: (p: Progress) => void,
+  onRow?: (idx: number, result: LookupResult) => void,
 ): Promise<StreamOutcome> {
   const form = new FormData();
   form.append("file", file);
@@ -370,7 +376,7 @@ export async function uploadFileStream(
     });
     if (!res.ok) return throwApiError(res, "Upload failed");
     resetIdle();
-    return await readStream(res, onProgress, resetIdle);
+    return await readStream(res, onProgress, resetIdle, onRow);
   } catch (e) {
     if (e instanceof DOMException && e.name === "AbortError") {
       throw timeoutError(e);
