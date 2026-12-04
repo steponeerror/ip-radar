@@ -78,7 +78,8 @@ _BY_FILE = {entry[2]: entry for entry in _FEEDS}
 
 # 内容守卫下限:合法 CIDR 行数 ≥ 10 才收。今天最少的三家是 WebHorizon 40、
 # AdvinServers 41、HostDare 57(2026-12-04 实抓),10 是安全下限——HTML
-# 错误页/截断响应(0 行或个位数行)不得换掉好中间文件。放在共享
+# 错误页/截断响应(0 行或个位数行)不得换掉好中间文件。地板,不检测缩水
+# (#829 修批 S-4);缩水靠 health 的 stale_days 与月报。放在共享
 # _geofeed.validate_geofeed(≥1 行)之外、本源专用:13 家体量远大于三家
 # 云商 geofeed,门槛按本源体量定。
 _MIN_ROWS = 10

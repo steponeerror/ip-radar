@@ -123,7 +123,7 @@ def test_categories_match_snapshot():
     assert live == OLD_CATEGORIES
 
 def test_reliability_match_snapshot():
-    # 公开源快照全等锁死(71 源口径,sblam 撤源 #402;69 = gaoyifan 入册后口径)
+    # 公开源快照全等锁死(73 源口径,sblam 撤源 #402 后 69、#823 三家 geofeed 后 72,#829 vps_geofeeds 后 73)
     live = dict(m.SOURCE_RELIABILITY)
     assert live == OLD_RELIABILITY
 
