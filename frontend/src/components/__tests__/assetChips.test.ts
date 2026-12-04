@@ -101,9 +101,18 @@ describe("assetChips(#486 收编:两处各一份的资产标签)", () => {
     expect(got[0].label).toBe("Google Cloud");
   });
 
-  it("无 cloud 时 is_hosting 照出(#821 压制只对 cloud 在场生效)", () => {
+  it("无 cloud/cdn 时 is_hosting 照出(#821 压制只对 service 标签在场生效)", () => {
     const got = chipsOf({ is_hosting: [stmt("ipinfo_hosting", true, "hosting")] });
     expect(got.map((c) => c.label)).toEqual(["Hosting"]);
+  });
+
+  it("service cdn 在场也压制 is_hosting chip(#821 补)", () => {
+    const got = chipsOf({
+      service: [stmt("cdn_edges", "cdn", "Cloudflare")],
+      is_hosting: [stmt("insightflare_asn_blocklist", true, "hosting")],
+    });
+    expect(keys(got)).toEqual(["service-cdn"]);
+    expect(got[0].label).toBe("CDN · Cloudflare");
   });
 
   it("service cdn(#821):厂商一致 → 正文 = `CDN · 厂商`", () => {
