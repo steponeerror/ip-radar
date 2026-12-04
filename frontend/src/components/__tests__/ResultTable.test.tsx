@@ -85,9 +85,10 @@ describe("ResultTable service badge", () => {
     };
     renderWithI18n(<ResultTable results={[dns]} />);
     const tds = screen.getByText("8.8.8.8").closest("tr")!.querySelectorAll("td");
-    expect(within(tds[6]).getAllByText("dns")).toHaveLength(1);
-    expect(within(tds[6]).getByText("cloud")).toBeInTheDocument();
-    const dnsChip = within(tds[6]).getByText("dns");
+    // #821:dns 两证人厂商不一致 → 只显角色词(i18n);cloud 一致 → 显示名
+    expect(within(tds[6]).getAllByText("DNS")).toHaveLength(1);
+    expect(within(tds[6]).getByText("Google Cloud")).toBeInTheDocument();
+    const dnsChip = within(tds[6]).getByText("DNS");
     expect(dnsChip.getAttribute("title")).toContain("dns_public · google");
     expect(dnsChip.getAttribute("title")).toContain("infra_services · Google Public DNS");
   });
@@ -100,7 +101,7 @@ describe("ResultTable service badge", () => {
     };
     renderWithI18n(<ResultTable results={[cdn]} />);
     const tds = screen.getByText("104.16.132.229").closest("tr")!.querySelectorAll("td");
-    const chip = within(tds[6]).getByText("cdn");
+    const chip = within(tds[6]).getByText("CDN · Cloudflare");  // #821 正文 = 角色 · 厂商
     expect(chip.getAttribute("title")).toContain("banning not recommended");  // t(cdn.notice) 语义锚
     expect(within(tds[6]).queryByText("CDN edge")).not.toBeInTheDocument();
   });

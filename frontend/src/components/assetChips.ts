@@ -13,7 +13,7 @@ import { foldServiceStatements, serviceChipKey } from "./serviceFold";
 export interface AssetChip {
   /** 稳定 React key;service chip = serviceChipKey(前缀协议,ResultTable 的 cdn 压制判据派生自此)。 */
   key: string;
-  /** chip 正文(i18n 已展开;carrier 拼值为 `文案: 值`,service 为裸角色词)。 */
+  /** chip 正文(i18n 已展开;carrier 拼值为 `文案: 值`,service = 角色词,厂商一致时带厂商 #821)。 */
   label: string;
   /** 悬停明细:证人 `来源 · 原始类型`(两处统一序;service 为折并逐行)。 */
   detail: string;
@@ -38,21 +38,57 @@ const ASSET_DUPLICATES_CLASSIFICATION: Record<string, string> = {
   is_proxy: "proxy",
 };
 
+// service 角色压制资产键(#821):cloud 标签在场时,is_hosting 的「机房」chip
+// 不再单出——cloud_ranges 一条陈述同时写 service="cloud" 与 is_hosting=True,
+// 云厂商 IP 必然双标签。is_hosting 证人仍在悬停明细与 CSV(证据不灭失);
+// 做法对照上方 ASSET_DUPLICATES_CLASSIFICATION(同型不重复)。
+const SERVICE_ROLE_SUPPRESSES_ASSET: Record<string, string> = {
+  cloud: "is_hosting",
+};
+
+// 云厂商名 → i18n 显示名键(#821):native_type 归一小写命中本表才走词表
+// (谷歌云/AWS 云/Azure 云/阿里云),表外(普通 IDC 等)回退原字符串,不猜。
+const SERVICE_PROVIDER_KEYS: Record<string, string> = {
+  aws: "aws",
+  google: "google",
+  azure: "azure",
+  alibaba: "alibaba",
+};
+
+// service chip 正文(#821):厂商一致时带厂商——cloud 用显示名(角色词已含在
+// 「谷歌云」等显示名里,不再前缀);cdn/dns/ntp 拼 `角色 · 厂商`;provider 为
+// null(厂商不一致或缺席)只显角色词,厂商全列悬停明细。
+const serviceLabel = (role: string, provider: string | null, t: TFn): string => {
+  const roleText = t(`service.${role}`);
+  if (!provider) return roleText;
+  if (role === "cloud") {
+    const pkey = SERVICE_PROVIDER_KEYS[provider.toLowerCase()];
+    return pkey ? t(`service.provider.${pkey}`) : provider;
+  }
+  return `${roleText} · ${provider}`;
+};
+
 export function assetChips(r: LookupResult, t: TFn): AssetChip[] {
   const out: AssetChip[] = [];
   const classTypes = new Set(Object.keys(r.classifications));
+  // service 先折并(#821):cloud 在场压制 is_hosting,与 attributes 键遍历序无关
+  const serviceFolds = foldServiceStatements(r.attributes?.service ?? []);
+  const suppressed = new Set(
+    serviceFolds.flatMap((f) => SERVICE_ROLE_SUPPRESSES_ASSET[f.value] ?? []),
+  );
   for (const [key, stmts] of Object.entries(r.attributes ?? {})) {
     if (key === "service") {
-      // 折并(2026-10-11 五裁,规则与出处见 serviceFold.ts):chip 正文只显
-      // 角色,证人 source · native 逐行进悬停;key 前缀常量保住 ThreatTags
-      // 的 cdn 压制判据(SERVICE_CHIP_KEY_PREFIX && label === "cdn")。
-      for (const { value, detail } of foldServiceStatements(stmts)) {
-        out.push({ key: serviceChipKey(value), label: value, detail });
+      // 折并(2026-10-11 五裁,规则与出处见 serviceFold.ts):正文显角色,
+      // 厂商一致时带厂商(#821);证人 source · native 逐行进悬停;key 前缀
+      // 常量保住 ThreatTags 的 cdn 压制判据(按 key 判,不按 label)。
+      for (const { value, provider, detail } of serviceFolds) {
+        out.push({ key: serviceChipKey(value), label: serviceLabel(value, provider, t), detail });
       }
       continue;
     }
     const labelKey = ASSET_LABEL_KEYS[key];
     if (!labelKey) continue;
+    if (suppressed.has(key)) continue;
     // 压制:同型 classification 徽章已覆盖(is_tor/is_proxy)则不再重复出 chip
     const covers = ASSET_DUPLICATES_CLASSIFICATION[key];
     if (covers && classTypes.has(covers)) continue;
