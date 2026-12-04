@@ -192,9 +192,16 @@ DB_STATUS_STALE = {**DB_STATUS, "is_stale": True, "stale_source_count": 7,
                                      "insightflare_asn_blocklist",
                                      "gorkemgun_sgb_blocklist",
                                      "blocklist_netua", "turris_greylist"]}
-VERSION = {"current": "contrast-scan-mock", "latest": None,
-           "update_available": False, "summary": None, "release_url": "",
-           "self_update_enabled": False, "public_demo": False}
+# 有新版本(#863 任务书第 1 项,P2-5/#862 评审):旧夹具 latest=None 时
+# VersionBanner 不渲染,横幅静息/悬停色从没进过门(评审手算深色静息 3.77 /
+# 悬停 2.54——那正是「立即更新」钮:text-white × bg-emerald-600/hover
+# emerald-500,只在 self_update_enabled=True 时渲染,所以三处都要给足)。
+# latest 高于 current + update_available=True 让横幅真上屏;summary/
+# release_url 给非空值,截断的 summary 行与 changelog <a> 同扫。
+VERSION = {"current": "contrast-scan-mock", "latest": "v9.9.9",
+           "update_available": True, "summary": "contrast-scan-mock release notes",
+           "release_url": "https://github.com/steponeerror/ip-radar/releases",
+           "self_update_enabled": True, "public_demo": False}
 
 # 设置供应商页夹具(对齐 ops_screenshot_common/probe_admin_shots 的形状)
 CATALOG = {
