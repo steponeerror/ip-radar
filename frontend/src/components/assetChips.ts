@@ -38,15 +38,18 @@ const ASSET_DUPLICATES_CLASSIFICATION: Record<string, string> = {
   is_proxy: "proxy",
 };
 
-// service 角色压制资产键(#821;2026-12-04 补 cdn):service 的 cloud **或 cdn**
-// 标签在场时,is_hosting 的「机房」chip 不再单出——cloud_ranges 一条陈述同时写
-// service="cloud" 与 is_hosting=True(云厂商 IP 必然双标签);CDN 段同样常被
-// hosting 源同时命中(如 104.16.0.1 出「CDN · Cloudflare」又出「机房」)。
+// service 角色压制资产键(#821;2026-12-04 补 cdn,#824 补 vps):service 的
+// cloud/**cdn**/vps 标签在场时,is_hosting 的「机房」chip 不再单出——
+// cloud_ranges 一条陈述同时写 service="cloud" 与 is_hosting=True(云厂商 IP
+// 必然双标签);CDN 段同样常被 hosting 源同时命中(如 104.16.0.1 出「CDN ·
+// Cloudflare」又出「机房」);VPS 商家 ASN(#824)同理——机房源(如
+// insightflare)对商家自持 ASN 也会命中「机房」,与「VPS · 商家」重复。
 // is_hosting 证人仍在悬停明细与 CSV(证据不灭失);做法对照上方
 // ASSET_DUPLICATES_CLASSIFICATION(同型不重复)。
 const SERVICE_ROLE_SUPPRESSES_ASSET: Record<string, string> = {
   cloud: "is_hosting",
   cdn: "is_hosting",
+  vps: "is_hosting",
 };
 
 // 云厂商名 → i18n 显示名键(#821):native_type 归一小写命中本表才走词表
