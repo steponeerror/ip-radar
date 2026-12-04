@@ -130,6 +130,22 @@ describe("assetChips(#486 收编:两处各一份的资产标签)", () => {
     expect(got[0].detail).toBe("vps_providers · BuyVM");
   });
 
+  it("service vps 双源(#829):前缀表 + ASN 表同 IP 两陈述,商家一致 → 显商家,不一致 → 只显角色", () => {
+    // 同商家(vps_geofeeds + vps_providers 都说 Contabo):折叠成一条带商家
+    const same = chipsOf({
+      service: [stmt("vps_geofeeds", "vps", "Contabo"), stmt("vps_providers", "vps", "Contabo")],
+    });
+    expect(same).toHaveLength(1);
+    expect(same[0].label).toBe("VPS · Contabo");
+    expect(same[0].detail).toBe("vps_geofeeds · Contabo\nvps_providers · Contabo");
+    // 商家不一致(QuickPacket 文件里的 VirMach 前缀,行归发布方):只显 VPS
+    const diff = chipsOf({
+      service: [stmt("vps_geofeeds", "vps", "QuickPacket"), stmt("vps_providers", "vps", "VirMach")],
+    });
+    expect(diff).toHaveLength(1);
+    expect(diff[0].label).toBe("VPS");
+  });
+
   it("service cdn(#821):厂商一致 → 正文 = `CDN · 厂商`", () => {
     const got = chipsOf({ service: [stmt("cdn_edges", "cdn", "Cloudflare")] });
     expect(got[0].label).toBe("CDN · Cloudflare");
