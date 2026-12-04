@@ -1,7 +1,8 @@
 import type { ClassificationAssessment } from "../api";
 import {
-  classLabel, verdictLabelKey, VERDICT_STYLE, confTextColor, ALGORITHM_ICONS,
+  classLabel, verdictLabelKey, VERDICT_STYLE, confTextColor,
 } from "./threatDisplay";
+import { AlgorithmIcon } from "./AlgorithmIcon";
 import { useI18n } from "../i18n";
 import { SourceDetailRow } from "./SourceDetailRow";
 
@@ -19,7 +20,8 @@ export function ClassificationBlock({ type, ca }: { type: string; ca: Classifica
           {t(verdictLabelKey(ca.verdict))}
         </span>
         <span className={`text-xs ${confTextColor(ca.confidence)}`}>{ca.confidence}</span>
-        <span className="text-xs text-muted-foreground">{ALGORITHM_ICONS[ca.algorithm] ?? ca.algorithm}</span>
+        {/* #854:emoji 算法标记换 AlgorithmIcon(lucide 线性图标 + 两语算法名) */}
+        <AlgorithmIcon algo={ca.algorithm} />
         {ca.corroborated && (
           <span className="text-xs text-amber-400" title={t("common.corroboratedTitle")}>{t("common.corroborated")}</span>
         )}

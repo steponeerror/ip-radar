@@ -236,7 +236,7 @@ export default function AdminPage() {
           <button
             type="submit"
             disabled={busy}
-            className="mt-4 w-full rounded-lg bg-emerald-500 px-5 py-2 text-sm font-semibold text-zinc-950 transition-transform hover:scale-[1.02] active:scale-[0.98] disabled:opacity-50"
+            className="mt-4 w-full rounded-lg bg-emerald-500 px-5 py-2 text-sm font-semibold text-zinc-950 transition-colors hover:bg-emerald-600 active:scale-[0.98] disabled:opacity-50"
           >
             {t("admin.login")}
           </button>

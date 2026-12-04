@@ -38,7 +38,7 @@ export function IpInput({ onQuery, loading, progress, disabled }: IpInputProps) 
       <button
         type="submit"
         disabled={loading || disabled}
-        className="relative self-end overflow-hidden rounded-lg bg-emerald-500 px-5 py-2 text-sm font-semibold text-zinc-950 transition-transform hover:scale-[1.02] active:scale-[0.98] disabled:opacity-50 disabled:pointer-events-none"
+        className="relative self-end overflow-hidden rounded-lg bg-emerald-500 px-5 py-2 text-sm font-semibold text-zinc-950 transition-colors hover:bg-emerald-600 active:scale-[0.98] disabled:opacity-50 disabled:pointer-events-none"
       >
         {loading && (
           <span className="absolute inset-x-0 bottom-0 h-0.5">

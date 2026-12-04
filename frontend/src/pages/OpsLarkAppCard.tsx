@@ -282,7 +282,7 @@ export default function OpsLarkAppCard({ larkApp, onChanged, onUnauthorized }: P
             type="button"
             disabled={busy || !complete}
             onClick={save}
-            className="rounded-md bg-emerald-500 px-4 py-1.5 text-xs font-semibold text-zinc-950 transition-transform hover:scale-[1.02] disabled:cursor-not-allowed disabled:opacity-40"
+            className="rounded-md bg-emerald-500 px-4 py-1.5 text-xs font-semibold text-zinc-950 transition-colors hover:bg-emerald-600 disabled:cursor-not-allowed disabled:opacity-40"
           >
             {t("ops.notify.larkApp.save")}
           </button>

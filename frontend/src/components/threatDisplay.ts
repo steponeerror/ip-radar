@@ -15,11 +15,8 @@ export function localizeScannerLabel(
   return t("class.scannerSelfDeclared", { vendor: m[1] });
 }
 
-export function confColor(conf: number): string {
-  if (conf >= 70) return "bg-emerald-500";
-  if (conf >= 30) return "bg-amber-500";
-  return "bg-red-500";
-}
+// confColor(色点底色)已随 #854 色点退役删除——emerald 是唯一强调色、amber 是
+// 降级警告色,不做装饰(规范 §四 原则 2);置信度语义由 confTextColor 数字承担。
 
 export function confTextColor(conf: number): string {
   if (conf >= 70) return "text-emerald-400";
@@ -42,14 +39,9 @@ export const VERDICT_RANK: Record<string, number> = {
   malicious: 3, suspicious: 2, benign: 1, informational: 0, clean: 0, reserved: 0,
 };
 
-export const ALGORITHM_ICONS: Record<string, string> = {
-  cascade: "🔑",
-  voting: "📊",
-  logodds: "σ",
-  authority: "🏛️",
-  specificity: "🎯",
-  corroboration: "🤝",
-};
+// 算法图标与名词条已并入 AlgorithmIcon.tsx 的单一 ALGORITHMS 表
+// (#854 评审修批 S-3/P2-3b:旧两张平行表键集相同,合成一张搬进出口组件,
+// cascade/pcr6 统一 algorithm.legacy;本文件不再依赖 lucide-react)。
 
 // C1 legend-grade semantics: what each merge algorithm's confidence number
 // MEANS. Covers exactly the four live algorithms; legacy cascade/pcr6
