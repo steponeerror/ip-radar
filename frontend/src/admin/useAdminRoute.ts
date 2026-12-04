@@ -7,15 +7,17 @@ import { useCallback, useEffect, useState } from "react";
 // 可测;hook 职责六条见设计稿 §A。
 export type AdminTabId = "sources" | "keys" | "tasks" | "ops" | "settings";
 
-// 每页合法子页表(设计稿 §A 1)。设置页 PR① 只挂 notify——不留「施工中」
-// 空页(设计稿 §F);PR② 改 ["providers","models","notify"] 并把缺省从
-// notify 改 providers(§4 PR② 清单第 7 条,一处改)。
-// 运营页表不含 "settings":设置子页是 ①→② 过渡态(旧 ConfigSection 暂留,
-// ② 拆走),不进地址栏合法集;goTo 允许瞬时写出超集(见 goTo 注),刷新 /
-// popstate 即被规范形改写回落轮次。
+// 每页合法子页表(设计稿 §A 1)。真源唯此一份(S-4,#817 评审):两页从这里
+// 派生,AdminPage 的 AdminTab 也指向 AdminTabId,tsc 在 goTo(id) 处抓漂移。
+// 设置页 PR② 起三项,缺省 = 第一项 providers(§4 PR② 清单第 7 条)。
+export const OPS_SUBS = ["rounds", "pending", "archive"] as const;
+export const SETTINGS_SUBS = ["providers", "models", "notify"] as const;
+export type OpsSubTabId = (typeof OPS_SUBS)[number];
+export type SettingsSubId = (typeof SETTINGS_SUBS)[number];
+
 const SUB_TABLE: Partial<Record<AdminTabId, readonly string[]>> = {
-  ops: ["rounds", "pending", "archive"],
-  settings: ["notify"],
+  ops: OPS_SUBS,
+  settings: SETTINGS_SUBS,
 };
 
 const TAB_IDS: readonly AdminTabId[] = ["sources", "keys", "tasks", "ops", "settings"];
@@ -28,7 +30,7 @@ export interface AdminRoute {
   tab: AdminTabId;
   /** 该页合法子页;null = 缺省(页面自取第一项)。 */
   sub: string | null;
-  /** 锚点(只对 tab=settings 有意义;不含前导 #)。 */
+  /** 锚点(只对 tab=settings & sub=providers 有意义;不含前导 #)。 */
   anchor: string | null;
 }
 
@@ -41,7 +43,13 @@ export function parseAdminUrl(search: string, hash: string): AdminRoute {
   const rawSub = params.get("sub");
   const sub = legal != null && rawSub != null && legal.includes(rawSub) ? rawSub : null;
   const rawAnchor = hash.startsWith("#") ? hash.slice(1) : hash;
-  const anchor = tab === "settings" && rawAnchor !== "" && ANCHOR_RE.test(rawAnchor) ? rawAnchor : null;
+  // 锚点只在 tab=settings & sub=providers 有意义(评审 S-5 收窄,设计稿 §A 1
+  // 本意;其他页的杂散 #x 规范形抹掉):goTo("settings","providers",pid) 是
+  // 唯一合法写出方
+  const anchor =
+    tab === "settings" && sub === "providers" && rawAnchor !== "" && ANCHOR_RE.test(rawAnchor)
+      ? rawAnchor
+      : null;
   return { tab, sub, anchor };
 }
 

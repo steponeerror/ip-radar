@@ -194,9 +194,14 @@ def status() -> dict:
     逐 provider key 状态 + 动态目录(catalog_source 显式动态/兜底)。"""
     cfg = read_config()
     keys = effective_keys()
+    # #815 PR②(§E 选项 1):env 兜底兑入的 pid 集合,出参标 from="env"
+    # (Q18:页面事先写明「来自环境变量、不能改」;盘上键标 "config" 可清除。
+    # 兜底原文「别家 env 归 pi-ai 请求期」——env 行只可能是 zai 的 api_key)
+    env_fallback: set[str] = set()
     zai_env = os.environ.get("ZAI_CODING_CN_API_KEY", "").strip()
     if zai_env and _PROVIDER_ID not in keys:
         keys[_PROVIDER_ID] = zai_env  # zai env 兜底链(#140 不动);别家 env 归 pi-ai 请求期
+        env_fallback.add(_PROVIDER_ID)
     cat, source = catalog()
     return {
         "model_health": _qualified(cfg.get("model_health")
@@ -205,7 +210,8 @@ def status() -> dict:
         "model_discover": _qualified(cfg.get("model_discover")
                                      or os.environ.get("OPS_MODEL_DISCOVER", "").strip()
                                      or _MODEL_DEFAULTS["discover"].partition("/")[2]),
-        "api_keys": {pid: {"configured": True, "tail4": key[-4:]}
+        "api_keys": {pid: {"configured": True, "tail4": key[-4:],
+                          "from": "env" if pid in env_fallback else "config"}
                      for pid, key in sorted(keys.items())},
         # tool_keys 同型遮蔽(configured+tail4,沿 api_keys 面;只报配置面——
         # env 兑底通道经 spawn 继承透传,不在状态面伪装已配置)
