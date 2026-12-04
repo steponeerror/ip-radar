@@ -18,7 +18,7 @@ export const serviceChipKey = (role: string) => `${SERVICE_CHIP_KEY_PREFIX}${rol
 // 可布尔(is_*),service 恒字符串,此处 String() 收窄。
 export function foldServiceStatements(
   stmts: AssetStatement[],
-): { value: string; detail: string }[] {
+): { value: string; provider: string | null; detail: string }[] {
   const byRole = new Map<string, AssetStatement[]>();
   for (const s of stmts) {
     const v = String(s.value);
@@ -26,8 +26,16 @@ export function foldServiceStatements(
     g.push(s);
     byRole.set(v, g);
   }
-  return [...byRole].map(([value, group]) => ({
-    value,
-    detail: group.map((s) => `${s.source} · ${s.native_type ?? s.value}`).join("\n"),
-  }));
+  return [...byRole].map(([value, group]) => {
+    // provider(#821):同角色全部证人 native_type 一致才给出该值;不一致(罕见)
+    // → null(正文只显角色,厂商全列悬停——宁少算,不挑赢家);native_type
+    // 缺席 = 无厂商证据,同 null。证人串(detail)不变,证据不灭失。
+    const first = group[0].native_type;
+    const provider = first && group.every((s) => s.native_type === first) ? first : null;
+    return {
+      value,
+      provider,
+      detail: group.map((s) => `${s.source} · ${s.native_type ?? s.value}`).join("\n"),
+    };
+  });
 }

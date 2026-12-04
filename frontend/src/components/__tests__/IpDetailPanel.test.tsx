@@ -200,19 +200,19 @@ describe("service chip 折并(grill 2026-10-11 五裁 b/a/a/a/a)", () => {
       service: [svc("dns_public", "dns", "google"),
                  svc("infra_services", "dns", "Google Public DNS")],
     } as LookupResult["attributes"] }} />);
-    // 单 chip 裸角色词;证人不灭失,全在悬停
-    expect(screen.getAllByText("dns")).toHaveLength(1);
-    const chip = screen.getByText("dns");
+    // 单 chip;i18n 角色词(#821:两证人厂商不一致 → 正文不带厂商);证人不灭失,全在悬停
+    expect(screen.getAllByText("DNS")).toHaveLength(1);
+    const chip = screen.getByText("DNS");
     expect(chip.getAttribute("title")).toContain("dns_public · google");
     expect(chip.getAttribute("title")).toContain("infra_services · Google Public DNS");
   });
 
-  it("单证人同形态:裸角色词,厂商进悬停(无 ≥2 特例)", () => {
+  it("单证人同形态:厂商进正文(#821),证人串进悬停(无 ≥2 特例)", () => {
     renderWithI18n(<IpDetailPanel r={{ ...r, attributes: {
       service: [svc("cdn_edges", "cdn", "CloudFront")],
     } as LookupResult["attributes"] }} />);
-    expect(screen.getAllByText("cdn")).toHaveLength(1);
-    expect(screen.getByText("cdn").getAttribute("title")).toBe("cdn_edges · CloudFront");
+    expect(screen.getAllByText("CDN · CloudFront")).toHaveLength(1);  // #821 正文 = 角色 · 厂商
+    expect(screen.getByText("CDN · CloudFront").getAttribute("title")).toBe("cdn_edges · CloudFront");
   });
 
   it("异值各立 chip", () => {
@@ -220,8 +220,8 @@ describe("service chip 折并(grill 2026-10-11 五裁 b/a/a/a/a)", () => {
       service: [svc("infra_services", "dns", "Google Public DNS"),
                  svc("infra_services", "ntp", "Google NTP")],
     } as LookupResult["attributes"] }} />);
-    expect(screen.getByText("dns")).toBeInTheDocument();
-    expect(screen.getByText("ntp")).toBeInTheDocument();
+    expect(screen.getByText("DNS · Google Public DNS")).toBeInTheDocument();  // #821 正文带厂商
+    expect(screen.getByText("NTP · Google NTP")).toBeInTheDocument();
   });
 });
 
