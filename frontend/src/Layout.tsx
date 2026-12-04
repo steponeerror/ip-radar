@@ -31,15 +31,10 @@ function useWarmupGate(): boolean {
   return open;
 }
 
-export default function Layout({
-  page,
-  onNavigate,
-  children,
-}: {
-  page: "lookup";
-  onNavigate: (p: "lookup") => void;
-  children: ReactNode;
-}) {
+export default function Layout({ children }: { children: ReactNode }) {
+  // #845:壳顶单 tab 导航退役(page/onNavigate props 与 App 的 hash 路由一并删)
+  // ——只有一个「查询」、点了只回到自己的 nav 不给信息量;输入方式切换
+  // 在 LookupView 的分段控件(role=tablist)里。
   const { t } = useI18n();
   const warmGate = useWarmupGate();
   const [demo, setDemo] = useState(false);
@@ -58,7 +53,9 @@ export default function Layout({
   }, []);
 
   useEffect(() => {
-    // demo 模式探测(getPublicDemo 缓存/失败=false):藏数据源导航、页内更新入口,挂演示横幅
+    // demo 模式探测(getPublicDemo 缓存/失败=false):挂演示横幅;修批 S-3:
+    // 公开壳已无任何导航(数据源导航随 #845 退役),更新入口由 !demo 守在
+    // VersionBanner 的渲染条件里
     getPublicDemo().then(setDemo).catch(() => {});
   }, []);
 
@@ -90,11 +87,6 @@ export default function Layout({
     }
   };
 
-  const navBtn = (p: "lookup") =>
-    `rounded-md px-4 py-2 text-sm font-medium transition-colors ${
-      page === p ? "bg-zinc-800 text-emerald-400" : "text-muted-foreground hover:text-zinc-300"
-    }`;
-
   // Task 9:TaskProvider 不再全局挂载 —— 公开页零任务上下文(匿名对
   // /api/events 的 401 重连循环随之消除),管理态在 AdminPage 登录壳内自挂。
   return (
@@ -114,12 +106,6 @@ export default function Layout({
               <LocaleSwitcher />
             </div>
           </div>
-          <nav className="mt-4">
-            <div className="flex gap-1 rounded-lg bg-zinc-900 p-1 sm:inline-flex">
-              <button type="button" className={navBtn("lookup")} onClick={() => onNavigate("lookup")}>{t("layout.nav.lookup")}</button>
-
-            </div>
-          </nav>
         </header>
         {demo && <DemoBanner />}
         {warmGate && !demo && (
@@ -129,14 +115,14 @@ export default function Layout({
           />
         )}
         {children}
+        {/* #845:去「© 2026 steponeerror」版权行(对访客没信息量);状态栏
+            数据(DbStatusBar)与 GitHub/Desktop 链接保留 */}
         <footer className="mt-10 flex items-center justify-center gap-2 text-xs text-muted-foreground">
-          <span>© 2026 steponeerror</span>
-          <span aria-hidden="true">·</span>
           <a
             href="https://github.com/steponeerror/ip-radar-desktop"
             target="_blank"
             rel="noopener noreferrer"
-            className="text-muted-foreground transition-colors hover:text-zinc-300"
+            className="inline-flex min-h-6 min-w-6 items-center justify-center text-muted-foreground transition-colors hover:text-zinc-300"
           >
             Desktop
           </a>
@@ -146,7 +132,7 @@ export default function Layout({
             target="_blank"
             rel="noopener noreferrer"
             aria-label="GitHub"
-            className="text-muted-foreground transition-colors hover:text-zinc-300"
+            className="inline-flex min-h-6 min-w-6 items-center justify-center text-muted-foreground transition-colors hover:text-zinc-300"
           >
             <svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor" aria-hidden="true">
               <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z" />

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";import { IpInput } from "./components/IpInput";
+import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";import { IpInput } from "./components/IpInput";
 import { FileUpload } from "./components/FileUpload";
 import { ResultTable } from "./components/ResultTable";
 import { ExportCsv } from "./components/ExportCsv";
@@ -12,6 +12,9 @@ import { errorToBanner, outcomeToBanner, type BannerError } from "./lib/lookupEr
 import { useI18n } from "./i18n";
 
 type InputTab = "text" | "file";
+
+// #845 空态「粘贴示例」:三个公共 DNS,纯示例数据,无情报含义
+const SAMPLE_IPS = ["8.8.8.8", "1.1.1.1", "9.9.9.9"];
 
 // api 层非 2xx 抛错统一带 e.status + e.code(信封语义码,见 api.ts throwApiError);
 // code==="warming" 才是 warming 门(no_sources 是另一种 503)。
@@ -255,21 +258,51 @@ function LookupViewInner() {
       && queryIps.every((line) => !line.includes("/"))
     ? queryIps : undefined;
 
+  // #845 空态给下一步(B3): IpInput 的 textarea 非受控(id=ips),直接写
+  // value + 聚焦,把视线带回输入框。只在文本 tab 渲染(修批 P1-1 选法 a:
+  // 文件 tab 下 #ips 不在 DOM,点了没反应、文案也失实——空态不渲染该分支,
+  // 上传面板自带提示),因此无需切 tab 逻辑。
+  const pasteSample = () => {
+    const el = document.getElementById("ips") as HTMLTextAreaElement | null;
+    if (!el) return;
+    el.value = SAMPLE_IPS.join("\n");
+    el.focus();
+  };
+
+  // #845 修批 P2-2:role=tab 对读屏用户承诺左右箭头切换(WAI-ARIA APG);
+  // 两段来回,焦点跟随(roving tabindex:未选中段 tabIndex=-1)。
+  const onTabKeyDown = (e: ReactKeyboardEvent, key: InputTab) => {
+    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+    e.preventDefault();
+    const next: InputTab = key === "text" ? "file" : "text";
+    setTab(next);
+    document.getElementById(`lookup-tab-${next}`)?.focus();
+  };
+
   return (
     <div className="space-y-6">
       {/* Input Section */}
       <section>
         <WarmupBanner />
         <div className="flex items-center gap-3">
-          <div className="flex gap-1 rounded-lg bg-zinc-900 p-1">
+          {/* #845 分段控件:选中实心填充,未选中描边;tab 语义补齐
+              (旧样式与壳顶退役的单 tab 同貌,分不清谁在切换什么) */}
+          <div className="flex gap-1" role="tablist" aria-label={t("lookup.tab.list")}>
             {(["text", "file"] as const).map((tabKey) => (
               <button
                 key={tabKey}
+                id={`lookup-tab-${tabKey}`}
+                type="button"
+                role="tab"
+                aria-selected={tab === tabKey}
+                aria-controls="lookup-tabpanel"
+                tabIndex={tab === tabKey ? 0 : -1}
                 onClick={() => setTab(tabKey)}
-                className={`rounded-md px-4 py-2 text-sm font-medium transition-colors ${
+                onKeyDown={(e) => onTabKeyDown(e, tabKey)}
+                className={`rounded-md px-4 py-2 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
                   tab === tabKey
-                    ? "bg-zinc-800 text-emerald-400"
-                    : "text-muted-foreground hover:text-zinc-300"
+                    ? /* 修批 S-1:补 border 与未选中段同高(透明边) */ "border border-transparent bg-primary text-primary-foreground"
+                    : "border border-zinc-700 text-muted-foreground hover:text-zinc-200"
                 }`}
               >
                 {tabKey === "text" ? t("lookup.tab.text") : t("lookup.tab.file")}
@@ -280,11 +313,11 @@ function LookupViewInner() {
 
         <div className="mt-3">
           {tab === "text" ? (
-            <div className="fade-in">
+            <div className="fade-in" id="lookup-tabpanel" role="tabpanel" aria-labelledby="lookup-tab-text">
               <IpInput onQuery={handleQuery} loading={loading} progress={progress} disabled={warming} />
             </div>
           ) : (
-            <div className="fade-in">
+            <div className="fade-in" id="lookup-tabpanel" role="tabpanel" aria-labelledby="lookup-tab-file">
               <FileUpload onUpload={handleUpload} loading={loading} progress={progress} disabled={warming} />
             </div>
           )}
@@ -293,13 +326,16 @@ function LookupViewInner() {
 
       {/* Results Section */}
       <section>
-        <div className="mb-3 flex items-center justify-between">
+        {/* #845 修批 P2-4:min-h-9 钉住头部行高——导出钮条件渲染(0 行不渲染),
+            无此行高则 0 行(20px h2)与有行(36px 钮)之间头部上下跳 16px */}
+        <div className="mb-3 flex min-h-9 items-center justify-between">
           <h2 className="text-sm font-medium text-zinc-400">
             {realRows.length > 0
               ? t("lookup.resultsCount", { n: realRows.length.toLocaleString() })
               : t("lookup.results")}
           </h2>
-          <ExportCsv results={realRows} disabled={streamingNow} />
+          {/* #845:0 行不渲染导出钮(旧版灰着,点击目标无意义) */}
+          {realRows.length > 0 && <ExportCsv results={realRows} disabled={streamingNow} />}
         </div>
 
         {loading && progress && (
@@ -368,9 +404,21 @@ function LookupViewInner() {
             streaming={streamingNow}
           />
         ) : (
-          <div className="flex h-48 items-center justify-center rounded-lg border border-zinc-800 text-sm text-muted-foreground">
-            {t("lookup.noResults")}
-          </div>
+          // #845 空态给下一步(B3):不止「暂无结果」,给文案 + 粘贴示例钮;
+          // 修批 P1-1 选法 (a):只在文本 tab 渲染,文件 tab 不出空态
+          // (上传面板自带提示);修批 P2-1:text-muted-foreground(4.5:1)
+          tab === "text" && (
+            <div className="flex h-48 flex-col items-center justify-center gap-3 rounded-lg border border-zinc-800 text-sm text-muted-foreground">
+              <span>{t("lookup.empty.hint")}</span>
+              <button
+                type="button"
+                onClick={pasteSample}
+                className="rounded-lg border border-zinc-700 px-4 py-2 text-sm font-medium text-zinc-300 transition-colors hover:bg-zinc-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                {t("lookup.empty.pasteSample")}
+              </button>
+            </div>
+          )
         )}
       </section>
 
