@@ -1,5 +1,4 @@
-import { useEffect, useRef, useState } from "react";
-import { IpInput } from "./components/IpInput";
+import { useEffect, useRef, useState } from "react";import { IpInput } from "./components/IpInput";
 import { FileUpload } from "./components/FileUpload";
 import { ResultTable } from "./components/ResultTable";
 import { ExportCsv } from "./components/ExportCsv";
@@ -31,6 +30,9 @@ function LookupViewInner() {
   const { t } = useI18n();
   const [tab, setTab] = useState<InputTab>("text");
   const [results, setResults] = useState<LookupResult[]>([]);
+  // #827 流式上屏:查询进行中逐行接 row 事件;非 null 时接管表格显示(含
+  // 占位 null 槽),流结束后置回 null 交还给 results(StreamOutcome 整体替换)。
+  const [streamRows, setStreamRows] = useState<(LookupResult | null)[] | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<BannerError | null>(null);
   const [skipped, setSkipped] = useState<{ invalid: number } | null>(null);
@@ -41,6 +43,60 @@ function LookupViewInner() {
     invalid: number;
   } | null>(null);
   const { warming, recheck } = useWarming();
+
+  // #827:row 事件先入 pendingRef,50ms 批量提交一次 setState——几千行时
+  // 避免每行一次重排(任务书性能项)。streamTotalRef 跟踪 total(占位槽
+  // 总数),queryIpsRef 记住文本路径的输入清单(占位行首列显 IP;文件路径
+  // 拿不到清单,占位行只显序号)。
+  const pendingRowsRef = useRef<Map<number, LookupResult>>(new Map());
+  const flushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const streamTotalRef = useRef(0);
+  // 文本路径的输入清单(占位行首列显 IP;文件路径拿不到清单 → null,占位行只显
+  // 序号)。用 state 不用 ref:render 期要读它(react-hooks/refs 禁 render 读 ref)。
+  const [queryIps, setQueryIps] = useState<string[] | null>(null);
+
+  const flushPendingRows = () => {
+    flushTimerRef.current = null;
+    const batch = pendingRowsRef.current;
+    if (batch.size === 0) return;
+    pendingRowsRef.current = new Map();
+    setStreamRows((prev) => {
+      let len = streamTotalRef.current;
+      for (const idx of batch.keys()) len = Math.max(len, idx + 1);
+      const base = prev ?? [];
+      const arr: (LookupResult | null)[] = new Array(Math.max(len, base.length)).fill(null);
+      for (let i = 0; i < base.length; i++) arr[i] = base[i];
+      for (const [idx, r] of batch) arr[idx] = r;
+      return arr;
+    });
+  };
+
+  const handleStreamRow = (idx: number, result: LookupResult) => {
+    pendingRowsRef.current.set(idx, result);
+    if (flushTimerRef.current == null) {
+      flushTimerRef.current = setTimeout(flushPendingRows, 50);
+    }
+  };
+
+  // 进度事件顺带更新占位槽总数:start/progress 先于/后于 row 都不炸
+  // (flush 按 max(total, idx+1) 定长)。
+  const handleStreamProgress = (p: Progress) => {
+    streamTotalRef.current = p.total;
+    setProgress(p);
+    setStreamRows((prev) => {
+      if (prev !== null && prev.length >= p.total) return prev;
+      const base = prev ?? [];
+      return [...base, ...new Array(Math.max(0, p.total - base.length)).fill(null)];
+    });
+  };
+
+  // 卸载时清掉未触发的 flush 定时器(行事件随组件销毁,不再有意义)。
+  useEffect(
+    () => () => {
+      if (flushTimerRef.current != null) clearTimeout(flushTimerRef.current);
+    },
+    [],
+  );
 
   // U1:done.error / done.code 经 outcomeToBanner 映射为 i18n 主行;
   // fallbackKey = 调用方已本地化的 failMsg 键。
@@ -73,6 +129,15 @@ function LookupViewInner() {
     setError(null);
     setSkipped(null);
     setProgress(null);
+    // #827:新一轮查询重置流式状态;旧 results 保留在屏上,直到第一条
+    // row 到达才换成流式视图(与旧「查询中旧结果不清」行为一致)。
+    pendingRowsRef.current.clear();
+    streamTotalRef.current = 0;
+    if (flushTimerRef.current != null) {
+      clearTimeout(flushTimerRef.current);
+      flushTimerRef.current = null;
+    }
+    setStreamRows(null);
     try {
       for (let attempt = 0; ; attempt++) {
         try {
@@ -104,11 +169,24 @@ function LookupViewInner() {
     } finally {
       setLoading(false);
       setProgress(null);
+      // 流结束:占位视图退役,交还给 applyOutcome 已 setResults 的完整数组
+      // (含 stream_truncated 时已回来的部分行——整体替换、不清空)。
+      if (flushTimerRef.current != null) {
+        clearTimeout(flushTimerRef.current);
+        flushTimerRef.current = null;
+      }
+      pendingRowsRef.current.clear();
+      setStreamRows(null);
     }
   };
 
-  const handleQuery = (ips: string[]) =>
-    runLookup(() => queryIpsStream(ips, setProgress), "lookup.queryFailed");
+  const handleQuery = (ips: string[]) => {
+    setQueryIps(ips);
+    return runLookup(
+      () => queryIpsStream(ips, handleStreamProgress, handleStreamRow),
+      "lookup.queryFailed",
+    );
+  };
 
   // ?ip= 深链:挂载时自动查询一次。仅读一次参数,不随路由变化重复触发。
   // handleQueryRef 持挂载帧闭包(挂载时即最新);effect [] 只跑一次,
@@ -123,8 +201,19 @@ function LookupViewInner() {
     if (ip != null) handleQueryRef.current([ip]);
   }, []);
 
-  const handleUpload = (file: File) =>
-    runLookup(() => uploadFileStream(file, setProgress), "lookup.uploadFailed");
+  const handleUpload = (file: File) => {
+    setQueryIps(null);   // 文件路径拿不到输入清单,占位行只显序号
+    return runLookup(
+      () => uploadFileStream(file, handleStreamProgress, handleStreamRow),
+      "lookup.uploadFailed",
+    );
+  };
+
+  // #827:屏上表格行 = 流式视图(含 null 占位槽)或最终结果;
+  // 头部计数/汇总/导出只按已回来的行(realRows)。
+  const tableRows = streamRows ?? results;
+  const realRows = tableRows.filter((r): r is LookupResult => r !== null);
+  const streamingNow = streamRows !== null;
 
   return (
     <div className="space-y-6">
@@ -166,11 +255,11 @@ function LookupViewInner() {
       <section>
         <div className="mb-3 flex items-center justify-between">
           <h2 className="text-sm font-medium text-zinc-400">
-            {results.length > 0
-              ? t("lookup.resultsCount", { n: results.length.toLocaleString() })
+            {realRows.length > 0
+              ? t("lookup.resultsCount", { n: realRows.length.toLocaleString() })
               : t("lookup.results")}
           </h2>
-          <ExportCsv results={results} />
+          <ExportCsv results={realRows} disabled={streamingNow} />
         </div>
 
         {loading && progress && (
@@ -227,13 +316,17 @@ function LookupViewInner() {
           </div>
         )}
 
-        {loading && results.length === 0 ? (
+        {loading && tableRows.length === 0 ? (
           <div className="flex h-48 flex-col items-center justify-center gap-3 rounded-lg border border-zinc-800">
             <div className="h-5 w-5 animate-spin rounded-full border-2 border-emerald-500 border-t-transparent" />
             <span className="text-sm text-zinc-500">{t("lookup.waiting")}</span>
           </div>
-        ) : results.length > 0 ? (
-          <ResultTable results={results} />
+        ) : tableRows.length > 0 ? (
+          <ResultTable
+            results={tableRows}
+            placeholderIps={streamingNow ? queryIps ?? undefined : undefined}
+            streaming={streamingNow}
+          />
         ) : (
           <div className="flex h-48 items-center justify-center rounded-lg border border-zinc-800 text-sm text-zinc-600">
             {t("lookup.noResults")}

@@ -4,11 +4,13 @@ import { useI18n } from "../i18n";
 
 interface ExportCsvProps {
   results: LookupResult[];
+  // #827:流进行中强制禁用(避免导出半截);流结束后由调用方传 false。
+  disabled?: boolean;
 }
 
-export function ExportCsv({ results }: ExportCsvProps) {
+export function ExportCsv({ results, disabled: disabledProp }: ExportCsvProps) {
   const { t } = useI18n();
-  const disabled = results.length === 0;
+  const disabled = results.length === 0 || disabledProp === true;
 
   // 点击时才构建全量 CSV(几十 MB 级),不再随 results 变化预构建
   const handleExport = () => {

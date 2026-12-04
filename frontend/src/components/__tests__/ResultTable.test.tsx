@@ -506,3 +506,62 @@ describe("VerdictCell informational demotion (A1)", () => {
     expect(within(tds[5]).getByText("Malicious")).toBeInTheDocument();
   });
 });
+
+describe("ResultTable placeholder rows (#827 streaming)", () => {
+  const renderStreaming = (props?: Partial<Parameters<typeof ResultTable>[0]>) =>
+    renderWithI18n(
+      <ResultTable
+        results={props?.results ?? [null, lowConf, null]}
+        placeholderIps={props?.placeholderIps}
+        streaming={props?.streaming}
+      />,
+    );
+
+  it("renders a placeholder row (IP label + Querying, aria-busy) for null slots", () => {
+    renderStreaming({ placeholderIps: ["9.9.9.9"] });
+    expect(screen.getByText("9.9.9.9")).toBeInTheDocument();
+    expect(screen.getByText("#3")).toBeInTheDocument();   // 无清单槽位只显序号
+    expect(screen.getAllByText("Querying…")).toHaveLength(2);
+    const ph = screen.getByText("9.9.9.9").closest("tr")!;
+    expect(ph).toHaveAttribute("aria-busy", "true");
+    expect(within(ph).getByText("Querying…")).toBeInTheDocument();
+  });
+
+  it("falls back to #idx labels when no input list is given", () => {
+    renderStreaming();
+    expect(screen.getByText("#1")).toBeInTheDocument();
+    expect(screen.getByText("#3")).toBeInTheDocument();
+    expect(screen.getAllByText("Querying…")).toHaveLength(2);
+  });
+
+  it("marks the table container aria-busy while streaming", () => {
+    const { container } = renderStreaming({ streaming: true });
+    expect(container.querySelector("[aria-busy='true']")).not.toBeNull();
+    const { container: c2 } = renderStreaming();
+    expect(c2.querySelector("div[aria-busy]")).toBeNull();
+  });
+
+  it("pushes placeholders after real rows when a sort is active, keeps input order otherwise", () => {
+    // 无视图态:占位保持输入位置(1、3)
+    const { unmount } = renderStreaming({ placeholderIps: ["9.9.9.1", "203.0.113.5", "9.9.9.3"] });
+    const order = () =>
+      screen.getAllByRole("row").slice(1).map((r) => r.querySelector("td")?.textContent);
+    expect(order()).toEqual(["9.9.9.1", "203.0.113.5", "9.9.9.3"]);
+    unmount();
+    // 排序激活:占位退到真实行后面(无字段可排序)
+    renderStreaming({ placeholderIps: ["9.9.9.1", "203.0.113.5", "9.9.9.3"] });
+    fireEvent.click(screen.getByRole("columnheader", { name: "IP" }));
+    expect(order()).toEqual(["203.0.113.5", "9.9.9.1", "9.9.9.3"]);
+  });
+
+  it("summary counts skip placeholder rows", () => {
+    const highConf: LookupResult = {
+      ip: "203.0.113.5", country: mf("US"), city: mf("Mountain View"), asn: mf(64500),
+      as_name: mf("Example"), ip_range: mf("203.0.113.0/24"),
+      is_isp: false, classifications: {},
+    };
+    renderWithI18n(<ResultTable results={[null, highConf, null]} placeholderIps={["9.9.9.1", "203.0.113.5", "9.9.9.3"]} />);
+    // SummaryBar 只看已回来的行:1 条全高置信
+    expect(screen.getByText("All 1 geo/ASN high conf")).toBeInTheDocument();
+  });
+});
