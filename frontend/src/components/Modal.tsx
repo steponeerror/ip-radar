@@ -33,7 +33,7 @@ export function Modal({ open, title, onClose, children, closeLabel }: ModalProps
           <div className="mb-4 text-sm text-zinc-400">{children}</div>
           <DialogClose
             type="button"
-            className="rounded-lg bg-emerald-500 px-5 py-2 text-sm font-semibold text-zinc-950 transition-transform hover:scale-[1.02] active:scale-[0.98]"
+            className="rounded-lg bg-emerald-500 px-5 py-2 text-sm font-semibold text-zinc-950 transition-colors hover:bg-emerald-600 active:scale-[0.98]"
           >
             {closeLabel ?? t("modal.close")}
           </DialogClose>

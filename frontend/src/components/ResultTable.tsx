@@ -1,4 +1,5 @@
 import { useState, useMemo, Fragment } from "react";
+import { CircleHelp } from "lucide-react";
 import { apiFetch, isUnauthorized, type LookupResult } from "../api";
 import {
   confTextColor, VERDICT_STYLE, VERDICT_RANK, verdictLabelKey,
@@ -405,19 +406,49 @@ function ScoredCell({
 
 const PAGE_SIZE_OPTIONS = [20, 50, 100, 200];
 
+// #854:图例展开态持久化键(与 SourcesPage 组展开同习惯,ipradar.* 前缀);
+// 缺省(无键/存储不可用)= 收起。
+const LEGEND_LS_KEY = "ipradar.legend.open";
+
 // C1: one compact line explaining what each algorithm's conf number means.
 // Static — legend-grade entries (plain sentence), never icon-only.
 // #846 M3:原 badge 是几何符号/emoji 混排(σ P / ▮ share / ★ r / ◇ fixed),换人话句子。
 // #852 评审修批 P2-3:色点退役(emerald/amber 不作装饰,面板里无对应标记)。
+// #854 M3:默认收起(#846 审计遗留),只留「? 算法说明」一个 aria-expanded 按钮,
+// 展开后才是上面的文字说明;收起态说明文字不在 DOM。
 export function ScoreLegend() {
   const { t } = useI18n();
+  const [open, setOpen] = useState(() => {
+    try { return localStorage.getItem(LEGEND_LS_KEY) === "1"; } catch { return false; }
+  });
+  const toggle = () => {
+    setOpen((prev) => {
+      const next = !prev;
+      try { localStorage.setItem(LEGEND_LS_KEY, next ? "1" : "0"); } catch { /* ignore */ }
+      return next;
+    });
+  };
   return (
-    <div className="mb-1 flex flex-wrap gap-3 text-xs text-muted-foreground">
-      {Object.entries(SCORE_SEMANTICS).map(([algo, s]) => (
-        <span key={algo} title={t(s.key)}>
-          {t(s.key)}
-        </span>
-      ))}
+    <div className="mb-1 text-xs text-muted-foreground">
+      <button
+        type="button"
+        onClick={toggle}
+        aria-expanded={open}
+        aria-controls="score-legend"
+        className="inline-flex items-center gap-1 rounded px-1 py-0.5 transition-colors hover:text-zinc-300 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+      >
+        <CircleHelp size={12} aria-hidden />
+        {t("resultTable.legendToggle")}
+      </button>
+      {open && (
+        <div id="score-legend" className="mt-1 flex flex-wrap gap-3">
+          {Object.entries(SCORE_SEMANTICS).map(([algo, s]) => (
+            <span key={algo} title={t(s.key)}>
+              {t(s.key)}
+            </span>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -774,7 +805,16 @@ export function ResultTable({ results, placeholderIps, streaming }: ResultTableP
                     onClick={() => handleSort(col.key)}
                     onKeyDown={(e) => activateOnKey(e, () => handleSort(col.key))}
                     tabIndex={0}
-                    aria-sort={sortKey === col.key ? (sortAsc ? "ascending" : "descending") : "none"}
+                    // #854(评审 #852 范围外观察,报告 :108):「低置信优先」激活时实际
+                    // 排序绕过 sortKey(上方 sorted 的 lowestConfidence 升序),th 的
+                    // aria-sort 却仍报旧 sortKey——读屏拿到失实排序态。修复:激活时把
+                    // ascending 钉在判定列(低置信 = 融合判定置信的概念列),其余 none;
+                    // 排序键视图照旧。
+                    aria-sort={
+                      disagreementsFirst
+                        ? (col.key === "verdict" ? "ascending" : "none")
+                        : (sortKey === col.key ? (sortAsc ? "ascending" : "descending") : "none")
+                    }
                     // 规范 §四 D-13(#836):本 th 贴在 overflow-auto 滚动容器
                     // (本文件 :703 附近)顶/左缘,外画焦点环会被裁——同
                     // #817 评审 S-8 的 SubNav 解法,改内画轮廓不被裁。

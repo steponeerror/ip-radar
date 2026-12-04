@@ -1,3 +1,7 @@
+import {
+  ChartColumn, Crosshair, Handshake, KeyRound, Landmark, Sigma,
+  type LucideIcon,
+} from "lucide-react";
 import type { LookupResult, ThreatSummary } from "../api";
 
 // scanner_ranges 自报段标签本地化(2026-10-26 用户裁定):后端冻结格式
@@ -15,11 +19,8 @@ export function localizeScannerLabel(
   return t("class.scannerSelfDeclared", { vendor: m[1] });
 }
 
-export function confColor(conf: number): string {
-  if (conf >= 70) return "bg-emerald-500";
-  if (conf >= 30) return "bg-amber-500";
-  return "bg-red-500";
-}
+// confColor(色点底色)已随 #854 色点退役删除——emerald 是唯一强调色、amber 是
+// 降级警告色,不做装饰(规范 §四 原则 2);置信度语义由 confTextColor 数字承担。
 
 export function confTextColor(conf: number): string {
   if (conf >= 70) return "text-emerald-400";
@@ -42,13 +43,28 @@ export const VERDICT_RANK: Record<string, number> = {
   malicious: 3, suspicious: 2, benign: 1, informational: 0, clean: 0, reserved: 0,
 };
 
-export const ALGORITHM_ICONS: Record<string, string> = {
-  cascade: "🔑",
-  voting: "📊",
-  logodds: "σ",
-  authority: "🏛️",
-  specificity: "🎯",
-  corroboration: "🤝",
+// #854:算法标识三套并存(emoji、表格/面板色点、面板图标)统一为 lucide 线性图标
+// 一套,色点去掉(规范 §四 原则 2);出口组件 AlgorithmIcon.tsx 统一渲染并带
+// 两语算法名 title/aria-label。旧导出里的未知算法(如 pcr6)在组件里回退原串。
+export const ALGORITHM_ICONS: Record<string, LucideIcon> = {
+  cascade: KeyRound,
+  voting: ChartColumn,
+  logodds: Sigma,
+  authority: Landmark,
+  specificity: Crosshair,
+  corroboration: Handshake,
+};
+
+// #854:算法名两语词条键(AlgorithmIcon 的 title/aria-label 用;命名跟
+// SCORE_SEMANTICS 句子的主语:posterior/consensus/calibration/anchor,cascade 与
+// corroboration 是 retired/legacy 面,标「旧」)。旧导出未知算法无键 → 组件回退原串。
+export const ALGORITHM_NAME_KEYS: Record<string, string> = {
+  cascade: "algorithm.cascade",
+  voting: "algorithm.voting",
+  logodds: "algorithm.logodds",
+  authority: "algorithm.authority",
+  specificity: "algorithm.specificity",
+  corroboration: "algorithm.corroboration",
 };
 
 // C1 legend-grade semantics: what each merge algorithm's confidence number

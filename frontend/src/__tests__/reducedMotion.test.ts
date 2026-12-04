@@ -1,12 +1,14 @@
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
-import { describe, it, expect } from "vitest";
-
-// #846 M7:减弱动效 — prefers-reduced-motion 下停用旋转/脉冲/扩散/入场动画,
-// 并一处管全地停用 hover 缩放(主按钮 hover:scale-[1.02] ×14 处)。
+// #846 M7:减弱动效 — prefers-reduced-motion 下停用旋转/脉冲/扩散/入场动画。
 // 钉 CSS 规则存在(读 index.css 文本断言),防将来改样式时悄悄丢掉。
 // #852 评审修批:整条规则字面断言(注释单独满足不生效,P2-5);
 // 路径用 import.meta.dirname 同款写法(P2-5,process.cwd() 从仓根起跑会 ENOENT)。
+// #854:hover:scale-[1.02] ×14 处退役(主按钮 hover 只换背景色),index.css 的
+// [class*="hover:scale"] 规则随之删除;改钉源码巡检 —— 同 font_floor.test.ts
+// (G-11)同款:扫 src 下非测试源文件,命中数 0。
+
+import { readFileSync, readdirSync } from "node:fs";
+import { join, relative } from "node:path";
+import { describe, it, expect } from "vitest";
 
 const css = readFileSync(join(import.meta.dirname, "../index.css"), "utf8");
 
@@ -28,11 +30,29 @@ describe("#846 prefers-reduced-motion", () => {
     expect(block).toContain(".fade-in");
   });
 
-  // #852 评审 P1-1:Tailwind 4.3 的 scale-* 编译成独立 scale 属性,transform: none
-  // 碰不到它(实测修前 getComputedStyle(btn).scale = 1.02)——必须钉 scale: none 整条规则
-  it("reduce 下 hover 缩放停用([class*=\"hover:scale\"] 置 scale: none)", () => {
-    const block = reduceBlock();
-    expect(block).toContain('[class*="hover:scale"]:hover { scale: none; }');
-    expect(block).not.toContain("transform: none; }");
+  // #854:hover:scale-[ 已退役 —— 源码巡检钉 0(font_floor.test.ts 同款:
+  // TESTISH 排除测试文件,扫描面下限钉住防静默空集;变异核过:塞回一处
+  // hover:scale-[1.02] 本条即红)。index.css 里对应 reduce 规则已随失效目标
+  // 一并删除(残源即巡检对象,不再钉 CSS 规则)。
+  it("主按钮 hover 缩放已退役:hover:scale-[ 源码命中数 0", () => {
+    const SRC = join(import.meta.dirname, "..");
+    const TESTISH = /(^|[\\/])(__tests__|test)([\\/])|\.test\.[cm]?[jt]sx?$/;
+    const files: string[] = [];
+    const walk = (dir: string): void => {
+      for (const ent of readdirSync(dir, { withFileTypes: true })) {
+        const p = join(dir, ent.name);
+        if (ent.isDirectory()) {
+          walk(p);
+        } else if (/\.[cm]?[jt]sx?$/.test(ent.name) && !TESTISH.test(relative(SRC, p))) {
+          files.push(p);
+        }
+      }
+    };
+    walk(SRC);
+    expect(files.length, "扫描结果异常少:排除面过宽,巡检失效").toBeGreaterThanOrEqual(50);
+    expect(files.map((f) => relative(SRC, f)), "巡检未覆盖 Layout.tsx:排除面误伤了已知源文件")
+      .toContain("Layout.tsx");
+    const offenders = files.filter((f) => readFileSync(f, "utf8").includes("hover:scale-["));
+    expect(offenders.map((f) => relative(SRC, f)), "主按钮 hover 缩放已退役(#854),改 hover:bg-*:").toEqual([]);
   });
 });

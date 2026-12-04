@@ -178,6 +178,8 @@ describe("LookupView 503 self-correction", () => {
     await waitFor(() => expect(screen.getByText("boom")).not.toBeNull());
     expect(container.querySelector("[data-warmup]")).toBeNull();
     expect(screen.getByRole("button", { name: "Query" })).toBeEnabled();
+    // #854:错误红条补 role=alert(#852 评审范围外观察;条内无按钮,role 挂容器)
+    expect(screen.getByRole("alert")).toHaveTextContent("Query failed");
   });
 
   it("a 400 invalid_ip from a single query surfaces the backend message (信封迁移)", async () => {
