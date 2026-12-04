@@ -7,7 +7,9 @@ import type { MouseEvent } from "react";
 // - 单套 DOM,Tailwind 断点换方向:窄屏顶部横排可滚(border-b 下划线式,
 //   延续 #147 子 tab 视觉),md:(≥768px)起左侧竖排定宽 w-44,选中项左侧
 //   竖线(border-l-2)。断点依据:壳内容宽 max-w-6xl,768 去掉导航 176px
-//   后设置行仍够用;#812 截图验收的 1440 / 768 两档刚好落两侧(设计稿 §B)。
+//   后设置行仍够用;横排面验收档位 767(md: 含 768,768 落竖排,#817 评审
+//   S-9 改字)。overflow-x-auto 会裁掉链接贴边的 :focus-visible 外框
+//   (评审 S-8),链接加内画轮廓(outline-offset 负值)不被裁。
 export interface SubNavItem<T extends string = string> {
   id: T;
   label: string;
@@ -39,7 +41,7 @@ export default function SubNav<T extends string>({ ariaLabel, items, current, on
             href={it.href}
             aria-current={selected ? "page" : undefined}
             onClick={handleClick(it.id)}
-            className={`whitespace-nowrap border-b-2 px-1 pb-2 pt-1 text-xs font-medium transition-colors md:border-b-0 md:border-l-2 md:py-1 md:pl-3 md:pr-1 ${
+            className={`whitespace-nowrap border-b-2 px-1 pb-2 pt-1 text-xs font-medium transition-colors md:border-b-0 md:border-l-2 md:py-1 md:pl-3 md:pr-1 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-emerald-500 ${
               selected
                 ? "border-emerald-500 text-emerald-400"
                 : "border-transparent text-zinc-500 hover:text-zinc-300"
