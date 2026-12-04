@@ -179,6 +179,18 @@ body {
 
 @media (prefers-reduced-motion: reduce) {
   .fade-in, .row-in { animation: none; }
+  /* #846 M7:旋转/脉冲/扩散(spinner、warmup、批量进度、DbStatus 红点)同停
+     (#852 评审 P2-4 补 animate-ping) */
+  .animate-spin, .animate-pulse, .animate-ping { animation: none; }
+  /* #846 M7:主按钮 hover 缩放 ×14 处(hover:scale-[1.02])reduce 下停用——
+     属性选择器一处管全,不必逐处加 motion-reduce: 变体。
+     #852 评审 P1-1 实测:Tailwind 4.3 的 scale-* 编译成独立 scale 属性
+     (.hover\:scale-\[1\.02\]:hover{scale:1.02}),transform: none 碰不到它
+     (修前 getComputedStyle(btn).scale 读数 1.02),必须置 scale: none(修后 none) */
+  [class*="hover:scale"]:hover { scale: none; }
+  /* #852 评审 P2-4:shimmer 任意值动画(FileUpload 进度线、IpInput 输入线)同属
+     无限动画,reduce 下同停;类名带 [ 只能走属性选择器 */
+  [class*="animate-[shimmer"] { animation: none; }
   /* tw-animate-css 的 animate-in/out(dialog/tooltip 入退场)自身不受 reduce 门控,这里显式冻结。
      !important 用于压过 data-open:/data-closed: 变体编译出的更高特异性选择器。 */
   [data-slot^="dialog-"], [data-slot^="tooltip-"] { animation: none !important; }

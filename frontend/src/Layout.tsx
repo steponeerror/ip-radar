@@ -160,7 +160,7 @@ export default function Layout({ children }: { children: ReactNode }) {
         autoComplete="new-password"
         value={token}
         onChange={(e) => { setToken(e.target.value); setTokenError(null); }}
-        className="mt-1 w-full rounded-md border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-zinc-200 focus:border-emerald-600 focus:outline-none"
+        className="mt-1 w-full rounded-md border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-zinc-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       />
       {tokenError && <p className="mt-2 text-xs text-red-400">{tokenError}</p>}
       <button

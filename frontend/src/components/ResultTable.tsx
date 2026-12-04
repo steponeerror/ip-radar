@@ -1,5 +1,5 @@
 import { useState, useMemo, Fragment } from "react";
-import { apiFetch, type LookupResult } from "../api";
+import { apiFetch, isUnauthorized, type LookupResult } from "../api";
 import {
   confTextColor, VERDICT_STYLE, VERDICT_RANK, verdictLabelKey,
   normType, classLabel, familyShort, threatSummary, SCORE_SEMANTICS,
@@ -10,8 +10,6 @@ import { IpDetailPanel } from "./IpDetailPanel";
 import { serviceChipKey } from "./serviceFold";
 import { assetChips } from "./assetChips";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "./ui/tooltip";
-
-type TFn = (key: string, vars?: Record<string, string | number>) => string;
 
 interface ResultTableProps {
   // #827 流式上屏:查询进行中未回来的槽位为 null(占位行),回来后原位替换;
@@ -262,10 +260,13 @@ function lowestConfidence(r: LookupResult): number {
 // 同源 fetch → blob → 临时 object URL 触发下载(鉴权路径与页面一致)。
 // apiFetch 附带 demo 守卫要求的 x-ipradar-client(与其它查询同规)。
 // 端点无 Content-Disposition,文件名自定 stix-{ip}.json。
-async function exportStix(t: TFn, ip: string): Promise<void> {
+// #846 M1:失败不再 window.alert,由调用方在结果区上方亮提示条。
+// #852 评审修批 P2-2:不再吞状态码——布尔改回传 { ok, status },
+// catch 接住错误对象(网络层异常无状态码),401 由调用方走专属文案
+async function exportStix(ip: string): Promise<{ ok: true } | { ok: false; status?: number }> {
   try {
     const res = await apiFetch(`/api/lookup/${ip}/stix`);
-    if (!res.ok) throw new Error(`STIX export failed (${res.status})`);
+    if (!res.ok) return { ok: false, status: res.status };
     const url = URL.createObjectURL(await res.blob());
     const a = document.createElement("a");
     a.href = url;
@@ -274,9 +275,11 @@ async function exportStix(t: TFn, ip: string): Promise<void> {
     a.click();
     a.remove();
     URL.revokeObjectURL(url);
-  } catch {
-    // 旧 window.open 会把错误 JSON 开在新标签;fetch 化后用 alert 兑底可见
-    window.alert(t("resultTable.stixFailed"));
+    return { ok: true };
+  } catch (err) {
+    // P2-2:错误对象不再整体吞掉(不再 catch {});apiFetch 网络层异常无状态码
+    console.warn("STIX export failed", err);
+    return { ok: false };
   }
 }
 
@@ -403,14 +406,15 @@ function ScoredCell({
 const PAGE_SIZE_OPTIONS = [20, 50, 100, 200];
 
 // C1: one compact line explaining what each algorithm's conf number means.
-// Static — legend-grade badges (symbol + word), never icon-only.
+// Static — legend-grade entries (plain sentence), never icon-only.
+// #846 M3:原 badge 是几何符号/emoji 混排(σ P / ▮ share / ★ r / ◇ fixed),换人话句子。
+// #852 评审修批 P2-3:色点退役(emerald/amber 不作装饰,面板里无对应标记)。
 export function ScoreLegend() {
   const { t } = useI18n();
   return (
     <div className="mb-1 flex flex-wrap gap-3 text-xs text-muted-foreground">
       {Object.entries(SCORE_SEMANTICS).map(([algo, s]) => (
         <span key={algo} title={t(s.key)}>
-          <span className="mr-1 rounded bg-zinc-800 px-1 py-0.5 text-zinc-300">{s.badge}</span>
           {t(s.key)}
         </span>
       ))}
@@ -445,7 +449,7 @@ function Pagination({
           value={pageSize}
           onChange={(e) => onPageSize(Number(e.target.value))}
           aria-label={t("pagination.perPage")}
-          className="rounded-md border border-zinc-800 bg-zinc-900 px-2 py-1 text-xs text-zinc-300 focus-visible:outline-none focus-visible:ring-2 ring-ring"
+          className="rounded-md border border-zinc-800 bg-zinc-900 px-2 py-1 text-xs text-zinc-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           {PAGE_SIZE_OPTIONS.map((s) => (
             <option key={s} value={s}>{s}</option>
@@ -500,6 +504,10 @@ export function ResultTable({ results, placeholderIps, streaming }: ResultTableP
   const [filter, setFilter] = useState("");
   const [page, setPage] = useState(0);
   const [pageSize, setPageSize] = useState(50);
+  // #846 M1:STIX 导出失败就地提示条(结果区上方),手动 ✕ 关闭;
+  // #852 评审修批 P2-1:3 秒自隐计时器退役——自动消失是用户无法延长的时间限,
+  // 且与同批其余三条错误行(都不自隐)不一致、true→true 重试读屏不重播
+  const [stixFailed, setStixFailed] = useState<{ status?: number } | null>(null);
 
   // Reset to first page whenever the result set changes (render-time adjust,
   // React 官方「prop 变化时调 state」模式,替代 reset effect——后者触发
@@ -634,6 +642,16 @@ export function ResultTable({ results, placeholderIps, streaming }: ResultTableP
     });
   };
 
+  // #846 M1:置于 memo 之后定义(闭包读 real;React Compiler 对先定义后
+  // memo 的引用保不了 manual memoization,lint 既往同律)
+  const dismissStixFailed = () => setStixFailed(null);
+  const handleExportStix = async () => {
+    const ip = real[0]?.ip;
+    if (!ip) return;
+    const r = await exportStix(ip);
+    setStixFailed(r.ok ? null : { status: r.status });
+  };
+
   const cols: { key: SortKey; label: string; className?: string }[] = [
     { key: "ip", label: "IP" },
     { key: "asn", label: "ASN", className: "w-24" },
@@ -659,7 +677,7 @@ export function ResultTable({ results, placeholderIps, streaming }: ResultTableP
               setFilter(e.target.value);
               setPage(0);
             }}
-            className="flex-1 min-w-48 rounded-md border border-zinc-800 bg-zinc-900 px-3 py-1.5 text-xs text-zinc-300 placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 ring-ring"
+            className="flex-1 min-w-48 rounded-md border border-zinc-800 bg-zinc-900 px-3 py-1.5 text-xs text-zinc-300 placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           />
           <button
             onClick={() => {
@@ -685,10 +703,7 @@ export function ResultTable({ results, placeholderIps, streaming }: ResultTableP
             {allDisagreementsExpanded ? t("resultTable.collapseAll") : t("resultTable.expandAll")}
           </button>
           <button
-            onClick={() => {
-              const ip = real[0]?.ip;
-              if (ip) void exportStix(t, ip);
-            }}
+            onClick={() => void handleExportStix()}
             disabled={real.length !== 1}
             className="rounded-md bg-zinc-800 px-2.5 py-1.5 text-xs text-muted-foreground hover:text-zinc-300 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
             title={real.length !== 1 ? t("resultTable.stixDisabledTitle") : t("resultTable.stixTitle")}
@@ -701,6 +716,32 @@ export function ResultTable({ results, placeholderIps, streaming }: ResultTableP
             </span>
           )}
         </div>
+
+        {/* #846 M1:STIX 导出失败提示条(样式同 OpsPage/SettingsPage),✕ 关闭
+            (#852 评审修批 P2-1 去自隐计时器);role=alert 挪到文字 span(P2-1 小点:
+            挂在含按钮的容器会连「关闭,按钮」一起播报);状态码留 title(P2-2);
+            401 走会话过期专属文案(P2-2) */}
+        {stixFailed && (
+          <div
+            className="flex items-center justify-between gap-2 rounded-md border border-red-400/30 bg-red-400/10 px-3 py-2 text-xs text-red-400"
+          >
+            <span
+              role="alert"
+              title={stixFailed.status != null ? `HTTP ${stixFailed.status}` : undefined}
+            >
+              {/* 401 判定走 api.ts isUnauthorized 唯一入口(#486 巡检门禁手抄) */}
+              {t(isUnauthorized(stixFailed) ? "resultTable.stixAuthExpired" : "resultTable.stixFailed")}
+            </span>
+            <button
+              type="button"
+              onClick={dismissStixFailed}
+              aria-label={t("common.close")}
+              className="inline-flex min-h-6 min-w-6 items-center justify-center text-red-300 transition-colors hover:text-red-200"
+            >
+              ✕
+            </button>
+          </div>
+        )}
 
         <ScoreLegend />
 
@@ -717,8 +758,10 @@ export function ResultTable({ results, placeholderIps, streaming }: ResultTableP
                     aria-sort={sortKey === col.key ? (sortAsc ? "ascending" : "descending") : "none"}
                     // 规范 §四 D-13(#836):本 th 贴在 overflow-auto 滚动容器
                     // (本文件 :703 附近)顶/左缘,外画焦点环会被裁——同
-                    // #817 评审 S-8 的 SubNav 解法,改内画轮廓不被裁
-                    className={`cursor-pointer px-3 py-2.5 text-xs font-medium uppercase tracking-wider text-muted-foreground hover:text-emerald-400 transition-colors select-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-emerald-500 ${col.className ?? ""}`}
+                    // #817 评审 S-8 的 SubNav 解法,改内画轮廓不被裁。
+                    // #843:焦点色统一走语义令牌 outline-ring(禁色板色),
+                    // 巡检门 focus_vocabulary.test.ts 钉焦点色板类 = 0
+                    className={`cursor-pointer px-3 py-2.5 text-xs font-medium uppercase tracking-wider text-muted-foreground hover:text-emerald-400 transition-colors select-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring ${col.className ?? ""}`}
                   >
                     {col.label}
                     {sortKey === col.key && (
@@ -757,7 +800,10 @@ export function ResultTable({ results, placeholderIps, streaming }: ResultTableP
                 return (
                 <Fragment key={r.ip + i}>
                   <tr
-                    className={`row-in cursor-pointer border-b border-zinc-800/40 font-mono text-xs transition-colors hover:bg-zinc-800/60 ${
+                    // #843:行可聚焦(tabIndex=0)却无焦点样式,键盘用户看不到
+                    // 焦点在哪——同本文件 th 的 overflow-auto 内画轮廓解法
+                    // (#817 S-8),色走语义令牌 outline-ring(D-13 统一词汇)
+                    className={`row-in cursor-pointer border-b border-zinc-800/40 font-mono text-xs transition-colors hover:bg-zinc-800/60 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring ${
                       expanded.has(r.ip) ? "bg-zinc-800/40" : ""
                     }`}
                     style={{ animationDelay: `${Math.min(i * 0.02, 0.4)}s` }}

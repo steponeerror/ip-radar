@@ -117,6 +117,43 @@ describe("AdminPage", () => {
     expect(screen.queryByText(/no sources discovered/i)).toBeNull();
   });
 
+  // #843:顶 tab 补齐 WAI-ARIA tabs 半套语义——aria-controls/tabpanel 互指、
+  // roving tabindex(活动 0 / 其余 -1)、左右箭头移动且自动激活(越界回绕)。
+  it("top tabs: aria-controls + tabpanel + roving tabindex + arrow keys (#843)", async () => {
+    mockFetch.mockResolvedValueOnce(me200);
+    renderWithI18n(<AdminPage />);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Sign out" })).toBeTruthy());
+    const tabSources = screen.getByRole("tab", { name: "Sources" });
+    const tabKeys = screen.getByRole("tab", { name: "API Keys" });
+    const tabSettings = screen.getByRole("tab", { name: "Settings" });
+    // tab/tabpanel id 互指;roving tabindex:活动 tab 0、其余 -1
+    expect(tabSources).toHaveAttribute("id", "admin-tab-sources");
+    expect(tabSources).toHaveAttribute("aria-controls", "admin-panel-sources");
+    expect(tabSources).toHaveAttribute("tabindex", "0");
+    expect(tabKeys).toHaveAttribute("tabindex", "-1");
+    const panel = screen.getByRole("tabpanel");
+    expect(panel).toHaveAttribute("id", "admin-panel-sources");
+    expect(panel).toHaveAttribute("aria-labelledby", "admin-tab-sources");
+    // 左箭头回绕到末位 tab(自动激活:焦点落哪选哪,goTo 同步改地址栏)
+    fireEvent.keyDown(tabSources, { key: "ArrowLeft" });
+    await waitFor(() => expect(tabSettings).toHaveAttribute("aria-selected", "true"));
+    expect(document.activeElement).toBe(tabSettings);
+    expect(screen.getByRole("tabpanel")).toHaveAttribute("id", "admin-panel-settings");
+    // 地址栏同步(#843 评审修批 P2-3):箭头自动激活随 goTo 写 ?tab=
+    expect(window.location.search).toBe("?tab=settings");
+    // 右箭头回绕回首 tab,再前进到相邻 tab
+    fireEvent.keyDown(tabSettings, { key: "ArrowRight" });
+    await waitFor(() => expect(tabSources).toHaveAttribute("aria-selected", "true"));
+    expect(window.location.search).toBe(""); // sources 是缺省 tab,规范形不带 tab= (#815)
+    fireEvent.keyDown(tabSources, { key: "ArrowRight" });
+    await waitFor(() => expect(tabKeys).toHaveAttribute("aria-selected", "true"));
+    expect(document.activeElement).toBe(tabKeys);
+    expect(window.location.search).toBe("?tab=keys");
+    // 无关键不切换
+    fireEvent.keyDown(tabKeys, { key: "ArrowDown" });
+    expect(tabKeys).toHaveAttribute("aria-selected", "true");
+  });
+
   it("running batch shows sticky mini progress bar on any tab; click jumps to Tasks", async () => {
     vi.mocked(getTasks).mockResolvedValueOnce({
       tasks: [{ id: "t1", source: "firehol_level2", host: null, state: "downloading", error: null, batch_id: "b1", received: 500000, total: 1000000 }],

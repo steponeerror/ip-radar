@@ -259,7 +259,7 @@ function PrecedentsSection({ onUnauthorized }: { onUnauthorized: () => void }) {
                   // 规范 §四 D-13(#836):按钮 w-full 贴 overflow-auto 滚动容器
                   // (本文件 :246)左右缘,外画焦点环会被裁——同 #817 评审
                   // S-8 的 SubNav 解法,改内画轮廓不被裁
-                  className="flex w-full items-baseline gap-x-3 px-4 py-2.5 text-left transition-colors hover:bg-zinc-900 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-emerald-500"
+                  className="flex w-full items-baseline gap-x-3 px-4 py-2.5 text-left transition-colors hover:bg-zinc-900 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
                 >
                   <span className="font-mono text-sm text-emerald-400">{n}</span>
                   {rt && (
