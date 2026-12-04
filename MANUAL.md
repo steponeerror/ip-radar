@@ -41,10 +41,10 @@ Expect the first build to take a while and to consume disk: budget **≥ 6 GB** 
 The status bar at the bottom of the page shows the live state of the store:
 
 ```
-19,464,131 records | 12,231,840 scalar · 3,926,761 threat · 3,305,530 asset | Updated 2026-10-15T12:29:24Z | 3 stale sources (tor_exits, feodo, openphish)
+19,464,131 records | 12,231,840 scalar · 3,926,761 threat · 3,305,530 asset | Updated 2026-10-15T12:29:24Z | 7 stale sources (tor_exits, feodo, openphish, blocklist_de, otx etc.)
 ```
 
-Total records split into scalar (geo/ASN/range facts), threat (per-type evidence), and asset (proxy/VPN/Tor/service attributes). `3 stale sources (…)` means at least one source's data file is past its own freshness window (or the file is missing) — routine during staggered refreshes; hover the entry for the names (at most the first 5, plus the total). Backends older than #860 show the legacy `(stale)` marker instead. See [Sources tab](#5-the-admin-console).
+Total records split into scalar (geo/ASN/range facts), threat (per-type evidence), and asset (proxy/VPN/Tor/service attributes). `7 stale sources (…)` means at least one source's data file is past its own freshness window (or the file is missing) — routine during staggered refreshes; hover the entry for the names (at most the first 5, plus the total). Backends older than #860 show the legacy `(stale)` marker instead. See [Sources tab](#5-the-admin-console).
 
 ## 2. Querying
 
