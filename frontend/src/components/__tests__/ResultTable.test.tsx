@@ -649,6 +649,29 @@ describe("ResultTable keyboard focus (#843)", () => {
     expect(tr.className).toContain("focus-visible:-outline-offset-2");
     expect(tr.className).toContain("focus-visible:outline-ring");
   });
+
+  // #853b 追加修批(S-8 裁决「冻结格自己画焦点态」):行聚焦时三块不透明
+  // 冻结格(IP 左/判定/标签右)经 group-focus-visible 各画与 tr 同款内画
+  // 轮廓,把被实心底盖住的行环补完整;带 sm:(<640px 不冻结时 tr 环可见,
+  // td 再画会双线)。jsdom 钉类名存在,变异:删该类 → 本用例红。
+  it("行聚焦时冻结格带 group-focus-visible 内画环类名(#853b)", () => {
+    const row: LookupResult = {
+      ip: "203.0.113.5", country: mf("US"), city: mf("Mountain View"), asn: mf(64500),
+      as_name: mf("Example"), ip_range: mf("203.0.113.0/24"),
+      is_isp: false, classifications: {},
+    };
+    renderWithI18n(<ResultTable results={[row]} />);
+    const tr = screen.getByText("203.0.113.5").closest("tr")!;
+    tr.focus();
+    const tds = tr.querySelectorAll("td");
+    for (const td of [tds[0], tds[5], tds[6]]) {
+      expect(td).toHaveClass(
+        "sm:group-focus-visible:outline-2",
+        "sm:group-focus-visible:-outline-offset-2",
+        "sm:group-focus-visible:outline-ring",
+      );
+    }
+  });
 });
 
 // #844:768 宽容器首屏判定/标签不可见——IP 列 sticky 左、判定/标签 sticky 右,

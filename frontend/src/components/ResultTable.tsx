@@ -834,8 +834,12 @@ export function ResultTable({ results, placeholderIps, streaming }: ResultTableP
                   >
                     {/* #844:三处粘住单元格,不透明底 + group-hover 悬停同步;
                         P1-1:冻结类带 sm:(<640px = master 无底无冻结),
-                        悬停底也带 sm: 同步;S-5:IP 格补右侧分隔线 */}
-                    <td className={`px-3 py-2 font-semibold sm:sticky sm:left-0 sm:bg-zinc-950 sm:border-r sm:border-zinc-800 sm:group-hover:bg-zinc-900 ${r.is_reserved ? "text-muted-foreground" : "text-zinc-100"}`}>{r.ip}</td>
+                        悬停底也带 sm: 同步;S-5:IP 格补右侧分隔线;
+                        #853b 追加修批(S-8 裁决「冻结格自己画焦点态」):
+                        行聚焦(group-focus-visible)时三块冻结格各画与 tr
+                        同款内画轮廓,把被不透明底盖住的行环补完整;带 sm:
+                        ——<640px 不冻结时 tr 环本来可见,td 再画会双线 */}
+                    <td className={`px-3 py-2 font-semibold sm:sticky sm:left-0 sm:bg-zinc-950 sm:border-r sm:border-zinc-800 sm:group-hover:bg-zinc-900 sm:group-focus-visible:outline-2 sm:group-focus-visible:-outline-offset-2 sm:group-focus-visible:outline-ring ${r.is_reserved ? "text-muted-foreground" : "text-zinc-100"}`}>{r.ip}</td>
                     <ScoredCell value={r.asn.value} confidence={r.asn.confidence} />
                     <ScoredCell value={r.country.value} confidence={r.country.confidence} />
                     {r.city && r.city.value !== null && r.city.value !== "" && r.city.value !== "N/A" ? (
@@ -856,7 +860,7 @@ export function ResultTable({ results, placeholderIps, streaming }: ResultTableP
                         )}
                       </div>
                     </td>
-                    <td className="px-3 py-2 text-center sm:sticky sm:right-(--frozen-tag) sm:border-l sm:border-zinc-800 sm:bg-zinc-950 sm:group-hover:bg-zinc-900">
+                    <td className="px-3 py-2 text-center sm:sticky sm:right-(--frozen-tag) sm:border-l sm:border-zinc-800 sm:bg-zinc-950 sm:group-hover:bg-zinc-900 sm:group-focus-visible:outline-2 sm:group-focus-visible:-outline-offset-2 sm:group-focus-visible:outline-ring">
                       {r.error ? (
                         <span title={r.error} className="inline-flex items-center rounded px-1.5 py-0.5 text-xs font-semibold bg-zinc-700/40 text-muted-foreground ring-1 ring-zinc-600/40">
                           {t("verdict.invalid")}
@@ -865,7 +869,7 @@ export function ResultTable({ results, placeholderIps, streaming }: ResultTableP
                         <VerdictCell summary={summary} />
                       )}
                     </td>
-                    <td className="px-3 py-2 w-(--frozen-tag) max-w-(--frozen-tag) whitespace-normal sm:sticky sm:right-0 sm:bg-zinc-950 sm:group-hover:bg-zinc-900">
+                    <td className="px-3 py-2 w-(--frozen-tag) max-w-(--frozen-tag) whitespace-normal sm:sticky sm:right-0 sm:bg-zinc-950 sm:group-hover:bg-zinc-900 sm:group-focus-visible:outline-2 sm:group-focus-visible:-outline-offset-2 sm:group-focus-visible:outline-ring">
                       <ThreatTags r={r} summary={summary} badges={badges} />
                     </td>
                     <ScoredCell value={r.ip_range.value} confidence={r.ip_range.confidence} valueClass="text-muted-foreground" />
