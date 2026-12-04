@@ -25,7 +25,7 @@ from ipdb._sources.cloud_ranges import _FEEDS as _CLOUD_FEEDS
 # 共享 HTTP 桩(fixture 经 import 进本模块命名空间,pytest 由此识别;
 # 见模块 docstring 的 #557 打桩纪律)
 from tests.sources.test_cloud_ranges import http_routes  # noqa: F401
-from ipdb._sources.vps_providers import _PROVIDERS
+from ipdb._sources.vps_providers import _PROVIDERS, VpsProvidersSource
 from ipdb._sources.vps_geofeeds import (
     _FEEDS,
     _MIN_ROWS,
@@ -383,18 +383,23 @@ class _ScalarFixture:
 
 def test_registry_service_statements(tmp_path):
     """票面验收(收缩到 registry 装载正门 install_sources,#555):
-    Contabo 样本前缀 → attributes["service"] 含
-    (vps_geofeeds, "vps", "Contabo");QuickPacket 文件里 VirMach 的前缀
-    (185.214.241.7 落 185.214.240.0/23)→ native_type="QuickPacket"
-    (行归发布方,不推断)。"""
+    Contabo 样本前缀 → attributes["service"] 同时含 vps_geofeeds 与
+    vps_providers 两条 service=vps、native_type 相同的陈述(工单原话
+    「同一 IP 同时看到两条」,#829 修批 S-5 把后一半也钉死);QuickPacket
+    文件里 VirMach 的前缀(185.214.241.7 落 185.214.240.0/23)→
+    native_type="QuickPacket"(行归发布方,不推断)。"""
     import ipdb._registry as reg
 
     _write_all(tmp_path)
     s = VpsGeofeedsSource(data_dir=tmp_path)
     assert s.rebuild() == _expected_v4_rows()
-    reg.install_sources([s, _ScalarFixture()])
-    r = reg.lookup("13.140.56.7")             # Contabo 样本段内
+    vp = VpsProvidersSource(data_dir=tmp_path)
+    vp.load()                                 # 表即代码,load 即持久层
+    reg.install_sources([s, vp, _ScalarFixture()])
+    r = reg.lookup("13.140.56.7")             # Contabo 样本段内(asn 51167 join)
     assert AssetStatement(source="vps_geofeeds", value="vps",
+                          native_type="Contabo") in r.attributes["service"]
+    assert AssetStatement(source="vps_providers", value="vps",
                           native_type="Contabo") in r.attributes["service"]
     r2 = reg.lookup("185.214.241.7")          # VirMach 前缀(发布方 QuickPacket)
     assert AssetStatement(source="vps_geofeeds", value="vps",
