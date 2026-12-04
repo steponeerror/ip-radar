@@ -1032,13 +1032,12 @@ async def db_status(request: Request):
     status["warming_up"] = _cold_gate.blocking_reason() == _coldstart.REASON_WARMING
     status["auto_refresh"] = _auto_refresh_status()
     # #860:「(过期)」挂在整库更新时间后像整库旧了 → 前端改报「N 个源
-    # 过期(名单)」。名单与 is_stale 同谓词、同收窄面(get_status 在
-    # allowed 集合上算 any(is_stale);名单若取全注册表,私源名会向未点名
-    # 者泄露,且可能与展示的 is_stale 不一致)。按源目录序取前 5 个 + 总数。
-    stale = [s.name for s in _ipdb_registry.enabled_sources()
-             if s.name in scope and s.health().is_stale]
-    status["stale_sources"] = stale[:5]
-    status["stale_source_count"] = len(stale)
+    # 过期(名单)」。名单与 is_stale 同谓词、同收窄面 —— get_status 在
+    # allowed 集合上一趟 health() 顺手算出(修批 P2-3;名单若取全注册表,
+    # 私源名会向未点名者泄露)。这里只做截断([:5])与总数,不再跑 health()。
+    stale_full = status["stale_sources"]
+    status["stale_source_count"] = len(stale_full)
+    status["stale_sources"] = stale_full[:5]
     return status
 
 

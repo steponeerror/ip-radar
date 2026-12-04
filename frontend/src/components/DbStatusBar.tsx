@@ -66,26 +66,33 @@ export function DbStatusBar() {
 
   // Success
   // #860:「(过期)」单独挂在整库更新时间后像整库旧了 → 有名单时报
-  // 「N 个源过期(名字)」:≤5 全列,>5 列前 3 + 「等」,title 给完整名单;
-  // 老后端不回 stale_sources/stale_source_count → 回退旧词「(stale)」。
+  // 「N 个源过期(名字)」;是否「不全」由 staleCount > staleNames.length 判,
+  // 不与后端「前 5」上限耦合(修批 P2-1):不全时列已有名字 + 「等」,
+  // title 追加「等共 N 个」。老后端不回 stale_sources/stale_source_count →
+  // 回退旧词「(stale)」。
   const staleNames = status.stale_sources ?? [];
   const staleCount = status.stale_source_count ?? 0;
+  const namesTruncated = staleCount > staleNames.length;
   let staleLabel: string | null = null;
   let staleTitle: string | undefined;
   if (status.is_stale && staleCount > 0) {
-    const shown = staleCount <= 5 ? staleNames : staleNames.slice(0, 3);
-    const names = shown.join(", ");
-    staleLabel = staleCount <= 5
-      ? t("dbStatus.staleSources", { n: staleCount, names })
-      : t("dbStatus.staleSourcesMore", { n: staleCount, names });
-    staleTitle = staleNames.join(", ");
+    const names = staleNames.join(", ");
+    staleLabel = namesTruncated
+      ? t("dbStatus.staleSourcesMore", { n: staleCount, names })
+      : t("dbStatus.staleSources", { n: staleCount, names });
+    staleTitle = namesTruncated
+      ? `${names} ${t("dbStatus.staleTitleMore", { n: staleCount })}`
+      : names;
   } else if (status.is_stale) {
     staleLabel = `(${t("dbStatus.stale")})`;
   }
   return (
     <div className="fixed bottom-0 inset-x-0 border-t border-zinc-800 bg-zinc-950/90 backdrop-blur-sm">
-      {/* #844:窄容器(768)单行挤到 49px 且「(过期)」拆行——外层 flex-wrap
-          两行布局;时间戳+「(过期)」成组 whitespace-nowrap,要拆一起拆 */}
+        {/* #844:窄容器(768)单行挤到 49px——外层 flex-wrap 两行布局。
+            #861 修批 P1-1(裁决:时间戳不拆、名单可折):时间戳留在
+            whitespace-nowrap 子组;名单词条自己 whitespace-normal
+            break-words,名单以「, 」分隔折在名字之间,单词超长才
+            break-words,右缘不再被 fixed 条裁掉 */}
       <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-x-4 gap-y-1 px-4 py-2 text-xs font-mono text-muted-foreground">
         <div className="flex items-center gap-3">
           <span className="relative flex h-2 w-2">
@@ -106,11 +113,18 @@ export function DbStatusBar() {
             {status.asset_records.toLocaleString()} {t("dbStatus.asset")}
           </span>
         </div>
-        <div className="flex items-center gap-3 whitespace-nowrap">
-          <span className="text-muted-foreground/70">|</span>
-          <span>{t("dbStatus.updated", { time: status.last_updated })}</span>
-          {staleLabel && (
-            <span className="text-yellow-500" title={staleTitle}>{staleLabel}</span>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <div className="flex items-center gap-3 whitespace-nowrap">
+            <span className="text-muted-foreground/70">|</span>
+            <span>{t("dbStatus.updated", { time: status.last_updated })}</span>
+            {/* 旧词回退「(stale)」不是名单,留在 nowrap 组(#844 原修复);
+                名单词条在外可折(P1-1) */}
+            {staleLabel && staleNames.length === 0 && (
+              <span className="text-yellow-500" title={staleTitle}>{staleLabel}</span>
+            )}
+          </div>
+          {staleLabel && staleNames.length > 0 && (
+            <span className="whitespace-normal break-words text-yellow-500" title={staleTitle}>{staleLabel}</span>
           )}
         </div>
       </div>

@@ -57,7 +57,7 @@ describe("DbStatusBar read-only public bar", () => {
     expect(screen.queryByText(/\(stale\)/i)).toBeNull();
   });
 
-  it("lists first 3 + etc. and puts the full list in title when count > 5 (#860)", async () => {
+  it("lists shown names + etc. and title says the total when the list is incomplete (#860, #861 P2-1)", async () => {
     vi.mocked(getDbStatus).mockResolvedValueOnce({
       last_updated: "2026-09-01T00:00:00Z", total_records: 1,
       scalar_records: 1, threat_records: 0, asset_records: 0,
@@ -66,10 +66,25 @@ describe("DbStatusBar read-only public bar", () => {
       stale_source_count: 7,
     });
     renderWithI18n(<DbStatusBar />);
-    expect(await screen.findByText(/7 stale sources \(s0, s1, s2 etc\.\)/i))
+    // 「不全」由 staleCount > staleNames.length 判(不与后端「前 5」耦合):
+    // 列已有名字 + 「等」;title = 已列名字 + 「等共 N 个」(非「完整名单」)
+    expect(await screen.findByText(/7 stale sources \(s0, s1, s2, s3, s4 etc\.\)/i))
       .toBeInTheDocument();
-    // title 给完整名单(后端只回前 5,名单即 title 上限)
-    expect(screen.getByTitle("s0, s1, s2, s3, s4")).toBeInTheDocument();
+    expect(screen.getByTitle("s0, s1, s2, s3, s4 etc., 7 in total")).toBeInTheDocument();
+  });
+
+  it("treats a short list as complete: no etc. and plain-name title (#861 P2-1)", async () => {
+    vi.mocked(getDbStatus).mockResolvedValueOnce({
+      last_updated: "2026-09-01T00:00:00Z", total_records: 1,
+      scalar_records: 1, threat_records: 0, asset_records: 0,
+      is_stale: true, warming_up: false, warnings: [],
+      stale_sources: ["interserver", "x_src"],
+      stale_source_count: 2,
+    });
+    renderWithI18n(<DbStatusBar />);
+    expect(await screen.findByText(/2 stale sources \(interserver, x_src\)/i))
+      .toBeInTheDocument();
+    expect(screen.getByTitle("interserver, x_src")).toBeInTheDocument();
   });
 
   it("renders a warning bar (no Retry button) when db-status reports warnings", async () => {
@@ -138,5 +153,25 @@ describe("DbStatusBar narrow-width two-line layout (#844)", () => {
     expect(group).not.toBeNull();
     expect(group).toHaveTextContent(/\(stale\)|\(过期\)/);
     expect(group!.textContent).toContain("2026-09-01");
+  });
+
+  it("wraps the stale-names span outside the nowrap group (#861 P1-1: 时间戳不拆、名单可折)", async () => {
+    vi.mocked(getDbStatus).mockResolvedValueOnce({
+      last_updated: "2026-09-01T00:00:00Z", total_records: 1,
+      scalar_records: 1, threat_records: 0, asset_records: 0,
+      is_stale: true, warming_up: false, warnings: [],
+      stale_sources: ["gaoyifan_china_operator_ip", "insightflare_asn_blocklist"],
+      stale_source_count: 2,
+    });
+    const { container } = renderWithI18n(<DbStatusBar />);
+    const names = await screen.findByText(/2 stale sources/i);
+    // 名单词条可折:whitespace-normal + break-words(jsdom 量不了布局,钉类名)
+    expect(names).toHaveClass("whitespace-normal", "break-words");
+    // 时间戳子组保持 nowrap,名单词条不在其中(变异:塞回 nowrap 组本用例红)
+    const group = container.querySelector("div.whitespace-nowrap");
+    expect(group).not.toBeNull();
+    expect(group!.textContent).not.toContain("stale sources");
+    // 名单词条的父组也是 flex-wrap(名单长时先折词条,再折组)
+    expect(names.parentElement!.className).toContain("flex-wrap");
   });
 });

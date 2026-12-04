@@ -132,6 +132,7 @@
   "dbStatus.stale": "stale",
   "dbStatus.staleSources": "{n} stale sources ({names})",
   "dbStatus.staleSourcesMore": "{n} stale sources ({names} etc.)",
+  "dbStatus.staleTitleMore": "etc., {n} in total",
   "dbStatus.statusUnavailable": "Status unavailable",
   "dbStatus.threat": "threat",
   "dbStatus.updated": "Updated {time}",

@@ -132,6 +132,7 @@
   "dbStatus.stale": "过期",
   "dbStatus.staleSources": "{n} 个源过期({names})",
   "dbStatus.staleSourcesMore": "{n} 个源过期({names} 等)",
+  "dbStatus.staleTitleMore": "等共 {n} 个",
   "dbStatus.statusUnavailable": "状态不可用",
   "dbStatus.threat": "威胁",
   "dbStatus.updated": "更新 {time}",
