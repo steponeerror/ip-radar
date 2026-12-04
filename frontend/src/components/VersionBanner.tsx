@@ -47,9 +47,15 @@ export function VersionBanner({ selfUpdateEnabled, onStartUpdate }: {
         {info.summary && <p className="truncate text-xs text-muted-foreground">{info.summary}</p>}
         <p className="text-xs text-muted-foreground">{t("update.cmdHint")}</p>
       </div>
+      {/* #863(P2-5/#862 评审):白字 × emerald-600 深色轨静息 3.65 / hover
+          emerald-500 2.47,门实测不过线(评审手算 3.77/2.54,系同一缺口的估读);
+          改走全仓主钮同款(bg-emerald-500 + text-zinc-950 + hover:bg-emerald-600,
+          同 KeysSection/OpsCockpit 等 14 处),门实测深色轨静息 8.04/悬停 5.45、
+          浅色轨静息 5.42/悬停 6.88,两轨过线。按钮高度 ≥24px 照旧
+          (#843):py-1.5 + text-xs ≈ 28px。 */}
       {selfUpdateEnabled ? (
         <button onClick={onStartUpdate}
-          className="rounded-md bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-500">
+          className="rounded-md bg-emerald-500 px-3 py-1.5 text-xs font-medium text-zinc-950 transition-colors hover:bg-emerald-600">
           {t("update.now")}
         </button>
       ) : null}
