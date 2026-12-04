@@ -47,6 +47,8 @@ logger = logging.getLogger(__name__)
 
 # (商家名, URL, 中间文件名);商家名冻结 = native_types.service 现值,
 # 与 vps_providers._PROVIDERS 重合者字面相同(测试钉死)。
+# InterServer / DMIT 用 https 形(登记为 http;2026-12-04 主会话实测两条
+# https 均 200 且与 http 字节一致:14105B / 10728B,与 ops feeds.txt 同形)。
 # AdvinServers raw 路径 2026-12-04 实测(main 分支);DMIT 响应
 # text/plain、Enzu # Last Updated 注释头、AEZA v6 行混排、xTom # 日期头、
 # Kamatera # 列名头 + 城市注释行——全走同一解析器,# 注释/坏行容错。
@@ -55,12 +57,12 @@ _FEEDS = (
     ("BlueVPS", "https://geofeed.bluevps.com/geofeed.csv", "bluevps.csv"),
     ("HostHatch", "https://hosthatch.com/geofeed", "hosthatch.csv"),
     ("WebHorizon", "https://webhorizon.net/geofeed", "webhorizon.csv"),
-    ("InterServer", "http://my.interserver.net/geofeed.csv", "interserver.csv"),
+    ("InterServer", "https://my.interserver.net/geofeed.csv", "interserver.csv"),
     ("HostDare", "https://hostdare.com/geofeed.csv", "hostdare.csv"),
     ("AdvinServers",
      "https://raw.githubusercontent.com/Advin-Servers/geofeed/main/geofeed.csv",
      "advinservers.csv"),
-    ("DMIT", "http://noc.dmit.com/dns/ipgeo", "dmit.csv"),
+    ("DMIT", "https://noc.dmit.com/dns/ipgeo", "dmit.csv"),
     ("QuickPacket", "https://as46261.net/geofeed.txt", "quickpacket.txt"),
     ("Enzu", "https://portal.enzu.com/geofeed/geofeed.csv", "enzu.csv"),
     ("AEZA", "https://aeza.net/static/ipv4_f.csv", "aeza.csv"),
