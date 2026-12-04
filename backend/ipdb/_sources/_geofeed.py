@@ -39,8 +39,15 @@ def geofeed_cidr(line: str) -> str | None:
     规范拼写,同 _parse_alibaba 的 yield str(net) 口径;非 CIDR 行 None)。
     validate_geofeed 与 parse_geofeed 共用同一解析器(#825 评审 S-5:
     让「同一解析器」字面成立,杜绝校验面与解析面漂移)。"""
+    first = line.partition(",")[0]
+    # RFC 8805 geofeed 是 CSV,首列可带引号——Limestone Networks 实抓
+    # 全文 "前缀","国",… 形(#830,2026-12-04 原件 selfprefix-files/):
+    # 不剥引号则 0 行可解析,download 内容守卫会永久拒收。剥引号纯容错,
+    # 现役 cloud_ranges/vps_geofeeds 各 feed 均无引号字段,零行为变化。
+    if len(first) >= 2 and first[0] == '"' and first[-1] == '"':
+        first = first[1:-1]
     try:
-        return str(ipaddress.ip_network(line.partition(",")[0], strict=False))
+        return str(ipaddress.ip_network(first, strict=False))
     except ValueError:
         return None
 
