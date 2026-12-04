@@ -58,7 +58,10 @@ describe("VersionBanner", () => {
   it("L2 shows update-now button and calls onStartUpdate", async () => {
     const onStartUpdate = vi.fn();
     renderWithI18n(<VersionBanner selfUpdateEnabled={true} onStartUpdate={onStartUpdate} />);
-    fireEvent.click(await screen.findByRole("button", { name: /Update now/i }));
+    // #864 评审 S-8:主钮同款配色钉一行(#863:旧白字 × emerald 深色轨 3.65/2.47 不过线)
+    const updateNow = await screen.findByRole("button", { name: /Update now/i });
+    expect(updateNow).toHaveClass("bg-emerald-500", "text-zinc-950");
+    fireEvent.click(updateNow);
     expect(onStartUpdate).toHaveBeenCalled();
   });
 });

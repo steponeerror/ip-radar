@@ -6,6 +6,8 @@
 # 状态栏,追夹项 #861 评审 S-1)+ 设置供应商页;深浅两套主题,
 # 视口 1440 与 768 两档都全量跑(#859:768 档 #844 评审 P2-5 要求;
 # 1440 档另跑悬停探针,见 hover_probe)。
+# /api/version 夹具为「有新版本」态(#863):VersionBanner 连同「立即更新」钮
+# 上屏才量得到;横幅不在屏 exit 3(#864 评审 P1-1)。
 #
 # 判定:对可见文本叶子算 WCAG 对比度(文字色 × 向上第一个不透明背景,
 # alpha 逐层混合;元素与祖先 opacity 累乘后计量——修批 P2-4),阈值一律
@@ -192,9 +194,20 @@ DB_STATUS_STALE = {**DB_STATUS, "is_stale": True, "stale_source_count": 7,
                                      "insightflare_asn_blocklist",
                                      "gorkemgun_sgb_blocklist",
                                      "blocklist_netua", "turris_greylist"]}
-VERSION = {"current": "contrast-scan-mock", "latest": None,
-           "update_available": False, "summary": None, "release_url": "",
-           "self_update_enabled": False, "public_demo": False}
+# 有新版本(#863 任务书第 1 项,P2-5/#862 评审):旧夹具 latest=None 时
+# VersionBanner 不渲染,横幅静息/悬停色从没进过门(评审手算深色静息 3.77 /
+# 悬停 2.54——那正是「立即更新」钮:text-white × bg-emerald-600/hover
+# emerald-500,只在 self_update_enabled=True 时渲染,所以三处都要给足)。
+# latest 高于 current + update_available=True 让横幅真上屏;summary/
+# release_url 给非空值,截断的 summary 行与 changelog <a> 同扫。
+# 口径注(P2-1/#864 评审):本夹具 = 自部署形态。演示站 public_demo=true 时
+# Layout 渲染 DemoBanner、不渲染 VersionBanner(VersionBanner.tsx 无「仅
+# self_update_enabled=false 时渲染」的分支,对它本夹具是超集);DemoBanner
+# 不在本门内,另开后续票。
+VERSION = {"current": "contrast-scan-mock", "latest": "v9.9.9",
+           "update_available": True, "summary": "contrast-scan-mock release notes",
+           "release_url": "https://github.com/steponeerror/ip-radar/releases",
+           "self_update_enabled": True, "public_demo": False}
 
 # 设置供应商页夹具(对齐 ops_screenshot_common/probe_admin_shots 的形状)
 CATALOG = {
@@ -296,8 +309,27 @@ def is_separator(text):
     return bool(text) and set(text) <= SEPARATOR_CHARS
 
 # ---- 悬停探针(#859;票源 #858 评审定级点 C:14 处主按钮悬停底色只有手算没门)----
+# S-2(#863,#862 评审):覆盖面从钮类扩到三类——排序表头(th[aria-sort],
+# hover:text-emerald-400)、数据行(tbody tr,hover:bg-zinc-800/60 + 冻结列
+# sm:group-hover:bg-zinc-900)、普通链接(a,含页脚 Desktop/GitHub 等真变色者);
+# a 吸收旧 a.btn。悬停时颜色/背景真的会变的才量——只变下划线或几何的
+# (hover:underline 类)无对比度读数可取,由调用方判「无色变」跳过并计数,
+# 不静默。
+HOVER_SEL = "button, [role=button], a, th[aria-sort], tbody tr"
 
-HOVER_SEL = "button, [role=button], a.btn"
+# S-2(#863):悬停前后快照比对,没变 = 该元素悬停不改色,跳过不计读数。
+# P2-2(#864 评审):快照与测量用同一目标集(自身直接文本 + 带文本后代 +
+# svg,与 HOVER_JS 同口径)并带上 opacity——只看容器自身 color/背景时,
+# 「容器不变、后代经 group-hover 变色」或「只变 opacity」的元素整片叶子
+# 都被跳过、记成「悬停无色变」而静默变绿。
+HOVER_STATE_JS = """(el) => {
+  const txt = (n) => [...n.childNodes].filter(c => c.nodeType === 3).map(c => c.textContent.trim()).join('');
+  const ts = []; if (txt(el)) ts.push(el);
+  el.querySelectorAll('*').forEach(n => { if (txt(n)) ts.push(n); });
+  el.querySelectorAll('svg').forEach(s => ts.push(s));
+  if (!ts.length) ts.push(el);
+  return ts.map(t => { const c = getComputedStyle(t); return c.color + '|' + c.backgroundColor + '|' + c.opacity; }).join(';');
+}"""
 
 # 禁用态判据:disabled/aria-disabled(WCAG 1.4.3 豁免面,与 PROBE 同口径)
 # 加 opacity-40(#858 用的禁用视觉);命中跳过不计量,由调用方计数打印。
@@ -315,6 +347,12 @@ DISABLED_JS = """(el) => {
 # bgOf/opOf 与 PROBE 内同算法(祖先 alpha 逐层合成、opacity 累乘,
 # P2-3/#862 评审:此前漏 opOf,半透明钮读数偏乐观),两处勿单边改。
 # 悬停过渡等 250ms 在调用方(S-4 注入 transition:none 后缩到 10ms)。
+# S-3(#863,#862 评审):量「实际渲染文本/图标的叶子」而非容器自身——
+# 按钮内独立的 <span>(自带 text-* 类)或 svg 图标(fill=currentColor)各有
+# 各色,只量按钮自己的 color 会漏。目标集 = 自身直接文本节点 + 带直接文本
+# 的后代 + 全部 svg(svg 无文本,按解析后的 currentColor 继承色计);
+# 一个叶子都没有(纯图标容器且无 svg)才退回量自身。返回逐叶读数数组,
+# 由调用方逐条判阈值——任何一片叶子不过线都算该元素悬停不过线。
 HOVER_JS = """(el) => {
   const cv = document.createElement('canvas'); cv.width = cv.height = 1;
   const cx = cv.getContext('2d', {willReadFrequently: true});
@@ -330,29 +368,45 @@ HOVER_JS = """(el) => {
     return bg;
   };
   const opOf = (el) => { let op = 1; let e = el; while (e) { op *= parseFloat(getComputedStyle(e).opacity); if (op === 0) return 0; e = e.parentElement; } return op; };
-  const cs = getComputedStyle(el);
-  const [r,g,b,a] = parse(cs.color);
-  const bg = bgOf(el);
   const op = opOf(el);
   if (op === 0) return null; // 全透明(祖先链 opacity 乘积 0)无读数,调用方按不可达跳过
-  const fa = a * op;
-  const fg = fa < 1 ? [r*fa+bg[0]*(1-fa), g*fa+bg[1]*(1-fa), b*fa+bg[2]*(1-fa)] : [r,g,b];
-  const cls = String(el.className && el.className.baseVal !== undefined ? el.className.baseVal : el.className).trim().split(/\\s+/).slice(0, 4).join('.');
-  return {text: (el.textContent || '').trim().slice(0, 24),
-          selector: el.tagName.toLowerCase() + (cls ? '.' + cls : ''),
-          fg: cs.color, bg: `rgb(${bg.map(Math.round).join(',')})`,
-          ratio: Math.round(ratio(fg, bg)*100)/100};
+  const directText = (n) => [...n.childNodes].filter(c => c.nodeType === 3).map(c => c.textContent.trim()).join('');
+  const targets = [];
+  if (directText(el)) targets.push(el);
+  el.querySelectorAll('*').forEach(n => { if (directText(n)) targets.push(n); });
+  // S-3(#863):svg 图标无文本节点,按解析后的 currentColor(继承色)计
+  el.querySelectorAll('svg').forEach(s => targets.push(s));
+  if (targets.length === 0) targets.push(el);
+  const out = [];
+  for (const t of targets) {
+    const tcs = getComputedStyle(t);
+    const [tr_, tg_, tb_, ta_] = parse(tcs.color);
+    const tbg = bgOf(t);
+    const top = opOf(t);
+    if (top === 0) continue;
+    const tfa = ta_ * top;
+    const tfg = tfa < 1 ? [tr_*tfa+tbg[0]*(1-tfa), tg_*tfa+tbg[1]*(1-tfa), tb_*tfa+tbg[2]*(1-tfa)] : [tr_, tg_, tb_];
+    const cls = String(t.className && t.className.baseVal !== undefined ? t.className.baseVal : t.className).trim().split(/\\s+/).slice(0, 4).join('.');
+    out.push({text: (directText(t) || t.tagName.toLowerCase()).slice(0, 24),
+              selector: t.tagName.toLowerCase() + (cls ? '.' + cls : ''),
+              fg: tcs.color, bg: `rgb(${tbg.map(Math.round).join(',')})`,
+              ratio: Math.round(ratio(tfg, tbg)*100)/100});
+  }
+  return out;
 }"""
 
 def hover_probe(page, page_name, theme):
     """逐个 hover 页面可点元素后量文字对有效背景,阈值同正文 4.5:1(#859)。
-    禁用态与不可达(隐藏)元素跳过并计数,不静默。读数输出格式与正文一致。
+    S-2(#863):悬停前后取自身 color+backgroundColor 快照比对,没变的计
+    「悬停无色变」跳过(只变下划线/几何的元素无读数可取)。跳过按原因
+    分开计数返回,不静默。读数输出格式与正文一致。
     P2-1(#862 评审):每轮开头注入悬停阳性对照钮,报出与否由返回值交给调用方
     (任一轮没报出 exit 3)。异常分流:playwright.TimeoutException = hover 不可达
     (遮挡/隐藏),计跳过;其它异常上抛,不吞成「跳过」。"""
     from playwright.sync_api import TimeoutError as HoverTimeout
 
-    rows, checked, skipped, canary_hits = [], 0, 0, 0
+    rows, checked, canary_hits = [], 0, 0
+    skipped = {"disabled": 0, "hidden": 0, "transparent": 0, "no_color_change": 0}
     page.evaluate(HOVER_CANARY_JS)
     # S-4(#862 评审):悬停前禁掉过渡动画,hover 后无需等 transition-colors
     # (150ms)走完,整门省约 20s;量完撤掉,不污染后续正文扫描
@@ -364,24 +418,32 @@ def hover_probe(page, page_name, theme):
         try:
             info = loc.evaluate(DISABLED_JS)
             if info["disabled"] or info["opacity40"]:
-                skipped += 1
+                skipped["disabled"] += 1
                 continue
+            before = loc.evaluate(HOVER_STATE_JS)
             loc.hover(timeout=3000)
             page.wait_for_timeout(10)  # S-4:transition 已禁,无需等过渡
+            after = loc.evaluate(HOVER_STATE_JS)
             res = loc.evaluate(HOVER_JS)
         except HoverTimeout:
-            skipped += 1  # 不可达:hover 被遮挡/元素不可稳定悬停
+            skipped["hidden"] += 1  # 不可达:hover 被遮挡/元素不可稳定悬停
             continue
-        if res is None:  # 全透明(祖先链 opacity 乘积 0),无读数可取
-            skipped += 1
+        if before == after:
+            # S-2(#863):悬停不改自身色/底(如 hover:underline),无读数可取
+            skipped["no_color_change"] += 1
+            continue
+        if not res:  # 全透明(null:祖先链 opacity 乘积 0)或叶子全被透明丢弃(空数组),无读数可取
+            skipped["transparent"] += 1
             continue
         checked += 1
-        if res["ratio"] < THRESHOLD:
-            if res["text"] == HOVER_CANARY_TEXT:
-                # 阳性对照报出 = 悬停探针工作正常,计入自检,不计失败
-                canary_hits += 1
-            else:
-                rows.append((page_name, theme, res))
+        # S-3(#863):逐叶判阈——任何一片叶子不过线都算该元素悬停不过线
+        for leaf in res:
+            if leaf["ratio"] < THRESHOLD:
+                if leaf["text"] == HOVER_CANARY_TEXT:
+                    # 阳性对照报出 = 悬停探针工作正常,计入自检,不计失败
+                    canary_hits += 1
+                else:
+                    rows.append((page_name, theme, leaf))
     page.evaluate("""() => document.querySelectorAll('style').forEach(
         s => { if (s.textContent.includes('transition: none')) s.remove(); })""")
     return rows, checked, skipped, canary_hits > 0
@@ -533,7 +595,8 @@ def main():
     t0 = time.monotonic()
     all_rows, all_wl, all_dis, all_hover = [], [], [], []
     total_leaves, canary_ok, canary_fail, scans = 0, 0, 0, 0
-    hover_checked, hover_skipped, hover_canary_fail, hover_rounds = 0, 0, 0, 0
+    hover_checked, hover_canary_fail, hover_rounds = 0, 0, 0
+    hover_skips = {"disabled": 0, "hidden": 0, "transparent": 0, "no_color_change": 0}
     geo_readings = []
     stale_scans = 0
     try:
@@ -551,9 +614,11 @@ def main():
                 canary_fail += (canary == 0); scans += 1
 
             def hover(page, pname, theme):
-                nonlocal all_hover, hover_checked, hover_skipped, hover_canary_fail, hover_rounds
-                hrows, hc, hs, hit = hover_probe(page, pname, theme)
-                all_hover += hrows; hover_checked += hc; hover_skipped += hs
+                nonlocal all_hover, hover_checked, hover_canary_fail, hover_rounds
+                hrows, hc, skips, hit = hover_probe(page, pname, theme)
+                all_hover += hrows; hover_checked += hc
+                for k, v in skips.items():
+                    hover_skips[k] += v
                 hover_rounds += 1
                 if not hit:
                     hover_canary_fail += 1
@@ -561,6 +626,17 @@ def main():
             for width in VIEWPORTS:
                 for theme in ("light", "dark"):
                     ctx, page = open_public(browser, handle_api, theme, width)
+                    # P1-1(#864 评审):横幅上屏自检。渲染链三道关(Layout 的
+                    # warmGate && !demo、VersionBanner 的 update_available 与
+                    # dismissed)任何一道变了,横幅就消失、门静默回到 #863 修前
+                    # 的盲区——尾行只是数字变小,CI 不比基数。与过期态自检同做法。
+                    from playwright.sync_api import TimeoutError as BannerTimeout
+                    try:
+                        page.wait_for_selector("text=立即更新", timeout=5000)
+                    except BannerTimeout:
+                        print(f"exit 3:VersionBanner 夹具自检失败({width}/{theme}:「立即更新」"
+                              "不在屏)——扫描面失真,门结果不可信")
+                        return 3
                     absorb(scan_page(page, f"public-initial@{width}", theme))
                     # 悬停探针只在 1440 档跑(#859):悬停配色与视口无关,
                     # 两档都跑只翻倍时长不加覆盖面;尾行单独报条数
@@ -647,8 +723,11 @@ def main():
               f"标签格 [{g['tagsLeft']:.1f}, {g['tagsRight']:.1f}]")
     print(f"对比度门通过:四态 × 深浅 × {VIEWPORTS[0]}/{VIEWPORTS[1]} 两档 = {scans} 次扫描"
           f"(含过期态 {stale_scans} 次,仅 768 档)、"
-          f"{total_leaves} 个文本叶子;悬停 {hover_checked} 条(仅 1440 档;"
-          f"禁用/隐藏跳过 {hover_skipped} 条);768 几何 3 条 × {len(geo_readings)} 主题全过;"
+          f"{total_leaves} 个文本叶子;悬停 {hover_checked} 个元素(仅 1440 档,含各轮金丝雀钮;"
+          f"跳过 {sum(hover_skips.values())} 条:禁用 {hover_skips['disabled']} / "
+          f"不可达 {hover_skips['hidden']} / 全透明 {hover_skips['transparent']} / "
+          f"悬停无色变 {hover_skips['no_color_change']});"
+          f"768 几何 3 条 × {len(geo_readings)} 主题全过;"
           f"金丝雀自检 {canary_ok}/{scans} 全报出;悬停金丝雀 {hover_rounds} 轮全报出;"
           f"禁用态豁免 {len(all_dis)} 条;白名单豁免 {len(all_wl)} 条纯分隔符;"
           f"总时长 {elapsed:.0f}s;0 条 <{THRESHOLD}:1")
