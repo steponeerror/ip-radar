@@ -1,7 +1,7 @@
 {
-  "total": 193,
+  "total": 191,
   "by_form": {
-    "monkeypatch_setattr_obj": 124,
+    "monkeypatch_setattr_obj": 122,
     "monkeypatch_setattr_str": 9,
     "patch": 60
   },
@@ -60,7 +60,7 @@
     "scan_mod._SPILL_COMMIT_EVERY": 1,
     "_source_base._sleep_backoff": 5,
     "BlocklistNetUaSource._http_get": 3,
-    "Source._http_get": 5,
+    "Source._http_get": 3,
     "CloudzySource._http_get": 1,
     "DnsPublicSource._http_get": 1,
     "src._http_get": 2,
