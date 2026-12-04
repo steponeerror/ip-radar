@@ -446,7 +446,9 @@ export function OpsPastRounds({ onGoRulings, onUnauthorized }: {
                     <td className={tdNumClass}>—</td>
                     <td className="px-3 py-1.5">—</td>
                     <td className="px-3 py-1.5">{dash}</td>
-                    <td className="px-3 py-1.5">
+                    {/* #844:包名(=en ops.col.pkg「报告」)不折行,窄容器由表容器
+                        overflow-auto 真横滚兜底,不再右缘裁字 */}
+                    <td className="px-3 py-1.5 whitespace-nowrap">
                       <button type="button" onClick={onGoRulings} className="-my-1.5 min-h-6 text-emerald-400 transition-colors hover:text-emerald-300">
                         {p.name}
                       </button>
@@ -471,7 +473,7 @@ export function OpsPastRounds({ onGoRulings, onUnauthorized }: {
                       {humanNote ?? (note || "—")}
                     </td>
                     <td className="px-3 py-1.5">{res ?? dash}</td>
-                    <td className="px-3 py-1.5">
+                    <td className="px-3 py-1.5 whitespace-nowrap">
                       {hit.length > 0 ? hit.map((p) => (
                         <button
                           key={p.name}
