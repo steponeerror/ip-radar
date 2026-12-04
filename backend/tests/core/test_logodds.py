@@ -488,6 +488,29 @@ def test_source_ts_semantics_lookup():
     assert _source_ts_semantics("no-such-source-in-registry") == "first_seen"
 
 
+def test_source_ts_semantics_refills_after_install_sources():
+    """#832 顺序敏感回归:同实例写门换表(install_sources)后缓存必须重灌,
+    不能靠 default 对象身份判定。真路径接线钉子(不打桩):先真表灌缓存,
+    再换假表(无 abuseipdb)断言落缺省 first_seen,还原真表后必须回到
+    last_seen——修复前单比身份会读 stale 表,中间断言红(#832 污染机制:
+    test_registry_new 的 install_sources 桩窗口把缓存灌成假表后,夹具还原
+    同一实例,缓存不失效)。自还原,不依赖卸载夹具。"""
+    from ipdb import _registry
+    from ipdb._logodds import _source_ts_semantics
+    snap = _registry.sources()
+    assert _source_ts_semantics("abuseipdb") == "last_seen"   # 真表灌缓存
+
+    class _Fake832:
+        name = "fake832"
+
+    _registry.install_sources([_Fake832()])
+    assert _source_ts_semantics("fake832") == "first_seen"     # 假表重灌
+    assert _source_ts_semantics("abuseipdb") == "first_seen"   # 真 ab源不在假表
+
+    _registry.install_sources(list(snap))                       # 还原真表
+    assert _source_ts_semantics("abuseipdb") == "last_seen"    # 必须再次重灌
+
+
 def test_accuser_pool_clock_merge_first_seen_takes_min():
     """#701 主案:同源两行 fs 新旧不同、ls 全缺(first_seen 语义源)→
     系数按最早 fs 算,不再落在最新行(旧取法 = fs_max,钟被喂年轻)。
