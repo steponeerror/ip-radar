@@ -139,12 +139,16 @@ describe("AdminPage", () => {
     await waitFor(() => expect(tabSettings).toHaveAttribute("aria-selected", "true"));
     expect(document.activeElement).toBe(tabSettings);
     expect(screen.getByRole("tabpanel")).toHaveAttribute("id", "admin-panel-settings");
+    // 地址栏同步(#843 评审修批 P2-3):箭头自动激活随 goTo 写 ?tab=
+    expect(window.location.search).toBe("?tab=settings");
     // 右箭头回绕回首 tab,再前进到相邻 tab
     fireEvent.keyDown(tabSettings, { key: "ArrowRight" });
     await waitFor(() => expect(tabSources).toHaveAttribute("aria-selected", "true"));
+    expect(window.location.search).toBe(""); // sources 是缺省 tab,规范形不带 tab= (#815)
     fireEvent.keyDown(tabSources, { key: "ArrowRight" });
     await waitFor(() => expect(tabKeys).toHaveAttribute("aria-selected", "true"));
     expect(document.activeElement).toBe(tabKeys);
+    expect(window.location.search).toBe("?tab=keys");
     // 无关键不切换
     fireEvent.keyDown(tabKeys, { key: "ArrowDown" });
     expect(tabKeys).toHaveAttribute("aria-selected", "true");

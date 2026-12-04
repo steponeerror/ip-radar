@@ -145,7 +145,7 @@ export default function OpsLarkAppCard({ larkApp, onChanged, onUnauthorized }: P
 
   const callbackUrl = `${window.location.origin}/api/ops/lark/callback`;
   const inputCls =
-    "w-full rounded-md border border-zinc-700 bg-zinc-950 px-3 py-1.5 font-mono text-xs text-zinc-200 focus-visible:outline-none focus-visible:ring-2 ring-ring";
+    "w-full rounded-md border border-zinc-700 bg-zinc-950 px-3 py-1.5 font-mono text-xs text-zinc-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
   return (
     <section aria-label={t("ops.notify.larkApp.title")} className="mt-2">

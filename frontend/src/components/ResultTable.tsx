@@ -445,7 +445,7 @@ function Pagination({
           value={pageSize}
           onChange={(e) => onPageSize(Number(e.target.value))}
           aria-label={t("pagination.perPage")}
-          className="rounded-md border border-zinc-800 bg-zinc-900 px-2 py-1 text-xs text-zinc-300 focus-visible:outline-none focus-visible:ring-2 ring-ring"
+          className="rounded-md border border-zinc-800 bg-zinc-900 px-2 py-1 text-xs text-zinc-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           {PAGE_SIZE_OPTIONS.map((s) => (
             <option key={s} value={s}>{s}</option>
@@ -659,7 +659,7 @@ export function ResultTable({ results, placeholderIps, streaming }: ResultTableP
               setFilter(e.target.value);
               setPage(0);
             }}
-            className="flex-1 min-w-48 rounded-md border border-zinc-800 bg-zinc-900 px-3 py-1.5 text-xs text-zinc-300 placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 ring-ring"
+            className="flex-1 min-w-48 rounded-md border border-zinc-800 bg-zinc-900 px-3 py-1.5 text-xs text-zinc-300 placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           />
           <button
             onClick={() => {

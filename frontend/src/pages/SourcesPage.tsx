@@ -144,7 +144,7 @@ function Toggle({ on, disabled, onChange, label }: {
       aria-label={label}
       disabled={disabled}
       onClick={() => onChange(!on)}
-      className={`relative h-5 w-9 shrink-0 rounded-full transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 ${
+      className={`relative h-5 w-9 shrink-0 rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
         on ? "bg-emerald-500" : "bg-zinc-700"
       } ${disabled ? "cursor-not-allowed opacity-50" : ""}`}
     >

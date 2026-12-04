@@ -45,6 +45,7 @@
   "admin.tab.settings": "Settings",
   "admin.tab.sources": "Sources",
   "admin.tab.tasks": "Tasks",
+  "admin.tabs.label": "Admin sections",
   "admin.tasks.actionFailed": "Action failed",
   "admin.tasks.cancelTask": "Cancel {source}",
   "admin.tasks.collapse": "Collapse",
