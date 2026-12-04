@@ -55,7 +55,7 @@ OLD_CATEGORIES = {
     "voipbl": "threat",   # 2026-11-29 voipbl.org VoIP/SIP 滥用网段名单(#642)
     "maltrail_mass_scanner": "threat",   # 2026-11-30 maltrail mass_scanner 扫描商名单(#685)
     "vps_providers": "asset",   # 2026-12-04 自建 VPS 商家 ASN 表(#824,service=vps 只提示不评分)
-    "vps_geofeeds": "asset",   # 2026-12-04 13 家商家官方自报 geofeed(#829,service=vps 只提示不评分)
+    "vps_geofeeds": "asset",   # 2026-12-04 21 家商家官方自报 geofeed(#829+#830,service=vps 只提示不评分)
 }
 OLD_RELIABILITY = {
     "ipinfo_lite": 0.95, "iptoasn": 0.90, "cn_isp": 0.85, "geolite_city": 0.85,
