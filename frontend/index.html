@@ -19,6 +19,25 @@
         document.documentElement.lang = loc;
       })();
     </script>
+    <!-- 主题首帧判定(#837 评审 P2-2):模块 JS 是延迟执行,CSS 先到会先画深色
+         再闪浅;这段与 frontend/src/theme.ts 的 applyInitialTheme() 同一套判定
+         (手选 > 系统浅 > 默认深,存储被禁视作没手选),在首绘前落 .light。 -->
+    <script>
+      (function () {
+        var saved = null;
+        try {
+          var v = localStorage.getItem("ipradar-theme");
+          if (v === "light" || v === "dark") saved = v;
+        } catch (e) {
+          /* 存储被禁:视作没手选 */
+        }
+        var light = saved
+          ? saved === "light"
+          : typeof window.matchMedia === "function" &&
+            window.matchMedia("(prefers-color-scheme: light)").matches;
+        document.documentElement.classList.toggle("light", light);
+      })();
+    </script>
     <link rel="preconnect" href="https://cdn.jsdelivr.net" />
     <link href="https://cdn.jsdelivr.net/npm/geist@1/dist/fonts/geist-sans/style.css" rel="stylesheet" />
     <link href="https://cdn.jsdelivr.net/npm/geist@1/dist/fonts/geist-mono/style.css" rel="stylesheet" />
