@@ -8,6 +8,8 @@ import {
 } from "./threatDisplay";
 import { useI18n } from "../i18n";
 import { IpDetailPanel } from "./IpDetailPanel";
+import { AlgorithmIcon } from "./AlgorithmIcon";
+import { ALGORITHMS } from "./algorithmMarkers";
 import { serviceChipKey } from "./serviceFold";
 import { assetChips } from "./assetChips";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "./ui/tooltip";
@@ -421,12 +423,12 @@ export function ScoreLegend() {
   const [open, setOpen] = useState(() => {
     try { return localStorage.getItem(LEGEND_LS_KEY) === "1"; } catch { return false; }
   });
+  // #854 评审修批 S-5:setState updater 必须是纯函数(StrictMode 开发态会调两次),
+  // localStorage.setItem 挪到 toggle 主体。
   const toggle = () => {
-    setOpen((prev) => {
-      const next = !prev;
-      try { localStorage.setItem(LEGEND_LS_KEY, next ? "1" : "0"); } catch { /* ignore */ }
-      return next;
-    });
+    const next = !open;
+    setOpen(next);
+    try { localStorage.setItem(LEGEND_LS_KEY, next ? "1" : "0"); } catch { /* ignore */ }
   };
   return (
     <div className="mb-1 text-xs text-muted-foreground">
@@ -435,18 +437,27 @@ export function ScoreLegend() {
         onClick={toggle}
         aria-expanded={open}
         aria-controls="score-legend"
-        className="inline-flex items-center gap-1 rounded px-1 py-0.5 transition-colors hover:text-zinc-300 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+        // #854 评审修批 P1-1:text-xs 行高 16px + py-0.5×2 只到 20px,低于规范的
+        // 24px 点击目标地板(§四 D-16);min-h-6 撕到 24,-my-1 抵回行高不撑图例行
+        // (浏览器实测见 scripts/measure_legend_btn_854.py)。
+        className="inline-flex min-h-6 -my-1 items-center gap-1 rounded px-1 py-0.5 transition-colors hover:text-zinc-300 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
       >
         <CircleHelp size={12} aria-hidden />
         {t("resultTable.legendToggle")}
       </button>
       {open && (
         <div id="score-legend" className="mt-1 flex flex-wrap gap-3">
-          {Object.entries(SCORE_SEMANTICS).map(([algo, s]) => (
-            <span key={algo} title={t(s.key)}>
-              {t(s.key)}
-            </span>
-          ))}
+          {/* #854 评审修批 P2-2:展开后每条 = 图标 + 算法名 — 语义句(旧只出语义句,
+             与 hover 面板的算法名对不上号;title 与可见文字同串,去掉)。 */}
+          {Object.entries(SCORE_SEMANTICS).map(([algo, s]) => {
+            const marker = Object.hasOwn(ALGORITHMS, algo) ? ALGORITHMS[algo] : undefined;
+            return (
+              <span key={algo} className="inline-flex items-center gap-1">
+                <AlgorithmIcon algo={algo} />
+                <span>{marker ? `${t(marker.nameKey)} — ${t(s.key)}` : t(s.key)}</span>
+              </span>
+            );
+          })}
         </div>
       )}
     </div>
@@ -731,6 +742,8 @@ export function ResultTable({ results, placeholderIps, streaming }: ResultTableP
               setDisagreementsFirst(!disagreementsFirst);
               setPage(0);
             }}
+            // #854 评审修批 P2-1:模式态可读出口——激活/未激活读屏可辨
+            aria-pressed={disagreementsFirst}
             className={`rounded-md px-2.5 py-1.5 text-xs transition-colors ${
               disagreementsFirst
                 ? "bg-amber-500/15 text-amber-400 ring-1 ring-amber-500/25"
@@ -806,14 +819,15 @@ export function ResultTable({ results, placeholderIps, streaming }: ResultTableP
                     onKeyDown={(e) => activateOnKey(e, () => handleSort(col.key))}
                     tabIndex={0}
                     // #854(评审 #852 范围外观察,报告 :108):「低置信优先」激活时实际
-                    // 排序绕过 sortKey(上方 sorted 的 lowestConfidence 升序),th 的
-                    // aria-sort 却仍报旧 sortKey——读屏拿到失实排序态。修复:激活时把
-                    // ascending 钉在判定列(低置信 = 融合判定置信的概念列),其余 none;
-                    // 排序键视图照旧。
+                    // 排序绕过 sortKey(上方 sorted 的 lowestConfidence 升序),与任何
+                    // 单列的排序值都不同。评审修批 P2-1(取代初版的「钉判定列」裁:
+                    // VERDICT_RANK 与 lowestConfidence 不是一回事,钉上去读屏仍听到
+                    // 「判定列升序」的假话):激活时全列 none、可见箭头同隐——不说假话;
+                    // 模式态出口在按钮的 aria-pressed 上。取消后恢复排序键视图。
                     aria-sort={
-                      disagreementsFirst
-                        ? (col.key === "verdict" ? "ascending" : "none")
-                        : (sortKey === col.key ? (sortAsc ? "ascending" : "descending") : "none")
+                      !disagreementsFirst && sortKey === col.key
+                        ? (sortAsc ? "ascending" : "descending")
+                        : "none"
                     }
                     // 规范 §四 D-13(#836):本 th 贴在 overflow-auto 滚动容器
                     // (本文件 :703 附近)顶/左缘,外画焦点环会被裁——同
@@ -823,7 +837,8 @@ export function ResultTable({ results, placeholderIps, streaming }: ResultTableP
                     className={`cursor-pointer px-3 py-2.5 text-xs font-medium uppercase tracking-wider text-muted-foreground hover:text-emerald-400 transition-colors select-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring ${col.className ?? ""}`}
                   >
                     {col.label}
-                    {sortKey === col.key && (
+                    {/* 评审修批 P2-1:低置信优先激活时箭头同隐(与 aria-sort=none 一致) */}
+                    {!disagreementsFirst && sortKey === col.key && (
                       <span className="ml-1 text-emerald-500">{sortAsc ? "↑" : "↓"}</span>
                     )}
                   </th>

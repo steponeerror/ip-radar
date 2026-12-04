@@ -195,6 +195,8 @@ describe("FileUpload 点选路径校验(#854 validateFile 统一)", () => {
     expect(onUpload).not.toHaveBeenCalled();
     expect(screen.getByRole("alert")).toHaveTextContent("ips.exe 不是 .txt/.csv 文件");
     expect(alertSpy).not.toHaveBeenCalled();
+    // #854 评审修批 S-7:被拒后清 input value,重选同一文件能再触发 change
+    expect((fileInput(container) as HTMLInputElement).value).toBe("");
   });
 
   it("点选超 50MB 被拒:不上抛,给「下一步」提示行(与拖放同键同规)", () => {

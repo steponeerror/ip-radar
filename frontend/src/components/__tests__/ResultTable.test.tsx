@@ -11,6 +11,10 @@ const mf = <T,>(value: T, confidence = 95) => ({
   sources: [{ source: "geo", value, reliability: 0.9, authoritative: true }],
 });
 
+// #854 评审修批 S-6:ScoreLegend 展开态写 localStorage,不清会让后面的 describe
+// 都在「图例已展开」状态下渲染(今天不红,防将来顺序耦合)。
+afterEach(() => localStorage.clear());
+
 const reserved: LookupResult = {
   ip: "10.0.0.1",
   country: mf("N/A", 0), city: mf("N/A", 0), asn: mf(0, 0), as_name: mf("N/A", 0),
@@ -289,16 +293,22 @@ describe("ScoreLegend collapse (#854)", () => {
   it("默认收起:说明文字不在 DOM,按钮 aria-expanded=false(变异 ①锚:改成默认展开本条红)", () => {
     renderWithI18n(<ResultTable results={[baseResult]} />);
     expect(screen.queryByText(/multiple sources each score/i)).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Algorithm key/i })).toHaveAttribute("aria-expanded", "false");
+    const btn = screen.getByRole("button", { name: /How scores work/i });
+    expect(btn).toHaveAttribute("aria-expanded", "false");
+    // 修批 P1-1:24px 点击目标地板;S-9:aria-controls 指向折叠态不在 DOM 的 id
+    expect(btn).toHaveClass("min-h-6");
+    expect(btn).toHaveAttribute("aria-controls", "score-legend");
   });
 
   it("点开在 DOM + aria-expanded=true + localStorage 写 1;再点收 + 写 0", () => {
     renderWithI18n(<ResultTable results={[baseResult]} />);
-    const btn = screen.getByRole("button", { name: /Algorithm key/i });
+    const btn = screen.getByRole("button", { name: /How scores work/i });
     fireEvent.click(btn);
     expect(screen.getByText(/multiple sources each score/i)).toBeInTheDocument();
     expect(btn).toHaveAttribute("aria-expanded", "true");
     expect(localStorage.getItem("ipradar.legend.open")).toBe("1");
+    // 修批 S-9:aria-controls 的目标 id 真实存在
+    expect(document.getElementById("score-legend")).toBeInTheDocument();
     fireEvent.click(btn);
     expect(screen.queryByText(/multiple sources each score/i)).not.toBeInTheDocument();
     expect(localStorage.getItem("ipradar.legend.open")).toBe("0");
@@ -308,26 +318,35 @@ describe("ScoreLegend collapse (#854)", () => {
     localStorage.setItem("ipradar.legend.open", "1");
     renderWithI18n(<ResultTable results={[baseResult]} />);
     expect(screen.getByText(/multiple sources each score/i)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Algorithm key/i })).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("button", { name: /How scores work/i })).toHaveAttribute("aria-expanded", "true");
   });
 });
 
-describe("低置信优先 aria-sort 同步 (#854,评审 #852 范围外观察)", () => {
-  it("激活时:判定列 ascending,其余列 none", () => {
+describe("低置信优先 aria-sort 同步 (#854,评审 #852 范围外观察;修批 P2-1 改全列 none)", () => {
+  it("激活时:全列 aria-sort=none、排序箭头不在(实际排序 lowestConfidence 与任何单列无关);按钮 aria-pressed=true", () => {
     renderWithI18n(<ResultTable results={sortByIpTwo} />);
-    fireEvent.click(screen.getByRole("button", { name: /Low confidence first/i }));
-    expect(screen.getByRole("columnheader", { name: /^Verdict/ })).toHaveAttribute("aria-sort", "ascending");
-    expect(screen.getByRole("columnheader", { name: /^IP/ })).toHaveAttribute("aria-sort", "none");
+    const btn = screen.getByRole("button", { name: /Low confidence first/i });
+    expect(btn).toHaveAttribute("aria-pressed", "false");
+    fireEvent.click(btn);
+    expect(btn).toHaveAttribute("aria-pressed", "true");
+    for (const name of [/^IP/, /^Verdict/]) {
+      const th = screen.getByRole("columnheader", { name });
+      expect(th).toHaveAttribute("aria-sort", "none");
+      expect(th.textContent).not.toMatch(/[↑↓]/);
+    }
   });
 
-  it("先按 IP 排序再激活低置信优先:旧 sortKey 声明清除(评审报告 :108 原始 bug)", () => {
+  it("先按 IP 排序再激活低置信优先:旧 sortKey 声明与箭头都清掉(评审报告 :108 原始 bug);取消后恢复", () => {
     renderWithI18n(<ResultTable results={sortByIpTwo} />);
     const ip = screen.getByRole("columnheader", { name: /^IP/ });
     fireEvent.click(ip);
     expect(ip).toHaveAttribute("aria-sort", "ascending");
     fireEvent.click(screen.getByRole("button", { name: /Low confidence first/i }));
     expect(ip).toHaveAttribute("aria-sort", "none");
-    expect(screen.getByRole("columnheader", { name: /^Verdict/ })).toHaveAttribute("aria-sort", "ascending");
+    expect(ip.textContent).not.toMatch(/[↑↓]/);
+    expect(screen.getByRole("columnheader", { name: /^Verdict/ })).toHaveAttribute("aria-sort", "none");
+    fireEvent.click(screen.getByRole("button", { name: /Low confidence first/i }));
+    expect(ip).toHaveAttribute("aria-sort", "ascending");
   });
 });
 
@@ -376,7 +395,7 @@ describe("pagination a11y (U3)", () => {
 // 展开行算法标记的 hover 从语义句改算法名(AlgorithmIcon 两语 title/aria-label)。
 
 const openLegend = () =>
-  fireEvent.click(screen.getByRole("button", { name: /Algorithm key/i }));
+  fireEvent.click(screen.getByRole("button", { name: /How scores work/i }));
 
 describe("score-semantics legend", () => {
   beforeEach(() => localStorage.clear());
@@ -400,11 +419,14 @@ describe("score-semantics legend", () => {
     expect(screen.queryByText(/pcr6/i)).not.toBeInTheDocument();
   });
 
-  it("hover titles carry the algorithm semantics", () => {
+  it("每条 = 图标 + 算法名 — 语义句(修批 P2-2:图例与 hover 面板的算法名对得上号)", () => {
     renderWithI18n(<ResultTable results={[baseResult]} />);
     openLegend();
-    const cell = screen.getAllByTitle(/merge by reliability/i)[0];
-    expect(cell).toBeInTheDocument();
+    const entry = screen.getByText(/merge by reliability/i).closest("span")!.parentElement!;
+    // 算法名在前(与语义句同串,算法名来自词条 algorithm.logodds)
+    expect(entry.textContent).toMatch(/^Posterior — /);
+    // 图标 = AlgorithmIcon(role=img + 算法名 aria-label)
+    expect(within(entry).getByRole("img", { name: "Posterior" })).toBeInTheDocument();
   });
 
   it("expanded field rows carry the two-language algorithm-name marker (AlgorithmIcon)", () => {

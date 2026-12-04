@@ -30,11 +30,15 @@ describe("#846 prefers-reduced-motion", () => {
     expect(block).toContain(".fade-in");
   });
 
-  // #854:hover:scale-[ 已退役 —— 源码巡检钉 0(font_floor.test.ts 同款:
+  // #854:hover:scale 已退役 —— 源码巡检钉 0(font_floor.test.ts 同款:
   // TESTISH 排除测试文件,扫描面下限钉住防静默空集;变异核过:塞回一处
   // hover:scale-[1.02] 本条即红)。index.css 里对应 reduce 规则已随失效目标
   // 一并删除(残源即巡检对象,不再钉 CSS 规则)。
-  it("主按钮 hover 缩放已退役:hover:scale-[ 源码命中数 0", () => {
+  // #854 评审修批 P2-4:子串从 hover:scale-[ 放宽到 hover:scale(具名档位
+  // hover:scale-105 / hover:scale-x-* 这类写法也挡住);active:scale-[0.98]
+  // 不含该子串,不受影响。局限:只扫 .ts/.tsx,index.css 里写
+  // `:hover { scale: … }` 查不到(同 font_floor 的扫描面,接受)。
+  it("主按钮 hover 缩放已退役:hover:scale 源码命中数 0", () => {
     const SRC = join(import.meta.dirname, "..");
     const TESTISH = /(^|[\\/])(__tests__|test)([\\/])|\.test\.[cm]?[jt]sx?$/;
     const files: string[] = [];
@@ -52,7 +56,7 @@ describe("#846 prefers-reduced-motion", () => {
     expect(files.length, "扫描结果异常少:排除面过宽,巡检失效").toBeGreaterThanOrEqual(50);
     expect(files.map((f) => relative(SRC, f)), "巡检未覆盖 Layout.tsx:排除面误伤了已知源文件")
       .toContain("Layout.tsx");
-    const offenders = files.filter((f) => readFileSync(f, "utf8").includes("hover:scale-["));
-    expect(offenders.map((f) => relative(SRC, f)), "主按钮 hover 缩放已退役(#854),改 hover:bg-*:").toEqual([]);
+    const offenders = files.filter((f) => readFileSync(f, "utf8").includes("hover:scale"));
+    expect(offenders.map((f) => relative(SRC, f)), "主按钮 hover 缩放已退役(#854;修批 P2-4 子串放宽到 hover:scale,改 hover:bg-*):").toEqual([]);
   });
 });

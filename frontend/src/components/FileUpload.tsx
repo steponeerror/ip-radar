@@ -76,6 +76,8 @@ function validateFile(file: File): { ok: true } | { ok: false; key: string; name
         const v = validateFile(file);
         if (!v.ok) {
           setError({ key: v.key, name: v.name });
+          // #854 评审修批 S-7:被拒后清 input value,否则重选同一文件不触发 change
+          e.target.value = "";
           return;
         }
         setError(null);
