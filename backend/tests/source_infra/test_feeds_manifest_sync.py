@@ -55,6 +55,8 @@ EXEMPT: dict[str, str] = {
     "ipinfo_lite": "{token} 模板 URL,匿名不可探",
     # 内嵌 CSV,无网络抓取。
     "infra_services": "内嵌 CSV,无网络抓取",
+    # 自建 VPS 商家表:表即代码,download() no-op 无上游 URL(#824)。
+    "vps_providers": "自建内存表(#824),无上游 URL 无网络抓取",
     # 自建蜜罐聚合件:download() 走 docker bind mount 本地目录取件,
     # 无上游 URL(#253 url_exempt;ADR 0017)。清单头散文名单当时漏录,
     # 2026-11-26 机读化时补入(#456)。

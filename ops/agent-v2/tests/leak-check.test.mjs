@@ -254,10 +254,11 @@ test("基准提示词路径单源:leak-check 缺省面取的路径 = run-discove
 });
 
 // ── exam-rules.json 初始文件(票面:免考 8 冻结值;理由字段可空;捞回裁决留位)──
-test("exam-rules.json:免考 8 与冻结值一致;每条含 reason(可空串)与 reclaim 留位(null)", async () => {
-  const frozen8 = ["cdn_edges", "cloud_ranges", "cn_isp", "honyport", "infra_services", "rir_abuse", "rir_delegated", "scanner_ranges"]; // 票 #321 冻结值(= roster download_host '-' 集,spec Q8)
+// #824 重裁:免考 8→9(vps_providers 无下载面命中既有免考判据,主会话裁 2026-12-04)
+test("exam-rules.json:免考 9 与冻结值一致;每条含 reason(可空串)与 reclaim 留位(null)", async () => {
+  const frozen9 = ["cdn_edges", "cloud_ranges", "cn_isp", "honyport", "infra_services", "rir_abuse", "rir_delegated", "scanner_ranges", "vps_providers"]; // 票 #321 冻结值 + #824 重裁(= roster download_host '-' 集,spec Q8)
   const rules = JSON.parse(fs.readFileSync(path.resolve(import.meta.dirname, "..", "bench", "exam-rules.json"), "utf8"));
-  assert.deepEqual(rules.exempt.map((e) => e.name).sort(), [...frozen8].sort(), "免考名单=冻结 8,多一名少一名都是漂移");
+  assert.deepEqual(rules.exempt.map((e) => e.name).sort(), [...frozen9].sort(), "免考名单=冻结 9(#824 重裁 8→9),多一名少一名都是漂移");
   for (const e of rules.exempt) {
     assert.equal(typeof e.reason, "string", `${e.name}:reason 字段在(可空串)`);
     assert.equal(e.reclaim, null, `${e.name}:reclaim 捞回裁决留位初始 null`);

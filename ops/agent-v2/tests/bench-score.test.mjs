@@ -113,12 +113,13 @@ test("reclaim 语义:reclaim 非空 = 用户已裁决捞回 → 进考题分母�
   assert.deepEqual(r.unfound, [{ name: "reclaimed_b", host: "feed.example.org" }]);
 });
 
-test("免考名单文件 = 规格冻结 8 名,不得增删(Q8);形状 = D 版对象条目", () => {
+test("免考名单文件 = 规格冻结 9 名,不得增删(Q8;#824 重裁 vps_providers 入表:无下载面命中既有免考判据,主会话裁 2026-12-04);形状 = D 版对象条目", () => {
   const rules = JSON.parse(fs.readFileSync(path.join(BENCH_DIR, "exam-rules.json"), "utf8"));
   assert.ok(Array.isArray(rules.exempt));
   assert.deepEqual([...rules.exempt.map((e) => e.name)].sort(), [
     "cdn_edges", "cloud_ranges", "cn_isp", "honyport",
     "infra_services", "rir_abuse", "rir_delegated", "scanner_ranges",
+    "vps_providers",   // #824:自建商家策展表,无下载面(download_host '-'),免考 8→9
   ]);
 });
 

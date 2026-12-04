@@ -1,4 +1,4 @@
-{"kind":"ipradar-rrsi-split","version":1,"seed":20261108,"rule":"roster×exam-rules 免考面 → 类别分层最大余数法分席 → 类内 mulberry32(seed) 洗牌取留出;类别/名字双字典序为 RNG 消费序","total":63,"evolve":48,"heldout":15,"heldoutSeats":{"asset":4,"geo_asn":2,"threat":9},"rosterTotal":71,"exemptTotal":8,"frozen":true,"ticket":"#325"}
+{"kind":"ipradar-rrsi-split","version":1,"seed":20261108,"rule":"roster×exam-rules 免考面 → 类别分层最大余数法分席 → 类内 mulberry32(seed) 洗牌取留出;类别/名字双字典序为 RNG 消费序","total":63,"evolve":48,"heldout":15,"heldoutSeats":{"asset":4,"geo_asn":2,"threat":9},"rosterTotal":72,"exemptTotal":9,"frozen":true,"ticket":"#325"}
 {"set":"heldout","name":"abuseipdb","category":"threat","host":"api.abuseipdb.com","_why":"禁词引用:#308 判例——答案键载体行,行级豁免"}
 {"set":"heldout","name":"blocklist_netua","category":"threat","host":"blocklist.net.ua","_why":"禁词引用:#308 判例——答案键载体行,行级豁免"}
 {"set":"heldout","name":"cloudzy","category":"asset","host":"raw.githubusercontent.com","_why":"禁词引用:#308 判例——答案键载体行,行级豁免"}
