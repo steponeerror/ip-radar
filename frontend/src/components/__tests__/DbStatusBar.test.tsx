@@ -99,10 +99,12 @@ describe("DbStatusBar narrow-width two-line layout (#844)", () => {
     const stale = await screen.findByText(/\(stale\)/i);
     // 外层条 flex-wrap(窄容器换两行)
     expect(container.querySelector("div.flex-wrap")).not.toBeNull();
-    // 「(过期)」与时间戳同处一个 whitespace-nowrap 组(要拆一起拆)
-    const group = stale.closest("div.whitespace-nowrap");
+    // 「(过期)」与时间戳同处一个 whitespace-nowrap 组(要拆一起拆)。
+    // #853 修批 S-6:组不再经 stale 文本反向定位(那样 toContain("(stale)")
+    // 恒真),直接取组元素按内容断言——变异(删 nowrap 组)本用例即红
+    const group = container.querySelector("div.whitespace-nowrap");
     expect(group).not.toBeNull();
-    expect(group!.textContent).toContain("(stale)");
+    expect(group).toHaveTextContent(/\(stale\)|\(过期\)/);
     expect(group!.textContent).toContain("2026-09-01");
   });
 });

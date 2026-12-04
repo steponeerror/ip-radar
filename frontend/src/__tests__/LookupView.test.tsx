@@ -41,8 +41,8 @@ describe("LookupView warmup integration", () => {
     // text tab: textarea + 查询按钮置灰
     await waitFor(() => expect((container.querySelector("textarea") as HTMLTextAreaElement).disabled).toBe(true));
     expect(screen.getByRole("button", { name: "Query" })).toBeDisabled();
-    // file tab: 文件选择置灰
-    fireEvent.click(screen.getByRole("button", { name: "File Upload" }));
+    // file tab: 文件选择置灰(#845 起输入方式是 role=tab 分段控件)
+    fireEvent.click(screen.getByRole("tab", { name: "File Upload" }));
     const fileInput = await screen.findByLabelText("Choose File");
     expect(fileInput).toBeDisabled();
   });
@@ -508,5 +508,44 @@ describe("LookupView streaming rows (#827)", () => {
     resolveFirst();
     await waitFor(() => expect(screen.getByText("2.2.2.2")).toBeInTheDocument());
     expect(screen.queryByText("1.1.1.1")).not.toBeInTheDocument();
+  });
+});
+
+describe("LookupView 空态(#845)", () => {
+  it("0 行时空态给下一步：提示文案 + 粘贴示例钮，无导出 CSV 钮", async () => {
+    vi.mocked(getDbStatus).mockResolvedValue({ warming_up: false, total_records: 100 } as DbStatus);
+    renderLookup();
+    await waitFor(() => expect(screen.getByPlaceholderText(/1\.1\.1\.1/i)).toBeInTheDocument());
+    expect(screen.getByText("Enter IPs above, one per line, or switch to file upload")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Export CSV/ })).toBeNull();
+  });
+
+  it("粘贴示例：填 3 个公共 DNS IP 到 #ips 并聚焦（变异：删 onClick 此条红）", async () => {
+    vi.mocked(getDbStatus).mockResolvedValue({ warming_up: false, total_records: 100 } as DbStatus);
+    renderLookup();
+    await waitFor(() => expect(screen.getByPlaceholderText(/1\.1\.1\.1/i)).toBeInTheDocument());
+    fireEvent.click(screen.getByRole("button", { name: "Paste sample" }));
+    const textarea = screen.getByPlaceholderText(/1\.1\.1\.1/i) as HTMLTextAreaElement;
+    expect(textarea.value).toBe("8.8.8.8\n1.1.1.1\n9.9.9.9");
+    expect(document.activeElement).toBe(textarea);
+  });
+
+  it("修批 P1-1 选法 (a)：文件 tab 下不渲染文本空态与「粘贴示例」钮（上传面板自带提示）", async () => {
+    vi.mocked(getDbStatus).mockResolvedValue({ warming_up: false, total_records: 100 } as DbStatus);
+    renderLookup();
+    await waitFor(() => expect(screen.getByPlaceholderText(/1\.1\.1\.1/i)).toBeInTheDocument());
+    fireEvent.click(screen.getByRole("tab", { name: "File Upload" }));
+    expect(await screen.findByLabelText("Choose File")).toBeInTheDocument();
+    // 旧码下空态不看 tab 恒渲染：这条在修前会红（文案失实 + 钮点了没反应）
+    expect(screen.queryByText("Enter IPs above, one per line, or switch to file upload")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Paste sample" })).toBeNull();
+  });
+
+  it("修批 P2-4：结果区头部 min-h-9，0 行时也在（导出钮出现/消失不再抖）", async () => {
+    vi.mocked(getDbStatus).mockResolvedValue({ warming_up: false, total_records: 100 } as DbStatus);
+    renderLookup();
+    await waitFor(() => expect(screen.getByPlaceholderText(/1\.1\.1\.1/i)).toBeInTheDocument());
+    const header = screen.getByText("Results").closest("div");
+    expect(header).toHaveClass("min-h-9");
   });
 });

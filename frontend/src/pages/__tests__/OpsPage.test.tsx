@@ -767,4 +767,27 @@ describe("OpsPage — 报告(包名)列不折行(#844)", () => {
     const pkgBtn = await screen.findByRole("button", { name: "2026-12-04-0800-health.md" });
     expect(pkgBtn.closest("td")).toHaveClass("whitespace-nowrap");
   });
+
+  // #853 评审修批 P2-2:数据行包名 td(OpsCockpit.tsx:476)同钉 nowrap——
+  // 上例只走孤儿包路径,数据行挂包路径删 nowrap 会全绿(评审原话)
+  it("数据行挂包的包名 td 也 whitespace-nowrap(#853 P2-2)", async () => {
+    vi.mocked(readOpsLedger).mockResolvedValue([
+      "| 日期 | 轮次 | model | 用量 | 备注 |",
+      "|---|---|---|---|---|",
+      "| 2026-12-04 | full | glm-5.3-flash | in=2870 out=801 total=3671 cost=0.00000012 | tools=1 |",
+    ].join("\n"));
+    vi.mocked(listOpsPackages).mockResolvedValue([
+      { name: "2026-12-04-0800-full.md", size: 512, modified: "2026-12-04T08:00:00Z" },
+    ]);
+    renderOps();
+    expect(await screen.findByRole("heading", { name: /Past rounds/ })).toBeTruthy();
+    // 新写口包名(日期-HHMM-轮次.md)按 pkgMatchesRow 挂到数据行,
+    // 无孤儿 → 不出现折叠行,按钮直接在数据行 td 里
+    const pkgBtn = await screen.findByRole("button", { name: "2026-12-04-0800-full.md" });
+    expect(pkgBtn.closest("td")).toHaveClass("whitespace-nowrap");
+    // 顺手钉数字列 nowrap(tdNumClass,同批 P2-2 面内)
+    const usageCell = pkgBtn.closest("tr")!.querySelector("td.text-right.whitespace-nowrap");
+    expect(usageCell).not.toBeNull();
+    expect(usageCell!.textContent).toContain("2870");
+  });
 });

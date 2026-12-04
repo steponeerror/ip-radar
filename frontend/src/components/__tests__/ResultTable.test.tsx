@@ -31,20 +31,20 @@ const lowConf: LookupResult = {
   is_isp: false, classifications: {},
 };
 
-describe("Expand disagreements toggle", () => {
+describe("Expand low-confidence rows toggle", () => {
   it("expands on first click, collapses on second", async () => {
     renderWithI18n(<ResultTable results={[lowConf]} />);
     // collapsed initially – detail panel not shown
     expect(screen.queryByText("Threat details")).not.toBeInTheDocument();
 
-    const expand = screen.getByRole("button", { name: /expand disagreements/i });
+    const expand = screen.getByRole("button", { name: /expand low-confidence rows/i });
     fireEvent.click(expand);
     expect(await screen.findByText("Threat details")).toBeInTheDocument();
 
     // button flipped to Collapse; clicking it collapses
-    const collapse = screen.getByRole("button", { name: /collapse disagreements/i });
+    const collapse = screen.getByRole("button", { name: /collapse low-confidence rows/i });
     fireEvent.click(collapse);
-    expect(screen.getByRole("button", { name: /expand disagreements/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /expand low-confidence rows/i })).toBeInTheDocument();
   });
 });
 
@@ -325,10 +325,12 @@ describe("pagination a11y (U3)", () => {
 describe("score-semantics legend", () => {
   it("renders exactly the four live algorithm entries", () => {
     renderWithI18n(<ResultTable results={[baseResult]} />);
-    expect(screen.getByText(/posterior probability/i)).toBeInTheDocument();
-    expect(screen.getByText(/consensus share/i)).toBeInTheDocument();
-    expect(screen.getByText(/single trusted source/i)).toBeInTheDocument();
-    expect(screen.getByText(/fixed anchors/i)).toBeInTheDocument();
+    // #852 评审 P2-3:posterior/calibration 两句白话化
+    expect(screen.getByText(/merge by reliability/i)).toBeInTheDocument();
+    // #846 M3:share/fixed 文案换人话("share:/fixed:" 前缀 + 一句白话)
+    expect(screen.getByText(/multiple agreeing sources/i)).toBeInTheDocument();
+    expect(screen.getByText(/score is its reliability/i)).toBeInTheDocument();
+    expect(screen.getByText(/base score from source count/i)).toBeInTheDocument();
   });
 
   it("omits legacy cascade/pcr6 entries (R9: live algorithms only)", () => {
@@ -340,7 +342,7 @@ describe("score-semantics legend", () => {
 
   it("hover titles carry the algorithm semantics", () => {
     renderWithI18n(<ResultTable results={[baseResult]} />);
-    const cell = screen.getAllByTitle(/posterior probability/i)[0];
+    const cell = screen.getAllByTitle(/merge by reliability/i)[0];
     expect(cell).toBeInTheDocument();
   });
 
@@ -355,7 +357,7 @@ describe("score-semantics legend", () => {
     renderWithI18n(<ResultTable results={[r]} />);
     fireEvent.click(screen.getByText("203.0.113.10"));
     // 1 = legend entry; >1 means the expanded field's algorithm glyph got one too
-    expect(screen.getAllByTitle(/posterior probability/i).length).toBeGreaterThan(1);
+    expect(screen.getAllByTitle(/merge by reliability/i).length).toBeGreaterThan(1);
   });
 });
 
@@ -398,14 +400,65 @@ describe("ResultTable STIX export (fetch+blob, Q1-B companion)", () => {
     vi.unstubAllGlobals();
   });
 
-  it("alerts on failure instead of opening a broken tab", async () => {
+  // #846 M1:失败不再 window.alert,改结果区上方 role=alert 提示条(✕ 手动关闭);
+  // #852 评审修批 P2-2:401 走会话过期专属文案,状态码留 title
+  it("failure shows in-panel alert row (en), window.alert stays silent", async () => {
     const alertSpy = vi.spyOn(window, "alert").mockImplementation(() => {});
     const fetchMock = vi.fn().mockResolvedValue({ ok: false, status: 401 });
     vi.stubGlobal("fetch", fetchMock);
     renderWithI18n(<ResultTable results={[lowConfSingle]} />);
     fireEvent.click(screen.getByRole("button", { name: /Export STIX/i }));
-    await waitFor(() => expect(alertSpy).toHaveBeenCalled());
+    await waitFor(() =>
+      expect(screen.getByRole("alert")).toHaveTextContent("Your session has expired — refresh the page"),
+    );
+    expect(alertSpy).not.toHaveBeenCalled();
+    // 状态码留 title(P2-2)
+    expect(screen.getByRole("alert")).toHaveAttribute("title", "HTTP 401");
+    // ✕ 手动关闭
+    fireEvent.click(screen.getByRole("button", { name: /Close/i }));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     alertSpy.mockRestore();
+    vi.unstubAllGlobals();
+  });
+
+  it("failure shows in-panel alert row (zh 同键对称)", async () => {
+    const alertSpy = vi.spyOn(window, "alert").mockImplementation(() => {});
+    const fetchMock = vi.fn().mockResolvedValue({ ok: false, status: 500 });
+    vi.stubGlobal("fetch", fetchMock);
+    renderWithI18n(<ResultTable results={[lowConfSingle]} />, { locale: "zh-CN" });
+    // #852 评审 P2-7:新文案「低置信优先」「关闭」补断言
+    expect(screen.getByRole("button", { name: "低置信优先" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /导出 STIX/i }));
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("STIX 导出失败,请重试"));
+    expect(screen.getByRole("button", { name: "关闭" })).toBeInTheDocument();
+    expect(alertSpy).not.toHaveBeenCalled();
+    alertSpy.mockRestore();
+    vi.unstubAllGlobals();
+  });
+
+  // #852 评审 P2-7:成功后清行(重试成功撤掉残留失败条)没有用例,补
+  it("retry success clears the stale alert row", async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce({ ok: false, status: 500 })
+      .mockResolvedValueOnce({
+        ok: true,
+        blob: async () => new Blob(["{}"], { type: "application/json" }),
+      });
+    vi.stubGlobal("fetch", fetchMock);
+    const urlCreateSpy = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:stix-mock");
+    const urlRevokeSpy = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+    const clickSpy = vi
+      .spyOn(HTMLAnchorElement.prototype, "click")
+      .mockImplementation(() => {});
+    renderWithI18n(<ResultTable results={[lowConfSingle]} />);
+    fireEvent.click(screen.getByRole("button", { name: /Export STIX/i }));
+    await waitFor(() => expect(screen.getByRole("alert")).toBeInTheDocument());
+    fireEvent.click(screen.getByRole("button", { name: /Export STIX/i }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    clickSpy.mockRestore();
+    urlCreateSpy.mockRestore();
+    urlRevokeSpy.mockRestore();
     vi.unstubAllGlobals();
   });
 });
@@ -573,23 +626,56 @@ describe("ResultTable placeholder rows (#827 streaming)", () => {
   });
 });
 
+// #843:th/tr tabIndex=0 可聚焦却无焦点样式 → 键盘用户看不到焦点在哪。
+// 表格在 overflow-auto 滚动容器内,外画环会被裁,用 #817 S-8 的内画轮廓
+// 形态(outline-2 -outline-offset-2),色走 D-13 统一语义令牌 outline-ring。
+// jsdom 不算 Tailwind,这里钉类名存在(变异:删任一类 → 本用例红)。
+describe("ResultTable keyboard focus (#843)", () => {
+  it("th 与数据行聚焦后带内画焦点环类名(outline-ring)", () => {
+    const row: LookupResult = {
+      ip: "203.0.113.5", country: mf("US"), city: mf("Mountain View"), asn: mf(64500),
+      as_name: mf("Example"), ip_range: mf("203.0.113.0/24"),
+      is_isp: false, classifications: {},
+    };
+    renderWithI18n(<ResultTable results={[row]} />);
+    const th = screen.getByRole("columnheader", { name: "IP" });
+    th.focus();
+    expect(th.className).toContain("focus-visible:outline-2");
+    expect(th.className).toContain("focus-visible:-outline-offset-2");
+    expect(th.className).toContain("focus-visible:outline-ring");
+    const tr = screen.getByText("203.0.113.5").closest("tr")!;
+    tr.focus();
+    expect(tr.className).toContain("focus-visible:outline-2");
+    expect(tr.className).toContain("focus-visible:-outline-offset-2");
+    expect(tr.className).toContain("focus-visible:outline-ring");
+  });
+});
+
 // #844:768 宽容器首屏判定/标签不可见——IP 列 sticky 左、判定/标签 sticky 右,
 // 其余列随容器 overflow-auto 横滚。jsdom 量不了布局,钉类名/结构契约
 // (sticky 类 + 横滚容器);删 sticky 类本用例即红(变异验收锚点)。
+// #853 评审修批 P1-1:冻结类全带 sm:(<640px 不冻结 = master 行为);
+// P1-2①:两个 180 收成 table 变量 --frozen-tag;P2-2:补 w-max、
+// w-(--frozen-tag)、不透明底色三条承重类断言。
 describe("ResultTable narrow-width sticky columns (#844)", () => {
   it("pins IP left and verdict+tags right over a horizontally scrollable container", () => {
     const { container } = renderWithI18n(<ResultTable results={[lowConf]} />);
     const table = screen.getByRole("table");
-    // 容器真横滚(表超宽时的兑底面,#844 前提)
+    // 容器真横滚(表超宽时的兑底面,#844 前提);P2-2:w-max 钉表不限容器宽
     expect(table.parentElement).toHaveClass("overflow-auto");
-    // 表头:IP sticky 左;判定钉在 right-[180px](标签列定宽的冻结叠加位),
-    // 标签钉在 right-0——两列同时常驻首屏右缘不重叠
-    expect(screen.getByRole("columnheader", { name: "IP" })).toHaveClass("sticky", "left-0");
-    expect(screen.getByRole("columnheader", { name: "Verdict" })).toHaveClass("sticky", "right-[180px]");
-    expect(screen.getByRole("columnheader", { name: "Tags" })).toHaveClass("sticky", "right-0");
-    // 表体同步:首列 sticky 左,判定/标签两格 sticky 右(各自偏移位)
-    expect(container.querySelector("tbody td.sticky.left-0")).not.toBeNull();
-    expect(container.querySelector("tbody td.sticky.right-\\[180px\\]")).not.toBeNull();
-    expect(container.querySelector("tbody td.sticky.right-0")).not.toBeNull();
+    expect(table).toHaveClass("w-max", "[--frozen-tag:180px]");
+    // 表头:IP sticky 左;判定钉在 right-(--frozen-tag)(标签列定宽的冻结叠加位),
+    // 标签钉在 right-0——两列同时常驻首屏右缘不重叠;全部带 sm:(P1-1)
+    expect(screen.getByRole("columnheader", { name: "IP" })).toHaveClass("sm:sticky", "sm:left-0", "sm:bg-zinc-900");
+    expect(screen.getByRole("columnheader", { name: "Verdict" })).toHaveClass("sm:sticky", "sm:right-(--frozen-tag)", "sm:bg-zinc-900");
+    expect(screen.getByRole("columnheader", { name: "Tags" })).toHaveClass("sm:sticky", "sm:right-0", "w-(--frozen-tag)", "sm:bg-zinc-900");
+    // 表体同步:首列 sticky 左,判定/标签两格 sticky 右(各自偏移位);
+    // P2-2:冻结格不透明底色钉住(否则横滚时下方内容透出)
+    expect(container.querySelector("tbody td.sm\\:sticky.sm\\:left-0")).not.toBeNull();
+    expect(container.querySelector("tbody td.sm\\:sticky.sm\\:right-\\(--frozen-tag\\)")).not.toBeNull();
+    expect(container.querySelector("tbody td.sm\\:sticky.sm\\:right-0")).not.toBeNull();
+    expect(container.querySelector("tbody td.sm\\:bg-zinc-950")).not.toBeNull();
+    // P1-2②:标签格在 180px 内折行,不撑开、不盖判定
+    expect(container.querySelector("tbody td.w-\\(--frozen-tag\\).max-w-\\(--frozen-tag\\).whitespace-normal")).not.toBeNull();
   });
 });
