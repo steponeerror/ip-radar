@@ -10,7 +10,10 @@ export function ClassificationBlock({ type, ca }: { type: string; ca: Classifica
   return (
     <div>
       <div className="flex items-center gap-1.5 flex-wrap">
+        {/* #842 H3:检出点原是无文字装饰节点,读屏拿不到状态;补 sr-only 文字,
+            点本身纯视觉不加 aria-hidden(空节点读屏本就不念,标注反而多余)。 */}
         <span className={`inline-block h-1.5 w-1.5 rounded-full ${ca.detected ? "bg-orange-400" : "bg-zinc-600"}`} />
+        <span className="sr-only">{ca.detected ? t("classification.detected") : t("classification.notDetected")}</span>
         <span className="text-xs text-zinc-400 font-medium">{classLabel(type, t)}</span>
         <span className={`rounded px-1 py-px text-xs font-medium ${VERDICT_STYLE[ca.verdict] ?? VERDICT_STYLE.informational}`}>
           {t(verdictLabelKey(ca.verdict))}

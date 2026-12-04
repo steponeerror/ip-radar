@@ -61,6 +61,7 @@ export function OpsProviderCombobox({
         placeholder={placeholder}
         className="w-full"
         showTrigger
+        triggerLabel={t("a11y.combobox.openList")}
         disabled={disabled}
       />
       <ComboboxContent>
