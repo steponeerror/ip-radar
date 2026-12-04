@@ -23,7 +23,7 @@ export function LocaleSwitcher() {
             aria-pressed={active}
             onClick={() => setLocale(o.value)}
             className={`relative whitespace-nowrap rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
-              active ? "text-emerald-400" : "text-zinc-500 hover:text-zinc-300"
+              active ? "text-emerald-400" : "text-muted-foreground hover:text-zinc-300"
             }`}
           >
             {active && (

@@ -110,7 +110,7 @@ function evalBadgeClass(verdict: string): string {
   if (verdict.startsWith("POSITIVE-VERIFIED")) return "text-emerald-400 border-emerald-400/30 bg-emerald-400/10";
   if (verdict.startsWith("POSITIVE")) return "text-sky-400 border-sky-400/30 bg-sky-400/10";
   if (verdict.startsWith("NEGATIVE")) return "text-red-400 border-red-400/30 bg-red-400/10";
-  return "text-zinc-500 border-zinc-700 bg-zinc-800/50";
+  return "text-muted-foreground border-zinc-700 bg-zinc-800/50";
 }
 
 // 评估禁用源(spec 2026-11-02 §3:查询池照常成员,评估面恒禁用 → 永无
@@ -122,7 +122,7 @@ const EVAL_EXCLUDED_SOURCES = new Set(["honyport"]);
 // 徽标样式复用:评估 verdict 徽标中性档同款(zinc 灰 —— 禁用 ≠ NO-DATA
 // 死源红,不得用告警色)。
 const EVAL_EXCLUDED_BADGE =
-  "rounded-md border border-zinc-700 bg-zinc-800/50 px-2 py-0.5 text-zinc-500";
+  "rounded-md border border-zinc-700 bg-zinc-800/50 px-2 py-0.5 text-muted-foreground";
 
 function loadExpandedGroups(): Record<string, boolean> {
   try {
@@ -159,7 +159,7 @@ function Toggle({ on, disabled, onChange, label }: {
 function DetailRow({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="flex gap-3">
-      <span className="w-44 shrink-0 text-zinc-600">{label}</span>
+      <span className="w-44 shrink-0 text-muted-foreground">{label}</span>
       <span className="min-w-0 text-zinc-300">{children}</span>
     </div>
   );
@@ -384,7 +384,7 @@ export default function SourcesPage({ tasks, batch, onUnauthorized }: SourcesPag
           ))}
         </div>
       ) : grouped.length === 0 ? (
-        <div className="flex h-48 items-center justify-center rounded-lg border border-zinc-800 text-sm text-zinc-600">
+        <div className="flex h-48 items-center justify-center rounded-lg border border-zinc-800 text-sm text-muted-foreground">
           {t("sources.none")}
         </div>
       ) : (
@@ -403,11 +403,11 @@ export default function SourcesPage({ tasks, batch, onUnauthorized }: SourcesPag
                   aria-expanded={expanded}
                   aria-controls={`sources-group-${cat}`}
                   onClick={() => toggleGroup(cat)}
-                  className="flex w-full items-baseline gap-2 rounded px-1 py-1.5 text-left text-xs font-semibold uppercase tracking-wider text-zinc-500 transition-colors hover:text-zinc-300"
+                  className="flex w-full items-baseline gap-2 rounded px-1 py-1.5 text-left text-xs font-semibold uppercase tracking-wider text-muted-foreground transition-colors hover:text-zinc-300"
                 >
                   <span aria-hidden="true" className="w-3 shrink-0">{expanded ? "▾" : "▸"}</span>
                   <span className="text-zinc-400">{t(`sources.cat.${cat}`)}</span>
-                  <span className="font-normal normal-case tracking-normal text-zinc-600">
+                  <span className="font-normal normal-case tracking-normal text-muted-foreground">
                     {`· ${items.length} ${t("sources.group.sourcesUnit")}`}
                   </span>
                   {anomalies.length > 0 && (
@@ -479,7 +479,7 @@ export default function SourcesPage({ tasks, batch, onUnauthorized }: SourcesPag
                                 {s.name}
                               </span>
                               <span
-                                className="truncate text-xs text-zinc-600"
+                                className="truncate text-xs text-muted-foreground"
                                 title={s.fields[0] ?? s.archetype}
                               >
                                 {s.fields[0] ?? s.archetype}
@@ -487,7 +487,7 @@ export default function SourcesPage({ tasks, batch, onUnauthorized }: SourcesPag
                               <span className="truncate text-right font-mono text-sm tabular-nums text-zinc-300">
                                 {formatCount(s.health.covered_ips)}
                               </span>
-                              <span className="truncate text-xs text-zinc-500">{fmtTime(s)}</span>
+                              <span className="truncate text-xs text-muted-foreground">{fmtTime(s)}</span>
                             </button>
                             <div className="flex shrink-0 items-center gap-3">
                               {/* 未配置 token 源的入口(琥珀边);已配置/拉取失败均隐 */}
@@ -605,7 +605,7 @@ export default function SourcesPage({ tasks, batch, onUnauthorized }: SourcesPag
                                     {t("sources.evalExcluded")}
                                   </span>
                                 ) : (
-                                  <span data-detail="theta" className="text-zinc-600">—</span>
+                                  <span data-detail="theta" className="text-muted-foreground">—</span>
                                 )}
                               </DetailRow>
                               <DetailRow label={t("sources.detail.eval")}>
@@ -621,7 +621,7 @@ export default function SourcesPage({ tasks, batch, onUnauthorized }: SourcesPag
                                     {t("sources.eval." + s.eval.verdict.toLowerCase().replace(/-/g, "_"))}
                                   </span>
                                 ) : (
-                                  <span data-detail="eval" className="text-zinc-600">
+                                  <span data-detail="eval" className="text-muted-foreground">
                                     {t("sources.detail.evalNone")}
                                   </span>
                                 )}
@@ -651,7 +651,7 @@ export default function SourcesPage({ tasks, batch, onUnauthorized }: SourcesPag
                                     {s.url.length > 64 ? s.url.slice(0, 64) + "…" : s.url}
                                   </a>
                                 ) : (
-                                  <span data-detail="url" className="text-zinc-600">—</span>
+                                  <span data-detail="url" className="text-muted-foreground">—</span>
                                 )}
                               </DetailRow>
                               {s.health.feeds && s.health.feeds.length > 0 && (

@@ -11,7 +11,7 @@ export default function SaveReceipt({ state, error }: {
 }) {
   const { t } = useI18n();
   if (state === "saving") {
-    return <span role="status" className="text-xs text-zinc-500">{t("settings.row.saving")}</span>;
+    return <span role="status" className="text-xs text-muted-foreground">{t("settings.row.saving")}</span>;
   }
   if (state === "saved") {
     return <span role="status" className="text-xs text-emerald-400">{t("settings.row.saved")}</span>;

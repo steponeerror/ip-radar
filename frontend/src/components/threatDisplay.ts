@@ -32,7 +32,9 @@ export const VERDICT_STYLE: Record<string, string> = {
   suspicious: "bg-amber-500/15 text-amber-300 ring-1 ring-amber-500/30",
   benign: "bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-500/30",
   informational: "bg-zinc-500/15 text-zinc-400 ring-1 ring-zinc-500/25",
-  clean: "bg-zinc-700/40 text-zinc-500 ring-1 ring-zinc-600/40",
+  // #842:text-muted-foreground(muted-foreground)两轨都不过 4.5:1(深色 3.04、浅色 4.11,实测),
+  // 换 zinc-400:深色 5.96、浅色 6.54(经 .light 标尺反转)双过线。
+  clean: "bg-zinc-700/40 text-zinc-400 ring-1 ring-zinc-600/40",
   reserved: "bg-zinc-600/30 text-zinc-300 ring-1 ring-zinc-500/40",
 };
 

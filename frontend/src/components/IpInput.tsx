@@ -26,7 +26,7 @@ export function IpInput({ onQuery, loading, progress, disabled }: IpInputProps) 
       <label htmlFor="ips" className="text-sm font-medium text-zinc-400">
         {t("ipInput.label")}
       </label>
-      <span className="text-xs text-zinc-500">{t("cidrHint.label")}</span>
+      <span className="text-xs text-muted-foreground">{t("cidrHint.label")}</span>
       <textarea
         id="ips"
         name="ips"

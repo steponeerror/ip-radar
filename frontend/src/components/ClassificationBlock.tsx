@@ -10,18 +10,23 @@ export function ClassificationBlock({ type, ca }: { type: string; ca: Classifica
   return (
     <div>
       <div className="flex items-center gap-1.5 flex-wrap">
+        {/* #842 H3:检出点原是无文字装饰节点,读屏拿不到状态;补 sr-only 文字,
+            点本身纯视觉不加 aria-hidden(空节点读屏本就不念,标注反而多余)。 */}
         <span className={`inline-block h-1.5 w-1.5 rounded-full ${ca.detected ? "bg-orange-400" : "bg-zinc-600"}`} />
+        <span className="sr-only">{ca.detected ? t("classification.detected") : t("classification.notDetected")}</span>
         <span className="text-xs text-zinc-400 font-medium">{classLabel(type, t)}</span>
         <span className={`rounded px-1 py-px text-xs font-medium ${VERDICT_STYLE[ca.verdict] ?? VERDICT_STYLE.informational}`}>
           {t(verdictLabelKey(ca.verdict))}
         </span>
         <span className={`text-xs ${confTextColor(ca.confidence)}`}>{ca.confidence}</span>
-        <span className="text-xs text-zinc-600">{ALGORITHM_ICONS[ca.algorithm] ?? ca.algorithm}</span>
+        <span className="text-xs text-muted-foreground">{ALGORITHM_ICONS[ca.algorithm] ?? ca.algorithm}</span>
         {ca.corroborated && (
           <span className="text-xs text-amber-400" title={t("common.corroboratedTitle")}>{t("common.corroborated")}</span>
         )}
         {ca.has_archive && (
-          <span className="text-xs text-amber-500/90" title={t("common.archiveTooltip")}>
+          // #842:text-amber-500/90 浅色 2.73:1 不过线,amber-400 浅色 6.05、深色也随存档徽标
+          // amber-500/90→amber-400 换色(评审修批 S-3 改准:旧注「浅色 4.81、深色不变」失实),双轨过 4.5:1
+          <span className="text-xs text-amber-400" title={t("common.archiveTooltip")}>
             {t("common.archiveBadge")}
           </span>
         )}
@@ -29,7 +34,7 @@ export function ClassificationBlock({ type, ca }: { type: string; ca: Classifica
           <span className="text-xs text-red-400" title={t("common.conflictTitle")}>{t("common.conflict")}</span>
         )}
         {ca.reporter_total > 0 && (
-          <span className="text-xs text-zinc-500">·{t("classification.reporters", { n: ca.reporter_total })}</span>
+          <span className="text-xs text-muted-foreground">·{t("classification.reporters", { n: ca.reporter_total })}</span>
         )}
       </div>
 

@@ -8,7 +8,7 @@ import { useI18n } from "../i18n";
 // 图标仍在)——出 accent 纪律(硬规⑤:accent 只绿 + 语义色)。故运营面全部
 // 搜索输入弃 type=search,统一 type="text" + role="searchbox"(保 a11y 语义
 // 与 getByRole("searchbox") 测试选择器),清除面走本件中性灰自定义钮
-// (text-zinc-500 hover:text-zinc-300,空输入不渲染不占位)。
+// (text-muted-foreground hover:text-zinc-300,空输入不渲染不占位)。
 // 调用面(三处,同款不漂移):设置密钥搜索(OpsPage ConfigSection)/驾驶舱
 // 发现轮输入(OpsCockpit)/档案判例检索(OpsPage PrecedentsSection)。
 // 尺寸分工:输入恒通栏 w-full;行内弹性(flex-1/min-w-*)与外距由调用面经
@@ -43,7 +43,7 @@ export function OpsSearchInput({ label, placeholder, value, onChange, onKeyDown,
           type="button"
           aria-label={t("ops.searchClear")}
           onClick={() => onChange("")}
-          className="absolute inset-y-0 right-2 flex items-center py-0.5 min-h-6 min-w-6 text-sm leading-none text-zinc-500 transition-colors hover:text-zinc-300"
+          className="absolute inset-y-0 right-2 flex items-center py-0.5 min-h-6 min-w-6 text-sm leading-none text-muted-foreground transition-colors hover:text-zinc-300"
         >
           ×
         </button>
