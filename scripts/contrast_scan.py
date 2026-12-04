@@ -331,6 +331,12 @@ DISABLED_JS = """(el) => {
 # bgOf/opOf 与 PROBE 内同算法(祖先 alpha 逐层合成、opacity 累乘,
 # P2-3/#862 评审:此前漏 opOf,半透明钮读数偏乐观),两处勿单边改。
 # 悬停过渡等 250ms 在调用方(S-4 注入 transition:none 后缩到 10ms)。
+# S-3(#863,#862 评审):量「实际渲染文本/图标的叶子」而非容器自身——
+# 按钮内独立的 <span>(自带 text-* 类)或 svg 图标(fill=currentColor)各有
+# 各色,只量按钮自己的 color 会漏。目标集 = 自身直接文本节点 + 带直接文本
+# 的后代 + 全部 svg(svg 无文本,按解析后的 currentColor 继承色计);
+# 一个叶子都没有(纯图标容器且无 svg)才退回量自身。返回逐叶读数数组,
+# 由调用方逐条判阈值——任何一片叶子不过线都算该元素悬停不过线。
 HOVER_JS = """(el) => {
   const cv = document.createElement('canvas'); cv.width = cv.height = 1;
   const cx = cv.getContext('2d', {willReadFrequently: true});
@@ -351,13 +357,29 @@ HOVER_JS = """(el) => {
   const bg = bgOf(el);
   const op = opOf(el);
   if (op === 0) return null; // 全透明(祖先链 opacity 乘积 0)无读数,调用方按不可达跳过
-  const fa = a * op;
-  const fg = fa < 1 ? [r*fa+bg[0]*(1-fa), g*fa+bg[1]*(1-fa), b*fa+bg[2]*(1-fa)] : [r,g,b];
-  const cls = String(el.className && el.className.baseVal !== undefined ? el.className.baseVal : el.className).trim().split(/\\s+/).slice(0, 4).join('.');
-  return {text: (el.textContent || '').trim().slice(0, 24),
-          selector: el.tagName.toLowerCase() + (cls ? '.' + cls : ''),
-          fg: cs.color, bg: `rgb(${bg.map(Math.round).join(',')})`,
-          ratio: Math.round(ratio(fg, bg)*100)/100};
+  const directText = (n) => [...n.childNodes].filter(c => c.nodeType === 3).map(c => c.textContent.trim()).join('');
+  const targets = [];
+  if (directText(el)) targets.push(el);
+  el.querySelectorAll('*').forEach(n => { if (directText(n)) targets.push(n); });
+  // S-3(#863):svg 图标无文本节点,按解析后的 currentColor(继承色)计
+  el.querySelectorAll('svg').forEach(s => targets.push(s));
+  if (targets.length === 0) targets.push(el);
+  const out = [];
+  for (const t of targets) {
+    const tcs = getComputedStyle(t);
+    const [tr_, tg_, tb_, ta_] = parse(tcs.color);
+    const tbg = bgOf(t);
+    const top = opOf(t);
+    if (top === 0) continue;
+    const tfa = ta_ * top;
+    const tfg = tfa < 1 ? [tr_*tfa+tbg[0]*(1-tfa), tg_*tfa+tbg[1]*(1-tfa), tb_*tfa+tbg[2]*(1-tfa)] : [tr_, tg_, tb_];
+    const cls = String(t.className && t.className.baseVal !== undefined ? t.className.baseVal : t.className).trim().split(/\\s+/).slice(0, 4).join('.');
+    out.push({text: (directText(t) || t.tagName.toLowerCase()).slice(0, 24),
+              selector: t.tagName.toLowerCase() + (cls ? '.' + cls : ''),
+              fg: tcs.color, bg: `rgb(${tbg.map(Math.round).join(',')})`,
+              ratio: Math.round(ratio(tfg, tbg)*100)/100});
+  }
+  return out;
 }"""
 
 def hover_probe(page, page_name, theme):
@@ -401,12 +423,14 @@ def hover_probe(page, page_name, theme):
             skipped["transparent"] += 1
             continue
         checked += 1
-        if res["ratio"] < THRESHOLD:
-            if res["text"] == HOVER_CANARY_TEXT:
-                # 阳性对照报出 = 悬停探针工作正常,计入自检,不计失败
-                canary_hits += 1
-            else:
-                rows.append((page_name, theme, res))
+        # S-3(#863):逐叶判阈——任何一片叶子不过线都算该元素悬停不过线
+        for leaf in res:
+            if leaf["ratio"] < THRESHOLD:
+                if leaf["text"] == HOVER_CANARY_TEXT:
+                    # 阳性对照报出 = 悬停探针工作正常,计入自检,不计失败
+                    canary_hits += 1
+                else:
+                    rows.append((page_name, theme, leaf))
     page.evaluate("""() => document.querySelectorAll('style').forEach(
         s => { if (s.textContent.includes('transition: none')) s.remove(); })""")
     return rows, checked, skipped, canary_hits > 0
