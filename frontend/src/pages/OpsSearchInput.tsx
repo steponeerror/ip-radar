@@ -43,7 +43,7 @@ export function OpsSearchInput({ label, placeholder, value, onChange, onKeyDown,
           type="button"
           aria-label={t("ops.searchClear")}
           onClick={() => onChange("")}
-          className="absolute inset-y-0 right-2 flex items-center py-0.5 text-sm leading-none text-zinc-500 transition-colors hover:text-zinc-300"
+          className="absolute inset-y-0 right-2 flex items-center py-0.5 min-h-6 min-w-6 text-sm leading-none text-zinc-500 transition-colors hover:text-zinc-300"
         >
           ×
         </button>

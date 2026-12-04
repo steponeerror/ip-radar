@@ -103,7 +103,7 @@ export default function SettingsProviderRow({ kind, id, st, agent, onUnauthorize
         <SettingsRow
           title={title}
           description={
-            <span className="text-[11px] text-zinc-500">
+            <span className="text-xs text-zinc-500">
               {t("settings.providers.rowEnv", { tail4: st?.tail4 ?? "" })}
             </span>
           }
@@ -132,11 +132,11 @@ export default function SettingsProviderRow({ kind, id, st, agent, onUnauthorize
           // 状态行固定在左列(P2-3):configured/未配置两种状态都走 description,
           // 不随状态在左右两列漂位;更换中(replacing)不显状态字
           configured && !replacing ? (
-            <span className="text-[11px] text-zinc-500">
+            <span className="text-xs text-zinc-500">
               {t("settings.providers.rowConfigured", { tail4: st?.tail4 ?? "" })}
             </span>
           ) : !configured ? (
-            <span className="text-[11px] text-zinc-500">{t("settings.providers.rowMissing")}</span>
+            <span className="text-xs text-zinc-500">{t("settings.providers.rowMissing")}</span>
           ) : undefined
         }
       >
@@ -160,7 +160,7 @@ export default function SettingsProviderRow({ kind, id, st, agent, onUnauthorize
               type="button"
               disabled={saving || emptyInput}
               onClick={() => saveState.save()}
-              className="rounded-md border border-emerald-500/40 px-2.5 py-0.5 text-[11px] text-emerald-400 transition-colors hover:border-emerald-500 disabled:cursor-not-allowed disabled:opacity-40"
+              className="rounded-md border border-emerald-500/40 px-2.5 py-0.5 min-h-6 text-xs text-emerald-400 transition-colors hover:border-emerald-500 disabled:cursor-not-allowed disabled:opacity-40"
             >
               {t("settings.providers.save")}
             </button>
@@ -169,7 +169,7 @@ export default function SettingsProviderRow({ kind, id, st, agent, onUnauthorize
                 type="button"
                 disabled={saving}
                 onClick={() => { setReplacing(false); setInput(""); saveState.reset(); }}
-                className="rounded-md border border-zinc-700 px-2.5 py-0.5 text-[11px] text-zinc-400 transition-colors hover:border-zinc-500 disabled:cursor-not-allowed disabled:opacity-40"
+                className="rounded-md border border-zinc-700 px-2.5 py-0.5 min-h-6 text-xs text-zinc-400 transition-colors hover:border-zinc-500 disabled:cursor-not-allowed disabled:opacity-40"
               >
                 {t("settings.providers.cancelReplace")}
               </button>
@@ -181,7 +181,7 @@ export default function SettingsProviderRow({ kind, id, st, agent, onUnauthorize
               type="button"
               disabled={saving}
               onClick={() => { setReplacing(true); setInput(""); }}
-              className="rounded-md border border-zinc-700 px-2.5 py-0.5 text-[11px] text-zinc-400 transition-colors hover:border-emerald-500/40 hover:text-emerald-400 disabled:cursor-not-allowed disabled:opacity-40"
+              className="rounded-md border border-zinc-700 px-2.5 py-0.5 min-h-6 text-xs text-zinc-400 transition-colors hover:border-emerald-500/40 hover:text-emerald-400 disabled:cursor-not-allowed disabled:opacity-40"
             >
               {t("settings.providers.replace")}
             </button>
@@ -189,7 +189,7 @@ export default function SettingsProviderRow({ kind, id, st, agent, onUnauthorize
               type="button"
               disabled={saving}
               onClick={() => setConfirming(true)}
-              className="rounded-md border border-zinc-700 px-2.5 py-0.5 text-[11px] text-zinc-400 transition-colors hover:border-red-400/40 hover:text-red-400 disabled:cursor-not-allowed disabled:opacity-40"
+              className="rounded-md border border-zinc-700 px-2.5 py-0.5 min-h-6 text-xs text-zinc-400 transition-colors hover:border-red-400/40 hover:text-red-400 disabled:cursor-not-allowed disabled:opacity-40"
             >
               {t("settings.providers.clear")}
             </button>

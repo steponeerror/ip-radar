@@ -146,7 +146,7 @@ export function MarkdownDoc({ text, renderInline }: {
           case "table":
             return (
               <table key={i} className="w-full border-collapse text-left text-xs">
-                <thead className="bg-zinc-900 font-mono text-[11px] text-zinc-500">
+                <thead className="bg-zinc-900 font-mono text-xs text-zinc-500">
                   <tr>{b.header.map((c, j) => <th key={j} scope="col" className="border border-zinc-800 px-2 py-1">{parseInline(c, renderInline)}</th>)}</tr>
                 </thead>
                 <tbody className="text-zinc-400">
