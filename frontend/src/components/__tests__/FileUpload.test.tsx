@@ -1,13 +1,13 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { fireEvent } from "@testing-library/react";
+import { fireEvent, screen } from "@testing-library/react";
 import { FileUpload } from "../FileUpload";
 import { renderWithI18n } from "../../test/i18nTestUtils";
 
-// U2:拖放并发守卫 —— loading(查询进行中)与 disabled(warming)统一收口为
-// blocked 谓词,拖放与点选同拦。本批唯一行为变更点,守卫语义钉死在此:
-//   - loading 态:drop 被拦 + busy 弹窗(zh/en 双语);change 被拦(handler 层)
+// U2:拖放并发守卫 + #846 M1 拒绝原因就地显示——每条错误路径都钉
+// 「提示行(role=alert)在 DOM + 文案两语 + window.alert 桩零调用」:
+//   - loading 态:drop 被拦 + busy 提示行(zh/en);change 被拦(handler 层)
 //   - disabled 态:drop 被拦且静默(提示归 WarmupBanner)
-//   - 空闲态:两条路径放行,守卫不误伤
+//   - 空闲态:类型/大小拒绝给「下一步」提示;放行路径清掉残留错误行
 
 let alertSpy: ReturnType<typeof vi.spyOn>;
 
@@ -19,6 +19,13 @@ afterEach(() => {
 });
 
 const txtFile = () => new File(["1.2.3.4\n"], "ips.txt", { type: "text/plain" });
+const exeFile = () => new File(["x"], "ips.exe", { type: "application/octet-stream" });
+// 50MB 真缓冲太重,size 只被 handler 读——桩掉即可
+const bigFile = () => {
+  const f = new File(["x"], "big.txt", { type: "text/plain" });
+  Object.defineProperty(f, "size", { value: 51 * 1024 * 1024 });
+  return f;
+};
 // onDrop 挂在最外层拖放区 div 上
 const dropZone = (container: HTMLElement) => container.firstElementChild as HTMLElement;
 // label+input 常驻 DOM(loading 时整体 hidden),handler 层守卫真实可达
@@ -26,7 +33,7 @@ const fileInput = (container: HTMLElement) =>
   container.querySelector('input[type="file"]') as HTMLInputElement;
 
 describe("FileUpload U2 concurrent guard", () => {
-  it("loading 态拖放被拦:不触发 onUpload,zh-CN 弹「查询进行中，请稍候」", () => {
+  it("loading 态拖放被拦:不触发 onUpload,zh 提示行显「查询进行中，请稍候」", () => {
     const onUpload = vi.fn();
     const { container } = renderWithI18n(
       <FileUpload onUpload={onUpload} loading progress={null} />,
@@ -34,7 +41,8 @@ describe("FileUpload U2 concurrent guard", () => {
     );
     fireEvent.drop(dropZone(container), { dataTransfer: { files: [txtFile()] } });
     expect(onUpload).not.toHaveBeenCalled();
-    expect(alertSpy).toHaveBeenCalledWith("查询进行中，请稍候");
+    expect(screen.getByRole("alert")).toHaveTextContent("查询进行中，请稍候");
+    expect(alertSpy).not.toHaveBeenCalled();
   });
 
   it("loading 态拖放被拦:en 同键对称「A lookup is in progress, please wait」", () => {
@@ -44,7 +52,8 @@ describe("FileUpload U2 concurrent guard", () => {
     );
     fireEvent.drop(dropZone(container), { dataTransfer: { files: [txtFile()] } });
     expect(onUpload).not.toHaveBeenCalled();
-    expect(alertSpy).toHaveBeenCalledWith("A lookup is in progress, please wait");
+    expect(screen.getByRole("alert")).toHaveTextContent("A lookup is in progress, please wait");
+    expect(alertSpy).not.toHaveBeenCalled();
   });
 
   it("loading 态点选被拦:input 常驻且 disabled,change 带文件也不上抛", () => {
@@ -60,13 +69,14 @@ describe("FileUpload U2 concurrent guard", () => {
     expect(alertSpy).not.toHaveBeenCalled();
   });
 
-  it("disabled(warming)拖放被拦且静默:busy 弹窗仅 loading,提示归 WarmupBanner", () => {
+  it("disabled(warming)拖放被拦且静默:busy 提示行仅 loading,提示归 WarmupBanner", () => {
     const onUpload = vi.fn();
     const { container } = renderWithI18n(
       <FileUpload onUpload={onUpload} loading={false} disabled progress={null} />,
     );
     fireEvent.drop(dropZone(container), { dataTransfer: { files: [txtFile()] } });
     expect(onUpload).not.toHaveBeenCalled();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(alertSpy).not.toHaveBeenCalled();
   });
 
@@ -78,22 +88,71 @@ describe("FileUpload U2 concurrent guard", () => {
     fireEvent.change(fileInput(container), { target: { files: [txtFile()] } });
     expect(onUpload).not.toHaveBeenCalled();
   });
+});
 
-  it("空闲态拖放放行:守卫不误伤正常路径", () => {
+describe("FileUpload #846 M1 in-panel rejection rows", () => {
+  it("类型拒绝(zh):role=alert 显原因 + 下一步提示,alert 桩零调用", () => {
+    const onUpload = vi.fn();
+    const { container } = renderWithI18n(
+      <FileUpload onUpload={onUpload} loading={false} progress={null} />,
+      { locale: "zh-CN" },
+    );
+    fireEvent.drop(dropZone(container), { dataTransfer: { files: [exeFile()] } });
+    expect(onUpload).not.toHaveBeenCalled();
+    const row = screen.getByRole("alert");
+    expect(row).toHaveTextContent("请拖放 .txt 或 .csv 文件");
+    expect(row).toHaveTextContent("换一个 .txt 或 .csv 文件再试");
+    expect(alertSpy).not.toHaveBeenCalled();
+  });
+
+  it("类型拒绝(en):同键对称 + 下一步提示", () => {
+    const onUpload = vi.fn();
+    const { container } = renderWithI18n(
+      <FileUpload onUpload={onUpload} loading={false} progress={null} />,
+    );
+    fireEvent.drop(dropZone(container), { dataTransfer: { files: [exeFile()] } });
+    const row = screen.getByRole("alert");
+    expect(row).toHaveTextContent("Please drop a .txt or .csv file");
+    expect(row).toHaveTextContent("Try a .txt or .csv file");
+    expect(alertSpy).not.toHaveBeenCalled();
+  });
+
+  it("大小拒绝(zh):50MB 上限 + 下一步提示", () => {
+    const onUpload = vi.fn();
+    const { container } = renderWithI18n(
+      <FileUpload onUpload={onUpload} loading={false} progress={null} />,
+      { locale: "zh-CN" },
+    );
+    fireEvent.drop(dropZone(container), { dataTransfer: { files: [bigFile()] } });
+    expect(onUpload).not.toHaveBeenCalled();
+    const row = screen.getByRole("alert");
+    expect(row).toHaveTextContent("文件超过 50MB 限制");
+    expect(row).toHaveTextContent("换一个 50MB 以内的文件再试");
+    expect(alertSpy).not.toHaveBeenCalled();
+  });
+
+  it("拒绝后再放行:成功提交清掉残留错误行", () => {
+    const onUpload = vi.fn();
+    const { container } = renderWithI18n(
+      <FileUpload onUpload={onUpload} loading={false} progress={null} />,
+    );
+    fireEvent.drop(dropZone(container), { dataTransfer: { files: [exeFile()] } });
+    expect(screen.getByRole("alert")).toBeInTheDocument();
+    fireEvent.drop(dropZone(container), { dataTransfer: { files: [txtFile()] } });
+    expect(onUpload).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(alertSpy).not.toHaveBeenCalled();
+  });
+
+  it("空闲态拖放/点选放行:守卫不误伤,无错误行", () => {
     const onUpload = vi.fn();
     const { container } = renderWithI18n(
       <FileUpload onUpload={onUpload} loading={false} progress={null} />,
     );
     fireEvent.drop(dropZone(container), { dataTransfer: { files: [txtFile()] } });
-    expect(onUpload).toHaveBeenCalledTimes(1);
-  });
-
-  it("空闲态点选放行", () => {
-    const onUpload = vi.fn();
-    const { container } = renderWithI18n(
-      <FileUpload onUpload={onUpload} loading={false} progress={null} />,
-    );
     fireEvent.change(fileInput(container), { target: { files: [txtFile()] } });
-    expect(onUpload).toHaveBeenCalledTimes(1);
+    expect(onUpload).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(alertSpy).not.toHaveBeenCalled();
   });
 });

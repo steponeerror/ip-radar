@@ -55,11 +55,13 @@ export const ALGORITHM_ICONS: Record<string, string> = {
 // MEANS. Covers exactly the four live algorithms; legacy cascade/pcr6
 // (retired three-stage merge, removed 2026-07) are deliberately absent —
 // R9: legend shows live algorithms only.
-export const SCORE_SEMANTICS: Record<string, { badge: string; key: string }> = {
-  logodds:     { badge: "σ P",       key: "semantics.posterior" },
-  voting:      { badge: "▮ share",   key: "semantics.consensus" },
-  authority:   { badge: "★ r",       key: "semantics.calibration" },
-  specificity: { badge: "◇ fixed",   key: "semantics.anchor" },
+// #846 M3:badge 字段(σ P / ▮ share / ★ r / ◇ fixed 几何符号混排)退役,
+// 改 dot 色点类名 + key 人话句子;dot 纯装饰(aria-hidden),语义全在文案。
+export const SCORE_SEMANTICS: Record<string, { dot: string; key: string }> = {
+  logodds:     { dot: "bg-sky-400",     key: "semantics.posterior" },
+  voting:      { dot: "bg-emerald-400", key: "semantics.consensus" },
+  authority:   { dot: "bg-amber-400",   key: "semantics.calibration" },
+  specificity: { dot: "bg-violet-400",  key: "semantics.anchor" },
 };
 
 // 导出仅供对拍测试消费(__tests__/threatDisplay.test.ts、

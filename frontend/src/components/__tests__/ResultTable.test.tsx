@@ -326,9 +326,10 @@ describe("score-semantics legend", () => {
   it("renders exactly the four live algorithm entries", () => {
     renderWithI18n(<ResultTable results={[baseResult]} />);
     expect(screen.getByText(/posterior probability/i)).toBeInTheDocument();
-    expect(screen.getByText(/consensus share/i)).toBeInTheDocument();
+    // #846 M3:share/fixed 文案换人话("share:/fixed:" 前缀 + 一句白话)
+    expect(screen.getByText(/multiple agreeing sources/i)).toBeInTheDocument();
     expect(screen.getByText(/single trusted source/i)).toBeInTheDocument();
-    expect(screen.getByText(/fixed anchors/i)).toBeInTheDocument();
+    expect(screen.getByText(/base score from source count/i)).toBeInTheDocument();
   });
 
   it("omits legacy cascade/pcr6 entries (R9: live algorithms only)", () => {
@@ -398,13 +399,32 @@ describe("ResultTable STIX export (fetch+blob, Q1-B companion)", () => {
     vi.unstubAllGlobals();
   });
 
-  it("alerts on failure instead of opening a broken tab", async () => {
+  // #846 M1:失败不再 window.alert,改结果区上方 role=alert 提示条(3 秒自隐或 ✕ 关闭)
+  it("failure shows in-panel alert row (en), window.alert stays silent", async () => {
     const alertSpy = vi.spyOn(window, "alert").mockImplementation(() => {});
     const fetchMock = vi.fn().mockResolvedValue({ ok: false, status: 401 });
     vi.stubGlobal("fetch", fetchMock);
     renderWithI18n(<ResultTable results={[lowConfSingle]} />);
     fireEvent.click(screen.getByRole("button", { name: /Export STIX/i }));
-    await waitFor(() => expect(alertSpy).toHaveBeenCalled());
+    await waitFor(() =>
+      expect(screen.getByRole("alert")).toHaveTextContent("STIX export failed — please try again"),
+    );
+    expect(alertSpy).not.toHaveBeenCalled();
+    // ✕ 手动关闭
+    fireEvent.click(screen.getByRole("button", { name: /Close/i }));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    alertSpy.mockRestore();
+    vi.unstubAllGlobals();
+  });
+
+  it("failure shows in-panel alert row (zh 同键对称)", async () => {
+    const alertSpy = vi.spyOn(window, "alert").mockImplementation(() => {});
+    const fetchMock = vi.fn().mockResolvedValue({ ok: false, status: 500 });
+    vi.stubGlobal("fetch", fetchMock);
+    renderWithI18n(<ResultTable results={[lowConfSingle]} />, { locale: "zh-CN" });
+    fireEvent.click(screen.getByRole("button", { name: /导出 STIX/i }));
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("STIX 导出失败,请重试"));
+    expect(alertSpy).not.toHaveBeenCalled();
     alertSpy.mockRestore();
     vi.unstubAllGlobals();
   });

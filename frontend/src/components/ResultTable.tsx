@@ -1,4 +1,4 @@
-import { useState, useMemo, Fragment } from "react";
+import { useState, useMemo, useRef, useEffect, Fragment } from "react";
 import { apiFetch, type LookupResult } from "../api";
 import {
   confTextColor, VERDICT_STYLE, VERDICT_RANK, verdictLabelKey,
@@ -10,8 +10,6 @@ import { IpDetailPanel } from "./IpDetailPanel";
 import { serviceChipKey } from "./serviceFold";
 import { assetChips } from "./assetChips";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "./ui/tooltip";
-
-type TFn = (key: string, vars?: Record<string, string | number>) => string;
 
 interface ResultTableProps {
   // #827 流式上屏:查询进行中未回来的槽位为 null(占位行),回来后原位替换;
@@ -262,7 +260,8 @@ function lowestConfidence(r: LookupResult): number {
 // 同源 fetch → blob → 临时 object URL 触发下载(鉴权路径与页面一致)。
 // apiFetch 附带 demo 守卫要求的 x-ipradar-client(与其它查询同规)。
 // 端点无 Content-Disposition,文件名自定 stix-{ip}.json。
-async function exportStix(t: TFn, ip: string): Promise<void> {
+// #846 M1:失败不再 window.alert,返回 false 由调用方在结果区上方亮提示条。
+async function exportStix(ip: string): Promise<boolean> {
   try {
     const res = await apiFetch(`/api/lookup/${ip}/stix`);
     if (!res.ok) throw new Error(`STIX export failed (${res.status})`);
@@ -274,9 +273,9 @@ async function exportStix(t: TFn, ip: string): Promise<void> {
     a.click();
     a.remove();
     URL.revokeObjectURL(url);
+    return true;
   } catch {
-    // 旧 window.open 会把错误 JSON 开在新标签;fetch 化后用 alert 兑底可见
-    window.alert(t("resultTable.stixFailed"));
+    return false;
   }
 }
 
@@ -403,14 +402,16 @@ function ScoredCell({
 const PAGE_SIZE_OPTIONS = [20, 50, 100, 200];
 
 // C1: one compact line explaining what each algorithm's conf number means.
-// Static — legend-grade badges (symbol + word), never icon-only.
+// Static — legend-grade entries (color dot + plain sentence), never icon-only.
+// #846 M3:原 badge 是几何符号/emoji 混排(σ P / ▮ share / ★ r / ◇ fixed),
+// 换成色点 + 人话句子(dot 只作装饰,文案承载语义)。
 export function ScoreLegend() {
   const { t } = useI18n();
   return (
     <div className="mb-1 flex flex-wrap gap-3 text-xs text-muted-foreground">
       {Object.entries(SCORE_SEMANTICS).map(([algo, s]) => (
-        <span key={algo} title={t(s.key)}>
-          <span className="mr-1 rounded bg-zinc-800 px-1 py-0.5 text-zinc-300">{s.badge}</span>
+        <span key={algo} className="inline-flex items-center gap-1.5" title={t(s.key)}>
+          <span aria-hidden="true" className={`inline-block h-2 w-2 rounded-full ${s.dot}`} />
           {t(s.key)}
         </span>
       ))}
@@ -500,6 +501,13 @@ export function ResultTable({ results, placeholderIps, streaming }: ResultTableP
   const [filter, setFilter] = useState("");
   const [page, setPage] = useState(0);
   const [pageSize, setPageSize] = useState(50);
+  // #846 M1:STIX 导出失败就地提示条(结果区上方),3 秒自隐或手动关闭;
+  // 计时器卸载时清,重试成功/失败都先撤旧计时器
+  const [stixFailed, setStixFailed] = useState(false);
+  const stixHideTimer = useRef<number | null>(null);
+  useEffect(() => () => {
+    if (stixHideTimer.current != null) window.clearTimeout(stixHideTimer.current);
+  }, []);
 
   // Reset to first page whenever the result set changes (render-time adjust,
   // React 官方「prop 变化时调 state」模式,替代 reset effect——后者触发
@@ -634,6 +642,24 @@ export function ResultTable({ results, placeholderIps, streaming }: ResultTableP
     });
   };
 
+  // #846 M1:置于 memo 之后定义(闭包读 real;React Compiler 对先定义后
+  // memo 的引用保不了 manual memoization,lint 既往同律)
+  const dismissStixFailed = () => {
+    if (stixHideTimer.current != null) window.clearTimeout(stixHideTimer.current);
+    stixHideTimer.current = null;
+    setStixFailed(false);
+  };
+  const handleExportStix = async () => {
+    const ip = real[0]?.ip;
+    if (!ip) return;
+    const ok = await exportStix(ip);
+    dismissStixFailed();
+    if (!ok) {
+      setStixFailed(true);
+      stixHideTimer.current = window.setTimeout(() => setStixFailed(false), 3000);
+    }
+  };
+
   const cols: { key: SortKey; label: string; className?: string }[] = [
     { key: "ip", label: "IP" },
     { key: "asn", label: "ASN", className: "w-24" },
@@ -685,10 +711,7 @@ export function ResultTable({ results, placeholderIps, streaming }: ResultTableP
             {allDisagreementsExpanded ? t("resultTable.collapseAll") : t("resultTable.expandAll")}
           </button>
           <button
-            onClick={() => {
-              const ip = real[0]?.ip;
-              if (ip) void exportStix(t, ip);
-            }}
+            onClick={() => void handleExportStix()}
             disabled={real.length !== 1}
             className="rounded-md bg-zinc-800 px-2.5 py-1.5 text-xs text-muted-foreground hover:text-zinc-300 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
             title={real.length !== 1 ? t("resultTable.stixDisabledTitle") : t("resultTable.stixTitle")}
@@ -701,6 +724,25 @@ export function ResultTable({ results, placeholderIps, streaming }: ResultTableP
             </span>
           )}
         </div>
+
+        {/* #846 M1:STIX 导出失败提示条(role=alert 样式同 OpsPage/SettingsPage),
+            3 秒自隐(上方计时器)或点 ✕ 即隐 */}
+        {stixFailed && (
+          <div
+            role="alert"
+            className="flex items-center justify-between gap-2 rounded-md border border-red-400/30 bg-red-400/10 px-3 py-2 text-xs text-red-400"
+          >
+            <span>{t("resultTable.stixFailed")}</span>
+            <button
+              type="button"
+              onClick={dismissStixFailed}
+              aria-label={t("common.close")}
+              className="text-red-300 transition-colors hover:text-red-200"
+            >
+              ✕
+            </button>
+          </div>
+        )}
 
         <ScoreLegend />
 

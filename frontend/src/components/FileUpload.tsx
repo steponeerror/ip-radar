@@ -8,9 +8,18 @@ interface FileUploadProps {
   disabled?: boolean;
 }
 
+// #846 M1:错误键 → 「下一步」提示键(缺省无提示行,如 busy「请稍候」)。
+const ERROR_HINTS: Record<string, string> = {
+  "fileUpload.invalidType": "fileUpload.invalidTypeHint",
+  "fileUpload.tooLarge": "fileUpload.tooLargeHint",
+};
+
 export function FileUpload({ onUpload, loading, progress, disabled }: FileUploadProps) {
   const { t } = useI18n();
   const [dragOver, setDragOver] = useState(false);
+  // #846 M1:拒绝原因就地显示在面板内(role=alert 红条),不再 window.alert。
+  // 值是文案键;带「下一步」提示的键在 ERROR_HINTS 里配对。
+  const [errorKey, setErrorKey] = useState<string | null>(null);
 
   // U2:loading(查询进行中)与 disabled(warming)统一收口为一个谓词,
   // handleDrop / handleChange / input disabled 三处守卫同源,禁两处布尔各写。
@@ -22,7 +31,7 @@ export function FileUpload({ onUpload, loading, progress, disabled }: FileUpload
       setDragOver(false);
       if (blocked) {
         // 仅 loading 提示「进行中」;disabled(warming)静默,提示归 WarmupBanner
-        if (loading) alert(t("fileUpload.busy"));
+        if (loading) setErrorKey("fileUpload.busy");
         return;
       }
       const file = e.dataTransfer.files[0];
@@ -30,23 +39,27 @@ export function FileUpload({ onUpload, loading, progress, disabled }: FileUpload
       const validExtensions = [".txt", ".csv"];
       const ext = file.name.substring(file.name.lastIndexOf(".")).toLowerCase();
       if (!validExtensions.includes(ext)) {
-        alert(t("fileUpload.invalidType"));
+        setErrorKey("fileUpload.invalidType");
         return;
       }
       if (file.size > 50 * 1024 * 1024) {
-        alert(t("fileUpload.tooLarge"));
+        setErrorKey("fileUpload.tooLarge");
         return;
       }
+      setErrorKey(null);
       onUpload(file);
     },
-    [onUpload, blocked, loading, t]
+    [onUpload, blocked, loading]
   );
 
   const handleChange = useCallback(
     (e: React.ChangeEvent<HTMLInputElement>) => {
       if (blocked) return;
       const file = e.target.files?.[0];
-      if (file) onUpload(file);
+      if (file) {
+        setErrorKey(null);
+        onUpload(file);
+      }
     },
     [onUpload, blocked]
   );
@@ -68,6 +81,20 @@ export function FileUpload({ onUpload, loading, progress, disabled }: FileUpload
         <div className="absolute inset-x-0 top-0 h-0.5 overflow-hidden rounded-t-lg">
           <div className="h-full w-1/3 animate-[shimmer_1.5s_ease-in-out_infinite] rounded-full bg-emerald-500" />
         </div>
+      )}
+
+      {/* #846 M1:拒绝原因就地红条(与 OpsPage/SettingsPage 的 role=alert 样式同款),
+          带下一步提示;成功提交时清掉 */}
+      {errorKey && (
+        <p
+          role="alert"
+          className="rounded-md border border-red-400/30 bg-red-400/10 px-3 py-2 text-xs text-red-400"
+        >
+          {t(errorKey)}
+          {ERROR_HINTS[errorKey] && (
+            <span className="block text-red-300">{t(ERROR_HINTS[errorKey])}</span>
+          )}
+        </p>
       )}
 
       {loading ? (

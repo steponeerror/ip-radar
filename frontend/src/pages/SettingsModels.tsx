@@ -97,7 +97,7 @@ function ModelRoundRow({ kind, cfg, agent, onUnauthorized, goTo }: {
             <button
               type="button"
               onClick={() => goTo("settings", "providers", pid)}
-              className="self-start min-h-6 text-xs text-emerald-400 underline decoration-dotted transition-colors hover:text-emerald-300"
+              className="self-start inline-flex min-h-6 items-center text-xs text-emerald-400 underline decoration-dotted transition-colors hover:text-emerald-300"
             >
               {t("settings.models.goProviders")}
             </button>
