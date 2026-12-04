@@ -83,7 +83,7 @@ function ModelRoundRow({ kind, cfg, agent, onUnauthorized, goTo }: {
       align="center"
       status={<SaveReceipt state={saveState.state} error={saveState.error} />}
       description={
-        <div className="flex flex-col gap-1 text-xs text-zinc-500">
+        <div className="flex flex-col gap-1 text-xs text-muted-foreground">
           <span>{desc}</span>
           {showCost && (
             <span className="text-xs">
@@ -141,7 +141,7 @@ export default function SettingsModels({ agent, onUnauthorized, goTo }: {
   return (
     <section aria-label={t("settings.models.title")}>
       <h2 className="text-lg font-semibold text-zinc-100">{t("settings.models.title")}</h2>
-      <p className="mt-1 text-xs text-zinc-500">{t("settings.models.desc")}</p>
+      <p className="mt-1 text-xs text-muted-foreground">{t("settings.models.desc")}</p>
       {cfg?.catalog_source === "fallback" && (
         <p className="mt-2 text-xs text-amber-400/90">{t("settings.models.fallbackNote")}</p>
       )}

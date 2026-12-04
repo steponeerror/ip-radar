@@ -165,7 +165,7 @@ export default function OpsChannelForm(props: Props) {
             value: larkUrl,
             onChange: (e) => { setLarkUrl(e.target.value); setErrors((v) => ({ ...v, url: "" })); },
           })}
-          <p className="text-xs text-zinc-500">
+          <p className="text-xs text-muted-foreground">
             {t("ops.notify.larkWebhookHelp")}{" "}
             <a
               href="https://www.feishu.cn/hc/zh-CN/articles/360024984973"
@@ -192,7 +192,7 @@ export default function OpsChannelForm(props: Props) {
               setErrors((s) => ({ ...s, url: "" }));
             },
           })}
-          <p className="text-xs text-zinc-500">{t("ops.notify.webhookUrlHelp")}</p>
+          <p className="text-xs text-muted-foreground">{t("ops.notify.webhookUrlHelp")}</p>
           <fieldset className="flex flex-wrap items-center gap-4 text-xs text-zinc-400">
             <legend className="mb-1">{t("ops.notify.encoding")}</legend>
             {(["json", "form"] as const).map((enc) => (
@@ -254,7 +254,7 @@ export default function OpsChannelForm(props: Props) {
                 className={inputCls}
               />
               {errors.port && <span className="text-xs text-red-400">{t(errors.port)}</span>}
-              <span className="text-xs text-zinc-500">{t("ops.notify.smtpPortHint")}</span>
+              <span className="text-xs text-muted-foreground">{t("ops.notify.smtpPortHint")}</span>
             </label>
           </div>
           <fieldset className="flex flex-wrap items-center gap-4 text-xs text-zinc-400">
@@ -310,7 +310,7 @@ export default function OpsChannelForm(props: Props) {
               },
             })}
           </div>
-          <p className="text-xs text-zinc-500">{t("ops.notify.emailHelp")}</p>
+          <p className="text-xs text-muted-foreground">{t("ops.notify.emailHelp")}</p>
         </div>
       )}
 
@@ -329,7 +329,7 @@ export default function OpsChannelForm(props: Props) {
             >
               {t("ops.notify.formTest")}
             </button>
-            <span className="text-xs text-zinc-500">{t("ops.notify.formTestHint")}</span>
+            <span className="text-xs text-muted-foreground">{t("ops.notify.formTestHint")}</span>
           </>
         )}
         <span className="ml-auto flex gap-2">

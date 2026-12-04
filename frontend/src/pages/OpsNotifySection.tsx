@@ -203,7 +203,7 @@ export default function OpsNotifySection({ onUnauthorized }: { onUnauthorized: (
           {t("ops.notify.add")}
         </button>
       </SectionHead>
-      <p className="mt-1 text-xs text-zinc-500">{t("ops.notify.note")}</p>
+      <p className="mt-1 text-xs text-muted-foreground">{t("ops.notify.note")}</p>
       {saved && <p className="mt-1 text-xs text-emerald-400">{t("ops.notify.saved")}</p>}
       {error && (
         <p role="alert" className="mt-3 rounded-md border border-red-400/30 bg-red-400/10 px-3 py-2 text-xs text-red-400">
@@ -214,7 +214,7 @@ export default function OpsNotifySection({ onUnauthorized }: { onUnauthorized: (
       {/* 空状态(#814):一行都没有 = 一句话 + 添加钮放近处 */}
       {channels != null && listRows.length === 0 && (
         <div className="mt-4 rounded-md border border-dashed border-zinc-800 px-4 py-6 text-center">
-          <p className="text-xs text-zinc-500">{t("ops.notify.empty")}</p>
+          <p className="text-xs text-muted-foreground">{t("ops.notify.empty")}</p>
           <button
             type="button"
             onClick={openAdd}
@@ -240,7 +240,7 @@ export default function OpsNotifySection({ onUnauthorized }: { onUnauthorized: (
                 <span className="min-w-0 truncate font-semibold text-zinc-200">{rowTitle(c)}</span>
               )}
               {c.from === "env" && (
-                <span className="shrink-0 text-xs text-zinc-500">{t("ops.notify.envRowHint")}</span>
+                <span className="shrink-0 text-xs text-muted-foreground">{t("ops.notify.envRowHint")}</span>
               )}
               <span className="ml-auto flex shrink-0 gap-2">
                 {/* URL 类 ui 行:更换 / 删除;env 行只读不给(#814) */}
@@ -342,7 +342,7 @@ export default function OpsNotifySection({ onUnauthorized }: { onUnauthorized: (
             <>
               {/* larkWantButtons(#813 评审 P2-1 改口):一句不打架的说明,
                   群机器人「只能发文字」口径统一 */}
-              <p className="text-xs text-zinc-500">{t("ops.notify.larkWantButtons")}</p>
+              <p className="text-xs text-muted-foreground">{t("ops.notify.larkWantButtons")}</p>
               <OpsLarkAppCard
                 larkApp={larkApp}
                 onChanged={onLarkAppChanged}

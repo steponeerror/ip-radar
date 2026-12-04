@@ -186,7 +186,7 @@ export default function OpsLarkAppCard({ larkApp, onChanged, onUnauthorized }: P
                       }}
                       className={inputCls}
                     />
-                    <span className="text-xs text-zinc-500">
+                    <span className="text-xs text-muted-foreground">
                       {st?.configured
                         // #815 PR②:模型配置面的 cfg 键全退役,已配置文案换
                         // 设置页同一把键(OpsLarkAppCard 是唯一的外溢使用点;

@@ -54,8 +54,8 @@ export function DbStatusBar() {
           <div className="flex items-center gap-3">
             <span className="inline-flex h-2 w-2 rounded-full bg-amber-500" />
             <span>{status.warnings!.join("; ")}</span>
-            <span className="text-zinc-700">|</span>
-            <span className="text-zinc-500">
+            <span className="text-muted-foreground/70">|</span>
+            <span className="text-muted-foreground">
               {t("dbStatus.records", { n: status.total_records.toLocaleString() })}
             </span>
           </div>
@@ -67,26 +67,26 @@ export function DbStatusBar() {
   // Success
   return (
     <div className="fixed bottom-0 inset-x-0 border-t border-zinc-800 bg-zinc-950/90 backdrop-blur-sm">
-      <div className="mx-auto flex max-w-7xl items-center justify-between px-4 py-2 text-xs font-mono text-zinc-500">
+      <div className="mx-auto flex max-w-7xl items-center justify-between px-4 py-2 text-xs font-mono text-muted-foreground">
         <div className="flex items-center gap-3">
           <span className="relative flex h-2 w-2">
             <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-40" />
             <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-500" />
           </span>
           <span>{t("dbStatus.records", { n: status.total_records.toLocaleString() })}</span>
-          <span className="text-zinc-700">|</span>
-          <span className="text-zinc-500 tabular-nums">
+          <span className="text-muted-foreground/70">|</span>
+          <span className="text-muted-foreground tabular-nums">
             {status.scalar_records.toLocaleString()} {t("dbStatus.scalar")}
           </span>
-          <span className="text-zinc-600">·</span>
-          <span className="text-zinc-500 tabular-nums">
+          <span className="text-muted-foreground/70">·</span>
+          <span className="text-muted-foreground tabular-nums">
             {status.threat_records.toLocaleString()} {t("dbStatus.threat")}
           </span>
-          <span className="text-zinc-600">·</span>
-          <span className="text-zinc-500 tabular-nums">
+          <span className="text-muted-foreground/70">·</span>
+          <span className="text-muted-foreground tabular-nums">
             {status.asset_records.toLocaleString()} {t("dbStatus.asset")}
           </span>
-          <span className="text-zinc-700">|</span>
+          <span className="text-muted-foreground/70">|</span>
           <span>{t("dbStatus.updated", { time: status.last_updated })}</span>
           {status.is_stale && (
             <span className="text-yellow-500">({t("dbStatus.stale")})</span>
