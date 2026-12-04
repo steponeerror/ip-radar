@@ -33,6 +33,23 @@ describe("foldServiceStatements(service 角色词折并)", () => {
     const out = foldServiceStatements([svc("a", "vpn")]);
     expect(out[0].detail).toBe("a · vpn");
   });
+
+  it("provider(#821):同角色证人 native_type 一致 → 该值", () => {
+    const out = foldServiceStatements([
+      svc("cloud_ranges", "cloud", "Google"),
+      svc("cloud_ranges2", "cloud", "Google"),
+    ]);
+    expect(out[0].provider).toBe("Google");
+  });
+
+  it("provider(#821):厂商不一致或 native_type 缺席 → null", () => {
+    const out = foldServiceStatements([
+      svc("dns_public", "dns", "google"),
+      svc("infra_services", "dns", "Google Public DNS"),
+    ]);
+    expect(out[0].provider).toBeNull();
+    expect(foldServiceStatements([svc("a", "vpn")])[0].provider).toBeNull();
+  });
 });
 
 describe("service chip key 常量", () => {

@@ -1,0 +1,60 @@
+# 票 #821 验收截屏:主查询页标签列(service chip 带厂商:谷歌云 / CDN · Cloudflare;
+# cloud 在场压制 is_hosting「机房」)。前端 = 本分支构建产物(dist 静态服务,
+# 共享 ops_screenshot_common 骨架);数据 = 演示站真值:page.route 把 /api/*
+# 转发到演示站并注入演示站冒烟头(x-ipradar-client: web + Origin;CORS 不经
+# 浏览器,代理侧注入;NDJSON 流整体缓冲后回放,query/stream 非常驻连接)。
+# 运行:cd frontend && npm run build && python3 scripts/lookup_tags_screenshot.py
+# 工件四件(报告引用,不提交):66.249.70.136 + 104.16.0.1 各亮/暗 1440。
+import sys
+from pathlib import Path
+from urllib.parse import urlparse
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from ops_screenshot_common import serve_dist, sync_playwright
+
+PORT = 4181
+DEMO = "https://ipradar.huxiao0207.dpdns.org"
+# 演示站冒烟头(AGENTS.md「查询冒烟 = POST /api/query/stream 双头」)
+INJECTED_HEADERS = {"x-ipradar-client": "web", "Origin": DEMO}
+OUT_DIR = Path(__file__).resolve().parents[1] / "assets" / "verification" / "821-service-chips"
+IPS = "66.249.70.136\n104.16.0.1"
+
+
+def proxy_api(route):
+    """/api/* → 演示站同名路径(只换 host,注入冒烟头,其余透传)。"""
+    path = urlparse(route.request.url).path
+    resp = route.fetch(url=DEMO + path, headers=INJECTED_HEADERS)
+    route.fulfill(response=resp)
+
+
+def shot(page, theme, name):
+    page.add_init_script(f"localStorage.setItem('ipradar-theme', '{theme}')")
+    page.add_init_script("localStorage.setItem('iplookup.locale', 'zh-CN')")
+    page.goto(f"http://127.0.0.1:{PORT}/")
+    page.fill("#ips", IPS)
+    page.click("button[type=submit]")
+    page.wait_for_selector("text=66.249.70.136", timeout=120000)
+    page.wait_for_selector("text=104.16.0.1", timeout=120000)
+    page.wait_for_timeout(500)  # 行进场动画(row-in)消停
+    page.screenshot(path=str(OUT_DIR / name), full_page=True)
+    print(f"saved {OUT_DIR / name}")
+
+
+def main():
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    httpd = serve_dist(PORT)
+    try:
+        with sync_playwright() as p:
+            browser = p.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            page.route("**/api/**", proxy_api)
+            # 缺省主题即暗;亮色需显式 ipradar-theme=light(main.tsx 首帧前读)
+            shot(page, "dark", "lookup-tags-dark.png")
+            shot(page, "light", "lookup-tags-light.png")
+            browser.close()
+    finally:
+        httpd.shutdown()
+
+
+if __name__ == "__main__":
+    main()

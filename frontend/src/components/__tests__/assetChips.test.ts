@@ -14,6 +14,10 @@ const LABELS: Record<string, string> = {
   "asset.is_vpn": "VPN",
   "asset.is_anycast": "Anycast",
   "asset.carrier": "Carrier",
+  "service.cloud": "Cloud",
+  "service.cdn": "CDN",
+  "service.dns": "DNS",
+  "service.provider.google": "Google Cloud",
 };
 const t = (k: string) => LABELS[k] ?? k;
 
@@ -83,9 +87,42 @@ describe("assetChips(#486 收编:两处各一份的资产标签)", () => {
       service: [stmt("dns_public", "dns", "google"), stmt("infra_services", "dns", "Google Public DNS")],
     });
     expect(keys(got)).toEqual(["service-dns"]);
-    expect(got[0].label).toBe("dns");
+    expect(got[0].label).toBe("DNS");
     expect(got[0].detail).toContain("dns_public · google");
     expect(got[0].detail).toContain("infra_services · Google Public DNS");
+  });
+
+  it("service cloud(#821):厂商一致 → 正文=显示名,且压制 is_hosting chip", () => {
+    const got = chipsOf({
+      service: [stmt("cloud_ranges", "cloud", "Google")],
+      is_hosting: [stmt("cloud_ranges", true, "hosting")],
+    });
+    expect(keys(got)).toEqual(["service-cloud"]);
+    expect(got[0].label).toBe("Google Cloud");
+  });
+
+  it("无 cloud/cdn 时 is_hosting 照出(#821 压制只对 service 标签在场生效)", () => {
+    const got = chipsOf({ is_hosting: [stmt("ipinfo_hosting", true, "hosting")] });
+    expect(got.map((c) => c.label)).toEqual(["Hosting"]);
+  });
+
+  it("service cdn 在场也压制 is_hosting chip(#821 补)", () => {
+    const got = chipsOf({
+      service: [stmt("cdn_edges", "cdn", "Cloudflare")],
+      is_hosting: [stmt("insightflare_asn_blocklist", true, "hosting")],
+    });
+    expect(keys(got)).toEqual(["service-cdn"]);
+    expect(got[0].label).toBe("CDN · Cloudflare");
+  });
+
+  it("service cdn(#821):厂商一致 → 正文 = `CDN · 厂商`", () => {
+    const got = chipsOf({ service: [stmt("cdn_edges", "cdn", "Cloudflare")] });
+    expect(got[0].label).toBe("CDN · Cloudflare");
+  });
+
+  it("service cloud(#821):表外厂商回退原字符串,不猜显示名", () => {
+    const got = chipsOf({ service: [stmt("cloud_ranges", "cloud", "MegaCloud")] });
+    expect(got[0].label).toBe("MegaCloud");
   });
 
   it("白名单外键不成 chip(as_domain 走 as_org 后缀;未知键不猜)", () => {
