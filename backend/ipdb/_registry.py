@@ -1245,6 +1245,11 @@ class Registry:
         scalar_total = sum(h.record_count for h in healths if _category(h.name) == "geo_asn")
         threat_total = sum(h.record_count for h in healths if _category(h.name) == "threat")
         asset_total = sum(h.record_count for h in healths if _category(h.name) == "asset")
+        # #860 修批(P2-3):过期名单与 is_stale 同一趟 health() 顺手算出,
+        # 在 allowed 集合内收窄、不截断 —— 截断([:5])与计数归路由
+        # (main.py /api/db-status)。不要改用 stale_source_names():它不收窄,
+        # 私源名会向未点名者泄露。
+        stale_sources = [s.name for s, h in zip(enabled, healths) if h.is_stale]
         return {
             "last_updated": last_updated,
             "total_records": total_count,
@@ -1252,6 +1257,7 @@ class Registry:
             "threat_records": threat_total,
             "asset_records": asset_total,
             "is_stale": any(h.is_stale for h in healths),
+            "stale_sources": stale_sources,
             "covered_v6_nets": sum(h.covered_v6_nets for h in healths),
         }
 
