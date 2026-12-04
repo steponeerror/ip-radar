@@ -43,6 +43,7 @@ from pathlib import Path
 from .._evidence import Evidence
 from .._source_base import Source
 from .._types import SourceHealth
+from ._download import CancelledError
 from ._freshness import feed_health, newest_mtime
 from ._geofeed import geofeed_cidr, iplist_lines, parse_geofeed
 
@@ -147,18 +148,26 @@ class VpsGeofeedsSource(Source):
         落地。单家失败 logger.warning 计数且保留旧中间文件(harvest 容忍
         缺家,旧数据继续可用),失败家名记入 self.last_partial_failure;
         全挂才 raise。os.replace 落地新目录项,目录 mtime 随之前进 —
-        needs_convert 语义保持(cloud_ranges 同式)。"""
+        needs_convert 语义保持(cloud_ranges 同式)。
+
+        #835:token 传进 Source._http_get(退避/传输期协作取消);预取消
+        在首次请求前抛(cn_isp/malicious_ip 同款),CancelledError 不折进
+        failed 记账(cn_isp 同判例:折进去 = 吞取消)。"""
         self._path.mkdir(parents=True, exist_ok=True)
         failed: list[str] = []
         for provider, url, filename, _asn in _FEEDS:
+            if token is not None and token.is_cancelled():
+                raise CancelledError(f"{self.name} download cancelled")
             dest = self._path / filename
             scratch = dest.with_name(dest.name + ".dl")
             try:
-                data = Source._http_get(url)
+                data = Source._http_get(url, token=token)
                 _validate_feed(data, url)
                 scratch.write_bytes(data)
                 os.replace(scratch, dest)
                 logger.info(f"vps_geofeeds: downloaded {provider} ({filename})")
+            except CancelledError:
+                raise
             except Exception as e:
                 failed.append(provider)
                 logger.warning(

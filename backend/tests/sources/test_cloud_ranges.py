@@ -16,6 +16,7 @@ import pytest
 
 from ipdb._evidence import ASSET_SLOTS, Evidence
 from ipdb._source_base import Source
+from ipdb._sources._download import CancelToken, CancelledError
 from ipdb._types import AssetStatement
 from ipdb._sources.cloud_ranges import (
     _ALIBABA_URL,
@@ -363,14 +364,34 @@ _OK_RESPONSES = {
 }
 
 
+class _Routes(dict):
+    """路由表 + 传输层记账(#835 取消用例用):calls 逐次追加桩调用
+    (url, token);cancel_hook(token) 在已取消检查之后、查表之前执行
+    (用例做「传输中取消」:hook 里 token.cancel(),本次照常返回,
+    下一次桩调用即抛取消)。"""
+
+    calls: list
+    cancel_hook: object
+
+
 @pytest.fixture
 def http_routes(monkeypatch):
     """全文件唯一的 Source._http_get 装载点(#557 patch 计数门):返回按
     URL 查表的路由 dict,用例自行填响应;缺键 raise = 旧 fail_urls 语义
-    (单家/全体传输故障);用例中改表即时生效(pop/clear/覆写)。"""
-    routes: dict = {}
+    (单家/全体传输故障);用例中改表即时生效(pop/clear/覆写)。
 
-    def fake_get(url, *, headers=None, timeout=120, retries=3):
+    #835:签名补 token 形参,行为镜像 with_retries 的开跑前取消检查
+    (已取消即抛 CancelledError,零网络)——真身取消语义的桩侧镜像。"""
+    routes = _Routes()
+    routes.calls = []
+    routes.cancel_hook = None
+
+    def fake_get(url, *, headers=None, timeout=120, retries=3, token=None):
+        routes.calls.append((url, token))
+        if token is not None and token.is_cancelled():
+            raise CancelledError(f"cancelled before request: {url}")
+        if routes.cancel_hook is not None:
+            routes.cancel_hook(token)
         if url not in routes:
             raise RuntimeError(f"network down: {url}")
         return routes[url]
@@ -431,6 +452,41 @@ def test_download_records_partial_failure_signal(tmp_path, http_routes):
     assert s.last_partial_failure == [
         "AWS", "Google", "Azure", "Oracle Cloud", "Alibaba",
         "Vultr", "Linode", "DigitalOcean"]
+
+
+def test_download_pre_cancelled_no_request(tmp_path, http_routes):
+    """#835:预取消令牌 → CancelledError 在首次网络请求之前抛(download
+    循环顶预检,cn_isp/malicious_ip 同款);传输桩零调用 = 零网络请求,
+    旧中间文件原样(mtime 不变),scratch 不留。"""
+    d = tmp_path / _DIR
+    _write_all(tmp_path)
+    mtimes = {p.name: p.stat().st_mtime_ns for p in d.iterdir()}
+    token = CancelToken()
+    token.cancel()
+    with pytest.raises(CancelledError):
+        CloudRangesSource(data_dir=tmp_path).download(token=token)
+    assert http_routes.calls == []                    # 桩零调用
+    for name, m in mtimes.items():
+        assert (d / name).stat().st_mtime_ns == m     # 中间文件未动
+    assert not list(d.glob("*.dl"))
+
+
+def test_download_cancel_mid_run_propagates(tmp_path, http_routes):
+    """#835:传输中取消(首家落地后令牌置位)→ CancelledError 原样上抛,
+    不折进 failed 记账(cn_isp 同判例:折进去 = 吞取消);桩恰被调 1 次。
+    去掉任一 token=token 的变异在此变红:token 到不了桩,取消永不触发,
+    download 全绿返回。"""
+    d = tmp_path / _DIR
+    d.mkdir(parents=True)
+    _fill(http_routes)
+    token = CancelToken()
+    http_routes.cancel_hook = lambda t: t.cancel()
+    s = CloudRangesSource(data_dir=tmp_path)
+    with pytest.raises(CancelledError):
+        s.download(token=token)
+    assert len(http_routes.calls) == 1          # 首家成功,第二家开跑前取消
+    assert s.last_partial_failure == []         # 取消不折进 failed
+    assert not list(d.glob("*.dl"))
 
 
 # Rails 应用可能的 200-HTML 错误/维护页(旧 test_alibaba_ranges.py 同款)
