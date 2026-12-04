@@ -151,7 +151,7 @@ export default function SettingsProviderRow({ kind, id, st, agent, onUnauthorize
             value={input}
             disabled={saving}
             onChange={(e) => { setInput(e.target.value); saveState.reset(); }}
-            className="w-64 rounded-md border border-zinc-700 bg-zinc-950 px-3 py-1.5 font-mono text-xs text-zinc-200 focus:border-emerald-600 focus:outline-none disabled:opacity-40"
+            className="w-64 rounded-md border border-zinc-700 bg-zinc-950 px-3 py-1.5 font-mono text-xs text-zinc-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40"
           />
         )}
         {(!configured || replacing) ? (

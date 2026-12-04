@@ -1,4 +1,4 @@
-import { useCallback, useState, type FormEvent } from "react";
+import { useCallback, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { useI18n } from "../i18n";
 import { useAdminSession, type LoginOutcome } from "../admin/AdminSession";
 import { useAdminRoute, type AdminTabId } from "../admin/useAdminRoute";
@@ -68,6 +68,26 @@ function AdminShell({ user, onLogout, onUnauthorized }: {
     { id: "settings", key: "admin.tab.settings" },
   ];
 
+  // #843:顶 tab 补齐 WAI-ARIA tabs 半套语义(同 #847 给公开页分段控件做的
+  // 形状):tab/tabpanel 用 id 互指(aria-controls/aria-labelledby),
+  // roving tabindex(活动 tab 0、其余 -1)+ 左右箭头在 tab 间移动。
+  // 自动激活范式:焦点落到哪片,选中就切到哪片(goTo 同时改地址栏)。
+  const onTabKeyDown = (e: ReactKeyboardEvent, id: AdminTab) => {
+    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+    e.preventDefault();
+    const idx = tabs.findIndex((tb) => tb.id === id);
+    const delta = e.key === "ArrowRight" ? 1 : -1;
+    const next = tabs[(idx + delta + tabs.length) % tabs.length]; // 越界回绕
+    document.getElementById(`admin-tab-${next.id}`)?.focus();
+    goTo(next.id);
+  };
+  // tabpanel 双属性打包(五个面板同款不漂移);非活动面板不渲染(现状保留)
+  const panelProps = (id: AdminTab) => ({
+    role: "tabpanel" as const,
+    id: `admin-panel-${id}`,
+    "aria-labelledby": `admin-tab-${id}`,
+  });
+
   return (
     <div>
       {/* 品牌行(#808 排版修复):flex-wrap —— 窄屏 390px 下原来 h1 折三行、
@@ -98,9 +118,13 @@ function AdminShell({ user, onLogout, onUnauthorized }: {
               key={id}
               type="button"
               role="tab"
+              id={`admin-tab-${id}`}
               aria-selected={tab === id}
+              aria-controls={`admin-panel-${id}`}
+              tabIndex={tab === id ? 0 : -1} // roving tabindex(#843)
               className={tabBtn(id)}
               onClick={() => goTo(id)}
+              onKeyDown={(e) => onTabKeyDown(e, id)}
             >
               {t(key)}
               {id === "ops" && opsRunning && (
@@ -121,17 +145,27 @@ function AdminShell({ user, onLogout, onUnauthorized }: {
       </nav>
       <div className="mt-6">
         {tab === "sources" && (
-          <SourcesPage tasks={tasks} batch={batch} onUnauthorized={onUnauthorized} />
+          <div {...panelProps("sources")}>
+            <SourcesPage tasks={tasks} batch={batch} onUnauthorized={onUnauthorized} />
+          </div>
         )}
-        {tab === "keys" && <KeysSection onUnauthorized={onUnauthorized} />}
-        {tab === "tasks" && <BatchPanel onUnauthorized={onUnauthorized} />}
+        {tab === "keys" && (
+          <div {...panelProps("keys")}><KeysSection onUnauthorized={onUnauthorized} /></div>
+        )}
+        {tab === "tasks" && (
+          <div {...panelProps("tasks")}><BatchPanel onUnauthorized={onUnauthorized} /></div>
+        )}
         {/* 第四 tab 运营(P4):轮次触发/待审条目四键审阅/历史/规则/报告,分级自动化(ADR 0006;集外仅立项)。
             #815 PR①:子页接地址栏(sub/onSubChange),子页导航换共用 SubNav */}
-        {tab === "ops" && <OpsPage sub={sub} onSubChange={goOps} onUnauthorized={onUnauthorized} />}
+        {tab === "ops" && (
+          <div {...panelProps("ops")}><OpsPage sub={sub} onSubChange={goOps} onUnauthorized={onUnauthorized} /></div>
+        )}
         {/* 第五 tab 设置(#815 PR②):供应商/模型/通知三张子页;anchor = #pid 锚点
             (模型页「去供应商页填」跨页跳转),goTo 原样透传(带 anchor 参数) */}
         {tab === "settings" && (
-          <SettingsPage sub={sub} anchor={anchor} onSubChange={goSettings} onUnauthorized={onUnauthorized} goTo={goTo} />
+          <div {...panelProps("settings")}>
+            <SettingsPage sub={sub} anchor={anchor} onSubChange={goSettings} onUnauthorized={onUnauthorized} goTo={goTo} />
+          </div>
         )}
       </div>
     </div>

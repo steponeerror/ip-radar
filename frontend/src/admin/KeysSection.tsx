@@ -435,7 +435,7 @@ export default function KeysSection({ onUnauthorized }: { onUnauthorized?: () =>
               value={name}
               autoComplete="off" /* #399:防密码管理器当登录用户名框灌已存凭据 */
               onChange={(e) => { setName(e.target.value); setError(null); }}
-              className="mt-1 w-full rounded-md border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-zinc-200 focus:border-emerald-600 focus:outline-none"
+              className="mt-1 w-full rounded-md border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-zinc-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             />
             <label className="mt-4 block text-xs text-muted-foreground" htmlFor="key-expires">
               {t("admin.keys.expiresDays")}
@@ -447,7 +447,7 @@ export default function KeysSection({ onUnauthorized }: { onUnauthorized?: () =>
               autoComplete="off" /* #399:同 key-name,非凭据框显式声明 */
               value={expiresDays}
               onChange={(e) => setExpiresDays(e.target.value)}
-              className="mt-1 w-full rounded-md border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-zinc-200 focus:border-emerald-600 focus:outline-none"
+              className="mt-1 w-full rounded-md border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-zinc-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             />
             {error && <p className="mt-2 text-xs text-red-400">{error}</p>}
             <div className="mt-4">
