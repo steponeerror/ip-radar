@@ -32,47 +32,47 @@ from .._types import SourceHealth
 # as-overview holder 原文(2026-12-04 核证)。五处「兄弟 ASN」(同商家
 # 第二公告腿)在行尾注明主 ASN。
 _PROVIDERS: dict[int, str] = {
-    906: "DMIT",           # holder=DMIT Cloud Services / DMIT Inc(三腿均核;主 ASN 906)
-    3214: "xTom",          # holder=XTOM xTom GmbH(主 ASN 3214)
-    7489: "HostUS",        # holder=HOSTUS-GLOBAL-AS - HostUS
-    8560: "IONOS",         # holder=IONOS-AS IONOS SE
-    8888: "xTom",          # holder=xTom Pty Ltd(xTom 兄弟腿;主 ASN 3214)
-    12876: "Scaleway",     # holder=AS12876 Scaleway SAS
-    16276: "OVH",          # holder=OVH OVH SAS(Kimsufi/SoYouStart/OneProvider 共用)
-    19318: "InterServer",  # holder=IS-AS-1 - Interserver Inc
-    202053: "UpCloud",     # holder=UpCloud Ltd(主 ASN 202053)
-    206216: "AdvinServers",  # holder=ADVIN-AS Advin Services LLC
-    210644: "AEZA",        # holder=AEZA-AS AEZA GROUP LLC
-    22612: "Namecheap",    # holder=NAMECHEAP-NET - Namecheap Inc.
-    24940: "Hetzner",      # holder=HETZNER-AS Hetzner Online GmbH
-    25693: "VirMach",      # holder=VIRMACH - Virtual Machine Solutions LLC
-    25697: "UpCloud",      # holder=UpCloud USA Inc(UpCloud 兄弟腿;主 ASN 202053)
-    25820: "IT7",          # holder=IT7NET - IT7 Networks Inc(BandwagonHost/搬瓦工)
-    26832: "Servarica",    # holder=RICAWEBSERVICES - Rica Web Services
-    32519: "DMIT",         # holder=DMIT(DMIT 兄弟腿;主 ASN 906)
-    36007: "Kamatera",     # holder=KAMATERA - Kamatera Inc.
-    42532: "Veesp",        # holder=SIA VEESP(主 ASN 42532)
-    43317: "Veesp",        # holder=SIA VEESP(Veesp 兄弟腿;主 ASN 42532)
-    44925: "1984 Hosting",  # holder=THE-1984-AS 1984 ehf
-    46261: "QuickPacket",  # holder=QUICKPACKET - QuickPacket LLC
-    46475: "Limestone Networks",  # holder=LIMESTONENETWORKS - Limestone Networks Inc.
-    49981: "WorldStream",  # holder=WorldStream B.V.
-    50131: "Spartan Host",  # holder=Spartan Host Ltd(主 ASN 50131)
-    51167: "Contabo",      # holder=CONTABO Contabo GmbH
-    53667: "BuyVM",        # holder=PONYNET - FranTech Solutions(含 BuyShared)
-    53755: "IOFLOOD",      # holder=IOFLOOD - Input Output Flood LLC
-    56630: "Melbicom",     # holder=MELBICOM-EU-AS Melbikomas UAB
-    60117: "HostSailor",   # holder=HS Host Sailor Ltd
-    62005: "BlueVPS",      # holder=BV-EU-AS BlueVPS OU
-    63473: "HostHatch",    # holder=HOSTHATCH - HostHatch LLC
-    142036: "HostEONS",    # holder=HOSTEONS-AS-AP - Hosteons Pte. Ltd.
-    149020: "WebHorizon",  # holder=WEBHORIZON-AS-AP - WebHorizon Internet Services
-    18978: "Enzu",         # holder=ENZUINC-US - Enzu Inc(BudgetVM 零售品牌)
-    197540: "netcup",      # holder=netcup-AS netcup GmbH
-    200019: "Alexhost",    # holder=AlexHost ALEXHOST S.R.L.
-    200651: "FlokiNET",    # holder=FlokiNET ehf
-    201106: "Spartan Host",  # holder=Spartan Host Ltd(Spartan 兄弟腿;主 ASN 50131)
-    205502: "Inception Hosting",  # holder=Inception Hosting Limited
+    906: "DMIT",           # holder=DMIT Cloud Services / DMIT Inc(两腿入表 AS906 / AS32519,AS132110 未收;主 ASN 906;2026-12-04 核证)
+    3214: "xTom",          # holder=XTOM xTom GmbH(主 ASN 3214;2026-12-04 核证)
+    7489: "HostUS",        # holder=HOSTUS-GLOBAL-AS - HostUS(2026-12-04 核证)
+    8560: "IONOS",         # holder=IONOS-AS IONOS SE(2026-12-04 核证)
+    8888: "xTom",          # holder=xTom Pty Ltd(xTom 兄弟腿;主 ASN 3214;2026-12-04 核证)
+    12876: "Scaleway",     # holder=AS12876 Scaleway SAS(2026-12-04 核证)
+    16276: "OVH",          # holder=OVH OVH SAS(Kimsufi/SoYouStart/OneProvider 共用;2026-12-04 核证)
+    19318: "InterServer",  # holder=IS-AS-1 - Interserver Inc(2026-12-04 核证)
+    202053: "UpCloud",     # holder=UpCloud Ltd(主 ASN 202053;2026-12-04 核证)
+    206216: "AdvinServers",  # holder=ADVIN-AS Advin Services LLC(2026-12-04 核证)
+    210644: "AEZA",        # holder=AEZA-AS AEZA GROUP LLC(2026-12-04 核证)
+    22612: "Namecheap",    # holder=NAMECHEAP-NET - Namecheap Inc.(2026-12-04 核证)
+    24940: "Hetzner",      # holder=HETZNER-AS Hetzner Online GmbH(2026-12-04 核证)
+    25693: "VirMach",      # holder=VIRMACH - Virtual Machine Solutions LLC(2026-12-04 核证)
+    25697: "UpCloud",      # holder=UpCloud USA Inc(UpCloud 兄弟腿;主 ASN 202053;2026-12-04 核证)
+    25820: "IT7",          # holder=IT7NET - IT7 Networks Inc(BandwagonHost/搬瓦工;2026-12-04 核证)
+    26832: "Servarica",    # holder=RICAWEBSERVICES - Rica Web Services(2026-12-04 核证)
+    32519: "DMIT",         # holder=DMIT-SERVICES - DMIT Cloud Services(DMIT 兄弟腿;主 ASN 906;2026-12-04 核证)
+    36007: "Kamatera",     # holder=KAMATERA - Kamatera Inc.(2026-12-04 核证)
+    42532: "Veesp",        # holder=SIA VEESP(主 ASN 42532;2026-12-04 核证)
+    43317: "Veesp",        # holder=SIA VEESP(Veesp 兄弟腿;主 ASN 42532;2026-12-04 核证)
+    44925: "1984 Hosting",  # holder=THE-1984-AS 1984 ehf(2026-12-04 核证)
+    46261: "QuickPacket",  # holder=QUICKPACKET - QuickPacket LLC(2026-12-04 核证)
+    46475: "Limestone Networks",  # holder=LIMESTONENETWORKS - Limestone Networks Inc.(2026-12-04 核证)
+    49981: "WorldStream",  # holder=WorldStream B.V.(2026-12-04 核证)
+    50131: "Spartan Host",  # holder=Spartan Host Ltd(主 ASN 50131;2026-12-04 核证)
+    51167: "Contabo",      # holder=CONTABO Contabo GmbH(2026-12-04 核证)
+    53667: "BuyVM",        # holder=PONYNET - FranTech Solutions(含 BuyShared;2026-12-04 核证)
+    53755: "IOFLOOD",      # holder=IOFLOOD - Input Output Flood LLC(2026-12-04 核证)
+    56630: "Melbicom",     # holder=MELBICOM-EU-AS Melbikomas UAB(2026-12-04 核证)
+    60117: "HostSailor",   # holder=HS Host Sailor Ltd(2026-12-04 核证)
+    62005: "BlueVPS",      # holder=BV-EU-AS BlueVPS OU(2026-12-04 核证)
+    63473: "HostHatch",    # holder=HOSTHATCH - HostHatch LLC(2026-12-04 核证)
+    142036: "HostEONS",    # holder=HOSTEONS-AS-AP - Hosteons Pte. Ltd.(2026-12-04 核证)
+    149020: "WebHorizon",  # holder=WEBHORIZON-AS-AP - WebHorizon Internet Services(2026-12-04 核证)
+    18978: "Enzu",         # holder=ENZUINC-US - Enzu Inc(BudgetVM 零售品牌;2026-12-04 核证)
+    197540: "netcup",      # holder=netcup-AS netcup GmbH(2026-12-04 核证)
+    200019: "Alexhost",    # holder=AlexHost ALEXHOST S.R.L.(2026-12-04 核证)
+    200651: "FlokiNET",    # holder=FlokiNET ehf(2026-12-04 核证)
+    201106: "Spartan Host",  # holder=Spartan Host Ltd(Spartan 兄弟腿;主 ASN 50131;2026-12-04 核证)
+    205502: "Inception Hosting",  # holder=Inception Hosting Limited(2026-12-04 核证)
 }
 
 
@@ -87,6 +87,10 @@ class VpsProvidersSource(Source):
     authoritative_for = ()         # 只提示不评分,不作任何字段权威
     reliability = 0.80             # 自建表,数据来自公开注册库(RIPEstat holder)
     provenance_tier = "B"          # 自建/注册库派生(insightflare 社区镜像同档)
+    # curated 静态表永不过期(infra_services.py:57 同款):缺省 7 天会把源页
+    # 刷新周期显成 168h,而本源永不刷新——36500×24h 落前端 NEVER_H=24000
+    # 「从不」档(SourcesPage.tsx fmtDetailHours/periodStr 判定)。
+    stale_days = 36500
     # 无 per-IP LMDB 面:rebuild=load,内存表即持久层(query 恒 None,join 走
     # service_for_asn 钩子)→ 豁免 needs_rebuild(caida_asorg/insightflare 先例)
     lmdb_backed = False

@@ -25,9 +25,8 @@ def _make(tmp_path):
 
 # ── 表完整性 ──
 
-def test_table_shape_41_asns_unique():
+def test_table_shape_41_asns():
     assert len(_PROVIDERS) == 41
-    assert len(_PROVIDERS) == len(set(_PROVIDERS))      # 键无重复
     assert all(isinstance(k, int) for k in _PROVIDERS)
     assert all(isinstance(v, str) and v for v in _PROVIDERS.values())
 
@@ -44,6 +43,9 @@ def test_echo_guard_brands_disjoint_from_cloud_ranges_feeders():
     feeder_names = {entry[0].lower() for entry in cloud_ranges._FEEDS}
     brands = {v.lower() for v in _PROVIDERS.values()}
     assert brands & feeder_names == set()
+    # 子串派生面再守一道:_types.py:211-215 的 is_cdn 按 native_type 含
+    # "cdn" 子串判,品牌名只要沾上就会派生出 CDN 分类(回声不是印证)
+    assert not any("cdn" in b.lower() for b in brands)
 
 
 # ── 元数据契约 ──
@@ -104,6 +106,7 @@ def test_download_is_noop_override_not_base(tmp_path):
     s = _make(tmp_path)
     assert type(s).download is not Source.download
     assert s.download() is None
+    assert not s._path.exists()                          # 表即代码,不落文件
 
 
 def test_data_files_empty_no_fake_mtime(tmp_path):
