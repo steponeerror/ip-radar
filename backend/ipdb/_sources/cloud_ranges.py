@@ -73,8 +73,8 @@ from .._types import SourceHealth
 from ._download import redact_url
 # geofeed 解析器收编共享模块 _geofeed(#829,vps_geofeeds 同用,不拷贝):
 # 四函数体原样搬出,本模块按旧私名别名引用 —— test_cloud_ranges.py 按
-# `cloud_ranges._xxx` 打桩/引用的测试一行不改、原样绿。
-from ._geofeed import geofeed_cidr as _geofeed_cidr
+# `cloud_ranges._xxx` 打桩/引用的测试一行不改、原样绿。(geofeed_cidr
+# 本模块无调用方,#829 修批 S-2 删其别名;其余三别名都有调用点。)
 from ._geofeed import iplist_lines as _iplist_lines
 from ._geofeed import parse_geofeed as _parse_geofeed
 from ._geofeed import validate_geofeed as _validate_geofeed
