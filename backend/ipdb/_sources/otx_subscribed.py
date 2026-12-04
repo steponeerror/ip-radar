@@ -43,6 +43,7 @@ from ._base import DEFAULT_USER_AGENT
 from .._evidence import Evidence
 from .._classification import normalize
 from ._download import CancelToken, CancelledError, atomic_write_bytes
+from ._retry import sleep_backoff
 
 logger = logging.getLogger(__name__)
 
@@ -164,7 +165,10 @@ class OtxSubscribedSource(Source):
             data = self._fetch_json_page(page, headers, token=token)
             if data is None or "results" not in data:
                 # 504/瞬时错误:重试一次(8s),仍败则记账跳过(巨型 pulse 挡页)
-                time.sleep(8)
+                # #850 修批(评审 S-10①):退避等待带令牌——等待期取消即醒抛
+                # CancelledError,不再盲睡满 8s 才到下一步预检;无令牌时
+                # sleep_backoff 等价裸 time.sleep。
+                sleep_backoff(8, token)
                 data = self._fetch_json_page(page, headers, token=token)
                 if data is None or "results" not in data:
                     if page == 1:

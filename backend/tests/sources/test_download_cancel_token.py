@@ -12,15 +12,19 @@ backend/tests/sources/test_<name>.py」(ops/agent-v2 的 add-universe 冻结
 纳入考题宇宙走重裁流程,不在 #850 范围(2026-12-05 裁决)。
 
 打桩纪律(#615 闸,test_shared_download_retry 同款):只 patch 公开名
-``urllib.request.urlopen``,#557 私名 patch 计数门零新增。夹具是
-tests/sources/test_cloud_ranges.py ``http_routes``(#835)的 urlopen 版:
-形状一致(路由表 + calls 记账 + cancel_hook),打桩点不同——令牌在
-``with_retries`` 层消费(每次尝试开跑前预检、退避期 token.wait 可醒),
-urlopen 桩看不见令牌;取消的可观察面 = 「该路退避期即醒抛 CancelledError」
-(表值 5xx 触发退避)与「下一次请求不再发出」(calls 计数)。退避是本
-调用点自己的取消观察面,末路也钉得住。
+``urllib.request.urlopen``,#557 私名 patch 计数门零新增。本文件夹具
+``urlopen_routes`` 与 #849 的 ``http_routes``(tests/sources/
+test_cloud_ranges.py)同名族不同合同,三处差异(#850 评审 S-3):①
+calls 元素本文件是 str(URL),#849 是 (url, token) 元组;②cancel_hook
+本文件无参,#849 收 token 形参;③桩的层不同——本文件打在传输层
+urlopen,#849 打在 ``Source._http_get``(假 _http_get 自己查令牌,正好
+绕开本 PR 要验的 ``with_retries`` 层)。令牌在 ``with_retries`` 层消费
+(每次尝试开跑前预检、退避期 token.wait 可醒),urlopen 桩看不见令牌;
+取消的可观察面 = 「该路退避期即醒抛 CancelledError」(表值 5xx 触发
+退避)与「下一次请求不再发出」(calls 计数)。退避是本调用点自己的
+取消观察面,末路也钉得住。
 """
-import json
+import time
 import urllib.error
 
 import pytest
@@ -47,8 +51,9 @@ from ipdb._sources.spamhaus import SpamhausSource
 from ipdb._sources.x4bnet_vpn import X4BNetVPNSource
 
 
-# ── 桩:urlopen 记账路由(#835 http_routes 的 urlopen 版,本文件自持,
-# 不进 conftest——conftest 文件同名会顶掉 sys.modules["conftest],
+# ── 桩:urlopen 记账路由(夹具名 urlopen_routes;与 #835/#849 的
+# http_routes 的三处差异见模块 docstring。本文件自持、不进 conftest——
+# conftest 文件同名会顶掉 sys.modules["conftest"],
 # tests/core 裸 ``from conftest import SAME_ORIGIN`` 的既有引用会 ImportError)──
 
 
@@ -82,7 +87,7 @@ class UrlopenRoutes(dict):
 
 
 @pytest.fixture
-def http_routes(monkeypatch):
+def urlopen_routes(monkeypatch):
     """按 URL 查表的假 urlopen:用例往 routes 表填响应、读 calls 断言
     「取消后零新请求」。"""
     routes = UrlopenRoutes()
@@ -111,11 +116,11 @@ def _pre_cancelled_token() -> CancelToken:
     return token
 
 
-def _cancel_at_victim(http_routes, token, victim):
+def _cancel_at_victim(urlopen_routes, token, victim):
     """cancel_hook:取消在第 victim 路请求内置位(该路 5xx 进退避时
     token.wait 即醒)。"""
-    http_routes.cancel_hook = lambda: (
-        token.cancel() if http_routes.calls[-1] == victim else None)
+    urlopen_routes.cancel_hook = lambda: (
+        token.cancel() if urlopen_routes.calls[-1] == victim else None)
 
 
 def _503(url):
@@ -127,49 +132,49 @@ def _503(url):
 #    开跑前预检钉住(去掉 token=token → 请求真发出 → 红)──
 
 
-def test_dshield_pre_cancelled_no_request(tmp_path, http_routes):
+def test_dshield_pre_cancelled_no_request(tmp_path, urlopen_routes):
     """预取消令牌 → CancelledError 在首次网络请求之前抛;桩零调用 =
     零网络请求,数据文件不落地。"""
     with pytest.raises(CancelledError):
         DshieldSource(data_dir=tmp_path).download(token=_pre_cancelled_token())
-    assert http_routes.calls == []
+    assert urlopen_routes.calls == []
     assert not (tmp_path / "dshield.txt").exists()
 
 
-def test_dns_public_pre_cancelled_no_request(tmp_path, http_routes):
+def test_dns_public_pre_cancelled_no_request(tmp_path, urlopen_routes):
     with pytest.raises(CancelledError):
         DnsPublicSource(data_dir=tmp_path).download(token=_pre_cancelled_token())
-    assert http_routes.calls == []
+    assert urlopen_routes.calls == []
     assert not (tmp_path / "dns_public.md").exists()
 
 
-def test_insightflare_pre_cancelled_no_request(tmp_path, http_routes):
+def test_insightflare_pre_cancelled_no_request(tmp_path, urlopen_routes):
     with pytest.raises(CancelledError):
         InsightflareAsnBlocklistSource(tmp_path).download(
             token=_pre_cancelled_token())
-    assert http_routes.calls == []
+    assert urlopen_routes.calls == []
     assert not (tmp_path / "insightflare_asn_blocklist.txt").exists()
 
 
-def test_cloudzy_pre_cancelled_no_request(tmp_path, http_routes):
+def test_cloudzy_pre_cancelled_no_request(tmp_path, urlopen_routes):
     with pytest.raises(CancelledError):
         CloudzySource(data_dir=tmp_path).download(token=_pre_cancelled_token())
-    assert http_routes.calls == []
+    assert urlopen_routes.calls == []
     assert not (tmp_path / "cloudzy.txt").exists()
 
 
-def test_root_servers_pre_cancelled_no_request(tmp_path, http_routes):
+def test_root_servers_pre_cancelled_no_request(tmp_path, urlopen_routes):
     with pytest.raises(CancelledError):
         RootServersSource(data_dir=tmp_path).download(
             token=_pre_cancelled_token())
-    assert http_routes.calls == []
+    assert urlopen_routes.calls == []
     assert not (tmp_path / "root_servers.cache").exists()
 
 
-def test_blocklist_netua_pre_cancelled_no_request(tmp_path, http_routes):
+def test_blocklist_netua_pre_cancelled_no_request(tmp_path, urlopen_routes):
     with pytest.raises(CancelledError):
         BlocklistNetUaSource(tmp_path).download(token=_pre_cancelled_token())
-    assert http_routes.calls == []
+    assert urlopen_routes.calls == []
     assert not (tmp_path / "blocklist_netua.csv").exists()
 
 
@@ -181,118 +186,119 @@ def test_blocklist_netua_pre_cancelled_no_request(tmp_path, http_routes):
 
 
 def test_malicious_ip_pre_cancelled_no_request(tmp_path, monkeypatch,
-                                               http_routes):
+                                               urlopen_routes):
     monkeypatch.setattr(mi_mod, "MIN_UNION_KEYS", 5)
+    s = MaliciousIPSource(data_dir=tmp_path)
     with pytest.raises(CancelledError):
-        MaliciousIPSource(data_dir=tmp_path).download(token=_pre_cancelled_token())
-    assert http_routes.calls == []
+        s.download(token=_pre_cancelled_token())
+    assert urlopen_routes.calls == []
     assert not (tmp_path / "malicious_ip.txt").exists()
-    assert MaliciousIPSource(data_dir=tmp_path).last_partial_failure == []
+    assert s.last_partial_failure == []   # 跑过 download 的那个实例(#850 评审 S-2)
 
 
 @pytest.mark.parametrize("victim", [f"{mi_mod._BASE_URL}/{s}.txt"
                                     for s in mi_mod._SHARDS])
 def test_malicious_ip_cancel_inside_fetch_propagates(
-        tmp_path, monkeypatch, http_routes, victim):
+        tmp_path, monkeypatch, urlopen_routes, victim):
     shard_urls = [f"{mi_mod._BASE_URL}/{s}.txt" for s in mi_mod._SHARDS]
     monkeypatch.setattr(mi_mod, "MIN_UNION_KEYS", 5)
     for url in shard_urls:
-        http_routes[url] = _503(url) if url == victim else b"10.0.0.1\n"
+        urlopen_routes[url] = _503(url) if url == victim else b"10.0.0.1\n"
     token = CancelToken()
-    _cancel_at_victim(http_routes, token, victim)
+    _cancel_at_victim(urlopen_routes, token, victim)
     s = MaliciousIPSource(data_dir=tmp_path)
     with pytest.raises(CancelledError):
         s.download(token=token)
-    assert http_routes.calls[-1] == victim
+    assert urlopen_routes.calls[-1] == victim
     assert s.last_partial_failure == []          # 取消不折进 failed
     assert not (tmp_path / "malicious_ip.txt").exists()
 
 
-def test_gaoyifan_pre_cancelled_no_request(tmp_path, http_routes):
+def test_gaoyifan_pre_cancelled_no_request(tmp_path, urlopen_routes):
     token = _pre_cancelled_token()
     s = GaoyifanChinaOperatorIPSource(data_dir=tmp_path)
     with pytest.raises(CancelledError):
         s.download(token=token)
-    assert http_routes.calls == []
+    assert urlopen_routes.calls == []
     assert not s._path.exists()
     assert s.last_partial_failure == []
 
 
 @pytest.mark.parametrize("victim", [GaoyifanChinaOperatorIPSource.url,
                                     gy_mod._V6_URL])
-def test_gaoyifan_cancel_inside_fetch_propagates(tmp_path, http_routes, victim):
+def test_gaoyifan_cancel_inside_fetch_propagates(tmp_path, urlopen_routes, victim):
     v4, v6 = GaoyifanChinaOperatorIPSource.url, gy_mod._V6_URL
-    http_routes[v4] = b"1.0.1.0/24\n"
-    http_routes[v6] = b"2001:250::/30\n"
-    http_routes[victim] = _503(victim)
+    urlopen_routes[v4] = b"1.0.1.0/24\n"
+    urlopen_routes[v6] = b"2001:250::/30\n"
+    urlopen_routes[victim] = _503(victim)
     token = CancelToken()
-    _cancel_at_victim(http_routes, token, victim)
+    _cancel_at_victim(urlopen_routes, token, victim)
     s = GaoyifanChinaOperatorIPSource(data_dir=tmp_path)
     with pytest.raises(CancelledError):
         s.download(token=token)
-    assert http_routes.calls[-1] == victim
+    assert urlopen_routes.calls[-1] == victim
     assert s.last_partial_failure == []   # 不折进 ["china.txt"]/["china6.txt"]
     assert not s._path.exists()
 
 
-def test_x4bnet_pre_cancelled_no_request(tmp_path, http_routes):
+def test_x4bnet_pre_cancelled_no_request(tmp_path, urlopen_routes):
     token = _pre_cancelled_token()
     s = X4BNetVPNSource(data_dir=tmp_path)
     with pytest.raises(CancelledError):
         s.download(token=token)
-    assert http_routes.calls == []
+    assert urlopen_routes.calls == []
     assert not s._path.exists()
     assert s.last_partial_failure == []
 
 
 @pytest.mark.parametrize("victim", [X4BNetVPNSource.url,
                                     X4BNetVPNSource._V6_URL])
-def test_x4bnet_cancel_inside_fetch_propagates(tmp_path, http_routes, victim):
+def test_x4bnet_cancel_inside_fetch_propagates(tmp_path, urlopen_routes, victim):
     v4, v6 = X4BNetVPNSource.url, X4BNetVPNSource._V6_URL
-    http_routes[v4] = b"203.0.113.0/24\n"
-    http_routes[v6] = b"2001:db8::/32\n"
-    http_routes[victim] = _503(victim)
+    urlopen_routes[v4] = b"203.0.113.0/24\n"
+    urlopen_routes[v6] = b"2001:db8::/32\n"
+    urlopen_routes[victim] = _503(victim)
     token = CancelToken()
-    _cancel_at_victim(http_routes, token, victim)
+    _cancel_at_victim(urlopen_routes, token, victim)
     s = X4BNetVPNSource(data_dir=tmp_path)
     with pytest.raises(CancelledError):
         s.download(token=token)
-    assert http_routes.calls[-1] == victim
+    assert urlopen_routes.calls[-1] == victim
     assert s.last_partial_failure == []   # 不折进 ["v4"]/["v6"]
     assert not s._path.exists()
 
 
-def test_spamhaus_pre_cancelled_no_request(tmp_path, http_routes):
+def test_spamhaus_pre_cancelled_no_request(tmp_path, urlopen_routes):
     token = _pre_cancelled_token()
     s = SpamhausSource(data_dir=tmp_path)
     with pytest.raises(CancelledError):
         s.download(token=token)
-    assert http_routes.calls == []
+    assert urlopen_routes.calls == []
     assert not s._path.exists()
     assert s.last_partial_failure == []
 
 
 @pytest.mark.parametrize("victim", [SpamhausSource.url,
                                     SpamhausSource._V6_URL])
-def test_spamhaus_cancel_inside_fetch_propagates(tmp_path, http_routes, victim):
+def test_spamhaus_cancel_inside_fetch_propagates(tmp_path, urlopen_routes, victim):
     v4, v6 = SpamhausSource.url, SpamhausSource._V6_URL
-    http_routes[v4] = b"203.0.113.0/24\n"
-    http_routes[v6] = b"2001:db8::/32\n"
-    http_routes[victim] = _503(victim)
+    urlopen_routes[v4] = b"203.0.113.0/24\n"
+    urlopen_routes[v6] = b"2001:db8::/32\n"
+    urlopen_routes[victim] = _503(victim)
     token = CancelToken()
-    _cancel_at_victim(http_routes, token, victim)
+    _cancel_at_victim(urlopen_routes, token, victim)
     s = SpamhausSource(data_dir=tmp_path)
     with pytest.raises(CancelledError):
         s.download(token=token)
-    assert http_routes.calls[-1] == victim
+    assert urlopen_routes.calls[-1] == victim
     assert s.last_partial_failure == []   # 不折进 ["v4"]/["v6"]
     assert not s._path.exists()
 
 
-def test_cdn_edges_pre_cancelled_no_request(tmp_path, http_routes):
+def test_cdn_edges_pre_cancelled_no_request(tmp_path, urlopen_routes):
     with pytest.raises(CancelledError):
         CdnEdgesSource(data_dir=tmp_path).download(token=_pre_cancelled_token())
-    assert http_routes.calls == []
+    assert urlopen_routes.calls == []
     assert not (tmp_path / "cdn_edges.csv").exists()
 
 
@@ -304,25 +310,25 @@ _CDN_BODY = {
 
 
 @pytest.mark.parametrize("victim", [url for _p, url, _f in _CDN_FEEDS])
-def test_cdn_edges_cancel_inside_fetch_propagates(tmp_path, http_routes,
+def test_cdn_edges_cancel_inside_fetch_propagates(tmp_path, urlopen_routes,
                                                   victim):
     for _provider, url, fmt in _CDN_FEEDS:
-        http_routes[url] = _CDN_BODY[fmt]
-    http_routes[victim] = _503(victim)     # 本源无 try 折叠面,原样上抛
+        urlopen_routes[url] = _CDN_BODY[fmt]
+    urlopen_routes[victim] = _503(victim)     # 本源无 try 折叠面,原样上抛
     token = CancelToken()
-    _cancel_at_victim(http_routes, token, victim)
+    _cancel_at_victim(urlopen_routes, token, victim)
     with pytest.raises(CancelledError):
         CdnEdgesSource(data_dir=tmp_path).download(token=token)
-    assert http_routes.calls[-1] == victim
+    assert urlopen_routes.calls[-1] == victim
     assert not (tmp_path / "cdn_edges.csv").exists()
 
 
-def test_dataplane_pre_cancelled_no_request(tmp_path, http_routes):
+def test_dataplane_pre_cancelled_no_request(tmp_path, urlopen_routes):
     token = _pre_cancelled_token()
     s = DataplaneSource(data_dir=tmp_path)
     with pytest.raises(CancelledError):
         s.download(token=token)
-    assert http_routes.calls == []
+    assert urlopen_routes.calls == []
     assert not s._path.exists()
     assert s.last_partial_failure == []
 
@@ -331,42 +337,42 @@ _DP_URLS = list(DataplaneSource.SIGNALS.values())
 
 
 @pytest.mark.parametrize("victim", _DP_URLS)
-def test_dataplane_cancel_inside_fetch_propagates(tmp_path, http_routes,
+def test_dataplane_cancel_inside_fetch_propagates(tmp_path, urlopen_routes,
                                                   victim):
     for i, url in enumerate(_DP_URLS):
-        http_routes[url] = (_503(url) if url == victim else
+        urlopen_routes[url] = (_503(url) if url == victim else
                             f"174|A|10.0.{i}.1|2026-10-07 00:00:00|sig\n"
                             .encode())
     token = CancelToken()
-    _cancel_at_victim(http_routes, token, victim)
+    _cancel_at_victim(urlopen_routes, token, victim)
     s = DataplaneSource(data_dir=tmp_path)
     with pytest.raises(CancelledError):
         s.download(token=token)
-    assert http_routes.calls[-1] == victim
+    assert urlopen_routes.calls[-1] == victim
     assert s.last_partial_failure == []          # 取消不折进 failed
     assert not s._path.exists()
 
 
-def test_scanner_ranges_pre_cancelled_no_request(tmp_path, http_routes):
+def test_scanner_ranges_pre_cancelled_no_request(tmp_path, urlopen_routes):
     with pytest.raises(CancelledError):
         ScannerRangesSource(data_dir=tmp_path).download(
             token=_pre_cancelled_token())
-    assert http_routes.calls == []
+    assert urlopen_routes.calls == []
     assert not (tmp_path / "scanner_ranges.csv").exists()
 
 
 @pytest.mark.parametrize("victim", [url for _n, url, _v, _f in _SCANNER_FEEDS])
-def test_scanner_ranges_cancel_inside_fetch_propagates(tmp_path, http_routes,
+def test_scanner_ranges_cancel_inside_fetch_propagates(tmp_path, urlopen_routes,
                                                        victim):
     for _name, url, _vendor, fmt in _SCANNER_FEEDS:
-        http_routes[url] = (_503(url) if url == victim else
+        urlopen_routes[url] = (_503(url) if url == victim else
                             (b'{"list": []}' if fmt == "misp"
                              else b"<html>stub</html>"))
     token = CancelToken()
-    _cancel_at_victim(http_routes, token, victim)
+    _cancel_at_victim(urlopen_routes, token, victim)
     with pytest.raises(CancelledError):
         ScannerRangesSource(data_dir=tmp_path).download(token=token)
-    assert http_routes.calls[-1] == victim
+    assert urlopen_routes.calls[-1] == victim
     assert not (tmp_path / "scanner_ranges.csv").exists()
 
 
@@ -378,38 +384,81 @@ def _page1_url() -> str:
     return f"{_SUBSCRIBED_URL}?limit=1&page=1"
 
 
-def _page1_body() -> bytes:
-    return json.dumps({"results": [{
-        "author_name": "pr0viehh",
-        "name": "SSH Brute-Force Honeypot Live",
-        "modified": "2026-10-07T00:00:00+00:00",
-        "indicators": [{"type": "IPv4", "indicator": "203.0.113.9",
-                        "role": "bruteforce"}],
-    }]}).encode("utf-8")
-
-
 def test_otx_subscribed_pre_cancelled_no_request(monkeypatch, tmp_path,
-                                                 http_routes):
+                                                 urlopen_routes):
     monkeypatch.setenv("OTX_API_KEY", "test-key")
     s = OtxSubscribedSource(tmp_path)
     with pytest.raises(CancelledError):
         s.download(token=_pre_cancelled_token())
-    assert http_routes.calls == []
+    assert urlopen_routes.calls == []
     assert not s._path.exists()
 
 
 def test_otx_subscribed_cancel_inside_fetch_propagates(monkeypatch, tmp_path,
-                                                       http_routes):
+                                                       urlopen_routes):
     """取消在第 1 页请求置位 → with_retries 退避期 token.wait 即醒抛
     CancelledError、经 _fetch_json_page 原样上抛(不折成 None 记账)。
     变异:_fetch_json_page 去 token=token 或去 except CancelledError:
     raise → 取消折成 None → page-1 快败 RuntimeError → 红。"""
     monkeypatch.setenv("OTX_API_KEY", "test-key")
-    http_routes[_page1_url()] = _503(_page1_url())
+    urlopen_routes[_page1_url()] = _503(_page1_url())
     token = CancelToken()
-    http_routes.cancel_hook = token.cancel
+    urlopen_routes.cancel_hook = token.cancel
     s = OtxSubscribedSource(tmp_path)
     with pytest.raises(CancelledError):
         s.download(token=token)
-    assert http_routes.calls == [_page1_url()]
+    assert urlopen_routes.calls == [_page1_url()]
+    assert not s._path.exists()
+
+
+def test_otx_subscribed_cancel_during_retry_sleep_skips_retry_request(
+        monkeypatch, tmp_path, urlopen_routes):
+    """#850 修批(评审 S-10① + P2-1 合并场景):首页 404(with_retries
+    判不可重试,当次即败折成 None)→ 8s 重试等待带令牌,等待期取消即醒
+    抛 CancelledError → 重试那次 _fetch_json_page 不再发出(calls 停在
+    首页一条)。time.sleep 哨兵钉住退避不退化回裸 sleep(变异:
+    :167 退避退化回 time.sleep(8) → 落进哨兵 → 红)。
+    注:去 :168 重试抓取的 token=token 后本用例仍绿——取消在退避期先醒,
+    :168 到不了(#850 修批 S-10① 引入的结构性掩蔽),由下一条用例单独
+    钉住。"""
+    monkeypatch.setenv("OTX_API_KEY", "test-key")
+    url = _page1_url()
+    urlopen_routes[url] = urllib.error.HTTPError(
+        url, 404, "Not Found", None, None)
+    token = CancelToken()
+    urlopen_routes.cancel_hook = token.cancel
+    monkeypatch.setattr(time, "sleep",
+                        lambda seconds: pytest.fail(
+                            f"cancel-blind time.sleep({seconds}s) used"))
+    s = OtxSubscribedSource(tmp_path)
+    with pytest.raises(CancelledError, match="cancelled during backoff"):
+        s.download(token=token)
+    assert urlopen_routes.calls == [url]
+    assert not s._path.exists()
+
+
+def test_otx_subscribed_cancel_during_page1_retry_fetch_propagates(
+        monkeypatch, tmp_path, urlopen_routes):
+    """#850 评审 P2-1:钉 otx_subscribed.py :168(8s 后那次重试
+    _fetch_json_page)的 token=token。首页 503(retries=2 两连败折成
+    None)→ 8s 重试等待不取消(token.wait 实例桩:未取消视为睡满、
+    已取消视为即醒,免真等 8s)→ 重试抓取内部退避期取消 →
+    CancelledError 经 except CancelledError: raise 原样上抛、不折成
+    None 记账。
+    变异:去 :168 的 token=token → 重试抓取退避退化为裸 time.sleep
+    (落进哨兵红);取消也折进 failed → page-1 快败 RuntimeError → 红。"""
+    monkeypatch.setenv("OTX_API_KEY", "test-key")
+    url = _page1_url()
+    urlopen_routes[url] = _503(url)
+    token = CancelToken()
+    monkeypatch.setattr(token, "wait", lambda seconds: token.is_cancelled())
+    monkeypatch.setattr(time, "sleep",
+                        lambda seconds: pytest.fail(
+                            f"cancel-blind time.sleep({seconds}s) used"))
+    urlopen_routes.cancel_hook = lambda: (
+        token.cancel() if len(urlopen_routes.calls) >= 3 else None)
+    s = OtxSubscribedSource(tmp_path)
+    with pytest.raises(CancelledError):
+        s.download(token=token)
+    assert urlopen_routes.calls == [url, url, url]   # 首抓两连败 + 重试抓取首试
     assert not s._path.exists()

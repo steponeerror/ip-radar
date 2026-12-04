@@ -50,7 +50,7 @@ import logging
 from .._source_base import Source
 from .._evidence import Evidence
 from .._classification import normalize
-from ._download import CancelledError, atomic_write_bytes
+from ._download import CancelToken, CancelledError, atomic_write_bytes
 
 logger = logging.getLogger(__name__)
 
@@ -143,7 +143,7 @@ class DataplaneSource(Source):
         "vncrfb": "https://dataplane.org/signals/vncrfb.txt",
     }
 
-    def download(self, token=None) -> None:
+    def download(self, token: CancelToken | None = None) -> None:
         """逐信号拉取 join 单文件(SA-F1):成功 parts join 原子写 + 失败信号
         记 self.last_partial_failure;全挂 raise。join 文件无法新旧混合,
         部分失败的缩水窗口由 scheduler 的 done-但-部分失败 backoff 封顶

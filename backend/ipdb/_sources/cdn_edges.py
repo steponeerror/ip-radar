@@ -15,7 +15,7 @@ download() fetches the feeds and writes a combined
 import json
 import re
 
-from ._download import CancelledError, atomic_write_bytes
+from ._download import CancelToken, CancelledError, atomic_write_bytes
 from .._source_base import Source
 from .._evidence import Evidence
 
@@ -40,7 +40,7 @@ class CdnEdgesSource(Source):
     reliability = 0.95                  # publisher-self-published edge ranges (cf. tor_exits)
     infra_noise_filter = False         # 良性源用不上;显式声明是 #531 契约(基类默认已翻 True)
 
-    def download(self, token=None) -> None:
+    def download(self, token: CancelToken | None = None) -> None:
         self._data_dir.mkdir(parents=True, exist_ok=True)
         rows = []
         for provider, url, fmt in _FEEDS:

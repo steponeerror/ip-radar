@@ -1,6 +1,6 @@
 """X4BNet VPN list source — IpListSource subclass."""
 from ._base import IpListSource
-from ._download import CancelledError, atomic_write_bytes, redact_url
+from ._download import CancelToken, CancelledError, atomic_write_bytes, redact_url
 
 
 class X4BNetVPNSource(IpListSource):
@@ -25,7 +25,7 @@ class X4BNetVPNSource(IpListSource):
     _V6_URL = "https://raw.githubusercontent.com/X4BNet/lists_vpn/main/output/vpn/ipv6.txt"
     infra_noise_filter = False         # 良性源用不上;显式声明是 #531 契约(基类默认已翻 True)
 
-    def download(self, token=None) -> None:
+    def download(self, token: CancelToken | None = None) -> None:
         """双 URL 拼接单文件(spamhaus 同型,F-4):v6 兄弟失败 → 不写
         v4-only 覆盖,旧 join 文件字节级保留 + 记 ["v6"];v4 失败记
         ["v4"] 并 raise;两路全挂随 v4 raise 走既有退避。"""

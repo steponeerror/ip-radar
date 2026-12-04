@@ -34,7 +34,7 @@ import ipaddress
 import json
 import re
 
-from ._download import CancelledError, atomic_write_bytes
+from ._download import CancelToken, CancelledError, atomic_write_bytes
 from .._source_base import Source
 from .._evidence import Evidence
 
@@ -144,7 +144,7 @@ class ScannerRangesSource(Source):
     self_declared_ranges = True
     infra_noise_filter = False         # 显式关:存量源行为不变(#531;基类默认已翻 True)
 
-    def download(self, token=None) -> None:
+    def download(self, token: CancelToken | None = None) -> None:
         self._data_dir.mkdir(parents=True, exist_ok=True)
         rows = []
         for _name, url, vendor, fmt in _FEEDS:

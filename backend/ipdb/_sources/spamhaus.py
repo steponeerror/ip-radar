@@ -1,6 +1,6 @@
 """Spamhaus DROP list — IpListSource subclass."""
 from ._base import IpListSource
-from ._download import CancelledError, atomic_write_bytes, redact_url
+from ._download import CancelToken, CancelledError, atomic_write_bytes, redact_url
 
 
 class SpamhausSource(IpListSource):
@@ -19,7 +19,7 @@ class SpamhausSource(IpListSource):
     _V6_URL = "https://www.spamhaus.org/drop/dropv6.txt"
     infra_noise_filter = False         # 显式关:存量源行为不变(#531;基类默认已翻 True)
 
-    def download(self, token=None) -> None:
+    def download(self, token: CancelToken | None = None) -> None:
         """双 URL 拉取拼接单文件(spec §5.1)。F-4:任一兄弟失败 → 不写
         缺半边的覆盖(旧 join 文件字节级保留),失败侧记
         self.last_partial_failure(["v4"]/["v6"],scheduler 对 v6 走 done-但-
