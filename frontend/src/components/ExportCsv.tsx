@@ -28,7 +28,7 @@ export function ExportCsv({ results, disabled: disabledProp }: ExportCsvProps) {
     <button
       onClick={handleExport}
       disabled={disabled}
-      className="rounded-lg bg-emerald-500 px-5 py-2 text-sm font-semibold text-zinc-950 transition-transform hover:scale-[1.02] active:scale-[0.98] disabled:opacity-40 disabled:saturate-50 disabled:cursor-not-allowed"
+      className="rounded-lg bg-emerald-500 px-5 py-2 text-sm font-semibold text-zinc-950 transition-colors hover:bg-emerald-600 active:scale-[0.98] disabled:opacity-40 disabled:saturate-50 disabled:cursor-not-allowed"
     >
       {t("exportCsv.button", { n: results.length.toLocaleString() })}
     </button>

@@ -38,6 +38,11 @@ describe("ClassificationBlock", () => {
     expect(screen.getByText("Not detected")).toBeInTheDocument();
   });
 
+  it("algorithm marker renders via AlgorithmIcon (修批 P2-3c:调用点删除本条红)", () => {
+    renderWithI18n(<ClassificationBlock type="c2_server" ca={ca} />);
+    expect(screen.getByRole("img", { name: "Corroboration (legacy)" })).toBeInTheDocument();
+  });
+
   it("renders aggregated malware family chips", () => {
     renderWithI18n(<ClassificationBlock type="c2_server" ca={ca} />);
     expect(screen.getByText("win.vidar")).toBeInTheDocument();

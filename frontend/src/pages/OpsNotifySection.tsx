@@ -198,7 +198,7 @@ export default function OpsNotifySection({ onUnauthorized }: { onUnauthorized: (
         <button
           type="button"
           onClick={openAdd}
-          className="rounded-md bg-emerald-500 px-4 py-1.5 text-xs font-semibold text-zinc-950 transition-transform hover:scale-[1.02]"
+          className="rounded-md bg-emerald-500 px-4 py-1.5 text-xs font-semibold text-zinc-950 transition-colors hover:bg-emerald-600"
         >
           {t("ops.notify.add")}
         </button>
@@ -218,7 +218,7 @@ export default function OpsNotifySection({ onUnauthorized }: { onUnauthorized: (
           <button
             type="button"
             onClick={openAdd}
-            className="mt-3 rounded-md bg-emerald-500 px-4 py-1.5 text-xs font-semibold text-zinc-950 transition-transform hover:scale-[1.02]"
+            className="mt-3 rounded-md bg-emerald-500 px-4 py-1.5 text-xs font-semibold text-zinc-950 transition-colors hover:bg-emerald-600"
           >
             {t("ops.notify.add")}
           </button>

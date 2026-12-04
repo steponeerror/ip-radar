@@ -165,7 +165,7 @@ function SourcePickerModal({ editing, busy, error, onSave, onClose }: {
         type="button"
         onClick={() => onSave(pending)}
         disabled={busy || (pending !== null && pending.length === 0)}
-        className="mt-4 rounded-lg bg-emerald-500 px-5 py-2 text-sm font-semibold text-zinc-950 transition-transform hover:scale-[1.02] active:scale-[0.98] disabled:opacity-50"
+        className="mt-4 rounded-lg bg-emerald-500 px-5 py-2 text-sm font-semibold text-zinc-950 transition-colors hover:bg-emerald-600 active:scale-[0.98] disabled:opacity-50"
       >
         {t("admin.keys.saveSources")}
       </button>
@@ -301,7 +301,7 @@ export default function KeysSection({ onUnauthorized }: { onUnauthorized?: () =>
         <button
           type="button"
           onClick={openCreate}
-          className="rounded-lg bg-emerald-500 px-3 py-1.5 text-sm font-semibold text-zinc-950 transition-transform hover:scale-[1.02] active:scale-[0.98]"
+          className="rounded-lg bg-emerald-500 px-3 py-1.5 text-sm font-semibold text-zinc-950 transition-colors hover:bg-emerald-600 active:scale-[0.98]"
         >
           {t("admin.keys.create")}
         </button>
@@ -458,7 +458,7 @@ export default function KeysSection({ onUnauthorized }: { onUnauthorized?: () =>
               onClick={submitCreate}
               disabled={busy || !name.trim()
                 || (createSources !== null && createSources.length === 0)}
-              className="mt-3 rounded-lg bg-emerald-500 px-5 py-2 text-sm font-semibold text-zinc-950 transition-transform hover:scale-[1.02] active:scale-[0.98] disabled:opacity-50"
+              className="mt-3 rounded-lg bg-emerald-500 px-5 py-2 text-sm font-semibold text-zinc-950 transition-colors hover:bg-emerald-600 active:scale-[0.98] disabled:opacity-50"
             >
               {t("admin.keys.confirm")}
             </button>
