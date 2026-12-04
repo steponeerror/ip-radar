@@ -418,6 +418,9 @@ export function OpsPastRounds({ onGoRulings, onUnauthorized }: {
               </tr>
             </thead>
             <tbody className="divide-y divide-zinc-800/60 font-mono text-zinc-400">
+              {/* 点击目标 ≥24px(#836 A4):钮 min-h-6 会把 py-1.5 的 td 行从
+                  28px 撑到 36px,配 -my-1.5 抵消钮体上下撑出的 6px,行高仍保
+                  ~28px(评审修批 S-2,主会话裁:轮次表行高保 28px) */}
               {/* 票 #742:孤儿包折叠行(置顶;展开后逐行全出,证据不灭失) */}
               {orphans.length > 0 && !orphansOpen && (
                 <tr>
@@ -425,7 +428,7 @@ export function OpsPastRounds({ onGoRulings, onUnauthorized }: {
                     <button
                       type="button"
                       onClick={() => setOrphansOpen(true)}
-                      className="min-h-6 text-emerald-400 transition-colors hover:text-emerald-300"
+                      className="-my-1.5 min-h-6 text-emerald-400 transition-colors hover:text-emerald-300"
                     >
                       {t("ops.past.orphans", { n: orphans.length })}
                     </button>
@@ -444,7 +447,7 @@ export function OpsPastRounds({ onGoRulings, onUnauthorized }: {
                     <td className="px-3 py-1.5">—</td>
                     <td className="px-3 py-1.5">{dash}</td>
                     <td className="px-3 py-1.5">
-                      <button type="button" onClick={onGoRulings} className="min-h-6 text-emerald-400 transition-colors hover:text-emerald-300">
+                      <button type="button" onClick={onGoRulings} className="-my-1.5 min-h-6 text-emerald-400 transition-colors hover:text-emerald-300">
                         {p.name}
                       </button>
                     </td>
@@ -474,7 +477,7 @@ export function OpsPastRounds({ onGoRulings, onUnauthorized }: {
                           key={p.name}
                           type="button"
                           onClick={onGoRulings}
-                          className="mr-2 min-h-6 text-emerald-400 transition-colors hover:text-emerald-300"
+                          className="mr-2 -my-1.5 min-h-6 text-emerald-400 transition-colors hover:text-emerald-300"
                         >
                           {p.name}
                         </button>

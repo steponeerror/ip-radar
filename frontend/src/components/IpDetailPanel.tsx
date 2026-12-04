@@ -160,7 +160,7 @@ export function IpDetailPanel({ r }: { r: LookupResult }) {
           format={String}
         />
       )}
-      {/* 下挂行:视觉层级小一号、灰(text-xs zinc-600),不与融合值/来源芯片混淆 */}
+      {/* 下挂行:与节标题同号 text-xs,靠灰色(zinc-600)区分,不与融合值/来源芯片混淆 */}
       {r.abuse_contact?.context && (
         <div className="ml-3 -mt-1 space-y-px">
           {ABUSE_CTX.map(({ key, label, date }) => {

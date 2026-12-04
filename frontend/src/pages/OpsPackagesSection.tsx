@@ -38,7 +38,9 @@ function PackageText({ text, onOpenPrecedent }: {
           key={i}
           type="button"
           onClick={() => onOpenPrecedent(p)}
-          className="font-mono text-emerald-400 underline decoration-emerald-500/40 underline-offset-2 min-h-6 transition-colors hover:text-emerald-300"
+          // 句中行内引用钮不补 24px 点击目标(#836 修批 S-2 主会话裁):
+          // WCAG 2.5.8 对句内目标豁免,加了会把 19.5px 正文行撑成 24px。
+          className="font-mono text-emerald-400 underline decoration-emerald-500/40 underline-offset-2 transition-colors hover:text-emerald-300"
         >
           {p}
         </button>
