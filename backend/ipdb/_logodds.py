@@ -206,22 +206,29 @@ def first_hand_votes(entries: Iterable[tuple[str, float, str | None]
 # 时经 _registry 灌装——不学 DERIVED_SOURCES/LINEAGE_ANCHORS 的 import
 # 期 fill-in-place 是因为消费时机在打分热路径,懒灌装让纯 _logodds
 # 单测不必拖起整个注册表;查不到的名字(测试假源名/未登记名)按缺省
-# first_seen。缓存记灌装时的 default 对象(#702 评审 ②):default 换
-# 实例(测试 monkeypatch 单源注册表)即重灌,不读旧表。
+# first_seen。缓存键 = (default 对象身份, registry 版本号)(#702 评审 ②
+# + #832):default 换实例即重灌;同实例上经写门(install_sources 等)
+# 换源表也重灌——写门必过 _invalidate_caches → _version 加一
+# (Registry.version 的既有合同,#556 提交 2),单比身份会在「换表再
+# 还原同一实例」的测试路径(#832 test_registry_new install_sources 桩)
+# 留 stale 表。不给 Registry 加新回调:身份键控缓存的失效口径保持
+# 「读侧自比对」,与 _enabled_cache 等四只同款。
 _ts_semantics: dict[str, str] = {}
 _ts_semantics_reg: object | None = None
-_ts_semantics_filled = False
+_ts_semantics_version: int | None = None
 
 
 def _source_ts_semantics(src: str) -> str:
     """查源的上游唯一时间语义(#701,#523 裁决 Q27 的消费侧):注册表
     函数内延迟导入(模块级会循环:_registry → _merge → _logodds),按
-    default 注册表源实例的 class attr 灌缓存,default 换实例即重灌;
-    发现失败 warning 后按空表继续——所有名字落缺省 "first_seen"
-    (取最早,宁少算)。"""
-    global _ts_semantics_filled, _ts_semantics_reg
+    default 注册表源实例的 class attr 灌缓存,default 换实例或写门
+    (install_sources 等)换表即重灌;发现失败 warning 后按空表继续——
+    所有名字落缺省 "first_seen"(取最早,宁少算)。"""
+    global _ts_semantics_reg, _ts_semantics_version
     from . import _registry   # 延迟导入,理由见上表注
-    if not _ts_semantics_filled or _ts_semantics_reg is not _registry.default:
+    reg_version = _registry.default.version()
+    if (_ts_semantics_reg is not _registry.default
+            or _ts_semantics_version != reg_version):
         try:
             semantics = {
                 s.name: getattr(s, "single_timestamp_means", "first_seen")
@@ -233,7 +240,7 @@ def _source_ts_semantics(src: str) -> str:
         _ts_semantics.clear()
         _ts_semantics.update(semantics)
         _ts_semantics_reg = _registry.default
-        _ts_semantics_filled = True
+        _ts_semantics_version = reg_version
     return _ts_semantics.get(src, "first_seen")
 
 
