@@ -97,12 +97,12 @@ def test_rebuild_is_load(tmp_path):
     assert s.rebuild() == 41                                 # rebuild = load
 
 
-def test_download_is_noop_never_touches_network(monkeypatch, tmp_path):
+def test_download_is_noop_override_not_base(tmp_path):
+    """download 必须是覆写的 no-op(表即代码,无远端可取);#557 patch 计数
+    基线只许降,不用 monkeypatch 打桩 —— 直接钉「覆写了基类」这个事实。"""
+    from ipdb._sources._base import SourceBase
     s = _make(tmp_path)
-    # 变异面:默认 download 会走 _http_get;若误用基类下载,此桩必炸
-    monkeypatch.setattr(
-        type(s), "_http_get",
-        lambda *a, **k: (_ for _ in ()).throw(AssertionError("must not fetch")))
+    assert type(s).download is not SourceBase.download
     assert s.download() is None
 
 
