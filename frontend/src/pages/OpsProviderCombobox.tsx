@@ -73,7 +73,7 @@ export function OpsProviderCombobox({
             )}
           </ComboboxCollection>
         </ComboboxList>
-        <ComboboxEmpty className="py-1 text-[11px]">{t("settings.comboNoMatch")}</ComboboxEmpty>
+        <ComboboxEmpty className="py-1 text-xs">{t("settings.comboNoMatch")}</ComboboxEmpty>
       </ComboboxContent>
     </Combobox.Root>
   );

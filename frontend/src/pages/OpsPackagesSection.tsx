@@ -38,7 +38,7 @@ function PackageText({ text, onOpenPrecedent }: {
           key={i}
           type="button"
           onClick={() => onOpenPrecedent(p)}
-          className="font-mono text-emerald-400 underline decoration-emerald-500/40 underline-offset-2 transition-colors hover:text-emerald-300"
+          className="font-mono text-emerald-400 underline decoration-emerald-500/40 underline-offset-2 min-h-6 transition-colors hover:text-emerald-300"
         >
           {p}
         </button>

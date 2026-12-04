@@ -67,7 +67,7 @@ function FieldDetail<T>({
       <div className="flex items-center gap-2 mb-1">
         <span className="text-xs font-medium text-zinc-300">{label}</span>
         {showGroups ? (
-          <span className="text-[10px] flex items-center gap-1">
+          <span className="text-xs flex items-center gap-1">
             {groups.map((g, i) => (
               <span key={String(g.value)} className="flex items-center gap-0.5">
                 {i > 0 && <span className="text-zinc-700">·</span>}
@@ -75,24 +75,24 @@ function FieldDetail<T>({
                   {format(g.value)} ({g.count})
                 </span>
                 {prob(g) !== undefined && (
-                  <span className="text-[10px] text-zinc-500" title="posterior">{prob(g)}%</span>
+                  <span className="text-xs text-zinc-500" title="posterior">{prob(g)}%</span>
                 )}
               </span>
             ))}
           </span>
         ) : (
-          <span className="text-[10px] text-zinc-500">
+          <span className="text-xs text-zinc-500">
             {format(field.value)}
             {suffix && <span className="ml-1.5 text-zinc-600">· {suffix}</span>}
           </span>
         )}
         <span className={`inline-block h-1.5 w-1.5 rounded-full ${confColor(field.confidence)}`} />
-        <span className={`text-[10px] ${confTextColor(field.confidence)}`}>{field.confidence}</span>
-        <span className="text-[10px] text-zinc-600" title={SCORE_SEMANTICS[field.algorithm] ? t(SCORE_SEMANTICS[field.algorithm].key) : undefined}>{ALGORITHM_ICONS[field.algorithm] ?? field.algorithm}</span>
+        <span className={`text-xs ${confTextColor(field.confidence)}`}>{field.confidence}</span>
+        <span className="text-xs text-zinc-600" title={SCORE_SEMANTICS[field.algorithm] ? t(SCORE_SEMANTICS[field.algorithm].key) : undefined}>{ALGORITHM_ICONS[field.algorithm] ?? field.algorithm}</span>
       </div>
       <div className="ml-3 flex flex-wrap gap-x-4 gap-y-0.5">
         {entries.map((s) => (
-          <span key={s.source} className="text-[11px]">
+          <span key={s.source} className="text-xs">
             <span className="text-zinc-500">{s.source}</span>
             {s.authoritative && (
               <span className="text-amber-400 ml-0.5" title="authoritative">★</span>
@@ -133,7 +133,7 @@ export function IpDetailPanel({ r }: { r: LookupResult }) {
         suffix={r.city_zh ?? undefined}
       />
       {r.location && (
-        <div className="text-[10px] text-zinc-600"
+        <div className="text-xs text-zinc-600"
           title={r.location.accuracy_radius ? `±${r.location.accuracy_radius} km` : undefined}>
           📍 {r.location.lat.toFixed(2)}, {r.location.lon.toFixed(2)}
           {r.location.time_zone && <span className="ml-1.5">🕒 {r.location.time_zone}</span>}
@@ -160,14 +160,14 @@ export function IpDetailPanel({ r }: { r: LookupResult }) {
           format={String}
         />
       )}
-      {/* 下挂行:视觉层级小一号、灰(text-[10px] zinc-600),不与融合值/来源芯片混淆 */}
+      {/* 下挂行:视觉层级小一号、灰(text-xs zinc-600),不与融合值/来源芯片混淆 */}
       {r.abuse_contact?.context && (
         <div className="ml-3 -mt-1 space-y-px">
           {ABUSE_CTX.map(({ key, label, date }) => {
             const v = r.abuse_contact?.context?.[key];
             if (!v) return null;   // 缺席键不造(宁少算)
             return (
-              <div key={key} className="text-[10px] text-zinc-600">
+              <div key={key} className="text-xs text-zinc-600">
                 {t(label)}: {date ? v.slice(0, 10) : v}
               </div>
             );
@@ -185,7 +185,7 @@ export function IpDetailPanel({ r }: { r: LookupResult }) {
         <div className={SECTION}>
           <div className="flex items-center gap-2 mb-1">
             <span className="text-xs font-medium text-zinc-300">{t("ipDetail.registration")}</span>
-            <span className="text-[10px] text-zinc-500">
+            <span className="text-xs text-zinc-500">
               {r.registration.registry}
               {r.registration.alloc_date && ` · ${r.registration.alloc_date}`}
               {r.registration.status && ` · ${r.registration.status}`}
@@ -200,7 +200,7 @@ export function IpDetailPanel({ r }: { r: LookupResult }) {
           <div className="ml-3 mt-1 flex flex-wrap gap-1.5">
             {identityChips.map((c) => (
               <span key={c.key} title={c.detail}
-                className="rounded bg-sky-500/12 px-1.5 py-0.5 text-[11px] text-sky-400 ring-1 ring-sky-500/20">
+                className="rounded bg-sky-500/12 px-1.5 py-0.5 text-xs text-sky-400 ring-1 ring-sky-500/20">
                 {c.label}
               </span>
             ))}
@@ -210,7 +210,7 @@ export function IpDetailPanel({ r }: { r: LookupResult }) {
       <div className={SECTION}>
         <span className="text-xs font-medium text-zinc-300">{t("ipDetail.threatDetails")}</span>
         {classKeys.length === 0 ? (
-          <div className="ml-3 mt-1 text-[11px] text-zinc-600">{t("ipDetail.noHits")}</div>
+          <div className="ml-3 mt-1 text-xs text-zinc-600">{t("ipDetail.noHits")}</div>
         ) : (
           <div className="ml-3 mt-1 space-y-2.5">
             {classKeys.map((type) => (

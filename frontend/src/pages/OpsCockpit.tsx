@@ -171,7 +171,7 @@ export function OpsCockpit({ onGoRulings, onUnauthorized }: {
 
   // 状态 chip:内联节头左簇(进行中/空闲),不占动作位
   const chip = (
-    <span className={`rounded border px-2 py-0.5 font-mono text-[11px] ${running ? RUNNING_BADGE : IDLE_BADGE}`}>
+    <span className={`rounded border px-2 py-0.5 font-mono text-xs ${running ? RUNNING_BADGE : IDLE_BADGE}`}>
       {running ? t("ops.round.state.running") : t("ops.cockpit.idle")}
     </span>
   );
@@ -183,16 +183,16 @@ export function OpsCockpit({ onGoRulings, onUnauthorized }: {
         {running && (
           <div>
             <div className="flex flex-wrap items-center gap-3">
-              <span className="font-mono text-[11px] text-zinc-400">
+              <span className="font-mono text-xs text-zinc-400">
                 {t("ops.cockpit.elapsed")}{" "}
                 <span>{fmtElapsed(elapsedMs)}</span>
                 <span className="ml-2 text-zinc-600">{t("ops.cockpit.observedStart")}</span>
               </span>
             </div>
             <div className="mt-2">
-              <p className="text-[11px] text-zinc-500">{t("ops.cockpit.lastActivity")}</p>
+              <p className="text-xs text-zinc-500">{t("ops.cockpit.lastActivity")}</p>
               {!expanded && (
-                <pre className="mt-1 overflow-hidden rounded border border-zinc-800 bg-zinc-950 px-2 py-1 font-mono text-[11px] leading-relaxed text-zinc-400 whitespace-nowrap text-ellipsis">
+                <pre className="mt-1 overflow-hidden rounded border border-zinc-800 bg-zinc-950 px-2 py-1 font-mono text-xs leading-relaxed text-zinc-400 whitespace-nowrap text-ellipsis">
                   {lastLine ?? t("ops.cockpit.noActivity")}
                 </pre>
               )}
@@ -200,7 +200,7 @@ export function OpsCockpit({ onGoRulings, onUnauthorized }: {
                 <button
                   type="button"
                   onClick={() => setExpanded((v) => !v)}
-                  className="mt-1 rounded-md border border-zinc-700 px-3 py-1 text-[11px] text-zinc-300 transition-colors hover:border-emerald-500/50 hover:text-emerald-400"
+                  className="mt-1 rounded-md border border-zinc-700 px-3 py-1 text-xs text-zinc-300 transition-colors hover:border-emerald-500/50 hover:text-emerald-400"
                 >
                   {expanded ? t("ops.cockpit.logHide") : t("ops.cockpit.logShow")}
                   {/* 行数入钮(2026-10-26 修):展开/收起在仅一行时视觉无差,
@@ -211,7 +211,7 @@ export function OpsCockpit({ onGoRulings, onUnauthorized }: {
               {expanded && (
                 <pre
                   ref={logRef}
-                  className="mt-1 max-h-64 overflow-auto rounded border border-zinc-800 bg-zinc-950 p-2 font-mono text-[11px] leading-relaxed text-zinc-400"
+                  className="mt-1 max-h-64 overflow-auto rounded border border-zinc-800 bg-zinc-950 p-2 font-mono text-xs leading-relaxed text-zinc-400"
                 >
                   {logLines.map((l, i) => (<div key={i}>{l}</div>))}
                 </pre>
@@ -223,7 +223,7 @@ export function OpsCockpit({ onGoRulings, onUnauthorized }: {
         <div className={running ? "mt-3" : ""}>
           {last ? (
             <div>
-              <p className="text-[11px] text-zinc-500">
+              <p className="text-xs text-zinc-500">
                 {t("ops.cockpit.lastRound")}
                 {summary == null && <span className="ml-1 text-zinc-600">({t("ops.cockpit.lastRound.ledger")})</span>}
               </p>
@@ -232,10 +232,10 @@ export function OpsCockpit({ onGoRulings, onUnauthorized }: {
                   <p role="alert" className="mt-1 text-xs text-red-400">{failedPrimary(last)}</p>
                   {last.message && (
                     <details className="mt-1">
-                      <summary className="cursor-pointer text-[11px] text-zinc-500 transition-colors hover:text-zinc-300">
+                      <summary className="cursor-pointer text-xs text-zinc-500 transition-colors hover:text-zinc-300">
                         {t("ops.cockpit.rawEnvelope")}
                       </summary>
-                      <pre className="mt-1 overflow-auto rounded border border-zinc-800 bg-zinc-950 p-2 font-mono text-[11px] leading-relaxed whitespace-pre-wrap text-zinc-400">
+                      <pre className="mt-1 overflow-auto rounded border border-zinc-800 bg-zinc-950 p-2 font-mono text-xs leading-relaxed whitespace-pre-wrap text-zinc-400">
                         {last.message}
                       </pre>
                     </details>
@@ -245,7 +245,7 @@ export function OpsCockpit({ onGoRulings, onUnauthorized }: {
                 <p className="mt-1 text-xs text-zinc-400">{t("ops.round.state.cancelled")}</p>
               ) : last.kind === "ok" ? (
                 <p className="mt-1 text-xs text-zinc-300">
-                  <span className="mr-2 rounded border border-emerald-500/20 bg-emerald-500/5 px-1.5 py-0.5 font-mono text-[10px] text-emerald-400">
+                  <span className="mr-2 rounded border border-emerald-500/20 bg-emerald-500/5 px-1.5 py-0.5 font-mono text-xs text-emerald-400">
                     {t("ops.cockpit.lastRound.ok")}
                   </span>
                   {last.round} · <span className="font-mono">{last.pkg}</span>
@@ -260,7 +260,7 @@ export function OpsCockpit({ onGoRulings, onUnauthorized }: {
               <button
                 type="button"
                 onClick={onGoRulings}
-                className="mt-2 rounded-md border border-zinc-700 px-3 py-1 text-[11px] text-zinc-300 transition-colors hover:border-emerald-500/50 hover:text-emerald-400"
+                className="mt-2 rounded-md border border-zinc-700 px-3 py-1 text-xs text-zinc-300 transition-colors hover:border-emerald-500/50 hover:text-emerald-400"
               >
                 {t("ops.cockpit.goRulings")}
               </button>
@@ -410,7 +410,7 @@ export function OpsPastRounds({ onGoRulings, onUnauthorized }: {
       {(dataRows.length > 0 || orphans.length > 0) && (
         <div className="mt-3 overflow-auto rounded-md border border-zinc-800">
           <table className="w-full text-left text-xs">
-            <thead className="sticky top-0 bg-zinc-900 font-mono text-[11px] text-zinc-500">
+            <thead className="sticky top-0 bg-zinc-900 font-mono text-xs text-zinc-500">
               <tr>
                 {cols.map((k) => (
                   <th key={k} scope="col" className={thClass(k)}>{t(`ops.col.${k}`)}</th>
@@ -425,7 +425,7 @@ export function OpsPastRounds({ onGoRulings, onUnauthorized }: {
                     <button
                       type="button"
                       onClick={() => setOrphansOpen(true)}
-                      className="text-emerald-400 transition-colors hover:text-emerald-300"
+                      className="min-h-6 text-emerald-400 transition-colors hover:text-emerald-300"
                     >
                       {t("ops.past.orphans", { n: orphans.length })}
                     </button>
@@ -444,7 +444,7 @@ export function OpsPastRounds({ onGoRulings, onUnauthorized }: {
                     <td className="px-3 py-1.5">—</td>
                     <td className="px-3 py-1.5">{dash}</td>
                     <td className="px-3 py-1.5">
-                      <button type="button" onClick={onGoRulings} className="text-emerald-400 transition-colors hover:text-emerald-300">
+                      <button type="button" onClick={onGoRulings} className="min-h-6 text-emerald-400 transition-colors hover:text-emerald-300">
                         {p.name}
                       </button>
                     </td>
@@ -474,7 +474,7 @@ export function OpsPastRounds({ onGoRulings, onUnauthorized }: {
                           key={p.name}
                           type="button"
                           onClick={onGoRulings}
-                          className="mr-2 text-emerald-400 transition-colors hover:text-emerald-300"
+                          className="mr-2 min-h-6 text-emerald-400 transition-colors hover:text-emerald-300"
                         >
                           {p.name}
                         </button>

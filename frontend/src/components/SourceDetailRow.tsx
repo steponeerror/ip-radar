@@ -94,7 +94,7 @@ export function SourceDetailRow({ detail: d }: { detail: ClassificationDetail })
     d.source === HONYPORT ? techniquesView(d.extra?.["techniques"]) : null;
 
   return (
-    <div className="text-[10px] leading-relaxed">
+    <div className="text-xs leading-relaxed">
       <div>
         <span className="text-zinc-600">{d.source}</span>
         <span className="text-zinc-700"> · rel {fmtRel(d.reliability)}</span>
@@ -181,7 +181,7 @@ export function SourceDetailRow({ detail: d }: { detail: ClassificationDetail })
           <button
             type="button"
             onClick={() => setShowTechniques((v) => !v)}
-            className="text-zinc-600 hover:text-zinc-400"
+            className="min-h-6 text-zinc-600 hover:text-zinc-400"
           >
             {showTechniques ? "▾" : "▸"}{" "}
             {t("sourceDetail.honeypotTechniques")}
@@ -232,7 +232,7 @@ export function SourceDetailRow({ detail: d }: { detail: ClassificationDetail })
           <button
             type="button"
             onClick={() => setShowExtra((v) => !v)}
-            className="text-zinc-600 hover:text-zinc-400"
+            className="min-h-6 text-zinc-600 hover:text-zinc-400"
           >
             {showExtra ? "▾" : "▸"} {t("sourceDetail.extraKeys", { n: extraKeys.length })}
           </button>
