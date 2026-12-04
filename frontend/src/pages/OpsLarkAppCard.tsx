@@ -72,7 +72,7 @@ function CopyButton({ text }: { text: string }) {
     <button
       type="button"
       onClick={copy}
-      className="shrink-0 rounded-md border border-zinc-700 px-2 py-0.5 text-[11px] text-zinc-300 transition-colors hover:border-emerald-500/50 hover:text-emerald-400"
+      className="shrink-0 rounded-md border border-zinc-700 px-2 py-0.5 min-h-6 text-xs text-zinc-300 transition-colors hover:border-emerald-500/50 hover:text-emerald-400"
     >
       {copied ? t("ops.notify.larkApp.copied") : t("ops.notify.larkApp.copy")}
     </button>
@@ -145,7 +145,7 @@ export default function OpsLarkAppCard({ larkApp, onChanged, onUnauthorized }: P
 
   const callbackUrl = `${window.location.origin}/api/ops/lark/callback`;
   const inputCls =
-    "w-full rounded-md border border-zinc-700 bg-zinc-950 px-3 py-1.5 font-mono text-xs text-zinc-200 focus:border-emerald-600 focus:outline-none";
+    "w-full rounded-md border border-zinc-700 bg-zinc-950 px-3 py-1.5 font-mono text-xs text-zinc-200 focus-visible:outline-none focus-visible:ring-2 ring-ring";
 
   return (
     <section aria-label={t("ops.notify.larkApp.title")} className="mt-2">
@@ -158,7 +158,7 @@ export default function OpsLarkAppCard({ larkApp, onChanged, onUnauthorized }: P
       {/* 回调地址(只读 + 复制;按当前站点算,#768 §3.2) */}
       <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-zinc-400">
         <span>{t("ops.notify.larkApp.callbackUrl")}</span>
-        <code className="break-all rounded-md border border-zinc-800 bg-zinc-950 px-2 py-1 font-mono text-[11px] text-emerald-300">
+        <code className="break-all rounded-md border border-zinc-800 bg-zinc-950 px-2 py-1 font-mono text-xs text-emerald-300">
           {callbackUrl}
         </code>
         <CopyButton text={callbackUrl} />
@@ -186,7 +186,7 @@ export default function OpsLarkAppCard({ larkApp, onChanged, onUnauthorized }: P
                       }}
                       className={inputCls}
                     />
-                    <span className="text-[11px] text-zinc-500">
+                    <span className="text-xs text-zinc-500">
                       {st?.configured
                         // #815 PR②:模型配置面的 cfg 键全退役,已配置文案换
                         // 设置页同一把键(OpsLarkAppCard 是唯一的外溢使用点;
@@ -207,7 +207,7 @@ export default function OpsLarkAppCard({ larkApp, onChanged, onUnauthorized }: P
         <summary className="cursor-pointer text-xs text-zinc-300">
           {t("ops.notify.larkApp.stepsTitle")}
         </summary>
-        <ol className="mt-2 list-decimal space-y-2 pl-5 text-[11px] leading-relaxed text-zinc-400">
+        <ol className="mt-2 list-decimal space-y-2 pl-5 text-xs leading-relaxed text-zinc-400">
           {STEPS.map((n) => (
             <li key={n}>
               {t(`ops.notify.larkApp.step.${n}`)}
@@ -228,7 +228,7 @@ export default function OpsLarkAppCard({ larkApp, onChanged, onUnauthorized }: P
                 <div className="mt-1 flex flex-col gap-1">
                   {(["chatIdCmd1", "chatIdCmd2"] as const).map((key) => (
                     <div key={key} className="flex items-start gap-2">
-                      <code className="flex-1 break-all rounded-md border border-zinc-800 bg-zinc-950 px-2 py-1 font-mono text-[10px] text-zinc-300">
+                      <code className="flex-1 break-all rounded-md border border-zinc-800 bg-zinc-950 px-2 py-1 font-mono text-xs text-zinc-300">
                         {t(`ops.notify.larkApp.${key}`)}
                       </code>
                       <CopyButton text={t(`ops.notify.larkApp.${key}`)} />
@@ -276,7 +276,7 @@ export default function OpsLarkAppCard({ larkApp, onChanged, onUnauthorized }: P
         )}
         <span className="ml-auto flex items-center gap-2">
           {saved && (
-            <span className="text-[11px] text-emerald-400">{t("ops.notify.larkApp.saved")}</span>
+            <span className="text-xs text-emerald-400">{t("ops.notify.larkApp.saved")}</span>
           )}
           <button
             type="button"

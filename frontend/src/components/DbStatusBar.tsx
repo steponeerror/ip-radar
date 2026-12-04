@@ -37,7 +37,7 @@ export function DbStatusBar() {
             type="button"
             onClick={load}
             aria-label={t("dbStatus.retry")}
-            className="rounded px-2 py-0.5 text-red-400 hover:bg-zinc-800 hover:text-red-300"
+            className="rounded px-2 py-0.5 min-h-6 text-red-400 hover:bg-zinc-800 hover:text-red-300"
           >
             ↻ {t("dbStatus.retry")}
           </button>

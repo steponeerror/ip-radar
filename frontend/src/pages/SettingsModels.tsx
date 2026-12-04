@@ -86,7 +86,7 @@ function ModelRoundRow({ kind, cfg, agent, onUnauthorized, goTo }: {
         <div className="flex flex-col gap-1 text-xs text-zinc-500">
           <span>{desc}</span>
           {showCost && (
-            <span className="text-[11px]">
+            <span className="text-xs">
               {t("settings.models.costHint", {
                 input: String(cost!.input),
                 output: String(cost!.output),
@@ -97,7 +97,7 @@ function ModelRoundRow({ kind, cfg, agent, onUnauthorized, goTo }: {
             <button
               type="button"
               onClick={() => goTo("settings", "providers", pid)}
-              className="self-start text-[11px] text-emerald-400 underline decoration-dotted transition-colors hover:text-emerald-300"
+              className="self-start min-h-6 text-xs text-emerald-400 underline decoration-dotted transition-colors hover:text-emerald-300"
             >
               {t("settings.models.goProviders")}
             </button>
@@ -143,7 +143,7 @@ export default function SettingsModels({ agent, onUnauthorized, goTo }: {
       <h2 className="text-lg font-semibold text-zinc-100">{t("settings.models.title")}</h2>
       <p className="mt-1 text-xs text-zinc-500">{t("settings.models.desc")}</p>
       {cfg?.catalog_source === "fallback" && (
-        <p className="mt-2 text-[11px] text-amber-400/90">{t("settings.models.fallbackNote")}</p>
+        <p className="mt-2 text-xs text-amber-400/90">{t("settings.models.fallbackNote")}</p>
       )}
       {cfg && (
         <div className="mt-4">
