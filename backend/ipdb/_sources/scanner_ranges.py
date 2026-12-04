@@ -34,7 +34,7 @@ import ipaddress
 import json
 import re
 
-from ._download import atomic_write_bytes
+from ._download import CancelledError, atomic_write_bytes
 from .._source_base import Source
 from .._evidence import Evidence
 
@@ -148,7 +148,10 @@ class ScannerRangesSource(Source):
         self._data_dir.mkdir(parents=True, exist_ok=True)
         rows = []
         for _name, url, vendor, fmt in _FEEDS:
-            data = self._http_get(url)
+            # #850:每路开抓前查一次令牌并传进 _http_get(#835 同款)。
+            if token is not None and token.is_cancelled():
+                raise CancelledError(f"{self.name} download cancelled")
+            data = self._http_get(url, token=token)
             rows.extend((cidr, vendor) for cidr in _parse(data, fmt))
         atomic_write_bytes(self._path,
                            "".join(f"{c},{v}\n" for c, v in rows).encode("utf-8"))

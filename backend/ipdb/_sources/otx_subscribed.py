@@ -112,12 +112,19 @@ class OtxSubscribedSource(Source):
     authoritative_for = ()
     infra_noise_filter = False         # 显式关:存量源行为不变(#531;基类默认已翻 True)
 
-    def _fetch_json_page(self, page: int, headers: dict) -> dict | None:
-        """取第 page 页(limit=1);失败(含 504 HTML)返回 None(原因入 debug 日志)。"""
+    def _fetch_json_page(self, page: int, headers: dict,
+                         token: CancelToken | None = None) -> dict | None:
+        """取第 page 页(limit=1);失败(含 504 HTML)返回 None(原因入 debug 日志)。
+
+        #850:token 传进 _http_get;CancelledError 原样上抛不折成 None
+        (折进去 = 吞取消,cn_isp 同判例)。"""
         url = f"{_SUBSCRIBED_URL}?limit=1&page={page}"
         try:
             return json.loads(self._http_get(
-                url, headers=headers, timeout=_TIMEOUT, retries=2))
+                url, headers=headers, timeout=_TIMEOUT, retries=2,
+                token=token))
+        except CancelledError:
+            raise
         except Exception as e:
             logger.debug(
                 f"{self.name}: page {page} fetch failed: "
@@ -154,11 +161,11 @@ class OtxSubscribedSource(Source):
                     f"stopping early")
                 break
 
-            data = self._fetch_json_page(page, headers)
+            data = self._fetch_json_page(page, headers, token=token)
             if data is None or "results" not in data:
                 # 504/瞬时错误:重试一次(8s),仍败则记账跳过(巨型 pulse 挡页)
                 time.sleep(8)
-                data = self._fetch_json_page(page, headers)
+                data = self._fetch_json_page(page, headers, token=token)
                 if data is None or "results" not in data:
                     if page == 1:
                         # 首页即败 = key 错/WAF/断供,快败镜像 otx.py 首页语义:

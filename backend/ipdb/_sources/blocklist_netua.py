@@ -92,10 +92,10 @@ class BlocklistNetUaSource(Source):
 
     def download(self, token=None) -> None:
         """GET + 截断防护(表头校验)→ 原子写。失败/拒收时旧文件字节级
-        保留(next rebuild 不清库)。``token`` 接受但忽略(Simple GET,
-        Source.download 同款签名契约)。"""
+        保留(next rebuild 不清库)。#850:token 传进 _http_get(重试开跑前
+        与退避期可取消,单次读体不中断 —— #497 合同边界,#835 同款)。"""
         self._data_dir.mkdir(parents=True, exist_ok=True)
-        data = self._http_get(self.url)
+        data = self._http_get(self.url, token=token)
         if not data.strip():
             raise RuntimeError(f"Empty response from {redact_url(self.url)}")
         first = data.decode(errors="replace").splitlines()[0].strip()

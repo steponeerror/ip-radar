@@ -50,7 +50,7 @@ import logging
 from .._source_base import Source
 from .._evidence import Evidence
 from .._classification import normalize
-from ._download import atomic_write_bytes
+from ._download import CancelledError, atomic_write_bytes
 
 logger = logging.getLogger(__name__)
 
@@ -153,8 +153,14 @@ class DataplaneSource(Source):
         parts: list[bytes] = []
         failed: list[str] = []
         for name, url in self.SIGNALS.items():
+            # #850:每家开抓前查一次令牌并传进 _http_get(#835 同款);
+            # CancelledError 不折进 failed(折进去 = 吞取消,cn_isp 同判例)。
+            if token is not None and token.is_cancelled():
+                raise CancelledError(f"{self.name} download cancelled")
             try:
-                data = self._http_get(url)
+                data = self._http_get(url, token=token)
+            except CancelledError:
+                raise
             except Exception as e:
                 logger.warning(f"dataplane {name} fetch failed: {e}")
                 failed.append(name)

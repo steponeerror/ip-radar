@@ -1,6 +1,6 @@
 """X4BNet VPN list source — IpListSource subclass."""
 from ._base import IpListSource
-from ._download import atomic_write_bytes, redact_url
+from ._download import CancelledError, atomic_write_bytes, redact_url
 
 
 class X4BNetVPNSource(IpListSource):
@@ -31,17 +31,25 @@ class X4BNetVPNSource(IpListSource):
         ["v4"] 并 raise;两路全挂随 v4 raise 走既有退避。"""
         import logging
         self._data_dir.mkdir(parents=True, exist_ok=True)
+        if token is not None and token.is_cancelled():
+            raise CancelledError(f"{self.name} download cancelled")
+        # #850:token 传进两路 _http_get(#835 同款);CancelledError 不折进
+        # 部分失败记账(折进去 = 吞取消/误记信号,cn_isp 同判例)。
         try:
-            v4 = self._http_get(self.url)
+            v4 = self._http_get(self.url, token=token)
             if not v4.strip():
                 raise RuntimeError(f"empty response from {redact_url(self.url)}")
+        except CancelledError:
+            raise
         except Exception:
             self.last_partial_failure = ["v4"]
             raise
         try:
-            v6 = self._http_get(self._V6_URL)
+            v6 = self._http_get(self._V6_URL, token=token)
             if not v6.strip():
                 raise RuntimeError(f"empty v6 sibling from {redact_url(self._V6_URL)}")
+        except CancelledError:
+            raise
         except Exception as e:
             logging.getLogger(__name__).warning(
                 f"x4bnet ipv6 fetch failed: {e} — keeping existing join file")

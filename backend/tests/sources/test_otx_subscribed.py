@@ -138,7 +138,7 @@ class TestTimestampFallback:
         }
         s = OtxSubscribedSource(tmp_path)
         monkeypatch.setattr(s, "_fetch_json_page",
-                            lambda page, headers: pages.get(page))
+                            lambda page, headers, token=None: pages.get(page))
         monkeypatch.setenv("OTX_API_KEY", "test-key")
         s.download()
         rows = {r[0]: r for r in
@@ -294,7 +294,7 @@ class TestDownloadDedup:
         import csv as _csv
         seq = list(pages) + [{"results": []}, {"results": []}]
         src = OtxSubscribedSource(tmp_path)
-        src._fetch_json_page = lambda page, headers: seq[page - 1]
+        src._fetch_json_page = lambda page, headers, token=None: seq[page - 1]
         src.download()
         with open(tmp_path / "otx_subscribed.csv") as f:
             return [row for row in _csv.reader(f)]
