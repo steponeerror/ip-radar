@@ -1,14 +1,21 @@
-# contrast_scan.py — 对比度视觉门(票 #842,Critical)。
+# contrast_scan.py — 对比度视觉门(票 #842,Critical;#859 扩两档 + 悬停)。
 #
 # 输入:frontend/dist(vite build 产物,先跑 `npm run build`)+ /api/* 夹具
 # 拦截,不起后端。页面面 = 公开结果页(首屏空态 / 6 IP 结果 / 展开 1 行
-# 判定/类别/证据行芯片全上屏,三态都扫)+ 设置供应商页;深浅两套主题,视口 1440。
+# 判定/类别/证据行芯片全上屏,三态都扫)+ 设置供应商页;深浅两套主题,
+# 视口 1440 与 768 两档都全量跑(#859:768 档 #844 评审 P2-5 要求;
+# 1440 档另跑悬停探针,见 hover_probe)。
 #
 # 判定:对可见文本叶子算 WCAG 对比度(文字色 × 向上第一个不透明背景,
 # alpha 逐层混合;元素与祖先 opacity 累乘后计量——修批 P2-4),阈值一律
 # 4.5:1(本仓正文无 ≥18.66px bold 大字面,不按大字 3:1 放宽)。禁用控件
 # (disabled/aria-disabled,WCAG 1.4.3 豁免面)不计失败,单独列出并打印
 # 条数(修批 P2-4,不静默)。
+#
+# 几何(#859):768 档在展开态断言两条——判定格右缘 ≤ 滚动容器右缘 + 1px、
+# 判定格右缘 ≤ 标签格左缘 + 1px(相接不重叠)。定位走 ResultTable.tsx 冻结列
+# 类名(td[class*=...],sm:right-(--frozen-tag) = 判定格、sm:right-0 = 标签格)。
+# 失败退出 4;截图留档 assets/verification/859-gate/(不入仓)。
 #
 # 自检(修批 P2-3):①每页注入一个已知低对比度的金丝雀节点(可见但极小),
 # 探针没报出它 = 扫描面失效,退出 3;②展开态断言富证据行真在屏(6 行全展开
@@ -20,14 +27,16 @@
 #
 # 输出列:页面 主题 文本 选择器 前景 背景 比值。
 #
-# CI:.github/workflows/ci.yml frontend job,build 之后
-# (pip install playwright && playwright install chromium --with-deps)。
+# CI:.github/workflows/ci.yml frontend job,build 之后,单次调用脚本内部
+# 跑完 1440 + 768 + 悬停(尾行报总时长,超 3 分钟在报告里给拆分建议,
+# 不自行拆 job——#859 任务书)。
 # 本机运行:python3 scripts/contrast_scan.py(dist 缺先建;chromium 路径
 # 非标准时设 IP_RADAR_SCAN_CHROMIUM=<chrome 可执行文件>)。
 import json
 import os
 import sys
 import threading
+import time
 from functools import partial
 from http.server import HTTPServer, SimpleHTTPRequestHandler
 from pathlib import Path
@@ -252,6 +261,104 @@ PROBE = """() => {
 def is_separator(text):
     return bool(text) and set(text) <= SEPARATOR_CHARS
 
+# ---- 悬停探针(#859;票源 #858 评审定级点 C:14 处主按钮悬停底色只有手算没门)----
+
+HOVER_SEL = "button, [role=button], a.btn"
+
+# 禁用态判据:disabled/aria-disabled(WCAG 1.4.3 豁免面,与 PROBE 同口径)
+# 加 opacity-40(#858 用的禁用视觉);命中跳过不计量,由调用方计数打印。
+DISABLED_JS = """(el) => {
+  const cls = String(el.className && el.className.baseVal !== undefined ? el.className.baseVal : el.className);
+  return {
+    disabled: el.closest('[disabled],[aria-disabled=\"true\"]') !== null,
+    opacity40: /(^|\\s)opacity-40(\\s|$)/.test(cls),
+  };
+}"""
+
+# 悬停态测量:color × effective background。parse/lum/ratio/bgOf 与 PROBE 内
+# 同算法(祖先 alpha 逐层合成),两处勿单边改;悬停过渡等 250ms 在调用方。
+HOVER_JS = """(el) => {
+  const cv = document.createElement('canvas'); cv.width = cv.height = 1;
+  const cx = cv.getContext('2d', {willReadFrequently: true});
+  const parse = (c) => { cx.clearRect(0,0,1,1); cx.fillStyle = '#000'; cx.fillStyle = c; cx.fillRect(0,0,1,1); const d = cx.getImageData(0,0,1,1).data; return [d[0], d[1], d[2], d[3]/255]; };
+  const lum = ([r,g,b]) => { const f = (v) => { v /= 255; return v <= 0.03928 ? v/12.92 : Math.pow((v+0.055)/1.055, 2.4); }; return 0.2126*f(r)+0.7152*f(g)+0.0722*f(b); };
+  const ratio = (a, b) => { const la = lum(a), lb = lum(b); return (Math.max(la,lb)+0.05)/(Math.min(la,lb)+0.05); };
+  const bgOf = (el) => {
+    let layers = []; let e = el;
+    while (e) { const [r,g,b,a] = parse(getComputedStyle(e).backgroundColor); if (a > 0) { layers.push([[r,g,b], a]); if (a >= 1) break; } e = e.parentElement; }
+    if (layers.length === 0 || layers[layers.length-1][1] < 1) layers.push([[255,255,255], 1]);
+    let [bg, _] = layers[layers.length-1];
+    for (let i = layers.length-2; i >= 0; i--) { const [[r,g,b], a] = layers[i]; bg = [r*a+bg[0]*(1-a), g*a+bg[1]*(1-a), b*a+bg[2]*(1-a)]; }
+    return bg;
+  };
+  const cs = getComputedStyle(el);
+  const [r,g,b,a] = parse(cs.color);
+  const bg = bgOf(el);
+  const fg = a < 1 ? [r*a+bg[0]*(1-a), g*a+bg[1]*(1-a), b*a+bg[2]*(1-a)] : [r,g,b];
+  const cls = String(el.className && el.className.baseVal !== undefined ? el.className.baseVal : el.className).trim().split(/\\s+/).slice(0, 4).join('.');
+  return {text: (el.textContent || '').trim().slice(0, 24),
+          selector: el.tagName.toLowerCase() + (cls ? '.' + cls : ''),
+          fg: cs.color, bg: `rgb(${bg.map(Math.round).join(',')})`,
+          ratio: Math.round(ratio(fg, bg)*100)/100};
+}"""
+
+def hover_probe(page, page_name, theme):
+    """逐个 hover 页面可点元素后量文字对有效背景,阈值同正文 4.5:1(#859)。
+    禁用态与不可达(隐藏)元素跳过并计数,不静默。读数输出格式与正文一致。"""
+    rows, checked, skipped = [], 0, 0
+    locs = page.locator(HOVER_SEL)
+    for i in range(locs.count()):
+        loc = locs.nth(i)
+        try:
+            info = loc.evaluate(DISABLED_JS)
+            if info["disabled"] or info["opacity40"]:
+                skipped += 1
+                continue
+            loc.hover(timeout=3000)
+            # transition-colors 缺省 150ms,等过渡走完再读计算样式
+            page.wait_for_timeout(250)
+            res = loc.evaluate(HOVER_JS)
+        except Exception:
+            skipped += 1  # display:none 等 hover 不可达的元素
+            continue
+        checked += 1
+        if res["ratio"] < THRESHOLD:
+            rows.append((page_name, theme, res))
+    return rows, checked, skipped
+
+# ---- 768 几何断言(#859;票源 #844 评审 P2-5)----
+# 定位走 ResultTable.tsx 冻结列类名(#844 落地):判定格 td 带
+# sm:right-(--frozen-tag),标签格 td 带 sm:sticky sm:right-0;滚动容器是
+# 表格直接父级 div.overflow-auto(tbody.closest('div'))。
+GEOMETRY_JS = """() => {
+  const container = document.querySelector('tbody')?.closest('div');
+  const verdict = document.querySelector('tbody td[class*=\"sm:right-(--frozen-tag)\"]');
+  const tags = document.querySelector('tbody td[class*=\"sm:sticky\"][class*=\"sm:right-0\"]');
+  if (!container || !verdict || !tags) return null;
+  return {
+    containerRight: container.getBoundingClientRect().right,
+    verdictRight: verdict.getBoundingClientRect().right,
+    tagsLeft: tags.getBoundingClientRect().left,
+  };
+}"""
+
+def assert_768_geometry(page, theme):
+    """两条:判定格右缘 ≤ 容器右缘 + 1px;判定格右缘 ≤ 标签格左缘 + 1px
+    (相接不重叠)。失败退出 4。"""
+    g = page.evaluate(GEOMETRY_JS)
+    if g is None:
+        print("exit 4:768 几何断言失败(判定格/标签格/滚动容器没找到——"
+              "ResultTable 冻结列类名变了,同步改 GEOMETRY_JS 的选择器)")
+        return False
+    c1 = g["verdictRight"] <= g["containerRight"] + 1
+    c2 = g["verdictRight"] <= g["tagsLeft"] + 1
+    if not (c1 and c2):
+        print(f"exit 4:768 几何断言失败({theme}):容器右缘 {g['containerRight']:.1f}, "
+              f"判定格右缘 {g['verdictRight']:.1f}, 标签格左缘 {g['tagsLeft']:.1f} "
+              f"(断言① 判定格≤容器+1px = {c1};断言② 判定格≤标签格+1px = {c2})")
+        return False
+    return True
+
 def scan_page(page, page_name, theme):
     page.mouse.move(2, 2)
     page.wait_for_timeout(150)
@@ -274,8 +381,8 @@ def fmt_row(page_name, theme, h):
     return (f"{page_name:22s} {theme:5s} 「{h['text']}」 {h['selector'][:60]:60s} "
             f"{h['fg']:22s} on {h['bg']:20s} {h['ratio']:.2f}:1")
 
-def open_public(pw_browser, handle_api, theme):
-    ctx = pw_browser.new_context(viewport={"width": 1440, "height": 900},
+def open_public(pw_browser, handle_api, theme, width):
+    ctx = pw_browser.new_context(viewport={"width": width, "height": 900},
                                  locale="zh-CN")
     ctx.add_init_script(
         f"localStorage.setItem('ipradar-theme','{theme}');"
@@ -307,8 +414,8 @@ def assert_public_expanded(page):
         return False
     return True
 
-def open_admin(pw_browser, handle_api, theme):
-    ctx = pw_browser.new_context(viewport={"width": 1440, "height": 900},
+def open_admin(pw_browser, handle_api, theme, width):
+    ctx = pw_browser.new_context(viewport={"width": width, "height": 900},
                                  locale="zh-CN")
     ctx.add_init_script(
         f"localStorage.setItem('ipradar-theme','{theme}');"
@@ -326,6 +433,9 @@ def open_admin(pw_browser, handle_api, theme):
         return ctx, page, False
     return ctx, page, True
 
+# 视口两档(#859):1440 = 原档;768 = #844 评审 P2-5 要求的窄屏档
+VIEWPORTS = (1440, 768)
+
 def main():
     from playwright.sync_api import sync_playwright
 
@@ -334,41 +444,79 @@ def main():
         return 2
     handle_api = make_handle_api()
     handler = partial(SimpleHTTPRequestHandler, directory=str(DIST))
-    httpd = HTTPServer(("127.0.0.1", PORT), handler)
+    # 连跑两次门时上次运行的套接字可能未及释放(EADDRINUSE 实测两连,
+    # #859 当日):重试 2 次,不把本地门变成假红
+    httpd = None
+    for attempt in range(3):
+        try:
+            httpd = HTTPServer(("127.0.0.1", PORT), handler)
+            break
+        except OSError as e:
+            if attempt == 2:
+                raise
+            print(f"端口 {PORT} 被占({e}),5s 后重试({attempt + 1}/2)")
+            time.sleep(5)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
 
-    all_rows, all_wl, all_dis = [], [], []
+    t0 = time.monotonic()
+    all_rows, all_wl, all_dis, all_hover = [], [], [], []
     total_leaves, canary_ok, canary_fail, scans = 0, 0, 0, 0
+    hover_checked, hover_skipped = 0, 0
     try:
         with sync_playwright() as p:
             exe = os.environ.get("IP_RADAR_SCAN_CHROMIUM") or None
             browser = p.chromium.launch(executable_path=exe) if exe \
                 else p.chromium.launch()
-            for theme in ("light", "dark"):
-                ctx, page = open_public(browser, handle_api, theme)
-                rows, wl, dis, leaves, canary = scan_page(page, "public-initial", theme)
+
+            def absorb(res):
+                nonlocal all_rows, all_wl, all_dis
+                nonlocal total_leaves, canary_ok, canary_fail, scans
+                rows, wl, dis, leaves, canary = res
                 all_rows += rows; all_wl += wl; all_dis += dis
-                total_leaves += leaves; canary_ok += canary; canary_fail += (canary == 0); scans += 1
-                run_public_query(page)
-                rows, wl, dis, leaves, canary = scan_page(page, "public-results", theme)
-                all_rows += rows; all_wl += wl; all_dis += dis
-                total_leaves += leaves; canary_ok += canary; canary_fail += (canary == 0); scans += 1
-                # 展开 1 行(富证据行),判定/类别/证据芯片上屏
-                page.locator("tbody tr", has_text="185.220.101.1").first.click()
-                page.wait_for_timeout(500)
-                if not assert_public_expanded(page):
-                    return 3
-                rows, wl, dis, leaves, canary = scan_page(page, "public-expanded", theme)
-                all_rows += rows; all_wl += wl; all_dis += dis
-                total_leaves += leaves; canary_ok += canary; canary_fail += (canary == 0); scans += 1
-                ctx.close()
-                ctx, page, ok = open_admin(browser, handle_api, theme)
-                if not ok:
-                    return 3
-                rows, wl, dis, leaves, canary = scan_page(page, "settings-providers", theme)
-                all_rows += rows; all_wl += wl; all_dis += dis
-                total_leaves += leaves; canary_ok += canary; canary_fail += (canary == 0); scans += 1
-                ctx.close()
+                total_leaves += leaves; canary_ok += canary
+                canary_fail += (canary == 0); scans += 1
+
+            def hover(page, pname, theme):
+                nonlocal all_hover, hover_checked, hover_skipped
+                hrows, hc, hs = hover_probe(page, pname, theme)
+                all_hover += hrows; hover_checked += hc; hover_skipped += hs
+
+            for width in VIEWPORTS:
+                for theme in ("light", "dark"):
+                    ctx, page = open_public(browser, handle_api, theme, width)
+                    absorb(scan_page(page, f"public-initial@{width}", theme))
+                    # 悬停探针只在 1440 档跑(#859):悬停配色与视口无关,
+                    # 两档都跑只翻倍时长不加覆盖面;尾行单独报条数
+                    if width == 1440:
+                        hover(page, f"public-initial@{width}", theme)
+                    run_public_query(page)
+                    absorb(scan_page(page, f"public-results@{width}", theme))
+                    if width == 1440:
+                        hover(page, f"public-results@{width}", theme)
+                    # 展开 1 行(富证据行),判定/类别/证据芯片上屏
+                    page.locator("tbody tr", has_text="185.220.101.1").first.click()
+                    page.wait_for_timeout(500)
+                    if not assert_public_expanded(page):
+                        return 3
+                    absorb(scan_page(page, f"public-expanded@{width}", theme))
+                    if width == 1440:
+                        hover(page, f"public-expanded@{width}", theme)
+                    if width == 768:
+                        # #859:判定格几何两条(判定格≤容器右缘;判定格≤标签格左缘)
+                        if not assert_768_geometry(page, theme):
+                            return 4
+                        # 截图留档(不入仓,assets/verification 默认不提交)
+                        shot = REPO / "assets" / "verification" / "859-gate"
+                        shot.mkdir(parents=True, exist_ok=True)
+                        page.screenshot(path=str(shot / f"768-{theme}-expanded.png"))
+                    ctx.close()
+                    ctx, page, ok = open_admin(browser, handle_api, theme, width)
+                    if not ok:
+                        return 3
+                    absorb(scan_page(page, f"settings-providers@{width}", theme))
+                    if width == 1440:
+                        hover(page, f"settings-providers@{width}", theme)
+                    ctx.close()
             browser.close()
     finally:
         httpd.shutdown()
@@ -385,16 +533,24 @@ def main():
         print("白名单(纯分隔符,非正文豁免,票 #842):")
         for page_name, theme, h in all_wl:
             print("  WL", fmt_row(page_name, theme, h))
+    if all_hover:
+        print(f"\n悬停态对比度不足(<{THRESHOLD}:1,票 #859)共 {len(all_hover)} 条:")
+        for page_name, theme, h in all_hover:
+            print("  HOVER", fmt_row(page_name, theme, h))
     if all_rows:
         print(f"\n对比度不足(<{THRESHOLD}:1)共 {len(all_rows)} 条:")
         for page_name, theme, h in all_rows:
             print(" ", fmt_row(page_name, theme, h))
-        print(f"\nexit 1:{len(all_rows)} 条非分隔符文本低于 {THRESHOLD}:1")
+    if all_rows or all_hover:
+        n = len(all_rows) + len(all_hover)
+        print(f"\nexit 1:{n} 条(悬停 {len(all_hover)} + 正文 {len(all_rows)})低于 {THRESHOLD}:1")
         return 1
-    print(f"对比度门通过:公开 3 态 + 设置 1 态 × 深浅 = {scans} 次扫描,"
-          f"共扫 {total_leaves} 个文本叶子;金丝雀自检 {canary_ok}/{scans} 全报出;"
+    elapsed = time.monotonic() - t0
+    print(f"对比度门通过:四态 × 深浅 × {VIEWPORTS[0]}/{VIEWPORTS[1]} 两档 = {scans} 次扫描、"
+          f"{total_leaves} 个文本叶子;悬停 {hover_checked} 条(禁用/隐藏跳过 {hover_skipped} 条);"
+          f"768 几何 2 条 × 2 主题;金丝雀自检 {canary_ok}/{scans} 全报出;"
           f"禁用态豁免 {len(all_dis)} 条;白名单豁免 {len(all_wl)} 条纯分隔符;"
-          f"0 条 <{THRESHOLD}:1")
+          f"总时长 {elapsed:.0f}s;0 条 <{THRESHOLD}:1")
     return 0
 
 if __name__ == "__main__":
