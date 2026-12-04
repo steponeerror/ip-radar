@@ -11,7 +11,8 @@ import OpsChannelForm from "./OpsChannelForm";
 import OpsLarkAppCard from "./OpsLarkAppCard";
 import { typeOfKind, type ChannelType } from "./notifyFormSchema";
 
-// 通知渠道面(#814 重做,参考 Uptime Kuma 通知页;取代 #808 的三张折叠卡):
+// 通知渠道面(#814 重做,「已配置列表 + 类型下拉添加」,交互借鉴来源只记在
+// 文档仓设计稿里;取代 #808 的三张折叠卡):
 // - 节头 = 标题「通知」+ 右侧实心主操作「添加通知」(票 #147 节头规范);
 // - 已配置列表一行一条:类型 chip + 标题(有名显名,无名回落「类型 ·•••• 尾 4」)
 //   + 来源(env 行标「来自环境变量」)+ 操作(测试 / 更换 / 删除;env 行只读,
