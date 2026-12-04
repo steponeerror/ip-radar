@@ -96,7 +96,8 @@ describe("DbStatusBar narrow-width two-line layout (#844)", () => {
       is_stale: true, warming_up: false, warnings: [],
     });
     const { container } = renderWithI18n(<DbStatusBar />);
-    const stale = await screen.findByText(/\(stale\)/i);
+    // 等 stale 态上屏(状态请求落地后再查结构)
+    await screen.findByText(/\(stale\)/i);
     // 外层条 flex-wrap(窄容器换两行)
     expect(container.querySelector("div.flex-wrap")).not.toBeNull();
     // 「(过期)」与时间戳同处一个 whitespace-nowrap 组(要拆一起拆)。
