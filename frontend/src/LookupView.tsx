@@ -269,7 +269,7 @@ function LookupViewInner() {
                 className={`rounded-md px-4 py-2 text-sm font-medium transition-colors ${
                   tab === tabKey
                     ? "bg-zinc-800 text-emerald-400"
-                    : "text-zinc-500 hover:text-zinc-300"
+                    : "text-muted-foreground hover:text-zinc-300"
                 }`}
               >
                 {tabKey === "text" ? t("lookup.tab.text") : t("lookup.tab.file")}
