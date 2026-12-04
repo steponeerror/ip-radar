@@ -14,8 +14,21 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "./ui/t
 type TFn = (key: string, vars?: Record<string, string | number>) => string;
 
 interface ResultTableProps {
-  results: LookupResult[];
+  // #827 流式上屏:查询进行中未回来的槽位为 null(占位行),回来后原位替换;
+  // 流结束后由调用方整体替换为无 null 的结果数组。
+  results: (LookupResult | null)[];
+  // 占位行首列文案(按输入 idx 对齐);文件上传路径拿不到输入清单时缺省,
+  // 占位行只显示序号(#idx+1)。
+  placeholderIps?: string[];
+  // 流进行中(true):表格容器 aria-busy;筛选/排序激活时占位行退到已回来行的后面。
+  streaming?: boolean;
 }
+
+// 行渲染的内部形状:null 占位展开成带输入序号的占位行(排序/筛选只作用于真实行,
+// 占位行不参与排序,保持输入顺序位置或退到尾部)。
+type DisplayRow =
+  | { kind: "result"; r: LookupResult }
+  | { kind: "placeholder"; idx: number; label: string };
 
 type SortKey = "ip" | "asn" | "country" | "city" | "as_name" | "verdict" | "threat" | "ip_range";
 
@@ -474,7 +487,7 @@ function activateOnKey(e: React.KeyboardEvent, activate: () => void): void {
   }
 }
 
-export function ResultTable({ results }: ResultTableProps) {
+export function ResultTable({ results, placeholderIps, streaming }: ResultTableProps) {
   const { t } = useI18n();
   const [sortKey, setSortKey] = useState<SortKey | null>(null);
   const [sortAsc, setSortAsc] = useState(true);
@@ -494,16 +507,22 @@ export function ResultTable({ results }: ResultTableProps) {
     setPage(0);
   }
 
+  // #827:真实行(null 占位除外)——汇总/筛选/排序/展开/导出只看已回来的行。
+  const real = useMemo(
+    () => results.filter((r): r is LookupResult => r !== null),
+    [results],
+  );
+
   const filtered = useMemo(() => {
-    if (!filter.trim()) return results;
+    if (!filter.trim()) return real;
     const q = filter.trim().toLowerCase();
-    return results.filter((r) =>
+    return real.filter((r) =>
       r.ip.toLowerCase().includes(q) ||
       r.as_name.value.toLowerCase().includes(q) ||
       r.country.value.toLowerCase().includes(q) ||
       r.ip_range.value.toLowerCase().includes(q)
     );
-  }, [results, filter]);
+  }, [real, filter]);
 
   const handleSort = (key: SortKey) => {
     setPage(0);
@@ -554,10 +573,35 @@ export function ResultTable({ results }: ResultTableProps) {
 
   // Pagination: render only the current page slice. Sorting/filtering still
   // run on the full set above (correct order); this just caps the DOM count.
-  const pageCount = Math.max(1, Math.ceil(sorted.length / pageSize));
+  // #827:占位行(null)在无筛选/排序/分歧优先时保持输入顺序原位(不乱跳,
+  // 用户可对照输入清单);任一视图态激活时退到已回来行的后面(无字段可排序)。
+  const hasView = filter.trim() !== "" || sortKey !== null || disagreementsFirst;
+  const displayRows = useMemo<DisplayRow[]>(() => {
+    const placeholder = (idx: number): DisplayRow => ({
+      kind: "placeholder",
+      idx,
+      label: placeholderIps?.[idx] ?? `#${idx + 1}`,
+    });
+    if (!hasView) {
+      return results.map((r, idx) =>
+        r === null ? placeholder(idx) : { kind: "result", r },
+      );
+    }
+    const q = filter.trim().toLowerCase();
+    const tail: DisplayRow[] = [];
+    results.forEach((r, idx) => {
+      if (r !== null) return;
+      const label = placeholderIps?.[idx] ?? `#${idx + 1}`;
+      if (q && !label.toLowerCase().includes(q)) return;   // 筛选态:不匹配的占位行隐藏
+      tail.push(placeholder(idx));
+    });
+    return [...sorted.map((r) => ({ kind: "result" as const, r })), ...tail];
+  }, [results, sorted, hasView, placeholderIps, filter]);
+
+  const pageCount = Math.max(1, Math.ceil(displayRows.length / pageSize));
   const safePage = Math.min(page, pageCount - 1);
   const pageStart = safePage * pageSize;
-  const pageRows = sorted.slice(pageStart, pageStart + pageSize);
+  const pageRows = displayRows.slice(pageStart, pageStart + pageSize);
 
   const toggleRow = (ip: string) => {
     setExpanded((prev) => {
@@ -600,7 +644,7 @@ export function ResultTable({ results }: ResultTableProps) {
   return (
     <TooltipProvider>
       <div className="space-y-3">
-        <SummaryBar results={results} />
+        <SummaryBar results={real} />
 
         <div className="flex flex-wrap items-center gap-2">
           <input
@@ -638,12 +682,12 @@ export function ResultTable({ results }: ResultTableProps) {
           </button>
           <button
             onClick={() => {
-              const ip = results[0]?.ip;
+              const ip = real[0]?.ip;
               if (ip) void exportStix(t, ip);
             }}
-            disabled={results.length !== 1}
+            disabled={real.length !== 1}
             className="rounded-md bg-zinc-800 px-2.5 py-1.5 text-xs text-zinc-500 hover:text-zinc-300 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
-            title={results.length !== 1 ? t("resultTable.stixDisabledTitle") : t("resultTable.stixTitle")}
+            title={real.length !== 1 ? t("resultTable.stixDisabledTitle") : t("resultTable.stixTitle")}
           >
             {t("resultTable.exportStix")}
           </button>
@@ -656,7 +700,7 @@ export function ResultTable({ results }: ResultTableProps) {
 
         <ScoreLegend />
 
-        <div className="overflow-auto rounded-lg border border-zinc-800">
+        <div className="overflow-auto rounded-lg border border-zinc-800" aria-busy={streaming || undefined}>
           <table className="w-full text-left text-sm">
             <thead>
               <tr className="border-b border-zinc-800 bg-zinc-900/80">
@@ -678,7 +722,29 @@ export function ResultTable({ results }: ResultTableProps) {
               </tr>
             </thead>
             <tbody>
-              {pageRows.map((r, i) => {
+              {pageRows.map((row, i) => {
+                if (row.kind === "placeholder") {
+                  // #827 占位行:只放 IP 文本(或序号)+「查询中」,与现有行等高;
+                  // aria-busy 标注进行中(键盘/无障碍验收项)。
+                  return (
+                    <tr key={`ph-${row.idx}`}
+                      aria-busy="true"
+                      className="border-b border-zinc-800/40 font-mono text-xs"
+                    >
+                      <td className="px-3 py-2 font-semibold text-zinc-500">{row.label}</td>
+                      <td colSpan={7} className="px-3 py-2 text-zinc-500">
+                        <span className="inline-flex items-center gap-2">
+                          <svg className="h-3 w-3 animate-spin" viewBox="0 0 24 24" fill="none">
+                            <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="3" />
+                            <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
+                          </svg>
+                          {t("resultTable.querying")}
+                        </span>
+                      </td>
+                    </tr>
+                  );
+                }
+                const r = row.r;
                 const summary = threatSummary(r);
                 const badges = assetChips(r, t);
                 return (
@@ -742,7 +808,9 @@ export function ResultTable({ results }: ResultTableProps) {
                 </Fragment>
                 );
               })}
-              {sorted.length === 0 && filter && (
+              {/* #827 修批 S-4:按含占位的全表判空——筛选词只匹配占位 label 时,
+                  占位行还在屏上,不该同时出「没有匹配」 */}
+              {displayRows.length === 0 && filter && (
                 <tr>
                   <td colSpan={8} className="px-4 py-8 text-center text-xs text-zinc-600">
                     {t("resultTable.noMatch", { filter })}
@@ -757,7 +825,9 @@ export function ResultTable({ results }: ResultTableProps) {
           page={safePage}
           pageCount={pageCount}
           pageSize={pageSize}
-          total={sorted.length}
+          // #827 修批 P2-1:口径与 pageCount/pageRows 一致——流进行中分页器
+          // 数含占位槽的全表(「1–3 / 5」),而不是只数已回来行。
+          total={displayRows.length}
           onPage={setPage}
           onPageSize={(n) => {
             setPageSize(n);
