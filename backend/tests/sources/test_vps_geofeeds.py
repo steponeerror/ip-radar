@@ -317,10 +317,19 @@ def test_download_records_partial_failure_signal(tmp_path: Path, http_routes):
 
 def test_vendor_names_match_vps_providers():
     """与 vps_providers._PROVIDERS 重合的商家名字面相同(#824/#829 对齐:
-    前端「同角色商家一致才显名」规则依赖两侧字面一致,如 Enzu 的拼写)。"""
-    for provider, _url, _f in _FEEDS:
-        if provider in _PROVIDERS.values():
-            assert provider in set(_PROVIDERS.values())
+    前端「同角色商家一致才显名」规则依赖两侧字面一致,如 Enzu 的拼写)。
+    重合名单冻结断言(2026-12-04 变异核:原 if-in-then-assert-in 写法恒真,
+    商家名漂移抓不住,改为冻结交集名单)。HostDare 在 #824 被剔(归属靠
+    推测,宁少算),不在名单内;任一侧改名/新增都须显式改这里。"""
+    values = set(_PROVIDERS.values())
+    overlap = {p for p, _url, _f in _FEEDS if p in values}
+    assert overlap == {
+        "AEZA", "AdvinServers", "BlueVPS", "Contabo", "DMIT", "Enzu",
+        "HostHatch", "InterServer", "Kamatera", "QuickPacket",
+        "WebHorizon", "xTom",
+    }
+    # 反向钉死:HostDare 不得悄悄混进 _PROVIDERS(#824 剔除决定不回潮)
+    assert "HostDare" not in values
 
 
 def test_feeds_table_contract():
