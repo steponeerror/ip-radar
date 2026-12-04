@@ -592,3 +592,28 @@ describe("ResultTable placeholder rows (#827 streaming)", () => {
     expect(screen.getByText("All 1 geo/ASN high conf")).toBeInTheDocument();
   });
 });
+
+// #843:th/tr tabIndex=0 可聚焦却无焦点样式 → 键盘用户看不到焦点在哪。
+// 表格在 overflow-auto 滚动容器内,外画环会被裁,用 #817 S-8 的内画轮廓
+// 形态(outline-2 -outline-offset-2),色走 D-13 统一语义令牌 outline-ring。
+// jsdom 不算 Tailwind,这里钉类名存在(变异:删任一类 → 本用例红)。
+describe("ResultTable keyboard focus (#843)", () => {
+  it("th 与数据行聚焦后带内画焦点环类名(outline-ring)", () => {
+    const row: LookupResult = {
+      ip: "203.0.113.5", country: mf("US"), city: mf("Mountain View"), asn: mf(64500),
+      as_name: mf("Example"), ip_range: mf("203.0.113.0/24"),
+      is_isp: false, classifications: {},
+    };
+    renderWithI18n(<ResultTable results={[row]} />);
+    const th = screen.getByRole("columnheader", { name: "IP" });
+    th.focus();
+    expect(th.className).toContain("focus-visible:outline-2");
+    expect(th.className).toContain("focus-visible:-outline-offset-2");
+    expect(th.className).toContain("focus-visible:outline-ring");
+    const tr = screen.getByText("203.0.113.5").closest("tr")!;
+    tr.focus();
+    expect(tr.className).toContain("focus-visible:outline-2");
+    expect(tr.className).toContain("focus-visible:-outline-offset-2");
+    expect(tr.className).toContain("focus-visible:outline-ring");
+  });
+});

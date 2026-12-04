@@ -144,7 +144,7 @@ function Toggle({ on, disabled, onChange, label }: {
       aria-label={label}
       disabled={disabled}
       onClick={() => onChange(!on)}
-      className={`relative h-5 w-9 shrink-0 rounded-full transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 ${
+      className={`relative h-5 w-9 shrink-0 rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
         on ? "bg-emerald-500" : "bg-zinc-700"
       } ${disabled ? "cursor-not-allowed opacity-50" : ""}`}
     >
@@ -465,7 +465,7 @@ export default function SourcesPage({ tasks, batch, onUnauthorized }: SourcesPag
                               aria-controls={detailId}
                               aria-label={t("sources.row.expandAria", { name: s.name })}
                               onClick={() => toggleDetail(s.name)}
-                              className={`grid flex-1 items-center gap-x-3 rounded text-left focus:outline-none focus-visible:ring-1 focus-visible:ring-zinc-600 ${ROW_TEMPLATE}`}
+                              className={`grid flex-1 items-center gap-x-3 rounded text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${ROW_TEMPLATE}`}
                             >
                               <span
                                 data-status={st.id}
@@ -535,7 +535,7 @@ export default function SourcesPage({ tasks, batch, onUnauthorized }: SourcesPag
                                 value={tokenDraft}
                                 onChange={(e) => setTokenDraft(e.target.value)}
                                 aria-label={t("sources.token.inputAria")}
-                                className="w-56 rounded border border-zinc-700 bg-zinc-900 px-2 py-1 font-mono text-zinc-200 focus:border-emerald-400 focus:outline-none"
+                                className="w-56 rounded border border-zinc-700 bg-zinc-900 px-2 py-1 font-mono text-zinc-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                               />
                               <button
                                 type="submit"

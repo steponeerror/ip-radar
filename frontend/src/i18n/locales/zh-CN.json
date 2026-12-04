@@ -45,6 +45,7 @@
   "admin.tab.settings": "设置",
   "admin.tab.sources": "源管理",
   "admin.tab.tasks": "任务",
+  "admin.tabs.label": "管理台分区",
   "admin.tasks.actionFailed": "操作失败",
   "admin.tasks.cancelTask": "取消 {source}",
   "admin.tasks.collapse": "收起",
