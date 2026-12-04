@@ -70,7 +70,7 @@ from typing import Iterator
 from .._evidence import Evidence
 from .._source_base import Source
 from .._types import SourceHealth
-from ._download import redact_url
+from ._download import CancelToken, CancelledError, redact_url
 # geofeed 解析器收编共享模块 _geofeed(#829,vps_geofeeds 同用,不拷贝):
 # 四函数体原样搬出,本模块按旧私名别名引用 —— test_cloud_ranges.py 按
 # `cloud_ranges._xxx` 打桩/引用的测试一行不改、原样绿。(geofeed_cidr
@@ -97,13 +97,14 @@ _LINK_RE = re.compile(r"https://download\.microsoft\.com/download/[^\s\"']+"
 
 
 # ── fetch: HTTP 经 Source._http_get;返回写入中间文件的原始字节 ──
-# (token 形参为 download 循环统一调用形态保留,传输层不可取消)
+# (token 形参一路传到 Source._http_get:重试开跑前与退避期可取消,单次
+# 读体不中断 —— #497 合同边界,#835)
 
 def _fetch_json(url: str, token=None) -> bytes:
     """官方 JSON 原文直取(守卫:空响应与非 JSON 均 raise —— 200-HTML 错误页
     不得换掉好中间文件;azure/alibaba 各自已有守卫,此为 aws/gcp/oracle
     补齐;raise 由 download 计入单家失败,走部分容忍路径)。"""
-    data = Source._http_get(url)
+    data = Source._http_get(url, token=token)
     if not data.strip():
         raise RuntimeError(f"empty response from {redact_url(url)}")
     try:
@@ -132,11 +133,12 @@ def _fetch_azure(token=None) -> bytes:
     html = Source._http_get(
         _PAGE,
         headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"},
+        token=token,
     ).decode("utf-8", errors="replace")
     m = _LINK_RE.search(html)
     if not m:
         raise RuntimeError("no ServiceTags_Public link on confirmation page")
-    data = Source._http_get(m.group(0))
+    data = Source._http_get(m.group(0), token=token)
     if not data.strip():
         raise RuntimeError("empty ServiceTags JSON")
     return data
@@ -159,7 +161,7 @@ def _validate_raw(raw: bytes) -> None:
 def _fetch_alibaba(token=None) -> bytes:
     """聚合商文本:守卫校验 + 归一化为 CIDR-per-line 中间文件(旧 download
     的 parse_raw → join 路径移植)。"""
-    raw = Source._http_get(_ALIBABA_URL)
+    raw = Source._http_get(_ALIBABA_URL, token=token)
     _validate_raw(raw)
     entries = _iplist_lines(raw)
     return ("\n".join(entries) + "\n").encode("utf-8")
@@ -168,7 +170,7 @@ def _fetch_alibaba(token=None) -> bytes:
 def _fetch_geofeed(url: str, token=None) -> bytes:
     """官方 geofeed 原文直取 + 守卫(中间文件保原文,parse 在 harvest 侧;
     raise 由 download 计入单家失败,走部分容忍路径)。"""
-    raw = Source._http_get(url)
+    raw = Source._http_get(url, token=token)
     _validate_geofeed(raw)
     return raw
 
@@ -325,7 +327,7 @@ class CloudRangesSource(Source):
                     else:
                         side.unlink(missing_ok=True)
 
-    def download(self, token=None) -> None:
+    def download(self, token: CancelToken | None = None) -> None:
         """逐家:fetch → scratch `<file>.dl` → os.replace 原子落地。
 
         单家失败 logger.warning 计数且保留旧中间文件(cn_isp 部分容忍:
@@ -334,10 +336,18 @@ class CloudRangesSource(Source):
         backoff 封顶重试);全挂才 raise。os.replace 落地新目录项,
         目录 mtime 随之前进 — needs_convert 语义保持。_cleanup_legacy 在
         fetch 循环之后(回滚安全:升级首跑 fetch 全挂时五个旧单源文件还在,
-        回滚上一版本仍可用;旧中间文件对新源本就不可读,后置零差别)。"""
+        回滚上一版本仍可用;旧中间文件对新源本就不可读,后置零差别)。
+
+        #835:token 一路传进各 _fetch_* → Source._http_get(重试开跑前与
+        退避期可取消,单次读体不中断 —— #497 合同边界);预取消在首次
+        请求前抛(cn_isp/malicious_ip 同款),
+        CancelledError 不折进 failed 记账(cn_isp 同判例:折进去 = 吞
+        取消,#497 评审返工同款)。"""
         self._path.mkdir(parents=True, exist_ok=True)
         failed: list[str] = []
         for provider, fetch, _parse, filename, _rel, _stale in _FEEDS:
+            if token is not None and token.is_cancelled():
+                raise CancelledError(f"{self.name} download cancelled")
             dest = self._path / filename
             scratch = dest.with_name(dest.name + ".dl")
             try:
@@ -345,6 +355,8 @@ class CloudRangesSource(Source):
                 scratch.write_bytes(data)
                 os.replace(scratch, dest)
                 logger.info(f"cloud_ranges: downloaded {provider} ({filename})")
+            except CancelledError:
+                raise
             except Exception as e:
                 failed.append(provider)
                 logger.warning(
