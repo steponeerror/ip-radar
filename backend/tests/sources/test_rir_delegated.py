@@ -138,3 +138,22 @@ def test_download_partial_failure_tolerated(monkeypatch, tmp_path):
     src.download()
     assert src.last_partial_failure == []
     assert src.last_partial_errors == {}
+
+
+def test_download_cancel_propagates_not_swallowed(monkeypatch, tmp_path):
+    """#923:取消不吃进 except Exception——第一家(afrinic)cancel →
+    CancelledError 原样抛出(不是 RuntimeError),last_partial_failure
+    保持构造时的空表(这轮清单不落)。"""
+    from ipdb._sources._download import CancelledError
+    src = RirDelegatedSource(data_dir=tmp_path)
+
+    def fake(url, dest, token=None, timeout=None, headers=None):
+        if "afrinic" in url:
+            raise CancelledError("cancelled mid-stream")
+        Path(dest).write_text(_healthy_rows(3100))
+
+    monkeypatch.setattr(
+        "ipdb._sources.rir_delegated.download_file", fake)
+    with pytest.raises(CancelledError):
+        src.download()
+    assert src.last_partial_failure == []
