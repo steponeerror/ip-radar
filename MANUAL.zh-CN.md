@@ -371,7 +371,7 @@ docker compose start ipradar      # 永远不要 `down -v` ——那会删卷
 
 ### 源告警(选配,默认静默)
 
-调度器跟踪每个源的存活,但除非你接了通知槽,否则一言不发。把 `IP_RADAR_ALERT_URLS`(`environment` 块或 `.env.local`)设为逗号分隔的 [apprise](https://github.com/caronc/apprise) 风格 URL——`mailto:you@example.com`、Discord/Telegram/飞书 webhook——当某源停止更新、持续下载失败或库加载失败(如 epoch 损坏)时,你会收到一条合并消息。重启生效。无论是否配置,逐源健康恒可在 `/api/sources` 看到。
+调度器跟踪每个源的存活,但除非你接了通知槽,否则一言不发。把 `IP_RADAR_ALERT_URLS`(`environment` 块或 `.env.local`)设为逗号分隔的 [apprise](https://github.com/caronc/apprise) 风格 URL——`mailto:you@example.com`、Discord/Telegram/飞书 webhook——当某源停止更新、持续下载失败、库加载失败(如 epoch 损坏)、数据目录所在盘可用占比跌破 `IP_RADAR_DISK_FREE_ALERT_PCT` 告警线(%,缺省 10;非数回缺省;0=永不告、>100=恒告;`IPRADAR_AUTO_REFRESH=0` 时不检查;24 小时至多一条)或容器重启时(首次启动/上次正常退出/上次未正常退出),你会收到一条合并消息。重启生效。无论是否配置,逐源健康恒可在 `/api/sources` 看到。
 
 ### 缓存盘保温(默认关)
 
