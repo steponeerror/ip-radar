@@ -13,7 +13,14 @@ import { foldServiceStatements, serviceChipKey } from "./serviceFold";
 export interface AssetChip {
   /** 稳定 React key;service chip = serviceChipKey(前缀协议,ResultTable 的 cdn 压制判据派生自此)。 */
   key: string;
-  /** chip 正文(i18n 已展开;carrier 拼值为 `文案: 值`,service = 角色词,厂商一致时带厂商 #821)。 */
+  /** 角色词(i18n 已展开);cloud 有厂商时为 null(显示名已含角色词,#868 不再前缀、不出竖线)。 */
+  role: string | null;
+  /** 厂商名(#821 语义:同角色全部证人一致才给出);纯角色 chip(任播/机房…)为 null。 */
+  vendor: string | null;
+  /** 旧拼接正文(`角色 · 厂商` / `文案: 值`,拼法与 #821 逐字同):读屏分隔 /
+   *  测试锚用(#871 P2-1 更正措辞;CSV 从不读本字段,csvExport.ts 有意不同构);
+   *  展示面 #868 起走 role + vendor 分段(AssetStrip),可见面不再上屏,
+   *  AssetStrip 的 sr-only 分隔从本字段切中段恢复旧读屏文本流(#871 P1-1)。 */
   label: string;
   /** 悬停明细:证人 `来源 · 原始类型`(两处统一序;service 为折并逐行)。 */
   detail: string;
@@ -66,17 +73,22 @@ const SERVICE_PROVIDER_KEYS: Record<string, string> = {
   digitalocean: "digitalocean",
 };
 
-// service chip 正文(#821):厂商一致时带厂商——cloud 用显示名(角色词已含在
-// 「谷歌云」等显示名里,不再前缀);cdn/dns/ntp 拼 `角色 · 厂商`;provider 为
-// null(厂商不一致或缺席)只显角色词,厂商全列悬停明细。
-const serviceLabel = (role: string, provider: string | null, t: TFn): string => {
-  const roleText = t(`service.${role}`);
-  if (!provider) return roleText;
+// service chip 两段(#868 设计稿 §3 清单 1,设计稿 docs/design/2026-12-04-signature-chips.md
+// §2 方向 A):role + vendor 供 AssetStrip 分段渲染(角色词 sky-300 medium、厂商名
+// foreground semibold,中间 1px 竖线);厂商一致的判据仍是 #821 的「同角色全部证人一致」。
+// cloud 有厂商时 role = null——「谷歌云」等显示名已含角色词,只出厂商名一段、不出竖线;
+// provider 为 null(厂商不一致或缺席)只显角色词,厂商全列悬停明细(宁少算,不挑赢家)。
+const serviceRoleVendor = (
+  role: string,
+  provider: string | null,
+  t: TFn,
+): { role: string | null; vendor: string | null } => {
+  if (!provider) return { role: t(`service.${role}`), vendor: null };
   if (role === "cloud") {
     const pkey = SERVICE_PROVIDER_KEYS[provider.toLowerCase()];
-    return pkey ? t(`service.provider.${pkey}`) : provider;
+    return { role: null, vendor: pkey ? t(`service.provider.${pkey}`) : provider };
   }
-  return `${roleText} · ${provider}`;
+  return { role: t(`service.${role}`), vendor: provider };
 };
 
 export function assetChips(r: LookupResult, t: TFn): AssetChip[] {
@@ -93,7 +105,10 @@ export function assetChips(r: LookupResult, t: TFn): AssetChip[] {
       // 厂商一致时带厂商(#821);证人 source · native 逐行进悬停;key 前缀
       // 常量保住 ThreatTags 的 cdn 压制判据(按 key 判,不按 label)。
       for (const { value, provider, detail } of serviceFolds) {
-        out.push({ key: serviceChipKey(value), label: serviceLabel(value, provider, t), detail });
+        const { role, vendor } = serviceRoleVendor(value, provider, t);
+        // label 与 #821 拼法逐字同(serviceRoleVendor 已保证 role/vendor 至少一个非 null)
+        const label = role && vendor ? `${role} · ${vendor}` : (vendor ?? role!);
+        out.push({ key: serviceChipKey(value), role, vendor, label, detail });
       }
       continue;
     }
@@ -107,8 +122,12 @@ export function assetChips(r: LookupResult, t: TFn): AssetChip[] {
     if (!first) continue;
     let detail = first.source;
     if (first.native_type) detail += ` · ${first.native_type}`;
-    const label = key === "carrier" ? `${t(labelKey)}: ${first.value}` : t(labelKey);
-    out.push({ key, label, detail });
+    const role = t(labelKey);
+    // carrier 值进 vendor 段(#868:值是运营商名,吃「厂商名当主角」的 semibold;
+    // 拼接 label 仍是 #486 定的 `文案: 值`,读屏分隔不变(#871 P2-1))
+    const vendor = key === "carrier" ? String(first.value) : null;
+    const label = vendor ? `${role}: ${vendor}` : role;
+    out.push({ key, role, vendor, label, detail });
   }
   return out;
 }

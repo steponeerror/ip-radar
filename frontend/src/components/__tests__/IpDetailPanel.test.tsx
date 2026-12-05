@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { screen } from "@testing-library/react";
+import { screen, within } from "@testing-library/react";
 import { renderWithI18n } from "../../test/i18nTestUtils";
 import { IpDetailPanel } from "../IpDetailPanel";
 import type { LookupResult } from "../../api";
@@ -202,17 +202,21 @@ describe("service chip 折并(grill 2026-10-11 五裁 b/a/a/a/a)", () => {
     } as LookupResult["attributes"] }} />);
     // 单 chip;i18n 角色词(#821:两证人厂商不一致 → 正文不带厂商);证人不灭失,全在悬停
     expect(screen.getAllByText("DNS")).toHaveLength(1);
-    const chip = screen.getByText("DNS");
-    expect(chip.getAttribute("title")).toContain("dns_public · google");
-    expect(chip.getAttribute("title")).toContain("infra_services · Google Public DNS");
+    // #868:正文分两段(AssetStrip),title 挪在身份牌外框,按 title 找牌再验证人
+    const badge = screen.getByTitle(/dns_public · google/);
+    expect(badge.getAttribute("title")).toContain("infra_services · Google Public DNS");
   });
 
   it("单证人同形态:厂商进正文(#821),证人串进悬停(无 ≥2 特例)", () => {
     renderWithI18n(<IpDetailPanel r={{ ...r, attributes: {
       service: [svc("cdn_edges", "cdn", "CloudFront")],
     } as LookupResult["attributes"] }} />);
-    expect(screen.getAllByText("CDN · CloudFront")).toHaveLength(1);  // #821 正文 = 角色 · 厂商
-    expect(screen.getByText("CDN · CloudFront").getAttribute("title")).toBe("cdn_edges · CloudFront");
+    // #868:正文 = 角色 + 厂商两段(身份牌),title 仍在牌外框(#821 判据/串不变)
+    const badge = screen.getByTitle("cdn_edges · CloudFront");
+    expect(within(badge).getByText("CDN")).toBeInTheDocument();
+    expect(within(badge).getByText("CloudFront")).toBeInTheDocument();
+    // #871 P1-1:sr-only 分隔恢复旧拼接读屏文本流(textContent = `CDN · CloudFront`)
+    expect(badge.textContent).toBe("CDN · CloudFront");
   });
 
   it("异值各立 chip", () => {
@@ -220,8 +224,10 @@ describe("service chip 折并(grill 2026-10-11 五裁 b/a/a/a/a)", () => {
       service: [svc("infra_services", "dns", "Google Public DNS"),
                  svc("infra_services", "ntp", "Google NTP")],
     } as LookupResult["attributes"] }} />);
-    expect(screen.getByText("DNS · Google Public DNS")).toBeInTheDocument();  // #821 正文带厂商
-    expect(screen.getByText("NTP · Google NTP")).toBeInTheDocument();
+    // #868:各立 chip 同为身份牌,正文 = 角色 + 厂商两段
+    expect(screen.getByTitle("infra_services · Google Public DNS")).toBeInTheDocument();
+    expect(within(screen.getByTitle("infra_services · Google NTP")).getByText("NTP")).toBeInTheDocument();
+    expect(within(screen.getByTitle("infra_services · Google NTP")).getByText("Google NTP")).toBeInTheDocument();
   });
 });
 
