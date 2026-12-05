@@ -131,6 +131,16 @@ export interface DbStatus {
   stale_source_count?: number;
   warnings?: string[];
   warming_up: boolean;
+  // #478 auto_refresh 段(#890 前端接入):scheduler_age_s 与 last_scan_age_s
+  // 联动判「重启后首扫未到」——last_scan null + scheduler_age 数值 = 重启后
+  // 还没到首扫;老后端不回整段 → undefined,不显该句(维持现状)。
+  auto_refresh?: {
+    enabled: boolean;
+    running: boolean;
+    interval_s?: number | null;
+    last_scan_age_s?: number | null;
+    scheduler_age_s?: number | null;
+  };
 }
 
 // Above this expanded-IP count the UI switches from table to CSV download.
