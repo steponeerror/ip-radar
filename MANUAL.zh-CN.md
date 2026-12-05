@@ -41,7 +41,7 @@
 页面底部状态栏实时显示库的状态:
 
 ```
-19,464,131 records | 12,231,840 scalar · 3,926,761 threat · 3,305,530 asset | Updated 2026-10-15T12:29:24Z | 7 个源过期(tor_exits, feodo, openphish, blocklist_de, otx 等)
+22,843,201 records | 12,449,804 scalar · 6,885,171 threat · 3,508,226 asset | Updated 2026-12-05T02:49:35Z | 过期源 1(vps_geofeeds)
 ```
 
 总记录数拆为 scalar(地理/ASN/网段事实)、threat(逐类型威胁证据)、asset(代理/VPN/Tor/服务身份属性)。`7 个源过期(…)` 表示至少一个源的数据文件超过了它自己的新鲜期(或文件缺失)——错峰刷新期间的常态;把鼠标悬在词条上可看源名(至多前 5 个,另有总数)。#860 之前的老后端仍显示旧的 `(stale)` 标记。见[管理台](#5-管理台)。
@@ -139,7 +139,7 @@
 
 ### 属性与短路
 
-`attributes` 汇集资产信号:`is_proxy`、`is_vpn`(含 NordVPN/ProtonVPN 网段)、`is_tor`、`is_hosting`/云(AWS · Google · Azure · Oracle · 阿里——单一融合源,逐 feed 健康)、`is_cdn`(CloudFront/Cloudflare/Fastly 边缘)、`is_anycast`、`carrier`、`service`(DNS/NTP/根服务器身份)。私有与保留地址(`10/8`、`127/8`…)根本不进威胁源——直接短路并标记 `is_reserved: true`,某个黑名单画大圈画到 RFC1918 也不会让它「恶意」。
+`attributes` 汇集资产信号:`is_proxy`、`is_vpn`(含 NordVPN/ProtonVPN 网段)、`is_tor`、`is_hosting`/云(AWS · Google · Azure · Oracle · 阿里 · Vultr · Linode · DigitalOcean——单一融合源,逐 feed 健康)、`is_cdn`(CloudFront/Cloudflare/Fastly 边缘)、`is_anycast`、`carrier`、`service`(DNS/NTP/根服务器身份)。私有与保留地址(`10/8`、`127/8`…)根本不进威胁源——直接短路并标记 `is_reserved: true`,某个黑名单画大圈画到 RFC1918 也不会让它「恶意」。
 
 ## 4. 导出
 

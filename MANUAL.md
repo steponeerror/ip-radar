@@ -41,7 +41,7 @@ Expect the first build to take a while and to consume disk: budget **≥ 6 GB** 
 The status bar at the bottom of the page shows the live state of the store:
 
 ```
-19,464,131 records | 12,231,840 scalar · 3,926,761 threat · 3,305,530 asset | Updated 2026-10-15T12:29:24Z | 7 stale sources (tor_exits, feodo, openphish, blocklist_de, otx etc.)
+22,843,201 records | 12,449,804 scalar · 6,885,171 threat · 3,508,226 asset | Updated 2026-12-05T02:49:35Z | 1 stale source (vps_geofeeds)
 ```
 
 Total records split into scalar (geo/ASN/range facts), threat (per-type evidence), and asset (proxy/VPN/Tor/service attributes). `7 stale sources (…)` means at least one source's data file is past its own freshness window (or the file is missing) — routine during staggered refreshes; hover the entry for the names (at most the first 5, plus the total). Backends older than #860 show the legacy `(stale)` marker instead. See [Sources tab](#5-the-admin-console).
@@ -139,7 +139,7 @@ The fields worth knowing: `corroborated` (at least two independent non-aggregato
 
 ### Attributes & short-circuits
 
-`attributes` collects asset signals: `is_proxy`, `is_vpn` (incl. NordVPN/ProtonVPN ranges), `is_tor`, `is_hosting`/cloud (AWS · Google · Azure · Oracle · Alibaba — one fused source, per-feed health), `is_cdn` (CloudFront/Cloudflare/Fastly edges), `is_anycast`, `carrier`, `service` (DNS/NTP/root-server identities). Private and reserved addresses (`10/8`, `127/8`, …) never hit the threat sources at all — they're short-circuited and marked `is_reserved: true`, so RFC1918 space can't come back "malicious" because some blocklist sloppy-ranged over it.
+`attributes` collects asset signals: `is_proxy`, `is_vpn` (incl. NordVPN/ProtonVPN ranges), `is_tor`, `is_hosting`/cloud (AWS · Google · Azure · Oracle · Alibaba · Vultr · Linode · DigitalOcean — one fused source, per-feed health), `is_cdn` (CloudFront/Cloudflare/Fastly edges), `is_anycast`, `carrier`, `service` (DNS/NTP/root-server identities). Private and reserved addresses (`10/8`, `127/8`, …) never hit the threat sources at all — they're short-circuited and marked `is_reserved: true`, so RFC1918 space can't come back "malicious" because some blocklist sloppy-ranged over it.
 
 ## 4. Exports
 
