@@ -7,7 +7,10 @@
 # 视口 1440 与 768 两档都全量跑(#859:768 档 #844 评审 P2-5 要求;
 # 1440 档另跑悬停探针,见 hover_probe)。
 # /api/version 夹具为「有新版本」态(#863):VersionBanner 连同「立即更新」钮
-# 上屏才量得到;横幅不在屏 exit 3(#864 评审 P1-1)。
+# 上屏才量得到;横幅不在屏 exit 3(#864 评审 P1-1)。public-demo@1440 态
+# (#865)把夹具切 public_demo=true,Layout 渲染演示站横幅 DemoBanner、不渲染
+# VersionBanner,深浅各扫一次(含链接悬停)——#864 评审 P2-1 指出的盲区;
+# 横幅文案「演示模式」不在屏 exit 3。
 #
 # 判定:对可见文本叶子算 WCAG 对比度(文字色 × 向上第一个不透明背景,
 # alpha 逐层混合;元素与祖先 opacity 累乘后计量——修批 P2-4),阈值一律
@@ -203,11 +206,16 @@ DB_STATUS_STALE = {**DB_STATUS, "is_stale": True, "stale_source_count": 7,
 # 口径注(P2-1/#864 评审):本夹具 = 自部署形态。演示站 public_demo=true 时
 # Layout 渲染 DemoBanner、不渲染 VersionBanner(VersionBanner.tsx 无「仅
 # self_update_enabled=false 时渲染」的分支,对它本夹具是超集);DemoBanner
-# 不在本门内,另开后续票。
+# 由 #865 补 public-demo@1440 态进门。
 VERSION = {"current": "contrast-scan-mock", "latest": "v9.9.9",
            "update_available": True, "summary": "contrast-scan-mock release notes",
            "release_url": "https://github.com/steponeerror/ip-radar/releases",
            "self_update_enabled": True, "public_demo": False}
+# 演示站横幅态夹具(#865):public_demo=true 时 Layout 渲染 DemoBanner
+# (Layout.tsx `demo && <DemoBanner />`)、不渲染 VersionBanner(`!demo`);
+# self_update_enabled=False 对齐演示站形态(演示站不做容器内自更新)。
+# 只替换 /api/version 单键,扫完切回(同过期态 DB_STATUS_STALE 做法)。
+VERSION_DEMO = {**VERSION, "self_update_enabled": False, "public_demo": True}
 
 # 设置供应商页夹具(对齐 ops_screenshot_common/probe_admin_shots 的形状)
 CATALOG = {
@@ -599,6 +607,7 @@ def main():
     hover_skips = {"disabled": 0, "hidden": 0, "transparent": 0, "no_color_change": 0}
     geo_readings = []
     stale_scans = 0
+    demo_scans = 0
     try:
         with sync_playwright() as p:
             exe = os.environ.get("IP_RADAR_SCAN_CHROMIUM") or None
@@ -674,6 +683,25 @@ def main():
                         absorb(scan_page(page, f"public-stale@{width}", theme))
                         stale_scans += 1
                         API_ROUTES["/db-status"] = DB_STATUS
+                    if width == 1440:
+                        # #865(#864 评审 P2-1):演示站横幅态 DemoBanner,
+                        # 只在 1440 档跑(悬停档,横幅链接 hover 色要量),
+                        # 深浅各一次。自检 zh-CN 文案「演示模式」在屏(门钉
+                        # zh-CN,同 VersionBanner / 过期态自检做法),不满足
+                        # exit 3;扫完切回夹具。
+                        API_ROUTES["/version"] = VERSION_DEMO
+                        page.reload(wait_until="networkidle", timeout=45000)
+                        try:
+                            page.wait_for_selector("text=演示模式", timeout=5000)
+                        except BannerTimeout:
+                            print(f"exit 3:演示横幅态自检失败({width}/{theme}:version 夹具切到 "
+                                  "public_demo=true 后「演示模式」不在屏)——扫描面失真,门结果不可信")
+                            API_ROUTES["/version"] = VERSION
+                            return 3
+                        absorb(scan_page(page, f"public-demo@{width}", theme))
+                        hover(page, f"public-demo@{width}", theme)
+                        demo_scans += 1
+                        API_ROUTES["/version"] = VERSION
                     ctx.close()
                     ctx, page, ok = open_admin(browser, handle_api, theme, width)
                     if not ok:
@@ -721,8 +749,8 @@ def main():
         print(f"768 几何读数({theme}):容器右缘 {g['containerRight']:.1f}, "
               f"判定格右缘 {g['verdictRight']:.1f}, "
               f"标签格 [{g['tagsLeft']:.1f}, {g['tagsRight']:.1f}]")
-    print(f"对比度门通过:四态 × 深浅 × {VIEWPORTS[0]}/{VIEWPORTS[1]} 两档 = {scans} 次扫描"
-          f"(含过期态 {stale_scans} 次,仅 768 档)、"
+    print(f"对比度门通过:五态 × 深浅 × {VIEWPORTS[0]}/{VIEWPORTS[1]} 两档 = {scans} 次扫描"
+          f"(含过期态 {stale_scans} 次,仅 768 档;演示横幅态 {demo_scans} 次,仅 1440 档)、"
           f"{total_leaves} 个文本叶子;悬停 {hover_checked} 个元素(仅 1440 档,含各轮金丝雀钮;"
           f"跳过 {sum(hover_skips.values())} 条:禁用 {hover_skips['disabled']} / "
           f"不可达 {hover_skips['hidden']} / 全透明 {hover_skips['transparent']} / "
