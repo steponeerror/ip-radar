@@ -15,7 +15,9 @@ def _rpsl_db(o: int, v6tag: str, dom: str) -> str:
     (org_name + 无损长 descr)、⑨org: 悬空引用 inetnum、⑩descr-only /
     org-only(不产键,准入仍 abuse-c 驱动);abuse-context 批(2026-10-18)
     增形:外层 /16 带 notify/created/last-modified/mnt-by×2(登记声明),
-    无 `role:` 名的 role 对象(nic-hdl+abuse-mailbox,nameless 形)。"""
+    无 `role:` 名的 role 对象(nic-hdl+abuse-mailbox,nameless 形);
+    修批 S-3 增形:重复 nic-hdl 两连 role(first/later 两个 abuse-mailbox,
+    产键用全表终值=后写覆盖)+ 指向它的 DUP-NET 网段。"""
     return f"""\
 % registry dump comment header
 inetnum:        {o}.15.0.0 - {o}.15.255.255
@@ -74,6 +76,10 @@ inetnum:        203.0.{o}.250 - 203.0.{o}.254
 netname:        ORGONLY-NET
 org:            ORG-ET1-RIPE
 
+inetnum:        {o}.18.0.0 - {o}.18.0.255
+netname:        DUP-NET
+abuse-c:        DUPHDL-RIPE
+
 role:           Outer Abuse Role
 address:        Some Street
                 Tel: +31 20 123 4567
@@ -92,6 +98,13 @@ nic-hdl:        NOMAIL-RIPE
 
 organisation:   ORG-ET1-RIPE
 org-name:       Example Telecom BV
+
+nic-hdl:        DUPHDL-RIPE
+abuse-mailbox:  first@{dom}
+
+role:           Dup Later Role
+nic-hdl:        DUPHDL-RIPE
+abuse-mailbox:  later@{dom}
 """
 
 
@@ -112,13 +125,14 @@ def _write_source(tmp_path) -> RirAbuseSource:
 
 
 def _expected_v4() -> int:
-    """每文件 = 对齐 5 键(外层 /16 + 内层 /24 + NO-ROLE-NAME /24 + org
-    扩展 ORG-NET/GHOST-NET 两 /24)+ 非对齐范围展开(stdlib 现场算真值,
-    rir_delegated 同风格);⑩ descr-only/org-only 不产键不计;两文件同构 ×2。"""
+    """每文件 = 对齐 6 键(外层 /16 + 内层 /24 + NO-ROLE-NAME /24 + org
+    扩展 ORG-NET/GHOST-NET 两 /24 + 修批 S-3 DUP-NET /24)+ 非对齐范围
+    展开(stdlib 现场算真值,rir_delegated 同风格);⑩ descr-only/org-only
+    不产键不计;两文件同构 ×2。"""
     n = len(list(ipaddress.summarize_address_range(
         ipaddress.IPv4Address("192.0.145.10"),
         ipaddress.IPv4Address("192.0.145.43"))))
-    return 2 * (5 + n)
+    return 2 * (6 + n)
 
 
 def test_other_sources_still_intern_payloads(tmp_path):
@@ -135,6 +149,38 @@ def test_other_sources_still_intern_payloads(tmp_path):
         assert txn.stat(db=pay)["entries"] >= 1      # 字典非空:字典化在挣钱
     src._reader.close()
     src._reader6.close()
+
+
+def test_duplicate_nic_hdl_last_write_wins(tmp_path):
+    """重复 nic-hdl 后写覆盖(修批 S-3:改前两遍制的第 2 遍用全表终值;
+    #902 合一缓冲行在扫描完成后才解析,同语义)。夹具里 DUPHDL-RIPE
+    两连 role(first/later),产键必须解析到 later。"""
+    src = _write_source(tmp_path)
+    src.rebuild()
+    row = src.query("145.18.0.1")[0][0]  # #575 步 2:[0]=记录载荷,[0][0]=证据 dict
+    assert row["abuse_contact"] == "later@ripe.example"
+    src._reader.close()
+    src._reader6.close()
+
+
+def test_harvest_opens_each_dump_once(monkeypatch, tmp_path):
+    """#902 合一的结构钉子(修批 S-3):harvest 对每份 dump 恰 gzip.open
+    一次(合一硬性质;stdlib 公有名 monkeypatch,不添 setattr 面)。"""
+    src = _write_source(tmp_path)
+    real_open = gzip.open
+    opened: list[str] = []
+
+    def counting(file, *a, **kw):
+        opened.append(str(file))
+        return real_open(file, *a, **kw)
+
+    monkeypatch.setattr(gzip, "open", counting)
+    list(src.harvest())
+    for reg in ("ripe", "afrinic"):
+        p = str(tmp_path / "rir_abuse" / f"{reg}.db.gz")
+        assert opened.count(p) == 1
+    assert sorted(opened) == sorted(
+        str(tmp_path / "rir_abuse" / f"{reg}.db.gz") for reg in ("ripe", "afrinic"))
 
 
 def test_rebuild_count_and_health_record_count(tmp_path):
