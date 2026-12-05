@@ -339,6 +339,28 @@ def test_scan_zh_keyed_modifier(tmp_path):
         and f"文档写 {c['keyed'] + 1}" in errs[0], errs
 
 
+def test_scan_zh_gong_prefixed_compact_count(tmp_path):
+    """修批 P1-1(存量 S-7 同病):「共N个源」——汉字直贴数词、无空格形态。
+    旧后顾 (?<![\w.]) 因 \w 含汉字整句脱靶;后顾改窄后命中并与登记表派生集比对:
+    一致绿,不一致红。红例的错数取派生集最大值 +1,保证不在派生集里。"""
+    root = _fixture_root(tmp_path)
+    c = _fixture_counts(root)
+    doc = root / "integrations/newtool/README.zh-CN.md"
+    doc.parent.mkdir(parents=True)
+    doc.write_text(f"共{c['public_total']}个源在册。\n", encoding="utf-8")
+    errs, stats = csc.scan_repo(root, c)
+    assert errs == [], errs
+    assert stats["hits"] >= 1   # 形态确实命中了,不是靠没扫到而绿
+    allowed = {c["public_total"], len(c["registered"]), c["keyed"],
+               c["keyless_public"], len(c["key_envs"])}
+    wrong = max(allowed) + 1
+    doc.write_text(f"共{wrong}个源在册。\n", encoding="utf-8")
+    errs, _stats = csc.scan_repo(root, c)
+    assert (len(errs) == 1 and "通扫" in errs[0]
+            and errs[0].startswith("integrations/newtool/README.zh-CN.md:1:")
+            and f"文档写 {wrong}" in errs[0]), errs
+
+
 def test_exception_table_hygiene(monkeypatch):
     """例外表卫生闸:缺原因 / 含「待查」/ 正则编不过即红(防未决条目混入)。"""
     assert csc.exception_table_problems() == []
@@ -380,6 +402,159 @@ def test_exception_targets_exist_on_real_repo():
         for pat, _reason in entries:
             assert re.search(pat, text), f"说法级例外已失活(文件里不再命中):{rel} {pat!r}" \
                 "——原文改掉后要把这条例外删掉,免得它悄悄放过以后新写的句子"
+
+
+# ── 出版商数腿(#883):cloud_ranges._FEEDS 派生数对 README*/MANUAL*/CONTEXT* ──
+
+def test_derive_cloud_publishers_real_tree_pins_caliber():
+    """真树派生 = 8(#823 后的 _FEEDS 表)。钉字面量是本腿的存在意义:表加一行
+    而文档没跟着改时,先让这里红,逼人回改文档措辞(2026-11-22 判例的反面:
+    派生数钉不钉取决于它是闸的保护对象,公开源总数漂移属正常加源、不钉)。"""
+    assert csc.derive_cloud_publishers() == 8
+
+
+def test_derive_cloud_publishers_synthetic(tmp_path):
+    src = tmp_path / "backend/ipdb/_sources"
+    src.mkdir(parents=True)
+    # 条目含函数引用(真表形状,非字面量),按结构数顶层元组元素:
+    (src / "cloud_ranges.py").write_text(
+        "_FEEDS = (\n"
+        "    ('A', _fa, _pa, 'a.json', 0.95, 7),\n"
+        "    ('B', _fb, _pb, 'b.json', 0.95, 7),\n"
+        ")\n")
+    assert csc.derive_cloud_publishers(src) == 2
+    # 表改名/改形态 = fail-loud,不静默退出:
+    (src / "cloud_ranges.py").write_text("OTHER = (1, 2)\n")
+    with pytest.raises(ValueError, match="未找到 _FEEDS"):
+        csc.derive_cloud_publishers(src)
+    (src / "cloud_ranges.py").write_text("_FEEDS = ('A', 'B')\n")
+    with pytest.raises(ValueError, match="首格必须是 provider 名字符串常量"):
+        csc.derive_cloud_publishers(src)
+    # 修批 S-1:第二处绑定(_FEEDS += / 二次赋值)→ raise,不静默漏算:
+    (src / "cloud_ranges.py").write_text(
+        "_FEEDS = (('A', _fa, _pa, 'a.json', 0.95, 7),)\n"
+        "_FEEDS += (('B', _fb, _pb, 'b.json', 0.95, 7),)\n")
+    with pytest.raises(ValueError, match="增量赋值"):
+        csc.derive_cloud_publishers(src)
+    # 修批 S-1:第二处普通绑定 → raise,不静默漏算:
+    (src / "cloud_ranges.py").write_text(
+        "_FEEDS = (('A', _fa, _pa, 'a.json', 0.95, 7),)\n"
+        "_FEEDS = (('B', _fb, _pb, 'b.json', 0.95, 7),)\n")
+    with pytest.raises(ValueError, match="第二处绑定"):
+        csc.derive_cloud_publishers(src)
+    # 修批 S-1:provider 名重复 → raise(重名时 len(_FEEDS) 是 feed 数不是出版商数):
+    (src / "cloud_ranges.py").write_text(
+        "_FEEDS = (\n"
+        "    ('A', _fa, _pa, 'a.json', 0.95, 7),\n"
+        "    ('A', _fb, _pb, 'b.json', 0.95, 7),\n"
+        ")\n")
+    with pytest.raises(ValueError, match="provider 名重复"):
+        csc.derive_cloud_publishers(src)
+
+
+def test_publisher_leg_green_on_real_docs_and_active():
+    """真仓绿(PR #878 已把文字改成 eight/八);且四类措辞都在真文档至少命中
+    一次——正则写错致本腿从上线起就哑,这条先红(激活钉,同
+    test_all_check_legs_active_on_real_docs 的口径)。"""
+    n = csc.derive_cloud_publishers()
+    assert csc.check_publisher_docs(REPO, n) == []
+    for rx in csc.PUBLISHER_PATTERNS:
+        hits = [ln for rel in csc.PUBLISHER_DOC_FILES
+                for ln in (REPO / rel).read_text(encoding="utf-8").splitlines()
+                if rx.search(ln)]
+        assert hits, f"出版商措辞正则 {rx.pattern!r} 在真文档零命中(腿已哑)"
+
+
+def test_publisher_leg_wrong_number_red_and_right_green(tmp_path):
+    """临时文档写 five → 红(报 file:line + 原句);写 eight → 绿。
+    英数词/中数词/feeds 变体各钉一处。"""
+    doc = tmp_path / "README.md"
+    doc.write_text(
+        "- five cloud providers' hosting ranges\n"
+        "- Eight publisher feeds behind one source\n"   # 写对的变体:不报
+        "- 五家云厂商托管网段\n"
+        "- the big three CDNs' edges\n"   # 非数字出版商指称:不在本腿范围,不报
+        "- 约 9 家云厂商\n"                # 近似数前缀带错数:放行(修批 P2-1——
+        "- ~nine cloud providers\n",        #   数字对时删 APPROX_PREFIX 也绿,钉不住;
+        encoding="utf-8")                   #   错数 + 前缀仍绿才证明前缀分支在比对前生效
+    errs = csc.check_publisher_docs(tmp_path, 8)
+    assert len(errs) == 2, errs
+    assert all(e.startswith("README.md:") and "云出版商数" in e and "原句" in e
+               for e in errs), errs
+    assert all("文档写 5" in e for e in errs), errs   # five / 五 → 5;写对的 eight 不报
+    doc.write_text(doc.read_text(encoding="utf-8")
+                   .replace("five cloud providers", "eight cloud providers")
+                   .replace("五家云厂商", "八家云厂商")
+                   + "内置八家云厂商托管网段\n"       # 修批 P1-1:句中位置(数词前是汉字)
+                   + "八家各一份订阅文件(feed)\n"       # 修批 P1-2:第四类措辞(真句 README.zh-CN.md:248)
+                   + "Eight Cloud Providers\n",        # 修批 S-3:模式一大写形态(IGNORECASE 才命中)
+                   encoding="utf-8")
+    assert csc.check_publisher_docs(tmp_path, 8) == []
+
+
+def test_publisher_leg_all_variant_phrasings_red(tmp_path):
+    """四类措辞的其余变体:providers 单数/复数、publishers 单数、数字形态、
+    中文数字紧密连写(「8家」「八家」不带空格)、句中位置(修批 P1-1:
+    数词直贴汉字)、第四类错数(修批 P1-2)、带数单数(修批 S-3)。"""
+    variants = [
+        "9 cloud providers ship ranges",
+        "9 cloud providers' edges",
+        "9 cloud provider ships ranges",   # 修批 S-3:带数单数,数字≠8 → 红
+        "a cloud publisher ships ranges",   # 数词读不出 → 「不是数词」也红
+        "9 publisher feeds behind one source",
+        "9家云厂商在列",
+        "九家云厂商在列",
+        "内置九家云厂商托管网段",           # 修批 P1-1:句中位置,旧后顾 (?<![\w.]) 整句脱靶
+        "九家各一份订阅文件",               # 修批 P1-2:第四类措辞错数
+    ]
+    for phrase in variants:
+        doc = tmp_path / "README.md"
+        doc.write_text(phrase + "\n", encoding="utf-8")
+        errs = csc.check_publisher_docs(tmp_path, 8)
+        assert len(errs) == 1 and "云出版商数" in errs[0], (phrase, errs)
+
+
+def test_publisher_leg_table_grows_docs_stale_red(tmp_path, monkeypatch):
+    """出版商表加一行(第 9 家)而临时文档仍写 eight → 红。monkeypatch 改派生数,
+    不动真表——main 的调用形状就是「derive → check」,patch 在同一缝上。"""
+    doc = tmp_path / "README.md"
+    doc.write_text("eight cloud publishers' hosting ranges\n", encoding="utf-8")
+    monkeypatch.setattr(csc, "derive_cloud_publishers",
+                        lambda sources_dir=None: 9)
+    errs = csc.check_publisher_docs(
+        tmp_path, csc.derive_cloud_publishers(tmp_path / "backend/ipdb/_sources"))
+    assert len(errs) == 1 and "_FEEDS 表派生 9" in errs[0] and "文档写 8" in errs[0], errs
+
+
+def test_publisher_leg_phrase_and_file_exceptions(tmp_path, monkeypatch):
+    """修批 P2-3:例外机制在本腿生效(同一张通扫表,不另立一套)。说法级只剔
+    匹配段,文件级整档跳过;先证无例外时同样句子红,防夹具漂移假绿。"""
+    doc = tmp_path / "README.md"
+    doc.write_text("five cloud providers' hosting ranges\n", encoding="utf-8")
+    assert csc.check_publisher_docs(tmp_path, 8) != []   # 无例外:错数红
+    monkeypatch.setattr(csc, "SCAN_PHRASE_EXCEPTIONS",
+                        {"README.md": ((r"five cloud providers", "修批 P2-3 测试例外"),)})
+    assert csc.check_publisher_docs(tmp_path, 8) == []   # 说法级:剔段后绿
+    monkeypatch.setattr(csc, "SCAN_FILE_EXCEPTIONS",
+                        {"README.md": "修批 P2-3 测试例外"})
+    doc.write_text("nine cloud providers' hosting ranges\n", encoding="utf-8")
+    assert csc.check_publisher_docs(tmp_path, 8) == []   # 文件级:整档跳过,错数也绿
+
+
+def test_main_red_when_publisher_table_grows(tmp_path, capsys):
+    """端到端:夹具树里 _FEEDS 加一行假条目(不动真表),全部文档照抄真仓
+    (写着 eight)→ main 红,报出版商数错位。"""
+    root = _fixture_root(tmp_path)
+    cr = root / "backend/ipdb/_sources/cloud_ranges.py"
+    text = cr.read_text(encoding="utf-8")
+    new = text.replace("_FEEDS = (\n",
+                       "_FEEDS = (\n"
+                       "    (\"GhostCloud\", None, None, \"ghost.json\", 0.95, 7),\n",
+                       1)
+    assert new != text, "夹具替换未命中 _FEEDS"
+    cr.write_text(new, encoding="utf-8")
+    assert csc.main(["--root", str(root)]) == 1
+    assert "云出版商数" in capsys.readouterr().out   # 修批 P2-3:红因确是出版商腿,不是夹具别的腿假红
 
 
 def test_missing_doc_file_fails_loud(tmp_path):
