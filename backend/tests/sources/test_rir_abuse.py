@@ -303,6 +303,25 @@ def test_download_guard_thin_payload_keeps_old(monkeypatch, tmp_path):
     assert not list((tmp_path / "rir_abuse").glob("*.dl"))   # scratch 已清
 
 
+def test_download_cancel_propagates_not_swallowed(monkeypatch, tmp_path):
+    """#923:取消不吃进 except Exception——第一家(ripe)cancel →
+    CancelledError 原样抛出(不是 RuntimeError),last_partial_failure
+    保持构造时的空表(这轮清单不落)。"""
+    from ipdb._sources._download import CancelledError
+    src = _write_source(tmp_path)      # 先放合法旧文件
+
+    def fake(url, dest, token=None, timeout=None, headers=None):
+        if "ripe" in url:
+            raise CancelledError("cancelled mid-stream")
+        with gzip.open(dest, "wt", encoding="utf-8") as f:
+            f.write(_AFRINIC_DB)
+
+    monkeypatch.setattr("ipdb._sources.rir_abuse.download_file", fake)
+    with pytest.raises(CancelledError):
+        src.download()
+    assert src.last_partial_failure == []
+
+
 def test_declares_org_name_field_and_authority():
     """类属性快照:fields/authoritative_for 双槽(abuse_contact+org_name);
     descr 永不设槽(extra-only by design)。"""
