@@ -227,6 +227,41 @@ describe("ResultTable richness display", () => {
     // tor classification 已渲染同型标签,资产 chip 不得重复
     expect(screen.queryByTitle("peerdb · tor")).not.toBeInTheDocument();
   });
+
+  // #869(修批 P2-2 措辞):service dns 芯片在场 → classification dns 不再单出
+  // ——service 带厂商名时是信息超集;双证人厂商不一致时两枚同为裸角色词,
+  // 更是纯重复。唯一调用点在 ThreatTags(详情面板证据面不压,P1-1)。
+  // 变异锚:删 ThreatTags 过滤里的 !classificationCoveredByService → 本条红)
+  it("suppresses the dns classification badge when a service dns chip exists (#869)", () => {
+    renderWithI18n(<ResultTable results={[{ ...baseResult, ip: "8.8.4.4",
+      classifications: { dns: { ...caProxy, type: "dns" } },
+      attributes: { service: [{ source: "dns_public", value: "dns", native_type: "Google" }] } }]} />);
+    const tds = screen.getByText("8.8.4.4").closest("tr")!.querySelectorAll("td");
+    // 只剩 service 一枚:classification 徽章(裸 DNS)退场,身份牌 = DNS + Google 两段
+    expect(within(tds[6]).getAllByText("DNS")).toHaveLength(1);
+    expect(within(tds[6]).getByText("Google")).toBeInTheDocument();
+    expect(within(tds[6]).getByTitle("dns_public · Google")).toBeInTheDocument();
+  });
+
+  it("renders the dns classification badge when no service dns chip exists (control, #869)", () => {
+    renderWithI18n(<ResultTable results={[{ ...baseResult, ip: "9.9.9.9",
+      classifications: { dns: { ...caProxy, type: "dns" } } }]} />);
+    const tds = screen.getByText("9.9.9.9").closest("tr")!.querySelectorAll("td");
+    expect(within(tds[6]).getAllByText("DNS")).toHaveLength(1);
+    expect(within(tds[6]).queryByTitle(/dns_public/)).not.toBeInTheDocument();
+  });
+
+  // #869 修批 P2-3:角色专一——非 dns 的 service 芯片不盖 dns 分类,
+  // DNS 徽章与 NTP 牌并存(变异锚:some 判据换成 length > 0 → 本条红)
+  it("renders the dns classification badge alongside an ntp service chip (#869)", () => {
+    renderWithI18n(<ResultTable results={[{ ...baseResult, ip: "8.8.8.8",
+      classifications: { dns: { ...caProxy, type: "dns" } },
+      attributes: { service: [{ source: "infra_services", value: "ntp", native_type: "Google NTP" }] } }]} />);
+    const tds = screen.getByText("8.8.8.8").closest("tr")!.querySelectorAll("td");
+    expect(within(tds[6]).getAllByText("DNS")).toHaveLength(1);
+    expect(within(tds[6]).getByText("NTP")).toBeInTheDocument();
+    expect(within(tds[6]).getByTitle("infra_services · Google NTP")).toBeInTheDocument();
+  });
 });
 
 // --- spec 2026-09-06: archive amber signal (has_archive → 黄灯,不动 conflict 红灯) ---

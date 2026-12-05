@@ -45,3 +45,18 @@ describe("SummaryBar reserved bucket", () => {
     expect(screen.queryByText(/low conf/i)).not.toBeInTheDocument();
   });
 });
+
+// #869(修批 P2-1):dns 被 service 芯片覆盖只压结果表标签列,汇总条仍数
+// 真实分类(与后端分类数对账;变异锚:SummaryBar 计数走
+// classificationCoveredByService → 本条红)
+it("dns covered by a service chip still counts in the summary bar (#869)", () => {
+  const withDns: LookupResult = { ...clean,
+    classifications: { dns: { type: "dns", verdict: "informational", detected: true,
+      confidence: 60, algorithm: "voting", corroborated: false, reporter_total: 1,
+      verdict_conflict: false, has_archive: false, malware_names: [], details: [], sources: [] } },
+    attributes: { service: [{ source: "dns_public", value: "dns", native_type: "Google" }] },
+  };
+  renderWithI18n(<SummaryBar results={[withDns]} />);
+  expect(screen.getByText("DNS")).toBeInTheDocument();
+  expect(screen.getByText("DNS").nextElementSibling?.textContent).toBe("1");
+});

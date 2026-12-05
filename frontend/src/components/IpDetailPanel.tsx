@@ -112,6 +112,9 @@ function FieldDetail<T>({
 
 export function IpDetailPanel({ r }: { r: LookupResult }) {
   const { t } = useI18n();
+  // #869 修批(P1-1 所有者裁取 b):威胁明细是证据清单,不压——service dns
+  // 芯片的展示层去重只落结果表标签列(唯一调用点 ResultTable.ThreatTags);
+  // 本区照列全部 classification,证人/置信度不因去重缺席(证据不灭失)。
   const classKeys = Object.keys(r.classifications);
   // Service identity 区的资产 chips:挑键/压制/文案映射/取首条证词/悬停明细
   // 拼法唯一构造器在 assetChips.ts(#486 收编:此前本处持一份 identityChips
