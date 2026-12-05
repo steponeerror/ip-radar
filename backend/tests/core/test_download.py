@@ -7,7 +7,7 @@ import pytest
 
 from ipdb._sources._download import (
     CancelToken, CancelledError, DownloadTruncated, download_file,
-    atomic_write_bytes, redact_url)
+    atomic_write_bytes, redact_url, redact_url_in_text)
 
 
 class _FakeResp:
@@ -80,6 +80,26 @@ def test_redact_url_keeps_host_path_replaces_query():
     assert redact_url("http://x:8443/y?a=1") == "http://x:8443/y?q=REDACTED"
     assert "pass" not in redact_url("https://u:pass@h/p?a=1")   # userinfo 丢弃
     assert redact_url("https://h/p#frag") == "https://h/p"     # fragment 丢弃
+
+
+def test_redact_url_in_text_masks_every_url_and_is_idempotent():
+    """#922/#925:句中多个 URL 逐个打码;已是 "?q=REDACTED" 的输出再过
+    一遍不变(消费端 #916 会再脱敏一次)。"""
+    out = redact_url_in_text(
+        "fetch https://h/a?token=SEKRIT failed, then http://x:8443/y?a=1")
+    assert out == "fetch https://h/a?q=REDACTED failed, then http://x:8443/y?q=REDACTED"
+    assert redact_url_in_text(out) == out
+    assert redact_url_in_text("no url here") == "no url here"
+
+
+def test_redact_url_in_text_does_not_raise_on_malformed_url():
+    """#925 评审 P2-1:畸形 URL(IPv6 括号没闭合,urlsplit 抛 ValueError)
+    整段抹成占位符——调用点在源的 except 处理器里,这里抛会盖掉原始
+    下载异常。"""
+    out = redact_url_in_text("boom at http://[::1/x?token=SEKRIT end")
+    assert "SEKRIT" not in out
+    assert "[::1" not in out
+    assert out == "boom at <url> end"
 
 
 def test_download_file_redirect_log_has_no_token(tmp_path: Path, caplog):
