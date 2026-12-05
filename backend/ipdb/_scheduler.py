@@ -203,7 +203,8 @@ class RefreshScheduler:
         _last_scan_at,不等扫完;返工评审建议 11),不是扫完时刻。
         scheduler_age_s(#890):start() 起跑至今的秒数;还没起跑 → null。
         与 last_scan_age_s 联动的语义:线程在跑 + last_scan null = 重启后
-        还没到首个 12h 槽(调度器健康,只是首扫未到),不是「调度器没跑」。"""
+        还没到首个扫描间隔(缺省 30 分钟,IPRADAR_REFRESH_INTERVAL_SEC;
+        调度器健康,只是首扫未到),不是「调度器没跑」。"""
         if now is None:
             now = time.time()
         t = self._thread

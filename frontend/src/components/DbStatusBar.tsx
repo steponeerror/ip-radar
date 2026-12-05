@@ -80,10 +80,19 @@ export function DbStatusBar() {
   const ar = status.auto_refresh;
   const preFirstScan = ar != null && ar.last_scan_age_s == null
     && ar.scheduler_age_s != null;
+  // 时长两档写法:满一小时写小时,避免「每 720 分钟一次」这种读法;
+  // 不足一分钟如实写「不到 1 分钟」(不进位成「1 分钟」)。
+  const fmtDuration = (sec: number): string => {
+    const mins = Math.round(sec / 60);
+    if (mins < 1) return t("dbStatus.durUnderMin");
+    if (mins < 60) return t("dbStatus.durMinutes", { n: mins });
+    const hours = mins / 60;
+    return t("dbStatus.durHours", { n: Number.isInteger(hours) ? hours : hours.toFixed(1) });
+  };
   const preFirstScanLabel = preFirstScan
     ? t("dbStatus.preFirstScan", {
-      n: Math.max(1, Math.round((ar!.scheduler_age_s as number) / 60)),
-      m: Math.max(1, Math.round((ar!.interval_s ?? 0) / 60)),
+      n: fmtDuration(ar!.scheduler_age_s as number),
+      m: ar!.interval_s != null ? fmtDuration(ar!.interval_s) : "",
     })
     : null;
   let staleLabel: string | null = null;
