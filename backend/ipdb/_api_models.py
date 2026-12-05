@@ -159,6 +159,11 @@ class TaskOut(_Out):
     batch_id: Optional[str] = None
     received: int
     total: int
+    # #880:聚合源部分失败快照(_tasks.Task.to_dict 出海;探测器内部键,
+    # 前端不消费)——S4 修批:声明进契约只为 OpenAPI/SSE 文档可查,
+    # extra="allow" 本就透传,声明不改变行为。
+    partial_failure: Optional[list] = None
+    partial_errors: dict = Field(default_factory=dict)
 
 
 class BatchOut(_Out):

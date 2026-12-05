@@ -1,5 +1,5 @@
 """Spamhaus DROP list — IpListSource subclass."""
-from ._base import IpListSource
+from ._base import IpListSource, error_tail
 from ._download import CancelToken, CancelledError, atomic_write_bytes, redact_url
 
 
@@ -48,9 +48,13 @@ class SpamhausSource(IpListSource):
         except Exception as e:
             logging.getLogger(__name__).warning(
                 f"spamhaus dropv6 fetch failed: {e} — keeping existing join file")
+            # #880 修批 P2-1:尾摘随家名记入(与 x4bnet_vpn 同式;v4 挂走
+            # raise = 整源 failed,任务面不吃 partial,故只记 v6 这路)。
+            self.last_partial_errors = {"v6": error_tail(e)}
             self.last_partial_failure = ["v6"]
             return
         self.last_partial_failure = []
+        self.last_partial_errors = {}
         if v4 and not v4.endswith(b"\n"):
             v4 += b"\n"
         atomic_write_bytes(self._path, v4 + v6)

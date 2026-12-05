@@ -475,11 +475,13 @@ def test_caida_asorg_exempt_from_phantom_rebuild(tmp_path):
 
 class PartialFeedSource(SchedFakeSource):
     """cloud_ranges 形源:download 部分容忍,失败家记在
-    last_partial_failure(scheduler 的 done-但-部分失败信号,spec §2.3)。"""
+    last_partial_failure(scheduler 的 done-但-部分失败信号,spec §2.3)。
+    #880:错误尾摘随家名记 last_partial_errors(告警文案带家名)。"""
 
     def __init__(self, *a, **k):
         super().__init__(*a, **k)
         self.last_partial_failure: list = []
+        self.last_partial_errors: dict = {}
 
 
 def _make_partial_src(name, tmp_path, mtime=None):
@@ -539,6 +541,67 @@ def test_partial_failure_backoff_caps_at_12h(tmp_path):
     b = sch._backoff["cloud_ranges"]
     assert b.fail_count == 6
     assert b.next_attempt == NOW + 1000.0 + 43200   # 封顶 12h
+
+
+def test_partial_failure_backoff_error_names_dead_feed(tmp_path):
+    """#880:done-但-部分失败的告警原因带坏家名 + 错误尾摘(一句话定位
+    「InterServer: HTTP Error 403: Forbidden」);无尾摘的家只报名。
+    原因经 _Backoff.error 进快照 fail_error,_fail_reason_suffix 渲染进
+    Lark 文案(test_evaluate.py 钉渲染)。"""
+    src = _make_partial_src("cloud_ranges", tmp_path)
+    sch, mgr = _make_scheduler([src])
+    sch.scan(now=NOW)
+    mgr._states[sch._last_task["cloud_ranges"]] = "done"
+    src.set_mtime(NOW + 100.0)
+    src.last_partial_failure = ["Azure", "Hetzner"]
+    src.last_partial_errors = {"Azure": "HTTP Error 403: Forbidden"}
+    sch.scan(now=NOW + 1000.0)                 # reconcile: done + mtime 前进
+    err = sch._backoff["cloud_ranges"].error
+    assert err == "Azure: HTTP Error 403: Forbidden; Hetzner"
+    # 无尾摘记录的源(last_partial_errors 缺属性/空):只报名,不炸
+    src2 = _make_partial_src("vps_geofeeds", tmp_path)
+    del src2.last_partial_errors               # 旧形状源:属性缺席
+    sch2, mgr2 = _make_scheduler([src2])
+    sch2.scan(now=NOW)
+    mgr2._states[sch2._last_task["vps_geofeeds"]] = "done"
+    src2.set_mtime(NOW + 100.0)
+    src2.last_partial_failure = ["InterServer"]
+    sch2.scan(now=NOW + 1000.0)
+    assert sch2._backoff["vps_geofeeds"].error == "InterServer"
+
+
+def test_partial_failure_tail_overall_budget_200(tmp_path):
+    """#880 修批(P2-5):多家尾摘拼接后整体守 200 字(同 _task_error_tail
+    式告警行预算)——超预算时每家尾摘收小预算重拼(家名恒保留),仍
+    装不下的家缀「等 N 家」;单家/少数家仍享每家全量预算(不回退)。"""
+    long_tail = "HTTP Error 403: Forbidden " * 10
+    # 少数家(3 家)超整体预算 → 每家小预算全装下,不缀「等 N 家」
+    src = _make_partial_src("cloud_ranges", tmp_path)
+    sch, mgr = _make_scheduler([src])
+    sch.scan(now=NOW)
+    mgr._states[sch._last_task["cloud_ranges"]] = "done"
+    src.set_mtime(NOW + 100.0)
+    src.last_partial_failure = ["A", "B", "C"]
+    src.last_partial_errors = {n: long_tail for n in "ABC"}
+    sch.scan(now=NOW + 1000.0)
+    err = sch._backoff["cloud_ranges"].error
+    assert len(err) <= 200
+    assert "A: " in err and "B: " in err and "C: " in err
+    assert "等" not in err
+    # 家数多到小预算也装不下 → 截短 + 「等 N 家」点名,总长仍 ≤ 200
+    src2 = _make_partial_src("cloud_ranges", tmp_path)
+    sch2, mgr2 = _make_scheduler([src2])
+    sch2.scan(now=NOW)
+    mgr2._states[sch2._last_task["cloud_ranges"]] = "done"
+    src2.set_mtime(NOW + 100.0)
+    many = [f"Feed{i}" for i in range(9)]
+    src2.last_partial_failure = many
+    src2.last_partial_errors = {n: long_tail for n in many}
+    sch2.scan(now=NOW + 1000.0)
+    err2 = sch2._backoff["cloud_ranges"].error
+    assert len(err2) <= 200
+    assert "等" in err2
+    assert err2.startswith("Feed0: ")   # 家名恒保留(截的是尾摘,不是名单)
 
 
 def test_partial_failure_healed_resumes_stale_days_rhythm(tmp_path):

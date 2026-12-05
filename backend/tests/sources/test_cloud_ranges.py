@@ -446,6 +446,13 @@ def test_download_records_partial_failure_signal(tmp_path, http_routes):
     http_routes.pop(_PAGE)                       # 只挖掉 azure = 单家挂
     s.download()
     assert s.last_partial_failure == ["Azure"]
+    # #880 修批 P2-4c:尾摘记录真断言(单家挂 = 记家名+尾摘)
+    assert set(s.last_partial_errors) == {"Azure"}
+    assert s.last_partial_errors["Azure"]
+    http_routes[_PAGE] = _OK_RESPONSES[_PAGE]
+    s.download()                       # 坏一轮 → 好一轮(同一对象覆写)
+    assert s.last_partial_failure == []
+    assert s.last_partial_errors == {}   # P2-4b:全绿覆写行真钉住
     http_routes.clear()                          # 全体挂
     with pytest.raises(RuntimeError, match="all cloud_ranges feeds"):
         s.download()

@@ -81,16 +81,30 @@ def _item_of_key(key: str) -> dict | None:
 
 def _render_event(key: str, kind: str, outcome: str | None) -> dict:
     """「要裁」事件文案:一句问式待办 + 后果随键 + 卡片两键(ui-guidelines
-    §四 文案规则;design §3.7 固定形)。缺 key 族走纯文本指路(分叉 D)。"""
+    §四 文案规则;design §3.7 固定形)。缺 key 族走纯文本指路(分叉 D)。
+    #880 修批(P1-1):partial 条目沿用 http_403 等现成签名,会落 KEY
+    分支——但「源要 key」方向说错(partial 不缺令牌,vps_geofeeds 等源
+    根本没有 token 槽)也不带坏家名。先查条目 evidence.partial_feeds,
+    命中走 partial 专属文案(标题带家名 +「整源没挂,只是这几家证据
+    停更」),照附 decide_card;条目不在飞(查无)才落 KEY 分支。"""
     source = _source_of(key)
     item = _item_of_key(key)
-    if outcome is not None and key.split("|")[2] in KEY_FAMILIES:
+    sig = key.split("|")[2]
+    if item is not None and (item.get("evidence") or {}).get("partial_feeds"):
+        feeds = ", ".join(str(f) for f in item["evidence"]["partial_feeds"])
+        return {
+            "title": f"ipradar: {source} 部分 feed 停更({feeds})",
+            "body": (f"{source} 整源没挂,只是这几家证据停更({sig}):"
+                     f"{feeds}。去运营页→待处理 或 Lark 卡片上裁:"
+                     "停用 / 继续观察。"),
+            "card": _lark.decide_card(item),
+        }
+    if outcome is not None and sig in KEY_FAMILIES:
         return {
             "title": f"ipradar: {source} 源要 key",
             "body": (f"{source} 源连续返回 401/403(缺令牌)。"
                      "去设置→源 填 token。"),
         }
-    sig = key.split("|")[2]
     card = _lark.decide_card(item) if item is not None else None
     return {
         "title": f"ipradar: 待裁 {source}({sig})",
@@ -157,11 +171,18 @@ def item_created(res: dict, fm: dict, *, deliver=None) -> list[dict]:
         return []
 
 
-def source_recovered(source: str, *, deliver=None) -> list[dict]:
+def source_recovered(source: str, *, keep_keys: set[str] | None = None,
+                     deliver=None) -> list[dict]:
     """下载 done 终态挂点(design §2.4):该源名下 detector 键全部按「已恢复」
-    关掉(推过才推恢复,挂起未推的静默删;定点恢复不碰他源键)。"""
+    关掉(推过才推恢复,挂起未推的静默删;定点恢复不碰他源键)。
+    #880 修批(P2-3):keep_keys 给定时只关不属于这些错误族的键——
+    done-但-部分失败把本轮错误族传进来:本轮坏家对应的键不关(坏家
+    还挂着不是恢复),同源其它族整源失败旧键照常「已恢复」,每日摘要
+    「当前异常键」不长期虚高。"""
     try:
         keys = _alerts.list_ops_keys(DETECTOR_SCOPE, source)
+        if keep_keys:
+            keys = [k for k in keys if k.split("|")[2] not in keep_keys]
         if not keys:
             return []
         return _alerts.recover_ops_keys(
