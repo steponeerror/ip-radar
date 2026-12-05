@@ -9,6 +9,8 @@ import math
 from collections.abc import Iterable
 from datetime import datetime, timezone
 
+from . import _classification
+
 logger = logging.getLogger(__name__)
 
 DEFAULT_HALF_LIFE_DAYS: float = 60.0
@@ -30,8 +32,45 @@ DEFAULT_HALF_LIFE_DAYS: float = 60.0
 # 最近见到两列、人裁;流程与判据见工单 #543 与 PR #700(回放门 C5
 # 腿 + 月轮两列已就位,表空时 C5 是空表对空表)。
 # 另:#701/#702 的时钟合并让同源跨 ctype 共享合并钟,按类型半衰期落地后
-# 须同步改成按 (r, ctype) 各取各的 ls(#702 评审报告 ① 的反例)。
+# 须同步改成按 (r, ctype) 各取各的 ls(#702 评审报告 ① 的反例;#804 设计
+# §2.3 补充发现:这个「各取各的」在【空表】下落也会动分数——共享合并钟
+# 让同源跨 ctype 共享「最早的那个首见」,年轻行被老行拖旧;改各取各的会
+# 把这部分降分还回去(反例手算:#804 设计 §2.3,现网池 0.0366 → 0.607),
+# 且 C2/C5 两道门都看不见这个位移(空表对空表位移恒 0;C2 两侧同走现行
+# 代码)。所以它必须和真正填值绑在同一票落(#804 所有者裁方案甲:本轮
+# 只落机制不落代码),不能当成零漂移提前落。
+#
+# 填表读数现状(#804 票 A 2026-11-30 按年龄分桶真值层命中率):四类量过
+# 的类型无一可填——scanner / brute-force 预注册假设不成立(老桶命中
+# 率高于新桶,方向与「缩短」相反;「约 3 倍」只在 blocklist_netua
+# 单源上成立 0.1074/0.0332,scanner 全类 1.3×、brute-force
+# 1.1–1.5×,#896 评审 S5);c2-server / spam 覆盖不足(真值
+# 覆盖各 28 / 152 条,关键桶 n=3/1)。缺的读数 = T1「类型 × 年龄桶命中
+# 率」维(v4 语义首个正式 T1 轮 2027-01-01,#801)。上游时间字段核实
+# (#800 事实包):threatfox 首见上游不改写(ioc_id 级 13,211/13,211 跨
+# 3 个月不变),c2-server 将来填值不需特殊处理;urlhaus 的时间是「当前
+# 在榜 URL 的入库时间」,观测集按天换血,不能当首见依据——改它的
+# single_timestamp_means 声明会让钟变年轻、分数上升,须单独开票过门。
+# 表验证绊线 = decay_table_errors()(五档:词表外键/年龄≈零/上游重写
+# 时间/良性标签/非正数值,阳性对照在 test_logodds.py)。复评节奏(ADR 0023 决策 5):每 3 轮月轮看月报两列;
+# 表非空时月报出复评行(monthly.compose_monthly_md),表空不出。
 DECAY_OVERRIDES: dict[str, float] = {}
+# 不进半衰期表的词表键(#804,ADR 0023 决策 6)。tor / proxy /
+# abuse-reports:钟 = 每日重报的「最近见到」,年龄≈0——12-01 月轮
+# consensus 读数 abuse-reports n=116 平均衰减因子 0.995、tor n=6
+# 0.994(backend/data/eval/monthly/monthly-20261201-172112.md:34),
+# 填了没意义(旧注「年龄恒为 0」与自家读数不符,#896 评审 P2-3 勘误)。
+# blacklist:时间被上游重写(ziyadnz),ADR 0023 决策 6 明文「该类型
+# 不进表」——事实包曾把它读成源级(ziyadnz 所在部分),本实现取 ADR
+# 字面的类型级排除,改口径要先改 ADR。
+# dns/ntp 是良性②断言的服务角色标签,不在威胁衰减词汇——原「键 ⊆
+# CLASSIFICATION_TYPES」绊线拦不住它们(词表含良性②标签)。
+# 注:「other」双重身份——既是良性②的服务角色兜底标签,又是威胁
+# 兜底类型(_classification.py:46),绊线按键无法区分两种用途,故
+# 不拦,靠表注由人读(#896 评审 S12)。
+_AGE_ALWAYS_ZERO_TYPES = frozenset({"tor", "proxy", "abuse-reports"})
+_UPSTREAM_REWRITES_TIME_TYPES = frozenset({"blacklist"})
+_BENIGN_LABEL_TYPES = frozenset({"dns", "ntp"})
 # 谱系去重的派生源集合(R1-F1):种子 = 无 _registry 导入时的兜底;
 # _registry 导入时按源 class attr(derived=True)fill-in-place 覆盖
 # (clear+update,同 _merge.SOURCE_RELIABILITY 模式——_eval/audit.py 值
@@ -69,6 +108,50 @@ def decay_factor(age_days: float | None,
     if age_days is None:
         return 1.0
     return 2.0 ** (-age_days / half_life_days)
+
+
+def decay_table_errors(table: dict) -> dict[str, str]:
+    """半衰期表绊线验证(#804,#543 §3.5② 两条绊线收口成纯函数,让
+    「绊线真的会红」有阳性对照可测——空表下原用例是空转的,循环体
+    删掉照样绿)。返回 {键: 原因},空 dict = 干净;原因串带稳定档位
+    前缀(「词表外键」/「年龄≈零」/「上游重写时间」/「良性标签」/
+    「非正数值」五档,#896 评审 P2-2 扩上游重写时间、S6 统一档数),
+    调用方可按档位过滤(原两条绊线用例各查一档)。判定:
+    · 键 ∉ CLASSIFICATION_TYPES → 词表外键(拼错类型名经
+      half_life_for.get 无声回落 60d 缺省,该行等于没写);
+    · tor / proxy / abuse-reports → 年龄≈零(ADR 0023 决策 6 排除;
+      钟=每日重报的「最近见到」,年龄≈0——12-01 月轮读数衰减因子
+      abuse-reports 0.995(n=116)/ tor 0.994(n=6),出处
+      backend/data/eval/monthly/monthly-20261201-172112.md:34,
+      填了没意义;旧文案「年龄恒为 0」与读数不符,P2-3 勘误);
+    · blacklist → 上游重写时间(ADR 0023 决策 6:时间被上游重写的源
+      所在类型,ziyadnz → blacklist,不进表;事实包把它读成源级,
+      本实现取 ADR 字面,改口径要先改 ADR);
+    · dns / ntp → 良性标签(良性②断言的服务角色标签,不进威胁衰减
+      表;原「键 ⊆ 词表」绊线拦不住它们,词表含良性②标签);
+    · 值非数值或 ≤ 0 → 非正数值(h=0 除零,负 h 因子 > 1 钟反向)。
+    值 ≤ 60 不钉:ADR 0023 决策 6 给放宽留了多一档证据的口子,C5
+    判据③已按「只缩短时才适用」处理。「四件」(值/出处/人裁/复评
+    日期)留在表注由人读,格式检查脆弱不做(设计 §3.2)。"""
+    errors: dict[str, str] = {}
+    for key, value in table.items():
+        if key not in _classification.CLASSIFICATION_TYPES:
+            errors[key] = ("词表外键: 不在 CLASSIFICATION_TYPES,经 "
+                           "half_life_for.get 无声回落 60d 缺省(该行等于没写)")
+        elif key in _AGE_ALWAYS_ZERO_TYPES:
+            errors[key] = ("年龄≈零: ADR 0023 决策 6 排除;钟=每日重报的"
+                           "「最近见到」,年龄≈0(12-01 月轮读数衰减因子 "
+                           "abuse-reports 0.995 n=116 / tor 0.994 n=6,"
+                           "monthly-20261201-172112.md:34),填了没意义")
+        elif key in _UPSTREAM_REWRITES_TIME_TYPES:
+            errors[key] = ("上游重写时间: ADR 0023 决策 6:时间被上游重写的"
+                           "源所在类型(ziyadnz → blacklist)不进表")
+        elif key in _BENIGN_LABEL_TYPES:
+            errors[key] = "良性标签: 良性断言的服务角色标签,不进威胁衰减表"
+        elif (not isinstance(value, (int, float)) or isinstance(value, bool)
+                or not value > 0):
+            errors[key] = "非正数值: h=0 会除零,负 h 因子>1(越老越强,钟反向)"
+    return errors
 
 
 def parse_ts(value) -> datetime | None:
