@@ -316,6 +316,7 @@ Then run, from `backend/`:
 .venv/bin/python -m pytest -q                                     # full suite — expect the same pass/fail as before
 python3 ../scripts/check_source_counts.py && python3 -m pytest ../scripts -q   # 源数字文档门(ADR 0018):加源后 README/MANUAL/GLOSSARY 的源数必须同步改,CI 有同款门(2026-11-22 判例:九连加源没同步文档,CI 红了四天)
 python3 ../scripts/check_source_counts.py --scan-verbose               # the same gate's repo-wide layer (#457): every
+python3 ../scripts/render_social_preview.py   # 社会预览图重出(assets/social-preview.svg → .png):SVG 里的公开源总数被上面那道闸改过后,PNG 必须跟着重出,否则 GitHub / 社交平台拿到旧图(2026-12-05 判例,PNG 停在 11-25 的旧数)
                                                                        # '<N> sources / feeds / <N> 个源' literal in the repo must
                                                                        # match the registry; a phrase that is not a total goes
                                                                        # into the script's exception table, with a reason
