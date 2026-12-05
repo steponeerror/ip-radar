@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # IP Radar — IP Lookup Tool 启动脚本
-# Usage: ./start.sh [--dev]
+# Usage: ./start.sh        (开发模式用 ./dev.sh)
 
 set -e
 
@@ -69,7 +69,6 @@ fi
 # ── 启动 ──
 echo ""
 echo -e "${GREEN}  → http://127.0.0.1:8000${NC}"
-echo -e "    API docs: http://127.0.0.1:8000/docs"
 echo -e "    Ctrl+C 停止"
 echo ""
 
