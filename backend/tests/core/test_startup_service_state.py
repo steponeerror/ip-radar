@@ -11,7 +11,6 @@ no-op,见 alerts/test_push.py)。lifespan 挂点钉子(修批 P2-2)另起
 import json
 
 import pytest
-from fastapi.testclient import TestClient
 
 from ipdb import _alerts
 import main
@@ -122,19 +121,42 @@ def test_restart_crash_loop_flagged_within_10min(service_env):
     assert "上次未正常退出(启动于 不到 1 分钟前)" in body
 
 
-def test_lifespan_startup_shutdown_hooks_fire(monkeypatch, tmp_path):
+def test_lifespan_startup_shutdown_hooks_fire(tmp_path):
     """修批 P2-2 挂点钉:ASGI lifespan 进/出真调启动写/停机写——删
     lifespan 里 _notify_service_restart() 或 finally 里
-    _mark_service_stopped() 任一行本用例红。推送走真装配门
-    (URL 未配 = no-op,不出网);调度器在 lifespan 里装配但首轮扫描
-    要等 interval,测试窗口内不触发。"""
-    monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path))
-    monkeypatch.delenv("IP_RADAR_ALERT_URLS", raising=False)
+    _mark_service_stopped() 任一行本用例红。
+
+    跑在子进程里(2026-12-06 CI 实锤,主会话改):同进程跑 TestClient
+    会让 _startup() → _startup_warm() → load_db() 按注册表**导入时**
+    冻结的数据目录(仓内 backend/data,不是本用例设的 tmp)打开源的
+    LMDB 读句柄且不关,同进程后面再开同一环境就报 lmdb.Error
+    "already open in this process"(tests/sources/test_dedup_ratio_inline_gate
+    在 CI 整目录跑时就是这么红的;#909 同一根因)。子进程退出即全部
+    释放;IP_RADAR_DATA_DIR 在子进程 import 之前就位,注册表路径指向 tmp,
+    什么都不加载。推送走真装配门(URL 未配 = no-op,不出网)。"""
+    import os
+    import subprocess
+    import sys
+
     path = tmp_path / main._SERVICE_STATE_NAME
-    with TestClient(main.app):
-        st = json.loads(path.read_text())
-        assert isinstance(st["started_at"], float)
-        assert "last_stopped_at" not in st
+    env = {k: v for k, v in os.environ.items()
+           if k not in ("IP_RADAR_ALERT_URLS", "IP_RADAR_AUTH_DB")}
+    env.update(IP_RADAR_DATA_DIR=str(tmp_path),
+               IP_RADAR_AUTH_DB=str(tmp_path / "auth.db"))
+    child = (
+        "import main\n"
+        "from fastapi.testclient import TestClient\n"
+        "with TestClient(main.app):\n"
+        "    import pathlib, json\n"
+        f"    st = json.loads(pathlib.Path({str(path)!r}).read_text())\n"
+        "    assert isinstance(st['started_at'], float)\n"
+        "    assert 'last_stopped_at' not in st\n"
+        "print('child-ok')\n"
+    )
+    proc = subprocess.run([sys.executable, "-c", child], cwd=os.getcwd(),
+                          env=env, capture_output=True, text=True, timeout=180)
+    assert proc.returncode == 0, proc.stderr[-2000:]
+    assert "child-ok" in proc.stdout
     st = json.loads(path.read_text())
     assert st["last_stopped_at"] >= st["started_at"]
 
