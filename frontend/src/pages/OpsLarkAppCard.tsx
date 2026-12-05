@@ -289,18 +289,20 @@ export default function OpsLarkAppCard({ larkApp, onChanged, onUnauthorized }: P
         </span>
       </div>
 
+      {/* 清除确认(#839 B2 同款:焦点落标题、红实心危险钮、描边取消) */}
       <Modal
         open={clearOpen}
         title={t("ops.notify.larkApp.clear")}
         onClose={() => setClearOpen(false)}
         closeLabel={t("ops.notify.formCancel")}
+        initialFocus="title"
       >
         <p>{t("ops.notify.larkApp.clearConfirm")}</p>
         <button
           type="button"
           disabled={busy}
           onClick={doClear}
-          className="mt-3 rounded-md border border-red-400/40 px-4 py-1.5 text-xs text-red-400 transition-colors hover:bg-red-400/10 disabled:opacity-40"
+          className="mt-3 rounded-md bg-red-500 px-4 py-1.5 text-xs font-semibold text-zinc-950 transition-colors hover:bg-red-600 active:scale-[0.98] disabled:opacity-40"
         >
           {t("ops.notify.deleteConfirmYes")}
         </button>

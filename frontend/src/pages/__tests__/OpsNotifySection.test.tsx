@@ -318,6 +318,11 @@ describe("L7 · 空状态与删除", () => {
     fireEvent.click(within(rows[0]).getByRole("button", { name: "Remove" }));
     const dialog = screen.getByRole("dialog");
     expect(within(dialog).getByText(/Remove this channel\?/)).toBeTruthy();
+    // #839 B2:确认框打开后焦点不得落在「Remove」上(回车即删的事故面;
+    // Base UI 授焦异步,先等它落定再断言)
+    await waitFor(() =>
+      expect(document.activeElement).not.toBe(within(dialog).getByRole("button", { name: "Remove" })),
+    );
     fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
     expect(vi.mocked(deleteAlertChannel)).not.toHaveBeenCalled();
     fireEvent.click(within(rows[0]).getByRole("button", { name: "Remove" }));

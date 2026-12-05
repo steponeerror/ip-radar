@@ -185,7 +185,7 @@
   "lookup.tab.text": "Text Input",
   "lookup.uploadFailed": "Upload failed",
   "lookup.waiting": "Waiting for results...",
-  "modal.close": "OK",
+  "modal.close": "Close",
   "ops.archive.note": "Archive is a read-only audit face — history, precedents, and reports are written by rounds and human rulings; nothing is edited here",
   "ops.notify.keyMissing": "No key configured",
   "ops.cockpit.elapsed": "Elapsed",

@@ -200,19 +200,21 @@ export default function SettingsProviderRow({ kind, id, st, agent, onUnauthorize
           </div>
         )}
       </SettingsRow>
-      {/* 清除确认框(危险动作才用确认对话框;值只写不回显,误删找不回) */}
+      {/* 清除确认框(危险动作才用确认对话框;值只写不回显,误删找不回)。
+          #839 B2 同款:焦点落标题、红实心危险钮、描边取消。 */}
       <Modal
         open={confirming}
         title={id}
         onClose={() => setConfirming(false)}
         closeLabel={t("settings.providers.clearConfirmNo")}
+        initialFocus="title"
       >
         <p className="text-xs">{t("settings.providers.clearConfirm")}</p>
         <button
           type="button"
           disabled={clearState.state === "saving"}
           onClick={() => clearState.save()}
-          className="mt-3 rounded-md border border-red-400/40 px-4 py-1.5 text-xs text-red-400 transition-colors hover:bg-red-400/10 disabled:opacity-40"
+          className="mt-3 rounded-md bg-red-500 px-4 py-1.5 text-xs font-semibold text-zinc-950 transition-colors hover:bg-red-600 active:scale-[0.98] disabled:opacity-40"
         >
           {t("settings.providers.clearConfirmYes")}
         </button>

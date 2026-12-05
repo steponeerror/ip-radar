@@ -185,7 +185,7 @@
   "lookup.tab.text": "文本输入",
   "lookup.uploadFailed": "上传失败",
   "lookup.waiting": "等待结果...",
-  "modal.close": "确定",
+  "modal.close": "关闭",
   "ops.archive.note": "档案为只读审计面——历史、判例与报告由轮次与人裁落盘，本页无编辑动作",
   "ops.notify.keyMissing": "未配置 key",
   "ops.cockpit.elapsed": "已耗时",

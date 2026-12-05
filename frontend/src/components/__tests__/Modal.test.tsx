@@ -74,8 +74,36 @@ describe("Modal", () => {
         <p>body</p>
       </Modal>,
     );
-    fireEvent.click(screen.getByRole("button", { name: "OK" }));
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  // #839 B1:缺省关闭钮是描边次按钮,不再无条件实心绿——有主操作的弹窗
+  // (创建密钥/保存源集合)不再出现上下两颗实心绿
+  it("default close button is an outline secondary, not solid primary (#839 B1)", () => {
+    renderWithI18n(
+      <Modal open={true} title="Done" onClose={() => {}}>
+        <p>body</p>
+      </Modal>,
+    );
+    const close = screen.getByRole("button", { name: "Close" });
+    expect(close.className).not.toContain("bg-emerald-500");
+    expect(close.className).toContain("border-zinc-700");
+  });
+
+  // #839 B2:initialFocus="title" 时初始焦点落标题,不落 children 里的
+  // 破坏性按钮(危险确认框回车即删的事故面;标题拿焦后 Enter 不触发任何动作)
+  it("initialFocus=title lands on the title, not on a child destructive button (#839 B2)", async () => {
+    renderWithI18n(
+      <Modal open={true} title="Remove channel?" onClose={() => {}} initialFocus="title">
+        <button type="button">Remove</button>
+      </Modal>,
+    );
+    const title = screen.getByText("Remove channel?");
+    const destructive = screen.getByRole("button", { name: "Remove" });
+    // Base UI 授焦是挂载后的异步动作,等它落定再断言
+    await waitFor(() => expect(document.activeElement).toBe(title));
+    expect(document.activeElement).not.toBe(destructive);
   });
 
   it("restores focus to the trigger element on close", async () => {
