@@ -1129,19 +1129,22 @@ def set_stage_sink(cb: "Callable[[str], None] | None",
 
 
 # 逐腿耗时账(#901):_commit_lane 落 committed 行时把 (build_s, commit_s)
-# 按 ip_version 记进线程本地,任务面(_tasks._run_task 进程内车道)在
-# rebuild 返回后取走拼进 done 汇总行。线程本地而不是模块全局:同进程多
-# worker 并发重建,各自只看得到自己线程的腿,不串源;同源重建被源锁串
-# 行,同线程内 reset(取走即清)→ rebuild → 读三步天然有序。子进程车道
-# 用不上(孩子在别的进程),父进程改从 stderr 的 committed 行解析。
+# 按 (base.name, ip_version) 记进线程本地,任务面(_tasks._run_task 进程内
+# 车道)在 rebuild 返回后取走拼进 done 汇总行。线程本地而不是模块全局:
+# 同进程多 worker 并发重建,各自只看得到自己线程的腿,不串源。假设(修批
+# S-2 注):同源重建被源锁串行,且任务面 prep 时先 take 清残腿、done 后
+# 立刻再 take 取走 —— 键里的 base.name 只作防串源诊断,不参与消费匹配
+# (消费按族键取,见 _tasks done 行);子进程车道用不上(孩子在别的
+# 进程),父进程改从 stderr 的 committed 行解析。
 _LANE_TIMINGS = threading.local()
 
 
-def take_lane_timings() -> "dict[int, tuple[float, float]]":
-    """取走本线程最近一次 rebuild 的逐腿 {ip_version: (build_s, commit_s)}
-    并清空(#901)。无腿(本线程自上次取走后没提交过)返回空 dict。
-    口径与 committed 行同源同值:同一处 time.monotonic 算出的两个数,
-    不另取时钟。"""
+def take_lane_timings() -> "dict[tuple[str, int], tuple[float, float]]":
+    """取走本线程最近一次 rebuild 的逐腿 {(base.name, ip_version):
+    (build_s, commit_s)} 并清空(#901)。无腿(本线程自上次取走后没提交
+    过)返回空 dict。口径与 committed 行同源同值:直接记 committed 行
+    logging 的同一对局部 build_s/commit_s,不另取时钟(修批 P2-3,合
+    并 #905 时裁:两对各读一次钟会让 done 行与 ndjson 末位对不上)。"""
     timings = getattr(_LANE_TIMINGS, "legs", None) or {}
     _LANE_TIMINGS.legs = {}
     return timings
@@ -1403,7 +1406,8 @@ def _zero_records_guard(lane, allow_empty: bool) -> None:
 
 def _commit_lane(lane, *, stage, covered, covered_setter, on_commit,
                  raw_sig, raw, raw_files, t_build0,
-                 build_end: "float | None" = None) -> int:
+                 build_end: "float | None" = None,
+                 source_name: "str | None" = None) -> int:
     """一个 lane 的提交尾(#658 PR3c 从 rebuild_lmdb 提出,单族/双族共用;
     顺序不变量照旧:drop-pidx → sync → compact/rename → raw 二取 →
     sidecars → ptr LAST → on_commit → covered_setter → prune)。
@@ -1499,16 +1503,48 @@ def _commit_lane(lane, *, stage, covered, covered_setter, on_commit,
     # 停顿;commit_s 含 drop-pidx/sync/detect_disjoint/compact/rename/
     # 写 sidecar(staged+fsync+换入)与换 ptr——不是「压实用时」,
     # 别拿它当单段秒数。
-    leg_build_s = (build_end if build_end is not None else t_commit0) - t_build0
-    leg_commit_s = time.monotonic() - t_commit0
+    build_s = (build_end if build_end is not None else t_commit0) - t_build0
+    commit_s = time.monotonic() - t_commit0
     # #901:耗时账进线程本地,任务面经 take_lane_timings() 取走拼 done
-    # 行(取走即清;本行与日志同一个值,不另取时钟)。
+    # 行(取走即清)。直接记上方同一对局部 build_s/commit_s,不另取时
+    # 钟 —— 两对各读一次钟会让 done 行与 committed 行/ndjson 末位对
+    # 不上(#908 评审 P2-3,合并 #905 时裁)。键 (base.name, ip_version)
+    # 的假设见模块头 _LANE_TIMINGS 注(修批 S-2)。
     _LANE_TIMINGS.legs = getattr(_LANE_TIMINGS, "legs", None) or {}
-    _LANE_TIMINGS.legs[lane.ip_version] = (leg_build_s, leg_commit_s)
+    _LANE_TIMINGS.legs[(lane.base.name, lane.ip_version)] = (build_s, commit_s)
     logger.info("rebuild %s v%d committed: epoch=%d keys=%d rows=%d "
                 "build_s=%.1f commit_s=%.1f",
                 lane.base.name, lane.ip_version, lane.epoch, n_keys, lane.n,
-                leg_build_s, leg_commit_s)
+                build_s, commit_s)
+    # #898(A12):committed 行此前只进容器日志(现由 compose logging
+    # max-size 轮转,仍非持久证据面)。每条提交事件追加一行 NDJSON 到
+    # <data_dir>/rebuild-log.ndjson(数据卷内随卷持久;主镜像面 rsync
+    # 卷根天然覆盖,无另加备份清单)。commit 取 _version.VERSION(/api/
+    # version current 同源);字段语义见 _rebuild_log 模块头。
+    # 修批 P2-2:import 与 VERSION 读取也包进 fail-soft 边界——此处已在
+    # ptr 换名后、on_commit/cleanup/prune 前,任何异常穿出都会让调用方
+    # 误判提交失败(读句柄不换、旧纪元不 prune)。_version._resolve_version
+    # 只接 OSError,BUILD_VERSION 非 UTF-8 会抛 UnicodeDecodeError;
+    # import 本身也可能炸。契约同 #657 ionice:任何失败不挡重建。
+    try:
+        from .. import _rebuild_log, _version
+        _rebuild_log.append_committed({
+            "ts": time.time(),
+            "source": source_name if source_name is not None
+            else lane.base.name,   # 注册源名(修批 P2-1);直调无源名回落库名
+            "store": lane.base.name,
+            "run": round(t_build0, 3),   # 修批 S-4:同一次重建两族行同值可配对
+            "family": lane.ip_version,
+            "epoch": lane.epoch,
+            "records": lane.n,
+            "keys": n_keys,
+            "elapsed_s": round(time.monotonic() - t_build0, 3),
+            "build_s": round(build_s, 3),
+            "commit_s": round(commit_s, 3),
+            "commit": _version.VERSION,
+        })
+    except Exception as e:            # noqa: BLE001 — 契约:任何失败不挡重建
+        logger.warning("rebuild-log append failed: %s", e)
     cleanup_legacy_mmdb(lane.base)          # 提交成功后:清 MMDB 时代孤儿
     new_env = open_env_read(lane.target)
     # 一对值一次交出(#646):ptr+sidecar 已提交 → race-free,不存在「新
@@ -1601,7 +1637,8 @@ def rebuild_lmdb(records, base: Path, on_commit: Callable[[object, bool], None],
                  write_mode: "WriteMode | None" = None,
                  records_sorted: bool = False,
                  raw_files: "Callable[[], list[Path]] | None" = None,
-                 raw_sig0: tuple | None = None) -> int:
+                 raw_sig0: tuple | None = None,
+                 source_name: "str | None" = None) -> int:
     """Stream-build a fresh epoch env, then atomically swap via ptr.
 
     Commit order (crash invariant): rename closed env dir → sidecars (staged
@@ -1769,7 +1806,7 @@ def rebuild_lmdb(records, base: Path, on_commit: Callable[[object, bool], None],
     return _commit_lane(lane, stage=stage, covered=covered,
                         covered_setter=covered_setter, on_commit=on_commit,
                         raw_sig=raw_sig, raw=raw, raw_files=raw_files,
-                        t_build0=t_build0)
+                        t_build0=t_build0, source_name=source_name)
 
 
 def _converged_count(base: Path, raw: Path | None) -> int | None:
@@ -1804,7 +1841,8 @@ def rebuild_dual_family(records, v4_base: Path, v6_base: Path, *,
                         intern_payloads: bool = True,
                         stage: "Callable[[str], None] | None" = None,
                         write_mode: "WriteMode | None" = None,
-                        records_sorted: bool = False
+                        records_sorted: bool = False,
+                        source_name: "str | None" = None,
                         ) -> tuple[int, int]:
     """One records source → both family envs (spec §3).
 
@@ -1844,7 +1882,9 @@ def rebuild_dual_family(records, v4_base: Path, v6_base: Path, *,
     owner._data_files,清单内文件被换/清单本身变即弃该腿提交)。
     raw_sig0 同透传(返工必改 1:先读后提交的源在自己 rebuild 里读循环
     之前预取的签名,每腿拿它当一取——不传则各腿入口照旧自取,窗口从进
-    驱动起算)。
+    驱动起算)。source_name:注册源名(#898 修批 P2-1),透传到提交尾的
+    rebuild-log.ndjson `source` 字段;直调本函数的脚本/测试可缺省(None
+    → ndjson 回落库名),生产链路由 commit_dual_family 从 owner.name 取。
     """
     n4 = _converged_count(v4_base, raw)
     n6 = _converged_count(v6_base, raw)
@@ -1860,6 +1900,7 @@ def rebuild_dual_family(records, v4_base: Path, v6_base: Path, *,
             intern_payloads=intern_payloads, stage=stage,
             write_mode=write_mode,             # #658 PR3b 透传一遍分流
             records_sorted=records_sorted,     # #658 PR3b 透传一遍分流
+            source_name=source_name,           # #898 修批 P2-1:源名透传 ndjson
             raw=raw, raw_files=raw_files, raw_sig0=raw_sig0)
     if callable(records):
         # 注意 PEP 289:genexp 最外层 iterable 在创建时即求值 —— 分区必须
@@ -1881,6 +1922,7 @@ def rebuild_dual_family(records, v4_base: Path, v6_base: Path, *,
                           intern_payloads=intern_payloads, stage=stage,
                           write_mode=write_mode,             # #658 PR3b 透传两腿
                           records_sorted=records_sorted,     # #658 PR3b 透传两腿
+                          source_name=source_name,           # #898 修批 P2-1
                           raw=raw,                       # #669 混代守卫透传
                           raw_files=raw_files,           # #675 目录清单透传
                           raw_sig0=raw_sig0)             # 返工必改 1:预取签名透传
@@ -1902,6 +1944,7 @@ def rebuild_dual_family(records, v4_base: Path, v6_base: Path, *,
                           intern_payloads=intern_payloads, stage=stage,
                           write_mode=write_mode,             # #658 PR3b 透传两腿
                           records_sorted=records_sorted,     # #658 PR3b 透传两腿
+                          source_name=source_name,           # #898 修批 P2-1
                           raw=raw,                       # #669 混代守卫透传
                           raw_files=raw_files,           # #675 目录清单透传
                           raw_sig0=raw_sig0)             # 返工必改 1:预取签名透传
@@ -1914,6 +1957,7 @@ def _dual_rebuild_one_pass(records, v4_base: Path, v6_base: Path, *,
                            total_est, intern_payloads, stage,
                            write_mode: "WriteMode | None" = None,
                            records_sorted: bool = False,
+                           source_name: "str | None" = None,
                            raw, raw_files, raw_sig0) -> tuple[int, int]:
     """两族一遍分流(#658 PR3c,设计草案 658-第三张定稿 §5)。
 
@@ -2008,14 +2052,16 @@ def _dual_rebuild_one_pass(records, v4_base: Path, v6_base: Path, *,
         n4 = _commit_lane(lane4, stage=stage, covered=cov4,
                           covered_setter=covered_setter4, on_commit=on_commit4,
                           raw_sig=raw_sig, raw=raw, raw_files=raw_files,
-                          t_build0=t_build0, build_end=t_built)
+                          t_build0=t_build0, build_end=t_built,
+                          source_name=source_name)   # #898 修批 P2-1:源名进 ndjson
     except BaseException:
         lane6.mode.abort(lane6.env, lane6.staging)
         raise
     n6 = _commit_lane(lane6, stage=stage, covered=cov6,
                       covered_setter=covered_setter6, on_commit=on_commit6,
                       raw_sig=raw_sig, raw=raw, raw_files=raw_files,
-                      t_build0=t_build0, build_end=t_built)
+                      t_build0=t_build0, build_end=t_built,
+                      source_name=source_name)   # #898 修批 P2-1:源名进 ndjson
     return n4, n6
 
 
@@ -2080,6 +2126,7 @@ def commit_dual_family(owner, records, *,
         if auto6 else None,
         progress=progress,
         total_est=total_est,
+        source_name=getattr(owner, "name", None),   # #898 修批 P2-1:注册源名进 ndjson
         intern_payloads=intern_payloads,
         write_mode=write_mode,          # #658 PR3b:写法从 owner 属性选
         records_sorted=records_sorted,  # #658 PR3b:有序声明从 owner 属性读
