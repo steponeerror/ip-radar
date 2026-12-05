@@ -39,15 +39,15 @@ export function Modal({ open, title, onClose, children, closeLabel, initialFocus
           initialFocus={initialFocus === "title" ? titleRef : undefined}
           className="fade-in fixed top-1/2 left-1/2 z-50 w-full max-w-md -translate-x-1/2 -translate-y-1/2 rounded-lg border border-zinc-800 bg-zinc-900 p-6 outline-none"
         >
+          {/* 声明 initialFocus="title" 的弹窗里标题就是焦点落点,键盘打开时
+              焦点必须一眼看见(ui-guidelines A3/D-13 统一焦点词汇);鼠标打开
+              不命中 :focus-visible,外观不变。修批 P1-2(#893 评审):原先裸
+              outline-none 搭整文件豁免过焦点词汇门,键盘焦点不可见。 */}
           <DialogTitle
             ref={titleRef}
             // tabIndex=-1 = 让标题可编程授焦(Base UI initialFocus 落点);
             // 只在声明 initialFocus="title" 的弹窗上加,其余弹窗 DOM 不变
             tabIndex={initialFocus === "title" ? -1 : undefined}
-            {/* 声明 initialFocus="title" 的弹窗里标题就是焦点落点,键盘打开时
-                焦点必须一眼看见(ui-guidelines A3/D-13 统一焦点词汇);鼠标打开
-                不命中 :focus-visible,外观不变。修批 P1-2(#893 评审):原先裸
-                outline-none 搭整文件豁免过焦点词汇门,键盘焦点不可见。 */}
             className="mb-2 w-fit rounded text-base font-semibold leading-normal text-zinc-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             {title}

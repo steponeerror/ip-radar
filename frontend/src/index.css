@@ -98,6 +98,7 @@
      (#854 emerald-600 同律)。不覆写走 Tailwind v4 原色 #e7000b,对浅色
      正文 zinc-950(#fafaf9)只 4.57:1 贴线;#b91c1c 实算 6.19:1(手算,同
      scripts/contrast_scan.py 算法;门内 settings-clear-confirm 态实测 6.19)。 */
+  --color-red-600: #b91c1c;
   --color-amber-300: #92400e;
   --color-amber-400: #92400e;
   --color-amber-500: #d97706;
