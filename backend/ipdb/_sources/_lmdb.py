@@ -729,6 +729,38 @@ def open_env_read(path: Path):
         return env
 
 
+def close_read_envs() -> int:
+    """显式关闭本进程经 open_env_read 打开的全部读环境,返回关闭数(#909)。
+
+    为什么要有这个口:open_env_read 的复用表按设计「不显式 close,靠
+    refcount/GC 回收」(_OPEN_ENVS 表注),进程常驻时只读句柄一直挂着——
+    生产没问题,测试进程却会撞 py-lmdb 的同进程禁双开:谁先用普通
+    lmdb.open 打开同一路径(tests/sources/test_dedup_ratio_inline_gate
+    的 _epoch_ratio 体检就是这么读真数据的),就报 "already open in
+    this process"(#906 CI 实锤)。根因另一层(测试注册表路径冻在真
+    backend/data)已由 conftest 顶部兜底修(tests/conftest.py 顶部);
+    本口是句柄层兑底 + 生产卫生:lifespan shutdown 调它(backend/main.py
+    的 lifespan finally),退出前释放 mmap 句柄。
+    只关本表登记的读环境;rebuild 写侧 staging 的 lmdb.open 不经本表,
+    不受影响。fork 子进程各自建表(handle 不跨进程共享,_OPEN_ENVS 表
+    注),父进程关闭不影响子进程。已 close 的残留项跳过(open_env_read
+    的 env.info() 复活路径照旧能重开)。"""
+    with _OPEN_ENVS_LOCK:
+        n = 0
+        for env in list(_OPEN_ENVS.values()):
+            try:
+                env.close()
+                n += 1
+            except lmdb.Error:
+                pass                    # 已被别处 close:跳过,不计数
+        _OPEN_ENVS.clear()
+        # payloads 命名库句柄绑在已关 env 实例上,整体作废;下次
+        # _payloads_db 对新 env 重开(open_env_read 重开路径也会逐键
+        # pop,这里整表清一次防「同路径未重开就取旧句柄」的面)。
+        _PAYLOAD_DB_CACHE.clear()
+        return n
+
+
 def cleanup_stale(base: Path) -> None:
     """Startup cleanup: drop crash-leftover ``.new.*`` dirs and epoch dirs
     not referenced by ptr. With no ptr (never built / first boot after

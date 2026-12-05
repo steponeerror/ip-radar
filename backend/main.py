@@ -38,6 +38,7 @@ from ipdb import _stream
 from ipdb import _warm as _ipdb_warm  # lifespan 起/停保温线程(#620)
 from ipdb._cidr import expand_inputs
 from ipdb import _registry as _ipdb_registry
+from ipdb._sources import _lmdb as _ipdb_src_lmdb   # #909 读者句柄关闭口(lifespan shutdown 调)
 from ipdb import _auth as _ipdb_auth
 from ipdb import _apikeys as _ipdb_apikeys  # noqa: F401  (ApiKeyMeta 注册进 Base.metadata,lifespan init_auth_db 建表)
 from ipdb import _ratelimit as _ipdb_ratelimit  # noqa: F401  (Task 7 限流;装饰器引用见各查询端点)
@@ -497,6 +498,9 @@ async def lifespan(app: FastAPI):
         if pool is not None:
             pool.shutdown(wait=False)
         _batch_pool.set_pool(None)
+        # #909:退出前释放查询侧只读 LMDB 句柄(open_env_read 的进程内
+        # 复用表按设计不显式 close;关口定义见 _sources._lmdb.close_read_envs)。
+        _ipdb_src_lmdb.close_read_envs()
 
 
 _ACTIVE_LAYOUT: dict = {"n_workers": 1, "m_pool": 1, "source": "auto"}

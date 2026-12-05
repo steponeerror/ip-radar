@@ -1,12 +1,27 @@
 """Shared test fixtures/helpers for the ipdb test suite."""
 import asyncio
 import os
+import tempfile
 import threading
 import warnings
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+
+# 缺省数据目录兜底,模块顶部版(#909 路径冻结修复):注册表源的库/原始路径
+# 在 ipdb **导入时**一次性冻结(build_default_registry → _discover_sources(
+# _paths.data_dir()),backend/ipdb/_registry.py build_default_registry)。
+# #606 的旧兜底是 session 夹具,生效在收集之后——那时 ipdb 已导入,路径早
+# 冻在真 backend/data,测试进程照旧写真目录(.ptr 纪元残留),随后 dedup
+# 体检门向上找到该目录读到残缺纪元 → 假红。所以兜底必须发生在任何 ipdb
+# import 之前:本文件由 pytest 在收集测试模块之前导入,顶部赋值即早于全部
+# 测试触发的 ipdb 导入。本文件顶部不得 import ipdb(不抢在 env 之前触发
+# 注册表冻结);要读真数据的用例照旧显式 setenv 真路径(不经注册表的直接
+# 文件读不受冻结影响,见 tests/sources/test_dedup_ratio_inline_gate.py)。
+if not os.environ.get("IP_RADAR_DATA_DIR"):
+    os.environ["IP_RADAR_DATA_DIR"] = str(
+        Path(tempfile.mkdtemp(prefix="ipradar-test-data-")) / "data")
 
 # admin 认证 fixture 常量(Task 3):bootstrap_admin 的默认邮箱 + 测试密码。
 ADMIN_EMAIL = "admin@ipradar.local"
@@ -39,30 +54,16 @@ _warned_default_data_dir = False
 
 @pytest.fixture(autouse=True, scope="session")
 def _default_data_dirs_off_real_checkout(tmp_path_factory):
-    """#606 任务书项 1:缺省 IP_RADAR_DATA_DIR / IP_RADAR_AUTH_DB 兜底 tmp。
+    """#606 任务书项 1:缺省 IP_RADAR_AUTH_DB 兜底 tmp。
 
-    为什么是 session 级而不是用例级(tiny_db/auth_env 同款):core 多个
-    文件在 setup_class 里 load_db(xunit class 装配先于函数级夹具跑),
-    用例级兜底盖不住这个窗口——真 backend/data 照旧被读、被自愈写
-    (infra_services.csv 自愈投影、auth.db 缺省落点都在这一窗口,取证
-    data_writes.md 十写者实锤)。session 级在首个用例的模块/class 装配前
-    生效,整场测试环境变量恒有值。会话结束不还原:pytest 进程随之退出,
-    还原只会让收集期已冻结的模块级常量与运行期视图分叉。
-    确实要读真数据/真库的用例不许吃这份兜底——在自己的用例里显式声明
+    IP_RADAR_DATA_DIR 的同款兜底已上移到本文件模块顶部(#909):注册表
+    路径在 ipdb 导入时冻结,兜底必须早于任何 ipdb import,session 夹具
+    来不及。这里只兜 auth.db(lifespan 运行期才落点,不涉导入期冻结)。
+    确实要读真数据/真库的用例不许吃兜底——在自己的用例里显式声明
     (monkeypatch.setenv 指真路径 + skip 判据同源,见
     tests/core/test_eval_cli_json.py 的 happy path)。"""
     global _warned_default_data_dir
     root = tmp_path_factory.mktemp("default-data")
-    if not os.environ.get("IP_RADAR_DATA_DIR"):
-        data = root / "data"
-        data.mkdir()
-        os.environ["IP_RADAR_DATA_DIR"] = str(data)
-        if not _warned_default_data_dir:
-            _warned_default_data_dir = True
-            warnings.warn(
-                "IP_RADAR_DATA_DIR 未设:本会话兜底指向 pytest tmp 目录,"
-                "不再回落真 <backend>/data(#606)。暗依赖真数据的用例会红;"
-                "确需真数据的用例请显式 setenv 真路径并声明 skip 判据。")
     if not os.environ.get("IP_RADAR_AUTH_DB"):
         os.environ["IP_RADAR_AUTH_DB"] = str(root / "auth.db")
         if not _warned_default_data_dir:
