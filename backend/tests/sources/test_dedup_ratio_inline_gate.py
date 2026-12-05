@@ -31,7 +31,7 @@ REQUIRED_INLINE = {"ipinfo_lite", "cn_isp", "dataplane",
 EXEMPT: dict[str, str] = {}
 # 机制留着:以后新发现的过线源先登记在这里(带票号去向),裁决后再
 # 挪进 REQUIRED_INLINE 或 EXEMPT。
-PENDING_DECISION: set[str] = set()
+PENDING_DECISION: set[str] = {"rir_abuse"}   # #914:2026-12-05 生产镜像 raw 去重率 0.951,待裁内联/豁免
 
 
 def _real_data_dir() -> Path | None:

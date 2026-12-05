@@ -18,6 +18,8 @@ from pathlib import Path
 
 import pytest
 
+import ipdb._alerts as _ipdb_alerts   # 导入期捕获真 check_disk_free(autouse disk_alert_off 之前)
+
 NOW = 2_000_000.0   # 挂钩不关心 due 与否;只求与 mtime 差值可预期
 OLD = NOW - 86400   # 日级源一天前的 mtime:首扫即 slot-due(会入队)
 
@@ -518,6 +520,30 @@ def test_prune_runs_each_scan(alerts_db, tmp_path):
     _alerts.record_event("x", at=NOW - 91 * 86400)   # 窗口外旧事件
     sch.scan(now=NOW)
     assert _events(alerts_db) == []
+
+
+# ── #900 A5 挂点钉(修批 P2-2):scan 尾告警周期真调 check_disk_free ──
+
+# 真 check_disk_free 在模块导入期捕获(autouse disk_alert_off 每测换桩,
+# 导入期属性还是真函数);挂点钉子用它换回,见下。
+_REAL_CHECK_DISK_FREE = _ipdb_alerts.check_disk_free
+
+
+def test_scan_tail_runs_disk_free_alert_hook(alerts_db, tmp_path, monkeypatch):
+    """删 _scheduler.py 扫描尾 check_disk_free 行本用例红:阈值 101 =
+    恒告(pct ≤100 < 101,与宿主盘状态无关),空源 scan 后 digest_state
+    的 disk_free_alert 行 sent_at == NOW(顺带钉透传的是 now 不是
+    time.time())。"""
+    import ipdb._alerts as _alerts
+    monkeypatch.setattr(_alerts, "check_disk_free", _REAL_CHECK_DISK_FREE)
+    monkeypatch.setenv("IP_RADAR_DISK_FREE_ALERT_PCT", "101")
+    sch, _mgr = _make_scheduler([_make_src("hook_disk", tmp_path)])
+    sch.scan(now=NOW)
+    with closing(sqlite3.connect(str(alerts_db))) as conn:
+        row = conn.execute(
+            "SELECT sent_at FROM digest_state WHERE digest_id = ?",
+            (_alerts.DISK_FREE_ALERT_KEY,)).fetchone()
+    assert row is not None and row[0] == NOW
 
 
 # ── OL-4:epoch 损坏不再静默(轮末告警查 loaded 态)──

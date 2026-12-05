@@ -1,0 +1,117 @@
+# backend/tests/alerts/test_disk_free_alert.py — #900 A5 磁盘将满告警
+"""阈值可配、24h 至多一条、阈值线以上零动作(不推也不记状态)。
+
+disk_usage / push 走显式注入缝(check_disk_free 的 disk_usage_fn / push_fn
+参数,#615 纪律免私名 patch);db 经 IP_RADAR_ALERTS_DB 指 tmp(顶层 conftest
+autouse 已兜底,本文件再显式钉同一路径)。状态面 = digest_state 表的
+disk_free_alert 行(_alerts.DISK_FREE_ALERT_KEY),直读 sqlite 断言。
+autouse disk_alert_off(conftest,#900 修批 P2-1)把 check_disk_free 换成了
+恒 False 桩;本文件用例经 disk_alert_on 换回真身(模块收集期捕获,先于
+任何 patch;与 digest_on 同律)。
+"""
+import sqlite3
+from contextlib import closing
+from types import SimpleNamespace
+
+import pytest
+
+from ipdb import _alerts
+
+_ORIG_CHECK_DISK_FREE = _alerts.check_disk_free
+
+
+@pytest.fixture()
+def disk_alert_on(monkeypatch):
+    monkeypatch.setattr(_alerts, "check_disk_free", _ORIG_CHECK_DISK_FREE)
+
+
+NOW = 2_000_000.0
+DATA_DIR = "/data"   # 注入缝不吃真路径,disk_usage_fn 恒被调、路径只进文案
+
+
+@pytest.fixture()
+def alerts_db(tmp_path, monkeypatch):
+    p = tmp_path / "alerts.db"
+    monkeypatch.setenv("IP_RADAR_ALERTS_DB", str(p))
+    return p
+
+
+def _usage(total_gb: float, free_gb: float):
+    return SimpleNamespace(total=total_gb * 1024**3, used=0.0,
+                           free=free_gb * 1024**3)
+
+
+def _marked_rows(db) -> int:
+    # 经 _alerts._connect 取连接(建表时机在那里;裸 sqlite3.connect 会撞
+    # 「阈值线上零动作、库从未建表」的用例)
+    with closing(_alerts._connect()) as conn:
+        return conn.execute(
+            "SELECT COUNT(*) FROM digest_state WHERE digest_id = ?",
+            (_alerts.DISK_FREE_ALERT_KEY,)).fetchone()[0]
+
+
+def test_disk_alert_pushes_once_per_24h(alerts_db, monkeypatch, disk_alert_on):
+    """5% 可用(低于缺省 10)→ 推;24h 内再见不重推;超 24h 再推。"""
+    monkeypatch.delenv("IP_RADAR_DISK_FREE_ALERT_PCT", raising=False)   # 修批 S-9:不吃 shell 导出的旋钮
+    pushes = []
+    pushed = _alerts.check_disk_free(
+        NOW, data_dir=DATA_DIR, disk_usage_fn=lambda _: _usage(100, 5),
+        push_fn=lambda t, b: pushes.append((t, b)) or True)
+    assert pushed is True
+    assert len(pushes) == 1
+    title, body = pushes[0]
+    assert "磁盘将满" in title
+    assert "可用 5.0 GB / 共 100.0 GB,5.0%)" in title
+    assert DATA_DIR in body                        # 文案带数据目录路径
+    assert _marked_rows(alerts_db) == 1            # 推后记状态
+    # 24h 内再见:阈值线仍以下,但节律未到 → 不推不重记
+    assert _alerts.check_disk_free(
+        NOW + 3600, data_dir=DATA_DIR,
+        disk_usage_fn=lambda _: _usage(100, 5),
+        push_fn=lambda t, b: pushes.append((t, b)) or True) is False
+    assert len(pushes) == 1
+    assert _marked_rows(alerts_db) == 1
+    # 超 24h:再推一条
+    assert _alerts.check_disk_free(
+        NOW + 25 * 3600, data_dir=DATA_DIR,
+        disk_usage_fn=lambda _: _usage(100, 5),
+        push_fn=lambda t, b: pushes.append((t, b)) or True) is True
+    assert len(pushes) == 2
+    assert _marked_rows(alerts_db) == 1            # INSERT OR REPLACE,仍一行
+
+
+def test_disk_alert_threshold_configurable(alerts_db, monkeypatch, disk_alert_on):
+    """12% 可用:缺省阈值 10 不告(且不记状态);env 调到 15 才告。"""
+    monkeypatch.delenv("IP_RADAR_DISK_FREE_ALERT_PCT", raising=False)   # 同 S-9:不吃 shell 导出的旋钮
+    pushes = []
+    kw = dict(data_dir=DATA_DIR, disk_usage_fn=lambda _: _usage(100, 12),
+              push_fn=lambda t, b: pushes.append((t, b)) or True)
+    assert _alerts.check_disk_free(NOW, **kw) is False
+    assert pushes == []
+    assert _marked_rows(alerts_db) == 0            # 阈值线上不发声也不记
+    monkeypatch.setenv("IP_RADAR_DISK_FREE_ALERT_PCT", "15")
+    assert _alerts.check_disk_free(NOW, **kw) is True
+    assert len(pushes) == 1
+    assert "12.0%)" in pushes[0][0]
+    assert "15" in pushes[0][1]                    # 文案报出实际阈值线
+
+
+def test_disk_alert_bad_env_falls_back_to_default(monkeypatch):
+    """非数阈值(含能过 float() 的 nan/inf,修批 S-2:不拦则 nan 恒不告、
+    inf 恒告)回落缺省 10。"""
+    monkeypatch.delenv("IP_RADAR_DISK_FREE_ALERT_PCT", raising=False)   # 修批 S-9
+    assert _alerts.disk_free_threshold_pct() == 10.0
+    assert _alerts.disk_free_threshold_pct(env={"IP_RADAR_DISK_FREE_ALERT_PCT": "abc"}) == 10.0
+    assert _alerts.disk_free_threshold_pct(env={"IP_RADAR_DISK_FREE_ALERT_PCT": "nan"}) == 10.0
+    assert _alerts.disk_free_threshold_pct(env={"IP_RADAR_DISK_FREE_ALERT_PCT": "inf"}) == 10.0
+    assert _alerts.disk_free_threshold_pct(env={"IP_RADAR_DISK_FREE_ALERT_PCT": "25"}) == 25.0
+
+
+def test_disk_alert_no_push_without_urls(alerts_db, monkeypatch, disk_alert_on):
+    """真出口走 _alerts.push 的装配门:URL 未配 = 不出网也照记节律
+    (注释声明的行为,真断言防回退)。"""
+    monkeypatch.delenv("IP_RADAR_ALERT_URLS", raising=False)
+    monkeypatch.delenv("IP_RADAR_DISK_FREE_ALERT_PCT", raising=False)   # 修批 S-9:低于缺省线才能判到
+    assert _alerts.check_disk_free(
+        NOW, data_dir=DATA_DIR, disk_usage_fn=lambda _: _usage(100, 5)) is True
+    assert _marked_rows(alerts_db) == 1            # push False 仍 mark(daily_digest_tick 同律)

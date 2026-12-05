@@ -2,9 +2,10 @@
 docs/research/2026-10-18-rdns-abuse-contact-rescan.md)。
 
 RIPE NCC / AFRINIC 注册库全量 dump(RPSL 文本 gz,夜更免费免登录):
-    ripe    https://ftp.ripe.net/ripe/dbase/ripe.db.gz       352MB,22:19 UTC
+    ripe    https://ftp.ripe.net/ripe/dbase/ripe.db.gz       377MB(2026-12-05
+            实测 377,330,027B;重扫档 352MB 系 10-18 旧值),22:19 UTC
     afrinic https://ftp.afrinic.net/pub/dbase/afrinic.db.gz  10.5MB,00:05 UTC
-字段链(两遍流式解压):inetnum/inet6num(网段→CIDR 键:v4 范围形 +
+字段链(一遍流式解压,#902 合一原两遍):inetnum/inet6num(网段→CIDR 键:v4 范围形 +
 v6 前缀形 RFC 4012)→ abuse-c →
 role → abuse-mailbox(邮箱本体);country 弃(caida_asorg 判例:注册属性
 ≠ IP 属性)。
@@ -51,6 +52,11 @@ _BASE = {
 }
 # fail-closed 下限(重扫报告实测口径,余量 ≥2×;AFRINIC 最小实测全库)
 _MIN_NET_OBJECTS = {"ripe": 100_000, "afrinic": 1_000}
+
+# 缓冲绊线(#902 修批 P2-2):ripe 现状带 abuse-c 网段 723,305(2026-12-05
+# 实测),缓冲随该行数线性增长(约 450–520B/行)。超线说明行数大涨,缓冲
+# 内存随之超出既测档,fail-loud 留一条 warning 供运维复核,不阻断产键。
+_MAX_NET_BUFFER = 1_500_000
 
 # 本源消费的 RPSL 属性;过滤后对象 dict 有界(其余属性首值丢弃即足)。
 # org_name 扩展(rir-abuse-org,2026-10-18):org/inetnum 侧引用,
@@ -131,8 +137,9 @@ def _range_to_cidrs(range_str: str) -> list[str]:
 
 
 def _count_objects(p: Path) -> tuple[int, int]:
-    """流式解压计数(不整文件进内存,352MB gz):(inetnum/inet6num 对象数,
-    带 abuse-mailbox 的 role 数)。守卫与 harvest 同解析结构。"""
+    """流式解压计数(不整文件进内存,377MB gz,2026-12-05 实测):
+    (inetnum/inet6num 对象数,带 abuse-mailbox 的 role 数)。守卫与
+    harvest 同解析结构。"""
     nets = roles = 0
     with gzip.open(p, "rt", encoding="utf-8", errors="replace") as f:
         for obj in _iter_objects(f):
@@ -219,20 +226,30 @@ class RirAbuseSource(Source):
         )
 
     def harvest(self):
-        """目录内两文件 × 两遍流式 gzip → (cidr, Evidence)。
-        第 1 遍收 {nic-hdl: (abuse-mailbox, role-name)}(nic-hdl+
+        """目录内两文件 × 一遍流式 gzip(#902 合一,原两遍)→ (cidr, Evidence)。
+        单遍双产物:①解析表 {nic-hdl: (abuse-mailbox, role-name)}(nic-hdl+
         abuse-mailbox 双非空即收,role 对象名缺席为 None——真实 dump 存在
         无名 role;irt/person 不带 abuse-mailbox 自然不收,宁少算)与
         {organisation: org-name}(organisation 对象,org-name 非空才收);
-        第 2 遍 inetnum/inet6num 且带 abuse-c → 解析邮箱(解不出丢对象不
-        造槽)→ 网段值 → CIDR(范围形/前缀形两路)。org: 解析成功 →
-        Evidence.org_name,悬空引用只丢 org_name 不丢行(宁少算);descr
-        非空 → extra["descr"] 原样无损(不设槽);登记属性增收(abuse-
-        context 批,2026-10-18):contact_name(role 名)/notify(首个非空)
-        /created/last_modified(原样 ISO 串,展示截断归前端)/mnt_by
-        (全值列表)均入 extra 乘客,不设槽不进融合数学;键空间准入不变
-        ——仍由 abuse-c 解析驱动(宁少算/no-bloat)。v6 由写入侧按 ':'
-        双族分派。"""
+        ②inetnum/inet6num 且带 abuse-c 的行先缓冲(#902:role/organisation
+        在 dump 内可在网段任意位置之后,nic-hdl 未读到时解不出邮箱,故
+        网段只缓存登记属性、扫完再产键,行为同改前两遍制),解析邮箱
+        (解不出丢对象不造槽)→ 网段值 → CIDR(范围形/前缀形两路)。
+        缓冲内存实测(2026-12-05,ripe.db.gz 377MB gz → 6.23GB 文本,带
+        abuse-c 网段 723,305 个):去重池后 tracemalloc 峰值 276MB(rng
+        值逐行唯一、池命中率 0.000,修批 S-5 实测读数后不池;全量池化
+        形态 325MB RSS / 不池化 532MB)——换掉的是每周期整整一遍 62s
+        解压+解析,生产机 avail 63% 档位下可容纳;重建子进程独占期短。
+        缓冲随 abuse-c 行数线性增长(约 450–520B/行,超 1,500,000 行有
+        warning 绊线);重建内存阀门不覆盖扫描段,写库段检查点读数含
+        缓冲,起跑 avail 12%–27% 时可能压到 8% 线等窗口(修批 P2-2)。
+        org: 解析成功 → Evidence.org_name,悬空引用只丢 org_name 不丢行
+        (宁少算);descr 非空 → extra["descr"] 原样无损(不设槽);登记
+        属性增收(abuse-context 批,2026-10-18):contact_name(role 名)/
+        notify(首个非空)/created/last_modified(原样 ISO 串,展示截断归
+        前端)/mnt_by(全值列表)均入 extra 乘客,不设槽不进融合数学;
+        键空间准入不变——仍由 abuse-c 解析驱动(宁少算/no-bloat)。v6 由
+        写入侧按 ':' 双族分派。"""
         if not self._path.exists():
             return
         for reg in _BASE:
@@ -242,6 +259,22 @@ class RirAbuseSource(Source):
                 continue
             handles: dict[str, tuple[str, str | None]] = {}
             orgs: dict[str, str] = {}    # {organisation-id: org-name}(org: 引用解析表)
+            # #902 单遍合一的字符串去重池(池存活一个文件,nets 缓冲引用它;
+            # created/last-modified/notify/abuse-c/org/netname/descr 重复度
+            # 高,池化实测命中 0.71–0.99;rng 逐行唯一、命中 0.000(修批
+            # S-5 实测读数,dev/902/pool_hit.py),独值入池只添 dict 条目
+            # 开销不省字节,不池;全量池化形态峰值 325MB→不池化 532MB)
+            pool: dict[str, str] = {}
+
+            def _sh(v: str | None) -> str | None:
+                return None if v is None else pool.setdefault(v, v)
+
+            # 带 abuse-c 的网段行缓冲(9 元组,恰为产键所需字段;文件序 =
+            # 改前第 2 遍产出序,重复 nic-hdl 后写覆盖语义也与改前一致——
+            # 缓冲行在扫描完成后才解析邮箱,用的必是全表终值)
+            nets: list[tuple[str, str, str | None, str | None, str | None,
+                             str | None, list[str] | None, str | None,
+                             str | None]] = []
             with gzip.open(p, "rt", encoding="utf-8", errors="replace") as f:
                 for obj in _iter_objects(f):
                     hdl, mbox = obj.get("nic-hdl"), obj.get("abuse-mailbox")
@@ -253,40 +286,49 @@ class RirAbuseSource(Source):
                                          obj.get("org-name"))
                         if org_id and oname:
                             orgs[org_id] = oname
-            with gzip.open(p, "rt", encoding="utf-8", errors="replace") as f:
-                for obj in _iter_objects(f):
                     rng = obj.get("inetnum") or obj.get("inet6num")
-                    hdl = obj.get("abuse-c")
-                    if not rng or not hdl:
-                        continue
-                    mbox, cname = handles.get(hdl, (None, None))
-                    if not mbox:
-                        continue
-                    extra = {"registry": reg, "abuse_c": hdl}
-                    if cname:
-                        extra["contact_name"] = cname
-                    if obj.get("notify"):
-                        extra["notify"] = obj["notify"]
-                    if obj.get("created"):
-                        # 登记声明原样 ISO 串入库,展示截断归前端(无损)
-                        extra["created"] = obj["created"]
-                    if obj.get("last-modified"):
-                        extra["last_modified"] = obj["last-modified"]
-                    if obj.get("mnt-by"):
-                        # 多值属性全值列表(无损红线:不截断不取首)
-                        extra["mnt_by"] = list(obj["mnt-by"])
-                    if obj.get("netname"):
-                        extra["netname"] = obj["netname"]
-                    if obj.get("descr"):
-                        # descr 无损随行(红线:超长原样不截断,展示层自理)
-                        extra["descr"] = obj["descr"]
-                    # 宁少算:org: 悬空引用只丢 org_name(None 槽被 to_dict
-                    # 丢),行内 abuse_contact/descr 不受牵连
-                    org_name = orgs.get(obj["org"]) if obj.get("org") else None
-                    for cidr in _range_to_cidrs(rng):
-                        yield cidr, Evidence(
-                            verdict="",       # 弃权拼写(R17A-1):信息位不指控
-                            abuse_contact=mbox,
-                            org_name=org_name,
-                            extra=dict(extra),
-                        )
+                    if rng and obj.get("abuse-c"):
+                        nets.append((rng, _sh(obj["abuse-c"]),
+                                     _sh(obj.get("org")), _sh(obj.get("notify")),
+                                     _sh(obj.get("created")),
+                                     _sh(obj.get("last-modified")),
+                                     obj.get("mnt-by"), _sh(obj.get("netname")),
+                                     _sh(obj.get("descr"))))
+            if len(nets) > _MAX_NET_BUFFER:
+                logger.warning(
+                    f"rir_abuse/{reg}: buffered {len(nets)} abuse-c rows "
+                    f"(>{_MAX_NET_BUFFER}) — buffer memory grows linearly "
+                    f"(~0.5KB/row), re-check headroom before next refresh")
+            for (rng, hdl, org, notify, created, last_mod, mnt_by,
+                 netname, descr) in nets:
+                mbox, cname = handles.get(hdl, (None, None))
+                if not mbox:
+                    continue
+                extra = {"registry": reg, "abuse_c": hdl}
+                if cname:
+                    extra["contact_name"] = cname
+                if notify:
+                    extra["notify"] = notify
+                if created:
+                    # 登记声明原样 ISO 串入库,展示截断归前端(无损)
+                    extra["created"] = created
+                if last_mod:
+                    extra["last_modified"] = last_mod
+                if mnt_by:
+                    # 多值属性全值列表(无损红线:不截断不取首)
+                    extra["mnt_by"] = list(mnt_by)
+                if netname:
+                    extra["netname"] = netname
+                if descr:
+                    # descr 无损随行(红线:超长原样不截断,展示层自理)
+                    extra["descr"] = descr
+                # 宁少算:org: 悬空引用只丢 org_name(None 槽被 to_dict
+                # 丢),行内 abuse_contact/descr 不受牵连
+                org_name = orgs.get(org) if org else None
+                for cidr in _range_to_cidrs(rng):
+                    yield cidr, Evidence(
+                        verdict="",       # 弃权拼写(R17A-1):信息位不指控
+                        abuse_contact=mbox,
+                        org_name=org_name,
+                        extra=dict(extra),
+                    )
