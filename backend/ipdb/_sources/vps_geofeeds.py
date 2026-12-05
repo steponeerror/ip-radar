@@ -41,7 +41,7 @@ import time
 from pathlib import Path
 
 from .._evidence import Evidence
-from .._source_base import Source
+from .._source_base import Source, error_tail
 from .._types import SourceHealth
 from ._download import CancelToken, CancelledError
 from ._freshness import feed_health, newest_mtime
@@ -140,7 +140,8 @@ class VpsGeofeedsSource(Source):
         self._path = data_dir / "vps_geofeeds"   # directory, not file
         # 最近一次 download 的失败家(商家名;空列表 = 全绿)——scheduler
         # 消费:非空 = done 但部分失败 → backoff 重试而非 +stale_days
-        # (cloud_ranges 同款信号,_source_base SA-F1)。
+        # (cloud_ranges 同款信号,_source_base SA-F1)。#880:错误尾摘随
+        # 家名记入 last_partial_errors(每轮 download 覆写,同轮语义)。
         self.last_partial_failure: list[str] = []
 
     def download(self, token: CancelToken | None = None) -> None:
@@ -156,6 +157,7 @@ class VpsGeofeedsSource(Source):
         failed 记账(cn_isp 同判例:折进去 = 吞取消)。"""
         self._path.mkdir(parents=True, exist_ok=True)
         failed: list[str] = []
+        self.last_partial_errors = {}
         for provider, url, filename, _asn in _FEEDS:
             if token is not None and token.is_cancelled():
                 raise CancelledError(f"{self.name} download cancelled")
@@ -171,6 +173,7 @@ class VpsGeofeedsSource(Source):
                 raise
             except Exception as e:
                 failed.append(provider)
+                self.last_partial_errors[provider] = error_tail(e)
                 logger.warning(
                     f"vps_geofeeds: {provider} download failed "
                     f"({filename}): {e} — keeping existing intermediate")

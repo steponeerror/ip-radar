@@ -185,6 +185,86 @@ def test_error_families_observable(mod, ops_env):
                     "src_c": "timeout", "src_d": "download"}
 
 
+# ══ done-但-部分失败(#880)═══════════════════════════════════════
+
+def _done_td(source="vps_geofeeds", partial=None, errors=None, **over):
+    """done 终态快照(to_dict 形状,含 #880 partial 两键)。"""
+    td = {"id": "t1", "source": source, "host": "h", "state": "done",
+          "error": None, "error_code": None, "batch_id": None,
+          "received": 0, "total": 0,
+          "partial_failure": partial, "partial_errors": errors or {}}
+    td.update(over)
+    return td
+
+
+def test_partial_done_creates_medium_item_with_family(mod, ops_env):
+    """done-但-部分失败 → 每错误族一条 medium(http_403 单列);
+    不进整源连败计数(severity 不随轮次升高,高危票留给整源失败)。"""
+    det = mod.make_download_fail_detector()
+    det(_done_td(partial=["InterServer"],
+                 errors={"InterServer": "HTTP Error 403: Forbidden"}))
+    [fm] = _read_items(ops_env)
+    assert fm["dedup_key"] == {"source": "vps_geofeeds",
+                               "probe_class": "download",
+                               "error_signature": "http_403"}
+    assert fm["severity"] == "medium"
+    assert fm["cause_group"] == "download_failure"
+    assert fm["action"] == "retry_download"
+    assert fm["evidence"]["partial_feeds"] == ["InterServer"]
+    assert fm["evidence"]["errors"] == {
+        "InterServer": "HTTP Error 403: Forbidden"}
+
+
+def test_partial_done_families_split(mod, ops_env):
+    """两家不同错误族 → 两条(换族 = 新事实开新条目);同族合并一条。"""
+    det = mod.make_download_fail_detector()
+    det(_done_td(partial=["A", "B", "C"],
+                 errors={"A": "HTTP Error 403: Forbidden",
+                         "B": "<urlopen error timed out>",
+                         "C": "HTTP Error 503: after 403"}))
+    fms = _read_items(ops_env)
+    sigs = {f["dedup_key"]["error_signature"] for f in fms}
+    assert sigs == {"http_403", "timeout", "http_5xx"}
+    by_sig = {f["dedup_key"]["error_signature"]: f for f in fms}
+    assert by_sig["http_403"]["evidence"]["partial_feeds"] == ["A"]
+
+
+def test_partial_done_same_family_idempotent_stays_medium(mod, ops_env):
+    """同一家同一族连轮 partial → 条目库去重不双开;severity 恒 medium
+    (partial 不进整源连败计数,连轮不升级 high)。"""
+    det = mod.make_download_fail_detector()
+    det(_done_td(id="t1", partial=["InterServer"],
+                 errors={"InterServer": "HTTP Error 403: Forbidden"}))
+    det(_done_td(id="t2", partial=["InterServer"],
+                 errors={"InterServer": "HTTP Error 403: Forbidden"}))
+    det(_done_td(id="t3", partial=["InterServer"],
+                 errors={"InterServer": "HTTP Error 403: Forbidden"}))
+    fms = _read_items(ops_env)
+    assert len(fms) == 1
+    assert fms[0]["severity"] == "medium"
+
+
+def test_partial_done_no_recovery_and_streak_still_resets(
+        mod, ops_env, items_mod, monkeypatch):
+    """partial done 不推 source_recovered(坏家还挂着不是恢复);
+    但整源连败计数照旧清零(done 语义不变,下次整源失败重计 1)。"""
+    from ipdb import _ops_notify
+    calls: list[str] = []
+    monkeypatch.setattr(_ops_notify, "source_recovered",
+                        lambda s, **k: calls.append(s) or [])
+    det = mod.make_download_fail_detector()
+    det(_fail_td(id="t1", error="HTTP Error 503: Service Unavailable"))  # 整源连败 1
+    det(_done_td(id="t2", partial=["InterServer"],
+                 errors={"InterServer": "HTTP Error 403: Forbidden"}))
+    assert calls == [], "partial done 不是恢复,不推 source_recovered"
+    det(_fail_td(id="t3", error="HTTP Error 503: Service Unavailable"))  # 重计连败 1
+    fms = _read_items(ops_env)
+    assert len(fms) == 2    # 整源失败条目(http_5xx)+ partial 条目(http_403)并存
+    whole = [f for f in fms
+             if f["evidence"].get("consecutive_failures") is not None]
+    assert whole and whole[-1]["evidence"]["consecutive_failures"] == 1
+
+
 # ══ 超龄探测器 ═════════════════════════════════════════════════════════
 
 class _FakeSource:
@@ -389,6 +469,41 @@ def test_manager_with_real_detector_item_appears_immediately(mod, ops_env):
     [fm] = _wait_items(ops_env)                     # 条目随终态收口即时落盘
     assert fm["dedup_key"]["source"] == "spamhaus_drop"
     assert fm["action"] == "retry_download"
+
+
+class _PartialTaskSource(_FakeTaskSource):
+    """聚合源形(#880):download 部分容忍,失败家记 last_partial_
+    failure/last_partial_errors(每轮覆写,vps_geofeeds 同款)。"""
+
+    def __init__(self, name):
+        super().__init__(name, fail=False)
+        self.last_partial_failure = ["InterServer"]
+        self.last_partial_errors = {"InterServer": "HTTP Error 403: Forbidden"}
+
+
+def test_terminal_snapshot_carries_partial_failure(mod, ops_env):
+    """#880 任务面契约:download 成功返回后 partial 两键随终态快照出海,
+    探测器由此产条;整源失败路径 partial_failure 恒 None(全败 raise)。"""
+    mgr = _make_manager([_PartialTaskSource("vps_geofeeds"),
+                         _FakeTaskSource("all_dead", fail=True)])
+    seen = []
+    mgr.on_terminal = seen.append
+    mgr.enqueue_batch(["vps_geofeeds", "all_dead"])
+    snap = _wait_terminal(mgr)
+    states = {t["source"]: t["state"] for t in snap["tasks"]}
+    assert states == {"vps_geofeeds": "done", "all_dead": "failed"}
+    by_src = {td["source"]: td for td in seen}
+    assert by_src["vps_geofeeds"]["partial_failure"] == ["InterServer"]
+    assert by_src["vps_geofeeds"]["partial_errors"] == {
+        "InterServer": "HTTP Error 403: Forbidden"}
+    assert by_src["all_dead"]["partial_failure"] is None
+    # 探测器经此快照即时产条(spec #152 验收面同型)
+    mgr2 = _make_manager([_PartialTaskSource("vps_geofeeds")])
+    mgr2.on_terminal = mod.make_download_fail_detector()
+    mgr2.enqueue_one("vps_geofeeds")
+    _wait_terminal(mgr2)
+    [fm] = _wait_items(ops_env)
+    assert fm["evidence"]["partial_feeds"] == ["InterServer"]
 
 
 # ══ scheduler on_scan 旁挂 ═════════════════════════════════════════════

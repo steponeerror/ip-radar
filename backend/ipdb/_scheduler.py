@@ -353,8 +353,11 @@ class RefreshScheduler:
                 # of clearing it, so the dead feeds keep the 1h..12h retry
                 # pacing instead of waiting out the full stale period (spec
                 # 2026-10-02 §2.3 self-heal; final-review Important #1).
+                # #880:done 任务 task_error 恒空 → 原因改取部分失败信号,
+                # 告警文案带上坏家名(「(InterServer: HTTP Error 403…)」)。
                 self._escalate_backoff(name, now, kind="download",
-                                       error=self._task_error_tail(task_id))
+                                       error=self._task_error_tail(task_id)
+                                       or self._partial_error_tail(source))
             elif self._needs_rebuild_of(source):
                 # 2026-10-14 demo 五源自增强环:mtime 前进(下载成功)但 ptr
                 # 未推进(rebuild 被 memory valve 卡住/纪元冻结)= 完整性未
@@ -407,8 +410,10 @@ class RefreshScheduler:
                 # guard). Dir-shaped multi-feed sources (cloud_ranges) with
                 # any landed feed take the mtime-advanced branch above.
                 # 部分挂 = 下载相位失败 → kind=download(2026-10-17 裁定)。
+                # #880:原因尾摘带坏家名(同上方 mtime-advanced 分支)。
                 self._escalate_backoff(name, now, kind="download",
-                                       error=self._task_error_tail(task_id))
+                                       error=self._task_error_tail(task_id)
+                                       or self._partial_error_tail(source))
             elif self._manager.task_rebuild_only(task_id):
                 # rebuild-only 车道(2026-10-14 收敛批):mtime 不变是预期
                 # (没下载)。收敛(needs_rebuild 翻 False)→ 清退避 —— 内容
@@ -461,6 +466,21 @@ class RefreshScheduler:
         (task_error),不新起进程不翻日志。"""
         err = self._manager.task_error(task_id) or ""
         return " ".join(err.split())[:200]
+
+    def _partial_error_tail(self, source) -> str:
+        """#880:done-但-部分失败的告警原因——一句话定位坏的是哪一家
+        (「InterServer: HTTP Error 403: Forbidden」形;无错误尾摘的家
+        只报名)。done 任务的 task_error 恒空(_tasks.task_error 对 done
+        返回 None),家名/尾摘只能从源对象的部分失败信号取:
+        _partial_failure_of(名清单)+ last_partial_errors(名 → 尾摘,
+        每轮 download 重写)。折叠/截断同 _task_error_tail 式。"""
+        names = self._partial_failure_of(source) or []
+        errors = getattr(source, "last_partial_errors", None) or {}
+        parts = []
+        for n in names:
+            tail = " ".join(str(errors.get(n, "")).split())[:200]
+            parts.append(f"{n}: {tail}" if tail else str(n))
+        return "; ".join(parts)
 
     @staticmethod
     def _partial_failure_of(source) -> Optional[list]:

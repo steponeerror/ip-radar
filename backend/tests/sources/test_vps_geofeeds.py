@@ -293,6 +293,7 @@ def test_download_full_green_writes_all(tmp_path: Path, http_routes):
     assert sorted(p.name for p in d.iterdir()) == sorted(_FILE_OF.values())
     assert (d / _FILE_OF["Contabo"]).read_text().startswith("2400:d321::/32")
     assert s.last_partial_failure == []
+    assert s.last_partial_errors == {}         # 全绿 = 错误尾摘也清(#880)
 
 
 def test_download_html_error_page_keeps_old_file(tmp_path: Path, http_routes):
@@ -313,6 +314,11 @@ def test_download_html_error_page_keeps_old_file(tmp_path: Path, http_routes):
     assert old.read_bytes() == b"PREVIOUS INTERMEDIATE"
     assert old.stat().st_mtime_ns == old_mtime
     assert s.last_partial_failure == [victim]
+    # #880:错误尾摘随家名记录(空白折叠 + 截 200,告警/探测器消费面)
+    tail = s.last_partial_errors[victim]
+    assert tail and tail == " ".join(tail.split()) and len(tail) <= 200
+    assert "likely an error" in tail           # 守卫 raise 的错误文本在尾摘里
+    assert set(s.last_partial_errors) == {victim}
     assert not list(d.glob("*.dl"))           # scratch 清干净
     # 其余家照常落地
     assert (d / _FILE_OF["Contabo"]).exists()

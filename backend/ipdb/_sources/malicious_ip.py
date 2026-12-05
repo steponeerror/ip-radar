@@ -19,7 +19,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from .._evidence import Evidence
-from .._source_base import Source
+from .._source_base import Source, error_tail
 from ._download import CancelToken, CancelledError
 
 logger = logging.getLogger(__name__)
@@ -63,6 +63,7 @@ class MaliciousIPSource(Source):
         self._data_dir.mkdir(parents=True, exist_ok=True)
         union: set[str] = set()
         failed: list[str] = []
+        self.last_partial_errors = {}
         for shard in _SHARDS:
             if token is not None and token.is_cancelled():
                 raise CancelledError(f"{self.name} download cancelled")
@@ -75,10 +76,12 @@ class MaliciousIPSource(Source):
                 raise
             except Exception as e:
                 failed.append(shard)
+                self.last_partial_errors[shard] = error_tail(e)
                 logger.warning(f"Failed to download {shard}: {e}")
                 continue
             if not data.strip():    # 200-OK 空响应同属失败片(firehol 同款空检)
                 failed.append(shard)
+                self.last_partial_errors[shard] = "empty response"
                 logger.warning(f"Empty response for {shard}")
                 continue
             for line in data.decode("utf-8", errors="replace").splitlines():

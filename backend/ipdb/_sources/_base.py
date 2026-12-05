@@ -41,6 +41,14 @@ logger = logging.getLogger(__name__)
 # curl -A(健康轮探测;shell 不能 import,改值要同步)。
 DEFAULT_USER_AGENT = "ip-lookup-tool/1.0"
 
+
+def error_tail(e) -> str:
+    """单家 feed 失败的错误尾摘(#880 告警/探测器证据面):空白折叠 +
+    截 200 字(_tasks._task_error_tail 同式——告警体按行 join 不得炸行)。
+    落 source.last_partial_errors,消费面 = scheduler _partial_error_tail
+    (Lark 文案带家名)与 _ops_detectors(错误族 http_403 等单列)。"""
+    return " ".join(str(e).split())[:200]
+
 # 字典化源允许用 batched 写法的白名单(#704 PR3b')。规则:内联源
 # (intern_payloads = False)翻 batched 不需要进名单;字典化源原则不翻,
 # 理由三条(实测出处:docs/reports/2026-11-29-lookup-parallel/658/
@@ -205,6 +213,9 @@ class SourceBase:
         # 消费(done-但-部分失败 → backoff 封顶重试,spec §2.3)。
         # cloud_ranges 在自己 __init__ 里重复声明同名属性,赋值覆写零冲突。
         self.last_partial_failure: list[str] = []
+        # #880:同轮失败家的错误尾摘(家名 → 尾摘,与上面清单同轮覆写;
+        # 空字典 = 全绿或该源未接尾摘记录)。消费面见 error_tail 注。
+        self.last_partial_errors: dict[str, str] = {}
 
     # ── reader/disjoint 配对槽(#630)──
     # 为什么是槽:query 原先先读 _reader 再读 _disjoint,load/重试分两次写,

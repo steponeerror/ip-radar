@@ -126,16 +126,28 @@ class Task:
     # raw 已最新时跳过 download 直进 loading。刻意不入 to_dict:前端照旧
     # 显示 loading,无新契约。
     _rebuild_only: bool = False
+    # #880:部分失败快照(聚合源多 feed 整体 done 但有家挂了)。_run_task
+    # 在 download 成功返回后从 source.last_partial_failure / last_partial_
+    # errors 抄进任务面(每轮 download 结束覆写,读到的恒为本轮);失败/
+    # 取消路径不抄(全败 raise 走 failed 链,CancelledError 无证据)。终态
+    # done 时 _ops_detectors 经 to_dict() 快照消费产 medium 条——高危连败
+    # 计数留给整源失败。rebuild-only 车道跳过 download,两字段保持缺省。
+    partial_failure: Optional[list] = None
+    partial_errors: dict = field(default_factory=dict)
     # Idempotency guard for _settle: a terminal task can be settled from two
     # places (cancel()'s _settle and _run_task's finally _settle) when cancel
     # races dispatch. Without this flag, both calls increment batch.done (#1).
     _settled: bool = False
 
     def to_dict(self) -> dict:
+        # partial_failure/partial_errors(#880)只加键:探测器消费面;SSE/
+        # 前端多收两个键,未知键照旧忽略。
         return {"id": self.id, "source": self.source_name, "host": self.host,
                 "state": self.state, "error": self.error,
                 "error_code": self.error_code, "batch_id": self.batch_id,
-                "received": self.received, "total": self.total}
+                "received": self.received, "total": self.total,
+                "partial_failure": self.partial_failure,
+                "partial_errors": self.partial_errors}
 
 
 @dataclass
@@ -1180,6 +1192,13 @@ class UpdateManager:
                     if task.state != "cancelled":
                         self._set_state(task, "cancelled")
                     return
+                # #880:download 成功返回后的部分失败快照进任务面(见 Task.
+                # partial_failure 注)。done 终态时探测器消费;失败路径不走到这
+                # (全败 raise 在上方 except),cancelled 已在上方返回。
+                pf = getattr(source, "last_partial_failure", None)
+                task.partial_failure = list(pf) if pf else None
+                task.partial_errors = dict(
+                    getattr(source, "last_partial_errors", None) or {})
             task.received = task.total = 0
             self._set_state(task, "loading")
             self._prog[task.id] = (0.0, -1)

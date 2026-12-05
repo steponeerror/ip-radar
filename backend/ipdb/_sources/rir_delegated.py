@@ -24,7 +24,7 @@ from pathlib import Path
 import ipaddress
 
 from .._evidence import Evidence
-from .._source_base import Source
+from .._source_base import Source, error_tail
 from ._base import DEFAULT_USER_AGENT
 from ._download import download_file
 
@@ -145,6 +145,7 @@ class RirDelegatedSource(Source):
         """
         self._path.mkdir(parents=True, exist_ok=True)
         self.last_partial_failure = []
+        self.last_partial_errors = {}
         for reg, url in _BASE.items():
             dest = self._path / f"{reg}.txt"
             scratch = dest.with_name(dest.name + ".dl")
@@ -163,6 +164,7 @@ class RirDelegatedSource(Source):
             except Exception as e:
                 scratch.unlink(missing_ok=True)
                 self.last_partial_failure.append(reg)
+                self.last_partial_errors[reg] = error_tail(e)
                 logger.warning(f"rir_delegated/{reg} download failed: {e}")
         if len(self.last_partial_failure) == len(_BASE):
             raise RuntimeError(
