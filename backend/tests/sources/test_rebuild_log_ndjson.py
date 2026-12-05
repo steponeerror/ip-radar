@@ -194,7 +194,7 @@ def test_download_failed_rows_fields_and_throttle(tmp_path, monkeypatch):
 
     import ipdb._rebuild_log as rl
 
-    monkeypatch.setattr(rl, "_recent_failures", {})   # 节流态按用例隔离
+    rl._recent_failures.clear()   # 节流态按用例隔离(直清不加 patch,#557 基线棘轮)
     _run_one_download_failure(tmp_path, monkeypatch,
                               _FailSource(ConnectionError("refused")))
     log = tmp_path / LOG_NAME
@@ -245,7 +245,7 @@ def test_download_failed_append_blowup_does_not_break_task(
     append_download_failed 本身炸也不穿出任务收尾,任务照常落 failed。"""
     import ipdb._rebuild_log as rl
 
-    monkeypatch.setattr(rl, "_recent_failures", {})
+    rl._recent_failures.clear()
 
     def _boom(_entry):
         raise ImportError("no rebuild log")
