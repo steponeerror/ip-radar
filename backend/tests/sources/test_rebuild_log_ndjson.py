@@ -678,3 +678,32 @@ def test_wholesale_real_rir_delegated_all_raise(tmp_path, monkeypatch):
     assert all(r["partial"] is True and r["store"] == "rir_delegated.lmdb"
                for r in feed_rows.values())
     assert all(r["error_tail"] == "boom rir" for r in feed_rows.values())
+
+
+class _StaleListSource(_FailSource):
+    """OSError 路径形态(修批 P2-1 守卫钉):上一轮的残留清单在构造期
+    静态挂在源上,本轮 download 在覆写清单之前就炸(mkdir 失败/盘满/
+    旧文件读取同形)→ 挂点读到的清单对象 == _pf0 基线 → 零行,不拿
+    旧账当本轮真因(回声不是印证)。download 继承 _FailSource(直接
+    raise,不覆写清单)。"""
+
+    def __init__(self, exc, failing, errors=None, name="stalesrc"):
+        super().__init__(exc, name=name)
+        self.last_partial_failure = list(failing)
+        self.last_partial_errors = dict(errors or {})
+
+
+def test_wholesale_stale_list_not_relogged(tmp_path, monkeypatch):
+    """#920 修批 P2-1 守卫钉:挂点读到的清单对象未变(残留)→ 恰 1 行
+    任务级、零单家行 —— 守卫去掉(_pf is not _pf0 判断删掉)本用例红。"""
+    src = _StaleListSource(ConnectionError("disk full"), failing=("stale",),
+                           errors={"stale": "old round tail"})
+    _run_one_download_failure(tmp_path, monkeypatch, src)
+    log = tmp_path / LOG_NAME
+    (row,) = _wait_rows(log, 1)
+    # 轮询 0.5 秒行数保持 1(单家行若被误落会晚于任务级行半拍)。
+    deadline = time.monotonic() + 0.5
+    while time.monotonic() < deadline:
+        assert len(_read_entries(log)) == 1
+        time.sleep(0.05)
+    assert "partial" not in row
