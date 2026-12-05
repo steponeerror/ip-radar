@@ -1,6 +1,7 @@
 """Cancel-aware atomic download helper shared by file-backed sources."""
 import logging
 import os
+import re
 import threading
 import urllib.request
 from pathlib import Path
@@ -23,6 +24,17 @@ def redact_url(url: str) -> str:
     if parts.query:
         redacted += "?q=REDACTED"
     return redacted
+
+
+def redact_url_in_text(text: str) -> str:
+    """文本里出现的每个完整 URL 逐个过 redact_url(#922):双 URL 源 v4
+    挂时 last_partial_errors 尾摘在源侧自脱敏——异常串可能带完整下载
+    URL,token 可藏在 query;正则与 _tasks.py rebuild-log 尾摘脱敏
+    (#916)同款,消费端再过一遍是防御性重复(输出 "…?q=REDACTED"
+    已是 redact_url 不动点,幂等)。redact_url 本身只吃裸 URL:嵌在
+    句中的 URL 经 urlsplit 解析不出 scheme 会原样漏过,必须先按
+    https?://\S+ 切出再逐个打码。"""
+    return re.sub(r"https?://\S+", lambda m: redact_url(m.group(0)), text)
 
 
 def _mask_secret(url: str, secret: str | None) -> str:

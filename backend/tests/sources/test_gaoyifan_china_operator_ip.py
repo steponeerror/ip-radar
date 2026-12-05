@@ -10,6 +10,8 @@ bad-line 断言用显式合成守卫行(测试内标注,不冒充实抓)。
 """
 from pathlib import Path
 
+import pytest
+
 from ipdb._sources.gaoyifan_china_operator_ip import GaoyifanChinaOperatorIPSource
 
 
@@ -138,3 +140,28 @@ def test_download_joins_v4_v6_and_keeps_old_on_v6_fail(tmp_path: Path, monkeypat
     assert src.last_partial_failure == ["china.txt"]
     assert src._path.read_text(encoding="utf-8").splitlines() == \
         _V4_LINES + [_V6_LINE]
+
+
+def test_v4_failure_records_redacted_error_tail(tmp_path: Path, monkeypatch):
+    """#922:china.txt 那路挂(raise 路径)时尾摘也随家名记入且完整 URL
+    已脱敏——#916/#920 起任务面对部分失败逐家落卷,全挂时单家行的
+    error_tail 不再恒 None。"""
+    src = GaoyifanChinaOperatorIPSource(data_dir=tmp_path)
+
+    def fail_v4(url, *a, **k):
+        raise RuntimeError(
+            "HTTP Error 403: Forbidden "
+            "https://raw.githubusercontent.com/gaoyifan/china-operator-ip/"
+            "ip-lists/china.txt?token=SECRET")
+
+    monkeypatch.setattr(src, "_http_get", fail_v4)
+    with pytest.raises(RuntimeError):
+        src.download()
+    assert src.last_partial_failure == ["china.txt"]
+    tail = src.last_partial_errors["china.txt"]
+    # 尾摘非空(#922 主体):没有这行断言即红(KeyError)。
+    assert tail
+    # 脱敏:token/query 不落,redact_url 保留 scheme+host+path。
+    assert "SECRET" not in tail
+    assert "china.txt?token=SECRET" not in tail
+    assert "?q=REDACTED" in tail
