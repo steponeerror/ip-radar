@@ -30,7 +30,10 @@ def test_login_wrong_password_envelope(auth_client):
     r = auth_client.post("/api/auth/jwt/login",
                          data={"username": "admin@ipradar.local", "password": "nope"})
     assert r.status_code == 400
-    assert r.json()["error"]["code"]  # 信封;具体码以实现为准
+    assert r.json()["error"]["code"] == "bad_request"  # 状态映射不变(#885 只翻 message)
+    # fastapi-users detail 是库枚举,str() 形态是 "ErrorCode.LOGIN_BAD_CREDENTIALS";
+    # _http_error_handler(#885 T2)只把 message 翻成可读句,不带库前缀
+    assert r.json()["error"]["message"] == "email or password is incorrect"
 
 
 def test_admin_endpoints_503_when_unconfigured(tmp_path, monkeypatch):

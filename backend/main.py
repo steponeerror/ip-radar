@@ -529,6 +529,13 @@ _HTTP_FALLBACK_CODE = {
     501: "not_implemented", 503: "not_ready",
 }
 
+# fastapi_users.router.common.ErrorCode 的 LOGIN_* 成员名 → 可读 message
+# (#885 T2 后半;key 是成员 .name,value 即信封 message,前端 #885 再翻两语)
+_LOGIN_DETAIL_MESSAGE = {
+    "LOGIN_BAD_CREDENTIALS": "email or password is incorrect",
+    "LOGIN_USER_NOT_VERIFIED": "account email is not verified",
+}
+
 
 def _reason_code(headers: dict | None):
     """X-IPRadar-Reason 头 → (语义码, retry_after);无头返回 None。"""
@@ -561,8 +568,16 @@ async def _http_error_handler(request, exc: StarletteHTTPException):
                 retry_after = int(ra)
             except ValueError:
                 retry_after = None  # HTTP-date 形式不解析,只留头
-    message = str(exc.detail) if exc.detail else \
-        HTTPStatus(exc.status_code).phrase
+    # fastapi-users 抛 HTTPException(400, detail=ErrorCode.LOGIN_BAD_CREDENTIALS):
+    # detail 是库枚举成员,str() 序列化成 "ErrorCode.LOGIN_BAD_CREDENTIALS" 直出
+    # (#885 T2 后半:前端旧正则 /^LOGIN_[A-Z_]+$/ 漏过,库原话上屏)。只翻
+    # message 为可读句,状态码与 code(400→bad_request)不变;枚举成员有
+    # .name,str detail 没有该属性,据此区分两种形态。
+    detail_name = getattr(exc.detail, "name", None)
+    message = _LOGIN_DETAIL_MESSAGE.get(detail_name, None) if detail_name else None
+    if message is None:
+        message = str(exc.detail) if exc.detail else \
+            HTTPStatus(exc.status_code).phrase
     return JSONResponse(
         status_code=exc.status_code,
         content=envelope(code, message, retry_after=retry_after),

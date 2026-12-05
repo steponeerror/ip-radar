@@ -14,19 +14,26 @@ import { ThemeToggle } from "../components/ThemeToggle";
 import { LocaleSwitcher } from "../components/LocaleSwitcher";
 import type { AdminUserRead } from "../api";
 
-// 错误文案优先信封 message;429 换限流文案(retry_after 秒数);
-// fastapi-users 的 detail 是库枚举(如 LOGIN_BAD_CREDENTIALS),不进 UI。
-const FASTAPI_USERS_ENUM = /^LOGIN_[A-Z_]+$/;
+// 错误人话化(#885 D2,规范 D-05「禁裸抛错误 code:人话化 + title 保原文」、
+// B2 错误三件套「出了什么 + 为什么 + 下一步」):信封 message 一律不原样上屏。
+// fastapi-users 凭据错抛 HTTPException(400, detail=ErrorCode.LOGIN_BAD_CREDENTIALS)
+// ——detail 是库枚举成员,str() 序列化后常带 "ErrorCode." 前缀,旧正则
+// /^LOGIN_[A-Z_]+$/ 因此漏过把库原文拼给了用户;现按子串识别(两种形态都
+// 接住),其余未识别形态(422 validation_error、admin_disabled 等)兜底通用
+// 句 + 原文进 title。白名单制:后端没有已知的「可直接上屏」英文 message。
+const LOGIN_BAD_CREDENTIALS = /LOGIN_BAD_CREDENTIALS/;
 
-function loginErrorText(t: (k: string, v?: Record<string, string | number>) => string, r: LoginOutcome): string {
-  if (r.ok) return "";
+function loginErrorText(t: (k: string, v?: Record<string, string | number>) => string, r: LoginOutcome): { text: string; title?: string } {
+  if (r.ok) return { text: "" };
   if (r.code === "rate_limited") {
     return r.retryAfter != null
-      ? t("admin.loginRateLimited", { seconds: r.retryAfter })
-      : t("admin.loginFailed");
+      ? { text: t("admin.loginRateLimited", { seconds: r.retryAfter }) }
+      : { text: t("admin.loginErrorGeneric") };
   }
-  if (r.message && FASTAPI_USERS_ENUM.test(r.message)) return t("admin.loginFailed");
-  return r.message ? `${t("admin.loginFailed")}: ${r.message}` : t("admin.loginFailed");
+  if (r.message && LOGIN_BAD_CREDENTIALS.test(r.message)) {
+    return { text: t("admin.loginBadCredentials"), title: r.message };
+  }
+  return { text: t("admin.loginErrorGeneric"), title: r.message };
 }
 
 // 登录后的顶 tab 壳：品牌行(h1 + email/登出)→ sticky tab bar →
@@ -175,9 +182,12 @@ function AdminShell({ user, onLogout, onUnauthorized }: {
 export default function AdminPage() {
   const { t } = useI18n();
   const { user, loading, login, logout, handleUnauthorized } = useAdminSession();
-  const [email, setEmail] = useState(""); // 勿预填:公开 demo 不应泄露 admin 标识
+  const [email, setEmail] = useState(""); // 值不预填(公开 demo 不泄露 admin 标识);#885:placeholder 经 T2 裁定明示 admin@ipradar.local
   const [password, setPassword] = useState("");
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<{ text: string; title?: string } | null>(null);
+  // #885:空值就地提示(HIG entering-data「Dynamically validate field values」),不发请求
+  const [emailHint, setEmailHint] = useState(false);
+  const [passwordHint, setPasswordHint] = useState(false);
   const [busy, setBusy] = useState(false);
 
   if (loading) return <div className="py-20 text-center text-sm text-muted-foreground">{t("sources.pageLoading")}</div>;
@@ -193,8 +203,13 @@ export default function AdminPage() {
   const onSubmit = async (e: FormEvent) => {
     e.preventDefault();
     if (busy) return;
-    setBusy(true);
     setError(null);
+    const hasEmail = email.trim() !== "";
+    const hasPassword = password !== "";
+    setEmailHint(!hasEmail);
+    setPasswordHint(!hasPassword);
+    if (!hasEmail || !hasPassword) return; // 空值不发请求,就地提示
+    setBusy(true);
     const r = await login(email.trim(), password);
     if (!r.ok) setError(loginErrorText(t, r));
     setBusy(false);
@@ -215,24 +230,34 @@ export default function AdminPage() {
       <div className="mx-auto mt-10 max-w-sm">
         <form onSubmit={onSubmit} className="rounded-lg border border-zinc-800 bg-zinc-900/60 p-6">
           <label className="block text-xs text-muted-foreground" htmlFor="admin-email">{t("admin.email")}</label>
+          {/* #885 E5:autoFocus 属性选型——登录表单是登出态整页直出挂载(非弹窗),
+              挂载即聚焦一步到位,无需 effect/focus 库;Tab 不再先穿过头部按钮 */}
           <input
             id="admin-email"
             type="email"
             autoComplete="username"
+            placeholder="admin@ipradar.local"
+            autoFocus
+            aria-invalid={emailHint || undefined}
+            aria-describedby={emailHint ? "admin-email-hint" : undefined}
             value={email}
-            onChange={(e) => setEmail(e.target.value)}
+            onChange={(e) => { setEmail(e.target.value); setEmailHint(false); }}
             className="mt-1 w-full rounded-md border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-zinc-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           />
+          {emailHint && <p id="admin-email-hint" role="alert" className="mt-1 text-xs text-red-400">{t("admin.emailRequired")}</p>}
           <label className="mt-4 block text-xs text-muted-foreground" htmlFor="admin-password">{t("admin.password")}</label>
           <input
             id="admin-password"
             type="password"
             autoComplete="current-password"
+            aria-invalid={passwordHint || undefined}
+            aria-describedby={passwordHint ? "admin-password-hint" : undefined}
             value={password}
-            onChange={(e) => { setPassword(e.target.value); setError(null); }}
+            onChange={(e) => { setPassword(e.target.value); setPasswordHint(false); }}
             className="mt-1 w-full rounded-md border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-zinc-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           />
-          {error && <p role="alert" className="mt-3 text-xs text-red-400">{error}</p>}
+          {passwordHint && <p id="admin-password-hint" role="alert" className="mt-1 text-xs text-red-400">{t("admin.passwordRequired")}</p>}
+          {error && <p role="alert" title={error.title} className="mt-3 text-xs text-red-400">{error.text}</p>}
           <button
             type="submit"
             disabled={busy}

@@ -282,7 +282,8 @@ describe("AdminPage", () => {
     expect(screen.getByTitle("An ops round is running").closest("button")?.textContent).toContain("Operations");
   });
 
-  it("shows the login-failed message from the error envelope", async () => {
+  // #885:信封 message 不再原样上屏——未识别形态兜底通用句,原文进 title(D-05)
+  it("falls back to the generic login-failed text for unrecognized envelope messages, original kept in title", async () => {
     mockFetch
       .mockResolvedValueOnce(me401)
       .mockResolvedValueOnce({
@@ -291,26 +292,90 @@ describe("AdminPage", () => {
       });
     renderWithI18n(<AdminPage />);
     await screen.findByLabelText("Email");
+    fireEvent.change(screen.getByLabelText("Email"), { target: { value: "admin@ipradar.local" } });
     fireEvent.change(screen.getByLabelText("Password"), { target: { value: "wrong" } });
     fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
-    await waitFor(() => expect(screen.getByText(/Login failed/)).toBeTruthy());
-    expect(screen.getByText(/Bad credentials/)).toBeTruthy();
+    await waitFor(() => expect(screen.getByText("Login failed — please try again later")).toBeTruthy());
+    // 未识别的英文原话不直出;title 保原文(D-05「人话化 + title 保原文」)
+    expect(screen.queryByText(/Bad credentials/)).toBeNull();
+    expect(screen.getByRole("alert")).toHaveAttribute("title", "Bad credentials");
   });
 
-  it("hides the raw fastapi-users enum on wrong password (plain loginFailed text)", async () => {
+  // #885:凭据错人话化——fastapi-users detail 经 str() 序列化常带 "ErrorCode." 前缀,
+  // 旧正则 /^LOGIN_[A-Z_]+$/ 漏过原话上屏;两形态都接住,翻「邮箱或密码不对」
+  it("humanizes bad credentials, both enum shapes (ErrorCode.-prefixed and plain), raw never on screen", async () => {
+    for (const message of ["ErrorCode.LOGIN_BAD_CREDENTIALS", "LOGIN_BAD_CREDENTIALS"]) {
+      mockFetch
+        .mockResolvedValueOnce(me401)
+        .mockResolvedValueOnce({
+          ok: false, status: 400,
+          json: async () => ({ error: { code: "bad_request", message } }),
+        });
+      const { unmount } = renderWithI18n(<AdminPage />);
+      await screen.findByLabelText("Email");
+      fireEvent.change(screen.getByLabelText("Email"), { target: { value: "admin@ipradar.local" } });
+      fireEvent.change(screen.getByLabelText("Password"), { target: { value: "wrong" } });
+      fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+      await waitFor(() => expect(screen.getByText("Login failed: incorrect email or password")).toBeTruthy());
+      expect(screen.queryByText(/LOGIN_BAD_CREDENTIALS/)).toBeNull();
+      expect(screen.getByRole("alert")).toHaveAttribute("title", message);
+      unmount(); // 登录失败停在表单,无登出钮;卸载防两实例同屏(getByText 多命中)
+    }
+  });
+
+  // #885:422 request validation 也不直出英文原话,兜底通用句 + title 原文
+  it("shows the generic text for a 422 validation envelope instead of the raw English", async () => {
     mockFetch
       .mockResolvedValueOnce(me401)
       .mockResolvedValueOnce({
-        ok: false, status: 400,
-        json: async () => ({ error: { code: "bad_request", message: "LOGIN_BAD_CREDENTIALS" } }),
+        ok: false, status: 422,
+        json: async () => ({ error: { code: "validation_error", message: "request validation failed" } }),
       });
     renderWithI18n(<AdminPage />);
     await screen.findByLabelText("Email");
-    fireEvent.change(screen.getByLabelText("Password"), { target: { value: "wrong" } });
+    fireEvent.change(screen.getByLabelText("Email"), { target: { value: "admin@ipradar.local" } });
+    fireEvent.change(screen.getByLabelText("Password"), { target: { value: "x" } });
     fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
-    await waitFor(() => expect(screen.getByText(/Login failed/)).toBeTruthy());
-    // 库枚举不得泄漏到 UI(fastapi-users detail = LOGIN_BAD_CREDENTIALS)
-    expect(screen.queryByText(/LOGIN_BAD_CREDENTIALS/)).toBeNull();
+    await waitFor(() => expect(screen.getByText("Login failed — please try again later")).toBeTruthy());
+    expect(screen.queryByText(/request validation failed/)).toBeNull();
+    expect(screen.getByRole("alert")).toHaveAttribute("title", "request validation failed");
+  });
+
+  // #885:空邮箱/空密码就地提示,不发登录请求(HIG entering-data 动态校验)
+  it("shows an inline hint and sends no request when email is empty", async () => {
+    mockFetch.mockResolvedValueOnce(me401);
+    renderWithI18n(<AdminPage />);
+    await screen.findByLabelText("Email");
+    fireEvent.change(screen.getByLabelText("Password"), { target: { value: "x" } });
+    fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+    expect(screen.getByText("Enter your email")).toBeTruthy();
+    expect(screen.getByLabelText("Email")).toHaveAttribute("aria-invalid", "true");
+    expect(screen.getByLabelText("Email")).toHaveAttribute("aria-describedby", "admin-email-hint");
+    // 只发过 /api/users/me,登录端点未打
+    expect(mockFetch.mock.calls.every((c) => c[0] === "/api/users/me")).toBe(true);
+    expect(screen.queryByText("Login failed")).toBeNull();
+  });
+
+  it("shows an inline hint and sends no request when password is empty", async () => {
+    mockFetch.mockResolvedValueOnce(me401);
+    renderWithI18n(<AdminPage />);
+    await screen.findByLabelText("Email");
+    fireEvent.change(screen.getByLabelText("Email"), { target: { value: "admin@ipradar.local" } });
+    fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+    expect(screen.getByText("Enter your password")).toBeTruthy();
+    expect(screen.getByLabelText("Password")).toHaveAttribute("aria-invalid", "true");
+    expect(mockFetch.mock.calls.every((c) => c[0] === "/api/users/me")).toBe(true);
+  });
+
+  // #885 E5:邮箱框 placeholder 提示系统自动建的管理员账号;打开登录页初始焦点落邮箱框
+  it("email field has the admin placeholder and initial focus", async () => {
+    mockFetch.mockResolvedValueOnce(me401);
+    renderWithI18n(<AdminPage />);
+    const email = await screen.findByLabelText("Email");
+    expect(email).toHaveAttribute("placeholder", "admin@ipradar.local");
+    expect(email).toHaveAttribute("autocomplete", "username");
+    expect(screen.getByLabelText("Password")).toHaveAttribute("autocomplete", "current-password");
+    expect(document.activeElement).toBe(email);
   });
 
   it("shows the rate-limit message with retry seconds on 429", async () => {
@@ -322,6 +387,7 @@ describe("AdminPage", () => {
       });
     renderWithI18n(<AdminPage />);
     await screen.findByLabelText("Email");
+    fireEvent.change(screen.getByLabelText("Email"), { target: { value: "admin@ipradar.local" } });
     fireEvent.change(screen.getByLabelText("Password"), { target: { value: "wrong" } });
     fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
     await waitFor(() => expect(screen.getByText(/Too many attempts/)).toBeTruthy());
