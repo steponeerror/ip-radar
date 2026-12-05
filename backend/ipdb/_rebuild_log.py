@@ -7,13 +7,17 @@ committed 行(每条腿提交点的 epoch/键数/行数/计时,#670 落的 info 
 --delete-after 天然覆盖,无需另加备份清单;异地副本 RPO = 镜像节拍,
 镜像 rsync 撞上追加中的文件时尾部可能半行,读侧按忽略末尾坏行处理)。
 
-范围口径(2026-12-05 评审写实后扩,#910):持久化 committed 与
-下载失败两类事件。#905 只落 committed;下载失败类行(如 vps_geofeeds
-InterServer 403,「证据永不灭失」动机案例 #744 主题 23)此前仍只在
-容器日志(容器 recreate 即失、150MB 轮转后也失),#910 起经
-append_download_failed 同卷落 download_failed 事件,每行带
-"event" 字段(committed 行补 "event": "committed";读取端无
-event 字段按 committed 处理——向后兼容)。
+范围口径(修批 P1-1 写实,2026-12-06):持久化 committed 与下载
+**任务级**最终失败两类事件。#905 只落 committed;下载最终失败行
+(「证据永不灭失」动机案例 #744 主题 23)此前仍只在容器日志(容器
+recreate 即失、150MB 轮转后也失),#910 起经 append_download_failed
+同卷落 download_failed 事件,每行带 "event" 字段(committed 行补
+"event": "committed";读取端无 event 字段按 committed 处理——向后
+兼容)。**边界**:本票只落 download() 整体抛到任务面的最终失败
+(挂点 _tasks._run_task 下载 except);部分容忍源(13 家聚合源,如
+vps_geofeeds InterServer 403 那类单家 feed 失败)的 download 正常
+返回、失败只记 last_partial_failure 与容器日志,不经挂点不落卷——
+另票跟踪,InterServer 403 是动机不是本票已覆盖面。
 
 字段(任务书 #898 最少集 + 提交点在手的证据面):ts(wall clock)、
 source(注册源名,如 tor_exits;直调 rebuild_lmdb 的脚本/测试没透传
@@ -75,25 +79,35 @@ def append_committed(entry: dict) -> bool:
 
 
 def append_download_failed(entry: dict) -> bool:
-    """下载最终失败事件落卷(#910)。契约同 append_committed(同一文件、
-    每行一 JSON、fail-soft 写失败只 warning),外加节流:同一
-    (source, host, status) 在 _THROTTLE_S 窗口内只落一行,重复调用直接
-    返回 False(节流返回值与写失败同形,调用方只用于留痕不分支)。
-    本函数内部 fail-soft(经 append_committed),调用方无需再包一层写
-    异常处理;但 import 本身可能炸(#905 修批 P2-2 同款),调用点仍应
-    整段 try。"""
+    """下载任务级最终失败事件落卷(#910;只覆盖 download() 整体抛到
+    任务面的最终失败,部分容忍源单家失败不落卷——模块头范围口径)。
+    契约同 append_committed(同一文件、每行一 JSON、fail-soft 写失败
+    只 warning),外加节流:同一 (source, host, status) 在 _THROTTLE_S
+    窗口内只落一行,重复调用直接返回 False(节流返回值与写失败同形,
+    调用方只用于留痕不分支)。本函数内部 fail-soft(经
+    append_committed),调用方无需再包一层写异常处理;但 import 本身
+    可能炸(#905 修批 P2-2 同款),调用点仍应整段 try。
+
+    记账在写成功之后(修批 S-4):写失败的键不入账,下轮同键失败立刻
+    重试落卷(证据永不灭失;宁可窗内多试写,不丢行)。检查与记账两段
+    各自持锁,中间窗口并发同键可能双写一行——最坏多一行重复证据,
+    不做写中占位(YAGNI,fsync 不持锁)。"""
     key = (str(entry.get("source")), str(entry.get("host")),
            str(entry.get("status")))
-    now = time.monotonic()
     with _throttle_lock:
         last = _recent_failures.get(key)
-        if last is not None and now - last < _THROTTLE_S:
+        if last is not None and time.monotonic() - last < _THROTTLE_S:
             return False
-        _recent_failures[key] = now
-        # 顺手清窗外旧键:源数 × 状态数有界,但仍不积累陈账。
+    entry["event"] = "download_failed"
+    if not append_committed(entry):
+        return False
+    with _throttle_lock:
+        _recent_failures[key] = time.monotonic()
+        # 顺手清窗外旧键:源数 × 状态数有界,但仍不积累陈账(方向有钉:
+        # 修批 P2-1 用例回拨陈键验证新落行 + 陌生陈键被清)。
+        now = time.monotonic()
         stale = [k for k, t in _recent_failures.items()
                  if now - t >= _THROTTLE_S]
         for k in stale:
             del _recent_failures[k]
-    entry["event"] = "download_failed"
-    return append_committed(entry)
+    return True

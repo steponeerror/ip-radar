@@ -1128,6 +1128,28 @@ def set_stage_sink(cb: "Callable[[str], None] | None",
     return prev
 
 
+# 逐腿耗时账(#901):_commit_lane 落 committed 行时把 (build_s, commit_s)
+# 按 (base.name, ip_version) 记进线程本地,任务面(_tasks._run_task 进程内
+# 车道)在 rebuild 返回后取走拼进 done 汇总行。线程本地而不是模块全局:
+# 同进程多 worker 并发重建,各自只看得到自己线程的腿,不串源。假设(修批
+# S-2 注):同源重建被源锁串行,且任务面 prep 时先 take 清残腿、done 后
+# 立刻再 take 取走 —— 键里的 base.name 只作防串源诊断,不参与消费匹配
+# (消费按族键取,见 _tasks done 行);子进程车道用不上(孩子在别的
+# 进程),父进程改从 stderr 的 committed 行解析。
+_LANE_TIMINGS = threading.local()
+
+
+def take_lane_timings() -> "dict[tuple[str, int], tuple[float, float]]":
+    """取走本线程最近一次 rebuild 的逐腿 {(base.name, ip_version):
+    (build_s, commit_s)} 并清空(#901)。无腿(本线程自上次取走后没提交
+    过)返回空 dict。口径与 committed 行同源同值:直接记 committed 行
+    logging 的同一对局部 build_s/commit_s,不另取时钟(修批 P2-3,合
+    并 #905 时裁:两对各读一次钟会让 done 行与 ndjson 末位对不上)。"""
+    timings = getattr(_LANE_TIMINGS, "legs", None) or {}
+    _LANE_TIMINGS.legs = {}
+    return timings
+
+
 DEFAULT_WRITE_MODE = LegacyWriteMode()
 
 
@@ -1483,6 +1505,13 @@ def _commit_lane(lane, *, stage, covered, covered_setter, on_commit,
     # 别拿它当单段秒数。
     build_s = (build_end if build_end is not None else t_commit0) - t_build0
     commit_s = time.monotonic() - t_commit0
+    # #901:耗时账进线程本地,任务面经 take_lane_timings() 取走拼 done
+    # 行(取走即清)。直接记上方同一对局部 build_s/commit_s,不另取时
+    # 钟 —— 两对各读一次钟会让 done 行与 committed 行/ndjson 末位对
+    # 不上(#908 评审 P2-3,合并 #905 时裁)。键 (base.name, ip_version)
+    # 的假设见模块头 _LANE_TIMINGS 注(修批 S-2)。
+    _LANE_TIMINGS.legs = getattr(_LANE_TIMINGS, "legs", None) or {}
+    _LANE_TIMINGS.legs[(lane.base.name, lane.ip_version)] = (build_s, commit_s)
     logger.info("rebuild %s v%d committed: epoch=%d keys=%d rows=%d "
                 "build_s=%.1f commit_s=%.1f",
                 lane.base.name, lane.ip_version, lane.epoch, n_keys, lane.n,
