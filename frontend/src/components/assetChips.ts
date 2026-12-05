@@ -17,8 +17,10 @@ export interface AssetChip {
   role: string | null;
   /** 厂商名(#821 语义:同角色全部证人一致才给出);纯角色 chip(任播/机房…)为 null。 */
   vendor: string | null;
-  /** 旧拼接正文(`角色 · 厂商` / `文案: 值`,拼法与 #821 逐字同):读屏/CSV 过渡用;
-   *  展示面 #868 起走 role + vendor 分段(AssetStrip),本字段不再上屏。 */
+  /** 旧拼接正文(`角色 · 厂商` / `文案: 值`,拼法与 #821 逐字同):读屏分隔 /
+   *  测试锚用(#871 P2-1 更正措辞;CSV 从不读本字段,csvExport.ts 有意不同构);
+   *  展示面 #868 起走 role + vendor 分段(AssetStrip),可见面不再上屏,
+   *  AssetStrip 的 sr-only 分隔从本字段切中段恢复旧读屏文本流(#871 P1-1)。 */
   label: string;
   /** 悬停明细:证人 `来源 · 原始类型`(两处统一序;service 为折并逐行)。 */
   detail: string;
@@ -122,7 +124,7 @@ export function assetChips(r: LookupResult, t: TFn): AssetChip[] {
     if (first.native_type) detail += ` · ${first.native_type}`;
     const role = t(labelKey);
     // carrier 值进 vendor 段(#868:值是运营商名,吃「厂商名当主角」的 semibold;
-    // 拼接 label 仍是 #486 定的 `文案: 值`,读屏过渡不变)
+    // 拼接 label 仍是 #486 定的 `文案: 值`,读屏分隔不变(#871 P2-1))
     const vendor = key === "carrier" ? String(first.value) : null;
     const label = vendor ? `${role}: ${vendor}` : role;
     out.push({ key, role, vendor, label, detail });

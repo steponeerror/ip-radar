@@ -201,8 +201,8 @@ export function IpDetailPanel({ r }: { r: LookupResult }) {
       {identityChips.length > 0 && (
         <div className={SECTION}>
           <span className="text-xs font-medium text-zinc-300">{t("ipDetail.serviceIdentity")}</span>
-          {/* #868:换 AssetStrip 与结果表标签列同一个构造器(#486 本意);服务身份区
-              前面没有威胁芯片,不加组分隔缩进(设计稿 §3 清单 2) */}
+          {/* #868:换 AssetStrip 与结果表标签列同一个构造器(#486 本意);组前缩进
+              已全退(#871 S-1),两处同一画法、分组只靠结构 */}
           <div className="ml-3 mt-1">
             <AssetStrip chips={identityChips} />
           </div>

@@ -215,6 +215,8 @@ describe("service chip 折并(grill 2026-10-11 五裁 b/a/a/a/a)", () => {
     const badge = screen.getByTitle("cdn_edges · CloudFront");
     expect(within(badge).getByText("CDN")).toBeInTheDocument();
     expect(within(badge).getByText("CloudFront")).toBeInTheDocument();
+    // #871 P1-1:sr-only 分隔恢复旧拼接读屏文本流(textContent = `CDN · CloudFront`)
+    expect(badge.textContent).toBe("CDN · CloudFront");
   });
 
   it("异值各立 chip", () => {

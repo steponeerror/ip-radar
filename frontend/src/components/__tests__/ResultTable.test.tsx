@@ -123,6 +123,33 @@ describe("ResultTable service badge", () => {
     expect(badge).toHaveClass("rounded-sm", "border", "border-border", "bg-background", "font-sans");
     expect(within(badge).getByText("CDN")).toHaveClass("font-medium", "text-sky-300");
     expect(within(badge).getByText("Cloudflare")).toHaveClass("font-semibold", "text-foreground");
+    // #871 P1-1:sr-only 分隔恢复旧拼接读屏文本流(DOM textContent = `CDN · Cloudflare`)
+    expect(badge.textContent).toBe("CDN · Cloudflare");
+  });
+
+  // #871 S-1/S-3:组前缩进退役后的两组行为——前面无威胁芯片时资产牌顶格,
+  // 前有威胁芯片时也不再加 ml-1.5(组间只靠容器 gap-1 分隔)。
+  it("asset strip sits flush with no indent when no threat chips precede (#871)", () => {
+    renderWithI18n(<ResultTable results={[{ ...baseResult, ip: "104.16.132.229",
+      threat: { verdict: "benign", confidence: 0, types: [], is_cdn: true },
+      attributes: { service: [{ source: "cdn_edges", value: "cdn", native_type: "Cloudflare" }] } }]} />);
+    const badge = screen.getByTitle(/banning not recommended/);
+    const strip = badge.parentElement!;
+    // 顶格:标签列里没有先于 strip 的元素,且类名里不再有任何缩进
+    expect(strip.previousElementSibling).toBeNull();
+    expect(strip).toHaveAttribute("class", "inline-flex flex-wrap items-stretch");
+  });
+
+  it("asset strip takes no group indent even when threat chips precede (#871)", () => {
+    renderWithI18n(<ResultTable results={[{ ...baseResult, ip: "5.9.0.1",
+      classifications: { proxy: { ...caProxy } },
+      attributes: { service: [{ source: "cdn_edges", value: "cdn", native_type: "Cloudflare" }] } }]} />);
+    const tds = screen.getByText("5.9.0.1").closest("tr")!.querySelectorAll("td");
+    expect(within(tds[6]).getByText("Proxy")).toBeInTheDocument();
+    expect(within(tds[6]).getByText("CDN")).toBeInTheDocument();
+    // 组间只靠 gap-1 分隔,strip 本身不再收 ml-1.5(S-1;牌子内的段间隔距 ml-1.5 不在此列)
+    const strip = within(tds[6]).getByTitle(/cdn_edges · Cloudflare/).parentElement!;
+    expect(strip).toHaveAttribute("class", "inline-flex flex-wrap items-stretch");
   });
 });
 
@@ -145,7 +172,9 @@ describe("ResultTable richness display", () => {
     renderWithI18n(<ResultTable results={[{ ...baseResult, ip: "104.16.132.229",
       threat: { verdict: "benign", confidence: 0, types: [], is_cdn: true } }]} />);
     const tds = screen.getByText("104.16.132.229").closest("tr")!.querySelectorAll("td");
+    // #871 S-3:回退徽章钉成身份牌单段牌子(与 AssetStrip 同框类名)
     expect(within(tds[6]).getByText("CDN edge")).toBeInTheDocument();
+    expect(within(tds[6]).getByText("CDN edge")).toHaveClass("rounded-sm", "border-border", "font-sans");
   });
 
   it("renders invalid badge when row error", () => {

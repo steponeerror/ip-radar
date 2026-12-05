@@ -169,11 +169,10 @@ function ThreatTags({
   });
   const hasCdnServiceChip = badges.some((a) => a.key === serviceChipKey("cdn"));
   const showCdnBadge = r.threat?.is_cdn && !hasCdnServiceChip;
-  // #868:资产芯片的组分隔只在前面确有威胁芯片(分类/扫描器厂商)时才加——
-  // 单枚资产芯片不再像旧 ml-1.5 那样无中生有缩进 6px。vendors 提出一次
-  // (hasLeadingChips 与下方渲染共用,scannerVendorTags 不跑两遍)。
+  // #868 修批(#871 S-1,所有者裁):组前 6px 缩进(ml-1.5)退役——分组只靠
+  // 结构(组内 -ml-px 连排 vs 组间容器正常 gap-1),折行也不带缩进;vendors
+  // 仍只提出一次(scannerVendorTags 不跑两遍)。
   const vendors = scannerVendorTags(r);
-  const hasLeadingChips = keys.length > 0 || vendors.length > 0;
   if (keys.length === 0 && badges.length === 0 && !showCdnBadge) {
     return <span className="text-muted-foreground text-xs">-</span>;
   }
@@ -218,7 +217,6 @@ function ThreatTags({
       <AssetStrip
         chips={badges}
         titleOf={(a) => (r.threat?.is_cdn && a.key === serviceChipKey("cdn") ? t("cdn.notice") : a.detail)}
-        className={hasLeadingChips ? "ml-1.5" : ""}
       />
       {/* #868:回退徽章同步成身份牌单段牌子(无厂商 → 只有角色词一段,
           sky-300 medium 同任播/机房;所有者已点头,原样式逐字 #85 退役) */}
