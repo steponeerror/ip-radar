@@ -193,11 +193,15 @@ class UpdateDbOut(_Out):
 
 class AutoRefreshOut(_Out):
     """#478:「会不会自动刷新」四项查询口。interval/last_scan 在调度器未
-    装配(IPRADAR_AUTO_REFRESH=0)时为 null。"""
+    装配(IPRADAR_AUTO_REFRESH=0)时为 null。scheduler_age_s(#890):
+    扫描循环 start() 起跑至今秒数;未装配或未起跑(直接调 scan() 的
+    测试路径)→ null —— 前端靠它与 last_scan_age_s=null 联动区分
+    「重启后首扫未到」与「调度器没跑」。"""
     enabled: bool
     running: bool
     interval_s: Optional[int] = None
     last_scan_age_s: Optional[float] = None
+    scheduler_age_s: Optional[float] = None
 
 
 class DbStatusOut(_Out):
