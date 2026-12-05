@@ -1480,11 +1480,32 @@ def _commit_lane(lane, *, stage, covered, covered_setter, on_commit,
     # 停顿;commit_s 含 drop-pidx/sync/detect_disjoint/compact/rename/
     # 写 sidecar(staged+fsync+换入)与换 ptr——不是「压实用时」,
     # 别拿它当单段秒数。
+    build_s = (build_end if build_end is not None else t_commit0) - t_build0
+    commit_s = time.monotonic() - t_commit0
     logger.info("rebuild %s v%d committed: epoch=%d keys=%d rows=%d "
                 "build_s=%.1f commit_s=%.1f",
                 lane.base.name, lane.ip_version, lane.epoch, n_keys, lane.n,
-                (build_end if build_end is not None else t_commit0) - t_build0,
-                time.monotonic() - t_commit0)
+                build_s, commit_s)
+    # #898(A12):committed 行此前只进容器日志(现由 compose logging
+    # max-size 轮转,仍非持久证据面)。每条提交事件追加一行 NDJSON 到
+    # <data_dir>/rebuild-log.ndjson(数据卷内随卷持久;主镜像面 rsync
+    # 卷根天然覆盖,无另加备份清单)。写失败只 warning 不挡重建
+    # (_rebuild_log.append_committed 契约,同 #657 ionice 的「任何失败
+    # 都不挡重建」)。commit 取 _version.VERSION(/api/version current
+    # 同源);字段语义见 _rebuild_log 模块头。
+    from .. import _rebuild_log, _version
+    _rebuild_log.append_committed({
+        "ts": time.time(),
+        "source": lane.base.name,
+        "family": lane.ip_version,
+        "epoch": lane.epoch,
+        "records": lane.n,
+        "keys": n_keys,
+        "elapsed_s": round(time.monotonic() - t_build0, 3),
+        "build_s": round(build_s, 3),
+        "commit_s": round(commit_s, 3),
+        "commit": _version.VERSION,
+    })
     cleanup_legacy_mmdb(lane.base)          # 提交成功后:清 MMDB 时代孤儿
     new_env = open_env_read(lane.target)
     # 一对值一次交出(#646):ptr+sidecar 已提交 → race-free,不存在「新

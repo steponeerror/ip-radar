@@ -58,6 +58,16 @@ services:
       - ALL
     security_opt:
       - no-new-privileges:true
+    # ── 容器日志轮转(#898,A12)──────────────
+    # /etc/docker/daemon.json 无 log-opts、stdout 日志无上限(排查时刻
+    # 证据查不到,#744 主题 23 实证)。轮转走 compose(改 daemon.json 要
+    # 重启 dockerd 连带重启容器,不走):容器重建时生效,部署后验
+    # docker inspect 的 HostConfig.LogConfig。50m × 3 ≈ 150m 上限。
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "3"
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/api/db-status', timeout=5)"]
       interval: 30s
