@@ -652,14 +652,20 @@ def test_decay_table_errors_positive_controls():
     assert decay_table_errors({"scaner": 30.0})            # 拼错 → 无声回落 60d
     assert decay_table_errors({"scanner": 0.0})
     assert decay_table_errors({"scanner": -5.0})
-    assert decay_table_errors({"tor": 30.0})               # ADR 0023 决策 6:年龄恒 0
+    assert decay_table_errors({"tor": 30.0})               # ADR 0023 决策 6:年龄≈零
+    assert decay_table_errors({"blacklist": 30.0})         # ADR 0023 决策 6:上游重写时间(ziyadnz)
     assert decay_table_errors({"dns": 30.0})               # 良性标签
+    assert decay_table_errors({"scanner": True})           # bool 不是合法半衰期值(#896 评审 S9)
+    assert decay_table_errors({"scanner": "30"})           # 字符串值(#896 评审 S9)
+    assert decay_table_errors({"scanner": float("nan")})   # NaN:非正数值档(#896 评审 S9)
     assert decay_table_errors({"scanner": 30.0}) == {}
 
 
 def test_decay_overrides_real_table_clean():
     """现行 DECAY_OVERRIDES 全表干净(#804):表空(方案甲现状)恒过;
-    将来填值时本用例把整张表按全部绊线档过一遍。"""
+    将来填值时本用例把整张表按全部绊线档过一遍。
+    变异记录(#896 评审 S10):临时把表注入 {"tor": 30.0}(五档之一)
+    → 本用例红,还原复绿(实测 2026-12-05 修批)。"""
     from ipdb._logodds import DECAY_OVERRIDES, decay_table_errors
     assert decay_table_errors(DECAY_OVERRIDES) == {}
 

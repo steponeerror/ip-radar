@@ -677,12 +677,35 @@ def test_md_decay_review_line_absent_when_table_empty():
 
 
 def test_md_decay_review_line_without_consensus_readout_notes_it():
-    # 表键在 consensus 无读数:不编数,显式哨兵(缺证据 ≠ 0,同两列纪律)
+    # 表键在 consensus 无读数:不编数,显式哨兵(缺证据 ≠ 0,同两列纪律);
+    # 整层无读数时指针写「上方无共识读数」不指向空处(#896 评审 S7)
     ro = _readout()
     with _decay_table_ctx({"spam": 45.0}):
         md = compose_monthly_md(ro, [], [], [], [], _header_meta())
     assert "spam=45 天" in md
     assert "本轮 consensus 无该类型读数" in md
+    assert "上方无共识读数" in md
+    assert "看一次上面两列" not in md
+
+
+def test_md_decay_review_line_reads_table_via_module_attr():
+    """月报读表经 _logodds 模块属性、调用时查(#896 评审 P2-4,设计
+    §4 不变量):setattr 整体换表对象后月报行读新表,与计分同源;
+    from-import 绑定旧字典对象会读旧表。用直接属性赋值 + try/finally
+    复原(patch 计数棘轮不破,同 #557 纪律)。"""
+    import ipdb._logodds as lo
+    ro = _readout()
+    ro["layers"]["consensus"]["decay_factor_by_ctype"] = {
+        "c2-server": {"mean": 0.5, "median": 0.5, "n": 4}}
+    saved = lo.DECAY_OVERRIDES
+    lo.DECAY_OVERRIDES = {"c2-server": 30.0}
+    try:
+        md = compose_monthly_md(ro, [], [], [], [], _header_meta())
+    finally:
+        lo.DECAY_OVERRIDES = saved
+    assert "半衰期表复评" in md
+    assert "c2-server=30 天" in md
+    assert "平均衰减因子 0.500" in md
 
 
 # ── #755:月报「同起点审计」节(信息性盘点只测量不持门)────────────────

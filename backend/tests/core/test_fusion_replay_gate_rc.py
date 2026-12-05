@@ -226,7 +226,9 @@ def test_has_time_evidence_matches_c5_nail_judgement():
     的内联 any(_lo._age_days(e[2], now, e[4]) is not None ...),五元组
     同 pool_entries 形制;首见/最近见到任一可解析 → True,全缺/全不可
     解析 → False(#523「最近见到」钟口径)。模块级 stdlib-only 红线
-    (test_fusion_replay_gate_import)→ _lo 在函数内延迟导入。"""
+    (test_fusion_replay_gate_import)→ _lo 在函数内延迟导入。
+    变异记录(#896 评审 S10 变异④):函数体改恒 `return False` → 本用例
+    带时间两断言红、C5 钉子对拍同源失真,还原复绿(实测 2026-12-05 修批)。"""
     now = datetime(2026, 12, 1, tzinfo=timezone.utc)
     assert fusion_replay_gate.has_time_evidence(
         [("s", 0.7, "2026-01-01T00:00:00+00:00", "scanner", None)], now)
@@ -240,17 +242,31 @@ def test_has_time_evidence_matches_c5_nail_judgement():
 
 
 def test_c2_ledger_routes_timed_to_report_only():
-    """分账纯函数(#804):新旧分数不等时记哪本账——带时间证据 →
-    "timed"(只报不判);无时间证据 → "bad"(计判据);相等 → None
+    """分账纯函数(#804):新旧分数不等时记哪本账——带时间证据且表非空
+    (放宽生效,ADR 0022 第 8 条字面「填表那次放宽」)→ "timed"(只报
+    不判);无时间证据或表空(严格口径)→ "bad"(计判据);相等 → None
     (不计,两本账都不进)。"""
     led = fusion_replay_gate.c2_ledger
-    assert led(True, 70, 80) == "timed"
-    assert led(False, 70, 80) == "bad"
-    assert led(False, 70, 70) is None
-    assert led(True, 70, 70) is None
+    assert led(True, 70, 80, True) == "timed"
+    assert led(False, 70, 80, True) == "bad"
+    assert led(False, 70, 80, False) == "bad"
+    assert led(False, 70, 70, True) is None
+    assert led(True, 70, 70, True) is None
+
+
+def test_c2_ledger_empty_table_keeps_strict_accounting():
+    """表空时 C2 放宽不生效(#896 评审 P2-1):带时间证据的地址新旧
+    不等仍计 bad——严格口径照旧,覆盖面免费。"""
+    assert fusion_replay_gate.c2_ledger(True, 70, 80, False) == "bad"
+
+
+def test_c2_ledger_empty_table_condition_reversed_is_red():
+    """变异钉子(#896 评审 P2-1):「表非空才放宽」条件写反(表空也
+    放宽)→ 本用例红。"""
+    assert fusion_replay_gate.c2_ledger(True, 70, 80, False) != "timed"
 
 
 def test_c2_ledger_mutation_counting_timed_as_bad_is_red():
     """变异钉子(#804 设计「方案甲的门」变异②):分账把带时间的也计
     bad → 本用例红。"""
-    assert fusion_replay_gate.c2_ledger(True, 70, 80) != "bad"
+    assert fusion_replay_gate.c2_ledger(True, 70, 80, True) != "bad"
