@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { assetChips, type AssetChip } from "../assetChips";
+import { assetChips, classificationCoveredByService, type AssetChip } from "../assetChips";
 import type { LookupResult } from "../../api";
 
 // #486 收编:资产 chips(挑键/压制/文案/取首条证词/悬停明细)唯一构造器。
@@ -137,6 +137,27 @@ describe("assetChips(#486 收编:两处各一份的资产标签)", () => {
     const got = chipsOf({ service: [stmt("vps_providers", "vps", "BuyVM")] });
     expect(got[0].label).toBe("VPS · BuyVM");
     expect(got[0].detail).toBe("vps_providers · BuyVM");
+  });
+
+  // #869:service dns 在场 → classification dns 被覆盖(两个调用点共用本函数;
+  // 变异锚:删 SERVICE_ROLE_COVERS_CLASSIFICATION 或 some 判据 → 本组红)
+  it("classificationCoveredByService(#869):service dns 在场覆盖 dns classification", () => {
+    const withDns = { service: [stmt("dns_public", "dns", "Google")] };
+    expect(classificationCoveredByService(
+      { classifications: {}, attributes: withDns } as unknown as LookupResult, "dns",
+    )).toBe(true);
+    expect(classificationCoveredByService(
+      { classifications: {}, attributes: withDns } as unknown as LookupResult, "dns",
+    )).toBe(true);
+  });
+
+  it("classificationCoveredByService(#869):无 service dns 不误伤;其它 classification 不受覆盖", () => {
+    const r = { classifications: {}, attributes: {} } as unknown as LookupResult;
+    expect(classificationCoveredByService(r, "dns")).toBe(false);
+    // service dns 在场也只覆盖 dns,不外溢到别的 classification 键
+    const withDns = { classifications: {}, attributes: { service: [stmt("dns_public", "dns")] } } as unknown as LookupResult;
+    expect(classificationCoveredByService(withDns, "ntp")).toBe(false);
+    expect(classificationCoveredByService(withDns, "proxy")).toBe(false);
   });
 
   it("service vps 双源(#829):前缀表 + ASN 表同 IP 两陈述,商家一致 → 显商家,不一致 → 只显角色", () => {

@@ -258,6 +258,32 @@ describe("asset chips 同构器(#486):明细顺序与压制", () => {
     // tor classification 在场(威胁明细区渲染),资产 chip 不重复
     expect(screen.queryByTitle("peerdb · tor")).not.toBeInTheDocument();
   });
+
+  // #869:service dns 芯片在场 → classification dns 不进威胁明细下挂列表
+  // (规则单一构造器 classificationCoveredByService,结果表同规;变异锚:
+  // 删 IpDetailPanel classKeys 过滤 → 本条红)
+  it("classification dns 被 service dns 芯片压制(#869)", () => {
+    const dnsCa = { type: "dns", verdict: "informational", detected: true,
+      confidence: 60, algorithm: "voting", corroborated: false, reporter_total: 1,
+      verdict_conflict: false, has_archive: false, malware_names: [], details: [], sources: [] };
+    renderWithI18n(<IpDetailPanel r={{ ...r,
+      classifications: { dns: dnsCa },
+      attributes: { service: [{ source: "dns_public", value: "dns", native_type: "Google" }] } } as unknown as LookupResult} />);
+    // 服务身份区仍有 service 芯片(role 段 DNS + 厂商段);威胁明细区 dns 块退场:
+    // dns 是唯一 classification,压后该区显示未命中(No hits)。用 reporters 证人行
+    // 判块退场,不用裸 DNS 文本——service 芯片的 role 段同字
+    expect(screen.getByTitle("dns_public · Google")).toBeInTheDocument();
+    expect(screen.queryByText(/1 reporter/)).not.toBeInTheDocument();
+    expect(screen.getByText("No hits")).toBeInTheDocument();
+  });
+
+  it("无 service dns 时 classification dns 照常渲染(对照,#869)", () => {
+    const dnsCa = { type: "dns", verdict: "informational", detected: true,
+      confidence: 60, algorithm: "voting", corroborated: false, reporter_total: 1,
+      verdict_conflict: false, has_archive: false, malware_names: [], details: [], sources: [] };
+    renderWithI18n(<IpDetailPanel r={{ ...r, classifications: { dns: dnsCa } } as unknown as LookupResult} />);
+    expect(screen.getByText("DNS")).toBeInTheDocument();
+  });
 });
 
 describe("abuse_contact 槽(类 3 所有权与联系,rir_abuse 前置 2026-10-18)", () => {

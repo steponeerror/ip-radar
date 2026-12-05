@@ -1,5 +1,6 @@
 import type { LookupResult } from "../api";
 import type { TFn } from "../i18n";
+import { normType } from "./threatDisplay";
 import { foldServiceStatements, serviceChipKey } from "./serviceFold";
 
 // 资产标签唯一构造器(#486 收编:此前 ResultTable.assetBadges 与
@@ -58,6 +59,26 @@ const SERVICE_ROLE_SUPPRESSES_ASSET: Record<string, string> = {
   cdn: "is_hosting",
   vps: "is_hosting",
 };
+
+// service 角色压制 classification 键(#869):classification dns 只有裸角色词,
+// service dns 芯片带厂商名(#821 判据)是信息超集——service dns 在场时
+// classification dns 不再单出(照 #821「同型不重复」,与上方
+// SERVICE_ROLE_SUPPRESSES_ASSET 同型同处:那边压 asset 键,这边压 classification
+// 键;is_tor↔tor 判例 ASSET_DUPLICATES_CLASSIFICATION 是第三个同型面)。
+// 压制只落展示面:classification dns 的证人/置信度在 CSV threat_tags 列仍在
+// (csvExport 有意不同构,见文件头;证据不灭失)。现只 dns 一条;ntp 无 service
+// 源产出、cloud/cdn 走 threat.is_cdn 旧判据(ResultTable showCdnBadge),不并。
+const SERVICE_ROLE_COVERS_CLASSIFICATION: Record<string, string> = {
+  dns: "dns",
+};
+
+/** classification 键是否被在场 service 芯片覆盖(#869)。结果表 ThreatTags 与
+ *  详情面板 threatDetails 两个调用点共用本函数,别开第二条平行路径。 */
+export function classificationCoveredByService(r: LookupResult, type: string): boolean {
+  const covered = SERVICE_ROLE_COVERS_CLASSIFICATION[normType(type)];
+  return covered !== undefined
+    && (r.attributes?.service ?? []).some((s) => String(s.value) === covered);
+}
 
 // 云厂商名 → i18n 显示名键(#821):native_type 归一小写命中本表才走词表
 // (谷歌云/AWS 云/Azure 云/阿里云),表外(普通 IDC 等)回退原字符串,不猜。

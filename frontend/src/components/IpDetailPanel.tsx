@@ -3,7 +3,7 @@ import { confTextColor } from "./threatDisplay";
 import { AlgorithmIcon } from "./AlgorithmIcon";
 import { useI18n } from "../i18n";
 import { ClassificationBlock } from "./ClassificationBlock";
-import { assetChips } from "./assetChips";
+import { assetChips, classificationCoveredByService } from "./assetChips";
 import { AssetStrip } from "./AssetStrip";
 
 // 每个信息区块统一的淡色渐变底 + 左侧色条:用同一种颜色过渡划清各信息边界
@@ -112,7 +112,10 @@ function FieldDetail<T>({
 
 export function IpDetailPanel({ r }: { r: LookupResult }) {
   const { t } = useI18n();
-  const classKeys = Object.keys(r.classifications);
+  // #869:service dns 芯片在场 → classification dns 不进下挂列表(规则单一
+  // 构造器 classificationCoveredByService 在 assetChips.ts,结果表同规)
+  const classKeys = Object.keys(r.classifications)
+    .filter((type) => !classificationCoveredByService(r, type));
   // Service identity 区的资产 chips:挑键/压制/文案映射/取首条证词/悬停明细
   // 拼法唯一构造器在 assetChips.ts(#486 收编:此前本处持一份 identityChips
   // 手拼,悬停明细顺序与结果表相反;统一为 来源 · 原始类型,carrier 正文

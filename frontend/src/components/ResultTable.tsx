@@ -11,7 +11,7 @@ import { IpDetailPanel } from "./IpDetailPanel";
 import { AlgorithmIcon } from "./AlgorithmIcon";
 import { ALGORITHMS } from "./algorithmMarkers";
 import { serviceChipKey } from "./serviceFold";
-import { assetChips, type AssetChip } from "./assetChips";
+import { assetChips, classificationCoveredByService, type AssetChip } from "./assetChips";
 import { AssetStrip } from "./AssetStrip";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "./ui/tooltip";
 
@@ -165,7 +165,9 @@ function ThreatTags({
   const { t } = useI18n();
   const keys = Object.keys(r.classifications).filter((t) => {
     const ca = r.classifications[t];
-    return ca.detected && ca.confidence > 0;
+    // #869:service dns 芯片在场 → classification dns 不再单出(规则单一构造器
+    // classificationCoveredByService 在 assetChips.ts,详情面板同规)
+    return ca.detected && ca.confidence > 0 && !classificationCoveredByService(r, t);
   });
   const hasCdnServiceChip = badges.some((a) => a.key === serviceChipKey("cdn"));
   const showCdnBadge = r.threat?.is_cdn && !hasCdnServiceChip;
