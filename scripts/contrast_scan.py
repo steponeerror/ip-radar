@@ -3,7 +3,9 @@
 # 输入:frontend/dist(vite build 产物,先跑 `npm run build`)+ /api/* 夹具
 # 拦截,不起后端。页面面 = 公开结果页(首屏空态 / 6 IP 结果 / 展开 1 行
 # 判定/类别/证据行芯片全上屏,三态都扫;768 档另扫一次「N 个源过期」过期态
-# 状态栏,追夹项 #861 评审 S-1)+ 设置供应商页;深浅两套主题,
+# 状态栏,追夹项 #861 评审 S-1)+ 设置供应商页 + 设置页清除确认框弹窗态
+# (#886 修批 P2-2/#893 评审:点「清除」出确认框再扫,危险钮红实心/悬停
+# 从此进门);深浅两套主题,
 # 视口 1440 与 768 两档都全量跑(#859:768 档 #844 评审 P2-5 要求;
 # 1440 档另跑悬停探针,见 hover_probe)。
 # /api/version 夹具为「有新版本」态(#863):VersionBanner 连同「立即更新」钮
@@ -608,6 +610,7 @@ def main():
     geo_readings = []
     stale_scans = 0
     demo_scans = 0
+    confirm_scans = 0
     try:
         with sync_playwright() as p:
             exe = os.environ.get("IP_RADAR_SCAN_CHROMIUM") or None
@@ -709,6 +712,22 @@ def main():
                     absorb(scan_page(page, f"settings-providers@{width}", theme))
                     if width == 1440:
                         hover(page, f"settings-providers@{width}", theme)
+                    # #886 修批 P2-2(#893 评审):弹窗态——设置供应商页点「清除」
+                    # 出确认框,危险钮 bg-red-500 + hover:bg-red-600 从此进门
+                    # (悬停探针只 1440 档跑,悬停配色与视口无关)。自检问句在屏,
+                    # 不满足 exit 3;扫完 Esc 收框(不真发 DELETE,夹具不动)。
+                    page.get_by_role("button", name="清除").first.click()
+                    try:
+                        page.wait_for_selector("text=确定清除", timeout=5000)
+                    except BannerTimeout:
+                        print(f"exit 3:清除确认框态自检失败({width}/{theme}:点「清除」后"
+                              "问句「确定清除」不在屏)——扫描面失真,门结果不可信")
+                        return 3
+                    absorb(scan_page(page, f"settings-clear-confirm@{width}", theme))
+                    confirm_scans += 1
+                    if width == 1440:
+                        hover(page, f"settings-clear-confirm@{width}", theme)
+                    page.keyboard.press("Escape")
                     ctx.close()
             browser.close()
     finally:
@@ -749,8 +768,9 @@ def main():
         print(f"768 几何读数({theme}):容器右缘 {g['containerRight']:.1f}, "
               f"判定格右缘 {g['verdictRight']:.1f}, "
               f"标签格 [{g['tagsLeft']:.1f}, {g['tagsRight']:.1f}]")
-    print(f"对比度门通过:五态 × 深浅 × {VIEWPORTS[0]}/{VIEWPORTS[1]} 两档 = {scans} 次扫描"
-          f"(含过期态 {stale_scans} 次,仅 768 档;演示横幅态 {demo_scans} 次,仅 1440 档)、"
+    print(f"对比度门通过:六态 × 深浅 × {VIEWPORTS[0]}/{VIEWPORTS[1]} 两档 = {scans} 次扫描"
+          f"(含过期态 {stale_scans} 次,仅 768 档;演示横幅态 {demo_scans} 次,仅 1440 档;"
+          f"清除确认框态 {confirm_scans} 次,#886 修批 P2-2)、"
           f"{total_leaves} 个文本叶子;悬停 {hover_checked} 个元素(仅 1440 档,含各轮金丝雀钮;"
           f"跳过 {sum(hover_skips.values())} 条:禁用 {hover_skips['disabled']} / "
           f"不可达 {hover_skips['hidden']} / 全透明 {hover_skips['transparent']} / "

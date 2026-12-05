@@ -375,12 +375,16 @@ export default function OpsNotifySection({ onUnauthorized }: { onUnauthorized: (
         </section>
       )}
 
-      {/* 删除 / 清除确认(危险动作才用确认对话框,分叉 H) */}
+      {/* 删除 / 清除确认(危险动作才用确认对话框,分叉 H)。#839 B2:
+          initialFocus="title" = 焦点落标题而非删除钮(回车不再即删);
+          删除钮红实心(危险主操作),取消 = Modal 关闭钮描边。按钮顺序
+          照本仓弹窗约定:动作钮(children)在上,Modal 关闭钮收尾。 */}
       <Modal
         open={deleteTarget != null}
         title={deleteTarget ? kindName(deleteTarget) : ""}
         onClose={() => setDeleteTarget(null)}
         closeLabel={t("ops.notify.formCancel")}
+        initialFocus="title"
       >
         <p>
           {deleteTarget?.kind === "lark_app"
@@ -391,7 +395,7 @@ export default function OpsNotifySection({ onUnauthorized }: { onUnauthorized: (
           type="button"
           disabled={busy}
           onClick={removeConfirmed}
-          className="mt-3 rounded-md border border-red-400/40 px-4 py-1.5 text-xs text-red-400 transition-colors hover:bg-red-400/10 disabled:opacity-40"
+          className="mt-3 rounded-md bg-red-500 px-4 py-1.5 text-xs font-semibold text-zinc-950 transition-colors hover:bg-red-600 active:scale-[0.98] disabled:opacity-40"
         >
           {deleteTarget?.kind === "lark_app"
             ? t("ops.notify.larkApp.clear")
