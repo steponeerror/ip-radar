@@ -6,13 +6,43 @@ conversion it retains ~480MB until the writer arenas release. Either way
 it must stay well under the old pytricia linear footprint (~2.4GB).
 
 Gated behind RUN_MEMORY_SMOKE — slow (first run converts all raw files)
-and needs the real data files present in backend/data.
+and needs the real data files present in backend/data. The tests install
+that real data themselves (fix batch #909 P2-1): the conftest module-top
+fallback now points the default registry at a temp dir before any ipdb
+import, so without self-installation both cases would read an empty store
+and the assertions (rss < 600 / 1k lookups < 1s) would pass vacuously.
 """
 import gc
 import os
 import time
+from pathlib import Path
 
 import pytest
+
+
+def _real_data_dir() -> Path | None:
+    """真实本地样本目录(与 tests/sources/test_dedup_ratio_inline_gate.py
+    的 _real_data_dir 同口径):向上找第一份含 *.lmdb.ptr 的 backend/data;
+    CI / 空 worktree 无真数据时返回 None → 用例 skip(修批 #909 P2-1)。"""
+    for anc in Path(__file__).resolve().parents:
+        cand = anc / "backend" / "data"
+        if cand.is_dir() and any(cand.glob("*.lmdb.ptr")):
+            return cand
+    return None
+
+
+def _install_real_data(monkeypatch):
+    """把默认注册表装到真数据上(#909 修批 P2-1):setenv 真目录 +
+    install_sources(discover_sources(real)) 再 load_db();卸载由 conftest
+    的 registry_snapshot_restore 夹具按原表恢复(不新增 setattr 打桩,
+    #557 棘轮 191 不动)。"""
+    real = _real_data_dir()
+    if real is None:
+        pytest.skip("no real backend/data with *.lmdb.ptr found (#909 P2-1)")
+    from ipdb import _registry
+    monkeypatch.setenv("IP_RADAR_DATA_DIR", str(real))
+    _registry.install_sources(_registry.discover_sources(real))
+    _registry.load_db()
 
 
 def _vm_rss_mb() -> int:
@@ -25,8 +55,10 @@ def _vm_rss_mb() -> int:
 
 @pytest.mark.skipif(not os.environ.get("RUN_MEMORY_SMOKE"),
                     reason="loads full datasets; set RUN_MEMORY_SMOKE=1 to run")
-def test_steady_state_rss_bounded():
+def test_steady_state_rss_bounded(monkeypatch):
     from ipdb._registry import load_db
+
+    _install_real_data(monkeypatch)
 
     t0 = time.perf_counter()
     load_db()
@@ -41,8 +73,10 @@ def test_steady_state_rss_bounded():
 
 @pytest.mark.skipif(not os.environ.get("RUN_MEMORY_SMOKE"),
                     reason="loads full datasets")
-def test_query_latency_submillisecond():
+def test_query_latency_submillisecond(monkeypatch):
     from ipdb._registry import load_db, lookup
+
+    _install_real_data(monkeypatch)
 
     load_db()
     lookup("8.8.8.8")  # warm a region
