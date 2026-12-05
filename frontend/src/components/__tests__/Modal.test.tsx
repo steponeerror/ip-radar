@@ -41,6 +41,20 @@ describe("Modal", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
+  // 修批 P2-4(#893 评审):Esc 关闭在 initialFocus="title" 形态下也成立
+  // (三处危险确认框的真实形态:焦点先落标题再按 Esc)
+  it("calls onClose when Esc is pressed with initialFocus=title", async () => {
+    const onClose = vi.fn();
+    renderWithI18n(
+      <Modal open={true} title="Done" onClose={onClose} initialFocus="title">
+        <p>body</p>
+      </Modal>,
+    );
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("heading")));
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
   it("calls onClose when the backdrop is clicked", async () => {
     const user = userEvent.setup();
     const onClose = vi.fn();
@@ -132,6 +146,34 @@ describe("Modal", () => {
     await waitFor(() => expect(document.activeElement).not.toBe(trigger));
 
     await user.keyboard("{Escape}"); // closes modal; cleanup runs, restores focus
+    await waitFor(() => expect(document.activeElement).toBe(trigger));
+  });
+
+  // 修批 P2-4(#893 评审):回焦在 initialFocus="title" 形态下也成立——
+  // 回焦只看打开前的活动元素(FloatingFocusManager returnFocus),与初始
+  // 焦点落点无关;这条钉住「标题拿过焦后关闭仍回触发钮」
+  it("restores focus to the trigger on close with initialFocus=title", async () => {
+    const user = userEvent.setup();
+
+    function Harness() {
+      const [open, setOpen] = useState(false);
+      return (
+        <>
+          <button onClick={() => setOpen(true)}>open modal</button>
+          <Modal open={open} title="Test" onClose={() => setOpen(false)} initialFocus="title">
+            <p>body</p>
+          </Modal>
+        </>
+      );
+    }
+    renderWithI18n(<Harness />);
+
+    const trigger = screen.getByRole("button", { name: "open modal" });
+    trigger.focus();
+    await user.click(trigger);
+    // 焦点先落标题(危险确认框形态),关闭后回触发钮
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("heading")));
+    await user.keyboard("{Escape}");
     await waitFor(() => expect(document.activeElement).toBe(trigger));
   });
 

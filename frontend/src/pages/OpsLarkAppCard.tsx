@@ -304,7 +304,9 @@ export default function OpsLarkAppCard({ larkApp, onChanged, onUnauthorized }: P
           onClick={doClear}
           className="mt-3 rounded-md bg-red-500 px-4 py-1.5 text-xs font-semibold text-zinc-950 transition-colors hover:bg-red-600 active:scale-[0.98] disabled:opacity-40"
         >
-          {t("ops.notify.deleteConfirmYes")}
+          {/* 修批 S-1(#893 评审):确认钮与同页标题/行按钮统一「清除」,
+              不再借通道删除的 deleteConfirmYes(「删除」)。 */}
+          {t("ops.notify.larkApp.clear")}
         </button>
       </Modal>
     </section>

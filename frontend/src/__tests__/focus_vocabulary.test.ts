@@ -53,11 +53,14 @@ const PAIRED_RING = /focus-visible.{0,3}ring-2/;
 // 白名单(只豁免 outline-none 配对规则,其余六模式在白名单文件里照拦):
 // 键 = join(...) 拼相对路径(同 font_floor,不写死分隔符);值 = 豁免原因(评审可核)。
 // 整文件豁免是已知风险(P2-4):文件内将来新增的 outline-none 也会被放过,
-// 删条目时须连带核对该文件现状。三处均为弹层容器,焦点陷阱把焦点交给内部控件:
+// 删条目时须连带核对该文件现状。三处均为弹层容器,焦点陷阱把焦点交给内部控件
+// (#893 修批 P1-2 后 Modal.tsx 的标题自带 focus-visible:ring-2 配对环,
+// 不再依赖豁免;该文件豁免只盖 DialogPrimitive.Popup 容器自身的 outline-none):
 const OUTLINE_NONE_WAIVERS: Record<string, string> = {
   // DialogPrimitive.Popup 弹层容器本身不落 Tab 焦点(base-ui 焦点陷阱把焦点
-  // 交给内部首个可聚焦控件),容器 outline-none 是防容器自带外圈,非焦点词汇违例
-  [join("components", "Modal.tsx")]: "Dialog 弹层容器不接收 Tab 焦点,焦点环由内部控件承担",
+  // 交给内部首个可聚焦控件),容器 outline-none 是防容器自带外圈,非焦点词汇违例;
+  // 标题行(#893 修批 P1-2)已自带配对环,不走本豁免
+  [join("components", "Modal.tsx")]: "Dialog 弹层容器不接收 Tab 焦点,焦点环由内部控件承担(标题行已自带配对环,豁免只盖容器行)",
   // 同 Modal.tsx 的对话框焦点陷阱;另 P2-4 核过:DialogContent 当前全仓无调用方
   // (未渲染),豁免不掩盖活页面
   [join("components", "ui", "dialog.tsx")]: "同 Modal.tsx:shadcn DialogContent 容器,不接收 Tab 焦点;当前全仓无调用方",
