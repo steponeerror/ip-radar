@@ -256,6 +256,9 @@ def _parse_digitalocean(data: bytes) -> Iterator[str]:
 # #823 新三家(Vultr/Linode/DigitalOcean)是新增值,不受冻结约束;
 # per-provider reliability:官方七家 0.95 / 第三方聚合商 Alibaba 0.75;
 # Azure stale 14 = 官方周更节奏放宽,其余 7。
+# 加一家要同步 README 出版商数措辞,闸 scripts/check_source_counts.py 会红(#883):
+# 「N cloud publishers/providers / N 家云厂商 / N publisher feeds / N 家各一份」
+# 的数字必须等于本表行数(闸从本表静态派生,不手写)。
 _FEEDS = (
     ("AWS", _fetch_aws, _parse_aws, "aws.json", 0.95, 7),
     ("Google", _fetch_gcp, _parse_gcp, "gcp.json", 0.95, 7),

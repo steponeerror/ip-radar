@@ -39,12 +39,17 @@ git(夹具树不是 git 仓),按目录名/路径排除历史记录、夹具与�
 进来的五个源计数句全对、源表合计缺 8 行——数字对、名单缺,上面两层都看不见。只量不改:
 致谢文案(提供方、贡献一句)人写,机器只核名单。
 出版商数腿(#883,2026-12-05):「N cloud publishers/providers / N 家云厂商 /
-N publisher feeds」是源数闸维度之外的另一类数字——事实源 = cloud_ranges._FEEDS 表
-(#823 把 cloud_ranges 扩到八家后四处文档仍写五家、本闸绿了两天才被查出来的判例,
-docs 主题 24 / PR #878 改文字收尾)。派生数与导入登记表同一条 ast 静态解析路,
-不手写 8。盲区(宁少算面):本腿只扫 README*/MANUAL*/CONTEXT* 三类「数字+出版商词」
+N publisher feeds / N 家各一份订阅文件」是源数闸维度之外的另一类数字——事实源 =
+cloud_ranges._FEEDS 表(#823 把 cloud_ranges 扩到八家后四处文档仍写五家的判例,
+docs 主题 24 / PR #878 改文字收尾)。派生数与 derive_counts 同一条 ast 静态解析路,
+不手写 8。盲区(宁少算面):本腿只扫 README*/MANUAL*/CONTEXT* 四类「数字+出版商词」
 字面量;「the big three CDNs」这类非数字指称、GLOSSARY/svg/子目录面、未来新的
-出版商措辞(命中才比对,文档改写脱靶 = 静默退出)都不在范围。
+出版商措辞(命中才比对,文档改写脱靶 = 静默退出)、MANUAL 双语 :142 自 #878 起
+只列家名不写数(不在本腿比对面,加出版商不更新名单闸不红)都不在范围。另
+(修批 P2-2):紧贴 cloud publishers/providers / publisher feeds 前的那个词被当
+数词槽,通用行文(「a cloud provider」「major cloud providers」)会被拦——
+fail-loud 取向:表过十家时「eleven cloud publishers」也红逼人扩数词表,而不是
+静默放过。
 跑法(仓根):python3 scripts/check_source_counts.py   # 退出码 0=绿,1=红并列 file:line
 """
 from __future__ import annotations
@@ -517,6 +522,13 @@ SCAN_PHRASE_EXCEPTIONS: dict[str, tuple[tuple[str, str], ...]] = {
         (r"43 个源接入题",
          "加源基准冻结宇宙口径(43 钉死在冻结件 universe.jsonl),非登记表现值。"),
     ),
+    "README.zh-CN.md": (
+        (r"21 家各一份订阅文件",
+         "vps_geofeeds 源表行:「N 家各一份订阅文件」两表共用——此处 21 是 VPS"
+         " 商家数(vps_geofeeds._FEEDS),不是云出版商数(cloud_ranges._FEEDS 的"
+         " 8);出版商腿只管 8 那处(README.zh-CN.md:248,#883 修批)。VPS 家数变"
+         "更时此句照改,失活钉会红逼更新本条。"),
+    ),
 }
 
 # (?<!\d-):挡住「日期-连字复合词」——「2026-10-17 sources-redesign」不被读成「17 sources」
@@ -525,18 +537,24 @@ SCAN_PHRASE_EXCEPTIONS: dict[str, tuple[tuple[str, str], ...]] = {
 BROAD_EN = re.compile(
     r"(?<![\w.])(?<!\d-)(\d+)\s+(?:(?:public|fused|fuses|keyed|keyless|registered|shipped)\s+)*(?:sources|feeds)\b",
     re.IGNORECASE)
+# 后顾只挡 ASCII 词字符/点/数词/「第」(#883 修批 P1-1,存量 S-7 同病一并改):Python
+# str 模式的 \w 是 Unicode 词字符(汉字算 \w),旧 (?<![\w.]) 把「共72个源」这类
+# 汉字直贴数词的整句挡掉 = 命中失败 = 静默脱靶(「宁少算」不许脱靶面静默)。
 BROAD_ZH = re.compile(
-    r"(?<![\w.])(\d+)\s*个\s*(?:公开\s*)?(?:情报\s*)?(?:密钥\s*|key\s*|数据\s*)?源",
+    r"(?<![0-9A-Za-z_.一二三四五六七八九十第])(\d+)\s*个\s*(?:公开\s*)?(?:情报\s*)?(?:密钥\s*|key\s*|数据\s*)?源",
     re.IGNORECASE)   # N 个源 / N 个公开情报源 / N 个密钥源 / N 个 key 源 / N 个数据源
 # 近似数前缀(~ / 约 / approximately 直贴数字)不算命中:
 APPROX_PREFIX = re.compile(r"(?:~|约|approximately)\s*$")
 
 
 # ── 出版商数腿(#883,2026-12-05)── cloud_ranges._FEEDS 派生的「云出版商数」
-# 对 README*/MANUAL*/CONTEXT*。三类措辞:#823 判例里的全部四种写法已覆盖
-# (「eight cloud publishers'」「eight publisher feeds」「八家云厂商」;单复数
-# publishers/providers 都收),近似数前缀照通扫层口径放行,例外机制照通扫层
-# (文件级整档跳过、说法级剔段)——同一张例外表,不另立一套。
+# 对 README*/MANUAL*/CONTEXT*。四类措辞:判例里仍带数字的措辞已覆盖
+# (「eight cloud publishers'」「eight publisher feeds」「八家云厂商」「八家各一份
+# 订阅文件(feed)」= README.zh-CN.md:248,修批 P1-2;单复数 publishers/providers
+# 都收;MANUAL 双语 :142 自 #878 起只列家名不写数,不在本腿比对面),近似数前缀
+# 照通扫层口径放行,例外机制照通扫层(文件级整档跳过、说法级剔段)——同一张
+# 例外表,不另立一套。中文正则后顾只挡 ASCII 词字符/点/数词/「第」(修批 P1-1):
+# 旧 (?<![\w.]) 因 \w 含汉字,「内置八家云厂商」这类句中位置整句脱靶。
 PUBLISHER_DOC_FILES = (
     "README.md",
     "README.zh-CN.md",
@@ -548,7 +566,8 @@ PUBLISHER_PATTERNS = (
     re.compile(r"(?<![\w.])([A-Za-z]+|\d+)\s+cloud\s+(?:publishers?|providers?)\b",
                re.IGNORECASE),
     re.compile(r"(?<![\w.])([A-Za-z]+|\d+)\s+publisher\s+feeds\b", re.IGNORECASE),
-    re.compile(r"(?<![\w.])([0-9一二三四五六七八九十]+)\s*家\s*云\s*厂商"),
+    re.compile(r"(?<![0-9A-Za-z_.一二三四五六七八九十第])([0-9一二三四五六七八九十]+)\s*家\s*云\s*厂商"),
+    re.compile(r"(?<![0-9A-Za-z_.一二三四五六七八九十第])([0-9一二三四五六七八九十]+)\s*家\s*各\s*一?\s*份"),
 )
 
 
@@ -556,19 +575,36 @@ def derive_cloud_publishers(sources_dir: Path = SOURCES_DIR) -> int:
     """从 cloud_ranges._FEEDS 静态派生云出版商数(出版商措辞的唯一事实源;与
     derive_counts 同一条 ast 静态解析路、不导入 ipdb、不手写 8——加出版商改表
     即改派生)。_FEEDS 条目含函数引用(fetch/parse),不是字面量,所以不能
-    literal_eval:按结构数顶层元组元素,每条首格必须是 provider 名字符串常量。"""
+    literal_eval:按结构数顶层元组元素,每条首格必须是 provider 名字符串常量。
+    fail-loud(#883 修批 S-1):_FEEDS 只认模块体第一处绑定,见到第二处(_FEEDS +=
+    或二次赋值)即 raise——否则会被静默漏算;provider 名重复即 raise——重名时
+    len(_FEEDS) 是 feed 数不是出版商数。"""
     path = sources_dir / "cloud_ranges.py"
     tree = ast.parse(path.read_text(encoding="utf-8"))
+    count: int | None = None
     for node in tree.body:
         tgt = None
+        aug = False
         if isinstance(node, ast.Assign):
             tgt = node.targets[0]
         elif isinstance(node, ast.AnnAssign):
             tgt = node.target
+        elif isinstance(node, ast.AugAssign):   # _FEEDS += …(修批 S-1 用例的形状)
+            tgt = node.target
+            aug = True
         if not (isinstance(tgt, ast.Name) and tgt.id == "_FEEDS"):
             continue
+        if aug:
+            raise ValueError(
+                f"{path.name}: _FEEDS 增量赋值(_FEEDS += …会被本闸静默漏算,"
+                "改表形态要同步改本闸)")
+        if count is not None:
+            raise ValueError(
+                f"{path.name}: _FEEDS 第二处绑定(_FEEDS 二次赋值会被本闸"
+                "静默漏算,改表形态要同步改本闸)")
         if not isinstance(node.value, ast.Tuple) or not node.value.elts:
             raise ValueError(f"{path.name}: _FEEDS 不是非空元组(表改形态要同步改本闸)")
+        names: list[str] = []
         for elt in node.value.elts:
             first = elt.elts[0] if isinstance(elt, ast.Tuple) and elt.elts else None
             if not (isinstance(first, ast.Constant)
@@ -576,14 +612,21 @@ def derive_cloud_publishers(sources_dir: Path = SOURCES_DIR) -> int:
                 raise ValueError(
                     f"{path.name}: _FEEDS 条目首格必须是 provider 名字符串常量"
                     "(派生按首格计数,读不出名字即 fail-loud)")
-        return len(node.value.elts)
-    raise ValueError(f"{path.name}: 未找到 _FEEDS 元组赋值(表改名要同步改本闸)")
+            names.append(first.value)
+        if len(set(names)) != len(names):
+            raise ValueError(
+                f"{path.name}: _FEEDS provider 名重复({names})——重名时"
+                "len(_FEEDS) 是 feed 数不是出版商数")
+        count = len(node.value.elts)
+    if count is None:
+        raise ValueError(f"{path.name}: 未找到 _FEEDS 元组赋值(表改名要同步改本闸)")
+    return count
 
 
 def check_publisher_docs(root: Path, pub_total: int) -> list[str]:
     """出版商数腿:README*/MANUAL*/CONTEXT* 里「N cloud publishers/providers /
-    N 家云厂商 / N publisher feeds」字面量的数字必须等于 cloud_ranges._FEEDS
-    派生数;报 file:line + 原句(与现有腿同格式)。缺档不在这里报——这五个
+    N 家云厂商 / N publisher feeds / N 家各一份订阅文件」字面量的数字必须等于
+    cloud_ranges._FEEDS 派生数;报 file:line + 原句(与现有腿同格式)。缺档不在这里报——这五个
     文件都在 DOC_FILES 里,main 的存在性检查已覆盖,双报是噪音。"""
     errors: list[str] = []
     for rel in PUBLISHER_DOC_FILES:
@@ -605,7 +648,9 @@ def check_publisher_docs(root: Path, pub_total: int) -> list[str]:
                         continue   # 近似数放行(通扫层同口径)
                     if got is None:
                         errors.append(
-                            f"{rel}:{i}: 云出版商数: 数词「{m.group(1)}」无法解析"
+                            f"{rel}:{i}: 云出版商数: 「{m.group(1)}」不是数词——本腿把"
+                            f"紧贴 cloud publishers/providers / publisher feeds 前"
+                            f"的那个词当数词槽,通用行文会被拦;请改写或登记说法级例外"
                             f" —— 原句: {raw.strip()[:200]}")
                     elif got != pub_total:
                         errors.append(
