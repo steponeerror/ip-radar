@@ -249,7 +249,8 @@ def _auto_refresh_status() -> dict:
     调度器的私有名。"""
     if _refresh_scheduler is None:
         return {"enabled": False, "running": False,
-                "interval_s": None, "last_scan_age_s": None}
+                "interval_s": None, "last_scan_age_s": None,
+                "scheduler_age_s": None}
     return _refresh_scheduler.auto_refresh_status()
 
 

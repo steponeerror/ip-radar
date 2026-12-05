@@ -138,6 +138,7 @@
   "dbStatus.staleTitleMore": "etc., {n} in total",
   "dbStatus.statusUnavailable": "Status unavailable",
   "dbStatus.threat": "threat",
+  "dbStatus.preFirstScan": "Restarted {n} min ago; first scan not yet due (every {m} min)",
   "dbStatus.updated": "Updated {time}",
   "dbStatus.updating": "Updating...",
   "demo.banner": "🛰️ Demo mode — sources & updates disabled. Self-host for the full experience →",

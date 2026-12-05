@@ -163,6 +163,11 @@ class RefreshScheduler:
         self._baseline_mtime: dict[str, Optional[float]] = {}
         self._backoff: dict[str, _Backoff] = {}
         self._last_scan_at: Optional[float] = None
+        # #890:扫描循环起跑时刻(start() 入口记;直接调 scan() 的测试路径
+        # 不经过 start(),恒 None)——auto_refresh_status() 的 scheduler_age_s
+        # 由此出:重启后首扫前的短窗里 last_scan_age_s 是 null,前端拿
+        # scheduler_age_s 区分「重启后还没到首扫」与「调度器没跑」。
+        self._started_at: Optional[float] = None
         # #478:跑扫描循环的线程(start() 装入,循环退出即清)——
         # auto_refresh_status() 的 running 依据;直接调 scan() 的测试路径
         # 不经过 start(),running 恒 False。
@@ -174,6 +179,9 @@ class RefreshScheduler:
         # #478:记下本线程供 auto_refresh_status() 查 running;收到 stop
         # 循环退出即清(调度器被停后状态口如实报不在跑)。
         self._thread = threading.current_thread()
+        # #890:起跑时刻即在此记(调度器「启动至今」的唯一锚;不落盘,
+        # 重启归零是语义本身——报的就是本进程活了多久)。
+        self._started_at = time.time()
         try:
             while not stop_event.wait(timeout=self._interval):
                 try:
@@ -189,10 +197,13 @@ class RefreshScheduler:
 
         enabled 恒 True:本对象被构造即配置上已开 —— 装配门在 main
         ._ensure_refresh_scheduler(IPRADAR_AUTO_REFRESH=0 时根本不构造),
-        关停态的四项(False/False/None/None)由调用方给字面。running =
+        关停态的字面由调用方给(五键全 None/False)。running =
         扫描线程在不在跑;last_scan_age_s 还没扫过 → null,否则距上次
         扫描的秒数 —— 口径是扫描「开始」时刻(scan() 一进来就记
-        _last_scan_at,不等扫完;返工评审建议 11),不是扫完时刻。"""
+        _last_scan_at,不等扫完;返工评审建议 11),不是扫完时刻。
+        scheduler_age_s(#890):start() 起跑至今的秒数;还没起跑 → null。
+        与 last_scan_age_s 联动的语义:线程在跑 + last_scan null = 重启后
+        还没到首个 12h 槽(调度器健康,只是首扫未到),不是「调度器没跑」。"""
         if now is None:
             now = time.time()
         t = self._thread
@@ -202,6 +213,10 @@ class RefreshScheduler:
             "interval_s": self._interval,
             "last_scan_age_s": None if self._last_scan_at is None
             else max(0.0, now - self._last_scan_at),
+            # #890:重启后首扫前 last_scan_age_s=null 的短窗,前端靠本键
+            # 区分「首扫未到」与「调度器没跑」;未起跑(start 未调)→ null。
+            "scheduler_age_s": None if self._started_at is None
+            else max(0.0, now - self._started_at),
         }
 
     def scan(self, now: Optional[float] = None) -> None:

@@ -73,6 +73,19 @@ export function DbStatusBar() {
   const staleNames = status.stale_sources ?? [];
   const staleCount = status.stale_source_count ?? 0;
   const namesTruncated = staleCount > staleNames.length;
+  // #890:重启后首扫前的短窗,db-status 的 last_scan_age_s 是 null —— 单看它
+  // 像调度器没跑。scheduler_age_s 有值(线程已起跑)才是「重启后还没到首扫」;
+  // 老后端不回 auto_refresh 段 → undefined,维持现状不显句。M = interval_s
+  // (调度器扫描间隔,后端已给,免加 scan_interval_s)。
+  const ar = status.auto_refresh;
+  const preFirstScan = ar != null && ar.last_scan_age_s == null
+    && ar.scheduler_age_s != null;
+  const preFirstScanLabel = preFirstScan
+    ? t("dbStatus.preFirstScan", {
+      n: Math.max(1, Math.round((ar!.scheduler_age_s as number) / 60)),
+      m: Math.max(1, Math.round((ar!.interval_s ?? 0) / 60)),
+    })
+    : null;
   let staleLabel: string | null = null;
   let staleTitle: string | undefined;
   if (status.is_stale && staleCount > 0) {
@@ -117,6 +130,12 @@ export function DbStatusBar() {
           <div className="flex items-center gap-3 whitespace-nowrap">
             <span className="text-muted-foreground/70">|</span>
             <span>{t("dbStatus.updated", { time: status.last_updated })}</span>
+            {/* #890:重启后首扫未到的说明句(老后端无 auto_refresh 段时不显) */}
+            {preFirstScanLabel && (
+              <span className="text-muted-foreground" title={preFirstScanLabel}>
+                {preFirstScanLabel}
+              </span>
+            )}
             {/* 旧词回退「(stale)」不是名单,留在 nowrap 组(#844 原修复);
                 名单词条在外可折(P1-1) */}
             {staleLabel && staleNames.length === 0 && (

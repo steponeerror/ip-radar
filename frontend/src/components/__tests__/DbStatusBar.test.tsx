@@ -31,6 +31,35 @@ describe("DbStatusBar read-only public bar", () => {
     expect(screen.queryByRole("button")).toBeNull();
   });
 
+  it("shows the pre-first-scan note when last_scan_age_s is null and scheduler_age_s is present (#890)", async () => {
+    // 重启后短窗:扫描线程已起跑但首扫未到 → last_scan null + scheduler_age
+    // 数值 → 状态栏说明「重启后 N 分钟,首扫未到(每 M 分钟一次)」
+    vi.mocked(getDbStatus).mockResolvedValueOnce({
+      last_updated: "2026-09-01T00:00:00Z", total_records: 1,
+      scalar_records: 1, threat_records: 0, asset_records: 0,
+      is_stale: false, warming_up: false, warnings: [],
+      auto_refresh: { enabled: true, running: true, interval_s: 1800,
+        last_scan_age_s: null, scheduler_age_s: 600 },
+    });
+    renderWithI18n(<DbStatusBar />);
+    // 600s → 10 分钟;interval_s 1800s → 30 分钟(M 从既有 interval_s 取)
+    expect(await screen.findByText(
+      /Restarted 10 min ago; first scan not yet due \(every 30 min\)/i))
+      .toBeInTheDocument();
+  });
+
+  it("keeps the legacy bar with no pre-first-scan note when the backend omits auto_refresh (#890)", async () => {
+    // 老后端不回 auto_refresh 段 → 维持现状,不显句
+    vi.mocked(getDbStatus).mockResolvedValueOnce({
+      last_updated: "2026-09-01T00:00:00Z", total_records: 1,
+      scalar_records: 1, threat_records: 0, asset_records: 0,
+      is_stale: false, warming_up: false, warnings: [],
+    });
+    renderWithI18n(<DbStatusBar />);
+    expect(await screen.findByText(/1 records/i)).toBeInTheDocument();
+    expect(screen.queryByText(/first scan not yet due/i)).toBeNull();
+  });
+
   it("renders the stale marker fallback when old backend omits stale_sources (#860)", async () => {
     // 老后端不回 stale_sources/stale_source_count → 回退旧词「(stale)」
     vi.mocked(getDbStatus).mockResolvedValueOnce({

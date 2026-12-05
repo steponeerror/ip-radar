@@ -138,6 +138,7 @@
   "dbStatus.staleTitleMore": "等共 {n} 个",
   "dbStatus.statusUnavailable": "状态不可用",
   "dbStatus.threat": "威胁",
+  "dbStatus.preFirstScan": "重启后 {n} 分钟，首扫未到（每 {m} 分钟一次）",
   "dbStatus.updated": "更新 {time}",
   "dbStatus.updating": "更新中...",
   "demo.banner": "🛰️ 演示模式 — 数据源管理与更新已禁用，自部署解锁完整体验 →",
