@@ -1,11 +1,12 @@
 """vps_geofeeds — VPS 商家官方自发布 geofeed 融合源(前缀键,票 #829)。
 
-数据:21 份商家自己发布的 RFC 8805 geofeed(前缀,国,省,市,邮;只消费
+数据:20 份商家自己发布的 RFC 8805 geofeed(前缀,国,省,市,邮;只消费
 首列前缀,共享解析器 _geofeed.parse_geofeed,cloud_ranges 同款),逐家
 核对 2026-12-04(docs/research/2026-12-04-vps-provider-sources/,40 家
 里 23 家自己发布 + 1 家上游覆盖;首版(#829)收 13 份,第二批(#830)加
 Hetzner / FlokiNET / UpCloud / Limestone Networks / IT7 / Namecheap /
-Spartan Host / HostEONS 8 份;Scaleway 只有文档页、Veesp 发布主体待
+Spartan Host / HostEONS 8 份;#879 移除 InterServer,见 _FEEDS 表旁注释,
+21→20);Scaleway 只有文档页、Veesp 发布主体待
 确认、Alexhost 被反爬挡、Servarica 文件 404、HostSailor 只有租家的
 表——五家核实后再加,宁少算)。
 DMIT 响应是 text/plain、Enzu 是 octet-stream——content-type 不可信,
@@ -55,17 +56,26 @@ logger = logging.getLogger(__name__)
 # (多 ASN 商家填主 ASN,DMIT 906 / xTom 3214),不在表内的 HostDare 等
 # 填 None——堵「两侧同时新增同家但拼写漂移」盲区(交集棘轮抓不住,
 # 测试断 _PROVIDERS[asn] == 商家名);#830 第二批 8 家已按同规则填。
-# InterServer / DMIT 用 https 形(登记为 http;2026-12-04 主会话实测两条
-# https 均 200 且与 http 字节一致:14105B / 10728B,与 ops feeds.txt 同形)。
+# DMIT 用 https 形(登记为 http;2026-12-04 主会话实测 https 200 且与
+# http 字节一致:10728B,与 ops feeds.txt 同形;InterServer 同款记录因
+# #879 移除不再适用)。
 # AdvinServers raw 路径 2026-12-04 实测(main 分支);DMIT 响应
 # text/plain、Enzu # Last Updated 注释头、AEZA v6 行混排、xTom # 日期头、
 # Kamatera # 列名头 + 城市注释行——全走同一解析器,# 注释/坏行容错。
+# InterServer 曾在表内(2026-12-04 上线 #829/#830),2026-12-05 由 #879
+# 移除:其 URL https://my.interserver.net/geofeed.csv 自上线起被
+# Cloudflare JS 质询拦(HTTP/2 403,响应头 cf-mitigated: challenge;
+# 对外身份串、Chrome、curl 三种 UA 实测同 403,换 UA 不解决),
+# 上线至今从未下载成功(interserver.csv 从未落卷)→ health 聚合语义
+# 「任一家无文件 = 整源 stale」把全源永久钉在 stale(读数出处:
+# docs/notes/20261201-explore/23-源过期与刷新失败现状.md 发现 1)。
+# 何时可再加:上游撤质询或换发布地址后,先 curl 验证 200 再加回
+# (vps_providers._PROVIDERS 的 ASN 19318 身份锚不受影响,保留)。
 _FEEDS = (
     ("Contabo", "https://geofeed.contabo.de/geofeed.csv", "contabo.csv", 51167),
     ("BlueVPS", "https://geofeed.bluevps.com/geofeed.csv", "bluevps.csv", 62005),
     ("HostHatch", "https://hosthatch.com/geofeed", "hosthatch.csv", 63473),
     ("WebHorizon", "https://webhorizon.net/geofeed", "webhorizon.csv", 149020),
-    ("InterServer", "https://my.interserver.net/geofeed.csv", "interserver.csv", 19318),
     ("HostDare", "https://hostdare.com/geofeed.csv", "hostdare.csv", None),
     ("AdvinServers",
      "https://raw.githubusercontent.com/Advin-Servers/geofeed/main/geofeed.csv",
@@ -104,7 +114,7 @@ _BY_FILE = {entry[2]: entry for entry in _FEEDS}
 # AdvinServers 41、HostDare 57(2026-12-04 实抓),10 是安全下限——HTML
 # 错误页/截断响应(0 行或个位数行)不得换掉好中间文件。地板,不检测缩水
 # (#829 修批 S-4);缩水靠 health 的 stale_days 与月报。放在共享
-# _geofeed.validate_geofeed(≥1 行)之外、本源专用:21 家体量远大于三家
+# _geofeed.validate_geofeed(≥1 行)之外、本源专用:20 家体量远大于三家
 # 云商 geofeed,门槛按本源体量定。
 _MIN_ROWS = 10
 
@@ -121,7 +131,8 @@ def _validate_feed(raw: bytes, url: str) -> None:
 
 
 class VpsGeofeedsSource(Source):
-    """21 家 VPS 商家官方自报 geofeed 融合(见模块 docstring;#829+#830)。
+    """20 家 VPS 商家官方自报 geofeed 融合(见模块 docstring;#829+#830
+    上线 21 家,#879 移除 InterServer)。
     rebuild 用基类 Source.rebuild(吃 harvest 累积,cloud_ranges 同式)。"""
 
     name = "vps_geofeeds"
@@ -189,7 +200,7 @@ class VpsGeofeedsSource(Source):
 
     def health(self) -> SourceHealth:
         """目录形覆写(cloud_ranges/rir_* 同式):逐家 mtime → FeedHealth,
-        阈值查源级 stale_days(21 家同节奏,不硬编码);任一家超期或无任何
+        阈值查源级 stale_days(全表同节奏,不硬编码);任一家超期或无任何
         文件即源级 stale;last_updated = max-mtime;其余字段沿基类语义。"""
         paths = self._data_files()
         specs = [(provider, path, self.stale_days)
