@@ -639,29 +639,60 @@ def test_accuser_pool_cross_ctype_shared_clock():
                                     "scanner", now=now)    # 未被新行喂年轻
 
 
-# ── #543/#698 半衰期表绊线(票 B 第三件)──
+# ── #543/#698 半衰期表绊线(票 B 第三件;#804 收口成 decay_table_errors
+# ── 纯函数 + 阳性对照——空表下两条绊线是空转的,循环体删掉照样绿,#804
+# ── 把「绊线真的会红」钉进测试(#698 变异证据的手工操作转正)──
+
+def test_decay_table_errors_positive_controls():
+    """绊线的阳性对照(#804 设计 §3.2):拼错键、非正值、不该进表的键
+    都要被 decay_table_errors 点名;合法行(scanner=30.0)干净。
+    变异证据(#698):临时把表改成 {"scaner": 30.0}(拼错)→ 红的
+    手工操作,由本用例转正为常驻机检。"""
+    from ipdb._logodds import decay_table_errors
+    assert decay_table_errors({"scaner": 30.0})            # 拼错 → 无声回落 60d
+    assert decay_table_errors({"scanner": 0.0})
+    assert decay_table_errors({"scanner": -5.0})
+    assert decay_table_errors({"tor": 30.0})               # ADR 0023 决策 6:年龄≈零
+    assert decay_table_errors({"blacklist": 30.0})         # ADR 0023 决策 6:上游重写时间(ziyadnz)
+    assert decay_table_errors({"dns": 30.0})               # 良性标签
+    assert decay_table_errors({"scanner": True})           # bool 不是合法半衰期值(#896 评审 S9)
+    assert decay_table_errors({"scanner": "30"})           # 字符串值(#896 评审 S9)
+    assert decay_table_errors({"scanner": float("nan")})   # NaN:非正数值档(#896 评审 S9)
+    assert decay_table_errors({"scanner": 30.0}) == {}
+
+
+def test_decay_overrides_real_table_clean():
+    """现行 DECAY_OVERRIDES 全表干净(#804):表空(方案甲现状)恒过;
+    将来填值时本用例把整张表按全部绊线档过一遍。
+    变异记录(#896 评审 S10):临时把表注入 {"tor": 30.0}(五档之一)
+    → 本用例红,还原复绿(实测 2026-12-05 修批)。"""
+    from ipdb._logodds import DECAY_OVERRIDES, decay_table_errors
+    assert decay_table_errors(DECAY_OVERRIDES) == {}
+
 
 def test_decay_overrides_keys_must_be_classification_types():
-    """绊线(#543 §3.5②):DECAY_OVERRIDES 键拼错类型名会经
-    half_life_for.get 无声回落 60d 缺省——表有行没效果,还让人以为
-    「该类型已特殊处理」。键集必须 ⊆ CLASSIFICATION_TYPES。
-    变异证据(#698):临时把表改成 {"scaner": 30.0}(拼错)→ 本测试红,
-    见 work-log-B 变异记录。"""
+    """绊线(#543 §3.5②,原名保留;#804 起改调 decay_table_errors):
+    DECAY_OVERRIDES 键拼错类型名会经 half_life_for.get 无声回落 60d
+    缺省——表有行没效果,还让人以为「该类型已特殊处理」。本绊线只
+    查「词表外键」档;其余档归 values 用例与阳性对照。"""
     import ipdb._logodds as lo
     from ipdb._classification import CLASSIFICATION_TYPES
-    bad = set(lo.DECAY_OVERRIDES) - CLASSIFICATION_TYPES
+    bad = {k: why for k, why in lo.decay_table_errors(lo.DECAY_OVERRIDES).items()
+           if k not in CLASSIFICATION_TYPES}
     assert not bad, (
         f"DECAY_OVERRIDES 有不在 CLASSIFICATION_TYPES 里的键(拼错类型名"
-        f"会无声回落 60d,该行等于没写): {sorted(bad)}")
+        f"会无声回落 60d,该行等于没写): {bad}")
 
 
 def test_decay_overrides_values_must_be_positive():
-    """绊线值域(评审返工建议 2):h≤0 会两处炸/反向——h=0 时
-    decay_factor 的 2^(−age/0) 除零;负 h 给出 >1 的因子(越老越强,
-    钟反向)。值必须 > 0;「≤ 60(比缺省还短)是否钉死」等主人另裁,
-    不在本绊线范围。"""
+    """绊线值域(评审返工建议 2,原名保留;#804 起改调
+    decay_table_errors):h≤0 会两处炸/反向——h=0 时 decay_factor 的
+    2^(−age/0) 除零;负 h 给出 >1 的因子(越老越强,钟反向)。值必须
+    > 0;「≤ 60(比缺省还短)是否钉死」等主人另裁,不在本绊线范围
+    (ADR 0023 决策 6 给放宽留了多一档证据的口子)。"""
     import ipdb._logodds as lo
-    bad = {k: v for k, v in lo.DECAY_OVERRIDES.items() if not v > 0}
+    bad = {k: why for k, why in lo.decay_table_errors(lo.DECAY_OVERRIDES).items()
+           if why.startswith("非正数值")}
     assert not bad, (
         f"DECAY_OVERRIDES 有非正数值(h=0 会除零,负 h 因子>1 钟反向): "
         f"{bad}")

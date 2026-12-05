@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from pathlib import Path
 
-from .._logodds import LINEAGE_ANCHORS  # 声明面真源(registry 灌装,禁手抄)
+from .. import _logodds  # 声明面真源(registry 灌装,禁手抄;经模块属性读、调用时查——setattr 整体换表对象与原位 clear/update 都生效,#896 评审 P2-4:from-import 绑定字典对象会在换对象后读旧表,与计分分叉)
 from .layered import PRIORITY  # 层序真源, 勿手拼
 from .truth_v2_parallel import _ROUND_MONTH_RE  # noqa: PLC2701  # 轮归属月正则单源(#550 评审必须改1 与 load_anchor_rounds 同律,禁两套拼法)
 
@@ -46,7 +46,7 @@ RESET_NOTE_KINDS = frozenset({"truth", "infra", "neutral"})
 # test_eval_monthly.test_anchor_pairs_track_lineage_anchors 字面钉住。
 ANCHOR_PAIRS: tuple[tuple[str, str], ...] = tuple(
     (republisher, anchor)
-    for republisher, anchors in sorted(LINEAGE_ANCHORS.items())
+    for republisher, anchors in sorted(_logodds.LINEAGE_ANCHORS.items())
     for anchor in anchors)
 
 # Q22 诊断层统计行: (stats 键, 中文标签)
@@ -871,6 +871,25 @@ def compose_monthly_md(readout: dict, disclosures_lines: list[str],
                 lines.append(f"- {kind} 单源地址分数段转移(不衰减→衰减后, "
                              f"10 分一档, 段=分数//10, 7->6 即跌破 70 线; "
                              f"#543, 只测量不持门): {cells}")
+    # #804 半衰期表复评行(ADR 0023 决策 5:每 3 轮月轮看一次上面两列,
+    # 载体 = 月轮两列本身,本行不另做机制,只把「表里有谁、本轮 consensus
+    # 读数多少」摆上月报)。表空(方案甲现状,#804)不出行(schema-stable);
+    # 表键在本轮 consensus 无读数时不编数,显式哨兵(缺证据 ≠ 0,同两列
+    # 纪律)。注:第一列用当前表,填表前后两个月的均值不可直接比(填表
+    # 与数据变旧混在一起);复评看回放门 C5 的「同一份语料、空表 vs
+    # 当前表」位移。
+    if _logodds.DECAY_OVERRIDES:
+        cdf = (layers.get("consensus") or {}).get("decay_factor_by_ctype") or {}
+        cells = []
+        for t, days in sorted(_logodds.DECAY_OVERRIDES.items()):
+            rd = cdf.get(t)
+            cells.append(
+                f"{t}={days:g} 天,本轮平均衰减因子 {rd['mean']:.3f}(n={rd['n']})"
+                if rd else f"{t}={days:g} 天(本轮 consensus 无该类型读数)")
+        # 指针按实况写(#896 评审 S7):consensus 层整层无读数(NO-LAYER
+        # 或两列空)时不写「看上面两列」指向空处,改写「上方无共识读数」
+        pointer = ("每 3 轮月轮看一次上面两列" if cdf else "上方无共识读数")
+        lines.append(f"- 半衰期表复评(ADR 0023 决策 5,{pointer}): " + ";".join(cells))
 
     lines += ["", "## 行动区块(S30)", ""]
     if action_items:

@@ -131,6 +131,31 @@ def shift_pools(entries, accuser_pool, lo, now, cur=None):
     return empty, (cur if cur is not None else accuser_pool(entries, now=now))
 
 
+def has_time_evidence(entries5, now) -> bool:
+    """池内任一条目带可解析时间证据(首见/最近见到任一可解析,#523
+    「最近见到」钟口径,五元组同 pool_entries 形制)。判式抽自 C5 判
+    据① 钉子的内联 any(...)(#543 评审返工建议 1),#804 起 C5 钉子
+    与 C2 分账共用同一份,免得两处判法漂移(设计 §3.1)。模块级
+    stdlib-only 红线(test_fusion_replay_gate_import)→ _lo 延迟导入。"""
+    import ipdb._logodds as _lo
+    return any(_lo._age_days(e[2], now, e[4]) is not None for e in entries5)
+
+
+def c2_ledger(has_time: bool, old_conf, new_conf,
+              table_nonempty: bool) -> str | None:
+    """C2 分账(#804,ADR 0022 第 8 条 / ADR 0023 决策 4;放宽条件按
+    ADR 0022 第 8 条字面「填表那次……放宽」,#896 评审 P2-1):新旧分数
+    不等时记哪本账——带时间证据且表非空(放宽生效)→ "timed"(只报
+    不判:半衰期表落地后带时间地址的分数位移是预期行为,不是回归);
+    无时间证据,或表空(严格口径:带时间地址照旧纳入相等检查——表空
+    时它们也不可能变,覆盖面免费)→ "bad"(计判据);相等 → None
+    (两本账都不进)。「带时间」判法 = has_time_evidence(),与 C5 钉子
+    同源。gate_rc 不改:c2_pass 仍 = 两口径 bad 均为 0。"""
+    if old_conf == new_conf:
+        return None
+    return "timed" if has_time and table_nonempty else "bad"
+
+
 def c5_leg_pass(nail_pass, benign_pass, up_pass):
     """C5 腿级合成(评审返工必改 2):任一项 False → False(真 FAIL,
     优先于语料不足——判据① 不需要良性语料就能测,测出来就该算数);
@@ -401,7 +426,13 @@ def main() -> int:
     delta_sum = 0
     c2_strict_n = c2_strict_bad = 0     # 严格:恰好一个 detected 组且指控
     c2_loose_n = c2_loose_bad = 0       # 宽:恰一个指控组(可有 benign/存档组)
+    # #804 C2 分账:带时间证据的地址数 / 其中新旧不等的数(只报不判,
+    # ADR 0022 第 8 条 / ADR 0023 决策 4;表落地后带时间地址位移是预期)
+    c2_strict_timed_n = c2_strict_timed_diff = 0
+    c2_loose_timed_n = c2_loose_timed_diff = 0
     c2_examples: list[dict] = []
+    # 带时间档样例(#896 评审 S3):timed_diff > 0 时有样例可查(上限 10)
+    c2_timed_examples: list[dict] = []
     benign_n = 0
     benign_ge70_old = benign_ge70_new = 0
     benign_ge90_old = benign_ge90_new = 0
@@ -419,6 +450,9 @@ def main() -> int:
     # 类型归属:调 _logodds.strongest_ctype 纯函数(评审返工必改 1 收口,
     # 与 _eval/layered.py 共用同一份;单源地址 k=1 占 94%,天然无歧义)
     decay_table = dict(_lo.DECAY_OVERRIDES)          # 本轮生效表(运行中恒定)
+    # C2 放宽只在表非空时生效(ADR 0022 第 8 条字面「填表那次放宽」,
+    # #896 评审 P2-1):表空 = 严格口径,带时间地址照旧纳入相等检查。
+    c2_relaxed = bool(decay_table)
     n_movers70 = 0                       # C3 补证:上行穿越 old<70≤new 计数(与落盘独立)
     n_movers_down = 0                    # 终审 Important-1:下行穿越 old≥70>new 计数(fail2ban 退封方向)
     # 落盘句柄交给 with 托管(nullcontext 兼容未开 --dump-movers 的运行):
@@ -476,9 +510,9 @@ def main() -> int:
                 d5 = c5_cur - c5_empty
                 # 判据①影响面钉子:池内无带时间证据 → 两表同分逐位不变
                 # (时钟口径照抄 _logodds._age_days:首见/最近见到取晚,
-                # 不另写判式)
-                if not any(_lo._age_days(e[2], now_c5, e[4]) is not None
-                           for e in entries5):
+                # 不另写判式;#804 起判式抽成 has_time_evidence,C5 钉子
+                # 与 C2 分账共用)
+                if not has_time_evidence(entries5, now_c5):
                     c5_nail_n += 1                  # 受检数(评审返工建议 1)
                     if pool_cur != pool_empty:      # 位等价:整池逐位比,不比 round 后整数
                         c5_nail_bad += 1
@@ -498,23 +532,42 @@ def main() -> int:
                     elif c5_empty >= C3_THRESHOLD > c5_cur:
                         st["cross70_down"] += 1
 
-            # C2:恒等计数(严格/宽两口径)
+            # C2:恒等计数(严格/宽两口径)。#804 分账:只有「没有带
+            # 时间证据」的地址新旧不等才计 bad;带时间的只报不判
+            # (c2_ledger,ADR 0022 第 8 条 / ADR 0023 决策 4)。
+            timed = has_time_evidence(entries5, now_c5)
             detected = [v for v in result.classifications.values() if v.detected]
             accusing_groups = [v for v in detected if v.verdict in _ACCUSING]
             if len(detected) == 1 and len(accusing_groups) == 1:
                 c2_strict_n += 1
-                if old_conf != new_conf:
+                if timed:
+                    c2_strict_timed_n += 1
+                ledger = c2_ledger(timed, old_conf, new_conf, c2_relaxed)
+                if ledger == "bad":
                     c2_strict_bad += 1
                     if len(c2_examples) < 10:
                         c2_examples.append({"ip": ip, "old": old_conf, "new": new_conf,
                                             "strict": True})
+                elif ledger == "timed":
+                    c2_strict_timed_diff += 1
+                    if len(c2_timed_examples) < 10:
+                        c2_timed_examples.append({"ip": ip, "old": old_conf,
+                                                  "new": new_conf, "strict": True})
             if len(accusing_groups) == 1:
                 c2_loose_n += 1
-                if old_conf != new_conf:
+                if timed:
+                    c2_loose_timed_n += 1
+                ledger = c2_ledger(timed, old_conf, new_conf, c2_relaxed)
+                if ledger == "bad":
                     c2_loose_bad += 1
                     if len(c2_examples) < 10:
                         c2_examples.append({"ip": ip, "old": old_conf, "new": new_conf,
                                             "strict": False})
+                elif ledger == "timed":
+                    c2_loose_timed_diff += 1
+                    if len(c2_timed_examples) < 10:
+                        c2_timed_examples.append({"ip": ip, "old": old_conf,
+                                                  "new": new_conf, "strict": False})
 
             # 直方图 / 列联表 / 变动统计
             hist_old[old_conf] += 1
@@ -633,8 +686,14 @@ def main() -> int:
         "runtime_sec": round(elapsed, 1), "vm_hwm_gb": round(hwm_kb / 1e6, 3),
         "rlimit": "RLIMIT_DATA=4GiB(匿名堆;LMDB 只读 mmap 豁免)",
         "C2": {"strict_n": c2_strict_n, "strict_bad": c2_strict_bad,
+               "strict_timed_n": c2_strict_timed_n,
+               "strict_timed_diff": c2_strict_timed_diff,
                "loose_n": c2_loose_n, "loose_bad": c2_loose_bad,
-               "pass": c2_pass, "examples": c2_examples},
+               "loose_timed_n": c2_loose_timed_n,
+               "loose_timed_diff": c2_loose_timed_diff,
+               "relaxed": c2_relaxed,
+               "pass": c2_pass, "examples": c2_examples,
+               "timed_examples": c2_timed_examples},
         "C3": {"benign_n": benign_n, "ge70_old": benign_ge70_old,
                "ge70_new": benign_ge70_new,
                "rate_old": c3_rate_old, "rate_new": c3_rate_new,
@@ -692,8 +751,16 @@ def main() -> int:
     lines.append("## 判据")
     lines.append("")
     lines.append("### C2 单指控组新旧恒等 —— " + ("**PASS**" if c2_pass else "**FAIL**"))
-    lines.append(f"- 严格口径(恰 1 detected 组且指控): {c2_strict_n:,} IP,失配 {c2_strict_bad}")
-    lines.append(f"- 宽口径(恰 1 指控组,可有 benign/存档组): {c2_loose_n:,} IP,失配 {c2_loose_bad}")
+    lines.append(f"- 严格口径(恰 1 detected 组且指控): {c2_strict_n:,} IP"
+                 f"(带时间证据 {c2_strict_timed_n:,}),失配 {c2_strict_bad}"
+                 f"(带时间档 {c2_strict_timed_diff},只报不判,#804)"
+                 + (";C2 放宽:已启用(表非空)" if c2_relaxed else
+                    ";C2 放宽:未启用(表空,严格口径含带时间地址)"))
+    lines.append(f"- 宽口径(恰 1 指控组,可有 benign/存档组): {c2_loose_n:,} IP"
+                 f"(带时间证据 {c2_loose_timed_n:,}),失配 {c2_loose_bad}"
+                 f"(带时间档 {c2_loose_timed_diff},只报不判,#804)"
+                 + (";C2 放宽:已启用(表非空)" if c2_relaxed else
+                    ";C2 放宽:未启用(表空,严格口径含带时间地址)"))
     if c2_examples:
         lines.append(f"- 失配样例: {json.dumps(c2_examples, ensure_ascii=False)}")
     lines.append("")
