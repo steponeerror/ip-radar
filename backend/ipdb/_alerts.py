@@ -60,6 +60,7 @@ import logging
 import math
 import os
 import re
+import shutil
 import sqlite3
 from contextlib import closing
 from pathlib import Path
@@ -880,6 +881,79 @@ def digest_mark(digest_id: str, now: float) -> None:
     with closing(_connect()) as conn, conn:
         conn.execute("INSERT OR REPLACE INTO digest_state VALUES (?,?)",
                      (digest_id, now))
+
+
+# ── #900 A5 磁盘将满告警(状态复用 digest_state 表:与每日摘要同形的
+# 「周期至多一次」语义,不新建存储机制;#900 任务书)────────────────────
+
+DISK_FREE_ALERT_KEY = "disk_free_alert"   # digest_state 行键(前缀区分每日摘要日期键)
+_DISK_ALERT_MIN_INTERVAL_S = 24 * 3600.0   # 同一阈值 24h 至多一条(#900 任务书)
+_GB = 1024 ** 3   # 文案 GB 档(1024 进制,与运维语境的「磁盘大小」一致)
+
+
+def disk_free_alert_due(now: float) -> bool:
+    """24h 节律判到:无记录或上次已超 24h → True。"""
+    with closing(_connect()) as conn:
+        row = conn.execute("SELECT sent_at FROM digest_state WHERE digest_id = ?",
+                           (DISK_FREE_ALERT_KEY,)).fetchone()
+    return row is None or now - row[0] >= _DISK_ALERT_MIN_INTERVAL_S
+
+
+def disk_free_alert_mark(now: float) -> None:
+    with closing(_connect()) as conn, conn:
+        conn.execute("INSERT OR REPLACE INTO digest_state VALUES (?,?)",
+                     (DISK_FREE_ALERT_KEY, now))
+
+
+def disk_free_threshold_pct(env: dict | None = None) -> float:
+    """IP_RADAR_DISK_FREE_ALERT_PCT,缺省 10(#900 任务书);非数回落缺省
+    并 warning(_warm.interval_hours 同律:旋钮每次用到时现读,不 import 期
+    读死)。≤0 与 >100 照收——运维显式给的死值不替他改语义(0 = 永不告,
+    100 = 恒告)。"""
+    raw = (os.environ if env is None else env).get("IP_RADAR_DISK_FREE_ALERT_PCT")
+    if raw is None:
+        return 10.0
+    try:
+        return float(raw)
+    except ValueError:
+        logger.warning("IP_RADAR_DISK_FREE_ALERT_PCT=%r 非数,回落缺省 10", raw)
+        return 10.0
+
+
+def check_disk_free(now: float, *, data_dir: Path | None = None,
+                    disk_usage_fn=None, push_fn: Callable | None = None,
+                    env: dict | None = None) -> bool:
+    """A5 磁盘将满告警(#900):数据目录所在盘可用占比低于阈值
+    (IP_RADAR_DISK_FREE_ALERT_PCT,缺省 10)→ 推一条,同一阈值 24h 至多
+    一条。挂点 = scheduler 扫描尾告警周期(30 分钟一扫 ≤2h,已有 push 出口
+    与独立兑错的 try 块;#900 任务书在 _warm 心跳/_scheduler 扫描尾/
+    _ops_detectors 三处候选里选此处)。返回是否真推了。
+
+    disk_usage_fn / push_fn:测试缝显式注入(免私有名 patch,#615 纪律;
+    缺省 shutil.disk_usage / 本模块 push——push 自带装配门,
+    IP_RADAR_ALERT_URLS 未配 = 纯 no-op,False)。阈值线以上不推也不记状态
+    (无证据不发声);推后即 mark——哪怕 push 因未配 URL 返回 False 也照记
+    (daily_digest_tick 同律):无通道时也按节律走,避免每 30 分钟重渲染。"""
+    d = data_dir if data_dir is not None else _paths.data_dir()
+    usage = (disk_usage_fn or shutil.disk_usage)(d)
+    total = float(usage.total)
+    free = float(usage.free)
+    pct = free / total * 100.0 if total > 0 else 100.0
+    thr = disk_free_threshold_pct(env)
+    if pct >= thr:
+        return False
+    if not disk_free_alert_due(now):
+        return False
+    msg = {
+        "title": (f"ipradar: 磁盘将满(可用 {free / _GB:.1f} GB / 共 "
+                  f"{total / _GB:.1f} GB,{pct:.1f}%)"),
+        "body": (f"数据目录 {d} 所在盘可用空间只剩 {pct:.1f}%,低于告警线 "
+                 f"{thr:g}%。下一步:清理旧镜像/数据或扩盘;同一阈值本告警 "
+                 "24 小时至多一条。"),
+    }
+    (push_fn or push)(msg["title"], msg["body"])
+    disk_free_alert_mark(now)
+    return True
 
 
 def recover_ops_keys(scope: str, keys: list[str], now: float, render,
