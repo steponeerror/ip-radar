@@ -47,7 +47,7 @@ runtime and does not redistribute the data.
 import ipaddress
 import logging
 
-from .._source_base import Source
+from .._source_base import Source, error_tail
 from .._evidence import Evidence
 from .._classification import normalize
 from ._download import CancelToken, CancelledError, atomic_write_bytes
@@ -152,6 +152,7 @@ class DataplaneSource(Source):
         self._data_dir.mkdir(parents=True, exist_ok=True)
         parts: list[bytes] = []
         failed: list[str] = []
+        errors: dict[str, str] = {}   # #880 修批 P2-1:家名 → 错误尾摘(同轮语义)
         for name, url in self.SIGNALS.items():
             # #850:每家开抓前查一次令牌并传进 _http_get(#835 同款);
             # CancelledError 不折进 failed(折进去 = 吞取消,cn_isp 同判例)。
@@ -164,13 +165,16 @@ class DataplaneSource(Source):
             except Exception as e:
                 logger.warning(f"dataplane {name} fetch failed: {e}")
                 failed.append(name)
+                errors[name] = error_tail(e)   # #880 修批 P2-1
                 continue
             if not data.strip():
                 logger.warning(f"dataplane {name}: empty response")
                 failed.append(name)
+                errors[name] = "empty response"   # #880 修批 P2-1(malicious_ip 同式)
                 continue
             parts.append(data)
         self.last_partial_failure = failed
+        self.last_partial_errors = errors   # #880 修批 P2-1:同轮覆写
         if not parts:
             raise RuntimeError(
                 f"dataplane: all signals failed to download ({list(self.SIGNALS)})")

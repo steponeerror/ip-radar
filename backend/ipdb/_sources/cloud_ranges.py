@@ -68,7 +68,7 @@ from pathlib import Path
 from typing import Iterator
 
 from .._evidence import Evidence
-from .._source_base import Source
+from .._source_base import Source, error_tail
 from .._types import SourceHealth
 from ._download import CancelToken, CancelledError, redact_url
 # geofeed 解析器收编共享模块 _geofeed(#829,vps_geofeeds 同用,不拷贝):
@@ -311,6 +311,7 @@ class CloudRangesSource(Source):
         # 最近一次 download 的失败家(provider 展示名;空列表 = 全绿)。
         # RefreshScheduler 消费此信号:非空 = "done 但部分失败" → 走
         # _BACKOFF_SECONDS 封顶的 backoff 重试而非 +stale_days(spec §2.3)。
+        # #880:错误尾摘随家名记入 last_partial_errors(每轮覆写,同轮语义)。
         self.last_partial_failure: list[str] = []
 
     def _cleanup_legacy(self) -> None:
@@ -345,6 +346,7 @@ class CloudRangesSource(Source):
         取消,#497 评审返工同款)。"""
         self._path.mkdir(parents=True, exist_ok=True)
         failed: list[str] = []
+        self.last_partial_errors = {}
         for provider, fetch, _parse, filename, _rel, _stale in _FEEDS:
             if token is not None and token.is_cancelled():
                 raise CancelledError(f"{self.name} download cancelled")
@@ -359,6 +361,7 @@ class CloudRangesSource(Source):
                 raise
             except Exception as e:
                 failed.append(provider)
+                self.last_partial_errors[provider] = error_tail(e)
                 logger.warning(
                     f"cloud_ranges: {provider} download failed "
                     f"({filename}): {e} — keeping existing intermediate")

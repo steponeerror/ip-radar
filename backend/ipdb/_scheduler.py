@@ -31,6 +31,9 @@ logger = logging.getLogger(__name__)
 
 # Backoff seconds for fail_count 1..5: 1h, 2h, 4h, 8h, 12h (cap).
 _BACKOFF_SECONDS = [3600, 7200, 14400, 28800, 43200]
+# #880 修批(P2-5):多家同挂整体超 200 字时每家尾摘的小预算(名字恒保留,
+# 尾摘装得下多少算多少,余下家数缀「等 N 家」点名;单家仍享全量 200)
+_PARTIAL_TAIL_BUDGET = 40
 
 SLOT_GRID = 43200  # 12h slot grid — per-source deterministic refresh anchors
 # ponytail: guard covers slot-fire→file-mtime lag (scan ≤1800s + download);
@@ -353,8 +356,11 @@ class RefreshScheduler:
                 # of clearing it, so the dead feeds keep the 1h..12h retry
                 # pacing instead of waiting out the full stale period (spec
                 # 2026-10-02 §2.3 self-heal; final-review Important #1).
+                # #880:done 任务 task_error 恒空 → 原因改取部分失败信号,
+                # 告警文案带上坏家名(「(InterServer: HTTP Error 403…)」)。
                 self._escalate_backoff(name, now, kind="download",
-                                       error=self._task_error_tail(task_id))
+                                       error=self._task_error_tail(task_id)
+                                       or self._partial_error_tail(source))
             elif self._needs_rebuild_of(source):
                 # 2026-10-14 demo 五源自增强环:mtime 前进(下载成功)但 ptr
                 # 未推进(rebuild 被 memory valve 卡住/纪元冻结)= 完整性未
@@ -407,8 +413,10 @@ class RefreshScheduler:
                 # guard). Dir-shaped multi-feed sources (cloud_ranges) with
                 # any landed feed take the mtime-advanced branch above.
                 # 部分挂 = 下载相位失败 → kind=download(2026-10-17 裁定)。
+                # #880:原因尾摘带坏家名(同上方 mtime-advanced 分支)。
                 self._escalate_backoff(name, now, kind="download",
-                                       error=self._task_error_tail(task_id))
+                                       error=self._task_error_tail(task_id)
+                                       or self._partial_error_tail(source))
             elif self._manager.task_rebuild_only(task_id):
                 # rebuild-only 车道(2026-10-14 收敛批):mtime 不变是预期
                 # (没下载)。收敛(needs_rebuild 翻 False)→ 清退避 —— 内容
@@ -461,6 +469,38 @@ class RefreshScheduler:
         (task_error),不新起进程不翻日志。"""
         err = self._manager.task_error(task_id) or ""
         return " ".join(err.split())[:200]
+
+    def _partial_error_tail(self, source) -> str:
+        """#880:done-但-部分失败的告警原因——一句话定位坏的是哪一家
+        (「InterServer: HTTP Error 403: Forbidden」形;无错误尾摘的家
+        只报名)。done 任务的 task_error 恒空(_tasks.task_error 对 done
+        返回 None),家名/尾摘只能从源对象的部分失败信号取:
+        _partial_failure_of(名清单)+ last_partial_errors(名 → 尾摘,
+        每轮 download 重写)。#880 修批(P2-5):多家拼接后整体守 200 字
+        预算(同 _task_error_tail 式——告警行不炸行,_alerts 侧存 200 字
+        的注释对齐):超预算时每家尾摘收小预算 _PARTIAL_TAIL_BUDGET 重拼
+        (家名恒保留),仍装不下的家缀「等 N 家」点名——不让后面的家被
+        整体截断无声丢失。"""
+        names = self._partial_failure_of(source) or []
+        errors = getattr(source, "last_partial_errors", None) or {}
+
+        def _part(n, budget):
+            tail = " ".join(str(errors.get(n, "")).split())[:budget]
+            return f"{n}: {tail}" if tail else str(n)
+
+        parts = [_part(n, 200) for n in names]   # 单家/少数家:每家全预算
+        if len("; ".join(parts)) <= 200:
+            return "; ".join(parts)
+        small = [_part(n, _PARTIAL_TAIL_BUDGET) for n in names]
+        out: list[str] = []
+        used = 0
+        for p in small:
+            add = len(p) + (2 if out else 0)     # "; " 分隔符
+            if used + add > 200 - 10:            # 留「; 等 N 家」位
+                return "; ".join(out) + f"; 等 {len(small) - len(out)} 家"
+            out.append(p)
+            used += add
+        return "; ".join(small)
 
     @staticmethod
     def _partial_failure_of(source) -> Optional[list]:

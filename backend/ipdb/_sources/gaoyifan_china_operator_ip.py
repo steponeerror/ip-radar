@@ -19,7 +19,7 @@ import logging
 from ._download import (CancelledError, CancelToken, atomic_write_bytes,
                         redact_url)
 from .._evidence import Evidence
-from .._source_base import Source
+from .._source_base import Source, error_tail
 
 logger = logging.getLogger(__name__)
 
@@ -70,9 +70,13 @@ class GaoyifanChinaOperatorIPSource(Source):
         except Exception as e:
             logger.warning(
                 f"{self.name}: china6 fetch failed: {e} — keeping existing file")
+            # #880 修批 P2-1:尾摘随家名记入(x4bnet_vpn 同式;v4 挂走
+            # raise = 整源 failed,任务面不吃 partial,故只记 v6 这路)。
+            self.last_partial_errors = {"china6.txt": error_tail(e)}
             self.last_partial_failure = ["china6.txt"]
             return
         self.last_partial_failure = []
+        self.last_partial_errors = {}
         if v4 and not v4.endswith(b"\n"):
             v4 += b"\n"
         if v6 and not v6.endswith(b"\n"):

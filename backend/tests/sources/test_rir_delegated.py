@@ -125,5 +125,16 @@ def test_download_partial_failure_tolerated(monkeypatch, tmp_path):
         "ipdb._sources.rir_delegated.download_file", fake)
     src.download()
     assert src.last_partial_failure == ["apnic"]
+    # #880 修批 P2-4c:尾摘记录真断言(单家挂 = 记家名+尾摘)
+    assert src.last_partial_errors == {"apnic": "network down"}
     assert (tmp_path / "rir_delegated" / "ripencc.txt").exists()
     assert not (tmp_path / "rir_delegated" / "apnic.txt").exists()
+    # 坏一轮 → 好一轮(同一对象覆写,#880 修批 P2-4b:全绿覆写行真钉住)
+    def fake_ok(url, dest, token=None, timeout=None, headers=None):
+        Path(dest).write_text(_healthy_rows(3100))
+
+    monkeypatch.setattr(
+        "ipdb._sources.rir_delegated.download_file", fake_ok)
+    src.download()
+    assert src.last_partial_failure == []
+    assert src.last_partial_errors == {}

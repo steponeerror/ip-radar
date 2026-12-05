@@ -26,7 +26,7 @@ import logging
 import os
 from pathlib import Path
 
-from ._base import DEFAULT_USER_AGENT, IpListSource
+from ._base import DEFAULT_USER_AGENT, IpListSource, error_tail
 from ._download import download_file, CancelToken, CancelledError
 from ._lmdb import commit_dual_family
 from ._rebuild_tail import covered_counts
@@ -199,6 +199,7 @@ class EchelonSource(IpListSource):
         self._path.mkdir(parents=True, exist_ok=True)
         landed: list[tuple[Path, Path]] = []   # (scratch, dest) 待裁决
         failed: list[str] = []
+        errors: dict[str, str] = {}   # #880 修批 P2-1:家名 → 错误尾摘(同轮语义)
         try:
             for slug in self._tags:
                 if token is not None and token.is_cancelled():
@@ -212,6 +213,7 @@ class EchelonSource(IpListSource):
                     landed.append((scratch, dest))
                 except Exception as e:
                     failed.append(slug)
+                    errors[slug] = error_tail(e)   # #880 修批 P2-1
                     logger.warning(
                         f"Failed to download echelon/{slug}: {e} "
                         f"— keeping existing file")
@@ -230,6 +232,7 @@ class EchelonSource(IpListSource):
                 scratch.unlink(missing_ok=True)
             raise
         self.last_partial_failure = failed
+        self.last_partial_errors = errors   # #880 修批 P2-1:同轮覆写
 
     def rebuild(self, progress=None) -> int:
         """重建 LMDB(唯一重建入口)。多标签累积(blocklist_de 模式):同

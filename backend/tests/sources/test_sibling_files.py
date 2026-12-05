@@ -26,6 +26,7 @@ def test_spamhaus_dual_url_concat(tmp_path):
     content = (tmp_path / "spamhaus_drop.txt").read_bytes()
     assert b"1.2.3.0/24" in content and b"2001:678:254::/48" in content
     assert src.last_partial_failure == []            # 全绿清零
+    assert src.last_partial_errors == {}             # #880 修批:尾摘同清
     # 下游:rebuild 双族 + sbl_id 保留
     src.rebuild()
     assert src._count == 1 and src._count6 == 1
@@ -47,6 +48,9 @@ def test_spamhaus_v6_sibling_failure_keeps_old_join_and_flags(tmp_path):
         src.download()          # dropv6 fetch 失败 → warning,不 raise
     assert src._path.read_bytes() == old          # 旧 join 字节级不变
     assert src.last_partial_failure == ["v6"]
+    # #880 修批:尾摘随家名记录(spamhaus 同批接入 13 源)
+    assert set(src.last_partial_errors) == {"v6"}
+    assert src.last_partial_errors["v6"]
 
 
 def test_spamhaus_v4_failure_raises(tmp_path):
@@ -103,6 +107,7 @@ def test_x4bnet_dual_url_concat(tmp_path):
     src.rebuild()               # 基类 rebuild:继承即双族
     assert src._count == 1 and src._count6 == 1
     assert src.query("2001:550:1d05::1") is not None
+    assert src.last_partial_errors == {}   # #880 修批:全绿覆写清空
 
 
 def test_x4bnet_no_trailing_newline(tmp_path):
@@ -132,6 +137,9 @@ def test_x4bnet_v6_failure_keeps_old_join_and_flags(tmp_path):
         src.download()          # ipv6 fetch 失败 → warning,不 raise
     assert src._path.read_bytes() == old
     assert src.last_partial_failure == ["v6"]
+    # #880 修批 P2-4c:尾摘随家名记录(v6 路;v4 挂走 raise 不记)
+    assert set(src.last_partial_errors) == {"v6"}
+    assert src.last_partial_errors["v6"]
 
     with patch.object(X4BNetVPNSource, "_http_get",
                       side_effect=_fake_http({
