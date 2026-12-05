@@ -407,7 +407,11 @@ function ScoredCell({
   valueClass = "text-zinc-300",
   // #887 C2:值文本的最大宽度可按列收窄——冻结带(sm–lg)里城市/运营商文本
   // 12/16rem 的省略号落在冻结面下方(实测 768 截图「Mountain Vie」硬切),
-  // 收到 8rem 让省略号回到可视窗内;<640 不冻结、≥lg 表不溢出,均维持原宽。
+  // 收到 8rem 让省略号回到可视窗内;<640 不冻结均维持原宽;lg–xl(1024–1279)
+  // 表仍可能溢出(实测 1226 阈值附近),窄档暂只在 sm–lg 生效(修批 P2-1:
+  // 宽档收窄不动,避免影响 ≥1024 布局,残留写 CHANGELOG)。
+  // 修批 P2-2:置信度后缀收进同一个截断单元——长名整体截断,省略号在前、
+  // (置信度) 保持完整可见,不再被冻结面切掉(审计原例「Brisbane (10(」)。
   maxClass = "max-w-[12rem]",
 }: {
   value: React.ReactNode;
@@ -417,11 +421,15 @@ function ScoredCell({
 }) {
   return (
     <td className="px-3 py-2 whitespace-nowrap">
+      {/* 修批 P2-2:外层是截断单元(maxClass 在外层),值与 (置信度) 都在
+          单元内;截断单元变宽的代价只在长名场景提前一个后缀宽度出省略号 */}
       <span
         title={typeof value === "string" ? value : String(value)}
-        className={`inline-block truncate align-bottom ${maxClass} ${valueClass}`}
-      >{value}</span>
-      <span className={`ml-1 text-xs ${confTextColor(confidence)}`}>({confidence})</span>
+        className={`inline-block truncate align-bottom ${maxClass}`}
+      >
+        <span className={valueClass}>{value}</span>
+        <span className={`ml-1 text-xs ${confTextColor(confidence)}`}>({confidence})</span>
+      </span>
     </td>
   );
 }
@@ -738,7 +746,7 @@ export function ResultTable({ results, placeholderIps, streaming }: ResultTableP
     // 收成一个)——sticky 冻结列叠加法要求右侧邻列宽度确定,判定列才能钉在
     // right-(--frozen-tag) 不与标签重叠(两列同时常驻首屏右缘);芯片在
     // 180px 内折行吸收(#853 修批 P1-2②:max-w + whitespace-normal)
-    { key: "verdict", label: t("column.verdict"), className: "w-20 text-center sm:sticky sm:right-(--frozen-tag) sm:border-l sm:border-zinc-800 sm:bg-zinc-900 sm:max-lg:before:absolute sm:max-lg:before:inset-y-0 sm:max-lg:before:-left-3 sm:max-lg:before:w-3 sm:max-lg:before:content-[''] sm:max-lg:before:bg-gradient-to-l sm:max-lg:before:from-black/45 sm:max-lg:before:to-transparent" },
+    { key: "verdict", label: t("column.verdict"), className: "w-20 text-center sm:sticky sm:right-(--frozen-tag) sm:border-l sm:border-zinc-800 sm:bg-zinc-900 sm:max-xl:before:absolute sm:max-xl:before:inset-y-0 sm:max-xl:before:-left-3 sm:max-xl:before:w-3 sm:max-xl:before:content-[''] sm:max-xl:before:bg-gradient-to-l sm:max-xl:before:from-black/45 sm:max-xl:before:to-transparent sm:max-xl:before:pointer-events-none" },
     { key: "threat", label: t("column.tags"), className: "w-(--frozen-tag) sm:sticky sm:right-0 sm:bg-zinc-900" },
     { key: "ip_range", label: t("ipDetail.range"), className: "w-44" },
   ];
@@ -928,9 +936,12 @@ export function ResultTable({ results, placeholderIps, streaming }: ResultTableP
                       <div className="whitespace-nowrap">
                         {/* #887 C2:冻结带(640–1023)运营商文本收到 8rem,
                             省略号不再滑进判定冻结面下方(评审 768 硬切证据);
-                            其余宽度维持 16rem 原样 */}
-                        <span title={r.as_name.value} className="inline-block max-w-[16rem] truncate align-middle text-zinc-300 sm:max-lg:max-w-[8rem]">{r.as_name.value}</span>
-                        <span className={`ml-1 text-xs ${confTextColor(r.as_name.confidence)}`}>({r.as_name.confidence})</span>
+                            其余宽度维持 16rem 原样。修批 P2-2:(置信度) 后缀
+                            收进同一个截断单元,长名整体出省略号、后缀保持完整 */}
+                        <span title={r.as_name.value} className="inline-block max-w-[16rem] truncate align-middle sm:max-lg:max-w-[8rem]">
+                          <span className="text-zinc-300">{r.as_name.value}</span>
+                          <span className={`ml-1 text-xs ${confTextColor(r.as_name.confidence)}`}>({r.as_name.confidence})</span>
+                        </span>
                         {r.is_isp && <span className="ml-1.5 rounded bg-emerald-500/15 px-1 py-0.5 text-xs text-emerald-400 ring-1 ring-emerald-500/25">ISP</span>}
                         {r.attributes?.as_domain?.[0]?.value && (
                           <span title={String(r.attributes.as_domain[0].value)}
@@ -941,13 +952,18 @@ export function ResultTable({ results, placeholderIps, streaming }: ResultTableP
                       </div>
                     </td>
                     {/* #887 C2:判定冻结面左缘加向左渐隐阴影,横滚内容被盖时
-                        给「右边还有内容」的提示(评审 C2 后半);只在冻结带
-                        sm–lg 生效——≥lg 表不溢出,阴影会落回相邻运营商格。
+                        给「右边还有内容」的提示(评审 C2 后半)。修批 P2-1:
+                        生效带从 sm–lg 放宽到 sm–xl(<1280)——lg–xl 段表仍会
+                        溢出(实测 1440 自然宽约 1216px,与正文残留②的 1226
+                        阈值吻合),旧带子在这段不提示;代价是 1226–1279 表已
+                        不溢出的 53px 多出一条提示,只盖运营商格右内边距,与
+                        滚到底同形,无害。修批 S-4:before:pointer-events-none
+                        ——渐变条向左伸 12px,不吃相邻运营商表头的点击。
                         Tailwind preflight 对表格置 border-collapse:collapse,
                         Chrome 下折叠边框模式的 td 盒阴影不渲染(#887 实测),
                         故用 td(::before 渐变条,sticky td 自带定位锚)实现。
                         黑色渐变不改文本 computed color,对比度门不受影响 */}
-                    <td className={`px-3 py-2 text-center sm:sticky sm:right-(--frozen-tag) sm:border-l sm:border-zinc-800 sm:bg-zinc-950 sm:group-hover:bg-zinc-900 sm:group-focus-visible:outline-2 sm:group-focus-visible:-outline-offset-2 sm:group-focus-visible:outline-ring sm:max-lg:before:absolute sm:max-lg:before:inset-y-0 sm:max-lg:before:-left-3 sm:max-lg:before:w-3 sm:max-lg:before:content-[''] sm:max-lg:before:bg-gradient-to-l sm:max-lg:before:from-black/45 sm:max-lg:before:to-transparent`}>
+                    <td className={`px-3 py-2 text-center sm:sticky sm:right-(--frozen-tag) sm:border-l sm:border-zinc-800 sm:bg-zinc-950 sm:group-hover:bg-zinc-900 sm:group-focus-visible:outline-2 sm:group-focus-visible:-outline-offset-2 sm:group-focus-visible:outline-ring sm:max-xl:before:absolute sm:max-xl:before:inset-y-0 sm:max-xl:before:-left-3 sm:max-xl:before:w-3 sm:max-xl:before:content-[''] sm:max-xl:before:bg-gradient-to-l sm:max-xl:before:from-black/45 sm:max-xl:before:to-transparent sm:max-xl:before:pointer-events-none`}>
                       {r.error ? (
                         <span title={r.error} className="inline-flex items-center rounded px-1.5 py-0.5 text-xs font-semibold bg-zinc-700/40 text-muted-foreground ring-1 ring-zinc-600/40">
                           {t("verdict.invalid")}
