@@ -60,16 +60,19 @@ const SERVICE_ROLE_SUPPRESSES_ASSET: Record<string, string> = {
   vps: "is_hosting",
 };
 
-// service 角色压制 classification 键(#869):classification dns 只有裸角色词,
-// service dns 芯片带厂商名(#821 判据)是信息超集——service dns 在场时
-// classification dns 不再单出(照 #821「同型不重复」,与上方
+// service 角色压制 classification 键(#869,ntp 同批 #875):classification 的
+// 裸角色词只有标签位,service 芯片带厂商名(#821 判据)是信息超集——同角色
+// service 芯片在场时同型 classification 不再单出(照 #821「同型不重复」,与上方
 // SERVICE_ROLE_SUPPRESSES_ASSET 同型同处:那边压 asset 键,这边压 classification
 // 键;is_tor↔tor 判例 ASSET_DUPLICATES_CLASSIFICATION 是第三个同型面)。
-// 压制只落展示面:classification dns 的证人/置信度在 CSV threat_tags 列仍在
-// (csvExport 有意不同构,见文件头;证据不灭失)。现只 dns 一条;ntp 无 service
-// 源产出、cloud/cdn 走 threat.is_cdn 旧判据(ResultTable showCdnBadge),不并。
+// 压制只落展示面:classification dns/ntp 的证人/置信度在 CSV threat_tags 列仍在
+// (csvExport 有意不同构,见文件头;证据不灭失)。现 dns/ntp 两条——ntp 是
+// #875(#874 评审 P2-4:infra_services 对 _curated_infra 的 ntp 段每行同样双出
+// service=ntp 与 classification_type=ntp,verdict="benign",与 dns 同型重复);
+// cloud/cdn 走 threat.is_cdn 旧判据(ResultTable showCdnBadge),不并。
 const SERVICE_ROLE_COVERS_CLASSIFICATION: Record<string, string> = {
   dns: "dns",
+  ntp: "ntp",
 };
 
 /** classification 键是否被在场 service 芯片覆盖(#869)。结果表 ThreatTags 与
