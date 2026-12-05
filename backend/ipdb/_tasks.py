@@ -4,6 +4,7 @@ import inspect
 import logging
 import os
 import queue
+import re
 import subprocess
 import sys
 import threading
@@ -134,6 +135,15 @@ class Task:
     # 计数留给整源失败。rebuild-only 车道跳过 download,两字段保持缺省。
     partial_failure: Optional[list] = None
     partial_errors: dict = field(default_factory=dict)
+    # #901 耗时账(诊断面,不入 to_dict):_t_enqueued = 入队时刻
+    # (time.monotonic,经 UpdateManager._clock 注入),done 汇总行的
+    # elapsed_s 从这里起算 —— 四段之和 ≈ elapsed_s,差值 = 排队(入队→
+    # 起跑)与主机/源锁等待等未分段窗口。_build_s/_commit_s 只在子进程
+    # 车道由父进程从 committed 行(#670)解析填入(孩子进程的腿耗时
+    # 父进程取不到时钟);进程内车道直接读 _lmdb.take_lane_timings()。
+    _t_enqueued: float = 0.0
+    _build_s: Optional[float] = None
+    _commit_s: Optional[float] = None
     # Idempotency guard for _settle: a terminal task can be settled from two
     # places (cancel()'s _settle and _run_task's finally _settle) when cancel
     # races dispatch. Without this flag, both calls increment batch.done (#1).
@@ -166,12 +176,18 @@ class Batch:
 class UpdateManager:
     def __init__(self, resolve_source: Callable, lock_for: Callable,
                  concurrency: int = 3,
-                 queue_cap: int = 256, valve=None):
+                 queue_cap: int = 256, valve=None,
+                 clock: Optional[Callable[[], float]] = None):
         self._resolve = resolve_source
         self._lock_for = lock_for
         self._concurrency = concurrency
         self._queue_cap = queue_cap
         self._valve = valve
+        # #901 耗时账取时钟口(缺省 time.monotonic):只服务 done 汇总行
+        # 的分段/elapsed 计时(入队时刻 + download/prep/build 三处边界),
+        # 不供其他用途 —— wait_for_state/停顿线等超时仍走 time.monotonic,
+        # 测试注入假时钟(每次读固定步进)才不会乱掉等待逻辑。
+        self._clock = clock if clock is not None else time.monotonic
 
         self._tasks: dict[str, Task] = {}
         self._by_source: dict[str, str] = {}      # source_name -> active task_id
@@ -290,7 +306,8 @@ class UpdateManager:
                 self._prog_info_log.pop(tid, None)  # F3 节流表同清(#658 返工建议 4)
             task = Task(id=uuid.uuid4().hex[:12], source_name=name,
                         host=getattr(source, "download_host", None),
-                        batch_id=batch_id, _rebuild_only=rebuild_only)
+                        batch_id=batch_id, _rebuild_only=rebuild_only,
+                        _t_enqueued=self._clock())
             self._tasks[task.id] = task
             self._by_source[name] = task.id
             # A task attaching to the active batch AFTER populate (re-enable
@@ -1114,6 +1131,23 @@ class UpdateManager:
                                task.source_name, e)
                 self._set_state(task, "failed", str(e), error_code="rebuild")
                 return False
+            # #901:孩子在别的进程,父进程取不到腿耗时 —— 从已转发的
+            # committed 行(#670)解析。双腿行 build_s 量同一段交错窗口
+            # (同 t_build0/t_built)取值相等 → 取 max;commit_s 两腿顺序
+            # 执行(v4 提交完才开 v6)→ 相加。单腿/族级增量路径只有一行,
+            # 规则退化后仍成立。done 汇总行(_run_task)从这里拿两段。
+            builds: list[float] = []
+            commits: list[float] = []
+            for ln in stderr_buf:
+                if " committed:" not in ln:
+                    continue
+                m = re.search(r"build_s=([\d.]+) commit_s=([\d.]+)", ln)
+                if m:
+                    builds.append(float(m.group(1)))
+                    commits.append(float(m.group(2)))
+            if builds:
+                task._build_s = max(builds)
+                task._commit_s = sum(commits)
             return True
         # F2(#658):原截尾 [-300:] 只留最后一行——Python traceback 调用栈
         # 在前、异常在末尾,300 字常常只剩最后一行,2026-11-29 第一次事故
@@ -1129,6 +1163,9 @@ class UpdateManager:
         return False
 
     def _run_task(self, task: Task):
+        # #901:后段还用 take_lane_timings,函数体内任何位置再 import 会
+        # 把整个名字当局部变量 → 提到函数开头一次(避免 UnboundLocalError)。
+        from ._sources._lmdb import take_lane_timings
         source = self._resolve(task.source_name)
         if source is None:
             # 防御分支,现行装配不可达(#488 评审记一笔 7,2026-11-28 查证;
@@ -1159,6 +1196,11 @@ class UpdateManager:
             # 旗标(#1);cancelled 的登记出边随之清空(_task_state.py)。
             if task.token.is_cancelled():
                 return
+            # #901 耗时账起点:四段(download/prep/build/commit)从这里
+            # 起量。elapsed_s 另从入队时刻(task._t_enqueued)起算 —— 两点
+            # 之差 = 排队(入队→起跑)与上方主机/源锁等待等未分段窗口,
+            # 即 done 行里四段之和与 elapsed_s 的差值口径。
+            t_run0 = self._clock()
             # rebuild-only 车道(2026-10-14 收敛批):needs_rebuild 触发的任务
             # raw 已最新,重抓是纯浪费 —— 跳过 download 直进 loading(状态机
             # 少一个相位,进度语义不变);raw 缺失回退正常全量,旗标不制造
@@ -1169,8 +1211,10 @@ class UpdateManager:
                 self._set_state(task, "downloading")
                 self._prog[task.id] = (0.0, -1)
                 task.token.on_progress = lambda r, t: self._emit_progress(task, r, t)
+                t_dl0 = self._clock()   # #901:download_s 首点
                 try:
                     source.download(token=task.token)
+                    t_dl1 = self._clock()   # #901:download_s 尾点
                 except CancelledError:
                     # #488(2026-11-28):cancel() 窄窗口里可能已落过 cancelled(它读态到
                     # 写之间 worker 已翻 downloading),不重写终态(重发事件
@@ -1201,10 +1245,23 @@ class UpdateManager:
                 task.partial_failure = list(pf) if pf else None
                 task.partial_errors = dict(
                     getattr(source, "last_partial_errors", None) or {})
+                download_s = t_dl1 - t_dl0
+            else:
+                # rebuild-only 车道跳过下载段:download_s 记 0,prep 从账
+                # 起点(t_run0)起算 —— 不留空段,四段之和口径不破。
+                download_s = 0.0
+                t_dl1 = t_run0
             task.received = task.total = 0
             self._set_state(task, "loading")
             self._prog[task.id] = (0.0, -1)
-            t_loading = time.monotonic()    # #670:done 汇总行的总秒数起点
+            # #901:prep/build 边界(下载完成到 build 开始之间 = 任务面在
+            # download 收尾与 rebuild 调用之间的窗口:相位切换、取消检查、
+            # 部分失败抄写等)。rebuild 内部的解压/解析任务面看不见,归
+            # build 段口径(见 done 行注释)。#670 的 t_loading 从此由
+            # t_build0 接任;elapsed_s 改从入队时刻起算(见 t_run0 注)。
+            t_build0 = self._clock()
+            prep_s = t_build0 - t_dl1
+            take_lane_timings()   # #901:清本线程上一轮残腿,防跨轮串账
             if os.environ.get("IP_RADAR_REBUILD_SUBPROCESS") == "1":
                 # 子进程车道(2026-10 小机 RSS 棘轮根修):rebuild 在一次性
                 # 子进程执行,退出即归还堆高水位(动因见 _rebuild_child
@@ -1240,14 +1297,38 @@ class UpdateManager:
                 if task.state != "cancelled":
                     self._set_state(task, "cancelled")
                 return
-            # #670:双腿都提交完成后的一行汇总(源名 + 两族键数 + 总秒
-            # 数;键数读 owner._count/_count6,两条车道都在收尾重同步;
+            # #670/#901:双腿都提交完成后的一行汇总(源名 + 两族键数 +
+            # 耗时分账;键数读 owner._count/_count6,两条车道都在收尾重同步;
             # 测试假源没有这对槽 → "?")。成功重建此前在任务面没有任何
             # 收尾行,哪一刻建完只能拿 stage rename 的时间反推。
-            logger.info("rebuild %s: done: keys4=%s keys6=%s elapsed_s=%.1f",
+            # 耗时口径(#901):download_s/prep_s 任务面自量(t_run0/t_dl0/
+            # t_dl1/t_build0 同一个 _clock);build_s/commit_s 与 committed
+            # 行(#670)同源同值 —— 子进程车道从 stderr 行解析(孩子进程
+            # 父取不到时钟,见 _rebuild_via_subprocess),进程内车道经
+            # take_lane_timings()(与 committed 行同一处时钟)。多文件源
+            # 的 download_s = download() 整段首尾差,不逐文件累计;build_s
+            # 双腿量同一段交错窗口,取主腿(v4)值,不逐腿相加 —— 都与
+            # build_s 对多腿的既有首尾差口径一致。都没有时(假源/未走
+            # 提交机的 rebuild)回退:build_s = 重建段全程(含提交尾)、
+            # commit_s = 0。四段之和 ≈ elapsed_s(入队起算),差值 = 排队
+            # 与锁等待等未分段窗口(见 t_run0 注),非精确和。
+            t_done = self._clock()
+            lane_timings = take_lane_timings()
+            if task._build_s is not None:
+                build_s = task._build_s
+                commit_s = task._commit_s or 0.0
+            elif lane_timings:
+                build_s = lane_timings.get(4, lane_timings.get(6))[0]
+                commit_s = sum(c for _, c in lane_timings.values())
+            else:
+                build_s, commit_s = t_done - t_build0, 0.0
+            logger.info("rebuild %s: done: keys4=%s keys6=%s "
+                        "download_s=%.1f prep_s=%.1f build_s=%.1f "
+                        "commit_s=%.1f elapsed_s=%.1f",
                         task.source_name, getattr(source, "_count", "?"),
                         getattr(source, "_count6", "?"),
-                        time.monotonic() - t_loading)
+                        download_s, prep_s, build_s, commit_s,
+                        t_done - task._t_enqueued)
             self._set_state(task, "done")
         finally:
             src_lock.release()

@@ -1128,6 +1128,25 @@ def set_stage_sink(cb: "Callable[[str], None] | None",
     return prev
 
 
+# 逐腿耗时账(#901):_commit_lane 落 committed 行时把 (build_s, commit_s)
+# 按 ip_version 记进线程本地,任务面(_tasks._run_task 进程内车道)在
+# rebuild 返回后取走拼进 done 汇总行。线程本地而不是模块全局:同进程多
+# worker 并发重建,各自只看得到自己线程的腿,不串源;同源重建被源锁串
+# 行,同线程内 reset(取走即清)→ rebuild → 读三步天然有序。子进程车道
+# 用不上(孩子在别的进程),父进程改从 stderr 的 committed 行解析。
+_LANE_TIMINGS = threading.local()
+
+
+def take_lane_timings() -> "dict[int, tuple[float, float]]":
+    """取走本线程最近一次 rebuild 的逐腿 {ip_version: (build_s, commit_s)}
+    并清空(#901)。无腿(本线程自上次取走后没提交过)返回空 dict。
+    口径与 committed 行同源同值:同一处 time.monotonic 算出的两个数,
+    不另取时钟。"""
+    timings = getattr(_LANE_TIMINGS, "legs", None) or {}
+    _LANE_TIMINGS.legs = {}
+    return timings
+
+
 DEFAULT_WRITE_MODE = LegacyWriteMode()
 
 
@@ -1480,11 +1499,16 @@ def _commit_lane(lane, *, stage, covered, covered_setter, on_commit,
     # 停顿;commit_s 含 drop-pidx/sync/detect_disjoint/compact/rename/
     # 写 sidecar(staged+fsync+换入)与换 ptr——不是「压实用时」,
     # 别拿它当单段秒数。
+    leg_build_s = (build_end if build_end is not None else t_commit0) - t_build0
+    leg_commit_s = time.monotonic() - t_commit0
+    # #901:耗时账进线程本地,任务面经 take_lane_timings() 取走拼 done
+    # 行(取走即清;本行与日志同一个值,不另取时钟)。
+    _LANE_TIMINGS.legs = getattr(_LANE_TIMINGS, "legs", None) or {}
+    _LANE_TIMINGS.legs[lane.ip_version] = (leg_build_s, leg_commit_s)
     logger.info("rebuild %s v%d committed: epoch=%d keys=%d rows=%d "
                 "build_s=%.1f commit_s=%.1f",
                 lane.base.name, lane.ip_version, lane.epoch, n_keys, lane.n,
-                (build_end if build_end is not None else t_commit0) - t_build0,
-                time.monotonic() - t_commit0)
+                leg_build_s, leg_commit_s)
     cleanup_legacy_mmdb(lane.base)          # 提交成功后:清 MMDB 时代孤儿
     new_env = open_env_read(lane.target)
     # 一对值一次交出(#646):ptr+sidecar 已提交 → race-free,不存在「新
