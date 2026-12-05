@@ -258,6 +258,38 @@ describe("asset chips 同构器(#486):明细顺序与压制", () => {
     // tor classification 在场(威胁明细区渲染),资产 chip 不重复
     expect(screen.queryByTitle("peerdb · tor")).not.toBeInTheDocument();
   });
+
+  // #869 修批(P1-1 所有者裁取 b):威胁明细是证据清单,service dns 芯片在
+  // 场时 dns 块照出(芯片压制只落结果表标签列;变异锚:给 classKeys 加
+  // classificationCoveredByService 过滤 → 本条红)
+  it("service dns 芯片在场时 classification dns 块照出(证据面不压,#869)", () => {
+    const dnsCa = { type: "dns", verdict: "informational", detected: true,
+      confidence: 60, algorithm: "voting", corroborated: false, reporter_total: 1,
+      verdict_conflict: false, has_archive: false, malware_names: [], details: [], sources: [] };
+    renderWithI18n(<IpDetailPanel r={{ ...r,
+      classifications: { dns: dnsCa },
+      attributes: { service: [{ source: "dns_public", value: "dns", native_type: "Google" }] } } as unknown as LookupResult} />);
+    // 服务身份区有 service 芯片,威胁明细区 dns 块照出(证人行在场,
+    // 不出「未命中」——裸 "DNS" 文本与 service 芯片 role 段同字,不作判据)
+    expect(screen.getByTitle("dns_public · Google")).toBeInTheDocument();
+    expect(screen.getByText(/1 reporter/)).toBeInTheDocument();
+    expect(screen.queryByText("No hits")).not.toBeInTheDocument();
+  });
+
+  it("无 service dns 时 classification dns 照常渲染(对照,#869)", () => {
+    const dnsCa = { type: "dns", verdict: "informational", detected: true,
+      confidence: 60, algorithm: "voting", corroborated: false, reporter_total: 1,
+      verdict_conflict: false, has_archive: false, malware_names: [], details: [], sources: [] };
+    renderWithI18n(<IpDetailPanel r={{ ...r, classifications: { dns: dnsCa } } as unknown as LookupResult} />);
+    expect(screen.getByText("DNS")).toBeInTheDocument();
+    // S-6:证人行在场,钉住「块含证人行照出」
+    expect(screen.getByText(/1 reporters/)).toBeInTheDocument();
+  });
+
+  it("classifications 为空才出「未命中」(对照,#869 P1-1)", () => {
+    renderWithI18n(<IpDetailPanel r={{ ...r, classifications: {} } as unknown as LookupResult} />);
+    expect(screen.getByText("No hits")).toBeInTheDocument();
+  });
 });
 
 describe("abuse_contact 槽(类 3 所有权与联系,rir_abuse 前置 2026-10-18)", () => {
