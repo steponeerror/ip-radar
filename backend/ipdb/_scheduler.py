@@ -346,6 +346,10 @@ class RefreshScheduler:
             _alerts.prune(now)
             from . import _ops_notify   # #741:每日摘要 09:00 Europe/Berlin 惰性判到
             _ops_notify.daily_digest_tick(now)
+            # A5 磁盘将满告警(#900):数据目录所在盘可用 <阈值推一条,24h
+            # 至多一条(状态面在 _alerts.check_disk_free 内;异常由本块
+            # 兜底 except 吞,调度零影响)。
+            _alerts.check_disk_free(now)
         except Exception:
             logger.exception("scheduler: alert cycle raised; continuing")
 

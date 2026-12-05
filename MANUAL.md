@@ -371,7 +371,7 @@ Only `auth.db`/`alerts.db` are irreplaceable (keys, alert history); a `_calibrat
 
 ### Source alerts (optional, silent by default)
 
-The scheduler tracks every source's liveness but says nothing unless you wire a sink. Set `IP_RADAR_ALERT_URLS` (any `environment` block, or `.env.local`) to a comma-separated list of [apprise](https://github.com/caronc/apprise)-style URLs — `mailto:you@example.com`, a Discord/Telegram/Lark webhook — and you'll get one combined message when a source stops updating, keeps failing downloads, or its database fails to load (e.g. a corrupted epoch). Takes effect on restart. Per-source health stays visible under `/api/sources` regardless.
+The scheduler tracks every source's liveness but says nothing unless you wire a sink. Set `IP_RADAR_ALERT_URLS` (any `environment` block, or `.env.local`) to a comma-separated list of [apprise](https://github.com/caronc/apprise)-style URLs — `mailto:you@example.com`, a Discord/Telegram/Lark webhook — and you'll get one combined message when a source stops updating, keeps failing downloads, its database fails to load (e.g. a corrupted epoch), the data directory's disk drops below the `IP_RADAR_DISK_FREE_ALERT_PCT` free-ratio line (%, default 10; non-numeric falls back; 0 = never alert, >100 = always; not checked at all when `IPRADAR_AUTO_REFRESH=0`; at most one per 24 hours), or the container restarts (first boot / previous run ended cleanly / previous run did not exit cleanly). Takes effect on restart. Per-source health stays visible under `/api/sources` regardless.
 
 ### Disk-cache warming (off by default)
 
