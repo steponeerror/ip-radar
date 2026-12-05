@@ -1258,8 +1258,9 @@ class UpdateManager:
                     # 循环)已耗尽,此处是任务面最终收敛点(所有下载路径
                     # 都经 source.download)。部分容忍源(13 家聚合源,
                     # 如 vps_geofeeds InterServer 403 那类单家 feed 失败)
-                    # 的 download 正常返回、失败只记 last_partial_failure
-                    # 与容器日志,不经本挂点 → 不落卷(另票)。出处分开
+                    # 的 download 正常返回、不经本挂点 → #916 起在下方
+                    # download 成功返回后逐家落 partial: true 行;全挂
+                    # 路径只有本行(不重复)。出处分开
                     # 写(修批 S-7):url 只记主机名是 redact_url 同款红线
                     # (2026-10-08 C 批,查询串 token 泄漏事故;完整 URL
                     # 可能带 token 查询串不落盘);#159 是另一件事(abuse.ch
@@ -1308,6 +1309,46 @@ class UpdateManager:
                 task.partial_failure = list(pf) if pf else None
                 task.partial_errors = dict(
                     getattr(source, "last_partial_errors", None) or {})
+                # #916:部分容忍源单家下载失败逐行落卷(download_failed
+                # 事件,partial: true)。只以 task.partial_failure(列表)
+                # 为准决定落哪几行——列表为空/None 时零行(防源在 raise
+                # 路径留下的旧值;全挂 raise 已走上方任务级行,不重复);
+                # rebuild-only 车道跳过下载段、两字段保持缺省 → 也零行。
+                # 脱敏(2026-10-08 C 批 redact_url 同红线):尾摘里出现
+                # https?://\S+ 的一律过 _sources._download.redact_url——
+                # 源码里 token 可能藏在任意参数,逐参数白名单不做;截
+                # 200 字,空串 → None。partial_errors 只供尾摘(值 =
+                # 源侧 error_tail(e),如 cloud_ranges.py:367);家名是短
+                # 标签(文件名/家缩写,不含 URL)。store/elapsed_s 同上
+                # 方任务级行口径;family/host/status 为 null(单家失败
+                # 无单族语义,host 不适用,status 不代表整源)。fail-soft
+                # 契约同上(import 与组装也包进 try,任何失败不挡任务收
+                # 尾)。
+                try:
+                    from . import _rebuild_log
+                    from ._sources._download import redact_url
+                    _store = getattr(getattr(source, "_lmdb_base", None),
+                                     "name", None)   # 同任务级行(修批 S-2 同款)
+                    for _feed in (task.partial_failure or []):
+                        _tail = re.sub(
+                            r"https?://\S+",
+                            lambda m: redact_url(m.group(0)),
+                            str(task.partial_errors.get(_feed) or ""))[:200]
+                        _rebuild_log.append_download_failed({
+                            "ts": time.time(),
+                            "source": task.source_name,
+                            "store": _store,
+                            "family": None,
+                            "host": None,
+                            "status": None,
+                            "feed": _feed,
+                            "partial": True,
+                            "error_tail": _tail or None,
+                            "retries": None,
+                            "elapsed_s": round(self._clock() - t_dl0, 3),
+                        })
+                except Exception as log_err:  # noqa: BLE001 — 契约同上
+                    logger.warning("rebuild-log append failed: %s", log_err)
                 download_s = t_dl1 - t_dl0
             else:
                 # rebuild-only 车道跳过下载段:download_s 记 0,prep 从账

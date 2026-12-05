@@ -13,11 +13,13 @@ committed 行(每条腿提交点的 epoch/键数/行数/计时,#670 落的 info 
 recreate 即失、150MB 轮转后也失),#910 起经 append_download_failed
 同卷落 download_failed 事件,每行带 "event" 字段(committed 行补
 "event": "committed";读取端无 event 字段按 committed 处理——向后
-兼容)。**边界**:本票只落 download() 整体抛到任务面的最终失败
-(挂点 _tasks._run_task 下载 except);部分容忍源(13 家聚合源,如
-vps_geofeeds InterServer 403 那类单家 feed 失败)的 download 正常
-返回、失败只记 last_partial_failure 与容器日志,不经挂点不落卷——
-另票跟踪,InterServer 403 是动机不是本票已覆盖面。
+兼容)。#916 起范围扩到两类 download_failed 行:①任务级最终失败
+(download() 整体抛到任务面,挂点 _tasks._run_task 下载 except);
+②部分容忍源(13 家聚合源,如 vps_geofeeds InterServer 403 那类
+单家 feed 失败)的**单家失败**——download 正常返回、失败只记
+last_partial_failure,#916 起逐家落卷,行带 "partial": true 与
+"feed": 家名(host/status 为 null)、无 "partial" 键 = 任务级行,
+读取端可据此区分。InterServer 403 案例是两类行的共同动机。
 
 字段(任务书 #898 最少集 + 提交点在手的证据面):ts(wall clock)、
 source(注册源名,如 tor_exits;直调 rebuild_lmdb 的脚本/测试没透传
@@ -79,12 +81,12 @@ def append_committed(entry: dict) -> bool:
 
 
 def append_download_failed(entry: dict) -> bool:
-    """下载任务级最终失败事件落卷(#910;只覆盖 download() 整体抛到
-    任务面的最终失败,部分容忍源单家失败不落卷——模块头范围口径)。
+    """下载失败事件落卷(#910 任务级最终失败;#916 扩部分容忍源单家
+    失败——entry 带 feed 字段、partial: true,见模块头范围口径)。
     契约同 append_committed(同一文件、每行一 JSON、fail-soft 写失败
-    只 warning),外加节流:同一 (source, host, status) 在 _THROTTLE_S
-    窗口内只落一行,重复调用直接返回 False(节流返回值与写失败同形,
-    调用方只用于留痕不分支)。本函数内部 fail-soft(经
+    只 warning),外加节流:同一 (source, host|feed, status) 在
+    _THROTTLE_S 窗口内只落一行,重复调用直接返回 False(节流返回值
+    与写失败同形,调用方只用于留痕不分支)。本函数内部 fail-soft(经
     append_committed),调用方无需再包一层写异常处理;但 import 本身
     可能炸(#905 修批 P2-2 同款),调用点仍应整段 try。
 
@@ -92,7 +94,12 @@ def append_download_failed(entry: dict) -> bool:
     重试落卷(证据永不灭失;宁可窗内多试写,不丢行)。检查与记账两段
     各自持锁,中间窗口并发同键可能双写一行——最坏多一行重复证据,
     不做写中占位(YAGNI,fsync 不持锁)。"""
-    key = (str(entry.get("source")), str(entry.get("host")),
+    # #916:节流键 host 位可被 feed 占位——单家失败行不带 host/status
+    # (host/status 恒 null),带 feed(家名短标签,如 "china6.txt"/"v6"
+    # /云厂商名);任务级行照旧 host/status。同源同家 10 分钟一轮只落
+    # 一行;同轮两家各自成键、各落一行。
+    key = (str(entry.get("source")),
+           str(entry.get("host") or entry.get("feed")),
            str(entry.get("status")))
     with _throttle_lock:
         last = _recent_failures.get(key)
