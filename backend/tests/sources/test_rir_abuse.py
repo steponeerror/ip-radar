@@ -303,6 +303,47 @@ def test_download_guard_thin_payload_keeps_old(monkeypatch, tmp_path):
     assert not list((tmp_path / "rir_abuse").glob("*.dl"))   # scratch 已清
 
 
+def test_download_cancel_propagates_not_swallowed(monkeypatch, tmp_path):
+    """#923:取消不吃进 except Exception——第一家(ripe)cancel →
+    CancelledError 原样抛出(不是 RuntimeError),last_partial_failure
+    是本轮 download() 顶部重置后的空表(#880 同轮覆写,这轮清单不落)。"""
+    from ipdb._sources._download import CancelledError
+    src = _write_source(tmp_path)      # 先放合法旧文件
+
+    def fake(url, dest, token=None, timeout=None, headers=None):
+        if "ripe" in url:
+            raise CancelledError("cancelled mid-stream")
+        with gzip.open(dest, "wt", encoding="utf-8") as f:
+            f.write(_AFRINIC_DB)
+
+    monkeypatch.setattr("ipdb._sources.rir_abuse.download_file", fake)
+    with pytest.raises(CancelledError):
+        src.download()
+    assert src.last_partial_failure == []
+
+
+def test_download_real_failure_then_cancel_keeps_only_real_failure(
+        monkeypatch, tmp_path):
+    """#924 评审 P2-1(a):先真失败、后取消——第一家(ripe)真挂、
+    第二家(afrinic)cancel:CancelledError 原样抛出,清单只含真失败的
+    家名(被取消那家不入列),预填的 stale 值不回流(顶部重置钉:
+    调度器读不到上一轮家名)。"""
+    from ipdb._sources._download import CancelledError
+    src = _write_source(tmp_path)
+    src.last_partial_failure = ["stale"]
+
+    def fake(url, dest, token=None, timeout=None, headers=None):
+        if "ripe" in url:
+            raise OSError("network down")
+        raise CancelledError("cancelled mid-stream")
+
+    monkeypatch.setattr("ipdb._sources.rir_abuse.download_file", fake)
+    with pytest.raises(CancelledError):
+        src.download()
+    assert src.last_partial_failure == ["ripe"]
+    assert src.last_partial_errors == {"ripe": "network down"}
+
+
 def test_declares_org_name_field_and_authority():
     """类属性快照:fields/authoritative_for 双槽(abuse_contact+org_name);
     descr 永不设槽(extra-only by design)。"""

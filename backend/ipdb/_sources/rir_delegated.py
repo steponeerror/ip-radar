@@ -26,7 +26,7 @@ import ipaddress
 from .._evidence import Evidence
 from .._source_base import Source, error_tail
 from ._base import DEFAULT_USER_AGENT
-from ._download import download_file
+from ._download import CancelledError, download_file
 
 logger = logging.getLogger(__name__)
 
@@ -161,6 +161,12 @@ class RirDelegatedSource(Source):
                         f"(<{_MIN_IPV4_ROWS}) — existing file kept")
                 os.replace(scratch, dest)
                 logger.info(f"rir_delegated/{reg}: ok ({n4} ipv4 rows)")
+            except CancelledError:
+                # #923:取消不是 feed 失败——cancel 必须原样传播给任务面,
+                # 否则被 except Exception 吃进 last_partial_failure 后,
+                # 单家取消变成「部分失败退避」,全停取消变成全败 RuntimeError
+                # (cn_isp.py:99-100 同款)
+                raise
             except Exception as e:
                 scratch.unlink(missing_ok=True)
                 self.last_partial_failure.append(reg)

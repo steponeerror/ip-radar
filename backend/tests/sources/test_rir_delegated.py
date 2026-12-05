@@ -138,3 +138,71 @@ def test_download_partial_failure_tolerated(monkeypatch, tmp_path):
     src.download()
     assert src.last_partial_failure == []
     assert src.last_partial_errors == {}
+
+
+def test_download_cancel_propagates_not_swallowed(monkeypatch, tmp_path):
+    """#923:取消不吃进 except Exception——第一家(afrinic)cancel →
+    CancelledError 原样抛出(不是 RuntimeError),last_partial_failure
+    是本轮 download() 顶部重置后的空表(#880 同轮覆写,这轮清单不落)。"""
+    from ipdb._sources._download import CancelledError
+    src = RirDelegatedSource(data_dir=tmp_path)
+
+    def fake(url, dest, token=None, timeout=None, headers=None):
+        if "afrinic" in url:
+            raise CancelledError("cancelled mid-stream")
+        Path(dest).write_text(_healthy_rows(3100))
+
+    monkeypatch.setattr(
+        "ipdb._sources.rir_delegated.download_file", fake)
+    with pytest.raises(CancelledError):
+        src.download()
+    assert src.last_partial_failure == []
+
+
+def test_download_real_failure_then_cancel_keeps_only_real_failure(
+        monkeypatch, tmp_path):
+    """#924 评审 P2-1(a):先真失败、后取消——第一家(afrinic)真挂、
+    第二家(apnic)cancel:CancelledError 原样抛出,清单只含真失败的
+    家名(被取消那家不入列),预填的 stale 值不回流(顶部重置钉:
+    调度器读不到上一轮家名)。"""
+    from ipdb._sources._download import CancelledError
+    src = RirDelegatedSource(data_dir=tmp_path)
+    src.last_partial_failure = ["stale"]
+
+    def fake(url, dest, token=None, timeout=None, headers=None):
+        if "afrinic" in url:
+            raise OSError("network down")
+        if "apnic" in url:
+            raise CancelledError("cancelled mid-stream")
+        Path(dest).write_text(_healthy_rows(3100))
+
+    monkeypatch.setattr(
+        "ipdb._sources.rir_delegated.download_file", fake)
+    with pytest.raises(CancelledError):
+        src.download()
+    assert src.last_partial_failure == ["afrinic"]
+    assert src.last_partial_errors == {"afrinic": "network down"}
+
+
+def test_download_first_feed_lands_second_feed_cancel(monkeypatch, tmp_path):
+    """#924 评审 P2-1(b):第一家(afrinic)落盘、第二家(apnic)cancel——
+    已落地文件保留,取消家不落地,目录无 .dl* scratch 残留,清单是
+    顶部重置后的空表(无一家真失败;单家取消 → 调度器 rebuild 档,
+    _scheduler.py:376-399 不看清单空与否记 rebuild 类目)。"""
+    from ipdb._sources._download import CancelledError
+    src = RirDelegatedSource(data_dir=tmp_path)
+
+    def fake(url, dest, token=None, timeout=None, headers=None):
+        if "apnic" in url:
+            raise CancelledError("cancelled mid-stream")
+        Path(dest).write_text(_healthy_rows(3100))
+
+    monkeypatch.setattr(
+        "ipdb._sources.rir_delegated.download_file", fake)
+    with pytest.raises(CancelledError):
+        src.download()
+    d = tmp_path / "rir_delegated"
+    assert (d / "afrinic.txt").exists()
+    assert not (d / "apnic.txt").exists()
+    assert not list(d.glob("*.dl*"))
+    assert src.last_partial_failure == []
