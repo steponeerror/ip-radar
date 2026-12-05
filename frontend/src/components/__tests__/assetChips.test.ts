@@ -139,16 +139,25 @@ describe("assetChips(#486 收编:两处各一份的资产标签)", () => {
     expect(got[0].detail).toBe("vps_providers · BuyVM");
   });
 
-  // #869:service dns 在场 → classification dns 被覆盖(两个调用点共用本函数;
+  // #869:service dns 在场 → classification dns 被覆盖(唯一调用点结果表
+  // ThreatTags,详情面板不压 #869 修批 P1-1;
   // 变异锚:删 SERVICE_ROLE_COVERS_CLASSIFICATION 或 some 判据 → 本组红)
   it("classificationCoveredByService(#869):service dns 在场覆盖 dns classification", () => {
     const withDns = { service: [stmt("dns_public", "dns", "Google")] };
     expect(classificationCoveredByService(
       { classifications: {}, attributes: withDns } as unknown as LookupResult, "dns",
     )).toBe(true);
+    // attributes 整体缺席也不误伤(S-1:原为重复断言,换形态)
     expect(classificationCoveredByService(
-      { classifications: {}, attributes: withDns } as unknown as LookupResult, "dns",
-    )).toBe(true);
+      { classifications: {} } as unknown as LookupResult, "dns",
+    )).toBe(false);
+  });
+
+  it("classificationCoveredByService(#869 修批 P2-3):service ntp 在场不覆盖 dns(角色专一)", () => {
+    const withNtp = { service: [stmt("infra_services", "ntp", "Google NTP")] };
+    expect(classificationCoveredByService(
+      { classifications: {}, attributes: withNtp } as unknown as LookupResult, "dns",
+    )).toBe(false);
   });
 
   it("classificationCoveredByService(#869):无 service dns 不误伤;其它 classification 不受覆盖", () => {

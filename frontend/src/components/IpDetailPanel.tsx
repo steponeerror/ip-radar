@@ -3,7 +3,7 @@ import { confTextColor } from "./threatDisplay";
 import { AlgorithmIcon } from "./AlgorithmIcon";
 import { useI18n } from "../i18n";
 import { ClassificationBlock } from "./ClassificationBlock";
-import { assetChips, classificationCoveredByService } from "./assetChips";
+import { assetChips } from "./assetChips";
 import { AssetStrip } from "./AssetStrip";
 
 // 每个信息区块统一的淡色渐变底 + 左侧色条:用同一种颜色过渡划清各信息边界
@@ -112,10 +112,10 @@ function FieldDetail<T>({
 
 export function IpDetailPanel({ r }: { r: LookupResult }) {
   const { t } = useI18n();
-  // #869:service dns 芯片在场 → classification dns 不进下挂列表(规则单一
-  // 构造器 classificationCoveredByService 在 assetChips.ts,结果表同规)
-  const classKeys = Object.keys(r.classifications)
-    .filter((type) => !classificationCoveredByService(r, type));
+  // #869 修批(P1-1 所有者裁取 b):威胁明细是证据清单,不压——service dns
+  // 芯片的展示层去重只落结果表标签列(唯一调用点 ResultTable.ThreatTags);
+  // 本区照列全部 classification,证人/置信度不因去重缺席(证据不灭失)。
+  const classKeys = Object.keys(r.classifications);
   // Service identity 区的资产 chips:挑键/压制/文案映射/取首条证词/悬停明细
   // 拼法唯一构造器在 assetChips.ts(#486 收编:此前本处持一份 identityChips
   // 手拼,悬停明细顺序与结果表相反;统一为 来源 · 原始类型,carrier 正文

@@ -3,10 +3,16 @@
 # ops_screenshot_common 骨架);数据 = 本地 mock(开发机到演示站 203.88.116.84
 # 不通,2026-12-05 实测 curl 超时——改走 ops_screenshot_common 同款「纯前端
 # mock 面」:/api/query/stream 回放 NDJSON 夹具,夹具行是 1.1.1.1 / 8.8.8.8
-# 的真实载荷形状,service dns 带厂商 + classification dns 双证,改前应见双
-# 芯片,改后只剩 service 一枚)。
-# 运行:cd frontend && npm run build && python3 scripts/dns_chip_screenshot_869.py
-# 工件八件(报告引用,不提交):{before,after} × {1.1.1.1,8.8.8.8} × 亮/暗 1440。
+# 的真实载荷形状,classifications.dns 双证 + attributes.service dns 双证人且
+# native_type 不同(生产形态:dns_public 段落 slug + curated_infra 显示名,
+# 照 serviceFold.ts 折并判据厂商为 null → 两枚同为裸 DNS;修批 P2-2:首版
+# 单证人「DNS | 厂商」与生产不同构,已改)。改前应见双芯片,改后只剩
+# 裸 DNS 牌一枚)。
+# 运行:cd frontend && npm run build && python3 scripts/dns_chip_screenshot_869.py [before|after]
+# 工件四件(报告引用,不提交):{before,after} × 亮/暗 1440,每张含两行
+# (1.1.1.1 / 8.8.8.8)。before 要先用基线 dist 构建再传 before 参数:
+# git checkout <压制改动前的提交(如 9ca939d0)> && (npm run build 在 frontend/)
+# && 拷回本脚本 → python3 ... before;after 用本分支构建传 after(缺省)。
 import json
 import sys
 from pathlib import Path
@@ -29,7 +35,8 @@ def mf(value, confidence=95):
 
 
 def row(ip, as_name, provider):
-    """真实载荷形状:classifications.dns(detected/conf>0)+ attributes.service dns 带厂商。"""
+    """真实载荷形状:classifications.dns(detected/conf>0)+ attributes.service
+    dns 双证人、native_type 不同(照 serviceFold.ts 折并判据厂商为 null)。"""
     return {
         "ip": ip, "country": mf("US"), "city": mf("Mountain View"),
         "asn": mf(13335 if ip == "1.1.1.1" else 15169), "as_name": mf(as_name),
@@ -42,7 +49,12 @@ def row(ip, as_name, provider):
                     "sources": []},
         },
         "attributes": {
-            "service": [{"source": "dns_public", "value": "dns", "native_type": provider}],
+            "service": [
+                {"source": "dns_public", "value": "dns", "native_type": provider},
+                # 第二证人(生产双证形态):native_type 与首个不同 → 厂商折并为 null
+                {"source": "curated_infra", "value": "dns",
+                 "native_type": f"{as_name} (curated)"},
+            ],
         },
     }
 

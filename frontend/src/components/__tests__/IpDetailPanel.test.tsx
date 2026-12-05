@@ -259,22 +259,21 @@ describe("asset chips 同构器(#486):明细顺序与压制", () => {
     expect(screen.queryByTitle("peerdb · tor")).not.toBeInTheDocument();
   });
 
-  // #869:service dns 芯片在场 → classification dns 不进威胁明细下挂列表
-  // (规则单一构造器 classificationCoveredByService,结果表同规;变异锚:
-  // 删 IpDetailPanel classKeys 过滤 → 本条红)
-  it("classification dns 被 service dns 芯片压制(#869)", () => {
+  // #869 修批(P1-1 所有者裁取 b):威胁明细是证据清单,service dns 芯片在
+  // 场时 dns 块照出(芯片压制只落结果表标签列;变异锚:给 classKeys 加
+  // classificationCoveredByService 过滤 → 本条红)
+  it("service dns 芯片在场时 classification dns 块照出(证据面不压,#869)", () => {
     const dnsCa = { type: "dns", verdict: "informational", detected: true,
       confidence: 60, algorithm: "voting", corroborated: false, reporter_total: 1,
       verdict_conflict: false, has_archive: false, malware_names: [], details: [], sources: [] };
     renderWithI18n(<IpDetailPanel r={{ ...r,
       classifications: { dns: dnsCa },
       attributes: { service: [{ source: "dns_public", value: "dns", native_type: "Google" }] } } as unknown as LookupResult} />);
-    // 服务身份区仍有 service 芯片(role 段 DNS + 厂商段);威胁明细区 dns 块退场:
-    // dns 是唯一 classification,压后该区显示未命中(No hits)。用 reporters 证人行
-    // 判块退场,不用裸 DNS 文本——service 芯片的 role 段同字
+    // 服务身份区有 service 芯片,威胁明细区 dns 块照出(证人行在场,
+    // 不出「未命中」——裸 "DNS" 文本与 service 芯片 role 段同字,不作判据)
     expect(screen.getByTitle("dns_public · Google")).toBeInTheDocument();
-    expect(screen.queryByText(/1 reporter/)).not.toBeInTheDocument();
-    expect(screen.getByText("No hits")).toBeInTheDocument();
+    expect(screen.getByText(/1 reporter/)).toBeInTheDocument();
+    expect(screen.queryByText("No hits")).not.toBeInTheDocument();
   });
 
   it("无 service dns 时 classification dns 照常渲染(对照,#869)", () => {
@@ -283,6 +282,13 @@ describe("asset chips 同构器(#486):明细顺序与压制", () => {
       verdict_conflict: false, has_archive: false, malware_names: [], details: [], sources: [] };
     renderWithI18n(<IpDetailPanel r={{ ...r, classifications: { dns: dnsCa } } as unknown as LookupResult} />);
     expect(screen.getByText("DNS")).toBeInTheDocument();
+    // S-6:证人行在场,钉住「块含证人行照出」
+    expect(screen.getByText(/1 reporters/)).toBeInTheDocument();
+  });
+
+  it("classifications 为空才出「未命中」(对照,#869 P1-1)", () => {
+    renderWithI18n(<IpDetailPanel r={{ ...r, classifications: {} } as unknown as LookupResult} />);
+    expect(screen.getByText("No hits")).toBeInTheDocument();
   });
 });
 
