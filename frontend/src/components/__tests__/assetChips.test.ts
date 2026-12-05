@@ -160,6 +160,17 @@ describe("assetChips(#486 收编:两处各一份的资产标签)", () => {
     )).toBe(false);
   });
 
+  it("classificationCoveredByService(#875):service ntp 在场覆盖 ntp classification", () => {
+    const withNtp = { service: [stmt("infra_services", "ntp", "Google NTP")] };
+    expect(classificationCoveredByService(
+      { classifications: {}, attributes: withNtp } as unknown as LookupResult, "ntp",
+    )).toBe(true);
+    // dns service 只盖 dns,不外溢 ntp(角色专一;反向钉在上一条 P2-3)
+    expect(classificationCoveredByService(
+      { classifications: {}, attributes: { service: [stmt("dns_public", "dns")] } } as unknown as LookupResult, "ntp",
+    )).toBe(false);
+  });
+
   it("classificationCoveredByService(#869):无 service dns 不误伤;其它 classification 不受覆盖", () => {
     const r = { classifications: {}, attributes: {} } as unknown as LookupResult;
     expect(classificationCoveredByService(r, "dns")).toBe(false);
