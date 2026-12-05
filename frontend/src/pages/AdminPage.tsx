@@ -14,19 +14,34 @@ import { ThemeToggle } from "../components/ThemeToggle";
 import { LocaleSwitcher } from "../components/LocaleSwitcher";
 import type { AdminUserRead } from "../api";
 
-// 错误文案优先信封 message;429 换限流文案(retry_after 秒数);
-// fastapi-users 的 detail 是库枚举(如 LOGIN_BAD_CREDENTIALS),不进 UI。
-const FASTAPI_USERS_ENUM = /^LOGIN_[A-Z_]+$/;
+// 错误人话化(#885 D2,规范 D-05「禁裸抛错误 code:人话化 + title 保原文」、
+// B2 错误三件套「出了什么 + 为什么 + 下一步」):信封 message 一律不原样上屏,
+// 唯一例外 admin_disabled(503 配置错,那条 message 本身就是给运维的可操作句,
+// 翻译反而丢信息,#885 修批 P2-2)。fastapi-users 凭据错抛
+// HTTPException(400, detail=ErrorCode.LOGIN_BAD_CREDENTIALS)——detail 是库
+// 枚举成员,后端 _http_error_handler 现把它翻成 "LOGIN_BAD_CREDENTIALS: email
+// or password is incorrect"(原码 + 可读句,#885 修批 P1-1;后端表在
+// backend/main.py 的 _LOGIN_DETAIL_MESSAGE——改那边必须同步这边,同一契约
+// 两端,backend/tests/auth/test_login.py 与本文件夹具数组各钉一端)。识别式
+// 按原码子串,其余未识别形态(422 validation_error 等)兜底通用句 + 原文进 title。
+const BAD_CREDENTIALS_RE = /LOGIN_BAD_CREDENTIALS/;
 
-function loginErrorText(t: (k: string, v?: Record<string, string | number>) => string, r: LoginOutcome): string {
-  if (r.ok) return "";
+function loginErrorText(t: (k: string, v?: Record<string, string | number>) => string, r: LoginOutcome): { text: string; title?: string } {
+  if (r.ok) return { text: "" };
   if (r.code === "rate_limited") {
     return r.retryAfter != null
-      ? t("admin.loginRateLimited", { seconds: r.retryAfter })
-      : t("admin.loginFailed");
+      ? { text: t("admin.loginRateLimited", { seconds: r.retryAfter }) }
+      : { text: t("admin.loginErrorGeneric") };
   }
-  if (r.message && FASTAPI_USERS_ENUM.test(r.message)) return t("admin.loginFailed");
-  return r.message ? `${t("admin.loginFailed")}: ${r.message}` : t("admin.loginFailed");
+  // admin_disabled(503,后端 require_admin_configured):message 是给运维的
+  // 可操作句("admin not configured: set IP_RADAR_ADMIN_PASSWORD and restart"),
+  // 原样上屏(修批 P2-2:兜底「稍后重试」对永久性配置错误是错的下一步,
+  // 390 触屏也看不到 title 里的原文)
+  if (r.code === "admin_disabled") return { text: r.message, title: r.message };
+  if (r.message && BAD_CREDENTIALS_RE.test(r.message)) {
+    return { text: t("admin.loginBadCredentials"), title: r.message };
+  }
+  return { text: t("admin.loginErrorGeneric"), title: r.message };
 }
 
 // 登录后的顶 tab 壳：品牌行(h1 + email/登出)→ sticky tab bar →
@@ -175,9 +190,12 @@ function AdminShell({ user, onLogout, onUnauthorized }: {
 export default function AdminPage() {
   const { t } = useI18n();
   const { user, loading, login, logout, handleUnauthorized } = useAdminSession();
-  const [email, setEmail] = useState(""); // 勿预填:公开 demo 不应泄露 admin 标识
+  const [email, setEmail] = useState(""); // 值不预填(提交值须本人输入);#885:账号标识经 placeholder 明示,是 MANUAL 已公开的默认账号(admin@ipradar.local,T2 裁定);自定 IP_RADAR_ADMIN_EMAIL 的部署看到的提示是默认账号(已知边界,CHANGELOG 有记)
   const [password, setPassword] = useState("");
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<{ text: string; title?: string } | null>(null);
+  // #885:空值就地提示(HIG entering-data「Dynamically validate field values」),不发请求
+  const [emailHint, setEmailHint] = useState(false);
+  const [passwordHint, setPasswordHint] = useState(false);
   const [busy, setBusy] = useState(false);
 
   if (loading) return <div className="py-20 text-center text-sm text-muted-foreground">{t("sources.pageLoading")}</div>;
@@ -193,8 +211,13 @@ export default function AdminPage() {
   const onSubmit = async (e: FormEvent) => {
     e.preventDefault();
     if (busy) return;
-    setBusy(true);
     setError(null);
+    const hasEmail = email.trim() !== "";
+    const hasPassword = password !== "";
+    setEmailHint(!hasEmail);
+    setPasswordHint(!hasPassword);
+    if (!hasEmail || !hasPassword) return; // 空值不发请求,就地提示
+    setBusy(true);
     const r = await login(email.trim(), password);
     if (!r.ok) setError(loginErrorText(t, r));
     setBusy(false);
@@ -215,24 +238,34 @@ export default function AdminPage() {
       <div className="mx-auto mt-10 max-w-sm">
         <form onSubmit={onSubmit} className="rounded-lg border border-zinc-800 bg-zinc-900/60 p-6">
           <label className="block text-xs text-muted-foreground" htmlFor="admin-email">{t("admin.email")}</label>
+          {/* #885 E5:autoFocus 属性选型——登录表单是登出态整页直出挂载(非弹窗),
+              挂载即聚焦一步到位,无需 effect/focus 库;Tab 不再先穿过头部按钮 */}
           <input
             id="admin-email"
             type="email"
             autoComplete="username"
+            placeholder="admin@ipradar.local"
+            autoFocus
+            aria-invalid={emailHint || undefined}
+            aria-describedby={emailHint ? "admin-email-hint" : undefined}
             value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            className="mt-1 w-full rounded-md border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-zinc-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            onChange={(e) => { setEmail(e.target.value); setEmailHint(false); setError(null); }}
+            className="mt-1 w-full rounded-md border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-zinc-200 placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           />
+          {emailHint && <p id="admin-email-hint" role="alert" className="mt-1 text-xs text-red-400">{t("admin.emailRequired")}</p>}
           <label className="mt-4 block text-xs text-muted-foreground" htmlFor="admin-password">{t("admin.password")}</label>
           <input
             id="admin-password"
             type="password"
             autoComplete="current-password"
+            aria-invalid={passwordHint || undefined}
+            aria-describedby={passwordHint ? "admin-password-hint" : undefined}
             value={password}
-            onChange={(e) => { setPassword(e.target.value); setError(null); }}
+            onChange={(e) => { setPassword(e.target.value); setPasswordHint(false); setError(null); }}
             className="mt-1 w-full rounded-md border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-zinc-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           />
-          {error && <p role="alert" className="mt-3 text-xs text-red-400">{error}</p>}
+          {passwordHint && <p id="admin-password-hint" role="alert" className="mt-1 text-xs text-red-400">{t("admin.passwordRequired")}</p>}
+          {error && <p role="alert" title={error.title} className="mt-3 text-xs text-red-400">{error.text}</p>}
           <button
             type="submit"
             disabled={busy}

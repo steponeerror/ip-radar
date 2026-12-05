@@ -47,6 +47,13 @@
   --sidebar-accent-foreground: #f4f4f5;
   --sidebar-border: #27272a;
   --sidebar-ring: #10b981;
+  /* #886 修批 P1-3(#893 评审):危险确认钮 hover:bg-red-600 深色轨覆写。
+     不覆写走 Tailwind v4 原色 #e7000b,对深色正文 zinc-950(#09090b)只
+     4.17:1 不过线;#ee2b35 实算 4.77:1(手算,同 scripts/contrast_scan.py
+     算法;门内 settings-clear-confirm 态实测 4.77)。全仓 red-600 只有三个
+     危险确认钮 hover 在用(OpsNotifySection/OpsLarkAppCard/SettingsProviderRow),
+     波及面就是它们。 */
+  --color-red-600: #ee2b35;
 }
 
 /* 柔和白天模式: 暖调 stone 中性 + 加深一档的 accent,整页重映射 zinc 标尺。
@@ -87,6 +94,11 @@
   --color-red-300: #b91c1c;
   --color-red-400: #b91c1c;
   --color-red-500: #dc2626;
+  /* #886 修批 P1-3(#893 评审):危险确认钮 hover:bg-red-600 浅色轨覆写
+     (#854 emerald-600 同律)。不覆写走 Tailwind v4 原色 #e7000b,对浅色
+     正文 zinc-950(#fafaf9)只 4.57:1 贴线;#b91c1c 实算 6.19:1(手算,同
+     scripts/contrast_scan.py 算法;门内 settings-clear-confirm 态实测 6.19)。 */
+  --color-red-600: #b91c1c;
   --color-amber-300: #92400e;
   --color-amber-400: #92400e;
   --color-amber-500: #d97706;

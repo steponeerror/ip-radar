@@ -318,6 +318,12 @@ describe("L7 · 空状态与删除", () => {
     fireEvent.click(within(rows[0]).getByRole("button", { name: "Remove" }));
     const dialog = screen.getByRole("dialog");
     expect(within(dialog).getByText(/Remove this channel\?/)).toBeTruthy();
+    // #839 B2 + 修批 P1-1(#893 评审):改正向断言——焦点落标题,不落「Remove」。
+    // 旧负向断言恒真:fireEvent 不移焦点,waitFor 首次同步检查时 activeElement
+    // 还是 body,断言立即通过、从没等到授焦落定(Base UI 授焦异步)。
+    const heading = within(dialog).getByRole("heading");
+    await waitFor(() => expect(document.activeElement).toBe(heading));
+    expect(document.activeElement).not.toBe(within(dialog).getByRole("button", { name: "Remove" }));
     fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
     expect(vi.mocked(deleteAlertChannel)).not.toHaveBeenCalled();
     fireEvent.click(within(rows[0]).getByRole("button", { name: "Remove" }));
@@ -394,7 +400,10 @@ describe("L9 · 应用机器人字段体(承旧 N17–N20,改到表单体语境)
   it("已配置态:卡片内「清除」走自己的确认框 → clearLarkApp → 重拉", async () => {
     const card = await openAppForm();
     fireEvent.click(within(card).getByRole("button", { name: "Clear" }));
-    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Remove" }));
+    const dialog = screen.getByRole("dialog");
+    // 修批 P1-1(#893 评审):OpsLarkAppCard 调用点同钉——清除框焦点落标题
+    await waitFor(() => expect(document.activeElement).toBe(within(dialog).getByRole("heading")));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Clear" }));
     await waitFor(() => expect(vi.mocked(clearLarkApp)).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(vi.mocked(listAlertChannels)).toHaveBeenCalledTimes(2));
     expect(vi.mocked(deleteAlertChannel)).not.toHaveBeenCalled();

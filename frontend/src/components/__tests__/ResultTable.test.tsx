@@ -346,6 +346,67 @@ describe("ResultTable keyboard tooltips", () => {
   });
 });
 
+// --- #887 A1:可聚焦芯片保 tabIndex(保 #843 键盘 tooltip 通路),高度提 min-h-6 ---
+// jsdom 量不了几何,钉类名;变异核:去掉任一 min-h-6 本用例红。
+describe("ResultTable chip hit targets (#887 A1)", () => {
+  it("focusable chips (verdict / classification / archive / conflict / reserved) carry min-h-6 and keep tabindex", () => {
+    const r: LookupResult = { ...baseResult,
+      classifications: { proxy: { ...caProxy, verdict: "malicious", has_archive: true, verdict_conflict: true } } };
+    // 修批 S-5:reserved 判定芯片(threatSummary 的 is_reserved 早期返回分支)
+    // 同属可聚焦判定芯片,进同一条用例钉住——单独渲染一行 dedicated 断言
+    const reservedRow: LookupResult = { ...baseResult, ip: "10.0.0.1", is_reserved: true };
+    renderWithI18n(<ResultTable results={[r, reservedRow]} />);
+    const row = screen.getByText("203.0.113.10").closest("tr")!;
+    for (const label of ["Malicious", "Proxy", "incl. archive", "⚠Conflict"]) {
+      const chip = within(row).getByText(label);
+      expect(chip).toHaveAttribute("tabindex", "0");
+      expect(chip.className).toContain("min-h-6");
+    }
+    const resChip = within(screen.getByText("10.0.0.1").closest("tr")!).getByText("Reserved");
+    expect(resChip).toHaveAttribute("tabindex", "0");
+    expect(resChip.className).toContain("min-h-6");
+  });
+
+  // #887 C2:冻结带(640–1023)运营商/城市文本收到 8rem,省略号回到可视窗;
+  // 其余宽度维持原 16/12rem(类名钉法同 A1,jsdom 无几何)。
+  // 修批 P2-2:截断单元含 (置信度) 后缀——钉结构而非样式:后缀必须落在
+  // 截断单元内,拆开截断单元本用例红(变异核)。
+  // 修批 P2-4:审计 C2 主对象是运营商列,as_name 与 as_domain 行的窄宽类
+  // 名一并钉住——去掉任一处 8rem 本用例红。
+  it("freeze-band truncation units (city / operator+conf / as_domain) narrow to 8rem and keep the conf suffix inside", () => {
+    const r: LookupResult = { ...baseResult,
+      as_name: mf("Brisbane (10", 100),
+      city: mf("Mountain View", 100),
+      attributes: { as_domain: [{ source: "ipinfo_lite", value: "brisbane.example.com" }] } };
+    renderWithI18n(<ResultTable results={[r]} />);
+    const row = screen.getByText("203.0.113.10").closest("tr")!;
+    // 城市:值文本的内层 span,截断单元是其父层(maxClass 在外层)
+    const cityUnit = within(row).getByText("Mountain View").parentElement!;
+    expect(cityUnit.className).toContain("sm:max-lg:max-w-[8rem]");
+    expect(cityUnit.className).toContain("max-w-[12rem]");
+    expect(within(cityUnit).getByText("(100)")).toBeTruthy(); // 后缀在同一截断单元内
+    // 运营商名:同构——单元含 8rem 窄档 + 16rem 原宽,后缀 (100) 在单元内
+    const asUnit = within(row).getByText("Brisbane (10").parentElement!;
+    expect(asUnit.className).toContain("sm:max-lg:max-w-[8rem]");
+    expect(asUnit.className).toContain("max-w-[16rem]");
+    expect(within(asUnit).getByText("(100)")).toBeTruthy();
+    // as_domain 行(无后缀)自身就是截断单元,同样钉窄档
+    const domainSpan = within(row).getByText("brisbane.example.com");
+    expect(domainSpan.className).toContain("sm:max-lg:max-w-[8rem]");
+    expect(domainSpan.className).toContain("max-w-[16rem]");
+  });
+
+  // #887 C2:判定冻结面左缘阴影(向左渐隐)只在冻结带生效(th + td);
+  // 实现是 td 的 ::before 渐变条(border-collapse 下盒阴影不渲染,见组件注释)。
+  it("frozen verdict face casts a left fade shadow in the freeze band (th + td)", () => {
+    renderWithI18n(<ResultTable results={[baseResult]} />);
+    const th = screen.getByRole("columnheader", { name: /^Verdict/ });
+    expect(th.className).toContain("sm:max-xl:before:bg-gradient-to-l");
+    const td = screen.getByText("203.0.113.10").closest("tr")!.children[5];
+    expect(td.className).toContain("sm:max-xl:before:bg-gradient-to-l");
+  });
+});
+
 // --- U3: 排序表头键盘可达 + aria-sort 三态;行展开键盘路径;分页 aria-label ---
 
 const sortByIpTwo: LookupResult[] = [

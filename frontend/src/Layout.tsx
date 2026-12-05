@@ -91,6 +91,13 @@ export default function Layout({ children }: { children: ReactNode }) {
   // /api/events 的 401 重连循环随之消除),管理态在 AdminPage 登录壳内自挂。
   return (
     <>
+      {/* #887 E6(修批 P2-3 改实情):页脚不被固定状态栏盖住,靠 pb-14(56px)
+          + 内层容器 py-8(32px)合计 88px 的竖向余量。状态栏高度来自它自己的
+          令牌:成功态 py-2 16px + 两行 text-xs 32px + gap 4px + border 1px,
+          768 单行实测 33px,390 窄屏折三行约 69px,都在 88px 内。已知残留:
+          390 过期名单态名单再折 2–3 行,栏高可达约 101–121px,页脚底会被压
+          进栏下——E6 只审 768(实测滚到底页脚完整),这是算术推算的残留,
+          不是本票回归。 */}
       <div className="dot-grid min-h-screen pb-14">
       <div className="mx-auto max-w-7xl px-4 py-8 lg:px-8">
         <header className="mb-8">
@@ -147,6 +154,9 @@ export default function Layout({ children }: { children: ReactNode }) {
       open={confirmOpen}
       title={t("update.confirmTitle")}
       onClose={() => setConfirmOpen(false)}
+      // 修批 P2-1(#893 评审):问句标题的确认框关闭即取消,HIG alerts.md
+      // 「Always use "Cancel"」;缺省 closeLabel 是「关闭」,三处危险框同款问题已改,这里跟上
+      closeLabel={t("modal.cancel")}
     >
       <label className="block text-xs text-muted-foreground" htmlFor="update-token">
         {t("update.tokenLabel")}
