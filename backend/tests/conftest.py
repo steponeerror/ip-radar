@@ -206,6 +206,22 @@ def ops_digest_off(monkeypatch):
     yield
 
 
+# ── #900 磁盘将满告警(A5):测试期默认关闭 ──
+# disk hook 挂在 scheduler scan 尾部告警周期里,每轮 scan 都量一次盘——
+# data_dir 虽被兜到 pytest tmp,shutil.disk_usage 量的仍是宿主盘;宿主盘
+# 可用低于阈值的机器上,任何驱动 scan 的既有精确推送断言都会多出一条预期
+# 外推送(与 ops_digest_off 同一类 hazard,2026-12-05 评审 P2-1 实锤:
+# IP_RADAR_DISK_FREE_ALERT_PCT=101 下 test_scheduler_hook.py 7 红)→
+# autouse 熄火。A5 本体用例(test_disk_free_alert.py)经 disk_alert_on
+# 夹具换回真身(digest_on 同律)再走注入缝直测 check_disk_free;
+# scheduler 挂点钉子(test_scheduler_hook.py)在用例内换回真函数重开。
+@pytest.fixture(autouse=True)
+def disk_alert_off(monkeypatch):
+    import ipdb._alerts as _alerts
+    monkeypatch.setattr(_alerts, "check_disk_free", lambda now, **k: False)
+    yield
+
+
 # ── rate limiting(Task 7):测试期默认关闭 ──
 # 全套件测试共用 TestClient 地址 "testclient"(limiter 存储是进程级,跨
 # TestClient 实例共享):匿名 6/min 会让既有 ~1100 条测试级联 429。生产
