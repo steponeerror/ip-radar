@@ -7,8 +7,8 @@ committed 行(每条腿提交点的 epoch/键数/行数/计时,#670 落的 info 
 --delete-after 天然覆盖,无需另加备份清单;异地副本 RPO = 镜像节拍,
 镜像 rsync 撞上追加中的文件时尾部可能半行,读侧按忽略末尾坏行处理)。
 
-范围口径(修批 P1-1 写实,2026-12-06):持久化 committed 与下载
-**任务级**最终失败两类事件。#905 只落 committed;下载最终失败行
+范围口径(修批 P1-1 写实,2026-12-06;#916 扩):持久化 committed、
+下载**任务级**最终失败、部分容忍源**单家**失败三类事件(下段)。#905 只落 committed;下载最终失败行
 (「证据永不灭失」动机案例 #744 主题 23)此前仍只在容器日志(容器
 recreate 即失、150MB 轮转后也失),#910 起经 append_download_failed
 同卷落 download_failed 事件,每行带 "event" 字段(committed 行补
@@ -49,7 +49,8 @@ from . import _paths
 
 LOG_NAME = "rebuild-log.ndjson"
 
-# 下载失败节流(#910):同一 (source, host, status) 10 分钟内只落一行,
+# 下载失败节流(#910;#916 键位扩):同一 (source, host 或 feed, status)
+# 10 分钟内只落一行,
 # 避免 403 持续时每轮刷新都写一行。状态纯内存,重启清零(票体明示)。
 _THROTTLE_S = 600
 _throttle_lock = threading.Lock()

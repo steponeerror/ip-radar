@@ -414,8 +414,6 @@ def test_partial_empty_failure_list_stale_errors_no_rows(
 def test_partial_feed_rows_two_feeds_two_rows(tmp_path, monkeypatch):
     """#916 节流键含 feed 占位:一轮两家 → 两行(各自成键,互不吞;
     变异钉:节流键去 feed → 两家坍缩同键,第二条被节流吞掉,本用例红)。"""
-    import ipdb._rebuild_log as rl
-
     src = _PartialSource(name="psrc", failing=("f1", "f2"),
                          errors={"f1": "boom f1", "f2": "boom f2"})
     _run_one_download_failure(tmp_path, monkeypatch, src)
@@ -423,6 +421,22 @@ def test_partial_feed_rows_two_feeds_two_rows(tmp_path, monkeypatch):
     rows = _wait_rows(log, 2)
     assert sorted(e["feed"] for e in rows) == ["f1", "f2"]
     assert all(e["partial"] is True for e in rows)
+
+
+def test_partial_feed_tail_none_and_truncated(tmp_path, monkeypatch):
+    """#916 评审 P2-1 两枚钉:①家在 partial_failure 里但没有尾摘
+    (生产真路径 = blocklist_de 的锚门伪家名 "all",刻意不进尾摘映射)
+    → 行照落、error_tail 为 None(去掉 `or None` 会落空串,红);
+    ②尾摘超 200 字 → 截断(去掉 [:200] 红),同轮两行都落。"""
+    src = _PartialSource(
+        name="psrc", failing=("all", "loud"),
+        errors={"loud": "x" * 5000})
+    _run_one_download_failure(tmp_path, monkeypatch, src)
+    log = tmp_path / LOG_NAME
+    rows = _wait_rows(log, 2)
+    by_feed = {e["feed"]: e for e in rows}
+    assert by_feed["all"]["error_tail"] is None
+    assert len(by_feed["loud"]["error_tail"]) == 200
 
 
 def test_partial_feed_rows_throttled_same_feed(tmp_path, monkeypatch):

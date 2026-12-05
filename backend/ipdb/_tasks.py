@@ -1329,11 +1329,25 @@ class UpdateManager:
                     from ._sources._download import redact_url
                     _store = getattr(getattr(source, "_lmdb_base", None),
                                      "name", None)   # 同任务级行(修批 S-2 同款)
+                except Exception as log_err:  # noqa: BLE001 — 契约同上
+                    logger.warning("rebuild-log import failed: %s", log_err)
+                else:
+                    _dl_s = round(t_dl1 - t_dl0, 3)   # 同轮各行同值(评审 S-3)
                     for _feed in (task.partial_failure or []):
-                        _tail = re.sub(
-                            r"https?://\S+",
-                            lambda m: redact_url(m.group(0)),
-                            str(task.partial_errors.get(_feed) or ""))[:200]
+                        # fail-soft 按家:尾摘组装(redact_url → urlsplit)
+                        # 遇畸形 URL 会抛 ValueError,只丢这一家的尾摘、
+                        # 保行,不连坐同轮后面的家(评审 P2-2,宁少算方向)。
+                        try:
+                            _tail = re.sub(
+                                r"https?://\S+",
+                                lambda m: redact_url(m.group(0)),
+                                str(task.partial_errors.get(_feed) or ""))[:200]
+                        except Exception as tail_err:  # noqa: BLE001
+                            logger.warning(
+                                "rebuild-log tail redaction failed "
+                                "source=%s feed=%s: %s",
+                                task.source_name, _feed, tail_err)
+                            _tail = ""
                         _rebuild_log.append_download_failed({
                             "ts": time.time(),
                             "source": task.source_name,
@@ -1345,10 +1359,8 @@ class UpdateManager:
                             "partial": True,
                             "error_tail": _tail or None,
                             "retries": None,
-                            "elapsed_s": round(self._clock() - t_dl0, 3),
+                            "elapsed_s": _dl_s,
                         })
-                except Exception as log_err:  # noqa: BLE001 — 契约同上
-                    logger.warning("rebuild-log append failed: %s", log_err)
                 download_s = t_dl1 - t_dl0
             else:
                 # rebuild-only 车道跳过下载段:download_s 记 0,prep 从账
