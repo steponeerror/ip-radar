@@ -204,6 +204,50 @@ def _parse_committed_timings(lines) -> "Optional[tuple[float, float]]":
     return max(builds), sum(commits)
 
 
+def _append_partial_feed_rows(source_name, store, feeds, errors, elapsed_s):
+    """#916/#920 共用的逐家 partial 行组装(修批 P2-3 提纯:#916 成功
+    路径与 #920 全挂路径的调用体逐字重复约 25 行,只有清单/尾摘映射/
+    elapsed 三个输入不同)。每家一行 download_failed 事件(partial:
+    true、feed=家名;尾摘脱敏截 200、空则 None;family/host/status/
+    retries 为 null)。fail-soft 契约:import 与逐家组装都包 try,任何
+    失败只 warning、不挡任务收尾;尾摘组装遇畸形 URL(redact_url →
+    urlsplit 抛 ValueError)只丢这一家的尾摘、保行,不连坐同轮后面的
+    家(宁少算方向)。errors 复制一份在循环外(#920 旧写法逐家 dict()
+    复制,顺手提出循环)。
+    """
+    try:
+        from . import _rebuild_log
+        from ._sources._download import redact_url
+    except Exception as log_err:  # noqa: BLE001 — 契约同上
+        logger.warning("rebuild-log import failed: %s", log_err)
+        return
+    errors = dict(errors or {})
+    for feed in feeds or []:
+        try:
+            tail = re.sub(
+                r"https?://\S+",
+                lambda m: redact_url(m.group(0)),
+                str(errors.get(feed) or ""))[:200]
+        except Exception as tail_err:  # noqa: BLE001
+            logger.warning(
+                "rebuild-log tail redaction failed source=%s feed=%s: %s",
+                source_name, feed, tail_err)
+            tail = ""
+        _rebuild_log.append_download_failed({
+            "ts": time.time(),
+            "source": source_name,
+            "store": store,
+            "family": None,
+            "host": None,
+            "status": None,
+            "feed": feed,
+            "partial": True,
+            "error_tail": tail or None,
+            "retries": None,
+            "elapsed_s": elapsed_s,
+        })
+
+
 class UpdateManager:
     def __init__(self, resolve_source: Callable, lock_for: Callable,
                  concurrency: int = 3,
@@ -1232,6 +1276,14 @@ class UpdateManager:
                 self._set_state(task, "downloading")
                 self._prog[task.id] = (0.0, -1)
                 task.token.on_progress = lambda r, t: self._emit_progress(task, r, t)
+                # #920 修批 P2-1:本轮守卫基线——download 之前记下源的
+                # 部分失败清单**对象身份**。13 家部分容忍源每轮
+                # download 里都重新绑定清单(逐一核过,brief-review-920
+                # P2-1),挂点读到的对象 ≠ 基线 = 本轮覆写;相同 =
+                # download 在覆写前就抛(mkdir/旧文件读取等 OSError
+                # 路径),读到的是上一轮残留 → 挂点零行,不拿旧账当
+                # 本轮真因(回声不是印证)。
+                _pf0 = getattr(source, "last_partial_failure", None)
                 t_dl0 = self._clock()   # #901:download_s 首点;#910 download_failed 行 elapsed_s 同点起量
                 try:
                     source.download(token=task.token)
@@ -1272,6 +1324,11 @@ class UpdateManager:
                     # 下载服务双族)→ null。fail-soft 契约同提交行
                     # (#905 修批 P2-2):import 与组装也包进 try,任何失败
                     # 不挡任务收尾。
+                    # #920 修批 S-1:_dl_s 提到任务级块之前取一次,任务
+                    # 级行与单家行共用同值 —— 读端拿 elapsed_s 配对同
+                    # 轮两类行是精确键(原单家行在任务级行 fsync 之后
+                    # 取钟,只能近似配对)。
+                    _dl_s = round(self._clock() - t_dl0, 3)
                     try:
                         from . import _rebuild_log
                         _u = urlsplit(getattr(source, "url", "") or "")
@@ -1289,7 +1346,7 @@ class UpdateManager:
                             "status": _code if isinstance(_code, int)
                             else type(e).__name__,
                             "retries": None,
-                            "elapsed_s": round(self._clock() - t_dl0, 3),
+                            "elapsed_s": _dl_s,
                         })
                     except Exception as log_err:  # noqa: BLE001 — 契约同上
                         logger.warning("rebuild-log append failed: %s",
@@ -1305,49 +1362,21 @@ class UpdateManager:
                     # (source, feed, None)),互不吞。同窗重试又全挂时单家
                     # 行按窗去重是既定行为(#916 同律)。失败路径不抄
                     # task.partial_failure(#880 注:失败/取消路径不抄),
-                    # 故直接读源对象(本轮 download 结束覆写,读到的恒为
-                    # 本轮)。import 与组装整段 fail-soft、按家 try 同
-                    # #916 修批口径(任何失败不挡任务收尾)。
-                    try:
-                        from . import _rebuild_log
-                        from ._sources._download import redact_url
-                        _store = getattr(getattr(source, "_lmdb_base", None),
-                                         "name", None)   # 同任务级行(修批 S-2 同款)
-                    except Exception as log_err:  # noqa: BLE001 — 契约同上
-                        logger.warning("rebuild-log import failed: %s", log_err)
-                    else:
-                        _dl_s = round(self._clock() - t_dl0, 3)  # 同轮各行同值(#916 评审 S-3 同款;except 路径无 t_dl1,与任务级行同点起量)
-                        for _feed in (
-                                getattr(source, "last_partial_failure", None)
-                                or []):
-                            # fail-soft 按家:同 #916(尾摘组装遇畸形 URL
-                            # 只丢这一家,不连坐同轮后面的家)。
-                            try:
-                                _tail = re.sub(
-                                    r"https?://\S+",
-                                    lambda m: redact_url(m.group(0)),
-                                    str(dict(getattr(source, "last_partial_errors",
-                                                     None) or {}).get(_feed)
-                                        or ""))[:200]
-                            except Exception as tail_err:  # noqa: BLE001
-                                logger.warning(
-                                    "rebuild-log tail redaction failed "
-                                    "source=%s feed=%s: %s",
-                                    task.source_name, _feed, tail_err)
-                                _tail = ""
-                            _rebuild_log.append_download_failed({
-                                "ts": time.time(),
-                                "source": task.source_name,
-                                "store": _store,
-                                "family": None,
-                                "host": None,
-                                "status": None,
-                                "feed": _feed,
-                                "partial": True,
-                                "error_tail": _tail or None,
-                                "retries": None,
-                                "elapsed_s": _dl_s,
-                            })
+                    # 故直接读源对象;「本轮」由 _pf0 身份守卫保证(上方
+                    # P2-1:download 在覆写清单之前就抛的残留清单 → 零
+                    # 行;echelon 的覆写也已上移到 raise 判空之前,#921
+                    # 修批 P1-1)。逐家组装提纯进模块级
+                    # _append_partial_feed_rows(#921 修批 P2-3,与 #916
+                    # 成功路径共用一份;fail-soft 契约在 helper 内)。
+                    _pf = getattr(source, "last_partial_failure", None)
+                    if _pf is not None and _pf is not _pf0:
+                        _append_partial_feed_rows(
+                            task.source_name,
+                            getattr(getattr(source, "_lmdb_base", None),
+                                    "name", None),   # 主库位名(修批 S-2 同款)
+                            _pf,
+                            getattr(source, "last_partial_errors", None),
+                            _dl_s)
                     return
                 finally:
                     task.token.on_progress = None
@@ -1376,46 +1405,17 @@ class UpdateManager:
                 # 源侧 error_tail(e),如 cloud_ranges.py:367);家名是短
                 # 标签(文件名/家缩写,不含 URL)。store/elapsed_s 同上
                 # 方任务级行口径;family/host/status 为 null(单家失败
-                # 无单族语义,host 不适用,status 不代表整源)。fail-soft
-                # 契约同上(import 与组装也包进 try,任何失败不挡任务收
-                # 尾)。
-                try:
-                    from . import _rebuild_log
-                    from ._sources._download import redact_url
-                    _store = getattr(getattr(source, "_lmdb_base", None),
-                                     "name", None)   # 同任务级行(修批 S-2 同款)
-                except Exception as log_err:  # noqa: BLE001 — 契约同上
-                    logger.warning("rebuild-log import failed: %s", log_err)
-                else:
-                    _dl_s = round(t_dl1 - t_dl0, 3)   # 同轮各行同值(评审 S-3)
-                    for _feed in (task.partial_failure or []):
-                        # fail-soft 按家:尾摘组装(redact_url → urlsplit)
-                        # 遇畸形 URL 会抛 ValueError,只丢这一家的尾摘、
-                        # 保行,不连坐同轮后面的家(评审 P2-2,宁少算方向)。
-                        try:
-                            _tail = re.sub(
-                                r"https?://\S+",
-                                lambda m: redact_url(m.group(0)),
-                                str(task.partial_errors.get(_feed) or ""))[:200]
-                        except Exception as tail_err:  # noqa: BLE001
-                            logger.warning(
-                                "rebuild-log tail redaction failed "
-                                "source=%s feed=%s: %s",
-                                task.source_name, _feed, tail_err)
-                            _tail = ""
-                        _rebuild_log.append_download_failed({
-                            "ts": time.time(),
-                            "source": task.source_name,
-                            "store": _store,
-                            "family": None,
-                            "host": None,
-                            "status": None,
-                            "feed": _feed,
-                            "partial": True,
-                            "error_tail": _tail or None,
-                            "retries": None,
-                            "elapsed_s": _dl_s,
-                        })
+                # 无单族语义,host 不适用,status 不代表整源)。逐家
+                # 组装提纯进模块级 _append_partial_feed_rows(#921 修批
+                # P2-3,与 #920 全挂路径共用一份;fail-soft 契约在
+                # helper 内,既有钉 #918 修批用例自动覆盖 helper)。
+                _append_partial_feed_rows(
+                    task.source_name,
+                    getattr(getattr(source, "_lmdb_base", None),
+                            "name", None),   # 主库位名(修批 S-2 同款)
+                    task.partial_failure or [],
+                    task.partial_errors,
+                    round(t_dl1 - t_dl0, 3))   # 同轮各行同值(评审 S-3)
                 download_s = t_dl1 - t_dl0
             else:
                 # rebuild-only 车道跳过下载段:download_s 记 0,prep 从账
