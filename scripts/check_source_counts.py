@@ -38,6 +38,13 @@ git(夹具树不是 git 仓),按目录名/路径排除历史记录、夹具与�
 「数据源与致谢」三张源表里出现的源名集合,必须等于公开源集合。起因:2026-11-25 量出三批
 进来的五个源计数句全对、源表合计缺 8 行——数字对、名单缺,上面两层都看不见。只量不改:
 致谢文案(提供方、贡献一句)人写,机器只核名单。
+出版商数腿(#883,2026-12-05):「N cloud publishers/providers / N 家云厂商 /
+N publisher feeds」是源数闸维度之外的另一类数字——事实源 = cloud_ranges._FEEDS 表
+(#823 把 cloud_ranges 扩到八家后四处文档仍写五家、本闸绿了两天才被查出来的判例,
+docs 主题 24 / PR #878 改文字收尾)。派生数与导入登记表同一条 ast 静态解析路,
+不手写 8。盲区(宁少算面):本腿只扫 README*/MANUAL*/CONTEXT* 三类「数字+出版商词」
+字面量;「the big three CDNs」这类非数字指称、GLOSSARY/svg/子目录面、未来新的
+出版商措辞(命中才比对,文档改写脱靶 = 静默退出)都不在范围。
 跑法(仓根):python3 scripts/check_source_counts.py   # 退出码 0=绿,1=红并列 file:line
 """
 from __future__ import annotations
@@ -151,12 +158,15 @@ def derive_counts(sources_dir: Path = SOURCES_DIR,
 
 
 def _num(tok: str) -> int | None:
-    """'60'/'seven'/'七' → int;认不得返回 None(调用方报「无法解析」。"""
+    """'60'/'seven'/'七' → int;认不得返回 None(调用方报「无法解析」。
+    英数词不分大小写(#883 出版商腿正则 IGNORECASE,句首「Eight」同句中
+    「eight」;既有腿的捕获组本就只收 [a-z]+,不受影响)。"""
     tok = tok.strip()
     if tok.isdigit():
         return int(tok)
-    if tok in _WORD_NUM_EN:
-        return _WORD_NUM_EN[tok]
+    low = tok.lower()
+    if low in _WORD_NUM_EN:
+        return _WORD_NUM_EN[low]
     if tok in _WORD_NUM_ZH:
         return _WORD_NUM_ZH[tok]
     return None
@@ -522,6 +532,88 @@ BROAD_ZH = re.compile(
 APPROX_PREFIX = re.compile(r"(?:~|约|approximately)\s*$")
 
 
+# ── 出版商数腿(#883,2026-12-05)── cloud_ranges._FEEDS 派生的「云出版商数」
+# 对 README*/MANUAL*/CONTEXT*。三类措辞:#823 判例里的全部四种写法已覆盖
+# (「eight cloud publishers'」「eight publisher feeds」「八家云厂商」;单复数
+# publishers/providers 都收),近似数前缀照通扫层口径放行,例外机制照通扫层
+# (文件级整档跳过、说法级剔段)——同一张例外表,不另立一套。
+PUBLISHER_DOC_FILES = (
+    "README.md",
+    "README.zh-CN.md",
+    "MANUAL.md",
+    "MANUAL.zh-CN.md",
+    "CONTEXT.md",
+)
+PUBLISHER_PATTERNS = (
+    re.compile(r"(?<![\w.])([A-Za-z]+|\d+)\s+cloud\s+(?:publishers?|providers?)\b",
+               re.IGNORECASE),
+    re.compile(r"(?<![\w.])([A-Za-z]+|\d+)\s+publisher\s+feeds\b", re.IGNORECASE),
+    re.compile(r"(?<![\w.])([0-9一二三四五六七八九十]+)\s*家\s*云\s*厂商"),
+)
+
+
+def derive_cloud_publishers(sources_dir: Path = SOURCES_DIR) -> int:
+    """从 cloud_ranges._FEEDS 静态派生云出版商数(出版商措辞的唯一事实源;与
+    derive_counts 同一条 ast 静态解析路、不导入 ipdb、不手写 8——加出版商改表
+    即改派生)。_FEEDS 条目含函数引用(fetch/parse),不是字面量,所以不能
+    literal_eval:按结构数顶层元组元素,每条首格必须是 provider 名字符串常量。"""
+    path = sources_dir / "cloud_ranges.py"
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    for node in tree.body:
+        tgt = None
+        if isinstance(node, ast.Assign):
+            tgt = node.targets[0]
+        elif isinstance(node, ast.AnnAssign):
+            tgt = node.target
+        if not (isinstance(tgt, ast.Name) and tgt.id == "_FEEDS"):
+            continue
+        if not isinstance(node.value, ast.Tuple) or not node.value.elts:
+            raise ValueError(f"{path.name}: _FEEDS 不是非空元组(表改形态要同步改本闸)")
+        for elt in node.value.elts:
+            first = elt.elts[0] if isinstance(elt, ast.Tuple) and elt.elts else None
+            if not (isinstance(first, ast.Constant)
+                    and isinstance(first.value, str) and first.value):
+                raise ValueError(
+                    f"{path.name}: _FEEDS 条目首格必须是 provider 名字符串常量"
+                    "(派生按首格计数,读不出名字即 fail-loud)")
+        return len(node.value.elts)
+    raise ValueError(f"{path.name}: 未找到 _FEEDS 元组赋值(表改名要同步改本闸)")
+
+
+def check_publisher_docs(root: Path, pub_total: int) -> list[str]:
+    """出版商数腿:README*/MANUAL*/CONTEXT* 里「N cloud publishers/providers /
+    N 家云厂商 / N publisher feeds」字面量的数字必须等于 cloud_ranges._FEEDS
+    派生数;报 file:line + 原句(与现有腿同格式)。缺档不在这里报——这五个
+    文件都在 DOC_FILES 里,main 的存在性检查已覆盖,双报是噪音。"""
+    errors: list[str] = []
+    for rel in PUBLISHER_DOC_FILES:
+        if rel in SCAN_FILE_EXCEPTIONS:
+            continue
+        p = root / rel
+        if not p.exists():
+            continue
+        phrase_res = [re.compile(pat)
+                      for pat, _reason in SCAN_PHRASE_EXCEPTIONS.get(rel, ())]
+        for i, raw in enumerate(p.read_text(encoding="utf-8").splitlines(), 1):
+            line = raw
+            for rx in phrase_res:
+                line = rx.sub("", line)   # 说法级例外:剔匹配段,其余照扫
+            for rx in PUBLISHER_PATTERNS:
+                for m in rx.finditer(line):
+                    got = _num(m.group(1))
+                    if APPROX_PREFIX.search(line[: m.start(1)]):
+                        continue   # 近似数放行(通扫层同口径)
+                    if got is None:
+                        errors.append(
+                            f"{rel}:{i}: 云出版商数: 数词「{m.group(1)}」无法解析"
+                            f" —— 原句: {raw.strip()[:200]}")
+                    elif got != pub_total:
+                        errors.append(
+                            f"{rel}:{i}: 云出版商数: _FEEDS 表派生 {pub_total},"
+                            f"文档写 {got} —— 原句: {raw.strip()[:200]}")
+    return errors
+
+
 def exception_table_problems() -> list[str]:
     """例外表卫生闸:每条必须带非空原因、不许「待查」;说法正则必须可编译。"""
     problems: list[str] = []
@@ -650,6 +742,14 @@ def main(argv: list[str] | None = None) -> int:
         errors += check_doc(p, counts, rel)
     # 源表层:两份 README 的源表名单对登记表(数字对、名单缺是上面两层看不见的形状)
     errors += check_readme_tables(root, counts)
+    # 出版商数腿(#883):README*/MANUAL*/CONTEXT* 的「N cloud publishers / N 家云厂商 /
+    # N publisher feeds」对 cloud_ranges._FEEDS(派生失败 = 表被改形态,fail-loud 同登记表)
+    try:
+        pub_total = derive_cloud_publishers(root / "backend" / "ipdb" / "_sources")
+    except (OSError, ValueError, SyntaxError) as e:
+        print(f"[source-counts] 出版商表派生失败: {e}", file=sys.stderr)
+        return 1
+    errors += check_publisher_docs(root, pub_total)
     scan_errors, scan_stats = scan_repo(root, counts, verbose=args.scan_verbose)
     errors += scan_errors
     hygiene = exception_table_problems()
@@ -665,7 +765,8 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     print(f"[source-counts] GREEN — 公开源 {counts['public_total']}"
           f"(免钥 {counts['keyless_public']} / 带钥 {counts['keyed']},"
-          f"密钥变量 {len(counts['key_envs'])});eval_excluded"
+          f"密钥变量 {len(counts['key_envs'])});云出版商 {pub_total}"
+          f"(_FEEDS);eval_excluded"
           f" {counts['eval_excluded']};已核 {len(DOC_FILES)} 份文档、README 源表"
           f" {len(README_SOURCE_SECTIONS)} 份;通扫"
           f" {scan_stats['scanned']} 份文本文件(整档例外 {scan_stats['excepted_files']}"

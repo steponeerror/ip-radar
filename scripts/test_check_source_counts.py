@@ -382,6 +382,115 @@ def test_exception_targets_exist_on_real_repo():
                 "——原文改掉后要把这条例外删掉,免得它悄悄放过以后新写的句子"
 
 
+# ── 出版商数腿(#883):cloud_ranges._FEEDS 派生数对 README*/MANUAL*/CONTEXT* ──
+
+def test_derive_cloud_publishers_real_tree_pins_caliber():
+    """真树派生 = 8(#823 后的 _FEEDS 表)。钉字面量是本腿的存在意义:表加一行
+    而文档没跟着改时,先让这里红,逼人回改文档措辞(2026-11-22 判例的反面:
+    派生数钉不钉取决于它是闸的保护对象,公开源总数漂移属正常加源、不钉)。"""
+    assert csc.derive_cloud_publishers() == 8
+
+
+def test_derive_cloud_publishers_synthetic(tmp_path):
+    src = tmp_path / "backend/ipdb/_sources"
+    src.mkdir(parents=True)
+    # 条目含函数引用(真表形状,非字面量),按结构数顶层元组元素:
+    (src / "cloud_ranges.py").write_text(
+        "_FEEDS = (\n"
+        "    ('A', _fa, _pa, 'a.json', 0.95, 7),\n"
+        "    ('B', _fb, _pb, 'b.json', 0.95, 7),\n"
+        ")\n")
+    assert csc.derive_cloud_publishers(src) == 2
+    # 表改名/改形态 = fail-loud,不静默退出:
+    (src / "cloud_ranges.py").write_text("OTHER = (1, 2)\n")
+    with pytest.raises(ValueError, match="未找到 _FEEDS"):
+        csc.derive_cloud_publishers(src)
+    (src / "cloud_ranges.py").write_text("_FEEDS = ('A', 'B')\n")
+    with pytest.raises(ValueError, match="首格必须是 provider 名字符串常量"):
+        csc.derive_cloud_publishers(src)
+
+
+def test_publisher_leg_green_on_real_docs_and_active():
+    """真仓绿(PR #878 已把文字改成 eight/八);且三类措辞都在真文档至少命中
+    一次——正则写错致本腿从上线起就哑,这条先红(激活钉,同
+    test_all_check_legs_active_on_real_docs 的口径)。"""
+    n = csc.derive_cloud_publishers()
+    assert csc.check_publisher_docs(REPO, n) == []
+    for rx in csc.PUBLISHER_PATTERNS:
+        hits = [ln for rel in csc.PUBLISHER_DOC_FILES
+                for ln in (REPO / rel).read_text(encoding="utf-8").splitlines()
+                if rx.search(ln)]
+        assert hits, f"出版商措辞正则 {rx.pattern!r} 在真文档零命中(腿已哑)"
+
+
+def test_publisher_leg_wrong_number_red_and_right_green(tmp_path):
+    """临时文档写 five → 红(报 file:line + 原句);写 eight → 绿。
+    英数词/中数词/feeds 变体各钉一处。"""
+    doc = tmp_path / "README.md"
+    doc.write_text(
+        "- five cloud providers' hosting ranges\n"
+        "- Eight publisher feeds behind one source\n"   # 写对的变体:不报
+        "- 五家云厂商托管网段\n"
+        "- the big three CDNs' edges\n"   # 非数字出版商指称:不在本腿范围,不报
+        "- 约 8 家云厂商\n"                # 近似数前缀:放行(通扫层同口径)
+        "- ~eight cloud providers\n",       # 同上,英文形态
+        encoding="utf-8")
+    errs = csc.check_publisher_docs(tmp_path, 8)
+    assert len(errs) == 2, errs
+    assert all(e.startswith("README.md:") and "云出版商数" in e and "原句" in e
+               for e in errs), errs
+    assert all("文档写 5" in e for e in errs), errs   # five / 五 → 5;写对的 eight 不报
+    doc.write_text(doc.read_text(encoding="utf-8")
+                   .replace("five cloud providers", "eight cloud providers")
+                   .replace("五家云厂商", "八家云厂商"), encoding="utf-8")
+    assert csc.check_publisher_docs(tmp_path, 8) == []
+
+
+def test_publisher_leg_all_variant_phrasings_red(tmp_path):
+    """三类措辞的其余变体:providers 单数/复数、publishers 单数、数字形态、
+    中文数字紧密连写(「8家」「八家」不带空格)。"""
+    variants = [
+        "9 cloud providers ship ranges",
+        "9 cloud providers' edges",
+        "a cloud publisher ships ranges",   # 数词读不出 → 「无法解析」也红
+        "9 publisher feeds behind one source",
+        "9家云厂商在列",
+        "九家云厂商在列",
+    ]
+    for phrase in variants:
+        doc = tmp_path / "README.md"
+        doc.write_text(phrase + "\n", encoding="utf-8")
+        errs = csc.check_publisher_docs(tmp_path, 8)
+        assert len(errs) == 1 and "云出版商数" in errs[0], (phrase, errs)
+
+
+def test_publisher_leg_table_grows_docs_stale_red(tmp_path, monkeypatch):
+    """出版商表加一行(第 9 家)而临时文档仍写 eight → 红。monkeypatch 改派生数,
+    不动真表——main 的调用形状就是「derive → check」,patch 在同一缝上。"""
+    doc = tmp_path / "README.md"
+    doc.write_text("eight cloud publishers' hosting ranges\n", encoding="utf-8")
+    monkeypatch.setattr(csc, "derive_cloud_publishers",
+                        lambda sources_dir=None: 9)
+    errs = csc.check_publisher_docs(
+        tmp_path, csc.derive_cloud_publishers(tmp_path / "backend/ipdb/_sources"))
+    assert len(errs) == 1 and "_FEEDS 表派生 9" in errs[0] and "文档写 8" in errs[0], errs
+
+
+def test_main_red_when_publisher_table_grows(tmp_path):
+    """端到端:夹具树里 _FEEDS 加一行假条目(不动真表),全部文档照抄真仓
+    (写着 eight)→ main 红,报出版商数错位。"""
+    root = _fixture_root(tmp_path)
+    cr = root / "backend/ipdb/_sources/cloud_ranges.py"
+    text = cr.read_text(encoding="utf-8")
+    new = text.replace("_FEEDS = (\n",
+                       "_FEEDS = (\n"
+                       "    (\"GhostCloud\", None, None, \"ghost.json\", 0.95, 7),\n",
+                       1)
+    assert new != text, "夹具替换未命中 _FEEDS"
+    cr.write_text(new, encoding="utf-8")
+    assert csc.main(["--root", str(root)]) == 1
+
+
 def test_missing_doc_file_fails_loud(tmp_path):
     root = _fixture_root(tmp_path)
     (root / "CONTEXT.md").unlink()
