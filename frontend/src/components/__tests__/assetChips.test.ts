@@ -65,6 +65,9 @@ describe("assetChips(#486 收编:两处各一份的资产标签)", () => {
     const got = chipsOf({ carrier: [stmt("cn_isp", "中国移动", "isp")] });
     expect(got[0].label).toBe("Carrier: 中国移动");
     expect(got[0].detail).toBe("cn_isp · isp");
+    // #868:值进 vendor 段(运营商名吃厂商名 semibold),拼接 label 只留读屏过渡
+    expect(got[0].role).toBe("Carrier");
+    expect(got[0].vendor).toBe("中国移动");
   });
 
   it("悬停明细统一 `来源 · 原始类型` 顺序;缺 native_type 只出来源", () => {
@@ -100,6 +103,9 @@ describe("assetChips(#486 收编:两处各一份的资产标签)", () => {
     });
     expect(keys(got)).toEqual(["service-cloud"]);
     expect(got[0].label).toBe("Google Cloud");
+    // #868:cloud 显示名已含角色词 → role 为 null,只出厂商名一段、不出竖线
+    expect(got[0].role).toBeNull();
+    expect(got[0].vendor).toBe("Google Cloud");
   });
 
   it("无 cloud/cdn 时 is_hosting 照出(#821 压制只对 service 标签在场生效)", () => {
@@ -114,6 +120,9 @@ describe("assetChips(#486 收编:两处各一份的资产标签)", () => {
     });
     expect(keys(got)).toEqual(["service-cdn"]);
     expect(got[0].label).toBe("CDN · Cloudflare");
+    // #868:身份牌两段字段——role=角色词、vendor=厂商
+    expect(got[0].role).toBe("CDN");
+    expect(got[0].vendor).toBe("Cloudflare");
   });
 
   it("service vps 在场压制 is_hosting chip(#824):商家 ASN 机房源重复不出机房", () => {
