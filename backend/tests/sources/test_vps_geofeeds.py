@@ -1,4 +1,4 @@
-"""vps_geofeeds — 21 家 VPS 商家官方自报 geofeed 融合源(票 #829/#830)。
+"""vps_geofeeds — 20 家 VPS 商家官方自报 geofeed 融合源(票 #829/#830;#879 移除 InterServer)。
 
 fixture 中间文件逐字镜像 2026-12-04 实抓首行(docs/research/
 2026-12-04-vps-provider-sources/selfprefix-files/),rebuild → query
@@ -61,11 +61,6 @@ _SAMPLES = {
         "# NORWAY\n"
         "194.5.98.0/24,NO,NO-03,Sandefjord,3201\n"
         "2a05:dfc1:4000::/40,NO,NO-03,Sandefjord,3201\n"
-    ),
-    "InterServer": (
-        "# prefix,alpha2code,region,city,postal_code\n"
-        "2.56.101.0/24,US,US-NJ,Secaucus,07094\n"
-        "5.175.218.0/24,US,US-NJ,Secaucus,07094\n"
     ),
     "HostDare": (
         "103.79.76.0/24,US,US-CA,Los Angeles,90017\n"
@@ -157,7 +152,6 @@ _PROBE = {
     "BlueVPS": "185.123.53.7",
     "HostHatch": "31.56.62.7",
     "WebHorizon": "194.5.98.7",
-    "InterServer": "2.56.101.7",
     "HostDare": "103.79.76.7",
     "AdvinServers": "45.61.161.7",
     "DMIT": "45.59.184.7",
@@ -215,7 +209,7 @@ def _body_with_enough_rows(vendor: str) -> bytes:
 # ── 1. 数据面:harvest / query round-trip ──────────────────────────
 
 def test_harvest_real_samples_per_vendor(tmp_path: Path):
-    """21 家逐字实抓样本 → harvest 每家恰好出自己那两行 CIDR(含 v6)。"""
+    """20 家逐字实抓样本 → harvest 每家恰好出自己那两行 CIDR(含 v6)。"""
     got: dict[str, set[str]] = {}
     for cidr, ev in _build(tmp_path).harvest():
         got.setdefault(ev.native_types["service"], set()).add(cidr)
@@ -283,7 +277,7 @@ def test_rebuild_tolerates_missing_vendor_file(tmp_path: Path):
 # ── 2. 运维面:download 部分容忍 / 内容守卫 / 全挂 raise ───────────
 
 def test_download_full_green_writes_all(tmp_path: Path, http_routes):
-    """全绿:21 家文件全落地,scratch 清干净,last_partial_failure 空。"""
+    """全绿:20 家文件全落地,scratch 清干净,last_partial_failure 空。"""
     routes = http_routes
     for vendor, (_p, url, _f, _a) in _BY_VENDOR.items():
         routes[url] = _body_with_enough_rows(vendor)
@@ -377,7 +371,7 @@ def test_download_cancel_mid_run_propagates(tmp_path: Path, http_routes):
 @pytest.mark.parametrize("victim", [url for _p, url, _f, _a in _FEEDS])
 def test_download_cancel_inside_fetch_propagates(tmp_path, http_routes, victim):
     """#835 评审 P2-1:取消在任一家 fetch 内抛 → CancelledError 原样上抛、
-    不折进 failed(21 家逐家参数化钉住;本源唯一 _http_get 调用点在
+    不折进 failed(20 家逐家参数化钉住;本源唯一 _http_get 调用点在
     download 体内)。变异:去掉 download 里 token=token(桩收 None,钩子
     None.cancel() 抛 AttributeError 被折进 failed,取消永不触发,download
     全绿返回)或去掉 except CancelledError: raise(末家 HostEONS 的取消
@@ -454,7 +448,9 @@ def test_vendor_names_match_vps_providers():
     """与 vps_providers._PROVIDERS 重合的商家名字面相同(#824/#829 对齐:
     前端「同角色商家一致才显名」规则依赖两侧字面一致,如 Enzu 的拼写)。
     重合名单冻结断言(2026-12-04 变异核:原 if-in-then-assert-in 写法恒真,
-    商家名漂移抓不住,改为冻结交集名单;#830 第二批 8 家并入,交集 12→20)。
+    商家名漂移抓不住,改为冻结交集名单;#830 第二批 8 家并入,交集 12→20;
+    #879 把 InterServer 从 _FEEDS 移除——403 质询从未下载成功——_PROVIDERS
+    侧 ASN 19318 保留,交集 20→19)。
     HostDare 在 #824 被剔(归属靠
     推测,宁少算),不在名单内;任一侧改名/新增都须显式改这里。"""
     values = set(_PROVIDERS.values())
@@ -462,7 +458,7 @@ def test_vendor_names_match_vps_providers():
     assert overlap == {
         "AEZA", "AdvinServers", "BlueVPS", "Contabo", "DMIT", "Enzu",
         "FlokiNET", "Hetzner", "HostEONS", "HostHatch", "IT7",
-        "InterServer", "Kamatera", "Limestone Networks", "Namecheap",
+        "Kamatera", "Limestone Networks", "Namecheap",
         "QuickPacket", "Spartan Host", "UpCloud", "WebHorizon", "xTom",
     }
     # 反向钉死:HostDare 不得悄悄混进 _PROVIDERS(#824 剔除决定不回潮)
@@ -471,9 +467,9 @@ def test_vendor_names_match_vps_providers():
 
 def test_feeds_table_contract():
     """_FEEDS 四元组 = (商家名, URL, 中间文件名, ASN);商家名/文件名无重复,
-    asn 非 None 时无重复(主 ASN 唯一)。"""
+    asn 非 None 时无重复(主 ASN 唯一)。#879 移除 InterServer 后 20 家。"""
     assert [f[0] for f in _FEEDS] == [
-        "Contabo", "BlueVPS", "HostHatch", "WebHorizon", "InterServer",
+        "Contabo", "BlueVPS", "HostHatch", "WebHorizon",
         "HostDare", "AdvinServers", "DMIT", "QuickPacket", "Enzu",
         "AEZA", "xTom", "Kamatera",
         # 第二批(#830)
@@ -481,7 +477,7 @@ def test_feeds_table_contract():
         "Namecheap", "Spartan Host", "HostEONS"]
     assert [f[2] for f in _FEEDS] == [
         "contabo.csv", "bluevps.csv", "hosthatch.csv", "webhorizon.csv",
-        "interserver.csv", "hostdare.csv", "advinservers.csv", "dmit.csv",
+        "hostdare.csv", "advinservers.csv", "dmit.csv",
         "quickpacket.txt", "enzu.csv", "aeza.csv", "xtom.csv", "kamatera.csv",
         "hetzner.csv", "flokinet.csv", "upcloud.csv", "limestone.csv",
         "it7.csv", "namecheap.csv", "spartanhost.csv", "hosteons.txt"]
@@ -510,7 +506,7 @@ def test_feeds_asn_identity_anchor():
 
 
 def test_feeds_echo_guard_vs_cloud_ranges():
-    """回声守卫(宁少算,勿多算):21 个 URL 的主机名不落在 cloud_ranges
+    """回声守卫(宁少算,勿多算):20 个 URL 的主机名不落在 cloud_ranges
     任何一家的 URL 里,商家名不与云厂商重名——同一证据不许算两遍。"""
     cloud_urls = [f[1] if isinstance(f[1], str) else "" for f in _CLOUD_FEEDS]
     from urllib.parse import urlparse
