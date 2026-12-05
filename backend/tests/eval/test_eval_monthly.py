@@ -630,6 +630,61 @@ def test_md_decay_two_columns_absent_without_keys():
     assert "每类型平均衰减因子" not in md2 and "分数段转移" not in md2
 
 
+# ── #804 半衰期表复评行(ADR 0023 决策 5:每 3 轮月轮看一次上面两列;
+# ── 表非空才出,表空(方案甲现状)不出 schema-stable。表注入用原位
+# ── clear/update(表按模块属性被 half_life_for 读,#557 patch 计数门
+# ── 是精确相等棘轮,不许新增 setattr 字符串写法)──
+
+
+def _decay_table_ctx(rows):
+    """原位换半衰期表并保证复原(clear/update 同 shift_pools 纪律)。"""
+    from contextlib import contextmanager
+
+    @contextmanager
+    def ctx():
+        from ipdb._logodds import DECAY_OVERRIDES
+        saved = dict(DECAY_OVERRIDES)
+        DECAY_OVERRIDES.clear()
+        DECAY_OVERRIDES.update(rows)
+        try:
+            yield
+        finally:
+            DECAY_OVERRIDES.clear()
+            DECAY_OVERRIDES.update(saved)
+    return ctx()
+
+
+def test_md_decay_review_line_when_table_filled():
+    # 表非空:共识两行之后、行动区块之前出一行(ADR 0023 决策 5)
+    ro = _readout()
+    ro["layers"]["consensus"]["decay_factor_by_ctype"] = {
+        "c2-server": {"mean": 0.824, "median": 0.939, "n": 150}}
+    with _decay_table_ctx({"c2-server": 30.0}):
+        md = compose_monthly_md(ro, [], [], [], [], _header_meta())
+    assert "半衰期表复评" in md
+    assert "c2-server=30 天" in md
+    assert "平均衰减因子 0.824" in md and "(n=150)" in md
+    # 落点:分层读数(含共识两行)之后、行动区块之前
+    assert md.index("每类型平均衰减因子") < md.index("半衰期表复评") \
+        < md.index("## 行动区块")
+
+
+def test_md_decay_review_line_absent_when_table_empty():
+    # 表空不出行(方案甲现状;缺表 ≠ 0 读数,不冒充)
+    with _decay_table_ctx({}):
+        md = compose_monthly_md(_readout(), [], [], [], [], _header_meta())
+    assert "半衰期表复评" not in md
+
+
+def test_md_decay_review_line_without_consensus_readout_notes_it():
+    # 表键在 consensus 无读数:不编数,显式哨兵(缺证据 ≠ 0,同两列纪律)
+    ro = _readout()
+    with _decay_table_ctx({"spam": 45.0}):
+        md = compose_monthly_md(ro, [], [], [], [], _header_meta())
+    assert "spam=45 天" in md
+    assert "本轮 consensus 无该类型读数" in md
+
+
 # ── #755:月报「同起点审计」节(信息性盘点只测量不持门)────────────────
 
 def test_render_same_start_section_none_is_na_sentinel():

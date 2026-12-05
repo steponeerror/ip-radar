@@ -213,3 +213,44 @@ def test_gate_rc_c5_relaxed_table_with_green_one_two_is_zero():
         c2_pass=True, c2_strict_n=100, c2_loose_n=100,
         c3_pass=True, c4_pass=True, c5_pass=True, c5_n=100)
     assert rc == 0 and fails == [] and insuff == []
+
+
+# ── #804 C2 分账(带时间证据只报不判,ADR 0022 第 8 条 / ADR 0023
+# ── 决策 4):表落地后带时间地址的分数位移是预期行为,C2 只有在
+# ── 「没有带时间证据」的地址新旧不等时才计 bad。判式抽成纯函数,
+# ── C5 钉子(main 内联)与 C2 共用 has_time_evidence,免两处漂移。
+
+
+def test_has_time_evidence_matches_c5_nail_judgement():
+    """判式单源(#804 设计 §3.1):has_time_evidence 抽自 C5 判据① 钉子
+    的内联 any(_lo._age_days(e[2], now, e[4]) is not None ...),五元组
+    同 pool_entries 形制;首见/最近见到任一可解析 → True,全缺/全不可
+    解析 → False(#523「最近见到」钟口径)。模块级 stdlib-only 红线
+    (test_fusion_replay_gate_import)→ _lo 在函数内延迟导入。"""
+    now = datetime(2026, 12, 1, tzinfo=timezone.utc)
+    assert fusion_replay_gate.has_time_evidence(
+        [("s", 0.7, "2026-01-01T00:00:00+00:00", "scanner", None)], now)
+    assert fusion_replay_gate.has_time_evidence(
+        [("s", 0.7, None, "scanner", "2026-11-01T00:00:00+00:00")], now)
+    assert fusion_replay_gate.has_time_evidence(
+        [("s", 0.7, None, "scanner", None)], now) is False
+    assert fusion_replay_gate.has_time_evidence(
+        [("s", 0.7, "junk", "scanner", "also-junk")], now) is False
+    assert fusion_replay_gate.has_time_evidence([], now) is False
+
+
+def test_c2_ledger_routes_timed_to_report_only():
+    """分账纯函数(#804):新旧分数不等时记哪本账——带时间证据 →
+    "timed"(只报不判);无时间证据 → "bad"(计判据);相等 → None
+    (不计,两本账都不进)。"""
+    led = fusion_replay_gate.c2_ledger
+    assert led(True, 70, 80) == "timed"
+    assert led(False, 70, 80) == "bad"
+    assert led(False, 70, 70) is None
+    assert led(True, 70, 70) is None
+
+
+def test_c2_ledger_mutation_counting_timed_as_bad_is_red():
+    """变异钉子(#804 设计「方案甲的门」变异②):分账把带时间的也计
+    bad → 本用例红。"""
+    assert fusion_replay_gate.c2_ledger(True, 70, 80) != "bad"
