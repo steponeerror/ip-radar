@@ -7,6 +7,8 @@ NDJSON 到数据卷。写点 = _sources/_lmdb._commit_lane(单/双族共用提�
 """
 import json
 import logging
+import time
+from pathlib import Path
 
 import pytest
 
@@ -18,6 +20,22 @@ from ipdb._sources._base import IpListSource
 # curated 公共基础设施地址;本测试不走 registry,这些保留段不会被
 # 保留地址守卫短路。
 _RAW = "198.51.100.9\n198.51.100.9\n198.51.100.9\n10.0.0.0/24\n10.0.0.0/16\n"
+
+
+@pytest.fixture(autouse=True)
+def _clean_download_failure_throttle():
+    """#910 修批 S-6:append_download_failed 的节流态是模块级内存 dict
+    (_rebuild_log._recent_failures),用例间直清隔离(.clear() 不加
+    monkeypatch,#557 patch 基线棘轮保持精确相等)。夹具放本文件而不放
+    tests/sources/conftest.py:tests/core 的裸 ``from conftest import``
+    依赖 sys.modules["conftest"] 指向 tests/conftest.py,同名 conftest 会顶掉
+    它(test_download_cancel_token.py 同款注释;2026-12-06 CI「remaining
+    suites whole-dir」收集期 ImportError 实锤)。"""
+    import ipdb._rebuild_log as _rl
+
+    _rl._recent_failures.clear()
+    yield
+    _rl._recent_failures.clear()
 
 
 class _List(IpListSource):
@@ -49,9 +67,12 @@ def test_committed_event_appends_parseable_ndjson(tmp_path, monkeypatch):
     for e in entries:
         for key in ("ts", "source", "store", "run", "family", "epoch",
                     "records", "keys", "elapsed_s", "build_s", "commit_s",
-                    "commit"):
+                    "commit", "event"):
             assert key in e, key
         assert isinstance(e["ts"], (int, float)) and e["ts"] > 0
+        # #910:committed 行补 event 字段(读取端对无 event 的历史行按
+        # committed 处理,向后兼容)。
+        assert e["event"] == "committed"
         # source = 注册源名(commit_dual_family 从 owner.name 透传,#898
         # 修批 P2-1);store = lane.base.name = 库名(v6 腿带 .v6 后缀)。
         assert e["source"] == "rl"
@@ -129,3 +150,220 @@ def test_registered_source_name_reaches_ndjson(tmp_path, monkeypatch):
     (entry,) = _read_entries(tmp_path / LOG_NAME)
     assert entry["source"] == "direct.txt.lmdb"   # 无源名 → 回落库名
     assert entry["store"] == "direct.txt.lmdb"
+
+
+# ── #910:下载失败行落卷(download_failed 事件)──
+
+
+class _FailSource:
+    """download 恒炸的最小源(重试在各源内部包装,已耗尽后才到任务面
+    ——挂点 _tasks._run_task 的 except,故假源直接从 download 抛 =
+    模拟「最终失败」形态)。"""
+
+    def __init__(self, exc, name="failsrc"):
+        self.name = name
+        self.url = "https://feeds.example.com/list.txt?token=SECRET"
+        self.filename = f"{name}.txt"
+        self._lmdb_base = Path(f"/data/{self.filename}.lmdb")  # 名字面只读
+        self._exc = exc
+
+    def download(self, token=None):
+        raise self._exc
+
+
+def _run_one_download_failure(tmp_path, monkeypatch, source):
+    """经 UpdateManager._run_task 真挂点跑一个下载失败任务,等终态。"""
+    import threading
+
+    from ipdb._tasks import UpdateManager
+
+    monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path))
+    mgr = UpdateManager(
+        resolve_source=lambda n: source if n == source.name else None,
+        lock_for=lambda n: threading.Lock(), concurrency=1)
+    mgr.enqueue_one(source.name)
+    assert mgr.wait_snapshot(
+        lambda s: all(tk["state"] in ("done", "failed", "cancelled")
+                      for tk in s["tasks"]), timeout=5)
+    return mgr
+
+
+def _wait_rows(log, n, timeout=5):
+    """轮询等 ndjson 至少 n 行。#910 挂点的落卷在 _set_state(终态)之后
+    同线程执行——wait_snapshot 醒来时行可能还差半拍,不能拿终态当落卷
+    信号,必须直接等文件面。"""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        rows = _read_entries(log) if log.exists() else []
+        if len(rows) >= n:
+            return rows
+        time.sleep(0.02)
+    return _read_entries(log) if log.exists() else []
+
+
+def test_download_failed_rows_fields_and_throttle(tmp_path, monkeypatch):
+    """#910 主用例:连接错误 / 403 各落一行且字段齐(ts/event/source/
+    store/family/host/status/retries/elapsed_s);url 只记主机名不落
+    token 查询串(redact_url 同款红线,2026-10-08 C 批;修批 S-7:
+    #159 是路径段 Auth-Key/_mask_secret,另一件事);同
+    (source, host, status) 节流窗内只一行(修批 S-5:轮询 1 秒行数
+    保持 1,去 sleep 定长);committed 行不受影响(另行落、
+    event=committed);节流过期方向(修批 P2-1):回拨陈键再跑同键 →
+    新落一行,陌生陈键被顺手清掉。"""
+    import urllib.error
+
+    import ipdb._rebuild_log as rl
+
+    _run_one_download_failure(tmp_path, monkeypatch,
+                              _FailSource(ConnectionError("refused")))
+    log = tmp_path / LOG_NAME
+    (conn_row,) = _wait_rows(log, 1)
+    assert log.exists()
+    assert conn_row["event"] == "download_failed"
+    for key in ("ts", "source", "store", "family", "host", "status",
+                "retries", "elapsed_s"):
+        assert key in conn_row, key
+    assert conn_row["source"] == "failsrc"
+    assert conn_row["store"] == "failsrc.txt.lmdb"
+    assert conn_row["family"] is None      # 下载相位无单族语义(注释口径)
+    assert conn_row["host"] == "feeds.example.com"
+    assert "SECRET" not in log.read_text()   # 完整 URL/token 不落盘
+    assert conn_row["status"] == "ConnectionError"   # 非HTTP 异常 → 类名
+    assert conn_row["retries"] is None      # 任务面拿不到重试数(注释口径)
+    assert conn_row["elapsed_s"] >= 0
+
+    # S-4 记账在写成功之后,与行可见性差半拍:先等键入账,再跑同键失败
+    # (否则 #2 的节流检查会越过 #1 的记账,多写一行重复证据 —— 生产
+    # 最坏多一行可接受,测试要钉住的是节流本身)。
+    conn_key = ("failsrc", "feeds.example.com", "ConnectionError")
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline and conn_key not in rl._recent_failures:
+        time.sleep(0.02)
+    assert conn_key in rl._recent_failures
+
+    # 节流:同 (source, host, status) 窗口内再失败 → 不追加行。轮询
+    # 1 秒确认行数保持 1、无迟到的行(修批 S-5,去 sleep(0.3) 定长窗)。
+    _run_one_download_failure(tmp_path, monkeypatch,
+                              _FailSource(ConnectionError("refused")))
+    deadline = time.monotonic() + 1.0
+    while time.monotonic() < deadline:
+        assert len(_read_entries(log)) == 1
+        time.sleep(0.05)
+
+    # status 变了(403)→ 节流键不同,新落一行,status = HTTPError.code。
+    _run_one_download_failure(tmp_path, monkeypatch,
+                              _FailSource(
+                                  urllib.error.HTTPError(
+                                      "https://feeds.example.com/list.txt",
+                                      403, "Forbidden", None, None)))
+    rows = _wait_rows(log, 2)
+    assert len(rows) == 2
+    assert rows[1]["status"] == 403
+
+    # committed 行不受影响:同一卷上真重建一行,两类 event 并存、互不串。
+    (tmp_path / "rl.txt").write_text(_RAW)
+    s = _List(data_dir=tmp_path)
+    assert s.rebuild() == 3
+    events = [e["event"] for e in _wait_rows(log, 4)]
+    assert events.count("download_failed") == 2
+    assert events.count("committed") == 2          # 一源双族两条提交行
+
+    # 节流过期方向(修批 P2-1):failsrc 键回拨到窗外(直改字典,不
+    # 用 setattr —— patch 基线棘轮 #557),同键再失败 → 新落一行;
+    # 顺手清窗外旧键:塞一个陌生陈键,被一并清掉。
+    rl._recent_failures[("failsrc", "feeds.example.com",
+                         "ConnectionError")] = (
+        time.monotonic() - (rl._THROTTLE_S + 1))
+    stale_key = ("ghostsrc", "ghost.example.com", "TimeoutError")
+    rl._recent_failures[stale_key] = time.monotonic() - (rl._THROTTLE_S + 1)
+    _run_one_download_failure(tmp_path, monkeypatch,
+                              _FailSource(ConnectionError("refused")))
+    rows = _wait_rows(log, 5)
+    assert len(rows) == 5
+    assert sum(e["event"] == "download_failed" for e in rows) == 3
+    assert rows[-1]["status"] == "ConnectionError"
+    # 记账/清扫在写成功之后(S-4),与行可见性差半拍 —— 轮询等清扫落地,
+    # 不拿行数当记账信号(与 _wait_rows 同款理由)。
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline and stale_key in rl._recent_failures:
+        time.sleep(0.02)
+    assert stale_key not in rl._recent_failures   # 陈账被清
+
+
+def test_download_failed_append_blowup_does_not_break_task(
+        tmp_path, monkeypatch, caplog):
+    """fail-soft 变异钉:_tasks 挂点整段 try(含 import)——
+    append_download_failed 本身炸也不穿出任务收尾,任务照常落
+    failed/download(修批 S-3 补终态与失败分类断言),worker 还活着
+    (再入队一个任务照常到达终态)。删挂点 try/except 的变异 → 本用例
+    红(warning 断言先红,且后续任务无人跑)。"""
+    import ipdb._rebuild_log as rl
+
+    def _boom(_entry):
+        raise ImportError("no rebuild log")
+
+    monkeypatch.setattr(rl, "append_download_failed", _boom)
+    with caplog.at_level(logging.WARNING):
+        mgr = _run_one_download_failure(
+            tmp_path, monkeypatch, _FailSource(ConnectionError("refused")))
+    assert any("rebuild-log append failed" in r.message
+               for r in caplog.records)
+    # 修批 S-3:任务终态与失败分类正确(落卷炸了不改变任务面口径)。
+    (tk,) = mgr.snapshot()["tasks"]
+    assert mgr.task_state(tk["id"]) == "failed"
+    assert mgr.task_failure_kind(tk["id"]) == "download"
+    # worker 还活着:再入队一个任务,照常到达终态。
+    with caplog.at_level(logging.WARNING):
+        mgr.enqueue_one("failsrc")
+        snap = mgr.wait_snapshot(
+            lambda s: s["tasks"] and s["tasks"][0]["state"] == "failed",
+            timeout=5)
+    assert snap["tasks"][0]["state"] == "failed"
+
+
+class _PartialSource:
+    """部分容忍源形态(修批 P1-1 边界钉):download 正常返回,单家
+    feed 失败只记 last_partial_failure / last_partial_errors(容器日志
+    另记)——不经下载 except,任务面 done。13 家聚合源(如
+    vps_geofeeds)的单家失败不在本票覆盖面,另票;本用例钉住边界:
+    这类源不得产生 download_failed 行。"""
+
+    def __init__(self, name="partialsrc"):
+        self.name = name
+        self.url = "https://feeds.example.com/multi.txt"
+        self.filename = f"{name}.txt"
+        self._lmdb_base = Path(f"/data/{self.filename}.lmdb")  # 名字面只读
+        self.last_partial_failure = ["feed_b"]   # 两 feed 一成一败
+        self.last_partial_errors = {"feed_b": "403 Forbidden"}
+
+    def download(self, token=None):
+        pass                                     # 一成一败:不 raise
+
+    def rebuild(self, progress=None):
+        return 0
+
+
+def test_partial_tolerance_source_does_not_log_download_failed(
+        tmp_path, monkeypatch):
+    """修批 P1-1 边界钉:部分容忍源(download 正常返回、失败只记
+    last_partial_failure)任务 done 且 ndjson 不新增 download_failed
+    行 —— 防将来有人误以为单家失败已覆盖。"""
+    import threading
+
+    from ipdb._tasks import UpdateManager
+
+    monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path))
+    src = _PartialSource()
+    mgr = UpdateManager(
+        resolve_source=lambda n: src if n == src.name else None,
+        lock_for=lambda n: threading.Lock(), concurrency=1)
+    mgr.enqueue_one(src.name)
+    snap = mgr.wait_snapshot(
+        lambda s: all(tk["state"] in ("done", "failed", "cancelled")
+                      for tk in s["tasks"]), timeout=5)
+    (tk,) = snap["tasks"]
+    assert tk["state"] == "done"
+    assert tk["partial_failure"] == ["feed_b"]   # 部分失败快照进了任务面(#880 既有契约)
+    log = tmp_path / LOG_NAME
+    assert not log.exists() or not [
+        e for e in _read_entries(log) if e["event"] == "download_failed"]
