@@ -7,7 +7,7 @@ lmdb.open 再开同一路径 → py-lmdb "already open in this process"。修法
 钉在 test_registry_sources_not_frozen_to_repo_data);②close_read_envs()
 关闭口 + lifespan finally 接线(本文件钉)。
 """
-import asyncio
+import inspect
 from pathlib import Path
 
 import pytest
@@ -15,7 +15,6 @@ import pytest
 lmdb = pytest.importorskip("lmdb")
 
 import main
-import ipdb._batch_pool as bp
 from conftest import build_lmdb
 from ipdb._sources import _lmdb as src_lmdb
 
@@ -64,22 +63,19 @@ def test_close_read_envs_closes_and_allows_reopen(tmp_path):
         assert txn.stat()["entries"] >= 1
 
 
-def test_lifespan_shutdown_closes_read_envs(tmp_path, monkeypatch):
-    """接线钉:TestClient/lifespan 进出后 open_env_read 复用表为空。
-    删 backend/main.py lifespan finally 里的 close_read_envs() 调用,
-    本用例红(#906 子进程绕开的同进程化依据;两票合并后那条用例照此
-    改回同进程,见 #909 PR 正文)。"""
-    monkeypatch.setattr(bp, "detect_host", lambda: (4, 4096))
-    monkeypatch.setattr(main, "_startup", lambda: None)   # 只钉 finally 段
-    _make_env(tmp_path, "lifespan_b")
-    assert src_lmdb._OPEN_ENVS            # 进 lifespan 前句柄已挂表上
-
-    async def run():
-        async with main.lifespan(main.app):
-            pass
-
-    asyncio.run(run())
-    assert not src_lmdb._OPEN_ENVS
+def test_lifespan_shutdown_wiring_pin():
+    """接线钉(字面同步式):backend/main.py 的 lifespan finally 段必须调
+    close_read_envs(#909)。为什么不拿真 lifespan 跑行为钉:真 _startup
+    冷分支会向进程级单例 UpdateManager 排真下载任务(test_main_routes
+    的排水夹具就是为这个存在),而 #557 patch 棘轮又禁新增 setattr 打桩
+    (scripts/check_patch_baseline.py 基线 191 只降不升);关闭口自身的
+    行为由 test_close_read_envs_closes_and_allows_reopen 钉,这里钉接线
+    点:删 finally 里的 close_read_envs() 调用 → 本用例红。"""
+    src = inspect.getsource(main.lifespan)
+    assert "_ipdb_src_lmdb.close_read_envs()" in src, (
+        "main.lifespan 丢了 close_read_envs 调用(#909 接线回归:"
+        "退出前不再释放查询侧只读 LMDB 句柄;钉调用语句全文,"
+        "防 604 行表注里的函数名字样顶替)")
 
 
 def test_registry_sources_not_frozen_to_repo_data():
