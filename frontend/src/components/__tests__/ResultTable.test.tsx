@@ -324,6 +324,45 @@ describe("ResultTable keyboard tooltips", () => {
   });
 });
 
+// --- #887 A1:可聚焦芯片保 tabIndex(保 #843 键盘 tooltip 通路),高度提 min-h-6 ---
+// jsdom 量不了几何,钉类名;变异核:去掉任一 min-h-6 本用例红。
+describe("ResultTable chip hit targets (#887 A1)", () => {
+  it("focusable chips (verdict / classification / archive / conflict) carry min-h-6 and keep tabindex", () => {
+    const r: LookupResult = { ...baseResult,
+      classifications: { proxy: { ...caProxy, verdict: "malicious", has_archive: true, verdict_conflict: true } } };
+    renderWithI18n(<ResultTable results={[r]} />);
+    const row = screen.getByText("203.0.113.10").closest("tr")!;
+    for (const label of ["Malicious", "Proxy", "incl. archive", "⚠Conflict"]) {
+      const chip = within(row).getByText(label);
+      expect(chip).toHaveAttribute("tabindex", "0");
+      expect(chip.className).toContain("min-h-6");
+    }
+  });
+
+  // #887 C2:冻结带(640–1023)运营商/城市文本收到 8rem,省略号回到可视窗;
+  // 其余宽度维持原 16/12rem(类名钉法同 A1,jsdom 无几何)。
+  it("operator/city text narrows to 8rem inside the freeze band (sm–lg), keeps base width outside", () => {
+    const r: LookupResult = { ...baseResult,
+      as_name: mf("Brisbane (10", 100),
+      city: mf("Mountain View", 100) };
+    renderWithI18n(<ResultTable results={[r]} />);
+    const row = screen.getByText("203.0.113.10").closest("tr")!;
+    const citySpan = within(row).getByText("Mountain View");
+    expect(citySpan.className).toContain("sm:max-lg:max-w-[8rem]");
+    expect(citySpan.className).toContain("max-w-[12rem]");
+  });
+
+  // #887 C2:判定冻结面左缘阴影(向左渐隐)只在冻结带生效(th + td);
+  // 实现是 td 的 ::before 渐变条(border-collapse 下盒阴影不渲染,见组件注释)。
+  it("frozen verdict face casts a left fade shadow in the freeze band (th + td)", () => {
+    renderWithI18n(<ResultTable results={[baseResult]} />);
+    const th = screen.getByRole("columnheader", { name: /^Verdict/ });
+    expect(th.className).toContain("sm:max-lg:before:bg-gradient-to-l");
+    const td = screen.getByText("203.0.113.10").closest("tr")!.children[5];
+    expect(td.className).toContain("sm:max-lg:before:bg-gradient-to-l");
+  });
+});
+
 // --- U3: 排序表头键盘可达 + aria-sort 三态;行展开键盘路径;分页 aria-label ---
 
 const sortByIpTwo: LookupResult[] = [

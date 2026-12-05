@@ -444,6 +444,19 @@ describe("SourcesPage manage behaviors (kept pins, new structure)", () => {
     expect(screen.getByRole("switch")).toBeInTheDocument();
   });
 
+  // #887 A1:点击目标 24px 地板(规范 §五 A4/D-16)。jsdom 量不了几何,
+  // 钉类名:开关本体 h-6(≥24px),源名行按钮 min-h-6;变异核:回退
+  // h-5 / 去 min-h-6 本用例红。
+  it("hit targets meet the 24px floor: toggle h-6, row button min-h-6 (#887 A1)", async () => {
+    renderPage();
+    await expandGroup();
+    const sw = await screen.findByRole("switch");
+    expect(sw.className).toContain("h-6");
+    expect(sw.className).not.toContain("h-5");
+    const rowBtn = screen.getByRole("button", { name: /Toggle details for/i });
+    expect(rowBtn.className).toContain("min-h-6");
+  });
+
   it("Update button enqueues single-source task", async () => {
     renderPage();
     await expandGroup();

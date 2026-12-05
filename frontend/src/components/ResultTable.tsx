@@ -89,13 +89,17 @@ function VerdictCell({ summary }: { summary: ReturnType<typeof threatSummary> })
   const tooltip = summary.hasThreats
     ? `${label}${showConf ? ` ${t("common.confidence")} ${summary.confidence}` : ""}${summary.sourceCount ? ` · ${t("common.sourceCount", { n: summary.sourceCount })}` : ""}${summary.corroborated ? ` · ${t("common.corroborated")}` : ""}${summary.conflict ? ` · ${t("common.conflict")}` : ""}${summary.archive ? ` · ${t("common.archiveBadge")}` : ""}`
     : "";
+  // #887 A1:芯片的选择 = 保留 tabIndex(可聚焦)并把高度提到 min-h-6——
+  // #843 立的「tab 聚焦即开 tooltip」是已测行为(ResultTable.test.tsx
+  // 「keyboard tooltips」组),去掉 tabindex 会让键盘用户彻底拿不到存档/
+  // 冲突说明;A1 评审原话两案等价,本案保行为只提尺寸(规范 §五 A4/D-16)。
   if (summary.verdict === "reserved") {
     return (
       <Tooltip>
         <TooltipTrigger
           render={
             <span tabIndex={0}
-              className={`inline-flex whitespace-nowrap items-center rounded px-1.5 py-0.5 text-xs font-semibold ${VERDICT_STYLE.reserved}`} />
+              className={`inline-flex min-h-6 whitespace-nowrap items-center rounded px-1.5 py-0.5 text-xs font-semibold ${VERDICT_STYLE.reserved}`} />
           }
         >
           {t("verdict.reserved")}
@@ -112,7 +116,7 @@ function VerdictCell({ summary }: { summary: ReturnType<typeof threatSummary> })
     <Tooltip>
       <TooltipTrigger
         render={
-          <span tabIndex={0} className={`inline-flex whitespace-nowrap items-center gap-1 rounded px-1.5 py-0.5 text-xs font-semibold ${style}`} />
+          <span tabIndex={0} className={`inline-flex min-h-6 whitespace-nowrap items-center gap-1 rounded px-1.5 py-0.5 text-xs font-semibold ${style}`} />
         }
       >
         {label}
@@ -188,7 +192,7 @@ function ThreatTags({
         return (
           <Tooltip key={type}>
             <TooltipTrigger
-              render={<span tabIndex={0} className={`rounded px-1.5 py-0.5 text-xs font-medium ${classPalette(type)}`} />}
+              render={<span tabIndex={0} className={`inline-flex min-h-6 items-center rounded px-1.5 py-0.5 text-xs font-medium ${classPalette(type)}`} />}
             >
               {/* #842 修批 P2-4:opacity-70 压暗后实扫 3.22/3.66:1 不过线——恶意软件名是信息
                  文字,不压暗,走芯片正文色(浅色红类芯片 6.19、深色 5.10 全过) */}
@@ -236,7 +240,7 @@ function ThreatTags({
       {summary.archive && (
         <Tooltip>
           <TooltipTrigger
-            render={<span tabIndex={0} className="rounded bg-amber-500/15 px-1 py-0.5 text-xs font-medium text-amber-400 ring-1 ring-amber-500/25" />}
+            render={<span tabIndex={0} className="inline-flex min-h-6 items-center rounded bg-amber-500/15 px-1 py-0.5 text-xs font-medium text-amber-400 ring-1 ring-amber-500/25" />}
           >
             {t("common.archiveBadge")}
           </TooltipTrigger>
@@ -246,7 +250,7 @@ function ThreatTags({
       {summary.conflict && (
         <Tooltip>
           <TooltipTrigger
-            render={<span tabIndex={0} className="rounded bg-amber-500/15 px-1 py-0.5 text-xs font-medium text-amber-400 ring-1 ring-amber-500/25" />}
+            render={<span tabIndex={0} className="inline-flex min-h-6 items-center rounded bg-amber-500/15 px-1 py-0.5 text-xs font-medium text-amber-400 ring-1 ring-amber-500/25" />}
           >
             {t("common.conflictBadge")}
           </TooltipTrigger>
@@ -401,16 +405,21 @@ function ScoredCell({
   value,
   confidence,
   valueClass = "text-zinc-300",
+  // #887 C2:值文本的最大宽度可按列收窄——冻结带(sm–lg)里城市/运营商文本
+  // 12/16rem 的省略号落在冻结面下方(实测 768 截图「Mountain Vie」硬切),
+  // 收到 8rem 让省略号回到可视窗内;<640 不冻结、≥lg 表不溢出,均维持原宽。
+  maxClass = "max-w-[12rem]",
 }: {
   value: React.ReactNode;
   confidence: number;
   valueClass?: string;
+  maxClass?: string;
 }) {
   return (
     <td className="px-3 py-2 whitespace-nowrap">
       <span
         title={typeof value === "string" ? value : String(value)}
-        className={`inline-block max-w-[12rem] truncate align-bottom ${valueClass}`}
+        className={`inline-block truncate align-bottom ${maxClass} ${valueClass}`}
       >{value}</span>
       <span className={`ml-1 text-xs ${confTextColor(confidence)}`}>({confidence})</span>
     </td>
@@ -729,7 +738,7 @@ export function ResultTable({ results, placeholderIps, streaming }: ResultTableP
     // 收成一个)——sticky 冻结列叠加法要求右侧邻列宽度确定,判定列才能钉在
     // right-(--frozen-tag) 不与标签重叠(两列同时常驻首屏右缘);芯片在
     // 180px 内折行吸收(#853 修批 P1-2②:max-w + whitespace-normal)
-    { key: "verdict", label: t("column.verdict"), className: "w-20 text-center sm:sticky sm:right-(--frozen-tag) sm:border-l sm:border-zinc-800 sm:bg-zinc-900" },
+    { key: "verdict", label: t("column.verdict"), className: "w-20 text-center sm:sticky sm:right-(--frozen-tag) sm:border-l sm:border-zinc-800 sm:bg-zinc-900 sm:max-lg:before:absolute sm:max-lg:before:inset-y-0 sm:max-lg:before:-left-3 sm:max-lg:before:w-3 sm:max-lg:before:content-[''] sm:max-lg:before:bg-gradient-to-l sm:max-lg:before:from-black/45 sm:max-lg:before:to-transparent" },
     { key: "threat", label: t("column.tags"), className: "w-(--frozen-tag) sm:sticky sm:right-0 sm:bg-zinc-900" },
     { key: "ip_range", label: t("ipDetail.range"), className: "w-44" },
   ];
@@ -911,24 +920,34 @@ export function ResultTable({ results, placeholderIps, streaming }: ResultTableP
                     <ScoredCell value={r.asn.value} confidence={r.asn.confidence} />
                     <ScoredCell value={r.country.value} confidence={r.country.confidence} />
                     {r.city && r.city.value !== null && r.city.value !== "" && r.city.value !== "N/A" ? (
-                      <ScoredCell value={r.city.value} confidence={r.city.confidence} />
+                      <ScoredCell value={r.city.value} confidence={r.city.confidence} maxClass="max-w-[12rem] sm:max-lg:max-w-[8rem]" />
                     ) : (
                       <td className="px-3 py-2 text-muted-foreground">-</td>
                     )}
                     <td className="px-3 py-2">
                       <div className="whitespace-nowrap">
-                        <span title={r.as_name.value} className="inline-block max-w-[16rem] truncate align-middle text-zinc-300">{r.as_name.value}</span>
+                        {/* #887 C2:冻结带(640–1023)运营商文本收到 8rem,
+                            省略号不再滑进判定冻结面下方(评审 768 硬切证据);
+                            其余宽度维持 16rem 原样 */}
+                        <span title={r.as_name.value} className="inline-block max-w-[16rem] truncate align-middle text-zinc-300 sm:max-lg:max-w-[8rem]">{r.as_name.value}</span>
                         <span className={`ml-1 text-xs ${confTextColor(r.as_name.confidence)}`}>({r.as_name.confidence})</span>
                         {r.is_isp && <span className="ml-1.5 rounded bg-emerald-500/15 px-1 py-0.5 text-xs text-emerald-400 ring-1 ring-emerald-500/25">ISP</span>}
                         {r.attributes?.as_domain?.[0]?.value && (
                           <span title={String(r.attributes.as_domain[0].value)}
-                            className="block max-w-[16rem] truncate text-xs text-muted-foreground">
+                            className="block max-w-[16rem] truncate text-xs text-muted-foreground sm:max-lg:max-w-[8rem]">
                             {String(r.attributes.as_domain[0].value)}
                           </span>
                         )}
                       </div>
                     </td>
-                    <td className="px-3 py-2 text-center sm:sticky sm:right-(--frozen-tag) sm:border-l sm:border-zinc-800 sm:bg-zinc-950 sm:group-hover:bg-zinc-900 sm:group-focus-visible:outline-2 sm:group-focus-visible:-outline-offset-2 sm:group-focus-visible:outline-ring">
+                    {/* #887 C2:判定冻结面左缘加向左渐隐阴影,横滚内容被盖时
+                        给「右边还有内容」的提示(评审 C2 后半);只在冻结带
+                        sm–lg 生效——≥lg 表不溢出,阴影会落回相邻运营商格。
+                        Tailwind preflight 对表格置 border-collapse:collapse,
+                        Chrome 下折叠边框模式的 td 盒阴影不渲染(#887 实测),
+                        故用 td(::before 渐变条,sticky td 自带定位锚)实现。
+                        黑色渐变不改文本 computed color,对比度门不受影响 */}
+                    <td className={`px-3 py-2 text-center sm:sticky sm:right-(--frozen-tag) sm:border-l sm:border-zinc-800 sm:bg-zinc-950 sm:group-hover:bg-zinc-900 sm:group-focus-visible:outline-2 sm:group-focus-visible:-outline-offset-2 sm:group-focus-visible:outline-ring sm:max-lg:before:absolute sm:max-lg:before:inset-y-0 sm:max-lg:before:-left-3 sm:max-lg:before:w-3 sm:max-lg:before:content-[''] sm:max-lg:before:bg-gradient-to-l sm:max-lg:before:from-black/45 sm:max-lg:before:to-transparent`}>
                       {r.error ? (
                         <span title={r.error} className="inline-flex items-center rounded px-1.5 py-0.5 text-xs font-semibold bg-zinc-700/40 text-muted-foreground ring-1 ring-zinc-600/40">
                           {t("verdict.invalid")}

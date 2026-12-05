@@ -91,6 +91,10 @@ export default function Layout({ children }: { children: ReactNode }) {
   // /api/events 的 401 重连循环随之消除),管理态在 AdminPage 登录壳内自挂。
   return (
     <>
+      {/* #887 E6:pb-14(56px)≥ 固定状态栏高度——DbStatusBar 高度来自它自己的
+          令牌(py-2 16px + text-xs 行高 16px + border-t 1px = 33px;窄屏折两行
+          也只到 50px),滚到底时页脚完整落在栏上方。高度只有一个出处(状态栏
+          自身令牌),这里不重复写死第二个数,只保 ≥ 关系。 */}
       <div className="dot-grid min-h-screen pb-14">
       <div className="mx-auto max-w-7xl px-4 py-8 lg:px-8">
         <header className="mb-8">
