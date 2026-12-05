@@ -17,7 +17,7 @@ import time
 
 import pytest
 
-from ipdb._tasks import UpdateManager
+from ipdb._tasks import UpdateManager, _parse_committed_timings
 from ipdb._sources.greensnow import GreensnowSource
 
 # done 汇总行的四段 + elapsed(_tasks._run_task 唯一格式点)
@@ -68,6 +68,25 @@ class _StepClock:
         return self.t
 
 
+def test_parse_committed_timings_synthetic_lines():
+    """修批 P2-1:stderr 解析提纯成模块级纯函数,合成行钉口径 —— 双腿行
+    build_s 同窗口取 max、commit_s 顺序相加;单腿退化成立;无行/无数值
+    段返回 None(回退口径)。变异(sum→max)在此红:双腿变 (3.0, 5.0)。"""
+    two = ["rebuild greensnow v4 committed: epoch=3 keys=2 rows=3 "
+           "build_s=3.0 commit_s=5.0",
+           "rebuild greensnow v6 committed: epoch=3 keys=1 rows=0 "
+           "build_s=3.0 commit_s=2.0"]
+    assert _parse_committed_timings(two) == (3.0, 7.0)
+    assert _parse_committed_timings(two[:1]) == (3.0, 5.0)
+    assert _parse_committed_timings([]) is None
+    assert _parse_committed_timings(
+        ["rebuild greensnow: done: download_s=1.0 prep_s=0.0"]) is None
+    # 修批 P2-2:数值段收紧后脏 token 不再吞字(裸 [\d.]+ 会把 "1."
+    # 当 1.0);整段异常/无数值都走 None 回退。
+    assert _parse_committed_timings(
+        ["x committed: build_s=1. commit_s=2.0 junk"]) is None
+
+
 def test_done_row_segments_reconcile_with_elapsed(tmp_path, monkeypatch, caplog):
     """真时钟整跑一次真实提交机(Greensnow 本地文件源,download 换成本
     地写):done 行四段齐全、非负,四段之和与 elapsed_s 差 < 1 秒;且
@@ -92,13 +111,20 @@ def test_done_row_segments_reconcile_with_elapsed(tmp_path, monkeypatch, caplog)
     assert abs(dl + prep + build + commit - elapsed) < 1.0
     v4 = next(ln for ln in msgs if "v4 committed:" in ln)
     assert f"build_s={build:.1f}" in v4, (v4, row)
+    # 修批 S-1:进程内车道 build/commit 来自线程本地腿账 → lane。
+    assert "t_src=lane" in row, row
 
 
-def test_done_row_segments_are_real_windows_step_clock(tmp_path, caplog):
+def test_done_row_segments_are_real_windows_step_clock(tmp_path, monkeypatch,
+                                                       caplog):
     """步进假时钟钉分段真伪:download_s/prep_s 各恰是一次首尾差(一个
     步进),build_s 走回退口径(假源未走提交机 = 重建段全程)、commit_s
-    记 0。变异 1(去掉 download_s 赋值)与变异 2(prep_s 取 build_s 同一
-    时钟点 → 恒 0)各自让本用例红。"""
+    记 0。变异 1(去掉 download_s 赋值)、变异 2(prep_s 取 build_s 同一
+    时钟点 → 恒 0)、变异 3(修批 S-5 静默形:download_s 置 0.0)各自让
+    本用例红。"""
+    # 修批 S-3:显式 delenv 子进程开关,防环境变量泄漏把本用例拐进子进程
+    # 车道(用例没有 stderr 面,拐过去四段全空)。
+    monkeypatch.delenv("IP_RADAR_REBUILD_SUBPROCESS", raising=False)
     class _LocalSrc:
         name = "timing_src"
         download_host = None
@@ -125,20 +151,25 @@ def test_done_row_segments_are_real_windows_step_clock(tmp_path, caplog):
     dl, prep, build, commit, elapsed = (float(g) for g in m.groups())
     # 取钟序列:入队、t_run0、t_dl0、t_dl1、t_build0、t_done —— 各窗口
     # 内恰一次首尾差 = 一个步进;elapsed 从入队起算(6 次读 = 5 步)。
-    assert dl == 5.0, row     # 变异 1(赋值删除/置 0)在此红
+    assert dl == 5.0, row     # 变异 1(赋值删除/置 0)与变异 3(静默置 0.0)在此红
     assert prep == 5.0, row   # 变异 2(prep 同 build 钟点 → 恒 0)在此红
     assert build == 5.0 and commit == 0.0, row
     assert elapsed == 25.0, row
+    # 修批 S-1:假源不走提交机,build/commit 走回退口径 → fallback。
+    assert "t_src=fallback" in row, row
 
 
 def test_rebuild_only_lane_reports_download_s_zero(tmp_path, monkeypatch, caplog):
-    """rebuild-only 车道跳过下载:download_s 记 0,四段仍齐全(rebuild-only
-    不留空段,elapsed 对账口径不破)。"""
+    """rebuild-only 车道跳过下载:download_s 记 0(修批 S-4 换步进假时钟:
+    无下载相位 = t_dl1 处不取钟,dl 恒 0,把「真实无窗口」和「静默置零」
+    区分开 —— 正常路径置 0 会红),prep 恰一个步进;Greensnow 走真提交
+    机,build/commit 来自线程本地腿账(真钟值,不进对账断言,只钉非负
+    与判别尾)。"""
     monkeypatch.delenv("IP_RADAR_REBUILD_SUBPROCESS", raising=False)
     raw = tmp_path / "greensnow.txt"
     raw.write_text("1.2.3.4\n5.6.7.8\n")
     src = GreensnowSource(tmp_path)
-    mgr = _make_manager({"greensnow": src})
+    mgr = _make_manager({"greensnow": src}, clock=_StepClock(step=5.0))
     with caplog.at_level(logging.INFO):
         task = mgr.enqueue_one_detached("greensnow", rebuild_only=True)
         assert _wait_terminal(mgr, task) == "done"
@@ -146,9 +177,14 @@ def test_rebuild_only_lane_reports_download_s_zero(tmp_path, monkeypatch, caplog
     m = re.search(_ROW_PAT, row)
     assert m, row
     dl, prep, build, commit, elapsed = (float(g) for g in m.groups())
+    # 取钟序列(无下载相位):入队、t_run0、t_build0、t_done —— prep/build
+    # 各恰一个步进,dl 恒 0;elapsed = 3 步。
     assert dl == 0.0, row
-    assert prep >= 0 and build >= 0 and commit >= 0
-    assert abs(dl + prep + build + commit - elapsed) < 1.0
+    assert prep == 5.0, row
+    assert build >= 0 and commit >= 0
+    assert elapsed == 15.0, row
+    # 修批 S-1:Greensnow 走真提交机(进程内车道)→ lane。
+    assert "t_src=lane" in row, row
 
 
 def test_subprocess_lane_build_commit_from_committed_lines(
@@ -174,6 +210,9 @@ def test_subprocess_lane_build_commit_from_committed_lines(
     assert dl >= 0 and prep >= 0
     v4 = next(ln for ln in msgs if "v4 committed:" in ln)
     assert f"build_s={build:.1f}" in v4, (v4, row)
-    # commit_s ≥ v4 腿值(v6 腿顺序执行,相加口径)
+    # commit_s ≥ v4 腿值(v6 腿顺序执行,相加口径);修批 P2-1:任务实例
+    # 上确实被填了(读实例属性,不动基线)。
     v4_commit = float(re.search(r"commit_s=([\d.]+)", v4).group(1))
     assert commit >= v4_commit
+    assert task._build_s is not None
+    assert "t_src=stderr" in row, row
