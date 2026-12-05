@@ -82,6 +82,7 @@ def test_disk_alert_pushes_once_per_24h(alerts_db, monkeypatch, disk_alert_on):
 
 def test_disk_alert_threshold_configurable(alerts_db, monkeypatch, disk_alert_on):
     """12% 可用:缺省阈值 10 不告(且不记状态);env 调到 15 才告。"""
+    monkeypatch.delenv("IP_RADAR_DISK_FREE_ALERT_PCT", raising=False)   # 同 S-9:不吃 shell 导出的旋钮
     pushes = []
     kw = dict(data_dir=DATA_DIR, disk_usage_fn=lambda _: _usage(100, 12),
               push_fn=lambda t, b: pushes.append((t, b)) or True)
