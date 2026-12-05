@@ -739,16 +739,24 @@ def close_read_envs() -> int:
     的 _epoch_ratio 体检就是这么读真数据的),就报 "already open in
     this process"(#906 CI 实锤)。根因另一层(测试注册表路径冻在真
     backend/data)已由 conftest 顶部兜底修(tests/conftest.py 顶部);
-    本口是句柄层兑底 + 生产卫生:lifespan shutdown 调它(backend/main.py
+    本口是句柄层兜底 + 生产卫生:lifespan shutdown 调它(backend/main.py
     的 lifespan finally),退出前释放 mmap 句柄。
+    调用前提:在途查询已排空——查询线程还握着 env 时显式 close 是
+    _base.py:360-368 记载的文档化段错误/异常路径。uvicorn 缺省停机序
+    (先排空连接与任务再进 lifespan shutdown)满足此前提;设了
+    --timeout-graceful-shutdown 的部署不保证在途线程被等完。本口是仓内
+    「旧 env 不显式 close」约定(_base.py:360-368)的唯一例外,仅限
+    进程退出前的整表关闭,不供运行期逐条回收用。
     只关本表登记的读环境;rebuild 写侧 staging 的 lmdb.open 不经本表,
     不受影响。fork 子进程各自建表(handle 不跨进程共享,_OPEN_ENVS 表
-    注),父进程关闭不影响子进程。已 close 的残留项跳过(open_env_read
-    的 env.info() 复活路径照旧能重开)。"""
+    注),父进程关闭不影响子进程。循环体与 open_env_read 的复活路径同
+    款探针:env.info() 判活后才 close,只计真正关掉的——表里仍被强
+    引用的已关项(py-lmdb close 幂等,再 close 不抛)不会虚增计数。"""
     with _OPEN_ENVS_LOCK:
         n = 0
         for env in list(_OPEN_ENVS.values()):
             try:
+                env.info()              # 探针:已 close 的 env 抛 lmdb.Error
                 env.close()
                 n += 1
             except lmdb.Error:

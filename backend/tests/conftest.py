@@ -23,7 +23,11 @@ if not os.environ.get("IP_RADAR_DATA_DIR"):
     # 目录要真建出来(#909 后并入的 #906 磁盘告警对 data_dir 真跑
     # shutil.disk_usage/statvfs,目录不存在直接 FileNotFoundError;
     # 旧 #606 session 夹具同款有 data.mkdir(),上移时语义照携)。
-    _data = Path(tempfile.mkdtemp(prefix="ipradar-test-data-")) / "data"
+    # TemporaryDirectory 对象模块级持有(修批 S-1:原 mkdtemp 从不清理,
+    # 每次会话漏一个 /tmp/ipradar-test-data-*;TemporaryDirectory 在
+    # 进程退出时统一删,注册表经测试写出的残留也随之回收)。
+    _TEST_DATA = tempfile.TemporaryDirectory(prefix="ipradar-test-data-")
+    _data = Path(_TEST_DATA.name) / "data"
     _data.mkdir(parents=True, exist_ok=True)
     os.environ["IP_RADAR_DATA_DIR"] = str(_data)
 
@@ -49,9 +53,10 @@ def build_lmdb(records, base):
     envs[0].close()
 
 
-# ── 缺省数据目录兜底(#606 第二段·任务书项 1):会话级 autouse ──
-# 没设 IP_RADAR_DATA_DIR / IP_RADAR_AUTH_DB 时指到 pytest tmp 并警告一次,
-# 让「env 未设 → 回落 <backend>/data」的生产回落(_paths.py 约定)在本仓
+# ── 缺省 auth.db 兜底(#606 第二段·任务书项 1):会话级 autouse ──
+# IP_RADAR_DATA_DIR 的兜底已上移到本文件模块顶部(#909,无告警);
+# 这里只管 IP_RADAR_AUTH_DB:未设时指到 pytest tmp 并警告一次,让
+# 「env 未设 → 回落 <backend>/data」的生产回落(_paths.py 约定)在本仓
 # 测试进程里不可达——暗地里依赖真 backend/data 的用例会当场暴露。
 _warned_default_data_dir = False
 

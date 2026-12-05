@@ -363,7 +363,9 @@ class SourceBase:
             # 可能正是槽里现役 reader、或别的线程在途 lookup 正握着的 env;
             # 仓内约定「旧 env 不显式 close」(_lmdb.py:667,查询线程握着
             # 旧 env 时显式 close 是文档化的段错误/异常路径),refcount 会
-            # 在末个持有者用完后回收(#644 评审 M1)。
+            # 在末个持有者用完后回收(#644 评审 M1)。唯一例外 = 进程退出
+            # 前的整表关闭口 _lmdb.close_read_envs(#909,lifespan shutdown
+            # 调;前提在途查询已排空,见其 docstring)。
             new_env = None
             epoch = read_ptr(base)
         return new_env, new_flag, epoch

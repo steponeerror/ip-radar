@@ -56,7 +56,8 @@ core 里多个测试文件在同一条 Python 进程里前后脚跑:注册表、
 ### 3. 不往真数据目录写
 
 > 要数据目录的测试用 `tmp_path`,或显式设 `IP_RADAR_DATA_DIR`;不设时
-> conftest 会兜底到临时目录并告警(#606/#604)。(Never write the real
+> conftest 顶部会兜底到临时目录(#909;注册表路径在 ipdb 导入期冻结,
+> 兜底必须早于任何 ipdb import)。(Never write the real
 > `<backend>/data`: use `tmp_path` or set `IP_RADAR_DATA_DIR` explicitly.)
 
 - 正例:`backend/tests/conftest.py:96-110`(`tiny_db` 显式把
@@ -68,12 +69,14 @@ core 里多个测试文件在同一条 Python 进程里前后脚跑:注册表、
 
 ## conftest 兜底规则(各一句)
 
-- `backend/tests/conftest.py:41` `_default_data_dirs_off_real_checkout`
-  (会话级 autouse):整个测试进程里 `IP_RADAR_DATA_DIR` / `IP_RADAR_AUTH_DB`
-  未设时,兜底指到 pytest 临时目录并告警一次——生产的「未设回落
-  `<backend>/data`」在测试进程里不可达,暗依赖真数据的用例当场暴露;
-  之所以是 session 级而不是用例级,是因为 core 多个文件在 `setup_class`
-  里 `load_db`,用例级夹具盖不住装配窗口(conftest.py:46-52)。
+- `backend/tests/conftest.py` 模块顶部(修批 P2-5 改实口径):整个测试
+  进程里 `IP_RADAR_DATA_DIR` 未设时,兜底指到 pytest 临时目录——注册表
+  源路径在 ipdb 导入期一次性冻结,兜底必须在任何 ipdb import 之前生效
+  (#909),无告警;生产的「未设回落 `<backend>/data`」在测试进程里
+  不可达。
+- `backend/tests/conftest.py` `_default_data_dirs_off_real_checkout`
+  (会话级 autouse):`IP_RADAR_AUTH_DB` 未设时兜底指到 pytest 临时目录
+  并告警一次(lifespan 运行期才落点,不涉导入期冻结,session 级够用)。
 - `tests/core/` **没有自己的 conftest.py**,上面这份会话级兜底原样覆盖
   core;core 特有的共用夹具不进 conftest,在各文件内 autouse 定义
   (卸载夹具 `test_main_routes.py:20`、进场断言
