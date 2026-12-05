@@ -147,6 +147,9 @@ export default function Layout({ children }: { children: ReactNode }) {
       open={confirmOpen}
       title={t("update.confirmTitle")}
       onClose={() => setConfirmOpen(false)}
+      // 修批 P2-1(#893 评审):问句标题的确认框关闭即取消,HIG alerts.md
+      // 「Always use "Cancel"」;缺省 closeLabel 是「关闭」,三处危险框同款问题已改,这里跟上
+      closeLabel={t("modal.cancel")}
     >
       <label className="block text-xs text-muted-foreground" htmlFor="update-token">
         {t("update.tokenLabel")}
