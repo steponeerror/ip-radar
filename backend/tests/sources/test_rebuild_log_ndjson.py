@@ -5,7 +5,9 @@ committed 行此前只进容器日志,证据面不持久;现每条提交事件�
 NDJSON 到数据卷。写点 = _sources/_lmdb._commit_lane(单/双族共用提交尾,
 进程内与子进程两条车道都经它),本文件只断言落卷形状与 fail-soft 契约。
 #910 起兼断言 download_failed 事件(任务级下载最终失败);#916 起兼断言
-部分容忍源单家失败行(partial: true,feed 字段=家名)。
+部分容忍源单家失败行(partial: true,feed 字段=家名);#920 起兼断言
+全挂 raise 路径的逐家真因行(except 挂点,#921 修批提纯进
+_append_partial_feed_rows 后两路径共用 helper,钉子共同覆盖)。
 """
 import json
 import logging
@@ -464,3 +466,244 @@ def test_partial_feed_rows_throttled_same_feed(tmp_path, monkeypatch):
     while time.monotonic() < deadline:
         assert len(_read_entries(log)) == 1
         time.sleep(0.05)
+
+
+# ── #920:全挂 raise 时各家真因也落卷(except 分支逐家 partial 行)──
+
+
+class _WholesaleSource(_FailSource):
+    """全挂形态(#920;_FailSource 是 download 恒 raise 的任务级最小源,
+    这里叠上部分容忍源的证据字段):download 整体 raise(容错汇总后
+    仍全败的聚合源,如 13 家全 403 的形态),同时带 last_partial_
+    failure/last_partial_errors 本轮真因清单 → 挂点除任务级行外逐家
+    落 partial: true 行。"""
+
+    def __init__(self, exc, failing, errors=None, name="wsrc"):
+        super().__init__(exc, name=name)
+        self._failing = list(failing)
+        self._errors = dict(errors or {})
+
+    def download(self, token=None):
+        # #920 修批 P2-1:清单覆写挪进 download(与 13 家真源同形 ——
+        # 每轮重新绑定;挂点的 _pf0 身份守卫以 download 前为基线,
+        # 构造期静态赋值会被守卫当残留拦掉,原写法在修批后零行)。
+        self.last_partial_failure = list(self._failing)
+        self.last_partial_errors = dict(self._errors)
+        raise self._exc
+
+
+def test_wholesale_failure_task_row_plus_per_feed_rows(
+        tmp_path, monkeypatch):
+    """#920 主用例:两家全挂(download raise)→ 恰 3 行:1 行任务级
+    (无 partial 键,status = 异常类名)在前 + 2 行单家(partial: true、
+    feed 对、尾摘脱敏;family/host/status/retries null)。行序钉住:
+    任务级行是最终收敛点,先落;单家行节流键 (source, feed, None) 与
+    任务级 (source, host, status) 互不影响。0 家成功路径不存在(13 家
+    全挂时都 raise,评审 #918 已核),无假用例。"""
+    src = _WholesaleSource(
+        ConnectionError("refused"), failing=("f1", "f2"),
+        errors={"f1": "boom f1 https://x.example/y?token=abc",
+                "f2": "boom f2"})
+    _run_one_download_failure(tmp_path, monkeypatch, src)
+    log = tmp_path / LOG_NAME
+    rows = _wait_rows(log, 3)
+    assert len(rows) == 3
+    # 任务级行(#910 原契约不变):行首、无 partial/feed 键、host 来自
+    # url(redact_url 同款只记主机名)、status = 非HTTP 异常类名。
+    task_row = rows[0]
+    assert "partial" not in task_row and "feed" not in task_row
+    assert task_row["host"] == "feeds.example.com"
+    assert task_row["status"] == "ConnectionError"
+    assert "SECRET" not in log.read_text()
+    # 单家两行:partial: true、feed 对、尾摘脱敏截断、null 四件套。
+    feed_rows = {r["feed"]: r for r in rows[1:]}
+    assert sorted(feed_rows) == ["f1", "f2"]
+    for feed, row in feed_rows.items():
+        assert row["event"] == "download_failed"
+        assert row["partial"] is True
+        assert row["source"] == "wsrc"
+        assert row["store"] == "wsrc.txt.lmdb"
+        assert row["family"] is None and row["host"] is None
+        assert row["status"] is None and row["retries"] is None
+    assert feed_rows["f1"]["error_tail"] == (
+        "boom f1 https://x.example/y?q=REDACTED")   # token 不落盘
+    assert feed_rows["f2"]["error_tail"] == "boom f2"
+    # #920 修批 S-1:单家行与任务级行共用同值 elapsed_s(同轮精确配
+    # 对键);ts 单调不早于任务级行。
+    assert feed_rows["f1"]["elapsed_s"] == task_row["elapsed_s"]
+    assert feed_rows["f2"]["elapsed_s"] == task_row["elapsed_s"]
+    assert all(r["ts"] >= task_row["ts"] for r in rows[1:])
+
+
+def test_wholesale_malformed_url_tail_drops_only_that_feed(
+        tmp_path, monkeypatch):
+    """#920 修批 P2-3 钉(#920 路径此前对畸形 URL 零钉):尾摘里出现
+    畸形 URL(redact_url → urlsplit 抛 ValueError)只丢这一家的尾摘、
+    保行(error_tail None),不连坐同轮后面的家 —— fail-soft 按家契约
+    对 #920 挂点(helper 提纯后共用一份,本钉与 #916 既有钉共同覆
+    盖 helper)。"""
+    src = _WholesaleSource(
+        ConnectionError("refused"), failing=("bad", "good"),
+        errors={"bad": "boom http://[::1",     # 畸形 IPv6 字面量
+                "good": "boom good"})
+    _run_one_download_failure(tmp_path, monkeypatch, src)
+    log = tmp_path / LOG_NAME
+    rows = _wait_rows(log, 3)
+    by_feed = {r["feed"]: r for r in rows[1:]}
+    assert by_feed["bad"]["error_tail"] is None    # 该家尾摘丢弃,行照落
+    assert by_feed["good"]["error_tail"] == "boom good"   # 后家不连坐
+
+
+def test_wholesale_per_feed_rows_throttle_window_and_new_feed(
+        tmp_path, monkeypatch):
+    """#920 节流互不影响钉:同一 source 10 分钟内第二次全挂(同两家)
+    → 任务级行被节流(键 = (source, host, status))、单家行也按窗节流
+    (键 = (source, feed, None)),零新行 —— 同窗重试又全挂单家行去重
+    是既定行为;换成不同 feed 名再挂 → 任务级仍被节流、新家的单家行
+    落(键不同)。两轮之间先轮询等两类键入账(记账在写成功之后,
+    S-4 同款),否则节流检查越过未落的记账会多写一行。"""
+    import ipdb._rebuild_log as rl
+
+    src = _WholesaleSource(
+        ConnectionError("refused"), failing=("f1",),
+        errors={"f1": "boom f1"})
+    _run_one_download_failure(tmp_path, monkeypatch, src)
+    log = tmp_path / LOG_NAME
+    rows = _wait_rows(log, 2)          # 任务级 1 + 单家 1
+    assert len(rows) == 2
+    # 等两类键都入账,再跑第二轮。
+    task_key = ("wsrc", "feeds.example.com", "ConnectionError")
+    feed_key = ("wsrc", "f1", str(None))
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline and not (
+            task_key in rl._recent_failures
+            and feed_key in rl._recent_failures):
+        time.sleep(0.02)
+    assert task_key in rl._recent_failures
+    assert feed_key in rl._recent_failures
+    # 第二轮:同源同两家,窗内 → 任务级与单家都被节流,轮询 1 秒零新行。
+    _run_one_download_failure(tmp_path, monkeypatch, src)
+    deadline = time.monotonic() + 1.0
+    while time.monotonic() < deadline:
+        assert len(_read_entries(log)) == 2
+        time.sleep(0.05)
+    # 第三轮:换 feed 名 → 任务级键同仍节流,新家键不同落一行。
+    src2 = _WholesaleSource(
+        ConnectionError("refused"), failing=("f2",),
+        errors={"f2": "boom f2"}, name="wsrc")
+    _run_one_download_failure(tmp_path, monkeypatch, src2)
+    rows = _wait_rows(log, 3)
+    assert len(rows) == 3
+    assert rows[-1]["partial"] is True and rows[-1]["feed"] == "f2"
+    # 任务级仍被节流:全程恰 1 行任务级(无 partial 键,host 面),前
+    # 两行(第 1 轮)原样,第 3 轮只新增新家的单家行。
+    assert sum("partial" not in r for r in rows) == 1
+
+
+# ── #920 修批 P2-4:真源经真挂点(本票核心前提的钉)──
+
+
+def test_wholesale_real_echelon_source_through_hook(tmp_path, monkeypatch):
+    """#920 修批 P2-4:真源(echelon:两阶段 + 全量空门 fail-closed 形)
+    经真挂点。第一轮单标签失败(download 正常返回 → #916 挂点落单家
+    行);清节流后第二轮全抛(整源 raise → #920 挂点落任务级行 + 逐家
+    行)。公开名 patch download_file,不碰 #557 patch 基线。echelon 的
+    清单覆写在 fail-closed 判空之前(修批 P1-1),raise 路径读到本轮
+    真因。"""
+    from unittest.mock import patch
+
+    import ipdb._rebuild_log as rl
+
+    from ipdb._sources.echelon import EchelonSource
+
+    src = EchelonSource(tmp_path, selected_tags=["ssh-bruteforcer", "tls"])
+
+    def dl_round1(url, dest, token=None, headers=None, **kw):
+        if url.endswith("/tls"):
+            raise RuntimeError("boom tls")
+        Path(dest).write_bytes(b"1.2.3.4\n")
+
+    with patch("ipdb._sources.echelon.download_file", side_effect=dl_round1):
+        _run_one_download_failure(tmp_path, monkeypatch, src)
+    log = tmp_path / LOG_NAME
+    rows = _wait_rows(log, 1)
+    assert rows[0]["partial"] is True and rows[0]["feed"] == "tls"
+    # 清节流:第二轮单家键 (source, feed, None) 与第一轮 tls 行同键,
+    # 不清会被窗内去重吞掉(节流语义由 #916/#920 既有用例钉,本用例
+    # 只钉挂点接线,不重复钉节流)。
+    rl._recent_failures.clear()
+    # 第二轮:全抛 → 整源 raise(fail-closed),#920 任务级行 + 逐家行。
+    with patch("ipdb._sources.echelon.download_file",
+               side_effect=RuntimeError("boom all")):
+        _run_one_download_failure(tmp_path, monkeypatch, src)
+    # 真源 download 成功后还会走 rebuild(第一轮 committed 行同卷),
+    # 只取 download_failed 行断言(#910/#916/#920 三类)。
+    rows = _wait_rows(log, 6)
+    dl_rows = [r for r in rows if r.get("event") == "download_failed"]
+    assert len(dl_rows) == 4   # 第 1 轮 tls 单家 + 第 2 轮任务级 + 两家
+    task_row = dl_rows[1]
+    assert "partial" not in task_row
+    assert task_row["host"] is None           # echelon url = ""(S-4 读数)
+    assert task_row["status"] == "RuntimeError"
+    feed_rows = {r["feed"]: r for r in dl_rows[2:]}
+    assert sorted(feed_rows) == ["ssh-bruteforcer", "tls"]
+    assert all(r["partial"] is True and r["store"] == "echelon.lmdb"
+               for r in feed_rows.values())
+    assert feed_rows["ssh-bruteforcer"]["error_tail"] == "boom all"
+    assert feed_rows["tls"]["error_tail"] == "boom all"
+    # 修批 S-1:单家行与任务级行 elapsed_s 同值(精确配对键)。
+    assert all(r["elapsed_s"] == task_row["elapsed_s"]
+               for r in feed_rows.values())
+
+
+def test_wholesale_real_rir_delegated_all_raise(tmp_path, monkeypatch):
+    """#920 修批 P2-4 补钉:多 feed 形真源(rir_delegated,五 RIR)
+    download_file 全抛 → 任务级行(host None:url=None 的多 host 形)
+    + 5 行单家,feed = RIR 名(_BASE 键序即循环序)。"""
+    from unittest.mock import patch
+
+    from ipdb._sources.rir_delegated import RirDelegatedSource, _BASE
+
+    src = RirDelegatedSource(tmp_path)
+    with patch("ipdb._sources.rir_delegated.download_file",
+               side_effect=RuntimeError("boom rir")):
+        _run_one_download_failure(tmp_path, monkeypatch, src)
+    log = tmp_path / LOG_NAME
+    rows = _wait_rows(log, 6)
+    assert "partial" not in rows[0]
+    assert rows[0]["host"] is None
+    assert rows[0]["status"] == "RuntimeError"
+    feed_rows = {r["feed"]: r for r in rows[1:]}
+    assert sorted(feed_rows) == sorted(_BASE)
+    assert all(r["partial"] is True and r["store"] == "rir_delegated.lmdb"
+               for r in feed_rows.values())
+    assert all(r["error_tail"] == "boom rir" for r in feed_rows.values())
+
+
+class _StaleListSource(_FailSource):
+    """OSError 路径形态(修批 P2-1 守卫钉):上一轮的残留清单在构造期
+    静态挂在源上,本轮 download 在覆写清单之前就炸(mkdir 失败/盘满/
+    旧文件读取同形)→ 挂点读到的清单对象 == _pf0 基线 → 零行,不拿
+    旧账当本轮真因(回声不是印证)。download 继承 _FailSource(直接
+    raise,不覆写清单)。"""
+
+    def __init__(self, exc, failing, errors=None, name="stalesrc"):
+        super().__init__(exc, name=name)
+        self.last_partial_failure = list(failing)
+        self.last_partial_errors = dict(errors or {})
+
+
+def test_wholesale_stale_list_not_relogged(tmp_path, monkeypatch):
+    """#920 修批 P2-1 守卫钉:挂点读到的清单对象未变(残留)→ 恰 1 行
+    任务级、零单家行 —— 守卫去掉(_pf is not _pf0 判断删掉)本用例红。"""
+    src = _StaleListSource(ConnectionError("disk full"), failing=("stale",),
+                           errors={"stale": "old round tail"})
+    _run_one_download_failure(tmp_path, monkeypatch, src)
+    log = tmp_path / LOG_NAME
+    (row,) = _wait_rows(log, 1)
+    # 轮询 0.5 秒行数保持 1(单家行若被误落会晚于任务级行半拍)。
+    deadline = time.monotonic() + 0.5
+    while time.monotonic() < deadline:
+        assert len(_read_entries(log)) == 1
+        time.sleep(0.05)
+    assert "partial" not in row
