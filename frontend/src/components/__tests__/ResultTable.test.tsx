@@ -262,6 +262,28 @@ describe("ResultTable richness display", () => {
     expect(within(tds[6]).getByText("NTP")).toBeInTheDocument();
     expect(within(tds[6]).getByTitle("infra_services · Google NTP")).toBeInTheDocument();
   });
+
+  // #875(#874 评审 P2-4):infra_services 对 curated NTP 行同样双出 service=ntp
+  // 与 classification_type=ntp,照 #869 同款覆盖——琥珀 NTP 分类徽章退场,
+  // 标签列只剩身份牌(变异锚:删 SERVICE_ROLE_COVERS_CLASSIFICATION 的 ntp 行 → 本条红)
+  it("suppresses the ntp classification badge when a service ntp chip exists (#875)", () => {
+    renderWithI18n(<ResultTable results={[{ ...baseResult, ip: "129.6.15.28",
+      classifications: { ntp: { ...caProxy, type: "ntp" } },
+      attributes: { service: [{ source: "infra_services", value: "ntp", native_type: "Google NTP" }] } }]} />);
+    const tds = screen.getByText("129.6.15.28").closest("tr")!.querySelectorAll("td");
+    // 只剩身份牌(role 词 NTP + 厂商 Google NTP 两段);classification 徽章(裸 NTP)退场
+    expect(within(tds[6]).getAllByText("NTP")).toHaveLength(1);
+    expect(within(tds[6]).getByText("Google NTP")).toBeInTheDocument();
+    expect(within(tds[6]).getByTitle("infra_services · Google NTP")).toBeInTheDocument();
+  });
+
+  it("renders the ntp classification badge when no service ntp chip exists (control, #875)", () => {
+    renderWithI18n(<ResultTable results={[{ ...baseResult, ip: "129.6.15.29",
+      classifications: { ntp: { ...caProxy, type: "ntp" } } }]} />);
+    const tds = screen.getByText("129.6.15.29").closest("tr")!.querySelectorAll("td");
+    expect(within(tds[6]).getByText("NTP")).toBeInTheDocument();
+    expect(within(tds[6]).queryByTitle(/infra_services/)).not.toBeInTheDocument();
+  });
 });
 
 // --- spec 2026-09-06: archive amber signal (has_archive → 黄灯,不动 conflict 红灯) ---

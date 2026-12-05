@@ -189,6 +189,9 @@ it("清除:先确认框(未确认不发);确认后调 clearOpsApiKey 并重拉 g
   // 确认框文案在场;未点确认前 DELETE 未发;P2-2:关闭钮是「Cancel」,不再是「取消更换」错位文案
   expect(screen.getByText(/can't recover this key/i)).toBeTruthy();
   expect(screen.getByRole("button", { name: "Cancel" })).toBeTruthy();
+  // 修批 P1-1(#893 评审):SettingsProviderRow 调用点同钉——清除框焦点落标题
+  await waitFor(() =>
+    expect(document.activeElement).toBe(within(screen.getByRole("dialog")).getByRole("heading")));
   expect(vi.mocked(clearOpsApiKey)).not.toHaveBeenCalled();
   // 弹层最后渲染,确认钮 = 最后一个「Clear」
   fireEvent.click(screen.getAllByRole("button", { name: "Clear" }).at(-1)!);
