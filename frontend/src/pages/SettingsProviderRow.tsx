@@ -46,11 +46,15 @@ export default function SettingsProviderRow({ kind, id, st, agent, onUnauthorize
   const [replacing, setReplacing] = useState(false);
   const [confirming, setConfirming] = useState(false);
 
-  // 保存:只发这一家(kind 分桶);成功 → 共享 cfg 刷新(onApplied)、输入清空、
-  // 更换面收起;失败 → 行内 alert,输入保留可重点
+  // 保存:只发这一家(kind 分桶);PUT 返回写后完整 cfg(与 GET 同形)→
+  // 经序号守卫直接落共享 cfg(模型页 ModelRoundRow 同律),行状态立即变
+  // 「已配置 ·•••• 尾4」(#839 D1:原路径只清输入不更新 cfg,回执「已保存」
+  // 而行停在「未配置」,须整页刷新才变);失败 → 行内 alert,输入保留可重点
   const saveState = useImmediateSave(() => {
     const key = input.trim();
-    return putOpsAgentConfig({ [KIND_BUCKET[kind]]: { [id]: key } } as Parameters<typeof putOpsAgentConfig>[0]);
+    const seq = agent.beginRequest();
+    return putOpsAgentConfig({ [KIND_BUCKET[kind]]: { [id]: key } } as Parameters<typeof putOpsAgentConfig>[0])
+      .then((c) => { agent.applyIfCurrent(seq, c); return c; });
   }, {
     onApplied: () => { setInput(""); setReplacing(false); },
     onUnauthorized,

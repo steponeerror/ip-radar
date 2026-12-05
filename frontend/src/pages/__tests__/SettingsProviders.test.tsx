@@ -123,6 +123,37 @@ it("未配置行:填→保存,载荷只有 {api_keys:{…}}(toEqual);成功后�
   expect((screen.getByLabelText("fake-prov") as HTMLInputElement).value).toBe("");
 });
 
+// 用例 11b(#839 D1):保存成功后行状态立即变「已配置 ·•••• 尾4」——
+// PUT 返回写后 cfg 直接落共享状态,不等整页刷新(变异锚:去掉
+// applyIfCurrent → 行停在「未配置」,本用例红)
+it("未配置行保存成功 → 行立即变「已配置 ·•••• 尾4」+ Saved(#839 D1)", async () => {
+  vi.mocked(getOpsAgentConfig).mockResolvedValue({
+    ...CFG_MOCK,
+    api_keys: {
+      "zai-coding-cn": { configured: true, tail4: "9988" },
+      "fake-prov": { configured: false, tail4: null },
+    },
+  });
+  vi.mocked(putOpsAgentConfig).mockResolvedValueOnce({
+    ...CFG_MOCK,
+    api_keys: {
+      "zai-coding-cn": { configured: true, tail4: "9988" },
+      "fake-prov": { configured: true, tail4: "f00d" },
+    },
+  });
+  renderWithI18n(<SettingsHost />);
+  const row = await rowAsync("fake-prov");
+  await within(row).findByText("Not configured");
+  fireEvent.change(within(row).getByLabelText("fake-prov"), { target: { value: "sk-new" } });
+  fireEvent.click(within(row).getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(within(row).getByRole("status").textContent).toBe("Saved"));
+  // 行状态立即变已配置 + 掩码尾4(回执文案不变,B1)
+  expect(within(row).getByText(/Configured ·•••• f00d/)).toBeTruthy();
+  // 输入框收起、按钮换「更换/清除」格
+  expect(within(row).queryByLabelText("fake-prov")).toBeNull();
+  expect(within(row).getByRole("button", { name: "Replace" })).toBeTruthy();
+});
+
 // 用例 12:更换 → 保存载荷同型;取消更换收起且不发请求
 it("更换→保存载荷只带一家;取消更换收起输入框、不发请求(§G12)", async () => {
   renderWithI18n(<SettingsHost />);
