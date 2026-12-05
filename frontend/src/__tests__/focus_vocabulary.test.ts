@@ -53,11 +53,18 @@ const PAIRED_RING = /focus-visible.{0,3}ring-2/;
 // 白名单(只豁免 outline-none 配对规则,其余六模式在白名单文件里照拦):
 // 键 = join(...) 拼相对路径(同 font_floor,不写死分隔符);值 = 豁免原因(评审可核)。
 // 整文件豁免是已知风险(P2-4):文件内将来新增的 outline-none 也会被放过,
-// 删条目时须连带核对该文件现状。三处均为弹层容器,焦点陷阱把焦点交给内部控件:
+// 删条目时须连带核对该文件现状。#893 修批 P1-2 收窄:豁免只在行内命中
+// 「裸 outline-none 令牌」(非 focus-visible: 前缀)时生效——豁免理由本来就是
+// 「容器重置外圈」,而 focus-visible:outline-none 是焦点态写法,必须自带配对环,
+// 不许搭容器豁免(删 Modal.tsx 标题行 ring-2 的变异由此变红)。局限:同一行
+// 同时含裸与 focus-visible 形态时豁免会盖住后者(现三文件无此形态)。三处均
+// 为弹层容器,焦点陷阱把焦点交给内部控件(#893 修批 P1-2 后 Modal.tsx 的标题
+// 自带 focus-visible:ring-2 配对环,不再依赖豁免):
 const OUTLINE_NONE_WAIVERS: Record<string, string> = {
   // DialogPrimitive.Popup 弹层容器本身不落 Tab 焦点(base-ui 焦点陷阱把焦点
-  // 交给内部首个可聚焦控件),容器 outline-none 是防容器自带外圈,非焦点词汇违例
-  [join("components", "Modal.tsx")]: "Dialog 弹层容器不接收 Tab 焦点,焦点环由内部控件承担",
+  // 交给内部首个可聚焦控件),容器 outline-none 是防容器自带外圈,非焦点词汇违例;
+  // 标题行(#893 修批 P1-2)是 focus-visible:outline-none,不属「裸令牌」,本豁免盖不住
+  [join("components", "Modal.tsx")]: "Dialog 弹层容器不接收 Tab 焦点,焦点环由内部控件承担(豁免只盖裸 outline-none 令牌,焦点态行照拦)",
   // 同 Modal.tsx 的对话框焦点陷阱;另 P2-4 核过:DialogContent 当前全仓无调用方
   // (未渲染),豁免不掩盖活页面
   [join("components", "ui", "dialog.tsx")]: "同 Modal.tsx:shadcn DialogContent 容器,不接收 Tab 焦点;当前全仓无调用方",
@@ -118,7 +125,9 @@ describe("焦点词汇巡检门(#843):D-13 统一焦点写法——违例必须�
       lines.forEach((ln, i) => {
         if (!ln.includes("outline-none")) return;
         if (PAIRED_RING.test(ln)) return;
-        if (OUTLINE_NONE_WAIVERS[rel]) return; // 白名单(原因见表内注释)
+        // 白名单(原因见表内注释;#893 修批 P1-2 收窄:只豁免裸 outline-none
+        // 令牌——容器重置面,focus-visible:outline-none 是焦点态,必须自带环)
+        if (OUTLINE_NONE_WAIVERS[rel] && /(?<![:\w-])outline-none/.test(ln)) return;
         hits.push(`outline-none 无配对 focus-visible ring-2 @ ${rel}:${i + 1}`);
       });
     }
