@@ -22,6 +22,22 @@ from ipdb._sources._base import IpListSource
 _RAW = "198.51.100.9\n198.51.100.9\n198.51.100.9\n10.0.0.0/24\n10.0.0.0/16\n"
 
 
+@pytest.fixture(autouse=True)
+def _clean_download_failure_throttle():
+    """#910 修批 S-6:append_download_failed 的节流态是模块级内存 dict
+    (_rebuild_log._recent_failures),用例间直清隔离(.clear() 不加
+    monkeypatch,#557 patch 基线棘轮保持精确相等)。夹具放本文件而不放
+    tests/sources/conftest.py:tests/core 的裸 ``from conftest import``
+    依赖 sys.modules["conftest"] 指向 tests/conftest.py,同名 conftest 会顶掉
+    它(test_download_cancel_token.py 同款注释;2026-12-06 CI「remaining
+    suites whole-dir」收集期 ImportError 实锤)。"""
+    import ipdb._rebuild_log as _rl
+
+    _rl._recent_failures.clear()
+    yield
+    _rl._recent_failures.clear()
+
+
 class _List(IpListSource):
     name, filename, fields = "rl", "rl.txt", ("is_malicious",)
 
