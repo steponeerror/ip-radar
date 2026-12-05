@@ -20,8 +20,12 @@ from fastapi.testclient import TestClient
 # 注册表冻结);要读真数据的用例照旧显式 setenv 真路径(不经注册表的直接
 # 文件读不受冻结影响,见 tests/sources/test_dedup_ratio_inline_gate.py)。
 if not os.environ.get("IP_RADAR_DATA_DIR"):
-    os.environ["IP_RADAR_DATA_DIR"] = str(
-        Path(tempfile.mkdtemp(prefix="ipradar-test-data-")) / "data")
+    # 目录要真建出来(#909 后并入的 #906 磁盘告警对 data_dir 真跑
+    # shutil.disk_usage/statvfs,目录不存在直接 FileNotFoundError;
+    # 旧 #606 session 夹具同款有 data.mkdir(),上移时语义照携)。
+    _data = Path(tempfile.mkdtemp(prefix="ipradar-test-data-")) / "data"
+    _data.mkdir(parents=True, exist_ok=True)
+    os.environ["IP_RADAR_DATA_DIR"] = str(_data)
 
 # admin 认证 fixture 常量(Task 3):bootstrap_admin 的默认邮箱 + 测试密码。
 ADMIN_EMAIL = "admin@ipradar.local"
