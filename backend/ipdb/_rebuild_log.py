@@ -7,10 +7,13 @@ committed 行(每条腿提交点的 epoch/键数/行数/计时,#670 落的 info 
 --delete-after 天然覆盖,无需另加备份清单;异地副本 RPO = 镜像节拍,
 镜像 rsync 撞上追加中的文件时尾部可能半行,读侧按忽略末尾坏行处理)。
 
-范围口径(修批 P1-1 写实,2026-12-05 评审):本票只持久化 committed
-事件;下载失败类行(如 vps_geofeeds InterServer 403,「证据永不灭失」
-动机案例 #744 主题 23)仍只在容器日志,容器 recreate 即失、150MB 轮转
-后也失——下载失败落卷另票做,不在本票范围。
+范围口径(2026-12-05 评审写实后扩,#910):持久化 committed 与
+下载失败两类事件。#905 只落 committed;下载失败类行(如 vps_geofeeds
+InterServer 403,「证据永不灭失」动机案例 #744 主题 23)此前仍只在
+容器日志(容器 recreate 即失、150MB 轮转后也失),#910 起经
+append_download_failed 同卷落 download_failed 事件,每行带
+"event" 字段(committed 行补 "event": "committed";读取端无
+event 字段按 committed 处理——向后兼容)。
 
 字段(任务书 #898 最少集 + 提交点在手的证据面):ts(wall clock)、
 source(注册源名,如 tor_exits;直调 rebuild_lmdb 的脚本/测试没透传
@@ -32,11 +35,19 @@ from __future__ import annotations
 import json
 import logging
 import os
+import threading
+import time
 from pathlib import Path
 
 from . import _paths
 
 LOG_NAME = "rebuild-log.ndjson"
+
+# 下载失败节流(#910):同一 (source, host, status) 10 分钟内只落一行,
+# 避免 403 持续时每轮刷新都写一行。状态纯内存,重启清零(票体明示)。
+_THROTTLE_S = 600
+_throttle_lock = threading.Lock()
+_recent_failures: dict[tuple[str, str, str], float] = {}
 
 
 def rebuild_log_path() -> Path:
@@ -47,7 +58,11 @@ def rebuild_log_path() -> Path:
 
 def append_committed(entry: dict) -> bool:
     """追加一行 JSON(调用方组字段,证据语义留在提交点 _commit_lane)。
-    返回是否写成功;任何异常降级为 warning + False,绝不 raise。"""
+    返回是否写成功;任何异常降级为 warning + False,绝不 raise。
+    #910:无 event 字段的行在此补 "event": "committed"(setdefault——
+    download_failed 路径已带自己的 event,不被覆盖;读取端对无 event
+    的历史行按 committed 处理)。"""
+    entry.setdefault("event", "committed")   # #910
     try:
         with open(rebuild_log_path(), "a", encoding="utf-8") as f:
             f.write(json.dumps(entry, ensure_ascii=False) + "\n")
@@ -57,3 +72,28 @@ def append_committed(entry: dict) -> bool:
     except Exception as e:            # noqa: BLE001 — 契约:任何失败不挡重建
         logging.getLogger(__name__).warning("rebuild-log append failed: %s", e)
         return False
+
+
+def append_download_failed(entry: dict) -> bool:
+    """下载最终失败事件落卷(#910)。契约同 append_committed(同一文件、
+    每行一 JSON、fail-soft 写失败只 warning),外加节流:同一
+    (source, host, status) 在 _THROTTLE_S 窗口内只落一行,重复调用直接
+    返回 False(节流返回值与写失败同形,调用方只用于留痕不分支)。
+    本函数内部 fail-soft(经 append_committed),调用方无需再包一层写
+    异常处理;但 import 本身可能炸(#905 修批 P2-2 同款),调用点仍应
+    整段 try。"""
+    key = (str(entry.get("source")), str(entry.get("host")),
+           str(entry.get("status")))
+    now = time.monotonic()
+    with _throttle_lock:
+        last = _recent_failures.get(key)
+        if last is not None and now - last < _THROTTLE_S:
+            return False
+        _recent_failures[key] = now
+        # 顺手清窗外旧键:源数 × 状态数有界,但仍不积累陈账。
+        stale = [k for k, t in _recent_failures.items()
+                 if now - t >= _THROTTLE_S]
+        for k in stale:
+            del _recent_failures[k]
+    entry["event"] = "download_failed"
+    return append_committed(entry)
