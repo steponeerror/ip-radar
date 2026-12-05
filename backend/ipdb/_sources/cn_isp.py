@@ -1,7 +1,7 @@
 import logging
 from pathlib import Path
 
-from .._source_base import Source
+from .._source_base import Source, error_tail
 from ._base import DEFAULT_USER_AGENT
 from ._download import (
     CancelToken, CancelledError, atomic_write_bytes, download_file, redact_url)
@@ -74,6 +74,7 @@ class ChineseISPSource(Source):
         self._isp_dir.mkdir(parents=True, exist_ok=True)
         logger.info(f"Downloading Chinese ISP data from {redact_url(_ISP_BASE_URL)}...")
         failed: list[str] = []
+        errors: dict[str, str] = {}   # #880 修批 P2-1:家名 → 错误尾摘(同轮语义)
         for isp_name in _ISP_FILES:
             if token is not None and token.is_cancelled():
                 raise CancelledError(f"{self.name} download cancelled")
@@ -90,6 +91,7 @@ class ChineseISPSource(Source):
                 if not data.strip():
                     logger.warning(f"Empty response for {isp_name}")
                     failed.append(isp_name)
+                    errors[isp_name] = "empty response"   # #880 修批 P2-1(malicious_ip 同式)
                     continue
                 atomic_write_bytes(dest, data)
                 newline = b'\n'
@@ -98,11 +100,13 @@ class ChineseISPSource(Source):
                 raise
             except Exception as e:
                 failed.append(isp_name)
+                errors[isp_name] = error_tail(e)   # #880 修批 P2-1
                 logger.warning(
                     f"Failed to download {isp_name}.txt: {e} — keeping existing file")
             finally:
                 scratch.unlink(missing_ok=True)
         self.last_partial_failure = failed
+        self.last_partial_errors = errors   # #880 修批 P2-1:同轮覆写
         if len(failed) == len(_ISP_FILES):
             raise RuntimeError("all CN ISP files failed to download")
 

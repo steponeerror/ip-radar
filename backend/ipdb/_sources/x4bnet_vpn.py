@@ -1,5 +1,5 @@
 """X4BNet VPN list source — IpListSource subclass."""
-from ._base import IpListSource
+from ._base import IpListSource, error_tail
 from ._download import CancelToken, CancelledError, atomic_write_bytes, redact_url
 
 
@@ -53,9 +53,13 @@ class X4BNetVPNSource(IpListSource):
         except Exception as e:
             logging.getLogger(__name__).warning(
                 f"x4bnet ipv6 fetch failed: {e} — keeping existing join file")
+            # #880:尾摘随家名记入(last_partial_errors 每轮覆写;v4 挂走
+            # raise = 整源 failed,任务面不吃 partial,故只记 v6 这路)。
+            self.last_partial_errors = {"v6": error_tail(e)}
             self.last_partial_failure = ["v6"]
             return
         self.last_partial_failure = []
+        self.last_partial_errors = {}
         if v4 and not v4.endswith(b"\n"):
             v4 += b"\n"
         atomic_write_bytes(self._path, v4 + v6)

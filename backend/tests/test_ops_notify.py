@@ -136,6 +136,56 @@ def test_item_created_supersedes_is_reopened(ops_env, delivered):
 
 # ── source_recovered(done 终态定点恢复)──
 
+def test_source_recovered_keep_keys_spares_partial_families(ops_env, delivered):
+    """#880 修批(P2-3):keep_keys 只关非本轮族——同源 timeout 整源失败键
+    在 partial(http_403)在飞时照常「已恢复」,http_403 键不关(坏家
+    还挂着不是恢复,每日摘要「当前异常键」不长期虚高)。"""
+    def _item(sig, created):
+        return _ops_notify.item_created(
+            {"created": created},
+            {"dedup_key": {"source": "cn_isp", "probe_class": "download",
+                           "error_signature": sig}}, deliver=delivered)
+    _item("timeout", True)
+    _item("timeout", False)          # 第 2 见 → 推送
+    _item("http_403", True)          # partial 族条目(KEY 族首见即推)
+    assert len(delivered) == 2
+    _ops_notify.source_recovered("cn_isp", keep_keys={"http_403"},
+                                 deliver=delivered)
+    rec = [c for c in delivered if c[1] == "recovered"]
+    assert [c[0] for c in rec] == ["cn_isp|download|timeout"]
+    # 本轮族键仍在状态里(未关);timeout 键已关
+    assert _alerts.list_ops_keys(_ops_notify.DETECTOR_SCOPE, "cn_isp") \
+        == ["cn_isp|download|http_403"]
+
+
+def test_partial_item_immediate_push_uses_partial_copy(ops_env):
+    """#880 修批(P1-1):partial 条目沿用 http_403 签名(KEY 族)首见即推,
+    但文案必须走 partial 专属分支——标题带坏家名、正文「整源没挂」,不落
+    「源要 key」缺令牌方向(证据不支撑,指令不可行动);照附 decide_card。"""
+    from ipdb import _ops_items
+    res = _ops_items.create_item(
+        source="vps_geofeeds", probe_class="download",
+        error_signature="http_403", action="retry_download",
+        args={"source": "vps_geofeeds"},
+        evidence={"partial_feeds": ["InterServer"],
+                  "errors": {"InterServer": "HTTP Error 403: Forbidden"},
+                  "error_family": "http_403",
+                  "observed_at": "2026-12-05T00:00:00Z"},
+        impact="i", rollback="r", severity="medium",
+        cause_group="download_failure", summary="s\n")
+    seen: list[dict] = []
+    _ops_notify.item_created(res, {"dedup_key": {"source": "vps_geofeeds",
+                                                 "probe_class": "download",
+                                                 "error_signature": "http_403"}},
+                             deliver=lambda k, kind, msg:
+                             seen.append(msg) or None)
+    [msg] = seen
+    assert "InterServer" in msg["title"]
+    assert "要 key" not in msg["title"]
+    assert "整源没挂" in msg["body"]
+    assert msg["card"] is not None   # partial 走「要裁」卡,非纯文本指路
+
+
 def test_source_recovered_targeted(ops_env, delivered):
     _ops_notify.item_created({"created": True},
                              {"dedup_key": {"source": "uribl",

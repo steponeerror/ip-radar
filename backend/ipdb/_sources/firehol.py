@@ -15,7 +15,7 @@ import os
 from pathlib import Path
 from urllib.parse import urlparse
 
-from ._base import DEFAULT_USER_AGENT, IpListSource
+from ._base import DEFAULT_USER_AGENT, IpListSource, error_tail
 from ._download import download_file, CancelToken, CancelledError
 
 _BASE_URL = "https://raw.githubusercontent.com/firehol/blocklist-ipsets/master"
@@ -97,6 +97,7 @@ class FireholBlocklistSource(IpListSource):
         (scheduler 对 done-但-部分失败走 backoff 封顶重试);全挂才 raise。"""
         self._path.mkdir(parents=True, exist_ok=True)
         failed: list[str] = []
+        errors: dict[str, str] = {}   # #880 修批 P2-1:家名 → 错误尾摘(同轮语义)
         for list_name in self._lists:
             if token is not None and token.is_cancelled():
                 raise CancelledError(f"{self.name} download cancelled")
@@ -109,16 +110,19 @@ class FireholBlocklistSource(IpListSource):
                               headers={"User-Agent": DEFAULT_USER_AGENT})
                 if not scratch.read_bytes().strip():
                     failed.append(list_name)
+                    errors[list_name] = "empty response"   # #880 修批 P2-1(malicious_ip 同式)
                     logger.warning(f"Empty response for {list_name}")
                     continue
                 os.replace(scratch, dest)
             except Exception as e:
                 failed.append(list_name)
+                errors[list_name] = error_tail(e)   # #880 修批 P2-1
                 logger.warning(
                     f"Failed to download {list_name}: {e} — keeping existing file")
             finally:
                 scratch.unlink(missing_ok=True)
         self.last_partial_failure = failed
+        self.last_partial_errors = errors   # #880 修批 P2-1:同轮覆写
         if len(failed) == len(self._lists):
             raise RuntimeError(
                 f"all firehol lists failed to download: {self._lists}")

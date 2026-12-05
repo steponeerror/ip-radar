@@ -11,7 +11,7 @@ import os
 import shutil
 from pathlib import Path
 
-from ._base import DEFAULT_USER_AGENT, IpListSource
+from ._base import DEFAULT_USER_AGENT, IpListSource, error_tail
 from ._download import download_file, CancelToken, CancelledError
 
 _BASE_URL = "https://lists.blocklist.de/lists"
@@ -103,6 +103,7 @@ class BlocklistDeSource(IpListSource):
         self._cleanup_legacy()
         landed: list[tuple[Path, Path]] = []   # (scratch, dest) 待锚门裁决
         failed: list[str] = []                 # 仅抓取异常(cancel 直 raise)
+        errors: dict[str, str] = {}   # #880 修批 P2-1:家名 → 错误尾摘(同轮语义)
         try:
             for list_name in self._lists:
                 if token is not None and token.is_cancelled():
@@ -117,6 +118,7 @@ class BlocklistDeSource(IpListSource):
                     landed.append((scratch, dest))
                 except Exception as e:
                     failed.append(list_name)
+                    errors[list_name] = error_tail(e)   # #880 修批 P2-1
                     logger.warning(
                         f"Failed to download blocklist_de/{list_name}: {e} "
                         f"— keeping existing file")
@@ -139,7 +141,11 @@ class BlocklistDeSource(IpListSource):
             for scratch, _ in landed:            # 已抓未裁决 scratch 不得残留
                 scratch.unlink(missing_ok=True)
             raise
+        # #880 修批 P2-1:锚门补记的伪家名「all」不进尾摘映射(无真实错误
+        # 文本可记;记了会在告警文案里充当真家名)——只有逐列表 except 里的
+        # 真实抓取异常才带尾摘;「all」沿 last_partial_failure 只报名。
         self.last_partial_failure = failed
+        self.last_partial_errors = errors   # 同轮覆写(#880 修批 P2-1)
         if len(failed) == len(self._lists):
             raise RuntimeError(
                 f"all blocklist_de lists failed to download: {self._lists}")
