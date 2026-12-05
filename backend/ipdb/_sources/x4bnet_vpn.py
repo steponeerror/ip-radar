@@ -1,6 +1,8 @@
 """X4BNet VPN list source — IpListSource subclass."""
 from ._base import IpListSource, error_tail
-from ._download import CancelToken, CancelledError, atomic_write_bytes, redact_url
+from ._download import (
+    CancelToken, CancelledError, atomic_write_bytes, redact_url,
+    redact_url_in_text)
 
 
 class X4BNetVPNSource(IpListSource):
@@ -41,7 +43,15 @@ class X4BNetVPNSource(IpListSource):
                 raise RuntimeError(f"empty response from {redact_url(self.url)}")
         except CancelledError:
             raise
-        except Exception:
+        except Exception as e:
+            # #922(票 S2-v4-failure-cause):v4 尾摘也随家名记入。旧注释
+            # 理由「v4 挂走 raise,任务面不吃 partial」自 #916/#920 起不
+            # 成立——任务面对部分失败逐家落卷,全挂时单家行 error_tail
+            # 不再是 None。整字典覆写与 v6 分支同式(每轮新字典,不吃上
+            # 一轮残键);URL 先自脱敏再截 200(redact_url 同红线,
+            # 2026-10-08 C 批;完整 URL 不落卷)。
+            self.last_partial_errors = {
+                "v4": error_tail(redact_url_in_text(str(e)))}
             self.last_partial_failure = ["v4"]
             raise
         try:
@@ -53,8 +63,9 @@ class X4BNetVPNSource(IpListSource):
         except Exception as e:
             logging.getLogger(__name__).warning(
                 f"x4bnet ipv6 fetch failed: {e} — keeping existing join file")
-            # #880:尾摘随家名记入(last_partial_errors 每轮覆写;v4 挂走
-            # raise = 整源 failed,任务面不吃 partial,故只记 v6 这路)。
+            # #880:尾摘随家名记入(last_partial_errors 每轮覆写)。v4
+            # 分支自 #922 起同样记入(旧注「任务面不吃 partial,故只记
+            # v6 这路」的口径已随 #916/#920 逐家落卷过时)。
             self.last_partial_errors = {"v6": error_tail(e)}
             self.last_partial_failure = ["v6"]
             return
