@@ -179,3 +179,68 @@ def test_spamhaus_write_failure_keeps_old_file(tmp_path):
     assert wrote_partial                    # 失败时盘上确有真 scratch
     assert src._path.read_bytes() == old           # 字节级完好
     assert not scratch.exists()
+
+
+# ── #922(票 S2-v4-failure-cause):双 URL 源 v4 挂(raise 路径)时真因落卷 ──
+# 放在本文件而不是新建 test_<源名>.py:ops 的考题宇宙按「有没有
+# tests/sources/test_<name>.py」数人头(ops/agent-v2/tests/add-universe.test.mjs
+# 名单 ⊆ roster 用例),新建文件会把冻结名单 43 顶成 45(须所有者重裁),
+# 本票不改考题宇宙。
+def test_spamhaus_v4_failure_records_redacted_error_tail(tmp_path, monkeypatch):
+
+    import pytest
+    from ipdb._sources.spamhaus import SpamhausSource
+    src = SpamhausSource(data_dir=tmp_path)
+
+    # #557 私名计数棘轮:不打桩 _http_get,改打公开名 urlopen 让真
+    # _http_get 跑过;普通 OSError 不重试(_retry.is_retryable),
+    # 立刻上抛,消息里带 token URL 供脱敏断言。
+    def fail_urlopen(req, timeout=None):
+        raise OSError(
+            "fetch failed: "
+            "https://www.spamhaus.org/drop/drop.txt?token=SECRET")
+
+    monkeypatch.setattr("urllib.request.urlopen", fail_urlopen)
+    with pytest.raises(OSError):
+        src.download()
+    assert src.last_partial_failure == ["v4"]
+    tail = src.last_partial_errors["v4"]
+    # 尾摘非空(#922 主体):没有这行断言即红(KeyError)。
+    assert tail
+    # 脱敏:token/query 不落,redact_url 保留 scheme+host+path。
+    assert "SECRET" not in tail
+    assert "drop.txt?token=SECRET" not in tail
+    assert "?q=REDACTED" in tail
+
+
+def test_x4bnet_v4_failure_records_redacted_error_tail(tmp_path, monkeypatch):
+
+    import pytest
+    from ipdb._sources.x4bnet_vpn import X4BNetVPNSource
+    src = X4BNetVPNSource(data_dir=tmp_path)
+
+    # #557 私名计数棘轮:不打桩 _http_get,改打公开名 urlopen 让真
+    # _http_get 跑过;普通 OSError 不重试(_retry.is_retryable),
+    # 立刻上抛,消息里带 token URL 供脱敏断言。
+    def fail_urlopen(req, timeout=None):
+        raise OSError(
+            "fetch failed: "
+            "https://raw.githubusercontent.com/X4BNet/lists_vpn/main/"
+            "output/vpn/ipv4.txt?token=SECRET")
+
+    # #925 评审 P2-2:预填上一轮残留(v6 键),钉 v4 分支整字典覆写、
+    # 残键不回流(不另加 patch,免动 #557 私名计数)。
+    src.last_partial_errors = {"v6": "stale"}
+    src.last_partial_failure = ["v6"]
+    monkeypatch.setattr("urllib.request.urlopen", fail_urlopen)
+    with pytest.raises(OSError):
+        src.download()
+    assert src.last_partial_failure == ["v4"]
+    assert list(src.last_partial_errors) == ["v4"]
+    tail = src.last_partial_errors["v4"]
+    # 尾摘非空(#922 主体):没有这行断言即红(KeyError)。
+    assert tail
+    # 脱敏:token/query 不落,redact_url 保留 scheme+host+path。
+    assert "SECRET" not in tail
+    assert "ipv4.txt?token=SECRET" not in tail
+    assert "?q=REDACTED" in tail
