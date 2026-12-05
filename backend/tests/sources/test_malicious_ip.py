@@ -85,6 +85,17 @@ def test_download_tolerates_missing_and_empty_shards(tmp_path, monkeypatch):
     s.download()
     assert sorted(set(ips)) == s._path.read_text().split()   # 排序去重落地
     assert s.last_partial_failure == [mod._SHARDS[1], mod._SHARDS[2]]
+    # #880 修批 P2-4c:尾摘记录真断言(异常家 = error_tail;空响应家 = 定串)
+    assert s.last_partial_errors == {
+        mod._SHARDS[1]: "HTTP 404",
+        mod._SHARDS[2]: "empty response",
+    }
+    # 坏一轮 → 好一轮(同一对象覆写,#880 修批 P2-4b:全绿覆写行真钉住;
+    # 每片不同 IP 守 MIN_UNION_KEYS=5 并集地板)
+    _patch_http(monkeypatch, {u: f"10.9.{i}.1\n".encode()
+                              for i, u in enumerate(urls)})
+    s.download()
+    assert s.last_partial_errors == {}
 
 
 def test_download_refuses_write_below_union_floor(tmp_path, monkeypatch):

@@ -244,25 +244,50 @@ def test_partial_done_same_family_idempotent_stays_medium(mod, ops_env):
     assert fms[0]["severity"] == "medium"
 
 
-def test_partial_done_no_recovery_and_streak_still_resets(
+def test_partial_done_recovery_is_scoped_and_streak_still_resets(
         mod, ops_env, items_mod, monkeypatch):
-    """partial done 不推 source_recovered(坏家还挂着不是恢复);
-    但整源连败计数照旧清零(done 语义不变,下次整源失败重计 1)。"""
+    """#880 修批(P2-3):partial done 不再整体跳过 source_recovered——
+    keep_keys=本轮错误族定点化:本轮族键不关(坏家还挂着不是恢复),
+    同源其它族整源失败旧键照常「已恢复」;整源连败计数照旧清零(done
+    语义不变,下次整源失败重计 1,P2-4a:dismiss 后 t3 复开自己的
+    连败数,断言真钉住清零)。"""
     from ipdb import _ops_notify
-    calls: list[str] = []
+    calls: list[tuple[str, set]] = []
     monkeypatch.setattr(_ops_notify, "source_recovered",
-                        lambda s, **k: calls.append(s) or [])
+                        lambda s, **k: calls.append((s, k.get("keep_keys"))) or [])
     det = mod.make_download_fail_detector()
     det(_fail_td(id="t1", error="HTTP Error 503: Service Unavailable"))  # 整源连败 1
-    det(_done_td(id="t2", partial=["InterServer"],
+    det(_done_td(id="t2", source="spamhaus_drop", partial=["InterServer"],
                  errors={"InterServer": "HTTP Error 403: Forbidden"}))
-    assert calls == [], "partial done 不是恢复,不推 source_recovered"
+    assert calls == [("spamhaus_drop", {"http_403"})], "本轮族传进 keep_keys"
+    first = [f for f in _read_items(ops_env)
+             if f["evidence"].get("consecutive_failures") is not None][0]
+    items_mod.set_status(first["id"], "dismissed")   # 人审处置终态(P2-4a)
     det(_fail_td(id="t3", error="HTTP Error 503: Service Unavailable"))  # 重计连败 1
     fms = _read_items(ops_env)
-    assert len(fms) == 2    # 整源失败条目(http_5xx)+ partial 条目(http_403)并存
-    whole = [f for f in fms
-             if f["evidence"].get("consecutive_failures") is not None]
-    assert whole and whole[-1]["evidence"]["consecutive_failures"] == 1
+    # t1(http_5xx dismissed)+ t2(partial http_403)+ t3(http_5xx 复开)
+    assert len(fms) == 3
+    active_whole = [f for f in fms
+                    if f["evidence"].get("consecutive_failures") is not None
+                    and f["status"] == "active"]
+    assert len(active_whole) == 1
+    assert active_whole[0]["evidence"]["consecutive_failures"] == 1
+
+
+def test_partial_done_without_tails_falls_back_to_download_family(
+        mod, ops_env):
+    """#880 修批(P2-4d):无尾摘回退路径(partial_errors 缺/空)→ 错误族
+    走兑底 download,条目照产,evidence.errors 尾摘为空串——未接尾摘
+    记录的聚合源的现役路径。"""
+    det = mod.make_download_fail_detector()
+    det(_done_td(source="blocklist_de", partial=["v6"], errors=None))
+    [fm] = _read_items(ops_env)
+    assert fm["dedup_key"] == {"source": "blocklist_de",
+                               "probe_class": "download",
+                               "error_signature": "download"}
+    assert fm["severity"] == "medium"
+    assert fm["evidence"]["partial_feeds"] == ["v6"]
+    assert fm["evidence"]["errors"] == {"v6": ""}
 
 
 # ══ 超龄探测器 ═════════════════════════════════════════════════════════

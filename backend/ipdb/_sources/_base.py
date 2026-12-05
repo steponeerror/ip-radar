@@ -44,9 +44,11 @@ DEFAULT_USER_AGENT = "ip-lookup-tool/1.0"
 
 def error_tail(e) -> str:
     """单家 feed 失败的错误尾摘(#880 告警/探测器证据面):空白折叠 +
-    截 200 字(_tasks._task_error_tail 同式——告警体按行 join 不得炸行)。
-    落 source.last_partial_errors,消费面 = scheduler _partial_error_tail
-    (Lark 文案带家名)与 _ops_detectors(错误族 http_403 等单列)。"""
+    截 200 字(告警体按行 join 不得炸行;同式代码权威版 =
+    RefreshScheduler._task_error_tail,_scheduler.py——折叠+截 200 另见
+    _alerts._fail_reason_suffix)。落 source.last_partial_errors,消费面
+    = scheduler _partial_error_tail(Lark 文案带家名)与 _ops_detectors
+    (错误族 http_403 等单列)。"""
     return " ".join(str(e).split())[:200]
 
 # 字典化源允许用 batched 写法的白名单(#704 PR3b')。规则:内联源

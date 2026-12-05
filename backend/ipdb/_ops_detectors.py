@@ -18,16 +18,22 @@ _scheduler.scan 的 on_scan try/except):探测面故障只 log,不反噬任务
     「下载失败探测器」);
   * source=="ops"(ops 轮伪源)跳过:ops 任务不经 _settle(驱动方是
     轮次线程),此为防御性守卫——伪源失败归轮次信封面,不产数据源条目;
-  * 连续失败计数自持（任务对象无此状态）：error_code=download 计入，
-    done 清零，failed（rebuild）= 下载已落地亦清零，cancelled 无证据
-    不动（无证据即无话）。进程内状态，重启归零——重启后首次失败重计 1，
-    幂等由条目库兜（同因在飞不双开），不虚增；
-  * done-但-部分失败（#880，聚合源多 feed：整体 done 但 last_partial_
-    failure 非空，快照键 partial_failure/partial_errors）：每错误族产一
-    条 medium 待审（同族同因去重按条目库既有规则）——severity 恒 medium，
-    不进整源连败计数（高危票留给整源失败）；也不推 source_recovered：
-    坏家还挂着不是恢复，换族旧条目挂到整源全绿的 done 才关（保守恢复
-    语义，避免逐轮关+重开把即时族告警重推成刷屏）；
+  * 连续失败计数自持(任务对象无此状态):error_code=download 计入,
+    done 清零,failed(rebuild)= 下载已落地亦清零,cancelled 无证据
+    不动(无证据即无话)。进程内状态,重启归零——重启后首次失败重计 1,
+    幂等由条目库兜(同因在飞不双开),不虚增;
+  * done-但-部分失败(#880,聚合源多 feed:整体 done 但 last_partial_
+    failure 非空,快照键 partial_failure/partial_errors):每错误族产一
+    条 medium 待审(同族同因去重按条目库既有规则)——severity 恒 medium,
+    不进整源连败计数。恢复语义(#880 修批 P2-3):source_recovered 带
+    keep_keys=本轮错误族——本轮族键不关(坏家还挂着不是恢复),同源
+    其它族整源失败旧键照常「已恢复」;换族旧条目挂到整源全绿的 done
+    才关(保守恢复语义,避免逐轮关+重开把即时族告警重推成刷屏);
+  * 已知边界(#880 修批 P2-2,写明不改):整源失败与 partial 共用
+    dedup 键 (source, download, family)——同族 partial 条目在飞时,
+    整源失败不另开 high 条目、也不重推(条目库在飞不双开 + 已推键
+    永不重发);经典告警行(_alerts 连败 ≥3)照报,高危语义由经典
+    告警承担,不由条目库重复承担;
   * severity:连续≥3 high / 其余 medium(票 #154;≥3 门线同 _alerts
     _FAIL_COUNT=3 判例口径)。在飞条目不升级改写(T1 无此 API,severity
     是产条时快照):升级沿复开链实现——人审处置终态后同因再犯,新条目
@@ -168,9 +174,16 @@ def make_download_fail_detector():
             partial = task.get("partial_failure")
             if isinstance(partial, list) and partial:
                 # #880:done-但-部分失败(聚合源多 feed,整源下载没挂)→
-                # 每错误族一条 medium;不推 source_recovered——坏家还挂着
-                # 不是恢复(详见模块头裁记)。
-                _create_partial_items(source, partial, task.get("partial_errors"))
+                # 每错误族一条 medium;恢复定点化(#880 修批 P2-3):
+                # source_recovered 带 keep_keys=本轮族,本轮族键不关,
+                # 其它族整源失败键照关(详见模块头裁记)。
+                errors = task.get("partial_errors")
+                errors = errors if isinstance(errors, dict) else {}
+                fams = {_error_family("download", str(errors.get(f) or ""))
+                        for f in partial}
+                _create_partial_items(source, partial, errors)
+                from . import _ops_notify   # #741:done → 定点恢复挂点
+                _ops_notify.source_recovered(source, keep_keys=fams)
                 return
             from . import _ops_notify   # #741:done → 该源 detector 键推恢复并关
             _ops_notify.source_recovered(source)

@@ -442,6 +442,13 @@ def test_download_records_partial_failure_signal(tmp_path: Path, http_routes):
     http_routes.pop(_URL_OF["Kamatera"])      # 挖掉一家 = 传输层挂
     s.download()
     assert s.last_partial_failure == ["Kamatera"]
+    # #880 修批 P2-4b:坏一轮的尾摘记录真断言(同一对象,非初始态)
+    assert set(s.last_partial_errors) == {"Kamatera"}
+    assert s.last_partial_errors["Kamatera"]
+    http_routes[_URL_OF["Kamatera"]] = _body_with_enough_rows("Kamatera")
+    s.download()                       # 坏一轮 → 好一轮(同一对象覆写)
+    assert s.last_partial_failure == []
+    assert s.last_partial_errors == {}   # P2-4b:全绿覆写行真钉住
     http_routes.clear()                       # 全体挂
     with pytest.raises(RuntimeError, match="all vps_geofeeds feeds"):
         s.download()

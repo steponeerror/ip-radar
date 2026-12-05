@@ -141,7 +141,9 @@ class Task:
 
     def to_dict(self) -> dict:
         # partial_failure/partial_errors(#880)只加键:探测器消费面;SSE/
-        # 前端多收两个键,未知键照旧忽略。
+        # 前端多收两个键,未知键照旧忽略。探测器内部键——读的是源对象
+        # 实况(_run_task 抄写),不进任务历史:任务终态后源对象下一轮
+        # download 覆写,迟到读者以快照为准,不承诺回放任意历史轮。
         return {"id": self.id, "source": self.source_name, "host": self.host,
                 "state": self.state, "error": self.error,
                 "error_code": self.error_code, "batch_id": self.batch_id,

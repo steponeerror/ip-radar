@@ -36,7 +36,7 @@ from typing import Any, Iterator
 import ipaddress
 
 from .._evidence import Evidence
-from .._source_base import Source
+from .._source_base import Source, error_tail
 from ._base import DEFAULT_USER_AGENT
 from ._download import download_file
 # dbip_city 的整数解析/格式化助手(差分实测过,tests/sources/test_dbip_fastpath
@@ -162,6 +162,7 @@ class RirAbuseSource(Source):
         (200-OK 坏载荷不清源)。"""
         self._path.mkdir(parents=True, exist_ok=True)
         self.last_partial_failure = []
+        self.last_partial_errors = {}   # #880 修批 P2-1:同轮覆写(同轮语义)
         for reg, url in _BASE.items():
             dest = self._path / f"{reg}.db.gz"
             scratch = dest.with_name(dest.name + ".dl")
@@ -180,6 +181,7 @@ class RirAbuseSource(Source):
             except Exception as e:
                 scratch.unlink(missing_ok=True)
                 self.last_partial_failure.append(reg)
+                self.last_partial_errors[reg] = error_tail(e)   # #880 修批 P2-1
                 logger.warning(f"rir_abuse/{reg} download failed: {e}")
         if len(self.last_partial_failure) == len(_BASE):
             raise RuntimeError(

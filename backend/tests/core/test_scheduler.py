@@ -570,6 +570,40 @@ def test_partial_failure_backoff_error_names_dead_feed(tmp_path):
     assert sch2._backoff["vps_geofeeds"].error == "InterServer"
 
 
+def test_partial_failure_tail_overall_budget_200(tmp_path):
+    """#880 修批(P2-5):多家尾摘拼接后整体守 200 字(同 _task_error_tail
+    式告警行预算)——超预算时每家尾摘收小预算重拼(家名恒保留),仍
+    装不下的家缀「等 N 家」;单家/少数家仍享每家全量预算(不回退)。"""
+    long_tail = "HTTP Error 403: Forbidden " * 10
+    # 少数家(3 家)超整体预算 → 每家小预算全装下,不缀「等 N 家」
+    src = _make_partial_src("cloud_ranges", tmp_path)
+    sch, mgr = _make_scheduler([src])
+    sch.scan(now=NOW)
+    mgr._states[sch._last_task["cloud_ranges"]] = "done"
+    src.set_mtime(NOW + 100.0)
+    src.last_partial_failure = ["A", "B", "C"]
+    src.last_partial_errors = {n: long_tail for n in "ABC"}
+    sch.scan(now=NOW + 1000.0)
+    err = sch._backoff["cloud_ranges"].error
+    assert len(err) <= 200
+    assert "A: " in err and "B: " in err and "C: " in err
+    assert "等" not in err
+    # 家数多到小预算也装不下 → 截短 + 「等 N 家」点名,总长仍 ≤ 200
+    src2 = _make_partial_src("cloud_ranges", tmp_path)
+    sch2, mgr2 = _make_scheduler([src2])
+    sch2.scan(now=NOW)
+    mgr2._states[sch2._last_task["cloud_ranges"]] = "done"
+    src2.set_mtime(NOW + 100.0)
+    many = [f"Feed{i}" for i in range(9)]
+    src2.last_partial_failure = many
+    src2.last_partial_errors = {n: long_tail for n in many}
+    sch2.scan(now=NOW + 1000.0)
+    err2 = sch2._backoff["cloud_ranges"].error
+    assert len(err2) <= 200
+    assert "等" in err2
+    assert err2.startswith("Feed0: ")   # 家名恒保留(截的是尾摘,不是名单)
+
+
 def test_partial_failure_healed_resumes_stale_days_rhythm(tmp_path):
     """全绿自愈:Azure 恢复(last_partial_failure 清空)→ backoff 消除,
     新 mtime 重新按槽位节奏(stale_days 内不再重试,正常节奏不变)。"""
