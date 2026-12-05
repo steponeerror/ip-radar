@@ -218,9 +218,21 @@ class EchelonSource(IpListSource):
                         f"Failed to download echelon/{slug}: {e} "
                         f"— keeping existing file")
                     scratch.unlink(missing_ok=True)
+            # #920 修批 P1-1(2026-12-06):清单覆写从 try 尾(raise 之
+            # 后)上移到 fail-closed 判空之前 —— 原来全挂/全空 raise 路
+            # 径跳过赋值,读端拿到的是上一轮残留(回声不是印证)。空
+            # 200 的家也计入本轮失败(所有者裁:本轮真失败要留痕):
+            # fail-closed 分支里补进 failed、尾摘记 "empty response";
+            # 单标签合法空(其余家有货,不进 fail-closed 分支)仍不计
+            # (宁少算)。绑的是同一个列表对象,分支里的 append 对读端
+            # 可见。
+            self.last_partial_failure = failed
+            self.last_partial_errors = errors   # #880 修批 P2-1:同轮覆写
             if not any(s.read_bytes().strip() for s, _ in landed):
-                for scratch, _ in landed:
+                for scratch, dest in landed:
                     scratch.unlink(missing_ok=True)
+                    failed.append(dest.stem)            # 空 200 也算本轮真失败
+                    errors[dest.stem] = "empty response"
                 raise RuntimeError(
                     f"echelon: all {len(self._tags)} tag files empty or "
                     f"failed — upstream appears dead, keeping existing data "
@@ -231,8 +243,6 @@ class EchelonSource(IpListSource):
             for scratch, _ in landed:          # 已抓未裁决 scratch 不残留
                 scratch.unlink(missing_ok=True)
             raise
-        self.last_partial_failure = failed
-        self.last_partial_errors = errors   # #880 修批 P2-1:同轮覆写
 
     def rebuild(self, progress=None) -> int:
         """重建 LMDB(唯一重建入口)。多标签累积(blocklist_de 模式):同

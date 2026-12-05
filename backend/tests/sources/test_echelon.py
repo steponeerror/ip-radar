@@ -158,6 +158,12 @@ def test_download_all_empty_fail_closed(tmp_path: Path):
             src.download()
     assert old.read_text() == "1.2.3.4\n"    # 零替换
     assert not (src._path / "ssh-bruteforcer.txt.dl").exists()
+    # #920 修批 P1-1:全挂 raise 路径也落本轮真因(清单覆写上移到
+    # fail-closed 判空之前);空 200 落地的家也计入(所有者裁:本轮
+    # 真失败要留痕),尾摘记 "empty response"。
+    assert src.last_partial_failure == ["ssh-bruteforcer", "tls"]
+    assert src.last_partial_errors == {"ssh-bruteforcer": "empty response",
+                                       "tls": "empty response"}
 
 
 def test_download_all_empty_with_failures_fail_closed(tmp_path: Path):
@@ -227,6 +233,11 @@ def test_download_all_failed_raises(tmp_path: Path):
                side_effect=RuntimeError("boom")):
         with pytest.raises(RuntimeError):
             src.download()
+    # #920 修批 P1-1 补钉:raise 路径的清单是本轮(覆写上移后不再是
+    # 上一轮残留/空)。
+    assert src.last_partial_failure == ["ssh-bruteforcer", "tls"]
+    assert src.last_partial_errors == {"ssh-bruteforcer": "boom",
+                                       "tls": "boom"}
 
 
 def test_download_cancel_leaves_no_scratch(tmp_path: Path):

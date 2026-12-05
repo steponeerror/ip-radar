@@ -19,7 +19,10 @@ recreate 即失、150MB 轮转后也失),#910 起经 append_download_failed
 单家 feed 失败)的**单家失败**——download 正常返回、失败只记
 last_partial_failure,#916 起逐家落卷,行带 "partial": true 与
 "feed": 家名(host/status 为 null)、无 "partial" 键 = 任务级行,
-读取端可据此区分。InterServer 403 案例是两类行的共同动机。
+读取端可据此区分;②同形也覆盖**全挂路径**——部分容忍源全部
+feed 失败整体 raise 时,#920 起任务级行之后同样逐家落单家行
+(真因清单 = 源侧 last_partial_failure;读端分全挂轮/部分成功轮
+靠同轮任务级行)。InterServer 403 案例是两类行的共同动机。
 
 字段(任务书 #898 最少集 + 提交点在手的证据面):ts(wall clock)、
 source(注册源名,如 tor_exits;直调 rebuild_lmdb 的脚本/测试没透传
