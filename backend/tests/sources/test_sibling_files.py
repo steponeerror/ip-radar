@@ -137,7 +137,7 @@ def test_x4bnet_v6_failure_keeps_old_join_and_flags(tmp_path):
         src.download()          # ipv6 fetch 失败 → warning,不 raise
     assert src._path.read_bytes() == old
     assert src.last_partial_failure == ["v6"]
-    # #880 修批 P2-4c:尾摘随家名记录(v6 路;v4 挂走 raise 不记)
+    # #880 修批 P2-4c:尾摘随家名记录(v6 路;v4 路自 #922 起同样记入)
     assert set(src.last_partial_errors) == {"v6"}
     assert src.last_partial_errors["v6"]
 

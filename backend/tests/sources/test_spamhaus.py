@@ -15,13 +15,16 @@ from ipdb._sources.spamhaus import SpamhausSource
 def test_v4_failure_records_redacted_error_tail(tmp_path, monkeypatch):
     src = SpamhausSource(data_dir=tmp_path)
 
-    def fail_v4(url, *a, **k):
-        raise RuntimeError(
-            "HTTP Error 403: Forbidden "
+    # #557 私名计数棘轮:不打桩 _http_get,改打公开名 urlopen 让真
+    # _http_get 跑过;普通 OSError 不重试(_retry.is_retryable),
+    # 立刻上抛,消息里带 token URL 供脱敏断言。
+    def fail_urlopen(req, timeout=None):
+        raise OSError(
+            "fetch failed: "
             "https://www.spamhaus.org/drop/drop.txt?token=SECRET")
 
-    monkeypatch.setattr(src, "_http_get", fail_v4)
-    with pytest.raises(RuntimeError):
+    monkeypatch.setattr("urllib.request.urlopen", fail_urlopen)
+    with pytest.raises(OSError):
         src.download()
     assert src.last_partial_failure == ["v4"]
     tail = src.last_partial_errors["v4"]
