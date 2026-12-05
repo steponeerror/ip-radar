@@ -4,6 +4,8 @@
 committed 行此前只进容器日志,证据面不持久;现每条提交事件追加一行
 NDJSON 到数据卷。写点 = _sources/_lmdb._commit_lane(单/双族共用提交尾,
 进程内与子进程两条车道都经它),本文件只断言落卷形状与 fail-soft 契约。
+#910 起兼断言 download_failed 事件(任务级下载最终失败);#916 起兼断言
+部分容忍源单家失败行(partial: true,feed 字段=家名)。
 """
 import json
 import logging
@@ -231,6 +233,8 @@ def test_download_failed_rows_fields_and_throttle(tmp_path, monkeypatch):
     assert conn_row["status"] == "ConnectionError"   # 非HTTP 异常 → 类名
     assert conn_row["retries"] is None      # 任务面拿不到重试数(注释口径)
     assert conn_row["elapsed_s"] >= 0
+    assert "partial" not in conn_row and "feed" not in conn_row
+    # #916:全挂路径只有任务级一行,不重复落 partial 行。
 
     # S-4 记账在写成功之后,与行可见性差半拍:先等键入账,再跑同键失败
     # (否则 #2 的节流检查会越过 #1 的记账,多写一行重复证据 —— 生产
@@ -322,38 +326,45 @@ def test_download_failed_append_blowup_does_not_break_task(
 
 
 class _PartialSource:
-    """部分容忍源形态(修批 P1-1 边界钉):download 正常返回,单家
-    feed 失败只记 last_partial_failure / last_partial_errors(容器日志
-    另记)——不经下载 except,任务面 done。13 家聚合源(如
-    vps_geofeeds)的单家失败不在本票覆盖面,另票;本用例钉住边界:
-    这类源不得产生 download_failed 行。"""
+    """部分容忍源形态(#916 主形态;修批 P1-1 时曾钉「不落卷」,当时
+    单家失败确实不经挂点,#916 起契约反转):download 正常返回,单家
+    feed 失败只记 last_partial_failure / last_partial_errors(值形同
+    源侧 error_tail(e),如 cloud_ranges.py:367),任务面 done ——
+    #916 挂点把失败家逐个落 partial: true 行。"""
 
-    def __init__(self, name="partialsrc"):
+    def __init__(self, name="partialsrc", failing=("feed_b",),
+                 errors=None,
+                 url="https://feeds.example.com/multi.txt"):
         self.name = name
-        self.url = "https://feeds.example.com/multi.txt"
+        self.url = url
         self.filename = f"{name}.txt"
         self._lmdb_base = Path(f"/data/{self.filename}.lmdb")  # 名字面只读
-        self.last_partial_failure = ["feed_b"]   # 两 feed 一成一败
-        self.last_partial_errors = {"feed_b": "403 Forbidden"}
+        self.last_partial_failure = list(failing)
+        self.last_partial_errors = dict(errors or {})
 
     def download(self, token=None):
-        pass                                     # 一成一败:不 raise
+        pass                                     # 一成一败/全成:不 raise
 
     def rebuild(self, progress=None):
         return 0
 
 
-def test_partial_tolerance_source_does_not_log_download_failed(
-        tmp_path, monkeypatch):
-    """修批 P1-1 边界钉:部分容忍源(download 正常返回、失败只记
-    last_partial_failure)任务 done 且 ndjson 不新增 download_failed
-    行 —— 防将来有人误以为单家失败已覆盖。"""
+def test_partial_feed_failure_one_row_per_feed(tmp_path, monkeypatch):
+    """#916 主用例(两 feed 一成一败):恰一行 download_failed 且
+    partial: true、feed 对;行形 = 任务书最少集(ts/source/store/
+    family/host/status/feed/partial/error_tail/retries/elapsed_s),
+    family/host/status 恒 null;尾摘里带 token 的 URL 脱敏后落盘
+    (redact_url 同红线,2026-10-08 C 批)且截 200 字;任务面契约不变:
+    done + partial_failure 快照(#880)。"""
     import threading
 
     from ipdb._tasks import UpdateManager
 
     monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path))
-    src = _PartialSource()
+    src = _PartialSource(
+        failing=("feed_b",),
+        errors={"feed_b": "HTTP Error 403: Forbidden for "
+                "https://x.example/y?token=abc (tail)"})
     mgr = UpdateManager(
         resolve_source=lambda n: src if n == src.name else None,
         lock_for=lambda n: threading.Lock(), concurrency=1)
@@ -363,7 +374,93 @@ def test_partial_tolerance_source_does_not_log_download_failed(
                       for tk in s["tasks"]), timeout=5)
     (tk,) = snap["tasks"]
     assert tk["state"] == "done"
-    assert tk["partial_failure"] == ["feed_b"]   # 部分失败快照进了任务面(#880 既有契约)
+    assert tk["partial_failure"] == ["feed_b"]   # #880 快照契约不变
     log = tmp_path / LOG_NAME
-    assert not log.exists() or not [
-        e for e in _read_entries(log) if e["event"] == "download_failed"]
+    rows = _wait_rows(log, 1)
+    (row,) = rows
+    assert row["event"] == "download_failed"
+    assert row["partial"] is True
+    assert row["feed"] == "feed_b"
+    assert row["source"] == "partialsrc"
+    assert row["store"] == "partialsrc.txt.lmdb"
+    assert row["family"] is None and row["host"] is None
+    assert row["status"] is None and row["retries"] is None
+    assert isinstance(row["ts"], (int, float)) and row["elapsed_s"] >= 0
+    assert "abc" not in log.read_text()          # token 不落盘
+    assert row["error_tail"] == ("HTTP Error 403: Forbidden for "
+                                 "https://x.example/y?q=REDACTED (tail)")
+
+
+def test_partial_all_success_no_rows(tmp_path, monkeypatch):
+    """#916 边界:全成(download 正常返回、无部分失败)→ 零行——
+    挂点只以 partial_failure 列表为准,不全源落行。"""
+    src = _PartialSource(failing=(), errors={})
+    _run_one_download_failure(tmp_path, monkeypatch, src)   # 助手名沿用:跑一个任务到终态
+    log = tmp_path / LOG_NAME
+    assert not log.exists() or not _read_entries(log)
+
+
+def test_partial_empty_failure_list_stale_errors_no_rows(
+        tmp_path, monkeypatch):
+    """#916 防旧值钉:partial_failure 为空列表而 partial_errors 仍有
+    旧值(源在 raise 路径/上一轮留下的形态)→ 零行——列表为空时
+    partial_errors 只供尾摘,不当落行依据。"""
+    src = _PartialSource(failing=[], errors={"stale_feed": "old tail"})
+    _run_one_download_failure(tmp_path, monkeypatch, src)
+    log = tmp_path / LOG_NAME
+    assert not log.exists() or not _read_entries(log)
+
+
+def test_partial_feed_rows_two_feeds_two_rows(tmp_path, monkeypatch):
+    """#916 节流键含 feed 占位:一轮两家 → 两行(各自成键,互不吞;
+    变异钉:节流键去 feed → 两家坍缩同键,第二条被节流吞掉,本用例红)。"""
+    src = _PartialSource(name="psrc", failing=("f1", "f2"),
+                         errors={"f1": "boom f1", "f2": "boom f2"})
+    _run_one_download_failure(tmp_path, monkeypatch, src)
+    log = tmp_path / LOG_NAME
+    rows = _wait_rows(log, 2)
+    assert sorted(e["feed"] for e in rows) == ["f1", "f2"]
+    assert all(e["partial"] is True for e in rows)
+
+
+def test_partial_feed_tail_none_and_truncated(tmp_path, monkeypatch):
+    """#916 评审 P2-1 两枚钉:①家在 partial_failure 里但没有尾摘
+    (生产真路径 = blocklist_de 的锚门伪家名 "all",刻意不进尾摘映射)
+    → 行照落、error_tail 为 None(去掉 `or None` 会落空串,红);
+    ②尾摘超 200 字 → 截断(去掉 [:200] 红),同轮两行都落。"""
+    src = _PartialSource(
+        name="psrc", failing=("all", "loud"),
+        errors={"loud": "x" * 5000})
+    _run_one_download_failure(tmp_path, monkeypatch, src)
+    log = tmp_path / LOG_NAME
+    rows = _wait_rows(log, 2)
+    by_feed = {e["feed"]: e for e in rows}
+    assert by_feed["all"]["error_tail"] is None
+    assert len(by_feed["loud"]["error_tail"]) == 200
+
+
+def test_partial_feed_rows_throttled_same_feed(tmp_path, monkeypatch):
+    """#916 节流:同家 10 分钟内两轮 → 一行(键 = (source, feed,
+    status=None))。记账在写成功之后(S-4 同款),两轮之间先轮询等键
+    入账再跑第二轮,否则节流检查越过未落的记账会多写一行(修批坑 3
+    同款);第二轮后轮询 1 秒行数保持 1(S-5 同款去 sleep)。"""
+    import ipdb._rebuild_log as rl
+
+    src = _PartialSource(name="psrc", failing=("f1",),
+                         errors={"f1": "boom f1"})
+    _run_one_download_failure(tmp_path, monkeypatch, src)
+    log = tmp_path / LOG_NAME
+    (row,) = _wait_rows(log, 1)
+    assert row["feed"] == "f1" and row["partial"] is True
+    # 等键入账(写成功后记账),再跑第二轮。
+    want_key = ("psrc", "f1", str(None))
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline and want_key not in rl._recent_failures:
+        time.sleep(0.02)
+    assert want_key in rl._recent_failures
+    # 第二轮:同家窗内 → 不追加;轮询 1 秒行数保持 1。
+    _run_one_download_failure(tmp_path, monkeypatch, src)
+    deadline = time.monotonic() + 1.0
+    while time.monotonic() < deadline:
+        assert len(_read_entries(log)) == 1
+        time.sleep(0.05)
