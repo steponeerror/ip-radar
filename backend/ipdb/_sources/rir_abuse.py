@@ -2,7 +2,8 @@
 docs/research/2026-10-18-rdns-abuse-contact-rescan.md)。
 
 RIPE NCC / AFRINIC 注册库全量 dump(RPSL 文本 gz,夜更免费免登录):
-    ripe    https://ftp.ripe.net/ripe/dbase/ripe.db.gz       352MB,22:19 UTC
+    ripe    https://ftp.ripe.net/ripe/dbase/ripe.db.gz       377MB(2026-12-05
+            实测 377,330,027B;重扫档 352MB 系 10-18 旧值),22:19 UTC
     afrinic https://ftp.afrinic.net/pub/dbase/afrinic.db.gz  10.5MB,00:05 UTC
 字段链(一遍流式解压,#902 合一原两遍):inetnum/inet6num(网段→CIDR 键:v4 范围形 +
 v6 前缀形 RFC 4012)→ abuse-c →
@@ -51,6 +52,11 @@ _BASE = {
 }
 # fail-closed 下限(重扫报告实测口径,余量 ≥2×;AFRINIC 最小实测全库)
 _MIN_NET_OBJECTS = {"ripe": 100_000, "afrinic": 1_000}
+
+# 缓冲绊线(#902 修批 P2-2):ripe 现状带 abuse-c 网段 723,305(2026-12-05
+# 实测),缓冲随该行数线性增长(约 450–520B/行)。超线说明行数大涨,缓冲
+# 内存随之超出既测档,fail-loud 留一条 warning 供运维复核,不阻断产键。
+_MAX_NET_BUFFER = 1_500_000
 
 # 本源消费的 RPSL 属性;过滤后对象 dict 有界(其余属性首值丢弃即足)。
 # org_name 扩展(rir-abuse-org,2026-10-18):org/inetnum 侧引用,
@@ -131,8 +137,9 @@ def _range_to_cidrs(range_str: str) -> list[str]:
 
 
 def _count_objects(p: Path) -> tuple[int, int]:
-    """流式解压计数(不整文件进内存,352MB gz):(inetnum/inet6num 对象数,
-    带 abuse-mailbox 的 role 数)。守卫与 harvest 同解析结构。"""
+    """流式解压计数(不整文件进内存,377MB gz,2026-12-05 实测):
+    (inetnum/inet6num 对象数,带 abuse-mailbox 的 role 数)。守卫与
+    harvest 同解析结构。"""
     nets = roles = 0
     with gzip.open(p, "rt", encoding="utf-8", errors="replace") as f:
         for obj in _iter_objects(f):
@@ -229,9 +236,13 @@ class RirAbuseSource(Source):
         网段只缓存登记属性、扫完再产键,行为同改前两遍制),解析邮箱
         (解不出丢对象不造槽)→ 网段值 → CIDR(范围形/前缀形两路)。
         缓冲内存实测(2026-12-05,ripe.db.gz 377MB gz → 6.23GB 文本,带
-        abuse-c 网段 723,305 个):去重池后峰值 ≈300MB(池化 325MB RSS,
-        不池化 532MB)——换掉的是每周期整整一遍 62s 解压+解析,生产机
-        avail 63% 档位下可容纳;重建子进程独占期短,不走 LMDB 检查点。
+        abuse-c 网段 723,305 个):去重池后 tracemalloc 峰值 276MB(rng
+        值逐行唯一、池命中率 0.000,修批 S-5 实测读数后不池;全量池化
+        形态 325MB RSS / 不池化 532MB)——换掉的是每周期整整一遍 62s
+        解压+解析,生产机 avail 63% 档位下可容纳;重建子进程独占期短。
+        缓冲随 abuse-c 行数线性增长(约 450–520B/行,超 1,500,000 行有
+        warning 绊线);重建内存阀门不覆盖扫描段,写库段检查点读数含
+        缓冲,起跑 avail 12%–27% 时可能压到 8% 线等窗口(修批 P2-2)。
         org: 解析成功 → Evidence.org_name,悬空引用只丢 org_name 不丢行
         (宁少算);descr 非空 → extra["descr"] 原样无损(不设槽);登记
         属性增收(abuse-context 批,2026-10-18):contact_name(role 名)/
@@ -249,8 +260,10 @@ class RirAbuseSource(Source):
             handles: dict[str, tuple[str, str | None]] = {}
             orgs: dict[str, str] = {}    # {organisation-id: org-name}(org: 引用解析表)
             # #902 单遍合一的字符串去重池(池存活一个文件,nets 缓冲引用它;
-            # created/last-modified/notify/abuse-c/org 高度重复,池化实测
-            # 峰值 325MB→不池化 532MB)
+            # created/last-modified/notify/abuse-c/org/netname/descr 重复度
+            # 高,池化实测命中 0.71–0.99;rng 逐行唯一、命中 0.000(修批
+            # S-5 实测读数,dev/902/pool_hit.py),独值入池只添 dict 条目
+            # 开销不省字节,不池;全量池化形态峰值 325MB→不池化 532MB)
             pool: dict[str, str] = {}
 
             def _sh(v: str | None) -> str | None:
@@ -275,12 +288,17 @@ class RirAbuseSource(Source):
                             orgs[org_id] = oname
                     rng = obj.get("inetnum") or obj.get("inet6num")
                     if rng and obj.get("abuse-c"):
-                        nets.append((_sh(rng), _sh(obj["abuse-c"]),
+                        nets.append((rng, _sh(obj["abuse-c"]),
                                      _sh(obj.get("org")), _sh(obj.get("notify")),
                                      _sh(obj.get("created")),
                                      _sh(obj.get("last-modified")),
                                      obj.get("mnt-by"), _sh(obj.get("netname")),
                                      _sh(obj.get("descr"))))
+            if len(nets) > _MAX_NET_BUFFER:
+                logger.warning(
+                    f"rir_abuse/{reg}: buffered {len(nets)} abuse-c rows "
+                    f"(>{_MAX_NET_BUFFER}) — buffer memory grows linearly "
+                    f"(~0.5KB/row), re-check headroom before next refresh")
             for (rng, hdl, org, notify, created, last_mod, mnt_by,
                  netname, descr) in nets:
                 mbox, cname = handles.get(hdl, (None, None))
