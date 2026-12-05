@@ -2,6 +2,7 @@ import asyncio
 import ipaddress
 import json
 import logging
+import math
 import multiprocessing
 from concurrent.futures import ProcessPoolExecutor
 from contextlib import asynccontextmanager
@@ -457,15 +458,18 @@ _SERVICE_STATE_NAME = "service-state.json"
 
 def _read_service_state(path: Path) -> dict:
     """读 service-state.json(#900 A6)。文件缺 → {};坏 JSON → {} +
-    warning(状态文件损坏不该挡启动,与 _recover_ops_rounds 同律)。"""
+    warning(状态文件损坏不该挡启动,与 _recover_ops_rounds 同律);
+    合法 JSON 但非对象(null/[]/数字,修批 S-1)→ {}:否则 prev.get 在
+    调用方抛 AttributeError 被吞,永不自愈。"""
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
+        state = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         return {}
     except Exception:
         logging.getLogger(__name__).warning(
             "service-state.json 不可读(当无上次记录)", exc_info=True)
         return {}
+    return state if isinstance(state, dict) else {}
 
 
 def _write_service_state(path: Path, state: dict) -> None:
@@ -474,6 +478,18 @@ def _write_service_state(path: Path, state: dict) -> None:
     tmp = path.with_name(path.name + ".tmp")
     tmp.write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
     tmp.replace(path)
+
+
+def _fmt_duration_h(hours: float) -> str:
+    """重启通知时长档(修批 S-7):<1h 走「N 分钟」(不足 1 分钟
+    「不到 1 分钟」),≥1h 沿用 _alerts._fmt_hours(小时/天档不动)——
+    40 秒的抖动重启不再显成「启动于 1h前」。"""
+    if hours < 1.0:
+        minutes = hours * 60.0
+        if minutes < 1.0:
+            return "不到 1 分钟"
+        return f"{math.ceil(minutes)} 分钟"
+    return _ipdb_alerts._fmt_hours(hours)
 
 
 def _notify_service_restart(now_fn=time.time) -> None:
@@ -485,27 +501,35 @@ def _notify_service_restart(now_fn=time.time) -> None:
     推一条「服务已重启(版本 V,…)」后写本次 started_at(清 stopped_at)。
     推送出口沿用 _alerts.push 的装配门(IP_RADAR_ALERT_URLS 未配 = 纯
     no-op,False;pytest 里不会真发);状态文件照写(数据目录本就是运行
-    态面,顶层 conftest 已把它兑到 pytest tmp)。时长格式复用
-    _alerts._fmt_hours(一个拼写;_scheduler 跨模块私用同先例)。
-    now_fn:测试缝(钉死「X 前」的算术)。任何异常只 log 不阻塞启动。
+    态面,顶层 conftest 已把它兑到 pytest tmp)。时长经 _fmt_duration_h
+    (一个拼写;≥1h 档转 _alerts._fmt_hours)。now_fn:测试缝(钉死
+    「X 前」的算术;本次 started_at 同用它,修批 S-8)。任何异常只 log
+    不阻塞启动。
     """
     try:
-        from ipdb import _alerts as _ipdb_alerts
         path = _ipdb_paths.data_dir() / _SERVICE_STATE_NAME
         prev = _read_service_state(path)
         started = prev.get("started_at")
         stopped = prev.get("last_stopped_at")
+        now = now_fn()
         if not isinstance(started, (int, float)):
             detail = "首次启动/无上次运行记录。"
         elif isinstance(stopped, (int, float)) and stopped >= started:
-            detail = (f"上次运行 {_ipdb_alerts._fmt_hours((stopped - started) / 3600.0)},"
+            detail = (f"上次运行 {_fmt_duration_h((stopped - started) / 3600.0)},"
                       "正常退出。")
         else:
-            detail = (f"上次未正常退出(启动于 "
-                      f"{_ipdb_alerts._fmt_hours(max(0.0, now_fn() - started) / 3600.0)}前)。")
+            # 修批 S-6:崩溃循环节流轻做——上次启动距今 <10 分钟且无
+            # last_stopped_at(docker restart 退避封顶 1 分钟,稳态可达
+            # 1 条/分钟)文案前标「短时间内反复重启」,仍每启动推一条
+            # (是否抑制推送达本身归人裁,本票不做)。
+            loop = ("短时间内反复重启;"
+                    if not isinstance(stopped, (int, float))
+                    and now - started < 600 else "")
+            detail = (f"{loop}上次未正常退出(启动于 "
+                      f"{_fmt_duration_h(max(0.0, now - started) / 3600.0)}前)。")
         _ipdb_alerts.push(
             f"ipradar: 服务已重启(版本 {_ipdb_version.VERSION})", detail)
-        _write_service_state(path, {"started_at": time.time()})
+        _write_service_state(path, {"started_at": now})
     except Exception:
         logging.getLogger(__name__).warning(
             "服务重启通知失败(不阻塞启动)", exc_info=True)

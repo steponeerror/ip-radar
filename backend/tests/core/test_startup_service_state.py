@@ -5,11 +5,13 @@
 main._mark_service_stopped),数据目录经 IP_RADAR_DATA_DIR 指 tmp;
 推送出口经 monkeypatch ipdb._alerts.push 记录(目标名 push 是公有名,
 不计 patch 基线;真门 = IP_RADAR_ALERT_URLS 未配时 _alerts.push 纯
-no-op,见 alerts/test_push.py)。
+no-op,见 alerts/test_push.py)。lifespan 挂点钉子(修批 P2-2)另起
+一条:TestClient 进/出真跑 lifespan 装配,不走 monkeypatch 出口。
 """
 import json
 
 import pytest
+from fastapi.testclient import TestClient
 
 from ipdb import _alerts
 import main
@@ -85,6 +87,56 @@ def test_shutdown_without_started_at_is_noop(service_env):
     path, _pushes = service_env
     main._mark_service_stopped()
     assert not path.exists()
+
+
+def test_non_dict_state_file_treated_as_first_boot(service_env):
+    """修批 S-1:合法 JSON 但非对象(null/[]/数字)→ 当无记录;否则
+    prev.get 抛 AttributeError 被吞、状态文件永不重写,每次启动都这样。"""
+    path, pushes = service_env
+    path.write_text("[]", encoding="utf-8")
+    main._notify_service_restart()
+    assert "首次启动/无上次运行记录" in pushes[0][1]
+    assert isinstance(json.loads(path.read_text())["started_at"], float)
+
+
+def test_restart_minutes_shaping(service_env):
+    """修批 S-7:<1h 走分钟档(20 分钟前),不再向上取整显「1h」;
+    距上次启动 >10 分钟不标「短时间内反复重启」。"""
+    path, pushes = service_env
+    now = 3_000_000.0
+    _write_state(path, started_at=now - 20 * 60.0)
+    main._notify_service_restart(now_fn=lambda: now)
+    assert "上次未正常退出(启动于 20 分钟前)" in pushes[0][1]
+    assert "短时间内反复重启" not in pushes[0][1]
+
+
+def test_restart_crash_loop_flagged_within_10min(service_env):
+    """修批 S-6+S-7:上次启动 <10 分钟且无 last_stopped_at → 文案前标
+    「短时间内反复重启;」;不足 1 分钟显「不到 1 分钟」而非「1h」。"""
+    path, pushes = service_env
+    now = 3_000_000.0
+    _write_state(path, started_at=now - 40.0)
+    main._notify_service_restart(now_fn=lambda: now)
+    body = pushes[0][1]
+    assert body.startswith("短时间内反复重启;")
+    assert "上次未正常退出(启动于 不到 1 分钟前)" in body
+
+
+def test_lifespan_startup_shutdown_hooks_fire(monkeypatch, tmp_path):
+    """修批 P2-2 挂点钉:ASGI lifespan 进/出真调启动写/停机写——删
+    lifespan 里 _notify_service_restart() 或 finally 里
+    _mark_service_stopped() 任一行本用例红。推送走真装配门
+    (URL 未配 = no-op,不出网);调度器在 lifespan 里装配但首轮扫描
+    要等 interval,测试窗口内不触发。"""
+    monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path))
+    monkeypatch.delenv("IP_RADAR_ALERT_URLS", raising=False)
+    path = tmp_path / main._SERVICE_STATE_NAME
+    with TestClient(main.app):
+        st = json.loads(path.read_text())
+        assert isinstance(st["started_at"], float)
+        assert "last_stopped_at" not in st
+    st = json.loads(path.read_text())
+    assert st["last_stopped_at"] >= st["started_at"]
 
 
 def test_corrupt_state_file_treated_as_first_boot(service_env):

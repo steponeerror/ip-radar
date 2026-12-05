@@ -886,8 +886,8 @@ def digest_mark(digest_id: str, now: float) -> None:
 # ── #900 A5 磁盘将满告警(状态复用 digest_state 表:与每日摘要同形的
 # 「周期至多一次」语义,不新建存储机制;#900 任务书)────────────────────
 
-DISK_FREE_ALERT_KEY = "disk_free_alert"   # digest_state 行键(前缀区分每日摘要日期键)
-_DISK_ALERT_MIN_INTERVAL_S = 24 * 3600.0   # 同一阈值 24h 至多一条(#900 任务书)
+DISK_FREE_ALERT_KEY = "disk_free_alert"   # digest_state 行键(与每日摘要日期键互斥的非日期键;2026-12-05 评审 S-11 勘误:非前缀关系)
+_DISK_ALERT_MIN_INTERVAL_S = 24 * 3600.0   # 24h 至多一条(#900 任务书;状态只这一个键、不记阈值——24h 内改阈值不会重告,评审 S-3)
 _GB = 1024 ** 3   # 文案 GB 档(1024 进制,与运维语境的「磁盘大小」一致)
 
 
@@ -906,7 +906,8 @@ def disk_free_alert_mark(now: float) -> None:
 
 
 def disk_free_threshold_pct(env: dict | None = None) -> float:
-    """IP_RADAR_DISK_FREE_ALERT_PCT,缺省 10(#900 任务书);非数回落缺省
+    """IP_RADAR_DISK_FREE_ALERT_PCT,缺省 10(#900 任务书);非数(含能过
+    float() 的 nan/inf,评审 S-2:不拦的话 nan 恒不告、inf 恒告)回落缺省
     并 warning(_warm.interval_hours 同律:旋钮每次用到时现读,不 import 期
     读死)。≤0 与 >100 照收——运维显式给的死值不替他改语义(0 = 永不告,
     100 = 恒告)。"""
@@ -914,20 +915,25 @@ def disk_free_threshold_pct(env: dict | None = None) -> float:
     if raw is None:
         return 10.0
     try:
-        return float(raw)
+        val = float(raw)
     except ValueError:
         logger.warning("IP_RADAR_DISK_FREE_ALERT_PCT=%r 非数,回落缺省 10", raw)
         return 10.0
+    if not math.isfinite(val):
+        logger.warning("IP_RADAR_DISK_FREE_ALERT_PCT=%r 非数,回落缺省 10", raw)
+        return 10.0
+    return val
 
 
 def check_disk_free(now: float, *, data_dir: Path | None = None,
                     disk_usage_fn=None, push_fn: Callable | None = None,
                     env: dict | None = None) -> bool:
     """A5 磁盘将满告警(#900):数据目录所在盘可用占比低于阈值
-    (IP_RADAR_DISK_FREE_ALERT_PCT,缺省 10)→ 推一条,同一阈值 24h 至多
-    一条。挂点 = scheduler 扫描尾告警周期(30 分钟一扫 ≤2h,已有 push 出口
-    与独立兑错的 try 块;#900 任务书在 _warm 心跳/_scheduler 扫描尾/
-    _ops_detectors 三处候选里选此处)。返回是否真推了。
+    (IP_RADAR_DISK_FREE_ALERT_PCT,缺省 10)→ 推一条,24h 至多一条
+    (状态只一个键不记阈值,评审 S-3)。挂点 = scheduler 扫描尾告警周期
+    (30 分钟一扫 ≤2h,已有 push 出口;告警周期整块独立于调度循环兑错,
+    不是每告警一个 try——评审 S-11 勘误;#900 任务书在 _warm 心跳/
+    _scheduler 扫描尾/_ops_detectors 三处候选里选此处)。返回是否真推了。
 
     disk_usage_fn / push_fn:测试缝显式注入(免私有名 patch,#615 纪律;
     缺省 shutil.disk_usage / 本模块 push——push 自带装配门,
@@ -948,7 +954,7 @@ def check_disk_free(now: float, *, data_dir: Path | None = None,
         "title": (f"ipradar: 磁盘将满(可用 {free / _GB:.1f} GB / 共 "
                   f"{total / _GB:.1f} GB,{pct:.1f}%)"),
         "body": (f"数据目录 {d} 所在盘可用空间只剩 {pct:.1f}%,低于告警线 "
-                 f"{thr:g}%。下一步:清理旧镜像/数据或扩盘;同一阈值本告警 "
+                 f"{thr:g}%。下一步:清理旧镜像/数据或扩盘;本告警 "
                  "24 小时至多一条。"),
     }
     (push_fn or push)(msg["title"], msg["body"])
