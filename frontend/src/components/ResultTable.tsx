@@ -11,7 +11,8 @@ import { IpDetailPanel } from "./IpDetailPanel";
 import { AlgorithmIcon } from "./AlgorithmIcon";
 import { ALGORITHMS } from "./algorithmMarkers";
 import { serviceChipKey } from "./serviceFold";
-import { assetChips } from "./assetChips";
+import { assetChips, type AssetChip } from "./assetChips";
+import { AssetStrip } from "./AssetStrip";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "./ui/tooltip";
 
 interface ResultTableProps {
@@ -150,7 +151,8 @@ function scannerVendorTags(r: LookupResult): { label: string; source: string }[]
 // CDN 徽章合并裁定(防同列重复):threat.is_cdn 且存在 cdn-role service chip 时,不再渲染
 // 独立 CDN 徽章,该 chip 的 title 换成 cdn.notice(劝禁语义进 tooltip;正文 = `CDN · 厂商`,
 // #821 起厂商在正文,判据按 key 不按 label——正文已非裸角色词);
-// is_cdn 无 cdn chip 时才回退渲染独立徽章(样式逐字 #85)。
+// is_cdn 无 cdn chip 时才回退渲染独立徽章(样式原逐字 #85;#868 经所有者点头同步成
+// 身份牌单段牌子,见下方 showCdnBadge)。
 function ThreatTags({
   r,
   summary,
@@ -158,7 +160,7 @@ function ThreatTags({
 }: {
   r: LookupResult;
   summary: ReturnType<typeof threatSummary>;
-  badges: { label: string; detail: string; key: string }[];
+  badges: AssetChip[];
 }) {
   const { t } = useI18n();
   const keys = Object.keys(r.classifications).filter((t) => {
@@ -167,6 +169,11 @@ function ThreatTags({
   });
   const hasCdnServiceChip = badges.some((a) => a.key === serviceChipKey("cdn"));
   const showCdnBadge = r.threat?.is_cdn && !hasCdnServiceChip;
+  // #868:资产芯片的组分隔只在前面确有威胁芯片(分类/扫描器厂商)时才加——
+  // 单枚资产芯片不再像旧 ml-1.5 那样无中生有缩进 6px。vendors 提出一次
+  // (hasLeadingChips 与下方渲染共用,scannerVendorTags 不跑两遍)。
+  const vendors = scannerVendorTags(r);
+  const hasLeadingChips = keys.length > 0 || vendors.length > 0;
   if (keys.length === 0 && badges.length === 0 && !showCdnBadge) {
     return <span className="text-muted-foreground text-xs">-</span>;
   }
@@ -191,7 +198,6 @@ function ThreatTags({
         );
       })}
       {(() => {
-        const vendors = scannerVendorTags(r);
         const shown = vendors.slice(0, VENDOR_TAG_CAP);
         const rest = vendors.length - shown.length;
         if (shown.length === 0) return null;
@@ -207,15 +213,18 @@ function ThreatTags({
           </>
         );
       })()}
-      {badges.map((a, i) => (
-          <span key={`asset-${a.key}`}
-            className={`${i === 0 ? "" : "ml-1.5"} rounded px-1.5 py-0.5 text-xs bg-sky-500/12 text-sky-400 ring-1 ring-sky-500/20`}
-            title={r.threat?.is_cdn && a.key === serviceChipKey("cdn") ? t("cdn.notice") : a.detail}>
-            {a.label}
-          </span>
-        ))}
+      {/* #868:资产芯片换「身份牌」AssetStrip(设计稿 §2 方向 A):连排 + 角色/厂商
+          分段;title 仍走逐 chip 悬停明细,cdn chip 换 cdn.notice(判据不动) */}
+      <AssetStrip
+        chips={badges}
+        titleOf={(a) => (r.threat?.is_cdn && a.key === serviceChipKey("cdn") ? t("cdn.notice") : a.detail)}
+        className={hasLeadingChips ? "ml-1.5" : ""}
+      />
+      {/* #868:回退徽章同步成身份牌单段牌子(无厂商 → 只有角色词一段,
+          sky-300 medium 同任播/机房;所有者已点头,原样式逐字 #85 退役) */}
       {showCdnBadge && (
-        <span title={t("cdn.notice")} className="inline-flex items-center rounded px-1.5 py-0.5 text-xs font-semibold bg-sky-500/12 text-sky-400 ring-1 ring-sky-500/20">
+        <span title={t("cdn.notice")}
+          className="inline-flex items-center rounded-sm border border-border bg-background px-1.5 py-0.5 font-sans text-xs font-medium text-sky-300">
           {t("verdict.cdn")}
         </span>
       )}

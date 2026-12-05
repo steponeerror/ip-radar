@@ -92,9 +92,9 @@ describe("ResultTable service badge", () => {
     // #821:dns 两证人厂商不一致 → 只显角色词(i18n);cloud 一致 → 显示名
     expect(within(tds[6]).getAllByText("DNS")).toHaveLength(1);
     expect(within(tds[6]).getByText("Google Cloud")).toBeInTheDocument();
-    const dnsChip = within(tds[6]).getByText("DNS");
-    expect(dnsChip.getAttribute("title")).toContain("dns_public · google");
-    expect(dnsChip.getAttribute("title")).toContain("infra_services · Google Public DNS");
+    // #868:正文分两段(AssetStrip 身份牌),title 挪在牌外框,按 title 找牌再验证人
+    const dnsBadge = within(tds[6]).getByTitle(/dns_public · google/);
+    expect(dnsBadge.getAttribute("title")).toContain("infra_services · Google Public DNS");
   });
 
   it("keeps the cdn-notice title on a folded cdn chip when threat.is_cdn (no separate CDN edge badge)", () => {
@@ -105,9 +105,24 @@ describe("ResultTable service badge", () => {
     };
     renderWithI18n(<ResultTable results={[cdn]} />);
     const tds = screen.getByText("104.16.132.229").closest("tr")!.querySelectorAll("td");
-    const chip = within(tds[6]).getByText("CDN · Cloudflare");  // #821 正文 = 角色 · 厂商
-    expect(chip.getAttribute("title")).toContain("banning not recommended");  // t(cdn.notice) 语义锚
+    // #868:正文分两段(角色 + 厂商),title 仍在牌外框(cdn.notice 语义锚不变)
+    const chip = within(tds[6]).getByTitle(/banning not recommended/);
+    expect(within(chip).getByText("CDN")).toBeInTheDocument();
+    expect(within(chip).getByText("Cloudflare")).toBeInTheDocument();
     expect(within(tds[6]).queryByText("CDN edge")).not.toBeInTheDocument();
+  });
+
+  // #868 身份牌(#838 设计稿 §2 方向 A):角色、厂商分两段渲染——角色词
+  // sky-300 medium、厂商名 foreground semibold,同一块 border-border 牌内。
+  // 变异锚:厂商名并回角色同一个 span(不分两段)→ 本用例红。
+  it("asset chip renders role and vendor as two segments in one identity badge (#868)", () => {
+    renderWithI18n(<ResultTable results={[{ ...baseResult, ip: "104.16.132.229",
+      threat: { verdict: "benign", confidence: 0, types: [], is_cdn: true },
+      attributes: { service: [{ source: "cdn_edges", value: "cdn", native_type: "Cloudflare" }] } }]} />);
+    const badge = screen.getByTitle(/banning not recommended/);
+    expect(badge).toHaveClass("rounded-sm", "border", "border-border", "bg-background", "font-sans");
+    expect(within(badge).getByText("CDN")).toHaveClass("font-medium", "text-sky-300");
+    expect(within(badge).getByText("Cloudflare")).toHaveClass("font-semibold", "text-foreground");
   });
 });
 
@@ -155,7 +170,9 @@ describe("ResultTable richness display", () => {
     renderWithI18n(<ResultTable results={[r]} />);
     expect(screen.getByRole("columnheader", { name: "Operator" })).toBeInTheDocument();
     const tds = screen.getByText("39.144.0.1").closest("tr")!.querySelectorAll("td");
-    expect(within(tds[6]).getByText("Carrier: 中国移动")).toBeInTheDocument();
+    // #868:carrier 拆两段(角色词 + 值),拼接串不再上屏
+    expect(within(tds[6]).getByText("Carrier")).toBeInTheDocument();
+    expect(within(tds[6]).getByText("中国移动")).toBeInTheDocument();
     expect(within(tds[4]).getByText("chinamobile.com")).toBeInTheDocument();
     expect(within(tds[4]).queryByText(/Carrier: 中国移动/)).not.toBeInTheDocument();
   });

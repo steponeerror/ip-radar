@@ -4,6 +4,7 @@ import { AlgorithmIcon } from "./AlgorithmIcon";
 import { useI18n } from "../i18n";
 import { ClassificationBlock } from "./ClassificationBlock";
 import { assetChips } from "./assetChips";
+import { AssetStrip } from "./AssetStrip";
 
 // 每个信息区块统一的淡色渐变底 + 左侧色条:用同一种颜色过渡划清各信息边界
 // (客户反馈区块间无边界不清晰;统一色,不做分色分组)。
@@ -200,13 +201,10 @@ export function IpDetailPanel({ r }: { r: LookupResult }) {
       {identityChips.length > 0 && (
         <div className={SECTION}>
           <span className="text-xs font-medium text-zinc-300">{t("ipDetail.serviceIdentity")}</span>
-          <div className="ml-3 mt-1 flex flex-wrap gap-1.5">
-            {identityChips.map((c) => (
-              <span key={c.key} title={c.detail}
-                className="rounded bg-sky-500/12 px-1.5 py-0.5 text-xs text-sky-400 ring-1 ring-sky-500/20">
-                {c.label}
-              </span>
-            ))}
+          {/* #868:换 AssetStrip 与结果表标签列同一个构造器(#486 本意);服务身份区
+              前面没有威胁芯片,不加组分隔缩进(设计稿 §3 清单 2) */}
+          <div className="ml-3 mt-1">
+            <AssetStrip chips={identityChips} />
           </div>
         </div>
       )}
