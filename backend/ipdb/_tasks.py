@@ -10,6 +10,7 @@ import sys
 import threading
 import time
 import uuid
+from urllib.parse import urlsplit   # #910:下载失败行只记 URL 主机名
 from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -1231,7 +1232,7 @@ class UpdateManager:
                 self._set_state(task, "downloading")
                 self._prog[task.id] = (0.0, -1)
                 task.token.on_progress = lambda r, t: self._emit_progress(task, r, t)
-                t_dl0 = self._clock()   # #901:download_s 首点
+                t_dl0 = self._clock()   # #901:download_s 首点;#910 download_failed 行 elapsed_s 同点起量
                 try:
                     source.download(token=task.token)
                     t_dl1 = self._clock()   # #901:download_s 尾点
@@ -1249,7 +1250,49 @@ class UpdateManager:
                     # 失败分类(2026-10-17 用户裁定):下载相位异常记
                     # download——scheduler 按此分梯,告警渲染「下载连续失败」。
                     self._set_state(task, "failed", str(e),
-                                    error_code="download"); return
+                                    error_code="download")
+                    # #910:下载任务级最终失败落卷 rebuild-log.ndjson
+                    # (download_failed 事件)。口径(修批 P1-1 写实):
+                    # 本票只落 download() 整体抛到任务面的最终失败——重试
+                    # 在各源内部包装(_retry.with_retries / Source.download
+                    # 循环)已耗尽,此处是任务面最终收敛点(所有下载路径
+                    # 都经 source.download)。部分容忍源(13 家聚合源,
+                    # 如 vps_geofeeds InterServer 403 那类单家 feed 失败)
+                    # 的 download 正常返回、失败只记 last_partial_failure
+                    # 与容器日志,不经本挂点 → 不落卷(另票)。出处分开
+                    # 写(修批 S-7):url 只记主机名是 redact_url 同款红线
+                    # (2026-10-08 C 批,查询串 token 泄漏事故;完整 URL
+                    # 可能带 token 查询串不落盘);#159 是另一件事(abuse.ch
+                    # 路径段 Auth-Key,走 _mask_secret)。status =
+                    # HTTPError.code(整数),其余记异常类名。retries 在源侧
+                    # 各包装内部,任务面拿不到 → null(任务书口径:拿不到
+                    # 记 null 并写明);family 在下载相位无单族语义(一次
+                    # 下载服务双族)→ null。fail-soft 契约同提交行
+                    # (#905 修批 P2-2):import 与组装也包进 try,任何失败
+                    # 不挡任务收尾。
+                    try:
+                        from . import _rebuild_log
+                        _u = urlsplit(getattr(source, "url", "") or "")
+                        _code = getattr(e, "code", None)
+                        _rebuild_log.append_download_failed({
+                            "ts": time.time(),
+                            "source": task.source_name,
+                            "store": getattr(
+                                getattr(source, "_lmdb_base", None),
+                                "name", None),   # 主库位名;底座恒设(修批
+                                                 # S-2:SourceBase 构造即设,
+                                                 # getattr 只防非底座假源)
+                            "family": None,
+                            "host": _u.hostname or None,
+                            "status": _code if isinstance(_code, int)
+                            else type(e).__name__,
+                            "retries": None,
+                            "elapsed_s": round(self._clock() - t_dl0, 3),
+                        })
+                    except Exception as log_err:  # noqa: BLE001 — 契约同上
+                        logger.warning("rebuild-log append failed: %s",
+                                       log_err)
+                    return
                 finally:
                     task.token.on_progress = None
                 if task.token.is_cancelled():
