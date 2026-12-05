@@ -1260,7 +1260,8 @@ class UpdateManager:
                     # 如 vps_geofeeds InterServer 403 那类单家 feed 失败)
                     # 的 download 正常返回、不经本挂点 → #916 起在下方
                     # download 成功返回后逐家落 partial: true 行;全挂
-                    # 路径只有本行(不重复)。出处分开
+                    # 路径任务级只有本行(不重复;各家真因行 #920 起见
+                    # 下方本 except 内的逐家段)。出处分开
                     # 写(修批 S-7):url 只记主机名是 redact_url 同款红线
                     # (2026-10-08 C 批,查询串 token 泄漏事故;完整 URL
                     # 可能带 token 查询串不落盘);#159 是另一件事(abuse.ch
@@ -1293,6 +1294,60 @@ class UpdateManager:
                     except Exception as log_err:  # noqa: BLE001 — 契约同上
                         logger.warning("rebuild-log append failed: %s",
                                        log_err)
+                    # #920:全挂 raise 的源若是部分容忍形态(聚合源容错
+                    # 汇总异常,如一成几家全 403 后整源 raise),
+                    # last_partial_failure 里也有本轮真因清单——任务级行
+                    # 之后逐家落 partial: true 行(口径同 #916:以这个
+                    # 列表为准;尾摘取 last_partial_errors,脱敏截 200、
+                    # 无则 None;family/host/status/retries 为 null)。
+                    # 任务级行照旧保留(任务面最终收敛点);两类行节流键
+                    # 不同(任务级 = (source, host, status),单家 =
+                    # (source, feed, None)),互不吞。同窗重试又全挂时单家
+                    # 行按窗去重是既定行为(#916 同律)。失败路径不抄
+                    # task.partial_failure(#880 注:失败/取消路径不抄),
+                    # 故直接读源对象(本轮 download 结束覆写,读到的恒为
+                    # 本轮)。import 与组装整段 fail-soft、按家 try 同
+                    # #916 修批口径(任何失败不挡任务收尾)。
+                    try:
+                        from . import _rebuild_log
+                        from ._sources._download import redact_url
+                        _store = getattr(getattr(source, "_lmdb_base", None),
+                                         "name", None)   # 同任务级行(修批 S-2 同款)
+                    except Exception as log_err:  # noqa: BLE001 — 契约同上
+                        logger.warning("rebuild-log import failed: %s", log_err)
+                    else:
+                        _dl_s = round(self._clock() - t_dl0, 3)  # 同轮各行同值(#916 评审 S-3 同款;except 路径无 t_dl1,与任务级行同点起量)
+                        for _feed in (
+                                getattr(source, "last_partial_failure", None)
+                                or []):
+                            # fail-soft 按家:同 #916(尾摘组装遇畸形 URL
+                            # 只丢这一家,不连坐同轮后面的家)。
+                            try:
+                                _tail = re.sub(
+                                    r"https?://\S+",
+                                    lambda m: redact_url(m.group(0)),
+                                    str(dict(getattr(source, "last_partial_errors",
+                                                     None) or {}).get(_feed)
+                                        or ""))[:200]
+                            except Exception as tail_err:  # noqa: BLE001
+                                logger.warning(
+                                    "rebuild-log tail redaction failed "
+                                    "source=%s feed=%s: %s",
+                                    task.source_name, _feed, tail_err)
+                                _tail = ""
+                            _rebuild_log.append_download_failed({
+                                "ts": time.time(),
+                                "source": task.source_name,
+                                "store": _store,
+                                "family": None,
+                                "host": None,
+                                "status": None,
+                                "feed": _feed,
+                                "partial": True,
+                                "error_tail": _tail or None,
+                                "retries": None,
+                                "elapsed_s": _dl_s,
+                            })
                     return
                 finally:
                     task.token.on_progress = None

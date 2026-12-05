@@ -464,3 +464,103 @@ def test_partial_feed_rows_throttled_same_feed(tmp_path, monkeypatch):
     while time.monotonic() < deadline:
         assert len(_read_entries(log)) == 1
         time.sleep(0.05)
+
+
+# ── #920:全挂 raise 时各家真因也落卷(except 分支逐家 partial 行)──
+
+
+class _WholesaleSource(_FailSource):
+    """全挂形态(#920;_FailSource 是 download 恒 raise 的任务级最小源,
+    这里叠上部分容忍源的证据字段):download 整体 raise(容错汇总后
+    仍全败的聚合源,如 13 家全 403 的形态),同时带 last_partial_
+    failure/last_partial_errors 本轮真因清单 → 挂点除任务级行外逐家
+    落 partial: true 行。"""
+
+    def __init__(self, exc, failing, errors=None, name="wsrc"):
+        super().__init__(exc, name=name)
+        self.last_partial_failure = list(failing)
+        self.last_partial_errors = dict(errors or {})
+
+
+def test_wholesale_failure_task_row_plus_per_feed_rows(
+        tmp_path, monkeypatch):
+    """#920 主用例:两家全挂(download raise)→ 恰 3 行:1 行任务级
+    (无 partial 键,status = 异常类名)在前 + 2 行单家(partial: true、
+    feed 对、尾摘脱敏;family/host/status/retries null)。行序钉住:
+    任务级行是最终收敛点,先落;单家行节流键 (source, feed, None) 与
+    任务级 (source, host, status) 互不影响。0 家成功路径不存在(13 家
+    全挂时都 raise,评审 #918 已核),无假用例。"""
+    src = _WholesaleSource(
+        ConnectionError("refused"), failing=("f1", "f2"),
+        errors={"f1": "boom f1 https://x.example/y?token=abc",
+                "f2": "boom f2"})
+    _run_one_download_failure(tmp_path, monkeypatch, src)
+    log = tmp_path / LOG_NAME
+    rows = _wait_rows(log, 3)
+    assert len(rows) == 3
+    # 任务级行(#910 原契约不变):行首、无 partial/feed 键、host 来自
+    # url(redact_url 同款只记主机名)、status = 非HTTP 异常类名。
+    task_row = rows[0]
+    assert "partial" not in task_row and "feed" not in task_row
+    assert task_row["host"] == "feeds.example.com"
+    assert task_row["status"] == "ConnectionError"
+    assert "SECRET" not in log.read_text()
+    # 单家两行:partial: true、feed 对、尾摘脱敏截断、null 四件套。
+    feed_rows = {r["feed"]: r for r in rows[1:]}
+    assert sorted(feed_rows) == ["f1", "f2"]
+    for feed, row in feed_rows.items():
+        assert row["event"] == "download_failed"
+        assert row["partial"] is True
+        assert row["source"] == "wsrc"
+        assert row["store"] == "wsrc.txt.lmdb"
+        assert row["family"] is None and row["host"] is None
+        assert row["status"] is None and row["retries"] is None
+    assert feed_rows["f1"]["error_tail"] == (
+        "boom f1 https://x.example/y?q=REDACTED")   # token 不落盘
+    assert feed_rows["f2"]["error_tail"] == "boom f2"
+
+
+def test_wholesale_per_feed_rows_throttle_window_and_new_feed(
+        tmp_path, monkeypatch):
+    """#920 节流互不影响钉:同一 source 10 分钟内第二次全挂(同两家)
+    → 任务级行被节流(键 = (source, host, status))、单家行也按窗节流
+    (键 = (source, feed, None)),零新行 —— 同窗重试又全挂单家行去重
+    是既定行为;换成不同 feed 名再挂 → 任务级仍被节流、新家的单家行
+    落(键不同)。两轮之间先轮询等两类键入账(记账在写成功之后,
+    S-4 同款),否则节流检查越过未落的记账会多写一行。"""
+    import ipdb._rebuild_log as rl
+
+    src = _WholesaleSource(
+        ConnectionError("refused"), failing=("f1",),
+        errors={"f1": "boom f1"})
+    _run_one_download_failure(tmp_path, monkeypatch, src)
+    log = tmp_path / LOG_NAME
+    rows = _wait_rows(log, 2)          # 任务级 1 + 单家 1
+    assert len(rows) == 2
+    # 等两类键都入账,再跑第二轮。
+    task_key = ("wsrc", "feeds.example.com", "ConnectionError")
+    feed_key = ("wsrc", "f1", str(None))
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline and not (
+            task_key in rl._recent_failures
+            and feed_key in rl._recent_failures):
+        time.sleep(0.02)
+    assert task_key in rl._recent_failures
+    assert feed_key in rl._recent_failures
+    # 第二轮:同源同两家,窗内 → 任务级与单家都被节流,轮询 1 秒零新行。
+    _run_one_download_failure(tmp_path, monkeypatch, src)
+    deadline = time.monotonic() + 1.0
+    while time.monotonic() < deadline:
+        assert len(_read_entries(log)) == 2
+        time.sleep(0.05)
+    # 第三轮:换 feed 名 → 任务级键同仍节流,新家键不同落一行。
+    src2 = _WholesaleSource(
+        ConnectionError("refused"), failing=("f2",),
+        errors={"f2": "boom f2"}, name="wsrc")
+    _run_one_download_failure(tmp_path, monkeypatch, src2)
+    rows = _wait_rows(log, 3)
+    assert len(rows) == 3
+    assert rows[-1]["partial"] is True and rows[-1]["feed"] == "f2"
+    # 任务级仍被节流:全程恰 1 行任务级(无 partial 键,host 面),前
+    # 两行(第 1 轮)原样,第 3 轮只新增新家的单家行。
+    assert sum("partial" not in r for r in rows) == 1
