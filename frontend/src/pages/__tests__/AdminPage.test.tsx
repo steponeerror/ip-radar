@@ -67,7 +67,7 @@ describe("AdminPage", () => {
     const email = await screen.findByLabelText("Email");
     // 品牌行落在 AdminPage 登录态(admin-main.tsx 不再渲染 h1)
     expect(screen.getByRole("heading", { level: 1, name: "Admin" })).toBeTruthy();
-    expect(email).toHaveValue(""); // 不预填:公开 demo 不泄露 admin 标识
+    expect(email).toHaveValue(""); // 值不预填(提交值须本人输入);placeholder 明示的是 MANUAL 已公开的默认账号(#885 P2-3 口径)
     fireEvent.change(email, { target: { value: "admin@ipradar.local" } });
     fireEvent.change(screen.getByLabelText("Password"), { target: { value: "x".repeat(12) } });
     fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
@@ -301,10 +301,14 @@ describe("AdminPage", () => {
     expect(screen.getByRole("alert")).toHaveAttribute("title", "Bad credentials");
   });
 
-  // #885:凭据错人话化——fastapi-users detail 经 str() 序列化常带 "ErrorCode." 前缀,
-  // 旧正则 /^LOGIN_[A-Z_]+$/ 漏过原话上屏;两形态都接住,翻「邮箱或密码不对」
-  it("humanizes bad credentials, both enum shapes (ErrorCode.-prefixed and plain), raw never on screen", async () => {
-    for (const message of ["ErrorCode.LOGIN_BAD_CREDENTIALS", "LOGIN_BAD_CREDENTIALS"]) {
+  // #885:凭据错人话化——后端 _http_error_handler 把枚举 detail 翻成
+  // "<原码>: <可读句>"(修批 P1-1),前端按 LOGIN_BAD_CREDENTIALS 子串识别,
+  // 翻「邮箱或密码不对」,原码留在 title(D-05)。旧 "ErrorCode." 前缀/裸枚举
+  // 两形态保留作回归(后端没再发,但识别式子串两形态都接住)
+  it("humanizes bad credentials (wire form with the original code, plus legacy enum shapes), raw readable never on screen", async () => {
+    // 第三个形态与 backend/tests/auth/test_login.py 是同一契约的两端:
+    // 那边钉后端真实发出的 wire 串,这边钉前端按它命中人话句
+    for (const message of ["LOGIN_BAD_CREDENTIALS: email or password is incorrect", "ErrorCode.LOGIN_BAD_CREDENTIALS", "LOGIN_BAD_CREDENTIALS"]) {
       mockFetch
         .mockResolvedValueOnce(me401)
         .mockResolvedValueOnce({
@@ -317,10 +321,48 @@ describe("AdminPage", () => {
       fireEvent.change(screen.getByLabelText("Password"), { target: { value: "wrong" } });
       fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
       await waitFor(() => expect(screen.getByText("Login failed: incorrect email or password")).toBeTruthy());
-      expect(screen.queryByText(/LOGIN_BAD_CREDENTIALS/)).toBeNull();
+      // 后端可读原句不直出(人话化文案与原句措辞不同);原码只进 title
+      expect(screen.queryByText(/email or password is incorrect/)).toBeNull();
       expect(screen.getByRole("alert")).toHaveAttribute("title", message);
       unmount(); // 登录失败停在表单,无登出钮;卸载防两实例同屏(getByText 多命中)
     }
+  });
+
+  // #885 修批 P2-2:admin_disabled(503 配置错)不走通用句——message 是给运维的
+  // 可操作句,原样上屏(通用「稍后重试」对永久性配置错误是错的下一步)
+  it("shows the admin_disabled operational message as-is instead of the generic retry text", async () => {
+    mockFetch
+      .mockResolvedValueOnce(me401)
+      .mockResolvedValueOnce({
+        ok: false, status: 503,
+        json: async () => ({ error: { code: "admin_disabled", message: "admin not configured: set IP_RADAR_ADMIN_PASSWORD and restart" } }),
+      });
+    renderWithI18n(<AdminPage />);
+    await screen.findByLabelText("Email");
+    fireEvent.change(screen.getByLabelText("Email"), { target: { value: "admin@ipradar.local" } });
+    fireEvent.change(screen.getByLabelText("Password"), { target: { value: "x" } });
+    fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+    await waitFor(() => expect(screen.getByText("admin not configured: set IP_RADAR_ADMIN_PASSWORD and restart")).toBeTruthy());
+    expect(screen.queryByText("Login failed — please try again later")).toBeNull();
+    expect(screen.getByRole("alert")).toHaveAttribute("title", "admin not configured: set IP_RADAR_ADMIN_PASSWORD and restart");
+  });
+
+  // #885 修批 P2-1:失败后改任一字段,错误条即清(不再挂到下次提交)
+  it("clears the error row as soon as either field changes after a failed login", async () => {
+    mockFetch
+      .mockResolvedValueOnce(me401)
+      .mockResolvedValueOnce({
+        ok: false, status: 400,
+        json: async () => ({ error: { code: "bad_request", message: "LOGIN_BAD_CREDENTIALS: email or password is incorrect" } }),
+      });
+    renderWithI18n(<AdminPage />);
+    await screen.findByLabelText("Email");
+    fireEvent.change(screen.getByLabelText("Email"), { target: { value: "admin@ipradar.local" } });
+    fireEvent.change(screen.getByLabelText("Password"), { target: { value: "wrong" } });
+    fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+    await waitFor(() => expect(screen.getByText("Login failed: incorrect email or password")).toBeTruthy());
+    fireEvent.change(screen.getByLabelText("Password"), { target: { value: "wrong2" } });
+    expect(screen.queryByText(/Login failed/)).toBeNull();
   });
 
   // #885:422 request validation 也不直出英文原话,兜底通用句 + title 原文
@@ -353,7 +395,7 @@ describe("AdminPage", () => {
     expect(screen.getByLabelText("Email")).toHaveAttribute("aria-describedby", "admin-email-hint");
     // 只发过 /api/users/me,登录端点未打
     expect(mockFetch.mock.calls.every((c) => c[0] === "/api/users/me")).toBe(true);
-    expect(screen.queryByText("Login failed")).toBeNull();
+    expect(screen.queryByText(/Login failed/)).toBeNull();
   });
 
   it("shows an inline hint and sends no request when password is empty", async () => {
@@ -364,6 +406,7 @@ describe("AdminPage", () => {
     fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
     expect(screen.getByText("Enter your password")).toBeTruthy();
     expect(screen.getByLabelText("Password")).toHaveAttribute("aria-invalid", "true");
+    expect(screen.getByLabelText("Password")).toHaveAttribute("aria-describedby", "admin-password-hint");
     expect(mockFetch.mock.calls.every((c) => c[0] === "/api/users/me")).toBe(true);
   });
 
@@ -373,6 +416,9 @@ describe("AdminPage", () => {
     renderWithI18n(<AdminPage />);
     const email = await screen.findByLabelText("Email");
     expect(email).toHaveAttribute("placeholder", "admin@ipradar.local");
+    // D-12:placeholder 一律 text-muted-foreground(对比度门不扫登出态登录页,
+    // 该面颜色靠这条断言钉住)
+    expect(email.className).toContain("placeholder:text-muted-foreground");
     expect(email).toHaveAttribute("autocomplete", "username");
     expect(screen.getByLabelText("Password")).toHaveAttribute("autocomplete", "current-password");
     expect(document.activeElement).toBe(email);

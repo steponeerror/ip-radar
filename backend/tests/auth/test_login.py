@@ -32,8 +32,10 @@ def test_login_wrong_password_envelope(auth_client):
     assert r.status_code == 400
     assert r.json()["error"]["code"] == "bad_request"  # 状态映射不变(#885 只翻 message)
     # fastapi-users detail 是库枚举,str() 形态是 "ErrorCode.LOGIN_BAD_CREDENTIALS";
-    # _http_error_handler(#885 T2)只把 message 翻成可读句,不带库前缀
-    assert r.json()["error"]["message"] == "email or password is incorrect"
+    # _http_error_handler(#885 T2 + 修批 P1-1)把 message 翻成 "<原码>: <可读句>"——
+    # 原码必须留在 wire 上,前端 AdminPage.tsx 按 LOGIN_BAD_CREDENTIALS 子串识别
+    # 才能命中(同一契约的前端端钉在 AdminPage.test.tsx 夹具数组里)
+    assert r.json()["error"]["message"] == "LOGIN_BAD_CREDENTIALS: email or password is incorrect"
 
 
 def test_admin_endpoints_503_when_unconfigured(tmp_path, monkeypatch):

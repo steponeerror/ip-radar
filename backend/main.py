@@ -530,7 +530,13 @@ _HTTP_FALLBACK_CODE = {
 }
 
 # fastapi_users.router.common.ErrorCode 的 LOGIN_* 成员名 → 可读 message
-# (#885 T2 后半;key 是成员 .name,value 即信封 message,前端 #885 再翻两语)
+# (#885 T2 后半;key 是成员 .name,value 拼进信封 message)。wire 形态是
+# "<原码>: <可读句>"(#885 修批 P1-1:纯可读句会让前端按 LOGIN_BAD_CREDENTIALS
+# 子串的识别永不命中;原码留在响应里,规范 D-05「title 层不得翻译」才有锚)。
+# 前端识别式见 frontend/src/pages/AdminPage.tsx 的 BAD_CREDENTIALS_RE——
+# 改这边必须同步那边(同一契约的两端,backend/tests/auth/test_login.py 钉死)。
+# LOGIN_USER_NOT_VERIFIED 是防御性映射,当前不可达(requires_verification
+# 缺省 False,main.py 未开验证/注册/重置路由)。
 _LOGIN_DETAIL_MESSAGE = {
     "LOGIN_BAD_CREDENTIALS": "email or password is incorrect",
     "LOGIN_USER_NOT_VERIFIED": "account email is not verified",
@@ -570,12 +576,16 @@ async def _http_error_handler(request, exc: StarletteHTTPException):
                 retry_after = None  # HTTP-date 形式不解析,只留头
     # fastapi-users 抛 HTTPException(400, detail=ErrorCode.LOGIN_BAD_CREDENTIALS):
     # detail 是库枚举成员,str() 序列化成 "ErrorCode.LOGIN_BAD_CREDENTIALS" 直出
-    # (#885 T2 后半:前端旧正则 /^LOGIN_[A-Z_]+$/ 漏过,库原话上屏)。只翻
-    # message 为可读句,状态码与 code(400→bad_request)不变;枚举成员有
-    # .name,str detail 没有该属性,据此区分两种形态。
+    # (#885 T2 后半:前端旧正则 /^LOGIN_[A-Z_]+$/ 漏过,库原话上屏)。message
+    # 翻成 "<原码>: <可读句>"(#885 修批 P1-1:原码必须留在 wire 上,前端按
+    # LOGIN_BAD_CREDENTIALS 子串识别才命中,见 _LOGIN_DETAIL_MESSAGE 表注),
+    # 状态码与 code(400→bad_request)不变;枚举成员有 .name,str detail 没有
+    # 该属性,据此区分两种形态。
     detail_name = getattr(exc.detail, "name", None)
-    message = _LOGIN_DETAIL_MESSAGE.get(detail_name, None) if detail_name else None
-    if message is None:
+    readable = _LOGIN_DETAIL_MESSAGE.get(detail_name, None) if detail_name else None
+    if readable is not None:
+        message = f"{detail_name}: {readable}"
+    else:
         message = str(exc.detail) if exc.detail else \
             HTTPStatus(exc.status_code).phrase
     return JSONResponse(
