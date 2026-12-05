@@ -42,6 +42,16 @@ describe("#845 公开页外壳:单 tab 退役与页脚", () => {
   });
 });
 
+describe("#887 E6 page-body bottom padding ≥ fixed status bar height", () => {
+  // E6 钉类名(jsdom 无几何):主体容器必须带 pb-14;实现侧不变式见 Layout.tsx 注释
+  it("dot-grid shell keeps bottom padding (pb-14)", () => {
+    const { container } = renderShell();
+    const grid = container.querySelector(".dot-grid");
+    expect(grid).not.toBeNull();
+    expect(grid!.className).toContain("pb-14");
+  });
+});
+
 describe("#845 输入方式分段控件", () => {
   it("tablist + 两个 tab,aria-selected 随点击切换,切换真换面板", () => {
     renderShell();
