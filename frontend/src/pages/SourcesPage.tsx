@@ -144,12 +144,15 @@ function Toggle({ on, disabled, onChange, label }: {
       aria-label={label}
       disabled={disabled}
       onClick={() => onChange(!on)}
-      className={`relative h-5 w-9 shrink-0 rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+      // #887 A1:开关本体即点击目标,高度提到 24px 地板(规范 §五 A4 / D-16
+      // 「行内紧凑按钮 ≥24px(h-6)」;原 h-5 w-9 实测 20px 高不达)。滑块
+      // h-5 w-5、行程 translate-x-5 随 24×44 外框重算(44−20−2×2=20px)。
+      className={`relative h-6 w-11 shrink-0 rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
         on ? "bg-emerald-500" : "bg-zinc-700"
       } ${disabled ? "cursor-not-allowed opacity-50" : ""}`}
     >
-      <span className={`absolute left-0.5 top-0.5 h-4 w-4 rounded-full bg-white transition-transform ${
-        on ? "translate-x-4" : "translate-x-0"
+      <span className={`absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-white transition-transform ${
+        on ? "translate-x-5" : "translate-x-0"
       }`} />
     </button>
   );
@@ -465,7 +468,8 @@ export default function SourcesPage({ tasks, batch, onUnauthorized }: SourcesPag
                               aria-controls={detailId}
                               aria-label={t("sources.row.expandAria", { name: s.name })}
                               onClick={() => toggleDetail(s.name)}
-                              className={`grid flex-1 items-center gap-x-3 rounded text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${ROW_TEMPLATE}`}
+                              // #887 A1:源名行按钮补 24px 高度地板(原实测 20px)
+                              className={`grid min-h-6 flex-1 items-center gap-x-3 rounded text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${ROW_TEMPLATE}`}
                             >
                               <span
                                 data-status={st.id}
