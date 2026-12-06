@@ -36,7 +36,7 @@ import logging
 import os
 import time
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any, Iterator, Mapping
 
 import ipaddress
 
@@ -144,6 +144,30 @@ def _mailbox_masked(mbox: str) -> bool:
     """滥用邮箱是不是打码占位(不含 @ 或含 *);APNIC 公开镜像 2026-12-06
     实测 100% 是 "********"。"""
     return "@" not in mbox or "*" in mbox
+
+
+def admit_abuse_row(*, abuse_c: str | None,
+                    roles: Mapping[str, tuple[str, str | None]]) -> str | None:
+    """网段行的 abuse-c 准入判断(#949 票 1,自 harvest 扫描结束后的
+    判定原样抽出;纯函数无 IO):abuse-c 引用能在 roles(nic-hdl →
+    (abuse-mailbox, role 名))里解出一个非空邮箱 → 返回邮箱,否则
+    None(宁少算:缺失/悬空丢对象不造槽)。抽出成模块级公开函数是
+    设计稿 §3 的互补规则要求(docs/reports/2026-12-06-day-batch/
+    data-sources/rir-org-design.md):rir_org 只收「带组织名且本函数
+    说解不出」的行,两源必须共用同一段判断,否则任何一方改准入都会
+    出现回声(两边都收)或空白(两边都不收)且无测试变红。
+    打码判定有意不在本函数(#949 票 1 裁 A,字节级一致硬门):打码
+    守卫只在 download 侧(#944,半数以上打码 → 整家保留旧文件);
+    实测 RIPE role AR19875-RIPE 的 abuse-mailbox 是带引号 local-part
+    (含字面 * 字符)的真邮箱,"含 * 即打码"的 _mailbox_masked 会把
+    它误杀——准入层若加打码判定,193.150.79.255 段 1 键会掉(2026-12-06
+    隔离重建实测);收紧启发式另开票,不搭车。"""
+    if not abuse_c:
+        return None
+    mbox, _ = roles.get(abuse_c, (None, None))
+    if not mbox:
+        return None
+    return mbox
 
 
 def _count_objects(p: Path) -> tuple[int, int, int]:
@@ -266,8 +290,10 @@ class RirAbuseSource(Source):
         {organisation: org-name}(organisation 对象,org-name 非空才收);
         ②inetnum/inet6num 且带 abuse-c 的行先缓冲(#902:role/organisation
         在 dump 内可在网段任意位置之后,nic-hdl 未读到时解不出邮箱,故
-        网段只缓存登记属性、扫完再产键,行为同改前两遍制),解析邮箱
-        (解不出丢对象不造槽)→ 网段值 → CIDR(范围形/前缀形两路)。
+        网段只缓存登记属性、扫完再产键,行为同改前两遍制),准入判断
+        走模块级 admit_abuse_row(#949 票 1 抽出:解不出丢对象不造槽;
+        打码判定不在准入层,见函数 docstring)→ 网段值 → CIDR(范围
+        形/前缀形两路)。
         缓冲内存实测(2026-12-05,ripe.db.gz 377MB gz → 6.23GB 文本,带
         abuse-c 网段 723,305 个):去重池后 tracemalloc 峰值 276MB(rng
         值逐行唯一、池命中率 0.000,修批 S-5 实测读数后不池;全量池化
@@ -334,9 +360,12 @@ class RirAbuseSource(Source):
                     f"(~0.5KB/row), re-check headroom before next refresh")
             for (rng, hdl, org, notify, created, last_mod, mnt_by,
                  netname, descr) in nets:
-                mbox, cname = handles.get(hdl, (None, None))
+                mbox = admit_abuse_row(abuse_c=hdl, roles=handles)
                 if not mbox:
                     continue
+                # hdl 必在 handles(解出邮箱才放行);role 名缺席 None
+                # (宁少算,不造名)
+                cname = handles[hdl][1]
                 extra = {"registry": reg, "abuse_c": hdl}
                 if cname:
                     extra["contact_name"] = cname
