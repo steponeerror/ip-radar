@@ -238,7 +238,7 @@ The interactive schema lives at `/docs` / `/redoc` / `/openapi.json`, disabled b
 
 | Identity | Bucket | Limit |
 |---|---|---|
-| anonymous (per IP) | batch queries (`query/stream`, `upload/stream`) | 6 / minute |
+| anonymous (per IP) | batch queries (`query/stream`, `upload/stream`) | 12 / minute |
 | anonymous (per IP) | single lookups (`lookup/{ip}`, `…/stix`) | 30 / minute |
 | API key (per key) | all query endpoints, one shared bucket | 60 / minute |
 | anyone (per IP) | admin login attempts | 5 / minute |
