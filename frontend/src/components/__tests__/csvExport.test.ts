@@ -38,13 +38,63 @@ describe("aggregateThreatDepth", () => {
   it("top_reliability = max reliability among the dominant-verdict details", () => {
     expect(aggregateThreatDepth(r).top_reliability).toBe(0.9);
   });
-  it("header has 27 columns ending with first_seen,last_seen,as_domain", () => {
+  it("header has 28 columns ending with as_domain,detail_families", () => {
     const cols = CSV_HEADER.trimEnd().split(",");
-    expect(cols).toHaveLength(27);
-    expect(cols.slice(-3)).toEqual(["first_seen", "last_seen", "as_domain"]);
+    expect(cols).toHaveLength(28);
+    expect(cols.slice(-2)).toEqual(["as_domain", "detail_families"]);
   });
-  it("buildCsvRow appends min first_seen, max last_seen, as_domain", () => {
+  it("first_seen/last_seen read the backend summary keys, not per-source details (详情增量票 4)", () => {
+    // 变异钉子:details 带旧字典序日期、汇总键在场 → 只认汇总键;
+    // 汇总键被改成逐源字典序则本条红(CSV 仍读逐源)
     const timed: LookupResult = {
+      ...r,
+      classifications: {
+        spam: {
+          type: "spam", verdict: "informational", detected: true, confidence: 50,
+          algorithm: "corroboration", corroborated: false, reporter_total: 3,
+          verdict_conflict: false, has_archive: false, malware_names: [],
+          detail_first_seen: "2025-12-01T00:00:00",
+          detail_last_seen: "2026-03-01T00:00:00",
+          details: [
+            { source: "stopforumspam", verdict: "informational", reliability: 0.7, first_seen: "2026-01-01", last_seen: "2026-07-12" },
+          ],
+          sources: [],
+        },
+        c2_server: {
+          ...r.classifications.c2_server,
+          detail_first_seen: "2026-01-15T00:00:00",
+          detail_last_seen: "2026-07-12T00:00:00",
+          detail_families: ["vidar"],
+        },
+      },
+      attributes: { as_domain: [{ source: "ipinfo_lite", value: "amazon.com" }] },
+    };
+    const cols = buildCsvRow(timed).split(",");
+    expect(cols).toHaveLength(28);
+    expect(cols[24]).toBe("2025-12-01T00:00:00");   // 跨组最早首见 = 汇总键 min
+    expect(cols[25]).toBe("2026-07-12T00:00:00");   // 跨组最晚末见 = 汇总键 max
+    expect(cols[26]).toBe("amazon.com");
+    expect(cols[27]).toBe("vidar");                 // detail_families 新列
+  });
+  it("detail_families column unions tokens across groups with | separator", () => {
+    const multi: LookupResult = {
+      ...r,
+      classifications: {
+        c2_server: { ...r.classifications.c2_server, detail_families: ["vidar", "remcos"] },
+        malware: {
+          type: "malware", verdict: "malicious", detected: true, confidence: 80,
+          algorithm: "corroboration", corroborated: false, reporter_total: 1,
+          verdict_conflict: false, has_archive: false, malware_names: [],
+          detail_families: ["remcos", "nymaim"],
+          details: [], sources: [],
+        },
+      },
+    };
+    const cols = buildCsvRow(multi).split(",");
+    expect(cols[27]).toBe("vidar|remcos|nymaim");   // 并集,重复词元只占一格,首次出现顺序
+  });
+  it("summary keys absent (old payload) → empty summary columns even when details carry dates", () => {
+    const legacy: LookupResult = {
       ...r,
       classifications: {
         spam: {
@@ -53,18 +103,15 @@ describe("aggregateThreatDepth", () => {
           verdict_conflict: false, has_archive: false, malware_names: [],
           details: [
             { source: "stopforumspam", verdict: "informational", reliability: 0.7, first_seen: "2026-01-01", last_seen: "2026-07-12" },
-            { source: "sfs2", verdict: "informational", reliability: 0.7, first_seen: "2025-12-01", last_seen: "2026-03-01" },
           ],
           sources: [],
         },
       },
-      attributes: { as_domain: [{ source: "ipinfo_lite", value: "amazon.com" }] },
     };
-    const cols = buildCsvRow(timed).split(",");
-    expect(cols).toHaveLength(27);
-    expect(cols[24]).toBe("2025-12-01");   // min first_seen
-    expect(cols[25]).toBe("2026-07-12");   // max last_seen
-    expect(cols[26]).toBe("amazon.com");
+    const cols = buildCsvRow(legacy).split(",");
+    expect(cols[24]).toBe("");
+    expect(cols[25]).toBe("");
+    expect(cols[27]).toBe("");
   });
   it("top_reliability rounds to 2 decimal places", () => {
     const rounded: LookupResult = {
@@ -159,10 +206,10 @@ describe("buildCsvRow", () => {
     expect(buildCsvRow(r)).toBe(buildCsvContent([r]).split("\n")[1]);
   });
 
-  it("appends city merged column followed by the time/as_domain tail", () => {
-    expect(CSV_HEADER.trimEnd().endsWith("city,first_seen,last_seen,as_domain")).toBe(true);
+  it("appends city merged column followed by the time/as_domain/detail_families tail", () => {
+    expect(CSV_HEADER.trimEnd().endsWith("city,first_seen,last_seen,as_domain,detail_families")).toBe(true);
     const row = buildCsvRow(r);
-    expect(row.trimEnd().endsWith(",Mountain View(95),,,")).toBe(true);
+    expect(row.trimEnd().endsWith(",Mountain View(95),,,,")).toBe(true);
   });
   it("merges value with confidence as value(conf), empty value stays empty", () => {
     const row = buildCsvRow(r).split(",");

@@ -168,6 +168,16 @@ const caProxy: ClassificationAssessment = {
 };
 
 describe("ResultTable richness display", () => {
+  it("label-column family short name reads the backend summary token (detail_families), not per-source familyShort (详情增量票 4)", () => {
+    // 变异钉子:familyShort 会剥 trojan. 前缀 →「agent」;后端词元表不认 trojan.,
+    // token 仍是 trojan.agent。改回逐源 familyShort 则本条红。
+    const r = { ...baseResult, ip: "203.0.113.44",
+      classifications: { c2_server: { ...caProxy, type: "c2_server", verdict: "malicious",
+        malware_names: ["trojan.agent"], detail_families: ["trojan.agent"] } } };
+    renderWithI18n(<ResultTable results={[r]} />);
+    expect(screen.getByText("·trojan.agent")).toBeInTheDocument();
+    expect(screen.queryByText("·agent")).not.toBeInTheDocument();
+  });
   it("renders CDN edge badge in the tags column when threat.is_cdn (fallback: no cdn service chip)", () => {
     renderWithI18n(<ResultTable results={[{ ...baseResult, ip: "104.16.132.229",
       threat: { verdict: "benign", confidence: 0, types: [], is_cdn: true } }]} />);
