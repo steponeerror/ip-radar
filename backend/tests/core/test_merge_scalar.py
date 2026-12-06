@@ -8,6 +8,7 @@ from ipdb._merge import (
     _to_attributions,
     FactualVoting, NamingAuthority, RangeSpecificity, LogOddsVoting,
 )
+from ipdb._types import _field_to_dict
 from ipdb._types import SourceAttribution, MergedField
 import ipdb._merge as _merge
 
@@ -355,6 +356,78 @@ class TestNamingAuthority:
              "field_extras": {"abuse_contact": {
                  "a": {"notify": "n1"}, "b": {"notify": "n2"}}}})
         assert m.value == "x@ripe.net"     # 融合主值照常(最高 r 胜)
+        assert m.context is None
+
+    def test_abuse_contact_context_descr_passthrough_to_dict(self, monkeypatch):
+        """descr 出口(详情增量 1,2026-12-06,brief-t1):单证人且记录带
+        descr → 下挂行 context 含 descr,且 to_dict() 序列化带出(前端
+        ABUSE_CTX 同名键渲染)。非白名单键(mnt_by)仍不透传。"""
+        monkeypatch.setattr(_merge, "SOURCE_RELIABILITY", {"rir_abuse": 0.85})
+        monkeypatch.setattr(_merge, "AUTHORITATIVE_SOURCES", {})
+        na = NamingAuthority(
+            field="abuse_contact",
+            context_fields=("contact_name", "notify", "descr",
+                            "created", "last_modified"))
+        hit = na.merge(
+            {"rir_abuse": "abuse@ripe.net"},
+            {"ip": "1.2.3.4",
+             "field_extras": {"abuse_contact": {"rir_abuse": {
+                 "descr": "Research and development network",
+                 "mnt_by": ["RIPE-NCC-HM-MNT"],   # 白名单外:不透传
+             }}}})
+        assert hit.context["descr"] == "Research and development network"
+        assert "mnt_by" not in hit.context
+        d = _field_to_dict(hit)
+        assert d["context"]["descr"] == "Research and development network"
+
+    def test_abuse_contact_context_descr_list_joined_in_order(self, monkeypatch):
+        """descr 值形归一(详情增量 1):纪元里今天恒为 str(rir_abuse
+        取首见非空单值),通道按白名单键防御——list → 保序 "; " 连成
+        一行展示,不丢条目。"""
+        monkeypatch.setattr(_merge, "SOURCE_RELIABILITY", {"rir_abuse": 0.85})
+        monkeypatch.setattr(_merge, "AUTHORITATIVE_SOURCES", {})
+        na = NamingAuthority(field="abuse_contact",
+                             context_fields=("descr",))
+        hit = na.merge(
+            {"rir_abuse": "abuse@ripe.net"},
+            {"ip": "1.2.3.4",
+             "field_extras": {"abuse_contact": {"rir_abuse": {
+                 "descr": ["first line", "second line"]}}}})
+        assert hit.context["descr"] == "first line; second line"
+
+    def test_abuse_contact_context_descr_blank_treated_as_absent(self, monkeypatch):
+        """descr 空串/仅空白 → 当没有(宁少算):全缺时 context 仍 None,
+        非空字典判例不因空白键被破坏。"""
+        monkeypatch.setattr(_merge, "SOURCE_RELIABILITY", {"rir_abuse": 0.85})
+        monkeypatch.setattr(_merge, "AUTHORITATIVE_SOURCES", {})
+        na = NamingAuthority(field="abuse_contact",
+                             context_fields=("descr", "notify"))
+        blank = na.merge(
+            {"rir_abuse": "abuse@ripe.net"},
+            {"ip": "1.2.3.4",
+             "field_extras": {"abuse_contact": {"rir_abuse": {
+                 "descr": "   ", "notify": "abuse-notify@ripe.example"}}}})
+        assert blank.context == {"notify": "abuse-notify@ripe.example"}
+        all_blank = na.merge(
+            {"rir_abuse": "abuse@ripe.net"},
+            {"ip": "1.2.3.4",
+             "field_extras": {"abuse_contact": {"rir_abuse": {
+                 "descr": ""}}}})
+        assert all_blank.context is None
+
+    def test_abuse_contact_context_descr_none_multi_witness(self, monkeypatch):
+        """descr 在白名单内也守多证人规则(既有规则不变,详情增量 1):
+        证人 ≥2 → context 恒 None,声明归属才无歧义。"""
+        monkeypatch.setattr(_merge, "SOURCE_RELIABILITY",
+                            {"a": 0.85, "b": 0.80})
+        monkeypatch.setattr(_merge, "AUTHORITATIVE_SOURCES", {})
+        na = NamingAuthority(field="abuse_contact",
+                             context_fields=("descr",))
+        m = na.merge(
+            {"a": "x@ripe.net", "b": "y@afrinic.net"},
+            {"ip": "1.2.3.4",
+             "field_extras": {"abuse_contact": {
+                 "a": {"descr": "A net"}, "b": {"descr": "B net"}}}})
         assert m.context is None
 
     def test_no_authoritative_falls_back(self, monkeypatch):

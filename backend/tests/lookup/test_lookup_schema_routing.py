@@ -116,6 +116,7 @@ def test_lookup_abuse_contact_context_end_to_end(monkeypatch):
             return {"abuse_contact": "abuse@ripe.net",
                     "extra": {"contact_name": "Outer Abuse Role",
                               "notify": "abuse-notify@ripe.example",
+                              "descr": "Research and development network",
                               "created": "2002-06-19T09:53:29Z",
                               "mnt_by": ["RIPE-NCC-HM-MNT"]}}
 
@@ -130,10 +131,12 @@ def test_lookup_abuse_contact_context_end_to_end(monkeypatch):
     assert lr.abuse_contact.context == {
         "contact_name": "Outer Abuse Role",
         "notify": "abuse-notify@ripe.example",
+        "descr": "Research and development network",   # 详情增量 1(2026-12-06)
         "created": "2002-06-19T09:53:29Z",
     }                                     # mnt_by 白名单外,不进下挂行
     d = lr.to_dict()
     assert d["abuse_contact"]["context"]["contact_name"] == "Outer Abuse Role"
+    assert d["abuse_contact"]["context"]["descr"] == "Research and development network"
 
 
 def test_lookup_abuse_contact_context_key_absent_when_none(monkeypatch):

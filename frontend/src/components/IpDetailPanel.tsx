@@ -17,6 +17,7 @@ const SECTION =
 const ABUSE_CTX: { key: string; label: string; date?: boolean }[] = [
   { key: "contact_name", label: "ipDetail.abuseCtx.name" },
   { key: "notify", label: "ipDetail.abuseCtx.notify" },
+  { key: "descr", label: "ipDetail.abuseCtx.descr" },   // 详情增量 1(2026-12-06):网段注册描述
   { key: "created", label: "ipDetail.abuseCtx.created", date: true },
   { key: "last_modified", label: "ipDetail.abuseCtx.modified", date: true },
 ];
