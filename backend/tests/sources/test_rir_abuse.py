@@ -5,7 +5,7 @@ import ipaddress
 
 import pytest
 
-from ipdb._sources.rir_abuse import RirAbuseSource
+from ipdb._sources.rir_abuse import RirAbuseSource, admit_abuse_row
 
 
 def _rpsl_db(o: int, v6tag: str, dom: str) -> str:
@@ -468,3 +468,48 @@ def test_org_name_full_chain_to_merged_field(monkeypatch, tmp_path):
     assert lr.abuse_contact.value == "abuse@ripe.example"
     src._reader.close()
     src._reader6.close()
+
+
+def test_admit_abuse_row_missing_abuse_c_returns_none():
+    """分支钉子①:行缺 abuse-c(或空)→ None,不产键(#949 票 1;
+    这正是 rir_org 后票要收的行,互补规则的边界)。"""
+    assert admit_abuse_row(abuse_c=None, roles={"AR-1": ("a@b.example", "R")}) is None
+    assert admit_abuse_row(abuse_c="", roles={"AR-1": ("a@b.example", "R")}) is None
+
+
+def test_admit_abuse_row_dangling_reference_returns_none():
+    """分支钉子②:abuse-c 引用悬空(nic-hdl 不在 role 表)→ None
+    (宁少算:解不出丢对象不造槽)。"""
+    assert admit_abuse_row(abuse_c="NOBODY-RIPE",
+                           roles={"AR-1": ("a@b.example", "R")}) is None
+    assert admit_abuse_row(abuse_c="NOBODY-RIPE", roles={}) is None
+
+
+def test_admit_abuse_row_masked_mailbox_returns_none():
+    """分支钉子③:引用解出的邮箱是打码占位(如 APNIC 镜像的
+    "********")→ None;打码判据复用 #944 _mailbox_masked(无 @ 或含 *)。"""
+    roles = {"AR-MASK": ("********", "Masked Role")}
+    assert admit_abuse_row(abuse_c="AR-MASK", roles=roles) is None
+    assert admit_abuse_row(abuse_c="AR-NOAT",
+                           roles={"AR-NOAT": ("not-an-email", None)}) is None
+
+
+def test_admit_abuse_row_resolvable_returns_mailbox():
+    """分支钉子④:正常引用 → 返回邮箱本体(纯函数,无 IO;role 名
+    缺席 None 不影响准入)。"""
+    assert admit_abuse_row(
+        abuse_c="AR-1",
+        roles={"AR-1": ("abuse@ripe.example", "Abuse Role")}) \
+        == "abuse@ripe.example"
+    assert admit_abuse_row(abuse_c="AR-2",
+                           roles={"AR-2": ("a@b.example", None)}) \
+        == "a@b.example"
+
+
+def test_admit_abuse_row_org_only_row_not_admitted():
+    """分支钉子⑤(互补规则钉子,设计稿 §3):同一函数对「有 org、
+    无 abuse-c」的行返回 None——rir_abuse 不收,正是 rir_org 后票要收
+    的行;两源共用本判断,防止任何一方改准入后出现回声或空白。"""
+    roles = {"AR-1": ("a@b.example", "R")}
+    assert admit_abuse_row(abuse_c=None, roles=roles) is None
+    assert admit_abuse_row(abuse_c="AR-1", roles=roles) == "a@b.example"
