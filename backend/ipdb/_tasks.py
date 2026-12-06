@@ -240,23 +240,23 @@ def _append_partial_feed_rows(source_name, store, feeds, errors, elapsed_s):
     elapsed 三个输入不同)。每家一行 download_failed 事件(partial:
     true、feed=家名;尾摘脱敏截 200、空则 None;family/host/status/
     retries 为 null)。fail-soft 契约:import 与逐家组装都包 try,任何
-    失败只 warning、不挡任务收尾;尾摘组装遇畸形 URL(redact_url →
-    urlsplit 抛 ValueError)只丢这一家的尾摘、保行,不连坐同轮后面的
-    家(宁少算方向)。errors 复制一份在循环外(#920 旧写法逐家 dict()
-    复制,顺手提出循环)。
+    失败只 warning、不挡任务收尾。脱敏正则与 _download.redact_url_in_text
+    (#922)原是同款字面各写一份,#927 S-1 合一:改调 redact_url_in_text,
+    打码失败兜底(redact_url → urlsplit 对畸形 URL 抛 ValueError)在
+    该函数内部整段抹 <url>,不再丢整段尾摘、保行(宁少算方向)。
+    errors 复制一份在循环外(#920 旧写法逐家 dict() 复制,顺手提出
+    循环)。
     """
     try:
         from . import _rebuild_log
-        from ._sources._download import redact_url
+        from ._sources._download import redact_url_in_text
     except Exception as log_err:  # noqa: BLE001 — 契约同上
         logger.warning("rebuild-log import failed: %s", log_err)
         return
     errors = dict(errors or {})
     for feed in feeds or []:
         try:
-            tail = re.sub(
-                r"https?://\S+",
-                lambda m: redact_url(m.group(0)),
+            tail = redact_url_in_text(
                 str(errors.get(feed) or ""))[:200]
         except Exception as tail_err:  # noqa: BLE001
             logger.warning(

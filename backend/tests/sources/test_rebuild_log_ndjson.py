@@ -537,11 +537,12 @@ def test_wholesale_failure_task_row_plus_per_feed_rows(
 
 def test_wholesale_malformed_url_tail_drops_only_that_feed(
         tmp_path, monkeypatch):
-    """#920 修批 P2-3 钉(#920 路径此前对畸形 URL 零钉):尾摘里出现
-    畸形 URL(redact_url → urlsplit 抛 ValueError)只丢这一家的尾摘、
-    保行(error_tail None),不连坐同轮后面的家 —— fail-soft 按家契约
-    对 #920 挂点(helper 提纯后共用一份,本钉与 #916 既有钉共同覆
-    盖 helper)。"""
+    """#920 修批 P2-3 钉 + #927 S-1 改口径重钉:helper 自 #927 起改调
+    redact_url_in_text,打码失败兜底在该函数内部整段抹 <url>(#925
+    评审 P2-1 同式)——畸形 URL(redact_url → urlsplit 抛 ValueError)
+    不再丢整段尾摘(旧口径 error_tail None),改为尾摘里的 URL 段抹
+    <url>、行照落;同轮后面的家不连坐(fail-soft 按家契约不变)。变
+    异①:helper 改回本地正则+去兜底,本用例红。"""
     src = _WholesaleSource(
         ConnectionError("refused"), failing=("bad", "good"),
         errors={"bad": "boom http://[::1",     # 畸形 IPv6 字面量
@@ -550,7 +551,7 @@ def test_wholesale_malformed_url_tail_drops_only_that_feed(
     log = tmp_path / LOG_NAME
     rows = _wait_rows(log, 3)
     by_feed = {r["feed"]: r for r in rows[1:]}
-    assert by_feed["bad"]["error_tail"] is None    # 该家尾摘丢弃,行照落
+    assert by_feed["bad"]["error_tail"] == "boom <url>"   # URL 段抹占位符
     assert by_feed["good"]["error_tail"] == "boom good"   # 后家不连坐
 
 
@@ -707,3 +708,44 @@ def test_wholesale_stale_list_not_relogged(tmp_path, monkeypatch):
         assert len(_read_entries(log)) == 1
         time.sleep(0.05)
     assert "partial" not in row
+
+
+# ── #927 S-5:双 URL 源 v4 挂端到端钉(真源 x4bnet_vpn)──
+
+
+def test_x4bnet_v4_failure_records_redacted_partial_row(tmp_path, monkeypatch):
+    """#927 S-5 端到端钉:真源 x4bnet_vpn 的 v4 下载挂(公开名
+    ``urllib.request.urlopen`` 打桩抛带 token URL 的普通 OSError——真
+    _http_get 跑过,普通 OSError 非 is_retryable 立刻上抛;不碰
+    ``src._http_get`` 私名,#557 基线 191 不动)→ 经 UpdateManager 真挂点
+    跑一次下载任务 → 任务级 download_failed 行之后有一条 partial: true、
+    feed: "v4" 的单家行,error_tail 非 None 且不含 token 明文(源侧
+    #922 redact_url_in_text 先自脱敏,#927 起 helper 侧同款再过一遍,
+    幂等双保险;helper 回退本地正则+去兜底的变异由 core 侧畸形 URL
+    既有用例与本例共同抓红)。"""
+    import urllib.request
+
+    from ipdb._sources.x4bnet_vpn import X4BNetVPNSource
+
+    token_url = X4BNetVPNSource.url + "?token=SECRET927"
+
+    def _boom(req, timeout=None):
+        raise OSError(f"connection reset mid-body from {token_url}")
+
+    monkeypatch.setattr(urllib.request, "urlopen", _boom)
+    src = X4BNetVPNSource(data_dir=tmp_path)
+    _run_one_download_failure(tmp_path, monkeypatch, src)
+    log = tmp_path / LOG_NAME
+    rows = _wait_rows(log, 2)
+    dl_rows = [r for r in rows if r.get("event") == "download_failed"]
+    assert len(dl_rows) == 2
+    task_row, partial_row = dl_rows
+    assert "partial" not in task_row          # 任务级行在前(#920 挂点序)
+    assert task_row["status"] == "OSError"
+    assert partial_row["partial"] is True
+    assert partial_row["feed"] == "v4"
+    assert partial_row["store"] == "x4bnet_vpn.txt.lmdb"
+    assert partial_row["host"] is None and partial_row["status"] is None
+    assert partial_row["error_tail"]          # 非 None(整段抹 <url> 兜底)
+    assert "SECRET927" not in partial_row["error_tail"]
+    assert "SECRET927" not in log.read_text()  # 全卷无 token 明文
