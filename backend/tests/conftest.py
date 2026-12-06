@@ -83,6 +83,24 @@ def _default_data_dirs_off_real_checkout(tmp_path_factory):
     yield
 
 
+# ── #934 修批 P2-4:单查路由写模块级 LRU,全套件 autouse 卫生 ──
+# GET 单查/STIX 路由(#934 起)经 _batch_pool.single_lookup 写模块级
+# _cached_lookup LRU;此前只有三个测试文件自清,其余文件桩出的假源结果
+# 可能经缓存泄进别的用例。前后各清一次:前清保证本用例冷缓存(不被上一
+# 个用例的假源结果命中),后清不让本用例的桩结果外泄。经 _batch_pool
+# 公开模块属性访问缓存(不打私名补丁,基线不升)。
+@pytest.fixture(autouse=True)
+def single_lookup_lru_hygiene():
+    from ipdb import _batch_pool
+    # 个别用例把 _cached_lookup 整个换成无 cache_clear 的普通函数
+    # (test_batch_dedup 池 worker 直查用例),清理前先探属性。
+    _batch_pool._cached_lookup.cache_clear()
+    yield
+    fn = getattr(_batch_pool._cached_lookup, "cache_clear", None)
+    if fn is not None:
+        fn()
+
+
 @pytest.fixture(autouse=True)
 def registry_snapshot_restore():
     """#555 9a(裁决 #526-⑤):每测一扇干净门 = 快照恢复。

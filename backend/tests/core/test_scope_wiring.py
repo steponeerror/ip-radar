@@ -12,6 +12,7 @@
 """
 import asyncio
 
+import orjson
 import pytest
 from fastapi.testclient import TestClient
 
@@ -282,10 +283,12 @@ def test_single_lookup_route_hits_shared_cache(scoped_registry, monkeypatch):
     assert r1.json() == r2.json()         # 缓存值与首查一致
 
 
-def test_single_lookup_route_follows_epoch_change(scoped_registry, monkeypatch):
-    """#934:纪元指纹变化后 GET 单查重新调底层(不吐旧值)—— 单查与批次
+def test_single_lookup_route_follows_fingerprint_change(scoped_registry, monkeypatch):
+    """#934:时间桶指纹变化后 GET 单查重新调底层(不吐旧值)—— 单查与批次
     共用同一套「epoch_fp 进键」失效语义(无显式清空调用点,键变即失效);
-    变异「失效不传递」(单查钉死旧指纹)本用例必红。"""
+    变异「失效不传递」(单查钉死旧指纹)本用例必红。钉的是时间桶指纹滚动:
+    假源无 _lmdb_base,数据翻新本身不改指纹,真正换键靠 _fp_cache 过期 +
+    越 5 分钟时间桶(同 test_batch_dedup 的桶对齐手法)。"""
     calls = []
     real = reg.default.lookup
 
@@ -317,6 +320,28 @@ def test_single_lookup_route_follows_epoch_change(scoped_registry, monkeypatch):
     assert r3.status_code == 200
     assert calls == ["1.2.3.4", "1.2.3.4", "1.2.3.4"]  # 每次纪元变化都重查
     assert r3.json() != first_body                   # 不吐旧值
+
+
+def test_single_lookup_cached_object_untouched_by_routes(scoped_registry,
+                                                         monkeypatch):
+    """#934 修批 P2-1:_cached_lookup 共享对象只读契约的钉子。两条单查路由
+    (GET / STIX)消费缓存对象后不得留下原地修改 —— to_dict 的多个嵌套容器
+    (attributes 槽列表、malware_names、details、alternatives/context)按引用
+    共享,任一消费点改容器就会把串值传染给同 scope 后续约 5 分钟内的命中
+    (评审 939 P2-1)。序列化走 orjson 字节比对(不是 == 深比较),键集合
+    漂移也一并拦。"""
+    allowed = reg.resolve_allowed(None)
+    obj = BP.single_lookup("1.2.3.4", allowed)
+    before = orjson.dumps(obj.to_dict())
+    client = TestClient(main.app)
+    web = {"Origin": "https://testserver"}
+    r_get = client.get("/api/lookup/1.2.3.4", headers=web)
+    assert r_get.status_code == 200
+    r_stix = client.get("/api/lookup/1.2.3.4/stix", headers=web)
+    assert r_stix.status_code == 200
+    after = BP.single_lookup("1.2.3.4", allowed)
+    assert after is obj                      # 同键命中同一缓存条目(路由同款键)
+    assert orjson.dumps(after.to_dict()) == before   # 路由未改对象
 
 
 # ── R2 修波 F1：web 身份读侧私源过滤（陈旧授予焊死）──

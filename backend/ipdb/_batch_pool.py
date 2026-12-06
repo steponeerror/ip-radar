@@ -13,6 +13,10 @@ import time
 from pathlib import Path
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 import functools
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from ipdb._types import LookupResult
 
 _log = logging.getLogger(__name__)
 
@@ -158,7 +162,7 @@ def _epoch_fingerprint():
 
 @functools.lru_cache(maxsize=2048)
 def _cached_lookup(ip: str, epoch_fp: tuple,
-                   allowed: frozenset | None = None):
+                   allowed: frozenset | None = None) -> "LookupResult":
     """有界 LRU: 只读契约 —— 返回共享 LookupResult,调用方不得 mutate
     (dict 面各自 .to_dict() 现造,批查流式行与 GET 单查响应互不共享 dict)。
     epoch_fp 进键保时效;allowed 进键防同 IP 跨 key 集合共享条目
@@ -172,7 +176,8 @@ def _cached_lookup(ip: str, epoch_fp: tuple,
     return _registry.lookup(ip, allowed_sources=allowed)
 
 
-def single_lookup(ip: str, allowed: frozenset[str] | None = None):
+def single_lookup(ip: str,
+                  allowed: frozenset[str] | None = None) -> "LookupResult":
     """GET 单查入口(#934):与批次共用同一份 LRU(_cached_lookup)、同一
     套键 (ip, epoch_fp, allowed) 与新鲜度语义。纪元失效无显式「变了就清」
     调用点 —— 批次路径本就靠 epoch_fp 进键失效(_epoch_fingerprint:任一
