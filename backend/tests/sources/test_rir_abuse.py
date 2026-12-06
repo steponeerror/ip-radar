@@ -5,7 +5,7 @@ import ipaddress
 
 import pytest
 
-from ipdb._sources.rir_abuse import RirAbuseSource
+from ipdb._sources.rir_abuse import RirAbuseSource, admit_abuse_row
 
 
 def _rpsl_db(o: int, v6tag: str, dom: str) -> str:
@@ -468,3 +468,54 @@ def test_org_name_full_chain_to_merged_field(monkeypatch, tmp_path):
     assert lr.abuse_contact.value == "abuse@ripe.example"
     src._reader.close()
     src._reader6.close()
+
+
+def test_admit_abuse_row_missing_abuse_c_returns_none():
+    """分支钉子①:行缺 abuse-c(或空)→ None,不产键(#949 票 1;
+    这正是 rir_org 后票要收的行,互补规则的边界)。"""
+    assert admit_abuse_row(abuse_c=None, roles={"AR-1": ("a@b.example", "R")}) is None
+    assert admit_abuse_row(abuse_c="", roles={"AR-1": ("a@b.example", "R")}) is None
+
+
+def test_admit_abuse_row_dangling_reference_returns_none():
+    """分支钉子②:abuse-c 引用悬空(nic-hdl 不在 role 表)→ None
+    (宁少算:解不出丢对象不造槽)。"""
+    assert admit_abuse_row(abuse_c="NOBODY-RIPE",
+                           roles={"AR-1": ("a@b.example", "R")}) is None
+    assert admit_abuse_row(abuse_c="NOBODY-RIPE", roles={}) is None
+
+
+def test_admit_abuse_row_masked_role_still_admitted():
+    """分支钉子③(反直觉钉,故意钉现状):引用解出的邮箱即使是打码
+    占位形状(如 APNIC 镜像的 "********"),准入层也照收——打码守卫
+    只在 download 侧(#944,半数以上打码 → 整家保留旧文件),准入层
+    不查 _mailbox_masked(#949 票 1 裁 A:字节级一致硬门;实测 RIPE
+    AR19875-RIPE 的真邮箱含字面 * 字符,「含 * 即打码」启发式会误杀)。"""
+    roles = {"AR-MASK": ("********", "Masked Role")}
+    assert admit_abuse_row(abuse_c="AR-MASK", roles=roles) == "********"
+    assert admit_abuse_row(
+        abuse_c="AR19875-RIPE",
+        roles={"AR19875-RIPE": (
+            '"r:[/r/]*4;e\'*&m\'"@fenix.international', "Abuse-C Role")}) \
+        == '"r:[/r/]*4;e\'*&m\'"@fenix.international'
+
+
+def test_admit_abuse_row_resolvable_returns_mailbox():
+    """分支钉子④:正常引用 → 返回邮箱本体(纯函数,无 IO;role 名
+    缺席 None 不影响准入)。"""
+    assert admit_abuse_row(
+        abuse_c="AR-1",
+        roles={"AR-1": ("abuse@ripe.example", "Abuse Role")}) \
+        == "abuse@ripe.example"
+    assert admit_abuse_row(abuse_c="AR-2",
+                           roles={"AR-2": ("a@b.example", None)}) \
+        == "a@b.example"
+
+
+def test_admit_abuse_row_org_only_row_not_admitted():
+    """分支钉子⑤(互补规则钉子,设计稿 §3):同一函数对「有 org、
+    无 abuse-c」的行返回 None——rir_abuse 不收,正是 rir_org 后票要收
+    的行;两源共用本判断,防止任何一方改准入后出现回声或空白。"""
+    roles = {"AR-1": ("a@b.example", "R")}
+    assert admit_abuse_row(abuse_c=None, roles=roles) is None
+    assert admit_abuse_row(abuse_c="AR-1", roles=roles) == "a@b.example"
