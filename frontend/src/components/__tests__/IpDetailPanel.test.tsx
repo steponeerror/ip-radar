@@ -151,6 +151,19 @@ describe("IpDetailPanel abuse_contact 下挂行 (context sub-lines)", () => {
     expect(screen.queryByText(/15:47:12/)).toBeNull();
   });
 
+  it("renders the registry description sub-line when descr is in context (详情增量 1)", () => {
+    renderWithI18n(
+      <IpDetailPanel r={withAbuse({ descr: "Research and development network" })} />,
+    );
+    expect(screen.getByText("Registry description: Research and development network")).toBeInTheDocument();
+    // 中文标签映射同键
+    renderWithI18n(
+      <IpDetailPanel r={withAbuse({ descr: "科研与开发网络" })} />,
+      { locale: "zh-CN" },
+    );
+    expect(screen.getByText("注册描述: 科研与开发网络")).toBeInTheDocument();
+  });
+
   it("renders no sub-lines when context is absent", () => {
     renderWithI18n(<IpDetailPanel r={withAbuse()} />);
     expect(screen.getByText("Abuse Contact")).toBeInTheDocument();
