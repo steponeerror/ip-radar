@@ -9,8 +9,12 @@ RIPE NCC / AFRINIC 注册库全量 dump(RPSL 文本 gz,夜更免费免登录):
 v6 前缀形 RFC 4012)→ abuse-c →
 role → abuse-mailbox(邮箱本体);country 弃(caida_asorg 判例:注册属性
 ≠ IP 属性)。
-License:RIPE DB T&C(署名义务;再分发条款需过目,见重扫报告)。
-非扩展边界:APNIC 无公开全量(仅 NIR dump)、ARIN 要协议、LACNIC 404——
+License:注册局 whois 数据使用姿态见 ADR 0026(所有者 2026-12-06 裁:以项目
+功能为主,条款事实记录在案;旧「署名义务」在现行条款里无出处)。
+非扩展边界:APNIC 公开镜像的 abuse-mailbox 全量打码(2026-12-06 实测
+role.gz 18,692 条、irt.gz 34,916 条无一真邮箱,并入即往单证人权威槽灌
+假值,C7 撤回)、ARIN 正牌 Bulk Whois 禁再分发且匿名 networks.csv 无
+联系人、LACNIC 404——
 两 dump 已覆盖约全球 v4 四成;同机构不同数据集于 rir_delegated(delegated
 分配台账),不并入:后者 fields=() 零投票纪律与单证人语义不同,混库即
 回声。纯信息位:verdict="" 弃权(R17A-1 同款,永不进观测/指控)。
@@ -136,18 +140,31 @@ def _range_to_cidrs(range_str: str) -> list[str]:
     return [str(n) for n in ipaddress.summarize_address_range(cls(a), cls(b))]
 
 
-def _count_objects(p: Path) -> tuple[int, int]:
+def _mailbox_masked(mbox: str) -> bool:
+    """滥用邮箱是不是打码占位(不含 @ 或含 *);APNIC 公开镜像 2026-12-06
+    实测 100% 是 "********"。"""
+    return "@" not in mbox or "*" in mbox
+
+
+def _count_objects(p: Path) -> tuple[int, int, int]:
     """流式解压计数(不整文件进内存,377MB gz,2026-12-05 实测):
-    (inetnum/inet6num 对象数,带 abuse-mailbox 的 role 数)。守卫与
-    harvest 同解析结构。"""
-    nets = roles = 0
+    (inetnum/inet6num 对象数,带 abuse-mailbox 的 role 数,其中邮箱打码的
+    role 数)。守卫与 harvest 同解析结构。
+
+    打码判据(C7 撤回后立,2026-12-06):APNIC 公开镜像的 abuse-mailbox
+    全量是字面 "********"——属性在场但内容是假值,只数「属性在场」
+    会把它当真数据放行(第一份事实包就是这么错的)。打码 = 值里没有
+    "@" 或含 "*"。"""
+    nets = roles = masked = 0
     with gzip.open(p, "rt", encoding="utf-8", errors="replace") as f:
         for obj in _iter_objects(f):
             if "inetnum" in obj or "inet6num" in obj:
                 nets += 1
             elif obj.get("nic-hdl") and obj.get("abuse-mailbox"):
                 roles += 1
-    return nets, roles
+                if _mailbox_masked(obj["abuse-mailbox"]):
+                    masked += 1
+    return nets, roles, masked
 
 
 class RirAbuseSource(Source):
@@ -176,15 +193,25 @@ class RirAbuseSource(Source):
             try:
                 download_file(url, scratch, token=token, timeout=300,
                               headers={"User-Agent": DEFAULT_USER_AGENT})
-                nets, roles = _count_objects(scratch)
+                nets, roles, masked = _count_objects(scratch)
                 if nets < _MIN_NET_OBJECTS[reg] or roles < 1:
                     raise RuntimeError(
                         f"rir_abuse/{reg}: only {nets} net objects / "
                         f"{roles} abuse roles "
                         f"(<{_MIN_NET_OBJECTS[reg]}/1) — existing file kept")
+                # 打码守卫(2026-12-06):带 abuse-mailbox 的 role 里打码占多数
+                # → 镜像打了码,产出的 abuse_contact 全是假值(无证据即无话),
+                # 宁少算:这家按失败处理、保留旧文件。半数以下容忍(个别
+                # 占位 role 实测存在于真 dump,重扫报告 quality 扣 1 的那条)。
+                if masked > roles // 2:
+                    raise RuntimeError(
+                        f"rir_abuse/{reg}: {masked}/{roles} abuse-mailbox "
+                        f"values masked (no '@' or '*') — mirror redacted, "
+                        f"existing file kept")
                 os.replace(scratch, dest)
                 logger.info(f"rir_abuse/{reg}: ok "
-                            f"({nets} net objects, {roles} abuse roles)")
+                            f"({nets} net objects, {roles} abuse roles, "
+                            f"{masked} masked)")
             except CancelledError:
                 # #923:取消不是 feed 失败——cancel 必须原样传播给任务面,
                 # 否则被 except Exception 吃进 last_partial_failure 后,
