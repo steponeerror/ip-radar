@@ -238,3 +238,70 @@ def compute_other_distribution(source, rng=None) -> dict[str, int]:
         # 下划线前缀标记键:跳过计数不是 classification_type(评审记一笔 B)。
         counts["_invalid_ips"] = invalid
     return counts
+
+
+def detail_increment_readout(baseline: Snapshot, candidate: Snapshot,
+                             candidate_src: str,
+                             horizon_days: int) -> dict[str, Metric]:
+    """详情增量读数 DI_family / DI_time(ADR 0027 决策 1,只测量不持门;
+    设计稿 detail-increment-design.md §2.2 推荐定义、§2.4 tags 不计)。
+
+    分母(设计稿钦定,候选独占地址不进——那里的详情按定义全是新的,
+    归独占率回答):候选 ON 时触达(candidate_src 归因在某 classification
+    的 sources[])且 OFF 时池内已有命中(baseline 该 ip classifications
+    非空)的地址数,记 n。三个数:
+
+    - DI_family:分子 = 家族词元不在同址 others 词元并集的地址数;
+      **分母收窄**为「n 中候选带家族名的」(另报共享分母,防小样本,
+      设计稿 §2.2 原文「分母收窄为…另报这个收窄后的分母」);
+    - DI_time_earlier_first_seen / DI_time_later_last_seen:各占比,
+      共享分母 n。
+
+    除零口径:分母 0 → value 报 0.0、n 报真数 0(other_pct 同例,评审
+    建议 1;不把兜底值泄进读数)。命中数与共享/收窄分母全在 detail dict
+    里(report._metric_to_json 只对 dict detail 出 JSON,list detail
+    照旧不进,工件体积守恒)。归一规则单一真源 = _detail_summary.
+    detail_increment(家族词元、last_seen 语义、时间阈值全部同一处)。
+    """
+    from .._detail_summary import detail_increment, family_token
+    denom_ips: list[str] = []
+    cand_rows_by_ip: dict[str, list[dict]] = {}
+    for ip, res in candidate.items():
+        rows = [d for ca in res.get("classifications", {}).values()
+                for d in ca.get("details", [])
+                if d.get("source") == candidate_src]
+        # 触达 = 候选归因在场(details 只是判定材料,归因以 sources[] 为准
+        # ——与 pairs(candidate, candidate_src) 同谓词);独占 = baseline
+        # 无命中,不进分母(设计稿 §2.2)。
+        touched = any(candidate_src in {s.get("source")
+                                        for s in ca.get("sources", [])}
+                      for ca in res.get("classifications", {}).values())
+        if touched and baseline.get(ip, {}).get("classifications"):
+            denom_ips.append(ip)
+            cand_rows_by_ip[ip] = rows
+    n = len(denom_ips)
+    fam_hits = earlier_hits = later_hits = 0
+    n_family = 0
+    for ip in denom_ips:
+        others = [d for ca in baseline[ip].get("classifications", {}).values()
+                  for d in ca.get("details", [])]
+        verdict = detail_increment(cand_rows_by_ip[ip], others,
+                                   horizon_days=horizon_days)
+        if any(family_token(d.get("malware_name")) is not None
+               for d in cand_rows_by_ip[ip]):
+            n_family += 1
+        fam_hits += verdict["family"]
+        earlier_hits += verdict["earlier_first_seen"]
+        later_hits += verdict["later_last_seen"]
+    return {
+        # 分母收窄(设计稿 §2.2):n_family = 0 → 0.0(n 报真 0)
+        "DI_family": Metric(value=fam_hits / (n_family or 1), n=n_family,
+                            detail={"shared_denominator": n,
+                                    "family_hits": fam_hits}),
+        "DI_time_earlier_first_seen": Metric(
+            value=earlier_hits / (n or 1), n=n,
+            detail={"earlier_first_seen_hits": earlier_hits}),
+        "DI_time_later_last_seen": Metric(
+            value=later_hits / (n or 1), n=n,
+            detail={"later_last_seen_hits": later_hits}),
+    }
