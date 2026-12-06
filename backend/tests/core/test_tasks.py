@@ -886,8 +886,13 @@ def test_worker_picks_cheapest_recorded_cost_first(tmp_path):
     starts = []
     srcs = _costed_sources(names, starts)
     mgr = _make_costed_manager(srcs, concurrency=1, cost_path=cost_file)
+    # 先停 worker 再入队:不然单车道 worker 会在 small/fresh 入队前就把
+    # 队头 big 拎走,选队逻辑根本没机会看到三个任务并存(全量门下实测
+    # 必现)。resume() = 公开恢复口(set _go + notify_all)。
+    mgr._go.clear()
     for n in names:
         mgr.enqueue_one(n)
+    mgr.resume()
     expected = ["small", "fresh", "big"]
     for i, name in enumerate(expected):
         assert _wait_true(lambda: starts[:i + 1] == expected[:i + 1]), starts
@@ -904,8 +909,10 @@ def test_worker_fifo_when_ledger_empty(tmp_path):
     srcs = _costed_sources(names, starts)
     mgr = _make_costed_manager(srcs, concurrency=1,
                                cost_path=tmp_path / "rebuild_cost.json")
+    mgr._go.clear()   # 同上:三任务并存后才开始选队
     for n in names:
         mgr.enqueue_one(n)
+    mgr.resume()
     expected = ["a", "b", "c"]
     for i, name in enumerate(expected):
         assert _wait_true(lambda: starts[:i + 1] == expected[:i + 1]), starts
@@ -928,8 +935,10 @@ def test_worker_unknown_cost_slots_at_median(tmp_path):
     starts = []
     srcs = _costed_sources(names, starts)
     mgr = _make_costed_manager(srcs, concurrency=1, cost_path=cost_file)
+    mgr._go.clear()   # 同上:六任务并存后才开始选队
     for n in names:
         mgr.enqueue_one(n)
+    mgr.resume()
     expected = ["rec2", "rec4", "rec7", "unknown", "rec8", "rec100"]
     for i, name in enumerate(expected):
         assert _wait_true(lambda: starts[:i + 1] == expected[:i + 1]), starts
