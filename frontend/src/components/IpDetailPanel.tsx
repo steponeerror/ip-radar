@@ -117,6 +117,17 @@ export function IpDetailPanel({ r }: { r: LookupResult }) {
   // 芯片的展示层去重只落结果表标签列(唯一调用点 ResultTable.ThreatTags);
   // 本区照列全部 classification,证人/置信度不因去重缺席(证据不灭失)。
   const classKeys = Object.keys(r.classifications);
+  // 跨组「最早首见 / 最晚末见」(详情增量票 4,设计稿 §5.1 方案 1):小字放威胁
+  // 明细块标题旁。读后端各分类组汇总键(detail_first_seen/detail_last_seen,
+  // ISO 串同格式可比字典序),前端不重算逐源时间;任一头全无则不显该头。
+  let earliestFirst: string | null = null;
+  let latestLast: string | null = null;
+  for (const k of classKeys) {
+    const fs = r.classifications[k]?.detail_first_seen ?? null;
+    const ls = r.classifications[k]?.detail_last_seen ?? null;
+    if (fs && (!earliestFirst || fs < earliestFirst)) earliestFirst = fs;
+    if (ls && (!latestLast || ls > latestLast)) latestLast = ls;
+  }
   // Service identity 区的资产 chips:挑键/压制/文案映射/取首条证词/悬停明细
   // 拼法唯一构造器在 assetChips.ts(#486 收编:此前本处持一份 identityChips
   // 手拼,悬停明细顺序与结果表相反;统一为 来源 · 原始类型,carrier 正文
@@ -214,6 +225,13 @@ export function IpDetailPanel({ r }: { r: LookupResult }) {
       )}
       <div className={SECTION}>
         <span className="text-xs font-medium text-zinc-300">{t("ipDetail.threatDetails")}</span>
+        {(earliestFirst || latestLast) && (
+          <span className="text-xs text-muted-foreground">
+            {earliestFirst && <>{t("ipDetail.earliestFirstSeen")} {earliestFirst.slice(0, 10)}</>}
+            {earliestFirst && latestLast && " · "}
+            {latestLast && <>{t("ipDetail.latestLastSeen")} {latestLast.slice(0, 10)}</>}
+          </span>
+        )}
         {classKeys.length === 0 ? (
           <div className="ml-3 mt-1 text-xs text-muted-foreground">{t("ipDetail.noHits")}</div>
         ) : (
