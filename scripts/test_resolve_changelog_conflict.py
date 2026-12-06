@@ -9,11 +9,11 @@
 - 「块数统计写死 1」红在 test_resolves_two_blocks;
 - 「没有冲突块也写文件」红在 test_no_block_leaves_file_untouched
   (文件字节不变、不留临时文件、退出码 1);
-- 「去掉 diff3 守卫」红在 test_diff3_style_refused:没有守卫时两路正则
-  会把 `||||||| base` 段也当成条目留下,静默出错;
-- 「不写临时文件直接覆盖」红在 test_main_writes_resolved_file 的
-  临时文件缺席断言(先写临时文件再替换,是为了写一半被杀时不留半截
-  CHANGELOG)。
+- 「去掉解后标记复查」红在 test_diff3_style_refused:没有复查时两路正则
+  会把 `||||||| base` 段也当成条目静默写进文件。
+
+没钉的(备案):「先写临时文件再替换」这条写法没有单测——它防的是
+写一半被杀留下半截 CHANGELOG,属防御性写法,行为上与直接覆盖等价。
 """
 
 from __future__ import annotations

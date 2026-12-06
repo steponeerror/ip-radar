@@ -7,9 +7,9 @@
 「每次手改」降到「脚本有单测」。
 
 只认两路冲突块(`<<<<<<<` / `=======` / `>>>>>>>`),即 git 的缺省
-merge 风格;diff3 / zdiff3 风格多出的 `|||||||` 块说明.mergegitattributes
-或 merge.conflictStyle 变了,脚本拒绝处理(退出码 2),避免把 base 段
-也当成条目留下来。
+merge 风格;diff3 / zdiff3 风格多出的 `|||||||` 段会让解后的文本残留
+冲突标记,脚本同样拒绝落盘(退出码 2),避免把 base 段也当成条目
+留在 CHANGELOG 里。
 
 用法(仓根):
     python3 scripts/resolve_changelog_conflict.py CHANGELOG.md
@@ -51,19 +51,18 @@ def main(argv: list[str]) -> int:
         return 2
     path = pathlib.Path(argv[1])
     original = path.read_text(encoding="utf-8")
-    if "|||||||" in original:
-        print(
-            f"{path}: 发现 diff3/zdiff3 风格的 `|||||||` 块,不是两路冲突;"
-            "请先统一 merge.conflictStyle=merge 再跑",
-            file=sys.stderr,
-        )
-        return 2
     resolved, n = resolve_text(original)
     if n == 0:
         print(f"{path}: 没有冲突块,不动", file=sys.stderr)
         return 1
     if any(m in resolved for m in _MARKERS):
-        print(f"{path}: 解完后仍有冲突标记,不动(请手工看)", file=sys.stderr)
+        hint = (
+            "(残留 `|||||||` = diff3/zdiff3 风格,请先统一 "
+            "merge.conflictStyle=merge)"
+            if "|||||||" in resolved
+            else ""
+        )
+        print(f"{path}: 解完后仍有冲突标记,不动(请手工看){hint}", file=sys.stderr)
         return 2
     tmp = path.with_name(path.name + ".resolve-tmp")
     tmp.write_text(resolved, encoding="utf-8")
