@@ -234,7 +234,7 @@ def disk_alert_off(monkeypatch):
 
 # ── rate limiting(Task 7):测试期默认关闭 ──
 # 全套件测试共用 TestClient 地址 "testclient"(limiter 存储是进程级,跨
-# TestClient 实例共享):匿名 6/min 会让既有 ~1100 条测试级联 429。生产
+# TestClient 实例共享):匿名 12/min 会让既有 ~1100 条测试级联 429。生产
 # 默认开启(ipdb/_ratelimit.py 的 IP_RADAR_RATELIMIT=0 灭火开关);这里
 # autouse 关闭,tests/auth/test_ratelimit.py 经依赖本 fixture 的 rl_on 重开。
 @pytest.fixture(autouse=True)
