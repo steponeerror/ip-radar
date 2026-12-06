@@ -14,6 +14,9 @@
 
 ### 变更 Changed
 
+  - **重建子进程补 CPU 优先级 nice(#932,#744 候选 C5)**:`_rebuild_child` 子进程入口在 #657 的 IO 优先级同点补 `os.nice`(缺省 +10,降低重建子进程的 CPU 优先级,让查询进程池;#659 只压了盘面优先级,新机 2 核下最坏 4 个角色抢 2 核时 CPU 面仍被重建挤卡)。开关 `IP_RADAR_REBUILD_NICE`:未设 → 缺省 10;设 0 或负数或非整数 → 不调 nice(记一行 INFO 日志说明忽略);os.nice 失败 fail-soft 记日志照常重建(与 ionice 同契约:不为优先级挂掉重建)。docker-compose 不加变量(缺省即生效,不需豁免时在 compose 环境设 `IP_RADAR_REBUILD_NICE=0` 关)。测试沿 #659 ioprio 用例同文件三发:缺省走真实路径读回 +10、开关 0 不调、非整数忽略不炸(各钉一个变异:删 os.nice 调用/缺省改非 10、删 0 负守卫、删解析守卫)。变异三发实测红后还原;patch 基线 191 不变。
+  - **Rebuild child gains CPU priority nice (#932, #744 rollup C5)**: the `_rebuild_child` subprocess entry now raises its own nice value by 10 by default (lowering CPU priority so the query pool keeps its share; #659 only deprioritized the disk face, and on the new 2-core box the worst case of 4 roles contending for 2 cores still let the rebuild crowd out queries on the CPU face). Switch `IP_RADAR_REBUILD_NICE`: unset → default 10; set to 0, a negative number, or a non-integer → os.nice is not called (one INFO line explains the ignore); an os.nice failure is fail-soft, logging and continuing the rebuild (same contract as ionice: never die for a priority setting). docker-compose gains no variable (default takes effect; set `IP_RADAR_REBUILD_NICE=0` in the compose environment to opt out). Tests follow the #659 ioprio pattern in the same file, three cases: default takes the real path and reads back +10, switch 0 doesn't call, non-integer is ignored without raising (each pinning one mutation: removing the os.nice call or changing the default, removing the zero/negative guard, removing the parse guard). All three mutations measured red then reverted; patch baseline stays 191.
+
   - **去重率内联门:rir_abuse 登记为豁免(#914,所有者裁)**:按族去重率 v4 0.951 / v6 0.173,
     内联原型纪元 +212MB、重建与查询零收益(读数见票),从待裁名单挪进豁免名单。
   - **Dedup-ratio inline gate: `rir_abuse` registered as exempt (#914, owner ruling)**: per-family

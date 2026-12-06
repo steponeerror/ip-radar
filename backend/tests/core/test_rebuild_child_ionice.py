@@ -1,10 +1,12 @@
 """#657:重建子进程 IO 优先级 = best-effort 最低档(ioprio_set BE+7)。
+#932 起兼收同一子进程入口的 CPU 优先级姊妹开关(nice)用例,见文件尾。
 
 断言用字面值 0x4007(linux/ioprio.h:IOPRIO_CLASS_BE=2,左移 13 位,
 层内档位 7),不用被测模块自己的常量——否则把常量改成空闲档(3)或
 档位 4,测试照样绿(#657 评审 M1)。每条用例结束把本进程优先级还原
 到进场值,不把 pytest 进程留在 BE+7。"""
 
+import os
 import sys
 
 import pytest
@@ -74,3 +76,57 @@ def test_maybe_set_default_on_sets_be_n7(monkeypatch, restore_io_priority):
     monkeypatch.delenv("IP_RADAR_REBUILD_IONICE", raising=False)
     _rebuild_child._maybe_set_io_low_priority()
     assert _rebuild_child._get_io_priority() == _BE_N7
+
+
+# ── #932:CPU 优先级 nice(IP_RADAR_REBUILD_NICE,缺省 10)──
+# 三条用例各钉一个变异:①删 os.nice 调用或缺省改非 10 → 用例 1 红;
+# ②删 0/负数守卫 → 用例 2 红;③删非整数解析守卫 → 用例 3 红。
+# 还原夹具:非特权进程降 nice 可能 PermissionError,尽力还原即可
+# (nice 高于进场值对 pytest 进程无害)。
+
+
+@pytest.fixture
+def restore_nice():
+    before = os.nice(0)
+    yield before
+    delta = os.nice(0) - before
+    if delta > 0:
+        try:
+            os.nice(-delta)
+        except OSError:
+            pass
+
+
+def test_maybe_set_nice_default_applies_plus10(monkeypatch, restore_nice):
+    """缺省(未设 IP_RADAR_REBUILD_NICE)走真实路径:nice 恰好 +10。
+    变异面:删 set_cpu_low_priority 里的 os.nice 调用,或缺省改非 10,本例红。"""
+    monkeypatch.delenv("IP_RADAR_REBUILD_NICE", raising=False)
+    before = os.nice(0)
+    _rebuild_child._maybe_set_cpu_low_priority()
+    assert os.nice(0) == before + 10
+
+
+def test_maybe_set_nice_env_zero_skips(monkeypatch, restore_nice):
+    """IP_RADAR_REBUILD_NICE=0 → 不调 nice(探针公开名计数 0,进程 nice 不动)。
+    变异面:删 0/负数守卫 → 探针被调,nice 变动,本例红。"""
+    calls = []
+    monkeypatch.setattr(_rebuild_child, "set_cpu_low_priority",
+                        lambda n: calls.append(n) or True)
+    monkeypatch.setenv("IP_RADAR_REBUILD_NICE", "0")
+    before = os.nice(0)
+    _rebuild_child._maybe_set_cpu_low_priority()
+    assert calls == []
+    assert os.nice(0) == before
+
+
+def test_maybe_set_nice_env_non_integer_ignored(monkeypatch, restore_nice):
+    """IP_RADAR_REBUILD_NICE=ten(非整数)→ 忽略不炸,进程 nice 不动。
+    变异面:删 int 解析守卫 → ValueError 穿出,本例红。"""
+    calls = []
+    monkeypatch.setattr(_rebuild_child, "set_cpu_low_priority",
+                        lambda n: calls.append(n) or True)
+    monkeypatch.setenv("IP_RADAR_REBUILD_NICE", "ten")
+    before = os.nice(0)
+    _rebuild_child._maybe_set_cpu_low_priority()
+    assert calls == []
+    assert os.nice(0) == before
