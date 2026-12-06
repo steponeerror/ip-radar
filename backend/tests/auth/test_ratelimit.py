@@ -1,5 +1,6 @@
 # backend/tests/auth/test_ratelimit.py — Task 7: slowapi 限流
-"""四桶验证(spec §8 + Q1-B 修正案):匿名批量 6/min 按 IP、匿名单查
+"""四桶验证(spec §8 + Q1-B 修正案):匿名批量 12/min 按 IP(#933,
+2026-12-06 所有者裁,原 6/min)、匿名单查
 (lookup+stix)30/min 按 IP、keyed 60/min 统一桶、登录 5/min 按 IP(计
 所有尝试)。
 
@@ -49,26 +50,51 @@ def _bearer(name):
     return {"Authorization": f"Bearer {token}"}
 
 
-def test_anon_batch_6_per_min(client, rl_on):
-    for _ in range(6):
+def test_anon_batch_12_at_3s_cadence_zero_429(client, rl_on):
+    """#933 用例一:每 3 秒一次连查 12 次 → 0 次 429。固定窗下 12 发共跨
+    33 秒 < 窗长 60 秒,任一窗至多 12 发,与窗相位无关——快发(全落同
+    窗,恰在限额线上)即假钟推进的等效最紧相位,无 sleep。"""
+    for i in range(12):
         r = client.post("/api/query/stream", json={"ips": ["1.1.1.1"]},
                         headers=SAME_ORIGIN)
-        assert r.status_code == 200
-    r7 = client.post("/api/query/stream", json={"ips": ["1.1.1.1"]},
-                     headers=SAME_ORIGIN)
-    assert r7.status_code == 429
-    err = r7.json()["error"]
-    assert err["code"] == "rate_limited"
-    assert "retry_after" in err
-    assert r7.headers["Retry-After"].isdigit()
+        assert r.status_code == 200, f"volley {i}"
+
+
+def test_anon_batch_30_in_10s_blocked_from_13th(client, rl_on):
+    """#933 用例二:10 秒内 30 次 → 第 13 次起 429(防爬面保留),信封与
+    现行一致。retry_after 01–60 钉住「分钟窗」:变异把窗口改大(如
+    12/hour)时此断言红。"""
+    for i in range(12):
+        r = client.post("/api/query/stream", json={"ips": ["1.1.1.1"]},
+                        headers=SAME_ORIGIN)
+        assert r.status_code == 200, f"volley {i}"
+    for i in range(12, 30):
+        r = client.post("/api/query/stream", json={"ips": ["1.1.1.1"]},
+                        headers=SAME_ORIGIN)
+        assert r.status_code == 429, f"volley {i}"
+        err = r.json()["error"]
+        assert err["code"] == "rate_limited"
+        assert "retry_after" in err
+        ra = int(r.headers["Retry-After"])
+        assert r.headers["Retry-After"].isdigit()
+        assert 1 <= ra <= 60, f"volley {i}: retry_after={ra} 超分钟窗"
+
+
+def test_other_buckets_unchanged(client, rl_on):
+    """#933 只动匿名批量桶:其余三桶限额常量钉住(行为钉在
+    test_keyed_61st_429 / test_lookup_get_31st_429 / test_login_bruteforce_429)。"""
+    assert _ratelimit.ANON_BATCH == "12/minute"
+    assert _ratelimit.KEYED_BATCH == "60/minute"
+    assert _ratelimit.LOOKUP_GET == "30/minute"
+    assert _ratelimit.LOGIN == "5/minute"
 
 
 def test_keyed_not_counted_into_anon_bucket(client, key_env, rl_on):
-    """双向互斥(Review Focus #5):keyed 7 连发(超匿名 6/min——若漏进
-    匿名桶,第 7 发即 429)全 200;随后匿名请求仍 200(keyed 流量没占
+    """双向互斥(Review Focus #5):keyed 13 连发(超匿名 12/min——若漏进
+    匿名桶,第 13 发即 429)全 200;随后匿名请求仍 200(keyed 流量没占
     匿名桶)。"""
     auth = _bearer("rl-excl")
-    for _ in range(7):
+    for _ in range(13):
         r = client.post("/api/query/stream", json={"ips": ["1.1.1.1"]},
                         headers=auth)
         assert r.status_code == 200

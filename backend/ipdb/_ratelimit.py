@@ -1,8 +1,9 @@
 """slowapi 限流(spec 2026-09-21 §8;Task 7,Q1-B 修正案口径)。
 
 四个桶:
-- ANON_BATCH 6/min —— 按远程地址,批量端点(query/upload stream),持合法
-  key 时豁免。
+- ANON_BATCH 12/min —— 按远程地址,批量端点(query/upload stream),持合法
+  key 时豁免。(#933:原 6/min 演示者连查即挡,2026-12-06 所有者裁松到
+  12/min;每 3 秒查一次连查 12 次落在同一固定窗内全放行,第 13 次起 429。)
 - LOOKUP_GET 30/min —— 按远程地址,单查(lookup + stix 共一个预算),持
   key 时豁免。
 - KEYED_BATCH 60/min —— 按 api_key_sub,**一个统一桶**横跨全部四个查询
@@ -18,7 +19,7 @@ exempt_when/_sub_key 读 request.state.api_key_sub 时它已就绪。
 三个查询桶用 shared_limit + 固定 scope 字符串:slowapi 默认 key_style="url"
 按**具体请求路径**分桶(/api/lookup/1.1.1.1 与 /api/lookup/8.8.8.8 是两个
 桶),路径轮换会架空"单查 30/min";固定 scope 使预算按地址/按 key 横跨
-路径与端点,才是 spec §8(单查 30、批量 6、每 key 60)的语义。
+路径与端点,才是 spec §8(单查 30、批量 12、每 key 60)的语义。
 
 灭火开关:IP_RADAR_RATELIMIT=0 关闭(默认开)。测试套件经 conftest 的
 rate_limit_off autouse fixture 默认关闭;test_ratelimit.py 逐用例重开。
@@ -28,7 +29,9 @@ import os
 from slowapi import Limiter
 from slowapi.util import get_remote_address
 
-ANON_BATCH = "6/minute"    # 匿名批量查询:按 IP
+# 12/min = #933(2026-12-06 所有者裁「约 10 次/分钟」的可实现档:每 3 秒
+# 一次连查 12 次 0 个 429,10 秒内打 30 次仍拦;防爬面保留)。
+ANON_BATCH = "12/minute"   # 匿名批量查询:按 IP
 KEYED_BATCH = "60/minute"  # keyed 统一桶:批量 + 单查 + stix
 LOOKUP_GET = "30/minute"   # 匿名单查(lookup + stix):按 IP
 LOGIN = "5/minute"         # 登录爆破:按 IP,计所有尝试
@@ -56,7 +59,8 @@ def _sub_key(request) -> str:
 
 
 def anon_batch_limit():
-    """匿名批量桶:6/min 按 IP;持合法 key 豁免(双向互斥)。"""
+    """匿名批量桶:12/min 按 IP(#933,原 6/min);持合法 key 豁免(双向
+    互斥)。"""
     return limiter.shared_limit(ANON_BATCH, scope="anon_batch",
                                 key_func=get_remote_address,
                                 exempt_when=_has_sub)
