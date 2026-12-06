@@ -21,6 +21,7 @@ from ._types import (
     _ACCUSING,
 )
 from . import _logodds as _lo
+from ._detail_summary import summarize_details
 
 
 def to_observation(
@@ -395,10 +396,19 @@ def _assess_classification(
             d["native_categories"] = list(o.native_categories)
         details.append(d)
 
+    # 详情归一汇总层(ADR 0027 决策 2;设计稿 §3 方案甲):家族词元并集、
+    # 首见最早、末见最晚在此一处算出,随 to_dict 出海;上面的逐源 details
+    # 与 malware_names 原样保留(证据不灭失)。归一规则见
+    # _detail_summary.summarize_details(占位词/前缀/时间语义全在那边)。
+    summary = summarize_details(details)
+
     return ClassificationAssessment(
         type=ctype, verdict=verdict, detected=True, confidence=confidence,
         algorithm="logodds", sources=sources, corroborated=corroborated,
         reporter_total=reporter_total, verdict_conflict=verdict_conflict,
         has_archive=has_archive,
         malware_names=malware_names, details=details,
+        detail_families=summary["detail_families"],
+        detail_first_seen=summary["detail_first_seen"],
+        detail_last_seen=summary["detail_last_seen"],
     )

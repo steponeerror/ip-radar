@@ -463,3 +463,55 @@ class TestThreatSummaryFirstHandSourceCount:
             assert badge == 0 and not flag, (pair, badge, flag)
             checked += 1
         assert checked == 12801   # C(9,2)*9 + C(9,3)*27 + C(9,4)*81 + C(3,2),自查枚举完备
+
+
+def test_to_dict_carries_detail_summary_keys_details_untouched():
+    """详情汇总三键随 to_dict 出海(详情增量票 2,ADR 0027 决策 2),
+    逐源 details 列表原样透传不改写。"""
+    from ipdb._types import LookupResult, MergedField, SourceAttribution
+    per_source = [{"source": "threatfox", "malware_name": "win.emotet",
+                   "first_seen": "2026-01-15T00:00:00Z"}]
+    ca = ClassificationAssessment(
+        type="c2-server", verdict="malicious", detected=True,
+        confidence=85, algorithm="logodds",
+        sources=[SourceAttribution("threatfox", True, 0.8, False)],
+        corroborated=False, reporter_total=0,
+        malware_names=["win.emotet"], details=per_source,
+        detail_families=["emotet"],
+        detail_first_seen="2026-01-15T00:00:00+00:00",
+        detail_last_seen="2026-02-01T00:00:00+00:00")
+    r = LookupResult(
+        ip="1.2.3.4", country=MergedField("N/A", 0, "voting", []),
+        city=MergedField("N/A", 0, "voting", []),
+        asn=MergedField("N/A", 0, "voting", []),
+        as_name=MergedField("N/A", 0, "voting", []),
+        ip_range=MergedField("N/A", 0, "voting", []),
+        is_isp=False,
+        classifications={"c2-server": ca})
+    d = r.to_dict()
+    c = d["classifications"]["c2-server"]
+    assert c["detail_families"] == ["emotet"]
+    assert c["detail_first_seen"] == "2026-01-15T00:00:00+00:00"
+    assert c["detail_last_seen"] == "2026-02-01T00:00:00+00:00"
+    assert c["details"] == per_source               # 逐源记录一个字不动
+
+
+def test_to_dict_detail_summary_defaults_when_unset():
+    """未设汇总时三键仍出海为缺省(空列表/None),与 malware_names 同例。"""
+    from ipdb._types import LookupResult, MergedField, SourceAttribution
+    ca = ClassificationAssessment(
+        type="scanner", verdict="malicious", detected=True,
+        confidence=60, algorithm="logodds",
+        sources=[SourceAttribution("a", True, 0.5, False)],
+        corroborated=False)
+    r = LookupResult(
+        ip="1.2.3.4", country=MergedField("N/A", 0, "voting", []),
+        city=MergedField("N/A", 0, "voting", []),
+        asn=MergedField("N/A", 0, "voting", []),
+        as_name=MergedField("N/A", 0, "voting", []),
+        ip_range=MergedField("N/A", 0, "voting", []),
+        is_isp=False, classifications={"scanner": ca})
+    c = r.to_dict()["classifications"]["scanner"]
+    assert c["detail_families"] == []
+    assert c["detail_first_seen"] is None
+    assert c["detail_last_seen"] is None
