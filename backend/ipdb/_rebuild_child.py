@@ -171,6 +171,11 @@ def _main(argv: list[str]) -> int:
         # 内部真实 TypeError)。
         from ipdb._sources._lmdb import set_stage_sink
         set_stage_sink(_stage)
+        # #913:物化段起点时钟,在 src.rebuild() 之前交底(接缝先例
+        # set_stage_sink 同点);用与 mat_s 计算同一个时钟 time.monotonic
+        # ——mat_s = 本点 → 提交机入口打点,即「子进程入口 → 进提交机」。
+        from ipdb._sources._lmdb import set_rebuild_origin
+        set_rebuild_origin(time.monotonic())
         params = inspect.signature(src.rebuild).parameters
         kwargs = {}
         if "progress" in params:
