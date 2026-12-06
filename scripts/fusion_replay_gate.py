@@ -6,6 +6,8 @@
   C2  单指控组 IP 新旧分数恰好相等(退化恒等,全量计数)
   C3  benign 语料(指控 IP ∩ MISP warning lists 云/CDN/DNS 基础设施)
       分数 ≥70 占比:新 ≤ 旧(良性误报不升高)
+      (2026-12-06 起登记「已知预存红」正式豁免,ADR 0025;豁免判定
+      见 c3_exempt_state / gate_rc_c3_exempt——触发线越线即回真红)
   C4  Spearman ρ(分数 × dedup 后独立指控源数):新 ≥ 旧(佐证区分度不下降)
   C5  半衰期表位移(#543 §3.4,票 B):同一份语料的指控池按「空表 / 当前表」
       各算一遍 Σ系数 → 分数;判据三条——①池里没有带时间证据的地址分数
@@ -73,6 +75,15 @@ _ACCUSING = frozenset({"malicious", "suspicious"})
 # C3 阈值（判据给定）与次级观察阈值
 C3_THRESHOLD = 70
 C3_THRESHOLD_HI = 90
+
+# C3「已知预存红」豁免参数(ADR 0025,票 #903;2026-12-06 所有者裁):
+# 抽样判定线(决策 4)与豁免失效触发线(决策 5)。依据 = 2026-10-04
+# movers 画像(新晋良性 99.96% 为 k≥2 多源佐证、材料性 0.00128%、
+# 下行穿越 0),画像前提(跨组池化规则、良性 provider 名单)变了豁免
+# 随之作废。
+C3_SAMPLING_MIN_N = 10_000    # 良性语料 n < 10,000 即视为抽样,只报不判
+C3_EXEMPT_TRIGGER_PP = 0.5    # 差值连续两轮 > 0.5pp 触发豁免失效
+C3_EXEMPT_ADR = "ADR 0025"    # 豁免出处统一拼写(尾行与门报告共用)
 
 
 def old_rule(result) -> int:
@@ -333,6 +344,116 @@ def gate_rc(c2_pass, c2_strict_n, c2_loose_n, c3_pass, c4_pass,
     if insufficient_legs:
         return 2, fail_legs, insufficient_legs
     return 0, fail_legs, insufficient_legs
+
+
+def c3_exempt_triggers(delta_pp, down_crossings, prev_delta_pps):
+    """C3 豁免失效触发机检(ADR 0025 决策 5,票 #903,纯函数),可机检
+    两条:
+
+    - 下行穿越(old ≥70 > new,fail2ban 退封方向)> 0;
+    - 差值连续两轮 > C3_EXEMPT_TRIGGER_PP:prev_delta_pps = 边车 JSON
+      里的历史差值(时间序,末位 = 上一轮);无历史时只按本轮判,单轮
+      越线不触发(2026-10-04 画像时全量差值 0.14–0.17pp,单轮越线
+      无历史佐证不足以判「连续两轮」)。
+
+    「动跨组谱系去重 / 良性 provider 选角或阈值」这类代码变更不可机检,
+    触发豁免重估须人工(ADR 0025 决策 5 原文),本函数不判。返回触发
+    名单(空 = 无触发)。"""
+    out = []
+    if down_crossings > 0:
+        out.append(f"下行穿越 {down_crossings} 个(fail2ban 退封方向)")
+    if (delta_pp is not None and delta_pp > C3_EXEMPT_TRIGGER_PP
+            and prev_delta_pps and prev_delta_pps[-1] > C3_EXEMPT_TRIGGER_PP):
+        out.append(f"差值连续两轮 >{C3_EXEMPT_TRIGGER_PP:g}pp")
+    return out
+
+
+def c3_exempt_state(benign_n, c3_pass, delta_pp, down_crossings, prev_delta_pps):
+    """C3「已知预存红」豁免判定(ADR 0025 决策 1/4/5;票 #903,纯函数)。
+
+    背景:C3 判据(良性误报不升高)与融合「跨组佐证计入分数」的设计
+    目标方向相反,自门诞生(2026-10-04)首跑起恒红、全量差值稳定
+    0.14–0.17pp 无新退化;2026-12-06 所有者裁登记为已知预存红正式
+    豁免。判据文本不改——它仍是报警器,触发即回真红:
+
+    - 抽样(良性语料 n < C3_SAMPLING_MIN_N)→ 只报不判:单 IP 粒度
+      0.074pp 而系统差约 0.15pp,判值随机翻面(12-01 假 PASS 34 vs 34
+      → 12-05 FAIL 44 vs 45),rc 侧按「无失效触发」处理(决策 4);
+    - 失效触发(可机检两条,经 c3_exempt_triggers)→ 豁免失效,
+      C3 回真红回主人桌(决策 5)。
+
+    返回 dict:sampling(是否抽样跑)/ judged(是否判定;抽样 = False
+    = 只报不判)/ exempted(C3 真红且非抽样且无触发,对应 rc 豁免
+    分支)/ triggers(失效触发名单)。"""
+    sampling = 0 < benign_n < C3_SAMPLING_MIN_N
+    triggers = ([] if sampling
+                else c3_exempt_triggers(delta_pp, down_crossings, prev_delta_pps))
+    return {
+        "sampling": sampling,
+        "judged": not sampling,
+        "exempted": c3_pass is False and not sampling and not triggers,
+        "triggers": triggers,
+    }
+
+
+def c3_verdict_line(state, benign_n):
+    """门报告「门裁决」节的 C3 行(ADR 0025 决策 3:机读标记
+    `known_pre_existing_red` + 读数旁注明依据;决策 4:抽样行「抽样
+    读数,不判定」)。C3 不在豁免语义覆盖内(全量且无触发且非红)时
+    返回空串(不添行)。"""
+    if state["sampling"]:
+        return (f"- C3: 抽样读数,不判定(良性语料 n={benign_n:,} < "
+                f"{C3_SAMPLING_MIN_N:,};{C3_EXEMPT_ADR} 决策 4)")
+    if state["triggers"]:
+        return (f"- C3: 真红,豁免失效触发({C3_EXEMPT_ADR} 决策 5):"
+                + "、".join(state["triggers"]) + " —— 回主人桌")
+    if state["exempted"]:
+        return (f"- C3: `known_pre_existing_red`(依据 {C3_EXEMPT_ADR})"
+                "—— 已知预存红,豁免")
+    return ""
+
+
+def gate_rc_c3_exempt(c2_pass, c2_strict_n, c2_loose_n, c3_pass, c4_pass,
+                      c5_pass, c5_n, c3_benign_n, c3_delta_pp,
+                      c3_down_crossings, c3_prev_delta_pps):
+    """rc 聚合 + C3 豁免(ADR 0025 决策 3;票 #903)= gate_rc 之上的
+    C3 感知层,main() 换用本函数;gate_rc 本体不动(纯聚合语义保持,
+    既有用例钉住)。规则:
+
+    - 只有 C3 一条腿红、且无失效触发 → rc 0,尾行「C3 已知预存红,
+      豁免(ADR 0025)」;
+    - C3 之外的腿红 → rc 照旧非 0(与现行一致);
+    - C3 伴随失效触发 → C3 算真红,rc 非 0,尾行写明触发的是哪一条
+      (触发即使 c3_pass=True 也回真红:豁免前提 = 2026-10-04 画像,
+      画像前提破了豁免即失效,ADR 0025 决策 5);
+    - 抽样(n < C3_SAMPLING_MIN_N)C3 红不算红也不算绿,rc 侧按
+      「无失效触发」处理(决策 4),尾行注明只报不判。
+
+    返回 (rc, fail_legs, insufficient_legs, tail);tail = 门裁决尾行
+    文字(空串 = 无附加说明)。"""
+    rc, fail_legs, insuff = gate_rc(
+        c2_pass=c2_pass, c2_strict_n=c2_strict_n, c2_loose_n=c2_loose_n,
+        c3_pass=c3_pass, c4_pass=c4_pass, c5_pass=c5_pass, c5_n=c5_n)
+    state = c3_exempt_state(c3_benign_n, c3_pass, c3_delta_pp,
+                            c3_down_crossings, c3_prev_delta_pps)
+    tail = ""
+    if state["sampling"] and c3_pass is False:
+        fail_legs = [leg for leg in fail_legs if leg != "C3"]
+        rc = 1 if fail_legs else (2 if insuff else 0)
+        tail = (f"C3 抽样读数,不判定(n={c3_benign_n:,} < "
+                f"{C3_SAMPLING_MIN_N:,};{C3_EXEMPT_ADR} 决策 4)")
+        return rc, fail_legs, insuff, tail
+    if state["triggers"] and "C3" not in fail_legs:
+        fail_legs = fail_legs + ["C3"]
+        rc = 1
+    if state["exempted"] and fail_legs == ["C3"]:
+        rc = 0
+        fail_legs = []
+        tail = f"C3 已知预存红,豁免({C3_EXEMPT_ADR})"
+    elif "C3" in fail_legs and state["triggers"]:
+        tail = (f"C3 真红,豁免失效触发: {'、'.join(state['triggers'])}"
+                f"({C3_EXEMPT_ADR} 决策 5)")
+    return rc, fail_legs, insuff, tail
 
 
 def main() -> int:
@@ -648,6 +769,8 @@ def main() -> int:
     c3_rate_old = benign_ge70_old / benign_n if benign_n else None
     c3_rate_new = benign_ge70_new / benign_n if benign_n else None
     c3_pass = None if benign_n == 0 else (c3_rate_new <= c3_rate_old)
+    c3_delta_pp = (None if c3_rate_old is None or c3_rate_new is None
+                   else (c3_rate_new - c3_rate_old) * 100)
     c4_pass = None if (rho_old != rho_old or rho_new != rho_new) else (rho_new >= rho_old)
     # ── C5 判据(#543 §3.4)──
     only_shortens = all(v <= _lo.DEFAULT_HALF_LIFE_DAYS
@@ -665,10 +788,41 @@ def main() -> int:
     c5_pass = c5_leg_pass(c5_nail_pass, c5_benign_pass, c5_up_pass)
     # rc 聚合(#193 C5):判据→退出码单源(0=全绿/1=真 FAIL/2=语料不足);
     # 空/半空语料=vacuous PASS 不得冒充绿(评审D P1-1 空语料下限护栏)
-    rc, fail_legs, insufficient_legs = gate_rc(
+    # C3 豁免历史边车(ADR 0025 决策 5:「差值连续两轮 > 0.5pp」要历史;
+    # 存报告同目录 replay-gate-c3-history.json,每次跑追加本轮差值;
+    # 无 --report 时无边车 = 无历史判,单轮越线不触发。读写均 fail-soft,
+    # 坏边车/写失败不挡门,读数仍在报告里)。代码侧不可机检的失效触发
+    # (动跨组谱系去重 / 良性 provider 选角或阈值)见 c3_exempt_triggers
+    # 注释,须人工对照 ADR 0025 决策 5。
+    c3_history_path = (Path(args.report).resolve().parent
+                       / "replay-gate-c3-history.json" if args.report else None)
+    c3_history: list[dict] = []
+    if c3_history_path is not None:
+        try:
+            loaded = json.loads(c3_history_path.read_text(encoding="utf-8"))
+            c3_history = [{"ts": str(e.get("ts")), "delta_pp": float(e["delta_pp"])}
+                          for e in loaded if isinstance(e, dict)]
+        except (OSError, ValueError, TypeError, AttributeError):
+            c3_history = []                       # 坏边车按无历史判
+    c3_prev_delta_pps = [e["delta_pp"] for e in c3_history]
+    rc, fail_legs, insufficient_legs, c3_tail = gate_rc_c3_exempt(
         c2_pass=c2_pass, c2_strict_n=c2_strict_n, c2_loose_n=c2_loose_n,
         c3_pass=c3_pass, c4_pass=c4_pass,
-        c5_pass=c5_pass, c5_n=c5_n_pooled)
+        c5_pass=c5_pass, c5_n=c5_n_pooled,
+        c3_benign_n=benign_n, c3_delta_pp=c3_delta_pp,
+        c3_down_crossings=n_movers_down, c3_prev_delta_pps=c3_prev_delta_pps)
+    c3_state = c3_exempt_state(benign_n, c3_pass, c3_delta_pp,
+                               n_movers_down, c3_prev_delta_pps)
+    if c3_delta_pp is not None and c3_history_path is not None:
+        try:
+            c3_history.append({"ts": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+                               "delta_pp": round(c3_delta_pp, 4)})
+            c3_history_path.parent.mkdir(parents=True, exist_ok=True)
+            c3_history_path.write_text(
+                json.dumps(c3_history, ensure_ascii=False, indent=1),
+                encoding="utf-8")
+        except OSError:
+            pass                                  # fail-soft:边车写失败不挡门
 
     def bucket(h: list[int]) -> list[int]:
         return [sum(h[b * 10:(b + 1) * 10]) for b in range(11)]  # 0-9,...,90-99,100
@@ -697,6 +851,10 @@ def main() -> int:
         "C3": {"benign_n": benign_n, "ge70_old": benign_ge70_old,
                "ge70_new": benign_ge70_new,
                "rate_old": c3_rate_old, "rate_new": c3_rate_new,
+               "delta_pp": None if c3_delta_pp is None else round(c3_delta_pp, 4),
+               "sampling": c3_state["sampling"],
+               "exempted": c3_state["exempted"],
+               "exempt_triggers": c3_state["triggers"],
                "ge90_old": benign_ge90_old, "ge90_new": benign_ge90_new,
                "pass": c3_pass},
         "C4": {"rho_old": None if rho_old != rho_old else round(rho_old, 6),
@@ -724,7 +882,8 @@ def main() -> int:
                      "dump": args.dump_movers or None},
         "k_hist_top": dict(sorted(k_hist.items(), key=lambda kv: -kv[1])[:8]),
         "gate": {"rc": rc, "fail_legs": fail_legs,
-                 "insufficient_legs": insufficient_legs},
+                 "insufficient_legs": insufficient_legs,
+                 "c3_tail": c3_tail},
     }
 
     # ── Markdown 报告 ──
@@ -764,14 +923,20 @@ def main() -> int:
     if c2_examples:
         lines.append(f"- 失配样例: {json.dumps(c2_examples, ensure_ascii=False)}")
     lines.append("")
-    lines.append("### C3 benign 语料 ≥70 占比 新≤旧 —— "
-                 + ("**PASS**" if c3_pass else "**FAIL**" if c3_pass is not None else "**N/A(空语料)**"))
+    c3_head = ("**PASS**" if c3_pass else "**FAIL**" if c3_pass is not None
+               else "**N/A(空语料)**")
+    if c3_state["sampling"]:
+        c3_head = (f"**抽样读数,不判定(n={benign_n:,} < {C3_SAMPLING_MIN_N:,};"
+                   f"{C3_EXEMPT_ADR} 决策 4)**")
+    lines.append(f"### C3 benign 语料 ≥70 占比 新≤旧 —— " + c3_head)
     lines.append(f"- benign 语料 = 指控 IP ∩ MISP warning lists 云/CDN/DNS provider "
                  f"（口径同 `_eval.benign`/`_eval/config.IP_WARNINGLISTS`，{len(providers)} 个 provider；")
     lines.append("  区间包含经折叠区间数组+bisect，与库 slow_search 对拍同语义）")
     lines.append(f"- 语料量: {benign_n:,};≥70:旧 {benign_ge70_old:,}({pct(c3_rate_old)})"
                  f" vs 新 {benign_ge70_new:,}({pct(c3_rate_new)})")
     lines.append(f"- 次级观察 ≥{C3_THRESHOLD_HI}:旧 {benign_ge90_old:,} vs 新 {benign_ge90_new:,}")
+    lines.append(f"- 下行穿越(old ≥70 > new,退封方向;豁免失效触发线之一,{C3_EXEMPT_ADR} 决策 5): "
+                 f"{n_movers_down:,}(应 0)")
     if benign_n:
         lines.append("- provider 分布: " + ", ".join(
             f"{p}={c:,}(新≥70: {benign_ge70_new_prov.get(p, 0):,})"
@@ -821,9 +986,13 @@ def main() -> int:
     lines.append("")
     lines.append("### 门裁决(#193 评审D P1-1 rc 机检化)")
     lines.append("")
+    c3_line = c3_verdict_line(c3_state, benign_n)
+    if c3_line:
+        lines.append(c3_line)
     lines.append(f"- **rc={rc}**(0=全 PASS 且语料充分 / 1=真 FAIL / 2=语料不足)"
                  f";FAIL 腿: {fail_legs or '无'};语料不足腿: {insufficient_legs or '无'}"
-                 ";真 FAIL 优先于语料不足")
+                 ";真 FAIL 优先于语料不足"
+                 + (f";尾行:{c3_tail}" if c3_tail else ""))
     lines.append("")
     lines.append("## 分数直方图(10 分桶,指控并集)")
     lines.append("")
@@ -868,11 +1037,13 @@ def main() -> int:
     ) if x)
     log(f"完成: {elapsed:,.0f}s | VmHWM {hwm_kb/1e6:.2f}GB | "
         f"C2={'PASS' if c2_pass else 'FAIL'} "
-        f"C3={'PASS' if c3_pass else 'FAIL' if c3_pass is not None else 'N/A'} "
+        f"C3={'PASS' if c3_pass else 'FAIL' if c3_pass is not None else 'N/A'}"
+        + ("(抽样不判)" if c3_state["sampling"] else "") + " "
         f"C4={'PASS' if c4_pass else 'FAIL' if c4_pass is not None else 'N/A'} "
         f"C5={'PASS' if c5_pass else 'FAIL' if c5_pass is not None else 'N/A'} "
         f"| 门裁决 rc={rc}"
-        + (f"({why})" if why else ""))
+        + (f"({why})" if why else "")
+        + (f" | {c3_tail}" if c3_tail else ""))
     return rc
 
 

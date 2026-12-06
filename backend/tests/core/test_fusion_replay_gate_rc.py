@@ -270,3 +270,114 @@ def test_c2_ledger_mutation_counting_timed_as_bad_is_red():
     """变异钉子(#804 设计「方案甲的门」变异②):分账把带时间的也计
     bad → 本用例红。"""
     assert fusion_replay_gate.c2_ledger(True, 70, 80, True) != "bad"
+
+
+# ── #903 C3「已知预存红」豁免(ADR 0025 定稿;票 #903)──
+# 背景:C3 判据(良性误报不升高)与融合跨组池化设计目标方向相反,
+# 自门诞生首跑起恒红、全量差值稳定 0.14–0.17pp;豁免是条件的——
+# 下行穿越 > 0 / 差值连续两轮 > 0.5pp / 抽样只报不判,判定全在
+# c3_exempt_state / c3_exempt_triggers / gate_rc_c3_exempt 三个纯函数。
+
+
+def test_gate_rc_c3_only_red_exempted_is_zero():
+    """只有 C3 一条腿红 + 全量语料 + 无失效触发 → rc 0 + 尾行豁免
+    (ADR 0025 决策 1/3)。合成输入,不跑全量门。"""
+    rc, fails, insuff, tail = fusion_replay_gate.gate_rc_c3_exempt(
+        c2_pass=True, c2_strict_n=100, c2_loose_n=100,
+        c3_pass=False, c4_pass=True, c5_pass=True, c5_n=100,
+        c3_benign_n=829102, c3_delta_pp=0.15,
+        c3_down_crossings=0, c3_prev_delta_pps=[0.14])
+    assert rc == 0 and fails == [] and insuff == []
+    assert "豁免(ADR 0025)" in tail
+
+
+def test_gate_rc_c3_red_with_down_crossings_is_real_red():
+    """C3 红 + 下行穿越 1 → 豁免失效,rc 非 0,尾行点名「下行穿越」
+    (ADR 0025 决策 5 可机检触发之一)。"""
+    rc, fails, _, tail = fusion_replay_gate.gate_rc_c3_exempt(
+        c2_pass=True, c2_strict_n=100, c2_loose_n=100,
+        c3_pass=False, c4_pass=True, c5_pass=True, c5_n=100,
+        c3_benign_n=829102, c3_delta_pp=0.15,
+        c3_down_crossings=1, c3_prev_delta_pps=[0.14])
+    assert rc != 0 and fails == ["C3"]
+    assert "下行穿越" in tail
+
+
+def test_gate_rc_c3_delta_two_rounds_needs_history():
+    """差值触发要「连续两轮」:本轮 0.6pp 但历史末轮未越线(此处历史
+    一轮 0.15pp)→ 不触发,rc 0;边车里上一轮也 0.6pp → 触发,rc 非 0
+    (无历史时单轮越线同样不触发,由下一用例覆盖)。"""
+    kw = dict(c2_pass=True, c2_strict_n=100, c2_loose_n=100,
+              c3_pass=False, c4_pass=True, c5_pass=True, c5_n=100,
+              c3_benign_n=829102, c3_delta_pp=0.6, c3_down_crossings=0)
+    rc, fails, _, _ = fusion_replay_gate.gate_rc_c3_exempt(
+        **kw, c3_prev_delta_pps=[0.15])
+    assert rc == 0 and fails == []
+    rc, fails, _, tail = fusion_replay_gate.gate_rc_c3_exempt(
+        **kw, c3_prev_delta_pps=[0.6])
+    assert rc != 0 and fails == ["C3"] and "连续两轮" in tail
+
+
+def test_gate_rc_c3_delta_first_breach_without_history_not_triggered():
+    """无历史(边车不存在/首轮)时只按本轮判,单轮 0.6pp 不触发
+    (ADR 0025 决策 5 原文口径)。"""
+    rc, fails, _, _ = fusion_replay_gate.gate_rc_c3_exempt(
+        c2_pass=True, c2_strict_n=100, c2_loose_n=100,
+        c3_pass=False, c4_pass=True, c5_pass=True, c5_n=100,
+        c3_benign_n=829102, c3_delta_pp=0.6,
+        c3_down_crossings=0, c3_prev_delta_pps=[])
+    assert rc == 0 and fails == []
+
+
+def test_gate_rc_c3_sampled_red_reported_not_judged():
+    """抽样(n=1,349 < 10,000)C3 红 → 不算红也不算绿:rc 0,尾行与
+    门裁决 C3 行都写「抽样读数,不判定」(ADR 0025 决策 4:单 IP 粒度
+    0.074pp < 系统差 0.15pp,判值掷硬币)。"""
+    rc, fails, insuff, tail = fusion_replay_gate.gate_rc_c3_exempt(
+        c2_pass=True, c2_strict_n=100, c2_loose_n=100,
+        c3_pass=False, c4_pass=True, c5_pass=True, c5_n=100,
+        c3_benign_n=1349, c3_delta_pp=0.074,
+        c3_down_crossings=0, c3_prev_delta_pps=[])
+    assert rc == 0 and fails == [] and insuff == []
+    assert "抽样读数,不判定" in tail
+    state = fusion_replay_gate.c3_exempt_state(1349, False, 0.074, 0, [])
+    assert state["sampling"] and not state["judged"] and not state["exempted"]
+    line = fusion_replay_gate.c3_verdict_line(state, 1349)
+    assert "抽样读数,不判定" in line
+
+
+def test_gate_rc_c3_green_other_leg_red_unchanged():
+    """C3 绿 + 别的腿红 → rc 照旧非 0(现行行为不变,豁免不外溢)。"""
+    rc, fails, _, tail = fusion_replay_gate.gate_rc_c3_exempt(
+        c2_pass=False, c2_strict_n=100, c2_loose_n=100,
+        c3_pass=True, c4_pass=True, c5_pass=True, c5_n=100,
+        c3_benign_n=829102, c3_delta_pp=-0.1,
+        c3_down_crossings=0, c3_prev_delta_pps=[0.14])
+    assert rc == 1 and fails == ["C2"] and tail == ""
+
+
+def test_gate_rc_c3_down_crossings_alarms_even_when_rate_green():
+    """下行穿越即使占比判值仍绿也回真红:豁免前提 = 2026-10-04 画像
+    (下行穿越 0),画像破了豁免即失效,占位数字(0.14pp 历史)不救
+    (ADR 0025 决策 5)。"""
+    rc, fails, _, tail = fusion_replay_gate.gate_rc_c3_exempt(
+        c2_pass=True, c2_strict_n=100, c2_loose_n=100,
+        c3_pass=True, c4_pass=True, c5_pass=True, c5_n=100,
+        c3_benign_n=829102, c3_delta_pp=0.1,
+        c3_down_crossings=2, c3_prev_delta_pps=[0.14])
+    assert rc == 1 and fails == ["C3"] and "下行穿越" in tail
+
+
+def test_c3_verdict_line_marks_known_pre_existing_red():
+    """门报告渲染:只有 C3 红且无触发时,门裁决 C3 行带机读标记
+    `known_pre_existing_red` 与「ADR 0025」(ADR 0025 决策 3)。"""
+    state = fusion_replay_gate.c3_exempt_state(
+        829102, False, 0.15, 0, [0.14])
+    line = fusion_replay_gate.c3_verdict_line(state, 829102)
+    assert "known_pre_existing_red" in line and "ADR 0025" in line
+
+
+def test_c3_verdict_line_full_corpus_green_is_empty():
+    """全量且 C3 绿(无触发)不在豁免语义覆盖内,门裁决不添 C3 行。"""
+    state = fusion_replay_gate.c3_exempt_state(829102, True, -0.1, 0, [0.14])
+    assert fusion_replay_gate.c3_verdict_line(state, 829102) == ""
