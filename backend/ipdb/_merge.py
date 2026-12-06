@@ -207,8 +207,21 @@ class NamingAuthority:
         if self.context_fields and len(valid) == 1:
             w_extra = ((context.get("field_extras") or {})
                        .get(self.field, {}).get(best.source) or {})
-            ctx = {k: w_extra[k] for k in self.context_fields
-                   if k in w_extra} or None
+            # 值形归一(详情增量 1,2026-12-06,brief-t1):descr 类属性在
+            # 纪元里恒为 str(rir_abuse._iter_objects 单值取首见非空),但
+            # 通道按白名单键防御两形:list/tuple → 保序 "; " 连成一行展示;
+            # 空串/仅空白当没有(宁少算)。
+            ctx = {}
+            for k in self.context_fields:
+                if k not in w_extra:
+                    continue
+                v = w_extra[k]
+                if isinstance(v, (list, tuple)):
+                    v = "; ".join(str(x) for x in v)
+                if isinstance(v, str) and not v.strip():
+                    continue
+                ctx[k] = v
+            ctx = ctx or None
         # 单源 conf=r 公理:r=.825 → 83;Python round() 是银行家取整(82.5→82),
         # 故 half-up(同 FactualVoting conf 口径)。grill Q3 2026-10-11 裁决:
         # 只统一 NamingAuthority;assertion_confidence/LogOddsVoting 的 round() 不动。

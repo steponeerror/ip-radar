@@ -7,6 +7,9 @@
 
 ### 新增 Added
 
+  - **滥用联系人下挂行加注册描述 descr(详情增量第 1 票)**:`abuse_contact` 融合策略的下挂行白名单(`_registry.py` context_fields)加 `descr`——rir_abuse 的网段注册描述今天随 extra 进纪元(65,210 条携带)但无出口;单证人规则不变(证人 ≥2 时 context 恒 None),白名单外键(mnt_by)照旧不透传。值形归一在通道层:`list/tuple` 保序 `"; "` 连一行展示、空串/仅空白当没有(纪元里今天恒为 str,rir_abuse 取首见非空单值);前端 `ABUSE_CTX` 同步加一行,中文「注册描述」/英文「Registry description」。STIX 仍不带(下挂行本就不进)。测试:merge 层白名单透传/列表连行/空白当无/多证人守卫四条 + lookup 端到端 to_dict 一条;变异:白名单去 descr → 端到端红。patch 基线 191 不变。
+  - **Abuse-contact sub-lines gain the registry description `descr` (detail-increment ticket 1)**: the `abuse_contact` strategy's context whitelist (`_registry.py` context_fields) now includes `descr` — the rir_abuse network description rides `extra` into the epoch today (65,210 records carry it) with no outlet; the single-witness rule is unchanged (context stays `None` when witnesses ≥ 2) and out-of-whitelist keys (mnt_by) still never pass. Value normalization lives in the channel: `list/tuple` joins in order with `"; "`, empty/whitespace-only strings count as absent (the epoch holds plain strings today — rir_abuse keeps the first non-empty single value); the frontend `ABUSE_CTX` gains the matching row, 中文「注册描述」/ English "Registry description". STIX still omits it (sub-lines never enter STIX). Tests: four merge-layer cases (whitelist passthrough / list join / blank-as-absent / multi-witness guard) plus one lookup end-to-end through `to_dict()`; mutation: dropping `descr` from the whitelist turns the end-to-end case red. Patch baseline stays 191.
+
   - **rir_abuse 下载守卫:滥用邮箱打码占多数即判镜像打码、保留旧文件(C7 撤回后立)**:APNIC 公开镜像的
     abuse-mailbox 实测 100% 是 `********`(role.gz 18,692 条、irt.gz 34,916 条),并入会往单证人权威槽灌假值;
     新守卫在对象数 / role 数之外加第三道:带 abuse-mailbox 的 role 里不含 `@` 或含 `*` 的过半 → 这家按失败处理。

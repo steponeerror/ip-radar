@@ -487,6 +487,7 @@
   "ipDetail.abuseContact": "Abuse Contact",
   "ipDetail.abuseCtx.name": "Contact",
   "ipDetail.abuseCtx.notify": "Notify",
+  "ipDetail.abuseCtx.descr": "Registry description",
   "ipDetail.abuseCtx.created": "Registered",
   "ipDetail.abuseCtx.modified": "Last Maintained",
   "ipDetail.orgName": "Registered Org",
