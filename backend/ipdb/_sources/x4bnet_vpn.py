@@ -65,8 +65,11 @@ class X4BNetVPNSource(IpListSource):
                 f"x4bnet ipv6 fetch failed: {e} — keeping existing join file")
             # #880:尾摘随家名记入(last_partial_errors 每轮覆写)。v4
             # 分支自 #922 起同样记入(旧注「任务面不吃 partial,故只记
-            # v6 这路」的口径已随 #916/#920 逐家落卷过时)。
-            self.last_partial_errors = {"v6": error_tail(e)}
+            # v6 这路」的口径已随 #916/#920 逐家落卷过时)。#927:尾摘
+            # 与 v4 分支同口径先过 redact_url_in_text(异常串可能带完整
+            # 下载 URL;消费端再脱敏一遍,幂等,无副作用)。
+            self.last_partial_errors = {
+                "v6": error_tail(redact_url_in_text(str(e)))}
             self.last_partial_failure = ["v6"]
             return
         self.last_partial_failure = []
