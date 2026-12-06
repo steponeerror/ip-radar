@@ -344,6 +344,59 @@ def test_single_lookup_cached_object_untouched_by_routes(scoped_registry,
     assert orjson.dumps(after.to_dict()) == before   # 路由未改对象
 
 
+# ── GET /api/lookup:缓存键归一化、回显保留原串(#940)──
+
+def test_single_lookup_cache_key_normalizes_spelling(scoped_registry, monkeypatch):
+    """#940:同一地址两种写法连查(大小写/补零)共占一条缓存 —— 底层
+    _registry.lookup(公开名打桩)只被调一次;对外回显保留各自请求原串
+    (owner 裁 ①:只归一化键,回显不变)。2001:DB8::/32 是保留段,单查
+    GET 路由对 reserved 结果照回 200,正好隔离掉数据面、只钉键与回显。"""
+    calls = []
+    real = reg.default.lookup
+
+    def spy(ip, allowed_sources=None):
+        calls.append(ip)
+        return real(ip, allowed_sources)
+
+    monkeypatch.setattr(reg, "lookup", spy)
+    client = TestClient(main.app)
+    web = {"Origin": "https://testserver"}
+    r1 = client.get("/api/lookup/2001:DB8::1", headers=web)
+    r2 = client.get("/api/lookup/2001:db8:0000::1", headers=web)
+    assert r1.status_code == r2.status_code == 200
+    assert calls == ["2001:db8::1"]      # 两种写法归一到同一个键,只算一次
+    assert r1.json()["ip"] == "2001:DB8::1"          # 回显各自请求原串
+    assert r2.json()["ip"] == "2001:db8:0000::1"
+
+
+def test_single_lookup_stix_observable_echoes_request_spelling(scoped_registry,
+                                                               monkeypatch):
+    """#940:STIX 导出的 observable 值是本次请求串,不是缓存里首次算出的
+    规范形式 —— 路由在导出前 dataclasses.replace 浅拷贝改 ip,不碰共享
+    缓存对象。"""
+    client = TestClient(main.app)
+    web = {"Origin": "https://testserver"}
+    r1 = client.get("/api/lookup/2606:4700::1111", headers=web)
+    assert r1.status_code == 200
+    r2 = client.get(
+        "/api/lookup/2606:4700:0000:0000:0000:0000:0000:1111/stix", headers=web)
+    assert r2.status_code == 200
+    scos = [o for o in r2.json()["objects"] if o["type"] == "ipv6-addr"]
+    assert scos
+    assert all(o["value"] == "2606:4700:0000:0000:0000:0000:0000:1111"
+               for o in scos)
+
+
+def test_single_lookup_accepts_scope_id(scoped_registry):
+    """#940 边界:带 scope-id 的地址仍能查(行为不变)—— Python ≥3.9 的
+    ip_address 能解析 fe80::1%eth0,compressed 保留 %eth0 进键,回显原串。"""
+    client = TestClient(main.app)
+    web = {"Origin": "https://testserver"}
+    r = client.get("/api/lookup/fe80::1%25eth0", headers=web)
+    assert r.status_code == 200
+    assert r.json()["ip"] == "fe80::1%eth0"
+
+
 # ── R2 修波 F1：web 身份读侧私源过滤（陈旧授予焊死）──
 
 def test_web_identity_filters_stale_private_grants(scoped_registry, key_env,

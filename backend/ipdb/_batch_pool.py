@@ -5,6 +5,7 @@ compute_layout() apportions a total process budget P between N uvicorn workers
 (parallelism within one big batch). Constants are measurement-calibrated; see
 docs/superpowers/specs/2026-08-06-batch-process-pool-design.md.
 """
+import ipaddress
 import json
 import logging
 import os
@@ -182,8 +183,17 @@ def single_lookup(ip: str,
     套键 (ip, epoch_fp, allowed) 与新鲜度语义。纪元失效无显式「变了就清」
     调用点 —— 批次路径本就靠 epoch_fp 进键失效(_epoch_fingerprint:任一
     离线源换纪元 / 注册表版本变化 / 5 分钟时间桶滚动 → 新键,旧条目在
-    LRU 里自然不可达);单查每次现算指纹传入,即自动继承同一失效语义。"""
-    return _cached_lookup(ip, _epoch_fingerprint(), allowed)
+    LRU 里自然不可达);单查每次现算指纹传入,即自动继承同一失效语义。
+
+    #940:缓存键归一化 —— 同一地址的不同写法(大小写/补零/:: 位置)共占
+    一条,与批次侧 expand_inputs 的归一口径对齐;路由层已用同一个解析器
+    (ipaddress.ip_address)校验过,这里不会抛。带 scope-id 的形式如
+    fe80::1%eth0:Python ≥3.9 的 ip_address 能解析,compressed 保留 %eth0。
+    响应里的 ip 回显由路由保留请求原串(owner 裁 2026-12-06,#940 裁①:
+    只归一化键,回显不变)—— 缓存对象的 ip 字段是「首次算出时的规范形式」,
+    不能直接当回显。"""
+    key_ip = ipaddress.ip_address(ip).compressed
+    return _cached_lookup(key_ip, _epoch_fingerprint(), allowed)
 
 
 # ── 查询路径并行(#619,任务书 docs/reports/2026-11-29-lookup-parallel)──

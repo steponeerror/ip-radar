@@ -1,4 +1,5 @@
 import asyncio
+import dataclasses
 import ipaddress
 import json
 import logging
@@ -1250,7 +1251,11 @@ async def lookup_single(request: Request, ip: str):
     # LRU、同一套键与新鲜度语义);owner 裁 2026-12-06:单查允许返回缓存值。
     result = await asyncio.to_thread(_batch_pool.single_lookup, ip,
                                      _scope_fset(request))
-    return result.to_dict()
+    # #940:缓存键已归一化(见 single_lookup),缓存对象的 ip 是首次算出时
+    # 的规范形式;对外回显保留请求原串(owner 裁 ①)。
+    out = result.to_dict()
+    out["ip"] = ip
+    return out
 
 
 @app.get("/api/lookup/{ip}/stix", response_model=dict,
@@ -1277,6 +1282,9 @@ async def lookup_stix(request: Request, ip: str):
     # .error/.is_reserved,缓存对象即 LookupResult)。
     result = await asyncio.to_thread(_batch_pool.single_lookup, ip,
                                      _scope_fset(request))
+    # #940:同 lookup_single —— 缓存键归一化、导出回显本次请求串;
+    # dataclasses.replace 浅拷贝,不碰共享缓存对象。
+    result = dataclasses.replace(result, ip=ip)
     if result.error:
         raise HTTPException(400, result.error)
     if result.is_reserved:
