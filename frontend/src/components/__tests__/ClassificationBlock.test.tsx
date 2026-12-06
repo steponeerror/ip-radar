@@ -22,6 +22,16 @@ const ca: ClassificationAssessment = {
   sources: [],
 };
 
+// 详情增量票 4:汇总行 fixture(后端 _detail_summary 三键出海形状)
+const caSummary: ClassificationAssessment = {
+  ...ca,
+  // malware_names = 原始名(上方既有 chips);detail_families = 归一词元(汇总行)
+  malware_names: ["win.vidar", "elf.nymaim"],
+  detail_families: ["vidar", "nymaim"],
+  detail_first_seen: "2026-01-05T08:30:00",
+  detail_last_seen: "2026-07-12T22:01:00",
+};
+
 describe("ClassificationBlock", () => {
   it("renders Z2 header with label, verdict, and reporter_total", () => {
     renderWithI18n(<ClassificationBlock type="c2_server" ca={ca} />);
@@ -79,5 +89,50 @@ describe("ClassificationBlock", () => {
   it("omits archive badge when has_archive is false", () => {
     renderWithI18n(<ClassificationBlock type="c2_server" ca={ca} />);
     expect(screen.queryByText("incl. archive")).not.toBeInTheDocument();
+  });
+
+  // --- 详情增量票 4:汇总行(逐源行之上一条;设计稿 §5.1 方案 1)---
+
+  it("renders summary line with normalized family tokens and day-precision dates", () => {
+    renderWithI18n(<ClassificationBlock type="c2_server" ca={caSummary} />);
+    expect(screen.getByText("Families")).toBeInTheDocument();
+    // 词元 = 后端归一 token(剥前缀、小写),每个词元 chip 唯一
+    expect(screen.getByText("vidar")).toBeInTheDocument();
+    expect(screen.getByText("nymaim")).toBeInTheDocument();
+    // 到天:ISO 时刻截到日期段
+    expect(screen.getByText(/First seen — Last seen/)).toBeInTheDocument();
+    expect(screen.getByText("2026-01-05")).toBeInTheDocument();
+    expect(screen.getByText("2026-07-12")).toBeInTheDocument();
+    expect(screen.queryByText("2026-01-05T08:30:00")).not.toBeInTheDocument();
+  });
+
+  it("renders summary line above the per-source rows", () => {
+    renderWithI18n(<ClassificationBlock type="c2_server" ca={caSummary} />);
+    const summary = screen.getByText("Families").closest("div")!;
+    // 汇总行在逐源行容器之前(同一父节点的先前兄弟)
+    const rows = summary.parentElement!;
+    const children = Array.from(rows.children);
+    expect(children.indexOf(summary)).toBeLessThan(
+      children.findIndex((c) => c.textContent!.includes("otx")),
+    );
+  });
+
+  it("shows only the present side when one date is missing", () => {
+    renderWithI18n(<ClassificationBlock type="c2_server"
+      ca={{ ...ca, detail_first_seen: null, detail_last_seen: "2026-07-12T00:00:00" }} />);
+    expect(screen.getByText("2026-07-12")).toBeInTheDocument();
+    expect(screen.queryByText("—")).not.toBeInTheDocument();
+  });
+
+  it("renders nothing when all three summary keys are empty", () => {
+    renderWithI18n(<ClassificationBlock type="c2_server"
+      ca={{ ...ca, detail_families: [], detail_first_seen: null, detail_last_seen: null }} />);
+    expect(screen.queryByText("Families")).not.toBeInTheDocument();
+    expect(screen.queryByText(/First seen — Last seen/)).not.toBeInTheDocument();
+  });
+
+  it("renders nothing when summary keys absent (pre-summary payload)", () => {
+    renderWithI18n(<ClassificationBlock type="c2_server" ca={ca} />);
+    expect(screen.queryByText("Families")).not.toBeInTheDocument();
   });
 });

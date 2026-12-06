@@ -3,7 +3,7 @@ import { CircleHelp } from "lucide-react";
 import { apiFetch, isUnauthorized, type LookupResult } from "../api";
 import {
   confTextColor, VERDICT_STYLE, VERDICT_RANK, verdictLabelKey,
-  normType, classLabel, familyShort, threatSummary, SCORE_SEMANTICS,
+  normType, classLabel, threatSummary, SCORE_SEMANTICS,
   localizeScannerLabel,
 } from "./threatDisplay";
 import { useI18n } from "../i18n";
@@ -187,7 +187,11 @@ function ThreatTags({
       {keys.map((type) => {
         const ca = r.classifications[type];
         const label = classLabel(type, t);
-        const family = ca.malware_names.length > 0 ? familyShort(ca.malware_names[0]) : null;
+        // 详情增量票 4:标签列家族短名改读后端汇总第一词元(detail_families,
+        // 归一 token),不再是前端 familyShort(逐源第一条的 8 前缀表)——两份前缀表
+        // 不并,逐源行 familyShort 行为不动(主会话裁定 2026-12-06)。汇总为空(仅
+        // 占位名如 win.unknown 被后端滤除)→ 不显示短名。
+        const family = ca.detail_families?.length ? ca.detail_families[0] : null;
         const tooltip = `${label}: ${t(verdictLabelKey(ca.verdict))}, ${t("common.confidence")} ${ca.confidence}${ca.corroborated ? `, ${t("common.corroborated")}` : ""}`;
         return (
           <Tooltip key={type}>

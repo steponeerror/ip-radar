@@ -47,6 +47,33 @@ describe("IpDetailPanel", () => {
     expect(screen.getByText(/3 reporters/)).toBeInTheDocument();
   });
 
+  // 详情增量票 4:跨组最早首见/最晚末见小字,放威胁明细块标题旁
+  it("renders cross-group earliest first seen / latest last seen beside the section title", () => {
+    const withDates: LookupResult = {
+      ...r,
+      classifications: {
+        c2_server: { ...r.classifications.c2_server,
+          detail_first_seen: "2026-01-05T08:30:00", detail_last_seen: "2026-06-01T00:00:00" },
+        malware: { type: "malware", verdict: "malicious", detected: true, confidence: 80,
+          algorithm: "corroboration", corroborated: false, reporter_total: 1,
+          verdict_conflict: false, has_archive: false, malware_names: [],
+          detail_first_seen: "2025-12-01T00:00:00", detail_last_seen: "2026-07-12T00:00:00",
+          details: [], sources: [] },
+      },
+    };
+    renderWithI18n(<IpDetailPanel r={withDates} />);
+    expect(screen.getByText(/Earliest first seen 2025-12-01/)).toBeInTheDocument();
+    expect(screen.getByText(/Latest last seen 2026-07-12/)).toBeInTheDocument();
+    // 到天:完整 ISO 时刻不上屏
+    expect(screen.queryByText(/08:30:00/)).toBeNull();
+  });
+
+  it("renders no cross-group dates when no classification carries summary keys", () => {
+    renderWithI18n(<IpDetailPanel r={r} />);
+    expect(screen.queryByText(/Earliest first seen/)).toBeNull();
+    expect(screen.queryByText(/Latest last seen/)).toBeNull();
+  });
+
   it("shows 未命中 when there are no classifications", () => {
     const clean = { ...r, classifications: {} };
     renderWithI18n(<IpDetailPanel r={clean} />);
