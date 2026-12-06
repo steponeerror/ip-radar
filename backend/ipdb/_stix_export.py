@@ -12,6 +12,7 @@ from uuid import UUID, uuid5
 # _ACCUSING 私有名跨模块借道(AS-1):指控章单一口径 —— 与 _types 顶层
 # threat_summary 同一集合;本地等义副本会漂移,借道优于复制。
 from ._types import LookupResult, _ACCUSING
+from ._detail_summary import summarize_details
 
 logger = logging.getLogger(__name__)
 
@@ -130,6 +131,39 @@ def to_stix_bundle(lr: LookupResult) -> dict | None:
     for ctype, ca in lr.classifications.items():
         if ca.verdict not in _ACCUSING:
             continue
+        # 详情汇总块 + labels(ADR 0027 决策 5 票 5;设计稿 §5.2)。只取
+        # 指控行的详情重算汇总(评审 #948 S-5:分类组三键
+        # detail_* 含存档章/informational 行,不直接复用;过滤口径与
+        # Indicator 生成同轴 = verdict ∈ _ACCUSING,2026-12-07 裁 B,
+        # 任务书原写 == "malicious" 系笔窄)。过滤后为空、或汇总三键
+        # 全空(有行但无家族无时间戳),则不加块、不加 labels。
+        summary = summarize_details(
+            [d for d in ca.details if d.get("verdict") in _ACCUSING])
+        ind_kw = {}
+        # labels 追加家族词元(归一并集已去重、按首现序;本适配器此前
+        # 不产 labels,原 labels 恒空 —— 开放词表,下游 TIP 常按 labels
+        # 检索,设计稿 §5.2)。
+        if summary["detail_families"]:
+            ind_kw["labels"] = list(summary["detail_families"])
+        if (summary["detail_families"] or summary["detail_first_seen"]
+                or summary["detail_last_seen"]):
+            parts = []
+            if summary["detail_families"]:
+                parts.append("families: " + ", ".join(
+                    summary["detail_families"]))
+            if summary["detail_first_seen"]:
+                parts.append("first seen " + summary["detail_first_seen"])
+            if summary["detail_last_seen"]:
+                parts.append("last seen " + summary["detail_last_seen"])
+            ext_ref = {"source_name": "ipradar-detail-summary",
+                       "description": "; ".join(parts)}
+            # 自定义键随 external_references 条目出海(stix2 3.0.2
+            # allow_custom 实测透传);缺则不带该键。
+            if summary["detail_first_seen"]:
+                ext_ref["first_seen"] = summary["detail_first_seen"]
+            if summary["detail_last_seen"]:
+                ext_ref["last_seen"] = summary["detail_last_seen"]
+            ind_kw["external_references"] = [ext_ref]
         indicator_type = _CLASSIFICATION_INDICATOR_TYPES.get(ctype, "unknown")
         ind = Indicator(
             name=f"IP {lr.ip} — {ctype}/{ca.verdict} ({ca.algorithm})",
@@ -162,6 +196,7 @@ def to_stix_bundle(lr: LookupResult) -> dict | None:
                 }
             },
             allow_custom=True,
+            **ind_kw,
         )
         objs.append(ind)
 
