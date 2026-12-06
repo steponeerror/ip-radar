@@ -1190,6 +1190,72 @@ def take_lane_timings() -> "dict[tuple[str, int], tuple[float, float]]":
     return timings
 
 
+# #913 物化段打点:rebuild 起点时钟。子进程框架(_rebuild_child._main)
+# 在调 src.rebuild() 之前经 set_rebuild_origin 交给本模块(接缝先例
+# set_stage_sink 同款、同一调用点接线);「物化结束、进提交机」这个边界
+# 只有提交机入口看得见——commit_dual_family 是全部覆写 rebuild 的共同
+# 尾巴(#656),rebuild_dual_family 入口盖绕过它的直调入口(修批 S-1
+# 按实情改:今日生产无直调点,_source_base.rebuild 也走 commit 入口,
+# 剩的直调只在测试/脚本)。emitted 旗标防 commit → rebuild 两级入口
+# 重复打(前者调后者,先打者赢;setter 复位)。修批 P1-1(#930 评审):
+# 起点与旗标收进线程本地 _REBUILD_T0_STATE——模块全局在并发 worker 下
+# 会串:A 设 tA,B 设 tB 并复位旗标,A 的打点算出 now − tB(少算)、B
+# 的打点被抑制(没读数);理由同 _LANE_TIMINGS。子进程不受影响:单线
+# 程,且是调 rebuild() 的同一线程。进程内车道(默认车道,修批 P1-1 起
+# 由 _tasks 进程内分支也设起点)写进线程本地槽 _LANE_MAT_S(腿账
+# _LANE_TIMINGS 二元组结构不动);子进程车道孩子在别的进程,槽对父进程
+# 不可见,父进程改从 stderr 的 materialized 行解析(_tasks.
+# _parse_materialized_timing)。打点整段 fail-soft:任何失败不挡重建。
+_REBUILD_T0_STATE = threading.local()
+_LANE_MAT_S = threading.local()
+
+
+def set_rebuild_origin(t0: float) -> None:
+    """登记本轮 rebuild 的起点时钟(#913),同时复位「本轮已打过点」
+    旗标——一次登记对应一次重建,至多一行 materialized。线程本地:
+    并发 worker 各看各的(#913 修批 P1-1,理由同 _LANE_TIMINGS)。"""
+    _REBUILD_T0_STATE.t0 = t0
+    _REBUILD_T0_STATE.emitted = False
+
+
+def _tap_materialized(name: "str | None") -> None:
+    """物化边界打点(#913):起点已设且本轮未打过 → 记 mat_s 并落一行
+    ``rebuild <名>: materialized: src=<名> mat_s=<%.3f>``(与 committed
+    行同一条 logger 输出通路;修批 S-2 docstring 补冒号,与真实行格式
+    一致)。mat_s = ``rebuild()`` 调用点前 → 进提交机入口(修批 S-3 改
+    实话:子进程车道的起点在 _rebuild_child 调 rebuild() 之前,之前的
+    解释器启动、_registry 导入、构源都留在差值里),即先物化后提交型
+    源(IpListSource/CsvSource/非流式 SourceBase)的解析段——这段此前
+    整个落在 done 行四段之外的差值里(#908 评审 P1-1);流式源
+    (single_evidence、ipinfo_lite 生成器)入口即刻到达,mat_s≈0,
+    语义诚实。"""
+    state = _REBUILD_T0_STATE
+    if getattr(state, "t0", None) is None or getattr(state, "emitted", False):
+        return
+    try:
+        import time   # 本模块 time 只在各函数体内局部导入(既有惯例)
+        mat_s = time.monotonic() - state.t0
+        state.emitted = True
+        _LANE_MAT_S.mat_s = mat_s
+        logger.info("rebuild %s: materialized: src=%s mat_s=%.3f",
+                    name, name, mat_s)
+    except Exception:            # noqa: BLE001 — 打点失败不挡重建
+        # 修批 P2-1(#930 评审):裸 pass 连 bug 一起吞(实现者自己的
+        # NameError 就是被它吞掉的);DEBUG 留痕,缺省 INFO 零噪音,
+        # 排查时开 DEBUG 可查。try 范围不收窄:取钟/减法出错同样不能炸
+        # 重建(「任何失败不挡重建」契约优先)。
+        logger.debug("rebuild %s: materialized tap failed", name,
+                     exc_info=True)
+
+
+def take_lane_mat_s() -> "float | None":
+    """取走本线程最近一次物化打点(#913),取后清;无读数返回 None
+    (不写 0 冒充)。线程本地同 _LANE_TIMINGS:并发 worker 各看各的腿。"""
+    mat_s = getattr(_LANE_MAT_S, "mat_s", None)
+    _LANE_MAT_S.mat_s = None
+    return mat_s
+
+
 DEFAULT_WRITE_MODE = LegacyWriteMode()
 
 
@@ -1926,6 +1992,11 @@ def rebuild_dual_family(records, v4_base: Path, v6_base: Path, *,
     rebuild-log.ndjson `source` 字段;直调本函数的脚本/测试可缺省(None
     → ndjson 回落库名),生产链路由 commit_dual_family 从 owner.name 取。
     """
+    # #913:绕过 commit_dual_family 的直调入口也要有物化打点(修批 S-1
+    # 按实情改:今日生产无直调点,_source_base 走 commit 入口,剩的直调
+    # 只在测试/脚本);生产链路 commit_dual_family 入口已先打,这里被
+    # 「本轮已打」旗标抑制,不会双发。source_name 直调可缺省(None)。
+    _tap_materialized(source_name)
     n4 = _converged_count(v4_base, raw)
     n6 = _converged_count(v6_base, raw)
     if n4 is None and n6 is None:
@@ -2140,6 +2211,9 @@ def commit_dual_family(owner, records, *,
     之前预取签名传入,读窗口纳入守卫;不传则各腿入口自取)。
     """
     import time
+    # #913:物化边界打点(fail-soft,见 _tap_materialized 注);源名取
+    # owner.name,与提交链 ndjson source 字段同源(#898 修批 P2-1)。
+    _tap_materialized(getattr(owner, "name", None))
     # #658 PR3a:字典化开关从 owner 身上读,调用方不再转传(忘传从注释
     # 纪律变成结构上不可能)。
     intern_payloads = bool(getattr(owner, "intern_payloads", True))

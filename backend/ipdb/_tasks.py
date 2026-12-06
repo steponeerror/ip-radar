@@ -146,6 +146,11 @@ class Task:
     _t_enqueued: float = 0.0
     _build_s: Optional[float] = None
     _commit_s: Optional[float] = None
+    # #913 物化段(诊断面,同不入 to_dict):子进程车道由父进程从
+    # materialized 行解析(_parse_materialized_timing);进程内车道经
+    # _lmdb.take_lane_mat_s()。解析不到就没有(None),done 行不追加,
+    # 不写 0 冒充读数。
+    _mat_s: Optional[float] = None
     # Idempotency guard for _settle: a terminal task can be settled from two
     # places (cancel()'s _settle and _run_task's finally _settle) when cancel
     # races dispatch. Without this flag, both calls increment batch.done (#1).
@@ -202,6 +207,34 @@ def _parse_committed_timings(lines) -> "Optional[tuple[float, float]]":
     if not builds:
         return None
     return max(builds), sum(commits)
+
+
+def _parse_materialized_timing(lines) -> "Optional[float]":
+    """从子进程 stderr 的 materialized 行(#913)解析物化段秒数:
+    ``rebuild()`` 调用点前 → 进提交机入口(修批 S-3 改实话:起点在
+    _rebuild_child 调 rebuild() 之前,之前的解释器启动、_registry 导入、
+    构源都留在差值里;commit_dual_family/rebuild_dual_family 入口打
+    点),即先物化后提交型源(IpListSource/CsvSource/非流式 SourceBase)
+    的解析段;流式源(single_evidence、ipinfo_lite 生成器)入口即刻到达,
+    mat_s≈0。字段序固定 ``materialized: src=<名> mat_s=<数>``(修批
+    S-2:docstring 补冒号,与真实行格式一致),正则认
+    `` materialized:`` 标记(与 committed 行不同标记,互不干扰);一行
+    至多一条(打点旗标本轮一次,#913),取首条。解析不到 → None(done
+    行不追加 mat_s,不写 0 冒充读数);fail-soft 契约同
+    _parse_committed_timings:stderr 是跨进程文本面,格式漂移只配降级
+    不配炸任务。数值段只收 ``\\d+(?:\\.\\d+)?`` 且后随空白/行尾(P2-2
+    同款收紧:裸 ``[\\d.]+`` 会吞 "1." 一类脏 token)。"""
+    try:
+        for ln in lines:
+            if " materialized:" not in ln:
+                continue
+            m = re.search(
+                r"materialized: src=\S+ mat_s=(\d+(?:\.\d+)?)(?:\s|$)", ln)
+            if m:
+                return float(m.group(1))
+    except Exception:                # noqa: BLE001 — 脏行只降级不炸
+        return None
+    return None
 
 
 def _append_partial_feed_rows(source_name, store, feeds, errors, elapsed_s):
@@ -1213,6 +1246,11 @@ class UpdateManager:
             parsed = _parse_committed_timings(stderr_buf)
             if parsed is not None:
                 task._build_s, task._commit_s = parsed
+            # #913:物化段从同一条 stderr 的 materialized 行解析;解析
+            # 不到就没有(None),done 行不追加,不写 0 冒充。
+            mat_s = _parse_materialized_timing(stderr_buf)
+            if mat_s is not None:
+                task._mat_s = mat_s
             return True
         # F2(#658):原截尾 [-300:] 只留最后一行——Python traceback 调用栈
         # 在前、异常在末尾,300 字常常只剩最后一行,2026-11-29 第一次事故
@@ -1228,9 +1266,11 @@ class UpdateManager:
         return False
 
     def _run_task(self, task: Task):
-        # #901:后段还用 take_lane_timings,函数体内任何位置再 import 会
-        # 把整个名字当局部变量 → 提到函数开头一次(避免 UnboundLocalError)。
-        from ._sources._lmdb import take_lane_timings
+        # #901:后段还用 take_lane_timings / take_lane_mat_s(#913 修批
+        # P1-1 起),函数体内任何位置再 import 会把整个名字当局部变量
+        # → 提到函数开头一次(避免 UnboundLocalError)。
+        from ._sources._lmdb import (take_lane_timings, take_lane_mat_s,
+                                     set_rebuild_origin)
         source = self._resolve(task.source_name)
         if source is None:
             # 防御分支,现行装配不可达(#488 评审记一笔 7,2026-11-28 查证;
@@ -1431,8 +1471,8 @@ class UpdateManager:
             # rebuild 调用:相位切换、取消检查、部分失败抄写等),生产恒
             # 约 0 —— rebuild 内部的解压/解析任务面看不见,去哪取决于源
             # 形态:先物化后提交型(IpListSource/CsvSource/非流式
-            # SourceBase)的解析在 _lmdb 入口之前,哪段都不进(落进四段
-            # 之和与 elapsed_s 的差值,列全见 done 行注);只有流式源
+            # SourceBase)的解析在 _lmdb 入口之前,哪段都不进(自 #913
+            # 起由 mat_s 单独量出,见 done 行注);只有流式源
             # (single_evidence、ipinfo_lite 生成器)的解析在提交机
             # build 窗口内、进 build_s(修批 P1-1 改实话,原注把
             # 「解析归 build 段」写满了)。#670 的 t_loading 从此由
@@ -1440,6 +1480,10 @@ class UpdateManager:
             t_build0 = self._clock()
             prep_s = t_build0 - t_dl1
             take_lane_timings()   # #901:清本线程上一轮残腿,防跨轮串账
+            # #913 修批 P1-1(#930 评审):清本线程上一轮残 mat 槽 ——
+            # 进程内车道在 rebuild 返回后还有「取消即返回」路径不取槽,
+            # 残值不清会被下一轮当本轮读数回声。
+            take_lane_mat_s()
             if os.environ.get("IP_RADAR_REBUILD_SUBPROCESS") == "1":
                 # 子进程车道(2026-10 小机 RSS 棘轮根修):rebuild 在一次性
                 # 子进程执行,退出即归还堆高水位(动因见 _rebuild_child
@@ -1448,6 +1492,12 @@ class UpdateManager:
                     return
             else:
                 task.token.on_progress = lambda d, t: self._emit_progress(task, d, t)
+                # #913 修批 P1-1(#930 评审):进程内车道(默认车道,
+                # 随仓部署即它)也设物化起点 —— 必须用 time.monotonic(),
+                # 与 _tap_materialized 同钟;不能用 self._clock()(可被
+                # 注入假钟,混钟算出垃圾值)。子进程车道起点在孩子侧
+                # (_rebuild_child)设,父进程不设。
+                set_rebuild_origin(time.monotonic())
                 try:
                     # 预检而非 try/except TypeError 回退:后者会吞 rebuild 内部
                     # 真实 TypeError 并重复执行整个重建。
@@ -1488,24 +1538,30 @@ class UpdateManager:
             # 行(#670)同源同值 —— 子进程车道从 stderr 行解析(孩子进程
             # 父取不到时钟,见 _parse_committed_timings),进程内车道经
             # take_lane_timings()(与 committed 行同一处时钟);build_s
-            # 双腿量同一段交错窗口,取主腿(v4)值,不逐腿相加。解析去哪:
+            # 双腿量同一段交错窗口,取主腿(v4)值,不逐腿相加。mat_s
+            # 两车道都有读数(#913 修批 P1-1:进程内分支也设起点):
             # 先物化后提交型(IpListSource/CsvSource/非流式 SourceBase)
-            # 的解析在 _lmdb 入口前,哪段都不进;只有流式源
-            # (single_evidence、ipinfo_lite 生成器)的解析在提交机
-            # build 窗口内进 build_s。都没有时(假源/未走提交机的
-            # rebuild)回退:build_s = 重建段全程(含提交尾)、commit_s = 0。
-            # 四段之和 ≈ elapsed_s(入队起算),差值 = 未分段窗口(列全):
-            # 排队、主机/源锁等待、_lmdb 入口前的解析、提交后尾段
+            # 的解析在 _lmdb 提交机入口前,自 #913 起由 mat_s 单独量出
+            # (rebuild() 调用点前 → 进提交机入口,修批 S-3 改实话,见
+            # 下方 done 行注);只有流式源(single_evidence、ipinfo_lite
+            # 生成器)的解析在提交机 build 窗口内进 build_s。都没有时
+            # (假源/未走提交机的 rebuild)回退:build_s = 重建段全程
+            # (含提交尾)、commit_s = 0、mat_s = None。四段之和 +
+            # mat_s(#913)≈ elapsed_s(入队起算),差值 = 未分段窗口
+            # (列全):排队、主机/源锁等待、提交后尾段
             # (cleanup_legacy_mmdb / on_commit / 旧纪元 prune),子进程
-            # 车道另有子进程启停与父进程 load() —— 非精确和。行尾
+            # 车道另有子进程启动(解释器 + registry 导入 + 构源,#913
+            # 修批 S-3 点名)与父进程 load() —— 非精确和。行尾
             # t_src=stderr|lane|fallback 标明 build/commit 两段的来源
             # (修批 S-1)。
             t_done = self._clock()
             lane_timings = take_lane_timings()
+            lane_mat_s = take_lane_mat_s()   # #913:进程内车道物化段
             if task._build_s is not None:
                 build_s = task._build_s
                 commit_s = task._commit_s or 0.0
                 t_src = "stderr"
+                mat_s = task._mat_s
             elif lane_timings:
                 # S-2:腿键是 (base.name, ip_version),名只作防串源诊断,
                 # 消费按族键取 —— 同线程同源重建被源锁串行、prep 已清残
@@ -1515,16 +1571,31 @@ class UpdateManager:
                 build_s = (legs4 if legs4 else legs6)[0][0]
                 commit_s = sum(c for _, c in lane_timings.values())
                 t_src = "lane"
+                mat_s = lane_mat_s
+                task._mat_s = lane_mat_s   # 修批 S-5(#930 评审):与 stderr 路径对称
             else:
                 build_s, commit_s = t_done - t_build0, 0.0
                 t_src = "fallback"
-            logger.info("rebuild %s: done: keys4=%s keys6=%s "
-                        "download_s=%.1f prep_s=%.1f build_s=%.1f "
-                        "commit_s=%.1f elapsed_s=%.1f t_src=%s",
-                        task.source_name, getattr(source, "_count", "?"),
-                        getattr(source, "_count6", "?"),
-                        download_s, prep_s, build_s, commit_s,
-                        t_done - task._t_enqueued, t_src)
+                mat_s = None   # 假源/未走提交机:无物化读数,不冒充 0
+            # #913:mat_s 只在有读数时追加(解析不到不写 0 冒充),排在
+            # prep_s 之后、build_s 之前(fact-pack §6 预期行)。分工:
+            # prep_s 是任务面窗口(下载完成 → rebuild 调用),生产恒约 0;
+            # 先物化后提交型源的解析时间(#908 评审 P1-1 实情:此前整个
+            # 落在四段之外的差值里)现在由 mat_s 单独量出 —— rebuild()
+            # 调用点前 → 进提交机入口(_lmdb 提交机入口打点;修批 S-3
+            # 改实话,子进程启动那一段留在差值里)。对账式更新:
+            # download_s + prep_s + mat_s + build_s + commit_s ≈
+            # elapsed_s − 差值。修批 S-6(#930 评审):可选段预渲染,一条
+            # 格式串一个调用点 —— 双格式串已经炸过一次 TypeError(#913
+            # 实现坑 2:元组未 splat),不再留漂移面。
+            mat_seg = f" mat_s={mat_s:.1f}" if mat_s is not None else ""
+            logger.info(
+                "rebuild %s: done: keys4=%s keys6=%s download_s=%.1f "
+                "prep_s=%.1f%s build_s=%.1f commit_s=%.1f elapsed_s=%.1f "
+                "t_src=%s",
+                task.source_name, getattr(source, "_count", "?"),
+                getattr(source, "_count6", "?"), download_s, prep_s,
+                mat_seg, build_s, commit_s, t_done - task._t_enqueued, t_src)
             self._set_state(task, "done")
         finally:
             src_lock.release()
