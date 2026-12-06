@@ -15,7 +15,10 @@ from typing import Any, Optional
 
 from ._logodds import parse_ts, _source_ts_semantics
 
-# 平台/形态前缀(设计稿 §2.2 v0,与前端 familyShort 同名单):剥**一次**,
+# 平台/形态前缀(设计稿 §2.2 v0):剥**一次**,
+# 注意与前端 NOT 同名单:前端 threatDisplay.ts 的 familyShort 只含其中
+# 6 个、另加 trojan/worm/backdoor,分隔符还认 `_` `-`;两表并不并由所有者
+# 在落地票 4(网页/CSV 改读后端词元)裁,这里按设计稿 8 个(评审 #948 P2-1)。
 # 不迭代、不做空格/连字符归一、不做同义词表(cobalt strike 与
 # cobaltstrike 算两个)——没量过误并率,宁少算(哲学 3)。
 _FAMILY_PREFIXES = (
@@ -36,7 +39,10 @@ def _family_token(raw: Any) -> Optional[str]:
     token = str(raw).strip().lower()
     for prefix in _FAMILY_PREFIXES:      # 命中即剥一层返回:只剥一次
         if token.startswith(prefix):
-            return token[len(prefix):]
+            stripped = token[len(prefix):]
+            # 评审 #948 S-2:剥后为空("win.")或剩占位("win.unknown")
+            # 都不进并集——占位判定同 _has_malware_family 单一真源。
+            return stripped if _has_malware_family(stripped) else None
     return token
 
 
@@ -56,6 +62,9 @@ def summarize_details(details: list[dict]) -> dict:
       tor_exits,以源类属性为准)其 first_seen 实为「最近见到」,不参与;
     - 末见:任意源;上述源的 first_seen 在这里当末见用;
     - 不可解析的时间戳不参与(宁少算)。
+    - 输入的 details 含存档章(informational / benign)观测,与
+      malware_names 同例一并计入(评审 #948 S-5;票 5 把汇总块挂到
+      指控 Indicator 上时要有意识地决定要不要只取指控行)。
     """
     families: list[str] = []
     seen: set[str] = set()

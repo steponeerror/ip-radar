@@ -541,6 +541,22 @@ def test_summarize_prefix_stripped_once():
     assert s["detail_families"] == ["mirai"]
     s2 = summarize_details([{"source": "a", "malware_name": "win.win.x"}])
     assert s2["detail_families"] == ["win.x"]
+    # 评审 #948 S-4:8 个前缀逐个钉(删任一条即红)
+    from ipdb._detail_summary import _FAMILY_PREFIXES  # 公开读常量表
+    assert len(_FAMILY_PREFIXES) == 8
+    for p in _FAMILY_PREFIXES:
+        s3 = summarize_details([{"source": "a", "malware_name": p + "zig"}])
+        assert s3["detail_families"] == ["zig"], p
+
+
+def test_summarize_prefix_edges_empty_or_placeholder_after_strip():
+    """评审 #948 S-2:剥后为空(win.)或剩占位(win.unknown)都不进并集。"""
+    from ipdb._detail_summary import summarize_details
+    s = summarize_details([
+        {"source": "a", "malware_name": "win."},
+        {"source": "b", "malware_name": "win.unknown"},
+    ])
+    assert s["detail_families"] == []
 
 
 def test_summarize_drops_unknown_placeholder():
