@@ -9,9 +9,22 @@ RIPE NCC / AFRINIC 注册库全量 dump(RPSL 文本 gz,夜更免费免登录):
 v6 前缀形 RFC 4012)→ abuse-c →
 role → abuse-mailbox(邮箱本体);country 弃(caida_asorg 判例:注册属性
 ≠ IP 属性)。
-License:RIPE DB T&C(署名义务;再分发条款需过目,见重扫报告)。
-非扩展边界:APNIC 无公开全量(仅 NIR dump)、ARIN 要协议、LACNIC 404——
-两 dump 已覆盖约全球 v4 四成;同机构不同数据集于 rir_delegated(delegated
+License:RIPE DB T&C(署名义务;再分发条款需过目,见重扫报告);
+APNIC whois 分片按 APNIC 数据条款经 ftp.apnic.net 匿名发布(无登录无
+点击同意,发布口径与 RIPE 同族;细化署名义务核对随 C7 票过)。
+APNIC(2026-12-06 并入,#744 C7;旧结论「APNIC 无公开全量」不成立):
+whois 四分片(https://ftp.apnic.net/apnic/whois/ 下 apnic.db.role /
+organisation / inetnum / inet6num 各 .gz)匿名每日可下,RPSL 与 RIPE
+同构;带 abuse-c 网段 881,452 个(c7-rir-fact-pack.md §3a 实测,
+docs/reports/2026-12-06-day-batch/data-sources/)。harvest 两段式:先扫
+contact 分片(role/organisation)建句柄表,再扫 net 分片(inetnum/
+inet6num)产键——扫描序固定,与文件到达序无关。
+非扩展边界:ARIN 正牌 Bulk Whois 要协议且明文禁止再分发(bulkwhois
+readme 原文「Redistributing bulk ARIN Whois data is explicitly
+forbidden」,与 STIX 导出/衍生数据红线直接冲突);匿名 networks.csv
+只有组织名、许可未核,本源不接;LACNIC 404——
+三家已覆盖约全球 v4 六成(RIPE+AFRINIC 四成 + APNIC 两成,事实包
+§3b delegated 口径);同机构不同数据集于 rir_delegated(delegated
 分配台账),不并入:后者 fields=() 零投票纪律与单证人语义不同,混库即
 回声。纯信息位:verdict="" 弃权(R17A-1 同款,永不进观测/指控)。
 占位 role 实测存在("Placeholder Role Object",重扫报告 quality 扣 1)
@@ -46,12 +59,46 @@ from .dbip_city import _v4_int, _v6_int, _fmt_v4, _fmt_v6
 
 logger = logging.getLogger(__name__)
 
+# 键 = 落盘文件名(与上游同名;ripe/afrinic 沿用旧 {reg}.db.gz 命名法,
+# apnic 四分片照上游对象类型分片名,同一命名法)
 _BASE = {
-    "ripe": "https://ftp.ripe.net/ripe/dbase/ripe.db.gz",
-    "afrinic": "https://ftp.afrinic.net/pub/dbase/afrinic.db.gz",
+    "ripe.db.gz": "https://ftp.ripe.net/ripe/dbase/ripe.db.gz",
+    "afrinic.db.gz": "https://ftp.afrinic.net/pub/dbase/afrinic.db.gz",
+    # APNIC whois 四分片(2026-12-06 并入,#744 C7;事实包 §3a 实测:
+    # 匿名每日可下,gz 合计 ~60MB)
+    "apnic.db.role.gz": "https://ftp.apnic.net/apnic/whois/apnic.db.role.gz",
+    "apnic.db.organisation.gz": "https://ftp.apnic.net/apnic/whois/apnic.db.organisation.gz",
+    "apnic.db.inetnum.gz": "https://ftp.apnic.net/apnic/whois/apnic.db.inetnum.gz",
+    "apnic.db.inet6num.gz": "https://ftp.apnic.net/apnic/whois/apnic.db.inet6num.gz",
 }
-# fail-closed 下限(重扫报告实测口径,余量 ≥2×;AFRINIC 最小实测全库)
-_MIN_NET_OBJECTS = {"ripe": 100_000, "afrinic": 1_000}
+# APNIC 两段式扫描序(harvest 钉死,与下载到达序无关):contact 分片
+# (role/organisation)先扫建句柄表,net 分片(inetnum/inet6num)后扫
+# 产键;ripe/afrinic 单文件自含(role 表在同文件内),原序在前
+_APNIC_CONTACT = ("apnic.db.role.gz", "apnic.db.organisation.gz")
+_APNIC_NET = ("apnic.db.inetnum.gz", "apnic.db.inet6num.gz")
+
+
+def _feed_label(name: str) -> str:
+    """落盘名 → 日志/落卷标签:单文件 dump 沿用旧注册局短名("ripe"/
+    "afrinic",#924 落卷用例契约不变),apnic 分片用上游对象类型分片名
+    ("apnic.db.inetnum" 等)。"""
+    return name[:-6] if name.endswith(".db.gz") else name[:-3]
+# fail-closed 网段对象下限(重扫报告实测口径,余量 ≥2×;AFRINIC 最小
+# 实测全库;apnic 网段分片按事实包 §3a 实测量级取整留余量:inetnum
+# 1,256,301 实测 → 500,000、inet6num 158,249 → 50,000;联系人分片不设
+# 网段下限,取 0)
+_MIN_NET_OBJECTS = {
+    "ripe": 100_000, "afrinic": 1_000,
+    "apnic.db.inetnum": 500_000, "apnic.db.inet6num": 50_000,
+}
+# fail-closed 联系人对象下限:值 = (roles 下限, orgs 下限)。role 分片
+# 41,667 实测 → 20,000、organisation 分片 21,898 实测 → 10,000;
+# ripe/afrinic 沿用旧守卫口径(roles ≥1,不设 orgs)
+_MIN_CONTACT_OBJECTS = {
+    "ripe": (1, 0), "afrinic": (1, 0),
+    "apnic.db.role": (20_000, 0),
+    "apnic.db.organisation": (0, 10_000),
+}
 
 # 缓冲绊线(#902 修批 P2-2):ripe 现状带 abuse-c 网段 723,305(2026-12-05
 # 实测),缓冲随该行数线性增长(约 450–520B/行)。超线说明行数大涨,缓冲
@@ -136,18 +183,21 @@ def _range_to_cidrs(range_str: str) -> list[str]:
     return [str(n) for n in ipaddress.summarize_address_range(cls(a), cls(b))]
 
 
-def _count_objects(p: Path) -> tuple[int, int]:
+def _count_objects(p: Path) -> tuple[int, int, int]:
     """流式解压计数(不整文件进内存,377MB gz,2026-12-05 实测):
-    (inetnum/inet6num 对象数,带 abuse-mailbox 的 role 数)。守卫与
-    harvest 同解析结构。"""
-    nets = roles = 0
+    (inetnum/inet6num 对象数,带 abuse-mailbox 的 role 数,
+    organisation 对象数)。守卫与 harvest 同解析结构;三计数独立
+    if(RPSL 对象不会同持三类属性,apnic 分片制下各分片各中一类)。"""
+    nets = roles = orgs = 0
     with gzip.open(p, "rt", encoding="utf-8", errors="replace") as f:
         for obj in _iter_objects(f):
             if "inetnum" in obj or "inet6num" in obj:
                 nets += 1
-            elif obj.get("nic-hdl") and obj.get("abuse-mailbox"):
+            if obj.get("nic-hdl") and obj.get("abuse-mailbox"):
                 roles += 1
-    return nets, roles
+            if obj.get("organisation") and obj.get("org-name"):
+                orgs += 1
+    return nets, roles, orgs
 
 
 class RirAbuseSource(Source):
@@ -156,35 +206,41 @@ class RirAbuseSource(Source):
     filename = "rir_abuse"        # 目录名;基类靠 filename 推 _lmdb_base(P1 热修教训,rir_delegated 同款声明)
     fields = ("abuse_contact", "org_name")
     authoritative_for = ("abuse_contact", "org_name")   # 双槽单证人(NamingAuthority conf=r 公理,as_org 同族);descr 只随 extra 不入槽
-    url = None                    # 双 host(ripe/afrinic),目录形,rir_delegated 同款
+    url = None                    # 多 feed 目录形(ripe/afrinic/apnic 四分片,rir_delegated 同款)
     stale_days = 7                # 夜更,一周余量(重扫档案)
     reliability = 0.85            # 注册局一手,但占位 role 实测存在(重扫 quality 扣 1)
     single_evidence = True        # 数 M CIDR → stream load(OOM 守卫)
     infra_noise_filter = False         # 显式关:存量源行为不变(#531;基类默认已翻 True)
 
     def download(self, token=None) -> None:
-        """两家逐个:fetch → scratch → 流式解压守卫 → os.replace 原子落地
-        (rir_delegated 同款)。部分失败:保留旧文件记 last_partial_failure;
-        全败 raise。守卫 fail-closed:对象计数不足 → RuntimeError 保留旧文件
-        (200-OK 坏载荷不清源)。"""
+        """逐 feed(ripe/afrinic 单文件 + apnic 四分片):fetch → scratch →
+        流式解压守卫 → os.replace 原子落地(rir_delegated 同款)。部分
+        失败:保留旧文件记 last_partial_failure;全败 raise。守卫 fail-
+        closed:对象计数不足(net/role/org 各自下限)→ RuntimeError
+        保留旧文件(200-OK 坏载荷不清源)。取消原样上抛(#923)。"""
         self._path.mkdir(parents=True, exist_ok=True)
         self.last_partial_failure = []
         self.last_partial_errors = {}   # #880 修批 P2-1:同轮覆写(同轮语义)
-        for reg, url in _BASE.items():
-            dest = self._path / f"{reg}.db.gz"
+        for name, url in _BASE.items():
+            dest = self._path / name
+            feed = _feed_label(name)   # 日志/落卷标签("ripe"/"apnic.db.inetnum" 等)
             scratch = dest.with_name(dest.name + ".dl")
             try:
                 download_file(url, scratch, token=token, timeout=300,
                               headers={"User-Agent": DEFAULT_USER_AGENT})
-                nets, roles = _count_objects(scratch)
-                if nets < _MIN_NET_OBJECTS[reg] or roles < 1:
+                nets, roles, orgs = _count_objects(scratch)
+                net_floor = _MIN_NET_OBJECTS.get(feed, 0)
+                role_floor, org_floor = _MIN_CONTACT_OBJECTS.get(feed, (0, 0))
+                if nets < net_floor or roles < role_floor or orgs < org_floor:
                     raise RuntimeError(
-                        f"rir_abuse/{reg}: only {nets} net objects / "
-                        f"{roles} abuse roles "
-                        f"(<{_MIN_NET_OBJECTS[reg]}/1) — existing file kept")
+                        f"rir_abuse/{feed}: only {nets} net objects / "
+                        f"{roles} abuse roles / {orgs} org objects "
+                        f"(<{net_floor}/{role_floor}/{org_floor}) — "
+                        f"existing file kept")
                 os.replace(scratch, dest)
-                logger.info(f"rir_abuse/{reg}: ok "
-                            f"({nets} net objects, {roles} abuse roles)")
+                logger.info(f"rir_abuse/{feed}: ok "
+                            f"({nets} net, {roles} abuse role, "
+                            f"{orgs} org objects)")
             except CancelledError:
                 # #923:取消不是 feed 失败——cancel 必须原样传播给任务面,
                 # 否则被 except Exception 吃进 last_partial_failure 后,
@@ -193,19 +249,19 @@ class RirAbuseSource(Source):
                 raise
             except Exception as e:
                 scratch.unlink(missing_ok=True)
-                self.last_partial_failure.append(reg)
-                self.last_partial_errors[reg] = error_tail(e)   # #880 修批 P2-1
-                logger.warning(f"rir_abuse/{reg} download failed: {e}")
+                self.last_partial_failure.append(feed)
+                self.last_partial_errors[feed] = error_tail(e)   # #880 修批 P2-1
+                logger.warning(f"rir_abuse/{feed} download failed: {e}")
         if len(self.last_partial_failure) == len(_BASE):
             raise RuntimeError(
                 f"all rir_abuse feeds failed: {self.last_partial_failure}")
 
     def _data_files(self) -> list[Path]:
-        # #465 卡16 返工(主会话改判任务书第 6 条):数据文件清单 = 五个
-        # RIR 档案;health() 逐家循环与 /api/sources content_age_h 同走
-        # 本清单,目录型源「数据文件清单」入口统一(调度器 _read_mtime
-        # 对目录早是这么做的)。
-        return [self._path / f"{reg}.db.gz" for reg in _BASE]
+        # #465 卡16 返工(主会话改判任务书第 6 条):数据文件清单 = 两个
+        # 单文件 dump + apnic 四分片;health() 逐家循环与 /api/sources
+        # content_age_h 同走本清单,目录型源「数据文件清单」入口统一
+        # (调度器 _read_mtime 对目录早是这么做的)。
+        return [self._path / name for name in _BASE]
 
     def health(self):
         """目录形覆写(rir_delegated 同式):逐 RIR mtime → FeedHealth。
@@ -215,7 +271,8 @@ class RirAbuseSource(Source):
         from . import _freshness
         from .._types import SourceHealth
         paths = self._data_files()
-        specs = [(reg, p, self.stale_days) for reg, p in zip(_BASE, paths)]
+        specs = [(_feed_label(name), p, self.stale_days)
+                 for name, p in zip(_BASE, paths)]
         feeds = _freshness.feed_health(specs)
         file_mtime = _freshness.newest_mtime(paths)
         return SourceHealth(
@@ -232,15 +289,23 @@ class RirAbuseSource(Source):
         )
 
     def harvest(self):
-        """目录内两文件 × 一遍流式 gzip(#902 合一,原两遍)→ (cidr, Evidence)。
-        单遍双产物:①解析表 {nic-hdl: (abuse-mailbox, role-name)}(nic-hdl+
-        abuse-mailbox 双非空即收,role 对象名缺席为 None——真实 dump 存在
-        无名 role;irt/person 不带 abuse-mailbox 自然不收,宁少算)与
+        """目录内六文件(ripe/afrinic 单文件自含 + apnic 四分片)→
+        (cidr, Evidence),逐文件一遍流式 gzip(#902 合一)。扫描序固定、
+        与下载到达序无关:ripe/afrinic 原序在前(单文件自含,行为逐字节
+        不变)→ apnic contact 分片(role/organisation,建句柄表)→
+        apnic net 分片(inetnum/inet6num,产键)——APNIC 的句柄表在
+        独立文件,先建表后产键(两段式);重复 nic-hdl 后写覆盖语义
+        不变(表终值在分片扫完时已定)。每文件单遍双产物:①解析表
+        {nic-hdl: (abuse-mailbox, role-name)}(nic-hdl+abuse-mailbox
+        双非空即收,role 对象名缺席为 None——真实 dump 存在无名 role;
+        irt/person 不带 abuse-mailbox 自然不收,宁少算)与
         {organisation: org-name}(organisation 对象,org-name 非空才收);
         ②inetnum/inet6num 且带 abuse-c 的行先缓冲(#902:role/organisation
         在 dump 内可在网段任意位置之后,nic-hdl 未读到时解不出邮箱,故
-        网段只缓存登记属性、扫完再产键,行为同改前两遍制),解析邮箱
-        (解不出丢对象不造槽)→ 网段值 → CIDR(范围形/前缀形两路)。
+        网段只缓存登记属性、扫完再产键,行为同改前两遍制;表是共享
+        传入,ripe/afrinic 在本文件内补齐,apnic net 分片用 contact
+        分片段建好的全量表;_MAX_NET_BUFFER 是 per-file 绊线,不动),
+        解析邮箱(解不出丢对象不造槽)→ 网段值 → CIDR(范围形/前缀形两路)。
         缓冲内存实测(2026-12-05,ripe.db.gz 377MB gz → 6.23GB 文本,带
         abuse-c 网段 723,305 个):去重池后 tracemalloc 峰值 276MB(rng
         值逐行唯一、池命中率 0.000,修批 S-5 实测读数后不池;全量池化
@@ -254,87 +319,105 @@ class RirAbuseSource(Source):
         属性增收(abuse-context 批,2026-10-18):contact_name(role 名)/
         notify(首个非空)/created/last_modified(原样 ISO 串,展示截断归
         前端)/mnt_by(全值列表)均入 extra 乘客,不设槽不进融合数学;
-        键空间准入不变——仍由 abuse-c 解析驱动(宁少算/no-bloat)。v6 由
-        写入侧按 ':' 双族分派。"""
+        键空间准入不变——仍由 abuse-c 解析驱动(宁少算/no-bloat);
+        apnic 行 extra["registry"]="apnic",org: 悬空/abuse-c 坏句柄
+        同一规则。v6 由写入侧按 ':' 双族分派。"""
         if not self._path.exists():
             return
-        for reg in _BASE:
-            p = self._path / f"{reg}.db.gz"
+        # 扫描序 = 单文件两家原序 → apnic contact 分片 → apnic net 分片;
+        # 从 _BASE 派生(删 apnic 条目的变异直接失效,APNIC 用例红),
+        # 与文件在磁盘上的到达/落盘顺序无关
+        apnic_shards = _APNIC_CONTACT + _APNIC_NET
+        order = ([n for n in _BASE if n not in apnic_shards]
+                 + [n for n in apnic_shards if n in _BASE])
+        # 句柄/组织表跨文件共享:ripe/afrinic 单文件自含(表仅被本文件
+        # 填充,行为同旧版 per-file 局部表);apnic 两段式靠共享表把
+        # contact 分片的表带进 net 分片
+        handles: dict[str, tuple[str, str | None]] = {}
+        orgs: dict[str, str] = {}    # {organisation-id: org-name}(org: 引用解析表)
+        for name in order:
+            p = self._path / name
             if not p.exists():
-                logger.warning(f"rir_abuse: missing {reg} file — skipped")
+                logger.warning(f"rir_abuse: missing {name} file — skipped")
                 continue
-            handles: dict[str, tuple[str, str | None]] = {}
-            orgs: dict[str, str] = {}    # {organisation-id: org-name}(org: 引用解析表)
-            # #902 单遍合一的字符串去重池(池存活一个文件,nets 缓冲引用它;
-            # created/last-modified/notify/abuse-c/org/netname/descr 重复度
-            # 高,池化实测命中 0.71–0.99;rng 逐行唯一、命中 0.000(修批
-            # S-5 实测读数,dev/902/pool_hit.py),独值入池只添 dict 条目
-            # 开销不省字节,不池;全量池化形态峰值 325MB→不池化 532MB)
-            pool: dict[str, str] = {}
+            yield from self._scan_file(p, name.split(".", 1)[0], handles, orgs)
 
-            def _sh(v: str | None) -> str | None:
-                return None if v is None else pool.setdefault(v, v)
+    def _scan_file(self, p: Path, reg: str,
+                   handles: dict[str, tuple[str, str | None]],
+                   orgs: dict[str, str]):
+        """单文件一遍流式(#902 合一):收句柄/组织解析表(表跨文件共享,
+        由调用方传入)+ 缓冲带 abuse-c 网段行,扫完解析产键。产键与
+        extra 乘客规则见 harvest docstring。"""
+        # #902 单遍合一的字符串去重池(池存活一个文件,nets 缓冲引用它;
+        # created/last-modified/notify/abuse-c/org/netname/descr 重复度
+        # 高,池化实测命中 0.71–0.99;rng 逐行唯一、命中 0.000(修批
+        # S-5 实测读数,dev/902/pool_hit.py),独值入池只添 dict 条目
+        # 开销不省字节,不池;全量池化形态峰值 325MB→不池化 532MB)
+        pool: dict[str, str] = {}
 
-            # 带 abuse-c 的网段行缓冲(9 元组,恰为产键所需字段;文件序 =
-            # 改前第 2 遍产出序,重复 nic-hdl 后写覆盖语义也与改前一致——
-            # 缓冲行在扫描完成后才解析邮箱,用的必是全表终值)
-            nets: list[tuple[str, str, str | None, str | None, str | None,
-                             str | None, list[str] | None, str | None,
-                             str | None]] = []
-            with gzip.open(p, "rt", encoding="utf-8", errors="replace") as f:
-                for obj in _iter_objects(f):
-                    hdl, mbox = obj.get("nic-hdl"), obj.get("abuse-mailbox")
-                    if hdl and mbox:
-                        # 名缺席 None:contact_name 透传层不造名(宁少算)
-                        handles[hdl] = (mbox, obj.get("role"))
-                    else:
-                        org_id, oname = (obj.get("organisation"),
-                                         obj.get("org-name"))
-                        if org_id and oname:
-                            orgs[org_id] = oname
-                    rng = obj.get("inetnum") or obj.get("inet6num")
-                    if rng and obj.get("abuse-c"):
-                        nets.append((rng, _sh(obj["abuse-c"]),
-                                     _sh(obj.get("org")), _sh(obj.get("notify")),
-                                     _sh(obj.get("created")),
-                                     _sh(obj.get("last-modified")),
-                                     obj.get("mnt-by"), _sh(obj.get("netname")),
-                                     _sh(obj.get("descr"))))
-            if len(nets) > _MAX_NET_BUFFER:
-                logger.warning(
-                    f"rir_abuse/{reg}: buffered {len(nets)} abuse-c rows "
-                    f"(>{_MAX_NET_BUFFER}) — buffer memory grows linearly "
-                    f"(~0.5KB/row), re-check headroom before next refresh")
-            for (rng, hdl, org, notify, created, last_mod, mnt_by,
-                 netname, descr) in nets:
-                mbox, cname = handles.get(hdl, (None, None))
-                if not mbox:
-                    continue
-                extra = {"registry": reg, "abuse_c": hdl}
-                if cname:
-                    extra["contact_name"] = cname
-                if notify:
-                    extra["notify"] = notify
-                if created:
-                    # 登记声明原样 ISO 串入库,展示截断归前端(无损)
-                    extra["created"] = created
-                if last_mod:
-                    extra["last_modified"] = last_mod
-                if mnt_by:
-                    # 多值属性全值列表(无损红线:不截断不取首)
-                    extra["mnt_by"] = list(mnt_by)
-                if netname:
-                    extra["netname"] = netname
-                if descr:
-                    # descr 无损随行(红线:超长原样不截断,展示层自理)
-                    extra["descr"] = descr
-                # 宁少算:org: 悬空引用只丢 org_name(None 槽被 to_dict
-                # 丢),行内 abuse_contact/descr 不受牵连
-                org_name = orgs.get(org) if org else None
-                for cidr in _range_to_cidrs(rng):
-                    yield cidr, Evidence(
-                        verdict="",       # 弃权拼写(R17A-1):信息位不指控
-                        abuse_contact=mbox,
-                        org_name=org_name,
-                        extra=dict(extra),
-                    )
+        def _sh(v: str | None) -> str | None:
+            return None if v is None else pool.setdefault(v, v)
+
+        # 带 abuse-c 的网段行缓冲(9 元组,恰为产键所需字段;文件序 =
+        # 改前第 2 遍产出序,重复 nic-hdl 后写覆盖语义也与改前一致——
+        # 缓冲行在扫描完成后才解析邮箱,用的必是全表终值)
+        nets: list[tuple[str, str, str | None, str | None, str | None,
+                         str | None, list[str] | None, str | None,
+                         str | None]] = []
+        with gzip.open(p, "rt", encoding="utf-8", errors="replace") as f:
+            for obj in _iter_objects(f):
+                hdl, mbox = obj.get("nic-hdl"), obj.get("abuse-mailbox")
+                if hdl and mbox:
+                    # 名缺席 None:contact_name 透传层不造名(宁少算)
+                    handles[hdl] = (mbox, obj.get("role"))
+                else:
+                    org_id, oname = (obj.get("organisation"),
+                                     obj.get("org-name"))
+                    if org_id and oname:
+                        orgs[org_id] = oname
+                rng = obj.get("inetnum") or obj.get("inet6num")
+                if rng and obj.get("abuse-c"):
+                    nets.append((rng, _sh(obj["abuse-c"]),
+                                 _sh(obj.get("org")), _sh(obj.get("notify")),
+                                 _sh(obj.get("created")),
+                                 _sh(obj.get("last-modified")),
+                                 obj.get("mnt-by"), _sh(obj.get("netname")),
+                                 _sh(obj.get("descr"))))
+        if len(nets) > _MAX_NET_BUFFER:
+            logger.warning(
+                f"rir_abuse/{reg}: buffered {len(nets)} abuse-c rows "
+                f"(>{_MAX_NET_BUFFER}) — buffer memory grows linearly "
+                f"(~0.5KB/row), re-check headroom before next refresh")
+        for (rng, hdl, org, notify, created, last_mod, mnt_by,
+             netname, descr) in nets:
+            mbox, cname = handles.get(hdl, (None, None))
+            if not mbox:
+                continue
+            extra = {"registry": reg, "abuse_c": hdl}
+            if cname:
+                extra["contact_name"] = cname
+            if notify:
+                extra["notify"] = notify
+            if created:
+                # 登记声明原样 ISO 串入库,展示截断归前端(无损)
+                extra["created"] = created
+            if last_mod:
+                extra["last_modified"] = last_mod
+            if mnt_by:
+                # 多值属性全值列表(无损红线:不截断不取首)
+                extra["mnt_by"] = list(mnt_by)
+            if netname:
+                extra["netname"] = netname
+            if descr:
+                # descr 无损随行(红线:超长原样不截断,展示层自理)
+                extra["descr"] = descr
+            # 宁少算:org: 悬空引用只丢 org_name(None 槽被 to_dict
+            # 丢),行内 abuse_contact/descr 不受牵连
+            org_name = orgs.get(org) if org else None
+            for cidr in _range_to_cidrs(rng):
+                yield cidr, Evidence(
+                    verdict="",       # 弃权拼写(R17A-1):信息位不指控
+                    abuse_contact=mbox,
+                    org_name=org_name,
+                    extra=dict(extra),
+                )

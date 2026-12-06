@@ -114,6 +114,58 @@ _RIPE_DB = _rpsl_db(145, "aaaa", "ripe.example")
 _AFRINIC_DB = _rpsl_db(196, "bbbb", "afrinic.example")
 
 
+# ── APNIC 四分片夹具(#744 C7,2026-12-06)──
+# 两 role、一 organisation、两 inetnum(一条 org: 悬空、一条 abuse-c 指向
+# 不存在 role)、一 inet6num;不含 ripe/afrinic 同构形(那些由 _rpsl_db 钉)
+_APNIC_TEXTS = {
+    "apnic.db.role.gz": """\
+role:           Apnic Abuse Role One
+nic-hdl:        AR1-AP
+abuse-mailbox:  abuse1@apnic.example
+
+role:           Apnic Abuse Role Two
+nic-hdl:        AR2-AP
+abuse-mailbox:  abuse2@apnic.example
+""",
+    "apnic.db.organisation.gz": """\
+organisation:   ORG-AP1-AP
+org-name:       Apnic Example Org Ltd
+""",
+    "apnic.db.inetnum.gz": """\
+inetnum:        203.10.0.0 - 203.10.0.255
+netname:        APNIC-NET1
+org:            ORG-AP1-AP
+abuse-c:        AR1-AP
+
+inetnum:        203.10.1.0 - 203.10.1.255
+netname:        APNIC-GHOST-ORG
+org:            ORG-MISSING-AP
+abuse-c:        AR2-AP
+
+inetnum:        203.10.2.0 - 203.10.2.255
+netname:        APNIC-BAD-HDL
+abuse-c:        NOBODY-AP
+""",
+    "apnic.db.inet6num.gz": """\
+inet6num:       2001:db8:cccc::/48
+netname:        APNIC-V6-NET
+abuse-c:        AR2-AP
+""",
+}
+
+
+def _write_apnic_files(tmp_path, order=("role", "organisation",
+                                        "inetnum", "inet6num")) -> None:
+    """按给定落盘序写 apnic 四分片(默认 = 正常;顺序用例传倒序,验证
+    harvest 扫描序与文件到达序无关)。"""
+    d = tmp_path / "rir_abuse"
+    d.mkdir(exist_ok=True)
+    for key in order:
+        name = f"apnic.db.{key}.gz"
+        with gzip.open(d / name, "wt", encoding="utf-8") as f:
+            f.write(_APNIC_TEXTS[name])
+
+
 def _write_source(tmp_path) -> RirAbuseSource:
     src = RirAbuseSource(data_dir=tmp_path)
     d = tmp_path / "rir_abuse"
@@ -407,3 +459,97 @@ def test_org_name_full_chain_to_merged_field(monkeypatch, tmp_path):
     assert lr.abuse_contact.value == "abuse@ripe.example"
     src._reader.close()
     src._reader6.close()
+
+
+def test_apnic_two_phase_shards_produce_keys(tmp_path):
+    """APNIC 四分片两段式(#744 C7,2026-12-06):role/organisation 独立
+    文件建句柄表,inetnum/inet6num 后扫产键。链路钉:abuse-c → role
+    的 abuse-mailbox;org: 可解析 → org_name;org: 悬空只丢 org_name
+    保留行;坏 abuse-c(不存在 role)的行不入键空间;v6 前缀形同链;
+    registry 标注 = "apnic"。"""
+    src = _write_source(tmp_path)
+    _write_apnic_files(tmp_path)
+    src.rebuild()
+    # 可解析链:abuse_contact + org_name 双值 + registry=apnic
+    row = src.query("203.10.0.1")[0][0]  # #575 步 2
+    assert row["abuse_contact"] == "abuse1@apnic.example"
+    assert row["org_name"] == "Apnic Example Org Ltd"
+    assert row["extra"]["registry"] == "apnic"
+    assert row["extra"]["abuse_c"] == "AR1-AP"
+    # org: 悬空引用:abuse_contact 存活,org_name 缺席(宁少算)
+    row = src.query("203.10.1.1")[0][0]
+    assert row["abuse_contact"] == "abuse2@apnic.example"
+    assert "org_name" not in row
+    # 坏 abuse-c:不入键空间(准入仍由 abuse-c 解析驱动)
+    assert src.query("203.10.2.1") == {}
+    # v6 前缀形(RFC 4012)经 inet6num 分片同链(网段选在 ripe 夹具
+    # /48 之外,避免嵌套多证据返回 list 形)
+    row = src.query("2001:db8:cccc::1")[0]
+    assert row["abuse_contact"] == "abuse2@apnic.example"
+    assert row["extra"]["netname"] == "APNIC-V6-NET"
+    src._reader.close()
+    src._reader6.close()
+
+
+def test_apnic_scan_order_fixed_and_arrival_order_irrelevant(
+        monkeypatch, tmp_path):
+    """两段式顺序钉(#744 C7):①实现不依赖文件到达序——倒序落盘
+    (net 分片先写)后键照常产出;②扫描序钉死 = contact 分片先于
+    net 分片(删句柄预扫/换序的变异在此变红):gzip.open 实调序里
+    role/organisation 必须在 inetnum/inet6num 之前(stdlib 公有名
+    monkeypatch,同 test_harvest_opens_each_dump_once 风格)。"""
+    src = _write_source(tmp_path)
+    _write_apnic_files(tmp_path, order=("inet6num", "inetnum",
+                                        "organisation", "role"))
+    real_open = gzip.open
+    opened: list[str] = []
+
+    def counting(file, *a, **kw):
+        opened.append(str(file))
+        return real_open(file, *a, **kw)
+
+    monkeypatch.setattr(gzip, "open", counting)
+    keys = [c for c, _ in src.harvest() if c.startswith("203.10.0.")]
+    assert "203.10.0.0/24" in keys        # 倒序落盘下解析链仍通
+    d = tmp_path / "rir_abuse"
+
+    def idx(name):
+        return opened.index(str(d / name))
+
+    assert idx("apnic.db.role.gz") < idx("apnic.db.inetnum.gz")
+    assert idx("apnic.db.organisation.gz") < idx("apnic.db.inetnum.gz")
+    assert idx("apnic.db.role.gz") < idx("apnic.db.inet6num.gz")
+    assert idx("apnic.db.organisation.gz") < idx("apnic.db.inet6num.gz")
+
+
+def test_download_apnic_thin_inetnum_keeps_old(monkeypatch, tmp_path):
+    """计数下限 fail-closed(#744 C7):apnic.db.inetnum 对象数不足
+    (< 500,000)→ 该分片不替换旧文件、记 last_partial_failure;
+    其余分片薄载荷同样过不了各自下限 → 全败 raise。scratch 已清。"""
+    src = _write_source(tmp_path)          # ripe/afrinic 旧文件在
+    _write_apnic_files(tmp_path)           # apnic 旧文件在
+
+    def fake(url, dest, token=None, timeout=None, headers=None):
+        with gzip.open(dest, "wt", encoding="utf-8") as f:
+            f.write("inetnum: 1.2.3.0 - 1.2.3.255\nabuse-c: X\n")
+
+    monkeypatch.setattr("ipdb._sources.rir_abuse.download_file", fake)
+    with pytest.raises(RuntimeError, match="all rir_abuse feeds failed"):
+        src.download()
+    assert "apnic.db.inetnum" in src.last_partial_failure
+    assert src.last_partial_errors["apnic.db.inetnum"]       # 真因落卷(#880)
+    with gzip.open(tmp_path / "rir_abuse" / "apnic.db.inetnum.gz", "rt",
+                   encoding="utf-8") as f:
+        assert "203.10.0.0" in f.read()    # 旧分片数据保留
+    assert not list((tmp_path / "rir_abuse").glob("*.dl"))   # scratch 已清
+
+
+def test_ripe_path_unchanged_without_apnic(tmp_path):
+    """RIPE/AFRINIC 单文件路径不变钉(#744 C7):无 apnic 分片文件时
+    harvest 产键数与改前完全一致(v4 = _expected_v4(),v6 = 每文件 2 键
+    × 2 文件),且无 registry=apnic 的行。"""
+    src = _write_source(tmp_path)
+    got = list(src.harvest())
+    assert len(got) == _expected_v4() + 4
+    assert all(ev.extra.get("registry") in ("ripe", "afrinic")
+               for _, ev in got)
