@@ -27,11 +27,18 @@ DEDUP_GATE = 0.9
 # bruteforce_blocker 1.000、dshield 0.900、f3csystems 0.997。
 REQUIRED_INLINE = {"ipinfo_lite", "cn_isp", "dataplane",
                    "bruteforce_blocker", "dshield", "f3csystems"}
-# 显式豁免(值 = 豁免理由,必须带票号去向);#667 兑现后清空。
-EXEMPT: dict[str, str] = {}
+# 显式豁免(值 = 豁免理由,必须带票号去向);#667 兑现后清空过一次。
+EXEMPT: dict[str, str] = {
+    # #914(2026-12-06 所有者裁「豁免」):按族去重率 v4 0.951 / v6 0.173——
+    # 「≥0.9 即字典化纯开销」的前提对本源不成立,v6 这族字典化反省约 206MB。
+    # 同一份生产镜像实测:内联纪元 +212MB(178MB→390MB)、重建 98.6s vs
+    # 99.5s、查询热/冷/未命中全打平、峰值 RSS 877 vs 902MB;键集合逐键相同。
+    # 读数:docs/reports/2026-12-06-day-batch/914-rir-abuse-inline/readings.md。
+    "rir_abuse": "#914 豁免:v6 族字典化更省,内联零时间收益 +212MB",
+}
 # 机制留着:以后新发现的过线源先登记在这里(带票号去向),裁决后再
 # 挪进 REQUIRED_INLINE 或 EXEMPT。
-PENDING_DECISION: set[str] = {"rir_abuse"}   # #914:2026-12-05 生产镜像 raw 去重率 0.951,待裁内联/豁免
+PENDING_DECISION: set[str] = set()
 
 
 def _real_data_dir() -> Path | None:
