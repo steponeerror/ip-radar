@@ -30,3 +30,14 @@ def test_write_report_creates_md_and_json(tmp_path):
     assert md.exists() and js.exists()
     assert md.suffix == ".md" and js.suffix == ".json"
     assert "tweetfeed" in md.name
+
+def test_metric_to_json_carries_dict_detail_only():
+    # ADR 0027 票 3:dict detail(DI 读数的命中数/共享分母标量账)进 JSON;
+    # list detail(MC pair 清单等)照旧不进 —— 旧键字节不变,工件体积守恒。
+    from ipdb._eval.report import _metric_to_json
+    from ipdb._eval.metrics import Metric
+    assert _metric_to_json(Metric(value=0.5, n=2,
+                                  detail={"shared_denominator": 3})) == {
+        "value": 0.5, "n": 2, "detail": {"shared_denominator": 3}}
+    assert _metric_to_json(Metric(value=0.0, n=0, detail=["a", "b"])) == {
+        "value": 0.0, "n": 0}

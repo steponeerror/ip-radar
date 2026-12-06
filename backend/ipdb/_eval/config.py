@@ -18,6 +18,13 @@ N_FLOOR = 20
 # FLAGGED "probable shared upstream". Advisory, not auto-downgrade.
 OC_SUSPICION = 0.70
 
+# 详情增量 30 天余量(ADR 0027 决策 1;设计稿 detail-increment-design.md
+# §2.2):候选首见比池内最早首见早、或末见比池内最晚末见晚 ≥ 此天数才算
+# 新细节——威胁类半衰期 60 天的一半,同时吃掉源间格式/精度差。可调参数,
+# 所有者裁。只测量不持门(verdict.assess 不读 DI_*):改它只动读数,
+# 不 flip 任何 verdict。
+DETAIL_HORIZON_DAYS = 30
+
 # ── source-eval model (brief v3.1) ──────────────────────────────
 # Hard-exclusion bar for the model's independence predicate. Over-exclusion is
 # safe (source falls back to market prior); OC_SUSPICION above stays

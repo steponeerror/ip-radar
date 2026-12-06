@@ -10,7 +10,7 @@ docs/reports/2026-12-06-day-batch/data-sources/detail-increment-design.md
 _source_ts_semantics——「单时间戳语义为末见」的源其 first_seen 实为
 「最近见到」,不参与首见、参与末见)。"""
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, Optional
 
 from ._logodds import parse_ts, _source_ts_semantics
@@ -26,7 +26,7 @@ _FAMILY_PREFIXES = (
 )
 
 
-def _family_token(raw: Any) -> Optional[str]:
+def family_token(raw: Any) -> Optional[str]:
     """malware_name → 家族词元;None = 不参与并集(缺失/占位/剥后为空)。
 
     占位词判定复用 _merge 既有单一真源 _has_malware_family(#503 的
@@ -44,6 +44,11 @@ def _family_token(raw: Any) -> Optional[str]:
             # 都不进并集——占位判定同 _has_malware_family 单一真源。
             return stripped if _has_malware_family(stripped) else None
     return token
+
+
+# 别名一行(ADR 0027 票 3):第 2 票调用点(summarize_details、
+# tests/core/test_merge_scalar.py)不动,公开消费面走 family_token。
+_family_token = family_token
 
 
 def summarize_details(details: list[dict]) -> dict:
@@ -71,7 +76,7 @@ def summarize_details(details: list[dict]) -> dict:
     firsts: list[datetime] = []
     lasts: list[datetime] = []
     for d in details or []:
-        token = _family_token(d.get("malware_name"))
+        token = family_token(d.get("malware_name"))
         if token and token not in seen:
             seen.add(token)
             families.append(token)
@@ -91,3 +96,36 @@ def summarize_details(details: list[dict]) -> dict:
         "detail_first_seen": min(firsts).isoformat() if firsts else None,
         "detail_last_seen": max(lasts).isoformat() if lasts else None,
     }
+
+
+def detail_increment(candidate: list[dict], others: list[dict], *,
+                     horizon_days: int) -> dict:
+    """详情增量三判(ADR 0027 决策 1,只测量不持门;设计稿
+    detail-increment-design.md §2.2 推荐定义):对一个地址,候选源的
+    detail 行(`candidate`)与同址其他源的 detail 行(`others`),返回::
+
+        {"family": bool,             # 候选家族词元里至少一个不在 others 并集
+         "earlier_first_seen": bool, # 候选最早首见比 others 最早首见早
+                                     #  ≥ horizon_days(只算首见语义源)
+         "later_last_seen": bool}    # 候选最晚末见比 others 最晚末见晚
+                                     #  ≥ horizon_days
+
+    归一规则不在此抄第二份:两侧都走 summarize_details(家族词元、
+    single_timestamp_means=="last_seen" 五源的 first_seen 当末见不进
+    首见、不可解析时间戳不参与,全部同一处)。任一侧无读数 → False
+    (宁少算,哲学 3):比较窗口 horizon_days 由调用方给
+    (_eval/config.DETAIL_HORIZON_DAYS,所有者裁),本函数不自带缺省。
+    """
+    cand = summarize_details(candidate or [])
+    oth = summarize_details(others or [])
+    family = bool(set(cand["detail_families"]) - set(oth["detail_families"]))
+    cand_fs = parse_ts(cand["detail_first_seen"])
+    oth_fs = parse_ts(oth["detail_first_seen"])
+    earlier = (cand_fs is not None and oth_fs is not None
+               and (oth_fs - cand_fs) >= timedelta(days=horizon_days))
+    cand_ls = parse_ts(cand["detail_last_seen"])
+    oth_ls = parse_ts(oth["detail_last_seen"])
+    later = (cand_ls is not None and oth_ls is not None
+             and (cand_ls - oth_ls) >= timedelta(days=horizon_days))
+    return {"family": family, "earlier_first_seen": earlier,
+            "later_last_seen": later}
