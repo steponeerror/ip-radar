@@ -291,6 +291,19 @@ def test_gate_rc_c3_only_red_exempted_is_zero():
     assert "豁免(ADR 0025)" in tail
 
 
+def test_gate_rc_c3_exempt_keeps_insufficient_rc_two():
+    """C3 豁免 + 另一腿语料不足(如 C5 语料空 → pass None)→ rc 仍是 2:
+    豁免只抹 C3 这一条红,不把「没测成」洗成绿(gate_rc 原律)。
+    变异钉子:豁免分支写回 `rc = 0` → 本用例红。"""
+    rc, fails, insuff, tail = fusion_replay_gate.gate_rc_c3_exempt(
+        c2_pass=True, c2_strict_n=100, c2_loose_n=100,
+        c3_pass=False, c4_pass=True, c5_pass=None, c5_n=0,
+        c3_benign_n=829102, c3_delta_pp=0.15,
+        c3_down_crossings=0, c3_prev_delta_pps=[0.14])
+    assert rc == 2 and fails == [] and insuff == ["C5"]
+    assert "豁免(ADR 0025)" in tail
+
+
 def test_gate_rc_c3_red_with_down_crossings_is_real_red():
     """C3 红 + 下行穿越 1 → 豁免失效,rc 非 0,尾行点名「下行穿越」
     (ADR 0025 决策 5 可机检触发之一)。"""

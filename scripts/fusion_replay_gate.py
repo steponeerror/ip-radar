@@ -447,7 +447,9 @@ def gate_rc_c3_exempt(c2_pass, c2_strict_n, c2_loose_n, c3_pass, c4_pass,
         fail_legs = fail_legs + ["C3"]
         rc = 1
     if state["exempted"] and fail_legs == ["C3"]:
-        rc = 0
+        # 豁免只抹掉 C3 这一条红;别的腿「语料不足」仍在 → rc 2 照旧
+        # (gate_rc 原律:无真 FAIL 但语料不足 ≠ 绿),不能被豁免顺带洗绿。
+        rc = 2 if insuff else 0
         fail_legs = []
         tail = f"C3 已知预存红,豁免({C3_EXEMPT_ADR})"
     elif "C3" in fail_legs and state["triggers"]:
