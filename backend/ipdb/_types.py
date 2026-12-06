@@ -88,6 +88,13 @@ class ClassificationAssessment:
     has_archive: bool = False                # 组内存档章在场(informational;只展示不计分,黄灯数据源)
     malware_names: list[str] = field(default_factory=list)   # de-duplicated, e.g. ["win.vidar"]
     details: list[dict] = field(default_factory=list)        # per-source rich info
+    # 详情归一汇总层(ADR 0027 决策 2,详情增量票 2):三键由
+    # _detail_summary.summarize_details 一处算出,随 to_dict 出海;
+    # 逐源原始记录(malware_names/details/extra)一个字不动,网页/CSV/
+    # STIX/评估(票 3–5)都读这份,不在前端各算一份。
+    detail_families: list[str] = field(default_factory=list)
+    detail_first_seen: Optional[str] = None
+    detail_last_seen: Optional[str] = None
 
 
 # 指控章全仓单一真源(_merge._assess_classification 与 _eval/anchors.py 引用之,
@@ -254,6 +261,9 @@ class LookupResult:
                     "has_archive": v.has_archive,
                     "malware_names": v.malware_names,
                     "details": v.details,
+                    "detail_families": v.detail_families,
+                    "detail_first_seen": v.detail_first_seen,
+                    "detail_last_seen": v.detail_last_seen,
                     "sources": [
                         _attribution_to_dict(s) for s in v.sources
                     ],
