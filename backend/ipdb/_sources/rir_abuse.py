@@ -34,6 +34,7 @@ created/last_modified,mnt_by 留 evidence extra(存储/证据层,不进下挂行
 import gzip
 import logging
 import os
+import re
 import time
 from pathlib import Path
 from typing import Any, Iterator
@@ -141,9 +142,15 @@ def _range_to_cidrs(range_str: str) -> list[str]:
 
 
 def _mailbox_masked(mbox: str) -> bool:
-    """滥用邮箱是不是打码占位(不含 @ 或含 *);APNIC 公开镜像 2026-12-06
-    实测 100% 是 "********"。"""
-    return "@" not in mbox or "*" in mbox
+    """滥用邮箱是不是打码占位:无 @(解不出邮箱,本就不是可投递地址),
+    或 local-part 全由 "*" 组成(#953,2026-12-07 收紧——原「含 * 即打码」
+    误杀带引号 local-part 的真邮箱:RIPE role AR19875-RIPE 的
+    `"r:[/r/]*4;e'*&m'"@fenix.international`,#949 票 1 字节级一致门发现)。
+    无 @ 仍判打码是 APNIC 读数的依据:公开镜像 2026-12-07 实测
+    apnic.db.role.gz 18,692 条 abuse-mailbox 全是无 @ 的字面 "********"
+    (dev/c7/data/rir_abuse/ 留存件,只读复测)。"""
+    m = mbox.strip()
+    return ("@" not in m) or bool(re.fullmatch(r"\*+@[^@]+", m, re.I))
 
 
 def _count_objects(p: Path) -> tuple[int, int, int]:
@@ -151,10 +158,11 @@ def _count_objects(p: Path) -> tuple[int, int, int]:
     (inetnum/inet6num 对象数,带 abuse-mailbox 的 role 数,其中邮箱打码的
     role 数)。守卫与 harvest 同解析结构。
 
-    打码判据(C7 撤回后立,2026-12-06):APNIC 公开镜像的 abuse-mailbox
-    全量是字面 "********"——属性在场但内容是假值,只数「属性在场」
-    会把它当真数据放行(第一份事实包就是这么错的)。打码 = 值里没有
-    "@" 或含 "*"。"""
+    打码判据(C7 撤回后立,2026-12-06;#953 收紧,2026-12-07):APNIC
+    公开镜像的 abuse-mailbox 全量是字面 "********"(无 @)——属性在
+    场但内容是假值,只数「属性在场」会把它当真数据放行(第一份事实
+    包就是这么错的)。打码 = 值里没有 "@",或有 @ 但 local-part 全由
+    "*" 组成(带引号 local-part 含 * 的真邮箱不算,#949 票 1 误判案)。"""
     nets = roles = masked = 0
     with gzip.open(p, "rt", encoding="utf-8", errors="replace") as f:
         for obj in _iter_objects(f):
@@ -206,7 +214,8 @@ class RirAbuseSource(Source):
                 if masked > roles // 2:
                     raise RuntimeError(
                         f"rir_abuse/{reg}: {masked}/{roles} abuse-mailbox "
-                        f"values masked (no '@' or '*') — mirror redacted, "
+                        f"values masked (no '@' or all-star local-part) "
+                        f"— mirror redacted, "
                         f"existing file kept")
                 os.replace(scratch, dest)
                 logger.info(f"rir_abuse/{reg}: ok "
