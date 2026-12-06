@@ -14,9 +14,11 @@ def _metric_to_json(m: Metric) -> dict:
     out = {"value": m.value, "n": m.n}
     # ADR 0027 票 3:dict detail(DI 读数的命中数/共享分母等标量账)进
     # JSON;list detail(MC 的 pair 列表、dead_slot_fill 的类型清单)照旧
-    # 不进 —— 工件体积守恒,旧键字节不变。
-    if isinstance(m.detail, dict):
-        out["detail"] = m.detail
+    # 不进 —— 工件体积守恒,旧键字节不变。getattr 兜底:测试替身
+    # (test_report_timestamp 的 SimpleNamespace)不携 detail 属性。
+    detail = getattr(m, "detail", None)
+    if isinstance(detail, dict):
+        out["detail"] = detail
     return out
 
 

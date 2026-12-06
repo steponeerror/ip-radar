@@ -454,3 +454,125 @@ def test_other_pct_empty_distribution_n_is_zero():
     from ipdb._eval.metrics import other_pct
     m = other_pct({})
     assert m.value == 0.0 and m.n == 0
+
+
+# ---- 详情增量读数 detail_increment_readout(ADR 0027 决策 1 票 3;
+#      设计稿 detail-increment-design.md §2.2 推荐定义、§2.4 tags 不计)----
+# 归一规则单一真源在 _detail_summary(家族词元/last_seen 语义/阈值),此处
+# 只钉评估面的接缝:分母口径、收窄分母、除零口径、独占地址不进分母。
+
+from ipdb._eval.metrics import detail_increment_readout
+
+
+def _cls(details):
+    """classification 块的最小真形(to_dict 子集;sources[] = details 去重)。"""
+    srcs = sorted({d["source"] for d in details})
+    return {"type": "c2-server", "verdict_conflict": False,
+            "confidence": 50,
+            "sources": [{"source": s} for s in srcs],
+            "details": details}
+
+
+def test_di_family_zero_on_repost_echo():
+    """转载回声:两源同家族(mirai 转载,前缀方言 win.mirai 同词元)
+    → DI_family = 0;分母收窄后仍报收窄值(n=1)与共享分母(1)。"""
+    baseline = {"1.1.1.1": {"classifications": {"c2-server": _cls(
+        [{"source": "urlhaus", "malware_name": "mirai"}])}}}
+    candidate = {"1.1.1.1": {"classifications": {"c2-server": _cls(
+        [{"source": "urlhaus", "malware_name": "mirai"},
+         {"source": "threatfox", "malware_name": "Win.Mirai"}])}}}
+    out = detail_increment_readout(baseline, candidate, "threatfox", 30)
+    assert out["DI_family"].value == 0.0
+    assert out["DI_family"].n == 1
+    assert out["DI_family"].detail == {"shared_denominator": 1,
+                                       "family_hits": 0}
+
+
+def test_di_family_new_token_counts():
+    """候选词元(threatfox win.vidar)不在 others 并集(urlhaus mirai)
+    → 计 1;收窄分母 = 候选带家族名的地址数。"""
+    baseline = {"1.1.1.1": {"classifications": {"c2-server": _cls(
+        [{"source": "urlhaus", "malware_name": "mirai"}])}}}
+    candidate = {"1.1.1.1": {"classifications": {"c2-server": _cls(
+        [{"source": "urlhaus", "malware_name": "mirai"},
+         {"source": "threatfox", "malware_name": "win.vidar"}])}}}
+    out = detail_increment_readout(baseline, candidate, "threatfox", 30)
+    assert out["DI_family"].value == 1.0
+    assert out["DI_family"].n == 1
+    assert out["DI_family"].detail == {"shared_denominator": 1,
+                                       "family_hits": 1}
+
+
+def test_di_zero_detail_source_all_zeros_no_divide_by_zero():
+    """零详情源(只有三件套):三个数全 0;收窄分母 = 0 不除零
+    (口径:分母 0 → value 0.0,n 报真数,other_pct 同例)。"""
+    baseline = {"1.1.1.1": {"classifications": {"c2-server": _cls(
+        [{"source": "firehol"}])}}}
+    candidate = {"1.1.1.1": {"classifications": {"c2-server": _cls(
+        [{"source": "firehol"}, {"source": "cand"}])}}}
+    out = detail_increment_readout(baseline, candidate, "cand", 30)
+    assert out["DI_family"].value == 0.0
+    assert out["DI_family"].n == 0
+    assert out["DI_family"].detail == {"shared_denominator": 1,
+                                       "family_hits": 0}
+    assert out["DI_time_earlier_first_seen"].value == 0.0
+    assert out["DI_time_earlier_first_seen"].n == 1
+    assert out["DI_time_later_last_seen"].value == 0.0
+    assert out["DI_time_later_last_seen"].n == 1
+
+
+def test_di_earlier_first_seen_threshold_30_in_29_out():
+    """更早首见 ≥30 天计入(整 30 天在窗内);29 天不计(宁少算)。"""
+    def _pair(oth_day):
+        baseline = {"1.1.1.1": {"classifications": {"c2-server": _cls(
+            [{"source": "urlhaus",
+              "first_seen": f"2026-01-{oth_day}T00:00:00Z"}])}}}
+        candidate = {"1.1.1.1": {"classifications": {"c2-server": _cls(
+            [{"source": "urlhaus",
+              "first_seen": f"2026-01-{oth_day}T00:00:00Z"},
+             {"source": "threatfox",
+              "first_seen": "2026-01-01T00:00:00Z"}])}}}
+        return detail_increment_readout(baseline, candidate,
+                                        "threatfox", 30)
+    assert _pair("31")["DI_time_earlier_first_seen"].value == 1.0  # 早 30 天
+    assert _pair("30")["DI_time_earlier_first_seen"].value == 0.0  # 早 29 天
+
+
+def test_di_last_seen_semantics_source_first_seen_is_last_seen():
+    """single_timestamp_means=="last_seen" 源(abuseipdb,真注册表声明,
+    不打桩):它的 first_seen 是「最近见到」——不参与更早首见,参与
+    更晚末见(与 _logodds 合并钟同规则)。"""
+    oth = [{"source": "urlhaus", "first_seen": "2026-01-01T00:00:00Z",
+            "last_seen": "2026-05-01T00:00:00Z"}]
+    baseline = {"1.1.1.1": {"classifications": {"c2-server": _cls(oth)}}}
+    cand_ab = [{"source": "abuseipdb", "first_seen": "2026-06-01T00:00:00Z"}]
+    candidate = {"1.1.1.1": {"classifications": {"c2-server": _cls(oth + cand_ab)}}}
+    out = detail_increment_readout(baseline, candidate, "abuseipdb", 30)
+    # 单时间戳=末见语义:不比首见(哪怕它比 others 首见早得多)
+    assert out["DI_time_earlier_first_seen"].value == 0.0
+    # 但 2026-06-01 比 others 末见 2026-05-01 晚 31 天 → 计入更晚末见
+    assert out["DI_time_later_last_seen"].value == 1.0
+    assert out["DI_time_later_last_seen"].detail == {
+        "later_last_seen_hits": 1}
+
+
+def test_di_exclusive_addresses_stay_out_of_denominator():
+    """候选独占地址不进分母(设计稿 §2.2:那里的详情按定义全是新的,
+    归独占率回答)——独占 ip 上再 novel 的家族/时间也不翻转读数。"""
+    baseline = {"1.1.1.1": {"classifications": {"c2-server": _cls(
+        [{"source": "firehol"}])}}}
+    shared = [{"source": "firehol"}, {"source": "cand"}]
+    exclusive = [{"source": "cand", "malware_name": "never_seen_elsewhere",
+                  "first_seen": "2020-01-01T00:00:00Z",
+                  "last_seen": "2026-12-01T00:00:00Z"}]
+    candidate = {
+        "1.1.1.1": {"classifications": {"c2-server": _cls(shared)}},
+        "9.9.9.9": {"classifications": {"c2-server": _cls(exclusive)}},
+    }
+    out = detail_increment_readout(baseline, candidate, "cand", 30)
+    assert out["DI_family"].detail["shared_denominator"] == 1
+    assert out["DI_time_earlier_first_seen"].n == 1
+    assert out["DI_time_later_last_seen"].n == 1
+    assert out["DI_time_earlier_first_seen"].value == 0.0
+    assert out["DI_time_later_last_seen"].value == 0.0
+    assert out["DI_family"].value == 0.0
