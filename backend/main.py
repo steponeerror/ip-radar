@@ -29,7 +29,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from ipdb import (
-    load_db, lookup, get_status,
+    load_db, get_status,
     list_sources, set_source_enabled,
     manager, stale_source_names,
 )
@@ -1246,7 +1246,10 @@ async def lookup_single(request: Request, ip: str):
         ipaddress.ip_address(ip)
     except ValueError:
         raise ApiError(ErrorCode.invalid_ip, f"invalid IP address: {ip}")
-    result = await asyncio.to_thread(lookup, ip, _scope_fset(request))
+    # #934:GET 单查走批次同一个缓存入口 _batch_pool.single_lookup(同一份
+    # LRU、同一套键与新鲜度语义);owner 裁 2026-12-06:单查允许返回缓存值。
+    result = await asyncio.to_thread(_batch_pool.single_lookup, ip,
+                                     _scope_fset(request))
     return result.to_dict()
 
 
@@ -1270,7 +1273,10 @@ async def lookup_stix(request: Request, ip: str):
         raise ApiError(ErrorCode.invalid_ip, f"invalid IP address: {ip}")
     from ipdb._stix_export import to_stix_bundle
 
-    result = await asyncio.to_thread(lookup, ip, _scope_fset(request))
+    # #934:同 lookup_single —— 走批次缓存入口(STIX 需要 typed result 的
+    # .error/.is_reserved,缓存对象即 LookupResult)。
+    result = await asyncio.to_thread(_batch_pool.single_lookup, ip,
+                                     _scope_fset(request))
     if result.error:
         raise HTTPException(400, result.error)
     if result.is_reserved:

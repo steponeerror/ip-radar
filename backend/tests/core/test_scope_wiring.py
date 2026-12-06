@@ -12,6 +12,7 @@
 """
 import asyncio
 
+import orjson
 import pytest
 from fastapi.testclient import TestClient
 
@@ -239,22 +240,108 @@ def test_resolve_allowed_none_pins_private_exclusion(monkeypatch):
 
 
 def test_stix_route_passes_scope_to_lookup(scoped_registry, key_env, monkeypatch):
-    """终审 fix 1 配套:STIX 端点同 lookup 口径 — scope frozenset 作第二
-    位置参进入 lookup。桩返回 reserved 结果 → 路由在 lookup 之后 400,
-    断言只看分发(stix2 装否不影响)。"""
+    """终审 fix 1 配套:STIX 端点同 lookup 口径 — scope frozenset 贯穿到
+    lookup。#934 起路由经 _batch_pool.single_lookup → _cached_lookup →
+    _registry.lookup,桩钉在公开名 reg.lookup(原钉 main.lookup 的缝隙
+    随单查改走缓存入口而消失)。桩返回 reserved 结果 → 路由在 lookup
+    之后 400,断言只看分发(stix2 装否不影响)。"""
     calls = []
 
     def spy(ip, allowed_sources=None):
         calls.append((ip, allowed_sources))
         return reg._reserved_result(ip)
 
-    monkeypatch.setattr(main, "lookup", spy)
+    monkeypatch.setattr(reg, "lookup", spy)
     token = _issue("stix-scoped", sources=["priv_x"])
     client = TestClient(main.app)
     r = client.get("/api/lookup/1.2.3.4/stix",
                    headers={"Authorization": f"Bearer {token}"})
     assert r.status_code == 400              # reserved 桩,分发已完成
     assert calls == [("1.2.3.4", frozenset({"priv_x"}))]
+
+
+# ── GET /api/lookup:单查走批次缓存(#934)──
+
+def test_single_lookup_route_hits_shared_cache(scoped_registry, monkeypatch):
+    """#934:同一 IP 连查两次,GET 单查第二次命中批次同款 LRU —— 底层
+    _registry.lookup(公开名打桩)只被调一次,两次响应体一致(owner 裁
+    2026-12-06:单查允许返回缓存值,与批次行为一致)。"""
+    calls = []
+    real = reg.default.lookup
+
+    def spy(ip, allowed_sources=None):
+        calls.append(ip)
+        return real(ip, allowed_sources)
+
+    monkeypatch.setattr(reg, "lookup", spy)
+    client = TestClient(main.app)
+    web = {"Origin": "https://testserver"}
+    r1 = client.get("/api/lookup/1.2.3.4", headers=web)
+    r2 = client.get("/api/lookup/1.2.3.4", headers=web)
+    assert r1.status_code == r2.status_code == 200
+    assert calls == ["1.2.3.4"]          # 第二次命中缓存,底层只算一次
+    assert r1.json() == r2.json()         # 缓存值与首查一致
+
+
+def test_single_lookup_route_follows_fingerprint_change(scoped_registry, monkeypatch):
+    """#934:时间桶指纹变化后 GET 单查重新调底层(不吐旧值)—— 单查与批次
+    共用同一套「epoch_fp 进键」失效语义(无显式清空调用点,键变即失效);
+    变异「失效不传递」(单查钉死旧指纹)本用例必红。钉的是时间桶指纹滚动:
+    假源无 _lmdb_base,数据翻新本身不改指纹,真正换键靠 _fp_cache 过期 +
+    越 5 分钟时间桶(同 test_batch_dedup 的桶对齐手法)。"""
+    calls = []
+    real = reg.default.lookup
+
+    def spy(ip, allowed_sources=None):
+        calls.append(ip)
+        return real(ip, allowed_sources)
+
+    monkeypatch.setattr(reg, "lookup", spy)
+    pub_a = next(s for s in reg.enabled_sources() if s.name == "pub_a")
+    pub_b = next(s for s in reg.enabled_sources() if s.name == "pub_b")
+    client = TestClient(main.app)
+    web = {"Origin": "https://testserver"}
+    r1 = client.get("/api/lookup/1.2.3.4", headers=web)
+    assert r1.status_code == 200
+    first_body = r1.json()
+
+    # 纪元变化:数据翻新(两源 country 全换)+ 指纹重算(指纹缓存过期 +
+    # 越 5 分钟时间桶,同 test_batch_dedup 的桶对齐手法)。
+    monkeypatch.setattr(pub_a, "query", lambda ip: {"country_code": "ZZ"})
+    monkeypatch.setattr(pub_b, "query", lambda ip: {"country_code": "ZZ"})
+    BP._fp_cache["entry"] = None          # 模块态指纹缓存置过期(夹具同款手法)
+    t0 = 999_900.0                        # = 3333 * 300,桶对齐
+    monkeypatch.setattr(BP.time, "time", lambda: t0)
+    r2 = client.get("/api/lookup/1.2.3.4", headers=web)
+    assert r2.status_code == 200
+    assert r2.json()["country"]["value"] == "ZZ"   # 重算拿到新数据
+    monkeypatch.setattr(BP.time, "time", lambda: t0 + 305)   # 跨桶 → 新指纹
+    r3 = client.get("/api/lookup/1.2.3.4", headers=web)
+    assert r3.status_code == 200
+    assert calls == ["1.2.3.4", "1.2.3.4", "1.2.3.4"]  # 每次纪元变化都重查
+    assert r3.json() != first_body                   # 不吐旧值
+
+
+def test_single_lookup_cached_object_untouched_by_routes(scoped_registry,
+                                                         monkeypatch):
+    """#934 修批 P2-1:_cached_lookup 共享对象只读契约的钉子。两条单查路由
+    (GET / STIX)消费缓存对象后不得留下原地修改 —— to_dict 的多个嵌套容器
+    (attributes 槽列表、malware_names、details、alternatives/context)按引用
+    共享,任一消费点改容器就会把串值传染给同 scope 后续约 5 分钟内的命中
+    (评审 939 P2-1)。序列化走 orjson 字节比对(不是 == 深比较),键集合
+    漂移也一并拦。"""
+    allowed = reg.resolve_allowed(None)
+    obj = BP.single_lookup("1.2.3.4", allowed)
+    before = orjson.dumps(obj.to_dict())
+    client = TestClient(main.app)
+    web = {"Origin": "https://testserver"}
+    r_get = client.get("/api/lookup/1.2.3.4", headers=web)
+    assert r_get.status_code == 200
+    r_stix = client.get("/api/lookup/1.2.3.4/stix", headers=web)
+    assert r_stix.status_code == 200
+    after = BP.single_lookup("1.2.3.4", allowed)
+    assert after is obj                      # 同键命中同一缓存条目(路由同款键)
+    assert orjson.dumps(after.to_dict()) == before   # 路由未改对象
 
 
 # ── R2 修波 F1：web 身份读侧私源过滤（陈旧授予焊死）──
