@@ -553,3 +553,34 @@ def test_ripe_path_unchanged_without_apnic(tmp_path):
     assert len(got) == _expected_v4() + 4
     assert all(ev.extra.get("registry") in ("ripe", "afrinic")
                for _, ev in got)
+
+
+def test_net_rows_spill_roundtrip_and_cleanup(monkeypatch, tmp_path):
+    """落盘兜底钉(C7 实测,2026-12-06):单文件缓冲行超 _NET_SPILL_ROWS
+    → 改写 <file>.nets.tmp(JSON lines,orjson 往返)产键段流式读回,
+    产出的 (cidr, to_dict) 序列与内存缓冲路径全同(yield 序与字段值
+    逐字节不变);临时文件扫描期存在、正常扫完即清;半途弃流
+    (GeneratorExit)同样清。"""
+    import ipdb._sources.rir_abuse as mod
+    d = tmp_path / "rir_abuse"
+
+    def collect(spill: bool):
+        monkeypatch.setattr(mod, "_NET_SPILL_ROWS", 2 if spill else 10**9)
+        src = _write_source(tmp_path)
+        out = []
+        for cidr, ev in src.harvest():
+            if spill and not out:
+                # 首键产出时 ripe 夹具(abuse-c 行 > 2)缓冲已落盘
+                assert list(d.glob("*.nets.tmp"))
+            out.append((cidr, ev.to_dict()))
+        assert not list(d.glob("*.nets.tmp"))   # 扫完即清
+        return out
+
+    assert collect(spill=True) == collect(spill=False)
+
+    # 半途弃流:close() 在 yield 点注入 GeneratorExit,finally 兜底清理
+    monkeypatch.setattr(mod, "_NET_SPILL_ROWS", 2)
+    gen = _write_source(tmp_path).harvest()
+    next(gen)
+    gen.close()
+    assert not list(d.glob("*.nets.tmp"))

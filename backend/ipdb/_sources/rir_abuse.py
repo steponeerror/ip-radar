@@ -9,9 +9,12 @@ RIPE NCC / AFRINIC 注册库全量 dump(RPSL 文本 gz,夜更免费免登录):
 v6 前缀形 RFC 4012)→ abuse-c →
 role → abuse-mailbox(邮箱本体);country 弃(caida_asorg 判例:注册属性
 ≠ IP 属性)。
-License:RIPE DB T&C(署名义务;再分发条款需过目,见重扫报告);
-APNIC whois 分片按 APNIC 数据条款经 ftp.apnic.net 匿名发布(无登录无
-点击同意,发布口径与 RIPE 同族;细化署名义务核对随 C7 票过)。
+License:注册局 whois 数据使用姿态见 ADR 0026(docs/adr/
+0026-rir-whois-data-usage-posture.md;所有者 2026-12-06 裁:以项目功能
+为主,条款事实记录在案——现行各家条款均无署名条款,2026-10-18 重扫
+报告的「署名义务/再分发条款需过目」挂起标记由 ADR 0026 关闭)。
+四家来源:RIPE / APNIC / AFRINIC 本源已并入(APNIC 分片经 ftp.apnic.net
+匿名发布,无登录无点击同意);ARIN(networks.csv 只产 org_name)另票。
 APNIC(2026-12-06 并入,#744 C7;旧结论「APNIC 无公开全量」不成立):
 whois 四分片(https://ftp.apnic.net/apnic/whois/ 下 apnic.db.role /
 organisation / inetnum / inet6num 各 .gz)匿名每日可下,RPSL 与 RIPE
@@ -46,6 +49,8 @@ import os
 import time
 from pathlib import Path
 from typing import Any, Iterator
+
+import orjson
 
 import ipaddress
 
@@ -104,6 +109,14 @@ _MIN_CONTACT_OBJECTS = {
 # 实测),缓冲随该行数线性增长(约 450–520B/行)。超线说明行数大涨,缓冲
 # 内存随之超出既测档,fail-loud 留一条 warning 供运维复核,不阻断产键。
 _MAX_NET_BUFFER = 1_500_000
+
+# 网段行落盘兑底阈值(C7 实测,2026-12-06):内存缓冲行数超此值改写
+# self._path 临时文件(JSON lines)、产键段流式读回。实测依据:ripe
+# (723k 行)+ apnic inetnum(778k 行)双文件缓冲与写库段 payloads
+# 字典叠加,峰值 RSS 2.05GB(/usr/bin/time -v,dev/c7 隔离重跑),超
+# C7 预算门 1.0GB;落盘后重测读数见 CHANGELOG/work-log。orjson 往返
+# 字节不变,yield 序与内存缓冲全同(行为逐字节不变)。
+_NET_SPILL_ROWS = 100_000
 
 # 本源消费的 RPSL 属性;过滤后对象 dict 有界(其余属性首值丢弃即足)。
 # org_name 扩展(rir-abuse-org,2026-10-18):org/inetnum 侧引用,
@@ -360,10 +373,16 @@ class RirAbuseSource(Source):
 
         # 带 abuse-c 的网段行缓冲(9 元组,恰为产键所需字段;文件序 =
         # 改前第 2 遍产出序,重复 nic-hdl 后写覆盖语义也与改前一致——
-        # 缓冲行在扫描完成后才解析邮箱,用的必是全表终值)
+        # 缓冲行在扫描完成后才解析邮箱,用的必是全表终值)。行数超
+        # _NET_SPILL_ROWS 改落盘(_NET_SPILL_ROWS 注释里的实测依据):
+        # 临时文件不在 _BASE 清单 → #675 目录签名不受扰;try/finally
+        # 删除,异常/半途弃流(GeneratorExit)同样清理。
         nets: list[tuple[str, str, str | None, str | None, str | None,
                          str | None, list[str] | None, str | None,
                          str | None]] = []
+        n_nets = 0
+        spill_path: Path | None = None
+        spill_f = None
         with gzip.open(p, "rt", encoding="utf-8", errors="replace") as f:
             for obj in _iter_objects(f):
                 hdl, mbox = obj.get("nic-hdl"), obj.get("abuse-mailbox")
@@ -377,19 +396,50 @@ class RirAbuseSource(Source):
                         orgs[org_id] = oname
                 rng = obj.get("inetnum") or obj.get("inet6num")
                 if rng and obj.get("abuse-c"):
-                    nets.append((rng, _sh(obj["abuse-c"]),
-                                 _sh(obj.get("org")), _sh(obj.get("notify")),
-                                 _sh(obj.get("created")),
-                                 _sh(obj.get("last-modified")),
-                                 obj.get("mnt-by"), _sh(obj.get("netname")),
-                                 _sh(obj.get("descr"))))
-        if len(nets) > _MAX_NET_BUFFER:
+                    n_nets += 1
+                    row = (rng, _sh(obj["abuse-c"]),
+                           _sh(obj.get("org")), _sh(obj.get("notify")),
+                           _sh(obj.get("created")),
+                           _sh(obj.get("last-modified")),
+                           obj.get("mnt-by"), _sh(obj.get("netname")),
+                           _sh(obj.get("descr")))
+                    if spill_f is None and len(nets) >= _NET_SPILL_ROWS:
+                        spill_path = p.with_name(p.name + ".nets.tmp")
+                        spill_f = open(spill_path, "wb")
+                    if spill_f is not None:
+                        spill_f.write(orjson.dumps(row))
+                        spill_f.write(b"\n")
+                    else:
+                        nets.append(row)
+        if spill_f is not None:
+            spill_f.close()
+        if n_nets > _MAX_NET_BUFFER:
             logger.warning(
-                f"rir_abuse/{reg}: buffered {len(nets)} abuse-c rows "
+                f"rir_abuse/{reg}: buffered {n_nets} abuse-c rows "
                 f"(>{_MAX_NET_BUFFER}) — buffer memory grows linearly "
                 f"(~0.5KB/row), re-check headroom before next refresh")
+        def _all_rows():
+            # 缓冲行全集 = 内存头部(超限前已缓冲的)+ 落盘尾部,拼接序
+            # = 扫描序(漏掉头部会把 yield 序改变——首跑实测抓到过)
+            yield from nets
+            if spill_path is not None:
+                yield from _spilled_rows(spill_path)
+
+        try:
+            yield from self._rows_to_evidence(
+                _all_rows(), handles, orgs, reg)
+        finally:
+            # 落盘兑底临时文件清理:正常扫完/半途弃流(GeneratorExit)/
+            # 异常,三路都到这
+            if spill_path is not None:
+                spill_path.unlink(missing_ok=True)
+
+    def _rows_to_evidence(self, rows, handles,
+                          orgs: dict[str, str], reg: str):
+        """缓冲网段行(内存 nets 或 _spilled_rows 落盘流)→ 逐行产
+        (cidr, Evidence)。产键与 extra 乘客规则见 harvest docstring。"""
         for (rng, hdl, org, notify, created, last_mod, mnt_by,
-             netname, descr) in nets:
+             netname, descr) in rows:
             mbox, cname = handles.get(hdl, (None, None))
             if not mbox:
                 continue
@@ -421,3 +471,12 @@ class RirAbuseSource(Source):
                     org_name=org_name,
                     extra=dict(extra),
                 )
+
+
+def _spilled_rows(p: Path) -> Iterator[tuple]:
+    """落盘缓冲行(JSON lines,orjson 往返字节不变)→ 逐行流式读回;
+    行序 = 写入序,与内存缓冲路径 yield 序全同(行为逐字节不变)。"""
+    with open(p, "rb") as f:
+        for line in f:
+            if line.strip():
+                yield orjson.loads(line)
