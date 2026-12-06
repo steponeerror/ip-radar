@@ -1,10 +1,13 @@
 """UpdateManager — unified trackable/abortable source-update task runner."""
 import asyncio
 import inspect
+import json
 import logging
+import math
 import os
 import queue
 import re
+import statistics
 import subprocess
 import sys
 import threading
@@ -16,6 +19,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Optional
 
+from ._ops_store import atomic_write_text   # #942:代价账本原子写先例
+from ._paths import data_dir
 from ._sources._download import CancelledError, CancelToken
 from ._task_state import (
     BatchState, OPS_ROUND_SOURCE, TaskState, TerminalTaskState,
@@ -285,7 +290,8 @@ class UpdateManager:
     def __init__(self, resolve_source: Callable, lock_for: Callable,
                  concurrency: int = 3,
                  queue_cap: int = 256, valve=None,
-                 clock: Optional[Callable[[], float]] = None):
+                 clock: Optional[Callable[[], float]] = None,
+                 cost_path: Optional[Path] = None):
         self._resolve = resolve_source
         self._lock_for = lock_for
         self._concurrency = concurrency
@@ -347,6 +353,19 @@ class UpdateManager:
 
         self._queue: deque[str] = deque()
         self._queue_cv = threading.Condition()
+
+        # #942 重建代价账本:源名 -> {"cost_s": 上次重建代价, "ts": 墙钟}。
+        # 代价 = done 行四段之和(prep+mat+build+commit;download 不计——
+        # 选队要的是重建体量代理,网络快慢不该改排队序),_run_task 的 done
+        # 行同点更新;持久化 <data_dir>/rebuild_cost.json(原子写,fail-soft),
+        # 启动读一次(缺文件 = 空表首启常态;坏文件 = warning + 空表,不挡
+        # 启动)。消费面只在 _worker 选队:无记录源取账本中位数,账本空 =
+        # inf(全 FIFO)。测试注入 cost_path 免碰真数据目录。
+        self._cost_path = Path(cost_path) if cost_path is not None \
+            else data_dir() / "rebuild_cost.json"
+        self._rebuild_costs: dict[str, dict] = {}
+        self._cost_lock = threading.Lock()
+        self._load_rebuild_costs()
 
         self._go = threading.Event(); self._go.set()  # cleared => paused
         self._lock = threading.RLock()
@@ -813,6 +832,60 @@ class UpdateManager:
             self._queue.append(task_id)
             self._queue_cv.notify()
 
+    # --- #942 重建代价账本 ---
+    def _load_rebuild_costs(self) -> None:
+        """启动读一次;缺文件 = 静默空表(首启常态),坏文件 = warning +
+        空表(代价账本只是排队启发,证据文件损坏不该挡服务启动)。"""
+        try:
+            raw = json.loads(self._cost_path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return
+        except Exception:
+            logger.warning("rebuild cost ledger unreadable at %s; starting empty",
+                           self._cost_path, exc_info=True)
+            return
+        if not isinstance(raw, dict):
+            logger.warning("rebuild cost ledger at %s is not an object; "
+                           "starting empty", self._cost_path)
+            return
+        costs: dict[str, dict] = {}
+        for name, rec in raw.items():
+            if (isinstance(rec, dict)
+                    and isinstance(rec.get("cost_s"), (int, float))
+                    and not isinstance(rec.get("cost_s"), bool)):
+                costs[str(name)] = {"cost_s": float(rec["cost_s"]),
+                                    "ts": rec.get("ts")}
+        self._rebuild_costs = costs
+
+    def _record_rebuild_cost(self, source_name: str, cost_s: float) -> None:
+        """done 行同点更新:记下该源本次重建代价并持久化。写失败 fail-soft
+        只 warning——内存里的账仍新,排队启发不因盘面故障降级。"""
+        rec = {"cost_s": round(cost_s, 3), "ts": time.time()}
+        with self._cost_lock:
+            self._rebuild_costs[source_name] = rec
+            payload = {k: dict(v) for k, v in self._rebuild_costs.items()}
+        try:
+            atomic_write_text(self._cost_path, json.dumps(
+                payload, ensure_ascii=False, sort_keys=True))
+        except Exception:
+            logger.warning("rebuild cost ledger write failed at %s "
+                           "(in-memory cost kept)", self._cost_path,
+                           exc_info=True)
+
+    def _pick_cost(self, source_name: str) -> float:
+        """选队代价(#942):有记录取记录;无记录取账本中位数(票面裁定:
+        没有历史的排中间,不排最前也不排最后);账本空 = inf(全 inf 时
+        严格 min 退化为队头 = FIFO)。代价相同按入队先后(调方用
+        (cost, 队内下标) 排序,deque 序即入队序)。"""
+        with self._cost_lock:
+            rec = self._rebuild_costs.get(source_name)
+            if rec is not None:
+                return rec["cost_s"]
+            costs = [r["cost_s"] for r in self._rebuild_costs.values()]
+        if not costs:
+            return math.inf
+        return statistics.median(costs)
+
     def _worker(self):
         while True:
             with self._queue_cv:
@@ -821,26 +894,34 @@ class UpdateManager:
                 while (not self._go.is_set()) or (not self._queue) \
                         or (self._ops_active is not None):
                     self._queue_cv.wait()
-                # Scan the queue for the first ADMISSIBLE task instead of only
-                # peeking queue[0]. A throttled (valve-blocked) task at the
-                # head must not starve tasks queued behind it — pre-fix,
-                # workers peeked queue[0], saw can_run=False, wait+cont without
-                # popping, so queue[1..N] never reached any worker (#3 FIFO
-                # head-block).
-                chosen_idx = None
+                # Scan the queue for ADMISSIBLE tasks instead of only peeking
+                # queue[0]. A throttled (valve-blocked) task at the head must
+                # not starve tasks queued behind it — pre-fix, workers peeked
+                # queue[0], saw can_run=False, wait+cont without popping, so
+                # queue[1..N] never reached any worker (#3 FIFO head-block).
+                # #942:先按原规则筛可放行(状态在等待集 + 阀门放行;阀门
+                # 与任务无关,can_run() 在扫描前判一次即可),再在可放行集合
+                # 里选「上次重建代价」最小的(小源先跑);代价相同按入队
+                # 先后(下标序)。阀门、throttled、取消、头部阻塞逻辑不动。
+                admissible: list[int] = []
                 skipped_admit = False
+                valve_open = self._valve is None or self._valve.can_run()
                 for i, tid in enumerate(self._queue):
                     task = self._tasks.get(tid)
                     if task is None or task.state not in TASK_STATES_WAITING:
                         continue
-                    if self._valve is not None:
-                        if not self._valve.can_run():
-                            if task.state == "queued":
-                                self._set_state(task, "throttled")
-                            skipped_admit = True
-                            continue
-                    chosen_idx = i
-                    break
+                    if not valve_open:
+                        if task.state == "queued":
+                            self._set_state(task, "throttled")
+                        skipped_admit = True
+                        continue
+                    admissible.append(i)
+                chosen_idx = None
+                if admissible:
+                    chosen_idx = min(
+                        admissible,
+                        key=lambda i: (self._pick_cost(
+                            self._tasks[self._queue[i]].source_name), i))
                 if chosen_idx is None:
                     # Either every runnable task is throttled, or the queue is
                     # all cancelled/garbage. Purge dead entries, then wait for a
@@ -1596,6 +1677,13 @@ class UpdateManager:
                 task.source_name, getattr(source, "_count", "?"),
                 getattr(source, "_count6", "?"), download_s, prep_s,
                 mat_seg, build_s, commit_s, t_done - task._t_enqueued, t_src)
+            # #942:代价账本在 done 行同点更新。代价 = 有读数的段相加
+            # (prep+mat+build+commit;download 不计);mat_s 无读数(None)
+            # 不计,走到这里 prep/build/commit 恒有读数,无「全无读数」分支。
+            self._record_rebuild_cost(
+                task.source_name,
+                prep_s + build_s + commit_s
+                + (mat_s if mat_s is not None else 0.0))
             self._set_state(task, "done")
         finally:
             src_lock.release()

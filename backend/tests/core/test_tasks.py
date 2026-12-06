@@ -1,4 +1,5 @@
 """UpdateManager core: enqueue, dedup, dispatch, lock ordering."""
+import json
 import threading
 import time
 
@@ -831,3 +832,128 @@ def test_wait_snapshot_wakes_through_terminal_bookkeeping():
     snap = mgr.wait_snapshot(lambda s: s["batch"] is None, timeout=10)
     assert snap["batch"] is None
     assert mgr._active_batch is None
+
+
+# --- #942 重建排队:小源先跑(上次重建代价选队 + 代价账本持久化) ---
+class GateSource:
+    """可控起跑顺序的假源:download 记入 starts 后停在自家 gate 上,由测试
+    逐个放行——单车道下排队顺序的观察点(load/rebuild 秒回,不挡观察)。"""
+
+    def __init__(self, name, starts, gate):
+        self.name = name
+        self.download_host = "h"
+        self._starts = starts
+        self._gate = gate
+        self._lock = threading.Lock()
+
+    def download(self, token=None):
+        self._starts.append(self.name)
+        self._gate.wait()
+
+    def load(self):
+        pass
+
+    def rebuild(self):
+        pass
+
+
+def _make_costed_manager(sources, concurrency=1, cost_path=None, clock=None):
+    by_name = {s.name: s for s in sources}
+    locks = {}
+
+    def lock_for(n):
+        locks.setdefault(n, threading.Lock())
+        return locks[n]
+
+    return UpdateManager(resolve_source=lambda n: by_name.get(n),
+                         lock_for=lock_for, concurrency=concurrency,
+                         cost_path=cost_path, clock=clock)
+
+
+def _costed_sources(names, starts):
+    return [GateSource(n, starts, threading.Event()) for n in names]
+
+
+def test_worker_picks_cheapest_recorded_cost_first(tmp_path):
+    """三个源同时入队,账本代价 81 / 0.6 / 无记录,单车道 →
+    起跑顺序 0.6 → 无记录(中位数 40.8 < 81)→ 81(#942 验收①)。"""
+    cost_file = tmp_path / "rebuild_cost.json"
+    cost_file.write_text(json.dumps({
+        "big": {"cost_s": 81.0, "ts": 1.0},
+        "small": {"cost_s": 0.6, "ts": 1.0},
+    }), encoding="utf-8")
+    names = ("big", "small", "fresh")
+    starts = []
+    srcs = _costed_sources(names, starts)
+    mgr = _make_costed_manager(srcs, concurrency=1, cost_path=cost_file)
+    for n in names:
+        mgr.enqueue_one(n)
+    expected = ["small", "fresh", "big"]
+    for i, name in enumerate(expected):
+        assert _wait_true(lambda: starts[:i + 1] == expected[:i + 1]), starts
+        srcs[names.index(name)]._gate.set()
+    _wait_states(mgr, lambda s: all(
+        t["state"] in ("done", "failed", "cancelled") for t in s["tasks"]))
+    assert starts == expected
+
+
+def test_worker_fifo_when_ledger_empty(tmp_path):
+    """账本空(缺文件)→ 全部按无记录取 inf → 严格 min 退化回 FIFO。"""
+    names = ("a", "b", "c")
+    starts = []
+    srcs = _costed_sources(names, starts)
+    mgr = _make_costed_manager(srcs, concurrency=1,
+                               cost_path=tmp_path / "rebuild_cost.json")
+    for n in names:
+        mgr.enqueue_one(n)
+    expected = ["a", "b", "c"]
+    for i, name in enumerate(expected):
+        assert _wait_true(lambda: starts[:i + 1] == expected[:i + 1]), starts
+        srcs[i]._gate.set()
+    _wait_states(mgr, lambda s: all(
+        t["state"] in ("done", "failed", "cancelled") for t in s["tasks"]))
+    assert starts == expected
+
+
+def test_worker_unknown_cost_slots_at_median(tmp_path):
+    """账本 5 条记录(2/4/7/8/100,中位数 7)时,无记录源排在中位数位置
+    ——不在最前也不在最后;与中位数记录同价时按入队先后(票面裁定:
+    没有历史的排中间)。"""
+    cost_file = tmp_path / "rebuild_cost.json"
+    cost_file.write_text(json.dumps({
+        f"rec{c}": {"cost_s": float(c), "ts": 1.0} for c in (2, 4, 7, 8, 100)
+    }), encoding="utf-8")
+    # 入队序:rec2, rec4, rec7, unknown(代价=中位数 7,同价靠后), rec8, rec100
+    names = ("rec2", "rec4", "rec7", "unknown", "rec8", "rec100")
+    starts = []
+    srcs = _costed_sources(names, starts)
+    mgr = _make_costed_manager(srcs, concurrency=1, cost_path=cost_file)
+    for n in names:
+        mgr.enqueue_one(n)
+    expected = ["rec2", "rec4", "rec7", "unknown", "rec8", "rec100"]
+    for i, name in enumerate(expected):
+        assert _wait_true(lambda: starts[:i + 1] == expected[:i + 1]), starts
+        srcs[names.index(name)]._gate.set()
+    _wait_states(mgr, lambda s: all(
+        t["state"] in ("done", "failed", "cancelled") for t in s["tasks"]))
+    assert starts == expected
+
+
+def test_done_records_cost_to_rebuild_cost_json(tmp_path):
+    """done 后 rebuild_cost.json 里有该源的 cost_s(四段之和,数值 > 0)
+    与 ts;写走原子写先例(临时文件 + rename)→ 目录不留 .tmp 残件。"""
+    cost_file = tmp_path / "rebuild_cost.json"
+    srcs = [FakeSource("a")]
+    # 步进假钟(#901 同款公开缝 clock=):假源秒回,真钟下四段全 0.0;
+    # 步进钟保证每段首尾差 ≥ 1 → cost_s(四段之和)> 0 可断言。
+    ticks = iter(range(10 ** 6))
+    mgr = _make_costed_manager(srcs, concurrency=1, cost_path=cost_file,
+                               clock=lambda: next(ticks))
+    mgr.enqueue_one("a")
+    snap = _wait_states(mgr, lambda s: all(
+        t["state"] in ("done", "failed", "cancelled") for t in s["tasks"]))
+    assert snap["tasks"][0]["state"] == "done"
+    data = json.loads(cost_file.read_text(encoding="utf-8"))
+    assert data["a"]["cost_s"] > 0
+    assert isinstance(data["a"]["ts"], float)
+    assert list(tmp_path.glob(".*.tmp")) == []   # 原子写:rename 后无残件
