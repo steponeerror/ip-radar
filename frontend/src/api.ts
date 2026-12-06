@@ -70,6 +70,13 @@ export interface ClassificationAssessment {
   verdict_conflict: boolean;   // 真对立(benign×指控同场);infra_services 良性断言源接入(#188)起真实产出
   has_archive: boolean;        // 存档章在场 → 黄色"含存档记录"
   malware_names: string[];
+  // 详情增量汇总三键(ADR 0027 决策 2/5,后端 _merge._assess_classification →
+  // _detail_summary.summarize_details 一处算;网页/CSV 只读不重算):
+  // 归一家族词元并集(首次出现顺序)、最早首见、最晚末见(ISO 串或 null)。
+  // 可选:旧载荷(汇总层上线前)无此三键,消费点一律 ?. 兜底。
+  detail_families?: string[];
+  detail_first_seen?: string | null;
+  detail_last_seen?: string | null;
   details: ClassificationDetail[];
   sources: SourceAttribution[];
 }

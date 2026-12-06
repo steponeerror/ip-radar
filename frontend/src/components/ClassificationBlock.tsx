@@ -6,6 +6,40 @@ import { AlgorithmIcon } from "./AlgorithmIcon";
 import { useI18n } from "../i18n";
 import { SourceDetailRow } from "./SourceDetailRow";
 
+// 详情增量汇总行(ADR 0027 决策 5,设计稿 §5.1 方案 1):逐源行之上一条,归一家族
+// 词元 chips(与上方 malware_names 家族 chip 同样式)+「首见 — 末见」(到天,任一缺
+// 则只显另一头)。三键由后端 _detail_summary.summarize_details 一处算,前端只读;
+// 两头都缺且无家族 → 整行不渲染。逐源行照旧(#869「威胁明细是证据清单,不压」);
+// 前端 familyShort 的 8 前缀表与后端词元表并不并(主会话裁定 2026-12-06,逐源行
+// familyShort 行为本票不动)。默认不折叠 ≥4 源组(主会话裁定 2026-12-06)。
+function DetailSummaryLine({ ca }: { ca: ClassificationAssessment }) {
+  const { t } = useI18n();
+  const families = ca.detail_families ?? [];
+  const first = ca.detail_first_seen ?? null;
+  const last = ca.detail_last_seen ?? null;
+  if (families.length === 0 && !first && !last) return null;
+  return (
+    <div className="ml-3 mt-1 flex flex-wrap items-center gap-x-1 gap-y-0.5 text-xs">
+      {families.length > 0 && (
+        <>
+          <span className="text-muted-foreground">{t("classification.summaryFamilies")}</span>
+          {families.map((f) => (
+            <span key={f} className="rounded bg-purple-500/10 px-1 py-px font-mono text-purple-400">{f}</span>
+          ))}
+        </>
+      )}
+      {(first || last) && (
+        <span className="text-muted-foreground">
+          {families.length > 0 && " · "}{t("classification.summaryFirstLast")}{" "}
+          {first && <span className="text-zinc-300">{first.slice(0, 10)}</span>}
+          {first && last && " — "}
+          {last && <span className="text-zinc-300">{last.slice(0, 10)}</span>}
+        </span>
+      )}
+    </div>
+  );
+}
+
 export function ClassificationBlock({ type, ca }: { type: string; ca: ClassificationAssessment }) {
   const { t } = useI18n();
   return (
@@ -48,6 +82,9 @@ export function ClassificationBlock({ type, ca }: { type: string; ca: Classifica
         </div>
       )}
 
+      {/* 汇总行在逐源行之上;details 为空(无逐源记录)时汇总键仍可能在场(存档
+          章观测同例计入汇总,评审 #948 S-5),所以独立于 details.length 渲染 */}
+      <DetailSummaryLine ca={ca} />
       {ca.details.length > 0 && (
         <div className="ml-3 mt-1 space-y-1">
           {ca.details.map((d, idx) => (

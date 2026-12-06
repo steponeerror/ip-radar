@@ -7,7 +7,7 @@ export const CSV_HEADER =
   "reporter_total,verdict_conflict,corroborated,malware_names,top_reliability," +
   "ip_range,error," +
   "is_proxy,proxy_subtype,is_hosting,is_tor,is_vpn,carrier,service,service_provider," +
-  "city,first_seen,last_seen,as_domain\n";
+  "city,first_seen,last_seen,as_domain,detail_families\n";
 
 export function aggregateThreatDepth(r: LookupResult) {
   const cas = Object.values(r.classifications);
@@ -28,11 +28,21 @@ export function aggregateThreatDepth(r: LookupResult) {
       }
     }
   }
+  // first_seen/last_seen 改读后端汇总键(详情增量票 4,ADR 0027 决策 5):
+  // detail_first_seen/detail_last_seen 由 _detail_summary 一处算(首见只在首见
+  // 语义源里比、末见任意源),前端不再从逐源 details 字典序近似(旧法会把
+  // 「单时间戳=末见」源的 first_seen 误当首见)。键缺(旧载荷)→ 空串。
   let first_seen = "";
   let last_seen = "";
-  for (const c of cas) for (const d of c.details) {
-    if (d.first_seen && (!first_seen || d.first_seen < first_seen)) first_seen = d.first_seen;
-    if (d.last_seen && (!last_seen || d.last_seen > last_seen)) last_seen = d.last_seen;
+  const families: string[] = [];
+  for (const c of cas) {
+    const fs = c.detail_first_seen ?? "";
+    if (fs && (!first_seen || fs < first_seen)) first_seen = fs;
+    const ls = c.detail_last_seen ?? "";
+    if (ls && (!last_seen || ls > last_seen)) last_seen = ls;
+    for (const f of c.detail_families ?? []) {
+      if (!families.includes(f)) families.push(f);
+    }
   }
   return {
     reporter_total,
@@ -42,6 +52,7 @@ export function aggregateThreatDepth(r: LookupResult) {
     top_reliability: Math.round(top_reliability * 100) / 100,
     first_seen,
     last_seen,
+    detail_families: families,
   };
 }
 
@@ -113,6 +124,7 @@ export function buildCsvRow(r: LookupResult): string {
     csvEscape(depth.first_seen),
     csvEscape(depth.last_seen),
     csvEscape(assetVal(r, "as_domain")),
+    csvEscape(depth.detail_families.join("|")),   // 详情增量票 4 新列:归一词元,| 分隔
   ].join(",");
 }
 
