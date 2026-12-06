@@ -800,9 +800,12 @@ def test_subprocess_lane_done_row_carries_mat_s(tmp_path, monkeypatch, caplog):
     get_insert_data + 逐行 ip_network 物化完才进 commit_dual_family)
     经子进程车道重建:孩子在 _rebuild_child 里调 set_rebuild_origin 设
     起点时钟 → 提交机入口打 materialized 行落 stderr → 父解析进
-    Task._mat_s,done 行带 mat_s=(非负)。变异(删 _rebuild_child 的
-    set_rebuild_origin 调用 / 删 _lmdb 入口打点 / 删 _tasks 解析)→
-    本条红(done 行无 mat_s)。"""
+    Task._mat_s,done 行带 mat_s=(非负)。修批 S-1(#930 评审)变异
+    声明改准:删 _rebuild_child 的 set_rebuild_origin 调用 → 红;删
+    两处 _lmdb 入口打点 → 红(commit 入口把 source_name=
+    getattr(owner, "name") 透传给 rebuild 入口,两处输出逐字相同,只
+    删一处会被另一处同文顶上,不红);删 _MAT_S_EMITTED 守卫会双发 →
+    恰一行断言红;删 _tasks 解析 → done 行无 mat_s 红。"""
     import logging
     import re
     monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path))
@@ -821,8 +824,10 @@ def test_subprocess_lane_done_row_carries_mat_s(tmp_path, monkeypatch, caplog):
     assert 0 <= mat_s
     # 任务实例上确实被填了(读实例属性,不动基线;#908 修批 P2-1 同款)
     assert task._mat_s is not None and task._mat_s >= 0
-    # 孩子侧原行随 stderr 转发(成功车道全量转发),可与 done 行交叉验证
+    # 孩子侧原行随 stderr 转发(成功车道全量转发),可与 done 行交叉验证;
+    # 修批 S-1:恰一行 —— 钉「先打者赢」(commit → rebuild 两级入口,
+    # emitted 旗标防双发;删守卫变异在此红)。
     fwd = [m for m in msgs if " materialized:" in m]
-    assert fwd, msgs
+    assert len(fwd) == 1, fwd
     child_mat = float(re.search(r"mat_s=([\d.]+)", fwd[0]).group(1))
     assert child_mat == pytest.approx(mat_s, abs=0.1)   # done 行 %.1f 舍入
