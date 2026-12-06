@@ -485,13 +485,19 @@ def test_admit_abuse_row_dangling_reference_returns_none():
     assert admit_abuse_row(abuse_c="NOBODY-RIPE", roles={}) is None
 
 
-def test_admit_abuse_row_masked_mailbox_returns_none():
-    """分支钉子③:引用解出的邮箱是打码占位(如 APNIC 镜像的
-    "********")→ None;打码判据复用 #944 _mailbox_masked(无 @ 或含 *)。"""
+def test_admit_abuse_row_masked_role_still_admitted():
+    """分支钉子③(反直觉钉,故意钉现状):引用解出的邮箱即使是打码
+    占位形状(如 APNIC 镜像的 "********"),准入层也照收——打码守卫
+    只在 download 侧(#944,半数以上打码 → 整家保留旧文件),准入层
+    不查 _mailbox_masked(#949 票 1 裁 A:字节级一致硬门;实测 RIPE
+    AR19875-RIPE 的真邮箱含字面 * 字符,「含 * 即打码」启发式会误杀)。"""
     roles = {"AR-MASK": ("********", "Masked Role")}
-    assert admit_abuse_row(abuse_c="AR-MASK", roles=roles) is None
-    assert admit_abuse_row(abuse_c="AR-NOAT",
-                           roles={"AR-NOAT": ("not-an-email", None)}) is None
+    assert admit_abuse_row(abuse_c="AR-MASK", roles=roles) == "********"
+    assert admit_abuse_row(
+        abuse_c="AR19875-RIPE",
+        roles={"AR19875-RIPE": (
+            '"r:[/r/]*4;e\'*&m\'"@fenix.international', "Abuse-C Role")}) \
+        == '"r:[/r/]*4;e\'*&m\'"@fenix.international'
 
 
 def test_admit_abuse_row_resolvable_returns_mailbox():
