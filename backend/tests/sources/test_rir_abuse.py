@@ -303,6 +303,67 @@ def test_download_guard_thin_payload_keeps_old(monkeypatch, tmp_path):
     assert not list((tmp_path / "rir_abuse").glob("*.dl"))   # scratch 已清
 
 
+def _apnic_like_dump(masked: bool, n_nets: int = 1_001) -> str:
+    """过得了对象数下限的合成 dump(afrinic 下限 1,000):n_nets 个带 abuse-c
+    的网段 + 3 个 role,邮箱全打码或全真实。C7 撤回后立的打码守卫用例夹具。"""
+    parts = ["% synthetic dump\n"]
+    for i in range(n_nets):
+        a, b = i // 256, i % 256
+        parts.append(f"inetnum:        197.{a}.{b}.0 - 197.{a}.{b}.255\n"
+                     "abuse-c:        MASKED-AP\n\n")
+    for hdl in ("MASKED-AP", "SECOND-AP", "THIRD-AP"):
+        mbox = "********" if masked else f"abuse@{hdl.lower()}.example"
+        parts.append(f"role:           abuse\nnic-hdl:        {hdl}\n"
+                     f"abuse-mailbox:  {mbox}\n\n")
+    return "".join(parts)
+
+
+def test_download_guard_masked_mailboxes_keep_old(monkeypatch, tmp_path):
+    """C7 撤回后立(2026-12-06):APNIC 公开镜像 abuse-mailbox 100% 打码,
+    属性在场但内容是假值——对象数够、role 数够也不能放行,否则 ~90 万条
+    abuse_contact="********" 灌进单证人权威槽。守卫:打码占多数 → 这家
+    按失败处理、旧文件保留;全败才 raise。"""
+    src = _write_source(tmp_path)      # 先放合法旧文件
+
+    def fake(url, dest, token=None, timeout=None, headers=None):
+        if "afrinic" in url:
+            text = _apnic_like_dump(masked=True)
+        else:
+            text = "inetnum: 1.2.3.0 - 1.2.3.255\nabuse-c: X\n"   # 薄载荷
+        with gzip.open(dest, "wt", encoding="utf-8") as f:
+            f.write(text)
+
+    monkeypatch.setattr("ipdb._sources.rir_abuse.download_file", fake)
+    with pytest.raises(RuntimeError, match="all rir_abuse feeds failed"):
+        src.download()
+    assert "masked" in src.last_partial_errors["afrinic"]
+    with gzip.open(tmp_path / "rir_abuse" / "afrinic.db.gz", "rt",
+                   encoding="utf-8") as f:
+        assert "bbbb" in f.read()          # 旧数据保留,打码件没落地
+    assert not list((tmp_path / "rir_abuse").glob("*.dl"))
+
+
+def test_download_real_mailboxes_pass_guard(monkeypatch, tmp_path):
+    """对照腿:同样的合成 dump、邮箱真实 → 这家正常落地(另一家薄载荷照旧
+    只记部分失败,不 raise)。钉住守卫不会把真数据一起拦掉。"""
+    src = _write_source(tmp_path)
+
+    def fake(url, dest, token=None, timeout=None, headers=None):
+        if "afrinic" in url:
+            text = _apnic_like_dump(masked=False)
+        else:
+            text = "inetnum: 1.2.3.0 - 1.2.3.255\nabuse-c: X\n"
+        with gzip.open(dest, "wt", encoding="utf-8") as f:
+            f.write(text)
+
+    monkeypatch.setattr("ipdb._sources.rir_abuse.download_file", fake)
+    src.download()                        # 不 raise
+    assert src.last_partial_failure == ["ripe"]
+    with gzip.open(tmp_path / "rir_abuse" / "afrinic.db.gz", "rt",
+                   encoding="utf-8") as f:
+        assert "197.0.0.0" in f.read()    # 新数据落地
+
+
 def test_download_cancel_propagates_not_swallowed(monkeypatch, tmp_path):
     """#923:取消不吃进 except Exception——第一家(ripe)cancel →
     CancelledError 原样抛出(不是 RuntimeError),last_partial_failure
