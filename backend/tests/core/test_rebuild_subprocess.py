@@ -793,3 +793,36 @@ def test_failed_lane_still_forwards_committed_lines(
         for p in icpt.procs:
             if p.poll() is None:
                 p.kill()
+
+
+def test_subprocess_lane_done_row_carries_mat_s(tmp_path, monkeypatch, caplog):
+    """#913:先物化后提交型源(greensnow = 裸 IpListSource,rebuild 内
+    get_insert_data + 逐行 ip_network 物化完才进 commit_dual_family)
+    经子进程车道重建:孩子在 _rebuild_child 里调 set_rebuild_origin 设
+    起点时钟 → 提交机入口打 materialized 行落 stderr → 父解析进
+    Task._mat_s,done 行带 mat_s=(非负)。变异(删 _rebuild_child 的
+    set_rebuild_origin 调用 / 删 _lmdb 入口打点 / 删 _tasks 解析)→
+    本条红(done 行无 mat_s)。"""
+    import logging
+    import re
+    monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("IP_RADAR_REBUILD_SUBPROCESS", "1")
+    from ipdb._sources.greensnow import GreensnowSource
+    raw = tmp_path / "greensnow.txt"
+    raw.write_text("1.2.3.4\n5.6.7.8\n")
+    mgr = _make_manager({"greensnow": GreensnowSource(tmp_path)})
+    with caplog.at_level(logging.INFO, logger="ipdb._tasks"):
+        task = mgr.enqueue_one_detached("greensnow", rebuild_only=True)
+        assert _wait_terminal(mgr, task) == "done"
+    msgs = [r.getMessage() for r in caplog.records]
+    row = next(m for m in msgs if m.startswith("rebuild greensnow: done:"))
+    assert " mat_s=" in row, row
+    mat_s = float(re.search(r"mat_s=([\d.]+)", row).group(1))
+    assert 0 <= mat_s
+    # 任务实例上确实被填了(读实例属性,不动基线;#908 修批 P2-1 同款)
+    assert task._mat_s is not None and task._mat_s >= 0
+    # 孩子侧原行随 stderr 转发(成功车道全量转发),可与 done 行交叉验证
+    fwd = [m for m in msgs if " materialized:" in m]
+    assert fwd, msgs
+    child_mat = float(re.search(r"mat_s=([\d.]+)", fwd[0]).group(1))
+    assert child_mat == pytest.approx(mat_s, abs=0.1)   # done 行 %.1f 舍入

@@ -17,12 +17,15 @@ import time
 
 import pytest
 
-from ipdb._tasks import UpdateManager, _parse_committed_timings
+from ipdb._tasks import UpdateManager, _parse_committed_timings, _parse_materialized_timing
 from ipdb._sources.greensnow import GreensnowSource
 
-# done 汇总行的四段 + elapsed(_tasks._run_task 唯一格式点)
-_ROW_PAT = (r"download_s=([\d.]+) prep_s=([\d.]+) build_s=([\d.]+) "
-            r"commit_s=([\d.]+) elapsed_s=([\d.]+)")
+# done 汇总行的四段 + elapsed(_tasks._run_task 唯一格式点);mat_s
+# (#913)可有可无(只在有读数时追加,排在 prep_s 与 build_s 之间),
+# 非捕获可选段,不破既有分组;mat_s 本身的断言在子进程端到端用例
+# (test_rebuild_subprocess)里。
+_ROW_PAT = (r"download_s=([\d.]+) prep_s=([\d.]+)(?: mat_s=[\d.]+)?"
+            r" build_s=([\d.]+) commit_s=([\d.]+) elapsed_s=([\d.]+)")
 
 
 def _make_manager(by_name: dict, clock=None):
@@ -216,3 +219,46 @@ def test_subprocess_lane_build_commit_from_committed_lines(
     assert commit >= v4_commit
     assert task._build_s is not None
     assert "t_src=stderr" in row, row
+
+
+def test_parse_materialized_timing_synthetic_lines():
+    """#913:materialized 行合成行钉口径 —— 正则认 `` materialized:``
+    标记,字段序固定 ``materialized: src=<名> mat_s=<数>``,取首条;
+    无行/无标记行/畸形数值段("1." 脏 token,P2-2 同款收紧)返回 None;
+    同一条 stderr 里 committed 与 materialized 各解析各的、互不吞。
+    变异(删 _rebuild_via_subprocess 里的解析调用)→ 子进程端到端用例
+    红(test_rebuild_subprocess);本用例钉纯函数本体(删正则认改吞
+    行 → 畸形行断言红)。"""
+    one = ["rebuild greensnow: materialized: src=greensnow mat_s=12.345"]
+    assert _parse_materialized_timing(one) == 12.345
+    assert _parse_materialized_timing([]) is None
+    # 无 materialized 标记的行不吞(done 行即便带 mat_s= 也无标记词)
+    assert _parse_materialized_timing(
+        ["rebuild greensnow: done: download_s=1.0 prep_s=0.0 mat_s=9.9"]) is None
+    # 畸形数值段:mat_s= 后不是合法数(后随空白/行尾的收紧口径)→ None
+    assert _parse_materialized_timing(
+        ["x materialized: src=x mat_s=1. junk"]) is None
+    # 同一条 stderr:committed 与 materialized 各解析各的
+    both = ["rebuild greensnow v4 committed: epoch=3 keys=2 rows=3 "
+            "build_s=3.0 commit_s=5.0",
+            "rebuild greensnow: materialized: src=greensnow mat_s=1.5"]
+    assert _parse_committed_timings(both) == (3.0, 5.0)
+    assert _parse_materialized_timing(both) == 1.5
+
+
+def test_lane_mat_s_slot_take_then_clear(tmp_path):
+    """#913 进程内槽:走公开路径(起点时钟 set_rebuild_origin 与 mat_s
+    同一个钟 + Greensnow 真提交机入口打点)写进线程本地槽 _LANE_MAT_S,
+    take_lane_mat_s() 取后清、第二次 None;无打点返回 None 不写 0 冒充。
+    打点旗标是「本轮一次」:本用例消费后旗标保持已打、起点未再设 →
+    后续进程内用例的打点被抑制(done 行无 mat_s = 既有口径),互不串账;
+    子进程车道不受影响(孩子在别的进程,模块状态全新)。"""
+    from ipdb._sources._lmdb import set_rebuild_origin, take_lane_mat_s
+    assert take_lane_mat_s() is None
+    set_rebuild_origin(time.monotonic())
+    raw = tmp_path / "greensnow.txt"
+    raw.write_text("1.2.3.4\n5.6.7.8\n")
+    GreensnowSource(tmp_path).rebuild()
+    first = take_lane_mat_s()
+    assert first is not None and first >= 0
+    assert take_lane_mat_s() is None          # 取后清:第二次 None
