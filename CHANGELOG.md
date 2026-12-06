@@ -7,6 +7,15 @@
 
 ### 新增 Added
 
+  - **rir_abuse 下载守卫:滥用邮箱打码占多数即判镜像打码、保留旧文件(C7 撤回后立)**:APNIC 公开镜像的
+    abuse-mailbox 实测 100% 是 `********`(role.gz 18,692 条、irt.gz 34,916 条),并入会往单证人权威槽灌假值;
+    新守卫在对象数 / role 数之外加第三道:带 abuse-mailbox 的 role 里不含 `@` 或含 `*` 的过半 → 这家按失败处理。
+    docstring 改实情(APNIC 并非「无公开全量」,是打码),License 行指向 ADR 0026。
+  - **`rir_abuse` download guard: majority-masked abuse mailboxes reject the mirror (after C7 withdrawal)**: APNIC
+    public mirror has 100% `********` abuse-mailbox values (role.gz 18,692; irt.gz 34,916); a third check after object and
+    role counts fails that registry when over half of the roles with a mailbox lack `@` or contain `*`. Docstring corrected;
+    License line now points at ADR 0026.
+
   - **开发脚本:`scripts/resolve_changelog_conflict.py`**(CHANGELOG 两路合并冲突一键解:两边条目都留、本分支在前;带单测;2026-12-05/06 运维批每次并 master 都用)。
   - **Dev script: `scripts/resolve_changelog_conflict.py`** (one-shot resolver for two-way CHANGELOG merge conflicts: keeps both sides, ours first; unit-tested; used for every master merge in the 2026-12-05/06 ops batch).
   - **两项运维告警:磁盘将满 + 容器重启通知(#900,票 A5/A6)**:①磁盘将满(A5)——挂在自动刷新调度扫描尾的告警周期里(30 分钟一扫 ≤2h,已有 `_alerts.push` 出口,告警周期整块独立于调度循环兑错,不是每告警一个 try;任务书三候选 `_warm` 心跳/`_scheduler` 扫描尾/`_ops_detectors` 中选此),`shutil.disk_usage(<data_dir>)` 可用占比低于阈值推一条,文案带「可用 X GB / 共 Y GB(Z%)」与数据目录路径,阈值走 `IP_RADAR_DISK_FREE_ALERT_PCT`(缺省 10,非数回落缺省并 warning),24 小时至多一条(状态只一个键、不记阈值——24h 内改阈值不会重告;状态复用 `digest_state` 表的 `disk_free_alert` 行,与每日摘要同形的「周期至多一次」语义,不新建存储机制;阈值线上不推也不记状态,推后即 mark——哪怕 push 因未配 URL 返回 False,`daily_digest_tick` 同律);②容器重启通知(A6)——`backend/main.py` lifespan 启动序读 `<data_dir>/service-state.json`:无记录推「首次启动/无上次运行记录」,有 started_at + last_stopped_at 推「上次运行 X,正常退出」,只有 started_at 推「上次未正常退出(启动于 X 前)」,标题统一「服务已重启(版本 V)」,时长经 `main._fmt_duration_h`(<1h 走分钟档,不足 1 分钟写「不到 1 分钟」;≥1h 转 `_alerts._fmt_hours`);推后写本次 started_at(清 stopped_at),优雅停机(lifespan finally)写 last_stopped_at(无本次 started_at 不写悬空值;坏 JSON 与非 dict JSON 都当无记录不挡启动,原子写先 tmp 后 replace);推送出口沿用 `_alerts.push` 的装配门(IP_RADAR_ALERT_URLS 未配 = 纯 no-op,pytest 不真发),状态文件照写(顶层 conftest 已把数据目录兑到 pytest tmp);两处挂点异常全吞只 log,不阻塞启动/调度。测试:磁盘告警 24h 节律/阈值可配/非数回落(含 nan/inf)/无 URL 照记节律四条 + service-state 三形态文案/分钟档/短时反复重启标记/启动写 started_at/优雅停机写 stopped_at/无 started_at 不写悬空/非 dict 兜底/坏 JSON 兜底 + 两处挂点钉子(scan 尾真调 `check_disk_free`、TestClient lifespan 进/出真写状态文件)共 16 条;变异:去 24h 判到门 → 节律用例红,重启文案分支取反 → 两用例红(修批后四,新增分钟档与反复重启用例同钉该分支),删 scheduler 挂点行/删 lifespan 挂点行 → 各红一条挂点钉子,还原复绿;patch 基线 191 不变(推送桩走 `push` 公有名注入缝)。门:定向 104 过,全量首跑提交前脏树 2 条假红(轮内 sandbox_assert 按设计判脏树失败),提交后复绿;修批后全量 4299 过/24 跳 + 1 条存量环境红(去重率体检门读到 worktree `backend/data` 里全量轮自己写的残缺纪元,HEAD~1 同样复现写废机制,清残留后 4 过,非本票引入)。修批(2026-12-05 评审 P2-1–P2-4/S-1/S-2/S-3/S-6/S-7/S-8/S-9/S-10/S-11;S-4 推送失败也占 24h 名额、S-5 启动段同步推送记已知取舍不动):conftest 加 autouse `disk_alert_off`(宿主盘低于阈值的机器上任何驱动 scan 的既有推送断言会多一条预期外推送,评审已实锤 `IP_RADAR_DISK_FREE_ALERT_PCT=101` 下 7 红,修后该复现命令 33 过;A5 本体用例经 `disk_alert_on` 换回真身,digest_on 同律);两处挂点钉子;阈值 nan/inf 加 `math.isfinite` 守卫按非数回落;重启文案 <1h 走分钟档、上次启动 <10 分钟且无停机时间戳文案前标「短时间内反复重启;」;非 dict 状态文件当无记录;状态写入 `started_at` 改用 `now_fn()` 测试缝;文案去「同一阈值」、注释写明状态只一个键;compose 旋钮注释补两类告警与 `IP_RADAR_DISK_FREE_ALERT_PCT` 一行,MANUAL 两语各一句。
