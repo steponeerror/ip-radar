@@ -364,6 +364,26 @@ def test_download_real_mailboxes_pass_guard(monkeypatch, tmp_path):
         assert "197.0.0.0" in f.read()    # 新数据落地
 
 
+def test_mailbox_masked_all_star_local_part_or_no_at():
+    """#953(2026-12-07 收紧):打码 = 无 @,或 local-part 全由 "*" 组成。
+    原「含 * 即打码」误杀带引号 local-part 的真邮箱(RIPE role
+    AR19875-RIPE,`#949` 票 1 字节级一致门发现),本票钉住真邮箱不再判
+    打码;无 @ 仍判打码是 APNIC 真文件读数的依据(公开镜像 18,692 条
+    abuse-mailbox 全是无 @ 的 "********",见主会话裁 A' 2026-12-07)。
+    守卫分工(#944/#949 裁 A):打码守卫只在 download 侧 `_count_objects`
+    比例腿(test_download_guard_masked_mailboxes_keep_old,保持不变),
+    准入层不查打码。"""
+    from ipdb._sources.rir_abuse import _mailbox_masked
+    assert _mailbox_masked("********@apnic.net")   # 全星 local-part
+    assert _mailbox_masked("********")             # 无 @:APNIC 实际形状,读数不许漂
+    assert _mailbox_masked("")                     # 空串:无 @ 同律
+    assert not _mailbox_masked(
+        '"r:[/r/]*4;e\'*&m\'"@fenix.international')  # 真邮箱(quoted-string,含 *)
+    assert not _mailbox_masked("a*b@x")            # 普通 local-part 含 *
+    assert not _mailbox_masked('"a*b"@x')           # 引号 local-part 含 *
+    assert not _mailbox_masked("* * *@x")          # 星号夹空白 ≠ 全星
+
+
 def test_download_cancel_propagates_not_swallowed(monkeypatch, tmp_path):
     """#923:取消不吃进 except Exception——第一家(ripe)cancel →
     CancelledError 原样抛出(不是 RuntimeError),last_partial_failure
