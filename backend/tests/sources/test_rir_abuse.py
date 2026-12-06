@@ -555,32 +555,45 @@ def test_ripe_path_unchanged_without_apnic(tmp_path):
                for _, ev in got)
 
 
-def test_net_rows_spill_roundtrip_and_cleanup(monkeypatch, tmp_path):
+def test_net_rows_spill_roundtrip_and_cleanup(tmp_path):
     """落盘兜底钉(C7 实测,2026-12-06):单文件缓冲行超 _NET_SPILL_ROWS
     → 改写 <file>.nets.tmp(JSON lines,orjson 往返)产键段流式读回,
-    产出的 (cidr, to_dict) 序列与内存缓冲路径全同(yield 序与字段值
-    逐字节不变);临时文件扫描期存在、正常扫完即清;半途弃流
-    (GeneratorExit)同样清。"""
+    产出条数/内容与行序不变(头部内存行不丢,行序 = 扫描序);临时
+    文件扫描期存在、正常扫完即清;半途弃流(GeneratorExit)同样清。
+    不打私有名 patch(#557 基线只能降):夹具真造 _NET_SPILL_ROWS+1
+    个对齐 /24 网段,实打实触发落盘。"""
     import ipdb._sources.rir_abuse as mod
+    n = mod._NET_SPILL_ROWS + 1
     d = tmp_path / "rir_abuse"
+    d.mkdir(parents=True)
+    # 第 i 个对齐 /24 的起址 = 0x0A000000 + i*256(十进制位运算出合法点分)
+    base = [str(ipaddress.ip_address(0x0A000000 + i * 256)) for i in range(n)]
+    rows = [f"inetnum:        {b} - {b.rsplit('.', 1)[0]}.255\n"
+            f"netname:        SPILL-{i}\n"
+            f"abuse-c:        H1\n" for i, b in enumerate(base)]
+    text = ("role:           SPILL ROLE\nnic-hdl:        H1\n"
+            "abuse-mailbox:  spill@ripe.example\n\n" + "\n".join(rows))
+    with gzip.open(d / "ripe.db.gz", "wt", encoding="utf-8") as f:
+        f.write(text)
 
-    def collect(spill: bool):
-        monkeypatch.setattr(mod, "_NET_SPILL_ROWS", 2 if spill else 10**9)
-        src = _write_source(tmp_path)
-        out = []
-        for cidr, ev in src.harvest():
-            if spill and not out:
-                # 首键产出时 ripe 夹具(abuse-c 行 > 2)缓冲已落盘
-                assert list(d.glob("*.nets.tmp"))
-            out.append((cidr, ev.to_dict()))
-        assert not list(d.glob("*.nets.tmp"))   # 扫完即清
-        return out
-
-    assert collect(spill=True) == collect(spill=False)
+    src = RirAbuseSource(data_dir=tmp_path)
+    gen = src.harvest()
+    first_cidr, first_ev = next(gen)
+    # 首键产出 = 头部内存行(第 0 行)先出,此时缓冲已落盘
+    assert first_cidr == "10.0.0.0/24"
+    assert first_ev.abuse_contact == "spill@ripe.example"
+    assert first_ev.extra["netname"] == "SPILL-0"
+    tmp_files = list(d.glob("*.nets.tmp"))
+    assert len(tmp_files) == 1 and tmp_files[0].name == "ripe.db.gz.nets.tmp"
+    rest = list(gen)
+    assert len(rest) == n - 1                # 每行恰一 CIDR,一行不丢
+    assert rest[-1][0] == base[-1] + "/24"
+    assert rest[-1][1].extra["netname"] == f"SPILL-{n - 1}"
+    assert not list(d.glob("*.nets.tmp"))   # 扫完即清
+    src._reader.close() if src._reader is not None else None
 
     # 半途弃流:close() 在 yield 点注入 GeneratorExit,finally 兜底清理
-    monkeypatch.setattr(mod, "_NET_SPILL_ROWS", 2)
-    gen = _write_source(tmp_path).harvest()
+    gen = RirAbuseSource(data_dir=tmp_path).harvest()
     next(gen)
     gen.close()
     assert not list(d.glob("*.nets.tmp"))
