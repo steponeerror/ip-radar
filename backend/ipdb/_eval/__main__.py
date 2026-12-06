@@ -40,7 +40,7 @@ from .exclusive import ControlAbort, DEFAULT_SEED
 from .independence import oc_suspicion_pairs
 from .metrics import (compute_other_distribution, mc, cg, conflict, oc,
                       fp_proxy, other_pct, confidence_uplift, dead_slot_fill,
-                      pairs, field_pairs)
+                      pairs, field_pairs, detail_increment_readout)
 from .origin import origin_map
 from .pairwise import pairwise_oc, source_pair_sets
 from .report import write_report
@@ -333,6 +333,12 @@ def run_for_source(source_name: str, registry=None, corpus_path=CORPUS_PATH,
         "fp": fp_proxy([ip for ip, _ in _mc.detail], benign),
         "other": other_pct(compute_other_distribution(src_obj, rng)),
     }
+    # 详情增量读数(ADR 0027 决策 1,只测量不持门:verdict.assess 不读
+    # DI_*):候选 ON 触达且 OFF 池已有命中地址上的家族/时间新细节占比。
+    # 字典序接在 8 核心指标后,md 报告行/JSON metrics 同步出海。
+    metrics.update(detail_increment_readout(baseline, candidate_snap,
+                                            source_name,
+                                            config.DETAIL_HORIZON_DAYS))
     # n-floor (spec §7): candidate-asserted (ip,type) pairs. Counts ONLY the
     # candidate's contribution so the floor actually protects niche sources
     # (counting any-source classifications would always exceed the floor).

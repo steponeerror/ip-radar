@@ -71,7 +71,9 @@ FAMILIES = {
                           "layer_delta:neutral", "layer_delta:consensus"],
     "descriptive": [
         "candidate_stratum: MC/CG/conflict/oc/dead_slot_fill/"
-        "confidence_uplift/fp/other(run_for_source 全套)",
+        "confidence_uplift/fp/other/DI_family/DI_time_earlier_first_seen/"
+        "DI_time_later_last_seen(run_for_source 全套;DI_* 只测量不持门,"
+        "ADR 0027 决策 1)",
         "k_family: k_all 直方图位移(逐层)",
         "k_family: k_nonhoneypot 直方图位移(逐层)",
     ],
