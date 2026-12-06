@@ -63,3 +63,8 @@ def test_warninglists_are_ip_relevant_only():
     for name in ["amazon aws", "azure", "gcp", "cloudflare", "fastly", "akamai",
                  "ipv4 public dns"]:
         assert name in config.IP_WARNINGLISTS
+
+def test_detail_horizon_days_pinned():
+    # 详情增量 30 天余量(ADR 0027 决策 1 / 设计稿 §2.2:威胁半衰期 60 天
+    # 的一半)。只测量不持门——改值只动读数不 flip verdict;钉值防无意漂移。
+    assert config.DETAIL_HORIZON_DAYS == 30
