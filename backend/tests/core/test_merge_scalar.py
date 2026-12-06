@@ -511,3 +511,137 @@ def test_range_specificity_cross_family_excluded():
     ctx = {"ip": "2001:db8::1", "addr": ipaddress.IPv6Address("2001:db8::1")}
     m = rs.merge({"a": "10.0.0.0/8"}, ctx)
     assert m.value == "N/A"
+
+
+# ── 详情归一汇总层 summarize_details(详情增量票 2;ADR 0027 决策 2,
+#    设计稿 detail-increment-design.md §2.2 归一规则 v0、§3 方案甲)──
+
+
+def test_summarize_family_union_first_occurrence_order():
+    """并集按首次出现顺序;同一家族转载多少次只占一格(设计稿 §3)。"""
+    from ipdb._detail_summary import summarize_details
+    s = summarize_details([
+        {"source": "threatfox", "malware_name": "win.vidar"},
+        {"source": "urlhaus", "malware_name": "mirai"},
+        {"source": "threatfox", "malware_name": "win.vidar"},  # 回声不添格
+    ])
+    assert s["detail_families"] == ["vidar", "mirai"]
+    assert s["detail_first_seen"] is None
+    assert s["detail_last_seen"] is None
+
+
+def test_summarize_prefix_stripped_once():
+    """前缀剥一次:win.mirai 与 mirai 合一;win.win.x 只剥一层剩 win.x
+    (不迭代的语义钉子);大小写与首尾空白先归一再剥。"""
+    from ipdb._detail_summary import summarize_details
+    s = summarize_details([
+        {"source": "a", "malware_name": "  Win.Mirai "},
+        {"source": "b", "malware_name": "mirai"},
+    ])
+    assert s["detail_families"] == ["mirai"]
+    s2 = summarize_details([{"source": "a", "malware_name": "win.win.x"}])
+    assert s2["detail_families"] == ["win.x"]
+    # 评审 #948 S-4:8 个前缀逐个钉(删任一条即红)
+    from ipdb._detail_summary import _FAMILY_PREFIXES  # 公开读常量表
+    assert len(_FAMILY_PREFIXES) == 8
+    for p in _FAMILY_PREFIXES:
+        s3 = summarize_details([{"source": "a", "malware_name": p + "zig"}])
+        assert s3["detail_families"] == ["zig"], p
+
+
+def test_summarize_prefix_edges_empty_or_placeholder_after_strip():
+    """评审 #948 S-2:剥后为空(win.)或剩占位(win.unknown)都不进并集。"""
+    from ipdb._detail_summary import summarize_details
+    s = summarize_details([
+        {"source": "a", "malware_name": "win."},
+        {"source": "b", "malware_name": "win.unknown"},
+    ])
+    assert s["detail_families"] == []
+
+
+def test_summarize_drops_unknown_placeholder():
+    """占位词 unknown(#503 口径,复用 _merge 判定)不进并集。"""
+    from ipdb._detail_summary import summarize_details
+    s = summarize_details([
+        {"source": "threatfox", "malware_name": "unknown"},
+        {"source": "x", "malware_name": "  UNKNOWN "},
+        {"source": "y"},                                     # 缺 malware_name
+    ])
+    assert s["detail_families"] == []
+
+
+def test_summarize_first_seen_excludes_last_seen_semantics_sources():
+    """首见只在「首见语义」源里比:abuseipdb 真实声明
+    single_timestamp_means="last_seen"(真注册表,不打桩),它的
+    first_seen 是「最近见到」——不进首见、进末见。"""
+    from ipdb._detail_summary import summarize_details
+    s = summarize_details([
+        {"source": "threatfox", "first_seen": "2026-01-01T00:00:00Z"},
+        {"source": "abuseipdb", "first_seen": "2025-01-01T00:00:00Z"},
+    ])
+    assert s["detail_first_seen"] == "2026-01-01T00:00:00+00:00"
+    assert s["detail_last_seen"] == "2025-01-01T00:00:00+00:00"
+
+
+def test_summarize_last_seen_takes_latest_across_sources():
+    """末见任意源取最晚;dataplane(last_seen 语义)的 first_seen 参与。"""
+    from ipdb._detail_summary import summarize_details
+    s = summarize_details([
+        {"source": "a", "last_seen": "2026-04-01T00:00:00Z"},
+        {"source": "dataplane", "first_seen": "2026-06-01T00:00:00Z"},
+        {"source": "b", "last_seen": "2026-03-01T00:00:00Z"},
+    ])
+    assert s["detail_last_seen"] == "2026-06-01T00:00:00+00:00"
+
+
+def test_summarize_skips_unparseable_timestamps():
+    """不可解析的时间戳不参与(宁少算);可解析的另一源照常出键。"""
+    from ipdb._detail_summary import summarize_details
+    s = summarize_details([
+        {"source": "a", "first_seen": "not-a-date", "last_seen": ""},
+        {"source": "b", "first_seen": "2026-02-01T00:00:00Z"},
+    ])
+    assert s["detail_first_seen"] == "2026-02-01T00:00:00+00:00"
+    assert s["detail_last_seen"] is None
+
+
+def test_summarize_empty_details_all_none():
+    """全无详情 → 空列表 + 两个 None。"""
+    from ipdb._detail_summary import summarize_details
+    assert summarize_details([]) == {
+        "detail_families": [], "detail_first_seen": None,
+        "detail_last_seen": None}
+    assert summarize_details([{"source": "a"}]) == {
+        "detail_families": [], "detail_first_seen": None,
+        "detail_last_seen": None}
+
+
+def test_assess_classification_populates_summary_multi_witness():
+    """真路径(多证人):_assess_classification 带出三键,且逐源原始记录
+    一个字不动——malware_names 原列表、details 各字段照旧(ADR 0027
+    决策 2「逐源原始记录永不合并或删减」)。"""
+    from ipdb._merge import _assess_classification
+    from ipdb._types import EvidenceObservation
+    obs = [
+        EvidenceObservation(
+            source="threatfox", classification_type="c2-server",
+            verdict="malicious", reliability=0.8,
+            malware_name="win.emotet",
+            first_seen="2026-01-15T00:00:00Z",
+            last_seen="2026-02-01T00:00:00Z"),
+        EvidenceObservation(
+            source="abuseipdb", classification_type="c2-server",
+            verdict="malicious", reliability=0.7,
+            first_seen="2025-06-01T00:00:00Z"),   # last_seen 语义 → 只进末见
+    ]
+    ca = _assess_classification(obs)
+    assert ca.detail_families == ["emotet"]
+    assert ca.detail_first_seen == "2026-01-15T00:00:00+00:00"
+    assert ca.detail_last_seen == "2026-02-01T00:00:00+00:00"
+    # 逐源原始记录一个字不动
+    assert ca.malware_names == ["win.emotet"]      # 原列表(未剥前缀)
+    assert ca.details[0]["malware_name"] == "win.emotet"
+    assert ca.details[0]["first_seen"] == "2026-01-15T00:00:00Z"
+    assert ca.details[1]["first_seen"] == "2025-06-01T00:00:00Z"
+    assert ca.details[0]["source"] == "threatfox"
+    assert ca.details[1]["source"] == "abuseipdb"
