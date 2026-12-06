@@ -68,8 +68,9 @@ def summarize_details(details: list[dict]) -> dict:
     - 末见:任意源;上述源的 first_seen 在这里当末见用;
     - 不可解析的时间戳不参与(宁少算)。
     - 输入的 details 含存档章(informational / benign)观测,与
-      malware_names 同例一并计入(评审 #948 S-5;票 5 把汇总块挂到
-      指控 Indicator 上时要有意识地决定要不要只取指控行)。
+      malware_names 同例一并计入(评审 #948 S-5;票 5 已裁 2026-12-07:
+      STIX 侧只取指控行再调本函数,过滤落在 _stix_export,本函数不自带
+      verdict 过滤)。
     """
     families: list[str] = []
     seen: set[str] = set()

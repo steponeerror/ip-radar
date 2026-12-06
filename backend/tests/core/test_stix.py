@@ -130,6 +130,81 @@ def test_stix_benign_opposition_verdict_conflict_round_trip():
 
 
 @pytest.mark.skipif(not _HAS_STIX2, reason="stix2 not installed")
+def test_stix_indicator_summary_block_round_trip():
+    """票 5(ADR 0027 决策 5):指控 Indicator 的 labels 追加归一家族
+    词元、external_references 带 ipradar-detail-summary 汇总条目
+    (description 一句 + 自定义键 first_seen/last_seen)。汇总只取指
+    控行(评审 #948 S-5;2026-12-07 裁 B = verdict ∈ _ACCUSING):
+    存档行(informational)的家族与更早首见不得进块;可疑行参与。
+    逐源原始 details 照旧全量透传(证据不灭失)。"""
+    ca = ClassificationAssessment(
+        type="spam", verdict="malicious", detected=True, confidence=85,
+        algorithm="corroboration",
+        sources=[SourceAttribution("reportedip", True, 0.7, False)],
+        corroborated=False,
+        details=[
+            # 指控行(malicious):家族 emotet + 首见/末见 → 进汇总块
+            # (源用首见语义源,别踩五家 last_seen 语义源的 first_seen 口径)
+            {"source": "urlhaus", "verdict": "malicious",
+             "reliability": 0.7, "malware_name": "win.emotet",
+             "first_seen": "2026-01-15", "last_seen": "2026-02-01"},
+            # 可疑行:可疑家族也参与(裁 B = _ACCUSING 口径)
+            {"source": "spamhaus", "verdict": "suspicious",
+             "reliability": 0.8, "malware_name": "mirai"},
+            # 存档行(informational):家族与更早首见不进汇总块,
+            # 原始行仍透传进 extension details
+            {"source": "urlhaus", "verdict": "informational",
+             "reliability": 0.9, "malware_name": "archfamily",
+             "first_seen": "2020-01-01"},
+        ],
+    )
+    lr = _result()
+    lr.classifications = {"spam": ca}
+    bundle = to_stix_bundle(lr)
+    assert bundle is not None
+    parsed = json.loads(json.dumps(bundle))   # 文本往返模拟下游消费
+    ind = next(o for o in parsed["objects"] if o["type"] == "indicator")
+    # labels = 归一家族词元(去重、首现序;win. 前缀已剥)
+    assert ind["labels"] == ["emotet", "mirai"]
+    refs = ind["external_references"]
+    assert len(refs) == 1
+    ref = refs[0]
+    assert ref["source_name"] == "ipradar-detail-summary"
+    assert ref["description"] == ("families: emotet, mirai; "
+                                  "first seen 2026-01-15T00:00:00+00:00; "
+                                  "last seen 2026-02-01T00:00:00+00:00")
+    assert ref["first_seen"] == "2026-01-15T00:00:00+00:00"
+    assert ref["last_seen"] == "2026-02-01T00:00:00+00:00"
+    # 存档行不进汇总,但原始证据仍透传(细节全量在 extension details)
+    ext = ind["extensions"][next(iter(ind["extensions"]))]
+    assert "archfamily" in {d.get("malware_name") for d in ext["details"]}
+    assert "archfamily" not in ref["description"]
+
+
+@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 not installed")
+def test_stix_accusing_group_without_accusing_details_has_no_block():
+    """指控组但 details 只有存档行 → 汇总为空:不加块、不加 labels。"""
+    ca = ClassificationAssessment(
+        type="spam", verdict="malicious", detected=True, confidence=85,
+        algorithm="corroboration",
+        sources=[SourceAttribution("abuseipdb", True, 0.9, False)],
+        corroborated=False,
+        details=[
+            {"source": "urlhaus", "verdict": "informational",
+             "reliability": 0.9, "malware_name": "archfamily",
+             "first_seen": "2020-01-01"},
+        ],
+    )
+    lr = _result()
+    lr.classifications = {"spam": ca}
+    bundle = to_stix_bundle(lr)
+    assert bundle is not None
+    ind = next(o for o in bundle["objects"] if o["type"] == "indicator")
+    assert "labels" not in ind
+    assert "external_references" not in ind
+
+
+@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 not installed")
 def test_stix_bundle_with_real_country_and_asn():
     """Regression: Location/AutonomousSystem ids must be <type>--<UUID>.
     Bare slugs like `location--US` / `autonomous-system--15169` are rejected
