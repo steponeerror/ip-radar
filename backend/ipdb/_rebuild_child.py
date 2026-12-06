@@ -126,6 +126,54 @@ def _maybe_set_io_low_priority() -> None:
                      "table, or ioprio_set failed); continuing")
 
 
+# ── #932(#744 候选 C5):重建子进程 CPU 优先级(nice)──
+# 现象(#744 候选清点):新机 2 核,最坏 4 个角色(重建子进程、查询进程池、
+# 保温线程、Caddy/系统)抢 2 个核,查询被重建挤卡。#657 的 ioprio 只管盘
+# 不管 CPU,此处补 os.nice。契约与 ioprio 同:任何失败不挡重建。
+_REBUILD_NICE_DEFAULT = 10   # 缺省 +10(所有者 2026-12-06 裁);调低优先级(升高 nice)无需特权
+
+
+def set_cpu_low_priority(nice: int) -> bool:
+    """把本进程 CPU 优先级降 nice 档(公开名 = 测试缝,同 set_io_low_priority;
+    升高 nice = 降优先级,对非特权进程恒合法,重建子进程让出 CPU 给查询
+    进程池)。返回是否设置成功;任何异常(OSError 等)一律 False,
+    调用方记一行日志后照常跑(不许为优先级挂掉重建)。变异面:删掉下面的
+    os.nice 调用,test_rebuild_child_ionice.py 的 nice 读回断言红。"""
+    try:
+        os.nice(nice)
+        return True
+    except OSError:
+        return False
+
+
+def _maybe_set_cpu_low_priority() -> None:
+    """_main 开头的接线(#932):开关 IP_RADAR_REBUILD_NICE 缺省 10;
+    设 0 或负数或非整数 → 不调 nice,记一行日志说明忽略;设置失败
+    fail-soft(同 _maybe_set_io_low_priority 契约)。日志经 _main 已
+    basicConfig(INFO)。"""
+    import logging
+    raw = os.environ.get("IP_RADAR_REBUILD_NICE")
+    if raw is None:
+        nice = _REBUILD_NICE_DEFAULT
+    else:
+        try:
+            nice = int(raw)
+        except ValueError:
+            logging.info(f"rebuild child: IP_RADAR_REBUILD_NICE={raw!r} "
+                         "not an integer, skip CPU nice")
+            return
+        if nice <= 0:
+            logging.info(f"rebuild child: IP_RADAR_REBUILD_NICE={nice} <= 0, "
+                         "skip CPU nice")
+            return
+    if set_cpu_low_priority(nice):
+        logging.info(f"rebuild child: CPU nice +{nice} applied "
+                     f"(nice={os.nice(0)})")
+    else:
+        logging.info("rebuild child: CPU nice not applied (os.nice failed); "
+                     "continuing")
+
+
 def _main(argv: list[str]) -> int:
     if len(argv) != 1:
         print("usage: python -m ipdb._rebuild_child <source_name>",
@@ -139,6 +187,8 @@ def _main(argv: list[str]) -> int:
     logging.basicConfig(level=logging.INFO)
     # IO 优先级(#657)在动磁盘之前设好;失败不挡重建,见 _maybe_set_io_low_priority。
     _maybe_set_io_low_priority()
+    # CPU 优先级(#932)同点同契约:失败不挡重建,见 _maybe_set_cpu_low_priority。
+    _maybe_set_cpu_low_priority()
     # registry 导入只构源对象元数据,不开 LMDB reader;数据目录经继承的
     # IP_RADAR_DATA_DIR 在本进程导入期解析,与父进程同源。
     import ipdb._registry as _registry
