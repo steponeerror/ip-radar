@@ -259,7 +259,7 @@ def test_lookup_single_runs_via_to_thread(monkeypatch):
         called_via = []
         orig_to_thread = asyncio.to_thread
         async def spy_to_thread(fn, *a, **kw):
-            called_via.append(fn is main_mod.lookup)
+            called_via.append(fn is main_mod._batch_pool.single_lookup)
             return await orig_to_thread(fn, *a, **kw)
         monkeypatch.setattr(asyncio, "to_thread", spy_to_thread)
         client = TestClient(main_mod.app, headers=SAME_ORIGIN)
@@ -281,7 +281,7 @@ def test_lookup_stix_runs_via_to_thread(monkeypatch):
         called_via = []
         orig_to_thread = asyncio.to_thread
         async def spy_to_thread(fn, *a, **kw):
-            called_via.append(fn is main_mod.lookup)
+            called_via.append(fn is main_mod._batch_pool.single_lookup)
             return await orig_to_thread(fn, *a, **kw)
         monkeypatch.setattr(asyncio, "to_thread", spy_to_thread)
         client = TestClient(main_mod.app, headers=SAME_ORIGIN)

@@ -158,11 +158,27 @@ def _epoch_fingerprint():
 
 @functools.lru_cache(maxsize=2048)
 def _cached_lookup(ip: str, epoch_fp: tuple,
-                   allowed: frozenset | None = None) -> dict:
-    """有界 LRU: 只读契约 —— 返回 dict 不 mutate。epoch_fp 进键保时效;
-    allowed 进键防同 IP 跨 key 集合共享条目(审计 I2 泄露面)。"""
+                   allowed: frozenset | None = None):
+    """有界 LRU: 只读契约 —— 返回共享 LookupResult,调用方不得 mutate
+    (dict 面各自 .to_dict() 现造,批查流式行与 GET 单查响应互不共享 dict)。
+    epoch_fp 进键保时效;allowed 进键防同 IP 跨 key 集合共享条目
+    (审计 I2 泄露面)。
+
+    #934:缓存对象从 dict 改为 LookupResult —— GET 单查(STIX 导出需要
+    typed result 的 .error/.is_reserved)与批次走同一份 LRU、同一套键,
+    不另起一份缓存;批次路径在 _dedup_lookup 里补 to_dict(),对外 dict
+    逐字节不变。"""
     from ipdb import _registry
-    return _registry.lookup(ip, allowed_sources=allowed).to_dict()
+    return _registry.lookup(ip, allowed_sources=allowed)
+
+
+def single_lookup(ip: str, allowed: frozenset[str] | None = None):
+    """GET 单查入口(#934):与批次共用同一份 LRU(_cached_lookup)、同一
+    套键 (ip, epoch_fp, allowed) 与新鲜度语义。纪元失效无显式「变了就清」
+    调用点 —— 批次路径本就靠 epoch_fp 进键失效(_epoch_fingerprint:任一
+    离线源换纪元 / 注册表版本变化 / 5 分钟时间桶滚动 → 新键,旧条目在
+    LRU 里自然不可达);单查每次现算指纹传入,即自动继承同一失效语义。"""
+    return _cached_lookup(ip, _epoch_fingerprint(), allowed)
 
 
 # ── 查询路径并行(#619,任务书 docs/reports/2026-11-29-lookup-parallel)──
@@ -359,7 +375,9 @@ def _dedup_lookup(ips: list[str],
     else:
         epoch_fp = _epoch_fingerprint()
         def _get(ip):
-            return _cached_lookup(ip, epoch_fp, allowed)
+            # #934:_cached_lookup 缓存对象改存 LookupResult(STIX 导出需要
+            # typed result),dict 面在此现造,批查对外 dict 逐字节不变。
+            return _cached_lookup(ip, epoch_fp, allowed).to_dict()
     unique: list[str] = []
     seen: dict[str, int] = {}
     for ip in ips:
