@@ -14,6 +14,9 @@
 
 ### 变更 Changed
 
+  - **演示站匿名批次查询限流松到 12 次/分钟(#933,所有者 2026-12-06 裁)**:`ipdb/_ratelimit.py` 的匿名批量桶(`ANON_BATCH`,`/api/query/stream` 与 `/api/upload/stream` 共用,按 IP,持合法 key 豁免)从 6/min 改 12/min——原 6/min 演示者手动连查十来个地址即被 429(2026-12-05 生产实测,4 次突发就拦);新口径「每 3 秒查一次连查 12 次 0 个 429、10 秒内 30 次第 13 发起拦」。其余三桶不动(登录 5/min、匿名单查 30/min、带 key 60/min);规格 §8 与 MANUAL 限流表同步改。后续动作(不属本票):Cloudflare 面板匿名批次规则原写 12/min 要改到 15/min 才保持在应用之上一档。
+  - **Demo anonymous batch-query rate limit loosened to 12/minute (#933, owner ruling 2026-12-06)**: the anonymous batch bucket in `ipdb/_ratelimit.py` (`ANON_BATCH`, shared by `/api/query/stream` and `/api/upload/stream`, per IP, exempt with a valid key) goes from 6/min to 12/min — at 6/min a demonstrator manually querying a dozen addresses hit 429 (production reading 2026-12-05: 4-burst already blocked); the new scale is "12 queries at 3-second intervals → zero 429s, 30 requests in 10 seconds blocked from the 13th". The other three buckets are untouched (login 5/min, anonymous single lookups 30/min, keyed 60/min); spec §8 and the MANUAL rate-limit table are updated in step. Follow-up (not this ticket): the Cloudflare dashboard anonymous-batch rule, originally written as 12/min, must move to 15/min to stay one tier above the app.
+
   - **去重率内联门:rir_abuse 登记为豁免(#914,所有者裁)**:按族去重率 v4 0.951 / v6 0.173,
     内联原型纪元 +212MB、重建与查询零收益(读数见票),从待裁名单挪进豁免名单。
   - **Dedup-ratio inline gate: `rir_abuse` registered as exempt (#914, owner ruling)**: per-family
