@@ -225,7 +225,8 @@ def observe_update(source: str, mtime: float,
     (性能是预算出来的,哲学 9)。量级(主会话 2026-11-26 生产镜像实测,
     且只在落新事件时算):73 个源的数据文件合计 ≈2.0GB(72 源时代实测
     1.52GB;rir_org 六文件 ≈450MB 加入后未另测),最大的源是
-    rir_abuse 与 rir_org(各含 RIPE+AFRINIC 两文件 388MB),其次
+    rir_abuse 与 rir_org(rir_abuse RIPE+AFRINIC 两文件 388MB,
+    rir_org 六文件 ≈450MB),其次
     ipinfo_lite(310MB)、ip2proxy(173MB);开发机上 377MB 的文件算一次 sha256 用 0.73 秒(517MB/s),
     生产小机按 100MB/s 估,最大的源约 4 秒,所有源同一轮都落新事件的
     极端情况约 15 秒。指纹本身算不出(文件读不了 → None)时事件照记、

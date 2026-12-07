@@ -1,6 +1,6 @@
 """rir_org 源测试(#949 票 2+3:注册局登记组织名,只产 org_name,四条腿
 RIPE/AFRINIC/APNIC/ARIN)。设计稿:docs/reports/2026-12-06-day-batch/
-data-sources/rir-org-design.md §3(互补规则)/ §5(守卫)。"""
+data-sources/rir-org-design.md §3(互斥准入)/ §5(守卫)。"""
 import gzip
 import json
 from pathlib import Path
@@ -45,6 +45,14 @@ inet6num:       2001:db8:aa::/48
 netname:        V6-NET
 org:            ORG-A1-RIPE
 
+inetnum:        41.0.0.0 - 41.255.255.255
+netname:        REGISTRY-OWNED-V4
+org:            ORG-IANA-RIPE
+
+inet6num:       2a00::/11
+netname:        REGISTRY-OWNED-V6
+org:            ORG-IANA-RIPE
+
 organisation:   ORG-A1-RIPE
 org-name:       Example Telecom BV
 
@@ -72,8 +80,8 @@ organisation:   ORG-A2-AFRINIC
 org-name:       AFR Registry Org
 """
 
-# APNIC 腿:rir_abuse 没有 APNIC 腿(#944 守卫撤回),互补判定不做——
-# 本行带可解 abuse-c(RIPE 腿同形 145.21 被互补排除),APNIC 腿照收。
+# APNIC 腿:rir_abuse 没有 APNIC 腿(#944 守卫撤回),互斥判定不做——
+# 本行带可解 abuse-c(RIPE 腿同形 145.21 被互斥准入排除),APNIC 腿照收。
 _APNIC_INETNUM = """\
 inetnum:        1.2.3.0 - 1.2.3.255
 netname:        APNIC-ORG-NET
@@ -102,9 +110,10 @@ _ARIN_CSV = (
     "V6 Org,ARIN-V6,NET6,2001:db8:ab::,2001:db8:ab:ffff:ffff:ffff:ffff:ffff,ASSIGNED\n"
 )
 
-# 四腿全收的键:v4 5(ripe×2 + afrinic×1 + apnic×1 + arin×1)/ v6 4
-_EXPECTED_V4 = 5
-_EXPECTED_V6 = 4
+# 四腿全收的键:v4 6(ripe×3 含 ❓5 /8 + afrinic×1 + apnic×1 + arin×1)
+# / v6 5(ripe×2 含 ❓5 /11 + afrinic×1 + apnic×1 + arin×1)
+_EXPECTED_V4 = 6
+_EXPECTED_V6 = 5
 
 
 def _write_raw(tmp_path: Path, payloads: dict[str, str]) -> Path:
@@ -165,12 +174,12 @@ def test_rebuild_count_and_query_shapes(tmp_path):
 
 
 def test_complement_rule_ripe_leg(tmp_path):
-    """互补规则(设计稿 §3):RIPE/AFRINIC 腿只收「带组织名且 rir_abuse
-    不会收」的行——abuse-c 解得出邮箱 → 回声,不收;无 abuse-c 或
-    abuse-c 悬空 → 收;org 引用悬空 → 丢该行(org_name 无处放)。"""
+    """互斥准入(设计稿 §3):RIPE/AFRINIC 腿只收「带组织名且 rir_abuse
+    不会收」的行——abuse-c 解得出邮箱 → 同源重复计票,不收;无 abuse-c
+    或 abuse-c 悬空 → 收;org 引用悬空 → 丢整行(org_name 无处放)。"""
     src = _write_source(tmp_path)
     src.rebuild()
-    assert src.query("145.21.0.5") == {}    # abuse-c 可解 → rir_abuse 已收,互补剔除
+    assert src.query("145.21.0.5") == {}    # abuse-c 可解 → rir_abuse 已收,互斥准入剔除
     assert src.query("145.22.0.5") == {}    # org 悬空 → 丢行
     # abuse-c 悬空(NOBODY-RIPE 无 role)→ admit_abuse_row=None → 照收
     assert representative_record(src.query("145.23.0.5"))["org_name"] == "Example Telecom BV"
@@ -178,10 +187,54 @@ def test_complement_rule_ripe_leg(tmp_path):
     src._reader6.close()
 
 
+def test_cross_source_disjoint_admission(tmp_path):
+    """跨源互斥(评审 P2-2):同一份 RPSL 夹具分别跑 rir_abuse.harvest()
+    与 rir_org._harvest_rpsl_complement(),断言三件——①CIDR 集不相交;
+    ②abuse-c 可解行只在 rir_abuse 键里;③abuse-c 悬空/缺席而 org 可解
+    的行只在 rir_org 键里。handles 表两源各建,判定函数同源不保证喂进
+    去的表同形,本用例钉的是端到端的准入集互斥。"""
+    from ipdb._sources.rir_abuse import RirAbuseSource
+
+    abuse_dir = tmp_path / "rir_abuse"
+    abuse_dir.mkdir()
+    with gzip.open(abuse_dir / "ripe.db.gz", "wt", encoding="utf-8") as f:
+        f.write(_RIPE_DB)
+    abuse_keys = {cidr for cidr, _ in RirAbuseSource(data_dir=tmp_path).harvest()}
+
+    src = _write_source(tmp_path)
+    org_keys = {cidr for cidr, _ in src._harvest_rpsl_complement(
+        tmp_path / "rir_org" / "ripe.db.gz", "ripe")}
+
+    assert abuse_keys, "rir_abuse 侧空集,夹具失效"
+    assert org_keys, "rir_org 侧空集,夹具失效"
+    assert not (abuse_keys & org_keys), (
+        f"两源收了同一 CIDR = 同源重复计票: {abuse_keys & org_keys}")
+    # abuse-c 可解(AC1-RIPE → abuse@ripe.example):只 rir_abuse 收
+    assert "145.21.0.0/24" in abuse_keys
+    assert "145.21.0.0/24" not in org_keys
+    # abuse-c 缺席(145.20)/ 悬空(145.23,NOBODY-RIPE 解不出)且 org
+    # 可解:只 rir_org 收
+    for cidr in ("145.20.0.0/24", "145.23.0.0/24"):
+        assert cidr in org_keys, cidr
+        assert cidr not in abuse_keys, cidr
+
+
+def test_rir_abuse_base_tripwire():
+    """APNIC 腿互斥前提绊线(评审 P2-3):rir_org._harvest_apnic 不做互斥
+    判定,前提是 rir_abuse 没有 APNIC 腿——给 rir_abuse 加 APNIC 腿前
+    必须先补互斥判定,否则同一份 APNIC 登记文件被两源各收一遍
+    (同源重复计票,哲学 3,量级约 4.3 万键)。"""
+    from ipdb._sources import rir_abuse
+
+    assert set(rir_abuse._BASE) == {"ripe", "afrinic"}, (
+        "rir_org._harvest_apnic 不做互斥判定;"
+        "给 rir_abuse 加 APNIC 腿前必须先补判定")
+
+
 def test_apnic_leg_skips_complement(tmp_path):
-    """APNIC 腿不做互补判定(#949 裁点 ❓1:rir_abuse 无 APNIC 腿,打码
+    """APNIC 腿不做互斥判定(#949 裁点 ❓1:rir_abuse 无 APNIC 腿,打码
     行对 org_name 仍是有效登记)——同一行形状(abuse-c 可解出邮箱)在
-    RIPE 腿被互补排除、在 APNIC 腿被收。"""
+    RIPE 腿被互斥准入排除、在 APNIC 腿被收。"""
     src = _write_source(tmp_path)
     src.rebuild()
     assert src.query("145.21.0.5") == {}                        # RIPE:互补排除
@@ -198,9 +251,15 @@ def test_default_route_rows_dropped(tmp_path):
     src.rebuild()
     assert src.query("0.0.0.0") == {}
     assert src.query("::") == {}
-    # 注册局自有大段保留(❓5):/8 形照收
+    # 注册局自有大段保留(❓5,P2-6 钉用例):/8 与 /11 形照收
     assert representative_record(
         src.query("196.10.0.9"))["org_name"] == "AFR Registry Org"
+    assert representative_record(
+        src.query("41.0.0.1"))["org_name"] == (
+        "Internet Assigned Numbers Authority")
+    assert representative_record(
+        src.query("2a00::1"))["org_name"] == (
+        "Internet Assigned Numbers Authority")
     src._reader.close()
     src._reader6.close()
 
@@ -213,6 +272,23 @@ def test_arin_leading_zeros_parsed(tmp_path):
     row = representative_record(src.query("1.178.0.7"))
     assert row["org_name"] == "Example ARIN Org"
     assert row["extra"]["registry"] == "arin"
+    src._reader.close()
+    src._reader6.close()
+
+
+def test_arin_boundary_rows_dropped(tmp_path):
+    """ARIN 边界行(评审 S-2):空 Org Name 行与 Start/End 解不出的行
+    都丢,不产键也不抛(宁少算)。"""
+    _write_raw(tmp_path, {"arin": (
+        "Org Name,Org Handle,Network Handle,Start IP,End IP,Status\n"
+        "Good Org,G-ORG,N-1,9.9.9.0,9.9.9.255,ASSIGNED\n"
+        ",EMPTY-ORG,N-2,9.9.10.0,9.9.10.255,ASSIGNED\n"
+        "Bad Range Org,B-ORG,N-3,not-an-ip,also-bad,ASSIGNED\n")})
+    src = RirOrgSource(data_dir=tmp_path)
+    assert src.rebuild() == 1
+    assert representative_record(src.query("9.9.9.1"))["org_name"] == "Good Org"
+    assert src.query("9.9.10.1") == {}     # 空 Org Name → 丢
+    assert src.query("9.9.11.1") == {}     # Start/End 解不出 → 丢
     src._reader.close()
     src._reader6.close()
 
@@ -278,11 +354,13 @@ def test_download_arin_guards(monkeypatch, tmp_path):
     保留旧文件、记部分失败。"""
     bad_header = "Name,Handle,Net,Start,End,Status\n" + _ARIN_CSV.split("\n", 1)[1]
     truncated = _ARIN_CSV + "Truncated Org,ORG,NET,1.2.3.4"   # 无换行 + 缺 2 列
+    incomplete_last = _ARIN_CSV + "Truncated Org,ORG,NET,1.2.3.4\n"  # 有换行但末行缺 2 列(评审 P2-4:第二道守卫可达性)
     too_few = (_ARIN_CSV
                + "Another Org,A-ORG,N-1,9.9.9.0,9.9.9.255,ASSIGNED\n")  # 3 行 < 70,000
     cases = {
         "header": bad_header,
         "truncated": truncated,
+        "incomplete_last": incomplete_last,
         "too_few": too_few,
     }
     for name, csv_text in cases.items():

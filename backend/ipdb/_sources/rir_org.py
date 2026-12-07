@@ -9,6 +9,10 @@ License:注册局 whois 数据使用姿态见 ADR 0026(所有者 2026-12-06 裁:
 
 四条腿(各下各的,❓4 不做共享机制,同一源同一次重建写一个纪元;
 理由见设计稿 §1:同族同节拍同语义,拆源只多加源清单不增信息):
+
+互斥判定是对两份各自下载的文件分别做的(❓4):两源刷新槽不同,
+abuse-c 在两次刷新之间变化的行,存在不超过 stale_days(7 天)的
+同源重复计票窗或空白窗;平局规则(rir_abuse 胜)保显示稳定。
     ripe       https://ftp.ripe.net/ripe/dbase/ripe.db.gz        网段对象 5,742,944
     afrinic    https://ftp.afrinic.net/pub/dbase/afrinic.db.gz   网段对象 211,538
     apnic×3    https://ftp.apnic.net/apnic/whois/apnic.db.{inetnum,inet6num,organisation}.gz
@@ -16,20 +20,22 @@ License:注册局 whois 数据使用姿态见 ADR 0026(所有者 2026-12-06 裁:
     arin       https://ftp.arin.net/pub/resource_registry_service/networks.csv
                可解析行 78,606
 
-准入规则(设计稿 §3 互补规则 + 裁点 ❓1):
+准入规则(设计稿 §3 互斥准入 + 裁点 ❓1):
 - RIPE/AFRINIC 腿:只收「带 org: 能解出组织名、且 admit_abuse_row()
-  说解不出邮箱」的行——判定与 rir_abuse 共用同一段代码(模块级公开
-  函数,票 1 抽出):任一方改准入而另一方不跟,就会出现回声(两边都
-  收,同一份登记文件在详情页装成两家印证,哲学 3)或空白(两边都不
-  收),且不会有测试变红。实测互补把 RIPE 的 63.9 万行回声剔除
-  (rir_abuse 已收的行不再进本源),实收 450,324 行 → 466,883 键。
-- APNIC 腿:**不做互补判定**——rir_abuse 没有 APNIC 腿(#944:公开
+  返回 None(解不出邮箱)」的行——判定与 rir_abuse 共用同一段代码
+  (模块级公开函数,票 1 抽出):任一方改准入而另一方不跟,就会出现
+  同源重复计票(两边都收,同一份登记文件在详情页装成两家印证,
+  哲学 3)或空白(两边都不收),且不会有测试变红。实测互斥准入把
+  RIPE 的 63.9 万行同源重复计票剔除(rir_abuse 已收的行不再进本源),
+  实收 450,324 行 → 466,883 键。
+- APNIC 腿:**不做互斥判定**——rir_abuse 没有 APNIC 腿(#944:公开
   镜像 abuse-mailbox 全量打码,并入即往权威槽灌假值,C7 撤回),打码
   行对 org_name 仍是有效登记。凡带 org: 且能在 apnic.db.organisation.gz
   解出 org-name 的网段行都收(test_rir_org 钉了同形行 RIPE 排除 /
   APNIC 照收的对比例)。
 - ARIN 腿:全部收(注册系统导出的法务实体名,没有滥用联系人概念)。
-- org: 悬空引用:丢该行(org_name 无处放,宁少算),计数进 done 行。
+- org: 悬空引用:丢整行(org_name 无处放,宁少算),不进 done;
+  计数见各腿收尾日志。
 - 所有腿:CIDR 前缀长度 0 的行不进库(AFRINIC 有 0.0.0.0/0 与 ::/0
   兜底行,组织名 IANA;不丢则无其它记录的地址全显示 IANA,覆盖率
   虚高——设计稿 §0 要点 2);注册局自有大段(/8、/11 等)保留(❓5:
@@ -58,7 +64,7 @@ from .._evidence import Evidence
 from .._source_base import Source, error_tail
 from ._base import DEFAULT_USER_AGENT
 from ._download import CancelledError, download_file
-# 互补规则共用面(设计稿 §3):三件全 import rir_abuse 的公开名,不复制
+# 互斥准入共用面(设计稿 §3):三件全 import rir_abuse 的公开名,不复制
 from .rir_abuse import admit_abuse_row, iter_objects, range_to_cidrs
 
 logger = logging.getLogger(__name__)
@@ -137,6 +143,11 @@ def _arin_guard(scratch: Path) -> int:
             "truncated transfer, existing file kept")
     text = raw.decode("utf-8", errors="replace")
     lines = text.splitlines()
+    # 尾部空行不是截断产物(评审 S-1):剔掉再验末行——以 \n\n 结尾的
+    # 文件 splitlines() 末元素是空串,csv.reader 给 [],会误判成「末行
+    # 不完整」整腿 fail-closed
+    while lines and not lines[-1].strip():
+        lines.pop()
     header = next(csv.reader([lines[0]]), [])
     if [h.strip() for h in header] != ARIN_HEADER:
         raise RuntimeError(
@@ -159,13 +170,17 @@ def _arin_guard(scratch: Path) -> int:
     return ok
 
 
-def _yield_row(rng: str, org_name: str,
-               registry: str) -> Iterator[tuple[str, Evidence]]:
+def _yield_row(rng: str, org_name: str, registry: str,
+               stats: dict[str, int]) -> Iterator[tuple[str, Evidence]]:
     """/0 兜底行过滤(设计稿 §0 要点 2,全腿通用)后逐 CIDR 产证据。
-    纯信息位:verdict="" 弃权(R17A-1 同款,永不进观测/指控)。"""
+    纯信息位:verdict="" 弃权(R17A-1 同款,永不进观测/指控)。
+    丢行计数进 stats(评审 P2-5:被剔行不进 done,运行期读数靠各腿
+    收尾 logger.info)。"""
     for cidr in range_to_cidrs(rng):
         if int(cidr.rsplit("/", 1)[1]) == 0:
+            stats["dropped_default_route"] += 1
             continue
+        stats["yielded"] += 1
         yield cidr, Evidence(
             verdict="",
             org_name=org_name,
@@ -262,11 +277,18 @@ class RirOrgSource(Source):
     def _harvest_rpsl_complement(self, p: Path, registry: str):
         """RIPE/AFRINIC 腿:一遍流式 gzip → (cidr, Evidence)。
 
-        互补规则(设计稿 §3):带 org: 的网段行缓冲(对象排布无序,
-        organisation/role 可在网段任意位置之后),扫完判定:org 引用
-        能解出组织名 **且** admit_abuse_row(abuse_c, roles) 为 None
-        才收——abuse-c 解得出邮箱说明 rir_abuse 已收该行,再收就是
-        同一份文件的回声(哲学 3);悬空 org 丢行(宁少算)。"""
+        互斥准入(设计稿 §3,两源准入集互斥):带 org: 的网段行缓冲
+        (对象排布无序,organisation/role 可在网段任意位置之后),扫完
+        判定:org 引用能解出组织名 **且** admit_abuse_row(abuse_c,
+        roles) 返回 None(解不出邮箱)才收——admit 放行(解出邮箱)
+        说明 rir_abuse 已收该行,再收就是同一份文件的同源重复计票
+        (哲学 3);悬空 org 丢行(宁少算)。互斥判定是对本源与
+        rir_abuse 各自下载的两份文件分别做的(❓4,刷新错窗见模块
+        docstring)。被剔行计数见收尾 logger.info(P2-5:不进 done,
+        规则静默失效时键数翻倍而无日志可查,不可接受)。"""
+        stats = {"buffered": 0, "excluded_by_admission": 0,
+                 "dangling_org": 0, "yielded": 0,
+                 "dropped_default_route": 0}
         handles: dict[str, tuple[str, str | None]] = {}
         orgs: dict[str, str] = {}
         pool: dict[str, str] = {}
@@ -290,19 +312,31 @@ class RirOrgSource(Source):
                 f"rir_org/{registry}: buffered {len(nets)} org rows "
                 f"(>{_MAX_NET_BUFFER}) — buffer memory grows linearly, "
                 "re-check headroom before next refresh")
+        stats["buffered"] = len(nets)
         for rng, org, abuse_c in nets:
             if abuse_c and admit_abuse_row(abuse_c=abuse_c, roles=handles):
-                continue    # rir_abuse 已收该行(解出邮箱)→ 互补剔除,不收回声
+                stats["excluded_by_admission"] += 1
+                continue    # rir_abuse 已收该行(解出邮箱)→ 互斥准入剔除
             org_name = orgs.get(org) if org else None
             if not org_name:
-                continue    # org 悬空:丢该行(宁少算),计数进 done 行
-            yield from _yield_row(rng, org_name, registry)
+                stats["dangling_org"] += 1
+                continue    # org 悬空:丢整行,不进 done;计数见收尾日志
+            yield from _yield_row(rng, org_name, registry, stats)
+        logger.info(
+            f"rir_org/{registry}: buffered={stats['buffered']} "
+            f"excluded_by_admission={stats['excluded_by_admission']} "
+            f"dangling_org={stats['dangling_org']} yielded={stats['yielded']} "
+            f"dropped_default_route={stats['dropped_default_route']}")
 
     def _harvest_apnic(self, orgp: Path, paths: list[tuple[Path, str]]):
         """APNIC 腿:organisation 分片先建 {organisation-id: org-name},
-        inetnum/inet6num 分片逐行收——**不做互补判定**(rir_abuse 无
+        inetnum/inet6num 分片逐行收——**不做互斥判定**(rir_abuse 无
         APNIC 腿,#944 打码守卫撤回;打码 abuse-c 行对 org_name 仍是
-        有效登记,见模块 docstring)。悬空 org 丢行。"""
+        有效登记,见模块 docstring;前提由 test_rir_org 的
+        rir_abuse._BASE 绊线钉住,P2-3)。悬空 org 丢行。"""
+        stats = {"buffered": 0, "excluded_by_admission": 0,
+                 "dangling_org": 0, "yielded": 0,
+                 "dropped_default_route": 0}
         orgs: dict[str, str] = {}
         with gzip.open(orgp, "rt", encoding="utf-8", errors="replace") as f:
             for obj in iter_objects(f):
@@ -321,28 +355,51 @@ class RirOrgSource(Source):
                 logger.warning(
                     f"rir_org/apnic_{kind}: buffered {len(nets)} org rows "
                     f"(>{_MAX_NET_BUFFER}) — re-check headroom")
+            stats["buffered"] += len(nets)
             for rng, org in nets:
                 org_name = orgs.get(org)
                 if not org_name:
-                    continue    # org 悬空:丢该行(宁少算)
-                yield from _yield_row(rng, org_name, "apnic")
+                    stats["dangling_org"] += 1
+                    continue    # org 悬空:丢整行,不进 done;计数见收尾日志
+                yield from _yield_row(rng, org_name, "apnic", stats)
+        # APNIC 无互斥判定面,excluded_by_admission 恒 0(照实报 0,不省键)
+        logger.info(
+            f"rir_org/apnic: buffered={stats['buffered']} "
+            f"excluded_by_admission={stats['excluded_by_admission']} "
+            f"dangling_org={stats['dangling_org']} yielded={stats['yielded']} "
+            f"dropped_default_route={stats['dropped_default_route']}")
 
     def _harvest_arin(self, p: Path):
         """ARIN 腿:CSV 6 列(Org Name,Org Handle,Network Handle,
-        Start IP,End IP,Status),全部收(没有滥用联系人概念,互补
-        规则无从谈起);v4 去前导零(_arin_ip),Start–End 范围折 CIDR
-        用 rir_abuse.range_to_cidrs(同一实现)。"""
+        Start IP,End IP,Status),全部收(没有滥用联系人概念,互斥
+        判定无从谈起,excluded_by_admission 恒 0);v4 去前导零
+        (_arin_ip),Start–End 范围折 CIDR 用 rir_abuse.range_to_cidrs
+        (同一实现)。"""
+        stats = {"buffered": 0, "excluded_by_admission": 0,
+                 "dangling_org": 0, "yielded": 0,
+                 "dropped_default_route": 0, "unparseable_range": 0}
         with p.open(newline="", encoding="utf-8", errors="replace") as f:
             reader = csv.reader(f)
             next(reader, None)      # 表头(download 侧已钉死形状)
             for row in reader:
                 if len(row) != len(ARIN_HEADER):
                     continue
+                stats["buffered"] += 1
                 org_name = row[0].strip()
                 if not org_name:
-                    continue
+                    stats["dangling_org"] += 1
+                    continue    # 空 Org Name:丢整行(宁少算)
                 rng = f"{_arin_ip(row[3])} - {_arin_ip(row[4])}"
-                yield from _yield_row(rng, org_name, "arin")
+                if not range_to_cidrs(rng):
+                    stats["unparseable_range"] += 1
+                    continue    # Start/End 解不出:丢整行(宁少算)
+                yield from _yield_row(rng, org_name, "arin", stats)
+        logger.info(
+            f"rir_org/arin: buffered={stats['buffered']} "
+            f"excluded_by_admission={stats['excluded_by_admission']} "
+            f"dangling_org={stats['dangling_org']} yielded={stats['yielded']} "
+            f"dropped_default_route={stats['dropped_default_route']} "
+            f"unparseable_range={stats['unparseable_range']}")
 
     def harvest(self):
         """六腿 × 各一遍流式解析 → (cidr, Evidence);缺文件腿 warning

@@ -54,6 +54,30 @@ describe("aggregateThreatDepth", () => {
     expect(legacy).toHaveLength(29);
     expect(legacy[28]).toBe("");
   });
+  it("org_name containing a comma survives a real CSV parse (S-7, ARIN-style names)", () => {
+    // 现有用例用 split(","),对带引号的值不适用——本条用 RFC4180 解析器断言
+    const parseCsvLine = (line: string): string[] => {
+      const out: string[] = [];
+      let cur = "";
+      let inQ = false;
+      for (let i = 0; i < line.length; i++) {
+        const ch = line[i];
+        if (inQ) {
+          if (ch === '"') {
+            if (line[i + 1] === '"') { cur += '"'; i++; } else inQ = false;
+          } else cur += ch;
+        } else if (ch === '"') inQ = true;
+        else if (ch === ",") { out.push(cur); cur = ""; }
+        else cur += ch;
+      }
+      out.push(cur);
+      return out;
+    };
+    const named: LookupResult = { ...r, org_name: mf("Amazon.com, Inc.") };
+    const cols = parseCsvLine(buildCsvRow(named));
+    expect(cols).toHaveLength(29);
+    expect(cols[28]).toBe("Amazon.com, Inc.(95)");
+  });
   it("first_seen/last_seen read the backend summary keys, not per-source details (详情增量票 4)", () => {
     // 变异钉子:details 带旧字典序日期、汇总键在场 → 只认汇总键;
     // 汇总键被改成逐源字典序则本条红(CSV 仍读逐源)

@@ -1828,7 +1828,7 @@ def rebuild_lmdb(records, base: Path, on_commit: Callable[[object, bool], None],
     从未指向它、on_commit 未调、同 base 重建被源锁串行,删它安全)。
     目录型 raw(#675,#669 守卫扩目录,2026-11-30;窗口说法返工必改 1
     修真,同日评审):raw 是目录(firehol/blocklist_de/echelon/cn_isp/
-    rir_abuse/rir_delegated/cloud_ranges 七源 _path=目录)时单文件
+    rir_abuse/rir_delegated/cloud_ranges/rir_org 八源 _path=目录)时单文件
     签名没法用,签名取 raw_files 清单钩子(source._data_files,#465
     卡16)清单。**守卫窗口 = 从签名一取到换 .ptr**;一取有两个来处:
     流式源(firehol、rir_abuse、rir_delegated 的 records 生成器)读
