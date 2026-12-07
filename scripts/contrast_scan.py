@@ -834,6 +834,23 @@ def main():
                     archive_scans += 1
                     if width == 1440:
                         hover(page, f"ops-archive-detail@{width}", theme)
+                    # #961 跟进(2026-12-07):门行改整行折叠后,展开面板态单独扫。
+                    # 夹具报告有门红 → 门行缺省展开;点第一行展开四块面板。
+                    for _ in range(10):
+                        if page.locator("button[aria-expanded]").first.is_visible():
+                            break
+                        page.wait_for_timeout(300)
+                    page.locator("button[aria-expanded]").first.click()
+                    for _ in range(10):
+                        if "这一步在干嘛" in page.inner_text("body"):
+                            break
+                        page.wait_for_timeout(300)
+                    if "这一步在干嘛" not in page.inner_text("body"):
+                        print("exit 3:门展开面板态自检失败(点门行后面板四块不在屏)——门结果不可信")
+                        ctx.close()
+                        return 3
+                    absorb(scan_page(page, f"ops-archive-detail-gate@{width}", theme))
+                    archive_scans += 1
                     ctx.close()
             browser.close()
     finally:

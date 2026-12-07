@@ -257,11 +257,17 @@ describe("OpsPackagesSection — 详情(新格式,spec report-content-spec.md)",
     expect(screen.queryByText("G_PROBE")).toBeNull();
   });
 
-  it("门「这是干嘛的?」点开四块 = spec §2.1 对照(这步在干嘛/门查什么/这轮数字/不合格会怎样)+ 读了哪些文件", async () => {
+  it("门行整行折叠(#961 跟进):点行展开/收起(aria-expanded),四块在面板里;逐行「这是干嘛的?」文字钮退役", async () => {
     renderDetail();
     await screen.findByText("All 10 gates passed");
     fireEvent.click(screen.getByText("Show all 10 gates"));
-    fireEvent.click(screen.getAllByRole("button", { name: "What is this?" })[0]);
+    // 整行 = button(键盘 Enter/Space 同);缺省收起;aria 词条 = 展开说明
+    const row = screen.getAllByRole("button", { name: /Expand details/ })[0];
+    expect(row.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByText("What this step does")).toBeNull();
+    fireEvent.click(row);
+    const openRow = screen.getAllByRole("button", { name: /Collapse details/ })[0];
+    expect(openRow.getAttribute("aria-expanded")).toBe("true");
     expect(screen.getByText("What this step does")).toBeTruthy();
     expect(screen.getByText("What the gate checks")).toBeTruthy();
     expect(screen.getByText("This round's numbers")).toBeTruthy();
@@ -271,6 +277,11 @@ describe("OpsPackagesSection — 详情(新格式,spec report-content-spec.md)",
     // 文件名不算数)
     const filesRow = screen.getByText("Files it read").closest("div");
     expect(filesRow?.querySelector("dd")?.textContent).toContain("01-probe-summary.json");
+    // 再点收起;逐行可见文字「这是干嘛的?」不再存在(变异:删展开逻辑 → 本用例红)
+    fireEvent.click(openRow);
+    expect(screen.getAllByRole("button", { name: /Expand details/ })[0].getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByText("What this step does")).toBeNull();
+    expect(screen.queryByText("What is this?")).toBeNull();
   });
 
   it("没过的门缺省展开置顶(P2-8a:换靠后的门断言它在第一行);元数据网格入场", async () => {
@@ -402,7 +413,7 @@ describe("OpsPackagesSection — 详情(旧格式 / 早期包降级)", () => {
     // 门表(9 道;旧格式无读取列 → 对照表 qFiles 块不出现,宁少算);门行人话名,#961 第 4 条
     fireEvent.click(screen.getByText("Show all 9 gates"));
     expect(screen.getByTitle(/G_PROBE/)).toBeTruthy();
-    fireEvent.click(screen.getAllByRole("button", { name: "What is this?" })[0]);
+    fireEvent.click(screen.getAllByRole("button", { name: /Expand details/ })[0]);
     expect(screen.queryByText("Files it read")).toBeNull();
   });
 
