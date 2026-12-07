@@ -654,7 +654,7 @@ describe("OpsPage — 历史执行大表(T4 样本夹具:计数与筛选)", () =
     expect(within(tr as HTMLElement).getByText("Failed: infrastructure")).toBeTruthy();
   });
 
-  it("整表零「\\|」字面量(T1 评审 S-8 验收;P2-6a 重写:真逐行点开再查,并带一条含「 | 」的人造记录)", async () => {
+  it("整表零「\\|」字面量(T1 评审 S-8 验收;P2-6a 重写:真逐行点开再查,并带一条含「 | 」的人造记录)", async () => { // 149 行逐行点开,jsdom 下超默认 5s 帽
     vi.mocked(readOpsLedgerRecords).mockResolvedValue(ovFix({
       records: [
         ...SAMPLE.records,
@@ -670,7 +670,7 @@ describe("OpsPage — 历史执行大表(T4 样本夹具:计数与筛选)", () =
     // 原文 raw 在细节块里逐字呈现(证据不灭失);转义「\\|」不出现在显示层
     expect(screen.getByText("| 2026-12-06 | row | with | pipes |")).toBeTruthy();
     expect(screen.queryByText(/\\\|/)).toBeNull();
-  });
+  }, 15000);
 
   it("摘要行(P2-6c/S-6):月份取最新记录所在月,不取浏览器时钟;三个数写死(样本 2026-12:25 轮 / 3 败 / 3 断)", async () => {
     vi.setSystemTime(new Date("2027-05-10T00:00:00Z")); // 若取浏览器月份则 2027-05 无月键 → 0,用例红;轮次 = ok+failed+spawn+cancelled = 25
