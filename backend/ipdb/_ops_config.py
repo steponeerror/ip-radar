@@ -23,11 +23,12 @@ agent-config.json 存取 + 动态模型目录 + 状态出参。
   write-only:出参只 {configured, tail4},完整 key 绝不进出参、错误消息与
   日志;空串/缺省 = 该家保持不改(无清除面);
 - tool_keys(发现通道扩槽,PR3a 2026-10-24 裁定):{toolId:key},槽闭集
-  {"jina"}(web_search 引擎已换 pi-web-access MCP(同日用户裁定);jina key 物化
-  web-search.json jinaApiKey 入回退链,扩槽=代码面);同 write-only 遮蔽
+  {"jina", "github"}(jina: web_search 引擎已换 pi-web-access MCP(同日用户裁定),
+  key 物化 web-search.json jinaApiKey 入回退链;github: GH_TOKEN,#958 发现轮入队
+  自动开票 + 锚巡检/同起点审计 gh 出口共用;扩槽=代码面);同 write-only 遮蔽
   (出参只 {configured, tail4});值非空校验(空串=422,与 api_keys「空=保持
   不改」不同——票面明写非空校验;无清除面同);_ops_rounds._round_env 注入
-  JINA_API_KEY(与 ZAI_CODING_CN_API_KEY 同型:配置优先,改完即生效);
+  JINA_API_KEY/GH_TOKEN(与 ZAI_CODING_CN_API_KEY 同型:配置优先,改完即生效);
 - 坏文件显式报错不静默(沿 _ops_store._parse_precedent 判例):非法 JSON/
   顶层非映射/已知字段非 str/api_keys 非映射或值非 str → RuntimeError(路由
   500 / spawn infra 兜底),绝不伪装成「未配置」(无证据≠清白);未知额外键
@@ -67,7 +68,8 @@ _PROVIDER_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")  # pi provider id 形(keba
 
 _CONFIG_NAME = "agent-config.json"
 _MAX_KEY_LEN = 512  # _tokens.MAX_TOKEN_LEN 同值(管理面输入上限惯例)
-_TOOL_KEY_IDS = ("jina",)  # 工具 key 槽闭集(发现通道 web_search,PR3a;扩槽=代码面非配置面)
+_TOOL_KEY_IDS = ("jina", "github")  # 工具 key 槽闭集(jina=发现通道 web_search,PR3a;github=GH_TOKEN,
+                                    # 发现轮入队自动开票(#958)+锚巡检/同起点审计 gh 出口共用;扩槽=代码面非配置面)
 _KNOWN_FIELDS = ("model_health", "model_discover", "zai_api_key", "api_keys", "tool_keys")
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]  # 仓根(catalog.mjs 的 cwd)
@@ -226,7 +228,7 @@ def update(model_health: str | None = None, model_discover: str | None = None,
            api_keys: dict | None = None, tool_keys: dict | None = None) -> dict:
     """PUT:字段缺省 = 保持不改;api_keys 值空串/纯空白 = 该家保持不改;
     tool_keys 值非空校验(空串/纯空白 = 422,与 api_keys 不同——票面明写;
-    槽闭集 {"jina},槽外 id = 422 防拼写静默失效)。
+    槽闭集 {jina/github},槽外 id = 422 防拼写静默失效)。
 
     先全量校验再落盘(写前门:坏入参零写);模型校验用活目录(动态失败时
     即兜底闭集);返回写后 status()。入参形状(type)不在此收口——路由层

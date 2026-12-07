@@ -264,9 +264,10 @@ async function scriptPhase(task, runtime, context, phase) {
   const t0 = Date.now();
   let rec;
   try {
-    // #563(#528 裁决):enqueue 相位走 v2 清单件出口变体:达标候选(enqueued+flagged)
-    // 写轮目录 candidates.json/candidates.md(四道门栏+证据指针),**不再自动开票**——
-    // 所有者在轮目录 selected.txt 点头后,下一轮 enqueue 相位点扫开票(见工具面头注)。
+    // #563(#528 裁决)→ #958 改回:enqueue 相位走 v2 清单件出口变体:达标候选
+    // (enqueued+flagged)写轮目录 candidates.json/candidates.md(四道门栏+证据指针)
+    // **且入队即自动开 needs-triage 工单**(缺省开,OPS_DISCOVER_AUTO_ISSUE="0" 回
+    // 点头清扫旧行为;旧轮 selected.txt 点扫补开保留,见工具面头注)。
     // d4-enqueue.json 与 v1 逐字段同形(判据分类 classifyEnqueue 单源),G_ENQUEUE 门面
     // 不变;出口 fail-soft 永不败轮(清单件写败除外=fail-closed,同 d4 证据不灭失律)。
     rec = isBench(input) && phase === "scan" ? benchScan(ctx)

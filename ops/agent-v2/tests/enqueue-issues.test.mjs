@@ -155,7 +155,9 @@ test("相位步集成:enqueueStageIssueExit 写 d4-enqueue.json(v1 同形:计数
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, A.DISCOVER_SHORTLIST), JSON.stringify(FX_SH, null, 2) + "\n");
   fs.writeFileSync(path.join(dir, A.DISCOVER_MEASURE), JSON.stringify(FX_ME, null, 2) + "\n");
-  const ctx = { dir, opsRoot, roundId: ROUND, env: {}, modelFace: "faux" };
+  let spawned = 0;
+  const exec = async () => { spawned += 1; return { stdout: "" }; };
+  const ctx = { dir, opsRoot, roundId: ROUND, env: {}, modelFace: "faux", exec };
   const r = await enqueueStageIssueExit(ctx);
   assert.equal(r.status, "skip", "faux 面(本集成测零网络)");
   assert.equal(r.issues_opened, 0, "#563 清单时代出口零开票(faux 同)");
@@ -188,10 +190,11 @@ test("相位步集成:enqueueStageIssueExit 写 d4-enqueue.json(v1 同形:计数
   assert.equal(art.candidates_file, A.DISCOVER_CANDIDATES_JSON, "#563:审计件指向清单件");
   assert.equal(art.n_candidates, 1);
   assert.equal(art.phase, "candidates", "清单时代 phase(emit 守卫只认 emitting/emitted,不误伤)");
+  assert.equal(spawned, 0, "#958 faux 面零 spawn(自动开票开关缺省开也一样——faux_zero_emit 纪律)");
   fs.rmSync(tmp, { recursive: true, force: true });
 });
 
-test("#563 真实面:达标候选不再自动开票(零 spawn)——清单件照写、审计件 reason=no_auto_emit", async () => {
+test("#958 开关关(OPS_DISCOVER_AUTO_ISSUE=0):旧行为——清单件照写、零 spawn、reason=no_auto_emit", async () => {
   const tmp = tmpDir();
   const opsRoot = path.join(tmp, "docs", "ops");
   const dir = path.join(opsRoot, "rounds", ROUND);
@@ -200,13 +203,123 @@ test("#563 真实面:达标候选不再自动开票(零 spawn)——清单件照
   fs.writeFileSync(path.join(dir, A.DISCOVER_MEASURE), JSON.stringify(FX_ME, null, 2) + "\n");
   let spawned = 0;
   const exec = async () => { spawned += 1; return { stdout: "" }; };
-  const ctx = { dir, opsRoot, roundId: ROUND, env: { GH_TOKEN: "ghp_test", OPS_GH_REPO: "steponeerror/ip-radar" }, modelFace: "real", exec, rosterRows: null };
+  const ctx = { dir, opsRoot, roundId: ROUND, env: { GH_TOKEN: "ghp_test", OPS_GH_REPO: "steponeerror/ip-radar", OPS_DISCOVER_AUTO_ISSUE: "0" }, modelFace: "real", exec, rosterRows: null };
   const r = await enqueueStageIssueExit(ctx);
   assert.equal(r.status, "skip");
-  assert.match(r.reason, /no_auto_emit/, "真实面也不再自动开票(#528:没点头不开票)");
+  assert.match(r.reason, /no_auto_emit/, "开关关 = #563 旧行为(只写清单件+点头清扫)");
   assert.equal(spawned, 0, "gh 零 spawn(token 在场也不开——出口只剩清单件)");
   assert.ok(fs.existsSync(path.join(dir, A.DISCOVER_CANDIDATES_JSON)), "清单件机读形在场");
   assert.ok(fs.existsSync(path.join(dir, A.DISCOVER_CANDIDATES_MD)), "清单件人读表在场");
+  const art = JSON.parse(fs.readFileSync(path.join(dir, ENQUEUE_ISSUES_ARTIFACT), "utf8"));
+  assert.equal(art.phase, "candidates");
+  assert.equal(art.issues_opened, 0);
+  fs.rmSync(tmp, { recursive: true, force: true });
+});
+
+test("#958 无 token:人话 skip 留痕(清单件已写,填好后下一轮补开)+零 spawn", async () => {
+  const tmp = tmpDir();
+  const opsRoot = path.join(tmp, "docs", "ops");
+  const dir = path.join(opsRoot, "rounds", ROUND);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, A.DISCOVER_SHORTLIST), JSON.stringify(FX_SH, null, 2) + "\n");
+  fs.writeFileSync(path.join(dir, A.DISCOVER_MEASURE), JSON.stringify(FX_ME, null, 2) + "\n");
+  let spawned = 0;
+  const exec = async () => { spawned += 1; return { stdout: "" }; };
+  const ctx = { dir, opsRoot, roundId: ROUND, env: {}, modelFace: "real", exec, rosterRows: null };
+  const r = await enqueueStageIssueExit(ctx);
+  assert.equal(r.status, "skip");
+  assert.match(r.reason, /no_token/, "无 token = skip 不炸轮");
+  assert.match(r.reason, /工具密钥/, "人话指路:设置 → 供应商 → 工具密钥 → GitHub");
+  assert.match(r.reason, /候选清单件已写/, "清单件已写、下一轮补开的留痕");
+  assert.equal(spawned, 0);
+  const art = JSON.parse(fs.readFileSync(path.join(dir, ENQUEUE_ISSUES_ARTIFACT), "utf8"));
+  assert.equal(art.candidates_file, A.DISCOVER_CANDIDATES_JSON, "候选清单件指向不丢");
+  assert.equal(art.n_candidates, 1);
+  fs.rmSync(tmp, { recursive: true, force: true });
+});
+
+// —— #958 自动开票(缺省开):入队即开 needs-triage 工单 ——
+
+function seedCurrentRound(opsRoot, roundId = ROUND) {
+  const dir = path.join(opsRoot, "rounds", roundId);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, A.DISCOVER_SHORTLIST), JSON.stringify(FX_SH, null, 2) + "\n");
+  fs.writeFileSync(path.join(dir, A.DISCOVER_MEASURE), JSON.stringify(FX_ME, null, 2) + "\n");
+  return dir;
+}
+
+function ghExecStub(calls, { listJson = "[]", createUrl = "https://github.com/steponeerror/ip-radar/issues/11\n", listThrows = false } = {}) {
+  return async (cmd, argv) => {
+    calls.push([cmd, ...argv]);
+    if (argv[0] === "issue" && argv[1] === "list") {
+      if (listThrows) { const e = new Error("gh list 失败"); e.code = 1; e.stderr = "gh: network down"; throw e; }
+      return { stdout: listJson };
+    }
+    return { stdout: createUrl };
+  };
+}
+
+test("#958 自动开票:token 在场缺省开 → 逐行查未关+开工单;工件 phase=emitted;信封计数含点扫", async () => {
+  const tmp = tmpDir();
+  const opsRoot = path.join(tmp, "docs", "ops");
+  const dir = seedCurrentRound(opsRoot);
+  const calls = [];
+  const exec = ghExecStub(calls);
+  const ctx = { dir, opsRoot, roundId: ROUND, env: { GH_TOKEN: "ghp_test", OPS_GH_REPO: "steponeerror/ip-radar" }, modelFace: "real", exec, rosterRows: null };
+  const r = await enqueueStageIssueExit(ctx);
+  assert.equal(r.status, "emitted", "自动开票面出口本体=emitted(非 skip)");
+  assert.equal(r.issues_opened, 1, "信封 issues_opened=自动面 1(空轮目录点扫 0,合计仍 1)");
+  assert.equal(r.issues_failed, 0);
+  const list = calls.find((c) => c[1] === "issue" && c[2] === "list");
+  assert.ok(list, "开票前先查未关同候选");
+  assert.match(list.join(" "), /--search rdns 发现轮候选 in:title/, "重开防护按标题搜(候选+发现轮候选)");
+  assert.match(list.join(" "), /--repo steponeerror\/ip-radar/, "查询同 ghIssueCreate 的 #348 repo 定向");
+  const create = calls.find((c) => c[1] === "issue" && c[2] === "create");
+  assert.ok(create, "查空 → 照开");
+  assert.match(create.join(" "), /--label needs-triage/, "label 面=#563 同款");
+  const art = JSON.parse(fs.readFileSync(path.join(dir, ENQUEUE_ISSUES_ARTIFACT), "utf8"));
+  assert.equal(art.phase, "emitted");
+  assert.equal(art.issues_opened, 1);
+  assert.equal(art.issues[0].status, "created");
+  assert.equal(art.issues[0].issue_url, "https://github.com/steponeerror/ip-radar/issues/11");
+  assert.equal(art.candidates_file, A.DISCOVER_CANDIDATES_JSON, "清单件指向随出口写合入(extraArtifact)");
+  assert.equal(art.n_candidates, 1);
+  assert.equal(art.sweep.status, "done", "点扫结果照旧落盘本轮工件");
+  assert.ok(fs.existsSync(path.join(dir, A.DISCOVER_CANDIDATES_MD)), "清单件人读表照写(证据不灭失)");
+  fs.rmSync(tmp, { recursive: true, force: true });
+});
+
+test("#958 重开防护:未关同候选在场 → exists 不开(issue_url 留痕),零 create spawn", async () => {
+  const tmp = tmpDir();
+  const opsRoot = path.join(tmp, "docs", "ops");
+  const dir = seedCurrentRound(opsRoot);
+  const calls = [];
+  const exec = ghExecStub(calls, { listJson: JSON.stringify([{ number: 9, title: `[source] rdns 发现轮候选(x)`, url: "https://github.com/steponeerror/ip-radar/issues/9" }]) });
+  const ctx = { dir, opsRoot, roundId: ROUND, env: { GH_TOKEN: "ghp_test", OPS_GH_REPO: "steponeerror/ip-radar" }, modelFace: "real", exec, rosterRows: null };
+  const r = await enqueueStageIssueExit(ctx);
+  assert.equal(r.status, "exists", "全 exists = 新终态(一张没新开没败)");
+  assert.equal(r.issues_opened, 0);
+  assert.equal(r.issues_failed, 0);
+  assert.equal(calls.filter((c) => c[2] === "create").length, 0, "未关同候选在场:零 create");
+  const art = JSON.parse(fs.readFileSync(path.join(dir, ENQUEUE_ISSUES_ARTIFACT), "utf8"));
+  assert.deepEqual(art.issues[0], { candidate: "rdns", status: "exists",
+    title: `[source] rdns 发现轮候选(${ROUND})`, issue_url: "https://github.com/steponeerror/ip-radar/issues/9" });
+  fs.rmSync(tmp, { recursive: true, force: true });
+});
+
+test("#958 查询失败照开(宁开不漏):created 行 exists_query_failed 留痕", async () => {
+  const tmp = tmpDir();
+  const opsRoot = path.join(tmp, "docs", "ops");
+  const dir = seedCurrentRound(opsRoot);
+  const calls = [];
+  const exec = ghExecStub(calls, { listThrows: true });
+  const ctx = { dir, opsRoot, roundId: ROUND, env: { GH_TOKEN: "ghp_test", OPS_GH_REPO: "steponeerror/ip-radar" }, modelFace: "real", exec, rosterRows: null };
+  const r = await enqueueStageIssueExit(ctx);
+  assert.equal(r.status, "emitted", "查询败不拦开票");
+  assert.equal(r.issues_opened, 1);
+  const art = JSON.parse(fs.readFileSync(path.join(dir, ENQUEUE_ISSUES_ARTIFACT), "utf8"));
+  assert.equal(art.issues[0].status, "created");
+  assert.match(art.issues[0].exists_query_failed, /network down/, "查询败因留痕在 created 行");
   fs.rmSync(tmp, { recursive: true, force: true });
 });
 
@@ -412,7 +525,7 @@ test("#563 集成:真实面 enqueue 相位点扫旧轮点头候选(经 ctx.exec 
   fs.writeFileSync(path.join(curDir, A.DISCOVER_MEASURE), JSON.stringify(FX_ME, null, 2) + "\n");
   const calls = [];
   const exec = async (cmd, argv) => { calls.push([cmd, ...argv]); return { stdout: "https://github.com/steponeerror/ip-radar/issues/10\n" }; };
-  const ctx = { dir: curDir, opsRoot, roundId: ROUND, env: { GH_TOKEN: "ghp_test" }, modelFace: "real", exec };
+  const ctx = { dir: curDir, opsRoot, roundId: ROUND, env: { GH_TOKEN: "ghp_test", OPS_DISCOVER_AUTO_ISSUE: "0" }, modelFace: "real", exec };
   const r = await enqueueStageIssueExit(ctx);
   assert.equal(r.status, "skip", "本轮出口本体=清单件 skip");
   assert.match(r.reason, /no_auto_emit/);

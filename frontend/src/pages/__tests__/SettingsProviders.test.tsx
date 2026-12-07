@@ -34,7 +34,7 @@ const CFG_MOCK = {
     "zai-coding-cn": { configured: true, tail4: "9988" },
     "extra-prov": { configured: true, tail4: "abcd" },
   },
-  tool_keys: { jina: { configured: true, tail4: "ee11" } },
+  tool_keys: { jina: { configured: true, tail4: "ee11" }, github: { configured: false, tail4: null } },
   catalog: {
     "zai-coding-cn": [{ id: "glm-5.3-flash", name: "GLM-5.3-Flash", cost: null }],
     "fake-prov": [{ id: "fake-7b", name: "Fake 7B", cost: null }],
@@ -85,6 +85,23 @@ it("目录两家 + 仅在 api_keys 出现的第三家 → 三行;顺序目录先
   expect(screen.getByText("jina")).toBeTruthy(); // 其他凭据小节
 });
 
+// #958:工具密钥区两行(jina + github)+ 节头用途说明一次(D-08);github 行同型
+// (未配置态=输入框 + 保存钮,write-only 面复用 jina 行组件,不新造交互)
+it("#958 工具密钥区:jina+github 两行 + 用途说明句(发现轮入队后自动开票)", async () => {
+  renderWithI18n(<SettingsHost />);
+  await screen.findByText("jina");
+  expect(screen.getByText("github")).toBeTruthy();
+  const section = screen.getByRole("region", { name: "Other credentials" });
+  expect(within(section).getByText(/needs-triage/)).toBeTruthy(); // 用途说明:发现轮入队后自动开 needs-triage 工单用
+  const ghInput = within(section).getByLabelText("github") as HTMLInputElement;
+  expect(ghInput.type).toBe("password"); // write-only 密钥框(#399 new-password 面,同 jina)
+  fireEvent.change(ghInput, { target: { value: "ghp-x" } });
+  fireEvent.click(within(section).getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(vi.mocked(putOpsAgentConfig)).toHaveBeenCalledWith({
+    tool_keys: { github: "ghp-x" }, // 载荷只带这一家、槽=tool_keys(同 api_keys 行为)
+  }));
+});
+
 // 用例 9:env 行只读无按钮(Q18,变异②锚)
 it("env 行(from:\"env\"):文案含「来自环境变量」,行内无 replace/clear 按钮(§G9)", async () => {
   vi.mocked(getOpsAgentConfig).mockResolvedValue({
@@ -114,7 +131,8 @@ it("未配置行:填→保存,载荷只有 {api_keys:{…}}(toEqual);成功后�
   renderWithI18n(<SettingsHost />);
   const input = await screen.findByLabelText("fake-prov");
   fireEvent.change(input, { target: { value: "sk-1" } });
-  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  // #958 起 github 工具行未配置也带 Save → 行内取钮(不再全屏唯一)
+  fireEvent.click(within(rowOf("fake-prov")).getByRole("button", { name: "Save" }));
   await waitFor(() => expect(vi.mocked(putOpsAgentConfig)).toHaveBeenCalledTimes(1));
   expect(vi.mocked(putOpsAgentConfig)).toHaveBeenCalledWith({
     api_keys: { "fake-prov": "sk-1" },
@@ -228,7 +246,7 @@ it("保存失败 → 行内 alert 人话化,不裸抛 code(§G15)", async () => 
   renderWithI18n(<SettingsHost />);
   const input = await screen.findByLabelText("fake-prov");
   fireEvent.change(input, { target: { value: "sk-x" } });
-  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  fireEvent.click(within(rowOf("fake-prov")).getByRole("button", { name: "Save" }));
   await waitFor(() => expect(screen.getByRole("alert")).toBeTruthy());
   expect(screen.getByRole("alert").textContent).not.toMatch(/catalog_unknown_provider/);
 });

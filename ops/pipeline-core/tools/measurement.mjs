@@ -124,6 +124,20 @@ export async function ghIssueCreate({ title, body, labels = ["needs-triage"] } =
     return { ok: false, dry_run: false, cmd, issue_url: null, error: { code: cls.code, reason } };
   }
 }
+// 未关工单查询(#958 重开防护):gh issue list --state open --search "<q> in:title";repo 参数
+// 同 ghIssueCreate(#348 同律)。永不抛:gh 败/JSON 坏 = {ok:false, reason}——决策面在调用方
+// (enqueue 自动开票面:宁开不漏,查询失败照开留痕,同 same-start-exit 律)。
+export async function ghIssueFindOpen({ search } = {}, { exec = execFileP, timeoutMs = B.ghTimeoutMs, repo = "" } = {}) {
+  const argv = ["issue", "list", "--state", "open", "--search", `${String(search ?? "")} in:title`, "--json", "number,title,url",
+    ...(repo ? ["--repo", String(repo)] : [])];
+  try {
+    const { stdout } = await exec("gh", argv, { timeout: timeoutMs, maxBuffer: 8 * 1024 * 1024 });
+    const arr = JSON.parse(String(stdout ?? "[]"));
+    return { ok: true, issues: Array.isArray(arr) ? arr : [] };
+  } catch (e) {
+    return { ok: false, reason: String(e?.stderr ?? e?.message ?? "").slice(0, 200) };
+  }
+}
 export function countFeedKeys(text) { // probe 键量:IPv4 去重(exclusive.py _IP_RE 同口径的 v4 面)
   return new Set(text.match(/(\d{1,3}\.){3}\d{1,3}(\/\d{1,2})?/g)?.map((t) => t.split("/")[0]) ?? []).size;
 }

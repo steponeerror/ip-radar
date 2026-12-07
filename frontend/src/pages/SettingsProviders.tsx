@@ -98,6 +98,8 @@ export default function SettingsProviders({ agent, onUnauthorized, anchor }: {
       {/* 其他凭据(分节 h3,#767 §1.4 工具密钥行搬来;状态机同型行) */}
       <section aria-label={t("settings.providers.section.tools")} className="mt-6">
         <h3 className="text-sm font-medium text-zinc-400">{t("settings.providers.section.tools")}</h3>
+        {/* 用途说明节头一次(D-08):jina=发现通道搜索;github(#958)=发现轮入队后自动开票 */}
+        <p className="mt-1 text-xs text-muted-foreground">{t("settings.providers.section.tools.desc")}</p>
         <div className="mt-2">
           <SettingsList variant="catalog">
             {TOOL_KEY_IDS.map((tid) => (

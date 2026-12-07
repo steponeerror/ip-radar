@@ -233,6 +233,18 @@ def test_update_rejects_bad_tool_keys_without_echo(cfg, ops_env, fake_catalog):
     assert not (ops_env / "ops" / CONFIG_FILE).exists()  # 坏入参零写
 
 
+def test_update_tool_keys_github_slot(cfg, ops_env, fake_catalog):
+    """#958 设置页 GitHub token 槽:tool_keys={github:key} 写盘往返;出参只
+    configured+tail4(遮蔽面同 jina);未涉槽(jina)不受影响。"""
+    cfg.update(tool_keys={"jina": "jina-live-KEY9988"})
+    st = cfg.update(tool_keys={"github": "ghp_live-KEY9988"})
+    assert st["tool_keys"] == {"jina": {"configured": True, "tail4": "9988"},
+                               "github": {"configured": True, "tail4": "9988"}}
+    assert "ghp_live-KEY9988" not in json.dumps(st, ensure_ascii=False)
+    disk = json.loads((ops_env / "ops" / CONFIG_FILE).read_text(encoding="utf-8"))
+    assert disk["tool_keys"]["github"] == "ghp_live-KEY9988"
+
+
 def test_round_env_injects_jina_key(cfg, ops_env, fake_catalog, monkeypatch):
     """_round_env:tool_keys.jina 配置 → env 注入 JINA_API_KEY + 物化
     web-search.json(pi-web-access MCP 路由单源:searchRouting 回退链
