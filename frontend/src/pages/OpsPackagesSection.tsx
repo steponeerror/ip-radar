@@ -21,14 +21,16 @@ import { useArrivalNow } from "./useArrivalNow";
 // 刷新可回;返回清参数)。只读面零写路径;空态给下一步(B3:去轮次页)。
 
 type TypeFilter = "all" | "health" | "discover";
-type StatusFilter = "all" | "quiet" | "signal" | "failed";
+// #961 修批第 2 条:状态词统一三档——全部 / 不用管 / 看一眼 / 要你裁 / 失败;
+// 推不出(unknown)与旧格式(old)不进筛选闭集,只在「全部」里显。
+type StatusFilter = "all" | "ignore" | "look" | "ruling" | "failed";
 
 const TYPE_KEYS: Record<TypeFilter, string> = {
   all: "ops.pkgs.filterAll", health: "ops.pkgs.typeHealth", discover: "ops.pkgs.typeDiscover",
 };
 const STATUS_KEYS: Record<StatusFilter, string> = {
-  all: "ops.pkgs.filterAll", quiet: "ops.pkgs.statusQuiet",
-  signal: "ops.pkgs.statusSignal", failed: "ops.pkgs.statusFailed",
+  all: "ops.pkgs.filterAll", ignore: "ops.pkgs.statusQuiet",
+  look: "ops.pkgs.statusLook", ruling: "ops.pkgs.statusRuling", failed: "ops.pkgs.statusFailed",
 };
 
 // chips 闭集组(结构化筛选;映射表 Filter Params 形)
@@ -79,7 +81,7 @@ function MonthGroup({ label, count, open, onToggle, children }: {
   );
 }
 
-export default function OpsPackagesSection({ onUnauthorized, roundTick, detailName, onDetailChange, onGoRounds }: {
+export default function OpsPackagesSection({ onUnauthorized, roundTick, detailName, onDetailChange, onGoRounds, onCount }: {
   onUnauthorized: () => void;
   roundTick: number; // 轮次收口(done/failed/cancelled)时 +1 → 重拉列表
   /** 真路由:?report=<name>(null = 列表态);解析归 useAdminRoute */
@@ -87,6 +89,8 @@ export default function OpsPackagesSection({ onUnauthorized, roundTick, detailNa
   onDetailChange: (name: string | null) => void;
   /** 空态下一步(B3):去轮次页 */
   onGoRounds: () => void;
+  /** 档案视图切换计数(#961 第 1 条):列表面 = 包数;详情态无行集 = null */
+  onCount?: (n: number | null) => void;
 }) {
   const { t } = useI18n();
   const [packages, setPackages] = useState<OpsPackageInfo[] | null>(null);
@@ -124,6 +128,9 @@ export default function OpsPackagesSection({ onUnauthorized, roundTick, detailNa
   // eslint-disable-next-line react-hooks/set-state-in-effect
   useEffect(() => { load(); }, [load, roundTick]);
 
+  // 档案视图切换计数(#961 第 1 条;G-05 如实,加载中 = null 不显数;详情态无行集)
+  useEffect(() => { onCount?.(detailName ? null : packages?.length ?? null); }, [detailName, packages, onCount]);
+
   const openDetail = (name: string) => {
     onDetailChange(name);
     setDetailText(null); setDetailError(null);
@@ -132,7 +139,6 @@ export default function OpsPackagesSection({ onUnauthorized, roundTick, detailNa
       .catch(failWith(setDetailError, t("ops.pkgs.loadFailed")));
   };
   // 真路由驱动:props.detailName 变化(前进/后退/刷新)→ 清详情态并拉全文
-  // eslint-disable-next-line react-hooks/set-state-in-effect
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setDetailText(null); setDetailError(null);

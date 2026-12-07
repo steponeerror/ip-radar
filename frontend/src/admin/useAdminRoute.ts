@@ -31,6 +31,13 @@ const ANCHOR_RE = /^[a-z0-9][a-z0-9-]*$/;
 // 可读文案,同判例引用钮)。report 只对 tab=ops & sub=archive 有意义。
 const REPORT_RE = /^[A-Za-z0-9._-]+\.md$/;
 
+// 档案视图切换(#961 修批第 1 条,2026-12-07 所有者定稿):报告(缺省,无参数)/
+// 历史执行(view=ledger)/ 判例(view=precedents);只对 tab=ops & sub=archive
+// 有意义,缺省 reports 不写参数(规范形不带默许值)。
+export const ARCHIVE_VIEWS = ["ledger", "precedents"] as const;
+export type ArchiveView = (typeof ARCHIVE_VIEWS)[number];
+const VIEW_LEGAL: readonly string[] = ARCHIVE_VIEWS;
+
 export interface AdminRoute {
   tab: AdminTabId;
   /** 该页合法子页;null = 缺省(页面自取第一项)。 */
@@ -39,6 +46,8 @@ export interface AdminRoute {
   anchor: string | null;
   /** 档案报告深链(只对 tab=ops & sub=archive 有意义;packages 文件名)。 */
   report: string | null;
+  /** 档案视图(只对 tab=ops & sub=archive 有意义;null = 报告,规范形不写参数)。 */
+  view: ArchiveView | null;
 }
 
 export function parseAdminUrl(search: string, hash: string): AdminRoute {
@@ -62,7 +71,12 @@ export function parseAdminUrl(search: string, hash: string): AdminRoute {
     tab === "ops" && sub === "archive" && rawReport != null && REPORT_RE.test(rawReport)
       ? rawReport
       : null;
-  return { tab, sub, anchor, report };
+  const rawView = params.get("view");
+  const view: ArchiveView | null =
+    tab === "ops" && sub === "archive" && rawView != null && (VIEW_LEGAL as readonly string[]).includes(rawView)
+      ? (rawView as ArchiveView)
+      : null;
+  return { tab, sub, anchor, report, view };
 }
 
 // 规范形(设计稿 §A 3):sources 缺省不带 tab;合法 sub 原样保留;非法值
@@ -74,13 +88,15 @@ function canonicalUrl(r: AdminRoute): string {
   // 档案报告深链(?report=,档案页第 1 步):报告名也属规范形——不带就丢
   // 深链(刷新/复制链接回不到详情)
   if (r.report != null) params.set("report", r.report);
+  // 档案视图(#961 第 1 条):缺省「报告」不写参数,历史执行/判例写 view=
+  if (r.view != null) params.set("view", r.view);
   const search = params.toString();
   return `${window.location.pathname}${search ? `?${search}` : ""}${r.anchor ? `#${r.anchor}` : ""}`;
 }
 
 function sameRoute(a: AdminRoute, b: AdminRoute): boolean {
-  // report 入比较(popstate 后报告名变了要真换详情,不能当同路由吞掉)
-  return a.tab === b.tab && a.sub === b.sub && a.anchor === b.anchor && a.report === b.report;
+  // report/view 入比较(popstate 后报告名或视图变了要真换内容,不能当同路由吞掉)
+  return a.tab === b.tab && a.sub === b.sub && a.anchor === b.anchor && a.report === b.report && a.view === b.view;
 }
 
 export function useAdminRoute() {
@@ -113,8 +129,8 @@ export function useAdminRoute() {
   // 合法集——合法集管的是「地址栏解析」(parseAdminUrl);写出超集(① 的
   // ops=settings 过渡子页)由挂载 / popstate 的规范形改写兜住。pushState 不
   // 自动滚,锚点滚动归供应商页自持(§A 6,PR② 落地)。
-  const goTo = useCallback((tab: AdminTabId, sub?: string, anchor?: string, report?: string | null) => {
-    const next: AdminRoute = { tab, sub: sub ?? null, anchor: anchor ?? null, report: report ?? null };
+  const goTo = useCallback((tab: AdminTabId, sub?: string, anchor?: string, report?: string | null, view?: ArchiveView | null) => {
+    const next: AdminRoute = { tab, sub: sub ?? null, anchor: anchor ?? null, report: report ?? null, view: view ?? null };
     const url = canonicalUrl(next);
     // 同地址不 pushState(评审 P2-2):重复点当前 tab / 当前子页不堆历史;
     // setRoute 照旧(updater 返回 prev 时不重渲染)

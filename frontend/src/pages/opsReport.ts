@@ -29,17 +29,20 @@ export function nameInfo(name: string): NameInfo {
   return { clock: null, type: null, oldShape: true };
 }
 
-// ── 列表状态桶(brief §A.1):failed > 新三档/旧关键词(有信号) > 无事类(无信号)
-// > 推不出(unknown,只进「全部」,显 —)。headline 缺(null)= 旧格式包。──
-export type ReportStatus = "quiet" | "signal" | "failed" | "old" | "unknown";
+// ── 列表状态桶(#961 修批第 2 条,2026-12-07 所有者定稿:状态词统一三档,
+// 「无信号/有信号」退役):failed(标题含 failed) > 三档(标题「— <档>。」首词,
+// 档 = 不用管/看一眼/要你裁) > 旧格式(无 headline) > 推不出(unknown,只进
+// 「全部」,显 —;旧标题口径推不出三档,不编)──
+export type ReportStatus = "ignore" | "look" | "ruling" | "failed" | "old" | "unknown";
+
+export const TIER_TO_STATUS = { "不用管": "ignore", "看一眼": "look", "要你裁": "ruling" } as const;
 
 export function reportStatus(p: { name: string; headline?: string | null }): ReportStatus {
   const h = p.headline ?? null;
   if (/failed/i.test(p.name) || (h != null && /failed/i.test(h))) return "failed";
   if (h == null) return "old"; // 无 `# ` 行 = 旧格式包(2026-10-23 前)
-  if (/要你裁|看一眼|待看|抑制|入围|入队 [1-9]/.test(h)) return "signal";
-  if (/不用管|全绿|无事|无需动作|入队 0/.test(h)) return "quiet";
-  return "unknown";
+  const m = / — (不用管|看一眼|要你裁)。/.exec(h); // 新格式标题带三档词(round-report.mjs #741)
+  return m ? TIER_TO_STATUS[m[1] as keyof typeof TIER_TO_STATUS] : "unknown";
 }
 
 // ── 旧标题结论拆句(brief §B.1:按 `;` 与数字切「状态词+说明+数字要点」;
@@ -162,6 +165,118 @@ export const DISCOVER_GATE_EXPLAINERS: Record<string, GateExplainer> = {
     "超限或记录写不出就不合格。", "Over-limit or unwritable record fails."),
 };
 
+// ── 门行「人话数字」(#961 修批第 4 条,2026-12-07 所有者定稿):每门一个格式化
+// 函数,从 gates.json 的 reason 串解析;解析不出(或门无实测)返回 null → 页面
+// 原样显机器串。机器串一律进 title(G-04)。测试钉「门的名单 = 说明的名单 =
+// 格式化函数的名单」。17 道门(健康 11 + 发现 6)每个都有函数或明确「原样」分支。
+export type GateHumanFn = (reason: string | null, locale: TableLocale) => string | null;
+
+const num = (re: RegExp, s: string | null): string | null => {
+  if (s == null) return null;
+  const m = re.exec(s);
+  return m ? (m[1] ?? null) : null;
+};
+
+// reason 缺或关键数字抽不出 → null(页面回退原样)
+export const HEALTH_GATE_HUMAN: Record<string, GateHumanFn> = {
+  G_PROBE: (r, lc) => {
+    const urls = num(/urls_n=(\d+)/, r), att = num(/attempted=(\d+)/, r), flags = num(/flags=(\d+)/, r);
+    if (urls == null || att == null) return null;
+    return lc === "zh-CN"
+      ? `${urls} 个地址,探到 ${att}${flags != null ? `,插旗 ${flags}` : ""}`
+      : `${urls} addresses, ${att} probed${flags != null ? `, ${flags} flagged` : ""}`;
+  },
+  G_VERIFY: (r, lc) => {
+    const flags = num(/flags=(\d+)/, r), surv = num(/survivors=(\d+)/, r), sup = num(/suppressed=(\d+)/, r);
+    if (flags == null || surv == null || sup == null) return null;
+    return lc === "zh-CN"
+      ? `${flags} 条问题都有下落:新 ${surv} / 老 ${sup}`
+      : `${flags} findings resolved: ${surv} new / ${sup} known`;
+  },
+  G_TRIAGE: (r, lc) => {
+    const n = num(/幸存 (\d+) 条/, r);
+    if (n == null) return null;
+    return lc === "zh-CN" ? `${n} 条新问题,逐条配了判断` : `${n} new issues, one judgment each`;
+  },
+  G_DEEP: (r, lc) => {
+    const v = num(/verdicts=(\d+)/, r), deg = num(/degraded=(\d+)/, r);
+    if (v == null || deg == null) return null;
+    return lc === "zh-CN" ? `${v} 个任务有结果,${deg} 个没查清` : `${v} tasks resolved, ${deg} unresolved`;
+  },
+  G_ITEMIZE: (r, lc) => {
+    const rows = num(/rows=(\d+)/, r), created = num(/created=(\d+)/, r), reopened = num(/reopened=(\d+)/, r), deduped = num(/deduped=(\d+)/, r), sup = num(/suppressed=(\d+)/, r);
+    if (rows == null || created == null) return null;
+    return lc === "zh-CN"
+      ? `结果 ${rows} 条:开单 ${created} / 复开 ${reopened ?? "—"} / 并单 ${deduped ?? "—"} / 压下 ${sup ?? "—"}`
+      : `${rows} outcomes: ${created} filed / ${reopened ?? "—"} reopened / ${deduped ?? "—"} merged / ${sup ?? "—"} suppressed`;
+  },
+  G_DISPATCH: () => null, // 跳过相位无门行(gates.json 无记录);真出现时原样(宁少算)
+  G_SYNTH: (r, lc) => {
+    const c = num(/confirmed=(\d+)/, r), rf = num(/refuted=(\d+)/, r), un = num(/unresolved=(\d+)/, r);
+    if (c == null || rf == null || un == null || !/一致/.test(r ?? "")) return null;
+    return lc === "zh-CN"
+      ? `深查结果:证实 ${c} / 排除 ${rf} / 没查清 ${un},与工件一致`
+      : `Deep dives: ${c} confirmed / ${rf} refuted / ${un} unresolved, matching artifacts`;
+  },
+  G_ANCHOR_SWEEP: (r, lc) => {
+    const t = num(/n_total=(\d+)/, r), f = num(/n_fail=(\d+)/, r);
+    if (t == null || f == null) return null;
+    return lc === "zh-CN" ? `${t} 个锚,${f} 个失败` : `${t} anchors, ${f} misses`;
+  },
+  G_RETRO: (r, lc) => {
+    const n = num(/\((\d+) 候选/, r), con = num(/通道矛盾 (\d+)/, r);
+    if (n == null) return null;
+    return lc === "zh-CN" ? `${n} 条建议,通道矛盾 ${con ?? "—"}` : `${n} proposals, ${con ?? "—"} channel conflicts`;
+  },
+  G_SAME_START_AUDIT: (r, lc) => {
+    if (r == null) return null;
+    if (/disabled|未开|skip/i.test(r)) return lc === "zh-CN" ? "这轮没开,原因已写明" : "Not run this round; reason recorded";
+    return null; // 开启轮的 reason 形未定 → 原样(不编)
+  },
+  G_CLOSE: (r, lc) => {
+    const b = num(/\((\d+) 字节/, r), n = num(/(\d+) stages/, r);
+    if (b == null || n == null) return null;
+    return lc === "zh-CN" ? `结果一行记录 ${b} 字节,${n} 个相位` : `One-line record, ${b} bytes, ${n} stages`;
+  },
+};
+
+export const DISCOVER_GATE_HUMAN: Record<string, GateHumanFn> = {
+  G_SCAN: (r, lc) => {
+    const t = num(/候选宇宙 (\d+) 条/, r), reg = num(/registry (\d+)/, r), needs = num(/needs (\d+)/, r);
+    if (t == null) return null;
+    return lc === "zh-CN"
+      ? `${t} 个候选${reg != null && needs != null ? `:登记源 ${reg} + 需求台账 ${needs}` : ""}`
+      : `${t} candidates${reg != null && needs != null ? `: registry ${reg} + needs ${needs}` : ""}`;
+  },
+  G_SHORTLIST: (r, lc) => {
+    const n = num(/结构化候选 (\d+) 条/, r);
+    if (n == null) return null;
+    return lc === "zh-CN" ? `挑了 ${n} 个,引用逐字核对` : `${n} shortlisted, quotes verified verbatim`;
+  },
+  G_MEASURE: (r, lc) => {
+    const n = num(/测量 (\d+) 行/, r), hold = num(/hold (\d+)/, r) ?? num(/uncertainty hold (\d+)/, r);
+    if (n == null) return null;
+    return lc === "zh-CN"
+      ? `实测 ${n} 个${hold != null ? `,${hold} 个没测出` : ""}`
+      : `${n} measured${hold != null ? `, ${hold} inconclusive` : ""}`;
+  },
+  G_ENQUEUE: (r, lc) => {
+    const e = num(/入队 (\d+)/, r), f = num(/FLAG (\d+)/, r), s = num(/skipped (\d+)/, r);
+    if (e == null) return null;
+    return lc === "zh-CN"
+      ? `入队 ${e} / 记下 ${f ?? "—"} / 跳过 ${s ?? "—"}`
+      : `${e} enqueued / ${f ?? "—"} parked / ${s ?? "—"} skipped`;
+  },
+  G_RETRO: (r, lc) => {
+    const scan = num(/scan=(\d+)/, r), sl = num(/shortlist=(\d+)/, r), hold = num(/hold=(\d+)/, r), enq = num(/enqueue=(\d+)/, r);
+    if (scan == null || enq == null) return null;
+    return lc === "zh-CN"
+      ? `扫描 ${scan} / 挑选 ${sl ?? "—"} / 搁置 ${hold ?? "—"} / 入队 ${enq},账一致`
+      : `scan ${scan} / shortlist ${sl ?? "—"} / parked ${hold ?? "—"} / enqueued ${enq}, ledger matches`;
+  },
+  G_CLOSE: HEALTH_GATE_HUMAN.G_CLOSE,
+};
+
 // ── 报告解析 ──
 
 export interface GateRow { name: string; stage: string; pass: boolean; reason: string | null; inputs: string[]; }
@@ -267,9 +382,16 @@ function parseMeta(sec: { heading: string; lines: string[] } | undefined, headLi
 
 const USAGE_RE = /in[= ](\d+)\s*[· ]*\s*out[= ](\d+)\s*[· ]*\s*total[= ](\d+)(?:\s*[· ]*¥([\d.]+))?/;
 
-// 「1m01s」/「55.8s」→ 毫秒(round-report.mjs humanDur 逆变换;解析不出 = null)
+// 人话耗时逆变换(round-report.mjs humanDur 同套,#961 修批第 6 条:
+// 「42 秒」/「1 分 01 秒」/「1 小时 03 分」;旧格式报告的「55.8s」「1m01s」双认)→ 毫秒;
+// 解析不出 = null
 export function parseHumanDur(s: string): number | null {
-  const m = /^(?:(\d+)m(\d\d)s|(\d+(?:\.\d)?)s)$/.exec(s.trim());
+  const t = s.trim();
+  let m = /^(\d+) 小时 (\d{1,2}) 分$/.exec(t);
+  if (m) return (Number(m[1]) * 3600 + Number(m[2]) * 60) * 1000;
+  m = /^(?:(\d+) 分 )?(\d{1,2}) 秒$/.exec(t);
+  if (m) return ((m[1] != null ? Number(m[1]) * 60 : 0) + Number(m[2])) * 1000;
+  m = /^(?:(\d+)m(\d\d)s|(\d+(?:\.\d)?)s)$/.exec(t);
   if (!m) return null;
   return m[1] != null ? (Number(m[1]) * 60 + Number(m[2])) * 1000 : Math.round(Number(m[3]) * 1000);
 }
@@ -315,8 +437,9 @@ export function parseReport(text: string): ReportDoc {
   if (doc.kind === "new") {
     const rawIdx = text.indexOf("## 原始记录");
     doc.rawText = rawIdx >= 0 ? text.slice(rawIdx) : null;
-    // 正文人话段 = 原始记录之前的段,排除 门(单独渲染)
-    doc.sections = sections.filter((s) => s.heading !== "门" && s.heading !== "原始记录");
+    // 正文人话段 = 原始记录之前的段,排除 门(单独渲染)与 成本(#961 修批第 7 条:
+    // 页面头部元数据行已含耗时/用量/金额,不再单列成本段;报告文件里照旧写全)
+    doc.sections = sections.filter((s) => s.heading !== "门" && s.heading !== "原始记录" && s.heading !== "成本");
     // 元数据 = 原始记录里的概览表(用量/月度准入精确值)+ 成本行(人话耗时)
     const rawSecs = doc.rawText ? splitSections(doc.rawText.replace(/^[^\n]*/, "")) : [];
     const meta = parseMeta(rawSecs.find((s) => s.heading === "概览"), []);
@@ -324,12 +447,13 @@ export function parseReport(text: string): ReportDoc {
     if (u) doc.usage = { input: u[1], output: u[2], total: u[3], cost: u[4] ?? "" };
     const adm = meta.get("月度准入") ?? "";
     const spend = /已花 ¥([\d.]+)/.exec(adm);
-    const cap = /帽 ¥([\d.]+)/.exec(adm);
+    const cap = /(?:上限|帽) ¥([\d.]+)/.exec(adm); // #961 第 6 条:新格式「上限」,旧格式「帽」双认
     const month = /(\d{4}-\d{2})/.exec(adm);
     if (spend) doc.monthly = { month: month?.[1] ?? "", spend: spend[1], cap: cap?.[1] ?? "" };
     const cost = sections.find((s) => s.heading === "成本");
     if (cost) {
-      const dur = /耗时 (\d+m\d\ds|[\d.]+s)/.exec(cost.lines.join(" "));
+      // 人话耗时(#961 修批第 6 条:1 分 01 秒/42 秒/1 小时 03 分;旧形 1m01s 双认)
+      const dur = /耗时 (\d+ 小时 \d{1,2} 分|\d{1,3} 分 \d{2} 秒|\d+ 秒|\d+m\d\ds|[\d.]+s)/.exec(cost.lines.join(" "));
       if (dur) doc.durationMs = parseHumanDur(dur[1]);
     }
   } else if (doc.kind === "legacy") {
@@ -348,7 +472,7 @@ export function parseReport(text: string): ReportDoc {
     if (u) doc.usage = { input: u[1], output: u[2], total: u[3], cost: u[4] ?? "" };
     const adm = meta.get("月度准入") ?? "";
     const spend = /已花 ¥([\d.]+)/.exec(adm);
-    const cap = /帽 ¥([\d.]+)/.exec(adm);
+    const cap = /(?:上限|帽) ¥([\d.]+)/.exec(adm); // #961 第 6 条:新格式「上限」,旧格式「帽」双认
     const month = /(\d{4}-\d{2})/.exec(adm);
     if (spend) doc.monthly = { month: month?.[1] ?? "", spend: spend[1], cap: cap?.[1] ?? "" };
   }

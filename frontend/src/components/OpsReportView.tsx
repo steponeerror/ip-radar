@@ -2,9 +2,9 @@ import { useMemo, useState } from "react";
 import { useI18n } from "../i18n";
 import { MarkdownDoc } from "./MarkdownDoc";
 import {
-  DISCOVER_GATE_EXPLAINERS, HEALTH_GATE_EXPLAINERS,
-  nameInfo, parseReport, reportStatus,
-  type GateRow, type ReportDoc, type Step,
+  DISCOVER_GATE_EXPLAINERS, DISCOVER_GATE_HUMAN, HEALTH_GATE_EXPLAINERS, HEALTH_GATE_HUMAN,
+  nameInfo, parseReport, reportStatus, TIER_TO_STATUS,
+  type GateRow, type ReportDoc, type ReportStatus, type Step,
 } from "../pages/opsReport";
 
 // OpsReportView — 报告详情(档案页改造第 1 步,brief §B)。
@@ -31,14 +31,24 @@ const STEP_STATE: Record<string, string> = {
   failed: "ops.step.failed", degraded: "ops.step.degraded",
 };
 
-const fmtDur = (ms: number) => (ms < 60000 ? `${(ms / 1000).toFixed(1)}s` : `${Math.floor(ms / 60000)}m${String(Math.round((ms % 60000) / 1000)).padStart(2, "0")}s`);
+// 人话耗时(#961 修批第 6 条):与生成器 humanDur 同一套——「42 秒」/
+// 「1 分 01 秒」/「1 小时 03 分」;毫秒精确值进 title(G-04 证据不灭失)。
+const fmtDur = (ms: number) => {
+  const totalS = Math.round(ms / 1000);
+  if (totalS < 60) return `${totalS} 秒`;
+  if (totalS < 3600) return `${Math.floor(totalS / 60)} 分 ${String(totalS % 60).padStart(2, "0")} 秒`;
+  return `${Math.floor(totalS / 3600)} 小时 ${String(Math.floor((totalS % 3600) / 60)).padStart(2, "0")} 分`;
+};
 
-// 状态点 + 状态词同排(D-14:不只靠颜色);色走语义令牌(原则 3)。
+// 状态点 + 状态词同排(D-14:不只靠颜色);#961 修批第 2 条状态词统一三档:
+// 不用管 emerald / 看一眼 amber / 要你裁 amber / 失败 destructive / 旧格式 灰。
+// 推不出:显 — 带 title(宁少算),只在「全部」里出。
 export function StatusChip({ status, className }: { status: string; className?: string }) {
   const { t } = useI18n();
   const spec: Record<string, { dot: string; key: string } | null> = {
-    quiet: { dot: "bg-emerald-500", key: "ops.pkgs.statusQuiet" },
-    signal: { dot: "bg-amber-400", key: "ops.pkgs.statusSignal" },
+    ignore: { dot: "bg-emerald-500", key: "ops.pkgs.statusQuiet" },
+    look: { dot: "bg-amber-400", key: "ops.pkgs.statusLook" },
+    ruling: { dot: "bg-amber-400", key: "ops.pkgs.statusRuling" },
     failed: { dot: "bg-red-400", key: "ops.pkgs.statusFailed" },
     old: { dot: "bg-muted-foreground", key: "ops.pkgs.oldFormat" },
     unknown: null, // 推不出:显 — 带 title(宁少算)
@@ -121,24 +131,31 @@ function StepLine({ s }: { s: Step }) {
   );
 }
 
-function GateRowLine({ g, explainOpen, onToggleExplain }: {
-  g: GateRow; explainOpen: boolean; onToggleExplain: () => void;
+function GateRowLine({ g, type, explainOpen, onToggleExplain }: {
+  g: GateRow; type: "health" | "discover" | null; explainOpen: boolean; onToggleExplain: () => void;
 }) {
   const { t, locale } = useI18n();
-  const table = g.name.startsWith("G_") && HEALTH_GATE_EXPLAINERS[g.name] != null
-    ? HEALTH_GATE_EXPLAINERS[g.name]
-    : DISCOVER_GATE_EXPLAINERS[g.name] ?? null;
+  const pickMap = <T,>(health: Record<string, T>, discover: Record<string, T>): T | null =>
+    type === "discover"
+      ? (discover[g.name] ?? health[g.name] ?? null)
+      : (health[g.name] ?? discover[g.name] ?? null);
+  const table = pickMap(HEALTH_GATE_EXPLAINERS, DISCOVER_GATE_EXPLAINERS);
+  const humanFn = pickMap(HEALTH_GATE_HUMAN, DISCOVER_GATE_HUMAN);
   // locale 直查每块(zh-TW 回落 zh-CN,繁化由 translate 层做;对照表是内容非 UI 词条)
   const pick = (m: Record<string, string>) => m[locale] ?? m["zh-CN"];
   const expl = table ? { step: pick(table.step), checks: pick(table.checks), impact: pick(table.impact) } : null;
+  // 人话数字(#961 修批第 4 条):每门格式化函数从 reason 解析;抽不出 → 原样。
+  // 机器串一律进 title(G-04)。
+  const human = humanFn ? humanFn(g.reason, locale === "en" ? "en" : "zh-CN") : null;
+  const explName = expl ? expl.step : g.name;
   return (
     <li className={`px-3 py-2 text-xs ${g.pass ? "" : "text-red-400"}`}>
-      <div className="flex items-baseline gap-x-2">
-        <span title={g.reason ?? undefined} className={g.pass ? "text-emerald-400" : "font-medium"}>
+      <div className="flex items-baseline gap-x-2" title={`${g.name} ${g.reason ?? ""}`.trim()}>
+        <span className="font-medium text-zinc-200">{explName}</span>
+        <span className={g.pass ? "text-emerald-400" : "font-medium"}>
           {g.pass ? t("ops.gate.pass") : t("ops.gate.fail")}
         </span>
-        <span className="font-mono">{g.name}</span>
-        <span className="text-muted-foreground">{g.reason ?? "—"}</span>
+        <span className="text-muted-foreground">{human ?? g.reason ?? "—"}</span>
         {expl && (
           <button
             type="button"
@@ -165,7 +182,7 @@ function GateRowLine({ g, explainOpen, onToggleExplain }: {
   );
 }
 
-function GatesBlock({ doc }: { doc: ReportDoc }) {
+function GatesBlock({ doc, type }: { doc: ReportDoc; type: "health" | "discover" | null }) {
   const { t } = useI18n();
   const nFail = doc.gates.filter((g) => !g.pass).length;
   const [open, setOpen] = useState(nFail > 0); // 有没过的缺省展开置顶(spec §1.3)
@@ -185,11 +202,39 @@ function GatesBlock({ doc }: { doc: ReportDoc }) {
       <Collapse label={t("ops.gate.expand", { n: doc.gates.length })} open={open} onToggle={() => setOpen((v) => !v)}>
         <ul className="divide-y divide-zinc-800/60">
           {sorted.map((g) => (
-            <GateRowLine key={g.name} g={g} explainOpen={explainName === g.name} onToggleExplain={() => setExplainName((v) => (v === g.name ? null : g.name))} />
+            <GateRowLine key={g.name} g={g} type={type} explainOpen={explainName === g.name} onToggleExplain={() => setExplainName((v) => (v === g.name ? null : g.name))} />
           ))}
         </ul>
       </Collapse>
     </section>
+  );
+}
+
+// 「没做的检查 / 没做的」段(#961 修批第 5 条页面侧):相位名与原因之间给分隔——
+// 相位中人名 + 「 — 」+ 原文(title 留相位原码,G-04);非「相位:原因」形的行原样。
+function NotDoneList({ lines, renderInline }: { lines: string[]; renderInline: (s: string) => React.ReactNode }) {
+  const { t } = useI18n();
+  const items = lines.filter((l) => /^[-*] /.test(l)).map((l) => l.slice(2));
+  const others = lines.filter((l) => !/^[-*] /.test(l) && l.trim());
+  return (
+    <div className="max-h-[28rem] overflow-auto rounded-md border border-zinc-800 bg-zinc-950 p-3 text-xs leading-relaxed text-zinc-300">
+      <ul className="list-disc space-y-0.5 pl-5">
+        {items.map((l, i) => {
+          const m = /^([A-Z_]+):(.*)$/.exec(l);
+          if (!m) return <li key={i}>{renderInline(l)}</li>;
+          const key = PHASE_I18N[m[1]];
+          return (
+            <li key={i}>
+              <span className="font-medium text-zinc-200" title={m[1]}>{key ? t(key) : m[1]}</span>
+              <span className="text-muted-foreground"> — {renderInline(m[2])}</span>
+            </li>
+          );
+        })}
+      </ul>
+      {others.length > 0 && (
+        <p className="mt-1 whitespace-pre-line text-muted-foreground">{others.join("\n")}</p>
+      )}
+    </div>
   );
 }
 
@@ -204,18 +249,29 @@ export default function OpsReportView({ name, text, onOpenPrecedent }: {
   const [viewRaw, setViewRaw] = useState(false); // 「查看原始 Markdown」整页切换
   const info = nameInfo(name);
   const typeCn = info.type === "health" ? t("ops.pkgs.typeHealth") : info.type === "discover" ? t("ops.pkgs.typeDiscover") : null;
-  const status = reportStatus({ name, headline: doc.headline });
+  // 详情状态(#961 修批第 2 条):门红 / 相位 failed → 失败(destructive);
+  // 否则 = 标题三档词;推不出回落列表推桶(reportStatus,旧格式= old / unknown)。
+  const status: ReportStatus = doc.gates.some((g) => !g.pass) || doc.steps.some((s) => s.status === "failed")
+    ? "failed"
+    : doc.tier != null && doc.tier in TIER_TO_STATUS
+      ? TIER_TO_STATUS[doc.tier as keyof typeof TIER_TO_STATUS]
+      : reportStatus({ name, headline: doc.headline });
+  // 行内交互件:判例引用(*.md → 可点开)+ 工单 id(显尾段「…hex」,
+  // title = 完整 id,#961 修批第 3 条;报告文件里写完整 id,页面缩显)。
   const renderInline = (run: string) =>
-    run.split(/(\d{4}-\d{2}-\d{2}-[A-Za-z0-9._-]+\.md)/).map((p, i) =>
-      i % 2 === 1 ? (
-        <button key={i} type="button" onClick={() => onOpenPrecedent(p)}
-          className="font-mono text-emerald-400 underline decoration-emerald-500/40 underline-offset-2 transition-colors hover:text-emerald-300">
-          {p}
-        </button>
-      ) : (
-        <span key={i}>{p}</span>
-      ),
-    );
+    run.split(/(\d{4}-\d{2}-\d{2}-[A-Za-z0-9._-]+\.md|\d{4}-\d{2}-\d{2}-item-[0-9a-f]+)/).map((p, i) => {
+      if (i % 2 === 0 || !p) return <span key={i}>{p}</span>;
+      if (p.endsWith(".md")) {
+        return (
+          <button key={i} type="button" onClick={() => onOpenPrecedent(p)}
+            className="font-mono text-emerald-400 underline decoration-emerald-500/40 underline-offset-2 transition-colors hover:text-emerald-300">
+            {p}
+          </button>
+        );
+      }
+      const tail = p.replace(/^\d{4}-\d{2}-\d{2}-item-/, "");
+      return <span key={i} className="font-mono" title={p}>…{tail}</span>;
+    });
 
   if (viewRaw) {
     return (
@@ -276,7 +332,7 @@ export default function OpsReportView({ name, text, onOpenPrecedent }: {
           {doc.monthly && (
             <div className="flex gap-1">
               <dt>{t("ops.report.monthly")}</dt>
-              <dd className="font-mono text-zinc-300" title={`${doc.monthly.month} 已花 ¥${doc.monthly.spend} / 帽 ¥${doc.monthly.cap}`}>
+              <dd className="font-mono text-zinc-300" title={`${doc.monthly.month} 已花 ¥${doc.monthly.spend} / 上限 ¥${doc.monthly.cap}`}>
                 {t("ops.report.monthlyVals", { spent: doc.monthly.spend, cap: doc.monthly.cap })}
               </dd>
             </div>
@@ -284,11 +340,17 @@ export default function OpsReportView({ name, text, onOpenPrecedent }: {
         </dl>
       )}
 
-      {/* 新格式:正文人话段(spec §1 段序,文件序逐字;旧格式无此段) */}
+      {/* 新格式:正文人话段(spec §1 段序,文件序逐字;旧格式无此段);
+          「没做的检查/没做的」走 NotDoneList(相位名与原因分隔,#961 第 5 条);
+          成本段不再单列(#961 第 7 条,头部元数据行已含) */}
       {doc.sections.map((s) => (
         <section key={s.heading} className="mt-4">
           <h3 className="text-sm font-semibold text-zinc-100">{s.heading}</h3>
-          <MarkdownDoc text={s.lines.join("\n").trim()} renderInline={renderInline} />
+          {s.heading === "没做的检查" || s.heading === "没做的" ? (
+            <NotDoneList lines={s.lines} renderInline={renderInline} />
+          ) : (
+            <MarkdownDoc text={s.lines.join("\n").trim()} renderInline={renderInline} />
+          )}
         </section>
       ))}
 
@@ -302,8 +364,8 @@ export default function OpsReportView({ name, text, onOpenPrecedent }: {
         </section>
       )}
 
-      {/* 门(两版共用):对照表四块 + 本轮实测 */}
-      <GatesBlock doc={doc} />
+      {/* 门(两版共用):人话名 · 过/没过 · 人话数字(#961 第 4 条)+ 对照表四块 */}
+      <GatesBlock doc={doc} type={info.type} />
 
       {/* 分型读数(旧格式正文才有;bullets 逐字) */}
       {doc.readings.length > 0 && (

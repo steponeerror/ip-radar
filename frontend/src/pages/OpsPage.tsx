@@ -18,7 +18,7 @@ import { LEDGER_CELL, LEDGER_COL_KEYS, relTime, noteText, precDate, thClass, tdN
 import { useArrivalNow } from "./useArrivalNow";
 import { opsErrorText } from "./opsErrorText";
 import SubNav from "../admin/SubNav";
-import { OPS_SUBS } from "../admin/useAdminRoute";
+import { OPS_SUBS, type ArchiveView } from "../admin/useAdminRoute";
 
 // P4 admin 第四 tab「运营」(票 #136):①轮次触发 ②裁决包区(OpsPackagesSection)
 // ③台账只读 ④判例浏览+检索只读 ⑤导出。裁⑦:顶部恒挂「仅立项」注记;无在线
@@ -46,7 +46,7 @@ import { OPS_SUBS } from "../admin/useAdminRoute";
 // 模块级缓存(agentConfigCache)先显缓存再后台刷新——这些行为在设置页
 // SettingsModels/SettingsProviders 保留,不再在本文件。
 
-function LedgerSection({ onUnauthorized }: { onUnauthorized: () => void }) {
+function LedgerSection({ onUnauthorized, onCount }: { onUnauthorized: () => void; onCount?: (n: number | null) => void }) {
   const { t } = useI18n();
   const [text, setText] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -72,6 +72,8 @@ function LedgerSection({ onUnauthorized }: { onUnauthorized: () => void }) {
   // (OpsCockpit 过去轮次 slice(-N).reverse() 同向),max-h-72 滚动容器首行=最新轮。
   // 计数仍取 rows.length(翻序不改账面)。
   const viewRows = [...rows].reverse();
+  // 档案视图切换计数(#961 第 1 条):计数如实 G-05,加载中/缺席 = null 不显数
+  useEffect(() => { onCount?.(text != null ? rows.length : null); }, [text, rows.length, onCount]);
 
   return (
     <section aria-label={t("ops.ledger.title")}>
@@ -143,7 +145,7 @@ function LedgerSection({ onUnauthorized }: { onUnauthorized: () => void }) {
   );
 }
 
-function PrecedentsSection({ onUnauthorized }: { onUnauthorized: () => void }) {
+function PrecedentsSection({ onUnauthorized, onCount }: { onUnauthorized: () => void; onCount?: (n: number | null) => void }) {
   const { t } = useI18n();
   const [kws, setKws] = useState("");
   const [names, setNames] = useState<string[] | null>(null);
@@ -154,6 +156,8 @@ function PrecedentsSection({ onUnauthorized }: { onUnauthorized: () => void }) {
   const [precError, setPrecError] = useState<string | null>(null);
   // 相对时间基准 = 列表抵达时刻(#149;useArrivalNow,Date.now 不入 render)
   const [now, markArrived] = useArrivalNow();
+  // 档案视图切换计数(#961 第 1 条;G-05 如实,加载中 = null 不显数)
+  useEffect(() => { onCount?.(names?.length ?? null); }, [names, onCount]);
 
   const failWith = (set: (s: string) => void, fallback: string) => (e: unknown) => {
     if (isUnauthorized(e)) { onUnauthorized(); return; }
@@ -348,14 +352,59 @@ function OpsPendingBanner({ goPending, onUnauthorized, refreshTick }: {
   );
 }
 
-export default function OpsPage({ sub, report, onSubChange, onReportChange, onUnauthorized }: {
+// 档案视图切换件(#961 修批第 1 条,2026-12-07 所有者定稿):闭集三选
+// 报告 (N) / 历史执行 (N) / 判例 (N),缺省「报告」;选中进地址栏(&view=,
+// useAdminRoute,刷新可回)。ui/ 无现成 tabs(D-09:shadcn 目录无 tabs;
+// 按 Geist Tabs 范式自建:underline tab,票 #147 同款视觉);焦点写法唯一
+// (D-13),目标 ≥28px(D-16 新控件档)。计数如实 G-05,加载中/缺席不显数;
+// 详情态报告列表无行集,报告计数仍取列表面缓存值(列表最近一次读数)。
+function ArchiveViewTabs({ value, counts, onSelect }: {
+  value: "reports" | ArchiveView;
+  counts: { reports: number | null; ledger: number | null; precedents: number | null };
+  onSelect: (v: "reports" | ArchiveView) => void;
+}) {
+  const { t } = useI18n();
+  const items = [
+    { id: "reports" as const, label: t("ops.archive.viewReports"), n: counts.reports },
+    { id: "ledger" as const, label: t("ops.archive.viewLedger"), n: counts.ledger },
+    { id: "precedents" as const, label: t("ops.archive.viewPrecedents"), n: counts.precedents },
+  ];
+  return (
+    <div role="tablist" aria-label={t("ops.archive.viewLabel")} className="flex items-center gap-1 border-b border-zinc-800">
+      {items.map(({ id, label, n }) => (
+        <button
+          key={id}
+          type="button"
+          role="tab"
+          aria-selected={value === id}
+          onClick={() => onSelect(id)}
+          className={`inline-flex min-h-7 items-center gap-1.5 border-b-2 px-3 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+            value === id
+              ? "border-emerald-500 text-zinc-100"
+              : "border-transparent text-muted-foreground hover:text-zinc-200"
+          }`}
+        >
+          {/* 计数并入同一文本节点:dom-accessibility-api 逐节点 trim 拼接,
+              跨节点空白会丢(「Reports(1)」),可访问名带不上空格 */}
+          {label}{n != null ? ` (${n})` : ""}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+export default function OpsPage({ sub, report, view, onSubChange, onReportChange, onViewChange, onUnauthorized }: {
   /** 地址栏 hook 解析出的子页(合法集见 useAdminRoute.ts SUB_TABLE;null = 缺省轮次)。 */
   sub: string | null;
   /** 档案报告深链(?report=;null = 列表态)。 */
   report: string | null;
+  /** 档案视图(?view=;null = 报告)。 */
+  view: string | null;
   onSubChange: (id: OpsSubTab) => void;
   /** 打开/关闭报告详情(真路由:?report=<name>;null = 返回列表清参数)。 */
   onReportChange: (name: string | null) => void;
+  /** 切档案视图(真路由:?view=;null = 报告,清参数)。 */
+  onViewChange: (v: ArchiveView | null) => void;
   onUnauthorized: () => void;
 }) {
   const { t } = useI18n();
@@ -391,6 +440,13 @@ export default function OpsPage({ sub, report, onSubChange, onReportChange, onUn
     if (roundTick > 0) setPendingTick((n) => n + 1);
   }, [roundTick]);
   const onPendingDecided = useCallback(() => setPendingTick((n) => n + 1), []);
+
+  // 档案视图(#961 修批第 1 条):三段只渲染选中的一段;计数从各节上提(加载前 null 不显数)
+  const viewTab: "reports" | ArchiveView =
+    view === "ledger" || view === "precedents" ? view : "reports";
+  const [pkgCount, setPkgCount] = useState<number | null>(null);
+  const [ledgerCount, setLedgerCount] = useState<number | null>(null);
+  const [precCount, setPrecCount] = useState<number | null>(null);
 
   return (
     <div>
@@ -430,9 +486,26 @@ export default function OpsPage({ sub, report, onSubChange, onReportChange, onUn
                   声明入一行副注——三节共享一次,不逐节重复(反噪音纪律,
                   同 #150 占位说明只现一次);票 #156:旧包降级只读报告入驻 */}
               <p className="text-xs text-muted-foreground">{t("ops.archive.note")}</p>
-              <LedgerSection onUnauthorized={onUnauthorized} />
-              <PrecedentsSection onUnauthorized={onUnauthorized} />
-              <OpsPackagesSection onUnauthorized={onUnauthorized} roundTick={roundTick} detailName={report} onDetailChange={onReportChange} onGoRounds={() => onSubChange("rounds")} />
+              {/* 视图切换(#961 修批第 1 条):闭集三选,选中进地址栏 */}
+              <div className="mt-3">
+                <ArchiveViewTabs
+                  value={viewTab}
+                  counts={{ reports: pkgCount, ledger: ledgerCount, precedents: precCount }}
+                  onSelect={(v) => onViewChange(v === "reports" ? null : v)}
+                />
+              </div>
+              {/* 三段只渲染选中的一段;报告详情(?report=)整块替换内容区,
+                  列表不显;「← 返回报告列表」清 report 参数保留 view(AdminPage
+                  goOpsReport 保 view 回写) */}
+              {report ? (
+                <OpsPackagesSection onUnauthorized={onUnauthorized} roundTick={roundTick} detailName={report} onDetailChange={onReportChange} onGoRounds={() => onSubChange("rounds")} />
+              ) : viewTab === "ledger" ? (
+                <LedgerSection onUnauthorized={onUnauthorized} onCount={setLedgerCount} />
+              ) : viewTab === "precedents" ? (
+                <PrecedentsSection onUnauthorized={onUnauthorized} onCount={setPrecCount} />
+              ) : (
+                <OpsPackagesSection onUnauthorized={onUnauthorized} roundTick={roundTick} detailName={null} onDetailChange={onReportChange} onGoRounds={() => onSubChange("rounds")} onCount={setPkgCount} />
+              )}
             </>
           )}
         </div>

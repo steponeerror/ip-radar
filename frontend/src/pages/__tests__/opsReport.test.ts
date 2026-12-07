@@ -7,6 +7,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   HEALTH_GATE_EXPLAINERS, DISCOVER_GATE_EXPLAINERS,
+  HEALTH_GATE_HUMAN, DISCOVER_GATE_HUMAN,
   headlineConclusion, humanConclusion, nameInfo, parseReport, parseHumanDur,
   reportStatus,
 } from "../opsReport";
@@ -24,10 +25,10 @@ describe("opsReport.parseReport — 新格式(spec §1 段序)", () => {
     expect(d.conclusion).toBe("这轮没有需要你看的新事;3 条信号都是老问题,已挂在处理中的工单里。");
   });
 
-  it("正文人话段按文件序(自动处理/查了什么/没做的/成本),门与原始记录单独走", () => {
+  it("正文人话段按文件序(自动处理/查了什么/没做的;成本段不进正文,#961 第 7 条),门与原始记录单独走", () => {
     const d = health();
     expect(d.sections.map((s) => s.heading)).toEqual([
-      "自动处理了什么", "这轮查了什么", "没做的检查", "成本",
+      "自动处理了什么", "这轮查了什么", "没做的检查",
     ]);
     // 本轮工件 gates.json 只有 10 道(G_DISPATCH 跳过相位无门记录;spec 口径 11 道=全相位)
     expect(d.gates.length).toBe(10);
@@ -39,11 +40,12 @@ describe("opsReport.parseReport — 新格式(spec §1 段序)", () => {
     expect(d.steps).toEqual([]); // 新格式相位沉原始记录,正文无步骤列表
   });
 
-  it("成本行 → 耗时/金额/月度准入进元数据", () => {
+  it("成本行 → 耗时/金额/月度准入进元数据(人话耗时;成本段自身不进正文,#961 第 7 条)", () => {
     const d = health();
-    expect(d.durationMs).toBe(61000); // 耗时 1m01s
+    expect(d.durationMs).toBe(61000); // 耗时 1 分 01 秒
     expect(d.usage?.cost).toBe("0.00165925");
     expect(d.monthly).toMatchObject({ month: "2026-12", spend: "0.03738339", cap: "30" });
+    expect(d.sections.some((s) => s.heading === "成本")).toBe(false);
   });
 
   it("发现轮:三档=要你裁、五节序", () => {
@@ -51,7 +53,7 @@ describe("opsReport.parseReport — 新格式(spec §1 段序)", () => {
     expect(d.kind).toBe("new");
     expect(d.tier).toBe("要你裁");
     expect(d.sections.map((s) => s.heading)).toEqual([
-      "要你裁的事", "先记下不加的", "这轮怎么找的", "没做的", "成本",
+      "要你裁的事", "先记下不加的", "这轮怎么找的", "没做的",
     ]);
     expect(d.gates.length).toBe(6);
   });
@@ -82,24 +84,71 @@ describe("opsReport.parseReport — 旧格式(降级增强)", () => {
   });
 });
 
-describe("opsReport.reportStatus — 状态推桶正反例(brief §A.1)", () => {
-  it("新三档:要你裁/看一眼→有信号,不用管→无信号", () => {
-    expect(reportStatus({ name: "2026-12-05-0500-discover.md", headline: "发现轮 12-05 05:00 — 要你裁。这轮找到 3 个…" })).toBe("signal");
-    expect(reportStatus({ name: "x.md", headline: "健康轮 12-06 11:00 — 看一眼。有新事等你过目:幸存信号 2 条。" })).toBe("signal");
-    expect(reportStatus({ name: "2026-12-06-1900-health.md", headline: "健康轮 12-05 19:00 — 不用管。这轮没有需要你看的新事。" })).toBe("quiet");
+describe("opsReport.reportStatus — 状态推桶正反例(#961 修批第 2 条:统一三档)", () => {
+  it("新三档正例:要你裁→ruling、看一眼→look、不用管→ignore", () => {
+    expect(reportStatus({ name: "2026-12-05-0500-discover.md", headline: "发现轮 12-05 05:00 — 要你裁。这轮找到 3 个…" })).toBe("ruling");
+    expect(reportStatus({ name: "x.md", headline: "健康轮 12-06 11:00 — 看一眼。有新事等你过目:幸存信号 2 条。" })).toBe("look");
+    expect(reportStatus({ name: "2026-12-06-1900-health.md", headline: "健康轮 12-05 19:00 — 不用管。这轮没有需要你看的新事。" })).toBe("ignore");
   });
 
-  it("旧标题口径:待看/抑制→有信号;全绿→无信号;发现轮入队 0→无信号", () => {
-    expect(reportStatus({ name: "a.md", headline: "健康轮 12-05 19:00 — 有信号待看:抑制信号 3。" })).toBe("signal");
-    expect(reportStatus({ name: "a.md", headline: "健康轮 12-03 01:45 — 全绿,无需动作。幸存信号 0 / 假设 0 / 锚巡检 finding 0。" })).toBe("quiet");
-    expect(reportStatus({ name: "a.md", headline: "发现轮 12-03 05:00 — 发现轮入队 0(跳过 3 / 标记 0);issue 出口 skip(开 0 / 败 0)。" })).toBe("quiet");
-    expect(reportStatus({ name: "a.md", headline: "发现轮 12-05 05:00 — 发现轮入队 3(跳过 0 / 标记 2);issue 出口 skip(开 0 / 败 0)。" })).toBe("signal");
+  it("三档反例:旧标题口径推不出三档(不编,只在「全部」显)", () => {
+    expect(reportStatus({ name: "a.md", headline: "健康轮 12-05 19:00 — 有信号待看:抑制信号 3。" })).toBe("unknown");
+    expect(reportStatus({ name: "a.md", headline: "健康轮 12-03 01:45 — 全绿,无需动作。幸存信号 0 / 假设 0。" })).toBe("unknown");
+    expect(reportStatus({ name: "a.md", headline: "发现轮 12-05 05:00 — 发现轮入队 3(跳过 0 / 标记 2);issue 出口 skip。" })).toBe("unknown");
   });
 
-  it("失败/旧格式/推不出", () => {
+  it("失败 / 旧格式 / 推不出", () => {
     expect(reportStatus({ name: "2026-12-07-1100-health-failed.md", headline: "x" })).toBe("failed");
     expect(reportStatus({ name: "2026-10-23-health-0304.md", headline: null })).toBe("old");
     expect(reportStatus({ name: "2026-11-22-health-1125.md", headline: "运营轮报告 2026-11-22-1125-health" })).toBe("unknown");
+  });
+});
+
+// ── #961 修批第 4 条:门行「人话数字」——每门格式化函数;名单钉;
+// 每门至少一条正例 + 一条原样(null)分支。夹具 reason 取自生产 gates.json。──
+
+describe("opsReport 门人话格式化(#961 修批第 4 条)", () => {
+  it("名单钉:格式化函数的名单 = 说明的名单(健康含 G_DISPATCH 跳过相位 / 发现 6)", () => {
+    expect(Object.keys(HEALTH_GATE_HUMAN).sort()).toEqual(Object.keys(HEALTH_GATE_EXPLAINERS).sort());
+    expect(Object.keys(DISCOVER_GATE_HUMAN).sort()).toEqual(Object.keys(DISCOVER_GATE_EXPLAINERS).sort());
+  });
+
+  it("健康轮正例(生产 gates.json reason 实文)", () => {
+    const zh = "zh-CN" as const, en = "en" as const;
+    expect(HEALTH_GATE_HUMAN.G_PROBE!("urls_n=147 attempted=147(1.00≥0.9) tsv_rows=147 flags=3", zh))
+      .toBe("147 个地址,探到 147,插旗 3");
+    expect(HEALTH_GATE_HUMAN.G_ANCHOR_SWEEP!("n_total=33 n_fail=0 findings=0(不持门)", zh))
+      .toBe("33 个锚,0 个失败");
+    expect(HEALTH_GATE_HUMAN.G_VERIFY!("flags=3 全分区(survivors=0 suppressed=3,规则 v0 共0 条,在飞源 34)", zh))
+      .toBe("3 条问题都有下落:新 0 / 老 3");
+    expect(HEALTH_GATE_HUMAN.G_CLOSE!("信封单行 JSON 落 stdout 末行(1599 字节,11 stages)", zh))
+      .toBe("结果一行记录 1599 字节,11 个相位");
+    expect(HEALTH_GATE_HUMAN.G_PROBE!("urls_n=147 attempted=147 flags=3", en))
+      .toBe("147 addresses, 147 probed, 3 flagged");
+    expect(HEALTH_GATE_HUMAN.G_ITEMIZE!("rows=2 created=1 reopened=0 deduped=1 suppressed=0", zh))
+      .toBe("结果 2 条:开单 1 / 复开 0 / 并单 1 / 压下 0");
+  });
+
+  it("发现轮正例(生产 gates.json reason 实文)", () => {
+    const zh = "zh-CN" as const;
+    expect(DISCOVER_GATE_HUMAN.G_SCAN!("候选宇宙 84 条(registry 73+needs 11,web=session);行形状+指针自洽哨全过", zh))
+      .toBe("84 个候选:登记源 73 + 需求台账 11");
+    expect(DISCOVER_GATE_HUMAN.G_ENQUEUE!("入队 3/FLAG 2/skipped 0;门槛=排他率≥0.25(常量)", zh))
+      .toBe("入队 3 / 记下 2 / 跳过 0");
+    expect(DISCOVER_GATE_HUMAN.G_MEASURE!("测量 5 行(uncertainty hold 1);存在性+排他率宿主复算全符", zh))
+      .toBe("实测 5 个,1 个没测出");
+    expect(DISCOVER_GATE_HUMAN.G_RETRO!("发现轮 retro 计数面过(scan=84/shortlist=5/hold=1/enqueue=3);台账行读回", zh))
+      .toBe("扫描 84 / 挑选 5 / 搁置 1 / 入队 3,账一致");
+  });
+
+  it("原样分支:关键数字抽不出 → null(页面回退机器串);SAME_START_AUDIT 未开→人话", () => {
+    const zh = "zh-CN" as const;
+    expect(HEALTH_GATE_HUMAN.G_PROBE!("格式莫名的 reason", zh)).toBeNull();
+    expect(HEALTH_GATE_HUMAN.G_PROBE!(null, zh)).toBeNull();
+    expect(HEALTH_GATE_HUMAN.G_ANCHOR_SWEEP!("n_total 缺了", zh)).toBeNull();
+    expect(DISCOVER_GATE_HUMAN.G_ENQUEUE!("入队缺 FLAG", zh)).toBeNull();
+    expect(HEALTH_GATE_HUMAN.G_SAME_START_AUDIT!("stage degraded(same_start_audit_disabled(IP_RADAR_SAME_START_AUDIT=0 缺省关)):门旁路", zh))
+      .toBe("这轮没开,原因已写明");
   });
 });
 
@@ -154,9 +203,12 @@ describe("opsReport.nameInfo / parseHumanDur", () => {
     expect(nameInfo("2026-10-23-health-0304.md")).toEqual({ clock: "10-23 03:04", type: "health", oldShape: true });
     expect(nameInfo("weird.md")).toEqual({ clock: null, type: null, oldShape: true });
   });
-  it("humanDur 逆变换", () => {
+  it("humanDur 逆变换(#961 修批第 6 条新格式 + 旧格式双认)", () => {
     expect(parseHumanDur("55.8s")).toBe(55800);
     expect(parseHumanDur("1m01s")).toBe(61000);
+    expect(parseHumanDur("42 秒")).toBe(42000);
+    expect(parseHumanDur("1 分 01 秒")).toBe(61000);
+    expect(parseHumanDur("1 小时 03 分")).toBe(3780000);
     expect(parseHumanDur("nope")).toBeNull();
   });
 });

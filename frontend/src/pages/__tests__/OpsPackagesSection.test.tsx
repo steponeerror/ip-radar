@@ -75,10 +75,10 @@ describe("OpsPackagesSection — 列表(筛选 + 月分组 + 状态点行)", () 
     // 月分组:en 词条 "{y}-{m}" → 2026-12 / 2026-10;组头计数如实(G-05)
     expect(screen.getByRole("button", { name: /2026-12/ })).toBeTruthy();
     expect(screen.getByRole("button", { name: /2026-10/ })).toBeTruthy();
-    // 状态点行:状态带文字(D-14)——quiet/signal 推得出,旧格式包 = Legacy
+    // 状态点行:状态带文字(D-14)——#961 修批第 2 条三档:不用管/要你裁;旧格式包 = Legacy
     // (筛选 chips 同词,行内各至少一条 → getAllByText)
-    expect(screen.getAllByText("No signal").length).toBeGreaterThanOrEqual(1);
-    expect(screen.getAllByText("Has signal").length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText("No action").length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText("Your call").length).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByText("Legacy").length).toBeGreaterThanOrEqual(1);
     // 行元数据:相对时间 title = ISO 原文 + 大小(G-04 证据不灭失)
     const timed = screen.getByTitle("2026-10-20T10:30:00+00:00 · 4.0 KB");
@@ -88,10 +88,16 @@ describe("OpsPackagesSection — 列表(筛选 + 月分组 + 状态点行)", () 
     expect(screen.getByText("Discover round")).toBeTruthy();
   });
 
-  it("结构化筛选:状态 chips 闭集过滤;组合无匹配 → 「没有报告」+ 清筛选(B3)", async () => {
+  it("结构化筛选:状态 chips 闭集过滤(#961 第 2 条:全部/不用管/看一眼/要你裁/失败);组合无匹配 → 「没有报告」+ 清筛选(B3)", async () => {
     renderSection();
     await screen.findByRole("link", { name: /12-06 19:00/ });
-    fireEvent.click(screen.getByRole("button", { name: "Has signal" }));
+    // 五档闭集 chips 在场(全部缺省选中)
+    expect(screen.getAllByRole("button", { name: "All" }).length).toBe(2); // 类型组 + 状态组各一枚「全部」
+    expect(screen.getByRole("button", { name: "No action" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Take a look" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Your call" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Failed" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Your call" }));
     expect(screen.queryByRole("link", { name: /12-06 19:00/ })).toBeNull();
     expect(screen.getByRole("link", { name: /12-06 05:00/ })).toBeTruthy();
     // 组合出空 → 空态句 + 清筛选恢复
@@ -147,7 +153,7 @@ describe("OpsPackagesSection — 详情(新格式,spec report-content-spec.md)",
   it("头部:标题收尾(轮型 · 钟面,无括号限定词)+ 状态词 + 人话结论一句", async () => {
     renderDetail();
     expect(await screen.findByRole("heading", { name: "Health round · 12-06 19:00" })).toBeTruthy();
-    expect(screen.getByText("No signal")).toBeTruthy();
+    expect(screen.getByText("No action")).toBeTruthy();
     expect(screen.getByText("这轮没有需要你看的新事;3 条信号都是老问题,已挂在处理中的工单里。")).toBeTruthy();
     // 节头详情态不带计数(计数属列表面,G-05)
     expect(screen.getByRole("heading", { name: /^Reports$/ })).toBeTruthy();
@@ -165,8 +171,12 @@ describe("OpsPackagesSection — 详情(新格式,spec report-content-spec.md)",
     expect(screen.getByText("All 10 gates passed")).toBeTruthy();
     expect(screen.queryByText("G_PROBE")).toBeNull();
     fireEvent.click(screen.getByText("Show all 10 gates"));
-    expect(screen.getByText("G_PROBE")).toBeTruthy();
-    expect(screen.getByText(/urls_n=147/)).toBeTruthy();
+    // 门行 = 人话名 · 过/没过 · 人话数字(#961 修批第 4 条);机器串只在 title(G-04)
+    const probeRow = screen.getByTitle(/urls_n=147/);
+    expect(probeRow.textContent).toContain("After probing sources");
+    expect(probeRow.textContent).toContain("147 addresses, 147 probed, 3 flagged");
+    expect(probeRow.textContent).not.toContain("urls_n");
+    expect(screen.queryByText("G_PROBE")).toBeNull();
   });
 
   it("门「这是干嘛的?」点开四块 = spec §2.1 对照(这步在干嘛/门查什么/这轮数字/不合格会怎样)+ 读了哪些文件", async () => {
@@ -188,12 +198,12 @@ describe("OpsPackagesSection — 详情(新格式,spec report-content-spec.md)",
     );
     renderSection({ detailName: NEW_NAME });
     await screen.findByText(/1 gates failed/);
-    // 有没过的:折叠缺省展开,失败行置顶可见(不必点开)
-    expect(screen.getByText("G_PROBE")).toBeTruthy();
-    expect(screen.getByText("failed")).toBeTruthy();
-    // 元数据(成本行解析;spec §1.5)
+    // 有没过的:折叠缺省展开,失败行置顶可见(不必点开);机器串在 title,行显人话
+    expect(screen.getByTitle(/urls_n=147/)).toBeTruthy();
+    expect(screen.getByText("Failed")).toBeTruthy();
+    // 元数据(成本行解析;spec §1.5;#961 第 6 条人话耗时)
     expect(screen.getByText("Duration")).toBeTruthy();
-    expect(screen.getByText("1m01s")).toBeTruthy();
+    expect(screen.getByText("1 分 01 秒")).toBeTruthy();
     expect(screen.getByText("in 8765 · out 689 · total 9454")).toBeTruthy();
     expect(screen.getByText("¥0.00165925")).toBeTruthy();
   });
@@ -214,11 +224,29 @@ describe("OpsPackagesSection — 详情(新格式,spec report-content-spec.md)",
   it("发现轮详情:三档=要你裁;门 6 道对照表落在发现轮名单", async () => {
     vi.mocked(readOpsPackage).mockResolvedValue(NEW_DISCOVER);
     renderSection({ detailName: "2026-12-06-0500-discover.md" });
-    expect(await screen.findByText("Has signal")).toBeTruthy();
+    expect(await screen.findByText("Your call")).toBeTruthy();
     expect(screen.getByText(/这轮找到 3 个值得加的数据源/)).toBeTruthy();
     fireEvent.click(screen.getByText("Show all 6 gates"));
-    expect(screen.getByText("G_SCAN")).toBeTruthy();
-    expect(screen.getByText("G_ENQUEUE")).toBeTruthy();
+    // 门行显人话名(#961 第 4 条),机器门名只在 title
+    expect(screen.getByTitle(/候选宇宙 84/)).toBeTruthy();
+    expect(screen.getByTitle(/入队 3/)).toBeTruthy();
+  });
+
+  it("#961 修批第 3/5/7 条:工单 id 缩显、没做的检查分隔、成本段不渲染、自动处理条目带主机名", async () => {
+    renderDetail();
+    await screen.findByText("这轮没有需要你看的新事;3 条信号都是老问题,已挂在处理中的工单里。");
+    // 工单 id 页面显尾段「…hex」,title = 完整 id(文件里写完整)
+    const ticket = screen.getAllByTitle("2026-12-04-item-acf3cb899c")[0]; // hosteons/spartanhost 两行同票
+    expect(ticket.textContent).toBe("…acf3cb899c");
+    // 自动处理条目 = 主机名 的 文件名 + 现象(生成器 #961 第 3 条)
+    expect(screen.getByText(/blocklist\.greensnow\.co 的 greensnow\.txt 打不开\(503\)/)).toBeTruthy();
+    expect(screen.getByText(/hosteons\.com 的 hosteons\.geofeed\.txt 675 天没更新\(最后 2025-01-29\)/)).toBeTruthy();
+    // 没做的检查:相位名与原因之间有分隔(#961 第 5 条),相位原码进 title(G-04)
+    const audit = screen.getByTitle("SAME_START_AUDIT").closest("li");
+    expect(audit?.textContent).toContain(" — IP_RADAR_SAME_START_AUDIT 未开");
+    // 成本段不再单列(#961 第 7 条);门段首行总评在文件里,页面走门折叠壳
+    const hs = screen.getAllByRole("heading", { level: 3 }).map((h) => h.textContent);
+    expect(hs).not.toContain("成本");
   });
 
   it("返回列表按钮 → onDetailChange(null);判例引用点开全文弹窗(票 #156 行为保留)", async () => {
@@ -248,9 +276,9 @@ describe("OpsPackagesSection — 详情(旧格式 / 早期包降级)", () => {
     expect(screen.queryByText(/"round":/)).toBeNull();
     fireEvent.click(screen.getByText(/Raw record JSON \(\d+ lines\)/));
     expect(screen.getByText(/"round":/)).toBeTruthy();
-    // 门表(9 道;旧格式无读取列 → 对照表 qFiles 块不出现,宁少算)
+    // 门表(9 道;旧格式无读取列 → 对照表 qFiles 块不出现,宁少算);门行人话名,#961 第 4 条
     fireEvent.click(screen.getByText("Show all 9 gates"));
-    expect(screen.getByText("G_PROBE")).toBeTruthy();
+    expect(screen.getByTitle(/G_PROBE/)).toBeTruthy();
     fireEvent.click(screen.getAllByRole("button", { name: "What is this?" })[0]);
     expect(screen.queryByText("Files it read")).toBeNull();
   });
