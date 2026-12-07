@@ -92,7 +92,8 @@ it("#958 工具密钥区:jina+github 两行 + 用途说明句(发现轮入队后
   await screen.findByText("jina");
   expect(screen.getByText("github")).toBeTruthy();
   const section = screen.getByRole("region", { name: "Other credentials" });
-  expect(within(section).getByText(/needs-triage/)).toBeTruthy(); // 用途说明:发现轮入队后自动开 needs-triage 工单用
+  expect(within(section).getByText(/automatically get an issue opened/)).toBeTruthy(); // 用途说明(去行话,#960 修批 S4):填令牌后自动开工单
+  expect(within(section).getByText(/does not turn auto-issuing off/)).toBeTruthy(); // 清槽关不掉自动开票(P2-5)
   const ghInput = within(section).getByLabelText("github") as HTMLInputElement;
   expect(ghInput.type).toBe("password"); // write-only 密钥框(#399 new-password 面,同 jina)
   fireEvent.change(ghInput, { target: { value: "ghp-x" } });

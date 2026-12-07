@@ -10,9 +10,9 @@
   IP_RADAR_OPS_CATALOG_CMD 测试面注入假 dump),dump 失败兜底 #140 五值闭集
   (catalog_source=fallback 显式标注);PUT 未知 provider/模型 422,先校验后
   落盘(坏入参零写);
-- key 永不回显:GET/PUT 出参 api_keys/tool_keys 只 {configured, tail4, from}
-  (api_keys;tool_keys 无 from——env 通道不入状态面,#815 PR② §E;沿
-  TokenStatus 先例);响应/错误消息绝无完整 key;api_keys 空串/缺省 = 保持
+- key 永不回显:GET/PUT 出参 api_keys/tool_keys 只 {configured, tail4[, from]}
+  (api_keys 恒带 from;tool_keys 无 from,但 #960 修批 P2-5:github 槽盘上未配置而
+  env 有 GH_TOKEN 时回 env 只读行 from="env"——Q18 先例;沿 TokenStatus 先例);响应/错误消息绝无完整 key;api_keys 空串/缺省 = 保持
   不改(无清除面);tool_keys 值非空校验(空串 422;槽闭集 {jina},PR3a);
 - 优先级链:配置 > 进程 effective env > models.mjs 缺省(env 兜底链不动);
 - 目录缓存 TTL:同窗两次 status 只 dump 一次;
@@ -66,7 +66,8 @@ def ops_env(tmp_path, monkeypatch):
     """ops 树落 tmp;剥掉三类 effective env(开发机 .env 可能灌 zai key,
     剥净保证「未配置」基线确定);目录缓存清零(模块级缓存在测试间会串)。"""
     monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path))
-    for var in ("ZAI_CODING_CN_API_KEY", "OPS_MODEL_HEALTH", "OPS_MODEL_DISCOVER"):
+    for var in ("ZAI_CODING_CN_API_KEY", "OPS_MODEL_HEALTH", "OPS_MODEL_DISCOVER",
+                "GH_TOKEN", "GITHUB_TOKEN"):  # #960 修批 P2-5:github env 兜底行剥净,基线确定
         monkeypatch.delenv(var, raising=False)
     import ipdb._ops_config as ops_config
     monkeypatch.setattr(ops_config, "_catalog_cache", {"at": None, "data": None, "source": None})
@@ -243,6 +244,30 @@ def test_update_tool_keys_github_slot(cfg, ops_env, fake_catalog):
     assert "ghp_live-KEY9988" not in json.dumps(st, ensure_ascii=False)
     disk = json.loads((ops_env / "ops" / CONFIG_FILE).read_text(encoding="utf-8"))
     assert disk["tool_keys"]["github"] == "ghp_live-KEY9988"
+
+
+def test_status_tool_keys_github_env_fallback(cfg, ops_env, fake_catalog, monkeypatch):
+    """#960 修批 P2-5:盘上未配置 github 槽但容器 env 有 GH_TOKEN → status 回 env
+    只读行(configured+tail4+from="env",Q18 api_keys 先例);GITHUB_TOKEN 次选同收;
+    盘上配置了则配置行赢(无 from,env 不显);jina 无 env 兑底面,不在场。"""
+    monkeypatch.setenv("GH_TOKEN", "ghp_env-TOKEN9988")
+    st = cfg.status()
+    assert st["tool_keys"] == {"github": {"configured": True, "tail4": "9988", "from": "env"}}
+    # GITHUB_TOKEN 次选:GH_TOKEN 缺席时收
+    monkeypatch.delenv("GH_TOKEN", raising=False)
+    monkeypatch.setenv("GITHUB_TOKEN", "github_alt-KEY4444")
+    assert cfg.status()["tool_keys"]["github"] == {"configured": True, "tail4": "4444", "from": "env"}
+    # 盘上配置赢:env 不显(配置行无 from,遮蔽面同 jina)
+    cfg.update(tool_keys={"github": "ghp_live-KEY9988"})
+    st2 = cfg.status()
+    assert st2["tool_keys"]["github"] == {"configured": True, "tail4": "9988"}
+    # 全剥净:github 行不在场(未配置如实)
+    monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+    cfg.update(tool_keys={})
+    disk = json.loads((ops_env / "ops" / CONFIG_FILE).read_text(encoding="utf-8"))
+    del disk["tool_keys"]["github"]  # update 空映射=该字段不改;直接改盘验证「未配置如实」
+    (ops_env / "ops" / CONFIG_FILE).write_text(json.dumps(disk, ensure_ascii=False), encoding="utf-8")
+    assert "github" not in cfg.status()["tool_keys"]
 
 
 def test_round_env_injects_jina_key(cfg, ops_env, fake_catalog, monkeypatch):

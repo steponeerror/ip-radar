@@ -191,6 +191,21 @@ def _validate_model(field: str, value: str, cat: dict) -> None:
         raise ValueError(f"{field} 未在 {pid} 装载目录内({shown}): {ref}")
 
 
+def _tool_keys_status(cfg: dict) -> dict:
+    """tool_keys 状态行(#960 修批 P2-5):configured+tail4,只报配置面(jina 的 env
+    兑底通道经 spawn 继承透传,不在状态面伪装已配置,#815 PR② §E);github 槽例外:
+    盘上未配置但容器 env 有 GH_TOKEN/GITHUB_TOKEN → 回 env 只读行(from="env",
+    Q18 api_keys 先例)——spawn 面同一兑底链(_ops_rounds 配置优先、缺配回落容器 env),
+    状态面不报会与「开票照常」自相矛盾;清槽关不掉自动开票(真关闭=OPS_DISCOVER_AUTO_ISSUE=0)。"""
+    tk = {tid: {"configured": True, "tail4": key.strip()[-4:]}
+          for tid, key in sorted((cfg.get("tool_keys") or {}).items())}
+    if "github" not in tk:
+        gh_env = os.environ.get("GH_TOKEN", "").strip() or os.environ.get("GITHUB_TOKEN", "").strip()
+        if gh_env:
+            tk["github"] = {"configured": True, "tail4": gh_env[-4:], "from": "env"}
+    return tk
+
+
 def status() -> dict:
     """GET/PUT 出参:两模型有效值(配置 > env > 缺省,qualified 归一)+
     逐 provider key 状态 + 动态目录(catalog_source 显式动态/兜底)。"""
@@ -216,9 +231,12 @@ def status() -> dict:
                           "from": "env" if pid in env_fallback else "config"}
                      for pid, key in sorted(keys.items())},
         # tool_keys 同型遮蔽(configured+tail4,沿 api_keys 面;只报配置面——
-        # env 兑底通道经 spawn 继承透传,不在状态面伪装已配置)
-        "tool_keys": {tid: {"configured": True, "tail4": key.strip()[-4:]}
-                      for tid, key in sorted((cfg.get("tool_keys") or {}).items())},
+        # jina 的 env 兑底通道经 spawn 继承透传,不在状态面伪装已配置)
+        # #960 修批 P2-5:github 槽例外——盘上未配置但容器 env 有 GH_TOKEN/GITHUB_TOKEN 时
+        # 回 env 只读行(from="env",Q18 api_keys 先例):_ops_rounds spawn 面同一兑底链
+        # (配置优先,缺配回落容器 env),状态面不报「未配置」会与「开票照常」自相矛盾;
+        # 真关闭走 OPS_DISCOVER_AUTO_ISSUE=0,清掉槽位关不掉(env 兜底)
+        "tool_keys": _tool_keys_status(cfg),
         "catalog": cat,
         "catalog_source": source,
     }

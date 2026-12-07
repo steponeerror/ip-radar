@@ -5,8 +5,10 @@
 // 背景:#384 时代出口=达标候选自动开票;#563 起 ENQUEUE 相位改落**候选清单件两形**
 // (轮目录 candidates.json 机读 + candidates.md 人读表),自动开票撤,所有者在轮目录
 // selected.txt 点头、下一轮点扫才开;#958 起自动开票回场(环境开关 OPS_DISCOVER_AUTO_ISSUE,
-// 缺省开,="0" 回 #563 旧行为),开票前逐行查目标仓未关同候选(查到=exists 不开;查询败
-// 照开=宁开不漏),token 缺席=skip 人话留痕(token 在 设置 → 供应商 → 工具密钥 → GitHub 填,
+// 缺省开,="0" 回 #563 旧行为),开票前先列目标仓全量票(ghIssueListTitles,#958 修批:
+// 客户端按标题前缀精确匹配,不依赖 --search 分词)查同候选:命中未关票=exists 不开;
+// 命中已关票=exists_closed 不开(所有者关过的候选不每天重开,「测量建言,人裁终局」);
+// 列表败照开=宁开不漏,token 缺席=skip 人话留痕(token 在 设置 → 供应商 → 其他凭据 → github 填,
 // 经 _ops_rounds 注入 GH_TOKEN;容器 env 兜底链不变)。
 //
 // 复用通道:ops/pipeline-core/tools/measurement.mjs ghIssueCreate(#184 出口件;#348 修法 A
@@ -17,8 +19,9 @@
 //   · fail-soft:开票出口任何失败/异常(无 token、gh 缺席、gh 非零)**不得把轮打成
 //     fail**——轮主体健康=ok;每条 rc+错误摘要落轮目录 enqueue-issues.json(成功也落,
 //     审计面;原子写沿 _ops_store 判例)。d4-enqueue.json/清单件写败仍 fail-closed(证据
-//     不灭失优先于轮成功,同 v1 ENQUEUE 旧律)。enqueue-issues.json 保留审计面:清单
-//     时代 issues_opened 恒 0、加 candidates_file 字段指向清单件(#563)。
+//     不灭失优先于轮成功,同 v1 ENQUEUE 旧律)。enqueue-issues.json=审计面:faux/开关关面
+//     issues_opened 恒 0、candidates_file 指向清单件(#563);自动面由 runEnqueueIssueExit
+//     写全稿(#958;exists/exists_closed 行同入 issues[] 审计)。
 //   · faux 零外发:modelFace=faux(--fixtures 罐装轮)清单件照写(纯本地)但零 spawn
 //     (faux provider 同律;OPS_SWEEP_DRY_RUN 影子零外发同精神)。
 //   · emit 守卫(resume 防重开,finding-exit.mjs #184 同律;#563 修批收窄):工件先记
@@ -36,7 +39,7 @@ import path from "node:path";
 import { execFile as execFileCb } from "node:child_process";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
-import { ghIssueCreate, ghIssueFindOpen } from "../../pipeline-core/tools/measurement.mjs"; // #184/#348 既有 issue 通道 + #958 未关查询(REST 新造面=禁)
+import { ghIssueCreate, ghIssueListTitles } from "../../pipeline-core/tools/measurement.mjs"; // #184/#348 既有 issue 通道 + #958 修批全量票清单(REST 新造面=禁)
 import { ARTIFACTS as A } from "../../pipeline-core/artifacts.mjs"; // 工件名表单源(#202 C1:写出/读面禁手抄)
 import { classifyEnqueue, ENQUEUE_EXCLUSIVITY_GATE } from "../../pipeline-core/pipeline/steps.mjs"; // #384 提取:三判据分类单源
 import { parseRoster } from "../bench/roster.mjs"; // 名册 dump 行解析单源(#563 第 4 件同享;leak-check/score 同源)
@@ -333,16 +336,17 @@ export async function enqueueStageIssueExit(ctx) {
     candidates_file: written.candidates_file, n_candidates: written.n,
   };
   // #958 自动开票:token 缺席=人话 skip(候选清单件已写,填好后下一轮补开;token=设置 →
-  // 供应商 → 工具密钥 → GitHub,经 _ops_rounds 注入 GH_TOKEN,容器 env 兜底链不变);
+  // 供应商 → 其他凭据 → github,经 _ops_rounds 注入 GH_TOKEN,容器 env 兜底链不变);
   // 有 token 才走 emit 出口(rows 空=出口自身 skip 面,candidates_file/n_candidates 经
-  // extraArtifact 合入不丢;auto=true 逐行先查目标仓未关同候选:查到=exists 不开,查询败=照开留痕)。
+  // extraArtifact 合入不丢;auto=true 逐行先列全量票按标题前缀匹配:命中未关=exists 不开、
+  // 命中已关=exists_closed 不开,列表败=照开留痕)。
   // 不预写 base 记录:emit 守卫拦 emitting 时出口不重写工件(崩溃窗已开全稿存活=证据不灭失),
   // 预写会把全稿覆掉。candidates_file/n_candidates 走 extraArtifact 随每次出口写合入。
   let run = null;
   if (auto) {
     const token = String(env.GH_TOKEN ?? env.GITHUB_TOKEN ?? "").trim();
     if (!token) {
-      record.reason = "no_token(设置 → 供应商 → 工具密钥 → GitHub 未填;候选清单件已写,填好后下一轮补开)";
+      record.reason = "no_token(设置 → 供应商 → 其他凭据 → github 未填;候选清单件已写,填好后下一轮补开)";
       writeAtomic(path.join(ctx.dir, ENQUEUE_ISSUES_ARTIFACT), { ...record, phase: "candidates" });
     } else {
       run = await runEnqueueIssueExit({ roundId: ctx.roundId, dir: ctx.dir, rows, shortlist, measure,
@@ -375,9 +379,12 @@ export async function enqueueStageIssueExit(ctx) {
   // sweep 三键并入**当前盘上工件**:自动面=出口写过的 emitted 全稿(issues 合并面保留);
   // emit 守卫触发时出口不重写,盘上还是崩溃窗全稿——两种面都只追 sweep 键不覆(证据不灭失)。
   const onDisk = j(path.join(ctx.dir, ENQUEUE_ISSUES_ARTIFACT)) ?? record;
+  // #960 修批 S5:emit 守卫触发原因追加进合并写的工件(guard_reason 键;round-report 报
+  // status=emit 时原因可从工件读;只追加键,不重写冻结件已有面=证据不灭失)。
   writeAtomic(path.join(ctx.dir, ENQUEUE_ISSUES_ARTIFACT),
     { ...onDisk, candidates_file: written.candidates_file, n_candidates: written.n,
-      sweep_status: sweep.status, sweep_reason: sweep.reason, sweep: sweepFace });
+      sweep_status: sweep.status, sweep_reason: sweep.reason, sweep: sweepFace,
+      ...(run?.reason?.startsWith("emit_guard") ? { guard_reason: run.reason } : {}) });
   // 信封:自动面=出口记录(round_id/status/reason/issues 行),issues_opened=自动面+点扫合计
   // (本轮实际开票数);开关关/faux/无 token 面=skip record(issues_opened 只计点扫,#563 语义)。
   const own = run ?? record;
@@ -408,15 +415,17 @@ export async function sweepSelectedRounds({ opsRoot, currentRoundId = null, mode
   catch { return { ...zero, reason: "rounds_dir_missing(轮目录读不到=零旧轮可扫,不猜)" }; }
   let opened = 0, failed = 0;
   const rounds = [];
-  // 跨轮重复(#563 修批评审 #7):同候选出现在多轮清单、多轮都被点名 → 只开一张
-  // (票标题带各自 roundId,重开=同一候选计两张票)。先扫全部旧轮工件的 created 面;
-  // 本轮点扫新开的在循环尾部即时入集。
+  // 跨轮重复(#563 修批评审 #7;#960 修批 P2-1 扩面):同候选已开过就不再开(票标题带各自
+  // roundId,重开=同一候选计两张票)。先扫**全部**轮工件的已开面(created/exists/exists_closed
+  // ——含本轮:自动面刚开的候选,旧轮 selected.txt 又点名同候选时不重开,评审 P2-1;
+  // exists/exists_closed 同计入已开:已有票/已裁过都不重开);本轮点扫新开的在循环尾部即时入集。
   const crossDone = new Set();
   for (const ent of entries) {
-    if (!ent.isDirectory() || ent.name === currentRoundId) continue;
+    if (!ent.isDirectory()) continue;
     const p = j(path.join(roundsDir, ent.name, ENQUEUE_ISSUES_ARTIFACT));
     for (const x of Array.isArray(p?.issues) ? p.issues : [])
-      if (x?.status === "created" && x?.candidate) crossDone.add(String(x.candidate).toLowerCase());
+      if ((x?.status === "created" || x?.status === "exists" || x?.status === "exists_closed") && x?.candidate)
+        crossDone.add(String(x.candidate).toLowerCase());
   }
   for (const ent of [...entries].sort((a, b) => (a.name < b.name ? -1 : 1))) {
     if (!ent.isDirectory() || ent.name === currentRoundId) continue; // 本轮清单刚落,点扫只看旧轮
@@ -483,21 +492,29 @@ export async function sweepSelectedRounds({ opsRoot, currentRoundId = null, mode
 // 追加面(如 unmatched_selections / 清单件指向),随每次工件写合入;同轮 prev 工件的
 // candidates_file/n_candidates/先程 issues[] 在重写时保留(审计面不因点扫重写丢失;
 // #563 修批:issues 合并后 issues_opened=合并 created 总数)。emit 守卫只拦 emitting
-// (崩溃窗);emitted 放行——重开防护:auto 面靠 ghIssueFindOpen 未关同候选查询(#958),
-// 点扫面靠 done 集(本函数按调用方传入的 rows 发,不再自判已开)。
+// (崩溃窗);emitted 放行——重开防护:auto 面靠 ghIssueListTitles 全量票+客户端标题前缀
+// 精确匹配(#958 修批:不依耆 --search 分词;命中未关=exists/已关=exists_closed 不开),
+// 点扫面靠 done 集(本函数按调用方传入的 rows 发,不再自判已开);同轮重入先看本工件已记
+// 行(#960 修批 P2-2,created/exists/exists_closed 短路)。
 // 返回记录同时是 enqueue-issues.json 体。
 export async function runEnqueueIssueExit({ roundId, dir, rows = [], shortlist = null, measure = null,
   modelFace = "real", env = process.env, exec = execFileP, selectedFile = null, extraArtifact = {}, auto = false } = {}) {
   const artifactPath = dir ? path.join(dir, ENQUEUE_ISSUES_ARTIFACT) : null;
   const record = { round_id: roundId, model_face: modelFace, status: null, reason: null, issues_opened: 0, issues_failed: 0, issues: [] };
   let prevExtra = {};
+  let prevDone = null; // #960 修批 P2-2:同轮已记 created/exists/exists_closed 的候选集(重入短路;不入 prevExtra=Set 不可 JSON)
   if (artifactPath) {
     try {
       const prev = JSON.parse(fs.readFileSync(artifactPath, "utf8"));
       if (prev?.round_id === roundId) {
         if (prev.candidates_file) prevExtra.candidates_file = prev.candidates_file; // #563 清单件指向不丢
         if (Number.isFinite(prev.n_candidates)) prevExtra.n_candidates = prev.n_candidates;
-        if (Array.isArray(prev.issues) && prev.issues.length) prevExtra.issues = prev.issues; // 先程 issues 记录保留(#563 修批:emitted 不拦后,重试/增量点扫会重写工件——不合并会把先程 created 行抹掉,下轮会重开=证据灭失)
+        if (Array.isArray(prev.issues) && prev.issues.length) { // 先程 issues 记录保留(#563 修批:emitted 不拦后,重试/增量点扫会重写工件——不合并会把先程 created 行抹掉,下轮会重开=证据灭失)
+          prevExtra.issues = prev.issues;
+          prevDone = new Set(prev.issues
+            .filter((x) => x?.status === "created" || x?.status === "exists" || x?.status === "exists_closed")
+            .map((x) => String(x?.candidate))); // #960 修批 P2-2
+        }
         // emit 守卫(#563 修批收窄,评审 P1-1):同轮出口工件已记 **emitting**(上程在逐条
         // 外发中崩溃,哪些开了不可知)→ 不重开(宁少算交人工核对);emitted 不拦——已开的
         // 由点扫 done 集跳过,未开的(增量点头/失败重试)走正常路径补开;守卫触发不重写
@@ -524,18 +541,34 @@ export async function runEnqueueIssueExit({ roundId, dir, rows = [], shortlist =
   const shBy = new Map((shortlist?.candidates ?? []).map((c) => [String(c?.name ?? "").toLowerCase(), c]));
   const mBy = new Map((measure?.results ?? []).map((r) => [String(r?.candidate ?? ""), r]));
   for (const row of rows) {
+    // #960 修批 P2-2:同轮重入短路——本工件已记 created/exists/exists_closed 的候选不再发
+    // 查询/开票(emitted 后、检查点提交前崩溃重入:重发遇索引滞后会重复开,exists 行每重入
+    // 一次追加一条);failed 不在集,重试照发(#563 修批 P1-1 同面)。
+    if (prevDone?.has(String(row?.candidate))) continue;
     const draft = candidateIssueDraft({ roundId, row, c: shBy.get(String(row?.name ?? "").toLowerCase()), m: mBy.get(String(row?.candidate ?? "")), selectedFile });
-    // #958 自动开票重开防护:auto 面开票前查目标仓未关同候选——查到=exists 不开(留 URL);
-    // 查询失败=照开(宁开不漏,同 same-start-exit 律),失败原因留痕在 created 行。
+    // #958 修批(P1-1/P1-2/P2-4):重开防护不靠 --search——先列目标仓全量票,客户端按标题
+    // 前缀 `[source] <candidate> 发现轮候选(` 精确匹配(slug 碰撞假命中、中文分词空命中
+    // 两病同治);--state all 含已关票:命中未关=exists 不开,命中已关=exists_closed 不开
+    // (所有者关过的候选不每天重开:「测量建言,人裁终局」);多条命中取编号最小未关,
+    // 无未关取编号最小已关;列表败照开(宁开不漏,同 same-start-exit 律),败因留痕 created 行。
     let qFail = null;
     if (auto) {
-      const f = await ghIssueFindOpen({ search: `${row.candidate} 发现轮候选` }, { exec, repo: ghRepo });
-      if (f.ok && f.issues.length) {
-        record.issues.push({ candidate: row.candidate, status: "exists", title: draft.title,
-          ...(f.issues[0]?.url ? { issue_url: String(f.issues[0].url) } : {}) });
-        continue;
+      const f = await ghIssueListTitles({}, { exec, repo: ghRepo });
+      if (f.ok) {
+        const prefix = `[source] ${row.candidate} 发现轮候选(`;
+        const byNum = (f.issues ?? []).filter((x) => String(x?.title ?? "").startsWith(prefix))
+          .sort((a, b) => (a?.number ?? 0) - (b?.number ?? 0));
+        const pick = byNum.find((x) => x?.state !== "closed") ?? byNum[0];
+        if (pick) {
+          record.issues.push({ candidate: row.candidate, status: pick.state === "closed" ? "exists_closed" : "exists",
+            title: draft.title, matched_title: String(pick.title), issue_number: Number(pick.number),
+            ...(pick.url ? { issue_url: String(pick.url) } : {}),
+            ...(pick.state === "closed" ? { state: "closed" } : {}) }); // 关因不猜,只记 state
+          continue;
+        }
+      } else {
+        qFail = String(f.reason ?? "").trim() || "unknown"; // #960 修批 P2-3:败因空串兜 unknown
       }
-      if (!f.ok) qFail = f.reason ?? "unknown";
     }
     const r = await ghIssueCreate(draft, { exec, repo: ghRepo }); // 分类信封,永不抛(#184 律)
     if (r.ok) {
@@ -548,9 +581,9 @@ export async function runEnqueueIssueExit({ roundId, dir, rows = [], shortlist =
       record.issues_failed += 1;
     }
   }
-  // #958:全 exists(一张没新开没败)= status exists(与 finding-exit 词表同源的新终态);
-  // 有败=partial;否则=emitted。非 auto 面 rows 非空且逐行只产 created/failed,两分支
-  // 字节级同旧(status 取值不变)。
+  // #958:全 exists/exists_closed(一张没新开没败)= status exists(与 finding-exit 词表同源的
+  // 新终态;exists_closed 行同计——候选已被所有者裁过,本轮零新开);有败=partial;否则=emitted。
+  // 非 auto 面 rows 非空且逐行只产 created/failed,两分支字节级同旧(status 取值不变)。
   const nCreated = record.issues.filter((x) => x?.status === "created").length;
   record.status = record.issues_failed ? "partial" : nCreated ? "emitted" : "exists";
   writeArtifact({ phase: "emitted" });

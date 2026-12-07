@@ -70,10 +70,11 @@ codeReads.set("ZAI_CODING_CN_API_KEY", [...(codeReads.get("ZAI_CODING_CN_API_KEY
 // 同盲区:变量下标读法(env[常量],非点式)——db-lock.mjs 两键,2026-11-29 评审必须改 2 补记。
 codeReads.set("OPS_V2_DB_LOCK_HELD", [...(codeReads.get("OPS_V2_DB_LOCK_HELD") ?? []), "agent-v2/db-lock.mjs:154"]);
 codeReads.set("OPS_V2_DB_LOCK_WAIT_S", [...(codeReads.get("OPS_V2_DB_LOCK_WAIT_S") ?? []), "agent-v2/db-lock.mjs:143"]);
-// 契约域外实名读(点式扫描域不含,但表内已列须真被读):enqueue-issues.mjs:108
-// `env.GH_TOKEN ?? env.GITHUB_TOKEN`(缺席=降级 skip;GITHUB_TOKEN 不在 OPS_*|ZAI_* 契约域,
+// 契约域外实名读(点式扫描域不含,但表内已列须真被读):enqueue-issues.mjs:531(#960 修批 S1
+// 更新行号,原指 :108 已漂)两处 `env.GH_TOKEN ?? env.GITHUB_TOKEN`(:347 自动面 no_token 预检 +
+// :531 出口 skip 面)(缺席=降级 skip;GITHUB_TOKEN 不在 OPS_*|ZAI_* 契约域,
 // Python 桥不放行,不另立行——2026-11-29 评审建议改 4 改准)。
-codeReads.set("GH_TOKEN", [...(codeReads.get("GH_TOKEN") ?? []), "agent-v2/tools/enqueue-issues.mjs:108"]);
+codeReads.set("GH_TOKEN", [...(codeReads.get("GH_TOKEN") ?? []), "agent-v2/tools/enqueue-issues.mjs:531", "agent-v2/tools/enqueue-issues.mjs:347"]);
 
 test("扫描清单全部在场(清单漂移即红;tests/bench/evolve 排除面)", () => {
   for (const f of PIPELINE_CORE_FILES) assert.ok(fs.existsSync(path.join(CORE, f)), `pipeline-core/${f} 缺席`);
