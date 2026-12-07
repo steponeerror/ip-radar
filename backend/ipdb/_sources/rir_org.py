@@ -13,12 +13,20 @@ License:注册局 whois 数据使用姿态见 ADR 0026(所有者 2026-12-06 裁:
 互斥判定是对两份各自下载的文件分别做的(❓4):两源刷新槽不同,
 abuse-c 在两次刷新之间变化的行,存在不超过 stale_days(7 天)的
 同源重复计票窗或空白窗;平局规则(rir_abuse 胜)保显示稳定。
-    ripe       https://ftp.ripe.net/ripe/dbase/ripe.db.gz        网段对象 5,742,944
-    afrinic    https://ftp.afrinic.net/pub/dbase/afrinic.db.gz   网段对象 211,538
+    ripe       https://ftp.ripe.net/ripe/dbase/ripe.db.gz        inetnum 4,160,036
+    afrinic    https://ftp.afrinic.net/pub/dbase/afrinic.db.gz   inetnum 178,716
     apnic×3    https://ftp.apnic.net/apnic/whois/apnic.db.{inetnum,inet6num,organisation}.gz
-               inetnum 1,256,301 / inet6num 158,249 / organisation 21,898
+               inetnum 1,256,302 / inet6num 158,263 / organisation 21,898
     arin       https://ftp.arin.net/pub/resource_registry_service/networks.csv
-               可解析行 78,606
+               可解析行 81,029
+
+计数口径(#949 热修 2026-12-07 注明):上行数字 = `_count_objects`
+对主检出真文件实测的单类对象数(inetnum 或 inet6num 或
+organisation),出处 `tests/sources/data/rir_org_guard_calibration.json`。
+设计稿原写「网段对象 5,742,944 / 211,538」不是本守卫口径——那是
+rir_abuse._count_objects 的 net 对象数(inetnum+inet6num 合计,本次
+实测逐字节复现),按它的九成定门槛会让真文件永远过不了(部署 l 后
+演示站 RIPE/AFRINIC 两腿恒被拒,每 30 分钟白下约 390MB)。
 
 准入规则(设计稿 §3 互斥准入 + 裁点 ❓1):
 - RIPE/AFRINIC 腿:只收「带 org: 能解出组织名、且 admit_abuse_row()
@@ -87,16 +95,25 @@ _FILES = {
     "arin": "networks.csv",
 }
 # RPSL 腿下载守卫:网段(或组织)对象数下限,fail-closed 保留旧文件
-# (200-OK 坏载荷不清源,rir_abuse._MIN_NET_OBJECTS 同做法;基数 =
-# 设计稿 §5 守卫表 2026-12-06 实测,下限取约九成)
+# (200-OK 坏载荷不清源,rir_abuse._MIN_NET_OBJECTS 同做法)。
+# 基数 = _count_objects 对主检出真文件的实测(#949 热修 2026-12-07
+# 校准,逐腿字节数/读数见 tests/sources/data/
+# rir_org_guard_calibration.json;下限取约九成):
+#   ripe 377,330,027B inetnum 4,160,036 → 3,740,000
+#   afrinic 10,562,274B inetnum 178,716 → 160,000
+#   apnic_inetnum 53,711,856B inetnum 1,256,302 → 1,130,000(不变)
+#   apnic_inet6num 3,568,233B inet6num 158,263 → 142,000(不变)
+#   apnic_organisation 559,559B organisation 21,898 → 19,700(不变)
 MIN_NET_OBJECTS = {
-    "ripe": 5_160_000,
-    "afrinic": 190_000,
+    "ripe": 3_740_000,
+    "afrinic": 160_000,
     "apnic_inetnum": 1_130_000,
     "apnic_inet6num": 142_000,
     "apnic_organisation": 19_700,
 }
-# ARIN 下载守卫(设计稿 §5,2026-12-06 实测可解析行 78,606 → 九成)
+# ARIN 下载守卫:可解析行 ≥70,000(基数 = 主检出 networks.csv
+# 9,902,414B 实测 81,029 行,2026-12-07,约 86%;2026-12-06 原测
+# 78,606 同过线,门槛不动)
 ARIN_MIN_ROWS = 70_000
 ARIN_HEADER = ["Org Name", "Org Handle", "Network Handle",
                "Start IP", "End IP", "Status"]
