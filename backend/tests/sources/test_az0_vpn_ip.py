@@ -1,7 +1,9 @@
 """az0/vpn_ip — IpListSource (plain IPv4-per-line, inline '# provider' tags).
 
 Publisher: github.com/az0/vpn_ip, GitHub Actions auto-updated (update-data.yml);
-download face is the CDN mirror the README pins (az0-vpnip-public.oooninja.com),
+download face is the CDN mirror the manual appendix source table pins
+(az0-vpnip-public.oooninja.com; MANUAL.md "Appendix: Data sources and
+acknowledgements"),
 no auth. First line is an internal `# <ISO8601>` freshness stamp, every data
 line is `<ipv4> # <provider[,provider...]>` (no CIDR notation anywhere in the
 2026-11-20 capture, 20634 lines). The '# provider' suffix is provenance
