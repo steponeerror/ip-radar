@@ -1,0 +1,12 @@
+{
+  "date": "2026-12-07",
+  "purpose": "rir_org 下载守卫门槛校准基准(#949 热修):test_guard_calibration 钉每腿门槛 ≤ 实测×0.9 且 ≥ 实测×0.5;真文件对象数大变时本件重测并同步改门槛(证据随改随留)。出处:_count_objects/_arin_guard 对开发机主检出 backend/data/ 真文件只读实测,脚本 dev/949/guard-calib/measure.py(untracked 一次性件)。",
+  "legs": {
+    "ripe": {"file": "ripe.db.gz", "bytes": 377330027, "kind": "inetnum", "count": 4160036},
+    "afrinic": {"file": "afrinic.db.gz", "bytes": 10562274, "kind": "inetnum", "count": 178716},
+    "apnic_inetnum": {"file": "apnic.db.inetnum.gz", "bytes": 53711856, "kind": "inetnum", "count": 1256302},
+    "apnic_inet6num": {"file": "apnic.db.inet6num.gz", "bytes": 3568233, "kind": "inet6num", "count": 158263},
+    "apnic_organisation": {"file": "apnic.db.organisation.gz", "bytes": 559559, "kind": "organisation", "count": 21898},
+    "arin": {"file": "networks.csv", "bytes": 9902414, "metric": "parseable_rows", "count": 81029}
+  }
+}
