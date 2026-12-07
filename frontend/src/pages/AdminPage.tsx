@@ -66,8 +66,9 @@ function AdminShell({ user, onLogout, onUnauthorized }: {
   const { tab, sub, anchor, report, view, filter, goTo } = useAdminRoute();
   const goOps = useCallback((id: string) => goTo("ops", id), [goTo]);
   // 档案报告深链(档案页第 1 步):打开/返回都写地址栏,刷新可回;view 保留
-  // (#961 修批第 1 条:返回报告列表清 report 参数保留 view)
-  const goOpsReport = useCallback((name: string | null) => goTo("ops", "archive", undefined, name, view), [goTo, view]);
+  // (#961 修批第 1 条:返回报告列表清 report 参数保留 view);filter 同携
+  // (修批 S-11:从报告返回后历史执行筛选不再掉回「全部」)
+  const goOpsReport = useCallback((name: string | null) => goTo("ops", "archive", undefined, name, view, filter), [goTo, view, filter]);
   // 档案视图切换(#961 修批第 1 条):选中进地址栏(?view=;null = 报告,清参数)
   const goOpsView = useCallback((v: string | null) => goTo("ops", "archive", undefined, undefined, (v as ArchiveView | null)), [goTo]);
   // 历史执行筛选(T4):chips 选中进地址栏(?filter=;null = 全部不写参数);

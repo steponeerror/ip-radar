@@ -8,7 +8,7 @@ import {
 } from "../api";
 import { opsErrorText, roundErrorText, humanizeRoundMessage } from "./opsErrorText";
 import { relTime } from "./opsTable";
-import { fetchSummaries, orphanPkgs, pkgsForRecord, ROUND_KINDS } from "./opsLedgerView";
+import { fetchSummaries, orphanPkgs, pkgsForRecord, fmtHHMM, ROUND_KINDS } from "./opsLedgerView";
 import { LedgerTableHead, LedgerRecordRow } from "./OpsLedgerTable";
 import { SectionHead } from "./OpsSectionHead";
 import { useArrivalNow } from "./useArrivalNow";
@@ -57,13 +57,14 @@ function buildFromMemory(task: TaskState, lines: string[]): LastRoundSummary | n
   return { kind: "ok", round: m[1], pkg: pkgName, usage: u[1], cost: u[2] };
 }
 
-// 台账末条 → 兜底摘要(结构化接口末条;缺读数如实缺省)
+// 台账末条 → 兜底摘要(结构化接口末条;缺读数如实缺省)。P1-1:时刻加冒号
+// 与大表同一套 fmtHHMM。
 type LedgerSummary = { kind: "ledger"; date: string; round: string; model: string; usage: string; cost: string | null };
 function ledgerCardRow(rec: OpsLedgerRecord): LedgerSummary {
   const u = rec.usage;
   return {
     kind: "ledger",
-    date: rec.start_hhmm ? `${rec.date} ${rec.start_hhmm}` : rec.date,
+    date: rec.start_hhmm ? `${rec.date} ${fmtHHMM(rec.start_hhmm)}` : rec.date,
     round: rec.round_type,
     model: rec.model_label,
     usage: u ? `in=${u.in ?? "—"} out=${u.out ?? "—"}` : "—",
@@ -108,7 +109,10 @@ export function OpsCockpit({ onGoRulings, onUnauthorized }: {
     ledgerFiredRef.current = true;
     readOpsLedgerRecords()
       .then((ov) => {
-        if (ov.records.length > 0) setLedgerLast(ledgerCardRow(ov.records[ov.records.length - 1]));
+        // 修批 S-9:兜底「上一轮」= 最新一条真轮次(ROUND_KINDS,不论成败;
+        // 排除断路器 / 内存峰值 / 留痕——末条是它们时不把非轮次当上一轮)
+        const rounds = ov.records.filter((r) => (ROUND_KINDS as readonly string[]).includes(r.kind));
+        if (rounds.length > 0) setLedgerLast(ledgerCardRow(rounds[rounds.length - 1]));
       })
       .catch((e) => { if (isUnauthorized(e)) onUnauthorized(); })
       .finally(() => setLedgerDone(true));
@@ -311,21 +315,26 @@ export function OpsCockpit({ onGoRulings, onUnauthorized }: {
 // 各写一套;缺省最近 10 行真轮次(round_ok/round_failed/cancelled,裁决 6
 // 口径;启动失败无轮次 ID/时刻,不在此页),「再显示 20 行」保留。孤儿包
 // 判定改用轮次 ID 精确关联(pkgsForRecord:新名逐字、旧名三段重排、早期同日
-// 同型;对全量 records 算,#742 教训),折叠行保留,展开逐行全出。
+// 同型;对全量台账算——records + other_records,修批 P1-2:早期直跑行住在
+// other_records,只扫 records 会把 7 个早期包误判孤儿;#742 教训),折叠行
+// 保留,展开逐行全出。P2-4:轮次页传真 onReportChange,「查看报告」打开那一份。
 const PAST_N = 10;
 const PAST_STEP = 20;
 
-export function OpsPastRounds({ onGoRulings, onUnauthorized }: {
+export function OpsPastRounds({ onGoRulings, onReportChange, onUnauthorized }: {
   onGoRulings: () => void;
+  /** 报告深链(修批 P2-4:行内「查看报告」真开那一份;null 语义同 OpsPage)。 */
+  onReportChange?: (name: string | null) => void;
   onUnauthorized: () => void;
 }) {
   const { t } = useI18n();
   const [ov, setOv] = useState<OpsLedgerOverview | null>(null);
   const [packages, setPackages] = useState<OpsPackageInfo[] | null>(null);
   const [error, setError] = useState<string | null>(null);
-  // 耗时列第二批数据(裁决 1;回来前骨架,回来后缺目录如实 —)
+  // 耗时列第二批数据(裁决 1;回来前骨架,回来后缺目录如实 —;读失败 P2-3 就地报)
   const [summaries, setSummaries] = useState<Record<string, OpsRoundSummary>>({});
   const [summLoaded, setSummLoaded] = useState(false);
+  const [summError, setSummError] = useState(false);
   // 票 #742:可见行数与孤儿折叠态
   const [showN, setShowN] = useState(PAST_N);
   const [orphansOpen, setOrphansOpen] = useState(false);
@@ -349,7 +358,10 @@ export function OpsPastRounds({ onGoRulings, onUnauthorized }: {
             .map((r) => r.round_id).filter(Boolean),
         )];
         if (ids.length > 0) {
-          fetchSummaries(ids).then(setSummaries).catch(() => { /* 耗时列降级 — */ }).finally(() => setSummLoaded(true));
+          fetchSummaries(ids)
+            .then(setSummaries)
+            .catch(() => { setSummError(true); /* P2-3:就地报,不吞 */ })
+            .finally(() => setSummLoaded(true));
         } else {
           setSummLoaded(true);
         }
@@ -364,8 +376,9 @@ export function OpsPastRounds({ onGoRulings, onUnauthorized }: {
     : [];
   const dataRows = roundRows.slice(-showN).reverse(); // 末 N 行,新在前(#742:N 可增)
   const pkgNames = (packages ?? []).map((p) => p.name);
-  // 孤儿包:台账全量都挂不上的包(失败先于记账等),不灭失——折一行置顶
-  const orphans = ov ? orphanPkgs(pkgNames, ov.records) : [];
+  // 孤儿包:台账全量都挂不上的包(失败先于记账等),不灭失——折一行置顶;
+  // P1-2:关联面 = records + other_records(早期直跑行在 other_records)
+  const orphans = ov ? orphanPkgs(pkgNames, [...ov.records, ...ov.other_records]) : [];
   // 节头计数(票 #147/#742):口径 = 可见行数——孤儿展开时孤儿计入行数,
   // 折叠时如实写「10 + 33 包」(不谎报不隐藏,G-05/D-04);空表显 (0)
   const pastCount = ov != null
@@ -392,10 +405,10 @@ export function OpsPastRounds({ onGoRulings, onUnauthorized }: {
         <p className="mt-3 text-sm text-muted-foreground">{t("ops.past.empty")}</p>
       )}
       {(dataRows.length > 0 || orphans.length > 0) && (
-        <div className="mt-3 overflow-auto rounded-md border border-zinc-800">
+        <div className="mt-3 overflow-auto rounded-md border border-border">
           <table className="w-full text-left text-xs">
             <LedgerTableHead />
-            <tbody className="divide-y divide-zinc-800/60 font-mono text-zinc-400">
+            <tbody className="divide-y divide-border/60 font-mono text-zinc-400">
               {/* 票 #742:孤儿包折叠行(置顶;展开后逐行全出,证据不灭失) */}
               {orphans.length > 0 && !orphansOpen && (
                 <tr>
@@ -445,15 +458,27 @@ export function OpsPastRounds({ onGoRulings, onUnauthorized }: {
                     onToggle={() => toggle(`rec:${rec.line_no}`)}
                     summary={summaries[rec.round_id]}
                     loaded={summLoaded}
+                    summError={summError}
                     exact={hits.exact}
                     possible={hits.possible}
-                    onOpenReport={onGoRulings}
+                    onOpenReport={(name) => {
+                      // P2-4:真开那一份报告(深链),同时切到档案子 tab——报告详情
+                      // 渲染在档案面,轮次页只改 report 参数不切页用户什么都看不见;
+                      // 调用方没接 onReportChange 时退回旧跳转
+                      if (onReportChange) { onReportChange(name); onGoRulings(); } else onGoRulings();
+                    }}
                   />
                 );
               })}
             </tbody>
           </table>
         </div>
+      )}
+      {/* P2-3:汇总读失败就地一行 */}
+      {summError && (
+        <p role="alert" className="mt-2 rounded-md border border-red-400/30 bg-red-400/10 px-3 py-2 text-xs text-red-400">
+          {t("ops.ledger.summError")}
+        </p>
       )}
       {/* 票 #742:真轮次行多于可见数 → 表末「再显示 20 行」 */}
       {roundRows.length > showN && (

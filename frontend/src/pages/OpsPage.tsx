@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Check } from "lucide-react";
 import { useI18n } from "../i18n";
 import { useTasks } from "../tasks/useTasks";
 import { Modal } from "../components/Modal";
@@ -15,7 +16,7 @@ import { OpsCockpit, OpsPastRounds } from "./OpsCockpit";
 import { OpsSearchInput } from "./OpsSearchInput";
 import { SectionHead } from "./OpsSectionHead";
 import { relTime, precDate } from "./opsTable";
-import { buildLedgerRows, applyLedgerFilter, fetchSummaries, pkgsForRecord, type LedgerDisplayRow, type LedgerFilterId } from "./opsLedgerView";
+import { buildLedgerRows, applyLedgerFilter, fetchSummaries, pkgsForRecord, ROUND_KINDS, type LedgerDisplayRow, type LedgerFilterId } from "./opsLedgerView";
 import { LedgerTableHead, LedgerRecordRow, LedgerFoldRow } from "./OpsLedgerTable";
 import { useArrivalNow } from "./useArrivalNow";
 import { opsErrorText } from "./opsErrorText";
@@ -54,8 +55,9 @@ import { OPS_SUBS, type ArchiveView } from "../admin/useAdminRoute";
 // 其他记录表尾开关缺省关(裁决 3);摘要行 = 本月轮次/失败/断路器(aggregates,
 // 裁决 6 只数真轮次);耗时 = 汇总接口各步之和(裁决 1,回来前骨架 G-12);
 // 报告 = 按轮次 ID 精确挂(设计 §1 第 4 条)深链 ?report=。
-// 本月口径:月份键取当前日历月(by_month 键 = 台账日期列 YYYY-MM,与 ops
-// 月度准入同源);「N 轮」= 真轮次(ok+failed+spawn+cancelled,裁决 6)。
+// 本月口径(修批 S-6):月份键 = 最新一条记录所在月(台账日期列 YYYY-MM,
+// 与 ops 月度准入同源),不取浏览器时钟——月初/时区漂移不再拿错月;
+// 「N 轮」= 真轮次(ok+failed+spawn+cancelled,裁决 6)。
 const LEDGER_FILTER_IDS: LedgerFilterId[] = ["all", "health", "discover", "failed", "breaker"];
 
 function LedgerSection({ onUnauthorized, onCount, filter, onFilterChange, onOpenReport, onGoRounds }: {
@@ -74,6 +76,7 @@ function LedgerSection({ onUnauthorized, onCount, filter, onFilterChange, onOpen
   const [error, setError] = useState<string | null>(null);
   const [summaries, setSummaries] = useState<Record<string, OpsRoundSummary>>({});
   const [summLoaded, setSummLoaded] = useState(false);
+  const [summError, setSummError] = useState(false); // P2-3:汇总读失败不吞(不把失败说成「没有」)
   const [showOther, setShowOther] = useState(false); // 其他记录开关(裁决 3,缺省关)
   const [openKeys, setOpenKeys] = useState<Set<string>>(new Set());
 
@@ -81,15 +84,25 @@ function LedgerSection({ onUnauthorized, onCount, filter, onFilterChange, onOpen
     setError(null);
     setSummaries({});
     setSummLoaded(false);
+    setSummError(false);
     try {
       const data = await readOpsLedgerRecords();
       setOv(data);
       // 报告包列表缺不阻台账面(同过去轮次做法;缺包 = 报告列如实 —)
       listOpsPackages().then(setPackages).catch(() => { /* 包列缺不阻台账面 */ });
-      // 耗时列第二批:主表先画(G-12 占位),汇总按轮次 ID 批量补数
-      const ids = [...new Set(data.records.map((r) => r.round_id).filter(Boolean))];
+      // 耗时列第二批:主表先画(G-12 占位),汇总按轮次 ID 批量补数。
+      // P1-5:只拉真轮次(ROUND_KINDS)——断路器行带的 round_id 是关联轮的,
+      // 送去拉数会让断路器行串出关联轮的耗时。
+      const ids = [...new Set(
+        data.records
+          .filter((r) => (ROUND_KINDS as readonly string[]).includes(r.kind))
+          .map((r) => r.round_id).filter(Boolean),
+      )];
       if (ids.length > 0) {
-        fetchSummaries(ids).then(setSummaries).catch(() => { /* 耗时列降级 — */ }).finally(() => setSummLoaded(true));
+        fetchSummaries(ids)
+          .then(setSummaries)
+          .catch(() => { setSummError(true); /* P2-3:耗时格 title 与表下 alert 就地报 */ })
+          .finally(() => setSummLoaded(true));
       } else {
         setSummLoaded(true);
       }
@@ -128,9 +141,12 @@ function LedgerSection({ onUnauthorized, onCount, filter, onFilterChange, onOpen
     return { mem, legacy };
   }, [otherRows]);
 
-  // 摘要行(裁决 6):本月 = 当前日历月;轮次 = 真轮次(ok+failed+spawn+
-  // cancelled);失败 = 失败码计数 + 启动失败码计数;零值写 0(不谎报)。
-  const monthKey = new Date().toISOString().slice(0, 7);
+  // 摘要行(裁决 6 + 修批 S-6):本月 = 最新记录所在月(不取浏览器时钟);
+  // 轮次 = 真轮次(ok+failed+spawn+cancelled);失败 = 失败码 + 启动失败码
+  // (取消不算失败,修批 S-5);零值写 0(不谎报)。
+  const monthKey = ov?.records.length
+    ? ov.records[ov.records.length - 1].date.slice(0, 7)
+    : Object.keys(ov?.aggregates.by_month ?? {}).at(-1) ?? "";
   const monthAgg = ov?.aggregates.by_month[monthKey];
   const sumVals = (obj: Record<string, number> | undefined) =>
     obj ? Object.values(obj).reduce((a, b) => a + b, 0) : 0;
@@ -152,7 +168,7 @@ function LedgerSection({ onUnauthorized, onCount, filter, onFilterChange, onOpen
         <button
           type="button"
           onClick={load}
-          className="rounded-md border border-zinc-700 px-4 py-1.5 text-xs text-zinc-300 transition-colors hover:border-emerald-500/50 hover:text-emerald-400"
+          className="rounded-md border border-border px-4 py-1.5 text-xs text-foreground transition-colors hover:border-emerald-500/50 hover:text-emerald-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           {t("ops.ledger.refresh")}
         </button>
@@ -174,12 +190,14 @@ function LedgerSection({ onUnauthorized, onCount, filter, onFilterChange, onOpen
               type="button"
               aria-pressed={selected}
               onClick={() => onFilterChange(f === "all" ? null : f)}
-              className={`h-7 rounded-md border px-3 text-xs transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring ${
+              className={`h-7 rounded-md border px-3 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
                 selected
-                  ? "border-emerald-500 bg-emerald-500/10 text-emerald-400"
-                  : "border-zinc-700 text-muted-foreground hover:text-zinc-300"
+                  ? "border-emerald-500 bg-emerald-500/10 font-medium text-emerald-400"
+                  : "border-border text-muted-foreground hover:text-foreground"
               }`}
             >
+              {/* P2-5/D-14:选中态不只靠颜色——emerald 底色之外加 Check 图标 */}
+              {selected && <Check aria-hidden className="mr-1 inline-block h-3.5 w-3.5" />}
               {t(`ops.ledger.filter${f.charAt(0).toUpperCase()}${f.slice(1)}`)}
             </button>
           );
@@ -191,14 +209,14 @@ function LedgerSection({ onUnauthorized, onCount, filter, onFilterChange, onOpen
         </p>
       )}
       {emptyAll && (
-        <div className="mt-3 rounded-md border border-zinc-800">
+        <div className="mt-3 rounded-md border border-border">
           <p className="px-3 py-6 text-center text-xs text-muted-foreground">
             {t("ops.ledger.empty")}
             {/* B3 空态给下一步:链到轮次子页去跑一轮 */}
             <button
               type="button"
               onClick={onGoRounds}
-              className="ml-2 min-h-6 text-emerald-400 transition-colors hover:text-emerald-300"
+              className="ml-2 min-h-6 text-emerald-400 transition-colors hover:text-emerald-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               {t("ops.ledger.goRounds")}
             </button>
@@ -206,59 +224,78 @@ function LedgerSection({ onUnauthorized, onCount, filter, onFilterChange, onOpen
         </div>
       )}
       {emptyFiltered && (
-        <div className="mt-3 rounded-md border border-zinc-800">
+        <div className="mt-3 rounded-md border border-border">
           <p className="px-3 py-6 text-center text-xs text-muted-foreground">
             {t("ops.ledger.emptyFiltered")}
             <button
               type="button"
               onClick={() => onFilterChange(null)}
-              className="ml-2 min-h-6 text-emerald-400 transition-colors hover:text-emerald-300"
+              className="ml-2 min-h-6 text-emerald-400 transition-colors hover:text-emerald-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               {t("ops.ledger.seeAll")}
             </button>
           </p>
         </div>
       )}
-      {visible.length > 0 && (
+      {/* G-12/S-8:记录接口未回时不留白——表先上,5 行占位行(只有耗时列的
+          骨架不够:整张表都还没到) */}
+      {(ov == null && !error) || visible.length > 0 ? (
         <div className="mt-3 max-h-96 overflow-auto rounded-md border border-border">
           <table className="w-full text-left text-xs">
             <LedgerTableHead />
-            <tbody className="divide-y divide-zinc-800/60 font-mono text-zinc-400">
-              {visible.map((row) =>
-                row.kind === "fold" ? (
-                  <LedgerFoldRow key={row.key} row={row} open={openKeys.has(row.key)} onToggle={() => toggle(row.key)} />
-                ) : (
-                  (() => {
-                    const hits = pkgsForRecord(pkgNames, row.rec);
-                    return (
-                      <LedgerRecordRow
-                        key={row.key}
-                        rec={row.rec}
-                        open={openKeys.has(row.key)}
-                        onToggle={() => toggle(row.key)}
-                        summary={summaries[row.rec.round_id]}
-                        loaded={summLoaded}
-                        exact={hits.exact}
-                        possible={hits.possible}
-                        onOpenReport={onOpenReport}
-                      />
-                    );
-                  })()
-                ),
-              )}
+            <tbody className="divide-y divide-border/60 font-mono text-zinc-400">
+              {ov == null && !error
+                ? Array.from({ length: 5 }, (_, i) => (
+                    <tr key={`placeholder:${i}`}>
+                      <td colSpan={6} className="px-3 py-1.5">
+                        <span aria-hidden className="inline-block h-3 w-full animate-pulse rounded bg-muted" />
+                      </td>
+                    </tr>
+                  ))
+                : visible.map((row) =>
+                    row.kind === "fold" ? (
+                      <LedgerFoldRow key={row.key} row={row} open={openKeys.has(row.key)} onToggle={() => toggle(row.key)} />
+                    ) : (
+                      (() => {
+                        const hits = pkgsForRecord(pkgNames, row.rec);
+                        return (
+                          <LedgerRecordRow
+                            key={row.key}
+                            rec={row.rec}
+                            open={openKeys.has(row.key)}
+                            onToggle={() => toggle(row.key)}
+                            summary={summaries[row.rec.round_id]}
+                            loaded={summLoaded}
+                            summError={summError}
+                            exact={hits.exact}
+                            possible={hits.possible}
+                            onOpenReport={onOpenReport}
+                          />
+                        );
+                      })()
+                    ),
+                  )}
             </tbody>
           </table>
         </div>
+      ) : null}
+      {/* P2-3:汇总读失败就地一行(B2 错误三件套:出了什么 + 下一步) */}
+      {summError && (
+        <p role="alert" className="mt-2 rounded-md border border-red-400/30 bg-red-400/10 px-3 py-2 text-xs text-red-400">
+          {t("ops.ledger.summError")}
+        </p>
       )}
-      {/* 其他记录开关(表尾,裁决 3;缺省关;计数如实,展开后计入节头计数) */}
-      {otherRows.length > 0 && (
+      {/* 其他记录开关(表尾,裁决 3;缺省关;计数如实,展开后计入节头计数;
+          S-4:只在「全部」筛选下可见——其他记录不进任何 chips,带筛选叠加
+          会让计数口径分叉) */}
+      {otherRows.length > 0 && (filter ?? "all") === "all" && (
         <div className="mt-2">
           <button
             type="button"
             aria-expanded={showOther}
             title={t("ops.ledger.otherTitle", { mem: otherCounts.mem, legacy: otherCounts.legacy })}
             onClick={() => setShowOther((v) => !v)}
-            className="h-7 rounded-md border border-zinc-700 px-3 text-xs text-muted-foreground transition-colors hover:text-zinc-300 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+            className="h-7 rounded-md border border-border px-3 text-xs text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             {showOther ? t("ops.ledger.otherHide") : t("ops.ledger.otherShow", { n: otherRows.length })}
           </button>
@@ -609,7 +646,8 @@ export default function OpsPage({ sub, report, view, filter, onSubChange, onRepo
               {/* 票 #148:驾驶舱单卡(状态 chip 内联节头/上一轮结果人话化+原始
                   信封/触发动作同卡)+ 过往轮次表;原独立触发节已并入卡 */}
               <OpsCockpit onGoRulings={goRulings} onUnauthorized={onUnauthorized} />
-              <OpsPastRounds onGoRulings={goRulings} onUnauthorized={onUnauthorized} />
+              {/* P2-4:轮次页传真 onReportChange——「查看报告」打开那一份,不是只跳报告列表 */}
+              <OpsPastRounds onGoRulings={goRulings} onReportChange={onReportChange} onUnauthorized={onUnauthorized} />
             </>
           )}
           {subTab === "pending" && (

@@ -55,16 +55,19 @@ describe("parseAdminUrl", () => {
 });
 
 function RouteProbe() {
-  const { tab, sub, report, view, goTo } = useAdminRoute();
+  const { tab, sub, report, view, filter, goTo } = useAdminRoute();
   return (
     <div>
       <span data-testid="route">{`${tab}/${sub ?? "-"}/${report ?? "-"}/${view ?? "-"}`}</span>
+      {/* P2-6f:filter 单独展示(filter 掺进 route 串会弄歪既有断言) */}
+      <span data-testid="route-filter">{filter ?? "-"}</span>
       <button type="button" onClick={() => goTo("settings", "notify")}>go-settings</button>
       <button type="button" onClick={() => goTo("ops", "archive")}>go-ops-archive</button>
       <button type="button" onClick={() => goTo("ops", "archive", undefined, "2026-12-06-1900-health.md")}>go-report</button>
       <button type="button" onClick={() => goTo("ops", "archive", undefined, "2026-12-06-1900-health.md", "ledger")}>go-report-keep-view</button>
       <button type="button" onClick={() => goTo("ops", "archive", undefined, undefined, "ledger")}>go-ledger</button>
       <button type="button" onClick={() => goTo("ops", "archive", undefined, null, "precedents")}>go-precedents</button>
+      <button type="button" onClick={() => goTo("ops", "archive", undefined, null, "ledger", "failed")}>go-ledger-failed</button>
     </div>
   );
 }
@@ -112,6 +115,24 @@ describe("useAdminRoute", () => {
     // 切回缺省报告:地址清 view 参数
     fireEvent.click(screen.getByRole("button", { name: "go-ops-archive" }));
     expect(window.location.search).toBe("?tab=ops&sub=archive");
+  });
+
+  it("goTo 写出 &filter=(T4;修批 P2-6f):地址含 view=ledger&filter=failed,筛选可分享", () => {
+    render(<RouteProbe />);
+    fireEvent.click(screen.getByRole("button", { name: "go-ledger-failed" }));
+    expect(screen.getByTestId("route").textContent).toBe("ops/archive/-/ledger");
+    expect(screen.getByTestId("route-filter").textContent).toBe("failed");
+    expect(window.location.search).toBe("?tab=ops&sub=archive&view=ledger&filter=failed");
+  });
+
+  it("sameRoute 往返保留 filter(P2-6f):带筛选地址 popstate 回来筛选不丢", () => {
+    render(<RouteProbe />);
+    fireEvent.click(screen.getByRole("button", { name: "go-ledger-failed" }));
+    expect(window.location.search).toBe("?tab=ops&sub=archive&view=ledger&filter=failed");
+    // 模拟后退:浏览器已恢复同一条规范地址(带 filter),popstate 重 parse 后筛选还在
+    window.history.replaceState(null, "", "/admin?tab=ops&sub=archive&view=ledger&filter=failed");
+    act(() => { window.dispatchEvent(new PopStateEvent("popstate")); });
+    expect(screen.getByTestId("route-filter").textContent).toBe("failed");
   });
 
   it("popstate 后回到上一页内容(pushState 的历史可被后退撤销)", () => {

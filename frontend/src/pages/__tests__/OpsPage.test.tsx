@@ -14,6 +14,12 @@ import {
 } from "../../api";
 import overviewSample from "../../__fixtures__/ops-ledger/overview.json";
 
+// 夹具再生命令(P2-7:冻结件重排为一行一条后,原值可随时回算;后端解析器
+// = master 9be29c6d 的 backend/ipdb/_ops_read.py):
+//   cd backend && .venv/bin/python -c "import json; from ipdb._ops_read import \
+//     ledger_overview; print(json.dumps(ledger_overview(open('fixtures/ops_archive_sample_ledger.md').read()), ensure_ascii=False))"
+// 重排 = 纯序列化(每条记录一行,值零改动;refmt 脚本带回读校验后即删)。
+
 // P4 admin 第四 tab「运营」。历史执行大表(档案页第 2 步·T4):数据 =
 // readOpsLedgerRecords 结构化接口(解析/折叠/聚合在后端);样本夹具 =
 // T2 样本台账(backend/fixtures/ops_archive_sample_ledger.md)经后端
@@ -128,6 +134,11 @@ beforeEach(() => {
   vi.mocked(listOpsPackages).mockResolvedValue([]);
   vi.mocked(readOpsPackage).mockResolvedValue("");
   vi.mocked(listOpsPrecedents).mockResolvedValue(["2026-10-18-a-case.md"]);
+});
+
+// P2-6c 用 vi.setSystemTime 钉「月份不取浏览器时钟」——用例后还原,防泄到后续用例
+afterEach(() => {
+  vi.useRealTimers();
 });
 
 // ── 票 #142:二级子 tab 重组 ─────────────────────────────────────────────
@@ -296,7 +307,7 @@ describe("OpsPage — 历史执行大表(T4 样本夹具:计数与筛选)", () =
     expect(await screen.findByRole("link", { name: "History (148)" })).toBeTruthy();
   });
 
-  it("筛选 chips(闭集五个,aria-pressed;样本计数:健康 129 / 发现 16 / 失败 16 / 断路器 3;选中进地址栏回调)", async () => {
+  it("筛选 chips(闭集五个,aria-pressed;样本计数:健康 129 / 发现 16 / 失败 16 / 断路器 3;选中进地址栏回调;选中态不只靠颜色 P2-5/D-14)", async () => {
     vi.mocked(readOpsLedgerRecords).mockResolvedValue(SAMPLE);
     await goHistory();
     const group = screen.getByRole("group", { name: "History filter" });
@@ -306,7 +317,14 @@ describe("OpsPage — 历史执行大表(T4 样本夹具:计数与筛选)", () =
     // 健康 129 = 114 成功 + 5 失败 + 10 启动失败行(含折叠行);发现 16 = 15 + 1 折叠
     fireEvent.click(within(group).getByRole("button", { name: "Health" }));
     expect(screen.getByRole("heading", { name: "History (129)" })).toBeTruthy();
-    expect(within(group).getByRole("button", { name: "Health" })).toHaveAttribute("aria-pressed", "true");
+    const sel = within(group).getByRole("button", { name: "Health" });
+    expect(sel).toHaveAttribute("aria-pressed", "true");
+    // P2-5/D-14:选中态 = emerald 底色之外,还有 Check 图标(aria-hidden)+ 字重
+    expect(sel).toHaveClass("font-medium");
+    expect(sel.querySelector("svg[aria-hidden]")).toBeTruthy();
+    const unsel = within(group).getByRole("button", { name: "All" });
+    expect(unsel).toHaveAttribute("aria-pressed", "false");
+    expect(unsel.querySelector("svg")).toBeNull();
     fireEvent.click(within(group).getByRole("button", { name: "Discover" }));
     expect(screen.getByRole("heading", { name: "History (16)" })).toBeTruthy();
     // 失败 16 = 轮内失败 5 + 折叠 7 组 + 启动单行 4;断路器 3
@@ -320,7 +338,7 @@ describe("OpsPage — 历史执行大表(T4 样本夹具:计数与筛选)", () =
     expect(screen.getByRole("link", { name: "History (148)" })).toBeTruthy();
   });
 
-  it("折叠行:同日同型启动失败 ≥2 折一行「这天失败 N 次」,点开明细逐条带错误码人话(裁决 2;变异①锚)", async () => {
+  it("折叠行:同日同型启动失败 ≥2 折一行「这天失败 N 次」,点开明细逐条带错误码人话(裁决 2;变异①锚;P1-3 人话 title 留原文)", async () => {
     vi.mocked(readOpsLedgerRecords).mockResolvedValue(SAMPLE);
     await goHistory();
     // 10-26 health 折 10 次(infra 8 + model_face 2)——组行(tr,aria-expanded)在,
@@ -328,12 +346,17 @@ describe("OpsPage — 历史执行大表(T4 样本夹具:计数与筛选)", () =
     const foldRow = screen.getByText(/failed to start 10 times/).closest("tr")!;
     expect(foldRow).toHaveAttribute("aria-expanded", "false");
     expect(screen.getAllByText(/failed to start 3 times/).length).toBeGreaterThan(0);
-    // 展开:明细行逐条带错误码人话(10 次 = 8 基础设施 + 2 模型面)
+    // 展开:明细行逐条带错误码人话(10 次 = 8 基础设施 + 2 模型面);
+    // P1-3:人话 span 的 title = 原始行全文,原始行不再并排渲染
     fireEvent.click(foldRow);
     expect(foldRow).toHaveAttribute("aria-expanded", "true");
     const detail = foldRow.nextElementSibling!;
-    expect(within(detail as HTMLElement).getAllByText("infrastructure")).toHaveLength(8);
+    const infra = within(detail as HTMLElement).getAllByText("infrastructure");
+    expect(infra).toHaveLength(8);
     expect(within(detail as HTMLElement).getAllByText("model provider")).toHaveLength(2);
+    for (const el of infra) expect(el).toHaveAttribute("title");
+    expect(infra[0].getAttribute("title")).toMatch(/^\| 2026-10-26 \|/);
+    expect(within(detail as HTMLElement).queryByText(/spawn error_code=/)).toBeNull();
     // 再点收起(相邻还有别的折叠组行,断言明细 tr 消失而非空兄弟)
     fireEvent.click(foldRow);
     expect(foldRow).toHaveAttribute("aria-expanded", "false");
@@ -343,15 +366,20 @@ describe("OpsPage — 历史执行大表(T4 样本夹具:计数与筛选)", () =
   it("断路器行单独一类(裁决 3):断开/再次断开/已恢复 + 通道人话,amber 带文字(D-14;变异②锚)", async () => {
     vi.mocked(readOpsLedgerRecords).mockResolvedValue(SAMPLE);
     await goHistory();
-    expect(screen.getByText("Opened:web read, failed 3 times in a row")).toBeTruthy();
-    expect(screen.getByText("Reopened:web read, failed 1 times in a row")).toBeTruthy();
-    expect(screen.getByText("Recovered:web read")).toBeTruthy();
+    expect(screen.getByText("Opened: web read, 3 consecutive failures")).toBeTruthy();
+    expect(screen.getByText("Reopened: web read, 1 consecutive failures")).toBeTruthy();
+    expect(screen.getByText("Recovered: web read")).toBeTruthy();
     // title = 备注原文(证据不灭失)
     expect(
       screen.getByTitle(
         "breaker_opened channel=web_read code=channel_auth consec=3(OPS_BREAKER_THRESHOLD=3)",
       ),
     ).toBeTruthy();
+    // P1-5:断路器行带的 round_id 是关联轮的——耗时列「—」+ title 指回关联轮,
+    // 不串关联轮的数据(SAMPLE 三条断路器行各带自己的关联轮 ID)
+    expect(
+      screen.getAllByTitle(/Breaker event; related round 2026-12-0[345]-0500-discover/),
+    ).toHaveLength(3);
   });
 
   it("结果列状态词与错误码人话映射(D-05;变异③锚):失败 destructive + 人话,title 原文;预算拒跑 → 本月预算到顶", async () => {
@@ -359,12 +387,87 @@ describe("OpsPage — 历史执行大表(T4 样本夹具:计数与筛选)", () =
       records: [
         rec({ line_no: 1, kind: "round_failed", event: "round_failed", round_type: "health", round_id: "2026-11-27-0300-health", start_hhmm: "0300", error_code: "model_face", usage: { in: "982", out: "288", total: "1270", cost: "0.00029130" }, note_raw: "pipeline-failed:2026-11-27-0300-health error_code=model_face" }),
         rec({ line_no: 2, kind: "spawn_failed", event: "spawn_error", round_type: "health", date: "2026-12-02", error_code: "budget_monthly", note_raw: "spawn error_code=budget_monthly" }),
+        // P2-2:无 error_code 的启动失败(spawn 拒跑给空串)显「失败」,不再落「未识别」
+        rec({ line_no: 3, kind: "spawn_failed", event: "spawn_error", round_type: "health", date: "2026-12-03", error_code: "", note_raw: "spawn 拒跑" }),
       ],
     }));
     await goHistory();
     expect(screen.getByText("Failed: model provider")).toBeTruthy();
     expect(screen.getByTitle("pipeline-failed:2026-11-27-0300-health error_code=model_face")).toBeTruthy();
     expect(screen.getByText("Failed: monthly budget reached")).toBeTruthy();
+    // 无码启动失败显「失败」(P2-2):结果格 span 文本逐字(用 title 定格区分 chips 的「Failed」钮)
+    expect(within(screen.getByTitle("spawn 拒跑") as HTMLElement).getByText("Failed")).toBeTruthy();
+  });
+
+  it("结果列其余分支(P2-2):内存峰值「峰值 N MB」/ 未破纪录 emerald;早期直跑「完成」title 整行;系统留痕「—」带 title;「未知」改「未识别」", async () => {
+    vi.mocked(readOpsLedgerRecords).mockResolvedValue(ovFix({
+      records: [],
+      other_records: [
+        rec({ line_no: 1, kind: "memory_peak", event: "memory_peak", date: "2026-12-04", round_type: "health", note_raw: "memory_peak_bytes=470687744" }),
+        rec({ line_no: 2, kind: "memory_peak", event: "memory_peak_unchanged", date: "2026-12-04", round_type: "health", note_raw: "memory_peak_bytes=713728000(=轮始基线 713728000,容器累计高水位,轮内未破)" }),
+        rec({ line_no: 3, kind: "legacy_direct", event: "legacy_direct", date: "2026-10-23", round_type: "health", model_label: "glm-5.3-flash", note_raw: "tools=1 sdk=pi-agent-core", raw: "| 2026-10-23 | health | glm-5.3-flash | tools=1 sdk=pi-agent-core |" }),
+        rec({ line_no: 4, kind: "system_note", event: "boot_scan", date: "2026-12-04", round_type: "", note_raw: "boot 扫描:孤儿轮次已恢复" }),
+        rec({ line_no: 5, kind: "unknown", event: "unknown", date: "2026-12-04", round_type: "", note_raw: "看不懂的一行" }),
+      ],
+    }));
+    await goHistory();
+    const toggle = screen.getByRole("button", { name: "Show other records (5)" });
+    fireEvent.click(toggle);
+    // 新峰值:人话 MB 换算(470687744 B ≈ 449 MB),title = 备注原文
+    const peak = screen.getByText("Peak 449 MB");
+    expect(peak.closest("td")).toHaveAttribute("title", "memory_peak_bytes=470687744");
+    // 未破纪录 = 好消息,emerald 点(同 Done);文字照显
+    expect(screen.getByText("No new peak")).toBeTruthy();
+    // 早期直跑 emerald「完成」,title = 整行原文(用量证据住在原文里)
+    const done = screen.getByText("Done");
+    expect(done.closest("td")).toHaveAttribute("title", "| 2026-10-23 | health | glm-5.3-flash | tools=1 sdk=pi-agent-core |");
+    // 系统留痕:「—」带 title(证据不灭失,不冒充正常)
+    expect(screen.getByTitle("boot 扫描:孤儿轮次已恢复").textContent).toBe("—");
+    // 兜底词收窄:「未识别」(修批 P2-2;类型列 + 结果列两处),不再是「未知」
+    expect(screen.getAllByText("Unrecognized")).toHaveLength(2);
+    expect(screen.queryByText("Unknown")).toBeNull();
+  });
+
+  it("行内钮不吃行的开合(P1-6):焦点在「查看报告」上按 Enter/点击都不开合详情", async () => {
+    vi.mocked(readOpsLedgerRecords).mockResolvedValue(ovFix({
+      records: [rec({ line_no: 1, date: "2026-12-05", round_id: "2026-12-05-1900-health", start_hhmm: "1900" })],
+    }));
+    vi.mocked(listOpsPackages).mockResolvedValue([
+      { name: "2026-12-05-1900-health.md", size: 8192, modified: "2026-12-05T19:00:20Z" },
+    ]);
+    await goHistory();
+    const btn = await screen.findByRole("button", { name: "View report" });
+    const row = btn.closest("tr")!;
+    expect(row).toHaveAttribute("aria-expanded", "false");
+    fireEvent.keyDown(btn, { key: "Enter" });
+    expect(row).toHaveAttribute("aria-expanded", "false");
+    // 点行内非交互位置(td 文字)仍开合(行可点面 = 整行减去交互件)
+    fireEvent.click(row.querySelector("td")!);
+    expect(row).toHaveAttribute("aria-expanded", "true");
+    fireEvent.click(row.querySelector("td")!);
+    expect(row).toHaveAttribute("aria-expanded", "false");
+    // 点击 = 开报告(深链导航),也不该顺手把行翻开(整块替换即证行未开)
+    fireEvent.click(btn);
+    await waitFor(() => expect(screen.getByRole("button", { name: /← Back to reports/ })).toBeTruthy());
+  });
+
+  it("非「全部」筛选下隐藏「其他记录」开关(S-4):其他记录不进 chips,带筛选叠加会让计数口径分叉", async () => {
+    vi.mocked(readOpsLedgerRecords).mockResolvedValue(SAMPLE);
+    renderOps({}, { initSub: "archive", initView: "ledger", initFilter: "breaker" });
+    await screen.findByRole("heading", { name: "History (3)" });
+    expect(screen.queryByRole("button", { name: /Show other records/ })).toBeNull();
+  });
+
+  it("记录未回时 5 行占位(S-8/G-12):接口悬着不留白,骨架行在场;回来后真行替换", async () => {
+    let resolveOv!: (v: ReturnType<typeof ovFix>) => void;
+    vi.mocked(readOpsLedgerRecords).mockReturnValue(
+      new Promise((res) => { resolveOv = res as never; }),
+    );
+    renderOps({}, { initSub: "archive", initView: "ledger" });
+    await waitFor(() => expect(document.querySelectorAll("tbody tr")).toHaveLength(5));
+    expect(document.querySelector("tbody td .animate-pulse")).toBeTruthy();
+    resolveOv(SAMPLE);
+    await screen.findByRole("heading", { name: "History (148)" });
   });
 
   it("报告列三情形(设计 §1 第 4 条):新名精确 / 旧名三段重排 / 早期同日同型「可能的报告」;挂不上 — 带 title", async () => {
@@ -393,12 +496,12 @@ describe("OpsPage — 历史执行大表(T4 样本夹具:计数与筛选)", () =
     await waitFor(() => expect(screen.getByRole("button", { name: /← Back to reports/ })).toBeTruthy());
   });
 
-  it("耗时列(裁决 1):汇总回来前骨架;回来后各步人话 + title 墙钟;无记录 — 带 title;成本列原样 + title 用量原文", async () => {
+  it("耗时列(裁决 1):汇总回来前骨架;回来后各步人话 + title 精确 ms·墙钟(S-7);断路器行不串关联轮(P1-5);成本人话值 + title 精确值·用量原文(P1-4);时间列冒号(P1-1)", async () => {
     vi.mocked(readOpsLedgerRecords).mockResolvedValue(ovFix({
       records: [
         rec({ line_no: 1, date: "2026-12-05", round_id: "2026-12-05-1900-health", start_hhmm: "1900", usage: { in: "8765", out: "689", total: "9454", cost: "0.00165925" } }),
         rec({ line_no: 2, date: "2026-12-05", round_id: "2026-12-05-0500-discover", start_hhmm: "0500" }),
-        rec({ line_no: 3, date: "2026-12-05", kind: "breaker", event: "breaker_opened", round_type: "", round_id: "2026-12-05-0500-discover", channel: "web_read", breaker_code: "channel_auth", consec: 3, threshold: 3, note_raw: "breaker_opened channel=web_read" }),
+        rec({ line_no: 3, date: "2026-12-05", kind: "breaker", event: "breaker_opened", round_type: "", round_id: "2026-12-05-0500-discover", start_hhmm: "0500", channel: "web_read", breaker_code: "channel_auth", consec: 3, threshold: 3, note_raw: "breaker_opened channel=web_read" }),
       ],
     }));
     // 汇总先悬着:骨架占位可断言(不把「还没到」显示成「没有」,G-12)
@@ -410,18 +513,59 @@ describe("OpsPage — 历史执行大表(T4 样本夹具:计数与筛选)", () =
           steps_s: 61.3, wall_s: 79.5, model_calls: 12, cost: 0.00165925,
           status: "done", stage: null, error_code: null,
           started_at: null, updated_at: null, has_budget: true,
+          steps: null, monthly: null,
+        },
+        // P1-5:关联轮的汇总有数,断路器行也不许串——同一 ID 的真轮次行照显
+        "2026-12-05-0500-discover": {
+          steps_s: 30, wall_s: null, model_calls: null, cost: null,
+          status: "done", stage: null, error_code: null,
+          started_at: null, updated_at: null, has_budget: false,
+          steps: null, monthly: null,
         },
     });
     // 重拉(刷新钮)走同一 mock
     fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
     expect(await screen.findByText("1 min 01 s")).toBeTruthy();
     const durCell = screen.getByText("1 min 01 s").closest("td")!;
-    expect(durCell).toHaveAttribute("title", "Wall clock 79.5 s (incl. startup)");
-    // 目录不在的第二行:汇总无该项 → — 带「没有耗时记录」
-    expect(screen.getAllByTitle("No duration record for this round").length).toBeGreaterThan(0);
-    // 成本列:台账 cost 段原样(8 位小数不加工),title = 用量串原文(G-04)
-    const costCell = screen.getByText("0.00165925").closest("td")!;
-    expect(costCell).toHaveAttribute("title", "in=8765 out=689 total=9454 cost=0.00165925");
+    // S-7:显示值精确 ms 进 title;有墙钟再拼墙钟原文
+    expect(durCell).toHaveAttribute("title", "61300 ms · Wall clock 79.5 s (incl. startup)");
+    // P1-1:时间列 HHMM 加冒号(格内另有 S-16 sr-only 可及名,断尾部)
+    expect(screen.getByTitle("2026-12-05 · 2026-12-05-1900-health").textContent).toMatch(/12-05 19:00$/);
+    // 同一 round_id:真轮次行显 30 s,断路器行「—」带关联轮 title(P1-5)
+    expect(screen.getByText("30 s")).toBeTruthy();
+    const breakerDur = screen.getByTitle("Breaker event; related round 2026-12-05-0500-discover");
+    expect(breakerDur.textContent).toBe("—");
+    const breakerRow = breakerDur.closest("tr")!;
+    // P1-5 主会话裁:断路器行时间列只留日期、报告列「—」(轮次自己的行已有那份证据)
+    expect(within(breakerRow as HTMLElement).getByRole("cell", { name: /12-05/ })).toBeTruthy();
+    expect(within(breakerRow as HTMLElement).queryByRole("button")).toBeNull();
+    // 成本列(P1-4):人话值 4 位小数(与报告同一套 cnyHuman),title = 精确值 · 用量串原文
+    const costCell = screen.getByText("¥0.0017").closest("td")!;
+    expect(costCell).toHaveAttribute("title", "¥0.00165925 · in=8765 out=689 total=9454 cost=0.00165925");
+  });
+
+  it("汇总读失败(P2-3):耗时格 title 换「重试」,表下 role=alert;不再冒充「没有耗时记录」", async () => {
+    vi.mocked(readOpsLedgerRecords).mockResolvedValue(ovFix({
+      records: [rec({ line_no: 1, date: "2026-12-05", round_id: "2026-12-05-1900-health", start_hhmm: "1900" })],
+    }));
+    vi.mocked(readOpsRoundsSummary).mockRejectedValue(new Error("boom"));
+    await goHistory();
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    expect(screen.getByRole("alert").textContent).toMatch(/click Refresh to retry/);
+    expect(screen.getByTitle("Failed to load durations; click Refresh to retry")).toBeTruthy();
+    expect(screen.queryByTitle("No duration record for this round")).toBeNull();
+  });
+
+  it("轮次目录不在:耗时 — 带肯定句 title;细节「没有留下轮次记录」独立句(S-17)", async () => {
+    vi.mocked(readOpsLedgerRecords).mockResolvedValue(ovFix({
+      records: [rec({ line_no: 1, date: "2026-12-05", round_id: "2026-12-05-1900-health", start_hhmm: "1900" })],
+    }));
+    await goHistory();
+    await waitFor(() => expect(screen.getAllByTitle("No duration record for this round").length).toBeGreaterThan(0));
+    const row = screen.getByTitle(/2026-12-05 · 2026-12-05-1900-health/).closest("tr")!;
+    fireEvent.click(row);
+    const detail = row.nextElementSibling!;
+    expect(within(detail as HTMLElement).getByText("No round directory was left behind")).toBeTruthy();
   });
 
   it("展开成功轮细节:轮次 ID/模型面/用量/墙钟/各步用时/模型调用 + 原始行(aria-expanded;Enter 可开)", async () => {
@@ -439,6 +583,12 @@ describe("OpsPage — 历史执行大表(T4 样本夹具:计数与筛选)", () =
           steps_s: 61.3, wall_s: 79.5, model_calls: 12, cost: 0.00165925,
           status: "done", stage: null, error_code: null,
           started_at: "2026-12-05T19:00:20Z", updated_at: "2026-12-05T19:01:39Z", has_budget: true,
+          // P2-1:T2 给的逐步时序与月度准入,细节真用上
+          steps: [
+            { name: "TRIAGE", dur_ms: 12000 },
+            { name: "VERIFY", dur_ms: 49300 },
+          ],
+          monthly: { spend: 0.044, cap: 30 },
         },
     });
     await goHistory();
@@ -452,6 +602,37 @@ describe("OpsPage — 历史执行大表(T4 样本夹具:计数与筛选)", () =
     expect(within(detail as HTMLElement).getByText("79.5 s")).toBeTruthy(); // 墙钟
     expect(within(detail as HTMLElement).getByText("12")).toBeTruthy(); // 模型调用
     expect(within(detail as HTMLElement).getByText(/tools=13/)).toBeTruthy(); // 原始行
+    // P2-1:各步用时逐步列(TRIAGE 12 s / VERIFY 49 s);月度准入复用报告页词
+    expect(within(detail as HTMLElement).getByText("TRIAGE")).toBeTruthy();
+    expect(within(detail as HTMLElement).getByText("12 s")).toBeTruthy();
+    expect(within(detail as HTMLElement).getByText("VERIFY")).toBeTruthy();
+    expect(within(detail as HTMLElement).getByText("49 s")).toBeTruthy();
+    expect(within(detail as HTMLElement).getByText("¥0.044 of ¥30")).toBeTruthy();
+  });
+
+  it("展开失败轮细节(P2-1):status / 错误码人话 / 开始·更新时间(faulted 词经 codeHuman 出口)", async () => {
+    vi.mocked(readOpsLedgerRecords).mockResolvedValue(ovFix({
+      records: [
+        rec({ line_no: 1, kind: "round_failed", event: "round_failed", date: "2026-11-27", round_type: "health", round_id: "2026-11-27-0300-health", start_hhmm: "0300", error_code: "model_face", note_raw: "pipeline-failed:2026-11-27-0300-health error_code=model_face" }),
+      ],
+    }));
+    vi.mocked(readOpsRoundsSummary).mockResolvedValue({
+        "2026-11-27-0300-health": {
+          steps_s: 42, wall_s: null, model_calls: null, cost: null,
+          status: "failed", stage: "VERIFY", error_code: "model_face",
+          started_at: "2026-11-27T03:00:00Z", updated_at: "2026-11-27T03:00:42Z", has_budget: false,
+          steps: null, monthly: null,
+        },
+    });
+    await goHistory();
+    await screen.findByTitle(/2026-11-27 · 2026-11-27-0300-health/);
+    const tr = screen.getByTitle(/2026-11-27 · 2026-11-27-0300-health/).closest("tr")!;
+    fireEvent.click(tr);
+    const detail = tr.nextElementSibling!;
+    expect(within(detail as HTMLElement).getByText("failed")).toBeTruthy(); // status
+    expect(within(detail as HTMLElement).getByText("model provider")).toBeTruthy(); // 错误码人话
+    expect(within(detail as HTMLElement).getByText("2026-11-27T03:00:00Z")).toBeTruthy(); // 开始
+    expect(within(detail as HTMLElement).getByText("2026-11-27T03:00:42Z")).toBeTruthy(); // 更新
   });
 
   it("格式损坏行:结果照判出显示 +「格式损坏」小标签;断表行的原文不灭失(T1 遗产)", async () => {
@@ -464,23 +645,29 @@ describe("OpsPage — 历史执行大表(T4 样本夹具:计数与筛选)", () =
     expect(within(tr as HTMLElement).getByText("Failed: infrastructure")).toBeTruthy();
   });
 
-  it("整表零「\\|」字面量(T1 评审 S-8 验收):转义只在写口,显示层不出现", async () => {
-    vi.mocked(readOpsLedgerRecords).mockResolvedValue(SAMPLE);
+  it("整表零「\\|」字面量(T1 评审 S-8 验收;P2-6a 重写:真逐行点开再查,并带一条含「 | 」的人造记录)", async () => {
+    vi.mocked(readOpsLedgerRecords).mockResolvedValue(ovFix({
+      records: [
+        ...SAMPLE.records,
+        rec({ line_no: 99999, date: "2026-12-06", round_id: "2026-12-06-1900-health", start_hhmm: "1900", note_raw: "pipe | test", raw: "| 2026-12-06 | row | with | pipes |" }),
+      ],
+    }));
     await goHistory();
-    // 展开所有行后再查(原文 raw 在细节块里逐字呈现)
+    // 逐行真点开(旧版选择器在每行后代里找 aria-expanded,一行都没开,空转绿)
     const table = screen.getByRole("table");
-    for (const row of within(table).getAllByRole("row")) {
-      const btn = row.querySelector("button[aria-expanded], tr[aria-expanded]");
-      if (btn) fireEvent.click(row);
-    }
+    const expandables = within(table).getAllByRole("row").filter((r) => r.hasAttribute("aria-expanded"));
+    expect(expandables.length).toBeGreaterThan(0);
+    for (const row of expandables) fireEvent.click(row);
+    // 原文 raw 在细节块里逐字呈现(证据不灭失);转义「\\|」不出现在显示层
+    expect(screen.getByText("| 2026-12-06 | row | with | pipes |")).toBeTruthy();
     expect(screen.queryByText(/\\\|/)).toBeNull();
   });
 
-  it("摘要行(表头下一行):本月 N 轮、失败 M 次、断路器 K 次,零值写 0(裁决 6 只数真轮次)", async () => {
+  it("摘要行(P2-6c/S-6):月份取最新记录所在月,不取浏览器时钟;三个数写死(样本 2026-12:25 轮 / 3 败 / 3 断)", async () => {
+    vi.setSystemTime(new Date("2027-05-10T00:00:00Z")); // 若取浏览器月份则 2027-05 无月键 → 0,用例红;轮次 = ok+failed+spawn+cancelled = 25
     vi.mocked(readOpsLedgerRecords).mockResolvedValue(SAMPLE);
     await goHistory();
-    // 样本 12 月:成功(0300/0500/0500/1100/1900/1930+…)按聚合算;断路器 3
-    expect(screen.getByText(/This month: \d+ rounds · \d+ failed · 3 breaker/)).toBeTruthy();
+    expect(screen.getByText("This month: 25 rounds · 3 failed · 3 breaker")).toBeTruthy();
   });
 
   it("其他记录开关(表尾,缺省关):打开后 +92 行计数如实(裁决 3;内存峰值/早期直跑)", async () => {
@@ -591,6 +778,13 @@ describe("OpsPage — 档案面修约(票 #149)", () => {
     const plain = within(list).getByRole("button", { name: /notes-plain\.md/ });
     expect(within(plain).queryByTitle(/\d{4}-\d{2}-\d{2}/)).toBeNull();
   });
+
+  it("判例库页顶一句(#742;修批 P2-6b 加回):消费方与配额一次说明(ops.prec.note)", async () => {
+    renderOps();
+    goSubTab("Archive");
+    goArchiveView("Precedents");
+    expect(await screen.findByText(/≤3 per hypothesis, ≤8 in the report phase/)).toBeTruthy();
+  });
 });
 
 // ── 票 #142:过去轮次(裁决 7 重写:结构化接口 + 共用行组件)──────────────
@@ -613,7 +807,7 @@ describe("OpsPage — 过去轮次(T4 重写)", () => {
     expect(screen.queryByTitle(/2026-10-20/)).toBeNull();
   });
 
-  it("报告列:轮次 ID 精确挂包(新名逐字/旧名重排),点包按钮 → 档案报告区", async () => {
+  it("报告列:轮次 ID 精确挂包(新名逐字/旧名重排),点包按钮真开那一份(P2-4:轮次页传真 onReportChange → ?report= 深链)", async () => {
     vi.mocked(readOpsLedgerRecords).mockResolvedValue(ovFix({
       records: [rec({ line_no: 1, date: "2026-12-05", round_id: "2026-12-05-1900-health", start_hhmm: "1900" })],
     }));
@@ -622,7 +816,27 @@ describe("OpsPage — 过去轮次(T4 重写)", () => {
     ]);
     renderOps();
     fireEvent.click(await screen.findByRole("button", { name: "View report" }));
-    expect(screen.getByRole("heading", { name: /^Reports( \(\d+\))?$/ })).toBeTruthy();
+    // 原只跳报告列表;P2-4 后 = 报告详情真打开(返回钮在场;节头「Reports」
+    // 详情态也挂——OpsPackagesSection SectionHead 恒在,不算回到列表的证据面)
+    await waitFor(() => expect(screen.getByRole("button", { name: /← Back to reports/ })).toBeTruthy());
+  });
+
+  it("样本 + 全量包名(P1-2):orphanPkgs 关联面含 other_records——早期直跑包挂得上,孤儿折叠行不出现", async () => {
+    vi.mocked(readOpsLedgerRecords).mockResolvedValue(SAMPLE);
+    // 台账里每个轮次 ID + 每条早期直跑行都能生成一个包名(pkgsForRecord 应全挂上)
+    const samplePkgs = [
+      ...new Set(SAMPLE.records.filter((r) => r.round_id).map((r) => `${r.round_id}.md`)),
+      ...SAMPLE.other_records
+        .filter((r) => r.kind === "legacy_direct")
+        .map((r) => `${r.date}-${r.round_type}-0304.md`),
+    ];
+    expect(samplePkgs.length).toBeGreaterThanOrEqual(61); // 评审样本口径:61 个存量包
+    vi.mocked(listOpsPackages).mockResolvedValue(
+      samplePkgs.map((name) => ({ name, size: 1024, modified: "2026-12-05T19:00:20Z" })),
+    );
+    renderOps();
+    await screen.findByRole("heading", { name: /Past rounds/ });
+    expect(screen.queryByRole("button", { name: /unrecorded round package/ })).toBeNull();
   });
 
   it("无台账行的包不灭失:折一行「点开看」,展开后逐行全出(#742)", async () => {

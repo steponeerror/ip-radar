@@ -910,6 +910,10 @@ export async function readOpsLedgerRecords(): Promise<OpsLedgerOverview> {
 // 后端上限 100 个 ID,前端分批)。键 = 轮次 ID,缺目录/缺文件回空项非 404。
 export interface OpsRoundSummary {
   steps_s: number | null;
+  /** 逐步时序(修批 P2-1:后端 OpsRoundStepOut 形;无 dur_ms 证据 = 原 null 不编)。 */
+  steps: Array<{ name: string | null; dur_ms: number | null }> | null;
+  /** 本月花费 / 上限(后端取 state.json monthly_admission;缺 = null)。 */
+  monthly: { spend: number | null; cap: number | null } | null;
   wall_s: number | null;
   model_calls: number | null;
   cost: number | null;

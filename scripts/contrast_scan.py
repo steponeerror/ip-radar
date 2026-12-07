@@ -390,7 +390,11 @@ API_ROUTES = {  # 键 = /api 后的路径段(与 handle_api 的 path 口径一�
             "steps_s": 61.3, "wall_s": 79.5, "model_calls": 12, "cost": 0.00165925,
             "status": "done", "stage": None, "error_code": None,
             "started_at": "2026-12-05T19:00:20+00:00", "updated_at": "2026-12-05T19:01:39+00:00",
-            "has_budget": True}}},
+            "has_budget": True,
+            # 修批 S-12/P2-1:逐步时序与月度准入进细节态,门扫得到
+            "steps": [{"name": "TRIAGE", "dur_ms": 12000}, {"name": "VERIFY", "dur_ms": 49300}],
+            "monthly": {"spend": 0.04411439, "cap": 30},
+        }}},
 }
 
 # 与 backend/ipdb/_stream.py 事件面同形:start/row/done(api.ts readStream 消费)
@@ -959,8 +963,38 @@ def main():
                               "——页面未就绪,门结果不可信")
                         ctx.close()
                         return 3
-                    absorb(scan_page(page, f"ops-archive-ledger@{width}", theme))
+                    # S-12 修批:基态先扫存叶子数,再展开首行(最新 = round_ok 行,
+                    # 夹具 /ops/packages 里带同名包 → 细节态里「查看报告」钮与
+                    # 逐步用时/月度准入(修批 P2-1 新字段落进扫描面)都进门。
+                    res_ledger = scan_page(page, f"ops-archive-ledger@{width}", theme)
+                    absorb(res_ledger)
+                    ledger_base_leaves = res_ledger[3]
                     archive_scans += 1
+                    for _ in range(10):
+                        if page.locator("tr[aria-expanded]").first.is_visible():
+                            break
+                        page.wait_for_timeout(300)
+                    page.locator("tr[aria-expanded]").first.click()
+                    for _ in range(10):
+                        body_now = page.inner_text("body")
+                        if "原始行" in body_now and "查看报告" in body_now:
+                            break
+                        page.wait_for_timeout(300)
+                    body_now = page.inner_text("body")
+                    if "原始行" not in body_now or "查看报告" not in body_now:
+                        print("exit 3:历史执行细节态自检失败(展开行后原始行/查看报告不在屏)"
+                              "——页面未就绪,门结果不可信")
+                        ctx.close()
+                        return 3
+                    res_ledger_detail = scan_page(page, f"ops-archive-ledger-detail@{width}", theme)
+                    absorb(res_ledger_detail)
+                    archive_scans += 1
+                    # S-9 同款第二道自检:叶子数须真多于基态,才证明细节文字进了扫描面
+                    if res_ledger_detail[3] <= ledger_base_leaves:
+                        print(f"exit 3:历史执行细节态叶子数({res_ledger_detail[3]})未多于"
+                              f"基态({ledger_base_leaves})——细节文字没进扫描面,门结果不可信")
+                        ctx.close()
+                        return 3
                     if width == 1440:
                         hover(page, f"ops-archive-ledger@{width}", theme)
                     ctx.close()
@@ -1005,7 +1039,7 @@ def main():
               f"标签格 [{g['tagsLeft']:.1f}, {g['tagsRight']:.1f}]")
     print(f"对比度门通过:六态 × 深浅 × {VIEWPORTS[0]}/{VIEWPORTS[1]} 两档 = {scans} 次扫描"
           f"(含过期态 {stale_scans} 次,仅 768 档;演示横幅态 {demo_scans} 次,仅 1440 档;"
-          f"清除确认框态 {confirm_scans} 次,#886 修批 P2-2;档案列表 / 详情 / 门面板 / 历史执行大表态 {archive_scans} 次,档案页第 1、2 步)、"
+          f"清除确认框态 {confirm_scans} 次,#886 修批 P2-2;档案列表 / 详情 / 门面板 / 历史执行大表与细节态 {archive_scans} 次,档案页第 1、2 步)、"
           f"{total_leaves} 个文本叶子;悬停 {hover_checked} 个元素(仅 1440 档,含各轮金丝雀钮;"
           f"跳过 {sum(hover_skips.values())} 条:禁用 {hover_skips['disabled']} / "
           f"不可达 {hover_skips['hidden']} / 全透明 {hover_skips['transparent']} / "

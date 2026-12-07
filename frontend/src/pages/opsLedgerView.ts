@@ -15,17 +15,20 @@ export type LedgerDisplayRow =
   | { key: string; kind: "record"; rec: OpsLedgerRecord }
   | { key: string; kind: "fold"; fold: OpsLedgerFoldGroup; members: OpsLedgerRecord[] };
 
-// 真轮次行类(裁决 6「只数真轮次」同口径):启动失败行没有轮次 ID/时刻,
-// 轮次页(过去轮次)不收;历史执行页全收。
+// 真轮次行类(裁决 6「只数真轮次」口径 = round_ok/round_failed/cancelled):
+// 启动失败行没有轮次 ID/时刻,轮次页(过去轮次)不收;历史执行页全收。
+// 修批 S-9 明确:驾驶舱兜底「上一轮」与两页的汇总拉取 IDs 同按本表把关
+// (排除断路器 / 内存峰值 / 系统留痕 / unknown——它们不是轮次,不该串数据)。
 // 六列列键(两页共用;列头词条 = ops.col.*,列头逐字一致由共用行组件保证;
 // 住数据模块——组件文件只出组件,react-refresh/only-export-components)。
 export const LEDGER_TABLE_COLS = ["time", "type", "result", "duration", "cost", "report"] as const;
 
 export const ROUND_KINDS = ["round_ok", "round_failed", "cancelled"] as const;
 
-// 展示行装配:文件序 = 旧在前(lib.sh 追加写),渲染翻序新在前(先按日期倒序、
-// 同日按行号倒序——行号 = 写入顺序,是对每行都存在的全序,设计 §2.2 排序);
-// 被折行从主表收走,折叠组锚在其最新成员的位置(新在前时组出现在当天最新处)。
+// 展示行装配(S-1 注释如实):实现 = 文件序倒序(行号倒序,单一定义);旧在前
+// ⇔ 时间序依赖台账 append-only(lib.sh 追加写),设计 §2.2 的「日期倒序」与它
+// 等价——等价性来自写口约束,不在前端再排序。被折行从主表收走,折叠组锚在
+// 其最新成员的位置(新在前时组出现在当天最新处)。
 export function buildLedgerRows(
   records: OpsLedgerRecord[],
   foldGroups: OpsLedgerFoldGroup[],
@@ -55,8 +58,9 @@ export function buildLedgerRows(
 }
 
 // 筛选(设计 §2.5):健康轮/发现轮 = 该轮型的所有轮次行(成败都算,含折叠);
-// 失败 = round_failed + spawn_failed + cancelled(不分轮型,折叠行也在);
-// 断路器 = breaker。其他记录不进任何 chips(表尾开关,裁决 3)。
+// 失败 = round_failed + spawn_failed(修批 S-5 裁:取消不算失败——摘要行与
+// 「失败」chip 同口径,取消行只在「全部」可见;折叠行也在);断路器 = breaker。
+// 其他记录不进任何 chips(表尾开关,裁决 3)。
 export function applyLedgerFilter(rows: LedgerDisplayRow[], filter: LedgerFilterId): LedgerDisplayRow[] {
   if (filter === "all") return rows;
   return rows.filter((row) => {
@@ -65,7 +69,7 @@ export function applyLedgerFilter(rows: LedgerDisplayRow[], filter: LedgerFilter
       return (filter === "health" || filter === "discover") && row.fold.round_type === filter;
     }
     const k = row.rec.kind;
-    if (filter === "failed") return k === "round_failed" || k === "spawn_failed" || k === "cancelled";
+    if (filter === "failed") return k === "round_failed" || k === "spawn_failed"; // S-5:取消不算失败
     if (filter === "breaker") return k === "breaker";
     return (
       (filter === "health" || filter === "discover") &&
@@ -76,7 +80,14 @@ export function applyLedgerFilter(rows: LedgerDisplayRow[], filter: LedgerFilter
 }
 
 // 汇总接口分批拉(>100 个轮次 ID 拆多请求,后端 /api/ops/rounds/summary
-// 单请求上限 100,422 保护);已收尾轮次后端有 mtime 缓存,稳态每轮只读一次盘。
+// 单请求上限 100,422 保护;P2-6d 用例钉分批);已收尾轮次后端有 mtime 缓存,
+// 稳态每轮只读一次盘。
+
+// 时间列冒号(P1-1):后端 _ops_read.py:258「ID 里的 HHMM 原样,展示层再加
+// 冒号」——设计 §2.5 形「12-05 19:00」。非 4 位(空/异常)原样返回不猜。
+export function fmtHHMM(hhmm: string): string {
+  return /^\d{4}$/.test(hhmm) ? `${hhmm.slice(0, 2)}:${hhmm.slice(2)}` : hhmm;
+}
 export async function fetchSummaries(ids: string[]): Promise<Record<string, OpsRoundSummary>> {
   const out: Record<string, OpsRoundSummary> = {};
   for (let i = 0; i < ids.length; i += ROUND_FETCH_CHUNK) {
@@ -112,9 +123,10 @@ export function pkgsForRecord(
   return { exact: [], possible: [] };
 }
 
-// 孤儿包 = 台账全量都挂不上的包(失败先于记账等)——关联对全量 records 算,
-// 不只对可见窗口(票 #742 教训:窗口外行的包不是孤儿);possible(早期同日
-// 同型)也算挂上(宁少算:不误判孤儿)。
+// 孤儿包 = 台账全量都挂不上的包(失败先于记账等)——关联对全量台账算:
+// 主表 records + other_records(P1-2:早期直跑行住在 other_records,只扫
+// records 会把早期包误判孤儿);possible(早期同日同型)也算挂上(宁少算:
+// 不误判孤儿)。
 export function orphanPkgs(pkgNames: string[], records: OpsLedgerRecord[]): string[] {
   const matched = new Set<string>();
   for (const rec of records) {
