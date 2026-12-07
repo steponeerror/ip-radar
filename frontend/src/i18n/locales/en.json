@@ -639,7 +639,7 @@
   "ops.report.usageVals": "in {i} · out {o} · total {n}",
   "ops.report.cost": "Cost",
   "ops.report.monthly": "Spent this month",
-  "ops.report.monthlyVals": "spent ¥{spent} of ¥{cap}",
+  "ops.report.monthlyVals": "¥{spent} of ¥{cap}",
   "ops.report.steps": "What this round did",
   "ops.report.readings": "Findings",
   "ops.report.raw": "Raw record ({n} lines)",

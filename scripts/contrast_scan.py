@@ -821,10 +821,11 @@ def main():
                               "&report=2026-12-05-1900-health.md" % PORT,
                               wait_until="domcontentloaded", timeout=45000)
                     for _ in range(20):
-                        if "这轮有 1 道门没过" in page.inner_text("body"):
+                        # 自检句随修批后夹具改失败档(P1-3):标题/结论句「有门红:G_PROBE」
+                        if "有门红:G_PROBE" in page.inner_text("body"):
                             break
                         page.wait_for_timeout(500)
-                    if "这轮有 1 道门没过" not in page.inner_text("body"):
+                    if "有门红:G_PROBE" not in page.inner_text("body"):
                         print("exit 3:报告详情态自检失败(夹具报告三档结论句不在屏)"
                               "——页面未就绪,门结果不可信")
                         ctx.close()

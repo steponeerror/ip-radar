@@ -259,7 +259,7 @@ describe("OpsPackagesSection — 详情(新格式,spec report-content-spec.md)",
     expect(screen.getByText("in 8765 · out 689 · total 9454")).toBeTruthy();
     expect(screen.getByText("¥0.0017")).toBeTruthy();
     expect(screen.getByTitle("¥0.00165925")).toBeTruthy();
-    expect(screen.getByText("spent ¥0.037 of ¥30")).toBeTruthy();
+    expect(screen.getByText("¥0.037 of ¥30")).toBeTruthy();
     expect(container).toBeTruthy(); // renderSection 返回面保持可用
   });
 

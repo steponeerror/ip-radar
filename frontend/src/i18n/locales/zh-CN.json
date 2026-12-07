@@ -639,7 +639,7 @@
   "ops.report.usageVals": "输入 {i} · 输出 {o} · 计 {n}",
   "ops.report.cost": "成本",
   "ops.report.monthly": "本月已花",
-  "ops.report.monthlyVals": "已花 ¥{spent} / 上限 ¥{cap}",
+  "ops.report.monthlyVals": "¥{spent} / 上限 ¥{cap}",
   "ops.report.steps": "这一轮做了什么",
   "ops.report.readings": "分型读数",
   "ops.report.raw": "原始记录({n} 行)",
