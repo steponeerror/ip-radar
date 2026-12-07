@@ -810,10 +810,18 @@ def main():
                     archive_scans += 1
                     if width == 1440:
                         hover(page, f"ops-archive-list@{width}", theme)
+                    # #961 修批实变(2026-12-07):goto 不再等 networkidle——
+                    # TaskProvider 的 /api/events 空流每 ~3s 重连,500ms 静默窗
+                    # 与重连节拍相碰时 networkidle 永不落(实测两发两中,与页面
+                    # 内容无关);就绪判据走下方自检句(有界重试)。这个 networkidle
+                    # 隐性退化为 flake,先修门再讲比对。
                     page.goto("http://127.0.0.1:%d/admin.html?tab=ops&sub=archive"
                               "&report=2026-12-05-1900-health.md" % PORT,
-                              wait_until="networkidle", timeout=45000)
-                    page.wait_for_timeout(700)
+                              wait_until="domcontentloaded", timeout=45000)
+                    for _ in range(20):
+                        if "这轮有 1 道门没过" in page.inner_text("body"):
+                            break
+                        page.wait_for_timeout(500)
                     if "这轮有 1 道门没过" not in page.inner_text("body"):
                         print("exit 3:报告详情态自检失败(夹具报告三档结论句不在屏)"
                               "——页面未就绪,门结果不可信")
