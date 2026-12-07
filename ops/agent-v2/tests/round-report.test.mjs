@@ -134,12 +134,16 @@ test("发现轮结论判定看 issue status 集(P1-4):exists 行同算「已开�
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "v2-exists-"));
   try {
     fs.writeFileSync(path.join(dir, "d4-enqueue.json"), JSON.stringify({ enqueued: [{ candidate: "a", name: "A" }], flagged: [] }));
-    fs.writeFileSync(path.join(dir, "enqueue-issues.json"), JSON.stringify({
-      status: "exists", issues: [{ candidate: "a", status: "exists", issue_url: "https://example.invalid/i/1" }],
-    }));
-    const c = conclusion3Tier({ type: "discover", dir, stages: [] });
-    assert.equal(c.tier, "要你裁");
-    assert.match(c.why, /已开成工单等你处理/, "exists 行同算已开成工单(P1-4:issues_opened 只数 created 会写反)");
+    // 三种 landed status 各一发:判定看集,不是 opened 计数(变异存活补课——
+    // 首发变异删 exists_closed 未红,暴露用例只钉了 exists 一档)
+    for (const status of ["created", "exists", "exists_closed"]) {
+      fs.writeFileSync(path.join(dir, "enqueue-issues.json"), JSON.stringify({
+        status, issues: [{ candidate: "a", status, issue_url: "https://example.invalid/i/1" }],
+      }));
+      const c = conclusion3Tier({ type: "discover", dir, stages: [] });
+      assert.equal(c.tier, "要你裁");
+      assert.match(c.why, /已开成工单等你处理/, `${status} 行同算已开成工单(P1-4:issues_opened 只数 created 会写反)`);
+    }
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
