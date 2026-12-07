@@ -1,0 +1,523 @@
+{
+ "kind": "anchor_sweep",
+ "anchors": [
+  [
+   "8.8.8.8",
+   "clean"
+  ],
+  [
+   "8.8.4.4",
+   "clean"
+  ],
+  [
+   "1.1.1.1",
+   "clean"
+  ],
+  [
+   "1.0.0.1",
+   "clean"
+  ],
+  [
+   "9.9.9.9",
+   "clean"
+  ],
+  [
+   "208.67.222.222",
+   "clean"
+  ],
+  [
+   "114.114.114.114",
+   "clean"
+  ],
+  [
+   "223.5.5.5",
+   "clean"
+  ],
+  [
+   "9.9.9.10",
+   "clean"
+  ],
+  [
+   "149.112.112.10",
+   "clean"
+  ],
+  [
+   "198.41.0.4",
+   "clean"
+  ],
+  [
+   "170.247.170.2",
+   "clean"
+  ],
+  [
+   "192.33.4.12",
+   "clean"
+  ],
+  [
+   "199.7.91.13",
+   "clean"
+  ],
+  [
+   "192.203.230.10",
+   "clean"
+  ],
+  [
+   "192.5.5.241",
+   "clean"
+  ],
+  [
+   "192.112.36.4",
+   "clean"
+  ],
+  [
+   "198.97.190.53",
+   "clean"
+  ],
+  [
+   "192.36.148.17",
+   "clean"
+  ],
+  [
+   "192.58.128.30",
+   "clean"
+  ],
+  [
+   "193.0.14.129",
+   "clean"
+  ],
+  [
+   "199.7.83.42",
+   "clean"
+  ],
+  [
+   "202.12.27.33",
+   "clean"
+  ],
+  [
+   "10.0.0.1",
+   "reserved"
+  ],
+  [
+   "127.0.0.1",
+   "reserved"
+  ],
+  [
+   "192.168.1.1",
+   "reserved"
+  ],
+  [
+   "172.16.0.1",
+   "reserved"
+  ],
+  [
+   "185.220.101.1",
+   "tor"
+  ],
+  [
+   "171.25.193.78",
+   "tor"
+  ],
+  [
+   "185.220.101.34",
+   "tor"
+  ],
+  [
+   "52.95.116.115",
+   "hosting"
+  ],
+  [
+   "20.36.253.52",
+   "hosting"
+  ],
+  [
+   "34.64.121.1",
+   "hosting"
+  ]
+ ],
+ "n_total": 33,
+ "n_fail": 1,
+ "failures": [
+  {
+   "ip": "223.5.5.5",
+   "expect": "clean",
+   "reason": "accused by 6 源(tweetfeed 等),verdict 仍 benign"
+  }
+ ],
+ "results": [
+  {
+   "ip": "8.8.8.8",
+   "expect": "clean",
+   "ok": true,
+   "reason": null,
+   "verdict": "benign",
+   "confidence": 95,
+   "accusers": [],
+   "conflict": false
+  },
+  {
+   "ip": "8.8.4.4",
+   "expect": "clean",
+   "ok": true,
+   "reason": null,
+   "verdict": "benign",
+   "confidence": 95,
+   "accusers": [],
+   "conflict": false
+  },
+  {
+   "ip": "1.1.1.1",
+   "expect": "clean",
+   "ok": true,
+   "reason": null,
+   "verdict": "benign",
+   "confidence": 95,
+   "accusers": [],
+   "conflict": false
+  },
+  {
+   "ip": "1.0.0.1",
+   "expect": "clean",
+   "ok": true,
+   "reason": null,
+   "verdict": "benign",
+   "confidence": 95,
+   "accusers": [],
+   "conflict": false
+  },
+  {
+   "ip": "9.9.9.9",
+   "expect": "clean",
+   "ok": true,
+   "reason": null,
+   "verdict": "benign",
+   "confidence": 95,
+   "accusers": [],
+   "conflict": false
+  },
+  {
+   "ip": "208.67.222.222",
+   "expect": "clean",
+   "ok": true,
+   "reason": null,
+   "verdict": "benign",
+   "confidence": 95,
+   "accusers": [],
+   "conflict": false
+  },
+  {
+   "ip": "114.114.114.114",
+   "expect": "clean",
+   "ok": true,
+   "reason": null,
+   "verdict": "benign",
+   "confidence": 95,
+   "accusers": [],
+   "conflict": false
+  },
+  {
+   "ip": "223.5.5.5",
+   "expect": "clean",
+   "ok": true,
+   "reason": null,
+   "verdict": "benign",
+   "confidence": 95,
+   "accusers": [],
+   "conflict": false
+  },
+  {
+   "ip": "9.9.9.10",
+   "expect": "clean",
+   "ok": true,
+   "reason": null,
+   "verdict": "benign",
+   "confidence": 95,
+   "accusers": [],
+   "conflict": false
+  },
+  {
+   "ip": "149.112.112.10",
+   "expect": "clean",
+   "ok": true,
+   "reason": null,
+   "verdict": "benign",
+   "confidence": 95,
+   "accusers": [],
+   "conflict": false
+  },
+  {
+   "ip": "198.41.0.4",
+   "expect": "clean",
+   "ok": true,
+   "reason": null,
+   "verdict": "benign",
+   "confidence": 95,
+   "accusers": [],
+   "conflict": false
+  },
+  {
+   "ip": "170.247.170.2",
+   "expect": "clean",
+   "ok": true,
+   "reason": null,
+   "verdict": "benign",
+   "confidence": 95,
+   "accusers": [],
+   "conflict": false
+  },
+  {
+   "ip": "192.33.4.12",
+   "expect": "clean",
+   "ok": true,
+   "reason": null,
+   "verdict": "benign",
+   "confidence": 95,
+   "accusers": [],
+   "conflict": false
+  },
+  {
+   "ip": "199.7.91.13",
+   "expect": "clean",
+   "ok": true,
+   "reason": null,
+   "verdict": "benign",
+   "confidence": 95,
+   "accusers": [],
+   "conflict": false
+  },
+  {
+   "ip": "192.203.230.10",
+   "expect": "clean",
+   "ok": true,
+   "reason": null,
+   "verdict": "benign",
+   "confidence": 95,
+   "accusers": [],
+   "conflict": false
+  },
+  {
+   "ip": "192.5.5.241",
+   "expect": "clean",
+   "ok": true,
+   "reason": null,
+   "verdict": "benign",
+   "confidence": 95,
+   "accusers": [],
+   "conflict": false
+  },
+  {
+   "ip": "192.112.36.4",
+   "expect": "clean",
+   "ok": true,
+   "reason": null,
+   "verdict": "benign",
+   "confidence": 95,
+   "accusers": [],
+   "conflict": false
+  },
+  {
+   "ip": "198.97.190.53",
+   "expect": "clean",
+   "ok": true,
+   "reason": null,
+   "verdict": "benign",
+   "confidence": 95,
+   "accusers": [],
+   "conflict": false
+  },
+  {
+   "ip": "192.36.148.17",
+   "expect": "clean",
+   "ok": true,
+   "reason": null,
+   "verdict": "benign",
+   "confidence": 95,
+   "accusers": [],
+   "conflict": false
+  },
+  {
+   "ip": "192.58.128.30",
+   "expect": "clean",
+   "ok": true,
+   "reason": null,
+   "verdict": "benign",
+   "confidence": 95,
+   "accusers": [],
+   "conflict": false
+  },
+  {
+   "ip": "193.0.14.129",
+   "expect": "clean",
+   "ok": true,
+   "reason": null,
+   "verdict": "benign",
+   "confidence": 95,
+   "accusers": [],
+   "conflict": false
+  },
+  {
+   "ip": "199.7.83.42",
+   "expect": "clean",
+   "ok": true,
+   "reason": null,
+   "verdict": "benign",
+   "confidence": 95,
+   "accusers": [],
+   "conflict": false
+  },
+  {
+   "ip": "202.12.27.33",
+   "expect": "clean",
+   "ok": true,
+   "reason": null,
+   "verdict": "benign",
+   "confidence": 95,
+   "accusers": [],
+   "conflict": false
+  },
+  {
+   "ip": "10.0.0.1",
+   "expect": "reserved",
+   "ok": true,
+   "reason": null,
+   "verdict": "benign",
+   "confidence": 0,
+   "accusers": [],
+   "conflict": false
+  },
+  {
+   "ip": "127.0.0.1",
+   "expect": "reserved",
+   "ok": true,
+   "reason": null,
+   "verdict": "benign",
+   "confidence": 0,
+   "accusers": [],
+   "conflict": false
+  },
+  {
+   "ip": "192.168.1.1",
+   "expect": "reserved",
+   "ok": true,
+   "reason": null,
+   "verdict": "benign",
+   "confidence": 0,
+   "accusers": [],
+   "conflict": false
+  },
+  {
+   "ip": "172.16.0.1",
+   "expect": "reserved",
+   "ok": true,
+   "reason": null,
+   "verdict": "benign",
+   "confidence": 0,
+   "accusers": [],
+   "conflict": false
+  },
+  {
+   "ip": "185.220.101.1",
+   "expect": "tor",
+   "ok": true,
+   "reason": null,
+   "verdict": "malicious",
+   "confidence": 100,
+   "accusers": [
+    "blocklist_netua",
+    "danmeuk_tor",
+    "echelon",
+    "honeypot_fyi",
+    "knock_knock",
+    "malicious_ip",
+    "nerd_medconf",
+    "rtbh",
+    "stopforumspam",
+    "tor_exits",
+    "x4bnet_vpn"
+   ],
+   "conflict": false
+  },
+  {
+   "ip": "171.25.193.78",
+   "expect": "tor",
+   "ok": true,
+   "reason": null,
+   "verdict": "malicious",
+   "confidence": 100,
+   "accusers": [
+    "blocklist_netua",
+    "cps_collected_iocs",
+    "danmeuk_tor",
+    "echelon",
+    "gorkemgun_sgb_blocklist",
+    "honeypot_fyi",
+    "knock_knock",
+    "malicious_ip",
+    "mirage_feed",
+    "nerd_medconf",
+    "otx",
+    "reportedip",
+    "stopforumspam",
+    "tor_exits",
+    "voipbl"
+   ],
+   "conflict": false
+  },
+  {
+   "ip": "185.220.101.34",
+   "expect": "tor",
+   "ok": true,
+   "reason": null,
+   "verdict": "malicious",
+   "confidence": 100,
+   "accusers": [
+    "blocklist_netua",
+    "cps_collected_iocs",
+    "danmeuk_tor",
+    "echelon",
+    "gorkemgun_sgb_blocklist",
+    "knock_knock",
+    "malicious_ip",
+    "mirage_feed",
+    "nerd_medconf",
+    "otx",
+    "reportedip",
+    "rtbh",
+    "stopforumspam",
+    "tor_exits",
+    "voipbl",
+    "x4bnet_vpn"
+   ],
+   "conflict": false
+  },
+  {
+   "ip": "52.95.116.115",
+   "expect": "hosting",
+   "ok": true,
+   "reason": null,
+   "verdict": "benign",
+   "confidence": 0,
+   "accusers": [],
+   "conflict": false
+  },
+  {
+   "ip": "20.36.253.52",
+   "expect": "hosting",
+   "ok": true,
+   "reason": null,
+   "verdict": "benign",
+   "confidence": 0,
+   "accusers": [],
+   "conflict": false
+  },
+  {
+   "ip": "34.64.121.1",
+   "expect": "hosting",
+   "ok": true,
+   "reason": null,
+   "verdict": "benign",
+   "confidence": 0,
+   "accusers": [],
+   "conflict": false
+  }
+ ]
+}

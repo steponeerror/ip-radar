@@ -1,0 +1,2 @@
+{"type":"input","stage":"TRIAGE","model":"zai-coding-cn/glm-5.3-flash","system_sha":"0cab92899e48c7ba","user_sha":"a01e9a243fffe423","meta":null}
+{"type":"message","role":"assistant","content":[{"type":"text","text":"{\"hypotheses\":[],\"digest\":\"本轮零筛后信号\"}"}],"stopReason":"stop"}

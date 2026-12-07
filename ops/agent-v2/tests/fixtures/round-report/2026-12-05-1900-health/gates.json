@@ -1,0 +1,120 @@
+{
+  "round_id": "2026-12-05-1900-health",
+  "records": [
+    {
+      "stage": "PROBE",
+      "name": "G_PROBE",
+      "pass": true,
+      "reason": "urls_n=147 attempted=147(1.00≥0.9) tsv_rows=147 flags=3",
+      "dur_ms": 1,
+      "inputs": [
+        "01-probe-summary.json",
+        "01-probe-freshness.tsv"
+      ]
+    },
+    {
+      "stage": "VERIFY",
+      "name": "G_VERIFY",
+      "pass": true,
+      "reason": "flags=3 全分区(survivors=0 suppressed=3,规则 v0 共0 条,在飞源 34)",
+      "dur_ms": 17,
+      "inputs": [
+        "01-probe-summary.json",
+        "02-verify-survivors.json",
+        "02-verify-suppressed.json",
+        "02-verify-rules.json|rules/suppressions.json",
+        "items/*.md"
+      ]
+    },
+    {
+      "stage": "TRIAGE",
+      "name": "G_TRIAGE",
+      "pass": true,
+      "reason": "幸存 0 条一条一假设穷尽;深验子集 0;闭集值全这",
+      "dur_ms": 1,
+      "inputs": [
+        "02-verify-survivors.json",
+        "03-triage-hypotheses.json"
+      ]
+    },
+    {
+      "stage": "DEEP",
+      "name": "G_DEEP",
+      "pass": true,
+      "reason": "verdicts=0 degraded=0 golden=1;evidence 逐字回引登记表(0 腿,全 ∈ 只读闭集)",
+      "dur_ms": 1,
+      "inputs": [
+        "04-dispatch-bundles.json",
+        "05-deep-verdicts.json",
+        "05-deep-*-transcript.jsonl"
+      ]
+    },
+    {
+      "stage": "ITEMIZE",
+      "name": "G_ITEMIZE",
+      "pass": true,
+      "reason": "rows=0 created=0 reopened=0 deduped=0 suppressed=3;真条目树读回同签,复开链指齐,零同轮双开",
+      "dur_ms": 1,
+      "inputs": [
+        "06-itemize-manifest.json",
+        "02-verify-suppressed.json",
+        "ops-items/*.md"
+      ]
+    },
+    {
+      "stage": "SYNTH",
+      "name": "G_SYNTH",
+      "pass": true,
+      "reason": "三节齐;四计数+深验三计数与工件逐字一致(confirmed=0 refuted=0 unresolved=0);判例引用闭合(注入 8)",
+      "dur_ms": 3,
+      "inputs": [
+        "07-synth-report.md",
+        "07-synth-transcript.jsonl",
+        "06-itemize-manifest.json",
+        "05-deep-verdicts.json",
+        "04-dispatch-bundles.json"
+      ]
+    },
+    {
+      "stage": "ANCHOR_SWEEP",
+      "name": "G_ANCHOR_SWEEP",
+      "pass": true,
+      "reason": "n_total=33 n_fail=0 findings=0(不持门);conflicts=0(留痕不持门);逐锚 verdict/confidence/accusers/conflict 齐",
+      "dur_ms": 1,
+      "inputs": [
+        "08-anchor-sweep.json"
+      ]
+    },
+    {
+      "stage": "RETRO",
+      "name": "G_RETRO",
+      "pass": true,
+      "reason": "retro schema 过(0 候选,到点复审 0,通道矛盾 0);台账行读回;sandbox rc=0",
+      "dur_ms": 1,
+      "inputs": [
+        "retro/2026-12-05-1900-health.json",
+        "08-anchor-sweep.json(#184 出口③摘要源)",
+        "(ledger)"
+      ]
+    },
+    {
+      "stage": "SAME_START_AUDIT",
+      "name": "G_SAME_START_AUDIT",
+      "pass": true,
+      "reason": "stage degraded(same_start_audit_disabled(IP_RADAR_SAME_START_AUDIT=0 缺省关,双工件 skip 留痕)):门旁路",
+      "dur_ms": 0,
+      "inputs": []
+    },
+    {
+      "stage": "CLOSE",
+      "name": "G_CLOSE",
+      "pass": true,
+      "reason": "信封单行 JSON 落 stdout 末行(1599 字节,11 stages)",
+      "dur_ms": 2,
+      "inputs": [
+        "(stdout 轮次信封)",
+        "09-budget.json"
+      ]
+    }
+  ]
+}

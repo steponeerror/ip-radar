@@ -1,0 +1,5 @@
+{
+  "phase": "skip",
+  "round_id": "2026-12-05-1900-health",
+  "reason": "IP_RADAR_SAME_START_AUDIT 未开(缺省关;生产 cron 显式开,#479 乙)"
+}

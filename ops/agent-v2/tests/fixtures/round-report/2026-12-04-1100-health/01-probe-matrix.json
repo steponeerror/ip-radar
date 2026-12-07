@@ -1,0 +1,787 @@
+{
+ "seed": 20261018,
+ "sample_n": 300,
+ "eval_env": "dev",
+ "assets_dir": "/app/data/eval/assets",
+ "layers": {
+  "truth": {
+   "status": "NO-LAYER",
+   "members": 0,
+   "sampled": 0,
+   "notes": [
+    "no-asset"
+   ]
+  },
+  "infra": {
+   "status": "OK",
+   "members": 485,
+   "sampled": 485
+  },
+  "neutral": {
+   "status": "OK",
+   "members": 600,
+   "sampled": 300
+  },
+  "consensus": {
+   "status": "OK",
+   "members": 926,
+   "sampled": 300
+  }
+ },
+ "buckets": {
+  "violation": [
+   {
+    "cell": "infra|benign|UI",
+    "state": "illegal",
+    "note": "conservative-default",
+    "evidence": [
+     {
+      "ip": "1.0.0.1",
+      "sources": [
+       "infra_services"
+      ]
+     },
+     {
+      "ip": "149.112.112.10",
+      "sources": [
+       "infra_services"
+      ]
+     },
+     {
+      "ip": "149.112.112.11",
+      "sources": [
+       "infra_services"
+      ]
+     }
+    ]
+   },
+   {
+    "cell": "infra|malicious|UI",
+    "state": "illegal",
+    "note": "ruling-confirmed(2026-10-19 案一)",
+    "evidence": [
+     {
+      "ip": "185.195.236.16",
+      "sources": [
+       "nerd_medconf"
+      ]
+     },
+     {
+      "ip": "185.250.250.61",
+      "sources": [
+       "malicious_ip"
+      ]
+     },
+     {
+      "ip": "185.99.133.112",
+      "sources": [
+       "gorkemgun_sgb_blocklist"
+      ]
+     }
+    ]
+   },
+   {
+    "cell": "infra|malicious|score",
+    "state": "illegal",
+    "note": "ruling-confirmed(2026-10-19 案一)",
+    "evidence": [
+     {
+      "ip": "185.195.236.16",
+      "sources": [
+       "nerd_medconf"
+      ]
+     },
+     {
+      "ip": "185.250.250.61",
+      "sources": [
+       "malicious_ip"
+      ]
+     },
+     {
+      "ip": "185.99.133.112",
+      "sources": [
+       "gorkemgun_sgb_blocklist"
+      ]
+     }
+    ]
+   },
+   {
+    "cell": "infra|malicious|stix",
+    "state": "illegal",
+    "note": "ruling-confirmed(2026-10-19 案一)",
+    "evidence": [
+     {
+      "ip": "185.195.236.16",
+      "sources": [
+       "nerd_medconf"
+      ]
+     },
+     {
+      "ip": "185.250.250.61",
+      "sources": [
+       "malicious_ip"
+      ]
+     },
+     {
+      "ip": "185.99.133.112",
+      "sources": [
+       "gorkemgun_sgb_blocklist"
+      ]
+     }
+    ]
+   },
+   {
+    "cell": "infra|suspicious|UI",
+    "state": "illegal",
+    "note": "ruling-confirmed(2026-10-19 案一)",
+    "evidence": [
+     {
+      "ip": "1.12.12.12",
+      "sources": [
+       "firehol"
+      ]
+     },
+     {
+      "ip": "120.53.53.53",
+      "sources": [
+       "firehol"
+      ]
+     },
+     {
+      "ip": "185.195.236.16",
+      "sources": [
+       "firehol"
+      ]
+     }
+    ]
+   },
+   {
+    "cell": "infra|suspicious|score",
+    "state": "illegal",
+    "note": "ruling-confirmed(2026-10-19 案一)",
+    "evidence": [
+     {
+      "ip": "1.12.12.12",
+      "sources": [
+       "firehol"
+      ]
+     },
+     {
+      "ip": "120.53.53.53",
+      "sources": [
+       "firehol"
+      ]
+     },
+     {
+      "ip": "185.195.236.16",
+      "sources": [
+       "firehol"
+      ]
+     }
+    ]
+   },
+   {
+    "cell": "infra|suspicious|stix",
+    "state": "illegal",
+    "note": "ruling-confirmed(2026-10-19 案一)",
+    "evidence": [
+     {
+      "ip": "1.12.12.12",
+      "sources": [
+       "firehol"
+      ]
+     },
+     {
+      "ip": "120.53.53.53",
+      "sources": [
+       "firehol"
+      ]
+     },
+     {
+      "ip": "185.195.236.16",
+      "sources": [
+       "firehol"
+      ]
+     }
+    ]
+   }
+  ],
+  "pending": [],
+  "agreement": [
+   {
+    "cell": "consensus|asset|UI",
+    "state": "legal",
+    "provenance": "docs/adr/0001-ip2proxy-asset-abstention.md §决策(资产弃权:x_* 扩展面装属性为设计意图,「不产 STIX」限指控 Indicator——attributes 陈述出海非指控) · 裁决:docs/superpowers/plans/2026-10-19-matrix-ruling1.md 案二",
+    "evidence": [
+     {
+      "ip": "120.28.195.142",
+      "sources": [
+       "ipinfo_lite"
+      ]
+     },
+     {
+      "ip": "146.185.236.180",
+      "sources": [
+       "ipinfo_lite"
+      ]
+     },
+     {
+      "ip": "102.209.236.98",
+      "sources": [
+       "ipinfo_lite"
+      ]
+     }
+    ]
+   },
+   {
+    "cell": "consensus|asset|stix",
+    "state": "legal",
+    "provenance": "docs/adr/0001-ip2proxy-asset-abstention.md §决策(资产弃权:x_* 扩展面装属性为设计意图,「不产 STIX」限指控 Indicator——attributes 陈述出海非指控) · 裁决:docs/superpowers/plans/2026-10-19-matrix-ruling1.md 案二",
+    "evidence": [
+     {
+      "ip": "120.28.195.142",
+      "sources": [
+       "ipinfo_lite"
+      ]
+     },
+     {
+      "ip": "146.185.236.180",
+      "sources": [
+       "ipinfo_lite"
+      ]
+     },
+     {
+      "ip": "102.209.236.98",
+      "sources": [
+       "ipinfo_lite"
+      ]
+     }
+    ]
+   },
+   {
+    "cell": "consensus|clean|UI",
+    "state": "legal",
+    "provenance": "净空显形=查询缺省输出形态(无证据时 threat 块恒空) · 先例:backend/ipdb/_eval/anchors.py(public DNS/resolver infra — must stay clean) · 裁决:docs/superpowers/plans/2026-10-18-semantic-matrix.md Task 1",
+    "evidence": [
+     {
+      "ip": "146.185.236.180",
+      "sources": []
+     },
+     {
+      "ip": "120.26.49.92",
+      "sources": []
+     },
+     {
+      "ip": "179.105.129.109",
+      "sources": []
+     }
+    ]
+   },
+   {
+    "cell": "consensus|clean|score",
+    "state": "legal",
+    "provenance": "净空显形=查询缺省输出形态(无证据时 threat 块恒空) · 先例:backend/ipdb/_eval/anchors.py(public DNS/resolver infra — must stay clean) · 裁决:docs/superpowers/plans/2026-10-18-semantic-matrix.md Task 1",
+    "evidence": [
+     {
+      "ip": "146.185.236.180",
+      "sources": []
+     },
+     {
+      "ip": "120.26.49.92",
+      "sources": []
+     },
+     {
+      "ip": "179.105.129.109",
+      "sources": []
+     }
+    ]
+   },
+   {
+    "cell": "consensus|clean|stix",
+    "state": "legal",
+    "provenance": "净空显形=查询缺省输出形态(无证据时 threat 块恒空) · 先例:backend/ipdb/_eval/anchors.py(public DNS/resolver infra — must stay clean) · 裁决:docs/superpowers/plans/2026-10-18-semantic-matrix.md Task 1",
+    "evidence": [
+     {
+      "ip": "146.185.236.180",
+      "sources": []
+     },
+     {
+      "ip": "120.26.49.92",
+      "sources": []
+     },
+     {
+      "ip": "179.105.129.109",
+      "sources": []
+     }
+    ]
+   },
+   {
+    "cell": "consensus|informational|UI",
+    "state": "legal",
+    "provenance": "共识层对照语义:已指控对象上的 archival 补充证词非新指控(docs/superpowers/specs/2026-10-12-eval-loop-hardening-design.md §2.1 诊断层;stopforumspam archival 判例,生产首扫 2026-10-19) · 裁决:docs/superpowers/plans/2026-10-19-matrix-ruling1.md 案三",
+    "evidence": [
+     {
+      "ip": "151.240.45.14",
+      "sources": [
+       "stopforumspam"
+      ]
+     },
+     {
+      "ip": "64.44.61.239",
+      "sources": [
+       "stopforumspam"
+      ]
+     },
+     {
+      "ip": "91.186.250.224",
+      "sources": [
+       "stopforumspam"
+      ]
+     }
+    ]
+   },
+   {
+    "cell": "consensus|malicious|UI",
+    "state": "legal",
+    "provenance": "docs/superpowers/specs/2026-10-12-eval-loop-hardening-design.md §2.1(共识代理层=诊断层:源池共识指控语料的回声/源坍塌监测对照) · 裁决:docs/superpowers/plans/2026-10-18-semantic-matrix.md Task 1",
+    "evidence": [
+     {
+      "ip": "120.28.195.142",
+      "sources": [
+       "blocklist_netua",
+       "honeypot_fyi",
+       "malicious_ip",
+       "siberkapan"
+      ]
+     },
+     {
+      "ip": "102.209.236.98",
+      "sources": [
+       "blocklist_netua",
+       "malicious_ip"
+      ]
+     },
+     {
+      "ip": "185.220.101.38",
+      "sources": [
+       "blocklist_netua",
+       "danmeuk_tor",
+       "echelon",
+       "honeypot_fyi",
+       "knock_knock",
+       "malicious_ip",
+       "mirage_feed",
+       "nerd_medconf",
+       "otx",
+       "rtbh",
+       "tor_exits",
+       "voipbl",
+       "x4bnet_vpn"
+      ]
+     }
+    ]
+   },
+   {
+    "cell": "consensus|malicious|score",
+    "state": "legal",
+    "provenance": "docs/superpowers/specs/2026-10-12-eval-loop-hardening-design.md §2.1(共识代理层=诊断层:源池共识指控语料的回声/源坍塌监测对照) · 裁决:docs/superpowers/plans/2026-10-18-semantic-matrix.md Task 1",
+    "evidence": [
+     {
+      "ip": "120.28.195.142",
+      "sources": [
+       "blocklist_netua",
+       "honeypot_fyi",
+       "malicious_ip",
+       "siberkapan"
+      ]
+     },
+     {
+      "ip": "102.209.236.98",
+      "sources": [
+       "blocklist_netua",
+       "malicious_ip"
+      ]
+     },
+     {
+      "ip": "185.220.101.38",
+      "sources": [
+       "blocklist_netua",
+       "danmeuk_tor",
+       "echelon",
+       "honeypot_fyi",
+       "knock_knock",
+       "malicious_ip",
+       "mirage_feed",
+       "nerd_medconf",
+       "otx",
+       "rtbh",
+       "tor_exits",
+       "voipbl",
+       "x4bnet_vpn"
+      ]
+     }
+    ]
+   },
+   {
+    "cell": "consensus|malicious|stix",
+    "state": "legal",
+    "provenance": "docs/superpowers/specs/2026-10-12-eval-loop-hardening-design.md §2.1(共识代理层=诊断层:源池共识指控语料的回声/源坍塌监测对照) · 裁决:docs/superpowers/plans/2026-10-18-semantic-matrix.md Task 1",
+    "evidence": [
+     {
+      "ip": "120.28.195.142",
+      "sources": [
+       "blocklist_netua",
+       "honeypot_fyi",
+       "malicious_ip",
+       "siberkapan"
+      ]
+     },
+     {
+      "ip": "102.209.236.98",
+      "sources": [
+       "blocklist_netua",
+       "malicious_ip"
+      ]
+     },
+     {
+      "ip": "185.220.101.38",
+      "sources": [
+       "blocklist_netua",
+       "danmeuk_tor",
+       "echelon",
+       "honeypot_fyi",
+       "knock_knock",
+       "malicious_ip",
+       "mirage_feed",
+       "nerd_medconf",
+       "otx",
+       "rtbh",
+       "tor_exits",
+       "voipbl",
+       "x4bnet_vpn"
+      ]
+     }
+    ]
+   },
+   {
+    "cell": "consensus|suspicious|UI",
+    "state": "legal",
+    "provenance": "docs/superpowers/specs/2026-10-12-eval-loop-hardening-design.md §2.1(共识代理层=诊断层:源池共识指控语料的回声/源坍塌监测对照) · 裁决:docs/superpowers/plans/2026-10-18-semantic-matrix.md Task 1",
+    "evidence": [
+     {
+      "ip": "185.220.101.38",
+      "sources": [
+       "firehol",
+       "stopforumspam"
+      ]
+     },
+     {
+      "ip": "192.210.174.3",
+      "sources": [
+       "firehol",
+       "stopforumspam"
+      ]
+     },
+     {
+      "ip": "34.140.22.32",
+      "sources": [
+       "firehol"
+      ]
+     }
+    ]
+   },
+   {
+    "cell": "consensus|suspicious|score",
+    "state": "legal",
+    "provenance": "docs/superpowers/specs/2026-10-12-eval-loop-hardening-design.md §2.1(共识代理层=诊断层:源池共识指控语料的回声/源坍塌监测对照) · 裁决:docs/superpowers/plans/2026-10-18-semantic-matrix.md Task 1",
+    "evidence": [
+     {
+      "ip": "185.220.101.38",
+      "sources": [
+       "stopforumspam"
+      ]
+     },
+     {
+      "ip": "192.210.174.3",
+      "sources": [
+       "stopforumspam"
+      ]
+     },
+     {
+      "ip": "34.140.22.32",
+      "sources": [
+       "firehol"
+      ]
+     }
+    ]
+   },
+   {
+    "cell": "consensus|suspicious|stix",
+    "state": "legal",
+    "provenance": "docs/superpowers/specs/2026-10-12-eval-loop-hardening-design.md §2.1(共识代理层=诊断层:源池共识指控语料的回声/源坍塌监测对照) · 裁决:docs/superpowers/plans/2026-10-18-semantic-matrix.md Task 1",
+    "evidence": [
+     {
+      "ip": "185.220.101.38",
+      "sources": [
+       "firehol",
+       "stopforumspam"
+      ]
+     },
+     {
+      "ip": "192.210.174.3",
+      "sources": [
+       "firehol",
+       "stopforumspam"
+      ]
+     },
+     {
+      "ip": "34.140.22.32",
+      "sources": [
+       "firehol"
+      ]
+     }
+    ]
+   },
+   {
+    "cell": "infra|asset|UI",
+    "state": "legal",
+    "provenance": "docs/adr/0001-ip2proxy-asset-abstention.md §决策(资产弃权:verdict 空、不计票、不产 STIX Indicator,仅 attributes 通道标签照常呈现) · cloud_ranges 判例:backend/ipdb/_eval/__main__.py _cloud_v4_ranges(云/CDN 段入非指控基础设施层,spec §2.1) · 先例:backend/ipdb/_eval/anchors.py(public cloud edges 锚预期 is_hosting=true) · 裁决:docs/superpowers/plans/2026-10-18-semantic-matrix.md Task 1 · 裁决:docs/superpowers/plans/2026-10-19-matrix-ruling1.md 案二(维持)",
+    "evidence": [
+     {
+      "ip": "1.0.0.1",
+      "sources": [
+       "anycast_census",
+       "dns_public",
+       "infra_services",
+       "insightflare_asn_blocklist",
+       "ipinfo_lite"
+      ]
+     },
+     {
+      "ip": "1.0.0.2",
+      "sources": [
+       "anycast_census",
+       "dns_public",
+       "insightflare_asn_blocklist",
+       "ipinfo_lite"
+      ]
+     },
+     {
+      "ip": "1.0.0.3",
+      "sources": [
+       "anycast_census",
+       "dns_public",
+       "insightflare_asn_blocklist",
+       "ipinfo_lite"
+      ]
+     }
+    ]
+   },
+   {
+    "cell": "infra|asset|stix",
+    "state": "legal",
+    "provenance": "docs/adr/0001-ip2proxy-asset-abstention.md §决策(资产弃权:x_* 扩展面装属性为设计意图,「不产 STIX」限指控 Indicator——attributes 陈述出海非指控) · 裁决:docs/superpowers/plans/2026-10-19-matrix-ruling1.md 案二",
+    "evidence": [
+     {
+      "ip": "1.0.0.1",
+      "sources": [
+       "anycast_census",
+       "dns_public",
+       "infra_services",
+       "insightflare_asn_blocklist",
+       "ipinfo_lite"
+      ]
+     },
+     {
+      "ip": "1.0.0.2",
+      "sources": [
+       "anycast_census",
+       "dns_public",
+       "insightflare_asn_blocklist",
+       "ipinfo_lite"
+      ]
+     },
+     {
+      "ip": "1.0.0.3",
+      "sources": [
+       "anycast_census",
+       "dns_public",
+       "insightflare_asn_blocklist",
+       "ipinfo_lite"
+      ]
+     }
+    ]
+   },
+   {
+    "cell": "infra|clean|UI",
+    "state": "legal",
+    "provenance": "净空显形=查询缺省输出形态(无证据时 threat 块恒空) · 先例:backend/ipdb/_eval/anchors.py(public DNS/resolver infra — must stay clean) · 裁决:docs/superpowers/plans/2026-10-18-semantic-matrix.md Task 1",
+    "evidence": [
+     {
+      "ip": "1.0.0.2",
+      "sources": []
+     },
+     {
+      "ip": "1.0.0.3",
+      "sources": []
+     },
+     {
+      "ip": "1.12.34.56",
+      "sources": []
+     }
+    ]
+   },
+   {
+    "cell": "infra|clean|score",
+    "state": "legal",
+    "provenance": "净空显形=查询缺省输出形态(无证据时 threat 块恒空) · 先例:backend/ipdb/_eval/anchors.py(public DNS/resolver infra — must stay clean) · 裁决:docs/superpowers/plans/2026-10-18-semantic-matrix.md Task 1",
+    "evidence": [
+     {
+      "ip": "1.0.0.1",
+      "sources": []
+     },
+     {
+      "ip": "1.0.0.2",
+      "sources": []
+     },
+     {
+      "ip": "1.0.0.3",
+      "sources": []
+     }
+    ]
+   },
+   {
+    "cell": "infra|clean|stix",
+    "state": "legal",
+    "provenance": "净空显形=查询缺省输出形态(无证据时 threat 块恒空) · 先例:backend/ipdb/_eval/anchors.py(public DNS/resolver infra — must stay clean) · 裁决:docs/superpowers/plans/2026-10-18-semantic-matrix.md Task 1",
+    "evidence": [
+     {
+      "ip": "1.0.0.1",
+      "sources": []
+     },
+     {
+      "ip": "1.0.0.2",
+      "sources": []
+     },
+     {
+      "ip": "1.0.0.3",
+      "sources": []
+     }
+    ]
+   },
+   {
+    "cell": "neutral|asset|UI",
+    "state": "legal",
+    "provenance": "docs/adr/0001-ip2proxy-asset-abstention.md §决策(资产弃权:x_* 扩展面装属性为设计意图,「不产 STIX」限指控 Indicator——attributes 陈述出海非指控) · 裁决:docs/superpowers/plans/2026-10-19-matrix-ruling1.md 案二",
+    "evidence": [
+     {
+      "ip": "8.41.83.5",
+      "sources": [
+       "ipinfo_lite"
+      ]
+     },
+     {
+      "ip": "194.184.160.158",
+      "sources": [
+       "ipinfo_lite"
+      ]
+     },
+     {
+      "ip": "73.210.191.62",
+      "sources": [
+       "ipinfo_lite"
+      ]
+     }
+    ]
+   },
+   {
+    "cell": "neutral|asset|stix",
+    "state": "legal",
+    "provenance": "docs/adr/0001-ip2proxy-asset-abstention.md §决策(资产弃权:x_* 扩展面装属性为设计意图,「不产 STIX」限指控 Indicator——attributes 陈述出海非指控) · 裁决:docs/superpowers/plans/2026-10-19-matrix-ruling1.md 案二",
+    "evidence": [
+     {
+      "ip": "8.41.83.5",
+      "sources": [
+       "ipinfo_lite"
+      ]
+     },
+     {
+      "ip": "194.184.160.158",
+      "sources": [
+       "ipinfo_lite"
+      ]
+     },
+     {
+      "ip": "73.210.191.62",
+      "sources": [
+       "ipinfo_lite"
+      ]
+     }
+    ]
+   },
+   {
+    "cell": "neutral|clean|UI",
+    "state": "legal",
+    "provenance": "净空显形=查询缺省输出形态(无证据时 threat 块恒空) · 先例:backend/ipdb/_eval/anchors.py(public DNS/resolver infra — must stay clean) · 裁决:docs/superpowers/plans/2026-10-18-semantic-matrix.md Task 1",
+    "evidence": [
+     {
+      "ip": "8.41.83.5",
+      "sources": []
+     },
+     {
+      "ip": "194.184.160.158",
+      "sources": []
+     },
+     {
+      "ip": "73.210.191.62",
+      "sources": []
+     }
+    ]
+   },
+   {
+    "cell": "neutral|clean|score",
+    "state": "legal",
+    "provenance": "净空显形=查询缺省输出形态(无证据时 threat 块恒空) · 先例:backend/ipdb/_eval/anchors.py(public DNS/resolver infra — must stay clean) · 裁决:docs/superpowers/plans/2026-10-18-semantic-matrix.md Task 1",
+    "evidence": [
+     {
+      "ip": "8.41.83.5",
+      "sources": []
+     },
+     {
+      "ip": "194.184.160.158",
+      "sources": []
+     },
+     {
+      "ip": "73.210.191.62",
+      "sources": []
+     }
+    ]
+   },
+   {
+    "cell": "neutral|clean|stix",
+    "state": "legal",
+    "provenance": "净空显形=查询缺省输出形态(无证据时 threat 块恒空) · 先例:backend/ipdb/_eval/anchors.py(public DNS/resolver infra — must stay clean) · 裁决:docs/superpowers/plans/2026-10-18-semantic-matrix.md Task 1",
+    "evidence": [
+     {
+      "ip": "8.41.83.5",
+      "sources": []
+     },
+     {
+      "ip": "194.184.160.158",
+      "sources": []
+     },
+     {
+      "ip": "73.210.191.62",
+      "sources": []
+     }
+    ]
+   }
+  ]
+ },
+ "counts": {
+  "violation": 7,
+  "pending": 0,
+  "agreement": 22
+ },
+ "exit_code": 2
+}

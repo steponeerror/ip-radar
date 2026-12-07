@@ -1,0 +1,20 @@
+{
+  "round_id": "2026-12-05-0500-discover",
+  "model_face": "real",
+  "status": "skip",
+  "reason": "no_auto_emit(出口改候选清单件,所有者 selected.txt 点头后才开票,#563/#528)",
+  "issues_opened": 0,
+  "issues_failed": 0,
+  "issues": [],
+  "candidates_file": "candidates.json",
+  "n_candidates": 5,
+  "phase": "candidates",
+  "sweep_status": "done",
+  "sweep_reason": null,
+  "sweep": {
+    "status": "done",
+    "reason": null,
+    "rounds": [],
+    "unmatched": 0
+  }
+}

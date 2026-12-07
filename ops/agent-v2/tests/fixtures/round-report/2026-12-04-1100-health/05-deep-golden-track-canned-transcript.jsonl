@@ -1,0 +1,2 @@
+{"type":"input","stage":"DEEP","model":"zai-coding-cn/glm-5.3-flash","system_sha":"44a2e32bbe59f7d7","user_sha":"5b73ca0fcbedf5a1","meta":null}
+{"type":"message","role":"assistant","content":[{"type":"thinking","thinking":"URL is \"(canned)\" — invalid, budget 0. No probe possible → unresolved.","thinkingSignature":"reasoning_content"},{"type":"text","text":"{\"hypothesis_id\": \"金轨迹保活 canned 假设:若冻结读数为真,HEAD 复测 age_days 应保持不变\", \"verdict\": \"unresolved\", \"evidence\": [], \"one_line\": \"URL 为占位符且预算为0,无法设计可区分探针,如实交人。\"}"}],"stopReason":"stop"}

@@ -1,0 +1,147 @@
+https://aeza.net/static/ipv4_f.csv	Thu, 03 Dec 2026 16:25:26 GMT	2
+https://api.abuseipdb.com/api/v2/blacklist	TOKEN_REQUIRED	TOKEN_REQUIRED
+https://api.fastly.com/public-ip-list	NO-LM	NO-LM
+https://as46261.net/geofeed.txt	Mon, 23 Nov 2026 12:48:27 GMT	12
+https://az0-vpnip-public.oooninja.com/ip.txt	Sat, 05 Dec 2026 18:21:54 GMT	0
+https://blackip.ustc.edu.cn/list.php?txt	NO-LM	NO-LM
+https://blocklist.greensnow.co/greensnow.txt	UNREACHABLE	UNREACHABLE	http_503
+https://blocklist.net.ua/blocklist.csv	Sat, 05 Dec 2026 18:59:30 GMT	0
+https://cdn.jsdelivr.net/gh/proxyscrape/free-proxy-list@main/proxies/all/data.csv	NO-LM	NO-LM
+https://check.torproject.org/exit-addresses	Sat, 05 Dec 2026 18:48:36 GMT	0
+https://cinsscore.com/list/ci-badguys.txt	Sat, 05 Dec 2026 18:04:01 GMT	0
+https://cloud-ip-ranges.com/download/alibaba.txt	Sat, 05 Dec 2026 04:00:51 GMT	0
+https://cortex-docs.paloaltonetworks.com/cortex-xpanse/reference/scanning-activity	NO-LM	NO-LM
+https://danger.rulez.sk/projects/bruteforceblocker/blist.php	Sat, 05 Dec 2026 19:00:07 GMT	0
+https://data.caida.org/datasets/as-organizations/latest.as-org2info.txt.gz	Sat, 07 Nov 2026 09:21:26 GMT	28
+https://dataplane.org/signals/dnsrd.txt	Sat, 05 Dec 2026 18:00:24 GMT	0
+https://dataplane.org/signals/dnsrdany.txt	Sat, 05 Dec 2026 19:00:17 GMT	0
+https://dataplane.org/signals/ntpmode7.txt	Sat, 05 Dec 2026 19:00:10 GMT	0
+https://dataplane.org/signals/sipquery.txt	Sat, 05 Dec 2026 19:00:12 GMT	0
+https://dataplane.org/signals/sipregistration.txt	Sat, 05 Dec 2026 19:00:12 GMT	0
+https://dataplane.org/signals/smtpdata.txt	Sat, 05 Dec 2026 19:00:17 GMT	0
+https://dataplane.org/signals/smtpgreet.txt	Sat, 05 Dec 2026 19:00:19 GMT	0
+https://dataplane.org/signals/sshclient.txt	Sat, 05 Dec 2026 18:00:24 GMT	0
+https://dataplane.org/signals/sshpwauth.txt	Sat, 05 Dec 2026 19:00:23 GMT	0
+https://dataplane.org/signals/telnetlogin.txt	Sat, 05 Dec 2026 19:00:20 GMT	0
+https://dataplane.org/signals/vncrfb.txt	Sat, 05 Dec 2026 18:00:39 GMT	0
+https://deploy.sioru.net/geofeed/feed.csv	NO-LM	NO-LM
+https://docs.oracle.com/iaas/tools/public_ip_ranges.json	Fri, 27 Nov 2026 02:34:02 GMT	8
+https://echelonlabs.co/api/tag/block/admin-panel-hunt	NO-LM	NO-LM
+https://echelonlabs.co/api/tag/block/mirai-scanner	NO-LM	NO-LM
+https://echelonlabs.co/api/tag/block/port-scan	NO-LM	NO-LM
+https://echelonlabs.co/api/tag/block/sql-injection-attempt	NO-LM	NO-LM
+https://echelonlabs.co/api/tag/block/ssh-bruteforcer	NO-LM	NO-LM
+https://echelonlabs.co/api/tag/block/tls	NO-LM	NO-LM
+https://feeds.dshield.org/block.txt	Sat, 05 Dec 2026 18:44:45 GMT	0
+https://feeds.offseq.com/mirage-feed/latest/attackers-7d.csv	Sat, 05 Dec 2026 04:03:04 GMT	0
+https://flokinet.is/geofeed.csv	Mon, 30 Nov 2026 12:29:28 GMT	5
+https://ftp.afrinic.net/pub/dbase/afrinic.db.gz	Sat, 05 Dec 2026 00:05:56 GMT	0
+https://ftp.afrinic.net/pub/stats/afrinic/delegated-afrinic-extended-latest	Sat, 05 Dec 2026 00:07:04 GMT	0
+https://ftp.apnic.net/stats/apnic/delegated-apnic-extended-latest	Sat, 05 Dec 2026 15:15:02 GMT	0
+https://ftp.arin.net/pub/stats/arin/delegated-arin-extended-latest	Sat, 05 Dec 2026 14:00:28 GMT	0
+https://ftp.lacnic.net/pub/stats/lacnic/delegated-lacnic-extended-latest	Sat, 05 Dec 2026 03:02:43 GMT	0
+https://ftp.ripe.net/pub/stats/ripencc/delegated-ripencc-extended-latest	Fri, 04 Dec 2026 23:11:43 GMT	0
+https://ftp.ripe.net/ripe/dbase/ripe.db.gz	Fri, 04 Dec 2026 23:22:42 GMT	0
+https://geofeed.bluevps.com/geofeed.csv	Sat, 24 Oct 2026 06:13:06 GMT	42
+https://geofeed.constant.com/	NO-LM	NO-LM
+https://geofeed.contabo.de/geofeed.csv	Thu, 03 Dec 2026 11:53:06 GMT	2
+https://geofeed.limestonenetworks.com/geofeed.csv	NO-LM	NO-LM
+https://geofeed.web-hosting.com/geofeed.csv	Wed, 11 Nov 2026 08:11:59 GMT	24
+https://geofeed.xtom.de/files/as-xtom.csv	Sat, 05 Dec 2026 06:30:17 GMT	0
+https://geoip.linode.com/	Sat, 05 Dec 2026 10:00:05 GMT	0
+https://github.com/P3TERX/GeoLite.mmdb/releases/latest/download/GeoLite2-City.mmdb	Fri, 04 Dec 2026 13:29:47 GMT	1
+https://honeypot.fyi/data/blocklist.csv	Sat, 05 Dec 2026 00:01:59 GMT	0
+https://hostdare.com/geofeed.csv	Thu, 29 Oct 2026 23:29:18 GMT	36
+https://hosteons.com/hosteons.geofeed.txt	Wed, 29 Jan 2025 10:53:47 GMT	675
+https://hosthatch.com/geofeed	NO-LM	NO-LM
+https://ip-ranges.amazonaws.com/ip-ranges.json	Sat, 05 Dec 2026 14:56:23 GMT	0
+https://iptoasn.com/data/ip2asn-combined.tsv.gz	Sun, 01 Nov 2026 09:38:50 GMT	34
+https://ispip.clang.cn/cernet.txt	Sat, 05 Dec 2026 16:01:28 GMT	0
+https://ispip.clang.cn/chinabtn.txt	Sat, 05 Dec 2026 16:01:28 GMT	0
+https://ispip.clang.cn/chinatelecom.txt	Sat, 05 Dec 2026 16:01:28 GMT	0
+https://ispip.clang.cn/cmcc.txt	Sat, 05 Dec 2026 16:01:28 GMT	0
+https://ispip.clang.cn/gwbn.txt	Sat, 05 Dec 2026 16:01:28 GMT	0
+https://ispip.clang.cn/hk.txt	Sat, 05 Dec 2026 16:01:28 GMT	0
+https://ispip.clang.cn/mo.txt	Sat, 05 Dec 2026 16:01:28 GMT	0
+https://ispip.clang.cn/othernet.txt	Sat, 05 Dec 2026 16:01:28 GMT	0
+https://ispip.clang.cn/tw.txt	Sat, 05 Dec 2026 16:01:28 GMT	0
+https://ispip.clang.cn/unicom_cnc.txt	Sat, 05 Dec 2026 16:01:28 GMT	0
+https://knock-knock.net/static/ip-blocklist-month.txt	Sat, 05 Dec 2026 19:00:01 GMT	0
+https://list.rtbh.com.tr/output.txt	Sat, 05 Dec 2026 18:36:00 GMT	0
+https://lists.blocklist.de/lists/all.txt	Sat, 05 Dec 2026 18:48:02 GMT	0
+https://lists.blocklist.de/lists/apache.txt	Sat, 05 Dec 2026 18:48:05 GMT	0
+https://lists.blocklist.de/lists/bots.txt	Sat, 05 Dec 2026 18:48:07 GMT	0
+https://lists.blocklist.de/lists/bruteforcelogin.txt	Sat, 05 Dec 2026 18:48:09 GMT	0
+https://lists.blocklist.de/lists/ftp.txt	Sat, 05 Dec 2026 18:48:06 GMT	0
+https://lists.blocklist.de/lists/imap.txt	Sat, 05 Dec 2026 18:48:06 GMT	0
+https://lists.blocklist.de/lists/ircbot.txt	Sat, 05 Dec 2026 18:48:08 GMT	0
+https://lists.blocklist.de/lists/mail.txt	Sat, 05 Dec 2026 18:48:04 GMT	0
+https://lists.blocklist.de/lists/sip.txt	Sat, 05 Dec 2026 18:48:06 GMT	0
+https://lists.blocklist.de/lists/ssh.txt	Sat, 05 Dec 2026 18:48:03 GMT	0
+https://lists.blocklist.de/lists/strongips.txt	Sat, 05 Dec 2026 18:48:08 GMT	0
+https://manycast.net/api/v1/export/IPv4-latest.csv.gz	NO-LM	NO-LM
+https://my.interserver.net/geofeed.csv	TOKEN_REQUIRED	TOKEN_REQUIRED
+https://myip.ms/files/blacklist/htaccess/latest_blacklist.txt	Mon, 09 Nov 2026 10:31:00 GMT	26
+https://nerd.cesnet.cz/nerd/data/bad_ips_med_conf.txt	Sat, 05 Dec 2026 19:00:09 GMT	0
+https://noc.dmit.com/dns/ipgeo	Sat, 05 Dec 2026 19:00:01 GMT	0
+https://otx.alienvault.com/api/v1/pulses/activity	TOKEN_REQUIRED	TOKEN_REQUIRED
+https://otx.alienvault.com/api/v1/pulses/subscribed	TOKEN_REQUIRED	TOKEN_REQUIRED
+https://portal.enzu.com/geofeed/geofeed.csv	Sat, 05 Dec 2026 05:01:41 GMT	0
+https://raw.githubusercontent.com/0xDanielLopez/TweetFeed/master/year.csv	NO-LM	NO-LM
+https://raw.githubusercontent.com/Advin-Servers/geofeed/main/geofeed.csv	NO-LM	NO-LM
+https://raw.githubusercontent.com/CriticalPathSecurity/Public-Intelligence-Feeds/master/cloudzy.txt	NO-LM	NO-LM
+https://raw.githubusercontent.com/CriticalPathSecurity/Public-Intelligence-Feeds/master/cps-collected-iocs.txt	NO-LM	NO-LM
+https://raw.githubusercontent.com/DNSCrypt/dnscrypt-resolvers/master/v3/public-resolvers.md	NO-LM	NO-LM
+https://raw.githubusercontent.com/InsightFlare/asn-blocklist/main/dist/hosting.txt	NO-LM	NO-LM
+https://raw.githubusercontent.com/MISP/misp-warninglists/main/lists/censys-scanning/list.json	NO-LM	NO-LM
+https://raw.githubusercontent.com/MISP/misp-warninglists/main/lists/rapid7-scanning/list.json	NO-LM	NO-LM
+https://raw.githubusercontent.com/MISP/misp-warninglists/main/lists/shodan-scanning/list.json	NO-LM	NO-LM
+https://raw.githubusercontent.com/MISP/misp-warninglists/main/lists/stretchoid-scanning/list.json	NO-LM	NO-LM
+https://raw.githubusercontent.com/MISP/misp-warninglists/main/lists/zoomeye-scanning/list.json	NO-LM	NO-LM
+https://raw.githubusercontent.com/ShadowWhisperer/IPs/master/Lists/Scanners.csv	NO-LM	NO-LM
+https://raw.githubusercontent.com/ShadowWhisperer/IPs/master/Lists/Threats.csv	NO-LM	NO-LM
+https://raw.githubusercontent.com/TheSpeedX/PROXY-List/master/http.txt	NO-LM	NO-LM
+https://raw.githubusercontent.com/X4BNet/lists_vpn/main/output/vpn/ipv4.txt	NO-LM	NO-LM
+https://raw.githubusercontent.com/X4BNet/lists_vpn/main/output/vpn/ipv6.txt	NO-LM	NO-LM
+https://raw.githubusercontent.com/drb-ra/C2IntelFeeds/master/feeds/IPC2s-30day.csv	NO-LM	NO-LM
+https://raw.githubusercontent.com/f3cSystems/BlockList_IP/main/blacklist.csv	NO-LM	NO-LM
+https://raw.githubusercontent.com/firehol/blocklist-ipsets/master/firehol_abusers_30d.netset	NO-LM	NO-LM
+https://raw.githubusercontent.com/firehol/blocklist-ipsets/master/firehol_level1.netset	NO-LM	NO-LM
+https://raw.githubusercontent.com/firehol/blocklist-ipsets/master/firehol_level2.netset	NO-LM	NO-LM
+https://raw.githubusercontent.com/firehol/blocklist-ipsets/master/firehol_proxies.netset	NO-LM	NO-LM
+https://raw.githubusercontent.com/gaoyifan/china-operator-ip/ip-lists/china.txt	NO-LM	NO-LM
+https://raw.githubusercontent.com/gaoyifan/china-operator-ip/ip-lists/china6.txt	NO-LM	NO-LM
+https://raw.githubusercontent.com/gorkemgun/sgb-blocklist/main/ipv4.txt	NO-LM	NO-LM
+https://raw.githubusercontent.com/hookzof/socks5_list/master/proxy.txt	NO-LM	NO-LM
+https://raw.githubusercontent.com/metowolf/iplist/master/data/special/china.txt	NO-LM	NO-LM
+https://raw.githubusercontent.com/misakaio/chnroutes2/master/chnroutes.txt	NO-LM	NO-LM
+https://raw.githubusercontent.com/mthcht/awesome-lists/main/Lists/VPN/NordVPN/nordvpn_ips_list.csv	NO-LM	NO-LM
+https://raw.githubusercontent.com/mthcht/awesome-lists/main/Lists/VPN/ProtonVPN/protonvpn_ip_list.csv	NO-LM	NO-LM
+https://raw.githubusercontent.com/reportedip/reportedip-blacklist/main/blacklist-all.csv	NO-LM	NO-LM
+https://raw.githubusercontent.com/romainmarcoux/malicious-ip/master/full-300k-aa.txt	NO-LM	NO-LM
+https://raw.githubusercontent.com/romainmarcoux/malicious-ip/master/full-300k-ab.txt	NO-LM	NO-LM
+https://raw.githubusercontent.com/romainmarcoux/malicious-ip/master/full-300k-ac.txt	NO-LM	NO-LM
+https://raw.githubusercontent.com/romainmarcoux/malicious-ip/master/full-300k-ad.txt	NO-LM	NO-LM
+https://raw.githubusercontent.com/romainmarcoux/malicious-ip/master/full-40k.txt	NO-LM	NO-LM
+https://raw.githubusercontent.com/stamparm/ipsum/master/ipsum.txt	NO-LM	NO-LM
+https://raw.githubusercontent.com/stamparm/maltrail/master/data/mass_scanner.txt	NO-LM	NO-LM
+https://rules.emergingthreats.net/fwrules/emerging-Block-IPs.txt	Fri, 04 Dec 2026 05:30:01 GMT	1
+https://siberkapan.org/api/v1/list/txt	NO-LM	NO-LM
+https://spartanhost.org/includes/spartanhost-geofeed.csv	Sun, 15 Feb 2026 21:31:51 GMT	292
+https://threatcluster.io/api/iocs/public/feed.csv	NO-LM	NO-LM
+https://upcloud.com/geofeed.csv	Thu, 12 Nov 2026 10:34:01 GMT	23
+https://view.sentinel.turris.cz/greylist-data/greylist-latest.csv	Fri, 04 Dec 2026 23:07:02 GMT	0
+https://webhorizon.net/geofeed	Tue, 10 Nov 2026 10:12:03 GMT	25
+https://www.binarydefense.com/banlist.txt	Fri, 04 Dec 2026 23:56:53 GMT	0
+https://www.cloudflare.com/ips-v4	NO-LM	NO-LM
+https://www.cloudflare.com/ips-v6	NO-LM	NO-LM
+https://www.dan.me.uk/torlist/	Sat, 05 Dec 2026 18:31:21 GMT	0
+https://www.digitalocean.com/geo/google.csv	NO-LM	NO-LM
+https://www.gstatic.com/ipranges/goog.json	Sat, 05 Dec 2026 14:08:00 GMT	0
+https://www.hetzner.com/geofeed.csv	Thu, 03 Dec 2026 11:17:22 GMT	2
+https://www.internic.net/domain/named.root	Sat, 05 Dec 2026 06:37:00 GMT	0
+https://www.kamatera.com/geofeed.csv	Mon, 09 Nov 2026 14:57:00 GMT	26
+https://www.spamhaus.org/drop/drop.txt	Sat, 05 Dec 2026 16:49:30 GMT	0
+https://www.spamhaus.org/drop/dropv6.txt	Fri, 04 Dec 2026 13:23:25 GMT	1
+https://www.stopforumspam.com/downloads/listed_ip_365_all.zip	Sat, 05 Dec 2026 18:40:43 GMT	0
+https://www.voipbl.org/update/	NO-LM	NO-LM

@@ -1,0 +1,16 @@
+{
+  "triggered": true,
+  "findings_n": 1,
+  "dry_run": false,
+  "reason": "findings=1(锚巡检不一致,出口触发)",
+  "gh_issue": {
+    "status": "created",
+    "issue_url": "https://github.com/steponeerror/ip-radar/issues/9000"
+  },
+  "webhook": {
+    "status": "sent"
+  },
+  "retrospective_summary": null,
+  "round_id": "2026-12-04-1100-health",
+  "phase": "done"
+}

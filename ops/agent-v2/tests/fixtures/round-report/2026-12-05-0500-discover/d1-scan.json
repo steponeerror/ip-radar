@@ -1,0 +1,620 @@
+{
+  "round_id": "2026-12-05-0500-discover",
+  "generated_at": "2026-12-05T05:00:12.884Z",
+  "candidates": [
+    {
+      "name": "abuseipdb",
+      "url": null,
+      "evidence_ptr": "backend/ipdb/_sources/abuseipdb.py",
+      "source_channel": "source_registry",
+      "status": "integrated"
+    },
+    {
+      "name": "anycast_census",
+      "url": null,
+      "evidence_ptr": "backend/ipdb/_sources/anycast_census.py",
+      "source_channel": "source_registry",
+      "status": "integrated"
+    },
+    {
+      "name": "az0_vpn_ip",
+      "url": null,
+      "evidence_ptr": "backend/ipdb/_sources/az0_vpn_ip.py",
+      "source_channel": "source_registry",
+      "status": "integrated"
+    },
+    {
+      "name": "binarydefense",
+      "url": null,
+      "evidence_ptr": "backend/ipdb/_sources/binarydefense.py",
+      "source_channel": "source_registry",
+      "status": "integrated"
+    },
+    {
+      "name": "blocklist_de",
+      "url": null,
+      "evidence_ptr": "backend/ipdb/_sources/blocklist_de.py",
+      "source_channel": "source_registry",
+      "status": "integrated"
+    },
+    {
+      "name": "blocklist_netua",
+      "url": null,
+      "evidence_ptr": "backend/ipdb/_sources/blocklist_netua.py",
+      "source_channel": "source_registry",
+      "status": "integrated"
+    },
+    {
+      "name": "bruteforce",
+      "url": null,
+      "evidence_ptr": "backend/ipdb/_sources/bruteforce.py",
+      "source_channel": "source_registry",
+      "status": "integrated"
+    },
+    {
+      "name": "caida_asorg",
+      "url": null,
+      "evidence_ptr": "backend/ipdb/_sources/caida_asorg.py",
+      "source_channel": "source_registry",
+      "status": "integrated"
+    },
+    {
+      "name": "cdn_edges",
+      "url": null,
+      "evidence_ptr": "backend/ipdb/_sources/cdn_edges.py",
+      "source_channel": "source_registry",
+      "status": "integrated"
+    },
+    {
+      "name": "ciarm",
+      "url": null,
+      "evidence_ptr": "backend/ipdb/_sources/ciarm.py",
+      "source_channel": "source_registry",
+      "status": "integrated"
+    },
+    {
+      "name": "cloud_ranges",
+      "url": null,
+      "evidence_ptr": "backend/ipdb/_sources/cloud_ranges.py",
+      "source_channel": "source_registry",
+      "status": "integrated"
+    },
+    {
+      "name": "cloudzy",
+      "url": null,
+      "evidence_ptr": "backend/ipdb/_sources/cloudzy.py",
+      "source_channel": "source_registry",
+      "status": "integrated"
+    },
+    {
+      "name": "cn_isp",
+      "url": null,
+      "evidence_ptr": "backend/ipdb/_sources/cn_isp.py",
+      "source_channel": "source_registry",
+      "status": "integrated"
+    },
+    {
+      "name": "cps_collected_iocs",
+      "url": null,
+      "evidence_ptr": "backend/ipdb/_sources/cps_collected_iocs.py",
+      "source_channel": "source_registry",
+      "status": "integrated"
+    },
+    {
+      "name": "danmeuk_tor",
+      "url": null,
+      "evidence_ptr": "backend/ipdb/_sources/danmeuk_tor.py",
+      "source_channel": "source_registry",
+      "status": "integrated"
+    },
+    {
+      "name": "dataplane",
+      "url": null,
+      "evidence_ptr": "backend/ipdb/_sources/dataplane.py",
+      "source_channel": "source_registry",
+      "status": "integrated"
+    },
+    {
+      "name": "dbip_city",
+      "url": null,
+      "evidence_ptr": "backend/ipdb/_sources/dbip_city.py",
+      "source_channel": "source_registry",
+      "status": "integrated"
+    },
+    {
+      "name": "dns_public",
+      "url": null,
+      "evidence_ptr": "backend/ipdb/_sources/dns_public.py",
+      "source_channel": "source_registry",
+      "status": "integrated"
+    },
+    {
+      "name": "drb_ra",
+      "url": null,
+      "evidence_ptr": "backend/ipdb/_sources/drb_ra.py",
+      "source_channel": "source_registry",
+      "status": "integrated"
+    },
+    {
+      "name": "dshield",
+      "url": null,
+      "evidence_ptr": "backend/ipdb/_sources/dshield.py",
+      "source_channel": "source_registry",
+      "status": "integrated"
+    },
+    {
+      "name": "echelon",
+      "url": null,
+      "evidence_ptr": "backend/ipdb/_sources/echelon.py",
+      "source_channel": "source_registry",
+      "status": "integrated"
+    },
+    {
+      "name": "emerging_threats",
+      "url": null,
+      "evidence_ptr": "backend/ipdb/_sources/emerging_threats.py",
+      "source_channel": "source_registry",
+      "status": "integrated"
+    },
+    {
+      "name": "f3csystems",
+      "url": null,
+      "evidence_ptr": "backend/ipdb/_sources/f3csystems.py",
+      "source_channel": "source_registry",
+      "status": "integrated"
+    },
+    {
+      "name": "firehol",
+      "url": null,
+      "evidence_ptr": "backend/ipdb/_sources/firehol.py",
+      "source_channel": "source_registry",
+      "status": "integrated"
+    },
+    {
+      "name": "gaoyifan_china_operator_ip",
+      "url": null,
+      "evidence_ptr": "backend/ipdb/_sources/gaoyifan_china_operator_ip.py",
+      "source_channel": "source_registry",
+      "status": "integrated"
+    },
+    {
+      "name": "geolite_city",
+      "url": null,
+      "evidence_ptr": "backend/ipdb/_sources/geolite_city.py",
+      "source_channel": "source_registry",
+      "status": "integrated"
+    },
+    {
+      "name": "gorkemgun_sgb_blocklist",
+      "url": null,
+      "evidence_ptr": "backend/ipdb/_sources/gorkemgun_sgb_blocklist.py",
+      "source_channel": "source_registry",
+      "status": "integrated"
+    },
+    {
+      "name": "greensnow",
+      "url": null,
+      "evidence_ptr": "backend/ipdb/_sources/greensnow.py",
+      "source_channel": "source_registry",
+      "status": "integrated"
+    },
+    {
+      "name": "honeypot_fyi",
+      "url": null,
+      "evidence_ptr": "backend/ipdb/_sources/honeypot_fyi.py",
+      "source_channel": "source_registry",
+      "status": "integrated"
+    },
+    {
+      "name": "honyport",
+      "url": null,
+      "evidence_ptr": "backend/ipdb/_sources/honyport.py",
+      "source_channel": "source_registry",
+      "status": "integrated"
+    },
+    {
+      "name": "hookzof",
+      "url": null,
+      "evidence_ptr": "backend/ipdb/_sources/hookzof.py",
+      "source_channel": "source_registry",
+      "status": "integrated"
+    },
+    {
+      "name": "infra_services",
+      "url": null,
+      "evidence_ptr": "backend/ipdb/_sources/infra_services.py",
+      "source_channel": "source_registry",
+      "status": "integrated"
+    },
+    {
+      "name": "insightflare_asn_blocklist",
+      "url": null,
+      "evidence_ptr": "backend/ipdb/_sources/insightflare_asn_blocklist.py",
+      "source_channel": "source_registry",
+      "status": "integrated"
+    },
+    {
+      "name": "ip2proxy",
+      "url": null,
+      "evidence_ptr": "backend/ipdb/_sources/ip2proxy.py",
+      "source_channel": "source_registry",
+      "status": "integrated"
+    },
+    {
+      "name": "ipinfo_lite",
+      "url": null,
+      "evidence_ptr": "backend/ipdb/_sources/ipinfo_lite.py",
+      "source_channel": "source_registry",
+      "status": "integrated"
+    },
+    {
+      "name": "ipsum",
+      "url": null,
+      "evidence_ptr": "backend/ipdb/_sources/ipsum.py",
+      "source_channel": "source_registry",
+      "status": "integrated"
+    },
+    {
+      "name": "iptoasn",
+      "url": null,
+      "evidence_ptr": "backend/ipdb/_sources/iptoasn.py",
+      "source_channel": "source_registry",
+      "status": "integrated"
+    },
+    {
+      "name": "knock_knock",
+      "url": null,
+      "evidence_ptr": "backend/ipdb/_sources/knock_knock.py",
+      "source_channel": "source_registry",
+      "status": "integrated"
+    },
+    {
+      "name": "malicious_ip",
+      "url": null,
+      "evidence_ptr": "backend/ipdb/_sources/malicious_ip.py",
+      "source_channel": "source_registry",
+      "status": "integrated"
+    },
+    {
+      "name": "maltrail_mass_scanner",
+      "url": null,
+      "evidence_ptr": "backend/ipdb/_sources/maltrail_mass_scanner.py",
+      "source_channel": "source_registry",
+      "status": "integrated"
+    },
+    {
+      "name": "metowolf_iplist",
+      "url": null,
+      "evidence_ptr": "backend/ipdb/_sources/metowolf_iplist.py",
+      "source_channel": "source_registry",
+      "status": "integrated"
+    },
+    {
+      "name": "mirage_feed",
+      "url": null,
+      "evidence_ptr": "backend/ipdb/_sources/mirage_feed.py",
+      "source_channel": "source_registry",
+      "status": "integrated"
+    },
+    {
+      "name": "misakaio_chnroutes2",
+      "url": null,
+      "evidence_ptr": "backend/ipdb/_sources/misakaio_chnroutes2.py",
+      "source_channel": "source_registry",
+      "status": "integrated"
+    },
+    {
+      "name": "myip_ms",
+      "url": null,
+      "evidence_ptr": "backend/ipdb/_sources/myip_ms.py",
+      "source_channel": "source_registry",
+      "status": "integrated"
+    },
+    {
+      "name": "nerd_medconf",
+      "url": null,
+      "evidence_ptr": "backend/ipdb/_sources/nerd_medconf.py",
+      "source_channel": "source_registry",
+      "status": "integrated"
+    },
+    {
+      "name": "nordvpn",
+      "url": null,
+      "evidence_ptr": "backend/ipdb/_sources/nordvpn.py",
+      "source_channel": "source_registry",
+      "status": "integrated"
+    },
+    {
+      "name": "otx",
+      "url": null,
+      "evidence_ptr": "backend/ipdb/_sources/otx.py",
+      "source_channel": "source_registry",
+      "status": "integrated"
+    },
+    {
+      "name": "otx_subscribed",
+      "url": null,
+      "evidence_ptr": "backend/ipdb/_sources/otx_subscribed.py",
+      "source_channel": "source_registry",
+      "status": "integrated"
+    },
+    {
+      "name": "protonvpn",
+      "url": null,
+      "evidence_ptr": "backend/ipdb/_sources/protonvpn.py",
+      "source_channel": "source_registry",
+      "status": "integrated"
+    },
+    {
+      "name": "proxyscrape",
+      "url": null,
+      "evidence_ptr": "backend/ipdb/_sources/proxyscrape.py",
+      "source_channel": "source_registry",
+      "status": "integrated"
+    },
+    {
+      "name": "reportedip",
+      "url": null,
+      "evidence_ptr": "backend/ipdb/_sources/reportedip.py",
+      "source_channel": "source_registry",
+      "status": "integrated"
+    },
+    {
+      "name": "rir_abuse",
+      "url": null,
+      "evidence_ptr": "backend/ipdb/_sources/rir_abuse.py",
+      "source_channel": "source_registry",
+      "status": "integrated"
+    },
+    {
+      "name": "rir_delegated",
+      "url": null,
+      "evidence_ptr": "backend/ipdb/_sources/rir_delegated.py",
+      "source_channel": "source_registry",
+      "status": "integrated"
+    },
+    {
+      "name": "root_servers",
+      "url": null,
+      "evidence_ptr": "backend/ipdb/_sources/root_servers.py",
+      "source_channel": "source_registry",
+      "status": "integrated"
+    },
+    {
+      "name": "rtbh",
+      "url": null,
+      "evidence_ptr": "backend/ipdb/_sources/rtbh.py",
+      "source_channel": "source_registry",
+      "status": "integrated"
+    },
+    {
+      "name": "scanner_ranges",
+      "url": null,
+      "evidence_ptr": "backend/ipdb/_sources/scanner_ranges.py",
+      "source_channel": "source_registry",
+      "status": "integrated"
+    },
+    {
+      "name": "siberkapan",
+      "url": null,
+      "evidence_ptr": "backend/ipdb/_sources/siberkapan.py",
+      "source_channel": "source_registry",
+      "status": "integrated"
+    },
+    {
+      "name": "spamhaus",
+      "url": null,
+      "evidence_ptr": "backend/ipdb/_sources/spamhaus.py",
+      "source_channel": "source_registry",
+      "status": "integrated"
+    },
+    {
+      "name": "stopforumspam",
+      "url": null,
+      "evidence_ptr": "backend/ipdb/_sources/stopforumspam.py",
+      "source_channel": "source_registry",
+      "status": "integrated"
+    },
+    {
+      "name": "sw_scanners",
+      "url": null,
+      "evidence_ptr": "backend/ipdb/_sources/sw_scanners.py",
+      "source_channel": "source_registry",
+      "status": "integrated"
+    },
+    {
+      "name": "sw_threats",
+      "url": null,
+      "evidence_ptr": "backend/ipdb/_sources/sw_threats.py",
+      "source_channel": "source_registry",
+      "status": "integrated"
+    },
+    {
+      "name": "thespeedx",
+      "url": null,
+      "evidence_ptr": "backend/ipdb/_sources/thespeedx.py",
+      "source_channel": "source_registry",
+      "status": "integrated"
+    },
+    {
+      "name": "threatcluster",
+      "url": null,
+      "evidence_ptr": "backend/ipdb/_sources/threatcluster.py",
+      "source_channel": "source_registry",
+      "status": "integrated"
+    },
+    {
+      "name": "threatfox",
+      "url": null,
+      "evidence_ptr": "backend/ipdb/_sources/threatfox.py",
+      "source_channel": "source_registry",
+      "status": "integrated"
+    },
+    {
+      "name": "tor_exits",
+      "url": null,
+      "evidence_ptr": "backend/ipdb/_sources/tor_exits.py",
+      "source_channel": "source_registry",
+      "status": "integrated"
+    },
+    {
+      "name": "turris_greylist",
+      "url": null,
+      "evidence_ptr": "backend/ipdb/_sources/turris_greylist.py",
+      "source_channel": "source_registry",
+      "status": "integrated"
+    },
+    {
+      "name": "tweetfeed",
+      "url": null,
+      "evidence_ptr": "backend/ipdb/_sources/tweetfeed.py",
+      "source_channel": "source_registry",
+      "status": "integrated"
+    },
+    {
+      "name": "urlhaus",
+      "url": null,
+      "evidence_ptr": "backend/ipdb/_sources/urlhaus.py",
+      "source_channel": "source_registry",
+      "status": "integrated"
+    },
+    {
+      "name": "ustc_blackip",
+      "url": null,
+      "evidence_ptr": "backend/ipdb/_sources/ustc_blackip.py",
+      "source_channel": "source_registry",
+      "status": "integrated"
+    },
+    {
+      "name": "voipbl",
+      "url": null,
+      "evidence_ptr": "backend/ipdb/_sources/voipbl.py",
+      "source_channel": "source_registry",
+      "status": "integrated"
+    },
+    {
+      "name": "vps_geofeeds",
+      "url": null,
+      "evidence_ptr": "backend/ipdb/_sources/vps_geofeeds.py",
+      "source_channel": "source_registry",
+      "status": "integrated"
+    },
+    {
+      "name": "vps_providers",
+      "url": null,
+      "evidence_ptr": "backend/ipdb/_sources/vps_providers.py",
+      "source_channel": "source_registry",
+      "status": "integrated"
+    },
+    {
+      "name": "x4bnet_vpn",
+      "url": null,
+      "evidence_ptr": "backend/ipdb/_sources/x4bnet_vpn.py",
+      "source_channel": "source_registry",
+      "status": "integrated"
+    },
+    {
+      "name": "is_mobile",
+      "url": null,
+      "evidence_ptr": "NEEDS.md:L20",
+      "source_channel": "needs",
+      "status": "open",
+      "text": "| is_mobile | 2026-10-10 | open | 无槽;商业专属(2026-10-10 查证) |"
+    },
+    {
+      "name": "vulnerable-system / misconfiguration(词表死槽)",
+      "url": null,
+      "evidence_ptr": "NEEDS.md:L21",
+      "source_channel": "needs",
+      "status": "open",
+      "text": "| vulnerable-system / misconfiguration(词表死槽) | 2026-10-10 | open | 唯一已知路径 = 类 7 扫描数据(见下,已确认无免费源) |"
+    },
+    {
+      "name": "我们输出的 verdict 在真实执法点(阻断/检测消费端)的 TP/FP 表现",
+      "url": null,
+      "evidence_ptr": "NEEDS.md:L33",
+      "source_channel": "needs",
+      "status": "open",
+      "text": "| 我们输出的 verdict 在真实执法点(阻断/检测消费端)的 TP/FP 表现 | 2026-10-12 | open | 业界通行标准 = 消费端反馈回流(ThreatConnect CAL 社区众包/MISP sightings/GTI 分析师纠正,docs/research/2026-10-12-industry-loop-practices.md);前置 = 产品需有消费 verdict 并能回报处置结论的执法点 + 查询隐私裁决,2026-10-12 用户记「后续想做」;本批以蜜罐真值层+独有指控核查作无遥测近似 |"
+    },
+    {
+      "name": "geo_asn/attributes 通道源的接入关读数口径(现走硬门得零信息报告)",
+      "url": null,
+      "evidence_ptr": "NEEDS.md:L35",
+      "source_channel": "needs",
+      "status": "open",
+      "text": "| geo_asn/attributes 通道源的接入关读数口径(现走硬门得零信息报告) | 2026-10-13 | open | 对抗审查第1轮:读数覆盖域=threat/asset 两轴(verdict N/A-ASSET 早退+metrics 仅遍历 classifications),geo_asn 现役 7 源即此态;标量轴/排除清单覆盖率口径未裁,待用户(扩张 Q4/Q18 gate 覆盖域须裁) |"
+    },
+    {
+      "name": "grace period(融合语义防抖)",
+      "url": null,
+      "evidence_ptr": "NEEDS.md:L37",
+      "source_channel": "needs",
+      "status": "open",
+      "text": "| grace period(融合语义防抖) | 2026-10-12 | open | grill Q19 裁另立 NEEDS,industry 启示 5(docs/research/2026-10-12-industry-loop-practices.md) |"
+    },
+    {
+      "name": "月轮 action block 对接指针",
+      "url": null,
+      "evidence_ptr": "NEEDS.md:L38",
+      "source_channel": "needs",
+      "status": "open",
+      "text": "| 月轮 action block 对接指针 | 2026-10-12 | open | grill Q9:每轮 action block 在此留一行指针,裁毕置已闭 |"
+    },
+    {
+      "name": "资产弃权扩展评估",
+      "url": null,
+      "evidence_ptr": "NEEDS.md:L40",
+      "source_channel": "needs",
+      "status": "open",
+      "text": "| 资产弃权扩展评估 | 2026-10-13 | open | 闭环原型演示 A 的 recommended_action(asset-abstention-expansion-evaluation),Q9 指针机制仅覆盖月轮 action block,现无追踪落点(对抗审查第5轮)|"
+    },
+    {
+      "name": "第13轮第三份对抗报告未入当轮宪章裁决",
+      "url": null,
+      "evidence_ptr": "NEEDS.md:L42",
+      "source_channel": "needs",
+      "status": "open",
+      "text": "| 第13轮第三份对抗报告未入当轮宪章裁决 | 2026-10-14 | open | 台账 Round 13 节已预留补裁槽位;报告送达裁决员时须补裁,勿静默吸收 |"
+    },
+    {
+      "name": "全量变异测试(mutator)在本仓的成本可接受吗(若试仅限融合核心)",
+      "url": null,
+      "evidence_ptr": "NEEDS.md:L43",
+      "source_channel": "needs",
+      "status": "open",
+      "text": "| 全量变异测试(mutator)在本仓的成本可接受吗(若试仅限融合核心) | 2026-10-31 | open | ub-mode 评估(notes/ub-mode-2026-10-31.md);code-metrics skill 已挂缓议 |"
+    },
+    {
+      "name": "「我的推荐:」冒号后的内容被截断(模型输出侧,不易在应用层修)",
+      "url": null,
+      "evidence_ptr": "NEEDS.md:L44",
+      "source_channel": "needs",
+      "status": "open",
+      "text": "| 「我的推荐:」冒号后的内容被截断(模型输出侧,不易在应用层修) | 2026-11-04 | open | 同一问题三次复发(2026-11-04 #303 登记);换模型后比对是否仍现;呈现侧改列表化可绕过 |"
+    },
+    {
+      "name": "账户级模型并发槽位的跨轮闸(现闸只管单轮内,跨轮/跨进程无共享计数)",
+      "url": null,
+      "evidence_ptr": "NEEDS.md:L45",
+      "source_channel": "needs",
+      "status": "open",
+      "text": "| 账户级模型并发槽位的跨轮闸(现闸只管单轮内,跨轮/跨进程无共享计数) | 2026-11-27 | open | #490 评审问 6 结论:跨轮闸不做(queue-lock 租约形不合适,须带 pid/有效期的租约);触发面=生产出现第一条 error_code=account_rate_limited 的台账行,到点重开设计"
+    }
+  ],
+  "channels": {
+    "registry": {
+      "status": "ok",
+      "n": 73
+    },
+    "needs": {
+      "status": "ok",
+      "n": 11
+    },
+    "web": {
+      "status": "session",
+      "n": 0,
+      "note": "#562 步 2:web 渠道=SHORTLIST 会话真面工具(web_search/web_read/rss_parse);调用留痕=d2-shortlist-transcript.jsonl registry_seed 行,计数=09-budget.json readings.discover_channels(SCAN 零网络不计数,n=候选宇宙内 web 渠道条目数)"
+    }
+  }
+}
