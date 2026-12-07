@@ -104,7 +104,8 @@ test("全链 faux 轮:信封 ok + 六步工件 + issue 出口留痕(faux 零外�
   assert.ok(fs.existsSync(pkgPath), "#403:报告件未落 packages/(断供修复面)");
   const rep = fs.readFileSync(pkgPath, "utf8");
   assert.match(rep, /^# 发现轮 06-01 04:00 — /m, "#741:标题带轮型中文+钟面+结论");
-  assert.match(rep, /^\*\*结论:发现轮入队 2\(跳过 1 \/ 标记 0\);issue 出口 skip\(开 0 \/ 败 0\)。\*\*$/m, "#420:结论先行(d4+enqueue-issues 确定性推导,不造数字;#562 步 2 后 tor 转录指针候选也入队)");
+  assert.match(rep, /^\*\*结论:要你裁。\*\* 这轮找到 2 个值得加的数据源,已写进候选清单等你点头。$/m,
+    "档案页改造第 1 步(spec report-content-spec.md §3):三档结论,数据源不变(d4 入队读数+enqueue-issues 出口;#562 步 2 后 tor 转录指针候选也入队)");
   assert.match(rep, /\| 类型 \| discover\(引擎 pipeline-v2/, "#420:概览类型行含引擎(旧引擎:行折入)");
   assert.match(rep, /\| SCAN \| done \|/, "相位表含 SCAN 行");
   assert.match(rep, /\| CLOSE \| done \| 0\.0s \|/, "评审 P2-1 → #420:用时列人读化,CLOSE dur_ms=0 → 0.0s(无时钟入文=幂等重写逐字节同;毫秒精确值在信封 stages,证据不灭失)");
