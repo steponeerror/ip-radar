@@ -74,6 +74,25 @@ describe("orphanPkgs(P1-2/P2-6e:关联面含 other_records,早期包不误判)",
   });
 });
 
+describe("applyLedgerFilter / ROUND_KINDS(S-5/S-9 口径)", () => {
+  it("S-5:取消行不算「失败」筛选(只在「全部」可见)", async () => {
+    const { applyLedgerFilter, buildLedgerRows } = await import("../opsLedgerView");
+    const rows = buildLedgerRows([
+      rec({ line_no: 1, round_id: "r-ok" }),
+      rec({ line_no: 2, kind: "cancelled", event: "cancelled", round_id: "r-cancel", round_type: "health" }),
+      rec({ line_no: 3, kind: "round_failed", event: "round_failed", round_id: "r-fail", error_code: "model_face", round_type: "health" }),
+    ], []);
+    const failed = applyLedgerFilter(rows, "failed").map((r) => (r.kind === "record" ? r.rec.round_id : `fold:${r.key}`));
+    expect(failed).toContain("r-fail");
+    expect(failed).not.toContain("r-cancel");
+  });
+
+  it("ROUND_KINDS = 三类真轮次(P1-5/S-9 把关源;启动失败/断路器/内存不在内)", async () => {
+    const { ROUND_KINDS } = await import("../opsLedgerView");
+    expect([...ROUND_KINDS].sort()).toEqual(["cancelled", "round_failed", "round_ok"]);
+  });
+});
+
 describe("fmtHHMM(P1-1:HHMM 加冒号;非 4 位原样不猜)", () => {
   it("1900 → 19:00;0500 → 05:00;空串/异常形状原样", () => {
     expect(fmtHHMM("1900")).toBe("19:00");
