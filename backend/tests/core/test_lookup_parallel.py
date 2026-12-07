@@ -718,10 +718,20 @@ def test_adaptive_threshold_constant_pinned():
     「10 ms / 10 毫秒」一并钉住——改常量不同步手册,这里红。"""
     assert bp.PARALLEL_AFTER_S == 0.010
     manual_root = Path(__file__).parents[3]       # backend/tests/core → 仓根
-    en = (manual_root / "MANUAL.md").read_text(encoding="utf-8").splitlines()[30]
-    zh = (manual_root / "MANUAL.zh-CN.md").read_text(encoding="utf-8").splitlines()[30]
+    # 按内容找「机械盘部署」那一段,不钉行号(#966:手册目录加一行就把这段挤走,
+    # 行号钉法红在无关改动上)。
+    en = _manual_paragraph(manual_root / "MANUAL.md", "Spinning-disk deployments")
+    zh = _manual_paragraph(manual_root / "MANUAL.zh-CN.md", "机械盘部署")
     assert "10 ms or more" in en
     assert "10 毫秒以上" in zh
+
+
+def _manual_paragraph(path, marker):
+    """返回手册里第一行含 marker 的整行;找不到时返回空串,让断言报出来。"""
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if marker in line:
+            return line
+    return ""
 
 
 # ── 测试 7:量盘命令(python -m ipdb._disk_tier)──────────────────────
