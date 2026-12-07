@@ -145,10 +145,10 @@ test("下标读法词法面:process.env[·]/env[·] 形只出现在已知三文�
   }, "process.env[·] 下标读法面漂移:新读点须入契约表(或带理由入本哨兵清单)");
 });
 
-test("表形状:57 行 name 唯一(#479 乙 +2,#787 假钟缝 +1);行四字段(name/default/consumer/phase);单源=spawn-contract.mjs(旧 agent.mjs 双源已随 #559 删)", () => {
+test("表形状:58 行 name 唯一(#479 乙 +2,#787 假钟缝 +1,#958 自动开票开关 +1);行四字段(name/default/consumer/phase);单源=spawn-contract.mjs(旧 agent.mjs 双源已随 #559 删)", () => {
   const names = SPAWN_CONTRACT_ENV.map((r) => r.name);
   assert.equal(names.length, new Set(names).size, "表内无重复键");
-  assert.equal(names.length, 57, `现值 57(原 41 含 PI_CODING_AGENT_DIR + 契约收口 11:7 键裁决清单 + OPS_V2_DB/OPS_ADD_PYTHON 点式扫描实测补 + OPS_V2_DB_LOCK_HELD/OPS_V2_DB_LOCK_WAIT_S 下标读法实测补 + #479 乙 IP_RADAR_SAME_START_AUDIT/OPS_SAME_START_AUDIT_TIMEOUT_MS + #479 修批 OPS_SAME_START_MAX_RAW_BYTES/OPS_ADD_AUDIT_MAX_RAW_BYTES + #787 OPS_V2_ROUND_ID_CLOCK_FILE 假钟文件缝(测试进程专用);值漂移走单源定义文件纪律`);
+  assert.equal(names.length, 58, `现值 58(原 41 含 PI_CODING_AGENT_DIR + 契约收口 11:7 键裁决清单 + OPS_V2_DB/OPS_ADD_PYTHON 点式扫描实测补 + OPS_V2_DB_LOCK_HELD/OPS_V2_DB_LOCK_WAIT_S 下标读法实测补 + #479 乙 IP_RADAR_SAME_START_AUDIT/OPS_SAME_START_AUDIT_TIMEOUT_MS + #479 修批 OPS_SAME_START_MAX_RAW_BYTES/OPS_ADD_AUDIT_MAX_RAW_BYTES + #787 OPS_V2_ROUND_ID_CLOCK_FILE 假钟文件缝(测试进程专用) + #958 OPS_DISCOVER_AUTO_ISSUE 发现轮自动开票开关;值漂移走单源定义文件纪律`);
   for (const row of SPAWN_CONTRACT_ENV) {
     for (const k of ["name", "default", "consumer", "phase"]) assert.ok(typeof row[k] === "string" && row[k], `行 ${row?.name} 缺 ${k}`);
     assert.ok(["import-time", "call-time"].includes(row.phase), `行 ${row.name} phase 闭集`);

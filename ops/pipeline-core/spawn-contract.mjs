@@ -43,6 +43,10 @@ export const SPAWN_CONTRACT_ENV = [
   // (经 ctx.env 传导;param-env 缺省回退点形——对拍扫描面同名)。IP_RADAR_ALERT_URLS 与 backend
   // _alerts.push 同 env 同 apprise 形(容器 env 经 _round_env 继承透传,双消费面共用一份配置)。
   { name: "OPS_SWEEP_DRY_RUN", default: "0(关;生产真发 gh issue/webhook;=1 只记 cmd/payload 零外发,测试恒 1)", consumer: "pipeline/finding-exit.mjs(finding 出口 dry-run 开关,票 #184)", phase: "call-time" },
+  // #958(发现轮入队即自动开票改回):出口开关——缺省开;="0" 回 #563 旧行为(只写
+  // 候选清单件 + 旧轮 selected.txt 点扫)。真读方=enqueue-issues.mjs(经 ctx.env 传导,
+  // 发现轮 ENQUEUE 相位;non-spawn 开关同 OPS_SWEEP_DRY_RUN 型,入表=对拍扫描面收口)。
+  { name: "OPS_DISCOVER_AUTO_ISSUE", default: "1(开:达标候选入队即开 needs-triage 工单;=\"0\" 回清单件+点头清扫,#958)", consumer: "agent-v2/tools/enqueue-issues.mjs:326(enqueue 出口自动开票开关,票 #958)", phase: "call-time" },
   { name: "IP_RADAR_ALERT_URLS", default: "(空=webhook 出口降级跳过不报错,轮仍成功;逗号/空白分隔多 URL)", consumer: "pipeline/finding-exit.mjs(webhook 出口;与 backend _alerts.push 同 env 同 apprise 形,服务器告警钩子既有 env 双消费面)", phase: "call-time" },
   // #348 修法 A(容器快照仓无 remote,gh issue create 推不出目标仓恒败):仓址定向——设值
   // (owner/repo 或 https URL 形,gh --repo 两形都收)→ finding-exit.mjs ghRepo 透传 ghIssueCreate
