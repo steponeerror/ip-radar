@@ -11,6 +11,7 @@
 """
 
 import io
+import re
 import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
@@ -31,31 +32,74 @@ def _resolve(kind: str, name: str) -> Path:
     return _ops_store.ops_root() / kind / name
 
 
-def _headline(path: Path) -> str | None:
+# 正文第一个 `**结论:` 行(#961 跟进 2026-12-07:旧中间格式报告的结论在
+# 正文不在标题,列表 API 标题不够用);去 `**` 标记后出海。
+_CONCL_RE = re.compile(r"^\*\*结论:\s*(.*?)\s*\*\*\s*$")
+# 「## 分型读数」节里能当档位推导原料的行(幸存/抑制/假设/锚巡检/入队/排队;
+# 发现轮旧格式入队计数行形「- 入队:enqueued=0 skipped=0 flagged=0」)。
+_TIER_MATERIAL_RE = re.compile(r"幸存信号|抑制信号|假设[:：]|锚巡检|入队|enqueued|排队")
+
+
+def _conclusion(text: str) -> str | None:
+    """正文第一个 `**结论:` 行去标记(档案页存量报告状态翻译,#961 跟进:
+    行内一句的显示原料);没有 = None(前端不编造,宁少算)。"""
+    for line in text.splitlines():
+        m = _CONCL_RE.match(line.strip())
+        if m:
+            return m.group(1).strip() or None
+    return None
+
+
+def _tier_hint(text: str, conclusion: str | None) -> str | None:
+    """档位推导原料(后端不推档位,只给原料;推导统一在前端
+    opsReport.legacyStatus 一处):结论行原文优先;结论缺(2026-11-22 前
+    中间格式)取「## 分型读数」节幸存/抑制/假设/锚巡检/入队/排队行的原文
+    分号拼接;都没有 = None(前端推不出 = unknown,不编)。"""
+    if conclusion is not None:
+        return conclusion
+    material: list[str] = []
+    in_sec = False
+    for line in text.splitlines():
+        if line.startswith("## "):
+            in_sec = line.strip() == "## 分型读数"
+            continue
+        if in_sec and line.startswith("- ") and _TIER_MATERIAL_RE.search(line):
+            material.append(line[2:].strip())
+    return ";".join(material) or None
+
+
+def _headline(text: str) -> str | None:
     """全文第一个 `# ` 行后的文本(档案页改造第 1 步:列表行显结论一句;
     #961 评审 S-11:docstring 对齐实现——非首行,是全文第一个 `# ` 行);
     无 `# ` 行(旧格式包,2026-10-23 前)= None(前端不编造,宁少算)。"""
-    try:
-        for line in path.read_text(encoding="utf-8").splitlines():
-            if line.startswith("# "):
-                return line[2:].strip()
-    except (OSError, UnicodeDecodeError):
-        return None
+    for line in text.splitlines():
+        if line.startswith("# "):
+            return line[2:].strip()
     return None
 
 
 def list_packages() -> list[dict]:
     """包列表:仅 *.md,按名倒序(新包先见),带 size/modified(ISO-UTC)
-    + headline(全文第一个 `# ` 行标题文本;旧格式包 = None)。"""
+    + headline(全文第一个 `# ` 行标题文本;旧格式包 = None)
+    + conclusion(正文第一个 `**结论:` 行去标记)与 tier_hint(档位推导
+    原料:结论行或分型读数原文;#961 跟进 2026-12-07——存量旧报告一个字
+    不改,状态翻译只在页面解析层)。读败 = 三键全 None(宁少算)。"""
     _ops_store.init_ops_tree()
     out = []
     for p in sorted((_ops_store.ops_root() / "packages").glob("*.md"), reverse=True):
         st = p.stat()
+        try:
+            text = p.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            text = ""
+        conclusion = _conclusion(text)
         out.append({
             "name": p.name, "size": st.st_size,
             "modified": datetime.fromtimestamp(
                 st.st_mtime, tz=timezone.utc).isoformat(),
-            "headline": _headline(p),
+            "headline": _headline(text),
+            "conclusion": conclusion,
+            "tier_hint": _tier_hint(text, conclusion),
         })
     return out
 

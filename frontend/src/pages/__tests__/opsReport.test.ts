@@ -8,7 +8,7 @@ import { join } from "node:path";
 import {
   HEALTH_GATE_EXPLAINERS, DISCOVER_GATE_EXPLAINERS,
   HEALTH_GATE_HUMAN, DISCOVER_GATE_HUMAN,
-  headlineConclusion, humanConclusion, nameInfo, parseReport, parseHumanDur,
+  headlineConclusion, humanConclusion, legacyStatus, nameInfo, parseReport, parseHumanDur,
   reportStatus,
 } from "../opsReport";
 
@@ -93,10 +93,15 @@ describe("opsReport.reportStatus — 状态推桶正反例(#961 修批第 2 条:
     expect(reportStatus({ name: "2026-12-05-1900-health.md", headline: "健康轮 12-05 19:00 — 不用管。这轮没有需要你看的新事。" })).toBe("ignore");
   });
 
-  it("三档反例:旧标题口径推不出三档(不编,只在「全部」显)", () => {
-    expect(reportStatus({ name: "a.md", headline: "健康轮 12-05 19:00 — 有信号待看:抑制信号 3。" })).toBe("unknown");
-    expect(reportStatus({ name: "a.md", headline: "健康轮 12-03 01:45 — 全绿,无需动作。幸存信号 0 / 假设 0。" })).toBe("unknown");
-    expect(reportStatus({ name: "a.md", headline: "发现轮 12-05 05:00 — 发现轮入队 3(跳过 0 / 标记 2);issue 出口 skip。" })).toBe("unknown");
+  it("存量旧标题翻译(#961 跟进):旧标题闭集归三档,原料 = tier_hint 或标题后半", () => {
+    expect(reportStatus({ name: "a.md", headline: "健康轮 12-05 19:00 — 有信号待看:抑制信号 3。" })).toBe("ignore");
+    expect(reportStatus({ name: "a.md", headline: "健康轮 12-03 01:45 — 全绿,无需动作。幸存信号 0 / 假设 0。" })).toBe("ignore");
+    expect(reportStatus({ name: "a.md", headline: "发现轮 12-05 05:00 — 发现轮入队 3(跳过 0 / 标记 2);issue 出口 skip。" })).toBe("ruling");
+    // 中间格式:标题无结论,原料来自后端 tier_hint(分型读数原文)
+    expect(reportStatus({ name: "2026-11-22-health-1125.md", headline: "运营轮报告 2026-11-22-1125-health", tier_hint: "幸存信号:0 — 02-verify-survivors.json;抑制信号:0(留痕降权) — 02-verify-suppressed.json" })).toBe("ignore");
+    expect(reportStatus({ name: "2026-11-23-discover-0500.md", headline: "运营轮报告 2026-11-23-0500-discover", tier_hint: "入队:enqueued=0 skipped=0 flagged=0 — d4-enqueue.json" })).toBe("ignore");
+    // 推不出(原料缺失,不编):只在「全部」显
+    expect(reportStatus({ name: "2026-11-22-health-1125.md", headline: "运营轮报告 2026-11-22-1125-health" })).toBe("unknown");
   });
 
   it("失败 / 旧格式 / 推不出(#961 评审 P1-3:失败档标题同桶)", () => {
@@ -105,6 +110,73 @@ describe("opsReport.reportStatus — 状态推桶正反例(#961 修批第 2 条:
     expect(reportStatus({ name: "2026-12-07-1100-health.md", headline: "健康轮 12-07 11:00 — 失败。有门红:G_PROBE。" })).toBe("failed");
     expect(reportStatus({ name: "2026-10-23-health-0304.md", headline: null })).toBe("old");
     expect(reportStatus({ name: "2026-11-22-health-1125.md", headline: "运营轮报告 2026-11-22-1125-health" })).toBe("unknown");
+  });
+});
+
+// ── 存量报告状态翻译(#961 跟进 2026-12-07):legacyStatus 闭集正反例 +
+// 61 份真实存量包(dev/ops-archive-sample/packages 快照,经 backend
+// list_packages 实跑导出 = __fixtures__/ops-reports/legacy-titles.json)
+// 表驱动:每一份都必须落在档位或显式 unknown,分布钉死,unknown 名单钉死
+// ——不许「全部 unknown 也绿」。──
+
+describe("opsReport.legacyStatus — 旧标题闭集翻译(#961 跟进)", () => {
+  it("抑制信号 → 不用管 + 人话句;幸存 > 0 → 看一眼;全绿 → 不用管", () => {
+    expect(legacyStatus("健康轮 12-02 10:46 — 有信号待看:抑制信号 1。", null))
+      .toEqual({ status: "ignore", note: "这轮有 1 条信号被压下,没有要你处理的事。" });
+    expect(legacyStatus("健康轮 12-04 19:00 — 有信号待看:幸存信号 2 / 抑制信号 1 / 假设 2。", null))
+      .toEqual({ status: "look", note: "这轮有 2 条新信号要看。" });
+    expect(legacyStatus("健康轮 12-03 01:45 — 全绿,无需动作。幸存信号 0 / 假设 0 / 锚巡检 finding 0。", null))
+      .toEqual({ status: "ignore", note: "这轮全绿,没有要你处理的事。" });
+  });
+
+  it("发现轮入队 > 0 → 要你裁;= 0 → 不用管(enqueued= 双认);抑制 0 → 不用管", () => {
+    expect(legacyStatus("发现轮 12-05 05:00 — 发现轮入队 3(跳过 0 / 标记 2);issue 出口 skip(开 0 / 败 0)。", null))
+      .toEqual({ status: "ruling", note: "这轮找到 3 个值得加的数据源。" });
+    expect(legacyStatus("运营轮报告 2026-11-23-0500-discover", "入队:enqueued=0 skipped=0 flagged=0 — d4-enqueue.json"))
+      .toEqual({ status: "ignore", note: "这轮没有找到值得加的数据源。" });
+    expect(legacyStatus("运营轮报告 2026-11-22-1125-health", "幸存信号:0 — 02-verify-survivors.json;抑制信号:0(留痕降权) — 02-verify-suppressed.json"))
+      .toEqual({ status: "ignore", note: "这轮没有要你看的新信号。" });
+  });
+
+  it("成功结论推不出 + 失败标记 → 失败;都推不出 → unknown(不编)", () => {
+    expect(legacyStatus("健康轮 12-07 11:00", "门红:G_PROBE 失败")).toEqual({ status: "failed", note: null });
+    expect(legacyStatus("运营轮报告 2026-11-22-1125-health", null)).toEqual({ status: "unknown", note: null });
+  });
+});
+
+describe("存量 61 份真实旧标题表驱动(#961 跟进;夹具 = backend list_packages 实跑导出)", () => {
+  const legacyTitles: { packages: { name: string; headline: string | null; conclusion: string | null; tier_hint: string | null }[] } =
+    JSON.parse(read("legacy-titles.json"));
+  const pkgs = legacyTitles.packages;
+
+  it("夹具完整性:61 份、每份有名", () => {
+    expect(pkgs.length).toBe(61);
+    for (const p of pkgs) expect(p.name).toMatch(/\.md$/);
+  });
+
+  it("每一份都必须落在档位或显式 unknown", () => {
+    for (const p of pkgs) {
+      expect(["ignore", "look", "ruling", "failed", "old", "unknown"]).toContain(reportStatus(p));
+    }
+  });
+
+  it("分布钉死(2026-12-07 实测:不用管 48 / 看一眼 5 / 要你裁 1 / 失败 0 / 早期 old 7)", () => {
+    const count = (s: string) => pkgs.filter((p) => reportStatus(p) === s).length;
+    expect(count("ignore")).toBe(48);
+    expect(count("look")).toBe(5);
+    expect(count("ruling")).toBe(1);
+    expect(count("failed")).toBe(0);
+    // 早期包 = 无 `# ` 标题行(2026-10-20~24),名单钉死——不许「全部 unknown 也绿」
+    const early = pkgs.filter((p) => reportStatus(p) === "old").map((p) => p.name).sort();
+    expect(early).toEqual([
+      "2026-10-20-health-1126.md",
+      "2026-10-23-health-0304.md",
+      "2026-10-23-health-1209.md",
+      "2026-10-23-health-2353.md",
+      "2026-10-24-discover-0159.md",
+      "2026-10-24-discover-0634.md",
+      "2026-10-24-discover-0657.md",
+    ]);
   });
 });
 

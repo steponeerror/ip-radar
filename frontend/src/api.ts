@@ -815,6 +815,10 @@ export interface OpsPackageInfo {
   modified: string; // ISO-UTC
   /** 首行 `# ` 后文本(档案页第 1 步);旧格式包 = null(行里不显结论,不编) */
   headline?: string | null;
+  /** 正文第一个 `**结论:` 行去标记(#961 跟进:存量旧报告状态翻译原料);没有 = null */
+  conclusion?: string | null;
+  /** 档位推导原料(结论行或分型读数原文;后端不推档位,推导统一在 opsReport.legacyStatus);没有 = null */
+  tier_hint?: string | null;
 }
 
 export async function listOpsPackages(): Promise<OpsPackageInfo[]> {

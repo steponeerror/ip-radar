@@ -34,17 +34,60 @@ export function nameInfo(name: string): NameInfo {
 // 「无信号/有信号」退役;#961 评审 P1-3 改法 A:门红/相位异常轮生成器标题直出
 // 「失败」档,列表/详情/筛选同词同色):failed(标题含 failed 或「失败」档) >
 // 三档(标题「— <档>。」首词,档 = 不用管/看一眼/要你裁/失败) > 旧格式(无
-// headline) > 推不出(unknown,只进「全部」,显 —;旧标题口径推不出三档,不编)──
+// headline)> 存量旧标题翻译(#961 跟进 2026-12-07:legacyStatus,闭集归三档 + 失败)
+// > 推不出(unknown,只进「全部」,显 —;不编)──
 export type ReportStatus = "ignore" | "look" | "ruling" | "failed" | "old" | "unknown";
 
 export const TIER_TO_STATUS = { "不用管": "ignore", "看一眼": "look", "要你裁": "ruling", "失败": "failed" } as const;
 
-export function reportStatus(p: { name: string; headline?: string | null }): ReportStatus {
+// 新格式标题带档位词(round-report.mjs #741:「 — <档>。」);旧标题闭集见
+// legacyStatus。拆出来:reportStatus 与行内一句(OpsPackagesSection)共用
+// 「是不是新格式」判定,免得新格式报告被 legacy 分支误译。
+export function headlineTier(h: string | null): ReportStatus | null {
+  if (h == null) return null;
+  const m = / — (不用管|看一眼|要你裁|失败)。/.exec(h);
+  return m ? TIER_TO_STATUS[m[1] as keyof typeof TIER_TO_STATUS] : null;
+}
+
+// ── 存量报告状态翻译(#961 跟进 2026-12-07,brief-legacy-status.md 闭集):
+// 旧标题 → 三档 + 失败,附一句人话。报告文件一个字不改(证据);推导原料 =
+// 后端 tier_hint(结论行或分型读数原文),没有则标题「 — 」后半;推不出 =
+// unknown(不编,宁少算)。失败标记仅在无成功结论时生效(闭集第 7 条)。──
+export interface LegacyStatus { status: ReportStatus; note: string | null }
+
+export function legacyStatus(title: string | null, body: string | null): LegacyStatus {
+  // 标题自带「 — <材料>」形(2026-12-02+ 旧标题:健康轮/发现轮);后端原料优先
+  const titleBody = title != null && title.includes(" — ") ? title.slice(title.indexOf(" — ") + 3) : null;
+  const material = body ?? titleBody;
+  if (material != null) {
+    if (/全绿|无需动作|无事/.test(material)) return { status: "ignore", note: "这轮全绿,没有要你处理的事。" };
+    const surv = /幸存信号[:：]?\s*([1-9]\d*)/.exec(material);
+    if (surv) return { status: "look", note: `这轮有 ${surv[1]} 条新信号要看。` };
+    const sup = /抑制信号[:：]?\s*(\d+)/.exec(material);
+    if (sup) return {
+      status: "ignore",
+      note: Number(sup[1]) > 0
+        ? `这轮有 ${sup[1]} 条信号被压下,没有要你处理的事。`
+        : "这轮没有要你看的新信号。",
+    };
+    const enq = /入队[:：]?\s*(\d+)/.exec(material) ?? /enqueued=(\d+)/.exec(material);
+    if (enq) return Number(enq[1]) > 0
+      ? { status: "ruling", note: `这轮找到 ${enq[1]} 个值得加的数据源。` }
+      : { status: "ignore", note: "这轮没有找到值得加的数据源。" };
+  }
+  // 成功结论推不出:标题/原料含失败标记 → 失败(闭集第 7 条);再推不出 = unknown
+  if (/失败|门败|FAIL|failed/i.test(`${title ?? ""} ${material ?? ""}`)) return { status: "failed", note: null };
+  return { status: "unknown", note: null };
+}
+
+export function reportStatus(p: { name: string; headline?: string | null; conclusion?: string | null; tier_hint?: string | null }): ReportStatus {
   const h = p.headline ?? null;
   if (/failed/i.test(p.name) || (h != null && /failed/i.test(h))) return "failed";
   if (h == null) return "old"; // 无 `# ` 行 = 旧格式包(2026-10-23 前)
-  const m = / — (不用管|看一眼|要你裁|失败)。/.exec(h); // 新格式标题带档位词(round-report.mjs #741)
-  return m ? TIER_TO_STATUS[m[1] as keyof typeof TIER_TO_STATUS] : "unknown";
+  const tier = headlineTier(h);
+  if (tier) return tier;
+  // legacy 分支(#961 跟进):存量旧标题 → 三档 + 失败;推不出 = unknown(不编)
+  return legacyStatus(h, p.tier_hint ?? p.conclusion ?? null).status;
 }
 
 // ── 旧标题结论拆句(brief §B.1:按 `;` 与数字切「状态词+说明+数字要点」;

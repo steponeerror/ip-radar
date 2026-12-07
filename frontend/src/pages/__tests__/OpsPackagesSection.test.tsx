@@ -185,6 +185,33 @@ describe("OpsPackagesSection — 列表(筛选 + 月分组 + 状态点行)", () 
   });
 });
 
+// ── 存量旧报告状态翻译(#961 跟进 2026-12-07):行内一句 = 翻译句;
+// 读不出 = 原标题原文(不编);筛选 chips 对旧报告同样生效(状态同一推导)。──
+
+describe("OpsPackagesSection — 存量旧报告状态翻译(#961 跟进)", () => {
+  it("旧标题行 = 翻译句 + title 恒原标题;读不出 = 原标题原文;「不用管」筛选筛得出旧报告", async () => {
+    vi.mocked(listOpsPackages).mockResolvedValue([
+      { name: "2026-12-02-1100-health.md", size: 100, modified: "2026-12-02T11:00:00+00:00",
+        headline: "健康轮 12-02 11:00 — 有信号待看:抑制信号 1。",
+        conclusion: "有信号待看:抑制信号 1。", tier_hint: "有信号待看:抑制信号 1。" },
+      { name: "2026-11-22-health-1125.md", size: 100, modified: "2026-11-22T11:25:00+00:00",
+        headline: "运营轮报告 2026-11-22-1125-health", conclusion: null, tier_hint: null },
+    ]);
+    renderSection();
+    await screen.findByRole("link", { name: /12-02 11:00/ });
+    // 旧标题翻译句在行里(标题原料在 tier_hint;句 = brief 闭集措辞);title = 原标题(G-04)
+    expect(screen.getByTitle("健康轮 12-02 11:00 — 有信号待看:抑制信号 1。").textContent)
+      .toContain("这轮有 1 条信号被压下,没有要你处理的事。");
+    // 中间格式读不出(tier_hint 缺)→ 行里显原标题原文(不编)
+    expect(screen.getByTitle("运营轮报告 2026-11-22-1125-health").textContent)
+      .toContain("运营轮报告 2026-11-22-1125-health");
+    // 筛选 chips 对旧报告同样生效(状态来自同一推导)
+    fireEvent.click(screen.getByRole("button", { name: "No action" }));
+    expect(screen.getByRole("heading", { name: "Reports (1)" })).toBeTruthy();
+    expect(screen.queryByTitle("运营轮报告 2026-11-22-1125-health")).toBeNull();
+  });
+});
+
 // ── 详情态:新格式(spec §1 段序;门对照表四块 = spec §2.1/§3.1)──
 
 describe("OpsPackagesSection — 详情(新格式,spec report-content-spec.md)", () => {
