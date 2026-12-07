@@ -106,8 +106,8 @@ export interface LookupResult {
   as_org?: MergedField<string> | null;
   // 滥用联系邮箱(RIPE/AFRINIC 注册库,rir_abuse 单证人;无证人时 N/A/null)
   abuse_contact?: MergedField<string> | null;
-  // 注册组织名(RIPE/AFRINIC 注册库 organisation 对象,rir_abuse 单证人;
-  // ≠ as_org 路由层组织;无证人时 N/A/null)
+  // 注册组织名(RIPE/AFRINIC/APNIC/ARIN 注册库,rir_abuse + rir_org 双证人,
+  // 平局 rir_abuse 胜;≠ as_org 路由层组织;无证人时 N/A/null)
   org_name?: MergedField<string> | null;
   ip_range: MergedField<string>;
   is_isp: boolean;
