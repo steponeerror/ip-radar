@@ -103,11 +103,12 @@ def test_summary_missing_round_all_none(ops_env):
 
 def test_summary_stages_not_a_list_no_crash(ops_env):
     """S-2(#969):state.json stages 不是列表(理论面,写口都拼列表)
-    → steps_s/steps = None,其余字段照取,不 500。"""
+    → steps_s/steps = None,其余字段照取,不 500。坏形状用不可迭代值
+    (int)——字典 / 字符串会被裸迭代吞过去,钉不住守卫。"""
     state_path = (ops_env / "ops" / "rounds" / "2026-12-05-1900-health"
                   / "state.json")
     data = json.loads(state_path.read_text(encoding="utf-8"))
-    data["stages"] = {"PROBE": 1}  # 坏形状:字典不是列表
+    data["stages"] = 7  # 坏形状:不可迭代
     state_path.write_text(json.dumps(data), encoding="utf-8")
     _ops_read._round_summary_cache.clear()
     s = _ops_read.round_summary("2026-12-05-1900-health")
