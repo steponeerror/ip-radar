@@ -389,6 +389,36 @@ class OpsFileTextOut(_Out):
     text: str
 
 
+class OpsLedgerRecordOut(_Out):
+    """台账一行结构化记录(档案页历史执行 T1;词面单源
+    = _ops_read.parse_ledger_records,设计 ledger-design.md §2.1 字段表)。"""
+    line_no: int
+    raw: str
+    date: str
+    kind: str
+    event: str
+    round_type: str
+    round_id: str
+    start_hhmm: str
+    model_label: str
+    usage: Optional[dict] = None
+    note_raw: str
+    error_code: str = ""
+    channel: str = ""
+    breaker_code: str = ""
+    consec: Optional[int] = None
+    threshold: Optional[int] = None
+    malformed: bool = False
+    extra_note: str = ""
+
+
+class OpsLedgerRecordsOut(_Out):
+    """台账结构化接口(T1;fold_groups/aggregates 由 T2 填,先空集在形)。"""
+    records: list[OpsLedgerRecordOut]
+    fold_groups: list[dict] = []
+    aggregates: dict = {}
+
+
 class OpsPrecedentsOut(_Out):
     """判例名列表（无 kws = 全量倒序；kws = rg 命中面，_schema.md 排除）。"""
     precedents: list[str]

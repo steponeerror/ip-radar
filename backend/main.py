@@ -69,6 +69,7 @@ from ipdb._api_models import (
     LarkCallbackOut, LarkAppTestOut,
     LarkAppCredentialsIn,
     OpsFileTextOut, OpsPackagesOut,
+    OpsLedgerRecordsOut,
     OpsItemReviewIn, OpsItemReviewOut, OpsItemDecideIn, OpsItemDecideOut,
     OpsPackageOut, OpsPrecedentsOut, OpsRoundIn, OpsRulingIn, OpsRulingOut,
     OpsItemOut, OpsItemsOut,
@@ -1844,6 +1845,21 @@ async def read_ops_package(name: str):
          dependencies=[*_ADMIN_DEPS], responses=_ERRS_422_500)
 async def read_ops_ledger():
     return {"text": _ipdb_ops_read.read_ledger()}
+
+
+@app.get("/api/ops/ledger/records", response_model=OpsLedgerRecordsOut,
+         dependencies=[*_ADMIN_DEPS], responses=_ERRS_422_500)
+async def read_ops_ledger_records():
+    """台账结构化记录(档案页历史执行 T1;设计 ledger-design.md §2.1)。
+
+    解析单源 = _ops_read.parse_ledger_records(前端不再切列);fold_groups /
+    aggregates 由 T2 填,先空集在形。全文接口(/api/ops/ledger)保留给
+    「看原始文件」与外部脚本,不随本接口替代。"""
+    return {
+        "records": _ipdb_ops_read.parse_ledger_records(_ipdb_ops_read.read_ledger()),
+        "fold_groups": [],
+        "aggregates": {},
+    }
 
 
 @app.get("/api/ops/precedents", response_model=OpsPrecedentsOut,
