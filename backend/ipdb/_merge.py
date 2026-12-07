@@ -209,7 +209,7 @@ class NamingAuthority:
             w_extra = ((context.get("field_extras") or {})
                        .get(self.field, {}).get(best.source) or {})
             # 值形归一(详情增量 1,2026-12-06,brief-t1):descr 类属性在
-            # 纪元里恒为 str(rir_abuse._iter_objects 单值取首见非空),但
+            # 纪元里恒为 str(rir_abuse.iter_objects 单值取首见非空),但
             # 通道按白名单键防御两形:list/tuple → 保序 "; " 连成一行展示;
             # 空串/仅空白当没有(宁少算)。
             ctx = {}

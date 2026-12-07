@@ -189,7 +189,7 @@ def _default_strategies() -> dict:
             # 与 contact_name/notify 同类登记声明
             context_fields=("contact_name", "notify", "descr",
                             "created", "last_modified")),
-        "org_name": NamingAuthority(field="org_name"),   # 同公理;注册组织名(rir_abuse 同 dump 扩展,2026-10-18)
+        "org_name": NamingAuthority(field="org_name"),   # 同公理;注册组织名(rir_abuse 2026-10-18;rir_org 第二证人 #949 票 2,0.85 平局按源名 rir_abuse 胜——现有显示零变化)
         "ip_range": RangeSpecificity(),
         "city": FactualVoting(default="N/A"),   # 保留(spec §4:品质阶梯语义)
     }
@@ -1115,8 +1115,9 @@ class Registry:
         if field_values.get("abuse_contact"):
             abuse_contact = self._strategies["abuse_contact"].merge(
                 field_values["abuse_contact"], context)
-        # org_name:同收集路径同门控(rir_abuse 同 dump 扩展,2026-10-18):
-        # 无证人 None(to_dict 出 null),有证人 NamingAuthority 单源 conf=r 公理。
+        # org_name:同收集路径同门控(rir_abuse 2026-10-18;rir_org 第二证人
+        # #949 票 2):无证人 None(to_dict 出 null),有证人 NamingAuthority
+        # conf=r 公理;两证人平局按源名 rir_abuse 胜(现役输出零变化)。
         org_name = None
         if field_values.get("org_name"):
             org_name = self._strategies["org_name"].merge(
