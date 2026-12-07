@@ -1,0 +1,43 @@
+{
+  "ok": true,
+  "round_id": "2026-12-05-1900-health",
+  "urls_n": 147,
+  "attempted_n": 147,
+  "buckets": {
+    "fresh": 81,
+    "frozen": 2,
+    "unreachable": 1,
+    "token_required": 4,
+    "no_lm": 59
+  },
+  "flags": [
+    {
+      "signal_id": "https://blocklist.greensnow.co/greensnow.txt",
+      "url": "https://blocklist.greensnow.co/greensnow.txt",
+      "bucket": "unreachable",
+      "source": "greensnow",
+      "error_family": "http_503"
+    },
+    {
+      "signal_id": "https://hosteons.com/hosteons.geofeed.txt",
+      "url": "https://hosteons.com/hosteons.geofeed.txt",
+      "bucket": "frozen",
+      "source": "vps_geofeeds",
+      "age_days": 675,
+      "last_modified": "Wed, 29 Jan 2025 10:53:47 GMT"
+    },
+    {
+      "signal_id": "https://spartanhost.org/includes/spartanhost-geofeed.csv",
+      "url": "https://spartanhost.org/includes/spartanhost-geofeed.csv",
+      "bucket": "frozen",
+      "source": "vps_geofeeds",
+      "age_days": 292,
+      "last_modified": "Sun, 15 Feb 2026 21:31:51 GMT"
+    }
+  ],
+  "matrix": {
+    "ok": true,
+    "exit_code": 2,
+    "violation_n": 7
+  }
+}

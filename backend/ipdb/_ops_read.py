@@ -31,8 +31,21 @@ def _resolve(kind: str, name: str) -> Path:
     return _ops_store.ops_root() / kind / name
 
 
+def _headline(path: Path) -> str | None:
+    """首行 `# ` 后的文本(档案页改造第 1 步:列表行显结论一句);
+    无 `# ` 行(旧格式包,2026-10-23 前)= None(前端不编造,宁少算)。"""
+    try:
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if line.startswith("# "):
+                return line[2:].strip()
+    except (OSError, UnicodeDecodeError):
+        return None
+    return None
+
+
 def list_packages() -> list[dict]:
-    """包列表:仅 *.md,按名倒序(新包先见),带 size/modified(ISO-UTC)。"""
+    """包列表:仅 *.md,按名倒序(新包先见),带 size/modified(ISO-UTC)
+    + headline(首行 `# ` 标题文本;旧格式包 = None)。"""
     _ops_store.init_ops_tree()
     out = []
     for p in sorted((_ops_store.ops_root() / "packages").glob("*.md"), reverse=True):
@@ -41,6 +54,7 @@ def list_packages() -> list[dict]:
             "name": p.name, "size": st.st_size,
             "modified": datetime.fromtimestamp(
                 st.st_mtime, tz=timezone.utc).isoformat(),
+            "headline": _headline(p),
         })
     return out
 

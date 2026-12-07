@@ -38,6 +38,50 @@ const humanDur = (ms) => {
 
 const ROUND_ID_RE = /^(\d{4}-\d{2}-\d{2})-(\d{4})-(health|discover)(-r\d+)?$/; // 旧 pipeline.mjs mkCtx 轮 id 律同形(后缀集=轮型集;-rN=replay 派生轮)
 
+// ── 人话化(档案页改造第 1 步,spec = docs/reports/2026-12-07-day-batch/
+// ops-archive-redesign/report-content-spec.md,所有者 2026-12-07 对稿定稿):
+// 三档结论常量 + 探测桶中文对照(措辞单源:报告与页面共用同一份逻辑)。数字全部
+// 来自同轮工件,缺席不写=宁少算;措辞只解释不改数。
+
+// 结论三档(spec §1.1):要你裁 = 门红/相位异常(机器面出错了,要人拍板);
+// 看一眼 = 有新信号幸存/假设/锚巡检不一致(新事,值得人过目);不用管 = 只有
+// 老问题被规则压下(已在工单/规则留痕)或无事发生。发现轮所有者裁(spec §3):
+// 有排队候选 = 要你裁,一个都没有 = 不用管。
+const TIER_RULING = "要你裁";
+const TIER_LOOK = "看一眼";
+const TIER_IGNORE = "不用管";
+
+// 探测桶中文对照(spec §2「这轮查了什么」;桶名真源 = 01-probe-summary.json.buckets,
+// 未列出的桶用原名直出=不编译名)。
+const PROBE_BUCKET_CN = {
+  fresh: "有更新",
+  no_lm: "不带更新时间(判不了新旧)",
+  token_required: "要密钥",
+  frozen: "长期没更新",
+  unreachable: "打不开",
+};
+const PROBE_BUCKET_ORDER = ["fresh", "no_lm", "token_required", "frozen", "unreachable"];
+
+// 抑制信号的自动处置人话(spec §2「自动处理了什么」示范:greensnow 列表打不开(503)
+// → 已挂在工单 <id>)。bucket 字面来自工件,不译。
+const suppressedDesc = (s) => {
+  if (s.bucket === "unreachable") return `列表打不开(${s.error_family ?? "—"})`;
+  if (s.bucket === "frozen") return `${s.age_days ?? "—"} 天没更新`;
+  return s.bucket ?? "—";
+};
+
+// 「没做的检查」:相位 skipped/degraded → 从哪个工件取原因(缺席=写原始状态,不造)。
+const STAGE_NOT_DONE_SOURCE = { SAME_START_AUDIT: "08b-same-start-audit.json" };
+
+// 排队/记下候选的一句话说明:取 d2-shortlist notes 首句(; 前),过长截 60 字。
+const shortNotes = (notes) => {
+  const s = String(notes ?? "").split(";")[0].trim();
+  return s.length > 60 ? `${s.slice(0, 60)}…` : s;
+};
+const pct = (x) => (typeof x === "number" && Number.isFinite(x) ? `${Math.round(x * 100)}%` : null);
+// 人话金额:单轮 4 位小数(spec §2 示范 ¥0.0017)、月累计 3 位(¥0.037);精确值仍在概览表(cny8)。
+const cnyHuman = (x, dp) => (typeof x === "number" && Number.isFinite(x) ? `¥${x.toFixed(dp)}` : null);
+
 // 轮 id → 报告件名(#741 包名统一轮号:2026-11-22-0500-discover →
 // 2026-11-22-0500-discover.md,轮 id 原样即件名;回放 -rN 后缀自然保留)。
 // 旧名 <date>-<type>-<HHMM>.md 读取面零改动,前端 pkgMatchesRow 双认。
@@ -103,81 +147,263 @@ function healthReadings(dir) {
   return out;
 }
 
-// ── 结论推导(#420 结论先行;全部读盘上工件,缺席工件不写该分句=宁少算)──
-// 优先级:门红最高(gates.json 任一 record !pass → 有门红+失败门名列);相位里
-// failed/crashed → 提及(防御面:正常成功轮不达);随后 per-type 分型读数。正常轮
-// gates.json 恒在场(CLOSE 前写),末尾 fallback 不可达——仍给确定性文案不掷错。
-function conclusionOf({ type, dir, stages }) {
+// ── 结论三档推导(spec §1.1;数据源同 #420 conclusionOf,全部读盘上工件,
+// 缺席工件不写该分句=宁少算)。取代 #420 单句版(旧形「有信号待看:…」):
+// 要你裁 > 看一眼 > 不用管。导出 = 测试接缝(discoverReadings 同判例)。
+export function conclusion3Tier({ type, dir, stages }) {
   const gates = j(path.join(dir, "gates.json"));
   const failedGates = (gates?.records ?? []).filter((r) => !r.pass).map((r) => r.name);
-  const parts = [];
-  if (failedGates.length) parts.push(`有门红:${failedGates.join("、")}`);
   const badStages = (stages ?? []).filter((r) => r.status === "failed" || r.status === "crashed").map((r) => r.name);
-  if (badStages.length) parts.push(`相位异常:${badStages.join("、")}`);
-  if (type === "health") {
-    // 计数面=分型读数同源工件;抑制信号入非零判定但不出全绿分句(留痕降权面,
-    // 非零亦提示复核——评审 #420 P3-1 注释对齐行为)
-    const counts = [];
-    const surv = j(path.join(dir, "02-verify-survivors.json"));
-    if (surv) counts.push(["幸存信号", (surv.survivors ?? []).length]);
-    const sup = j(path.join(dir, "02-verify-suppressed.json"));
-    if (sup) counts.push(["抑制信号", (sup.suppressed ?? []).length]);
-    const h3 = j(path.join(dir, "03-triage-hypotheses.json"));
-    if (h3) counts.push(["假设", (h3.hypotheses ?? []).length]);
-    const exits = j(path.join(dir, "08-anchor-sweep-exits.json"));
-    if (exits) counts.push(["锚巡检 finding", exits.findings_n ?? 0]);
-    const nonzero = counts.filter(([, n]) => n > 0);
-    if (nonzero.length) parts.push(`有信号待看:${nonzero.map(([l, n]) => `${l} ${n}`).join(" / ")}`);
-    else if (counts.length) parts.push(`全绿,无需动作。${counts.filter(([l]) => l !== "抑制信号").map(([l, n]) => `${l} ${n}`).join(" / ")}`);
-  } else if (type === "discover") {
-    const d4 = j(path.join(dir, "d4-enqueue.json"));
-    if (d4) {
-      parts.push(`发现轮入队 ${d4.n_enqueued ?? (d4.enqueued ?? []).length}(跳过 ${d4.n_skipped ?? (d4.skipped ?? []).length} / 标记 ${d4.n_flagged ?? (d4.flagged ?? []).length})`);
-      const ei = j(path.join(dir, "enqueue-issues.json")); // v2 issue 出口工件(#384;v1 轮缺席=跳过)
-      if (ei) parts.push(`issue 出口 ${ei.status ?? "?"}(开 ${ei.issues_opened ?? 0} / 败 ${ei.issues_failed ?? 0})`);
-    }
+  if (failedGates.length || badStages.length) {
+    const parts = [];
+    if (failedGates.length) parts.push(`有门红:${failedGates.join("、")}`);
+    if (badStages.length) parts.push(`相位异常:${badStages.join("、")}`);
+    return { tier: TIER_RULING, why: `${parts.join(";")}。` };
   }
-  // 分句自不带句号,末尾统一一个。(多分句并存=防御面:门红+相位异常+读数同现,分号隔开)
-  return parts.length ? `${parts.join(";")}。` : "门与分型读数工件缺席,详见信封。"; // 防御面(不可达见头注)
+  if (type === "health") {
+    const surv = j(path.join(dir, "02-verify-survivors.json"));
+    const h3 = j(path.join(dir, "03-triage-hypotheses.json"));
+    const anchor = j(path.join(dir, "08-anchor-sweep.json"));
+    const nSurv = surv ? (surv.survivors ?? []).length : 0;
+    const nHyp = h3 ? (h3.hypotheses ?? []).length : 0;
+    const nFail = anchor?.n_fail ?? 0;
+    if (nSurv > 0 || nHyp > 0 || nFail > 0) {
+      const parts = [];
+      if (nSurv > 0) parts.push(`幸存信号 ${nSurv} 条`);
+      if (nHyp > 0) parts.push(`假设 ${nHyp} 个`);
+      if (nFail > 0) parts.push(`锚巡检 ${nFail} 个不一致`);
+      return { tier: TIER_LOOK, why: `有新事等你过目:${parts.join("、")}。` };
+    }
+    const sup = j(path.join(dir, "02-verify-suppressed.json"));
+    const rows = sup?.suppressed ?? [];
+    const allInFlight = rows.length > 0 && rows.every((s) => (s.in_flight_items ?? []).length > 0);
+    const tail = rows.length > 0
+      ? `这轮没有需要你看的新事;${rows.length} 条信号都是老问题,${allInFlight ? "已挂在处理中的工单里" : "已按规则降权留痕"}`
+      : "这轮没有信号";
+    return { tier: TIER_IGNORE, why: `${tail}。` };
+  }
+  // discover(spec §3 所有者裁:有排队候选 = 要你裁,一个都没有 = 不用管)
+  const d4 = j(path.join(dir, "d4-enqueue.json"));
+  const nEnq = d4 ? (d4.enqueued ?? []).length : 0;
+  const nFlag = d4 ? (d4.flagged ?? []).length : 0;
+  if (nEnq > 0) {
+    const ei = j(path.join(dir, "enqueue-issues.json"));
+    const dest = ei && (ei.issues_opened ?? 0) > 0 ? "已开成工单等你处理" : "已写进候选清单等你点头";
+    return { tier: TIER_RULING, why: `这轮找到 ${nEnq} 个值得加的数据源,${dest}${nFlag > 0 ? `;另有 ${nFlag} 个先记下不加` : ""}。` };
+  }
+  return { tier: TIER_IGNORE, why: `这轮没有值得加的数据源${nFlag > 0 ? `;${nFlag} 个候选先记下不加` : ""}。` };
 }
 
-// 渲染 markdown(确定性:读盘上工件+信封,无时钟入文)。#420 起结论先行+概览表:
-// 人读面首屏即「这轮有没有事」,原始数字全部仍在(门表/分型读数/信封,证据不灭失)。
-// 相位表前两列形「| NAME | status |」冻结(v2/selftest 断言依赖);每相位用量细目
-// 折入信封 JSON stages,人读表不重复——信封缺席=每相位用量证据缺口(v1 宿主一处 + agent-v2
-// 两任务,共三接线今日恒传 ctx.envelope,未来接线勿裸调,评审 #420 P3-3)。
-function renderRoundReport({ roundId, type, engine, ctx, stages }) {
+// 「要你看的事」(健康;有才写=spec §1.2)。逐条出处分行尾注工件(分型读数同惯例)。
+function healthToLookAt(dir) {
+  const lines = [];
+  const surv = j(path.join(dir, "02-verify-survivors.json"));
+  for (const s of surv?.survivors ?? []) lines.push(`- 幸存:${s.signal_id ?? s.url ?? "?"}(${s.bucket ?? "?"}) — 02-verify-survivors.json`);
+  const h3 = j(path.join(dir, "03-triage-hypotheses.json"));
+  for (const h of h3?.hypotheses ?? []) lines.push(`- 假设:${h.signal_id ?? h.url ?? h.summary ?? "?"} — 03-triage-hypotheses.json`);
+  const anchor = j(path.join(dir, "08-anchor-sweep.json"));
+  for (const f of anchor?.failures ?? []) lines.push(`- 锚巡检不一致:${f.signal_id ?? f.url ?? f.anchor ?? "?"} — 08-anchor-sweep.json`);
+  const man = j(path.join(dir, "06-itemize-manifest.json"));
+  for (const r of man?.rows ?? []) lines.push(`- 工单动作:${r.action ?? r.summary ?? r.item ?? "?"} — 06-itemize-manifest.json`);
+  return lines;
+}
+
+// 「自动处理了什么」(健康;压下的老问题逐条,数据出处 spec §2)。
+function healthAutoHandled(dir) {
+  const sup = j(path.join(dir, "02-verify-suppressed.json"));
+  const out = [];
+  for (const s of sup?.suppressed ?? []) {
+    const dest = (s.in_flight_items ?? []).length
+      ? `已挂在工单 ${s.in_flight_items.join("、")}`
+      : `按规则 ${s.rule_id ?? "?"} 降权留痕`;
+    out.push(`- ${s.source ?? "?"} ${suppressedDesc(s)} → ${dest} — 02-verify-suppressed.json`);
+  }
+  return out;
+}
+
+// 「这轮查了什么」(健康;探测分布 + 锚巡检,spec §2)。
+function healthWhatChecked(dir) {
+  const p = j(path.join(dir, "01-probe-summary.json"));
+  const lines = [];
+  if (p) {
+    const b = p.buckets ?? {};
+    const cells = PROBE_BUCKET_ORDER.filter((k) => (b[k] ?? 0) > 0).map((k) => `${b[k]} 个${PROBE_BUCKET_CN[k]}`);
+    for (const k of Object.keys(b)) {
+      if (!(k in PROBE_BUCKET_CN) && (b[k] ?? 0) > 0) cells.push(`${b[k]} 个${k}`); // 未列桶名直出=不编译名
+    }
+    if (cells.length) lines.push(`- ${p.urls_n ?? p.attempted_n ?? "—"} 个订阅地址:${cells.join(",")}。 — 01-probe-summary.json`);
+  }
+  const a = j(path.join(dir, "08-anchor-sweep.json"));
+  if (a && typeof a.n_total === "number") {
+    lines.push(a.n_fail > 0
+      ? `- 锚巡检(${a.n_total} 个答案已知的地段):${a.n_fail} 个不一致,见「要你看的事」。 — 08-anchor-sweep.json`
+      : `- 锚巡检(${a.n_total} 个答案已知的地段):全部正常,没有触发出口。 — 08-anchor-sweep.json`);
+  }
+  return lines;
+}
+
+// 「没做的检查」(健康):相位 skipped/degraded 行 + 对应工件 reason(spec §2)。
+function healthNotDone(dir, stages) {
+  const recs = (stages ?? []).filter((r) => r.status === "skipped" || r.status === "degraded");
+  const lines = recs.map((r) => {
+    const src = STAGE_NOT_DONE_SOURCE[r.name];
+    const reason = src ? j(path.join(dir, src))?.reason : null;
+    const human = reason ?? (r.name === "DISPATCH" && r.status === "skipped" ? "没有需要深入查的判断,跳过" : null);
+    return `- ${r.name}:${human ?? `状态 ${r.status}(原因工件缺席)`}${src ? ` — ${src}` : ""}`;
+  });
+  const allPass = ((j(path.join(dir, "gates.json"))?.records) ?? []).every((g) => g.pass);
+  if (lines.length && allPass) lines.push("", "门全过,不影响本轮结论。"); // 空行隔开列表(markdown 惰性续行)
+  return lines;
+}
+
+// 「要你裁的事 / 先记下不加的」(发现;spec §3 所有者裁①–⑤)。
+function discoverEnqueueSections(dir) {
+  const d4 = j(path.join(dir, "d4-enqueue.json"));
+  if (!d4) return { enqueued: [], flagged: [] };
+  const d2 = j(path.join(dir, "d2-shortlist.json"));
+  const d3 = j(path.join(dir, "d3-measure.json"));
+  const candByName = new Map();
+  for (const c of d2?.candidates ?? []) {
+    if (c.candidate) candByName.set(c.candidate, c);
+    candByName.set(c.name, c); // d4 用 id、展示用 name,两键都收
+  }
+  const exclByName = new Map((d3?.results ?? []).map((r) => [r.candidate, r.exclusivity_estimate]));
+  const exclOf = (id) => exclByName.get(id) ?? candByName.get(id)?.exclusivity_estimate;
+  const ei = j(path.join(dir, "enqueue-issues.json"));
+  let first = true; // 「独有比例」首次出现带解释(spec §3 所有者裁③)
+  const enqueued = (d4.enqueued ?? []).map((e) => {
+    const id = e.candidate;
+    const ex = pct(exclOf(id));
+    const exTxt = ex != null
+      ? `独有比例${first ? "(内容里现有源没有的部分)" : ""}估计 ${ex}`
+      : "独有比例没估出来";
+    first = false;
+    const issue = (ei?.issues ?? []).find((it) => it.candidate === id);
+    return `- ${e.name ?? id}:${shortNotes((candByName.get(id) ?? candByName.get(e.name))?.notes)}。${exTxt}${issue?.issue_url ? ` → 工单 ${issue.issue_url}` : ""} — d4-enqueue.json`;
+  });
+  const thr = pct(d4.gate_exclusivity) ?? "25%";
+  const flagged = (d4.flagged ?? []).map((f) => {
+    const ex = pct(f.exclusivity_estimate ?? exclOf(f.candidate));
+    const why = (f.reasons ?? []).includes("exclusivity")
+      ? (ex != null ? `独有比例只有 ${ex},不到 ${thr} 的线` : "这次没估出独有比例,先搁置")
+      : ((f.reasons ?? []).join("、") || "—");
+    return `- ${f.name ?? f.candidate}:${why} — d4-enqueue.json`;
+  });
+  return { enqueued, flagged };
+}
+
+// 「这轮怎么找的」(发现;搜索读数只在 failed>0 写,spec §3 所有者裁④)。
+function discoverHowFound(dir) {
+  const d1 = j(path.join(dir, "d1-scan.json"));
+  const d2 = j(path.join(dir, "d2-shortlist.json"));
+  const d3 = j(path.join(dir, "d3-measure.json"));
+  const lines = [];
+  if (d1) {
+    const ch = d1.channels ?? {};
+    const cells = ["registry", "needs", "web"].filter((k) => ch[k]).map((k) => `${k} ${ch[k].n ?? 0}`);
+    lines.push(`- 范围 ${(d1.candidates ?? []).length} 个候选${cells.length ? `(${cells.join(" + ")})` : ""} — d1-scan.json`);
+  }
+  if (d2) lines.push(`- 模型挑了 ${(d2.candidates ?? []).length} 个,每个附一句原话引用,程序核对过与原文一字不差 — d2-shortlist.json`);
+  if (d3) {
+    const res = d3.results ?? [];
+    const ok = res.filter((r) => r.status === "measured").length;
+    lines.push(`- 逐个实测 ${res.length} 个,${ok} 个能拿到${d3.hold_n ? `(hold ${d3.hold_n})` : ""} — d3-measure.json`);
+  }
+  const channels = j(path.join(dir, "09-budget.json"))?.readings?.discover_channels?.channels;
+  for (const [t, c] of Object.entries(channels ?? {})) {
+    if ((c.failed ?? 0) > 0) lines.push(`- 网上搜索 ${t}:${c.calls ?? 0} 次,成 ${c.ok ?? 0} 败 ${c.failed} — 09-budget.json`);
+  }
+  return lines;
+}
+
+// 「没做的」(发现):自动开工单缺席/失败(spec §3)。
+function discoverNotDone(dir) {
+  const ei = j(path.join(dir, "enqueue-issues.json"));
+  if (!ei) return [];
+  if (ei.status === "skip" && ei.reason) return [`- 自动开工单没做:${ei.reason} — enqueue-issues.json`];
+  if ((ei.issues_failed ?? 0) > 0) return [`- 开工单失败 ${ei.issues_failed} 张 — enqueue-issues.json`];
+  return [];
+}
+
+// 「成本」一行(spec §1.5):耗时 + 单轮金额 + 本月累计/上限。
+function costLine({ stages, usage, state }) {
+  const dur = (stages ?? []).reduce((a, r) => a + (r.dur_ms ?? 0), 0);
+  const parts = [];
+  if (stages?.length) parts.push(`耗时 ${humanDur(dur)}`);
+  const c = cnyHuman(usage?.cost, 4);
+  if (c) parts.push(c);
+  const m = state?.monthly_admission;
+  if (m != null) parts.push(`本月已花 ${cnyHuman(m.spend, 3) ?? "—"}(上限 ¥${m.cap ?? "—"})`);
+  return parts.length ? `${parts.join(";")}。` : null;
+}
+
+// 渲染 markdown(确定性:读盘上工件+信封,无时钟入文)。档案页改造第 1 步
+// (spec = docs/reports/2026-12-07-day-batch/ops-archive-redesign/
+// report-content-spec.md,所有者 2026-12-07 对稿定稿)新段序:
+// 结论(三档)→ 要你看/要你裁的事 → 自动处理 → 这轮查了什么 → 没做的 →
+// 成本 → 门 → 原始记录(概览/相位/分型读数/信封原样沉底,证据不灭失);
+// 门表说明列 = gates.json reason 本轮实测(旧「全过显 —」退役)+ 读取列 =
+// records[].inputs(页面门点开「读了哪些文件」的出处)。导出 = 测试接缝
+// (discoverReadings 同判例)。相位表前两列形「| NAME | status |」冻结
+// (v2/selftest 断言依赖,不变)。
+export function renderRoundReport({ roundId, type, engine, ctx, stages }) {
   const st = ctx.state ?? {};
-  const conclusion = conclusionOf({ type, dir: ctx.dir, stages: stages ?? st.stages });
-  // #741 标题带结论(design §报告首屏):首屏即「这轮有没有事」;
-  // 正文结论行保留(同一次推导,不两算)。轮型中文对照 health=健康轮/discover=发现轮;
-  // 钟面取 round_id 前段(YYYY-MM-DD-HHMM)。
+  const recs = stages ?? st.stages ?? [];
+  const { tier, why } = conclusion3Tier({ type, dir: ctx.dir, stages: recs });
+  // #741 标题带结论(首屏即「这轮要不要管」):三档词在标题里(列表行状态推桶
+  // 读 headline 即得档位);正文首段完整结论。轮型中文对照 health=健康轮/
+  // discover=发现轮;钟面取 round_id 前段(YYYY-MM-DD-HHMM)。
   const idm = ROUND_ID_RE.exec(String(roundId));
   const typeCn = type === "health" ? "健康轮" : type === "discover" ? "发现轮" : type;
   const clock = idm ? `${idm[1].slice(5)} ${idm[2].slice(0, 2)}:${idm[2].slice(2)}` : "";
   const L = [
-    `# ${typeCn} ${clock} — ${conclusion}`, "",
-    `**结论:${conclusion}**`, "",
-    "## 概览", "",
+    `# ${typeCn} ${clock} — ${tier}。${why}`, "",
+    `**结论:${tier}。** ${why}`, "",
+  ];
+  if (type === "health") {
+    const look = healthToLookAt(ctx.dir);
+    if (look.length) L.push("## 要你看的事", "", ...look, "");
+    const auto = healthAutoHandled(ctx.dir);
+    if (auto.length) L.push("## 自动处理了什么", "", ...auto, "");
+    const checked = healthWhatChecked(ctx.dir);
+    if (checked.length) L.push("## 这轮查了什么", "", ...checked, "");
+    const notDone = healthNotDone(ctx.dir, recs);
+    if (notDone.length) L.push("## 没做的检查", "", ...notDone, "");
+  } else {
+    const { enqueued, flagged } = discoverEnqueueSections(ctx.dir);
+    if (enqueued.length) L.push("## 要你裁的事", "", ...enqueued, "");
+    if (flagged.length) L.push("## 先记下不加的", "", ...flagged, "");
+    const how = discoverHowFound(ctx.dir);
+    if (how.length) L.push("## 这轮怎么找的", "", ...how, "");
+    const notDone = discoverNotDone(ctx.dir);
+    if (notDone.length) L.push("## 没做的", "", ...notDone, "");
+  }
+  const cost = costLine({ stages: recs, usage: ctx.usage, state: st });
+  if (cost) L.push("## 成本", "", `- ${cost}`, "");
+  const gates = j(path.join(ctx.dir, "gates.json"));
+  if (gates?.records?.length) {
+    L.push("## 门", "", "| 门 | 相位 | 结果 | 这轮实测 | 读取 |", "|---|---|---|---|---|");
+    for (const g of gates.records) {
+      L.push(`| ${g.name} | ${g.stage} | ${g.pass ? "PASS" : "FAIL"} | ${g.reason ?? "—"} | ${(g.inputs ?? []).join("、") || "—"} |`);
+    }
+    L.push("");
+  }
+  // 机器细节(spec §1.6):概览/相位/分型读数/信封原样进「原始记录」,正文不放。
+  L.push("## 原始记录", "");
+  L.push("## 概览", "",
     "| 项 | 值 |", "|---|---|",
     `| 类型 | ${type}(引擎 ${engine} · 模型面 ${st.model_face ?? "—"}) |`,
     `| 开始 | ${st.started_at ?? "—"} |`,
     `| 用量 | ${usageHuman(ctx.usage)} |`,
-  ];
+  );
   if (st.monthly_admission != null) { // A2 准入读数(月帽投影;缺席轮不写=不造数字)
     const m = st.monthly_admission;
     // 帽=旋钮原值(整数字面 ¥30);已花/投影=浮点噪声金额,toFixed(8) 台账同口径
     L.push(`| 月度准入 | ${m.month ?? "—"} 已花 ¥${cny8(m.spend)} / 帽 ¥${m.cap ?? "—"} / 投影 ¥${cny8(m.projected)} |`);
   }
-  const recs = stages ?? st.stages ?? [];
   if (recs.length) {
     L.push("", "## 相位", "", "| 相位 | 状态 | 用时 |", "|---|---|---|");
     for (const r of recs) L.push(`| ${r.name} | ${r.status} | ${humanDur(r.dur_ms)} |`);
-  }
-  const gates = j(path.join(ctx.dir, "gates.json"));
-  if (gates?.records?.length) {
-    L.push("", "## 门", "", "| 门 | 相位 | 结果 | 说明 |", "|---|---|---|---|");
-    for (const g of gates.records) L.push(`| ${g.name} | ${g.stage} | ${g.pass ? "PASS" : "FAIL"} | ${g.pass ? "—" : String(g.reason ?? "—")} |`);
   }
   const readings = type === "discover" ? discoverReadings(ctx.dir) : healthReadings(ctx.dir);
   if (readings.length) L.push("", "## 分型读数", "", ...readings);
