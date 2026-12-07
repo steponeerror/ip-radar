@@ -32,7 +32,8 @@ def _resolve(kind: str, name: str) -> Path:
 
 
 def _headline(path: Path) -> str | None:
-    """首行 `# ` 后的文本(档案页改造第 1 步:列表行显结论一句);
+    """全文第一个 `# ` 行后的文本(档案页改造第 1 步:列表行显结论一句;
+    #961 评审 S-11:docstring 对齐实现——非首行,是全文第一个 `# ` 行);
     无 `# ` 行(旧格式包,2026-10-23 前)= None(前端不编造,宁少算)。"""
     try:
         for line in path.read_text(encoding="utf-8").splitlines():

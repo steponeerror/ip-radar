@@ -235,15 +235,17 @@ CFG = {"model_health": "fake-prov/fake-7b", "model_discover": "zai-coding-cn/glm
        "catalog": CATALOG, "catalog_source": "dynamic"}
 
 # 档案详情态夹具报告(spec report-content-spec.md 新格式段序;门含一道 FAIL,
-# 红色失败行与门缺省展开态都进扫描面)
-OPS_REPORT_MD = """# 健康轮 12-05 19:00 — 要你裁。这轮有 1 道门没过,需要你裁后处理。
+# 红色失败行与门缺省展开态都进扫描面;#961 评审 S-14:夹具随修批后生成器
+# 口径更新——失败档标题(P1-3 改法 A)/自动处理条目带主机与文件/没做的
+# 检查人话句 + 原因原文尾注(P2-6)/人话耗时/月度准入「上限」)
+OPS_REPORT_MD = """# 健康轮 12-05 19:00 — 失败。有门红:G_PROBE。
 
-**结论:要你裁。** 这轮有 1 道门没过,需要你裁后处理。
+**结论:失败。** 有门红:G_PROBE。
 
-## 自动处理了什么
+## 自动处理了什么(2 条)
 
-- greensnow 列表打不开(http_503) → 已挂在工单 2026-10-24-item-0c36611898
-- vps_geofeeds 675 天没更新 → 已挂在工单 2026-12-04-item-acf3cb899c
+- blocklist.greensnow.co 的 greensnow.txt 打不开(503) → 已挂在工单 2026-10-24-item-0c36611898
+- hosteons.com 的 hosteons.geofeed.txt 675 天没更新(最后 2025-01-29) → 已挂在工单 2026-12-04-item-acf3cb899c
 
 ## 这轮查了什么
 
@@ -252,11 +254,11 @@ OPS_REPORT_MD = """# 健康轮 12-05 19:00 — 要你裁。这轮有 1 道门没
 
 ## 没做的检查
 
-- SAME_START_AUDIT:IP_RADAR_SAME_START_AUDIT 未开(缺省关) — 08b-same-start-audit.json
+- SAME_START_AUDIT:这轮没开(开关缺省关,生产定时任务里才开)。不影响本轮结论。(原因原文:IP_RADAR_SAME_START_AUDIT 未开(缺省关)) — 08b-same-start-audit.json
 
 ## 成本
 
-- 耗时 1m01s;¥0.0017;本月已花 ¥0.037(上限 ¥30)。
+- 耗时 1 分 01 秒;¥0.0017;本月已花 ¥0.037(上限 ¥30)。
 
 ## 门
 
@@ -275,13 +277,13 @@ OPS_REPORT_MD = """# 健康轮 12-05 19:00 — 要你裁。这轮有 1 道门没
 | 类型 | health(引擎 pipeline-v2 · 模型面 real) |
 | 开始 | 2026-12-05T19:00:20Z |
 | 用量 | in 8765 · out 689 · total 9454 · ¥0.00165925 |
-| 月度准入 | 2026-12 已花 ¥0.03738339 / 帽 ¥30 / 投影 ¥0.08738339 |
+| 月度准入 | 2026-12 已花 ¥0.03738339 / 上限 ¥30 / 投影 ¥0.08738339 |
 
 ## 相位
 
 | 相位 | 状态 | 用时 |
 |---|---|---|
-| PROBE | done | 55.8s |
+| PROBE | done | 56 秒 |
 """
 
 API_ROUTES = {  # 键 = /api 后的路径段(与 handle_api 的 path 口径一致)
@@ -303,7 +305,7 @@ API_ROUTES = {  # 键 = /api 后的路径段(与 handle_api 的 path 口径一�
     "/ops/packages": {"packages": [
         {"name": "2026-12-05-1900-health.md", "size": 8192,
          "modified": "2026-12-05T19:00:20+00:00",
-         "headline": "健康轮 12-05 19:00 — 要你裁。这轮有 1 道门没过,需要你裁后处理。"},
+         "headline": "健康轮 12-05 19:00 — 失败。有门红:G_PROBE。"},
         {"name": "2026-10-20-discover-1030.md", "size": 4096,
          "modified": "2026-10-20T10:30:00+00:00", "headline": None},
     ]},

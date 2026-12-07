@@ -44,6 +44,7 @@ const { renderRoundReport, conclusion3Tier, reportNameOf } =
 const FIX_ROOT = path.join(HERE, "fixtures/round-report");
 const HEALTH_DIR = path.join(FIX_ROOT, "2026-12-05-1900-health");
 const DISC_DIR = path.join(FIX_ROOT, "2026-12-05-0500-discover");
+const LOOK_DIR = path.join(FIX_ROOT, "2026-12-04-1100-health"); // 非空夹具:幸存/假设/工单/锚四行(评审 P1-2)
 const USAGE_H = { input: 8765, output: 689, totalTokens: 9454, cost: 0.00165925 };
 const USAGE_D = { input: 8943, output: 1680, totalTokens: 32703, cost: 0.00284385 };
 
@@ -72,16 +73,19 @@ test("健康轮新段序+三档结论:不用管 + 抑制老问题逐条 + 查了
   assert.ok(idx.every((n) => n >= 0), `各段在场:${order}`);
   assert.deepEqual(idx, [...idx].sort((a, b) => a - b), "段序按 spec §1.2");
   // 自动处理逐条带工单出处(#961 修批第 3 条:主机名 的 文件名 + 现象人话;
-  // unreachable 带错误码人话、frozen 带天数与最后更新日期,两夹具种都钉)
-  assert.match(rep, /- blocklist\.greensnow\.co 的 greensnow\.txt 打不开\(503\)→ 已挂在工单 2026-10-24-item-0c36611898 — 02-verify-suppressed\.json/);
-  assert.match(rep, /- hosteons\.com 的 hosteons\.geofeed\.txt 675 天没更新\(最后 2025-01-29\)→ 已挂在工单 2026-12-04-item-acf3cb899c — 02-verify-suppressed\.json/);
-  assert.match(rep, /- spartanhost\.org 的 spartanhost-geofeed\.csv 292 天没更新\(最后 2026-02-15\)→ 已挂在工单/);
+  // unreachable 带错误码人话、frozen 带天数与最后更新日期,两夹具种都钉;
+  // 段头带条数,#961 评审 P2-7c)
+  assert.match(rep, /## 自动处理了什么\(3 条\)/);
+  assert.match(rep, /- blocklist\.greensnow\.co 的 greensnow\.txt 打不开\(503\) → 已挂在工单 2026-10-24-item-0c36611898 — 02-verify-suppressed\.json/);
+  assert.match(rep, /- hosteons\.com 的 hosteons\.geofeed\.txt 675 天没更新\(最后 2025-01-29\) → 已挂在工单 2026-12-04-item-acf3cb899c — 02-verify-suppressed\.json/);
+  assert.match(rep, /- spartanhost\.org 的 spartanhost-geofeed\.csv 292 天没更新\(最后 2026-02-15\) → 已挂在工单/);
   assert.ok(!rep.includes("vps_geofeeds 的"), "主机名取 url host,不再直出源名");
   // 这轮查了什么:探测分布桶中文 + 锚巡检
   assert.match(rep, /147 个订阅地址:81 个有更新,59 个不带更新时间\(判不了新旧\),4 个要密钥,2 个长期没更新,1 个打不开/);
   assert.match(rep, /锚巡检\(33 个答案已知的地段\):全部正常/);
-  // 没做的检查:工件 reason 直引;门全过句不在本段(#961 修批第 5 条挪 ## 门首行)
-  assert.match(rep, /SAME_START_AUDIT:IP_RADAR_SAME_START_AUDIT 未开\(缺省关;生产 cron 显式开,#479 乙\)/);
+  // 没做的检查:人话句进正文、原始 reason 进「(原因原文:…)」尾注(#961 评审 P2-6);
+  // 门全过句不在本段(#961 修批第 5 条挪 ## 门首行)
+  assert.match(rep, /SAME_START_AUDIT:这轮没开\(开关缺省关,生产定时任务里才开\)。不影响本轮结论。\(原因原文:IP_RADAR_SAME_START_AUDIT 未开\(缺省关;生产 cron 显式开,#479 乙\)\)/);
   const notDoneSec = rep.slice(rep.indexOf("## 没做的检查"), rep.indexOf("## 成本"));
   assert.ok(!notDoneSec.includes("门全过"), "「门全过」不在「没做的检查」段");
   // 成本一行(spec §1.5;#961 修批第 6 条人话耗时)
@@ -101,7 +105,7 @@ test("发现轮新段序:要你裁 + 排队逐条(名字+说明+独有比例首�
   const rep = renderFixture("discover");
   assert.match(rep, /^# 发现轮 12-05 05:00 — 要你裁。/, "有排队候选=要你裁(spec §3 所有者裁①)");
   assert.match(rep, /^\*\*结论:要你裁。\*\* 这轮找到 3 个值得加的数据源,已写进候选清单等你点头;另有 2 个先记下不加。/m);
-  const order = ["## 要你裁的事", "## 先记下不加的", "## 这轮怎么找的", "## 没做的", "## 成本", "## 门", "## 原始记录"];
+  const order = ["## 排进队列的 3 个", "## 先记下不加的 2 个", "## 这轮怎么找的", "## 没做的", "## 成本", "## 门", "## 原始记录"];
   const idx = order.map((h) => rep.indexOf(h));
   assert.ok(idx.every((n) => n >= 0), `各段在场:${order}`);
   assert.deepEqual(idx, [...idx].sort((a, b) => a - b), "段序按 spec §3");
@@ -112,30 +116,113 @@ test("发现轮新段序:要你裁 + 排队逐条(名字+说明+独有比例首�
   // 记下不加的每次都列(spec §3 所有者裁⑤)
   assert.match(rep, /- Tor Bulk Exit List:独有比例只有 20%,不到 25% 的线 — d4-enqueue\.json/);
   assert.match(rep, /- tor-nodes-list \(maycon\):这次没估出独有比例,先搁置 — d4-enqueue\.json/);
-  // 怎么找的:范围 + 挑选 + 实测
-  assert.match(rep, /范围 84 个候选\(registry 73 \+ needs 11 \+ web 0\)/);
-  assert.match(rep, /逐个实测 5 个,4 个能拿到\(hold 1\)/);
-  // 没做的:issue 出口 skip 原因直引
-  assert.match(rep, /自动开工单没做:no_auto_emit\(出口改候选清单件,所有者 selected\.txt 点头后才开票,#563\/#528\)/);
+  // 怎么找的(#961 评审 P2-7a/b):通道键人话、零值不写;hold 人话;搜索工具名直书
+  assert.match(rep, /范围 84 个候选\(已登记的源 73 \+ 需求台账 11\)/);
+  assert.ok(!rep.includes("web 0"), "零值通道不写(P2-7a)");
+  assert.match(rep, /逐个实测 5 个,4 个能拿到\(1 个拿不到数\)/);
+  const how = rep.slice(rep.indexOf("## 这轮怎么找的"), rep.indexOf("## 没做的"));
+  assert.ok(!how.includes("web_search"), "工具原码不直出(P2-7b;原始记录机器面不算)");
+  assert.match(rep, /网上搜索:6 次,成 4 败 2 — 09-budget\.json/);
+  // 没做的(#961 评审 P2-6):人话句 + 原因原文尾注
+  assert.match(rep, /AUTO_EMIT:这轮没做\(出口改成候选清单件,等你在候选里点头后才开票\)。\(原因原文:no_auto_emit/);
 });
 
-test("conclusion3Tier:门红=要你裁;全零健康轮=不用管;工件缺席不出数字(宁少算)", () => {
+test("发现轮结论判定看 issue status 集(P1-4):exists 行同算「已开成工单」", () => {
+  const rep = renderFixture("discover"); // 夹具 ei.status=skip、issues=[] → 候选清单形
+  assert.match(rep, /已写进候选清单等你点头/);
+  assert.ok(!rep.includes("已开成工单"));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "v2-exists-"));
+  try {
+    fs.writeFileSync(path.join(dir, "d4-enqueue.json"), JSON.stringify({ enqueued: [{ candidate: "a", name: "A" }], flagged: [] }));
+    fs.writeFileSync(path.join(dir, "enqueue-issues.json"), JSON.stringify({
+      status: "exists", issues: [{ candidate: "a", status: "exists", issue_url: "https://example.invalid/i/1" }],
+    }));
+    const c = conclusion3Tier({ type: "discover", dir, stages: [] });
+    assert.equal(c.tier, "要你裁");
+    assert.match(c.why, /已开成工单等你处理/, "exists 行同算已开成工单(P1-4:issues_opened 只数 created 会写反)");
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("健康轮「要你看的事」四种行逐字(P1-2,非空夹具 2026-12-04-1100-health)", () => {
+  const st = JSON.parse(fs.readFileSync(path.join(LOOK_DIR, "state.json"), "utf8"));
+  const rep = renderRoundReport({
+    roundId: "2026-12-04-1100-health", type: "health", engine: "pipeline-v2",
+    ctx: { dir: LOOK_DIR, usage: USAGE_H, state: st, envelope: null }, stages: st.stages,
+  });
+  assert.match(rep, /^# 健康轮 12-04 11:00 — 看一眼。/, "幸存>0=看一眼");
+  // 幸存行:复用自动处理那套(hostOf/fileOf + 现象人话)
+  assert.match(rep, /- 幸存:example-feed\.invalid 的 feed\.txt 打不开\(404\) — 02-verify-survivors\.json/);
+  // 假设行:模型 one_line(h.signal_id URL 不再直出)
+  assert.match(rep, /- 假设:429 疑限流,退避重探可证伪 — 03-triage-hypotheses\.json/);
+  // 锚巡检行:ip(期望 expect:reason)+ 出口状态(读出口件,P2-7d)
+  assert.match(rep, /- 锚巡检不一致:223\.5\.5\.5\(期望 clean:accused by 6 源\(tweetfeed 等\),verdict 仍 benign\);出口已触发 — 08-anchor-sweep\.json/);
+  // 工单动作行:source:one_line → outcome 人话 item_id(字段真源 steps.mjs rows[])
+  assert.match(rep, /- 工单动作:example_feed:404 疑下线,复探可证伪 → 开新工单 2026-12-04-item-0a1b2c3d4e — 06-itemize-manifest\.json/);
+  assert.ok(!rep.includes("锚巡检不一致:?"), "字段名对齐后不再出「?」");
+  assert.ok(!rep.includes("工单动作:?"), "工单动作不再出「?」");
+});
+
+test("shortNotes:首句去尾「。」不出现「。。」;截断不加「…」(P2-7e)", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "v2-notes-"));
+  try {
+    fs.writeFileSync(path.join(dir, "d4-enqueue.json"), JSON.stringify({ enqueued: [{ candidate: "a", name: "A" }], flagged: [] }));
+    fs.writeFileSync(path.join(dir, "d2-shortlist.json"), JSON.stringify({
+      candidates: [{ name: "A", candidate: "a", notes: "未分配地址段名单,权威上游。" }],
+    }));
+    fs.writeFileSync(path.join(dir, "d3-measure.json"), JSON.stringify({ results: [{ candidate: "a", exclusivity_estimate: 0.9 }] }));
+    const st = { stages: [], monthly_admission: null };
+    const rep = renderRoundReport({
+      roundId: "2026-12-05-0500-discover", type: "discover", engine: "pipeline-v2",
+      ctx: { dir, usage: USAGE_D, state: st, envelope: null }, stages: [],
+    });
+    assert.match(rep, /- A:未分配地址段名单,权威上游。独有比例/, "首句尾部「。」已去,与「独有比例」间只有一个句号");
+    assert.ok(!rep.includes("。。"), "不出现双句号");
+    fs.writeFileSync(path.join(dir, "d2-shortlist.json"), JSON.stringify({
+      candidates: [{ name: "A", candidate: "a", notes: "x".repeat(80) }],
+    }));
+    const rep2 = renderRoundReport({
+      roundId: "2026-12-05-0500-discover", type: "discover", engine: "pipeline-v2",
+      ctx: { dir, usage: USAGE_D, state: st, envelope: null }, stages: [],
+    });
+    assert.ok(!rep2.includes("…"), "截断不加省略号(P2-7e)");
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("conclusion3Tier:门红/相位异常/取消=失败(P1-3);工件缺席=失败判不了(P2-1);全零健康轮=不用管", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "v2-conclusion3-"));
   try {
     fs.writeFileSync(path.join(dir, "gates.json"), JSON.stringify({
       records: [{ stage: "PROBE", name: "G_PROBE", pass: false, reason: "x" }],
     }));
     const red = conclusion3Tier({ type: "health", dir, stages: [] });
-    assert.equal(red.tier, "要你裁");
+    assert.equal(red.tier, "失败"); // P1-3 改法 A:门红出失败档(标题与结论同步)
     assert.match(red.why, /有门红:G_PROBE/);
     fs.writeFileSync(path.join(dir, "gates.json"), JSON.stringify({ records: [{ stage: "PROBE", name: "G_PROBE", pass: true, reason: "ok" }] }));
+    const cancelled = conclusion3Tier({ type: "health", dir, stages: [{ name: "PROBE", status: "cancelled" }] });
+    assert.equal(cancelled.tier, "失败"); // P2-1:cancelled 同入失败口径
+    assert.match(cancelled.why, /相位异常/);
+    // P2-1:判定面工件缺席 → 「工件 X 缺席,判不了」,不出「没有信号」
     fs.writeFileSync(path.join(dir, "02-verify-survivors.json"), JSON.stringify({ survivors: [] }));
+    const partial = conclusion3Tier({ type: "health", dir, stages: [] });
+    assert.equal(partial.tier, "失败");
+    assert.match(partial.why, /工件 02-verify-suppressed\.json、03-triage-hypotheses\.json、08-anchor-sweep\.json 缺席,判不了/);
+    // 全四件在场、全零 → 不用管;无抑制行 → 「没有信号」合法(缺席≠零已分开)
+    fs.writeFileSync(path.join(dir, "02-verify-suppressed.json"), JSON.stringify({ suppressed: [] }));
+    fs.writeFileSync(path.join(dir, "03-triage-hypotheses.json"), JSON.stringify({ hypotheses: [] }));
+    fs.writeFileSync(path.join(dir, "08-anchor-sweep.json"), JSON.stringify({ n_total: 33, n_fail: 0 }));
     const green = conclusion3Tier({ type: "health", dir, stages: [] });
     assert.equal(green.tier, "不用管");
-    assert.match(green.why, /这轮没有信号/); // 无抑制工件 → 不造「N 条老问题」
+    assert.match(green.why, /这轮没有信号/); // 全零(非缺席)→ 「没有信号」合法
     fs.writeFileSync(path.join(dir, "d4-enqueue.json"), JSON.stringify({ enqueued: [{ candidate: "a", name: "A" }], flagged: [] }));
     const rul = conclusion3Tier({ type: "discover", dir, stages: [] });
     assert.equal(rul.tier, "要你裁");
+    // discover 判定面缺席同口径(P2-1)
+    const dir2 = fs.mkdtempSync(path.join(os.tmpdir(), "v2-conclusion3-d-"));
+    try {
+      const nod4 = conclusion3Tier({ type: "discover", dir: dir2, stages: [] });
+      assert.equal(nod4.tier, "失败");
+      assert.match(nod4.why, /工件 d4-enqueue\.json 缺席,判不了/);
+    } finally { fs.rmSync(dir2, { recursive: true, force: true }); }
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 

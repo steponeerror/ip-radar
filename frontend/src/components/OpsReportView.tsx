@@ -3,7 +3,7 @@ import { useI18n } from "../i18n";
 import { MarkdownDoc } from "./MarkdownDoc";
 import {
   DISCOVER_GATE_EXPLAINERS, DISCOVER_GATE_HUMAN, HEALTH_GATE_EXPLAINERS, HEALTH_GATE_HUMAN,
-  nameInfo, parseReport, reportStatus, TIER_TO_STATUS,
+  cnyHuman, nameInfo, parseReport, reportStatus, TIER_TO_STATUS,
   type GateRow, type ReportDoc, type ReportStatus, type Step,
 } from "../pages/opsReport";
 
@@ -23,7 +23,7 @@ const PHASE_I18N: Record<string, string> = {
   SYNTH: "ops.phase.SYNTH", CLOSE: "ops.phase.CLOSE", ANCHOR_SWEEP: "ops.phase.ANCHOR_SWEEP",
   RETRO: "ops.phase.RETRO", SAME_START_AUDIT: "ops.phase.SAME_START_AUDIT",
   SCAN: "ops.phase.SCAN", SHORTLIST: "ops.phase.SHORTLIST", MEASURE: "ops.phase.MEASURE",
-  ENQUEUE: "ops.phase.ENQUEUE",
+  ENQUEUE: "ops.phase.ENQUEUE", AUTO_EMIT: "ops.phase.AUTO_EMIT",
 };
 
 const STEP_STATE: Record<string, string> = {
@@ -31,39 +31,40 @@ const STEP_STATE: Record<string, string> = {
   failed: "ops.step.failed", degraded: "ops.step.degraded",
 };
 
-// 人话耗时(#961 修批第 6 条):与生成器 humanDur 同一套——「42 秒」/
-// 「1 分 01 秒」/「1 小时 03 分」;毫秒精确值进 title(G-04 证据不灭失)。
-const fmtDur = (ms: number) => {
+// 人话耗时(#961 修批第 6 条 + 评审 S-1 入 i18n):与生成器 humanDur 同一套——
+// 「42 秒」/「1 分 01 秒」/「1 小时 03 分」(en: 42 s / 1 min 01 s / 1 h 03 min);
+// 毫秒精确值进 title(G-04 证据不灭失)。
+const fmtDur = (ms: number, w: { s: string; m: string; h: string }) => {
   const totalS = Math.round(ms / 1000);
-  if (totalS < 60) return `${totalS} 秒`;
-  if (totalS < 3600) return `${Math.floor(totalS / 60)} 分 ${String(totalS % 60).padStart(2, "0")} 秒`;
-  return `${Math.floor(totalS / 3600)} 小时 ${String(Math.floor((totalS % 3600) / 60)).padStart(2, "0")} 分`;
+  if (totalS < 60) return `${totalS} ${w.s}`;
+  if (totalS < 3600) return `${Math.floor(totalS / 60)} ${w.m} ${String(totalS % 60).padStart(2, "0")} ${w.s}`;
+  return `${Math.floor(totalS / 3600)} ${w.h} ${String(Math.floor((totalS % 3600) / 60)).padStart(2, "0")} ${w.m}`;
 };
 
-// 状态点 + 状态词同排(D-14:不只靠颜色);#961 修批第 2 条状态词统一三档:
+// 状态点 + 状态词同排(D-14:不只靠颜色);#961 修批第 2 条状态词统一三档 + 失败:
 // 不用管 emerald / 看一眼 amber / 要你裁 amber / 失败 destructive / 旧格式 灰。
 // 推不出:显 — 带 title(宁少算),只在「全部」里出。
 export function StatusChip({ status, className }: { status: string; className?: string }) {
   const { t } = useI18n();
   const spec: Record<string, { dot: string; key: string } | null> = {
-    ignore: { dot: "bg-emerald-500", key: "ops.pkgs.statusQuiet" },
+    ignore: { dot: "bg-emerald-500", key: "ops.pkgs.statusIgnore" },
     look: { dot: "bg-amber-400", key: "ops.pkgs.statusLook" },
     ruling: { dot: "bg-amber-400", key: "ops.pkgs.statusRuling" },
-    failed: { dot: "bg-red-400", key: "ops.pkgs.statusFailed" },
+    failed: { dot: "bg-destructive", key: "ops.pkgs.statusFailed" }, // P2-10:失败走 destructive 令牌
     old: { dot: "bg-muted-foreground", key: "ops.pkgs.oldFormat" },
     unknown: null, // 推不出:显 — 带 title(宁少算)
   };
   const s = spec[status] ?? null;
   if (!s) {
     return (
-      <span className={`inline-flex items-center gap-1.5 text-xs text-muted-foreground ${className ?? ""}`} title="状态推不出来——宁少算不编">
+      <span className={`inline-flex items-center gap-1.5 text-xs text-muted-foreground ${className ?? ""}`} title={t("ops.pkgs.unknownTitle")}>
         <span aria-hidden className="inline-block size-2 rounded-full bg-muted-foreground/50" />
         —
       </span>
     );
   }
   return (
-    <span className={`inline-flex items-center gap-1.5 text-xs ${className ?? ""}`}>
+    <span className={`inline-flex items-center gap-1.5 whitespace-nowrap text-xs ${className ?? ""}`}>
       <span aria-hidden className={`inline-block size-2 rounded-full ${s.dot}`} />
       {t(s.key)}
     </span>
@@ -93,8 +94,9 @@ function CopyNameButton({ name }: { name: string }) {
 }
 
 // 受控折叠件(票 #742 判例:jsdom/浏览器双可测;触发钮 ≥24px D-16,aria-expanded)
-function Collapse({ label, open, onToggle, children }: {
-  label: string; open: boolean; onToggle: () => void; children: React.ReactNode;
+// #961 评审 S-2:标签随开合变(展开后换「收起」,D-14 状态带文字)。
+function Collapse({ label, openLabel, open, onToggle, children }: {
+  label: string; openLabel?: string; open: boolean; onToggle: () => void; children: React.ReactNode;
 }) {
   return (
     <details open={open} className="mt-3 rounded-md border border-zinc-800">
@@ -103,7 +105,7 @@ function Collapse({ label, open, onToggle, children }: {
         aria-expanded={open}
         className="min-h-6 cursor-pointer px-3 py-2 text-xs text-zinc-400 transition-colors hover:text-zinc-200 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
       >
-        {label}
+        {open && openLabel ? openLabel : label}
       </summary>
       {open && <div className="px-3 pb-3">{children}</div>}
     </details>
@@ -116,9 +118,8 @@ function StepLine({ s }: { s: Step }) {
   const stateKey = STEP_STATE[s.status];
   return (
     <li className={`flex items-baseline gap-x-2 py-0.5 ${weak ? "text-xs text-muted-foreground" : "text-sm text-zinc-200"}`}>
-      <span
-        aria-hidden
-        className={`size-2 shrink-0 translate-y-0.5 rounded-full ${s.status === "failed" ? "bg-red-400" : s.status === "degraded" ? "bg-amber-400" : s.status === "skipped" ? "bg-muted-foreground/60" : "bg-emerald-500"}`}
+      <span aria-hidden
+        className={`size-2 shrink-0 translate-y-0.5 rounded-full ${s.status === "failed" ? "bg-destructive" : s.status === "degraded" ? "bg-amber-400" : s.status === "skipped" ? "bg-muted-foreground/60" : "bg-emerald-500"}`}
       />
       <span title={`${s.name} ${s.status}` /* G-04:原相位名与状态留 title */}>
         {PHASE_I18N[s.name] ? t(PHASE_I18N[s.name]) : s.name}
@@ -149,7 +150,7 @@ function GateRowLine({ g, type, explainOpen, onToggleExplain }: {
   const human = humanFn ? humanFn(g.reason, locale === "en" ? "en" : "zh-CN") : null;
   const explName = expl ? expl.step : g.name;
   return (
-    <li className={`px-3 py-2 text-xs ${g.pass ? "" : "text-red-400"}`}>
+    <li className={`px-3 py-2 text-xs ${g.pass ? "" : "text-destructive"}`}>
       <div className="flex items-baseline gap-x-2" title={`${g.name} ${g.reason ?? ""}`.trim()}>
         <span className="font-medium text-zinc-200">{explName}</span>
         <span className={g.pass ? "text-emerald-400" : "font-medium"}>
@@ -190,16 +191,21 @@ function GatesBlock({ doc, type }: { doc: ReportDoc; type: "health" | "discover"
   if (doc.gates.length === 0) return null;
   const sorted = [...doc.gates].sort((a, b) => Number(a.pass) - Number(b.pass)); // 没过的置顶
   return (
-    <section className="mt-4" aria-label={t("ops.pkgs.title")}>
+    // #961 评审 P2-4:误用的 ops.pkgs.title aria-label 删除(h3「门」已命名,
+    // 两个同名 landmark 不可及名混乱)
+    <section className="mt-4">
       {/* 标题收尾(G-07):「门」不带括号限定词;详情态无计数(G-05) */}
       <h3 className="text-sm font-semibold text-zinc-100">{t("ops.gate.title")}</h3>
       {nFail === 0 && (
         <p className="mt-1 text-xs text-emerald-400">{t("ops.gate.allPass", { n: doc.gates.length })}</p>
       )}
       {nFail > 0 && (
-        <p className="mt-1 text-xs text-red-400">{t("ops.gate.someFail", { n: nFail })}</p>
+        <p className="mt-1 text-xs text-destructive">{t("ops.gate.someFail", { n: nFail })}</p>
       )}
-      <Collapse label={t("ops.gate.expand", { n: doc.gates.length })} open={open} onToggle={() => setOpen((v) => !v)}>
+      <Collapse
+        label={t("ops.gate.expand", { n: doc.gates.length })}
+        openLabel={t("ops.gate.collapse", { n: doc.gates.length })}
+        open={open} onToggle={() => setOpen((v) => !v)}>
         <ul className="divide-y divide-zinc-800/60">
           {sorted.map((g) => (
             <GateRowLine key={g.name} g={g} type={type} explainOpen={explainName === g.name} onToggleExplain={() => setExplainName((v) => (v === g.name ? null : g.name))} />
@@ -210,10 +216,17 @@ function GatesBlock({ doc, type }: { doc: ReportDoc; type: "health" | "discover"
   );
 }
 
-// 「没做的检查 / 没做的」段(#961 修批第 5 条页面侧):相位名与原因之间给分隔——
-// 相位中人名 + 「 — 」+ 原文(title 留相位原码,G-04);非「相位:原因」形的行原样。
+// 「没做的检查 / 没做的」段(#961 修批第 5 条页面侧;评审 P2-6):生成器人话句
+// 进正文,尾注「(原因原文:…)」抽出进 title(证据不灭失,G-04);相位名与原因
+// 之间给分隔;非「相位:原因」形的行原样。
 function NotDoneList({ lines, renderInline }: { lines: string[]; renderInline: (s: string) => React.ReactNode }) {
   const { t } = useI18n();
+  // 原因原文尾注(#961 评审 P2-6):正文显人话,原文进 title;尾注可带「 — 工件」
+  // 源注后缀(生成器行形「…(原因原文:…) — 08b-….json」),没有尾注的原样
+  const splitRaw = (s: string): { text: string; raw: string | null } => {
+    const m = /^(.*)\(原因原文:(.+)\)(?:\s*—.*)?$/.exec(s);
+    return m ? { text: m[1], raw: m[2] } : { text: s, raw: null };
+  };
   const items = lines.filter((l) => /^[-*] /.test(l)).map((l) => l.slice(2));
   const others = lines.filter((l) => !/^[-*] /.test(l) && l.trim());
   return (
@@ -223,10 +236,11 @@ function NotDoneList({ lines, renderInline }: { lines: string[]; renderInline: (
           const m = /^([A-Z_]+):(.*)$/.exec(l);
           if (!m) return <li key={i}>{renderInline(l)}</li>;
           const key = PHASE_I18N[m[1]];
+          const { text, raw } = splitRaw(m[2]);
           return (
             <li key={i}>
-              <span className="font-medium text-zinc-200" title={m[1]}>{key ? t(key) : m[1]}</span>
-              <span className="text-muted-foreground"> — {renderInline(m[2])}</span>
+              <span className="font-medium text-zinc-200" title={key ? m[1] : m[1]}>{key ? t(key) : m[1]}</span>
+              <span className="text-muted-foreground" title={raw != null ? `${m[1]} ${raw}` : m[1]}> — {renderInline(text)}</span>
             </li>
           );
         })}
@@ -247,6 +261,8 @@ export default function OpsReportView({ name, text, onOpenPrecedent }: {
   const doc = useMemo(() => parseReport(text), [text]);
   const [rawOpen, setRawOpen] = useState(false);
   const [viewRaw, setViewRaw] = useState(false); // 「查看原始 Markdown」整页切换
+  // 耗时单位词(S-1 入 i18n;fmtDur 是模块级纯函数,词由调用方供给)
+  const durWords = { s: t("ops.report.durSec"), m: t("ops.report.durMin"), h: t("ops.report.durHour") };
   const info = nameInfo(name);
   const typeCn = info.type === "health" ? t("ops.pkgs.typeHealth") : info.type === "discover" ? t("ops.pkgs.typeDiscover") : null;
   // 详情状态(#961 修批第 2 条):门红 / 相位 failed → 失败(destructive);
@@ -258,6 +274,8 @@ export default function OpsReportView({ name, text, onOpenPrecedent }: {
       : reportStatus({ name, headline: doc.headline });
   // 行内交互件:判例引用(*.md → 可点开)+ 工单 id(显尾段「…hex」,
   // title = 完整 id,#961 修批第 3 条;报告文件里写完整 id,页面缩显)。
+  // 行内引用钮不补 24px 点击目标(主检出 OpsPackagesSection.tsx:41-42 原注,#836
+  // 修批 S-2 主会话裁:WCAG 2.5.8 对句内目标豁免,加了会把正文行撑高)。
   const renderInline = (run: string) =>
     run.split(/(\d{4}-\d{2}-\d{2}-[A-Za-z0-9._-]+\.md|\d{4}-\d{2}-\d{2}-item-[0-9a-f]+)/).map((p, i) => {
       if (i % 2 === 0 || !p) return <span key={i}>{p}</span>;
@@ -316,7 +334,7 @@ export default function OpsReportView({ name, text, onOpenPrecedent }: {
         // 元数据网格:耗时/用量/成本/月度准入(spec §1.5)
         <dl className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
           {doc.durationMs != null && (
-            <div className="flex gap-1"><dt>{t("ops.report.dur")}</dt><dd className="font-mono text-zinc-300">{fmtDur(doc.durationMs)}</dd></div>
+            <div className="flex gap-1"><dt>{t("ops.report.dur")}</dt><dd className="font-mono text-zinc-300" title={`${doc.durationMs} ms`}>{fmtDur(doc.durationMs, durWords)}</dd></div>
           )}
           {doc.usage && (
             <div className="flex gap-1">
@@ -327,13 +345,14 @@ export default function OpsReportView({ name, text, onOpenPrecedent }: {
             </div>
           )}
           {doc.usage?.cost && (
-            <div className="flex gap-1"><dt>{t("ops.report.cost")}</dt><dd className="font-mono text-zinc-300">¥{doc.usage.cost}</dd></div>
+            // #961 评审 P2-5:头部金额人话值(4 位小数),精确值进 title(G-04)
+            <div className="flex gap-1"><dt>{t("ops.report.cost")}</dt><dd className="font-mono text-zinc-300" title={`¥${doc.usage.cost}`}>¥{cnyHuman(doc.usage.cost, 4)}</dd></div>
           )}
           {doc.monthly && (
             <div className="flex gap-1">
               <dt>{t("ops.report.monthly")}</dt>
               <dd className="font-mono text-zinc-300" title={`${doc.monthly.month} 已花 ¥${doc.monthly.spend} / 上限 ¥${doc.monthly.cap}`}>
-                {t("ops.report.monthlyVals", { spent: doc.monthly.spend, cap: doc.monthly.cap })}
+                {t("ops.report.monthlyVals", { spent: cnyHuman(doc.monthly.spend, 3), cap: doc.monthly.cap })}
               </dd>
             </div>
           )}
@@ -386,12 +405,18 @@ export default function OpsReportView({ name, text, onOpenPrecedent }: {
 
       {/* 原始记录(页底,缺省折叠):新格式 = 「## 原始记录」全文;旧格式 = 信封 JSON */}
       {doc.kind === "new" && doc.rawText && (
-        <Collapse label={t("ops.report.raw", { n: doc.rawText.split("\n").length })} open={rawOpen} onToggle={() => setRawOpen((v) => !v)}>
+        <Collapse
+          label={t("ops.report.raw", { n: doc.rawText.split("\n").length })}
+          openLabel={t("ops.report.rawHide")}
+          open={rawOpen} onToggle={() => setRawOpen((v) => !v)}>
           <MarkdownDoc text={doc.rawText} renderInline={renderInline} />
         </Collapse>
       )}
       {doc.kind === "legacy" && doc.envelopeJson && (
-        <Collapse label={t("ops.report.rawJson", { n: doc.envelopeJson.split("\n").length })} open={rawOpen} onToggle={() => setRawOpen((v) => !v)}>
+        <Collapse
+          label={t("ops.report.rawJson", { n: doc.envelopeJson.split("\n").length })}
+          openLabel={t("ops.report.rawJsonHide")}
+          open={rawOpen} onToggle={() => setRawOpen((v) => !v)}>
           <pre className="overflow-x-auto rounded-md border border-zinc-800 bg-zinc-950 p-3 font-mono text-xs leading-relaxed whitespace-pre text-zinc-300">
             <code>{doc.envelopeJson}</code>
           </pre>

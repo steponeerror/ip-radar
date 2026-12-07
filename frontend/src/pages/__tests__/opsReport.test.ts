@@ -16,7 +16,7 @@ const FIX = join(import.meta.dirname ?? "__dirname", "../../__fixtures__/ops-rep
 const read = (name: string) => readFileSync(join(FIX, name), "utf8");
 
 describe("opsReport.parseReport — 新格式(spec §1 段序)", () => {
-  const health = () => parseReport(read("2026-12-06-1900-health.md"));
+  const health = () => parseReport(read("2026-12-05-1900-health.md"));
 
   it("健康轮:kind=new、三档结论=不用管、为什么一句", () => {
     const d = health();
@@ -27,8 +27,9 @@ describe("opsReport.parseReport — 新格式(spec §1 段序)", () => {
 
   it("正文人话段按文件序(自动处理/查了什么/没做的;成本段不进正文,#961 第 7 条),门与原始记录单独走", () => {
     const d = health();
+    // 段头带条数(#961 评审 P2-7c:「自动处理了什么(3 条)」)
     expect(d.sections.map((s) => s.heading)).toEqual([
-      "自动处理了什么", "这轮查了什么", "没做的检查",
+      "自动处理了什么(3 条)", "这轮查了什么", "没做的检查",
     ]);
     // 本轮工件 gates.json 只有 10 道(G_DISPATCH 跳过相位无门记录;spec 口径 11 道=全相位)
     expect(d.gates.length).toBe(10);
@@ -49,11 +50,12 @@ describe("opsReport.parseReport — 新格式(spec §1 段序)", () => {
   });
 
   it("发现轮:三档=要你裁、五节序", () => {
-    const d = parseReport(read("2026-12-06-0500-discover.md"));
+    const d = parseReport(read("2026-12-05-0500-discover.md"));
     expect(d.kind).toBe("new");
     expect(d.tier).toBe("要你裁");
+    // 段头带条数(#961 评审 P2-7c:spec §3 示范「排进队列的 3 个」)
     expect(d.sections.map((s) => s.heading)).toEqual([
-      "要你裁的事", "先记下不加的", "这轮怎么找的", "没做的",
+      "排进队列的 3 个", "先记下不加的 2 个", "这轮怎么找的", "没做的",
     ]);
     expect(d.gates.length).toBe(6);
   });
@@ -88,7 +90,7 @@ describe("opsReport.reportStatus — 状态推桶正反例(#961 修批第 2 条:
   it("新三档正例:要你裁→ruling、看一眼→look、不用管→ignore", () => {
     expect(reportStatus({ name: "2026-12-05-0500-discover.md", headline: "发现轮 12-05 05:00 — 要你裁。这轮找到 3 个…" })).toBe("ruling");
     expect(reportStatus({ name: "x.md", headline: "健康轮 12-06 11:00 — 看一眼。有新事等你过目:幸存信号 2 条。" })).toBe("look");
-    expect(reportStatus({ name: "2026-12-06-1900-health.md", headline: "健康轮 12-05 19:00 — 不用管。这轮没有需要你看的新事。" })).toBe("ignore");
+    expect(reportStatus({ name: "2026-12-05-1900-health.md", headline: "健康轮 12-05 19:00 — 不用管。这轮没有需要你看的新事。" })).toBe("ignore");
   });
 
   it("三档反例:旧标题口径推不出三档(不编,只在「全部」显)", () => {
@@ -97,8 +99,10 @@ describe("opsReport.reportStatus — 状态推桶正反例(#961 修批第 2 条:
     expect(reportStatus({ name: "a.md", headline: "发现轮 12-05 05:00 — 发现轮入队 3(跳过 0 / 标记 2);issue 出口 skip。" })).toBe("unknown");
   });
 
-  it("失败 / 旧格式 / 推不出", () => {
+  it("失败 / 旧格式 / 推不出(#961 评审 P1-3:失败档标题同桶)", () => {
     expect(reportStatus({ name: "2026-12-07-1100-health-failed.md", headline: "x" })).toBe("failed");
+    // P1-3 改法 A:生成器门红/相位异常标题直出「失败」档 → 列表/详情/筛选同词
+    expect(reportStatus({ name: "2026-12-07-1100-health.md", headline: "健康轮 12-07 11:00 — 失败。有门红:G_PROBE。" })).toBe("failed");
     expect(reportStatus({ name: "2026-10-23-health-0304.md", headline: null })).toBe("old");
     expect(reportStatus({ name: "2026-11-22-health-1125.md", headline: "运营轮报告 2026-11-22-1125-health" })).toBe("unknown");
   });
@@ -153,8 +157,12 @@ describe("opsReport 门人话格式化(#961 修批第 4 条)", () => {
       .toBe("扫描 84 / 挑选 5 / 搁置 1 / 入队 3,账一致");
   });
 
-  it("原样分支:关键数字抽不出 → null(页面回退机器串);SAME_START_AUDIT 未开→人话", () => {
+  it("原样分支:17 道门每门原样分支(P2-8c:关键数字抽不出 → null,页面回退机器串);SAME_START_AUDIT 未开→人话", () => {
     const zh = "zh-CN" as const;
+    // 每门(健康 11 + 发现 6,含 G_DISPATCH 恒 null)都有原样分支:无法解析的 reason → null
+    for (const [name, fn] of Object.entries({ ...HEALTH_GATE_HUMAN, ...DISCOVER_GATE_HUMAN })) {
+      expect(fn!("格式莫名的 reason", zh), `${name} 原样分支`).toBeNull();
+    }
     expect(HEALTH_GATE_HUMAN.G_PROBE!("格式莫名的 reason", zh)).toBeNull();
     expect(HEALTH_GATE_HUMAN.G_PROBE!(null, zh)).toBeNull();
     expect(HEALTH_GATE_HUMAN.G_ANCHOR_SWEEP!("n_total 缺了", zh)).toBeNull();
@@ -179,7 +187,8 @@ describe("opsReport.humanConclusion / headlineConclusion — 旧标题拆句正�
   it("拆不出 → 原句显示(不编造)", () => {
     expect(humanConclusion("没法理解的句子")).toBe("没法理解的句子");
   });
-  it("headlineConclusion:去标题前缀;中期「运营轮报告」无结论 = null", () => {
+  it("headlineConclusion:去标题前缀;失败档同显 why;中期「运营轮报告」无结论 = null", () => {
+    expect(headlineConclusion({ headline: "健康轮 12-07 11:00 — 失败。有门红:G_PROBE。" })).toBe("有门红:G_PROBE。");
     expect(headlineConclusion({ headline: "健康轮 12-05 19:00 — 不用管。这轮没有需要你看的新事。" })).toBe("这轮没有需要你看的新事。");
     expect(headlineConclusion({ headline: "健康轮 12-05 19:00 — 有信号待看:抑制信号 3。" })).toBe("这轮有 3 条信号被规则抑制,没有需要你裁的事。");
     expect(headlineConclusion({ headline: "运营轮报告 2026-11-22-1125-health" })).toBeNull();

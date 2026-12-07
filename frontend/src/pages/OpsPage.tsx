@@ -354,10 +354,10 @@ function OpsPendingBanner({ goPending, onUnauthorized, refreshTick }: {
 
 // 档案视图切换件(#961 修批第 1 条,2026-12-07 所有者定稿):闭集三选
 // 报告 (N) / 历史执行 (N) / 判例 (N),缺省「报告」;选中进地址栏(&view=,
-// useAdminRoute,刷新可回)。ui/ 无现成 tabs(D-09:shadcn 目录无 tabs;
-// 按 Geist Tabs 范式自建:underline tab,票 #147 同款视觉);焦点写法唯一
-// (D-13),目标 ≥28px(D-16 新控件档)。计数如实 G-05,加载中/缺席不显数;
-// 详情态报告列表无行集,报告计数仍取列表面缓存值(列表最近一次读数)。
+// useAdminRoute,刷新可回)。#961 评审 P2-3:真路由却用 tab 角色 = 有 tab 之名
+// 无 tab 之实——改真 <a href> + aria-current(同页 SubNav 既有约定,头注明写
+// 「不用 tablist 的 aria-selected」);中键/复制链接可用,焦点写法唯一(D-13),
+// 目标 ≥28px(D-16 新控件档)。计数如实 G-05,加载中/缺席不显数。
 function ArchiveViewTabs({ value, counts, onSelect }: {
   value: "reports" | ArchiveView;
   counts: { reports: number | null; ledger: number | null; precedents: number | null };
@@ -365,31 +365,38 @@ function ArchiveViewTabs({ value, counts, onSelect }: {
 }) {
   const { t } = useI18n();
   const items = [
-    { id: "reports" as const, label: t("ops.archive.viewReports"), n: counts.reports },
-    { id: "ledger" as const, label: t("ops.archive.viewLedger"), n: counts.ledger },
-    { id: "precedents" as const, label: t("ops.archive.viewPrecedents"), n: counts.precedents },
+    { id: "reports" as const, href: "/admin?tab=ops&sub=archive", label: t("ops.archive.viewReports"), n: counts.reports },
+    { id: "ledger" as const, href: "/admin?tab=ops&sub=archive&view=ledger", label: t("ops.archive.viewLedger"), n: counts.ledger },
+    { id: "precedents" as const, href: "/admin?tab=ops&sub=archive&view=precedents", label: t("ops.archive.viewPrecedents"), n: counts.precedents },
   ];
   return (
-    <div role="tablist" aria-label={t("ops.archive.viewLabel")} className="flex items-center gap-1 border-b border-zinc-800">
-      {items.map(({ id, label, n }) => (
-        <button
-          key={id}
-          type="button"
-          role="tab"
-          aria-selected={value === id}
-          onClick={() => onSelect(id)}
-          className={`inline-flex min-h-7 items-center gap-1.5 border-b-2 px-3 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
-            value === id
-              ? "border-emerald-500 text-zinc-100"
-              : "border-transparent text-muted-foreground hover:text-zinc-200"
-          }`}
-        >
-          {/* 计数并入同一文本节点:dom-accessibility-api 逐节点 trim 拼接,
-              跨节点空白会丢(「Reports(1)」),可访问名带不上空格 */}
-          {label}{n != null ? ` (${n})` : ""}
-        </button>
-      ))}
-    </div>
+    <nav aria-label={t("ops.archive.viewLabel")} className="flex items-center gap-1 border-b border-zinc-800">
+      {items.map(({ id, href, label, n }) => {
+        const selected = value === id;
+        return (
+          <a
+            key={id}
+            href={href}
+            aria-current={selected ? "page" : undefined}
+            onClick={(e) => {
+              // 修饰键/非左键放行浏览器默认(新开标签/复制);SubNav 同款条件
+              if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+              e.preventDefault();
+              onSelect(id);
+            }}
+            className={`inline-flex min-h-7 items-center gap-1.5 whitespace-nowrap border-b-2 px-3 text-sm transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring ${
+              selected
+                ? "border-emerald-500 text-zinc-100"
+                : "border-transparent text-muted-foreground hover:text-zinc-200"
+            }`}
+          >
+            {/* 计数并入同一文本节点:dom-accessibility-api 逐节点 trim 拼接,
+                跨节点空白会丢(「Reports(1)」),可访问名带不上空格 */}
+            {label}{n != null ? ` (${n})` : ""}
+          </a>
+        );
+      })}
+    </nav>
   );
 }
 
@@ -442,8 +449,9 @@ export default function OpsPage({ sub, report, view, onSubChange, onReportChange
   const onPendingDecided = useCallback(() => setPendingTick((n) => n + 1), []);
 
   // 档案视图(#961 修批第 1 条):三段只渲染选中的一段;计数从各节上提(加载前 null 不显数)
+  // #961 评审 S-12:带 report= 深链时内容是报告,切换件选中「报告」(不跟 view=)
   const viewTab: "reports" | ArchiveView =
-    view === "ledger" || view === "precedents" ? view : "reports";
+    report != null ? "reports" : view === "ledger" || view === "precedents" ? view : "reports";
   const [pkgCount, setPkgCount] = useState<number | null>(null);
   const [ledgerCount, setLedgerCount] = useState<number | null>(null);
   const [precCount, setPrecCount] = useState<number | null>(null);

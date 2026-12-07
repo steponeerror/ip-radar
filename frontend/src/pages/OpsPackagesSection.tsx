@@ -29,7 +29,7 @@ const TYPE_KEYS: Record<TypeFilter, string> = {
   all: "ops.pkgs.filterAll", health: "ops.pkgs.typeHealth", discover: "ops.pkgs.typeDiscover",
 };
 const STATUS_KEYS: Record<StatusFilter, string> = {
-  all: "ops.pkgs.filterAll", ignore: "ops.pkgs.statusQuiet",
+  all: "ops.pkgs.filterAll", ignore: "ops.pkgs.statusIgnore",
   look: "ops.pkgs.statusLook", ruling: "ops.pkgs.statusRuling", failed: "ops.pkgs.statusFailed",
 };
 
@@ -103,6 +103,9 @@ export default function OpsPackagesSection({ onUnauthorized, roundTick, detailNa
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   // 月分组折叠态(键 = YYYY-MM;缺省:null = 「最近两月展开」,点过才有显式态)
   const [closedMonths, setClosedMonths] = useState<Set<string>>(new Set());
+  // #961 评审 P1-1:显式打开过的月份(openMonths 只含过滤后前两组,第三个月起
+  // 不在缺省集里,点组头必须写显式态,否则永远打不开——变起来不塌)
+  const [openedMonths, setOpenedMonths] = useState<Set<string>>(new Set());
   // 判例全文弹窗(报告内引用可点)
   const [precName, setPrecName] = useState<string | null>(null);
   const [precText, setPrecText] = useState<string | null>(null);
@@ -131,13 +134,9 @@ export default function OpsPackagesSection({ onUnauthorized, roundTick, detailNa
   // 档案视图切换计数(#961 第 1 条;G-05 如实,加载中 = null 不显数;详情态无行集)
   useEffect(() => { onCount?.(detailName ? null : packages?.length ?? null); }, [detailName, packages, onCount]);
 
-  const openDetail = (name: string) => {
-    onDetailChange(name);
-    setDetailText(null); setDetailError(null);
-    readOpsPackage(name)
-      .then(setDetailText)
-      .catch(failWith(setDetailError, t("ops.pkgs.loadFailed")));
-  };
+  // #961 评审 P2-2:只改路由态,拉取全交 effect(双拉且无守卫:点一次拉一次,
+  // 慢网下迟到响应可盖到后打开的报告上)
+  const openDetail = (name: string) => { onDetailChange(name); };
   // 真路由驱动:props.detailName 变化(前进/后退/刷新)→ 清详情态并拉全文
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -146,7 +145,7 @@ export default function OpsPackagesSection({ onUnauthorized, roundTick, detailNa
     let dead = false;
     readOpsPackage(detailName)
       .then((x) => { if (!dead) setDetailText(x); })
-      .catch(failWith(setDetailError, t("ops.pkgs.loadFailed")));
+      .catch((e) => { if (!dead) failWith(setDetailError, t("ops.pkgs.loadFailed"))(e); });
     return () => { dead = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [detailName]);
@@ -210,7 +209,8 @@ export default function OpsPackagesSection({ onUnauthorized, roundTick, detailNa
           </p>
         )}
         {detailText != null && (
-          <OpsReportView name={detailName} text={detailText} onOpenPrecedent={openPrecedent} />
+          // #961 评审 S-8:换报告重挂(廉价加固,内部态不跨报告残留)
+          <OpsReportView key={detailName} name={detailName} text={detailText} onOpenPrecedent={openPrecedent} />
         )}
         {detailText == null && !detailError && (
           <p className="mt-3 text-xs text-muted-foreground">{t("sources.pageLoading")}</p>
@@ -243,6 +243,10 @@ export default function OpsPackagesSection({ onUnauthorized, roundTick, detailNa
         <p role="alert" className="mt-3 rounded-md border border-red-400/30 bg-red-400/10 px-3 py-2 text-xs text-red-400">
           {listError}
         </p>
+      )}
+      {/* 加载占位(S-7:packages 未抵达时列表态只有节头 = 无反馈,G-12) */}
+      {packages == null && !listError && (
+        <p className="mt-3 text-xs text-muted-foreground">{t("sources.pageLoading")}</p>
       )}
       {/* 结构化筛选(Filter Params 形;不做自由文本——自由文本只留判例检索) */}
       {packages != null && packages.length > 0 && (
@@ -286,18 +290,25 @@ export default function OpsPackagesSection({ onUnauthorized, roundTick, detailNa
           {groups.map(([month, pkgs]) => {
             const y = Number(month.slice(0, 4));
             const mo = Number(month.slice(5, 7));
-            const open = openMonths.has(month) && !closedMonths.has(month);
+            // #961 评审 P1-1:显式态优先;缺省 = 过滤后前两组展开
+            const open = openedMonths.has(month) || (openMonths.has(month) && !closedMonths.has(month));
             return (
               <MonthGroup
                 key={month}
                 label={t("ops.pkgs.month", { y, m: mo })}
                 count={pkgs.length}
                 open={open}
-                onToggle={() => setClosedMonths((prev) => {
-                  const next = new Set(prev);
-                  if (next.has(month)) next.delete(month); else next.add(month);
-                  return next;
-                })}
+                onToggle={() => {
+                  if (open) {
+                    // 关:删显式开态 + 记显式关态(缺省开的两月也要能关)
+                    setOpenedMonths((prev) => { const n = new Set(prev); n.delete(month); return n; });
+                    setClosedMonths((prev) => { const n = new Set(prev); n.add(month); return n; });
+                  } else {
+                    // 开:删显式关态 + 记显式开态(第三个月起不在缺省集)
+                    setClosedMonths((prev) => { const n = new Set(prev); n.delete(month); return n; });
+                    setOpenedMonths((prev) => { const n = new Set(prev); n.add(month); return n; });
+                  }
+                }}
               >
                 {pkgs.map((p) => {
                   const rt = relTime(p.modified, now);

@@ -90,9 +90,10 @@ const opsTask = (state: TaskState["state"]): TaskState => ({
 const goSubTab = (name: string | RegExp) =>
   fireEvent.click(screen.getByRole("link", { name }));
 
-// 档案视图切换助手(#961 修批第 1 条:闭集三选,role=tab)
+// 档案视图切换助手(#961 修批第 1 条:闭集三选;#961 评审 P2-3 改真链接,
+// role=link + aria-current,与 SubNav 同款)
 const goArchiveView = (name: string | RegExp) =>
-  fireEvent.click(screen.getByRole("tab", { name }));
+  fireEvent.click(screen.getByRole("link", { name }));
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -297,10 +298,10 @@ describe("OpsPage — 档案面修约(票 #149)", () => {
     goArchiveView("Precedents");
     expect(await screen.findByRole("heading", { name: "Precedents (1)" })).toBeTruthy();
     // 切换件计数(#961 第 1 条):访问过的两段计数如实;报告列表未访问不谎报
-    expect(screen.getByRole("tab", { name: "History (2)" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "History (2)" })).toBeTruthy();
     // 计数上提在节渲染 commit 后一拍,用 findBy 等待
-    expect(await screen.findByRole("tab", { name: "Precedents (1)" })).toBeTruthy();
-    expect(screen.getByRole("tab", { name: /^Reports$/ })).toBeTruthy();
+    expect(await screen.findByRole("link", { name: "Precedents (1)" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: /^Reports$/ })).toBeTruthy();
   });
 
   it("空列表显基准「暂无」式空态(历史空/规则空),不留纯空白;空表计数如实显 (0)(视觉门 2026-10-21 微5)", async () => {
@@ -702,20 +703,20 @@ describe("OpsPage — 档案视图切换(#961 修批第 1 条)", () => {
     ]);
     renderOps();
     goSubTab("Archive");
-    expect(await screen.findByRole("tab", { name: /^Reports/ })).toHaveAttribute("aria-selected", "true");
+    expect(await screen.findByRole("link", { name: /^Reports/ })).toHaveAttribute("aria-current", "page");
     // 三段只渲染选中的一段:历史/判例节不渲染(只看得到切换件上的 tab)
     expect(screen.queryByRole("searchbox", { name: /keywords/i })).toBeNull();
     expect(screen.queryByText("Refresh")).toBeNull(); // 台账刷新钮(历史段独有)不在场
     // 切换件计数:报告计数已到(1);历史/判例未访问不显数(宁少算)
-    expect(await screen.findByRole("tab", { name: "Reports (1)" })).toBeTruthy();
-    expect(screen.getByRole("tab", { name: /^History$/ })).toHaveAttribute("aria-selected", "false");
-    expect(screen.getByRole("tab", { name: /^Precedents$/ })).toBeTruthy();
+    expect(await screen.findByRole("link", { name: "Reports (1)" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: /^History$/ })).not.toHaveAttribute("aria-current");
+    expect(screen.getByRole("link", { name: /^Precedents$/ })).toBeTruthy();
   });
 
   it("切「历史执行」:只渲染台账节,报告列表撤下;再切回报告恢复", async () => {
     renderOps();
     goSubTab("Archive");
-    await screen.findByRole("tab", { name: /^Reports/ });
+    await screen.findByRole("link", { name: /^Reports/ });
     goArchiveView("History");
     // 台账行在场(2 行 mock);报告列表不在场
     await screen.findByTitle("2026-10-20");
@@ -723,7 +724,7 @@ describe("OpsPage — 档案视图切换(#961 修批第 1 条)", () => {
     // 切回:报告列表恢复(计数已到,名带 (0) → 用正则点名)
     goArchiveView(/^Reports/);
     expect(await screen.findByRole("heading", { name: /^Reports/ })).toBeTruthy();
-    expect(screen.getByRole("tab", { name: "History (2)" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "History (2)" })).toBeTruthy();
   });
 
   it("切「判例」:只渲染判例库节", async () => {
@@ -738,12 +739,14 @@ describe("OpsPage — 档案视图切换(#961 修批第 1 条)", () => {
     vi.mocked(readOpsPackage).mockResolvedValue("# 健康轮 12-06 19:00 — 不用管。x\n\n**结论:不用管。** x\n\n## 门\n\n门全过,不影响本轮结论。\n\n| 门 | 相位 | 结果 | 这轮实测 | 读取 |\n|---|---|---|---|---|\n");
     renderOps({}, { initReport: "2026-12-06-1900-health.md", initView: "ledger" });
     goSubTab("Archive");
-    // 深链:详情在屏,报告列表/台账都不显;切换件仍在(选中态仍是历史执行)
+    // 深链:详情在屏,报告列表/台账都不显;切换件仍在
+    // (#961 评审 S-12:带 report= 时切换件选中「报告」,内容与选中态一致)
     await screen.findByRole("button", { name: /← Back to reports/ });
     // 详情态仍带「Reports」节头(无计数);列表行不在场 = 整块替换
     expect(screen.queryByTitle("2026-10-20")).toBeNull(); // 台账行不在场
     expect(screen.queryByRole("button", { name: "No history entries yet" })).toBeNull();
-    expect(screen.getByRole("tab", { name: /History/ })).toHaveAttribute("aria-selected", "true");
+    // 详情态计数不显(detail 态 onCount(null))→ 链接名裸「Reports」
+    expect(screen.getByRole("link", { name: /^Reports$/ })).toHaveAttribute("aria-current", "page");
     // 返回:清 report 留 view → 回到历史执行
     fireEvent.click(screen.getByRole("button", { name: /← Back to reports/ }));
     await screen.findByTitle("2026-10-20");

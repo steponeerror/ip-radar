@@ -1,7 +1,8 @@
 // opsReport.ts — 档案页报告解析 + 措辞单源(纯函数,无 React)。
 // 内容真源 = docs/reports/2026-12-07-day-batch/ops-archive-redesign/report-content-spec.md
 // (所有者 2026-12-07 对稿定稿);报告文件是证据一字不改,本模块只做呈现层解析:
-// 新格式(spec §1 段序)/ 旧格式(2026-12-07 前的 概览/相位/门/分型读数/信封 五节)
+// 新格式(spec §1 段序)/ 旧格式(2026-12-07 前的 概览/相位/门/分型读数/信封 五节;
+// #961 评审 S-9:列表态「旧格式」判定口径 = 无 `# ` 标题行,与 reportStatus 一致)
 // / 早期包(无节)三路;解析不出就不显(不编造,宁少算)。
 import type { OpsPackageInfo } from "../api";
 import type { Locale } from "../i18n/translate";
@@ -29,19 +30,20 @@ export function nameInfo(name: string): NameInfo {
   return { clock: null, type: null, oldShape: true };
 }
 
-// ── 列表状态桶(#961 修批第 2 条,2026-12-07 所有者定稿:状态词统一三档,
-// 「无信号/有信号」退役):failed(标题含 failed) > 三档(标题「— <档>。」首词,
-// 档 = 不用管/看一眼/要你裁) > 旧格式(无 headline) > 推不出(unknown,只进
-// 「全部」,显 —;旧标题口径推不出三档,不编)──
+// ── 列表状态桶(#961 修批第 2 条,2026-12-07 所有者定稿:状态词统一三档 + 失败,
+// 「无信号/有信号」退役;#961 评审 P1-3 改法 A:门红/相位异常轮生成器标题直出
+// 「失败」档,列表/详情/筛选同词同色):failed(标题含 failed 或「失败」档) >
+// 三档(标题「— <档>。」首词,档 = 不用管/看一眼/要你裁/失败) > 旧格式(无
+// headline) > 推不出(unknown,只进「全部」,显 —;旧标题口径推不出三档,不编)──
 export type ReportStatus = "ignore" | "look" | "ruling" | "failed" | "old" | "unknown";
 
-export const TIER_TO_STATUS = { "不用管": "ignore", "看一眼": "look", "要你裁": "ruling" } as const;
+export const TIER_TO_STATUS = { "不用管": "ignore", "看一眼": "look", "要你裁": "ruling", "失败": "failed" } as const;
 
 export function reportStatus(p: { name: string; headline?: string | null }): ReportStatus {
   const h = p.headline ?? null;
   if (/failed/i.test(p.name) || (h != null && /failed/i.test(h))) return "failed";
   if (h == null) return "old"; // 无 `# ` 行 = 旧格式包(2026-10-23 前)
-  const m = / — (不用管|看一眼|要你裁)。/.exec(h); // 新格式标题带三档词(round-report.mjs #741)
+  const m = / — (不用管|看一眼|要你裁|失败)。/.exec(h); // 新格式标题带档位词(round-report.mjs #741)
   return m ? TIER_TO_STATUS[m[1] as keyof typeof TIER_TO_STATUS] : "unknown";
 }
 
@@ -286,7 +288,7 @@ export interface Section { heading: string; lines: string[]; }
 export interface ReportDoc {
   kind: "new" | "legacy" | "early";
   headline: string | null; // 首行 `# ` 文本
-  tier: "不用管" | "看一眼" | "要你裁" | null;
+  tier: "不用管" | "看一眼" | "要你裁" | "失败" | null;
   conclusion: string | null; // 人话结论句(新=为什么;旧=拆句;拆不出=原句)
   sections: Section[]; // 新格式正文人话段(自动处理/查了什么/没做的/成本等,文件序)
   steps: Step[]; // 相位表(旧格式正文才有;新格式相位沉原始记录)
@@ -382,6 +384,13 @@ function parseMeta(sec: { heading: string; lines: string[] } | undefined, headLi
 
 const USAGE_RE = /in[= ](\d+)\s*[· ]*\s*out[= ](\d+)\s*[· ]*\s*total[= ](\d+)(?:\s*[· ]*¥([\d.]+))?/;
 
+// 人话金额(#961 评审 P2-5):生成器 cnyHuman 同一套——单轮 4 位小数(¥0.0017)、
+// 月累计 3 位(¥0.037);非数原样(宁少算)。精确值由调用方进 title(G-04)。
+export function cnyHuman(x: string | number, dp: number): string {
+  const n = typeof x === "number" ? x : Number(x);
+  return Number.isFinite(n) ? n.toFixed(dp) : String(x);
+}
+
 // 人话耗时逆变换(round-report.mjs humanDur 同套,#961 修批第 6 条:
 // 「42 秒」/「1 分 01 秒」/「1 小时 03 分」;旧格式报告的「55.8s」「1m01s」双认)→ 毫秒;
 // 解析不出 = null
@@ -422,7 +431,7 @@ export function parseReport(text: string): ReportDoc {
     const m = /^\*\*结论:(.+?)\*\*\s*(.*)$/.exec(conclLine);
     if (m) {
       const first = m[1].split("。")[0];
-      doc.tier = first === "不用管" || first === "看一眼" || first === "要你裁" ? first : null;
+      doc.tier = first === "不用管" || first === "看一眼" || first === "要你裁" || first === "失败" ? first : null;
       doc.conclusion = m[2].trim() || null;
     }
   } else if (headline) {
@@ -492,8 +501,8 @@ export function headlineConclusion(p: Pick<OpsPackageInfo, "headline">): string 
   const i = h.indexOf(" — ");
   if (i >= 0) {
     const body = h.slice(i + 3);
-    // 新格式:三档词在标题里(「不用管。这轮…」)→ 显示 why;旧句走拆句
-    const tiered = /^(不用管|看一眼|要你裁)。(.+)$/.exec(body);
+    // 新格式:档位词在标题里(「不用管。这轮…」)→ 显示 why;旧句走拆句
+    const tiered = /^(不用管|看一眼|要你裁|失败)。(.+)$/.exec(body);
     return tiered ? tiered[2] : humanConclusion(body);
   }
   if (h.startsWith("运营轮报告")) return null; // 中期格式无结论(不编)

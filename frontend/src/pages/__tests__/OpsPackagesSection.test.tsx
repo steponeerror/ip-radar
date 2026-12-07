@@ -24,8 +24,8 @@ vi.mock("../../api", async () => {
 
 const FIX = join(import.meta.dirname ?? "__dirname", "../../__fixtures__/ops-reports");
 // 新格式(spec 段序)/ 旧格式(五节)/ 早期包(无节,降级 MarkdownDoc)
-const NEW_HEALTH = readFileSync(join(FIX, "2026-12-06-1900-health.md"), "utf8");
-const NEW_DISCOVER = readFileSync(join(FIX, "2026-12-06-0500-discover.md"), "utf8");
+const NEW_HEALTH = readFileSync(join(FIX, "2026-12-05-1900-health.md"), "utf8");
+const NEW_DISCOVER = readFileSync(join(FIX, "2026-12-05-0500-discover.md"), "utf8");
 const LEGACY = readFileSync(join(FIX, "2026-11-22-health-1125.md"), "utf8");
 const EARLY_TEXT = "# 裁决包\n\n无门节的旧包全文\n";
 
@@ -36,12 +36,13 @@ const NEW_HEALTH_WITH_REF = NEW_HEALTH.replace(
   "- 详见判例 2026-10-18-blocklist-de-legit.md\n\n## 成本",
 );
 
-const QUIET_HEADLINE = "健康轮 12-06 19:00 — 不用管。这轮没有需要你看的新事。";
-const SIGNAL_HEADLINE = "发现轮 12-06 05:00 — 要你裁。这轮找到 3 个值得加的数据源,已写进候选清单等你点头。";
+const QUIET_HEADLINE = "健康轮 12-05 19:00 — 不用管。这轮没有需要你看的新事。";
+const SIGNAL_HEADLINE = "发现轮 12-05 05:00 — 要你裁。这轮找到 3 个值得加的数据源,已写进候选清单等你点头。";
 
 const PKGS = [
-  { name: "2026-12-06-1900-health.md", size: 8192, modified: "2026-12-06T19:00:00+00:00", headline: QUIET_HEADLINE },
-  { name: "2026-12-06-0500-discover.md", size: 6144, modified: "2026-12-06T05:00:00+00:00", headline: SIGNAL_HEADLINE },
+  { name: "2026-12-05-1900-health.md", size: 8192, modified: "2026-12-05T19:00:00+00:00", headline: QUIET_HEADLINE },
+  { name: "2026-12-05-0500-discover.md", size: 6144, modified: "2026-12-05T05:00:00+00:00", headline: SIGNAL_HEADLINE },
+  { name: "2026-11-22-health-1125.md", size: 5120, modified: "2026-11-22T11:25:00+00:00" },
   { name: "2026-10-20-discover-1030.md", size: 4096, modified: "2026-10-20T10:30:00+00:00" },
 ];
 
@@ -71,9 +72,10 @@ beforeEach(() => {
 describe("OpsPackagesSection — 列表(筛选 + 月分组 + 状态点行)", () => {
   it("节头计数如实;月分组组头计数;行 = 状态词 + 钟面 + 轮型 + 相对时间(title=ISO+大小)", async () => {
     renderSection();
-    expect(await screen.findByRole("heading", { name: "Reports (3)" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Reports (4)" })).toBeTruthy();
     // 月分组:en 词条 "{y}-{m}" → 2026-12 / 2026-10;组头计数如实(G-05)
     expect(screen.getByRole("button", { name: /2026-12/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /2026-11/ })).toBeTruthy();
     expect(screen.getByRole("button", { name: /2026-10/ })).toBeTruthy();
     // 状态点行:状态带文字(D-14)——#961 修批第 2 条三档:不用管/要你裁;旧格式包 = Legacy
     // (筛选 chips 同词,行内各至少一条 → getAllByText)
@@ -81,6 +83,8 @@ describe("OpsPackagesSection — 列表(筛选 + 月分组 + 状态点行)", () 
     expect(screen.getAllByText("Your call").length).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByText("Legacy").length).toBeGreaterThanOrEqual(1);
     // 行元数据:相对时间 title = ISO 原文 + 大小(G-04 证据不灭失)
+    // 第三月组缺省收起(P1-1)→ 先点开再断言行
+    fireEvent.click(screen.getByRole("button", { name: /2026-10/ }));
     const timed = screen.getByTitle("2026-10-20T10:30:00+00:00 · 4.0 KB");
     expect(timed.textContent ?? "").toMatch(/ago$|^just now/);
     // 旧名双认:钟面 10-20 10:30(名字派生),轮型 = Discover round
@@ -90,7 +94,7 @@ describe("OpsPackagesSection — 列表(筛选 + 月分组 + 状态点行)", () 
 
   it("结构化筛选:状态 chips 闭集过滤(#961 第 2 条:全部/不用管/看一眼/要你裁/失败);组合无匹配 → 「没有报告」+ 清筛选(B3)", async () => {
     renderSection();
-    await screen.findByRole("link", { name: /12-06 19:00/ });
+    await screen.findByRole("link", { name: /12-05 19:00/ });
     // 五档闭集 chips 在场(全部缺省选中)
     expect(screen.getAllByRole("button", { name: "All" }).length).toBe(2); // 类型组 + 状态组各一枚「全部」
     expect(screen.getByRole("button", { name: "No action" })).toBeTruthy();
@@ -98,13 +102,13 @@ describe("OpsPackagesSection — 列表(筛选 + 月分组 + 状态点行)", () 
     expect(screen.getByRole("button", { name: "Your call" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Failed" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Your call" }));
-    expect(screen.queryByRole("link", { name: /12-06 19:00/ })).toBeNull();
-    expect(screen.getByRole("link", { name: /12-06 05:00/ })).toBeTruthy();
+    expect(screen.queryByRole("link", { name: /12-05 19:00/ })).toBeNull();
+    expect(screen.getByRole("link", { name: /12-05 05:00/ })).toBeTruthy();
     // 组合出空 → 空态句 + 清筛选恢复
     fireEvent.click(screen.getByRole("button", { name: "Health round" }));
     expect(screen.getByText("No reports match these filters")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
-    expect(await screen.findByRole("link", { name: /12-06 19:00/ })).toBeTruthy();
+    expect(await screen.findByRole("link", { name: /12-05 19:00/ })).toBeTruthy();
   });
 
   it("空列表:基准「暂无」空态 + 下一步「去轮次页」(G-06/B3);计数如实 (0)", async () => {
@@ -117,13 +121,50 @@ describe("OpsPackagesSection — 列表(筛选 + 月分组 + 状态点行)", () 
     expect(onGoRounds).toHaveBeenCalledTimes(1);
   });
 
-  it("行 = 整行真路由链接(href 带 report= 参数);点击走 onDetailChange", async () => {
-    renderSection();
-    const row = await screen.findByRole("link", { name: /12-06 05:00/ });
-    expect(row.getAttribute("href")).toBe(`/admin?tab=ops&sub=archive&report=${encodeURIComponent("2026-12-06-0500-discover.md")}`);
+  it("行 = 整行真路由链接(href 带 report= 参数);点击走 onDetailChange(评审 P2-2:拉全文由父层回灌)", async () => {
+    const view = renderSection({ detailName: null });
+    const row = await screen.findByRole("link", { name: /12-05 05:00/ });
+    expect(row.getAttribute("href")).toBe(`/admin?tab=ops&sub=archive&report=${encodeURIComponent("2026-12-05-0500-discover.md")}`);
     fireEvent.click(row);
-    // 组件即发 onDetailChange(name)(父层真路由接管后由 props 回灌拉全文)
-    await waitFor(() => expect(vi.mocked(readOpsPackage)).toHaveBeenCalledWith("2026-12-06-0500-discover.md"));
+    // 组件即发 onDetailChange(name);父层真路由接管后由 props 回灌拉全文
+    expect(view.onDetailChange).toHaveBeenCalledWith("2026-12-05-0500-discover.md");
+    expect(vi.mocked(readOpsPackage)).not.toHaveBeenCalled();
+  });
+
+  it("月分组第三个月起能开合(P1-1:缺省只展开前两组,显式态优先)", async () => {
+    renderSection();
+    const third = await screen.findByRole("button", { name: /2026-10/ });
+    expect(third.getAttribute("aria-expanded")).toBe("false"); // 缺省收起(不在前两月)
+    fireEvent.click(third);
+    const thirdOpen = screen.getByRole("button", { name: /2026-10/ });
+    expect(thirdOpen.getAttribute("aria-expanded")).toBe("true");
+    // 行进 DOM(第三组的行可见)
+    expect(screen.getByRole("link", { name: /10-20 10:30/ })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /2026-10/ }));
+    expect(screen.getByRole("button", { name: /2026-10/ }).getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByRole("link", { name: /10-20 10:30/ })).toBeNull();
+  });
+
+  it("列表与详情同状态(P1-3:门红轮生成器标题直出「失败」,筛选/列表/详情同词)", async () => {
+    const failHeadline = "健康轮 12-05 19:00 — 失败。有门红:G_PROBE。";
+    vi.mocked(listOpsPackages).mockResolvedValue([
+      { name: "2026-12-05-1900-health.md", size: 8192, modified: "2026-12-05T19:00:00+00:00", headline: failHeadline },
+    ]);
+    vi.mocked(readOpsPackage).mockResolvedValue(
+      NEW_HEALTH.replace("| G_PROBE | PROBE | PASS |", "| G_PROBE | PROBE | FAIL |"),
+    );
+    const { rerender } = renderWithI18n(
+      <OpsPackagesSection onUnauthorized={vi.fn()} roundTick={0} detailName={null}
+        onDetailChange={vi.fn()} onGoRounds={vi.fn()} />,
+    );
+    // 列表行 = Failed(筛选 chip 同词 → 至少 chip + 行两条;P1-3 同状态)
+    expect((await screen.findAllByText("Failed")).length).toBeGreaterThanOrEqual(2);
+    // 详情头部 = 同一个词(同状态;改前列表 amber「要你裁」、详情 red「失败」两套)
+    rerender(
+      <OpsPackagesSection onUnauthorized={vi.fn()} roundTick={0} detailName="2026-12-05-1900-health.md"
+        onDetailChange={vi.fn()} onGoRounds={vi.fn()} />,
+    );
+    expect(await screen.findAllByText("Failed").then((a) => a.length)).toBeGreaterThanOrEqual(1);
   });
 
   it("轮次收口(roundTick)重拉列表", async () => {
@@ -132,7 +173,7 @@ describe("OpsPackagesSection — 列表(筛选 + 月分组 + 状态点行)", () 
       <OpsPackagesSection onUnauthorized={onUnauthorized} roundTick={0} detailName={null}
         onDetailChange={vi.fn()} onGoRounds={vi.fn()} />,
     );
-    await screen.findByRole("link", { name: /12-06 19:00/ });
+    await screen.findByRole("link", { name: /12-05 19:00/ });
     expect(listOpsPackages).toHaveBeenCalledTimes(1);
     rerender(<OpsPackagesSection onUnauthorized={onUnauthorized} roundTick={1} detailName={null}
       onDetailChange={vi.fn()} onGoRounds={vi.fn()} />);
@@ -143,7 +184,7 @@ describe("OpsPackagesSection — 列表(筛选 + 月分组 + 状态点行)", () 
 // ── 详情态:新格式(spec §1 段序;门对照表四块 = spec §2.1/§3.1)──
 
 describe("OpsPackagesSection — 详情(新格式,spec report-content-spec.md)", () => {
-  const NEW_NAME = "2026-12-06-1900-health.md";
+  const NEW_NAME = "2026-12-05-1900-health.md";
 
   function renderDetail() {
     vi.mocked(readOpsPackage).mockResolvedValue(NEW_HEALTH);
@@ -152,7 +193,7 @@ describe("OpsPackagesSection — 详情(新格式,spec report-content-spec.md)",
 
   it("头部:标题收尾(轮型 · 钟面,无括号限定词)+ 状态词 + 人话结论一句", async () => {
     renderDetail();
-    expect(await screen.findByRole("heading", { name: "Health round · 12-06 19:00" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Health round · 12-05 19:00" })).toBeTruthy();
     expect(screen.getByText("No action")).toBeTruthy();
     expect(screen.getByText("这轮没有需要你看的新事;3 条信号都是老问题,已挂在处理中的工单里。")).toBeTruthy();
     // 节头详情态不带计数(计数属列表面,G-05)
@@ -164,13 +205,17 @@ describe("OpsPackagesSection — 详情(新格式,spec report-content-spec.md)",
     await screen.findByText("这轮没有需要你看的新事;3 条信号都是老问题,已挂在处理中的工单里。");
     // 段序(文件序;门/原始记录单独走)
     const hs = screen.getAllByRole("heading", { level: 3 }).map((h) => h.textContent);
-    expect(hs).toContain("自动处理了什么");
-    expect(hs.indexOf("自动处理了什么")).toBeLessThan(hs.indexOf("这轮查了什么"));
+    // 段头带条数(评审 P2-7c:「自动处理了什么(3 条)」)
+    expect(hs.some((h) => h.startsWith("自动处理了什么"))).toBe(true);
+    expect(hs[hs.findIndex((h) => h.startsWith("自动处理了什么"))]).toBe("自动处理了什么(3 条)");
+    expect(hs.indexOf("自动处理了什么(3 条)")).toBeLessThan(hs.indexOf("这轮查了什么"));
     expect(hs.indexOf("这轮查了什么")).toBeLessThan(hs.indexOf("没做的检查"));
     // 门全过提示 + 缺省折叠(折叠是呈现层,证据在文件里)
     expect(screen.getByText("All 10 gates passed")).toBeTruthy();
     expect(screen.queryByText("G_PROBE")).toBeNull();
     fireEvent.click(screen.getByText("Show all 10 gates"));
+    // S-2:展开后标签随开合变(D-14 状态带文字)
+    expect(screen.getByText("Hide all 10 gates")).toBeTruthy();
     // 门行 = 人话名 · 过/没过 · 人话数字(#961 修批第 4 条);机器串只在 title(G-04)
     const probeRow = screen.getByTitle(/urls_n=147/);
     expect(probeRow.textContent).toContain("After probing sources");
@@ -189,23 +234,33 @@ describe("OpsPackagesSection — 详情(新格式,spec report-content-spec.md)",
     expect(screen.getByText("This round's numbers")).toBeTruthy();
     expect(screen.getByText("What failing means")).toBeTruthy();
     expect(screen.getByText("Files it read")).toBeTruthy();
-    expect(screen.getAllByText(/01-probe-summary\.json/).length).toBeGreaterThanOrEqual(1);
+    // P2-8b:在展开的 dl 内断言「读了哪些文件」的 dd 值(正文 bullet 里本就有的
+    // 文件名不算数)
+    const filesRow = screen.getByText("Files it read").closest("div");
+    expect(filesRow?.querySelector("dd")?.textContent).toContain("01-probe-summary.json");
   });
 
-  it("没过的门缺省展开置顶;元数据网格(耗时/用量/成本/月度准入)入场", async () => {
+  it("没过的门缺省展开置顶(P2-8a:换靠后的门断言它在第一行);元数据网格入场", async () => {
     vi.mocked(readOpsPackage).mockResolvedValue(
-      NEW_HEALTH.replace("| G_PROBE | PROBE | PASS |", "| G_PROBE | PROBE | FAIL |"),
+      NEW_HEALTH.replace("| G_CLOSE | CLOSE | PASS |", "| G_CLOSE | CLOSE | FAIL |"),
     );
-    renderSection({ detailName: NEW_NAME });
+    const { container } = renderSection({ detailName: NEW_NAME });
     await screen.findByText(/1 gates failed/);
-    // 有没过的:折叠缺省展开,失败行置顶可见(不必点开);机器串在 title,行显人话
-    expect(screen.getByTitle(/urls_n=147/)).toBeTruthy();
+    // 有没过的:折叠缺省展开;置顶 = 排序后的第一行是没过的门(G_CLOSE 原在末位;
+    // 删 sort 此断言会红——改前用例换的是本就置顶的 G_PROBE,属空绿)
+    const gatesSection = screen.getByText(/1 gates failed/).closest("section");
+    const firstRow = gatesSection?.querySelector("li");
+    expect(firstRow?.querySelector("[title]")?.getAttribute("title")).toContain("G_CLOSE");
     expect(screen.getByText("Failed")).toBeTruthy();
-    // 元数据(成本行解析;spec §1.5;#961 第 6 条人话耗时)
+    // 元数据(成本行解析;spec §1.5;#961 第 6 条人话耗时;#961 评审 P2-5 金额人话 + title)
     expect(screen.getByText("Duration")).toBeTruthy();
-    expect(screen.getByText("1 分 01 秒")).toBeTruthy();
+    // en 词条(durMin="min" durSec="s"):1 分 01 秒的 en 形
+    expect(screen.getByText("1 min 01 s")).toBeTruthy();
     expect(screen.getByText("in 8765 · out 689 · total 9454")).toBeTruthy();
-    expect(screen.getByText("¥0.00165925")).toBeTruthy();
+    expect(screen.getByText("¥0.0017")).toBeTruthy();
+    expect(screen.getByTitle("¥0.00165925")).toBeTruthy();
+    expect(screen.getByText("spent ¥0.037 of ¥30")).toBeTruthy();
+    expect(container).toBeTruthy(); // renderSection 返回面保持可用
   });
 
   it("原始记录缺省折叠;点开见概览表;查看原始 Markdown = 全文逐字;返回人话视图", async () => {
@@ -216,14 +271,14 @@ describe("OpsPackagesSection — 详情(新格式,spec report-content-spec.md)",
     fireEvent.click(screen.getByText(/Raw record \(\d+ lines\)/));
     expect(screen.getByRole("heading", { name: "概览" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "View raw Markdown" }));
-    expect(screen.getByRole("heading", { level: 1, name: /健康轮 12-06 19:00/ })).toBeTruthy();
+    expect(screen.getByRole("heading", { level: 1, name: /健康轮 12-05 19:00/ })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Back to human view" }));
     expect(screen.getByText("All 10 gates passed")).toBeTruthy();
   });
 
   it("发现轮详情:三档=要你裁;门 6 道对照表落在发现轮名单", async () => {
     vi.mocked(readOpsPackage).mockResolvedValue(NEW_DISCOVER);
-    renderSection({ detailName: "2026-12-06-0500-discover.md" });
+    renderSection({ detailName: "2026-12-05-0500-discover.md" });
     expect(await screen.findByText("Your call")).toBeTruthy();
     expect(screen.getByText(/这轮找到 3 个值得加的数据源/)).toBeTruthy();
     fireEvent.click(screen.getByText("Show all 6 gates"));
@@ -241,9 +296,10 @@ describe("OpsPackagesSection — 详情(新格式,spec report-content-spec.md)",
     // 自动处理条目 = 主机名 的 文件名 + 现象(生成器 #961 第 3 条)
     expect(screen.getByText(/blocklist\.greensnow\.co 的 greensnow\.txt 打不开\(503\)/)).toBeTruthy();
     expect(screen.getByText(/hosteons\.com 的 hosteons\.geofeed\.txt 675 天没更新\(最后 2025-01-29\)/)).toBeTruthy();
-    // 没做的检查:相位名与原因之间有分隔(#961 第 5 条),相位原码进 title(G-04)
-    const audit = screen.getByTitle("SAME_START_AUDIT").closest("li");
-    expect(audit?.textContent).toContain(" — IP_RADAR_SAME_START_AUDIT 未开");
+    // 没做的检查(#961 第 5 条分隔 + 评审 P2-6):人话句进正文,原始 reason 进 title
+    const audit = screen.getByTitle(/SAME_START_AUDIT IP_RADAR_SAME_START_AUDIT 未开/).closest("li");
+    expect(audit?.textContent).toContain(" — 这轮没开(开关缺省关,生产定时任务里才开)。不影响本轮结论。");
+    expect(audit?.textContent).not.toContain("原因原文"); // 原文只在 title,不占正文
     // 成本段不再单列(#961 第 7 条);门段首行总评在文件里,页面走门折叠壳
     const hs = screen.getAllByRole("heading", { level: 3 }).map((h) => h.textContent);
     expect(hs).not.toContain("成本");
@@ -309,7 +365,7 @@ describe("OpsPackagesSection — 详情(旧格式 / 早期包降级)", () => {
 
   it("加载失败:alert 行内报错(浅表 red 语义令牌)", async () => {
     vi.mocked(readOpsPackage).mockRejectedValue(new Error("boom"));
-    renderSection({ detailName: "2026-12-06-1900-health.md" });
+    renderSection({ detailName: "2026-12-05-1900-health.md" });
     expect(await screen.findByRole("alert")).toBeTruthy();
   });
 });
