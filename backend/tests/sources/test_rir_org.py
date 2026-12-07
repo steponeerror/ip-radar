@@ -357,17 +357,19 @@ def test_download_arin_guards(monkeypatch, tmp_path):
     incomplete_last = _ARIN_CSV + "Truncated Org,ORG,NET,1.2.3.4\n"  # 有换行但末行缺 2 列(评审 P2-4:第二道守卫可达性)
     too_few = (_ARIN_CSV
                + "Another Org,A-ORG,N-1,9.9.9.0,9.9.9.255,ASSIGNED\n")  # 3 行 < 70,000
+    # (文本, ARIN_MIN_ROWS 覆写);too_few 保留真实下限钉方向性,其余换
+    # 夹具级小值——否则行数下限先红,盖住第二道守卫(末行不完整)的可达性
     cases = {
-        "header": bad_header,
-        "truncated": truncated,
-        "incomplete_last": incomplete_last,
-        "too_few": too_few,
+        "header": (bad_header, _fixture_arin_min()),
+        "truncated": (truncated, _fixture_arin_min()),
+        "incomplete_last": (incomplete_last, _fixture_arin_min()),
+        "too_few": (too_few, rir_org.ARIN_MIN_ROWS),
     }
-    for name, csv_text in cases.items():
+    for name, (csv_text, arin_min) in cases.items():
         monkeypatch.setattr(rir_org, "download_file", _fake_download(
             _url_payloads(drop="arin", payload=csv_text.encode("utf-8"))))
         monkeypatch.setattr(rir_org, "MIN_NET_OBJECTS", _fixture_floors())
-        # ARIN 行数下限保留真实值(too_few 方向性:3 行 < 70,000)
+        monkeypatch.setattr(rir_org, "ARIN_MIN_ROWS", arin_min)
         d = tmp_path / f"arin-{name}"
         d.mkdir()
         src = RirOrgSource(data_dir=d)
