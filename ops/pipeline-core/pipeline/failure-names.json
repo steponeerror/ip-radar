@@ -1,0 +1,37 @@
+{
+  "gates": {
+    "G_PROBE": "检查源之后",
+    "G_VERIFY": "分新老问题之后",
+    "G_TRIAGE": "写初步判断之后",
+    "G_DISPATCH": "派任务之后",
+    "G_DEEP": "深入查之后",
+    "G_ITEMIZE": "开工单之后",
+    "G_SYNTH": "写报告之后",
+    "G_ANCHOR_SWEEP": "考试之后",
+    "G_RETRO": "复盘之后",
+    "G_SAME_START_AUDIT": "转载检查之后",
+    "G_CLOSE": "收尾",
+    "G_SCAN": "扫描之后",
+    "G_SHORTLIST": "挑选之后",
+    "G_MEASURE": "测量之后",
+    "G_ENQUEUE": "入队之后"
+  },
+  "phases": {
+    "PROBE": "探测",
+    "VERIFY": "核实",
+    "TRIAGE": "分诊",
+    "DISPATCH": "派发",
+    "DEEP": "深查",
+    "ITEMIZE": "成条",
+    "SYNTH": "成文",
+    "CLOSE": "收口",
+    "ANCHOR_SWEEP": "锚巡检",
+    "RETRO": "复盘",
+    "SAME_START_AUDIT": "转载检查",
+    "SCAN": "扫描",
+    "SHORTLIST": "挑选",
+    "MEASURE": "测量",
+    "ENQUEUE": "入队",
+    "AUTO_EMIT": "自动开工单"
+  }
+}

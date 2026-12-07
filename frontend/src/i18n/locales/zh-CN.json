@@ -654,9 +654,6 @@
   "ops.gate.fail": "没过",
   "ops.gate.allPass": "{n} 道门全过",
   "ops.gate.someFail": "{n} 道门没过",
-  "ops.gate.expand": "展开 {n} 道门",
-  "ops.gate.collapse": "收起 {n} 道门",
-  "ops.gate.why": "这是干嘛的?",
   "ops.gate.qStep": "这一步在干嘛",
   "ops.gate.qChecks": "门查什么",
   "ops.gate.qNumbers": "这轮的数字",
@@ -681,5 +678,9 @@
   "ops.phase.SHORTLIST": "挑选",
   "ops.phase.MEASURE": "测量",
   "ops.phase.ENQUEUE": "入队",
-  "ops.phase.AUTO_EMIT": "自动开工单"
+  "ops.phase.AUTO_EMIT": "自动开工单",
+  "ops.gates.expandAll": "展开 {n} 道门",
+  "ops.gates.collapseAll": "收起 {n} 道门",
+  "ops.gate.expand": "展开说明",
+  "ops.gate.collapse": "收起说明"
 }

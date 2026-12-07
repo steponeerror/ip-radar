@@ -185,6 +185,33 @@ describe("OpsPackagesSection — 列表(筛选 + 月分组 + 状态点行)", () 
   });
 });
 
+// ── 存量旧报告状态翻译(#961 跟进 2026-12-07):行内一句 = 翻译句;
+// 读不出 = 原标题原文(不编);筛选 chips 对旧报告同样生效(状态同一推导)。──
+
+describe("OpsPackagesSection — 存量旧报告状态翻译(#961 跟进)", () => {
+  it("旧标题行 = 翻译句 + title 恒原标题;读不出 = 原标题原文;「不用管」筛选筛得出旧报告", async () => {
+    vi.mocked(listOpsPackages).mockResolvedValue([
+      { name: "2026-12-02-1100-health.md", size: 100, modified: "2026-12-02T11:00:00+00:00",
+        headline: "健康轮 12-02 11:00 — 有信号待看:抑制信号 1。",
+        conclusion: "有信号待看:抑制信号 1。", tier_hint: "有信号待看:抑制信号 1。" },
+      { name: "2026-11-22-health-1125.md", size: 100, modified: "2026-11-22T11:25:00+00:00",
+        headline: "运营轮报告 2026-11-22-1125-health", conclusion: null, tier_hint: null },
+    ]);
+    renderSection();
+    await screen.findByRole("link", { name: /12-02 11:00/ });
+    // 旧标题翻译句在行里(标题原料在 tier_hint;句 = brief 闭集措辞);title = 原标题(G-04)
+    expect(screen.getByTitle("健康轮 12-02 11:00 — 有信号待看:抑制信号 1。").textContent)
+      .toContain("这轮 1 条信号都是老问题,已挂在处理中的工单里。");
+    // 中间格式读不出(tier_hint 缺)→ 行里显原标题原文(不编)
+    expect(screen.getByTitle("运营轮报告 2026-11-22-1125-health").textContent)
+      .toContain("运营轮报告 2026-11-22-1125-health");
+    // 筛选 chips 对旧报告同样生效(状态来自同一推导)
+    fireEvent.click(screen.getByRole("button", { name: "No action" }));
+    expect(screen.getByRole("heading", { name: "Reports (1)" })).toBeTruthy();
+    expect(screen.queryByTitle("运营轮报告 2026-11-22-1125-health")).toBeNull();
+  });
+});
+
 // ── 详情态:新格式(spec §1 段序;门对照表四块 = spec §2.1/§3.1)──
 
 describe("OpsPackagesSection — 详情(新格式,spec report-content-spec.md)", () => {
@@ -223,18 +250,28 @@ describe("OpsPackagesSection — 详情(新格式,spec report-content-spec.md)",
     // S-2:展开后标签随开合变(D-14 状态带文字)
     expect(screen.getByText("Hide all 10 gates")).toBeTruthy();
     // 门行 = 人话名 · 过/没过 · 人话数字(#961 修批第 4 条);机器串只在 title(G-04)
-    const probeRow = screen.getByTitle(/urls_n=147/);
+    const probeRow = screen.getAllByTitle(/urls_n=147/)[0];
     expect(probeRow.textContent).toContain("After probing sources");
     expect(probeRow.textContent).toContain("147 addresses, 147 probed, 3 flagged");
     expect(probeRow.textContent).not.toContain("urls_n");
     expect(screen.queryByText("G_PROBE")).toBeNull();
   });
 
-  it("门「这是干嘛的?」点开四块 = spec §2.1 对照(这步在干嘛/门查什么/这轮数字/不合格会怎样)+ 读了哪些文件", async () => {
+  it("门行整行折叠(#961 跟进):点行展开/收起(aria-expanded),四块在面板里;逐行「这是干嘛的?」文字钮退役", async () => {
     renderDetail();
     await screen.findByText("All 10 gates passed");
     fireEvent.click(screen.getByText("Show all 10 gates"));
-    fireEvent.click(screen.getAllByRole("button", { name: "What is this?" })[0]);
+    // 整行 = button(键盘 Enter/Space 同);缺省收起;aria 词条 = 展开说明
+    const row = screen.getAllByRole("button", { name: /Show details/ })[0];
+    expect(row.getAttribute("aria-expanded")).toBe("false");
+    // P1-2 修批:可及名 = 按钮内容(sr-only 补充展开/收起词,不设 aria-label)——
+    // 「过/没过」与人话数字都在可及名里(变异:去 sr-only → 本用例红)
+    expect(row.textContent).toContain("passed");
+    expect(row.textContent).toContain("147 addresses, 147 probed, 3 flagged");
+    expect(screen.queryByText("What this step does")).toBeNull();
+    fireEvent.click(row);
+    const openRow = screen.getAllByRole("button", { name: /Hide details/ })[0];
+    expect(openRow.getAttribute("aria-expanded")).toBe("true");
     expect(screen.getByText("What this step does")).toBeTruthy();
     expect(screen.getByText("What the gate checks")).toBeTruthy();
     expect(screen.getByText("This round's numbers")).toBeTruthy();
@@ -244,6 +281,18 @@ describe("OpsPackagesSection — 详情(新格式,spec report-content-spec.md)",
     // 文件名不算数)
     const filesRow = screen.getByText("Files it read").closest("div");
     expect(filesRow?.querySelector("dd")?.textContent).toContain("01-probe-summary.json");
+    // P2-2 修批:面板「这轮的数字」= 人话数字,机器串只进 title(G-04)
+    const numbersRow = screen.getByText("This round's numbers").closest("div");
+    expect(numbersRow?.querySelector("dd")?.getAttribute("title")).toContain("urls_n=147");
+    expect(numbersRow?.querySelector("dd")?.textContent).toContain("147 addresses, 147 probed, 3 flagged");
+    expect(numbersRow?.querySelector("dd")?.textContent).not.toContain("urls_n");
+    // P2-3 修批:chevron 旋转过 prefers-reduced-motion(D-10)
+    expect(openRow.querySelector("svg")?.getAttribute("class")).toContain("motion-reduce:transition-none");
+    // 再点收起;逐行可见文字「这是干嘛的?」不再存在(变异:删展开逻辑 → 本用例红)
+    fireEvent.click(openRow);
+    expect(screen.getAllByRole("button", { name: /Show details/ })[0].getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByText("What this step does")).toBeNull();
+    expect(screen.queryByText("What is this?")).toBeNull();
   });
 
   it("没过的门缺省展开置顶(P2-8a:换靠后的门断言它在第一行);元数据网格入场", async () => {
@@ -375,7 +424,7 @@ describe("OpsPackagesSection — 详情(旧格式 / 早期包降级)", () => {
     // 门表(9 道;旧格式无读取列 → 对照表 qFiles 块不出现,宁少算);门行人话名,#961 第 4 条
     fireEvent.click(screen.getByText("Show all 9 gates"));
     expect(screen.getByTitle(/G_PROBE/)).toBeTruthy();
-    fireEvent.click(screen.getAllByRole("button", { name: "What is this?" })[0]);
+    fireEvent.click(screen.getAllByRole("button", { name: /Show details/ })[0]);
     expect(screen.queryByText("Files it read")).toBeNull();
   });
 
