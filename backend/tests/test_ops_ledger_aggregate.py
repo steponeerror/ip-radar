@@ -274,3 +274,65 @@ def test_records_route_append_after_escape_no_false_fold(ops_env):
     assert overview["fold_groups"][0]["codes"] == {"infra": 2}
     assert overview["fold_groups"][0]["line_nos"] == [5, 6]
     assert overview["n"] == 1
+
+
+# ── 预算拒跑留痕行(#968 评审 P1-1:kind=spawn_failed / event=budget_refused /
+#    error_code=budget_monthly;失败数 / 折叠 / N 全按失败算)──────────────
+
+
+def _spawn_record(date, round_type, error_code, line_no):
+    """手搭一条 spawn_failed 记录(字段形状 = parse_ledger_records 输出)。"""
+    return {"line_no": line_no, "raw": f"| {date} | {round_type} | — | — | "
+            f"budget_monthly refused est=0.05 cap=30 |", "date": date,
+            "kind": "spawn_failed", "event": "budget_refused",
+            "round_type": round_type, "round_id": "", "start_hhmm": "",
+            "model_label": "—", "usage": None,
+            "note_raw": "budget_monthly refused est=0.05 cap=30",
+            "error_code": error_code, "channel": "", "breaker_code": "",
+            "consec": None, "threshold": None, "malformed": False,
+            "extra_note": ""}
+
+
+def test_aggregate_and_fold_and_n_treat_budget_refusal_as_failure():
+    """聚合的失败数(按错误码)、同日同型折叠、缺省行数 N 都把预算拒跑行
+    算进失败(实现按 kind=spawn_failed 消费,分类到位即自动正确)。"""
+    recs = [_spawn_record("2026-12-07", "health", "budget_monthly", 5),
+            _spawn_record("2026-12-07", "health", "budget_monthly", 6),
+            _spawn_record("2026-12-08", "discover", "budget_monthly", 7)]
+    total = _ops_read.aggregate_ledger_records(recs)["total"]
+    assert total["spawn_failed_by_code"] == {"budget_monthly": 3}
+    assert total["cost_missing_rows"] == 3
+    overview = {
+        "records": recs,
+        "fold_groups": _ops_read.fold_spawn_failures(recs)[0],
+    }
+    groups, folded = _ops_read.fold_spawn_failures(recs)
+    assert len(groups) == 1  # 同日同型 2 条折 1 组;单条不折
+    assert groups[0]["codes"] == {"budget_monthly": 2}
+    assert overview["fold_groups"][0]["date"] == "2026-12-07"
+    n = len(recs) - len(folded) + len(groups)
+    assert n == 2  # 折叠行 1 + 12-08 单行 1
+
+
+@pytest.mark.xfail(reason="#968 评审 P1-1:预算拒跑行归类(kind/event/error_code)"
+                         "在 T1 修批;rebase 到 T1 修批提交后此测转绿,届时删标记",
+                   strict=True)
+def test_budget_refused_line_parsed_as_failure_end_to_end():
+    """解析层端到端:台账拒跑行 → spawn_failed/budget_refused/budget_monthly,
+    走 overview 后进失败数与折叠(等 T1 修批落地后与本分支聚合面合龙)。"""
+    text = "\n".join([
+        "# 运营轮次台账", "",
+        "| 日期 | 轮次 | model | 用量 | 备注 |", "|---|---|---|---|---|",
+        "| 2026-12-07 | health | — | — | budget_monthly refused est=0.05 cap=30 |",
+        "| 2026-12-07 | health | — | — | budget_monthly refused est=0.05 cap=30 |",
+    ]) + "\n"
+    overview = _ops_read.ledger_overview(text)
+    assert overview["records"][0]["kind"] == "spawn_failed"
+    assert overview["records"][0]["event"] == "budget_refused"
+    assert overview["records"][0]["error_code"] == "budget_monthly"
+    assert len(overview["fold_groups"]) == 1
+    assert overview["fold_groups"][0]["codes"] == {"budget_monthly": 2}
+    assert overview["n"] == 1
+    assert _ops_read.aggregate_ledger_records(
+        _ops_read.parse_ledger_records(text))["total"][
+            "spawn_failed_by_code"] == {"budget_monthly": 2}
