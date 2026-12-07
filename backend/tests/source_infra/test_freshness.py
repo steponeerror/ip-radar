@@ -103,13 +103,14 @@ def test_directory_sources_override_data_files():
     这里登记类名。"""
     from ipdb._sources._base import SourceBase
     from ipdb._sources import (blocklist_de, echelon, firehol, cn_isp,
-                               rir_abuse, rir_delegated, cloud_ranges)
+                               rir_abuse, rir_delegated, cloud_ranges,
+                               rir_org)
 
     classes = [
         blocklist_de.BlocklistDeSource, echelon.EchelonSource,
         firehol.FireholBlocklistSource, cn_isp.ChineseISPSource,
         rir_abuse.RirAbuseSource, rir_delegated.RirDelegatedSource,
-        cloud_ranges.CloudRangesSource,
+        cloud_ranges.CloudRangesSource, rir_org.RirOrgSource,
     ]
     for cls in classes:
         assert cls._data_files is not SourceBase._data_files, cls.__name__

@@ -17,8 +17,8 @@ _data_files() 声明清单,存量库里的历史假事件仍按读数注意②�
 content_hash 列的值 = content_fingerprint() 的返回;「算指纹」指动作,
 「哈希」只出现在 sha256 这类专有写法里。是磁盘上的字节不是解压后
 内容:压缩件按压缩后的字节算(现只有 dbip_city.csv.gz、
-rir_abuse/*.db.gz 两个源存压缩件,分析时这两个源的「变了」读作
-「文件变了」)。读数的查询(SQLite ≥3.25 窗口函数,本机与生产容器
+rir_abuse/*.db.gz、rir_org/*.gz 存压缩件,分析时这些源的「变了」
+读作「文件变了」)。读数的查询(SQLite ≥3.25 窗口函数,本机与生产容器
 均 3.45+;每源相邻两次更新里指纹相同的占比,只统计两段都有指纹的
 相邻对,窗口受 90 天 prune 约束):
 
@@ -33,7 +33,7 @@ rir_abuse/*.db.gz 两个源存压缩件,分析时这两个源的「变了」读�
   WHERE content_hash IS NOT NULL AND prev_hash IS NOT NULL
   GROUP BY source ORDER BY unchanged_pct DESC, source;
 
-读数注意:① dbip_city、rir_abuse 是压缩字节口径;② 目录型源下载途中
+读数注意:① dbip_city、rir_abuse、rir_org 是压缩字节口径;② 目录型源下载途中
 被多记一条假更新的窗口已关(对有 _data_files() 覆写的源:#501 指纹、
 #509 调度器 mtime 都改走声明清单,暂存件不再触发记账;钩子抛异常
 退回旧口径时,窗口对那一个源重新打开,有 warning;历史库存量假事件
@@ -223,9 +223,11 @@ def observe_update(source: str, mtime: float,
     必须传函数而非先算好的值:记不记由本函数内部比水位决定,而平时每
     30 分钟的扫描绝大多数轮不落新事件,每次扫描白算 sha256 是纯浪费
     (性能是预算出来的,哲学 9)。量级(主会话 2026-11-26 生产镜像实测,
-    且只在落新事件时算):72 个源的数据文件合计 1.52GB(72 源时代实测),最大的源是
-    rir_abuse(两个文件 388MB),其次 ipinfo_lite(310MB)、ip2proxy
-    (173MB);开发机上 377MB 的文件算一次 sha256 用 0.73 秒(517MB/s),
+    且只在落新事件时算):73 个源的数据文件合计 ≈2.0GB(72 源时代实测
+    1.52GB;rir_org 六文件 ≈450MB 加入后未另测),最大的源是
+    rir_abuse 与 rir_org(rir_abuse RIPE+AFRINIC 两文件 388MB,
+    rir_org 六文件 ≈450MB),其次
+    ipinfo_lite(310MB)、ip2proxy(173MB);开发机上 377MB 的文件算一次 sha256 用 0.73 秒(517MB/s),
     生产小机按 100MB/s 估,最大的源约 4 秒,所有源同一轮都落新事件的
     极端情况约 15 秒。指纹本身算不出(文件读不了 → None)时事件照记、
     指纹列落 NULL。缺省 None = 旧调用形状,行为位等价(指纹列 NULL)。
@@ -293,9 +295,9 @@ def content_fingerprint(paths: Sequence[Path | str]) -> str | None:
     攒数回答「下载成功但内容其实没变」占多少(issue.md:记录数没变不
     等于内容没变),为「内容没变就不重建」值不值得做留证据。是磁盘上
     的字节不是解压后内容:压缩件按压缩后的字节算——现只有
-    dbip_city.csv.gz 与 rir_abuse/*.db.gz 两个源存压缩件(前者每月必
-    换新文件、后者每晚都有变更,按压缩字节算不会把「没变」误记成
-    「变了」);分析读数时这两个源的「变了」读作「文件变了」。
+    dbip_city.csv.gz 与 rir_abuse/*.db.gz、rir_org/*.gz 存压缩件(前者每月必
+    换新文件、后两者每晚都有变更,按压缩字节算不会把「没变」误记成
+    「变了」);分析读数时这些源的「变了」读作「文件变了」。
 
     输入 = 文件路径组:调度侧 _content_fingerprint_of 走源的 _data_files()
     钩子取声明清单(#501,与 health()、/api/sources 的 content_age_h 同一
@@ -303,8 +305,9 @@ def content_fingerprint(paths: Sequence[Path | str]) -> str | None:
     文件 → None);无钩子的自定义源/测试桩退回旧口径(_path 是文件
     → 单文件;是目录 → 目录内全部文件,与 _read_mtime 对齐)。规则:
     - 单文件:文件字节流式 sha256 的 hexdigest(1MiB 分块读,不整载
-      进内存——964MB 小机;镜像实测 72 源合计 1.52GB,最大单源
-      rir_abuse 两文件 388MB,开发机 377MB 算一次 0.73 秒)。
+      进内存——964MB 小机;镜像实测 72 源时代合计 1.52GB(72 源时代读数,
+      未含 rir_org),最大单源 rir_abuse 两文件 388MB,开发机 377MB 算
+      一次 0.73 秒)。
     - 多文件:每个文件先各算一遍 sha256,再新建一个 sha256 累加器,对
       排序后的每对「文件名 + \\x00 + 该文件的 sha256」依次喂入,取整体
       hexdigest——自分隔,文件名边界明确(文件名不可能含 NUL 字节)。
