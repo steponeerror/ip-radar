@@ -121,6 +121,21 @@ def test_list_packages_conclusion_and_tier_hint(reader, ops_env):
     assert by["2026-10-20-health-1126.md"]["tier_hint"] is None
 
 
+def test_list_packages_read_failure_three_keys_null(reader, ops_env):
+    """P2-5 修批:读败分支(非 UTF-8 字节的 .md)→ 该包 headline/conclusion/
+    tier_hint 三键全 None(宁少算),其余包照常——不许整列表炸。"""
+    _seed_tree(ops_env)
+    pdir = ops_env / "ops" / "packages"
+    (pdir / "2026-12-07-bad-encoding.md").write_bytes(b"\xff\xfe not-utf8 \xff")
+    by = {p["name"]: p for p in reader.list_packages()}
+    bad = by["2026-12-07-bad-encoding.md"]
+    assert bad["headline"] is None
+    assert bad["conclusion"] is None
+    assert bad["tier_hint"] is None
+    # 其余包照常(读败不传染)
+    assert by[PKG_A]["headline"] == "健康轮包"
+
+
 def test_read_package_verbatim_and_missing(reader, ops_env):
     _seed_tree(ops_env)
     text = reader.read_package(PKG_B)

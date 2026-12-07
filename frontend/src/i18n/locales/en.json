@@ -681,6 +681,6 @@
   "ops.phase.AUTO_EMIT": "Auto issue filing",
   "ops.gates.expandAll": "Show all {n} gates",
   "ops.gates.collapseAll": "Hide all {n} gates",
-  "ops.gate.expand": "Expand details",
-  "ops.gate.collapse": "Collapse details"
+  "ops.gate.expand": "Show details",
+  "ops.gate.collapse": "Hide details"
 }

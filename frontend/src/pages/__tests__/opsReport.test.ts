@@ -8,8 +8,8 @@ import { join } from "node:path";
 import {
   HEALTH_GATE_EXPLAINERS, DISCOVER_GATE_EXPLAINERS,
   HEALTH_GATE_HUMAN, DISCOVER_GATE_HUMAN,
-  headlineConclusion, humanConclusion, legacyStatus, nameInfo, parseReport, parseHumanDur,
-  reportStatus,
+  headlineConclusion, humanConclusion, humanizeFailureConclusion, legacyStatus,
+  nameInfo, parseReport, parseHumanDur, reportStatus, TIER_MATERIAL_RE,
 } from "../opsReport";
 
 const FIX = join(import.meta.dirname ?? "__dirname", "../../__fixtures__/ops-reports");
@@ -66,7 +66,8 @@ describe("opsReport.parseReport — 旧格式(降级增强)", () => {
     const d = parseReport(read("2026-11-22-health-1125.md"));
     expect(d.kind).toBe("legacy");
     expect(d.tier).toBeNull(); // 旧格式无三档(不编)
-    expect(d.conclusion).toBeNull(); // 「运营轮报告 …」标题无结论
+    // P1-3 修批:详情结论句 = legacyStatus(headline, tierHint).note,与列表同词
+    expect(d.conclusion).toBe("这轮没有要你看的新信号。");
     expect(d.steps.length).toBeGreaterThan(0);
     expect(d.steps[0]).toMatchObject({ name: "PROBE", status: "done" });
     expect(d.gates.length).toBe(9);
@@ -120,13 +121,30 @@ describe("opsReport.reportStatus — 状态推桶正反例(#961 修批第 2 条:
 // ——不许「全部 unknown 也绿」。──
 
 describe("opsReport.legacyStatus — 旧标题闭集翻译(#961 跟进)", () => {
-  it("抑制信号 → 不用管 + 人话句;幸存 > 0 → 看一眼;全绿 → 不用管", () => {
+  it("抑制信号 → 不用管 + 人话句(S-8 与新格式行同口径);幸存 > 0 → 看一眼;全绿 → 不用管", () => {
     expect(legacyStatus("健康轮 12-02 10:46 — 有信号待看:抑制信号 1。", null))
-      .toEqual({ status: "ignore", note: "这轮有 1 条信号被压下,没有要你处理的事。" });
+      .toEqual({ status: "ignore", note: "这轮 1 条信号都是老问题,已挂在处理中的工单里。" });
     expect(legacyStatus("健康轮 12-04 19:00 — 有信号待看:幸存信号 2 / 抑制信号 1 / 假设 2。", null))
       .toEqual({ status: "look", note: "这轮有 2 条新信号要看。" });
     expect(legacyStatus("健康轮 12-03 01:45 — 全绿,无需动作。幸存信号 0 / 假设 0 / 锚巡检 finding 0。", null))
       .toEqual({ status: "ignore", note: "这轮全绿,没有要你处理的事。" });
+  });
+
+  it("P1-1 修批:锚巡检 finding ≥1 / 假设 ≥1 → 看一眼(判据与生成器 conclusion3Tier 一致)", () => {
+    expect(legacyStatus("运营轮报告 2026-11-27-1100-health", "有信号待看:抑制信号 2 / 锚巡检 finding 1。"))
+      .toEqual({ status: "look", note: "有 1 个金标地址的判定和预期不一致。" });
+    expect(legacyStatus("运营轮报告 x", "幸存信号:0 — 02-verify-survivors.json;假设:2 — 03-triage-hypotheses.json"))
+      .toEqual({ status: "look", note: "有 2 条新假设。" });
+    // finding:0(含「金标巡检全绿」子串)不触发(数字闭集 [1-9]);抑制 0 → 不用管
+    expect(legacyStatus("运营轮报告 2026-11-22-1125-health",
+      "幸存信号:0 — 02-verify-survivors.json;抑制信号:0(留痕降权) — 02-verify-suppressed.json;假设:0 — 03-triage-hypotheses.json;锚巡检 finding:0(triggered=false;findings=0(金标巡检全绿,出口不触发)) — 08-anchor-sweep-exits.json"))
+      .toEqual({ status: "ignore", note: "这轮没有要你看的新信号。" });
+  });
+
+  it("P2-1 修批:「全绿」只认句首——原料含「金标巡检全绿」子串但幸存 6 → 看一眼(评审反例)", () => {
+    expect(legacyStatus("运营轮报告 x",
+      "幸存信号:6 — 02-verify-survivors.json;抑制信号:1(留痕降权) — 02-verify-suppressed.json;假设:6 — 03-triage-hypotheses.json;锚巡检 finding:0(triggered=false;findings=0(金标巡检全绿,出口不触发)) — 08-anchor-sweep-exits.json"))
+      .toEqual({ status: "look", note: "这轮有 6 条新信号要看。" });
   });
 
   it("发现轮入队 > 0 → 要你裁;= 0 → 不用管(enqueued= 双认);抑制 0 → 不用管", () => {
@@ -154,18 +172,13 @@ describe("存量 61 份真实旧标题表驱动(#961 跟进;夹具 = backend lis
     for (const p of pkgs) expect(p.name).toMatch(/\.md$/);
   });
 
-  it("每一份都必须落在档位或显式 unknown", () => {
-    for (const p of pkgs) {
-      expect(["ignore", "look", "ruling", "failed", "old", "unknown"]).toContain(reportStatus(p));
-    }
-  });
-
-  it("分布钉死(2026-12-07 实测:不用管 48 / 看一眼 5 / 要你裁 1 / 失败 0 / 早期 old 7)", () => {
+  it("分布钉死(2026-12-07 修批实测:不用管 47 / 看一眼 6 / 要你裁 1 / 失败 0 / 早期 old 7)", () => {
     const count = (s: string) => pkgs.filter((p) => reportStatus(p) === s).length;
-    expect(count("ignore")).toBe(48);
-    expect(count("look")).toBe(5);
+    expect(count("ignore")).toBe(47);
+    expect(count("look")).toBe(6);
     expect(count("ruling")).toBe(1);
     expect(count("failed")).toBe(0);
+    expect(count("unknown")).toBe(0); // P2-4 修批:显式 = 0,不靠 61 的算术余量
     // 早期包 = 无 `# ` 标题行(2026-10-20~24),名单钉死——不许「全部 unknown 也绿」
     const early = pkgs.filter((p) => reportStatus(p) === "old").map((p) => p.name).sort();
     expect(early).toEqual([
@@ -177,6 +190,19 @@ describe("存量 61 份真实旧标题表驱动(#961 跟进;夹具 = backend lis
       "2026-10-24-discover-0634.md",
       "2026-10-24-discover-0657.md",
     ]);
+  });
+
+  it("P2-4 修批:look / ruling 逐文件钉(替换同义反复断言)", () => {
+    const by = (st: string) => pkgs.filter((p) => reportStatus(p) === st).map((p) => p.name).sort();
+    expect(by("look")).toEqual([
+      "2026-11-23-health-1100.md",
+      "2026-11-25-health-1100.md",
+      "2026-11-27-health-1100.md", // P1-1 修批:锚巡检 finding 1 → 看一眼
+      "2026-11-27-health-1900.md",
+      "2026-12-02-health-0300.md",
+      "2026-12-04-1900-health.md",
+    ]);
+    expect(by("ruling")).toEqual(["2026-12-05-0500-discover.md"]);
   });
 });
 
@@ -260,7 +286,11 @@ describe("opsReport.humanConclusion / headlineConclusion — 旧标题拆句正�
     expect(humanConclusion("没法理解的句子")).toBe("没法理解的句子");
   });
   it("headlineConclusion:去标题前缀;失败档同显 why;中期「运营轮报告」无结论 = null", () => {
-    expect(headlineConclusion({ headline: "健康轮 12-07 11:00 — 失败。有门红:G_PROBE。" })).toBe("有门红:G_PROBE。");
+    // 失败档 why 人话化(S-1 修批:已落盘旧措辞报告前端补人话层)
+    expect(headlineConclusion({ headline: "健康轮 12-07 11:00 — 失败。有门红:G_PROBE。" })).toBe("有 1 道门没过(检查源之后)。");
+    expect(headlineConclusion({ headline: "健康轮 12-07 11:00 — 失败。相位异常:SYNTH。" })).toBe("有一段没跑完(成文)。");
+    expect(headlineConclusion({ headline: "健康轮 12-07 11:00 — 失败。工件 02-verify-survivors.json 缺席,判不了。" }))
+      .toBe("关键记录文件缺席(02-verify-survivors.json),这轮判不了。");
     expect(headlineConclusion({ headline: "健康轮 12-05 19:00 — 不用管。这轮没有需要你看的新事。" })).toBe("这轮没有需要你看的新事。");
     expect(headlineConclusion({ headline: "健康轮 12-05 19:00 — 有信号待看:抑制信号 3。" })).toBe("这轮有 3 条信号被规则抑制,没有需要你裁的事。");
     expect(headlineConclusion({ headline: "运营轮报告 2026-11-22-1125-health" })).toBeNull();
@@ -303,5 +333,56 @@ describe("opsReport.nameInfo / parseHumanDur", () => {
     expect(parseHumanDur("1 分 01 秒")).toBe(61000);
     expect(parseHumanDur("1 小时 03 分")).toBe(3780000);
     expect(parseHumanDur("nope")).toBeNull();
+  });
+});
+
+// ── P1-3 / S-1 修批(2026-12-07 评审):详情态与列表同词 + 前后端原料正则
+// 同名单 + 失败档 why 人话化与 ops 侧 failure-names.json 同一份名单 ──
+
+describe("opsReport 修批 P1-3:详情态 tierHint 与前后端正则同名单", () => {
+  it("tierHint = 结论行原文 ?? 分型读数按 TIER_MATERIAL_RE 过滤分号拼接(与后端 _tier_hint 同口径)", () => {
+    const d = parseReport(read("2026-11-22-health-1125.md"));
+    expect(d.tierHint).toBe(
+      "幸存信号:0 — 02-verify-survivors.json"
+      + ";抑制信号:0(留痕降权,证据不灭失) — 02-verify-suppressed.json"
+      + ";假设:0 — 03-triage-hypotheses.json"
+      + ";锚巡检 finding:0(triggered=false;findings=0(金标巡检全绿,出口不触发)) — 08-anchor-sweep-exits.json",
+    );
+    // 「出口:…」行不在原料名单(与 backend list_packages 实跑导出一致)
+    expect(d.tierHint).not.toContain("出口:");
+  });
+
+  it("前端 TIER_MATERIAL_RE 与后端 _ops_read.py 的 _TIER_MATERIAL_RE 字面一致(名单漂移 = 两套词)", () => {
+    const src = readFileSync(join(import.meta.dirname ?? "__dirname", "../../../../backend/ipdb/_ops_read.py"), "utf8");
+    const m = /_TIER_MATERIAL_RE = re\.compile\(r"([^"]+)"\)/.exec(src);
+    expect(m).toBeTruthy();
+    expect(TIER_MATERIAL_RE.source).toBe(m![1]);
+  });
+});
+
+describe("opsReport.humanizeFailureConclusion(S-1 修批:已落盘失败档报告的人话化)", () => {
+  it("门名经对照表 step 名(去括号)、相位名经 PHASE_ZH、缺席句改写;非失败 why 原样", () => {
+    expect(humanizeFailureConclusion("有门红:G_PROBE。")).toBe("有 1 道门没过(检查源之后)。");
+    expect(humanizeFailureConclusion("有门红:G_PROBE、G_SYNTH。")).toBe("有 2 道门没过(检查源之后、写报告之后)。");
+    expect(humanizeFailureConclusion("相位异常:SYNTH。")).toBe("有一段没跑完(成文)。");
+    expect(humanizeFailureConclusion("工件 02-verify-survivors.json 缺席,判不了。"))
+      .toBe("关键记录文件缺席(02-verify-survivors.json),这轮判不了。");
+    expect(humanizeFailureConclusion("这轮没有信号。")).toBe("这轮没有信号。");
+  });
+
+  it("与 ops 侧 failure-names.json 同一份名单(门 = 对照表 step 名去括号;相位 = zh 词条 ops.phase.*)", () => {
+    const root = join(import.meta.dirname ?? "__dirname", "../../../..");
+    const opsNames: { gates: Record<string, string>; phases: Record<string, string> } = JSON.parse(
+      readFileSync(join(root, "ops/pipeline-core/pipeline/failure-names.json"), "utf8"),
+    );
+    const zh: Record<string, string> = JSON.parse(readFileSync(join(root, "frontend/src/i18n/locales/zh-CN.json"), "utf8"));
+    for (const [g, name] of Object.entries(opsNames.gates)) {
+      const e = HEALTH_GATE_EXPLAINERS[g] ?? DISCOVER_GATE_EXPLAINERS[g];
+      expect(e, `${g} 在前端对照表`).toBeTruthy();
+      expect(name).toBe(e!.step["zh-CN"].replace(/\(.*\)$/, ""));
+    }
+    for (const [ph, name] of Object.entries(opsNames.phases)) {
+      expect(name, `ops.phase.${ph}`).toBe(zh[`ops.phase.${ph}`]);
+    }
   });
 });
