@@ -4,7 +4,7 @@
 //
 // 语义(用户裁决 2026-11-21 #375:自动化件移出仓;Q4 手动流程保留 runLift+三门):
 //   lift(全在沙箱分支上,一次 commit):
-//      文档三件(README 源表行+源数+1 双语、MANUAL 计数双语、CHANGELOG feed-add 条目,
+//      文档三件(README 源数+1 双语、MANUAL 计数+附录源表行 双语、CHANGELOG feed-add 条目,
 //      数据取轮 a2-dossier.json)→ 基准重冻(11-18 判例 b9f9dc19 正路:gen-universe.mjs
 //      与 rrsi gen-split.mjs 解冻→重生成→复冻,种子不变;测试钉同步)→ 基准说明纯数字同步
 //      (#440 4b:gen-split 缺省席位/用法文案 + rrsi.json _doc 首句题数;人工项=首句之后
@@ -68,19 +68,20 @@ export function bumpManualZhCounts(text, { keyless }) {
     (m, n1, a, n2, b) => `${Number(n1) + 1}${a}${Number(n2) + 1}${b}`, "MANUAL.zh 截图 alt 计数");
 }
 
-// README 源表行:插进 category 对应节的表尾(节内最后一行 | 行之后;节缺席=红)
-export const README_SECTION_OF = Object.freeze({ threat: "Threat Reputation", geo_asn: "Geo & ASN", asset: "Network Assets" });
-export const README_ZH_SECTION_OF = Object.freeze({ threat: "威胁信誉", geo_asn: "地理与 ASN", asset: "网络资产" });
-export function insertReadmeRow(text, sectionTitle, row) {
+// 手册附录源表行(2026-12-07 README 重构前在两份 README「数据源与致谢」节):插进 category 对应
+// 的三级节表尾(节内最后一行 | 行之后;节缺席=红)
+export const MANUAL_SOURCE_SECTION_OF = Object.freeze({ threat: "Threat Reputation", geo_asn: "Geo & ASN", asset: "Network Assets" });
+export const MANUAL_SOURCE_ZH_SECTION_OF = Object.freeze({ threat: "威胁信誉", geo_asn: "地理与 ASN", asset: "网络资产" });
+export function insertSourceRow(text, sectionTitle, row) {
   const lines = String(text).split("\n");
   const h = lines.findIndex((l) => l.trim() === `### ${sectionTitle}`);
-  if (h < 0) throw new Error(`README 节缺席:### ${sectionTitle}`);
+  if (h < 0) throw new Error(`源表节缺席:### ${sectionTitle}`);
   let last = -1;
   for (let i = h + 1; i < lines.length; i++) {
     if (lines[i].startsWith("###")) break;
     if (lines[i].startsWith("|")) last = i;
   }
-  if (last < 0) throw new Error(`README 节 ### ${sectionTitle} 无表格行`);
+  if (last < 0) throw new Error(`源表节 ### ${sectionTitle} 无表格行`);
   lines.splice(last + 1, 0, row);
   return lines.join("\n");
 }
@@ -210,7 +211,7 @@ export function composePrBody({ source, card = null, roundId, dossier, stats, ga
     "",
     `**轮四行数**:模型调用 ${stats.model_calls} / 总 tokens ${stats.totalTokens} / 花费 ¥${stats.cost.toFixed(8)} / 墙钟 ${stats.wall_s.toFixed(1)}s`,
     "",
-    "**lift 内容**(沙箱分支一次 commit):README 源表行+源数+1(双语)、MANUAL 计数(双语)、",
+    "**lift 内容**(沙箱分支一次 commit):README 源数+1(双语)、MANUAL 计数+附录源表行(双语)、",
     `CHANGELOG feed-add 条目;add-domain 基准解冻→重生成→复冻(universe ${universe.before}→${universe.after},种子不变);`,
     `rrsi 劈分同法(${split.before}→${split.after},heldout 席位 round(N×13/53)=${seats});roster 钉同步`,
     "(test_metadata_derivation 快照行 + 发现冒烟计数);roster 总数 " + `${rosterTotal.before}→${rosterTotal.after}。`,
@@ -271,7 +272,7 @@ const readJsonlMeta = (p) => JSON.parse(fs.readFileSync(p, "utf8").split("\n")[0
 // 轮产 stem 真源:a3-implement.json 的 stem(add-round 门钉 summary.name===stem,
 // slugify(dossier.name) 派生)。队列卡 id(如 sgb_blocklist)与 registry 名(如
 // gorkemgun_sgb_blocklist,slugify("gorkemgun/sgb-blocklist"))可不同——lift 一切
-// registry 面(README 行/快照行/钉注记/PR 标题)以 stem 为准,卡 id 只作追溯面。
+// registry 面(手册附录源表行/快照行/钉注记/PR 标题)以 stem 为准,卡 id 只作追溯面。
 export function roundStemOf(roundDir, io = { readJsonIf }) {
   const a3 = io.readJsonIf(path.join(roundDir, "a3-implement.json"));
   const stem = typeof a3?.stem === "string" ? a3.stem : "";
@@ -300,7 +301,7 @@ export async function runLift({ sandbox, roundDir, fleetRoot, devRoot, python, s
   if (added.length !== 1 || added[0].name !== stem)
     throw new LiftError("roster-diff", `沙箱 roster 增员异常:期望恰轮 stem [${stem}](卡 ${source}),实 [${added.map((r) => r.name).join(",")}]`);
   const rosterTotal = { before: baseRows.length, after: newRows.length };
-  // 新源 category/reliability(快照行与 README 节数据源)
+  // 新源 category/reliability(快照行与手册附录源表节的数据源)
   const meta = JSON.parse((await exec(python, ["-c",
     "import json,ipdb._registry as r,ipdb._merge as m;print(json.dumps({'category':r.SOURCE_CATEGORIES.get('%s'),'reliability':m.SOURCE_RELIABILITY.get('%s')}))".replace(/%s/g, stem)],
     { cwd: path.join(sandbox, "backend"), timeout: 60_000, maxBuffer: 1024 * 1024 })).stdout);
@@ -327,10 +328,10 @@ export async function runLift({ sandbox, roundDir, fleetRoot, devRoot, python, s
   const contributes = clip(dossier.format, 90); // 只写格式,与其他行一致(#437:原来源尾注带退役词「fleet-lifted」,手动 lift 没有可写的来源标签)
   const provider = dossier.name;
   const row = `| ${stem} | [${provider}](${dossier.url}) | ${contributes} | |`;
-  edit("README.md", (t) => insertReadmeRow(bumpReadmeCount(t), README_SECTION_OF[added[0].category] ?? "Threat Reputation", row), "README 计数+源表行");
-  edit("README.zh-CN.md", (t) => insertReadmeRow(bumpReadmeZhCount(t), README_ZH_SECTION_OF[added[0].category] ?? "威胁信誉", row), "README.zh 计数+源表行");
-  edit("MANUAL.md", (t) => bumpManualImageAlt(bumpManualCounts(t, { keyless: !keyed })), "MANUAL 计数");
-  edit("MANUAL.zh-CN.md", (t) => bumpManualZhCounts(t, { keyless: !keyed }), "MANUAL.zh 计数");
+  edit("README.md", (t) => bumpReadmeCount(t), "README 源数");
+  edit("README.zh-CN.md", (t) => bumpReadmeZhCount(t), "README.zh 源数");
+  edit("MANUAL.md", (t) => insertSourceRow(bumpManualImageAlt(bumpManualCounts(t, { keyless: !keyed })), MANUAL_SOURCE_SECTION_OF[added[0].category] ?? "Threat Reputation", row), "MANUAL 计数+附录源表行");
+  edit("MANUAL.zh-CN.md", (t) => insertSourceRow(bumpManualZhCounts(t, { keyless: !keyed }), MANUAL_SOURCE_ZH_SECTION_OF[added[0].category] ?? "威胁信誉", row), "MANUAL.zh 计数+附录源表行");
   const entries = changelogEntries({ source: stem, dossier, roundId, stats: { model_calls: stats9?.model_calls ?? 0, totalTokens: envelopeUsage(roundDir).totalTokens, cost: envelopeUsage(roundDir).cost, wall_s: stats9?.wall_s ?? 0 } });
   edit("CHANGELOG.md", (t) => {
     const i = t.indexOf("### 新增 Added");
