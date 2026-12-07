@@ -71,12 +71,16 @@ function canonicalUrl(r: AdminRoute): string {
   const params = new URLSearchParams();
   if (r.tab !== "sources") params.set("tab", r.tab);
   if (r.sub != null) params.set("sub", r.sub);
+  // 档案报告深链(?report=,档案页第 1 步):报告名也属规范形——不带就丢
+  // 深链(刷新/复制链接回不到详情)
+  if (r.report != null) params.set("report", r.report);
   const search = params.toString();
   return `${window.location.pathname}${search ? `?${search}` : ""}${r.anchor ? `#${r.anchor}` : ""}`;
 }
 
 function sameRoute(a: AdminRoute, b: AdminRoute): boolean {
-  return a.tab === b.tab && a.sub === b.sub && a.anchor === b.anchor;
+  // report 入比较(popstate 后报告名变了要真换详情,不能当同路由吞掉)
+  return a.tab === b.tab && a.sub === b.sub && a.anchor === b.anchor && a.report === b.report;
 }
 
 export function useAdminRoute() {
