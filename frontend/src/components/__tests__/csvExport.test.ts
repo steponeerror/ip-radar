@@ -38,10 +38,21 @@ describe("aggregateThreatDepth", () => {
   it("top_reliability = max reliability among the dominant-verdict details", () => {
     expect(aggregateThreatDepth(r).top_reliability).toBe(0.9);
   });
-  it("header has 28 columns ending with as_domain,detail_families", () => {
+  it("header has 29 columns ending with detail_families,org_name", () => {
     const cols = CSV_HEADER.trimEnd().split(",");
-    expect(cols).toHaveLength(28);
-    expect(cols.slice(-2)).toEqual(["as_domain", "detail_families"]);
+    expect(cols).toHaveLength(29);
+    expect(cols.slice(-2)).toEqual(["detail_families", "org_name"]);
+  });
+  it("org_name column reads the merged registry name; absent (old payload) keeps the empty column (#949 票 3)", () => {
+    // 胜出值 + 置信度合并一格(同 as_name/city 口径)
+    const named: LookupResult = { ...r, org_name: mf("Example Telecom BV") };
+    const cols = buildCsvRow(named).split(",");
+    expect(cols).toHaveLength(29);
+    expect(cols[28]).toBe("Example Telecom BV(95)");
+    // 首行为空值时列仍在:旧载荷无 org_name → 空串占位,列数不变
+    const legacy = buildCsvRow(r).split(",");
+    expect(legacy).toHaveLength(29);
+    expect(legacy[28]).toBe("");
   });
   it("first_seen/last_seen read the backend summary keys, not per-source details (详情增量票 4)", () => {
     // 变异钉子:details 带旧字典序日期、汇总键在场 → 只认汇总键;
@@ -70,7 +81,7 @@ describe("aggregateThreatDepth", () => {
       attributes: { as_domain: [{ source: "ipinfo_lite", value: "amazon.com" }] },
     };
     const cols = buildCsvRow(timed).split(",");
-    expect(cols).toHaveLength(28);
+    expect(cols).toHaveLength(29);
     expect(cols[24]).toBe("2025-12-01T00:00:00");   // 跨组最早首见 = 汇总键 min
     expect(cols[25]).toBe("2026-07-12T00:00:00");   // 跨组最晚末见 = 汇总键 max
     expect(cols[26]).toBe("amazon.com");
@@ -206,10 +217,10 @@ describe("buildCsvRow", () => {
     expect(buildCsvRow(r)).toBe(buildCsvContent([r]).split("\n")[1]);
   });
 
-  it("appends city merged column followed by the time/as_domain/detail_families tail", () => {
-    expect(CSV_HEADER.trimEnd().endsWith("city,first_seen,last_seen,as_domain,detail_families")).toBe(true);
+  it("appends city merged column followed by the time/as_domain/detail_families/org_name tail", () => {
+    expect(CSV_HEADER.trimEnd().endsWith("city,first_seen,last_seen,as_domain,detail_families,org_name")).toBe(true);
     const row = buildCsvRow(r);
-    expect(row.trimEnd().endsWith(",Mountain View(95),,,,")).toBe(true);
+    expect(row.trimEnd().endsWith(",Mountain View(95),,,,,")).toBe(true);
   });
   it("merges value with confidence as value(conf), empty value stays empty", () => {
     const row = buildCsvRow(r).split(",");

@@ -323,7 +323,7 @@ python3 ../scripts/render_social_preview.py   # 社会预览图重出(assets/soc
 # GitHub social preview image (repo Settings → Social preview) is a hand-made
 # upload with the source count baked in; the repo has no script for it. When the
 # total changes, ask the owner to re-export it (2026-12-05: image still said 70
-# at 72 sources; owner ruling Q9) — the gate above cannot see it.
+# in the 72-source era; owner ruling Q9) — the gate above cannot see it.
 ```
 
 (In a git worktree, use the main checkout's interpreter absolute path — the venv does not travel with worktrees.)
