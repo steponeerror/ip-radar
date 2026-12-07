@@ -308,6 +308,26 @@ def append_queue(
     return {"appended": not dedup, "dedup": dedup}
 
 
+def _ledger_cell(text: str) -> str:
+    r"""单元格竖线转义 |→\|、换行(\r\n / \r / \n)折成空格(档案页第 2 步
+    T1;设计 ledger-design.md §2.7;换行折叠 = 修批 P2-2——台账一行一记录,
+    源串带换行(如 abort 步 stderr 尾巴)会物理断行,读侧把续行当独立行跳过,
+    新读面丢续行证据)。
+
+    markdown 表格标准转义:任何阅读器里显示成竖线,读侧
+    (_ops_read.parse_ledger_records)去转义拿回原串,证据不丢。事故背景:
+    错误消息把 stderr 尾巴用 " | ".join 拼进备注,原样拼行物理断表
+    (样本 2026-10-24 信封契约违背行裂成 7 格)。连接符不改(§2.7 裁:
+    写口兜住以后任何来源的竖线都安全)。
+
+    已知上限(修批评审 S-1):反斜杠不转义——原串「反斜杠+竖线」写成
+    \\|,本函数往返读回正确(读侧先还原 \\|),但 GFM 渲染把 \\| 当
+    转义反斜杠 + 格界竖线显示。已知上限,不在写口猜改。
+    """
+    return (text.replace("\r\n", " ").replace("\r", " ").replace("\n", " ")
+            .replace("|", "\\|"))
+
+
 def append_ledger(
     round_: str,
     model: str,
@@ -318,10 +338,12 @@ def append_ledger(
 ) -> Path:
     """台账(ledger.md)追加一行;文件不存在则建表头(T4 lib.sh ledger_append)。
 
-    用量记 provider 实报不自行估算(九裁决 9),本函数只落串。
+    用量记 provider 实报不自行估算(九裁决 9),本函数只落串。单元格竖线
+    先转义(见 _ledger_cell;lib.sh 同批),表头不动(冻结面)。
     """
     d = (today or date.today()).isoformat()
-    row = f"| {d} | {round_} | {model} | {usage} | {note} |\n"
+    row = (f"| {d} | {_ledger_cell(round_)} | {_ledger_cell(model)} | "
+           f"{_ledger_cell(usage)} | {_ledger_cell(note)} |\n")
     lpath = ops_root() / "ledger.md"
     with _ledger_lock():  # #199 A3:读-建头-写全段入锁(双写面互斥;形制同 append_queue)
         _append_row_with_header(lpath, LEDGER_HEADER, row)
