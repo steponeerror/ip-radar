@@ -127,16 +127,16 @@ test("发现轮新段序:要你裁 + 排队逐条(名字+说明+独有比例首�
   assert.match(rep, /AUTO_EMIT:这轮没做\(出口改成候选清单件,等你在候选里点头后才开票\)。\(原因原文:no_auto_emit/);
 });
 
-test("发现轮结论判定看 issue status 集(P1-4):exists 行同算「已开成工单」", () => {
+test("发现轮结论判定看 issue status 集(P1-4);全 exists_closed 降「不用管」(复审 P1-2)", () => {
   const rep = renderFixture("discover"); // 夹具 ei.status=skip、issues=[] → 候选清单形
   assert.match(rep, /已写进候选清单等你点头/);
   assert.ok(!rep.includes("已开成工单"));
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "v2-exists-"));
   try {
     fs.writeFileSync(path.join(dir, "d4-enqueue.json"), JSON.stringify({ enqueued: [{ candidate: "a", name: "A" }], flagged: [] }));
-    // 三种 landed status 各一发:判定看集,不是 opened 计数(变异存活补课——
-    // 首发变异删 exists_closed 未红,暴露用例只钉了 exists 一档)
-    for (const status of ["created", "exists", "exists_closed"]) {
+    // created/exists 两档 = 已开成工单(变异存活补课——首发变异删 exists_closed
+    // 未红,暴露用例只钉了 exists 一档)
+    for (const status of ["created", "exists"]) {
       fs.writeFileSync(path.join(dir, "enqueue-issues.json"), JSON.stringify({
         status, issues: [{ candidate: "a", status, issue_url: "https://example.invalid/i/1" }],
       }));
@@ -144,6 +144,104 @@ test("发现轮结论判定看 issue status 集(P1-4):exists 行同算「已开�
       assert.equal(c.tier, "要你裁");
       assert.match(c.why, /已开成工单等你处理/, `${status} 行同算已开成工单(P1-4:issues_opened 只数 created 会写反)`);
     }
+    // 复审 P1-2(主会话裁):exists_closed = 所有者裁过并关掉的票,没有事在等他——
+    // 结论档降「不用管」,不再写「已开成工单等你处理」的假话
+    fs.writeFileSync(path.join(dir, "enqueue-issues.json"), JSON.stringify({
+      status: "exists", issues: [{ candidate: "a", status: "exists_closed", issue_url: "https://example.invalid/i/0" }],
+    }));
+    const closed = conclusion3Tier({ type: "discover", dir, stages: [] });
+    assert.equal(closed.tier, "不用管");
+    assert.match(closed.why, /这轮找到的 1 个候选都是你以前裁过并关掉票的,没有新事。/);
+    assert.ok(!closed.why.includes("已开成工单"));
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("DISPATCH「没做的检查」分状态(P1-1):degraded 出截尾真话(数字全取工件),skipped 才写「跳过不影响」", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "v2-dispatch-"));
+  try {
+    const st = { stages: [], monthly_admission: null };
+    const render = (stage) => renderRoundReport({
+      roundId: "2026-12-05-1900-health", type: "health", engine: "pipeline-v2",
+      ctx: { dir, usage: USAGE_H, state: st, envelope: null },
+      stages: [stage],
+    });
+    // skipped:真没有要深查的判断
+    let rep = render({ name: "DISPATCH", status: "skipped", dur_ms: 0 });
+    assert.match(rep, /DISPATCH:没有需要深入查的判断,这轮跳过。不影响本轮结论。 — 04-dispatch-bundles\.json/);
+    // degraded(#166 截尾):bundles 1 条、truncated 2 条 → 「2 条这轮没深查」,
+    // 不再写「不影响本轮结论」的假话(复审 P1-1)
+    fs.writeFileSync(path.join(dir, "04-dispatch-bundles.json"), JSON.stringify({
+      budget_cny: 0.05, degraded: true,
+      bundles: [{ hid: "h1" }],
+      truncated: [{ hid: "h2", reason: "unresolved(dispatch_cap)" }, { hid: "h3", reason: "unresolved(budget)" }],
+    }));
+    rep = render({ name: "DISPATCH", status: "degraded", dur_ms: 0 });
+    const notDone = rep.slice(rep.indexOf("## 没做的检查"), rep.indexOf("## 成本"));
+    assert.match(notDone, /DISPATCH:有 3 条判断需要深入查,按预算\/上限只安排了 1 条,2 条这轮没深查 — 04-dispatch-bundles\.json/);
+    assert.ok(!notDone.includes("没有需要深入查的"), "降级 ≠ 没有判断,不写「不影响本轮结论」的假话");
+    // 工件缺席回落原始状态(不造话)
+    fs.rmSync(path.join(dir, "04-dispatch-bundles.json"));
+    rep = render({ name: "DISPATCH", status: "degraded", dur_ms: 0 });
+    assert.match(rep, /DISPATCH:状态 degraded\(原因工件缺席\)/);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("发现轮「怎么找的」缺件渠道显形不按零值吞(P2-A);工具按 t 取人话名(P2-B);零候选安静轮不写「没做的」(P2-D)", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "v2-how-"));
+  try {
+    const st = { stages: [], monthly_admission: null };
+    fs.writeFileSync(path.join(dir, "d1-scan.json"), JSON.stringify({
+      candidates: ["a"],
+      channels: {
+        registry: { n: 42 },
+        needs: { status: "missing", n: 0 }, // steps.mjs missing 形态(缺 NEEDS.md)
+        web: { status: "session", n: 0 },
+      },
+    }));
+    fs.writeFileSync(path.join(dir, "d4-enqueue.json"), JSON.stringify({ enqueued: [{ candidate: "a", name: "A" }], flagged: [] }));
+    fs.writeFileSync(path.join(dir, "enqueue-issues.json"), JSON.stringify({
+      status: "skip", reason: "candidates=0(无达标候选,出口不触发)", issues: [], issues_opened: 0, issues_failed: 0,
+    }));
+    fs.writeFileSync(path.join(dir, "09-budget.json"), JSON.stringify({
+      readings: { discover_channels: { channels: {
+        web_search: { calls: 6, ok: 4, failed: 2 }, web_read: { calls: 3, ok: 1, failed: 2 },
+      } } },
+    }));
+    const rep = renderRoundReport({
+      roundId: "2026-12-05-0500-discover", type: "discover", engine: "pipeline-v2",
+      ctx: { dir, usage: USAGE_D, state: st, envelope: null }, stages: [],
+    });
+    const how = rep.slice(rep.indexOf("## 这轮怎么找的"), rep.indexOf("## 成本"));
+    // P2-A:missing 渠道不按零值吞,写「读不到」句(缺席≠零)
+    assert.match(how, /范围 1 个候选\(已登记的源 42 \+ 需求台账读不到\(缺 NEEDS\.md\)\)/);
+    // P2-B:两个工具同时有失败时两行可分,不再都叫「网上搜索」
+    assert.match(how, /- 网上搜索:6 次,成 4 败 2 — 09-budget\.json/);
+    assert.match(how, /- 打开网页:3 次,成 1 败 2 — 09-budget\.json/);
+    assert.ok(!how.includes("web_read"), "工具原码不直出");
+    // P2-D:#958 之后零候选安静轮 → 不写「没做的」行,机器串不回正文
+    // (原始记录的机器面 issue 出口行照旧留痕,证据不灭失)
+    const humanPart = rep.slice(0, rep.indexOf("## 原始记录"));
+    assert.ok(!humanPart.includes("AUTO_EMIT"));
+    assert.ok(!humanPart.includes("candidates=0"));
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("「这轮查了什么」出口分句读出口件(P2-7d/S-3):triggered=false 出「没有触发出口」", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "v2-exit-"));
+  try {
+    fs.writeFileSync(path.join(dir, "gates.json"), JSON.stringify({ records: [] }));
+    fs.writeFileSync(path.join(dir, "01-probe-summary.json"), JSON.stringify({ urls_n: 5, buckets: {} }));
+    fs.writeFileSync(path.join(dir, "02-verify-survivors.json"), JSON.stringify({ survivors: [] }));
+    fs.writeFileSync(path.join(dir, "02-verify-suppressed.json"), JSON.stringify({ suppressed: [] }));
+    fs.writeFileSync(path.join(dir, "03-triage-hypotheses.json"), JSON.stringify({ hypotheses: [] }));
+    fs.writeFileSync(path.join(dir, "08-anchor-sweep.json"), JSON.stringify({ n_total: 5, n_fail: 0 }));
+    fs.writeFileSync(path.join(dir, "08-anchor-sweep-exits.json"), JSON.stringify({ triggered: false }));
+    const rep = renderRoundReport({
+      roundId: "2026-12-05-1900-health", type: "health", engine: "pipeline-v2",
+      ctx: { dir, usage: USAGE_H, state: { stages: [], monthly_admission: null }, envelope: null }, stages: [],
+    });
+    // 分句断言(现用例只做前缀匹配,S-3 补):false 原样分支
+    assert.match(rep, /锚巡检\(5 个答案已知的地段\):全部正常,没有触发出口。 — 08-anchor-sweep\.json/);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 

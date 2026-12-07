@@ -46,7 +46,7 @@ def _headline(path: Path) -> str | None:
 
 def list_packages() -> list[dict]:
     """包列表:仅 *.md,按名倒序(新包先见),带 size/modified(ISO-UTC)
-    + headline(首行 `# ` 标题文本;旧格式包 = None)。"""
+    + headline(全文第一个 `# ` 行标题文本;旧格式包 = None)。"""
     _ops_store.init_ops_tree()
     out = []
     for p in sorted((_ops_store.ops_root() / "packages").glob("*.md"), reverse=True):

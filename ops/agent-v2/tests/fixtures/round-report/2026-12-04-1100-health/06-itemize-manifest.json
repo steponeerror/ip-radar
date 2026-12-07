@@ -9,7 +9,7 @@
       "signal_id": "hyp-example-feed-404",
       "source": "example_feed",
       "bucket": "unreachable",
-      "verdict": "created",
+      "verdict": "unresolved",
       "severity": "high",
       "suggested_action": "file_item",
       "one_line": "404 疑下线,复探可证伪",

@@ -183,9 +183,14 @@ export default function OpsPackagesSection({ onUnauthorized, roundTick, detailNa
   }, [filtered]);
   const openMonths = useMemo(() => new Set(groups.slice(0, 2).map(([k]) => k)), [groups]);
 
+  // 筛选生效(P2-E,G-05):节头计数 = 渲染行数;无筛选 = 包总数(计数属列表面,
+  // 详情态无行集可数 = null;加载中 = null 不显数)
+  const anyFilter = typeFilter !== "all" || statusFilter !== "all";
+  const listCount = packages == null ? null : anyFilter ? filtered.length : packages.length;
+
   const title = (
     // 票 #149:节头计数(报告 N 个)属列表面;详情态无行集可数,不带计数
-    <SectionHead title={t("ops.pkgs.title")} count={detailName ? null : (packages?.length ?? null)}>
+    <SectionHead title={t("ops.pkgs.title")} count={detailName ? null : listCount}>
       {/* 裸文字链接 → 描边按钮(票 #147;硬规④) */}
       {detailName && (
         <button
@@ -321,7 +326,13 @@ export default function OpsPackagesSection({ onUnauthorized, roundTick, detailNa
                       {/* 整行真路由链接(可中键/复制;SPA 导航 preventDefault) */}
                       <a
                         href={`/admin?tab=ops&sub=archive&report=${encodeURIComponent(p.name)}`}
-                        onClick={(e) => { e.preventDefault(); openDetail(p.name); }}
+                        onClick={(e) => {
+                          // S-7:修饰键/非左键放行浏览器默认(新开标签/复制);
+                          // ArchiveViewTabs/SubNav 同款条件
+                          if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+                          e.preventDefault();
+                          openDetail(p.name);
+                        }}
                         className="flex min-h-7 w-full items-baseline gap-x-3 px-4 py-2.5 text-left transition-colors hover:bg-zinc-900 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
                       >
                         {/* 状态点 + 状态词(D-14;推不出 = — 带 title) */}

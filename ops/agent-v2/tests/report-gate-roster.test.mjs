@@ -15,7 +15,8 @@ const { HEALTH_PIPELINE, DISCOVER_PIPELINE } = await import(path.join(HERE, "../
 const OPS_REPORT_TS = path.join(HERE, "../../../frontend/src/pages/opsReport.ts");
 // 键集抽取:`G_XXX: G(` / `G_XXX: (r, lc)` / `G_XXX: () => null`(表体段落内)
 const tableKeys = (text, section) => {
-  const start = text.indexOf(section);
+  // S-2:锚整声明「export const X」,不锚裸名字——前一张表的注释提到后表名时不会切错段
+  const start = text.indexOf(`export const ${section}`);
   assert.ok(start >= 0, `opsReport.ts 缺段 ${section}`);
   const nextDecl = text.indexOf("\nexport ", start + 1);
   const body = text.slice(start, nextDecl === -1 ? text.length : nextDecl);

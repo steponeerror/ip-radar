@@ -103,7 +103,7 @@ const suppressedPhenomenon = (s) => {
 };
 
 // 「没做的检查」:相位 skipped/degraded → 从哪个工件取原因(缺席=写原始状态,不造)。
-const STAGE_NOT_DONE_SOURCE = { SAME_START_AUDIT: "08b-same-start-audit.json" };
+const STAGE_NOT_DONE_SOURCE = { SAME_START_AUDIT: "08b-same-start-audit.json", DISPATCH: "04-dispatch-bundles.json" };
 
 // 「没做的检查」原因人话对照(#961 评审 P2-6,spec §2 示范句):映射不出的
 // 原样直出(不编译码);人话句进正文,原始原因串经「(原因原文:…)」尾注保留
@@ -112,7 +112,20 @@ const NOT_DONE_HUMAN = {
   SAME_START_AUDIT: (reason) => (reason != null && /缺省关|disabled|未开/i.test(reason)
     ? "这轮没开(开关缺省关,生产定时任务里才开)。不影响本轮结论。"
     : null),
-  DISPATCH: () => "没有需要深入查的判断,这轮跳过。不影响本轮结论。",
+  // #961 复审 P1-1(第三轮修批):DISPATCH 分状态出话——skipped=真没有要深查的
+  // 判断才写「跳过不影响」;degraded(#166 截尾,steps.mjs 上限 3/预算超)=有判断
+  // 没深查,数字全取 04-dispatch-bundles.json 工件(bundles=安排了的,truncated=
+  // 没深查的),不写「不影响本轮结论」的假话;其余(工件缺席等)回落 null →
+  // healthNotDone 回落 reason 原文(删旧死代码兜底)。
+  DISPATCH: (reason, r, dir) => {
+    if (r.status === "skipped") return "没有需要深入查的判断,这轮跳过。不影响本轮结论。";
+    const d = dir == null ? null : j(path.join(dir, "04-dispatch-bundles.json"));
+    if (r.status === "degraded" && d?.degraded) {
+      const kept = (d.bundles ?? []).length, cut = (d.truncated ?? []).length;
+      return `有 ${kept + cut} 条判断需要深入查,按预算/上限只安排了 ${kept} 条,${cut} 条这轮没深查`;
+    }
+    return null;
+  },
 };
 // 自动开工单出口 reason 码人话(#961 评审 P2-6;码面 = enqueue-issues.mjs skip 原因集)。
 const AUTO_EMIT_REASON_CN = (reason) => {
@@ -257,11 +270,16 @@ export function conclusion3Tier({ type, dir, stages }) {
     const ei = j(path.join(dir, "enqueue-issues.json"));
     // #961 评审 P1-4:issues_opened 只数 created;#958 起 exists/exists_closed 行
     // 同入 issues[](候选已有工单/已被裁过),判定看 status 集不是 opened 计数。
-    const ISSUE_LANDED = ["created", "exists", "exists_closed"];
-    const dest = (ei?.issues ?? []).some((it) => ISSUE_LANDED.includes(it.status))
-      ? "已开成工单等你处理"
-      : "已写进候选清单等你点头";
-    return { tier: TIER_RULING, why: `这轮找到 ${nEnq} 个值得加的数据源,${dest}${nFlag > 0 ? `;另有 ${nFlag} 个先记下不加` : ""}。` };
+    // #961 复审 P1-2(第三轮修批,主会话裁):exists_closed = 所有者裁过并关掉
+    // 的票,没有事在等他——结论档降「不用管」,不再写「已开成工单等你处理」。
+    const sts = new Set((ei?.issues ?? []).map((it) => it.status));
+    if (sts.has("created") || sts.has("exists")) {
+      return { tier: TIER_RULING, why: `这轮找到 ${nEnq} 个值得加的数据源,已开成工单等你处理${nFlag > 0 ? `;另有 ${nFlag} 个先记下不加` : ""}。` };
+    }
+    if (sts.has("exists_closed")) {
+      return { tier: TIER_IGNORE, why: `这轮找到的 ${nEnq} 个候选都是你以前裁过并关掉票的,没有新事。` };
+    }
+    return { tier: TIER_RULING, why: `这轮找到 ${nEnq} 个值得加的数据源,已写进候选清单等你点头${nFlag > 0 ? `;另有 ${nFlag} 个先记下不加` : ""}。` };
   }
   return { tier: TIER_IGNORE, why: `这轮没有值得加的数据源${nFlag > 0 ? `;${nFlag} 个候选先记下不加` : ""}。` };
 }
@@ -290,7 +308,8 @@ function healthToLookAt(dir) {
   const man = j(path.join(dir, "06-itemize-manifest.json"));
   for (const r of man?.rows ?? []) {
     const outcome = OUTCOME_CN[r.outcome] ?? r.outcome ?? "?";
-    lines.push(`- 工单动作:${r.source ?? "?"}:${r.one_line ?? "?"} → ${outcome} ${r.item_id ?? "?"} — 06-itemize-manifest.json`);
+    // S-5:one_line 用 ||(steps.mjs 兜底是空串,?? 接不住 → 出「source: → 开新工单」)
+    lines.push(`- 工单动作:${r.source ?? "?"}:${r.one_line || "?"} → ${outcome} ${r.item_id ?? "?"} — 06-itemize-manifest.json`);
   }
   return lines;
 }
@@ -343,7 +362,7 @@ function healthNotDone(dir, stages) {
   const lines = recs.map((r) => {
     const src = STAGE_NOT_DONE_SOURCE[r.name];
     const reason = src ? j(path.join(dir, src))?.reason : null;
-    const human = NOT_DONE_HUMAN[r.name]?.(reason) ?? reason ?? (r.name === "DISPATCH" && r.status === "skipped" ? NOT_DONE_HUMAN.DISPATCH() : null);
+    const human = NOT_DONE_HUMAN[r.name]?.(reason, r, dir) ?? reason ?? null;
     const rawTxt = human != null && reason != null && human !== reason ? `(原因原文:${reason})` : "";
     return `- ${r.name}:${human ?? `状态 ${r.status}(原因工件缺席)`}${rawTxt}${src ? ` — ${src}` : ""}`;
   });
@@ -388,8 +407,12 @@ function discoverEnqueueSections(dir) {
 }
 
 // 「这轮怎么找的」(发现;搜索读数只在 failed>0 写,spec §3 所有者裁④)。
-// #961 评审 P2-7a/b:通道键人话、零值不写;hold 改「拿不到数」;搜索工具名
-// 直书「网上搜索」。
+// #961 评审 P2-7a/b:通道键人话、零值不写;hold 改「拿不到数」。
+// #961 复审 P2-A:缺件渠道(steps.mjs status:"missing" 形态,缺 NEEDS.md 等)
+// 不按零值吞——读不到也显形(缺席≠零)。
+// #961 复审 P2-B:搜索工具读数按 t 取人话名(web_read 失败不再标成搜索)。
+const CHANNEL_MISSING_CN = { registry: "已登记的源读不到(缺 backend/ipdb/_sources)", needs: "需求台账读不到(缺 NEEDS.md)" };
+const TOOL_CN = { web_search: "网上搜索", web_read: "打开网页", rss_parse: "读订阅源" };
 function discoverHowFound(dir) {
   const d1 = j(path.join(dir, "d1-scan.json"));
   const d2 = j(path.join(dir, "d2-shortlist.json"));
@@ -397,8 +420,10 @@ function discoverHowFound(dir) {
   const lines = [];
   if (d1) {
     const ch = d1.channels ?? {};
-    const cells = ["registry", "needs", "web"].filter((k) => ch[k] && (ch[k].n ?? 0) > 0)
-      .map((k) => `${CHANNEL_CN[k] ?? k} ${ch[k].n ?? 0}`);
+    const cells = ["registry", "needs", "web"].filter((k) => ch[k] && ((ch[k].n ?? 0) > 0 || ch[k].status === "missing"))
+      .map((k) => (ch[k].status === "missing"
+        ? (CHANNEL_MISSING_CN[k] ?? `${CHANNEL_CN[k] ?? k} 读不到`)
+        : `${CHANNEL_CN[k] ?? k} ${ch[k].n ?? 0}`));
     lines.push(`- 范围 ${(d1.candidates ?? []).length} 个候选${cells.length ? `(${cells.join(" + ")})` : ""} — d1-scan.json`);
   }
   if (d2) lines.push(`- 模型挑了 ${(d2.candidates ?? []).length} 个,每个附一句原话引用,程序核对过与原文一字不差 — d2-shortlist.json`);
@@ -409,7 +434,7 @@ function discoverHowFound(dir) {
   }
   const channels = j(path.join(dir, "09-budget.json"))?.readings?.discover_channels?.channels;
   for (const [t, c] of Object.entries(channels ?? {})) {
-    if ((c.failed ?? 0) > 0) lines.push(`- 网上搜索:${c.calls ?? 0} 次,成 ${c.ok ?? 0} 败 ${c.failed} — 09-budget.json`);
+    if ((c.failed ?? 0) > 0) lines.push(`- ${TOOL_CN[t] ?? t}:${c.calls ?? 0} 次,成 ${c.ok ?? 0} 败 ${c.failed} — 09-budget.json`);
   }
   return lines;
 }
@@ -421,6 +446,10 @@ function discoverNotDone(dir) {
   const ei = j(path.join(dir, "enqueue-issues.json"));
   if (!ei) return [];
   if (ei.status === "skip" && ei.reason) {
+    // #961 复审 P2-D(#958 之后形态):零候选安静轮(status:"skip"、reason
+    // candidates=0/faux_zero_emit)不是「没做」——没东西可做,不写行
+    // (spec §3:仅真缺口如没填 token 时写),机器串不回正文。
+    if (/^candidates=0|^faux_zero_emit/.test(ei.reason)) return [];
     const human = AUTO_EMIT_REASON_CN(ei.reason) ?? ei.reason;
     const rawTxt = human !== ei.reason ? `(原因原文:${ei.reason})` : "";
     return [`- AUTO_EMIT:这轮没做(${human})。${rawTxt} — enqueue-issues.json`];

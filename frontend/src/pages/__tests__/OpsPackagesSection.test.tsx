@@ -104,11 +104,15 @@ describe("OpsPackagesSection — 列表(筛选 + 月分组 + 状态点行)", () 
     fireEvent.click(screen.getByRole("button", { name: "Your call" }));
     expect(screen.queryByRole("link", { name: /12-05 19:00/ })).toBeNull();
     expect(screen.getByRole("link", { name: /12-05 05:00/ })).toBeTruthy();
+    // P2-E(G-05):筛选生效时节头计数 = 渲染行数(1),不再是全量 4
+    expect(screen.getByRole("heading", { name: "Reports (1)" })).toBeTruthy();
     // 组合出空 → 空态句 + 清筛选恢复
     fireEvent.click(screen.getByRole("button", { name: "Health round" }));
     expect(screen.getByText("No reports match these filters")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
     expect(await screen.findByRole("link", { name: /12-05 19:00/ })).toBeTruthy();
+    // 清筛选后计数回全量(P2-E 反例)
+    expect(screen.getByRole("heading", { name: "Reports (4)" })).toBeTruthy();
   });
 
   it("空列表:基准「暂无」空态 + 下一步「去轮次页」(G-06/B3);计数如实 (0)", async () => {
@@ -210,6 +214,8 @@ describe("OpsPackagesSection — 详情(新格式,spec report-content-spec.md)",
     expect(hs[hs.findIndex((h) => h.startsWith("自动处理了什么"))]).toBe("自动处理了什么(3 条)");
     expect(hs.indexOf("自动处理了什么(3 条)")).toBeLessThan(hs.indexOf("这轮查了什么"));
     expect(hs.indexOf("这轮查了什么")).toBeLessThan(hs.indexOf("没做的检查"));
+    // S-3/P2-4:门区不再误用 aria-label(详情态只有一个「Reports」region)
+    expect(screen.getAllByRole("region", { name: "Reports" })).toHaveLength(1);
     // 门全过提示 + 缺省折叠(折叠是呈现层,证据在文件里)
     expect(screen.getByText("All 10 gates passed")).toBeTruthy();
     expect(screen.queryByText("G_PROBE")).toBeNull();
@@ -244,7 +250,7 @@ describe("OpsPackagesSection — 详情(新格式,spec report-content-spec.md)",
     vi.mocked(readOpsPackage).mockResolvedValue(
       NEW_HEALTH.replace("| G_CLOSE | CLOSE | PASS |", "| G_CLOSE | CLOSE | FAIL |"),
     );
-    const { container } = renderSection({ detailName: NEW_NAME });
+    renderSection({ detailName: NEW_NAME });
     await screen.findByText(/1 gates failed/);
     // 有没过的:折叠缺省展开;置顶 = 排序后的第一行是没过的门(G_CLOSE 原在末位;
     // 删 sort 此断言会红——改前用例换的是本就置顶的 G_PROBE,属空绿)
@@ -252,6 +258,9 @@ describe("OpsPackagesSection — 详情(新格式,spec report-content-spec.md)",
     const firstRow = gatesSection?.querySelector("li");
     expect(firstRow?.querySelector("[title]")?.getAttribute("title")).toContain("G_CLOSE");
     expect(screen.getByText("Failed")).toBeTruthy();
+    // P2-10(S-3 补断言):失败行走 destructive 令牌,不回退自调 red-* 类
+    expect(firstRow?.className).toContain("text-destructive");
+    expect(firstRow?.className).not.toContain("text-red-");
     // 元数据(成本行解析;spec §1.5;#961 第 6 条人话耗时;#961 评审 P2-5 金额人话 + title)
     expect(screen.getByText("Duration")).toBeTruthy();
     // en 词条(durMin="min" durSec="s"):1 分 01 秒的 en 形
@@ -260,7 +269,6 @@ describe("OpsPackagesSection — 详情(新格式,spec report-content-spec.md)",
     expect(screen.getByText("¥0.0017")).toBeTruthy();
     expect(screen.getByTitle("¥0.00165925")).toBeTruthy();
     expect(screen.getByText("¥0.037 of ¥30")).toBeTruthy();
-    expect(container).toBeTruthy(); // renderSection 返回面保持可用
   });
 
   it("原始记录缺省折叠;点开见概览表;查看原始 Markdown = 全文逐字;返回人话视图", async () => {
@@ -296,13 +304,45 @@ describe("OpsPackagesSection — 详情(新格式,spec report-content-spec.md)",
     // 自动处理条目 = 主机名 的 文件名 + 现象(生成器 #961 第 3 条)
     expect(screen.getByText(/blocklist\.greensnow\.co 的 greensnow\.txt 打不开\(503\)/)).toBeTruthy();
     expect(screen.getByText(/hosteons\.com 的 hosteons\.geofeed\.txt 675 天没更新\(最后 2025-01-29\)/)).toBeTruthy();
-    // 没做的检查(#961 第 5 条分隔 + 评审 P2-6):人话句进正文,原始 reason 进 title
+    // 没做的检查(#961 第 5 条分隔 + 评审 P2-6;复审 P2-C):人话句进正文,
+    // 原始 reason 进 title,行尾「 — 工件」出处以等宽字体补回正文尾
     const audit = screen.getByTitle(/SAME_START_AUDIT IP_RADAR_SAME_START_AUDIT 未开/).closest("li");
     expect(audit?.textContent).toContain(" — 这轮没开(开关缺省关,生产定时任务里才开)。不影响本轮结论。");
     expect(audit?.textContent).not.toContain("原因原文"); // 原文只在 title,不占正文
+    expect(audit?.textContent).toContain(" — 08b-same-start-audit.json"); // P2-C:工件出处回正文
+    const titled = audit?.querySelectorAll("[title]");
+    expect(titled?.[titled.length - 1]?.getAttribute("title")).toContain("08b-same-start-audit.json"); // title 也带出处
     // 成本段不再单列(#961 第 7 条);门段首行总评在文件里,页面走门折叠壳
     const hs = screen.getAllByRole("heading", { level: 3 }).map((h) => h.textContent);
     expect(hs).not.toContain("成本");
+  });
+
+  it("迟到失败被 dead 守卫丢弃(S-8:先开 A 后开 B,A 的失败不盖上 B)", async () => {
+    let rejectA: (e: unknown) => void = () => {};
+    const failA = new Promise<string>((_res, rej) => { rejectA = rej; });
+    vi.mocked(readOpsPackage)
+      .mockReturnValueOnce(failA) // A 的拉取挂起
+      .mockResolvedValueOnce(NEW_HEALTH); // B 正常抵达
+    const { rerender } = renderWithI18n(
+      <OpsPackagesSection onUnauthorized={vi.fn()} roundTick={0} detailName={null}
+        onDetailChange={vi.fn()} onGoRounds={vi.fn()} />,
+    );
+    rerender(
+      <OpsPackagesSection onUnauthorized={vi.fn()} roundTick={0} detailName="a.md"
+        onDetailChange={vi.fn()} onGoRounds={vi.fn()} />,
+    );
+    await waitFor(() => expect(readOpsPackage).toHaveBeenCalledTimes(1));
+    rerender(
+      <OpsPackagesSection onUnauthorized={vi.fn()} roundTick={0} detailName="2026-12-05-1900-health.md"
+        onDetailChange={vi.fn()} onGoRounds={vi.fn()} />,
+    );
+    expect(await screen.findByRole("heading", { name: "Health round · 12-05 19:00" })).toBeTruthy();
+    // A 迟到失败:catch 里 dead 守卫丢弃,不出 alert、不盖掉 B 的内容
+    rejectA(new Error("late boom"));
+    await Promise.resolve();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByRole("heading", { name: "Health round · 12-05 19:00" })).toBeTruthy();
   });
 
   it("返回列表按钮 → onDetailChange(null);判例引用点开全文弹窗(票 #156 行为保留)", async () => {

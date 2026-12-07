@@ -221,11 +221,18 @@ function GatesBlock({ doc, type }: { doc: ReportDoc; type: "health" | "discover"
 // 之间给分隔;非「相位:原因」形的行原样。
 function NotDoneList({ lines, renderInline }: { lines: string[]; renderInline: (s: string) => React.ReactNode }) {
   const { t } = useI18n();
-  // 原因原文尾注(#961 评审 P2-6):正文显人话,原文进 title;尾注可带「 — 工件」
-  // 源注后缀(生成器行形「…(原因原文:…) — 08b-….json」),没有尾注的原样
-  const splitRaw = (s: string): { text: string; raw: string | null } => {
-    const m = /^(.*)\(原因原文:(.+)\)(?:\s*—.*)?$/.exec(s);
-    return m ? { text: m[1], raw: m[2] } : { text: s, raw: null };
+  // 原因原文尾注(#961 评审 P2-6)+ 工件出处(#961 复审 P2-C):正文显人话,
+  // 原文与工件名进 title;行尾「 — 工件」源注以等宽字体补回正文尾(G-04);
+  // 没有尾注/源注的行原样
+  const splitRaw = (s: string): { text: string; raw: string | null; src: string | null } => {
+    let text = s;
+    let raw: string | null = null;
+    let src: string | null = null;
+    const sm = /\s*—\s*([^\s—]+)$/.exec(text);
+    if (sm) { src = sm[1]; text = text.slice(0, sm.index); }
+    const rm = /\(原因原文:(.+)\)$/.exec(text);
+    if (rm) { raw = rm[1]; text = text.slice(0, rm.index); }
+    return { text, raw, src };
   };
   const items = lines.filter((l) => /^[-*] /.test(l)).map((l) => l.slice(2));
   const others = lines.filter((l) => !/^[-*] /.test(l) && l.trim());
@@ -236,11 +243,16 @@ function NotDoneList({ lines, renderInline }: { lines: string[]; renderInline: (
           const m = /^([A-Z_]+):(.*)$/.exec(l);
           if (!m) return <li key={i}>{renderInline(l)}</li>;
           const key = PHASE_I18N[m[1]];
-          const { text, raw } = splitRaw(m[2]);
+          const { text, raw, src } = splitRaw(m[2]);
+          const titleTxt = [m[1], raw, src].filter(Boolean).join(" ");
           return (
             <li key={i}>
-              <span className="font-medium text-zinc-200" title={key ? m[1] : m[1]}>{key ? t(key) : m[1]}</span>
-              <span className="text-muted-foreground" title={raw != null ? `${m[1]} ${raw}` : m[1]}> — {renderInline(text)}</span>
+              {/* S-4:title 恒原相位名(条件式两臂同值是空写法) */}
+              <span className="font-medium text-zinc-200" title={m[1]}>{key ? t(key) : m[1]}</span>
+              <span className="text-muted-foreground" title={titleTxt}>
+                {" — "}{renderInline(text)}
+                {src && <span className="font-mono"> — {src}</span>}
+              </span>
             </li>
           );
         })}
