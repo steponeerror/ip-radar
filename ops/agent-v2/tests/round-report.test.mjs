@@ -71,23 +71,30 @@ test("健康轮新段序+三档结论:不用管 + 抑制老问题逐条 + 查了
   const idx = order.map((h) => rep.indexOf(h));
   assert.ok(idx.every((n) => n >= 0), `各段在场:${order}`);
   assert.deepEqual(idx, [...idx].sort((a, b) => a - b), "段序按 spec §1.2");
-  // 自动处理逐条带工单出处(spec §2 示范句)
-  assert.match(rep, /- greensnow 列表打不开\(http_503\) → 已挂在工单 2026-10-24-item-0c36611898 — 02-verify-suppressed\.json/);
+  // 自动处理逐条带工单出处(#961 修批第 3 条:主机名 的 文件名 + 现象人话;
+  // unreachable 带错误码人话、frozen 带天数与最后更新日期,两夹具种都钉)
+  assert.match(rep, /- blocklist\.greensnow\.co 的 greensnow\.txt 打不开\(503\)→ 已挂在工单 2026-10-24-item-0c36611898 — 02-verify-suppressed\.json/);
+  assert.match(rep, /- hosteons\.com 的 hosteons\.geofeed\.txt 675 天没更新\(最后 2025-01-29\)→ 已挂在工单 2026-12-04-item-acf3cb899c — 02-verify-suppressed\.json/);
+  assert.match(rep, /- spartanhost\.org 的 spartanhost-geofeed\.csv 292 天没更新\(最后 2026-02-15\)→ 已挂在工单/);
+  assert.ok(!rep.includes("vps_geofeeds 的"), "主机名取 url host,不再直出源名");
   // 这轮查了什么:探测分布桶中文 + 锚巡检
   assert.match(rep, /147 个订阅地址:81 个有更新,59 个不带更新时间\(判不了新旧\),4 个要密钥,2 个长期没更新,1 个打不开/);
   assert.match(rep, /锚巡检\(33 个答案已知的地段\):全部正常/);
-  // 没做的检查:工件 reason 直引
+  // 没做的检查:工件 reason 直引;门全过句不在本段(#961 修批第 5 条挪 ## 门首行)
   assert.match(rep, /SAME_START_AUDIT:IP_RADAR_SAME_START_AUDIT 未开\(缺省关;生产 cron 显式开,#479 乙\)/);
-  assert.match(rep, /门全过,不影响本轮结论。/);
-  // 成本一行(spec §1.5)
+  const notDoneSec = rep.slice(rep.indexOf("## 没做的检查"), rep.indexOf("## 成本"));
+  assert.ok(!notDoneSec.includes("门全过"), "「门全过」不在「没做的检查」段");
+  // 成本一行(spec §1.5;#961 修批第 6 条人话耗时)
   assert.match(rep, /## 成本/, "");
-  assert.match(rep, /耗时 1m01s;¥0\.0017;本月已花 ¥0\.037\(上限 ¥30\)。/);
-  // 门表说明列 = gates.json reason 本轮实测 + 读取列 = inputs(spec §1.3)
+  assert.match(rep, /耗时 1 分 01 秒;¥0\.0017;本月已花 ¥0\.037\(上限 ¥30\)。/);
+  // 门段首行总评(#961 修批第 5 条);说明列 = gates.json reason 本轮实测 + 读取列 = inputs(spec §1.3)
+  assert.match(rep, /## 门\n\n门全过,不影响本轮结论。\n/, "「门全过」句 = 门段首行");
   assert.match(rep, /\| 门 \| 相位 \| 结果 \| 这轮实测 \| 读取 \|/);
   assert.match(rep, /\| G_PROBE \| PROBE \| PASS \| urls_n=147 attempted=147\(1\.00≥0\.9\) tsv_rows=147 flags=3 \| 01-probe-summary\.json、01-probe-freshness\.tsv \|/);
-  // 证据不灭失:概览/相位/分型读数原样沉进原始记录
+  // 证据不灭失:概览/相位/分型读数原样沉进原始记录(月度准入「帽」→「上限」,#961 第 6 条)
   assert.match(rep, /## 原始记录[\s\S]*## 相位[\s\S]*## 分型读数/);
   assert.match(rep, /\| 用量 \| in 8765 · out 689 · total 9454 · ¥0\.00165925 \|/);
+  assert.match(rep, /已花 ¥0\.03738339 \/ 上限 ¥30 \/ 投影/, "概览月度准入用「上限」不用「帽」");
 });
 
 test("发现轮新段序:要你裁 + 排队逐条(名字+说明+独有比例首现带解释) + 记下逐条 + 怎么找的 + 没做的", () => {
@@ -129,6 +136,21 @@ test("conclusion3Tier:门红=要你裁;全零健康轮=不用管;工件缺席不
     fs.writeFileSync(path.join(dir, "d4-enqueue.json"), JSON.stringify({ enqueued: [{ candidate: "a", name: "A" }], flagged: [] }));
     const rul = conclusion3Tier({ type: "discover", dir, stages: [] });
     assert.equal(rul.tier, "要你裁");
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("humanDur 人话耗时:不满一分钟「42 秒」/ 满一小时「1 小时 03 分」(#961 修批第 6 条)", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "v2-dur-"));
+  try {
+    const st = { stages: [], monthly_admission: null };
+    const render = (durs) => renderRoundReport({
+      roundId: "2026-12-05-1900-health", type: "health", engine: "pipeline-v2",
+      ctx: { dir, usage: USAGE_H, state: st, envelope: null },
+      stages: durs.map((dur_ms, i) => ({ name: `S${i}`, status: "done", dur_ms })),
+    });
+    assert.match(render([42000]), /耗时 42 秒;/);
+    assert.match(render([3780000]), /耗时 1 小时 03 分;/);
+    assert.match(render([61000]), /耗时 1 分 01 秒;/);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 

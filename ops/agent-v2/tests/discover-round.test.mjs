@@ -108,7 +108,7 @@ test("全链 faux 轮:信封 ok + 六步工件 + issue 出口留痕(faux 零外�
     "档案页改造第 1 步(spec report-content-spec.md §3):三档结论,数据源不变(d4 入队读数+enqueue-issues 出口;#562 步 2 后 tor 转录指针候选也入队)");
   assert.match(rep, /\| 类型 \| discover\(引擎 pipeline-v2/, "#420:概览类型行含引擎(旧引擎:行折入)");
   assert.match(rep, /\| SCAN \| done \|/, "相位表含 SCAN 行");
-  assert.match(rep, /\| CLOSE \| done \| 0\.0s \|/, "评审 P2-1 → #420:用时列人读化,CLOSE dur_ms=0 → 0.0s(无时钟入文=幂等重写逐字节同;毫秒精确值在信封 stages,证据不灭失)");
+  assert.match(rep, /\| CLOSE \| done \| 0 秒 \|/, "评审 P2-1 → #420:用时列人读化,CLOSE dur_ms=0 → 0 秒(#961 修批第 6 条人话耗时;无时钟入文=幂等重写逐字节同;毫秒精确值在信封 stages,证据不灭失)");
   assert.match(rep, /## 门/, "门节在场");
   assert.match(rep, /候选宇宙:3\(registry=1 needs=2 web=0\)/, "分型读数=d1 实测计数(不造数字)");
   assert.match(rep, /## 信封/, "信封节在场(证据不灭失)");

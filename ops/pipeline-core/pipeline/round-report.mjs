@@ -27,13 +27,15 @@ const cny8 = (x) => (typeof x === "number" && Number.isFinite(x)) ? x.toFixed(8)
 // 概览表人读用量形(#420):数字用 · 分隔,金额走 cny8(有限数守卫,NaN/Infinity→—);
 // 台账原始同形串(in=… out=…)仍在轮台账行。
 const usageHuman = (u) => u == null ? "—" : `in ${u.input ?? 0} · out ${u.output ?? 0} · total ${u.totalTokens ?? 0} · ¥${cny8(u.cost ?? 0)}`;
-// 人读用时(#420):<60s → 38.9s(0.1s 精度);≥60s → 1m06s;毫秒精确值在信封 JSON
-// (相位记录 dur_ms),人读面不重复高精度。0 → 0.0s(确定值,非缺席)。
+// 人读用时(#420 起人读面不重复高精度,毫秒精确值在信封 JSON 相位记录 dur_ms;
+// 2026-12-07 所有者对稿修批 #961 第 6 条:1m01s → 「1 分 01 秒」,不满一分钟
+// 「42 秒」,满一小时「1 小时 03 分」;前端 OpsReportView fmtDur 同一套格式)。
+// 0 → 0 秒(确定值,非缺席)。
 const humanDur = (ms) => {
-  const v = ms ?? 0;
-  if (v < 60000) return `${(v / 1000).toFixed(1)}s`;
-  const totalS = Math.round(v / 1000);
-  return `${Math.floor(totalS / 60)}m${String(totalS % 60).padStart(2, "0")}s`;
+  const totalS = Math.round((ms ?? 0) / 1000);
+  if (totalS < 60) return `${totalS} 秒`;
+  if (totalS < 3600) return `${Math.floor(totalS / 60)} 分 ${String(totalS % 60).padStart(2, "0")} 秒`;
+  return `${Math.floor(totalS / 3600)} 小时 ${String(Math.floor((totalS % 3600) / 60)).padStart(2, "0")} 分`;
 };
 
 const ROUND_ID_RE = /^(\d{4}-\d{2}-\d{2})-(\d{4})-(health|discover)(-r\d+)?$/; // 旧 pipeline.mjs mkCtx 轮 id 律同形(后缀集=轮型集;-rN=replay 派生轮)
@@ -62,12 +64,34 @@ const PROBE_BUCKET_CN = {
 };
 const PROBE_BUCKET_ORDER = ["fresh", "no_lm", "token_required", "frozen", "unreachable"];
 
-// 抑制信号的自动处置人话(spec §2「自动处理了什么」示范:greensnow 列表打不开(503)
-// → 已挂在工单 <id>)。bucket 字面来自工件,不译。
-const suppressedDesc = (s) => {
-  if (s.bucket === "unreachable") return `列表打不开(${s.error_family ?? "—"})`;
-  if (s.bucket === "frozen") return `${s.age_days ?? "—"} 天没更新`;
-  return s.bucket ?? "—";
+// 抑制信号的自动处置人话(#961 修批第 3 条,2026-12-07 所有者对稿:每条 = 主机名
+// 的 文件名 + 现象(人话)+ (最后更新日期)→ 已挂在工单;页面侧 ticket id 显后
+// 8 位)。bucket/error_family 人话映射表(闭集,缺省 = 原码直出/进括号):
+// frozen 走「N 天没更新」,age_days 缺席回落桶名「长期没更新」;last_modified
+// (HTTP 日期)格式化成 YYYY-MM-DD,解析不出不写(宁少算)。
+const ERROR_FAMILY_CN = { http_503: "503" };
+const HTTP_MONTH = { Jan: "01", Feb: "02", Mar: "03", Apr: "04", May: "05", Jun: "06", Jul: "07", Aug: "08", Sep: "09", Oct: "10", Nov: "11", Dec: "12" };
+const lastModifiedDay = (s) => {
+  const m = s == null ? null : /(\d{1,2}) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (\d{4})/.exec(s);
+  return m ? `${m[3]}-${HTTP_MONTH[m[2]]}-${String(Number(m[1])).padStart(2, "0")}` : null;
+};
+const hostOf = (url) => { try { return new URL(url).host; } catch { return null; } };
+const fileOf = (url) => { try { return new URL(url).pathname.split("/").filter(Boolean).pop() ?? null; } catch { return null; } };
+const suppressedPhenomenon = (s) => {
+  const parts = [];
+  if (s.bucket === "frozen") {
+    parts.push(s.age_days != null ? `${s.age_days} 天没更新` : PROBE_BUCKET_CN.frozen);
+  } else if (s.bucket === "unreachable") {
+    const fam = s.error_family == null ? null : (ERROR_FAMILY_CN[s.error_family] ?? s.error_family);
+    parts.push(fam != null ? `${PROBE_BUCKET_CN.unreachable}(${fam})` : PROBE_BUCKET_CN.unreachable);
+  } else if (s.bucket != null && PROBE_BUCKET_CN[s.bucket]) {
+    parts.push(PROBE_BUCKET_CN[s.bucket]);
+  } else if (s.bucket) {
+    parts.push(s.bucket); // 未列桶名直出=不编译名(探针分布同律)
+  }
+  const day = lastModifiedDay(s.last_modified);
+  if (day) parts.push(`(最后 ${day})`);
+  return parts.join("") || "—";
 };
 
 // 「没做的检查」:相位 skipped/degraded → 从哪个工件取原因(缺席=写原始状态,不造)。
@@ -208,7 +232,8 @@ function healthToLookAt(dir) {
   return lines;
 }
 
-// 「自动处理了什么」(健康;压下的老问题逐条,数据出处 spec §2)。
+// 「自动处理了什么」(健康;压下的老问题逐条,#961 修批第 3 条:主机名 的 文件名
+// + 现象人话 + 最后更新日期 → 已挂在工单;报告文件里工单 id 写完整,页面显后 8 位)。
 function healthAutoHandled(dir) {
   const sup = j(path.join(dir, "02-verify-suppressed.json"));
   const out = [];
@@ -216,7 +241,9 @@ function healthAutoHandled(dir) {
     const dest = (s.in_flight_items ?? []).length
       ? `已挂在工单 ${s.in_flight_items.join("、")}`
       : `按规则 ${s.rule_id ?? "?"} 降权留痕`;
-    out.push(`- ${s.source ?? "?"} ${suppressedDesc(s)} → ${dest} — 02-verify-suppressed.json`);
+    const host = hostOf(s.url) ?? s.signal_id ?? s.source ?? "?";
+    const file = fileOf(s.url) ?? s.source ?? "?";
+    out.push(`- ${host} 的 ${file} ${suppressedPhenomenon(s)}→ ${dest} — 02-verify-suppressed.json`);
   }
   return out;
 }
@@ -251,8 +278,7 @@ function healthNotDone(dir, stages) {
     const human = reason ?? (r.name === "DISPATCH" && r.status === "skipped" ? "没有需要深入查的判断,跳过" : null);
     return `- ${r.name}:${human ?? `状态 ${r.status}(原因工件缺席)`}${src ? ` — ${src}` : ""}`;
   });
-  const allPass = ((j(path.join(dir, "gates.json"))?.records) ?? []).every((g) => g.pass);
-  if (lines.length && allPass) lines.push("", "门全过,不影响本轮结论。"); // 空行隔开列表(markdown 惰性续行)
+  // #961 修批第 5 条:「门全过,不影响本轮结论。」不再挂在本段(挪 ## 门 首行)。
   return lines;
 }
 
@@ -382,7 +408,11 @@ export function renderRoundReport({ roundId, type, engine, ctx, stages }) {
   if (cost) L.push("## 成本", "", `- ${cost}`, "");
   const gates = j(path.join(ctx.dir, "gates.json"));
   if (gates?.records?.length) {
-    L.push("## 门", "", "| 门 | 相位 | 结果 | 这轮实测 | 读取 |", "|---|---|---|---|---|");
+    // 首行总评(#961 修批第 5 条:「门全过,不影响本轮结论。」从「没做的检查」
+    // 挪来;有没过的写「N 道门里 M 道没过」)。
+    const nFail = gates.records.filter((g) => !g.pass).length;
+    L.push("## 门", "", nFail > 0 ? `${gates.records.length} 道门里 ${nFail} 道没过。` : "门全过,不影响本轮结论。", "",
+      "| 门 | 相位 | 结果 | 这轮实测 | 读取 |", "|---|---|---|---|---|");
     for (const g of gates.records) {
       L.push(`| ${g.name} | ${g.stage} | ${g.pass ? "PASS" : "FAIL"} | ${g.reason ?? "—"} | ${(g.inputs ?? []).join("、") || "—"} |`);
     }
@@ -398,8 +428,9 @@ export function renderRoundReport({ roundId, type, engine, ctx, stages }) {
   );
   if (st.monthly_admission != null) { // A2 准入读数(月帽投影;缺席轮不写=不造数字)
     const m = st.monthly_admission;
-    // 帽=旋钮原值(整数字面 ¥30);已花/投影=浮点噪声金额,toFixed(8) 台账同口径
-    L.push(`| 月度准入 | ${m.month ?? "—"} 已花 ¥${cny8(m.spend)} / 帽 ¥${m.cap ?? "—"} / 投影 ¥${cny8(m.projected)} |`);
+    // 帽=旋钮原值(整数字面 ¥30);已花/投影=浮点噪声金额,toFixed(8) 台账同口径。
+    // #961 修批第 6 条:「帽」→「上限」。
+    L.push(`| 月度准入 | ${m.month ?? "—"} 已花 ¥${cny8(m.spend)} / 上限 ¥${m.cap ?? "—"} / 投影 ¥${cny8(m.projected)} |`);
   }
   if (recs.length) {
     L.push("", "## 相位", "", "| 相位 | 状态 | 用时 |", "|---|---|---|");
