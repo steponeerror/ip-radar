@@ -127,6 +127,18 @@ describe("opsReport 门人话格式化(#961 修批第 4 条)", () => {
       .toBe("147 addresses, 147 probed, 3 flagged");
     expect(HEALTH_GATE_HUMAN.G_ITEMIZE!("rows=2 created=1 reopened=0 deduped=1 suppressed=0", zh))
       .toBe("结果 2 条:开单 1 / 复开 0 / 并单 1 / 压下 0");
+    expect(HEALTH_GATE_HUMAN.G_TRIAGE!("幸存 0 条一条一假设穷尽;深验子集 0;闭集值全这", zh))
+      .toBe("0 条新问题,逐条配了判断");
+    expect(HEALTH_GATE_HUMAN.G_DEEP!("verdicts=3 degraded=1 golden=1;evidence 逐字回引登记表", zh))
+      .toBe("3 个任务有结果,1 个没查清");
+    expect(HEALTH_GATE_HUMAN.G_SYNTH!("三节齐;四计数+深验三计数与工件逐字一致(confirmed=2 refuted=1 unresolved=0);判例引用闭合(注入 8)", zh))
+      .toBe("深查结果:证实 2 / 排除 1 / 没查清 0,与工件一致");
+    expect(HEALTH_GATE_HUMAN.G_RETRO!("retro schema 过(4 候选,到点复审 2,通道矛盾 0);台账行读回;sandbox rc=0", zh))
+      .toBe("4 条建议,通道矛盾 0");
+    expect(DISCOVER_GATE_HUMAN.G_SHORTLIST!("结构化候选 5 条;span 逐字回引全过(#208 T2)", zh))
+      .toBe("挑了 5 个,引用逐字核对");
+    // G_DISPATCH:跳过相位无门行,函数恒 null(原样分支的钉住形)
+    expect(HEALTH_GATE_HUMAN.G_DISPATCH!("任意串", zh)).toBeNull();
   });
 
   it("发现轮正例(生产 gates.json reason 实文)", () => {
