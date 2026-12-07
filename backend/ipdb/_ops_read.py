@@ -119,6 +119,155 @@ def read_ledger() -> str:
     return (_ops_store.ops_root() / "ledger.md").read_text(encoding="utf-8")
 
 
+# ── 台账结构化解析(档案页第 2 步·历史执行 T1;设计 ledger-design.md §2.1)──
+#
+# 解析收到后端一处:前端两处切列(opsLedger.ts / 每日摘要 _render_digest)里,
+# 摘要已改用本函数;旧 read_ledger() 全文接口原样保留(归档 zip 与「看原始
+# 文件」仍走它,逐字契约测试不动)。写口转义(\|)见 _ops_store.append_ledger
+# / lib.sh ledger_append 同批注释。
+
+# 读侧去转义哨兵:先把 \\| 换成它再按 | 切列,切完换回,原文无损还原。
+_LEDGER_ESC = "\x00"
+
+_LEDGER_FROZEN_HEADER = "| 日期 | 轮次 | model | 用量 | 备注 |"
+_LEDGER_SEP_RE = re.compile(r"^\|[-: |]+\|$")
+_ROUND_ID_RE = re.compile(r"^\d{4}-\d{2}-\d{2}-\d{4}-[a-z]+$")
+_ROUND_HHMM_RE = re.compile(r"^\d{4}-\d{2}-\d{2}-(\d{4})-")
+_ERROR_CODE_RE = re.compile(r"error_code=([A-Za-z_][A-Za-z0-9_]*)")
+_USAGE_RE = re.compile(r"\b(in|out|total|cost)=([^\s|]+)")
+
+# 行类固定名单(kind;设计 §2.1。轮型是自由字符串不当名单,health/discover
+# 有人话,其余如 add 原样——add-round.mjs ADD_LEDGER_TAG 会写 add 行)。
+
+
+def _ledger_unescape(s: str) -> str:
+    return s.replace(_LEDGER_ESC, "|")
+
+
+def _parse_ledger_line(line: str, line_no: int) -> dict:
+    """单行 → 记录 dict(字段形状见 parse_ledger_records 文档)。"""
+    rec = {
+        "line_no": line_no, "raw": line, "date": "", "kind": "unknown",
+        "event": "unknown", "round_type": "", "round_id": "", "start_hhmm": "",
+        "model_label": "", "usage": None, "note_raw": "", "error_code": "",
+        "channel": "", "breaker_code": "", "consec": None, "threshold": None,
+        "malformed": True, "extra_note": "",
+    }
+    esc = line.replace("\\|", _LEDGER_ESC)
+    s = esc.strip()
+    if not (s.startswith("|") and s.endswith("|")):
+        rec["note_raw"] = line  # 首尾竖线不齐的理论外形状:整行当 unknown 收
+        return rec
+    segments = s[1:-1].split("|")
+    rec["malformed"] = len(segments) != 5  # 竖线数 ≠6 ⇔ 格数 ≠5(设计 §2.1)
+    cells = [seg.strip() for seg in segments[:4]]
+    while len(cells) < 4:
+        cells.append("")
+    date_s, round_cell, model_cell, usage_cell = cells
+    rec["date"] = _ledger_unescape(date_s)
+    rec["round_type"] = _ledger_unescape(round_cell)
+    rec["model_label"] = _ledger_unescape(model_cell)
+    # 备注列 = 第 5 格起的全部(断表行「剩下全部归备注」,设计 §2.1 修法);
+    # 末尾连续空段(「…:  |  |  |」尾巴)切掉——raw 完整保留,证据不丢。
+    note_segs = segments[4:]
+    if len(note_segs) > 1:
+        rec["extra_note"] = _ledger_unescape("|".join(note_segs[1:]).strip())
+    while note_segs and not note_segs[-1].strip():
+        note_segs.pop()
+    note = _ledger_unescape("|".join(note_segs).strip())
+    rec["note_raw"] = note
+    if usage_cell and usage_cell != "—":
+        parts = dict(_USAGE_RE.findall(_ledger_unescape(usage_cell)))
+        rec["usage"] = {k: parts.get(k, "") for k in ("in", "out", "total", "cost")}
+
+    kind, event, round_id, error_code = "unknown", "", "", ""
+    channel = breaker_code = ""
+    consec = threshold = None
+    m = re.match(r"^pipeline-failed:(\S+)", note)
+    if m:  # 轮内失败(steps.mjs appendFailureLedger;错误码在同备注)
+        kind, round_id = "round_failed", m.group(1)
+        em = _ERROR_CODE_RE.search(note)
+        if em:
+            error_code = em.group(1)
+    else:
+        m = re.match(r"^pipeline(?:-[a-z]+)*:(\S+)$", note)
+        if m:  # 成功轮:health/discover 走 LEDGER_TAGS,add 走 ADD_LEDGER_TAG
+            kind, round_id = "round_ok", m.group(1)
+        elif note.startswith("spawn"):
+            # 桥侧启动失败(_ops_rounds._infra/db_locked/信封违背/线程兜底/车道保险丝)
+            kind = "spawn_failed"
+            em = _ERROR_CODE_RE.search(note)
+            if em:
+                error_code = em.group(1)
+            event = "spawn_rejected" if note.startswith("spawn 拒跑") else "spawn_error"
+        elif note.startswith("admin 取消"):
+            kind = "cancelled"
+            event = ("admin_cancel_pipe_stuck" if "管道未关" in note
+                     else "admin_cancel")
+            rm = re.search(r"round=(\d{4}-\d{2}-\d{2}-\d{4}-[a-z]+)", note)
+            if rm:
+                round_id = rm.group(1)  # 取消目标轮号(备注 round= 词面)
+        elif note.startswith("breaker_"):
+            # 断路器三转移(breaker.mjs ledgerNote);第 2 格是轮次 ID 不是轮型
+            kind = "breaker"
+            event = note.split(" ", 1)[0]
+            cm = re.search(r"\bchannel=([a-z_]+)", note)
+            if cm:
+                channel = cm.group(1)
+            bm = re.search(r"\bcode=([a-z_]+)", note)
+            if bm:
+                breaker_code = bm.group(1)
+            sm = re.search(r"\bconsec=(\d+)", note)
+            if sm:
+                consec = int(sm.group(1))
+            tm = re.search(r"OPS_BREAKER_THRESHOLD=(\d+)", note)
+            if tm:
+                threshold = int(tm.group(1))
+            if _ROUND_ID_RE.match(round_cell):
+                round_id, rec["round_type"] = round_cell, ""
+        elif note.startswith("memory_peak_bytes="):
+            kind = "memory_peak"
+            event = ("memory_peak_unchanged" if "轮内未破" in note
+                     else "memory_peak")
+        elif note.startswith("boot 扫描"):
+            kind = "system_note"  # boot 孤儿扫描留痕(_ops_rounds.recover_inflight)
+            event = "boot_scan"
+        elif re.match(r"^tools=\d+ sdk=\S+$", note):
+            kind = event = "legacy_direct"  # 旧 agent 直跑行(写口已退役,#559)
+    if not event:
+        event = kind
+    if round_id:
+        hm = _ROUND_HHMM_RE.match(round_id)
+        if hm:
+            rec["start_hhmm"] = hm.group(1)  # ID 里的 HHMM 原样,展示层再加冒号
+    rec.update(kind=kind, event=event, round_id=round_id, error_code=error_code,
+               channel=channel, breaker_code=breaker_code, consec=consec,
+               threshold=threshold)
+    return rec
+
+
+def parse_ledger_records(text: str) -> list[dict]:
+    """台账全文 → 结构化记录列表(档案页历史执行 T1;设计 §2.1 字段表)。
+
+    - 纯函数:只吃字符串不碰文件(单测直接喂);line_no 从全文第 1 行数起;
+    - 跳过标题/空行/冻结表头/分隔行;数据行逐行判 kind,先认备注词面再认
+      model 列;认不出 = unknown(宁少算,不猜);
+    - 备注里的写口转义 \\| 去转义还原(note_raw = 写入方原串);raw 一字不改
+      (证据不灭失);竖线断表行 malformed=true,仍尽量判 kind;
+    - 返回文件顺序 = 写入顺序(唯一全序);页面「新在前」由消费方排(设计 §2.2:
+      轮 ID 的 HHMM 是开始时刻,补记行会跳位,不作排序键)。
+    """
+    records: list[dict] = []
+    for line_no, line in enumerate(text.splitlines(), start=1):
+        stripped = line.strip()
+        if not stripped or not stripped.startswith("|"):
+            continue  # 标题行 / 空行
+        if line == _LEDGER_FROZEN_HEADER or _LEDGER_SEP_RE.match(stripped):
+            continue  # 冻结表头 / 分隔行
+        records.append(_parse_ledger_line(line, line_no))
+    return records
+
+
 def list_precedents() -> list[str]:
     """判例文件名列表(_schema.md 排除,倒序 = 新判例先见)。"""
     _ops_store.init_ops_tree()

@@ -230,6 +230,10 @@ def round_ok(round_type: str, *, deliver=None) -> list[dict]:
         return []
 
 
+# 「真轮次」行类闭集(裁决点 6,2026-12-07;词面单源 = _ops_read.parse_ledger_records)
+_DIGEST_ROUND_KINDS = frozenset({"round_ok", "round_failed", "spawn_failed", "cancelled"})
+
+
 def _render_digest(now: float) -> dict:
     """每日摘要文案(design §1.2:昨日轮次 N 及结果/花费/坏源数/等你裁数)。
     now 由调用方注入(P1-3 修批:不摸真实墙钟,测试可钉任意日期)。"""
@@ -239,15 +243,17 @@ def _render_digest(now: float) -> dict:
     yesterday = (local_now - timedelta(days=1)).strftime("%Y-%m-%d")
     rounds, cost = 0, 0.0
     try:
-        for line in (_ops_read.read_ledger() or "").splitlines():
-            if not line.startswith("|"):
+        # 裁决点 6(2026-12-07,ledger-rulings.md):「昨日轮次 N 轮」只数真轮次
+        # (round_ok/round_failed/spawn_failed/cancelled)——内存峰值行、早期直跑
+        # 行等非轮次记录不再算轮。花费仍按当日全部有 cost 的行合计(口径不变)。
+        for rec in _ops_read.parse_ledger_records(_ops_read.read_ledger() or ""):
+            if rec["date"] != yesterday:
                 continue
-            cells = [c.strip() for c in line.split("|")[1:-1]]
-            if len(cells) >= 5 and cells[0] == yesterday:
+            usage = rec["usage"] or {}
+            if usage.get("cost"):
+                cost += float(usage["cost"])
+            if rec["kind"] in _DIGEST_ROUND_KINDS:
                 rounds += 1
-                for part in cells[3].split():
-                    if part.startswith("cost="):
-                        cost += float(part[5:])
     except Exception:
         logger.warning("ops digest 台账读面失败", exc_info=True)
     bad_sources = _alerts.count_ops_state()

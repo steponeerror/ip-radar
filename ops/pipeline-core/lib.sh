@@ -122,6 +122,13 @@ verify_cited_precedents() {
 ledger_append() { # #199 A3:建头+追加全段入锁(与 python _ops_store.append_ledger
   # /node budget.mjs 读面同一 flock 锁域 "$LEDGER_FILE.lock",#139 形制;锁文件常驻不删)
   local round="$1" model="$2" usage="$3" note="${4:-}"
+  # 写口转义:单元格 |→\|(档案页第 2 步 T1,设计 ledger-design.md §2.7;markdown
+  # 表标准转义,读侧去转义还原,证据不丢)。错误消息里 " | ".join 的 stderr 尾巴
+  # 不再物理断表(样本 2026-10-24 信封契约违背行的事故不再重演)。
+  round="${round//|/\\|}"
+  model="${model//|/\\|}"
+  usage="${usage//|/\\|}"
+  note="${note//|/\\|}"
   mkdir -p "$(dirname "$LEDGER_FILE")"
   flock "$LEDGER_FILE.lock" bash -c '
     if [[ ! -f "$1" ]]; then
