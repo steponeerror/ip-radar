@@ -56,6 +56,9 @@ _BASE = {
     "afrinic": "https://ftp.afrinic.net/pub/dbase/afrinic.db.gz",
 }
 # fail-closed 下限(重扫报告实测口径,余量 ≥2×;AFRINIC 最小实测全库)
+# 口径:_count_objects 数的是「net 对象」= inetnum + inet6num 两种对象
+# 合计(#949 热修 2026-12-07 注明;与 rir_org.MIN_NET_OBJECTS 逐腿单类
+# (inetnum 或 inet6num)计数口径不同,别混用)
 _MIN_NET_OBJECTS = {"ripe": 100_000, "afrinic": 1_000}
 
 # 缓冲绊线(#902 修批 P2-2):ripe 现状带 abuse-c 网段 723,305(2026-12-05
