@@ -2,13 +2,14 @@ import { useEffect, useRef, useState } from "react";
 import { useI18n } from "../i18n";
 import { useTasks } from "../tasks/useTasks";
 import {
-  startOpsRound, readOpsLedger, listOpsPackages,
+  startOpsRound, readOpsLedgerRecords, listOpsPackages,
   isUnauthorized,
-  type OpsPackageInfo, type OpsRoundType, type TaskState,
+  type OpsLedgerOverview, type OpsLedgerRecord, type OpsPackageInfo, type OpsRoundSummary, type OpsRoundType, type TaskState,
 } from "../api";
 import { opsErrorText, roundErrorText, humanizeRoundMessage } from "./opsErrorText";
-import { ledgerRows, splitUsage, pkgMatchesRow, roundTimeOf, type LedgerRow } from "./opsLedger";
-import { LEDGER_CELL, LEDGER_COL_KEYS, PAST_EXTRA_COL_KEYS, relTime, noteText, thClass, tdNumClass, tdTimeClass, usageText } from "./opsTable";
+import { relTime } from "./opsTable";
+import { fetchSummaries, orphanPkgs, pkgsForRecord, fmtHHMM, ROUND_KINDS } from "./opsLedgerView";
+import { LedgerTableHead, LedgerRecordRow } from "./OpsLedgerTable";
 import { SectionHead } from "./OpsSectionHead";
 import { useArrivalNow } from "./useArrivalNow";
 
@@ -56,11 +57,19 @@ function buildFromMemory(task: TaskState, lines: string[]): LastRoundSummary | n
   return { kind: "ok", round: m[1], pkg: pkgName, usage: u[1], cost: u[2] };
 }
 
-// 台账末行 → 兜底摘要(宽形:cells 全行,缺读数如实缺省)
-type LedgerSummary = { kind: "ledger"; cells: LedgerRow; usage: string; cost: string | null };
-function ledgerCardRow(cells: LedgerRow): LedgerSummary {
-  const { usage, cost } = splitUsage(cells[LEDGER_CELL.usage] ?? "");
-  return { kind: "ledger", cells, usage, cost };
+// 台账末条 → 兜底摘要(结构化接口末条;缺读数如实缺省)。P1-1:时刻加冒号
+// 与大表同一套 fmtHHMM。
+type LedgerSummary = { kind: "ledger"; date: string; round: string; model: string; usage: string; cost: string | null };
+function ledgerCardRow(rec: OpsLedgerRecord): LedgerSummary {
+  const u = rec.usage;
+  return {
+    kind: "ledger",
+    date: rec.start_hhmm ? `${rec.date} ${fmtHHMM(rec.start_hhmm)}` : rec.date,
+    round: rec.round_type,
+    model: rec.model_label,
+    usage: u ? `in=${u.in ?? "—"} out=${u.out ?? "—"}` : "—",
+    cost: u?.cost ?? null,
+  };
 }
 
 // 统一件表格类已收编 opsTable.ts(#149:两表同一处施加,防右对齐漂移)
@@ -91,17 +100,19 @@ export function OpsCockpit({ onGoRulings, onUnauthorized }: {
   }
 
   // 台账兜底(冷加载/跨页刷新无内存面):fetch-once(ref 闸);setState 全在异步回调
-  const [ledgerLast, setLedgerLast] = useState<LedgerRow | null>(null);
+  const [ledgerLast, setLedgerLast] = useState<LedgerSummary | null>(null);
   const [ledgerDone, setLedgerDone] = useState(false);
   const ledgerFiredRef = useRef(false);
   const hasSummary = summary != null;
   useEffect(() => {
     if (hasSummary || ledgerFiredRef.current) return;
     ledgerFiredRef.current = true;
-    readOpsLedger()
-      .then((text) => {
-        const rows = ledgerRows(text);
-        if (rows.length > 0) setLedgerLast(rows[rows.length - 1]);
+    readOpsLedgerRecords()
+      .then((ov) => {
+        // 修批 S-9:兜底「上一轮」= 最新一条真轮次(ROUND_KINDS,不论成败;
+        // 排除断路器 / 内存峰值 / 留痕——末条是它们时不把非轮次当上一轮)
+        const rounds = ov.records.filter((r) => (ROUND_KINDS as readonly string[]).includes(r.kind));
+        if (rounds.length > 0) setLedgerLast(ledgerCardRow(rounds[rounds.length - 1]));
       })
       .catch((e) => { if (isUnauthorized(e)) onUnauthorized(); })
       .finally(() => setLedgerDone(true));
@@ -160,7 +171,7 @@ export function OpsCockpit({ onGoRulings, onUnauthorized }: {
   };
 
   const lastLine = logLen > 0 ? logLines[logLen - 1] : null;
-  const last = summary ?? (ledgerLast ? ledgerCardRow(ledgerLast) : null);
+  const last = summary ?? ledgerLast;
 
   // 失败主行人话化:信封可判 → 人话短语;不可判 → 可读 code 名(不带原始
   // message 尾巴——细节在下方可展开原始信封,不灭失)
@@ -253,7 +264,7 @@ export function OpsCockpit({ onGoRulings, onUnauthorized }: {
                 </p>
               ) : (
                 <p className="mt-1 text-xs text-zinc-300">
-                  <span className="font-mono">{last.cells[LEDGER_CELL.time]}</span> · {last.cells[LEDGER_CELL.round]} · <span className="font-mono">{last.cells[LEDGER_CELL.model]}</span>
+                  <span className="font-mono">{last.date}</span> · {last.round} · <span className="font-mono">{last.model}</span>
                   <span className="ml-2 font-mono text-muted-foreground">{last.usage} · cost={last.cost ?? "—"}</span>
                 </p>
               )}
@@ -299,39 +310,36 @@ export function OpsCockpit({ onGoRulings, onUnauthorized }: {
   );
 }
 
-// 过去轮次区(GLOSSARY「驾驶舱」词条内的过去轮次面;票 #142):
-// 台账末 N 行(usage/cost 拆列)+ 包目录合并只读列表。零新后端存储——
-// readOpsLedger + 既有包列表 API 两读合成。结果码宁德少算:仅最新行在内存
-// 证据(终态任务+完成行包名)与行(日期+轮型)对上时标 ok;失败/旧行无证据
-// 恒 —(台账行不载成败;无证据≠清白,不伪造)。无台账行的包(失败先于
-// 记账等)不灭失:并入孤行,缺列显 —。
-// 票 #148:表格统一件落地——ops.col.* 中文列名(+备注)、用量/成本右对齐、
-// 时间相对 + title 完整戳、备注人话化(title 留原文)、「—」附宁少算 title。
-// 视觉门 2026-10-21:低2 用量人话化(title 挂台账原始串,证据不灭失);
-// 低3 表头/时间零折行(thClass whitespace-nowrap + tdTimeClass)。
-// 票 #742:①表末「再显示 20 行」(showN 初始 PAST_N,每次 +20;整表渲染
-// 43+ 行的「堆积」感来自孤儿包与旧行一次全量,fact-pack ①);②孤儿包折成
-// 一行「N 个未记账的轮次包,点开看」(证据不灭失:折叠是呈现层,展开逐行
-// 全出);③节头计数口径 = 可见行数——孤儿折叠时如实写「10 + 33 包」
-// (SectionHead 计数容字符串;展开后孤儿计入行数,G-05 计数属列表面)。
+// 过去轮次区(票 #142;裁决 7 重写):换结构化接口(readOpsLedgerRecords)+
+// 与历史执行同一套行组件与六列(LedgerRecordRow / LedgerTableHead),不再
+// 各写一套;缺省最近 10 行真轮次(round_ok/round_failed/cancelled,裁决 6
+// 口径;启动失败无轮次 ID/时刻,不在此页),「再显示 20 行」保留。孤儿包
+// 判定改用轮次 ID 精确关联(pkgsForRecord:新名逐字、旧名三段重排、早期同日
+// 同型;对全量台账算——records + other_records,修批 P1-2:早期直跑行住在
+// other_records,只扫 records 会把 7 个早期包误判孤儿;#742 教训),折叠行
+// 保留,展开逐行全出。P2-4:轮次页传真 onReportChange,「查看报告」打开那一份。
 const PAST_N = 10;
 const PAST_STEP = 20;
 
-export function OpsPastRounds({ onGoRulings, onUnauthorized }: {
+export function OpsPastRounds({ onGoRulings, onReportChange, onUnauthorized }: {
   onGoRulings: () => void;
+  /** 报告深链(修批 P2-4:行内「查看报告」真开那一份;null 语义同 OpsPage)。 */
+  onReportChange?: (name: string | null) => void;
   onUnauthorized: () => void;
 }) {
   const { t } = useI18n();
-  const { tasks, logs } = useTasks();
-  const opsTask = tasks.find((tk) => tk.source === "ops");
-  const [text, setText] = useState<string | null>(null);
+  const [ov, setOv] = useState<OpsLedgerOverview | null>(null);
   const [packages, setPackages] = useState<OpsPackageInfo[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // 耗时列第二批数据(裁决 1;回来前骨架,回来后缺目录如实 —;读失败 P2-3 就地报)
+  const [summaries, setSummaries] = useState<Record<string, OpsRoundSummary>>({});
+  const [summLoaded, setSummLoaded] = useState(false);
+  const [summError, setSummError] = useState(false);
   // 票 #742:可见行数与孤儿折叠态
   const [showN, setShowN] = useState(PAST_N);
   const [orphansOpen, setOrphansOpen] = useState(false);
-  // 相对时间基准 = 数据抵达时刻(useArrivalNow,Date.now 不入 render);行
-  // 渲染晚于两回调置位,不闪初值
+  const [openKeys, setOpenKeys] = useState<Set<string>>(new Set());
+  // 相对时间基准 = 数据抵达时刻(useArrivalNow,Date.now 不入 render)
   const [now, markArrived] = useArrivalNow();
 
   const failWith = (fallback: string) => (e: unknown) => {
@@ -340,61 +348,50 @@ export function OpsPastRounds({ onGoRulings, onUnauthorized }: {
   };
 
   useEffect(() => {
-    readOpsLedger().then((v) => { setText(v); markArrived(); }).catch(failWith(t("ops.ledger.loadFailed")));
+    readOpsLedgerRecords()
+      .then((data) => {
+        setOv(data);
+        markArrived();
+        // 耗时列批量补数(真轮次的全部 ID,分批 ≤100;后端 mtime 缓存稳态一次)
+        const ids = [...new Set(
+          data.records.filter((r) => (ROUND_KINDS as readonly string[]).includes(r.kind))
+            .map((r) => r.round_id).filter(Boolean),
+        )];
+        if (ids.length > 0) {
+          fetchSummaries(ids)
+            .then(setSummaries)
+            .catch(() => { setSummError(true); /* P2-3:就地报,不吞 */ })
+            .finally(() => setSummLoaded(true));
+        } else {
+          setSummLoaded(true);
+        }
+      })
+      .catch(failWith(t("ops.ledger.loadFailed")));
     listOpsPackages().then((v) => { setPackages(v); markArrived(); }).catch(() => { /* 包列缺不阻台账面 */ });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const rows = text != null ? ledgerRows(text) : [];
-  const dataRows = rows.length > 0 ? rows.slice(-showN).reverse() : []; // 末 N 行,新在前(#742:N 可增)
-  const pkgs = packages ?? [];
-
-  // 行↔包关联先算后渲染(纯函数):匹配包记录在集合,未匹配包(失败先于
-  // 记账等)不灭失——入孤行置顶,缺列显 —。
-  // 票 #742 读数修正(生产实测 2026-12-01:42 包 33「孤儿」):关联必须对
-  // 全量台账行算,不能只对可见窗口(末 N 行)——旧写法把窗口外行的包全判成
-  // 孤儿,生产 33 个「孤儿」100% 在台账有行(0 真失败)。孤儿 = 台账全量
-  // 都挂不上的包(失败先于记账等),这才是「未记账」的本义。
-  const matchedPkgs = new Set<string>();
-  for (const cells of rows) {
-    for (const p of pkgs) {
-      if (pkgMatchesRow(p.name, cells[LEDGER_CELL.time] ?? "", cells[LEDGER_CELL.round] ?? "")) {
-        matchedPkgs.add(p.name);
-      }
-    }
-  }
-  const rowsWithPkgs = dataRows.map((cells) => {
-    const hit = pkgs.filter((p) => pkgMatchesRow(p.name, cells[LEDGER_CELL.time] ?? "", cells[LEDGER_CELL.round] ?? ""));
-    return { cells, pkgs: hit };
-  });
-  const orphans = pkgs.filter((p) => !matchedPkgs.has(p.name));
+  const roundRows = ov
+    ? ov.records.filter((r) => (ROUND_KINDS as readonly string[]).includes(r.kind))
+    : [];
+  const dataRows = roundRows.slice(-showN).reverse(); // 末 N 行,新在前(#742:N 可增)
+  const pkgNames = (packages ?? []).map((p) => p.name);
+  // 孤儿包:台账全量都挂不上的包(失败先于记账等),不灭失——折一行置顶;
+  // P1-2:关联面 = records + other_records(早期直跑行在 other_records)
+  const orphans = ov ? orphanPkgs(pkgNames, [...ov.records, ...ov.other_records]) : [];
   // 节头计数(票 #147/#742):口径 = 可见行数——孤儿展开时孤儿计入行数,
   // 折叠时如实写「10 + 33 包」(不谎报不隐藏,G-05/D-04);空表显 (0)
-  // (视觉门 2026-10-21 微5);台账未到 text=null → 计数 null 不显
-  const pastCount = text != null
+  const pastCount = ov != null
     ? orphansOpen || orphans.length === 0
       ? dataRows.length + (orphansOpen ? orphans.length : 0)
       : t("ops.past.foldedCount", { shown: dataRows.length, orphans: orphans.length })
     : null;
 
-  // 最新行结果码:终态任务的完成行包名与行(日期+轮型)对上 → ok(唯一可证关联);
-  // 失败/旧行无证据恒 —(台账行不载成败;无证据≠清白,不伪造)
-  const terminal = opsTask && opsTask.state !== "running" ? opsTask : null;
-  const okPkg = (() => {
-    if (!terminal || terminal.state !== "done") return null;
-    const lines = logs[terminal.id] ?? [];
-    const m = [...lines].reverse().find((l) => /^round: (health|discover) 完成 → /.test(l))?.match(/^round: (health|discover) 完成 → (.+)$/);
-    return m ? (m[2].split("/").pop() ?? null) : null;
-  })();
-  const newest = rowsWithPkgs[0];
-  const resultFor = (cells: LedgerRow): string | null =>
-    okPkg && newest && cells === newest.cells && pkgMatchesRow(okPkg, cells[LEDGER_CELL.time] ?? "", cells[LEDGER_CELL.round] ?? "")
-      ? t("ops.cockpit.lastRound.ok")
-      : null;
-
-  // 统一件列集:台账基列 + 结果码/包;数字列右对齐(硬规②)
-  const cols = [...LEDGER_COL_KEYS, ...PAST_EXTRA_COL_KEYS];
-  const dash = <span title={t("ops.result.dashTitle")}>—</span>;
+  const toggle = (key: string) => setOpenKeys((prev) => {
+    const next = new Set(prev);
+    if (next.has(key)) next.delete(key); else next.add(key);
+    return next;
+  });
 
   return (
     <section aria-label={t("ops.past.title")} className="mt-8">
@@ -404,29 +401,21 @@ export function OpsPastRounds({ onGoRulings, onUnauthorized }: {
           {error}
         </p>
       )}
-      {text != null && dataRows.length === 0 && !error && (
+      {ov != null && roundRows.length === 0 && !error && (
         <p className="mt-3 text-sm text-muted-foreground">{t("ops.past.empty")}</p>
       )}
       {(dataRows.length > 0 || orphans.length > 0) && (
-        <div className="mt-3 overflow-auto rounded-md border border-zinc-800">
+        <div className="mt-3 overflow-auto rounded-md border border-border">
           <table className="w-full text-left text-xs">
-            <thead className="sticky top-0 bg-zinc-900 font-mono text-xs text-muted-foreground">
-              <tr>
-                {cols.map((k) => (
-                  <th key={k} scope="col" className={thClass(k)}>{t(`ops.col.${k}`)}</th>
-                ))}
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-zinc-800/60 font-mono text-zinc-400">
-              {/* 点击目标 ≥24px(#836 A4):钮 min-h-6 会把 py-1.5 的 td 行从
-                  28px 撑到 36px,配 -my-1.5 抵消钮体上下撑出的 6px,行高仍保
-                  ~28px(评审修批 S-2,主会话裁:轮次表行高保 28px) */}
+            <LedgerTableHead />
+            <tbody className="divide-y divide-border/60 font-mono text-zinc-400">
               {/* 票 #742:孤儿包折叠行(置顶;展开后逐行全出,证据不灭失) */}
               {orphans.length > 0 && !orphansOpen && (
                 <tr>
-                  <td colSpan={cols.length} className="px-3 py-2">
+                  <td colSpan={6} className="px-3 py-2">
                     <button
                       type="button"
+                      aria-expanded={false}
                       onClick={() => setOrphansOpen(true)}
                       className="-my-1.5 min-h-6 text-emerald-400 transition-colors hover:text-emerald-300"
                     >
@@ -435,65 +424,64 @@ export function OpsPastRounds({ onGoRulings, onUnauthorized }: {
                   </td>
                 </tr>
               )}
-              {orphansOpen && orphans.map((p) => {
-                const rt = relTime(p.modified, now);
+              {orphansOpen && orphans.map((name) => {
+                const p = (packages ?? []).find((x) => x.name === name);
+                const rt = p ? relTime(p.modified, now) : null;
                 return (
-                  <tr key={p.name}>
-                    <td className={tdTimeClass} title={rt.title}>{t(rt.key, rt.vars)}</td>
-                    <td className="px-3 py-1.5">{roundTimeOf(p.name)}</td>
+                  <tr key={name}>
+                    <td className="px-3 py-1.5 whitespace-nowrap" title={rt?.title}>
+                      {rt ? t(rt.key, rt.vars) : "—"}
+                    </td>
                     <td className="px-3 py-1.5">—</td>
-                    <td className={tdNumClass}>—</td>
-                    <td className={tdNumClass}>—</td>
                     <td className="px-3 py-1.5">—</td>
-                    <td className="px-3 py-1.5">{dash}</td>
-                    {/* #844:包名(=en ops.col.pkg「报告」)不折行,窄容器由表容器
-                        overflow-auto 真横滚兜底,不再右缘裁字 */}
+                    <td className="px-3 py-1.5 text-right whitespace-nowrap">—</td>
+                    <td className="px-3 py-1.5 text-right whitespace-nowrap">—</td>
                     <td className="px-3 py-1.5 whitespace-nowrap">
-                      <button type="button" onClick={onGoRulings} className="-my-1.5 min-h-6 text-emerald-400 transition-colors hover:text-emerald-300">
-                        {p.name}
+                      <button
+                        type="button"
+                        onClick={onGoRulings}
+                        className="-my-1.5 min-h-6 text-emerald-400 transition-colors hover:text-emerald-300"
+                      >
+                        {name}
                       </button>
                     </td>
                   </tr>
                 );
               })}
-              {rowsWithPkgs.map(({ cells, pkgs: hit }, r) => {
-                const { usage, cost } = splitUsage(cells[LEDGER_CELL.usage] ?? "");
-                const rt = relTime(cells[LEDGER_CELL.time] ?? "", now);
-                const note = cells[LEDGER_CELL.note] ?? "";
-                const humanNote = noteText(t, note);
-                const res = resultFor(cells);
+              {dataRows.map((rec) => {
+                const hits = pkgsForRecord(pkgNames, rec);
                 return (
-                  <tr key={r}>
-                    <td className={tdTimeClass} title={rt.title}>{t(rt.key, rt.vars)}</td>
-                    <td className="px-3 py-1.5">{cells[LEDGER_CELL.round]}</td>
-                    <td className="px-3 py-1.5">{cells[LEDGER_CELL.model]}</td>
-                    <td className={tdNumClass} title={usage}>{usageText(t, usage)}</td>
-                    <td className={tdNumClass}>{cost ?? "—"}</td>
-                    <td className="px-3 py-1.5" title={note || undefined}>
-                      {humanNote ?? (note || "—")}
-                    </td>
-                    <td className="px-3 py-1.5">{res ?? dash}</td>
-                    <td className="px-3 py-1.5 whitespace-nowrap">
-                      {hit.length > 0 ? hit.map((p) => (
-                        <button
-                          key={p.name}
-                          type="button"
-                          onClick={onGoRulings}
-                          className="mr-2 -my-1.5 min-h-6 text-emerald-400 transition-colors hover:text-emerald-300"
-                        >
-                          {p.name}
-                        </button>
-                      )) : "—"}
-                    </td>
-                  </tr>
+                  <LedgerRecordRow
+                    key={rec.line_no}
+                    rec={rec}
+                    open={openKeys.has(`rec:${rec.line_no}`)}
+                    onToggle={() => toggle(`rec:${rec.line_no}`)}
+                    summary={summaries[rec.round_id]}
+                    loaded={summLoaded}
+                    summError={summError}
+                    exact={hits.exact}
+                    possible={hits.possible}
+                    onOpenReport={(name) => {
+                      // P2-4:真开那一份报告(深链),同时切到档案子 tab——报告详情
+                      // 渲染在档案面,轮次页只改 report 参数不切页用户什么都看不见;
+                      // 调用方没接 onReportChange 时退回旧跳转
+                      if (onReportChange) { onReportChange(name); onGoRulings(); } else onGoRulings();
+                    }}
+                  />
                 );
               })}
             </tbody>
           </table>
         </div>
       )}
-      {/* 票 #742:台账行多于可见数 → 表末「再显示 20 行」 */}
-      {rows.length > showN && (
+      {/* P2-3:汇总读失败就地一行 */}
+      {summError && (
+        <p role="alert" className="mt-2 rounded-md border border-red-400/30 bg-red-400/10 px-3 py-2 text-xs text-red-400">
+          {t("ops.ledger.summError")}
+        </p>
+      )}
+      {/* 票 #742:真轮次行多于可见数 → 表末「再显示 20 行」 */}
+      {roundRows.length > showN && (
         <div className="mt-2">
           <button
             type="button"
