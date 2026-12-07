@@ -60,6 +60,7 @@ FROZEN = {
     ("GET", "/api/ops/packages/{name}"): "admin",
     ("GET", "/api/ops/ledger"): "admin",
     ("GET", "/api/ops/ledger/records"): "admin",  # 档案页历史执行 T1:台账结构化读面
+    ("GET", "/api/ops/rounds/summary"): "admin",  # 档案页历史执行 T2:轮次汇总(mtime 缓存)
     ("GET", "/api/ops/precedents"): "admin",
     ("GET", "/api/ops/precedents/{name}"): "admin",
     ("GET", "/api/ops/precedents/export.zip"): "admin",
@@ -193,6 +194,7 @@ _ADMIN_PROBES = [
     ("POST", "/api/ops/items/2026-01-01-item-0000000000/decide",
      {"decision": "watch"}),
     ("GET", "/api/ops/ledger/records", None),  # 修批评审 S-5:新 admin 路由匿名 401 行为面
+    ("GET", "/api/ops/rounds/summary", None),  # T2 修批评审 S-3(#969):同上
     ("DELETE", "/api/ops/agent-config/keys/api_keys/deadbeef", None),
 ]
 

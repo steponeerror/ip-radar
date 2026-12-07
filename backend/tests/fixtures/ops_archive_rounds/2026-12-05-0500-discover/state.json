@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "round_id": "2026-12-05-0500-discover",
+  "type": "discover",
+  "pipeline_mode": "pipeline",
+  "status": "done",
+  "stages": [
+    "SCAN",
+    "SHORTLIST",
+    "MEASURE",
+    "ENQUEUE",
+    "RETRO",
+    "CLOSE"
+  ],
+  "budget_cny": 0.05,
+  "budget_knobs": {
+    "maxModelCalls": 30,
+    "wallClockS": 3600,
+    "spendCapCny": 5,
+    "monthlyCapCny": 20,
+    "dupCallLimit": 3
+  },
+  "fixtures_dir": null,
+  "model_face": "real",
+  "prompt_hashes": {
+    "SHORTLIST": "2165c54cf2e62edb"
+  },
+  "started_at": "2026-12-05T05:00:12.849Z",
+  "updated_at": "2026-12-05T05:01:16.820Z",
+  "resume_count": 0,
+  "replay_of": null,
+  "monthly_admission": {
+    "ok": true,
+    "projected": 0.08288479,
+    "month": "2026-12",
+    "spend": 0.03288479,
+    "counted": 19,
+    "skipped": 2,
+    "est": 0.05,
+    "cap": 20
+  }
+}

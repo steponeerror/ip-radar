@@ -412,11 +412,88 @@ class OpsLedgerRecordOut(_Out):
     extra_note: str = ""
 
 
+class OpsRoundStepOut(_Out):
+    """单步时序(修批评审 S-9(#969):state.json stages 逐步出海给 T4 详情;
+    dur_ms 缺证据 = None 不编,如 discover 旧形 stages 是名字串)。"""
+    name: Optional[str] = None
+    dur_ms: Optional[float] = None
+
+
+class OpsRoundSummaryOut(_Out):
+    """GET /api/ops/rounds/summary 单轮项(档案页历史执行 T2;设计 §2.3 形)。
+
+    steps_s = state.json 各步 dur_ms 之和(裁决 1:耗时列口径,与报告
+    round-report.mjs 一致);steps = 逐步 [{name, dur_ms}](修批评审
+    S-9(#969),T4 详情用);monthly = {spend, cap} 取自 state.json
+    monthly_admission(本月花费/上限);wall_s / model_calls / cost =
+    09-budget.json readings(墙钟/调用量/花费)。缺目录 / 缺文件 /
+    坏 JSON / 无 dur_ms 证据 = 对应键 None;has_budget 只在 budget 文件
+    缺失/坏时 false(state.json 坏不改它,修批评审 S-8),不编不 404。"""
+    steps_s: Optional[float] = None
+    steps: Optional[list[OpsRoundStepOut]] = None
+    monthly: Optional[dict] = None
+    wall_s: Optional[float] = None
+    model_calls: Optional[int] = None
+    cost: Optional[float] = None
+    status: Optional[str] = None
+    stage: Optional[str] = None
+    error_code: Optional[str] = None
+    started_at: Optional[str] = None
+    updated_at: Optional[str] = None
+    has_budget: bool = False
+
+
+class OpsRoundsSummaryOut(_Out):
+    """GET /api/ops/rounds/summary(T2;键 = 轮次 ID,逐 ID 对应)。"""
+    rounds: dict[str, OpsRoundSummaryOut]
+
+
+class OpsLedgerFoldGroupOut(_Out):
+    """fold_groups 单组(设计 §2.2:同日同型启动失败 ≥2 折 1 组;S-13(#969)
+    补模型防形状漂移)。line_nos 指进 records 取被折原文。"""
+    date: str
+    round_type: str
+    count: int
+    codes: dict[str, int]
+    line_nos: list[int]
+
+
+class OpsLedgerAggregateScopeOut(_Out):
+    """aggregates 单范围块(按月 / 按天 / total 同形;S-13(#969) 补模型);
+    字段语义单源 = _ops_read._aggregate_scope docstring。"""
+    ok_by_type: dict[str, int]
+    failed_by_code: dict[str, int]
+    spawn_failed_by_code: dict[str, int]
+    cancelled: int
+    breaker_events: int
+    cost_ok: Optional[float] = None
+    cost_failed: Optional[float] = None
+    cost_other: Optional[float] = None
+    cost_total: Optional[float] = None
+    cost_missing_rows: int
+    usage_totals: dict[str, Optional[int]]
+
+
+class OpsLedgerAggregatesOut(_Out):
+    """aggregates(按月/按天/总计;月份/日期键排序出海)。"""
+    by_month: dict[str, OpsLedgerAggregateScopeOut]
+    by_day: dict[str, OpsLedgerAggregateScopeOut]
+    total: OpsLedgerAggregateScopeOut
+
+
 class OpsLedgerRecordsOut(_Out):
-    """台账结构化接口(T1;fold_groups/aggregates 由 T2 填,先空集在形)。"""
+    """台账结构化接口(T1 解析 + T2 聚合/折叠填实;设计 §2.1/§2.2)。
+
+    records = 主表记录(不含 other_records;被折明细仍在,fold_groups.line_nos
+    指进 records 取原文);other_records =
+    内存峰值/早期直跑(裁决 3,表尾开关缺省不显);fold_groups = 启动失败
+    同日同型 ≥2 折叠(裁决 2);n = 缺省筛选行数(裁决 4,样本 = 148)。
+    """
     records: list[OpsLedgerRecordOut]
-    fold_groups: list[dict] = []
-    aggregates: dict = {}
+    other_records: list[OpsLedgerRecordOut] = []
+    fold_groups: list[OpsLedgerFoldGroupOut] = []
+    aggregates: OpsLedgerAggregatesOut
+    n: int = 0
 
 
 class OpsPrecedentsOut(_Out):
