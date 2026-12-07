@@ -1,0 +1,50 @@
+{
+  "round_id": "2026-12-05-0500-discover",
+  "candidates": [
+    {
+      "name": "Team Cymru Fullbogons",
+      "url": "https://www.team-cymru.com/bogon-reference-http",
+      "quote": "Download Team Cymru's bogon and fullbogon lists as plain text for scripted filters. IPv4 and IPv6 fullbogons refresh every four hours, no registration.",
+      "evidence_ptr": "d2-shortlist-transcript.jsonl:call/call_b438fce417c141ab85fdea9a",
+      "source_channel": "web_search",
+      "exclusivity_estimate": 0.9,
+      "notes": "路由分配类:未注册不可路由/保留段(fullbogons)权威上游,纯文本免注册,4 小时刷新;registry 无对应槽"
+    },
+    {
+      "name": "Onionoo (Tor Metrics)",
+      "url": "https://metrics.torproject.org/onionoo.html",
+      "quote": "The Onionoo service is designed as a RESTful web service. Onionoo clients send HTTP GET requests to the Onionoo server which responds with JSON-formatted replies.",
+      "evidence_ptr": "d2-shortlist-transcript.jsonl:call/call_669d894cb07e41be8999252d",
+      "source_channel": "web_search",
+      "exclusivity_estimate": 0.3,
+      "notes": "隐私中继类:Tor 官方 RESTful JSON(relays/exits 含 flags);与已接 tor_exits/danmeuk_tor 同维度,质量优势=独立官方上游+结构化 flags(是否 exit)"
+    },
+    {
+      "name": "Tor Bulk Exit List",
+      "url": "https://check.torproject.org/api/bulk",
+      "quote": "If you are a service provider and you wish to build a list of possible Tor nodes that might contact one of your servers, enter that single server address below.",
+      "evidence_ptr": "d2-shortlist-transcript.jsonl:call/call_669d894cb07e41be8999252d",
+      "source_channel": "web_search",
+      "exclusivity_estimate": 0.2,
+      "notes": "隐私中继类:官方面向执法点的批量出口查询;同维度但语义不同(候选出口集合),若 tor_exits 已覆盖则疑似回声,供裁决"
+    },
+    {
+      "name": "PeeringDB API",
+      "url": "https://www.peeringdb.com/api/",
+      "quote": "{\"data\": [ {\"fac\": \"https://www.peeringdb.com/api/fac\", \"carrier\": \"https://www.peeringdb.com/api/carrier\"",
+      "evidence_ptr": "d2-shortlist-transcript.jsonl:call/call_02668a093f99460a9bad5ddf",
+      "source_channel": "web_search",
+      "exclusivity_estimate": 0.7,
+      "notes": "组织/基础设施映射类:AS→机构/设施/IXP 众包库,免费公开 API;registry 无组织映射维度对应槽(caida_asorg 偏 AS→org 名,PeeringDB 更细)"
+    },
+    {
+      "name": "tor-nodes-list (maycon)",
+      "url": "https://github.com/maycon/tor-nodes-list",
+      "quote": "Automated hourly updates of Tor network exit nodes and guard nodes lists. This repository fetches real-time data from the official Tor Project API",
+      "evidence_ptr": "d2-shortlist-transcript.jsonl:call/call_669d894cb07e41be8999252d",
+      "source_channel": "web_search",
+      "exclusivity_estimate": null,
+      "notes": "隐私中继类:hourly JSON/txt 双格式;上游仍是 Onionoo,属衍生回声,不推荐独立接入(列为透明记录)"
+    }
+  ]
+}

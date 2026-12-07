@@ -1,0 +1,101 @@
+{
+  "round_id": "2026-12-05-0500-discover",
+  "generated_at": "2026-12-05T05:01:16.821Z",
+  "env": {
+    "OPS_PIPELINE_BUDGET_CNY": 0.05,
+    "OPS_DISCOVER_MAX_MODEL_CALLS": 30,
+    "OPS_DISCOVER_WALL_CLOCK_S": 3600,
+    "OPS_DISCOVER_SPEND_CAP_CNY": 5,
+    "OPS_PIPELINE_MONTHLY_CAP_CNY": 20,
+    "OPS_DISCOVER_WEB_SEARCH_PER_ROUND": 6,
+    "OPS_DISCOVER_WEB_READ_PER_ROUND": 8,
+    "OPS_DISCOVER_RSS_PARSE_PER_ROUND": 6
+  },
+  "readings": {
+    "usage": {
+      "input": 8943,
+      "output": 1680,
+      "totalTokens": 32703,
+      "cost": 0.00284385
+    },
+    "model_calls": 1,
+    "wall_s": 64,
+    "dup_top3": [
+      {
+        "tool": "web_search",
+        "key": "76623798ee7e2fc9",
+        "count": 1
+      },
+      {
+        "tool": "web_search",
+        "key": "8544e8f776835f2e",
+        "count": 1
+      },
+      {
+        "tool": "web_search",
+        "key": "49201fbff36c89be",
+        "count": 1
+      }
+    ],
+    "monthly": {
+      "ok": true,
+      "projected": 0.08288479,
+      "month": "2026-12",
+      "spend": 0.03288479,
+      "counted": 19,
+      "skipped": 2,
+      "est": 0.05,
+      "cap": 20
+    },
+    "breaker": {
+      "file": "/app/data/ops/breaker.json",
+      "threshold": 3,
+      "cooldown_s": 21600,
+      "channels": {
+        "fetch_url": {
+          "state": "closed",
+          "consec": 0,
+          "opened_at": null
+        },
+        "gh_search": {
+          "state": "closed",
+          "consec": 0,
+          "opened_at": null
+        },
+        "rss_parse": {
+          "state": "closed",
+          "consec": 0,
+          "opened_at": null
+        },
+        "web_read": {
+          "state": "closed",
+          "consec": 0,
+          "opened_at": null
+        },
+        "web_search": {
+          "state": "closed",
+          "consec": 0,
+          "opened_at": null
+        }
+      }
+    },
+    "discover_channels": {
+      "channels": {
+        "web_search": {
+          "calls": 6,
+          "ok": 4,
+          "failed": 2,
+          "blocked": 0
+        },
+        "web_read": {
+          "calls": 5,
+          "ok": 5,
+          "failed": 0,
+          "blocked": 0
+        }
+      },
+      "calls_total": 11,
+      "blocked_total": 0
+    }
+  }
+}

@@ -1,0 +1,75 @@
+{
+  "round_id": "2026-12-05-0500-discover",
+  "records": [
+    {
+      "stage": "SCAN",
+      "name": "G_SCAN",
+      "pass": true,
+      "reason": "候选宇宙 84 条(registry 73+needs 11,web=session);行形状+指针自洽哨全过",
+      "dur_ms": 2,
+      "inputs": [
+        "d1-scan.json"
+      ]
+    },
+    {
+      "stage": "SHORTLIST",
+      "name": "G_SHORTLIST",
+      "pass": true,
+      "reason": "结构化候选 5 条;span 逐字回引全过(#208 T2)",
+      "dur_ms": 3,
+      "inputs": [
+        "d2-shortlist.json",
+        "d1-scan.json",
+        "(d2-shortlist-transcript.jsonl)"
+      ]
+    },
+    {
+      "stage": "MEASURE",
+      "name": "G_MEASURE",
+      "pass": true,
+      "reason": "测量 5 行(uncertainty hold 1);存在性+排他率宿主复算全符(#208 T2)",
+      "dur_ms": 1,
+      "inputs": [
+        "d3-measure.json",
+        "d2-shortlist.json",
+        "d1-scan.json",
+        "(d2-shortlist-transcript.jsonl)"
+      ]
+    },
+    {
+      "stage": "ENQUEUE",
+      "name": "G_ENQUEUE",
+      "pass": true,
+      "reason": "入队 3/FLAG 2/skipped 0;门槛=排他率≥0.25(常量);⊆shortlist∩measure 合格面+穷尽哨过(#208 T2;FLAG 面 #358)",
+      "dur_ms": 3,
+      "inputs": [
+        "d4-enqueue.json",
+        "d2-shortlist.json",
+        "d3-measure.json",
+        "(queue.md #139)"
+      ]
+    },
+    {
+      "stage": "RETRO",
+      "name": "G_RETRO",
+      "pass": true,
+      "reason": "发现轮 retro 计数面过(scan=84/shortlist=5/hold=1/enqueue=3);台账行读回(pipeline-discover);sandbox rc=0",
+      "dur_ms": 1,
+      "inputs": [
+        "retro/2026-12-05-0500-discover.json",
+        "(ledger)"
+      ]
+    },
+    {
+      "stage": "CLOSE",
+      "name": "G_CLOSE",
+      "pass": true,
+      "reason": "信封单行 JSON 落 stdout 末行(782 字节,6 stages)",
+      "dur_ms": 1,
+      "inputs": [
+        "(stdout 轮次信封)",
+        "09-budget.json"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "hypotheses": [
+    {
+      "hid": "hyp-example-feed-404",
+      "signal_id": "https://example-feed.invalid/lists/feed.txt",
+      "one_line": "429 疑限流,退避重探可证伪",
+      "verdict": "uncertain"
+    }
+  ],
+  "digest": "一条筛后信号待深验"
+}

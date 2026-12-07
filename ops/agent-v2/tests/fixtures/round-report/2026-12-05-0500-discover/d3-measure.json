@@ -1,0 +1,150 @@
+{
+  "round_id": "2026-12-05-0500-discover",
+  "generated_at": "2026-12-05T05:01:13.606Z",
+  "results": [
+    {
+      "candidate": "team_cymru_fullbogons",
+      "name": "Team Cymru Fullbogons",
+      "evidence_local_ok": true,
+      "url_read_ok": true,
+      "url_read_code": null,
+      "control_executable": true,
+      "status": "measured",
+      "uncertainty_reason": null,
+      "exclusivity_estimate": 0.9
+    },
+    {
+      "candidate": "onionoo_tor_metrics",
+      "name": "Onionoo (Tor Metrics)",
+      "evidence_local_ok": true,
+      "url_read_ok": true,
+      "url_read_code": null,
+      "control_executable": true,
+      "status": "measured",
+      "uncertainty_reason": null,
+      "exclusivity_estimate": 0.3
+    },
+    {
+      "candidate": "tor_bulk_exit_list",
+      "name": "Tor Bulk Exit List",
+      "evidence_local_ok": true,
+      "url_read_ok": true,
+      "url_read_code": null,
+      "control_executable": true,
+      "status": "measured",
+      "uncertainty_reason": null,
+      "exclusivity_estimate": 0.2
+    },
+    {
+      "candidate": "peeringdb_api",
+      "name": "PeeringDB API",
+      "evidence_local_ok": true,
+      "url_read_ok": true,
+      "url_read_code": null,
+      "control_executable": true,
+      "status": "measured",
+      "uncertainty_reason": null,
+      "exclusivity_estimate": 0.7
+    },
+    {
+      "candidate": "tor_nodes_list_maycon",
+      "name": "tor-nodes-list (maycon)",
+      "evidence_local_ok": true,
+      "url_read_ok": true,
+      "url_read_code": null,
+      "control_executable": true,
+      "status": "uncertainty",
+      "uncertainty_reason": "排他率缺 SHORTLIST 估值(测量面无改估权,勿虚构)",
+      "exclusivity_estimate": null
+    }
+  ],
+  "n": 5,
+  "hold_n": 1,
+  "tool_seeds": [
+    {
+      "call_id": "measure-1",
+      "tool": "web_read",
+      "sc": {
+        "ok": true,
+        "url": "https://www.team-cymru.com/bogon-reference-http",
+        "title": "https://match.adsrvr.org/track/cmf/google",
+        "content": "Final URL: https://match.adsrvr.org/track/cmf/google?g_uuid=&gdpr=0&gdpr_consent=&ttd_tdid=932741e0-658f-4ddd-8291-f0d2e17bbb9a&google_gid=CAESEB2PFODkNjULC44EqxvoeUA&google_cver=1\n\nMarkdown Content:\nA 1x1 image, likely be a tacker probe",
+        "chars_n": 237,
+        "truncated": false,
+        "trace": {
+          "channel": "r.jina.ai",
+          "status": 200
+        }
+      },
+      "text": "读 https://www.team-cymru.com/bogon-reference-http → 200;title=https://match.adsrvr.org/track/cmf/google;chars=237\nFinal URL: https://match.adsrvr.org/track/cmf/google?g_uuid=&gdpr=0&gdpr_consent=&ttd_tdid=932741e0-658f-4ddd-8291-f0d2e17bbb9a&google_gid=CAESEB2PFODkNjULC44EqxvoeUA&google_cver=1\n\nMarkdown Content:\nA 1x1 image, likely be a tacker probe"
+    },
+    {
+      "call_id": "measure-2",
+      "tool": "web_read",
+      "sc": {
+        "ok": true,
+        "url": "https://metrics.torproject.org/onionoo.html",
+        "title": "Sources – Tor Metrics",
+        "content": "[](https://metrics.torproject.org/onionoo.html#top)\n\n[](https://metrics.torproject.org/onionoo.html)\n\n- [x] \n\nToggle navigation [![Image 1: Tor Metrics](https://metrics.torproject.org/images/tor-metrics-white.png)](https://metrics.torproject.org/)\n\n*   Metrics\n*   [Home](https://metrics.torproject.org/)\n*   [Users](https://metrics.torproject.org/userstats-relay-country.html)\n*   [Servers](https://metrics.torproject.org/networksize.html)\n*   [Traffic](https://metrics.torproject.org/bandwidth.html)\n*   [Performance](https://metrics.torproject.org/torperf.html)\n*   [Onion Services](https://metrics.torproject.org/hidserv-dir-onions-seen.html)\n*   [Applications](https://metrics.torproject.org/webstats-tb.html)\n*   More\n*   [News](https://metrics.torproject.org/news.html)\n*   [Sources](https://metrics.torproject.org/sources.html)\n*   [Services](https://metrics.torproject.org/services.html)\n*   [Development](https://metrics.torproject.org/development.html)\n*   [Research](https://metrics.torproject.org/research.html)\n*   [About](https://metrics.torproject.org/about.html)\n\n[![Image 2: Tor Metrics](https://metrics.torproject.org/images/tor-metrics-white@2x.png)](https://metrics.torproject.org/)\n\n*   [Home](https://metrics.torproject.org/)\n*   [Users](https://metrics.torproject.org/userstats-relay-country.html)\n*   [Servers](https://metrics.torproject.org/networksize.html)\n*   [Traffic](https://metrics.torproject.org/bandwidth.html)\n*   [Performance](https://metrics.torproject.org/torperf.html)\n*   [Onion Services](https://metrics.torproject.org/hidserv-dir-onions-seen.html)\n*   [Applications](https://metrics.torproject.org/webstats-tb.html)\n\n*   [Home](https://metrics.torproject.org/)\n*   [Sources](https://metrics.torproject.org/sources.html)\n*   Onionoo\n\n  \n  \n\n## Onionoo\n\nOnionoo is a web-based protocol to learn about currently running Tor relays and bridges. Onionoo itself was not designed as a service for human beings—at least not directly. Onionoo provides the data for other applications and websites which in turn present Tor network status information to humans.\n\n[View Protocol Versions](https://metrics.torproject.org/onionoo.html#versions)[View Examples](https://metrics.torproject.org/onionoo.html#examples)\n\n  \n  \n[](https://metrics.torproject.org/onionoo.html)\n# The Tor network status protocol [#](https://metrics.torproject.org/onionoo.html#protocol)\n\n[](https://metrics.torproject.org/onionoo.html)  \n\n## General [#](https://metrics.torproject.org/onionoo.html#general)\n\nThe Onionoo service is designed as a RESTful web service. Onionoo clients send HTTP GET requests to the Onionoo server which responds with JSON-formatted replies. Onionoo clients and their developers should follow a few rules:\n\n  \n[](https://metrics.torproject.org/onionoo.html)\n### Compression [#](https://metrics.torproject.org/onionoo.html#compression)\n\nClients should include an **\"Accept-Encoding: gzip\"** header in their requests and handle gzip-compressed responses. Only requests starting at a certain size will be compressed by the server.\n\n  \n[](https://metrics.torproject.org/onionoo.html)\n### Caching [#](https://metrics.torproject.org/onionoo.html#caching)\n\nClients should make use of the **\"Last-Modified\"** header of responses and include that timestamp in a **\"If-Modified-Since\"** header of subsequent requests.\n\n  \n[](https://metrics.torproject.org/onionoo.html)\n### Response codes [#](https://metrics.torproject.org/onionoo.html#codes)\n\nClients should handle response codes by distinguishing between client and server errors, and if there's a problem, informing their users about the kind of problem. The following response codes are used:\n\n*   [](https://metrics.torproject.org/onionoo.html)**200 OK**[#](https://metrics.torproject.org/onionoo.html#codes_200)\nThe request was processed successfully.\n\n*   [](https://metrics.torproject.org/onionoo.html)**304 Not Modified**[#](https://metrics.torproject.org/onionoo.html#codes_304)\nServer data has not changed since the",
+        "chars_n": 4000,
+        "truncated": true,
+        "trace": {
+          "channel": "r.jina.ai",
+          "status": 200
+        }
+      },
+      "text": "读 https://metrics.torproject.org/onionoo.html → 200;title=Sources – Tor Metrics;chars=4000(截断)\n[](https://metrics.torproject.org/onionoo.html#top)\n\n[](https://metrics.torproject.org/onionoo.html)\n\n- [x] \n\nToggle navigation [![Image 1: Tor Metrics](https://metrics.torproject.org/images/tor-metrics-white.png)](https://metrics.torproject.org/)\n\n*   Metrics\n*   [Home](https://metrics.torproject.org/)\n*   [Users](https://metrics.torproject.org/userstats-relay-country.html)\n*   [Servers](https://metrics.torproject.org/networksize.html)\n*   [Traffic](https://metrics.torproject.org/bandwidth.html)\n*   [Performance](https://metrics.torproject.org/torperf.html)\n*   [Onion Services](https://metrics.torproject.org/hidserv-dir-onions-seen.html)\n*   [Applications](https://metrics.torproject.org/webstats-tb.html)\n*   More\n*   [News](https://metrics.torproject.org/news.html)\n*   [Sources](https://metrics.torproject.org/sources.html)\n*   [Services](https://metrics.torproject.org/services.html)\n*   [Development](https://metrics.torproject.org/development.html)\n*   [Research](https://metrics.torproject.org/research.html)\n*   [About](https://metrics.torproject.org/about.html)\n\n[![Image 2: Tor Metrics](https://metrics.torproject.org/images/tor-metrics-white@2x.png)](https://metrics.torproject.org/)\n\n*   [Home](https://metrics.torproject.org/)\n*   [Users](https://metrics.torproject.org/userstats-relay-country.html)\n*   [Servers](https://metrics.torproject.org/networksize.html)\n*   [Traffic](https://metrics.torproject.org/bandwidth.html)\n*   [Performance](https://metrics.torproject.org/torperf.html)\n*   [Onion Services](https://metrics.torproject.org/hidserv-dir-onions-seen.html)\n*   [Applications](https://metrics.torproject.org/webstats-tb.html)\n\n*   [Home](https://metrics.torproject.org/)\n*   [Sources](https://metrics.torproject.org/sources.html)\n*   Onionoo\n\n  \n  \n\n## Onionoo\n\nOnionoo is a web-based protocol to learn about currently running Tor relays and bridges. Onionoo itself was not designed as a service for human beings—at least not directly. Onionoo provides the data for other applications and websites which in turn present Tor network status information to humans.\n\n[View Protocol Versions](https://metrics.torproject.org/onionoo.html#versions)[View Examples](https://metrics.torproject.org/onionoo.html#examples)\n\n  \n  \n[](https://metrics.torproject.org/onionoo.html)\n# The Tor network status protocol [#](https://metrics.torproject.org/onionoo.html#protocol)\n\n[](https://metrics.torproject.org/onionoo.html)  \n\n## General [#](https://metrics.torproject.org/onionoo.html#general)\n\nThe Onionoo service is designed as a RESTful web service. Onionoo clients send HTTP GET requests to the Onionoo server which responds with JSON-formatted replies. Onionoo clients and their developers should follow a few rules:\n\n  \n[](https://metrics.torproject.org/onionoo.html)\n### Compression [#](https://metrics.torproject.org/onionoo.html#compression)\n\nClients should include an **\"Accept-Encoding: gzip\"** header in their requests and handle gzip-compressed responses. Only requests starting at a certain size will be compressed by the server.\n\n  \n[](https://metrics.torproject.org/onionoo.html)\n### Caching [#](https://metrics.torproject.org/onionoo.html#caching)\n\nClients should make use of the **\"Last-Modified\"** header of responses and include that timestamp in a **\"If-Modified-Since\"** header of subsequent requests.\n\n  \n[](https://metrics.torproject.org/onionoo.html)\n### Response codes [#](https://metrics.torproject.org/onionoo.html#codes)\n\nClients should handle response codes by distinguishing between client and server errors, and if there's a problem, informing their users about the kind of problem. The following response codes are used:\n\n*   [](https://metrics.torproject.org/onionoo.html)**200 OK**[#](https://metrics.torproject.org/onionoo.html#codes_200)\nThe request was processed successfully.\n\n*   [](https://metrics.torproject.org/onionoo.html)**304 Not Modified**[#](https://metrics.torproject.org/onionoo.html#codes_304)\nServer data has not changed since the"
+    },
+    {
+      "call_id": "measure-3",
+      "tool": "web_read",
+      "sc": {
+        "ok": true,
+        "url": "https://check.torproject.org/api/bulk",
+        "title": "Bulk Tor Exit Exporter",
+        "content": "![Image 1](https://check.torproject.org/torcheck/img/tor-on.png)\n\n#### Welcome to the Tor Bulk Exit List exporting tool.\n\nIf you are a service provider and you wish to build a list of possible Tor nodes that might contact one of your servers, enter that single server address below. Giving you the whole list means you can query the list privately, rather than telling us your users' IP addresses. This list allows you to have a nearly real time authoritative source for Tor exits that allow contacting your server on port 80. We don't log the IP address that queries for a given list. If you'd like, you're free to run your own copy of this program. It's Free Software and can be downloaded from the [git repository](https://gitlab.torproject.org/tpo/network-health/metrics/tor-check).\n\nGet the current list of [exit addresses](https://check.torproject.org/exit-addresses) outputted by TorDNSEL. Past data can be obtained from the [CollecTor service](https://collector.torproject.org/).\n\nThe Tor Project is a US 501(c)(3) non-profit dedicated to the research, development, and education of online anonymity and privacy. [Learn More »](https://www.torproject.org/about/history/)",
+        "chars_n": 1178,
+        "truncated": false,
+        "trace": {
+          "channel": "r.jina.ai",
+          "status": 200
+        }
+      },
+      "text": "读 https://check.torproject.org/api/bulk → 200;title=Bulk Tor Exit Exporter;chars=1178\n![Image 1](https://check.torproject.org/torcheck/img/tor-on.png)\n\n#### Welcome to the Tor Bulk Exit List exporting tool.\n\nIf you are a service provider and you wish to build a list of possible Tor nodes that might contact one of your servers, enter that single server address below. Giving you the whole list means you can query the list privately, rather than telling us your users' IP addresses. This list allows you to have a nearly real time authoritative source for Tor exits that allow contacting your server on port 80. We don't log the IP address that queries for a given list. If you'd like, you're free to run your own copy of this program. It's Free Software and can be downloaded from the [git repository](https://gitlab.torproject.org/tpo/network-health/metrics/tor-check).\n\nGet the current list of [exit addresses](https://check.torproject.org/exit-addresses) outputted by TorDNSEL. Past data can be obtained from the [CollecTor service](https://collector.torproject.org/).\n\nThe Tor Project is a US 501(c)(3) non-profit dedicated to the research, development, and education of online anonymity and privacy. [Learn More »](https://www.torproject.org/about/history/)"
+    },
+    {
+      "call_id": "measure-4",
+      "tool": "web_read",
+      "sc": {
+        "ok": true,
+        "url": "https://www.peeringdb.com/api/",
+        "title": null,
+        "content": "{\"data\": [{\"fac\": \"https://www.peeringdb.com/api/fac\", \"carrier\": \"https://www.peeringdb.com/api/carrier\", \"carrierfac\": \"https://www.peeringdb.com/api/carrierfac\", \"ix\": \"https://www.peeringdb.com/api/ix\", \"ixfac\": \"https://www.peeringdb.com/api/ixfac\", \"ixlan\": \"https://www.peeringdb.com/api/ixlan\", \"ixpfx\": \"https://www.peeringdb.com/api/ixpfx\", \"net\": \"https://www.peeringdb.com/api/net\", \"poc\": \"https://www.peeringdb.com/api/poc\", \"netfac\": \"https://www.peeringdb.com/api/netfac\", \"netixlan\": \"https://www.peeringdb.com/api/netixlan\", \"org\": \"https://www.peeringdb.com/api/org\", \"campus\": \"https://www.peeringdb.com/api/campus\", \"as_set\": \"https://www.peeringdb.com/api/as_set\"}], \"meta\": {}}",
+        "chars_n": 700,
+        "truncated": false,
+        "trace": {
+          "channel": "r.jina.ai",
+          "status": 200
+        }
+      },
+      "text": "读 https://www.peeringdb.com/api/ → 200;title=(无);chars=700\n{\"data\": [{\"fac\": \"https://www.peeringdb.com/api/fac\", \"carrier\": \"https://www.peeringdb.com/api/carrier\", \"carrierfac\": \"https://www.peeringdb.com/api/carrierfac\", \"ix\": \"https://www.peeringdb.com/api/ix\", \"ixfac\": \"https://www.peeringdb.com/api/ixfac\", \"ixlan\": \"https://www.peeringdb.com/api/ixlan\", \"ixpfx\": \"https://www.peeringdb.com/api/ixpfx\", \"net\": \"https://www.peeringdb.com/api/net\", \"poc\": \"https://www.peeringdb.com/api/poc\", \"netfac\": \"https://www.peeringdb.com/api/netfac\", \"netixlan\": \"https://www.peeringdb.com/api/netixlan\", \"org\": \"https://www.peeringdb.com/api/org\", \"campus\": \"https://www.peeringdb.com/api/campus\", \"as_set\": \"https://www.peeringdb.com/api/as_set\"}], \"meta\": {}}"
+    },
+    {
+      "call_id": "measure-5",
+      "tool": "web_read",
+      "sc": {
+        "ok": true,
+        "url": "https://github.com/maycon/tor-nodes-list",
+        "title": "GitHub - maycon/tor-nodes-list: Tor Nodes List",
+        "content": "[![Image 1: Update Tor Nodes List](https://github.com/maycon/tor-nodes-list/actions/workflows/tor-nodes.yml/badge.svg)](https://github.com/maycon/tor-nodes-list/actions/workflows/tor-nodes.yml)\n\nAutomated hourly updates of Tor network exit nodes and guard nodes lists. This repository fetches real-time data from the official Tor Project API and generates both JSON and plain text formats for easy integration.\n\n## 📊 What's Inside\n\n[](https://github.com/maycon/tor-nodes-list#-whats-inside)\nThis repository automatically maintains up-to-date lists of:\n\n*   **Exit Nodes** - Relays that allow traffic to exit the Tor network\n*   **Guard Nodes** - Entry relays that serve as the first hop in Tor circuits\n\n## 🤖 How It Works\n\n[](https://github.com/maycon/tor-nodes-list#-how-it-works)\nA GitHub Actions workflow runs **every hour** (at minute 0) and:\n\n1.   📥 Fetches live relay data from [Onionoo API](https://onionoo.torproject.org/)\n2.   🔍 Filters for running relays with Exit and Guard flags\n3.   📝 Generates multiple output formats (JSON + plain text)\n4.   📊 Compiles network statistics\n5.   💾 Commits changes automatically if data has updated\n\n## 📁 Generated Files\n\n[](https://github.com/maycon/tor-nodes-list#-generated-files)\n| File | Description | Format |\n| --- | --- | --- |\n| `exit-nodes.json` | Complete exit nodes with metadata | JSON |\n| `exit-nodes.txt` | Exit node IP addresses only | Plain text |\n| `guard-nodes.json` | Complete guard nodes with metadata | JSON |\n| `guard-nodes.txt` | Guard node IP addresses only | Plain text |\n| `stats.txt` | Network statistics summary | Plain text |\n\n### JSON Structure\n\n[](https://github.com/maycon/tor-nodes-list#json-structure)\nEach node entry includes:\n\n{\n  \"fingerprint\": \"ABCD1234...\",\n  \"nickname\": \"NodeNickname\",\n  \"address\": \"1.2.3.4:9001\",\n  \"flags\": [\"Exit\", \"Fast\", \"Guard\", \"Running\", \"Stable\", \"Valid\"],\n  \"country\": \"us\",\n  \"is_exit\": true,\n  \"is_guard\": false\n}\n\n## 🚀 Quick Start\n\n[](https://github.com/maycon/tor-nodes-list#-quick-start)\n### Using the Lists\n\n[](https://github.com/maycon/tor-nodes-list#using-the-lists)\n\n# Clone the repository\ngit clone https://github.com/maycon/tor-nodes-list.git\ncd tor-nodes-list\n\n# View statistics\ncat stats.txt\n\n# View exit node IPs\ncat exit-nodes.txt\n\n# View guard nodes with full details\ncat guard-nodes.json | jq '.[0:5]'  # First 5 entries\n\n# Count nodes\nwc -l exit-nodes.txt\nwc -l guard-nodes.txt\n\n### Direct Download (without cloning)\n\n[](https://github.com/maycon/tor-nodes-list#direct-download-without-cloning)\n\n# Download exit nodes list\ncurl -O https://raw.githubusercontent.com/maycon/tor-nodes-list/main/exit-nodes.txt\n\n# Download with wget\nwget https://raw.githubusercontent.com/maycon/tor-nodes-list/main/guard-nodes.json\n\n## 📂 Repository Structure\n\n[](https://github.com/maycon/tor-nodes-list#-repository-structure)\n\n```\ntor-nodes-list/\n├── .github/\n│   └── workflows/\n│       └── tor-nodes.yml        # Hourly update workflow\n├── .gitignore                   # Ignore temp files\n├── README.md                    # This file\n├── test-locally.sh              # Local testing script\n├── exit-nodes.json              # ⚙️ Auto-generated\n├── exit-nodes.txt               # ⚙️ Auto-generated\n├── guard-nodes.json             # ⚙️ Auto-generated\n├── guard-nodes.txt              # ⚙️ Auto-generated\n└── stats.txt                    # ⚙️ Auto-generated\n```\n\n## 🔧 Use Cases\n\n[](https://github.com/maycon/tor-nodes-list#-use-cases)\n### Block Tor Exit Nodes (Firewall/WAF)\n\n[](https://github.com/maycon/tor-nodes-list#block-tor-exit-nodes-firewallwaf)\n\n# Generate iptables rules\nwhile read ip; do\n  echo \"iptables -A INPUT -s $ip -j DROP\"\ndone < exit-nodes.txt\n\n### Threat Intelligence Integration\n\n[](https://github.com/maycon/tor-nodes-list#threat-intelligence-integration)\n\nimport json\n\nwith open('exit-nodes.json', 'r') as f:\n    nodes = json.load(f)\n\nexit_ips = [node['address'].split(':')[0] for node in nodes]\nprint(f\"Loaded {len(exit_ips)} Tor exit IPs\")\n\n### Log Anal",
+        "chars_n": 4000,
+        "truncated": true,
+        "trace": {
+          "channel": "r.jina.ai",
+          "status": 200
+        }
+      },
+      "text": "读 https://github.com/maycon/tor-nodes-list → 200;title=GitHub - maycon/tor-nodes-list: Tor Nodes List;chars=4000(截断)\n[![Image 1: Update Tor Nodes List](https://github.com/maycon/tor-nodes-list/actions/workflows/tor-nodes.yml/badge.svg)](https://github.com/maycon/tor-nodes-list/actions/workflows/tor-nodes.yml)\n\nAutomated hourly updates of Tor network exit nodes and guard nodes lists. This repository fetches real-time data from the official Tor Project API and generates both JSON and plain text formats for easy integration.\n\n## 📊 What's Inside\n\n[](https://github.com/maycon/tor-nodes-list#-whats-inside)\nThis repository automatically maintains up-to-date lists of:\n\n*   **Exit Nodes** - Relays that allow traffic to exit the Tor network\n*   **Guard Nodes** - Entry relays that serve as the first hop in Tor circuits\n\n## 🤖 How It Works\n\n[](https://github.com/maycon/tor-nodes-list#-how-it-works)\nA GitHub Actions workflow runs **every hour** (at minute 0) and:\n\n1.   📥 Fetches live relay data from [Onionoo API](https://onionoo.torproject.org/)\n2.   🔍 Filters for running relays with Exit and Guard flags\n3.   📝 Generates multiple output formats (JSON + plain text)\n4.   📊 Compiles network statistics\n5.   💾 Commits changes automatically if data has updated\n\n## 📁 Generated Files\n\n[](https://github.com/maycon/tor-nodes-list#-generated-files)\n| File | Description | Format |\n| --- | --- | --- |\n| `exit-nodes.json` | Complete exit nodes with metadata | JSON |\n| `exit-nodes.txt` | Exit node IP addresses only | Plain text |\n| `guard-nodes.json` | Complete guard nodes with metadata | JSON |\n| `guard-nodes.txt` | Guard node IP addresses only | Plain text |\n| `stats.txt` | Network statistics summary | Plain text |\n\n### JSON Structure\n\n[](https://github.com/maycon/tor-nodes-list#json-structure)\nEach node entry includes:\n\n{\n  \"fingerprint\": \"ABCD1234...\",\n  \"nickname\": \"NodeNickname\",\n  \"address\": \"1.2.3.4:9001\",\n  \"flags\": [\"Exit\", \"Fast\", \"Guard\", \"Running\", \"Stable\", \"Valid\"],\n  \"country\": \"us\",\n  \"is_exit\": true,\n  \"is_guard\": false\n}\n\n## 🚀 Quick Start\n\n[](https://github.com/maycon/tor-nodes-list#-quick-start)\n### Using the Lists\n\n[](https://github.com/maycon/tor-nodes-list#using-the-lists)\n\n# Clone the repository\ngit clone https://github.com/maycon/tor-nodes-list.git\ncd tor-nodes-list\n\n# View statistics\ncat stats.txt\n\n# View exit node IPs\ncat exit-nodes.txt\n\n# View guard nodes with full details\ncat guard-nodes.json | jq '.[0:5]'  # First 5 entries\n\n# Count nodes\nwc -l exit-nodes.txt\nwc -l guard-nodes.txt\n\n### Direct Download (without cloning)\n\n[](https://github.com/maycon/tor-nodes-list#direct-download-without-cloning)\n\n# Download exit nodes list\ncurl -O https://raw.githubusercontent.com/maycon/tor-nodes-list/main/exit-nodes.txt\n\n# Download with wget\nwget https://raw.githubusercontent.com/maycon/tor-nodes-list/main/guard-nodes.json\n\n## 📂 Repository Structure\n\n[](https://github.com/maycon/tor-nodes-list#-repository-structure)\n\n```\ntor-nodes-list/\n├── .github/\n│   └── workflows/\n│       └── tor-nodes.yml        # Hourly update workflow\n├── .gitignore                   # Ignore temp files\n├── README.md                    # This file\n├── test-locally.sh              # Local testing script\n├── exit-nodes.json              # ⚙️ Auto-generated\n├── exit-nodes.txt               # ⚙️ Auto-generated\n├── guard-nodes.json             # ⚙️ Auto-generated\n├── guard-nodes.txt              # ⚙️ Auto-generated\n└── stats.txt                    # ⚙️ Auto-generated\n```\n\n## 🔧 Use Cases\n\n[](https://github.com/maycon/tor-nodes-list#-use-cases)\n### Block Tor Exit Nodes (Firewall/WAF)\n\n[](https://github.com/maycon/tor-nodes-list#block-tor-exit-nodes-firewallwaf)\n\n# Generate iptables rules\nwhile read ip; do\n  echo \"iptables -A INPUT -s $ip -j DROP\"\ndone < exit-nodes.txt\n\n### Threat Intelligence Integration\n\n[](https://github.com/maycon/tor-nodes-list#threat-intelligence-integration)\n\nimport json\n\nwith open('exit-nodes.json', 'r') as f:\n    nodes = json.load(f)\n\nexit_ips = [node['address'].split(':')[0] for node in nodes]\nprint(f\"Loaded {len(exit_ips)} Tor exit IPs\")\n\n### Log Anal"
+    }
+  ]
+}

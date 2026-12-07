@@ -1,0 +1,12 @@
+{
+  "verdicts": [],
+  "degraded": [],
+  "golden_track": [
+    {
+      "hid": "golden-track-canned",
+      "verdict": "unresolved",
+      "evidence": [],
+      "one_line": "URL 为占位符且预算为0,无法设计可区分探针,如实交人。"
+    }
+  ]
+}

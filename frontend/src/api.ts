@@ -813,6 +813,8 @@ export interface OpsPackageInfo {
   name: string;
   size: number;
   modified: string; // ISO-UTC
+  /** 首行 `# ` 后文本(档案页第 1 步);旧格式包 = null(行里不显结论,不编) */
+  headline?: string | null;
 }
 
 export async function listOpsPackages(): Promise<OpsPackageInfo[]> {

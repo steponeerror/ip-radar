@@ -1,0 +1,44 @@
+{
+  "round_id": "2026-12-05-0500-discover",
+  "generated_at": "2026-12-05T05:01:13.613Z",
+  "gate_exclusivity": 0.25,
+  "enqueued": [
+    {
+      "candidate": "team_cymru_fullbogons",
+      "name": "Team Cymru Fullbogons",
+      "reasons": []
+    },
+    {
+      "candidate": "onionoo_tor_metrics",
+      "name": "Onionoo (Tor Metrics)",
+      "reasons": []
+    },
+    {
+      "candidate": "peeringdb_api",
+      "name": "PeeringDB API",
+      "reasons": []
+    }
+  ],
+  "skipped": [],
+  "flagged": [
+    {
+      "candidate": "tor_bulk_exit_list",
+      "name": "Tor Bulk Exit List",
+      "reasons": [
+        "exclusivity"
+      ],
+      "exclusivity_estimate": 0.2
+    },
+    {
+      "candidate": "tor_nodes_list_maycon",
+      "name": "tor-nodes-list (maycon)",
+      "reasons": [
+        "exclusivity"
+      ],
+      "exclusivity_estimate": null
+    }
+  ],
+  "n_enqueued": 3,
+  "n_skipped": 0,
+  "n_flagged": 2
+}
