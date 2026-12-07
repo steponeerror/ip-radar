@@ -38,6 +38,13 @@ export const ARCHIVE_VIEWS = ["ledger", "precedents"] as const;
 export type ArchiveView = (typeof ARCHIVE_VIEWS)[number];
 const VIEW_LEGAL: readonly string[] = ARCHIVE_VIEWS;
 
+// 历史执行筛选 chips(档案页第 2 步·T4,裁决 3:闭集五个;「其他记录」是
+// 表尾开关不进地址栏)。all = 缺省不写参数(规范形不带默许值);只对
+// tab=ops & sub=archive & view=ledger 有意义。
+export const LEDGER_FILTERS = ["all", "health", "discover", "failed", "breaker"] as const;
+export type LedgerFilter = (typeof LEDGER_FILTERS)[number];
+const LEDGER_FILTER_LEGAL: readonly string[] = LEDGER_FILTERS;
+
 export interface AdminRoute {
   tab: AdminTabId;
   /** 该页合法子页;null = 缺省(页面自取第一项)。 */
@@ -48,6 +55,8 @@ export interface AdminRoute {
   report: string | null;
   /** 档案视图(只对 tab=ops & sub=archive 有意义;null = 报告,规范形不写参数)。 */
   view: ArchiveView | null;
+  /** 历史执行筛选(只对 view=ledger 有意义;null = 全部,规范形不写参数)。 */
+  filter: LedgerFilter | null;
 }
 
 export function parseAdminUrl(search: string, hash: string): AdminRoute {
@@ -76,7 +85,12 @@ export function parseAdminUrl(search: string, hash: string): AdminRoute {
     tab === "ops" && sub === "archive" && rawView != null && (VIEW_LEGAL as readonly string[]).includes(rawView)
       ? (rawView as ArchiveView)
       : null;
-  return { tab, sub, anchor, report, view };
+  const rawFilter = params.get("filter");
+  const filter: LedgerFilter | null =
+    view === "ledger" && rawFilter != null && (LEDGER_FILTER_LEGAL as readonly string[]).includes(rawFilter) && rawFilter !== "all"
+      ? (rawFilter as LedgerFilter)
+      : null;
+  return { tab, sub, anchor, report, view, filter };
 }
 
 // 规范形(设计稿 §A 3):sources 缺省不带 tab;合法 sub 原样保留;非法值
@@ -90,13 +104,15 @@ function canonicalUrl(r: AdminRoute): string {
   if (r.report != null) params.set("report", r.report);
   // 档案视图(#961 第 1 条):缺省「报告」不写参数,历史执行/判例写 view=
   if (r.view != null) params.set("view", r.view);
+  // 历史执行筛选(T4):缺省「全部」不写参数
+  if (r.filter != null) params.set("filter", r.filter);
   const search = params.toString();
   return `${window.location.pathname}${search ? `?${search}` : ""}${r.anchor ? `#${r.anchor}` : ""}`;
 }
 
 function sameRoute(a: AdminRoute, b: AdminRoute): boolean {
   // report/view 入比较(popstate 后报告名或视图变了要真换内容,不能当同路由吞掉)
-  return a.tab === b.tab && a.sub === b.sub && a.anchor === b.anchor && a.report === b.report && a.view === b.view;
+  return a.tab === b.tab && a.sub === b.sub && a.anchor === b.anchor && a.report === b.report && a.view === b.view && a.filter === b.filter;
 }
 
 export function useAdminRoute() {
@@ -129,8 +145,8 @@ export function useAdminRoute() {
   // 合法集——合法集管的是「地址栏解析」(parseAdminUrl);写出超集(① 的
   // ops=settings 过渡子页)由挂载 / popstate 的规范形改写兜住。pushState 不
   // 自动滚,锚点滚动归供应商页自持(§A 6,PR② 落地)。
-  const goTo = useCallback((tab: AdminTabId, sub?: string, anchor?: string, report?: string | null, view?: ArchiveView | null) => {
-    const next: AdminRoute = { tab, sub: sub ?? null, anchor: anchor ?? null, report: report ?? null, view: view ?? null };
+  const goTo = useCallback((tab: AdminTabId, sub?: string, anchor?: string, report?: string | null, view?: ArchiveView | null, filter?: LedgerFilter | null) => {
+    const next: AdminRoute = { tab, sub: sub ?? null, anchor: anchor ?? null, report: report ?? null, view: view ?? null, filter: filter ?? null };
     const url = canonicalUrl(next);
     // 同地址不 pushState(评审 P2-2):重复点当前 tab / 当前子页不堆历史;
     // setRoute 照旧(updater 返回 prev 时不重渲染)

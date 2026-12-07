@@ -5,7 +5,8 @@ import {
   startOpsRound,
   listOpsPackages,
   readOpsPackage,
-  readOpsLedger,
+  readOpsLedgerRecords,
+  readOpsRoundsSummary,
   listOpsPrecedents,
   readOpsPrecedent,
   postOpsRuling,
@@ -68,11 +69,25 @@ describe("api ops functions (P4, #136)", () => {
     expect(fetchMock().mock.calls[0][0]).toBe("/api/ops/packages/2026-10-20-discover-1030.md");
   });
 
-  it("readOpsLedger GETs /api/ops/ledger and returns text", async () => {
-    fetchMock().mockResolvedValue({ ok: true, json: async () => ({ text: "| 日期 |\n" }) });
-    const r = await readOpsLedger();
-    expect(r).toBe("| 日期 |\n");
-    expect(fetchMock().mock.calls[0][0]).toBe("/api/ops/ledger");
+  it("readOpsLedgerRecords GETs /api/ops/ledger/records and returns the overview", async () => {
+    fetchMock().mockResolvedValue({
+      ok: true,
+      json: async () => ({ records: [], other_records: [], fold_groups: [], aggregates: {}, n: 0 }),
+    });
+    const r = await readOpsLedgerRecords();
+    expect(r.n).toBe(0);
+    expect(fetchMock().mock.calls[0][0]).toBe("/api/ops/ledger/records");
+  });
+
+  it("readOpsRoundsSummary GETs /api/ops/rounds/summary?ids= joined by comma", async () => {
+    fetchMock().mockResolvedValue({
+      ok: true,
+      json: async () => ({ rounds: { "2026-12-05-1900-health": { steps_s: 61.3, has_budget: true } } }),
+    });
+    const ids = ["2026-12-05-1900-health", "2026-12-05-0500-discover"];
+    const r = await readOpsRoundsSummary(ids);
+    expect(r["2026-12-05-1900-health"].steps_s).toBe(61.3);
+    expect(fetchMock().mock.calls[0][0]).toBe(`/api/ops/rounds/summary?ids=${encodeURIComponent(ids.join(","))}`);
   });
 
   it("listOpsPrecedents GETs all / with kws query param encoded", async () => {

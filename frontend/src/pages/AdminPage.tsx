@@ -1,7 +1,7 @@
 import { useCallback, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { useI18n } from "../i18n";
 import { useAdminSession, type LoginOutcome } from "../admin/AdminSession";
-import { useAdminRoute, type AdminTabId, type ArchiveView } from "../admin/useAdminRoute";
+import { useAdminRoute, type AdminTabId, type ArchiveView, type LedgerFilter } from "../admin/useAdminRoute";
 import { TaskProvider } from "../tasks/TaskProvider";
 import { useTasks } from "../tasks/useTasks";
 import { BatchPanel } from "../admin/BatchPanel";
@@ -63,13 +63,17 @@ function AdminShell({ user, onLogout, onUnauthorized }: {
   const { t } = useI18n();
   const { tasks, batch } = useTasks();
   // 地址栏即路由(#815 PR①):tab/sub/anchor/goTo 全归 hook,本地 tab state 拆除
-  const { tab, sub, anchor, report, view, goTo } = useAdminRoute();
+  const { tab, sub, anchor, report, view, filter, goTo } = useAdminRoute();
   const goOps = useCallback((id: string) => goTo("ops", id), [goTo]);
   // 档案报告深链(档案页第 1 步):打开/返回都写地址栏,刷新可回;view 保留
-  // (#961 修批第 1 条:返回报告列表清 report 参数保留 view)
-  const goOpsReport = useCallback((name: string | null) => goTo("ops", "archive", undefined, name, view), [goTo, view]);
+  // (#961 修批第 1 条:返回报告列表清 report 参数保留 view);filter 同携
+  // (修批 S-11:从报告返回后历史执行筛选不再掉回「全部」)
+  const goOpsReport = useCallback((name: string | null) => goTo("ops", "archive", undefined, name, view, filter), [goTo, view, filter]);
   // 档案视图切换(#961 修批第 1 条):选中进地址栏(?view=;null = 报告,清参数)
   const goOpsView = useCallback((v: string | null) => goTo("ops", "archive", undefined, undefined, (v as ArchiveView | null)), [goTo]);
+  // 历史执行筛选(T4):chips 选中进地址栏(?filter=;null = 全部不写参数);
+  // 只对 view=ledger 有意义,切筛选时 view 恒写 ledger(筛选只在历史执行)
+  const goOpsLedgerFilter = useCallback((f: string | null) => goTo("ops", "archive", undefined, undefined, "ledger", (f as LedgerFilter | null)), [goTo]);
   const goSettings = useCallback((id: string) => goTo("settings", id), [goTo]);
   // 票 #142:ops 轮在飞(任务链 running)→ ops nav tab 红点;不看运营页
   // 也能知道 agent 在跑(轮次可观察性入口,驾驶舱面的壳层信号灯)。
@@ -178,7 +182,7 @@ function AdminShell({ user, onLogout, onUnauthorized }: {
         {/* 第四 tab 运营(P4):轮次触发/待审条目四键审阅/历史/规则/报告,分级自动化(ADR 0006;集外仅立项)。
             #815 PR①:子页接地址栏(sub/onSubChange),子页导航换共用 SubNav */}
         {tab === "ops" && (
-          <div {...panelProps("ops")}><OpsPage sub={sub} report={report} view={view} onSubChange={goOps} onReportChange={goOpsReport} onViewChange={goOpsView} onUnauthorized={onUnauthorized} /></div>
+          <div {...panelProps("ops")}><OpsPage sub={sub} report={report} view={view} filter={filter} onSubChange={goOps} onReportChange={goOpsReport} onViewChange={goOpsView} onFilterChange={goOpsLedgerFilter} onUnauthorized={onUnauthorized} /></div>
         )}
         {/* 第五 tab 设置(#815 PR②):供应商/模型/通知三张子页;anchor = #pid 锚点
             (模型页「去供应商页填」跨页跳转),goTo 原样透传(带 anchor 参数) */}
