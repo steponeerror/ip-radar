@@ -285,6 +285,21 @@ class TestNamingAuthority:
         assert miss.value == "N/A"
         assert miss.confidence == 0
 
+    def test_org_name_tie_rir_abuse_wins_by_source_name(self, monkeypatch):
+        """org_name 双证人平局(评审 P2-1:rir_abuse/rir_org 均 r=0.85,
+        NamingAuthority 字段上第一对同可靠性证人):平局按源名排序
+        rir_abuse 胜(排序键 (-reliability, source)),conf = 85,
+        证人归因顺序 [rir_abuse, rir_org]——今天已显示的组织名一个不变。"""
+        monkeypatch.setattr(_merge, "SOURCE_RELIABILITY",
+                            {"rir_abuse": 0.85, "rir_org": 0.85})
+        monkeypatch.setattr(_merge, "AUTHORITATIVE_SOURCES", {})
+        na = NamingAuthority(field="org_name")
+        result = na.merge(
+            {"rir_abuse": "A", "rir_org": "B"}, {"country": {}, "ip": "1.2.3.4"})
+        assert result.value == "A"
+        assert result.confidence == 85
+        assert [a.source for a in result.sources] == ["rir_abuse", "rir_org"]
+
     def test_abuse_contact_context_whitelist_passthrough(self, monkeypatch):
         """登记声明下挂行(abuse-context 批,2026-10-18):单证人时
         context_fields 白名单键自 witness extra 透传(登记声明,非融合,

@@ -7,7 +7,7 @@ export const CSV_HEADER =
   "reporter_total,verdict_conflict,corroborated,malware_names,top_reliability," +
   "ip_range,error," +
   "is_proxy,proxy_subtype,is_hosting,is_tor,is_vpn,carrier,service,service_provider," +
-  "city,first_seen,last_seen,as_domain,detail_families\n";
+  "city,first_seen,last_seen,as_domain,detail_families,org_name\n";
 
 export function aggregateThreatDepth(r: LookupResult) {
   const cas = Object.values(r.classifications);
@@ -125,6 +125,8 @@ export function buildCsvRow(r: LookupResult): string {
     csvEscape(depth.last_seen),
     csvEscape(assetVal(r, "as_domain")),
     csvEscape(depth.detail_families.join("|")),   // 详情增量票 4 新列:归一词元,| 分隔
+    // 注册组织名末列(#949 票 3,❓3):rir_abuse/rir_org 双证人融合后的胜出值
+    csvEscape(confVal(r.org_name?.value ?? "", r.org_name?.confidence ?? 0)),
   ].join(",");
 }
 
