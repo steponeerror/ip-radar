@@ -1,0 +1,100 @@
+{
+  "schema": 1,
+  "round_id": "2026-10-24-0553-health",
+  "type": "health",
+  "pipeline_mode": "pipeline",
+  "status": "done",
+  "stage": "CLOSE",
+  "stages": [
+    {
+      "name": "PROBE",
+      "status": "done",
+      "attempts": 1,
+      "dur_ms": 21748,
+      "usage": null
+    },
+    {
+      "name": "VERIFY",
+      "status": "done",
+      "attempts": 1,
+      "dur_ms": 37,
+      "usage": null
+    },
+    {
+      "name": "TRIAGE",
+      "status": "done",
+      "attempts": 1,
+      "dur_ms": 4531,
+      "usage": {
+        "input": 894,
+        "output": 131,
+        "totalTokens": 1025,
+        "cost": 0.0001996
+      }
+    },
+    {
+      "name": "DISPATCH",
+      "status": "done",
+      "attempts": 1,
+      "dur_ms": 9,
+      "usage": null
+    },
+    {
+      "name": "DEEP",
+      "status": "done",
+      "attempts": 1,
+      "dur_ms": 14566,
+      "usage": {
+        "input": 1812,
+        "output": 139,
+        "totalTokens": 5087,
+        "cost": 0.00043537999999999997
+      }
+    },
+    {
+      "name": "ITEMIZE",
+      "status": "done",
+      "attempts": 1,
+      "dur_ms": 7,
+      "usage": null
+    },
+    {
+      "name": "SYNTH",
+      "status": "done",
+      "attempts": 2,
+      "dur_ms": 22233,
+      "usage": {
+        "input": 6064,
+        "output": 1193,
+        "totalTokens": 13273,
+        "cost": 0.00168658
+      }
+    },
+    {
+      "name": "RETRO",
+      "status": "done",
+      "attempts": 1,
+      "dur_ms": 42,
+      "usage": null
+    },
+    {
+      "name": "CLOSE",
+      "status": "done",
+      "attempts": 1,
+      "dur_ms": 16,
+      "usage": null
+    }
+  ],
+  "budget_cny": 0.05,
+  "fixtures_dir": "/app/ops/agent/fixtures/pipeline",
+  "model_face": "real",
+  "prompt_hashes": {
+    "TRIAGE": "3fe6d7184ca4517f",
+    "DEEP:https://www.peeringdb.com/api/ixlan": "473e34600b140e23",
+    "SYNTH": "51c68c50c42e43e3"
+  },
+  "started_at": "2026-10-24T05:53:09.345Z",
+  "updated_at": "2026-10-24T05:54:12.552Z",
+  "resume_count": 0,
+  "replay_of": null
+}

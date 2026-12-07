@@ -11,8 +11,10 @@
 """
 
 import io
+import json
 import re
 import zipfile
+from collections import OrderedDict
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Sequence
@@ -283,6 +285,259 @@ def list_precedents() -> list[str]:
     names = (p.name for p in (_ops_store.ops_root() / "precedents").glob("*.md")
              if not p.name.startswith("_"))
     return sorted(names, reverse=True)
+
+
+# ── 聚合 / 折叠 / 其他记录 / 轮次汇总(档案页历史执行 T2;设计
+# ledger-design.md §2.2/§2.3,裁决 1/2/3/4)────────────────────────────
+
+# 「其他记录」行类(裁决 3:内存峰值 + 早期直跑,表尾开关,缺省不进 records,
+# 不进 N;system_note / unknown 不在此列——它们缺省视图仍显示,宁少算不藏证据)。
+OTHER_RECORD_KINDS = frozenset({"memory_peak", "legacy_direct"})
+
+
+def split_other_records(records: list[dict]) -> tuple[list[dict], list[dict]]:
+    """记录 → (主表记录, 其他记录)(裁决 3;两表相加 = 全部记录,零丢弃)。"""
+    main = [r for r in records if r["kind"] not in OTHER_RECORD_KINDS]
+    other = [r for r in records if r["kind"] in OTHER_RECORD_KINDS]
+    return main, other
+
+
+def fold_spawn_failures(
+    records: list[dict],
+) -> tuple[list[dict], set[int]]:
+    """启动失败行按「同日 + 同轮型」折叠,组内 ≥2 才折(裁决 2;设计 §2.2)。
+
+    返回 (fold_groups, folded_line_nos):组元素 {date, round_type, count,
+    line_nos, codes};codes = error_code 计数(无码行归 "" 键,不猜码)。
+    键不放错误码:同日「基础设施 2 + 模型 1」折一行「失败 3 次」才贴所有者
+    原话(设计 §2.2 反面已裁)。first/last 时间不出海:启动失败行只有日期列
+    (天粒度,lib.sh date +%F),组内时刻不可得,给值即编造;前端点开逐条
+    取 line_nos 对应原文。round_failed 永不进折叠(每条都是真轮次)。
+    """
+    buckets: dict[tuple[str, str], list[dict]] = {}
+    for r in records:
+        if r["kind"] == "spawn_failed":
+            buckets.setdefault((r["date"], r["round_type"]), []).append(r)
+    fold_groups: list[dict] = []
+    folded: set[int] = set()
+    for (day, round_type), rows in buckets.items():
+        if len(rows) < 2:
+            continue  # 单条不折,照旧单独一行
+        codes: dict[str, int] = {}
+        for r in rows:
+            codes[r["error_code"]] = codes.get(r["error_code"], 0) + 1
+        fold_groups.append({
+            "date": day, "round_type": round_type, "count": len(rows),
+            "line_nos": [r["line_no"] for r in rows], "codes": codes,
+        })
+        folded.update(r["line_no"] for r in rows)
+    return fold_groups, folded
+
+
+def _aggregate_scope(entries: list[dict]) -> dict:
+    """一组记录 → 一个聚合块(按月 / 按天 / 总计同形;设计 §2.2 + 任务书
+    「失败数按错误码」)。成本只加 usage.cost 有值的行,没值不计也不当 0
+    (无证据即无话);cost_missing_rows = 无 usage/cost 的行数(与 ops 月度
+    准入 monthSpendOfLedgerText 的 skipped 同口径:全部台账行,不只轮次行;
+    样本对账 118)。usage_totals 同律:逐段(in/out/total)有值才加,全无
+    = None。cost_other = 早期直跑等其他记录行的成本(样本 7 行 0.01081001
+    也在总账 0.23369700 里——设计稿「成功 + 失败 = 总计」只在无其他记录
+    成本时成立,差额单独出海不混进两项)。"""
+    ok_by_type: dict[str, int] = {}
+    failed_by_code: dict[str, int] = {}
+    spawn_by_code: dict[str, int] = {}
+    cancelled = breaker_events = cost_missing = 0
+    cost_ok = cost_failed = cost_other = None
+    u_in: int | None = None
+    u_out: int | None = None
+    u_total: int | None = None
+    for r in entries:
+        kind = r["kind"]
+        if kind == "round_ok":
+            rt = r["round_type"]
+            ok_by_type[rt] = ok_by_type.get(rt, 0) + 1
+        elif kind == "round_failed":
+            ec = r["error_code"]
+            failed_by_code[ec] = failed_by_code.get(ec, 0) + 1
+        elif kind == "spawn_failed":
+            ec = r["error_code"]
+            spawn_by_code[ec] = spawn_by_code.get(ec, 0) + 1
+        elif kind == "cancelled":
+            cancelled += 1
+        elif kind == "breaker":
+            breaker_events += 1
+        usage = r["usage"]
+        if usage:
+            cost = usage.get("cost")
+            if cost:
+                value = float(cost)
+                if kind == "round_ok":
+                    cost_ok = (cost_ok or 0.0) + value
+                elif kind == "round_failed":
+                    cost_failed = (cost_failed or 0.0) + value
+                else:
+                    cost_other = (cost_other or 0.0) + value
+            for seg in ("in", "out", "total"):
+                token = usage.get(seg)
+                if not token:
+                    continue
+                if seg == "in":
+                    u_in = (u_in or 0) + int(token)
+                elif seg == "out":
+                    u_out = (u_out or 0) + int(token)
+                else:
+                    u_total = (u_total or 0) + int(token)
+        else:
+            cost_missing += 1
+    return {
+        "ok_by_type": dict(sorted(ok_by_type.items())),
+        "failed_by_code": dict(sorted(failed_by_code.items())),
+        "spawn_failed_by_code": dict(sorted(spawn_by_code.items())),
+        "cancelled": cancelled,
+        "breaker_events": breaker_events,
+        "cost_ok": round(cost_ok, 8) if cost_ok is not None else None,
+        "cost_failed": round(cost_failed, 8) if cost_failed is not None else None,
+        "cost_other": round(cost_other, 8) if cost_other is not None else None,
+        "cost_total": round((cost_ok or 0.0) + (cost_failed or 0.0)
+                            + (cost_other or 0.0), 8)
+        if cost_ok is not None or cost_failed is not None or cost_other is not None
+        else None,
+        "cost_missing_rows": cost_missing,
+        "usage_totals": {"in": u_in, "out": u_out, "total": u_total},
+    }
+
+
+def aggregate_ledger_records(records: list[dict]) -> dict:
+    """全部记录 → {by_month, by_day, total}(设计 §2.2;范围 = 全部台账行,
+    含其他记录的成本与缺失计数——和 monthSpendOfLedgerText 同一口径,
+    测试用样本对账:total 成本 0.23369700 = 该函数样本读数)。月份/日期键
+    排序出海(确定性)。"""
+    by_month: dict[str, list[dict]] = {}
+    by_day: dict[str, list[dict]] = {}
+    for r in records:
+        by_month.setdefault(r["date"][:7], []).append(r)
+        by_day.setdefault(r["date"], []).append(r)
+    return {
+        "by_month": {m: _aggregate_scope(rows)
+                     for m, rows in sorted(by_month.items())},
+        "by_day": {d: _aggregate_scope(rows)
+                   for d, rows in sorted(by_day.items())},
+        "total": _aggregate_scope(records),
+    }
+
+
+def ledger_overview(text: str) -> dict:
+    """台账全文 → /api/ops/ledger/records 响应体(T2 填实;设计 §2.1/§2.2)。
+
+    records = 主表记录(不含其他记录;被折明细仍在内——fold_groups.line_nos
+    指进 records 取原文,前端收行/展开用);n = 缺省筛选行数(裁决 4:=
+    主表行 − 被折明细 + 折叠行;样本 = 167 − 26 + 7 = 148)。
+    """
+    records = parse_ledger_records(text)
+    main, other = split_other_records(records)
+    fold_groups, folded = fold_spawn_failures(main)
+    return {
+        "records": main,
+        "other_records": other,
+        "fold_groups": fold_groups,
+        "aggregates": aggregate_ledger_records(records),
+        "n": len(main) - len(folded) + len(fold_groups),
+    }
+
+
+# ── 轮次汇总(设计 §2.3:按请求 ID 批读 rounds/<ID>/ 两文件 + mtime 缓存)──
+
+_ROUND_SUMMARY_MAX_IDS = 100  # 一屏行数量级;批量按请求 ID 读,不一次读全部
+_ROUND_SUMMARY_CACHE_CAP = 500  # 进程内 mtime 缓存 LRU 上限(设计 §2.3)
+# 已收尾轮次两文件不再变:稳态每轮只读一次;在飞轮 mtime 变 → 换键重读。
+_round_summary_cache: OrderedDict[tuple, dict] = OrderedDict()
+
+
+def parse_round_summary_ids(raw: str) -> list[str]:
+    """ids 查询串 → 校验过的轮次 ID 列表(形状正则防路径穿越;设计 §2.3)。
+
+    空 / 超 100 / 任一 ID 形状不符 = ValueError(路由转 422,不静默截断)。
+    """
+    ids = [s.strip() for s in raw.split(",") if s.strip()]
+    if not ids or len(ids) > _ROUND_SUMMARY_MAX_IDS:
+        raise ValueError(
+            f"ids 数量须 1..{_ROUND_SUMMARY_MAX_IDS},得到 {len(ids)}")
+    for rid in ids:
+        if not _ROUND_ID_RE.match(rid):
+            raise ValueError(f"轮次 ID 形状非法: {rid!r}")
+    return ids
+
+
+def _read_json_if_exists(path: Path):
+    """JSON 文件读;缺文件 / 坏 JSON = None(缺证据不给值,不编不 404)。"""
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, ValueError):
+        return None
+
+
+def round_summary(round_id: str) -> dict:
+    """单轮汇总(设计 §2.3 形):state.json 各步 dur_ms 之和 = steps_s
+    (裁决 1,与报告 round-report.mjs 同口径);09-budget.json readings 取
+    wall_s / model_calls / usage.cost。缺目录 / 缺文件 / 坏 JSON → 对应键
+    None + has_budget=false(stages 是名字串的轮(如 discover 镜像)无
+    dur_ms 证据,steps_s = None 不编 0)。进程内 mtime 缓存:key 含文件路径
+    (测试换数据根不串)+ 两文件 mtime_ns;命中即 LRU 提权,超帽淘汰最旧。
+    """
+    state_path = _ops_store.ops_root() / "rounds" / round_id / "state.json"
+    budget_path = state_path.parent / "09-budget.json"
+    mtimes = []
+    for p in (state_path, budget_path):
+        try:
+            mtimes.append(p.stat().st_mtime_ns)
+        except OSError:
+            mtimes.append(None)
+    key = (str(state_path), *mtimes)
+    hit = _round_summary_cache.get(key)
+    if hit is not None:
+        _round_summary_cache.move_to_end(key)
+        return hit
+    summary: dict = {
+        "steps_s": None, "wall_s": None, "model_calls": None, "cost": None,
+        "status": None, "stage": None, "error_code": None,
+        "started_at": None, "updated_at": None, "has_budget": False,
+    }
+    state = _read_json_if_exists(state_path)
+    if isinstance(state, dict):
+        total_ms = 0
+        has_dur = False
+        for stage in state.get("stages") or []:
+            if isinstance(stage, dict) \
+                    and isinstance(stage.get("dur_ms"), (int, float)):
+                total_ms += stage["dur_ms"]
+                has_dur = True
+        if has_dur:
+            summary["steps_s"] = round(total_ms / 1000, 3)
+        summary["status"] = state.get("status")
+        summary["stage"] = state.get("stage")
+        summary["error_code"] = state.get("error_code")
+        summary["started_at"] = state.get("started_at")
+        summary["updated_at"] = state.get("updated_at")
+    budget = _read_json_if_exists(budget_path)
+    if isinstance(budget, dict):
+        summary["has_budget"] = True
+        readings = budget.get("readings")
+        if isinstance(readings, dict):
+            summary["wall_s"] = readings.get("wall_s")
+            summary["model_calls"] = readings.get("model_calls")
+            usage = readings.get("usage")
+            if isinstance(usage, dict):
+                summary["cost"] = usage.get("cost")
+    _round_summary_cache[key] = summary
+    while len(_round_summary_cache) > _ROUND_SUMMARY_CACHE_CAP:
+        _round_summary_cache.popitem(last=False)
+    return summary
+
+
+def rounds_summary(ids: list[str]) -> dict[str, dict]:
+    """批量:逐 ID round_summary;目录不存在的 ID 回全 None 项(非 404,
+    设计 §2.3);键 = 轮次 ID,前端按 ID 取数。"""
+    return {rid: round_summary(rid) for rid in ids}
 
 
 def read_precedent(name: str) -> str:

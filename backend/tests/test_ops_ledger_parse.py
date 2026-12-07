@@ -337,22 +337,37 @@ def test_records_route_shape(ops_env, client_as_admin):
     r = client_as_admin.get("/api/ops/ledger/records")
     assert r.status_code == 200
     body = r.json()
-    assert len(body["records"]) == 2
-    assert body["fold_groups"] == []  # T2 填,先空集在形
-    assert body["aggregates"] == {}
+    # 其他记录(内存峰值)不进 records,进 other_records(裁决 3);主表 1 行轮次
+    assert len(body["records"]) == 1
+    assert len(body["other_records"]) == 1
+    assert body["other_records"][0]["kind"] == "memory_peak"
+    assert body["fold_groups"] == []  # 无启动失败行,零折叠
+    agg = body["aggregates"]
+    assert agg["total"]["ok_by_type"] == {"health": 1}
+    assert agg["total"]["cost_total"] == 0.01
+    assert agg["total"]["cost_missing_rows"] == 1  # 内存峰值行无 cost,计缺失
+    assert body["n"] == 1  # 裁决 4:缺省行数不含其他记录
     ok = body["records"][0]
     assert set(ok) >= {"line_no", "raw", "date", "kind", "event", "round_type",
                        "round_id", "start_hhmm", "model_label", "usage",
                        "note_raw", "error_code", "channel", "breaker_code",
                        "consec", "threshold", "malformed", "extra_note"}
     assert ok["kind"] == "round_ok"
-    assert body["records"][1]["kind"] == "memory_peak"
 
 
 def test_records_route_empty_tree(ops_env, client_as_admin):
     r = client_as_admin.get("/api/ops/ledger/records")
     assert r.status_code == 200
-    assert r.json() == {"records": [], "fold_groups": [], "aggregates": {}}
+    body = r.json()
+    assert body["records"] == []
+    assert body["other_records"] == []
+    assert body["fold_groups"] == []
+    assert body["n"] == 0
+    # 空台账聚合:零值与 null 如实(无证据不给 cost 值,不当 0)
+    total = body["aggregates"]["total"]
+    assert total["ok_by_type"] == {}
+    assert total["cost_total"] is None
+    assert total["usage_totals"] == {"in": None, "out": None, "total": None}
 
 
 def test_add_tag_literal_pinned_from_source(sample_text):

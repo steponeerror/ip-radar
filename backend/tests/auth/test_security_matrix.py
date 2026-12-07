@@ -60,6 +60,7 @@ FROZEN = {
     ("GET", "/api/ops/packages/{name}"): "admin",
     ("GET", "/api/ops/ledger"): "admin",
     ("GET", "/api/ops/ledger/records"): "admin",  # 档案页历史执行 T1:台账结构化读面
+    ("GET", "/api/ops/rounds/summary"): "admin",  # 档案页历史执行 T2:轮次汇总(mtime 缓存)
     ("GET", "/api/ops/precedents"): "admin",
     ("GET", "/api/ops/precedents/{name}"): "admin",
     ("GET", "/api/ops/precedents/export.zip"): "admin",
