@@ -316,23 +316,23 @@ API_ROUTES = {  # 键 = /api 后的路径段(与 handle_api 的 path 口径一�
     # 与 OpsPage.test.tsx 样本断言同源口径;耗时列走 /ops/rounds/summary 第二批。
     "/ops/ledger/records": {
         "records": [
-            {"line_no": 1, "raw": "| 2026-12-05 | 2026-12-05-1900-health | pipeline-real | in=8765 out=689 total=9454 cost=0.00165925 | tools=13 |",
-             "date": "2026-12-05", "kind": "round_ok", "event": "round_ok", "round_type": "health",
-             "round_id": "2026-12-05-1900-health", "start_hhmm": "1900", "model_label": "pipeline-real",
-             "usage": {"in": "8765", "out": "689", "total": "9454", "cost": "0.00165925"},
-             "note_raw": "tools=13", "error_code": "", "channel": "", "breaker_code": "",
-             "consec": None, "threshold": None, "malformed": False, "extra_note": ""},
-            {"line_no": 2, "raw": "| 2026-11-27 | 2026-11-27-0300-health | — | in=982 out=288 total=1270 cost=0.00029130 | pipeline-failed |",
+            {"line_no": 1, "raw": "| 2026-11-27 | 2026-11-27-0300-health | — | in=982 out=288 total=1270 cost=0.00029130 | pipeline-failed |",
              "date": "2026-11-27", "kind": "round_failed", "event": "round_failed", "round_type": "health",
              "round_id": "2026-11-27-0300-health", "start_hhmm": "0300", "model_label": "pipeline-real",
              "usage": {"in": "982", "out": "288", "total": "1270", "cost": "0.00029130"},
              "note_raw": "pipeline-failed:2026-11-27-0300-health error_code=model_face",
              "error_code": "model_face", "channel": "", "breaker_code": "",
              "consec": None, "threshold": None, "malformed": False, "extra_note": ""},
-            {"line_no": 3, "raw": "| 2026-12-02 | spawn error_code=budget_monthly |",
+            {"line_no": 2, "raw": "| 2026-12-02 | spawn error_code=budget_monthly |",
              "date": "2026-12-02", "kind": "spawn_failed", "event": "spawn_error", "round_type": "health",
              "round_id": "", "start_hhmm": "", "model_label": "—", "usage": None,
              "note_raw": "spawn error_code=budget_monthly", "error_code": "budget_monthly",
+             "channel": "", "breaker_code": "", "consec": None, "threshold": None,
+             "malformed": False, "extra_note": ""},
+            {"line_no": 3, "raw": "| 2026-12-02 | spawn error_code=infra |",
+             "date": "2026-12-02", "kind": "spawn_failed", "event": "spawn_error", "round_type": "health",
+             "round_id": "", "start_hhmm": "", "model_label": "—", "usage": None,
+             "note_raw": "spawn error_code=infra", "error_code": "infra",
              "channel": "", "breaker_code": "", "consec": None, "threshold": None,
              "malformed": False, "extra_note": ""},
             {"line_no": 4, "raw": "| 2026-12-02 | spawn error_code=infra |",
@@ -341,18 +341,18 @@ API_ROUTES = {  # 键 = /api 后的路径段(与 handle_api 的 path 口径一�
              "note_raw": "spawn error_code=infra", "error_code": "infra",
              "channel": "", "breaker_code": "", "consec": None, "threshold": None,
              "malformed": False, "extra_note": ""},
-            {"line_no": 5, "raw": "| 2026-12-02 | spawn error_code=infra |",
-             "date": "2026-12-02", "kind": "spawn_failed", "event": "spawn_error", "round_type": "health",
-             "round_id": "", "start_hhmm": "", "model_label": "—", "usage": None,
-             "note_raw": "spawn error_code=infra", "error_code": "infra",
-             "channel": "", "breaker_code": "", "consec": None, "threshold": None,
-             "malformed": False, "extra_note": ""},
-            {"line_no": 6, "raw": "| 2026-12-03 | breaker_opened channel=web_read code=channel_auth consec=3(OPS_BREAKER_THRESHOLD=3) |",
+            {"line_no": 5, "raw": "| 2026-12-03 | breaker_opened channel=web_read code=channel_auth consec=3(OPS_BREAKER_THRESHOLD=3) |",
              "date": "2026-12-03", "kind": "breaker", "event": "breaker_opened", "round_type": "",
              "round_id": "2026-12-03-0300-health", "start_hhmm": "", "model_label": "—", "usage": None,
              "note_raw": "breaker_opened channel=web_read code=channel_auth consec=3(OPS_BREAKER_THRESHOLD=3)",
              "error_code": "", "channel": "web_read", "breaker_code": "channel_auth",
              "consec": 3, "threshold": 3, "malformed": False, "extra_note": ""},
+            {"line_no": 6, "raw": "| 2026-12-05 | 2026-12-05-1900-health | pipeline-real | in=8765 out=689 total=9454 cost=0.00165925 | tools=13 |",
+             "date": "2026-12-05", "kind": "round_ok", "event": "round_ok", "round_type": "health",
+             "round_id": "2026-12-05-1900-health", "start_hhmm": "1900", "model_label": "pipeline-real",
+             "usage": {"in": "8765", "out": "689", "total": "9454", "cost": "0.00165925"},
+             "note_raw": "tools=13", "error_code": "", "channel": "", "breaker_code": "",
+             "consec": None, "threshold": None, "malformed": False, "extra_note": ""},
         ],
         "other_records": [
             {"line_no": 7, "raw": "| 2026-12-04 | mem_peak rss=1.2GB |",
@@ -364,7 +364,7 @@ API_ROUTES = {  # 键 = /api 后的路径段(与 handle_api 的 path 口径一�
         ],
         "fold_groups": [
             {"date": "2026-12-02", "round_type": "health", "count": 3,
-             "line_nos": [3, 4, 5], "codes": {"budget_monthly": 1, "infra": 2}},
+             "line_nos": [2, 3, 4], "codes": {"budget_monthly": 1, "infra": 2}},
         ],
         "aggregates": {
             "by_month": {"2026-12": {
@@ -385,13 +385,12 @@ API_ROUTES = {  # 键 = /api 后的路径段(与 handle_api 的 path 口径一�
         },
         "n": 6,
     },
-    "/ops/rounds/summary": {
+    "/ops/rounds/summary": {"rounds": {
         "2026-12-05-1900-health": {
             "steps_s": 61.3, "wall_s": 79.5, "model_calls": 12, "cost": 0.00165925,
             "status": "done", "stage": None, "error_code": None,
             "started_at": "2026-12-05T19:00:20+00:00", "updated_at": "2026-12-05T19:01:39+00:00",
-            "has_budget": True},
-    },
+            "has_budget": True}}},
 }
 
 # 与 backend/ipdb/_stream.py 事件面同形:start/row/done(api.ts readStream 消费)
