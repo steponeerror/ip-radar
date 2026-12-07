@@ -9,7 +9,7 @@ import {
 } from "../api";
 import { opsErrorText } from "./opsErrorText";
 import { relTime } from "./opsTable";
-import { nameInfo, reportStatus, headlineConclusion } from "./opsReport";
+import { nameInfo, reportStatus, headlineConclusion, headlineTier, legacyStatus } from "./opsReport";
 import { SectionHead } from "./OpsSectionHead";
 import { useArrivalNow } from "./useArrivalNow";
 
@@ -318,7 +318,13 @@ export default function OpsPackagesSection({ onUnauthorized, roundTick, detailNa
                 {pkgs.map((p) => {
                   const rt = relTime(p.modified, now);
                   const info = nameInfo(p.name);
-                  const concl = headlineConclusion(p);
+                  // 行里一句(#961 跟进):存量旧标题 = 翻译句(legacyStatus);
+                  // 新格式(headline 自带档位词)读 headlineConclusion 的 why;
+                  // 都读不出 = 原标题原文(不编);title 恒原标题(G-04)
+                  const legacy = headlineTier(p.headline ?? null) == null
+                    ? legacyStatus(p.headline ?? null, p.tier_hint ?? p.conclusion ?? null)
+                    : null;
+                  const concl = legacy?.note ?? headlineConclusion(p) ?? p.headline ?? null;
                   const kb = (p.size / 1024).toFixed(1);
                   const typeCn = info.type === "health" ? t("ops.pkgs.typeHealth") : info.type === "discover" ? t("ops.pkgs.typeDiscover") : null;
                   return (

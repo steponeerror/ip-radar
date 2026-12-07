@@ -34,17 +34,79 @@ export function nameInfo(name: string): NameInfo {
 // 「无信号/有信号」退役;#961 评审 P1-3 改法 A:门红/相位异常轮生成器标题直出
 // 「失败」档,列表/详情/筛选同词同色):failed(标题含 failed 或「失败」档) >
 // 三档(标题「— <档>。」首词,档 = 不用管/看一眼/要你裁/失败) > 旧格式(无
-// headline) > 推不出(unknown,只进「全部」,显 —;旧标题口径推不出三档,不编)──
+// headline)> 存量旧标题翻译(#961 跟进 2026-12-07:legacyStatus,闭集归三档 + 失败)
+// > 推不出(unknown,只进「全部」,显 —;不编)──
 export type ReportStatus = "ignore" | "look" | "ruling" | "failed" | "old" | "unknown";
 
 export const TIER_TO_STATUS = { "不用管": "ignore", "看一眼": "look", "要你裁": "ruling", "失败": "failed" } as const;
 
-export function reportStatus(p: { name: string; headline?: string | null }): ReportStatus {
+// 新格式标题带档位词(round-report.mjs #741:「 — <档>。」);旧标题闭集见
+// legacyStatus。拆出来:reportStatus 与行内一句(OpsPackagesSection)共用
+// 「是不是新格式」判定,免得新格式报告被 legacy 分支误译。
+export function headlineTier(h: string | null): ReportStatus | null {
+  if (h == null) return null;
+  const m = / — (不用管|看一眼|要你裁|失败)。/.exec(h);
+  return m ? TIER_TO_STATUS[m[1] as keyof typeof TIER_TO_STATUS] : null;
+}
+
+// ── 存量报告状态翻译(#961 跟进 2026-12-07,brief-legacy-status.md 闭集):
+// 旧标题 → 三档 + 失败,附一句人话。报告文件一个字不改(证据);推导原料 =
+// 后端 tier_hint(结论行或分型读数原文),没有则标题「 — 」后半;推不出 =
+// unknown(不编,宁少算)。失败标记仅在无成功结论时生效(闭集第 7 条)。──
+export interface LegacyStatus { status: ReportStatus; note: string | null }
+
+export function legacyStatus(title: string | null, body: string | null): LegacyStatus {
+  // 标题自带「 — <材料>」形(2026-12-02+ 旧标题:健康轮/发现轮);后端原料优先
+  const titleBody = title != null && title.includes(" — ") ? title.slice(title.indexOf(" — ") + 3) : null;
+  const material = body ?? titleBody;
+  if (material != null) {
+    // 「全绿」锚到句首(P2-1 修批):分型读数原料里「金标巡检全绿」是子串,
+    // 不锚会把有幸存/锚不一致的轮误翻成不用管(评审反例 = 2026-11-23 形原料)
+    if (/(^|;)全绿[,，]/.test(material) || /无需动作|无事/.test(material)) return { status: "ignore", note: "这轮全绿,没有要你处理的事。" };
+    const surv = /幸存信号[:：]?\s*([1-9]\d*)/.exec(material);
+    if (surv) return { status: "look", note: `这轮有 ${surv[1]} 条新信号要看。` };
+    // 锚巡检不一致 / 假设 > 0 也是「看一眼」(P1-1 修批:判据与生成器
+    // conclusion3Tier 一致 nSurv>0||nHyp>0||nFail>0 → TIER_LOOK;漏翻会把
+    // 开了 needs-triage 工单的轮说成「没有要你处理的事」,违反哲学②)
+    const anchor = /锚巡检 finding[:：]?\s*([1-9]\d*)/.exec(material);
+    const hyp = /假设[:：]?\s*([1-9]\d*)/.exec(material);
+    if (anchor || hyp) {
+      let note = "";
+      if (anchor) note += `有 ${anchor[1]} 个金标地址的判定和预期不一致。`;
+      if (hyp) note += `有 ${hyp[1]} 条新假设。`;
+      return { status: "look", note };
+    }
+    const sup = /抑制信号[:：]?\s*(\d+)/.exec(material);
+    if (sup) return {
+      status: "ignore",
+      // 抑制-only 句与新格式行同口径(S-8 修批,2026-12-07 所有者定稿 spec §2 示范句)
+      note: Number(sup[1]) > 0
+        ? `这轮 ${sup[1]} 条信号都是老问题,已挂在处理中的工单里。`
+        : "这轮没有要你看的新信号。",
+    };
+    const enq = /入队[:：]?\s*(\d+)/.exec(material) ?? /enqueued=(\d+)/.exec(material);
+    if (enq) return Number(enq[1]) > 0
+      ? { status: "ruling", note: `这轮找到 ${enq[1]} 个值得加的数据源。` }
+      : { status: "ignore", note: "这轮没有找到值得加的数据源。" };
+  }
+  // 成功结论推不出:标题/原料含失败标记 → 失败(闭集第 7 条);再推不出 = unknown
+  if (/失败|门败|FAIL|failed/i.test(`${title ?? ""} ${material ?? ""}`)) return { status: "failed", note: null };
+  return { status: "unknown", note: null };
+}
+
+// 档位原料行名单(P1-3 修批 2026-12-07):与后端 `_TIER_MATERIAL_RE`
+// (backend/ipdb/_ops_read.py)同一份正则——opsReport.test.ts 读后端源文件钉
+// 字面一致(名单漂移 = 详情/列表两套词,spec §1.1 同词违例)。
+export const TIER_MATERIAL_RE = /幸存信号|抑制信号|假设[:：]|锚巡检|入队|enqueued|排队/;
+
+export function reportStatus(p: { name: string; headline?: string | null; conclusion?: string | null; tier_hint?: string | null }): ReportStatus {
   const h = p.headline ?? null;
   if (/failed/i.test(p.name) || (h != null && /failed/i.test(h))) return "failed";
   if (h == null) return "old"; // 无 `# ` 行 = 旧格式包(2026-10-23 前)
-  const m = / — (不用管|看一眼|要你裁|失败)。/.exec(h); // 新格式标题带档位词(round-report.mjs #741)
-  return m ? TIER_TO_STATUS[m[1] as keyof typeof TIER_TO_STATUS] : "unknown";
+  const tier = headlineTier(h);
+  if (tier) return tier;
+  // legacy 分支(#961 跟进):存量旧标题 → 三档 + 失败;推不出 = unknown(不编)
+  return legacyStatus(h, p.tier_hint ?? p.conclusion ?? null).status;
 }
 
 // ── 旧标题结论拆句(brief §B.1:按 `;` 与数字切「状态词+说明+数字要点」;
@@ -166,6 +228,42 @@ export const DISCOVER_GATE_EXPLAINERS: Record<string, GateExplainer> = {
     "The round result becomes one machine-readable record; spend, model calls, and wall clock are within limits.",
     "超限或记录写不出就不合格。", "Over-limit or unwritable record fails."),
 };
+
+// ── 失败档 why 人话化(S-1 修批 2026-12-07):生成器已改人话措辞
+// (round-report.mjs + failure-names.json);对**已落盘**旧措辞报告
+// (「有门红:<G_x>。」「相位异常:<X>。」「工件 … 缺席,判不了。」)前端补一层
+// 人话化——列表行(headlineConclusion)与详情头(parseReport)同句,列表/详情同词。
+// 门名 = 对照表 step 名(去括号),相位名 = PHASE_ZH;人话名单与 ops 侧
+// failure-names.json 同一份,opsReport.test.ts 钉(与前端 roster 测试同一名单)。
+const GATE_STEP_ZH: Record<string, string> = Object.fromEntries(
+  Object.entries({ ...HEALTH_GATE_EXPLAINERS, ...DISCOVER_GATE_EXPLAINERS }).map(
+    ([g, e]) => [g, e.step["zh-CN"].replace(/\(.*\)$/, "")],
+  ),
+);
+
+// 相位中文名(zh-CN 词条 ops.phase.* 的值;failure-names.json phases 同名单)
+const PHASE_ZH: Record<string, string> = {
+  PROBE: "探测", VERIFY: "核实", TRIAGE: "分诊", DISPATCH: "派发", DEEP: "深查",
+  ITEMIZE: "成条", SYNTH: "成文", CLOSE: "收口", ANCHOR_SWEEP: "锚巡检",
+  RETRO: "复盘", SAME_START_AUDIT: "转载检查", SCAN: "扫描", SHORTLIST: "挑选",
+  MEASURE: "测量", ENQUEUE: "入队", AUTO_EMIT: "自动开工单",
+};
+
+export function humanizeFailureConclusion(why: string): string {
+  const gm = /^有门红[:：](.+?)。$/.exec(why);
+  if (gm) {
+    const names = gm[1].split("、").map((n) => GATE_STEP_ZH[n] ?? n);
+    return `有 ${names.length} 道门没过(${names.join("、")})。`;
+  }
+  const pm = /^相位异常[:：](.+?)。$/.exec(why);
+  if (pm) {
+    const names = pm[1].split("、").map((n) => PHASE_ZH[n] ?? n);
+    return `有一段没跑完(${names.join("、")})。`;
+  }
+  const am = /^工件 (.+?) 缺席,判不了。$/.exec(why);
+  if (am) return `关键记录文件缺席(${am[1]}),这轮判不了。`;
+  return why; // 非失败档 why(或已是新措辞)原样
+}
 
 // ── 门行「人话数字」(#961 修批第 4 条,2026-12-07 所有者定稿):每门一个格式化
 // 函数,从 gates.json 的 reason 串解析;解析不出(或门无实测)返回 null → 页面
@@ -289,7 +387,8 @@ export interface ReportDoc {
   kind: "new" | "legacy" | "early";
   headline: string | null; // 首行 `# ` 文本
   tier: "不用管" | "看一眼" | "要你裁" | "失败" | null;
-  conclusion: string | null; // 人话结论句(新=为什么;旧=拆句;拆不出=原句)
+  conclusion: string | null; // 人话结论句(新=为什么;旧=legacyStatus 句或拆句;拆不出=原句)
+  tierHint: string | null; // 档位推导原料(P1-3 修批:与后端 _tier_hint 同口径,详情态同列表词)
   sections: Section[]; // 新格式正文人话段(自动处理/查了什么/没做的/成本等,文件序)
   steps: Step[]; // 相位表(旧格式正文才有;新格式相位沉原始记录)
   gates: GateRow[];
@@ -420,7 +519,7 @@ export function parseReport(text: string): ReportDoc {
     kind: rawIdx >= 0 ? "new"
       : sec("相位") || sec("门") ? "legacy" : "early",
     headline,
-    tier: null, conclusion: null,
+    tier: null, conclusion: null, tierHint: null,
     sections: [], steps: [], gates: [], readings: [],
     rawText: null, envelopeJson: null, usage: null, monthly: null, durationMs: null,
   };
@@ -432,7 +531,8 @@ export function parseReport(text: string): ReportDoc {
     if (m) {
       const first = m[1].split("。")[0];
       doc.tier = first === "不用管" || first === "看一眼" || first === "要你裁" || first === "失败" ? first : null;
-      doc.conclusion = m[2].trim() || null;
+      // 失败档 why 人话化(S-1 修批:已落盘旧措辞报告的前端补人话层)
+      doc.conclusion = m[2].trim() ? humanizeFailureConclusion(m[2].trim()) : null;
     }
   } else if (headline) {
     const i = headline.indexOf(" — ");
@@ -484,6 +584,12 @@ export function parseReport(text: string): ReportDoc {
     const cap = /(?:上限|帽) ¥([\d.]+)/.exec(adm); // #961 第 6 条:新格式「上限」,旧格式「帽」双认
     const month = /(\d{4}-\d{2})/.exec(adm);
     if (spend) doc.monthly = { month: month?.[1] ?? "", spend: spend[1], cap: cap?.[1] ?? "" };
+    // 档位推导原料(P1-3 修批):与后端 _tier_hint 同口径——正文第一个
+    // `**结论:` 行原文优先,缺则分型读数按 TIER_MATERIAL_RE 过滤分号拼接;
+    // 详情结论句改走 legacyStatus(list 行同一句),推不出保持拆句现值(宁少算)
+    const conclRaw = conclLine != null ? (/^\*\*结论:(.+?)\*\*/.exec(conclLine)?.[1] ?? "").trim() : "";
+    doc.tierHint = conclRaw || doc.readings.filter((r) => TIER_MATERIAL_RE.test(r)).join(";") || null;
+    doc.conclusion = legacyStatus(doc.headline, doc.tierHint).note ?? doc.conclusion;
   }
 
   // 旧格式:耗时 = 相位用时之和;新格式已在成本行取过,不能被 steps(恒空)覆盖
@@ -501,9 +607,10 @@ export function headlineConclusion(p: Pick<OpsPackageInfo, "headline">): string 
   const i = h.indexOf(" — ");
   if (i >= 0) {
     const body = h.slice(i + 3);
-    // 新格式:档位词在标题里(「不用管。这轮…」)→ 显示 why;旧句走拆句
+    // 新格式:档位词在标题里(「不用管。这轮…」)→ 显示 why(失败档 why 人话化,
+    // S-1 修批:已落盘旧措辞报告的前端补人话层);旧句走拆句
     const tiered = /^(不用管|看一眼|要你裁|失败)。(.+)$/.exec(body);
-    return tiered ? tiered[2] : humanConclusion(body);
+    return tiered ? humanizeFailureConclusion(tiered[2]) : humanConclusion(body);
   }
   if (h.startsWith("运营轮报告")) return null; // 中期格式无结论(不编)
   return humanConclusion(h);

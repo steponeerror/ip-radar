@@ -55,6 +55,12 @@ const TIER_RULING = "要你裁";
 const TIER_LOOK = "看一眼";
 const TIER_IGNORE = "不用管";
 
+// 失败档人话名小表(S-1 修批 2026-12-07):门名 = 前端 HEALTH/DISCOVER_GATE_EXPLAINERS
+// step 名(去括号),相位名 = 前端 zh-CN 词条 ops.phase.*;单一名单落本 JSON,
+// 前端 opsReport.test.ts 读同一份文件钉「与对照表同一份名单」(roster 同律)。
+const FAILURE_NAMES = j(new URL("./failure-names.json", import.meta.url).pathname)
+  ?? { gates: {}, phases: {} };
+
 // 探测桶中文对照(spec §2「这轮查了什么」;桶名真源 = 01-probe-summary.json.buckets,
 // 未列出的桶用原名直出=不编译名)。
 const PROBE_BUCKET_CN = {
@@ -225,8 +231,9 @@ export function conclusion3Tier({ type, dir, stages }) {
   const badStages = (stages ?? []).filter((r) => r.status === "failed" || r.status === "crashed" || r.status === "cancelled").map((r) => r.name);
   if (failedGates.length || badStages.length) {
     const parts = [];
-    if (failedGates.length) parts.push(`有门红:${failedGates.join("、")}`);
-    if (badStages.length) parts.push(`相位异常:${badStages.join("、")}`);
+    // 失败档 why 人话化(S-1 修批 2026-12-07:门/相位出人话名,不再出海 G_x/大写相位)
+    if (failedGates.length) parts.push(`有 ${failedGates.length} 道门没过(${failedGates.map((g) => FAILURE_NAMES.gates[g] ?? g).join("、")})`);
+    if (badStages.length) parts.push(`有一段没跑完(${badStages.map((st) => FAILURE_NAMES.phases[st] ?? st).join("、")})`);
     return { tier: TIER_FAILED, why: `${parts.join(";")}。` };
   }
   if (type === "health") {
@@ -242,7 +249,7 @@ export function conclusion3Tier({ type, dir, stages }) {
       "08-anchor-sweep.json": anchor,
     };
     const missing = Object.keys(CONCLUSION_SOURCES).filter((k) => CONCLUSION_SOURCES[k] == null);
-    if (missing.length) return { tier: TIER_FAILED, why: `工件 ${missing.join("、")} 缺席,判不了。` };
+    if (missing.length) return { tier: TIER_FAILED, why: `关键记录文件缺席(${missing.join("、")}),这轮判不了。` };
     const nSurv = (surv.survivors ?? []).length;
     const nHyp = h3 ? (h3.hypotheses ?? []).length : 0;
     const nFail = anchor?.n_fail ?? 0;
@@ -263,7 +270,7 @@ export function conclusion3Tier({ type, dir, stages }) {
   // discover(spec §3 所有者裁:有排队候选 = 要你裁,一个都没有 = 不用管)
   const d4 = j(path.join(dir, "d4-enqueue.json"));
   // #961 评审 P2-1:入队判定面工件缺席 → 判不了,不出「不用管」。
-  if (d4 == null) return { tier: TIER_FAILED, why: "工件 d4-enqueue.json 缺席,判不了。" };
+  if (d4 == null) return { tier: TIER_FAILED, why: "关键记录文件缺席(d4-enqueue.json),这轮判不了。" };
   const nEnq = (d4.enqueued ?? []).length;
   const nFlag = (d4.flagged ?? []).length;
   if (nEnq > 0) {

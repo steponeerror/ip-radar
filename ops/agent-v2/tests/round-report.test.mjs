@@ -298,16 +298,16 @@ test("conclusion3Tier:门红/相位异常/取消=失败(P1-3);工件缺席=失�
     }));
     const red = conclusion3Tier({ type: "health", dir, stages: [] });
     assert.equal(red.tier, "失败"); // P1-3 改法 A:门红出失败档(标题与结论同步)
-    assert.match(red.why, /有门红:G_PROBE/);
+    assert.match(red.why, /有 1 道门没过\(检查源之后\)/); // S-1 修批:门名出人话名
     fs.writeFileSync(path.join(dir, "gates.json"), JSON.stringify({ records: [{ stage: "PROBE", name: "G_PROBE", pass: true, reason: "ok" }] }));
     const cancelled = conclusion3Tier({ type: "health", dir, stages: [{ name: "PROBE", status: "cancelled" }] });
     assert.equal(cancelled.tier, "失败"); // P2-1:cancelled 同入失败口径
-    assert.match(cancelled.why, /相位异常/);
-    // P2-1:判定面工件缺席 → 「工件 X 缺席,判不了」,不出「没有信号」
+    assert.match(cancelled.why, /有一段没跑完/); // S-1 修批:相位出人话名
+    // P2-1:判定面工件缺席 → 「关键记录文件缺席(…),这轮判不了」,不出「没有信号」
     fs.writeFileSync(path.join(dir, "02-verify-survivors.json"), JSON.stringify({ survivors: [] }));
     const partial = conclusion3Tier({ type: "health", dir, stages: [] });
     assert.equal(partial.tier, "失败");
-    assert.match(partial.why, /工件 02-verify-suppressed\.json、03-triage-hypotheses\.json、08-anchor-sweep\.json 缺席,判不了/);
+    assert.match(partial.why, /关键记录文件缺席\(02-verify-suppressed\.json、03-triage-hypotheses\.json、08-anchor-sweep\.json\),这轮判不了/); // S-1 修批
     // 全四件在场、全零 → 不用管;无抑制行 → 「没有信号」合法(缺席≠零已分开)
     fs.writeFileSync(path.join(dir, "02-verify-suppressed.json"), JSON.stringify({ suppressed: [] }));
     fs.writeFileSync(path.join(dir, "03-triage-hypotheses.json"), JSON.stringify({ hypotheses: [] }));
@@ -323,7 +323,7 @@ test("conclusion3Tier:门红/相位异常/取消=失败(P1-3);工件缺席=失�
     try {
       const nod4 = conclusion3Tier({ type: "discover", dir: dir2, stages: [] });
       assert.equal(nod4.tier, "失败");
-      assert.match(nod4.why, /工件 d4-enqueue\.json 缺席,判不了/);
+      assert.match(nod4.why, /关键记录文件缺席\(d4-enqueue\.json\),这轮判不了/); // S-1 修批
     } finally { fs.rmSync(dir2, { recursive: true, force: true }); }
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });

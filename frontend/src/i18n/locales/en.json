@@ -654,9 +654,6 @@
   "ops.gate.fail": "failed",
   "ops.gate.allPass": "All {n} gates passed",
   "ops.gate.someFail": "{n} gates failed",
-  "ops.gate.expand": "Show all {n} gates",
-  "ops.gate.collapse": "Hide all {n} gates",
-  "ops.gate.why": "What is this?",
   "ops.gate.qStep": "What this step does",
   "ops.gate.qChecks": "What the gate checks",
   "ops.gate.qNumbers": "This round's numbers",
@@ -681,5 +678,9 @@
   "ops.phase.SHORTLIST": "Shortlist",
   "ops.phase.MEASURE": "Measure",
   "ops.phase.ENQUEUE": "Enqueue",
-  "ops.phase.AUTO_EMIT": "Auto issue filing"
+  "ops.phase.AUTO_EMIT": "Auto issue filing",
+  "ops.gates.expandAll": "Show all {n} gates",
+  "ops.gates.collapseAll": "Hide all {n} gates",
+  "ops.gate.expand": "Show details",
+  "ops.gate.collapse": "Hide details"
 }

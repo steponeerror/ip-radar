@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { useI18n } from "../i18n";
+import { ChevronRight } from "lucide-react";
 import { MarkdownDoc } from "./MarkdownDoc";
 import {
   DISCOVER_GATE_EXPLAINERS, DISCOVER_GATE_HUMAN, HEALTH_GATE_EXPLAINERS, HEALTH_GATE_HUMAN,
@@ -149,30 +150,55 @@ function GateRowLine({ g, type, explainOpen, onToggleExplain }: {
   // 机器串一律进 title(G-04)。
   const human = humanFn ? humanFn(g.reason, locale === "en" ? "en" : "zh-CN") : null;
   const explName = expl ? expl.step : g.name;
+  const rowTitle = `${g.name} ${g.reason ?? ""}`.trim();
+  const chip = (
+    <>
+      <span aria-hidden className={`size-2 shrink-0 rounded-full ${g.pass ? "bg-emerald-500" : "bg-destructive"}`} />
+      <span className={`shrink-0 whitespace-nowrap ${g.pass ? "text-emerald-400" : "font-medium"}`}>
+        {g.pass ? t("ops.gate.pass") : t("ops.gate.fail")}
+      </span>
+    </>
+  );
+  // #961 跟进(2026-12-07 所有者令「每行后面的『这是干嘛的?』很奇怪」):逐行
+  // 文字钮退役,整行变折叠开关(D-09 折叠件范式 + D-08 副注只说一次):行 =
+  // 状态芯片(过/没过带文字,D-14)+ 可见分隔 + 人话名 + 人话数字 + 行尾
+  // chevron(展开转 90°);点任意处展开/收起,键盘 Enter/Space 同(button 原生);
+  // aria 词条 ops.gate.expand/collapse;行 title = 机器 reason 原文(G-04);
+  // 行高 ≥ min-h-7(D-16)。无对照表条目(自造门名)不可展开,静态行。
+  if (!expl) {
+    return (
+      <li className={`flex min-h-7 items-center gap-x-2 px-3 py-2 text-xs ${g.pass ? "" : "text-destructive"}`} title={rowTitle}>
+        {chip}
+        <span aria-hidden className="h-4 w-px shrink-0 bg-zinc-700" />
+        <span className="shrink-0 font-medium text-zinc-200">{explName}</span>
+        <span className="min-w-0 flex-1 truncate text-muted-foreground">{human ?? g.reason ?? "—"}</span>
+      </li>
+    );
+  }
   return (
-    <li className={`px-3 py-2 text-xs ${g.pass ? "" : "text-destructive"}`}>
-      <div className="flex items-baseline gap-x-2" title={`${g.name} ${g.reason ?? ""}`.trim()}>
-        <span className="font-medium text-zinc-200">{explName}</span>
-        <span className={g.pass ? "text-emerald-400" : "font-medium"}>
-          {g.pass ? t("ops.gate.pass") : t("ops.gate.fail")}
-        </span>
-        <span className="text-muted-foreground">{human ?? g.reason ?? "—"}</span>
-        {expl && (
-          <button
-            type="button"
-            aria-expanded={explainOpen}
-            onClick={onToggleExplain}
-            className="ml-auto inline-flex h-6 items-center rounded-md border border-zinc-700 px-2 text-muted-foreground transition-colors hover:border-emerald-500/50 hover:text-emerald-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          >
-            {t("ops.gate.why")}
-          </button>
-        )}
-      </div>
-      {expl && explainOpen && (
-        <dl className="mt-2 grid gap-1 rounded-md bg-zinc-900/60 p-2 text-zinc-300">
+    <li className={g.pass ? "" : "text-destructive"}>
+      <button
+        type="button"
+        aria-expanded={explainOpen}
+        // 可及名 = 按钮内容(P1-1 修批:aria-label 会盖掉「过/没过」与人话数字,
+        // 读屏就听不到每道门的过/没过);展开/收起词走行尾 sr-only 补充
+        title={rowTitle}
+        onClick={onToggleExplain}
+        className="flex min-h-7 w-full items-center gap-x-2 px-3 py-2 text-left text-xs transition-colors hover:bg-zinc-900/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        {chip}
+        {/* 过/没过 与人话名之间的可见分隔(拷贝出来也能读) */}
+        <span aria-hidden className="h-4 w-px shrink-0 bg-zinc-700" />
+        <span className="shrink-0 font-medium text-zinc-200">{explName}</span>
+        <span className="min-w-0 flex-1 truncate text-muted-foreground">{human ?? g.reason ?? "—"}</span>
+        <ChevronRight aria-hidden className={`size-3.5 shrink-0 text-muted-foreground transition-transform motion-reduce:transition-none ${explainOpen ? "rotate-90" : ""}`} />
+        <span className="sr-only">{explainOpen ? t("ops.gate.collapse") : t("ops.gate.expand")}</span>
+      </button>
+      {explainOpen && (
+        <dl className="mx-3 mb-2 grid gap-1 rounded-md bg-zinc-900/60 p-2 text-zinc-300">
           <div className="flex gap-2"><dt className="shrink-0 text-muted-foreground">{t("ops.gate.qStep")}</dt><dd>{expl.step}</dd></div>
           <div className="flex gap-2"><dt className="shrink-0 text-muted-foreground">{t("ops.gate.qChecks")}</dt><dd>{expl.checks}</dd></div>
-          <div className="flex gap-2"><dt className="shrink-0 text-muted-foreground">{t("ops.gate.qNumbers")}</dt><dd>{g.reason ?? "—"}</dd></div>
+          <div className="flex gap-2"><dt className="shrink-0 text-muted-foreground">{t("ops.gate.qNumbers")}</dt><dd title={g.reason ?? undefined}>{human ?? g.reason ?? "—"}</dd></div>
           <div className="flex gap-2"><dt className="shrink-0 text-muted-foreground">{t("ops.gate.qImpact")}</dt><dd>{expl.impact}</dd></div>
           {g.inputs.length > 0 && (
             <div className="flex gap-2"><dt className="shrink-0 text-muted-foreground">{t("ops.gate.qFiles")}</dt><dd className="font-mono">{g.inputs.join("、")}</dd></div>
@@ -203,8 +229,8 @@ function GatesBlock({ doc, type }: { doc: ReportDoc; type: "health" | "discover"
         <p className="mt-1 text-xs text-destructive">{t("ops.gate.someFail", { n: nFail })}</p>
       )}
       <Collapse
-        label={t("ops.gate.expand", { n: doc.gates.length })}
-        openLabel={t("ops.gate.collapse", { n: doc.gates.length })}
+        label={t("ops.gates.expandAll", { n: doc.gates.length })}
+        openLabel={t("ops.gates.collapseAll", { n: doc.gates.length })}
         open={open} onToggle={() => setOpen((v) => !v)}>
         <ul className="divide-y divide-zinc-800/60">
           {sorted.map((g) => (
@@ -278,12 +304,13 @@ export default function OpsReportView({ name, text, onOpenPrecedent }: {
   const info = nameInfo(name);
   const typeCn = info.type === "health" ? t("ops.pkgs.typeHealth") : info.type === "discover" ? t("ops.pkgs.typeDiscover") : null;
   // 详情状态(#961 修批第 2 条):门红 / 相位 failed → 失败(destructive);
-  // 否则 = 标题三档词;推不出回落列表推桶(reportStatus,旧格式= old / unknown)。
+  // 否则 = 标题三档词;推不出回落列表推桶(reportStatus 带 tier_hint(P1-3 修批:
+  // 详情态与列表同词同推导),旧格式= ignore/look/ruling/unknown)。
   const status: ReportStatus = doc.gates.some((g) => !g.pass) || doc.steps.some((s) => s.status === "failed")
     ? "failed"
     : doc.tier != null && doc.tier in TIER_TO_STATUS
       ? TIER_TO_STATUS[doc.tier as keyof typeof TIER_TO_STATUS]
-      : reportStatus({ name, headline: doc.headline });
+      : reportStatus({ name, headline: doc.headline, tier_hint: doc.tierHint });
   // 行内交互件:判例引用(*.md → 可点开)+ 工单 id(显尾段「…hex」,
   // title = 完整 id,#961 修批第 3 条;报告文件里写完整 id,页面缩显)。
   // 行内引用钮不补 24px 点击目标(主检出 OpsPackagesSection.tsx:41-42 原注,#836
