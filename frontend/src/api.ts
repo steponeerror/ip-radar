@@ -837,8 +837,103 @@ export async function readOpsPackage(name: string): Promise<string> {
   return requestText(`/api/ops/packages/${encodeURIComponent(name)}`, "Failed to load package");
 }
 
-export async function readOpsLedger(): Promise<string> {
-  return requestText("/api/ops/ledger", "Failed to load ledger");
+// 台账结构化接口(档案页第 2 步·历史执行 T4;后端 _ops_read.ledger_overview,
+// 响应模型 OpsLedgerRecordsOut)。旧全文接口 /api/ops/ledger 保留在后端,前端
+// 不再消费(旧切列随本票退役,设计 ledger-design.md §2.1)。
+export interface OpsLedgerUsage {
+  in?: string;
+  out?: string;
+  total?: string;
+  cost?: string;
+}
+
+export interface OpsLedgerRecord {
+  line_no: number;
+  raw: string;
+  date: string;
+  kind: string;
+  event: string;
+  round_type: string;
+  round_id: string;
+  start_hhmm: string;
+  model_label: string;
+  usage: OpsLedgerUsage | null;
+  note_raw: string;
+  error_code: string;
+  channel: string;
+  breaker_code: string;
+  consec: number | null;
+  threshold: number | null;
+  malformed: boolean;
+  extra_note: string;
+}
+
+// 折叠组(裁决 2:启动失败同日同型 ≥2 折一行;后端 fold_spawn_failures)。
+// 无 first/last 时间:启动失败行只有日期列,组内时刻不可得(宁少算不编造);
+// 被折明细仍留在 records,展开按 line_nos 取原文。
+export interface OpsLedgerFoldGroup {
+  date: string;
+  round_type: string;
+  count: number;
+  line_nos: number[];
+  codes: Record<string, number>;
+}
+
+export interface OpsLedgerAggScope {
+  ok_by_type: Record<string, number>;
+  failed_by_code: Record<string, number>;
+  spawn_failed_by_code: Record<string, number>;
+  cancelled: number;
+  breaker_events: number;
+  cost_ok: number | null;
+  cost_failed: number | null;
+  cost_other: number | null;
+  cost_total: number | null;
+  cost_missing_rows: number;
+  usage_totals: { in: number | null; out: number | null; total: number | null };
+}
+
+export interface OpsLedgerOverview {
+  records: OpsLedgerRecord[];
+  other_records: OpsLedgerRecord[];
+  fold_groups: OpsLedgerFoldGroup[];
+  aggregates: { by_month: Record<string, OpsLedgerAggScope>; by_day: Record<string, OpsLedgerAggScope>; total: OpsLedgerAggScope };
+  /** 缺省筛选行数(裁决 4,后端算好;样本 = 148)。 */
+  n: number;
+}
+
+export async function readOpsLedgerRecords(): Promise<OpsLedgerOverview> {
+  return requestJson("/api/ops/ledger/records", undefined, "Failed to load ledger");
+}
+
+// 轮次汇总(设计 §2.3:按请求 ID 批读 rounds/<ID>/,mtime 缓存在后端;
+// 后端上限 100 个 ID,前端分批)。键 = 轮次 ID,缺目录/缺文件回空项非 404。
+export interface OpsRoundSummary {
+  steps_s: number | null;
+  /** 逐步时序(修批 P2-1:后端 OpsRoundStepOut 形;无 dur_ms 证据 = 原 null 不编)。 */
+  steps: Array<{ name: string | null; dur_ms: number | null }> | null;
+  /** 本月花费 / 上限(后端取 state.json monthly_admission;缺 = null)。 */
+  monthly: { spend: number | null; cap: number | null } | null;
+  wall_s: number | null;
+  model_calls: number | null;
+  cost: number | null;
+  status: string | null;
+  stage: string | null;
+  error_code: string | null;
+  started_at: string | null;
+  updated_at: string | null;
+  has_budget: boolean;
+}
+
+export async function readOpsRoundsSummary(
+  ids: string[],
+): Promise<Record<string, OpsRoundSummary>> {
+  const r = await requestJson<{ rounds: Record<string, OpsRoundSummary> }>(
+    `/api/ops/rounds/summary?ids=${encodeURIComponent(ids.join(","))}`,
+    undefined,
+    "Failed to load round summaries",
+  );
+  return r.rounds;
 }
 
 // kws:空串 = 全量倒序;非空 = 词法检索(逗号/空白分隔多词,后端 rg OR)。

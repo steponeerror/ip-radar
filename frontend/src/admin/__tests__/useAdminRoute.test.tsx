@@ -14,12 +14,12 @@ beforeEach(() => {
 
 // parseAdminUrl 表驱动(设计稿 §0.1 地址栏规则一屏)
 describe("parseAdminUrl", () => {
-  const wantBase = { anchor: null, report: null, view: null } as const;
+  const wantBase = { anchor: null, report: null, view: null, filter: null } as const;
   const cases: Array<{
     name: string;
     search: string;
     hash?: string;
-    want: { tab: string; sub: string | null; anchor: string | null; report: string | null; view: string | null };
+    want: { tab: string; sub: string | null; anchor: string | null; report: string | null; view: string | null; filter: string | null };
   }> = [
     { name: "无参数 → sources(缺省)", search: "", want: { tab: "sources", sub: null, ...wantBase } },
     { name: "未知 tab → sources", search: "?tab=nope", want: { tab: "sources", sub: null, ...wantBase } },
@@ -30,17 +30,22 @@ describe("parseAdminUrl", () => {
     { name: "settings + providers(② 起合法)", search: "?tab=settings&sub=providers", want: { tab: "settings", sub: "providers", ...wantBase } },
     { name: "settings + models(② 起合法)", search: "?tab=settings&sub=models", want: { tab: "settings", sub: "models", ...wantBase } },
     { name: "settings + 非法 sub → 当没写", search: "?tab=settings&sub=nope", want: { tab: "settings", sub: null, ...wantBase } },
-    { name: "锚点只对 tab=settings 有意义(ops 页忽略)", search: "?tab=ops&sub=archive", hash: "#zai-coding-cn", want: { tab: "ops", sub: "archive", anchor: null, report: null, view: null } },
-    { name: "锚点形状合法且 sub=providers → 在场(S-5 收窄:合法条件含 sub)", search: "?tab=settings&sub=providers", hash: "#zai-coding-cn", want: { tab: "settings", sub: "providers", anchor: "zai-coding-cn", report: null, view: null } },
-    { name: "锚点在 models 子页 → 当没写(S-5:只在 sub=providers)", search: "?tab=settings&sub=models", hash: "#zai-coding-cn", want: { tab: "settings", sub: "models", anchor: null, report: null, view: null } },
-    { name: "锚点形状不合法 → 当没写", search: "?tab=settings&sub=providers", hash: "#Bad_Anchor", want: { tab: "settings", sub: "providers", anchor: null, report: null, view: null } },
-    { name: "ops archive + report 参数(档案页真路由)", search: "?tab=ops&sub=archive&report=2026-12-06-1900-health.md", want: { tab: "ops", sub: "archive", anchor: null, report: "2026-12-06-1900-health.md", view: null } },
-    { name: "report 只在 ops/archive 有效(别页当没写)", search: "?tab=settings&report=x.md", want: { tab: "settings", sub: null, anchor: null, report: null, view: null } },
+    { name: "锚点只对 tab=settings 有意义(ops 页忽略)", search: "?tab=ops&sub=archive", hash: "#zai-coding-cn", want: { tab: "ops", sub: "archive", anchor: null, report: null, view: null, filter: null } },
+    { name: "锚点形状合法且 sub=providers → 在场(S-5 收窄:合法条件含 sub)", search: "?tab=settings&sub=providers", hash: "#zai-coding-cn", want: { tab: "settings", sub: "providers", anchor: "zai-coding-cn", report: null, view: null, filter: null } },
+    { name: "锚点在 models 子页 → 当没写(S-5:只在 sub=providers)", search: "?tab=settings&sub=models", hash: "#zai-coding-cn", want: { tab: "settings", sub: "models", anchor: null, report: null, view: null, filter: null } },
+    { name: "锚点形状不合法 → 当没写", search: "?tab=settings&sub=providers", hash: "#Bad_Anchor", want: { tab: "settings", sub: "providers", anchor: null, report: null, view: null, filter: null } },
+    { name: "ops archive + report 参数(档案页真路由)", search: "?tab=ops&sub=archive&report=2026-12-06-1900-health.md", want: { tab: "ops", sub: "archive", anchor: null, report: "2026-12-06-1900-health.md", view: null, filter: null } },
+    { name: "report 只在 ops/archive 有效(别页当没写)", search: "?tab=settings&report=x.md", want: { tab: "settings", sub: null, anchor: null, report: null, view: null, filter: null } },
     // #961 修批第 1 条:档案视图(?view=ledger / precedents;缺省「报告」不写参数)
-    { name: "ops archive + view=ledger(历史执行)", search: "?tab=ops&sub=archive&view=ledger", want: { tab: "ops", sub: "archive", anchor: null, report: null, view: "ledger" } },
-    { name: "ops archive + view=precedents(判例)", search: "?tab=ops&sub=archive&view=precedents", want: { tab: "ops", sub: "archive", anchor: null, report: null, view: "precedents" } },
-    { name: "view 值不合法 → 当没写(缺省报告)", search: "?tab=ops&sub=archive&view=nope", want: { tab: "ops", sub: "archive", anchor: null, report: null, view: null } },
-    { name: "view 只在 ops/archive 有效(别页当没写)", search: "?tab=settings&sub=notify&view=ledger", want: { tab: "settings", sub: "notify", anchor: null, report: null, view: null } },
+    { name: "ops archive + view=ledger(历史执行)", search: "?tab=ops&sub=archive&view=ledger", want: { tab: "ops", sub: "archive", anchor: null, report: null, view: "ledger", filter: null } },
+    { name: "ops archive + view=precedents(判例)", search: "?tab=ops&sub=archive&view=precedents", want: { tab: "ops", sub: "archive", anchor: null, report: null, view: "precedents", filter: null } },
+    { name: "view 值不合法 → 当没写(缺省报告)", search: "?tab=ops&sub=archive&view=nope", want: { tab: "ops", sub: "archive", anchor: null, report: null, view: null, filter: null } },
+    { name: "view 只在 ops/archive 有效(别页当没写)", search: "?tab=settings&sub=notify&view=ledger", want: { tab: "settings", sub: "notify", anchor: null, report: null, view: null, filter: null } },
+    // T4:历史执行筛选(?filter=;只对 view=ledger 有意义;all = 缺省不写)
+    { name: "ops archive + view=ledger + filter=failed", search: "?tab=ops&sub=archive&view=ledger&filter=failed", want: { tab: "ops", sub: "archive", anchor: null, report: null, view: "ledger", filter: "failed" } },
+    { name: "filter 只在 view=ledger 有效", search: "?tab=ops&sub=archive&view=precedents&filter=failed", want: { tab: "ops", sub: "archive", anchor: null, report: null, view: "precedents", filter: null } },
+    { name: "filter=all → 当没写(缺省全部)", search: "?tab=ops&sub=archive&view=ledger&filter=all", want: { tab: "ops", sub: "archive", anchor: null, report: null, view: "ledger", filter: null } },
+    { name: "filter 值不合法 → 当没写", search: "?tab=ops&sub=archive&view=ledger&filter=nope", want: { tab: "ops", sub: "archive", anchor: null, report: null, view: "ledger", filter: null } },
   ];
   for (const c of cases) {
     it(c.name, () => {
@@ -50,16 +55,19 @@ describe("parseAdminUrl", () => {
 });
 
 function RouteProbe() {
-  const { tab, sub, report, view, goTo } = useAdminRoute();
+  const { tab, sub, report, view, filter, goTo } = useAdminRoute();
   return (
     <div>
       <span data-testid="route">{`${tab}/${sub ?? "-"}/${report ?? "-"}/${view ?? "-"}`}</span>
+      {/* P2-6f:filter 单独展示(filter 掺进 route 串会弄歪既有断言) */}
+      <span data-testid="route-filter">{filter ?? "-"}</span>
       <button type="button" onClick={() => goTo("settings", "notify")}>go-settings</button>
       <button type="button" onClick={() => goTo("ops", "archive")}>go-ops-archive</button>
       <button type="button" onClick={() => goTo("ops", "archive", undefined, "2026-12-06-1900-health.md")}>go-report</button>
       <button type="button" onClick={() => goTo("ops", "archive", undefined, "2026-12-06-1900-health.md", "ledger")}>go-report-keep-view</button>
       <button type="button" onClick={() => goTo("ops", "archive", undefined, undefined, "ledger")}>go-ledger</button>
       <button type="button" onClick={() => goTo("ops", "archive", undefined, null, "precedents")}>go-precedents</button>
+      <button type="button" onClick={() => goTo("ops", "archive", undefined, null, "ledger", "failed")}>go-ledger-failed</button>
     </div>
   );
 }
@@ -107,6 +115,24 @@ describe("useAdminRoute", () => {
     // 切回缺省报告:地址清 view 参数
     fireEvent.click(screen.getByRole("button", { name: "go-ops-archive" }));
     expect(window.location.search).toBe("?tab=ops&sub=archive");
+  });
+
+  it("goTo 写出 &filter=(T4;修批 P2-6f):地址含 view=ledger&filter=failed,筛选可分享", () => {
+    render(<RouteProbe />);
+    fireEvent.click(screen.getByRole("button", { name: "go-ledger-failed" }));
+    expect(screen.getByTestId("route").textContent).toBe("ops/archive/-/ledger");
+    expect(screen.getByTestId("route-filter").textContent).toBe("failed");
+    expect(window.location.search).toBe("?tab=ops&sub=archive&view=ledger&filter=failed");
+  });
+
+  it("sameRoute 往返保留 filter(P2-6f):带筛选地址 popstate 回来筛选不丢", () => {
+    render(<RouteProbe />);
+    fireEvent.click(screen.getByRole("button", { name: "go-ledger-failed" }));
+    expect(window.location.search).toBe("?tab=ops&sub=archive&view=ledger&filter=failed");
+    // 模拟后退:浏览器已恢复同一条规范地址(带 filter),popstate 重 parse 后筛选还在
+    window.history.replaceState(null, "", "/admin?tab=ops&sub=archive&view=ledger&filter=failed");
+    act(() => { window.dispatchEvent(new PopStateEvent("popstate")); });
+    expect(screen.getByTestId("route-filter").textContent).toBe("failed");
   });
 
   it("popstate 后回到上一页内容(pushState 的历史可被后退撤销)", () => {
