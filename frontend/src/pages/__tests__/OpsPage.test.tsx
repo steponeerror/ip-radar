@@ -8,7 +8,7 @@ import type { TaskState } from "../../api";
 import { renderWithI18n } from "../../test/i18nTestUtils";
 import {
   startOpsRound, readOpsLedger, listOpsPrecedents, readOpsPrecedent, exportOpsPrecedents,
-  listOpsPackages,
+  listOpsPackages, readOpsPackage,
   getOpsItems, decideOpsItem,
 } from "../../api";
 
@@ -64,17 +64,20 @@ function wrapCtx(overrides: Partial<TasksCtxValue>, ui: ReactElement): ReactElem
 // 弄歪 Once 序列。
 const handleUnauthorized = vi.fn();
 
-function OpsHost({ overrides }: { overrides: Partial<TasksCtxValue> }) {
+function OpsHost({ overrides, initReport, initView }: { overrides: Partial<TasksCtxValue>; initReport?: string | null; initView?: string | null }) {
   const [sub, setSub] = useState<string | null>(null);
-  return wrapCtx(overrides, <OpsPage sub={sub} onSubChange={setSub} onUnauthorized={handleUnauthorized} />);
+  const [report, setReport] = useState<string | null>(initReport ?? null);
+  const [view, setView] = useState<string | null>(initView ?? null);
+  return wrapCtx(overrides, <OpsPage sub={sub} report={report} view={view} onSubChange={setSub}
+    onReportChange={setReport} onViewChange={setView} onUnauthorized={handleUnauthorized} />);
 }
 
-function renderOps(overrides: Partial<TasksCtxValue> = {}) {
-  const { rerender, ...rest } = renderWithI18n(<OpsHost overrides={overrides} />);
+function renderOps(overrides: Partial<TasksCtxValue> = {}, opts: { initReport?: string | null; initView?: string | null } = {}) {
+  const { rerender, ...rest } = renderWithI18n(<OpsHost overrides={overrides} initReport={opts.initReport} initView={opts.initView} />);
   return {
     ...rest,
     rerenderOps: (next: Partial<TasksCtxValue>) =>
-      rerender(<OpsHost overrides={next} />),
+      rerender(<OpsHost overrides={next} initReport={opts.initReport} initView={opts.initView} />),
   };
 }
 
@@ -85,6 +88,11 @@ const opsTask = (state: TaskState["state"]): TaskState => ({
 // 子 tab 切换助手(#815 PR①:子页导航 = SubNav 真链接,role=link;
 // 顶 tab 仍是 role=tab 不受影响)
 const goSubTab = (name: string | RegExp) =>
+  fireEvent.click(screen.getByRole("link", { name }));
+
+// 档案视图切换助手(#961 修批第 1 条:闭集三选;#961 评审 P2-3 改真链接,
+// role=link + aria-current,与 SubNav 同款)
+const goArchiveView = (name: string | RegExp) =>
   fireEvent.click(screen.getByRole("link", { name }));
 
 beforeEach(() => {
@@ -128,21 +136,25 @@ describe("OpsPage — 子 tab 重组(票 #142)", () => {
     expect(screen.queryByRole("button", { name: "Run health round" })).toBeNull();
   });
 
-  it("切「档案」→ 历史只读表 + 规则库 + 导出 + 报告(旧包档案化)(原 section 逻辑原样搬迁;#149 标题去「(只读)」)", async () => {
+  it("切「档案」→ 报告缺省;历史视图=台账表(列名/时间戳);判例视图=规则库+导出(#961 第 1 条:三段只渲染选中的一段;#149 标题去「(只读)」)", async () => {
     renderOps();
     goSubTab("Archive");
+    // 缺省 = 报告视图(票 #156:旧包档案化——报告区驻档案 tab,只读;裁决交互已移除)
+    expect(await screen.findByRole("heading", { name: /^Reports( \(\d+\))?$/ })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: /^History/ })).toBeNull();
+    // 历史视图:台账表 + 票 #148 统一件列名(与轮次表同集 ops.col.*)+ 相对时间 title 完整戳
+    goArchiveView("History");
     expect(await screen.findByRole("heading", { name: /^History( \(\d+\))?$/ })).toBeTruthy();
-    expect(screen.getByRole("heading", { name: /^Precedents( \(\d+\))?$/ })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Export precedents (.zip)" })).toBeTruthy();
-    // 票 #156:旧包档案化——报告区驻档案 tab(只读;裁决交互已移除)
-    expect(screen.getByRole("heading", { name: /^Reports( \(\d+\))?$/ })).toBeTruthy();
-    // 票 #148:台账表统一件列名(与轮次表同集 ops.col.*)+ 相对时间 title 完整戳
     expect(await screen.findByRole("columnheader", { name: "Round" })).toBeTruthy();
     for (const h of ["Time", "Model", "Usage", "Cost", "Note"]) {
       expect(screen.getByRole("columnheader", { name: h })).toBeTruthy();
     }
     expect(screen.getByTitle("2026-10-20")).toBeTruthy();
     expect(screen.getByRole("cell", { name: "discover" })).toBeTruthy();
+    // 判例视图:规则库 + 导出
+    goArchiveView("Precedents");
+    expect(await screen.findByRole("heading", { name: /^Precedents( \(\d+\))?$/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Export precedents (.zip)" })).toBeTruthy();
   });
 
   it("恒挂注记不撤(#742 措辞改两键/Lark/判例库)", () => {
@@ -250,6 +262,7 @@ describe("OpsPage — 台账倒序(票 #403)", () => {
   it("两行台账(文件序=旧在前)渲染新在前:首行=2026-10-20 discover,次行=2026-10-19 health", async () => {
     renderOps(); // beforeEach 夹具 LEDGER_MD 两行:10-19 health 旧,10-20 discover 新(追加序)
     goSubTab("Archive");
+    goArchiveView("History"); // #961 第 1 条:台账驻历史执行视图
     const table = await screen.findByRole("table");
     const rows = within(table).getAllByRole("row");
     expect(rows).toHaveLength(3); // 列头 + 2 数据行(计数不变,只翻序)
@@ -268,6 +281,7 @@ describe("OpsPage — 档案面修约(票 #149)", () => {
       .getAllByRole("columnheader").map((th) => th.textContent);
     expect(roundsHeads).toHaveLength(8); // 基列6 + 追列2(结果码/包)
     goSubTab("Archive");
+    goArchiveView("History"); // #961 第 1 条:台账驻历史执行视图
     const ledgerTable = await screen.findByRole("table");
     const ledgerHeads = within(ledgerTable)
       .getAllByRole("columnheader").map((th) => th.textContent);
@@ -279,8 +293,15 @@ describe("OpsPage — 档案面修约(票 #149)", () => {
   it("节头计数:历史 N 行/规则 N 篇(非零显计数;空不显)", async () => {
     renderOps(); // LEDGER_MD 2 行;beforeEach 判例 1 篇
     goSubTab("Archive");
+    goArchiveView("History");
     expect(await screen.findByRole("heading", { name: "History (2)" })).toBeTruthy();
-    expect(screen.getByRole("heading", { name: "Precedents (1)" })).toBeTruthy();
+    goArchiveView("Precedents");
+    expect(await screen.findByRole("heading", { name: "Precedents (1)" })).toBeTruthy();
+    // 切换件计数(#961 第 1 条):访问过的两段计数如实;报告列表未访问不谎报
+    expect(screen.getByRole("link", { name: "History (2)" })).toBeTruthy();
+    // 计数上提在节渲染 commit 后一拍,用 findBy 等待
+    expect(await screen.findByRole("link", { name: "Precedents (1)" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: /^Reports$/ })).toBeTruthy();
   });
 
   it("空列表显基准「暂无」式空态(历史空/规则空),不留纯空白;空表计数如实显 (0)(视觉门 2026-10-21 微5)", async () => {
@@ -288,18 +309,21 @@ describe("OpsPage — 档案面修约(票 #149)", () => {
     vi.mocked(listOpsPrecedents).mockResolvedValue([]);
     renderOps();
     goSubTab("Archive");
+    goArchiveView("History");
     expect(await screen.findByText("No history entries yet")).toBeTruthy();
-    expect(await screen.findByText("No precedents yet")).toBeTruthy();
     // 空表不谎报 = 如实显 (0)(基准「数据源 (60)」式在空态同样成立)
     expect(screen.getByRole("heading", { name: "History (0)" })).toBeTruthy();
+    goArchiveView("Precedents");
+    expect(await screen.findByText("No precedents yet")).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Precedents (0)" })).toBeTruthy();
   });
 
   it("「(只读)」限定词移出标题:标题无括号限定词,只读声明入档案面副注(一次,不逐节重复)", async () => {
     renderOps();
     goSubTab("Archive");
+    goArchiveView("History");
     expect(await screen.findByRole("heading", { name: "History (2)" })).toBeTruthy();
-    // 副注一次覆盖两节(反噪音纪律,同 #150 占位说明只现一次)
+    // 副注一次覆盖档案面(反噪音纪律,同 #150 占位说明只现一次)
     expect(screen.getAllByText(/read-only audit face/i)).toHaveLength(1);
     expect(screen.queryByText(/\(read-only\)/)).toBeNull();
   });
@@ -307,6 +331,7 @@ describe("OpsPage — 档案面修约(票 #149)", () => {
   it("判例库页顶一句(票 #742):agent 消费方与配额(DEEP ≤3/假设、SYNTH ≤8)一次说明", async () => {
     renderOps();
     goSubTab("Archive");
+    goArchiveView("Precedents");
     expect(await screen.findByText(/reads these every round/i)).toBeTruthy();
     expect(screen.getByText(/reads these every round/i).textContent).toMatch(/≤3/);
     expect(screen.getByText(/reads these every round/i).textContent).toMatch(/≤8/);
@@ -319,6 +344,7 @@ describe("OpsPage — 档案面修约(票 #149)", () => {
     ]);
     renderOps();
     goSubTab("Archive");
+    goArchiveView("Precedents");
     const list = await screen.findByRole("list");
     const timed = within(list).getByTitle("2026-10-17");
     expect(timed.textContent ?? "").toMatch(/ago$|^just now/);
@@ -614,6 +640,8 @@ describe("OpsPage — 搜索输入统一件(视觉门同根因补收口)", () =>
   it("档案判例检索:清除钮输入后在扬、点击清空;Enter 即查行为经统一件透传不回归", async () => {
     renderOps();
     goSubTab("Archive");
+    // #961 修批第 1 条:三段只渲染选中的一段;判例检索要先切到「判例」视图
+    goArchiveView("Precedents");
     const box = await screen.findByRole("searchbox", { name: /keywords/i });
     fireEvent.change(box, { target: { value: "mirror" } });
     fireEvent.click(screen.getByRole("button", { name: /clear search/i }));
@@ -632,6 +660,8 @@ describe("OpsPage — archive: precedents & export", () => {
     vi.mocked(readOpsPrecedent).mockResolvedValue("# 判例:人裁同意\n\nfrontmatter…\n");
     renderOps();
     goSubTab("Archive");
+    // #961 修批第 1 条:档案缺省「报告」视图;判例面要先切到「判例」
+    goArchiveView("Precedents");
     // #149:行含文件名日期派生相对时间 → 可访问名为「文件名 + N days ago」,
     // 按含文件名匹配(行为断言不变:点名开全文)
     const item = await screen.findByRole("button", { name: /2026-10-18-a-case\.md/ });
@@ -656,9 +686,71 @@ describe("OpsPage — archive: precedents & export", () => {
     vi.mocked(exportOpsPrecedents).mockResolvedValue(new Blob(["zip"]));
     renderOps();
     goSubTab("Archive");
+    goArchiveView("Precedents");
     fireEvent.click(await screen.findByRole("button", { name: "Export precedents (.zip)" }));
     await waitFor(() => expect(createObjectURL).toHaveBeenCalled());
     expect(vi.mocked(exportOpsPrecedents)).toHaveBeenCalled();
+  });
+});
+
+// ── #961 修批第 1 条:档案页摆法——顶部闭集切换(报告/历史执行/判例),
+// 三段只渲染选中的一段;报告详情整块替换内容区 ──────────────────
+
+describe("OpsPage — 档案视图切换(#961 修批第 1 条)", () => {
+  it("缺省「报告」:只渲染报告列表,历史/判例不在场;切换件计数如实", async () => {
+    vi.mocked(listOpsPackages).mockResolvedValue([
+      { name: "2026-12-06-1900-health.md", size: 8192, modified: "2026-12-06T19:00:00Z" },
+    ]);
+    renderOps();
+    goSubTab("Archive");
+    expect(await screen.findByRole("link", { name: /^Reports/ })).toHaveAttribute("aria-current", "page");
+    // 三段只渲染选中的一段:历史/判例节不渲染(只看得到切换件上的 tab)
+    expect(screen.queryByRole("searchbox", { name: /keywords/i })).toBeNull();
+    expect(screen.queryByText("Refresh")).toBeNull(); // 台账刷新钮(历史段独有)不在场
+    // 切换件计数:报告计数已到(1);历史/判例未访问不显数(宁少算)
+    expect(await screen.findByRole("link", { name: "Reports (1)" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: /^History$/ })).not.toHaveAttribute("aria-current");
+    expect(screen.getByRole("link", { name: /^Precedents$/ })).toBeTruthy();
+  });
+
+  it("切「历史执行」:只渲染台账节,报告列表撤下;再切回报告恢复", async () => {
+    renderOps();
+    goSubTab("Archive");
+    await screen.findByRole("link", { name: /^Reports/ });
+    goArchiveView("History");
+    // 台账行在场(2 行 mock);报告列表不在场
+    await screen.findByTitle("2026-10-20");
+    expect(screen.queryByRole("heading", { name: /^Reports/ })).toBeNull();
+    // 切回:报告列表恢复(计数已到,名带 (0) → 用正则点名)
+    goArchiveView(/^Reports/);
+    expect(await screen.findByRole("heading", { name: /^Reports/ })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "History (2)" })).toBeTruthy();
+  });
+
+  it("切「判例」:只渲染判例库节", async () => {
+    renderOps();
+    goSubTab("Archive");
+    goArchiveView("Precedents");
+    expect(await screen.findByRole("heading", { name: /^Precedents \(/ })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: /^Reports/ })).toBeNull();
+  });
+
+  it("报告详情(?report=)整块替换内容区:列表不显,切换件仍在;返回清 report 留 view", async () => {
+    vi.mocked(readOpsPackage).mockResolvedValue("# 健康轮 12-06 19:00 — 不用管。x\n\n**结论:不用管。** x\n\n## 门\n\n门全过,不影响本轮结论。\n\n| 门 | 相位 | 结果 | 这轮实测 | 读取 |\n|---|---|---|---|---|\n");
+    renderOps({}, { initReport: "2026-12-06-1900-health.md", initView: "ledger" });
+    goSubTab("Archive");
+    // 深链:详情在屏,报告列表/台账都不显;切换件仍在
+    // (#961 评审 S-12:带 report= 时切换件选中「报告」,内容与选中态一致)
+    await screen.findByRole("button", { name: /← Back to reports/ });
+    // 详情态仍带「Reports」节头(无计数);列表行不在场 = 整块替换
+    expect(screen.queryByTitle("2026-10-20")).toBeNull(); // 台账行不在场
+    expect(screen.queryByRole("button", { name: "No history entries yet" })).toBeNull();
+    // 详情态计数不显(detail 态 onCount(null))→ 链接名裸「Reports」
+    expect(screen.getByRole("link", { name: /^Reports$/ })).toHaveAttribute("aria-current", "page");
+    // 返回:清 report 留 view → 回到历史执行
+    fireEvent.click(screen.getByRole("button", { name: /← Back to reports/ }));
+    await screen.findByTitle("2026-10-20");
+    expect(screen.queryByRole("heading", { name: /^Reports/ })).toBeNull();
   });
 });
 

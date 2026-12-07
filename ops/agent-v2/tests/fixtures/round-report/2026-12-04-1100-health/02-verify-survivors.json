@@ -1,0 +1,17 @@
+{
+  "survivors": [
+    {
+      "signal_id": "https://example-feed.invalid/lists/feed.txt",
+      "url": "https://example-feed.invalid/lists/feed.txt",
+      "bucket": "unreachable",
+      "source": "example_feed",
+      "error_family": "http_404",
+      "dedup_key": "example_feed|download|http_4xx",
+      "rule_id": null,
+      "in_flight_items": []
+    }
+  ],
+  "known_noise_digest": [],
+  "rules_version": 0,
+  "in_flight_n": 0
+}

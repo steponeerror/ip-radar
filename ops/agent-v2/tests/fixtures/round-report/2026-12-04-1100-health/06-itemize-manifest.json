@@ -1,0 +1,23 @@
+{
+  "created": 1,
+  "reopened": 0,
+  "deduped": 0,
+  "suppressed": 0,
+  "rows": [
+    {
+      "hid": "hyp-example-feed-404",
+      "signal_id": "hyp-example-feed-404",
+      "source": "example_feed",
+      "bucket": "unreachable",
+      "verdict": "unresolved",
+      "severity": "high",
+      "suggested_action": "file_item",
+      "one_line": "404 疑下线,复探可证伪",
+      "dedup_key": {
+        "source": "example_feed"
+      },
+      "item_id": "2026-12-04-item-0a1b2c3d4e",
+      "outcome": "created"
+    }
+  ]
+}

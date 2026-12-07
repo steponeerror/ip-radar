@@ -1,0 +1,8 @@
+{
+  "hid": "golden-track-canned",
+  "golden": true,
+  "hypothesis_id": "金轨迹保活 canned 假设:若冻结读数为真,HEAD 复测 age_days 应保持不变",
+  "verdict": "unresolved",
+  "evidence": [],
+  "one_line": "URL 为占位符且预算为0,无法设计可区分探针,如实交人。"
+}

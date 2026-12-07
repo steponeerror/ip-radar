@@ -1,0 +1,43 @@
+{
+  "suppressed": [
+    {
+      "signal_id": "https://blocklist.greensnow.co/greensnow.txt",
+      "url": "https://blocklist.greensnow.co/greensnow.txt",
+      "bucket": "unreachable",
+      "source": "greensnow",
+      "error_family": "http_503",
+      "dedup_key": "greensnow|download|http_5xx",
+      "rule_id": "in_flight",
+      "in_flight_items": [
+        "2026-10-24-item-0c36611898"
+      ]
+    },
+    {
+      "signal_id": "https://hosteons.com/hosteons.geofeed.txt",
+      "url": "https://hosteons.com/hosteons.geofeed.txt",
+      "bucket": "frozen",
+      "source": "vps_geofeeds",
+      "age_days": 675,
+      "last_modified": "Wed, 29 Jan 2025 10:53:47 GMT",
+      "dedup_key": "vps_geofeeds|staleness|age_gt_2x_refresh",
+      "rule_id": "in_flight",
+      "in_flight_items": [
+        "2026-12-04-item-acf3cb899c"
+      ]
+    },
+    {
+      "signal_id": "https://spartanhost.org/includes/spartanhost-geofeed.csv",
+      "url": "https://spartanhost.org/includes/spartanhost-geofeed.csv",
+      "bucket": "frozen",
+      "source": "vps_geofeeds",
+      "age_days": 292,
+      "last_modified": "Sun, 15 Feb 2026 21:31:51 GMT",
+      "dedup_key": "vps_geofeeds|staleness|age_gt_2x_refresh",
+      "rule_id": "in_flight",
+      "in_flight_items": [
+        "2026-12-04-item-acf3cb899c"
+      ]
+    }
+  ],
+  "rules_version": 0
+}

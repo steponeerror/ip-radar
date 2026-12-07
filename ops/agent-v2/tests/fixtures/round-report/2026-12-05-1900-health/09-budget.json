@@ -1,0 +1,66 @@
+{
+  "round_id": "2026-12-05-1900-health",
+  "generated_at": "2026-12-05T19:01:40.115Z",
+  "env": {
+    "OPS_PIPELINE_BUDGET_CNY": 0.05,
+    "OPS_PIPELINE_MAX_MODEL_CALLS": 12,
+    "OPS_PIPELINE_TOKEN_BUDGET": 200000,
+    "OPS_PIPELINE_WALL_CLOCK_S": 1800,
+    "OPS_PIPELINE_SPEND_CAP_CNY": 3,
+    "OPS_PIPELINE_MONTHLY_CAP_CNY": 30,
+    "OPS_PIPELINE_DUP_CALL_LIMIT": 3
+  },
+  "readings": {
+    "usage": {
+      "input": 8765,
+      "output": 689,
+      "totalTokens": 9454,
+      "cost": 0.00165925
+    },
+    "model_calls": 3,
+    "wall_s": 79.5,
+    "dup_top3": [],
+    "monthly": {
+      "ok": true,
+      "projected": 0.08738339,
+      "month": "2026-12",
+      "spend": 0.03738339,
+      "counted": 21,
+      "skipped": 3,
+      "est": 0.05,
+      "cap": 30
+    },
+    "breaker": {
+      "file": "/app/data/ops/breaker.json",
+      "threshold": 3,
+      "cooldown_s": 21600,
+      "channels": {
+        "fetch_url": {
+          "state": "closed",
+          "consec": 0,
+          "opened_at": null
+        },
+        "gh_search": {
+          "state": "closed",
+          "consec": 0,
+          "opened_at": null
+        },
+        "rss_parse": {
+          "state": "closed",
+          "consec": 0,
+          "opened_at": null
+        },
+        "web_read": {
+          "state": "closed",
+          "consec": 0,
+          "opened_at": null
+        },
+        "web_search": {
+          "state": "closed",
+          "consec": 0,
+          "opened_at": null
+        }
+      }
+    }
+  }
+}

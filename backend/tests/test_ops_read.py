@@ -72,6 +72,21 @@ def test_list_packages_meta_desc(reader, ops_env):
         assert p["modified"].endswith(("Z", "+00:00")) or "T" in p["modified"]
 
 
+def test_list_packages_headline(reader, ops_env):
+    """headline = 首行 `# ` 后文本(档案页改造第 1 步:列表行显结论);
+    无 `# ` 行(旧格式包)= null;列表行不因读败炸(宁少算)。"""
+    _seed_tree(ops_env)
+    pdir = ops_env / "ops" / "packages"
+    (pdir / "2026-12-05-1900-health.md").write_text(
+        "# 健康轮 12-05 19:00 — 不用管。没有新事。\n正文\n", encoding="utf-8")
+    (pdir / "2026-10-23-health-0304.md").write_text(
+        "## 注入判例\n旧格式无 # 行\n", encoding="utf-8")
+    by = {p["name"]: p for p in reader.list_packages()}
+    assert by["2026-12-05-1900-health.md"]["headline"] == "健康轮 12-05 19:00 — 不用管。没有新事。"
+    assert by[PKG_A]["headline"] == "健康轮包"  # 首行 `# ` 在场 → 有 headline
+    assert by["2026-10-23-health-0304.md"]["headline"] is None  # 无 # 行 = null
+
+
 def test_read_package_verbatim_and_missing(reader, ops_env):
     _seed_tree(ops_env)
     text = reader.read_package(PKG_B)

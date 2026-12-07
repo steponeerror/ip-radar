@@ -1,0 +1,17 @@
+{
+  "triggered": false,
+  "findings_n": 0,
+  "dry_run": false,
+  "reason": "findings=0(金标巡检全绿,出口不触发)",
+  "gh_issue": {
+    "status": "skip",
+    "reason": "findings=0(金标巡检全绿,出口不触发)"
+  },
+  "webhook": {
+    "status": "skip",
+    "reason": "findings=0(金标巡检全绿,出口不触发)"
+  },
+  "retrospective_summary": null,
+  "round_id": "2026-12-05-1900-health",
+  "phase": "skip"
+}
