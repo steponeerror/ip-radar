@@ -4,21 +4,22 @@ import { useState } from "react";
 import { screen, fireEvent, waitFor, act, within } from "@testing-library/react";
 import OpsPage from "../OpsPage";
 import { TasksContext, type TasksCtxValue } from "../../tasks/useTasks";
-import type { TaskState } from "../../api";
+import type { TaskState, OpsLedgerOverview, OpsLedgerRecord } from "../../api";
 import { renderWithI18n } from "../../test/i18nTestUtils";
 import {
-  startOpsRound, readOpsLedger, listOpsPrecedents, readOpsPrecedent, exportOpsPrecedents,
+  startOpsRound, readOpsLedgerRecords, readOpsRoundsSummary, listOpsPrecedents,
+  readOpsPrecedent, exportOpsPrecedents,
   listOpsPackages, readOpsPackage,
   getOpsItems, decideOpsItem,
 } from "../../api";
+import overviewSample from "../../__fixtures__/ops-ledger/overview.json";
 
-// P4 admin 第四 tab「运营」(票 #136):渲染面 + 轮次触发 + 历史/规则只读 +
-// 导出 + 错误信封可读呈现(不裸抛 code)。审阅面四键交互见
-// OpsReviewSection.test.tsx;旧包报告只读渲染见 OpsPackagesSection.test.tsx。
-// 任务链面(tasks/logs)经 TasksContext 直供——SSE 装配归 TaskProvider 自有测试。
-// 票 #142:二级子 tab 重组(轮次/审阅/档案/设置)+ 驾驶舱卡(状态/耗时/
-// 最后一行/可折叠日志/上一轮摘要)+ 过去轮次(历史末 N 行+包目录合并)。
-// 票 #156(ADR 0006 术语双层):裁决→审阅/台账→历史/判例→规则/包→报告。
+// P4 admin 第四 tab「运营」。历史执行大表(档案页第 2 步·T4):数据 =
+// readOpsLedgerRecords 结构化接口(解析/折叠/聚合在后端);样本夹具 =
+// T2 样本台账(backend/fixtures/ops_archive_sample_ledger.md)经后端
+// ledger_overview 的返回冻结(frontend/src/__fixtures__/ops-ledger/overview.json,
+// 缺省 148 行 = 折叠 7 组 + 141 单行)。任务链面(tasks/logs)经 TasksContext
+// 直供。vi.mock 本文件只 mock api 层——组件测试不打网络。
 vi.mock("../../api", async () => {
   const real = await vi.importActual<typeof import("../../api")>("../../api");
   return {
@@ -26,7 +27,8 @@ vi.mock("../../api", async () => {
     startOpsRound: vi.fn(),
     listOpsPackages: vi.fn().mockResolvedValue([]),
     readOpsPackage: vi.fn(),
-    readOpsLedger: vi.fn().mockResolvedValue(""),
+    readOpsLedgerRecords: vi.fn(),
+    readOpsRoundsSummary: vi.fn().mockResolvedValue({}),
     listOpsPrecedents: vi.fn().mockResolvedValue([]),
     readOpsPrecedent: vi.fn(),
     postOpsRuling: vi.fn(),
@@ -38,14 +40,33 @@ vi.mock("../../api", async () => {
   };
 });
 
-const LEDGER_MD = [
-  "# 运营轮次台账",
-  "",
-  "| 日期 | 轮次 | model | 用量 | 备注 |",
-  "|---|---|---|---|---|",
-  "| 2026-10-19 | health | glm-5.3-flash | in=10 out=2 total=12 cost=0.00000012 | tools=1 sdk=pi-agent-core |",
-  "| 2026-10-20 | discover | glm-4.7 | in=1 out=2 total=3 cost=0.00000045 | tools=2 sdk=pi-agent-core |",
-].join("\n");
+// 样本总览(T2 对账读数:148 = 129 成功 + 5 失败 + 30 启动失败折 11 行 +
+// 3 断路器;其他记录 92 = 内存峰值 85 + 早期直跑 7)
+const SAMPLE = overviewSample as unknown as OpsLedgerOverview;
+
+const EMPTY_AGG = {
+  by_month: {}, by_day: {},
+  total: {
+    ok_by_type: {}, failed_by_code: {}, spawn_failed_by_code: {},
+    cancelled: 0, breaker_events: 0, cost_ok: null, cost_failed: null,
+    cost_other: null, cost_total: null, cost_missing_rows: 0,
+    usage_totals: { in: null, out: null, total: null },
+  },
+};
+const EMPTY_OV: OpsLedgerOverview = {
+  records: [], other_records: [], fold_groups: [], aggregates: EMPTY_AGG, n: 0,
+};
+
+// 记录工厂(后端 OpsLedgerRecordOut 形;只填测试关心的字段)
+const rec = (over: Partial<OpsLedgerRecord> & { line_no: number }): OpsLedgerRecord => ({
+  raw: `| row ${over.line_no} |`,
+  date: "2026-12-01", kind: "round_ok", event: "round_ok", round_type: "health",
+  round_id: "", start_hhmm: "", model_label: "glm-5.3-flash", usage: null,
+  note_raw: "", error_code: "", channel: "", breaker_code: "", consec: null,
+  threshold: null, malformed: false, extra_note: "",
+  ...over,
+});
+const ovFix = (over: Partial<OpsLedgerOverview>): OpsLedgerOverview => ({ ...EMPTY_OV, ...over });
 
 function wrapCtx(overrides: Partial<TasksCtxValue>, ui: ReactElement): ReactElement {
   const ctx: TasksCtxValue = {
@@ -58,26 +79,32 @@ function wrapCtx(overrides: Partial<TasksCtxValue>, ui: ReactElement): ReactElem
 }
 
 // OpsPage 壳(#815 PR①:subTab 由地址栏 props 供给)——测试里用一座小壳
-// 持有 sub state 模拟 AdminShell(onSubChange → setState → 重渲染),
-// 点 SubNav 链接才会真的换面板。onUnauthorized 必须恒定:banner / 待处理面
-// 的 load useCallback 以它为依赖,换新引用会多打一次 getOpsItems,
-// 弄歪 Once 序列。
+// 持有 sub/report/view/filter state 模拟 AdminShell。onUnauthorized 必须恒定:
+// banner / 待处理面的 load useCallback 以它为依赖,换新引用会多打一次
+// getOpsItems,弄歪 Once 序列。
 const handleUnauthorized = vi.fn();
 
-function OpsHost({ overrides, initReport, initView }: { overrides: Partial<TasksCtxValue>; initReport?: string | null; initView?: string | null }) {
-  const [sub, setSub] = useState<string | null>(null);
+function OpsHost({ overrides, initReport, initView, initFilter, initSub }: {
+  overrides: Partial<TasksCtxValue>;
+  initReport?: string | null;
+  initView?: string | null;
+  initFilter?: string | null;
+  initSub?: string | null;
+}) {
+  const [sub, setSub] = useState<string | null>(initSub ?? null);
   const [report, setReport] = useState<string | null>(initReport ?? null);
   const [view, setView] = useState<string | null>(initView ?? null);
-  return wrapCtx(overrides, <OpsPage sub={sub} report={report} view={view} onSubChange={setSub}
-    onReportChange={setReport} onViewChange={setView} onUnauthorized={handleUnauthorized} />);
+  const [filter, setFilter] = useState<string | null>(initFilter ?? null);
+  return wrapCtx(overrides, <OpsPage sub={sub} report={report} view={view} filter={filter as "all" | "health" | "discover" | "failed" | "breaker" | null} onSubChange={setSub}
+    onReportChange={setReport} onViewChange={setView} onFilterChange={setFilter} onUnauthorized={handleUnauthorized} />);
 }
 
-function renderOps(overrides: Partial<TasksCtxValue> = {}, opts: { initReport?: string | null; initView?: string | null } = {}) {
-  const { rerender, ...rest } = renderWithI18n(<OpsHost overrides={overrides} initReport={opts.initReport} initView={opts.initView} />);
+function renderOps(overrides: Partial<TasksCtxValue> = {}, opts: { initReport?: string | null; initView?: string | null; initFilter?: string | null; initSub?: string | null } = {}) {
+  const { rerender, ...rest } = renderWithI18n(<OpsHost overrides={overrides} initReport={opts.initReport} initView={opts.initView} initFilter={opts.initFilter} initSub={opts.initSub} />);
   return {
     ...rest,
     rerenderOps: (next: Partial<TasksCtxValue>) =>
-      rerender(<OpsHost overrides={next} initReport={opts.initReport} initView={opts.initView} />),
+      rerender(<OpsHost overrides={next} initReport={opts.initReport} initView={opts.initView} initFilter={opts.initFilter} initSub={opts.initSub} />),
   };
 }
 
@@ -85,19 +112,21 @@ const opsTask = (state: TaskState["state"]): TaskState => ({
   id: "t1", source: "ops", host: null, state, error: null, batch_id: null,
 });
 
-// 子 tab 切换助手(#815 PR①:子页导航 = SubNav 真链接,role=link;
-// 顶 tab 仍是 role=tab 不受影响)
+// 子 tab 切换助手(#815 PR①:子页导航 = SubNav 真链接,role=link)
 const goSubTab = (name: string | RegExp) =>
   fireEvent.click(screen.getByRole("link", { name }));
 
-// 档案视图切换助手(#961 修批第 1 条:闭集三选;#961 评审 P2-3 改真链接,
-// role=link + aria-current,与 SubNav 同款)
+// 档案视图切换助手(#961 修批第 1 条:闭集三选;真链接 role=link)
 const goArchiveView = (name: string | RegExp) =>
   fireEvent.click(screen.getByRole("link", { name }));
 
 beforeEach(() => {
   vi.clearAllMocks();
-  vi.mocked(readOpsLedger).mockResolvedValue(LEDGER_MD);
+  vi.mocked(readOpsLedgerRecords).mockResolvedValue(EMPTY_OV);
+  vi.mocked(readOpsRoundsSummary).mockResolvedValue({});
+  // mockResolvedValue 不被 clearAllMocks 清实现——逐用例重置,防前用例包列渗漏
+  vi.mocked(listOpsPackages).mockResolvedValue([]);
+  vi.mocked(readOpsPackage).mockResolvedValue("");
   vi.mocked(listOpsPrecedents).mockResolvedValue(["2026-10-18-a-case.md"]);
 });
 
@@ -108,21 +137,16 @@ describe("OpsPage — 子 tab 重组(票 #142)", () => {
     renderOps();
     expect(screen.getByRole("heading", { name: "Cockpit" })).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Past rounds" })).toBeTruthy();
-    // 票 #148:触发动作入驾驶舱单卡,独立「轮次」节头撤除
     expect(screen.queryByRole("heading", { name: "Rounds" })).toBeNull();
-    // 非活动子 tab 不渲染(顶 tab 同款范式;#742 审阅面退役,待处理顶上)
     expect(screen.queryByRole("heading", { name: /^Pending( \(\d+\))?$/ })).toBeNull();
     expect(screen.queryByRole("heading", { name: "History" })).toBeNull();
     expect(screen.queryByRole("heading", { name: /Precedents/ })).toBeNull();
     expect(screen.queryByRole("combobox", { name: /health-round model/i })).toBeNull();
-    // 子页导航(#815 PR①:SubNav 真链接 + aria-current;通知子页已搬去设置顶 tab)
     const rounds = screen.getByRole("link", { name: "Rounds" });
     expect(rounds).toHaveAttribute("aria-current", "page");
-    // 子页导航可访问名有真键(评审 P1-1:缺键会退成裸键名 ops.subnav.label)
     expect(screen.getByRole("navigation", { name: "Operations sub-pages" })).toBeTruthy();
     expect(screen.getByRole("link", { name: "Pending" }).getAttribute("aria-current")).toBeNull();
     expect(screen.getByRole("link", { name: "Archive" })).toBeTruthy();
-    // #815 PR②:设置子页拆走(模型配置/密钥管理 = 设置顶 tab providers/models)
     expect(screen.queryByRole("link", { name: "Settings" })).toBeNull();
     expect(screen.queryByRole("link", { name: "Notifications" })).toBeNull();
     expect(screen.queryByRole("tab", { name: "Review" })).toBeNull(); // #742 审阅退役
@@ -136,21 +160,20 @@ describe("OpsPage — 子 tab 重组(票 #142)", () => {
     expect(screen.queryByRole("button", { name: "Run health round" })).toBeNull();
   });
 
-  it("切「档案」→ 报告缺省;历史视图=台账表(列名/时间戳);判例视图=规则库+导出(#961 第 1 条:三段只渲染选中的一段;#149 标题去「(只读)」)", async () => {
+  it("切「档案」→ 报告缺省;历史视图=一轮一行大表(六列);判例视图=规则库+导出(#961 第 1 条:三段只渲染选中的一段)", async () => {
+    vi.mocked(readOpsLedgerRecords).mockResolvedValue(ovFix({
+      records: [rec({ line_no: 1, date: "2026-12-01", round_id: "2026-12-01-0800-health", start_hhmm: "0800" })],
+    }));
     renderOps();
     goSubTab("Archive");
-    // 缺省 = 报告视图(票 #156:旧包档案化——报告区驻档案 tab,只读;裁决交互已移除)
     expect(await screen.findByRole("heading", { name: /^Reports( \(\d+\))?$/ })).toBeTruthy();
     expect(screen.queryByRole("heading", { name: /^History/ })).toBeNull();
-    // 历史视图:台账表 + 票 #148 统一件列名(与轮次表同集 ops.col.*)+ 相对时间 title 完整戳
+    // 历史视图:六列大表(时间/类型/结果/耗时/成本/报告,ops.col.* 词条)
     goArchiveView("History");
     expect(await screen.findByRole("heading", { name: /^History( \(\d+\))?$/ })).toBeTruthy();
-    expect(await screen.findByRole("columnheader", { name: "Round" })).toBeTruthy();
-    for (const h of ["Time", "Model", "Usage", "Cost", "Note"]) {
+    for (const h of ["Time", "Type", "Result", "Duration", "Cost", "Report"]) {
       expect(screen.getByRole("columnheader", { name: h })).toBeTruthy();
     }
-    expect(screen.getByTitle("2026-10-20")).toBeTruthy();
-    expect(screen.getByRole("cell", { name: "discover" })).toBeTruthy();
     // 判例视图:规则库 + 导出
     goArchiveView("Precedents");
     expect(await screen.findByRole("heading", { name: /^Precedents( \(\d+\))?$/ })).toBeTruthy();
@@ -163,7 +186,7 @@ describe("OpsPage — 子 tab 重组(票 #142)", () => {
   });
 });
 
-// ── 票 #147:壳层视觉修约(underline 子 tab / 注记降级 / 节头行规范)──────
+// ── 票 #147:壳层视觉修约 ────────────────────────────────────────────────
 
 describe("OpsPage — 壳层视觉修约(票 #147)", () => {
   it("注记降级不撤除:一行注记恒挂于全部子页(#742 措辞改两键/Lark;#815 PR② 起三张子页)", () => {
@@ -192,152 +215,369 @@ describe("OpsPage — 壳层视觉修约(票 #147)", () => {
     vi.mocked(listOpsPackages).mockResolvedValue([
       { name: "2026-10-21-health-0800.md", size: 512, modified: "2026-10-21T08:00:00Z" },
     ]);
+    vi.mocked(readOpsLedgerRecords).mockResolvedValue(ovFix({
+      records: [
+        rec({ line_no: 1, round_id: "2026-10-19-0800-health", start_hhmm: "0800", date: "2026-10-19" }),
+        rec({ line_no: 2, round_id: "2026-10-20-0800-health", start_hhmm: "0800", date: "2026-10-20" }),
+      ],
+    }));
     const withData = renderOps();
-    // 孤儿折叠:可见行 = 2 台账行,计数如实写「2 + 1 pkgs」(不谎报不隐藏,G-05/D-04)
+    // 孤儿折叠:可见行 = 2 轮次行,计数如实写「2 + 1 pkgs」(G-05/D-04)
     expect(await withData.findByRole("heading", { name: /Past rounds \(2 \+ 1 pkgs\)/ })).toBeTruthy();
-    // 展开:孤儿行入场,计数收敛为可见行数 3
     fireEvent.click(screen.getByRole("button", { name: /1 unrecorded round package/ }));
     expect(withData.getByRole("heading", { name: "Past rounds (3)" })).toBeTruthy();
     withData.unmount();
-    // 无数据(台账空+包空):计数如实显 (0)(空表不谎报 = 显真 0,非隐藏)
-    vi.mocked(readOpsLedger).mockResolvedValue("");
+    // 无数据:计数如实显 (0)(空表不谎报)
     vi.mocked(listOpsPackages).mockResolvedValue([]);
+    vi.mocked(readOpsLedgerRecords).mockResolvedValue(EMPTY_OV);
     const empty = renderOps();
     expect(await empty.findByText(/No rounds recorded/i)).toBeTruthy();
     expect(empty.getByRole("heading", { name: "Past rounds (0)" })).toBeTruthy();
   });
 });
 
-// ── 票 #148:驾驶舱单卡 + 伪表头修复落地 + 表格统一件 ──────────────
+// ── 驾驶舱单卡(票 #148)──────────────────────────────────────────────
 
 describe("OpsPage — 驾驶舱单卡(票 #148)", () => {
   it("状态 chip 内联节头(标题同排)+ 健康/发现触发动作与上一轮结果同卡", () => {
     renderOps({ tasks: [], logs: {} });
     const cockpit = screen.getByRole("region", { name: "Cockpit" });
-    // 状态 chip 在节头左簇:chip 所在容器含「驾驶舱」标题
     const chip = within(cockpit).getByText("Idle");
     expect(chip.closest("div")).toContainElement(
       within(cockpit).getByRole("heading", { name: "Cockpit" }));
-    // 触发动作入卡(单卡:状态/上一轮结果/触发同卡)
     expect(within(cockpit).getByRole("button", { name: "Run health round" })).toBeTruthy();
     expect(within(cockpit).getByRole("button", { name: "Run discover round" })).toBeTruthy();
-    // #558 切桥:发现轮输入框下线(新引擎不收输入文本,提示词自含基准面)
     expect(within(cockpit).queryByRole("searchbox")).toBeNull();
   });
 });
 
-describe("OpsPage — 伪表头修复与表格统一件(票 #148)", () => {
-  it("台账夹具(含表头行)渲染后表体零表头行:表 = 列头 + 2 数据行", async () => {
-    renderOps();
-    const table = await screen.findByRole("table");
-    expect(within(table).getAllByRole("row")).toHaveLength(3);
-    expect(within(table).queryByText("日期")).toBeNull();
-    expect(within(table).queryByText("model")).toBeNull();
+describe("OpsPage — 驾驶舱卡台账兜底(票 #142;T4 起读结构化接口)", () => {
+  it("空闲:台账末条兜底的上一轮摘要(日期 · 轮型 · 模型 · usage/cost)", async () => {
+    vi.mocked(readOpsLedgerRecords).mockResolvedValue(ovFix({
+      records: [
+        rec({ line_no: 1, date: "2026-10-19", round_type: "health", round_id: "2026-10-19-0800-health", start_hhmm: "0800", usage: { in: "10", out: "2", total: "12", cost: "0.00000001" } }),
+        rec({ line_no: 2, date: "2026-10-20", round_type: "discover", round_id: "2026-10-20-1126-discover", start_hhmm: "1126", model_label: "glm-4.7", usage: { in: "1", out: "2", total: "3", cost: "0.00000045" } }),
+      ],
+    }));
+    renderOps({ tasks: [], logs: {} });
+    expect(screen.getByText("Idle")).toBeTruthy();
+    // 台账末行兜底摘要:一段落里 date · 轮型 · 模型 · usage · cost
+    expect(await screen.findAllByText(/discover/)).not.toHaveLength(0);
+    expect(await screen.findAllByText(/glm-4\.7/)).not.toHaveLength(0);
+    expect(await screen.findAllByText(/0\.00000045/)).not.toHaveLength(0);
+    expect(screen.getByRole("button", { name: "Open reports" })).toBeTruthy();
   });
 
-  it("备注人话化 + 时间相对且 title 完整戳 + 结果码「—」附宁少算 title", async () => {
-    vi.mocked(readOpsLedger).mockResolvedValue([
-      "# 运营轮次台账", "",
-      "| 日期 | 轮次 | model | 用量 | 备注 |",
-      "|---|---|---|---|---|",
-      "| 2026-10-21 | health | — | — | spawn error_code=model_face |",
-    ].join("\n"));
-    renderOps();
-    // spawn error_code=model_face → 人话;title = 台账原文(证据不灭失)
-    expect(await screen.findByRole("cell", { name: "Start failed: model provider" })).toBeTruthy();
-    expect(screen.getByTitle("spawn error_code=model_face")).toBeTruthy();
-    // 时间相对 + title 完整戳(台账行精度即日期)
-    const timeCell = screen.getByTitle("2026-10-21");
-    expect(timeCell.textContent ?? "").toMatch(/ago$|^just now/);
-    // 结果码「—」:台账行不载成败;无证据≠成功
+  it("空闲且台账空:显式「尚无已完成轮次」占位,不留白", async () => {
+    renderOps({ tasks: [], logs: {} });
+    expect(await screen.findByText(/No completed round yet/i)).toBeTruthy();
+  });
+});
+
+// ── 历史执行大表(T4)───────────────────────────────────────────────────
+
+// 进历史执行视图的助手(自渲染:大表各用例直接 await goHistory())
+async function goHistory() {
+  renderOps();
+  goSubTab("Archive");
+  goArchiveView("History");
+  await screen.findByRole("heading", { name: /History \(/ });
+}
+
+describe("OpsPage — 历史执行大表(T4 样本夹具:计数与筛选)", () => {
+  it("样本缺省视图 148 行(折叠 7 组收行;设计 §3 验收口径),节头计数如实", async () => {
+    vi.mocked(readOpsLedgerRecords).mockResolvedValue(SAMPLE);
+    await goHistory();
+    expect(screen.getByRole("heading", { name: "History (148)" })).toBeTruthy();
+    // 表体行数 = 列头 1 + 148(折叠组各一行)
+    const table = screen.getByRole("table");
+    expect(within(table).getAllByRole("row")).toHaveLength(149);
+    // 顶部切换件计数(裁决 4)= 同一个数(onCount 上提异步落,用 findBy)
+    expect(await screen.findByRole("link", { name: "History (148)" })).toBeTruthy();
+  });
+
+  it("筛选 chips(闭集五个,aria-pressed;样本计数:健康 129 / 发现 16 / 失败 16 / 断路器 3;选中进地址栏回调)", async () => {
+    vi.mocked(readOpsLedgerRecords).mockResolvedValue(SAMPLE);
+    await goHistory();
+    const group = screen.getByRole("group", { name: "History filter" });
+    const chips = within(group).getAllByRole("button");
+    expect(chips.map((c) => c.textContent)).toEqual(["All", "Health", "Discover", "Failed", "Breaker"]);
+    expect(chips[0]).toHaveAttribute("aria-pressed", "true");
+    // 健康 129 = 114 成功 + 5 失败 + 10 启动失败行(含折叠行);发现 16 = 15 + 1 折叠
+    fireEvent.click(within(group).getByRole("button", { name: "Health" }));
+    expect(screen.getByRole("heading", { name: "History (129)" })).toBeTruthy();
+    expect(within(group).getByRole("button", { name: "Health" })).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(within(group).getByRole("button", { name: "Discover" }));
+    expect(screen.getByRole("heading", { name: "History (16)" })).toBeTruthy();
+    // 失败 16 = 轮内失败 5 + 折叠 7 组 + 启动单行 4;断路器 3
+    fireEvent.click(within(group).getByRole("button", { name: "Failed" }));
+    expect(screen.getByRole("heading", { name: "History (16)" })).toBeTruthy();
+    fireEvent.click(within(group).getByRole("button", { name: "Breaker" }));
+    expect(screen.getByRole("heading", { name: "History (3)" })).toBeTruthy();
+    // 筛选进地址栏(props 回调,T4 真路由 ?filter=)
+    fireEvent.click(within(group).getByRole("button", { name: "Failed" }));
+    // 顶部切换件计数(裁决 4)恒 = 「全部」筛选下的 N,不随筛选漂移
+    expect(screen.getByRole("link", { name: "History (148)" })).toBeTruthy();
+  });
+
+  it("折叠行:同日同型启动失败 ≥2 折一行「这天失败 N 次」,点开明细逐条带错误码人话(裁决 2;变异①锚)", async () => {
+    vi.mocked(readOpsLedgerRecords).mockResolvedValue(SAMPLE);
+    await goHistory();
+    // 10-26 health 折 10 次(infra 8 + model_face 2)——组行(tr,aria-expanded)在,
+    // 被折明细不在主表;另有一组同日折 3 次
+    const foldRow = screen.getByText(/failed to start 10 times/).closest("tr")!;
+    expect(foldRow).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getAllByText(/failed to start 3 times/).length).toBeGreaterThan(0);
+    // 展开:明细行逐条带错误码人话(10 次 = 8 基础设施 + 2 模型面)
+    fireEvent.click(foldRow);
+    expect(foldRow).toHaveAttribute("aria-expanded", "true");
+    const detail = foldRow.nextElementSibling!;
+    expect(within(detail as HTMLElement).getAllByText("infrastructure")).toHaveLength(8);
+    expect(within(detail as HTMLElement).getAllByText("model provider")).toHaveLength(2);
+    // 再点收起(相邻还有别的折叠组行,断言明细 tr 消失而非空兄弟)
+    fireEvent.click(foldRow);
+    expect(foldRow).toHaveAttribute("aria-expanded", "false");
+    expect(foldRow.nextElementSibling!.querySelector("td[colSpan]")).toBeNull();
+  });
+
+  it("断路器行单独一类(裁决 3):断开/再次断开/已恢复 + 通道人话,amber 带文字(D-14;变异②锚)", async () => {
+    vi.mocked(readOpsLedgerRecords).mockResolvedValue(SAMPLE);
+    await goHistory();
+    expect(screen.getByText("Opened:web read, failed 3 times in a row")).toBeTruthy();
+    expect(screen.getByText("Reopened:web read, failed 1 times in a row")).toBeTruthy();
+    expect(screen.getByText("Recovered:web read")).toBeTruthy();
+    // title = 备注原文(证据不灭失)
     expect(
-      screen.getAllByTitle("History rows carry no outcome — absence of evidence is not success").length,
-    ).toBeGreaterThan(0);
+      screen.getByTitle(
+        "breaker_opened channel=web_read code=channel_auth consec=3(OPS_BREAKER_THRESHOLD=3)",
+      ),
+    ).toBeTruthy();
+  });
+
+  it("结果列状态词与错误码人话映射(D-05;变异③锚):失败 destructive + 人话,title 原文;预算拒跑 → 本月预算到顶", async () => {
+    vi.mocked(readOpsLedgerRecords).mockResolvedValue(ovFix({
+      records: [
+        rec({ line_no: 1, kind: "round_failed", event: "round_failed", round_type: "health", round_id: "2026-11-27-0300-health", start_hhmm: "0300", error_code: "model_face", usage: { in: "982", out: "288", total: "1270", cost: "0.00029130" }, note_raw: "pipeline-failed:2026-11-27-0300-health error_code=model_face" }),
+        rec({ line_no: 2, kind: "spawn_failed", event: "spawn_error", round_type: "health", date: "2026-12-02", error_code: "budget_monthly", note_raw: "spawn error_code=budget_monthly" }),
+      ],
+    }));
+    await goHistory();
+    expect(screen.getByText("Failed: model provider")).toBeTruthy();
+    expect(screen.getByTitle("pipeline-failed:2026-11-27-0300-health error_code=model_face")).toBeTruthy();
+    expect(screen.getByText("Failed: monthly budget reached")).toBeTruthy();
+  });
+
+  it("报告列三情形(设计 §1 第 4 条):新名精确 / 旧名三段重排 / 早期同日同型「可能的报告」;挂不上 — 带 title", async () => {
+    vi.mocked(readOpsLedgerRecords).mockResolvedValue(ovFix({
+      records: [
+        rec({ line_no: 1, date: "2026-12-05", round_type: "health", round_id: "2026-12-05-1900-health", start_hhmm: "1900", usage: { in: "8765", out: "689", total: "9454", cost: "0.00165925" } }),
+        rec({ line_no: 2, date: "2026-11-22", round_type: "health", round_id: "2026-11-22-1125-health", start_hhmm: "1125" }),
+        rec({ line_no: 3, kind: "legacy_direct", event: "legacy_direct", date: "2026-10-23", round_type: "health" }),
+        rec({ line_no: 4, date: "2026-12-01", round_type: "health", round_id: "2026-12-01-0300-health", start_hhmm: "0300" }),
+      ],
+    }));
+    vi.mocked(listOpsPackages).mockResolvedValue([
+      { name: "2026-12-05-1900-health.md", size: 8192, modified: "2026-12-05T19:00:20Z" }, // 新名:逐字
+      { name: "2026-11-22-health-1125.md", size: 1024, modified: "2026-11-22T11:25:00Z" }, // 旧名:三段重排
+      { name: "2026-10-23-health-0304.md", size: 512, modified: "2026-10-23T03:04:00Z" }, // 早期:同日同型
+    ]);
+    await goHistory();
+    // 新名 + 旧名两行 =「View report」;早期行 =「Possible report」(title 写清关联方式)
+    expect(screen.getAllByRole("button", { name: "View report" })).toHaveLength(2);
+    const possible = screen.getByRole("button", { name: "Possible report" });
+    expect(possible.getAttribute("title")).toMatch(/matched by date and type/i);
+    // 挂不上的一行 = — 带「没有归档报告」title
+    expect(screen.getByTitle("No archived report for this round")).toBeTruthy();
+    // 点「View report」→ 深链回调(onReportChange → ?report= 真)
+    fireEvent.click(screen.getAllByRole("button", { name: "View report" })[0]);
+    await waitFor(() => expect(screen.getByRole("button", { name: /← Back to reports/ })).toBeTruthy());
+  });
+
+  it("耗时列(裁决 1):汇总回来前骨架;回来后各步人话 + title 墙钟;无记录 — 带 title;成本列原样 + title 用量原文", async () => {
+    vi.mocked(readOpsLedgerRecords).mockResolvedValue(ovFix({
+      records: [
+        rec({ line_no: 1, date: "2026-12-05", round_id: "2026-12-05-1900-health", start_hhmm: "1900", usage: { in: "8765", out: "689", total: "9454", cost: "0.00165925" } }),
+        rec({ line_no: 2, date: "2026-12-05", round_id: "2026-12-05-0500-discover", start_hhmm: "0500" }),
+        rec({ line_no: 3, date: "2026-12-05", kind: "breaker", event: "breaker_opened", round_type: "", round_id: "2026-12-05-0500-discover", channel: "web_read", breaker_code: "channel_auth", consec: 3, threshold: 3, note_raw: "breaker_opened channel=web_read" }),
+      ],
+    }));
+    // 汇总先悬着:骨架占位可断言(不把「还没到」显示成「没有」,G-12)
+    vi.mocked(readOpsRoundsSummary).mockReturnValue(new Promise(() => {}));
+    await goHistory();
+    expect(document.querySelector("td .animate-pulse")).toBeTruthy();
+    vi.mocked(readOpsRoundsSummary).mockResolvedValue({
+        "2026-12-05-1900-health": {
+          steps_s: 61.3, wall_s: 79.5, model_calls: 12, cost: 0.00165925,
+          status: "done", stage: null, error_code: null,
+          started_at: null, updated_at: null, has_budget: true,
+        },
+    });
+    // 重拉(刷新钮)走同一 mock
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    expect(await screen.findByText("1 min 01 s")).toBeTruthy();
+    const durCell = screen.getByText("1 min 01 s").closest("td")!;
+    expect(durCell).toHaveAttribute("title", "Wall clock 79.5 s (incl. startup)");
+    // 目录不在的第二行:汇总无该项 → — 带「没有耗时记录」
+    expect(screen.getAllByTitle("No duration record for this round").length).toBeGreaterThan(0);
+    // 成本列:台账 cost 段原样(8 位小数不加工),title = 用量串原文(G-04)
+    const costCell = screen.getByText("0.00165925").closest("td")!;
+    expect(costCell).toHaveAttribute("title", "in=8765 out=689 total=9454 cost=0.00165925");
+  });
+
+  it("展开成功轮细节:轮次 ID/模型面/用量/墙钟/各步用时/模型调用 + 原始行(aria-expanded;Enter 可开)", async () => {
+    vi.mocked(readOpsLedgerRecords).mockResolvedValue(ovFix({
+      records: [
+        rec({
+          line_no: 1, date: "2026-12-05", round_id: "2026-12-05-1900-health", start_hhmm: "1900",
+          model_label: "pipeline-real", usage: { in: "8765", out: "689", total: "9454", cost: "0.00165925" },
+          raw: "| 2026-12-05 | 2026-12-05-1900-health | pipeline-real | in=8765 out=689 total=9454 cost=0.00165925 | tools=13 |",
+        }),
+      ],
+    }));
+    vi.mocked(readOpsRoundsSummary).mockResolvedValue({
+        "2026-12-05-1900-health": {
+          steps_s: 61.3, wall_s: 79.5, model_calls: 12, cost: 0.00165925,
+          status: "done", stage: null, error_code: null,
+          started_at: "2026-12-05T19:00:20Z", updated_at: "2026-12-05T19:01:39Z", has_budget: true,
+        },
+    });
+    await goHistory();
+    await screen.findByText("1 min 01 s");
+    const row = screen.getByTitle(/2026-12-05 · 2026-12-05-1900-health/).closest("tr")!;
+    fireEvent.keyDown(row, { key: "Enter" });
+    const detail = row.nextElementSibling!;
+    expect(within(detail as HTMLElement).getByText("2026-12-05-1900-health")).toBeTruthy(); // 轮次 ID
+    expect(within(detail as HTMLElement).getByText("pipeline-real")).toBeTruthy(); // 模型面
+    expect(within(detail as HTMLElement).getByText("in=8765 out=689 total=9454 cost=0.00165925")).toBeTruthy();
+    expect(within(detail as HTMLElement).getByText("79.5 s")).toBeTruthy(); // 墙钟
+    expect(within(detail as HTMLElement).getByText("12")).toBeTruthy(); // 模型调用
+    expect(within(detail as HTMLElement).getByText(/tools=13/)).toBeTruthy(); // 原始行
+  });
+
+  it("格式损坏行:结果照判出显示 +「格式损坏」小标签;断表行的原文不灭失(T1 遗产)", async () => {
+    vi.mocked(readOpsLedgerRecords).mockResolvedValue(SAMPLE);
+    await goHistory();
+    const malformed = screen.getByText("Malformed row");
+    expect(malformed).toBeTruthy();
+    // 该行判为启动失败 + infra:结果词在场
+    const tr = malformed.closest("tr")!;
+    expect(within(tr as HTMLElement).getByText("Failed: infrastructure")).toBeTruthy();
+  });
+
+  it("整表零「\\|」字面量(T1 评审 S-8 验收):转义只在写口,显示层不出现", async () => {
+    vi.mocked(readOpsLedgerRecords).mockResolvedValue(SAMPLE);
+    await goHistory();
+    // 展开所有行后再查(原文 raw 在细节块里逐字呈现)
+    const table = screen.getByRole("table");
+    for (const row of within(table).getAllByRole("row")) {
+      const btn = row.querySelector("button[aria-expanded], tr[aria-expanded]");
+      if (btn) fireEvent.click(row);
+    }
+    expect(screen.queryByText(/\\\|/)).toBeNull();
+  });
+
+  it("摘要行(表头下一行):本月 N 轮、失败 M 次、断路器 K 次,零值写 0(裁决 6 只数真轮次)", async () => {
+    vi.mocked(readOpsLedgerRecords).mockResolvedValue(SAMPLE);
+    await goHistory();
+    // 样本 12 月:成功(0300/0500/0500/1100/1900/1930+…)按聚合算;断路器 3
+    expect(screen.getByText(/This month: \d+ rounds · \d+ failed · 3 breaker/)).toBeTruthy();
+  });
+
+  it("其他记录开关(表尾,缺省关):打开后 +92 行计数如实(裁决 3;内存峰值/早期直跑)", async () => {
+    vi.mocked(readOpsLedgerRecords).mockResolvedValue(SAMPLE);
+    await goHistory();
+    const toggle = screen.getByRole("button", { name: "Show other records (92)" });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByRole("heading", { name: "History (148)" })).toBeTruthy();
+    fireEvent.click(toggle);
+    expect(screen.getByRole("heading", { name: "History (240)" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Hide other records" })).toBeTruthy();
+    expect(screen.getAllByText("Memory peak")).toHaveLength(85);
+    expect(screen.getAllByText("Early direct run")).toHaveLength(7);
+  });
+
+  it("空态两态各有下一步(B3;G-06):全空 →「Run a round」;筛选空 →「See all」;读失败 role=alert", async () => {
+    // 全空
+    await goHistory();
+    expect(screen.getByText("No history entries yet")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Run a round" }));
+    expect(screen.getByRole("heading", { name: "Cockpit" })).toBeTruthy();
+    // 筛选空:记录在但该筛选无行
+    vi.mocked(readOpsLedgerRecords).mockResolvedValue(ovFix({
+      records: [rec({ line_no: 1, date: "2026-12-01", round_id: "2026-12-01-0800-health", start_hhmm: "0800" })],
+    }));
+    const { unmount } = renderOps({}, { initSub: "archive", initView: "ledger", initFilter: "breaker" });
+    await screen.findByText("Nothing in this filter");
+    expect(screen.getByRole("heading", { name: "History (0)" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "See all" }));
+    expect(screen.getByRole("heading", { name: "History (1)" })).toBeTruthy();
+    unmount();
+    // 读失败:就地一行 role=alert
+    vi.mocked(readOpsLedgerRecords).mockRejectedValue(Object.assign(new Error("boom"), { status: 500 }));
+    renderOps({}, { initSub: "archive", initView: "ledger" });
+    await waitFor(() => expect(screen.getByRole("alert")).toBeTruthy());
   });
 });
 
-// ── 票 #149:档案+裁决列表修约(列头逐字一致/计数/空态/标题收尾/行元数据)──
-
-describe("OpsPage — 台账倒序(票 #403)", () => {
-  it("两行台账(文件序=旧在前)渲染新在前:首行=2026-10-20 discover,次行=2026-10-19 health", async () => {
-    renderOps(); // beforeEach 夹具 LEDGER_MD 两行:10-19 health 旧,10-20 discover 新(追加序)
-    goSubTab("Archive");
-    goArchiveView("History"); // #961 第 1 条:台账驻历史执行视图
-    const table = await screen.findByRole("table");
-    const rows = within(table).getAllByRole("row");
-    expect(rows).toHaveLength(3); // 列头 + 2 数据行(计数不变,只翻序)
-    expect(within(rows[1]).getByTitle("2026-10-20")).toBeTruthy(); // 首数据行=最新轮
-    expect(within(rows[1]).getByText("discover")).toBeTruthy();
-    expect(within(rows[2]).getByTitle("2026-10-19")).toBeTruthy(); // 次行=最旧轮
-    expect(within(rows[2]).getByText("health")).toBeTruthy();
-  });
-});
+// ── 票 #149:档案面修约(列头逐字一致/空态/标题收尾/判例行元数据)────────
 
 describe("OpsPage — 档案面修约(票 #149)", () => {
-  it("历史表与轮次表列头逐字一致:共享基列(6)文本相等,追列仅轮次表(审计面不补结果码/包列)", async () => {
+  it("历史表与轮次表列头逐字一致(裁决 7:同一套行组件/列头,六列)", async () => {
+    vi.mocked(readOpsLedgerRecords).mockResolvedValue(ovFix({
+      records: [rec({ line_no: 1, date: "2026-12-01", round_id: "2026-12-01-0800-health", start_hhmm: "0800" })],
+    }));
     renderOps();
     const roundsTable = await screen.findByRole("table");
-    const roundsHeads = within(roundsTable)
-      .getAllByRole("columnheader").map((th) => th.textContent);
-    expect(roundsHeads).toHaveLength(8); // 基列6 + 追列2(结果码/包)
+    const roundsHeads = within(roundsTable).getAllByRole("columnheader").map((th) => th.textContent);
+    expect(roundsHeads).toHaveLength(6);
     goSubTab("Archive");
-    goArchiveView("History"); // #961 第 1 条:台账驻历史执行视图
+    goArchiveView("History");
     const ledgerTable = await screen.findByRole("table");
-    const ledgerHeads = within(ledgerTable)
-      .getAllByRole("columnheader").map((th) => th.textContent);
+    const ledgerHeads = within(ledgerTable).getAllByRole("columnheader").map((th) => th.textContent);
     expect(ledgerHeads).toHaveLength(6);
-    // 逐字一致断言:台账列头 = 轮次表前 6 列列头(同一套 ops.col.* 词条)
-    expect(ledgerHeads).toEqual(roundsHeads.slice(0, 6));
+    expect(ledgerHeads).toEqual(roundsHeads);
   });
 
-  it("节头计数:历史 N 行/规则 N 篇(非零显计数;空不显)", async () => {
-    renderOps(); // LEDGER_MD 2 行;beforeEach 判例 1 篇
+  it("节头计数:历史 N 行(裁决 4 口径)/规则 N 篇(非零显计数)", async () => {
+    vi.mocked(readOpsLedgerRecords).mockResolvedValue(ovFix({
+      records: [
+        rec({ line_no: 1, date: "2026-12-01", round_id: "2026-12-01-0800-health", start_hhmm: "0800" }),
+        rec({ line_no: 2, date: "2026-12-02", round_id: "2026-12-02-0800-health", start_hhmm: "0800" }),
+      ],
+    }));
+    renderOps();
     goSubTab("Archive");
     goArchiveView("History");
     expect(await screen.findByRole("heading", { name: "History (2)" })).toBeTruthy();
     goArchiveView("Precedents");
     expect(await screen.findByRole("heading", { name: "Precedents (1)" })).toBeTruthy();
-    // 切换件计数(#961 第 1 条):访问过的两段计数如实;报告列表未访问不谎报
     expect(screen.getByRole("link", { name: "History (2)" })).toBeTruthy();
-    // 计数上提在节渲染 commit 后一拍,用 findBy 等待
     expect(await screen.findByRole("link", { name: "Precedents (1)" })).toBeTruthy();
     expect(screen.getByRole("link", { name: /^Reports$/ })).toBeTruthy();
   });
 
-  it("空列表显基准「暂无」式空态(历史空/规则空),不留纯空白;空表计数如实显 (0)(视觉门 2026-10-21 微5)", async () => {
-    vi.mocked(readOpsLedger).mockResolvedValue("# 运营轮次台账\n");
+  it("空列表显基准「暂无」式空态(历史空/规则空),空表计数如实显 (0)", async () => {
     vi.mocked(listOpsPrecedents).mockResolvedValue([]);
     renderOps();
     goSubTab("Archive");
     goArchiveView("History");
     expect(await screen.findByText("No history entries yet")).toBeTruthy();
-    // 空表不谎报 = 如实显 (0)(基准「数据源 (60)」式在空态同样成立)
     expect(screen.getByRole("heading", { name: "History (0)" })).toBeTruthy();
     goArchiveView("Precedents");
     expect(await screen.findByText("No precedents yet")).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Precedents (0)" })).toBeTruthy();
   });
 
-  it("「(只读)」限定词移出标题:标题无括号限定词,只读声明入档案面副注(一次,不逐节重复)", async () => {
+  it("「(只读)」限定词移出标题:只读声明入档案面副注(一次,不逐节重复)", async () => {
     renderOps();
     goSubTab("Archive");
     goArchiveView("History");
-    expect(await screen.findByRole("heading", { name: "History (2)" })).toBeTruthy();
-    // 副注一次覆盖档案面(反噪音纪律,同 #150 占位说明只现一次)
+    expect(await screen.findByRole("heading", { name: /History \(0\)/ })).toBeTruthy();
     expect(screen.getAllByText(/read-only audit face/i)).toHaveLength(1);
     expect(screen.queryByText(/\(read-only\)/)).toBeNull();
   });
 
-  it("判例库页顶一句(票 #742):agent 消费方与配额(DEEP ≤3/假设、SYNTH ≤8)一次说明", async () => {
-    renderOps();
-    goSubTab("Archive");
-    goArchiveView("Precedents");
-    expect(await screen.findByText(/reads these every round/i)).toBeTruthy();
-    expect(screen.getByText(/reads these every round/i).textContent).toMatch(/≤3/);
-    expect(screen.getByText(/reads these every round/i).textContent).toMatch(/≤8/);
-  });
-
-  it("判例行元数据:文件名日期派生相对时间(title=日期原文,证据不灭失);无日期名不显时间(零大小 = API 降级,零后端红线)", async () => {
+  it("判例行元数据:文件名日期派生相对时间(title=日期原文);无日期名不显时间", async () => {
     vi.mocked(listOpsPrecedents).mockResolvedValue([
       "2026-10-17-a-case.md",
       "notes-plain.md",
@@ -348,252 +588,109 @@ describe("OpsPage — 档案面修约(票 #149)", () => {
     const list = await screen.findByRole("list");
     const timed = within(list).getByTitle("2026-10-17");
     expect(timed.textContent ?? "").toMatch(/ago$|^just now/);
-    // 无日期前缀名:行内无相对时间元素(宁少算不猜)
     const plain = within(list).getByRole("button", { name: /notes-plain\.md/ });
     expect(within(plain).queryByTitle(/\d{4}-\d{2}-\d{2}/)).toBeNull();
   });
 });
 
-// ── 票 #142:驾驶舱卡(状态徽章/耗时走字/最后一行/可折叠日志/上一轮摘要)──
+// ── 票 #142:过去轮次(裁决 7 重写:结构化接口 + 共用行组件)──────────────
 
-describe("OpsPage — 驾驶舱卡(票 #142)", () => {
-  it("空闲:空闲徽章 + 台账兜底的上一轮摘要(无内存面时 readOpsLedger 兜底)", async () => {
-    renderOps({ tasks: [], logs: {} });
-    expect(screen.getByText("Idle")).toBeTruthy();
-    // 台账末行(discover/glm-4.7/cost)兜底呈现,不留白
-    expect(await screen.findAllByText("discover")).not.toHaveLength(0);
-    expect(await screen.findAllByText("glm-4.7")).not.toHaveLength(0);
-    expect(await screen.findAllByText(/0\.00000045/)).not.toHaveLength(0);
-    expect(screen.getByRole("button", { name: "Open reports" })).toBeTruthy();
+describe("OpsPage — 过去轮次(T4 重写)", () => {
+  it("真轮次行渲染(round_ok/round_failed/cancelled;启动失败行不进此页),结果列按行类", async () => {
+    vi.mocked(readOpsLedgerRecords).mockResolvedValue(ovFix({
+      records: [
+        rec({ line_no: 1, date: "2026-10-19", round_type: "health", round_id: "2026-10-19-0800-health", start_hhmm: "0800" }),
+        rec({ line_no: 2, kind: "spawn_failed", event: "spawn_error", date: "2026-10-20", round_type: "health", error_code: "infra", note_raw: "spawn error_code=infra" }),
+        rec({ line_no: 3, date: "2026-10-21", round_type: "discover", round_id: "2026-10-21-0500-discover", start_hhmm: "0500" }),
+      ],
+    }));
+    renderOps();
+    // 新在前:首行 10-21 discover,末行 10-19 health;启动失败行(10-20)不在
+    await waitFor(() => expect(screen.getByTitle("2026-10-21 · 2026-10-21-0500-discover")).toBeTruthy());
+    const rows = within(screen.getByRole("table")).getAllByRole("row");
+    expect(rows).toHaveLength(3); // 列头 + 2 轮次行
+    expect(screen.getAllByRole("cell", { name: "Done" })).toHaveLength(2);
+    expect(screen.queryByTitle(/2026-10-20/)).toBeNull();
   });
 
-  it("空闲且台账空:显式「尚无已完成轮次」占位,不留白", async () => {
-    vi.mocked(readOpsLedger).mockResolvedValue("");
-    renderOps({ tasks: [], logs: {} });
-    expect(await screen.findByText(/No completed round yet/i)).toBeTruthy();
-  });
-
-  it("在飞:进行中徽章 + 耗时走字(每秒前进)+ 最后一行活动", async () => {
-    vi.useFakeTimers();
-    try {
-      renderOps({
-        tasks: [opsTask("running")],
-        logs: { t1: ["[turn 1] stopReason=toolUse usage(in=100 out=20)", "[tool] search_precedents(call_sp1) 排他率", "[tool-result] search_precedents(call_sp1) ok hits=1"] },
-      });
-      expect(screen.getByText("Running")).toBeTruthy();
-      // 耗时走字:初始 00:00,前进 2 秒 → 00:02(自本页首见该轮起计)
-      expect(screen.getByText("00:00")).toBeTruthy();
-      act(() => { vi.advanceTimersByTime(2000); });
-      expect(screen.getByText("00:02")).toBeTruthy();
-      // 最后一行活动 = 日志末行(票 #142 修约后的完成行原样可见)
-      expect(screen.getByText("[tool-result] search_precedents(call_sp1) ok hits=1")).toBeTruthy();
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it("在飞:可折叠全量日志(展开见早先行,收起只见末行)", () => {
-    renderOps({
-      tasks: [opsTask("running")],
-      logs: { t1: ["[turn 1] stopReason=toolUse usage(in=100 out=20)", "[tool-result] search_precedents(call_sp1) ok hits=1"] },
-    });
-    // 收起:只显末行,早先行不在
-    expect(screen.queryByText("[turn 1] stopReason=toolUse usage(in=100 out=20)")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: /show full log/i }));
-    expect(screen.getByText("[turn 1] stopReason=toolUse usage(in=100 out=20)")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: /collapse log/i }));
-    expect(screen.queryByText("[turn 1] stopReason=toolUse usage(in=100 out=20)")).toBeNull();
-  });
-
-  it("在飞:展开钮带行数计数(单行时展开/收起也有可见差,2026-10-26 修)", () => {
-    renderOps({
-      tasks: [opsTask("running")],
-      logs: { t1: ["[stage] TRIAGE start", "[stage] TRIAGE done gate=PASS"] },
-    });
-    const btn = screen.getByRole("button", { name: /show full log/i });
-    expect(btn.textContent).toMatch(/2/); // 计数 = 尾里还有多少行
-    fireEvent.click(btn);
-    expect(screen.getByRole("button", { name: /collapse log/i }).textContent).toMatch(/2/);
-  });
-
-  it("新一轮起跑:展开态复位收起(全新日志面不跨轮携带,2026-10-26 修)", () => {
-    const { rerenderOps } = renderOps({
-      tasks: [opsTask("running")],
-      logs: { t1: ["[turn 1] l1", "[tool] l2"] },
-    });
-    fireEvent.click(screen.getByRole("button", { name: /show full log/i }));
-    expect(screen.getByText("[turn 1] l1")).toBeTruthy(); // 展开在
-    // 轮终(下降沿)→ 新轮起跑(上升沿 t2):展开复位,只显末行
-    rerenderOps({ tasks: [opsTask("failed")], logs: {} });
-    const t2 = { ...opsTask("running"), id: "t2" };
-    rerenderOps({ tasks: [t2], logs: { t2: ["[stage] PROBE start"] } });
-    expect(screen.getByRole("button", { name: /show full log/i })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: /collapse log/i })).toBeNull();
-    expect(screen.getByText("[stage] PROBE start")).toBeTruthy(); // 收起面=末行
-  });
-
-  it("轮结束(done,内存日志优先):摘要卡 = 包名 + usage/cost + 跳「档案·报告」", () => {
-    const done = opsTask("done");
-    renderOps({
-      tasks: [done],
-      logs: {
-        t1: [
-          "[turn 2] stopReason=end usage(in=3076 out=854)",
-          "round: discover 完成 → /app/data/ops/packages/2026-10-20-discover-1126.md",
-          "usage: in=3076 out=854 total=3930 cost=0.00095",
-        ],
-      },
-    });
-    expect(screen.getAllByText("2026-10-20-discover-1126.md").length).toBeGreaterThan(0);
-    expect(screen.getAllByText(/in=3076 out=854/).length).toBeGreaterThan(0);
-    expect(screen.getAllByText(/cost=0\.00095/).length).toBeGreaterThan(0);
-    // 包名跳「档案·报告」:点击切档案子 tab,报告区在场(轮次产物 = 只读报告)
-    fireEvent.click(screen.getByRole("button", { name: "Open reports" }));
-    expect(screen.getByRole("heading", { name: /^Reports( \(\d+\))?$/ })).toBeTruthy();
-  });
-
-  it("轮结束(failed):人话化错误短语 + 可展开原始信封(证据不灭失),不裸抛 code", () => {
-    const failed = {
-      ...opsTask("failed"),
-      error: '模型失败面 stopReason=error:401 {"code":"401","message":"令牌已过期或验证不正确"}',
-      error_code: "model_face",
-    } as TaskState;
-    renderOps({ tasks: [failed], logs: { t1: ["round 失败:模型失败面 stopReason=error:401"] } });
-    // 人话主行(票 #148):上游令牌过期(401),不再裸奔原始 JSON
-    expect(screen.getByText("Upstream token expired (401)")).toBeTruthy();
-    expect(screen.queryByText(/model_face/)).toBeNull();
-    // 原始信封可展开:完整原始 message 原样在场(证据不灭失)
-    expect(screen.getByText("Raw envelope")).toBeTruthy();
-    expect(screen.getByText(/stopReason=error:401/)).toBeTruthy();
-  });
-
-  it("轮结束(failed,信封不可人话化):回退可读 code 名,信封仍可展开", () => {
-    const failed = {
-      ...opsTask("failed"),
-      error: "stopReason=aborted", error_code: "infra",
-    } as TaskState;
-    renderOps({ tasks: [failed], logs: { t1: [] } });
-    expect(screen.getByText(/Infrastructure error/i)).toBeTruthy();
-    expect(screen.getByText("Raw envelope")).toBeTruthy();
-    expect(screen.getByText("stopReason=aborted")).toBeTruthy();
-  });
-
-  it("轮结束(cancelled):摘要卡显已取消", () => {
-    renderOps({ tasks: [opsTask("cancelled")], logs: {} });
-    expect(screen.getByText("Cancelled")).toBeTruthy();
-  });
-});
-
-// ── 票 #142:过去轮次(台账末 N 行 + 包目录合并,零新后端存储)───────────
-
-describe("OpsPage — 过去轮次(票 #142)", () => {
-  it("历史行渲染(时间/轮次/model/usage/cost 拆列)+ 同日同型包挂跳报告按钮", async () => {
+  it("报告列:轮次 ID 精确挂包(新名逐字/旧名重排),点包按钮 → 档案报告区", async () => {
+    vi.mocked(readOpsLedgerRecords).mockResolvedValue(ovFix({
+      records: [rec({ line_no: 1, date: "2026-12-05", round_id: "2026-12-05-1900-health", start_hhmm: "1900" })],
+    }));
     vi.mocked(listOpsPackages).mockResolvedValue([
-      { name: "2026-10-20-discover-1126.md", size: 2048, modified: "2026-10-20T11:26:00Z" },
-      { name: "2026-10-18-health-0912.md", size: 1024, modified: "2026-10-18T09:12:00Z" },
+      { name: "2026-12-05-1900-health.md", size: 8192, modified: "2026-12-05T19:00:20Z" },
     ]);
     renderOps();
-    await waitFor(() => expect(screen.getByTitle("2026-10-20")).toBeTruthy());
-    // usage 与 cost 拆列呈现(台账用量串 cost= 段独立成列);视觉门 2026-10-21
-    // 低2:用量列人话化「in 1 · out 2 · total 3」,title 挂台账原始串(证据不灭失)
-    expect(screen.getByRole("cell", { name: "in 1 · out 2 · total 3" })).toBeTruthy();
-    expect(screen.getByTitle("in=1 out=2 total=3")).toBeTruthy();
-    expect(screen.getByRole("cell", { name: "0.00000045" })).toBeTruthy();
-    expect(screen.getByRole("cell", { name: "glm-4.7" })).toBeTruthy();
-    expect(screen.getByRole("columnheader", { name: "Result" })).toBeTruthy();
-    expect(screen.getByRole("columnheader", { name: "Report" })).toBeTruthy();
-    // 匹配包(日期+轮型前缀)挂为跳包按钮且与该台账行同列;异日包不入该行(孤行)
-    const discBtn = screen.getByRole("button", { name: "2026-10-20-discover-1126.md" });
-    expect(discBtn.closest("tr")?.textContent).toContain("glm-4.7");
-    // 异日包 = 孤儿 → 折叠行(#742),点开后再断言其独立成行不挂 glm-4.7 行
-    fireEvent.click(screen.getByRole("button", { name: /1 unrecorded round package/ }));
-    const healthBtn = screen.getByRole("button", { name: "2026-10-18-health-0912.md" });
-    expect(healthBtn.closest("tr")?.textContent).not.toContain("glm-4.7");
-    fireEvent.click(discBtn);
-    // 跳包按钮 → 档案子 tab 报告区(票 #156:旧包驻档案,审阅面另立)
+    fireEvent.click(await screen.findByRole("button", { name: "View report" }));
     expect(screen.getByRole("heading", { name: /^Reports( \(\d+\))?$/ })).toBeTruthy();
   });
 
-  it("无台账行的包(失败先于记账等)不灭失:折一行「点开看」,展开后逐行全出缺列显 —(#742)", async () => {
+  it("无台账行的包不灭失:折一行「点开看」,展开后逐行全出(#742)", async () => {
     vi.mocked(listOpsPackages).mockResolvedValue([
       { name: "2026-10-21-health-0800.md", size: 512, modified: "2026-10-21T08:00:00Z" },
     ]);
     renderOps();
-    // 默认折叠:孤儿包名不在表里,只有折叠行(证据不灭失——展开即全出)
     expect(screen.queryByRole("button", { name: "2026-10-21-health-0800.md" })).toBeNull();
     fireEvent.click(await screen.findByRole("button", { name: /1 unrecorded round package/ }));
-    const orphan = await screen.findByRole("button", { name: "2026-10-21-health-0800.md" });
-    expect(orphan).toBeTruthy();
+    expect(screen.getByRole("button", { name: "2026-10-21-health-0800.md" })).toBeTruthy();
   });
 
-  it("孤儿判定对全量台账算,不限于可见窗口(票 #742 生产读数:33「孤儿」全在台账)——窗口外行的包不算孤儿", async () => {
+  it("孤儿判定对全量台账算,不限于可见窗口(票 #742);轮次 ID 精确关联,窗口外包不算孤儿", async () => {
     vi.mocked(listOpsPackages).mockResolvedValue([
-      // 属于窗口外第一行(2026-10-10)的包:窗口(末10行)看不到它,但它有账,不是孤儿
-      { name: "2026-10-10-health-0800.md", size: 512, modified: "2026-10-10T08:00:00Z" },
+      { name: "2026-10-10-0800-health.md", size: 512, modified: "2026-10-10T08:00:00Z" },
     ]);
-    vi.mocked(readOpsLedger).mockResolvedValue([
-      "# 运营轮次台账", "",
-      "| 日期 | 轮次 | model | 用量 | 备注 |",
-      "|---|---|---|---|---|",
-      ...Array.from({ length: 12 }, (_, i) => {
-        const d = `2026-10-${String(10 + i).padStart(2, "0")}`;
-        return `| ${d} | health | m | in=1 out=1 total=2 cost=0.1 | n |`;
-      }),
-    ].join("\n"));
+    vi.mocked(readOpsLedgerRecords).mockResolvedValue(ovFix({
+      records: Array.from({ length: 12 }, (_, i) => rec({
+        line_no: i + 1,
+        date: `2026-10-${String(10 + i).padStart(2, "0")}`,
+        round_id: `2026-10-${String(10 + i).padStart(2, "0")}-0800-health`,
+        start_hhmm: "0800",
+      })),
+    }));
     renderOps();
     expect(await screen.findByRole("button", { name: "Show 20 more rows" })).toBeTruthy();
-    // 窗口外包不被误判孤儿:折叠行不存在;计数=可见行数 10,如实
+    // 窗口(末 10 行)外的首行包按轮次 ID 挂得上 → 非孤儿,折叠行不存在
     expect(screen.queryByRole("button", { name: /unrecorded round package/ })).toBeNull();
     expect(screen.getByRole("heading", { name: "Past rounds (10)" })).toBeTruthy();
   });
 
-  it("表末「再显示 20 行」(#742):12 行台账先显 10,点击后全显且按钮消失", async () => {
-    vi.mocked(readOpsLedger).mockResolvedValue([
-      "# 运营轮次台账", "",
-      "| 日期 | 轮次 | model | 用量 | 备注 |",
-      "|---|---|---|---|---|",
-      ...Array.from({ length: 12 }, (_, i) => {
-        const d = `2026-10-${String(10 + i).padStart(2, "0")}`;
-        return `| ${d} | health | m | in=1 out=1 total=2 cost=0.1 | n |`;
-      }),
-    ].join("\n"));
+  it("表末「再显示 20 行」(#742):12 行先显 10,点击后全显且按钮消失", async () => {
+    vi.mocked(readOpsLedgerRecords).mockResolvedValue(ovFix({
+      records: Array.from({ length: 12 }, (_, i) => rec({
+        line_no: i + 1,
+        date: `2026-10-${String(10 + i).padStart(2, "0")}`,
+        round_id: `2026-10-${String(10 + i).padStart(2, "0")}-0800-health`,
+        start_hhmm: "0800",
+      })),
+    }));
     renderOps();
     expect(await screen.findByRole("button", { name: "Show 20 more rows" })).toBeTruthy();
-    // 可见行 = 10(表头行不入计数;时间列 title=日期)
-    expect(screen.getAllByRole("row")).toHaveLength(11); // 列头 + 10 数据行
+    expect(within(screen.getByRole("table")).getAllByRole("row")).toHaveLength(11); // 列头 + 10
     fireEvent.click(screen.getByRole("button", { name: "Show 20 more rows" }));
-    expect(screen.getAllByRole("row")).toHaveLength(13); // 列头 + 12 数据行
+    expect(within(screen.getByRole("table")).getAllByRole("row")).toHaveLength(13); // 列头 + 12
     expect(screen.queryByRole("button", { name: "Show 20 more rows" })).toBeNull();
   });
 
-  it("结果码列:仅最新行在有内存证据(ok 且包名日期+轮型对上)时标 ok,其余 —", async () => {
-    vi.mocked(listOpsPackages).mockResolvedValue([
-      { name: "2026-10-20-discover-1126.md", size: 2048, modified: "2026-10-20T11:26:00Z" },
-    ]);
-    const done = opsTask("done");
-    renderOps({
-      tasks: [done],
-      logs: {
-        t1: [
-          "round: discover 完成 → /app/data/ops/packages/2026-10-20-discover-1126.md",
-          "usage: in=1 out=2 total=3 cost=0.00000045",
-        ],
-      },
-    });
-    await waitFor(() => expect(screen.getByTitle("2026-10-20")).toBeTruthy());
-    // 最新行(discover 2026-10-20)与摘要卡包名对上 → ok;旧行(health 2026-10-19)无证据 → —
-    expect(screen.getByRole("cell", { name: "ok" })).toBeTruthy();
-    expect(screen.getAllByText("—").length).toBeGreaterThan(0);
-  });
-
   it("台账空:显式空态文案", async () => {
-    vi.mocked(readOpsLedger).mockResolvedValue("");
     renderOps();
     expect(await screen.findByText(/No rounds recorded/i)).toBeTruthy();
   });
+
+  it("报告列钮 ≥24px 且不折行(#844/#853 精神:新表 ReportCell 钮 whitespace-nowrap + min-h-6)", async () => {
+    vi.mocked(readOpsLedgerRecords).mockResolvedValue(ovFix({
+      records: [rec({ line_no: 1, date: "2026-12-05", round_id: "2026-12-05-1900-health", start_hhmm: "1900" })],
+    }));
+    vi.mocked(listOpsPackages).mockResolvedValue([
+      { name: "2026-12-05-1900-health.md", size: 8192, modified: "2026-12-05T19:00:20Z" },
+    ]);
+    renderOps();
+    const btn = await screen.findByRole("button", { name: "View report" });
+    expect(btn).toHaveClass("whitespace-nowrap");
+    expect(btn).toHaveClass("min-h-6");
+  });
 });
 
-// ── 轮次触发面(票 #136 原行为,票 #142 后仍驻「轮次」子 tab)───────────
+// ── 轮次触发面(票 #136 原行为)────────────────────────────────────────
 
 describe("OpsPage — round trigger panel", () => {
   it("#558 返工记一笔 19:health is one click → startOpsRound('health', 空串占位)", async () => {
@@ -606,7 +703,6 @@ describe("OpsPage — round trigger panel", () => {
   it("#558 切桥+返工记一笔 19:discover 无输入框,点击发空串占位(引擎忽略 input)", async () => {
     vi.mocked(startOpsRound).mockResolvedValue({ task_id: "t2" });
     renderOps();
-    // 输入框已下线:无 searchbox 可输入
     expect(screen.queryByRole("searchbox", { name: /discover input/i })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Run discover round" }));
     await waitFor(() => expect(vi.mocked(startOpsRound)).toHaveBeenCalledWith("discover", ""));
@@ -623,54 +719,41 @@ describe("OpsPage — round trigger panel", () => {
   });
 });
 
-// ── 票 #767 设置页已在 #815 PR② 退役:combobox + 密钥格用例随 ConfigSection
-// 删除,行为面在 SettingsProviders.test.tsx / SettingsModels.test.tsx /
-// modelOptions.test.ts 重写(jsdom 弹层注记:Base UI 弹层 click 不开、
-// keyDown ArrowDown 可开,沿用 openCombobox 助手,见 SettingsModels.test.tsx)。
-
-// ── 视觉门 2026-10-21 同根因补收口:搜索输入统一件(另两处原生 search)──
+// ── 搜索输入统一件 ─────────────────────────────────────────────────────
 
 describe("OpsPage — 搜索输入统一件(视觉门同根因补收口)", () => {
-  it("#558 切桥:驾驶舱无 searchbox(发现轮输入框下线;判例检索面另案保留)", () => {
+  it("#558 切桥:驾驶舱无 searchbox(判例检索面另案保留)", () => {
     renderOps();
-    // 驾驶舱面不再有搜索输入件(OpsSearchInput 其余调用面:档案检索/别名查询不受影响)
     expect(screen.queryByRole("searchbox", { name: /discover input/i })).toBeNull();
   });
 
   it("档案判例检索:清除钮输入后在扬、点击清空;Enter 即查行为经统一件透传不回归", async () => {
     renderOps();
     goSubTab("Archive");
-    // #961 修批第 1 条:三段只渲染选中的一段;判例检索要先切到「判例」视图
     goArchiveView("Precedents");
     const box = await screen.findByRole("searchbox", { name: /keywords/i });
     fireEvent.change(box, { target: { value: "mirror" } });
     fireEvent.click(screen.getByRole("button", { name: /clear search/i }));
     expect((box as HTMLInputElement).value).toBe("");
-    // Enter 即查(onKeyDown 透传):检索词直达 listOpsPrecedents
     fireEvent.change(box, { target: { value: "sunset" } });
     fireEvent.keyDown(box, { key: "Enter" });
     await waitFor(() => expect(vi.mocked(listOpsPrecedents)).toHaveBeenCalledWith("sunset"));
   });
 });
 
-// ── 档案子 tab:判例检索/详情/导出(原 PrecedentsSection 行为搬迁)──────
+// ── 档案子 tab:判例检索/详情/导出 ─────────────────────────────────────
 
 describe("OpsPage — archive: precedents & export", () => {
   it("precedent list renders names; search box drives kws query; detail opens read-only", async () => {
     vi.mocked(readOpsPrecedent).mockResolvedValue("# 判例:人裁同意\n\nfrontmatter…\n");
     renderOps();
     goSubTab("Archive");
-    // #961 修批第 1 条:档案缺省「报告」视图;判例面要先切到「判例」
     goArchiveView("Precedents");
-    // #149:行含文件名日期派生相对时间 → 可访问名为「文件名 + N days ago」,
-    // 按含文件名匹配(行为断言不变:点名开全文)
     const item = await screen.findByRole("button", { name: /2026-10-18-a-case\.md/ });
     fireEvent.click(item);
     expect(vi.mocked(readOpsPrecedent)).toHaveBeenCalledWith("2026-10-18-a-case.md");
     expect(await screen.findByText(/# 判例:人裁同意/)).toBeTruthy();
-    // 关弹窗(Base UI 对话框会把背景置 inert,不关则背景不可查)
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
-    // 检索:kws 输入 → listOpsPrecedents(kws)
     fireEvent.change(screen.getByRole("searchbox", { name: /keywords/i }), {
       target: { value: "sunset mirror" },
     });
@@ -693,8 +776,7 @@ describe("OpsPage — archive: precedents & export", () => {
   });
 });
 
-// ── #961 修批第 1 条:档案页摆法——顶部闭集切换(报告/历史执行/判例),
-// 三段只渲染选中的一段;报告详情整块替换内容区 ──────────────────
+// ── #961 修批第 1 条:档案页摆法 + 报告深链 ──────────────────────────────
 
 describe("OpsPage — 档案视图切换(#961 修批第 1 条)", () => {
   it("缺省「报告」:只渲染报告列表,历史/判例不在场;切换件计数如实", async () => {
@@ -704,27 +786,26 @@ describe("OpsPage — 档案视图切换(#961 修批第 1 条)", () => {
     renderOps();
     goSubTab("Archive");
     expect(await screen.findByRole("link", { name: /^Reports/ })).toHaveAttribute("aria-current", "page");
-    // 三段只渲染选中的一段:历史/判例节不渲染(只看得到切换件上的 tab)
     expect(screen.queryByRole("searchbox", { name: /keywords/i })).toBeNull();
     expect(screen.queryByText("Refresh")).toBeNull(); // 台账刷新钮(历史段独有)不在场
-    // 切换件计数:报告计数已到(1);历史/判例未访问不显数(宁少算)
     expect(await screen.findByRole("link", { name: "Reports (1)" })).toBeTruthy();
     expect(screen.getByRole("link", { name: /^History$/ })).not.toHaveAttribute("aria-current");
     expect(screen.getByRole("link", { name: /^Precedents$/ })).toBeTruthy();
   });
 
-  it("切「历史执行」:只渲染台账节,报告列表撤下;再切回报告恢复", async () => {
+  it("切「历史执行」:只渲染大表节,报告列表撤下;再切回报告恢复", async () => {
+    vi.mocked(readOpsLedgerRecords).mockResolvedValue(ovFix({
+      records: [rec({ line_no: 1, date: "2026-12-01", round_id: "2026-12-01-0800-health", start_hhmm: "0800" })],
+    }));
     renderOps();
     goSubTab("Archive");
     await screen.findByRole("link", { name: /^Reports/ });
     goArchiveView("History");
-    // 台账行在场(2 行 mock);报告列表不在场
-    await screen.findByTitle("2026-10-20");
+    await screen.findByRole("heading", { name: "History (1)" });
     expect(screen.queryByRole("heading", { name: /^Reports/ })).toBeNull();
-    // 切回:报告列表恢复(计数已到,名带 (0) → 用正则点名)
     goArchiveView(/^Reports/);
     expect(await screen.findByRole("heading", { name: /^Reports/ })).toBeTruthy();
-    expect(screen.getByRole("link", { name: "History (2)" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "History (1)" })).toBeTruthy();
   });
 
   it("切「判例」:只渲染判例库节", async () => {
@@ -739,22 +820,17 @@ describe("OpsPage — 档案视图切换(#961 修批第 1 条)", () => {
     vi.mocked(readOpsPackage).mockResolvedValue("# 健康轮 12-06 19:00 — 不用管。x\n\n**结论:不用管。** x\n\n## 门\n\n门全过,不影响本轮结论。\n\n| 门 | 相位 | 结果 | 这轮实测 | 读取 |\n|---|---|---|---|---|\n");
     renderOps({}, { initReport: "2026-12-06-1900-health.md", initView: "ledger" });
     goSubTab("Archive");
-    // 深链:详情在屏,报告列表/台账都不显;切换件仍在
-    // (#961 评审 S-12:带 report= 时切换件选中「报告」,内容与选中态一致)
     await screen.findByRole("button", { name: /← Back to reports/ });
-    // 详情态仍带「Reports」节头(无计数);列表行不在场 = 整块替换
-    expect(screen.queryByTitle("2026-10-20")).toBeNull(); // 台账行不在场
-    expect(screen.queryByRole("button", { name: "No history entries yet" })).toBeNull();
-    // 详情态计数不显(detail 态 onCount(null))→ 链接名裸「Reports」
+    expect(screen.queryByRole("heading", { name: /History \(/ })).toBeNull();
     expect(screen.getByRole("link", { name: /^Reports$/ })).toHaveAttribute("aria-current", "page");
     // 返回:清 report 留 view → 回到历史执行
     fireEvent.click(screen.getByRole("button", { name: /← Back to reports/ }));
-    await screen.findByTitle("2026-10-20");
+    await screen.findByRole("heading", { name: /History \(/ });
     expect(screen.queryByRole("heading", { name: /^Reports/ })).toBeNull();
   });
 });
 
-// ── 票 #742:待处理横幅 + 待处理两键面 + 裁完即消 ───────────────────
+// ── 票 #742:待处理横幅 + 待处理两键面 + 裁完即消 ───────────────────────
 
 const PENDING_ITEM = {
   id: "2026-12-01-item-aaaa000001", action: "retry_download",
@@ -768,7 +844,7 @@ const PENDING_ITEM = {
 };
 
 describe("OpsPage — 待处理横幅与裁完即消(票 #742;视觉门 G-05)", () => {
-  it("横幅:N>0 显「N 条等你裁」(琥珀只给事件,硬规⑤);点击进待处理子 tab", async () => {
+  it("横幅:N>0 显「N 条等你裁」;点击进待处理子 tab", async () => {
     vi.mocked(getOpsItems).mockResolvedValue([
       PENDING_ITEM,
       { ...PENDING_ITEM, id: "2026-12-01-item-bbbb000002", args: { source: "greensnow" } },
@@ -778,7 +854,7 @@ describe("OpsPage — 待处理横幅与裁完即消(票 #742;视觉门 G-05)", 
     expect(screen.getByRole("heading", { name: /^Pending( \(\d+\))?$/ })).toBeTruthy();
   });
 
-  it("N=0 不显横幅(默认 mock 空列表;琥珀不挂恒态,硬规⑤)", async () => {
+  it("N=0 不显横幅(默认 mock 空列表)", async () => {
     vi.mocked(getOpsItems).mockResolvedValue([]);
     renderOps();
     await screen.findByRole("heading", { name: "Past rounds" });
@@ -786,7 +862,6 @@ describe("OpsPage — 待处理横幅与裁完即消(票 #742;视觉门 G-05)", 
   });
 
   it("裁完即消:点「停用」→ 行即时移除 + 回执 + 横幅重拉归零消失(变异①锚:去掉 onDecided 重拉本用例红)", async () => {
-    // 前两次调用 = 挂载横幅 + 待处理面各自 load(同一条目);之后 = 裁完重拉(空)
     vi.mocked(getOpsItems).mockResolvedValueOnce([PENDING_ITEM])
       .mockResolvedValueOnce([PENDING_ITEM]).mockResolvedValue([]);
     vi.mocked(decideOpsItem).mockResolvedValue({
@@ -794,21 +869,17 @@ describe("OpsPage — 待处理横幅与裁完即消(票 #742;视觉门 G-05)", 
       precedent: "2026-12-01-ruling-abc.md", wake_at: null, already_done: false,
     });
     renderOps();
-    // 横幅先在场(1 条 active);切进待处理
     await screen.findByRole("button", { name: /1 items awaiting your ruling/ });
     goSubTab("Pending");
     expect(await screen.findByRole("heading", { name: "Pending (1)" })).toBeTruthy();
-    // 问句一句 + 后果随键 + 两键并排
     expect(screen.getByText("Source spamhaus_drop keeps failing")).toBeTruthy();
     expect(screen.getByText(/stops downloading and disappears from lookups/)).toBeTruthy();
     expect(screen.getByText(/no reminders for 7 days/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Disable" }));
     expect(vi.mocked(decideOpsItem)).toHaveBeenCalledWith(PENDING_ITEM.id, "disable", undefined);
-    // 回执(role=status)+ 行即时移除(裁完即消)
     expect(await screen.findByText("Disabled spamhaus_drop")).toBeTruthy();
     expect(screen.queryByText("Source spamhaus_drop keeps failing")).toBeNull();
     expect(screen.getByRole("heading", { name: "Pending (0)" })).toBeTruthy();
-    // 横幅重拉:第二次 getOpsItems 返回空 → 横幅消失(与 Lark 卡片同一份状态)
     await waitFor(() => expect(
       screen.queryByRole("button", { name: /awaiting your ruling/ }),
     ).toBeNull());
@@ -845,41 +916,109 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-// #844:包名(=en ops.col.pkg「报告」)列不折行——单元格 whitespace-nowrap,
-// 窄容器由表容器 overflow-auto 真横滚兜底,不再右缘裁字。
-describe("OpsPage — 报告(包名)列不折行(#844)", () => {
-  it("包名单元格 whitespace-nowrap", async () => {
-    vi.mocked(listOpsPackages).mockResolvedValue([
-      { name: "2026-12-04-0800-health.md", size: 512, modified: "2026-12-04T08:00:00Z" },
-    ]);
-    renderOps();
-    expect(await screen.findByRole("heading", { name: /Past rounds/ })).toBeTruthy();
-    // 孤儿包折叠行展开,包名按钮才入场(同 #147 计数用例的展开路径)
-    fireEvent.click(screen.getByRole("button", { name: /unrecorded round package/ }));
-    const pkgBtn = await screen.findByRole("button", { name: "2026-12-04-0800-health.md" });
-    expect(pkgBtn.closest("td")).toHaveClass("whitespace-nowrap");
+// ── 驾驶舱卡其余行为(在飞/日志/失败摘要,票 #142)────────────────────
+
+describe("OpsPage — 驾驶舱卡在飞与失败摘要(票 #142)", () => {
+  it("在飞:进行中徽章 + 耗时走字(每秒前进)+ 最后一行活动", async () => {
+    vi.useFakeTimers();
+    try {
+      renderOps({
+        tasks: [opsTask("running")],
+        logs: { t1: ["[turn 1] stopReason=toolUse usage(in=100 out=20)", "[tool-result] search_precedents(call_sp1) ok hits=1"] },
+      });
+      expect(screen.getByText("Running")).toBeTruthy();
+      expect(screen.getByText("00:00")).toBeTruthy();
+      act(() => { vi.advanceTimersByTime(2000); });
+      expect(screen.getByText("00:02")).toBeTruthy();
+      expect(screen.getByText("[tool-result] search_precedents(call_sp1) ok hits=1")).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
-  // #853 评审修批 P2-2:数据行包名 td(OpsCockpit.tsx:476)同钉 nowrap——
-  // 上例只走孤儿包路径,数据行挂包路径删 nowrap 会全绿(评审原话)
-  it("数据行挂包的包名 td 也 whitespace-nowrap(#853 P2-2)", async () => {
-    vi.mocked(readOpsLedger).mockResolvedValue([
-      "| 日期 | 轮次 | model | 用量 | 备注 |",
-      "|---|---|---|---|---|",
-      "| 2026-12-04 | full | glm-5.3-flash | in=2870 out=801 total=3671 cost=0.00000012 | tools=1 |",
-    ].join("\n"));
-    vi.mocked(listOpsPackages).mockResolvedValue([
-      { name: "2026-12-04-0800-full.md", size: 512, modified: "2026-12-04T08:00:00Z" },
-    ]);
-    renderOps();
-    expect(await screen.findByRole("heading", { name: /Past rounds/ })).toBeTruthy();
-    // 新写口包名(日期-HHMM-轮次.md)按 pkgMatchesRow 挂到数据行,
-    // 无孤儿 → 不出现折叠行,按钮直接在数据行 td 里
-    const pkgBtn = await screen.findByRole("button", { name: "2026-12-04-0800-full.md" });
-    expect(pkgBtn.closest("td")).toHaveClass("whitespace-nowrap");
-    // 顺手钉数字列 nowrap(tdNumClass,同批 P2-2 面内)
-    const usageCell = pkgBtn.closest("tr")!.querySelector("td.text-right.whitespace-nowrap");
-    expect(usageCell).not.toBeNull();
-    expect(usageCell!.textContent).toContain("2870");
+  it("在飞:可折叠全量日志(展开见早先行,收起只见末行)", () => {
+    renderOps({
+      tasks: [opsTask("running")],
+      logs: { t1: ["[turn 1] stopReason=toolUse usage(in=100 out=20)", "[tool-result] search_precedents(call_sp1) ok hits=1"] },
+    });
+    expect(screen.queryByText("[turn 1] stopReason=toolUse usage(in=100 out=20)")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /show full log/i }));
+    expect(screen.getByText("[turn 1] stopReason=toolUse usage(in=100 out=20)")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /collapse log/i }));
+    expect(screen.queryByText("[turn 1] stopReason=toolUse usage(in=100 out=20)")).toBeNull();
+  });
+
+  it("在飞:展开钮带行数计数(单行时展开/收起也有可见差,2026-10-26 修)", () => {
+    renderOps({
+      tasks: [opsTask("running")],
+      logs: { t1: ["[stage] TRIAGE start", "[stage] TRIAGE done gate=PASS"] },
+    });
+    const btn = screen.getByRole("button", { name: /show full log/i });
+    expect(btn.textContent).toMatch(/2/);
+    fireEvent.click(btn);
+    expect(screen.getByRole("button", { name: /collapse log/i }).textContent).toMatch(/2/);
+  });
+
+  it("新一轮起跑:展开态复位收起(全新日志面不跨轮携带,2026-10-26 修)", () => {
+    const { rerenderOps } = renderOps({
+      tasks: [opsTask("running")],
+      logs: { t1: ["[turn 1] l1", "[tool] l2"] },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /show full log/i }));
+    expect(screen.getByText("[turn 1] l1")).toBeTruthy();
+    rerenderOps({ tasks: [opsTask("failed")], logs: {} });
+    const t2 = { ...opsTask("running"), id: "t2" };
+    rerenderOps({ tasks: [t2], logs: { t2: ["[stage] PROBE start"] } });
+    expect(screen.getByRole("button", { name: /show full log/i })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /collapse log/i })).toBeNull();
+    expect(screen.getByText("[stage] PROBE start")).toBeTruthy();
+  });
+
+  it("轮结束(done,内存日志优先):摘要卡 = 包名 + usage/cost + 跳「档案·报告」", () => {
+    const done = opsTask("done");
+    renderOps({
+      tasks: [done],
+      logs: {
+        t1: [
+          "[turn 2] stopReason=end usage(in=3076 out=854)",
+          "round: discover 完成 → /app/data/ops/packages/2026-10-20-discover-1126.md",
+          "usage: in=3076 out=854 total=3930 cost=0.00095",
+        ],
+      },
+    });
+    expect(screen.getAllByText("2026-10-20-discover-1126.md").length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/in=3076 out=854/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/cost=0\.00095/).length).toBeGreaterThan(0);
+    fireEvent.click(screen.getByRole("button", { name: "Open reports" }));
+    expect(screen.getByRole("heading", { name: /^Reports( \(\d+\))?$/ })).toBeTruthy();
+  });
+
+  it("轮结束(failed):人话化错误短语 + 可展开原始信封(证据不灭失),不裸抛 code", () => {
+    const failed = {
+      ...opsTask("failed"),
+      error: '模型失败面 stopReason=error:401 {"code":"401","message":"令牌已过期或验证不正确"}',
+      error_code: "model_face",
+    } as TaskState;
+    renderOps({ tasks: [failed], logs: { t1: ["round 失败:模型失败面 stopReason=error:401"] } });
+    expect(screen.getByText("Upstream token expired (401)")).toBeTruthy();
+    expect(screen.queryByText(/model_face/)).toBeNull();
+    expect(screen.getByText("Raw envelope")).toBeTruthy();
+    expect(screen.getByText(/stopReason=error:401/)).toBeTruthy();
+  });
+
+  it("轮结束(failed,信封不可人话化):回退可读 code 名,信封仍可展开", () => {
+    const failed = {
+      ...opsTask("failed"),
+      error: "stopReason=aborted", error_code: "infra",
+    } as TaskState;
+    renderOps({ tasks: [failed], logs: { t1: [] } });
+    expect(screen.getByText(/Infrastructure error/i)).toBeTruthy();
+    expect(screen.getByText("Raw envelope")).toBeTruthy();
+    expect(screen.getByText("stopReason=aborted")).toBeTruthy();
+  });
+
+  it("轮结束(cancelled):摘要卡显已取消", () => {
+    renderOps({ tasks: [opsTask("cancelled")], logs: {} });
+    expect(screen.getByText("Cancelled")).toBeTruthy();
   });
 });

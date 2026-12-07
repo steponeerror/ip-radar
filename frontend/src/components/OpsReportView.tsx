@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { fmtDur } from "../pages/opsTable";
 import { useI18n } from "../i18n";
 import { ChevronRight } from "lucide-react";
 import { MarkdownDoc } from "./MarkdownDoc";
@@ -32,15 +33,6 @@ const STEP_STATE: Record<string, string> = {
   failed: "ops.step.failed", degraded: "ops.step.degraded",
 };
 
-// 人话耗时(#961 修批第 6 条 + 评审 S-1 入 i18n):与生成器 humanDur 同一套——
-// 「42 秒」/「1 分 01 秒」/「1 小时 03 分」(en: 42 s / 1 min 01 s / 1 h 03 min);
-// 毫秒精确值进 title(G-04 证据不灭失)。
-const fmtDur = (ms: number, w: { s: string; m: string; h: string }) => {
-  const totalS = Math.round(ms / 1000);
-  if (totalS < 60) return `${totalS} ${w.s}`;
-  if (totalS < 3600) return `${Math.floor(totalS / 60)} ${w.m} ${String(totalS % 60).padStart(2, "0")} ${w.s}`;
-  return `${Math.floor(totalS / 3600)} ${w.h} ${String(Math.floor((totalS % 3600) / 60)).padStart(2, "0")} ${w.m}`;
-};
 
 // 状态点 + 状态词同排(D-14:不只靠颜色);#961 修批第 2 条状态词统一三档 + 失败:
 // 不用管 emerald / 看一眼 amber / 要你裁 amber / 失败 destructive / 旧格式 灰。
