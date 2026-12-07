@@ -26,7 +26,7 @@
 set -uo pipefail
 
 SEED="20261202"
-SRCS="rir_abuse dbip_city geolite_city caida_asorg cn_isp gaoyifan_china_operator_ip ipinfo_lite iptoasn metowolf_iplist misakaio_chnroutes2 rir_delegated abuseipdb spamhaus"
+SRCS="rir_abuse rir_org dbip_city geolite_city caida_asorg cn_isp gaoyifan_china_operator_ip ipinfo_lite iptoasn metowolf_iplist misakaio_chnroutes2 rir_delegated abuseipdb spamhaus"
 BASE_SHA=""
 OUT=""
 

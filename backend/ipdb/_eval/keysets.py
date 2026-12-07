@@ -25,7 +25,16 @@ def _source_ips(source) -> list[str]:
     2026-11-22 评审 P1:此前 is_file() 守卫令目录源键集恒空,gate 候选
     键集排除对目录源静默未执行(echelon 0/0 判例);修复后月轮键集快照
     开始收录 firehol/blocklist_de/echelon 目录源(行为变化注记见
-    CHANGELOG)。"""
+    CHANGELOG)。
+    #949 票 4(2026-12-07):每个 token 过 ipaddress.ip_address 校验,
+    非法丢弃——与 corpus.sample_source_ips 的 #747 守卫同律。判例:rir_org
+    的 ARIN 腿原始文件 networks.csv 八位组带前导零("001.178.000.000",
+    原生值留 raw 属证据保全,重建侧 _arin_ip 已归一化),无校验时哨兵
+    coverage_check 把这类 token 直接喂 source.query → ip_to_int 严格
+    ipaddress 解析抛 AddressValueError,`--sentinel rir_org` 整条炸(rc=1,
+    物化编排 fail-closed 不进 gate)。键集的语义 = 引擎可被问到的地址,
+    引擎 lookup 对这类串本就答 error,留在键集里只在消费侧炸。"""
+    import ipaddress
     from .corpus import _source_raw_text
     text = _source_raw_text(source)
     if text is None:
@@ -33,7 +42,14 @@ def _source_ips(source) -> list[str]:
     tokens = _IP_RE.findall(text)
     ips = {t.split("/")[0] for t in tokens}          # strip CIDR mask
     ips = {ip for ip in ips if ip.count(".") == 3}
-    return sorted(ips)
+    valid = []
+    for ip in sorted(ips):
+        try:
+            ipaddress.ip_address(ip)
+        except ValueError:
+            continue
+        valid.append(ip)
+    return valid
 
 
 def export_source_keysets(sources, out_dir: Path, run_id: str,
