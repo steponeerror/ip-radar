@@ -277,6 +277,26 @@ def test_round_id_replay_suffix():
     assert r2["round_id"] == "2026-12-07-1100-health-r1"
 
 
+def test_round_id_replay_suffix_accepted():
+    """S-1(#969):轮号律允许可选 -rN 重放后缀(run-health.mjs:33 /
+    round-report.mjs:41 同形;仓内今天无生成方,正则先行对齐防误判 unknown)。"""
+    r = _parse_one("| 2026-12-07 | health | pipeline-real | "
+                   "in=1 out=2 total=3 cost=0.00010000 | "
+                   "pipeline:2026-12-07-0900-health-r3 |")
+    assert r["kind"] == "round_ok"
+    assert r["round_id"] == "2026-12-07-0900-health-r3"
+    assert r["start_hhmm"] == "0900"
+    rf = _parse_one("| 2026-12-07 | health | pipeline-real | — | "
+                    "pipeline-failed:2026-12-07-0901-health-r12 "
+                    "error_code=model_face |")
+    assert rf["kind"] == "round_failed"
+    assert rf["round_id"] == "2026-12-07-0901-health-r12"
+    # 后缀超界(-r1234)不在轮号律 → 不猜
+    rbad = _parse_one("| 2026-12-07 | health | — | — | "
+                      "pipeline:2026-12-07-0900-health-r1234 |")
+    assert rbad["kind"] == "unknown"
+
+
 def test_legacy_wide_shape_not_matched():
     """前端文档宽形状 tools=N[ queue=M] sdk=<id> 不得判 legacy_direct(修批评审
     S-4:无效变异 4a 的缺口——正则写窄是故意的,queue 形状不在写口词面)。"""
@@ -337,22 +357,37 @@ def test_records_route_shape(ops_env, client_as_admin):
     r = client_as_admin.get("/api/ops/ledger/records")
     assert r.status_code == 200
     body = r.json()
-    assert len(body["records"]) == 2
-    assert body["fold_groups"] == []  # T2 填,先空集在形
-    assert body["aggregates"] == {}
+    # 其他记录(内存峰值)不进 records,进 other_records(裁决 3);主表 1 行轮次
+    assert len(body["records"]) == 1
+    assert len(body["other_records"]) == 1
+    assert body["other_records"][0]["kind"] == "memory_peak"
+    assert body["fold_groups"] == []  # 无启动失败行,零折叠
+    agg = body["aggregates"]
+    assert agg["total"]["ok_by_type"] == {"health": 1}
+    assert agg["total"]["cost_total"] == 0.01
+    assert agg["total"]["cost_missing_rows"] == 1  # 内存峰值行无 cost,计缺失
+    assert body["n"] == 1  # 裁决 4:缺省行数不含其他记录
     ok = body["records"][0]
     assert set(ok) >= {"line_no", "raw", "date", "kind", "event", "round_type",
                        "round_id", "start_hhmm", "model_label", "usage",
                        "note_raw", "error_code", "channel", "breaker_code",
                        "consec", "threshold", "malformed", "extra_note"}
     assert ok["kind"] == "round_ok"
-    assert body["records"][1]["kind"] == "memory_peak"
 
 
 def test_records_route_empty_tree(ops_env, client_as_admin):
     r = client_as_admin.get("/api/ops/ledger/records")
     assert r.status_code == 200
-    assert r.json() == {"records": [], "fold_groups": [], "aggregates": {}}
+    body = r.json()
+    assert body["records"] == []
+    assert body["other_records"] == []
+    assert body["fold_groups"] == []
+    assert body["n"] == 0
+    # 空台账聚合:零值与 null 如实(无证据不给 cost 值,不当 0)
+    total = body["aggregates"]["total"]
+    assert total["ok_by_type"] == {}
+    assert total["cost_total"] is None
+    assert total["usage_totals"] == {"in": None, "out": None, "total": None}
 
 
 def test_add_tag_literal_pinned_from_source(sample_text):

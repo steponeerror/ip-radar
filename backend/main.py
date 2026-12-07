@@ -69,7 +69,7 @@ from ipdb._api_models import (
     LarkCallbackOut, LarkAppTestOut,
     LarkAppCredentialsIn,
     OpsFileTextOut, OpsPackagesOut,
-    OpsLedgerRecordsOut,
+    OpsLedgerRecordsOut, OpsRoundsSummaryOut,
     OpsItemReviewIn, OpsItemReviewOut, OpsItemDecideIn, OpsItemDecideOut,
     OpsPackageOut, OpsPrecedentsOut, OpsRoundIn, OpsRulingIn, OpsRulingOut,
     OpsItemOut, OpsItemsOut,
@@ -1850,16 +1850,30 @@ async def read_ops_ledger():
 @app.get("/api/ops/ledger/records", response_model=OpsLedgerRecordsOut,
          dependencies=[*_ADMIN_DEPS], responses=_ERRS_422_500)
 async def read_ops_ledger_records():
-    """台账结构化记录(档案页历史执行 T1;设计 ledger-design.md §2.1)。
+    """台账结构化记录(档案页历史执行 T1 解析 + T2 聚合/折叠;设计 §2.1/§2.2)。
 
-    解析单源 = _ops_read.parse_ledger_records(前端不再切列);fold_groups /
-    aggregates 由 T2 填,先空集在形。全文接口(/api/ops/ledger)保留给
-    「看原始文件」与外部脚本,不随本接口替代。"""
-    return {
-        "records": _ipdb_ops_read.parse_ledger_records(_ipdb_ops_read.read_ledger()),
-        "fold_groups": [],
-        "aggregates": {},
-    }
+    解析/折叠/聚合单源 = _ops_read.ledger_overview(前端不再切列不再算数);
+    n = 缺省筛选行数(裁决 4);other_records 缺省不进 records(裁决 3)。
+    全文接口(/api/ops/ledger)保留给「看原始文件」与外部脚本。"""
+    return _ipdb_ops_read.ledger_overview(_ipdb_ops_read.read_ledger())
+
+
+@app.get("/api/ops/rounds/summary", response_model=OpsRoundsSummaryOut,
+         dependencies=[*_ADMIN_DEPS], responses=_ERRS_422_500)
+def read_ops_rounds_summary(ids: str):
+    """轮次汇总(档案页历史执行 T2;设计 §2.3):按请求 ID 批读
+    rounds/<ID>/state.json(各步 dur_ms 之和)+ 09-budget.json(墙钟/调用量
+    /花费),进程内 mtime 缓存(不变不重读)。
+
+    同步 def 刻意不用 async:冷盘上每 ID 两次 stat + 读文件,async 会卡
+    事件循环(FastAPI 把同步路由放线程池);/api/ops/ledger 是 async 但只读
+    一个小文件,不照抄。目录不存在/缺文件的 ID 回全 None 项(非 404);
+    ids 空 / 超 100 / 形状非法(含路径穿越面)→ 422。"""
+    try:
+        round_ids = _ipdb_ops_read.parse_round_summary_ids(ids)
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    return {"rounds": _ipdb_ops_read.rounds_summary(round_ids)}
 
 
 @app.get("/api/ops/precedents", response_model=OpsPrecedentsOut,

@@ -88,6 +88,11 @@ export const monthNow = (now = new Date()) => `${now.getFullYear()}-${String(now
 // 纯函数:台账文本 → 当月花费读数。行形 `| 日期 | 轮次 | model | 用量 | 备注 |`
 // (日期=YYYY-MM-DD;cost= 在用量列)。表头/分隔行/异形日期不计不入 skipped;
 // 当月行缺 cost= → skipped+1(不猜零:无法计 = 记缺口,不是免费)。
+// 竖线转义(T1 写口 \|)对本函数无影响,刻意不换解析器:转义只发生在单元格
+// 内部(备注列在最后),本函数只取 cells[1](日期)与 cells[4](用量),前 5 格
+// 在写口闭集值下不含竖线;即便将来格内出现转义竖线致 naive split 错位,
+// 日期形状过滤会把错位行整体跳过(spend 不多算,缺口进 skipped,宁少算);
+// 本函数是月度准入(拒跑)消费面,改动需单独票。
 export function monthSpendOfLedgerText(text, month) {
   let spend = 0, counted = 0, skipped = 0;
   for (const line of String(text ?? "").split("\n")) {

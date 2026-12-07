@@ -48,6 +48,7 @@ _MANAGEMENT = [
     ("get", "/api/ops/packages/x.md", None),
     ("get", "/api/ops/ledger", None),
     ("get", "/api/ops/ledger/records", None),  # 修批评审 S-5:新路由登门控行为表
+    ("get", "/api/ops/rounds/summary", None),  # T2 修批评审 S-3(#969):新路由登门控行为表
     ("get", "/api/ops/precedents", None),
     ("get", "/api/ops/precedents/x.md", None),
     ("get", "/api/ops/precedents/export.zip", None),
