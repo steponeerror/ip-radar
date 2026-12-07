@@ -915,6 +915,19 @@ def test_spawn_env_exactly_contract_face(
     assert extra == [], f"白名单外 env 透传子进程: {extra}"
 
 
+def test_round_env_injects_gh_token_from_tool_keys(
+        rounds, ops_env, fake_agent, monkeypatch):
+    """#958 设置页 GitHub token:tool_keys.github 配置 → env GH_TOKEN 注入(spawn
+    桥 = _spawn_env 白名单透传叠 _round_env 桥注入,配置优先于 env,同 jina 律);
+    未配置 = os.environ 的 GH_TOKEN 经 C4 白名单精确名透传兜底(容器 env 链不变)。"""
+    monkeypatch.setenv("GH_TOKEN", "gh-env-fallback")
+    assert rounds._spawn_env()["GH_TOKEN"] == "gh-env-fallback"  # 未配置:env 兜底
+    _plant_agent_config(ops_env, {"tool_keys": {"github": "ghp-config-9999"}})
+    assert rounds._spawn_env()["GH_TOKEN"] == "ghp-config-9999"  # 配置赢
+    rounds.spawn_round("health", "输入")
+    assert _read_dump(fake_agent[1])["env"]["GH_TOKEN"] == "ghp-config-9999"  # 真达子进程
+
+
 def test_round_env_lang_locale_determinism(rounds, ops_env, monkeypatch):
     """2026-10-26 判例:C4 白名单剔 LANG→子进程 bash 退 C locale,%q 给 CJK 检索词
     包 ANSI-C 字面量→rg 反向引用 rc=2(线上 10-25-1900 起健康轮 SYNTH 全灭)——

@@ -357,6 +357,7 @@
   "settings.providers.title": "供应商",
   "settings.providers.desc": "目录里的每家一行;密钥只写不回显,已配置只显尾 4 位。",
   "settings.providers.section.tools": "其他凭据",
+  "settings.providers.section.tools.desc": "jina:发现通道网络搜索;github:填 GitHub 访问令牌后,发现轮达标的候选会自动在仓库开工单。清掉这里也关不掉自动开票,关闭办法见手册。",
   "settings.providers.rowConfigured": "已配置 ·•••• {tail4}",
   "settings.providers.rowEnv": "来自环境变量 ·•••• {tail4},页面不能改",
   "settings.providers.rowMissing": "未配置",
