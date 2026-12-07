@@ -21,7 +21,7 @@ All examples below assume the default deployment: one container on `http://127.0
 
 ## 1. First run
 
-After `docker compose up -d --build`, the container is reachable within seconds — but it is not finished yet. On first start it downloads and builds every keyless feed (65 of the 72 sources) into millions of records. What you will see:
+After `docker compose up -d --build`, the container is reachable within seconds — but it is not finished yet. On first start it downloads and builds every keyless feed (66 of the 73 sources) into millions of records. What you will see:
 
 - **A progress banner at the top** tracks the download/build progress of the keyless feeds, live. It disappears (or goes quiet) once the build settles.
 - **Queries hold until the keyless build settles.** Until then, lookups answer `503` with `X-IPRadar-Reason: warming` — the tool refuses to serve verdicts on a half-built dataset. This is deliberate: never a verdict on partial evidence.
@@ -143,7 +143,7 @@ The fields worth knowing: `corroborated` (at least two independent non-aggregato
 
 ## 4. Exports
 
-**CSV** — the `Export CSV` button above the table exports every row currently in results with the full evidence depth: 28 columns including fused verdict + confidence, per-type tags with malware families, the deduplicated family tokens (`detail_families`), aggregated `reporter_total` / `corroborated` / `verdict_conflict`, earliest `first_seen` / latest `last_seen` across sources, top source reliability, and the asset attribute set. Values that could execute as spreadsheet formulas are prefixed so hostile feed data stays text. Above 50,000 expanded rows the export happens automatically (table mode switches off — see [Querying](#2-querying)).
+**CSV** — the `Export CSV` button above the table exports every row currently in results with the full evidence depth: 29 columns including fused verdict + confidence, per-type tags with malware families, the deduplicated family tokens (`detail_families`), the registry organization name (`org_name`, RIPE/AFRINIC/APNIC/ARIN registration data), aggregated `reporter_total` / `corroborated` / `verdict_conflict`, earliest `first_seen` / latest `last_seen` across sources, top source reliability, and the asset attribute set. Values that could execute as spreadsheet formulas are prefixed so hostile feed data stays text. Above 50,000 expanded rows the export happens automatically (table mode switches off — see [Querying](#2-querying)).
 
 **STIX 2.1** — `GET /api/lookup/{ip}/stix` returns a STIX 2.1 bundle for the address: an Identity per contributing source, the address itself as an IPv4 or IPv6 address object (family-dispatched), its Location and Autonomous System when they resolve, the Relationships binding them together, and an Indicator per accusing classification — carrying the same per-source evidence the API carries, plus the merged malware families as `labels` and an `ipradar-detail-summary` external reference (families, first seen, last seen, computed from the accusing rows only) (archive-only evidence accuses nothing, so it produces no Indicator). The `stix2` library ships in the image, so this works out of the box — handy for feeding SIEMs that speak STIX natively. The UI's **Export STIX** button (above the results table) produces the same bundle from the current selection.
 
@@ -155,7 +155,7 @@ After sign-in you get three tabs (plus a floating task-progress pill that mirror
 
 ### Sources (default tab)
 
-![The admin Sources tab: 73 sources (72 public + 1 private honeypot), health, r/consistency (θ) side by side, toggles (screenshot pending update)](assets/manual/04-admin-sources.png)
+![The admin Sources tab: 74 sources (73 public + 1 private honeypot), health, r/consistency (θ) side by side, toggles (screenshot pending update)](assets/manual/04-admin-sources.png)
 
 Every source in one list, grouped into **Geo & ASN data / Threat intel / Asset attributes**, with columns:
 
@@ -189,7 +189,7 @@ The public page's top banner includes a **Check for updates** button and, when a
 
 ## 6. Source lifecycle: add → evaluate → tune
 
-The 72 shipped sources aren't a ceiling. The whole loop — grow the pool, measure whether a source actually helps, adjust or retire it — is designed to be run by the self-hoster, with a human deciding at every step that matters.
+The 73 shipped sources aren't a ceiling. The whole loop — grow the pool, measure whether a source actually helps, adjust or retire it — is designed to be run by the self-hoster, with a human deciding at every step that matters.
 
 ### Add
 
@@ -198,6 +198,8 @@ Four paths, in order of effort:
 1. **Flip a toggle.** Sources you've disabled (or want to quiet) are one switch on the [Sources tab](#5-the-admin-console). No code, no restart.
 2. **Light up a keyed source.** The seven keyed feeds activate by adding their API keys to `.env.local` and restarting — table with key names and signup links in the README [Quick Start](README.md#quick-start).
 3. **Let an AI agent wire in a new source.** The repo ships three agent skills (`.pi/skills/`, loaded by agents that read project-level skills, e.g. [pi](https://github.com/earendil-works/pi)). One sentence each: *"Find me threat-intel sources worth adding"* (discover → scored shortlist), *"Add GreyNoise"* (implements one named source end-to-end), *"Check the health of all sources"* (manage/tune loop).
+
+   The discover round automatically opens a needs-triage GitHub issue for each qualifying candidate at enqueue time; humans triage. The GitHub token it needs lives in [the admin console → Settings → Providers → Other credentials](#5-the-admin-console); without it the round only writes the candidate list file, and the issues are opened automatically on the next round after you fill it in. To turn auto-issuing off, set the environment variable `OPS_DISCOVER_AUTO_ISSUE=0` (back to candidate-list-only plus the selected.txt nod sweep; clearing the token in the console does not disable it — a token in the container environment still applies as a fallback).
 4. **Hand-write a source module.** A source is one Python file in `backend/ipdb/_sources/` implementing a small contract — map-first parsing into the lossless evidence record, a registry entry, tests. Reading one small existing module (e.g. [`backend/ipdb/_sources/bruteforce.py`](backend/ipdb/_sources/bruteforce.py) plus its test) is the whole onboarding; mirror the shape and the guards.
 
 ### Evaluate

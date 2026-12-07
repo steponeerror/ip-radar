@@ -174,6 +174,9 @@ export function summarizeServerRound(roundId, gates, exits, enqueue, discovery =
     issues_opened: typeof enqueue?.issues_opened === "number" ? enqueue.issues_opened : 0, // #384:与轮信封字段同名直读;缺工件(健康轮/旧发现轮)=0
     issues_failed: typeof enqueue?.issues_failed === "number" ? enqueue.issues_failed : 0,
     issue_candidates: Array.isArray(enqueue?.issues) ? enqueue.issues.filter((x) => x?.status === "created").map((x) => x.candidate) : [],
+    // #960 修批 P1-3:issues[] 全行透传(候选节逐条状态真源:created/exists/exists_closed/failed
+    // 带 issue_url/matched_title/reason;健康轮/旧发现轮缺工件=空数组)
+    issue_rows: Array.isArray(enqueue?.issues) ? enqueue.issues : [],
     // #563 修批评审 #17:点空名留痕透传(sweep 落盘该轮工件;旧轮无此键=空数组不猜)
     unmatched_selections: Array.isArray(enqueue?.unmatched_selections) ? enqueue.unmatched_selections : [],
     ...(String(roundId).endsWith("-discover") ? { discover_conv: discoverConversion(discovery),
@@ -227,6 +230,28 @@ export function discoverConversionLine(r) {
 // 每行名称+链接+排他率+四道门门果,末行点头办法(选中文件=轮目录 selected.txt,
 // #562 七件之 3 推荐入口;路径=SSH_INNER 同款容器路径 /app/data/ops/rounds/<id>)。
 // 健康轮/无发现轮=空数组(不出节);旧发现轮缺清单件=「本轮无候选」(旧轮无此工件,如实措辞)。
+// 候选逐条状态(#960 修批 P1-3:#958 起入队即自动开票,清单不再「待筛」——按该轮
+// enqueue-issues.json 的 issues[] 逐条写:已开工单/已有未关票/此前裁过(已关票)带链接,
+// 开败带原因;无对应行=旧轮(自动开票前)或工件缺,不编状态)
+export function candidateIssueFace(rows, candidate) {
+  const x = (Array.isArray(rows) ? rows : []).find((y) => String(y?.candidate ?? "") === String(candidate ?? ""));
+  if (!x) return null;
+  if (x.status === "created") return `已开工单 ${x.issue_url ?? "(无链接)"}`;
+  if (x.status === "exists") return `已有未关票 ${x.issue_url ?? "(无链接)"}`;
+  if (x.status === "exists_closed") return `此前裁过(已关票)${x.issue_url ?? "(无链接)"}`;
+  if (x.status === "failed") return `开败(原因:${String(x.reason ?? x.code ?? "").slice(0, 60) || "见该轮 enqueue-issues.json"})`;
+  return null;
+}
+// 未处理候选数(#960 修批 P1-3:「待筛」口径真源=无 created/exists/exists_closed 行的候选数
+// ——已开票/已有票/已裁过都不算待处理;failed 算待处理,下轮补开)
+export function discoverUnhandledCount(r) {
+  const cands = Array.isArray(r?.discover_candidates) ? r.discover_candidates : [];
+  if (!cands.length) return 0;
+  const handled = new Set((Array.isArray(r?.issue_rows) ? r.issue_rows : [])
+    .filter((x) => x?.status === "created" || x?.status === "exists" || x?.status === "exists_closed")
+    .map((x) => String(x?.candidate)));
+  return cands.filter((c) => !handled.has(String(c?.candidate))).length;
+}
 export function discoverCandidatesLines(r) {
   if (!r || r.round_id?.endsWith("-discover") !== true || !Array.isArray(r.discover_candidates)) return [];
   const cands = r.discover_candidates;
@@ -239,13 +264,17 @@ export function discoverCandidatesLines(r) {
   };
   const lines = [];
   if (!cands.length) {
-    lines.push(`- 发现轮候选(待所有者筛,最近一轮 ${shortId(r.round_id)}):本轮无候选`);
+    lines.push(`- 发现轮候选(最近一轮 ${shortId(r.round_id)}):本轮无候选`);
     return lines;
   }
-  lines.push(`- 发现轮候选(待所有者筛,最近一轮 ${shortId(r.round_id)}):${cands.length} 条`);
-  for (const c of cands)
-    lines.push(`  - ${c.name ?? c.candidate ?? "?"} ${c.url ?? "(无链接)"};排他率 ${c.exclusivity_estimate ?? "?"};门:排他率 ${gv(c.gates, "exclusivity")} 停更 ${gv(c.gates, "stale")} 同发布者 ${gv(c.gates, "publisher")} 回声 ${gv(c.gates, "echo")}${c.classification === "flagged" ? "(FLAG 面)" : ""}`);
-  lines.push(`  - 点头办法:在轮目录 selected.txt 写候选名(/app/data/ops/rounds/${r.round_id}/selected.txt,一行一个,# 注释,名称与清单「名称」列逐字相同或完整 URL);格式见 ops/agent-v2/SHADOW-RUNBOOK.md`);
+  lines.push(`- 发现轮候选(最近一轮 ${shortId(r.round_id)}):${cands.length} 条(#958 起入队即自动开工单,状态逐条见下)`);
+  for (const c of cands) {
+    const face = candidateIssueFace(r.issue_rows, c.candidate);
+    lines.push(`  - ${c.name ?? c.candidate ?? "?"} ${c.url ?? "(无链接)"};排他率 ${c.exclusivity_estimate ?? "?"};门:排他率 ${gv(c.gates, "exclusivity")} 停更 ${gv(c.gates, "stale")} 同发布者 ${gv(c.gates, "publisher")} 回声 ${gv(c.gates, "echo")}${c.classification === "flagged" ? "(FLAG 面)" : ""}${face ? `;${face}` : ""}`);
+  }
+  // #960 修批 P1-3:点头办法只对「旧轮补开」与「开关关闭」两种情况成立(自动开票缺省开,
+  // 常驻候选当轮就开票,selected.txt 不再是现行入口)
+  lines.push(`  - 点头办法(只为旧轮补开/开关 OPS_DISCOVER_AUTO_ISSUE=0 关闭时):在轮目录 selected.txt 写候选名(/app/data/ops/rounds/${r.round_id}/selected.txt,一行一个,# 注释,名称与清单「名称」列逐字相同或完整 URL);格式见 ops/agent-v2/SHADOW-RUNBOOK.md`);
   if (Array.isArray(r.unmatched_selections) && r.unmatched_selections.length) // #563 修批评审 #17:点空名透一行(明细只能读该轮 enqueue-issues.json)
     lines.push(`  - ⚠ 点空名 ${r.unmatched_selections.length} 条未开票(留痕 unmatched_selections,明细见该轮 enqueue-issues.json):${r.unmatched_selections.slice(0, 5).join("、")}${r.unmatched_selections.length > 5 ? " …" : ""}`);
   return lines;
@@ -448,12 +477,14 @@ export function renderDigest({ dateLabel, server, local, reds, cadence }) {
   const latestDiscover = [...discover].sort((a, b) => (a.round_id < b.round_id ? -1 : a.round_id > b.round_id ? 1 : 0)).at(-1);
   const convLine = discoverConversionLine(latestDiscover);
   if (convLine) lines.push(`- 发现轮转化(最近一轮 ${shortId(latestDiscover.round_id)}):${convLine}`);
-  // #563:发现轮候选节(最近一轮清单件;所有者筛选用,没候选如实「本轮无候选」)
-  // #563 修批评审 #18:隔天没筛的前轮候选不从日报消失——多轮有待筛清单时先报轮数+最早轮
-  const pendingDiscover = [...discover].filter((r) => Array.isArray(r.discover_candidates) && r.discover_candidates.length)
+  // #563:发现轮候选节(最近一轮清单件;状态逐条见下,#958 起入队即自动开工单)
+  // #563 修批评审 #18:隔天没处理的前轮候选不从日报消失——多轮有候选清单时先报轮数+最早轮
+  // #960 修批 P1-3:「待筛」口径改按 issues[] 真数=有未处理候选(created/exists/exists_closed
+  // 均算已处理,failed 算待处理)的轮数——不再「每天 +1 不归零」
+  const pendingDiscover = [...discover].filter((r) => discoverUnhandledCount(r) > 0)
     .sort((a, b) => (a.round_id < b.round_id ? -1 : 1));
   if (pendingDiscover.length > 1)
-    lines.push(`- 发现轮待筛 ${pendingDiscover.length} 轮(最早 ${shortId(pendingDiscover[0].round_id)};清单在各轮 candidates.md,下方只列最近一轮)`);
+    lines.push(`- 发现轮有未处理候选 ${pendingDiscover.length} 轮(最早 ${shortId(pendingDiscover[0].round_id)};清单在各轮 candidates.md,下方只列最近一轮)`);
   lines.push(...discoverCandidatesLines(latestDiscover));
   lines.push(
     `- cost(窗)${fmtCny(server.ledger?.window_cost_cny ?? 0)};当月 ${fmtCny(server.ledger?.month_cost_cny ?? 0)}${server.refusals?.length ? `;⚠ 拒启 ×${server.refusals.length}` : ""}`,
@@ -691,10 +722,11 @@ export function renderDigestPush({ dateLabel, server, local, reds, cadence }) {
     );
   }
   // #563:候选大白话一行(有候选才出;零候选转化行已显「候选 0」,不重复;清单全文在落盘日报)
+  // #960 修批 P1-3:入队即自动开工票;selected.txt 点头只为旧轮补开/开关关闭时有效
   const dCands = Array.isArray(latestD?.discover_candidates) ? latestD.discover_candidates : [];
   if (dCands.length)
     lines.push(
-      `- 发现轮有 ${dCands.length} 条候选等你筛:${dCands.map((c) => c.name ?? c.candidate).join("、")};点头办法:在该轮目录建 selected.txt 写候选名(详见落盘日报)`,
+      `- 发现轮有 ${dCands.length} 条候选,入队即自动开工单:${dCands.map((c) => c.name ?? c.candidate).join("、")};selected.txt 点头只为旧轮补开或关闭自动开票时有效(详见落盘日报)`,
     );
   lines.push(
     `- 花费:近 24h ${fmtCny(server.ledger?.window_cost_cny ?? 0)},本月累计 ${fmtCny(server.ledger?.month_cost_cny ?? 0)}` +

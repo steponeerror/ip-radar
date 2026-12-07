@@ -76,7 +76,7 @@ _KEY_ATTRS = frozenset({
 })
 
 
-def _iter_objects(f) -> Iterator[dict[str, Any]]:
+def iter_objects(f) -> Iterator[dict[str, Any]]:
     """RPSL 流 → 逐对象 attr dict(对象以空行分隔;%/# 注释行与续行首字符
     空白/+/`)跳过——关心的属性都是单行值,宁少算;多值取首见非空,
     唯一例外 mnt-by 全值累积为 list(多值属性,无损红线)。"""
@@ -105,7 +105,7 @@ def _iter_objects(f) -> Iterator[dict[str, Any]]:
         yield obj
 
 
-def _range_to_cidrs(range_str: str) -> list[str]:
+def range_to_cidrs(range_str: str) -> list[str]:
     """RPSL 网段值 → CIDR 列表。前缀形(RFC 4012/RPSLng,现行 inet6num
     标准形如 `inet6num: 2001:db8::/32`)直取 ip_network;范围形 "a - b"
     (inetnum 传统形)对齐位运算快速路 + stdlib summarize 兜底(dbip_city
@@ -139,6 +139,11 @@ def _range_to_cidrs(range_str: str) -> list[str]:
         return [_fmt_v6(a, plen) if v6 else _fmt_v4(a, plen)]
     cls = ipaddress.IPv6Address if v6 else ipaddress.IPv4Address
     return [str(n) for n in ipaddress.summarize_address_range(cls(a), cls(b))]
+
+
+# 旧名别名(#949 票 2+3 起 rir_org 跨源 import 公有名;仓内无他处用私名)
+_iter_objects = iter_objects
+_range_to_cidrs = range_to_cidrs
 
 
 def _mailbox_masked(mbox: str) -> bool:
@@ -189,7 +194,7 @@ def _count_objects(p: Path) -> tuple[int, int, int]:
     "*" 组成(带引号 local-part 含 * 的真邮箱不算,#949 票 1 误判案)。"""
     nets = roles = masked = 0
     with gzip.open(p, "rt", encoding="utf-8", errors="replace") as f:
-        for obj in _iter_objects(f):
+        for obj in iter_objects(f):
             if "inetnum" in obj or "inet6num" in obj:
                 nets += 1
             elif obj.get("nic-hdl") and obj.get("abuse-mailbox"):
@@ -344,7 +349,7 @@ class RirAbuseSource(Source):
                              str | None, list[str] | None, str | None,
                              str | None]] = []
             with gzip.open(p, "rt", encoding="utf-8", errors="replace") as f:
-                for obj in _iter_objects(f):
+                for obj in iter_objects(f):
                     hdl, mbox = obj.get("nic-hdl"), obj.get("abuse-mailbox")
                     if hdl and mbox:
                         # 名缺席 None:contact_name 透传层不造名(宁少算)
@@ -396,7 +401,7 @@ class RirAbuseSource(Source):
                 # 宁少算:org: 悬空引用只丢 org_name(None 槽被 to_dict
                 # 丢),行内 abuse_contact/descr 不受牵连
                 org_name = orgs.get(org) if org else None
-                for cidr in _range_to_cidrs(rng):
+                for cidr in range_to_cidrs(rng):
                     yield cidr, Evidence(
                         verdict="",       # 弃权拼写(R17A-1):信息位不指控
                         abuse_contact=mbox,

@@ -282,6 +282,12 @@ def _round_env() -> dict[str, str]:
     jina = (cfg.get("tool_keys") or {}).get("jina")
     if jina and jina.strip():
         env["JINA_API_KEY"] = jina.strip()
+    # #958 发现轮入队即开票:tool_keys.github(agent-config)→ GH_TOKEN 注入(gh CLI 自读;
+    # 消费面=enqueue-issues 自动开票出口 + 锚巡检/同起点审计 gh 面)。配置优先于 env,
+    # 同 jina;未配置不注入,容器 env 继承的 GH_TOKEN 兜底链保持(C4 白名单精确名)。
+    gh_token = (cfg.get("tool_keys") or {}).get("github")
+    if gh_token and gh_token.strip():
+        env["GH_TOKEN"] = gh_token.strip()
     # PR3a web_search 引擎 = pi-web-access MCP(2026-10-24 用户令「用 pi-web-access
     # 实现网络搜索」,https://pi.dev/packages/pi-web-access;pin 0.44.0)。provider 路由
     # 配置单源 web-search.json:物化进 ops 树 + PI_CODING_AGENT_DIR 指路(auth.json
