@@ -821,19 +821,48 @@ def main():
                               "&report=2026-12-05-1900-health.md" % PORT,
                               wait_until="domcontentloaded", timeout=45000)
                     for _ in range(20):
-                        # 自检句随修批后夹具改失败档(P1-3):标题/结论句「有门红:G_PROBE」
-                        if "有门红:G_PROBE" in page.inner_text("body"):
+                        # 自检句随修批改失败档人话化(S-1):夹具报告(旧措辞落盘)
+                        # 的结论句经前端 humanizeFailureConclusion 显「有 1 道门没过」
+                        if "有 1 道门没过" in page.inner_text("body"):
                             break
                         page.wait_for_timeout(500)
-                    if "有门红:G_PROBE" not in page.inner_text("body"):
-                        print("exit 3:报告详情态自检失败(夹具报告三档结论句不在屏)"
+                    if "有 1 道门没过" not in page.inner_text("body"):
+                        print("exit 3:报告详情态自检失败(夹具报告失败档结论句不在屏)"
                               "——页面未就绪,门结果不可信")
                         ctx.close()
                         return 3
-                    absorb(scan_page(page, f"ops-archive-detail@{width}", theme))
+                    res_detail = scan_page(page, f"ops-archive-detail@{width}", theme)
+                    absorb(res_detail)
+                    detail_leaves = res_detail[3]
                     archive_scans += 1
                     if width == 1440:
                         hover(page, f"ops-archive-detail@{width}", theme)
+                    # #961 跟进(2026-12-07):门行改整行折叠后,展开面板态单独扫。
+                    # 夹具报告有门红 → 门行缺省展开;点第一行展开四块面板。
+                    for _ in range(10):
+                        if page.locator("button[aria-expanded]").first.is_visible():
+                            break
+                        page.wait_for_timeout(300)
+                    page.locator("button[aria-expanded]").first.click()
+                    for _ in range(10):
+                        if "这一步在干嘛" in page.inner_text("body"):
+                            break
+                        page.wait_for_timeout(300)
+                    if "这一步在干嘛" not in page.inner_text("body"):
+                        print("exit 3:门展开面板态自检失败(点门行后面板四块不在屏)——门结果不可信")
+                        ctx.close()
+                        return 3
+                    res_gate = scan_page(page, f"ops-archive-detail-gate@{width}", theme)
+                    absorb(res_gate)
+                    gate_leaves = res_gate[3]
+                    archive_scans += 1
+                    # S-9 修批:面板态自检第二道——「这一步在干嘛」在屏只证明面板渲染,
+                    # 叶子数须真多于详情态,才证明面板文字进了扫描面
+                    if gate_leaves <= detail_leaves:
+                        print(f"exit 3:门面板态叶子数({gate_leaves})未多于详情态"
+                              f"({detail_leaves})——面板文字没进扫描面,门结果不可信")
+                        ctx.close()
+                        return 3
                     ctx.close()
             browser.close()
     finally:
@@ -876,7 +905,7 @@ def main():
               f"标签格 [{g['tagsLeft']:.1f}, {g['tagsRight']:.1f}]")
     print(f"对比度门通过:六态 × 深浅 × {VIEWPORTS[0]}/{VIEWPORTS[1]} 两档 = {scans} 次扫描"
           f"(含过期态 {stale_scans} 次,仅 768 档;演示横幅态 {demo_scans} 次,仅 1440 档;"
-          f"清除确认框态 {confirm_scans} 次,#886 修批 P2-2;档案列表/详情态 {archive_scans} 次,档案页第 1 步)、"
+          f"清除确认框态 {confirm_scans} 次,#886 修批 P2-2;档案列表 / 详情 / 门面板态 {archive_scans} 次,档案页第 1 步)、"
           f"{total_leaves} 个文本叶子;悬停 {hover_checked} 个元素(仅 1440 档,含各轮金丝雀钮;"
           f"跳过 {sum(hover_skips.values())} 条:禁用 {hover_skips['disabled']} / "
           f"不可达 {hover_skips['hidden']} / 全透明 {hover_skips['transparent']} / "

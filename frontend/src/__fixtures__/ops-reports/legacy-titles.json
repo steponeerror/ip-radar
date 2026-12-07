@@ -1,0 +1,371 @@
+{
+ "_readme": "存量 61 份真实归档包(生产 ops 树快照 dev/ops-archive-sample/packages,2026-12-07)经 backend list_packages 实跑导出的列表三键——存量状态翻译(#961 跟进)表驱动用例的真源;档位推导在前端 opsReport.legacyStatus。",
+ "packages": [
+  {
+   "name": "2026-12-06-1930-health.md",
+   "headline": "健康轮 12-06 19:30 — 有信号待看:抑制信号 2。",
+   "conclusion": "有信号待看:抑制信号 2。",
+   "tier_hint": "有信号待看:抑制信号 2。"
+  },
+  {
+   "name": "2026-12-06-1130-health.md",
+   "headline": "健康轮 12-06 11:30 — 有信号待看:抑制信号 2。",
+   "conclusion": "有信号待看:抑制信号 2。",
+   "tier_hint": "有信号待看:抑制信号 2。"
+  },
+  {
+   "name": "2026-12-06-0300-health.md",
+   "headline": "健康轮 12-06 03:00 — 有信号待看:抑制信号 3。",
+   "conclusion": "有信号待看:抑制信号 3。",
+   "tier_hint": "有信号待看:抑制信号 3。"
+  },
+  {
+   "name": "2026-12-05-1900-health.md",
+   "headline": "健康轮 12-05 19:00 — 有信号待看:抑制信号 3。",
+   "conclusion": "有信号待看:抑制信号 3。",
+   "tier_hint": "有信号待看:抑制信号 3。"
+  },
+  {
+   "name": "2026-12-05-1100-health.md",
+   "headline": "健康轮 12-05 11:00 — 有信号待看:抑制信号 3。",
+   "conclusion": "有信号待看:抑制信号 3。",
+   "tier_hint": "有信号待看:抑制信号 3。"
+  },
+  {
+   "name": "2026-12-05-0500-discover.md",
+   "headline": "发现轮 12-05 05:00 — 发现轮入队 3(跳过 0 / 标记 2);issue 出口 skip(开 0 / 败 0)。",
+   "conclusion": "发现轮入队 3(跳过 0 / 标记 2);issue 出口 skip(开 0 / 败 0)。",
+   "tier_hint": "发现轮入队 3(跳过 0 / 标记 2);issue 出口 skip(开 0 / 败 0)。"
+  },
+  {
+   "name": "2026-12-05-0300-health.md",
+   "headline": "健康轮 12-05 03:00 — 有信号待看:抑制信号 3。",
+   "conclusion": "有信号待看:抑制信号 3。",
+   "tier_hint": "有信号待看:抑制信号 3。"
+  },
+  {
+   "name": "2026-12-04-1900-health.md",
+   "headline": "健康轮 12-04 19:00 — 有信号待看:幸存信号 2 / 抑制信号 1 / 假设 2。",
+   "conclusion": "有信号待看:幸存信号 2 / 抑制信号 1 / 假设 2。",
+   "tier_hint": "有信号待看:幸存信号 2 / 抑制信号 1 / 假设 2。"
+  },
+  {
+   "name": "2026-12-04-1100-health.md",
+   "headline": "健康轮 12-04 11:00 — 有信号待看:抑制信号 1。",
+   "conclusion": "有信号待看:抑制信号 1。",
+   "tier_hint": "有信号待看:抑制信号 1。"
+  },
+  {
+   "name": "2026-12-04-0500-discover.md",
+   "headline": "发现轮 12-04 05:00 — 发现轮入队 0(跳过 1 / 标记 0);issue 出口 skip(开 0 / 败 0)。",
+   "conclusion": "发现轮入队 0(跳过 1 / 标记 0);issue 出口 skip(开 0 / 败 0)。",
+   "tier_hint": "发现轮入队 0(跳过 1 / 标记 0);issue 出口 skip(开 0 / 败 0)。"
+  },
+  {
+   "name": "2026-12-03-0500-discover.md",
+   "headline": "发现轮 12-03 05:00 — 发现轮入队 0(跳过 3 / 标记 0);issue 出口 skip(开 0 / 败 0)。",
+   "conclusion": "发现轮入队 0(跳过 3 / 标记 0);issue 出口 skip(开 0 / 败 0)。",
+   "tier_hint": "发现轮入队 0(跳过 3 / 标记 0);issue 出口 skip(开 0 / 败 0)。"
+  },
+  {
+   "name": "2026-12-03-0300-health.md",
+   "headline": "健康轮 12-03 03:00 — 有信号待看:抑制信号 2。",
+   "conclusion": "有信号待看:抑制信号 2。",
+   "tier_hint": "有信号待看:抑制信号 2。"
+  },
+  {
+   "name": "2026-12-03-0145-health.md",
+   "headline": "健康轮 12-03 01:45 — 全绿,无需动作。幸存信号 0 / 假设 0 / 锚巡检 finding 0。",
+   "conclusion": "全绿,无需动作。幸存信号 0 / 假设 0 / 锚巡检 finding 0。",
+   "tier_hint": "全绿,无需动作。幸存信号 0 / 假设 0 / 锚巡检 finding 0。"
+  },
+  {
+   "name": "2026-12-02-health-0300.md",
+   "headline": "运营轮报告 2026-12-02-0300-health",
+   "conclusion": "有信号待看:幸存信号 1 / 抑制信号 2 / 假设 1。",
+   "tier_hint": "有信号待看:幸存信号 1 / 抑制信号 2 / 假设 1。"
+  },
+  {
+   "name": "2026-12-02-discover-0500.md",
+   "headline": "运营轮报告 2026-12-02-0500-discover",
+   "conclusion": "发现轮入队 0(跳过 0 / 标记 1);issue 出口 skip(开 0 / 败 0)。",
+   "tier_hint": "发现轮入队 0(跳过 0 / 标记 1);issue 出口 skip(开 0 / 败 0)。"
+  },
+  {
+   "name": "2026-12-02-1900-health.md",
+   "headline": "健康轮 12-02 19:00 — 有信号待看:抑制信号 1。",
+   "conclusion": "有信号待看:抑制信号 1。",
+   "tier_hint": "有信号待看:抑制信号 1。"
+  },
+  {
+   "name": "2026-12-02-1100-health.md",
+   "headline": "健康轮 12-02 11:00 — 有信号待看:抑制信号 1。",
+   "conclusion": "有信号待看:抑制信号 1。",
+   "tier_hint": "有信号待看:抑制信号 1。"
+  },
+  {
+   "name": "2026-12-02-1046-health.md",
+   "headline": "健康轮 12-02 10:46 — 有信号待看:抑制信号 1。",
+   "conclusion": "有信号待看:抑制信号 1。",
+   "tier_hint": "有信号待看:抑制信号 1。"
+  },
+  {
+   "name": "2026-12-01-health-1900.md",
+   "headline": "运营轮报告 2026-12-01-1900-health",
+   "conclusion": "有信号待看:抑制信号 1。",
+   "tier_hint": "有信号待看:抑制信号 1。"
+  },
+  {
+   "name": "2026-12-01-health-1100.md",
+   "headline": "运营轮报告 2026-12-01-1100-health",
+   "conclusion": "有信号待看:抑制信号 1。",
+   "tier_hint": "有信号待看:抑制信号 1。"
+  },
+  {
+   "name": "2026-12-01-health-0300.md",
+   "headline": "运营轮报告 2026-12-01-0300-health",
+   "conclusion": "有信号待看:抑制信号 1。",
+   "tier_hint": "有信号待看:抑制信号 1。"
+  },
+  {
+   "name": "2026-12-01-discover-0500.md",
+   "headline": "运营轮报告 2026-12-01-0500-discover",
+   "conclusion": "发现轮入队 0(跳过 0 / 标记 0);issue 出口 skip(开 0 / 败 0)。",
+   "tier_hint": "发现轮入队 0(跳过 0 / 标记 0);issue 出口 skip(开 0 / 败 0)。"
+  },
+  {
+   "name": "2026-11-30-health-1900.md",
+   "headline": "运营轮报告 2026-11-30-1900-health",
+   "conclusion": "有信号待看:抑制信号 4。",
+   "tier_hint": "有信号待看:抑制信号 4。"
+  },
+  {
+   "name": "2026-11-30-discover-0500.md",
+   "headline": "运营轮报告 2026-11-30-0500-discover",
+   "conclusion": "发现轮入队 0(跳过 0 / 标记 0);issue 出口 skip(开 0 / 败 0)。",
+   "tier_hint": "发现轮入队 0(跳过 0 / 标记 0);issue 出口 skip(开 0 / 败 0)。"
+  },
+  {
+   "name": "2026-11-29-health-1901.md",
+   "headline": "运营轮报告 2026-11-29-1901-health",
+   "conclusion": "全绿,无需动作。幸存信号 0 / 假设 0 / 锚巡检 finding 0。",
+   "tier_hint": "全绿,无需动作。幸存信号 0 / 假设 0 / 锚巡检 finding 0。"
+  },
+  {
+   "name": "2026-11-29-health-1100.md",
+   "headline": "运营轮报告 2026-11-29-1100-health",
+   "conclusion": "有信号待看:抑制信号 1。",
+   "tier_hint": "有信号待看:抑制信号 1。"
+  },
+  {
+   "name": "2026-11-29-health-0400.md",
+   "headline": "运营轮报告 2026-11-29-0400-health",
+   "conclusion": "有信号待看:抑制信号 1。",
+   "tier_hint": "有信号待看:抑制信号 1。"
+  },
+  {
+   "name": "2026-11-29-discover-0500.md",
+   "headline": "运营轮报告 2026-11-29-0500-discover",
+   "conclusion": "发现轮入队 0(跳过 0 / 标记 0);issue 出口 skip(开 0 / 败 0)。",
+   "tier_hint": "发现轮入队 0(跳过 0 / 标记 0);issue 出口 skip(开 0 / 败 0)。"
+  },
+  {
+   "name": "2026-11-28-health-1900.md",
+   "headline": "运营轮报告 2026-11-28-1900-health",
+   "conclusion": "有信号待看:抑制信号 4。",
+   "tier_hint": "有信号待看:抑制信号 4。"
+  },
+  {
+   "name": "2026-11-28-health-1100.md",
+   "headline": "运营轮报告 2026-11-28-1100-health",
+   "conclusion": "有信号待看:抑制信号 3。",
+   "tier_hint": "有信号待看:抑制信号 3。"
+  },
+  {
+   "name": "2026-11-28-health-0300.md",
+   "headline": "运营轮报告 2026-11-28-0300-health",
+   "conclusion": "有信号待看:抑制信号 1。",
+   "tier_hint": "有信号待看:抑制信号 1。"
+  },
+  {
+   "name": "2026-11-28-discover-0500.md",
+   "headline": "运营轮报告 2026-11-28-0500-discover",
+   "conclusion": "发现轮入队 0(跳过 0 / 标记 0);issue 出口 skip(开 0 / 败 0)。",
+   "tier_hint": "发现轮入队 0(跳过 0 / 标记 0);issue 出口 skip(开 0 / 败 0)。"
+  },
+  {
+   "name": "2026-11-27-health-1900.md",
+   "headline": "运营轮报告 2026-11-27-1900-health",
+   "conclusion": "有信号待看:幸存信号 2 / 抑制信号 1 / 假设 2 / 锚巡检 finding 1。",
+   "tier_hint": "有信号待看:幸存信号 2 / 抑制信号 1 / 假设 2 / 锚巡检 finding 1。"
+  },
+  {
+   "name": "2026-11-27-health-1100.md",
+   "headline": "运营轮报告 2026-11-27-1100-health",
+   "conclusion": "有信号待看:抑制信号 2 / 锚巡检 finding 1。",
+   "tier_hint": "有信号待看:抑制信号 2 / 锚巡检 finding 1。"
+  },
+  {
+   "name": "2026-11-27-discover-0500.md",
+   "headline": "运营轮报告 2026-11-27-0500-discover",
+   "conclusion": "发现轮入队 0(跳过 0 / 标记 0);issue 出口 skip(开 0 / 败 0)。",
+   "tier_hint": "发现轮入队 0(跳过 0 / 标记 0);issue 出口 skip(开 0 / 败 0)。"
+  },
+  {
+   "name": "2026-11-26-health-1900.md",
+   "headline": "运营轮报告 2026-11-26-1900-health",
+   "conclusion": "有信号待看:抑制信号 2。",
+   "tier_hint": "有信号待看:抑制信号 2。"
+  },
+  {
+   "name": "2026-11-26-health-1100.md",
+   "headline": "运营轮报告 2026-11-26-1100-health",
+   "conclusion": "有信号待看:抑制信号 1。",
+   "tier_hint": "有信号待看:抑制信号 1。"
+  },
+  {
+   "name": "2026-11-26-health-0300.md",
+   "headline": "运营轮报告 2026-11-26-0300-health",
+   "conclusion": "有信号待看:抑制信号 1。",
+   "tier_hint": "有信号待看:抑制信号 1。"
+  },
+  {
+   "name": "2026-11-26-discover-0500.md",
+   "headline": "运营轮报告 2026-11-26-0500-discover",
+   "conclusion": "发现轮入队 0(跳过 0 / 标记 0);issue 出口 skip(开 0 / 败 0)。",
+   "tier_hint": "发现轮入队 0(跳过 0 / 标记 0);issue 出口 skip(开 0 / 败 0)。"
+  },
+  {
+   "name": "2026-11-25-health-1900.md",
+   "headline": "运营轮报告 2026-11-25-1900-health",
+   "conclusion": "全绿,无需动作。幸存信号 0 / 假设 0 / 锚巡检 finding 0。",
+   "tier_hint": "全绿,无需动作。幸存信号 0 / 假设 0 / 锚巡检 finding 0。"
+  },
+  {
+   "name": "2026-11-25-health-1100.md",
+   "headline": "运营轮报告 2026-11-25-1100-health",
+   "conclusion": "有信号待看:幸存信号 1 / 抑制信号 1 / 假设 1。",
+   "tier_hint": "有信号待看:幸存信号 1 / 抑制信号 1 / 假设 1。"
+  },
+  {
+   "name": "2026-11-25-health-0300.md",
+   "headline": "运营轮报告 2026-11-25-0300-health",
+   "conclusion": "全绿,无需动作。幸存信号 0 / 假设 0 / 锚巡检 finding 0。",
+   "tier_hint": "全绿,无需动作。幸存信号 0 / 假设 0 / 锚巡检 finding 0。"
+  },
+  {
+   "name": "2026-11-25-discover-0500.md",
+   "headline": "运营轮报告 2026-11-25-0500-discover",
+   "conclusion": "发现轮入队 0(跳过 0 / 标记 0);issue 出口 skip(开 0 / 败 0)。",
+   "tier_hint": "发现轮入队 0(跳过 0 / 标记 0);issue 出口 skip(开 0 / 败 0)。"
+  },
+  {
+   "name": "2026-11-24-health-1900.md",
+   "headline": "运营轮报告 2026-11-24-1900-health",
+   "conclusion": "有信号待看:抑制信号 1。",
+   "tier_hint": "有信号待看:抑制信号 1。"
+  },
+  {
+   "name": "2026-11-24-health-1100.md",
+   "headline": "运营轮报告 2026-11-24-1100-health",
+   "conclusion": "有信号待看:抑制信号 2。",
+   "tier_hint": "有信号待看:抑制信号 2。"
+  },
+  {
+   "name": "2026-11-24-health-0300.md",
+   "headline": "运营轮报告 2026-11-24-0300-health",
+   "conclusion": "有信号待看:抑制信号 1。",
+   "tier_hint": "有信号待看:抑制信号 1。"
+  },
+  {
+   "name": "2026-11-24-discover-0500.md",
+   "headline": "运营轮报告 2026-11-24-0500-discover",
+   "conclusion": "发现轮入队 0(跳过 0 / 标记 0);issue 出口 skip(开 0 / 败 0)。",
+   "tier_hint": "发现轮入队 0(跳过 0 / 标记 0);issue 出口 skip(开 0 / 败 0)。"
+  },
+  {
+   "name": "2026-11-23-health-1900.md",
+   "headline": "运营轮报告 2026-11-23-1900-health",
+   "conclusion": "有信号待看:抑制信号 1。",
+   "tier_hint": "有信号待看:抑制信号 1。"
+  },
+  {
+   "name": "2026-11-23-health-1100.md",
+   "headline": "运营轮报告 2026-11-23-1100-health",
+   "conclusion": "有信号待看:幸存信号 6 / 抑制信号 1 / 假设 6。",
+   "tier_hint": "有信号待看:幸存信号 6 / 抑制信号 1 / 假设 6。"
+  },
+  {
+   "name": "2026-11-23-health-0300.md",
+   "headline": "运营轮报告 2026-11-23-0300-health",
+   "conclusion": "全绿,无需动作。幸存信号 0 / 假设 0 / 锚巡检 finding 0。",
+   "tier_hint": "全绿,无需动作。幸存信号 0 / 假设 0 / 锚巡检 finding 0。"
+  },
+  {
+   "name": "2026-11-23-discover-0500.md",
+   "headline": "运营轮报告 2026-11-23-0500-discover",
+   "conclusion": "发现轮入队 0(跳过 0 / 标记 0);issue 出口 skip(开 0 / 败 0)。",
+   "tier_hint": "发现轮入队 0(跳过 0 / 标记 0);issue 出口 skip(开 0 / 败 0)。"
+  },
+  {
+   "name": "2026-11-22-health-1900.md",
+   "headline": "运营轮报告 2026-11-22-1900-health",
+   "conclusion": "有信号待看:抑制信号 1。",
+   "tier_hint": "有信号待看:抑制信号 1。"
+  },
+  {
+   "name": "2026-11-22-health-1248.md",
+   "headline": "运营轮报告 2026-11-22-1248-health",
+   "conclusion": "全绿,无需动作。幸存信号 0 / 假设 0 / 锚巡检 finding 0。",
+   "tier_hint": "全绿,无需动作。幸存信号 0 / 假设 0 / 锚巡检 finding 0。"
+  },
+  {
+   "name": "2026-11-22-health-1125.md",
+   "headline": "运营轮报告 2026-11-22-1125-health",
+   "conclusion": null,
+   "tier_hint": "幸存信号:0 — 02-verify-survivors.json;抑制信号:0(留痕降权,证据不灭失) — 02-verify-suppressed.json;假设:0 — 03-triage-hypotheses.json;锚巡检 finding:0(triggered=false;findings=0(金标巡检全绿,出口不触发)) — 08-anchor-sweep-exits.json"
+  },
+  {
+   "name": "2026-10-24-discover-0657.md",
+   "headline": null,
+   "conclusion": null,
+   "tier_hint": null
+  },
+  {
+   "name": "2026-10-24-discover-0634.md",
+   "headline": null,
+   "conclusion": null,
+   "tier_hint": null
+  },
+  {
+   "name": "2026-10-24-discover-0159.md",
+   "headline": null,
+   "conclusion": null,
+   "tier_hint": null
+  },
+  {
+   "name": "2026-10-23-health-2353.md",
+   "headline": null,
+   "conclusion": null,
+   "tier_hint": null
+  },
+  {
+   "name": "2026-10-23-health-1209.md",
+   "headline": null,
+   "conclusion": null,
+   "tier_hint": null
+  },
+  {
+   "name": "2026-10-23-health-0304.md",
+   "headline": null,
+   "conclusion": null,
+   "tier_hint": null
+  },
+  {
+   "name": "2026-10-20-health-1126.md",
+   "headline": null,
+   "conclusion": null,
+   "tier_hint": null
+  }
+ ]
+}

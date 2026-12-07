@@ -87,6 +87,55 @@ def test_list_packages_headline(reader, ops_env):
     assert by["2026-10-23-health-0304.md"]["headline"] is None  # 无 # 行 = null
 
 
+def test_list_packages_conclusion_and_tier_hint(reader, ops_env):
+    """#961 跟进(存量报告状态翻译):conclusion = 正文第一个 **结论: 行去
+    标记;tier_hint = 结论行原料,结论缺则取「## 分型读数」幸存/抑制行原文;
+    都没有(早期包)= 两键 null(不编,宁少算)。报告文件一个字不改——
+    后端只多给原料,档位推导统一在前端 opsReport.legacyStatus。"""
+    _seed_tree(ops_env)
+    pdir = ops_env / "ops" / "packages"
+    (pdir / "2026-12-02-1100-health.md").write_text(
+        "# 健康轮 12-02 11:00 — 有信号待看:抑制信号 1。\n"
+        "**结论:有信号待看:抑制信号 1。**\n"
+        "## 分型读数\n\n"
+        "- 幸存信号:0 — 02-verify-survivors.json\n"
+        "- 抑制信号:1(留痕降权,证据不灭失) — 02-verify-suppressed.json\n",
+        encoding="utf-8")
+    (pdir / "2026-11-22-health-1125.md").write_text(
+        "# 运营轮报告 2026-11-22-1125-health\n\n"
+        "## 分型读数\n\n"
+        "- 幸存信号:0 — 02-verify-survivors.json\n"
+        "- 抑制信号:0(留痕降权) — 02-verify-suppressed.json\n",
+        encoding="utf-8")
+    (pdir / "2026-10-20-health-1126.md").write_text(
+        "## 注入判例\n无结论无读数的早期包\n", encoding="utf-8")
+    by = {p["name"]: p for p in reader.list_packages()}
+    assert by["2026-12-02-1100-health.md"]["conclusion"] == "有信号待看:抑制信号 1。"
+    assert by["2026-12-02-1100-health.md"]["tier_hint"] == "有信号待看:抑制信号 1。"
+    assert by["2026-11-22-health-1125.md"]["conclusion"] is None
+    assert by["2026-11-22-health-1125.md"]["tier_hint"] == (
+        "幸存信号:0 — 02-verify-survivors.json"
+        ";抑制信号:0(留痕降权) — 02-verify-suppressed.json")
+    # 读不到结论/读数 = null 的用例一发(任务书变异单)
+    assert by["2026-10-20-health-1126.md"]["conclusion"] is None
+    assert by["2026-10-20-health-1126.md"]["tier_hint"] is None
+
+
+def test_list_packages_read_failure_three_keys_null(reader, ops_env):
+    """P2-5 修批:读败分支(非 UTF-8 字节的 .md)→ 该包 headline/conclusion/
+    tier_hint 三键全 None(宁少算),其余包照常——不许整列表炸。"""
+    _seed_tree(ops_env)
+    pdir = ops_env / "ops" / "packages"
+    (pdir / "2026-12-07-bad-encoding.md").write_bytes(b"\xff\xfe not-utf8 \xff")
+    by = {p["name"]: p for p in reader.list_packages()}
+    bad = by["2026-12-07-bad-encoding.md"]
+    assert bad["headline"] is None
+    assert bad["conclusion"] is None
+    assert bad["tier_hint"] is None
+    # 其余包照常(读败不传染)
+    assert by[PKG_A]["headline"] == "健康轮包"
+
+
 def test_read_package_verbatim_and_missing(reader, ops_env):
     _seed_tree(ops_env)
     text = reader.read_package(PKG_B)

@@ -22,7 +22,7 @@
 # 冻结门(#327):NEEDS.md(考题宇宙)与验证面(fixtures/v2-tests
 # +leak gate 执法件 leak-check.mjs/exam-rules.json,Standards P1 修批)两道 git diff
 # 对 incumbent 分支必为空——评估器不许候选改;演化可编面另表
-# EDIT_ALLOWLIST(策略面 69 文件,#327 Q1 推翻 #322 R5 全放开;#333 +4、#332 +5、#334 +2、#346 +2、#356 +6、#384 +1、#403 +1、#408 +1、#490 +1、#562 +2)。
+# EDIT_ALLOWLIST(策略面 69 文件,#327 Q1 推翻 #322 R5 全放开;#333 +4、#332 +5、#334 +2、#346 +2、#356 +6、#384 +1、#403 +1、#408 +1、#490 +1、#562 +2、#965 修批 2026-12-07 +1 pipeline/failure-names.json)。
 import fnmatch
 import json
 import os
@@ -84,7 +84,7 @@ BENCH_PYTHON = os.environ.get("IPRADAR_BENCH_PYTHON",
 # 双匹配器互指(Spec 轴 P2-1):运行时真身是 dev/rrsi rrsi/propose.py _allowed(同一张
 # 表消费;语义微差:彼侧多剥 harness 目录名前缀、少反斜杠归一,分歧方向均为拒;改 glob
 # 时两侧同改)。
-EDIT_ALLOWLIST = (  # #559 票 C:v1 入口 agent.mjs 行随退役删除(策略面 68 文件)
+EDIT_ALLOWLIST = (  # #559 票 C:v1 入口 agent.mjs 行随退役删除(策略面 68 文件;#965 修批 2026-12-07 +1 pipeline/failure-names.json = 69)
     "ops/pipeline-core/pipeline/**",
     "ops/pipeline-core/prompts/**",
     "ops/agent-v2/tools/**",
