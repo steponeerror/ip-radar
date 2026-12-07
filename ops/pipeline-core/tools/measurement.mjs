@@ -124,6 +124,24 @@ export async function ghIssueCreate({ title, body, labels = ["needs-triage"] } =
     return { ok: false, dry_run: false, cmd, issue_url: null, error: { code: cls.code, reason } };
   }
 }
+// 全量票清单(#958 修批 P1-1/P1-2/P2-4,评审改法 b;取代旧 ghIssueFindOpen 的 --search 面):
+// gh issue list --state all --limit 500 --json number,title,url,state,一次调用;重开防护不
+// 依赖 --search(中文标题分词/索引滞后未对真仓证伪 → 空命中=ok:true 照开不留痕;slug 碰撞
+// 假命中=静默不开),客户端按标题前缀精确匹配;--state all 含已关票(所有者关过的候选不
+// 每天重开:「测量建言,人裁终局」——命中已关由调用方记 exists_closed 留痕不开)。repo 参数
+// 同 ghIssueCreate(#348 同律)。永不抛:gh 败/JSON 坏 = {ok:false, reason}——决策面在调用方
+// (enqueue 自动开票面:宁开不漏,列表失败照开留痕,同 same-start-exit 律)。
+export async function ghIssueListTitles({} = {}, { exec = execFileP, timeoutMs = B.ghTimeoutMs, repo = "" } = {}) {
+  const argv = ["issue", "list", "--state", "all", "--limit", "500", "--json", "number,title,url,state",
+    ...(repo ? ["--repo", String(repo)] : [])];
+  try {
+    const { stdout } = await exec("gh", argv, { timeout: timeoutMs, maxBuffer: 8 * 1024 * 1024 });
+    const arr = JSON.parse(String(stdout ?? "[]"));
+    return { ok: true, issues: Array.isArray(arr) ? arr : [] };
+  } catch (e) {
+    return { ok: false, reason: String(e?.stderr ?? e?.message ?? "").slice(0, 200) };
+  }
+}
 export function countFeedKeys(text) { // probe 键量:IPv4 去重(exclusive.py _IP_RE 同口径的 v4 面)
   return new Set(text.match(/(\d{1,3}\.){3}\d{1,3}(\/\d{1,2})?/g)?.map((t) => t.split("/")[0]) ?? []).size;
 }

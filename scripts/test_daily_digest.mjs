@@ -30,7 +30,9 @@ import {
   plainRedItem,
   discoverConversion,
   discoverConversionLine,
+  candidateIssueFace,
   discoverCandidatesLines,
+  discoverUnhandledCount,
   parseSshSections,
   qualityMonthlyDirs,
   readQualityFace,
@@ -233,21 +235,45 @@ const candFixture = { candidates: [
     exclusivity_estimate: null, notes: "无 URL", classification: "flagged", reasons: ["exclusivity"], gates: null },
 ] };
 
-test("discoverCandidatesLines 有候选:名称+链接+排他率+四道门门果+点头办法;renderDigest 出节(#563)", () => {
+test("discoverCandidatesLines 有候选:名称+链接+排他率+四道门门果+逐条状态+点头办法适用范围;renderDigest 出节(#563;#960 修批 P1-3)", () => {
   const r = summarizeServerRound("2026-11-22-2200-discover", { records: [] }, null, null, { ...convArtifacts, cands: candFixture });
   assert.equal(r.discover_candidates.length, 2, "清单件直传面挂 discover_candidates");
   const lines = discoverCandidatesLines(r);
-  assert.match(lines[0], /发现轮候选\(待所有者筛,最近一轮 2200\):2 条/);
+  assert.match(lines[0], /发现轮候选\(最近一轮 2200\):2 条/, "头行去「待所有者筛」(#958 起入队即自动开工单)");
   assert.ok(lines.some((l) => l.includes("rDNS 主机名") && l.includes("https://ip.thc.org") && l.includes("排他率 0.42")), "名称+链接+排他率");
   assert.ok(lines.some((l) => l.includes("排他率 PASS") && l.includes("停更 未量") && l.includes("回声 FLAG")), "四道门门果入行");
   assert.ok(lines.some((l) => l.includes("(FLAG 面)")), "#358 FLAG 面标注");
-  assert.ok(lines.some((l) => l.includes("/app/data/ops/rounds/2026-11-22-2200-discover/selected.txt") && l.includes("SHADOW-RUNBOOK")), "点头办法行带选中文件路径");
+  assert.ok(lines.some((l) => l.includes("点头办法(只为旧轮补开/开关 OPS_DISCOVER_AUTO_ISSUE=0 关闭时)") && l.includes("selected.txt") && l.includes("SHADOW-RUNBOOK")), "点头办法行带适用范围+选中文件路径(#960 修批 P1-3)");
   const server = { ...greenServer(), rounds: [r] };
   const { body } = renderDigest({ dateLabel: "2026-11-22", server, local: greenLocal(), reds: [] });
-  assert.match(body, /发现轮候选\(待所有者筛,最近一轮 2200\):2 条/, "日报出候选节");
+  assert.match(body, /发现轮候选\(最近一轮 2200\):2 条/, "日报出候选节");
   assert.match(body, /selected\.txt/);
   const push = renderDigestPush({ dateLabel: "2026-11-22", server, local: greenLocal(), reds: [] });
-  assert.match(push.body, /发现轮有 2 条候选等你筛:rDNS 主机名、carrier \/ is_isp/, "推送面大白话一行");
+  assert.match(push.body, /发现轮有 2 条候选,入队即自动开工单:rDNS 主机名、carrier \/ is_isp/, "推送面大白话一行(#960 修批 P1-3)");
+  assert.match(push.body, /selected\.txt 点头只为旧轮补开或关闭自动开票时有效/, "推送面点头办法适用范围");
+});
+
+test("#960 修批 P1-3 候选逐条状态(created/exists/exists_closed/failed 带链接或原因)+未处理轮数真口径", () => {
+  const enqueue = { issues_opened: 1, issues_failed: 1, issues: [
+    { candidate: "rdns", status: "created", issue_url: "https://github.com/steponeerror/ip-radar/issues/21" },
+    { candidate: "carrier", status: "failed", reason: "gh: rate limit", code: "gh_error" },
+  ] };
+  const r = summarizeServerRound("2026-11-22-2200-discover", { records: [] }, null, enqueue, { ...convArtifacts, cands: candFixture });
+  const lines = discoverCandidatesLines(r);
+  assert.ok(lines.some((l) => l.includes("rDNS 主机名") && l.includes("已开工单 https://github.com/steponeerror/ip-radar/issues/21")), "created 带链接");
+  assert.ok(lines.some((l) => l.includes("carrier / is_isp") && l.includes("开败(原因:gh: rate limit)")), "failed 带原因");
+  // exists / exists_closed 两态各一行
+  const rows2 = [
+    { candidate: "rdns", status: "exists", issue_url: "https://github.com/steponeerror/ip-radar/issues/9" },
+    { candidate: "carrier", status: "exists_closed", issue_url: "https://github.com/steponeerror/ip-radar/issues/5", state: "closed" },
+  ];
+  const lines2 = discoverCandidatesLines({ ...r, issue_rows: rows2 });
+  assert.ok(lines2.some((l) => l.includes("已有未关票 https://github.com/steponeerror/ip-radar/issues/9")), "exists 带链接");
+  assert.ok(lines2.some((l) => l.includes("此前裁过(已关票)https://github.com/steponeerror/ip-radar/issues/5")), "exists_closed 带链接(此前裁过)");
+  // 未处理候选数:created/exists/exists_closed 算已处理;failed 算待处理
+  assert.equal(discoverUnhandledCount(r), 1, "carrier failed = 未处理 1");
+  assert.equal(discoverUnhandledCount({ ...r, issue_rows: rows2 }), 0, "exists/exists_closed 均已处理,归零(不再每天 +1)");
+  assert.equal(discoverUnhandledCount({ ...r, issue_rows: [] }), 2, "旧轮无 issues 行=全部未处理(如实待筛)");
 });
 
 test("discoverCandidatesLines 无候选/缺清单件/健康轮:如实「本轮无候选」;健康轮不出节(#563)", () => {
