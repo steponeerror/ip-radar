@@ -138,6 +138,26 @@ def test_directory_source_keyset_union(tmp_path):
     assert meta["counts"] == {"dirsrc": 4}
 
 
+def test_source_ips_drops_unparsable_tokens(tmp_path):
+    # #949 票 4:每个 token 过 ipaddress 校验,非法丢弃(与 corpus.
+    # sample_source_ips 的 #747 守卫同律)。判例:rir_org 的 ARIN 腿原始
+    # 文件 networks.csv 八位组带前导零("001.178.000.000",原生值留 raw 属
+    # 证据保全),无校验时 --sentinel rir_org 的 coverage_check 把它直接
+    # 喂 source.query → ip_to_int 抛 AddressValueError 整条炸。合法 token
+    # 与 CIDR mask 剥离行为不变。
+    from ipdb._eval.keysets import _source_ips
+    d = tmp_path / "arinsrc"
+    d.mkdir()
+    (d / "networks.csv").write_text(
+        '"Org","Start IP","End IP"\n'
+        '"A","001.178.000.000","001.178.001.255"\n'
+        '"B","1.178.4.0","1.178.31.255"\n'
+        '"C","203.0.113.7/24","203.0.113.255"\n')
+    src = _FakeSource("arinsrc", d)
+    assert _source_ips(src) == ["1.178.31.255", "1.178.4.0",
+                                "203.0.113.255", "203.0.113.7"]
+
+
 def test_missing_path_keyset_empty(tmp_path):
     # 缺路径/异径:契约不变仍返空键集(与修复前一致,非目录路径不炸)
     from ipdb._eval.keysets import _source_ips
