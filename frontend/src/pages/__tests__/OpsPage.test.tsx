@@ -481,12 +481,21 @@ describe("OpsPage — 历史执行大表(T4 样本夹具:计数与筛选)", () =
     }));
     vi.mocked(listOpsPackages).mockResolvedValue([
       { name: "2026-12-05-1900-health.md", size: 8192, modified: "2026-12-05T19:00:20Z" }, // 新名:逐字
+      { name: "2026-12-05-1900-health-r2.md", size: 8192, modified: "2026-12-05T19:30:00Z" }, // 新名:回放后缀(-rN)
       { name: "2026-11-22-health-1125.md", size: 1024, modified: "2026-11-22T11:25:00Z" }, // 旧名:三段重排
       { name: "2026-10-23-health-0304.md", size: 512, modified: "2026-10-23T03:04:00Z" }, // 早期:同日同型
     ]);
     await goHistory();
-    // 新名 + 旧名两行 =「View report」;早期行 =「Possible report」(title 写清关联方式)
-    expect(screen.getAllByRole("button", { name: "View report" })).toHaveLength(2);
+    // 新名逐字 + 回放后缀 + 旧名三行 =「View report」;早期行 =「Possible report」;
+    // P2-4:精确分支 title 带包名 + 关联方式(逐字/回放 = 精确,旧名 = 重排),同名钮分得清
+    const viewBtns = screen.getAllByRole("button", { name: "View report" });
+    expect(viewBtns).toHaveLength(3);
+    // 行序 = 文件序倒序(新在前):11-22 行先于 12-05 行
+    expect(viewBtns.map((b) => b.getAttribute("title"))).toEqual([
+      "Legacy filename, matched by date + type + time · 2026-11-22-health-1125.md",
+      "Exact match by round ID · 2026-12-05-1900-health.md",
+      "Exact match by round ID · 2026-12-05-1900-health-r2.md",
+    ]);
     const possible = screen.getByRole("button", { name: "Possible report" });
     expect(possible.getAttribute("title")).toMatch(/matched by date and type/i);
     // 挂不上的一行 = — 带「没有归档报告」title
