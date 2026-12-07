@@ -125,10 +125,12 @@ ledger_append() { # #199 A3:建头+追加全段入锁(与 python _ops_store.appe
   # 写口转义:单元格 |→\|(档案页第 2 步 T1,设计 ledger-design.md §2.7;markdown
   # 表标准转义,读侧去转义还原,证据不丢)。错误消息里 " | ".join 的 stderr 尾巴
   # 不再物理断表(样本 2026-10-24 信封契约违背行的事故不再重演)。
-  round="${round//|/\\|}"
-  model="${model//|/\\|}"
-  usage="${usage//|/\\|}"
-  note="${note//|/\\|}"
+  # 换行折叠(修批 P2-2):\r\n / \r / \n → 空格——台账一行一记录,源串带换行
+  # 会物理断行,读侧把续行当独立行跳过,新读面丢续行证据(Python 写口同规则)。
+  round="${round//|/\\|}"; round="${round//$'\r\n'/ }"; round="${round//$'\r'/ }"; round="${round//$'\n'/ }"
+  model="${model//|/\\|}"; model="${model//$'\r\n'/ }"; model="${model//$'\r'/ }"; model="${model//$'\n'/ }"
+  usage="${usage//|/\\|}"; usage="${usage//$'\r\n'/ }"; usage="${usage//$'\r'/ }"; usage="${usage//$'\n'/ }"
+  note="${note//|/\\|}"; note="${note//$'\r\n'/ }"; note="${note//$'\r'/ }"; note="${note//$'\n'/ }"
   mkdir -p "$(dirname "$LEDGER_FILE")"
   flock "$LEDGER_FILE.lock" bash -c '
     if [[ ! -f "$1" ]]; then

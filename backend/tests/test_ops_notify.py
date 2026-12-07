@@ -325,7 +325,11 @@ def test_daily_digest_once_per_day(ops_env, monkeypatch, digest_on):
                         lambda: "| 2026-11-30 | 1100-health | glm | in=1 out=2 total=3 cost=0.05000000 | pipeline:2026-11-30-1100-health |\n"
                                 "| 2026-11-30 | 1500-health | glm | in=1 out=2 total=3 cost=0.10000000 | pipeline:2026-11-30-1500-health |\n"
                                 "| 2026-11-30 | health | — | — | memory_peak_bytes=819200000(=轮始基线,轮内未破) |\n"
-                                "| 2026-11-30 | health | glm-5.3-flash | in=1 out=2 total=3 cost=0.01000000 | tools=2 sdk=pi-agent-core |\n")
+                                "| 2026-11-30 | health | glm-5.3-flash | in=1 out=2 total=3 cost=0.01000000 | tools=2 sdk=pi-agent-core |\n"
+                                "| 2026-11-30 | discover | pipeline-real | in=1 out=2 total=3 cost=0.02000000 | pipeline-failed:2026-11-30-1600-discover error_code=model_face |\n"
+                                "| 2026-11-30 | health | — | — | spawn error_code=infra |\n"
+                                "| 2026-11-30 | health | — | — | admin 取消 round=2026-11-30-1700-health(无轮次信封;已花用量未知,九裁决 9 留痕) |\n"
+                                "| 2026-11-30 | 2026-11-30-1800-discover | — | — | breaker_opened channel=web_read code=channel_auth consec=3(OPS_BREAKER_THRESHOLD=3) |\n")
     # 2026-12-01 10:00 Europe/Berlin(已过 09:00)
     from datetime import datetime
     from zoneinfo import ZoneInfo
@@ -333,9 +337,11 @@ def test_daily_digest_once_per_day(ops_env, monkeypatch, digest_on):
                    tzinfo=ZoneInfo("Europe/Berlin")).timestamp()
     assert _ops_notify.daily_digest_tick(now) is True
     assert len(sent) == 1
-    # 裁决点 6(2026-12-07):只数真轮次——内存峰值行、早期直跑行不算轮
-    assert "昨日轮次 2 轮" in sent[0][1]
-    assert "¥0.1600" in sent[0][1]  # 花费仍按当日全部有 cost 的行合计(口径不变)
+    # 裁决点 6(2026-12-07):只数真轮次——夹具四类行齐全(修批 P2-3):
+    # round_ok×2 + round_failed + spawn_failed + cancelled = 5;
+    # 内存峰值行、早期直跑行、断路器行不算轮(计入 5 即钉住三者都不计)
+    assert "昨日轮次 5 轮" in sent[0][1]
+    assert "¥0.1800" in sent[0][1]  # 花费仍按当日全部有 cost 的行合计(口径不变)
     assert _ops_notify.daily_digest_tick(now) is False   # 今日已发
     # 次日再判到
     now2 = now + 24 * 3600

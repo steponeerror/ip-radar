@@ -15,7 +15,7 @@
 结论,ledger-design.md §1),不从被测模块推导,防套套逻辑。
 """
 
-import json
+import re
 from collections import Counter
 from datetime import date
 from pathlib import Path
@@ -58,7 +58,10 @@ def test_sample_kind_counts(sample_text):
     got = Counter(r["kind"] for r in records)
     for kind, want in SAMPLE_KIND_COUNTS.items():
         assert got[kind] == want, f"{kind}: {got[kind]} != {want}"
-    assert sum(got.values()) == 259  # 无 unknown / system_note 漏网
+    # 名单恰好六类,无 unknown / system_note 漏网(修批 P2-5:sum 对 Counter 恒真,
+    # 改成集合相等才算真验;unknown 恒零另行钉住)
+    assert set(got) == set(SAMPLE_KIND_COUNTS)
+    assert got["unknown"] == 0
 
 
 def test_sample_raw_verbatim(sample_text):
@@ -144,6 +147,24 @@ def test_sample_spawn_and_memory_rows(sample_text):
     assert legacy[0]["round_id"] == ""  # 直跑行无轮次 ID
 
 
+def test_sample_kind_event_roster(sample_text):
+    """(kind, event) 计数全钉(修批评审 S-6:T4 的 i18n 词表靠 event 名单,
+    全量 Counter 相等,名单一漂即红)。"""
+    records = _ops_read.parse_ledger_records(sample_text)
+    got = Counter((r["kind"], r["event"]) for r in records)
+    assert got == Counter({
+        ("round_ok", "round_ok"): 129,
+        ("round_failed", "round_failed"): 5,
+        ("spawn_failed", "spawn_error"): 30,
+        ("breaker", "breaker_opened"): 1,
+        ("breaker", "breaker_reopened"): 1,
+        ("breaker", "breaker_recovered"): 1,
+        ("memory_peak", "memory_peak"): 14,
+        ("memory_peak", "memory_peak_unchanged"): 71,
+        ("legacy_direct", "legacy_direct"): 7,
+    })
+
+
 def test_parser_skips_header_on_empty_tree():
     """空树(仅表头)= 零记录,不炸(空是真实态)。"""
     assert _ops_read.parse_ledger_records(
@@ -210,6 +231,47 @@ def test_unknown_line_not_guessed():
     assert not r["malformed"]
 
 
+def test_budget_refused_line():
+    """月帽拒跑留痕行(budget.mjs appendRefusalTrace 写口;修批 P1-1,评审裁:
+    kind=spawn_failed / event=budget_refused,码=备注首词,不用猜)。"""
+    r = _parse_one("| 2026-12-07 | health | — | — | "
+                   "budget_monthly refused est=0.05 cap=30 |")
+    assert r["kind"] == "spawn_failed"
+    assert r["event"] == "budget_refused"
+    assert r["error_code"] == "budget_monthly"
+
+
+def test_discover_failed_tag_line():
+    """发现轮失败标签(steps.mjs appendFailureLedger 按轮型拼
+    pipeline-<type>-failed:<id>;修批 P2-1:旧正则写死 pipeline-failed)。"""
+    r = _parse_one("| 2026-12-07 | discover | pipeline-real | "
+                   "in=1 out=2 total=3 cost=0.01000000 | "
+                   "pipeline-discover-failed:2026-12-07-0500-discover "
+                   "error_code=model_face |")
+    assert r["kind"] == "round_failed"
+    assert r["round_id"] == "2026-12-07-0500-discover"
+    assert r["start_hhmm"] == "0500"
+    assert r["error_code"] == "model_face"
+
+
+def test_round_id_shape_not_guessed():
+    """轮号形状不过 _ROUND_ID_RE = unknown(修批 P2-6:宁少算,不猜)。"""
+    r = _parse_one("| 2026-12-07 | health | — | — | pipeline-foo:bar |")
+    assert r["kind"] == "unknown" and r["round_id"] == ""
+    r2 = _parse_one("| 2026-12-07 | health | — | — | "
+                    "pipeline-failed:garbage error_code=model_face |")
+    assert r2["kind"] == "unknown" and r2["round_id"] == ""
+
+
+def test_legacy_wide_shape_not_matched():
+    """前端文档宽形状 tools=N[ queue=M] sdk=<id> 不得判 legacy_direct(修批评审
+    S-4:无效变异 4a 的缺口——正则写窄是故意的,queue 形状不在写口词面)。"""
+    r = _parse_one("| 2026-11-30 | health | glm-5.3-flash | "
+                   "in=1 out=2 total=3 cost=0.01000000 | "
+                   "tools=2 queue=1 sdk=pi-agent-core |")
+    assert r["kind"] == "unknown"
+
+
 # ── 转义往返(设计 §2.7)─────────────────────────────────────────────
 
 
@@ -228,6 +290,19 @@ def test_append_ledger_escapes_pipe_and_parse_roundtrips(ops_env):
     assert rec["malformed"] is False
     assert rec["kind"] == "spawn_failed" and rec["error_code"] == "infra"
     assert rec["usage"]["cost"] == "0.01000000"
+
+
+def test_append_ledger_folds_newline(ops_env):
+    """写口换行折叠(修批 P2-2):备注含 \r\n / \n 落账仍一行(台账一行一记录,
+    读侧续行会被当独立行跳过)。"""
+    note = "spawn error_code=infra\nstderr 第二行\r\n尾巴"
+    _ops_store.append_ledger("health", "—", "—", note, today=date(2026, 12, 7))
+    text = (_ops_store.ops_root() / "ledger.md").read_text(encoding="utf-8")
+    data_lines = [ln for ln in text.splitlines() if ln.startswith("| 2026-12-07")]
+    assert len(data_lines) == 1  # 换行折成空格,不物理断行
+    rec = _ops_read.parse_ledger_records(text)[0]
+    assert rec["kind"] == "spawn_failed"
+    assert rec["note_raw"] == "spawn error_code=infra stderr 第二行 尾巴"
 
 
 # ── 路由(GET /api/ops/ledger/records)───────────────────────────────
@@ -266,11 +341,20 @@ def test_records_route_empty_tree(ops_env, client_as_admin):
     assert r.json() == {"records": [], "fold_groups": [], "aggregates": {}}
 
 
-def test_sample_ledger_counts_equals_pipeline_add_tag_source(sample_text):
-    """对账:样本 add 轮型无行(词面名单收的是写口,样本冻结期 add 未上线);
-    本条钉住 add 标签词面与 steps.mjs LEDGER_TAGS 同形(pipeline 前缀族)。"""
+def test_add_tag_literal_pinned_from_source(sample_text):
+    """add 标签字面从写口单源钉住(add-round.mjs ADD_LEDGER_TAG;修批 P2-5:
+    原断言拿 SAMPLE_KIND_COUNTS 与自身字面拷贝比 JSON 恒真,改成读源文件
+    正则钉字面,同 T3 名单一致性测试做法)。样本冻结期 add 未上线,样本
+    无 add 行仍断言。"""
+    src = (Path(__file__).resolve().parents[2] / "ops" / "agent-v2" / "tasks"
+           / "add-round.mjs").read_text(encoding="utf-8")
+    m = re.search(r'const ADD_LEDGER_TAG = "(pipeline-[a-z]+)";', src)
+    assert m, "add-round.mjs ADD_LEDGER_TAG 词面漂移:正则认不出"
+    r = _parse_one(f"| 2026-12-07 | add | pipeline-real | "
+                   f"in=1 out=2 total=3 cost=0.00000000 | "
+                   f"{m.group(1)}:2026-12-07-0900-add |")
+    assert r["kind"] == "round_ok"
+    assert r["round_type"] == "add"
+    assert r["round_id"] == "2026-12-07-0900-add"
     recs = _ops_read.parse_ledger_records(sample_text)
-    assert not [r for r in recs if r["round_type"] == "add"]
-    assert json.dumps(SAMPLE_KIND_COUNTS, sort_keys=True) == json.dumps(
-        {"round_ok": 129, "round_failed": 5, "spawn_failed": 30,
-         "breaker": 3, "memory_peak": 85, "legacy_direct": 7}, sort_keys=True)
+    assert not [x for x in recs if x["round_type"] == "add"]

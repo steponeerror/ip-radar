@@ -127,7 +127,8 @@ def read_ledger() -> str:
 # / lib.sh ledger_append 同批注释。
 
 # 读侧去转义哨兵:先把 \\| 换成它再按 | 切列,切完换回,原文无损还原。
-_LEDGER_ESC = "\x00"
+# 私用区码位 U+E000(修批评审 S-2:原生含 NUL 的台账在去转义时不会被误换回 |)。
+_LEDGER_ESC = "\ue000"
 
 _LEDGER_FROZEN_HEADER = "| 日期 | 轮次 | model | 用量 | 备注 |"
 _LEDGER_SEP_RE = re.compile(r"^\|[-: |]+\|$")
@@ -183,16 +184,24 @@ def _parse_ledger_line(line: str, line_no: int) -> dict:
     kind, event, round_id, error_code = "unknown", "", "", ""
     channel = breaker_code = ""
     consec = threshold = None
-    m = re.match(r"^pipeline-failed:(\S+)", note)
-    if m:  # 轮内失败(steps.mjs appendFailureLedger;错误码在同备注)
-        kind, round_id = "round_failed", m.group(1)
-        em = _ERROR_CODE_RE.search(note)
-        if em:
-            error_code = em.group(1)
+    # 失败标签按轮型拼(steps.mjs appendFailureLedger 调用方):pipeline-failed /
+    # pipeline-discover-failed(修批 P2-1;设计 §2.1 来源明写 pipeline(-discover)?)。
+    m = re.match(r"^pipeline(?:-[a-z]+)*-failed:(\S+)", note)
+    if m:
+        if _ROUND_ID_RE.match(m.group(1)):  # 轮号形状校验(修批 P2-6):不过 = unknown,宁少算
+            kind, round_id = "round_failed", m.group(1)
+            em = _ERROR_CODE_RE.search(note)  # 错误码在同备注
+            if em:
+                error_code = em.group(1)
     else:
         m = re.match(r"^pipeline(?:-[a-z]+)*:(\S+)$", note)
-        if m:  # 成功轮:health/discover 走 LEDGER_TAGS,add 走 ADD_LEDGER_TAG
+        if m and _ROUND_ID_RE.match(m.group(1)):  # 成功轮:health/discover 走 LEDGER_TAGS,add 走 ADD_LEDGER_TAG;轮号形状校验同 P2-6
             kind, round_id = "round_ok", m.group(1)
+        elif note.startswith("budget_monthly refused"):
+            # 月帽拒跑留痕(budget.mjs appendRefusalTrace 写口,修批 P1-1;评审裁:
+            # kind=spawn_failed / event=budget_refused,码=备注首词,不用猜)
+            kind, event = "spawn_failed", "budget_refused"
+            error_code = "budget_monthly"
         elif note.startswith("spawn"):
             # 桥侧启动失败(_ops_rounds._infra/db_locked/信封违背/线程兜底/车道保险丝)
             kind = "spawn_failed"
@@ -262,7 +271,7 @@ def parse_ledger_records(text: str) -> list[dict]:
         stripped = line.strip()
         if not stripped or not stripped.startswith("|"):
             continue  # 标题行 / 空行
-        if line == _LEDGER_FROZEN_HEADER or _LEDGER_SEP_RE.match(stripped):
+        if stripped == _LEDGER_FROZEN_HEADER or _LEDGER_SEP_RE.match(stripped):  # strip 后比对(修批评审 S-3:带尾空白的表头不判数据行)
             continue  # 冻结表头 / 分隔行
         records.append(_parse_ledger_line(line, line_no))
     return records

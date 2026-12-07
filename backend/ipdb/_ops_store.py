@@ -309,15 +309,23 @@ def append_queue(
 
 
 def _ledger_cell(text: str) -> str:
-    r"""单元格竖线转义 |→\|(档案页第 2 步 T1;设计 ledger-design.md §2.7)。
+    r"""单元格竖线转义 |→\|、换行(\r\n / \r / \n)折成空格(档案页第 2 步
+    T1;设计 ledger-design.md §2.7;换行折叠 = 修批 P2-2——台账一行一记录,
+    源串带换行(如 abort 步 stderr 尾巴)会物理断行,读侧把续行当独立行跳过,
+    新读面丢续行证据)。
 
     markdown 表格标准转义:任何阅读器里显示成竖线,读侧
     (_ops_read.parse_ledger_records)去转义拿回原串,证据不丢。事故背景:
     错误消息把 stderr 尾巴用 " | ".join 拼进备注,原样拼行物理断表
     (样本 2026-10-24 信封契约违背行裂成 7 格)。连接符不改(§2.7 裁:
     写口兜住以后任何来源的竖线都安全)。
+
+    已知上限(修批评审 S-1):反斜杠不转义——原串「反斜杠+竖线」写成
+    \\|,本函数往返读回正确(读侧先还原 \\|),但 GFM 渲染把 \\| 当
+    转义反斜杠 + 格界竖线显示。已知上限,不在写口猜改。
     """
-    return text.replace("|", "\\|")
+    return (text.replace("\r\n", " ").replace("\r", " ").replace("\n", " ")
+            .replace("|", "\\|"))
 
 
 def append_ledger(
