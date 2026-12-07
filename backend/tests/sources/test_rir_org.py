@@ -368,7 +368,7 @@ def test_class_declarations():
     assert RirOrgSource.category == "geo_asn"
     assert RirOrgSource.fields == ("org_name",)
     assert RirOrgSource.authoritative_for == ("org_name",)
-    assert RirOrgSource.url is None
+    assert RirOrgSource.url == ""   # 多端点目录源:download() 自己管(malicious_ip/firehol 同款)
     assert RirOrgSource.stale_days == 7
     assert RirOrgSource.reliability == 0.85
     assert RirOrgSource.single_evidence is True

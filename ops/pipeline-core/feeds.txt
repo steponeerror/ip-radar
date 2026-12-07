@@ -176,6 +176,7 @@ https://ftp.lacnic.net/pub/stats/lacnic/delegated-lacnic-extended-latest # rir_d
 https://ftp.ripe.net/pub/stats/ripencc/delegated-ripencc-extended-latest # rir_delegated
 https://ftp.ripe.net/ripe/dbase/ripe.db.gz # rir_abuse
 https://ftp.afrinic.net/pub/dbase/afrinic.db.gz # rir_abuse
+https://ftp.arin.net/pub/resource_registry_service/networks.csv # rir_org
 https://ispip.clang.cn/chinatelecom.txt # cn_isp
 https://ispip.clang.cn/unicom_cnc.txt # cn_isp
 https://ispip.clang.cn/cmcc.txt # cn_isp

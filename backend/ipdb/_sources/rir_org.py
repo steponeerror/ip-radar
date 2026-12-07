@@ -179,11 +179,18 @@ class RirOrgSource(Source):
     filename = "rir_org"          # 目录名;基类靠 filename 推 _lmdb_base(rir_abuse 同款声明)
     fields = ("org_name",)
     authoritative_for = ("org_name",)   # 与 rir_abuse 双证人(NamingAuthority 平局 rir_abuse 胜,展示层权威同声明)
-    url = None                    # 六腿五 host,目录形,rir_abuse/rir_delegated 同款
+    url = ""                      # 六腿五 host,目录形,download() 自己管(malicious_ip/firehol 同款);download_host 给主腿 host 供调度面/考题 url 面
     stale_days = 7                # 全腿日更发布,一周余量(设计稿 §1 节拍一致)
     reliability = 0.85            # 与 rir_abuse 同一份登记文本的原样转录(设计稿 §3)
     single_evidence = True        # 数 M CIDR → stream load(OOM 守卫)
     infra_noise_filter = False         # 显式关:同族信息位源(rir_abuse 同例,#531)
+
+    @property
+    def download_host(self) -> str | None:
+        # 主腿 host(malicious_ip 多端点同款):调度面与考题 url 面(gen-universe
+        # 字面量兜底扫同 host 字面量)用;实际下载六腿各自连各自 host。
+        from urllib.parse import urlparse
+        return urlparse(_URLS["ripe"]).hostname
 
     def download(self, token=None) -> None:
         """六腿逐个:fetch → scratch → 逐腿守卫 → os.replace 原子落地
