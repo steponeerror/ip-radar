@@ -439,6 +439,25 @@ def test_download_cancel_propagates(monkeypatch, tmp_path):
         src.download()
 
 
+def test_guard_calibration_against_real_files():
+    """守卫门槛与真文件实测校准(#949 热修 2026-12-07):每腿下限 ≤
+    实测 ×0.9(真文件过得去——部署 l 后 RIPE/AFRINIC 两腿因门槛高于
+    实测恒被拒的教训)且 ≥ 实测 ×0.5(守卫不形同虚设)。真文件对象
+    数大变时本条红:改 MIN_NET_OBJECTS 必须同步改校准件(证据随改随
+    留;读数出处见校准件 purpose 字段)。"""
+    calib = json.loads(
+        (Path(__file__).parent / "data"
+         / "rir_org_guard_calibration.json").read_text(encoding="utf-8"))
+    for leg, m in calib["legs"].items():
+        if leg == "arin":
+            continue   # 只钉 MIN_NET_OBJECTS 五腿(任务口径;ARIN 读数留档备查)
+        floor = rir_org.MIN_NET_OBJECTS[leg]
+        assert floor <= m["count"] * 0.9, \
+            f"{leg}: floor {floor} above 90% of measured {m['count']}"
+        assert floor >= m["count"] * 0.5, \
+            f"{leg}: floor {floor} below 50% of measured {m['count']}"
+
+
 # ── 加源门配套声明(权威矩阵/类目/可靠性由 test_source_decls 与
 # test_metadata_derivation 钉;这里只钉本源类属性本体)─────────────────
 
