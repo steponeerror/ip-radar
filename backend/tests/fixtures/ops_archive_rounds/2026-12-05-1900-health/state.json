@@ -1,0 +1,150 @@
+{
+  "schema": 1,
+  "round_id": "2026-12-05-1900-health",
+  "type": "health",
+  "pipeline_mode": "pidurable",
+  "status": "done",
+  "stage": "CLOSE",
+  "stages": [
+    {
+      "name": "PROBE",
+      "status": "done",
+      "attempts": 1,
+      "dur_ms": 55759,
+      "usage": null
+    },
+    {
+      "name": "VERIFY",
+      "status": "done",
+      "attempts": 1,
+      "dur_ms": 632,
+      "usage": null
+    },
+    {
+      "name": "TRIAGE",
+      "status": "done",
+      "attempts": 1,
+      "dur_ms": 0,
+      "usage": {
+        "input": 859,
+        "output": 16,
+        "totalTokens": 875,
+        "cost": 0.00013685
+      }
+    },
+    {
+      "name": "DISPATCH",
+      "status": "skipped",
+      "attempts": 0,
+      "dur_ms": 0,
+      "usage": null
+    },
+    {
+      "name": "DEEP",
+      "status": "done",
+      "attempts": 1,
+      "dur_ms": 0,
+      "usage": {
+        "input": 1561,
+        "output": 94,
+        "totalTokens": 1655,
+        "cost": 0.00028115
+      }
+    },
+    {
+      "name": "ITEMIZE",
+      "status": "done",
+      "attempts": 1,
+      "dur_ms": 10,
+      "usage": null
+    },
+    {
+      "name": "SYNTH",
+      "status": "done",
+      "attempts": 1,
+      "dur_ms": 0,
+      "usage": {
+        "input": 6345,
+        "output": 579,
+        "totalTokens": 6924,
+        "cost": 0.00124125
+      }
+    },
+    {
+      "name": "ANCHOR_SWEEP",
+      "status": "done",
+      "attempts": 1,
+      "dur_ms": 3898,
+      "usage": null
+    },
+    {
+      "name": "RETRO",
+      "status": "done",
+      "attempts": 1,
+      "dur_ms": 1029,
+      "usage": null
+    },
+    {
+      "name": "SAME_START_AUDIT",
+      "status": "degraded",
+      "attempts": 1,
+      "dur_ms": 10,
+      "usage": null
+    },
+    {
+      "name": "CLOSE",
+      "status": "done",
+      "attempts": 1,
+      "dur_ms": 0,
+      "usage": null
+    }
+  ],
+  "budget_cny": 0.05,
+  "budget_knobs": {
+    "maxModelCalls": 12,
+    "tokenBudget": 200000,
+    "wallClockS": 1800,
+    "spendCapCny": 3,
+    "monthlyCapCny": 30,
+    "dupCallLimit": 3
+  },
+  "fixtures_dir": null,
+  "model_face": "real",
+  "prompt_hashes": {
+    "TRIAGE": "8238a4d3d2703bd5",
+    "DEEP:golden-track-canned": "c651e533b95f6f84",
+    "SYNTH": "bf5368d5f0c9bfd8"
+  },
+  "started_at": "2026-12-05T19:00:20.582Z",
+  "updated_at": "2026-12-05T19:01:40.134Z",
+  "resume_count": 0,
+  "replay_of": null,
+  "monthly_admission": {
+    "ok": true,
+    "projected": 0.08738339,
+    "month": "2026-12",
+    "spend": 0.03738339,
+    "counted": 21,
+    "skipped": 3,
+    "est": 0.05,
+    "cap": 30
+  },
+  "finding_exits": {
+    "triggered": false,
+    "findings_n": 0,
+    "dry_run": false,
+    "reason": "findings=0(金标巡检全绿,出口不触发)",
+    "gh_issue": {
+      "status": "skip",
+      "reason": "findings=0(金标巡检全绿,出口不触发)"
+    },
+    "webhook": {
+      "status": "skip",
+      "reason": "findings=0(金标巡检全绿,出口不触发)"
+    },
+    "retrospective_summary": {
+      "status": "counted",
+      "n_fail": 0
+    }
+  }
+}
