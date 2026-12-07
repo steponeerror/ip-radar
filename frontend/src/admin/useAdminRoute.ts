@@ -26,12 +26,19 @@ const TAB_IDS: readonly AdminTabId[] = ["sources", "keys", "tasks", "ops", "sett
 // 形状不过 = 当没写(设计稿 §A 1)。
 const ANCHOR_RE = /^[a-z0-9][a-z0-9-]*$/;
 
+// 档案报告深链(档案页改造第 1 步,brief §A.5):?report=<packages 文件名>。
+// 形状 = ops 文件名宽口径(md 后缀 + 路径分号禁入);合法性由读取端点判(404 →
+// 可读文案,同判例引用钮)。report 只对 tab=ops & sub=archive 有意义。
+const REPORT_RE = /^[A-Za-z0-9._-]+\.md$/;
+
 export interface AdminRoute {
   tab: AdminTabId;
   /** 该页合法子页;null = 缺省(页面自取第一项)。 */
   sub: string | null;
   /** 锚点(只对 tab=settings & sub=providers 有意义;不含前导 #)。 */
   anchor: string | null;
+  /** 档案报告深链(只对 tab=ops & sub=archive 有意义;packages 文件名)。 */
+  report: string | null;
 }
 
 export function parseAdminUrl(search: string, hash: string): AdminRoute {
@@ -50,7 +57,12 @@ export function parseAdminUrl(search: string, hash: string): AdminRoute {
     tab === "settings" && sub === "providers" && rawAnchor !== "" && ANCHOR_RE.test(rawAnchor)
       ? rawAnchor
       : null;
-  return { tab, sub, anchor };
+  const rawReport = params.get("report");
+  const report =
+    tab === "ops" && sub === "archive" && rawReport != null && REPORT_RE.test(rawReport)
+      ? rawReport
+      : null;
+  return { tab, sub, anchor, report };
 }
 
 // 规范形(设计稿 §A 3):sources 缺省不带 tab;合法 sub 原样保留;非法值
@@ -97,8 +109,8 @@ export function useAdminRoute() {
   // 合法集——合法集管的是「地址栏解析」(parseAdminUrl);写出超集(① 的
   // ops=settings 过渡子页)由挂载 / popstate 的规范形改写兜住。pushState 不
   // 自动滚,锚点滚动归供应商页自持(§A 6,PR② 落地)。
-  const goTo = useCallback((tab: AdminTabId, sub?: string, anchor?: string) => {
-    const next: AdminRoute = { tab, sub: sub ?? null, anchor: anchor ?? null };
+  const goTo = useCallback((tab: AdminTabId, sub?: string, anchor?: string, report?: string | null) => {
+    const next: AdminRoute = { tab, sub: sub ?? null, anchor: anchor ?? null, report: report ?? null };
     const url = canonicalUrl(next);
     // 同地址不 pushState(评审 P2-2):重复点当前 tab / 当前子页不堆历史;
     // setRoute 照旧(updater 返回 prev 时不重渲染)

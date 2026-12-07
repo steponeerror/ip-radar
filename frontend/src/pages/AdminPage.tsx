@@ -63,8 +63,10 @@ function AdminShell({ user, onLogout, onUnauthorized }: {
   const { t } = useI18n();
   const { tasks, batch } = useTasks();
   // 地址栏即路由(#815 PR①):tab/sub/anchor/goTo 全归 hook,本地 tab state 拆除
-  const { tab, sub, anchor, goTo } = useAdminRoute();
+  const { tab, sub, anchor, report, goTo } = useAdminRoute();
   const goOps = useCallback((id: string) => goTo("ops", id), [goTo]);
+  // 档案报告深链(档案页第 1 步):打开/返回都写地址栏,刷新可回
+  const goOpsReport = useCallback((name: string | null) => goTo("ops", "archive", undefined, name), [goTo]);
   const goSettings = useCallback((id: string) => goTo("settings", id), [goTo]);
   // 票 #142:ops 轮在飞(任务链 running)→ ops nav tab 红点;不看运营页
   // 也能知道 agent 在跑(轮次可观察性入口,驾驶舱面的壳层信号灯)。
@@ -173,7 +175,7 @@ function AdminShell({ user, onLogout, onUnauthorized }: {
         {/* 第四 tab 运营(P4):轮次触发/待审条目四键审阅/历史/规则/报告,分级自动化(ADR 0006;集外仅立项)。
             #815 PR①:子页接地址栏(sub/onSubChange),子页导航换共用 SubNav */}
         {tab === "ops" && (
-          <div {...panelProps("ops")}><OpsPage sub={sub} onSubChange={goOps} onUnauthorized={onUnauthorized} /></div>
+          <div {...panelProps("ops")}><OpsPage sub={sub} report={report} onSubChange={goOps} onReportChange={goOpsReport} onUnauthorized={onUnauthorized} /></div>
         )}
         {/* 第五 tab 设置(#815 PR②):供应商/模型/通知三张子页;anchor = #pid 锚点
             (模型页「去供应商页填」跨页跳转),goTo 原样透传(带 anchor 参数) */}

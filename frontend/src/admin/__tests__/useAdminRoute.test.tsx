@@ -18,21 +18,23 @@ describe("parseAdminUrl", () => {
     name: string;
     search: string;
     hash?: string;
-    want: { tab: string; sub: string | null; anchor: string | null };
+    want: { tab: string; sub: string | null; anchor: string | null; report: string | null };
   }> = [
-    { name: "无参数 → sources(缺省)", search: "", want: { tab: "sources", sub: null, anchor: null } },
-    { name: "未知 tab → sources", search: "?tab=nope", want: { tab: "sources", sub: null, anchor: null } },
-    { name: "ops + 合法 sub", search: "?tab=ops&sub=archive", want: { tab: "ops", sub: "archive", anchor: null } },
-    { name: "ops + 非法 sub → 当没写(缺省轮次)", search: "?tab=ops&sub=models", want: { tab: "ops", sub: null, anchor: null } },
-    { name: "无子页 tab 的 sub 丢弃", search: "?tab=keys&sub=anything", want: { tab: "keys", sub: null, anchor: null } },
-    { name: "settings + notify(① 起合法)", search: "?tab=settings&sub=notify", want: { tab: "settings", sub: "notify", anchor: null } },
-    { name: "settings + providers(② 起合法)", search: "?tab=settings&sub=providers", want: { tab: "settings", sub: "providers", anchor: null } },
-    { name: "settings + models(② 起合法)", search: "?tab=settings&sub=models", want: { tab: "settings", sub: "models", anchor: null } },
-    { name: "settings + 非法 sub → 当没写", search: "?tab=settings&sub=nope", want: { tab: "settings", sub: null, anchor: null } },
-    { name: "锚点只对 tab=settings 有意义(ops 页忽略)", search: "?tab=ops&sub=archive", hash: "#zai-coding-cn", want: { tab: "ops", sub: "archive", anchor: null } },
-    { name: "锚点形状合法且 sub=providers → 在场(S-5 收窄:合法条件含 sub)", search: "?tab=settings&sub=providers", hash: "#zai-coding-cn", want: { tab: "settings", sub: "providers", anchor: "zai-coding-cn" } },
-    { name: "锚点在 models 子页 → 当没写(S-5:只在 sub=providers)", search: "?tab=settings&sub=models", hash: "#zai-coding-cn", want: { tab: "settings", sub: "models", anchor: null } },
-    { name: "锚点形状不合法 → 当没写", search: "?tab=settings&sub=providers", hash: "#Bad_Anchor", want: { tab: "settings", sub: "providers", anchor: null } },
+    { name: "无参数 → sources(缺省)", search: "", want: { tab: "sources", sub: null, anchor: null, report: null } },
+    { name: "未知 tab → sources", search: "?tab=nope", want: { tab: "sources", sub: null, anchor: null, report: null } },
+    { name: "ops + 合法 sub", search: "?tab=ops&sub=archive", want: { tab: "ops", sub: "archive", anchor: null, report: null } },
+    { name: "ops + 非法 sub → 当没写(缺省轮次)", search: "?tab=ops&sub=models", want: { tab: "ops", sub: null, anchor: null, report: null } },
+    { name: "无子页 tab 的 sub 丢弃", search: "?tab=keys&sub=anything", want: { tab: "keys", sub: null, anchor: null, report: null } },
+    { name: "settings + notify(① 起合法)", search: "?tab=settings&sub=notify", want: { tab: "settings", sub: "notify", anchor: null, report: null } },
+    { name: "settings + providers(② 起合法)", search: "?tab=settings&sub=providers", want: { tab: "settings", sub: "providers", anchor: null, report: null } },
+    { name: "settings + models(② 起合法)", search: "?tab=settings&sub=models", want: { tab: "settings", sub: "models", anchor: null, report: null } },
+    { name: "settings + 非法 sub → 当没写", search: "?tab=settings&sub=nope", want: { tab: "settings", sub: null, anchor: null, report: null } },
+    { name: "锚点只对 tab=settings 有意义(ops 页忽略)", search: "?tab=ops&sub=archive", hash: "#zai-coding-cn", want: { tab: "ops", sub: "archive", anchor: null, report: null } },
+    { name: "锚点形状合法且 sub=providers → 在场(S-5 收窄:合法条件含 sub)", search: "?tab=settings&sub=providers", hash: "#zai-coding-cn", want: { tab: "settings", sub: "providers", anchor: "zai-coding-cn", report: null } },
+    { name: "锚点在 models 子页 → 当没写(S-5:只在 sub=providers)", search: "?tab=settings&sub=models", hash: "#zai-coding-cn", want: { tab: "settings", sub: "models", anchor: null, report: null } },
+    { name: "锚点形状不合法 → 当没写", search: "?tab=settings&sub=providers", hash: "#Bad_Anchor", want: { tab: "settings", sub: "providers", anchor: null, report: null } },
+    { name: "ops archive + report 参数(档案页真路由)", search: "?tab=ops&sub=archive&report=2026-12-06-1900-health.md", want: { tab: "ops", sub: "archive", anchor: null, report: "2026-12-06-1900-health.md" } },
+    { name: "report 只在 ops/archive 有效(别页当没写)", search: "?tab=settings&report=x.md", want: { tab: "settings", sub: null, anchor: null, report: null } },
   ];
   for (const c of cases) {
     it(c.name, () => {

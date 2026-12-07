@@ -1,0 +1,349 @@
+import { useMemo, useState } from "react";
+// eslint-disable-next-line no-console
+process.stdout.write("MODLOAD OpsReportView tables=" + String(Object.keys(HEALTH_GATE_EXPLAINERS).length) + "\n");
+import { useI18n } from "../i18n";
+import { MarkdownDoc } from "./MarkdownDoc";
+import {
+  DISCOVER_GATE_EXPLAINERS, HEALTH_GATE_EXPLAINERS,
+  nameInfo, parseReport, reportStatus,
+  type GateRow, type ReportDoc, type Step,
+} from "../pages/opsReport";
+
+// OpsReportView — 报告详情(档案页改造第 1 步,brief §B)。
+// 内容真源 = report-content-spec.md(所有者 2026-12-07 对稿定稿):报告文件一字不改
+// (证据),本组件只做呈现层——三路渲染:新格式(spec §1 段序)/ 旧格式(相位表换
+// 步骤列表 + 门表增强)/ 早期包(MarkdownDoc 降级 + 一行副注,D-08 只说一次)。
+// 门点开四块 = spec §2.1/§3.1 对照表(opsReport.ts);状态带文字(D-14);title 留
+// 原文(G-04);折叠件 = 既有受控 details 判例(票 #742,ui/ 无 shadcn Collapsible,
+// D-09 自造按 Geist Collapse);零写路径。
+
+// 相位中文名对照(出处:ops/pipeline-core/pipeline/health-round.mjs 相位集 /
+// ops/agent-v2/tasks/discover-round.mjs 相位集;未知相位名原样直出=不编译名)。
+const PHASE_I18N: Record<string, string> = {
+  PROBE: "ops.phase.PROBE", VERIFY: "ops.phase.VERIFY", TRIAGE: "ops.phase.TRIAGE",
+  DISPATCH: "ops.phase.DISPATCH", DEEP: "ops.phase.DEEP", ITEMIZE: "ops.phase.ITEMIZE",
+  SYNTH: "ops.phase.SYNTH", CLOSE: "ops.phase.CLOSE", ANCHOR_SWEEP: "ops.phase.ANCHOR_SWEEP",
+  RETRO: "ops.phase.RETRO", SAME_START_AUDIT: "ops.phase.SAME_START_AUDIT",
+  SCAN: "ops.phase.SCAN", SHORTLIST: "ops.phase.SHORTLIST", MEASURE: "ops.phase.MEASURE",
+  ENQUEUE: "ops.phase.ENQUEUE",
+};
+
+const STEP_STATE: Record<string, string> = {
+  done: "ops.step.done", skipped: "ops.step.skipped",
+  failed: "ops.step.failed", degraded: "ops.step.degraded",
+};
+
+const fmtDur = (ms: number) => (ms < 60000 ? `${(ms / 1000).toFixed(1)}s` : `${Math.floor(ms / 60000)}m${String(Math.round((ms % 60000) / 1000)).padStart(2, "0")}s`);
+
+// 状态点 + 状态词同排(D-14:不只靠颜色);色走语义令牌(原则 3)。
+export function StatusChip({ status, className }: { status: string; className?: string }) {
+  const { t } = useI18n();
+  const spec: Record<string, { dot: string; key: string } | null> = {
+    quiet: { dot: "bg-emerald-500", key: "ops.pkgs.statusQuiet" },
+    signal: { dot: "bg-amber-400", key: "ops.pkgs.statusSignal" },
+    failed: { dot: "bg-red-400", key: "ops.pkgs.statusFailed" },
+    old: { dot: "bg-muted-foreground", key: "ops.pkgs.oldFormat" },
+    unknown: null, // 推不出:显 — 带 title(宁少算)
+  };
+  const s = spec[status] ?? null;
+  if (!s) {
+    return (
+      <span className={`inline-flex items-center gap-1.5 text-xs text-muted-foreground ${className ?? ""}`} title="状态推不出来——宁少算不编">
+        <span aria-hidden className="inline-block size-2 rounded-full bg-muted-foreground/50" />
+        —
+      </span>
+    );
+  }
+  return (
+    <span className={`inline-flex items-center gap-1.5 text-xs ${className ?? ""}`}>
+      <span aria-hidden className={`inline-block size-2 rounded-full ${s.dot}`} />
+      {t(s.key)}
+    </span>
+  );
+}
+
+function CopyNameButton({ name }: { name: string }) {
+  const { t } = useI18n();
+  const [copied, setCopied] = useState(false);
+  return (
+    <button
+      type="button"
+      aria-label={t("ops.report.copyName")}
+      title={copied ? t("ops.report.copied") : name}
+      onClick={() => {
+        navigator.clipboard?.writeText(name).then(() => {
+          setCopied(true);
+          window.setTimeout(() => setCopied(false), 1500);
+        }).catch(() => { /* 剪贴板不可用静默(title 仍有全文) */ });
+      }}
+      className="inline-flex h-6 items-center gap-1 rounded-md border border-zinc-700 px-2 font-mono text-xs text-zinc-300 transition-colors hover:border-emerald-500/50 hover:text-emerald-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+    >
+      {name}
+      <span aria-hidden>{copied ? "✓" : "⧉"}</span>
+    </button>
+  );
+}
+
+// 受控折叠件(票 #742 判例:jsdom/浏览器双可测;触发钮 ≥24px D-16,aria-expanded)
+function Collapse({ label, open, onToggle, children }: {
+  label: string; open: boolean; onToggle: () => void; children: React.ReactNode;
+}) {
+  return (
+    <details open={open} className="mt-3 rounded-md border border-zinc-800">
+      <summary
+        onClick={(e) => { e.preventDefault(); onToggle(); }}
+        aria-expanded={open}
+        className="min-h-6 cursor-pointer px-3 py-2 text-xs text-zinc-400 transition-colors hover:text-zinc-200 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+      >
+        {label}
+      </summary>
+      {open && <div className="px-3 pb-3">{children}</div>}
+    </details>
+  );
+}
+
+function StepLine({ s }: { s: Step }) {
+  const { t } = useI18n();
+  const weak = s.status === "skipped" || s.dur === "0.0s" || s.dur === "0s"; // 跳过与 0.0s 弱化(仍可见)
+  const stateKey = STEP_STATE[s.status];
+  return (
+    <li className={`flex items-baseline gap-x-2 py-0.5 ${weak ? "text-xs text-muted-foreground" : "text-sm text-zinc-200"}`}>
+      <span
+        aria-hidden
+        className={`size-2 shrink-0 translate-y-0.5 rounded-full ${s.status === "failed" ? "bg-red-400" : s.status === "degraded" ? "bg-amber-400" : s.status === "skipped" ? "bg-muted-foreground/60" : "bg-emerald-500"}`}
+      />
+      <span title={`${s.name} ${s.status}` /* G-04:原相位名与状态留 title */}>
+        {PHASE_I18N[s.name] ? t(PHASE_I18N[s.name]) : s.name}
+      </span>
+      <span className="text-xs">
+        {stateKey ? t(stateKey) : s.status}
+        {s.dur && <span className="ml-1 font-mono text-muted-foreground">{s.dur}</span>}
+      </span>
+    </li>
+  );
+}
+
+function GateRowLine({ g, explainOpen, onToggleExplain }: {
+  g: GateRow; explainOpen: boolean; onToggleExplain: () => void;
+}) {
+  const { t, locale } = useI18n();
+  const table = g.name.startsWith("G_") && HEALTH_GATE_EXPLAINERS[g.name] != null
+    ? HEALTH_GATE_EXPLAINERS[g.name]
+    : DISCOVER_GATE_EXPLAINERS[g.name] ?? null;
+  // locale 直查每块(zh-TW 回落 zh-CN,繁化由 translate 层做;对照表是内容非 UI 词条)
+  const pick = (m: Record<string, string>) => m[locale] ?? m["zh-CN"];
+  const expl = table ? { step: pick(table.step), checks: pick(table.checks), impact: pick(table.impact) } : null;
+  return (
+    <li className={`px-3 py-2 text-xs ${g.pass ? "" : "text-red-400"}`}>
+      <div className="flex items-baseline gap-x-2">
+        <span title={g.reason ?? undefined} className={g.pass ? "text-emerald-400" : "font-medium"}>
+          {g.pass ? t("ops.gate.pass") : t("ops.gate.fail")}
+        </span>
+        <span className="font-mono">{g.name}</span>
+        <span className="text-muted-foreground">{g.reason ?? "—"}</span>
+        {expl && (
+          <button
+            type="button"
+            aria-expanded={explainOpen}
+            onClick={onToggleExplain}
+            className="ml-auto inline-flex h-6 items-center rounded-md border border-zinc-700 px-2 text-muted-foreground transition-colors hover:border-emerald-500/50 hover:text-emerald-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            {t("ops.gate.why")}
+          </button>
+        )}
+      </div>
+      {expl && explainOpen && (
+        <dl className="mt-2 grid gap-1 rounded-md bg-zinc-900/60 p-2 text-zinc-300">
+          <div className="flex gap-2"><dt className="shrink-0 text-muted-foreground">{t("ops.gate.qStep")}</dt><dd>{expl.step}</dd></div>
+          <div className="flex gap-2"><dt className="shrink-0 text-muted-foreground">{t("ops.gate.qChecks")}</dt><dd>{expl.checks}</dd></div>
+          <div className="flex gap-2"><dt className="shrink-0 text-muted-foreground">{t("ops.gate.qNumbers")}</dt><dd>{g.reason ?? "—"}</dd></div>
+          <div className="flex gap-2"><dt className="shrink-0 text-muted-foreground">{t("ops.gate.qImpact")}</dt><dd>{expl.impact}</dd></div>
+          {g.inputs.length > 0 && (
+            <div className="flex gap-2"><dt className="shrink-0 text-muted-foreground">{t("ops.gate.qFiles")}</dt><dd className="font-mono">{g.inputs.join("、")}</dd></div>
+          )}
+        </dl>
+      )}
+    </li>
+  );
+}
+
+function GatesBlock({ doc }: { doc: ReportDoc }) {
+  const { t } = useI18n();
+  const nFail = doc.gates.filter((g) => !g.pass).length;
+  const [open, setOpen] = useState(nFail > 0); // 有没过的缺省展开置顶(spec §1.3)
+  const [explainName, setExplainName] = useState<string | null>(null);
+  if (doc.gates.length === 0) return null;
+  const sorted = [...doc.gates].sort((a, b) => Number(a.pass) - Number(b.pass)); // 没过的置顶
+  return (
+    <section className="mt-4" aria-label={t("ops.pkgs.title")}>
+      {/* 标题收尾(G-07):「门」不带括号限定词;详情态无计数(G-05) */}
+      <h3 className="text-sm font-semibold text-zinc-100">{t("ops.gate.title")}</h3>
+      {nFail === 0 && (
+        <p className="mt-1 text-xs text-emerald-400">{t("ops.gate.allPass", { n: doc.gates.length })}</p>
+      )}
+      {nFail > 0 && (
+        <p className="mt-1 text-xs text-red-400">{t("ops.gate.someFail", { n: nFail })}</p>
+      )}
+      <Collapse label={t("ops.gate.expand", { n: doc.gates.length })} open={open} onToggle={() => setOpen((v) => !v)}>
+        <ul className="divide-y divide-zinc-800/60">
+          {sorted.map((g) => (
+            <GateRowLine key={g.name} g={g} explainOpen={explainName === g.name} onToggleExplain={() => setExplainName((v) => (v === g.name ? null : g.name))} />
+          ))}
+        </ul>
+      </Collapse>
+    </section>
+  );
+}
+
+export default function OpsReportView({ name, text, onOpenPrecedent }: {
+  name: string;
+  text: string;
+  onOpenPrecedent: (name: string) => void;
+}) {
+  const { t } = useI18n();
+  const doc = useMemo(() => parseReport(text), [text]);
+  const [rawOpen, setRawOpen] = useState(false);
+  const [viewRaw, setViewRaw] = useState(false); // 「查看原始 Markdown」整页切换
+  const info = nameInfo(name);
+  const typeCn = info.type === "health" ? t("ops.pkgs.typeHealth") : info.type === "discover" ? t("ops.pkgs.typeDiscover") : null;
+  const status = reportStatus({ name, headline: doc.headline });
+  const renderInline = (run: string) =>
+    run.split(/(\d{4}-\d{2}-\d{2}-[A-Za-z0-9._-]+\.md)/).map((p, i) =>
+      i % 2 === 1 ? (
+        <button key={i} type="button" onClick={() => onOpenPrecedent(p)}
+          className="font-mono text-emerald-400 underline decoration-emerald-500/40 underline-offset-2 transition-colors hover:text-emerald-300">
+          {p}
+        </button>
+      ) : (
+        <span key={i}>{p}</span>
+      ),
+    );
+
+  if (viewRaw) {
+    return (
+      <div>
+        <button
+          type="button"
+          onClick={() => setViewRaw(false)}
+          className="mb-3 inline-flex h-7 items-center rounded-md border border-zinc-700 px-3 text-xs text-zinc-300 transition-colors hover:border-emerald-500/50 hover:text-emerald-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          {t("ops.report.viewHuman")}
+        </button>
+        <MarkdownDoc text={text} renderInline={renderInline} />
+      </div>
+    );
+  }
+
+  if (doc.kind === "early") {
+    // 早期包降级:MarkdownDoc + 一行副注(只说一次,D-08)
+    return (
+      <div>
+        <p className="mb-2 text-xs text-muted-foreground">{t("ops.report.oldNote")}</p>
+        <MarkdownDoc text={text} renderInline={renderInline} />
+      </div>
+    );
+  }
+
+  return (
+    <div>
+      {/* 头部:标题收尾(G-07,D-07 无括号限定词)+ 状态点与状态词同排(D-14) */}
+      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+        <h3 className="text-base font-semibold text-zinc-100">
+          {typeCn ? `${typeCn} · ${info.clock ?? ""}` : (doc.headline ?? name)}
+        </h3>
+        <StatusChip status={status} />
+        <CopyNameButton name={name} />
+      </div>
+      {doc.conclusion && (
+        // 一句人话结论(title 留 headline 原文,G-04);标题与结论行不再重复
+        <p className="mt-2 text-sm text-zinc-200" title={doc.headline ?? undefined}>{doc.conclusion}</p>
+      )}
+      {(doc.usage || doc.monthly || doc.durationMs != null) && (
+        // 元数据网格:耗时/用量/成本/月度准入(spec §1.5)
+        <dl className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
+          {doc.durationMs != null && (
+            <div className="flex gap-1"><dt>{t("ops.report.dur")}</dt><dd className="font-mono text-zinc-300">{fmtDur(doc.durationMs)}</dd></div>
+          )}
+          {doc.usage && (
+            <div className="flex gap-1">
+              <dt>{t("ops.report.usage")}</dt>
+              <dd className="font-mono text-zinc-300" title={`in ${doc.usage.input} · out ${doc.usage.output} · total ${doc.usage.total}`}>
+                {t("ops.report.usageVals", { i: doc.usage.input, o: doc.usage.output, n: doc.usage.total })}
+              </dd>
+            </div>
+          )}
+          {doc.usage?.cost && (
+            <div className="flex gap-1"><dt>{t("ops.report.cost")}</dt><dd className="font-mono text-zinc-300">¥{doc.usage.cost}</dd></div>
+          )}
+          {doc.monthly && (
+            <div className="flex gap-1">
+              <dt>{t("ops.report.monthly")}</dt>
+              <dd className="font-mono text-zinc-300" title={`${doc.monthly.month} 已花 ¥${doc.monthly.spend} / 帽 ¥${doc.monthly.cap}`}>
+                {t("ops.report.monthlyVals", { spent: doc.monthly.spend, cap: doc.monthly.cap })}
+              </dd>
+            </div>
+          )}
+        </dl>
+      )}
+
+      {/* 新格式:正文人话段(spec §1 段序,文件序逐字;旧格式无此段) */}
+      {doc.sections.map((s) => (
+        <section key={s.heading} className="mt-4">
+          <h3 className="text-sm font-semibold text-zinc-100">{s.heading}</h3>
+          <MarkdownDoc text={s.lines.join("\n").trim()} renderInline={renderInline} />
+        </section>
+      ))}
+
+      {/* 这轮做了什么:旧格式才有(相位表换步骤列表;新格式相位沉原始记录) */}
+      {doc.steps.length > 0 && (
+        <section className="mt-4">
+          <h3 className="text-sm font-semibold text-zinc-100">{t("ops.report.steps")}</h3>
+          <ol className="mt-1">
+            {doc.steps.map((s) => <StepLine key={s.name} s={s} />)}
+          </ol>
+        </section>
+      )}
+
+      {/* 门(两版共用):对照表四块 + 本轮实测 */}
+      <GatesBlock doc={doc} />
+
+      {/* 分型读数(旧格式正文才有;bullets 逐字) */}
+      {doc.readings.length > 0 && (
+        <section className="mt-4">
+          <h3 className="text-sm font-semibold text-zinc-100">{t("ops.report.readings")}</h3>
+          <ul className="mt-1 space-y-0.5 text-xs leading-relaxed text-zinc-300">
+            {doc.readings.map((r, i) => {
+              const m = /^([^:：]+)([:：])(.*)$/.exec(r);
+              return (
+                <li key={i}>
+                  {m ? (<><strong className="font-medium text-zinc-100">{m[1]}</strong>{m[2]}{renderInline(m[3])}</>) : renderInline(r)}
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      )}
+
+      {/* 原始记录(页底,缺省折叠):新格式 = 「## 原始记录」全文;旧格式 = 信封 JSON */}
+      {doc.kind === "new" && doc.rawText && (
+        <Collapse label={t("ops.report.raw", { n: doc.rawText.split("\n").length })} open={rawOpen} onToggle={() => setRawOpen((v) => !v)}>
+          <MarkdownDoc text={doc.rawText} renderInline={renderInline} />
+        </Collapse>
+      )}
+      {doc.kind === "legacy" && doc.envelopeJson && (
+        <Collapse label={t("ops.report.rawJson", { n: doc.envelopeJson.split("\n").length })} open={rawOpen} onToggle={() => setRawOpen((v) => !v)}>
+          <pre className="overflow-x-auto rounded-md border border-zinc-800 bg-zinc-950 p-3 font-mono text-xs leading-relaxed whitespace-pre text-zinc-300">
+            <code>{doc.envelopeJson}</code>
+          </pre>
+        </Collapse>
+      )}
+      <button
+        type="button"
+        onClick={() => setViewRaw(true)}
+        className="mt-3 inline-flex h-6 items-center rounded-md border border-zinc-700 px-2 text-xs text-muted-foreground transition-colors hover:border-emerald-500/50 hover:text-emerald-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        {t("ops.report.viewRaw")}
+      </button>
+    </div>
+  );
+}

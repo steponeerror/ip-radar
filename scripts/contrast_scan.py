@@ -234,6 +234,56 @@ CFG = {"model_health": "fake-prov/fake-7b", "model_discover": "zai-coding-cn/glm
        "tool_keys": {"jina": {"configured": True, "tail4": "ee11"}},
        "catalog": CATALOG, "catalog_source": "dynamic"}
 
+# 档案详情态夹具报告(spec report-content-spec.md 新格式段序;门含一道 FAIL,
+# 红色失败行与门缺省展开态都进扫描面)
+OPS_REPORT_MD = """# 健康轮 12-05 19:00 — 要你裁。这轮有 1 道门没过,需要你裁后处理。
+
+**结论:要你裁。** 这轮有 1 道门没过,需要你裁后处理。
+
+## 自动处理了什么
+
+- greensnow 列表打不开(http_503) → 已挂在工单 2026-10-24-item-0c36611898
+- vps_geofeeds 675 天没更新 → 已挂在工单 2026-12-04-item-acf3cb899c
+
+## 这轮查了什么
+
+- 147 个订阅地址:81 个有更新,59 个不带更新时间(判不了新旧),4 个要密钥,2 个长期没更新,1 个打不开。
+- 锚巡检 33 个锚:全活,无冲突。
+
+## 没做的检查
+
+- SAME_START_AUDIT:IP_RADAR_SAME_START_AUDIT 未开(缺省关) — 08b-same-start-audit.json
+
+## 成本
+
+- 耗时 1m01s;¥0.0017;本月已花 ¥0.037(上限 ¥30)。
+
+## 门
+
+| 门 | 相位 | 结果 | 这轮实测 | 读取 |
+|---|---|---|---|---|
+| G_PROBE | PROBE | FAIL | urls_n=147 attempted=146(0.99<0.9) tsv_rows=147 flags=3 | 01-probe-summary.json、01-probe-freshness.tsv |
+| G_VERIFY | VERIFY | PASS | flags=3 全分区(survivors=0 suppressed=3) | 01-probe-summary.json、02-verify-survivors.json |
+| G_CLOSE | CLOSE | PASS | 信封单行 JSON 落 stdout 末行 | (stdout 轮次信封)、09-budget.json |
+
+## 原始记录
+
+## 概览
+
+| 项 | 值 |
+|---|---|
+| 类型 | health(引擎 pipeline-v2 · 模型面 real) |
+| 开始 | 2026-12-05T19:00:20Z |
+| 用量 | in 8765 · out 689 · total 9454 · ¥0.00165925 |
+| 月度准入 | 2026-12 已花 ¥0.03738339 / 帽 ¥30 / 投影 ¥0.08738339 |
+
+## 相位
+
+| 相位 | 状态 | 用时 |
+|---|---|---|
+| PROBE | done | 55.8s |
+"""
+
 API_ROUTES = {  # 键 = /api 后的路径段(与 handle_api 的 path 口径一致)
     "/db-status": DB_STATUS,
     "/version": VERSION,
@@ -247,6 +297,18 @@ API_ROUTES = {  # 键 = /api 后的路径段(与 handle_api 的 path 口径一�
                    "lark_app_id": "", "lark_secret": ""},
     "/eval/model": {"latest": None},
     "/admin/tokens": [],
+    # 档案页改造第 1 步:报告列表态 + 报告详情态两态夹具(brief §C)。报告样本
+    # 按 spec(report-content-spec.md)新格式段序手写(门含一道 FAIL,红色
+    # 失败行/展开态进门);headline 两条 = 列表行结论句与旧包无结论(显 —)两路。
+    "/ops/packages": {"packages": [
+        {"name": "2026-12-05-1900-health.md", "size": 8192,
+         "modified": "2026-12-05T19:00:20+00:00",
+         "headline": "健康轮 12-05 19:00 — 要你裁。这轮有 1 道门没过,需要你裁后处理。"},
+        {"name": "2026-10-20-discover-1030.md", "size": 4096,
+         "modified": "2026-10-20T10:30:00+00:00", "headline": None},
+    ]},
+    "/ops/packages/2026-12-05-1900-health.md": {"text": OPS_REPORT_MD},
+    "/ops/ledger": {"text": ""},
 }
 
 # 与 backend/ipdb/_stream.py 事件面同形:start/row/done(api.ts readStream 消费)
@@ -560,7 +622,8 @@ def assert_public_expanded(page):
         return False
     return True
 
-def open_admin(pw_browser, handle_api, theme, width: int = 1440):
+def open_admin(pw_browser, handle_api, theme, width: int = 1440,
+               admin_path: str = "/admin.html?tab=settings&sub=providers"):
     ctx = pw_browser.new_context(viewport={"width": width, "height": 900},
                                  locale="zh-CN")
     ctx.add_init_script(
@@ -568,11 +631,17 @@ def open_admin(pw_browser, handle_api, theme, width: int = 1440):
         "localStorage.setItem('iplookup.locale','zh-CN')")
     page = ctx.new_page()
     page.route("**/api/**", handle_api)
-    page.goto("http://127.0.0.1:%d/admin.html?tab=settings&sub=providers" % PORT)
+    page.goto("http://127.0.0.1:%d%s" % (PORT, admin_path))
     page.wait_for_selector("[role=tab]")
     page.wait_for_timeout(700)
-    # 修批 P2-3:设置页自检——供应商行真渲染了才扫,别扫一张空设置页
+    # 修批 P2-3:自检——页面真渲染了才扫,别扫一张空壳(扫描面失真门不可信)
     body = page.inner_text("body")
+    if admin_path.startswith("/admin.html?tab=ops"):
+        if "健康轮" not in body:
+            print("exit 3:档案列表态自检失败(夹具包 2026-12-05-1900-health 的"
+                  "钟面/轮型「健康轮」不在屏)——页面未就绪,门结果不可信")
+            return ctx, page, False
+        return ctx, page, True
     if "fake-prov" not in body or "zai-coding-cn" not in body:
         print("exit 3:设置页自检失败(夹具供应商名 fake-prov / zai-coding-cn 不在屏)"
               "——页面未就绪,门结果不可信")
@@ -611,6 +680,7 @@ def main():
     stale_scans = 0
     demo_scans = 0
     confirm_scans = 0
+    archive_scans = 0
     try:
         with sync_playwright() as p:
             exe = os.environ.get("IP_RADAR_SCAN_CHROMIUM") or None
@@ -729,6 +799,31 @@ def main():
                         hover(page, f"settings-clear-confirm@{width}", theme)
                     page.keyboard.press("Escape")
                     ctx.close()
+                    # 档案页改造第 1 步:报告列表态 + 报告详情态(brief §C)。
+                    # 列表态自检「健康轮」在屏(open_admin 内);详情态走真路由
+                    # ?report= 深链,自检三档结论句在屏。
+                    ctx, page, ok = open_admin(browser, handle_api, theme, width,
+                                               "/admin.html?tab=ops&sub=archive")
+                    if not ok:
+                        return 3
+                    absorb(scan_page(page, f"ops-archive-list@{width}", theme))
+                    archive_scans += 1
+                    if width == 1440:
+                        hover(page, f"ops-archive-list@{width}", theme)
+                    page.goto("http://127.0.0.1:%d/admin.html?tab=ops&sub=archive"
+                              "&report=2026-12-05-1900-health.md" % PORT,
+                              wait_until="networkidle", timeout=45000)
+                    page.wait_for_timeout(700)
+                    if "这轮有 1 道门没过" not in page.inner_text("body"):
+                        print("exit 3:报告详情态自检失败(夹具报告三档结论句不在屏)"
+                              "——页面未就绪,门结果不可信")
+                        ctx.close()
+                        return 3
+                    absorb(scan_page(page, f"ops-archive-detail@{width}", theme))
+                    archive_scans += 1
+                    if width == 1440:
+                        hover(page, f"ops-archive-detail@{width}", theme)
+                    ctx.close()
             browser.close()
     finally:
         httpd.shutdown()
@@ -770,7 +865,7 @@ def main():
               f"标签格 [{g['tagsLeft']:.1f}, {g['tagsRight']:.1f}]")
     print(f"对比度门通过:六态 × 深浅 × {VIEWPORTS[0]}/{VIEWPORTS[1]} 两档 = {scans} 次扫描"
           f"(含过期态 {stale_scans} 次,仅 768 档;演示横幅态 {demo_scans} 次,仅 1440 档;"
-          f"清除确认框态 {confirm_scans} 次,#886 修批 P2-2)、"
+          f"清除确认框态 {confirm_scans} 次,#886 修批 P2-2;档案列表/详情态 {archive_scans} 次,档案页第 1 步)、"
           f"{total_leaves} 个文本叶子;悬停 {hover_checked} 个元素(仅 1440 档,含各轮金丝雀钮;"
           f"跳过 {sum(hover_skips.values())} 条:禁用 {hover_skips['disabled']} / "
           f"不可达 {hover_skips['hidden']} / 全透明 {hover_skips['transparent']} / "

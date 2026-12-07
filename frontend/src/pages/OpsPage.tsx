@@ -348,10 +348,14 @@ function OpsPendingBanner({ goPending, onUnauthorized, refreshTick }: {
   );
 }
 
-export default function OpsPage({ sub, onSubChange, onUnauthorized }: {
+export default function OpsPage({ sub, report, onSubChange, onReportChange, onUnauthorized }: {
   /** 地址栏 hook 解析出的子页(合法集见 useAdminRoute.ts SUB_TABLE;null = 缺省轮次)。 */
   sub: string | null;
+  /** 档案报告深链(?report=;null = 列表态)。 */
+  report: string | null;
   onSubChange: (id: OpsSubTab) => void;
+  /** 打开/关闭报告详情(真路由:?report=<name>;null = 返回列表清参数)。 */
+  onReportChange: (name: string | null) => void;
   onUnauthorized: () => void;
 }) {
   const { t } = useI18n();
@@ -428,7 +432,7 @@ export default function OpsPage({ sub, onSubChange, onUnauthorized }: {
               <p className="text-xs text-muted-foreground">{t("ops.archive.note")}</p>
               <LedgerSection onUnauthorized={onUnauthorized} />
               <PrecedentsSection onUnauthorized={onUnauthorized} />
-              <OpsPackagesSection onUnauthorized={onUnauthorized} roundTick={roundTick} />
+              <OpsPackagesSection onUnauthorized={onUnauthorized} roundTick={roundTick} detailName={report} onDetailChange={onReportChange} onGoRounds={() => onSubChange("rounds")} />
             </>
           )}
         </div>

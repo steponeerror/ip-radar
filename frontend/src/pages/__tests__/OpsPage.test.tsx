@@ -66,7 +66,9 @@ const handleUnauthorized = vi.fn();
 
 function OpsHost({ overrides }: { overrides: Partial<TasksCtxValue> }) {
   const [sub, setSub] = useState<string | null>(null);
-  return wrapCtx(overrides, <OpsPage sub={sub} onSubChange={setSub} onUnauthorized={handleUnauthorized} />);
+  const [report, setReport] = useState<string | null>(null);
+  return wrapCtx(overrides, <OpsPage sub={sub} report={report} onSubChange={setSub}
+    onReportChange={setReport} onUnauthorized={handleUnauthorized} />);
 }
 
 function renderOps(overrides: Partial<TasksCtxValue> = {}) {
