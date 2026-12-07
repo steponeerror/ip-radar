@@ -1,6 +1,4 @@
 import { useMemo, useState } from "react";
-// eslint-disable-next-line no-console
-process.stdout.write("MODLOAD OpsReportView tables=" + String(Object.keys(HEALTH_GATE_EXPLAINERS).length) + "\n");
 import { useI18n } from "../i18n";
 import { MarkdownDoc } from "./MarkdownDoc";
 import {
