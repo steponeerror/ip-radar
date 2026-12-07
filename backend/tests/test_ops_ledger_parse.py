@@ -263,6 +263,20 @@ def test_round_id_shape_not_guessed():
     assert r2["kind"] == "unknown" and r2["round_id"] == ""
 
 
+def test_round_id_replay_suffix():
+    """轮号 -rN 重放后缀(修批 steering ①,#969 评审:运行器与报告都允许);
+    P2-6 形状校验同口径放行。"""
+    r = _parse_one("| 2026-12-07 | health | pipeline-real | "
+                   "in=1 out=2 total=3 cost=0.01000000 | "
+                   "pipeline:2026-12-07-0300-health-r2 |")
+    assert r["kind"] == "round_ok"
+    assert r["round_id"] == "2026-12-07-0300-health-r2"
+    assert r["start_hhmm"] == "0300"
+    r2 = _parse_one("| 2026-12-07 | health | — | — | "
+                    "admin 取消 round=2026-12-07-1100-health-r1(无轮次信封) |")
+    assert r2["round_id"] == "2026-12-07-1100-health-r1"
+
+
 def test_legacy_wide_shape_not_matched():
     """前端文档宽形状 tools=N[ queue=M] sdk=<id> 不得判 legacy_direct(修批评审
     S-4:无效变异 4a 的缺口——正则写窄是故意的,queue 形状不在写口词面)。"""
