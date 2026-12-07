@@ -126,6 +126,47 @@ test("§3 ledger_append:首建表头+幂等+逐行落账", (t) => {
   assert.equal(both.filter((l) => /^\| \d{4}-\d{2}-\d{2} \|/.test(l)).length, 2); // 两行数据落账
 });
 
+// §3b 写口转义(档案页第 2 步 T1,设计 ledger-design.md §2.7):备注含竖线
+// 写成 \|,结构竖线仍是 6 个(不物理断表;读侧去转义还原,证据不丢)。
+test("§3b ledger_append:备注含竖线转义 \\|,结构竖线恰 6 个", (t) => {
+  const dir = tmpd("ledger-esc");
+  t.after(() => cleanup(dir));
+  const lf = path.join(dir, "ledger.md");
+  sh(`ledger_append health pipeline-real 'in=1 out=2 total=3 cost=0.00000000' '信封契约违背: stderr | 尾巴 | 有竖线'`, { env: { LEDGER_FILE: lf } });
+  const line = fs.readFileSync(lf, "utf8").split("\n").find((l) => /^\| \d{4}-/.test(l));
+  assert.ok(line, "数据行在");
+  const bare = line.match(/(?<!\\)\|/g) ?? []; // 未转义竖线 = 结构位
+  assert.equal(bare.length, 6, line); // 恰 6 个:行仍 5 格,不断表
+  assert.ok(line.includes("stderr \\| 尾巴 \\| 有竖线"), line);
+  // 建头表头不被转义面影响
+  assert.ok(fs.readFileSync(lf, "utf8").includes("| 日期 | 轮次 | model | 用量 | 备注 |"));
+});
+
+// §3c 四格转义全覆盖(修批 P2-4):轮次/model/用量/备注都传竖线,删任一行
+// 转义替换就红(旧版只钉备注一行,§3b 不防其余三行回归)。
+test("§3c ledger_append:四格都含竖线,未转义竖线恰 6 个", (t) => {
+  const dir = tmpd("ledger-esc4");
+  t.after(() => cleanup(dir));
+  const lf = path.join(dir, "ledger.md");
+  sh(`ledger_append 'health|轮' 'glm|5.3' 'in=1|out=2' '备|注'`, { env: { LEDGER_FILE: lf } });
+  const line = fs.readFileSync(lf, "utf8").split("\n").find((l) => /^\| \d{4}-/.test(l));
+  assert.ok(line, "数据行在");
+  const bare = line.match(/(?<!\\)\|/g) ?? []; // 未转义竖线 = 结构位
+  assert.equal(bare.length, 6, line); // 恰 6 个:四格内竖线全部转义,仍 5 格不断表
+  assert.equal(line.match(/\\\|/g)?.length ?? 0, 4, line); // 转义序对恰 4 个
+});
+
+// §3d 换行折叠(修批 P2-2):备注含换行折成空格,仍落一行台账(台账一行一记录)。
+test("§3d ledger_append:备注含换行折成空格,仍一行", (t) => {
+  const dir = tmpd("ledger-nl");
+  t.after(() => cleanup(dir));
+  const lf = path.join(dir, "ledger.md");
+  sh(`ledger_append health 'glm-5.3-flash' 'in=1 out=2' $'stderr 第一行\n第二行\r\n尾巴'`, { env: { LEDGER_FILE: lf } });
+  const lines = fs.readFileSync(lf, "utf8").split("\n").filter((l) => /^\| \d{4}-/.test(l));
+  assert.equal(lines.length, 1, lines.join("\n"));
+  assert.ok(lines[0].includes("stderr 第一行 第二行 尾巴"), lines[0]);
+});
+
 // ── §4 sandbox_assert(一次性临时拷贝仓根,不碰真仓) ──────────────────
 // 为什么不用真仓:#607 票 A 评审必须改 1——npm test 并行跑的十几个轮次测试
 // (health-e2e/health-probe-chain/add-round/discover-round 等)每轮 RETRO(steps.mjs:349)
