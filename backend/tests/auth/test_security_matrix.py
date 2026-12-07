@@ -194,6 +194,7 @@ _ADMIN_PROBES = [
     ("POST", "/api/ops/items/2026-01-01-item-0000000000/decide",
      {"decision": "watch"}),
     ("GET", "/api/ops/ledger/records", None),  # 修批评审 S-5:新 admin 路由匿名 401 行为面
+    ("GET", "/api/ops/rounds/summary", None),  # T2 修批评审 S-3(#969):同上
     ("DELETE", "/api/ops/agent-config/keys/api_keys/deadbeef", None),
 ]
 

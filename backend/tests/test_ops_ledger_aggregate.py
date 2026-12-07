@@ -89,7 +89,9 @@ def test_fold_threshold_and_key(sample_text):
 
 
 def test_round_failed_never_folds(sample_text):
-    """round_failed 每条都是真轮次,同日同型多条也不折(设计 §2.2)。"""
+    """round_failed 每条都是真轮次,同日同型多条也不折(设计 §2.2)。
+    先钉两条输入确实解析为 round_failed(S-7②(#969):解析器回归时
+    不许空绿)。"""
     lines = [
         "| 2026-11-27 | health | pipeline-real | in=1 out=2 total=3 "
         "cost=0.00000001 | pipeline-failed:2026-11-27-0300-health "
@@ -98,8 +100,9 @@ def test_round_failed_never_folds(sample_text):
         "cost=0.00000001 | pipeline-failed:2026-11-27-0301-health "
         "error_code=model_face |",
     ]
-    groups, folded = _ops_read.fold_spawn_failures(
-        _ops_read.parse_ledger_records("\n".join(lines)))
+    recs = _ops_read.parse_ledger_records("\n".join(lines))
+    assert [r["kind"] for r in recs] == ["round_failed", "round_failed"]
+    groups, folded = _ops_read.fold_spawn_failures(recs)
     assert groups == []
     assert folded == set()
 
@@ -196,6 +199,64 @@ def test_aggregate_no_evidence_not_zero():
     assert total["usage_totals"] == {"in": 1, "out": 2, "total": 3}
 
 
+def test_usage_cell_without_cost_counts_missing_and_segments_still_added():
+    """P2-2(#969):用量格有字但取不到 cost=(如 `pi_rc=0 out_len=42`,
+    先例 lib-sh.test.mjs:119/123)→ 计缺失不 500,与 budget.mjs:103-104
+    skipped 同口径;同格有 in=/out= 分段照加(旧实现既不计花费也不计缺失)。"""
+    records = _ops_read.parse_ledger_records("\n".join([
+        "| 2026-12-07 | health | pipeline-real | pi_rc=0 out_len=42 | "
+        "pipeline:2026-12-07-0300-health |",
+        "| 2026-12-07 | health | pipeline-real | in=5 out=6 total=11 | "
+        "pipeline:2026-12-07-0301-health |",
+    ]))
+    total = _ops_read.aggregate_ledger_records(records)["total"]
+    assert total["cost_ok"] is None  # 两行都取不到 cost,不编 0
+    assert total["cost_missing_rows"] == 2
+    assert total["usage_totals"] == {"in": 5, "out": 6, "total": 11}  # 分段照加
+
+
+def test_usage_non_numeric_tokens_skipped_not_500():
+    """S-2(#969):用量格非数字令牌(cost= 不可解析 / 分段非整数)→
+    跳过并计缺失,不 500。"""
+    records = _ops_read.parse_ledger_records("\n".join([
+        "| 2026-12-07 | health | pipeline-real | cost=0.01 in=x out=2 | "
+        "pipeline:2026-12-07-0300-health |",
+        "| 2026-12-07 | health | pipeline-real | cost=n/a | "
+        "pipeline:2026-12-07-0301-health |",
+    ]))
+    total = _ops_read.aggregate_ledger_records(records)["total"]
+    assert total["cost_ok"] == 0.01  # 第一行 cost=0.01 可解析照计
+    assert total["cost_missing_rows"] == 1  # cost=n/a 不可解析 → 缺失
+    assert total["usage_totals"] == {"in": None, "out": 2, "total": None}
+
+
+def test_cancelled_row_cost_goes_to_cost_failed():
+    """P2-3(#969,主会话裁):取消的是真轮次,成本归 cost_failed(设计
+    §2.5 失败筛选含取消),不落 cost_other;取消行带成本的用例钉住分支。"""
+    records = _ops_read.parse_ledger_records(
+        "| 2026-12-07 | health | pipeline-real | cost=0.01000000 | "
+        "admin 取消:round=2026-12-07-0300-health 管道未关 |\n")
+    assert records[0]["kind"] == "cancelled"  # 输入先钉
+    total = _ops_read.aggregate_ledger_records(records)["total"]
+    assert total["cancelled"] == 1
+    assert total["cost_failed"] == 0.01
+    assert total["cost_other"] is None
+    assert total["cost_total"] == 0.01
+
+
+def test_aggregate_skips_non_date_keys():
+    """S-4(#969):日期格不是 YYYY-MM-DD 形状的行不进按月/按天键,不落
+    "" / 垃圾键;total 照收(宁少算的是键,不是证据)。"""
+    bad = {"date": "not-a-date", "kind": "round_ok", "round_type": "health",
+           "error_code": "", "usage": None}
+    good = {"date": "2026-12-07", "kind": "round_ok", "round_type": "health",
+            "error_code": "", "usage": None}
+    aggs = _ops_read.aggregate_ledger_records([bad, good])
+    assert list(aggs["by_month"]) == ["2026-12"]
+    assert list(aggs["by_day"]) == ["2026-12-07"]
+    assert aggs["total"]["ok_by_type"] == {"health": 2}  # total 不丢行
+
+
 def test_aggregate_by_day_and_empty(sample_text):
     records = _ops_read.parse_ledger_records(sample_text)
     aggs = _ops_read.aggregate_ledger_records(records)
@@ -221,8 +282,9 @@ def test_sample_default_row_count_n(sample_text):
     assert overview["n"] == 148
 
 
-def test_overview_n_counts_other_only_when_present(sample_text):
-    """N 不含其他记录;折叠组替换被折明细按 1 行计(裁决 4)。"""
+def test_overview_n_excludes_other_records(sample_text):
+    """N 不含其他记录;折叠组替换被折明细按 1 行计(裁决 4;S-7④(#969)
+    改名:原用例名与断言方向相反)。"""
     text = "\n".join([
         "# 运营轮次台账",
         "",
@@ -263,8 +325,9 @@ def test_records_route_sample_reconciliation(ops_env, client_as_admin):
 
 
 def test_records_route_append_after_escape_no_false_fold(ops_env):
-    """转义往返行(备注含竖线)不误入折叠:kind=spawn_failed 但 malformed,
-    同日两条转义备注仍按同日同型折(码同为 infra)——折叠只看 kind/date/型。"""
+    """转义往返行(备注含竖线)不误入折叠:写口转义后该行仍是 5 格,
+    并非 malformed(T1 修批 P2-2 后口径;S-7①(#969) 改准 docstring);
+    同日两条转义备注仍按同日同型折(码同为 infra)——折叠只看 kind/日期/型。"""
     note = "spawn error_code=infra; stderr | 有 | 竖线"
     _ops_store.append_ledger("health", "—", "—", note, today=date(2026, 12, 7))
     _ops_store.append_ledger("health", "—", "—", note, today=date(2026, 12, 7))
@@ -280,59 +343,27 @@ def test_records_route_append_after_escape_no_false_fold(ops_env):
 #    error_code=budget_monthly;失败数 / 折叠 / N 全按失败算)──────────────
 
 
-def _spawn_record(date, round_type, error_code, line_no):
-    """手搭一条 spawn_failed 记录(字段形状 = parse_ledger_records 输出)。"""
-    return {"line_no": line_no, "raw": f"| {date} | {round_type} | — | — | "
-            f"budget_monthly refused est=0.05 cap=30 |", "date": date,
-            "kind": "spawn_failed", "event": "budget_refused",
-            "round_type": round_type, "round_id": "", "start_hhmm": "",
-            "model_label": "—", "usage": None,
-            "note_raw": "budget_monthly refused est=0.05 cap=30",
-            "error_code": error_code, "channel": "", "breaker_code": "",
-            "consec": None, "threshold": None, "malformed": False,
-            "extra_note": ""}
-
-
-def test_aggregate_and_fold_and_n_treat_budget_refusal_as_failure():
-    """聚合的失败数(按错误码)、同日同型折叠、缺省行数 N 都把预算拒跑行
-    算进失败(实现按 kind=spawn_failed 消费,分类到位即自动正确)。"""
-    recs = [_spawn_record("2026-12-07", "health", "budget_monthly", 5),
-            _spawn_record("2026-12-07", "health", "budget_monthly", 6),
-            _spawn_record("2026-12-08", "discover", "budget_monthly", 7)]
-    total = _ops_read.aggregate_ledger_records(recs)["total"]
-    assert total["spawn_failed_by_code"] == {"budget_monthly": 3}
-    assert total["cost_missing_rows"] == 3
-    overview = {
-        "records": recs,
-        "fold_groups": _ops_read.fold_spawn_failures(recs)[0],
-    }
-    groups, folded = _ops_read.fold_spawn_failures(recs)
-    assert len(groups) == 1  # 同日同型 2 条折 1 组;单条不折
-    assert groups[0]["codes"] == {"budget_monthly": 2}
-    assert overview["fold_groups"][0]["date"] == "2026-12-07"
-    n = len(recs) - len(folded) + len(groups)
-    assert n == 2  # 折叠行 1 + 12-08 单行 1
-
-
-@pytest.mark.xfail(reason="#968 评审 P1-1:预算拒跑行归类(kind/event/error_code)"
-                         "在 T1 修批;rebase 到 T1 修批提交后此测转绿,届时删标记",
-                   strict=True)
 def test_budget_refused_line_parsed_as_failure_end_to_end():
     """解析层端到端:台账拒跑行 → spawn_failed/budget_refused/budget_monthly,
-    走 overview 后进失败数与折叠(等 T1 修批落地后与本分支聚合面合龙)。"""
+    走 overview 后进失败数与折叠;N 走实现不由用例自算(S-7③(#969);
+    原 strict xfail 标记已删,T1 修批合龙后真验)。"""
+    line = "| 2026-12-07 | health | — | — | budget_monthly refused est=0.05 cap=30 |"
     text = "\n".join([
         "# 运营轮次台账", "",
         "| 日期 | 轮次 | model | 用量 | 备注 |", "|---|---|---|---|---|",
-        "| 2026-12-07 | health | — | — | budget_monthly refused est=0.05 cap=30 |",
-        "| 2026-12-07 | health | — | — | budget_monthly refused est=0.05 cap=30 |",
+        line, line,
+        "| 2026-12-08 | discover | — | — | budget_monthly refused est=0.06 cap=30 |",
     ]) + "\n"
+    recs = _ops_read.parse_ledger_records(text)
+    assert all(r["kind"] == "spawn_failed" for r in recs)  # 输入先钉,防空绿
+    assert recs[0]["event"] == "budget_refused"
+    assert recs[0]["error_code"] == "budget_monthly"
+    total = _ops_read.aggregate_ledger_records(recs)["total"]
+    assert total["spawn_failed_by_code"] == {"budget_monthly": 3}
+    assert total["cost_missing_rows"] == 3
     overview = _ops_read.ledger_overview(text)
-    assert overview["records"][0]["kind"] == "spawn_failed"
-    assert overview["records"][0]["event"] == "budget_refused"
-    assert overview["records"][0]["error_code"] == "budget_monthly"
-    assert len(overview["fold_groups"]) == 1
-    assert overview["fold_groups"][0]["codes"] == {"budget_monthly": 2}
-    assert overview["n"] == 1
-    assert _ops_read.aggregate_ledger_records(
-        _ops_read.parse_ledger_records(text))["total"][
-            "spawn_failed_by_code"] == {"budget_monthly": 2}
+    groups = overview["fold_groups"]
+    assert len(groups) == 1  # 同日同型 2 条折 1 组;单条不折
+    assert groups[0]["codes"] == {"budget_monthly": 2}
+    assert groups[0]["date"] == "2026-12-07"
+    assert overview["n"] == 2  # 实现口径:折叠行 1 + 12-08 单行 1(S-7③:不自算)

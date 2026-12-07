@@ -277,6 +277,26 @@ def test_round_id_replay_suffix():
     assert r2["round_id"] == "2026-12-07-1100-health-r1"
 
 
+def test_round_id_replay_suffix_accepted():
+    """S-1(#969):轮号律允许可选 -rN 重放后缀(run-health.mjs:33 /
+    round-report.mjs:41 同形;仓内今天无生成方,正则先行对齐防误判 unknown)。"""
+    r = _parse_one("| 2026-12-07 | health | pipeline-real | "
+                   "in=1 out=2 total=3 cost=0.00010000 | "
+                   "pipeline:2026-12-07-0900-health-r3 |")
+    assert r["kind"] == "round_ok"
+    assert r["round_id"] == "2026-12-07-0900-health-r3"
+    assert r["start_hhmm"] == "0900"
+    rf = _parse_one("| 2026-12-07 | health | pipeline-real | — | "
+                    "pipeline-failed:2026-12-07-0901-health-r12 "
+                    "error_code=model_face |")
+    assert rf["kind"] == "round_failed"
+    assert rf["round_id"] == "2026-12-07-0901-health-r12"
+    # 后缀超界(-r1234)不在轮号律 → 不猜
+    rbad = _parse_one("| 2026-12-07 | health | — | — | "
+                      "pipeline:2026-12-07-0900-health-r1234 |")
+    assert rbad["kind"] == "unknown"
+
+
 def test_legacy_wide_shape_not_matched():
     """前端文档宽形状 tools=N[ queue=M] sdk=<id> 不得判 legacy_direct(修批评审
     S-4:无效变异 4a 的缺口——正则写窄是故意的,queue 形状不在写口词面)。"""

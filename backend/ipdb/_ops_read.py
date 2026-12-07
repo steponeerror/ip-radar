@@ -10,9 +10,11 @@
   init 同判例——目录缺失会让 rg 伪装 rc=2 基础设施故障)。
 """
 
+import copy
 import io
 import json
 import re
+import threading
 import zipfile
 from collections import OrderedDict
 from datetime import datetime, timezone
@@ -134,7 +136,10 @@ _LEDGER_ESC = "\ue000"
 
 _LEDGER_FROZEN_HEADER = "| 日期 | 轮次 | model | 用量 | 备注 |"
 _LEDGER_SEP_RE = re.compile(r"^\|[-: |]+\|$")
-_ROUND_ID_RE = re.compile(r"^\d{4}-\d{2}-\d{2}-\d{4}-[a-z]+(?:-r\d{1,3})?$")  # 可选 -rN 重放后缀(#969 评审:运行器与报告都允许)
+_ROUND_ID_RE = re.compile(r"^\d{4}-\d{2}-\d{2}-\d{4}-[a-z]+(?:-r\d{1,3})?$")
+# 修批评审 S-1(#969):放宽可选 -rN 重放后缀——运行器/报告轮号律允许
+# (run-health.mjs:33 / run-discover.mjs:75 / run-add.mjs:82 / abort-round.mjs:48
+# / round-report.mjs:41);仓内今天无生成方,正则先行对齐防误判 unknown。
 _ROUND_HHMM_RE = re.compile(r"^\d{4}-\d{2}-\d{2}-(\d{4})-")
 _ERROR_CODE_RE = re.compile(r"error_code=([A-Za-z_][A-Za-z0-9_]*)")
 _USAGE_RE = re.compile(r"\b(in|out|total|cost)=([^\s|]+)")
@@ -336,11 +341,15 @@ def fold_spawn_failures(
 
 def _aggregate_scope(entries: list[dict]) -> dict:
     """一组记录 → 一个聚合块(按月 / 按天 / 总计同形;设计 §2.2 + 任务书
-    「失败数按错误码」)。成本只加 usage.cost 有值的行,没值不计也不当 0
-    (无证据即无话);cost_missing_rows = 无 usage/cost 的行数(与 ops 月度
-    准入 monthSpendOfLedgerText 的 skipped 同口径:全部台账行,不只轮次行;
-    样本对账 118)。usage_totals 同律:逐段(in/out/total)有值才加,全无
-    = None。cost_other = 早期直跑等其他记录行的成本(样本 7 行 0.01081001
+    「失败数按错误码」)。成本只加 cost= 有值且可解析的行,取不到不计也
+    不当 0(无证据即无话);cost_missing_rows = 取不到 cost= 的行数
+    (修批评审 P2-2(#969):用量格有字但无 cost= 也算——与 ops 月度准入
+    monthSpendOfLedgerText 的 skipped 同口径(budget.mjs:103-104),不只
+    用量整体为空;样本对账 118 两个口径相同:样本 141 条用量行全带 cost=)。
+    usage_totals 同律:逐段(in/out/total)有值才加,非数字令牌跳过不 500
+    (修批评审 S-2);全无 = None。取消行成本归 cost_failed(主会话裁,
+    修批 P2-3:取消的是真轮次,按设计 §2.5 归失败筛选);cost_other =
+    其余行(启动失败 / 其他记录行)的成本(样本 7 行早期直跑 0.01081001
     也在总账 0.23369700 里——设计稿「成功 + 失败 = 总计」只在无其他记录
     成本时成立,差额单独出海不混进两项)。"""
     ok_by_type: dict[str, int] = {}
@@ -367,28 +376,37 @@ def _aggregate_scope(entries: list[dict]) -> dict:
         elif kind == "breaker":
             breaker_events += 1
         usage = r["usage"]
-        if usage:
-            cost = usage.get("cost")
-            if cost:
-                value = float(cost)
-                if kind == "round_ok":
-                    cost_ok = (cost_ok or 0.0) + value
-                elif kind == "round_failed":
-                    cost_failed = (cost_failed or 0.0) + value
-                else:
-                    cost_other = (cost_other or 0.0) + value
-            for seg in ("in", "out", "total"):
-                token = usage.get(seg)
-                if not token:
-                    continue
-                if seg == "in":
-                    u_in = (u_in or 0) + int(token)
-                elif seg == "out":
-                    u_out = (u_out or 0) + int(token)
-                else:
-                    u_total = (u_total or 0) + int(token)
+        # cost 取不到(空 / 非数字,修批 P2-2/S-2)→ 计缺失;用量分段照加。
+        cost_value = None
+        cost = usage.get("cost") if usage else None
+        if cost:
+            try:
+                cost_value = float(cost)
+            except ValueError:
+                cost_value = None
+        if cost_value is not None:
+            if kind == "round_ok":
+                cost_ok = (cost_ok or 0.0) + cost_value
+            elif kind in ("round_failed", "cancelled"):  # 取消行归失败(修批 P2-3 主会话裁)
+                cost_failed = (cost_failed or 0.0) + cost_value
+            else:
+                cost_other = (cost_other or 0.0) + cost_value
         else:
             cost_missing += 1
+        for seg in ("in", "out", "total"):
+            token = usage.get(seg) if usage else None
+            if not token:
+                continue
+            try:  # S-2(#969):非数字令牌跳过,不让整个接口 500
+                n = int(token)
+            except ValueError:
+                continue
+            if seg == "in":
+                u_in = (u_in or 0) + n
+            elif seg == "out":
+                u_out = (u_out or 0) + n
+            else:
+                u_total = (u_total or 0) + n
     return {
         "ok_by_type": dict(sorted(ok_by_type.items())),
         "failed_by_code": dict(sorted(failed_by_code.items())),
@@ -415,6 +433,8 @@ def aggregate_ledger_records(records: list[dict]) -> dict:
     by_month: dict[str, list[dict]] = {}
     by_day: dict[str, list[dict]] = {}
     for r in records:
+        if not re.match(r"^\d{4}-\d{2}-\d{2}$", r["date"]):
+            continue  # 修批评审 S-4(#969):日期格不是日期形状的行不进月/日键,不落垃圾键;总计照收
         by_month.setdefault(r["date"][:7], []).append(r)
         by_day.setdefault(r["date"], []).append(r)
     return {
@@ -451,6 +471,10 @@ _ROUND_SUMMARY_MAX_IDS = 100  # 一屏行数量级;批量按请求 ID 读,不一
 _ROUND_SUMMARY_CACHE_CAP = 500  # 进程内 mtime 缓存 LRU 上限(设计 §2.3)
 # 已收尾轮次两文件不再变:稳态每轮只读一次;在飞轮 mtime 变 → 换键重读。
 _round_summary_cache: OrderedDict[tuple, dict] = OrderedDict()
+# 修批评审 P2-1(#969):路由是同步 def,FastAPI 放线程池跑;并发请求会在
+# 多个线程里同时改这个 OrderedDict(get→move_to_end 窗口内被淘汰 →
+# KeyError → 整批 500)。全路径一把模块级锁,段短无 IO。
+_round_summary_cache_lock = threading.Lock()
 
 
 def parse_round_summary_ids(raw: str) -> list[str]:
@@ -478,12 +502,15 @@ def _read_json_if_exists(path: Path):
 
 def round_summary(round_id: str) -> dict:
     """单轮汇总(设计 §2.3 形):state.json 各步 dur_ms 之和 = steps_s
-    (裁决 1,与报告 round-report.mjs 同口径);09-budget.json readings 取
-    wall_s / model_calls / usage.cost。缺目录 / 缺文件 / 坏 JSON → 对应键
-    None + has_budget=false(stages 是名字串的轮(如 discover 镜像)无
-    dur_ms 证据,steps_s = None 不编 0)。进程内 mtime 缓存:key 含文件路径
-    (测试换数据根不串)+ 两文件 mtime_ns;命中即 LRU 提权,超帽淘汰最旧。
-    """
+    (裁决 1,与报告 round-report.mjs 同口径),steps = 逐步 [{name, dur_ms}]
+    (修批评审 S-9(#969),T4 详情用);monthly = {spend, cap} 取自
+    state.json monthly_admission;09-budget.json readings 取 wall_s /
+    model_calls / usage.cost。缺目录 / 缺文件 / 坏 JSON → 对应键
+    None(has_budget 只看 budget 文件,修批评审 S-8:state 坏不改它;
+    stages 不是列表 / 是名字串的轮(如 discover 镜像)无 dur_ms 证据,
+    steps_s / steps = None 不编 0)。进程内 mtime 缓存:key 含文件路径
+    (测试换数据根不串)+ 两文件 mtime_ns;命中即 LRU 提权,超帽淘汰最旧;
+    全程持锁(P2-1),命中回 deepcopy 副本(S-5)。"""
     state_path = _ops_store.ops_root() / "rounds" / round_id / "state.json"
     budget_path = state_path.parent / "09-budget.json"
     mtimes = []
@@ -493,12 +520,17 @@ def round_summary(round_id: str) -> dict:
         except OSError:
             mtimes.append(None)
     key = (str(state_path), *mtimes)
-    hit = _round_summary_cache.get(key)
-    if hit is not None:
-        _round_summary_cache.move_to_end(key)
-        return hit
+    with _round_summary_cache_lock:
+        hit = _round_summary_cache.get(key)
+        if hit is not None:
+            try:
+                _round_summary_cache.move_to_end(key)
+            except KeyError:  # 理论面:锁下不会发生,防御性保留
+                pass
+            return copy.deepcopy(hit)  # S-5(#969):回副本,调用方改字典不污染缓存
     summary: dict = {
-        "steps_s": None, "wall_s": None, "model_calls": None, "cost": None,
+        "steps_s": None, "steps": None, "monthly": None,
+        "wall_s": None, "model_calls": None, "cost": None,
         "status": None, "stage": None, "error_code": None,
         "started_at": None, "updated_at": None, "has_budget": False,
     }
@@ -506,13 +538,25 @@ def round_summary(round_id: str) -> dict:
     if isinstance(state, dict):
         total_ms = 0
         has_dur = False
-        for stage in state.get("stages") or []:
-            if isinstance(stage, dict) \
-                    and isinstance(stage.get("dur_ms"), (int, float)):
-                total_ms += stage["dur_ms"]
+        stages = state.get("stages")
+        if not isinstance(stages, list):  # S-2(#969):stages 非列表不 500,该轮无步时序证据
+            stages = []
+        steps: list[dict] = []
+        for stage in stages:
+            if not isinstance(stage, dict):
+                continue
+            dur = stage.get("dur_ms")
+            if isinstance(dur, (int, float)):
+                total_ms += dur
                 has_dur = True
+            steps.append({"name": stage.get("name"), "dur_ms": dur})  # S-9(#969):逐步时长出海给 T4 详情;无 dur 不编,原样 None
         if has_dur:
             summary["steps_s"] = round(total_ms / 1000, 3)
+            summary["steps"] = steps
+        monthly = state.get("monthly_admission")  # S-9(#969):本月花费/上限(真源 = state.json,round-report.mjs:475 同读;09-budget readings.monthly 是其镜像)
+        if isinstance(monthly, dict):
+            summary["monthly"] = {"spend": monthly.get("spend"),
+                                  "cap": monthly.get("cap")}
         summary["status"] = state.get("status")
         summary["stage"] = state.get("stage")
         summary["error_code"] = state.get("error_code")
@@ -528,9 +572,13 @@ def round_summary(round_id: str) -> dict:
             usage = readings.get("usage")
             if isinstance(usage, dict):
                 summary["cost"] = usage.get("cost")
-    _round_summary_cache[key] = summary
-    while len(_round_summary_cache) > _ROUND_SUMMARY_CACHE_CAP:
-        _round_summary_cache.popitem(last=False)
+    with _round_summary_cache_lock:
+        # S-5(#969):在飞轮 mtime 变会留同路径旧键,插入前先清同路径旧项,不占配额。
+        for stale in [k for k in _round_summary_cache if k[0] == key[0]]:
+            del _round_summary_cache[stale]
+        _round_summary_cache[key] = summary
+        while len(_round_summary_cache) > _ROUND_SUMMARY_CACHE_CAP:
+            _round_summary_cache.popitem(last=False)
     return summary
 
 
