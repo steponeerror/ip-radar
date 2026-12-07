@@ -59,7 +59,7 @@ with sync_playwright() as p:
     body = page.inner_text("body")
     # 「不用管」筛出 3 行:新格式 1 + 旧标题翻译 1 + 中间格式(tier_hint)1
     assert "报告 (3)" in body, "筛选后计数不是 (3):" + body[:400]
-    assert "这轮有 1 条信号被压下" in body and "这轮没有要你看的新信号" in body, \
+    assert "都是老问题,已挂在处理中的工单里" in body and "这轮没有要你看的新信号" in body, \
         "旧报告翻译句不在屏:" + body[:400]
     page.screenshot(path=str(OUT / "02-filter-ignore.png"), full_page=True)
     # 03 门展开列表(详情态)
