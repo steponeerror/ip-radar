@@ -1,7 +1,7 @@
 // add-lift.test.mjs — 手动加源 lift 工具链纯函数面 + CLI 用法面(#375 封存件;lift 测试自
 // fleet.test.mjs 逐字节迁移,驱动器单测——队列轮询/完成判据/状态机/CLI 空转/lark 稿——随
 // run-fleet.mjs 退役删除)。
-// 覆盖:lift 文本变换(文档三件计数钉/README 表行/rrsi 劈分钉/critic 针数钉/发现冒烟计数钉/
+// 覆盖:lift 文本变换(文档三件计数钉/手册附录源表行/rrsi 劈分钉/critic 针数钉/发现冒烟计数钉/
 // roster 快照行幂等)——全部「恰一命中」fail-closed;变换同时拿真仓件做只读回归钉(钉面漂移=
 // 先红在此,不是真跑轮时)。#437 两条:①钉注同步保留原出处注、只追加「<日期> 再冻结」;②lift 是
 // 手动流程(#375 起 fleet 驱动器退役),模板措辞不写退役词与「自动 lift」——纯函数面钉输出,
@@ -15,9 +15,10 @@ import os from "node:os";
 import { spawn } from "node:child_process";
 import {
   bumpReadmeCount, bumpReadmeZhCount, bumpManualCounts, bumpManualImageAlt, bumpManualZhCounts,
-  insertReadmeRow, syncRrsiSplitPins, syncRrsiDomainPin, bumpDiscoverySmokePin, insertSnapshotRow,
+  insertSourceRow, syncRrsiSplitPins, syncRrsiDomainPin, bumpDiscoverySmokePin, insertSnapshotRow,
   changelogEntries, composePrBody, roundStemOf, setFrozenFlag,
   countManifestLines, bumpEfuBaseline, FEEDS_MANIFEST,
+  MANUAL_SOURCE_SECTION_OF, MANUAL_SOURCE_ZH_SECTION_OF,
 } from "../add-lift.mjs";
 import { mainCheckoutRoot } from "../bench/leak-check.mjs";
 
@@ -40,12 +41,29 @@ test("bump* 计数钉:四文档六面 +1(keyless 条件面);漂移=红", () => {
   assert.throws(() => bumpReadmeCount("无钉面文本"), /钉面漂移.*期望恰 1/);
 });
 
-test("insertReadmeRow:节内表尾插行;节缺席/无表=红", () => {
+test("insertSourceRow:节内表尾插行;节缺席/无表=红", () => {
   const md = ["intro", "", "### Threat Reputation", "", "| Source | Provider | Contributes | 🔑 |", "|---|---|---|---|", "| mirage_feed | [m](u) | desc | |", "", "### Geo & ASN", "", "| Source | Provider | |", "| a | b | |", ""].join("\n");
-  const out = insertReadmeRow(md, "Threat Reputation", "| sgb_blocklist | [g](u) | fleet | |");
+  const out = insertSourceRow(md, "Threat Reputation", "| sgb_blocklist | [g](u) | fleet | |");
   assert.ok(out.includes("| mirage_feed | [m](u) | desc | |\n| sgb_blocklist | [g](u) | fleet | |"));
   assert.ok(!out.includes("| a | b | |\n| sgb_blocklist"), "geo 节不动");
-  assert.throws(() => insertReadmeRow(md, "No Such Section", "x"), /README 节缺席/);
+  assert.throws(() => insertSourceRow(md, "No Such Section", "x"), /源表节缺席/);
+});
+
+test("真手册附录钉面:三类节的源表行都能插进去(行落在该节最后一条表行之后;2026-12-07 README 重构把源表搬进手册附录)", () => {
+  const row = "| ghost_source_fixture | [g](u) | fixture | |";
+  for (const [rel, sections] of [["MANUAL.md", MANUAL_SOURCE_SECTION_OF], ["MANUAL.zh-CN.md", MANUAL_SOURCE_ZH_SECTION_OF]]) {
+    const before = read(rel).split("\n");
+    for (const title of Object.values(sections)) {
+      const out = insertSourceRow(before.join("\n"), title, row).split("\n");
+      const at = out.indexOf(row);
+      assert.ok(at > 0, `${rel} ${title}: 行没插进去`);
+      assert.ok(out[at - 1].startsWith("|"), `${rel} ${title}: 上一行应是表行`);
+      assert.ok(!(out[at + 1] ?? "").startsWith("|"), `${rel} ${title}: 行应落在节内表尾(真手册里每个源表节之后紧跟标题或文件尾)`);
+      assert.equal(out.length, before.length + 1);
+    }
+    // 节名改写 = lift 立刻红(不静默把行插到别处)
+    assert.throws(() => insertSourceRow(before.join("\n"), "No Such Section", row), /源表节缺席/);
+  }
 });
 
 test("syncRrsiSplitPins/syncRrsiDomainPin:八钉一针全同步,注记保留+追加;漂移=红", () => {
@@ -151,12 +169,12 @@ test("探测清单钉同步(#456):行数口径与钉数;差 0 不动;真仓件�
 // #437:runLift 内联模板没有纯函数面(README 源表行 Contributes 列/快照行注/提交身份与说明/日志前缀),
 // 以源码文本钉:#375 起 lift 是手动流程,下列退役写法只要有一处被改回来=下次手动 lift 把退役词或「自动 lift」的
 // 不实说法写回仓。标识符(fleetRoot/FLEET_DEV_ROOT/.fleet-roster-dump.txt/dev/fleet)与讲退役历史的注释不在表内。
-test("lift 内联模板不写退役词(#437):README 行只写格式/快照行注「手动 lift」/提交身份=执行者/日志前缀 [lift]", () => {
+test("lift 内联模板不写退役词(#437):手册附录源表行只写格式/快照行注「手动 lift」/提交身份=执行者/日志前缀 [lift]", () => {
   const src = read("ops/agent-v2/add-lift.mjs");
   for (const stale of ["(fleet-lifted #366)", "fleet lift(#366)", "fleet #366 lift", "[fleet-lift]", "fleet@ipradar.local", "fleet-driver", ";fleet ${roundId}"]) {
     assert.ok(!src.includes(stale), `退役写法仍在 add-lift.mjs:${stale}`);
   }
-  assert.ok(src.includes("const contributes = clip(dossier.format, 90);"), "README 源表行 Contributes 列只写格式,不带来源标签");
+  assert.ok(src.includes("const contributes = clip(dossier.format, 90);"), "手册附录源表行 Contributes 列只写格式,不带来源标签");
   assert.ok(src.includes('`    "${stem}": "${meta.category}",   # ${tag} 手动 lift`'), "快照行注=「<日期> 手动 lift」(OLD_CATEGORIES)");
   assert.ok(src.includes('`    "${stem}": ${meta.reliability},   # ${tag} 手动 lift`'), "快照行注=「<日期> 手动 lift」(OLD_RELIABILITY)");
   assert.ok(src.includes("[lift]"), "日志前缀=[lift]");

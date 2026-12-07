@@ -34,8 +34,10 @@ git(夹具树不是 git 仓),按目录名/路径排除历史记录、夹具与�
 同行其余字面量照红)登记,每条必须带原因(卫生闸钉死,防「待查」混入)。
 措辞约定:说「这次新增了几个源」别写成「补 12 个源」——会被当成源总数而红
 (增量数登记表派生不出来,闸验不了),写成「为 12 源补…」(2026-11-26 试合并撞过一次)。
-源表层(2026-11-26 收尾):逐句腿管数字,通扫管别处写的数字,这一层管名单——两份 README
-「数据源与致谢」三张源表里出现的源名集合,必须等于公开源集合。起因:2026-11-25 量出三批
+源表层(2026-11-26 收尾):逐句腿管数字,通扫管别处写的数字,这一层管名单——两份手册
+附录「数据源清单与致谢」三张源表里出现的源名集合,必须等于公开源集合
+(2026-12-07 README 重构:表原在两份 README「数据源与致谢」节,整节原文搬进手册附录,
+本层跟着搬家;口径不变)。起因:2026-11-25 量出三批
 进来的五个源计数句全对、源表合计缺 8 行——数字对、名单缺,上面两层都看不见。只量不改:
 致谢文案(提供方、贡献一句)人写,机器只核名单。
 出版商数腿(#883,2026-12-05):「N cloud publishers/providers / N 家云厂商 /
@@ -354,12 +356,12 @@ def check_doc(path: Path, counts: dict, rel: str | None = None) -> list[str]:
     return errors
 
 
-# ── 源表层(2026-11-26 收尾)──两份 README 的源表名单对登记表 ──
+# ── 源表层(2026-11-26 收尾)──两份手册附录的源表名单对登记表 ──
 # 范围 = 二级标题起到下一个二级标题止,中间分几个三级小节都收;三反引号围栏里的行不算表。
 # 表头只认「Source / 源」:这一节里的表必须都是源表,别的表(图例之类)挪到节外。
-README_SOURCE_SECTIONS = (
-    ("README.md", "## Data Sources & Acknowledgments"),
-    ("README.zh-CN.md", "## 数据源与致谢"),
+SOURCE_TABLE_SECTIONS = (
+    ("MANUAL.md", "## Appendix: Data sources and acknowledgements"),
+    ("MANUAL.zh-CN.md", "## 附录:数据源清单与致谢"),
 )
 _TABLE_HEAD_FIRST_CELL = {"Source", "源"}
 # 源名形状:登记表本身不校验名字(_discover_sources 只认有 name+fields),这个形状是加源
@@ -369,7 +371,7 @@ _SOURCE_NAME_RE = re.compile(r"[a-z0-9_]{1,32}")
 _FENCE_RE = re.compile(r"^\s*```")
 
 
-def readme_source_names(lines: list[str], heading: str) -> list[tuple[int, str]]:
+def source_table_names(lines: list[str], heading: str) -> list[tuple[int, str]]:
     """二级标题 heading 到下一个二级标题之间,全部源表数据行的 (行号, 首格源名)。
     行首缩进几个空格的表行照收;三反引号围栏里的行跳过。聚合源行尾的 `*` 记号与
     反引号不算名字。标题找不到、表头不认识、首格为空或不像源名都抛 ValueError——
@@ -377,7 +379,7 @@ def readme_source_names(lines: list[str], heading: str) -> list[tuple[int, str]]
     start = next((i for i, ln in enumerate(lines) if ln.strip() == heading), None)
     if start is None:
         raise ValueError(
-            f"找不到二级标题「{heading}」——标题改写后要同步改 README_SOURCE_SECTIONS")
+            f"找不到二级标题「{heading}」——标题改写后要同步改 SOURCE_TABLE_SECTIONS")
     rows: list[tuple[int, str]] = []
     in_table = False
     in_fence = False
@@ -418,16 +420,16 @@ def readme_source_names(lines: list[str], heading: str) -> list[tuple[int, str]]
     return rows
 
 
-def check_readme_tables(root: Path, counts: dict) -> list[str]:
-    """两份 README 的源表名单对公开源集合(登记 − eval_excluded;名单取 derive_counts 的
+def check_source_tables(root: Path, counts: dict) -> list[str]:
+    """两份手册附录的源表名单对公开源集合(登记 − eval_excluded;名单取 derive_counts 的
     public_names,口径只写一处);返回错误串列表。缺、多、重复各报一条,「多」带行号
-    (表里多出来的名字要去那一行改)。README 缺失或读不了也在这里报,不往上抛——
+    (表里多出来的名字要去那一行改)。手册缺失或读不了也在这里报,不往上抛——
     抛出去 main() 的 RED 清单就打不出来。"""
     errors: list[str] = []
     public = set(counts["public_names"])
-    for rel, heading in README_SOURCE_SECTIONS:
+    for rel, heading in SOURCE_TABLE_SECTIONS:
         try:
-            rows = readme_source_names(
+            rows = source_table_names(
                 (root / rel).read_text(encoding="utf-8").splitlines(), heading)
         except (ValueError, OSError) as e:
             errors.append(f"{rel}: 源表层退出比对失败——{e}")
@@ -522,12 +524,12 @@ SCAN_PHRASE_EXCEPTIONS: dict[str, tuple[tuple[str, str], ...]] = {
         (r"43 个源接入题",
          "加源基准冻结宇宙口径(43 钉死在冻结件 universe.jsonl),非登记表现值。"),
     ),
-    "README.zh-CN.md": (
+    "MANUAL.zh-CN.md": (
         (r"21 家各一份订阅文件",
-         "vps_geofeeds 源表行:「N 家各一份订阅文件」两表共用——此处 21 是 VPS"
-         " 商家数(vps_geofeeds._FEEDS),不是云出版商数(cloud_ranges._FEEDS 的"
-         " 8);出版商腿只管 8 那处(README.zh-CN.md:248,#883 修批)。VPS 家数变"
-         "更时此句照改,失活钉会红逼更新本条。"),
+         "手册附录 vps_geofeeds 源表行(2026-12-07 前在 README.zh-CN.md 源表):"
+         "「N 家各一份订阅文件」两表共用——此处 21 是 VPS 商家数(vps_geofeeds._FEEDS),"
+         "不是云出版商数(cloud_ranges._FEEDS 的 8);出版商腿只管 8 那处(#883 修批)。"
+         "VPS 家数变更时此句照改,失活钉会红逼更新本条。"),
     ),
 }
 
@@ -550,7 +552,7 @@ APPROX_PREFIX = re.compile(r"(?:~|约|approximately)\s*$")
 # ── 出版商数腿(#883,2026-12-05)── cloud_ranges._FEEDS 派生的「云出版商数」
 # 对 README*/MANUAL*/CONTEXT*。四类措辞:判例里仍带数字的措辞已覆盖
 # (「eight cloud publishers'」「eight publisher feeds」「八家云厂商」「八家各一份
-# 订阅文件(feed)」= README.zh-CN.md:248,修批 P1-2;单复数 publishers/providers
+# 订阅文件(feed)」= MANUAL.zh-CN.md 附录 vps_geofeeds 行,修批 P1-2;单复数 publishers/providers
 # 都收;MANUAL 双语 :142 自 #878 起只列家名不写数,不在本腿比对面),近似数前缀
 # 照通扫层口径放行,例外机制照通扫层(文件级整档跳过、说法级剔段)——同一张
 # 例外表,不另立一套。中文正则后顾只挡 ASCII 词字符/点/数词/「第」(修批 P1-1):
@@ -785,8 +787,8 @@ def main(argv: list[str] | None = None) -> int:
             errors.append(f"{rel}: 扫描面文件缺失(比对面收缩须同步改本闸)")
             continue
         errors += check_doc(p, counts, rel)
-    # 源表层:两份 README 的源表名单对登记表(数字对、名单缺是上面两层看不见的形状)
-    errors += check_readme_tables(root, counts)
+    # 源表层:两份手册附录的源表名单对登记表(数字对、名单缺是上面两层看不见的形状)
+    errors += check_source_tables(root, counts)
     # 出版商数腿(#883):README*/MANUAL*/CONTEXT* 的「N cloud publishers / N 家云厂商 /
     # N publisher feeds」对 cloud_ranges._FEEDS(派生失败 = 表被改形态,fail-loud 同登记表)
     try:
@@ -812,8 +814,8 @@ def main(argv: list[str] | None = None) -> int:
           f"(免钥 {counts['keyless_public']} / 带钥 {counts['keyed']},"
           f"密钥变量 {len(counts['key_envs'])});云出版商 {pub_total}"
           f"(_FEEDS);eval_excluded"
-          f" {counts['eval_excluded']};已核 {len(DOC_FILES)} 份文档、README 源表"
-          f" {len(README_SOURCE_SECTIONS)} 份;通扫"
+          f" {counts['eval_excluded']};已核 {len(DOC_FILES)} 份文档、手册附录源表"
+          f" {len(SOURCE_TABLE_SECTIONS)} 份;通扫"
           f" {scan_stats['scanned']} 份文本文件(整档例外 {scan_stats['excepted_files']}"
           f" / 超大跳过 {scan_stats['skipped_big']} / 非文本跳过"
           f" {scan_stats['skipped_binary']} / 读不了 {scan_stats['unreadable']}),"
