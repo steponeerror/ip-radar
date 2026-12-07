@@ -357,6 +357,7 @@
   "settings.providers.title": "Providers",
   "settings.providers.desc": "One row per catalog provider; keys are write-only, configured keys show the last 4 characters.",
   "settings.providers.section.tools": "Other credentials",
+  "settings.providers.section.tools.desc": "jina: web search for the discover channel; github: after you fill in a GitHub access token, qualifying discover-round candidates automatically get an issue opened in the repo. Clearing it here does not turn auto-issuing off; see the manual for how to disable.",
   "settings.providers.rowConfigured": "Configured ·•••• {tail4}",
   "settings.providers.rowEnv": "From environment variable ·•••• {tail4}, not editable here",
   "settings.providers.rowMissing": "Not configured",

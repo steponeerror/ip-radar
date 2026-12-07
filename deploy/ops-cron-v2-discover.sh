@@ -24,6 +24,7 @@
 #   可选覆写(容器 env 继承,cron 不设=缺省):OPS_DISCOVER_WEB_SEARCH_PER_ROUND/
 #       OPS_DISCOVER_WEB_READ_PER_ROUND/OPS_DISCOVER_RSS_PARSE_PER_ROUND(发现轮三帽,
 #       缺省 搜索 6/读页 8/解析 6 不变;#528 旋钮化,#562 步 3 记档;import 期读一次);
+#       OPS_DISCOVER_AUTO_ISSUE(#958 自动开票开关,缺省开;="0" 回清单件+点头清扫,#960 修批 S2);
 #   不设:OPS_SWEEP_DRY_RUN(finding 出口生产语义真开,#184)。
 #
 # 退出码透传 v2 信封面(ENVELOPE.md):0=completed;1=failed/refused/parked(月帽拒启
