@@ -232,6 +232,9 @@ def round_ok(round_type: str, *, deliver=None) -> list[dict]:
 
 # 「真轮次」行类闭集(裁决点 6,2026-12-07;词面单源 = _ops_read.parse_ledger_records)
 _DIGEST_ROUND_KINDS = frozenset({"round_ok", "round_failed", "spawn_failed", "cancelled"})
+# 「真跑」排除名单(修批 steering ③,#969 评审带出):kind 是轮类但没真跑的行,
+# 按 event 排除——月帽拒跑留痕(budget_refused)、spawn 拒跑占号(spawn_rejected)。
+_DIGEST_NON_RUN_EVENTS = frozenset({"budget_refused", "spawn_rejected"})
 
 
 def _render_digest(now: float) -> dict:
@@ -252,7 +255,8 @@ def _render_digest(now: float) -> dict:
             usage = rec["usage"] or {}
             if usage.get("cost"):
                 cost += float(usage["cost"])
-            if rec["kind"] in _DIGEST_ROUND_KINDS:
+            if (rec["kind"] in _DIGEST_ROUND_KINDS
+                    and rec["event"] not in _DIGEST_NON_RUN_EVENTS):
                 rounds += 1
     except Exception:
         logger.warning("ops digest 台账读面失败", exc_info=True)

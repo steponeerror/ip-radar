@@ -132,7 +132,7 @@ _LEDGER_ESC = "\ue000"
 
 _LEDGER_FROZEN_HEADER = "| 日期 | 轮次 | model | 用量 | 备注 |"
 _LEDGER_SEP_RE = re.compile(r"^\|[-: |]+\|$")
-_ROUND_ID_RE = re.compile(r"^\d{4}-\d{2}-\d{2}-\d{4}-[a-z]+$")
+_ROUND_ID_RE = re.compile(r"^\d{4}-\d{2}-\d{2}-\d{4}-[a-z]+(?:-r\d{1,3})?$")  # 可选 -rN 重放后缀(#969 评审:运行器与报告都允许)
 _ROUND_HHMM_RE = re.compile(r"^\d{4}-\d{2}-\d{2}-(\d{4})-")
 _ERROR_CODE_RE = re.compile(r"error_code=([A-Za-z_][A-Za-z0-9_]*)")
 _USAGE_RE = re.compile(r"\b(in|out|total|cost)=([^\s|]+)")
@@ -213,7 +213,7 @@ def _parse_ledger_line(line: str, line_no: int) -> dict:
             kind = "cancelled"
             event = ("admin_cancel_pipe_stuck" if "管道未关" in note
                      else "admin_cancel")
-            rm = re.search(r"round=(\d{4}-\d{2}-\d{2}-\d{4}-[a-z]+)", note)
+            rm = re.search(r"round=(\d{4}-\d{2}-\d{2}-\d{4}-[a-z]+(?:-r\d{1,3})?)", note)
             if rm:
                 round_id = rm.group(1)  # 取消目标轮号(备注 round= 词面)
         elif note.startswith("breaker_"):
