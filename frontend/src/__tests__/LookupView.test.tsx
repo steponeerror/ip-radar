@@ -2,7 +2,7 @@ import { describe, it, expect, vi, afterEach } from "vitest";
 import { screen, waitFor, fireEvent } from "@testing-library/react";
 import LookupView from "../LookupView";
 import { renderWithI18n } from "../test/i18nTestUtils";
-import { getDbStatus, queryIpsStream, type DbStatus } from "../api";
+import { getDbStatus, lookupKey, queryIpsStream, type DbStatus, type ObservableResult } from "../api";
 
 // Task 9:公开查询页不再包 TaskProvider(任务上下文收敛到 /admin)
 vi.mock("../api", async () => {
@@ -12,6 +12,7 @@ vi.mock("../api", async () => {
     getDbStatus: vi.fn(),
     queryIpsStream: vi.fn(),
     uploadFileStream: vi.fn(),
+    lookupKey: vi.fn(),
   };
 });
 
@@ -549,5 +550,39 @@ describe("LookupView 空态(#845)", () => {
     await waitFor(() => expect(screen.getByPlaceholderText(/1\.1\.1\.1/i)).toBeInTheDocument());
     const header = screen.getByText("Results").closest("div");
     expect(header).toHaveClass("min-h-9");
+  });
+});
+
+// #678 F1b:相关键点击接线——键回填输入框(#ips 直写,#845 pasteSample 同法)
+// 并以该键发起一次查询(现有查询流程,handleQuery 入口)。
+describe("LookupView related-key wiring (#678 F1b)", () => {
+  const obsRow: ObservableResult = {
+    key: "evil.com", key_type: "domain", raw: "EVIL.com.",
+    classifications: {}, error: null,
+  };
+
+  it("点击相关键:回填输入框并以该键再发起一次查询", async () => {
+    vi.mocked(getDbStatus).mockResolvedValue({ warming_up: false, total_records: 100 } as DbStatus);
+    vi.mocked(queryIpsStream).mockImplementation(async (_ips, _onProgress, onRow) => {
+      onRow?.(0, obsRow);
+      return { results: [obsRow], csvDownloaded: false, invalidLines: 0, total: 1 };
+    });
+    vi.mocked(lookupKey).mockResolvedValue({
+      key: { type: "domain", value: "evil.com", raw: "EVIL.com." },
+      result: obsRow,
+      related: [{ type: "domain", value: "example.com", relation: "subdomain-of", first_seen: null, last_seen: null, observations: null, trigger: null }],
+      resolver: { configured: false, reachable: null },
+    });
+    const { container } = renderLookup();
+    await waitFor(() => expect((container.querySelector("textarea") as HTMLTextAreaElement).disabled).toBe(false));
+    fireEvent.change(container.querySelector("textarea")!, { target: { value: "evil.com" } });
+    fireEvent.click(screen.getByRole("button", { name: "Query" }));
+    fireEvent.click(await screen.findByText("evil.com"));   // 展开行 → 面板调 lookupKey
+    fireEvent.click(await screen.findByRole("button", { name: "example.com" }));
+    await waitFor(() => expect(queryIpsStream).toHaveBeenLastCalledWith(
+      ["example.com"], expect.anything(), expect.anything(),
+    ));
+    expect(queryIpsStream).toHaveBeenCalledTimes(2);
+    expect((container.querySelector("textarea") as HTMLTextAreaElement).value).toBe("example.com");
   });
 });
