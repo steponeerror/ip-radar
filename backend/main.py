@@ -340,6 +340,19 @@ def _recover_ops_rounds() -> None:
             "ops boot 孤儿扫描接线失败(当没有孤儿,下次启动再扫)", exc_info=True)
 
 
+def _materialize_ops_derived_files() -> None:
+    """boot 派生文件物化(lifespan 单点;#977,2026-12-08)。
+
+    web-search.json/auth.json 的写口原本只有 spawn(_ops_rounds._round_env)
+    一条路,而生产定时轮(#364 起)cron 脚本 docker exec 直跑引擎不经后端——
+    后端长期不拉轮时页面配置的搜索链/key 对定时轮不生效、删掉的 key 留旧
+    auth.json 继续生效。启动时与配置写后(main 两个 handler)同调
+    materialize_derived_files 补齐写口;safe 版吞异常只告警不阻塞启动
+    (与 _recover_ops_rounds 同模式)。"""
+    from ipdb import _ops_rounds
+    _ops_rounds.materialize_derived_files_safe(logging.getLogger(__name__))
+
+
 def _ensure_refresh_scheduler() -> None:
     """Start the background auto-refresh scheduler once per process.
 
@@ -565,6 +578,7 @@ async def lifespan(app: FastAPI):
     _notify_service_restart()   # A6 容器重启通知(#900;读旧状态→推→写本次 started_at)
     _ensure_ops_detectors()
     _recover_ops_rounds()
+    _materialize_ops_derived_files()
     _ensure_refresh_scheduler()
     _ensure_ssd_cache_warm()
     cpu, ram = _batch_pool.detect_host()
@@ -2039,6 +2053,30 @@ async def read_ops_agent_config():
         raise ApiError(ErrorCode.internal, str(e))
 
 
+# agent-config 写口互斥(评审 P2-6,#977 修批 2026-12-08):两个 handler 各自
+# 在 to_thread 里「读-改-写配置 + 物化」,前端「一家的保存中不禁用别家」
+# (SettingsProviderRow.tsx:15-16),无锁时 A 的读-改-写可被 B 的删键插入,
+# 把含已删 key 的旧 auth.json 写回(已删凭证重新生效)。拉轮路径不持锁,
+# 靠下一个触发点自愈。
+_ops_agent_config_lock = threading.Lock()
+
+
+def _update_ops_agent_config_sync(payload: OpsAgentConfigIn) -> dict:
+    """PUT 写盘 + 派生文件重物化(同一线程;#977,2026-12-08):页面上改
+    模型 / 配 key 后,定时 cron 轮(docker exec 直跑引擎,只读 ops 树文件)
+    下一窗即生效,不必等后端拉起一轮。物化异常走既有 500 路径:RuntimeError
+    → ApiError internal,OSError 落未处理兜底;500 可能晚于配置落盘,
+    重试即可(输入保留,再点一次保存即自愈)。"""
+    with _ops_agent_config_lock:
+        status = _ipdb_ops_config.update(
+            payload.model_health, payload.model_discover, payload.api_keys,
+            payload.tool_keys)
+        # 默认 prune_stale_auth=False(#977 评审 P1 修订):PUT 不能删 key,
+        # 走到零 key 分支说明本路径从没写过 auth.json,手工件不能删。
+        _ipdb_ops_rounds.materialize_derived_files()
+        return status
+
+
 @app.put("/api/ops/agent-config", response_model=OpsAgentConfigOut,
          dependencies=[*_ADMIN_DEPS], responses=_ERRS_422_500)
 async def update_ops_agent_config(payload: OpsAgentConfigIn):
@@ -2046,14 +2084,28 @@ async def update_ops_agent_config(payload: OpsAgentConfigIn):
     tool_keys 值空串/槽外 id = 422（非空校验，PR3a）；
     目录外模型 422（消息不带 key 值）。"""
     try:
-        return await asyncio.to_thread(
-            _ipdb_ops_config.update,
-            payload.model_health, payload.model_discover, payload.api_keys,
-            payload.tool_keys)
+        return await asyncio.to_thread(_update_ops_agent_config_sync, payload)
     except ValueError as e:
         raise HTTPException(422, str(e))
     except RuntimeError as e:
         raise ApiError(ErrorCode.internal, str(e))
+
+
+def _delete_ops_agent_config_key_sync(kind: str, key_id: str) -> dict:
+    """DELETE 删键 + 派生文件重物化(同一线程;#977,2026-12-08):删最后一
+    个 api key 后 auth.json 随物化被删(引擎不再读到已删除的凭证),失败
+    路径同 PUT(RuntimeError → ApiError internal;OSError 落未处理兜底;
+    500 可能晚于配置落盘,重试即 422——键已不在盘上)。"""
+    with _ops_agent_config_lock:
+        status = _ipdb_ops_config.delete_key(kind, key_id)
+        # 只在删 api_keys 时 prune(#977 评审 P1 修订):这条路配置刚有过 key,
+        # 且新代码下每次产生配置 key 的 PUT 都已立即重物化,盘上文件是我们
+        # 写的;可接受残留:key 手改盘放进且自部署以来没触发过任何物化时,
+        # 会删掉内容更丰富的手工件(部署后首次启动已重写过,窗口极窄)。
+        # DELETE tool_keys 不碰 api_keys,零 key 分支的文件只可能是手工件。
+        _ipdb_ops_rounds.materialize_derived_files(
+            prune_stale_auth=(kind == "api_keys"))
+        return status
 
 
 @app.delete("/api/ops/agent-config/keys/{kind}/{key_id}", status_code=204,
@@ -2063,7 +2115,7 @@ async def delete_ops_agent_config_key(kind: str, key_id: str):
     之后回落 env / 显示未配置;kind/id 闭集外或不在盘上 422;校验与原子写
     同 PUT(语义见 _ops_config.delete_key)。"""
     try:
-        await asyncio.to_thread(_ipdb_ops_config.delete_key, kind, key_id)
+        await asyncio.to_thread(_delete_ops_agent_config_key_sync, kind, key_id)
     except ValueError as e:
         raise HTTPException(422, str(e))
     except RuntimeError as e:
