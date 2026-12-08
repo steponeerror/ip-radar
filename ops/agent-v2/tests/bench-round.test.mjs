@@ -115,16 +115,35 @@ test("benchScan 真面:repo NEEDS.md 解析 → 零 source_registry 行,行锚+t
   }
 });
 
+test("benchScan 真面仓根镜像形:doc/ 缺席而根 NEEDS.md 在场(RRSI 沙箱形)→ 读根那份,不加 needs_file 键", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "v2-bench-rootmirror-"));
+  const dir = path.join(tmp, "rounds", ROUND);
+  fs.mkdirSync(dir, { recursive: true });
+  try {
+    // 仓根镜像形(scripts/bootstrap-rrsi.sh:NEEDS.md 落 harness/ 根,不建 harness/doc/):
+    // repoRoot 下只有根 NEEDS.md(内容拷自真仓 doc/NEEDS.md),无 doc/ 目录。
+    fs.copyFileSync(path.resolve(HERE, "..", "..", "doc", "NEEDS.md"), path.join(tmp, "NEEDS.md"));
+    const ctx = { dir, roundId: ROUND, modelFace: "real", fixturesDir: null, repoRoot: tmp };
+    benchScan(ctx);
+    const scan = JSON.parse(fs.readFileSync(path.join(dir, "d1-scan.json"), "utf8"));
+    assert.equal(scan.needs_file, undefined, "读到面=成功时不加 needs_file 键(工件顶层键不新增)");
+    assert.ok(scan.candidates.length > 0, "仓根 NEEDS.md 兑成候选宇宙");
+    for (const c of scan.candidates) assert.equal(c.source_channel, "needs");
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
 test("benchScan 面读不到(#584 判法):repoRoot 缺 NEEDS.md/_sources → 两面 channels status=missing+路径留痕,不静默 ok/0", () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "v2-bench-584-"));
   const dir = path.join(tmp, "rounds", ROUND);
   fs.mkdirSync(dir, { recursive: true });
   try {
-    const bare = path.join(tmp, "bare-repo"); fs.mkdirSync(bare, { recursive: true }); // 空 repoRoot:无 NEEDS.md 也无 backend/ipdb/_sources
+    const bare = path.join(tmp, "bare-repo"); fs.mkdirSync(bare, { recursive: true }); // 空 repoRoot:无 doc/NEEDS.md 也无根 NEEDS.md 也无 backend/ipdb/_sources
     const ctx = { dir, roundId: ROUND, modelFace: "real", fixturesDir: null, repoRoot: bare }; // repoRoot=测试缝(#584,同 steps.mjs #528 缝形)
     benchScan(ctx);
     const scan = JSON.parse(fs.readFileSync(path.join(dir, "d1-scan.json"), "utf8"));
-    assert.match(scan.needs_file, /^missing \(.+NEEDS\.md\)$/, "顶层 needs_file 留痕");
+    assert.equal(scan.needs_file, `missing (${path.join(bare, "doc", "NEEDS.md")})`, "顶层 needs_file 留痕(missing 仍报 doc/ 正式位置,不报根镜像路径)");
     assert.match(scan.sources_dir, /^missing \(.+backend.ipdb._sources\)$/, "顶层 sources_dir 留痕(缺目录可定位)");
     assert.equal(scan.channels.needs.status, "missing", "needs 渠道 status=missing(非 ok 假绿)");
     assert.equal(scan.channels.registry.status, "missing", "registry 渠道 status=missing(非 ok 假绿)");

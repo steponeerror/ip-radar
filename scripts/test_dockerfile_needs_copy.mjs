@@ -29,9 +29,10 @@ test(".dockerignore:没有任何模式能排除 NEEDS.md(排除=COPY 静默拷�
   const ig = path.join(ROOT, ".dockerignore");
   assert.ok(fs.existsSync(ig), ".dockerignore 缺席(现状应有)");
   // 简单通配:* = 任意段(不追 docker 的 ** / 字符类语义;评审点名的 *.md / NEEDS* / !* 三形全覆盖)
+  // 2026-12-08 文件搬进 doc/ 子目录后新增风险面:目录模式(单独一行 `doc` 会把整目录排除)也拦。
   const globToRe = (p) => new RegExp(`^${p.split("*").map((s) => s.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join(".*")}$`);
   const ignoring = fs.readFileSync(ig, "utf8").split("\n").map((l) => l.trim())
     .filter((l) => l && !l.startsWith("#") && !l.startsWith("!")) // "!"/"!*"/!x = 取反行,不排除
-    .filter((l) => globToRe(l).test("doc/NEEDS.md"));
-  assert.deepEqual(ignoring, [], `.dockerignore 这些模式会排除 NEEDS.md(COPY 拷不到且 build 不报错):${ignoring.join("、")}`);
+    .filter((l) => globToRe(l).test("doc/NEEDS.md") || globToRe(l).test("doc"));
+  assert.deepEqual(ignoring, [], `.dockerignore 这些模式会排除 NEEDS.md(整路径或目录模式,COPY 拷不到且 build 不报错):${ignoring.join("、")}`);
 });

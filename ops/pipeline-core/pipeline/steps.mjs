@@ -784,9 +784,13 @@ export function scanRegistryFace(repoRoot) {
 // + 渠道 status=missing,键与渠道 note 同串)。文件在场时 rows=缺口行(#208 T2 行锚+text 原文面)。
 export function scanNeedsFace(repoRoot) {
   const needsFile = path.join(repoRoot, "doc", "NEEDS.md"); // 2026-12-08 公开文档收进 doc/;evidence_ptr 逻辑编号 NEEDS.md:L<n> 不变
-  if (!fs.existsSync(needsFile)) return { rows: [], missing: `missing (${needsFile})` };
+  // RRSI 考题沙箱=仓根镜像,冻结面钉在 harness/NEEDS.md(bootstrap-rrsi.sh 落点 + adapter.py NEEDS_GATE_PATHS):
+  // 镜像里没有 doc/ 时读根那份。容器和开发检出的根下已无 NEEDS.md,兜底只在沙箱可达;
+  // harness 改落 doc/ 后删此兜底。读不到时 missing 仍报 doc/ 路径(那是正式位置)。
+  const file = fs.existsSync(needsFile) ? needsFile : path.join(repoRoot, "NEEDS.md");
+  if (!fs.existsSync(file)) return { rows: [], missing: `missing (${needsFile})` };
   const rows = [];
-  const lines = fs.readFileSync(needsFile, "utf8").split("\n");
+  const lines = fs.readFileSync(file, "utf8").split("\n");
   for (let i = 0; i < lines.length; i++) {
     const cells = lines[i].split("|").map((c) => c.trim());
     if (cells.length < 5 || !NEEDS_STATUS.includes(cells[3])) continue;
