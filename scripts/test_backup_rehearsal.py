@@ -16,6 +16,8 @@
 第 2 样(真查询)走真镜像,夹具造不出 70 源全绿的 registry——绿证据 =
 在真 .eval-prod-data 上实跑一次,输出贴 impl-report(票面要求)。
 """
+import hashlib
+import os
 import struct
 import subprocess
 import sys
@@ -59,6 +61,24 @@ def good_dir(tmp_path: Path) -> Path:
     _make_family(tmp_path, "alpha.csv.lmdb", epoch=7, keys=3, count=3)
     _make_family(tmp_path, "beta.txt.v6.lmdb", epoch=2, keys=1, count=1)
     return tmp_path
+
+
+def _make_strkeys_family(data_dir: Path, name: str, epoch: int, entries: int,
+                         count: int | None) -> Path:
+    """造一个非 IP 键库族(#981 B2):<name>.strkeys.lmdb.<epoch> 单库 env
+    (entries 个 37 字节摘要键,无 payloads 登记键)+ ptr + .count 旁证。"""
+    base = data_dir / name
+    env_dir = data_dir / f"{name}.{epoch}"
+    env = lmdb.open(str(env_dir), map_size=1 << 20, subdir=True)
+    with env.begin(write=True) as txn:
+        for i in range(entries):
+            k = hashlib.sha256(f"k{i}".encode()).digest() + b"\x00" + struct.pack(">I", 0)
+            txn.put(k, b'{"k":"k0","e":{}}')
+    env.close()
+    (data_dir / f"{name}.ptr").write_text(f"{epoch}\n")
+    if count is not None:
+        (data_dir / f"{name}.count").write_text(f"{count}\n")
+    return base
 
 
 def test_families_string_concat_layout(good_dir: Path):
@@ -108,3 +128,52 @@ def test_missing_data_dir_fails_fast(tmp_path: Path):
                        capture_output=True, text=True, timeout=60)
     assert r.returncode == 1
     assert "数据目录不存在" in r.stdout
+
+
+# ── strkeys 族(#981 B2)──
+
+
+def test_strkeys_family_count_mismatch_named_failure(tmp_path: Path):
+    """strkeys 族 entries ≠ .count:对账照常生效、具名失败(变异面:
+    families 漏标 strkeys 或对账跳过 strkeys 族,本条红)。"""
+    d1 = tmp_path / "mismatch"
+    d1.mkdir()
+    _make_strkeys_family(d1, "threatfox.csv.strkeys.lmdb",
+                         epoch=3, entries=2, count=3)
+    fams = br.families(d1)
+    assert len(fams) == 1 and fams[0]["strkeys"] is True
+    opened, fails = br.check_envs(d1)
+    assert len(fails) == 1 and "≠ env entries" in fails[0]
+    # 对得上的形态:零失败(单库无 payloads 登记键,逐键数 = 行数)
+    d2 = tmp_path / "match"
+    d2.mkdir()
+    _make_strkeys_family(d2, "threatfox.csv.strkeys.lmdb",
+                         epoch=3, entries=2, count=2)
+    _make_strkeys_family(d2, "urlhaus.csv.strkeys.lmdb",
+                         epoch=1, entries=4, count=4)
+    opened, fails = br.check_envs(d2)
+    assert fails == []
+    assert {f["base"].name: f["entries"] for f in opened} == {
+        "threatfox.csv.strkeys.lmdb": 2, "urlhaus.csv.strkeys.lmdb": 4}
+
+
+def test_strkeys_family_not_in_sampling_pool(tmp_path: Path, monkeypatch):
+    """strkeys 族不进 lookup 抽样池:只有 strkeys 族可抽时抽样池判空
+    (若实现漏排除,池非空 → 会报「抽样不足」而不是「抽样池空」,本条红)。
+    lookup_probe 会改进程 env,用 try/finally 原样还原。"""
+    _make_strkeys_family(tmp_path, "threatfox.csv.strkeys.lmdb",
+                         epoch=3, entries=2, count=2)
+    saved = {k: os.environ.get(k) for k in ("IP_RADAR_DATA_DIR",
+                                           "IP_RADAR_POOL_CHILD")}
+    sys_path = list(sys.path)
+    try:
+        fails = br.lookup_probe(tmp_path, samples=5, seed=1,
+                                opened=br.check_envs(tmp_path)[0])
+    finally:
+        sys.path[:] = sys_path
+        for k, v in saved.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+    assert any("抽样池空" in f for f in fails), fails
