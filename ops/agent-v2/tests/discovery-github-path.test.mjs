@@ -58,3 +58,26 @@ test("renderGitHubDir:目录数组逐行列表;单文件对象解 base64;形坏 
   assert.throws(() => DISC.renderGitHubDir("not json"), (e) => e.code === "io_error");
   assert.throws(() => DISC.renderGitHubDir(JSON.stringify({ name: "x" })), (e) => e.code === "io_error", "无 content 对象(content null 面)不伪装空读数");
 });
+
+test("jinaTargetError:目标站 403 警告行取码;正常 Jina 正文 null;非行首不误抓", () => {
+  // 403 正文从 dev/discover-search-diag/samples/sample-jina-target-403.body 抄入
+  // (2026-12-08 服务器出口实拍:cinsarmy.com/list,r.jina.ai 回 200 但目标站 403)。
+  const body403 = [
+    "Title: 403 Forbidden",
+    "",
+    "URL Source: https://cinsarmy.com/list",
+    "",
+    "Final URL: https://cinsarmy.com/list/",
+    "",
+    "Warning: Target URL returned error 403: Forbidden",
+    "",
+    "Markdown Content:",
+    "* * *",
+    "",
+    "nginx",
+  ].join("\n");
+  assert.equal(DISC.jinaTargetError(body403), 403);
+  assert.equal(DISC.jinaTargetError("Title: t\n\nURL Source: https://a/\n\nMarkdown Content:\n# 正文"), null, "正常正文 null");
+  assert.equal(DISC.jinaTargetError("正文里提到 Warning: Target URL returned error 403 但非行首"), null, "非行首不误抓(宁少算)");
+  assert.equal(DISC.jinaTargetError(""), null);
+});

@@ -79,6 +79,15 @@ export function renderGitHubDir(jsonText) {
   throw Object.assign(new Error("GitHub contents API 应答形状不识(非数组且无 content)"), { code: "io_error" });
 }
 
+// Jina 假成功哨(2026-12-08 实测裁定):r.jina.ai 对目标站的报错回 HTTP 200,把目标站
+// 状态码折进正文(`Warning: Target URL returned error <三位数>: …`),旧分支把这种记
+// 成 ok:true chars=N——目标站报错被当成读到了。纯函数:正文含该警告返回那个状态码,
+// 否则 null(宁少算:只有显式警告行才算目标站报错)。
+export function jinaTargetError(text) {
+  const m = String(text ?? "").match(/^Warning: Target URL returned error (\d{3})\b/m);
+  return m ? Number(m[1]) : null;
+}
+
 export function normalizeJinaRead(rawText, { maxChars = 4000 } = {}) {
   // Jina r 缺省文本面:元数据前缀行(Title:/URL Source:/Markdown Content:,空行分隔);
   // 无前缀(上游形变)则 title=null、整文为正文(宁少算不猜)。
@@ -347,6 +356,16 @@ export const discoveryMethods = {
             const cls = classifyWebStatus(res.status, text, "web_read");
             return this.finish(callId, "web_read",
               { ok: false, code: cls.code, reason: cls.reason, url: p.url, trace: { channel: "r.jina.ai", status: res.status } },
+              `web_read 失败信封:${cls.code}: ${cls.reason}`);
+          }
+          // Jina 假成功哨(2026-12-08):200 但目标站报错(状态码折在正文警告行里)
+          // = 读失败。分类口径:403/401 → channel_auth(目标站拒匿名中继),其余 →
+          // http_error;trace.status 记目标站码(Jina 自己的 200 不再遮它)。
+          const targetErr = jinaTargetError(text);
+          if (targetErr !== null) {
+            const cls = classifyWebStatus(targetErr, "", "web_read");
+            return this.finish(callId, "web_read",
+              { ok: false, code: cls.code, reason: cls.reason, url: p.url, trace: { channel: "r.jina.ai", status: targetErr } },
               `web_read 失败信封:${cls.code}: ${cls.reason}`);
           }
           const norm = normalizeJinaRead(text, { maxChars: p.max_chars ?? 4000 });
