@@ -91,7 +91,11 @@ export function githubDirectHeaders(gh, env = process.env) {
 //   的单文件正文)时体面决定:头 2KB 采样,\uFFFD 与控制字符(除 \t\r\n)占比 ≥5%
 //   判非文本(5% = 文本里偶发单个坏字节不会触线,而 gzip/图片解出的乱码远超此线;
 //   空串当文本——空文件不算二进制)。离线可测,消费面见 webRead().execute。
-const TEXT_CT_RE = /^text\/|json|xml|javascript|csv|markdown|yaml|toml/i;
+// 词尾加 \b(复审 P2-A,2026-12-08):OOXML 的标准类型
+// application/vnd.openxmlformats-officedocument.* 串里含 "xml" 三字母但它是 zip 容器,不加边界
+// 会放行成 UTF-8 乱码正文。(raw.githubusercontent.com 对 .xlsx 实测回
+// application/octet-stream,本来就被拒;这条是为把类型标「准」的站点留的。)
+const TEXT_CT_RE = /^text\/|json\b|xml\b|javascript\b|csv\b|markdown\b|yaml\b|toml\b/i;
 export function looksLikeText(contentType, body) {
   const ct = String(contentType ?? "").trim();
   if (ct) return TEXT_CT_RE.test(ct);
@@ -159,6 +163,10 @@ export function normalizeJinaRead(rawText, { maxChars = 4000 } = {}) {
   // 面该元数据行会漏入正文;同 URL Source 型,出现才吃)
   if (lines[i]?.startsWith("URL Source:")) i = skipBlank(i + 1);
   if (lines[i]?.startsWith("Published Time:")) i = skipBlank(i + 1);
+  // Final URL 行(复审 S-g,2026-12-08 真网实拍 ipverse.net):页面跳转时 Jina 在 URL Source
+  // 后多一行 `Final URL: <跳转后地址>`,不剥的话它和后面的 Markdown Content: 标记行都会
+  // 漏进正文。
+  if (lines[i]?.startsWith("Final URL:")) i = skipBlank(i + 1);
   if (lines[i]?.startsWith("Markdown Content:")) i += 1;
   const body = lines.slice(i).join("\n").trim();
   const content = body.slice(0, maxChars);
@@ -380,9 +388,11 @@ export const discoveryMethods = {
         // 提到 try 外——直读分支的四种失败(网络错/超时、raw 超 512 KiB too_large、
         // 重定向撞 SSRF、renderGitHubDir 形坏 io_error)原来全落 catch 里写死的
         // { channel: "r.jina.ai", status: 0 },后两种 HTTP 其实是 200;现在 catch 记
-        // 真实通道与最后一次 fetch 状态码(renderGitHubDir 抛错时即记 200)。
+        // 真实通道与最后一次 fetch 状态码(renderGitHubDir 抛错时即记 200;too_large
+        // 与重定向撞 SSRF 这两条是 safeFetch 自己抛的、不带状态码,仍记 0——复审 S-a)。
         let channel = "r.jina.ai";
         let lastStatus = 0;
+        let badTokNote = ""; // token 形状弃用注记(见 githubDirectHeaders);提到 try 外,catch 路径也带(复审 S-f)
         try {
           await guard(p.url); // 目标 url 先过 checkPrivateIp 面(SSRF 同 fetch_url 规;中继不当内网探针)
           // GitHub 直读通道(2026-12-08;选型注见 githubDirectTarget):token 调用时读
@@ -398,7 +408,7 @@ export const discoveryMethods = {
             // undici 对含 CR/LF 的值抛错把整段值回显进错误消息),只在进转录的文本行
             // 尾记形状不合法,不带值;structuredContent 不动。
             const tok = githubTokenOf(env);
-            const badTokNote = tok.present && !tok.usable ? ";gh_token=形状不合法未带" : "";
+            badTokNote = tok.present && !tok.usable ? ";gh_token=形状不合法未带" : "";
             const res = await fetchImpl(gh.fetchUrl, {
               method: "GET",
               headers,
@@ -473,7 +483,7 @@ export const discoveryMethods = {
           // 真实通道与最后一次状态码(P1-1:直读失败不再挂 r.jina.ai 名下)。
           const fail = envelope(e.code ?? "network", e.message);
           return this.finish(callId, "web_read", { ...fail, url: p.url, trace: { channel, status: lastStatus } },
-            `web_read 失败信封:${fail.code}: ${fail.reason}`);
+            `web_read 失败信封:${fail.code}: ${fail.reason}${badTokNote}`);
         }
       },
     };

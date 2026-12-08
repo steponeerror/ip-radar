@@ -240,6 +240,12 @@ test("classifyWebStatus:429/402/余额文案→quota 先判;401/403→channel_au
   assert.match(he.reason, /HTTP 500.*boom/, "状态面 reason 带体摘要");
 });
 
+test("classifyWebStatus:403 + 体含 rate limit → quota(api.github.com 次级限流,与 gh 面同判例);无该文案的 403 仍 channel_auth(复审 S-b)", () => {
+  const rl = ENV.classifyWebStatus(403, '{"message":"API rate limit exceeded for 1.2.3.4. (But here\'s the good news: Authenticated requests get a higher rate limit.)"}', "api.github.com");
+  assert.equal(rl.code, "quota");
+  assert.equal(ENV.classifyWebStatus(403, '{"message":"Forbidden"}', "api.github.com").code, "channel_auth");
+});
+
 test("classifyMcpSearchError:ENOENT/坏配置→channel_missing;超时词→transient;kinds quota/credential/network/config 词汇入判定;兕底 io_error", () => {
   assert.equal(ENV.classifyMcpSearchError({ code: "ENOENT" }).code, "channel_missing");
   assert.equal(ENV.classifyMcpSearchError("Failed to parse web-search.json").code, "channel_missing", "配置形坏=部署面");
@@ -268,6 +274,14 @@ test("normalizeJinaRead:元数据前缀族剥离(Title/URL Source/Published Time
   assert.equal(trunc.chars_n, 10);
   assert.equal(trunc.truncated, true);
   assert.equal(DISC.normalizeJinaRead("").content, "");
+});
+
+test("normalizeJinaRead:Final URL 行剥离(2026-12-08 真网实拍 ipverse.net,页面跳转时 Jina 在 URL Source 后多一行;不剥则它和 Markdown Content: 标记都漏进正文;复审 S-g)", () => {
+  const raw = ["Title: ipverse", "", "URL Source: https://ipverse.net/", "", "Final URL: https://github.com/ipverse/", "", "Markdown Content:", "![Image 1: @ipverse](https://avatars.githubusercontent.com/u/93426228?s=200&v=4)", "", "*   [Overview](https://github.com/ipverse)"].join("\n");
+  const r = DISC.normalizeJinaRead(raw);
+  assert.equal(r.title, "ipverse");
+  assert.ok(r.content.startsWith("![Image 1: @ipverse]"), r.content.slice(0, 80));
+  assert.ok(!r.content.includes("Final URL:") && !r.content.includes("Markdown Content:"), "两行标记都不进正文");
 });
 
 test("parseSerp:顶层数组与 {data:[…]} 两形;坏行跳过宁少算;num 本地截断+truncated;非 JSON/非数组 io_error", () => {

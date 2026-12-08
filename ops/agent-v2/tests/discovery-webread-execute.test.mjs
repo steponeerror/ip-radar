@@ -171,7 +171,7 @@ test("host 层:连续 3 次目标站 403(经 Jina 中继)后断路器仍闭,下�
     webRead() { return discoveryMethods.webRead.call(this, { fetchImpl, guard: async () => {}, env }); },
   });
   const breaker = mkBreaker({
-    file: path.join(dir, "breaker.json"), env: {}, round: "t",
+    file: path.join(dir, "breaker.json"), ledgerFile: path.join(dir, "ledger.md"), env: {}, round: "t", // ledgerFile 指临时件:红路径开断时不会写真台账(复审 P2-C)
     knobs: { threshold: 3, cooldownS: 21600 }, // 与生产缺省同值(BREAKER_COUNTED_CODES 三码计数)
   });
   const host = mkDiscoveryHost({ methods, breaker });
@@ -182,4 +182,42 @@ test("host 层:连续 3 次目标站 403(经 Jina 中继)后断路器仍闭,下�
   const next = await host.call("web_read", { url: "https://waf.example.com/page3" });
   assert.notEqual(next.structuredContent.code, "channel_open", "http_error 不计数,断路器仍闭");
   assert.equal(next.structuredContent.ok, false, "第 4 读照常执行(仍 403 信封)");
+});
+
+// ── 复审补钉(2026-12-08)──────────────────────────────────────────────
+test("looksLikeText:OOXML 类型(串里含 xml 但是 zip 容器)拒;真 xml 与 +json 仍过(复审 P2-A)", () => {
+  assert.equal(looksLikeText("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", ""), false, "xlsx");
+  assert.equal(looksLikeText("application/vnd.openxmlformats-officedocument.wordprocessingml.document", ""), false, "docx");
+  assert.equal(looksLikeText("application/rss+xml", "<rss/>"), true, "真 xml 仍过");
+  assert.equal(looksLikeText("application/vnd.github+json; charset=utf-8", "{}"), true, "+json 后缀类型仍过");
+});
+
+test("胶水⑨:Jina 分支带了合法 token 也不带 authorization(红线:token 只发 api.github.com;复审 S-c)", async () => {
+  const jinaBody = "Title: t\n\nURL Source: https://ipverse.net/\n\nMarkdown Content:\nbody";
+  const d = mkDriver({ env: { GH_TOKEN: "ghp_tok" }, fetchImpl: fetchOk(200, jinaBody) });
+  const sc = await d.run({ url: "https://ipverse.net/" });
+  assert.ok(sc.ok, sc.reason);
+  assert.ok(d.calls[0].url.startsWith("https://r.jina.ai/https://ipverse.net/"), d.calls[0].url);
+  assert.equal(d.calls[0].opts.headers?.authorization, undefined, "Jina 分支不带 token(Jina 请求本来就不设 headers)");
+  assert.ok(!JSON.stringify(d.calls).includes("ghp_tok"), "整个请求参数里没有 token 值");
+  assert.ok(!JSON.stringify(sc).includes("ghp_tok") && !d.finishes[0].contentText.includes("ghp_tok"), "结果与转录里没有 token 值");
+});
+
+test("胶水⑩:dir 形 URL 指向单个二进制文件(contents API 的 base64 正文,无 ct)→ io_error 非文本内容(复审 S-b)", async () => {
+  const bin = Buffer.from([0x1f, 0x8b, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff, 0xfe, 0xfd, 0x01, 0x02]).toString("base64");
+  const json = JSON.stringify({ type: "file", encoding: "base64", size: 13, content: bin });
+  const d = mkDriver({ fetchImpl: fetchOk(200, json, { "content-type": "application/json" }) });
+  const sc = await d.run({ url: "https://github.com/o/r/tree/main/x.bin" });
+  assert.equal(sc.ok, false);
+  assert.equal(sc.code, "io_error");
+  assert.match(sc.reason, /非文本内容/);
+  assert.deepEqual(sc.trace, { channel: "api.github.com", status: 200 });
+});
+
+test("胶水⑪:token 含换行且直读抛网络错 → catch 路径的转录行也带形状弃用注记,不带值(复审 S-f)", async () => {
+  const d = mkDriver({ env: { GH_TOKEN: "abc\ndef" }, fetchImpl: () => { throw Object.assign(new Error("网络失败:ECONNRESET"), { code: "network" }); } });
+  const sc = await d.run({ url: "https://github.com/o/r" });
+  assert.equal(sc.ok, false);
+  assert.ok(d.finishes[0].contentText.includes(";gh_token=形状不合法未带"), "catch 路径也带注记");
+  assert.ok(!d.finishes[0].contentText.includes("abc"), "值不落转录");
 });

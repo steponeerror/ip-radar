@@ -8,7 +8,7 @@
 // 双向对拍机检=ops/agent-v2/tests/spawn-contract.test.mjs(原 selftest-contract 规矩的承接)。
 // ── spawn 契约 env 表(本表 = spawn 契约 env 面唯一详述点;P2 Python 桥/P5 runbook 从此读)──
 // phase:import-time=模块装载期读一次(spawn 时注入即冻结,进程内改无效);call-time=调用期逐次读。
-// 双向对拍钉死(agent-v2/tests/spawn-contract.test.mjs):表内每项真被读(GH_TOKEN 豁免——gh CLI 自读);每个
+// 双向对拍钉死(agent-v2/tests/spawn-contract.test.mjs):表内每项真被读(GH_TOKEN 豁免——gh CLI 自读,discovery.mjs web_read 的 GitHub 直读也读,见测试的 codeReads 盲区表);每个
 // OPS_*|ZAI_*|DOCS_ROOT|PRECEDENTS_DIR|LEDGER_FILE 读取 ∈ 表。PI_BIN/RUN_PI_RAW_OUT 是已退役
 // 死引擎的 selftest fixture 面(2026-10-20 T3 删尽,名在活代码已不存在);禁入表断言保留
 // 作防复活绊线。
