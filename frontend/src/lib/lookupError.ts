@@ -19,6 +19,9 @@ const CODE_KEYS: Record<string, string> = {
   validation_error: "lookup.error.validation_error",
   bad_request: "lookup.error.bad_request",
   invalid_ip: "lookup.error.invalid_ip",
+  // #678 切法一(契约 §3):单键查询认不出来的键的新码;信封 message 带原串,
+  // 不进 REDUNDANT_DETAIL(与 invalid_ip 同理,保留次要行)。
+  invalid_key: "lookup.error.invalid_key",
 };
 
 // 这些码的信封 message 与主行文案语义重复(如 "rate limit exceeded" /

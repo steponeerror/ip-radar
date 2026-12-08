@@ -1,4 +1,6 @@
 import { describe, it, expect } from "vitest";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { errorToBanner, outcomeToBanner } from "../lib/lookupError";
 import type { ApiError } from "../api";
 
@@ -44,6 +46,15 @@ describe("errorToBanner (U1 错误映射)", () => {
       "lookup.queryFailed",
     );
     expect(b).toEqual({ key: "lookup.error.invalid_ip", detail: "not a valid IP: 999.1.1.1" });
+  });
+
+  // #678 切法一(契约 §3):单键查询认不出来的键;message 带原串,保留次要行
+  it("400 invalid_key → invalid_key 键,保留含原串的 message 作次要行", () => {
+    const b = errorToBanner(
+      apiErr({ message: "unrecognized key: ???", status: 400, code: "invalid_key" }),
+      "lookup.queryFailed",
+    );
+    expect(b).toEqual({ key: "lookup.error.invalid_key", detail: "unrecognized key: ???" });
   });
 
   it("未映射码(warming)与裸 Error → fallback 键 + message 次要行", () => {
@@ -94,5 +105,19 @@ describe("outcomeToBanner (流式 done.error 映射)", () => {
 
   it("error 为空 → null", () => {
     expect(outcomeToBanner({ error: null, error_code: null }, "lookup.queryFailed")).toBeNull();
+  });
+});
+
+// #678 F1b:invalid_key 两份 locale 句子钉死(文案来自任务书原文;
+// parity.test 只比键集,不比句子内容)
+describe("lookup.error.invalid_key locale 句子(#678 F1b)", () => {
+  const readLocale = (name: string): Record<string, string> =>
+    JSON.parse(readFileSync(join(import.meta.dirname, "../i18n/locales", name), "utf8"));
+
+  it("en/zh 句子与任务书逐字一致", () => {
+    expect(readLocale("en.json")["lookup.error.invalid_key"])
+      .toBe("Unrecognized key: not an IP address, domain, URL or file hash");
+    expect(readLocale("zh-CN.json")["lookup.error.invalid_key"])
+      .toBe("认不出这个键：不是 IP、域名、URL 或文件哈希");
   });
 });

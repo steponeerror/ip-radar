@@ -1,7 +1,9 @@
 import { useState, useMemo, Fragment } from "react";
 import { CircleHelp } from "lucide-react";
 import { apiFetch, isUnauthorized, isObservableResult,
-  type ObservableResult, type ResultEvidence, type RowResult } from "../api";
+  type ResultEvidence, type RowResult } from "../api";
+import { ObservableDetailPanel } from "./ObservableDetailPanel";
+import { KEY_TYPE_LABEL_KEYS } from "./keyTypes";
 import {
   confTextColor, VERDICT_STYLE, VERDICT_RANK, verdictLabelKey,
   normType, classLabel, threatSummary, SCORE_SEMANTICS,
@@ -27,6 +29,9 @@ interface ResultTableProps {
   placeholderIps?: string[];
   // 流进行中(true):表格容器 aria-busy;筛选/排序激活时占位行退到已回来行的后面。
   streaming?: boolean;
+  // #678 切法一 F1b:点相关键 = 把该键填进输入框并发起查询(现有查询流程,
+  // LookupView 接线;缺省时相关键行只展示不可点)。
+  onRelatedKeyQuery?: (key: string) => void;
 }
 
 // 行渲染的内部形状:null 占位展开成带输入序号的占位行(排序/筛选只作用于真实行,
@@ -40,13 +45,6 @@ type SortKey = "ip" | "asn" | "country" | "city" | "as_name" | "verdict" | "thre
 // #678 切法一 F1a:非 IP 行的「类型」列(col.key === "type",不可排序,不进 SortKey)。
 type ColDef = { key: SortKey; label: string; className?: string }
   | { key: "type"; label: string; className?: string };
-
-// key_type → i18n 键(契约 §1:key.type ∈ domain|url|hash)。
-const KEY_TYPE_LABEL_KEYS: Record<ObservableResult["key_type"], string> = {
-  domain: "keyType.domain",
-  url: "keyType.url",
-  hash: "keyType.hash",
-};
 
 // 基础设施类标签 (anonymizing infra): neutral, not malicious.
 const INFRA_TYPES = new Set(["tor", "proxy", "vpn", "hosting", "scanner_hosting"]);
@@ -321,6 +319,49 @@ async function exportStix(ip: string): Promise<{ ok: true } | { ok: false; statu
   }
 }
 
+// #678 F1b(契约 §4):非 IP 行的 STIX 导出走统一端点 GET /api/stix?q=<键>
+// (B4 实现的同一入口);文件名清洗见 stixKeyFilename(修批 P2-2)。
+// 失败路径与 IP 行共用同一个提示条(调用方 setStixFailed)。
+// 修批 P2-2:文件名不用整键——URL 键最长 2048 字符,超 255 字节被浏览器截断,
+// `?` 在 Windows 下载时被改写。清洗:非 [A-Za-z0-9._-] 换 -、连续 - 合并、
+// 截前 64 字,再接规范键的 8 位十六进制散列——截断后的尾哈希保区分度,
+// 不同键不会同名互相覆盖。
+// 修批追加:#985 追加小修。尾码不用 crypto.subtle(SHA-256)——crypto.subtle
+// 只在安全上下文(HTTPS 或 localhost)存在,本项目支持局域网 http 自托管
+// (同文件 copyText 就为此做过降级),http://192.168.x.x 下 crypto.subtle
+// 是 undefined,await 会抛 TypeError,非 IP 行导出永远失败。改用纯 JS 同步
+// FNV-1a 32 位:尾码只为区分截断后同名的前 64 个字符,不需要密码学强度。
+function stixKeyFilename(key: string): string {
+  const slug = key
+    .replaceAll(/[^A-Za-z0-9._-]/g, "-")
+    .replaceAll(/-{2,}/g, "-")
+    .slice(0, 64);
+  let hash = 0x811c9dc5;   // FNV-1a 32 位偏移基
+  for (let i = 0; i < key.length; i++) {
+    hash ^= key.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193) >>> 0;   // FNV 质数,无符号乘
+  }
+  return `stix-${slug}-${hash.toString(16).padStart(8, "0")}`;
+}
+async function exportStixKey(key: string): Promise<{ ok: true } | { ok: false; status?: number }> {
+  try {
+    const res = await apiFetch(`/api/stix?q=${encodeURIComponent(key)}`);
+    if (!res.ok) return { ok: false, status: res.status };
+    const url = URL.createObjectURL(await res.blob());
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${stixKeyFilename(key)}.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    return { ok: true };
+  } catch (err) {
+    console.warn("STIX export failed", err);
+    return { ok: false };
+  }
+}
+
 // #678 F1a:混合批汇总按 RowResult 计 —— 分类/置信面对两种行同构,ISP/保留地址
 // 两个旗标只有 IP 行有(非 IP 行不计入)。
 export function SummaryBar({ results }: { results: RowResult[] }) {
@@ -589,7 +630,7 @@ function activateOnKey(e: React.KeyboardEvent, activate: () => void): void {
   }
 }
 
-export function ResultTable({ results, placeholderIps, streaming }: ResultTableProps) {
+export function ResultTable({ results, placeholderIps, streaming, onRelatedKeyQuery }: ResultTableProps) {
   const { t } = useI18n();
   const [sortKey, setSortKey] = useState<SortKey | null>(null);
   const [sortAsc, setSortAsc] = useState(true);
@@ -760,14 +801,17 @@ export function ResultTable({ results, placeholderIps, streaming }: ResultTableP
   // #846 M1:置于 memo 之后定义(闭包读 real;React Compiler 对先定义后
   // memo 的引用保不了 manual memoization,lint 既往同律)
   const dismissStixFailed = () => setStixFailed(null);
-  // #678 切法一 F1a:非 IP 行的 STIX 导出在 F1b 接 GET /api/stix?q=;
-  // 本票非 IP 单行时按钮禁用(不调老 IP 端点)。
-  const singleObservable = real.length === 1 && isObservableResult(real[0]);
-  const handleExportStix = async () => {
-    const first = real[0];
-    if (!first || isObservableResult(first)) return;
-    const r = await exportStix(first.ip);
+  // #678 F1b:导出当前行的 STIX——非 IP 行走 GET /api/stix?q=<键>(契约 §4),
+  // IP 行继续调老端点;顶栏按钮导首行,详情面板按钮导所在行(同一下口)。
+  const exportRowStix = async (row: RowResult) => {
+    const r = isObservableResult(row)
+      ? await exportStixKey(row.key)
+      : await exportStix(row.ip);
     setStixFailed(r.ok ? null : { status: r.status });
+  };
+  const handleExportStix = () => {
+    const first = real[0];
+    if (first) void exportRowStix(first);
   };
   const cols: ColDef[] = [
     // #844+#853 修批 P1-1:冻结类全带 sm:(<640px 不冻结 = master 行为);
@@ -836,10 +880,10 @@ export function ResultTable({ results, placeholderIps, streaming }: ResultTableP
             {allDisagreementsExpanded ? t("resultTable.collapseAll") : t("resultTable.expandAll")}
           </button>
           <button
-            onClick={() => void handleExportStix()}
-            disabled={real.length !== 1 || singleObservable}
+            onClick={handleExportStix}
+            disabled={real.length !== 1}
             className="rounded-md bg-zinc-800 px-2.5 py-1.5 text-xs text-muted-foreground hover:text-zinc-300 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
-            title={real.length !== 1 || singleObservable ? t("resultTable.stixDisabledTitle") : t("resultTable.stixTitle")}
+            title={real.length !== 1 ? t("resultTable.stixDisabledTitle") : t("resultTable.stixTitle")}
           >
             {t("resultTable.exportStix")}
           </button>
@@ -979,7 +1023,9 @@ export function ResultTable({ results, placeholderIps, streaming }: ResultTableP
                       // 不用 CSS truncate 的尾部省略;title = 用户原串完整回看
                       // (证据不灭失)。max = 32 字:md5 全长、sha256 头 16+尾 15。
                       <td className="px-3 py-2 font-semibold text-zinc-100 sm:sticky sm:left-0 sm:bg-zinc-950 sm:border-r sm:border-zinc-800 sm:group-hover:bg-zinc-900 sm:group-focus-visible:outline-2 sm:group-focus-visible:-outline-offset-2 sm:group-focus-visible:outline-ring">
-                        <span title={r.raw} className="inline-block max-w-[16rem] align-middle">{truncateMiddle(r.key, 32)}</span>
+                        {/* F1b:whitespace-nowrap 钉住首列不换行(评审 F1a:目视验收
+                            truncateMiddle + max-w 是否会折行;键里无空格,双保险) */}
+                        <span title={r.raw} className="inline-block max-w-[16rem] whitespace-nowrap align-middle">{truncateMiddle(r.key, 32)}</span>
                       </td>
                     ) : (
                       <td className={`px-3 py-2 font-semibold sm:sticky sm:left-0 sm:bg-zinc-950 sm:border-r sm:border-zinc-800 sm:group-hover:bg-zinc-900 sm:group-focus-visible:outline-2 sm:group-focus-visible:-outline-offset-2 sm:group-focus-visible:outline-ring ${r.is_reserved ? "text-muted-foreground" : "text-zinc-100"}`}>{r.ip}</td>
@@ -1070,9 +1116,13 @@ export function ResultTable({ results, placeholderIps, streaming }: ResultTableP
                     <tr className="fade-in">
                       <td colSpan={colCount} className="px-5 py-3 bg-zinc-900/60 border-b border-zinc-800/40">
                         {obs ? (
-                          // #678 F1a:非 IP 行展开最小占位 —— 详情/解析记录/相关键
-                          // 与 STIX 导出按钮在 F1b
-                          <div className="text-xs text-muted-foreground">{t("resultTable.observableDetailPending")}</div>
+                          // #678 F1b:非 IP 行详情面板(键信息 + 情报证据 + 解析记录
+                          // 空态 + 相关键;STIX 导出按钮在面板顶部,导的是本行)
+                          <ObservableDetailPanel
+                            r={r}
+                            onExportStix={() => { void exportRowStix(r); }}
+                            onRelatedKeyQuery={onRelatedKeyQuery}
+                          />
                         ) : r.is_reserved ? (
                           <div className="text-xs text-muted-foreground">{t("reserved.notice")}</div>
                         ) : (

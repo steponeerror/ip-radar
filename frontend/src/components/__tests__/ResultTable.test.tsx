@@ -4,7 +4,8 @@ import userEvent from "@testing-library/user-event";
 import { renderWithI18n } from "../../test/i18nTestUtils";
 import { ensureOpenCC } from "../../i18n/opencc";
 import { ResultTable } from "../ResultTable";
-import type { ClassificationAssessment, LookupResult, ObservableResult } from "../../api";
+import { resetLookupKeyCache } from "../lookupKeyCache";
+import type { ClassificationAssessment, LookupKeyResponse, LookupResult, ObservableResult } from "../../api";
 
 const mf = <T,>(value: T, confidence = 95) => ({
   value, confidence, algorithm: "cascade" as const,
@@ -1002,12 +1003,49 @@ const ipA: LookupResult = {
 };
 const ipB: LookupResult = { ...ipA, ip: "1.1.1.1" };
 
+// #678 F1b:详情面板展开时 lookupKey(GET /api/lookup?q=,契约 §3)与
+// 非 IP 行 STIX 导出(GET /api/stix?q=,契约 §4)都走 global fetch;
+// 按 URL 前缀分流的桩(lookupKey 恒回 resolver.configured=false + related)。
+const routeFetch = (related: LookupKeyResponse["related"], lookupOk = true) => {
+  const fetchMock = vi.fn((input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.startsWith("/api/lookup?q=")) {
+      // 修批 P2-1:lookupOk=false 模拟单键查询 500(失败态用例);
+      // requestJson 非 2xx 会读响应体再抛(throwApiError),json 要能给。
+      if (!lookupOk) {
+        return Promise.resolve({
+          ok: false,
+          status: 500,
+          json: async () => ({ error: { code: "internal", message: "boom" } }),
+        });
+      }
+      return Promise.resolve({
+        ok: true,
+        json: async () => ({
+          key: { type: "domain", value: "evil.com", raw: "EVIL.com." },
+          result: { key: "evil.com", key_type: "domain", raw: "EVIL.com.", classifications: {}, attributes: {}, threat: {}, error: null },
+          related,
+          resolver: { configured: false, reachable: null },
+        }),
+      });
+    }
+    return Promise.resolve({ ok: true, blob: async () => new Blob(["{}"], { type: "application/json" }) });
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  return fetchMock;
+};
+
 describe("ResultTable mixed batch (#678 切法一 F1a)", () => {
+  // 修批 P2-1:面板的模块级查询缓存跨用例泄漏,每个用例先清(真实页面语义:
+  // 缓存只在一个页面生命周期内有效)。
+  beforeEach(() => resetLookupKeyCache());
   it("混合批:多出「类型」列;非 IP 行显规范键、title 是原串、IP 专属列留空", () => {
     renderWithI18n(<ResultTable results={[ipA, ipB, obsDomain, obsUrl, obsHash]} />);
     expect(screen.getByRole("columnheader", { name: "Type" })).toBeInTheDocument();
     const row = screen.getByText("evil.com").closest("tr")!;
     expect(within(row).getByTitle("EVIL.com.")).toBeInTheDocument();   // 原串走 title
+    // F1b:首列单元格不换行(评审 F1a 目视项的 DOM 断言)
+    expect(within(row).getByText("evil.com")).toHaveClass("whitespace-nowrap");
     expect(within(row).getByText("Domain")).toBeInTheDocument();       // 行首类型
     // IP 专属列(ASN/国家/城市/运营方/网段)留空(-)
     expect(within(row).getAllByText("-").length).toBeGreaterThanOrEqual(4);
@@ -1027,20 +1065,222 @@ describe("ResultTable mixed batch (#678 切法一 F1a)", () => {
     expect(screen.queryByRole("columnheader", { name: "Type" })).not.toBeInTheDocument();
   });
 
-  it("非 IP 行展开:最小占位文案(详情面板在 F1b)", async () => {
-    renderWithI18n(<ResultTable results={[obsDomain]} />);
+  it("非 IP 行展开:详情面板(键信息 + 情报证据 + 解析记录空态,F1b)", async () => {
+    // 修批 P2-5:断言确实向 /api/lookup?q=<规范键> 发了请求(分得清「返回空」与「没发」)
+    const fetchMock = routeFetch([]);
+    vi.stubGlobal("fetch", fetchMock);
+    renderWithI18n(<ResultTable results={[obsDomainWithEvidence]} />);
     fireEvent.click(screen.getByText("evil.com"));
-    expect(await screen.findByText(
-      "The details panel for this kind of key is still being built — see the evidence columns for now.",
-    )).toBeInTheDocument();
+    // 证据段:分类行(类别标签 + 判定 + 置信度)与逐源行(源名)都在面板内
+    const panel = (await screen.findByText("Intel evidence")).closest("tr")!;
+    expect(within(panel).getByText("Blacklist")).toBeInTheDocument();
+    expect(within(panel).getAllByText("Malicious").length).toBeGreaterThanOrEqual(1);   // 判定芯片 + 逐源判定
+    expect(within(panel).getByText("spamhaus")).toBeInTheDocument();
+    // 顶部:类型 + 规范键(title=原串)+ 原串行(raw ≠ 规范键才显)
+    expect(within(panel).getByTitle("EVIL.com.")).toBeInTheDocument();
+    expect(within(panel).getByText("Original input")).toBeInTheDocument();
+    // 解析记录空态(切法一 resolver.configured 恒 false)
+    expect(within(panel).getByText("Resolver not configured")).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledWith(
+      expect.stringContaining("/api/lookup?q=evil.com"),
+      expect.anything(),
+    );
+    vi.unstubAllGlobals();
   });
 
-  it("非 IP 单行:STIX 导出按钮禁用(不调老 IP 端点,F1b 接 /api/stix?q=)", () => {
+  it("零证据非 IP 行展开:空态一句,不含「干净」语义(无证据≠清白)", async () => {
+    vi.stubGlobal("fetch", routeFetch([]));
+    const en = renderWithI18n(<ResultTable results={[obsDomain]} />);
+    fireEvent.click(screen.getByText("evil.com"));
+    const empty = await screen.findByText("No evidence for this key in the local intel sources yet.");
+    expect(empty.textContent).not.toMatch(/clean|no threats|benign/i);
+    en.unmount();
+    const zh = renderWithI18n(<ResultTable results={[obsDomain]} />, { locale: "zh-CN" });
+    fireEvent.click(screen.getByText("evil.com"));
+    expect(await screen.findByText("本地情报源里目前没有这个键的证据")).toBeInTheDocument();
+    zh.unmount();
+    vi.unstubAllGlobals();
+  });
+
+  it("相关键:subdomain-of 渲染一行,点击触发 onRelatedKeyQuery(F1b)", async () => {
+    const onRelated = vi.fn();
+    vi.stubGlobal("fetch", routeFetch([
+      { type: "domain", value: "example.com", relation: "subdomain-of", first_seen: null, last_seen: null, observations: null, trigger: null },
+    ]));
+    renderWithI18n(<ResultTable results={[obsDomain]} onRelatedKeyQuery={onRelated} />);
+    fireEvent.click(screen.getByText("evil.com"));
+    expect(await screen.findByText("Related keys")).toBeInTheDocument();
+    expect(screen.getByText("Registered domain")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "example.com" }));
+    expect(onRelated).toHaveBeenCalledWith("example.com");
+    vi.unstubAllGlobals();
+  });
+
+  it("related 为空:相关键段不在 DOM", async () => {
+    vi.stubGlobal("fetch", routeFetch([]));
+    renderWithI18n(<ResultTable results={[obsDomain]} />);
+    fireEvent.click(screen.getByText("evil.com"));
+    await screen.findByText("Intel evidence");
+    expect(screen.queryByText("Related keys")).not.toBeInTheDocument();
+    vi.unstubAllGlobals();
+  });
+
+  it("非 IP 单行:顶栏 STIX 导出可用,走 /api/stix?q=<键>(契约 §4)", async () => {
+    const fetchMock = routeFetch([]);
+    const downloads: string[] = [];
+    const clickSpy = vi
+      .spyOn(HTMLAnchorElement.prototype, "click")
+      .mockImplementation(function (this: HTMLAnchorElement) { downloads.push(this.download); });
+    const urlCreateSpy = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:stix-mock");
+    const urlRevokeSpy = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
     renderWithI18n(<ResultTable results={[obsDomain]} />);
     const btn = screen.getByRole("button", { name: /Export STIX/i });
-    expect(btn).toBeDisabled();
-    expect(btn).toHaveAccessibleName(/Export STIX/i);
-    expect(btn.getAttribute("title")).toBe("STIX export works on single-IP lookups");
+    expect(btn).toBeEnabled();   // F1a 时禁用,F1b 接上统一端点后放开
+    fireEvent.click(btn);
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(
+      "/api/stix?q=evil.com",
+      { headers: { "x-ipradar-client": "web" } },
+    ));
+    await waitFor(() => expect(downloads).toEqual(["stix-evil.com-fcde8088.json"]));
+    expect(urlRevokeSpy).toHaveBeenCalledWith("blob:stix-mock");
+    clickSpy.mockRestore();
+    urlCreateSpy.mockRestore();
+    urlRevokeSpy.mockRestore();
+    vi.unstubAllGlobals();
+  });
+
+  it("非 IP STIX 文件名:非安全字符换 - 连续 - 合并接 8 位摘要,查询参数照 encodeURIComponent(修批 P2-2)", async () => {
+    const fetchMock = routeFetch([]);
+    const downloads: string[] = [];
+    const clickSpy = vi
+      .spyOn(HTMLAnchorElement.prototype, "click")
+      .mockImplementation(function (this: HTMLAnchorElement) { downloads.push(this.download); });
+    vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:stix-mock");
+    vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+    renderWithI18n(<ResultTable results={[obsUrl]} />);
+    fireEvent.click(screen.getByRole("button", { name: /Export STIX/i }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(
+      "/api/stix?q=http%3A%2F%2Fcdn.example.net%2Fa.js",
+      expect.anything(),
+    ));
+    await waitFor(() => expect(downloads).toEqual(["stix-http-cdn.example.net-a.js-281a9940.json"]));
+    clickSpy.mockRestore();
+    vi.unstubAllGlobals();
+  });
+
+  it("非 IP STIX 文件名:http 环境(crypto.subtle 不存在)导出仍成功(修批追加:#985)", async () => {
+    const fetchMock = routeFetch([]);
+    const downloads: string[] = [];
+    const clickSpy = vi
+      .spyOn(HTMLAnchorElement.prototype, "click")
+      .mockImplementation(function (this: HTMLAnchorElement) { downloads.push(this.download); });
+    vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:stix-mock");
+    vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+    // 模拟局域网 http 自托管(非安全上下文):crypto.subtle 为 undefined
+    const subtle = Object.getOwnPropertyDescriptor(globalThis.crypto, "subtle");
+    Object.defineProperty(globalThis.crypto, "subtle", { value: undefined, configurable: true });
+    try {
+      renderWithI18n(<ResultTable results={[obsUrl]} />);
+      fireEvent.click(screen.getByRole("button", { name: /Export STIX/i }));
+      await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(
+        "/api/stix?q=http%3A%2F%2Fcdn.example.net%2Fa.js",
+        expect.anything(),
+      ));
+      await waitFor(() => expect(downloads).toEqual(["stix-http-cdn.example.net-a.js-281a9940.json"]));
+    } finally {
+      if (subtle) Object.defineProperty(globalThis.crypto, "subtle", subtle);
+      clickSpy.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("非 IP STIX 文件名:尾码区分截断后同名——只差第 65 位之后字符的两个键文件名不同(修批追加:#985 变异哨兵)", async () => {
+    const fetchMock = routeFetch([]);
+    // 两个键只差第 101 个字符:截断线(slug 前 64 字,清洗后 “://”→“-” 前移 2 位)之后,
+    // slug 完全相同,文件名只能靠尾哈希区分
+    const keyA = `https://example.com/${"p".repeat(300)}`;
+    const keyB = keyA.slice(0, 100) + "b" + keyA.slice(101);
+    const downloads: string[] = [];
+    const clickSpy = vi
+      .spyOn(HTMLAnchorElement.prototype, "click")
+      .mockImplementation(function (this: HTMLAnchorElement) { downloads.push(this.download); });
+    const urlCreateSpy = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:stix-mock");
+    const urlRevokeSpy = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+    const mkRow = (key: string): ObservableResult => ({
+      key,
+      key_type: "url",
+      raw: "(长 URL)",
+      classifications: {},
+      error: null,
+    });
+    const first = renderWithI18n(<ResultTable results={[mkRow(keyA)]} />);
+    fireEvent.click(screen.getByRole("button", { name: /Export STIX/i }));
+    await waitFor(() => expect(downloads.length).toBe(1));
+    first.unmount();
+    renderWithI18n(<ResultTable results={[mkRow(keyB)]} />);
+    fireEvent.click(screen.getByRole("button", { name: /Export STIX/i }));
+    await waitFor(() => expect(downloads.length).toBe(2));
+    expect(downloads[0]).not.toBe(downloads[1]);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    clickSpy.mockRestore();
+    urlCreateSpy.mockRestore();
+    urlRevokeSpy.mockRestore();
+    vi.unstubAllGlobals();
+  });
+
+  it("非 IP STIX 文件名:300 字符 URL 键 → 文件名 < 100 字符且不含 / : ? #(修批 P2-2)", async () => {
+    const longUrl: ObservableResult = {
+      key: `https://cdn.example.net/${"p".repeat(276)}`,   // 300 字符
+      key_type: "url",
+      raw: "(长 URL)",
+      classifications: {},
+      error: null,
+    };
+    const fetchMock = routeFetch([]);
+    const downloads: string[] = [];
+    const clickSpy = vi
+      .spyOn(HTMLAnchorElement.prototype, "click")
+      .mockImplementation(function (this: HTMLAnchorElement) { downloads.push(this.download); });
+    vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:stix-mock");
+    vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+    renderWithI18n(<ResultTable results={[longUrl]} />);
+    fireEvent.click(screen.getByRole("button", { name: /Export STIX/i }));
+    await waitFor(() => expect(downloads.length).toBe(1));
+    const name = downloads[0]!;
+    expect(name.length).toBeLessThan(100);
+    expect(name).not.toMatch(/[:/?#]/);
+    expect(name).toMatch(/^stix-.*\.json$/);
+    expect(fetchMock).toHaveBeenCalledWith(`/api/stix?q=${encodeURIComponent(longUrl.key)}`, expect.anything());
+    clickSpy.mockRestore();
+    vi.unstubAllGlobals();
+  });
+
+  it("相关键查询失败:出「暂时取不到」一行,证据段照常(修批 P2-1)", async () => {
+    const fetchMock = routeFetch([], false);
+    vi.stubGlobal("fetch", fetchMock);
+    renderWithI18n(<ResultTable results={[obsDomainWithEvidence]} />);
+    fireEvent.click(screen.getByText("evil.com"));
+    expect(await screen.findByText("Related keys could not be loaded right now.")).toBeInTheDocument();
+    // 证据段照常(行自带数据,不因查询失败消失)
+    const panel = (await screen.findByText("Intel evidence")).closest("tr")!;
+    expect(within(panel).getByText("Blacklist")).toBeInTheDocument();
+    // 确实发过请求(分得清「失败」与「没发」)
+    expect(fetchMock).toHaveBeenCalledWith(
+      expect.stringContaining("/api/lookup?q=evil.com"),
+      expect.anything(),
+    );
+    vi.unstubAllGlobals();
+  });
+
+  it("没有 onRelatedKeyQuery:相关键是纯文本不是按钮(修批 P2-4)", async () => {
+    vi.stubGlobal("fetch", routeFetch([
+      { type: "domain", value: "example.com", relation: "subdomain-of", first_seen: null, last_seen: null, observations: null, trigger: null },
+    ]));
+    renderWithI18n(<ResultTable results={[obsDomain]} />);
+    fireEvent.click(screen.getByText("evil.com"));
+    expect(await screen.findByText("example.com")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "example.com" })).not.toBeInTheDocument();
+    vi.unstubAllGlobals();
   });
 
   it("非 IP 行带证据:判定/标签列照常显示(不只空 classifications 夹具)", () => {

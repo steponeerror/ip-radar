@@ -1,4 +1,6 @@
-import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";import { IpInput } from "./components/IpInput";
+import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { flushSync } from "react-dom";
+import { IpInput } from "./components/IpInput";
 import { FileUpload } from "./components/FileUpload";
 import { ResultTable } from "./components/ResultTable";
 import { ExportCsv } from "./components/ExportCsv";
@@ -242,6 +244,21 @@ function LookupViewInner() {
     );
   };
 
+  // #678 F1b:点相关键 = 键填回输入框 + 走现有查询流程(与 ?ip= 深链同一
+  // 入口 handleQuery;输入框直写沿用 #845 pasteSample 的 #ips 直写法——textarea
+  // 非受控)。修批 P2-3:文件 tab 下 #ips 不在 DOM,先同步切回文本 tab
+  // (flushSync 保证重挂载完成后再回填),输入框与结果对得上;
+  // 「替换 vs 新标签页」主会话裁定保持替换(任务书原文)。
+  const handleRelatedKey = (key: string) => {
+    if (tab !== "text") flushSync(() => setTab("text"));
+    const el = document.getElementById("ips") as HTMLTextAreaElement | null;
+    if (el) {
+      el.value = key;
+      el.focus();
+    }
+    void handleQuery([key]);
+  };
+
   // #827:屏上表格行 = 流式视图(含 null 占位槽)或最终结果;
   // 头部计数/汇总/导出只按已回来的行(realRows)。
   const tableRows = streamRows ?? results;
@@ -402,6 +419,7 @@ function LookupViewInner() {
             results={tableRows}
             placeholderIps={placeholderIps}
             streaming={streamingNow}
+            onRelatedKeyQuery={handleRelatedKey}
           />
         ) : (
           // #845 空态给下一步(B3):不止「暂无结果」,给文案 + 粘贴示例钮;
