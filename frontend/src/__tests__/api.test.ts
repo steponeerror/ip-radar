@@ -1,5 +1,5 @@
 import { fetchMock, installFetchMock } from "../test/fetchMock";
-import type { ApiError, LookupResult } from "../api";
+import type { ApiError, LookupResult, ObservableResult, RowResult } from "../api";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import {
   enqueueBatch,
@@ -14,6 +14,8 @@ import {
   queryIpsStream,
   TABLE_THRESHOLD,
   isUnauthorized,
+  isObservableResult,
+  lookupKey,
 } from "../api";
 
 describe("api task functions", () => {
@@ -242,7 +244,8 @@ describe("queryIpsStream (row protocol v2)", () => {
 
     const out = await queryIpsStream(["8.8.8.8", "1.1.1.1"], () => {});
     expect(out.csvDownloaded).toBe(false);
-    expect(out.results.map((r) => r.ip)).toEqual(["8.8.8.8", "1.1.1.1"]); // idx order
+    // #678 起 results 是 RowResult 并集,IP 行取 ip 前先窄化
+    expect(out.results.map((r) => ("ip" in r ? r.ip : ""))).toEqual(["8.8.8.8", "1.1.1.1"]); // idx order
   });
 
   it("csv mode: total > threshold → csvDownloaded=true, results empty", async () => {
@@ -555,9 +558,10 @@ describe("queryIpsStream onRow (#827 streaming rows)", () => {
     });
 
     const seen: { idx: number; ip: string }[] = [];
-    const out = await queryIpsStream(["8.8.8.8", "1.1.1.1"], () => {}, (idx, r) => seen.push({ idx, ip: r.ip }));
+    // #678 起 onRow/result 面是 RowResult 并集,IP 行取 ip 前先窄化
+    const out = await queryIpsStream(["8.8.8.8", "1.1.1.1"], () => {}, (idx, r) => seen.push({ idx, ip: "ip" in r ? r.ip : "" }));
     expect(seen).toEqual([{ idx: 1, ip: "1.1.1.1" }, { idx: 0, ip: "8.8.8.8" }]);   // 到达序
-    expect(out.results.map((r) => r.ip)).toEqual(["8.8.8.8", "1.1.1.1"]);           // 返回值仍按 idx
+    expect(out.results.map((r) => ("ip" in r ? r.ip : ""))).toEqual(["8.8.8.8", "1.1.1.1"]); // 返回值仍按 idx
   });
 
   it("csv mode: onRow is never invoked (no table to stream into)", async () => {
@@ -597,5 +601,184 @@ describe("queryIpsStream onRow (#827 streaming rows)", () => {
       globalThis.URL.revokeObjectURL = REVOKE;
       clickSpy.mockRestore();
     }
+  });
+});
+
+// ── #678 切法一 F1a:非 IP 键(docs/reports/2026-12-07-day-batch/678-nonip-keys/cut1/api-contract.md)──
+describe("#678 切法一 F1a:非 IP 键", () => {
+  beforeEach(() => {
+    installFetchMock();
+    (globalThis as { EventSource?: unknown }).EventSource = vi.fn(() => ({ close: () => {} }));
+  });
+
+  const fakeIpLine = (idx: number) => {
+    const r = { ip: `10.0.0.${idx}`, country: { value: "", confidence: 0, algorithm: "", sources: [] },
+      city: { value: "", confidence: 0, algorithm: "", sources: [] },
+      asn: { value: 0, confidence: 0, algorithm: "", sources: [] },
+      as_name: { value: "", confidence: 0, algorithm: "", sources: [] },
+      ip_range: { value: "", confidence: 0, algorithm: "", sources: [] },
+      is_isp: false, classifications: {} };
+    return `{"type":"row","idx":${idx},"result":${JSON.stringify(r)}}`;
+  };
+  const obsLine = (idx: number, key_type: string, key: string) =>
+    `{"type":"row","idx":${idx},"result":${JSON.stringify({ key, key_type, raw: key, classifications: {}, attributes: {}, error: null })}}`;
+
+  const streamMock = (ndjson: string) => {
+    const reader = (async function* () {
+      for (const line of ndjson.split("\n")) yield new TextEncoder().encode(line + "\n");
+    })();
+    fetchMock().mockResolvedValue({
+      ok: true,
+      body: { getReader: () => ({ read: () => reader.next() }) },
+    });
+  };
+
+  it("isObservableResult 两侧:IP 行 false / 非 IP 行 true(判别字段 key_type)", () => {
+    const ipRow: RowResult = {
+      ip: "8.8.8.8",
+      country: { value: "", confidence: 0, algorithm: "", sources: [] },
+      city: { value: "", confidence: 0, algorithm: "", sources: [] },
+      asn: { value: 0, confidence: 0, algorithm: "", sources: [] },
+      as_name: { value: "", confidence: 0, algorithm: "", sources: [] },
+      ip_range: { value: "", confidence: 0, algorithm: "", sources: [] },
+      is_isp: false,
+      classifications: {},
+    };
+    const obsRow: RowResult = { key: "evil.com", key_type: "domain", raw: "evil.com", classifications: {}, error: null };
+    expect(isObservableResult(ipRow)).toBe(false);
+    expect(isObservableResult(obsRow)).toBe(true);
+  });
+
+  it("混合批 table 模式:observable 行按 idx 进 results,done.recognized 读入", async () => {
+    streamMock([
+      `{"type":"start","total":3}`,
+      fakeIpLine(0),
+      obsLine(1, "domain", "evil.com"),
+      obsLine(2, "url", "http://evil.com/payload"),
+      `{"type":"done","invalid_lines":0,"ipv6_unsupported":0,"recognized":2}`,
+    ].join("\n"));
+
+    const out = await queryIpsStream(["8.8.8.8", "evil.com", "http://evil.com/payload"], () => {});
+    expect(out.recognized).toBe(2);
+    expect(out.results.length).toBe(3);
+    expect(isObservableResult(out.results[0])).toBe(false);   // IP 行透传
+    expect((out.results[0] as { ip: string }).ip).toBe("10.0.0.0");
+    expect(isObservableResult(out.results[1])).toBe(true);
+    expect((out.results[1] as ObservableResult).key).toBe("evil.com");
+    expect((out.results[1] as ObservableResult).key_type).toBe("domain");
+    expect(isObservableResult(out.results[2])).toBe(true);
+    expect((out.results[2] as ObservableResult).key_type).toBe("url");
+  });
+
+  it("纯 IP 批:done 不带 recognized → outcome.recognized 为 undefined(IP 批字节不变)", async () => {
+    streamMock([
+      `{"type":"start","total":1}`,
+      fakeIpLine(0),
+      `{"type":"done","invalid_lines":0,"ipv6_unsupported":0}`,
+    ].join("\n"));
+
+    const out = await queryIpsStream(["10.0.0.0"], () => {});
+    expect(out.recognized).toBeUndefined();
+    expect(isObservableResult(out.results[0])).toBe(false);
+  });
+
+  it("csv 混合批:导出带 type 列,IP 行 type 字段留空、非 IP 行第 2 列 key_type", async () => {
+    const n = TABLE_THRESHOLD + 2;
+    streamMock([
+      `{"type":"start","total":${n}}`,
+      fakeIpLine(0),
+      obsLine(1, "hash", "d41d8cd98f00b204e9800998ecf8427e"),
+      `{"type":"done","invalid_lines":0,"ipv6_unsupported":0,"recognized":1}`,
+    ].join("\n"));
+
+    const URL_CREATE = globalThis.URL.createObjectURL;
+    const REVOKE = globalThis.URL.revokeObjectURL;
+    let captured: Blob | undefined;
+    globalThis.URL.createObjectURL = (blob: Blob | MediaSource) => {
+      captured = blob as Blob;
+      return "blob:x";
+    };
+    globalThis.URL.revokeObjectURL = () => {};
+    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    try {
+      const out = await queryIpsStream(["10.0.0.0", "d41d8cd98f00b204e9800998ecf8427e"], () => {});
+      expect(out.csvDownloaded).toBe(true);
+      const content = await captured!.text();
+      // 头第 2 列 type(紧跟 ip);IP 行前导空字段;哈希行第 2 列 hash
+      expect(content).toContain("ip,type,asn,country,as_name");
+      expect(content).toContain("\n,10.0.0.0,");
+      expect(content).toContain("\nd41d8cd98f00b204e9800998ecf8427e,hash,");
+    } finally {
+      globalThis.URL.createObjectURL = URL_CREATE;
+      globalThis.URL.revokeObjectURL = REVOKE;
+      clickSpy.mockRestore();
+    }
+  });
+
+  it("csv 纯 IP 批:导出头保持 master 原文(无 type 列)", async () => {
+    const n = TABLE_THRESHOLD + 1;
+    const lines = [`{"type":"start","total":${n}}`];
+    for (let i = 0; i < n; i++) lines.push(fakeIpLine(i % 256));
+    lines.push(`{"type":"done","invalid_lines":0,"ipv6_unsupported":0}`);
+    streamMock(lines.join("\n"));
+
+    const URL_CREATE = globalThis.URL.createObjectURL;
+    const REVOKE = globalThis.URL.revokeObjectURL;
+    let captured: Blob | undefined;
+    globalThis.URL.createObjectURL = (blob: Blob | MediaSource) => {
+      captured = blob as Blob;
+      return "blob:x";
+    };
+    globalThis.URL.revokeObjectURL = () => {};
+    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    try {
+      const out = await queryIpsStream(["10.0.0.0"], () => {});
+      expect(out.csvDownloaded).toBe(true);
+      // jsdom 的 Blob.text() 会丢 BOM(jsdom 已知怪癖),BOM 归 ExportCsv.test.ts
+      // 的字符串路径钉;这里只钉「纯 IP 批头不带 type 列」。
+      const content = await captured!.text();
+      expect(content.startsWith("ip,asn,country")).toBe(true);
+      expect(content).not.toContain("ip,type,");
+    } finally {
+      globalThis.URL.createObjectURL = URL_CREATE;
+      globalThis.URL.revokeObjectURL = REVOKE;
+      clickSpy.mockRestore();
+    }
+  });
+
+  it("lookupKey 请求路径与查询参数编码(带演示守卫头)", async () => {
+    fetchMock().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        key: { type: "domain", value: "evil.com", raw: "evil.com" },
+        result: { key: "evil.com", key_type: "domain", raw: "evil.com", classifications: {}, error: null },
+        related: [],
+        resolver: { configured: false, reachable: null },
+      }),
+    });
+
+    const r = await lookupKey("evil.com");
+    expect(r.key.value).toBe("evil.com");
+    expect(fetchMock().mock.calls[0][0]).toBe("/api/lookup?q=evil.com");
+    expect(fetchMock().mock.calls[0][1].headers["x-ipradar-client"]).toBe("web");
+
+    await lookupKey("http://evil.com/a b?q=1");
+    expect(fetchMock().mock.calls[1][0]).toBe(
+      "/api/lookup?q=" + encodeURIComponent("http://evil.com/a b?q=1"),
+    );
+  });
+
+  it("lookupKey 400 invalid_key → 错误对象带 status + code", async () => {
+    fetchMock().mockResolvedValue(
+      new Response(
+        JSON.stringify({ error: { code: "invalid_key", message: "not a recognizable key" } }),
+        { status: 400, headers: { "Content-Type": "application/json" } },
+      ),
+    );
+    const err = (await lookupKey("???").then(() => null, (e: unknown) => e)) as ApiError;
+    expect(err).toBeInstanceOf(Error);
+    expect(err.status).toBe(400);
+    expect(err.code).toBe("invalid_key");
+    expect(err.message).toBe("not a recognizable key");
   });
 });

@@ -1,4 +1,4 @@
-import type { LookupResult } from "../api";
+import type { ResultEvidence } from "../api";
 import type { TFn } from "../i18n";
 import { normType } from "./threatDisplay";
 import { foldServiceStatements, serviceChipKey } from "./serviceFold";
@@ -77,7 +77,7 @@ const SERVICE_ROLE_COVERS_CLASSIFICATION: Record<string, string> = {
 
 /** classification 键是否被在场 service 芯片覆盖(#869)。结果表 ThreatTags 与
  *  详情面板 threatDetails 两个调用点共用本函数,别开第二条平行路径。 */
-export function classificationCoveredByService(r: LookupResult, type: string): boolean {
+export function classificationCoveredByService(r: ResultEvidence, type: string): boolean {
   const covered = SERVICE_ROLE_COVERS_CLASSIFICATION[normType(type)];
   return covered !== undefined
     && (r.attributes?.service ?? []).some((s) => String(s.value) === covered);
@@ -115,7 +115,9 @@ const serviceRoleVendor = (
   return { role: t(`service.${role}`), vendor: provider };
 };
 
-export function assetChips(r: LookupResult, t: TFn): AssetChip[] {
+// 参数取同形证据面(#678 切法一 F1a,api.ts ResultEvidence):本函数只读
+// classifications/attributes,IP 行与非 IP 行同构。
+export function assetChips(r: ResultEvidence, t: TFn): AssetChip[] {
   const out: AssetChip[] = [];
   const classTypes = new Set(Object.keys(r.classifications));
   // service 先折并(#821):cloud 在场压制 is_hosting,与 attributes 键遍历序无关

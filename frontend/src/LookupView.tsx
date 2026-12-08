@@ -7,7 +7,7 @@ import { WarmupBanner } from "./components/WarmupBanner";
 import { WarmingProvider } from "./WarmingProvider";
 import { useWarming } from "./warming";
 import { queryIpsStream, uploadFileStream, TABLE_THRESHOLD, type ApiError } from "./api";
-import type { LookupResult, Progress, StreamOutcome } from "./api";
+import type { Progress, RowResult, StreamOutcome } from "./api";
 import { errorToBanner, outcomeToBanner, type BannerError } from "./lib/lookupError";
 import { useI18n } from "./i18n";
 
@@ -32,10 +32,10 @@ export default function LookupView() {
 function LookupViewInner() {
   const { t } = useI18n();
   const [tab, setTab] = useState<InputTab>("text");
-  const [results, setResults] = useState<LookupResult[]>([]);
+  const [results, setResults] = useState<RowResult[]>([]);
   // #827 流式上屏:查询进行中逐行接 row 事件;非 null 时接管表格显示(含
   // 占位 null 槽),流结束后置回 null 交还给 results(StreamOutcome 整体替换)。
-  const [streamRows, setStreamRows] = useState<(LookupResult | null)[] | null>(null);
+  const [streamRows, setStreamRows] = useState<(RowResult | null)[] | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<BannerError | null>(null);
   const [skipped, setSkipped] = useState<{ invalid: number } | null>(null);
@@ -51,7 +51,7 @@ function LookupViewInner() {
   // 避免每行一次重排(任务书性能项)。streamTotalRef 跟踪 total(占位槽
   // 总数),queryIpsRef 记住文本路径的输入清单(占位行首列显 IP;文件路径
   // 拿不到清单,占位行只显序号)。
-  const pendingRowsRef = useRef<Map<number, LookupResult>>(new Map());
+  const pendingRowsRef = useRef<Map<number, RowResult>>(new Map());
   const flushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const streamTotalRef = useRef(0);
   // #827 修批 S-1:查询代次守卫——旧流迟到的 row/progress/outcome/收尾不得触碰
@@ -70,14 +70,14 @@ function LookupViewInner() {
       let len = streamTotalRef.current;
       for (const idx of batch.keys()) len = Math.max(len, idx + 1);
       const base = prev ?? [];
-      const arr: (LookupResult | null)[] = new Array(Math.max(len, base.length)).fill(null);
+      const arr: (RowResult | null)[] = new Array(Math.max(len, base.length)).fill(null);
       for (let i = 0; i < base.length; i++) arr[i] = base[i];
       for (const [idx, r] of batch) arr[idx] = r;
       return arr;
     });
   };
 
-  const handleStreamRow = (idx: number, result: LookupResult) => {
+  const handleStreamRow = (idx: number, result: RowResult) => {
     pendingRowsRef.current.set(idx, result);
     if (flushTimerRef.current == null) {
       flushTimerRef.current = setTimeout(flushPendingRows, 50);
@@ -138,7 +138,7 @@ function LookupViewInner() {
   const runLookup = async (
     fetcher: (
       onProgress: (p: Progress) => void,
-      onRow: (idx: number, result: LookupResult) => void,
+      onRow: (idx: number, result: RowResult) => void,
     ) => Promise<StreamOutcome>,
     fallbackKey: string,
   ) => {
@@ -148,7 +148,7 @@ function LookupViewInner() {
       if (seq !== lookupSeqRef.current) return;
       handleStreamProgress(p);
     };
-    const onRow = (idx: number, result: LookupResult) => {
+    const onRow = (idx: number, result: RowResult) => {
       if (seq !== lookupSeqRef.current) return;
       handleStreamRow(idx, result);
     };
@@ -245,7 +245,7 @@ function LookupViewInner() {
   // #827:屏上表格行 = 流式视图(含 null 占位槽)或最终结果;
   // 头部计数/汇总/导出只按已回来的行(realRows)。
   const tableRows = streamRows ?? results;
-  const realRows = tableRows.filter((r): r is LookupResult => r !== null);
+  const realRows = tableRows.filter((r): r is RowResult => r !== null);
   const streamingNow = streamRows !== null;
   // #827 修批 P1-1:后端 row 事件的 idx 是展开后的地址序号(含 "/" 的行按
   // net.num_addresses 展开计数、无效行不占号——_cidr.py LazyExpansion /
