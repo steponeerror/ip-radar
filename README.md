@@ -14,7 +14,9 @@
 
 [![Live Demo](https://img.shields.io/badge/%F0%9F%93%A1_Live_Demo-ipradar.huxiao0207.dpdns.org-FF6B35?style=for-the-badge)](https://ipradar.huxiao0207.dpdns.org)
 
-> The live demo runs in read-only mode (sources & updates disabled; queries fully working). Self-host to unlock everything. If the demo won't open on one particular network, see the manual's [Troubleshooting](doc/MANUAL.md#8-troubleshooting).
+> The live demo runs in read-only mode (sources & updates disabled; queries fully working). Self-host to unlock everything.
+>
+> **Can't reach the demo?** If it fails on only one network (e.g. your home network, while a phone hotspot works), your router's DNS filter may be blocking `dpdns.org`, a free shared domain suffix — reported with eero Plus "Advanced Security". Turning that filter off fixes it right away: full report in [#281](https://github.com/steponeerror/ip-radar/discussions/281). Other causes: the manual's [Troubleshooting](doc/MANUAL.md#8-troubleshooting).
 
 <p align="center">
 <table>
