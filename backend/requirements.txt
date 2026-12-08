@@ -8,6 +8,8 @@ python-dotenv==1.2.2
 pyyaml>=6.0              # ops 判例 frontmatter 读写（P3 人裁写回，票 #135；
                          # test_precedent_schema.py 同解析器）
 pymispwarninglists>=1.7.0
+idna>=3.10               # 域名 IDNA 2008 校验(#678 B1 _keys/_psl;原为传递依赖,
+                         # 转直接依赖;constraints.txt 钉精确版)
 orjson==3.11.9           # fast JSON for NDJSON stream serialization
 psutil==6.1.0            # cross-platform memory stats for rebuild valve
 # Optional: STIX 2.1 export support

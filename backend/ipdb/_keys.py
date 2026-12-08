@@ -1,0 +1,181 @@
+"""Canonical forms and recognition for non-IP keys: domain / URL / file hash.
+
+#678 切法一 B1(工单 #979)。纯库——识别与归一化,不接任何查询路径
+(接入在 B2 / B3)。规则出处:`design-draft.md` A 节表;URL 片段保留是
+所有者 2026-12-08 第三轮裁决(rulings.md:片段不能丢,要在详情里显示;
+只差片段的两个 URL 是两个键,各留各的证据)。
+
+`recognize()` 是唯一入口:返回 `Key(type, value, raw)`,value = 规范键
+(唯一写法),raw = 用户原串(仅去首尾空白)。返回 None = 三种键都不是。
+IP 串不在这里收(`recognize` 显式让路给现有 IP 路径 _cidr.py)。
+"""
+import ipaddress
+import re
+from dataclasses import dataclass
+from typing import Literal, Optional
+from urllib.parse import urlsplit, urlunsplit
+
+import idna
+
+KeyType = Literal["domain", "url", "hash"]
+
+# 哈希:长度定算法(设计稿 A 节表);规范键 = "算法:十六进制小写"。
+_HASH_ALGO_BY_LEN = {32: "md5", 40: "sha1", 64: "sha256", 128: "sha512"}
+# 前缀剥除:md5/sha1/sha256/sha512 + ":" 或 "=",大小写不敏感。
+_HASH_PREFIX_RE = re.compile(r"(?i)^(md5|sha1|sha256|sha512)[:=](.+)$")
+_HEX_RE = re.compile(r"[0-9a-fA-F]+")
+
+_URL_DEFAULT_PORTS = {"http": 80, "https": 443}
+_MAX_URL_LEN = 2048  # 设计稿 A 节:规范键总长 > 2048 的 URL 不收
+
+
+def normalize_domain(raw: str) -> Optional[str]:
+    """域名规范写法:小写、去一个末尾点、非 ASCII 标签转 xn--。
+
+    校验链:每个标签过 idna.encode(UTS-46,非过渡;IDNA 2008)——它拒绝
+    下划线、首尾连字符、空标签、非法字符;标签 1–63 字节,总长 ≤253,
+    至少两个标签(单标签内网名不收);末尾标签纯数字不收(没有纯数字
+    顶级域,顺带挡住 IP 串)。不收 → None。
+    """
+    if not isinstance(raw, str):
+        return None
+    s = raw.strip()
+    if s.endswith("."):
+        # 只去一个末尾点;`example.com..` 剩下的点产生的空标签会被拒绝
+        s = s[:-1]
+    if not s or ".." in s:
+        return None
+    s = s.lower()
+    labels = s.split(".")
+    if len(labels) < 2:
+        return None  # 单标签名(localhost 类)不收
+    if labels[-1].isdigit():
+        return None  # 1.2.3.4 / 256.1.1.1 / example.123——没有纯数字 TLD
+    out = []
+    for label in labels:
+        try:
+            # ASCII 标签也走同一道校验(idna 的 IDNA 2008 检查;
+            # 已编码的 xn-- 会被当 A-label 校验)
+            enc = idna.encode(label, uts46=True, transitional=False).decode("ascii")
+        except (idna.IDNAError, UnicodeError):
+            return None
+        if not (1 <= len(enc) <= 63):
+            return None
+        out.append(enc)
+    name = ".".join(out)
+    if len(name) > 253:
+        return None
+    try:
+        ipaddress.ip_address(name)
+        return None  # 能解析成 IP 的串归 IP 键,这里不收
+    except ValueError:
+        pass
+    return name
+
+
+def normalize_url(raw: str) -> Optional[str]:
+    """URL 规范写法(设计稿 A 节表 + 第三轮裁决)。
+
+    只收 http / https;缺省端口(80/443)去掉,其他保留;用户名密码丢弃;
+    空路径补 `/`;查询串与片段**原样保留**(不解百分号、不排序、不去尾
+    斜杠——不同地址合并等于让它们共享证据,宁多留键);总长 >2048 不收。
+    """
+    if not isinstance(raw, str):
+        return None
+    s = raw.strip()
+    if not s or any(ch.isspace() or ord(ch) < 0x20 or ord(ch) == 0x7F for ch in s):
+        return None  # 含空白或控制字符不收
+    try:
+        parts = urlsplit(s)
+        scheme = parts.scheme.lower()
+        if scheme not in _URL_DEFAULT_PORTS:
+            return None
+        host = parts.hostname  # 已小写、不含 [] 方括号
+        if not host:
+            return None
+        port = parts.port  # 非法端口在此抛 ValueError → 整条不收
+    except ValueError:
+        return None
+    try:
+        addr = ipaddress.ip_address(host)
+    except ValueError:
+        host_norm = normalize_domain(host)
+        if host_norm is None:
+            return None
+        netloc = host_norm
+    else:
+        # IP 字面量主机:IPv4 原样(IPv4Address 已规范),IPv6 套回方括号
+        netloc = (
+            f"[{addr.compressed}]" if isinstance(addr, ipaddress.IPv6Address) else addr.compressed
+        )
+    if port is not None and port != _URL_DEFAULT_PORTS[scheme]:
+        netloc = f"{netloc}:{port}"
+    path = parts.path or "/"  # 空路径补 /
+    out = urlunsplit((scheme, netloc, path, parts.query, parts.fragment))
+    if len(out) > _MAX_URL_LEN:
+        return None
+    return out
+
+
+def normalize_hash(raw: str) -> Optional[str]:
+    """文件哈希规范写法:剥 `algo:`/`algo=` 前缀(大小写不敏感),
+    必须纯十六进制,按长度定算法,规范键 = `算法:十六进制小写`。
+    """
+    if not isinstance(raw, str):
+        return None
+    s = raw.strip()
+    if not s:
+        return None
+    m = _HASH_PREFIX_RE.match(s)
+    if m is not None:
+        s = m.group(2)
+    if not s or _HEX_RE.fullmatch(s) is None:
+        return None
+    algo = _HASH_ALGO_BY_LEN.get(len(s))
+    if algo is None:
+        return None
+    return f"{algo}:{s.lower()}"
+
+
+@dataclass(frozen=True)
+class Key:
+    """识别结果。value = 规范键(唯一写法);raw = 用户原串(仅去首尾空白)。"""
+
+    type: KeyType
+    value: str
+    raw: str
+
+
+def recognize(raw: str) -> Optional[Key]:
+    """识别一行为三种非 IP 键之一;认不出返回 None。
+
+    顺序(设计稿 A 节):含 `://` → URL;有 `/` 无 `://` → None(路径串
+    与 CIDR 同拒,CIDR 归 IP 路径);纯十六进制且长度 ∈ {32,40,64,128} →
+    哈希;能被 ipaddress 解析 → None(IP 行走现有 _cidr.py);否则按域名。
+    """
+    if not isinstance(raw, str):
+        return None
+    s = raw.strip()
+    if not s:
+        return None
+    if "://" in s:
+        value = normalize_url(s)
+        if value is None:
+            return None
+        return Key(type="url", value=value, raw=s)
+    if "/" in s:
+        return None
+    if len(s) in _HASH_ALGO_BY_LEN and _HEX_RE.fullmatch(s) is not None:
+        value = normalize_hash(s)
+        if value is None:
+            return None
+        return Key(type="hash", value=value, raw=s)
+    try:
+        ipaddress.ip_address(s)
+        return None  # IP 串由现有 IP 路径处理
+    except ValueError:
+        pass
+    value = normalize_domain(s)
+    if value is None:
+        return None
+    return Key(type="domain", value=value, raw=s)
