@@ -123,6 +123,12 @@ jobs:
       - name: Dockerfile NEEDS.md copy unit test
         working-directory: .
         run: node --test scripts/test_dockerfile_needs_copy.mjs
+      # README 两张示意图(数据管线、运营闭环)由 scripts/render_readme_diagrams.mjs 生成
+      # (2026-12-08 用户令:Mermaid 在 GitHub 上画不出来就换静态 SVG):盘上 assets/diagrams/*.svg
+      # 必须与脚本的 SPEC 逐字节一致——改图只能改 SPEC 重跑,手改 SVG 这里红。
+      - name: README diagrams drift check
+        working-directory: .
+        run: node scripts/render_readme_diagrams.mjs --check
 
   backend:
     # needs frontend: SPA fallback tests assert on frontend/dist contents
