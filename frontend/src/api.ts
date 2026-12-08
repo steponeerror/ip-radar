@@ -275,14 +275,15 @@ export interface Progress {
 // 查询协议;字段见 readStream 消费处)。键集与 backend/ipdb/_stream.py 的事件
 // 构造函数(_row_event/_progress_event/_done_event,#495,#533 迁入)由机读契约
 // 对拍:backend/tests/core/test_stream_contract.py。
+// #678 切法一契约 §2:非 IP 行的 result 是 ObservableResult(靠 key_type 区分);
+// IP 行的 result 一个字节不变。recognized = 非 IP 行数,只含 IP 的批次不带
+// (契约 §2;与后端键序对拍:backend/tests/core/test_stream_contract.py,
+// B3 落 recognized 后两侧对齐)。注释不得写进联合体内——机读对拍的小解析器
+// 遇深度 0 的分号即停(评审 F1a P1-1)。
 type StreamEvent =
   | { type: "start"; total: number }
-  // #678 切法一契约 §2:非 IP 行的 result 是 ObservableResult(靠 key_type 区分);
-  // IP 行的 result 一个字节不变。
   | { type: "row"; idx: number; result: RowResult }
   | { type: "progress"; done: number; total: number }
-  // recognized = 非 IP 行数,只含 IP 的批次不带(契约 §2;与后端键序对拍:
-  // backend/tests/core/test_stream_contract.py,B3 落 recognized 后两侧对齐)。
   | { type: "done"; invalid_lines?: number; ipv6_unsupported: number; recognized?: number; error?: string | null; code?: string | null };
 
 // 表格/CSV 两种模式共用的按 idx 顺序取出(#495):流按各批完成先后吐 row,

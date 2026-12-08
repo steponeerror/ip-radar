@@ -983,6 +983,19 @@ const obsHash: ObservableResult = {
   classifications: {},
   error: null,
 };
+// F1a 评审 P2②:带证据的非 IP 行夹具(classifications 至少一票)——旧夹具全是
+// 空 classifications,判定/标签列的展示路径没被钉住。
+const malBlacklist: ClassificationAssessment = {
+  type: "blacklist", verdict: "malicious", detected: true, confidence: 80,
+  algorithm: "logodds", corroborated: true, reporter_total: 3,
+  verdict_conflict: false, has_archive: false, malware_names: ["Family.X"],
+  details: [{ source: "spamhaus", verdict: "malicious", reliability: 0.9 }],
+  sources: [{ source: "spamhaus", value: "evil.com", reliability: 0.9, authoritative: true }],
+};
+const obsDomainWithEvidence: ObservableResult = {
+  ...obsDomain,
+  classifications: { blacklist: malBlacklist },
+};
 const ipA: LookupResult = {
   ip: "8.8.8.8", country: mf("US"), city: mf("Mountain View"), asn: mf(15169),
   as_name: mf("Google"), ip_range: mf("8.8.8.0/24"), is_isp: false, classifications: {},
@@ -1014,12 +1027,37 @@ describe("ResultTable mixed batch (#678 切法一 F1a)", () => {
     expect(screen.queryByRole("columnheader", { name: "Type" })).not.toBeInTheDocument();
   });
 
-  it("非 IP 行展开:最小占位文案(详情在下一票 F1b)", async () => {
+  it("非 IP 行展开:最小占位文案(详情面板在 F1b)", async () => {
     renderWithI18n(<ResultTable results={[obsDomain]} />);
     fireEvent.click(screen.getByText("evil.com"));
     expect(await screen.findByText(
-      "Details: coming in the next ticket (parse records, related keys)",
+      "The details panel for this kind of key is still being built — see the evidence columns for now.",
     )).toBeInTheDocument();
+  });
+
+  it("非 IP 单行:STIX 导出按钮禁用(不调老 IP 端点,F1b 接 /api/stix?q=)", () => {
+    renderWithI18n(<ResultTable results={[obsDomain]} />);
+    const btn = screen.getByRole("button", { name: /Export STIX/i });
+    expect(btn).toBeDisabled();
+    expect(btn).toHaveAccessibleName(/Export STIX/i);
+    expect(btn.getAttribute("title")).toBe("STIX export works on single-IP lookups");
+  });
+
+  it("非 IP 行带证据:判定/标签列照常显示(不只空 classifications 夹具)", () => {
+    renderWithI18n(<ResultTable results={[obsDomainWithEvidence]} />);
+    const row = screen.getByText("evil.com").closest("tr")!;
+    // 判定列:worst verdict 芯片「Malicious 80」(threatSummary 本地推导)
+    expect(within(row).getByText("Malicious")).toBeInTheDocument();
+    expect(within(row).getByText("80")).toBeInTheDocument();
+    // 标签列:classifications 芯片「Blacklist」(detected && confidence > 0)
+    expect(within(row).getByText("Blacklist")).toBeInTheDocument();
+  });
+
+  it("类型列表头不可聚焦(无动作不挂 tabIndex);其余列头可聚焦不变", () => {
+    renderWithI18n(<ResultTable results={[ipA, obsDomain]} />);
+    const typeHeader = screen.getByRole("columnheader", { name: "Type" });
+    expect(typeHeader.getAttribute("tabindex")).toBeNull();
+    expect(screen.getByRole("columnheader", { name: "IP" }).getAttribute("tabindex")).toBe("0");
   });
 
   it("筛选对非 IP 行照常生效:匹配规范键与用户原串", () => {

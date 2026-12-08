@@ -171,7 +171,7 @@
   "ipDetail.threatDetails": "Threat details",
   "ipDetail.earliestFirstSeen": "Earliest first seen",
   "ipDetail.latestLastSeen": "Latest last seen",
-  "ipInput.label": "IP Addresses",
+  "ipInput.label": "Query targets",
   "ipInput.query": "Query",
   "ipInput.querying": "Querying...",
   "layout.subtitle": "Batch IP to ASN lookup for threat analysis",
@@ -794,5 +794,5 @@
   "ops.gates.collapseAll": "Hide all {n} gates",
   "ops.gate.expand": "Show details",
   "ops.gate.collapse": "Hide details",
-  "resultTable.observableDetailPending": "Details: coming in the next ticket (parse records, related keys)"
+  "resultTable.observableDetailPending": "The details panel for this kind of key is still being built — see the evidence columns for now."
 }

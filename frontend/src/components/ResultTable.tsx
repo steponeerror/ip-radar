@@ -14,6 +14,7 @@ import { ALGORITHMS } from "./algorithmMarkers";
 import { serviceChipKey } from "./serviceFold";
 import { assetChips, classificationCoveredByService, type AssetChip } from "./assetChips";
 import { AssetStrip } from "./AssetStrip";
+import { truncateMiddle } from "../lib/truncateMiddle";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "./ui/tooltip";
 
 interface ResultTableProps {
@@ -890,7 +891,9 @@ export function ResultTable({ results, placeholderIps, streaming }: ResultTableP
                     // #678 F1a:「类型」列不排序(无 SortKey),不挂排序交互
                     onClick={col.key === "type" ? undefined : () => handleSort(col.key)}
                     onKeyDown={col.key === "type" ? undefined : (e) => activateOnKey(e, () => handleSort(col.key))}
-                    tabIndex={0}
+                    // #678 F1a 评审 P2:「类型」列无动作,不可聚焦(不挂 tabIndex);
+                    // 其余列头可聚焦、回车/空格触发排序(activateOnKey)。
+                    tabIndex={col.key === "type" ? undefined : 0}
                     // #854(评审 #852 范围外观察,报告 :108):「低置信优先」激活时实际
                     // 排序绕过 sortKey(上方 sorted 的 lowestConfidence 升序),与任何
                     // 单列的排序值都不同。评审修批 P2-1(取代初版的「钉判定列」裁:
@@ -971,10 +974,12 @@ export function ResultTable({ results, placeholderIps, streaming }: ResultTableP
                         同款内画轮廓,把被不透明底盖住的行环补完整;带 sm:
                         ——<640px 不冻结时 tr 环本来可见,td 再画会双线 */}
                     {obs ? (
-                      // #678 F1a(契约 §2):非 IP 行首列显规范键,过长截断;
-                      // title = 用户原串(证据不灭失:原始输入可回看)
+                      // #678 F1a(契约 §2):非 IP 行首列显规范键。评审 F1a P2:
+                      // 中间省略(保留头尾——域名/URL/哈希的区分部分常在末尾),
+                      // 不用 CSS truncate 的尾部省略;title = 用户原串完整回看
+                      // (证据不灭失)。max = 32 字:md5 全长、sha256 头 16+尾 15。
                       <td className="px-3 py-2 font-semibold text-zinc-100 sm:sticky sm:left-0 sm:bg-zinc-950 sm:border-r sm:border-zinc-800 sm:group-hover:bg-zinc-900 sm:group-focus-visible:outline-2 sm:group-focus-visible:-outline-offset-2 sm:group-focus-visible:outline-ring">
-                        <span title={r.raw} className="inline-block max-w-[16rem] truncate align-middle">{r.key}</span>
+                        <span title={r.raw} className="inline-block max-w-[16rem] align-middle">{truncateMiddle(r.key, 32)}</span>
                       </td>
                     ) : (
                       <td className={`px-3 py-2 font-semibold sm:sticky sm:left-0 sm:bg-zinc-950 sm:border-r sm:border-zinc-800 sm:group-hover:bg-zinc-900 sm:group-focus-visible:outline-2 sm:group-focus-visible:-outline-offset-2 sm:group-focus-visible:outline-ring ${r.is_reserved ? "text-muted-foreground" : "text-zinc-100"}`}>{r.ip}</td>

@@ -53,4 +53,33 @@ describe("buildCsvContent (#678 切法一 F1a)", () => {
     expect(content).toContain("\n,1.2.3.4,");           // IP 行前导空 type 字段
     expect(content).toContain("\nevil.com,domain,,,,false,clean,");   // 规范键 + key_type + IP 专属列留空
   });
+
+  // F1a 评审 P2③:带证据非 IP 行逐列对齐——头列数 = buildObservableCsvRow
+  // 产出字段数,且语义位置抽查(verdict 列名对上行的 verdict 值)。旧用例只钉
+  // 前 7 列字面量,第 8 列后的错位不红。
+  it("混合批:带证据非 IP 行逐列对齐(头列数 = 行字段数;verdict 列名值对位)", () => {
+    const evidenced: ObservableResult = {
+      ...obsSample,
+      classifications: {
+        blacklist: {
+          type: "blacklist", verdict: "malicious", detected: true, confidence: 80,
+          algorithm: "logodds", corroborated: true, reporter_total: 3,
+          verdict_conflict: false, has_archive: false, malware_names: ["Family.X"],
+          detail_families: ["family.x"], detail_first_seen: "2026-01-01", detail_last_seen: "2026-02-02",
+          details: [{ source: "spamhaus", verdict: "malicious", reliability: 0.9 }],
+          sources: [{ source: "spamhaus", value: "evil.com", reliability: 0.9, authoritative: true }],
+        },
+      },
+    };
+    const lines = buildCsvContent([sampleResult, evidenced]).slice(1).split("\n");
+    const headerCols = lines[0].split(",");
+    const obsFields = lines.find((l) => l.startsWith("evil.com"))!.split(",");
+    expect(obsFields.length).toBe(headerCols.length);
+    const verdictIdx = headerCols.indexOf("verdict");
+    expect(obsFields[verdictIdx]).toBe("malicious");
+    const confIdx = headerCols.indexOf("verdict_confidence");
+    expect(obsFields[confIdx]).toBe("80");
+    const tagsIdx = headerCols.indexOf("threat_tags");
+    expect(obsFields[tagsIdx]).toContain("Blacklist");
+  });
 });
