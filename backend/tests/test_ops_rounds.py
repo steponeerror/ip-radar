@@ -1587,17 +1587,38 @@ def test_materialize_zero_keys_no_auth_file(rounds, ops_env):
     assert not (ops_env / "ops" / "auth.json").exists()
 
 
-def test_materialize_deletes_stale_auth_when_keys_cleared(rounds, ops_env):
-    """#977 新行为:有 key 写过 auth.json 后清空 key 再调 → 过期 auth.json
-    被删(引擎默认读 $PI_CODING_AGENT_DIR/auth.json,留旧件 = 已删 key 对
-    cron 直跑轮继续生效)。"""
+def test_materialize_keeps_unknown_auth_deletes_only_with_prune(rounds, ops_env):
+    """#977 复核(2026-12-08):默认(prune_stale_auth=False)零 key **不删**在盘
+    auth.json——手工放的文件是 cron 凭证预检(缺件跳轮)的通过条件,来源不明
+    不能替人保管;只有 prune_stale_auth=True(handler 写盘后同线程:文件是
+    我们上次写的)才删。"""
     _plant_agent_config(ops_env, {"api_keys": {"zai-coding-cn": "sk-live-1"}})
     rounds.materialize_derived_files()
     assert (ops_env / "ops" / "auth.json").exists()
     _plant_agent_config(ops_env, {})
     env = rounds.materialize_derived_files()
-    assert not (ops_env / "ops" / "auth.json").exists()
+    assert (ops_env / "ops" / "auth.json").exists()   # 默认保留
     assert "OPS_AUTH" not in env
+    rounds.materialize_derived_files(prune_stale_auth=True)
+    assert not (ops_env / "ops" / "auth.json").exists()  # 明确 prune 才删
+
+
+def test_materialize_zero_keys_existing_auth_warns_and_keeps(rounds, ops_env, caplog):
+    """#977 复核:零 key + auth.json 在盘 → 文件保留 + warning(消息不带
+    key 值),文案说清「来源不明,可能是手工放的;不需要就手动删除」
+    (启动面经 safe 版透传的 logger 同样能断言到)。"""
+    import logging
+    auth = ops_env / "ops" / "auth.json"
+    auth.parent.mkdir(parents=True, exist_ok=True)
+    auth.write_text("{}", encoding="utf-8")
+    with caplog.at_level(logging.WARNING, logger="ipdb._ops_rounds"):
+        env = rounds.materialize_derived_files()
+    assert auth.exists()
+    assert "OPS_AUTH" not in env
+    [rec] = [r for r in caplog.records
+             if r.levelno == logging.WARNING and "auth.json" in r.getMessage()]
+    assert "来源不明" in rec.getMessage()
+    assert "sk-" not in rec.getMessage()
 
 
 def test_materialize_safe_swallows_and_warns(rounds, ops_env, caplog):

@@ -2061,7 +2061,9 @@ def _update_ops_agent_config_sync(payload: OpsAgentConfigIn) -> dict:
     status = _ipdb_ops_config.update(
         payload.model_health, payload.model_discover, payload.api_keys,
         payload.tool_keys)
-    _ipdb_ops_rounds.materialize_derived_files()
+    # prune_stale_auth=True(#977 复核):这条路上 auth.json 是我们写的
+    # (上一次有 key 时已被本函数覆盖写),删确定是自己的文件。
+    _ipdb_ops_rounds.materialize_derived_files(prune_stale_auth=True)
     return status
 
 
@@ -2084,7 +2086,9 @@ def _delete_ops_agent_config_key_sync(kind: str, key_id: str) -> dict:
     个 api key 后 auth.json 随物化被删(引擎不再读到已删除的凭证),失败
     路径同 PUT。"""
     status = _ipdb_ops_config.delete_key(kind, key_id)
-    _ipdb_ops_rounds.materialize_derived_files()
+    # prune_stale_auth=True(#977 复核):删最后一个 api key 后删 auth.json——
+    # 这条路上文件是我们写的(上一次有 key 时已被本函数覆盖写),不是手工件。
+    _ipdb_ops_rounds.materialize_derived_files(prune_stale_auth=True)
     return status
 
 

@@ -232,7 +232,8 @@ def _abort_v2_round(round_id: str, env: dict | None = None) -> str | None:
     return None
 
 
-def materialize_derived_files() -> dict[str, str]:
+def materialize_derived_files(*, prune_stale_auth: bool = False,
+                              log: logging.Logger | None = None) -> dict[str, str]:
     """物化派生文件(web-search.json + auth.json)进 ops 树,返回派生 env 键
     (OPS_AUTH / JINA_API_KEY,可能为空 dict——只表达文件面,不表达 GH_TOKEN
     等纯 env 注入)。
@@ -245,6 +246,13 @@ def materialize_derived_files() -> dict[str, str]:
     key 也留旧 auth.json 继续生效。现在三处同调本函数:后端启动
     (main._materialize_ops_derived_files)、PUT/DELETE /api/ops/agent-config
     (main 两个 handler 写盘成功后)、后端拉起一轮(_round_env)。
+
+    prune_stale_auth(默认 False;#977 复核裁,2026-12-08):零 key 时是否删
+    在盘 auth.json。只许「确定是我们自己写的」路径传 True(handler 写盘后
+    同线程:上一次有 key 时文件已被本函数覆盖写);_round_env 与启动面保持
+    默认——自托管用户可能手工放 auth.json(cron 凭证预检以它为通过条件,
+    只用环境变量给 key 的用户没有别的路拿到它),来源不明的文件不删,
+    只告警指路手动删除。
     """
     from . import _ops_config
 
@@ -265,10 +273,17 @@ def materialize_derived_files() -> dict[str, str]:
         auth_path.chmod(0o600)  # C4 附带(#196):密钥件 0600 钉住契约(mkstemp 已隐式,防漂移)
         env["OPS_AUTH"] = str(auth_path)
     elif auth_path.exists():
-        # #977 新行为:keys 清空后删过期 auth.json——引擎默认会读
-        # $PI_CODING_AGENT_DIR/auth.json(pi 启动面),留着 = 已从配置删除的
-        # key 对 cron 直跑轮继续生效(配置面删除 ≠ 凭证失效,不能替引擎保管)。
-        auth_path.unlink()
+        # #977 复核(2026-12-08):只删确定是我们自己写的文件——手工放的
+        # auth.json 是 cron 凭证预检(缺件跳轮)的通过条件,后端一启动就删
+        # 会直接打断定时轮;来源不明 → 默认保留 + 告警(消息不带 key 值),
+        # 不需要就手动删除。handler 写盘后的调用传 prune_stale_auth=True:
+        # 那条路上文件是我们写的(上一次有 key 时已被本函数覆盖写)。
+        if prune_stale_auth:
+            auth_path.unlink()
+        else:
+            (log or logger).warning(
+                "配置零 key 但 ops 树里有 auth.json,保留(来源不明,可能是手工放的)"
+                ";不需要就手动删除:%s", auth_path)
     # PR3a 发现通道扩槽:tool_keys.jina(agent-config)→ JINA_API_KEY 注入
     # (web_search 的 jina provider 消费——pi-web-access 包自读 env;与
     # ZAI_CODING_CN_API_KEY 同型:配置优先,改完即生效;未配置不注入,
@@ -302,9 +317,11 @@ def materialize_derived_files() -> dict[str, str]:
 
 def materialize_derived_files_safe(log: logging.Logger) -> dict[str, str] | None:
     """启动面用(#977,2026-12-08):物化失败只告警不阻塞启动;消息不带 key 值
-    (密钥纪律)。返回 None = 本轮未物化,下个触发点(配置保存/拉轮)再试。"""
+    (密钥纪律)。返回 None = 本轮未物化,下个触发点(配置保存/拉轮)再试。
+    prune_stale_auth 保持默认 False(#977 复核:启动不动来源不明的 auth.json,
+    零 key + 在盘只告警,log 参数透传让保留告警也走启动面 logger)。"""
     try:
-        return materialize_derived_files()
+        return materialize_derived_files(log=log)
     except Exception:
         log.warning("ops 派生文件物化失败(web-search.json/auth.json 未更新,下个触发点再试)",
                     exc_info=True)
