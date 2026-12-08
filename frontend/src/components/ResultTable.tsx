@@ -324,18 +324,24 @@ async function exportStix(ip: string): Promise<{ ok: true } | { ok: false; statu
 // 失败路径与 IP 行共用同一个提示条(调用方 setStixFailed)。
 // 修批 P2-2:文件名不用整键——URL 键最长 2048 字符,超 255 字节被浏览器截断,
 // `?` 在 Windows 下载时被改写。清洗:非 [A-Za-z0-9._-] 换 -、连续 - 合并、
-// 截前 64 字,再接规范键 SHA-256 前 8 位十六进制(crypto.subtle,异步)——
-// 截断后的尾哈希保区分度,不同键不会同名互相覆盖。
-async function stixKeyFilename(key: string): Promise<string> {
+// 截前 64 字,再接规范键的 8 位十六进制散列——截断后的尾哈希保区分度,
+// 不同键不会同名互相覆盖。
+// 修批追加:#985 追加小修。尾码不用 crypto.subtle(SHA-256)——crypto.subtle
+// 只在安全上下文(HTTPS 或 localhost)存在,本项目支持局域网 http 自托管
+// (同文件 copyText 就为此做过降级),http://192.168.x.x 下 crypto.subtle
+// 是 undefined,await 会抛 TypeError,非 IP 行导出永远失败。改用纯 JS 同步
+// FNV-1a 32 位:尾码只为区分截断后同名的前 64 个字符,不需要密码学强度。
+function stixKeyFilename(key: string): string {
   const slug = key
     .replaceAll(/[^A-Za-z0-9._-]/g, "-")
     .replaceAll(/-{2,}/g, "-")
     .slice(0, 64);
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(key));
-  const hash8 = Array.from(new Uint8Array(digest).slice(0, 4))
-    .map((b) => b.toString(16).padStart(2, "0"))
-    .join("");
-  return `stix-${slug}-${hash8}`;
+  let hash = 0x811c9dc5;   // FNV-1a 32 位偏移基
+  for (let i = 0; i < key.length; i++) {
+    hash ^= key.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193) >>> 0;   // FNV 质数,无符号乘
+  }
+  return `stix-${slug}-${hash.toString(16).padStart(8, "0")}`;
 }
 async function exportStixKey(key: string): Promise<{ ok: true } | { ok: false; status?: number }> {
   try {
@@ -344,7 +350,7 @@ async function exportStixKey(key: string): Promise<{ ok: true } | { ok: false; s
     const url = URL.createObjectURL(await res.blob());
     const a = document.createElement("a");
     a.href = url;
-    a.download = `${await stixKeyFilename(key)}.json`;
+    a.download = `${stixKeyFilename(key)}.json`;
     document.body.appendChild(a);
     a.click();
     a.remove();

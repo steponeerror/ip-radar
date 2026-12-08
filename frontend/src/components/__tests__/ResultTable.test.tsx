@@ -1141,7 +1141,7 @@ describe("ResultTable mixed batch (#678 切法一 F1a)", () => {
       "/api/stix?q=evil.com",
       { headers: { "x-ipradar-client": "web" } },
     ));
-    await waitFor(() => expect(downloads).toEqual(["stix-evil.com-1867b49a.json"]));
+    await waitFor(() => expect(downloads).toEqual(["stix-evil.com-fcde8088.json"]));
     expect(urlRevokeSpy).toHaveBeenCalledWith("blob:stix-mock");
     clickSpy.mockRestore();
     urlCreateSpy.mockRestore();
@@ -1163,8 +1163,68 @@ describe("ResultTable mixed batch (#678 切法一 F1a)", () => {
       "/api/stix?q=http%3A%2F%2Fcdn.example.net%2Fa.js",
       expect.anything(),
     ));
-    await waitFor(() => expect(downloads).toEqual(["stix-http-cdn.example.net-a.js-d574098c.json"]));
+    await waitFor(() => expect(downloads).toEqual(["stix-http-cdn.example.net-a.js-281a9940.json"]));
     clickSpy.mockRestore();
+    vi.unstubAllGlobals();
+  });
+
+  it("非 IP STIX 文件名:http 环境(crypto.subtle 不存在)导出仍成功(修批追加:#985)", async () => {
+    const fetchMock = routeFetch([]);
+    const downloads: string[] = [];
+    const clickSpy = vi
+      .spyOn(HTMLAnchorElement.prototype, "click")
+      .mockImplementation(function (this: HTMLAnchorElement) { downloads.push(this.download); });
+    vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:stix-mock");
+    vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+    // 模拟局域网 http 自托管(非安全上下文):crypto.subtle 为 undefined
+    const subtle = Object.getOwnPropertyDescriptor(globalThis.crypto, "subtle");
+    Object.defineProperty(globalThis.crypto, "subtle", { value: undefined, configurable: true });
+    try {
+      renderWithI18n(<ResultTable results={[obsUrl]} />);
+      fireEvent.click(screen.getByRole("button", { name: /Export STIX/i }));
+      await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(
+        "/api/stix?q=http%3A%2F%2Fcdn.example.net%2Fa.js",
+        expect.anything(),
+      ));
+      await waitFor(() => expect(downloads).toEqual(["stix-http-cdn.example.net-a.js-281a9940.json"]));
+    } finally {
+      if (subtle) Object.defineProperty(globalThis.crypto, "subtle", subtle);
+      clickSpy.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("非 IP STIX 文件名:尾码区分截断后同名——只差第 65 位之后字符的两个键文件名不同(修批追加:#985 变异哨兵)", async () => {
+    const fetchMock = routeFetch([]);
+    // 两个键只差第 101 个字符:截断线(slug 前 64 字,清洗后 “://”→“-” 前移 2 位)之后,
+    // slug 完全相同,文件名只能靠尾哈希区分
+    const keyA = `https://example.com/${"p".repeat(300)}`;
+    const keyB = keyA.slice(0, 100) + "b" + keyA.slice(101);
+    const downloads: string[] = [];
+    const clickSpy = vi
+      .spyOn(HTMLAnchorElement.prototype, "click")
+      .mockImplementation(function (this: HTMLAnchorElement) { downloads.push(this.download); });
+    const urlCreateSpy = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:stix-mock");
+    const urlRevokeSpy = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+    const mkRow = (key: string): ObservableResult => ({
+      key,
+      key_type: "url",
+      raw: "(长 URL)",
+      classifications: {},
+      error: null,
+    });
+    const first = renderWithI18n(<ResultTable results={[mkRow(keyA)]} />);
+    fireEvent.click(screen.getByRole("button", { name: /Export STIX/i }));
+    await waitFor(() => expect(downloads.length).toBe(1));
+    first.unmount();
+    renderWithI18n(<ResultTable results={[mkRow(keyB)]} />);
+    fireEvent.click(screen.getByRole("button", { name: /Export STIX/i }));
+    await waitFor(() => expect(downloads.length).toBe(2));
+    expect(downloads[0]).not.toBe(downloads[1]);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    clickSpy.mockRestore();
+    urlCreateSpy.mockRestore();
+    urlRevokeSpy.mockRestore();
     vi.unstubAllGlobals();
   });
 
