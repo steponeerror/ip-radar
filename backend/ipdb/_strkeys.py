@@ -164,7 +164,11 @@ def _write_batches(env, rows) -> tuple[int, dict]:
 def stage_keys(source) -> "StagedKeys | None":
     """读 source.harvest_keys(),写键库暂存;不提交。0 行返回 None。
 
-    ①入口先记原始文件签名,暂存写完后再取一次,不同 → 删暂存 +
+    ⓪原始数据文件不存在 → 不建暂存、打一行 WARNING、返回 None(与
+    「零行」同一出口;#982 评审 P2-2:Source.rebuild 对缺文件返回 0,
+    本函数原先会在 harvest 开文件时抛 FileNotFoundError,两车道对
+    「缺文件 = 空源」的口径不一致);①入口先记原始文件签名,暂存写完
+    后再取一次,不同 → 删暂存 +
     raise RuntimeError(文案照 _lmdb._commit_lane,防「解析期与 IP 库
     读到的是不同版数据」);②规范键为空串 / 含 NUL / 超 2048 字符直接
     抛 ValueError(编程错误,不吞);③零行:历史上 .count 存在且 > 0、
@@ -173,6 +177,11 @@ def stage_keys(source) -> "StagedKeys | None":
     刷新判失败(无证据≠清白,但这是「上游这版真没有键行」的情形)。
     """
     base = keys_base(source)
+    if not source._path.exists():        # ⓪缺文件 = 空源,同 Source.rebuild 口径(#982 评审 P2-2)
+        logger.warning(
+            "rebuild %s: raw data file missing (%s) — skipping key store "
+            "staging", base.name, source._path)
+        return None
     # 入口先扫一遍残渣(#981 修批 P2-5):键库暂存此前没人清——上一次
     # 崩溃留下的 <base>.<epoch>.new.<pid> 会永远躺着。同源重建被源锁
     # 串行化(评审 E),不会误删在途暂存;pool 子进程自动跳过

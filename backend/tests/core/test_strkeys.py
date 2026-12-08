@@ -218,6 +218,19 @@ def test_zero_rows_no_history_returns_none_silent(tmp_path, caplog):
     assert not any("keeping old key store" in r.message for r in caplog.records)
 
 
+def test_stage_keys_missing_raw_file_returns_none(tmp_path, caplog):
+    """#982 评审 P2-2:原始数据文件不存在 → 不建暂存、打 WARNING、
+    返回 None(与零行同一出口)。Source.rebuild 对缺文件返回 0,两条
+    重建车道对「缺文件 = 空源」的口径从此一致(原先 harvest 开文件抛
+    FileNotFoundError,整轮判失败)。"""
+    src = _FakeSrc(tmp_path, [("a.example", _Ev({}))])
+    src._path.unlink()
+    with caplog.at_level("WARNING"):
+        assert _strkeys.stage_keys(src) is None
+    assert any("skipping key store" in r.message for r in caplog.records)
+    assert not list(tmp_path.glob("*.strkeys.lmdb.*.new.*"))   # 未建任何暂存
+
+
 def test_map_full_grows_and_retries(tmp_path, monkeypatch):
     """MapFullError 扩容路径(#981 修批 P2-3:起始 16 KiB,600 行远装
     不下——扩容必须真的发生过才可能成功)。lmdb 2.3.0(cffi)只有
