@@ -201,3 +201,27 @@ def test_recognize_order_table():
 def test_recognize_keeps_stripped_raw():
     k = recognize("  EXAMPLE.COM  ")
     assert k == Key(type="domain", value="example.com", raw="EXAMPLE.COM")
+
+# ── #678 B3(#983):写坏 IP / 孤词不得被当成域名(宁少算)──────────
+# 拒绝规则本身(单标签、末段纯数字)在 B1 已入 normalize_domain;本组
+# 钉端到端口径:批量识别(经 recognize)与单键端点守同一套。
+
+def test_recognize_rejects_malformed_ip_and_lone_words():
+    cases = [
+        "999.1.1.1",     # 写坏的 IPv4(末段纯数字)
+        "10.0.0.256",    # 越界八位组(末段纯数字)
+        "999",           # 孤词(单标签)
+        "1.2.3.4.5",     # 五段串(末段纯数字)
+        "localhost",     # 单标签
+        "example",       # 孤词(单标签)
+    ]
+    for raw in cases:
+        assert normalize_domain(raw) is None, (raw, normalize_domain(raw))
+        assert recognize(raw) is None, (raw, recognize(raw))
+
+
+def test_recognize_accepts_normal_domains_unaffected():
+    k = recognize("foo1.example.com")
+    assert k is not None and k.type == "domain" and k.value == "foo1.example.com"
+    assert normalize_domain("xn--0zwm56d.com") == "xn--0zwm56d.com"
+    assert normalize_domain("example.com") == "example.com"

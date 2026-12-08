@@ -38,6 +38,7 @@ FROZEN = {
     ("POST", "/api/query/stream"): "keyed",
     ("POST", "/api/upload/stream"): "keyed",
     ("GET", "/api/lookup/{ip}"): "keyed",
+    ("GET", "/api/lookup"): "keyed",   # #678 B3 单键查询(同鉴权面)
     ("GET", "/api/lookup/{ip}/stix"): "keyed",
     ("GET", "/api/db-status"): "open-status",
     ("GET", "/api/sources"): "admin",
