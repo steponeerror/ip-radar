@@ -28,6 +28,17 @@ _HASH_KEY_BY_ALGO = {
     "md5": "MD5", "sha1": "SHA-1", "sha256": "SHA-256", "sha512": "SHA-512",
 }
 
+
+def _pattern_literal(s: str) -> str:
+    """Escape a value for a STIX pattern string literal (#984 fix P1-1):
+    `'` is a legal URL character, and stix2 validates the pattern on
+    Indicator construction — an unescaped quote raised InvalidValueError
+    and the endpoint surfaced it as a 500. Backslash first, then the
+    quote. All three key types go through this one helper (domain and
+    hash keys cannot carry these characters today; one path, no
+    exception to maintain)."""
+    return s.replace("\\", "\\\\").replace("'", "\\'")
+
 # Mapping from classification.type → STIX indicator_type (open vocab)
 _CLASSIFICATION_INDICATOR_TYPES = {
     "c2-server":           "malicious-activity",
@@ -323,19 +334,23 @@ def to_stix_bundle_for_key(key_type: str, value: str, result: dict,
                 ext_ref["last_seen"] = summary["detail_last_seen"]
             ind_kw["external_references"] = [ext_ref]
         indicator_type = _CLASSIFICATION_INDICATOR_TYPES.get(ctype, "unknown")
-        # pattern per key type (design draft §H table)
+        # pattern per key type (design draft §H table); value goes through
+        # _pattern_literal (fix P1-1)
         if key_type == "domain":
-            pattern = f"[domain-name:value = '{value}']"
+            pattern = f"[domain-name:value = '{_pattern_literal(value)}']"
         elif key_type == "url":
-            pattern = f"[url:value = '{value}']"
+            pattern = f"[url:value = '{_pattern_literal(value)}']"
         else:
             algo, _, hexdigest = value.partition(":")
             pattern = (f"[file:hashes.'{_HASH_KEY_BY_ALGO[algo]}' "
-                       f"= '{hexdigest}']")
-        # Deterministic id: stix2 gives SDOs random UUIDv4 ids; the B4 test
-        # contract pins Indicator ids stable across re-exports of the same
-        # input, so seed one from the project namespace (same convention as
-        # the IP-side objects).
+                       f"= '{_pattern_literal(hexdigest)}']")
+        # Deterministic ids: the OLD endpoint must stay byte-identical
+        # (design draft §H), so its library-generated random UUIDv4 ids were
+        # left untouched. On this new path Indicator / Relationship are
+        # seeded with uuid5 from the project namespace so re-exporting the
+        # same input yields the same bundle (B4 test contract). Identity /
+        # Bundle keep the library's random uuid4 ids — ruling 3 #15 only
+        # covers the three key SCO types, and nothing references these ids.
         ind = Indicator(
             id=f"indicator--{uuid5(_NS, f'indicator|{key_type}|{value}|{ctype}')}",
             name=f"{value} — {ctype}/{ca['verdict']} ({ca['algorithm']})",

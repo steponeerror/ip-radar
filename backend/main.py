@@ -1420,7 +1420,7 @@ async def lookup_stix(request: Request, ip: str):
 @app.get("/api/stix", response_model=dict,
           dependencies=[*_QUERY_AUTH_DEPS],
           responses={"400": {"model": ErrorEnvelope,
-                            "description": "unrecognized key / invalid or "
+                            "description": "missing or unrecognized key / "
                                            "reserved IP"},
                      "429": {"model": ErrorEnvelope,
                              "description": "rate limit exceeded"},

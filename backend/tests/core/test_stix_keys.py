@@ -6,7 +6,8 @@ related-to、键对象用库规范确定性 id)。
 subdomain-of 关系 → related-to(目标 = 注册域 domain-name,无
 confidence);确定性 id(域名/URL/file/Indicator/Relationship 两次导出
 相同);IP 键走老端点同一套(去易变字段后逐字节相等);400 invalid_key
-信封(空 q / 认不出)。
+信封(空 q / 认不出);HTTP 级端点用例(假键源:真实 lookup_key 形状、
+allowed_sources 收窄 identity、_key_related 接线、stix2 缺失 501)。
 """
 import asyncio
 import json
@@ -19,8 +20,10 @@ import pytest
 from fastapi.testclient import TestClient
 
 import main
-from conftest import SAME_ORIGIN
+from conftest import SAME_ORIGIN, KEY_JWT_SECRET
+from ipdb import _apikeys, _auth
 from ipdb._stix_export import to_stix_bundle_for_key
+from ipdb._sources._base import CsvSource
 
 try:
     import stix2 as _stix2  # noqa: F401
@@ -154,14 +157,17 @@ def test_registrable_domain_relationship():
 
 @pytest.mark.skipif(not _HAS_STIX2, reason="stix2 not installed")
 def test_deterministic_ids_across_exports():
-    def _export(key_type, value, related=RELATED):
+    # 缺省 related=()(fix P2-2:RELATED 不该喂给 url/hash 用例——生产
+    # _key_related 对它们恒 [];域名单独带 RELATED,关系 id 的确定性仍被钉)
+    def _export(key_type, value, related=()):
         return to_stix_bundle_for_key(key_type, value,
                                       _accusing_result(value), related)
-    for key_type, value in (("domain", "www.example.com"),
-                            ("url", "https://www.example.com/login"),
-                            ("hash", "sha256:" + "ab" * 32)):
-        b1 = _export(key_type, value)
-        b2 = _export(key_type, value)
+    for key_type, value, related in (
+            ("domain", "www.example.com", RELATED),
+            ("url", "https://www.example.com/login", ()),
+            ("hash", "sha256:" + "ab" * 32, ())):
+        b1 = _export(key_type, value, related)
+        b2 = _export(key_type, value, related)
         for t in ("domain-name", "url", "file", "indicator", "relationship"):
             ids1 = sorted(o["id"] for o in b1["objects"] if o["type"] == t)
             ids2 = sorted(o["id"] for o in b2["objects"] if o["type"] == t)
@@ -246,3 +252,126 @@ def test_route_auth_deps_match_old_stix_route():
             n += 1
         return n
     assert _chain(new.endpoint) == _chain(old.endpoint) == 2
+
+
+# ── 端点:非 IP 键 HTTP 级用例(fix P1-2;假键源照
+#    test_lookup_key_endpoint.py 的 _KeySrc,真实 lookup_key 形状)────
+
+EVIDENCE = {"classification_type": "phishing", "verdict": "malicious",
+            "reliability": 0.8, "confidence": 90}
+
+
+class _KeySrc(CsvSource):
+    """假键源(照 test_lookup_key_endpoint.py):query_key 回内存行。"""
+
+    name = "keysrc"
+    filename = "keysrc.csv"
+    fields = ("marker",)
+    stale_days = 1
+    reliability = 0.8
+    has_keys = True
+
+    def __init__(self, data_dir, rows_by_key=None):
+        super().__init__(data_dir)
+        self.rows_by_key = rows_by_key or {}
+
+    def parse_row(self, row):
+        return {"_ip": row[0]}
+
+    def query_key(self, key: str) -> list[dict]:
+        return list(self.rows_by_key.get(key, []))
+
+
+@pytest.fixture()
+def stix_client(tmp_path, tiny_db):
+    from ipdb import _registry
+    src = _KeySrc(tmp_path, {
+        "www.example.com": [dict(EVIDENCE)],
+        "https://example.com/phish": [dict(EVIDENCE)],
+        "sha256:" + "ab" * 32: [dict(EVIDENCE)],
+    })
+    _registry.install_sources(list(_registry.sources()) + [src])
+    return TestClient(main.app, headers=SAME_ORIGIN)
+
+
+def _issue(name, sources):
+    asyncio.run(_auth.init_auth_db())
+    _, token = asyncio.run(_apikeys.issue_key(name, sources=sources))
+    return token
+
+
+@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 not installed")
+def test_endpoint_domain_key_three_object_types(stix_client):
+    r = stix_client.get("/api/stix", params={"q": "www.example.com"})
+    assert r.status_code == 200
+    objs = r.json()["objects"]
+    types = {o["type"] for o in objs}
+    assert {"domain-name", "identity", "indicator"} <= types
+    ind = next(o for o in objs if o["type"] == "indicator")
+    assert ind["pattern"] == "[domain-name:value = 'www.example.com']"
+    _stix2.parse(json.dumps(r.json()), allow_custom=True)   # 往返:合法 STIX 2.1
+
+
+@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 not installed")
+def test_endpoint_key_scope_narrows_identities(stix_client, tmp_path,
+                                               monkeypatch):
+    """allowed_sources 确实传进了 lookup_key:白名单外的键源不参与,
+    bundle 里没有它的 identity(照 test_stream_keys 的 Bearer key 写法)。"""
+    from ipdb import _registry
+    b = _KeySrc(tmp_path, {"www.example.com": [dict(EVIDENCE)]})
+    b.name = "keysrc-b"
+    b.filename = "keysrc-b.csv"
+    _registry.install_sources(list(_registry.sources()) + [b])
+    monkeypatch.setenv("IP_RADAR_API_JWT_SECRET", KEY_JWT_SECRET)
+    token = _issue("stix-key-scoped", sources=["keysrc"])
+    plain = TestClient(main.app)   # 带 Bearer,无需同源头
+    r = plain.get("/api/stix", params={"q": "www.example.com"},
+                  headers={"Authorization": f"Bearer {token}"})
+    assert r.status_code == 200
+    names = [o["name"] for o in r.json()["objects"]
+             if o["type"] == "identity"]
+    assert "keysrc" in names
+    assert "keysrc-b" not in names
+
+
+@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 not installed")
+def test_endpoint_subdomain_has_related_to(stix_client):
+    """_key_related 接线:子域域名经端点产出一条 related-to,
+    目标 = 指定注册域。"""
+    r = stix_client.get("/api/stix", params={"q": "www.example.com"})
+    assert r.status_code == 200
+    objs = r.json()["objects"]
+    rels = [o for o in objs if o["type"] == "relationship"]
+    assert len(rels) == 1
+    dn_by_id = {o["id"]: o for o in objs if o["type"] == "domain-name"}
+    assert dn_by_id[rels[0]["target_ref"]]["value"] == "example.com"
+
+
+@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 not installed")
+def test_endpoint_hash_key_file_no_relationship(stix_client):
+    r = stix_client.get("/api/stix",
+                        params={"q": "sha256:" + "ab" * 32})
+    assert r.status_code == 200
+    objs = r.json()["objects"]
+    assert "file" in {o["type"] for o in objs}
+    assert not [o for o in objs if o["type"] == "relationship"]
+
+
+@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 not installed")
+def test_endpoint_non_subdomain_url_no_relationship(stix_client):
+    r = stix_client.get("/api/stix",
+                        params={"q": "https://example.com/phish"})
+    assert r.status_code == 200
+    objs = r.json()["objects"]
+    assert "url" in {o["type"] for o in objs}
+    assert not [o for o in objs if o["type"] == "relationship"]
+
+
+def test_endpoint_501_when_stix2_missing(stix_client, monkeypatch):
+    # 照 test_stix.py TestStixUnavailable:setitem 强制 ImportError →
+    # to_stix_bundle_for_key 返回 None → 端点 501(无私名 patch)。
+    # stix2 缺席的构建上 setitem 无害,同样 501,故不 skip。
+    monkeypatch.setitem(sys.modules, "stix2", None)
+    r = stix_client.get("/api/stix", params={"q": "www.example.com"})
+    assert r.status_code == 501
+    assert r.json()["error"]["code"] == "not_implemented"
