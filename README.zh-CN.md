@@ -151,7 +151,6 @@ curl -s http://127.0.0.1:8000/api/db-status     # 记录数与状态
 - [更新日志](doc/CHANGELOG.md)
 - [词汇表](doc/GLOSSARY.md)
 - [许可证](LICENSE)
-- [运维定时任务说明](deploy/ops-cron.md)、[公网部署守卫](deploy/README.md)
 
 ## 关于这份代码
 
