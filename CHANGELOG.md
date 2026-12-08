@@ -4,6 +4,13 @@
 
 ## Unreleased
 
+### 新增 Added
+
+### 变更 Changed
+
+### 修复 Fixed
+
+## v2.0.0 — 2026-12-08
 
 ### 新增 Added
 
