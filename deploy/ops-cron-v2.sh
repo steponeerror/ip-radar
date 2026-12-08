@@ -15,7 +15,8 @@
 #   出口契约员,后端 C4 白名单 _SPAWN_ENV_EXACT 同面透传(#364 裁定
 #   2026-11-20;shadow 形曾一并摘除属影子零外发纵深,生产语义下随 dry-run 摘除);
 # - PI_CODING_AGENT_DIR 显式指生产 ops 根(桥 _round_env 同键:pi-web-access
-#   读 web-search.json 的 jina provider 路由面)。
+#   读 web-search.json 的 jina provider 路由面)。web-search.json/auth.json
+#   两件由后端物化(启动/配置保存/拉轮三口,#977),本脚本只读不写。
 #
 # env 面逐键白名单(#364 裁定;「逐键白名单,不笼统同环境」判例):
 #   设:DOCS_ROOT/OPS_AUTH/OPS_EVAL_PY/OPS_DATA_DIR/PI_CODING_AGENT_DIR/LANG
