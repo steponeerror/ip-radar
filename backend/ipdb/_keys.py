@@ -85,6 +85,10 @@ def normalize_url(raw: str) -> Optional[str]:
     s = raw.strip()
     if not s or any(ch.isspace() or ord(ch) < 0x20 or ord(ch) == 0x7F for ch in s):
         return None  # 含空白或控制字符不收
+    # 评审 P2(#979 修批):含反斜杠不收——浏览器把 `\` 当 `/`(WHATWG URL),
+    # urlsplit 不这么看,同一个串两边会落到不同主机,键不稳定。
+    if "\\" in s:
+        return None
     try:
         parts = urlsplit(s)
         scheme = parts.scheme.lower()
@@ -134,6 +138,10 @@ def normalize_hash(raw: str) -> Optional[str]:
     algo = _HASH_ALGO_BY_LEN.get(len(s))
     if algo is None:
         return None
+    # 评审 P1-2(#979 修批):串带前缀时,前缀算法必须与按长度定出的算法
+    # 一致——`sha256:<32位>` 是矛盾声明,宁少算,不静默按长度定算法。
+    if m is not None and m.group(1).lower() != algo:
+        return None
     return f"{algo}:{s.lower()}"
 
 
@@ -150,8 +158,10 @@ def recognize(raw: str) -> Optional[Key]:
     """识别一行为三种非 IP 键之一;认不出返回 None。
 
     顺序(设计稿 A 节):含 `://` → URL;有 `/` 无 `://` → None(路径串
-    与 CIDR 同拒,CIDR 归 IP 路径);纯十六进制且长度 ∈ {32,40,64,128} →
-    哈希;能被 ipaddress 解析 → None(IP 行走现有 _cidr.py);否则按域名。
+    与 CIDR 同拒,CIDR 归 IP 路径);带 md5/sha1/sha256/sha512 前缀(`:` 或
+    `=`)→ 哈希(评审 P1-1:#979 修批,前缀形长度超限,原哈希支接不住);
+    纯十六进制且长度 ∈ {32,40,64,128} → 哈希;能被 ipaddress 解析 → None
+    (IP 行走现有 _cidr.py);否则按域名。
     """
     if not isinstance(raw, str):
         return None
@@ -165,6 +175,11 @@ def recognize(raw: str) -> Optional[Key]:
         return Key(type="url", value=value, raw=s)
     if "/" in s:
         return None
+    if _HASH_PREFIX_RE.match(s) is not None:
+        value = normalize_hash(s)
+        if value is None:
+            return None
+        return Key(type="hash", value=value, raw=s)
     if len(s) in _HASH_ALGO_BY_LEN and _HEX_RE.fullmatch(s) is not None:
         value = normalize_hash(s)
         if value is None:
