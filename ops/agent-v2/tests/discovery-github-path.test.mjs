@@ -80,4 +80,16 @@ test("jinaTargetError:目标站 403 警告行取码;正常 Jina 正文 null;非�
   assert.equal(DISC.jinaTargetError("Title: t\n\nURL Source: https://a/\n\nMarkdown Content:\n# 正文"), null, "正常正文 null");
   assert.equal(DISC.jinaTargetError("正文里提到 Warning: Target URL returned error 403 但非行首"), null, "非行首不误抓(宁少算)");
   assert.equal(DISC.jinaTargetError(""), null);
+  // 正文里引用同字面警告行(比如讲 Jina 阅读器的文章)不误抓(2026-12-08 票);
+  // 同一行在元数据头里仍要抓到。
+  assert.equal(
+    DISC.jinaTargetError("Title: 如何用 Jina Reader\n\nMarkdown Content:\nWarning: Target URL returned error 403: Forbidden\n以上是原样引用"),
+    null,
+    "正文里同字面行不误抓",
+  );
+  assert.equal(
+    DISC.jinaTargetError("Title: t\n\nWarning: Target URL returned error 502: Bad Gateway\n\nMarkdown Content:\n正文提到 502"),
+    502,
+    "元数据头里的警告行仍取码",
+  );
 });

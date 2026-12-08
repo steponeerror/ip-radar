@@ -84,7 +84,15 @@ export function renderGitHubDir(jsonText) {
 // 成 ok:true chars=N——目标站报错被当成读到了。纯函数:正文含该警告返回那个状态码,
 // 否则 null(宁少算:只有显式警告行才算目标站报错)。
 export function jinaTargetError(text) {
-  const m = String(text ?? "").match(/^Warning: Target URL returned error (\d{3})\b/m);
+  // 只在元数据头里找警告行(2026-12-08 票,评审前自查):警告行是 Jina 自己加的,
+  // 折在 `Markdown Content:` 之前;正文里若原样引用这一行(比如一篇讲 Jina 阅读器
+  // 的文章),整段匹配会把正常读到的页误判成读失败。有该标记行时截到它之前;
+  // 没有时(上游形变,normalizeJinaRead 对这种情形是「整文为正文」)仍对整段找
+  // ——这种情况下警告行仍出自 Jina,宁可抓到。
+  const s = String(text ?? "");
+  const md = s.match(/^Markdown Content:/m);
+  const head = md ? s.slice(0, md.index) : s;
+  const m = head.match(/^Warning: Target URL returned error (\d{3})\b/m);
   return m ? Number(m[1]) : null;
 }
 
