@@ -76,7 +76,7 @@
   "asset.is_vpn": "VPN",
   "asset.service": "服务",
   "cdn.notice": "公共基础设施,不建议封禁",
-  "cidrHint.label": "支持 IPv4/IPv6 与 CIDR 网段，如 1.2.3.0/24",
+  "cidrHint.label": "IP / CIDR / 域名 / URL / 文件哈希，每行一个",
   "class.abuse_reports": "滥用举报",
   "class.scannerSelfDeclared": "研究扫描 · {vendor}(自报段)",
   "class.blacklist": "黑名单",
@@ -109,6 +109,10 @@
   "column.country": "国家",
   "column.operator": "运营方",
   "column.tags": "标签",
+  "column.type": "类型",
+  "keyType.domain": "域名",
+  "keyType.url": "URL",
+  "keyType.hash": "哈希",
   "column.verdict": "判定",
   "common.archiveBadge": "含存档记录",
   "common.archiveTooltip": "该分类下另有存档记录(未定罪、不计分);展开明细可见各源证词与日期",
@@ -789,5 +793,6 @@
   "ops.ledger.dWall": "墙钟",
   "ops.gates.collapseAll": "收起 {n} 道门",
   "ops.gate.expand": "展开说明",
-  "ops.gate.collapse": "收起说明"
+  "ops.gate.collapse": "收起说明",
+  "resultTable.observableDetailPending": "详情：待下一票（解析记录、相关键）"
 }

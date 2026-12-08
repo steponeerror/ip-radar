@@ -1,4 +1,5 @@
-import type { LookupResult } from "../api";
+import { isObservableResult } from "../api";
+import type { LookupResult, ObservableResult, ResultEvidence, RowResult } from "../api";
 import { threatSummary, classLabel, familyShort } from "./threatDisplay";
 import { translate } from "../i18n/translate";
 
@@ -9,7 +10,7 @@ export const CSV_HEADER =
   "is_proxy,proxy_subtype,is_hosting,is_tor,is_vpn,carrier,service,service_provider," +
   "city,first_seen,last_seen,as_domain,detail_families,org_name\n";
 
-export function aggregateThreatDepth(r: LookupResult) {
+export function aggregateThreatDepth(r: ResultEvidence) {
   const cas = Object.values(r.classifications);
   const reporter_total = cas.reduce((s, c) => s + (c.reporter_total || 0), 0);
   const verdict_conflict = cas.some((c) => c.verdict_conflict);
@@ -64,7 +65,7 @@ const csvEscape = (v: string) => {
   return /[","\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 };
 
-function threatTags(r: LookupResult): string {
+function threatTags(r: ResultEvidence): string {
   const tags = Object.keys(r.classifications)
     .filter((t) => {
       const ca = r.classifications[t];
@@ -79,12 +80,12 @@ function threatTags(r: LookupResult): string {
   return tags.join(" | ");
 }
 
-function assetVal(r: LookupResult, key: string): string {
+function assetVal(r: ResultEvidence, key: string): string {
   const stmts = r.attributes?.[key];
   return stmts && stmts.length ? String(stmts[0].value) : "";
 }
 
-function assetNative(r: LookupResult, key: string): string {
+function assetNative(r: ResultEvidence, key: string): string {
   const stmts = r.attributes?.[key];
   return stmts && stmts.length ? stmts[0].native_type ?? "" : "";
 }
@@ -130,11 +131,64 @@ export function buildCsvRow(r: LookupResult): string {
   ].join(",");
 }
 
+// #678 切法一 F1a(cut1/api-contract.md §2):非 IP 行的 CSV 行。第 1 列规范键、
+// 第 2 列 key_type(与 CSV_HEADER_WITH_TYPE 对齐);IP 专属列(asn/country/
+// as_name/ip_range/city/org_name)留空,威胁证据列(verdict/threat_tags/报告数/
+// 资产/时间)与 LookupResult 的同形字段照常计算(复用同一套聚合函数)。
+export function buildObservableCsvRow(r: ObservableResult): string {
+  const summary = threatSummary(r);
+  const depth = aggregateThreatDepth(r);
+  return [
+    csvEscape(r.key),
+    csvEscape(r.key_type),
+    "",                            // asn(非 IP 行无)
+    "",                            // country
+    "",                            // as_name
+    "false",                       // is_isp(非 IP 行无 ISP 概念)
+    csvEscape(summary.verdict),    // 以下威胁证据列与 buildCsvRow 同构
+    String(summary.confidence),
+    csvEscape(threatTags(r)),
+    String(depth.reporter_total),
+    String(depth.verdict_conflict),
+    String(depth.corroborated),
+    csvEscape(depth.malware_names.join("|")),
+    String(depth.top_reliability),
+    "",                            // ip_range
+    csvEscape(r.error ?? ""),
+    csvEscape(assetVal(r, "is_proxy")),
+    csvEscape(assetNative(r, "is_proxy")),
+    csvEscape(assetVal(r, "is_hosting")),
+    csvEscape(assetVal(r, "is_tor")),
+    csvEscape(assetVal(r, "is_vpn")),
+    csvEscape(assetVal(r, "carrier")),
+    csvEscape(assetVal(r, "service")),
+    csvEscape(assetNative(r, "service")),
+    "",                            // city
+    csvEscape(depth.first_seen),
+    csvEscape(depth.last_seen),
+    csvEscape(assetVal(r, "as_domain")),
+    csvEscape(depth.detail_families.join("|")),
+    "",                            // org_name
+  ].join(",");
+}
+
+// #678 切法一 F1a:混合批(出现非 IP 行)的 CSV 头多一列 type(第 2 列,紧跟
+// ip);派生自 CSV_HEADER 单一来源,纯 IP 批仍用 CSV_HEADER 原文(字节不变)。
+export const CSV_HEADER_WITH_TYPE = CSV_HEADER.replace("ip,", "ip,type,");
+
 // Build the full CSV document for a result set. A leading UTF-8 BOM (U+FEFF) is
 // prepended so Excel detects UTF-8 instead of falling back to the system ANSI
 // code page (e.g. GBK on Chinese Windows) and garbling CJK text.
-export function buildCsvContent(results: LookupResult[]): string {
-  return String.fromCharCode(0xfeff) + CSV_HEADER + results.map(buildCsvRow).join("\n");
+// #678 切法一 F1a:批里出现非 IP 行 → 头与行都带 type 列(IP 行该字段留空);
+// 纯 IP 批输出与 master 字节一致(契约:IP 行一个字节不变)。
+export function buildCsvContent(results: RowResult[]): string {
+  const hasObs = results.some(isObservableResult);
+  const rows = results.map((r) =>
+    isObservableResult(r)
+      ? buildObservableCsvRow(r)
+      : (hasObs ? "," : "") + buildCsvRow(r),
+  );
+  return String.fromCharCode(0xfeff) + (hasObs ? CSV_HEADER_WITH_TYPE : CSV_HEADER) + rows.join("\n");
 }
 
 export function downloadCsv(parts: string[]): void {

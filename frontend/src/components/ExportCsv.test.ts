@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
-import type { LookupResult } from "../api";
-import { buildCsvContent } from "./csvExport";
+import type { LookupResult, ObservableResult } from "../api";
+import { buildCsvContent, CSV_HEADER, CSV_HEADER_WITH_TYPE } from "./csvExport";
 
 const sampleResult: LookupResult = {
   ip: "1.2.3.4",
@@ -28,5 +28,29 @@ describe("buildCsvContent", () => {
     const content = buildCsvContent([r]);
     expect(content).toContain('"US, Test(100)"');
     expect(content).toContain('"Acme ""Q"" Corp(100)"');
+  });
+});
+
+// ── #678 切法一 F1a:混合批 CSV(cut1/api-contract.md §2)──
+const obsSample: ObservableResult = {
+  key: "evil.com",
+  key_type: "domain",
+  raw: "evil.com",
+  classifications: {},
+  error: null,
+};
+
+describe("buildCsvContent (#678 切法一 F1a)", () => {
+  it("纯 IP 批:头与 master 字节一致(无 type 列)", () => {
+    const content = buildCsvContent([sampleResult]);
+    expect(content.slice(1).startsWith(CSV_HEADER)).toBe(true);
+    expect(content).not.toContain("ip,type,");
+  });
+
+  it("混合批:头带 type 列;IP 行 type 字段留空,非 IP 行第 2 列 key_type", () => {
+    const content = buildCsvContent([sampleResult, obsSample]);
+    expect(content.slice(1).startsWith(CSV_HEADER_WITH_TYPE)).toBe(true);
+    expect(content).toContain("\n,1.2.3.4,");           // IP 行前导空 type 字段
+    expect(content).toContain("\nevil.com,domain,,,,false,clean,");   // 规范键 + key_type + IP 专属列留空
   });
 });

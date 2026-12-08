@@ -1,4 +1,4 @@
-import { buildCsvRow, CSV_HEADER, downloadCsv } from "./components/csvExport";
+import { buildCsvRow, buildObservableCsvRow, CSV_HEADER, CSV_HEADER_WITH_TYPE, downloadCsv } from "./components/csvExport";
 
 // api 层非 2xx 抛错统一带 status + code(信封语义码"warming" / "no_sources" /
 // "invalid_ip" / ...;见 throwApiError)。调用方按 status+code 分支,不靠文案猜。
@@ -94,7 +94,19 @@ export interface ThreatSummary {
   first_hand_source_count?: number;
 }
 
-export interface LookupResult {
+// ── #678 切法一:非 IP 键(域名 / URL / 文件哈希)─────────────────────
+// 契约单一来源:docs/reports/2026-12-07-day-batch/678-nonip-keys/cut1/api-contract.md。
+// ObservableResult 与 LookupResult 的证据字段(classifications/attributes/threat)
+// 同形(契约 §2「后端用同一套序列化」),抽公共结构面 ResultEvidence:
+// threatDisplay/assetChips/csvExport 等展示层按此取数,不关心行是 IP 还是规范键。
+export interface ResultEvidence {
+  is_reserved?: boolean;
+  classifications: Record<string, ClassificationAssessment>;
+  attributes?: Record<string, AssetStatement[]>;
+  threat?: ThreatSummary;
+}
+
+export interface LookupResult extends ResultEvidence {
   ip: string;
   country: MergedField<string>;
   city: MergedField<string>;
@@ -118,12 +130,52 @@ export interface LookupResult {
     alloc_date?: string;
     status?: string;
   } | null;
-  classifications: Record<string, ClassificationAssessment>;
-  attributes?: Record<string, AssetStatement[]>;
   error?: string;
-  is_reserved?: boolean;
-  threat?: ThreatSummary;
   location?: { lat: number; lon: number; accuracy_radius?: number; time_zone?: string } | null;
+}
+
+// 非 IP 行结果(契约 §2):key = 规范键(唯一写法),raw = 用户原串。
+// key_type 只有非 IP 行才有 —— 批量流行类型判别字段(见 isObservableResult)。
+export interface ObservableResult extends ResultEvidence {
+  key: string;
+  key_type: "domain" | "url" | "hash";
+  raw: string;
+  error: null;
+}
+
+export type KeyType = "domain" | "url" | "hash" | "ipv4" | "ipv6";
+
+// GET /api/lookup?q= 的键引用(契约 §3):IP 键 type 写 ipv4/ipv6。
+export interface KeyRef {
+  type: KeyType;
+  value: string;   // 规范键
+  raw: string;     // 用户原串
+}
+
+// 相关键(契约 §3):切法一只可能有 0/1 条 subdomain-of(注册域);
+// 切法二加解析关系词时在此扩 relation 闭集。
+export interface RelationRef {
+  type: KeyType;
+  value: string;
+  relation: "subdomain-of";
+  first_seen: string | null;
+  last_seen: string | null;
+  observations: number | null;
+  trigger: string | null;
+}
+
+export interface LookupKeyResponse {
+  key: KeyRef;
+  result: LookupResult | ObservableResult;
+  related: RelationRef[];
+  resolver: { configured: boolean; reachable: boolean | null };
+}
+
+// 批量流 row 事件的两种行(契约 §2):非 IP 行靠 key_type 字段判别。
+export type RowResult = LookupResult | ObservableResult;
+
+export function isObservableResult(r: RowResult): r is ObservableResult {
+  return "key_type" in r;
 }
 
 export interface DbStatus {
@@ -157,12 +209,15 @@ export interface DbStatus {
 export const TABLE_THRESHOLD = 50000;
 
 export interface StreamOutcome {
-  results: LookupResult[];   // table mode: populated; csv mode: []
+  results: RowResult[];   // table mode: populated; csv mode: [](#678:含非 IP 行)
   csvDownloaded: boolean;
   invalidLines: number;
   error?: string | null;   // backend done.error (spec §4)
   error_code?: string | null;  // done.code(backend 语义码)或前端哨兵 "stream_truncated"(U1 视图层 i18n)
   total: number;
+  // #678 切法一契约 §2:done.recognized = 非 IP 行数;只含 IP 的批次不带此键
+  // (后端字节不变),前端缺省 undefined。
+  recognized?: number;
 }
 
 /** demo 模式下后端要求查询接口带此 header(见 public-demo-mode spec;backend
@@ -222,9 +277,13 @@ export interface Progress {
 // 对拍:backend/tests/core/test_stream_contract.py。
 type StreamEvent =
   | { type: "start"; total: number }
-  | { type: "row"; idx: number; result: LookupResult }
+  // #678 切法一契约 §2:非 IP 行的 result 是 ObservableResult(靠 key_type 区分);
+  // IP 行的 result 一个字节不变。
+  | { type: "row"; idx: number; result: RowResult }
   | { type: "progress"; done: number; total: number }
-  | { type: "done"; invalid_lines?: number; ipv6_unsupported: number; error?: string | null; code?: string | null };
+  // recognized = 非 IP 行数,只含 IP 的批次不带(契约 §2;与后端键序对拍:
+  // backend/tests/core/test_stream_contract.py,B3 落 recognized 后两侧对齐)。
+  | { type: "done"; invalid_lines?: number; ipv6_unsupported: number; recognized?: number; error?: string | null; code?: string | null };
 
 // 表格/CSV 两种模式共用的按 idx 顺序取出(#495):流按各批完成先后吐 row,
 // 每行带输入 idx;按 idx 逐个取出并从 Map 删掉(边取边删),同一查询两次
@@ -247,7 +306,7 @@ async function readStream(
   keepAlive?: () => void,
   // #827 流式上屏:table 模式下每收到一条 row 事件即回调(到达序,不重排);
   // csv 模式不回调(无表格可上屏)。返回值仍按 idx 重排,作一致性兜底。
-  onRow?: (idx: number, result: LookupResult) => void,
+  onRow?: (idx: number, result: RowResult) => void,
 ): Promise<StreamOutcome> {
   if (!res.body) throw new Error("Streaming not supported");
   const reader = res.body.getReader();
@@ -255,13 +314,16 @@ async function readStream(
   let buffer = "";
   let total = 0;
   let mode: "table" | "csv" | null = null;
-  const resultsByIdx = new Map<number, LookupResult>();
+  const resultsByIdx = new Map<number, RowResult>();
   const csvRowsByIdx = new Map<number, string>();
   const csvParts: string[] = [CSV_HEADER];
   let invalidLines = 0;
   let error: string | null = null;
   let errorCode: string | null = null;
   let sawDone = false;
+  // #678 切法一 F1a:csv 模式里是否出现过非 IP 行(决定导出头是否带 type 列)。
+  let sawObservableCsv = false;
+  let recognized: number | undefined;
 
   while (true) {
     const { done, value } = await reader.read();
@@ -278,7 +340,7 @@ async function readStream(
         total = evt.total;
         mode = total <= TABLE_THRESHOLD ? "table" : "csv";
       } else if (evt.type === "row") {
-        const r = evt.result as LookupResult;
+        const r = evt.result as RowResult;
         if (mode === "table") {
           resultsByIdx.set(evt.idx, r);
           onRow?.(evt.idx, r);
@@ -286,7 +348,14 @@ async function readStream(
           // CSV 模式同样按 idx 重排(#495):先按 idx 暂存,流结束后
           // (包括被截断的情况)统一排序写盘,导出行序不再取决于各批
           // 完成的先后(与手册一致)。
-          csvRowsByIdx.set(evt.idx, buildCsvRow(r));
+          // #678 切法一 F1a:行在到达时就地构建。混合批(出现非 IP 行)的
+          // IP 行前导留空 type 字段,与非 IP 行列对齐;纯 IP 批(全程无非
+          // IP 行)在流结束后剥掉该前导逗号,导出与 master 字节一致。
+          if (isObservableResult(r)) sawObservableCsv = true;
+          csvRowsByIdx.set(
+            evt.idx,
+            isObservableResult(r) ? buildObservableCsvRow(r) : "," + buildCsvRow(r),
+          );
         }
       } else if (evt.type === "progress") {
         onProgress({ done: evt.done, total: evt.total });
@@ -295,6 +364,7 @@ async function readStream(
         invalidLines = evt.invalid_lines ?? 0;
         error = evt.error ?? null;
         errorCode = evt.code ?? null;
+        recognized = evt.recognized;
       }
     }
   }
@@ -311,7 +381,10 @@ async function readStream(
     // 拼完即释放,沿用旧的 1000 行一段形状
     let batch: string[] = [];
     for (const row of drainByIdx(csvRowsByIdx, total)) {
-      batch.push(row);
+      // #678 切法一 F1a:纯 IP 批剥掉前导空 type 字段(导出与 master 字节一致);
+      // 混合批保留(IP 行 type 字段留空)。buildCsvRow 首字段 csvEscape(ip)
+      // 不可能以逗号开头(含逗号的值会被引号包裹),前导逗号无歧义。
+      batch.push(sawObservableCsv ? row : row.slice(1));
       if (batch.length >= 1000) {
         csvParts.push(batch.join("\n") + "\n");
         batch = [];
@@ -319,15 +392,17 @@ async function readStream(
     }
     if (batch.length) csvParts.push(batch.join("\n") + "\n");
     if (csvParts.length > 1) {  // more than just the header → has rows
+      // #678 切法一 F1a:混合批导出带 type 列头(契约 §2);纯 IP 批头不变。
+      if (sawObservableCsv) csvParts[0] = CSV_HEADER_WITH_TYPE;
       downloadCsv(csvParts);
-      return { results: [], csvDownloaded: true, invalidLines, error, error_code: errorCode, total };
+      return { results: [], csvDownloaded: true, invalidLines, error, error_code: errorCode, total, recognized };
     }
-    return { results: [], csvDownloaded: false, invalidLines, error, error_code: errorCode, total };
+    return { results: [], csvDownloaded: false, invalidLines, error, error_code: errorCode, total, recognized };
   }
 
   // table mode — reassemble in idx order
   const results = [...drainByIdx(resultsByIdx, total)];
-  return { results, csvDownloaded: false, invalidLines, error, error_code: errorCode, total };
+  return { results, csvDownloaded: false, invalidLines, error, error_code: errorCode, total, recognized };
 }
 
 function streamFetchTimeout(controller: AbortController, connectMs = 30_000, idleMs = 120_000) {
@@ -355,7 +430,7 @@ function timeoutError(cause: unknown): ApiError {
 export async function queryIpsStream(
   ips: string[],
   onProgress: (p: Progress) => void,
-  onRow?: (idx: number, result: LookupResult) => void,
+  onRow?: (idx: number, result: RowResult) => void,
 ): Promise<StreamOutcome> {
   const controller = new AbortController();
   const { resetIdle, clear } = streamFetchTimeout(controller);
@@ -382,7 +457,7 @@ export async function queryIpsStream(
 export async function uploadFileStream(
   file: File,
   onProgress: (p: Progress) => void,
-  onRow?: (idx: number, result: LookupResult) => void,
+  onRow?: (idx: number, result: RowResult) => void,
 ): Promise<StreamOutcome> {
   const form = new FormData();
   form.append("file", file);
@@ -405,6 +480,17 @@ export async function uploadFileStream(
   } finally {
     clear();
   }
+}
+
+// #678 切法一 F1a(契约 §3):单键查询 GET /api/lookup?q=<键>。鉴权/限流与
+// GET /api/lookup/{ip} 相同;演示站前缀 /api/lookup 已覆盖 → 照 getDbStatus
+// 的做法显式透传演示守卫头(缺失 403)。400 invalid_key 时错误对象带 code
+// (apiError 从信封 error.code 摘,与其它端点同一条路)。IP 键时 result
+// 与 GET /api/lookup/{ip} 同形、related 为空。
+export async function lookupKey(q: string): Promise<LookupKeyResponse> {
+  return requestJson(`/api/lookup?q=${encodeURIComponent(q)}`, {
+    headers: { ...DEMO_CLIENT_HEADER },
+  }, "Failed to lookup key");
 }
 
 /** 多 feed 源的每家出版方健康(T5 cloud_ranges:AWS/Google/Azure/Oracle

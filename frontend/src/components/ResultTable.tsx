@@ -1,6 +1,7 @@
 import { useState, useMemo, Fragment } from "react";
 import { CircleHelp } from "lucide-react";
-import { apiFetch, isUnauthorized, type LookupResult } from "../api";
+import { apiFetch, isUnauthorized, isObservableResult,
+  type ObservableResult, type ResultEvidence, type RowResult } from "../api";
 import {
   confTextColor, VERDICT_STYLE, VERDICT_RANK, verdictLabelKey,
   normType, classLabel, threatSummary, SCORE_SEMANTICS,
@@ -18,7 +19,8 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "./ui/t
 interface ResultTableProps {
   // #827 流式上屏:查询进行中未回来的槽位为 null(占位行),回来后原位替换;
   // 流结束后由调用方整体替换为无 null 的结果数组。
-  results: (LookupResult | null)[];
+  // #678 切法一 F1a:行结果含非 IP 键(RowResult = LookupResult | ObservableResult)。
+  results: (RowResult | null)[];
   // 占位行首列文案(按输入 idx 对齐);文件上传路径拿不到输入清单时缺省,
   // 占位行只显示序号(#idx+1)。
   placeholderIps?: string[];
@@ -29,10 +31,21 @@ interface ResultTableProps {
 // 行渲染的内部形状:null 占位展开成带输入序号的占位行(排序/筛选只作用于真实行,
 // 占位行不参与排序,保持输入顺序位置或退到尾部)。
 type DisplayRow =
-  | { kind: "result"; r: LookupResult }
+  | { kind: "result"; r: RowResult }
   | { kind: "placeholder"; idx: number; label: string };
 
 type SortKey = "ip" | "asn" | "country" | "city" | "as_name" | "verdict" | "threat" | "ip_range";
+
+// #678 切法一 F1a:非 IP 行的「类型」列(col.key === "type",不可排序,不进 SortKey)。
+type ColDef = { key: SortKey; label: string; className?: string }
+  | { key: "type"; label: string; className?: string };
+
+// key_type → i18n 键(契约 §1:key.type ∈ domain|url|hash)。
+const KEY_TYPE_LABEL_KEYS: Record<ObservableResult["key_type"], string> = {
+  domain: "keyType.domain",
+  url: "keyType.url",
+  hash: "keyType.hash",
+};
 
 // 基础设施类标签 (anonymizing infra): neutral, not malicious.
 const INFRA_TYPES = new Set(["tor", "proxy", "vpn", "hosting", "scanner_hosting"]);
@@ -137,7 +150,7 @@ function VerdictCell({ summary }: { summary: ReturnType<typeof threatSummary> })
 const VENDOR_TAG_SOURCE = "scanner_ranges";
 const VENDOR_TAG_CAP = 3;
 
-function scannerVendorTags(r: LookupResult): { label: string; source: string }[] {
+function scannerVendorTags(r: ResultEvidence): { label: string; source: string }[] {
   const out: { label: string; source: string }[] = [];
   for (const [type, ca] of Object.entries(r.classifications)) {
     if (normType(type) !== "scanner" || !ca.detected) continue;
@@ -162,7 +175,7 @@ function ThreatTags({
   summary,
   badges,
 }: {
-  r: LookupResult;
+  r: ResultEvidence;
   summary: ReturnType<typeof threatSummary>;
   badges: AssetChip[];
 }) {
@@ -265,15 +278,19 @@ function ThreatTags({
   );
 }
 
-function lowestConfidence(r: LookupResult): number {
-  const confs = [
-    r.country.confidence,
-    r.asn.confidence,
-    r.as_name.confidence,
-    r.ip_range.confidence,
-    ...Object.values(r.classifications).map((c) => c.confidence),
-  ];
-  return Math.min(...confs);
+function lowestConfidence(r: RowResult): number {
+  const confs = [...Object.values(r.classifications).map((c) => c.confidence)];
+  if (!isObservableResult(r)) {
+    confs.push(
+      r.country.confidence,
+      r.asn.confidence,
+      r.as_name.confidence,
+      r.ip_range.confidence,
+    );
+  }
+  // #678 F1a:非 IP 行无 geo/ASN 字段,置信面只来自分类;零证据 → 0
+  // (宁少算:归入低置信,不冒充高置信)。
+  return confs.length ? Math.min(...confs) : 0;
 }
 
 // Q1-B 配套:顶层导航(window.open)不带 Origin/Referer,过不了同源判;
@@ -303,7 +320,9 @@ async function exportStix(ip: string): Promise<{ ok: true } | { ok: false; statu
   }
 }
 
-export function SummaryBar({ results }: { results: LookupResult[] }) {
+// #678 F1a:混合批汇总按 RowResult 计 —— 分类/置信面对两种行同构,ISP/保留地址
+// 两个旗标只有 IP 行有(非 IP 行不计入)。
+export function SummaryBar({ results }: { results: RowResult[] }) {
   const { t } = useI18n();
   const stats = useMemo(() => {
     const classTotals: Record<string, number> = {};
@@ -323,7 +342,7 @@ export function SummaryBar({ results }: { results: LookupResult[] }) {
       for (const type of Object.keys(r.classifications)) {
         classTotals[type] = (classTotals[type] || 0) + 1;
       }
-      if (r.is_isp) ispCount++;
+      if (!isObservableResult(r) && r.is_isp) ispCount++;
       const c = lowestConfidence(r);
       if (c < 30) lowConf++;
       else if (c < 70) medConf++;
@@ -595,18 +614,25 @@ export function ResultTable({ results, placeholderIps, streaming }: ResultTableP
 
   // #827:真实行(null 占位除外)——汇总/筛选/排序/展开/导出只看已回来的行。
   const real = useMemo(
-    () => results.filter((r): r is LookupResult => r !== null),
+    () => results.filter((r): r is RowResult => r !== null),
     [results],
   );
+
+  // #678 F1a:这批结果里出现非 IP 行才多「类型」列;纯 IP 批表头/列序/渲染
+  // 与 master 逐字一致(契约:IP 行一个字节不变)。
+  const hasObservable = useMemo(() => real.some(isObservableResult), [real]);
 
   const filtered = useMemo(() => {
     if (!filter.trim()) return real;
     const q = filter.trim().toLowerCase();
     return real.filter((r) =>
-      r.ip.toLowerCase().includes(q) ||
-      r.as_name.value.toLowerCase().includes(q) ||
-      r.country.value.toLowerCase().includes(q) ||
-      r.ip_range.value.toLowerCase().includes(q)
+      isObservableResult(r)
+        // #678 F1a:非 IP 行按规范键与用户原串匹配
+        ? r.key.toLowerCase().includes(q) || r.raw.toLowerCase().includes(q)
+        : r.ip.toLowerCase().includes(q) ||
+          r.as_name.value.toLowerCase().includes(q) ||
+          r.country.value.toLowerCase().includes(q) ||
+          r.ip_range.value.toLowerCase().includes(q)
     );
   }, [real, filter]);
 
@@ -620,13 +646,14 @@ export function ResultTable({ results, placeholderIps, streaming }: ResultTableP
     }
   };
 
-  const fieldValue = (r: LookupResult, key: SortKey): string | number => {
+  const fieldValue = (r: RowResult, key: SortKey): string | number => {
     switch (key) {
-      case "ip": return r.ip;
-      case "asn": return typeof r.asn.value === "number" ? r.asn.value : 0;
-      case "country": return r.country.value;
-      case "city": return r.city?.value ?? "";
-      case "as_name": return r.as_name.value;
+      // #678 F1a:非 IP 行只有规范键与证据面,IP 专属字段的排序值取空/0
+      case "ip": return isObservableResult(r) ? r.key : r.ip;
+      case "asn": return isObservableResult(r) ? 0 : typeof r.asn.value === "number" ? r.asn.value : 0;
+      case "country": return isObservableResult(r) ? "" : r.country.value;
+      case "city": return isObservableResult(r) ? "" : r.city?.value ?? "";
+      case "as_name": return isObservableResult(r) ? "" : r.as_name.value;
       case "verdict": return VERDICT_RANK[threatSummary(r).verdict] ?? 0;
       case "threat": {
         // #869:有意不走 classificationCoveredByService,数真实分类——排序要与
@@ -636,7 +663,7 @@ export function ResultTable({ results, placeholderIps, streaming }: ResultTableP
           return ca.detected && ca.confidence > 0;
         }).length;
       }
-      case "ip_range": return r.ip_range.value;
+      case "ip_range": return isObservableResult(r) ? "" : r.ip_range.value;
     }
   };
 
@@ -703,7 +730,8 @@ export function ResultTable({ results, placeholderIps, streaming }: ResultTableP
   const disagreementIps = useMemo(
     () => filtered
       .filter((r) => !r.is_reserved && lowestConfidence(r) < 70)
-      .map((r) => r.ip),
+      // #678 F1a:非 IP 行以规范键为展开键(canonical key 全批唯一)
+      .map((r) => (isObservableResult(r) ? r.key : r.ip)),
     [filtered],
   );
   const allDisagreementsExpanded =
@@ -731,17 +759,23 @@ export function ResultTable({ results, placeholderIps, streaming }: ResultTableP
   // #846 M1:置于 memo 之后定义(闭包读 real;React Compiler 对先定义后
   // memo 的引用保不了 manual memoization,lint 既往同律)
   const dismissStixFailed = () => setStixFailed(null);
+  // #678 切法一 F1a:非 IP 行的 STIX 导出在 F1b 接 GET /api/stix?q=;
+  // 本票非 IP 单行时按钮禁用(不调老 IP 端点)。
+  const singleObservable = real.length === 1 && isObservableResult(real[0]);
   const handleExportStix = async () => {
-    const ip = real[0]?.ip;
-    if (!ip) return;
-    const r = await exportStix(ip);
+    const first = real[0];
+    if (!first || isObservableResult(first)) return;
+    const r = await exportStix(first.ip);
     setStixFailed(r.ok ? null : { status: r.status });
   };
-
-  const cols: { key: SortKey; label: string; className?: string }[] = [
+  const cols: ColDef[] = [
     // #844+#853 修批 P1-1:冻结类全带 sm:(<640px 不冻结 = master 行为);
     // S-5:IP 冻结列补右侧分隔线(否则左滚时运营商文字贴着 IP 格)
     { key: "ip", label: "IP", className: "sm:sticky sm:left-0 sm:bg-zinc-900 sm:border-r sm:border-zinc-800" },
+    // #678 切法一 F1a(契约 §2;借鉴 OpenCTI dataTableUtils.tsx 的 entity_type
+    // 列「行首类型徽章(ItemEntityType)+ 值列」呈现,视觉走本项目芯片样式):
+    // 只在混合批出现,插在首列(键)之后。
+    ...(hasObservable ? [{ key: "type" as const, label: t("column.type"), className: "w-20" }] : []),
     { key: "asn", label: "ASN", className: "w-24" },
     { key: "country", label: t("column.country"), className: "w-24" },
     { key: "city", label: t("column.city"), className: "w-28" },
@@ -754,6 +788,10 @@ export function ResultTable({ results, placeholderIps, streaming }: ResultTableP
     { key: "threat", label: t("column.tags"), className: "w-(--frozen-tag) sm:sticky sm:right-0 sm:bg-zinc-900" },
     { key: "ip_range", label: t("ipDetail.range"), className: "w-44" },
   ];
+
+  // 表列数(纯 IP 批 = 8,与 master 一致;混合批多一列「类型」)。
+  // 占位行 colSpan = colCount - 1,展开/空态 = colCount。
+  const colCount = cols.length;
 
   return (
     <TooltipProvider>
@@ -798,9 +836,9 @@ export function ResultTable({ results, placeholderIps, streaming }: ResultTableP
           </button>
           <button
             onClick={() => void handleExportStix()}
-            disabled={real.length !== 1}
+            disabled={real.length !== 1 || singleObservable}
             className="rounded-md bg-zinc-800 px-2.5 py-1.5 text-xs text-muted-foreground hover:text-zinc-300 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
-            title={real.length !== 1 ? t("resultTable.stixDisabledTitle") : t("resultTable.stixTitle")}
+            title={real.length !== 1 || singleObservable ? t("resultTable.stixDisabledTitle") : t("resultTable.stixTitle")}
           >
             {t("resultTable.exportStix")}
           </button>
@@ -849,8 +887,9 @@ export function ResultTable({ results, placeholderIps, streaming }: ResultTableP
                 {cols.map((col) => (
                   <th
                     key={col.key}
-                    onClick={() => handleSort(col.key)}
-                    onKeyDown={(e) => activateOnKey(e, () => handleSort(col.key))}
+                    // #678 F1a:「类型」列不排序(无 SortKey),不挂排序交互
+                    onClick={col.key === "type" ? undefined : () => handleSort(col.key)}
+                    onKeyDown={col.key === "type" ? undefined : (e) => activateOnKey(e, () => handleSort(col.key))}
                     tabIndex={0}
                     // #854(评审 #852 范围外观察,报告 :108):「低置信优先」激活时实际
                     // 排序绕过 sortKey(上方 sorted 的 lowestConfidence 升序),与任何
@@ -868,7 +907,7 @@ export function ResultTable({ results, placeholderIps, streaming }: ResultTableP
                     // #817 评审 S-8 的 SubNav 解法,改内画轮廓不被裁。
                     // #843:焦点色统一走语义令牌 outline-ring(禁色板色),
                     // 巡检门 focus_vocabulary.test.ts 钉焦点色板类 = 0
-                    className={`cursor-pointer px-3 py-2.5 text-xs font-medium uppercase tracking-wider text-muted-foreground hover:text-emerald-400 transition-colors select-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring ${col.className ?? ""}`}
+                    className={`${col.key === "type" ? "" : "cursor-pointer hover:text-emerald-400"} px-3 py-2.5 text-xs font-medium uppercase tracking-wider text-muted-foreground transition-colors select-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring ${col.className ?? ""}`}
                   >
                     {col.label}
                     {/* 评审修批 P2-1:低置信优先激活时箭头同隐(与 aria-sort=none 一致) */}
@@ -891,7 +930,7 @@ export function ResultTable({ results, placeholderIps, streaming }: ResultTableP
                     >
                       {/* #844:首列同 IP 列 sticky 左(占位行不例外);P1-1 带 sm: */}
                       <td className="px-3 py-2 font-semibold text-muted-foreground sm:sticky sm:left-0 sm:bg-zinc-950">{row.label}</td>
-                      <td colSpan={7} className="px-3 py-2 text-muted-foreground">
+                      <td colSpan={colCount - 1} className="px-3 py-2 text-muted-foreground">
                         <span className="inline-flex items-center gap-2">
                           <svg className="h-3 w-3 animate-spin" viewBox="0 0 24 24" fill="none">
                             <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="3" />
@@ -904,22 +943,25 @@ export function ResultTable({ results, placeholderIps, streaming }: ResultTableP
                   );
                 }
                 const r = row.r;
+                const obs = isObservableResult(r);
+                // #678 F1a:非 IP 行以规范键为行标识/展开键(canonical key 全批唯一)
+                const rowId = obs ? r.key : r.ip;
                 const summary = threatSummary(r);
                 const badges = assetChips(r, t);
                 return (
-                <Fragment key={r.ip + i}>
+                <Fragment key={rowId + i}>
                   <tr
                     // #843:行可聚焦(tabIndex=0)却无焦点样式,键盘用户看不到
                     // 焦点在哪——同本文件 th 的 overflow-auto 内画轮廓解法
                     // (#817 S-8),色走语义令牌 outline-ring(D-13 统一词汇)
                     className={`row-in group cursor-pointer border-b border-zinc-800/40 font-mono text-xs transition-colors hover:bg-zinc-800/60 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring ${
-                      expanded.has(r.ip) ? "bg-zinc-800/40" : ""
+                      expanded.has(rowId) ? "bg-zinc-800/40" : ""
                     }`}
                     style={{ animationDelay: `${Math.min(i * 0.02, 0.4)}s` }}
-                    onClick={() => toggleRow(r.ip)}
-                    onKeyDown={(e) => activateOnKey(e, () => toggleRow(r.ip))}
+                    onClick={() => toggleRow(rowId)}
+                    onKeyDown={(e) => activateOnKey(e, () => toggleRow(rowId))}
                     tabIndex={0}
-                    aria-expanded={expanded.has(r.ip)}
+                    aria-expanded={expanded.has(rowId)}
                   >
                     {/* #844:三处粘住单元格,不透明底 + group-hover 悬停同步;
                         P1-1:冻结类带 sm:(<640px = master 无底无冻结),
@@ -928,14 +970,47 @@ export function ResultTable({ results, placeholderIps, streaming }: ResultTableP
                         行聚焦(group-focus-visible)时三块冻结格各画与 tr
                         同款内画轮廓,把被不透明底盖住的行环补完整;带 sm:
                         ——<640px 不冻结时 tr 环本来可见,td 再画会双线 */}
-                    <td className={`px-3 py-2 font-semibold sm:sticky sm:left-0 sm:bg-zinc-950 sm:border-r sm:border-zinc-800 sm:group-hover:bg-zinc-900 sm:group-focus-visible:outline-2 sm:group-focus-visible:-outline-offset-2 sm:group-focus-visible:outline-ring ${r.is_reserved ? "text-muted-foreground" : "text-zinc-100"}`}>{r.ip}</td>
-                    <ScoredCell value={r.asn.value} confidence={r.asn.confidence} />
-                    <ScoredCell value={r.country.value} confidence={r.country.confidence} />
-                    {r.city && r.city.value !== null && r.city.value !== "" && r.city.value !== "N/A" ? (
+                    {obs ? (
+                      // #678 F1a(契约 §2):非 IP 行首列显规范键,过长截断;
+                      // title = 用户原串(证据不灭失:原始输入可回看)
+                      <td className="px-3 py-2 font-semibold text-zinc-100 sm:sticky sm:left-0 sm:bg-zinc-950 sm:border-r sm:border-zinc-800 sm:group-hover:bg-zinc-900 sm:group-focus-visible:outline-2 sm:group-focus-visible:-outline-offset-2 sm:group-focus-visible:outline-ring">
+                        <span title={r.raw} className="inline-block max-w-[16rem] truncate align-middle">{r.key}</span>
+                      </td>
+                    ) : (
+                      <td className={`px-3 py-2 font-semibold sm:sticky sm:left-0 sm:bg-zinc-950 sm:border-r sm:border-zinc-800 sm:group-hover:bg-zinc-900 sm:group-focus-visible:outline-2 sm:group-focus-visible:-outline-offset-2 sm:group-focus-visible:outline-ring ${r.is_reserved ? "text-muted-foreground" : "text-zinc-100"}`}>{r.ip}</td>
+                    )}
+                    {hasObservable && (obs ? (
+                      // 类型徽章:借鉴 OpenCTI dataTableUtils.tsx entity_type 列
+                      // (ItemEntityType 行首类型徽章)的呈现;视觉走本项目芯片样式
+                      <td className="px-3 py-2">
+                        <span className="inline-flex min-h-6 items-center whitespace-nowrap rounded bg-zinc-700/40 px-1.5 py-0.5 text-xs font-medium text-zinc-400 ring-1 ring-zinc-600/40">
+                          {t(KEY_TYPE_LABEL_KEYS[r.key_type])}
+                        </span>
+                      </td>
+                    ) : (
+                      <td className="px-3 py-2 text-muted-foreground">-</td>
+                    ))}
+                    {obs ? (
+                      // #678 F1a:IP 专属列(ASN/国家/城市/运营方/网段)留空
+                      <td className="px-3 py-2 text-muted-foreground">-</td>
+                    ) : (
+                      <ScoredCell value={r.asn.value} confidence={r.asn.confidence} />
+                    )}
+                    {obs ? (
+                      <td className="px-3 py-2 text-muted-foreground">-</td>
+                    ) : (
+                      <ScoredCell value={r.country.value} confidence={r.country.confidence} />
+                    )}
+                    {obs ? (
+                      <td className="px-3 py-2 text-muted-foreground">-</td>
+                    ) : r.city && r.city.value !== null && r.city.value !== "" && r.city.value !== "N/A" ? (
                       <ScoredCell value={r.city.value} confidence={r.city.confidence} maxClass="max-w-[12rem] sm:max-lg:max-w-[8rem]" />
                     ) : (
                       <td className="px-3 py-2 text-muted-foreground">-</td>
                     )}
+                    {obs ? (
+                      <td className="px-3 py-2 text-muted-foreground">-</td>
+                    ) : (
                     <td className="px-3 py-2">
                       <div className="whitespace-nowrap">
                         {/* #887 C2:冻结带(640–1023)运营商文本收到 8rem,
@@ -955,6 +1030,7 @@ export function ResultTable({ results, placeholderIps, streaming }: ResultTableP
                         )}
                       </div>
                     </td>
+                    )}
                     {/* #887 C2:判定冻结面左缘加向左渐隐阴影,横滚内容被盖时
                         给「右边还有内容」的提示(评审 C2 后半)。修批 P2-1:
                         生效带从 sm–lg 放宽到 sm–xl(<1280)——lg–xl 段表仍会
@@ -979,12 +1055,20 @@ export function ResultTable({ results, placeholderIps, streaming }: ResultTableP
                     <td className="px-3 py-2 w-(--frozen-tag) max-w-(--frozen-tag) whitespace-normal sm:sticky sm:right-0 sm:bg-zinc-950 sm:group-hover:bg-zinc-900 sm:group-focus-visible:outline-2 sm:group-focus-visible:-outline-offset-2 sm:group-focus-visible:outline-ring">
                       <ThreatTags r={r} summary={summary} badges={badges} />
                     </td>
-                    <ScoredCell value={r.ip_range.value} confidence={r.ip_range.confidence} valueClass="text-muted-foreground" />
+                    {obs ? (
+                      <td className="px-3 py-2 text-muted-foreground">-</td>
+                    ) : (
+                      <ScoredCell value={r.ip_range.value} confidence={r.ip_range.confidence} valueClass="text-muted-foreground" />
+                    )}
                   </tr>
-                  {expanded.has(r.ip) && (
+                  {expanded.has(rowId) && (
                     <tr className="fade-in">
-                      <td colSpan={8} className="px-5 py-3 bg-zinc-900/60 border-b border-zinc-800/40">
-                        {r.is_reserved ? (
+                      <td colSpan={colCount} className="px-5 py-3 bg-zinc-900/60 border-b border-zinc-800/40">
+                        {obs ? (
+                          // #678 F1a:非 IP 行展开最小占位 —— 详情/解析记录/相关键
+                          // 与 STIX 导出按钮在 F1b
+                          <div className="text-xs text-muted-foreground">{t("resultTable.observableDetailPending")}</div>
+                        ) : r.is_reserved ? (
                           <div className="text-xs text-muted-foreground">{t("reserved.notice")}</div>
                         ) : (
                           <IpDetailPanel r={r} />
@@ -999,7 +1083,7 @@ export function ResultTable({ results, placeholderIps, streaming }: ResultTableP
                   占位行还在屏上,不该同时出「没有匹配」 */}
               {displayRows.length === 0 && filter && (
                 <tr>
-                  <td colSpan={8} className="px-4 py-8 text-center text-xs text-muted-foreground">
+                  <td colSpan={colCount} className="px-4 py-8 text-center text-xs text-muted-foreground">
                     {t("resultTable.noMatch", { filter })}
                   </td>
                 </tr>

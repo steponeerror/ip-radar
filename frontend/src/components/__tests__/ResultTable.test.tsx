@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { renderWithI18n } from "../../test/i18nTestUtils";
 import { ensureOpenCC } from "../../i18n/opencc";
 import { ResultTable } from "../ResultTable";
-import type { ClassificationAssessment, LookupResult } from "../../api";
+import type { ClassificationAssessment, LookupResult, ObservableResult } from "../../api";
 
 const mf = <T,>(value: T, confidence = 95) => ({
   value, confidence, algorithm: "cascade" as const,
@@ -958,5 +958,78 @@ describe("ResultTable narrow-width sticky columns (#844)", () => {
     expect(container.querySelector("tbody td.sm\\:bg-zinc-950")).not.toBeNull();
     // P1-2②:标签格在 180px 内折行,不撑开、不盖判定
     expect(container.querySelector("tbody td.w-\\(--frozen-tag\\).max-w-\\(--frozen-tag\\).whitespace-normal")).not.toBeNull();
+  });
+});
+
+// ── #678 切法一 F1a:混合结果表(cut1/api-contract.md §2)──
+const obsDomain: ObservableResult = {
+  key: "evil.com",
+  key_type: "domain",
+  raw: "EVIL.com.",   // 用户原串(与规范键不同写法,验证 title 通道)
+  classifications: {},
+  error: null,
+};
+const obsUrl: ObservableResult = {
+  key: "http://cdn.example.net/a.js",
+  key_type: "url",
+  raw: "HTTP://Cdn.Example.NET/a.js",   // 与域名行键无公共子串,便于筛选断言
+  classifications: {},
+  error: null,
+};
+const obsHash: ObservableResult = {
+  key: "d41d8cd98f00b204e9800998ecf8427e",
+  key_type: "hash",
+  raw: "D41D8CD98F00B204E9800998ECF8427E",
+  classifications: {},
+  error: null,
+};
+const ipA: LookupResult = {
+  ip: "8.8.8.8", country: mf("US"), city: mf("Mountain View"), asn: mf(15169),
+  as_name: mf("Google"), ip_range: mf("8.8.8.0/24"), is_isp: false, classifications: {},
+};
+const ipB: LookupResult = { ...ipA, ip: "1.1.1.1" };
+
+describe("ResultTable mixed batch (#678 切法一 F1a)", () => {
+  it("混合批:多出「类型」列;非 IP 行显规范键、title 是原串、IP 专属列留空", () => {
+    renderWithI18n(<ResultTable results={[ipA, ipB, obsDomain, obsUrl, obsHash]} />);
+    expect(screen.getByRole("columnheader", { name: "Type" })).toBeInTheDocument();
+    const row = screen.getByText("evil.com").closest("tr")!;
+    expect(within(row).getByTitle("EVIL.com.")).toBeInTheDocument();   // 原串走 title
+    expect(within(row).getByText("Domain")).toBeInTheDocument();       // 行首类型
+    // IP 专属列(ASN/国家/城市/运营方/网段)留空(-)
+    expect(within(row).getAllByText("-").length).toBeGreaterThanOrEqual(4);
+    expect(screen.getByText("Hash")).toBeInTheDocument();              // hash 行同列
+    expect(screen.getByText("http://cdn.example.net/a.js")).toBeInTheDocument();
+  });
+
+  it("混合批:IP 行渲染不受影响(IP 专属值照常、类型格留空)", () => {
+    renderWithI18n(<ResultTable results={[ipA, obsDomain]} />);
+    const row = screen.getByText("8.8.8.8").closest("tr")!;
+    expect(within(row).getByText("Mountain View")).toBeInTheDocument();
+    expect(within(row).getByText("8.8.8.0/24")).toBeInTheDocument();
+  });
+
+  it("纯 IP 批:没有「类型」列(表头与 master 一致)", () => {
+    renderWithI18n(<ResultTable results={[ipA, ipB]} />);
+    expect(screen.queryByRole("columnheader", { name: "Type" })).not.toBeInTheDocument();
+  });
+
+  it("非 IP 行展开:最小占位文案(详情在下一票 F1b)", async () => {
+    renderWithI18n(<ResultTable results={[obsDomain]} />);
+    fireEvent.click(screen.getByText("evil.com"));
+    expect(await screen.findByText(
+      "Details: coming in the next ticket (parse records, related keys)",
+    )).toBeInTheDocument();
+  });
+
+  it("筛选对非 IP 行照常生效:匹配规范键与用户原串", () => {
+    renderWithI18n(<ResultTable results={[ipA, obsDomain, obsUrl]} />);
+    const filter = screen.getByPlaceholderText("Filter by IP, org, country, range...");
+    fireEvent.change(filter, { target: { value: "EVIL.com" } });
+    expect(screen.getByText("evil.com")).toBeInTheDocument();          // 原串命中规范键行
+    expect(screen.queryByText("http://cdn.example.net/a.js")).not.toBeInTheDocument();
+    fireEvent.change(filter, { target: { value: "cdn.example.net" } });
+    expect(screen.getByText("http://cdn.example.net/a.js")).toBeInTheDocument();  // 规范键命中
+    expect(screen.queryByText("evil.com")).not.toBeInTheDocument();
   });
 });
