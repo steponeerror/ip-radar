@@ -12,7 +12,8 @@ const nodeRequire = createRequire(import.meta.url); // ESM 下解析包内文件
 // ── 发现通道三件纯函数核(PR3a 薄工具批;DESIGN §6 2026-10-24 修订裁定)──────────
 // web_read/web_search/rss_parse 的归一/解析核(离线单测面:agent-v2 全套单测钉归一/截断/;selftest-t4 随 #559 票 C 退役
 // 畸形行;网络层部署段真网验)。实测事实(2026-10-24,两行为勿写反):r.jina.ai 裸调用
-// (无 Authorization)正常,带欠费 key 反 402 → web_read 恒不带 key。
+// (无 Authorization)正常,带欠费 key 反 402 → Jina 分支恒不带 key;2026-12-08 起 GitHub
+// 直读分支带 GH_TOKEN(见 githubDirectHeaders,只发 api.github.com)。
 // web_search 引擎 = pi-web-access(2026-10-24 用户令「用 pi-web-access 实现网络搜索」,
 // https://pi.dev/packages/pi-web-access;pin 0.44.0):多 provider 网络搜索 + 智能回退
 // 链。载体 = 包的 MCP CLI(dist/mcp-cli.js,stdio JSON-RPC)——程序化 dist/index.js
@@ -46,6 +47,10 @@ export function githubDirectTarget(url) {
     const o = parts[0], r = parts[1];
     return { kind: "readme", fetchUrl: `https://api.github.com/repos/${o}/${r}/readme`, accept: "application/vnd.github.raw+json", title: `${o}/${r} README` };
   } // 裸 github.com 首页(parts 空)无 <o>/<r> 可派生 readme 拉取面,落 null 照旧走 Jina
+  // 带斜杠分支名局限(S-1 终审修批 2026-12-08):blob 形把 `ref/路径` 原样拼回
+  // (`${ref}/${fp}` 与原 pathname 逐字同),raw.githubusercontent.com 自己解引用,不受
+  // 影响;受影响的只有 tree 形(`?ref=` 只取单段,`tree/release/1.0/x` 会把 ref 判成
+  // "release"、路径判成 "1.0/x" → contents API 404)。
   if (parts[2] === "blob" && parts.length >= 5) {
     const o = parts[0], r = parts[1], ref = parts[3], fp = parts.slice(4).join("/");
     return { kind: "file", fetchUrl: `https://raw.githubusercontent.com/${o}/${r}/${ref}/${fp}`, accept: "text/plain", title: `${o}/${r}/${fp}` };
@@ -62,9 +67,48 @@ export function githubDirectTarget(url) {
   return null;
 }
 
+// GitHub 直读请求头构造(P1-2 终审修批 2026-12-08,评审报告 P1-2):token 不再只 trim
+// 就拼 Bearer——token 中间含 CR/LF/NUL 时 undici 抛 TypeError 会把整段值回显进错误消息
+// (`Headers.append: "<整段值>" is an invalid header value.`),再经信封 reason 进台账
+// 违反 deploy/ops-cron.md 脱敏律「完整值永不入错误消息/日志/台账」。token 只当整体匹配
+// ^[A-Za-z0-9_]+$ (GitHub PAT 字符集)才可用;可用且非 file 形(raw.githubusercontent.com
+// 永不带)才加 authorization。弃用面在转录文本行尾记 `;gh_token=形状不合法未带`(不带值)。
+export function githubTokenOf(env = process.env) {
+  const raw = String(env?.GH_TOKEN ?? env?.GITHUB_TOKEN ?? "").trim();
+  if (!raw) return { present: false, usable: false, token: "" };
+  const usable = /^[A-Za-z0-9_]+$/.test(raw);
+  return { present: true, usable, token: usable ? raw : "" };
+}
+export function githubDirectHeaders(gh, env = process.env) {
+  const { usable, token } = githubTokenOf(env);
+  return gh.kind !== "file" && usable ? { accept: gh.accept, authorization: `Bearer ${token}` } : { accept: gh.accept };
+}
+
+// 文本性判读(P2-4 终审修批 2026-12-08):content-type 非文本族(x.csv.gz/图片)的
+// 直读应答不再 toString("utf8") 当正文记 ok:true——那是本票新开的假成功面。两种判法:
+// ① content-type 在手时 ct 决定(文本族正则照评审报告口径:text/* 前缀或 json/xml/
+//   javascript/csv/markdown/yaml/toml 词);② 无 ct(dir 形经 renderGitHubDir 解 base64
+//   的单文件正文)时体面决定:头 2KB 采样,\uFFFD 与控制字符(除 \t\r\n)占比 ≥5%
+//   判非文本(5% = 文本里偶发单个坏字节不会触线,而 gzip/图片解出的乱码远超此线;
+//   空串当文本——空文件不算二进制)。离线可测,消费面见 webRead().execute。
+const TEXT_CT_RE = /^text\/|json|xml|javascript|csv|markdown|yaml|toml/i;
+export function looksLikeText(contentType, body) {
+  const ct = String(contentType ?? "").trim();
+  if (ct) return TEXT_CT_RE.test(ct);
+  const s = String(body ?? "");
+  const n = Math.min(s.length, 2048);
+  if (n === 0) return true;
+  let bad = 0;
+  for (let i = 0; i < n; i++) {
+    const c = s.charCodeAt(i);
+    if (c === 0xfffd || (c < 32 && c !== 9 && c !== 10 && c !== 13)) bad += 1;
+  }
+  return bad / n < 0.05;
+}
+
 // contents API 应答渲染(纯函数):数组 = 目录列表,逐行 `- <name>(<type>,<size> B,
 // <html_url>)`;单文件对象 = 取 content 解 base64 当正文(>1MB 时 GitHub content 为
-// null,无正文可解 = io_error 不伪装空读数);其余形状同 io_error(宁报异常不猜)。
+// 空串+encoding none,无正文可解 = io_error 不伪装空读数);其余形状同 io_error(宁报异常不猜)。
 export function renderGitHubDir(jsonText) {
   let obj;
   try { obj = JSON.parse(String(jsonText ?? "")); } catch {
@@ -74,6 +118,11 @@ export function renderGitHubDir(jsonText) {
     return obj.map((e) => `- ${e?.name}(${e?.type},${e?.size ?? 0} B,${e?.html_url})`).join("\n");
   }
   if (obj && typeof obj === "object" && typeof obj.content === "string") {
+    // GitHub 对 1–100 MB 文件的应答是 content: "" + encoding: "none"
+    // (https://docs.github.com/en/rest/repos/contents)——按旧代码会解空串记 ok:true
+    // chars 0(假空读数,S-2 终审修批 2026-12-08 改掷 io_error 不伪装空读数)。
+    if (obj.encoding === "none" || (obj.size > 0 && obj.content === ""))
+      throw Object.assign(new Error("文件超过 1 MB,contents API 不给正文"), { code: "io_error" });
     return Buffer.from(obj.content, "base64").toString("utf8");
   }
   throw Object.assign(new Error("GitHub contents API 应答形状不识(非数组且无 content)"), { code: "io_error" });
@@ -307,7 +356,10 @@ export function parseMcpSearchText(text) {
 export const discoveryMethods = {
   // ── 发现通道三件(PR3a;DESIGN §6 2026-10-24 裁定;不进 MEASUREMENT_TOOLS——发现
   // 线索非硬门数字,evidence 语义门不因此放宽)──────────────────────────────
-  webRead() {
+  webRead({ fetchImpl = safeFetch, guard = guardHop, env = process.env } = {}) {
+    // 依赖缝(P2-5 终审修批 2026-12-08):fetchImpl/guard/env 可注假面离线走真实胶水
+    // (P1-1/P1-2 正是漏在 execute 胶水零覆盖);生产消费方 discovery-host.mjs 不传参,
+    // 行为零变化。
     return {
       name: "web_read",
       label: "网页正文读",
@@ -324,8 +376,15 @@ export const discoveryMethods = {
         trace: Type.Object({ channel: Type.String(), status: Type.Number() }),
       }),
       execute: async (callId, p) => {
+        // trace 通道面(P1-1 终审修批 2026-12-08,评审报告 P1-1):channel/lastStatus
+        // 提到 try 外——直读分支的四种失败(网络错/超时、raw 超 512 KiB too_large、
+        // 重定向撞 SSRF、renderGitHubDir 形坏 io_error)原来全落 catch 里写死的
+        // { channel: "r.jina.ai", status: 0 },后两种 HTTP 其实是 200;现在 catch 记
+        // 真实通道与最后一次 fetch 状态码(renderGitHubDir 抛错时即记 200)。
+        let channel = "r.jina.ai";
+        let lastStatus = 0;
         try {
-          await guardHop(p.url); // 目标 url 先过 checkPrivateIp 面(SSRF 同 fetch_url 规;中继不当内网探针)
+          await guard(p.url); // 目标 url 先过 checkPrivateIp 面(SSRF 同 fetch_url 规;中继不当内网探针)
           // GitHub 直读通道(2026-12-08;选型注见 githubDirectTarget):token 调用时读
           // env 两键(同 enqueue-issues 的 GH_TOKEN ?? GITHUB_TOKEN 读法;容器 env 继承
           // + _ops_rounds._round_env tool_keys.github 注入两条链都到得了)。红线:token
@@ -333,29 +392,52 @@ export const discoveryMethods = {
           // 内容不需要),永不进 structuredContent、trace、结果单。
           const gh = githubDirectTarget(p.url);
           if (gh) {
-            const token = String(process.env.GH_TOKEN ?? process.env.GITHUB_TOKEN ?? "").trim();
-            const channel = gh.kind === "file" ? "raw.githubusercontent.com" : "api.github.com";
-            const res = await safeFetch(gh.fetchUrl, {
+            channel = gh.kind === "file" ? "raw.githubusercontent.com" : "api.github.com";
+            const headers = githubDirectHeaders(gh, env);
+            // token 形状弃用留痕(P1-2):token 存在但字符集不合法时请求头不带(防
+            // undici 对含 CR/LF 的值抛错把整段值回显进错误消息),只在进转录的文本行
+            // 尾记形状不合法,不带值;structuredContent 不动。
+            const tok = githubTokenOf(env);
+            const badTokNote = tok.present && !tok.usable ? ";gh_token=形状不合法未带" : "";
+            const res = await fetchImpl(gh.fetchUrl, {
               method: "GET",
-              headers: { accept: gh.accept, ...(token ? { authorization: `Bearer ${token}` } : {}) },
+              headers,
               maxBytes: B.fetchBytes, timeoutMs: B.webReadTimeoutMs,
               allowStatus: true, // ≥400 走 classifyWebStatus 四码(401/403=channel_auth,404=http_error,同 Jina 面口径)
             });
+            lastStatus = res.status;
             const raw = res.body.toString("utf8");
             if (res.status >= 400) {
               const cls = classifyWebStatus(res.status, raw, "web_read");
               return this.finish(callId, "web_read",
                 { ok: false, code: cls.code, reason: cls.reason, url: p.url, trace: { channel, status: res.status } },
-                `web_read 失败信封:${cls.code}: ${cls.reason}`);
+                `web_read 失败信封:${cls.code}: ${cls.reason}${badTokNote}`);
             }
-            const body = gh.kind === "dir" ? renderGitHubDir(raw) : raw; // renderGitHubDir 形坏掷 io_error → catch 兑信封
+            // 二进制哨(P2-4 终审修批):非文本族 content-type(或无 ct 时体面占比过线)
+            // → io_error「非文本内容」,不再 toString("utf8") 当正文记 ok:true(读
+            // x.csv.gz/图片会得乱码假读数,评审报告 P2-4;判法见 looksLikeText)。
+            if (!looksLikeText(res.headers?.["content-type"], raw)) {
+              const ct = String(res.headers?.["content-type"] ?? "未知").trim() || "未知";
+              const binFail = envelope("io_error", `非文本内容(${ct})`);
+              return this.finish(callId, "web_read",
+                { ...binFail, url: p.url, trace: { channel, status: res.status } },
+                `web_read 失败信封:${binFail.code}: ${binFail.reason}${badTokNote}`);
+            }
+            const body = gh.kind === "dir" ? renderGitHubDir(raw) : raw; // renderGitHubDir 形坏掷 io_error → catch 兑信封(trace 记 HTTP 200)
+            // dir 形单文件正文(base64 解出,无 ct)过同一文本哨的二判法(P2-4;目录列表恒文本恒过)
+            if (!looksLikeText("", body)) {
+              const binBody = envelope("io_error", "非文本内容(contents API 单文件正文非文本)");
+              return this.finish(callId, "web_read",
+                { ...binBody, url: p.url, trace: { channel, status: res.status } },
+                `web_read 失败信封:${binBody.code}: ${binBody.reason}${badTokNote}`);
+            }
             const maxChars = p.max_chars ?? 4000;
             const content = body.slice(0, maxChars);
             const st = { ok: true, url: p.url, title: gh.title, content, chars_n: content.length, truncated: body.length > content.length, trace: { channel, status: res.status } };
             return this.finish(callId, "web_read", st,
-              `读 ${p.url} → ${res.status};title=${gh.title};chars=${st.chars_n}${st.truncated ? "(截断)" : ""}\n${content}`);
+              `读 ${p.url} → ${res.status};title=${gh.title};chars=${st.chars_n}${st.truncated ? "(截断)" : ""}${badTokNote}\n${content}`);
           }
-          const res = await safeFetch(`https://r.jina.ai/${p.url}`, {
+          const res = await fetchImpl(`https://r.jina.ai/${p.url}`, {
             method: "GET", maxBytes: B.fetchBytes, timeoutMs: B.webReadTimeoutMs,
             allowStatus: true, // ≥400 状态码走 classifyWebStatus 四码(Jina r 429/403→quota/channel_auth 文案自然衔接)
           });
@@ -367,24 +449,31 @@ export const discoveryMethods = {
               `web_read 失败信封:${cls.code}: ${cls.reason}`);
           }
           // Jina 假成功哨(2026-12-08):200 但目标站报错(状态码折在正文警告行里)
-          // = 读失败。分类口径:403/401 → channel_auth(目标站拒匿名中继),其余 →
-          // http_error;trace.status 记目标站码(Jina 自己的 200 不再遮它)。
+          // = 读失败。分类口径(P2-1 终审修批,主会话裁定):目标站码一律记 http_error,
+          // 不再 classifyWebStatus——403/401 归 channel_auth 会进熔断计数码
+          // (breaker.mjs BREAKER_COUNTED_CODES 同行注释:只有部署级/账号级持续证据才
+          // 计入),目标站拒绝中继是单个地址的证据,收进去会在 WAF 多的轮次 3 连拒就把
+          // web_read 整轮开断(冷却 6h,GitHub 直读也被挡),且 channel_auth 的提示指向
+          // GH_TOKEN 是错方向。trace.status 仍记目标站码;steps.mjs 对 4xx 的
+          // url_read_ok=false 处理不受影响;http_error 不在熔断计数码里。
           const targetErr = jinaTargetError(text);
           if (targetErr !== null) {
-            const cls = classifyWebStatus(targetErr, "", "web_read");
             return this.finish(callId, "web_read",
-              { ok: false, code: cls.code, reason: cls.reason, url: p.url, trace: { channel: "r.jina.ai", status: targetErr } },
-              `web_read 失败信封:${cls.code}: ${cls.reason}`);
+              { ok: false, code: "http_error",
+                reason: `目标站 HTTP ${targetErr}(经 r.jina.ai 中继)`,
+                url: p.url, trace: { channel: "r.jina.ai", status: targetErr } },
+              `web_read 失败信封:http_error: 目标站 HTTP ${targetErr}(经 r.jina.ai 中继)`);
           }
           const norm = normalizeJinaRead(text, { maxChars: p.max_chars ?? 4000 });
           const st = { ok: true, url: p.url, ...norm, trace: { channel: "r.jina.ai", status: res.status } };
           return this.finish(callId, "web_read", st,
             `读 ${p.url} → ${res.status};title=${norm.title ?? "(无)"};chars=${norm.chars_n}${norm.truncated ? "(截断)" : ""}\n${norm.content}`);
         } catch (e) {
-          // 网络错/超时/SSRF 同 fetch_url 语义(暂态族,提示词可重试 ≤1 次)
-          const env = envelope(e.code ?? "network", e.message);
-          return this.finish(callId, "web_read", { ...env, url: p.url, trace: { channel: "r.jina.ai", status: 0 } },
-            `web_read 失败信封:${env.code}: ${env.reason}`);
+          // 网络错/超时/SSRF 同 fetch_url 语义(暂态族,提示词可重试 ≤1 次);trace 记
+          // 真实通道与最后一次状态码(P1-1:直读失败不再挂 r.jina.ai 名下)。
+          const fail = envelope(e.code ?? "network", e.message);
+          return this.finish(callId, "web_read", { ...fail, url: p.url, trace: { channel, status: lastStatus } },
+            `web_read 失败信封:${fail.code}: ${fail.reason}`);
         }
       },
     };

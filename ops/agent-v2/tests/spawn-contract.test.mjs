@@ -74,7 +74,8 @@ codeReads.set("OPS_V2_DB_LOCK_WAIT_S", [...(codeReads.get("OPS_V2_DB_LOCK_WAIT_S
 // 更新行号,原指 :108 已漂)两处 `env.GH_TOKEN ?? env.GITHUB_TOKEN`(:347 自动面 no_token 预检 +
 // :531 出口 skip 面)(缺席=降级 skip;GITHUB_TOKEN 不在 OPS_*|ZAI_* 契约域,
 // Python 桥不放行,不另立行——2026-11-29 评审建议改 4 改准)。
-codeReads.set("GH_TOKEN", [...(codeReads.get("GH_TOKEN") ?? []), "agent-v2/tools/enqueue-issues.mjs:531", "agent-v2/tools/enqueue-issues.mjs:347"]);
+codeReads.set("GH_TOKEN", [...(codeReads.get("GH_TOKEN") ?? []), "agent-v2/tools/enqueue-issues.mjs:531", "agent-v2/tools/enqueue-issues.mjs:347",
+  "pipeline-core/tools/discovery.mjs:77"]); // 2026-12-08 起 web_read GitHub 直读自读(P1-2 githubTokenOf;tools/discovery.mjs 不在点式扫描清单内,盲区补记)
 
 test("扫描清单全部在场(清单漂移即红;tests/bench/evolve 排除面)", () => {
   for (const f of PIPELINE_CORE_FILES) assert.ok(fs.existsSync(path.join(CORE, f)), `pipeline-core/${f} 缺席`);

@@ -382,7 +382,7 @@ test("parseMcpSearchText:exa 真网 wire(pi-web-access 0.44.0 实拍,2026-12-08 
   assert.equal(p.error, null);
 });
 
-test("parseMcpSearchText:链耗尽真网 wire → error 含逐 provider 两行原因;classifyMcpSearchError=quota 且 reason 双 provider 原因都进 300 字", () => {
+test("parseMcpSearchText:链耗尽真网 wire → error 含逐 provider 两行原因;classifyMcpSearchError=quota 且 reason 双 provider 原因都进 detail 上限", () => {
   // wire 从 dev/discover-search-diag/samples/sample-wire-routing-exhausted.txt 抄入
   // (2026-12-08 服务器出口实拍:duckduckgo bot check + jina 未配 key);旧版只取
   // Error: 首行,「是谁为什么失败」两行被丢进不了台账——本钉锁住整块。
@@ -400,5 +400,28 @@ test("parseMcpSearchText:链耗尽真网 wire → error 含逐 provider 两行�
   assert.ok(p.error.includes("jina: unavailable"), "error 含 jina 原因行");
   const cls = ENV.classifyMcpSearchError(p.error);
   assert.equal(cls.code, "quota", "[quota] 词抓取归 quota");
-  assert.ok(cls.reason.includes("duckduckgo [quota]") && cls.reason.includes("jina: unavailable"), "detail 300 字内双 provider 原因都进 reason");
+  assert.ok(cls.reason.includes("duckduckgo [quota]") && cls.reason.includes("jina: unavailable"), "detail 上限内双 provider 原因都进 reason");
+});
+
+// P2-2 终审修批(2026-12-08):detail 上限 300→600 的钉子——exa 免费档 429 文案单行
+// 可达约 330 字(pi-web-access 0.44.0 dist/index.js:11804-11808),三段链压平后 exa 行
+// 就把 300 吃满,duckduckgo/jina 两行被截丢;上限 600 才保证三段全进。变异:上限改回
+// 300 本条红。
+test("classifyMcpSearchError:三段链耗尽(exa 429 长文案 + duckduckgo + jina)→ 后两个 provider 原因都在 reason 内(上限 600)", () => {
+  const exaCopy = "HTTP 429 from mcp.exa.ai: rate limit exceeded for free tier; please retry after the window resets, reduce request frequency, or upgrade your plan at https://dashboard.exa.ai/billing to increase your monthly quota and unlock higher throughput for web_search_exa queries.";
+  const wire = [
+    "**Provider:** unknown",
+    "",
+    "Error: Configured search routing exhausted:",
+    `  - exa [quota]: ${exaCopy}`,
+    "  - duckduckgo [quota]: DuckDuckGo blocked the request with a bot check (HTTP 202, rate limited); use another search provider",
+    "  - jina: unavailable",
+  ].join("\n");
+  const flat = wire.replace(/\s+/g, " ");
+  assert.ok(flat.indexOf("duckduckgo [quota]") > 300, "夹具前置:duckduckgo 行在压平后 300 字之外(旧上限必截)");
+  const cls = ENV.classifyMcpSearchError(wire);
+  assert.equal(cls.code, "quota");
+  assert.ok(cls.reason.includes("exa [quota]"), "exa 原因在 reason");
+  assert.ok(cls.reason.includes("duckduckgo [quota]"), "duckduckgo 原因未被 300 截丢(P2-2 钉子)");
+  assert.ok(cls.reason.includes("jina: unavailable"), "jina 原因未被 300 截丢(P2-2 钉子)");
 });

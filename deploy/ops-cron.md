@@ -92,11 +92,13 @@ services:
   ipradar:
     environment:
       IP_RADAR_REBUILD_SUBPROCESS: "1"        # 既有行(同段示例)
-      GH_TOKEN: "github_pat_<服务器本地秘密>"   # gh CLI 自读(tools.mjs 不读;契约表 GH_TOKEN 项豁免面)
+      GH_TOKEN: "github_pat_<服务器本地秘密>"   # gh CLI 自读 + discovery.mjs web_read GitHub 直读(token 只发 api.github.com;契约表豁免面)
 ```
 
 - **粒度建议**:fine-grained PAT,只读 public 仓检索粒度(Repository access = Public
-  repositories / 最小权限;`gh search` 面无需任何写权限与私仓授权)。凭证泄漏面控制:
+  repositories / 最小权限;`gh search` 面无需任何写权限与私仓授权)。web_read 的
+  GitHub 直读会把 token 可见的内容带进模型上下文——PAT 保持 public 只读(2026-12-08
+  终审修批 S-9 补记)。凭证泄漏面控制:
   服务器本地 override chmod 600,永不入仓、永不入日志/台账/裁决包(提示词脱敏律;
   gh 失败结果单只携带 stderr 摘要,不含令牌)。
 - **失败面**:凭证缺失/失效 → `channel_auth` 分类结果单(二进制缺装才归 channel_missing;tools.mjs
@@ -135,12 +137,16 @@ curl -X PUT http://127.0.0.1:8000/api/ops/agent-config \
 - **出参遮蔽**:GET/PUT 回显只 `{configured, tail4}`(沿 api_keys 面);完整 key
   永不回显、永不入错误消息/日志/台账/裁决包(1113 纪律;失败结果单只携状态码
   /stderr 真因摘要,不含令牌)。值非空校验(空串 422);槽闭集 {"jina"}。
-- **实测事实(2026-10-24,两行为勿写反)**:r.jina.ai(web_read)裸调用无
-  Authorization 正常,带欠费 key 反 402——web_read 恒不带 key,无需配置;
+- **实测事实(2026-10-24,两行为勿写反)**:r.jina.ai(web_read 的 Jina 分支)裸调用无
+  Authorization 正常,带欠费 key 反 402——Jina 分支恒不带 key,无需配置;
   s.jina.ai(现作为 jina provider 经 pi-web-access)需 key:欠费 → quota 结果单
   (账户面:充值或窗口恢复后自然可用,模型侧人裁区不重试),缺配不入链不报错。
-- **部署段真网验(待办)**:web_read 一发(无 key 应通);web_search 一发
-  (零配置 DDG 应活——已开发机预验一发;充值后再验 jina 入链)。
+  2026-12-08 起 web_read 另有 GitHub 直读分支:GitHub 仓库/blob/tree 三类页直读
+  api.github.com 与 raw.githubusercontent.com,带 GH_TOKEN(只发 api.github.com);
+  其余 URL 仍走 Jina。目标站经中继返回的 4xx(含 Jina 折成 200 的警告行)记
+  `http_error`,不计入熔断(熔断只收部署级/账号级持续证据,2026-12-08 终审裁定)。
+- **部署段真网验(待办)**:web_read 一发(Jina 分支无 key 应通;GitHub 仓库页直读
+  一发);web_search 一发(零配置 exa 链首应活;充值后再验 jina 入链)。
 
 ## FROZEN 鉴权矩阵核对(新触发源登记)
 

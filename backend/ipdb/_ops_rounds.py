@@ -283,7 +283,8 @@ def _round_env() -> dict[str, str]:
     if jina and jina.strip():
         env["JINA_API_KEY"] = jina.strip()
     # #958 发现轮入队即开票:tool_keys.github(agent-config)→ GH_TOKEN 注入(gh CLI 自读;
-    # 消费面=enqueue-issues 自动开票出口 + 锚巡检/同起点审计 gh 面)。配置优先于 env,
+    # 消费面=enqueue-issues 自动开票出口 + 锚巡检/同起点审计 gh 面 + discovery.mjs web_read
+    # GitHub 直读(2026-12-08 起,token 只发 api.github.com))。配置优先于 env,
     # 同 jina;未配置不注入,容器 env 继承的 GH_TOKEN 兜底链保持(C4 白名单精确名)。
     gh_token = (cfg.get("tool_keys") or {}).get("github")
     if gh_token and gh_token.strip():

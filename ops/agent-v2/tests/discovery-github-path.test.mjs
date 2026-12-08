@@ -54,7 +54,18 @@ test("renderGitHubDir:目录数组逐行列表;单文件对象解 base64;形坏 
     "- README.md(file,1234 B,https://github.com/o/r/blob/main/README.md)\n- lists(dir,0 B,https://github.com/o/r/tree/main/lists)");
   const b64 = Buffer.from("# hello 你好\nworld", "utf8").toString("base64");
   assert.equal(DISC.renderGitHubDir(JSON.stringify({ name: "README.md", content: b64, encoding: "base64" })), "# hello 你好\nworld");
-  assert.equal(DISC.renderGitHubDir(JSON.stringify({ content: "" })), "", "空 content 解空串");
+  // GitHub 对 1–100 MB 文件的应答是 content: "" + encoding: "none"(S-2 终审修批:
+  // 旧行为解空串记 ok:true chars 0 的假空读数,改掷 io_error;判定 = encoding none 或
+  // size>0 且 content 空串)。
+  for (const bad of [
+    { name: "big.csv", content: "", encoding: "none", size: 2097152 },
+    { name: "big.csv", content: "", size: 1048577 },
+  ]) {
+    assert.throws(() => DISC.renderGitHubDir(JSON.stringify(bad)),
+      (e) => e.code === "io_error" && /文件超过 1 MB/.test(e.message), JSON.stringify(bad));
+  }
+  assert.equal(DISC.renderGitHubDir(JSON.stringify({ content: "" })), "",
+    "无 encoding/size 的裸空 content 不在 GitHub 1–100MB 形内,保持解空串(宁少算只掷有据形)");
   assert.throws(() => DISC.renderGitHubDir("not json"), (e) => e.code === "io_error");
   assert.throws(() => DISC.renderGitHubDir(JSON.stringify({ name: "x" })), (e) => e.code === "io_error", "无 content 对象(content null 面)不伪装空读数");
 });
