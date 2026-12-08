@@ -13,8 +13,8 @@
 | `read_file` | 白名单只读(仓根+docs 根;拒 .env/密钥/.venv/data;≤50KB) |
 | `fetch_url` | GET/HEAD 探测(逐跳 SSRF 拒);`age_days` 是 sunset 谓词唯一数据源 |
 | `gh_search` | gh search repos/code/commits 固定字段投影(commits 检索必须带文本词);出版方活性/仓元数据 |
-| `web_read` | 读网页正文(r.jina.ai markdown,恒无鉴权头):awesome 列表/厂商页取证 |
-| `web_search` | 通用搜索(pi-web-access 多 provider,缺省路由 duckduckgo 零配置可用,jina 配 key 后入回退链;失败四码结果单,部署/账户面人裁区注明勿轮内重试) |
+| `web_read` | 读网页正文(GitHub 仓库/文件/目录页直读 GitHub API 与 raw.githubusercontent.com(有 GH_TOKEN 则带上),其余 URL 走 r.jina.ai markdown(恒无鉴权头),目标站报错算读失败):awesome 列表/厂商页取证 |
+| `web_search` | 通用搜索(pi-web-access 多 provider,缺省路由 exa→duckduckgo→jina,exa/duckduckgo 零配置可用,jina 配 key 后入回退链;失败四码结果单,部署/账户面人裁区注明勿轮内重试) |
 | `rss_parse` | feed 结构最小解析(RSS2.0/Atom:条数/最新发布时间/≤30 天新鲜门);结构验证用 |
 | `exclusive_probe` | 候选 feed 实测独占率(仅 URL;阳性对照闸;唯一硬门数字生产线) |
 | `matrix_scan_summary` | 语义契约矩阵现状扫描 |

@@ -44,13 +44,17 @@ export function classifyChannelError(e, bin) {
   const detail = `${bin} 通道失败(rc=${rc}):${(stderr || msg).slice(0, 200)}`;
   return { code, rc, reason: `${detail}——${CHANNEL_HINTS[code]}` };
 }
-// 同族:quota(429/402/余额文案)先于 channel_auth(401/403)——402 归 quota 不归
-// channel_auth;文案复用 CHANNEL_HINTS(下一步合法动作,MCP isError 语义);状态面
-// 无 spawn,rc 恒 HTTP status;http_error 无 hint(提示词暂态条款辖,同 fetch_url)。
+// 同族:quota(429/402/余额文案/rate limit 文案)先于 channel_auth(401/403)——402
+// 归 quota 不归 channel_auth;S-3(终审修批 2026-12-08):体词加 rate limit——
+// api.github.com 的 403 次级限流(体 = "API rate limit exceeded …")与 gh 面
+// classifyChannelError 同判例归 quota(见该分支注释:才给对「窗口恢复」指引);无
+// 该文案的 403 仍归 channel_auth。文案复用 CHANNEL_HINTS(下一步合法动作,MCP
+// isError 语义);状态面无 spawn,rc 恒 HTTP status;http_error 无 hint(提示词暂态
+// 条款辖,同 fetch_url)。
 export function classifyWebStatus(status, bodyText, channel) {
   const body = String(bodyText ?? "").replace(/\s+/g, " ").trim().slice(0, 160);
   let code;
-  if (status === 429 || status === 402 || /balance|insufficient/i.test(body)) code = "quota";
+  if (status === 429 || status === 402 || /balance|insufficient|rate limit/i.test(body)) code = "quota";
   else if (status === 401 || status === 403) code = "channel_auth";
   else code = "http_error";
   const detail = `${channel} HTTP ${status}${body ? `:${body}` : ""}`;
@@ -75,7 +79,12 @@ export function classifyMcpSearchError(failure, { rc } = {}) {
     else if (kinds.includes("config") || /Failed to parse .*web-search\.json|Invalid config/i.test(msg)) code = "channel_missing";
     else code = "io_error";
   }
-  const detail = `web_search 通道失败(pi-web-access MCP;rc=${rcr}):${msg.replace(/\s+/g, " ").slice(0, 200)}`;
+  // detail 截 600 字(2026-12-08 修 P2-2,终审修批):链耗尽时 Error 块带逐 provider
+  // 失败原因。实拍:两段 wire 压平后约 186 字(旧 200 上限本来不截);三段且 exa 短消息
+  // 约 217 字;exa 免费档 429 的文案单行可达约 330 字(pi-web-access 0.44.0
+  // dist/index.js:11804-11808),300 仍会截掉后面两个 provider 的原因——台账定位靠
+  // 逐 provider 原因,上限放 600 保证三段全进。
+  const detail = `web_search 通道失败(pi-web-access MCP;rc=${rcr}):${msg.replace(/\s+/g, " ").slice(0, 600)}`;
   const hint = CHANNEL_HINTS[code] ?? "下一步:候选移人裁区注明信封原文;勿替失败补数(无证据≠清白)";
   return { code, rc: rcr, reason: `${detail}——${hint}` };
 }

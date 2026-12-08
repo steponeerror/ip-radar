@@ -8,7 +8,7 @@
 // 双向对拍机检=ops/agent-v2/tests/spawn-contract.test.mjs(原 selftest-contract 规矩的承接)。
 // ── spawn 契约 env 表(本表 = spawn 契约 env 面唯一详述点;P2 Python 桥/P5 runbook 从此读)──
 // phase:import-time=模块装载期读一次(spawn 时注入即冻结,进程内改无效);call-time=调用期逐次读。
-// 双向对拍钉死(agent-v2/tests/spawn-contract.test.mjs):表内每项真被读(GH_TOKEN 豁免——gh CLI 自读);每个
+// 双向对拍钉死(agent-v2/tests/spawn-contract.test.mjs):表内每项真被读(GH_TOKEN 豁免——gh CLI 自读,discovery.mjs web_read 的 GitHub 直读也读,见测试的 codeReads 盲区表);每个
 // OPS_*|ZAI_*|DOCS_ROOT|PRECEDENTS_DIR|LEDGER_FILE 读取 ∈ 表。PI_BIN/RUN_PI_RAW_OUT 是已退役
 // 死引擎的 selftest fixture 面(2026-10-20 T3 删尽,名在活代码已不存在);禁入表断言保留
 // 作防复活绊线。
@@ -89,10 +89,10 @@ export const SPAWN_CONTRACT_ENV = [
   // health-round 调函数取值,不直读 env)。
   { name: "OPS_MODEL_MAX_INFLIGHT", default: "2(轮内 2 路,给同账户其他工作留 1 路;2026-11-27 实测账户上限 3)", consumer: "agent-v2/tasks/model-errors.mjs maxModelInflight(健康轮 DEEP 子任务同时在途帽,spawnModelChildren 派发处分批)", phase: "call-time" },
   { name: "OPS_MODEL_RETRY_BACKOFF_S", default: "30", consumer: "agent-v2/tasks/model-errors.mjs retryBackoffS(模型单请求限流重试前退避秒;账户级 429/1302 不重试不走此钮)", phase: "call-time" },
-  { name: "GH_TOKEN", default: "(gh CLI 自身凭证链)", consumer: "gh CLI(外部自读;tools.mjs 不读,对拍豁免)", phase: "call-time" },
+  { name: "GH_TOKEN", default: "(gh CLI 自身凭证链)", consumer: "gh CLI 外部自读 + pipeline-core/tools/discovery.mjs web_read GitHub 直读(2026-12-08 起;token 只发 api.github.com;外部/盲区自读,对拍豁免)", phase: "call-time" },
   // PR3a 发现通道 web_search 引擎 = pi-web-access MCP(2026-10-24 用户令;pin 0.44.0):
   // 两名均外部自读(包/子进程,tools.mjs 不读,同 GH_TOKEN 豁免型)。
-  { name: "JINA_API_KEY", default: "(无:未配则 jina 不入回退链,duckduckgo 起步)", consumer: "pi-web-access 包(外部自读;jina provider 可用性门)", phase: "call-time" },
+  { name: "JINA_API_KEY", default: "(无:未配则 jina 不入回退链,exa→duckduckgo 零配置起步)", consumer: "pi-web-access 包(外部自读;jina provider 可用性门)", phase: "call-time" },
   { name: "PI_CODING_AGENT_DIR", default: "~/.pi/agent", consumer: "pi-web-access 包(外部自读;web-search.json 路由配置指路,_round_env 物化进 ops 树)", phase: "call-time" },
 
 // ── 票 A 契约收口(#607,2026-11-29 主会话裁):原表 v2 增键未回填的 9 行 ──

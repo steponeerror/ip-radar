@@ -92,11 +92,15 @@ services:
   ipradar:
     environment:
       IP_RADAR_REBUILD_SUBPROCESS: "1"        # 既有行(同段示例)
-      GH_TOKEN: "github_pat_<服务器本地秘密>"   # gh CLI 自读(tools.mjs 不读;契约表 GH_TOKEN 项豁免面)
+      GH_TOKEN: "github_pat_<服务器本地秘密>"   # gh CLI 自读 + discovery.mjs web_read GitHub 直读(token 只发 api.github.com;契约表豁免面)
 ```
 
-- **粒度建议**:fine-grained PAT,只读 public 仓检索粒度(Repository access = Public
-  repositories / 最小权限;`gh search` 面无需任何写权限与私仓授权)。凭证泄漏面控制:
+- **粒度建议**:fine-grained PAT,除自动开票所需的本仓 Issues 读写外不加权限
+  (`gh search` 面无需写权限与私仓授权;同一个 `tool_keys.github` 也注入给开票出口,只读
+  令牌开不了票)。web_read 的 GitHub 直读会把 token 可见的内容带进模型上下文,别给
+  私仓权限(2026-12-08 终审修批 S-9 补记,复审 P2-B 改措辞)。token 整体不是
+  `[A-Za-z0-9_]` 时(比如粘贴带进了换行)不会发出去,只在转录行尾记「形状不合法未带」,
+  这时按匿名 60 次/小时跑。凭证泄漏面控制:
   服务器本地 override chmod 600,永不入仓、永不入日志/台账/裁决包(提示词脱敏律;
   gh 失败结果单只携带 stderr 摘要,不含令牌)。
 - **失败面**:凭证缺失/失效 → `channel_auth` 分类结果单(二进制缺装才归 channel_missing;tools.mjs
@@ -108,16 +112,19 @@ services:
 发现通道三件之一 web_search 已由 **pi-web-access**(2026-10-24 用户令「用
 pi-web-access 实现网络搜索」,https://pi.dev/packages/pi-web-access;镜像内
 pin 0.44.0,ops/package.json + Dockerfile npm ci 自动带入)驱动:多 provider
-网络搜索 + 智能回退链,**零配置一发即活**(缺省路由 keyless DuckDuckGo——正式
-取代 Jina 充值前置)。工具契约面不变(归一 SERP/每轮预算/失败四码结果单)。
+网络搜索 + 智能回退链,**零配置一发即活**(链首 keyless Exa——2026-12-08
+服务器出口实测后取代旧缺省 DuckDuckGo)。工具契约面不变(归一 SERP/每轮预算/失败四码结果单)。
 
 ### provider 路由(配置单源:web-search.json 物化)
 
 桥侧 `_round_env` **每次 spawn 现读物化** ops 树 `web-search.json` +
 `PI_CODING_AGENT_DIR` 指路(auth.json 同型判例):回退链
-`duckduckgo(keyless,零配置)→ jina(可用性 = jinaApiKey/JINA_API_KEY,
-充值/配置后自然入链)`;零配置 Exa MCP 需运行时拉起外部进程,不入链
-(确定性优先,2026-10-24 裁定)。改完即生效,无需重启/重部署。
+`exa(免 key,零配置链首)→ duckduckgo(keyless,零配置)→
+jina(可用性 = jinaApiKey/JINA_API_KEY,充值/配置后自然入链)`;degoog
+公共实例不入链(`site:` 类查询限流时空结果当成功 = 假零)。旧裁「零配置
+Exa MCP 需运行时拉起外部进程」的前提在 0.44.0 已不成立(免 key 走
+mcp.exa.ai 普通 HTTPS POST;2026-12-08 服务器出口实测裁定)。改完即生效,
+无需重启/重部署。
 
 ### jina key(可选,入回退链;agent-config tool_keys 扩槽)
 
@@ -132,12 +139,17 @@ curl -X PUT http://127.0.0.1:8000/api/ops/agent-config \
 - **出参遮蔽**:GET/PUT 回显只 `{configured, tail4}`(沿 api_keys 面);完整 key
   永不回显、永不入错误消息/日志/台账/裁决包(1113 纪律;失败结果单只携状态码
   /stderr 真因摘要,不含令牌)。值非空校验(空串 422);槽闭集 {"jina"}。
-- **实测事实(2026-10-24,两行为勿写反)**:r.jina.ai(web_read)裸调用无
-  Authorization 正常,带欠费 key 反 402——web_read 恒不带 key,无需配置;
+- **实测事实(2026-10-24,两行为勿写反)**:r.jina.ai(web_read 的 Jina 分支)裸调用无
+  Authorization 正常,带欠费 key 反 402——Jina 分支恒不带 key,无需配置;
   s.jina.ai(现作为 jina provider 经 pi-web-access)需 key:欠费 → quota 结果单
   (账户面:充值或窗口恢复后自然可用,模型侧人裁区不重试),缺配不入链不报错。
-- **部署段真网验(待办)**:web_read 一发(无 key 应通);web_search 一发
-  (零配置 DDG 应活——已开发机预验一发;充值后再验 jina 入链)。
+  2026-12-08 起 web_read 另有 GitHub 直读分支:GitHub 仓库/blob/tree 三类页直读
+  api.github.com 与 raw.githubusercontent.com,带 GH_TOKEN(只发 api.github.com);
+  其余 URL 仍走 Jina。Jina 回 200 但正文带「Target URL returned error」警告行时,
+  目标站的状态码记 `http_error`,不计入熔断(熔断只收部署级/账号级持续证据,
+  2026-12-08 终审裁定);r.jina.ai 自己回的 403 仍归 `channel_auth` 且计熔断。
+- **部署段真网验(待办)**:web_read 一发(Jina 分支无 key 应通;GitHub 仓库页直读
+  一发);web_search 一发(零配置 exa 链首应活;充值后再验 jina 入链)。
 
 ## FROZEN 鉴权矩阵核对(新触发源登记)
 

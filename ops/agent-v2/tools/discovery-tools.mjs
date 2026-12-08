@@ -12,10 +12,12 @@
 // 进 registry(registry.mjs;仅发现轮会话选装,root/健康轮面不选——见 tasks/discover-round.mjs)。
 //
 // replay 声明逐工具裁(t1-notes 风险13;缺省 unsafe 是安全侧,逐个升格):
-//   web_read  = "safe"  纯读 GET(r.jina.ai 无鉴权无计费,实测 2026-10-24 裸调用可用);
+//   web_read  = "safe"  纯读 GET(Jina 分支恒无鉴权无计费,实测 2026-10-24 裸调用可用;
+//                        2026-12-08 起 GitHub 仓库/blob/tree 三类页直读 api.github.com/
+//                        raw.githubusercontent.com,GH_TOKEN 只发 api.github.com);
 //                        崩溃重放至多补发一次,守卫链在重放路径同样执行(每相位帽+dup 拦截兜,#734 B);
 //                        重放读数=新鲜证据,无副作用面。
-//   web_search= "unsafe" 重查询烧 provider 配额(duckduckgo/jina 回退链限速;ADR 0010:
+//   web_search= "unsafe" 重查询烧 provider 配额(exa/duckduckgo/jina 回退链限速;ADR 0010:
 //                        配额是发现侧第一现实约束),且结果非确定——崩溃交 interrupted
 //                        结构化错误信封(铁律②),宁少算不重烧。
 //   rss_parse = "safe"  纯读 GET 原始 feed + 本地零依赖解析,无副作用,同 web_read 律。

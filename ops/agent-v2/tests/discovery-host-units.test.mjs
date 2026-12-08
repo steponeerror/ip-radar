@@ -240,6 +240,12 @@ test("classifyWebStatus:429/402/余额文案→quota 先判;401/403→channel_au
   assert.match(he.reason, /HTTP 500.*boom/, "状态面 reason 带体摘要");
 });
 
+test("classifyWebStatus:403 + 体含 rate limit → quota(api.github.com 次级限流,与 gh 面同判例);无该文案的 403 仍 channel_auth(复审 S-b)", () => {
+  const rl = ENV.classifyWebStatus(403, '{"message":"API rate limit exceeded for 1.2.3.4. (But here\'s the good news: Authenticated requests get a higher rate limit.)"}', "api.github.com");
+  assert.equal(rl.code, "quota");
+  assert.equal(ENV.classifyWebStatus(403, '{"message":"Forbidden"}', "api.github.com").code, "channel_auth");
+});
+
 test("classifyMcpSearchError:ENOENT/坏配置→channel_missing;超时词→transient;kinds quota/credential/network/config 词汇入判定;兕底 io_error", () => {
   assert.equal(ENV.classifyMcpSearchError({ code: "ENOENT" }).code, "channel_missing");
   assert.equal(ENV.classifyMcpSearchError("Failed to parse web-search.json").code, "channel_missing", "配置形坏=部署面");
@@ -268,6 +274,14 @@ test("normalizeJinaRead:元数据前缀族剥离(Title/URL Source/Published Time
   assert.equal(trunc.chars_n, 10);
   assert.equal(trunc.truncated, true);
   assert.equal(DISC.normalizeJinaRead("").content, "");
+});
+
+test("normalizeJinaRead:Final URL 行剥离(2026-12-08 真网实拍 ipverse.net,页面跳转时 Jina 在 URL Source 后多一行;不剥则它和 Markdown Content: 标记都漏进正文;复审 S-g)", () => {
+  const raw = ["Title: ipverse", "", "URL Source: https://ipverse.net/", "", "Final URL: https://github.com/ipverse/", "", "Markdown Content:", "![Image 1: @ipverse](https://avatars.githubusercontent.com/u/93426228?s=200&v=4)", "", "*   [Overview](https://github.com/ipverse)"].join("\n");
+  const r = DISC.normalizeJinaRead(raw);
+  assert.equal(r.title, "ipverse");
+  assert.ok(r.content.startsWith("![Image 1: @ipverse]"), r.content.slice(0, 80));
+  assert.ok(!r.content.includes("Final URL:") && !r.content.includes("Markdown Content:"), "两行标记都不进正文");
 });
 
 test("parseSerp:顶层数组与 {data:[…]} 两形;坏行跳过宁少算;num 本地截断+truncated;非 JSON/非数组 io_error", () => {
@@ -327,9 +341,101 @@ test("parseMcpSearchText:Provider 头+Sources 块+Source 尾行 snippet 回填;E
   assert.equal(p.error, null);
   const errWire = "**Provider:** duckduckgo\nError: upstream quota exhausted\n**Sources:**\n---";
   const pe = DISC.parseMcpSearchText(errWire);
-  assert.equal(pe.error, "upstream quota exhausted");
+  assert.equal(pe.error, "Error: upstream quota exhausted", "Error: 块原样(2026-12-08 起含前缀,续行随块)");
   assert.equal(pe.results.length, 0);
   // 三无(非空文本)=wire 变形哨 → io_error(宁报通道异常不报假零)
   assert.throws(() => DISC.parseMcpSearchText("升级后的未知语法面"), (e) => e.code === "io_error" && /语法漂移/.test(e.message));
   assert.deepEqual(DISC.parseMcpSearchText("").results, [], "空文本不掷(零面零零假)");
+});
+
+test("parseMcpSearchText:exa 真网 wire(pi-web-access 0.44.0 实拍,2026-12-08 服务器出口)→ provider=exa 5 条 ≥3 snippet 非空 error=null", () => {
+  // wire 从 dev/discover-search-diag/samples/sample-wire-exa-ok.txt 抄入(样本本身不入库);
+  // 段落/Source 尾行/Sources 块/responseId 尾行均保真,仅省抄中间两段正文。
+  const wire = [
+    "**Provider:** exa",
+    "",
+    "Automated daily releases of free IP geolocation databases (MaxMind GeoLite2 & DB-IP Lite) in MMDB format ... ## README # MMDB Latest Update MMDB Databases MaxMind Latest DB-IP Latest Automated GitHub releases of free IP geolocation databases (MMDB format) for personal use.",
+    "Source: jcjc-dev/mmdb-latest (https://github.com/jcjc-dev/mmdb-latest)",
+    "",
+    "The IPinfo Lite database is our ultimate free IP database combining both country and ASN information in a single database, updated daily to ensure the highest accuracy possible.",
+    "Source: sample-database/IPinfo Lite at main · ipinfo/sample-database · GitHub (https://github.com/ipinfo/sample-database/tree/main/IPinfo%20Lite)",
+    "",
+    "A lightweight IPinfo CSV database, updated daily at 12:00 UTC.",
+    "Source: Alice39s/ipinfo-csv-lite (https://github.com/Alice39s/ipinfo-csv-lite)",
+    "",
+    "Free IP geolocation and ASN databases (MaxMind DB, GeoLite2-compatible), rebuilt daily from public data by geoip-builder.",
+    "Source: opengeoip/databases (https://github.com/opengeoip/databases)",
+    "",
+    "NetworkCats/Merged-IP-Data A free MMDB IP database, updated daily, with geolocation, ASN, and VPN/proxy detection merged from multiple sources.",
+    "Source: NetworkCats/Merged-IP-Data (https://github.com/NetworkCats/Merged-IP-Data/)",
+    "",
+    "---",
+    "",
+    "**Sources:**",
+    "1. jcjc-dev/mmdb-latest",
+    "   https://github.com/jcjc-dev/mmdb-latest",
+    "",
+    "2. sample-database/IPinfo Lite at main · ipinfo/sample-database · GitHub",
+    "   https://github.com/ipinfo/sample-database/tree/main/IPinfo%20Lite",
+    "",
+    "3. Alice39s/ipinfo-csv-lite",
+    "   https://github.com/Alice39s/ipinfo-csv-lite",
+    "",
+    "4. opengeoip/databases",
+    "   https://github.com/opengeoip/databases",
+    "",
+    "5. NetworkCats/Merged-IP-Data",
+    "   https://github.com/NetworkCats/Merged-IP-Data/",
+    "---",
+    'Full search results are stored as responseId "mxe9hp7et7uk6v". Use get_search_content({ responseId: "mxe9hp7et7uk6v", queryIndex: 0, offset: 0, limit: 30000 }) to retrieve the first bounded page.',
+  ].join("\n");
+  const p = DISC.parseMcpSearchText(wire);
+  assert.equal(p.provider, "exa");
+  assert.equal(p.results.length, 5);
+  assert.ok(p.results.filter((r) => r.snippet).length >= 3, "至少 3 条 snippet 非空(Source 尾行回填)");
+  assert.equal(p.error, null);
+});
+
+test("parseMcpSearchText:链耗尽真网 wire → error 含逐 provider 两行原因;classifyMcpSearchError=quota 且 reason 双 provider 原因都进 detail 上限", () => {
+  // wire 从 dev/discover-search-diag/samples/sample-wire-routing-exhausted.txt 抄入
+  // (2026-12-08 服务器出口实拍:duckduckgo bot check + jina 未配 key);旧版只取
+  // Error: 首行,「是谁为什么失败」两行被丢进不了台账——本钉锁住整块。
+  const wire = [
+    "**Provider:** unknown",
+    "",
+    "Error: Configured search routing exhausted:",
+    "  - duckduckgo [quota]: DuckDuckGo blocked the request with a bot check (HTTP 202, rate limited); use another search provider",
+    "  - jina: unavailable",
+    "---",
+    'Full search results are stored as responseId "mxe9hqly7hntpl". Use get_search_content({ responseId: "mxe9hqly7hntpl", queryIndex: 0, offset: 0, limit: 30000 }) to retrieve the first bounded page.',
+  ].join("\n");
+  const p = DISC.parseMcpSearchText(wire);
+  assert.ok(p.error.includes("duckduckgo [quota]"), "error 含 duckduckgo 原因行");
+  assert.ok(p.error.includes("jina: unavailable"), "error 含 jina 原因行");
+  const cls = ENV.classifyMcpSearchError(p.error);
+  assert.equal(cls.code, "quota", "[quota] 词抓取归 quota");
+  assert.ok(cls.reason.includes("duckduckgo [quota]") && cls.reason.includes("jina: unavailable"), "detail 上限内双 provider 原因都进 reason");
+});
+
+// P2-2 终审修批(2026-12-08):detail 上限 300→600 的钉子——exa 免费档 429 文案单行
+// 可达约 330 字(pi-web-access 0.44.0 dist/index.js:11804-11808),三段链压平后 exa 行
+// 就把 300 吃满,duckduckgo/jina 两行被截丢;上限 600 才保证三段全进。变异:上限改回
+// 300 本条红。
+test("classifyMcpSearchError:三段链耗尽(exa 429 长文案 + duckduckgo + jina)→ 后两个 provider 原因都在 reason 内(上限 600)", () => {
+  const exaCopy = "HTTP 429 from mcp.exa.ai: rate limit exceeded for free tier; please retry after the window resets, reduce request frequency, or upgrade your plan at https://dashboard.exa.ai/billing to increase your monthly quota and unlock higher throughput for web_search_exa queries.";
+  const wire = [
+    "**Provider:** unknown",
+    "",
+    "Error: Configured search routing exhausted:",
+    `  - exa [quota]: ${exaCopy}`,
+    "  - duckduckgo [quota]: DuckDuckGo blocked the request with a bot check (HTTP 202, rate limited); use another search provider",
+    "  - jina: unavailable",
+  ].join("\n");
+  const flat = wire.replace(/\s+/g, " ");
+  assert.ok(flat.indexOf("duckduckgo [quota]") > 300, "夹具前置:duckduckgo 行在压平后 300 字之外(旧上限必截)");
+  const cls = ENV.classifyMcpSearchError(wire);
+  assert.equal(cls.code, "quota");
+  assert.ok(cls.reason.includes("exa [quota]"), "exa 原因在 reason");
+  assert.ok(cls.reason.includes("duckduckgo [quota]"), "duckduckgo 原因未被 300 截丢(P2-2 钉子)");
+  assert.ok(cls.reason.includes("jina: unavailable"), "jina 原因未被 300 截丢(P2-2 钉子)");
 });
