@@ -1,0 +1,291 @@
+"""每源非 IP 键小 LMDB(伞票 #678 切法一,B2,工单 #981)。
+
+三个威胁源(threatfox / urlhaus / tweetfeed)现在把域名 / URL / 哈希行
+直接丢掉;本模块搭「每个源多一个小库存这些行的证据」的存储、重建接线
+(rebuild_with_keys)与查询函数(read_rows)。真正把三个源接上是下一票
+(B2b),本模块只用测试假源验证。
+
+库名与 IP 库同一套布局(方便现有清理 / 演练脚本认得):
+base = `<数据文件名>.strkeys.lmdb`,纪元目录 `<base>.<epoch>`、`<base>.ptr`、
+`<base>.count`、暂存 `<base>.<epoch>.new.<pid>`;路径 / 纪元函数全部复用
+_sources._lmdb(只 import,一个字不改它)。
+
+键的编码(为什么不是直接放规范键):URL 规范键最长 2048 字符,超过 LMDB
+单键上限 511 字节;dupsort 库的值也限 511 字节。所以用「摘要 + 序号」当
+库键,证据原样放值里:
+
+    库键 = sha256(规范键 UTF-8).digest() (32B) + b"\x00" + ">I" 序号  # 37B
+    库值 = JSON {"k": 规范键, "e": 证据 dict}(sort_keys,紧凑,UTF-8)
+
+序号 = 同一规范键内按写入顺序 0、1、2…。读时按前缀(摘要 + NUL)扫描,
+取出 JSON 后必须核对 row["k"] == 规范键 才算数(防摘要碰撞,宁少算)。
+
+.count = env 主库 entries = 证据行数(每行一条证据;同一键多条证据算多行),
+scripts/backup_rehearsal.py 的「entries 对 .count」对账天然成立。
+
+已知限制(不在本票解决,已记需求台账):键库没有自己的「代码代」戳
+(.rev):源的 harvest_keys() 以后改了归一化规则,只能靠删 <base>.ptr 或
+数据文件更新来触发重建。键库提交不写 rebuild-log.ndjson(它的行以 IP 族
+4/6 为字段前提),只进容器日志。
+"""
+import hashlib
+import json
+import logging
+import os
+import shutil
+import struct
+from pathlib import Path
+
+import lmdb
+
+from ._sources import _lmdb
+
+logger = logging.getLogger(__name__)
+
+# 写侧 env 初始 map 与上限(任务书 §1:初始 64 MiB,MapFull 翻倍、上限 2 GiB)。
+MAP_SIZE_START = 64 * 1024 * 1024
+MAP_SIZE_MAX = 2 * 1024 * 1024 * 1024
+# 每个事务最多 2 万行(任务书 §1)。
+BATCH_ROWS = 20_000
+# 规范键长度上限(URL 规范键的档;超限 = 编程错误,stage_keys 抛)。
+MAX_KEY_CHARS = 2048
+
+
+def keys_base(source) -> Path:
+    """源的非 IP 键库 base:`<数据文件名>.strkeys.lmdb`(与 IP 库
+    `<数据文件名>.lmdb` 同目录同名族,演练 / 清理脚本按同一套布局认)。"""
+    return Path(source._data_dir) / f"{source.filename}.strkeys.lmdb"
+
+
+def _digest(canonical: str) -> bytes:
+    return hashlib.sha256(canonical.encode("utf-8")).digest()
+
+
+def _db_key(canonical: str, seq: int) -> bytes:
+    return _digest(canonical) + b"\x00" + struct.pack(">I", seq)
+
+
+def _db_value(canonical: str, evidence: dict) -> bytes:
+    return json.dumps(
+        {"k": canonical, "e": evidence},
+        sort_keys=True, ensure_ascii=False, separators=(",", ":"),
+    ).encode("utf-8")
+
+
+class StagedKeys:
+    """暂存好的键库(未提交)。commit / abort 二选一,均恰好一次。"""
+
+    def __init__(self, base: Path, epoch: int, target: Path, staging: Path,
+                 n_keys: int, n_rows: int, raw_sig):
+        self.base = base
+        self.epoch = epoch
+        self.target = target
+        self.staging = staging
+        self.n_keys = n_keys      # env 主库 entries = 证据行数
+        self.n_rows = n_rows
+        self.raw_sig = raw_sig    # stage_keys 入口记的原始文件签名(rebuild_with_keys 第 4 步二取比对用)
+
+    def commit(self) -> None:
+        """提交:rename 暂存 → .count → .ptr LAST → prune 旧纪元。
+
+        提交顺序与 _lmdb._commit_lane 同律:先 .count(_write_staged +
+        os.replace),.ptr 最后;然后删 < epoch 的旧纪元目录(照
+        _commit_lane:1662-1669 那段循环)。两次 rename 级操作,窗口毫秒级。
+        """
+        # 不用 _lmdb 的 compact:非 writemap 的 env 文件就是真实数据量,
+        # os.rename 暂存目录即提交。
+        os.rename(self.staging, self.target)
+        count = _lmdb.count_path(self.base)
+        os.replace(_lmdb._write_staged(count, str(self.n_keys)), count)
+        ptr = _lmdb.ptr_path(self.base)
+        os.replace(_lmdb._write_staged(ptr, str(self.epoch)), ptr)   # ptr LAST
+        if self.base.parent.exists():                                # best-effort prune older epochs
+            for child in self.base.parent.iterdir():
+                name = child.name
+                if child.is_dir() and name.startswith(self.base.name + "."):
+                    head = name[len(self.base.name) + 1:].split(".")[0]
+                    if head.isdigit() and int(head) < self.epoch:
+                        shutil.rmtree(child, ignore_errors=True)
+        logger.info("rebuild %s keys committed: epoch=%d keys=%d rows=%d",
+                    self.base.name, self.epoch, self.n_keys, self.n_rows)
+
+    def abort(self) -> None:
+        """弃提交:删暂存;旧 ptr / 旧纪元 / .count 原样。"""
+        shutil.rmtree(self.staging, ignore_errors=True)
+
+
+def _write_batches(env, rows) -> tuple[int, dict]:
+    """把 [(规范键, 证据 dict), …] 写进暂存 env。每事务最多 BATCH_ROWS 行;
+    lmdb.MapFullError → set_map_size(当前×2, 上限 2 GiB) 后重试同一批。
+    序号按「同一规范键内写入顺序」在成功事务后记账(失败事务回滚不污染)。
+    返回 (行数, 各键序号终值)。"""
+    seqs: dict[str, int] = {}
+    written = 0
+    i = 0
+    while i < len(rows):
+        batch = rows[i:i + BATCH_ROWS]
+        i += len(batch)
+        while True:
+            local: dict[str, int] = {}
+            try:
+                with env.begin(write=True) as txn:
+                    for canonical, ev in batch:
+                        seq = seqs.get(canonical, 0) + local.get(canonical, 0)
+                        txn.put(_db_key(canonical, seq), _db_value(canonical, ev))
+                        local[canonical] = local.get(canonical, 0) + 1
+            except lmdb.MapFullError:
+                size = env.info()["map_size"]
+                new_size = min(size * 2, MAP_SIZE_MAX)
+                if new_size <= size:
+                    raise RuntimeError(
+                        f"strkeys staging map exhausted at cap {MAP_SIZE_MAX}")
+                # lmdb 2.x(cffi)方法名 set_mapsize,新别名 set_map_size
+                # (任务书原文);两版都在时优先新名,仅老名时退老名。
+                setter = getattr(env, "set_map_size", None)
+                if setter is None:
+                    setter = env.set_mapsize
+                setter(new_size)
+                continue        # 重试同一批(事务已整体回滚)
+            for k, v in local.items():
+                seqs[k] = seqs.get(k, 0) + v
+            written += len(batch)
+            break
+    return written, seqs
+
+
+def stage_keys(source) -> "StagedKeys | None":
+    """读 source.harvest_keys(),写键库暂存;不提交。0 行返回 None。
+
+    ①入口先记原始文件签名,暂存写完后再取一次,不同 → 删暂存 +
+    raise RuntimeError(文案照 _lmdb._commit_lane,防「解析期与 IP 库
+    读到的是不同版数据」);②规范键为空串 / 含 NUL / 超 2048 字符直接
+    抛 ValueError(编程错误,不吞);③零行:历史上 .count 存在且 > 0、
+    这次 0 行 → 不提交、删暂存、打一行 WARNING(保留旧键库)、返回 None。
+    不抛异常:此时 IP 库多半已经或即将提交成功,键库为空不该把整个源的
+    刷新判失败(无证据≠清白,但这是「上游这版真没有键行」的情形)。
+    """
+    base = keys_base(source)
+    raw_sig = _lmdb.raw_signature(source._path, source._data_files)
+    rows: list[tuple[str, dict]] = []
+    for canonical, ev in source.harvest_keys():
+        if not canonical or "\x00" in canonical or len(canonical) > MAX_KEY_CHARS:
+            raise ValueError(
+                f"{getattr(source, 'name', source)}: invalid canonical key "
+                f"{canonical!r} (empty / NUL / > {MAX_KEY_CHARS} chars)")
+        # 证据与该源 IP 行用的 Evidence 同构:to_dict() 落库;裸 dict 也收
+        # (测试假源形状),证据不丢。
+        d = ev.to_dict() if hasattr(ev, "to_dict") else dict(ev)
+        rows.append((canonical, d))
+    if not rows:
+        prev = 0
+        try:
+            prev = int(_lmdb.count_path(base).read_text().strip())
+        except (OSError, ValueError):
+            pass
+        if prev > 0:
+            logger.warning(
+                "rebuild %s: keys harvest produced 0 rows (previous store "
+                "has %d rows) — keeping old key store", base.name, prev)
+        return None
+    epoch = _lmdb.next_epoch(base)
+    target = _lmdb.env_dir(base, epoch)
+    staging = base.parent / f"{target.name}.new.{os.getpid()}"
+    if staging.exists():
+        shutil.rmtree(staging)
+    if target.exists():
+        shutil.rmtree(target)      # orphan of an aborted prior run
+    env = lmdb.open(str(staging), map_size=MAP_SIZE_START, subdir=True,
+                    writemap=False, sync=False, metasync=False, max_dbs=1)
+    try:
+        n_rows, _seqs = _write_batches(env, rows)
+        env.sync(True)
+        n_keys = env.stat()["entries"]
+    finally:
+        env.close()
+    # 暂存写完后原始文件签名二取:中途被换 = 解析期证据与落盘不配套,
+    # 弃暂存(旧 ptr 原样),让本轮整体失败退避重试。
+    changed, new_sig = _lmdb._raw_sig_mismatch(raw_sig, source._path,
+                                               source._data_files)
+    if changed:
+        shutil.rmtree(staging, ignore_errors=True)
+        logger.warning(
+            "rebuild %s: raw file changed during rebuild — dropping keys "
+            "staging (ptr untouched): %s %s -> %s",
+            base.name, source._path, raw_sig, new_sig)
+        raise RuntimeError(
+            f"raw file changed during rebuild: {source._path} "
+            f"{raw_sig} -> {new_sig}")
+    return StagedKeys(base=base, epoch=epoch, target=target, staging=staging,
+                      n_keys=n_keys, n_rows=n_rows, raw_sig=raw_sig)
+
+
+def read_rows(base: Path, key: str) -> list[dict]:
+    """查询侧:按规范键取证据 dict 列表(写入顺序;同源 query(ip) 的返回
+    形状)。每次先 read_ptr(一个小文件读,换纪元自动跟上,不依赖 load());
+    ptr 缺失 → []。取出的 JSON 必须核对 row["k"] == key 才算数(防摘要
+    碰撞,宁少算)。"""
+    epoch = _lmdb.read_ptr(base)
+    if epoch is None:
+        return []
+    env = _lmdb.open_env_read(_lmdb.env_dir(base, epoch))
+    prefix = _digest(key) + b"\x00"
+    out: list[dict] = []
+    with env.begin() as txn:
+        cur = txn.cursor()
+        if not cur.set_range(prefix):
+            return out
+        for k, v in cur:
+            if not k.startswith(prefix):
+                break
+            try:
+                row = json.loads(v.decode("utf-8"))
+            except (ValueError, UnicodeDecodeError):
+                continue
+            if row.get("k") != key:
+                continue
+            out.append(row["e"])
+    return out
+
+
+def rebuild_with_keys(source, **kwargs) -> int:
+    """重建接线:键库与 IP 库一起换新。协议顺序是本票的核心(#981 任务书
+    §3,顺序注释写清为什么):
+
+    ① has_keys 为 False → 直接 source.rebuild(**kwargs):所有 IP 源走
+       这条,行为与改前完全一样;
+    ② stage_keys 先写键库暂存(不提交);
+    ③ source.rebuild(**kwargs)(三个 rebuild 函数体一字不改);任何异常
+       → staged.abort() 后原样抛出(含 RebuildAborted、CancelledError):
+       IP 库未提交,键库也不许提交;
+    ④ IP 库提交完之后再核一次原始文件签名:变了 → staged.abort() + 抛。
+       此时 IP 库已是新文件的数据、键库还是旧版——唯一会出现两边不同版
+       的窗口,抛出去让任务按既有失败退避重试即自愈;
+    ⑤ staged.commit()(两次 rename 级操作,窗口毫秒级)。
+
+    任何一步失败键库都不提交(旧 ptr 原样)。staged is None(零行)时
+    跳过 ②④⑤,IP 重建照走。
+    """
+    if not getattr(source, "has_keys", False):
+        return source.rebuild(**kwargs)
+    staged = stage_keys(source)
+    if staged is None:
+        return source.rebuild(**kwargs)
+    try:
+        n = source.rebuild(**kwargs)
+    except BaseException:
+        staged.abort()
+        raise
+    changed, new_sig = _lmdb._raw_sig_mismatch(staged.raw_sig, source._path,
+                                               source._data_files)
+    if changed:
+        staged.abort()
+        logger.warning(
+            "rebuild %s: raw file changed during rebuild — IP epoch already "
+            "committed, keys commit aborted (old key store kept; task retry "
+            "will self-heal): %s %s -> %s",
+            staged.base.name, source._path, staged.raw_sig, new_sig)
+        raise RuntimeError(
+            f"raw file changed during rebuild: {source._path} "
+            f"{staged.raw_sig} -> {new_sig}")
+    staged.commit()
+    return n
