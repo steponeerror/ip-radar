@@ -105,7 +105,10 @@ export function discoveryTools() {
       }
       const r = await executeDiscoveryTool(host, name, api.callId, args);
       const sc = r.structuredContent ?? {};
-      const okSum = name === "web_search" ? `total=${sc.total ?? "?"}` : name === "rss_parse" ? `entries=${sc.entries_n ?? sc.n ?? "?"}` : `bytes=${sc.bytes ?? "?"}`;
+      // #977:web_search 成功信封三家同形,计数键只有 n,total 字段从来不存在
+      // (discovery.mjs outputSchema :504-508 与 :523)——旧代码读 total,线上
+      // 每次搜索都记 ok total=?,改先读 n 兜回 total(未来若出现 total 不丢面)
+      const okSum = name === "web_search" ? `total=${sc.n ?? sc.total ?? "?"}` : name === "rss_parse" ? `entries=${sc.entries_n ?? sc.n ?? "?"}` : `bytes=${sc.bytes ?? "?"}`;
       process.stderr.write(sc.ok === false
         ? `[tool-result] ${name}(${api.callId}) fail code=${sc.code}\n`
         : `[tool-result] ${name}(${api.callId}) ok ${okSum}\n`);

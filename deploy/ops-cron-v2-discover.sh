@@ -27,6 +27,9 @@
 #       OPS_DISCOVER_AUTO_ISSUE(#958 自动开票开关,缺省开;="0" 回清单件+点头清扫,#960 修批 S2);
 #   不设:OPS_SWEEP_DRY_RUN(finding 出口生产语义真开,#184)。
 #
+# 派生文件来源(#977):web-search.json/auth.json 两件由后端物化(启动/配置
+# 保存/拉轮三口),本脚本只读不写(OPS_AUTH 预检 + 指路即消费面)。
+#
 # 退出码透传 v2 信封面(ENVELOPE.md):0=completed;1=failed/refused/parked(月帽拒启
 # budget_monthly 同码,属业务面留给观察面复盘);2=用法错;3=运行期异常;16=库锁冲突
 # 拒跑(#579;锁面自身故障 flock 缺席/锁文件打不开也归 3);18=轮号撞号弃跑(#601:
