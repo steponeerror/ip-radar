@@ -27,15 +27,22 @@ _HEX_RE = re.compile(r"[0-9a-fA-F]+")
 
 _URL_DEFAULT_PORTS = {"http": 80, "https": 443}
 _MAX_URL_LEN = 2048  # 设计稿 A 节:规范键总长 > 2048 的 URL 不收
+# 纯 ASCII 标签的通常规则(已转小写):字母数字连字符、不以连字符开头
+# 结尾、1–63 字符。整条正则一并钉死长度(单字符 1 + 中段 61 + 尾字符 1)。
+_ASCII_LABEL_RE = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
 
 
 def normalize_domain(raw: str) -> Optional[str]:
     """域名规范写法:小写、去一个末尾点、非 ASCII 标签转 xn--。
 
-    校验链:每个标签过 idna.encode(UTS-46,非过渡;IDNA 2008)——它拒绝
-    下划线、首尾连字符、空标签、非法字符;标签 1–63 字节,总长 ≤253,
-    至少两个标签(单标签内网名不收);末尾标签纯数字不收(没有纯数字
-    顶级域,顺带挡住 IP 串)。不收 → None。
+    校验链:纯 ASCII 标签按通常标签规则校验(_ASCII_LABEL_RE,不走
+    idna——IDNA 2008 的「第 3、4 位不许同是连字符」会把
+    en--coinbase-pro-pag.pages.dev 这类钓鱼主机名误拒,浏览器 UTS-46
+    处理不查这条规则;B1 追加修 2026-12-08,tweetfeed 镜像实测 13 个);
+    xn-- 开头的交 idna.encode 校验 punycode 合法性;含非 ASCII 字符的
+    走 idna.encode(UTS-46,非过渡)。标签 1–63 字节,总长 ≤253,至少
+    两个标签(单标签内网名不收);末尾标签纯数字不收(没有纯数字顶级
+    域,顺带挡住 IP 串)。不收 → None。
     """
     if not isinstance(raw, str):
         return None
@@ -53,12 +60,24 @@ def normalize_domain(raw: str) -> Optional[str]:
         return None  # 1.2.3.4 / 256.1.1.1 / example.123——没有纯数字 TLD
     out = []
     for label in labels:
-        try:
-            # ASCII 标签也走同一道校验(idna 的 IDNA 2008 检查;
-            # 已编码的 xn-- 会被当 A-label 校验)
-            enc = idna.encode(label, uts46=True, transitional=False).decode("ascii")
-        except (idna.IDNAError, UnicodeError):
-            return None
+        if label.isascii():
+            if label.startswith("xn--"):
+                # A-label:仍交 idna 校验 punycode 是否合法,非法照旧拒
+                try:
+                    enc = idna.encode(label, uts46=True, transitional=False).decode("ascii")
+                except (idna.IDNAError, UnicodeError):
+                    return None
+            else:
+                # 纯 ASCII 标签只按通常标签规则校验,不过 idna(理由见
+                # docstring:B1 追加修,连字符规则误拒真实主机名)
+                if _ASCII_LABEL_RE.fullmatch(label) is None:
+                    return None
+                enc = label
+        else:
+            try:
+                enc = idna.encode(label, uts46=True, transitional=False).decode("ascii")
+            except (idna.IDNAError, UnicodeError):
+                return None
         if not (1 <= len(enc) <= 63):
             return None
         out.append(enc)
