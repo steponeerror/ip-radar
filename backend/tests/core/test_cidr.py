@@ -1,4 +1,5 @@
 """Tests for CIDR expansion utility."""
+import ipaddress
 import sys
 import os
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
@@ -95,9 +96,10 @@ def test_mixed_input_plan_ip_items_unchanged_and_key_items():
                        "https://phish.example/a#x", "9.9.9.9",
                        "d41d8cd98f00b204e9800998ecf8427e"])
     ip_items = [(k, v) for k, v in e._plan if k != "key"]
-    # IP 计划项与改前逐项相等(设计稿 A.5 字节不变门)
+    # IP 计划项与改前逐项相等(设计稿 A.5 字节不变门;修批 P2-1:
+    # CIDR 项比真网络对象,不再自己比自己)
     assert ip_items == [
-        ("ip", "8.8.8.8"), ("cidr", ip_items[1][1]),
+        ("ip", "8.8.8.8"), ("cidr", ipaddress.IPv4Network("1.2.3.0/30")),
         ("ip", "9.9.9.9")]
     keys = [v for k, v in e._plan if k == "key"]
     assert [k.type for k in keys] == ["domain", "url", "hash"]

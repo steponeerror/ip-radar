@@ -25,7 +25,8 @@ from fastapi.testclient import TestClient
 
 import main
 from conftest import SAME_ORIGIN, KEY_JWT_SECRET
-from ipdb import _apikeys, _auth
+from ipdb import _apikeys, _auth, _cidr
+from ipdb import _stream as stream_mod
 from ipdb._sources._base import CsvSource
 
 
@@ -75,6 +76,7 @@ def key_src(tmp_path):
     src = _KeySrc(tmp_path, {
         "evil.example": [dict(EVIDENCE)],
         "md5:d41d8cd98f00b204e9800998ecf8427e": [dict(EVIDENCE)],
+        "https://phish.example/payload#run": [dict(EVIDENCE)],
     })
     _registry.install_sources(list(_registry.sources()) + [src])
     return src
@@ -128,8 +130,12 @@ def test_key_row_result_shape_and_order(client):
     assert "c2-server" in by_raw[DOMAIN_RAW]["classifications"]
     assert by_raw[URL_RAW]["key"] == "https://phish.example/payload#run"
     assert by_raw[URL_RAW]["key_type"] == "url"
+    # 修批 P2-1:URL 行和哈希行也断言证据(原先只钉域名行,URL/哈希
+    # 返回空也能绿)
+    assert "c2-server" in by_raw[URL_RAW]["classifications"]
     assert by_raw[HASH_RAW]["key"] == "md5:d41d8cd98f00b204e9800998ecf8427e"
     assert by_raw[HASH_RAW]["key_type"] == "hash"
+    assert "c2-server" in by_raw[HASH_RAW]["classifications"]
 
 
 def test_start_total_progress_monotonic_done_recognized(client):
@@ -171,6 +177,120 @@ def test_keys_only_batch_completes(client):
     assert done["invalid_lines"] == 1
     assert done["recognized"] == 3
     assert "error" not in done and "code" not in done
+
+
+class _CountingKeySrc(CsvSource):
+    """记录查键顺序的假源(修批多片用例):query_key 只记不发证据。"""
+
+    name = "countsrc"
+    filename = "countsrc.csv"
+    fields = ("marker",)
+    stale_days = 1
+    reliability = 0.8
+    has_keys = True
+
+    def __init__(self, data_dir):
+        super().__init__(data_dir)
+        self.lookups = []
+
+    def parse_row(self, row):
+        return {"_ip": row[0]}
+
+    def query_key(self, key: str) -> list[dict]:
+        self.lookups.append(key)
+        return []
+
+
+def _drain_agen(agen):
+    async def _run():
+        return [json.loads(e) async for e in agen]
+    return asyncio.run(_run())
+
+
+# ── 修批 P1-1:混合批 IP 行行号逐项 ─────────────────────────────
+
+IDX_MIX_LINES = ["8.8.8.8", DOMAIN_RAW, "1.1.1.1", "1.2.3.0/30",
+                 "https://phish.example/a", "9.9.9.9"]
+
+
+def test_mixed_batch_key_before_ip_rows_idx_complete(client):
+    """修批 P1-1:键行夹在 IP 行中间时,每个 row 事件用输入行号——
+    6 行输入(/30 展开 4 地址)共 9 项,idx 恰为 0 到 8 不重不漏,
+    键行占 1、7;start.total == 9。"""
+    events = _post_stream(client, IDX_MIX_LINES)
+    assert events[0] == {"type": "start", "total": 9}
+    idxs = [e["idx"] for e in events if e["type"] == "row"]
+    assert sorted(idxs) == list(range(9))
+    assert len(set(idxs)) == len(idxs)
+    assert [e["idx"] for e in _key_rows(events)] == [1, 7]
+
+
+def test_key_rows_emit_in_input_order_and_last_progress_full(client):
+    """修批 P2-1:键行按输入顺序发出;done 前最后一条 progress 是
+    done=total。"""
+    events = _post_stream(client, MIXED_LINES)
+    assert [r["idx"] for r in _key_rows(events)] == [2, 3, 4]
+    progs = [e for e in events if e["type"] == "progress"]
+    assert progs[-1] == {"type": "progress", "done": 5, "total": 5}
+    assert events[-1]["type"] == "done"
+
+
+# ── 修批 P1-2/P2-3:P2-4:_finish_key_rows 分片查 + 出错终态(直接调,
+# 不计私名 patch 基线)─────────────────────────────────────────
+
+def test_finish_key_rows_chunked_incremental_order_full_progress(tmp_path):
+    """多片(401 键,缺省片 200 → 3 片):一片算完发一片再查下一片
+    (第一片发完时已查键数恰 200,非整批预查);行事件顺序 = 输入顺序;
+    唯一一条 progress 是 done=total;done 带 recognized=401。"""
+    from ipdb import _registry
+    src = _CountingKeySrc(tmp_path)
+    _registry.install_sources(list(_registry.sources()) + [src])
+    expansion = _cidr.expand_inputs(
+        ["k%d.example" % i for i in range(401)])
+    assert expansion.recognized == 401
+
+    async def _collect():
+        events = []
+        agen = stream_mod._finish_key_rows(expansion, None)
+        for _ in range(200):
+            evt = json.loads(await agen.__anext__())
+            assert evt["type"] == "row"
+            events.append(evt)
+        assert len(src.lookups) == 200   # 第二片还没查
+        async for raw in agen:
+            events.append(json.loads(raw))
+        return events
+
+    events = asyncio.run(_collect())
+    rows = [e for e in events if e["type"] == "row"]
+    assert len(rows) == 401
+    assert [r["idx"] for r in rows] == list(range(401))
+    progs = [e for e in events if e["type"] == "progress"]
+    assert progs == [{"type": "progress", "done": 401, "total": 401}]
+    done = events[-1]
+    assert done["type"] == "done" and done["recognized"] == 401
+
+
+def test_finish_key_rows_error_emits_terminal_done(tmp_path, monkeypatch):
+    """修批 P1-2:键行查找抛异常 → 恰好一条 done,带 recognized、
+    error、code,流不再无终态断掉(直接调 helper;patch 的是公开名
+    lookup_key,不计私名基线)。"""
+    from ipdb import _registry
+
+    def _boom(key, allowed_sources=None):
+        raise RuntimeError("key db exploded")
+
+    monkeypatch.setattr(_registry, "lookup_key", _boom)
+    expansion = _cidr.expand_inputs([DOMAIN_RAW, "k1.example"])
+    assert expansion.recognized == 2
+    events = _drain_agen(stream_mod._finish_key_rows(expansion, None))
+    dones = [e for e in events if e["type"] == "done"]
+    assert len(dones) == 1
+    done = dones[0]
+    assert done["error"] == "key db exploded"
+    assert done["code"] == "internal"
+    assert done["recognized"] == 2
+    assert not [e for e in events if e["type"] == "row"]
 
 
 def _issue(name, sources):

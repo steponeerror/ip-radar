@@ -159,7 +159,9 @@ def test_result_keys_match_stream_row_result(client):
     key_row = next(e for e in events
                    if e["type"] == "row" and "key_type" in e["result"])
     body = _lookup(client, "www.example.com").json()
-    assert set(body["result"]) == set(key_row["result"])
+    # 修批 P2-1:比 list(...) 钉键序(契约「同字形」含顺序,只比集合
+    # 拦不住键序漂移)
+    assert list(body["result"]) == list(key_row["result"])
 
 
 # ── 路由装饰面:鉴权依赖与限流装饰器同老单查 ─────────────────────
@@ -184,3 +186,26 @@ def test_route_auth_deps_and_ratelimit_decorators():
             n += 1
         return n
     assert _chain(new.endpoint) == _chain(old.endpoint) == 2
+
+
+# ── 限流行为(P2-2):装饰器层数拦不住换桶/摘装饰器,行为钉死 ──
+
+@pytest.fixture()
+def rl_on(rate_limit_off):
+    """重开限流 + 清存储(照 tests/auth/test_ratelimit.py 同名夹具;
+    依赖 conftest autouse off-fixture 保证先跑)。"""
+    from ipdb import _ratelimit
+    _ratelimit.limiter.reset()
+    _ratelimit.limiter.enabled = True
+    yield
+    _ratelimit.limiter.enabled = False
+
+
+def test_anon_lookup_rate_limited_from_31st(client, rl_on):
+    """匿名单键查询桶 30/min:连打 30 次 200,第 31 次 429
+    (LOOKUP_GET 按远程地址固定窗,无 sleep;换桶或摘 anon_lookup_limit
+    本用例即红——test_route_auth_deps_and_ratelimit_decorators 只钉层数)。"""
+    for i in range(30):
+        r = _lookup(client, "8.8.8.8")
+        assert r.status_code == 200, f"volley {i}"
+    assert _lookup(client, "8.8.8.8").status_code == 429
