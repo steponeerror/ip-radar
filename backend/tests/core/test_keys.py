@@ -27,6 +27,13 @@ def test_domain_accept_table():
         ("xn--0zwm56d.com", "xn--0zwm56d.com"),      # 已编码 A-label 输入
         ("XN--0ZWM56D.COM", "xn--0zwm56d.com"),      # 大小写 A-label
         ("b.中文.example.com", "b.xn--fiq228c.example.com"),  # 非 ASCII 标签 IDNA
+        # B1 追加修(2026-12-08):第 3、4 位同是连字符的纯 ASCII 标签,
+        # 不再因 IDNA 2008 连字符规则误拒(浏览器 UTS-46 照常访问)
+        ("en--coinbase-pro-pag.pages.dev", "en--coinbase-pro-pag.pages.dev"),
+        ("a--b.example.com", "a--b.example.com"),
+        ("EN--COINBASE-PRO-PAG.PAGES.DEV.", "en--coinbase-pro-pag.pages.dev"),
+        ("xn--fiqs8s.cn", "xn--fiqs8s.cn"),           # 合法 punycode TLD 照旧收
+        ("bücher.example", "xn--bcher-kva.example"),  # 非 ASCII 照旧走 idna
     ]
     for raw, want in cases:
         assert normalize_domain(raw) == want, (raw, want, normalize_domain(raw))
@@ -48,6 +55,12 @@ def test_domain_reject_table():
         "a..com",                  # 空标签
         None,
         "exa mple.com",            # 内部空白
+        # B1 追加修:ASCII 分支下仍拒的形状
+        "-bad.example.com",        # 标签首连字符
+        "bad-.example.com",        # 标签尾连字符(已有 abc-.com 同型,重复钉)
+        "xn--0000.example",        # 非法 punycode 仍拒(xn-- 仍交 idna;任务书原写
+                                   # xn--zzz,实测解码为合法字'箥',改前也收,换真非法样)
+        "xn--.example.com",        # xn-- 无负载
     ]
     for raw in cases:
         assert normalize_domain(raw) is None, (raw, normalize_domain(raw))
