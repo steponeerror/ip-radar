@@ -901,7 +901,7 @@ def test_spawn_env_allowlist_excludes_secrets(
 def test_spawn_env_exactly_contract_face(
         rounds, ops_env, fake_agent, monkeypatch):
     """C4(#196):子进程 env 键集恰为白名单面(前缀 OPS_/PI_ + 精确名集),
-    契约外一概不透传;契约员 GH_TOKEN 保留(gh CLI 自读);正向透传:
+    契约外一概不透传;契约员 GH_TOKEN 保留(gh CLI 自读;web_read 的 GitHub 直读也读);正向透传:
     IP_RADAR_SAME_START_AUDIT 设 1 时原值过桥(#559 票 B 裁甲)。"""
     monkeypatch.setenv("GH_TOKEN", "gh-contract-token-1")
     monkeypatch.setenv("IP_RADAR_SAME_START_AUDIT", "1")
