@@ -127,14 +127,7 @@ curl -s http://127.0.0.1:8000/api/db-status     # 记录数与状态
 
 自托管实例先在管理台「设置」里填上模型凭据，再到「运营」页手动跑；要定时跑，照 [`deploy/ops-cron.md`](deploy/ops-cron.md) 配 cron。
 
-```mermaid
-flowchart LR
-    A["73 个源<br/>按节拍自动更新"] --> B["健康轮 · 每 8 小时<br/>给所有源体检"]
-    B --> C["你裁<br/>停用 / 继续观察 / 开工单"]
-    D["发现轮 · 每天<br/>找新源候选"] --> C
-    C --> E["加 → 评 → 调<br/>新源接入、坏源停用"]
-    E --> A
-```
+![运营闭环：① 源按节拍更新 → ② 健康轮每 8 小时 → ③ 发现轮每天 → ④ 你裁 → ⑤ 加、评、调，再回到 ①；每一轮都有报告和花费记录，月预算缺省 ¥30、发现轮另 ¥20，到顶就停](assets/diagrams/ops-loop.zh-CN.svg)
 
 ## 数据源
 
@@ -148,15 +141,7 @@ flowchart LR
 
 一句话：公开源自动下载 → 逐源解析分类入库（LMDB）→ 查询时多源加权融合 → FastAPI + React 界面。
 
-```mermaid
-flowchart TD
-    A["Public sources<br/>(keyless auto + 7 keyed)"] --> B["Cold-start download /<br/>30-min scan · per-source 12h staggered refresh slots"]
-    B --> C["Per-source parsers<br/>(classification pipeline)"]
-    C --> D["LMDB store<br/>(named volume · mmap)"]
-    D --> E["Fusion at query time<br/>(log-odds · corroboration · decay)"]
-    E --> F["FastAPI"]
-    F --> G["React UI"]
-```
+![数据管线，三行：采集（公开情报源 73 个 → 按节拍下载 → 逐源解析）、筛选与入库（载入期过滤 → LMDB 存储 → 转载去重）、融合与结论（按时间衰减 → log-odds 融合 → 一句话结论与置信度，交 FastAPI 和 React 界面）](assets/diagrams/pipeline.zh-CN.svg)
 
 存储、融合、查询，全在你本地——你的查询不发给任何第三方。
 

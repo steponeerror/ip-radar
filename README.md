@@ -125,14 +125,7 @@ The data doesn't sit still after install. The project ships an automated loop th
 
 On a self-hosted instance, enter model credentials under the admin console's "Settings" first, then trigger rounds by hand from the "Ops" page; to run them on a schedule, set up cron as described in [`deploy/ops-cron.md`](deploy/ops-cron.md).
 
-```mermaid
-flowchart LR
-    A["73 sources<br/>refresh on schedule"] --> B["Health round · every 8h<br/>check every source"]
-    B --> C["You decide<br/>disable / keep watching / ticket"]
-    D["Discovery round · daily<br/>hunt new candidates"] --> C
-    C --> E["Add → evaluate → tune<br/>new sources in, bad ones off"]
-    E --> A
-```
+![Ops loop: ① sources refresh on schedule → ② health round every 8h → ③ discovery round daily → ④ you decide → ⑤ add, evaluate, tune → back to ①; every round reports what it did and spent, and spending is capped](assets/diagrams/ops-loop.svg)
 
 ## Data sources
 
@@ -146,15 +139,7 @@ The complete list, with acknowledgements, is in the manual's [appendix](MANUAL.m
 
 In one line: public sources download automatically → per-source parsers classify and load them into LMDB → queries fuse many sources with weights → FastAPI + React UI.
 
-```mermaid
-flowchart TD
-    A["Public sources<br/>(keyless auto + 7 keyed)"] --> B["Cold-start download /<br/>30-min scan · per-source 12h staggered refresh slots"]
-    B --> C["Per-source parsers<br/>(classification pipeline)"]
-    C --> D["LMDB store<br/>(named volume · mmap)"]
-    D --> E["Fusion at query time<br/>(log-odds · corroboration · decay)"]
-    E --> F["FastAPI"]
-    F --> G["React UI"]
-```
+![Data pipeline in three rows — ingest: 73 public sources → download on schedule → per-source parsers; filter & store: load-time filter → LMDB store → lineage dedup; fuse & answer: time decay → log-odds fusion → verdict with confidence, served by FastAPI and the React UI](assets/diagrams/pipeline.svg)
 
 Stored, fused, and queried on your own machine — your lookups never leave it.
 
