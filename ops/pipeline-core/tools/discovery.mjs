@@ -27,6 +27,58 @@ const nodeRequire = createRequire(import.meta.url); // ESM 下解析包内文件
 // JINA_API_KEY,充值/配置后自然入链)。degoog 公共实例不入链:`site:` 类查询被限流时
 // 回空结果当成功 → 假零(宁少算)。2026-10-24 旧裁「零配置 Exa 需运行时拉起外部
 // 进程,不入链」的前提在 0.44.0 已不成立(2026-12-08 服务器出口实测裁定)。
+
+// ── web_read GitHub 直读通道(2026-12-08 实测裁定):r.jina.ai 匿名读 github.com
+// 回 403 AbuseAlleviationError(匿名域封禁),而 api.github.com(匿名 60 次/小时,
+// 带 GH_TOKEN 更宽)与 raw.githubusercontent.com 本就能直读——仓库根/blob/tree 三类
+// 页直读,不再绕 Jina。纯函数核:githubDirectTarget 判可直读性 + 派生 fetch 参数;
+// renderGitHubDir 渲染 contents API 应答(离线单测面)。其余 github.com 页(组织页/
+// issues/pulls/releases…)照旧走 r.jina.ai。域名面收紧:hostname 必须恰好等于
+// github.com——子域(gist.github.com/raw.githubusercontent.com 等)、端口、用户名
+// 密码一律不直读;`https://github.com@evil.com/o/r` 的 hostname 是 evil.com
+// (new URL 解析语义)自然落 null,不是特判。
+export function githubDirectTarget(url) {
+  let u;
+  try { u = new URL(String(url ?? "")); } catch { return null; }
+  if (u.protocol !== "https:" || u.username || u.password || u.port || u.hostname !== "github.com") return null;
+  const parts = u.pathname.split("/").filter(Boolean); // 尾斜杠吃掉:/o/r/ 与 /o/r 同形
+  if (parts.length === 2) {
+    const o = parts[0], r = parts[1];
+    return { kind: "readme", fetchUrl: `https://api.github.com/repos/${o}/${r}/readme`, accept: "application/vnd.github.raw+json", title: `${o}/${r} README` };
+  } // 裸 github.com 首页(parts 空)无 <o>/<r> 可派生 readme 拉取面,落 null 照旧走 Jina
+  if (parts[2] === "blob" && parts.length >= 5) {
+    const o = parts[0], r = parts[1], ref = parts[3], fp = parts.slice(4).join("/");
+    return { kind: "file", fetchUrl: `https://raw.githubusercontent.com/${o}/${r}/${ref}/${fp}`, accept: "text/plain", title: `${o}/${r}/${fp}` };
+  }
+  if (parts[2] === "tree" && parts.length >= 4) {
+    const o = parts[0], r = parts[1], ref = parts[3], dp = parts.slice(4).join("/");
+    return {
+      kind: "dir",
+      fetchUrl: `https://api.github.com/repos/${o}/${r}/contents${dp ? "/" + dp : ""}?ref=${ref}`,
+      accept: "application/vnd.github+json",
+      title: dp ? `${o}/${r}/${dp} @${ref}` : `${o}/${r} @${ref}`,
+    };
+  }
+  return null;
+}
+
+// contents API 应答渲染(纯函数):数组 = 目录列表,逐行 `- <name>(<type>,<size> B,
+// <html_url>)`;单文件对象 = 取 content 解 base64 当正文(>1MB 时 GitHub content 为
+// null,无正文可解 = io_error 不伪装空读数);其余形状同 io_error(宁报异常不猜)。
+export function renderGitHubDir(jsonText) {
+  let obj;
+  try { obj = JSON.parse(String(jsonText ?? "")); } catch {
+    throw Object.assign(new Error("GitHub contents API 应答非 JSON"), { code: "io_error" });
+  }
+  if (Array.isArray(obj)) {
+    return obj.map((e) => `- ${e?.name}(${e?.type},${e?.size ?? 0} B,${e?.html_url})`).join("\n");
+  }
+  if (obj && typeof obj === "object" && typeof obj.content === "string") {
+    return Buffer.from(obj.content, "base64").toString("utf8");
+  }
+  throw Object.assign(new Error("GitHub contents API 应答形状不识(非数组且无 content)"), { code: "io_error" });
+}
+
 export function normalizeJinaRead(rawText, { maxChars = 4000 } = {}) {
   // Jina r 缺省文本面:元数据前缀行(Title:/URL Source:/Markdown Content:,空行分隔);
   // 无前缀(上游形变)则 title=null、整文为正文(宁少算不猜)。
@@ -242,7 +294,7 @@ export const discoveryMethods = {
     return {
       name: "web_read",
       label: "网页正文读",
-      description: "只读。GET r.jina.ai/<url> 取 markdown 正文(awesome 列表/厂商页取证)。恒无鉴权头(实测 2026-10-24:裸调用可用,带欠费 key 反 402);目标 url 先过 SSRF 私网面,逐跳防护同 fetch_url;正文截断头 max_chars(≤8000 缺省 4000);20s;每轮≤8 次。",
+      description: "只读。GitHub 仓库/文件/目录页直读 GitHub API 与 raw.githubusercontent.com(有 GH_TOKEN 则带上),其余 URL 走 r.jina.ai/<url> 取 markdown 正文(恒无鉴权头);目标站报错算读失败;目标 url 先过 SSRF 私网面,逐跳防护同 fetch_url;正文截断头 max_chars(≤8000 缺省 4000);20s;每轮≤8 次。",
       annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
       parameters: Type.Object({
         url: Type.String({ pattern: "^https?://", maxLength: 500 }),
@@ -256,7 +308,36 @@ export const discoveryMethods = {
       }),
       execute: async (callId, p) => {
         try {
-          await guardHop(p.url); // 目标 url 先过 checkPrivateIp 面(SSRF 同 fetch_url 规;Jina 中继不当内网探针)
+          await guardHop(p.url); // 目标 url 先过 checkPrivateIp 面(SSRF 同 fetch_url 规;中继不当内网探针)
+          // GitHub 直读通道(2026-12-08;选型注见 githubDirectTarget):token 调用时读
+          // env 两键(同 enqueue-issues 的 GH_TOKEN ?? GITHUB_TOKEN 读法;容器 env 继承
+          // + _ops_rounds._round_env tool_keys.github 注入两条链都到得了)。红线:token
+          // 只发往 api.github.com 这个固定域名(raw.githubusercontent.com 也不带——公开
+          // 内容不需要),永不进 structuredContent、trace、结果单。
+          const gh = githubDirectTarget(p.url);
+          if (gh) {
+            const token = String(process.env.GH_TOKEN ?? process.env.GITHUB_TOKEN ?? "").trim();
+            const channel = gh.kind === "file" ? "raw.githubusercontent.com" : "api.github.com";
+            const res = await safeFetch(gh.fetchUrl, {
+              method: "GET",
+              headers: { accept: gh.accept, ...(token ? { authorization: `Bearer ${token}` } : {}) },
+              maxBytes: B.fetchBytes, timeoutMs: B.webReadTimeoutMs,
+              allowStatus: true, // ≥400 走 classifyWebStatus 四码(401/403=channel_auth,404=http_error,同 Jina 面口径)
+            });
+            const raw = res.body.toString("utf8");
+            if (res.status >= 400) {
+              const cls = classifyWebStatus(res.status, raw, "web_read");
+              return this.finish(callId, "web_read",
+                { ok: false, code: cls.code, reason: cls.reason, url: p.url, trace: { channel, status: res.status } },
+                `web_read 失败信封:${cls.code}: ${cls.reason}`);
+            }
+            const body = gh.kind === "dir" ? renderGitHubDir(raw) : raw; // renderGitHubDir 形坏掷 io_error → catch 兑信封
+            const maxChars = p.max_chars ?? 4000;
+            const content = body.slice(0, maxChars);
+            const st = { ok: true, url: p.url, title: gh.title, content, chars_n: content.length, truncated: body.length > content.length, trace: { channel, status: res.status } };
+            return this.finish(callId, "web_read", st,
+              `读 ${p.url} → ${res.status};title=${gh.title};chars=${st.chars_n}${st.truncated ? "(截断)" : ""}\n${content}`);
+          }
           const res = await safeFetch(`https://r.jina.ai/${p.url}`, {
             method: "GET", maxBytes: B.fetchBytes, timeoutMs: B.webReadTimeoutMs,
             allowStatus: true, // ≥400 状态码走 classifyWebStatus 四码(Jina r 429/403→quota/channel_auth 文案自然衔接)
