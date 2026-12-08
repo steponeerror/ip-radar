@@ -7,8 +7,10 @@ v2 认证迁移(票 #159,2026-10-23)by
 active only;Auth-Key 在 URL 路径段,由 env `ABUSECH_AUTH_KEY` 注入,
 keyed URL 只在 download() 内拼)。Columns (after a ``#``
 comment block): ``id, dateadded, url, url_status, last_online, threat, tags,
-urlhaus_link, reporter``. Rows whose ``url`` host is a **domain** are dropped
-(this is an IP tool — only IP-literal hosts are kept, ~45% of rows). The
+urlhaus_link, reporter``. B2b(#982)每行两个去向:``url`` 主机是 **IP 字面量**
+的行(~45%)经 ``harvest()`` 进 IP 库;**每条**数据行经 ``harvest_keys()``
+进键库(可归一化的 URL 产 URL 键;域名主机行在 URL 键被收下时另产一条
+由主机派生的域名键,P2-1 评审裁)。The
 ``threat`` column is the upstream's explicit classification field and takes
 priority over ``tags`` mapping; unmappable threat values (e.g., malware_download)
 fall back to ``tags`` for classification. The ``tags`` column is a
@@ -122,8 +124,10 @@ class URLhausSource(Source):
     verdict = "malicious"
     stale_days = 1
     reliability = 0.55            # abuse.ch — curated/confirmed malware URLs
-    # B2b(#982,#678 切法一):每行产 URL 键;域名主机行额外产一条域名键
-    # (同一份证据,两个键);IP 行路径(harvest)零变化。
+    # B2b(#982,#678 切法一):每行产 URL 键;域名主机行在 URL 键被收下时
+    # 另产一条域名键(同一份证据,两个键;P2-1 评审裁:URL 被拒说明解析器
+    # 和浏览器看法不一,拆出的主机不可信,宁少算);IP 行路径(harvest)
+    # 零变化。
     has_keys = True
     authoritative_for = ()
     infra_noise_filter = False         # 显式关:存量源行为不变(#531;基类默认已翻 True)
@@ -165,7 +169,8 @@ class URLhausSource(Source):
 
     def harvest(self):
         """Yield (ip, Evidence) per IP-host row. Domain-host rows are dropped
-        (noise for an IP tool). The ``threat`` column takes priority over ``tags``
+        here — their evidence reaches the key DB via ``harvest_keys`` (B2b
+        #982). The ``threat`` column takes priority over ``tags``
         for classification; unmappable threat values fall back to ``tags``.
         Native tags are extracted from ``tags``, filtered for arch noise,
         exclude the matched malware family, and stored in the ``tags`` slot.
@@ -194,8 +199,9 @@ class URLhausSource(Source):
     def _evidence(self, row: list[str], unknown: Counter) -> Evidence:
         """一行 → Evidence(B2b #982 从 harvest() 循环体提取;IP 行与键行
         共用同一段列映射,不许抄第二份)。classification 计数进调用方传入
-        的 ``unknown``(IP 遍发摘要,键遍只计数不发——同一批标签不重复刷
-        告警)。
+        的 ``unknown``:调用方末尾各自发摘要(P1-2 评审改口——两遍看的行
+        并不全相交,IP 遍看不到域名主机行;urlhaus 键遍对 IP 主机行传
+        丢弃计数器、只对域名主机行传真计数器,label 带 -keys 后缀)。
         """
         threat = row[5].strip().strip('"')
         tags_raw = row[6].strip().strip('"')
@@ -231,43 +237,55 @@ class URLhausSource(Source):
         )
 
     def harvest_keys(self):
-        """B2b(#982):每条数据行产 URL 键;主机是域名(IP 字面量之外)且
-        域名可归一化 → 再产一条域名键(同一份证据,两个键;设计稿 A 节表)。
-        不发 unmapped_summary:IP 遍已对同一批标签报过摘要,重复刷一行告警
-        是双算。行守卫与 harvest() 同款(# 注释块 + len<9)。跑完发一条聚合
-        INFO(行数 / 接受行 / 拒绝行 / 前三名原因)。
+        """B2b(#982):每条数据行产 URL 键;P2-1 评审后语义——域名主机行的
+        域名键**只在 URL 键被收下时派生**(URL 被拒说明解析器和浏览器对
+        它看法不一,拆出来的主机不可信,宁少算,2026-12-08 主会话裁);
+        URL 键和域名键共用同一份 _evidence(每行只建一次)。短行(len<9)
+        计 short-row 拒绝、进日志(不再静默跳过)。键库 .count 数的是键
+        行数:一行产两个键(URL+域名)时算 2,accepted_rows 才是数据行
+        口径。行守卫与 harvest() 同款(# 注释块 + len<9)。跑完发一条聚合
+        INFO(行数 / 接受行 / 拒绝行 / 前三名原因);域名主机行的未映射
+        标签经 label="urlhaus-keys" 发摘要(P1-2 评审:IP 遍在建证据前就
+        跳过这些行,~53% 从未见其标签)。已知限制(评审 P2-5):键库不代
+        戳代码版本;新拒绝原因只打 INFO。
         """
-        unknown: Counter = Counter()          # 只计数,不发摘要
+        unknown: Counter = Counter()          # 只收域名主机行(P1-2),末尾发摘要
+        unknown_ip: Counter = Counter()       # IP 主机行:IP 遍已报,丢弃
         reasons: Counter[str] = Counter()
         rows = accepted_rows = 0
         with open(self._path, "r", encoding="utf-8") as f:
             for row in csv.reader(f):
                 if not row or row[0].startswith("#"):
                     continue
+                rows += 1                  # 短行也算数据行,拒绝数才对得上
                 if len(row) < 9:
+                    reasons["short-row"] += 1
                     continue
-                rows += 1
-                produced = 0
                 url = row[2].strip().strip('"')
+                host_ip = _host_ip(url)
                 url_key = normalize_url(url)
-                if url_key is not None:
-                    produced += 1
-                    yield url_key, self._evidence(row, unknown)
-                elif url:
-                    reasons["url-rejected"] += 1
-                if _host_ip(url) is None:
+                if url_key is None:
+                    if url:
+                        reasons["url-rejected"] += 1
+                    # 域名键只在 URL 键被收下时派生(见 docstring):
+                    # URL 被拒的行不产任何键。
+                    continue
+                ev = self._evidence(
+                    row, unknown if host_ip is None else unknown_ip)
+                yield url_key, ev
+                accepted_rows += 1
+                if host_ip is None:
                     try:
-                        host = urlparse(url).hostname if url else None
+                        host = urlparse(url).hostname
                     except ValueError:
                         host = None
                     domain_key = normalize_domain(host) if host else None
                     if domain_key is not None:
-                        produced += 1
-                        yield domain_key, self._evidence(row, unknown)
+                        yield domain_key, ev      # 同一份证据,第二个键
                     else:
                         reasons["domain-rejected"] += 1
-                if produced:
-                    accepted_rows += 1
+        unmapped_summary(unknown, logger=logger, label="urlhaus-keys",
+                         hits="tag", item="tag")
         logger.info(
             "urlhaus keys harvest: rows=%d accepted_rows=%d rejected_rows=%d "
             "top=%s", rows, accepted_rows, rows - accepted_rows,

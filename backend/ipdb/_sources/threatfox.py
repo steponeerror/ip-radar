@@ -77,6 +77,13 @@ class ThreatFoxSource(Source):
     # 经 _strkeys 键库存证;IP 行路径(harvest / parse_row)零变化。
     has_keys = True
 
+    # 键遍类型表(评审 P2-5:类属性,与 tweetfeed._HASH_TYPES 同款写法,
+    # 不落函数局部)。_DOMAIN_NORMS:ioc_type → 归一函数;_HASH_ALGOS:
+    # ioc_type → 声明算法前缀(声明与值长度不符即拒,宁少算)。
+    _DOMAIN_NORMS = {"domain": normalize_domain, "url": normalize_url}
+    _HASH_ALGOS = {"md5_hash": "md5", "sha1_hash": "sha1",
+                   "sha256_hash": "sha256"}
+
     def _keyed_url(self, auth_key: str) -> str:
         # url attr 是无 key 占位(…/exports/full.csv.zip);v2 端点把 Auth-Key
         # 作为路径段插在文件名前(票 #159 实测)。keyed URL 只在此拼,不入
@@ -144,17 +151,25 @@ class ThreatFoxSource(Source):
                 parsed = self.parse_row(row)
                 if parsed is None:
                     continue
-                yield parsed["_ip"], Evidence(
-                    classification_type=parsed["classification_type"],
-                    verdict=parsed["verdict"],
-                    malware_name=parsed["malware_name"],
-                    confidence=parsed["confidence"],
-                    first_seen=parsed["first_seen"],
-                    last_seen=parsed.get("last_seen"),
-                    native_categories=parsed.get("native_categories", []),
-                    tags=parsed.get("tags", []),
-                    extra=parsed["extra"],
-                )
+                yield parsed["_ip"], self._evidence(parsed)
+
+    def _evidence(self, parsed: dict) -> Evidence:
+        """parsed dict → Evidence(评审 P2-5:harvest / harvest_keys 两处
+        Evidence(...) 抄本提成一件)。与 urlhaus / tweetfeed 的 _evidence
+        名同实异是本源形状使然:它们直接吃 CSV 行,本源先经 parse_row /
+        _fields 出 dict——parse_row 的返回契约(列映射测试面)就是 dict,
+        拼装再从 dict 走一步。"""
+        return Evidence(
+            classification_type=parsed["classification_type"],
+            verdict=parsed["verdict"],
+            malware_name=parsed["malware_name"],
+            confidence=parsed["confidence"],
+            first_seen=parsed["first_seen"],
+            last_seen=parsed.get("last_seen"),
+            native_categories=parsed.get("native_categories", []),
+            tags=parsed.get("tags", []),
+            extra=parsed["extra"],
+        )
 
     # ── legacy helper (column-mapping tests depend on this shape) ──
     def parse_row(self, row: list[str]) -> dict | None:
@@ -163,9 +178,11 @@ class ThreatFoxSource(Source):
         if _clean(row[3]) != "ip:port":   # ioc_type
             return None
         # B2b(#982):公共字段走 _fields 单源点(IP 行与键行共用,不许抄
-        # 第二份)。extra 的键插入顺序保持改前原样(port, malware_printable,
-        # threatfox_ioc)——IP 库值是 orjson.dumps(插入序),字节不变证明
-        # (任务书 §5)靠它。
+        # 第二份)。字节纪律只涉 extra 的键插入序(保持改前原样 port,
+        # malware_printable, threatfox_ioc):库值 = Evidence.to_dict →
+        # orjson.dumps 按插入序落盘,顶层键序由 _evidence.py 的字段定义
+        # 固定,本方法摆的只有 extra(评审 P2-5:注释只说这一份)——字节
+        # 不变证明(任务书 §5)靠它。
         ioc_value = _clean(row[2])
         out = {"_ip": ioc_value.split(":")[0].strip(), **self._fields(row)}
         parts = ioc_value.split(":")
@@ -223,10 +240,11 @@ class ThreatFoxSource(Source):
         hash 按长度定算法。读法与 harvest() 同款(skip_lines +
         skipinitialspace,#571 注释同因)。跑完发一条聚合 INFO(行数 /
         接受 / 拒绝 / 前三名原因)。
+
+        已知限制(评审 P2-5):键库不代戳代码版本(证据值无代码 commit
+        代戳,谱系靠 LMDB epoch);新拒绝原因只打本模块 INFO 聚合行,
+        无独立指标面。
         """
-        domain_norms = {"domain": normalize_domain, "url": normalize_url}
-        declared_hash = {"md5_hash": "md5", "sha1_hash": "sha1",
-                         "sha256_hash": "sha256"}
         reasons: Counter[str] = Counter()
         rows = accepted = 0
         with open(self._path, "r", encoding="utf-8") as f:
@@ -239,13 +257,13 @@ class ThreatFoxSource(Source):
                     continue
                 ioc_type = _clean(row[3])
                 value = _clean(row[2])
-                if ioc_type in domain_norms:
-                    canonical = domain_norms[ioc_type](value)
-                elif ioc_type in declared_hash:
+                if ioc_type in self._DOMAIN_NORMS:
+                    canonical = self._DOMAIN_NORMS[ioc_type](value)
+                elif ioc_type in self._HASH_ALGOS:
                     canonical = normalize_hash(value)
                     # 声明与长度对不上 = 算法前缀不符 → 跳过(宁少算)
                     if canonical is not None and not canonical.startswith(
-                            f"{declared_hash[ioc_type]}:"):
+                            f"{self._HASH_ALGOS[ioc_type]}:"):
                         reasons["hash-algo-mismatch"] += 1
                         continue
                 elif ioc_type == "hash":      # 上游将来若出现:按长度定算法
@@ -257,18 +275,7 @@ class ThreatFoxSource(Source):
                     reasons[f"{ioc_type}-rejected"] += 1
                     continue
                 accepted += 1
-                parsed = self._fields(row)
-                yield canonical, Evidence(
-                    classification_type=parsed["classification_type"],
-                    verdict=parsed["verdict"],
-                    malware_name=parsed["malware_name"],
-                    confidence=parsed["confidence"],
-                    first_seen=parsed["first_seen"],
-                    last_seen=parsed.get("last_seen"),
-                    native_categories=parsed.get("native_categories", []),
-                    tags=parsed.get("tags", []),
-                    extra=parsed["extra"],
-                )
+                yield canonical, self._evidence(self._fields(row))
         logger.info(
             "threatfox keys harvest: rows=%d accepted=%d rejected=%d top=%s",
             rows, accepted, sum(reasons.values()),

@@ -4,7 +4,9 @@
 证据字段、Registry.lookup_key 聚合;三个源的 harvest() 仍不产任何非 IP
 行(IP 路径字节不变由独立对拍脚本证,本文件钉行为面)。
 """
+import csv
 import ipaddress
+import logging
 from pathlib import Path
 
 import pytest
@@ -20,7 +22,10 @@ from ipdb._strkeys import rebuild_with_keys
 
 _TF_HEADER = "\n".join(f"# header line {i}" for i in range(9)) + "\n"
 _THREATFOX = _TF_HEADER + (
-    # 15 列:first_seen,ioc_id,ioc_value,ioc_type,threat_type,fk_malware,
+    # 行 1–2 为 15 列(列齐);行 3 起为 13 列——占位 c10/c11/c13/c14 落在
+    # last_seen(8)/confidence(9)/c11(11)/tags(12)槽:confidence 槽非
+    # 整数 → 退 50(P2-6 评审:注释列数如实,不装列齐)
+    # 列序:first_seen,ioc_id,ioc_value,ioc_type,threat_type,fk_malware,
     #        malware_alias,malware_printable,last_seen,confidence,c10,c11,tags,c13,c14
     "2026-12-01 00:00:00,uuid-1,203.0.113.9:443,ip:port,botnet_cc,win.vidar,,"
     "Evil Vidar,2026-12-02 00:00:00,80,c10,c11,tag1,c13,c14\n"
@@ -67,10 +72,10 @@ _URLHAUS = (
 _COUNT_CASES = [
     (ThreatFoxSource, "threatfox.csv", _THREATFOX, 1, 4),   # domain+url+hash+md5_hash
     (TweetFeedSource, "tweetfeed.csv", _TWEETFEED, 1, 3),   # domain+url+md5
-    (URLhausSource, "urlhaus.csv", _URLHAUS, 1, 4),         # 2×url + 2×domain
-    #                                                     (ftp 行主机也产域名键:
-    #                                                      任务书域名键条件独立于
-    #                                                      URL 键是否被收)
+    (URLhausSource, "urlhaus.csv", _URLHAUS, 1, 3),         # 2×url + 1×domain
+    #        (P2-1 评审:域名键只在 URL 键被收下时派生——行 101 收 URL+域
+    #         名;行 102 ftp 的 URL 被拒,不再派生域名键;行 103 的 URL 因
+    #         主机下划线被拒,不产任何键)
 ]
 
 
@@ -114,13 +119,13 @@ def test_rebuild_with_keys_counts(tmp_path, cls, filename, fixture, ip_n, key_n)
          {"classification_type": "phishing", "verdict": "malicious",
           "extra": {"reporter": "rep2", "url_status": "online",
                     "urlhaus_link": "http://urlhaus.example/101"}}, 1),
-        # 域名主机行:URL 键与域名键共享同一份证据;该域名同时收 ftp 行
-        # 的主机(两行证据,键遍写入序 = 文件序)
+        # 域名主机行:URL 键与域名键共享同一份证据(P2-1:每行只建一次
+        # _evidence);ftp 行(102)的 URL 被拒,不再派生域名键 → 只 1 条
         (URLhausSource, "urlhaus.csv", _URLHAUS, "evil.example.com",
          {"classification_type": "phishing",
           "extra": {"reporter": "rep2", "url_status": "online",
                     "urlhaus_link": "http://urlhaus.example/101"}},
-         2),
+         1),
         (URLhausSource, "urlhaus.csv", _URLHAUS, "http://203.0.113.9/x.exe",
          {"classification_type": "infected-system"}, 1),
     ],
@@ -161,3 +166,160 @@ def test_harvest_still_ip_only(tmp_path, cls, filename, fixture, ip_n, _k):
     assert len(ips) == ip_n
     for ip in ips:
         ipaddress.ip_address(ip)      # 非 IP 形串在此抛 ValueError
+
+
+# ── 修批(评审 P1-1 / P1-2 / P2-1 / P2-3)────────────────────────
+
+
+def _first_data_row(fixture: str, skip: int):
+    """夹具跳过 skip 行后的第一数据行(钉 parse_row 键序用)。"""
+    return next(csv.reader(fixture.splitlines()[skip:]))
+
+
+def test_ip_row_evidence_pinned_threatfox(tmp_path):
+    """P1-1 评审:IP 行证据逐字段钉死(含 first_seen / last_seen / extra
+    全部键)——取错列当场红。夹具首数据行各列值互异,列右移必变串。"""
+    src, _, _ = _build(tmp_path, ThreatFoxSource, "threatfox.csv", _THREATFOX)
+    ev = next(src.harvest())[1].to_dict()
+    assert ev == {
+        "classification_type": "c2-server",      # botnet_cc(col 4)
+        "verdict": "malicious",
+        "malware_name": "win.vidar",             # col 5
+        "confidence": 80,                        # col 9
+        "first_seen": "2026-12-01 00:00:00",     # col 0
+        "last_seen": "2026-12-02 00:00:00",      # col 8
+        "native_categories": ["botnet_cc"],      # col 4 原值
+        "tags": ["tag1"],                        # col 12
+        "extra": {"port": "443",                 # col 2 的端口段
+                  "malware_printable": "Evil Vidar",   # col 7
+                  "threatfox_ioc": "uuid-1"},    # col 1
+    }
+
+
+def test_parse_row_extra_key_order_pinned_threatfox(tmp_path):
+    """P1-1 评审:extra 键插入序钉死(port, malware_printable,
+    threatfox_ioc)——IP 库值 orjson 按插入序落盘,字节不变证明依赖它。"""
+    src = ThreatFoxSource(data_dir=tmp_path)
+    parsed = src.parse_row(_first_data_row(_THREATFOX, 9))
+    assert parsed is not None
+    assert list(parsed["extra"]) == ["port", "malware_printable",
+                                     "threatfox_ioc"]
+
+
+def test_ip_row_evidence_pinned_tweetfeed(tmp_path):
+    """P1-1 评审(tweetfeed):IP 行证据逐字段钉死。tweetfeed 无 last_seen
+    列,Evidence 里本就不存在该槽——钉的是完整 to_dict(缺键也是契约)。"""
+    src, _, _ = _build(tmp_path, TweetFeedSource, "tweetfeed.csv", _TWEETFEED)
+    ev = next(src.harvest())[1].to_dict()
+    assert ev == {
+        "classification_type": "phishing",
+        "verdict": "malicious",
+        "first_seen": "2025-07-31T00:00:11",     # col 0(空格→T)
+        "tags": ["#phishing"],                   # col 4
+        "extra": {"reporter": "a",               # col 1
+                  "tweet_url": "https://x.com/1"},     # col 5
+    }
+
+
+def test_ip_row_evidence_pinned_urlhaus(tmp_path):
+    """P1-1 评审(urlhaus):IP 行证据逐字段钉死(含 first_seen / last_seen
+    / extra 全部键)。"""
+    src, _, _ = _build(tmp_path, URLhausSource, "urlhaus.csv", _URLHAUS)
+    ev = next(src.harvest())[1].to_dict()
+    assert ev == {
+        "classification_type": "infected-system",    # mirai 命中
+        "verdict": "malicious",
+        "first_seen": "2026-12-01T00:00:00",         # col 1(空格→T)
+        "last_seen": "2026-12-02T00:00:00",          # col 4(空格→T)
+        "malware_name": "mirai",
+        "native_categories": ["malware_download"],  # col 5 原值
+        "extra": {"reporter": "rep1",                # col 8
+                  "url_status": "online",            # col 3
+                  "urlhaus_link": "http://urlhaus.example/100"},   # col 7
+    }
+
+
+def test_tweetfeed_keys_unmapped_hashtag_summary(tmp_path, caplog):
+    """P1-2 评审:键行的未映射 hashtag 不再静默落 other——键遍末尾发
+    tweetfeed-keys 摘要(IP 遍在分类前就跳过非 IP 行,这些标签 IP 遍
+    从未见过,不是重发)。"""
+    rows = (
+        "2025-07-31 00:00:00,a,domain,evil.example.com,#valleyrat,https://x.com/1\n"
+        "2025-07-31 00:01:00,b,url,http://evil.example.com/a,#phishing,https://x.com/2\n"
+    )
+    (tmp_path / "tweetfeed.csv").write_text(rows)
+    src = TweetFeedSource(data_dir=tmp_path)
+    with caplog.at_level(logging.WARNING, logger="ipdb._sources.tweetfeed"):
+        keys = list(src.harvest_keys())
+    assert [k for k, _ in keys] == ["evil.example.com",
+                                    "http://evil.example.com/a"]
+    warns = [r for r in caplog.records if r.name == "ipdb._sources.tweetfeed"]
+    assert len(warns) == 1
+    msg = warns[0].getMessage()
+    assert "tweetfeed-keys" in msg and "#valleyrat=1" in msg
+
+
+def test_urlhaus_keys_unmapped_tag_summary_domain_rows_only(tmp_path, caplog):
+    """P1-2 评审:urlhaus 键遍的未映射标签摘要只对域名主机行计数
+    (IP 主机行的标签 IP 遍已报,传丢弃计数器),label = urlhaus-keys。"""
+    rows = (
+        "# id,dateadded,url,url_status,last_online,threat,tags,urlhaus_link,reporter\n"
+        '"1","2026-08-01","http://1.2.3.4/x","online","2026-08-05",'
+        '"malware_download","#valleyrat","u","r"\n'
+        '"2","2026-08-01","http://evil.example.com/a","online","2026-08-05",'
+        '"malware_download","#winos","u","r"\n'
+    )
+    (tmp_path / "urlhaus.csv").write_text(rows)
+    src = URLhausSource(data_dir=tmp_path)
+    with caplog.at_level(logging.WARNING, logger="ipdb._sources.urlhaus"):
+        keys = list(src.harvest_keys())
+    assert len(keys) == 3            # url×2 + domain×1(域名主机行)
+    warns = [r for r in caplog.records if r.name == "ipdb._sources.urlhaus"]
+    assert len(warns) == 1
+    msg = warns[0].getMessage()
+    assert "urlhaus-keys" in msg and "#winos=1" in msg
+    assert "#valleyrat" not in msg   # IP 主机行:IP 遍已报,键遍不重发
+
+
+def test_urlhaus_keys_short_row_counted(tmp_path, caplog):
+    """P2-1 评审:键遍的短行(len<9)计 short-row、进聚合 INFO(不再
+    静默跳过)。"""
+    rows = (
+        "# id,dateadded,url,url_status,last_online,threat,tags,urlhaus_link,reporter\n"
+        '"1","2026-08-01","http://1.2.3.4/x","online"\n'
+        '"2","2026-08-01","http://evil.example.com/a","online","2026-08-05",'
+        '"malware_download","#phishing","u","r"\n'
+    )
+    (tmp_path / "urlhaus.csv").write_text(rows)
+    src = URLhausSource(data_dir=tmp_path)
+    with caplog.at_level(logging.INFO, logger="ipdb._sources.urlhaus"):
+        keys = list(src.harvest_keys())
+    assert [k for k, _ in keys] == ["http://evil.example.com/a",
+                                    "evil.example.com"]
+    infos = [r.getMessage() for r in caplog.records
+             if r.name == "ipdb._sources.urlhaus"
+             and "keys harvest" in r.getMessage()]
+    assert any("rejected_rows=1" in m and "short-row=1" in m for m in infos)
+
+
+def test_tweetfeed_url_row_column_count_guard(tmp_path, caplog):
+    """P2-3 评审:type=url 行必须恰好 6 列(上游没给值列加引号时,含逗号
+    的 URL 被 csv 拆成多列、值截成半截);不符行跳过并计 url-column-count,
+    进聚合 INFO。镜像实测 52,711 条 type=url 行 len!=6 为 0——守卫防的
+    是将来的坏行(读数为零也实现,2026-12-08 主会话裁)。"""
+    rows = (
+        "2025-07-31 00:00:00,a,url,http://evil.example.com/a,#phishing\n"
+        "2025-07-31 00:01:00,b,url,http://evil.example.com/b,#phishing,"
+        "https://x.com/2,extra\n"
+        "2025-07-31 00:02:00,c,url,http://evil.example.com/c,#phishing,"
+        "https://x.com/3\n"
+    )
+    (tmp_path / "tweetfeed.csv").write_text(rows)
+    src = TweetFeedSource(data_dir=tmp_path)
+    with caplog.at_level(logging.INFO, logger="ipdb._sources.tweetfeed"):
+        keys = list(src.harvest_keys())
+    assert [k for k, _ in keys] == ["http://evil.example.com/c"]
+    infos = [r.getMessage() for r in caplog.records
+             if r.name == "ipdb._sources.tweetfeed"
+             and "keys harvest" in r.getMessage()]
+    assert any("rejected=2" in m and "url-column-count=2" in m for m in infos)

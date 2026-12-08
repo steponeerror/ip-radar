@@ -2,8 +2,9 @@
 
 `0xDanielLopez/TweetFeed` is a crowd-sourced IOC feed aggregated from infosec
 X/Twitter. Columns (no header): ``date, author, type, value, tag, link`` where
-``type`` ∈ {ip, domain, url, md5, sha256}. Only ``type == "ip"`` rows are kept
-(this is an IP tool — other types are filtered as noise). The ``tag`` field is a
+``type`` ∈ {ip, domain, url, md5, sha256}. ``type == "ip"`` rows feed the IP
+DB via ``harvest()``; ``domain`` / ``url`` / hash rows feed the key DB via
+``harvest_keys()`` (B2b #982,不再当噪声丢);其余 type 照旧丢弃。The ``tag`` field is a
 space-separated hashtag list (e.g. ``"#C2 #CobaltStrike"``) mapped per-row via
 ``TWEETFEED_MAP``; the hashtag list is preserved in ``tags`` (space-split) and
 the reporter handle in ``extra`` (Convention 1 + the preserve-signal Principle).
@@ -98,10 +99,10 @@ class TweetFeedSource(Source):
     _HASH_TYPES = ("md5", "sha1", "sha256")
 
     def harvest(self):
-        """Yield (ip, Evidence) per IP-type row. Non-IP rows (domain/url/hash)
-        are dropped — noise for an IP tool. Tag → classification via
-        ``_classify_tag``; hashtag list in ``tags`` + reporter preserved in
-        ``extra``.
+        """Yield (ip, Evidence) per IP-type row. Non-IP rows are dropped here —
+        they feed the key DB via ``harvest_keys`` (B2b #982). Tag →
+        classification via ``_classify_tag``; hashtag list in ``tags`` +
+        reporter preserved in ``extra``.
 
         #241:本遍解析的 unmapped hashtag 累积进 ``unknown`` 计数器,解析
         正常跑完(生成器被完整消费)后发一条聚合摘要 WARN(总命中数 +
@@ -122,8 +123,9 @@ class TweetFeedSource(Source):
     def _evidence(self, row: list[str], unknown: Counter) -> Evidence:
         """一行 → Evidence(B2b #982 从 harvest() 循环体提取;IP 行与键行
         共用同一段列映射,不许抄第二份)。hashtag 分类计数进调用方传入的
-        ``unknown``(IP 遍发摘要,键遍只计数不发——同一批 hashtag 不重复
-        刷告警)。"""
+        ``unknown``:调用方末尾各自发摘要(P1-2 评审改口——两遍看的行
+        不相交,harvest() 在分类前就跳过非 IP 行,键遍的 hashtag IP 遍
+        从未见过;键遍 label 带 -keys 后缀)。"""
         raw_tag = row[4].strip()
         first_seen = row[0].strip().replace(" ", "T")  # → ISO for decay parse
         tweet_url = row[5].strip() if len(row) > 5 else ""
@@ -144,7 +146,10 @@ class TweetFeedSource(Source):
         type(row[2])∈ {domain, url, md5, sha1, sha256} 按任务书 §1 产键,
         证据 = 同一份 ``_evidence``(与 IP 行同一段列映射);ip 型及其余
         类型照旧丢弃。跑完发一条聚合 INFO(行数 / 接受 / 拒绝 / 前三名
-        原因),hashtag 摘要不在键遍重发(IP 遍已报同一批)。
+        原因);末尾经 label="tweetfeed-keys" 发未映射 hashtag 摘要(P1-2
+        评审:两遍看的行不相交——harvest() 在分类前就跳过非 IP 行
+        (tweetfeed 92% 的行),键行的 hashtag IP 遍从未见过,不是重发)。
+        已知限制(评审 P2-5):键库不代戳代码版本;新拒绝原因只打 INFO。
         """
         unknown: Counter = Counter()          # 只计数,不发摘要
         reasons: Counter[str] = Counter()
@@ -160,6 +165,14 @@ class TweetFeedSource(Source):
                 if typ == "domain":
                     canonical = normalize_domain(value)
                 elif typ == "url":
+                    # P2-3 评审:type=url 的行必须恰好 6 列——值列含逗号而
+                    # 上游没加引号时 csv 会拆多列,URL 被截成半截、照样归一
+                    # 化成一个没被举报过的键。镜像实测 52,711 条 type=url
+                    # 行 len!=6 为 0,读数为零也实现守卫(2026-12-08 主会话
+                    # 裁:防的是将来的坏行);IP 行路径不动。
+                    if len(row) != 6:
+                        reasons["url-column-count"] += 1
+                        continue
                     canonical = normalize_url(value)
                 elif typ in self._HASH_TYPES:
                     canonical = normalize_hash(value)
@@ -176,6 +189,8 @@ class TweetFeedSource(Source):
                     continue
                 accepted += 1
                 yield canonical, self._evidence(row, unknown)
+        unmapped_summary(unknown, logger=logger, label="tweetfeed-keys",
+                         hits="hashtag", item="tag")
         logger.info(
             "tweetfeed keys harvest: rows=%d accepted=%d rejected=%d top=%s",
             rows, accepted, sum(reasons.values()),
