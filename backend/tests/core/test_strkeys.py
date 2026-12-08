@@ -15,6 +15,8 @@
 """
 import lmdb
 import pytest
+import threading
+import time
 from pathlib import Path
 
 from ipdb import _strkeys
@@ -217,12 +219,39 @@ def test_zero_rows_no_history_returns_none_silent(tmp_path, caplog):
 
 
 def test_map_full_grows_and_retries(tmp_path, monkeypatch):
-    """MapFullError 扩容路径:初始 map 压到很小触发翻倍重试,数据无损。"""
-    monkeypatch.setattr(_strkeys, "MAP_SIZE_START", 64 * 1024)   # 远小于缺省 64 MiB
+    """MapFullError 扩容路径(#981 修批 P2-3:起始 16 KiB,600 行远装
+    不下——扩容必须真的发生过才可能成功)。lmdb 2.3.0(cffi)只有
+    set_mapsize(工作日志 B2 节实测)且 Environment 是不可变类型、类上
+    打不了 spy——包公开缝 lmdb.open,给返回的 env 套一层只记录
+    set_mapsize 调用的透传壳,断言扩容序列;数据无损。"""
+    monkeypatch.setattr(_strkeys, "MAP_SIZE_START", 16 * 1024)
+    grown: list[int] = []
+    real_open = lmdb.open
+
+    class _RecordingEnv:
+        """只拦 set_mapsize 记一笔,其余全部透传真 env。"""
+
+        def __init__(self, env):
+            self._env = env
+
+        def set_mapsize(self, size):
+            grown.append(size)
+            return self._env.set_mapsize(size)
+
+        def __getattr__(self, name):
+            return getattr(self._env, name)
+
+    def _spy_open(path, **kw):
+        return _RecordingEnv(real_open(path, **kw))
+
+    monkeypatch.setattr(lmdb, "open", _spy_open)
     rows = [(f"k{i}.example", _Ev({"i": i})) for i in range(600)]
     src = _FakeSrc(tmp_path, rows)
     _commit_store(src)
     base = _strkeys.keys_base(src)
+    assert grown, "扩容从未发生(16 KiB 起始装不下 600 行却没触 MapFull 重试?)"
+    assert grown[0] == 16 * 1024 * 2          # 首次扩容 = 起始 × 2
+    assert grown[-1] > 16 * 1024
     assert _db.read_ptr(base) is not None
     for i in range(600):
         assert _strkeys.read_rows(base, f"k{i}.example") == [{"i": i}]
@@ -303,3 +332,120 @@ def test_no_keys_source_rebuild_once_no_key_dirs(tmp_path):
     assert n == 1
     assert src.rebuild_calls == 1                       # rebuild 恰好被调一次
     assert not list(tmp_path.rglob("*strkeys*"))        # 没有任何键库目录产生
+
+
+# ── 修批(#981 评审 P2)─────────────────────────────
+
+def test_read_rows_concurrent_threads_agree(tmp_path):
+    """P2-2 判别:read_rows 的 env 强引用表 + 探活复用。两线程并发数
+    百次打同一键库,不得抛 py-lmdb「already open in this process」(旧实
+    现每调用开关一次 env、_OPEN_ENVS 弱值表无人持强引用,同路径重开可
+    撞注册表竞态,test_reader_pair.py:146-149 载),结果与单线程基线一
+    致。不用 sleep 凑时序。"""
+    src = _FakeSrc(tmp_path, ROWS3)
+    _commit_store(src)
+    base = _strkeys.keys_base(src)
+    baseline = _strkeys.read_rows(base, "evil.example")
+    assert baseline
+    errors: list[BaseException] = []
+    barrier = threading.Barrier(2)
+
+    def worker():
+        try:
+            barrier.wait()
+            for _ in range(300):
+                if _strkeys.read_rows(base, "evil.example") != baseline:
+                    raise AssertionError(
+                        "concurrent read_rows diverged from baseline")
+        except BaseException as e:      # noqa: BLE001 — 原样回传主线程
+            errors.append(e)
+
+    ts = [threading.Thread(target=worker) for _ in range(2)]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join(timeout=30)
+    assert not errors, errors[:3]
+
+
+def test_stage_keys_cleans_stale_staging_dir(tmp_path):
+    """P2-5:stage_keys 入口调 _lmdb.cleanup_stale——上次崩溃留下的
+    .new.<pid> 暂存目录(pid 写一个不存在的)在下一轮重建入口被清掉。
+
+    两腿:①任务书字面(整轮重建后 .new.<pid> 被删——这腿本身不判别:
+    next_epoch 把 .new.<pid> 头算进纪元、commit 的 prune 又删 < epoch
+    目录,不带清扫也会碰巧删掉);②判别腿 = 零行重建:0 行提前返回
+    「不提交保旧库」,commit 的 prune 够不到它,没有入口清扫就永远躺
+    着(变异②删 cleanup_stale 调用 → 本腿红)。"""
+    src = _FakeSrc(tmp_path, [("a.example", _Ev({}))])
+    _commit_store(src)                       # 先有现役键库(ptr=1)
+    base = _strkeys.keys_base(src)
+    stale_a = base.parent / f"{base.name}.2.new.4194303"
+    stale_a.mkdir()
+    (stale_a / "data.mdb").write_bytes(b"x")
+    src.rows = [("b.example", _Ev({}))]      # 腿①:整轮重建
+    _commit_store(src)
+    assert not stale_a.exists()
+    stale_b = base.parent / f"{base.name}.9.new.4194303"
+    stale_b.mkdir()
+    (stale_b / "data.mdb").write_bytes(b"x")
+    src.rows = []                            # 腿②:零行,不提交
+    assert _strkeys.stage_keys(src) is None
+    assert not stale_b.exists()              # 入口清扫已删
+    assert _db.read_ptr(base) is not None    # 旧库原样
+
+
+def _make_manager(by_name: dict, tmp_path):
+    """照 test_rebuild_subprocess._make_manager 的搭法(锁表注入);
+    代价账本 cost_path 指 tmp,不碰真数据目录。"""
+    from ipdb._tasks import UpdateManager
+    locks: dict[str, threading.Lock] = {}
+
+    def lock_for(n):
+        locks.setdefault(n, threading.Lock())
+        return locks[n]
+
+    return UpdateManager(resolve_source=lambda n: by_name.get(n),
+                         lock_for=lock_for, cost_path=tmp_path / "cost.json")
+
+
+def _wait_terminal(mgr, task, timeout=30):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        state = mgr.task_state(task.id)
+        if state in ("done", "failed", "cancelled"):
+            return state
+        time.sleep(0.05)
+    return mgr.task_state(task.id)
+
+
+def test_manager_lane_writes_key_store(tmp_path):
+    """P2-4(manager 车道,_tasks.py _run_task 进程内调用点):
+    has_keys=True 的源经 UpdateManager 真任务 rebuild_only 重建后键库
+    落盘:ptr 存在、read_rows 取得到行。"""
+    src = _RebuildingSrc(tmp_path, [("evil.example", _Ev({"marker": "M"}))])
+    mgr = _make_manager({"fakekeys": src}, tmp_path)
+    task = mgr.enqueue_one_detached("fakekeys", rebuild_only=True)
+    assert _wait_terminal(mgr, task) == "done"
+    base = _strkeys.keys_base(src)
+    assert _db.read_ptr(base) is not None
+    assert _strkeys.read_rows(base, "evil.example") == [{"marker": "M"}]
+
+
+def test_rebuild_child_main_lane_writes_key_store(tmp_path, monkeypatch):
+    """P2-4(子进程车道,_rebuild_child.py _main 调用点)。生产命令是
+    `python -m ipdb._rebuild_child <name>`,但子进程 registry 固定名册、
+    注入不了假源(test_rebuild_subprocess.py 注释载,真源要到 B2b 才
+    has_keys=True)——故进程内直调 _main,monkeypatch 公开门
+    ipdb._registry.find_source 交假源。两个优先级开关设 0:_main 会给
+    本进程 ionice/nice,pytest 进程不该被降。"""
+    monkeypatch.setenv("IP_RADAR_REBUILD_IONICE", "0")
+    monkeypatch.setenv("IP_RADAR_REBUILD_NICE", "0")
+    src = _RebuildingSrc(tmp_path, [("evil.example", _Ev({"marker": "C"}))])
+    import ipdb._registry as _registry_mod
+    monkeypatch.setattr(_registry_mod, "find_source", lambda n: src)
+    from ipdb import _rebuild_child
+    assert _rebuild_child._main(["fakekeys"]) == 0
+    base = _strkeys.keys_base(src)
+    assert _db.read_ptr(base) is not None
+    assert _strkeys.read_rows(base, "evil.example") == [{"marker": "C"}]
