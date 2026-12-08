@@ -197,11 +197,28 @@ def _strip_volatile(bundle):
     return json.dumps(objs, sort_keys=True)
 
 
+@pytest.fixture()
+def client_v6(tmp_path, tiny_db_v6):
+    return TestClient(main.app, headers=SAME_ORIGIN)
+
+
 def test_ip_key_matches_old_stix_endpoint(client):
     a = client.get("/api/stix", params={"q": "8.8.8.8"})
     b = client.get("/api/lookup/8.8.8.8/stix")
     assert a.status_code == b.status_code == 200
     assert _strip_volatile(a.json()) == _strip_volatile(b.json())
+
+
+def test_ip_key_echoes_request_spelling_not_canonical(client_v6):
+    """#940 同款回显请求原串:拼法不同的 v6 走新入口与老端点产出一致
+    (IP 分支若把 q 先归一化再调 _stix_by_ip,本用例即红)。"""
+    a = client_v6.get("/api/stix", params={"q": "2A00:1450:4001:0:0:0:0:1"})
+    b = client_v6.get("/api/lookup/2A00:1450:4001:0:0:0:0:1/stix")
+    assert a.status_code == b.status_code == 200
+    assert _strip_volatile(a.json()) == _strip_volatile(b.json())
+    addr = next(o for o in a.json()["objects"]
+                if o["type"] == "ipv6-addr")
+    assert addr["value"] == "2A00:1450:4001:0:0:0:0:1"
 
 
 @pytest.mark.parametrize("q", ["", "   ", "not a key at all", "localhost"])
