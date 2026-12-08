@@ -17,6 +17,7 @@ from concurrent.futures.process import BrokenProcessPool
 import orjson
 
 from ipdb import _batch_pool
+from ipdb import _registry
 from ipdb._errors import ErrorCode
 
 
@@ -28,18 +29,51 @@ def _progress_event(done, total):
     return {"type": "progress", "done": done, "total": total}
 
 
-def _done_event(invalid_lines, ipv6_unsupported, *, error=None, code=None):
+def _done_event(invalid_lines, ipv6_unsupported, *, recognized=None,
+                error=None, code=None):
     """done 终态事件:无错只带三个基础键;出错追 error(裸字符串)与
     code(语义码),两者必须同给或同不给。键插入顺序与旧手写字面量
-    一致,orjson 输出字节不变。"""
+    一致,orjson 输出字节不变。recognized 不为 None 时插在
+    ipv6_unsupported 之后、error/code 之前(#678 契约 §2;纯 IP 批次
+    恒 None,字节不变)。"""
     if (error is None) != (code is None):
         raise ValueError("done 事件:error 与 code 必须同时给或同时不给")
     evt = {"type": "done", "invalid_lines": invalid_lines,
            "ipv6_unsupported": ipv6_unsupported}
+    if recognized is not None:
+        evt["recognized"] = recognized
     if error is not None:
         evt["error"] = error
         evt["code"] = code
     return evt
+
+
+def _lookup_key_rows(expansion, allowed):
+    """后台线程体(#983):查全部非 IP 键行,产出 [(idx, ObservableResult)]。
+    键查找只在主进程线程做——进程池里的进程没有键库。key_type / raw 由
+    本层填(Registry.lookup_key 恒 None,契约 §2 由调用方填)。"""
+    out = []
+    for idx, key in expansion.iter_keys():
+        d = _registry.lookup_key(key.value, allowed_sources=allowed)
+        d["key_type"] = key.type
+        d["raw"] = key.raw
+        out.append((idx, d))
+    return out
+
+
+async def _finish_key_rows(expansion, key_task):
+    """键行收尾 helper(#983 任务书 §2):等后台键查找,逐行发 row,
+    有键行再发 progress{total,total}(IP 路径进度计数不动,这里补齐到
+    满格),最后发带 recognized 的 done。三处正常收尾共用。"""
+    rows = await key_task
+    for idx, d in rows:
+        yield orjson.dumps(_row_event(idx, d)) + b"\n"
+    if expansion.recognized:
+        yield (orjson.dumps(_progress_event(expansion.total, expansion.total))
+               + b"\n")
+    yield (orjson.dumps(_done_event(expansion.invalid, expansion.ipv6,
+                                    recognized=expansion.recognized))
+           + b"\n")
 
 
 async def _emit_chunks(src, total, done_start=0, allowed=None):
@@ -78,6 +112,14 @@ async def _stream_lookup(expansion, allowed: frozenset[str] | None = None):
     total = expansion.total
     yield orjson.dumps({"type": "start", "total": total}) + b"\n"
 
+    # 非 IP 键行后台查找(#983):主进程默认线程池,不进进程池(池子进程
+    # 没有键库)。纯 IP 批次不起任务,事件字节与改前逐字节相同。
+    key_task = None
+    if expansion.recognized:
+        loop = asyncio.get_running_loop()
+        key_task = loop.run_in_executor(None, _lookup_key_rows,
+                                        expansion, allowed)
+
     if total == 0:
         yield orjson.dumps(
             _done_event(expansion.invalid, expansion.ipv6)) + b"\n"
@@ -96,8 +138,13 @@ async def _stream_lookup(expansion, allowed: frozenset[str] | None = None):
             logging.getLogger(__name__).exception("inline stream error")
             yield (orjson.dumps(_done_event(
                 expansion.invalid, expansion.ipv6,
+                recognized=expansion.recognized or None,
                 error=str(e) or type(e).__name__,
                 code=ErrorCode.internal.value)) + b"\n")
+            return
+        if key_task is not None:
+            async for evt in _finish_key_rows(expansion, key_task):
+                yield evt
             return
         yield (orjson.dumps(
             _done_event(expansion.invalid, expansion.ipv6)) + b"\n")
@@ -129,8 +176,13 @@ async def _stream_lookup(expansion, allowed: frozenset[str] | None = None):
             logging.getLogger(__name__).exception("submit-fallback stream error")
             yield (orjson.dumps(_done_event(
                 expansion.invalid, expansion.ipv6,
+                recognized=expansion.recognized or None,
                 error=str(e) or type(e).__name__,
                 code=ErrorCode.internal.value)) + b"\n")
+            return
+        if key_task is not None:
+            async for evt in _finish_key_rows(expansion, key_task):
+                yield evt
             return
         yield (orjson.dumps(
             _done_event(expansion.invalid, expansion.ipv6)) + b"\n")
@@ -181,6 +233,7 @@ async def _stream_lookup(expansion, allowed: frozenset[str] | None = None):
                     "wait-fallback stream error")
                 yield (orjson.dumps(_done_event(
                     expansion.invalid, expansion.ipv6,
+                    recognized=expansion.recognized or None,
                     error=str(e) or type(e).__name__,
                     code=ErrorCode.internal.value)) + b"\n")
                 return
@@ -188,9 +241,14 @@ async def _stream_lookup(expansion, allowed: frozenset[str] | None = None):
         logging.getLogger(__name__).exception("stream lookup error")
         yield (orjson.dumps(_done_event(
             expansion.invalid, expansion.ipv6,
+            recognized=expansion.recognized or None,
             error=str(e) or type(e).__name__,
             code=ErrorCode.internal.value)) + b"\n")
         return
 
+    if key_task is not None:
+        async for evt in _finish_key_rows(expansion, key_task):
+            yield evt
+        return
     yield orjson.dumps(
         _done_event(expansion.invalid, expansion.ipv6)) + b"\n"

@@ -1,6 +1,7 @@
 import asyncio
 import dataclasses
 import ipaddress
+from urllib.parse import urlsplit
 import json
 import logging
 import math
@@ -40,6 +41,8 @@ from ipdb import _stream
 from ipdb import _warm as _ipdb_warm  # lifespan 起/停保温线程(#620)
 from ipdb._cidr import expand_inputs
 from ipdb import _registry as _ipdb_registry
+from ipdb import _keys as _ipdb_keys   # #678 B3:单键识别
+from ipdb import _psl as _ipdb_psl     # #678 B3:公共后缀表预热(B1 评审 E)
 from ipdb._sources import _lmdb as _ipdb_src_lmdb   # #909 读者句柄关闭口(lifespan shutdown 调)
 from ipdb import _auth as _ipdb_auth
 from ipdb import _apikeys as _ipdb_apikeys  # noqa: F401  (ApiKeyMeta 注册进 Base.metadata,lifespan init_auth_db 建表)
@@ -74,6 +77,7 @@ from ipdb._api_models import (
     OpsPackageOut, OpsPrecedentsOut, OpsRoundIn, OpsRulingIn, OpsRulingOut,
     OpsItemOut, OpsItemsOut,
     SourceInfoOut,
+    KeyRefOut, LookupKeyOut, RelationRefOut, ResolverOut,
     TaskAcceptedOut,
     TasksSnapshotOut, TokenSetIn, TokenStatusOut,
     UpdateAcceptedOut, UpdateDbOut, UpdateStateOut, VersionOut,
@@ -587,6 +591,14 @@ async def lifespan(app: FastAPI):
     source = "env" if (env.get("IPRADAR_WORKERS") or env.get("IPRADAR_BATCH_POOL")
                        or env.get("IPRADAR_TOTAL_PROCS")) else "auto"
     _ACTIVE_LAYOUT.update(n_workers=N, m_pool=M, source=source)
+    # 公共后缀表预热(#678 B3,B1 评审 E):首次用表约 20ms 加载窗,
+    # 别让它落在 fork 之前(池子是 spawn,这是零成本保险),第一个带
+    # 域名的请求也不付这笔钱。文件读不了时 related 自然为空,查询
+    # 不受影响——告警不挡启动。
+    try:
+        _ipdb_psl._load()
+    except Exception as e:
+        logging.getLogger(__name__).warning(f"public suffix list preload failed: {e}")
     pool = None
     if M > 1:
         try:
@@ -1271,6 +1283,85 @@ async def lookup_single(request: Request, ip: str):
     out = result.to_dict()
     out["ip"] = ip
     return out
+
+
+def _key_related(key) -> list[dict]:
+    """related 列表(#678 契约 §3,切法一只有 0 或 1 条):键是域名
+    → 取键本身当主机名;键是 URL → 取 URL 的主机名(urlsplit)。主机名
+    能被 ipaddress 解析的(IP 字面量主机)或归一化失败 → [];注册域为
+    None 或等于主机名本身(已是注册域)→ [];哈希键恒 []。"""
+    if key.type == "domain":
+        host = key.value
+    elif key.type == "url":
+        host = urlsplit(key.value).hostname
+    else:  # hash 恒无关系;IP 键不走这里(端点里直接 [])
+        return []
+    if host is None:
+        return []
+    try:
+        ipaddress.ip_address(host)
+        return []  # IP 字面量主机:不是域名,无注册域关系
+    except ValueError:
+        pass
+    canon = _ipdb_keys.normalize_domain(host)
+    if canon is None:
+        return []
+    registrable = _ipdb_psl.registrable_domain(canon)
+    if registrable is None or registrable.domain == canon:
+        return []
+    # 时间/观察数/触发器切法一恒 null(关系层存储是切法二)
+    return [{"type": "domain", "value": registrable.domain,
+             "relation": "subdomain-of", "first_seen": None,
+             "last_seen": None, "observations": None, "trigger": None}]
+
+
+@app.get("/api/lookup", response_model=LookupKeyOut,
+          dependencies=[*_QUERY_AUTH_DEPS],
+          responses={"400": {"model": ErrorEnvelope,
+                            "description": "unrecognized key"},
+                     "429": {"model": ErrorEnvelope,
+                             "description": "rate limit exceeded"},
+                     **_ERRS_READY})
+@_ipdb_ratelimit.keyed_query_limit()
+@_ipdb_ratelimit.anon_lookup_limit()
+async def lookup_by_key(request: Request):
+    """单键查询(#678 切法一 B3,契约 cut1/api-contract.md §3):通吃
+    ipv4/ipv6/domain/url/hash 五种键。IP 键 result 与 GET /api/lookup/{ip}
+    同形(同一条 _batch_pool.single_lookup 路,#940 同款回显原串);
+    其他键走 Registry.lookup_key(B2),key_type/raw 由本层填。鉴权、
+    限流、演示站前缀(/api/lookup 已在 _DEMO_HEADER_PREFIXES)与老单查
+    端点相同。"""
+    q = (request.query_params.get("q") or "").strip()
+    if not q:
+        raise ApiError(ErrorCode.invalid_key, "missing or empty q parameter")
+    try:
+        addr = ipaddress.ip_address(q)
+    except ValueError:
+        key = _ipdb_keys.recognize(q)
+        if key is None:
+            raise ApiError(ErrorCode.invalid_key, f"unrecognized key: {q}")
+        # 键库读走线程(与 IP 单查同款,不堵事件循环)
+        result = await asyncio.to_thread(_ipdb_registry.lookup_key, key.value,
+                                         allowed_sources=_scope_fset(request))
+        result["key_type"] = key.type
+        result["raw"] = key.raw
+        return LookupKeyOut(
+            key=KeyRefOut(type=key.type, value=key.value, raw=key.raw),
+            result=result,
+            related=_key_related(key),
+            resolver=ResolverOut(configured=False, reachable=None),
+        )
+    key_type = "ipv6" if addr.version == 6 else "ipv4"
+    result = await asyncio.to_thread(_batch_pool.single_lookup, q,
+                                     _scope_fset(request))
+    out = result.to_dict()
+    out["ip"] = q   # #940 同款:回显请求原串
+    return LookupKeyOut(
+        key=KeyRefOut(type=key_type, value=addr.compressed, raw=q),
+        result=out,
+        related=[],
+        resolver=ResolverOut(configured=False, reachable=None),
+    )
 
 
 @app.get("/api/lookup/{ip}/stix", response_model=dict,
