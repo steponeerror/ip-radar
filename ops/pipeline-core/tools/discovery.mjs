@@ -20,9 +20,13 @@ const nodeRequire = createRequire(import.meta.url); // ESM 下解析包内文件
 // 程序化口;每次调用 spawn 一发会话(无守护进程生命周期;预算 ≤6/轮,启动 ~0.3s 可
 // 接受)。provider 路由不在代码里选:配置单源 web-search.json(PI_CODING_AGENT_DIR
 // 指路,auth.json 同型判例——_ops_rounds._round_env 物化进 ops 树)的 searchRouting
-// 回退链 duckduckgo(keyless,isDuckDuckGoAvailable()≡true,零配置一发即活,离线
-// 确定性优先)→ jina(可用性 = jinaApiKey/JINA_API_KEY,充值/配置后自然入链);零配置
-// Exa MCP 需运行时拉起外部进程,不入链(确定性优先,2026-10-24 裁定)。
+// 回退链 exa(免 key 链首:0.44.0 里无 key 走 https://mcp.exa.ai/mcp?tools=web_search_exa
+// 普通 HTTPS POST,dist/index.js callExaMcp,无外部进程;服务器 8 连发全通,`site:`/
+// 长查询都能出结果)→ duckduckgo(keyless,住宅/办公出口可用;数据中心出口会被
+// bot check,失败码 quota 走 fallbackOn 自然回退)→ jina(可用性 = jinaApiKey/
+// JINA_API_KEY,充值/配置后自然入链)。degoog 公共实例不入链:`site:` 类查询被限流时
+// 回空结果当成功 → 假零(宁少算)。2026-10-24 旧裁「零配置 Exa 需运行时拉起外部
+// 进程,不入链」的前提在 0.44.0 已不成立(2026-12-08 服务器出口实测裁定)。
 export function normalizeJinaRead(rawText, { maxChars = 4000 } = {}) {
   // Jina r 缺省文本面:元数据前缀行(Title:/URL Source:/Markdown Content:,空行分隔);
   // 无前缀(上游形变)则 title=null、整文为正文(宁少算不猜)。
@@ -200,7 +204,26 @@ export function parseMcpSearchText(text) {
       if (r && !r.snippet) r.snippet = para.replace(/Source:\s+.*$/, "").replace(/\s+/g, " ").trim().slice(0, 300);
     }
   }
-  const error = t.match(/^Error:\s*(.+)$/m)?.[1]?.trim() ?? null;
+  // 错误面:provider 失败以 `Error:` 块内嵌(isError:false!;真 fixture 钉死语法)。
+  // 2026-12-08 修:错误取整个 Error: 块(首行 + 其后以空白开头的续行,到空行或
+  // `---` 为止)——链耗尽时包在 Error: 下逐 provider 列失败原因(如 duckduckgo
+  // [quota] + jina: unavailable),旧版只取一行把「是谁为什么失败」全丢了,台账
+  // 只剩 quota 一个分类没法定位。
+  let error = null;
+  {
+    const lines = t.split("\n");
+    for (let i = 0; i < lines.length; i++) {
+      if (!/^Error:/.test(lines[i])) continue;
+      const block = [lines[i]];
+      for (let j = i + 1; j < lines.length; j++) {
+        const l = lines[j];
+        if (!l.trim() || !/^\s/.test(l)) break; // 空行/非续行(含 --- 分隔线)止
+        block.push(l);
+      }
+      error = block.join("\n").trim();
+      break;
+    }
+  }
   // wire 漂移哨(审后修 P2:升级后语法漂移会伪装成「零命中」):0.44.0 成功面必有
   // **Provider:** 头(真网实拍 fixture 钉);三无(provider/Sources/Error)且文本非空
   // = wire 变形 → io_error 信封,宁报通道异常不报假零。**包升级必须复跑真网 fixture**
@@ -260,12 +283,12 @@ export const discoveryMethods = {
   },
   webSearch() {
     // 引擎 = pi-web-access MCP(2026-10-24 用户令;选型注见纯函数节);provider 路由
-    // 走物化 web-search.json 的 searchRouting 链(duckduckgo keyless 起步,jina 配 key
-    // 后入链)——零配置一发即活,取代 Jina 充值前置。契约面与本工具原规格一致。
+    // 走物化 web-search.json 的 searchRouting 链(exa 免 key 链首,duckduckgo keyless
+    // 随后,jina 配 key 后入链)——零配置一发即活。契约面与本工具原规格一致。
     return {
       name: "web_search",
       label: "通用搜索",
-      description: "只读。pi-web-access 多 provider 网络搜索(缺省路由 duckduckgo,零配置可用;jina 配 key 后入回退链):SERP 归一 {url,title,snippet}。失败四码信封(channel_missing/quota/channel_auth/transient,部署/账户面人裁区注明);num≤8 缺省 5(本地截断+truncated);每轮≤6 次。",
+      description: "只读。pi-web-access 多 provider 网络搜索(缺省路由 exa→duckduckgo→jina,exa/duckduckgo 零配置可用;jina 配 key 后入回退链):SERP 归一 {url,title,snippet}。失败四码信封(channel_missing/quota/channel_auth/transient,部署/账户面人裁区注明);num≤8 缺省 5(本地截断+truncated);每轮≤6 次。",
       annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
       parameters: Type.Object({
         query: Type.String({ minLength: 1, maxLength: 256 }),

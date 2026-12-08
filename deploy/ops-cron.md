@@ -108,16 +108,19 @@ services:
 发现通道三件之一 web_search 已由 **pi-web-access**(2026-10-24 用户令「用
 pi-web-access 实现网络搜索」,https://pi.dev/packages/pi-web-access;镜像内
 pin 0.44.0,ops/package.json + Dockerfile npm ci 自动带入)驱动:多 provider
-网络搜索 + 智能回退链,**零配置一发即活**(缺省路由 keyless DuckDuckGo——正式
-取代 Jina 充值前置)。工具契约面不变(归一 SERP/每轮预算/失败四码结果单)。
+网络搜索 + 智能回退链,**零配置一发即活**(链首 keyless Exa——2026-12-08
+服务器出口实测后取代旧缺省 DuckDuckGo)。工具契约面不变(归一 SERP/每轮预算/失败四码结果单)。
 
 ### provider 路由(配置单源:web-search.json 物化)
 
 桥侧 `_round_env` **每次 spawn 现读物化** ops 树 `web-search.json` +
 `PI_CODING_AGENT_DIR` 指路(auth.json 同型判例):回退链
-`duckduckgo(keyless,零配置)→ jina(可用性 = jinaApiKey/JINA_API_KEY,
-充值/配置后自然入链)`;零配置 Exa MCP 需运行时拉起外部进程,不入链
-(确定性优先,2026-10-24 裁定)。改完即生效,无需重启/重部署。
+`exa(免 key,零配置链首)→ duckduckgo(keyless,零配置)→
+jina(可用性 = jinaApiKey/JINA_API_KEY,充值/配置后自然入链)`;degoog
+公共实例不入链(`site:` 类查询限流时空结果当成功 = 假零)。旧裁「零配置
+Exa MCP 需运行时拉起外部进程」的前提在 0.44.0 已不成立(免 key 走
+mcp.exa.ai 普通 HTTPS POST;2026-12-08 服务器出口实测裁定)。改完即生效,
+无需重启/重部署。
 
 ### jina key(可选,入回退链;agent-config tool_keys 扩槽)
 

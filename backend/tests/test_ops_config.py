@@ -273,8 +273,8 @@ def test_status_tool_keys_github_env_fallback(cfg, ops_env, fake_catalog, monkey
 def test_round_env_injects_jina_key(cfg, ops_env, fake_catalog, monkeypatch):
     """_round_env:tool_keys.jina 配置 → env 注入 JINA_API_KEY + 物化
     web-search.json(pi-web-access MCP 路由单源:searchRouting 回退链
-    duckduckgo→jina + jinaApiKey);未配置不注入 env、链仍物化(duckduckgo
-    起步零配置一发即活);PI_CODING_AGENT_DIR 指路 ops 树(auth.json 同型)。"""
+    exa→duckduckgo→jina + jinaApiKey);未配置不注入 env、链仍物化(exa
+    免 key 链首零配置一发即活);PI_CODING_AGENT_DIR 指路 ops 树(auth.json 同型)。"""
     from ipdb import _ops_rounds
     monkeypatch.delenv("JINA_API_KEY", raising=False)
     monkeypatch.delenv("PI_CODING_AGENT_DIR", raising=False)
@@ -282,8 +282,8 @@ def test_round_env_injects_jina_key(cfg, ops_env, fake_catalog, monkeypatch):
     assert "JINA_API_KEY" not in env
     assert env["PI_CODING_AGENT_DIR"] == str(ops_env / "ops")
     disk = json.loads((ops_env / "ops" / "web-search.json").read_text(encoding="utf-8"))
-    assert disk["searchRouting"]["providers"] == ["duckduckgo", "jina"]  # 回退链(选型注见 _ops_rounds)
-    assert "jinaApiKey" not in disk  # 未配 key:duckduckgo 起步,jina 可用性门后置
+    assert disk["searchRouting"]["providers"] == ["exa", "duckduckgo", "jina"]  # 回退链(选型注见 _ops_rounds)
+    assert "jinaApiKey" not in disk  # 未配 key:exa 免 key 链首,jina 可用性门后置
     cfg.update(tool_keys={"jina": "jina-env-9999"})
     env = _ops_rounds._round_env()
     assert env["JINA_API_KEY"] == "jina-env-9999"

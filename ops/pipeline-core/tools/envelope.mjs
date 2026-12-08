@@ -75,7 +75,10 @@ export function classifyMcpSearchError(failure, { rc } = {}) {
     else if (kinds.includes("config") || /Failed to parse .*web-search\.json|Invalid config/i.test(msg)) code = "channel_missing";
     else code = "io_error";
   }
-  const detail = `web_search 通道失败(pi-web-access MCP;rc=${rcr}):${msg.replace(/\s+/g, " ").slice(0, 200)}`;
+  // detail 截 300 字(2026-12-08 修):链耗尽时 Error 块带逐 provider 失败原因(如
+  // duckduckgo [quota] bot check + jina: unavailable,压平后 >200 字),200 字会把
+  // 后面的 provider 原因截丢——台账定位靠它;300 字首行两条 provider 原因都进得去。
+  const detail = `web_search 通道失败(pi-web-access MCP;rc=${rcr}):${msg.replace(/\s+/g, " ").slice(0, 300)}`;
   const hint = CHANNEL_HINTS[code] ?? "下一步:候选移人裁区注明信封原文;勿替失败补数(无证据≠清白)";
   return { code, rc: rcr, reason: `${detail}——${hint}` };
 }

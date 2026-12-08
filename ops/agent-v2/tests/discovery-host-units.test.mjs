@@ -327,9 +327,78 @@ test("parseMcpSearchText:Provider 头+Sources 块+Source 尾行 snippet 回填;E
   assert.equal(p.error, null);
   const errWire = "**Provider:** duckduckgo\nError: upstream quota exhausted\n**Sources:**\n---";
   const pe = DISC.parseMcpSearchText(errWire);
-  assert.equal(pe.error, "upstream quota exhausted");
+  assert.equal(pe.error, "Error: upstream quota exhausted", "Error: 块原样(2026-12-08 起含前缀,续行随块)");
   assert.equal(pe.results.length, 0);
   // 三无(非空文本)=wire 变形哨 → io_error(宁报通道异常不报假零)
   assert.throws(() => DISC.parseMcpSearchText("升级后的未知语法面"), (e) => e.code === "io_error" && /语法漂移/.test(e.message));
   assert.deepEqual(DISC.parseMcpSearchText("").results, [], "空文本不掷(零面零零假)");
+});
+
+test("parseMcpSearchText:exa 真网 wire(pi-web-access 0.44.0 实拍,2026-12-08 服务器出口)→ provider=exa 5 条 ≥3 snippet 非空 error=null", () => {
+  // wire 从 dev/discover-search-diag/samples/sample-wire-exa-ok.txt 抄入(样本本身不入库);
+  // 段落/Source 尾行/Sources 块/responseId 尾行均保真,仅省抄中间两段正文。
+  const wire = [
+    "**Provider:** exa",
+    "",
+    "Automated daily releases of free IP geolocation databases (MaxMind GeoLite2 & DB-IP Lite) in MMDB format ... ## README # MMDB Latest Update MMDB Databases MaxMind Latest DB-IP Latest Automated GitHub releases of free IP geolocation databases (MMDB format) for personal use.",
+    "Source: jcjc-dev/mmdb-latest (https://github.com/jcjc-dev/mmdb-latest)",
+    "",
+    "The IPinfo Lite database is our ultimate free IP database combining both country and ASN information in a single database, updated daily to ensure the highest accuracy possible.",
+    "Source: sample-database/IPinfo Lite at main · ipinfo/sample-database · GitHub (https://github.com/ipinfo/sample-database/tree/main/IPinfo%20Lite)",
+    "",
+    "A lightweight IPinfo CSV database, updated daily at 12:00 UTC.",
+    "Source: Alice39s/ipinfo-csv-lite (https://github.com/Alice39s/ipinfo-csv-lite)",
+    "",
+    "Free IP geolocation and ASN databases (MaxMind DB, GeoLite2-compatible), rebuilt daily from public data by geoip-builder.",
+    "Source: opengeoip/databases (https://github.com/opengeoip/databases)",
+    "",
+    "NetworkCats/Merged-IP-Data A free MMDB IP database, updated daily, with geolocation, ASN, and VPN/proxy detection merged from multiple sources.",
+    "Source: NetworkCats/Merged-IP-Data (https://github.com/NetworkCats/Merged-IP-Data/)",
+    "",
+    "---",
+    "",
+    "**Sources:**",
+    "1. jcjc-dev/mmdb-latest",
+    "   https://github.com/jcjc-dev/mmdb-latest",
+    "",
+    "2. sample-database/IPinfo Lite at main · ipinfo/sample-database · GitHub",
+    "   https://github.com/ipinfo/sample-database/tree/main/IPinfo%20Lite",
+    "",
+    "3. Alice39s/ipinfo-csv-lite",
+    "   https://github.com/Alice39s/ipinfo-csv-lite",
+    "",
+    "4. opengeoip/databases",
+    "   https://github.com/opengeoip/databases",
+    "",
+    "5. NetworkCats/Merged-IP-Data",
+    "   https://github.com/NetworkCats/Merged-IP-Data/",
+    "---",
+    'Full search results are stored as responseId "mxe9hp7et7uk6v". Use get_search_content({ responseId: "mxe9hp7et7uk6v", queryIndex: 0, offset: 0, limit: 30000 }) to retrieve the first bounded page.',
+  ].join("\n");
+  const p = DISC.parseMcpSearchText(wire);
+  assert.equal(p.provider, "exa");
+  assert.equal(p.results.length, 5);
+  assert.ok(p.results.filter((r) => r.snippet).length >= 3, "至少 3 条 snippet 非空(Source 尾行回填)");
+  assert.equal(p.error, null);
+});
+
+test("parseMcpSearchText:链耗尽真网 wire → error 含逐 provider 两行原因;classifyMcpSearchError=quota 且 reason 双 provider 原因都进 300 字", () => {
+  // wire 从 dev/discover-search-diag/samples/sample-wire-routing-exhausted.txt 抄入
+  // (2026-12-08 服务器出口实拍:duckduckgo bot check + jina 未配 key);旧版只取
+  // Error: 首行,「是谁为什么失败」两行被丢进不了台账——本钉锁住整块。
+  const wire = [
+    "**Provider:** unknown",
+    "",
+    "Error: Configured search routing exhausted:",
+    "  - duckduckgo [quota]: DuckDuckGo blocked the request with a bot check (HTTP 202, rate limited); use another search provider",
+    "  - jina: unavailable",
+    "---",
+    'Full search results are stored as responseId "mxe9hqly7hntpl". Use get_search_content({ responseId: "mxe9hqly7hntpl", queryIndex: 0, offset: 0, limit: 30000 }) to retrieve the first bounded page.',
+  ].join("\n");
+  const p = DISC.parseMcpSearchText(wire);
+  assert.ok(p.error.includes("duckduckgo [quota]"), "error 含 duckduckgo 原因行");
+  assert.ok(p.error.includes("jina: unavailable"), "error 含 jina 原因行");
+  const cls = ENV.classifyMcpSearchError(p.error);
+  assert.equal(cls.code, "quota", "[quota] 词抓取归 quota");
+  assert.ok(cls.reason.includes("duckduckgo [quota]") && cls.reason.includes("jina: unavailable"), "detail 300 字内双 provider 原因都进 reason");
 });
