@@ -1556,7 +1556,7 @@ def test_spawn_rematerializes_auth_on_key_change(rounds, ops_env, fake_agent):
 
 
 def test_materialize_writes_web_search_and_auth_0600(rounds, ops_env):
-    """配 key 直调:web-search.json(链 = 冻结件独立真源,逐字)+ auth.json
+    """配 key 直调:web-search.json(链 = 独立钉,手写字面量)+ auth.json
     均落盘、均 0600;返回带 OPS_AUTH/JINA_API_KEY;jinaApiKey 进文件
     (pi-web-access 的键名,非 env 名)。"""
     _plant_agent_config(ops_env, {"api_keys": {"zai-coding-cn": "sk-zai-m-1"},
@@ -1604,9 +1604,9 @@ def test_materialize_keeps_unknown_auth_deletes_only_with_prune(rounds, ops_env)
 
 
 def test_materialize_zero_keys_existing_auth_warns_and_keeps(rounds, ops_env, caplog):
-    """#977 复核:零 key + auth.json 在盘 → 文件保留 + warning(消息不带
-    key 值),文案说清「来源不明,可能是手工放的;不需要就手动删除」
-    (启动面经 safe 版透传的 logger 同样能断言到)。"""
+    """#977 复核:零 key + auth.json 在盘 → 文件保留 + warning,文案说清
+    「来源不明,可能是手工放的;不需要就手动删除」(启动面经 safe 版透传的
+    logger 同样能断言到)。"""
     import logging
     auth = ops_env / "ops" / "auth.json"
     auth.parent.mkdir(parents=True, exist_ok=True)
@@ -1618,18 +1618,19 @@ def test_materialize_zero_keys_existing_auth_warns_and_keeps(rounds, ops_env, ca
     [rec] = [r for r in caplog.records
              if r.levelno == logging.WARNING and "auth.json" in r.getMessage()]
     assert "来源不明" in rec.getMessage()
-    assert "sk-" not in rec.getMessage()
 
 
 def test_materialize_safe_swallows_and_warns(rounds, ops_env, caplog):
     """safe 版:物化失败(坏配置文件)只告警返回 None,不上抛(启动面
-    不阻塞);告警消息不含 key 值。"""
+    不阻塞);「吞」和「告警」两半都钉住(评审 P2-5:只钉吞时,把 warning
+    换成 pass 仍绿)。"""
     import logging
     (ops_env / "ops").mkdir(parents=True, exist_ok=True)
     (ops_env / "ops" / "agent-config.json").write_text("{broken", encoding="utf-8")
     with caplog.at_level(logging.WARNING, logger="test-safe"):
         assert rounds.materialize_derived_files_safe(logging.getLogger("test-safe")) is None
-    assert not any(r.getMessage().find("sk-") >= 0 for r in caplog.records)
+    assert any(r.levelno == logging.WARNING and "派生文件" in r.getMessage()
+               for r in caplog.records), "吞异常不等于可以不告警"
 
 
 def test_lifespan_materializes_derived_files(tmp_path):

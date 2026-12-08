@@ -19,8 +19,6 @@
 #   设:DOCS_ROOT/OPS_AUTH/OPS_EVAL_PY/OPS_DATA_DIR/PI_CODING_AGENT_DIR/LANG
 #       /OPS_V2_DB_LOCK_WAIT_S(#579 cron 侧等锁上限 900s;手动面不设=当场拒)
 #       /OPS_MODEL_DISCOVER(agent-config 现读;发现轮面不注 OPS_MODEL_HEALTH);
-#   注:web-search.json/auth.json 两件由后端物化(启动/配置保存/拉轮三口,
-#   #977),本脚本只读不写(OPS_AUTH 预检 + 指路即消费面);
 #   unset:IP_RADAR_ADMIN_PASSWORD/IP_RADAR_API_JWT_SECRET(管理密钥,C4 判例);
 #   继承不摘:GH_TOKEN/IP_RADAR_ALERT_URLS(出口契约员)+PATH/HOME 等运行必需面;
 #   可选覆写(容器 env 继承,cron 不设=缺省):OPS_DISCOVER_WEB_SEARCH_PER_ROUND/
@@ -28,6 +26,9 @@
 #       缺省 搜索 6/读页 8/解析 6 不变;#528 旋钮化,#562 步 3 记档;import 期读一次);
 #       OPS_DISCOVER_AUTO_ISSUE(#958 自动开票开关,缺省开;="0" 回清单件+点头清扫,#960 修批 S2);
 #   不设:OPS_SWEEP_DRY_RUN(finding 出口生产语义真开,#184)。
+#
+# 派生文件来源(#977):web-search.json/auth.json 两件由后端物化(启动/配置
+# 保存/拉轮三口),本脚本只读不写(OPS_AUTH 预检 + 指路即消费面)。
 #
 # 退出码透传 v2 信封面(ENVELOPE.md):0=completed;1=failed/refused/parked(月帽拒启
 # budget_monthly 同码,属业务面留给观察面复盘);2=用法错;3=运行期异常;16=库锁冲突

@@ -247,12 +247,17 @@ def materialize_derived_files(*, prune_stale_auth: bool = False,
     (main._materialize_ops_derived_files)、PUT/DELETE /api/ops/agent-config
     (main 两个 handler 写盘成功后)、后端拉起一轮(_round_env)。
 
-    prune_stale_auth(默认 False;#977 复核裁,2026-12-08):零 key 时是否删
-    在盘 auth.json。只许「确定是我们自己写的」路径传 True(handler 写盘后
-    同线程:上一次有 key 时文件已被本函数覆盖写);_round_env 与启动面保持
-    默认——自托管用户可能手工放 auth.json(cron 凭证预检以它为通过条件,
+    prune_stale_auth(默认 False;#977 复核裁 + 评审 P1 修订,2026-12-08):零 key
+    时是否删在盘 auth.json。只有 DELETE /api/ops/agent-config/keys/api_keys/{id}
+    这条路传 True——配置刚有过 key,而新代码下每次产生配置 key 的 PUT 都已
+    立即重物化(旧代码下部署后首次启动也已重写),盘上的文件是我们写的。
+    其余路径一律默认:_round_env 与启动面之外,PUT 不可能删 key(空串=保持
+    不改),DELETE tool_keys 不碰 api_keys,走到零 key 分支时文件只可能是
+    手工放的——自托管用户可能手工放 auth.json(cron 凭证预检以它为通过条件,
     只用环境变量给 key 的用户没有别的路拿到它),来源不明的文件不删,
-    只告警指路手动删除。
+    只告警指路手动删除。可接受的残留:配置里的 key 是手改盘放进去、且自
+    部署以来没触发过任何物化时,DELETE 最后一个 api key 会删掉内容更丰富的
+    手工件(部署后首次启动已按配置重写过,窗口极窄)。
     """
     from . import _ops_config
 
@@ -273,13 +278,18 @@ def materialize_derived_files(*, prune_stale_auth: bool = False,
         auth_path.chmod(0o600)  # C4 附带(#196):密钥件 0600 钉住契约(mkstemp 已隐式,防漂移)
         env["OPS_AUTH"] = str(auth_path)
     elif auth_path.exists():
-        # #977 复核(2026-12-08):只删确定是我们自己写的文件——手工放的
-        # auth.json 是 cron 凭证预检(缺件跳轮)的通过条件,后端一启动就删
-        # 会直接打断定时轮;来源不明 → 默认保留 + 告警(消息不带 key 值),
-        # 不需要就手动删除。handler 写盘后的调用传 prune_stale_auth=True:
-        # 那条路上文件是我们写的(上一次有 key 时已被本函数覆盖写)。
+        # #977 复核(2026-12-08)+ 评审 P1 修订:只有 DELETE api_keys 传
+        # prune_stale_auth=True——那条路配置刚有过 key,且每次产生配置 key 的
+        # PUT 都已立即重物化,盘上的文件是我们写的;其余路径走到这里时文件
+        # 只可能是手工放的(手工件是 cron 凭证预检缺件跳轮的通过条件),保留
+        # + 告警(消息带路径不带 key 值),不需要就手动删除。可接受的残留:
+        # key 手改盘放进且从未触发过物化时,DELETE 最后一个 api key 会删掉
+        # 手工件(窗口极窄,部署后首次启动已重写过)。missing_ok:存在检查
+        # 到删除之间被并发路径删掉时不炸 500(评审 P2-6)。
         if prune_stale_auth:
-            auth_path.unlink()
+            logger.info("配置零 key,删过期 auth.json(零 key 不再被引擎消费):%s",
+                        auth_path)  # 带路径不带值(密钥纪律)
+            auth_path.unlink(missing_ok=True)
         else:
             (log or logger).warning(
                 "配置零 key 但 ops 树里有 auth.json,保留(来源不明,可能是手工放的)"

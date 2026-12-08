@@ -2053,18 +2053,28 @@ async def read_ops_agent_config():
         raise ApiError(ErrorCode.internal, str(e))
 
 
+# agent-config 写口互斥(评审 P2-6,#977 修批 2026-12-08):两个 handler 各自
+# 在 to_thread 里「读-改-写配置 + 物化」,前端「一家的保存中不禁用别家」
+# (SettingsProviderRow.tsx:15-16),无锁时 A 的读-改-写可被 B 的删键插入,
+# 把含已删 key 的旧 auth.json 写回(已删凭证重新生效)。拉轮路径不持锁,
+# 靠下一个触发点自愈。
+_ops_agent_config_lock = threading.Lock()
+
+
 def _update_ops_agent_config_sync(payload: OpsAgentConfigIn) -> dict:
     """PUT 写盘 + 派生文件重物化(同一线程;#977,2026-12-08):页面上改
-    key/搜索链后,定时 cron 轮(docker exec 直跑引擎,只读 ops 树文件)下一
-    窗即生效,不必等后端拉起一轮。物化异常按 RuntimeError 同路上抛(handler
-    既有 500 路径)。"""
-    status = _ipdb_ops_config.update(
-        payload.model_health, payload.model_discover, payload.api_keys,
-        payload.tool_keys)
-    # prune_stale_auth=True(#977 复核):这条路上 auth.json 是我们写的
-    # (上一次有 key 时已被本函数覆盖写),删确定是自己的文件。
-    _ipdb_ops_rounds.materialize_derived_files(prune_stale_auth=True)
-    return status
+    模型 / 配 key 后,定时 cron 轮(docker exec 直跑引擎,只读 ops 树文件)
+    下一窗即生效,不必等后端拉起一轮。物化异常走既有 500 路径:RuntimeError
+    → ApiError internal,OSError 落未处理兜底;500 可能晚于配置落盘,
+    重试即可(输入保留,再点一次保存即自愈)。"""
+    with _ops_agent_config_lock:
+        status = _ipdb_ops_config.update(
+            payload.model_health, payload.model_discover, payload.api_keys,
+            payload.tool_keys)
+        # 默认 prune_stale_auth=False(#977 评审 P1 修订):PUT 不能删 key,
+        # 走到零 key 分支说明本路径从没写过 auth.json,手工件不能删。
+        _ipdb_ops_rounds.materialize_derived_files()
+        return status
 
 
 @app.put("/api/ops/agent-config", response_model=OpsAgentConfigOut,
@@ -2084,12 +2094,18 @@ async def update_ops_agent_config(payload: OpsAgentConfigIn):
 def _delete_ops_agent_config_key_sync(kind: str, key_id: str) -> dict:
     """DELETE 删键 + 派生文件重物化(同一线程;#977,2026-12-08):删最后一
     个 api key 后 auth.json 随物化被删(引擎不再读到已删除的凭证),失败
-    路径同 PUT。"""
-    status = _ipdb_ops_config.delete_key(kind, key_id)
-    # prune_stale_auth=True(#977 复核):删最后一个 api key 后删 auth.json——
-    # 这条路上文件是我们写的(上一次有 key 时已被本函数覆盖写),不是手工件。
-    _ipdb_ops_rounds.materialize_derived_files(prune_stale_auth=True)
-    return status
+    路径同 PUT(RuntimeError → ApiError internal;OSError 落未处理兜底;
+    500 可能晚于配置落盘,重试即 422——键已不在盘上)。"""
+    with _ops_agent_config_lock:
+        status = _ipdb_ops_config.delete_key(kind, key_id)
+        # 只在删 api_keys 时 prune(#977 评审 P1 修订):这条路配置刚有过 key,
+        # 且新代码下每次产生配置 key 的 PUT 都已立即重物化,盘上文件是我们
+        # 写的;可接受残留:key 手改盘放进且自部署以来没触发过任何物化时,
+        # 会删掉内容更丰富的手工件(部署后首次启动已重写过,窗口极窄)。
+        # DELETE tool_keys 不碰 api_keys,零 key 分支的文件只可能是手工件。
+        _ipdb_ops_rounds.materialize_derived_files(
+            prune_stale_auth=(kind == "api_keys"))
+        return status
 
 
 @app.delete("/api/ops/agent-config/keys/{kind}/{key_id}", status_code=204,

@@ -562,3 +562,31 @@ def test_delete_last_api_key_removes_auth_json(admin_env, client_as_admin):
     d = client_as_admin.delete("/api/ops/agent-config/keys/api_keys/fake-prov")
     assert d.status_code == 204
     assert not (admin_env / "ops" / "auth.json").exists()
+
+
+def test_put_keeps_hand_placed_auth_json(admin_env, client_as_admin):
+    """评审 P1(#977 修批 2026-12-08):手工放的 auth.json + 零 key,PUT 只配
+    tool_keys 回 200 后文件**必须还在**——PUT 不能删 key,走到零 key 分支
+    说明本路径从没写过这个文件;手工件是 cron 凭证预检(缺件跳轮)的通过
+    条件,页面第一次保存不得删它(现码 prune_stale_auth=True 时本用例红)。"""
+    auth = admin_env / "ops" / "auth.json"
+    auth.parent.mkdir(parents=True, exist_ok=True)
+    auth.write_text('{"zai-coding-cn": {"type": "api_key", "key": "sk-hand-made"}}',
+                    encoding="utf-8")
+    r = client_as_admin.put("/api/ops/agent-config",
+                            json={"tool_keys": {"jina": "jina-hand-1"}})
+    assert r.status_code == 200
+    assert auth.exists(), "PUT 不删 key,不得动来源不明的 auth.json"
+
+
+def test_delete_tool_key_keeps_hand_placed_auth_json(admin_env, client_as_admin):
+    """评审 P1 同律:DELETE tool_keys 不碰 api_keys,零 key 分支的文件只可能
+    是手工件,回 204 后**必须还在**(只有 DELETE api_keys 才 prune)。"""
+    auth = admin_env / "ops" / "auth.json"
+    auth.parent.mkdir(parents=True, exist_ok=True)
+    auth.write_text('{"zai-coding-cn": {"type": "api_key", "key": "sk-hand-made"}}',
+                    encoding="utf-8")
+    _plant(admin_env, {"tool_keys": {"jina": "jina-hand-2"}})
+    d = client_as_admin.delete("/api/ops/agent-config/keys/tool_keys/jina")
+    assert d.status_code == 204
+    assert auth.exists(), "DELETE tool_keys 不得动来源不明的 auth.json"
