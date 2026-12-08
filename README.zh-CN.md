@@ -14,7 +14,7 @@
 
 [![Live Demo](https://img.shields.io/badge/%F0%9F%93%A1_Live_Demo-ipradar.huxiao0207.dpdns.org-FF6B35?style=for-the-badge)](https://ipradar.huxiao0207.dpdns.org)
 
-> **演示模式** —— 数据源管理与更新已禁用，查询功能完整可用；自部署解锁全部能力。演示站在某个网络下打不开时，看手册的[故障排查](MANUAL.zh-CN.md#8-故障排查)。
+> **演示模式** —— 数据源管理与更新已禁用，查询功能完整可用；自部署解锁全部能力。演示站在某个网络下打不开时，看手册的[故障排查](doc/MANUAL.zh-CN.md#8-故障排查)。
 
 <p align="center">
 <table>
@@ -32,7 +32,7 @@
 
 ## 它能给你什么
 
-- **一句话结论，加上逐源证据** —— 每个 IP 给一句结论和 0–100 置信度，哪个源说了什么摊开给你看；0 表示「没有证据」，不等于清白。置信度怎么算见手册[「读懂结果」](MANUAL.zh-CN.md#3-读懂结果)。
+- **一句话结论，加上逐源证据** —— 每个 IP 给一句结论和 0–100 置信度，哪个源说了什么摊开给你看；0 表示「没有证据」，不等于清白。置信度怎么算见手册[「读懂结果」](doc/MANUAL.zh-CN.md#3-读懂结果)。
 - **地理与 ASN** —— 国家、城市、自治域（ASN）、注册局登记的组织名都查得到；中国网络的 ISP 归类（含港澳台）也认得。
 - **代理 · VPN · Tor · 云，一眼认出来** —— 实检代理列表、VPN 网段（含 NordVPN、ProtonVPN）、Tor 出口、三大 CDN 边缘、八家云厂商托管网段都标出来；知名基础设施还会亮出服务身份（8.8.8.8 → DNS · Google Public DNS）。
 - **IPv6 也能查** —— 裸地址和小段网段直接查；上游本来就没有 v6 数据的威胁列表，如实显示无记录。
@@ -82,7 +82,7 @@ docker compose build --build-arg PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn
 - 各源有自己的使用条款，商用责任自负（本仓库的 AGPL-3.0 只管代码）。
 - 磁盘：给数据卷留够 ≥6 GB。升级：`git pull && docker compose up -d --build`，数据卷原地保留。
 
-升级、备份、告警通知这些日常操作都在手册的[运维](MANUAL.zh-CN.md#9-运维)章。
+升级、备份、告警通知这些日常操作都在手册的[运维](doc/MANUAL.zh-CN.md#9-运维)章。
 
 想把它放在桌面？[IP Radar Desktop](https://github.com/steponeerror/ip-radar-desktop) 是常驻系统托盘的伴侣应用：全局热键一按，剪贴板里的 IP 直接出各源并排结论，整份 IP 清单也能一次批量查（Linux / macOS / Windows 安装包见 [Releases 页](https://github.com/steponeerror/ip-radar-desktop/releases)）。
 
@@ -97,7 +97,7 @@ curl -s http://127.0.0.1:8000/api/lookup/1.12.0.1
 curl -s http://127.0.0.1:8000/api/db-status     # 记录数与状态
 ```
 
-（程序化调用带 `-H "Authorization: Bearer <key>"`。）其余端点在手册的 [API 参考](MANUAL.zh-CN.md#7-api-参考)里逐个列出。
+（程序化调用带 `-H "Authorization: Bearer <key>"`。）其余端点在手册的 [API 参考](doc/MANUAL.zh-CN.md#7-api-参考)里逐个列出。
 
 现成的三个集成，都是查你本地的实例、不把 IP 发给第三方：
 
@@ -123,7 +123,7 @@ curl -s http://127.0.0.1:8000/api/db-status     # 记录数与状态
 - **健康轮给所有源体检**（演示站每 8 小时一轮）—— 逐源探测；连续失败的源会进管理台「待处理」，给出「停用 / 继续观察」两个选项等你定；查询结果和已知答案对不上的，自动开一张工单（GitHub issue），配了告警通知的还会推一条。每轮做了什么、花了多少，管理台「运营」页都有报告。
 - **发现轮每天找新源** —— 先搜候选、再实测，达标的自动开工单（标 `needs-triage`），加不加由你定。
 - **花费有上限** —— 调用模型按轮、按月设预算：月度上限缺省 ¥30，发现轮另有 ¥20 的独立上限；超了就停，不会悄悄烧钱。
-- **想自己加源** —— 走「加 → 评 → 调」三步（手册[第 6 章](MANUAL.zh-CN.md#6-源生命周期加--评--调)），或者用自带的三个 AI skills（`.pi/skills/`），一句话让 agent 替你把源接进来。
+- **想自己加源** —— 走「加 → 评 → 调」三步（手册[第 6 章](doc/MANUAL.zh-CN.md#6-源生命周期加--评--调)），或者用自带的三个 AI skills（`.pi/skills/`），一句话让 agent 替你把源接进来。
 
 自托管实例先在管理台「设置」里填上模型凭据，再到「运营」页手动跑；要定时跑，照 [`deploy/ops-cron.md`](deploy/ops-cron.md) 配 cron。
 
@@ -135,7 +135,7 @@ curl -s http://127.0.0.1:8000/api/db-status     # 记录数与状态
 - **地理与 ASN** —— 城市与自治域（MaxMind GeoLite2、DB-IP、IPtoASN、IPinfo）、注册局登记数据（五大 RIR 的分配文件、投诉邮箱与组织名，CAIDA 的 ASN 映射）等。
 - **网络资产** —— 代理 / VPN / Tor（ProxyScrape、NordVPN、ProtonVPN、Tor 出口名单）、云厂商与 CDN 边缘（AWS、Google、Azure、Oracle、阿里云、Cloudflare、Fastly 等）、公共 DNS 与根服务器。
 
-完整清单与致谢见手册[附录](MANUAL.zh-CN.md#附录数据源清单与致谢)。
+完整清单与致谢见手册[附录](doc/MANUAL.zh-CN.md#附录数据源清单与致谢)。
 
 ## 架构与红线
 
@@ -147,9 +147,9 @@ curl -s http://127.0.0.1:8000/api/db-status     # 记录数与状态
 
 ## 文档索引
 
-- [使用手册](MANUAL.zh-CN.md)（[English](MANUAL.md)）—— 查询、读懂结果、导出、管理台、API 参考、运维；[数据源清单与致谢](MANUAL.zh-CN.md#附录数据源清单与致谢)在附录
-- [更新日志](CHANGELOG.md)
-- [词汇表](GLOSSARY.md)
+- [使用手册](doc/MANUAL.zh-CN.md)（[English](doc/MANUAL.md)）—— 查询、读懂结果、导出、管理台、API 参考、运维；[数据源清单与致谢](doc/MANUAL.zh-CN.md#附录数据源清单与致谢)在附录
+- [更新日志](doc/CHANGELOG.md)
+- [词汇表](doc/GLOSSARY.md)
 - [许可证](LICENSE)
 - [运维定时任务说明](deploy/ops-cron.md)、[公网部署守卫](deploy/README.md)
 

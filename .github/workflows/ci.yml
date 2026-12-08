@@ -438,7 +438,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}   # workflow 顶 permissions: contents: read 足够 release view
         run: |
-          grep -qE "^## ${GITHUB_REF_NAME}( |$)" CHANGELOG.md \
-            || { echo "::error::CHANGELOG.md has no '## ${GITHUB_REF_NAME}' section"; exit 1; }
+          grep -qE "^## ${GITHUB_REF_NAME}( |$)" doc/CHANGELOG.md \
+            || { echo "::error::doc/CHANGELOG.md has no '## ${GITHUB_REF_NAME}' section"; exit 1; }
           gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null \
             || { echo "::error::GitHub Release ${GITHUB_REF_NAME} missing"; exit 1; }

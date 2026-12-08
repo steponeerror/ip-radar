@@ -2,7 +2,7 @@
 
 **English** | [简体中文](MANUAL.zh-CN.md)
 
-This is the manual for people who have deployed IP Radar (or are about to): how to query, how to read what comes back, how to run the admin console, the full API surface, and how to operate the box day to day. For installation and the project pitch, see the [README](README.md); the source catalog is in [this manual's appendix](#appendix-data-sources-and-acknowledgements) — this manual is the deep reference the README links to.
+This is the manual for people who have deployed IP Radar (or are about to): how to query, how to read what comes back, how to run the admin console, the full API surface, and how to operate the box day to day. For installation and the project pitch, see the [README](../README.md); the source catalog is in [this manual's appendix](#appendix-data-sources-and-acknowledgements) — this manual is the deep reference the README links to.
 
 All examples below assume the default deployment: one container on `http://127.0.0.1:8000`, data in the `ipradar-data` volume. Screenshots were taken from the English dark theme; the UI also ships Simplified Chinese, Traditional Chinese, and a light theme (toggle in the top-right corner).
 
@@ -37,7 +37,7 @@ After `docker compose up -d --build`, the container is reachable within seconds 
 
 Exit code 1 means at least one source's table is missing a layer, its epoch stamp is stale, its store could not be opened, or its key width is unrecognized; exit code 2 means no family could be audited at all (usually a wrong `--data-dir`). Do not run it while background rebuilds are still in progress: run at the moment a rebuild commits, a family being swapped over shows up as a stamp mismatch (exit 1) — rerun once the rebuilds are done. `--json` gives machine-readable output and `--data-dir DIR` audits a copy instead of the live volume.
 
-Expect the first build to take a while and to consume disk: budget **≥ 6 GB** for the data volume. RAM-wise the build bends its concurrency to what the host has; on small boxes it will grind swap but recover. The seven keyed sources (AbuseIPDB, OTX ×2, IP2Proxy, IPinfo, ThreatFox, URLhaus — five keys: the OTX and abuse.ch pairs share one each) stay dark until you add keys to `.env.local` or paste them into the admin console's Sources-tab key fields — see the README [Quick Start](README.md#quick-start) table.
+Expect the first build to take a while and to consume disk: budget **≥ 6 GB** for the data volume. RAM-wise the build bends its concurrency to what the host has; on small boxes it will grind swap but recover. The seven keyed sources (AbuseIPDB, OTX ×2, IP2Proxy, IPinfo, ThreatFox, URLhaus — five keys: the OTX and abuse.ch pairs share one each) stay dark until you add keys to `.env.local` or paste them into the admin console's Sources-tab key fields — see the README [Quick Start](../README.md#quick-start) table.
 
 The status bar at the bottom of the page shows the live state of the store:
 
@@ -49,7 +49,7 @@ Total records split into scalar (geo/ASN/range facts), threat (per-type evidence
 
 ## 2. Querying
 
-![The query page: input area and empty results](assets/manual/01-lookup-input.png)
+![The query page: input area and empty results](../assets/manual/01-lookup-input.png)
 
 The main page is one screen: an input area on top, results below.
 
@@ -77,11 +77,11 @@ Every lookup returns one fused verdict — `benign`, `suspicious`, `malicious`, 
 - **0 means "no evidence", not "innocent".** A clean verdict on an address no list has ever seen is weak evidence of innocence, and the UI and API both treat it that way (`threat.verdict: "benign", confidence: 0`).
 - **Confidence is per-field, not just per-verdict.** The same IP can be `Country NL (88)` and `City Amsterdam (52)` — the table shows each field's own consensus.
 
-![A malicious lookup: verdict, per-type tags, per-field confidences](assets/manual/02-result-malicious.png)
+![A malicious lookup: verdict, per-type tags, per-field confidences](../assets/manual/02-result-malicious.png)
 
 The **Tags** cell carries the classification types that fired (`Abuse reports · Spam · Blacklist · Scanner · … · C2·cobalt_strike`), the number of distinct first-hand accusing sources (`14src` — derived aggregators that republish other feeds are not double-counted), whether any classification group holds archive-style sightings (`incl. archive` = what that group holds is informational records — sightings that accuse nothing, displayed but not scored, whatever their age), and malware families where a source named one.
 
-![A clean lookup: benign verdict, geo/ASN enrichment](assets/manual/03-result-clean.png)
+![A clean lookup: benign verdict, geo/ASN enrichment](../assets/manual/03-result-clean.png)
 
 A clean IP still comes back rich: country/city/ASN with per-field confidence, registration data (registry, registering country, allocation date), ISP classification for CN networks (`is_isp`), and asset attributes — anycast (`is_anycast`), carrier, the AS's domain (`as_domain`). Known infrastructure also shows its service identity: `8.8.8.8` comes back labeled DNS · Google Public DNS.
 
@@ -156,7 +156,7 @@ After sign-in you get three tabs (plus a floating task-progress pill that mirror
 
 ### Sources (default tab)
 
-![The admin Sources tab: 74 sources (73 public + 1 private honeypot), health, r/consistency (θ) side by side, toggles (screenshot pending update)](assets/manual/04-admin-sources.png)
+![The admin Sources tab: 74 sources (73 public + 1 private honeypot), health, r/consistency (θ) side by side, toggles (screenshot pending update)](../assets/manual/04-admin-sources.png)
 
 Every source in one list, grouped into **Geo & ASN data / Threat intel / Asset attributes**, with columns:
 
@@ -172,7 +172,7 @@ Every source in one list, grouped into **Geo & ASN data / Threat intel / Asset a
 
 ### API Keys
 
-![Creating an API key: one-time token reveal](assets/manual/05-admin-keys.png)
+![Creating an API key: one-time token reveal](../assets/manual/05-admin-keys.png)
 
 Programmatic access needs a key (the same-origin web page doesn't). **Create key** asks for a name, an optional expiry in days, and a scope — the *All sources* switch, or a per-source allowlist via **Edit sources** on an existing key (use this to hand a script access to, say, only the geo sources). The token is shown **exactly once** — copy it then; afterwards the list only shows name/created/last-used/status and the **Revoke** (disable) / **Delete** actions. Last-used timestamps make dormant keys easy to spot and clean up.
 
@@ -180,7 +180,7 @@ Keys are JWTs signed with `IP_RADAR_API_JWT_SECRET`; send as `Authorization: Bea
 
 ### Tasks
 
-![The Tasks tab: a live batch with per-source progress, failures, and controls](assets/manual/06-admin-tasks.png)
+![The Tasks tab: a live batch with per-source progress, failures, and controls](../assets/manual/06-admin-tasks.png)
 
 The task feed for all downloads/builds: each row is one source refresh with live state (`Queued → Downloading → Loading → Done/Failed`), byte/percent progress where the upstream reports it, and — the useful part — the **failure reason in plain text**: `OTX_API_KEY not set — register at … and add the key to .env` tells you exactly which knob is missing; `urlopen error … Connection reset by peer` is upstream flakiness and will retry on the backoff ladder. Each running task can be **canceled** (✕); a batch has **Pause / Abort / Collapse** controls at the top. This tab updates over SSE in real time — no refresh.
 
@@ -197,11 +197,11 @@ The 73 shipped sources aren't a ceiling. The whole loop — grow the pool, measu
 Four paths, in order of effort:
 
 1. **Flip a toggle.** Sources you've disabled (or want to quiet) are one switch on the [Sources tab](#5-the-admin-console). No code, no restart.
-2. **Light up a keyed source.** The seven keyed feeds activate by adding their API keys to `.env.local` and restarting — table with key names and signup links in the README [Quick Start](README.md#quick-start).
+2. **Light up a keyed source.** The seven keyed feeds activate by adding their API keys to `.env.local` and restarting — table with key names and signup links in the README [Quick Start](../README.md#quick-start).
 3. **Let an AI agent wire in a new source.** The repo ships three agent skills (`.pi/skills/`, loaded by agents that read project-level skills, e.g. [pi](https://github.com/earendil-works/pi)). One sentence each: *"Find me threat-intel sources worth adding"* (discover → scored shortlist), *"Add GreyNoise"* (implements one named source end-to-end), *"Check the health of all sources"* (manage/tune loop).
 
    The discover round automatically opens a needs-triage GitHub issue for each qualifying candidate at enqueue time; humans triage. The GitHub token it needs lives in [the admin console → Settings → Providers → Other credentials](#5-the-admin-console); without it the round only writes the candidate list file, and the issues are opened automatically on the next round after you fill it in. To turn auto-issuing off, set the environment variable `OPS_DISCOVER_AUTO_ISSUE=0` (back to candidate-list-only plus the selected.txt nod sweep; clearing the token in the console does not disable it — a token in the container environment still applies as a fallback).
-4. **Hand-write a source module.** A source is one Python file in `backend/ipdb/_sources/` implementing a small contract — map-first parsing into the lossless evidence record, a registry entry, tests. Reading one small existing module (e.g. [`backend/ipdb/_sources/bruteforce.py`](backend/ipdb/_sources/bruteforce.py) plus its test) is the whole onboarding; mirror the shape and the guards.
+4. **Hand-write a source module.** A source is one Python file in `backend/ipdb/_sources/` implementing a small contract — map-first parsing into the lossless evidence record, a registry entry, tests. Reading one small existing module (e.g. [`backend/ipdb/_sources/bruteforce.py`](../backend/ipdb/_sources/bruteforce.py) plus its test) is the whole onboarding; mirror the shape and the guards.
 
 ### Evaluate
 
@@ -328,7 +328,7 @@ curl -s -b jar.txt -N http://127.0.0.1:8000/api/events
 
 **Behind a reverse proxy, rate limits bite everyone at once** — the limiter sees the proxy's IP. Set `IP_RADAR_PROXY_HEADERS=1` (and `IP_RADAR_FORWARDED_ALLOW_IPS` to your proxy's range) so per-IP buckets see real clients.
 
-**Admin page 404s or looks locked down** — on instances with `IP_RADAR_PUBLIC_DEMO=1`, the write/internal surface is hidden from anonymous visitors (`POST /api/auth/jwt/login` stays reachable on every address, so the owner can always log in); the maintainer exemption is `IP_RADAR_DEMO_ADMIN_IPS` — full semantics in [`deploy/README.md`](deploy/README.md). On normal self-hosts, make sure the admin env block is uncommented.
+**Admin page 404s or looks locked down** — on instances with `IP_RADAR_PUBLIC_DEMO=1`, the write/internal surface is hidden from anonymous visitors (`POST /api/auth/jwt/login` stays reachable on every address, so the owner can always log in); the maintainer exemption is `IP_RADAR_DEMO_ADMIN_IPS` — full semantics in [`deploy/README.md`](../deploy/README.md). On normal self-hosts, make sure the admin env block is uncommented.
 
 **Update banner claims an update that isn't there** — that's the deploy-side tag cache: on the server, `git fetch --tags` before build, else `git describe` falls back to an older baseline (v1.4.2 field note).
 
@@ -396,14 +396,14 @@ Two traps when cutting a release: the release commit must include at least one n
 ## 10. Around the project
 
 - **[IP Radar Desktop](https://github.com/steponeerror/ip-radar-desktop)** — tray-resident companion app: one global hotkey looks up whatever IP is on your clipboard, every source's verdict side by side, whole lists in one shot. Installers for Linux/macOS/Windows on its Releases page.
-- **Integrations** — each ships its own README: [fail2ban](scripts/fail2ban/README.md) (triage every ban against the local verdict first; CDN edges skip the ban, confirmed-malicious go long-ban), [Graylog](integrations/graylog/README.md) (lookup tables turning source IPs into country/ASN/fused verdict, no plugin), [Wazuh](integrations/wazuh/README.md) (enrich every IP-bearing alert into an ECS `threat.indicator` follow-up).
+- **Integrations** — each ships its own README: [fail2ban](../scripts/fail2ban/README.md) (triage every ban against the local verdict first; CDN edges skip the ban, confirmed-malicious go long-ban), [Graylog](../integrations/graylog/README.md) (lookup tables turning source IPs into country/ASN/fused verdict, no plugin), [Wazuh](../integrations/wazuh/README.md) (enrich every IP-bearing alert into an ECS `threat.indicator` follow-up).
 - **AI skills** — the three source-lifecycle skills live in `.pi/skills/` (`discover-intel-sources`, `add-intel-source`, `manage-intel-source`); see [the lifecycle chapter](#6-source-lifecycle-add--evaluate--tune).
 - **Eval report cards** — every source's cross-source consistency (θ) history and report cards are served in the admin console (`/api/eval*`), no separate artifacts to keep.
 - **Live demo** — [ipradar.huxiao0207.dpdns.org](https://ipradar.huxiao0207.dpdns.org), read-only mode (queries fully working).
 
 ## Appendix: Data sources and acknowledgements
 
-Every dataset below belongs to its provider — thank you for keeping them open and maintained. 🔑 = needs a free/paid API key (where to put it: the README's [Quick Start](README.md#quick-start)); `*` = aggregator, credit flows to the upstream list maintainers.
+Every dataset below belongs to its provider — thank you for keeping them open and maintained. 🔑 = needs a free/paid API key (where to put it: the README's [Quick Start](../README.md#quick-start)); `*` = aggregator, credit flows to the upstream list maintainers.
 
 ### Threat Reputation
 

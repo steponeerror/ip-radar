@@ -176,7 +176,7 @@ test("summarizeServerRound:enqueue 工件读 issues_opened/issues_failed/候选�
 // —— #528:发现轮转化四数 + needs 面留痕 ——
 
 const convArtifacts = {
-  scan: { round_id: "d", needs_file: "missing (/app/NEEDS.md)", sources_dir: "missing (/app/backend/ipdb/_sources)", candidates: [] },
+  scan: { round_id: "d", needs_file: "missing (/app/doc/NEEDS.md)", sources_dir: "missing (/app/backend/ipdb/_sources)", candidates: [] },
   shortlist: { candidates: [{ name: "a" }, { name: "b" }] },
   d4: { n_enqueued: 1, n_skipped: 2 },
   budget: { readings: { discover_channels: { channels: {
@@ -188,7 +188,7 @@ const convArtifacts = {
 test("discoverConversion:四数真源(通道计数/入围/入队)+ needs 留痕透传+缺件名单(#528)", () => {
   const c = discoverConversion(convArtifacts);
   assert.deepEqual([c.search, c.reads, c.candidates, c.enqueued], [6, 8, 2, 1]);
-  assert.equal(c.needs_file_missing, "missing (/app/NEEDS.md)");
+  assert.equal(c.needs_file_missing, "missing (/app/doc/NEEDS.md)");
   assert.equal(c.sources_dir_missing, "missing (/app/backend/ipdb/_sources)", "#584:registry 面缺目录透传");
   assert.deepEqual(c.missing, [], "三件齐=缺件名单空");
   const empty = discoverConversion({});
@@ -212,7 +212,7 @@ test("summarizeServerRound:发现轮挂 discover_conv;健康轮不挂;旧发现�
 test("discoverConversionLine:四数行+needs ⚠ 同行;零候选照实「候选 0」;缺件=⚠ 不写四数;健康轮=null(#528+返工)", () => {
   const r = summarizeServerRound("2026-11-22-2200-discover", { records: [] }, null, null, convArtifacts);
   assert.equal(discoverConversionLine(r),
-    "搜 6 次,读 8 页,候选 2 条,入队 1 条;⚠ NEEDS.md 读不到(/app/NEEDS.md);⚠ 已接源目录读不到(/app/backend/ipdb/_sources)"); // 返工建议 4:去 missing 前缀不套括号;#584:registry 缺目录同行留痕
+    "搜 6 次,读 8 页,候选 2 条,入队 1 条;⚠ NEEDS.md 读不到(/app/doc/NEEDS.md);⚠ 已接源目录读不到(/app/backend/ipdb/_sources)"); // 返工建议 4:去 missing 前缀不套括号;#584:registry 缺目录同行留痕
   const zero = discoverConversionLine(summarizeServerRound("2026-11-22-2200-discover", { records: [] }, null, null,
     { budget: { readings: { discover_channels: { channels: { web_search: { calls: 3, ok: 3, failed: 0, blocked: 0 } } } } }, shortlist: { candidates: [] }, d4: { n_enqueued: 0 } }));
   assert.match(zero, /搜 3 次,读 0 页,候选 0 条/);
@@ -480,14 +480,14 @@ test("renderDigest/renderDigestPush:发现轮转化行(最近一轮;技术面+�
   const push = renderDigestPush({ dateLabel: "2026-11-20", server, local, reds });
   assert.match(push.body, /发现轮转化\(最近一轮 22:00[^)]*\):搜了 6 次网、读了 8 页,选出候选 0 条、入队 0 条/);
   // needs 缺文件留痕同行 ⚠(两渲染面;返工建议 4:只露路径,去 missing 前缀不括号套括号)
-  Object.assign(dr, { discover_conv: { search: 0, reads: 0, candidates: 0, enqueued: 0, missing: [], needs_file_missing: "missing (/app/NEEDS.md)" } });
+  Object.assign(dr, { discover_conv: { search: 0, reads: 0, candidates: 0, enqueued: 0, missing: [], needs_file_missing: "missing (/app/doc/NEEDS.md)" } });
   const reds2 = collectRedItems({ server, local });
-  assert.ok(reds2.some((x) => x === "2026-11-20-2200-discover NEEDS.md 读不到(/app/NEEDS.md)"), "needs 缺文件进红项(返工建议 2)");
+  assert.ok(reds2.some((x) => x === "2026-11-20-2200-discover NEEDS.md 读不到(/app/doc/NEEDS.md)"), "needs 缺文件进红项(返工建议 2)");
   const tech = renderDigest({ dateLabel: "2026-11-20", server, local, reds: reds2 });
-  assert.match(tech.body, /⚠ NEEDS\.md 读不到\(\/app\/NEEDS\.md\)/);
+  assert.match(tech.body, /⚠ NEEDS\.md 读不到\(\/app\/doc\/NEEDS\.md\)/);
   const plain = renderDigestPush({ dateLabel: "2026-11-20", server, local, reds: reds2 });
-  assert.match(plain.body, /需求清单\(NEEDS\.md\)读不到\(\/app\/NEEDS\.md\)/);
-  assert.match(plain.body, /⚠ 需求清单[\s\S]*登服务器看 \/app\/NEEDS\.md 在不在/, "push 版红项两件套带下一步(返工建议 2)");
+  assert.match(plain.body, /需求清单\(NEEDS\.md\)读不到\(\/app\/doc\/NEEDS\.md\)/);
+  assert.match(plain.body, /⚠ 需求清单[\s\S]*登服务器看 \/app\/doc\/NEEDS\.md 在不在/, "push 版红项两件套带下一步(返工建议 2)");
   // #584:registry 面缺目录=红项 + push 版大白话两件套(下一步查容器里 /app/backend/ipdb/_sources 在不在)
   Object.assign(dr, { discover_conv: { search: 0, reads: 0, candidates: 0, enqueued: 0, missing: [], needs_file_missing: null, sources_dir_missing: "missing (/app/backend/ipdb/_sources)" } });
   const reds3 = collectRedItems({ server, local });
@@ -500,9 +500,9 @@ test("renderDigest/renderDigestPush:发现轮转化行(最近一轮;技术面+�
 });
 
 test("plainRedItem:NEEDS.md 读不到红项大白话两件套(#528 返工建议 2)", () => {
-  const plain = plainRedItem("2026-11-20-2200-discover NEEDS.md 读不到(/app/NEEDS.md)", "2026-11-20");
-  assert.match(plain, /需求清单 NEEDS\.md 读不到\(\/app\/NEEDS\.md\)/);
-  assert.match(plain, /登服务器看 \/app\/NEEDS\.md 在不在/);
+  const plain = plainRedItem("2026-11-20-2200-discover NEEDS.md 读不到(/app/doc/NEEDS.md)", "2026-11-20");
+  assert.match(plain, /需求清单 NEEDS\.md 读不到\(\/app\/doc\/NEEDS\.md\)/);
+  assert.match(plain, /登服务器看 \/app\/doc\/NEEDS\.md 在不在/);
   assert.match(plain, /镜像没带进去/);
 });
 
@@ -525,7 +525,7 @@ test("parseSshSections:手写 ssh 样本七标记逐节对号(#528 返工建议 
     '__STATE__{"status":"done"}',
     '__EXITS__{"triggered":false,"findings_n":0}',
     '__ENQUEUE__{"issues_opened":1,"issues":[{"candidate":"rdns","status":"created"}]}',
-    '__D1__{"candidates":[],"needs_file":"missing (/app/NEEDS.md)"}',
+    '__D1__{"candidates":[],"needs_file":"missing (/app/doc/NEEDS.md)"}',
     '__D2__{"candidates":[{"name":"rdns"}]}',
     '__D4__{"n_enqueued":1,"n_skipped":0}',
     '__CANDS__{"n":1,"candidates":[{"candidate":"rdns","name":"rDNS 主机名"}]}',
@@ -550,7 +550,7 @@ test("parseSshSections:手写 ssh 样本七标记逐节对号(#528 返工建议 
   assert.equal(JSON.parse(d.state).status, "done", "STATE 标记(#475 终态真源)");
   assert.equal(JSON.parse(d.exits).findings_n, 0, "EXITS 标记");
   assert.equal(JSON.parse(d.enqueue).issues_opened, 1, "ENQUEUE 标记");
-  assert.equal(JSON.parse(d.d1).needs_file, "missing (/app/NEEDS.md)", "D1 标记");
+  assert.equal(JSON.parse(d.d1).needs_file, "missing (/app/doc/NEEDS.md)", "D1 标记");
   assert.equal(JSON.parse(d.d2).candidates.length, 1, "D2 标记");
   assert.equal(JSON.parse(d.d4).n_enqueued, 1, "D4 标记");
   assert.equal(JSON.parse(d.cands).n, 1, "CANDS 标记(#563 候选清单件)");
