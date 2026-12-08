@@ -40,13 +40,16 @@ GRAYLOG_README = REPO / "integrations/graylog/README.md"
 STIX_EXPORT_PY = REPO / "backend/ipdb/_stix_export.py"
 MERGE_PY = REPO / "backend/ipdb/_merge.py"
 
-# _stix_export.py 实际构造的 stix2 对象类型(2026-11-27 #510 逐类核对):
-# Bundle 是容器不算对象类型;UUID 是 uuid5 命名空间的 stdlib 调用。
+# _stix_export.py 实际构造的 stix2 对象类型(2026-11-27 #510 逐类核对;
+# 2026-12-08 #678 B4 +DomainName/URL/File,键导出函数 to_stix_bundle_for_key):
+# Bundle 是容器不算对象类型;UUID/ValueError 是 stdlib 调用(后者 = 键型
+# 不支持时的 raise ValueError,非 stix2 构造)。
 _STIX_OBJECT_TYPES = {
     "Identity", "Indicator", "Relationship",
     "IPv4Address", "IPv6Address", "AutonomousSystem", "Location",
+    "DomainName", "URL", "File",
 }
-_STIX_SANCTIONED_NON_OBJECT_CALLS = {"Bundle", "UUID"}
+_STIX_SANCTIONED_NON_OBJECT_CALLS = {"Bundle", "UUID", "ValueError"}
 # 手册 STIX 段对每个对象类型的提及词(按手册自己的叫法,不硬套 STIX
 # 类型名;两份手册都用英文词,大小写不敏感、整词比对——免得 geolocation、
 # service identity 这类词误满足)。
@@ -58,6 +61,10 @@ _STIX_MANUAL_MENTIONS = {
     "IPv6Address": "ipv6",
     "AutonomousSystem": "autonomous system",
     "Location": "location",
+    # #678 B4:键导出的三种对象(手册按 STIX 类型名提及)
+    "DomainName": "domain-name",
+    "URL": "url",
+    "File": "file",
 }
 
 

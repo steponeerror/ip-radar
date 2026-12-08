@@ -22,6 +22,23 @@ _NS = UUID("6ba7b810-9dad-11d1-80b4-00c04fd430c8")
 # slug like "ip-radar-threat" is rejected by stix2's identifier validation).
 _EXT_ID = f"extension-definition--{uuid5(_NS, 'ip-radar-threat')}"
 
+# 哈希键算法 → STIX file.hashes 键名(#678 B4;规范键 sha256:<hex> 的小写
+# 算法名映射到 STIX 2.1 open vocab 的规范拼写)。
+_HASH_KEY_BY_ALGO = {
+    "md5": "MD5", "sha1": "SHA-1", "sha256": "SHA-256", "sha512": "SHA-512",
+}
+
+
+def _pattern_literal(s: str) -> str:
+    """Escape a value for a STIX pattern string literal (#984 fix P1-1):
+    `'` is a legal URL character, and stix2 validates the pattern on
+    Indicator construction — an unescaped quote raised InvalidValueError
+    and the endpoint surfaced it as a 500. Backslash first, then the
+    quote. All three key types go through this one helper (domain and
+    hash keys cannot carry these characters today; one path, no
+    exception to maintain)."""
+    return s.replace("\\", "\\\\").replace("'", "\\'")
+
 # Mapping from classification.type → STIX indicator_type (open vocab)
 _CLASSIFICATION_INDICATOR_TYPES = {
     "c2-server":           "malicious-activity",
@@ -205,6 +222,182 @@ def to_stix_bundle(lr: LookupResult) -> dict | None:
     all_objects = list(identities.values()) + objs
     bundle = Bundle(objects=all_objects, allow_custom=True)
     return json.loads(bundle.serialize())
+
+
+def to_stix_bundle_for_key(key_type: str, value: str, result: dict,
+                           related: list[dict]) -> dict | None:
+    """Convert a Registry.lookup_key result (#678 B2) for a non-IP key into a
+    STIX 2.1 Bundle (JSON-serializable dict). Contract:
+    docs/reports/2026-12-07-day-batch/678-nonip-keys/cut1/api-contract.md §4;
+    design draft §H; ruling 3 #15 (related-to for registrable domain, library
+    deterministic ids for the key SCO).
+
+    key_type: "domain" | "url" | "hash" (IP keys go through to_stix_bundle via
+    the shared endpoint path instead). value: canonical key (_keys.recognize).
+    result: Registry.lookup_key payload — classifications[ctype] is the
+    to_dict()-serialized dict form, NOT ClassificationAssessment.
+    related: the endpoint's _key_related(key) output (cut1 §3; 0 or 1 entry).
+
+    Returns None if the stix2 library is not installed.
+
+    NOTE: the Identity/Indicator/Bundle sections deliberately repeat
+    to_stix_bundle's logic against the dict shape — design draft §H pins the
+    old function byte-identical (the old endpoint must keep serving the exact
+    same bundle), so no shared refactor is possible.
+    """
+    try:
+        import stix2  # noqa: F811 — optional import
+    except ImportError:
+        logger.debug("stix2 not installed, STIX export unavailable")
+        return None
+
+    from stix2 import (Bundle, DomainName, URL, File, Indicator, Identity,
+                       Relationship)
+
+    # 1. Identity SCOs — one per participating source (same shape as
+    # to_stix_bundle §1; key results carry no geo fields, so classifications
+    # are the only source pool).
+    seen_sources = set()
+    for ca in result["classifications"].values():
+        for s in ca["sources"]:
+            seen_sources.add(s["source"])
+    identities = {}
+    for src_name in seen_sources:
+        identities[src_name] = Identity(
+            name=src_name,
+            identity_class="system",
+            x_reliability=_get_src_reliability(src_name),
+            x_authoritative=_is_authoritative(src_name),
+            allow_custom=True,
+        )
+
+    # 2. Key SCO — no explicit id: stix2 computes the spec's deterministic
+    # UUIDv5 id, so other STIX tools exporting the same value converge on the
+    # same id (ruling 3 #15; design draft §H 实测). This intentionally differs
+    # from the IP objects' project namespace.
+    if key_type == "domain":
+        key_sco = DomainName(value=value)
+    elif key_type == "url":
+        key_sco = URL(value=value)
+    elif key_type == "hash":
+        algo, _, hexdigest = value.partition(":")
+        key_sco = File(hashes={_HASH_KEY_BY_ALGO[algo]: hexdigest})
+    else:
+        raise ValueError(f"unsupported key type for STIX export: {key_type}")
+
+    objs = [key_sco]
+
+    # 3. Registrable-domain relationship (design draft §H: Relationship
+    # related-to — the spec has no word for subdomain→registrable, and ruling
+    # 3 #15 chose related-to over a custom x_ term). No confidence: the
+    # relation carries no verdict.
+    for rel in related:
+        if rel.get("relation") != "subdomain-of" or rel.get("type") != "domain":
+            continue
+        target = DomainName(value=rel["value"])
+        objs.append(target)
+        objs.append(Relationship(
+            id=f"relationship--{uuid5(_NS, 'related-to|' + value + '|' + rel['value'])}",
+            relationship_type="related-to",
+            source_ref=key_sco.id,
+            target_ref=target.id,
+            description=("registrable domain (public suffix list "
+                         f"{_psl_version()})"),
+        ))
+
+    # 4. Indicator SDOs — one per ACCUSING classification (same口径 as
+    # to_stix_bundle §5: verdict ∈ _ACCUSING 是真轴,存档/弃权章不指控;
+    # detail 汇总块/labels 同 ADR 0027 决策 5 与评审 #948 S-5 的过滤口径).
+    for ctype, ca in result["classifications"].items():
+        if ca["verdict"] not in _ACCUSING:
+            continue
+        summary = summarize_details(
+            [d for d in ca["details"] if d.get("verdict") in _ACCUSING])
+        ind_kw = {}
+        if summary["detail_families"]:
+            ind_kw["labels"] = list(summary["detail_families"])
+        if (summary["detail_families"] or summary["detail_first_seen"]
+                or summary["detail_last_seen"]):
+            parts = []
+            if summary["detail_families"]:
+                parts.append("families: " + ", ".join(
+                    summary["detail_families"]))
+            if summary["detail_first_seen"]:
+                parts.append("first seen " + summary["detail_first_seen"])
+            if summary["detail_last_seen"]:
+                parts.append("last seen " + summary["detail_last_seen"])
+            ext_ref = {"source_name": "ipradar-detail-summary",
+                       "description": "; ".join(parts)}
+            if summary["detail_first_seen"]:
+                ext_ref["first_seen"] = summary["detail_first_seen"]
+            if summary["detail_last_seen"]:
+                ext_ref["last_seen"] = summary["detail_last_seen"]
+            ind_kw["external_references"] = [ext_ref]
+        indicator_type = _CLASSIFICATION_INDICATOR_TYPES.get(ctype, "unknown")
+        # pattern per key type (design draft §H table); value goes through
+        # _pattern_literal (fix P1-1)
+        if key_type == "domain":
+            pattern = f"[domain-name:value = '{_pattern_literal(value)}']"
+        elif key_type == "url":
+            pattern = f"[url:value = '{_pattern_literal(value)}']"
+        else:
+            algo, _, hexdigest = value.partition(":")
+            pattern = (f"[file:hashes.'{_HASH_KEY_BY_ALGO[algo]}' "
+                       f"= '{_pattern_literal(hexdigest)}']")
+        # Deterministic ids: the OLD endpoint must stay byte-identical
+        # (design draft §H), so its library-generated random UUIDv4 ids were
+        # left untouched. On this new path Indicator / Relationship are
+        # seeded with uuid5 from the project namespace so re-exporting the
+        # same input yields the same bundle (B4 test contract). Identity /
+        # Bundle keep the library's random uuid4 ids — ruling 3 #15 only
+        # covers the three key SCO types, and nothing references these ids.
+        ind = Indicator(
+            id=f"indicator--{uuid5(_NS, f'indicator|{key_type}|{value}|{ctype}')}",
+            name=f"{value} — {ctype}/{ca['verdict']} ({ca['algorithm']})",
+            pattern=pattern,
+            pattern_type="stix",
+            indicator_types=[indicator_type],
+            confidence=ca["confidence"],
+            x_algorithm=ca["algorithm"],
+            x_classification_type=ctype,
+            x_verdict=ca["verdict"],
+            x_corroborated=ca["corroborated"],
+            extensions={
+                _EXT_ID: {
+                    "extension_type": "toplevel-property-extension",
+                    "detected": ca["detected"],
+                    "confidence": ca["confidence"],
+                    "algorithm": ca["algorithm"],
+                    "corroborated": ca["corroborated"],
+                    "reporter_total": ca["reporter_total"],
+                    "verdict_conflict": ca["verdict_conflict"],
+                    "malware_names": list(ca["malware_names"]),
+                    "sources": [
+                        {"source": s["source"], "reliability": s["reliability"],
+                         "authoritative": s["authoritative"],
+                         "value": s["value"]}
+                        for s in ca["sources"]
+                    ],
+                    "details": [dict(d) for d in ca["details"]],
+                }
+            },
+            allow_custom=True,
+            **ind_kw,
+        )
+        objs.append(ind)
+
+    # 5. Bundle — same return convention as to_stix_bundle §6 (JSON-serializable
+    # dict, not the stix2 object).
+    all_objects = list(identities.values()) + objs
+    bundle = Bundle(objects=all_objects, allow_custom=True)
+    return json.loads(bundle.serialize())
+
+
+def _psl_version() -> str:
+    # 惰性导入:PSL 表全量规则首次查询才加载,_psl 模块 import 便宜
+    # (只读文件头版本行),但让 _stix_export 的依赖图保持最小。
+    from . import _psl
+    return _psl.PSL_VERSION
 
 
 def _get_src_reliability(name: str) -> float:

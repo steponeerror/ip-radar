@@ -936,6 +936,7 @@ def _demo_path_hidden(app, path: str) -> bool | None:
 
 _DEMO_HEADER_PREFIXES = (
     "/api/lookup", "/api/query/stream", "/api/upload/stream", "/api/db-status",
+    "/api/stix",   # #678 B4:键 STIX 导出(与老 STIX 端点同鉴权面)
 )
 
 
@@ -1367,20 +1368,10 @@ async def lookup_by_key(request: Request):
     )
 
 
-@app.get("/api/lookup/{ip}/stix", response_model=dict,
-          dependencies=[*_QUERY_AUTH_DEPS],
-          responses={"400": {"model": ErrorEnvelope,
-                            "description": "invalid/reserved IP"},
-                     "429": {"model": ErrorEnvelope,
-                             "description": "rate limit exceeded"},
-                     "501": {"model": ErrorEnvelope,
-                             "description": "stix2 missing from a trimmed build "
-                                            "(the image ships it pre-installed)"},
-                     **_ERRS_READY})
-@_ipdb_ratelimit.keyed_query_limit()
-@_ipdb_ratelimit.anon_lookup_limit()
-async def lookup_stix(request: Request, ip: str):
-    """Single IP STIX 2.1 Bundle export."""
+async def _stix_by_ip(ip: str, request: Request) -> dict:
+    """IP 键 STIX 导出主体(#678 B4:从 lookup_stix 提出的无装饰器内部
+    函数,老端点与 GET /api/stix 的 IP 分支共用;行为与原函数体逐字
+    相同,老端点对外不变)。"""
     try:
         ipaddress.ip_address(ip)
     except ValueError:
@@ -1400,6 +1391,69 @@ async def lookup_stix(request: Request, ip: str):
         raise HTTPException(400, "reserved address: no threat intel")
 
     bundle = to_stix_bundle(result)
+    if bundle is None:
+        raise HTTPException(
+            501,
+            "STIX export unavailable: stix2 missing from this trimmed build "
+            "(the image ships it pre-installed)",
+        )
+    return bundle
+
+
+@app.get("/api/lookup/{ip}/stix", response_model=dict,
+          dependencies=[*_QUERY_AUTH_DEPS],
+          responses={"400": {"model": ErrorEnvelope,
+                            "description": "invalid/reserved IP"},
+                     "429": {"model": ErrorEnvelope,
+                             "description": "rate limit exceeded"},
+                     "501": {"model": ErrorEnvelope,
+                             "description": "stix2 missing from a trimmed build "
+                                            "(the image ships it pre-installed)"},
+                     **_ERRS_READY})
+@_ipdb_ratelimit.keyed_query_limit()
+@_ipdb_ratelimit.anon_lookup_limit()
+async def lookup_stix(request: Request, ip: str):
+    """Single IP STIX 2.1 Bundle export."""
+    return await _stix_by_ip(ip, request)
+
+
+@app.get("/api/stix", response_model=dict,
+          dependencies=[*_QUERY_AUTH_DEPS],
+          responses={"400": {"model": ErrorEnvelope,
+                            "description": "missing or unrecognized key / "
+                                           "reserved IP"},
+                     "429": {"model": ErrorEnvelope,
+                             "description": "rate limit exceeded"},
+                     "501": {"model": ErrorEnvelope,
+                             "description": "stix2 missing from a trimmed build "
+                                            "(the image ships it pre-installed)"},
+                     **_ERRS_READY})
+@_ipdb_ratelimit.keyed_query_limit()
+@_ipdb_ratelimit.anon_lookup_limit()
+async def stix_by_key(request: Request):
+    """键 STIX 2.1 Bundle 导出(#678 B4,契约 cut1/api-contract.md §4):
+    IP 键走 _stix_by_ip(与 GET /api/lookup/{ip}/stix 同一套输出);域名/
+    URL/哈希键走 Registry.lookup_key(B2)+ to_stix_bundle_for_key
+    (键对象用库规范确定性 id;注册域关系一条 related-to)。鉴权、限流、
+    演示站前缀与老 STIX 端点同构。"""
+    q = (request.query_params.get("q") or "").strip()
+    if not q:
+        raise ApiError(ErrorCode.invalid_key, "missing or empty q parameter")
+    try:
+        ipaddress.ip_address(q)
+    except ValueError:
+        pass
+    else:
+        return await _stix_by_ip(q, request)
+    key = _ipdb_keys.recognize(q)
+    if key is None:
+        raise ApiError(ErrorCode.invalid_key, f"unrecognized key: {q}")
+    # 键库读走线程(与 lookup_by_key 同款,不堵事件循环)
+    result = await asyncio.to_thread(_ipdb_registry.lookup_key, key.value,
+                                     allowed_sources=_scope_fset(request))
+    from ipdb._stix_export import to_stix_bundle_for_key
+    bundle = to_stix_bundle_for_key(key.type, key.value, result,
+                                    _key_related(key))
     if bundle is None:
         raise HTTPException(
             501,
