@@ -330,10 +330,10 @@ export async function runLift({ sandbox, roundDir, fleetRoot, devRoot, python, s
   const row = `| ${stem} | [${provider}](${dossier.url}) | ${contributes} | |`;
   edit("README.md", (t) => bumpReadmeCount(t), "README 源数");
   edit("README.zh-CN.md", (t) => bumpReadmeZhCount(t), "README.zh 源数");
-  edit("MANUAL.md", (t) => insertSourceRow(bumpManualImageAlt(bumpManualCounts(t, { keyless: !keyed })), MANUAL_SOURCE_SECTION_OF[added[0].category] ?? "Threat Reputation", row), "MANUAL 计数+附录源表行");
-  edit("MANUAL.zh-CN.md", (t) => insertSourceRow(bumpManualZhCounts(t, { keyless: !keyed }), MANUAL_SOURCE_ZH_SECTION_OF[added[0].category] ?? "威胁信誉", row), "MANUAL.zh 计数+附录源表行");
+  edit("doc/MANUAL.md", (t) => insertSourceRow(bumpManualImageAlt(bumpManualCounts(t, { keyless: !keyed })), MANUAL_SOURCE_SECTION_OF[added[0].category] ?? "Threat Reputation", row), "MANUAL 计数+附录源表行");
+  edit("doc/MANUAL.zh-CN.md", (t) => insertSourceRow(bumpManualZhCounts(t, { keyless: !keyed }), MANUAL_SOURCE_ZH_SECTION_OF[added[0].category] ?? "威胁信誉", row), "MANUAL.zh 计数+附录源表行");
   const entries = changelogEntries({ source: stem, dossier, roundId, stats: { model_calls: stats9?.model_calls ?? 0, totalTokens: envelopeUsage(roundDir).totalTokens, cost: envelopeUsage(roundDir).cost, wall_s: stats9?.wall_s ?? 0 } });
-  edit("CHANGELOG.md", (t) => {
+  edit("doc/CHANGELOG.md", (t) => {
     const i = t.indexOf("### 新增 Added");
     if (i < 0) throw new LiftError("docs", "CHANGELOG 缺 ### 新增 Added 节");
     const j = t.indexOf("\n", i) + 1;

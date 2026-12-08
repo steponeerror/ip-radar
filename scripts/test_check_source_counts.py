@@ -169,7 +169,7 @@ def test_readme_zh_inline_name_list_drift_red(tmp_path):
 def test_manual_en_fraction_flipped_red(tmp_path):
     c = csc.derive_counts()
     errs = _mutated_copy(
-        tmp_path, "MANUAL.md",
+        tmp_path, "doc/MANUAL.md",
         rf"\({c['keyless_public']} of the {c['public_total']} sources\)",
         f"({c['keyless_public'] - 1} of the {c['public_total'] + 1} sources)")
     assert any("免钥公开源数" in e for e in errs)
@@ -177,7 +177,7 @@ def test_manual_en_fraction_flipped_red(tmp_path):
 
 
 def test_manual_en_word_number_flipped_red(tmp_path):
-    errs = _mutated_copy(tmp_path, "MANUAL.md",
+    errs = _mutated_copy(tmp_path, "doc/MANUAL.md",
                          r"The seven keyed sources", "The six keyed sources")
     assert any("(数词)" in e for e in errs), errs
 
@@ -185,20 +185,20 @@ def test_manual_en_word_number_flipped_red(tmp_path):
 def test_manual_zh_counts_flipped_red(tmp_path):
     c = csc.derive_counts()
     errs = _mutated_copy(
-        tmp_path, "MANUAL.zh-CN.md",
+        tmp_path, "doc/MANUAL.zh-CN.md",
         rf"（{c['public_total']} 个源中的 {c['keyless_public']} 个）",
         f"（{c['public_total'] + 1} 个源中的 {c['keyless_public'] - 1} 个）")
     assert len([e for e in errs if "公开源总数" in e or "免钥公开源数" in e]) == 2, errs
 
 
 def test_manual_zh_word_number_flipped_red(tmp_path):
-    errs = _mutated_copy(tmp_path, "MANUAL.zh-CN.md",
+    errs = _mutated_copy(tmp_path, "doc/MANUAL.zh-CN.md",
                          r"七个 key 源", "六个 key 源")
     assert any("(数词)" in e for e in errs), errs
 
 
 def test_context_token_entry_flipped_red(tmp_path):
-    errs = _mutated_copy(tmp_path, "CONTEXT.md", r"共 5 key 7 行", "共 4 key 5 行")
+    errs = _mutated_copy(tmp_path, "doc/CONTEXT.md", r"共 5 key 7 行", "共 4 key 5 行")
     assert any("密钥变量数/带钥源数" in e for e in errs), errs
 
 
@@ -559,7 +559,7 @@ def test_main_red_when_publisher_table_grows(tmp_path, capsys):
 
 def test_missing_doc_file_fails_loud(tmp_path):
     root = _fixture_root(tmp_path)
-    (root / "CONTEXT.md").unlink()
+    (root / "doc/CONTEXT.md").unlink()
     assert csc.main(["--root", str(root)]) == 1   # 扫描面收缩必须显式改闸,不许静默
 
 
@@ -594,17 +594,17 @@ def test_readme_pipeline_svg_counts_flipped_red(tmp_path, rel, fmt):
 
 def test_new_legs_manual_key_envs_word_red(tmp_path):
     """评审 P2-1 增补腿:MANUAL 双语 five source keys / 五个源密钥(数词)。"""
-    errs = _mutated_copy(tmp_path, "MANUAL.md", "the five source keys",
+    errs = _mutated_copy(tmp_path, "doc/MANUAL.md", "the five source keys",
                          "the six source keys")
     assert any("密钥变量数(数词" in e for e in errs), errs
-    errs = _mutated_copy(tmp_path, "MANUAL.zh-CN.md", "五个源密钥", "六个源密钥")
+    errs = _mutated_copy(tmp_path, "doc/MANUAL.zh-CN.md", "五个源密钥", "六个源密钥")
     assert any("密钥变量数(数词" in e for e in errs), errs
 
 
 def test_new_leg_glossary_registered_total_red(tmp_path):
     """评审 P2-2 增补腿:GLOSSARY 源底座条活计数(登记总数口径,含私有源)。"""
     c = csc.derive_counts()
-    errs = _mutated_copy(tmp_path, "GLOSSARY.md",
+    errs = _mutated_copy(tmp_path, "doc/GLOSSARY.md",
                          rf"全部 {len(c['registered'])} 个源",
                          f"全部 {len(c['registered']) - 1} 个源")
     assert any("登记源总数" in e for e in errs), errs
@@ -674,10 +674,10 @@ def test_manual_source_tables_match_registry_on_real_repo():
 def test_manual_source_table_row_dropped_red(tmp_path):
     """源表少一行(2026-11-25 量出的漏法:计数句全对、表里没补行)→ 红,报出缺的源名;main 也红。"""
     root = _fixture_root(tmp_path)
-    p, lines, i = _fixture_source_row(root, "MANUAL.md", "echelon")
+    p, lines, i = _fixture_source_row(root, "doc/MANUAL.md", "echelon")
     p.write_text("".join(lines[:i] + lines[i + 1:]), encoding="utf-8")
     errs = csc.check_source_tables(root, _fixture_counts(root))
-    assert len(errs) == 1 and errs[0].startswith("MANUAL.md:"), errs
+    assert len(errs) == 1 and errs[0].startswith("doc/MANUAL.md:"), errs
     assert "缺 ['echelon']" in errs[0] and "多 无" in errs[0], errs
     assert csc.main(["--root", str(root)]) == 1
 
@@ -685,11 +685,11 @@ def test_manual_source_table_row_dropped_red(tmp_path):
 def test_manual_source_table_unknown_name_red(tmp_path):
     """源表多出一个登记表里没有的名字 → 红,「多」带行号(要去那一行改)。"""
     root = _fixture_root(tmp_path)
-    p, lines, i = _fixture_source_row(root, "MANUAL.zh-CN.md", "echelon")
+    p, lines, i = _fixture_source_row(root, "doc/MANUAL.zh-CN.md", "echelon")
     lines[i] = lines[i].replace("| echelon |", "| ghost_source |", 1)
     p.write_text("".join(lines), encoding="utf-8")
     errs = csc.check_source_tables(root, _fixture_counts(root))
-    assert len(errs) == 1 and errs[0].startswith("MANUAL.zh-CN.md:"), errs
+    assert len(errs) == 1 and errs[0].startswith("doc/MANUAL.zh-CN.md:"), errs
     assert "缺 ['echelon']" in errs[0], errs
     assert f"多 ['ghost_source(第 {i + 1} 行)']" in errs[0], errs
     assert csc.main(["--root", str(root)]) == 1
@@ -698,7 +698,7 @@ def test_manual_source_table_unknown_name_red(tmp_path):
 def test_manual_source_table_private_source_listed_red(tmp_path):
     """eval_excluded 的私有源(honyport)写进公开源表 → 红:公开源 = 登记 − eval_excluded 的口径钉。"""
     root = _fixture_root(tmp_path)
-    p, lines, i = _fixture_source_row(root, "MANUAL.md", "nerd_medconf")
+    p, lines, i = _fixture_source_row(root, "doc/MANUAL.md", "nerd_medconf")
     lines.insert(i, "| honyport | local | private observation source | |\n")
     p.write_text("".join(lines), encoding="utf-8")
     errs = csc.check_source_tables(root, _fixture_counts(root))
@@ -708,7 +708,7 @@ def test_manual_source_table_private_source_listed_red(tmp_path):
 def test_manual_source_table_duplicate_row_red(tmp_path):
     """同一源在表里出现两次 → 红(加源流程重跑把行加两遍的形状)。"""
     root = _fixture_root(tmp_path)
-    p, lines, i = _fixture_source_row(root, "MANUAL.md", "nerd_medconf")
+    p, lines, i = _fixture_source_row(root, "doc/MANUAL.md", "nerd_medconf")
     lines.insert(i, lines[i])
     p.write_text("".join(lines), encoding="utf-8")
     errs = csc.check_source_tables(root, _fixture_counts(root))
@@ -718,12 +718,12 @@ def test_manual_source_table_duplicate_row_red(tmp_path):
 def test_manual_source_table_section_or_header_rewritten_fails_loud(tmp_path):
     """标题被改写、或节里混进一张非源表 → 这一层不静默退出:名单比对一退出,缺行就永远看不见。"""
     root = _fixture_root(tmp_path)
-    p = root / "MANUAL.md"
+    p = root / "doc/MANUAL.md"
     text = p.read_text(encoding="utf-8")
     p.write_text(text.replace("## Appendix: Data sources and acknowledgements", "## Sources & Thanks"),
                  encoding="utf-8")
     errs = csc.check_source_tables(root, _fixture_counts(root))
-    assert len(errs) == 1 and errs[0].startswith("MANUAL.md:") and "找不到二级标题" in errs[0], errs
+    assert len(errs) == 1 and errs[0].startswith("doc/MANUAL.md:") and "找不到二级标题" in errs[0], errs
     assert csc.main(["--root", str(root)]) == 1
     # 附录节是手册最后一节:把一张非源表塞进节内(标题之后)
     p.write_text(text.replace(
@@ -735,7 +735,7 @@ def test_manual_source_table_section_or_header_rewritten_fails_loud(tmp_path):
     assert len(errs) == 1 and "表头不是「Source / 源」" in errs[0], errs
     p.write_text(text, encoding="utf-8")   # 还原:下一种情形从不带那张表的版本开始
     # 首格不是源名形状(带了说明文字)同样报错:名单比对不带着读不懂的行往下走
-    p2, lines2, j = _fixture_source_row(root, "MANUAL.md", "nerd_medconf")
+    p2, lines2, j = _fixture_source_row(root, "doc/MANUAL.md", "nerd_medconf")
     lines2[j] = lines2[j].replace("| nerd_medconf |", "| nerd_medconf (paid tier) |", 1)
     p2.write_text("".join(lines2), encoding="utf-8")
     errs = csc.check_source_tables(root, _fixture_counts(root))
@@ -745,7 +745,7 @@ def test_manual_source_table_section_or_header_rewritten_fails_loud(tmp_path):
 def test_manual_source_table_empty_first_cell_red(tmp_path):
     """首格为空的表行不静默跳过:既不计也不报就等于放走一行(本层「不静默」的说法要成立)。"""
     root = _fixture_root(tmp_path)
-    p, lines, i = _fixture_source_row(root, "MANUAL.md", "nerd_medconf")
+    p, lines, i = _fixture_source_row(root, "doc/MANUAL.md", "nerd_medconf")
     lines[i] = lines[i].replace("| nerd_medconf |", "|  |", 1)
     p.write_text("".join(lines), encoding="utf-8")
     errs = csc.check_source_tables(root, _fixture_counts(root))
@@ -756,7 +756,7 @@ def test_manual_source_table_scope_ends_at_next_h2(tmp_path):
     """下一个二级标题之后的表不归这一层管:在附录之后(夹具里补一个二级标题)放一张非源表,仍绿。
     (实现里收口的那个 break 删掉就红——真手册附录是最后一节、节后没有表行,别的测试钉不住它。)"""
     root = _fixture_root(tmp_path)
-    p = root / "MANUAL.md"
+    p = root / "doc/MANUAL.md"
     text = p.read_text(encoding="utf-8")
     p.write_text(text + "\n## After the appendix\n\n| Key | Meaning |\n|---|---|\n| x | y |\n",
                  encoding="utf-8")
@@ -766,14 +766,14 @@ def test_manual_source_table_scope_ends_at_next_h2(tmp_path):
 def test_manual_source_table_ignores_fenced_block_and_reads_indented_rows(tmp_path):
     """节里的三反引号围栏内含表行 → 不算表;行首缩进两个空格的源表行 → 照收。"""
     root = _fixture_root(tmp_path)
-    p = root / "MANUAL.md"
+    p = root / "doc/MANUAL.md"
     text = p.read_text(encoding="utf-8")
     p.write_text(text.replace(
         "### Geo & ASN",
         "```\n| Key | Meaning |\n|---|---|\n| x | y |\n```\n\n### Geo & ASN"),
         encoding="utf-8")
     assert csc.check_source_tables(root, _fixture_counts(root)) == []
-    p, lines, i = _fixture_source_row(root, "MANUAL.md", "nerd_medconf")
+    p, lines, i = _fixture_source_row(root, "doc/MANUAL.md", "nerd_medconf")
     lines[i] = "  " + lines[i]
     p.write_text("".join(lines), encoding="utf-8")
     assert csc.check_source_tables(root, _fixture_counts(root)) == []
@@ -782,7 +782,7 @@ def test_manual_source_table_ignores_fenced_block_and_reads_indented_rows(tmp_pa
 def test_missing_readme_is_reported_not_raised(tmp_path, capsys):
     """手册缺失:本层报一条错、main 红——不让 FileNotFoundError 穿出去只剩 traceback。"""
     root = _fixture_root(tmp_path)
-    (root / "MANUAL.zh-CN.md").unlink()
+    (root / "doc/MANUAL.zh-CN.md").unlink()
     assert csc.main(["--root", str(root)]) == 1
     out = capsys.readouterr().out
-    assert "MANUAL.zh-CN.md: 源表层退出比对失败" in out, out[-600:]
+    assert "doc/MANUAL.zh-CN.md: 源表层退出比对失败" in out, out[-600:]

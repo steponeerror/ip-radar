@@ -16,8 +16,8 @@ Extraction domain (出处: 尾段,词条正文里的提及不检):
 import re
 from pathlib import Path
 
-REPO = Path(__file__).resolve().parents[3]          # 仓库根 (GLOSSARY.md 在根)
-GLOSSARY = REPO / "GLOSSARY.md"
+REPO = Path(__file__).resolve().parents[3]          # 仓库根 (GLOSSARY.md 在 doc/)
+GLOSSARY = REPO / "doc" / "GLOSSARY.md"
 ANCHOR_MARK = "出处:"
 
 _ANCHOR_TOKEN = re.compile(r"([A-Za-z0-9_./]+\.py)(?::(\d+))?(?:\(([^)]*)\))?")
@@ -148,7 +148,7 @@ def _banned_terms():
 def _living_text(rel: str) -> str:
     """读活文档;GLOSSARY 排除改名对照/已退役两节(旧词只许住那两处)。"""
     path = REPO / rel
-    if rel != "GLOSSARY.md":
+    if rel != "doc/GLOSSARY.md":
         return path.read_text(encoding="utf-8")
     living, skip = [], False
     for l in path.read_text(encoding="utf-8").splitlines():
@@ -161,8 +161,8 @@ def _living_text(rel: str) -> str:
 
 # 活文档扫描面 = 中文文档面。代码标识符/CHANGELOG/notes/ADR 不在内;ops/agent md 面 #259 已改名但未入扫描面（收面前置=先清 ops/pipeline-core/fixtures/pipeline/README.md:50 等存旧词文件）
 LIVING_DOCS = [
-    "GLOSSARY.md", "CONTEXT.md", "NEEDS.md",
-    "README.md", "README.zh-CN.md", "MANUAL.md", "MANUAL.zh-CN.md",
+    "doc/GLOSSARY.md", "doc/CONTEXT.md", "doc/NEEDS.md",
+    "README.md", "README.zh-CN.md", "doc/MANUAL.md", "doc/MANUAL.zh-CN.md",
 ] + sorted(str(p.relative_to(REPO)) for p in (REPO / ".pi/skills").rglob("*.md"))
 
 

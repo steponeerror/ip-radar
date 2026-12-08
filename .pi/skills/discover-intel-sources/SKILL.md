@@ -67,7 +67,7 @@ Extensible discipline):
 
    Then **prioritize the census with four inputs** — the gap statement must cite
 demand evidence (a NEEDS row or a probe column), never schema alone:
-   - **`NEEDS.md`** (repo root): the living demand ledger — read every open /
+   - **`NEEDS.md`** (repo `doc/`): the living demand ledger — read every open /
      候选 row first; any "想问而无槽/答不出" lands there (census output seeds
      it; 2026-10-10 first seed = ip-info census, docs/research archive).
    - **`cd backend && python -m ipdb._eval --demand`**: per-field answer-rate

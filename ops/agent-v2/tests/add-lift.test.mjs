@@ -51,7 +51,7 @@ test("insertSourceRow:节内表尾插行;节缺席/无表=红", () => {
 
 test("真手册附录钉面:三类节的源表行都能插进去(行落在该节最后一条表行之后;2026-12-07 README 重构把源表搬进手册附录)", () => {
   const row = "| ghost_source_fixture | [g](u) | fixture | |";
-  for (const [rel, sections] of [["MANUAL.md", MANUAL_SOURCE_SECTION_OF], ["MANUAL.zh-CN.md", MANUAL_SOURCE_ZH_SECTION_OF]]) {
+  for (const [rel, sections] of [["doc/MANUAL.md", MANUAL_SOURCE_SECTION_OF], ["doc/MANUAL.zh-CN.md", MANUAL_SOURCE_ZH_SECTION_OF]]) {
     const before = read(rel).split("\n");
     for (const title of Object.values(sections)) {
       const out = insertSourceRow(before.join("\n"), title, row).split("\n");
@@ -211,9 +211,9 @@ test("roundStemOf 真轮工件只读回归:2026-11-20-2210-add 的 a3-implement.
 test("真仓件钉面:六计数面+劈分八钉+critic 针+冒烟计数,全部恰一命中可变换(只读)", () => {
   assert.match(bumpReadmeCount(read("README.md")), /Pull \d+ public sources/);
   bumpReadmeZhCount(read("README.zh-CN.md"));
-  bumpManualCounts(read("MANUAL.md"), { keyless: true });
-  bumpManualImageAlt(read("MANUAL.md"));
-  bumpManualZhCounts(read("MANUAL.zh-CN.md"), { keyless: true });
+  bumpManualCounts(read("doc/MANUAL.md"), { keyless: true });
+  bumpManualImageAlt(read("doc/MANUAL.md"));
+  bumpManualZhCounts(read("doc/MANUAL.zh-CN.md"), { keyless: true });
   const splitMeta = JSON.parse(read("ops/agent-v2/bench/rrsi-domain/data/split.jsonl").split("\n")[0]);
   syncRrsiSplitPins(read("ops/agent-v2/tests/rrsi-split.test.mjs"), { evolve: splitMeta.evolve, heldout: splitMeta.heldout, total: splitMeta.total, rosterTotal: splitMeta.rosterTotal, exempt: splitMeta.exemptTotal, tag: "test" });
   syncRrsiDomainPin(read("ops/agent-v2/tests/rrsi-domain.test.mjs"), { total: splitMeta.total, tag: "test" });
