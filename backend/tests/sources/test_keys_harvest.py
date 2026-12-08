@@ -323,3 +323,27 @@ def test_tweetfeed_url_row_column_count_guard(tmp_path, caplog):
              if r.name == "ipdb._sources.tweetfeed"
              and "keys harvest" in r.getMessage()]
     assert any("rejected=2" in m and "url-column-count=2" in m for m in infos)
+
+
+def test_threatfox_keys_short_row_counted_not_raised(tmp_path, caplog):
+    """终审 P2-1(#678 切法一):键遍守卫 < 6(与 _fields 直下标
+    row[0..5] 一致)——恰 4–5 列的域名 / URL / 哈希行计 short-row、不产
+    键、不抛(stage_keys 先于 IP 重建执行,异常上抛会带掉整轮 IP 刷新)。
+    守卫改回 < 4 本条红(变异②)。IP 遍 parse_row 对 4–5 列 ip:port 行
+    是改前就有的旧问题,另开 #993,本文件不钉。"""
+    rows = _TF_HEADER + (
+        # 恰 4 列的 domain 行:旧守卫(< 4)放行后 _fields 取 row[4] 抛
+        "2026-12-01 00:00:00,uuid-9,evil.example.com,domain\n"
+        # 列齐对照行照常收
+        "2026-12-01 00:00:00,uuid-2,evil.example.com,domain,botnet_cc,"
+        "win.vidar,,Evil Domain,2026-12-02 00:00:00,50,c10,c11,,c13,c14\n"
+    )
+    (tmp_path / "threatfox.csv").write_text(rows)
+    src = ThreatFoxSource(data_dir=tmp_path)
+    with caplog.at_level(logging.INFO, logger="ipdb._sources.threatfox"):
+        keys = list(src.harvest_keys())
+    assert [k for k, _ in keys] == ["evil.example.com"]
+    infos = [r.getMessage() for r in caplog.records
+             if r.name == "ipdb._sources.threatfox"
+             and "keys harvest" in r.getMessage()]
+    assert any("rejected=1" in m and "short-row=1" in m for m in infos)

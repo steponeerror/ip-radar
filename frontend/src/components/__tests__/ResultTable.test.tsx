@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { screen, fireEvent, within, waitFor } from "@testing-library/react";
+import { screen, fireEvent, within, waitFor, act } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { renderWithI18n } from "../../test/i18nTestUtils";
 import { ensureOpenCC } from "../../i18n/opencc";
@@ -1110,7 +1110,7 @@ describe("ResultTable mixed batch (#678 切法一 F1a)", () => {
     renderWithI18n(<ResultTable results={[obsDomain]} onRelatedKeyQuery={onRelated} />);
     fireEvent.click(screen.getByText("evil.com"));
     expect(await screen.findByText("Related keys")).toBeInTheDocument();
-    expect(screen.getByText("Registered domain")).toBeInTheDocument();
+    expect(screen.getByText("Registrable domain")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "example.com" }));
     expect(onRelated).toHaveBeenCalledWith("example.com");
     vi.unstubAllGlobals();
@@ -1269,6 +1269,43 @@ describe("ResultTable mixed batch (#678 切法一 F1a)", () => {
       expect.stringContaining("/api/lookup?q=evil.com"),
       expect.anything(),
     );
+    vi.unstubAllGlobals();
+  });
+
+  it("相关键失败缓存 10 秒过期:期内收起再展开不重发,过 11 秒重发(终审 P2-6)", async () => {
+    const fetchMock = routeFetch([], false);
+    renderWithI18n(<ResultTable results={[obsDomainWithEvidence]} />);
+    // 面板展开后键在行内与面板各出现一次,getByText 会撞多元素——用行元素
+    // 的键盘路径(Enter 展开 / Space 收起,U3)控制开合。
+    const row = screen.getByText("evil.com").closest("tr")!;
+    fireEvent.keyDown(row, { key: "Enter" });
+    await screen.findByText("Related keys could not be loaded right now.");
+    fireEvent.keyDown(row, { key: " " });                   // 收起
+    await waitFor(() => expect(screen.queryByText("Intel evidence")).not.toBeInTheDocument());
+    const lookupCalls = () =>
+      fetchMock.mock.calls.filter(([u]) => String(u).includes("/api/lookup?q=evil.com")).length;
+    expect(lookupCalls()).toBe(1);
+
+    vi.useFakeTimers();
+    try {
+      // 10 秒内(用例换新缓存、未过期):再展开不发请求。初值惰性取自
+      // 缓存(同步渲染 failed 态),无异步可等——直接断言。
+      fireEvent.keyDown(row, { key: "Enter" });              // 再展开
+      expect(screen.getByText("Related keys could not be loaded right now.")).toBeInTheDocument();
+      expect(lookupCalls()).toBe(1);
+      fireEvent.keyDown(row, { key: " " });                  // 收起
+
+      // 过 11 秒:失败条目失效,再展开重新请求(删 getCachedLookup 的
+      // 过期判断本条红,变异③)。假定时器下不能再用 findBy/waitFor
+      // (waitFor 的轮询定时器被冻结),act 冲微任务后同步断言。
+      await act(async () => { vi.advanceTimersByTime(11_000); });
+      fireEvent.keyDown(row, { key: "Enter" });              // 再展开
+      await act(async () => {});
+      expect(screen.getByText("Related keys could not be loaded right now.")).toBeInTheDocument();
+      expect(lookupCalls()).toBe(2);
+    } finally {
+      vi.useRealTimers();
+    }
     vi.unstubAllGlobals();
   });
 

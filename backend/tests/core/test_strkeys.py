@@ -462,3 +462,28 @@ def test_rebuild_child_main_lane_writes_key_store(tmp_path, monkeypatch):
     base = _strkeys.keys_base(src)
     assert _db.read_ptr(base) is not None
     assert _strkeys.read_rows(base, "evil.example") == [{"marker": "C"}]
+
+
+def test_key_env_evicts_old_epochs_of_same_base(tmp_path):
+    """终审 P1-1(#678 切法一):换纪元后 _key_env 逐出同 base 的旧纪元
+    句柄(只 pop 不 close)——旧 data.mdb 所在目录已被 commit prune,
+    句柄永驻则每个被查过的纪元留 24–102 MB 磁盘不回收。表键是纪元目录
+    路径 <base>.<epoch>,同 base 各纪元共享去掉尾段纪元号的词干。删除
+    逐出循环本条红(变异①)。"""
+    _strkeys._KEY_ENVS.clear()
+    try:
+        src = _FakeSrc(tmp_path, [("evil.example", _Ev({"marker": "N"}))])
+        base = _strkeys.keys_base(src)
+        _commit_store(src)                       # 纪元 0
+        epoch0 = _db.read_ptr(base)
+        assert _strkeys.read_rows(base, "evil.example") == [{"marker": "N"}]
+        assert _db.env_dir(base, epoch0) and str(_db.env_dir(base, epoch0)) in _strkeys._KEY_ENVS
+        _commit_store(src)                       # 纪元 1(换纪元)
+        epoch1 = _db.read_ptr(base)
+        assert epoch1 != epoch0
+        _strkeys.read_rows(base, "evil.example")
+        remaining = [k for k in _strkeys._KEY_ENVS
+                     if k.startswith(str(base) + ".")]
+        assert remaining == [str(_db.env_dir(base, epoch1))]
+    finally:
+        _strkeys._KEY_ENVS.clear()
