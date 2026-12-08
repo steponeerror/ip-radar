@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { renderWithI18n } from "../../test/i18nTestUtils";
 import { ensureOpenCC } from "../../i18n/opencc";
 import { ResultTable } from "../ResultTable";
+import { resetLookupKeyCache } from "../lookupKeyCache";
 import type { ClassificationAssessment, LookupKeyResponse, LookupResult, ObservableResult } from "../../api";
 
 const mf = <T,>(value: T, confidence = 95) => ({
@@ -1005,10 +1006,19 @@ const ipB: LookupResult = { ...ipA, ip: "1.1.1.1" };
 // #678 F1b:详情面板展开时 lookupKey(GET /api/lookup?q=,契约 §3)与
 // 非 IP 行 STIX 导出(GET /api/stix?q=,契约 §4)都走 global fetch;
 // 按 URL 前缀分流的桩(lookupKey 恒回 resolver.configured=false + related)。
-const routeFetch = (related: LookupKeyResponse["related"]) => {
+const routeFetch = (related: LookupKeyResponse["related"], lookupOk = true) => {
   const fetchMock = vi.fn((input: RequestInfo | URL) => {
     const url = String(input);
     if (url.startsWith("/api/lookup?q=")) {
+      // 修批 P2-1:lookupOk=false 模拟单键查询 500(失败态用例);
+      // requestJson 非 2xx 会读响应体再抛(throwApiError),json 要能给。
+      if (!lookupOk) {
+        return Promise.resolve({
+          ok: false,
+          status: 500,
+          json: async () => ({ error: { code: "internal", message: "boom" } }),
+        });
+      }
       return Promise.resolve({
         ok: true,
         json: async () => ({
@@ -1026,6 +1036,9 @@ const routeFetch = (related: LookupKeyResponse["related"]) => {
 };
 
 describe("ResultTable mixed batch (#678 切法一 F1a)", () => {
+  // 修批 P2-1:面板的模块级查询缓存跨用例泄漏,每个用例先清(真实页面语义:
+  // 缓存只在一个页面生命周期内有效)。
+  beforeEach(() => resetLookupKeyCache());
   it("混合批:多出「类型」列;非 IP 行显规范键、title 是原串、IP 专属列留空", () => {
     renderWithI18n(<ResultTable results={[ipA, ipB, obsDomain, obsUrl, obsHash]} />);
     expect(screen.getByRole("columnheader", { name: "Type" })).toBeInTheDocument();
@@ -1053,7 +1066,9 @@ describe("ResultTable mixed batch (#678 切法一 F1a)", () => {
   });
 
   it("非 IP 行展开:详情面板(键信息 + 情报证据 + 解析记录空态,F1b)", async () => {
-    vi.stubGlobal("fetch", routeFetch([]));
+    // 修批 P2-5:断言确实向 /api/lookup?q=<规范键> 发了请求(分得清「返回空」与「没发」)
+    const fetchMock = routeFetch([]);
+    vi.stubGlobal("fetch", fetchMock);
     renderWithI18n(<ResultTable results={[obsDomainWithEvidence]} />);
     fireEvent.click(screen.getByText("evil.com"));
     // 证据段:分类行(类别标签 + 判定 + 置信度)与逐源行(源名)都在面板内
@@ -1063,9 +1078,13 @@ describe("ResultTable mixed batch (#678 切法一 F1a)", () => {
     expect(within(panel).getByText("spamhaus")).toBeInTheDocument();
     // 顶部:类型 + 规范键(title=原串)+ 原串行(raw ≠ 规范键才显)
     expect(within(panel).getByTitle("EVIL.com.")).toBeInTheDocument();
-    expect(within(panel).getByText("Raw input")).toBeInTheDocument();
+    expect(within(panel).getByText("Original input")).toBeInTheDocument();
     // 解析记录空态(切法一 resolver.configured 恒 false)
     expect(within(panel).getByText("Resolver not configured")).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledWith(
+      expect.stringContaining("/api/lookup?q=evil.com"),
+      expect.anything(),
+    );
     vi.unstubAllGlobals();
   });
 
@@ -1122,7 +1141,7 @@ describe("ResultTable mixed batch (#678 切法一 F1a)", () => {
       "/api/stix?q=evil.com",
       { headers: { "x-ipradar-client": "web" } },
     ));
-    await waitFor(() => expect(downloads).toEqual(["stix-evil.com.json"]));
+    await waitFor(() => expect(downloads).toEqual(["stix-evil.com-1867b49a.json"]));
     expect(urlRevokeSpy).toHaveBeenCalledWith("blob:stix-mock");
     clickSpy.mockRestore();
     urlCreateSpy.mockRestore();
@@ -1130,7 +1149,7 @@ describe("ResultTable mixed batch (#678 切法一 F1a)", () => {
     vi.unstubAllGlobals();
   });
 
-  it("非 IP STIX 文件名:键里的 / 与 : 换成 -,查询参数照 encodeURIComponent", async () => {
+  it("非 IP STIX 文件名:非安全字符换 - 连续 - 合并接 8 位摘要,查询参数照 encodeURIComponent(修批 P2-2)", async () => {
     const fetchMock = routeFetch([]);
     const downloads: string[] = [];
     const clickSpy = vi
@@ -1144,8 +1163,63 @@ describe("ResultTable mixed batch (#678 切法一 F1a)", () => {
       "/api/stix?q=http%3A%2F%2Fcdn.example.net%2Fa.js",
       expect.anything(),
     ));
-    await waitFor(() => expect(downloads).toEqual(["stix-http---cdn.example.net-a.js.json"]));
+    await waitFor(() => expect(downloads).toEqual(["stix-http-cdn.example.net-a.js-d574098c.json"]));
     clickSpy.mockRestore();
+    vi.unstubAllGlobals();
+  });
+
+  it("非 IP STIX 文件名:300 字符 URL 键 → 文件名 < 100 字符且不含 / : ? #(修批 P2-2)", async () => {
+    const longUrl: ObservableResult = {
+      key: `https://cdn.example.net/${"p".repeat(276)}`,   // 300 字符
+      key_type: "url",
+      raw: "(长 URL)",
+      classifications: {},
+      error: null,
+    };
+    const fetchMock = routeFetch([]);
+    const downloads: string[] = [];
+    const clickSpy = vi
+      .spyOn(HTMLAnchorElement.prototype, "click")
+      .mockImplementation(function (this: HTMLAnchorElement) { downloads.push(this.download); });
+    vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:stix-mock");
+    vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+    renderWithI18n(<ResultTable results={[longUrl]} />);
+    fireEvent.click(screen.getByRole("button", { name: /Export STIX/i }));
+    await waitFor(() => expect(downloads.length).toBe(1));
+    const name = downloads[0]!;
+    expect(name.length).toBeLessThan(100);
+    expect(name).not.toMatch(/[:/?#]/);
+    expect(name).toMatch(/^stix-.*\.json$/);
+    expect(fetchMock).toHaveBeenCalledWith(`/api/stix?q=${encodeURIComponent(longUrl.key)}`, expect.anything());
+    clickSpy.mockRestore();
+    vi.unstubAllGlobals();
+  });
+
+  it("相关键查询失败:出「暂时取不到」一行,证据段照常(修批 P2-1)", async () => {
+    const fetchMock = routeFetch([], false);
+    vi.stubGlobal("fetch", fetchMock);
+    renderWithI18n(<ResultTable results={[obsDomainWithEvidence]} />);
+    fireEvent.click(screen.getByText("evil.com"));
+    expect(await screen.findByText("Related keys could not be loaded right now.")).toBeInTheDocument();
+    // 证据段照常(行自带数据,不因查询失败消失)
+    const panel = (await screen.findByText("Intel evidence")).closest("tr")!;
+    expect(within(panel).getByText("Blacklist")).toBeInTheDocument();
+    // 确实发过请求(分得清「失败」与「没发」)
+    expect(fetchMock).toHaveBeenCalledWith(
+      expect.stringContaining("/api/lookup?q=evil.com"),
+      expect.anything(),
+    );
+    vi.unstubAllGlobals();
+  });
+
+  it("没有 onRelatedKeyQuery:相关键是纯文本不是按钮(修批 P2-4)", async () => {
+    vi.stubGlobal("fetch", routeFetch([
+      { type: "domain", value: "example.com", relation: "subdomain-of", first_seen: null, last_seen: null, observations: null, trigger: null },
+    ]));
+    renderWithI18n(<ResultTable results={[obsDomain]} />);
+    fireEvent.click(screen.getByText("evil.com"));
+    expect(await screen.findByText("example.com")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "example.com" })).not.toBeInTheDocument();
     vi.unstubAllGlobals();
   });
 

@@ -1,4 +1,6 @@
-import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";import { IpInput } from "./components/IpInput";
+import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { flushSync } from "react-dom";
+import { IpInput } from "./components/IpInput";
 import { FileUpload } from "./components/FileUpload";
 import { ResultTable } from "./components/ResultTable";
 import { ExportCsv } from "./components/ExportCsv";
@@ -242,10 +244,13 @@ function LookupViewInner() {
     );
   };
 
-  // #678 F1b:相关键点击 = 键填回输入框 + 走现有查询流程(与 ?ip= 深链同一
+  // #678 F1b:点相关键 = 键填回输入框 + 走现有查询流程(与 ?ip= 深链同一
   // 入口 handleQuery;输入框直写沿用 #845 pasteSample 的 #ips 直写法——textarea
-  // 非受控)。文件 tab 下 #ips 不在 DOM,只发起查询(结果表仍在,视线不丢)。
+  // 非受控)。修批 P2-3:文件 tab 下 #ips 不在 DOM,先同步切回文本 tab
+  // (flushSync 保证重挂载完成后再回填),输入框与结果对得上;
+  // 「替换 vs 新标签页」主会话裁定保持替换(任务书原文)。
   const handleRelatedKey = (key: string) => {
+    if (tab !== "text") flushSync(() => setTab("text"));
     const el = document.getElementById("ips") as HTMLTextAreaElement | null;
     if (el) {
       el.value = key;

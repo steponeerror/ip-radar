@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { lookupKey, type LookupKeyResponse, type ObservableResult, type RelationRef } from "../api";
 import { useI18n } from "../i18n";
 import { copyText } from "../lib/utils";
+import { lookupKeyCache } from "./lookupKeyCache";
 import { KEY_TYPE_LABEL_KEYS } from "./keyTypes";
 import { ClassificationBlock } from "./ClassificationBlock";
 
@@ -33,16 +34,28 @@ export function ObservableDetailPanel({ r, onExportStix, onRelatedKeyQuery }: {
   const { t } = useI18n();
   const [copied, setCopied] = useState(false);
   // 相关键 / resolver 状态来自展开时的单键查询(设计稿 I 节:批量行不带关系,
-  // 展开才调 GET /api/lookup?q=)。失败静默降级:证据段(行自带数据)不受影响,
-  // 解析记录回退显示空态、相关键不显示(宁少显示,不报错打断)。
-  const [lookup, setLookup] = useState<LookupKeyResponse | null>(null);
+  // 展开才调 GET /api/lookup?q=)。修批 P2-1:失败不再静默——失败态出一行
+  // 「相关键暂时取不到」,与「无关系」(related 为空、整段不渲染)分得开;
+  // 证据段(行自带数据)不受影响。初值从 lookupKeyCache 惰性取(含 "failed"):
+  // 面板只在展开时挂载(条件渲染),挂载即定行、r.key 不变,缓存命中就不发
+  // 请求(绕限流帽,见 lookupKeyCache 注释);未命中才在 effect 里发。
+  const [lookup, setLookup] = useState<LookupKeyResponse | "failed" | null>(
+    () => lookupKeyCache.get(r.key) ?? null,
+  );
   useEffect(() => {
+    // 挂载即初值(null 或缓存值);r.key 在挂载期内不变(行身份即规范键),
+    // 无旧数据残留面,无需在 effect 体内回置。
+    if (lookupKeyCache.has(r.key)) return;
     let alive = true;
-    // 不在 effect 体内同步 setLookup(null):面板只在展开时挂载(条件渲染),
-    // 挂载即初值 null;r.key 在挂载期内不变(行身份即规范键),无旧数据残留面。
     lookupKey(r.key)
-      .then((d) => { if (alive) setLookup(d); })
-      .catch(() => { if (alive) setLookup(null); });
+      .then((d) => {
+        lookupKeyCache.set(r.key, d);
+        if (alive) setLookup(d);
+      })
+      .catch(() => {
+        lookupKeyCache.set(r.key, "failed");
+        if (alive) setLookup("failed");
+      });
     return () => { alive = false; };
   }, [r.key]);
 
@@ -63,7 +76,10 @@ export function ObservableDetailPanel({ r, onExportStix, onRelatedKeyQuery }: {
     const ca = r.classifications[k];
     return ca.detected || ca.details.length > 0 || ca.malware_names.length > 0;
   });
-  const related = lookup?.related ?? [];
+  // "failed" 是字符串哨兵,不是响应对象:派生量统一走 keyInfo(lookup 为
+  // "failed" 时为 null),避免 lookup?.resolver 这类真值字符串上的属性访问炸掉。
+  const keyInfo = lookup === "failed" ? null : lookup;
+  const related = keyInfo?.related ?? [];
 
   return (
     <div className="grid gap-2.5">
@@ -119,31 +135,44 @@ export function ObservableDetailPanel({ r, onExportStix, onRelatedKeyQuery }: {
           只出空态;切法二接入后在这里补记录表 */}
       <div className={SECTION}>
         <span className="text-xs font-medium text-zinc-300">{t("result.observable.resolver")}</span>
-        {!lookup?.resolver.configured && (
+        {!keyInfo?.resolver.configured && (
           <div className="ml-3 mt-1 text-xs text-muted-foreground">
             {t("result.observable.resolverEmpty")}
           </div>
         )}
       </div>
 
-      {/* 相关系键:切法一只有「它属于的注册域」(subdomain-of);为空不显示这一段 */}
-      {related.length > 0 && (
+      {/* 相关键:切法一只有「它属于的注册域」(subdomain-of);为空不显示这一段,
+          查询失败(修批 P2-1)出「暂时取不到」一行。修批 P2-4:没有 handler 时
+          键是纯文本 span——没有动作的按钮不该可聚焦(ResultTable 注释里
+          「缺省不可点」的 DOM 兑现)。 */}
+      {(related.length > 0 || lookup === "failed") && (
         <div className={SECTION}>
           <span className="text-xs font-medium text-zinc-300">{t("result.related.title")}</span>
-          <div className="ml-3 mt-1 space-y-1">
-            {related.map((rel) => (
-              <div key={`${rel.relation}:${rel.value}`} className="flex items-center gap-2 text-xs">
-                <span className="text-muted-foreground">{t(RELATION_LABEL_KEYS[rel.relation])}</span>
-                <button
-                  type="button"
-                  onClick={() => onRelatedKeyQuery?.(rel.value)}
-                  className="min-h-6 rounded px-1 font-mono text-zinc-300 transition-colors hover:text-emerald-400 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
-                >
-                  {rel.value}
-                </button>
-              </div>
-            ))}
-          </div>
+          {lookup === "failed" ? (
+            <div className="ml-3 mt-1 text-xs text-muted-foreground">
+              {t("result.related.unavailable")}
+            </div>
+          ) : (
+            <div className="ml-3 mt-1 space-y-1">
+              {related.map((rel) => (
+                <div key={`${rel.relation}:${rel.value}`} className="flex items-center gap-2 text-xs">
+                  <span className="text-muted-foreground">{t(RELATION_LABEL_KEYS[rel.relation])}</span>
+                  {onRelatedKeyQuery ? (
+                    <button
+                      type="button"
+                      onClick={() => onRelatedKeyQuery(rel.value)}
+                      className="min-h-6 rounded px-1 font-mono text-zinc-300 transition-colors hover:text-emerald-400 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+                    >
+                      {rel.value}
+                    </button>
+                  ) : (
+                    <span className="font-mono text-zinc-300">{rel.value}</span>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
     </div>

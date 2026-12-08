@@ -320,8 +320,23 @@ async function exportStix(ip: string): Promise<{ ok: true } | { ok: false; statu
 }
 
 // #678 F1b(契约 §4):非 IP 行的 STIX 导出走统一端点 GET /api/stix?q=<键>
-// (B4 实现的同一入口);文件名 = stix-<键>,键里的 / 与 : 换成 -。
+// (B4 实现的同一入口);文件名清洗见 stixKeyFilename(修批 P2-2)。
 // 失败路径与 IP 行共用同一个提示条(调用方 setStixFailed)。
+// 修批 P2-2:文件名不用整键——URL 键最长 2048 字符,超 255 字节被浏览器截断,
+// `?` 在 Windows 下载时被改写。清洗:非 [A-Za-z0-9._-] 换 -、连续 - 合并、
+// 截前 64 字,再接规范键 SHA-256 前 8 位十六进制(crypto.subtle,异步)——
+// 截断后的尾哈希保区分度,不同键不会同名互相覆盖。
+async function stixKeyFilename(key: string): Promise<string> {
+  const slug = key
+    .replaceAll(/[^A-Za-z0-9._-]/g, "-")
+    .replaceAll(/-{2,}/g, "-")
+    .slice(0, 64);
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(key));
+  const hash8 = Array.from(new Uint8Array(digest).slice(0, 4))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+  return `stix-${slug}-${hash8}`;
+}
 async function exportStixKey(key: string): Promise<{ ok: true } | { ok: false; status?: number }> {
   try {
     const res = await apiFetch(`/api/stix?q=${encodeURIComponent(key)}`);
@@ -329,7 +344,7 @@ async function exportStixKey(key: string): Promise<{ ok: true } | { ok: false; s
     const url = URL.createObjectURL(await res.blob());
     const a = document.createElement("a");
     a.href = url;
-    a.download = `stix-${key.replaceAll("/", "-").replaceAll(":", "-")}.json`;
+    a.download = `${await stixKeyFilename(key)}.json`;
     document.body.appendChild(a);
     a.click();
     a.remove();
