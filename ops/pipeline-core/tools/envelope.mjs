@@ -44,13 +44,13 @@ export function classifyChannelError(e, bin) {
   const detail = `${bin} 通道失败(rc=${rc}):${(stderr || msg).slice(0, 200)}`;
   return { code, rc, reason: `${detail}——${CHANNEL_HINTS[code]}` };
 }
-  // 同族:quota(429/402/余额文案/rate limit 文案)先于 channel_auth(401/403)——402
-  // 归 quota 不归 channel_auth;S-3(终审修批 2026-12-08):体词加 rate limit——
-  // api.github.com 的 403 次级限流(体 = "API rate limit exceeded …")与 gh 面
-  // classifyChannelError 同判例归 quota(见该分支注释:才给对「窗口恢复」指引);无
-  // 该文案的 403 仍归 channel_auth。文案复用 CHANNEL_HINTS(下一步合法动作,MCP
-  // isError 语义);状态面无 spawn,rc 恒 HTTP status;http_error 无 hint(提示词暂态
-  // 条款辖,同 fetch_url)。
+// 同族:quota(429/402/余额文案/rate limit 文案)先于 channel_auth(401/403)——402
+// 归 quota 不归 channel_auth;S-3(终审修批 2026-12-08):体词加 rate limit——
+// api.github.com 的 403 次级限流(体 = "API rate limit exceeded …")与 gh 面
+// classifyChannelError 同判例归 quota(见该分支注释:才给对「窗口恢复」指引);无
+// 该文案的 403 仍归 channel_auth。文案复用 CHANNEL_HINTS(下一步合法动作,MCP
+// isError 语义);状态面无 spawn,rc 恒 HTTP status;http_error 无 hint(提示词暂态
+// 条款辖,同 fetch_url)。
 export function classifyWebStatus(status, bodyText, channel) {
   const body = String(bodyText ?? "").replace(/\s+/g, " ").trim().slice(0, 160);
   let code;
