@@ -18,8 +18,10 @@ class LazyExpansion:
     """Lazy view over expanded IP inputs.
 
     Attributes:
-        total: total address count (sum of CIDR num_addresses + bare IPs).
-        invalid: count of malformed lines (neither valid IPv4 nor IPv6).
+        total: total address count (sum of CIDR num_addresses + bare IPs
+            + recognized non-IP key lines, #678 B3).
+        invalid: count of lines that are neither valid IPv4/IPv6/CIDR nor
+            a recognized key (domain / URL / hash).
         ipv6: 恒 0；保留为 SSE done 事件 `ipv6_unsupported` 字段的兼容来源
             （Q4，spec 2026-08-23 §4.1）——v6 行现已进展开计划。
         recognized: 非 IP 键行数（域名 / URL / 哈希，#678 B3 契约 §2 done

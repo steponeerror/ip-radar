@@ -593,8 +593,9 @@ async def lifespan(app: FastAPI):
     _ACTIVE_LAYOUT.update(n_workers=N, m_pool=M, source=source)
     # 公共后缀表预热(#678 B3,B1 评审 E):首次用表约 20ms 加载窗,
     # 别让它落在 fork 之前(池子是 spawn,这是零成本保险),第一个带
-    # 域名的请求也不付这笔钱。文件读不了时 related 自然为空,查询
-    # 不受影响——告警不挡启动。
+    # 域名的请求也不付这笔钱。数据文件缺了在 import 期就炸(_psl.py
+    # 模块级 _read_version 直读文件,修批 P2-6 更正旧注「related 自然
+    # 为空」);查询期加载失败 _load() 会重试并抛成 500。告警不挡启动。
     try:
         _ipdb_psl._load()
     except Exception as e:
@@ -1105,7 +1106,8 @@ async def _soft_scope(request: Request) -> frozenset[str]:
                              "description": "rate limit exceeded"},
                      **_ERRS_READY},
           summary="Batch IP lookup (NDJSON stream)",
-          description="Streaming NDJSON: one JSON object per input IP, same "
+          description="Streaming NDJSON: one JSON object per input IP or "
+          "recognized non-IP key line (domain/URL/hash, #678 B3), same "
           "shape as GET /api/lookup/{ip} (fields: ip/country/city/asn/as_name/"
           "ip_range/is_isp/threat/classifications/attributes/is_reserved,"
           "merged fields carry value+confidence+algorithm+sources). Each line "
@@ -1149,7 +1151,8 @@ async def query_ips_stream(request: Request):
                      **_ERRS_READY},
           summary="Batch IP lookup from uploaded file (NDJSON stream)",
           description="Streaming NDJSON: same per-line lookup event shape as "
-          "POST /api/query/stream (one JSON object per extracted IP). "
+          "POST /api/query/stream (one JSON object per extracted IP or "
+          "recognized non-IP key line, #678 B3). "
           "HTTP-level errors (400/503) return the JSON error envelope. "
           "Terminal done events that carry an error string also carry a "
           "machine-readable code field (e.g. \"internal\").")
