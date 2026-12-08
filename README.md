@@ -149,7 +149,6 @@ Stored, fused, and queried on your own machine — your lookups never leave it.
 - [Changelog](doc/CHANGELOG.md)
 - [Glossary](doc/GLOSSARY.md)
 - [License](LICENSE)
-- [Ops cron notes](deploy/ops-cron.md) and [the public-demo guard](deploy/README.md)
 
 ## About This Code
 
