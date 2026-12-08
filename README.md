@@ -14,7 +14,7 @@
 
 [![Live Demo](https://img.shields.io/badge/%F0%9F%93%A1_Live_Demo-ipradar.huxiao0207.dpdns.org-FF6B35?style=for-the-badge)](https://ipradar.huxiao0207.dpdns.org)
 
-> The live demo runs in read-only mode (sources & updates disabled; queries fully working). Self-host to unlock everything. If the demo won't open on one particular network, see the manual's [Troubleshooting](MANUAL.md#8-troubleshooting).
+> The live demo runs in read-only mode (sources & updates disabled; queries fully working). Self-host to unlock everything. If the demo won't open on one particular network, see the manual's [Troubleshooting](doc/MANUAL.md#8-troubleshooting).
 
 <p align="center">
 <table>
@@ -32,7 +32,7 @@
 
 ## What you get
 
-- **One verdict, plus the evidence behind it** — every IP gets a plain-words verdict and a 0–100 confidence, with each source's say laid out; 0 means "no evidence", not innocence. How the confidence is computed: the manual's [Reading results](MANUAL.md#3-reading-results).
+- **One verdict, plus the evidence behind it** — every IP gets a plain-words verdict and a 0–100 confidence, with each source's say laid out; 0 means "no evidence", not innocence. How the confidence is computed: the manual's [Reading results](doc/MANUAL.md#3-reading-results).
 - **Geo and ASN** — country, city, autonomous system (ASN), and the organization registered with the RIR; China's ISP classification (incl. HK/MO/TW) is recognized too.
 - **Proxy · VPN · Tor · cloud, spotted at a glance** — live-checked proxy lists, VPN ranges (incl. NordVPN & ProtonVPN), Tor exits, the big three CDNs' edges, and eight cloud publishers' hosting ranges, all labeled; known infra also shows its service identity (8.8.8.8 → DNS · Google Public DNS).
 - **IPv6 lookups too** — bare addresses and small CIDRs resolve directly; threat lists whose upstream has no v6 data say so honestly.
@@ -80,7 +80,7 @@ Notes:
 - Each feed has its own usage terms; commercial use is your responsibility (this repo's AGPL-3.0 covers code only).
 - Disk: budget ≥6 GB for the data volume. Upgrades: `git pull && docker compose up -d --build` — the data volume stays in place.
 
-Day-to-day operations — upgrading, backups, alert notifications — live in the manual's [Operations](MANUAL.md#9-operations) chapter.
+Day-to-day operations — upgrading, backups, alert notifications — live in the manual's [Operations](doc/MANUAL.md#9-operations) chapter.
 
 Prefer it on your desktop? [IP Radar Desktop](https://github.com/steponeerror/ip-radar-desktop) is a tray-resident companion: one global hotkey looks up whatever IP is on your clipboard with every source's verdict side by side, and whole lists in one shot (Linux / macOS / Windows installers on the [Releases page](https://github.com/steponeerror/ip-radar-desktop/releases)).
 
@@ -95,7 +95,7 @@ curl -s http://127.0.0.1:8000/api/lookup/1.12.0.1
 curl -s http://127.0.0.1:8000/api/db-status     # record count & status
 ```
 
-(Send the key as `-H "Authorization: Bearer <key>"`.) Every other endpoint is cataloged in the [User Manual → API reference](MANUAL.md#7-api-reference).
+(Send the key as `-H "Authorization: Bearer <key>"`.) Every other endpoint is cataloged in the [User Manual → API reference](doc/MANUAL.md#7-api-reference).
 
 Three ready-made integrations — all of them query your own instance and never send IPs to a third party:
 
@@ -121,7 +121,7 @@ The data doesn't sit still after install. The project ships an automated loop th
 - **A health round checks every source** (every 8 hours on the demo site) — it probes each source; sources that keep failing land in the admin console's "pending" list with two choices for you (disable / keep watching), and lookups that disagree with known answers automatically open a ticket (a GitHub issue), plus an alert push if a notification URL is configured. What each round did and spent is reported on the admin console's "Ops" page.
 - **A discovery round hunts for new sources daily** — candidates first, then hands-on measurement; those that pass get a ticket opened automatically (labeled `needs-triage`). Adding them is your call.
 - **Spending is capped** — model calls are budgeted per round and per month: the monthly cap defaults to ¥30, and the discovery round has its own separate ¥20 cap. Hit the cap and it stops; nothing burns money quietly.
-- **Add a source yourself** — the three-step "add → evaluate → tune" path ([manual chapter 6](MANUAL.md#6-source-lifecycle-add--evaluate--tune)), or the three bundled AI skills (`.pi/skills/`) that let an agent wire a source in for you in one sentence.
+- **Add a source yourself** — the three-step "add → evaluate → tune" path ([manual chapter 6](doc/MANUAL.md#6-source-lifecycle-add--evaluate--tune)), or the three bundled AI skills (`.pi/skills/`) that let an agent wire a source in for you in one sentence.
 
 On a self-hosted instance, enter model credentials under the admin console's "Settings" first, then trigger rounds by hand from the "Ops" page; to run them on a schedule, set up cron as described in [`deploy/ops-cron.md`](deploy/ops-cron.md).
 
@@ -133,7 +133,7 @@ On a self-hosted instance, enter model credentials under the admin console's "Se
 - **Geo and ASN** — city and autonomous-system data (MaxMind GeoLite2, DB-IP, IPtoASN, IPinfo), registry records (the five RIRs' delegation files, abuse contacts and org names; CAIDA's ASN mapping), and more.
 - **Network assets** — proxy / VPN / Tor (ProxyScrape, NordVPN, ProtonVPN, the Tor exit list), cloud publishers and CDN edges (AWS, Google, Azure, Oracle, Alibaba Cloud, Cloudflare, Fastly, …), public DNS and the root servers.
 
-The complete list, with acknowledgements, is in the manual's [appendix](MANUAL.md#appendix-data-sources-and-acknowledgements).
+The complete list, with acknowledgements, is in the manual's [appendix](doc/MANUAL.md#appendix-data-sources-and-acknowledgements).
 
 ## Architecture
 
@@ -145,9 +145,9 @@ Stored, fused, and queried on your own machine — your lookups never leave it.
 
 ## Documentation
 
-- [User manual](MANUAL.md) ([简体中文](MANUAL.zh-CN.md)) — querying, reading results, exports, the admin console, API reference, operations; [data sources and acknowledgements](MANUAL.md#appendix-data-sources-and-acknowledgements) in the appendix
-- [Changelog](CHANGELOG.md)
-- [Glossary](GLOSSARY.md)
+- [User manual](doc/MANUAL.md) ([简体中文](doc/MANUAL.zh-CN.md)) — querying, reading results, exports, the admin console, API reference, operations; [data sources and acknowledgements](doc/MANUAL.md#appendix-data-sources-and-acknowledgements) in the appendix
+- [Changelog](doc/CHANGELOG.md)
+- [Glossary](doc/GLOSSARY.md)
 - [License](LICENSE)
 - [Ops cron notes](deploy/ops-cron.md) and [the public-demo guard](deploy/README.md)
 

@@ -783,7 +783,7 @@ export function scanRegistryFace(repoRoot) {
 // #584:NEEDS.md 缺口面判法单源(#528 留痕形状:步产物顶层 needs_file: missing (<路径>)
 // + 渠道 status=missing,键与渠道 note 同串)。文件在场时 rows=缺口行(#208 T2 行锚+text 原文面)。
 export function scanNeedsFace(repoRoot) {
-  const needsFile = path.join(repoRoot, "NEEDS.md");
+  const needsFile = path.join(repoRoot, "doc", "NEEDS.md"); // 2026-12-08 公开文档收进 doc/;evidence_ptr 逻辑编号 NEEDS.md:L<n> 不变
   if (!fs.existsSync(needsFile)) return { rows: [], missing: `missing (${needsFile})` };
   const rows = [];
   const lines = fs.readFileSync(needsFile, "utf8").split("\n");

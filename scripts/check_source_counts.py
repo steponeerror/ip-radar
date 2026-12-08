@@ -69,10 +69,10 @@ TOKENS_PATH = REPO / "backend" / "ipdb" / "_tokens.py"
 DOC_FILES = (
     "README.md",
     "README.zh-CN.md",
-    "MANUAL.md",
-    "MANUAL.zh-CN.md",
-    "CONTEXT.md",
-    "GLOSSARY.md",   # 评审 P2-2:源底座条的活计数(登记总数口径)同属漂移面,入闸
+    "doc/MANUAL.md",
+    "doc/MANUAL.zh-CN.md",
+    "doc/CONTEXT.md",
+    "doc/GLOSSARY.md",   # 评审 P2-2:源底座条的活计数(登记总数口径)同属漂移面,入闸
     "assets/social-preview.svg",   # #451:图字里的公开源总数(旧 29 漂移判例)
     "assets/diagrams/pipeline.svg",   # #972:README 管线图(静态 SVG,生成物);原钉 Mermaid 标签的带钥数腿改指这里
     "assets/diagrams/pipeline.zh-CN.svg",  # #972:同上,中文版
@@ -257,37 +257,37 @@ _CHECKS: tuple[tuple[str, re.Pattern, tuple[str, ...], str], ...] = (
     ("README.zh-CN.md", re.compile(r"([0-9一二三四五六七八九十]+)\s*个变量"),
      ("key_envs",), "密钥变量数(数词,评审 P2-1)"),
     # MANUAL.md
-    ("MANUAL.md", re.compile(r"\((\d+) of the (\d+) sources\)"),
+    ("doc/MANUAL.md", re.compile(r"\((\d+) of the (\d+) sources\)"),
      ("keyless_public", "public_total"), "免钥公开源数/公开源总数"),
-    ("MANUAL.md", re.compile(r"The ([a-z]+) keyed sources \(.*?([a-z]+) keys"),
+    ("doc/MANUAL.md", re.compile(r"The ([a-z]+) keyed sources \(.*?([a-z]+) keys"),
      ("keyed", "key_envs"), "带钥源数/密钥变量数(数词)"),
-    ("MANUAL.md", re.compile(r"the ([a-z]+) source keys"), ("key_envs",),
+    ("doc/MANUAL.md", re.compile(r"the ([a-z]+) source keys"), ("key_envs",),
      "密钥变量数(数词,评审 P2-1)"),
-    ("MANUAL.md", re.compile(r"tab: (\d+) sources"), ("registered",),
+    ("doc/MANUAL.md", re.compile(r"tab: (\d+) sources"), ("registered",),
      "注册源总数(截图 alt;2026-11-03 修订:Sources 页显示的是注册口径——"
      "公开 + eval_excluded 蜜罐,与 §首启 53-of-60 公开口径并存,ADR 0018 修订)"),
-    ("MANUAL.md", re.compile(r"The (\d+) shipped sources"), ("public_total",),
+    ("doc/MANUAL.md", re.compile(r"The (\d+) shipped sources"), ("public_total",),
      "公开源总数"),
-    ("MANUAL.md", re.compile(r"The ([a-z]+) keyed feeds"), ("keyed",),
+    ("doc/MANUAL.md", re.compile(r"The ([a-z]+) keyed feeds"), ("keyed",),
      "带钥源数(数词)"),
     # MANUAL.zh-CN.md
-    ("MANUAL.zh-CN.md", re.compile(r"（(\d+) 个源中的 (\d+) 个）"),
+    ("doc/MANUAL.zh-CN.md", re.compile(r"（(\d+) 个源中的 (\d+) 个）"),
      ("public_total", "keyless_public"), "公开源总数/免钥公开源数"),
-    ("MANUAL.zh-CN.md", re.compile(r"([0-9一二三四五六七八九十]+)\s*个?\s*key\s*源"),
+    ("doc/MANUAL.zh-CN.md", re.compile(r"([0-9一二三四五六七八九十]+)\s*个?\s*key\s*源"),
      ("keyed",), "带钥源数(数词)"),
-    ("MANUAL.zh-CN.md", re.compile(r"共 (\d+) 个 key[:：]"), ("key_envs",),
+    ("doc/MANUAL.zh-CN.md", re.compile(r"共 (\d+) 个 key[:：]"), ("key_envs",),
      "密钥变量数"),
-    ("MANUAL.zh-CN.md", re.compile(r"([0-9一二三四五六七八九十]+)\s*个源密钥"),
+    ("doc/MANUAL.zh-CN.md", re.compile(r"([0-9一二三四五六七八九十]+)\s*个源密钥"),
      ("key_envs",), "密钥变量数(数词,评审 P2-1)"),
-    ("MANUAL.zh-CN.md", re.compile(r"tab[:：](\d+) 源"), ("registered",),
+    ("doc/MANUAL.zh-CN.md", re.compile(r"tab[:：](\d+) 源"), ("registered",),
      "注册源总数(截图 alt;2026-11-03 口径同英文版修订)"),
-    ("MANUAL.zh-CN.md", re.compile(r"自带的 (\d+) 个源"), ("public_total",),
+    ("doc/MANUAL.zh-CN.md", re.compile(r"自带的 (\d+) 个源"), ("public_total",),
      "公开源总数"),
     # CONTEXT.md(词汇表「token 源」条的活计数)
-    ("CONTEXT.md", re.compile(r"共 (\d+) key (\d+) 行"),
+    ("doc/CONTEXT.md", re.compile(r"共 (\d+) key (\d+) 行"),
      ("key_envs", "keyed"), "密钥变量数/带钥源数"),
     # GLOSSARY.md(源底座条的活计数,登记总数口径=含私有源,评审 P2-2)
-    ("GLOSSARY.md", re.compile(r"全部 (\d+) 个源"), ("registered",),
+    ("doc/GLOSSARY.md", re.compile(r"全部 (\d+) 个源"), ("registered",),
      "登记源总数"),
     # 子目录文档(fname=仓根相对路径;check_doc 按 rel 匹配,评审 P2 激活钉同读真档)
     ("assets/social-preview.svg", re.compile(r"(\d+) sources, one verdict"),
@@ -365,8 +365,8 @@ def check_doc(path: Path, counts: dict, rel: str | None = None) -> list[str]:
 # 范围 = 二级标题起到下一个二级标题止,中间分几个三级小节都收;三反引号围栏里的行不算表。
 # 表头只认「Source / 源」:这一节里的表必须都是源表,别的表(图例之类)挪到节外。
 SOURCE_TABLE_SECTIONS = (
-    ("MANUAL.md", "## Appendix: Data sources and acknowledgements"),
-    ("MANUAL.zh-CN.md", "## 附录:数据源清单与致谢"),
+    ("doc/MANUAL.md", "## Appendix: Data sources and acknowledgements"),
+    ("doc/MANUAL.zh-CN.md", "## 附录:数据源清单与致谢"),
 )
 _TABLE_HEAD_FIRST_CELL = {"Source", "源"}
 # 源名形状:登记表本身不校验名字(_discover_sources 只认有 name+fields),这个形状是加源
@@ -500,7 +500,7 @@ SCAN_EVAL_DIR_PREFIX = ".eval-"   # eval 数据卷映射目录(.eval-prod-data /
 # 文件级例外:整档跳过。例外之外出现新的字面量即红;卫生闸(exception_table_problems)
 # 钉死每条必须带原因、不许「待查」。
 SCAN_FILE_EXCEPTIONS: dict[str, str] = {
-    "CHANGELOG.md":
+    "doc/CHANGELOG.md":
         "历史记录:条目数字随当时纪元冻结、永不回改(2026-11-26 通扫实测 20 余处历史口径,"
         "每条新记录还会再写当时的数)。",
     "scripts/check_source_counts.py":
@@ -513,7 +513,7 @@ SCAN_FILE_EXCEPTIONS: dict[str, str] = {
 
 # 说法级例外:该文件内匹配段从行里剔掉再扫(该说法放行,同行其余字面量照红)。
 SCAN_PHRASE_EXCEPTIONS: dict[str, tuple[tuple[str, str], ...]] = {
-    "GLOSSARY.md": (
+    "doc/GLOSSARY.md": (
         (r"≥2 个源被它包含比例",
          "eval「疑似共同上游」算法定义(≥2 是包含比例阈值),非源总数。"),
     ),
@@ -529,7 +529,7 @@ SCAN_PHRASE_EXCEPTIONS: dict[str, tuple[tuple[str, str], ...]] = {
         (r"43 个源接入题",
          "加源基准冻结宇宙口径(43 钉死在冻结件 universe.jsonl),非登记表现值。"),
     ),
-    "MANUAL.zh-CN.md": (
+    "doc/MANUAL.zh-CN.md": (
         (r"21 家各一份订阅文件",
          "手册附录 vps_geofeeds 源表行(2026-12-07 前在 README.zh-CN.md 源表):"
          "「N 家各一份订阅文件」两表共用——此处 21 是 VPS 商家数(vps_geofeeds._FEEDS),"
@@ -565,9 +565,9 @@ APPROX_PREFIX = re.compile(r"(?:~|约|approximately)\s*$")
 PUBLISHER_DOC_FILES = (
     "README.md",
     "README.zh-CN.md",
-    "MANUAL.md",
-    "MANUAL.zh-CN.md",
-    "CONTEXT.md",
+    "doc/MANUAL.md",
+    "doc/MANUAL.zh-CN.md",
+    "doc/CONTEXT.md",
 )
 PUBLISHER_PATTERNS = (
     re.compile(r"(?<![\w.])([A-Za-z]+|\d+)\s+cloud\s+(?:publishers?|providers?)\b",

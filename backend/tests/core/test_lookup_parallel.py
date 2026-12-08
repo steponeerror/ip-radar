@@ -720,8 +720,8 @@ def test_adaptive_threshold_constant_pinned():
     manual_root = Path(__file__).parents[3]       # backend/tests/core → 仓根
     # 按内容找「机械盘部署」那一段,不钉行号(#966:手册目录加一行就把这段挤走,
     # 行号钉法红在无关改动上)。
-    en = _manual_paragraph(manual_root / "MANUAL.md", "Spinning-disk deployments")
-    zh = _manual_paragraph(manual_root / "MANUAL.zh-CN.md", "机械盘部署")
+    en = _manual_paragraph(manual_root / "doc/MANUAL.md", "Spinning-disk deployments")
+    zh = _manual_paragraph(manual_root / "doc/MANUAL.zh-CN.md", "机械盘部署")
     assert "10 ms or more" in en
     assert "10 毫秒以上" in zh
 

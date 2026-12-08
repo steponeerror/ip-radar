@@ -8,6 +8,9 @@
 
 ### 变更 Changed
 
+  - **公开文档收进 `doc/`(2026-12-08 用户令)**:手册双语(`MANUAL.md`/`MANUAL.zh-CN.md`)、更新日志(`CHANGELOG.md`)、词汇表(`GLOSSARY.md`)、`CONTEXT.md`、`NEEDS.md` 六份自仓根搬进 `doc/`,仓根只留 README 双语(GitHub 仓库首页只认根目录 README)和 LICENSE(许可证识别只看根目录);目录名用 `doc`(`docs/` 名被本地私有研究仓占用)。仓里所有按路径找这些文件的地方(源数字闸、后端契约测试、CI 发版步、Dockerfile 的 `COPY doc/NEEDS.md`、ops SCAN 与加源 lift、bootstrap 脚本、README 相对链接、搬走文件里指向仓内代码的 `../` 链接)同步改到位;`evidence_ptr` 形如 `NEEDS.md:L14` 的逻辑编号与只提到文件名的行文不动,历史轮次工件与考题宇宙不受影响。外部引用请注意:GitHub 不给搬走的文件做重定向,旧链接请改指 `doc/` 下新路径。
+  - **Public docs move into `doc/` (owner directive, 2026-12-08)**: the bilingual manuals (`MANUAL.md` / `MANUAL.zh-CN.md`), the changelog (`CHANGELOG.md`), the glossary (`GLOSSARY.md`), `CONTEXT.md`, and `NEEDS.md` move from the repo root into `doc/`; the root keeps only the bilingual READMEs (GitHub's repo home only reads a root README) and LICENSE (license detection only looks at the root). The directory is named `doc` (`docs/` is taken by the local private research repo). Every in-repo place that finds these files by path (the source-count gate, backend contract tests, the CI release step, the Dockerfile's `COPY doc/NEEDS.md`, ops SCAN and the add-source lift, the bootstrap script, README relative links, and `../` links inside the moved files pointing back into the repo) is updated in the same batch; `evidence_ptr`-style logical line anchors like `NEEDS.md:L14` and prose that only names a file are untouched, so historical round artifacts and the frozen exam universes are unaffected. For external references: GitHub does not redirect moved files — please point old links at the new `doc/` paths.
+
 ### 修复 Fixed
 
 ## v2.0.0 — 2026-12-08
