@@ -153,6 +153,11 @@ def test_update_source_known_returns_task_id(monkeypatch, auth_env):
     src = _registry.find_source(name)
     monkeypatch.setattr(src, "download", lambda token=None: None)
     monkeypatch.setattr(src, "rebuild", lambda: 0)
+    # 只 stub rebuild 不够(#678 B2):重建入口是 _strkeys.rebuild_with_keys,
+    # 先 stage_keys → harvest_keys 收集键库;数据目录里有原始文件的带键源
+    # (threatfox / tweetfeed / urlhaus)会把真键库写进配置的数据目录
+    # (2026-12-08 测试隔离回归,终审修批第 6 条)。
+    monkeypatch.setattr(src, "harvest_keys", lambda: iter(()))
     with _client(admin=True) as c:
         r = c.post(f"/api/sources/{name}/update")
     assert r.status_code == 200
@@ -196,11 +201,17 @@ def test_batch_flows_through_manager_and_snapshot(monkeypatch, auth_env):
     # Stub every offline source: download = no-op, rebuild = return 0.
     # Instance-attribute assignment shadows the class method; the manager calls
     # source.download(token=...) / source.rebuild() without self.
+    # 只 stub rebuild 不够(#678 B2):重建入口是 _strkeys.rebuild_with_keys,
+    # 先 stage_keys → harvest_keys 收集键库(先于 IP 重建);数据目录里有
+    # 原始文件的带键源(threatfox / tweetfeed / urlhaus)会把真键库
+    # (约 220 MB)写进配置的数据目录——2026-12-08 测试隔离回归
+    # (终审修批第 6 条),harvest_keys 也一并 stub 掉。
     offline = list(_sources_read())
     assert offline, "no offline sources discovered — registry misconfigured"
     for s in offline:
         monkeypatch.setattr(s, "download", lambda token=None: None)
         monkeypatch.setattr(s, "rebuild", lambda: 0)
+        monkeypatch.setattr(s, "harvest_keys", lambda: iter(()))
 
     # /api/update-db now enqueues ALL enabled offline sources (the MemoryValve
     # gates rebuild concurrency, so a full batch no longer risks OOM). Patch

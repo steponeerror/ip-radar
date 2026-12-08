@@ -252,7 +252,12 @@ class ThreatFoxSource(Source):
                 next(f, None)
             for row in csv.reader(f, skipinitialspace=True):
                 rows += 1
-                if len(row) < 4:
+                # 守卫 < 6 而非 < 4:_fields 直接下标 row[0..5](评审 P2-1,
+                # #678 切法一),恰 4–5 列的键行会 IndexError——stage_keys
+                # 先于 IP 重建执行,异常上抛会带掉整轮 IP 刷新;短行计入
+                # 计数不抛。IP 遍 parse_row 对 4–5 列 ip:port 行是改前就
+                # 有的旧问题,另开 #993,此处不碰。
+                if len(row) < 6:
                     reasons["short-row"] += 1
                     continue
                 ioc_type = _clean(row[3])

@@ -295,10 +295,13 @@ def read_rows(base: Path, key: str) -> list[dict]:
 # 查询侧 env 强引用表(#981 修批 P2-2):_lmdb.open_env_read 的进程内复用
 # 表是弱值表(_OPEN_ENVS),没人持强引用时 env 随时被回收关闭,下一次同
 # 路径重开会撞 py-lmdb「already open in this process」的注册表竞态
-# (tests/source_infra/test_reader_pair.py:146-149 载)。键库查询频率低,
-# 常驻几把只读句柄代价可忽略;不显式 close(仓内约定,_base.py
-# _reopen_after_fault 注),句柄跟随进程退出。表锁只护表读写,事务不
-# 持锁(env 本身线程安全)。
+# (tests/source_infra/test_reader_pair.py:146-149 载)。表键是纪元目录
+# 路径(<base>.<epoch>):每个带键库的源只留现役纪元一把;旧纪元被
+# 逐出后随引用计数关闭,磁盘才能回收——否则 StagedKeys.commit() 删了
+# 旧纪元目录,句柄仍指着已删的 data.mdb,每个被查过的纪元留 24–102 MB
+# (终审 P1-1,#678 切法一,2026-12-08)。不显式 close(仓内约定,
+# _base.py _reopen_after_fault 注),pop 后在途读者持局部强引用,返回
+# 后随引用计数回收。表锁只护表读写,事务不持锁(env 本身线程安全)。
 _KEY_ENVS: dict = {}
 _KEY_ENVS_LOCK = threading.Lock()
 
@@ -319,6 +322,11 @@ def _key_env(path: Path):
                 pass                            # 复活路径:重开新 handle
         env = _lmdb.open_env_read(path)
         _KEY_ENVS[key] = env
+        # 终审 P1-1(#678 切法一):换纪元后逐出同 base 的旧纪元句柄,
+        # 只 pop 不 close——在途读者持局部强引用,返回后随引用计数回收。
+        stem = key.rsplit(".", 1)[0]
+        for old in [k for k in _KEY_ENVS if k != key and k.rsplit(".", 1)[0] == stem]:
+            _KEY_ENVS.pop(old)
         return env
 
 

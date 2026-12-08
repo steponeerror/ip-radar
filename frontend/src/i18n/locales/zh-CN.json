@@ -416,7 +416,7 @@
   "resultTable.filterPlaceholder": "按 IP、机构、国家、网段过滤...",
   "resultTable.noMatch": "没有匹配「{filter}」的结果",
   "resultTable.stixAuthExpired": "登录已过期，请刷新页面",
-  "resultTable.stixDisabledTitle": "多行结果请展开要导出的那一行,在详情里导出 STIX",
+  "resultTable.stixDisabledTitle": "多行结果里,域名 / URL / 哈希行可以展开后导出 STIX;IP 行请单独查询",
   "resultTable.stixFailed": "STIX 导出失败,请重试",
   "resultTable.stixTitle": "导出 STIX 2.1 Bundle",
   "sourceDetail.comment": "评论",

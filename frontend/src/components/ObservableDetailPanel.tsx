@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { lookupKey, type LookupKeyResponse, type ObservableResult, type RelationRef } from "../api";
 import { useI18n } from "../i18n";
 import { copyText } from "../lib/utils";
-import { lookupKeyCache } from "./lookupKeyCache";
+import { cacheLookupFailed, getCachedLookup, lookupKeyCache } from "./lookupKeyCache";
 import { KEY_TYPE_LABEL_KEYS } from "./keyTypes";
 import { ClassificationBlock } from "./ClassificationBlock";
 
@@ -40,12 +40,13 @@ export function ObservableDetailPanel({ r, onExportStix, onRelatedKeyQuery }: {
   // 面板只在展开时挂载(条件渲染),挂载即定行、r.key 不变,缓存命中就不发
   // 请求(绕限流帽,见 lookupKeyCache 注释);未命中才在 effect 里发。
   const [lookup, setLookup] = useState<LookupKeyResponse | "failed" | null>(
-    () => lookupKeyCache.get(r.key) ?? null,
+    () => getCachedLookup(r.key) ?? null,
   );
   useEffect(() => {
     // 挂载即初值(null 或缓存值);r.key 在挂载期内不变(行身份即规范键),
-    // 无旧数据残留面,无需在 effect 体内回置。
-    if (lookupKeyCache.has(r.key)) return;
+    // 无旧数据残留面,无需在 effect 体内回置。失败条目 10 秒过期(终审
+    // P2-6),过期后 getCachedLookup 返回 undefined,这里会重发请求。
+    if (getCachedLookup(r.key) !== undefined) return;
     let alive = true;
     lookupKey(r.key)
       .then((d) => {
@@ -53,7 +54,7 @@ export function ObservableDetailPanel({ r, onExportStix, onRelatedKeyQuery }: {
         if (alive) setLookup(d);
       })
       .catch(() => {
-        lookupKeyCache.set(r.key, "failed");
+        cacheLookupFailed(r.key);
         if (alive) setLookup("failed");
       });
     return () => { alive = false; };
