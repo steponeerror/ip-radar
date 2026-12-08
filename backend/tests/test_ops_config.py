@@ -520,3 +520,45 @@ def test_delete_key_route_204_and_422(admin_env, client_as_admin):
     assert r.status_code == 422   # 已不在盘上(幂等删除不用 204 掩盖拼写)
     r = client_as_admin.delete("/api/ops/agent-config/keys/rules/x")
     assert r.status_code == 422
+
+
+# ── E. 派生文件重物化接线(#977,2026-12-08):PUT/DELETE 写盘成功即同线程
+#    调 materialize_derived_files——定时 cron 轮(docker exec 直跑引擎,只读
+#    ops 树文件)下一窗即生效,不必等后端拉起一轮。──
+
+
+def test_put_materializes_web_search_immediately(admin_env, client_as_admin):
+    """PUT tool_keys.jina 后 web-search.json 立刻带 jinaApiKey(#977 生产
+    事故:写口原本只有拉轮一条路,定时轮读到的一直是旧链)。"""
+    r = client_as_admin.put("/api/ops/agent-config",
+                            json={"tool_keys": {"jina": "jina-route-7777"}})
+    assert r.status_code == 200
+    web = json.loads(
+        (admin_env / "ops" / "web-search.json").read_text(encoding="utf-8"))
+    assert web["jinaApiKey"] == "jina-route-7777"
+
+
+def test_delete_tool_key_drops_jina_api_key_from_web_search(admin_env, client_as_admin):
+    """DELETE tool_keys/jina 后 web-search.json 重写且不再带 jinaApiKey
+    (文件无键 = jina 不入链,pi-web-access 自读面)。"""
+    p = client_as_admin.put("/api/ops/agent-config",
+                            json={"tool_keys": {"jina": "jina-bbbb"}})
+    assert p.status_code == 200
+    d = client_as_admin.delete("/api/ops/agent-config/keys/tool_keys/jina")
+    assert d.status_code == 204
+    web = json.loads(
+        (admin_env / "ops" / "web-search.json").read_text(encoding="utf-8"))
+    assert "jinaApiKey" not in web
+    assert "providers" in web["searchRouting"]  # 链面照在(与 key 无关)
+
+
+def test_delete_last_api_key_removes_auth_json(admin_env, client_as_admin):
+    """DELETE 最后一个 api key 后 auth.json 被删(#977:过期凭证件不能替
+    引擎保管——引擎默认读 $PI_CODING_AGENT_DIR/auth.json)。"""
+    p = client_as_admin.put("/api/ops/agent-config",
+                            json={"api_keys": {"fake-prov": "sk-live-1111"}})
+    assert p.status_code == 200
+    assert (admin_env / "ops" / "auth.json").exists()
+    d = client_as_admin.delete("/api/ops/agent-config/keys/api_keys/fake-prov")
+    assert d.status_code == 204
+    assert not (admin_env / "ops" / "auth.json").exists()

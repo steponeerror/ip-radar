@@ -105,7 +105,8 @@ export function discoveryTools() {
       }
       const r = await executeDiscoveryTool(host, name, api.callId, args);
       const sc = r.structuredContent ?? {};
-      const okSum = name === "web_search" ? `total=${sc.total ?? "?"}` : name === "rss_parse" ? `entries=${sc.entries_n ?? sc.n ?? "?"}` : `bytes=${sc.bytes ?? "?"}`;
+      // #977:exa 的结构化结果计数键是 n(duckduckgo/jina 才有 total),先读 n 兜回 total
+      const okSum = name === "web_search" ? `total=${sc.n ?? sc.total ?? "?"}` : name === "rss_parse" ? `entries=${sc.entries_n ?? sc.n ?? "?"}` : `bytes=${sc.bytes ?? "?"}`;
       process.stderr.write(sc.ok === false
         ? `[tool-result] ${name}(${api.callId}) fail code=${sc.code}\n`
         : `[tool-result] ${name}(${api.callId}) ok ${okSum}\n`);

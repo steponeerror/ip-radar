@@ -19,6 +19,8 @@
 #   设:DOCS_ROOT/OPS_AUTH/OPS_EVAL_PY/OPS_DATA_DIR/PI_CODING_AGENT_DIR/LANG
 #       /OPS_V2_DB_LOCK_WAIT_S(#579 cron 侧等锁上限 900s;手动面不设=当场拒)
 #       /OPS_MODEL_DISCOVER(agent-config 现读;发现轮面不注 OPS_MODEL_HEALTH);
+#   注:web-search.json/auth.json 两件由后端物化(启动/配置保存/拉轮三口,
+#   #977),本脚本只读不写(OPS_AUTH 预检 + 指路即消费面);
 #   unset:IP_RADAR_ADMIN_PASSWORD/IP_RADAR_API_JWT_SECRET(管理密钥,C4 判例);
 #   继承不摘:GH_TOKEN/IP_RADAR_ALERT_URLS(出口契约员)+PATH/HOME 等运行必需面;
 #   可选覆写(容器 env 继承,cron 不设=缺省):OPS_DISCOVER_WEB_SEARCH_PER_ROUND/

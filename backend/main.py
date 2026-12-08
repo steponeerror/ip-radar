@@ -340,6 +340,19 @@ def _recover_ops_rounds() -> None:
             "ops boot 孤儿扫描接线失败(当没有孤儿,下次启动再扫)", exc_info=True)
 
 
+def _materialize_ops_derived_files() -> None:
+    """boot 派生文件物化(lifespan 单点;#977,2026-12-08)。
+
+    web-search.json/auth.json 的写口原本只有 spawn(_ops_rounds._round_env)
+    一条路,而生产定时轮(#364 起)cron 脚本 docker exec 直跑引擎不经后端——
+    后端长期不拉轮时页面配置的搜索链/key 对定时轮不生效、删掉的 key 留旧
+    auth.json 继续生效。启动时与配置写后(main 两个 handler)同调
+    materialize_derived_files 补齐写口;safe 版吞异常只告警不阻塞启动
+    (与 _recover_ops_rounds 同模式)。"""
+    from ipdb import _ops_rounds
+    _ops_rounds.materialize_derived_files_safe(logging.getLogger(__name__))
+
+
 def _ensure_refresh_scheduler() -> None:
     """Start the background auto-refresh scheduler once per process.
 
@@ -565,6 +578,7 @@ async def lifespan(app: FastAPI):
     _notify_service_restart()   # A6 容器重启通知(#900;读旧状态→推→写本次 started_at)
     _ensure_ops_detectors()
     _recover_ops_rounds()
+    _materialize_ops_derived_files()
     _ensure_refresh_scheduler()
     _ensure_ssd_cache_warm()
     cpu, ram = _batch_pool.detect_host()
@@ -2039,6 +2053,18 @@ async def read_ops_agent_config():
         raise ApiError(ErrorCode.internal, str(e))
 
 
+def _update_ops_agent_config_sync(payload: OpsAgentConfigIn) -> dict:
+    """PUT 写盘 + 派生文件重物化(同一线程;#977,2026-12-08):页面上改
+    key/搜索链后,定时 cron 轮(docker exec 直跑引擎,只读 ops 树文件)下一
+    窗即生效,不必等后端拉起一轮。物化异常按 RuntimeError 同路上抛(handler
+    既有 500 路径)。"""
+    status = _ipdb_ops_config.update(
+        payload.model_health, payload.model_discover, payload.api_keys,
+        payload.tool_keys)
+    _ipdb_ops_rounds.materialize_derived_files()
+    return status
+
+
 @app.put("/api/ops/agent-config", response_model=OpsAgentConfigOut,
          dependencies=[*_ADMIN_DEPS], responses=_ERRS_422_500)
 async def update_ops_agent_config(payload: OpsAgentConfigIn):
@@ -2046,14 +2072,20 @@ async def update_ops_agent_config(payload: OpsAgentConfigIn):
     tool_keys 值空串/槽外 id = 422（非空校验，PR3a）；
     目录外模型 422（消息不带 key 值）。"""
     try:
-        return await asyncio.to_thread(
-            _ipdb_ops_config.update,
-            payload.model_health, payload.model_discover, payload.api_keys,
-            payload.tool_keys)
+        return await asyncio.to_thread(_update_ops_agent_config_sync, payload)
     except ValueError as e:
         raise HTTPException(422, str(e))
     except RuntimeError as e:
         raise ApiError(ErrorCode.internal, str(e))
+
+
+def _delete_ops_agent_config_key_sync(kind: str, key_id: str) -> dict:
+    """DELETE 删键 + 派生文件重物化(同一线程;#977,2026-12-08):删最后一
+    个 api key 后 auth.json 随物化被删(引擎不再读到已删除的凭证),失败
+    路径同 PUT。"""
+    status = _ipdb_ops_config.delete_key(kind, key_id)
+    _ipdb_ops_rounds.materialize_derived_files()
+    return status
 
 
 @app.delete("/api/ops/agent-config/keys/{kind}/{key_id}", status_code=204,
@@ -2063,7 +2095,7 @@ async def delete_ops_agent_config_key(kind: str, key_id: str):
     之后回落 env / 显示未配置;kind/id 闭集外或不在盘上 422;校验与原子写
     同 PUT(语义见 _ops_config.delete_key)。"""
     try:
-        await asyncio.to_thread(_ipdb_ops_config.delete_key, kind, key_id)
+        await asyncio.to_thread(_delete_ops_agent_config_key_sync, kind, key_id)
     except ValueError as e:
         raise HTTPException(422, str(e))
     except RuntimeError as e:

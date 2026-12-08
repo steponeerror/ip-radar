@@ -232,6 +232,85 @@ def _abort_v2_round(round_id: str, env: dict | None = None) -> str | None:
     return None
 
 
+def materialize_derived_files() -> dict[str, str]:
+    """物化派生文件(web-search.json + auth.json)进 ops 树,返回派生 env 键
+    (OPS_AUTH / JINA_API_KEY,可能为空 dict——只表达文件面,不表达 GH_TOKEN
+    等纯 env 注入)。
+
+    #977(2026-12-08)从 _round_env 抽出单口:这两个文件的写口原本只有
+    「后端拉起一轮」一条路(_round_env),而生产定时轮自 #364 起由 cron 脚本
+    docker exec 直跑引擎(deploy/ops-cron-v2*.sh 只设 PI_CODING_AGENT_DIR 指路,
+    自己不写文件)——后端长期不拉轮,页面改的搜索链/key 对定时轮不生效
+    (生产读数:容器 web-search.json mtime 停 2026-11-22,内容旧链),删掉的
+    key 也留旧 auth.json 继续生效。现在三处同调本函数:后端启动
+    (main._materialize_ops_derived_files)、PUT/DELETE /api/ops/agent-config
+    (main 两个 handler 写盘成功后)、后端拉起一轮(_round_env)。
+    """
+    from . import _ops_config
+
+    root = _ops_store.ops_root()
+    cfg = _ops_config.read_config()
+    env: dict[str, str] = {}
+    # 票 #143(ADR 0005 裁②):配置面 key(api_keys + 旧 zai_api_key alias)→
+    # 物化合并 auth.json 落 ops 树(pi auth.json 同形),OPS_AUTH 指它
+    # (models.mjs 读面 #143 起逐家);零 key 配置 → 不物化不注入(回落
+    # ~/.pi/agent/auth.json / 各家 env 链,#140 行为零回归)。零硬闸:不在此设
+    # 任何成本/供应商门(裁③)。
+    keys = _ops_config.effective_keys()  # 配置面逐家(含旧 alias;不含 env)
+    auth_path = root / "auth.json"
+    if keys:
+        _ops_store.atomic_write_text(auth_path, json.dumps(
+            {pid: {"type": "api_key", "key": key} for pid, key in keys.items()},
+            ensure_ascii=False, indent=2) + "\n")
+        auth_path.chmod(0o600)  # C4 附带(#196):密钥件 0600 钉住契约(mkstemp 已隐式,防漂移)
+        env["OPS_AUTH"] = str(auth_path)
+    elif auth_path.exists():
+        # #977 新行为:keys 清空后删过期 auth.json——引擎默认会读
+        # $PI_CODING_AGENT_DIR/auth.json(pi 启动面),留着 = 已从配置删除的
+        # key 对 cron 直跑轮继续生效(配置面删除 ≠ 凭证失效,不能替引擎保管)。
+        auth_path.unlink()
+    # PR3a 发现通道扩槽:tool_keys.jina(agent-config)→ JINA_API_KEY 注入
+    # (web_search 的 jina provider 消费——pi-web-access 包自读 env;与
+    # ZAI_CODING_CN_API_KEY 同型:配置优先,改完即生效;未配置不注入,
+    # override 灌 env 经继承透传保持兜底链)。
+    jina = (cfg.get("tool_keys") or {}).get("jina")
+    if jina and jina.strip():
+        env["JINA_API_KEY"] = jina.strip()
+    # PR3a web_search 引擎 = pi-web-access MCP(2026-10-24 用户令「用 pi-web-access
+    # 实现网络搜索」,https://pi.dev/packages/pi-web-access;pin 0.44.0)。provider 路由
+    # 配置单源 web-search.json:物化进 ops 树 + PI_CODING_AGENT_DIR 指路(auth.json
+    # 同型判例;包自读,tools.mjs 不读)。链序选型 why(2026-12-08 服务器出口实测,
+    # 出口 IP 203.88.116.84,取代 2026-10-24 旧链 duckduckgo→jina):exa 链首——免 key,
+    # 0.44.0 里不带 key 走 https://mcp.exa.ai/mcp?tools=web_search_exa 普通 HTTPS POST
+    # (dist/index.js callExaMcp,不拉起外部进程——旧「零配置 Exa 需运行时拉起外部
+    # 进程」的 2026-10-24 前提在 0.44.0 已不成立),服务器 8 连发全通每次约 1s,
+    # `site:` 与长查询都有相关结果;duckduckgo 链中——keyless 住宅/办公出口可用,
+    # 但数据中心出口会撞 bot check(HTTP 202),失败码 quota 走 fallbackOn 自然回退;
+    # jina 链尾——可用性 = jinaApiKey/JINA_API_KEY,充值/配置后自然入链。degoog
+    # (degoog.org 公共实例,免 key)不入链:实测 `site:` 类查询各上游被限流时回
+    # 空结果当成功 → 我们这边会记成「搜到 0 条」的假零(宁少算不造假零)。每次
+    # 物化现读 = 改完即生效。
+    web_cfg = {"searchRouting": dict(_WEB_SEARCH_ROUTING)}
+    if env.get("JINA_API_KEY"):
+        web_cfg["jinaApiKey"] = env["JINA_API_KEY"]  # 包的 web-search.json 键名(jinaApiKey)
+    _ops_store.atomic_write_text(
+        root / "web-search.json",
+        json.dumps(web_cfg, ensure_ascii=False, indent=2) + "\n")
+    (root / "web-search.json").chmod(0o600)  # C4 附带(#196):jinaApiKey 承载件 0600 钉住
+    return env
+
+
+def materialize_derived_files_safe(log: logging.Logger) -> dict[str, str] | None:
+    """启动面用(#977,2026-12-08):物化失败只告警不阻塞启动;消息不带 key 值
+    (密钥纪律)。返回 None = 本轮未物化,下个触发点(配置保存/拉轮)再试。"""
+    try:
+        return materialize_derived_files()
+    except Exception:
+        log.warning("ops 派生文件物化失败(web-search.json/auth.json 未更新,下个触发点再试)",
+                    exc_info=True)
+        return None
+
+
 def _round_env() -> dict[str, str]:
     """桥侧注入的契约 env(其余 SPAWN_CONTRACT_ENV 名经继承透传)。
 
@@ -239,6 +318,9 @@ def _round_env() -> dict[str, str]:
     配置优先,未配置回落继承的 effective env(env 兜底链不动,override 灌
     key 语义保持);模型名未配置时不注入(继承透传 operator 的 OPS_MODEL_*,
     都无则 models.mjs 缺省)。改完即生效,无需重启。
+    #977(2026-12-08):派生文件(web-search.json/auth.json)物化抽到
+    materialize_derived_files 单口(启动/配置保存同调,写口不再只有拉轮);
+    本函数注入的 env 逐键不变。
     """
     from . import _paths  # 惰性导入沿旧位(#406:_paths 不牵源发现链,零成本)
     from . import _ops_config
@@ -258,19 +340,10 @@ def _round_env() -> dict[str, str]:
         env["OPS_MODEL_HEALTH"] = cfg["model_health"]
     if cfg.get("model_discover"):
         env["OPS_MODEL_DISCOVER"] = cfg["model_discover"]
-    # 票 #143(ADR 0005 裁②):配置面 key(api_keys + 旧 zai_api_key alias)→
-    # 每次 spawn 物化合并 auth.json 落 ops 树(pi auth.json 同形),OPS_AUTH 指它
-    # (models.mjs 读面 #143 起逐家);零 key 配置 → 不物化不注入(回落
-    # ~/.pi/agent/auth.json / 各家 env 链,#140 行为零回归)。零硬闸:不在此设
-    # 任何成本/供应商门(裁③)。
-    keys = _ops_config.effective_keys()  # 配置面逐家(含旧 alias;不含 env)
-    if keys:
-        auth_path = root / "auth.json"
-        _ops_store.atomic_write_text(auth_path, json.dumps(
-            {pid: {"type": "api_key", "key": key} for pid, key in keys.items()},
-            ensure_ascii=False, indent=2) + "\n")
-        auth_path.chmod(0o600)  # C4 附带(#196):密钥件 0600 钉住契约(mkstemp 已隐式,防漂移)
-        env["OPS_AUTH"] = str(auth_path)
+    # 派生文件单口(#977):写 web-search.json/auth.json + 派生 env 键
+    # (OPS_AUTH/JINA_API_KEY)一并拿回。
+    env.update(materialize_derived_files())
+    keys = _ops_config.effective_keys()  # zai env 兜底链要 keys(单口只回 env 键)
     zai = keys.get("zai-coding-cn") \
         or os.environ.get("ZAI_CODING_CN_API_KEY", "").strip()
     if zai:
@@ -289,27 +362,6 @@ def _round_env() -> dict[str, str]:
     gh_token = (cfg.get("tool_keys") or {}).get("github")
     if gh_token and gh_token.strip():
         env["GH_TOKEN"] = gh_token.strip()
-    # PR3a web_search 引擎 = pi-web-access MCP(2026-10-24 用户令「用 pi-web-access
-    # 实现网络搜索」,https://pi.dev/packages/pi-web-access;pin 0.44.0)。provider 路由
-    # 配置单源 web-search.json:物化进 ops 树 + PI_CODING_AGENT_DIR 指路(auth.json
-    # 同型判例;包自读,tools.mjs 不读)。链序选型 why(2026-12-08 服务器出口实测,
-    # 出口 IP 203.88.116.84,取代 2026-10-24 旧链 duckduckgo→jina):exa 链首——免 key,
-    # 0.44.0 里不带 key 走 https://mcp.exa.ai/mcp?tools=web_search_exa 普通 HTTPS POST
-    # (dist/index.js callExaMcp,不拉起外部进程——旧「零配置 Exa 需运行时拉起外部
-    # 进程」的 2026-10-24 前提在 0.44.0 已不成立),服务器 8 连发全通每次约 1s,
-    # `site:` 与长查询都有相关结果;duckduckgo 链中——keyless 住宅/办公出口可用,
-    # 但数据中心出口会撞 bot check(HTTP 202),失败码 quota 走 fallbackOn 自然回退;
-    # jina 链尾——可用性 = jinaApiKey/JINA_API_KEY,充值/配置后自然入链。degoog
-    # (degoog.org 公共实例,免 key)不入链:实测 `site:` 类查询各上游被限流时回
-    # 空结果当成功 → 我们这边会记成「搜到 0 条」的假零(宁少算不造假零)。每次
-    # spawn 现读物化 = 改完即生效。
-    web_cfg = {"searchRouting": dict(_WEB_SEARCH_ROUTING)}
-    if env.get("JINA_API_KEY"):
-        web_cfg["jinaApiKey"] = env["JINA_API_KEY"]  # 包的 web-search.json 键名(jinaApiKey)
-    _ops_store.atomic_write_text(
-        root / "web-search.json",
-        json.dumps(web_cfg, ensure_ascii=False, indent=2) + "\n")
-    (root / "web-search.json").chmod(0o600)  # C4 附带(#196):jinaApiKey 承载件 0600 钉住
     env["PI_CODING_AGENT_DIR"] = str(root)
     return env
 

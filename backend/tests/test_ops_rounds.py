@@ -1550,6 +1550,99 @@ def test_spawn_rematerializes_auth_on_key_change(rounds, ops_env, fake_agent):
     assert second["anthropic"]["key"] == "sk-v2-2222"
 
 
+# ── B4. 派生文件单口(#977,2026-12-08):materialize_derived_files 从
+#    _round_env 抽出后三写口同调(启动/配置保存/拉轮);直调面在此钉,
+#    handler 面在 test_ops_config.py,启动面走真 lifespan。──
+
+
+def test_materialize_writes_web_search_and_auth_0600(rounds, ops_env):
+    """配 key 直调:web-search.json(链 = 冻结件独立真源,逐字)+ auth.json
+    均落盘、均 0600;返回带 OPS_AUTH/JINA_API_KEY;jinaApiKey 进文件
+    (pi-web-access 的键名,非 env 名)。"""
+    _plant_agent_config(ops_env, {"api_keys": {"zai-coding-cn": "sk-zai-m-1"},
+                                  "tool_keys": {"jina": "jina-m-key-1"}})
+    env = rounds.materialize_derived_files()
+    ops = ops_env / "ops"
+    web = json.loads((ops / "web-search.json").read_text(encoding="utf-8"))
+    assert web["searchRouting"] == {
+        "providers": ["exa", "duckduckgo", "jina"],
+        "fallbackOn": ["transient", "quota", "network", "invalid-response", "unsupported"]}
+    assert web["jinaApiKey"] == "jina-m-key-1"
+    auth = json.loads((ops / "auth.json").read_text(encoding="utf-8"))
+    assert auth == {"zai-coding-cn": {"type": "api_key", "key": "sk-zai-m-1"}}
+    assert env["OPS_AUTH"] == str(ops / "auth.json")
+    assert env["JINA_API_KEY"] == "jina-m-key-1"
+    for name in ("auth.json", "web-search.json"):
+        mode = (ops / name).stat().st_mode & 0o777
+        assert mode == 0o600, f"{name} 权限 {oct(mode)} ≠ 0600"
+
+
+def test_materialize_zero_keys_no_auth_file(rounds, ops_env):
+    """零 key:web-search.json 照写(链面与 key 无关,cron 直跑轮也要新链);
+    不建 auth.json、返回无 OPS_AUTH(回落 ~/.pi/agent/auth.json /各家 env 链,
+    #140 律)。"""
+    env = rounds.materialize_derived_files()
+    assert (ops_env / "ops" / "web-search.json").is_file()
+    assert "OPS_AUTH" not in env
+    assert not (ops_env / "ops" / "auth.json").exists()
+
+
+def test_materialize_deletes_stale_auth_when_keys_cleared(rounds, ops_env):
+    """#977 新行为:有 key 写过 auth.json 后清空 key 再调 → 过期 auth.json
+    被删(引擎默认读 $PI_CODING_AGENT_DIR/auth.json,留旧件 = 已删 key 对
+    cron 直跑轮继续生效)。"""
+    _plant_agent_config(ops_env, {"api_keys": {"zai-coding-cn": "sk-live-1"}})
+    rounds.materialize_derived_files()
+    assert (ops_env / "ops" / "auth.json").exists()
+    _plant_agent_config(ops_env, {})
+    env = rounds.materialize_derived_files()
+    assert not (ops_env / "ops" / "auth.json").exists()
+    assert "OPS_AUTH" not in env
+
+
+def test_materialize_safe_swallows_and_warns(rounds, ops_env, caplog):
+    """safe 版:物化失败(坏配置文件)只告警返回 None,不上抛(启动面
+    不阻塞);告警消息不含 key 值。"""
+    import logging
+    (ops_env / "ops").mkdir(parents=True, exist_ok=True)
+    (ops_env / "ops" / "agent-config.json").write_text("{broken", encoding="utf-8")
+    with caplog.at_level(logging.WARNING, logger="test-safe"):
+        assert rounds.materialize_derived_files_safe(logging.getLogger("test-safe")) is None
+    assert not any(r.getMessage().find("sk-") >= 0 for r in caplog.records)
+
+
+def test_lifespan_materializes_derived_files(tmp_path):
+    """#977 启动面:真 lifespan(main.py)过一遍后 ops 树下有 web-search.json
+    (零 key 基线不建 auth.json);删 lifespan 里 _materialize_ops_derived_files()
+    一行本用例红。跑在子进程里(test_startup_service_state 同模式:同进程
+    TestClient 真 _startup 会按注册表导入时冻结的数据目录开源的 LMDB 读句柄
+    且不关;子进程退出即全部释放,IP_RADAR_DATA_DIR 在 import 之前就位)。"""
+    import os
+    import subprocess
+    import sys
+    env = {k: v for k, v in os.environ.items()
+           if k not in ("IP_RADAR_ALERT_URLS", "IP_RADAR_AUTH_DB")}
+    env.update(IP_RADAR_DATA_DIR=str(tmp_path),
+               IP_RADAR_AUTH_DB=str(tmp_path / "auth.db"))
+    web = tmp_path / "ops" / "web-search.json"
+    auth = tmp_path / "ops" / "auth.json"
+    child = (
+        "import pathlib\n"
+        "import main\n"
+        "from fastapi.testclient import TestClient\n"
+        "with TestClient(main.app):\n"
+        f"    assert pathlib.Path({str(web)!r}).is_file()\n"
+        f"    assert not pathlib.Path({str(auth)!r}).exists()\n"
+        "print('child-ok')\n"
+    )
+    proc = subprocess.run([sys.executable, "-c", child], cwd=os.getcwd(),
+                          env=env, capture_output=True, text=True, timeout=180)
+    assert proc.returncode == 0, proc.stderr[-2000:]
+    assert "child-ok" in proc.stdout
+    assert web.is_file()      # 子进程退出后盘上照在(lifespan 落盘面)
+    assert not auth.exists()
+
+
 def test_spawn_corrupt_config_maps_infra(rounds, ops_env, fake_agent):
     """坏配置文件 = 显式失败不静默:infra 兜底信封 + 台账行(消息不含 key 值)。"""
     (ops_env / "ops").mkdir(parents=True, exist_ok=True)

@@ -126,6 +126,19 @@ Exa MCP 需运行时拉起外部进程」的前提在 0.44.0 已不成立(免 ke
 mcp.exa.ai 普通 HTTPS POST;2026-12-08 服务器出口实测裁定)。改完即生效,
 无需重启/重部署。
 
+### 派生文件写口(web-search.json / auth.json;#977)
+
+这两个文件由后端单口物化(`ipdb._ops_rounds.materialize_derived_files`),
+三个触发点:后端启动(lifespan)、保存 agent 配置(`PUT /api/ops/agent-config`
+与 `DELETE /api/ops/agent-config/keys/{kind}/{key_id}` 写盘成功后)、后端
+拉起一轮(spawn 前的 `_round_env`)。cron 脚本(`deploy/ops-cron-v2*.sh`)
+**只读不写**:`docker exec` 直跑引擎,只设 `PI_CODING_AGENT_DIR` 指路,引擎
+自读这两件——所以页面上改搜索链 / 配置 / 删 key 之后不必从页面触发一轮,
+下一个定时窗自然生效;删掉最后一个 api key 后过期的 `auth.json` 也会被后
+端删掉(引擎默认会读它,不能让已删凭证继续生效)。已知局限:`tool_keys.github`
+(GH_TOKEN 注入)只在后端拉起的那条路上生效,定时轮只认容器环境变量
+(继承不摘,#364 裁定)。
+
 ### jina key(可选,入回退链;agent-config tool_keys 扩槽)
 
 UI 配置面属后续批,当前经 API 配(管理登录后,容器内回环):
