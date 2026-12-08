@@ -74,6 +74,8 @@ DOC_FILES = (
     "CONTEXT.md",
     "GLOSSARY.md",   # 评审 P2-2:源底座条的活计数(登记总数口径)同属漂移面,入闸
     "assets/social-preview.svg",   # #451:图字里的公开源总数(旧 29 漂移判例)
+    "assets/diagrams/pipeline.svg",   # #972:README 管线图(静态 SVG,生成物);原钉 Mermaid 标签的带钥数腿改指这里
+    "assets/diagrams/pipeline.zh-CN.svg",  # #972:同上,中文版
     "integrations/wazuh/README.md",  # #451:集成文档口径同漂移面
     "integrations/wazuh/custom-ipradar",  # #451:集成脚本头注(评审发现:「29 fused public feeds」漏网)
     "scripts/fail2ban/ipradar.conf",  # #451:同上(「fuses 29 public feeds」漏网)
@@ -243,8 +245,6 @@ _CHECKS: tuple[tuple[str, re.Pattern, tuple[str, ...], str], ...] = (
      "带钥源数"),
     ("README.md", re.compile(r"the (\d+) keyed sources \(they share (\d+) keys"),
      ("keyed", "key_envs"), "带钥源数/密钥变量数"),
-    ("README.md", re.compile(r"keyless auto \+ (\d+) keyed"), ("keyed",),
-     "带钥源数(mermaid,评审 P2-1 补 zh 孪生腿时同批)"),
     # README.zh-CN.md
     ("README.zh-CN.md", re.compile(r"把 (\d+) 个公开情报源"), ("public_total",),
      "公开源总数"),
@@ -256,8 +256,6 @@ _CHECKS: tuple[tuple[str, re.Pattern, tuple[str, ...], str], ...] = (
      "带钥源数(尾句,评审 P2-1)"),
     ("README.zh-CN.md", re.compile(r"([0-9一二三四五六七八九十]+)\s*个变量"),
      ("key_envs",), "密钥变量数(数词,评审 P2-1)"),
-    ("README.zh-CN.md", re.compile(r"keyless auto \+ (\d+) keyed"), ("keyed",),
-     "带钥源数(mermaid,评审 P2-1)"),
     # MANUAL.md
     ("MANUAL.md", re.compile(r"\((\d+) of the (\d+) sources\)"),
      ("keyless_public", "public_total"), "免钥公开源数/公开源总数"),
@@ -294,6 +292,13 @@ _CHECKS: tuple[tuple[str, re.Pattern, tuple[str, ...], str], ...] = (
     # 子目录文档(fname=仓根相对路径;check_doc 按 rel 匹配,评审 P2 激活钉同读真档)
     ("assets/social-preview.svg", re.compile(r"(\d+) sources, one verdict"),
      ("public_total",), "公开源总数(social preview 图字,#451)"),
+    # README 管线图 2026-12-08(#972)由 Mermaid 换成静态 SVG:原钉在 Mermaid 标签
+    # 「keyless auto + 7 keyed」上的两条腿(评审 P2-1)改指图文件,免钥数一并钉上。
+    # 图是 scripts/render_readme_diagrams.mjs 的生成物:SPEC 里把数写错,--check 照过,这里红。
+    ("assets/diagrams/pipeline.svg", re.compile(r"(\d+) keyless, (\d+) keyed"),
+     ("keyless_public", "keyed"), "免钥公开源数/带钥源数(README 管线图,#972)"),
+    ("assets/diagrams/pipeline.zh-CN.svg", re.compile(r"(\d+) 个免密钥，(\d+) 个要密钥"),
+     ("keyless_public", "keyed"), "免钥公开源数/带钥源数(README 管线图,#972)"),
     ("integrations/wazuh/README.md", re.compile(r"IPs: (\d+) fused feeds"),
      ("public_total",), "公开源总数(wazuh 集成,#451)"),
     # 集成件头注里的旧写法「N public feeds」/「N fused public feeds」(2026-11-25

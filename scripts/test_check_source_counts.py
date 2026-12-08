@@ -563,16 +563,33 @@ def test_missing_doc_file_fails_loud(tmp_path):
     assert csc.main(["--root", str(root)]) == 1   # 扫描面收缩必须显式改闸,不许静默
 
 
-def test_new_legs_zh_tail_mermaid_var_red(tmp_path):
-    """评审 P2-1 增补腿:zh 尾句 7 🔑、mermaid 7 keyed、五个变量(数词)。"""
+def test_new_legs_zh_tail_var_red(tmp_path):
+    """评审 P2-1 增补腿:zh 尾句 7 🔑、五个变量(数词)。同一批的 mermaid 7 keyed 腿
+    2026-12-08(#972)随图换成静态 SVG,改指 assets/diagrams/,见
+    test_readme_pipeline_svg_counts_flipped_red。"""
     errs = _mutated_copy(tmp_path, "README.zh-CN.md", r"剩下 7 个 🔑 源",
                          "剩下 6 个 🔑 源")
     assert any("尾句" in e for e in errs), errs
-    errs = _mutated_copy(tmp_path, "README.zh-CN.md", r"keyless auto \+ 7 keyed",
-                         "keyless auto + 8 keyed")
-    assert any("mermaid" in e for e in errs), errs
     errs = _mutated_copy(tmp_path, "README.zh-CN.md", "五个变量", "四个变量")
     assert any("密钥变量数(数词" in e for e in errs), errs
+
+
+@pytest.mark.parametrize("rel, fmt", [
+    ("assets/diagrams/pipeline.svg", "{k0} keyless, {k1} keyed"),
+    ("assets/diagrams/pipeline.zh-CN.svg", "{k0} 个免密钥，{k1} 个要密钥"),
+])
+def test_readme_pipeline_svg_counts_flipped_red(tmp_path, rel, fmt):
+    """#972:README 管线图(静态 SVG,生成物)里的免钥数 / 带钥数真会咬。
+    CI 判例:Mermaid 块换图后这两条腿在 README 里悬空,闸脚本本身照绿
+    (失配退出比对),是 test_all_check_legs_active_on_real_docs 把它拦下的——
+    所以腿改指图文件;两个捕获组各翻一次都要红,报错前缀是仓根相对路径。"""
+    c = csc.derive_counts()
+    old = fmt.format(k0=c["keyless_public"], k1=c["keyed"])
+    assert old in (REPO / rel).read_text(encoding="utf-8"), (rel, old)
+    errs = _mutated_copy(tmp_path, rel, re.escape(old),
+                         fmt.format(k0=c["keyless_public"] - 1, k1=c["keyed"] + 1))
+    assert len(errs) == 2, errs
+    assert all(e.startswith(rel + ":") and "README 管线图" in e for e in errs), errs
 
 
 def test_new_legs_manual_key_envs_word_red(tmp_path):
