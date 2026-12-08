@@ -12,7 +12,7 @@ merge 风格;diff3 / zdiff3 风格多出的 `|||||||` 段会让解后的文本�
 留在 CHANGELOG 里。
 
 用法(仓根):
-    python3 scripts/resolve_changelog_conflict.py CHANGELOG.md
+    python3 scripts/resolve_changelog_conflict.py doc/CHANGELOG.md
 
 退出码:0 = 解了至少一块;1 = 一块都没有(文件原样不动);2 = 遇到
 不认识的冲突风格或解完后仍有标记(文件原样不动,先写临时文件再替换)。
@@ -47,7 +47,7 @@ def resolve_text(text: str) -> tuple[str, int]:
 
 def main(argv: list[str]) -> int:
     if len(argv) != 2:
-        print("usage: resolve_changelog_conflict.py CHANGELOG.md", file=sys.stderr)
+        print("usage: resolve_changelog_conflict.py doc/CHANGELOG.md", file=sys.stderr)
         return 2
     path = pathlib.Path(argv[1])
     original = path.read_text(encoding="utf-8")

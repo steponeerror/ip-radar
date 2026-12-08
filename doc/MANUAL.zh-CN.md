@@ -2,7 +2,7 @@
 
 [English](MANUAL.md) | **简体中文**
 
-本手册面向已经(或即将)部署 IP Radar 的人:怎么查、怎么读懂返回结果、怎么用管理台、完整的 API 清单,以及日常运维。安装步骤与项目介绍见 [README](README.zh-CN.md),数据源目录在[本手册的附录](#附录数据源清单与致谢)——本手册是 README 链接过来的深度参考。
+本手册面向已经(或即将)部署 IP Radar 的人:怎么查、怎么读懂返回结果、怎么用管理台、完整的 API 清单,以及日常运维。安装步骤与项目介绍见 [README](../README.zh-CN.md),数据源目录在[本手册的附录](#附录数据源清单与致谢)——本手册是 README 链接过来的深度参考。
 
 以下示例均假设默认部署:单容器跑在 `http://127.0.0.1:8000`,数据落在 `ipradar-data` 卷。截图取自英文深色主题;界面另有简体中文、繁體中文与浅色主题(右上角切换)。
 
@@ -37,7 +37,7 @@
 
 退出码 1 = 至少一个源的旁表缺层、纪元戳对不上、库打不开或键宽不认识;退出码 2 = 一族都没审到(多半是 `--data-dir` 指错,不给一份看起来成功的空审计)。别在后台重建还在进行时跑:重建提交瞬间跑,会把正在换代的族报成「纪元戳不一致 → 失败」,等重建完重跑即可。`--json` 输出机器可读结果,`--data-dir 目录` 可指定对副本跑而不碰线上卷。
 
-首次构建需要时间与磁盘:数据卷预算 **≥ 6 GB**。内存方面,构建并发会迁就主机 RAM;小内存机器会磨一阵 swap 但能恢复。七个 key 源（AbuseIPDB、OTX ×2、IP2Proxy、IPinfo、ThreatFox、URLhaus——共 5 个 key:OTX 与 abuse.ch 两对源各共用一个）在往 `.env.local` 填 key、或在管理台 Sources 页 key 字段粘贴之前保持熄灭——对照 README [三分钟跑起来](README.zh-CN.md#三分钟跑起来)的表格。
+首次构建需要时间与磁盘:数据卷预算 **≥ 6 GB**。内存方面,构建并发会迁就主机 RAM;小内存机器会磨一阵 swap 但能恢复。七个 key 源（AbuseIPDB、OTX ×2、IP2Proxy、IPinfo、ThreatFox、URLhaus——共 5 个 key:OTX 与 abuse.ch 两对源各共用一个）在往 `.env.local` 填 key、或在管理台 Sources 页 key 字段粘贴之前保持熄灭——对照 README [三分钟跑起来](../README.zh-CN.md#三分钟跑起来)的表格。
 
 页面底部状态栏实时显示库的状态:
 
@@ -49,7 +49,7 @@
 
 ## 2. 查询
 
-![查询页:输入区与空结果区](assets/manual/01-lookup-input.png)
+![查询页:输入区与空结果区](../assets/manual/01-lookup-input.png)
 
 主页面就一屏:上面输入区,下面结果区。
 
@@ -77,11 +77,11 @@
 - **0 意味着「无证据」,不是「清白」。**任何列表都没见过的地址得到 clean 判定,只是清白的弱证据——界面和 API 都这么对待(`threat.verdict: "benign", confidence: 0`)。
 - **置信度是逐字段的,不只是逐判定的。**同一个 IP 可以是 `Country NL (88)` 同时 `City Amsterdam (52)`——表格展示每个字段各自的共识。
 
-![恶意查询:判定、逐类型标签、逐字段置信度](assets/manual/02-result-malicious.png)
+![恶意查询:判定、逐类型标签、逐字段置信度](../assets/manual/02-result-malicious.png)
 
 **Tags** 单元格装着命中的分类类型(`Abuse reports · Spam · Blacklist · Scanner · … · C2·cobalt_strike`)、指控的第一手独立源数(`14src` —— 转载别人清单的派生聚合器不重复点票)、有没有哪个分类组里是存档式目击(`incl. archive` = 那组里是 informational(存档式)记录——只报告目击、不作指控,只展示不计分,与新旧无关),以及源报出过的恶意软件家族。
 
-![干净查询:benign 判定、地理/ASN 富化](assets/manual/03-result-clean.png)
+![干净查询:benign 判定、地理/ASN 富化](../assets/manual/03-result-clean.png)
 
 干净 IP 的返回照样丰富:国家/城市/ASN 各带置信度、注册数据(注册局、注册国、分配日期)、中国网络的 ISP 归类(`is_isp`)、资产属性——anycast(`is_anycast`)、运营商、AS 域名(`as_domain`)。已知基础设施还会亮出服务身份:`8.8.8.8` 回来时标着 DNS · Google Public DNS。
 
@@ -156,7 +156,7 @@
 
 ### Sources(默认 tab)
 
-![管理台 Sources tab:74 源（73 公开 + 1 私有蜜罐）、健康、r/源间一致率(θ) 并排、开关（截图待更新）](assets/manual/04-admin-sources.png)
+![管理台 Sources tab:74 源（73 公开 + 1 私有蜜罐）、健康、r/源间一致率(θ) 并排、开关（截图待更新）](../assets/manual/04-admin-sources.png)
 
 全部源一张清单,按 **Geo & ASN data / Threat intel / Asset attributes** 分组,列有:
 
@@ -172,7 +172,7 @@
 
 ### API Keys
 
-![创建 API key:一次性令牌揭示](assets/manual/05-admin-keys.png)
+![创建 API key:一次性令牌揭示](../assets/manual/05-admin-keys.png)
 
 程序化访问需要 key(同源网页不需要)。**Create key** 要求名字、可选的有效期(天)、作用域——*All sources* 开关,或对已有 key 用 **Edit sources** 做逐源白名单(比如只给某个脚本开放地理源)。令牌**只展示一次**——当场复制;之后列表只剩名字/创建时间/最近使用/状态,以及 **Revoke**(停用)/ **Delete** 操作。最近使用时间戳让休眠 key 一眼可见、便于清理。
 
@@ -180,7 +180,7 @@ Key 是用 `IP_RADAR_API_JWT_SECRET` 签名的 JWT;以 `Authorization: Bearer <k
 
 ### Tasks
 
-![Tasks tab:进行中的批量任务、逐源进度、失败原因与控制](assets/manual/06-admin-tasks.png)
+![Tasks tab:进行中的批量任务、逐源进度、失败原因与控制](../assets/manual/06-admin-tasks.png)
 
 所有下载/构建的任务流:每行一个源刷新,实时状态(`Queued → Downloading → Loading → Done/Failed`)、上游报告时的字节/百分比进度,以及最有用的部分——**明文失败原因**:`OTX_API_KEY not set — register at … and add the key to .env` 直接告诉你缺哪个旋钮;`urlopen error … Connection reset by peer` 是上游抖动,会按逐级加长的间隔重试。运行中的任务可逐个 **取消**(✕);批量任务顶部有 **Pause / Abort / Collapse** 控制。本 tab 经 SSE 实时更新——不用刷页。
 
@@ -197,11 +197,11 @@ Key 是用 `IP_RADAR_API_JWT_SECRET` 签名的 JWT;以 `Authorization: Bearer <k
 四条路径,按费力程度排:
 
 1. **拨一个开关。**已禁用(或想静音)的源在[管理台 Sources tab](#5-管理台)是一个开关。零代码、零重启。
-2. **点亮 key 源。**七个 key 源往 `.env.local` 填上 API key、重启即激活——key 名与注册链接表在 README [三分钟跑起来](README.zh-CN.md#三分钟跑起来)。
+2. **点亮 key 源。**七个 key 源往 `.env.local` 填上 API key、重启即激活——key 名与注册链接表在 README [三分钟跑起来](../README.zh-CN.md#三分钟跑起来)。
 3. **让 AI agent 接一个新源。**仓库自带三个 agent skill(`.pi/skills/`,由读项目级 skill 的 agent 加载,如 [pi](https://github.com/earendil-works/pi))。各一句话:*"Find me threat-intel sources worth adding"*(discover → 评分候选表)、*"Add GreyNoise"*(端到端接入一个指定源)、*"Check the health of all sources"*(管理/调优闭环)。
 
    发现轮(discover)入队即自动给达标候选开 needs-triage GitHub 工单,人裁终局;开票用的 GitHub token 在[管理台 设置 → 供应商 → 其他凭据](#5-管理台)填,没填只出候选清单文件、填好后下一轮自动补开。关闭自动开票:设环境变量 `OPS_DISCOVER_AUTO_ISSUE=0`(回到只出清单+selected.txt 点头清扫;清掉页面里的 token 关不掉——容器 env 有令牌时会兜底)。
-4. **手写源模块。**一个源就是 `backend/ipdb/_sources/` 里的一个 Python 文件，实现一个小约定——按固定模板(map-first)解析、原始证据原样保留存档、注册条目、测试。读一个小模块（如 [`backend/ipdb/_sources/bruteforce.py`](backend/ipdb/_sources/bruteforce.py) 加它的测试）就是全部入门；照着形状与守卫镜像即可。
+4. **手写源模块。**一个源就是 `backend/ipdb/_sources/` 里的一个 Python 文件，实现一个小约定——按固定模板(map-first)解析、原始证据原样保留存档、注册条目、测试。读一个小模块（如 [`backend/ipdb/_sources/bruteforce.py`](../backend/ipdb/_sources/bruteforce.py) 加它的测试）就是全部入门；照着形状与守卫镜像即可。
 
 ### 评(Evaluate)
 
@@ -328,7 +328,7 @@ curl -s -b jar.txt -N http://127.0.0.1:8000/api/events
 
 **反代后面所有限流一起炸**——限流器看到的是反代 IP。设 `IP_RADAR_PROXY_HEADERS=1`(并把 `IP_RADAR_FORWARDED_ALLOW_IPS` 设为反代网段),让逐 IP 桶看到真实客户端。
 
-**管理台 404 或像被锁**——开了 `IP_RADAR_PUBLIC_DEMO=1` 的实例对匿名访客隐藏写/内部面(登录口 `POST /api/auth/jwt/login` 在任何地址都保持可达,主人始终能登录);维护者例外通道是 `IP_RADAR_DEMO_ADMIN_IPS`——完整语义见 [`deploy/README.md`](deploy/README.md)。普通自托管则确认 admin 环境块已取消注释。
+**管理台 404 或像被锁**——开了 `IP_RADAR_PUBLIC_DEMO=1` 的实例对匿名访客隐藏写/内部面(登录口 `POST /api/auth/jwt/login` 在任何地址都保持可达,主人始终能登录);维护者例外通道是 `IP_RADAR_DEMO_ADMIN_IPS`——完整语义见 [`deploy/README.md`](../deploy/README.md)。普通自托管则确认 admin 环境块已取消注释。
 
 **更新横幅谎报有更新**——部署侧 tag 缓存问题:服务器上先 `git fetch --tags` 再构建,否则 `git describe` 回落旧基线(v1.4.2 现场记录)。
 
@@ -396,14 +396,14 @@ docker compose start ipradar      # 永远不要 `down -v` ——那会删卷
 ## 10. 周边生态
 
 - **[IP Radar Desktop](https://github.com/steponeerror/ip-radar-desktop)**——常驻托盘的伴侣应用:一个全局热键查询剪贴板里的任何 IP,逐源判定并排看,整张列表一发入魂。Linux/macOS/Windows 安装包在其 Releases 页。
-- **集成**——各带自己的 README:[fail2ban](scripts/fail2ban/README.md)(先过本地判定再封禁;CDN 边缘跳过、确认恶意长封)、[Graylog](integrations/graylog/README.md)(查表把源 IP 变成国家/ASN/融合判定,零插件)、[Wazuh](integrations/wazuh/README.md)(把每条含 IP 告警富化成 ECS `threat.indicator` 后续告警)。
+- **集成**——各带自己的 README:[fail2ban](../scripts/fail2ban/README.md)(先过本地判定再封禁;CDN 边缘跳过、确认恶意长封)、[Graylog](../integrations/graylog/README.md)(查表把源 IP 变成国家/ASN/融合判定,零插件)、[Wazuh](../integrations/wazuh/README.md)(把每条含 IP 告警富化成 ECS `threat.indicator` 后续告警)。
 - **AI skills**——三个源生命周期 skill 在 `.pi/skills/`(`discover-intel-sources`、`add-intel-source`、`manage-intel-source`);见[生命周期章](#6-源生命周期加--评--调)。
 - **评估报告卡**——每个源的源间一致率(θ)历史与报告卡都在管理台里看（`/api/eval*`），无需另存文件。
 - **在线演示**——[ipradar.huxiao0207.dpdns.org](https://ipradar.huxiao0207.dpdns.org)，只读模式（查询完全可用）。
 
 ## 附录:数据源清单与致谢
 
-下面每一份数据都属于它的提供方——感谢它们一直开放、一直维护。🔑 = 要免费/付费密钥（去哪填见[README「三分钟跑起来」](README.zh-CN.md#三分钟跑起来)）；`*` = 聚合源，荣誉归于上游列表的维护者。
+下面每一份数据都属于它的提供方——感谢它们一直开放、一直维护。🔑 = 要免费/付费密钥（去哪填见[README「三分钟跑起来」](../README.zh-CN.md#三分钟跑起来)）；`*` = 聚合源，荣誉归于上游列表的维护者。
 
 ### 威胁信誉
 

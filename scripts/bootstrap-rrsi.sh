@@ -44,9 +44,10 @@ log "同步域目录 + 开放面"
 mkdir -p "$RRSI_DIR/domains/ipradar"
 rsync -a --delete "$DOMAIN_DIR/" "$RRSI_DIR/domains/ipradar/"
 mkdir -p "$RRSI_DIR/domains/ipradar/harness/ops"
-# NEEDS.md 考题宇宙输入面同步(bench SCAN 真面读 <repoRoot>/NEEDS.md,tests/bench-round
-# 真面例同读;候选禁改——adapter._guardrails 对 evolve/ipradar 做冻结 diff)
-cp "$REPO_ROOT/NEEDS.md" "$RRSI_DIR/domains/ipradar/harness/NEEDS.md"
+# NEEDS.md 考题宇宙输入面同步(bench SCAN 真面读 <repoRoot>/doc/NEEDS.md,不在时回落仓根
+# NEEDS.md(本落点);harness 改落 doc/ 时同步改 adapter.NEEDS_GATE_PATHS;候选禁改——
+# adapter._guardrails 对 evolve/ipradar 做冻结 diff)
+cp "$REPO_ROOT/doc/NEEDS.md" "$RRSI_DIR/domains/ipradar/harness/NEEDS.md"
 # #412 单包:ops/ 整树 vendor(package.json/package-lock.json 随包根走,候选 npm ci 自包根解析)
 rsync -a --delete --exclude node_modules --exclude .worktrees \
   "$REPO_ROOT/ops/" "$RRSI_DIR/domains/ipradar/harness/ops/"

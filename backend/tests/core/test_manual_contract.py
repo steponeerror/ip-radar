@@ -34,8 +34,8 @@ from ipdb._types import VERDICT_PRECEDENCE
 
 REPO = Path(__file__).resolve().parents[3]  # 仓库根(先例 test_vocab_contract.py)
 
-MANUAL_EN = REPO / "MANUAL.md"
-MANUAL_ZH = REPO / "MANUAL.zh-CN.md"
+MANUAL_EN = REPO / "doc/MANUAL.md"
+MANUAL_ZH = REPO / "doc/MANUAL.zh-CN.md"
 GRAYLOG_README = REPO / "integrations/graylog/README.md"
 STIX_EXPORT_PY = REPO / "backend/ipdb/_stix_export.py"
 MERGE_PY = REPO / "backend/ipdb/_merge.py"

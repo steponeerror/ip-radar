@@ -214,7 +214,7 @@ export function discoverConversion({ scan, shortlist, d4, budget } = {}) {
 // #528 返工评审建议 4:留痕只露路径,去「missing 」前缀不括号套括号;needs 面缺文件
 // ⚠ 同行留痕——镜像缺 COPY /部署残缺当场可见;#584:registry 面缺目录同行留痕)。
 // #584 返工(评审建议 2):原 needsMissingPath 名不副实——本函数做的是「剥 missing 壳只留路径」,needs/registry 两面留痕共用
-export const missingFacePath = (s) => String(s ?? "").replace(/^missing\s+\(?/, "").replace(/\)$/, ""); // 「missing (/app/NEEDS.md)」→「/app/NEEDS.md」
+export const missingFacePath = (s) => String(s ?? "").replace(/^missing\s+\(?/, "").replace(/\)$/, ""); // 「missing (/app/doc/NEEDS.md)」→「/app/doc/NEEDS.md」
 export function discoverConversionLine(r) {
   if (!r || r.round_id?.endsWith("-discover") !== true || !r.discover_conv) return null;
   const c = r.discover_conv;
@@ -575,7 +575,7 @@ export const RED_ADVICE = Object.freeze({
   findingExit: "巡检异常已自动开 GitHub 工单并另推一条告警,按那条告警的三选一处置即可,日报里不用重复动作", // #184 出口只写不动作
   budgetRefused: "不用动,这是预算护栏在正常工作;要继续跑须人裁抬月帽,或等下月自动恢复", // #356/#366 拒启双面:留痕未起跑零花费
   shadowNew: "需要人工处理:登服务器检查影子定时任务有没有清干净(切流清单见 SHADOW-RUNBOOK),不清会一直误报", // #364 切流:影子 cron 应已停,增轮=回退不彻底
-  needsMissing: "登服务器看 /app/NEEDS.md 在不在:不在就是镜像没带进去,查部署构建日志里 COPY NEEDS.md 那一步;在就是容器内路径变了", // #528 返工(评审建议 2)
+  needsMissing: "登服务器看 /app/doc/NEEDS.md 在不在:不在就是镜像没带进去,查部署构建日志里 COPY doc/NEEDS.md 那一步;在就是容器内路径变了", // #528 返工(评审建议 2)
   sourcesDirMissing: "登服务器查容器里 /app/backend/ipdb/_sources 在不在:不在就是镜像没带进去(查部署构建日志里 COPY backend 那一步);在就是容器内路径变了", // #584:已接源目录缺的下一步(票面大白话;叫法 2026-11-28 返工统一「已接源目录」)
   evolveHalted: "这是设计内的自动停机,不用动;要不要重启演化由人裁(重启须人面改 dev/evolution/state.json),不重启只是不再自动试新方案", // #356:连续 3 轮带内零增益自停
   evolveOverCap: "后续演化轮会被拒启(拒启会留痕);要继续跑须人裁抬帽(env EVOLVE_SPEND_CAP_CNY)或等下月", // #356 月帽拒启面
