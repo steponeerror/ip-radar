@@ -288,6 +288,7 @@ def stix_client(tmp_path, tiny_db):
     src = _KeySrc(tmp_path, {
         "www.example.com": [dict(EVIDENCE)],
         "https://example.com/phish": [dict(EVIDENCE)],
+        "https://example.com/it's": [dict(EVIDENCE)],
         "sha256:" + "ab" * 32: [dict(EVIDENCE)],
     })
     _registry.install_sources(list(_registry.sources()) + [src])
@@ -345,6 +346,29 @@ def test_endpoint_subdomain_has_related_to(stix_client):
     assert len(rels) == 1
     dn_by_id = {o["id"]: o for o in objs if o["type"] == "domain-name"}
     assert dn_by_id[rels[0]["target_ref"]]["value"] == "example.com"
+
+
+@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 not installed")
+def test_endpoint_url_with_quote_escaped_pattern(stix_client):
+    """fix P1-1:`'` 是合法 URL 字符(键准入原样收),未转义时 stix2 建
+    Indicator 校验 pattern 抛 InvalidValueError → 端点 500;现 200 且
+    pattern 里的引号带 \"转义,往返合法。"""
+    r = stix_client.get("/api/stix", params={"q": "https://example.com/it's"})
+    assert r.status_code == 200
+    ind = next(o for o in r.json()["objects"] if o["type"] == "indicator")
+    assert ind["pattern"] == "[url:value = 'https://example.com/it\\'s']"
+    _stix2.parse(json.dumps(r.json()), allow_custom=True)
+
+
+@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 not installed")
+def test_backslash_in_value_escaped_pattern():
+    """fix P1-1 同理:反斜杠键准入不收(_keys.normalize_url 拒),
+    转义统一处理不留例外 —— 函数级直喂钉住 \\ → \\\\ 。"""
+    val = "https://example.com/a\\b"
+    bundle = to_stix_bundle_for_key("url", val, _accusing_result(val), [])
+    ind = next(o for o in bundle["objects"] if o["type"] == "indicator")
+    assert ind["pattern"] == "[url:value = 'https://example.com/a\\\\b']"
+    _stix2.parse(json.dumps(bundle), allow_custom=True)
 
 
 @pytest.mark.skipif(not _HAS_STIX2, reason="stix2 not installed")
