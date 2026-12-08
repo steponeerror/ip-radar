@@ -28,11 +28,19 @@ test("Dockerfile:NEEDS.md COPY 行在场且在最终阶段 /app(#528 发现轮 n
 test(".dockerignore:没有任何模式能排除 NEEDS.md(排除=COPY 静默拷空,build 不报错)", () => {
   const ig = path.join(ROOT, ".dockerignore");
   assert.ok(fs.existsSync(ig), ".dockerignore 缺席(现状应有)");
-  // 简单通配:* = 任意段(不追 docker 的 ** / 字符类语义;评审点名的 *.md / NEEDS* / !* 三形全覆盖)
-  // 2026-12-08 文件搬进 doc/ 子目录后新增风险面:目录模式(单独一行 `doc` 会把整目录排除)也拦。
+  // 被守卫的目标从 Dockerfile 的 COPY 源路径派生(不手写):钉子行换目录时这里自动跟随,
+  // 避免 COPY 改了源路径而本门还盯旧目录的错位假绿。
+  const copyLine = fs.readFileSync(path.join(ROOT, "Dockerfile"), "utf8").split("\n")
+    .find((l) => l.trim().startsWith("COPY") && /NEEDS\.md/.test(l));
+  assert.ok(copyLine, "Dockerfile 缺 COPY NEEDS.md 行(目标路径无从派生)");
+  const src = copyLine.trim().split(/\s+/).slice(1).filter((t) => !t.startsWith("--"))[0]; // COPY <源> <目标>(跳过 --chown 类旗标)
+  const needsDir = path.posix.dirname(src); // 如 doc/NEEDS.md → "doc"
+  // 简单通配:* = 任意段(不追 docker 的字符类语义;评审点名的 *.md / NEEDS* / !* 三形全覆盖)
+  // 2026-12-08 文件搬进 doc/ 子目录后新增风险面:目录模式(单独一行 `doc` 会把整目录排除)也拦;
+  // docker 的 `**/` 前缀含零层目录(**/doc 同样匹配根下 doc),匹配前先剥,目录模式才拦得住。
   const globToRe = (p) => new RegExp(`^${p.split("*").map((s) => s.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join(".*")}$`);
-  const ignoring = fs.readFileSync(ig, "utf8").split("\n").map((l) => l.trim())
+  const ignoring = fs.readFileSync(ig, "utf8").split("\n").map((l) => l.trim().replace(/^\*\*\//, ""))
     .filter((l) => l && !l.startsWith("#") && !l.startsWith("!")) // "!"/"!*"/!x = 取反行,不排除
-    .filter((l) => globToRe(l).test("doc/NEEDS.md") || globToRe(l).test("doc"));
+    .filter((l) => globToRe(l).test(src) || globToRe(l).test(needsDir));
   assert.deepEqual(ignoring, [], `.dockerignore 这些模式会排除 NEEDS.md(整路径或目录模式,COPY 拷不到且 build 不报错):${ignoring.join("、")}`);
 });

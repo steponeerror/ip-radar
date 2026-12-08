@@ -121,13 +121,18 @@ test("benchScan 真面仓根镜像形:doc/ 缺席而根 NEEDS.md 在场(RRSI 沙
   fs.mkdirSync(dir, { recursive: true });
   try {
     // 仓根镜像形(scripts/bootstrap-rrsi.sh:NEEDS.md 落 harness/ 根,不建 harness/doc/):
-    // repoRoot 下只有根 NEEDS.md(内容拷自真仓 doc/NEEDS.md),无 doc/ 目录。
-    fs.copyFileSync(path.resolve(HERE, "..", "..", "doc", "NEEDS.md"), path.join(tmp, "NEEDS.md"));
+    // repoRoot 下只有根 NEEDS.md(自给小台账,不拷真仓 doc/NEEDS.md——RRSI 沙箱根是
+    // harness、无 doc/,拷真仓件会把用例耦合到真仓台账内容上),无 doc/ 目录。
+    fs.writeFileSync(path.join(tmp, "NEEDS.md"), ["# NEEDS", "",
+      "| 想知道什么 | 首记 | 状态 | 闭环指针 |", "|---|---|---|---|",
+      "| 镜像形缺口夹具 | <2026-12-08 | open | 夹具行 |", ""].join("\n"));
     const ctx = { dir, roundId: ROUND, modelFace: "real", fixturesDir: null, repoRoot: tmp };
     benchScan(ctx);
     const scan = JSON.parse(fs.readFileSync(path.join(dir, "d1-scan.json"), "utf8"));
     assert.equal(scan.needs_file, undefined, "读到面=成功时不加 needs_file 键(工件顶层键不新增)");
-    assert.ok(scan.candidates.length > 0, "仓根 NEEDS.md 兑成候选宇宙");
+    // 精确比对候选行(自给夹具行号钉死:L5 = 1 标题 / 2 空行 / 3-4 表头+分隔 / 5 数据行)。
+    assert.deepEqual(scan.candidates.map((c) => [c.name, c.evidence_ptr, c.status]),
+      [["镜像形缺口夹具", "NEEDS.md:L5", "open"]], "仓根 NEEDS.md 唯一缺口行兑成唯一候选");
     for (const c of scan.candidates) assert.equal(c.source_channel, "needs");
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
