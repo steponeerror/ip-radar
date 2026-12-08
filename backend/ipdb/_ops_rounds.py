@@ -117,10 +117,10 @@ _REPO_ROOT = Path(__file__).resolve().parents[2]  # 仓根(agent CLI 的 cwd)
 _STDERR_TAIL_CHARS = 300  # 失败面 stderr 尾部入错误消息(定位用,不倾倒)
 _STDERR_KEEP_LINES = 20
 # PR3a web_search(pi-web-access MCP)回退链:fallbackOn = 包的全部合法回退面
-# (gemini-search.ts VALID_ROUTING_KINDS 闭集);duckduckgo keyless 起步、jina 可用性
-# 门后置——选型 why 见 _round_env 注释(2026-10-24 裁定)。
+# (gemini-search.ts VALID_ROUTING_KINDS 闭集);链序选型 why 见 _round_env 注释
+# (2026-12-08 服务器出口实测裁定,取代 2026-10-24 旧链)。
 _WEB_SEARCH_ROUTING = {
-    "providers": ["duckduckgo", "jina"],
+    "providers": ["exa", "duckduckgo", "jina"],
     "fallbackOn": ["transient", "quota", "network", "invalid-response", "unsupported"],
 }
 
@@ -283,7 +283,8 @@ def _round_env() -> dict[str, str]:
     if jina and jina.strip():
         env["JINA_API_KEY"] = jina.strip()
     # #958 发现轮入队即开票:tool_keys.github(agent-config)→ GH_TOKEN 注入(gh CLI 自读;
-    # 消费面=enqueue-issues 自动开票出口 + 锚巡检/同起点审计 gh 面)。配置优先于 env,
+    # 消费面=enqueue-issues 自动开票出口 + 锚巡检/同起点审计 gh 面 + discovery.mjs web_read
+    # GitHub 直读(2026-12-08 起,token 只发 api.github.com))。配置优先于 env,
     # 同 jina;未配置不注入,容器 env 继承的 GH_TOKEN 兜底链保持(C4 白名单精确名)。
     gh_token = (cfg.get("tool_keys") or {}).get("github")
     if gh_token and gh_token.strip():
@@ -291,10 +292,17 @@ def _round_env() -> dict[str, str]:
     # PR3a web_search 引擎 = pi-web-access MCP(2026-10-24 用户令「用 pi-web-access
     # 实现网络搜索」,https://pi.dev/packages/pi-web-access;pin 0.44.0)。provider 路由
     # 配置单源 web-search.json:物化进 ops 树 + PI_CODING_AGENT_DIR 指路(auth.json
-    # 同型判例;包自读,tools.mjs 不读)。选型 why:显式回退链 duckduckgo(keyless,
-    # isDuckDuckGoAvailable()≡true,零配置一发即活,离线确定性优先)→ jina(可用性
-    # = jinaApiKey/JINA_API_KEY,充值/配置后自然入链);零配置 Exa MCP 需运行时拉起
-    # 外部进程,不入链。每次 spawn 现读物化 = 改完即生效。
+    # 同型判例;包自读,tools.mjs 不读)。链序选型 why(2026-12-08 服务器出口实测,
+    # 出口 IP 203.88.116.84,取代 2026-10-24 旧链 duckduckgo→jina):exa 链首——免 key,
+    # 0.44.0 里不带 key 走 https://mcp.exa.ai/mcp?tools=web_search_exa 普通 HTTPS POST
+    # (dist/index.js callExaMcp,不拉起外部进程——旧「零配置 Exa 需运行时拉起外部
+    # 进程」的 2026-10-24 前提在 0.44.0 已不成立),服务器 8 连发全通每次约 1s,
+    # `site:` 与长查询都有相关结果;duckduckgo 链中——keyless 住宅/办公出口可用,
+    # 但数据中心出口会撞 bot check(HTTP 202),失败码 quota 走 fallbackOn 自然回退;
+    # jina 链尾——可用性 = jinaApiKey/JINA_API_KEY,充值/配置后自然入链。degoog
+    # (degoog.org 公共实例,免 key)不入链:实测 `site:` 类查询各上游被限流时回
+    # 空结果当成功 → 我们这边会记成「搜到 0 条」的假零(宁少算不造假零)。每次
+    # spawn 现读物化 = 改完即生效。
     web_cfg = {"searchRouting": dict(_WEB_SEARCH_ROUTING)}
     if env.get("JINA_API_KEY"):
         web_cfg["jinaApiKey"] = env["JINA_API_KEY"]  # 包的 web-search.json 键名(jinaApiKey)
