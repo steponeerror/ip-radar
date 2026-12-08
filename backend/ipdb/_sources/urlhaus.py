@@ -35,6 +35,7 @@ from collections import Counter
 from urllib.parse import urlparse
 
 from .._source_base import Source
+from .._keys import normalize_domain, normalize_url
 from ._base import DEFAULT_USER_AGENT
 from .._evidence import Evidence
 from .._classification import normalize_counted, unmapped_summary
@@ -121,6 +122,9 @@ class URLhausSource(Source):
     verdict = "malicious"
     stale_days = 1
     reliability = 0.55            # abuse.ch — curated/confirmed malware URLs
+    # B2b(#982,#678 切法一):每行产 URL 键;域名主机行额外产一条域名键
+    # (同一份证据,两个键);IP 行路径(harvest)零变化。
+    has_keys = True
     authoritative_for = ()
     infra_noise_filter = False         # 显式关:存量源行为不变(#531;基类默认已翻 True)
 
@@ -183,37 +187,88 @@ class URLhausSource(Source):
                 ip = _host_ip(row[2].strip().strip('"'))
                 if ip is None:
                     continue                               # domain host → filter
-                threat = row[5].strip().strip('"')
-                tags_raw = row[6].strip().strip('"')
-                tag_ctype, malware_name = _classify(tags_raw, unknown)
-                # threat 是上游显式定性字段，优先于 tags 映射；
-                # malware_download 等无可映射值时走 tags 兜底。
-                ctype = tag_ctype
-                if threat:
-                    threat_ctype = normalize_counted(
-                        threat, URLHAUS_THREAT_MAP, unknown,
-                        logger=logger, label="urlhaus", hits="tag")
-                    if threat_ctype != "other":
-                        ctype = threat_ctype
-                # Split tags, filter noise, exclude matched family
-                tags = [t.strip() for t in (tags_raw or "").split(",")
-                        if t.strip() and t.strip().lower() != "none"]
-                meaningful = [t for t in tags if t.lower() not in URLHAUS_ARCH_NOISE]
-                native_tags = [t for t in meaningful if t != (malware_name or "")]
-                yield ip, Evidence(
-                    classification_type=ctype,
-                    verdict="malicious",
-                    first_seen=row[1].strip().strip('"').replace(" ", "T"),
-                    last_seen=row[4].strip().strip('"').replace(" ", "T"),  # recency
-                    malware_name=malware_name,            # mirai/Mozi/hajime
-                    native_categories=[threat] if threat else [],
-                    tags=native_tags,
-                    extra={
-                        "reporter": row[8].strip().strip('"'),
-                        "url_status": row[3].strip().strip('"'),
-                        **({"urlhaus_link": row[7].strip().strip('"')}
-                           if len(row) > 7 and row[7].strip().strip('"') else {}),
-                    },
-                )
+                yield ip, self._evidence(row, unknown)
         unmapped_summary(unknown, logger=logger, label="urlhaus",
                          hits="tag", item="tag")
+
+    def _evidence(self, row: list[str], unknown: Counter) -> Evidence:
+        """一行 → Evidence(B2b #982 从 harvest() 循环体提取;IP 行与键行
+        共用同一段列映射,不许抄第二份)。classification 计数进调用方传入
+        的 ``unknown``(IP 遍发摘要,键遍只计数不发——同一批标签不重复刷
+        告警)。
+        """
+        threat = row[5].strip().strip('"')
+        tags_raw = row[6].strip().strip('"')
+        tag_ctype, malware_name = _classify(tags_raw, unknown)
+        # threat 是上游显式定性字段，优先于 tags 映射；
+        # malware_download 等无可映射值时走 tags 兜底。
+        ctype = tag_ctype
+        if threat:
+            threat_ctype = normalize_counted(
+                threat, URLHAUS_THREAT_MAP, unknown,
+                logger=logger, label="urlhaus", hits="tag")
+            if threat_ctype != "other":
+                ctype = threat_ctype
+        # Split tags, filter noise, exclude matched family
+        tags = [t.strip() for t in (tags_raw or "").split(",")
+                if t.strip() and t.strip().lower() != "none"]
+        meaningful = [t for t in tags if t.lower() not in URLHAUS_ARCH_NOISE]
+        native_tags = [t for t in meaningful if t != (malware_name or "")]
+        return Evidence(
+            classification_type=ctype,
+            verdict="malicious",
+            first_seen=row[1].strip().strip('"').replace(" ", "T"),
+            last_seen=row[4].strip().strip('"').replace(" ", "T"),  # recency
+            malware_name=malware_name,            # mirai/Mozi/hajime
+            native_categories=[threat] if threat else [],
+            tags=native_tags,
+            extra={
+                "reporter": row[8].strip().strip('"'),
+                "url_status": row[3].strip().strip('"'),
+                **({"urlhaus_link": row[7].strip().strip('"')}
+                   if len(row) > 7 and row[7].strip().strip('"') else {}),
+            },
+        )
+
+    def harvest_keys(self):
+        """B2b(#982):每条数据行产 URL 键;主机是域名(IP 字面量之外)且
+        域名可归一化 → 再产一条域名键(同一份证据,两个键;设计稿 A 节表)。
+        不发 unmapped_summary:IP 遍已对同一批标签报过摘要,重复刷一行告警
+        是双算。行守卫与 harvest() 同款(# 注释块 + len<9)。跑完发一条聚合
+        INFO(行数 / 接受行 / 拒绝行 / 前三名原因)。
+        """
+        unknown: Counter = Counter()          # 只计数,不发摘要
+        reasons: Counter[str] = Counter()
+        rows = accepted_rows = 0
+        with open(self._path, "r", encoding="utf-8") as f:
+            for row in csv.reader(f):
+                if not row or row[0].startswith("#"):
+                    continue
+                if len(row) < 9:
+                    continue
+                rows += 1
+                produced = 0
+                url = row[2].strip().strip('"')
+                url_key = normalize_url(url)
+                if url_key is not None:
+                    produced += 1
+                    yield url_key, self._evidence(row, unknown)
+                elif url:
+                    reasons["url-rejected"] += 1
+                if _host_ip(url) is None:
+                    try:
+                        host = urlparse(url).hostname if url else None
+                    except ValueError:
+                        host = None
+                    domain_key = normalize_domain(host) if host else None
+                    if domain_key is not None:
+                        produced += 1
+                        yield domain_key, self._evidence(row, unknown)
+                    else:
+                        reasons["domain-rejected"] += 1
+                if produced:
+                    accepted_rows += 1
+        logger.info(
+            "urlhaus keys harvest: rows=%d accepted_rows=%d rejected_rows=%d "
+            "top=%s", rows, accepted_rows, rows - accepted_rows,
+            ", ".join(f"{k}={v}" for k, v in reasons.most_common(3)) or "-")

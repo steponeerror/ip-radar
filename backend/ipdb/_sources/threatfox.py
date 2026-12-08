@@ -31,8 +31,10 @@ import io
 import logging
 import os
 import zipfile
+from collections import Counter
 
 from .._source_base import Source
+from .._keys import normalize_domain, normalize_hash, normalize_url
 from ._base import DEFAULT_USER_AGENT
 from .._evidence import Evidence
 from .._classification import normalize
@@ -71,6 +73,9 @@ class ThreatFoxSource(Source):
     provenance_tier = "A"                 # A=官方一手(S21):abuse.ch 运营方直接发布
     skip_lines = 9
     infra_noise_filter = False         # 显式关:存量源行为不变(#531;基类默认已翻 True)
+    # B2b(#982,#678 切法一):domain / url / hash 行不再丢,harvest_keys()
+    # 经 _strkeys 键库存证;IP 行路径(harvest / parse_row)零变化。
+    has_keys = True
 
     def _keyed_url(self, auth_key: str) -> str:
         # url attr 是无 key 占位(…/exports/full.csv.zip);v2 端点把 Auth-Key
@@ -157,10 +162,23 @@ class ThreatFoxSource(Source):
             return None
         if _clean(row[3]) != "ip:port":   # ioc_type
             return None
-        ioc_value = _clean(row[2])         # ioc_value, e.g. "1.2.3.4:80"
+        # B2b(#982):公共字段走 _fields 单源点(IP 行与键行共用,不许抄
+        # 第二份)。extra 的键插入顺序保持改前原样(port, malware_printable,
+        # threatfox_ioc)——IP 库值是 orjson.dumps(插入序),字节不变证明
+        # (任务书 §5)靠它。
+        ioc_value = _clean(row[2])
+        out = {"_ip": ioc_value.split(":")[0].strip(), **self._fields(row)}
         parts = ioc_value.split(":")
-        ip = parts[0].strip()
         port = parts[1].strip() if len(parts) > 1 else ""
+        if port:
+            out["extra"] = {"port": port, **out["extra"]}
+        return out
+
+    def _fields(self, row: list[str]) -> dict:
+        """一行 → Evidence 关键字字段 dict(B2b #982 从 parse_row 提取;
+        不含 _ip / port——那是 ip:port 行专属,parse_row 自己补)。列映射
+        单源点:IP 行(parse_row)与键行(harvest_keys)共用这一段。
+        """
 
         def _cell(i: int) -> str:
             return _clean(row[i]) if len(row) > i else ""
@@ -170,7 +188,6 @@ class ThreatFoxSource(Source):
         except (ValueError, IndexError):
             confidence_pct = 50
         out = {
-            "_ip": ip,
             "classification_type": normalize(_clean(row[4]), THREATFOX_MAP),
             "verdict": "malicious",
             "malware_name": _clean(row[5]),       # fk_malware, e.g. win.vidar
@@ -186,8 +203,6 @@ class ThreatFoxSource(Source):
         if tags:
             out["tags"] = tags
         extra: dict = {}
-        if port:
-            extra["port"] = port
         printable = _cell(7)
         if printable and printable.lower() != "none":
             extra["malware_printable"] = printable
@@ -196,3 +211,47 @@ class ThreatFoxSource(Source):
             extra["threatfox_ioc"] = ioc_id
         out["extra"] = extra
         return out
+
+    def harvest_keys(self):
+        """B2b(#982):yield (规范键, Evidence) per domain/url/hash 行。
+        ioc_type(row[3])∈ {domain, url, hash} 的行:公共字段走 _fields(与
+        IP 行同一段列映射),规范键用 _keys 对应归一函数,None 的行跳过并
+        计数(ip:port 及其余类型照旧丢弃)。读法与 harvest() 同款
+        (skip_lines + skipinitialspace,#571 注释同因)。跑完发一条聚合
+        INFO(行数 / 接受 / 拒绝 / 前三名原因)。
+        """
+        norm_by_type = {"domain": normalize_domain, "url": normalize_url,
+                        "hash": normalize_hash}
+        reasons: Counter[str] = Counter()
+        rows = accepted = 0
+        with open(self._path, "r", encoding="utf-8") as f:
+            for _ in range(self.skip_lines):
+                next(f, None)
+            for row in csv.reader(f, skipinitialspace=True):
+                rows += 1
+                ioc_type = _clean(row[3]) if len(row) > 3 else ""
+                norm = norm_by_type.get(ioc_type)
+                if norm is None:
+                    reasons[f"ioc_type:{ioc_type or 'empty'}"] += 1
+                    continue
+                canonical = norm(_clean(row[2]))
+                if canonical is None:
+                    reasons[f"{ioc_type}-rejected"] += 1
+                    continue
+                accepted += 1
+                parsed = self._fields(row)
+                yield canonical, Evidence(
+                    classification_type=parsed["classification_type"],
+                    verdict=parsed["verdict"],
+                    malware_name=parsed["malware_name"],
+                    confidence=parsed["confidence"],
+                    first_seen=parsed["first_seen"],
+                    last_seen=parsed.get("last_seen"),
+                    native_categories=parsed.get("native_categories", []),
+                    tags=parsed.get("tags", []),
+                    extra=parsed["extra"],
+                )
+        logger.info(
+            "threatfox keys harvest: rows=%d accepted=%d rejected=%d top=%s",
+            rows, accepted, sum(reasons.values()),
+            ", ".join(f"{k}={v}" for k, v in reasons.most_common(3)) or "-")

@@ -14,6 +14,7 @@ from collections import Counter
 
 from .._source_base import Source
 from .._evidence import Evidence
+from .._keys import normalize_domain, normalize_hash, normalize_url
 from .._classification import normalize_counted, unmapped_summary
 
 logger = logging.getLogger(__name__)
@@ -87,6 +88,14 @@ class TweetFeedSource(Source):
     # x.com/skocherhan/status/2020854107163037900;无 NTP/根服务器等其他
     # 命中。数据文件零改写,关 IP_RADAR_INFRA_NOISE_FILTER 重建即复原)。
     infra_noise_filter = True
+    # B2b(#982,#678 切法一):domain / url / hash 行不再丢,harvest_keys()
+    # 经 _strkeys 键库存证;IP 行路径(harvest)零变化。
+    has_keys = True
+
+    # B2b(#982):type 列声明的哈希算法(md5/sha1/sha256)与值长度对不上
+    # 就跳过(宁少算;normalize_hash 按长度定算法,回填的算法前缀与声明
+    # 不一致即不符)。
+    _HASH_TYPES = ("md5", "sha1", "sha256")
 
     def harvest(self):
         """Yield (ip, Evidence) per IP-type row. Non-IP rows (domain/url/hash)
@@ -106,20 +115,68 @@ class TweetFeedSource(Source):
                     continue
                 if row[2].strip() != "ip":
                     continue
-                ip = row[3].strip()
-                raw_tag = row[4].strip()
-                first_seen = row[0].strip().replace(" ", "T")  # → ISO for decay parse
-                tweet_url = row[5].strip() if len(row) > 5 else ""
-                tags = raw_tag.split() if raw_tag else []
-                yield ip, Evidence(
-                    classification_type=_classify_tag(raw_tag, unknown),
-                    verdict="malicious",
-                    first_seen=first_seen,
-                    tags=tags,
-                    extra={
-                        "reporter": row[1].strip(),
-                        "tweet_url": tweet_url,
-                    },
-                )
+                yield row[3].strip(), self._evidence(row, unknown)
         unmapped_summary(unknown, logger=logger, label="tweetfeed",
                          hits="hashtag", item="tag")
+
+    def _evidence(self, row: list[str], unknown: Counter) -> Evidence:
+        """一行 → Evidence(B2b #982 从 harvest() 循环体提取;IP 行与键行
+        共用同一段列映射,不许抄第二份)。hashtag 分类计数进调用方传入的
+        ``unknown``(IP 遍发摘要,键遍只计数不发——同一批 hashtag 不重复
+        刷告警)。"""
+        raw_tag = row[4].strip()
+        first_seen = row[0].strip().replace(" ", "T")  # → ISO for decay parse
+        tweet_url = row[5].strip() if len(row) > 5 else ""
+        tags = raw_tag.split() if raw_tag else []
+        return Evidence(
+            classification_type=_classify_tag(raw_tag, unknown),
+            verdict="malicious",
+            first_seen=first_seen,
+            tags=tags,
+            extra={
+                "reporter": row[1].strip(),
+                "tweet_url": tweet_url,
+            },
+        )
+
+    def harvest_keys(self):
+        """B2b(#982):yield (规范键, Evidence) per domain/url/hash 行。
+        type(row[2])∈ {domain, url, md5, sha1, sha256} 按任务书 §1 产键,
+        证据 = 同一份 ``_evidence``(与 IP 行同一段列映射);ip 型及其余
+        类型照旧丢弃。跑完发一条聚合 INFO(行数 / 接受 / 拒绝 / 前三名
+        原因),hashtag 摘要不在键遍重发(IP 遍已报同一批)。
+        """
+        unknown: Counter = Counter()          # 只计数,不发摘要
+        reasons: Counter[str] = Counter()
+        rows = accepted = 0
+        with open(self._path, "r", encoding="utf-8") as f:
+            for row in csv.reader(f):
+                rows += 1
+                if len(row) < 5:
+                    reasons["short-row"] += 1
+                    continue
+                typ = row[2].strip()
+                value = row[3].strip()
+                if typ == "domain":
+                    canonical = normalize_domain(value)
+                elif typ == "url":
+                    canonical = normalize_url(value)
+                elif typ in self._HASH_TYPES:
+                    canonical = normalize_hash(value)
+                    # 声明与长度对不上 = 算法前缀不符 → 跳过(宁少算)
+                    if canonical is not None \
+                            and not canonical.startswith(f"{typ}:"):
+                        reasons["hash-algo-mismatch"] += 1
+                        continue
+                else:
+                    reasons[f"type:{typ or 'empty'}"] += 1
+                    continue
+                if canonical is None:
+                    reasons[f"{typ}-rejected"] += 1
+                    continue
+                accepted += 1
+                yield canonical, self._evidence(row, unknown)
+        logger.info(
+            "tweetfeed keys harvest: rows=%d accepted=%d rejected=%d top=%s",
+            rows, accepted, sum(reasons.values()),
+            ", ".join(f"{k}={v}" for k, v in reasons.most_common(3)) or "-")
