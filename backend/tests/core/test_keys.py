@@ -72,6 +72,10 @@ def test_url_accept_table():
         ("https://example.com/?q=1#top", "https://example.com/?q=1#top"),
         ("http://example.com/p/", "http://example.com/p/"),       # 尾斜杠不去
         ("http://example.com/p%20a", "http://example.com/p%20a"),  # 不解百分号
+        # 评审 P2(#979 修批):空 `?` / 空 `#` 不留——urlunsplit 把空 query /
+        # fragment 直接丢,钉住现状防将来改写 urlunsplit 参数时漂移。
+        ("http://a.com/?", "http://a.com/"),
+        ("http://a.com/#", "http://a.com/"),
     ]
     for raw, want in cases:
         assert normalize_url(raw) == want, (raw, want, normalize_url(raw))
@@ -104,6 +108,7 @@ def test_url_reject_table():
         "http://_dmarc.example.com/",  # 主机过不了域名规则
         "http:///nohost",            # 无主机
         "http://example.com/" + "x" * 2100,  # 超长 > 2048
+        "http://a.com\\@b.com/",             # 评审 P2:反斜杠不收(浏览器当 /,urlsplit 不当,两边主机不一致)
         "",
         None,
     ]
@@ -140,6 +145,8 @@ def test_hash_reject_table():
         "e" * 129,                           # 129 位
         "zz" * 16,                           # 非十六进制
         "md5:",                              # 前缀后空
+        "sha256:" + "d" * 32,                 # 评审 P1-2:前缀与长度不一致 → None
+        "md5=" + "d" * 64,                    # 评审 P1-2:前缀与长度不一致 → None
         "g41d8cd98f00b204e9800998ecf8427e",  # g 不是十六进制
         "",
         None,
@@ -160,6 +167,10 @@ def test_recognize_order_table():
         ("example.com/path", None),              # 有 / 无 :// → None
         ("http://1.2.3.4/x#f", ("url", "http://1.2.3.4/x#f")),
         (hex64, ("hash", f"sha256:{'e' * 64}")),
+        # 评审 P1-1(#979 修批):recognize 收带前缀哈希(变异靶:去掉
+        # recognize 的新前缀分支,这两行落进域名支变 None → 红)。
+        ("sha256:" + "e" * 64, ("hash", f"sha256:{'e' * 64}")),
+        ("MD5=" + "d" * 32, ("hash", "md5:" + "d" * 32)),
         ("example.com", ("domain", "example.com")),
         ("no valid key!!", None),
         ("", None),

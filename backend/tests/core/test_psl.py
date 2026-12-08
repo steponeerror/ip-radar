@@ -78,3 +78,20 @@ def test_rule_counts_pinned():
     assert counts["ICANN"] == 6953
     assert counts["PRIVATE"] == 3615
     assert wild == 326  # 通配规则数
+
+
+def test_loader_rule_counts_pinned():
+    """评审 P2(#979 修批):文件钉数之外,再钉加载器产物——加载器丢规则
+    (如 unicode 规则 IDNA 失败连带丢原文)时本用例红。按规则原文(三个
+    表的 rule 字段并集,含段名)断言,不是键数:unicode 规则多一个 ASCII 键,
+    同一原文两键只算一条。"""
+    rules = _psl._load()
+    union = set(rules.exact.values()) | set(rules.wild.values()) | set(rules.exc.values())
+    total = len(union)
+    icann = sum(1 for sec, _ in union if sec == "ICANN")
+    private = sum(1 for sec, _ in union if sec == "PRIVATE")
+    wild = sum(1 for _, rule in union if rule.startswith("*."))
+    assert total == 10568
+    assert icann == 6953
+    assert private == 3615
+    assert wild == 326  # 通配规则数

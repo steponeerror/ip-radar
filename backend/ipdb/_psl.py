@@ -2,6 +2,8 @@
 
 数据文件 `backend/ipdb/_data/public_suffix_list.dat` 逐字节原样入仓
 (官方要求只从 https://publicsuffix.org/list/public_suffix_list.dat 取);
+许可:该文件是 Mozilla Public Suffix List,MPL 2.0,文件头自带许可声明,
+本仓逐字节原样分发、未改动,来源 https://publicsuffix.org/list/;
 算法照 publicsuffix.org 列表页「Algorithm」一节逐条实现,含 PRIVATE 段
 并在结果里标注规则来源段。首次用到时加载一次并缓存(模块级 + 锁)。
 
