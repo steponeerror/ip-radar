@@ -1,0 +1,179 @@
+"""表驱动测试:_keys.py 域名 / URL / 哈希三种键的规范写法与识别。
+
+每条规则至少一个接受 + 一个拒绝用例(#678 B1 验收);变异三发的靶子
+用例:URL 片段保留(test_url_fragment_preserved_verbatim)、缺省端口
+去除(test_url_default_port_removed)、PSL 通配(在 test_psl.py)。
+"""
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+
+from ipdb._keys import Key, normalize_domain, normalize_hash, normalize_url, recognize
+
+# ---------------------------------------------------------------- domain
+
+def test_domain_accept_table():
+    cases = [
+        ("example.com", "example.com"),
+        ("  example.com  ", "example.com"),          # 首尾空白
+        ("example.com.", "example.com"),             # 去一个末尾点
+        ("EXAMPLE.COM", "example.com"),              # 大小写
+        ("163.com", "163.com"),                      # 数字中间标签合法
+        ("a" * 63 + ".com", "a" * 63 + ".com"),      # 标签 63 字节 = 上限
+        # 总长 253 = 上限(63+1+63+1+63+1+57+4);254 拒,见 reject 表
+        ("a" * 63 + "." + "b" * 63 + "." + "c" * 63 + "." + "d" * 57 + ".com",
+         "a" * 63 + "." + "b" * 63 + "." + "c" * 63 + "." + "d" * 57 + ".com"),
+        ("xn--0zwm56d.com", "xn--0zwm56d.com"),      # 已编码 A-label 输入
+        ("XN--0ZWM56D.COM", "xn--0zwm56d.com"),      # 大小写 A-label
+        ("b.中文.example.com", "b.xn--fiq228c.example.com"),  # 非 ASCII 标签 IDNA
+    ]
+    for raw, want in cases:
+        assert normalize_domain(raw) == want, (raw, want, normalize_domain(raw))
+
+
+def test_domain_reject_table():
+    cases = [
+        "",                        # 空
+        "   ",
+        "example.com..",           # 去一个点后仍出现空标签
+        "localhost",               # 单标签
+        "1.2.3.4",                 # 全数字末标签 = IP
+        "256.1.1.1",               # 全数字末标签
+        "example.123",             # 纯数字 TLD 不存在
+        "_dmarc.example.com",      # 下划线
+        "abc-.com",                # 标签尾连字符
+        "a" * 64 + ".com",       # 标签 64 字节
+        "a" * 63 + "." + "b" * 63 + "." + "c" * 63 + "." + "d" * 58 + ".com",  # 总长 254
+        "a..com",                  # 空标签
+        None,
+        "exa mple.com",            # 内部空白
+    ]
+    for raw in cases:
+        assert normalize_domain(raw) is None, (raw, normalize_domain(raw))
+
+
+# ---------------------------------------------------------------- url
+
+def test_url_accept_table():
+    cases = [
+        # (raw, canonical)
+        ("HTTP://EXAMPLE.COM", "http://example.com/"),            # 协议与主机大小写
+        ("https://example.com", "https://example.com/"),          # 空路径补 /
+        ("http://example.com:80/x", "http://example.com/x"),      # 缺省端口去除
+        ("https://example.com:443/", "https://example.com/"),     # 缺省端口去除
+        ("http://example.com:8080/", "http://example.com:8080/"),  # 自定义端口保留
+        ("http://user:pass@example.com/x", "http://example.com/x"),  # 用户名密码丢弃
+        ("http://中文.example.com/a", "http://xn--fiq228c.example.com/a"),  # IDNA 主机
+        ("http://1.2.3.4/x", "http://1.2.3.4/x"),                 # IPv4 字面量
+        ("http://[2001:db8::1]:8080/", "http://[2001:db8::1]:8080/"),  # IPv6 字面量
+        ("https://example.com/p/a?b=1&a=2", "https://example.com/p/a?b=1&a=2"),  # 查询原样不排序
+        ("https://example.com/x#sec-2", "https://example.com/x#sec-2"),  # 片段原样保留
+        ("https://example.com/?q=1#top", "https://example.com/?q=1#top"),
+        ("http://example.com/p/", "http://example.com/p/"),       # 尾斜杠不去
+        ("http://example.com/p%20a", "http://example.com/p%20a"),  # 不解百分号
+    ]
+    for raw, want in cases:
+        assert normalize_url(raw) == want, (raw, want, normalize_url(raw))
+
+
+def test_url_fragment_preserved_verbatim():
+    # 第三轮所有者裁(rulings.md 第三轮第 5 条):片段不能丢,要在详情里显示。
+    # 变异靶:把 urlunsplit 的 fragment 传 None 会让本用例变红。
+    assert normalize_url("https://example.com/page#routing/flag?x=1") == (
+        "https://example.com/page#routing/flag?x=1"
+    )
+    k = recognize("https://example.com/page#routing/flag?x=1")
+    assert k is not None and k.type == "url"
+    assert k.value == "https://example.com/page#routing/flag?x=1"
+
+
+def test_url_default_port_removed():
+    # 变异靶:去掉「port == 缺省时不写端口」的分支会让本用例变红。
+    assert normalize_url("http://example.com:80/") == "http://example.com/"
+    assert normalize_url("https://example.com:443/x") == "https://example.com/x"
+
+
+def test_url_reject_table():
+    cases = [
+        "ftp://example.com/",        # 非 http(s) 协议
+        "mailto:a@example.com",
+        "http://exa mple.com/",      # 空白
+        "http://ex\tample.com/",     # 控制字符
+        "http://example.com:abc/",   # 非法端口
+        "http://_dmarc.example.com/",  # 主机过不了域名规则
+        "http:///nohost",            # 无主机
+        "http://example.com/" + "x" * 2100,  # 超长 > 2048
+        "",
+        None,
+    ]
+    for raw in cases:
+        assert normalize_url(raw) is None, (raw, normalize_url(raw))
+
+
+# ---------------------------------------------------------------- hash
+
+def test_hash_accept_table():
+    md5 = "d41d8cd98f00b204e9800998ecf8427e"
+    sha1 = "da39a3ee5e6b4b0d3255bfef95601890afd80709"
+    sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    sha512 = "cf83e1357eefb8bdf1542850d66d8007d620e4050b5715dc83f4a921d36ce9ce" \
+             "47d0d13c5d85f2b0ff8318d2877eec2f63b931bd47417a81a538327af927da3e"
+    cases = [
+        (md5, f"md5:{md5}"),
+        (sha1.upper(), f"sha1:{sha1}"),                    # 大小写归一
+        ("SHA256:" + sha256, f"sha256:{sha256}"),           # 前缀冒号
+        ("sha256=" + sha256, f"sha256:{sha256}"),           # 前缀等号
+        ("Md5:" + md5, f"md5:{md5}"),                       # 前缀大小写不敏感
+        (sha512, f"sha512:{sha512}"),
+    ]
+    for raw, want in cases:
+        assert normalize_hash(raw) == want, (raw, want, normalize_hash(raw))
+
+
+def test_hash_reject_table():
+    cases = [
+        "d41d8cd98f00b204e9800998ecf8427",   # 31 位
+        "d41d8cd98f00b204e9800998ecf8427ee",  # 33 位
+        "da39a3ee5e6b4b0d3255bfef95601890afd8070",   # 39 位(sha1 少 1)
+        "e" * 63,                            # 63 位
+        "e" * 129,                           # 129 位
+        "zz" * 16,                           # 非十六进制
+        "md5:",                              # 前缀后空
+        "g41d8cd98f00b204e9800998ecf8427e",  # g 不是十六进制
+        "",
+        None,
+    ]
+    for raw in cases:
+        assert normalize_hash(raw) is None, (raw, normalize_hash(raw))
+
+
+# ---------------------------------------------------------------- recognize
+
+def test_recognize_order_table():
+    hex64 = "e" * 64
+    cases = [
+        # (raw, expected)  expected=None 或 (type, value)
+        ("1.2.3.4", None),                       # IP → None(IP 路径管)
+        ("2001:db8::1", None),                   # IPv6 → None
+        ("1.2.3.0/24", None),                    # CIDR → None
+        ("example.com/path", None),              # 有 / 无 :// → None
+        ("http://1.2.3.4/x#f", ("url", "http://1.2.3.4/x#f")),
+        (hex64, ("hash", f"sha256:{'e' * 64}")),
+        ("example.com", ("domain", "example.com")),
+        ("no valid key!!", None),
+        ("", None),
+        ("   ", None),
+        (None, None),
+    ]
+    for raw, want in cases:
+        got = recognize(raw)
+        if want is None:
+            assert got is None, (raw, got)
+        else:
+            assert got == Key(type=want[0], value=want[1], raw=raw), (raw, got, want)
+
+
+def test_recognize_keeps_stripped_raw():
+    k = recognize("  EXAMPLE.COM  ")
+    assert k == Key(type="domain", value="example.com", raw="EXAMPLE.COM")
