@@ -55,8 +55,8 @@
 
 **输入方式**(输入卡顶部的两个 tab):
 
-- **文本输入**——每行一条。可以是裸 IPv4(`1.1.1.1`)、裸 IPv6(`2001:db8::1`)或 CIDR 网段(`1.2.3.0/24`)。网段在服务端展开;小网段逐行流回,大网段直接转为 CSV 下载(见下)。无效行会计数并报告,不静默丢弃。同一批里可以混着写域名(`example.com`、`a.b.example.com`)、URL(`https://example.com/path`)和文件哈希(`sha256:…`,或不带算法前缀的 32 / 40 / 64 / 128 位十六进制)。每行先按 IP 认,认不出再按键认;都认不出的行照旧计入无效行。认出的键在结果表里有一行,多一列**类型**,IP 后面几列换成情报证据:哪些源报过它、判定与置信度、标签与恶意软件家族、首见与末见。只有一个词的名字、最后一段全是数字的名字不算域名。
-- **文件上传**——格式同上,每行一个 IP/网段,以文件方式上传。
+- **文本输入**——每行一条。可以是裸 IPv4(`1.1.1.1`)、裸 IPv6(`2001:db8::1`)或 CIDR 网段(`1.2.3.0/24`)。网段在服务端展开;小网段逐行流回,大网段直接转为 CSV 下载(见下)。无效行会计数并报告,不静默丢弃。同一批里可以混着写域名(`example.com`、`a.b.example.com`)、URL(`https://example.com/path`)和文件哈希(`sha256:…`,或不带算法前缀的 32 / 40 / 64 / 128 位十六进制)。每行先按 IP 认,认不出再按键认;都认不出的行照旧计入无效行。认出的键在结果表里有一行,多一列**类型**:IP 那一格放键,后面是判定与标签两格;哪些源报过它、首见与末见在展开后的详情面板里。只有一个词的名字、最后一段全是数字的名字不算域名。
+- **文件上传**——格式同上,每行一个 IP/网段,以文件方式上传。`.csv` 只读第一列:键请一行一个,带逗号的 URL 放进 CSV 字段会被逗号截断。
 
 **深链**:`?ip=<地址>` 打开页面即自动查一次——README 里的示例链接用的就是它。常往文档里贴 IP 的话,给报告模板留一个书签。
 
@@ -124,14 +124,14 @@
 - **键信息**:类型、规范写法(点一下复制)、导出 STIX 的按钮。
 - **情报证据**:报过这个键的每个源各一块,内容与 IP 行一样——判定、置信度、标签、恶意软件家族、首见与末见。
 - **解析记录**:这一版恒为空。项目不把域名解析成 IP:解析要么出网,要么本地起解析器,两条路都还没定,先不做;所以查一个域名不会连带查到它解析出的地址。
-- **相关键**:它所属的注册域(`a.b.example.com` → `example.com`;URL 取主机名再算)。点一下就查那个注册域。注册域这一行本身不带证据,只是把子域名归拢在一起的地方。
+- **相关键**:它所属的注册域(`a.b.example.com` → `example.com`;URL 取主机名再算)。点一下就查那个注册域——它自己有没有证据,看键库里有没有它这一行(threatfox、tweetfeed 的域名行和 URLhaus 的域名主机行都会直接给注册域挂证据);这条「属于」关系本身不带首见 / 末见 / 观察数。
 
 几条边界:
 
 - 证据只来自带域名 / URL / 哈希行的源(现在 ThreatFox、tweetfeed、URLhaus 三个),各自的 IP 证据一点没变。
 - 键库里没有的键回「无证据」,与 IP 一样:无证据不等于清白。
 - URL 证据的记法各源不同:URLhaus 同时记到 URL 键和主机域名上,ThreatFox 和 tweetfeed 只记 URL 键。
-- 查询接口不解析、不出网;批量里键行排在 IP 行之后返回,键多的时候后半段会慢一些(实测 10 万个键约 5 秒)。
+- 查询接口不解析、不出网;批量里键行排在 IP 行之后返回,键多的时候后半段会慢一些。
 
 ### 逐类型威胁证据
 
@@ -162,7 +162,7 @@
 
 **CSV**——结果表上方的 `Export CSV` 按钮把当前结果全量导出,带完整证据深度:29 列,含融合判定 + 置信度、逐类型标签与恶意软件家族、去重后的家族词元(`detail_families`)、注册局登记组织名(`org_name`,RIPE/AFRINIC/APNIC/ARIN 注册数据)、聚合的 `reporter_total` / `corroborated` / `verdict_conflict`、跨源最早 `first_seen` / 最晚 `last_seen`、最高源可靠性,以及资产属性全集。可能被电子表格当公式执行的值会加前缀,恶意 feed 数据保持文本。展开超过 50,000 行时自动转为下载模式(表格模式关闭——见[查询](#2-查询))。键行同样进 CSV:IP 那一列放键,多一列「类型」,后面的证据列与表格一致。
 
-**STIX 2.1**——`GET /api/lookup/{ip}/stix` 返回该地址的 STIX 2.1 bundle:每个贡献源一个 identity、地址本身的 IPv4/IPv6 地址对象(按地址族二选一)、它的 location 与 autonomous system(解析得到时才有)、把这些对象连起来的 relationship,以及每条指控分类一个 indicator——带着与 API 相同的逐源证据,外加合并后的恶意软件家族作 `labels` 与一条 `ipradar-detail-summary` 外部引用(家族、首见、末见,只按指控行计算)(纯存档证据不作指控,不产 indicator)。非 IP 键走 `GET /api/stix?q=<键>`:键本身作 domain-name、url 或 file 对象(哈希键带 `hashes` 映射),每条指控分类一个同样形状的 indicator,键是子域名、或 URL 的主机名是子域名时,再加一条指向注册域的 `related-to` relationship。镜像内置 `stix2` 库,开箱即用——对接原生讲 STIX 的 SIEM 很顺手。结果表上方的 **Export STIX** 按钮产出同一个 bundle。
+**STIX 2.1**——`GET /api/lookup/{ip}/stix` 返回该地址的 STIX 2.1 bundle:每个贡献源一个 identity、地址本身的 IPv4/IPv6 地址对象(按地址族二选一)、它的 location 与 autonomous system(解析得到时才有)、把这些对象连起来的 relationship,以及每条指控分类一个 indicator——带着与 API 相同的逐源证据,外加合并后的恶意软件家族作 `labels` 与一条 `ipradar-detail-summary` 外部引用(家族、首见、末见,只按指控行计算)(纯存档证据不作指控,不产 indicator)。非 IP 键走 `GET /api/stix?q=<键>`:键本身作 domain-name、url 或 file 对象(哈希键带 `hashes` 映射),每条指控分类一个同样形状的 indicator,键是子域名、或 URL 的主机名是子域名时,再加一条指向注册域的 `related-to` relationship。镜像内置 `stix2` 库,开箱即用——对接原生讲 STIX 的 SIEM 很顺手。结果表上方的 **Export STIX** 按钮产出同一个 bundle(多行时按钮不可用:域名 / URL / 哈希行在详情面板里导出,IP 行请单独查询)。
 
 **按键导出**——`q` 是 IP 时,`GET /api/stix?q=` 返回与 `/api/lookup/{ip}/stix` 相同的内容;结果表详情面板里的 STIX 按钮走的就是这个接口。
 
@@ -273,8 +273,7 @@ python -m ipdb._eval --help           # 全部旗标(temporal、demand、readout
 | `GET /api/lookup/{ip}` | 单查——完整融合结果 | key |
 | `GET /api/lookup/{ip}/stix` | 同上,STIX 2.1 bundle | key |
 | `GET /api/lookup?q=<键>` | 单键查询——域名 / URL / 文件哈希;IP 也可以。返回 `key` / `result` / `related` / `resolver` | key |
-| `GET /api/stix?q=<键>` | 键的 STIX 2.1 bundle(对象种类见[导出](#4-导出)) | key |
-| `GET /api/stix?q=` | 任意键(IP / 域名 / URL / 哈希)的 STIX 2.1 bundle | key |
+| `GET /api/stix?q=` | 任意键(IP / 域名 / URL / 哈希)的 STIX 2.1 bundle(对象种类见[导出](#4-导出)) | key |
 | `POST /api/query/stream` | 批量查询,NDJSON 流 | key |
 | `POST /api/upload/stream` | 文件上传批量查询,NDJSON 流 | key |
 | `GET /api/db-status` | 记录数、过期、预热标志、自动刷新状态 | key |
