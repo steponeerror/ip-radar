@@ -34,6 +34,7 @@ import logging
 import os
 import shutil
 import struct
+import threading
 from pathlib import Path
 
 import lmdb
@@ -73,7 +74,12 @@ def _db_value(canonical: str, evidence: dict) -> bytes:
 
 
 class StagedKeys:
-    """暂存好的键库(未提交)。commit / abort 二选一,均恰好一次。"""
+    """暂存好的键库(未提交)。commit / abort 二选一,均恰好一次。
+
+    n_keys 与 n_rows 恒等:一行证据 = 一个库键(dupsort 不用,同一规范
+    键的多条证据按序号各占一个库键),所以提交日志只打 keys=(#981 评审
+    G:n_rows 字段保留——调用方在用,但日志两数恒等易误读成键 ≠ 行)。
+    """
 
     def __init__(self, base: Path, epoch: int, target: Path, staging: Path,
                  n_keys: int, n_rows: int, raw_sig):
@@ -81,7 +87,7 @@ class StagedKeys:
         self.epoch = epoch
         self.target = target
         self.staging = staging
-        self.n_keys = n_keys      # env 主库 entries = 证据行数
+        self.n_keys = n_keys      # env 主库 entries = 证据行数(恒等,见类注)
         self.n_rows = n_rows
         self.raw_sig = raw_sig    # stage_keys 入口记的原始文件签名(rebuild_with_keys 第 4 步二取比对用)
 
@@ -106,8 +112,10 @@ class StagedKeys:
                     head = name[len(self.base.name) + 1:].split(".")[0]
                     if head.isdigit() and int(head) < self.epoch:
                         shutil.rmtree(child, ignore_errors=True)
-        logger.info("rebuild %s keys committed: epoch=%d keys=%d rows=%d",
-                    self.base.name, self.epoch, self.n_keys, self.n_rows)
+        # 只打 keys=:n_rows 恒等(一行证据 = 一个库键,类注释),两数并
+        # 打易被读成「键 ≠ 行」的 IP 库语义(#981 评审 G)。
+        logger.info("rebuild %s keys committed: epoch=%d keys=%d",
+                    self.base.name, self.epoch, self.n_keys)
 
     def abort(self) -> None:
         """弃提交:删暂存;旧 ptr / 旧纪元 / .count 原样。"""
@@ -156,7 +164,11 @@ def _write_batches(env, rows) -> tuple[int, dict]:
 def stage_keys(source) -> "StagedKeys | None":
     """读 source.harvest_keys(),写键库暂存;不提交。0 行返回 None。
 
-    ①入口先记原始文件签名,暂存写完后再取一次,不同 → 删暂存 +
+    ⓪原始数据文件不存在 → 不建暂存、打一行 WARNING、返回 None(与
+    「零行」同一出口;#982 评审 P2-2:Source.rebuild 对缺文件返回 0,
+    本函数原先会在 harvest 开文件时抛 FileNotFoundError,两车道对
+    「缺文件 = 空源」的口径不一致);①入口先记原始文件签名,暂存写完
+    后再取一次,不同 → 删暂存 +
     raise RuntimeError(文案照 _lmdb._commit_lane,防「解析期与 IP 库
     读到的是不同版数据」);②规范键为空串 / 含 NUL / 超 2048 字符直接
     抛 ValueError(编程错误,不吞);③零行:历史上 .count 存在且 > 0、
@@ -165,6 +177,16 @@ def stage_keys(source) -> "StagedKeys | None":
     刷新判失败(无证据≠清白,但这是「上游这版真没有键行」的情形)。
     """
     base = keys_base(source)
+    if not source._path.exists():        # ⓪缺文件 = 空源,同 Source.rebuild 口径(#982 评审 P2-2)
+        logger.warning(
+            "rebuild %s: raw data file missing (%s) — skipping key store "
+            "staging", base.name, source._path)
+        return None
+    # 入口先扫一遍残渣(#981 修批 P2-5):键库暂存此前没人清——上一次
+    # 崩溃留下的 <base>.<epoch>.new.<pid> 会永远躺着。同源重建被源锁
+    # 串行化(评审 E),不会误删在途暂存;pool 子进程自动跳过
+    # (_lmdb.cleanup_stale 的 IP_RADAR_POOL_CHILD 豁免,同 IP 库)。
+    _lmdb.cleanup_stale(base)
     raw_sig = _lmdb.raw_signature(source._path, source._data_files)
     rows: list[tuple[str, dict]] = []
     for canonical, ev in source.harvest_keys():
@@ -223,28 +245,81 @@ def read_rows(base: Path, key: str) -> list[dict]:
     """查询侧:按规范键取证据 dict 列表(写入顺序;同源 query(ip) 的返回
     形状)。每次先 read_ptr(一个小文件读,换纪元自动跟上,不依赖 load());
     ptr 缺失 → []。取出的 JSON 必须核对 row["k"] == key 才算数(防摘要
-    碰撞,宁少算)。"""
+    碰撞,宁少算)。
+
+    env 走 _key_env 的进程内强引用表(见下);换纪元重试照
+    Source._reopen_after_fault(_sources/_base.py)的写法:读 ptr → 取
+    env → 开事务前再读一次 ptr,变了 / env 开不了就按新 ptr 重来,上限
+    2 次;仍追不上返回 [] 并打 WARNING(该源本次缺席,与「无键库」同
+    形状,不炸查询链)。
+    """
     epoch = _lmdb.read_ptr(base)
-    if epoch is None:
-        return []
-    env = _lmdb.open_env_read(_lmdb.env_dir(base, epoch))
-    prefix = _digest(key) + b"\x00"
-    out: list[dict] = []
-    with env.begin() as txn:
-        cur = txn.cursor()
-        if not cur.set_range(prefix):
-            return out
-        for k, v in cur:
-            if not k.startswith(prefix):
-                break
+    for _ in range(2):
+        if epoch is None:
+            return []
+        try:
+            env = _key_env(_lmdb.env_dir(base, epoch))
+        except (lmdb.Error, OSError):
+            # 目录被 prune / 打不开(与 _reopen_after_fault 的「open 落空」
+            # 同一缝):重读 ptr 换纪元再试。
+            epoch = _lmdb.read_ptr(base)
+            continue
+        if _lmdb.read_ptr(base) != epoch:
+            # 开到死纪元(ptr 在取 env 之后被换):丢引用即释放,不显式
+            # close(仓内约定,强引用表探活复用);按新 ptr 重来。
+            epoch = _lmdb.read_ptr(base)
+            continue
+        prefix = _digest(key) + b"\x00"
+        out: list[dict] = []
+        with env.begin() as txn:
+            cur = txn.cursor()
+            if not cur.set_range(prefix):
+                return out
+            for k, v in cur:
+                if not k.startswith(prefix):
+                    break
+                try:
+                    row = json.loads(v.decode("utf-8"))
+                except (ValueError, UnicodeDecodeError):
+                    continue
+                if row.get("k") != key:
+                    continue
+                out.append(row["e"])
+        return out
+    logger.warning(
+        "read_rows %s: ptr kept changing (last=%s) — key store skipped "
+        "for this lookup", base.name, epoch)
+    return []
+
+
+# 查询侧 env 强引用表(#981 修批 P2-2):_lmdb.open_env_read 的进程内复用
+# 表是弱值表(_OPEN_ENVS),没人持强引用时 env 随时被回收关闭,下一次同
+# 路径重开会撞 py-lmdb「already open in this process」的注册表竞态
+# (tests/source_infra/test_reader_pair.py:146-149 载)。键库查询频率低,
+# 常驻几把只读句柄代价可忽略;不显式 close(仓内约定,_base.py
+# _reopen_after_fault 注),句柄跟随进程退出。表锁只护表读写,事务不
+# 持锁(env 本身线程安全)。
+_KEY_ENVS: dict = {}
+_KEY_ENVS_LOCK = threading.Lock()
+
+
+def _key_env(path: Path):
+    """按路径取(或开)键库只读 env:命中强引用表且 env.info() 探活
+    就复用;否则经 _lmdb.open_env_read 开(它负责只读 / lock=False /
+    readahead=False 与 payloads 句柄预热)并存入强引用表。打不开的
+    异常向外抛,由 read_rows 的换纪元重试接。"""
+    key = str(path)
+    with _KEY_ENVS_LOCK:
+        env = _KEY_ENVS.get(key)
+        if env is not None:
             try:
-                row = json.loads(v.decode("utf-8"))
-            except (ValueError, UnicodeDecodeError):
-                continue
-            if row.get("k") != key:
-                continue
-            out.append(row["e"])
-    return out
+                env.info()                     # 已 close 的 env 在此报错
+                return env
+            except lmdb.Error:
+                pass                            # 复活路径:重开新 handle
+        env = _lmdb.open_env_read(path)
+        _KEY_ENVS[key] = env
+        return env
 
 
 def rebuild_with_keys(source, **kwargs) -> int:
@@ -258,8 +333,11 @@ def rebuild_with_keys(source, **kwargs) -> int:
        → staged.abort() 后原样抛出(含 RebuildAborted、CancelledError):
        IP 库未提交,键库也不许提交;
     ④ IP 库提交完之后再核一次原始文件签名:变了 → staged.abort() + 抛。
-       此时 IP 库已是新文件的数据、键库还是旧版——唯一会出现两边不同版
-       的窗口,抛出去让任务按既有失败退避重试即自愈;
+       此时 IP 库已是新文件的数据、键库还是旧版——键库就此落后于原始
+       文件,要等该源下一次因任何原因重建才会追上(失败任务进既有退避
+       梯,但期满重排只看 IP 族与到期槽位,不认键库落后——如实账;排程
+       补腿「键库 ptr 缺失或旧于 raw 进重建队列」在另一张票,#981 评审
+       P2-1 主会话裁定);
     ⑤ staged.commit()(两次 rename 级操作,窗口毫秒级)。
 
     任何一步失败键库都不提交(旧 ptr 原样)。staged is None(零行)时
@@ -281,8 +359,10 @@ def rebuild_with_keys(source, **kwargs) -> int:
         staged.abort()
         logger.warning(
             "rebuild %s: raw file changed during rebuild — IP epoch already "
-            "committed, keys commit aborted (old key store kept; task retry "
-            "will self-heal): %s %s -> %s",
+            "committed, keys commit aborted (old key store kept; keys lag "
+            "until the source rebuilds again for any reason — retry "
+            "scheduling does not track key-store lag yet, tracked in a "
+            "separate ticket): %s %s -> %s",
             staged.base.name, source._path, staged.raw_sig, new_sig)
         raise RuntimeError(
             f"raw file changed during rebuild: {source._path} "
