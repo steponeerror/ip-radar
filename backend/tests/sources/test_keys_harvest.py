@@ -29,11 +29,15 @@ _THREATFOX = _TF_HEADER + (
     "2026-12-01 00:00:00,uuid-3,http://evil.example.com/payload.exe,url,"
     "payload_delivery,win.vidar,,,c10,c11,,c13,c14\n"
     f"2026-12-01 00:00:00,uuid-4,{'a' * 64},hash,payload,win.vidar,,,c10,c11,,c13,c14\n"
-    # 该拒的行:非 http(s) URL;下划线域名
+    # 该拒的行:非 http(s) URL;下划线域名;声明 sha256、值 32 位
     "2026-12-01 00:00:00,uuid-5,ftp://evil.example.com/x,url,payload_delivery,"
     "win.vidar,,,c10,c11,,c13,c14\n"
     "2026-12-01 00:00:00,uuid-6,bad_host.example.com,domain,botnet_cc,win.vidar,"
     ",,c10,c11,,c13,c14\n"
+    # 声明算法型(镜像实测 ioc_type 是 <algo>_hash):md5_hash 收;
+    # sha256_hash 声明与长度不符拒(任务书补充,2026-12-08 主会话裁)
+    f"2026-12-01 00:00:00,uuid-7,{'b' * 32},md5_hash,payload,win.vidar,,,c10,c11,,c13,c14\n"
+    f"2026-12-01 00:00:00,uuid-8,{'c' * 32},sha256_hash,payload,win.vidar,,,c10,c11,,c13,c14\n"
 )
 
 _TWEETFEED = (
@@ -61,7 +65,7 @@ _URLHAUS = (
 
 # (源类, 数据文件名, 夹具, IP 库行数, 键库行数)
 _COUNT_CASES = [
-    (ThreatFoxSource, "threatfox.csv", _THREATFOX, 1, 3),   # domain+url+hash
+    (ThreatFoxSource, "threatfox.csv", _THREATFOX, 1, 4),   # domain+url+hash+md5_hash
     (TweetFeedSource, "tweetfeed.csv", _TWEETFEED, 1, 3),   # domain+url+md5
     (URLhausSource, "urlhaus.csv", _URLHAUS, 1, 4),         # 2×url + 2×domain
     #                                                     (ftp 行主机也产域名键:
@@ -99,6 +103,8 @@ def test_rebuild_with_keys_counts(tmp_path, cls, filename, fixture, ip_n, key_n)
          {"classification_type": "malware-distribution"}, 1),
         (ThreatFoxSource, "threatfox.csv", _THREATFOX, f"sha256:{'a' * 64}",
          {"classification_type": "malware"}, 1),
+        (ThreatFoxSource, "threatfox.csv", _THREATFOX, f"md5:{'b' * 32}",
+         {"classification_type": "malware"}, 1),   # 声明 md5_hash、32 位 → 收
         (TweetFeedSource, "tweetfeed.csv", _TWEETFEED, "evil.example.com",
          {"classification_type": "c2-server", "tags": ["#c2"],
           "extra": {"reporter": "b", "tweet_url": "https://x.com/2"}}, 1),

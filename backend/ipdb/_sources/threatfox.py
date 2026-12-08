@@ -214,14 +214,19 @@ class ThreatFoxSource(Source):
 
     def harvest_keys(self):
         """B2b(#982):yield (规范键, Evidence) per domain/url/hash 行。
-        ioc_type(row[3])∈ {domain, url, hash} 的行:公共字段走 _fields(与
-        IP 行同一段列映射),规范键用 _keys 对应归一函数,None 的行跳过并
-        计数(ip:port 及其余类型照旧丢弃)。读法与 harvest() 同款
-        (skip_lines + skipinitialspace,#571 注释同因)。跑完发一条聚合
-        INFO(行数 / 接受 / 拒绝 / 前三名原因)。
+        ioc_type(row[3])∈ {domain, url, sha256_hash, md5_hash, sha1_hash,
+        hash} 的行:公共字段走 _fields(与 IP 行同一段列映射),规范键用
+        _keys 对应归一函数,None 的行跳过并计数(ip:port 及其余类型照旧
+        丢弃)。哈希型用「声明算法与值长度对不上就跳过」同一规则(任务书
+        补充,2026-12-08 主会话裁:镜像实测 row[3] 是 sha256_hash /
+        md5_hash / sha1_hash,无字面 hash;宁少算同 tweetfeed);字面
+        hash 按长度定算法。读法与 harvest() 同款(skip_lines +
+        skipinitialspace,#571 注释同因)。跑完发一条聚合 INFO(行数 /
+        接受 / 拒绝 / 前三名原因)。
         """
-        norm_by_type = {"domain": normalize_domain, "url": normalize_url,
-                        "hash": normalize_hash}
+        domain_norms = {"domain": normalize_domain, "url": normalize_url}
+        declared_hash = {"md5_hash": "md5", "sha1_hash": "sha1",
+                         "sha256_hash": "sha256"}
         reasons: Counter[str] = Counter()
         rows = accepted = 0
         with open(self._path, "r", encoding="utf-8") as f:
@@ -229,12 +234,25 @@ class ThreatFoxSource(Source):
                 next(f, None)
             for row in csv.reader(f, skipinitialspace=True):
                 rows += 1
-                ioc_type = _clean(row[3]) if len(row) > 3 else ""
-                norm = norm_by_type.get(ioc_type)
-                if norm is None:
+                if len(row) < 4:
+                    reasons["short-row"] += 1
+                    continue
+                ioc_type = _clean(row[3])
+                value = _clean(row[2])
+                if ioc_type in domain_norms:
+                    canonical = domain_norms[ioc_type](value)
+                elif ioc_type in declared_hash:
+                    canonical = normalize_hash(value)
+                    # 声明与长度对不上 = 算法前缀不符 → 跳过(宁少算)
+                    if canonical is not None and not canonical.startswith(
+                            f"{declared_hash[ioc_type]}:"):
+                        reasons["hash-algo-mismatch"] += 1
+                        continue
+                elif ioc_type == "hash":      # 上游将来若出现:按长度定算法
+                    canonical = normalize_hash(value)
+                else:
                     reasons[f"ioc_type:{ioc_type or 'empty'}"] += 1
                     continue
-                canonical = norm(_clean(row[2]))
                 if canonical is None:
                     reasons[f"{ioc_type}-rejected"] += 1
                     continue
