@@ -119,7 +119,7 @@
 
 ### 域名、URL 与文件哈希
 
-点开一个查询对象的行,详情面板分四段:
+点开一个查询对象的行,详情面板分五段:
 
 - **查询对象信息**:类型、标准写法(点一下复制)、导出 STIX 的按钮。
 - **情报证据**:报过这个查询对象的每个源各一块,内容与 IP 行一样——判定、置信度、标签、恶意软件家族、首见与末见。
@@ -132,6 +132,8 @@
 - 证据索引里没有的查询对象回「无证据」,与 IP 一样:无证据不等于清白。
 - URL 证据的记法各源不同:URLhaus 同时记到 URL 和主机域名上,ThreatFox 和 tweetfeed 只记 URL。
 - 查询接口不解析、不出网;批量里域名 / URL / 文件哈希的行排在 IP 行之后返回,这类行多的时候后半段会慢一些。
+
+**关联对象(勒索团伙归属)**:证据里有 Ransomware.live 时,域名 / URL / 文件哈希行的详情面板才多一段**关联对象**:这个键属于哪个勒索团伙(名字链到 ransomware.live 的团伙页,有别名、首见年份和 ATT&CK 群组编号时一并给出)、这个团伙用了哪些攻击技术与工具(各链到自己的 ATT&CK 页;超过 12 条收进「展开全部」),以及团伙之间的改名与承继关系。IP 行没有这一段:它的 Ransomware.live 证据在证据块里多一行「团伙: <名> · Source: Ransomware.live」署名(团伙被过滤掉的证据行也仍保留「Source: Ransomware.live」署名链接)。这些关系只用来了解背景,不参与判定和置信度。按行的 STIX 导出会把这些对象连同署名一起带出。
 
 ### 逐类型威胁证据
 
@@ -164,7 +166,7 @@
 
 **STIX 2.1**——`GET /api/lookup/{ip}/stix` 返回该地址的 STIX 2.1 bundle:每个贡献源一个 identity、地址本身的 IPv4/IPv6 地址对象(按地址族二选一)、它的 location 与 autonomous system(解析得到时才有)、把这些对象连起来的 relationship,以及每条指控分类一个 indicator——带着与 API 相同的逐源证据,外加合并后的恶意软件家族作 `labels` 与一条 `ipradar-detail-summary` 外部引用(家族、首见、末见,只按指控行计算)(纯存档证据不作指控,不产 indicator)。非 IP 的查询对象走 `GET /api/stix?q=<查询对象>`:查询对象本身作 domain-name、url 或 file 对象(文件哈希带 `hashes` 映射),每条指控分类一个同样形状的 indicator,查询对象是子域名、或 URL 的主机名是子域名时,再加一条指向主域名的 `related-to` relationship。镜像内置 `stix2` 库,开箱即用——对接原生讲 STIX 的 SIEM 很顺手。结果表上方的 **Export STIX** 按钮产出同一个 bundle(多行时按钮不可用:域名 / URL / 哈希行在详情面板里导出,IP 行请单独查询)。
 
-**按查询对象导出**——`q` 是 IP 时,`GET /api/stix?q=` 返回与 `/api/lookup/{ip}/stix` 相同的内容;结果表详情面板里的 STIX 按钮走的就是这个接口。
+**按查询对象导出**——`q` 是 IP 时,`GET /api/stix?q=` 在该 IP 没有 Ransomware.live 证据时返回与 `/api/lookup/{ip}/stix` 相同的内容;有这类证据时,会在原对象后面追加团伙与关系对象。IP 行的导出走结果表行上的按钮,调的就是这个接口。
 
 ## 5. 管理台
 

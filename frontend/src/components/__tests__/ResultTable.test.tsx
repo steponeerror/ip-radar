@@ -5,7 +5,7 @@ import { renderWithI18n } from "../../test/i18nTestUtils";
 import { ensureOpenCC } from "../../i18n/opencc";
 import { ResultTable } from "../ResultTable";
 import { resetLookupKeyCache } from "../lookupKeyCache";
-import type { ClassificationAssessment, LookupKeyResponse, LookupResult, ObservableResult } from "../../api";
+import type { ClassificationAssessment, LookupKeyResponse, LookupResult, ObservableResult, RelatedObjectRef } from "../../api";
 
 const mf = <T,>(value: T, confidence = 95) => ({
   value, confidence, algorithm: "cascade" as const,
@@ -645,8 +645,10 @@ describe("ResultTable STIX export (fetch+blob, Q1-B companion)", () => {
     renderWithI18n(<ResultTable results={[lowConfSingle]} />);
     fireEvent.click(screen.getByRole("button", { name: /Export STIX/i }));
 
+    // #1017 裁定 ③:IP 行也走统一端点 GET /api/stix?q=(导出的 bundle 带
+    // 团伙对象和署名链接);文件名维持 IP 行旧口径 stix-<ip>.json。
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(
-      "/api/lookup/203.0.113.5/stix",
+      "/api/stix?q=203.0.113.5",
       { headers: { "x-ipradar-client": "web" } },
     ));  // apiFetch:demo 守卫与其它查询同规
     await waitFor(() => expect(createObjectURL).toHaveBeenCalled());
@@ -1006,7 +1008,13 @@ const ipB: LookupResult = { ...ipA, ip: "1.1.1.1" };
 // #678 F1b:详情面板展开时 lookupKey(GET /api/lookup?q=,契约 §3)与
 // 非 IP 行 STIX 导出(GET /api/stix?q=,契约 §4)都走 global fetch;
 // 按 URL 前缀分流的桩(lookupKey 恒回 resolver.configured=false + related)。
-const routeFetch = (related: LookupKeyResponse["related"], lookupOk = true) => {
+// #1017 B3:第三个参数 relatedObjects 桩住 /api/lookup?q= 的 related_objects
+// (undefined = 老后端不回这个键,[] = 回空列表,两种空态分开测)。
+const routeFetch = (
+  related: LookupKeyResponse["related"],
+  lookupOk = true,
+  relatedObjects?: LookupKeyResponse["related_objects"],
+) => {
   const fetchMock = vi.fn((input: RequestInfo | URL) => {
     const url = String(input);
     if (url.startsWith("/api/lookup?q=")) {
@@ -1019,15 +1027,14 @@ const routeFetch = (related: LookupKeyResponse["related"], lookupOk = true) => {
           json: async () => ({ error: { code: "internal", message: "boom" } }),
         });
       }
-      return Promise.resolve({
-        ok: true,
-        json: async () => ({
-          key: { type: "domain", value: "evil.com", raw: "EVIL.com." },
-          result: { key: "evil.com", key_type: "domain", raw: "EVIL.com.", classifications: {}, attributes: {}, threat: {}, error: null },
-          related,
-          resolver: { configured: false, reachable: null },
-        }),
-      });
+      const body: Record<string, unknown> = {
+        key: { type: "domain", value: "evil.com", raw: "EVIL.com." },
+        result: { key: "evil.com", key_type: "domain", raw: "EVIL.com.", classifications: {}, attributes: {}, threat: {}, error: null },
+        related,
+        resolver: { configured: false, reachable: null },
+      };
+      if (relatedObjects !== undefined) body.related_objects = relatedObjects;
+      return Promise.resolve({ ok: true, json: async () => body });
     }
     return Promise.resolve({ ok: true, blob: async () => new Blob(["{}"], { type: "application/json" }) });
   });
@@ -1122,6 +1129,172 @@ describe("ResultTable mixed batch (#678 切法一 F1a)", () => {
     fireEvent.click(screen.getByText("evil.com"));
     await screen.findByText("Intel evidence");
     expect(screen.queryByText("Related keys")).not.toBeInTheDocument();
+    vi.unstubAllGlobals();
+  });
+
+  // ── #1017 Ransomware.live:详情面板「关联对象」段(B3 §4.3)──
+  // 形状 = design.md §5 + 主会话裁定:键 → 团伙关系词是 "indicates",
+  // relationship_id 是发布者关系 id(非空)。测试全用桩数据(本地没有能
+  // 返回该字段的后端),真返回样例出来后由主会话对一遍。
+  const rwGroup: RelatedObjectRef = {
+    source: "ransomware_live",
+    relationship_type: "indicates",
+    direction: "out",
+    relationship_id: "relationship--aaa",
+    object: {
+      stix_type: "intrusion-set",
+      stix_id: "intrusion-set--c7d2b718-0000-0000-0000-000000000000",
+      name: "akira",
+      description: "The Akira ransomware group.",
+      first_seen: "2023-03-01T00:00:00Z",
+      aliases: ["Pandora"],
+      tool_types: [],
+      external_references: [
+        { source_name: "ransomware.live", url: "https://www.ransomware.live/group/akira" },
+        { source_name: "mitre-attack", external_id: "G1024", url: "https://attack.mitre.org/groups/G1024/" },
+      ],
+    },
+  };
+  const rwTechnique: RelatedObjectRef = {
+    source: "ransomware_live",
+    relationship_type: "uses",
+    direction: "out",
+    relationship_id: "relationship--bbb",
+    object: {
+      stix_type: "attack-pattern",
+      stix_id: "attack-pattern--1111",
+      name: "Exploit Public-Facing Application",
+      description: null,
+      first_seen: null,
+      aliases: [],
+      tool_types: [],
+      external_references: [
+        { source_name: "mitre-attack", external_id: "T1212", url: "https://attack.mitre.org/techniques/T1212/" },
+      ],
+    },
+  };
+  const rwTool: RelatedObjectRef = {
+    source: "ransomware_live",
+    relationship_type: "uses",
+    direction: "out",
+    relationship_id: "relationship--ccc",
+    object: {
+      stix_type: "tool",
+      stix_id: "tool--2222",
+      name: "Mimikatz",
+      description: null,
+      first_seen: null,
+      aliases: [],
+      tool_types: ["exploitation"],
+      external_references: [],
+    },
+  };
+  const rwLineage: RelatedObjectRef = {
+    source: "ransomware_live",
+    relationship_type: "derived-from",
+    direction: "out",
+    relationship_id: "relationship--ddd",
+    object: {
+      stix_type: "intrusion-set",
+      stix_id: "intrusion-set--3333",
+      name: "lockbit5",
+      description: null,
+      first_seen: null,
+      aliases: [],
+      tool_types: [],
+      external_references: [],
+    },
+  };
+
+  it("关联对象段:团伙 / 技术与工具 / 承继与署名依次渲染(#1017)", async () => {
+    vi.stubGlobal("fetch", routeFetch([], true, [rwGroup, rwTechnique, rwTool, rwLineage]));
+    renderWithI18n(<ResultTable results={[obsDomain]} />);
+    fireEvent.click(screen.getByText("evil.com"));
+    expect(await screen.findByText("Related objects")).toBeInTheDocument();
+    expect(screen.getByText("Group")).toBeInTheDocument();   // 团伙小标题
+    const groupLink = screen.getByRole("link", { name: "akira" }) as HTMLAnchorElement;
+    expect(groupLink.href).toBe("https://www.ransomware.live/group/akira");
+    expect(document.body.textContent ?? "").toContain("Aliases: Pandora");
+    expect(document.body.textContent ?? "").toContain("First seen 2023");
+    const mitreGroup = screen.getByRole("link", { name: "[G1024]" }) as HTMLAnchorElement;
+    expect(mitreGroup.href).toBe("https://attack.mitre.org/groups/G1024/");
+    const techniqueId = screen.getByRole("link", { name: "[T1212]" }) as HTMLAnchorElement;
+    const techniqueName = screen.getByRole("link", { name: "Exploit Public-Facing Application" }) as HTMLAnchorElement;
+    expect(techniqueId.href).toBe("https://attack.mitre.org/techniques/T1212/");
+    expect(techniqueName.href).toBe("https://attack.mitre.org/techniques/T1212/");
+    expect(screen.getByText("tool")).toBeInTheDocument();     // 工具 chip
+    expect(screen.getByText("Mimikatz")).toBeInTheDocument();
+    expect(document.body.textContent ?? "").toContain("derived from lockbit5");
+    const attribution = screen.getByRole("link", { name: "Source: Ransomware.live" }) as HTMLAnchorElement;
+    expect(attribution.href).toBe("https://www.ransomware.live/");
+    vi.unstubAllGlobals();
+  });
+
+  it("只有团伙、没有 uses / derived-from 时团伙照常渲染(#1017;变异哨兵:团伙段不依赖技术与工具段)", async () => {
+    vi.stubGlobal("fetch", routeFetch([], true, [rwGroup]));
+    renderWithI18n(<ResultTable results={[obsDomain]} />);
+    fireEvent.click(screen.getByText("evil.com"));
+    expect(await screen.findByText("Related objects")).toBeInTheDocument();
+    expect(screen.getByText("Group")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "akira" })).toBeInTheDocument();
+    expect(screen.queryByText(/Techniques & tools/)).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Source: Ransomware.live" })).toBeInTheDocument();
+    vi.unstubAllGlobals();
+  });
+
+  it("关联对象段:技术与工具默认前 12 行,展开全部 / 收起(#1017)", async () => {
+    const manyUses: RelatedObjectRef[] = Array.from({ length: 15 }, (_, i) => ({
+      source: "ransomware_live",
+      relationship_type: "uses",
+      direction: "out",
+      relationship_id: `relationship--u${i}`,
+      object: {
+        stix_type: "attack-pattern",
+        stix_id: `attack-pattern--u${i}`,
+        name: `Technique ${i + 1}`,
+        description: null,
+        first_seen: null,
+        aliases: [],
+        tool_types: [],
+        external_references: [],
+      },
+    }));
+    vi.stubGlobal("fetch", routeFetch([], true, [rwGroup, ...manyUses]));
+    renderWithI18n(<ResultTable results={[obsDomain]} />);
+    fireEvent.click(screen.getByText("evil.com"));
+    expect(await screen.findByText("Techniques & tools (15)")).toBeInTheDocument();
+    expect(screen.getAllByText(/^Technique \d+$/)).toHaveLength(12);
+    expect(screen.queryByText("Technique 13")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Show all \(15\)/ }));
+    expect(screen.getAllByText(/^Technique \d+$/)).toHaveLength(15);
+    // 名字用「▾ Collapse」精确匹配,别撞低置信行的「Collapse low-confidence rows」
+    fireEvent.click(screen.getByRole("button", { name: /▾ Collapse/ }));
+    expect(screen.getAllByText(/^Technique \d+$/)).toHaveLength(12);
+    vi.unstubAllGlobals();
+  });
+
+  it("related_objects 为空或缺失:没有关联对象段(#1017)", async () => {
+    vi.stubGlobal("fetch", routeFetch([], true, []));
+    const empty = renderWithI18n(<ResultTable results={[obsDomain]} />);
+    fireEvent.click(screen.getByText("evil.com"));
+    await screen.findByText("Intel evidence");
+    expect(screen.queryByText("Related objects")).not.toBeInTheDocument();
+    empty.unmount();
+    vi.stubGlobal("fetch", routeFetch([]));   // 桩不给 related_objects(老后端形状)
+    const missing = renderWithI18n(<ResultTable results={[obsDomain]} />);
+    fireEvent.click(screen.getByText("evil.com"));
+    await screen.findByText("Intel evidence");
+    expect(screen.queryByText("Related objects")).not.toBeInTheDocument();
+    missing.unmount();
+    vi.unstubAllGlobals();
+  });
+
+  it("单键查询失败:没有关联对象段,相关键暂不可用行仍在(#1017)", async () => {
+    vi.stubGlobal("fetch", routeFetch([], false));
+    renderWithI18n(<ResultTable results={[obsDomain]} />);
+    fireEvent.click(screen.getByText("evil.com"));
+    expect(await screen.findByText("Related keys could not be loaded right now.")).toBeInTheDocument();
+    expect(screen.queryByText("Related objects")).not.toBeInTheDocument();
     vi.unstubAllGlobals();
   });
 
