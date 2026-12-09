@@ -119,7 +119,7 @@ The `sources[]` breakdown is the full evidence for that field — who said what,
 
 ### Domains, URLs and file hashes
 
-Click a key's row to expand its details panel, which has four parts:
+Click a key's row to expand its details panel, which has five parts:
 
 - **Key info**: type, the canonical form (click to copy), and a button that exports STIX.
 - **Intelligence evidence**: one block per source that reported the key, in the same shape as for IPs — verdict, confidence, tags, malware families, first and last seen.
@@ -132,6 +132,8 @@ A few boundaries:
 - A key that is not in a key store comes back with no evidence, exactly like an IP: no evidence is not innocence.
 - Sources differ in how URL evidence is filed: URLhaus files it under both the URL key and the host's domain; ThreatFox and tweetfeed file it under the URL key only.
 - The query API neither resolves nor leaves the network; in a batch, key rows arrive after the IP rows, so the tail is slower when there are many keys.
+
+**Related objects (ransomware group attribution)**: when Ransomware.live evidence is present, the details panel of a domain / URL / file-hash row also shows a **Related objects** section: which ransomware group the key is attributed to (name links to the group's page on ransomware.live, with aliases, first-seen year and an ATT&CK group number when available), the attack techniques and tools that group uses (each linked to its ATT&CK page; more than 12 are behind a "show all" toggle), and rename/succession relations between groups. IP rows do not get this section: their Ransomware.live evidence carries a `Group: <name> · Source: Ransomware.live` attribution line in the evidence block instead (and an evidence row whose group was filtered out still shows the `Source: Ransomware.live` attribution link). These relations are background context only: they never take part in verdicts or confidence. The per-row STIX export includes these objects together with the attribution.
 
 ### Per-type threat evidence
 
@@ -164,7 +166,7 @@ The fields worth knowing: `corroborated` (at least two independent non-aggregato
 
 **STIX 2.1** — `GET /api/lookup/{ip}/stix` returns a STIX 2.1 bundle for the address: an Identity per contributing source, the address itself as an IPv4 or IPv6 address object (family-dispatched), its Location and Autonomous System when they resolve, the Relationships binding them together, and an Indicator per accusing classification — carrying the same per-source evidence the API carries, plus the merged malware families as `labels` and an `ipradar-detail-summary` external reference (families, first seen, last seen, computed from the accusing rows only) (archive-only evidence accuses nothing, so it produces no Indicator). Non-IP keys export through `GET /api/stix?q=<key>`: the key itself as a domain-name, url, or file object (hash keys carry a `hashes` map), an Indicator per accusing classification in the same shape, and a `related-to` relationship to the registrable domain when the key is a subdomain, or the URL's host is a subdomain. The `stix2` library ships in the image, so this works out of the box — handy for feeding SIEMs that speak STIX natively. The UI's **Export STIX** button (above the results table) produces the same bundle from the current selection (with several rows the button is disabled: export a domain / URL / hash row from its details panel; query an IP on its own to export it).
 
-**Exporting a key** — when `q` is an IP, `GET /api/stix?q=` returns exactly what `/api/lookup/{ip}/stix` returns; the STIX button inside a row's details panel calls this endpoint.
+**Exporting a key** — when `q` is an IP, `GET /api/stix?q=` returns the same bundle as `/api/lookup/{ip}/stix` as long as the IP carries no Ransomware.live evidence; with Ransomware.live evidence, the group and relationship objects are appended after the original objects. IP rows export through the per-row button in the results table, which calls this endpoint.
 
 ## 5. The admin console
 

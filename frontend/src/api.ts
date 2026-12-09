@@ -169,6 +169,32 @@ export interface LookupKeyResponse {
   result: LookupResult | ObservableResult;
   related: RelationRef[];
   resolver: { configured: boolean; reachable: boolean | null };
+  // #1017 Ransomware.live:「关联对象」(design.md §5 + 主会话裁定):键 → 团伙
+  // 关系词是 "indicates"(relationship_id = 发布者关系 id,非空)、团伙 → 技术/工具
+  // 是 "uses"、团伙承继是 "derived-from"。可选:老后端不回这个键;批查行不带,
+  // 详情面板展开时随单键查询返回。
+  related_objects?: RelatedObjectRef[];
+}
+
+// 「关联对象」里的对象(#1017;形状 = design.md §5,后端 B2 冻结):
+// 团伙(intrusion-set)/攻击技术(attack-pattern)/工具(tool)。这些对象不是
+// 可查的键(不进 related),链接只指向发布者页面(ransomware.live / ATT&CK)。
+export interface StixObjectRef {
+  stix_type: "intrusion-set" | "attack-pattern" | "tool" | string;
+  stix_id: string;
+  name: string;
+  description: string | null;
+  first_seen: string | null;
+  aliases: string[];
+  tool_types: string[];
+  external_references: { source_name: string; url?: string; external_id?: string }[];
+}
+export interface RelatedObjectRef {
+  source: string;
+  relationship_type: "indicates" | "uses" | "derived-from" | string;
+  direction: "out" | "in";
+  relationship_id: string | null;
+  object: StixObjectRef;
 }
 
 // 批量流 row 事件的两种行(契约 §2):非 IP 行靠 key_type 字段判别。
