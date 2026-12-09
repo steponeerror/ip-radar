@@ -95,14 +95,20 @@ def test_xn_ascii_fallback():
     # URL 主机名走同一函数,同款生效
     assert normalize_url("http://xn--n-cop-iyu.anav.iposepo.dns.army/x") == \
         "http://xn--n-cop-iyu.anav.iposepo.dns.army/x"
+    # 原 URL 拒样:这条实际测的是 normalize_url 的空白拒绝(含空格在
+    # 到达域名归一前就被拒,到不了 xn-- 回退),留作空白闸的钉子
     assert normalize_url("http://xn--abc def.example.com/") is None
-    # 非 ASCII 域名混这种标签(实现时查清:现行代码逐标签处理,非 ASCII
-    # 标签各自过 idna.encode,xn-- 标签的回退只影响它自己,非 ASCII 部分
-    # 校验不放宽)→ 非 ASCII 标签照常转 xn-- punycode,坏标签按 ASCII 照收
-    assert normalize_domain("例子.xn--n-cop-iyu.net") == \
-        "xn--fsqu00a.xn--n-cop-iyu.net"
+    # URL 主机真能走到域名归一的拒样:尾连字符标签解不出且非纯 ASCII
+    # 整域名回退不生效(#1001 修批 P2-1)
+    assert normalize_url("http://xn--abc-.example.com/") is None
+    # 含非英文字符的域名不走回退,和浏览器一致(#1001 修批 P2-2):
+    # 整串过 UTS-46,任一 xn-- 标签解不出就整个失败
+    assert normalize_domain("例子.xn--n-cop-iyu.net") is None
     # 非 ASCII 域名里真正非法的标签仍拒整串(不放宽)
     assert normalize_domain("例子.xn--abc def.net") is None
+    # 钉住 ascii_only 取在小写之前:原串含开尔文符号 U+212A,小写后
+    # 变纯 ASCII(kexample),但回退不该生效
+    assert normalize_domain("xn--n-cop-iyu.\u212aexample.com") is None
 
 
 # ---------------------------------------------------------------- url
