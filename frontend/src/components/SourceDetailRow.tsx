@@ -29,9 +29,10 @@ function extraHref(key: string, v: unknown): string | null {
 const HONYPORT = "honyport";
 
 // ransomware_live 团伙归属(#1017;字段契约 = design.md §3.3,backend
-// RansomwareLiveSource 证据行 extra):团伙名 / 团伙页 / STIX id / 首见 /
-// 别名 / 指标 STIX id 由下方专门一行可读渲染接管,不进通用 extra 原始
-// JSON 折叠——同一事实不双列(宁少算,先例 = HONYPORT techniques #283);
+// RansomwareLiveSource 证据行 extra):团伙名 / 团伙页 / 别名 / 首见年份由
+// 下方专门一行可读渲染接管(四个显示),STIX id 两键(group_stix_id /
+// indicator_stix_id)只收走不显示(两个只收走)——不进通用 extra 原始
+// JSON 折叠,同一事实不双列(宁少算,先例 = HONYPORT techniques #283);
 // 点名只对本源成立(别的源同名键照旧进折叠)。port / source_url 不接管
 // (source_url 是 http(s) 串,extraHref 会自动变链接),留在折叠里。
 const RANSOMWARELIVE = "ransomware_live";
@@ -112,16 +113,25 @@ export function SourceDetailRow({ detail: d }: { detail: ClassificationDetail })
   const techniques =
     d.source === HONYPORT ? techniquesView(d.extra?.["techniques"]) : null;
 
-  // ransomware_live 团伙归属行(#1017):源给了团伙名才出;团伙页有链接就
-  // 链过去(新标签页),没有就纯文字(不自己拼网址);别名浅色跟在名字后;
-  // 行尾固定署名 Source: Ransomware.live(许可要求,中英文同一串原文)。
+  // ransomware_live 团伙归属行(#1017):源是本源的行整行一定出——B1 允许
+  // 指标指向的团伙被过滤掉时证据行照常入库但不带团伙字段,这种行也要有
+  // 链回官网的署名(许可 §6 要求界面署名并链回官网,#1017 修批 ⑧)。
+  // 团伙页有链接就链过去(新标签页),没有就纯文字;做链接前查协议,复用
+  // extraHref 的 ^https?:// 判(#1017 修批 P2-3,与同文件既有规则一致);
+  // 别名、首见年份(取年,既有词条 result.relatedObjects.firstSeen)跟在
+  // 名字后;行尾固定署名 Source: Ransomware.live(中英文同一串原文)。
   // IP 行同样生效:IP 面板与批查行用的是同一个本组件。
   const groupName =
     d.source === RANSOMWARELIVE && typeof d.extra?.group_name === "string"
       ? d.extra.group_name
       : null;
-  const groupUrl = typeof d.extra?.group_url === "string" ? d.extra.group_url : null;
+  const groupUrl = extraHref("group_url", d.extra?.group_url);
   const groupAliases = nonEmptyStrings(d.extra?.group_aliases);
+  const rawGroupFirstSeen = d.extra?.group_first_seen;
+  const groupFirstSeenYear =
+    d.source === RANSOMWARELIVE && typeof rawGroupFirstSeen === "string" && rawGroupFirstSeen
+      ? rawGroupFirstSeen.slice(0, 4)
+      : null;
 
   return (
     <div className="text-xs leading-relaxed">
@@ -150,20 +160,29 @@ export function SourceDetailRow({ detail: d }: { detail: ClassificationDetail })
         )}
       </div>
 
-      {groupName && (
+      {d.source === RANSOMWARELIVE && (
         <div className="ml-3 text-zinc-300">
-          <span className="text-muted-foreground">{t("sourceDetail.ransomwareGroup")}: </span>
-          {groupUrl ? (
-            <a href={groupUrl} target="_blank" rel="noopener" className="text-sky-400 hover:underline">{groupName}</a>
-          ) : (
-            <span>{groupName}</span>
+          {groupName && (
+            <span>
+              <span className="text-muted-foreground">{t("sourceDetail.ransomwareGroup")}: </span>
+              {groupUrl ? (
+                <a href={groupUrl} target="_blank" rel="noopener" className="text-sky-400 hover:underline">{groupName}</a>
+              ) : (
+                <span>{groupName}</span>
+              )}
+            </span>
           )}
           {groupAliases && (
             <span className="text-muted-foreground">
               {" · "}{t("result.relatedObjects.aliases")}: {groupAliases.join(", ")}
             </span>
           )}
-          {" · "}
+          {groupFirstSeenYear && (
+            <span className="text-muted-foreground">
+              {" · "}{t("result.relatedObjects.firstSeen")} {groupFirstSeenYear}
+            </span>
+          )}
+          {(groupName || groupAliases || groupFirstSeenYear) && " · "}
           <a href="https://www.ransomware.live" target="_blank" rel="noopener" className="text-sky-400 hover:underline">
             {t("sourceDetail.sourceRansomwarelive")}
           </a>
