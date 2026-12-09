@@ -1230,6 +1230,18 @@ describe("ResultTable mixed batch (#678 切法一 F1a)", () => {
     vi.unstubAllGlobals();
   });
 
+  it("只有团伙、没有 uses / derived-from 时团伙照常渲染(#1017;变异哨兵:团伙段不依赖技术与工具段)", async () => {
+    vi.stubGlobal("fetch", routeFetch([], true, [rwGroup]));
+    renderWithI18n(<ResultTable results={[obsDomain]} />);
+    fireEvent.click(screen.getByText("evil.com"));
+    expect(await screen.findByText("Related objects")).toBeInTheDocument();
+    expect(screen.getByText("Group")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "akira" })).toBeInTheDocument();
+    expect(screen.queryByText(/Techniques & tools/)).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Source: Ransomware.live" })).toBeInTheDocument();
+    vi.unstubAllGlobals();
+  });
+
   it("关联对象段:技术与工具默认前 12 行,展开全部 / 收起(#1017)", async () => {
     const manyUses: RelatedObjectRef[] = Array.from({ length: 15 }, (_, i) => ({
       source: "ransomware_live",
