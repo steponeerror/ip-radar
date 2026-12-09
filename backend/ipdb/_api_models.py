@@ -103,8 +103,9 @@ class ResolverOut(_Out):
 
 
 class StixObjectOut(_Out):
-    """related_objects[].object:发布者原始 STIX 对象的七键视图
-    (#1017 B2;B1 契约 §4.7,external_references 原样带)。"""
+    """related_objects[].object:发布者原始 STIX 对象的八键视图
+    (#1017 B2;B1 契约 §4.7,external_references 原样带;B1 修批保证
+    name 恒为字符串——缺失时回退对象 id——所以这里保持必填)。"""
     stix_type: str
     stix_id: str
     name: str
