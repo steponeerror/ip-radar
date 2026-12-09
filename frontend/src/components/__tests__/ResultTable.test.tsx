@@ -1097,7 +1097,7 @@ describe("ResultTable mixed batch (#678 切法一 F1a)", () => {
     en.unmount();
     const zh = renderWithI18n(<ResultTable results={[obsDomain]} />, { locale: "zh-CN" });
     fireEvent.click(screen.getByText("evil.com"));
-    expect(await screen.findByText("本地情报源里目前没有这个键的证据")).toBeInTheDocument();
+    expect(await screen.findByText("本地情报源里目前没有这个查询对象的证据")).toBeInTheDocument();
     zh.unmount();
     vi.unstubAllGlobals();
   });
