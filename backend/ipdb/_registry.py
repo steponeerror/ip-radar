@@ -1078,7 +1078,7 @@ class Registry:
                        for d in (ca.get("details") or [])
                        if d.get("source") == source.name]
             if not details:
-                continue      # 没有本源证据行不白调(省一次索引读)
+                continue      # 没有本源证据行不白调(省一次函数调用)
             try:
                 out.extend(source.related_objects(details))
             except Exception as e:

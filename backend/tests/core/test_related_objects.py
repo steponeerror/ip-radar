@@ -41,10 +41,8 @@ except ImportError:
 
 # 全部用合法 STIX id(<type>--<uuid>):stix2 会对 bundle 里的对象、
 # 我们产关系的 source_ref / target_ref 做 id 校验,假 id 会让合法性
-# 测试(测试 11)误红。uuid5(NAMESPACE_URL, "rwlive-fix-<名>") 定值。
-# 全部用合法 STIX id(<type>--<uuid4>):stix2 对 SDO/SRO 的 id 做
-# UUIDv4 校验(v5 会被拒),我们产关系的 source_ref / target_ref 也走
-# 同一校验。uuid4 定值(手挑),两次运行不变。
+# 测试(测试 11)误红。本仓 stix2 对 2.1 对象只要求 RFC 4122 变体
+# (uuid5 也可用);夹具 id 是手挑的 uuid4 定值,两次运行不变。
 GROUP_ID = "intrusion-set--026e48e9-70aa-44db-9b2e-3a82d64548e9"
 TECH_ID = "attack-pattern--155a0bdb-7f65-4faa-abc3-a1fb5d69de97"
 REL_IND_ID = "relationship--5f11e6a9-86be-4b89-9560-dfeb1c2e1c0b"
@@ -57,6 +55,30 @@ MARKING_ID = "marking-definition--613f2e26-407d-48c7-9eca-b8e91df99dc9"
 
 HASH_RAW = "d41d8cd98f00b204e9800998ecf8427e"
 HASH_KEY = "md5:" + HASH_RAW
+
+# fix-B2 用:署名表(ipdb._stix_export._ATTRIBUTION_BY_SOURCE)之外的
+# 第二个关系源 fakesource_b —— 证据与对象里都不含 Ransomware.live。
+GROUP_B_ID = "intrusion-set--0729ca3b-0800-4fdd-ae1b-9976a872b938"
+REL_IND_B_ID = "relationship--294f6d90-b4ad-45d6-9469-fdd2590e629b"
+PUB_IND_B_ID = "indicator--0001d384-2750-4faa-8362-eb3208cc6872"
+PUB_IDENT_B_ID = "identity--d8125d5c-236e-42ae-aa56-fb54d8b9364b"
+RAW_OBJECTS_B = {
+    GROUP_B_ID: {"type": "intrusion-set", "id": GROUP_B_ID,
+                 "name": "group-b", "description": "group b"},
+    REL_IND_B_ID: {"type": "relationship", "id": REL_IND_B_ID,
+                   "relationship_type": "indicates",
+                   "source_ref": PUB_IND_B_ID, "target_ref": GROUP_B_ID,
+                   "created_by_ref": PUB_IDENT_B_ID},
+    PUB_IND_B_ID: {"type": "indicator", "id": PUB_IND_B_ID,
+                   "pattern": "[file:hashes.'MD5' = '%s']" % HASH_RAW,
+                   "pattern_type": "stix",
+                   "valid_from": "2026-05-03T00:00:00Z",
+                   "labels": ["hash md5"],
+                   "created_by_ref": PUB_IDENT_B_ID},
+    PUB_IDENT_B_ID: {"type": "identity", "id": PUB_IDENT_B_ID,
+                     "name": "group-b publisher",
+                     "identity_class": "organization"},
+}
 
 # 假源交出来的原始 STIX 对象(团伙、技术、两条关系、发布者 indicator、
 # 发布者 identity、marking-definition;stix_objects 原样返回)。
@@ -101,11 +123,18 @@ def _view(obj):
             "external_references": list(obj.get("external_references") or [])}
 
 
+REL_ITEMS_B = [
+    {"source": "fakesource_b", "relationship_type": "indicates",
+     "direction": "out", "relationship_id": REL_IND_B_ID,
+     "object": _view(RAW_OBJECTS_B[GROUP_B_ID])},
+]
+
+
 REL_ITEMS = [
-    {"source": "fakesource", "relationship_type": "indicates",
+    {"source": "ransomware_live", "relationship_type": "indicates",
      "direction": "out", "relationship_id": REL_IND_ID,
      "object": _view(RAW_OBJECTS[GROUP_ID])},
-    {"source": "fakesource", "relationship_type": "uses",
+    {"source": "ransomware_live", "relationship_type": "uses",
      "direction": "out", "relationship_id": REL_USES_ID,
      "object": _view(RAW_OBJECTS[TECH_ID])},
 ]
@@ -121,6 +150,10 @@ def _evidence_dict():
 
 EVIDENCE = _evidence_dict()
 
+EVIDENCE_B = dict(EVIDENCE,
+                  extra={"group_stix_id": GROUP_B_ID,
+                         "indicator_stix_id": PUB_IND_B_ID})
+
 DOMAIN_WITH_EVIDENCE = "www.example.com"
 DOMAIN_CLEAN = "clean.example.org"
 
@@ -130,7 +163,7 @@ class _FakeSrc(CsvSource):
     related_objects / stix_objects 回本模块造好的对象。fail=True 时
     related_objects 抛 RuntimeError(测试 6)。"""
 
-    name = "fakesource"
+    name = "ransomware_live"
     filename = "fakesource.csv"
     fields = ("is_malicious",)
     stale_days = 1
@@ -139,10 +172,12 @@ class _FakeSrc(CsvSource):
     has_keys = True
     has_related_objects = True
 
-    def __init__(self, data_dir, rows_by_key=None):
+    def __init__(self, data_dir, rows_by_key=None, raw=None):
         super().__init__(data_dir)
         self.rows_by_key = rows_by_key or {}
         self.fail = False
+        self.fail_fetch = False
+        self.raw_objects = RAW_OBJECTS if raw is None else raw
 
     def parse_row(self, row):
         d = dict(EVIDENCE)
@@ -158,8 +193,44 @@ class _FakeSrc(CsvSource):
         return copy.deepcopy(REL_ITEMS)
 
     def stix_objects(self, ids) -> dict[str, dict]:
-        return {oid: dict(RAW_OBJECTS[oid]) for oid in ids
-                if oid in RAW_OBJECTS}
+        if self.fail_fetch:
+            raise RuntimeError("fake stix_objects failure")
+        return {oid: dict(self.raw_objects[oid]) for oid in ids
+                if oid in self.raw_objects}
+
+
+class _FakeSrcB(CsvSource):
+    """署名表之外的关系源(fix-B2 ①):形状同 _FakeSrc,名字不在
+    _ATTRIBUTION_BY_SOURCE;证据行与对象都不含 Ransomware.live。"""
+
+    name = "fakesource_b"
+    filename = "fakesource_b.csv"
+    fields = ("is_malicious",)
+    stale_days = 1
+    reliability = 0.8
+    verdict = "malicious"
+    has_keys = True
+    has_related_objects = True
+
+    def __init__(self, data_dir, rows_by_key=None, raw=None):
+        super().__init__(data_dir)
+        self.rows_by_key = rows_by_key or {}
+        self.raw_objects = RAW_OBJECTS_B if raw is None else raw
+
+    def parse_row(self, row):
+        d = dict(EVIDENCE_B)
+        d["_ip"] = row[0]
+        return d
+
+    def query_key(self, key: str) -> list[dict]:
+        return list(self.rows_by_key.get(key, []))
+
+    def related_objects(self, details) -> list[dict]:
+        return copy.deepcopy(REL_ITEMS_B)
+
+    def stix_objects(self, ids) -> dict[str, dict]:
+        return {oid: dict(self.raw_objects[oid]) for oid in ids
+                if oid in self.raw_objects}
 
 
 @pytest.fixture(autouse=True)
@@ -177,14 +248,40 @@ def fake_src(tmp_path):
         DOMAIN_WITH_EVIDENCE: [dict(EVIDENCE)],
     })
     csv = tmp_path / "fakesource.csv"
-    csv.write_text("8.8.8.0/24\n")
+    # 第二行给 fix-B2 ④(2001:DB8::1 两种写法同关系 id)供证据。
+    csv.write_text("8.8.8.0/24\n2606:4700::/32\n")
     src.rebuild()
-    _registry.install_sources(list(_registry.sources()) + [src])
+    # 假源现在顶真源的名(ransomware_live,署名表内):装表时把真源
+    # 退场,避免同名双实例;fetcher / related_objects 用例同理。
+    _registry.install_sources(
+        [s for s in _registry.sources() if s.name != "ransomware_live"]
+        + [src])
     return src
 
 
 @pytest.fixture()
+def fake_src_b_only(tmp_path):
+    """只装 fakesource_b(先卸掉 fakesource;署名表外的关系源),
+    测完恢复源表。"""
+    from ipdb import _registry
+    prev = list(_registry.sources())
+    src = _FakeSrcB(tmp_path, {HASH_KEY: [dict(EVIDENCE_B)]})
+    csv = tmp_path / "fakesource_b.csv"
+    csv.write_text("9.9.9.0/24\n")
+    src.rebuild()
+    _registry.install_sources(
+        [s for s in prev if s.name != "ransomware_live"] + [src])
+    yield src
+    _registry.install_sources(prev)
+
+
+@pytest.fixture()
 def client(tiny_db, fake_src):
+    return TestClient(main.app, headers=SAME_ORIGIN)
+
+
+@pytest.fixture()
+def client_b(tiny_db, fake_src_b_only):
     return TestClient(main.app, headers=SAME_ORIGIN)
 
 
@@ -206,7 +303,7 @@ def test_hash_key_related_objects_shape(client):
                           "related_objects", "resolver"]
     ro = body["related_objects"]
     assert len(ro) == 2
-    assert ro[0]["source"] == "fakesource"
+    assert ro[0]["source"] == "ransomware_live"
     assert ro[0]["relationship_type"] == "indicates"
     assert ro[0]["direction"] == "out"
     assert ro[0]["relationship_id"] == REL_IND_ID
@@ -271,7 +368,7 @@ def test_scope_excludes_source_evidence_and_related(client, monkeypatch):
     body = r.json()
     assert body["related_objects"] == []
     for ca in body["result"]["classifications"].values():
-        assert all(d.get("source") != "fakesource" for d in ca["details"])
+        assert all(d.get("source") != "ransomware_live" for d in ca["details"])
 
 
 def test_source_raise_yields_empty_and_warning(client, fake_src, caplog):
@@ -339,7 +436,7 @@ def test_stix_hash_key_appends_publisher_objects(client):
     objs = r.json()["objects"]
     by_id = {o["id"]: o for o in objs}
     for oid in (GROUP_ID, TECH_ID, REL_USES_ID, REL_IND_ID, PUB_IND_ID,
-                PUB_IDENT_ID):
+                PUB_IDENT_ID, MARKING_ID):
         assert oid in by_id, f"missing {oid}"
         assert by_id[oid] == RAW_OBJECTS[oid]   # 原样,一个字段不改
     ours = [o for o in objs if o["type"] == "relationship"
@@ -354,6 +451,22 @@ def test_stix_hash_key_appends_publisher_objects(client):
     assert any(ref.get("source_name") == "ransomware.live"
                and ref.get("url") == "https://www.ransomware.live"
                for ref in refs)
+    # fix-B2 ⑤.1:署名 external_references 与关系 description 全文
+    # (此前只断言 source_name / url)。
+    assert refs == [{
+        "source_name": "ransomware.live",
+        "url": "https://www.ransomware.live",
+        "description": ("Source: Ransomware.live — non-commercial use only; "
+                        "commercial deployments need written permission "
+                        "from Ransomware.live"),
+    }]
+    assert ours[0]["description"] == ("attributed by Ransomware.live "
+                                      f"(indicator {PUB_IND_ID})")
+    # fix-B2 ⑤.2:uuid5 种子按公式算一遍期望 id(此前只验两次相同)。
+    from uuid import uuid5 as _uuid5
+    from ipdb._stix_export import _NS
+    assert ours[0]["id"] == "relationship--" + str(
+        _uuid5(_NS, f"indicates|hash|{HASH_KEY}|c2-server|{GROUP_ID}"))
 
 
 @pytest.mark.skipif(not _HAS_STIX2, reason="stix2 not installed")
@@ -395,7 +508,6 @@ def test_append_related_objects_is_append_only(tmp_path):
     """测试 13(函数级):传入 bundle 的原有对象逐个不变、新对象接在
     尾部、传入字典没被偷改。"""
     from ipdb._stix_export import append_related_objects
-    from ipdb._sources.ransomware_live import RansomwareLiveSource  # noqa: F401  (仅确保模块可导入)
 
     result = {
         "classifications": {"c2-server": {
@@ -404,10 +516,10 @@ def test_append_related_objects_is_append_only(tmp_path):
             "corroborated": False, "reporter_total": 1,
             "verdict_conflict": False, "has_archive": False,
             "malware_names": [],
-            "details": [dict(EVIDENCE, source="fakesource")],
+            "details": [dict(EVIDENCE, source="ransomware_live")],
             "detail_families": [], "detail_first_seen": None,
             "detail_last_seen": None,
-            "sources": [{"source": "fakesource", "value": HASH_KEY,
+            "sources": [{"source": "ransomware_live", "value": HASH_KEY,
                          "reliability": 0.8, "authoritative": True}],
         }},
     }
@@ -468,6 +580,8 @@ def test_stix_ip_key_new_objects_at_tail(client):
                and o.get("target_ref") == GROUP_ID
                and o["id"] != REL_IND_ID]
     assert len(our_rel) == 1
+    # fix-B2 ⑩:导出件 stix2.parse 往返(合法 STIX 2.1)。
+    _stix2.parse(json.dumps(r.json()), allow_custom=True)
 
 
 @pytest.mark.skipif(not _HAS_STIX2, reason="stix2 not installed")
@@ -488,3 +602,235 @@ def test_stix_ip_key_invalid_or_reserved_still_400(client, q):
     400)行为不变。"""
     r = client.get("/api/stix", params={"q": q})
     assert r.status_code == 400
+
+
+# ── fix-B2 修批测试面 ──────────────────────────────────────────────
+
+def _hand_bundle(*, with_indicator=True):
+    """手搭的小 bundle(测试 13 同款):file + 该分类的 Indicator。"""
+    objects = [
+        {"type": "file", "id": "file--4d1a2b3c-5e6f-4a7b-8c9d-0e1f2a3b4c5d",
+         "hashes": {"MD5": HASH_RAW}},
+    ]
+    if with_indicator:
+        objects.append(
+            {"type": "indicator",
+             "id": "indicator--6e2f3a4b-5c6d-4e7f-8a9b-0c1d2e3f4a5b",
+             "pattern": "[file:hashes.'MD5' = '%s']" % HASH_RAW,
+             "pattern_type": "stix", "valid_from": "2026-01-01T00:00:00Z",
+             "x_classification_type": "c2-server"})
+    return {"type": "bundle", "id": "bundle--x", "objects": objects}
+
+
+def _hand_result(rows):
+    """手搭的 result(测试 13 同款形状),rows = 本分类的 details。"""
+    return {"classifications": {"c2-server": {
+        "type": "c2-server", "verdict": "malicious", "detected": True,
+        "confidence": 90, "algorithm": "corroboration",
+        "corroborated": False, "reporter_total": 1,
+        "verdict_conflict": False, "has_archive": False,
+        "malware_names": [],
+        "details": rows,
+        "detail_families": [], "detail_first_seen": None,
+        "detail_last_seen": None,
+        "sources": [{"source": rows[0].get("source"), "value": HASH_KEY,
+                     "reliability": 0.8, "authoritative": True}],
+    }}}
+
+
+def _our_rels(bundle):
+    """bundle 里我们产的 indicates(发布者那条 REL_IND_ID 除外)。"""
+    return [o for o in bundle["objects"]
+            if o["type"] == "relationship"
+            and o.get("relationship_type") == "indicates"
+            and o.get("target_ref") == GROUP_ID
+            and o["id"] != REL_IND_ID]
+
+
+@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 not installed")
+def test_stix_attribution_lookup_by_source_name(client_b, caplog):
+    """fix-B2 ①:证据只来自署名表之外的源 → 我们产的关系一条不发,
+    导出里没有任何带 Ransomware.live 字样的对象,日志有 warning。"""
+    with caplog.at_level(logging.WARNING, logger="ipdb._stix_export"):
+        r = client_b.get("/api/stix", params={"q": HASH_RAW})
+    assert r.status_code == 200
+    objs = r.json()["objects"]
+    assert "Ransomware.live" not in json.dumps(objs)
+    assert {o["id"] for o in objs if o["type"] == "relationship"} \
+        == {REL_IND_B_ID}
+    assert any("no attribution entry" in rec.message
+               for rec in caplog.records)
+
+
+def test_append_skips_our_relationship_when_group_object_missing(
+        tmp_path, caplog):
+    """fix-B2 ②:假源少回团伙对象 → 我们产的关系不发,有 warning。"""
+    from ipdb._stix_export import append_related_objects
+    src = _FakeSrc(tmp_path,
+                   raw={k: v for k, v in RAW_OBJECTS.items()
+                        if k != GROUP_ID})   # 故意少回团伙
+    bundle = _hand_bundle()
+    with caplog.at_level(logging.WARNING, logger="ipdb._stix_export"):
+        append_related_objects(bundle, "hash", HASH_KEY,
+                               _hand_result([dict(EVIDENCE,
+                                                  source="ransomware_live")]),
+                               src.related_objects([]), src.stix_objects)
+    assert not _our_rels(bundle)
+    assert any("group object" in rec.message for rec in caplog.records)
+
+
+def test_append_fetches_relationship_endpoints_in_round2(tmp_path):
+    """fix-B2 ②:发布者关系的另一端不在第一轮取回集(证据行不带
+    indicator_stix_id,发布者 indicator 只被关系 source_ref 引到)
+    → 第二轮补取进 bundle。"""
+    from ipdb._stix_export import append_related_objects
+    src = _FakeSrc(tmp_path)
+    evidence = dict(EVIDENCE)
+    evidence.pop("indicator_stix_id", None)
+    bundle = _hand_bundle()
+    append_related_objects(bundle, "hash", HASH_KEY,
+                           _hand_result([dict(evidence, source="ransomware_live")]),
+                           src.related_objects([]), src.stix_objects)
+    by_id = {o["id"]: o for o in bundle["objects"]}
+    assert PUB_IND_ID in by_id
+    assert by_id[PUB_IND_ID] == RAW_OBJECTS[PUB_IND_ID]
+
+
+def test_stix_ip_key_relationship_id_uses_compressed_addr(client):
+    """fix-B2 ④:2606:4700::1 的两种写法,我们产的关系 id 相同
+    (种子用 addr.compressed,与 lookup_by_key 的 IP 键一致;
+    2001:db8:: 是文档保留段,端点会 400,不能用)。"""
+    a = client.get("/api/stix", params={"q": "2606:4700:0000:0000:0000:0000:0000:0001"}).json()
+    b = client.get("/api/stix", params={"q": "2606:4700::1"}).json()
+
+    def _ours(bundle):
+        return {o["id"] for o in bundle["objects"] if o in _our_rels(bundle)}
+
+    assert len(_ours(a)) == len(_ours(b)) == 1
+    assert _ours(a) == _ours(b)
+
+
+def test_append_skips_ids_already_in_bundle(tmp_path):
+    """fix-B2 ⑤.4:已在 bundle 里的 id 跳过,原对象一字不改。"""
+    from ipdb._stix_export import append_related_objects
+    src = _FakeSrc(tmp_path)
+    bundle = _hand_bundle()
+    bundle["objects"].append(dict(RAW_OBJECTS[GROUP_ID]))
+    append_related_objects(bundle, "hash", HASH_KEY,
+                           _hand_result([dict(EVIDENCE, source="ransomware_live")]),
+                           src.related_objects([]), src.stix_objects)
+    assert sum(1 for o in bundle["objects"]
+               if o.get("id") == GROUP_ID) == 1
+    assert bundle["objects"][2] == RAW_OBJECTS[GROUP_ID]
+
+
+def test_append_dedupes_same_classification_and_group(tmp_path):
+    """fix-B2 ⑤.4:同分类同团伙两条证据行 → 我们产的关系只有一条。"""
+    from ipdb._stix_export import append_related_objects
+    src = _FakeSrc(tmp_path)
+    rows = [dict(EVIDENCE, source="ransomware_live"),
+            dict(EVIDENCE, source="ransomware_live")]
+    bundle = _hand_bundle()
+    append_related_objects(bundle, "hash", HASH_KEY, _hand_result(rows),
+                           src.related_objects([]), src.stix_objects)
+    assert len(_our_rels(bundle)) == 1
+
+
+def test_append_without_matching_indicator_adds_no_relationship(tmp_path):
+    """fix-B2 ⑤.4:bundle 里找不到该分类的 Indicator → 不追加关系
+    (不抛)。"""
+    from ipdb._stix_export import append_related_objects
+    src = _FakeSrc(tmp_path)
+    bundle = _hand_bundle(with_indicator=False)
+    append_related_objects(bundle, "hash", HASH_KEY,
+                           _hand_result([dict(EVIDENCE, source="ransomware_live")]),
+                           src.related_objects([]), src.stix_objects)
+    assert not _our_rels(bundle)
+
+
+def test_append_requires_indicates_out_pair_for_group(tmp_path):
+    """fix-B2 ⑤.4:证据行指向的团伙没有 indicates/out 项(只有
+    uses / indicates-in)→ 不发我们产的关系。"""
+    from ipdb._stix_export import append_related_objects
+    src = _FakeSrc(tmp_path)
+    rel_items = [
+        {"source": "ransomware_live", "relationship_type": "uses",
+         "direction": "out", "relationship_id": REL_USES_ID,
+         "object": _view(RAW_OBJECTS[TECH_ID])},
+        {"source": "ransomware_live", "relationship_type": "indicates",
+         "direction": "in", "relationship_id": REL_IND_ID,
+         "object": _view(RAW_OBJECTS[GROUP_ID])},
+    ]
+    bundle = _hand_bundle()
+    append_related_objects(bundle, "hash", HASH_KEY,
+                           _hand_result([dict(EVIDENCE, source="ransomware_live")]),
+                           rel_items, src.stix_objects)
+    assert not _our_rels(bundle)
+
+
+def test_registry_related_objects_passes_only_own_source_rows(tmp_path):
+    """fix-B2 ⑤.5:Registry.related_objects 的三条过滤 —— 只问声明
+    has_related_objects 的源、只把本源证据行交给它、源范围不含它时
+    不调它。"""
+    from ipdb import _registry
+    prev = [s for s in _registry.sources() if s.name != "ransomware_live"]
+    src = _FakeSrc(tmp_path)
+    _registry.install_sources(prev + [src])
+    try:
+        result = {"classifications": {"c2-server": {"details": [
+            dict(EVIDENCE, source="ransomware_live"),
+            dict(EVIDENCE, source="some_other_source"),
+        ]}}}
+        seen = []
+
+        def _rec(details):
+            seen.append(list(details))
+            return []
+
+        src.related_objects = _rec      # 实例属性遮蔽(测试 6 同款,非私有名)
+        _registry.related_objects(result)
+        assert len(seen) == 1
+        assert [d["source"] for d in seen[0]] == ["ransomware_live"]
+        seen.clear()
+        _registry.related_objects(
+            result, allowed_sources=frozenset({"some_other_source"}))
+        assert seen == []
+    finally:
+        _registry.install_sources(prev)
+
+
+def test_related_stix_fetcher_scopes_to_request_and_dedupes(tmp_path):
+    """fix-B2 ③/⑤.6:取数回调只合成请求源范围内的源;多源返回同一 id
+    时取先到的一条(setdefault 去重)。"""
+    from ipdb import _registry
+    prev = [s for s in _registry.sources() if s.name != "ransomware_live"]
+    a = _FakeSrc(tmp_path)
+    b = _FakeSrcB(tmp_path, {},
+                  raw={GROUP_ID: {"type": "intrusion-set", "id": GROUP_ID,
+                                  "name": "from-b"}})
+    _registry.install_sources(prev + [a, b])
+    try:
+        both = main._related_stix_fetcher(
+            frozenset({"ransomware_live", "fakesource_b"}))
+        assert both([GROUP_ID]) == {GROUP_ID: RAW_OBJECTS[GROUP_ID]}
+        only_b = main._related_stix_fetcher(frozenset({"fakesource_b"}))
+        assert only_b([GROUP_ID])[GROUP_ID]["name"] == "from-b"
+        only_a = main._related_stix_fetcher(frozenset({"ransomware_live"}))
+        assert only_a([GROUP_ID]) == {GROUP_ID: RAW_OBJECTS[GROUP_ID]}
+    finally:
+        _registry.install_sources(prev)
+
+
+@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 not installed")
+def test_stix_append_failure_returns_unappended_bundle(
+        client, fake_src, caplog):
+    """fix-B2 ⑨:取数回调抛异常 → 200、bundle 没有追加对象、一条
+    warning(端点侧兜底,导出不因关系查不出来而失败,宁少算)。"""
+    fake_src.fail_fetch = True
+    with caplog.at_level(logging.WARNING, logger="main"):
+        r = client.get("/api/stix", params={"q": HASH_RAW})
+    assert r.status_code == 200
+    assert not any(o["type"] == "intrusion-set"
+                   for o in r.json()["objects"])
+    assert any("append_related_objects failed" in rec.message
+               for rec in caplog.records)
