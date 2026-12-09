@@ -686,7 +686,7 @@ def test_append_fetches_relationship_endpoints_in_round2(tmp_path):
     from ipdb._stix_export import append_related_objects
     src = _FakeSrc(tmp_path)
     evidence = dict(EVIDENCE)
-    evidence.pop("indicator_stix_id", None)
+    evidence["extra"].pop("indicator_stix_id", None)   # 发布者 indicator 只被关系 source_ref 引到
     bundle = _hand_bundle()
     append_related_objects(bundle, "hash", HASH_KEY,
                            _hand_result([dict(evidence, source="ransomware_live")]),
