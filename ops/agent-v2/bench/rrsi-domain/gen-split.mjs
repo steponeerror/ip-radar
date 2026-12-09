@@ -17,7 +17,7 @@
 // 确定性:同种子同输入 → 字节级同输出(无时间戳/无随机路径序);tests 双跑比对钉住。
 // 用法(只在 ip-radar 仓内跑——拷进 RRSI domains/ 后无 ../exam-rules.json 邻接,缺省路径断):
 //   node gen-split.mjs --roster-file <dump> [--exam-rules PATH] [--out PATH]
-//                      [--evolve 49] [--heldout 15] [--seed 20261108](缺省=现冻结件 meta,#437;2026-11-29 #642 加源重冻 48→49;2026-11-30 #685 加源重冻 49→50;2026-12-02 撤源 data_shield/ziyadnz 重冻 50→48;2026-12-07 #949 接入重冻 48→49)
+//                      [--evolve 49] [--heldout 16] [--seed 20261108](缺省=现冻结件 meta,#437;2026-11-29 #642 加源重冻 48→49;2026-11-30 #685 加源重冻 49→50;2026-12-02 撤源 data_shield/ziyadnz 重冻 50→48;2026-12-07 #949 接入重冻 48→49;2026-12-09 #1017 接入重冻 heldout 15→16)
 import fs from "node:fs";
 import path from "node:path";
 import { parseRoster } from "../roster.mjs";
@@ -28,7 +28,7 @@ const DEFAULT_SEED = 20261108;
 function parseArgs(argv) {
   // 缺省席位数 = 现冻结件 meta 的 evolve/heldout(#437:#414 再冻结值;重冻后须同步此处,
   // tests/rrsi-split.test.mjs「gen-split.mjs 缺省入参 = 冻结件 meta」钉,不同步=红)
-  const out = { rosterFile: null, examRules: null, out: null, evolve: 49, heldout: 15, seed: DEFAULT_SEED };
+  const out = { rosterFile: null, examRules: null, out: null, evolve: 49, heldout: 16, seed: DEFAULT_SEED };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     const next = () => argv[++i];
@@ -42,7 +42,7 @@ function parseArgs(argv) {
     else { console.error(`未知参数:${a}`); process.exit(2); }
   }
   if (out.help || !out.rosterFile) {
-    console.error("用法:node gen-split.mjs --roster-file <dump> [--exam-rules PATH] [--out PATH] [--evolve 49] [--heldout 15] [--seed 20261108]");
+    console.error("用法:node gen-split.mjs --roster-file <dump> [--exam-rules PATH] [--out PATH] [--evolve 49] [--heldout 16] [--seed 20261108]");
     process.exit(out.help ? 0 : 2);
   }
   return out;

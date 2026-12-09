@@ -138,7 +138,7 @@ try {
 }
 
 test("critic 针形(#325 F1):环视形+RAW 原文形;考题名假 diff 命中;共享基建 host 豁免", { skip: criticProbe ? false : `python3 面不可用(${criticProbeErr?.message})` }, () => {
-  assert.equal(criticProbe.total, 64, "每考题一行一针(64 行;2026-12-07 #949 接入重冻 +1;2026-12-02 撤源 data_shield/ziyadnz 重冻;2026-11-30 #685 maltrail_mass_scanner 接入重冻;2026-11-29 #642 voipbl 接入重冻;2026-11-22 #414 再冻结)");
+  assert.equal(criticProbe.total, 65, "每考题一行一针(65 行;2026-12-09 #1017 接入重冻 +1;2026-12-07 #949 接入重冻 +1;2026-12-02 撤源 data_shield/ziyadnz 重冻;2026-11-30 #685 maltrail_mass_scanner 接入重冻;2026-11-29 #642 voipbl 接入重冻;2026-11-22 #414 再冻结)");
   assert.deepEqual(criticProbe.anchored, [], "全等形 ^(?:…)$ 一头一尾卡死,对原始 diff re.search 永不命中——禁止复活(#325 F1)");
   for (const [name, k] of Object.entries(criticProbe.known)) {
     assert.ok(k.present, `缺针:${name}`);
