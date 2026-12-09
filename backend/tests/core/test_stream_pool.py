@@ -1,6 +1,8 @@
 """Stream batch endpoints fan out across the pool while keeping per-chunk
 progress NDJSON events."""
+import asyncio
 import json
+from concurrent.futures import Future
 from concurrent.futures.process import BrokenProcessPool
 
 import pytest
@@ -45,6 +47,191 @@ def _drain_stream(client, ips):
     assert r.status_code == 200
     events = [json.loads(line) for line in r.text.splitlines() if line]
     return events
+
+
+def _drain_lookup(agen):
+    """直接消费 _stream_lookup 生成器(修批 P2-1 出错收尾用例;直接调
+    不计私名 patch 基线)。事件是 orjson 字节行,现解成 dict。"""
+    async def _run():
+        return [json.loads(e) async for e in agen]
+    return asyncio.run(_run())
+
+
+def _mixed_pool_lines():
+    """修批 P1-1 池化混合批:249 IP + 键行 + 1 IP = 251 项 >
+    INLINE_THRESHOLD(200)→ 池化路径;键行占 249 号,末尾 IP 占 250 号。"""
+    return (["203.0.113.%d" % i for i in range(249)]
+            + ["evil.example", "9.9.9.9"])
+
+
+def test_stream_pool_submit_fallback_with_key_rows_idx_complete(monkeypatch):
+    """修批 P1-1:提交期回退 + 键行——回退补发的 IP 行用各自输入行号,
+    251 个 row 事件的 idx 恰为 0..250 不重不漏(键行占 249)。"""
+    from ipdb import _registry
+    _registry.load_db()
+    import ipdb._batch_pool as bp
+
+    class _Boom:
+        def submit(self, fn, *a, **kw):
+            raise BrokenProcessPool("simulated submit break")
+
+    monkeypatch.setattr(bp, "get_pool", lambda: _Boom())
+    with TestClient(main.app, headers=SAME_ORIGIN) as client:
+        events = _drain_stream(client, _mixed_pool_lines())
+    rows = [e for e in events if e["type"] == "row"]
+    idxs = [r["idx"] for r in rows]
+    assert len(rows) == 251
+    assert sorted(idxs) == list(range(251))
+    assert events[-1]["type"] == "done"
+
+
+def test_stream_pool_wait_fallback_with_key_rows_idx_complete(monkeypatch):
+    """修批 P1-1:等待期回退 + 键行——un_emitted 补发块带各自行号,
+    251 个 row 事件的 idx 恰为 0..250 不重不漏。"""
+    import time
+    import threading
+    from ipdb import _registry
+    _registry.load_db()
+    import ipdb._batch_pool as bp
+
+    class _BreakAfterFirstChunk:
+        def __init__(self):
+            self.count = 0
+        def submit(self, fn, *a, **kw):
+            self.count += 1
+            if self.count == 1:
+                fut = Future(); fut.set_result(fn(*a, **kw)); return fut
+            fut = Future()
+            def _break_after_delay():
+                time.sleep(0.05)
+                fut.set_exception(BrokenProcessPool("simulated worker death"))
+            threading.Thread(target=_break_after_delay, daemon=True).start()
+            return fut
+
+    monkeypatch.setattr(bp, "get_pool", lambda: _BreakAfterFirstChunk())
+    with TestClient(main.app, headers=SAME_ORIGIN) as client:
+        events = _drain_stream(client, _mixed_pool_lines())
+    rows = [e for e in events if e["type"] == "row"]
+    idxs = [r["idx"] for r in rows]
+    assert len(rows) == 251
+    assert sorted(idxs) == list(range(251))
+    assert events[-1]["type"] == "done"
+
+
+# ── 修批 P2-1:四个出错收尾的 done 都带 recognized(直接调
+# _stream_lookup,假展开/假池,不碰私名)─────────────────
+
+class _ErrorDoneExpansion:
+    """假展开:只带 _stream_lookup 读的属性面。iter_script 是每次
+    __iter__() 依次取用的行为(真 LazyExpansion 每次 iter 新建生成器);
+    抛错行为 = 抛出该异常类,普通值 = 当作可迭代返回。"""
+    total = 0
+    invalid = 0
+    ipv6 = 0
+    recognized = 1
+
+    def __init__(self, total, iter_script):
+        self.total = total
+        self._script = list(iter_script)
+        self._calls = 0
+
+    def __iter__(self):
+        behavior = self._script[min(self._calls, len(self._script) - 1)]
+        self._calls += 1
+        if isinstance(behavior, type) and issubclass(behavior, BaseException):
+            # 异常从首次 next() 抛(照真展开:__iter__ 只建生成器不抛),
+            # 否则逃出 _stream_lookup 提交段的 try。
+            def _gen():
+                raise behavior("fake expansion blew up")
+                yield  # 不可达,使 _gen 为生成器函数
+            return _gen()
+        return iter(behavior)
+
+
+def test_inline_error_done_carries_recognized():
+    """inline 出错收尾(_stream.py inline except):done 带 recognized。"""
+    import ipdb._stream as stream_mod
+    exp = _ErrorDoneExpansion(2, [RuntimeError])   # total ≤ 200 → inline
+    events = _drain_lookup(stream_mod._stream_lookup(exp, None))
+    done = events[-1]
+    assert done["type"] == "done"
+    assert done["recognized"] == 1
+    assert done["error"] == "fake expansion blew up"
+    assert done["code"] == "internal"
+
+
+def test_submit_fallback_error_done_carries_recognized(monkeypatch):
+    """提交期回退再炸(_stream.py submit-fallback except):done 带
+    recognized。第一次 iter 抛 BPP(进提交期回退),回退里第二次 iter
+    抛 RuntimeError → 出错收尾。"""
+    import ipdb._batch_pool as bp
+    import ipdb._stream as stream_mod
+
+    class _Boom:
+        def submit(self, fn, *a, **kw):
+            raise BrokenProcessPool("simulated submit break")
+
+    monkeypatch.setattr(bp, "get_pool", lambda: _Boom())
+    exp = _ErrorDoneExpansion(250, [BrokenProcessPool, RuntimeError])
+    events = _drain_lookup(stream_mod._stream_lookup(exp, None))
+    done = events[-1]
+    assert done["type"] == "done"
+    assert done["recognized"] == 1
+    assert done["error"] == "fake expansion blew up"
+    assert done["code"] == "internal"
+
+
+def test_wait_fallback_error_done_carries_recognized(monkeypatch):
+    """等待期回退再炸(_stream.py wait-fallback except):done 带
+    recognized。池 future 全抛 BPP → 回退内联重查;回退重查的行里
+    混入 __hash__ 即炸的毒 IP(真 _work_chunk 去重时触发),不再 patch
+    私名。"""
+    import ipdb._batch_pool as bp
+    import ipdb._stream as stream_mod
+
+    class _PoisonIP(str):
+        def __hash__(self):
+            raise RuntimeError("fallback blew up")
+
+    class _BreakPool:
+        def submit(self, fn, *a, **kw):
+            fut = Future()
+            fut.set_exception(BrokenProcessPool("simulated worker death"))
+            return fut
+
+    monkeypatch.setattr(bp, "get_pool", lambda: _BreakPool())
+    first = ([(i, "203.0.113.%d" % (i % 256)) for i in range(249)]
+             + [(249, _PoisonIP("10.9.9.9"))])
+    exp = _ErrorDoneExpansion(250, [first])
+    events = _drain_lookup(stream_mod._stream_lookup(exp, None))
+    done = events[-1]
+    assert done["type"] == "done"
+    assert done["recognized"] == 1
+    assert done["error"] == "fallback blew up"
+    assert done["code"] == "internal"
+
+
+def test_wait_non_bpp_error_done_carries_recognized(monkeypatch):
+    """等待循环非 BPP 异常收尾(_stream.py wait except Exception):
+    done 带 recognized。"""
+    import ipdb._batch_pool as bp
+    import ipdb._stream as stream_mod
+
+    class _BoomRuntime:
+        def submit(self, fn, *a, **kw):
+            fut = Future()
+            fut.set_exception(RuntimeError("simulated worker crash"))
+            return fut
+
+    monkeypatch.setattr(bp, "get_pool", lambda: _BoomRuntime())
+    first = [(i, "203.0.113.%d" % (i % 256)) for i in range(250)]
+    exp = _ErrorDoneExpansion(250, [first])
+    events = _drain_lookup(stream_mod._stream_lookup(exp, None))
+    done = events[-1]
+    assert done["type"] == "done"
+    assert done["recognized"] == 1
+    assert done["error"] == "simulated worker crash"
+    assert done["code"] == "internal"
 
 
 def test_stream_done_error_carries_code(monkeypatch):

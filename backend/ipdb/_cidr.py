@@ -11,24 +11,31 @@ network and broadcast addresses), NOT ``.hosts()`` which silently drops them.
 import ipaddress
 from typing import Iterator
 
+from ipdb import _keys   # B3(#983):非 IP 行识别(纯库,无环)
+
 
 class LazyExpansion:
     """Lazy view over expanded IP inputs.
 
     Attributes:
-        total: total address count (sum of CIDR num_addresses + bare IPs).
-        invalid: count of malformed lines (neither valid IPv4 nor IPv6).
+        total: total address count (sum of CIDR num_addresses + bare IPs
+            + recognized non-IP key lines, #678 B3).
+        invalid: count of lines that are neither valid IPv4/IPv6/CIDR nor
+            a recognized key (domain / URL / hash).
         ipv6: 恒 0；保留为 SSE done 事件 `ipv6_unsupported` 字段的兼容来源
             （Q4，spec 2026-08-23 §4.1）——v6 行现已进展开计划。
+        recognized: 非 IP 键行数（域名 / URL / 哈希，#678 B3 契约 §2 done
+            事件的 `recognized` 键来源）。
     """
 
-    __slots__ = ("total", "invalid", "ipv6", "_plan")
+    __slots__ = ("total", "invalid", "ipv6", "recognized", "_plan")
 
     def __init__(self, lines):
         self.total = 0
         self.invalid = 0
         self.ipv6 = 0
-        self._plan = []  # list of ("ip", str) | ("cidr", IPv4Network | IPv6Network)
+        self.recognized = 0
+        self._plan = []  # list of ("ip", str) | ("cidr", net) | ("key", _keys.Key)
         for raw in lines:
             line = raw.strip()
             if not line:
@@ -45,7 +52,7 @@ class LazyExpansion:
                         self._plan.append(("ip", str(addr)))
                 except (ipaddress.AddressValueError,
                         ipaddress.NetmaskValueError, ValueError):
-                    self.invalid += 1
+                    self._recognize_or_invalid(line)
                 continue
             try:
                 if "/" in line:
@@ -58,7 +65,19 @@ class LazyExpansion:
                     self._plan.append(("ip", str(addr)))
             except (ipaddress.AddressValueError,
                     ipaddress.NetmaskValueError, ValueError):
-                self.invalid += 1
+                self._recognize_or_invalid(line)
+
+    def _recognize_or_invalid(self, line: str) -> None:
+        """IP 解析失败的行先试键识别（#678 设计稿 A.2），认不出才进
+        invalid_lines（契约 §2：认不出的行不占序号）。能被 ipaddress
+        解析的行走不到这里——IP 路径字节不变。"""
+        key = _keys.recognize(line)  # line 已 strip（__init__ 入口）
+        if key is not None:
+            self.recognized += 1
+            self.total += 1
+            self._plan.append(("key", key))
+        else:
+            self.invalid += 1
 
     def __iter__(self) -> Iterator[tuple[int, str]]:
         idx = 0
@@ -66,10 +85,26 @@ class LazyExpansion:
             if kind == "ip":
                 yield idx, val
                 idx += 1
+            elif kind == "key":
+                idx += 1  # 键行占一个输入序号但不产出——IP 行 idx 仍是输入行号
             else:  # cidr — iterate ALL addresses incl network + broadcast
                 for ip in val:
                     yield idx, str(ip)
                     idx += 1
+
+    def iter_keys(self) -> Iterator[tuple[int, "_keys.Key"]]:
+        """非 IP 键行的 (输入序号, 键)。序号口径与 __iter__ 一致(CIDR 按
+        地址数展开占号)。键查找只在主进程做(进程池里的进程没有键库,
+        #983 任务书)。"""
+        idx = 0
+        for kind, val in self._plan:
+            if kind == "key":
+                yield idx, val
+                idx += 1
+            elif kind == "ip":
+                idx += 1
+            else:  # cidr
+                idx += val.num_addresses
 
 
 def expand_inputs(lines: list[str]) -> LazyExpansion:
