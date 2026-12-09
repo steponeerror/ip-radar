@@ -118,6 +118,6 @@ describe("lookup.error.invalid_key locale 句子(#678 F1b)", () => {
     expect(readLocale("en.json")["lookup.error.invalid_key"])
       .toBe("Unrecognized key: not an IP address, domain, URL or file hash");
     expect(readLocale("zh-CN.json")["lookup.error.invalid_key"])
-      .toBe("认不出这个键：不是 IP、域名、URL 或文件哈希");
+      .toBe("认不出这个查询对象：它不是 IP、域名、URL 或文件哈希");
   });
 });
