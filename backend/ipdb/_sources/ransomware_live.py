@@ -641,12 +641,16 @@ class RansomwareLiveSource(Source):
 
     @staticmethod
     def _object_view(obj: dict) -> dict:
-        """STIX 对象 → related 项的 object 形状(七个键恒在;描述等缺位
-        用 null,external_references 原样带,没有就 [])。"""
+        """STIX 对象 → related 项的 object 形状(八个键恒在;描述等缺位
+        用 null,external_references 原样带,没有就 [])。name 恒为字符串:
+        没有 name(或不是字符串)时回退成 STIX id,不编造名字(fix-B1
+        ⑩:查询接口的响应模型把 name 定成必填字符串,真数据有放行对象
+        缺 name 时不能回 null,否则单键查询回 500)。"""
+        name = obj.get("name")
         return {
             "stix_type": obj.get("type"),
             "stix_id": obj.get("id"),
-            "name": obj.get("name"),
+            "name": name if isinstance(name, str) else obj.get("id"),
             "description": obj.get("description"),
             "first_seen": obj.get("first_seen"),
             "aliases": list(obj.get("aliases") or []),
@@ -662,7 +666,7 @@ class RansomwareLiveSource(Source):
         {"source": "ransomware_live", "relationship_type":
          "indicates"|"uses"|"derived-from", "direction": "out"|"in",
          "relationship_id": <发布者 relationship 对象 id,恒有>,
-         "object": {七键恒在的 STIX 对象视图}}。
+         "object": {八键恒在的 STIX 对象视图}}。
         顺序:先各团伙的 indicates(direction="out",按 details 首现顺序
         去重;键 → 团伙的关系词用发布者自己的 indicates,不另造词),
         再逐团伙 uses(out,原始文件顺序,团伙内去重),最后逐团伙
