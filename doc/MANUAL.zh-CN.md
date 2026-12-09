@@ -272,7 +272,7 @@ python -m ipdb._eval --help           # 全部旗标(temporal、demand、readout
 |---|---|---|
 | `GET /api/lookup/{ip}` | 单查——完整融合结果 | key |
 | `GET /api/lookup/{ip}/stix` | 同上,STIX 2.1 bundle | key |
-| `GET /api/lookup?q=<查询对象>` | 单查一个查询对象——域名 / URL / 文件哈希;IP 也可以。返回 `key` / `result` / `related` / `resolver` | key |
+| `GET /api/lookup?q=<查询对象>` | 单查——域名 / URL / 文件哈希;IP 也可以。返回 `key` / `result` / `related` / `resolver` | key |
 | `GET /api/stix?q=` | 任意查询对象(IP / 域名 / URL / 哈希)的 STIX 2.1 bundle(对象种类见[导出](#4-导出)) | key |
 | `POST /api/query/stream` | 批量查询,NDJSON 流 | key |
 | `POST /api/upload/stream` | 文件上传批量查询,NDJSON 流 | key |
@@ -318,7 +318,7 @@ curl -s -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
 #   {"type":"done","invalid_lines":0,"ipv6_unsupported":0}
 ```
 
-批量里混着域名 / URL / 文件哈希时,`done` 事件多一个 `recognized`(认出的这类行数);这些行的 `result` 换成查询对象的形状:
+批量里混着域名 / URL / 文件哈希时,`done` 事件多一个 `recognized`(认出的这类行的数目);这些行的 `result` 换成查询对象的形状:
 
 ```bash
 curl -s -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
@@ -330,7 +330,7 @@ curl -s -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
 #   {"type":"done","invalid_lines":0,"ipv6_unsupported":0,"recognized":1}
 ```
 
-单个查询对象的查询与它的 STIX:
+单查一个查询对象,以及它的 STIX:
 
 ```bash
 curl -s -H "Authorization: Bearer $KEY" "http://127.0.0.1:8000/api/lookup?q=a.b.example.com"

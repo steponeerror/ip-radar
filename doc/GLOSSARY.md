@@ -77,15 +77,15 @@
 
 改名对照补充(#1013,2026-12-09 所有者裁拷问第四、五轮 Q19/Q20/Q21 甲):上表末八行是 #678 切法一(2026-12-08)引入的造词,范围 = 词表、中文手册、中文更新日志、界面中文文案;代码标识符(`key`/`key_type`)、locale 键名、英文面、文档仓历史材料不动。
 
-代码标识符/CLI 参数/文件名/UI 文案本轮不动(英文面,另行开票);CHANGELOG/notes/ADR 为历史记录不改。ops/agent(STANDARD/DESIGN/prompts 等)与 docs/CODEMAP.md 的中文面旧词同属延后批(与代码面同票处理)。
+2026-10-31 批:代码标识符/CLI 参数/文件名/UI 文案本轮不动(英文面,另行开票);CHANGELOG/notes/ADR 为历史记录不改。ops/agent(STANDARD/DESIGN/prompts 等)与 docs/CODEMAP.md 的中文面旧词同属延后批(与代码面同票处理)。
 
 ## 查询(#1013,2026-12-09)
 
 - **查询对象**:一次查询要认的东西——IP、域名、URL、文件哈希都算;批量里每行先按 IP 认,认不出再按域名 / URL / 文件哈希认。出处:backend/ipdb/_keys.py(recognize)
-- **标准写法**:一个查询对象归一后的写法——域名小写去尾点(非 ASCII 标签转 xn--)、URL 只收 http/https 并去掉缺省端口与用户名密码、文件哈希按算法前缀或长度定算法并小写;证据索引与查询都用这份形态。出处:backend/ipdb/_keys.py(normalize_domain / normalize_url / normalize_hash)
+- **标准写法**:一个查询对象整理成统一写法后的样子——域名小写去尾点(非 ASCII 标签转 xn--)、URL 只收 http/https 并去掉缺省端口与用户名密码、文件哈希去掉算法前缀、按长度定算法(带前缀时前缀要与长度对得上,对不上不收),写成「算法:小写十六进制」;证据索引与查询都用这份形态。出处:backend/ipdb/_keys.py(normalize_domain / normalize_url / normalize_hash)
 - **证据索引**:每个源一个小库,存「域名 / URL / 文件哈希 → 证据行」;源声明 `has_keys` 后在重建时顺带写入,查询靠它给非 IP 的输入找证据。出处:backend/ipdb/_strkeys.py
-- **主域名**:一个子域名所归属的、能拿去注册的那一级域名(`a.b.example.com` 的主域名是 `example.com`),按公共后缀列表划界;正式译名见上方「改名对照」该行的括注。出处:backend/ipdb/_psl.py(registrable_domain)
-- **公共后缀列表**:Public Suffix List——Mozilla 维护的公共后缀清单(`com.cn`、`co.uk` 这类谁都能注册的后缀),判主域名时用它划界;随仓快照落盘。出处:backend/ipdb/_data/public_suffix_list.dat、backend/ipdb/_psl.py(registrable_domain)
+- **主域名**:一个子域名所归属的、个人或单位可以自己注册的那一级域名(`a.b.example.com` 的主域名是 `example.com`),按公共后缀列表划界;正式译名见上方「改名对照」该行的括注。出处:backend/ipdb/_psl.py(registrable_domain)
+- **公共后缀列表**:Public Suffix List——Mozilla 维护的公共后缀清单(`com.cn`、`co.uk` 这类——可以在它下面直接注册名字的后缀),判主域名时用它划界;随仓快照落盘。出处:backend/ipdb/_data/public_suffix_list.dat、backend/ipdb/_psl.py(registrable_domain)
 - **关联项**:结果里与查询对象相关、可点过去接着查的条目;切法一只有一种——子域名指向它的主域名。出处:frontend/src/api.ts(RelationRef)
 
 ## 存储
