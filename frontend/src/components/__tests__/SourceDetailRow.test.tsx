@@ -335,4 +335,82 @@ describe("SourceDetailRow", () => {
     expect(translate("zh-CN", "sourceDetail.honeypotStages")).toBe("阶段");
     expect(translate("zh-CN", "sourceDetail.honeypotPaths")).toBe("路径");
   });
+
+  // ── #1017 Ransomware.live:证据行的团伙归属与署名(B3 §4.4)──
+  // extra 字段契约 = design.md §3.3(IP 行 extra.group_*;键行同源点名);
+  // 点名只对 ransomware_live 成立,先例 = HONYPORT(同文件 :29)。
+  const rwDetail = (over: Partial<ClassificationDetail> = {}): ClassificationDetail => ({
+    source: "ransomware_live",
+    verdict: "malicious",
+    reliability: 0.7,
+    extra: { group_name: "akira", group_url: "https://www.ransomware.live/group/akira" },
+    ...over,
+  });
+
+  it("ransomware_live: group name links to group_url, attribution links to the site", () => {
+    renderWithI18n(<SourceDetailRow detail={rwDetail()} />);
+    const group = screen.getByRole("link", { name: "akira" }) as HTMLAnchorElement;
+    expect(group.href).toBe("https://www.ransomware.live/group/akira");
+    expect(group.target).toBe("_blank");
+    expect(document.body.textContent ?? "").toContain("Group:");
+    const attribution = screen.getByRole("link", { name: "Source: Ransomware.live" }) as HTMLAnchorElement;
+    expect(attribution.href).toBe("https://www.ransomware.live/");
+    expect(attribution.target).toBe("_blank");
+  });
+
+  it("ransomware_live: group aliases rendered light after the name", () => {
+    renderWithI18n(
+      <SourceDetailRow detail={rwDetail({ extra: { group_name: "akira", group_aliases: ["Pandora", "X"] } })} />,
+    );
+    expect(document.body.textContent ?? "").toContain("Aliases: Pandora, X");
+  });
+
+  it("ransomware_live: zh-CN verbatim copy (#1017)", () => {
+    expect(translate("zh-CN", "sourceDetail.ransomwareGroup")).toBe("团伙");
+    expect(translate("zh-CN", "result.relatedObjects.aliases")).toBe("别名");
+    expect(translate("zh-CN", "sourceDetail.sourceRansomwarelive")).toBe("Source: Ransomware.live");
+  });
+
+  it("ransomware_live without group_url: plain name, attribution link stays", () => {
+    renderWithI18n(<SourceDetailRow detail={rwDetail({ extra: { group_name: "akira" } })} />);
+    expect(screen.queryByRole("link", { name: "akira" })).toBeNull();
+    expect(screen.getByText("akira")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Source: Ransomware.live" })).toBeInTheDocument();
+  });
+
+  it("ransomware_live: taken-over group keys stay out of the extra fold (#1017)", () => {
+    renderWithI18n(
+      <SourceDetailRow
+        detail={rwDetail({
+          extra: {
+            port: 80,
+            source_url: "https://example.net/a",
+            group_name: "akira",
+            group_stix_id: "intrusion-set--x",
+          },
+        })}
+      />,
+    );
+    const toggle = screen.getByRole("button", { name: /extra 2 keys/i });   // group_* 不计入
+    fireEvent.click(toggle);
+    const text = document.body.textContent ?? "";
+    expect(text).toContain("port: ");
+    expect(text).toContain("source_url: ");
+    expect(text).not.toContain("group_stix_id");                            // 不双列(宁少算)
+    expect(screen.getByRole("link", { name: "https://example.net/a" })).toBeInTheDocument();
+  });
+
+  it("non-ransomware_live source with the same extra keys: no group line, fold lists them (#1017)", () => {
+    renderWithI18n(
+      <SourceDetailRow
+        detail={rwDetail({ source: "otx", extra: { group_name: "akira", group_stix_id: "intrusion-set--x" } })}
+      />,
+    );
+    expect(screen.queryByRole("link", { name: "akira" })).toBeNull();
+    expect(screen.queryByText("Source: Ransomware.live")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /extra 2 keys/i }));
+    const text = document.body.textContent ?? "";
+    expect(text).toContain("group_name: ");
+    expect(text).toContain("group_stix_id: ");
+  });
 });

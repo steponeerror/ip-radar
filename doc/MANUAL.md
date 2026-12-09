@@ -133,6 +133,8 @@ A few boundaries:
 - Sources differ in how URL evidence is filed: URLhaus files it under both the URL key and the host's domain; ThreatFox and tweetfeed file it under the URL key only.
 - The query API neither resolves nor leaves the network; in a batch, key rows arrive after the IP rows, so the tail is slower when there are many keys.
 
+**Related objects (ransomware group attribution)**: when Ransomware.live evidence is present, the details panel also shows a **Related objects** section: which ransomware group the key is attributed to (name links to the group's page on ransomware.live, with aliases, first-seen year and an ATT&CK group number when available), the attack techniques and tools that group uses (each linked to its ATT&CK page; more than 12 are behind a "show all" toggle), and rename/succession relations between groups. Ransomware.live evidence rows — including IP rows — carry a `Group: <name> · Source: Ransomware.live` attribution line. These relations are background context only: they never take part in verdicts or confidence. The per-row STIX export includes these objects together with the attribution.
+
 ### Per-type threat evidence
 
 Each classification type (IntelMQ vocabulary: `blacklist`, `c2-server`, `malware-distribution`, `malware`, `scanner`, `brute-force`, `phishing`, `infected-system`, `exploit`, `proxy`, `tor`, `vulnerable-system`, `misconfiguration`, `abuse-reports`, `spam`, `ddos`, `dns`, `ntp`, `other`) carries its own fused verdict plus the lossless per-source detail.

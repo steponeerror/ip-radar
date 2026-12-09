@@ -292,36 +292,16 @@ function lowestConfidence(r: RowResult): number {
   return confs.length ? Math.min(...confs) : 0;
 }
 
-// Q1-B 配套:顶层导航(window.open)不带 Origin/Referer,过不了同源判;
-// 同源 fetch → blob → 临时 object URL 触发下载(鉴权路径与页面一致)。
-// apiFetch 附带 demo 守卫要求的 x-ipradar-client(与其它查询同规)。
-// 端点无 Content-Disposition,文件名自定 stix-{ip}.json。
+// Q1-B 配套:同源 fetch → blob → 临时 object URL 触发下载(鉴权路径与页面
+// 一致;#678 F1a 起 IP 行也走这里:window.open 不带 Origin/Referer,过不了
+// 同源判)。apiFetch 附带 demo 守卫要求的 x-ipradar-client(与其它查询同规)。
 // #846 M1:失败不再 window.alert,由调用方在结果区上方亮提示条。
 // #852 评审修批 P2-2:不再吞状态码——布尔改回传 { ok, status },
-// catch 接住错误对象(网络层异常无状态码),401 由调用方走专属文案
-async function exportStix(ip: string): Promise<{ ok: true } | { ok: false; status?: number }> {
-  try {
-    const res = await apiFetch(`/api/lookup/${ip}/stix`);
-    if (!res.ok) return { ok: false, status: res.status };
-    const url = URL.createObjectURL(await res.blob());
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `stix-${ip}.json`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(url);
-    return { ok: true };
-  } catch (err) {
-    // P2-2:错误对象不再整体吞掉(不再 catch {});apiFetch 网络层异常无状态码
-    console.warn("STIX export failed", err);
-    return { ok: false };
-  }
-}
-
-// #678 F1b(契约 §4):非 IP 行的 STIX 导出走统一端点 GET /api/stix?q=<键>
-// (B4 实现的同一入口);文件名清洗见 stixKeyFilename(修批 P2-2)。
-// 失败路径与 IP 行共用同一个提示条(调用方 setStixFailed)。
+// catch 接住错误对象(网络层异常无状态码),401 由调用方走专属文案。
+// #1017 裁定 ③:统一端点 GET /api/stix?q=<键>——IP 行与非 IP 行都走这里
+// (IP 行导出的 bundle 也要带团伙对象和署名链接);老端点
+// /api/lookup/{ip}/stix 后端保留但界面不再调。filename 可覆写:IP 行维持
+// 旧口径 stix-<ip>.json;缺省用 stixKeyFilename(键清洗 + 尾哈希,见下)。
 // 修批 P2-2:文件名不用整键——URL 键最长 2048 字符,超 255 字节被浏览器截断,
 // `?` 在 Windows 下载时被改写。清洗:非 [A-Za-z0-9._-] 换 -、连续 - 合并、
 // 截前 64 字,再接规范键的 8 位十六进制散列——截断后的尾哈希保区分度,
@@ -343,14 +323,14 @@ function stixKeyFilename(key: string): string {
   }
   return `stix-${slug}-${hash.toString(16).padStart(8, "0")}`;
 }
-async function exportStixKey(key: string): Promise<{ ok: true } | { ok: false; status?: number }> {
+async function exportStixKey(key: string, filename?: string): Promise<{ ok: true } | { ok: false; status?: number }> {
   try {
     const res = await apiFetch(`/api/stix?q=${encodeURIComponent(key)}`);
     if (!res.ok) return { ok: false, status: res.status };
     const url = URL.createObjectURL(await res.blob());
     const a = document.createElement("a");
     a.href = url;
-    a.download = `${stixKeyFilename(key)}.json`;
+    a.download = filename ?? `${stixKeyFilename(key)}.json`;
     document.body.appendChild(a);
     a.click();
     a.remove();
@@ -801,12 +781,14 @@ export function ResultTable({ results, placeholderIps, streaming, onRelatedKeyQu
   // #846 M1:置于 memo 之后定义(闭包读 real;React Compiler 对先定义后
   // memo 的引用保不了 manual memoization,lint 既往同律)
   const dismissStixFailed = () => setStixFailed(null);
-  // #678 F1b:导出当前行的 STIX——非 IP 行走 GET /api/stix?q=<键>(契约 §4),
-  // IP 行继续调老端点;顶栏按钮导首行,详情面板按钮导所在行(同一下口)。
+  // #678 F1b:导出当前行的 STIX;#1017 裁定 ③:所有行都走统一端点
+  // GET /api/stix?q=<键>(IP 行导出的 bundle 也要带团伙对象和署名链接),
+  // 文件名 IP 行维持 stix-<ip>.json、非 IP 行用 stixKeyFilename;顶栏按钮导
+  // 首行,详情面板按钮导所在行(同一下口)。
   const exportRowStix = async (row: RowResult) => {
     const r = isObservableResult(row)
       ? await exportStixKey(row.key)
-      : await exportStix(row.ip);
+      : await exportStixKey(row.ip, `stix-${row.ip}.json`);
     setStixFailed(r.ok ? null : { status: r.status });
   };
   const handleExportStix = () => {
