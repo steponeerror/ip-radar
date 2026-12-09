@@ -57,6 +57,7 @@ OLD_CATEGORIES = {
     "maltrail_mass_scanner": "threat",   # 2026-11-30 maltrail mass_scanner 扫描商名单(#685)
     "vps_providers": "asset",   # 2026-12-04 自建 VPS 商家 ASN 表(#824,service=vps 只提示不评分)
     "vps_geofeeds": "asset",   # 2026-12-04 21 家商家官方自报 geofeed(#829+#830,service=vps 只提示不评分)
+    "ransomware_live": "threat",   # 2026-12-09 Ransomware.live TAXII 勒索团伙归属(#1017,自采策展非 derived)
 }
 OLD_RELIABILITY = {
     "ipinfo_lite": 0.95, "iptoasn": 0.90, "cn_isp": 0.85, "geolite_city": 0.85,
@@ -106,6 +107,7 @@ OLD_RELIABILITY = {
     "maltrail_mass_scanner": 0.60,   # 2026-11-30 第三方人工策展扫描商名单(sw_scanners 与 dshield 之间档,#685)
     "vps_providers": 0.80,   # 2026-12-04 自建表,数据来自公开注册库 RIPEstat holder(#824)
     "vps_geofeeds": 0.90,   # 2026-12-04 商家官方自发布,比云厂商 0.95 低一档(#829)
+    "ransomware_live": 0.70,   # 2026-12-09 人工策展团伙归属清单,无发布者置信度字段(#1017,dshield/dataplane/echelon 同档;接入关后校准)
 }
 OLD_AUTHORITATIVE = {
     "is_proxy": ["ip2proxy"], "is_tor": ["tor_exits"], "is_vpn": ["x4bnet_vpn"],
