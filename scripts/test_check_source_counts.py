@@ -138,8 +138,8 @@ def test_readme_en_total_flipped_red(tmp_path):
 def test_readme_en_keyed_and_keys_flipped_red(tmp_path):
     errs = _mutated_copy(
         tmp_path, "README.md",
-        r"the 7 keyed sources \(they share 5 keys",
-        "the 6 keyed sources (they share 4 keys")
+        r"the 8 keyed sources \(they share 6 keys",
+        "the 7 keyed sources (they share 5 keys")
     assert any("带钥源数" in e for e in errs), errs
     assert any("密钥变量数" in e for e in errs), errs
 
@@ -178,7 +178,7 @@ def test_manual_en_fraction_flipped_red(tmp_path):
 
 def test_manual_en_word_number_flipped_red(tmp_path):
     errs = _mutated_copy(tmp_path, "doc/MANUAL.md",
-                         r"The seven keyed sources", "The six keyed sources")
+                         r"The eight keyed sources", "The seven keyed sources")
     assert any("(数词)" in e for e in errs), errs
 
 
@@ -193,12 +193,12 @@ def test_manual_zh_counts_flipped_red(tmp_path):
 
 def test_manual_zh_word_number_flipped_red(tmp_path):
     errs = _mutated_copy(tmp_path, "doc/MANUAL.zh-CN.md",
-                         r"七个 key 源", "六个 key 源")
+                         r"八个 key 源", "七个 key 源")
     assert any("(数词)" in e for e in errs), errs
 
 
 def test_context_token_entry_flipped_red(tmp_path):
-    errs = _mutated_copy(tmp_path, "doc/CONTEXT.md", r"共 5 key 7 行", "共 4 key 5 行")
+    errs = _mutated_copy(tmp_path, "doc/CONTEXT.md", r"共 6 key 8 行", "共 5 key 7 行")
     assert any("密钥变量数/带钥源数" in e for e in errs), errs
 
 
@@ -567,10 +567,10 @@ def test_new_legs_zh_tail_var_red(tmp_path):
     """评审 P2-1 增补腿:zh 尾句 7 🔑、五个变量(数词)。同一批的 mermaid 7 keyed 腿
     2026-12-08(#972)随图换成静态 SVG,改指 assets/diagrams/,见
     test_readme_pipeline_svg_counts_flipped_red。"""
-    errs = _mutated_copy(tmp_path, "README.zh-CN.md", r"剩下 7 个 🔑 源",
-                         "剩下 6 个 🔑 源")
+    errs = _mutated_copy(tmp_path, "README.zh-CN.md", r"剩下 8 个 🔑 源",
+                         "剩下 7 个 🔑 源")
     assert any("尾句" in e for e in errs), errs
-    errs = _mutated_copy(tmp_path, "README.zh-CN.md", "五个变量", "四个变量")
+    errs = _mutated_copy(tmp_path, "README.zh-CN.md", "六个变量", "五个变量")
     assert any("密钥变量数(数词" in e for e in errs), errs
 
 
@@ -594,10 +594,10 @@ def test_readme_pipeline_svg_counts_flipped_red(tmp_path, rel, fmt):
 
 def test_new_legs_manual_key_envs_word_red(tmp_path):
     """评审 P2-1 增补腿:MANUAL 双语 five source keys / 五个源密钥(数词)。"""
-    errs = _mutated_copy(tmp_path, "doc/MANUAL.md", "the five source keys",
-                         "the six source keys")
+    errs = _mutated_copy(tmp_path, "doc/MANUAL.md", "the six source keys",
+                         "the five source keys")
     assert any("密钥变量数(数词" in e for e in errs), errs
-    errs = _mutated_copy(tmp_path, "doc/MANUAL.zh-CN.md", "五个源密钥", "六个源密钥")
+    errs = _mutated_copy(tmp_path, "doc/MANUAL.zh-CN.md", "六个源密钥", "五个源密钥")
     assert any("密钥变量数(数词" in e for e in errs), errs
 
 
