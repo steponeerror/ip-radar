@@ -217,12 +217,12 @@ function buildLoop(spec) {
 // 标签原样保留、--anchors 回归门、权重只走评审 PR = MANUAL「读懂结果」与第 6 章。
 const SPEC = {
   "pipeline.zh-CN.svg": {
-    title: "数据管线:从 73 个公开源到一句话结论",
+    title: "数据管线:从 74 个公开源到一句话结论",
     desc: "三行:采集(公开情报源、按节拍下载、逐源解析)→ 筛选与入库(载入期过滤、LMDB 存储、转载去重)→ 融合与结论(按时间衰减、log-odds 融合、一句话结论与置信度,交 FastAPI 和 React 界面)。",
     build: buildPipeline,
     rows: [
       { label: "采集", nodes: [
-        { n: 1, title: "公开情报源 · 73 个", detail: ["威胁信誉、地理 ASN、网络资产", "66 个免密钥，7 个要密钥"] },
+        { n: 1, title: "公开情报源 · 74 个", detail: ["威胁信誉、地理 ASN、网络资产", "66 个免密钥，8 个要密钥"] },
         { n: 2, title: "按节拍下载", detail: ["冷启动一次全量", "之后日更源每天 2 次、周更源每周 1 次，各源错峰"] },
         { n: 3, title: "逐源解析", detail: ["上游标签原样保留（证据不灭失）", "再译成统一受控词表，跨源可比"] },
       ] },
@@ -239,12 +239,12 @@ const SPEC = {
     ],
   },
   "pipeline.svg": {
-    title: "Data pipeline: from 73 public sources to one verdict",
+    title: "Data pipeline: from 74 public sources to one verdict",
     desc: "Three rows: ingest (public sources, scheduled downloads, per-source parsers) → filter and store (load-time filter, LMDB store, lineage dedup) → fuse and answer (time decay, log-odds fusion, verdict with confidence, served by FastAPI and the React UI).",
     build: buildPipeline,
     rows: [
       { label: "INGEST", nodes: [
-        { n: 1, title: "73 public sources", detail: ["threat reputation, geo & ASN, network assets", "66 keyless, 7 keyed"] },
+        { n: 1, title: "74 public sources", detail: ["threat reputation, geo & ASN, network assets", "66 keyless, 8 keyed"] },
         { n: 2, title: "Download on schedule", detail: ["cold start fetches everything once", "then daily feeds 2×/day, weekly 1×/week, staggered"] },
         { n: 3, title: "Per-source parsers", detail: ["upstream labels kept verbatim", "(evidence is never lost)", "mapped to a shared vocabulary"] },
       ] },

@@ -4,7 +4,7 @@
 
 ![IP Radar — self-hosted IP intelligence](assets/social-preview.png)
 
-**Pull 73 public sources into your own box — a full IP profile, not just a threat verdict.** Every lookup comes back with a plain-words verdict — evidence, confidence, geo · city · ASN, cloud/hosting, proxy · VPN · Tor, service identity, all at once. One command, self-hosted.
+**Pull 74 public sources into your own box — a full IP profile, not just a threat verdict.** Every lookup comes back with a plain-words verdict — evidence, confidence, geo · city · ASN, cloud/hosting, proxy · VPN · Tor, service identity, all at once. One command, self-hosted.
 
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](LICENSE)
 ![Docker](https://img.shields.io/badge/Docker-one%20container-2496ED?logo=docker&logoColor=white)
@@ -38,7 +38,7 @@
 - **Geo and ASN** — country, city, autonomous system (ASN), and the organization registered with the RIR; China's ISP classification (incl. HK/MO/TW) is recognized too.
 - **Proxy · VPN · Tor · cloud, spotted at a glance** — live-checked proxy lists, VPN ranges (incl. NordVPN & ProtonVPN), Tor exits, the big three CDNs' edges, and eight cloud publishers' hosting ranges, all labeled; known infra also shows its service identity (8.8.8.8 → DNS · Google Public DNS).
 - **IPv6 lookups too** — bare addresses and small CIDRs resolve directly; threat lists whose upstream has no v6 data say so honestly.
-- **One container, the whole stack** — all but the 7 keyed sources need zero keys and build themselves on first start; concurrency bends to host RAM, refreshes are staggered per source, and light/dark themes are one click apart.
+- **One container, the whole stack** — all but the 8 keyed sources need zero keys and build themselves on first start; concurrency bends to host RAM, refreshes are staggered per source, and light/dark themes are one click apart.
 
 ## Quick Start
 
@@ -50,9 +50,9 @@ cd ip-radar
 docker compose up -d --build
 ```
 
-Open http://127.0.0.1:8000. The container is reachable within seconds — a banner at the top tracks the keyless feeds' download/build progress live (all but the 7 keyed sources), and queries unlock automatically once the build settles. Subsequent starts load from the `ipradar-data` volume in seconds.
+Open http://127.0.0.1:8000. The container is reachable within seconds — a banner at the top tracks the keyless feeds' download/build progress live (all but the 8 keyed sources), and queries unlock automatically once the build settles. Subsequent starts load from the `ipradar-data` volume in seconds.
 
-**All but 7 feeds need zero API keys.** To light up the 7 keyed sources (they share 5 keys — OTX across two feeds, abuse.ch across two), drop the keys into `.env.local` (gitignored, overrides `.env`) — or paste them into the admin console's Sources-tab key fields (a key filled on the web page takes effect on the next refresh, no restart):
+**All but 8 feeds need zero API keys.** To light up the 8 keyed sources (they share 6 keys — OTX across two feeds, abuse.ch across two), drop the keys into `.env.local` (gitignored, overrides `.env`) — or paste them into the admin console's Sources-tab key fields (a key filled on the web page takes effect on the next refresh, no restart):
 
 ```bash
 cp .env .env.local   # then open .env.local in any editor, fill keys
@@ -67,6 +67,7 @@ docker compose up -d
 | otx_subscribed | `OTX_API_KEY` (shared with otx) | <https://otx.alienvault.com/settings> |
 | ip2proxy | `IP2PROXY_TOKEN` | <https://www.ip2location.com/> |
 | threatfox / urlhaus | `ABUSECH_AUTH_KEY` (shared by both) | <https://auth.abuse.ch/> — register an Auth-Key; the key sits inside the export URL path and is masked in logs |
+| ransomware_live | `RANSOMWARE_LIVE_API_KEY` | <https://www.ransomware.live/my/> — free key; the key travels in a request header, never in the URL |
 
 Slow npm/pip downloads (common on CN networks)? Pass mirror build-args:
 
@@ -117,7 +118,7 @@ For any instance exposed to the public internet, an opt-in guard middleware hide
 
 ## How the intelligence is kept running
 
-The data doesn't sit still after install. The project ships an automated loop that keeps its 73 sources alive — and slowly grows the list:
+The data doesn't sit still after install. The project ships an automated loop that keeps its 74 sources alive — and slowly grows the list:
 
 - **Sources refresh on their own schedule** — daily feeds 2×/day, weekly 1×/week, each at a fixed offset so nothing fights for resources.
 - **A health round checks every source** (every 8 hours on the demo site) — it probes each source; sources that keep failing land in the admin console's "pending" list with two choices for you (disable / keep watching), and lookups that disagree with known answers automatically open a ticket (a GitHub issue), plus an alert push if a notification URL is configured. What each round did and spent is reported on the admin console's "Ops" page.
@@ -141,7 +142,7 @@ The complete list, with acknowledgements, is in the manual's [appendix](doc/MANU
 
 In one line: public sources download automatically → per-source parsers classify and load them into LMDB → queries fuse many sources with weights → FastAPI + React UI.
 
-![Data pipeline in three rows — ingest: 73 public sources → download on schedule → per-source parsers; filter & store: load-time filter → LMDB store → lineage dedup; fuse & answer: time decay → log-odds fusion → verdict with confidence, served by FastAPI and the React UI](assets/diagrams/pipeline.svg)
+![Data pipeline in three rows — ingest: 74 public sources → download on schedule → per-source parsers; filter & store: load-time filter → LMDB store → lineage dedup; fuse & answer: time decay → log-odds fusion → verdict with confidence, served by FastAPI and the React UI](assets/diagrams/pipeline.svg)
 
 Stored, fused, and queried on your own machine — your lookups never leave it.
 
