@@ -224,10 +224,49 @@ def test_download_html_first_page_keeps_old_file(tmp_path, key_env,
                                                  monkeypatch):
     old = b'{"objects": [], "more": false}\n'
     _data_file(tmp_path).write_bytes(old)
-    _fake_urlopen(monkeypatch, lambda i: b"<html>403 Forbidden</html>")
+    calls = _fake_urlopen(monkeypatch, lambda i: b"<html>403 Forbidden</html>")
     with pytest.raises(RuntimeError):
         _src(tmp_path).download()
     assert _data_file(tmp_path).read_bytes() == old   # 旧文件字节不变
+    assert len(calls) == 1                   # 第一页失败不重试(fix-B1 5b)
+
+
+def test_download_custom_taxii_root_and_collection(tmp_path, key_env,
+                                                   monkeypatch):
+    # 两个入口环境变量都设上,首请求网址用自定义入口 + collection(fix-B1 5a)
+    monkeypatch.setenv("RANSOMWARE_LIVE_TAXII_ROOT",
+                       "https://mirror.example/taxii2/")
+    monkeypatch.setenv("RANSOMWARE_LIVE_TAXII_COLLECTION", "coll-42")
+    calls = _fake_urlopen(monkeypatch, lambda i: _page([]))
+    with pytest.raises(RuntimeError):
+        _src(tmp_path).download()
+    assert calls[0]["url"].startswith("https://mirror.example/taxii2/")
+    assert "/collections/coll-42/objects/" in calls[0]["url"]
+
+
+def test_download_empty_first_page_with_more_raises(tmp_path, key_env,
+                                                    monkeypatch):
+    # 首页 objects 空、more=true:首页守卫直接拦,不继续翻页(fix-B1 ②)
+    calls = _fake_urlopen(monkeypatch, lambda i: _page([], more=True,
+                                                        next_="x"))
+    with pytest.raises(RuntimeError, match="first page has no objects"):
+        _src(tmp_path).download()
+    assert len(calls) == 1
+    assert not _data_file(tmp_path).exists()
+
+
+def test_download_more_true_without_next_raises(tmp_path, key_env,
+                                                monkeypatch):
+    gid = "intrusion-set--c0000000-0000-4000-8000-000000000001"
+    iid = "indicator--b0000000-0000-4000-8000-000000000001"
+    objs = [indicator(iid, "[ipv4-addr:value = '1.2.3.4']"), group(gid),
+            relationship("relationship--d0000000-0000-4000-8000-000000000001",
+                         "indicates", iid, gid)]
+    calls = _fake_urlopen(monkeypatch, lambda i: _page(objs, more=True))
+    with pytest.raises(RuntimeError, match="no next cursor"):
+        _src(tmp_path).download()
+    assert len(calls) == 1
+    assert not _data_file(tmp_path).exists()
 
 
 def test_download_empty_first_page_raises(tmp_path, key_env, monkeypatch):
@@ -262,12 +301,20 @@ def test_download_no_indicates_relationship_raises(tmp_path, key_env,
 def test_download_page_cap(tmp_path, key_env, monkeypatch):
     obj = indicator("indicator--b0000000-0000-4000-8000-000000000001",
                     "[ipv4-addr:value = '1.2.3.4']")
-    calls = _fake_urlopen(monkeypatch,
-                          lambda i: _page([obj], more=True, next_="n"))
+    old = b'{"objects": [], "more": false}\n'
+    _data_file(tmp_path).write_bytes(old)
+
+    def responder(i):
+        if i > 20:
+            # 页数帽不生效时第 21 页打到这里(fix-B1 5f:变异几毫秒就红)
+            raise AssertionError("页数帽没生效")
+        return _page([obj], more=True, next_="n")
+
+    calls = _fake_urlopen(monkeypatch, responder)
     with pytest.raises(RuntimeError, match="page cap"):
         _src(tmp_path).download()
     assert len(calls) == 20                  # 取满 20 页后抛
-    assert not _data_file(tmp_path).exists()
+    assert _data_file(tmp_path).read_bytes() == old   # 新文件没写;帽触发旧文件字节不变(fix-B1 ⑧)
 
 
 def test_download_budget_exceeded_at_page2(tmp_path, key_env, monkeypatch):
@@ -320,6 +367,40 @@ def test_download_shrink_guard_allows_small_drop(tmp_path, key_env,
     _fake_urlopen(monkeypatch, lambda i: _page(objs))
     _src(tmp_path).download()                # 6 ≥ 10÷2 → 正常写盘
     assert len(_data_file(tmp_path).read_text().splitlines()) == 8
+
+
+def test_download_shrink_guard_allows_exactly_half(tmp_path, key_env,
+                                                   monkeypatch):
+    # 恰好一半(新 5、旧 10)→ 放行(fix-B1 ⑧:守卫是新 < 旧÷2)
+    _shrink_old_file(tmp_path, 10)
+    objs = [indicator(f"indicator--b0000000-0000-4000-8000-{i:012d}",
+                      f"[ipv4-addr:value = '10.1.0.{i}']")
+            for i in range(5)]
+    objs += [group("intrusion-set--c0000000-0000-4000-8000-000000000001"),
+             relationship("relationship--d0000000-0000-4000-8000-000000000001",
+                          "indicates", objs[0]["id"],
+                          "intrusion-set--c0000000-0000-4000-8000-000000000001")]
+    _fake_urlopen(monkeypatch, lambda i: _page(objs))
+    _src(tmp_path).download()
+    assert len(_data_file(tmp_path).read_text().splitlines()) == 7
+
+
+def test_count_old_indicators_ignores_non_object_line(tmp_path, key_env,
+                                                      monkeypatch):
+    # 旧文件里一行合法 JSON 但不是对象:数旧指标不抛也不计(fix-B1 ⑦)
+    _shrink_old_file(tmp_path, 10)
+    with open(_data_file(tmp_path), "a", encoding="utf-8") as f:
+        f.write("123\n")
+    objs = [indicator(f"indicator--b0000000-0000-4000-8000-{i:012d}",
+                      f"[ipv4-addr:value = '10.1.0.{i}']")
+            for i in range(4)]
+    objs += [group("intrusion-set--c0000000-0000-4000-8000-000000000001"),
+             relationship("relationship--d0000000-0000-4000-8000-000000000001",
+                          "indicates", objs[0]["id"],
+                          "intrusion-set--c0000000-0000-4000-8000-000000000001")]
+    _fake_urlopen(monkeypatch, lambda i: _page(objs))
+    with pytest.raises(RuntimeError, match=r"10.*4"):
+        _src(tmp_path).download()            # 4 < 10÷2 → 守卫拦,读数没被坏行抬高
 
 
 def test_download_page2_retried_once(tmp_path, key_env, monkeypatch):
@@ -605,14 +686,16 @@ def _e2e_file(tmp_path):
     ind_hash = mk(3, f"[file:hashes.'SHA-256' = '{SHA256}']")
     ind_dom = mk(4, "[domain-name:value = 'evil.example.com']")
     ind_unknown = mk(5, "[user-account:account_type = 'tox']")
+    ind_slash24 = mk(6, "[ipv4-addr:value = '5.252.191.0/24']")
     rels = [relationship(
         f"relationship--d0000000-0000-4000-8000-{n:012d}", "indicates",
         o["id"], gid) for n, o in enumerate(
-        [ind_ip, ind_port, ind_hash, ind_dom, ind_unknown], start=1)]
+        [ind_ip, ind_port, ind_hash, ind_dom, ind_unknown, ind_slash24],
+        start=1)]
     _write_jsonl(_data_file(tmp_path),
                  list(MARKINGS) + [identity(), group(gid),
                                    ind_ip, ind_port, ind_hash, ind_dom,
-                                   ind_unknown] + rels)
+                                   ind_unknown, ind_slash24] + rels)
 
 
 def test_rebuild_end_to_end(tmp_path):
@@ -620,10 +703,11 @@ def test_rebuild_end_to_end(tmp_path):
     from ipdb._strkeys import rebuild_with_keys
     src = _src(tmp_path)
     ip_rows = rebuild_with_keys(src)
-    assert ip_rows == 2                      # 纯地址形 + 带端口形
+    assert ip_rows == 3                      # 纯地址形 + 带端口形 + /24 网段
     assert len(src.query("1.2.3.4")) == 1
     rows = src.query("5.6.7.8")
     assert len(rows) == 1 and rows[0]["extra"]["port"] == 443
+    assert len(src.query("5.252.191.7")) == 1   # /24 从 harvest 一路进 IP 库(fix-B1 5e)
     assert len(src.query_key(f"sha256:{SHA256}")) == 1
     assert len(src.query_key("evil.example.com")) == 1
     assert src.query_key("not-a-key.example") == []
@@ -645,6 +729,41 @@ def test_harvest_keys_bad_line_counted_not_raised(tmp_path, caplog):
         assert list(src.harvest_keys()) == []
     log = " ".join(r.getMessage() for r in caplog.records)
     assert "skipped=1" in log
+
+
+def test_harvest_bad_json_lines_counted_in_log(tmp_path, caplog):
+    # 坏行计数(fix-B1 ④/⑦):一行解析失败 + 一行非对象,合计 2,
+    # 汇总日志 bad_json_lines=2 可见,其余行照常返回
+    import logging
+    gid = "intrusion-set--c0000000-0000-4000-8000-000000000001"
+    iid = "indicator--b0000000-0000-4000-8000-000000000001"
+    ind = indicator(iid, f"[file:hashes.'MD5' = '{MD5}']")
+    rel = relationship("relationship--d0000000-0000-4000-8000-000000000001",
+                       "indicates", iid, gid)
+    path = _data_file(tmp_path)
+    _write_jsonl(path, list(MARKINGS) + [group(gid), ind, rel])
+    with open(path, "a", encoding="utf-8") as f:
+        f.write("这不是 JSON\n123\n")
+    src = _src(tmp_path)
+    with caplog.at_level(logging.INFO, logger=SRC_MOD):
+        rows = list(src.harvest_keys())
+    assert [k for k, _ in rows] == [f"md5:{MD5}"]   # 其余行照常
+    log = " ".join(r.getMessage() for r in caplog.records)
+    assert "bad_json_lines=2" in log
+
+
+def test_marking_definition_non_object_definition_dropped(tmp_path):
+    # definition 不是对象的 marking-definition:按「没有 tlp」处理,
+    # 这个标记不放行,建索引不抛(fix-B1 ⑦,宁少算)
+    bad_mark = {"type": "marking-definition", "spec_version": "2.1",
+                "id": MARK_IDS["unknown"],
+                "created": "2020-01-01T00:00:00.000Z",
+                "definition_type": "tlp", "definition": "TLP:AMBER"}
+    ind = indicator("indicator--b0000000-0000-4000-8000-000000000001",
+                    "[ipv4-addr:value = '1.2.3.4']",
+                    object_marking_refs=[MARK_IDS["unknown"]])
+    _write_jsonl(_data_file(tmp_path), [bad_mark, ind])
+    assert list(_src(tmp_path).harvest()) == []
 
 
 # ── 关系查询(B2 契约)────────────────────────────────────────────
@@ -751,6 +870,76 @@ def test_related_objects_edge_cases(tmp_path):
                               "group_stix_id": "intrusion-set--f0000000-0000"
                                                "-4000-8000-000000000009"}}
     assert src.related_objects([ghost]) == []
+
+
+def test_related_objects_group_without_indicates_skipped(tmp_path):
+    # 团伙在索引里、也有 uses,但没有任何 indicates 关系指它(fix-B1 ①
+    # P2-1:文件换版窗口):relationship_id 拿不到 → 整组跳过,输出空列表
+    gid = "intrusion-set--c0000000-0000-4000-8000-000000000001"
+    t1 = "attack-pattern--e0000000-0000-4000-8000-000000000001"
+    _write_jsonl(_data_file(tmp_path), list(MARKINGS) + [
+        group(gid), attack_pattern(t1),
+        relationship("relationship--d0000000-0000-4000-8000-000000000001",
+                     "uses", gid, t1)])
+    src = _src(tmp_path)
+    row = {"source": "ransomware_live",
+           "extra": {"group_stix_id": gid,
+                     "indicator_stix_id":
+                         "indicator--b0000000-0000-4000-8000-0000000000ff"}}
+    assert src.related_objects([row]) == []
+
+
+def test_related_objects_multi_group_order(tmp_path):
+    # 两个团伙:顺序照 _base.py 契约钉 —— 先各团伙 indicates,再逐团伙
+    # uses,最后逐团伙 derived-from(fix-B1 5d)
+    aid = "intrusion-set--c0000000-0000-4000-8000-000000000001"
+    bid = "intrusion-set--c0000000-0000-4000-8000-000000000002"
+    ia = "indicator--b0000000-0000-4000-8000-000000000001"
+    ib = "indicator--b0000000-0000-4000-8000-000000000002"
+    ta = "attack-pattern--e0000000-0000-4000-8000-000000000001"
+    tb = "attack-pattern--e0000000-0000-4000-8000-000000000002"
+    r_ia = "relationship--d0000000-0000-4000-8000-000000000001"
+    r_ib = "relationship--d0000000-0000-4000-8000-000000000002"
+    r_ua = "relationship--d0000000-0000-4000-8000-000000000003"
+    r_ub = "relationship--d0000000-0000-4000-8000-000000000004"
+    r_d = "relationship--d0000000-0000-4000-8000-000000000005"
+    _write_jsonl(_data_file(tmp_path), list(MARKINGS) + [
+        identity(), group(aid), group(bid),
+        indicator(ia, "[ipv4-addr:value = '1.2.3.4']"),
+        indicator(ib, "[ipv4-addr:value = '9.9.9.9']"),
+        attack_pattern(ta), attack_pattern(tb),
+        relationship(r_ia, "indicates", ia, aid),
+        relationship(r_ib, "indicates", ib, bid),
+        relationship(r_ua, "uses", aid, ta),
+        relationship(r_ub, "uses", bid, tb),
+        relationship(r_d, "derived-from", aid, bid)])
+    src = _src(tmp_path)
+    rows = [{"source": src.name, **ev.to_dict()}
+            for _ip, ev in src.harvest()]
+    out = src.related_objects(rows)
+    got = [(o["relationship_type"], o["direction"], o["relationship_id"],
+            o["object"]["stix_id"]) for o in out]
+    assert got == [
+        ("indicates", "out", r_ia, aid),
+        ("indicates", "out", r_ib, bid),
+        ("uses", "out", r_ua, ta),
+        ("uses", "out", r_ub, tb),
+        ("derived-from", "out", r_d, bid),      # A 的 out:承继自 B
+        ("derived-from", "in", r_d, aid),       # B 的 in:A 承继自 B
+    ]
+
+
+def test_related_objects_row_without_indicator_id_falls_back(tmp_path):
+    # 证据行没带 indicator_stix_id:退该团伙第一条 indicates(fix-B1 5d)
+    (src, aid, _bid, _cid, _t1, _w1, r_ind, *_rest) = _relations_fixture(
+        tmp_path)
+    _ip, ev = next(src.harvest())
+    row = ev.to_dict()
+    stripped = {**row, "extra": {k: v for k, v in row["extra"].items()
+                                 if k != "indicator_stix_id"}}
+    out = src.related_objects([stripped])
+    assert out and out[0]["relationship_type"] == "indicates"
+    assert out[0]["relationship_id"] == r_ind
 
 
 def test_index_cache_refreshed_on_file_change(tmp_path):
