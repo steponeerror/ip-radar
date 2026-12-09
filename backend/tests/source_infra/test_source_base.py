@@ -319,3 +319,12 @@ def test_single_evidence_load_streams_and_queries(tmp_path: Path):
     assert s.query("10.0.0.5")[0]["classification_type"] == "blacklist"
     assert s.query("10.0.1.5")[0]["classification_type"] == "blacklist"
     assert s.query("9.9.9.9") == {}
+
+
+def test_base_related_objects_hook_defaults(tmp_path):
+    """普通源 has_related_objects 缺省 False、related_objects 返回 []
+    (#1017 B1 基类钩子的缺省面,B2 靠它让其余源零变化;fix-B1 5g)。"""
+    s = _Demo(data_dir=tmp_path)
+    assert s.has_related_objects is False
+    assert s.related_objects([]) == []
+    assert s.related_objects([{"source": "demo", "extra": {}}]) == []

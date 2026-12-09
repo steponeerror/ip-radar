@@ -166,10 +166,13 @@ class _Index:
     marking-definition 与放行对象经 created_by_ref 用到的 identity)。"""
 
     __slots__ = ("objects", "indicators", "ind_group", "groups", "techs",
-                 "uses", "derived_from", "group_indicates_rel")
+                 "uses", "derived_from", "group_indicates_rel", "bad_lines")
 
     def __init__(self):
         self.objects: dict[str, dict] = {}
+        # 坏行合计 = json.loads 失败的行 + 解析出来不是对象的行(fix-B1 ④:
+        # 单个坏行只计数不抛,汇总日志以 bad_json_lines=N 可见,为 0 也打)
+        self.bad_lines = 0
         # 指标 id → (indicates 的团伙 id 或 None,那条 indicates 关系 id 或 None)
         self.ind_group: dict[str, tuple] = {}
         self.groups: dict[str, dict] = {}      # intrusion-set id → 原对象
@@ -206,9 +209,12 @@ def _index_from_file(path: Path) -> _Index:
             try:
                 obj = json.loads(line)
             except ValueError:
-                continue                       # 单个坏行跳过,不抛
+                idx.bad_lines += 1             # 单个坏行只计数,不抛(§4.6)
+                continue
             if isinstance(obj, dict):
                 raw.append(obj)
+            else:
+                idx.bad_lines += 1             # 合法 JSON 但不是对象,同计坏行
     by_id: dict[str, dict] = {}
     tlp_by_ref: dict[str, str] = {}
     for obj in raw:
@@ -216,8 +222,12 @@ def _index_from_file(path: Path) -> _Index:
         if isinstance(oid, str):
             by_id[oid] = obj
         if obj.get("type") == "marking-definition":
-            tlp_by_ref[oid] = str(
-                (obj.get("definition") or {}).get("tlp", "")).lower()
+            # definition 不是对象(文件被手工改过)按「没有 tlp」处理:
+            # 这个标记不被 _TLP_ALLOW 放行,宁少算,不抛 AttributeError(fix-B1 ⑦)
+            definition = obj.get("definition")
+            tlp = definition.get("tlp", "") if isinstance(definition, dict) \
+                else ""
+            tlp_by_ref[oid] = str(tlp).lower()
 
     def passes(obj: dict) -> bool:
         if obj.get("revoked") is True:
@@ -345,8 +355,9 @@ class RansomwareLiveSource(Source):
         budget = int(os.environ.get("RANSOMWARE_LIVE_BUDGET_SECONDS",
                                     _DEFAULT_BUDGET_SECONDS))
         t0 = time.time()
-        logger.info("Downloading %s (TAXII 2.1, limit=%d pages)", self.name,
-                    _PAGE_LIMIT)
+        # 单位照实写(fix-B1 ⑥):_PAGE_LIMIT 是每页对象数,页数帽另给
+        logger.info("Downloading %s (TAXII 2.1, per-page limit=%d objects, "
+                    "page cap=%d)", self.name, _PAGE_LIMIT, _MAX_PAGES)
 
         objects: list[dict] = []
         page_url = f"{base_url}?limit={_PAGE_LIMIT}"
@@ -365,6 +376,10 @@ class RansomwareLiveSource(Source):
             data = self._fetch_page(page_url, headers, token,
                                     first_page=fetched == 1)
             page_objects = self._validate_page(data)
+            if fetched == 1 and not page_objects:
+                # 首页 objects 为空 = 拿到的不是这份订阅,不继续翻页
+                # (任务书 §4.2 第 9 条;design.md §2.4 第 2 道守卫,fix-B1 ②)
+                raise RuntimeError(f"{self.name}: first page has no objects")
             objects.extend(page_objects)
             more = data.get("more")
             if not more:
@@ -473,10 +488,13 @@ class RansomwareLiveSource(Source):
                 if not line:
                     continue
                 try:
-                    if json.loads(line).get("type") == "indicator":
-                        n += 1
+                    obj = json.loads(line)
                 except ValueError:
                     continue
+                # 行是合法 JSON 但不是对象时按坏行不计(fix-B1 ⑦:
+                # .get 抛 AttributeError 不在 except ValueError 里)
+                if isinstance(obj, dict) and obj.get("type") == "indicator":
+                    n += 1
         return n
 
     # ── 索引(读文件一次,IP 行 / 键行 / 关系查询共用)──────────────
@@ -543,16 +561,36 @@ class RansomwareLiveSource(Source):
         )
 
     def _log_summary(self, label: str, indicators: int, ip_rows: int,
-                     key_rows: int, skipped: int,
-                     reasons: dict[str, int]) -> None:
+                     key_rows: int, skipped: int, reasons: dict[str, int],
+                     bad_lines: int = 0) -> None:
         """聚合 INFO(threatfox.py harvest_keys 同款):读了多少指标、
-        IP 行多少、键行多少、跳过多少、跳过原因前三名。"""
+        IP 行多少、键行多少、跳过多少、跳过原因前三名;bad_json_lines =
+        原始文件坏行合计(json.loads 失败 + 非对象行),为 0 也打,
+        读的人才知道有这道计数(fix-B1 ④)。"""
         top = ", ".join(f"{k}={v}" for k, v in sorted(
             reasons.items(), key=lambda kv: -kv[1])[:3]) or "-"
         logger.info(
             "ransomware_live %s harvest: indicators=%d ip_rows=%d "
-            "key_rows=%d skipped=%d top=%s",
-            label, indicators, ip_rows, key_rows, skipped, top)
+            "key_rows=%d skipped=%d bad_json_lines=%d top=%s",
+            label, indicators, ip_rows, key_rows, skipped, bad_lines, top)
+
+    def _iter_parsed_evidence(self, idx: _Index, indicators: dict,
+                              reasons: dict[str, int]):
+        """两个入库钩子共用的生成器(fix-B1 ③:循环只写一遍,IP 行与
+        键行的跳过原因、团伙归属不会改一边漏一边)。遍历放行指标 →
+        解析 → 记跳过原因 → 找团伙 → 拼证据,yield (parsed, Evidence);
+        解析失败的行只记 reasons、不 yield。两个钩子各剩几行过滤。"""
+        for iid, ind in indicators.items():
+            parsed = parse_pattern(ind.get("pattern"))
+            if parsed is None:
+                reason = ("pattern-not-string"
+                          if not isinstance(ind.get("pattern"), str)
+                          else "pattern-unrecognized")
+                reasons[reason] = reasons.get(reason, 0) + 1
+                continue
+            gid = idx.ind_group.get(iid, (None, None))[0]
+            group_obj = idx.groups.get(gid) if gid else None
+            yield parsed, self._evidence(ind, parsed, group_obj)
 
     # ── 入库钩子 ─────────────────────────────────────────────────
 
@@ -564,24 +602,18 @@ class RansomwareLiveSource(Source):
         indicators = {oid: obj for oid, obj in idx.objects.items()
                       if obj.get("type") == "indicator"}
         n_ind = len(indicators)
-        ip_rows = key_rows = skipped = 0
+        ip_rows = key_rows = 0
         reasons: dict[str, int] = {}
-        for iid, ind in indicators.items():
-            parsed = parse_pattern(ind.get("pattern"))
-            if parsed is None:
-                reason = ("pattern-not-string"
-                          if not isinstance(ind.get("pattern"), str)
-                          else "pattern-unrecognized")
-                reasons[reason] = reasons.get(reason, 0) + 1
-                skipped += 1
-                continue
-            gid = idx.ind_group.get(iid, (None, None))[0]
-            group_obj = idx.groups.get(gid) if gid else None
-            ev = self._evidence(ind, parsed, group_obj)
+        n_parsed = 0
+        for parsed, ev in self._iter_parsed_evidence(idx, indicators, reasons):
+            n_parsed += 1
             if parsed.ip is not None:
                 ip_rows += 1
                 yield parsed.ip, ev
-        self._log_summary("ip", n_ind, ip_rows, key_rows, skipped, reasons)
+            if parsed.key is not None:
+                key_rows += 1                # 两钩子的两类行数都是真实数(fix-B1 ③)
+        self._log_summary("ip", n_ind, ip_rows, key_rows, n_ind - n_parsed,
+                          reasons, idx.bad_lines)
 
     def harvest_keys(self):
         """Yield (规范键, Evidence) per 放行指标的键形状(哈希 / URL /
@@ -592,24 +624,18 @@ class RansomwareLiveSource(Source):
         indicators = {oid: obj for oid, obj in idx.objects.items()
                       if obj.get("type") == "indicator"}
         n_ind = len(indicators)
-        ip_rows = key_rows = skipped = 0
+        ip_rows = key_rows = 0
         reasons: dict[str, int] = {}
-        for iid, ind in indicators.items():
-            parsed = parse_pattern(ind.get("pattern"))
-            if parsed is None:
-                reason = ("pattern-not-string"
-                          if not isinstance(ind.get("pattern"), str)
-                          else "pattern-unrecognized")
-                reasons[reason] = reasons.get(reason, 0) + 1
-                skipped += 1
-                continue
-            gid = idx.ind_group.get(iid, (None, None))[0]
-            group_obj = idx.groups.get(gid) if gid else None
-            ev = self._evidence(ind, parsed, group_obj)
+        n_parsed = 0
+        for parsed, ev in self._iter_parsed_evidence(idx, indicators, reasons):
+            n_parsed += 1
             if parsed.key is not None:
                 key_rows += 1
                 yield parsed.key, ev
-        self._log_summary("keys", n_ind, ip_rows, key_rows, skipped, reasons)
+            if parsed.ip is not None:
+                ip_rows += 1
+        self._log_summary("keys", n_ind, ip_rows, key_rows, n_ind - n_parsed,
+                          reasons, idx.bad_lines)
 
     # ── 关系查询(B2 契约)────────────────────────────────────────
 
@@ -655,7 +681,6 @@ class RansomwareLiveSource(Source):
             gid = (d.get("extra") or {}).get("group_stix_id")
             if not isinstance(gid, str) or not gid or gid in rel_of_group:
                 continue
-            wanted.append(gid)
             # relationship_id 首选证据行自己的指标那条 indicates;行里没带
             # indicator_stix_id 或对不上时,退该团伙第一条 indicates。
             rel_id = None
@@ -666,6 +691,14 @@ class RansomwareLiveSource(Source):
                     rel_id = pair[1]
             if rel_id is None:
                 rel_id = idx.group_indicates_rel.get(gid)
+            if rel_id is None:
+                # 证据行指向的团伙在新文件里已没有任何指标(fix-B1 裁定
+                # ① P2-1:文件换版窗口)。整组跳过,与「团伙不在索引里就
+                # 跳过」同判——这行证据的归属在当前文件里没有发布者关系
+                # 支撑,宁少算;relationship_id 契约恒有不为 null
+                # (_base.py related_objects docstring)。
+                continue
+            wanted.append(gid)
             rel_of_group[gid] = rel_id
 
         out: list[dict] = []
