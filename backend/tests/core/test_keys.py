@@ -58,12 +58,57 @@ def test_domain_reject_table():
         # B1 追加修:ASCII 分支下仍拒的形状
         "-bad.example.com",        # 标签首连字符
         "bad-.example.com",        # 标签尾连字符(已有 abc-.com 同型,重复钉)
-        "xn--0000.example",        # 非法 punycode 仍拒(xn-- 仍交 idna;任务书原写
-                                   # xn--zzz,实测解码为合法字'箥',改前也收,换真非法样)
-        "xn--.example.com",        # xn-- 无负载
+        "xn--.example.com",        # xn-- 无负载(首尾都是连字符,ASCII 规则也拒)
     ]
     for raw in cases:
         assert normalize_domain(raw) is None, (raw, normalize_domain(raw))
+
+
+def test_xn_ascii_fallback():
+    """#1001:xn-- 开头但 idna 解码失败的 ASCII 标签,符合普通 ASCII
+    标签规则的按普通主机名照收(浏览器 WHATWG 快速路径同款);
+    合法 punycode 照旧转写,真非法形状仍拒。"""
+    # tweetfeed 镜像 2025-09-01 实测被拒的 6 个,改后全部收为原串小写
+    accepted = [
+        "xn--n-cop-iyu.anav.iposepo.dns.army",
+        "xn--userinfo-mr3d.ninlineid46s.dynv6.net",
+        "xn--nidlogin-2p3d.apollo.r-e.kr",
+        "xn--hihonejp-nl8ec463w.duckdns.org",
+        "xn--cnms-kjr.dmdoc.dynv6.net",
+        "xn--acnms-gzu.dmdoc.dynv6.net",
+        "xn--0000.example",        # 原拒表样:非法 punycode 但 ASCII 规则合法
+        "XN--N-COP-IYU.ANAV.IOSEPO.DNS.ARMY",  # 大小写归一小写
+    ]
+    for raw in accepted:
+        assert normalize_domain(raw) == raw.lower(), (raw, normalize_domain(raw))
+    # 合法 punycode 行为不变
+    assert normalize_domain("xn--fiqs8s.cn") == "xn--fiqs8s.cn"
+    # 真非法仍拒:内部空格 / 超长标签 / 首尾连字符
+    rejected = [
+        "xn--abc def.example.com",         # 内部空格
+        "xn--" + "a" * 60 + ".example.com",   # 标签 64 字节
+        "-xn--abc.example.com",             # 标签首连字符
+        "xn--abc-.example.com",             # 标签尾连字符
+    ]
+    for raw in rejected:
+        assert normalize_domain(raw) is None, (raw, normalize_domain(raw))
+    # URL 主机名走同一函数,同款生效
+    assert normalize_url("http://xn--n-cop-iyu.anav.iposepo.dns.army/x") == \
+        "http://xn--n-cop-iyu.anav.iposepo.dns.army/x"
+    # 原 URL 拒样:这条实际测的是 normalize_url 的空白拒绝(含空格在
+    # 到达域名归一前就被拒,到不了 xn-- 回退),留作空白闸的钉子
+    assert normalize_url("http://xn--abc def.example.com/") is None
+    # URL 主机真能走到域名归一的拒样:尾连字符标签解不出且非纯 ASCII
+    # 整域名回退不生效(#1001 修批 P2-1)
+    assert normalize_url("http://xn--abc-.example.com/") is None
+    # 含非英文字符的域名不走回退,和浏览器一致(#1001 修批 P2-2):
+    # 整串过 UTS-46,任一 xn-- 标签解不出就整个失败
+    assert normalize_domain("例子.xn--n-cop-iyu.net") is None
+    # 非 ASCII 域名里真正非法的标签仍拒整串(不放宽)
+    assert normalize_domain("例子.xn--abc def.net") is None
+    # 钉住 ascii_only 取在小写之前:原串含开尔文符号 U+212A,小写后
+    # 变纯 ASCII(kexample),但回退不该生效
+    assert normalize_domain("xn--n-cop-iyu.\u212aexample.com") is None
 
 
 # ---------------------------------------------------------------- url

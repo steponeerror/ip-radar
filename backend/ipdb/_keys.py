@@ -39,10 +39,15 @@ def normalize_domain(raw: str) -> Optional[str]:
     idna——IDNA 2008 的「第 3、4 位不许同是连字符」会把
     en--coinbase-pro-pag.pages.dev 这类钓鱼主机名误拒,浏览器 UTS-46
     处理不查这条规则;B1 追加修 2026-12-08,tweetfeed 镜像实测 13 个);
-    xn-- 开头的交 idna.encode 校验 punycode 合法性;含非 ASCII 字符的
-    走 idna.encode(UTS-46,非过渡)。标签 1–63 字节,总长 ≤253,至少
-    两个标签(单标签内网名不收);末尾标签纯数字不收(没有纯数字顶级
-    域,顺带挡住 IP 串)。不收 → None。
+    xn-- 开头的交 idna.encode 校验 punycode 合法性,解码失败但符合
+    _ASCII_LABEL_RE 的按普通 ASCII 主机名照收——回退只在整域名纯
+    ASCII 时生效(WHATWG URL 的快速路径只看整域名;含非英文字符的
+    域名整串走 UTS-46 校验,任一 xn-- 标签解不出就整个失败;工单
+    #1001,所有者 2026-12-09 裁决「按域名合不合法定」,tweetfeed
+    镜像实测 6 个,#1001 修批);含非 ASCII 字符的标签走 idna.encode
+    (UTS-46,非过渡)。标签 1–63 字节,总长 ≤253,至少两个标签(单
+    标签内网名不收);末尾标签纯数字不收(没有纯数字顶级域,顺带挡
+    住 IP 串)。不收 → None。
     """
     if not isinstance(raw, str):
         return None
@@ -52,6 +57,9 @@ def normalize_domain(raw: str) -> Optional[str]:
         s = s[:-1]
     if not s or ".." in s:
         return None
+    # 必须在小写之前取:个别非英文字符小写后会变成英文(如开尔文符号
+    # U+212A → k),而回退看的是输入本身是不是 ASCII(#1001 修批)
+    ascii_only = s.isascii()
     s = s.lower()
     labels = s.split(".")
     if len(labels) < 2:
@@ -62,11 +70,17 @@ def normalize_domain(raw: str) -> Optional[str]:
     for label in labels:
         if label.isascii():
             if label.startswith("xn--"):
-                # A-label:仍交 idna 校验 punycode 是否合法,非法照旧拒
+                # A-label:交 idna 校验 punycode 是否合法;解码失败但符合
+                # 普通 ASCII 标签规则的照收(不是 punycode 就当普通主机名,
+                # WHATWG URL 快速路径同款行为,#1001)——含非法字符或长度
+                # 越界的仍由 _ASCII_LABEL_RE 拒;回退只在整域名纯 ASCII 时
+                # 生效(见 docstring:#1001 修批,与浏览器一致)
                 try:
                     enc = idna.encode(label, uts46=True, transitional=False).decode("ascii")
                 except (idna.IDNAError, UnicodeError):
-                    return None
+                    if not ascii_only or _ASCII_LABEL_RE.fullmatch(label) is None:
+                        return None
+                    enc = label
             else:
                 # 纯 ASCII 标签只按通常标签规则校验,不过 idna(理由见
                 # docstring:B1 追加修,连字符规则误拒真实主机名)
