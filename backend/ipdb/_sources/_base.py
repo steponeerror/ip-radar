@@ -291,6 +291,29 @@ class SourceBase:
         不吞。"""
         return iter(())
 
+    # ── 关系对象钩子(伞票 #678,B1 #1017)──
+
+    # True = 源能对一批本源证据行返回证据指向的 STIX 对象与关系
+    # (related_objects 覆写;B2 接查询接口与 STIX 导出)。getattr 鸭子型
+    # 消费方(同 has_keys / lmdb_backed),缺省 False = 其余源零变化。
+    has_related_objects: bool = False
+
+    def related_objects(self, details) -> list[dict]:
+        """关系对象钩子,缺省不产任何项(声明 has_related_objects=True 的源覆写)。
+
+        契约(#1017 任务书 §4.7):输入 = 本源证据行列表(Evidence.to_dict
+        形状,带 source / extra);输出 = 每项形如
+        {"source": <源名>, "relationship_type": "indicates"|"uses"|
+         "derived-from", "direction": "out"|"in",
+         "relationship_id": <发布者 relationship 对象 id,恒有>,
+         "object": {stix_type, stix_id, name, description, first_seen,
+                    aliases, tool_types, external_references 七键恒在}}。
+        顺序:先各团伙的 indicates(按 details 首现顺序去重),再逐团伙
+        uses(原始文件顺序,团伙内去重),最后逐团伙 derived-from
+        (先 out 后 in)。没有 group_stix_id 的行跳过;团伙不在索引里跳过
+        不抛;空列表返回 []。"""
+        return []
+
     @property
     def keys_base(self) -> Path:
         """本源非 IP 键库 base(<数据文件名>.strkeys.lmdb)。"""
