@@ -4,7 +4,7 @@
 
 ![IP Radar — 自托管的 IP 情报](assets/social-preview.png)
 
-把 73 个公开情报源搬回家：查任何 IP，拿一份全面的画像——一句话结论、逐源证据、置信度，加上地理·城市·ASN、云/托管、代理/VPN/Tor、服务身份，一次看全。一条命令，自己部署。
+把 74 个公开情报源搬回家：查任何 IP，拿一份全面的画像——一句话结论、逐源证据、置信度，加上地理·城市·ASN、云/托管、代理/VPN/Tor、服务身份，一次看全。一条命令，自己部署。
 
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](LICENSE)
 ![Docker](https://img.shields.io/badge/Docker-one%20container-2496ED?logo=docker&logoColor=white)
@@ -38,7 +38,7 @@
 - **地理与 ASN** —— 国家、城市、自治域（ASN）、注册局登记的组织名都查得到；中国网络的 ISP 归类（含港澳台）也认得。
 - **代理 · VPN · Tor · 云，一眼认出来** —— 实检代理列表、VPN 网段（含 NordVPN、ProtonVPN）、Tor 出口、三大 CDN 边缘、八家云厂商托管网段都标出来；知名基础设施还会亮出服务身份（8.8.8.8 → DNS · Google Public DNS）。
 - **IPv6 也能查** —— 裸地址和小段网段直接查；上游本来就没有 v6 数据的威胁列表，如实显示无记录。
-- **一个容器跑全栈** —— 除 7 个密钥源外全部免密钥，首次启动自动下载构建；内存吃紧时自动调低并发，源按节拍错峰刷新；明暗主题一键切换。剩下 7 个 🔑 源想开的话，见[三分钟跑起来](#三分钟跑起来)。
+- **一个容器跑全栈** —— 除 8 个密钥源外全部免密钥，首次启动自动下载构建；内存吃紧时自动调低并发，源按节拍错峰刷新；明暗主题一键切换。剩下 8 个 🔑 源想开的话，见[三分钟跑起来](#三分钟跑起来)。
 
 ## 三分钟跑起来
 
@@ -52,14 +52,14 @@ docker compose up -d --build
 
 打开 http://127.0.0.1:8000。首次启动几秒内容器即可访问——页面顶部横幅会实时展示免密钥源的下载/构建进度，构建完成后查询自动解锁；之后每次启动都从 `ipradar-data` 卷秒级加载。
 
-想开 7 个密钥源（ipinfo_lite / abuseipdb / otx / otx_subscribed / ip2proxy / threatfox / urlhaus，共 5 个密钥：OTX 两源共用、abuse.ch 两源共用）？把密钥写进 `.env.local`（已 gitignore，盖过 `.env`），或粘贴进管理台 Sources 页的源 key 字段（页面填的密钥下一次刷新即生效，无需重启）：
+想开 8 个密钥源（ipinfo_lite / abuseipdb / otx / otx_subscribed / ip2proxy / threatfox / urlhaus / ransomware_live，共 6 个密钥：OTX 两源共用、abuse.ch 两源共用）？把密钥写进 `.env.local`（已 gitignore，盖过 `.env`），或粘贴进管理台 Sources 页的源 key 字段（页面填的密钥下一次刷新即生效，无需重启）：
 
 ```bash
 cp .env .env.local   # 编辑 .env.local 填入密钥
 docker compose up -d
 ```
 
-五个变量，去哪申请（`.env` 里有同样的注释和空样例行）：
+六个变量，去哪申请（`.env` 里有同样的注释和空样例行）：
 
 | 源 | 变量 | 申请 |
 |---|---|---|
@@ -69,6 +69,7 @@ docker compose up -d
 | otx_subscribed | `OTX_API_KEY`（与 otx 共用） | <https://otx.alienvault.com/settings> |
 | ip2proxy | `IP2PROXY_TOKEN` | <https://www.ip2location.com/> |
 | threatfox / urlhaus | `ABUSECH_AUTH_KEY`（两源共用） | <https://auth.abuse.ch/> 注册 Auth-Key；密钥在导出 URL 路径内，日志已打码 |
+| ransomware_live | `RANSOMWARE_LIVE_API_KEY` | <https://www.ransomware.live/my/> 免费申请；密钥只放请求头，永不进网址 |
 
 npm/pip 下载慢（国内网络常见）——传镜像 build-args：
 
@@ -119,7 +120,7 @@ curl -s http://127.0.0.1:8000/api/db-status     # 记录数与状态
 
 ## 情报怎么运营
 
-装好之后数据不是一潭死水。项目自带一套自动流程，让这 73 个源一直可用，并且慢慢变多：
+装好之后数据不是一潭死水。项目自带一套自动流程，让这 74 个源一直可用，并且慢慢变多：
 
 - **源按节拍自动更新** —— 日更源每天 2 次、周更源每周 1 次，各源固定时刻错开，互不抢资源。
 - **健康轮给所有源体检**（演示站每 8 小时一轮）—— 逐源探测；连续失败的源会进管理台「待处理」，给出「停用 / 继续观察」两个选项等你定；查询结果和已知答案对不上的，自动开一张工单（GitHub issue），配了告警通知的还会推一条。每轮做了什么、花了多少，管理台「运营」页都有报告。
@@ -143,7 +144,7 @@ curl -s http://127.0.0.1:8000/api/db-status     # 记录数与状态
 
 一句话：公开源自动下载 → 逐源解析分类入库（LMDB）→ 查询时多源加权融合 → FastAPI + React 界面。
 
-![数据管线，三行：采集（公开情报源 73 个 → 按节拍下载 → 逐源解析）、筛选与入库（载入期过滤 → LMDB 存储 → 转载去重）、融合与结论（按时间衰减 → log-odds 融合 → 一句话结论与置信度，交 FastAPI 和 React 界面）](assets/diagrams/pipeline.zh-CN.svg)
+![数据管线，三行：采集（公开情报源 74 个 → 按节拍下载 → 逐源解析）、筛选与入库（载入期过滤 → LMDB 存储 → 转载去重）、融合与结论（按时间衰减 → log-odds 融合 → 一句话结论与置信度，交 FastAPI 和 React 界面）](assets/diagrams/pipeline.zh-CN.svg)
 
 存储、融合、查询，全在你本地——你的查询不发给任何第三方。
 
