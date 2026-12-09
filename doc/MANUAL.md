@@ -55,8 +55,8 @@ The main page is one screen: an input area on top, results below.
 
 **Input modes** (tabs at the top of the input card):
 
-- **Text Input** — one entry per line. Each line can be a bare IPv4 (`1.1.1.1`), a bare IPv6 (`2001:db8::1`), or a CIDR range (`1.2.3.0/24`). Ranges are expanded server-side; small ranges stream back row by row, large ones arrive as a CSV download (see below). Invalid lines are counted and reported, not silently dropped.
-- **File Upload** — same format expectations, one IP/range per line, uploaded as a file.
+- **Text Input** — one entry per line. Each line can be a bare IPv4 (`1.1.1.1`), a bare IPv6 (`2001:db8::1`), or a CIDR range (`1.2.3.0/24`). Ranges are expanded server-side; small ranges stream back row by row, large ones arrive as a CSV download (see below). Invalid lines are counted and reported, not silently dropped. A batch may also mix in domains (`example.com`, `a.b.example.com`), URLs (`https://example.com/path`) and file hashes (`sha256:…`, or a bare 32 / 40 / 64 / 128-digit hex string). Each line is parsed as an IP first and as a key only if that fails; lines that are neither still count as invalid. A recognized key gets its own row with an extra **Type** column: the IP cell holds the key, followed by the verdict and tags cells; which sources reported it, and first / last seen, live in the expanded details panel. A single-word name, or a name whose last label is all digits, is not a domain.
+- **File Upload** — same format expectations, one IP/range per line, uploaded as a file. A `.csv` upload reads the first column only: put one key per line — a URL containing a comma is cut at the comma inside a CSV field.
 
 **Deep links**: `?ip=<address>` runs a single lookup automatically when the page opens — this is what the README's sample links use. Book one per report template if you paste IPs into documents all day.
 
@@ -117,6 +117,22 @@ Four fusion algorithms exist, and every fused value badges which one produced it
 
 The `sources[]` breakdown is the full evidence for that field — who said what, at what reliability. `alternatives[]` are the losing candidates with their probabilities, which is how you notice a contested field without expanding anything.
 
+### Domains, URLs and file hashes
+
+Click a key's row to expand its details panel, which has four parts:
+
+- **Key info**: type, the canonical form (click to copy), and a button that exports STIX.
+- **Intelligence evidence**: one block per source that reported the key, in the same shape as for IPs — verdict, confidence, tags, malware families, first and last seen.
+- **Resolution**: always empty in this version. The project does not resolve domains to IPs: resolution either leaves the network or needs a local resolver, and neither path has been decided yet — so looking up a domain does not also look up the addresses it resolves to.
+- **Related keys**: the registrable domain it sits under (`a.b.example.com` → `example.com`; for a URL, the host name is used). Click it to query that domain — whether it has evidence of its own depends on whether a source filed a row for it (ThreatFox and tweetfeed domain rows, and URLhaus domain-host rows, do file evidence directly under the registrable domain); the "sits under" relation itself carries no first seen / last seen / observation count.
+
+A few boundaries:
+
+- Evidence comes only from sources that carry domain / URL / hash rows (today ThreatFox, tweetfeed and URLhaus); their IP evidence is unchanged.
+- A key that is not in a key store comes back with no evidence, exactly like an IP: no evidence is not innocence.
+- Sources differ in how URL evidence is filed: URLhaus files it under both the URL key and the host's domain; ThreatFox and tweetfeed file it under the URL key only.
+- The query API neither resolves nor leaves the network; in a batch, key rows arrive after the IP rows, so the tail is slower when there are many keys.
+
 ### Per-type threat evidence
 
 Each classification type (IntelMQ vocabulary: `blacklist`, `c2-server`, `malware-distribution`, `malware`, `scanner`, `brute-force`, `phishing`, `infected-system`, `exploit`, `proxy`, `tor`, `vulnerable-system`, `misconfiguration`, `abuse-reports`, `spam`, `ddos`, `dns`, `ntp`, `other`) carries its own fused verdict plus the lossless per-source detail.
@@ -144,9 +160,11 @@ The fields worth knowing: `corroborated` (at least two independent non-aggregato
 
 ## 4. Exports
 
-**CSV** — the `Export CSV` button above the table exports every row currently in results with the full evidence depth: 29 columns including fused verdict + confidence, per-type tags with malware families, the deduplicated family tokens (`detail_families`), the registry organization name (`org_name`, RIPE/AFRINIC/APNIC/ARIN registration data), aggregated `reporter_total` / `corroborated` / `verdict_conflict`, earliest `first_seen` / latest `last_seen` across sources, top source reliability, and the asset attribute set. Values that could execute as spreadsheet formulas are prefixed so hostile feed data stays text. Above 50,000 expanded rows the export happens automatically (table mode switches off — see [Querying](#2-querying)).
+**CSV** — the `Export CSV` button above the table exports every row currently in results with the full evidence depth: 29 columns including fused verdict + confidence, per-type tags with malware families, the deduplicated family tokens (`detail_families`), the registry organization name (`org_name`, RIPE/AFRINIC/APNIC/ARIN registration data), aggregated `reporter_total` / `corroborated` / `verdict_conflict`, earliest `first_seen` / latest `last_seen` across sources, top source reliability, and the asset attribute set. Values that could execute as spreadsheet formulas are prefixed so hostile feed data stays text. Above 50,000 expanded rows the export happens automatically (table mode switches off — see [Querying](#2-querying)). Key rows are exported too: the key goes in the IP column, plus one Type column; the evidence columns match the table.
 
-**STIX 2.1** — `GET /api/lookup/{ip}/stix` returns a STIX 2.1 bundle for the address: an Identity per contributing source, the address itself as an IPv4 or IPv6 address object (family-dispatched), its Location and Autonomous System when they resolve, the Relationships binding them together, and an Indicator per accusing classification — carrying the same per-source evidence the API carries, plus the merged malware families as `labels` and an `ipradar-detail-summary` external reference (families, first seen, last seen, computed from the accusing rows only) (archive-only evidence accuses nothing, so it produces no Indicator). The `stix2` library ships in the image, so this works out of the box — handy for feeding SIEMs that speak STIX natively. The UI's **Export STIX** button (above the results table) produces the same bundle from the current selection.
+**STIX 2.1** — `GET /api/lookup/{ip}/stix` returns a STIX 2.1 bundle for the address: an Identity per contributing source, the address itself as an IPv4 or IPv6 address object (family-dispatched), its Location and Autonomous System when they resolve, the Relationships binding them together, and an Indicator per accusing classification — carrying the same per-source evidence the API carries, plus the merged malware families as `labels` and an `ipradar-detail-summary` external reference (families, first seen, last seen, computed from the accusing rows only) (archive-only evidence accuses nothing, so it produces no Indicator). Non-IP keys export through `GET /api/stix?q=<key>`: the key itself as a domain-name, url, or file object (hash keys carry a `hashes` map), an Indicator per accusing classification in the same shape, and a `related-to` relationship to the registrable domain when the key is a subdomain, or the URL's host is a subdomain. The `stix2` library ships in the image, so this works out of the box — handy for feeding SIEMs that speak STIX natively. The UI's **Export STIX** button (above the results table) produces the same bundle from the current selection (with several rows the button is disabled: export a domain / URL / hash row from its details panel; query an IP on its own to export it).
+
+**Exporting a key** — when `q` is an IP, `GET /api/stix?q=` returns exactly what `/api/lookup/{ip}/stix` returns; the STIX button inside a row's details panel calls this endpoint.
 
 ## 5. The admin console
 
@@ -254,6 +272,8 @@ Disable entirely with `IP_RADAR_RATELIMIT=0` (not recommended on anything reacha
 |---|---|---|
 | `GET /api/lookup/{ip}` | Single lookup — full fused result | key |
 | `GET /api/lookup/{ip}/stix` | Same, as a STIX 2.1 bundle | key |
+| `GET /api/lookup?q=<key>` | Single-key lookup — domain / URL / file hash; an IP works too. Returns `key` / `result` / `related` / `resolver` | key |
+| `GET /api/stix?q=` | STIX 2.1 bundle for any key (IP / domain / URL / hash; object kinds under [Exports](#4-exports)) | key |
 | `POST /api/query/stream` | Batch lookup, NDJSON stream | key |
 | `POST /api/upload/stream` | Batch lookup from uploaded file, NDJSON stream | key |
 | `GET /api/db-status` | Record counts, staleness, warming flag, auto-refresh state | key |
@@ -297,6 +317,31 @@ curl -s -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
 #   {"type":"progress","done":2,"total":2}
 #   {"type":"done","invalid_lines":0,"ipv6_unsupported":0}
 ```
+
+When the batch mixes in keys, the `done` event carries one extra field, `recognized` (the number of key rows); a key row's `result` has the key shape:
+
+```bash
+curl -s -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
+     -d '{"ips":["1.1.1.1","example.com"]}' \
+     -X POST http://127.0.0.1:8000/api/query/stream
+# → {"type":"row","idx":0,"result":{"ip":"1.1.1.1",...}}
+#   {"type":"row","idx":1,"result":{"key":"example.com","key_type":"domain","raw":"example.com",
+#                                   "classifications":{...},"attributes":{...},"threat":{...},"error":null}}
+#   {"type":"done","invalid_lines":0,"ipv6_unsupported":0,"recognized":1}
+```
+
+A single-key lookup and its STIX:
+
+```bash
+curl -s -H "Authorization: Bearer $KEY" "http://127.0.0.1:8000/api/lookup?q=a.b.example.com"
+# → {"key":{"type":"domain","value":"a.b.example.com","raw":"a.b.example.com"},
+#     "result":{...the same fused result shape as for an IP...},
+#     "related":[{"relation":"subdomain-of","type":"domain","value":"example.com"}],
+#     "resolver":{"configured":false,"reachable":null}}
+curl -s -H "Authorization: Bearer $KEY" "http://127.0.0.1:8000/api/stix?q=a.b.example.com"
+```
+
+An unrecognized `q` (including an empty one) returns 400 with error code `invalid_key`.
 
 Admin session — login sets an HTTP-only cookie (204, no body); keep a cookie jar:
 

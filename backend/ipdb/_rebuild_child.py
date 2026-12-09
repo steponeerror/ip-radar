@@ -230,7 +230,12 @@ def _main(argv: list[str]) -> int:
         kwargs = {}
         if "progress" in params:
             kwargs["progress"] = _progress
-        count = src.rebuild(**kwargs) if kwargs else src.rebuild()
+        # #981 B2 接线:有键库(has_keys)的源走 rebuild_with_keys
+        # (键库暂存 → IP 重建 → 二次签名核对 → 键库提交);无键库源逐字
+        # 等价 src.rebuild(**kwargs),行为与改前完全一样。
+        from ipdb import _strkeys
+        count = (_strkeys.rebuild_with_keys(src, **kwargs) if kwargs
+                 else _strkeys.rebuild_with_keys(src))
     except Exception:
         import traceback
         traceback.print_exc()

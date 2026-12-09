@@ -31,8 +31,10 @@ import io
 import logging
 import os
 import zipfile
+from collections import Counter
 
 from .._source_base import Source
+from .._keys import normalize_domain, normalize_hash, normalize_url
 from ._base import DEFAULT_USER_AGENT
 from .._evidence import Evidence
 from .._classification import normalize
@@ -71,6 +73,16 @@ class ThreatFoxSource(Source):
     provenance_tier = "A"                 # A=官方一手(S21):abuse.ch 运营方直接发布
     skip_lines = 9
     infra_noise_filter = False         # 显式关:存量源行为不变(#531;基类默认已翻 True)
+    # B2b(#982,#678 切法一):domain / url / hash 行不再丢,harvest_keys()
+    # 经 _strkeys 键库存证;IP 行路径(harvest / parse_row)零变化。
+    has_keys = True
+
+    # 键遍类型表(评审 P2-5:类属性,与 tweetfeed._HASH_TYPES 同款写法,
+    # 不落函数局部)。_DOMAIN_NORMS:ioc_type → 归一函数;_HASH_ALGOS:
+    # ioc_type → 声明算法前缀(声明与值长度不符即拒,宁少算)。
+    _DOMAIN_NORMS = {"domain": normalize_domain, "url": normalize_url}
+    _HASH_ALGOS = {"md5_hash": "md5", "sha1_hash": "sha1",
+                   "sha256_hash": "sha256"}
 
     def _keyed_url(self, auth_key: str) -> str:
         # url attr 是无 key 占位(…/exports/full.csv.zip);v2 端点把 Auth-Key
@@ -139,17 +151,25 @@ class ThreatFoxSource(Source):
                 parsed = self.parse_row(row)
                 if parsed is None:
                     continue
-                yield parsed["_ip"], Evidence(
-                    classification_type=parsed["classification_type"],
-                    verdict=parsed["verdict"],
-                    malware_name=parsed["malware_name"],
-                    confidence=parsed["confidence"],
-                    first_seen=parsed["first_seen"],
-                    last_seen=parsed.get("last_seen"),
-                    native_categories=parsed.get("native_categories", []),
-                    tags=parsed.get("tags", []),
-                    extra=parsed["extra"],
-                )
+                yield parsed["_ip"], self._evidence(parsed)
+
+    def _evidence(self, parsed: dict) -> Evidence:
+        """parsed dict → Evidence(评审 P2-5:harvest / harvest_keys 两处
+        Evidence(...) 抄本提成一件)。与 urlhaus / tweetfeed 的 _evidence
+        名同实异是本源形状使然:它们直接吃 CSV 行,本源先经 parse_row /
+        _fields 出 dict——parse_row 的返回契约(列映射测试面)就是 dict,
+        拼装再从 dict 走一步。"""
+        return Evidence(
+            classification_type=parsed["classification_type"],
+            verdict=parsed["verdict"],
+            malware_name=parsed["malware_name"],
+            confidence=parsed["confidence"],
+            first_seen=parsed["first_seen"],
+            last_seen=parsed.get("last_seen"),
+            native_categories=parsed.get("native_categories", []),
+            tags=parsed.get("tags", []),
+            extra=parsed["extra"],
+        )
 
     # ── legacy helper (column-mapping tests depend on this shape) ──
     def parse_row(self, row: list[str]) -> dict | None:
@@ -157,10 +177,25 @@ class ThreatFoxSource(Source):
             return None
         if _clean(row[3]) != "ip:port":   # ioc_type
             return None
-        ioc_value = _clean(row[2])         # ioc_value, e.g. "1.2.3.4:80"
+        # B2b(#982):公共字段走 _fields 单源点(IP 行与键行共用,不许抄
+        # 第二份)。字节纪律只涉 extra 的键插入序(保持改前原样 port,
+        # malware_printable, threatfox_ioc):库值 = Evidence.to_dict →
+        # orjson.dumps 按插入序落盘,顶层键序由 _evidence.py 的字段定义
+        # 固定,本方法摆的只有 extra(评审 P2-5:注释只说这一份)——字节
+        # 不变证明(任务书 §5)靠它。
+        ioc_value = _clean(row[2])
+        out = {"_ip": ioc_value.split(":")[0].strip(), **self._fields(row)}
         parts = ioc_value.split(":")
-        ip = parts[0].strip()
         port = parts[1].strip() if len(parts) > 1 else ""
+        if port:
+            out["extra"] = {"port": port, **out["extra"]}
+        return out
+
+    def _fields(self, row: list[str]) -> dict:
+        """一行 → Evidence 关键字字段 dict(B2b #982 从 parse_row 提取;
+        不含 _ip / port——那是 ip:port 行专属,parse_row 自己补)。列映射
+        单源点:IP 行(parse_row)与键行(harvest_keys)共用这一段。
+        """
 
         def _cell(i: int) -> str:
             return _clean(row[i]) if len(row) > i else ""
@@ -170,7 +205,6 @@ class ThreatFoxSource(Source):
         except (ValueError, IndexError):
             confidence_pct = 50
         out = {
-            "_ip": ip,
             "classification_type": normalize(_clean(row[4]), THREATFOX_MAP),
             "verdict": "malicious",
             "malware_name": _clean(row[5]),       # fk_malware, e.g. win.vidar
@@ -186,8 +220,6 @@ class ThreatFoxSource(Source):
         if tags:
             out["tags"] = tags
         extra: dict = {}
-        if port:
-            extra["port"] = port
         printable = _cell(7)
         if printable and printable.lower() != "none":
             extra["malware_printable"] = printable
@@ -196,3 +228,60 @@ class ThreatFoxSource(Source):
             extra["threatfox_ioc"] = ioc_id
         out["extra"] = extra
         return out
+
+    def harvest_keys(self):
+        """B2b(#982):yield (规范键, Evidence) per domain/url/hash 行。
+        ioc_type(row[3])∈ {domain, url, sha256_hash, md5_hash, sha1_hash,
+        hash} 的行:公共字段走 _fields(与 IP 行同一段列映射),规范键用
+        _keys 对应归一函数,None 的行跳过并计数(ip:port 及其余类型照旧
+        丢弃)。哈希型用「声明算法与值长度对不上就跳过」同一规则(任务书
+        补充,2026-12-08 主会话裁:镜像实测 row[3] 是 sha256_hash /
+        md5_hash / sha1_hash,无字面 hash;宁少算同 tweetfeed);字面
+        hash 按长度定算法。读法与 harvest() 同款(skip_lines +
+        skipinitialspace,#571 注释同因)。跑完发一条聚合 INFO(行数 /
+        接受 / 拒绝 / 前三名原因)。
+
+        已知限制(评审 P2-5):键库不代戳代码版本(证据值无代码 commit
+        代戳,谱系靠 LMDB epoch);新拒绝原因只打本模块 INFO 聚合行,
+        无独立指标面。
+        """
+        reasons: Counter[str] = Counter()
+        rows = accepted = 0
+        with open(self._path, "r", encoding="utf-8") as f:
+            for _ in range(self.skip_lines):
+                next(f, None)
+            for row in csv.reader(f, skipinitialspace=True):
+                rows += 1
+                # 守卫 < 6 而非 < 4:_fields 直接下标 row[0..5](评审 P2-1,
+                # #678 切法一),恰 4–5 列的键行会 IndexError——stage_keys
+                # 先于 IP 重建执行,异常上抛会带掉整轮 IP 刷新;短行计入
+                # 计数不抛。IP 遍 parse_row 对 4–5 列 ip:port 行是改前就
+                # 有的旧问题,另开 #993,此处不碰。
+                if len(row) < 6:
+                    reasons["short-row"] += 1
+                    continue
+                ioc_type = _clean(row[3])
+                value = _clean(row[2])
+                if ioc_type in self._DOMAIN_NORMS:
+                    canonical = self._DOMAIN_NORMS[ioc_type](value)
+                elif ioc_type in self._HASH_ALGOS:
+                    canonical = normalize_hash(value)
+                    # 声明与长度对不上 = 算法前缀不符 → 跳过(宁少算)
+                    if canonical is not None and not canonical.startswith(
+                            f"{self._HASH_ALGOS[ioc_type]}:"):
+                        reasons["hash-algo-mismatch"] += 1
+                        continue
+                elif ioc_type == "hash":      # 上游将来若出现:按长度定算法
+                    canonical = normalize_hash(value)
+                else:
+                    reasons[f"ioc_type:{ioc_type or 'empty'}"] += 1
+                    continue
+                if canonical is None:
+                    reasons[f"{ioc_type}-rejected"] += 1
+                    continue
+                accepted += 1
+                yield canonical, self._evidence(self._fields(row))
+        logger.info(
+            "threatfox keys harvest: rows=%d accepted=%d rejected=%d top=%s",
+            rows, accepted, sum(reasons.values()),
+            ", ".join(f"{k}={v}" for k, v in reasons.most_common(3)) or "-")

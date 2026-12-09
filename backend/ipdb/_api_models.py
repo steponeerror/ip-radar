@@ -74,6 +74,44 @@ class AssetStatementOut(_Out):
     native_type: Any = None
 
 
+# ── #678 B3 单键查询 GET /api/lookup?q=(契约 cut1/api-contract.md §3)──
+class KeyRefOut(_Out):
+    """key 引用:type ∈ domain|url|hash|ipv4|ipv6;value = 规范键,
+    raw = 用户原串。"""
+    type: str
+    value: str
+    raw: str
+
+
+class RelationRefOut(_Out):
+    """related 关系条目(切法一只有 subdomain-of 一种,0 或 1 条);
+    时间/观察数/触发器字段切法一恒 null,声明 Any 不锁形状。"""
+    type: str
+    value: str
+    relation: str
+    first_seen: Any = None
+    last_seen: Any = None
+    observations: Any = None
+    trigger: Any = None
+
+
+class ResolverOut(_Out):
+    """resolver 块:切法一恒 {"configured": false, "reachable": null}
+    (解析器是切法二,契约 §3)。"""
+    configured: bool
+    reachable: Optional[bool] = None
+
+
+class LookupKeyOut(_Out):
+    """GET /api/lookup?q= 响应。result 声明成 dict(不过滤、不重排):
+    IP 键 = LookupResult 字形、其他键 = ObservableResult 字形,保证与
+    流里 row.result 同字节(契约 §2/§3)。"""
+    key: KeyRefOut
+    result: dict
+    related: list[RelationRefOut]
+    resolver: ResolverOut
+
+
 class LookupResultOut(_Out):
     """GET /api/lookup/{ip} — 与 POST /api/query/stream 每行同构。"""
     ip: str

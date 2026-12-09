@@ -375,6 +375,11 @@ def test_demo_stix_same_header_rule_as_lookup():
         assert c.get("/api/lookup/1.1.1.1/stix").status_code == 403
         res = c.get("/api/lookup/1.1.1.1/stix", headers=HEADER)
         assert res.status_code != 403
+        # #678 B4 修批 P2-3:新键端点 /api/stix 同一鉴权面(_DEMO_HEADER_PREFIXES
+        # 里的 "/api/stix" 那行被删 → 本段红;守卫后路由层 400,非 403)。
+        assert c.get("/api/stix").status_code == 403
+        res = c.get("/api/stix", headers=HEADER)
+        assert res.status_code != 403
 
 
 def test_demo_admin_credentials_bypass_guard():

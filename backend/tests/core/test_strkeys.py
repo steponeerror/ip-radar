@@ -1,0 +1,489 @@
+"""B2(#981):每源非 IP 键小 LMDB(_strkeys)的存储与重建接线。
+
+钉什么(表驱动,一个用例只钉一件事):
+- 存储往返:同键多证据按写入顺序读回、键间不串、2048 字符 URL 键、
+  摘要碰撞防御(row["k"] == key 核对,变异①:删核对 →
+  test_digest_collision_other_key_not_returned 红);
+- 提交协议:commit 换 ptr / .count=entries / prune 旧纪元(变异②:不写
+  .count → test_commit_swaps_ptr_count_prunes 红)、abort 旧态原样;
+- 守卫:暂存写完后原始文件被换 RuntimeError、零行返回 None + WARNING、
+  MapFull 扩容重试;
+- 接线协议(rebuild_with_keys,顺序是本票核心):两库都建、IP 重建抛错
+  键库不提交、IP 提交后原始文件被换键库不提交(变异③:删第 4 步 →
+  test_raw_swapped_after_ip_commit_keys_not_committed 红)、无键库源
+  恰调一次 rebuild 且不产生键库目录。
+"""
+import lmdb
+import pytest
+import threading
+import time
+from pathlib import Path
+
+from ipdb import _strkeys
+from ipdb._sources import _lmdb as _db
+
+
+class _Ev:
+    """Evidence 同构最小桩(to_dict 形状与源 IP 行一致)。"""
+
+    def __init__(self, d):
+        self._d = d
+
+    def to_dict(self):
+        return dict(self._d)
+
+
+class _FakeSrc:
+    """最小源桩:stage_keys / rebuild_with_keys 用到的面齐了
+    (_path / _data_files / filename / _data_dir / harvest_keys)。"""
+
+    name = "fakekeys"
+    filename = "fake.csv"
+    has_keys = True
+
+    def __init__(self, data_dir, rows=()):
+        self._data_dir = Path(data_dir)
+        self._path = self._data_dir / self.filename
+        self._path.write_text("1.2.3.4\n")      # 原始文件(签名对象)
+        self.rows = list(rows)
+        self.rebuild_calls = 0
+
+    def _data_files(self):
+        return [self._path]
+
+    def harvest_keys(self):
+        yield from self.rows
+
+
+class _RebuildingSrc(_FakeSrc):
+    """rebuild 走真实提交路径(rebuild_lmdb:新纪元 + ptr swap + sidecars)
+    的假源,验证 rebuild_with_keys 的接线协议。"""
+
+    def rebuild(self, progress=None):
+        from ipdb._sources._lmdb import rebuild_lmdb
+        envs = []
+        n = rebuild_lmdb(
+            [("1.2.3.0/24", [{"classification_type": "c2-server",
+                              "verdict": "malicious", "reliability": 0.7}])],
+            self._data_dir / f"{self.filename}.lmdb",
+            lambda e, d: envs.append(e))
+        envs[0].close()
+        self.rebuild_calls += 1
+        return n
+
+
+ROWS3 = [("evil.example", _Ev({"classification_type": "c2-server",
+                               "verdict": "malicious", "reliability": 0.7})),
+         ("evil.example", _Ev({"classification_type": "bot", "verdict": "malicious"})),
+         ("evil.example", _Ev({"classification_type": "other"}))]
+
+
+def _commit_store(src):
+    staged = _strkeys.stage_keys(src)
+    assert staged is not None
+    staged.commit()
+    return staged
+
+
+# ── 存储往返 ──────────────────────────────────────────────
+
+def test_same_key_three_evidence_read_back_in_order(tmp_path):
+    src = _FakeSrc(tmp_path, ROWS3)
+    staged = _strkeys.stage_keys(src)
+    assert (staged.n_keys, staged.n_rows) == (3, 3)   # 每行一条证据,同键多证据算多行
+    staged.commit()
+    rows = _strkeys.read_rows(_strkeys.keys_base(src), "evil.example")
+    assert [r["classification_type"] for r in rows] == ["c2-server", "bot", "other"]
+
+
+def test_two_keys_do_not_cross(tmp_path):
+    src = _FakeSrc(tmp_path, [("a.example", _Ev({"marker": "A"})),
+                              ("b.example", _Ev({"marker": "B"}))])
+    _commit_store(src)
+    base = _strkeys.keys_base(src)
+    assert _strkeys.read_rows(base, "a.example") == [{"marker": "A"}]
+    assert _strkeys.read_rows(base, "b.example") == [{"marker": "B"}]
+    assert _strkeys.read_rows(base, "c.example") == []
+
+
+def test_2048_char_url_key_roundtrip(tmp_path):
+    url = "http://evil.example/p?" + "a" * 2026      # 规范键 2048 字符
+    assert len(url) == 2048
+    src = _FakeSrc(tmp_path, [(url, _Ev({"marker": "U"}))])
+    _commit_store(src)
+    assert _strkeys.read_rows(_strkeys.keys_base(src), url) == [{"marker": "U"}]
+
+
+@pytest.mark.parametrize("bad", ["", "a\x00b", "x" * 2049])
+def test_invalid_canonical_key_raises(tmp_path, bad):
+    src = _FakeSrc(tmp_path, [(bad, _Ev({}))])
+    with pytest.raises(ValueError):
+        _strkeys.stage_keys(src)
+
+
+def test_digest_collision_other_key_not_returned(tmp_path):
+    """变异①判别:同摘要(sha256 碰撞不可造,用「直接往库里写一行
+    k=A 摘要下但 k 字段是 B 的行」模拟)另一键不得读回——读侧必须核
+    row["k"] == key。"""
+    src = _FakeSrc(tmp_path, [("real.example", _Ev({"marker": "R"}))])
+    _commit_store(src)
+    base = _strkeys.keys_base(src)
+    epoch = _db.read_ptr(base)
+    env = lmdb.open(str(_db.env_dir(base, epoch)), subdir=True, max_dbs=1)
+    with env.begin(write=True) as txn:
+        txn.put(_strkeys._db_key("real.example", 99),
+                _strkeys._db_value("forged.example", {"marker": "F"}))
+    env.close()
+    # 同摘要前缀(同键的下一序号)但 k ≠ 查询键:必须被核对拦下,宁少算
+    assert _strkeys.read_rows(base, "real.example") == [{"marker": "R"}]
+
+
+def test_read_rows_missing_ptr_empty(tmp_path):
+    base = tmp_path / "nothing.strkeys.lmdb"
+    assert _strkeys.read_rows(base, "a.example") == []
+
+
+# ── 提交 / 弃提交协议 ──────────────────────────────────────
+
+def test_commit_swaps_ptr_count_prunes(tmp_path):
+    src = _FakeSrc(tmp_path, [("a.example", _Ev({}))])
+    (tmp_path / "fake.csv.strkeys.lmdb.0").mkdir()    # 旧纪元目录,commit 后必须被 prune
+    (tmp_path / "fake.csv.strkeys.lmdb.0" / "data.mdb").write_bytes(b"x")
+    staged = _strkeys.stage_keys(src)
+    first = staged.epoch
+    assert first == 1                                  # 首建 = 最大现存 + 1
+    staged.commit()
+    base = _strkeys.keys_base(src)
+    assert _db.read_ptr(base) == first
+    assert int(_db.count_path(base).read_text().strip()) == staged.n_keys == 1
+    assert not (tmp_path / "fake.csv.strkeys.lmdb.0").exists()
+    # 二轮:再 commit 一个新纪元,旧纪元(第一轮)被 prune
+    src.rows = [("b.example", _Ev({}))]
+    _commit_store(src)
+    assert _db.read_ptr(base) == first + 1
+    assert not (tmp_path / f"fake.csv.strkeys.lmdb.{first}").exists()
+
+
+def test_abort_keeps_old_ptr_epoch_no_staging(tmp_path):
+    src = _FakeSrc(tmp_path, [("a.example", _Ev({}))])
+    _commit_store(src)
+    base = _strkeys.keys_base(src)
+    old_epoch = _db.read_ptr(base)
+    src.rows = [("b.example", _Ev({}))]
+    staged = _strkeys.stage_keys(src)
+    staged.abort()
+    assert _db.read_ptr(base) == old_epoch
+    assert (_db.env_dir(base, old_epoch)).is_dir()
+    assert not list(tmp_path.glob("*.strkeys.lmdb.*.new.*"))
+
+
+def test_raw_swapped_after_staging_raises_ptr_unchanged(tmp_path):
+    src = _FakeSrc(tmp_path, [("a.example", _Ev({}))])
+    _commit_store(src)
+    base = _strkeys.keys_base(src)
+    old_epoch = _db.read_ptr(base)
+
+    class _SwapMid(_FakeSrc):
+        """harvest 中途改原始文件(size/mtime 变 → 签名变)。"""
+
+        def harvest_keys(self):
+            yield "b.example", _Ev({"marker": "1"})
+            with open(self._path, "a") as f:
+                f.write("5.6.7.8\n")
+            yield "c.example", _Ev({"marker": "2"})
+
+    src2 = _SwapMid(tmp_path, [])
+    with pytest.raises(RuntimeError, match="raw file changed during rebuild"):
+        _strkeys.stage_keys(src2)
+    assert _db.read_ptr(base) == old_epoch
+    assert not list(tmp_path.glob("*.strkeys.lmdb.*.new.*"))
+
+
+def test_zero_rows_returns_none_with_warning(tmp_path, caplog):
+    src = _FakeSrc(tmp_path, [("a.example", _Ev({}))])
+    _commit_store(src)
+    base = _strkeys.keys_base(src)
+    old_epoch = _db.read_ptr(base)
+    src.rows = []
+    with caplog.at_level("WARNING"):
+        assert _strkeys.stage_keys(src) is None
+    assert any("keeping old key store" in r.message for r in caplog.records)
+    assert _db.read_ptr(base) == old_epoch          # ptr 不变
+
+
+def test_zero_rows_no_history_returns_none_silent(tmp_path, caplog):
+    src = _FakeSrc(tmp_path, [])
+    with caplog.at_level("WARNING"):
+        assert _strkeys.stage_keys(src) is None     # 无历史:静默零态
+    assert not any("keeping old key store" in r.message for r in caplog.records)
+
+
+def test_stage_keys_missing_raw_file_returns_none(tmp_path, caplog):
+    """#982 评审 P2-2:原始数据文件不存在 → 不建暂存、打 WARNING、
+    返回 None(与零行同一出口)。Source.rebuild 对缺文件返回 0,两条
+    重建车道对「缺文件 = 空源」的口径从此一致(原先 harvest 开文件抛
+    FileNotFoundError,整轮判失败)。"""
+    src = _FakeSrc(tmp_path, [("a.example", _Ev({}))])
+    src._path.unlink()
+    with caplog.at_level("WARNING"):
+        assert _strkeys.stage_keys(src) is None
+    assert any("skipping key store" in r.message for r in caplog.records)
+    assert not list(tmp_path.glob("*.strkeys.lmdb.*.new.*"))   # 未建任何暂存
+
+
+def test_map_full_grows_and_retries(tmp_path, monkeypatch):
+    """MapFullError 扩容路径(#981 修批 P2-3:起始 16 KiB,600 行远装
+    不下——扩容必须真的发生过才可能成功)。lmdb 2.3.0(cffi)只有
+    set_mapsize(工作日志 B2 节实测)且 Environment 是不可变类型、类上
+    打不了 spy——包公开缝 lmdb.open,给返回的 env 套一层只记录
+    set_mapsize 调用的透传壳,断言扩容序列;数据无损。"""
+    monkeypatch.setattr(_strkeys, "MAP_SIZE_START", 16 * 1024)
+    grown: list[int] = []
+    real_open = lmdb.open
+
+    class _RecordingEnv:
+        """只拦 set_mapsize 记一笔,其余全部透传真 env。"""
+
+        def __init__(self, env):
+            self._env = env
+
+        def set_mapsize(self, size):
+            grown.append(size)
+            return self._env.set_mapsize(size)
+
+        def __getattr__(self, name):
+            return getattr(self._env, name)
+
+    def _spy_open(path, **kw):
+        return _RecordingEnv(real_open(path, **kw))
+
+    monkeypatch.setattr(lmdb, "open", _spy_open)
+    rows = [(f"k{i}.example", _Ev({"i": i})) for i in range(600)]
+    src = _FakeSrc(tmp_path, rows)
+    _commit_store(src)
+    base = _strkeys.keys_base(src)
+    assert grown, "扩容从未发生(16 KiB 起始装不下 600 行却没触 MapFull 重试?)"
+    assert grown[0] == 16 * 1024 * 2          # 首次扩容 = 起始 × 2
+    assert grown[-1] > 16 * 1024
+    assert _db.read_ptr(base) is not None
+    for i in range(600):
+        assert _strkeys.read_rows(base, f"k{i}.example") == [{"i": i}]
+
+
+def test_open_env_read_on_strkeys_env_ok(tmp_path):
+    """读侧复用 _lmdb.open_env_read:它开完会预热 payloads 子库句柄,
+    单库 env 应当只是缓存 None,不报错(#981 任务书 §1 要求测试证明)。"""
+    from ipdb._sources import _lmdb
+    src = _FakeSrc(tmp_path, [("a.example", _Ev({}))])
+    _commit_store(src)
+    base = _strkeys.keys_base(src)
+    env = _lmdb.open_env_read(_db.env_dir(base, _db.read_ptr(base)))
+    with env.begin() as txn:
+        assert txn.stat()["entries"] == 1
+
+
+# ── 重建接线 rebuild_with_keys ─────────────────────────────
+
+def test_rebuild_with_keys_builds_both(tmp_path):
+    src = _RebuildingSrc(tmp_path, [("evil.example", _Ev({"marker": "E"}))])
+    n = _strkeys.rebuild_with_keys(src)
+    assert n == 1 and src.rebuild_calls == 1
+    ip_base = tmp_path / "fake.csv.lmdb"
+    assert _db.read_ptr(ip_base) is not None
+    assert int(_db.count_path(ip_base).read_text().strip()) == 1
+    assert _strkeys.read_rows(_strkeys.keys_base(src), "evil.example") == [{"marker": "E"}]
+
+
+def test_rebuild_error_aborts_keys(tmp_path):
+    src = _RebuildingSrc(tmp_path, [("a.example", _Ev({}))])
+    _commit_store(src)
+    base = _strkeys.keys_base(src)
+    old_epoch = _db.read_ptr(base)
+    src.rows = [("b.example", _Ev({}))]
+
+    def _boom(progress=None):
+        raise RuntimeError("rebuild exploded")
+
+    src.rebuild = _boom
+    with pytest.raises(RuntimeError, match="rebuild exploded"):
+        _strkeys.rebuild_with_keys(src)
+    assert _db.read_ptr(base) == old_epoch                       # 键库 ptr 不变
+    assert not list(tmp_path.glob("*.strkeys.lmdb.*.new.*"))     # 无暂存
+    assert src.rebuild_calls == 0
+
+
+def test_raw_swapped_after_ip_commit_keys_not_committed(tmp_path):
+    """变异③判别:IP 库提交完后原始文件被换 → 键库不提交并抛(第 4 步)。
+    此时 IP 库已是新数据、键库还是旧版——唯一的两边不同版窗口,抛出去
+    让任务按既有失败退避重试自愈。"""
+
+    class _SwapAfterCommit(_RebuildingSrc):
+        def rebuild(self, progress=None):
+            n = super().rebuild(progress=progress)     # IP 库已提交(ptr 已换)
+            with open(self._path, "a") as f:           # 然后原始文件被换
+                f.write("9.9.9.9\n")
+            return n
+
+    src = _SwapAfterCommit(tmp_path, [("a.example", _Ev({}))])
+    _commit_store(src)
+    base = _strkeys.keys_base(src)
+    old_epoch = _db.read_ptr(base)
+    src.rows = [("b.example", _Ev({}))]
+    with pytest.raises(RuntimeError, match="raw file changed during rebuild"):
+        _strkeys.rebuild_with_keys(src)
+    assert _db.read_ptr(base) == old_epoch             # 键库不提交
+    assert not list(tmp_path.glob("*.strkeys.lmdb.*.new.*"))
+
+
+class _NoKeys(_RebuildingSrc):
+    has_keys = False
+
+
+def test_no_keys_source_rebuild_once_no_key_dirs(tmp_path):
+    src = _NoKeys(tmp_path, [("a.example", _Ev({}))])   # rows 应被完全无视
+    n = _strkeys.rebuild_with_keys(src)
+    assert n == 1
+    assert src.rebuild_calls == 1                       # rebuild 恰好被调一次
+    assert not list(tmp_path.rglob("*strkeys*"))        # 没有任何键库目录产生
+
+
+# ── 修批(#981 评审 P2)─────────────────────────────
+
+def test_read_rows_concurrent_threads_agree(tmp_path):
+    """P2-2 判别:read_rows 的 env 强引用表 + 探活复用。两线程并发数
+    百次打同一键库,不得抛 py-lmdb「already open in this process」(旧实
+    现每调用开关一次 env、_OPEN_ENVS 弱值表无人持强引用,同路径重开可
+    撞注册表竞态,test_reader_pair.py:146-149 载),结果与单线程基线一
+    致。不用 sleep 凑时序。"""
+    src = _FakeSrc(tmp_path, ROWS3)
+    _commit_store(src)
+    base = _strkeys.keys_base(src)
+    baseline = _strkeys.read_rows(base, "evil.example")
+    assert baseline
+    errors: list[BaseException] = []
+    barrier = threading.Barrier(2)
+
+    def worker():
+        try:
+            barrier.wait()
+            for _ in range(300):
+                if _strkeys.read_rows(base, "evil.example") != baseline:
+                    raise AssertionError(
+                        "concurrent read_rows diverged from baseline")
+        except BaseException as e:      # noqa: BLE001 — 原样回传主线程
+            errors.append(e)
+
+    ts = [threading.Thread(target=worker) for _ in range(2)]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join(timeout=30)
+    assert not errors, errors[:3]
+
+
+def test_stage_keys_cleans_stale_staging_dir(tmp_path):
+    """P2-5:stage_keys 入口调 _lmdb.cleanup_stale——上次崩溃留下的
+    .new.<pid> 暂存目录(pid 写一个不存在的)在下一轮重建入口被清掉。
+
+    两腿:①任务书字面(整轮重建后 .new.<pid> 被删——这腿本身不判别:
+    next_epoch 把 .new.<pid> 头算进纪元、commit 的 prune 又删 < epoch
+    目录,不带清扫也会碰巧删掉);②判别腿 = 零行重建:0 行提前返回
+    「不提交保旧库」,commit 的 prune 够不到它,没有入口清扫就永远躺
+    着(变异②删 cleanup_stale 调用 → 本腿红)。"""
+    src = _FakeSrc(tmp_path, [("a.example", _Ev({}))])
+    _commit_store(src)                       # 先有现役键库(ptr=1)
+    base = _strkeys.keys_base(src)
+    stale_a = base.parent / f"{base.name}.2.new.4194303"
+    stale_a.mkdir()
+    (stale_a / "data.mdb").write_bytes(b"x")
+    src.rows = [("b.example", _Ev({}))]      # 腿①:整轮重建
+    _commit_store(src)
+    assert not stale_a.exists()
+    stale_b = base.parent / f"{base.name}.9.new.4194303"
+    stale_b.mkdir()
+    (stale_b / "data.mdb").write_bytes(b"x")
+    src.rows = []                            # 腿②:零行,不提交
+    assert _strkeys.stage_keys(src) is None
+    assert not stale_b.exists()              # 入口清扫已删
+    assert _db.read_ptr(base) is not None    # 旧库原样
+
+
+def _make_manager(by_name: dict, tmp_path):
+    """照 test_rebuild_subprocess._make_manager 的搭法(锁表注入);
+    代价账本 cost_path 指 tmp,不碰真数据目录。"""
+    from ipdb._tasks import UpdateManager
+    locks: dict[str, threading.Lock] = {}
+
+    def lock_for(n):
+        locks.setdefault(n, threading.Lock())
+        return locks[n]
+
+    return UpdateManager(resolve_source=lambda n: by_name.get(n),
+                         lock_for=lock_for, cost_path=tmp_path / "cost.json")
+
+
+def _wait_terminal(mgr, task, timeout=30):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        state = mgr.task_state(task.id)
+        if state in ("done", "failed", "cancelled"):
+            return state
+        time.sleep(0.05)
+    return mgr.task_state(task.id)
+
+
+def test_manager_lane_writes_key_store(tmp_path):
+    """P2-4(manager 车道,_tasks.py _run_task 进程内调用点):
+    has_keys=True 的源经 UpdateManager 真任务 rebuild_only 重建后键库
+    落盘:ptr 存在、read_rows 取得到行。"""
+    src = _RebuildingSrc(tmp_path, [("evil.example", _Ev({"marker": "M"}))])
+    mgr = _make_manager({"fakekeys": src}, tmp_path)
+    task = mgr.enqueue_one_detached("fakekeys", rebuild_only=True)
+    assert _wait_terminal(mgr, task) == "done"
+    base = _strkeys.keys_base(src)
+    assert _db.read_ptr(base) is not None
+    assert _strkeys.read_rows(base, "evil.example") == [{"marker": "M"}]
+
+
+def test_rebuild_child_main_lane_writes_key_store(tmp_path, monkeypatch):
+    """P2-4(子进程车道,_rebuild_child.py _main 调用点)。生产命令是
+    `python -m ipdb._rebuild_child <name>`,但子进程 registry 固定名册、
+    注入不了假源(test_rebuild_subprocess.py 注释载,真源要到 B2b 才
+    has_keys=True)——故进程内直调 _main,monkeypatch 公开门
+    ipdb._registry.find_source 交假源。两个优先级开关设 0:_main 会给
+    本进程 ionice/nice,pytest 进程不该被降。"""
+    monkeypatch.setenv("IP_RADAR_REBUILD_IONICE", "0")
+    monkeypatch.setenv("IP_RADAR_REBUILD_NICE", "0")
+    src = _RebuildingSrc(tmp_path, [("evil.example", _Ev({"marker": "C"}))])
+    import ipdb._registry as _registry_mod
+    monkeypatch.setattr(_registry_mod, "find_source", lambda n: src)
+    from ipdb import _rebuild_child
+    assert _rebuild_child._main(["fakekeys"]) == 0
+    base = _strkeys.keys_base(src)
+    assert _db.read_ptr(base) is not None
+    assert _strkeys.read_rows(base, "evil.example") == [{"marker": "C"}]
+
+
+def test_key_env_evicts_old_epochs_of_same_base(tmp_path):
+    """终审 P1-1(#678 切法一):换纪元后 _key_env 逐出同 base 的旧纪元
+    句柄(只 pop 不 close)——旧 data.mdb 所在目录已被 commit prune,
+    句柄永驻则每个被查过的纪元留 24–102 MB 磁盘不回收。表键是纪元目录
+    路径 <base>.<epoch>,同 base 各纪元共享去掉尾段纪元号的词干。删除
+    逐出循环本条红(变异①)。"""
+    _strkeys._KEY_ENVS.clear()
+    try:
+        src = _FakeSrc(tmp_path, [("evil.example", _Ev({"marker": "N"}))])
+        base = _strkeys.keys_base(src)
+        _commit_store(src)                       # 纪元 0
+        epoch0 = _db.read_ptr(base)
+        assert _strkeys.read_rows(base, "evil.example") == [{"marker": "N"}]
+        assert _db.env_dir(base, epoch0) and str(_db.env_dir(base, epoch0)) in _strkeys._KEY_ENVS
+        _commit_store(src)                       # 纪元 1(换纪元)
+        epoch1 = _db.read_ptr(base)
+        assert epoch1 != epoch0
+        _strkeys.read_rows(base, "evil.example")
+        remaining = [k for k in _strkeys._KEY_ENVS
+                     if k.startswith(str(base) + ".")]
+        assert remaining == [str(_db.env_dir(base, epoch1))]
+    finally:
+        _strkeys._KEY_ENVS.clear()

@@ -1020,6 +1020,43 @@ class Registry:
             inp.attributes[akey] = _order_asset_stmts(inp.attributes[akey])
         return inp
 
+    def lookup_key(self, key: str, *,
+                   allowed_sources: frozenset[str] | None = None) -> dict:
+        """非 IP 键查询(伞票 #678 切法一 B2,#981):镜像 collect + fuse
+        的两段式,只问有键库(has_keys)的源。没有键库的源不参与、也不
+        计数。inp.addr 传 None:非 IP 键没有地址对象,fuse 的 context 走
+        _merge.RangeSpecificity.merge 的 None 分支(证人带 ip_range 才碰
+        地址;test_lookup_key.py 用测试证明 addr=None 跑得通)。
+
+        返回 ObservableResult(接口契约 cut1/api-contract.md §2):
+        key_type / raw 由调用方(B3 端点)填,本层恒 None;classifications
+        / attributes / threat 三字段与 GET /api/lookup/{ip} 返回里同名字
+        段同一套代码(LookupResult.to_dict,不另写一份序列化)。不接
+        端点、不接批量流(B3)。"""
+        inp = new_input(key, None, allowed_sources)
+        for source in self.enabled_sources():
+            if allowed_sources is not None and source.name not in allowed_sources:
+                continue
+            if not getattr(source, "has_keys", False):
+                continue      # 没有键库的源不参与,也不计数
+            try:
+                raw = source.query_key(key)
+            except Exception as e:
+                logger.warning(f"{source.name} query_key failed for {key}: {e}")
+                continue
+            if not raw:
+                continue
+            self.ingest(inp, source, raw)
+        for akey in list(inp.attributes.keys()):
+            inp.attributes[akey] = _order_asset_stmts(inp.attributes[akey])
+        res = self.fuse(inp)
+        payload = res.to_dict()
+        return {"key": key, "key_type": None, "raw": None,
+                "classifications": payload["classifications"],
+                "attributes": payload["attributes"],
+                "threat": payload["threat"],
+                "error": None}
+
     def fuse(self, inp: LookupInput, *, asof: float | None = None) -> LookupResult:
         """只融合段(#444 拆分):吃取数面容器,产出与拆分前 lookup() 逐字节
         相同的 LookupResult。函数体自 context 组装到 return 原样搬自
@@ -1474,6 +1511,11 @@ def ingest(inp: LookupInput, source, raw) -> None:
 def collect(ip: str, addr=None, *,
             allowed_sources: frozenset[str] | None = None) -> LookupInput:
     return default.collect(ip, addr, allowed_sources=allowed_sources)
+
+
+def lookup_key(key: str, *,
+               allowed_sources: frozenset[str] | None = None) -> dict:
+    return default.lookup_key(key, allowed_sources=allowed_sources)
 
 
 def fuse(inp: LookupInput, *, asof: float | None = None) -> LookupResult:

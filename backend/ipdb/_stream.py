@@ -1,7 +1,8 @@
 """流式 NDJSON 协议面(#533 自 main.py 迁入,#495 定形状)。
 
 协议面:start{total} → row{idx,result} × N → progress{done,total}
-→ done{invalid_lines, ipv6_unsupported[, error, code]}。前端对侧声明是
+→ done{invalid_lines, ipv6_unsupported[, recognized][, error, code]}
+(recognized = 非 IP 键行数,#678 契约 §2;纯 IP 批恒不带该键)。前端对侧声明是
 frontend/src/api.ts 的 `type StreamEvent`;两边键集由机读契约对拍
 (backend/tests/core/test_stream_contract.py),改形状先改这里再改前端。
 已知例外:start 无构造函数(全仓单点发射,_stream_lookup 入口一处,
@@ -17,6 +18,7 @@ from concurrent.futures.process import BrokenProcessPool
 import orjson
 
 from ipdb import _batch_pool
+from ipdb import _registry
 from ipdb._errors import ErrorCode
 
 
@@ -28,18 +30,77 @@ def _progress_event(done, total):
     return {"type": "progress", "done": done, "total": total}
 
 
-def _done_event(invalid_lines, ipv6_unsupported, *, error=None, code=None):
+def _done_event(invalid_lines, ipv6_unsupported, *, recognized=None,
+                error=None, code=None):
     """done 终态事件:无错只带三个基础键;出错追 error(裸字符串)与
     code(语义码),两者必须同给或同不给。键插入顺序与旧手写字面量
-    一致,orjson 输出字节不变。"""
+    一致,orjson 输出字节不变。recognized 不为 None 时插在
+    ipv6_unsupported 之后、error/code 之前(#678 契约 §2;纯 IP 批次
+    恒 None,字节不变)。"""
     if (error is None) != (code is None):
         raise ValueError("done 事件:error 与 code 必须同时给或同时不给")
     evt = {"type": "done", "invalid_lines": invalid_lines,
            "ipv6_unsupported": ipv6_unsupported}
+    if recognized is not None:
+        evt["recognized"] = recognized
     if error is not None:
         evt["error"] = error
         evt["code"] = code
     return evt
+
+
+def _lookup_key_chunk(keys, allowed):
+    """后台线程体(#983 修批):查一片键(至多 INLINE_THRESHOLD 个),
+    产出 [(idx, ObservableResult)]。键查找只在主进程线程做——进程池里
+    的进程没有键库。key_type / raw 由本层填(Registry.lookup_key 恒
+    None,契约 §2 由调用方填)。"""
+    out = []
+    for idx, key in keys:
+        d = _registry.lookup_key(key.value, allowed_sources=allowed)
+        d["key_type"] = key.type
+        d["raw"] = key.raw
+        out.append((idx, d))
+    return out
+
+
+async def _finish_key_rows(expansion, allowed, chunk_size=None):
+    """键行收尾 helper(#983 任务书 §2;#983 修批 P1-2/P2-3/P2-4 重写):
+    键行按片查——每片 chunk_size 个(缺省 INLINE_THRESHOLD;公开缝,
+    测试可调片大小,不碰私名),一片经 loop.run_in_executor 算完就发
+    这一片的 row 事件再查下一片(P2-3:不再整批攒结果——大键批内存
+    有片上界,流上不再长时间无字节)。每片的 await 包 try/except——
+    出错照现有出错收尾发一条带 recognized/error/code 的 done 后
+    return,不再查剩余片(P1-2:流必有终态事件,不静默截断;P2-4:
+    出错后不再占线程把剩余键查完)。全部片发完 → progress{total,
+    total}(IP 路径进度计数不动,这里补齐到满格)→ done(recognized)。
+    三处正常收尾共用。"""
+    if chunk_size is None:
+        chunk_size = _batch_pool.INLINE_THRESHOLD
+    loop = asyncio.get_running_loop()
+    it = expansion.iter_keys()
+    while True:
+        batch = list(itertools.islice(it, chunk_size))
+        if not batch:
+            break
+        try:
+            rows = await loop.run_in_executor(
+                None, _lookup_key_chunk, batch, allowed)
+        except Exception as e:            # done-error 不静默 (spec §4)
+            logging.getLogger(__name__).exception("key rows lookup error")
+            yield (orjson.dumps(_done_event(
+                expansion.invalid, expansion.ipv6,
+                recognized=expansion.recognized or None,
+                error=str(e) or type(e).__name__,
+                code=ErrorCode.internal.value)) + b"\n")
+            return
+        for idx, d in rows:
+            yield orjson.dumps(_row_event(idx, d)) + b"\n"
+    if expansion.recognized:
+        yield (orjson.dumps(_progress_event(expansion.total, expansion.total))
+               + b"\n")
+    yield (orjson.dumps(_done_event(expansion.invalid, expansion.ipv6,
+                                    recognized=expansion.recognized))
+           + b"\n")
 
 
 async def _emit_chunks(src, total, done_start=0, allowed=None):
@@ -55,10 +116,12 @@ async def _emit_chunks(src, total, done_start=0, allowed=None):
         if not batch:
             break
         ips = [ip for _, ip in batch]
-        start_idx = batch[0][0]
         dicts = await asyncio.to_thread(_batch_pool._work_chunk, ips, allowed)
-        for i, d in enumerate(dicts):
-            yield orjson.dumps(_row_event(start_idx + i, d)) + b"\n"
+        # 修批 P1-1:每个 IP 项用自己的输入行号——混合批里键行占号不
+        # 产出,「片首行号 + 序号」会让键行后面的 IP 行错号(与键行重复,
+        # 前端按 idx 放格子互相覆盖)。纯 IP 批行号连续,输出字节不变。
+        for (idx, _ip), d in zip(batch, dicts):
+            yield orjson.dumps(_row_event(idx, d)) + b"\n"
         done += len(dicts)
         yield orjson.dumps(_progress_event(min(done, total), total)) + b"\n"
         await asyncio.sleep(0)
@@ -96,8 +159,13 @@ async def _stream_lookup(expansion, allowed: frozenset[str] | None = None):
             logging.getLogger(__name__).exception("inline stream error")
             yield (orjson.dumps(_done_event(
                 expansion.invalid, expansion.ipv6,
+                recognized=expansion.recognized or None,
                 error=str(e) or type(e).__name__,
                 code=ErrorCode.internal.value)) + b"\n")
+            return
+        if expansion.recognized:
+            async for evt in _finish_key_rows(expansion, allowed):
+                yield evt
             return
         yield (orjson.dumps(
             _done_event(expansion.invalid, expansion.ipv6)) + b"\n")
@@ -107,16 +175,16 @@ async def _stream_lookup(expansion, allowed: frozenset[str] | None = None):
     yield (orjson.dumps(_progress_event(0, total)) + b"\n")
     loop = asyncio.get_running_loop()
     it = iter(expansion)
-    fut_to_chunk: dict = {}  # {future: (start_idx, ips)}
+    fut_to_chunk: dict = {}  # {future: (idxs, ips)} — 修批 P1-1:存各自行号
     try:
         while True:
             batch = list(itertools.islice(it, chunk_size))
             if not batch:
                 break
-            start_idx = batch[0][0]
+            idxs = [idx for idx, _ in batch]
             ips = [ip for _, ip in batch]
             fut = loop.run_in_executor(pool, _batch_pool._work_chunk, ips, allowed)
-            fut_to_chunk[fut] = (start_idx, ips)
+            fut_to_chunk[fut] = (idxs, ips)
     except BrokenProcessPool:
         logging.getLogger(__name__).warning(
             "stream batch pool broke during submit; streaming inline")
@@ -129,8 +197,13 @@ async def _stream_lookup(expansion, allowed: frozenset[str] | None = None):
             logging.getLogger(__name__).exception("submit-fallback stream error")
             yield (orjson.dumps(_done_event(
                 expansion.invalid, expansion.ipv6,
+                recognized=expansion.recognized or None,
                 error=str(e) or type(e).__name__,
                 code=ErrorCode.internal.value)) + b"\n")
+            return
+        if expansion.recognized:
+            async for evt in _finish_key_rows(expansion, allowed):
+                yield evt
             return
         yield (orjson.dumps(
             _done_event(expansion.invalid, expansion.ipv6)) + b"\n")
@@ -144,11 +217,10 @@ async def _stream_lookup(expansion, allowed: frozenset[str] | None = None):
             finished, pending = await asyncio.wait(
                 pending, return_when=asyncio.FIRST_COMPLETED)
             for fut in finished:
-                start_idx, _ = fut_to_chunk[fut]
+                idxs, _ = fut_to_chunk[fut]
                 dicts = fut.result()
-                for i, d in enumerate(dicts):
-                    yield orjson.dumps(
-                        _row_event(start_idx + i, d)) + b"\n"
+                for idx, d in zip(idxs, dicts):
+                    yield orjson.dumps(_row_event(idx, d)) + b"\n"
                 emitted.add(fut)
                 done_count += len(dicts)
                 yield orjson.dumps(
@@ -164,13 +236,13 @@ async def _stream_lookup(expansion, allowed: frozenset[str] | None = None):
         # LazyExpansion.__iter__ returns a fresh generator on each iter() call,
         # so re-iterating `expansion` would re-query from idx 0 — would
         # duplicate already-emitted rows. We track per-future instead.
-        un_emitted = [(start_idx, ips)
-                      for fut, (start_idx, ips) in fut_to_chunk.items()
+        un_emitted = [(idxs, ips)
+                      for fut, (idxs, ips) in fut_to_chunk.items()
                       if fut not in emitted]
         if un_emitted:
             # done_start = 已吐计数 = done_count (残局续发, 进度不回跳)
             un_emitted_stream = (
-                (si + i, ip) for si, ips in un_emitted for i, ip in enumerate(ips))
+                (idx, ip) for idxs, ips in un_emitted for idx, ip in zip(idxs, ips))
             try:
                 async for evt in _emit_chunks(
                         un_emitted_stream, total, done_start=done_count,
@@ -181,6 +253,7 @@ async def _stream_lookup(expansion, allowed: frozenset[str] | None = None):
                     "wait-fallback stream error")
                 yield (orjson.dumps(_done_event(
                     expansion.invalid, expansion.ipv6,
+                    recognized=expansion.recognized or None,
                     error=str(e) or type(e).__name__,
                     code=ErrorCode.internal.value)) + b"\n")
                 return
@@ -188,9 +261,14 @@ async def _stream_lookup(expansion, allowed: frozenset[str] | None = None):
         logging.getLogger(__name__).exception("stream lookup error")
         yield (orjson.dumps(_done_event(
             expansion.invalid, expansion.ipv6,
+            recognized=expansion.recognized or None,
             error=str(e) or type(e).__name__,
             code=ErrorCode.internal.value)) + b"\n")
         return
 
+    if expansion.recognized:
+        async for evt in _finish_key_rows(expansion, allowed):
+            yield evt
+        return
     yield orjson.dumps(
         _done_event(expansion.invalid, expansion.ipv6)) + b"\n"

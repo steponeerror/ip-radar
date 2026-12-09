@@ -186,6 +186,13 @@ class SourceBase:
     # 写,回退次数落日志 append_fallback=N),只是少挣追加的顺序 IO;
     # 不声明(缺省 False)= 普通写,行为与今日逐位相同。
     records_sorted: bool = False
+    # 非 IP 键库开关(伞票 #678 切法一,B2,#981):True = 源的
+    # harvest_keys() 产非 IP 行(域名 / URL / 哈希)证据,重建经
+    # _strkeys.rebuild_with_keys 接线、查询经 query_key()。三个真源
+    # (threatfox / urlhaus / tweetfeed)在 B2b 翻 True;本票只用测试
+    # 假源验证。getattr 鸭子型消费方(lmdb_backed 同款)缺省 False =
+    # 全部 IP 源零变化。
+    has_keys: bool = False
 
     def __init__(self, data_dir: Path):
         self._data_dir = data_dir
@@ -266,7 +273,37 @@ class SourceBase:
         """
         from . import _lmdb
         n = _lmdb.drop_staging(self._lmdb_base)
-        return _lmdb.drop_staging(self._lmdb6_base) + n
+        n = _lmdb.drop_staging(self._lmdb6_base) + n
+        if self.has_keys:      # #981 B2:键库暂存同律清扫(同一判定,<base>.<epoch>.new.<pid>)
+            from .. import _strkeys
+            n += _lmdb.drop_staging(_strkeys.keys_base(self))
+        return n
+
+    # ── 非 IP 键库钩子(伞票 #678 切法一,B2,#981)──
+
+    def harvest_keys(self):
+        """非 IP 键证据钩子,缺省不产任何行(has_keys=True 的源覆写)。
+
+        契约:yield (规范键, 证据) 二元组——第一个元素是规范键(域名 /
+        URL / 哈希的唯一写法,#678 切法一 A 节),第二个是该行证据,与该
+        源 IP 行用的 Evidence 同构(to_dict 形状)。规范键为空串 / 含 NUL
+        / 超 2048 字符是编程错误,_strkeys.stage_keys 直接抛 ValueError,
+        不吞。"""
+        return iter(())
+
+    @property
+    def keys_base(self) -> Path:
+        """本源非 IP 键库 base(<数据文件名>.strkeys.lmdb)。"""
+        from .. import _strkeys
+        return _strkeys.keys_base(self)
+
+    def query_key(self, key: str) -> list[dict]:
+        """非 IP 键查询:返回形状 = 该源 query(ip) 的返回形状(证据 dict
+        列表),Registry.ingest 原样能吃。没有键库的源恒 []。"""
+        if not self.has_keys:
+            return []
+        from .. import _strkeys
+        return _strkeys.read_rows(self.keys_base, key)
 
     @property
     def download_host(self) -> str | None:
