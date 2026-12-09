@@ -102,13 +102,38 @@ class ResolverOut(_Out):
     reachable: Optional[bool] = None
 
 
+class StixObjectOut(_Out):
+    """related_objects[].object:发布者原始 STIX 对象的七键视图
+    (#1017 B2;B1 契约 §4.7,external_references 原样带)。"""
+    stix_type: str
+    stix_id: str
+    name: str
+    description: Optional[str] = None
+    first_seen: Optional[str] = None
+    aliases: list = []
+    tool_types: list = []
+    external_references: list = []
+
+
+class RelatedObjectOut(_Out):
+    """related_objects[]:被查键的关联对象(团伙 / 它用的技术与工具,
+    #1017 B2;关系词用发布者自己的 indicates/uses/derived-from)。"""
+    source: str
+    relationship_type: str
+    direction: str
+    relationship_id: Optional[str] = None
+    object: StixObjectOut
+
+
 class LookupKeyOut(_Out):
     """GET /api/lookup?q= 响应。result 声明成 dict(不过滤、不重排):
     IP 键 = LookupResult 字形、其他键 = ObservableResult 字形,保证与
-    流里 row.result 同字节(契约 §2/§3)。"""
+    流里 row.result 同字节(契约 §2/§3)。related_objects 恒在(#1017
+    B2),没有就是空列表;它只展示、不参与判定,批查流行不带。"""
     key: KeyRefOut
     result: dict
     related: list[RelationRefOut]
+    related_objects: list[RelatedObjectOut] = []
     resolver: ResolverOut
 
 

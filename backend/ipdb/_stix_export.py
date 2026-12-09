@@ -393,6 +393,143 @@ def to_stix_bundle_for_key(key_type: str, value: str, result: dict,
     return json.loads(bundle.serialize())
 
 
+# 我们产的 indicates 关系的署名 external_references(许可第②条在导出里
+# 的落点,主会话裁定 2026-12-09:任务书 §4.5 原文)。
+_RWLIVE_ATTRIBUTION = {
+    "source_name": "ransomware.live",
+    "url": "https://www.ransomware.live",
+    "description": ("Source: Ransomware.live — non-commercial use only; "
+                    "commercial deployments need written permission "
+                    "from Ransomware.live"),
+}
+
+
+def append_related_objects(bundle: dict, key_type: str, value: str,
+                           result: dict, related_objects: list[dict],
+                           stix_objects) -> dict:
+    """把发布者的关联对象与关系追加进已导出的 bundle(#1017 B2,任务书
+    §4.5)。只追加:bundle 里原有的对象一个字段不改(测试 13 钉);
+    related_objects 为空原样返回(无证据时导出与改前逐字节相同,测试
+    12/14 钉)。
+
+    bundle:to_stix_bundle / to_stix_bundle_for_key 返回的解析后 JSON 字典
+    (objects 是列表)。key_type / value:键型与规范键(我们产的关系 id
+    用项目命名空间 uuid5,种子 "indicates|<键型>|<键值>|<分类>|<团伙 id>",
+    两次导出相同)。result:Registry.lookup_key / LookupResult.to_dict 的
+    字典(有 classifications)。related_objects:Registry.related_objects
+    的输出。stix_objects:取数回调(ids -> {id: 原始对象}),端点侧由各
+    has_related_objects 源的 stix_objects 合成。
+
+    追加的内容,顺序固定(两次导出字节相同):
+    ① 发布者原始对象 —— related_objects 每项的 object.stix_id、
+       relationship_id 指向的关系对象、这些对象的 created_by_ref /
+       object_marking_refs 指向的 identity / marking-definition、本源证据
+       行 extra.indicator_stix_id 指向的发布者 indicator(带着它,发布者
+       那条 indicates 关系在 bundle 里才不悬空),全部按 id 排序后原样
+       追加,一个字段不改;已在 bundle 里的 id 跳过(不重复追加)。
+    ② 我们产的关系 —— 每个指控分类(verdict ∈ _ACCUSING)且分类里有本源
+       证据行:对 bundle 里该分类的 Indicator(x_classification_type ==
+       分类)向团伙(related_objects 里 indicates/out 的 intrusion-set)
+       追加一条 indicates;同一分类同一团伙只一条;找不到对应 Indicator
+       就不追加(不抛)。
+    """
+    if not related_objects:
+        return bundle
+    objects = bundle.get("objects")
+    if not isinstance(objects, list):
+        return bundle
+
+    # ① 收 id → 一次回调取回 → 补第二轮(identity / marking-definition)
+    # → 按 id 排序逐个原样追加。
+    existing_ids = {o.get("id") for o in objects}
+    fetch_ids: list[str] = []
+    for item in related_objects:
+        obj = item.get("object") or {}
+        sid = obj.get("stix_id")
+        if isinstance(sid, str) and sid:
+            fetch_ids.append(sid)
+        rid = item.get("relationship_id")
+        if isinstance(rid, str) and rid:
+            fetch_ids.append(rid)
+    # 发布者 indicator 的收集面:related_objects 里出现过的源(不钉死
+    # ransomware_live —— 关系对象是哪个源的,它的指标 id 就从哪个源的证据
+    # 行拿;任务书 §4.5 的「本源」按这个口径,#1017 实现选择)。
+    rel_sources = {item.get("source") for item in related_objects
+                   if isinstance(item.get("source"), str)}
+    for ca in (result.get("classifications") or {}).values():
+        for d in ca.get("details") or []:
+            if d.get("source") not in rel_sources:
+                continue
+            iid = (d.get("extra") or {}).get("indicator_stix_id")
+            if isinstance(iid, str) and iid:
+                fetch_ids.append(iid)
+    fetched: dict[str, dict] = {}
+    if fetch_ids:
+        fetched.update(stix_objects(fetch_ids))
+        # 第一轮取回的对象经 created_by_ref / object_marking_refs 引到的
+        # identity / marking-definition 也要进 bundle(B1 索引保证这两类
+        # 对象在场:标记定义一律进索引,identity 随 created_by_ref 收)。
+        round2: list[str] = []
+        for o in fetched.values():
+            ref = o.get("created_by_ref")
+            if isinstance(ref, str) and ref not in fetched:
+                round2.append(ref)
+            for ref in o.get("object_marking_refs") or []:
+                if isinstance(ref, str) and ref not in fetched:
+                    round2.append(ref)
+        if round2:
+            fetched.update(stix_objects(round2))
+    for oid in sorted(k for k in fetched
+                      if isinstance(k, str) and k not in existing_ids):
+        objects.append(fetched[oid])
+
+    # ② 我们产的关系(见 docstring;id 用项目命名空间 uuid5,确定性)。
+    from stix2 import Relationship  # 本函数内导入:与上方两个导出函数同款
+    seen_pairs: set = set()
+    for ctype, ca in (result.get("classifications") or {}).items():
+        if ca.get("verdict") not in _ACCUSING:
+            continue
+        rows = [d for d in ca.get("details") or []
+                if d.get("source") in rel_sources]
+        if not rows:
+            continue
+        ind = next((o for o in objects if o.get("type") == "indicator"
+                    and o.get("x_classification_type") == ctype), None)
+        if ind is None:
+            continue      # 找不到对应 Indicator 就不追加(不抛)
+        for d in rows:
+            gid = (d.get("extra") or {}).get("group_stix_id")
+            if not isinstance(gid, str) or not gid:
+                continue
+            # 只配 related_objects 里指向该团伙的 indicates/out 项 ——
+            # 团伙对象在 ① 里必然已追加,关系不会悬空。
+            if not any(it.get("relationship_type") == "indicates"
+                       and it.get("direction") == "out"
+                       and (it.get("object") or {}).get("stix_id") == gid
+                       and (it.get("object") or {}).get("stix_type")
+                       == "intrusion-set" for it in related_objects):
+                continue
+            pair = (ctype, gid)
+            if pair in seen_pairs:
+                continue
+            seen_pairs.add(pair)
+            iid = (d.get("extra") or {}).get("indicator_stix_id") or ""
+            rel = Relationship(
+                id="relationship--"
+                   + str(uuid5(_NS, "indicates|" + key_type + "|" + value
+                               + "|" + ctype + "|" + gid)),
+                relationship_type="indicates",
+                source_ref=ind["id"],
+                target_ref=gid,
+                description=("attributed by Ransomware.live "
+                             f"(indicator {iid})"),
+                external_references=[dict(_RWLIVE_ATTRIBUTION)],
+                allow_custom=True,
+            )
+            objects.append(json.loads(rel.serialize()))
+    return bundle
+
+
 def _psl_version() -> str:
     # 惰性导入:PSL 表全量规则首次查询才加载,_psl 模块 import 便宜
     # (只读文件头版本行),但让 _stix_export 的依赖图保持最小。
