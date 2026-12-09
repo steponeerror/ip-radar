@@ -307,7 +307,7 @@ class SourceBase:
          "derived-from", "direction": "out"|"in",
          "relationship_id": <发布者 relationship 对象 id,恒有>,
          "object": {stix_type, stix_id, name, description, first_seen,
-                    aliases, tool_types, external_references 七键恒在}}。
+                    aliases, tool_types, external_references 八键恒在}}。
         顺序:先各团伙的 indicates(按 details 首现顺序去重),再逐团伙
         uses(原始文件顺序,团伙内去重),最后逐团伙 derived-from
         (先 out 后 in)。没有 group_stix_id 的行跳过;团伙不在索引里跳过

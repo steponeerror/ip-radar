@@ -804,7 +804,7 @@ def _row_of(src):
     return {"source": src.name, **ev.to_dict()}   # B2 传入形状:带 source
 
 
-SEVEN_KEYS = ("stix_type", "stix_id", "name", "description", "first_seen",
+EIGHT_KEYS = ("stix_type", "stix_id", "name", "description", "first_seen",
               "aliases", "tool_types", "external_references")
 
 
@@ -821,7 +821,7 @@ def test_related_objects_full(tmp_path):
     assert [o["relationship_id"] for o in out] == [r_ind, r_u1, r_u2, r_d1,
                                                    r_d2]
     for o in out:
-        for k in SEVEN_KEYS:
+        for k in EIGHT_KEYS:
             assert k in o["object"], k
     assert out[0]["object"]["name"] == "akira"
     assert out[0]["object"]["stix_type"] == "intrusion-set"
@@ -940,6 +940,28 @@ def test_related_objects_row_without_indicator_id_falls_back(tmp_path):
     out = src.related_objects([stripped])
     assert out and out[0]["relationship_type"] == "indicates"
     assert out[0]["relationship_id"] == r_ind
+
+
+def test_object_view_name_falls_back_to_stix_id(tmp_path):
+    # 放行对象没有 name:name 回退成 STIX id,恒为字符串(fix-B1 ⑩:
+    # 查询接口响应模型 name 必填,真数据缺 name 不能回 null)
+    gid = "intrusion-set--c0000000-0000-4000-8000-000000000001"
+    iid = "indicator--b0000000-0000-4000-8000-000000000001"
+    g = group(gid)
+    del g["name"]
+    rel = relationship("relationship--d0000000-0000-4000-8000-000000000001",
+                       "indicates", iid, gid)
+    _write_jsonl(_data_file(tmp_path),
+                 list(MARKINGS) + [identity(), g,
+                                   indicator(iid,
+                                             "[ipv4-addr:value = '1.2.3.4']"),
+                                   rel])
+    src = _src(tmp_path)
+    out = src.related_objects([{"source": src.name,
+                                "extra": {"group_stix_id": gid}}])
+    assert len(out) == 1
+    assert isinstance(out[0]["object"]["name"], str)
+    assert out[0]["object"]["name"] == gid
 
 
 def test_index_cache_refreshed_on_file_change(tmp_path):
