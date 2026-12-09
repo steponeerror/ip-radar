@@ -28,6 +28,22 @@ function extraHref(key: string, v: unknown): string | null {
 // 的 30 天窗口语义仅此源成立)。
 const HONYPORT = "honyport";
 
+// ransomware_live 团伙归属(#1017;字段契约 = design.md §3.3,backend
+// RansomwareLiveSource 证据行 extra):团伙名 / 团伙页 / STIX id / 首见 /
+// 别名 / 指标 STIX id 由下方专门一行可读渲染接管,不进通用 extra 原始
+// JSON 折叠——同一事实不双列(宁少算,先例 = HONYPORT techniques #283);
+// 点名只对本源成立(别的源同名键照旧进折叠)。port / source_url 不接管
+// (source_url 是 http(s) 串,extraHref 会自动变链接),留在折叠里。
+const RANSOMWARELIVE = "ransomware_live";
+const RANSOMWARELIVE_GROUP_KEYS: ReadonlyArray<string> = [
+  "group_name",
+  "group_url",
+  "group_stix_id",
+  "group_first_seen",
+  "group_aliases",
+  "indicator_stix_id",
+];
+
 // honyport 二期手法明细(#283;spec 2026-11-03 §4):消费 extra.techniques
 // 八字段(契约 = backend HonyportSource._TECHNIQUES_FIELDS,票 A 冻结)。
 // 主渲染 commands(前 3 + 共 N 条截断计数)、cves 徽标(纯文本,不链接
@@ -79,10 +95,13 @@ export function SourceDetailRow({ detail: d }: { detail: ClassificationDetail })
   const [showTechniques, setShowTechniques] = useState(false);
   const nativeChips: string[] = d.native_categories ?? [];
   // honyport 行的 techniques 键由下方可读渲染接管,不进通用 extra 原始
-  // JSON 折叠 —— 同一事实不双列(宁少算);键数照实少一
+  // JSON 折叠 —— 同一事实不双列(宁少算);键数照实少一。
+  // ransomware_live 行的 group_* 键同理接管(#1017,见上方 RANSOMWARELIVE
+  // 注释),点名只对本源成立。
   const extraKeys = d.extra
     ? Object.keys(d.extra).filter(
-        (k) => !(d.source === HONYPORT && k === "techniques"))
+        (k) => !(d.source === HONYPORT && k === "techniques")
+          && !(d.source === RANSOMWARELIVE && RANSOMWARELIVE_GROUP_KEYS.includes(k)))
     : [];
   const hasExtra = extraKeys.length > 0;
   const hasTags = !!(d.tags && d.tags.length > 0);
@@ -92,6 +111,17 @@ export function SourceDetailRow({ detail: d }: { detail: ClassificationDetail })
       : null;
   const techniques =
     d.source === HONYPORT ? techniquesView(d.extra?.["techniques"]) : null;
+
+  // ransomware_live 团伙归属行(#1017):源给了团伙名才出;团伙页有链接就
+  // 链过去(新标签页),没有就纯文字(不自己拼网址);别名浅色跟在名字后;
+  // 行尾固定署名 Source: Ransomware.live(许可要求,中英文同一串原文)。
+  // IP 行同样生效:IP 面板与批查行用的是同一个本组件。
+  const groupName =
+    d.source === RANSOMWARELIVE && typeof d.extra?.group_name === "string"
+      ? d.extra.group_name
+      : null;
+  const groupUrl = typeof d.extra?.group_url === "string" ? d.extra.group_url : null;
+  const groupAliases = nonEmptyStrings(d.extra?.group_aliases);
 
   return (
     <div className="text-xs leading-relaxed">
@@ -119,6 +149,26 @@ export function SourceDetailRow({ detail: d }: { detail: ClassificationDetail })
           <span className="text-muted-foreground ml-1">last {fmtDate(d.last_seen)}</span>
         )}
       </div>
+
+      {groupName && (
+        <div className="ml-3 text-zinc-300">
+          <span className="text-muted-foreground">{t("sourceDetail.ransomwareGroup")}: </span>
+          {groupUrl ? (
+            <a href={groupUrl} target="_blank" rel="noopener" className="text-sky-400 hover:underline">{groupName}</a>
+          ) : (
+            <span>{groupName}</span>
+          )}
+          {groupAliases && (
+            <span className="text-muted-foreground">
+              {" · "}{t("result.relatedObjects.aliases")}: {groupAliases.join(", ")}
+            </span>
+          )}
+          {" · "}
+          <a href="https://www.ransomware.live" target="_blank" rel="noopener" className="text-sky-400 hover:underline">
+            {t("sourceDetail.sourceRansomwarelive")}
+          </a>
+        </div>
+      )}
 
       {honeypotEvents != null && (
         <div className="ml-3 text-zinc-300">

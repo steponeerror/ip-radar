@@ -133,6 +133,8 @@
 - URL 证据的记法各源不同:URLhaus 同时记到 URL 和主机域名上,ThreatFox 和 tweetfeed 只记 URL。
 - 查询接口不解析、不出网;批量里域名 / URL / 文件哈希的行排在 IP 行之后返回,这类行多的时候后半段会慢一些。
 
+**关联对象(勒索团伙归属)**:证据里有 Ransomware.live 时,详情面板多一段**关联对象**:这个键属于哪个勒索团伙(名字链到 ransomware.live 的团伙页,有别名、首见年份和 ATT&CK 群组编号时一并给出)、这个团伙用了哪些攻击技术与工具(各链到自己的 ATT&CK 页;超过 12 条收进「展开全部」),以及团伙之间的改名与承继关系。Ransomware.live 的证据行——IP 行同样生效——多一行「团伙: <名> · Source: Ransomware.live」署名。这些关系只用来了解背景,不参与判定和置信度。按行的 STIX 导出会把这些对象连同署名一起带出。
+
 ### 逐类型威胁证据
 
 每个分类类型(IntelMQ 词表:`blacklist`、`c2-server`、`malware-distribution`、`malware`、`scanner`、`brute-force`、`phishing`、`infected-system`、`exploit`、`proxy`、`tor`、`vulnerable-system`、`misconfiguration`、`abuse-reports`、`spam`、`ddos`、`dns`、`ntp`、`other`)带自己的融合判定和保真的逐源明细:
