@@ -293,8 +293,9 @@ function lowestConfidence(r: RowResult): number {
 }
 
 // Q1-B 配套:同源 fetch → blob → 临时 object URL 触发下载(鉴权路径与页面
-// 一致;#678 F1a 起 IP 行也走这里:window.open 不带 Origin/Referer,过不了
-// 同源判)。apiFetch 附带 demo 守卫要求的 x-ipradar-client(与其它查询同规)。
+// 一致;window.open 不带 Origin/Referer,过不了同源判——这个理由是 Q1-B
+// 的)。#678 F1b 给非 IP 行接了统一端点 GET /api/stix?q=;#1017 起 IP 行
+// 也走这里(裁定 ③)。apiFetch 附带 demo 守卫要求的 x-ipradar-client(与其它查询同规)。
 // #846 M1:失败不再 window.alert,由调用方在结果区上方亮提示条。
 // #852 评审修批 P2-2:不再吞状态码——布尔改回传 { ok, status },
 // catch 接住错误对象(网络层异常无状态码),401 由调用方走专属文案。

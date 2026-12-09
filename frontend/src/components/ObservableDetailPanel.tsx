@@ -5,6 +5,7 @@ import { copyText } from "../lib/utils";
 import { cacheLookupFailed, getCachedLookup, lookupKeyCache } from "./lookupKeyCache";
 import { KEY_TYPE_LABEL_KEYS } from "./keyTypes";
 import { ClassificationBlock } from "./ClassificationBlock";
+import { DETAIL_BLOCK_SECTION as SECTION } from "./detailBlockStyles";
 import { RelatedObjectsSection } from "./RelatedObjectsSection";
 
 // #678 切法一 F1b:非 IP 行(域名 / URL / 哈希)的展开详情面板。
@@ -20,10 +21,8 @@ const RELATION_LABEL_KEYS: Record<RelationRef["relation"], string> = {
   "subdomain-of": "result.related.subdomainOf",
 };
 
-// 与 IpDetailPanel 同款区块底(两处同一画法;不导出复用是避免把 IP 面板的
-// 布局假设耦合进本面板,样式串冻结 #678 评审口径)。
-const SECTION =
-  "rounded-md border-l-2 border-emerald-500/30 bg-gradient-to-r from-emerald-500/5 to-transparent px-3 py-2";
+// 区块底样式与 IpDetailPanel 同款(现收拢在 detailBlockStyles.ts;
+// #1017 修批 P2-2b:三处逐字拷贝收拢成一份,防漂移)。
 
 export function ObservableDetailPanel({ r, onExportStix, onRelatedKeyQuery }: {
   r: ObservableResult;

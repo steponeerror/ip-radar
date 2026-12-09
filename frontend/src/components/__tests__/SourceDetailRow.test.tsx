@@ -386,18 +386,53 @@ describe("SourceDetailRow", () => {
             port: 80,
             source_url: "https://example.net/a",
             group_name: "akira",
+            group_url: "https://www.ransomware.live/group/akira",
             group_stix_id: "intrusion-set--x",
+            group_first_seen: "2022-03-01T00:00:00Z",
+            group_aliases: ["Pandora"],
+            indicator_stix_id: "indicator--y",
           },
         })}
       />,
     );
-    const toggle = screen.getByRole("button", { name: /extra 2 keys/i });   // group_* 不计入
+    const toggle = screen.getByRole("button", { name: /extra 2 keys/i });   // 被接管的六个键不计入
     fireEvent.click(toggle);
     const text = document.body.textContent ?? "";
     expect(text).toContain("port: ");
     expect(text).toContain("source_url: ");
-    expect(text).not.toContain("group_stix_id");                            // 不双列(宁少算)
+    expect(text).not.toContain("group_stix_id");                            // 只收走不显示
+    expect(text).not.toContain("indicator_stix_id");
+    expect(text).not.toContain("group_first_seen");
+    expect(text).not.toContain("2022-03-01");                               // 值也不漏进折叠
+    expect(screen.getByText(/First seen 2022/)).toBeInTheDocument();        // B-1:首见年份在团伙行显示
+    expect(screen.getByText(/Aliases: Pandora/)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "https://example.net/a" })).toBeInTheDocument();
+  });
+
+  it("ransomware_live: non-http(s) group_url stays plain text without an anchor (fix-B3 P2-3)", () => {
+    renderWithI18n(
+      <SourceDetailRow
+        detail={rwDetail({ extra: { group_name: "akira", group_url: "javascript:alert(1)" } })}
+      />,
+    );
+    expect(screen.queryByRole("link", { name: "akira" })).toBeNull();
+    expect(screen.getByText("akira")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Source: Ransomware.live" })).toBeInTheDocument();
+  });
+
+  it("ransomware_live: group first-seen year shown on the group line (fix-B3 B-1)", () => {
+    renderWithI18n(
+      <SourceDetailRow
+        detail={rwDetail({ extra: { group_name: "akira", group_first_seen: "2022-03-01T00:00:00Z" } })}
+      />,
+    );
+    expect(screen.getByText(/First seen 2022/)).toBeInTheDocument();
+  });
+
+  it("ransomware_live without any group fields: attribution line still renders (fix-B3 B-2)", () => {
+    renderWithI18n(<SourceDetailRow detail={rwDetail({ extra: { port: 80 } })} />);
+    expect(screen.getByRole("link", { name: "Source: Ransomware.live" })).toBeInTheDocument();
+    expect(screen.queryByText(/Group:/)).toBeNull();
   });
 
   it("non-ransomware_live source with the same extra keys: no group line, fold lists them (#1017)", () => {
