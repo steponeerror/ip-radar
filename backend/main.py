@@ -1349,10 +1349,16 @@ async def lookup_by_key(request: Request):
                                          allowed_sources=_scope_fset(request))
         result["key_type"] = key.type
         result["raw"] = key.raw
+        # 关系对象同样走线程(#1017 B2):首次调用要读一份原始文件建内存
+        # 索引,不能堵事件循环;related_objects 恒在,没有就是 []。
+        rel_objects = await asyncio.to_thread(_ipdb_registry.related_objects,
+                                              result,
+                                              allowed_sources=_scope_fset(request))
         return LookupKeyOut(
             key=KeyRefOut(type=key.type, value=key.value, raw=key.raw),
             result=result,
             related=_key_related(key),
+            related_objects=rel_objects,
             resolver=ResolverOut(configured=False, reachable=None),
         )
     key_type = "ipv6" if addr.version == 6 else "ipv4"
@@ -1360,12 +1366,36 @@ async def lookup_by_key(request: Request):
                                      _scope_fset(request))
     out = result.to_dict()
     out["ip"] = q   # #940 同款:回显请求原串
+    rel_objects = await asyncio.to_thread(_ipdb_registry.related_objects, out,
+                                          allowed_sources=_scope_fset(request))
     return LookupKeyOut(
         key=KeyRefOut(type=key_type, value=addr.compressed, raw=q),
         result=out,
         related=[],
+        related_objects=rel_objects,
         resolver=ResolverOut(configured=False, reachable=None),
     )
+
+
+def _related_stix_fetcher(
+        allowed_sources: frozenset[str] | None = None):
+    """STIX 导出追加对象用的取数回调(#1017 B2):合成声明了
+    has_related_objects 的启用源的 stix_objects(ids);allowed_sources
+    限定本次请求的源范围(fix-B2 ③:取数不越过请求范围,与查询同口径);
+    端点不认识 extra.group_stix_id 这类键名,键名只存在于源模块里(设计
+    §5)。"""
+    srcs = [s for s in _ipdb_registry.enabled_sources()
+            if getattr(s, "has_related_objects", False)
+            and (allowed_sources is None or s.name in allowed_sources)]
+
+    def fetch(ids):
+        out: dict[str, dict] = {}
+        for s in srcs:
+            for oid, obj in s.stix_objects(ids).items():
+                out.setdefault(oid, obj)
+        return out
+
+    return fetch
 
 
 async def _stix_by_ip(ip: str, request: Request) -> dict:
@@ -1432,26 +1462,56 @@ async def lookup_stix(request: Request, ip: str):
 @_ipdb_ratelimit.anon_lookup_limit()
 async def stix_by_key(request: Request):
     """键 STIX 2.1 Bundle 导出(#678 B4,契约 cut1/api-contract.md §4):
-    IP 键走 _stix_by_ip(与 GET /api/lookup/{ip}/stix 同一套输出);域名/
-    URL/哈希键走 Registry.lookup_key(B2)+ to_stix_bundle_for_key
-    (键对象用库规范确定性 id;注册域关系一条 related-to)。鉴权、限流、
+    IP 键 = 老端点 GET /api/lookup/{ip}/stix 的输出,再在有 Ransomware.live
+    证据时追加发布者对象与我们产的关系(B2);域名/URL/哈希键走
+    Registry.lookup_key(B2)+ to_stix_bundle_for_key(键对象用库规范
+    确定性 id;注册域关系一条 related-to),同样追加。鉴权、限流、
     演示站前缀与老 STIX 端点同构。"""
     q = (request.query_params.get("q") or "").strip()
     if not q:
         raise ApiError(ErrorCode.invalid_key, "missing or empty q parameter")
     try:
-        ipaddress.ip_address(q)
+        addr = ipaddress.ip_address(q)
     except ValueError:
-        pass
+        addr = None
     else:
-        return await _stix_by_ip(q, request)
+        # IP 键:老结果字典拿到后再追加(#1017 B2)。_stix_by_ip 本身不动
+        #(老端点 GET /api/lookup/{ip}/stix 字节不变;非法 / 保留地址仍由
+        # 它先执 400),这里单独再取一次 result —— 走同一份 LRU 缓存,只
+        # 是 to_dict 现造一份;related_objects 为空时 append 原样返回,
+        # 输出与老端点相同。
+        bundle = await _stix_by_ip(q, request)
+        result = await asyncio.to_thread(_batch_pool.single_lookup, q,
+                                         _scope_fset(request))
+        out = result.to_dict()   # fix-B2 ⑩:to_dict 只算一次
+        rel_objects = await asyncio.to_thread(
+            _ipdb_registry.related_objects, out,
+            allowed_sources=_scope_fset(request))
+        if rel_objects:
+            from ipdb._stix_export import append_related_objects
+            # 整个追加(含取数)放进线程(fix-B2 ⑦ 裁定:bundle 是本次
+            # 请求独有的,放线程安全);关系 id 种子用 addr.compressed
+            # (fix-B2 ④:与 lookup_by_key 的 IP 键一致,同一地址两种
+            # 写法导出同一关系 id)。
+            try:
+                await asyncio.to_thread(
+                    append_related_objects,
+                    bundle, "ipv6" if addr.version == 6 else "ipv4",
+                    addr.compressed, out, rel_objects,
+                    _related_stix_fetcher(_scope_fset(request)))
+            except Exception as e:
+                # fix-B2 ⑨:导出不因为关系查不出来而失败(宁少算):
+                # 记 warning,原样返回没追加的 bundle。
+                logging.getLogger(__name__).warning(
+                    f"append_related_objects failed for {q}: {e}")
+        return bundle
     key = _ipdb_keys.recognize(q)
     if key is None:
         raise ApiError(ErrorCode.invalid_key, f"unrecognized key: {q}")
     # 键库读走线程(与 lookup_by_key 同款,不堵事件循环)
     result = await asyncio.to_thread(_ipdb_registry.lookup_key, key.value,
                                      allowed_sources=_scope_fset(request))
-    from ipdb._stix_export import to_stix_bundle_for_key
+    from ipdb._stix_export import to_stix_bundle_for_key, append_related_objects
     bundle = to_stix_bundle_for_key(key.type, key.value, result,
                                     _key_related(key))
     if bundle is None:
@@ -1460,6 +1520,20 @@ async def stix_by_key(request: Request):
             "STIX export unavailable: stix2 missing from this trimmed build "
             "(the image ships it pre-installed)",
         )
+    # 发布者对象与关系追加(#1017 B2):无证据时 append 原样返回,输出
+    # 与改前相同;整个追加(含取数与关系查)都走线程,不堵事件循环
+    # (fix-B2 ⑦ 裁定);出错 warning 后原样返回(fix-B2 ⑨,宁少算)。
+    rel_objects = await asyncio.to_thread(_ipdb_registry.related_objects,
+                                          result,
+                                          allowed_sources=_scope_fset(request))
+    if rel_objects:
+        try:
+            await asyncio.to_thread(
+                append_related_objects, bundle, key.type, key.value, result,
+                rel_objects, _related_stix_fetcher(_scope_fset(request)))
+        except Exception as e:
+            logging.getLogger(__name__).warning(
+                f"append_related_objects failed for {key.value}: {e}")
     return bundle
 
 
