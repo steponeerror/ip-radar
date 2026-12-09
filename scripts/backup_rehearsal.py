@@ -54,7 +54,9 @@ import lmdb  # noqa: E402  (backend venv;用法行见模块 docstring)
 def families(data_dir: Path) -> list[dict]:
     """扫 `<base>.lmdb.ptr` 得源族清单(base 如 `abuseipdb.txt.lmdb`,
     v6 族 base 以 `.v6.lmdb` 结尾)。epoch/计数文件路径均按 STRING concat
-    布局(_sources/_lmdb.py,禁 with_suffix)。"""
+    布局(_sources/_lmdb.py,禁 with_suffix)。非 IP 键库族(#981 B2:
+    base 以 `.strkeys.lmdb` 结尾)打 strkeys=True 标记;entries 对 .count
+    对账对它照常生效(单库,无 payloads 登记键,逐键数即行数)。"""
     out = []
     for ptr in sorted(data_dir.rglob("*.lmdb.ptr")):
         base = ptr.parent / ptr.name[:-len(".ptr")]
@@ -64,6 +66,7 @@ def families(data_dir: Path) -> list[dict]:
             "env_dir": Path(f"{base}.{ptr.read_text().strip()}"),
             "count_path": Path(f"{base}.count"),
             "v6": base.name.endswith(".v6.lmdb"),
+            "strkeys": base.name.endswith(".strkeys.lmdb"),
         })
     return out
 
@@ -146,8 +149,10 @@ def lookup_probe(data_dir: Path, samples: int, seed: int,
     # 抽样池:第 1 样里健康的族(v4+v6 都入池),随机取族 —— 首版固定
     # i%len(v4) 只抽字典序前 20 个 v4 族,其余 v4 与全部 v6 族永不入查
     # (#550 评审建议改1)。键 = 定长大端 start_ip;set_range 到随机键取
-    # 首个 ≥ 键 = 均匀覆盖键空间的抽法
-    pool = [f for f in opened if f["entries"] > 0]
+    # 首个 ≥ 键 = 均匀覆盖键空间的抽法。strkeys 族(#981 B2)不入池:
+    # 它的库键是 37 字节摘要(sha256 + NUL + 序号),抽不出 IP。
+    pool = [f for f in opened
+            if f["entries"] > 0 and not f.get("strkeys")]
     if not pool:
         return fails + ["抽样池空:无健康族可抽地址"]
     rng = random.Random(seed)
@@ -203,10 +208,12 @@ def lookup_probe(data_dir: Path, samples: int, seed: int,
         fails.append(f"lookup {ok_n} 条全不带证人/陈述(镜像可能只有骨架键)")
     lmdb_n = sum(1 for s in registry.sources()
                  if getattr(s, "lmdb_backed", True))
+    strkeys_n = sum(1 for f in opened if f.get("strkeys"))
     print(f"-- lookup 抽样(seed={seed}): {ok_n}/{len(picked)} 成功,"
           f"其中 {with_evidence} 条带证人/陈述")
     print(f"-- 面对账: 注册表 LMDB 源 {lmdb_n} ↔ 镜像族 {len(opened)}"
-          "(供人比对;逐族 .count 键数对账在第 3 样已判)")
+          f"(其中 strkeys 族 {strkeys_n} 个(不在抽样池)"
+          ";供人比对;逐族 .count 键数对账在第 3 样已判)")
     return fails
 
 

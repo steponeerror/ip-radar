@@ -139,10 +139,13 @@ def test_lookup_get_31st_429(client, rl_on):
 
 
 def test_lookup_shared_budget_across_paths_and_stix(client, rl_on):
-    # 固定 scope 的行为学钉子:lookup 30/min 是跨路径、lookup+stix 共用的
-    # 一个桶 —— slowapi 默认 per-URL 键控下单 URL 测试照样过,此测试才会红。
-    for i in range(15):
-        for path in ("/api/lookup/1.1.1.1", "/api/lookup/8.8.8.8/stix"):
+    # 固定 scope 的行为学钉子:lookup 30/min 是跨路径、lookup+stix(含新
+    # 键端点 GET /api/stix,B4 修批 P2-3)共用的一个桶 —— slowapi 默认
+    # per-URL 键控下单 URL 测试照样过,此测试才会红。3 路径 × 10 = 30 发,
+    # 第 31 发才 429;抽掉任一路径只剩 20 发,断言即红(删 /api/stix 会红)。
+    for i in range(10):
+        for path in ("/api/lookup/1.1.1.1", "/api/lookup/8.8.8.8/stix",
+                     "/api/stix?q=8.8.8.8"):
             r = client.get(path, headers=SAME_ORIGIN)
             assert r.status_code == 200, f"volley {i} {path}"
     r31 = client.get("/api/lookup/1.1.1.1", headers=SAME_ORIGIN)

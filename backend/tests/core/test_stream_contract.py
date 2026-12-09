@@ -76,6 +76,16 @@ def test_backend_done_error_variant_carries_code():
         stream_mod._done_event(0, 0, code="internal")
 
 
+def test_backend_done_recognized_key_order():
+    """recognized(#678 契约 §2)插在 ipv6_unsupported 之后、error/code
+    之前;纯 IP 批次(recognized=None)不带该键(字节不变门)。"""
+    evt = stream_mod._done_event(1, 0, recognized=2,
+                                 error="boom", code=ErrorCode.internal.value)
+    assert list(evt) == ["type", "invalid_lines", "ipv6_unsupported",
+                         "recognized", "error", "code"]
+    assert "recognized" not in stream_mod._done_event(0, 0)
+
+
 # ── 前端 StreamEvent 解析 ──────────────────────────────────────────
 
 def _parse_stream_event_branches(src: str) -> dict[str, set[str]]:
@@ -142,6 +152,7 @@ def _backend_event_keys() -> dict[str, set[str]]:
     """后端各事件键集。done 取成功+出错两变体的并集:前端 done 一支同时
     描述两种形状(出错键可选声明),对拍口径 = 全键面。"""
     done_keys = (set(stream_mod._done_event(0, 0))
+                 | set(stream_mod._done_event(0, 0, recognized=1))
                  | set(stream_mod._done_event(0, 0, error="x",
                                               code=ErrorCode.internal.value)))
     return {

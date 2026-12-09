@@ -1,4 +1,4 @@
-import type { LookupResult, ThreatSummary } from "../api";
+import type { ResultEvidence, ThreatSummary } from "../api";
 
 // scanner_ranges 自报段标签本地化(2026-10-26 用户裁定):后端冻结格式
 // 「研究扫描 · <厂商>(自报段)」(scanner_ranges 批 #214 契约钉死,简体数据直出)
@@ -124,7 +124,9 @@ function consumeBackendThreat(
   };
 }
 
-export function threatSummary(r: LookupResult): {
+// 参数取同形证据面(#678 切法一 F1a,api.ts ResultEvidence):IP 行与非 IP 行
+// 共有 classifications/is_reserved/threat,本函数只读这三个字段。
+export function threatSummary(r: ResultEvidence): {
   verdict: string;
   confidence: number;
   sourceCount: number;

@@ -1352,6 +1352,7 @@ class UpdateManager:
         # → 提到函数开头一次(避免 UnboundLocalError)。
         from ._sources._lmdb import (take_lane_timings, take_lane_mat_s,
                                      set_rebuild_origin)
+        from . import _strkeys
         source = self._resolve(task.source_name)
         if source is None:
             # 防御分支,现行装配不可达(#488 评审记一笔 7,2026-11-28 查证;
@@ -1582,10 +1583,13 @@ class UpdateManager:
                 try:
                     # 预检而非 try/except TypeError 回退:后者会吞 rebuild 内部
                     # 真实 TypeError 并重复执行整个重建。
+                    # #981 B2 接线:有键库(has_keys)的源走 rebuild_with_keys
+                    # (键库暂存 → IP 重建 → 二次签名核对 → 键库提交);
+                    # 无键库源逐字等价 source.rebuild(...),行为与改前完全一样。
                     if "progress" in inspect.signature(source.rebuild).parameters:
-                        source.rebuild(progress=task.token.on_progress)
+                        _strkeys.rebuild_with_keys(source, progress=task.token.on_progress)
                     else:
-                        source.rebuild()
+                        _strkeys.rebuild_with_keys(source)
                 except Exception as e:
                     # 静默失败清偿(2026-10 小机事故诊断痛点):失败必须留痕。
                     logger.warning("in-process rebuild failed for %s: %s",

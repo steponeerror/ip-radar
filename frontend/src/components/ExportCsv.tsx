@@ -1,9 +1,9 @@
-import type { LookupResult } from "../api";
+import type { RowResult } from "../api";
 import { buildCsvContent } from "./csvExport";
 import { useI18n } from "../i18n";
 
 interface ExportCsvProps {
-  results: LookupResult[];
+  results: RowResult[];
   // #827:流进行中强制禁用(避免导出半截);流结束后由调用方传 false。
   disabled?: boolean;
 }
