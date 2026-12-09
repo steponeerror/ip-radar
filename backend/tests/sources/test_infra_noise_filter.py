@@ -192,20 +192,23 @@ def test_reviewed_sources_declare_filter():
     from ipdb._sources.tweetfeed import TweetFeedSource
     from ipdb._sources.voipbl import VoipblSource
     from ipdb._sources.maltrail_mass_scanner import MaltrailMassScannerSource
+    from ipdb._sources.ransomware_live import RansomwareLiveSource
     for cls in (MyipMsSource, CpsCollectedIocsSource,
                 TweetFeedSource, DataplaneSource, ReportedIPSource,
                 GorkemgunSgbBlocklistSource, OtxSource, NerdMedConfSource,
-                VoipblSource, CiarmSource, MaltrailMassScannerSource):
+                VoipblSource, CiarmSource, MaltrailMassScannerSource,
+                RansomwareLiveSource):
         assert cls.infra_noise_filter is True, cls.__name__
 
 
 def test_declarer_roster_is_exactly_the_reviewed_sources(tmp_path):
-    """开关打开面 = 恰好这十二个源:事故源(#514 评审建议立,#531 起
+    """开关打开面 = 恰好这十三个源:事故源(#514 评审建议立,#531 起
     其余存量源显式 False 钉行为不变)+ voipbl(#642,2026-11-29 接入)
     + ciarm(#641,2026-11-29 预防性翻开——当日本地快照里名单 ∩ curated = 0,
     不是事故源)+ maltrail_mass_scanner(#685,2026-11-30 接入,#531 新源
-    默认开,当日本地快照名单 ∩ curated = 0):哪个源没过评审就打开开关
-    (多出一个名字)、或十二个里哪个声明被删,都在这里红。新增事故源
+    默认开,当日本地快照名单 ∩ curated = 0)+ ransomware_live(#1017,
+    2026-12-09 接入,#531 新源默认开):哪个源没过评审就打开开关
+    (多出一个名字)、或十三个里哪个声明被删,都在这里红。新增事故源
     接入或翻开存量源时同步改这里。ziyadnz(2026-10-18 初代事故源)随
     2026-12-02 撤源出列。"""
     import ipdb._registry as reg
@@ -217,7 +220,7 @@ def test_declarer_roster_is_exactly_the_reviewed_sources(tmp_path):
         "tweetfeed", "dataplane", "honeypot_fyi",
         "reportedip", "gorkemgun_sgb_blocklist", "otx",
         "nerd_medconf", "voipbl", "ciarm",
-        "maltrail_mass_scanner",
+        "maltrail_mass_scanner", "ransomware_live",
     }
 
 

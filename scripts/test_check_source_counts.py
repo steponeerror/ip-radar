@@ -35,11 +35,11 @@ def test_derive_real_tree_pins_caliber():
     # 结构性口径钉死(变更须有意为之):eval_excluded 名单、带钥源名集、
     # 密钥变量数。源总数/免钥数随加源漂移,只断言口径算式不断言字面量。
     assert counts["eval_excluded"] == ["honyport"]   # 口径:公开源 = 登记 − eval_excluded
-    assert counts["keyed"] == 7
-    assert len(counts["key_envs"]) == 5
+    assert counts["keyed"] == 8
+    assert len(counts["key_envs"]) == 6
     assert counts["keyed_names"] == [
         "abuseipdb", "ip2proxy", "ipinfo_lite",
-        "otx", "otx_subscribed", "threatfox", "urlhaus"]
+        "otx", "otx_subscribed", "ransomware_live", "threatfox", "urlhaus"]
     assert counts["public_total"] == len(counts["registered"]) - len(counts["eval_excluded"])
     assert counts["keyless_public"] == counts["public_total"] - len(
         [n for n in counts["keyed_names"] if n not in counts["eval_excluded"]])
