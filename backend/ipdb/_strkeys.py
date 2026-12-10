@@ -37,11 +37,13 @@ import shutil
 import struct
 import threading
 import time
+from datetime import datetime, timezone
 from pathlib import Path
+from typing import NamedTuple
 
 import lmdb
 
-from . import _revindex
+from . import _psl, _revindex
 from ._sources import _lmdb
 
 logger = logging.getLogger(__name__)
@@ -266,6 +268,18 @@ def _build_reverse_index(env, rows, source_name) -> "_revindex.IndexStats | None
         if n != stats.items:
             raise RuntimeError(
                 f"reverse index wrote {n} items, expected {stats.items}")
+        # 建索引成功后写一份记录(§3.4/#1032:规则八要带上索引建的时候用的
+        # 列表版本;版本必须记下来,不比文件时间)。键序固定;写抛 OSError
+        # 落进下面已有的 except:删刚建的子库、按建失败走,证据行照常提交
+        # ——记录和索引要一起有或一起没有。
+        write_index_meta(Path(env.path()), {
+            "format": 1,
+            "source": source_name,
+            "psl_version": _psl.PSL_VERSION,
+            "built_at": datetime.now(timezone.utc).strftime(
+                "%Y-%m-%dT%H:%M:%SZ"),
+            "entries": n,
+        })
     except Exception as exc:
         logger.warning(
             "rebuild %s: reverse index build failed — key rows still "
@@ -483,6 +497,188 @@ def _key_env(path: Path):
         for old in [k for k in _KEY_ENVS if k != key and k.rsplit(".", 1)[0] == stem]:
             _KEY_ENVS.pop(old)
         return env
+
+
+# ── 反查索引的读侧(#1032;写侧见上面的 _write_index / _build_reverse_index)──
+# 读函数放这里(不放 _revindex):开环境入口 _key_env / 强引用表 _KEY_ENVS
+# 是本模块私有名字,read_rows 也在;_revindex 定了不 import lmdb 的约束。
+# 换纪元重试照 read_rows 的写法再写一遍(有意两份,不重构 read_rows——
+# 它在 #1032 G7 里要证明逐字节没变)。
+
+
+def write_index_meta(env_dir: Path, meta: dict) -> None:
+    """建索引成功后把记录写进纪元目录(REVINDEX_META_NAME)。名字不带
+    下划线是刻意的:失败注入测试要替换它,补丁计数闸只数带下划线的名字
+    (同 drop_reverse_index 的先例)。"""
+    (Path(env_dir) / _revindex.REVINDEX_META_NAME).write_text(
+        json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+
+
+class Page(NamedTuple):
+    """read_entry_page 的返回:一页条目 + 复核/结构核对丢的条数 + 异停原因。
+    stop_reason 非 None(索引跳号 / 值解不开)= 索引本身坏了的信号,
+    和规则八的「列表换版复核丢条」不是一回事,调用方记 dropped 时按
+    「至少丢了一条」算。"""
+
+    items: list
+    dropped: int
+    stop_reason: str | None
+
+
+def _open_current(base: Path):
+    """现役纪元的只读 env;追不上纪元或没有键库(ptr 缺失)→ None。
+    循环体照 read_rows 开头那段(有意两份,见本段头注)。"""
+    epoch = _lmdb.read_ptr(base)
+    for _ in range(2):
+        if epoch is None:
+            return None
+        try:
+            env = _key_env(_lmdb.env_dir(base, epoch))
+        except (lmdb.Error, OSError):
+            epoch = _lmdb.read_ptr(base)
+            continue
+        if _lmdb.read_ptr(base) != epoch:
+            epoch = _lmdb.read_ptr(base)
+            continue
+        return env
+    logger.warning(
+        "revindex %s: ptr kept changing (last=%s) — reverse index skipped",
+        base.name, epoch)
+    return None
+
+
+def _index_handle(env):
+    """revindex 子库句柄;这个纪元里没有子库 → None。其他异常(lmdb.Error、
+    OSError)原样向外抛,由调用方按「未建」处理并打警告。不缓存句柄:
+    环境被 _key_env 重开后旧句柄会报 belongs to another environment,
+    为一次微秒级的 open_db 不值(#1032 任务书 §3.2;耗时读数 §14)。"""
+    try:
+        return env.open_db(_revindex.REVINDEX_DB_NAME, create=False)
+    except lmdb.NotFoundError:
+        return None
+
+
+def _check_digest(digest: bytes) -> None:
+    if not isinstance(digest, bytes) or len(digest) != 32:
+        raise ValueError("digest must be a 32-byte entry digest")
+
+
+def count_entry(base: Path, digest: bytes) -> int | None:
+    """这个入口名下有多少条。未建(没键库 / 追不上纪元 / 没子库)→ None。
+    读法照 K1 帮手 revindex_probe.count_via_tail(产品代码里重写,不从
+    测试文件 import):set_range 到入口末尾之后、退一格、末 4 字节解出
+    序号 + 1。这个数成立靠 K1 G9 钉住的两条:序号从 0 连续、入口内按键
+    序写。不看条目的值、不数条数(取总数不靠扫描,#1032 任务书 §3.2)。"""
+    _check_digest(digest)
+    env = _open_current(base)
+    if env is None:
+        return None
+    db = _index_handle(env)
+    if db is None:
+        return None
+    with env.begin(db=db) as txn:
+        cur = txn.cursor()
+        ok = cur.set_range(digest + _revindex.KEY_SEP + b"\xff" * 4)
+        if not ok or cur.key()[:32] != digest:
+            if not cur.prev():
+                return 0
+        k = cur.key()
+        if k[:32] != digest or k[32:33] != _revindex.KEY_SEP:
+            return 0
+        return int.from_bytes(k[-4:], "big") + 1
+
+
+def read_entry_page(base: Path, digest: bytes, offset: int,
+                    limit: int) -> Page | None:
+    """从第 offset 条起顺读,最多 limit 条。未建 → None。逐条:
+    ①库键前 32 字节不是本入口 / 第 33 字节不是分隔符 → 到头,停;
+    ②序号必须等于 offset + 已收条数,跳号 → 停,stop_reason="seq_gap";
+    ③decode_value 抛 ValueError → 停,stop_reason="bad_value";
+    ④结构核对(规则十第二条措施):值里的入口名重新摘要必须等于库键
+    摘要,不等 → 丢这一条接着读(dropped += 1)。
+    stop_reason 非 None 打一行 WARNING(带库路径和原因)。"""
+    _check_digest(digest)
+    if offset < 0:
+        raise ValueError("offset must be >= 0")
+    if limit < 1:
+        raise ValueError("limit must be >= 1")
+    env = _open_current(base)
+    if env is None:
+        return None
+    db = _index_handle(env)
+    if db is None:
+        return None
+    items: list = []
+    dropped = 0
+    stop_reason: str | None = None
+    with env.begin(db=db) as txn:
+        cur = txn.cursor()
+        if not cur.set_range(digest + _revindex.KEY_SEP
+                             + struct.pack(">I", offset)):
+            return Page(items=[], dropped=0, stop_reason=None)
+        for k, v in cur:
+            if k[:32] != digest or k[32:33] != _revindex.KEY_SEP:
+                break                                  # ① 到头
+            if int.from_bytes(k[-4:], "big") != offset + len(items):
+                stop_reason = "seq_gap"                # ② 跳号
+                break
+            try:
+                item = _revindex.decode_value(v)
+            except ValueError:
+                stop_reason = "bad_value"              # ③ 值解不开
+                break
+            if _revindex.entry_digest(item.kind, item.name) != digest:
+                dropped += 1                           # ④ 结构核对不过,丢
+                continue
+            items.append(item)
+            if len(items) >= limit:
+                break
+    if stop_reason is not None:
+        logger.warning(
+            "revindex %s: entry page stopped early (%s) at offset=%d "
+            "got=%d — index may be corrupt",
+            base.name, stop_reason, offset, len(items))
+    return Page(items=items, dropped=dropped, stop_reason=stop_reason)
+
+
+def index_meta(base: Path) -> dict | None:
+    """建索引时写下的那份记录(第 3.4 节)。没有键库、这个纪元没有记录
+    (老纪元或本票之前建的)、记录读不出来 → None。文件不在是正常状态,
+    不打警告;在但解析不了打 WARNING(带路径)。"""
+    epoch = _lmdb.read_ptr(base)
+    if epoch is None:
+        return None
+    p = _lmdb.env_dir(base, epoch) / _revindex.REVINDEX_META_NAME
+    if not p.exists():
+        return None
+    try:
+        meta = json.loads(p.read_text(encoding="utf-8"))
+        if not isinstance(meta, dict) or "psl_version" not in meta:
+            raise ValueError("missing psl_version")
+        return meta
+    except (ValueError, OSError, UnicodeDecodeError) as exc:
+        logger.warning(
+            "revindex %s: meta file unreadable (%s: %s) — treating as "
+            "no record", p, type(exc).__name__, str(exc)[-200:])
+        return None
+
+
+def reverse_index_state(base: Path) -> str:
+    """源状态那一格(#1032 §8):"built"(现役纪元有子库)/ "not_built"
+    (没子库、没键库、读的时候出错)。读不了按缺席,不让 /api/sources
+    500(read_rows 的先例)。"""
+    try:
+        env = _open_current(base)
+        if env is None:
+            return "not_built"
+        if _index_handle(env) is None:
+            return "not_built"
+    except (lmdb.Error, OSError) as exc:
+        logger.warning(
+            "revindex %s: state probe failed (%s: %s) — reporting "
+            "not_built", base.name, type(exc).__name__, str(exc)[-200:])
+        return "not_built"
+    return "built"
 
 
 def rebuild_with_keys(source, **kwargs) -> int:
