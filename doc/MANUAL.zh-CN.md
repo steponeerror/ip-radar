@@ -259,9 +259,10 @@ python -m ipdb._eval --help           # 全部旗标(temporal、demand、readout
 
 | 身份 | 桶 | 限额 |
 |---|---|---|
-| 匿名(按 IP) | 批量查询(`query/stream`、`upload/stream`) | 6 / 分钟 |
+| 匿名(按 IP) | 批量查询(`query/stream`、`upload/stream`) | 12 / 分钟 |
 | 匿名(按 IP) | 单查(`lookup/{ip}`、`…/stix`) | 30 / 分钟 |
-| API key(按 key) | 全部查询端点,共享一桶 | 60 / 分钟 |
+| 匿名(按 IP) | 反查(`lookup/by-family`、`lookup/by-domain`) | 6 / 分钟,每页最多 50 条 |
+| API key(按 key) | 全部查询端点(含反查),共享一桶 | 60 / 分钟 |
 | 任何人(按 IP) | 管理台登录尝试 | 5 / 分钟 |
 
 `IP_RADAR_RATELIMIT=0` 整体关闭(任何可达的部署都不建议)。
@@ -274,10 +275,12 @@ python -m ipdb._eval --help           # 全部旗标(temporal、demand、readout
 | `GET /api/lookup/{ip}/stix` | 同上,STIX 2.1 bundle | key |
 | `GET /api/lookup?q=<查询对象>` | 单查——域名 / URL / 文件哈希;IP 也可以。返回 `key` / `result` / `related` / `resolver` | key |
 | `GET /api/stix?q=` | 任意查询对象(IP / 域名 / URL / 哈希)的 STIX 2.1 bundle(对象种类见[导出](#4-导出)) | key |
+| `GET /api/lookup/by-domain?q=<域名或 URL>` | 反查——`q` 的主域名名下被检举过的全部查询对象。只回键,不带判定。分页(`offset`、`limit` ≤ 200;`exclude` 用来排掉出发的那个键) | key |
+| `GET /api/lookup/by-family?name=<家族名>` | 反查——带着这个恶意软件家族名的全部查询对象,按原串精确匹配。回应形状同上 | key |
 | `POST /api/query/stream` | 批量查询,NDJSON 流 | key |
 | `POST /api/upload/stream` | 文件上传批量查询,NDJSON 流 | key |
 | `GET /api/db-status` | 记录数、过期、预热标志、自动刷新状态 | key |
-| `GET /api/sources` | 源目录 + 健康 | admin |
+| `GET /api/sources` | 源目录 + 健康;带域名 / URL / 哈希行的源多一格 `reverse_index`(`built` / `not_built`) | admin |
 | `PATCH /api/sources/{name}` | 启停源(`{"enabled": false}`) | admin |
 | `POST /api/sources/{name}/update` | 强制单源刷新 → `task_id` | admin |
 | `POST /api/update-db` | 全部启用源排批量刷新 | admin |
@@ -341,6 +344,16 @@ curl -s -H "Authorization: Bearer $KEY" "http://127.0.0.1:8000/api/stix?q=a.b.ex
 ```
 
 认不出的 `q`(包括空值)回 400,错误码 `invalid_key`。
+
+按主域名反查——列出这个域名名下被检举过的查询对象,不带它们的判定(要看判定,拿键去 `GET /api/lookup?q=`):
+
+```bash
+curl -s -H "Authorization: Bearer $KEY" "http://127.0.0.1:8000/api/lookup/by-domain?q=a.b.example.com&exclude=a.b.example.com"
+```
+
+回应示例同英文版那一段(`mode` 为 `registrable_domain`,`group` 是主域名,`items` 只带键型、键、来源、末见)。
+
+`status` 的取值:`ok`(范围内的源都建了反查索引)、`partial`(有的源还没建,或者读的时候复核丢了几条,或者有索引是按另一版公共后缀列表建的)、`not_built`(都没建;每个带键源在自己下次刷新时建)、`blocked`(主域名下的键超过 5,000 个——多人共用的托管地址,比如 `raw.githubusercontent.com`;只回 `total`)、`excluded`(`unknown` / `unknown_loader` 不算家族)、`no_domain`(`q` 算不出主域名)。`total` 是索引里的条数,被排除的那个键也算在里面;按主域名反查的回应里,每个已建的源带一格 `psl_version`,是它的索引建的时候用的那一版公共后缀列表;顶层 `psl_version.index_matches_current` 为 `true` 表示范围内的索引都是用这一版自带的列表建的。为 `false` 时,那些索引是按另一版列表(或者不知道哪一版)分组的,那个源重建之前,个别键可能归在别的主域名下。不接受 IP 地址(回 `400 invalid_key`)。匿名每分钟 6 次、每页最多 50 条。
 
 管理会话——登录种下 HttpOnly cookie(204 无 body);保留 cookie jar:
 
