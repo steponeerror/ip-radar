@@ -147,6 +147,28 @@ def test_no_native_type_anywhere(tmp_path: Path):
             assert "native_type" not in (r.get("extra") or {})
 
 
+def test_utf8_bom_header_accepted(tmp_path: Path):
+    """首行前带 UTF-8 BOM(\ufeff)照常解析:守卫认、feed_updated 原串
+    不带 BOM(发布者哪天换带 BOM 的编辑器存盘,源不许无声断供)。"""
+    _write_feed(tmp_path, "ARTEX.txt",
+                ["\ufeff" + HEADER] + ARTEX_ROWS[1:])
+    _write_feed(tmp_path, "CSAI.txt", CSAI_ROWS)
+    s = ThreatbookAiAgentSource(data_dir=tmp_path)
+    assert s.rebuild() == UNION_KEYS
+    rec = s.query("8.134.154.188")[0]
+    assert rec["extra"]["feed_updated"] == "2026-12-10 10:00:02"   # 无 BOM
+    assert rec["last_seen"] == "2026-12-10T02:00:02+00:00"
+
+
+def test_download_accepts_bom_body(tmp_path: Path):
+    body = ("\ufeff" + "".join(r + "\n" for r in ARTEX_ROWS)).encode("utf-8")
+    src = ThreatbookAiAgentSource(tmp_path)
+    with _patch_download({"ARTEX": body, "CSAI": body}):
+        src.download()
+    d = tmp_path / "threatbook_aiagent"
+    assert (d / "ARTEX.txt").read_bytes() == body    # 原始字节不动一个
+
+
 # ── 下载守卫(首行时间戳 + 至少 1 行数据;全失败 fail-closed)──
 #
 # patch 走公开缝 download_file(私名 patch 计数闸 scripts/check_patch_baseline.py

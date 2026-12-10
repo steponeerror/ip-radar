@@ -42,9 +42,11 @@ UTC+8**(2026-12-10 03:48 GMT 抓到当天 10:00:02 —— 比抓取时刻还晚,
 首见」的数据形状。
 
 证据粒度:每个「地址 × 表」一条 —— 同地址多端口行在本表内聚合,
-``extra.ports`` 升序去重整数列表(端口是这条观测的属性,不拆多条);每
-地址在同一个 classification 组内恰好一条证据(「一个地址在自己的组里
-不变成好几条」)。
+``extra.ports`` 升序去重整数列表(端口是这条观测的属性,不拆多条);两表
+都有的地址在同一个组里有两条(``native_categories`` 不同);融合侧同源
+多观测只取最强一条(``_merge._assess_classification`` →
+``_logodds.accuser_pool``,backend/ipdb/_merge.py:317-343),归因也按源名
+去重(:354-365),所以不会多得一票——主会话 2026-12-10 读码核实。
 
 下载守卫(echelon / abuseipdb / blocklist_netua 先例):每份 200 后校验
 首行匹配 ``# Last updated:`` 正则 **且** 至少 1 行数据,不合规 = 该份
@@ -102,7 +104,7 @@ class ThreatbookAiAgentSource(Source):
     fields = ("is_malicious",)        # typed 源装饰位;真正轴是 classification_type
     classification_type = "blacklist"
     verdict = "malicious"
-    stale_days = 2        # 每日 10:00(北京时间)更新;两天不动 = 断供
+    stale_days = 1        # 日更档:12 小时槽位,一天两刷(_scheduler._period_of);超过一天没换新 = 断供
     reliability = 0.60    # 第一方厂商策展;发布者自述命中≠在攻击(见 docstring)
     authoritative_for = ()   # 不给任何字段当权威(纯指控面,SM-F1)
     republishes = ()         # 不是谁的转载(共现是同源重合,声明 #464 口径)
@@ -126,7 +128,7 @@ class ThreatbookAiAgentSource(Source):
         不过 = 该份下载失败(raise,旧文件不动)。"""
         if not data.strip():
             raise ValueError(f"{fname}: empty response")
-        lines = data.decode("utf-8", errors="replace").splitlines()
+        lines = data.decode("utf-8-sig", errors="replace").splitlines()   # utf-8-sig 吃首行 BOM(守卫才不被编辑器 BOM 卡死)
         first = lines[0].strip()
         if not _HEADER_RE.match(first):
             raise ValueError(
@@ -200,7 +202,7 @@ class ThreatbookAiAgentSource(Source):
             p = self._path / fname
             if not p.exists():
                 continue
-            with open(p, "r", encoding="utf-8") as f:
+            with open(p, "r", encoding="utf-8-sig") as f:   # utf-8-sig:首行 BOM 不混进时间戳正则
                 m = _HEADER_RE.match(f.readline().strip())
                 if m is None:
                     logger.warning(
