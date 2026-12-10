@@ -437,7 +437,7 @@ def test_endpoint_items_equal_full_scan_reference(scan_client):
 
 # ── G7:开关关/开,/api/lookup?q= 逐字节相同(§12.7)──────────────
 
-def test_switch_off_and_on_lookup_q_identical(tmp_path, tiny_db):
+def test_switch_off_and_on_lookup_q_identical(tmp_path, tiny_db, monkeypatch):
     import time
     rows = make_random_rows(random.Random(20261210), 600)
     rows = [(k, {"malware_name": ev.get("malware_name"),
@@ -447,8 +447,17 @@ def test_switch_off_and_on_lookup_q_identical(tmp_path, tiny_db):
     on_dir = tmp_path / "on"
     off_dir.mkdir()
     on_dir.mkdir()
+    # 「关」的那一侧真的关着建(G7 评审批注:原来两边都是开着建的,
+    # 「逐字节相同」是必然的,什么都证明不了)
+    monkeypatch.setenv(_revindex.SWITCH_ENV, "0")
     off_src = _make_src(off_dir, rows, "revoff", "revoff.csv")
+    monkeypatch.delenv(_revindex.SWITCH_ENV)
     on_src = _make_src(on_dir, rows, "revon", "revon.csv")
+    # 建完各验一句:关的那侧没有子库,开的那侧有
+    assert _strkeys.reverse_index_state(
+        _strkeys.keys_base(off_src)) == "not_built"
+    assert _strkeys.reverse_index_state(
+        _strkeys.keys_base(on_src)) == "built"
     # 墙钟自检:同一个库连打两次、中间 sleep(1.2),字节相同才说明没漂
     _registry.install_sources(list(_registry.sources()) + [off_src])
     client = TestClient(main.app, headers=SAME_ORIGIN)
