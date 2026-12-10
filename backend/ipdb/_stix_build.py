@@ -1,0 +1,679 @@
+"""STIX 2.1 object construction for the new model (design cut A1).
+
+Performance seam (task §6.1): every stix2 construction goes through `_make`
+— the only function in this module that touches stix2 classes. If the
+measured budget (gate 8) is ever exceeded, swap `_make` for a hand-rolled
+dict builder and validate with stix2 in the tests; no other function here
+changes. The `ast` guard in tests/core/test_stix_model_valid.py pins this.
+
+The bundle dict is hand-assembled (no Bundle class) from objects that each
+passed the library's own validation; no re-parse at runtime. Determinism:
+every object we produce gets explicit ids (seeded, `_stix_model`) and
+explicit created/modified from the time anchor — the library's "now"
+defaults would break byte-identical regeneration (task reminder 1).
+
+WARNING: `x_ipradar_lookup` / `x_ipradar_evidence` on the report hold the
+SAME dict objects passed in (never mutated by us) — a caller that mutates
+`key_out` afterwards changes the bundle too.
+"""
+from __future__ import annotations
+
+import json
+from dataclasses import asdict
+from datetime import datetime
+
+from ._detail_summary import summarize_details
+from ._merge import _has_malware_family
+from ._stix_export import (_CLASSIFICATION_INDICATOR_TYPES,
+                           _HASH_KEY_BY_ALGO, _get_src_reliability,
+                           _is_authoritative, _pattern_literal,
+                           _psl_version)
+from ._stix_model import (asof_datetime, assessment_from_dict, bundle_id,
+                          evidence_id, evidence_window_pair,
+                          fused_indicator_id, identity_id, malware_id,
+                          number_observed, opinion_id, relationship_id,
+                          report_id, seed_uuid)  # noqa: F401 — 见各函数注释
+from ._types import EvidenceObservation, _ACCUSING
+
+# radar 的固定源名(identity 种子用;§5.1)
+RADAR_NAME = "ip-radar"
+
+# Report 自定义键的固定顺序(§6.2;report_object 在 _make 后按此重排)
+_REPORT_KEY_ORDER = (
+    "type", "id", "created", "modified", "name", "published",
+    "created_by_ref", "object_refs", "report_types",
+    "x_ipradar_model_version", "x_ipradar_verdict", "x_ipradar_confidence",
+    "x_ipradar_first_hand_source_count", "x_ipradar_is_cdn",
+    "x_ipradar_classifications",
+    "x_ipradar_asof", "x_ipradar_lookup", "x_ipradar_evidence",
+)
+
+
+def _make(type_name: str, props: dict) -> dict:
+    """The single stix2 construction point: build, validate, serialize.
+    Function-local import keeps `import ipdb._stix_build` working without
+    stix2 installed (same convention as _stix_export.py:62-67)."""
+    try:
+        import stix2
+    except ImportError:
+        raise RuntimeError("stix2 not installed") from None
+    cls = getattr(stix2.v21, type_name)
+    return json.loads(cls(**props, allow_custom=True).serialize())
+
+
+def canonical_json(bundle: dict) -> str:
+    """Deterministic serialization for byte-equality comparisons (§6.2)."""
+    return json.dumps(bundle, ensure_ascii=False, separators=(",", ":"))
+
+
+def _pattern_for(key_type: str, key_value: str) -> str:
+    """Observation expression per key type; domain/url/hash go through
+    _pattern_literal (same as _stix_export.py:340-346)."""
+    if key_type in ("ipv4", "ipv6"):
+        return f"[{key_type}-addr:value = '{key_value}']"
+    if key_type == "domain":
+        return f"[domain-name:value = '{_pattern_literal(key_value)}']"
+    if key_type == "url":
+        return f"[url:value = '{_pattern_literal(key_value)}']"
+    algo, _, hexdigest = key_value.partition(":")
+    return (f"[file:hashes.'{_HASH_KEY_BY_ALGO[algo]}' "
+            f"= '{_pattern_literal(hexdigest)}']")
+
+
+def _identity(name: str, anchor: datetime) -> dict:
+    """Identity shape mirrors _stix_export.py §1 (x_reliability /
+    x_authoritative are the two old names allowed by gate 1f); id is our
+    seeded identity_id, times are the anchor (library "now" would drift)."""
+    return _make("Identity", {
+        "id": identity_id(name),
+        "created": anchor,
+        "modified": anchor,
+        "name": name,
+        "identity_class": "system",
+        "x_reliability": _get_src_reliability(name),
+        "x_authoritative": _is_authoritative(name),
+    })
+
+
+def identity_objects(observations, republishes, *, asof: float) -> list[dict]:
+    """ip-radar's own identity + one identity per source appearing in the
+    observations (sorted for a stable order). `republishes` is consumed by
+    relationships() for the source↔source derived-from edges — only
+    observed sources get identities here, which is exactly the
+    "both ends present" rule."""
+    anchor = asof_datetime(asof)
+    out = [_identity(RADAR_NAME, anchor)]
+    for name in sorted({o.source for o in observations}):
+        out.append(_identity(name, anchor))
+    return out
+
+
+def _attribute_bag(result: dict) -> dict | None:
+    """result["attributes"] → {键: [{source, value, native_type}]}(现有
+    写法的 dict 形;result 里已是该形状,原样用)。空 bag 不写。"""
+    bag = result.get("attributes") or {}
+    if not bag:
+        return None
+    return {k: [{"source": s["source"], "value": s["value"],
+                 "native_type": s.get("native_type")}
+                for s in stmts]
+            for k, stmts in bag.items()}
+
+
+def target_object(key_type: str, key_value: str, key_out: dict) -> dict:
+    """The value being looked up: ipv4-addr/ipv6-addr/domain-name/url/file.
+    No explicit id — the library computes the spec's deterministic UUIDv5
+    (ruling 3 #15 convention; gate 5b relies on it for the id comparison)."""
+    result = key_out["result"]
+    key_raw = key_out["key"]["raw"]
+    if key_type in ("ipv4", "ipv6"):
+        stix_type = "IPv4Address" if key_type == "ipv4" else "IPv6Address"
+        merged = {k: result[k] for k in
+                  ("country", "city", "asn", "as_name", "ip_range")}
+        props: dict = {
+            "value": key_value,
+            "x_ipradar_merged_fields": merged,
+            "x_ipradar_is_isp": bool(result.get("is_isp")),
+            "x_ipradar_is_reserved": bool(result.get("is_reserved")),
+        }
+        for key, attr in (
+                ("as_org", "x_ipradar_as_org"),
+                ("city_zh", "x_ipradar_city_zh"),
+                ("registration", "x_ipradar_registration"),
+                ("abuse_contact", "x_ipradar_abuse_contact"),
+                ("org_name", "x_ipradar_org_name")):
+            if result.get(key) is not None:
+                props[attr] = result[key]
+        attrs = _attribute_bag(result)
+        if attrs:
+            props["x_ipradar_attributes"] = attrs
+        return _make(stix_type, props)
+    # domain / url / hash — custom props limited to these three (§6.2)
+    props = {
+        "x_ipradar_raw_input": key_raw,
+        "x_ipradar_key_type": key_type,
+    }
+    attrs = _attribute_bag(result)
+    if attrs:
+        props["x_ipradar_attributes"] = attrs
+    if key_type == "domain":
+        return _make("DomainName", {"value": key_value, **props})
+    if key_type == "url":
+        return _make("URL", {"value": key_value, **props})
+    algo, _, hexdigest = key_value.partition(":")
+    return _make("File", {"hashes": {_HASH_KEY_BY_ALGO[algo]: hexdigest},
+                          **props})
+
+
+def scalar_objects(key_out: dict, *, asof: float) -> list[dict]:
+    """location / autonomous-system (IP keys only). Missing country
+    ("N/A"/None) → no location object; ASN 0/None → no AS object (same
+    emptiness tests as _stix_export.py:122-153). Both are SDOs — without an
+    explicit id/created/modified the library would assign a random UUIDv4
+    and the wall clock (same trap as task reminder 1), so they get seeded
+    ids (seed kinds "location"/"autonomous-system" — kinds beyond the §5.1
+    list, recorded in the work log) and the time anchor."""
+    key_type = key_out["key"]["type"]
+    if key_type not in ("ipv4", "ipv6"):
+        return []
+    result = key_out["result"]
+    anchor = asof_datetime(asof)
+    out: list[dict] = []
+    country = (result.get("country") or {}).get("value")
+    if country and country != "N/A":
+        loc_props: dict = {
+            "country": country,
+            "confidence": result["country"]["confidence"],
+        }
+        city = (result.get("city") or {}).get("value")
+        if city and city != "N/A":
+            loc_props["city"] = city
+        loc = result.get("location") or {}
+        if "lat" in loc and "lon" in loc:
+            loc_props["latitude"] = loc["lat"]
+            loc_props["longitude"] = loc["lon"]
+            if loc.get("accuracy_radius") is not None:
+                loc_props["x_ipradar_accuracy_radius"] = loc["accuracy_radius"]
+            if loc.get("time_zone") is not None:
+                loc_props["x_ipradar_time_zone"] = loc["time_zone"]
+        loc_props["id"] = "location--" + seed_uuid("location", country)
+        loc_props["created"] = anchor
+        loc_props["modified"] = anchor
+        out.append(_make("Location", loc_props))
+    asn_val = (result.get("asn") or {}).get("value")
+    if asn_val and asn_val != 0:
+        as_props: dict = {"number": asn_val}
+        as_name = (result.get("as_name") or {}).get("value")
+        if as_name and as_name != "N/A":
+            as_props["name"] = as_name
+        as_org = result.get("as_org")
+        if as_org is not None:
+            as_props["x_ipradar_as_org"] = as_org
+        as_props["id"] = "autonomous-system--" + seed_uuid(
+            "autonomous-system", asn_val)
+        as_props["created"] = anchor
+        as_props["modified"] = anchor
+        out.append(_make("AutonomousSystem", as_props))
+    return out
+
+
+def evidence_object(obs: EvidenceObservation, target: dict, *,
+                    key_type: str, key_value: str, source_updated,
+                    asof: float, republishes: tuple[str, ...] = ()) -> dict:
+    """One evidence row → indicator (accusing) or observed-data (everything
+    else, including unknown verdict spellings). x_ipradar_row_count is
+    always written (min 1); bundle_for increments it when identical rows
+    merge. start/end times come from the §5.2 fallback. (`key_value` is an
+    extra kwarg vs. the brief's sketch — the id seed and the pattern both
+    need the canonical value and the target dict carries the library's spec
+    id, not our seed inputs.)"""
+    start, end = evidence_window_pair(obs.first_seen, obs.last_seen,
+                                      source_updated, asof)
+    anchor = asof_datetime(asof)
+    common = {
+        "created_by_ref": identity_id(obs.source),
+        "created": anchor,
+        "modified": anchor,
+        "x_ipradar_source": obs.source,
+        "x_ipradar_classification_type": obs.classification_type,
+        "x_ipradar_verdict": obs.verdict,
+        "x_ipradar_reliability": obs.reliability,
+        "x_ipradar_first_seen": obs.first_seen,
+        "x_ipradar_last_seen": obs.last_seen,
+        "x_ipradar_native_confidence": obs.confidence,
+        "x_ipradar_malware_name": obs.malware_name,
+        "x_ipradar_reporter_count": obs.reporter_count,
+        "x_ipradar_native_categories": list(obs.native_categories),
+        "x_ipradar_source_refs": dict(obs.source_refs),
+        "x_ipradar_extra": dict(obs.extra),
+        "x_ipradar_row_count": 1,
+    }
+    if republishes:
+        common["x_ipradar_republishes"] = list(republishes)
+    if obs.verdict in _ACCUSING:
+        return _make("Indicator", {
+            "id": evidence_id(key_type, key_value, obs),
+            "created_by_ref": common["created_by_ref"],
+            "created": anchor,
+            "modified": anchor,
+            "name": (f"{obs.source}: {obs.classification_type} "
+                     f"({obs.verdict}) — {key_value}"),
+            "description": obs.comment,
+            "labels": list(obs.tags),
+            "pattern": _pattern_for(key_type, key_value),
+            "pattern_type": "stix",
+            "indicator_types": [
+                _CLASSIFICATION_INDICATOR_TYPES.get(
+                    obs.classification_type, "unknown")],
+            "valid_from": start,
+            "x_ipradar_source": common["x_ipradar_source"],
+            "x_ipradar_classification_type":
+                common["x_ipradar_classification_type"],
+            "x_ipradar_verdict": common["x_ipradar_verdict"],
+            "x_ipradar_reliability": common["x_ipradar_reliability"],
+            "x_ipradar_first_seen": common["x_ipradar_first_seen"],
+            "x_ipradar_last_seen": common["x_ipradar_last_seen"],
+            "x_ipradar_native_confidence":
+                common["x_ipradar_native_confidence"],
+            "x_ipradar_malware_name": common["x_ipradar_malware_name"],
+            "x_ipradar_reporter_count": common["x_ipradar_reporter_count"],
+            "x_ipradar_native_categories":
+                common["x_ipradar_native_categories"],
+            "x_ipradar_source_refs": common["x_ipradar_source_refs"],
+            "x_ipradar_extra": common["x_ipradar_extra"],
+            "x_ipradar_row_count": 1,
+            **({"x_ipradar_republishes": list(republishes)}
+               if republishes else {}),
+        })
+    # observed-data — no `name` (not a spec property of this type; it would
+    # become an unprefixed custom property). object_refs (not the deprecated
+    # `objects`), number_observed clamped, last >= first enforced by §5.2.
+    return _make("ObservedData", {
+        "id": evidence_id(key_type, key_value, obs),
+        **common,
+        "object_refs": [target["id"]],
+        "first_observed": start,
+        "last_observed": end,
+        "number_observed": number_observed(obs.reporter_count),
+        "x_ipradar_comment": obs.comment,
+        "x_ipradar_tags": list(obs.tags),
+    })
+
+
+def fused_indicator(assessment, target: dict, *, key_type: str,
+                    key_value: str, asof: float) -> dict:
+    """Accusing classification group → fused indicator, authored by
+    ip-radar. name matches the existing key endpoint's shape
+    (_stix_export.py:357) so A2's projection needs no rewrite."""
+    anchor = asof_datetime(asof)
+    ca = assessment
+    props: dict = {
+        "id": fused_indicator_id(key_type, key_value, ca.type),
+        "created": anchor,
+        "modified": anchor,
+        "created_by_ref": identity_id(RADAR_NAME),
+        "name": f"{key_value} — {ca.type}/{ca.verdict} ({ca.algorithm})",
+        "pattern": _pattern_for(key_type, key_value),
+        "pattern_type": "stix",
+        "indicator_types": [
+            _CLASSIFICATION_INDICATOR_TYPES.get(ca.type, "unknown")],
+        "confidence": ca.confidence,
+        "valid_from": anchor,
+        "x_algorithm": ca.algorithm,
+        "x_classification_type": ca.type,
+        "x_verdict": ca.verdict,
+        "x_ipradar_detected": ca.detected,
+        "x_ipradar_sources": [
+            {"source": s.source, "value": s.value,
+             "reliability": s.reliability, "authoritative": s.authoritative}
+            for s in ca.sources],
+        "x_corroborated": ca.corroborated,
+        "x_ipradar_reporter_total": ca.reporter_total,
+        "x_ipradar_verdict_conflict": ca.verdict_conflict,
+        "x_ipradar_has_archive": ca.has_archive,
+        "x_ipradar_malware_names": list(ca.malware_names),
+        "x_ipradar_details": [dict(d) for d in ca.details],
+        "x_ipradar_detail_families": list(ca.detail_families),
+        "x_ipradar_detail_first_seen": ca.detail_first_seen,
+        "x_ipradar_detail_last_seen": ca.detail_last_seen,
+    }
+    # labels / external_references 只按组内指控行重算(照 _stix_export.py:158-184)
+    summary = summarize_details(
+        [d for d in ca.details if d.get("verdict") in _ACCUSING])
+    if summary["detail_families"]:
+        props["labels"] = list(summary["detail_families"])
+    if (summary["detail_families"] or summary["detail_first_seen"]
+            or summary["detail_last_seen"]):
+        parts = []
+        if summary["detail_families"]:
+            parts.append("families: " + ", ".join(summary["detail_families"]))
+        if summary["detail_first_seen"]:
+            parts.append("first seen " + summary["detail_first_seen"])
+        if summary["detail_last_seen"]:
+            parts.append("last seen " + summary["detail_last_seen"])
+        ext_ref = {"source_name": "ipradar-detail-summary",
+                   "description": "; ".join(parts)}
+        if summary["detail_first_seen"]:
+            ext_ref["first_seen"] = summary["detail_first_seen"]
+        if summary["detail_last_seen"]:
+            ext_ref["last_seen"] = summary["detail_last_seen"]
+        props["external_references"] = [ext_ref]
+    return _make("Indicator", props)
+
+
+def benign_opinion(assessment, target: dict, *, key_type: str,
+                   key_value: str, asof: float) -> dict:
+    """Benign classification group → opinion, authored by ip-radar.
+    x_corroborated / x_ipradar_verdict_conflict are always False for a
+    benign group — written anyway, never omitted (§4.5)."""
+    anchor = asof_datetime(asof)
+    ca = assessment
+    return _make("Opinion", {
+        "id": opinion_id(key_type, key_value, ca.type),
+        "created": anchor,
+        "modified": anchor,
+        "created_by_ref": identity_id(RADAR_NAME),
+        "authors": ["ip-radar"],
+        "opinion": "disagree",
+        "object_refs": [target["id"]],
+        "explanation": (
+            f'ip-radar does not consider {key_value} malicious: '
+            f'the "{ca.type}" group was assessed benign.'),
+        "confidence": ca.confidence,
+        "x_classification_type": ca.type,
+        "x_verdict": ca.verdict,
+        "x_ipradar_detected": ca.detected,
+        "x_algorithm": ca.algorithm,
+        "x_ipradar_sources": [
+            {"source": s.source, "value": s.value,
+             "reliability": s.reliability, "authoritative": s.authoritative}
+            for s in ca.sources],
+        "x_corroborated": ca.corroborated,
+        "x_ipradar_reporter_total": ca.reporter_total,
+        "x_ipradar_verdict_conflict": ca.verdict_conflict,
+        "x_ipradar_has_archive": ca.has_archive,
+        "x_ipradar_malware_names": list(ca.malware_names),
+        "x_ipradar_details": [dict(d) for d in ca.details],
+        "x_ipradar_detail_families": list(ca.detail_families),
+        "x_ipradar_detail_first_seen": ca.detail_first_seen,
+        "x_ipradar_detail_last_seen": ca.detail_last_seen,
+    })
+
+
+def malware_objects(observations, asof: float) -> list[dict]:
+    """One malware object per family name appearing in ACCUSING evidence
+    rows that passes _merge._has_malware_family (placeholder `unknown` is
+    not a family — existing口径). is_family=False; name is the raw value
+    (lowercase, un-normalized)."""
+    anchor = asof_datetime(asof)
+    names = sorted({o.malware_name for o in observations
+                    if o.verdict in _ACCUSING
+                    and _has_malware_family(o.malware_name)})
+    return [_make("Malware", {
+        "id": malware_id(name),
+        "created": anchor,
+        "modified": anchor,
+        "created_by_ref": identity_id(RADAR_NAME),
+        "name": name,
+        "is_family": False,
+    }) for name in names]
+
+
+def relationships(key_out, observations, groups, assessments, objects, *,
+                  asof: float, republishes) -> list[dict]:
+    """All relationships for one bundle. `assessments` is a list of
+    (ctype, ClassificationAssessment, object) tuples for the groups that
+    produced a fused indicator or opinion. Author is ip-radar; created /
+    modified = anchor; relations carry no verdict and never enter scoring
+    (ADR 0028 decision 4)."""
+    anchor = asof_datetime(asof)
+    key_ref = key_out["key"]
+    key_type, key_value = key_ref["type"], key_ref["value"]
+    radar = identity_id(RADAR_NAME)
+    target_id = next(o["id"] for o in objects
+                     if o.get("type") in ("ipv4-addr", "ipv6-addr",
+                                          "domain-name", "url", "file"))
+
+    def rel(relationship_type: str, source_ref: str, target_ref: str,
+            **extra) -> dict:
+        props = {
+            "id": relationship_id(relationship_type, source_ref, target_ref,
+                                  RADAR_NAME),
+            "created": anchor,
+            "modified": anchor,
+            "created_by_ref": radar,
+            "relationship_type": relationship_type,
+            "source_ref": source_ref,
+            "target_ref": target_ref,
+        }
+        props.update(extra)
+        return _make("Relationship", props)
+
+    out: list[dict] = []
+    object_ids = {o["id"] for o in objects}
+    evidence_ids = {o["id"] for o in objects
+                    if o.get("type") in ("indicator", "observed-data")
+                    and "x_ipradar_source" in o}
+
+    # derived-from: fused indicator / opinion → every evidence object of
+    # its group (accusing AND archived rows merged into the group).
+    for ctype, ca, obj in assessments:
+        idxs = next((idxs for c, idxs in groups if c == ctype), [])
+        for i in idxs:
+            ev_id = evidence_id(key_type, key_value, observations[i])
+            if ev_id in evidence_ids:
+                out.append(rel("derived-from", obj["id"], ev_id))
+
+    # indicates → malware: from accusing evidence indicators and from fused
+    # indicators (only family names of accusing rows in the group); the
+    # seeded id dedupes repeated pairs naturally.
+    malware_ids = {o["id"] for o in objects if o.get("type") == "malware"}
+    for o in observations:
+        if o.verdict not in _ACCUSING \
+                or not _has_malware_family(o.malware_name):
+            continue
+        ev = evidence_id(key_type, key_value, o)
+        mw = malware_id(o.malware_name)
+        if ev in evidence_ids and mw in malware_ids:
+            out.append(rel("indicates", ev, mw))
+    for ctype, ca, obj in assessments:
+        if obj.get("type") != "indicator":
+            continue
+        idxs = next((idxs for c, idxs in groups if c == ctype), [])
+        family_names = sorted({observations[i].malware_name
+                               for i in idxs
+                               if observations[i].verdict in _ACCUSING
+                               and _has_malware_family(
+                                   observations[i].malware_name)})
+        for name in family_names:
+            mw = malware_id(name)
+            if mw in malware_ids:
+                out.append(rel("indicates", obj["id"], mw))
+
+    # subdomain → registrable domain (the related payload from the endpoint
+    # layer; the target domain-name object is produced here and joins the
+    # bundle so the relationship never dangles)
+    for rel_item in key_out.get("related") or []:
+        if rel_item.get("relation") != "subdomain-of" \
+                or rel_item.get("type") != "domain":
+            continue
+        registrable = _make("DomainName", {"value": rel_item["value"]})
+        objects.append(registrable)
+        extra: dict = {"x_ipradar_relation": "subdomain-of",
+                       "description": ("registrable domain (public suffix "
+                                       f"list {_psl_version()})")}
+        for attr, key in (("x_ipradar_first_seen", "first_seen"),
+                          ("x_ipradar_last_seen", "last_seen"),
+                          ("x_ipradar_observations", "observations"),
+                          ("x_ipradar_trigger", "trigger")):
+            if rel_item.get(key) is not None:
+                extra[attr] = rel_item[key]
+        out.append(rel("related-to", target_id, registrable["id"], **extra))
+
+    # address → location / autonomous system (existing shapes; seeded ids
+    # and anchored times instead of the library's random ids / "now")
+    for obj in list(objects):
+        if obj.get("type") == "location":
+            out.append(rel("related-to", target_id, obj["id"]))
+        elif obj.get("type") == "autonomous-system":
+            out.append(rel("belongs-to", target_id, obj["id"]))
+
+    # source ↔ source republishes (both identities must be in this bundle)
+    for src, originals in sorted((republishes or {}).items()):
+        src_id = identity_id(src)
+        for orig in originals:
+            orig_id = identity_id(orig)
+            if src_id in object_ids and orig_id in object_ids:
+                out.append(rel("derived-from", src_id, orig_id))
+    return out
+
+
+def report_object(key_out: dict, observations, objects, *, asof: float,
+                  radar_id: str, raw_ids: frozenset[str] = frozenset()) -> dict:
+    """The summary `report` SDO with the two verbatim blocks. object_refs
+    covers everything except identities and publisher (raw_objects) objects,
+    sorted by id. Key order of the finished dict is pinned (§6.2)."""
+    anchor = asof_datetime(asof)
+    key_ref = key_out["key"]
+    result = key_out["result"]
+    labels = sorted(
+        ctype for ctype, ca in (result.get("classifications") or {}).items()
+        if ca.get("verdict") in _ACCUSING)
+    threat = result.get("threat") or {}
+    classifications = [
+        {"type": ctype, "verdict": ca["verdict"],
+         "confidence": ca["confidence"], "corroborated": ca["corroborated"],
+         "sources": [s["source"] for s in ca.get("sources", [])]}
+        for ctype, ca in sorted((result.get("classifications") or {}).items())]
+    refs = sorted(o["id"] for o in objects
+                  if o.get("type") != "identity" and o["id"] not in raw_ids)
+    props: dict = {
+        "id": report_id(key_ref["type"], key_ref["value"]),
+        "created": anchor,
+        "modified": anchor,
+        "name": f"IP Radar assessment: {key_ref['value']}",
+        "published": anchor,
+        "created_by_ref": radar_id,
+        "object_refs": refs,
+        "report_types": ["threat-report"],
+        "x_ipradar_model_version": 1,
+        "x_ipradar_verdict": threat.get("verdict"),
+        "x_ipradar_confidence": threat.get("confidence"),
+        "x_ipradar_first_hand_source_count":
+            threat.get("first_hand_source_count"),
+        "x_ipradar_is_cdn": threat.get("is_cdn"),
+        "x_ipradar_classifications": classifications,
+        "x_ipradar_asof": asof,
+        "x_ipradar_lookup": key_out,           # SAME dict, untouched
+        "x_ipradar_evidence": [
+            {"key_type": key_ref["type"], "key": key_ref["value"],
+             **asdict(o)} for o in observations],
+    }
+    if labels:
+        props["labels"] = labels
+    if result.get("error"):
+        props["x_ipradar_error"] = result["error"]
+    obj = _make("Report", props)
+    # re-pin key order explicitly (do not depend on the library's order)
+    ordered: dict = {}
+    for key in _REPORT_KEY_ORDER:
+        if key in obj:
+            ordered[key] = obj[key]
+    for key in ("labels", "x_ipradar_error"):
+        if key in obj:
+            ordered[key] = obj[key]
+    for key in obj:
+        if key not in ordered:
+            ordered[key] = obj[key]
+    return ordered
+
+
+def assemble(objects, *, key_type: str, key_value: str, asof: float) -> dict:
+    """Sort by (type, id) and wrap in a hand-built bundle dict."""
+    return {
+        "type": "bundle",
+        "id": bundle_id(key_type, key_value, asof),
+        "objects": sorted(objects, key=lambda o: (o["type"], o["id"])),
+    }
+
+
+def bundle_for(key_out: dict, observations, groups, source_updated, *,
+               asof: float, republishes=None, raw_objects=None) -> dict:
+    """Assemble the full bundle for one key (§6.2).
+
+    key_out = GET /api/lookup?q=<键> 的响应(LookupKeyOut 的字典形);
+    key_out["key"]["type"/"value"/"raw"] 给出键型、规范键值、用户原串;
+    key_out["result"] 是融合结果;["related"]/["related_objects"]/
+    ["resolver"] 原样。observations = 融合前证据行(EvidenceObservation);
+    groups = [(分类类型, [行下标,…]), …](组判定从
+    result["classifications"][ctype]["verdict"] 读,分组规则在
+    _registry.py:1209-1220,A1 不复刻);source_updated = 源名 → 更新时间串;
+    republishes = 源名 → 转载自谁;raw_objects = 发布者对象(id → dict),
+    原样进 bundle、一个字段不加。
+
+    返回可直接 JSON 序列化的 bundle 字典。对入参只读;原样块引用调用方的
+    同一字典对象(见模块头 WARNING)。
+    """
+    key_ref = key_out["key"]
+    key_type, key_value = key_ref["type"], key_ref["value"]
+
+    target = target_object(key_type, key_value, key_out)
+    objects: list[dict] = [target]
+    objects.extend(scalar_objects(key_out, asof=asof))
+    objects.extend(identity_objects(observations, republishes or {},
+                                    asof=asof))
+
+    # evidence objects — identical whole rows share one object (same seed ⇒
+    # same id); merge only within this call, no "earliest first_seen" rule.
+    ev_by_id: dict[str, dict] = {}
+    for obs in observations:
+        if isinstance((obs.extra or {}).get("indicator_stix_id"), str):
+            continue      # publisher's own indicator — A2 wires it in
+        oid = evidence_id(key_type, key_value, obs)
+        if oid in ev_by_id:
+            ev_by_id[oid]["x_ipradar_row_count"] += 1
+            continue
+        ev_by_id[oid] = evidence_object(
+            obs, target, key_type=key_type, key_value=key_value,
+            source_updated=(source_updated or {}).get(obs.source),
+            asof=asof,
+            republishes=tuple((republishes or {}).get(obs.source, ())))
+    objects.extend(ev_by_id.values())
+
+    # fused indicators / opinions from the group verdicts in the result
+    result = key_out["result"]
+    classifs = result.get("classifications") or {}
+    assessments: list[tuple] = []
+    for ctype, _idxs in groups:
+        verdict = (classifs.get(ctype) or {}).get("verdict")
+        if verdict not in _ACCUSING and verdict != "benign":
+            continue      # informational / unknown → no object
+        ca = assessment_from_dict(classifs[ctype])
+        if verdict in _ACCUSING:
+            obj = fused_indicator(ca, target, key_type=key_type,
+                                  key_value=key_value, asof=asof)
+        else:
+            obj = benign_opinion(ca, target, key_type=key_type,
+                                 key_value=key_value, asof=asof)
+        assessments.append((ctype, ca, obj))
+        objects.append(obj)
+
+    objects.extend(malware_objects(observations, asof=asof))
+    objects.extend(relationships(key_out, observations, groups, assessments,
+                                 objects, asof=asof,
+                                 republishes=republishes or {}))
+
+    raw_ids: frozenset[str] = frozenset()
+    if raw_objects:
+        raw_ids = frozenset(raw_objects)
+        for oid in sorted(raw_objects):
+            obj = dict(raw_objects[oid])
+            obj.setdefault("id", oid)
+            objects.append(obj)
+
+    report = report_object(key_out, observations, objects, asof=asof,
+                           radar_id=identity_id(RADAR_NAME),
+                           raw_ids=raw_ids)
+    objects.append(report)
+    return assemble(objects, key_type=key_type, key_value=key_value,
+                    asof=asof)
