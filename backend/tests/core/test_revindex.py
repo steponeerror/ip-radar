@@ -280,6 +280,10 @@ def test_build_entries_deterministic_and_does_not_mutate_input():
     e2, s2 = _revindex.build_entries(classified)
     assert e1 == e2 and s1 == s2
     assert classified == snapshot
+    # 返回的条目列表已按入口摘要字节序升序(写库顺序 = 它,变异 M3 判别:
+    # LMDB 本身按库键存取,入口序只能在这里钉)
+    digests = [d for d, _items in e1]
+    assert digests == sorted(digests)
 
 
 def test_reconcile_holds_on_random_rows():
