@@ -1,0 +1,344 @@
+"""反查索引(设计稿 v2.1 §1.5,工单 #1031 / K1 写侧)的纯函数层。
+
+回答一个问题:「一行证据该归到哪个入口名」。家族入口 = 证据的
+`malware_name` 原串;主域名入口 = 键的主机名算出的注册域
+(`_keys.normalize_domain` + `_psl.registrable_domain`)。归类结果由
+`_strkeys._build_reverse_index` 写进证据索引库环境里的 `revindex`
+子库;读侧(#1032)再从入口名反查键。
+
+规则出处:设计稿 §1.5 规则一到十。其中规则六(主域名入口条数上限
+DOMAIN_ENTRY_CAP=5000)和规则八(读的时候复核)是读侧的事——本模块
+只放常量,并保证值里带入口名(规则十第二条措施),供读侧核对。
+
+本模块只依赖标准库与 `_keys` / `_psl` / `_logodds`(只用 parse_ts)。
+**不 import lmdb、不 import _strkeys**(反向:_strkeys import 本模块)。
+
+库键形状(`encode_db_key`)顺带的好处:入口名摘要定长 32 字节,入口
+名里有没有分隔符字节都不会串到别的入口。规则十的「含 NUL 的入口名
+不进索引」是所有者裁的措施(2026-12-10 裁决第 5 条),它的另一半
+(值里带入口名、读时核对)由 `encode_value` 负责。
+"""
+import hashlib
+import ipaddress
+import os
+import struct
+from dataclasses import dataclass
+from typing import Iterable, Mapping
+from urllib.parse import urlsplit
+
+from . import _keys, _logodds, _psl
+
+# 子库名。开子库时主库会多一条键等于这个名字的记录(8 字节),行数
+# (.count / n_keys)必须在开子库之前取——_strkeys.stage_keys 的注释。
+REVINDEX_DB_NAME: bytes = b"revindex"
+# 库键里「入口名摘要」和「序号」之间的分隔符。
+KEY_SEP: bytes = b"\x00"
+# 规则三(所有者 2026-12-10 裁决第 2 条):按原串精确比较的两个名字,
+# 只管「能不能当入口」。它与 _merge.py:287 的 _MALWARE_PLACEHOLDERS
+# 不是一回事——那边去首尾空白、不分大小写、只有 unknown 一个词,管
+# 打分时算不算家族。两处不合并。
+FAMILY_EXCLUDED: frozenset[str] = frozenset({"unknown", "unknown_loader"})
+# 规则六(所有者已裁):主域名入口条数上限,读侧用;K1 的写入不设上限。
+DOMAIN_ENTRY_CAP: int = 5000
+# 开关:没设 → 开;去首尾空白后恰好 "0" → 关;其余任何值 → 开
+# (缺省开是所有者已裁,设计稿 §6.2;给回滚和对照用)。
+SWITCH_ENV: str = "IP_RADAR_KEY_REVERSE_INDEX"
+# 值里入口名长度用 2 字节存(规则十措施一:超长的入口名不进索引)。
+_MAX_NAME_BYTES: int = 65535
+_TYPE_CODE: dict[str, bytes] = {"domain": b"d", "url": b"u", "hash": b"h"}
+_KIND_TAG: dict[str, bytes] = {"family": b"F", "domain": b"D"}
+
+
+@dataclass(frozen=True)
+class IndexItem:
+    """索引里一条的值,解码后的样子。"""
+
+    kind: str               # "family" | "domain"
+    name: str               # 入口名原串
+    key_type: str           # "domain" | "url" | "hash"
+    key: str                # 规范键
+    last_seen: str          # 证据行 last_seen 的原串;没有就是 ""
+
+
+@dataclass(frozen=True)
+class RowEntries:
+    """一行证据的归类结果(不改入参、不抛异常;怪输入落成「不进」并记原因)。"""
+
+    key_type: str | None    # recognize() 认出的键型;认不出 → None
+    canonical: str
+    last_seen: str
+    family: str | None      # 家族入口名;不进家族索引 → None
+    family_reason: str      # "ok" | "no_name" | "excluded" | "bad_name" | "bad_key"
+    domain: str | None      # 主域名入口名;不进主域名索引 → None
+    domain_reason: str      # "ok" | "hash" | "bad_key" | "ip_host" | "numeric_host" | "no_domain"
+
+
+@dataclass(frozen=True)
+class IndexStats:
+    """建索引的计数,日志和对账都用它。"""
+
+    rows: int
+    entries: int            # 入口数(家族入口数 + 主域名入口数)
+    items: int              # 写进索引的条数 = family_items + domain_items
+    family_entries: int
+    family_items: int       # 去重后的条数
+    family_rows: int        # 去重前归到家族入口的行数
+    domain_entries: int
+    domain_items: int
+    domain_rows: int        # 去重前归到主域名入口的行数
+    no_name: int
+    excluded: int
+    bad_name: int
+    bad_key: int
+    hash_rows: int
+    ip_host: int
+    numeric_host: int
+    no_domain: int
+
+
+def reverse_index_enabled() -> bool:
+    raw = os.environ.get(SWITCH_ENV)
+    if raw is None:
+        return True
+    return raw.strip() != "0"
+
+
+def key_type_of(canonical: str) -> str | None:
+    """规范键过一遍 recognize 应当原样回来,回不来就不是规范键。"""
+    k = _keys.recognize(canonical)
+    if k is None or k.value != canonical:
+        return None
+    return k.type
+
+
+def host_registrable(key_type: str, canonical: str) -> tuple[str | None, str]:
+    """键的入口主域名。判断顺序必须和 main.py `_key_related` 一致
+    (test_parity_with_key_related 钉住),中间多一条规则五:
+
+    1. 哈希键没有主机名;2. 取主机名(域名键取键本身,网址键取
+    urlsplit 的 hostname);3. 主机是 IP 字面量不算域名(规则四);
+    4. 各段全是数字又不是 IP(规则五);5. 归一化失败、6. 算不出注册
+    域(规则九:算不出就不归,不猜);7. 返回注册域。"""
+    if key_type == "hash":
+        return None, "hash"
+    if key_type == "domain":
+        host = canonical
+    elif key_type == "url":
+        host = urlsplit(canonical).hostname
+    else:
+        return None, "no_domain"
+    if not host:
+        return None, "no_domain"
+    try:
+        ipaddress.ip_address(host)
+        return None, "ip_host"        # 规则四
+    except ValueError:
+        pass
+    if all(seg.isdigit() for seg in host.split(".")):
+        return None, "numeric_host"   # 规则五
+    canon = _keys.normalize_domain(host)
+    if canon is None:
+        return None, "no_domain"
+    r = _psl.registrable_domain(canon)
+    if r is None:
+        return None, "no_domain"      # 规则九
+    return r.domain, "ok"
+
+
+def classify_row(canonical: str, evidence: Mapping) -> RowEntries:
+    """一行证据的归类,规则一到五、七的前半、九、十都在这里。
+    不改入参,不抛异常(怪输入落成「不进」并记原因)。"""
+    key_type = key_type_of(canonical)
+    if key_type is None:
+        # 索引回的键要能直接喂给 /api/lookup?q=,认不出的键不该出现在
+        # 索引里(设计稿 §3.2 的门)。
+        return RowEntries(key_type=None, canonical=canonical, last_seen="",
+                          family=None, family_reason="bad_key",
+                          domain=None, domain_reason="bad_key")
+    last_seen = evidence.get("last_seen")
+    if not isinstance(last_seen, str):
+        last_seen = ""
+    # 家族入口:malware_name 原样存、没有归一(规则一、二:不去空白、
+    # 不转小写、不拆平台前缀)。
+    name = evidence.get("malware_name")
+    if not name:
+        family, family_reason = None, "no_name"
+    elif isinstance(name, str) and name in FAMILY_EXCLUDED:
+        family, family_reason = None, "excluded"      # 规则三
+    elif (not isinstance(name, str) or "\x00" in name
+            or len(name.encode("utf-8")) > _MAX_NAME_BYTES):
+        family, family_reason = None, "bad_name"      # 规则十措施一
+    else:
+        family, family_reason = name, "ok"
+    domain, domain_reason = host_registrable(key_type, canonical)
+    return RowEntries(key_type=key_type, canonical=canonical,
+                      last_seen=last_seen, family=family,
+                      family_reason=family_reason, domain=domain,
+                      domain_reason=domain_reason)
+
+
+def classify_rows(rows: Iterable[tuple[str, dict]]) -> list[RowEntries]:
+    """逐行归类。单独成函数是为了能单独量「算主域名」的耗时。"""
+    return [classify_row(canonical, evidence) for canonical, evidence in rows]
+
+
+def build_entries(classified: Iterable[RowEntries]
+                  ) -> tuple[list[tuple[bytes, list[IndexItem]]], IndexStats]:
+    """分组、去重、排序,返回 (排好序的条目列表, IndexStats)。
+
+    条目列表的每一项是 (入口摘要, 这个入口的条目列表);入口之间按
+    entry_digest 字节序升序,入口内按规范键码点序升序——这个顺序就是
+    之后写库的顺序(乱序写盘上体积是 3 倍,设计稿 §2.3)。同一入口下
+    每个规范键只出一条(规则七),多行归到同一条时末见取最晚:解析
+    不了的排最前,名次相同取输入里靠后的那一行。不改入参。"""
+    rows_list = list(classified)
+    # (kind, name, canonical) → (名次, IndexItem);名次 = parse_ts 时刻,
+    # None 排最前;>= 才替换 = 名次相同取靠后的行。
+    best: dict[tuple[str, str, str], tuple[tuple, IndexItem]] = {}
+    for r in rows_list:
+        ts = _logodds.parse_ts(r.last_seen)
+        rank = (1, ts) if ts is not None else (0, None)
+        for kind, name in (("family", r.family), ("domain", r.domain)):
+            if name is None:
+                continue
+            item = IndexItem(kind=kind, name=name, key_type=r.key_type,
+                             key=r.canonical, last_seen=r.last_seen)
+            gk = (kind, name, r.canonical)
+            prev = best.get(gk)
+            if prev is None or rank >= prev[0]:
+                best[gk] = (rank, item)
+    groups: dict[bytes, list[IndexItem]] = {}
+    for (_kind, _name, _canon), (_rank, item) in best.items():
+        groups.setdefault(entry_digest(item.kind, item.name), []).append(item)
+    entries: list[tuple[bytes, list[IndexItem]]] = []
+    for digest in sorted(groups):
+        items = sorted(groups[digest], key=lambda it: it.key)
+        entries.append((digest, items))
+    family_entries = sum(1 for _d, items in entries
+                         if items[0].kind == "family")
+    domain_entries = len(entries) - family_entries
+    stats = IndexStats(
+        rows=len(rows_list),
+        entries=len(entries),
+        items=sum(len(items) for _d, items in entries),
+        family_entries=family_entries,
+        family_items=sum(1 for _d, items in entries
+                         for it in items if it.kind == "family"),
+        family_rows=sum(1 for r in rows_list if r.family_reason == "ok"),
+        domain_entries=domain_entries,
+        domain_items=sum(1 for _d, items in entries
+                         for it in items if it.kind == "domain"),
+        domain_rows=sum(1 for r in rows_list if r.domain_reason == "ok"),
+        no_name=sum(1 for r in rows_list if r.family_reason == "no_name"),
+        excluded=sum(1 for r in rows_list if r.family_reason == "excluded"),
+        bad_name=sum(1 for r in rows_list if r.family_reason == "bad_name"),
+        bad_key=sum(1 for r in rows_list if r.family_reason == "bad_key"),
+        hash_rows=sum(1 for r in rows_list if r.domain_reason == "hash"),
+        ip_host=sum(1 for r in rows_list if r.domain_reason == "ip_host"),
+        numeric_host=sum(1 for r in rows_list
+                         if r.domain_reason == "numeric_host"),
+        no_domain=sum(1 for r in rows_list if r.domain_reason == "no_domain"),
+    )
+    problems = reconcile(stats)
+    if problems:
+        raise RuntimeError("reverse index reconcile failed: "
+                           + "; ".join(problems))
+    return entries, stats
+
+
+def reconcile(stats: IndexStats) -> list[str]:
+    """对账恒等式(设计稿 G3,每源两条 + 条数恒等)。空列表 = 通过。"""
+    problems = []
+    if stats.rows != (stats.family_rows + stats.no_name + stats.excluded
+                      + stats.bad_name + stats.bad_key):
+        problems.append(
+            f"rows={stats.rows} != family_rows={stats.family_rows} + "
+            f"no_name={stats.no_name} + excluded={stats.excluded} + "
+            f"bad_name={stats.bad_name} + bad_key={stats.bad_key}")
+    if stats.rows != (stats.domain_rows + stats.hash_rows + stats.bad_key
+                      + stats.ip_host + stats.numeric_host
+                      + stats.no_domain):
+        problems.append(
+            f"rows={stats.rows} != domain_rows={stats.domain_rows} + "
+            f"hash_rows={stats.hash_rows} + bad_key={stats.bad_key} + "
+            f"ip_host={stats.ip_host} + numeric_host={stats.numeric_host} + "
+            f"no_domain={stats.no_domain}")
+    if stats.items != stats.family_items + stats.domain_items:
+        problems.append(
+            f"items={stats.items} != family_items={stats.family_items} + "
+            f"domain_items={stats.domain_items}")
+    return problems
+
+
+def entry_digest(kind: str, name: str) -> bytes:
+    """入口摘要 = sha256(标签 + NUL + 入口名 UTF-8),32 字节。家族标签
+    F、主域名标签 D:家族 a 和主域名 a 是两个入口,摘要不会一样。"""
+    try:
+        tag = _KIND_TAG[kind]
+    except KeyError:
+        raise ValueError(f"unknown entry kind: {kind!r}") from None
+    return hashlib.sha256(tag + b"\x00" + name.encode("utf-8")).digest()
+
+
+def encode_db_key(digest: bytes, seq: int) -> bytes:
+    """digest + NUL + 序号 4 字节大端,定长 37 字节。序号定长才能
+    「定位到入口末尾、退一格、读末尾 4 字节就是最后一条的序号」
+    (#1032 取总数靠它)。seq 越界由 struct 抛 error。"""
+    return digest + KEY_SEP + struct.pack(">I", seq)
+
+
+def encode_value(item: IndexItem) -> bytes:
+    """定型二进制值,没有版本字节、没有 JSON(实测 JSON 值盘上大 18%)。
+
+    型(1) + 入口名长(2 大端) + 入口名(UTF-8) + 键长(2 大端)
+    + 规范键(UTF-8) + 末见(UTF-8,剩下的全部,可以空)。
+    值里带入口名是规则十的第二条措施(#1032 读的时候核对)。"""
+    name_b = item.name.encode("utf-8")
+    key_b = item.key.encode("utf-8")
+    return (_TYPE_CODE[item.key_type] + struct.pack(">H", len(name_b))
+            + name_b + struct.pack(">H", len(key_b)) + key_b
+            + item.last_seen.encode("utf-8"))
+
+
+def decode_value(value: bytes) -> IndexItem:
+    """encode_value 的逆;长度不够、型字节不认识、UTF-8 解不开 →
+    ValueError(不返回半截结果)。
+
+    值里没有 kind 字段(读侧总是先握有入口摘要、由摘要归属入口类别,
+    见 #1032 的读法),decode 恒填 "family":往返相等因此只对家族条目
+    成立;主域名条目的 kind 由调用方按摘要重填(walk_index /
+    read_entry 的做法:entry_digest("family"/"domain", name) 对摘要)。"""
+    if len(value) < 5:
+        raise ValueError(f"value too short: {len(value)} bytes")
+    type_code = value[0:1]
+    ktype = None
+    for candidate, code in _TYPE_CODE.items():
+        if code == type_code:
+            ktype = candidate
+            break
+    if ktype is None:
+        raise ValueError(f"unknown type code: {type_code!r}")
+    name_len = struct.unpack(">H", value[1:3])[0]
+    pos = 3
+    if len(value) < pos + name_len + 2:
+        raise ValueError("truncated value (name field)")
+    try:
+        name = value[pos:pos + name_len].decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise ValueError(f"entry name is not UTF-8: {exc}") from None
+    pos += name_len
+    key_len = struct.unpack(">H", value[pos:pos + 2])[0]
+    pos += 2
+    if len(value) < pos + key_len:
+        raise ValueError("truncated value (key field)")
+    try:
+        key = value[pos:pos + key_len].decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise ValueError(f"canonical key is not UTF-8: {exc}") from None
+    pos += key_len
+    try:
+        last_seen = value[pos:].decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise ValueError(f"last_seen is not UTF-8: {exc}") from None
+    return IndexItem(kind="family", name=name, key_type=ktype, key=key,
+                     last_seen=last_seen)
