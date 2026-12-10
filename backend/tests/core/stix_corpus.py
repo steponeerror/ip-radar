@@ -40,6 +40,28 @@ def _observation_from_dict(d: dict) -> EvidenceObservation:
     return EvidenceObservation(**d)
 
 
+def _assert_result_shape(c: dict, i: int, file: str) -> None:
+    """P1-1 fix: the result must carry the REAL endpoint shape for its key
+    type — IP keys carry the LookupResult dict (with `ip`, no `key`),
+    non-IP keys carry the lookup_key dict (key/key_type/raw/error, no
+    `ip`). A wrong shape loads red instead of passing vacuously."""
+    result = c["key_out"]["result"]
+    key_type = c["key_out"]["key"]["type"]
+    if key_type in ("ipv4", "ipv6"):
+        if "ip" not in result or "key" in result:
+            raise ValueError(
+                f"{file}: case #{i} ({c.get('id')}): IP result must have "
+                f"'ip' and no 'key', got keys {sorted(result)}")
+    else:
+        missing = [k for k in ("key", "key_type", "raw", "error")
+                   if k not in result]
+        if missing or "ip" in result:
+            raise ValueError(
+                f"{file}: case #{i} ({c.get('id')}): non-IP result must "
+                f"have key/key_type/raw/error and no 'ip' (missing "
+                f"{missing}, ip present: {'ip' in result})")
+
+
 def load_corpus(path: str | None = None) -> list[Case]:
     """load_corpus() -> list[Case]; raises FileNotFoundError / ValueError on
     a missing or malformed fixture (never returns a silent empty list)."""
@@ -49,6 +71,7 @@ def load_corpus(path: str | None = None) -> list[Case]:
     cases: list[Case] = []
     for i, c in enumerate(raw.get("cases", [])):
         try:
+            _assert_result_shape(c, i, file)
             cases.append(Case(
                 id=c["id"],
                 origin=c.get("origin", "real"),

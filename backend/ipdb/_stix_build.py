@@ -12,39 +12,45 @@ every object we produce gets explicit ids (seeded, `_stix_model`) and
 explicit created/modified from the time anchor — the library's "now"
 defaults would break byte-identical regeneration (task reminder 1).
 
-WARNING: `x_ipradar_lookup` / `x_ipradar_evidence` on the report hold the
-SAME dict objects passed in (never mutated by us) — a caller that mutates
-`key_out` afterwards changes the bundle too.
+NOTE: `x_ipradar_lookup` / `x_ipradar_evidence` on the report hold deep
+ copies: `_make` builds via stix2 and returns `json.loads(serialize())`, so
+ the bundle contains the values AFTER a JSON round-trip (tuples → lists,
+ int keys → str keys). "Verbatim" means equal after that round-trip — a
+ caller may mutate `key_out` after `bundle_for` returns; the bundle does
+ not change (pinned by test_bundle_is_snapshot_after_json_roundtrip).
 """
 from __future__ import annotations
 
 import json
 from dataclasses import asdict
 from datetime import datetime
+from uuid import uuid5
 
 from ._detail_summary import summarize_details
 from ._merge import _has_malware_family
 from ._stix_export import (_CLASSIFICATION_INDICATOR_TYPES,
-                           _HASH_KEY_BY_ALGO, _get_src_reliability,
+                           _HASH_KEY_BY_ALGO, _NS, _get_src_reliability,
                            _is_authoritative, _pattern_literal,
                            _psl_version)
 from ._stix_model import (asof_datetime, assessment_from_dict, bundle_id,
                           evidence_id, evidence_window_pair,
                           fused_indicator_id, identity_id, malware_id,
                           number_observed, opinion_id, relationship_id,
-                          report_id, seed_uuid)  # noqa: F401 — 见各函数注释
+                          report_id)
 from ._types import EvidenceObservation, _ACCUSING
 
 # radar 的固定源名(identity 种子用;§5.1)
 RADAR_NAME = "ip-radar"
 
-# Report 自定义键的固定顺序(§6.2;report_object 在 _make 后按此重排)
+# Report 自定义键的固定顺序(§6.2;report_object 在 _make 后按此重排;
+# labels 排 report_types 后、x_ipradar_error 排 classifications 后,
+# 库自加的 spec_version 钉在 type/id 之后 —— 修批 P2-2)
 _REPORT_KEY_ORDER = (
-    "type", "id", "created", "modified", "name", "published",
-    "created_by_ref", "object_refs", "report_types",
+    "type", "id", "spec_version", "created", "modified", "name", "published",
+    "created_by_ref", "object_refs", "report_types", "labels",
     "x_ipradar_model_version", "x_ipradar_verdict", "x_ipradar_confidence",
     "x_ipradar_first_hand_source_count", "x_ipradar_is_cdn",
-    "x_ipradar_classifications",
+    "x_ipradar_classifications", "x_ipradar_error",
     "x_ipradar_asof", "x_ipradar_lookup", "x_ipradar_evidence",
 )
 
@@ -136,6 +142,9 @@ def target_object(key_type: str, key_value: str, key_out: dict) -> dict:
             "x_ipradar_is_isp": bool(result.get("is_isp")),
             "x_ipradar_is_reserved": bool(result.get("is_reserved")),
         }
+        # as_org 写两处:autonomous-system 那份是 §4.6 对照表登记的落点;
+        # 被查对象这份让地址对象携带全部合并标量(同 city_zh / registration
+        # 等,§6.2),A2 的旧形状投影从被查对象一处拿全。
         for key, attr in (
                 ("as_org", "x_ipradar_as_org"),
                 ("city_zh", "x_ipradar_city_zh"),
@@ -169,10 +178,12 @@ def scalar_objects(key_out: dict, *, asof: float) -> list[dict]:
     """location / autonomous-system (IP keys only). Missing country
     ("N/A"/None) → no location object; ASN 0/None → no AS object (same
     emptiness tests as _stix_export.py:122-153). Both are SDOs — without an
-    explicit id/created/modified the library would assign a random UUIDv4
-    and the wall clock (same trap as task reminder 1), so they get seeded
-    ids (seed kinds "location"/"autonomous-system" — kinds beyond the §5.1
-    list, recorded in the work log) and the time anchor."""
+    explicit created/modified the library would use the wall clock (same
+    trap as task reminder 1), so times are the anchor. Ids reuse the
+    existing endpoint's convention (uuid5(_NS, "country-<c>" / "asn-<n>)",
+    _stix_export.py:115/:132) so one country/ASN has one id in both
+    endpoints (review deviation ②, fix batch H; the array-encoded seed
+    kinds "location"/"autonomous-system" are gone)."""
     key_type = key_out["key"]["type"]
     if key_type not in ("ipv4", "ipv6"):
         return []
@@ -196,7 +207,7 @@ def scalar_objects(key_out: dict, *, asof: float) -> list[dict]:
                 loc_props["x_ipradar_accuracy_radius"] = loc["accuracy_radius"]
             if loc.get("time_zone") is not None:
                 loc_props["x_ipradar_time_zone"] = loc["time_zone"]
-        loc_props["id"] = "location--" + seed_uuid("location", country)
+        loc_props["id"] = f"location--{uuid5(_NS, f'country-{country}')}"
         loc_props["created"] = anchor
         loc_props["modified"] = anchor
         out.append(_make("Location", loc_props))
@@ -209,8 +220,7 @@ def scalar_objects(key_out: dict, *, asof: float) -> list[dict]:
         as_org = result.get("as_org")
         if as_org is not None:
             as_props["x_ipradar_as_org"] = as_org
-        as_props["id"] = "autonomous-system--" + seed_uuid(
-            "autonomous-system", asn_val)
+        as_props["id"] = f"autonomous-system--{uuid5(_NS, f'asn-{asn_val}')}"
         as_props["created"] = anchor
         as_props["modified"] = anchor
         out.append(_make("AutonomousSystem", as_props))
@@ -425,7 +435,10 @@ def relationships(key_out, observations, groups, assessments, objects, *,
     (ctype, ClassificationAssessment, object) tuples for the groups that
     produced a fused indicator or opinion. Author is ip-radar; created /
     modified = anchor; relations carry no verdict and never enter scoring
-    (ADR 0028 decision 4)."""
+    (ADR 0028 decision 4). Side effect: for subdomain relations the
+    registrable domain-name object is APPENDED to the passed `objects`
+    list here, so the relationship never dangles and the object joins the
+    bundle (it is therefore also covered by report.object_refs)."""
     anchor = asof_datetime(asof)
     key_ref = key_out["key"]
     key_type, key_value = key_ref["type"], key_ref["value"]
@@ -564,7 +577,7 @@ def report_object(key_out: dict, observations, objects, *, asof: float,
         "x_ipradar_is_cdn": threat.get("is_cdn"),
         "x_ipradar_classifications": classifications,
         "x_ipradar_asof": asof,
-        "x_ipradar_lookup": key_out,           # SAME dict, untouched
+        "x_ipradar_lookup": key_out,           # verbatim AFTER JSON round-trip
         "x_ipradar_evidence": [
             {"key_type": key_ref["type"], "key": key_ref["value"],
              **asdict(o)} for o in observations],
@@ -574,12 +587,11 @@ def report_object(key_out: dict, observations, objects, *, asof: float,
     if result.get("error"):
         props["x_ipradar_error"] = result["error"]
     obj = _make("Report", props)
-    # re-pin key order explicitly (do not depend on the library's order)
+    # re-pin key order explicitly (do not depend on the library's order);
+    # labels / x_ipradar_error / spec_version are in _REPORT_KEY_ORDER now,
+    # anything unexpected still lands at the end
     ordered: dict = {}
     for key in _REPORT_KEY_ORDER:
-        if key in obj:
-            ordered[key] = obj[key]
-    for key in ("labels", "x_ipradar_error"):
         if key in obj:
             ordered[key] = obj[key]
     for key in obj:
@@ -611,8 +623,8 @@ def bundle_for(key_out: dict, observations, groups, source_updated, *,
     republishes = 源名 → 转载自谁;raw_objects = 发布者对象(id → dict),
     原样进 bundle、一个字段不加。
 
-    返回可直接 JSON 序列化的 bundle 字典。对入参只读;原样块引用调用方的
-    同一字典对象(见模块头 WARNING)。
+    返回可直接 JSON 序列化的 bundle 字典。对入参只读;原样块是 JSON 往返
+    之后的深拷贝(见模块头 NOTE),调用方事后改 key_out 不影响 bundle。
     """
     key_ref = key_out["key"]
     key_type, key_value = key_ref["type"], key_ref["value"]
