@@ -184,39 +184,64 @@ export const CSV_HEADER_WITH_TYPE = CSV_HEADER.replace("ip,", "ip,type,");
 
 // 需要在导出物上署名并链回的源(发布者条款要求;键 = 源名;#1017 终审 P2-3,
 // brief-design.md:28「凡展示这一来源数据的界面和导出都写 Source 并链回」)。
-export const CSV_ATTRIBUTION: Readonly<Record<string, { name: string; url: string }>> = {
+export type CsvAttribution = Readonly<Record<string, { name: string; url: string }>>;
+export const CSV_ATTRIBUTION: CsvAttribution = {
   ransomware_live: { name: "Ransomware.live", url: "https://www.ransomware.live" },
 };
 
-// 这次导出里出现过(任一结果行——IP 行与非 IP 行同看——的证据 detail 带
-// 该源名)、且在署名表里的源,按源名(键)排序。没有这样的源时不追加任何
-// 行:纯 IP 批与 master 字节一致的契约还在。
-function attributionLines(
-  results: RowResult[],
-  attribution: Readonly<Record<string, { name: string; url: string }>>,
-): string[] {
-  return Object.keys(attribution)
-    .filter((src) =>
-      results.some((r) =>
-        Object.values(r.classifications).some((ca) =>
-          ca.details.some((d) => d.source === src))))
-    .sort()
-    .map((src) => `Source: ${attribution[src].name},${attribution[src].url}`);
+// 这一行的证据 detail 命中了署名表里的哪些源(键,表序)。表格模式
+// (buildCsvContent)对所有行取并集;csv 模式(api.ts readStream,超过
+// 5 万行的下载不走 buildCsvContent——修批评审 P1-1)按行收进 Set 再排序,
+// 两条生产路径共用同一个判定。
+export function rowAttributionKeys(r: RowResult, attribution: CsvAttribution = CSV_ATTRIBUTION): string[] {
+  return Object.keys(attribution).filter((src) =>
+    Object.values(r.classifications).some((ca) =>
+      ca.details.some((d) => d.source === src)));
+}
+
+// 表头常量 → 列数(不写死 29/30,调用方拿自己实际用的那份头算)。
+export function csvColumnCount(header: string): number {
+  return header.trim().split(",").length;
+}
+
+// 署名行:`Source: <name>,<url>` 后补空单元格到表头列数——pandas C 引擎
+// 这类按列数解析的工具才不会报错;再上传该文件时这一行只取首列、计 1 条
+// 无效行(backend/main.py 的 CSV 上传只取首列),已接受的取舍(修批评审
+// B-e,主会话裁定)。
+export function csvAttributionLine(src: string, columns: number, attribution: CsvAttribution = CSV_ATTRIBUTION): string {
+  const entry = attribution[src];
+  return [
+    `Source: ${entry.name}`,
+    entry.url,
+    ...Array<string>(Math.max(0, columns - 2)).fill(""),
+  ].join(",");
+}
+
+// 这次导出里出现过(任一结果行——IP 行与非 IP 行同看)且在署名表里的源,
+// 按源名(键)排序。没有这样的源时不追加任何行:纯 IP 批与 master 字节
+// 一致的契约还在。
+function attributionLines(results: RowResult[], attribution: CsvAttribution, columns: number): string[] {
+  const hits = new Set<string>();
+  for (const r of results) {
+    for (const k of rowAttributionKeys(r, attribution)) hits.add(k);
+  }
+  return [...hits].sort().map((src) => csvAttributionLine(src, columns, attribution));
 }
 
 export function buildCsvContent(
   results: RowResult[],
-  attribution: Readonly<Record<string, { name: string; url: string }>> = CSV_ATTRIBUTION,
+  attribution: CsvAttribution = CSV_ATTRIBUTION,
 ): string {
   const hasObs = results.some(isObservableResult);
+  const header = hasObs ? CSV_HEADER_WITH_TYPE : CSV_HEADER;
   const rows = results.map((r) =>
     isObservableResult(r)
       ? buildObservableCsvRow(r)
       : (hasObs ? "," : "") + buildCsvRow(r),
   );
-  const tail = attributionLines(results, attribution);
+  const tail = attributionLines(results, attribution, csvColumnCount(header));
   const body = tail.length ? rows.join("\n") + "\n" + tail.join("\n") : rows.join("\n");
-  return String.fromCharCode(0xfeff) + (hasObs ? CSV_HEADER_WITH_TYPE : CSV_HEADER) + body;
+  return String.fromCharCode(0xfeff) + header + body;
 }
 
 export function downloadCsv(parts: string[]): void {

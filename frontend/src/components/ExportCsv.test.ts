@@ -101,7 +101,11 @@ describe("buildCsvContent (#1017 P2-3 source attribution)", () => {
       classifications: { blacklist: rwClassification },
     };
     const lines = buildCsvContent([r]).slice(1).split("\n");
-    expect(lines[lines.length - 1]).toBe("Source: Ransomware.live,https://www.ransomware.live");
+    // 署名行补空单元格到表头列数(修批评审 B-e:pandas C 引擎这类按列数
+    // 解析的工具才不报错;再上传计 1 条无效行——已接受取舍)
+    expect(lines[lines.length - 1]).toBe(
+      `Source: Ransomware.live,https://www.ransomware.live${",".repeat(CSV_HEADER.trim().split(",").length - 2)}`);
+    expect(lines[lines.length - 1].split(",").length).toBe(CSV_HEADER.trim().split(",").length);
     // 署名行前面那行仍是原来的最后一行数据(列对齐没被碰:纯 IP 行 29 列)
     expect(lines[lines.length - 2].split(",").length).toBe(CSV_HEADER.trim().split(",").length);
     expect(lines[lines.length - 2]).toBe(buildCsvRow(r));
@@ -128,7 +132,8 @@ describe("buildCsvContent (#1017 P2-3 source attribution)", () => {
       classifications: { blacklist: { ...rwClassification, details: [{ source: "ransomware_live", verdict: "malicious", reliability: 0.9 }] } },
     };
     const lines = buildCsvContent([obs]).slice(1).split("\n");
-    expect(lines[lines.length - 1]).toBe("Source: Ransomware.live,https://www.ransomware.live");
+    expect(lines[lines.length - 1]).toBe(
+      `Source: Ransomware.live,https://www.ransomware.live${",".repeat(CSV_HEADER_WITH_TYPE.trim().split(",").length - 2)}`);
   });
 
   it("two attribution-worthy sources: two lines sorted by source name (table injectable — keeps the const table Readonly, no test-time mutation or casts, production call site unchanged)", () => {
@@ -144,9 +149,10 @@ describe("buildCsvContent (#1017 P2-3 source attribution)", () => {
       },
     };
     const lines = buildCsvContent([r], table).slice(1).split("\n");
+    const pad = ",".repeat(CSV_HEADER.trim().split(",").length - 2);
     expect(lines.slice(-2)).toEqual([
-      "Source: Ransomware.live,https://www.ransomware.live",   // ransomware_live < zeta_src
-      "Source: Zeta,https://zeta.example",
+      `Source: Ransomware.live,https://www.ransomware.live${pad}`,   // ransomware_live < zeta_src
+      `Source: Zeta,https://zeta.example${pad}`,
     ]);
   });
 

@@ -16,6 +16,8 @@ URL / 域名键行都从它解析;团伙归属与关系供 related_objects / sti
 - 只收 TLP:CLEAR / WHITE。GREEN 也不收——公开演示站是公开渠道,而
   GREEN 的本意是限安全社区内共享(2026-12-09 主会话裁定,代价 = 少
   12 条哈希、4 条 IPv4 指标和 2 个团伙;design.md 裁定 2)。
+
+公平使用里与本源有关的两条(条款 §4 第③⑤条,不计入上面四条):
 - 不做按源批量导出、不发布原始数据(条款 §4 第③⑤条):原始文件没有
   任何对外接口;将来加「按源导出」一类功能前先对照条款;
 
@@ -645,7 +647,8 @@ class RansomwareLiveSource(Source):
     @staticmethod
     def _object_view(obj: dict) -> dict:
         """STIX 对象 → related 项的 object 形状(八个键恒在;描述等缺位
-        用 null,external_references 原样带,没有就 [])。name 恒为字符串:
+        用 null,external_references 只留字典元素(形状加固,P2-5a),
+        没有就 [])。name 恒为字符串:
         没有 name(或不是字符串)时回退成 STIX id,不编造名字(fix-B1
         ⑩:查询接口的响应模型把 name 定成必填字符串,真数据有放行对象
         缺 name 时不能回 null,否则单键查询回 500)。
