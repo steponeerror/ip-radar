@@ -25,7 +25,7 @@
   --primary-foreground: #09090b;
   /* #1018(#678 刀 B)三个视图种类的强调色。深色轨:--kind-ip 沿主色,
      域名 + URL 天蓝(Tailwind v4 原色 sky-300 = #0ea5e9)、文件哈希紫
-     (violet-500 原色 #8b5cf6);浅色轨三组对比度实测过线后才定值(同
+     (violet-400 原色 #a78bfa,见下方 hash 行注释);浅色轨三组对比度实测过线后才定值(同
      scripts/contrast_scan.py 算法,domain #0369a1 / hash #7e22ce,读数见
      work-log-B1)。--kind-*-fg(= --primary-foreground 同值)只用在选中
      标签文字上;类型徽章文字走 --kind-* 本身、底 --kind-*-soft、描边同色
@@ -34,13 +34,17 @@
      不另写十六进制色(约定测试查类名词表)。 */
   --kind-ip: #10b981;
   --kind-domain: #0ea5e9;
-  --kind-hash: #8b5cf6;
+  /* hash 不用设计稿的 violet-500 #8b5cf6(偏离记录见 work-log-B1):中亮度紫
+     在 soft 淡底上过不了徽章检查(accent×soft 15% 叠 #09090b = 4.15:1,alpha
+     越高越差,极限 4.70 也 <4.5);改用亮一档的 violet-400 #a78bfa,三检查
+     7.31 / 6.07 / 7.31 全过,与深轨芯片文字走 -300/-400 亮档的既有惯例同律。 */
+  --kind-hash: #a78bfa;
   --kind-ip-fg: #09090b;
   --kind-domain-fg: #09090b;
   --kind-hash-fg: #09090b;
   --kind-ip-soft: rgb(16 185 129 / 0.15);
   --kind-domain-soft: rgb(14 165 233 / 0.15);
-  --kind-hash-soft: rgb(139 92 246 / 0.15);
+  --kind-hash-soft: rgb(167 139 250 / 0.15);
   --secondary: #27272a;
   --secondary-foreground: #f4f4f5;
   --muted: #27272a;
