@@ -608,12 +608,10 @@ def test_source_info_reverse_index_built(tmp_path):
     assert info["reverse_index"] == "built"
 
 
-def test_source_info_reverse_index_not_built(tmp_path):
-    src = _install(tmp_path, _hash_rows(3), monkeypatch=None)
-    from ipdb._sources import _lmdb as _db
-    base = _strkeys.keys_base(src)
-    # 关着重跑一次(换纪元后现役纪元无子库):直接删 ptr 探「无键库」面
-    _db.ptr_path(base).unlink()
+def test_source_info_reverse_index_not_built(tmp_path, monkeypatch):
+    # 有键库、这个纪元没有子库(开关关着建,#1032 P2-5)→ not_built
+    src = _install(tmp_path, _hash_rows(3), monkeypatch=monkeypatch,
+                   switch="0")
     info = _registry.source_info(src)
     assert info["reverse_index"] == "not_built"
 
