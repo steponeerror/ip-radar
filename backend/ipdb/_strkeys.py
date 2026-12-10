@@ -590,12 +590,15 @@ def count_entry(base: Path, digest: bytes) -> int | None:
 
 def read_entry_page(base: Path, digest: bytes, offset: int,
                     limit: int) -> Page | None:
-    """从第 offset 条起顺读,最多 limit 条。未建 → None。逐条:
+    """从第 offset 条起顺读,最多 limit 个位置。未建 → None。逐条:
     ①库键前 32 字节不是本入口 / 第 33 字节不是分隔符 → 到头,停;
-    ②序号必须等于 offset + 已收条数,跳号 → 停,stop_reason="seq_gap";
+    ②序号必须等于 offset + 已走过的库键个数(consumed,丢掉的也算一个),
+    跳号 → 停,stop_reason="seq_gap";
     ③decode_value 抛 ValueError → 停,stop_reason="bad_value";
     ④结构核对(规则十第二条措施):值里的入口名重新摘要必须等于库键
-    摘要,不等 → 丢这一条接着读(dropped += 1)。
+    摘要,不等 → 丢这一条接着读(dropped += 1,consumed 也加一)。
+    停止按位置不按收下条数:调用方按位置切窗口,下一页从
+    offset + limit 接上,丢掉的条目占一个位置,翻页才不重不漏。
     stop_reason 非 None 打一行 WARNING(带库路径和原因)。"""
     _check_digest(digest)
     if offset < 0:
@@ -610,6 +613,7 @@ def read_entry_page(base: Path, digest: bytes, offset: int,
         return None
     items: list = []
     dropped = 0
+    consumed = 0          # 走过的库键个数(丢掉的也算一个),停止与序号都按它
     stop_reason: str | None = None
     with env.begin(db=db) as txn:
         cur = txn.cursor()
@@ -619,7 +623,7 @@ def read_entry_page(base: Path, digest: bytes, offset: int,
         for k, v in cur:
             if k[:32] != digest or k[32:33] != _revindex.KEY_SEP:
                 break                                  # ① 到头
-            if int.from_bytes(k[-4:], "big") != offset + len(items):
+            if int.from_bytes(k[-4:], "big") != offset + consumed:
                 stop_reason = "seq_gap"                # ② 跳号
                 break
             try:
@@ -627,11 +631,14 @@ def read_entry_page(base: Path, digest: bytes, offset: int,
             except ValueError:
                 stop_reason = "bad_value"              # ③ 值解不开
                 break
+            consumed += 1
             if _revindex.entry_digest(item.kind, item.name) != digest:
                 dropped += 1                           # ④ 结构核对不过,丢
+                if consumed >= limit:
+                    break
                 continue
             items.append(item)
-            if len(items) >= limit:
+            if consumed >= limit:
                 break
     if stop_reason is not None:
         logger.warning(
