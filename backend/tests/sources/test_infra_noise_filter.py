@@ -206,7 +206,8 @@ def test_declarer_roster_is_exactly_the_reviewed_sources(tmp_path):
     其余存量源显式 False 钉行为不变)+ voipbl(#642,2026-11-29 接入)
     + ciarm(#641,2026-11-29 预防性翻开——当日本地快照里名单 ∩ curated = 0,
     不是事故源)+ maltrail_mass_scanner(#685,2026-11-30 接入,#531 新源
-    默认开,当日本地快照名单 ∩ curated = 0)+ ransomware_live(#1017,
+    默认开,当日本地快照名单 ∩ curated = 0)+ threatbook_aiagent(#1020,2026-12-10 接入,#531 新源默认开)
+    + ransomware_live(#1017,
     2026-12-09 接入,#531 新源默认开):哪个源没过评审就打开开关
     (多出一个名字)、或十三个里哪个声明被删,都在这里红。新增事故源
     接入或翻开存量源时同步改这里。ziyadnz(2026-10-18 初代事故源)随
@@ -221,6 +222,7 @@ def test_declarer_roster_is_exactly_the_reviewed_sources(tmp_path):
         "reportedip", "gorkemgun_sgb_blocklist", "otx",
         "nerd_medconf", "voipbl", "ciarm",
         "maltrail_mass_scanner", "ransomware_live",
+        "threatbook_aiagent",
     }
 
 
