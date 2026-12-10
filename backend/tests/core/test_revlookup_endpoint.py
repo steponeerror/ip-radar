@@ -277,7 +277,7 @@ def test_limit_clamped_anon_50(bulk_client):
                            params={"name": "Bulk",
                                    "limit": 500}).json()
     assert body["limit"] == 50
-    assert body["returned"] <= 50
+    assert body["returned"] == 50     # 库里 250 条,匿名一页回满 50(P2-6)
 
 
 def test_limit_clamped_keyed_200(bulk_client, tmp_path, key_env, monkeypatch):
