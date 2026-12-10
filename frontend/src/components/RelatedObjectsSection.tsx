@@ -1,7 +1,11 @@
 import { useState } from "react";
 import type { RelatedObjectRef, StixObjectRef } from "../api";
 import { useI18n } from "../i18n";
-import { DETAIL_BLOCK_SECTION as SECTION } from "./detailBlockStyles";
+// #1018(#678 刀 B):区块样式串改为按视图取色(原 DETAIL_BLOCK_SECTION 常量退役);
+// IP 面板固定 ip 色。
+import { detailBlockSection } from "./detailBlockStyles";
+
+const SECTION = detailBlockSection("ip");
 
 // #1017 Ransomware.live:详情面板的「关联对象」段(B3 §4.3)。这个面板当初
 // 照 OpenCTI 可观察对象详情页做(ObservableDetailPanel.tsx 文件头);本段的

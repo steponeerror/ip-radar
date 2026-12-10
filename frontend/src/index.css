@@ -23,6 +23,24 @@
   --popover-foreground: #f4f4f5;
   --primary: #10b981;
   --primary-foreground: #09090b;
+  /* #1018(#678 刀 B)三个视图种类的强调色。深色轨:--kind-ip 沿主色,
+     域名 + URL 天蓝(Tailwind v4 原色 sky-300 = #0ea5e9)、文件哈希紫
+     (violet-500 原色 #8b5cf6);浅色轨三组对比度实测过线后才定值(同
+     scripts/contrast_scan.py 算法,domain #0369a1 / hash #7e22ce,读数见
+     work-log-B1)。--kind-*-fg(= --primary-foreground 同值)只用在选中
+     标签文字上;类型徽章文字走 --kind-* 本身、底 --kind-*-soft、描边同色
+     40%(任务书 2.3 的「徽章文字用前景变量」系笔误,2026-12-10 更正:
+     深色轨 #09090b × 暗淡底只有 ≈1.1:1,过不了 4.5)。类名里只引这些变量,
+     不另写十六进制色(约定测试查类名词表)。 */
+  --kind-ip: #10b981;
+  --kind-domain: #0ea5e9;
+  --kind-hash: #8b5cf6;
+  --kind-ip-fg: #09090b;
+  --kind-domain-fg: #09090b;
+  --kind-hash-fg: #09090b;
+  --kind-ip-soft: rgb(16 185 129 / 0.15);
+  --kind-domain-soft: rgb(14 165 233 / 0.15);
+  --kind-hash-soft: rgb(139 92 246 / 0.15);
   --secondary: #27272a;
   --secondary-foreground: #f4f4f5;
   --muted: #27272a;
@@ -140,6 +158,18 @@
   --popover-foreground: #1c1917;
   --primary: #3f7157;
   --primary-foreground: #fafaf9;
+  /* #1018 浅色轨三个种类强调色(见上方深色轨注释):--kind-ip = 现有浅色
+     --primary 同值;domain #0369a1(已调校的 sky-400 覆写值)、hash #7e22ce
+     (现有 purple-400 覆写值),徽章 / 标签 / 非文字图形三组检查均 ≥4.5:1。 */
+  --kind-ip: #3f7157;
+  --kind-domain: #0369a1;
+  --kind-hash: #7e22ce;
+  --kind-ip-fg: #fafaf9;
+  --kind-domain-fg: #fafaf9;
+  --kind-hash-fg: #fafaf9;
+  --kind-ip-soft: rgb(63 113 87 / 0.12);
+  --kind-domain-soft: rgb(3 105 161 / 0.12);
+  --kind-hash-soft: rgb(126 34 206 / 0.12);
   --secondary: #f5f5f4;
   --secondary-foreground: #1c1917;
   --muted: #f5f5f4;
