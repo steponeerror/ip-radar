@@ -3,7 +3,8 @@
 钉什么:_open_current / _index_handle 经 count_entry / read_entry_page /
 index_meta / reverse_index_state 的行为——取总数(退一格读序号,不数
 条数)、翻页、未建(开关关 / 无 ptr / 无子库)、序号跳号、值解不开、
-值里入口名与库键对不上(结构核对丢条)、建索引记录件(内容、写失败则
+值里入口名与库键对不上(结构核对丢条,丢条占一个位置,后面的条目
+照样回)、建索引记录件(内容、写失败则
 索引一并撤掉、没有记录回 None)。
 
 注入用例(#1032 任务书 §5):先注入、后读取——注入用读写环境(不许
@@ -227,12 +228,12 @@ def test_entry_name_mismatch_dropped(tmp_path):
     _inject(base, lambda txn: txn.put(
         victim, _revindex.encode_value(forged)))
     page = _strkeys.read_entry_page(base, victim[:32], 0, 100)
-    # 伪造那条被丢(dropped),后续序号比对随之错位 → 页在跳号处停
-    #(任务书 §3.2 循环语义:序号必须等于 offset + 已收条数)。
+    # 伪造那条被丢(dropped=1),但页不停在它那:丢条占一个位置,
+    # 序号按「走过的库键个数」比(offset + consumed),后面的条目照样回
     assert page.dropped == 1
-    assert page.stop_reason == "seq_gap"
+    assert page.stop_reason is None
     got = [(it.key_type, it.key, it.last_seen) for it in page.items]
-    assert got == entries[:seq]
+    assert got == entries[:seq] + entries[seq + 1:]
 
 
 def _walk_all(base):

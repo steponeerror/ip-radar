@@ -251,9 +251,14 @@ def test_forged_entry_name_dropped(tmp_path, caplog):
     _inject(base, lambda txn: txn.put(victim, _revindex.encode_value(forged)))
     with caplog.at_level(logging.WARNING, logger="ipdb._strkeys"):
         out = _rev("family", "Mozi")
+    # 伪造那条丢(dropped=1)但页不在这停:同一页后面三条照样回,
+    # 不再有跳号异停
     assert out["status"] == "partial"
+    assert out["dropped"] == 1
+    assert out["returned"] == 3
     assert all(i["key"] != orig.key for i in out["items"])
-    assert any("seq_gap" in r.message for r in caplog.records)
+    assert len(out["items"]) == 3
+    assert not any("seq_gap" in r.message for r in caplog.records)
 
 
 def _walk_pairs(base):
