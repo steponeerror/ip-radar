@@ -131,6 +131,25 @@ def test_seed_lone_surrogate_does_not_raise():
     assert got.startswith(("indicator--", "observed-data--"))
 
 
+def test_unknown_verdict_maps_to_observed_data():
+    """M9 常驻用例:未知判定值(如 "weird")的证据行不产 indicator
+    (evidence_object 只对 _ACCUSING 判定出 indicator,其余一律
+    observed-data,包括未知拼写)。"""
+    obs = _obs(verdict="weird")
+    assert evidence_id("ipv4", "1.2.3.4", obs).startswith("observed-data--")
+
+
+@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 未安装")
+def test_unknown_verdict_object_is_observed_data():
+    """M9 常驻用例的对象级一半:未知判定的行构造出来是 observed-data。"""
+    from ipdb._stix_build import evidence_object
+    obs = _obs(verdict="weird")
+    target = {"id": "ipv4-addr--6ba7b810-9dad-11d1-80b4-00c04fd430c8"}
+    obj = evidence_object(obs, target, key_type="ipv4", key_value="1.2.3.4",
+                          source_updated=None, asof=1796860800.0)
+    assert obj["type"] == "observed-data"
+
+
 @pytest.mark.skipif(not _HAS_STIX2, reason="stix2 未安装")
 class TestLibraryEmptyValueRule:
     """None/[] 自定义属性库不写;""/{}/False/0 照写(任务书提醒 3)。这两条
