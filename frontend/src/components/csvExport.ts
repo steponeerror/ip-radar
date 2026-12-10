@@ -181,14 +181,42 @@ export const CSV_HEADER_WITH_TYPE = CSV_HEADER.replace("ip,", "ip,type,");
 // code page (e.g. GBK on Chinese Windows) and garbling CJK text.
 // #678 切法一 F1a:批里出现非 IP 行 → 头与行都带 type 列(IP 行该字段留空);
 // 纯 IP 批输出与 master 字节一致(契约:IP 行一个字节不变)。
-export function buildCsvContent(results: RowResult[]): string {
+
+// 需要在导出物上署名并链回的源(发布者条款要求;键 = 源名;#1017 终审 P2-3,
+// brief-design.md:28「凡展示这一来源数据的界面和导出都写 Source 并链回」)。
+export const CSV_ATTRIBUTION: Readonly<Record<string, { name: string; url: string }>> = {
+  ransomware_live: { name: "Ransomware.live", url: "https://www.ransomware.live" },
+};
+
+// 这次导出里出现过(任一结果行——IP 行与非 IP 行同看——的证据 detail 带
+// 该源名)、且在署名表里的源,按源名(键)排序。没有这样的源时不追加任何
+// 行:纯 IP 批与 master 字节一致的契约还在。
+function attributionLines(
+  results: RowResult[],
+  attribution: Readonly<Record<string, { name: string; url: string }>>,
+): string[] {
+  return Object.keys(attribution)
+    .filter((src) =>
+      results.some((r) =>
+        Object.values(r.classifications).some((ca) =>
+          ca.details.some((d) => d.source === src))))
+    .sort()
+    .map((src) => `Source: ${attribution[src].name},${attribution[src].url}`);
+}
+
+export function buildCsvContent(
+  results: RowResult[],
+  attribution: Readonly<Record<string, { name: string; url: string }>> = CSV_ATTRIBUTION,
+): string {
   const hasObs = results.some(isObservableResult);
   const rows = results.map((r) =>
     isObservableResult(r)
       ? buildObservableCsvRow(r)
       : (hasObs ? "," : "") + buildCsvRow(r),
   );
-  return String.fromCharCode(0xfeff) + (hasObs ? CSV_HEADER_WITH_TYPE : CSV_HEADER) + rows.join("\n");
+  const tail = attributionLines(results, attribution);
+  const body = tail.length ? rows.join("\n") + "\n" + tail.join("\n") : rows.join("\n");
+  return String.fromCharCode(0xfeff) + (hasObs ? CSV_HEADER_WITH_TYPE : CSV_HEADER) + body;
 }
 
 export function downloadCsv(parts: string[]): void {

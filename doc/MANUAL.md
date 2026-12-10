@@ -119,7 +119,7 @@ The `sources[]` breakdown is the full evidence for that field — who said what,
 
 ### Domains, URLs and file hashes
 
-Click a key's row to expand its details panel, which has five parts:
+Click a key's row to expand its details panel, which has four parts (plus a fifth when Ransomware.live evidence is present):
 
 - **Key info**: type, the canonical form (click to copy), and a button that exports STIX.
 - **Intelligence evidence**: one block per source that reported the key, in the same shape as for IPs — verdict, confidence, tags, malware families, first and last seen.
@@ -128,7 +128,7 @@ Click a key's row to expand its details panel, which has five parts:
 
 A few boundaries:
 
-- Evidence comes only from sources that carry domain / URL / hash rows (today ThreatFox, tweetfeed and URLhaus); their IP evidence is unchanged.
+- Evidence comes only from sources that carry domain / URL / hash rows (today ThreatFox, tweetfeed, URLhaus and ransomware_live); their IP evidence is unchanged.
 - A key that is not in a key store comes back with no evidence, exactly like an IP: no evidence is not innocence.
 - Sources differ in how URL evidence is filed: URLhaus files it under both the URL key and the host's domain; ThreatFox and tweetfeed file it under the URL key only.
 - The query API neither resolves nor leaves the network; in a batch, key rows arrive after the IP rows, so the tail is slower when there are many keys.

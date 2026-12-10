@@ -11,10 +11,13 @@ URL / 域名键行都从它解析;团伙归属与关系供 related_objects / sti
 - 非商用:商用部署者须自行取得 Ransomware.live 书面批准;
 - 署名:使用时注明「Source: Ransomware.live」并链回
   https://www.ransomware.live ;
-- 拉取间隔不少于 30 分钟(本源 stale_days=1,每天拉一次);
+- 拉取间隔不少于 30 分钟(本源 stale_days=1:日更档走 12 小时槽位,
+  每 12 小时拉一次;失败按 1 小时到 12 小时的退避梯重试);
 - 只收 TLP:CLEAR / WHITE。GREEN 也不收——公开演示站是公开渠道,而
   GREEN 的本意是限安全社区内共享(2026-12-09 主会话裁定,代价 = 少
   12 条哈希、4 条 IPv4 指标和 2 个团伙;design.md 裁定 2)。
+- 不做按源批量导出、不发布原始数据(条款 §4 第③⑤条):原始文件没有
+  任何对外接口;将来加「按源导出」一类功能前先对照条款;
 
 密钥:RANSOMWARE_LIVE_API_KEY(免费申请 https://www.ransomware.live/my/),
 只放 X-API-Key 请求头,不进网址——网址会进日志,请求头不会。
@@ -645,17 +648,30 @@ class RansomwareLiveSource(Source):
         用 null,external_references 原样带,没有就 [])。name 恒为字符串:
         没有 name(或不是字符串)时回退成 STIX id,不编造名字(fix-B1
         ⑩:查询接口的响应模型把 name 定成必填字符串,真数据有放行对象
-        缺 name 时不能回 null,否则单键查询回 500)。"""
+        缺 name 时不能回 null,否则单键查询回 500)。
+
+        形状加固(#1017 终审 P2-5a):响应模型 StixObjectOut
+        (_api_models.py)对 description / first_seen 是 Optional[str],对
+        aliases / tool_types / external_references 三个列表只校验是 list;
+        发布者哪天给出别的形状,原样透传会让 /api/lookup?q= 在响应序列化
+        时回 500、连带主查询失败,而 _registry.py 的 try/except 只管取数、
+        管不到这一层——所以标量非字符串降成 None,列表只留合规元素
+        (字符串 / 字典),顺序不变。"""
         name = obj.get("name")
+        description = obj.get("description")
+        first_seen = obj.get("first_seen")
+        aliases = obj.get("aliases")
+        tool_types = obj.get("tool_types")
+        extrefs = obj.get("external_references")
         return {
             "stix_type": obj.get("type"),
             "stix_id": obj.get("id"),
             "name": name if isinstance(name, str) else obj.get("id"),
-            "description": obj.get("description"),
-            "first_seen": obj.get("first_seen"),
-            "aliases": list(obj.get("aliases") or []),
-            "tool_types": list(obj.get("tool_types") or []),
-            "external_references": list(obj.get("external_references") or []),
+            "description": description if isinstance(description, str) else None,
+            "first_seen": first_seen if isinstance(first_seen, str) else None,
+            "aliases": [a for a in (aliases or []) if isinstance(a, str)],
+            "tool_types": [t for t in (tool_types or []) if isinstance(t, str)],
+            "external_references": [r for r in (extrefs or []) if isinstance(r, dict)],
         }
 
     def related_objects(self, details) -> list[dict]:
