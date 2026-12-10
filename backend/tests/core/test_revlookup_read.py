@@ -236,6 +236,48 @@ def test_entry_name_mismatch_dropped(tmp_path):
     assert got == entries[:seq] + entries[seq + 1:]
 
 
+def test_page_with_dropped_entry_does_not_overlap_next_page(tmp_path):
+    """窗口里有丢条时按位置翻页不重不漏:第一页按「走过的库键个数」
+    在第 limit 个位置停(丢条也占位置),被丢的序号不出现在任何一页;
+    窗口正好从被丢条开始时,同样按位置切。"""
+    rows = [(f"{c}.example.com", {"malware_name": "Mozi"})
+            for c in "abcd"]
+    _src, staged = _build_lib(tmp_path, rows=rows)
+    base = staged.base
+    entries = reference_index(rows)[("family", "Mozi")]
+    assert len(entries) == 4
+    digest = _revindex.entry_digest("family", "Mozi")
+    pairs = [(k, v) for k, v in _walk_all(base)
+             if k[:32] == digest and k[32:33] == _revindex.KEY_SEP]
+    assert len(pairs) == 4
+    victim, orig = pairs[1]                    # 序号 1 那个位置(值已解开)
+    forged = _revindex.IndexItem(kind=orig.kind, name="forged.family",
+                                 key_type=orig.key_type, key=orig.key,
+                                 last_seen=orig.last_seen)
+    _inject(base, lambda txn: txn.put(
+        victim, _revindex.encode_value(forged)))
+
+    def _keys(page):
+        return [(it.key_type, it.key, it.last_seen) for it in page.items]
+
+    first = _strkeys.read_entry_page(base, digest, 0, 2)
+    assert _keys(first) == entries[:1]
+    assert first.dropped == 1 and first.stop_reason is None
+
+    second = _strkeys.read_entry_page(base, digest, 2, 2)
+    assert _keys(second) == entries[2:]
+
+    # 两页合起来 = 参考清单去掉序号 1 那条,且两页之间没有重复的键
+    assert [(it.key_type, it.key) for it in first.items + second.items] == \
+        [(kt, k) for kt, k, _ in entries[:1] + entries[2:]]
+    assert len({(it.key_type, it.key)
+                for it in first.items + second.items}) == 3
+
+    third = _strkeys.read_entry_page(base, digest, 1, 2)
+    assert _keys(third) == entries[2:3]
+    assert third.dropped == 1 and third.stop_reason is None
+
+
 def _walk_all(base):
     env = open_readonly(_active_env_dir(base), max_dbs=2)
     try:
