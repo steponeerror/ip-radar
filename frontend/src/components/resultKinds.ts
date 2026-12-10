@@ -12,6 +12,13 @@ export type ResultKind = "ip" | "domainUrl" | "hash";
 // domain / url 归同一个视图,hash 单独一个。
 export function kindOf(r: RowResult): ResultKind {
   if (!isObservableResult(r)) return "ip";
+  return obsKindOf(r);
+}
+
+// 非 IP 行的种类(修批 P2-2 起面板 / 徽章取色的入口):域名与 URL 同视图,
+// 哈希单独;返回类型不含 "ip"——ObservableResult 不可能是 IP 行,取色侧
+// (kindBadge / detailBlockSection 的徽章色)不需要处理到不了的分支。
+export function obsKindOf(r: ObservableResult): Exclude<ResultKind, "ip"> {
   return r.key_type === "hash" ? "hash" : "domainUrl";
 }
 

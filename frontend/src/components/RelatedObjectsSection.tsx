@@ -1,11 +1,11 @@
 import { useState } from "react";
 import type { RelatedObjectRef, StixObjectRef } from "../api";
 import { useI18n } from "../i18n";
-// #1018(#678 刀 B):区块样式串改为按视图取色(原 DETAIL_BLOCK_SECTION 常量退役);
-// IP 面板固定 ip 色。
+// #1018(#678 刀 B):区块样式串改为按视图取色(原 DETAIL_BLOCK_SECTION 常量退役)。
+// #1018 评审修批 P2-2:kind 随所在面板的种类走(调用方传,缺省 "ip" 兼容
+// IpDetailPanel 侧)——非 IP 面板里本段不再是写死的 IP 绿条。
 import { detailBlockSection } from "./detailBlockStyles";
-
-const SECTION = detailBlockSection("ip");
+import type { ResultKind } from "./resultKinds";
 
 // #1017 Ransomware.live:详情面板的「关联对象」段(B3 §4.3)。这个面板当初
 // 照 OpenCTI 可观察对象详情页做(ObservableDetailPanel.tsx 文件头);本段的
@@ -114,9 +114,15 @@ function TechniqueRow({ o }: { o: StixObjectRef }) {
   );
 }
 
-export function RelatedObjectsSection({ objects }: { objects: RelatedObjectRef[] }) {
+export function RelatedObjectsSection({ objects, kind = "ip" }: {
+  objects: RelatedObjectRef[];
+  // 所在面板的种类(修批 P2-2):非 IP 面板传自己的种类,色条随面板取色;
+  // 缺省 "ip"(IpDetailPanel 侧不传)
+  kind?: ResultKind;
+}) {
   const { t } = useI18n();
   const [showAllTechniques, setShowAllTechniques] = useState(false);
+  const SECTION = detailBlockSection(kind);
   // 按 relationship_type 分三组(闭集 = design.md §5;组内次序照后端给的来,
   // 不重排——发布者顺序即原始文件顺序,证据不重排)。
   const groups = objects.filter((o) => o.relationship_type === "indicates");

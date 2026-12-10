@@ -24,25 +24,29 @@
   --primary: #10b981;
   --primary-foreground: #09090b;
   /* #1018(#678 刀 B)三个视图种类的强调色。深色轨:--kind-ip 沿主色,
-     域名 + URL 天蓝(Tailwind v4 原色 sky-300 = #0ea5e9)、文件哈希紫
-     (violet-400 原色 #a78bfa,见下方 hash 行注释);浅色轨三组对比度实测过线后才定值(同
-     scripts/contrast_scan.py 算法,domain #0369a1 / hash #7e22ce,读数见
-     work-log-B1)。--kind-*-fg(= --primary-foreground 同值)只用在选中
-     标签文字上;类型徽章文字走 --kind-* 本身、底 --kind-*-soft、描边同色
-     40%(任务书 2.3 的「徽章文字用前景变量」系笔误,2026-12-10 更正:
-     深色轨 #09090b × 暗淡底只有 ≈1.1:1,过不了 4.5)。类名里只引这些变量,
-     不另写十六进制色(约定测试查类名词表)。 */
+     域名 + URL 天蓝(Tailwind v4 原色 sky-500 = #0ea5e9;修批备注 5 更正,
+     旧注释误写 sky-300)、文件哈希紫(violet-400 原色 #a78bfa,见下方 hash 行
+     注释);浅色轨三组对比度实测过线后才定值(同 scripts/contrast_scan.py 算法,
+     domain #0c4a6e(修批 P2-1 由 #0369a1 加深:徽章在行悬停 / 行展开底上
+     不到 4.5:1,实测读数见 work-log-B1 评审后修批节)/ hash #7e22ce)。
+     --kind-*-fg(= --primary-foreground 同值)只用在选中标签文字上;类型徽章
+     文字走 --kind-* 本身、底 --kind-*-soft、描边同色 40%(任务书 2.3 的「徽章
+     文字用前景变量」系笔误,2026-12-10 更正:深色轨 #09090b × 暗淡底只有
+     ≈1.1:1,过不了 4.5)。类名里只引这些变量,不另写十六进制色(约定测试查
+     类名词表)。修批备注 4:--kind-ip-soft 删除——没有类名引用(域名徽章只
+     出现在域名 · URL 视图,哈希徽章只出现在哈希面板),没人用的定义会误导;
+     domain / hash 两枚 soft 保留(行内与面板徽章在用)。 */
   --kind-ip: #10b981;
   --kind-domain: #0ea5e9;
   /* hash 不用设计稿的 violet-500 #8b5cf6(偏离记录见 work-log-B1):中亮度紫
-     在 soft 淡底上过不了徽章检查(accent×soft 15% 叠 #09090b = 4.15:1,alpha
-     越高越差,极限 4.70 也 <4.5);改用亮一档的 violet-400 #a78bfa,三检查
+     在 soft 淡底上过不了徽章检查——15% 叠底实算 4.15:1 <4.5,alpha 越低越接近
+     极限 4.70(修批备注 5 更正:旧注释「极限 4.70 也 <4.5」不成立,4.70 > 4.5,
+     但 15% 档的实算值就是判据);改用亮一档的 violet-400 #a78bfa,三检查
      7.31 / 6.07 / 7.31 全过,与深轨芯片文字走 -300/-400 亮档的既有惯例同律。 */
   --kind-hash: #a78bfa;
   --kind-ip-fg: #09090b;
   --kind-domain-fg: #09090b;
   --kind-hash-fg: #09090b;
-  --kind-ip-soft: rgb(16 185 129 / 0.15);
   --kind-domain-soft: rgb(14 165 233 / 0.15);
   --kind-hash-soft: rgb(167 139 250 / 0.15);
   --secondary: #27272a;
@@ -163,16 +167,17 @@
   --primary: #3f7157;
   --primary-foreground: #fafaf9;
   /* #1018 浅色轨三个种类强调色(见上方深色轨注释):--kind-ip = 现有浅色
-     --primary 同值;domain #0369a1(已调校的 sky-400 覆写值)、hash #7e22ce
-     (现有 purple-400 覆写值),徽章 / 标签 / 非文字图形三组检查均 ≥4.5:1。 */
+     --primary 同值;domain #0c4a6e(修批 P2-1:#0369a1 的徽章在行悬停 /
+     行展开底上 4.31 / 4.46 <4.5,加深到已调校的 sky-300 覆写值后三态全过,
+     实测读数见 work-log-B1 评审后修批节)、hash #7e22ce(现有 purple-400
+     覆写值),徽章 / 标签 / 非文字图形三组检查均 ≥4.5:1。 */
   --kind-ip: #3f7157;
-  --kind-domain: #0369a1;
+  --kind-domain: #0c4a6e;
   --kind-hash: #7e22ce;
   --kind-ip-fg: #fafaf9;
   --kind-domain-fg: #fafaf9;
   --kind-hash-fg: #fafaf9;
-  --kind-ip-soft: rgb(63 113 87 / 0.12);
-  --kind-domain-soft: rgb(3 105 161 / 0.12);
+  --kind-domain-soft: rgb(12 74 110 / 0.12);
   --kind-hash-soft: rgb(126 34 206 / 0.12);
   --secondary: #f5f5f4;
   --secondary-foreground: #1c1917;

@@ -19,8 +19,9 @@ import { AssetStrip } from "./AssetStrip";
 import { truncateMiddle } from "../lib/truncateMiddle";
 import { ResultKindTabs } from "./ResultKindTabs";
 import {
-  kindOf, urlParts, hashAlgo, firstLastSeen, type ResultKind,
+  kindOf, urlParts, hashAlgo, firstLastSeen, splitByKind, groupDomainUrl, type ResultKind,
 } from "./resultKinds";
+import { kindBadge } from "./detailBlockStyles";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "./ui/tooltip";
 
 interface ResultTableProps {
@@ -636,9 +637,9 @@ const STICKY_THREAT_TD =
 
 // #1018(#678 刀 B):域名 · URL / 文件哈希视图的行渲染(非 IP 行只出现在这两个视图,
 // 首列/判定/标签的画法照 IP 表同款单元格)。新列不入排序(先例:「类型」列,
-// ColDef 不进 SortKey);类型徽章用该视图强调色变量(底 --kind-domain-soft、
-// 文字 --kind-domain、描边同色 40%;任务书 2.3「文字用前景变量」系笔误,
-// 2026-12-10 更正,记录见 work-log-B1)。
+// ColDef 不进 SortKey);类型徽章样式串唯一出口 kindBadge(detailBlockStyles.ts,
+// 修批:面板顶部徽章同用一份)——底 --kind-domain-soft、文字 --kind-domain、
+// 描边同色 40%。
 function ObservableRow({ r, view, isExpanded, colCount, onToggle, onExportStix, onRelatedKeyQuery }: {
   r: ObservableResult;
   view: ResultKind;
@@ -666,21 +667,41 @@ function ObservableRow({ r, view, isExpanded, colCount, onToggle, onExportStix, 
         aria-expanded={isExpanded}
       >
         <td className={`px-3 py-2 font-semibold text-zinc-100 ${STICKY_LEFT_TD}`}>
-          <span title={r.raw} className="inline-block max-w-[16rem] whitespace-nowrap align-middle">{truncateMiddle(r.key, 32)}</span>
+          {/* 修批(主会话看图项):哈希视图首列预算放宽到 ~72 字、xl 及以上
+              断点上限 34rem(窄断点保持 16rem/32 字截断,#853 P1-1 的冻结列
+              不动);title 给完整规范键——带前缀的规范键不再被无谓截断 */}
+          <span
+            title={view === "hash" ? r.key : r.raw}
+            className={`inline-block whitespace-nowrap align-middle ${
+              view === "hash" ? "max-w-[16rem] xl:max-w-[34rem]" : "max-w-[16rem]"
+            }`}
+          >
+            {truncateMiddle(r.key, view === "hash" ? 72 : 32)}
+          </span>
         </td>
         {view === "domainUrl" && (
           <td className="px-3 py-2">
-            <span className="inline-flex min-h-6 items-center whitespace-nowrap rounded bg-(--kind-domain-soft) px-1.5 py-0.5 text-xs font-medium text-(--kind-domain) ring-1 ring-(--kind-domain)/40">
+            {/* 类型徽章:借鉴 OpenCTI dataTableUtils.tsx entity_type 列的呈现;
+                样式串唯一出口 kindBadge(修批:面板顶部徽章同用一份,防漂移) */}
+            <span className={`inline-flex min-h-6 items-center whitespace-nowrap rounded px-1.5 py-0.5 text-xs font-medium ${kindBadge("domainUrl")}`}>
               {t(KEY_TYPE_LABEL_KEYS[r.key_type])}
             </span>
           </td>
         )}
         {view === "domainUrl" && (
-          // URL 三列从规范键解析(urlParts);解析不了三格都写 -,域名行也写 -
+          // URL 三列从规范键解析(urlParts);解析不了三格都写 -,域名行也写 -。
+          // 修批(主会话看图项):三列不折行,7rem 上限截断,完整值进 title
+          // (证据不灭失);窄断点列宽不变,1440 档不出横向滚动条
           <>
-            <td className="px-3 py-2 text-muted-foreground"><span className="text-xs">{parts?.host ?? "-"}</span></td>
-            <td className="px-3 py-2 text-muted-foreground"><span className="text-xs">{parts?.path ?? "-"}</span></td>
-            <td className="px-3 py-2 text-muted-foreground"><span className="text-xs break-all">{parts?.query || "-"}</span></td>
+            <td className="px-3 py-2 text-muted-foreground">
+              <span title={parts?.host || undefined} className="inline-block max-w-[7rem] truncate whitespace-nowrap text-xs">{parts?.host ?? "-"}</span>
+            </td>
+            <td className="px-3 py-2 text-muted-foreground">
+              <span title={parts?.path || undefined} className="inline-block max-w-[7rem] truncate whitespace-nowrap text-xs">{parts?.path ?? "-"}</span>
+            </td>
+            <td className="px-3 py-2 text-muted-foreground">
+              <span title={parts?.query || undefined} className="inline-block max-w-[7rem] truncate whitespace-nowrap text-xs">{parts?.query || "-"}</span>
+            </td>
           </>
         )}
         {view === "hash" && (
@@ -746,24 +767,23 @@ export function ResultTable({ results, placeholderIps, streaming, onRelatedKeyQu
     [results],
   );
 
-  // #1018(#678 刀 B):按种类分流三视图。当前视图本地 state;结果批变化后若
-  // 当前视图没有行,退到第一个有行的种类(render-time adjust,同 prevResults
-  // 模式;也覆盖「用户没选过」的默认——初始 ip 不在 kinds 时自动落到第一个
-  // 有行的种类,顺序 IP → 域名 · URL → 文件哈希)。
-  const [view, setView] = useState<ResultKind>("ip");
-  const kinds = useMemo(() => {
-    const counts: Record<ResultKind, number> = { ip: 0, domainUrl: 0, hash: 0 };
-    for (const r of real) counts[kindOf(r)]++;
-    return (["ip", "domainUrl", "hash"] as const)
-      .filter((k) => counts[k] > 0)
-      .map((k) => ({ kind: k as ResultKind, count: counts[k] }));
-  }, [real]);
-  // 初值 null:首渲染也要跑一次回退(初始 ip 不在 kinds 时落到第一个有行种类)
-  const [prevKinds, setPrevKinds] = useState<typeof kinds | null>(null);
-  if (prevKinds !== kinds) {
-    setPrevKinds(kinds);
-    if (kinds.length > 0 && !kinds.some((k) => k.kind === view)) setView(kinds[0]!.kind);
-  }
+  // #1018(#678 刀 B):按种类分流三视图。修批 P2-3:视图改渲染期派生——
+  // picked 只有标签点击会改;有效视图 = 「点过且仍有行 → 用它;否则第一个
+  // 有行的种类」(顺序 IP → 域名 · URL → 文件哈希)。旧实现把回退直接写进
+  // view(render-time setState),分不清「用户点的」和「自动落的」:先查纯
+  // 域名批再查混合批会停在域名 · URL。流式上屏非 IP 行先到、IP 行后到时
+  // 视图会从域名 · URL 翻回 IP,这是规则的直接后果,接受(评审修批定)。
+  const [picked, setPicked] = useState<ResultKind>("ip");
+  // 评审备注 4:splitByKind / groupDomainUrl 在生产代码用起来(不再是只有单测
+  // 引用的死定义)
+  const byKind = useMemo(() => splitByKind(real), [real]);
+  const kinds = useMemo(
+    () => (["ip", "domainUrl", "hash"] as const)
+      .filter((k) => byKind[k].length > 0)
+      .map((k) => ({ kind: k as ResultKind, count: byKind[k].length })),
+    [byKind],
+  );
+  const view = kinds.some((k) => k.kind === picked) ? picked : (kinds[0]?.kind ?? "ip");
 
   // 当前视图的行(种类内部保持原顺序);筛选、排序、展开都只在这批行上做
   const viewRows = useMemo(() => real.filter((r) => kindOf(r) === view), [real, view]);
@@ -842,23 +862,8 @@ export function ResultTable({ results, placeholderIps, streaming, onRelatedKeyQu
   // #827:占位行(null)在无筛选/排序/分歧优先时保持输入顺序原位(不乱跳,
   // 用户可对照输入清单);任一视图态激活时退到已回来行的后面(无字段可排序)。
   const hasView = filter.trim() !== "" || sortKey !== null || disagreementsFirst;
-  const displayRows = useMemo<DisplayRow[]>(() => {
-    // #1018:非 IP 视图没有占位行(占位行只属于 IP 视图);域名 · URL 视图两组
-    // 都有行时插组标题(域名组前、URL 组前各一条),只有一组不插;排序只在各组
-    // 内部生效(Array.sort 稳定,先过滤再拼接,排完仍域名在前)。
-    if (view !== "ip") {
-      const rows: DisplayRow[] = [];
-      const pushAll = (rs: RowResult[]) => { for (const r of rs) rows.push({ kind: "result", r }); };
-      const domRows = sorted.filter((r) => isObservableResult(r) && r.key_type === "domain");
-      const urlRows = sorted.filter((r) => isObservableResult(r) && r.key_type === "url");
-      const both = view === "domainUrl" && domRows.length > 0 && urlRows.length > 0;
-      if (both) rows.push({ kind: "group", which: "domain", count: domRows.length });
-      if (view === "domainUrl") pushAll(domRows);
-      if (both) rows.push({ kind: "group", which: "url", count: urlRows.length });
-      if (view === "domainUrl") pushAll(urlRows);
-      else pushAll(sorted);
-      return rows;
-    }
+  // IP 视图的展示行(含占位行,口径不变)
+  const ipDisplayRows = useMemo<DisplayRow[]>(() => {
     const placeholder = (idx: number): DisplayRow => ({
       kind: "placeholder",
       idx,
@@ -880,12 +885,50 @@ export function ResultTable({ results, placeholderIps, streaming, onRelatedKeyQu
       tail.push(placeholder(idx));
     });
     return [...sorted.map((r) => ({ kind: "result" as const, r })), ...tail];
-  }, [results, sorted, hasView, placeholderIps, filter, view]);
+  }, [results, sorted, hasView, placeholderIps, filter]);
+  // 非 IP 视图:纯数据行(修批 P2-5:分页按数据行算,组标题不占页容量、
+  // 不计进 total;标题改在页内插入,见 pageRows)。域名 · URL 视图仍按
+  // 「先域名后 URL,不混排」拼接(组序不随排序变,原 displayRows 同口径)
+  const domUrlGroups = useMemo(
+    () => groupDomainUrl(sorted.filter((r): r is ObservableResult => isObservableResult(r))),
+    [sorted],
+  );
+  const obsDisplayRows = useMemo<DisplayRow[]>(() => {
+    if (view === "ip") return [];
+    if (view === "domainUrl") {
+      return [...domUrlGroups.domains, ...domUrlGroups.urls].map((r) => ({ kind: "result" as const, r }));
+    }
+    return sorted.map((r) => ({ kind: "result" as const, r }));
+  }, [sorted, view, domUrlGroups]);
 
-  const pageCount = Math.max(1, Math.ceil(displayRows.length / pageSize));
+  const pagerTotal = view === "ip" ? ipDisplayRows.length : obsDisplayRows.length;
+  const pageCount = Math.max(1, Math.ceil(pagerTotal / pageSize));
   const safePage = Math.min(page, pageCount - 1);
   const pageStart = safePage * pageSize;
-  const pageRows = displayRows.slice(pageStart, pageStart + pageSize);
+  // 页内行:非 IP 视图先切数据行,再在页内插组标题(两组都有行才插;标题
+  // 出现在该组首行所在页,计数 = 该组在当前视图的总行数)
+  const pageRows = useMemo<DisplayRow[]>(() => {
+    const base = (view === "ip" ? ipDisplayRows : obsDisplayRows).slice(pageStart, pageStart + pageSize);
+    if (view !== "domainUrl" || domUrlGroups.domains.length === 0 || domUrlGroups.urls.length === 0) return base;
+    const rows: DisplayRow[] = [];
+    let domInserted = false;
+    let urlInserted = false;
+    for (const row of base) {
+      if (row.kind === "result") {
+        const kt = (row.r as ObservableResult).key_type;
+        if (kt === "domain" && !domInserted) {
+          rows.push({ kind: "group", which: "domain", count: domUrlGroups.domains.length });
+          domInserted = true;
+        }
+        if (kt === "url" && !urlInserted) {
+          rows.push({ kind: "group", which: "url", count: domUrlGroups.urls.length });
+          urlInserted = true;
+        }
+      }
+      rows.push(row);
+    }
+    return rows;
+  }, [view, ipDisplayRows, obsDisplayRows, pageStart, pageSize, domUrlGroups]);
 
   const toggleRow = (ip: string) => {
     setExpanded((prev) => {
@@ -998,7 +1041,7 @@ export function ResultTable({ results, placeholderIps, streaming, onRelatedKeyQu
           <ResultKindTabs
             kinds={kinds}
             value={view}
-            onChange={(k) => { setView(k); setPage(0); }}
+            onChange={(k) => { setPicked(k); setPage(0); }}
             panelId={PANEL_ID}
           />
           <input
@@ -1051,7 +1094,9 @@ export function ResultTable({ results, placeholderIps, streaming, onRelatedKeyQu
           </button>
           {filter && (
             <span className="text-xs text-muted-foreground">
-              {filtered.length.toLocaleString()} of {results.length.toLocaleString()}
+              {/* 修批 P2-6:非 IP 视图分母 = 当前视图行数(旧写整批,「2 of 11」
+                  会被读成 11 行里只有 2 行匹配);IP 视图维持整批口径不变 */}
+              {filtered.length.toLocaleString()} of {(view === "ip" ? results.length : viewRows.length).toLocaleString()}
             </span>
           )}
         </div>
@@ -1088,11 +1133,12 @@ export function ResultTable({ results, placeholderIps, streaming, onRelatedKeyQu
           className="overflow-auto rounded-lg border border-zinc-800"
           aria-busy={streaming || undefined}
           // #1018:表格容器即视图标签的 tabpanel(role/aria-labelledby 照
-          // LookupView.tsx:334 的 tab/tabpanel 配对写法;单视图无标签时
-          // 不挂 labelledby,免得指向不存在的 tab)
-          role="tabpanel"
-          id={PANEL_ID}
-          aria-labelledby={kinds.length >= 2 ? `result-kind-tab-${view}` : undefined}
+          // LookupView.tsx:334 的 tab/tabpanel 配对写法)。修批 P2-8:多视图
+          // (kinds≥2)才挂 role/id/labelledby——单视图无标签,悬空的 tabpanel
+          // 读屏会报「标签面板」
+          {...(kinds.length >= 2
+            ? { role: "tabpanel" as const, id: PANEL_ID, "aria-labelledby": `result-kind-tab-${view}` }
+            : {})}
         >
           <table className="[--frozen-tag:180px] min-w-full w-max text-left text-sm">
             <thead>
@@ -1180,7 +1226,7 @@ export function ResultTable({ results, placeholderIps, streaming, onRelatedKeyQu
                   const obsRow = row.r as ObservableResult;
                   return (
                     <ObservableRow
-                      key={obsRow.key + i}
+                      key={obsRow.key}
                       r={obsRow}
                       view={view}
                       isExpanded={expanded.has(obsRow.key)}
@@ -1336,8 +1382,9 @@ export function ResultTable({ results, placeholderIps, streaming, onRelatedKeyQu
                 );
               })}
               {/* #827 修批 S-4:按含占位的全表判空——筛选词只匹配占位 label 时,
-                  占位行还在屏上,不该同时出「没有匹配」 */}
-              {displayRows.length === 0 && filter && (
+                  占位行还在屏上,不该同时出「没有匹配」;修批 P2-5:非 IP 视图
+                  按数据行算(pagerTotal 同口径) */}
+              {pagerTotal === 0 && filter && (
                 <tr>
                   <td colSpan={colCount} className="px-4 py-8 text-center text-xs text-muted-foreground">
                     {t("resultTable.noMatch", { filter })}
@@ -1354,7 +1401,8 @@ export function ResultTable({ results, placeholderIps, streaming, onRelatedKeyQu
           pageSize={pageSize}
           // #827 修批 P2-1:口径与 pageCount/pageRows 一致——流进行中分页器
           // 数含占位槽的全表(「1–3 / 5」),而不是只数已回来行。
-          total={displayRows.length}
+          // 修批 P2-5:非 IP 视图按数据行算(组标题不计数)
+          total={pagerTotal}
           onPage={setPage}
           onPageSize={(n) => {
             setPageSize(n);
