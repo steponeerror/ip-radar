@@ -322,9 +322,16 @@ def test_missing_or_bad_params_400(client):
     assert client.get("/api/lookup/by-family?name=%00").status_code == 400
     assert client.get("/api/lookup/by-domain",
                       params={"q": "1.2.3.4"}).status_code == 400
-    h = "d41d8cd98f00b204e9800998ecf8427e"
-    assert client.get("/api/lookup/by-domain",
-                      params={"q": f"sha256:{h}"}).status_code == 400
+    # 哈希键没有主机名 → 400(走的是 main.py 的 hash 分支,不是认不出):
+    # sha256 要 64 位;裸 32 位十六进制的规范形是 md5:…,也是哈希
+    r = client.get("/api/lookup/by-domain",
+                   params={"q": "sha256:" + "ab" * 32})
+    assert r.status_code == 400
+    assert r.json()["error"]["code"] == "invalid_key"
+    r = client.get("/api/lookup/by-domain",
+                   params={"q": "d41d8cd98f00b204e9800998ecf8427e"})
+    assert r.status_code == 400
+    assert r.json()["error"]["code"] == "invalid_key"
 
 
 # ── 路由顺序与装饰面 ──────────────────────────────────────────────
