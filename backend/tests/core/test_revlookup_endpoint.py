@@ -79,12 +79,13 @@ def client(tmp_path, tiny_db):
     return TestClient(main.app, headers=SAME_ORIGIN)
 
 
-def _bearer(name):
-    """key_env 前提下签发一把 key(tests/auth/test_ratelimit.py:43 同款)。"""
+def _bearer(name, sources=None):
+    """key_env 前提下签发一把 key(tests/auth/test_ratelimit.py:43 同款);
+    sources = key 的范围(缺省 None = 全部公开源)。"""
     from ipdb import _apikeys, _auth
     asyncio.run(_auth.init_auth_db())
     asyncio.run(_apikeys.ensure_demo_row())
-    _, token = asyncio.run(_apikeys.issue_key(name))
+    _, token = asyncio.run(_apikeys.issue_key(name, sources=sources))
     return {"Authorization": f"Bearer {token}"}
 
 
@@ -291,6 +292,22 @@ def test_limit_clamped_keyed_200(bulk_client, tmp_path, key_env, monkeypatch):
     anon = bulk_client.get("/api/lookup/by-family",
                            params={"name": "Bulk", "limit": 500}).json()
     assert anon["returned"] == 50
+
+
+def test_scoped_key_limits_sources(client, tmp_path, key_env, monkeypatch):
+    """带范围的 key(P2-3):key 只许 revstorea → 反查只出这一家,
+    revstoreb 的行不出现。"""
+    monkeypatch.setenv("IP_RADAR_AUTH_DB", str(tmp_path / "auth.db"))
+    monkeypatch.setenv("IP_RADAR_API_JWT_SECRET", "x" * 48)
+    auth = _bearer("rev-scope", sources=["revstorea"])
+    body = client.get("/api/lookup/by-family",
+                      params={"name": "Mozi"}, headers=auth).json()
+    assert body["status"] == "ok"
+    assert [s["source"] for s in body["sources"]] == ["revstorea"]
+    assert body["total"] == len(
+        reference_index(ROWS_A)[("family", "Mozi")])
+    assert body["items"] \
+        and all(i["source"] == "revstorea" for i in body["items"])
 
 
 # ── 参数错误 ──────────────────────────────────────────────────────
