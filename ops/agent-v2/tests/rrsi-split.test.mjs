@@ -42,17 +42,17 @@ test("split.jsonl 结构不变式:49 演化 + 16 留出,类别分层覆盖,名�
   assert.equal(meta.kind, "ipradar-rrsi-split");
   assert.equal(meta.frozen, true, "名单钉死:meta.frozen 必须为真(重生成须重走裁决)");
   assert.equal(meta.evolve, 49);   // 2026-12-02 撤源 data_shield/ziyadnz 重冻 50→48;2026-12-07 #949 rir_org 接入重冻 48→49
-  assert.equal(meta.heldout, 16);   // 2026-12-09 ransomware_live 接入重冻 15→16(#1017)
+  assert.equal(meta.heldout, 17);   // 2026-12-10 threatbook_aiagent 接入重冻 16→17(#1020);2026-12-09 ransomware_live 15→16(#1017)
 
-  assert.equal(rows.length, 65, "考题总数 = 65(75 源 − 10 免考;2026-12-09 #1017 ransomware_live 接入重冻 +1;2026-12-07 #949 接入重冻 +1;#829 vps_geofeeds 免考重裁 9→10,主会话裁 2026-12-04 多 host 源同 cloud_ranges 先例;#824 vps_providers 免考重裁 8→9,主会话裁 2026-12-04;2026-12-02 撤源 data_shield/ziyadnz 重冻:−2;2026-11-30 #685 maltrail_mass_scanner 接入重冻:+1;2026-11-29 #642 voipbl 接入重冻:+1;2026-11-22 #414 再冻结:撤 sblam #404 − 1,echelon/blocklist_netua/nerd_medconf #397 + 3)");
+  assert.equal(rows.length, 66, "考题总数 = 66(76 源 − 10 免考;2026-12-10 #1020 threatbook_aiagent 接入重冻 +1;2026-12-09 #1017 ransomware_live 接入重冻 +1;2026-12-07 #949 接入重冻 +1;#829 vps_geofeeds 免考重裁 9→10,主会话裁 2026-12-04 多 host 源同 cloud_ranges 先例;#824 vps_providers 免考重裁 8→9,主会话裁 2026-12-04;2026-12-02 撤源 data_shield/ziyadnz 重冻:−2;2026-11-30 #685 maltrail_mass_scanner 接入重冻:+1;2026-11-29 #642 voipbl 接入重冻:+1;2026-11-22 #414 再冻结:撤 sblam #404 − 1,echelon/blocklist_netua/nerd_medconf #397 + 3)");
   const evolve = rows.filter((r) => r.set === "evolve");
   const heldout = rows.filter((r) => r.set === "heldout");
   assert.equal(evolve.length, 49);
-  assert.equal(heldout.length, 16);
+  assert.equal(heldout.length, 17);
   for (const r of rows) assert.ok(r.set === "evolve" || r.set === "heldout");
 
   const names = rows.map((r) => r.name);
-  assert.equal(new Set(names).size, 65, "无重复");
+  assert.equal(new Set(names).size, 66, "无重复");
   const evoSet = new Set(evolve.map((r) => r.name));
   const heldSet = new Set(heldout.map((r) => r.name));
   for (const n of evoSet) assert.ok(!heldSet.has(n), `跨集重复:${n}`);
@@ -292,7 +292,7 @@ test("split.jsonl 名单 ⊆ 真 roster 考题集,类别一致,且域目录过 l
   // 免考面单源:exam-rules.json exempt[].name(票面 8 内部/派生源免考,#824 重裁 8→9,#829 重裁 9→10;判据=download_host '-')
   const exemptNames = new Set((examRules.exempt ?? []).map((e) => e.name));
   const exam = roster.filter((r) => !exemptNames.has(r.name));
-  assert.equal(exam.length, 65, `真 roster 考题数漂移:${exam.length} ≠ 65——冻结名单须重裁(2026-12-09 #1017 ransomware_live 接入重冻 64→65;2026-12-07 #949 rir_org 接入重冻 63→64;#829 vps_geofeeds 免考重裁 9→10,主会话裁 2026-12-04;#824 vps_providers 免考重裁 8→9,主会话裁 2026-12-04;2026-12-02 撤源 data_shield/ziyadnz 重冻;2026-11-30 #685 maltrail_mass_scanner 接入重冻;2026-11-29 #642 voipbl 接入重冻;2026-11-22 #414 再冻结)`);
+  assert.equal(exam.length, 66, `真 roster 考题数漂移:${exam.length} ≠ 66——冻结名单须重裁(2026-12-10 #1020 threatbook_aiagent 接入重冻 65→66;2026-12-09 #1017 ransomware_live 接入重冻 64→65;2026-12-07 #949 rir_org 接入重冻 63→64;#829 vps_geofeeds 免考重裁 9→10,主会话裁 2026-12-04;#824 vps_providers 免考重裁 8→9,主会话裁 2026-12-04;2026-12-02 撤源 data_shield/ziyadnz 重冻;2026-11-30 #685 maltrail_mass_scanner 接入重冻;2026-11-29 #642 voipbl 接入重冻;2026-11-22 #414 再冻结)`);
   const byName = new Map(exam.map((r) => [r.name, r]));
   for (const r of rows) {
     const src = byName.get(r.name);
