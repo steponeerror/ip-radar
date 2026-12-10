@@ -57,6 +57,8 @@ https://www.spamhaus.org/drop/drop.txt # spamhaus
 https://www.spamhaus.org/drop/dropv6.txt # spamhaus
 https://www.stopforumspam.com/downloads/listed_ip_365_all.zip # stopforumspam
 https://threatcluster.io/api/iocs/public/feed.csv # threatcluster
+https://threatbook.cn/hubfs/Feeds/ARTEX.txt # threatbook_aiagent(双表之一;首行 # Last updated 北京时间,无 Last-Modified 头,读数恒 NO-LM 只判不可达)
+https://threatbook.cn/hubfs/Feeds/CSAI.txt # threatbook_aiagent(双表之二;同源同发布者,一个源不拆两票)
 https://raw.githubusercontent.com/0xDanielLopez/TweetFeed/master/year.csv # tweetfeed
 https://raw.githubusercontent.com/drb-ra/C2IntelFeeds/master/feeds/IPC2s-30day.csv # drb_ra
 https://raw.githubusercontent.com/ShadowWhisperer/IPs/master/Lists/Scanners.csv # sw_scanners
