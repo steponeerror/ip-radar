@@ -261,7 +261,8 @@ The interactive schema lives at `/docs` / `/redoc` / `/openapi.json`, disabled b
 |---|---|---|
 | anonymous (per IP) | batch queries (`query/stream`, `upload/stream`) | 12 / minute |
 | anonymous (per IP) | single lookups (`lookup/{ip}`, `…/stix`) | 30 / minute |
-| API key (per key) | all query endpoints, one shared bucket | 60 / minute |
+| anonymous (per IP) | reverse lookups (`lookup/by-family`, `lookup/by-domain`) | 6 / minute, 50 keys per page |
+| API key (per key) | all query endpoints (including reverse lookups), one shared bucket | 60 / minute |
 | anyone (per IP) | admin login attempts | 5 / minute |
 
 Disable entirely with `IP_RADAR_RATELIMIT=0` (not recommended on anything reachable).
@@ -274,10 +275,12 @@ Disable entirely with `IP_RADAR_RATELIMIT=0` (not recommended on anything reacha
 | `GET /api/lookup/{ip}/stix` | Same, as a STIX 2.1 bundle | key |
 | `GET /api/lookup?q=<key>` | Single-key lookup — domain / URL / file hash; an IP works too. Returns `key` / `result` / `related` / `resolver` | key |
 | `GET /api/stix?q=` | STIX 2.1 bundle for any key (IP / domain / URL / hash; object kinds under [Exports](#4-exports)) | key |
+| `GET /api/lookup/by-domain?q=<domain or URL>` | Reverse lookup — every reported key under the registrable domain of `q`. Returns keys only; no verdicts. Paginated (`offset`, `limit` ≤ 200; `exclude` omits the key you started from) | key |
+| `GET /api/lookup/by-family?name=<family>` | Reverse lookup — every reported key that carries this malware family name, matched exactly as written. Same response shape | key |
 | `POST /api/query/stream` | Batch lookup, NDJSON stream | key |
 | `POST /api/upload/stream` | Batch lookup from uploaded file, NDJSON stream | key |
 | `GET /api/db-status` | Record counts, staleness, warming flag, auto-refresh state | key |
-| `GET /api/sources` | Source catalog + health | admin |
+| `GET /api/sources` | Source catalog + health; `reverse_index` (`built` / `not_built`) for sources that carry domain / URL / hash rows | admin |
 | `PATCH /api/sources/{name}` | Enable/disable a source (`{"enabled": false}`) | admin |
 | `POST /api/sources/{name}/update` | Force single-source refresh → `task_id` | admin |
 | `POST /api/update-db` | Enqueue batch refresh of all enabled sources | admin |
@@ -342,6 +345,35 @@ curl -s -H "Authorization: Bearer $KEY" "http://127.0.0.1:8000/api/stix?q=a.b.ex
 ```
 
 An unrecognized `q` (including an empty one) returns 400 with error code `invalid_key`.
+
+Reverse lookup by registrable domain — lists the keys reported under the domain, not their verdicts (open one with `GET /api/lookup?q=`):
+
+```bash
+curl -s -H "Authorization: Bearer $KEY" "http://127.0.0.1:8000/api/lookup/by-domain?q=a.b.example.com&exclude=a.b.example.com"
+```
+
+```json
+{
+  "mode": "registrable_domain",
+  "group": {"name": "example.com"},
+  "status": "partial",
+  "total": 153,
+  "offset": 0,
+  "limit": 200,
+  "returned": 152,
+  "items": [
+    {"key_type": "url", "key": "http://cdn.example.org/x.bin", "source": "urlhaus", "last_seen": "2026-12-09T00:00:00Z"}
+  ],
+  "sources": [
+    {"source": "threatfox", "indexed": true, "count": 3, "psl_version": "2026-12-07_19-49-44_UTC"},
+    {"source": "urlhaus", "indexed": true, "count": 150, "psl_version": "2026-12-07_19-49-44_UTC"},
+    {"source": "tweetfeed", "indexed": false, "reason": "not_built"}
+  ],
+  "psl_version": {"current": "2026-12-07_19-49-44_UTC", "index_matches_current": true}
+}
+```
+
+`status` is `ok` (every source in scope has a reverse index), `partial` (some source has not built one yet, entries were dropped on re-check, or an index was built with a different public suffix list), `not_built` (none has; each keyed source builds its index at its next refresh), `blocked` (a registrable domain with more than 5,000 keys — shared hosting such as `raw.githubusercontent.com`; only `total` is returned), `excluded` (`unknown` / `unknown_loader` are not families), or `no_domain` (`q` has no registrable domain). `total` is the number of indexed keys and still counts the excluded key. In a domain response each built source carries `psl_version`, the public suffix list its index was built with; `psl_version.index_matches_current` is `true` when every built source in scope used the list shipped with this build. When it is `false`, those indexes were grouped under another list (or their version is unknown), so some keys may be filed under a different registrable domain until that source is rebuilt. IP addresses are not accepted (`400 invalid_key`). Anonymous callers get 6 requests per minute and at most 50 keys per page.
 
 Admin session — login sets an HTTP-only cookie (204, no body); keep a cookie jar:
 
