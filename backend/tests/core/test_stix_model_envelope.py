@@ -31,10 +31,11 @@ def test_envelope(case):
     """Gate 2 (2a–2f): check_against_envelope returns no violations, and the
     sampling-time expectations hold."""
     bundle = build_bundle(case)
-    errors = check_against_envelope(bundle, case.key_out["result"],
-                                    case.observations, case.groups)
-    assert errors == []
     meta = corpus_meta()
+    errors = check_against_envelope(bundle, case.key_out["result"],
+                                    case.observations, case.groups,
+                                    republishes=meta.get("republishes") or {})
+    assert errors == []
     key_type = case.key_out["key"]["type"]
     key_value = case.key_out["key"]["value"]
     verdicts = {ctype: ca["verdict"] for ctype, ca

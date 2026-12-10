@@ -7,7 +7,7 @@ envelope cross-check. Everything here is a pure function over stdlib +
 `_stix_build.py` (the only other module besides `_stix_export.py` that
 imports stix2).
 
-Three verdict spellings in one bundle (design §4.6 note; do NOT unify):
+Three verdict spellings in one bundle (task §4.6 note; do NOT unify):
 - `x_ipradar_verdict` on evidence objects  = the SOURCE ROW's verdict;
 - `x_verdict` on fused indicator / opinion = the classification GROUP's
   verdict (legacy names kept — A2 projects back to the old shape);
@@ -25,7 +25,8 @@ from typing import Literal, Optional
 from uuid import UUID, uuid5
 
 from ._logodds import parse_ts
-from ._stix_export import _CLASSIFICATION_INDICATOR_TYPES, _NS
+from ._stix_export import (_CLASSIFICATION_INDICATOR_TYPES, _NS,
+                           _get_src_reliability, _is_authoritative)
 from ._types import (ClassificationAssessment, EvidenceObservation,
                      LookupResult, SourceAttribution, _ACCUSING)
 
@@ -138,56 +139,63 @@ EVIDENCE_OTHER_DESTINATIONS: dict[str, tuple[Destination, ...]] = {
     # 非指控证据(存档/良性/未知判定)→ observed-data;作者仍是该源。
     # 不产 indicator_types、不写 name:下游没有任何字段能把它当可封禁对象。
     "source": (
-        Destination("created_by_ref", "standard"),
-        Destination("x_ipradar_source", "custom"),
+        Destination("created_by_ref", "standard",
+                    note="该源 identity 的 id(任务书 §4.3)"),
+        Destination("x_ipradar_source", "custom", note="源名原文(§4.3)"),
     ),
     "classification_type": (
         Destination("x_ipradar_classification_type", "custom",
-                    note="不产 indicator_types(存档行不指控)"),
+                    note="不产 indicator_types(存档行不指控;§4.3)"),
     ),
     "verdict": (
-        Destination("x_ipradar_verdict", "custom"),
+        Destination("x_ipradar_verdict", "custom",
+                    note="源这一行的判定原值(§4.3)"),
     ),
     "reliability": (
-        Destination("x_ipradar_reliability", "custom"),
+        Destination("x_ipradar_reliability", "custom",
+                    note="不写标准 confidence:那是我们对源的估计(§4.3)"),
     ),
     "first_seen": (
         Destination("first_observed", "standard", note="§5.2 回退"),
         Destination("x_ipradar_first_seen", "custom", empty_ok=True,
-                    note="原串"),
+                    note="原串,往返读回用(§4.3)"),
     ),
     "last_seen": (
         Destination("last_observed", "standard", note="§5.2 回退"),
         Destination("x_ipradar_last_seen", "custom", empty_ok=True,
-                    note="原串"),
+                    note="原串(§4.3)"),
     ),
     "confidence": (
-        Destination("x_ipradar_native_confidence", "custom", empty_ok=True),
+        Destination("x_ipradar_native_confidence", "custom", empty_ok=True,
+                    note="源原生置信度原值(§4.3)"),
     ),
     "malware_name": (
         Destination("x_ipradar_malware_name", "custom", empty_ok=True,
-                    note="不出 malware 对象、不出 indicates(存档行不投票)"),
+                    note="不出 malware 对象、不出 indicates(存档行不投票,§4.3)"),
     ),
     "comment": (
         Destination("x_ipradar_comment", "custom", empty_ok=True,
-                    note="observed-data 无 description 规范属性,走自定义名"),
+                    note="observed-data 无 description 规范属性,走自定义名(§4.3)"),
     ),
     "tags": (
-        Destination("x_ipradar_tags", "custom", empty_ok=True),
+        Destination("x_ipradar_tags", "custom", empty_ok=True,
+                    note="observed-data 无 labels 落点,原值走自定义名(§4.3)"),
     ),
     "reporter_count": (
         Destination("number_observed", "standard", note="§5.3 夹到 1..1e9-1"),
         Destination("x_ipradar_reporter_count", "custom", empty_ok=True,
-                    note="原值"),
+                    note="原值(含未夹前的形态,如字符串 '7';§4.3)"),
     ),
     "native_categories": (
-        Destination("x_ipradar_native_categories", "custom", empty_ok=True),
+        Destination("x_ipradar_native_categories", "custom", empty_ok=True,
+                    note="原值(§4.3)"),
     ),
     "source_refs": (
-        Destination("x_ipradar_source_refs", "custom"),
+        Destination("x_ipradar_source_refs", "custom",
+                    note="{} 库照写,不用缺省(§4.3)"),
     ),
     "extra": (
-        Destination("x_ipradar_extra", "custom"),
+        Destination("x_ipradar_extra", "custom", note="原值(§4.3)"),
     ),
 }
 
@@ -688,6 +696,7 @@ def scalars_from_bundle(bundle: dict) -> dict:
                               ("abuse_contact", "x_ipradar_abuse_contact"),
                               ("org_name", "x_ipradar_org_name"),
                               ("is_isp", "x_ipradar_is_isp"),
+                              ("is_reserved", "x_ipradar_is_reserved"),
                               ("attributes", "x_ipradar_attributes")):
                 if attr in obj:
                     out[key] = obj[attr]
@@ -707,17 +716,16 @@ def scalars_from_bundle(bundle: dict) -> dict:
 
 # ── Envelope cross-check (§7 / gate 2) ───────────────────────────────────
 
-_ENVELOPE_EXEMPT = {
-    "x_ipradar_model_version",   # our own constant
-    "x_ipradar_asof",            # our own anchor value
-    "x_ipradar_row_count",       # our own merge counter
-    # 转载声明是源类属性(任务书 §4.2 表外常量),原样块里没有「转载自谁」
-    # 的数据;原名单只列三项,这里补第四项(偏离已记工作日志)。
-    "x_ipradar_republishes",
-    # identity 上的两个旧名可靠度/权威域属性来自源声明表
-    # (_merge.effective_reliability / AUTHORITATIVE_SOURCES),不是原样块
-    # 数据 —— 与 1f 的八个旧名豁免同口径(偏离已记工作日志)。
-    "x_reliability", "x_authoritative",
+# 原样块豁免收窄成「对象类型 + 属性名」对,只免我们自己算的数(P2-4 修):
+# report 的 model_version / asof 是我们自己的常量与锚刻,证据对象的
+# row_count 是合并计数器 —— 这三对在原样块里天然没有数据源。其余原
+# 来整名豁免的属性(x_reliability / x_authoritative / x_ipradar_republishes)
+# 改成在 2a 里逐对象核对值,不再是「完全不查」。
+_ENVELOPE_EXEMPT_COMPUTED = {
+    ("report", "x_ipradar_model_version"),   # our own constant
+    ("report", "x_ipradar_asof"),            # our own anchor value
+    ("indicator", "x_ipradar_row_count"),    # our own merge counter
+    ("observed-data", "x_ipradar_row_count"),
 }
 
 
@@ -750,11 +758,15 @@ def _findable(value, texts: set) -> bool:
 
 def check_against_envelope(bundle: dict, result: dict,
                            observations,
-                           groups) -> list[str]:
+                           groups, *, republishes=None) -> list[str]:
     """Gate 2 checks (§9): 2a custom-property values findable in the verbatim
-    blocks; 2b object/row counts per evidence category; 2c derived-from
-    fan-out; 2d fused indicators == accusing groups with accusing verdicts;
-    2e opinions == benign groups. Returns violation descriptions; [] = pass.
+    blocks (three value-checked exemptions below); 2b object/row counts per
+    evidence category; 2c derived-from fan-out; 2d fused indicators ==
+    accusing groups with accusing verdicts; 2e opinions == benign groups.
+    `republishes` is the corpus-top-level source→originals mapping — the
+    x_ipradar_republishes values come from source-class declarations, not
+    from query data, so they are checked against it instead of the blocks.
+    Returns violation descriptions; [] = pass.
     Test-only by contract (design §7)."""
     errors: list[str] = []
     objects = bundle.get("objects", [])
@@ -768,11 +780,51 @@ def check_against_envelope(bundle: dict, result: dict,
     key_type, key_value = key_ref["type"], key_ref["value"]
 
     # 2a — every x_ property value on every object we produced must be
-    # findable in the verbatim blocks (exempt: our own computed numbers).
+    # findable in the verbatim blocks, except: our own computed numbers
+    # (_ENVELOPE_EXEMPT_COMPUTED), identity reliability/authoritative
+    # (checked against the source declaration tables here), and evidence
+    # republishes (checked against the republishes mapping here).
     for obj in objects:
+        otype = obj.get("type")
+        if otype == "identity":
+            name = obj.get("name")
+            declared_rel = _get_src_reliability(name)
+            if obj.get("x_reliability") != declared_rel:
+                errors.append(
+                    f"2a: identity {obj.get('id')} x_reliability "
+                    f"{obj.get('x_reliability')!r} != declared "
+                    f"{declared_rel!r}")
+            declared_auth = _is_authoritative(name)
+            # 库对 None/[] 自定义属性不写:声明为空时属性缺席,缺席即 []
+            if obj.get("x_authoritative", []) != declared_auth:
+                errors.append(
+                    f"2a: identity {obj.get('id')} x_authoritative "
+                    f"{obj.get('x_authoritative')!r} != declared "
+                    f"{declared_auth!r}")
+        if otype in ("indicator", "observed-data") \
+                and "x_ipradar_source" in obj:
+            src_name = obj["x_ipradar_source"]
+            declared = sorted((republishes or {}).get(src_name, ()))
+            got = obj.get("x_ipradar_republishes")
+            if got is None:
+                if declared:
+                    errors.append(
+                        f"2a: evidence {obj.get('id')} missing "
+                        f"x_ipradar_republishes for {src_name} {declared!r}")
+            elif sorted(got) != declared:
+                errors.append(
+                    f"2a: evidence {obj.get('id')} x_ipradar_republishes "
+                    f"{got!r} != declared {declared!r}")
         for attr, val in obj.items():
-            if not attr.startswith("x_") or attr in _ENVELOPE_EXEMPT:
+            if not attr.startswith("x_"):
                 continue
+            if (otype, attr) in _ENVELOPE_EXEMPT_COMPUTED:
+                continue
+            if otype == "identity" and attr in ("x_reliability",
+                                                "x_authoritative"):
+                continue      # value-checked against declarations above
+            if attr == "x_ipradar_republishes":
+                continue      # value-checked against the mapping above
             if not _findable(val, texts):
                 errors.append(f"2a: {obj.get('type')} {obj.get('id')} "
                               f"custom property {attr} not found in envelope")
