@@ -5,7 +5,9 @@ import { copyText } from "../lib/utils";
 import { cacheLookupFailed, getCachedLookup, lookupKeyCache } from "./lookupKeyCache";
 import { KEY_TYPE_LABEL_KEYS } from "./keyTypes";
 import { ClassificationBlock } from "./ClassificationBlock";
-import { DETAIL_BLOCK_SECTION as SECTION } from "./detailBlockStyles";
+// #1018(#678 刀 B):区块样式串改为按视图取色(原 DETAIL_BLOCK_SECTION 常量退役);
+// 哈希行走 hash 色,域名 / URL 行走 domainUrl 色。
+import { detailBlockSection } from "./detailBlockStyles";
 import { RelatedObjectsSection } from "./RelatedObjectsSection";
 
 // #678 切法一 F1b:非 IP 行(域名 / URL / 哈希)的展开详情面板。
@@ -21,7 +23,7 @@ const RELATION_LABEL_KEYS: Record<RelationRef["relation"], string> = {
   "subdomain-of": "result.related.subdomainOf",
 };
 
-// 区块底样式与 IpDetailPanel 同款(现收拢在 detailBlockStyles.ts;
+// 区块底样式与 IpDetailPanel 同画法(现收拢在 detailBlockStyles.ts;
 // #1017 修批 P2-2b:三处逐字拷贝收拢成一份,防漂移)。
 
 export function ObservableDetailPanel({ r, onExportStix, onRelatedKeyQuery }: {
@@ -32,6 +34,9 @@ export function ObservableDetailPanel({ r, onExportStix, onRelatedKeyQuery }: {
   onRelatedKeyQuery?: (key: string) => void;
 }) {
   const { t } = useI18n();
+  // #1018:面板区块色随行种类(key_type → domainUrl / hash;区块取色唯一入口
+  // detailBlockSection,ResultTable 的类型徽章同用一组 --kind-* 变量)
+  const SECTION = detailBlockSection(r.key_type === "hash" ? "hash" : "domainUrl");
   const [copied, setCopied] = useState(false);
   // 相关键 / resolver 状态来自展开时的单键查询(设计稿 I 节:批量行不带关系,
   // 展开才调 GET /api/lookup?q=)。修批 P2-1:失败不再静默——失败态出一行
