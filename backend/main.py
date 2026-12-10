@@ -1,7 +1,6 @@
 import asyncio
 import dataclasses
 import ipaddress
-from urllib.parse import urlsplit
 import json
 import logging
 import math
