@@ -380,6 +380,15 @@ def test_demo_stix_same_header_rule_as_lookup():
         assert c.get("/api/stix").status_code == 403
         res = c.get("/api/stix", headers=HEADER)
         assert res.status_code != 403
+        # #1032:反查两端点同一前缀(/api/lookup 已在 _DEMO_HEADER_PREFIXES):
+        # 不带头 → 403(守卫);带头 → 过守卫到依赖层(非 403;400/401/503
+        # 由依赖与库就绪门定,同 stix 两行的不等式写法)。
+        assert c.get("/api/lookup/by-family").status_code == 403
+        assert c.get("/api/lookup/by-domain").status_code == 403
+        assert c.get("/api/lookup/by-family",
+                     headers=HEADER).status_code != 403
+        assert c.get("/api/lookup/by-domain",
+                     headers=HEADER).status_code != 403
 
 
 def test_demo_admin_credentials_bypass_guard():

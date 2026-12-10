@@ -112,6 +112,49 @@ class LookupKeyOut(_Out):
     resolver: ResolverOut
 
 
+# ── 反查(#1032 K2):GET /api/lookup/by-family、/api/lookup/by-domain ──
+# 「没有的键不出现」由路由上的 response_model_exclude_none 实现(先例
+# main.py ops/lark/callback),不在模型内另写包装序列化器。
+
+class ReverseGroupOut(_Out):
+    name: Optional[str] = None
+
+
+class ReverseItemOut(_Out):
+    key_type: str            # "domain" | "url" | "hash"
+    key: str                 # 规范键,原样放进 /api/lookup?q= 就能查
+    source: str
+    last_seen: str           # 证据行 last_seen 的原串;没有就是 ""
+
+
+class ReverseSourceOut(_Out):
+    source: str
+    indexed: bool
+    count: Optional[int] = None      # indexed 为真时才有
+    reason: Optional[str] = None     # indexed 为假时才有:"not_built"
+    psl_version: Optional[str] = None  # 主域名模式、已建且建时留了记录的源才有
+
+
+class PslVersionOut(_Out):
+    current: str                      # _psl.PSL_VERSION
+    index_matches_current: Optional[bool] = None  # 见 #1032 任务书 §4.4
+
+
+class ReverseLookupOut(_Out):
+    """反查响应。键序定死 = 字段声明顺序;dropped 只写日志不进回应;
+    status ∈ ok / partial / not_built / blocked / excluded / no_domain。"""
+    mode: str                 # "family" | "registrable_domain"
+    group: ReverseGroupOut
+    status: str
+    total: int
+    offset: int
+    limit: int
+    returned: int
+    items: list[ReverseItemOut]
+    sources: list[ReverseSourceOut]
+    psl_version: Optional[PslVersionOut] = None   # 只有主域名模式有
+
+
 class LookupResultOut(_Out):
     """GET /api/lookup/{ip} — 与 POST /api/query/stream 每行同构。"""
     ip: str
