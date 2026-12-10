@@ -4,8 +4,8 @@
 https://threatbook.cn/hubfs/Feeds/ARTEX.txt 与 .../CSAI.txt 快照逐字选出
 (快照全文与响应头在文档仓 docs/reports/2026-12-10-threatbook-aiagent/
 ARTEX.sample.txt / CSAI.sample.txt;首行 ``# Last updated: 2026-12-10
-10:00:02`` 为北京时间 UTC+8,抓取时刻 03:48 GMT —— 比抓取还晚,时区
-唯一解)。容错面用合成行并就地标注(合成)。
+10:00:02`` 的偏移至少 +6h12m(排除 UTC);取 +8 的依据是发布者在北京,
+结论按北京时间处理)。容错面用合成行并就地标注(合成)。
 
 行形状 = ``IP:端口``,一行一条;同一地址多端口 = 多行,harvest 聚合成
 一条证据(端口合并升序去重)。
@@ -17,6 +17,7 @@ from unittest.mock import patch
 
 import pytest
 
+from ipdb._sources._download import CancelToken, CancelledError
 from ipdb._sources.threatbook_aiagent import (
     ThreatbookAiAgentSource,
     _HEADER_RE,
@@ -131,12 +132,15 @@ def test_bad_rows_skipped(tmp_path: Path, caplog):
         "not-an-ip:80",          # 合成:主机段不是 IP
         "1.2.3.4:notaport",      # 合成:端口段不是数字
         "1.2.3.4",               # 合成:缺端口段
+        "2001:db8::1",           # 合成:裸 IPv6 无端口(rpartition 撕出尾冒号主机,评审 B-4)
+        "5.6.7.8:70000",         # 合成:端口 > 65535(评审 B-4)
     ])
     _write_feed(tmp_path, "CSAI.txt", CSAI_ROWS)
     s = ThreatbookAiAgentSource(data_dir=tmp_path)
     with caplog.at_level(logging.INFO, logger="ipdb._sources.threatbook_aiagent"):
         assert s.rebuild() == UNION_KEYS     # 坏行不进键,好行不受牵连
-    assert any("3 bad" in rec.message for rec in caplog.records)
+    assert not s.query("5.6.7.8")            # 越界端口行没当成数据
+    assert any("5 bad" in rec.message for rec in caplog.records)
 
 
 def test_no_native_type_anywhere(tmp_path: Path):
@@ -243,6 +247,63 @@ def test_download_all_failed_raises(tmp_path: Path):
         with pytest.raises(RuntimeError, match="both"):
             src.download()
     assert (d / "ARTEX.txt").read_bytes() == b"old-artex\n"
+
+
+def test_download_bad_date_header_is_failure(tmp_path: Path):
+    """表头形状对但日期不可解析(9999-99-99 99:99:99)→ 该份拒收
+    (评审 B-2:否则落地后 harvest strptime 抛错,源每轮重建失败)。"""
+    src = ThreatbookAiAgentSource(tmp_path)
+    d = tmp_path / "threatbook_aiagent"
+    d.mkdir(parents=True)
+    old = b"old-artex\n"
+    (d / "ARTEX.txt").write_bytes(old)
+    bad = b"# Last updated: 9999-99-99 99:99:99\n1.2.3.4:80\n"
+    good = ("".join(r + "\n" for r in CSAI_ROWS)).encode("utf-8")
+    with _patch_download({"ARTEX": bad, "CSAI": good}):
+        src.download()                       # 单份失败容忍,不 raise
+    assert src.last_partial_failure == ["ARTEX.txt"]
+    assert (d / "ARTEX.txt").read_bytes() == old
+    assert (d / "CSAI.txt").read_bytes() == good
+
+
+def test_stale_days_is_daily_slot():
+    """日更档钉:stale_days=1 走 _scheduler._period_of 的 12 小时槽位
+    (写 2 = 48h 才拉一次,评审后主会话裁 2→1;改回 2 此处红)。"""
+    assert ThreatbookAiAgentSource.stale_days == 1
+
+
+@pytest.mark.parametrize("victim", ["ARTEX", "CSAI"])
+def test_download_cancel_inside_fetch_propagates(tmp_path, victim):
+    """P2-1(评审,cloud_ranges #835 同款):取消落在任一份的取数内
+    抛 → CancelledError 原样上抛、不折进 failed、旧文件字节不动、
+    无 .dl 残留、last_partial_failure 哨兵不被重写。变异:去掉新增的
+    ``except CancelledError: raise``(CSAI 点的取消被折进 failed,
+    ARTEX 照常落地、download 正常返回)→ 对应参数红。桩走公开缝
+    download_file(check_patch_baseline 计数只能降不能升)。"""
+    d = tmp_path / "threatbook_aiagent"
+    d.mkdir(parents=True)
+    good = ("".join(r + "\n" for r in ARTEX_ROWS)).encode("utf-8")
+    (d / "ARTEX.txt").write_bytes(good)
+    (d / "CSAI.txt").write_bytes(b"old-csai\n")
+    token = CancelToken()
+
+    def fake(url, dest, token=None, **kw):
+        if victim in url:
+            token.cancel()
+            raise CancelledError("cancelled inside fetch")
+        dest.write_bytes(good)
+
+    s = ThreatbookAiAgentSource(tmp_path)
+    s.last_partial_failure = ["sentinel"]        # S-1:取消不清也不写
+    with _patch_download({}) as _:
+        pass
+    with patch("ipdb._sources.threatbook_aiagent.download_file", new=fake):
+        with pytest.raises(CancelledError):
+            s.download(token=token)
+    assert s.last_partial_failure == ["sentinel"]
+    assert (d / "ARTEX.txt").read_bytes() == good
+    assert (d / "CSAI.txt").read_bytes() == b"old-csai\n"
+    assert not list(d.glob("*.dl"))              # scratch 清干净
 
 
 def test_header_re_shape():

@@ -33,13 +33,15 @@ https://threatbook.cn/ArtexFAQ.txt 第 7 问,2026-12-10 实抓):
   abuseipdb/threatfox 同档;非传感网自采,权重降档已在 reliability 体现)。
 
 时间:文件首行 ``# Last updated: YYYY-MM-DD HH:MM:SS`` 是**北京时间
-UTC+8**(2026-12-10 03:48 GMT 抓到当天 10:00:02 —— 比抓取时刻还晚,时区
-唯一解),入库前转 UTC ISO 带 ``+00:00``;**不把原串直接写时间槽**
+UTC+8**(2026-12-10 03:48 GMT 抓到当天 10:00:02 —— 偏移至少 +6h12m,
+排除 UTC;取 +8 的依据是发布者在北京),入库前转 UTC ISO 带 ``+00:00``;**不把原串直接写时间槽**
 (``_logodds.parse_ts`` 把无时区串当 UTC,会漂 8 小时)。原串照实留
 ``extra.feed_updated``(证据不灭失)。单时间源只写 ``last_seen``
 (#523;``single_timestamp_means = "last_seen"`` 声明契约),不写
-``first_seen`` —— 缺 first_seen 不衰减,匹配「每日全量重摆、无逐行
-首见」的数据形状。
+``first_seen`` —— 缺 first_seen 只是衰减钟按最近见到走(= feed 首行的
+Last updated),衰减从那一刻起算,只是不按首见打折
+(``_logodds._age_days`` 单时间即用;blacklist 半衰期 60 天),匹配
+「每日全量重摆、无逐行首见」的数据形状。
 
 证据粒度:每个「地址 × 表」一条 —— 同地址多端口行在本表内聚合,
 ``extra.ports`` 升序去重整数列表(端口是这条观测的属性,不拆多条);两表
@@ -84,7 +86,8 @@ _FEEDS = (
 _HEADER_RE = re.compile(r"^# Last updated: (\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})$")
 
 # 首行时间戳的时区 = 北京时间 UTC+8(2026-12-10 03:48 GMT 抓到当天
-# 10:00:02,比抓取时刻晚 —— 唯一自洽解;见模块 docstring「时间」节)
+# 10:00:02,比抓取时刻晚 —— 偏移至少 +6h12m 排除 UTC,取 +8 依据是
+# 发布者在北京;见模块 docstring「时间」节)
 _TZ_BEIJING = timezone(timedelta(hours=8))
 
 
@@ -128,11 +131,18 @@ class ThreatbookAiAgentSource(Source):
         不过 = 该份下载失败(raise,旧文件不动)。"""
         if not data.strip():
             raise ValueError(f"{fname}: empty response")
-        lines = data.decode("utf-8-sig", errors="replace").splitlines()   # utf-8-sig 吃首行 BOM(守卫才不被编辑器 BOM 卡死)
+        lines = data.decode("utf-8-sig").splitlines()   # 严格解码:守卫与 harvest 同口径(#1020 评审 B-3,先例 maltrail_mass_scanner;utf-8-sig 吃首行 BOM)
         first = lines[0].strip()
-        if not _HEADER_RE.match(first):
+        m = _HEADER_RE.match(first)
+        if not m:
             raise ValueError(
                 f"{fname}: header line missing/garbled (got {first[:40]!r}) "
+                f"— refusing to overwrite existing data")
+        try:                                # 日期要真能解析(评审 B-2):9999-99-99 形表头落地后 harvest strptime 会每轮重建炸
+            _header_utc(m.group(1))
+        except ValueError:
+            raise ValueError(
+                f"{fname}: header timestamp unparseable (got {first[:40]!r}) "
                 f"— refusing to overwrite existing data")
         if not any(l.strip() and not l.strip().startswith("#")
                    for l in lines[1:]):
@@ -163,6 +173,9 @@ class ThreatbookAiAgentSource(Source):
                                   headers={"User-Agent": DEFAULT_USER_AGENT})
                     self._validate_body(fname, scratch.read_bytes())
                     landed.append((scratch, dest))
+                except CancelledError:      # 取消不折进 failed(#1020 评审 P2-1,#835 判例):原样上抛、清 scratch,旧文件不动
+                    scratch.unlink(missing_ok=True)
+                    raise
                 except Exception as e:      # noqa: BLE001 — 单份失败容忍
                     failed.append(fname)
                     errors[fname] = error_tail(e)
@@ -218,7 +231,9 @@ class ThreatbookAiAgentSource(Source):
                     if not line or line.startswith("#"):
                         continue
                     host, sep, port = line.rpartition(":")
-                    if not sep or not port.isdigit():
+                    if (not sep or not port.isdigit()
+                            or host.endswith(":")        # 裸 IPv6 无端口(2001:db8::1)≠ 另一个地址,计坏行(评审 B-4)
+                            or not 0 <= int(port) <= 65535):
                         bad += 1
                         continue
                     try:
