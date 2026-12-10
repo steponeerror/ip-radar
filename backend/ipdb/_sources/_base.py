@@ -314,6 +314,11 @@ class SourceBase:
         不抛;空列表返回 []。"""
         return []
 
+    def stix_objects(self, ids) -> dict[str, dict]:
+        """STIX 导出取发布者原始对象的钩子,缺省不给任何对象(声明
+        has_related_objects=True 的源覆写;#1017 终审 P2-4)。"""
+        return {}
+
     @property
     def keys_base(self) -> Path:
         """本源非 IP 键库 base(<数据文件名>.strkeys.lmdb)。"""

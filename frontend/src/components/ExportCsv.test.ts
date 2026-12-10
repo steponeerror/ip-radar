@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import type { LookupResult, ObservableResult } from "../api";
-import { buildCsvContent, CSV_HEADER, CSV_HEADER_WITH_TYPE } from "./csvExport";
+import { buildCsvContent, buildCsvRow, CSV_ATTRIBUTION, CSV_HEADER, CSV_HEADER_WITH_TYPE } from "./csvExport";
 
 const sampleResult: LookupResult = {
   ip: "1.2.3.4",
@@ -81,5 +81,76 @@ describe("buildCsvContent (#678 切法一 F1a)", () => {
     expect(obsFields[confIdx]).toBe("80");
     const tagsIdx = headerCols.indexOf("threat_tags");
     expect(obsFields[tagsIdx]).toContain("Blacklist");
+  });
+});
+
+// ── #1017 终审 P2-3:CSV 导出补源署名行(发布者条款要求,brief-design.md:28)──
+const rwClassification = {
+  type: "blacklist", verdict: "malicious", detected: true, confidence: 80,
+  algorithm: "logodds", corroborated: false, reporter_total: 1,
+  verdict_conflict: false, has_archive: false, malware_names: [],
+  details: [{ source: "ransomware_live", verdict: "malicious", reliability: 0.9 }],
+  sources: [{ source: "ransomware_live", value: "1.2.3.4", reliability: 0.9, authoritative: true }],
+};
+const BOM = String.fromCharCode(0xfeff);
+
+describe("buildCsvContent (#1017 P2-3 source attribution)", () => {
+  it("appends `Source: Ransomware.live,<url>` after the data rows when the export carries that source's evidence", () => {
+    const r: LookupResult = {
+      ...sampleResult,
+      classifications: { blacklist: rwClassification },
+    };
+    const lines = buildCsvContent([r]).slice(1).split("\n");
+    expect(lines[lines.length - 1]).toBe("Source: Ransomware.live,https://www.ransomware.live");
+    // 署名行前面那行仍是原来的最后一行数据(列对齐没被碰:纯 IP 行 29 列)
+    expect(lines[lines.length - 2].split(",").length).toBe(CSV_HEADER.trim().split(",").length);
+    expect(lines[lines.length - 2]).toBe(buildCsvRow(r));
+  });
+
+  it("no attribution-worthy source: output unchanged (no `Source:` line, byte-identical)", () => {
+    const r: LookupResult = {
+      ...sampleResult,
+      classifications: {
+        blacklist: {
+          ...rwClassification,
+          details: [{ source: "spamhaus_drop", verdict: "malicious", reliability: 0.9 }],
+        },
+      },
+    };
+    const content = buildCsvContent([r]);
+    expect(content).not.toContain("Source:");
+    expect(content).toBe(BOM + CSV_HEADER + buildCsvRow(r));
+  });
+
+  it("non-IP rows with the source's evidence get the attribution line too", () => {
+    const obs: ObservableResult = {
+      ...obsSample,
+      classifications: { blacklist: { ...rwClassification, details: [{ source: "ransomware_live", verdict: "malicious", reliability: 0.9 }] } },
+    };
+    const lines = buildCsvContent([obs]).slice(1).split("\n");
+    expect(lines[lines.length - 1]).toBe("Source: Ransomware.live,https://www.ransomware.live");
+  });
+
+  it("two attribution-worthy sources: two lines sorted by source name (table injectable — keeps the const table Readonly, no test-time mutation or casts, production call site unchanged)", () => {
+    const table = {
+      zeta_src: { name: "Zeta", url: "https://zeta.example" },
+      ransomware_live: { name: "Ransomware.live", url: "https://www.ransomware.live" },
+    };
+    const detail = (src: string) => ({ source: src, verdict: "malicious", reliability: 0.9 });
+    const r: LookupResult = {
+      ...sampleResult,
+      classifications: {
+        blacklist: { ...rwClassification, details: [detail("zeta_src"), detail("ransomware_live")] },
+      },
+    };
+    const lines = buildCsvContent([r], table).slice(1).split("\n");
+    expect(lines.slice(-2)).toEqual([
+      "Source: Ransomware.live,https://www.ransomware.live",   // ransomware_live < zeta_src
+      "Source: Zeta,https://zeta.example",
+    ]);
+  });
+
+  it("CSV_ATTRIBUTION ships with the ransomware_live entry (brief-design.md:28)", () => {
+    expect(CSV_ATTRIBUTION.ransomware_live).toEqual({ name: "Ransomware.live", url: "https://www.ransomware.live" });
   });
 });
