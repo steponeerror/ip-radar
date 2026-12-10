@@ -187,6 +187,16 @@ class SourceInfoOut(_Out):
     stale_days: Optional[int] = None
     health: SourceHealthOut
     eval: Optional[EvalBadgeOut] = None
+    reverse_index: Optional[str] = None   # #1032:仅带键源有("built"/"not_built")
+
+    @model_serializer(mode="wrap")
+    def _omit_null_reverse_index(self, handler):
+        # reverse_index 只在带键源出现;模型默认值不得给其余源补成 null
+        # (响应形状零变化红线,同 _omit_null_feeds 先例)。其余键照常。
+        out = handler(self)
+        if out.get("reverse_index") is None:
+            out.pop("reverse_index", None)
+        return out
 
 
 # ── 更新任务链 ──

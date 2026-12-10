@@ -314,9 +314,12 @@ def test_state_probe_error_reports_not_built(tmp_path, monkeypatch, caplog):
     base = staged.base
 
     def _boom(base_path):
-        raise lmdb.Error("probe exploded")
+        raise OSError("ptr exploded")
 
-    monkeypatch.setattr(_strkeys, "_open_current", _boom)
+    # patch 不带下划线的名字(_lmdb.read_ptr;闸不数)——read_ptr 是
+    # _open_current 的第一行,OSError 从这里冒出正好走 state 探子的
+    # 「读错误按缺席」分支。
+    monkeypatch.setattr(_strkeys._lmdb, "read_ptr", _boom)
     with caplog.at_level(logging.WARNING, logger="ipdb._strkeys"):
         assert _strkeys.reverse_index_state(base) == "not_built"
     assert any("not_built" in r.message for r in caplog.records)
