@@ -112,8 +112,8 @@ def test_g2_index_equals_independent_reference(tmp_path):
         for _db_key, item in walk_index(env):
             indexed.setdefault((item.kind, item.name), []).append(
                 (item.key_type, item.key, item.last_seen))
-        for v in indexed.values():
-            v.sort(key=lambda t: t[1])
+        # 不先排序再比(P2-3 修批):walk_index 按键序读,字典相等自带
+        # 入口内顺序(任务书 8.3 G2 第 2 步)。
         # 作为字典相等(每个入口的清单顺序也要相同)
         assert indexed == reference_index(ROWS_G2)
         keys_in_index = {item.key for _k, item in walk_index(env)}
@@ -254,6 +254,9 @@ def test_g5_drop_failure_fails_whole_rebuild(tmp_path, monkeypatch, caplog):
 def test_g5_failure_midwrite_removes_subdb(tmp_path, monkeypatch, caplog):
     rows = [(f"k{i}.example", _Ev({"i": i})) for i in range(60)]
     src = _RebuildingSrc(tmp_path, rows)
+    # P2-5 修批:事务缩小到 20 行,让失败发生时前两个事务的 40 条已经
+    # 落盘——“半截”不再是空子库(BATCH_ROWS 大写名字,补丁闸不数)。
+    monkeypatch.setattr(_strkeys, "BATCH_ROWS", 20)
     calls = {"n": 0}
     real_encode = _revindex.encode_value
 
@@ -264,9 +267,22 @@ def test_g5_failure_midwrite_removes_subdb(tmp_path, monkeypatch, caplog):
         return real_encode(item)
 
     monkeypatch.setattr(_revindex, "encode_value", _encode_at_50)
+    # 数一下删的那一刻子库里已提交多少条(drop_reverse_index 收到写环境,
+    # 同一进程不能再开同一路径,只能从它的参数上看)
+    seen = {}
+    real_drop = _strkeys.drop_reverse_index
+
+    def _drop_counting(env):
+        db = env.open_db(_revindex.REVINDEX_DB_NAME, create=False)
+        with env.begin(db=db) as txn:
+            seen["items_in_subdb_at_drop"] = txn.stat(db=db)["entries"]
+        return real_drop(env)
+
+    monkeypatch.setattr(_strkeys, "drop_reverse_index", _drop_counting)
     with caplog.at_level("WARNING"):
         n = _strkeys.rebuild_with_keys(src)
     assert n == 1
+    assert seen["items_in_subdb_at_drop"] == 40
     base = _strkeys.keys_base(src)
     assert _db.read_ptr(base) is not None
     assert int(_db.count_path(base).read_text().strip()) == len(rows)
@@ -279,7 +295,10 @@ def test_g5_failure_midwrite_removes_subdb(tmp_path, monkeypatch, caplog):
 
 
 def test_g5_map_full_during_index_grows_and_retries(tmp_path, monkeypatch):
-    monkeypatch.setattr(_strkeys, "MAP_SIZE_START", 16 * 1024)
+    # P2-4 修批:起点 96 KiB(90112)时扩容两次——第一次在 _write_batches
+    # (90112 → 180224),第二次在 _write_index(→ 360448),把「索引写入
+    # 这一步真的扩过容」钉住(起点 16 KiB 时四次扩容全部来自写行)。
+    monkeypatch.setattr(_strkeys, "MAP_SIZE_START", 90112)
     grown: list[int] = []
     real_open = lmdb.open
 
@@ -303,7 +322,7 @@ def test_g5_map_full_during_index_grows_and_retries(tmp_path, monkeypatch):
     monkeypatch.setattr(lmdb, "open", _spy_open)
     src = _FakeSrc(tmp_path, ROWS_G2)
     staged = _build(src)
-    assert grown, "扩容从未发生(16 KiB 起始装不下 600 行 + 索引?)"
+    assert grown == [180224, 360448], grown
     base = _strkeys.keys_base(src)
     assert int(_db.count_path(base).read_text().strip()) == 600
     assert staged.reverse_index is not None
@@ -313,6 +332,55 @@ def test_g5_map_full_during_index_grows_and_retries(tmp_path, monkeypatch):
     finally:
         env.close()
     assert n_items == staged.reverse_index.items
+
+
+def test_g5_map_full_at_open_db_grows_and_retries(tmp_path, monkeypatch):
+    """P2-1 修批:开子库那一步也在「写满 → 翻倍 → 重试」里。评审复现:
+    MAP_SIZE_START=81920、600 行时证据行写完后 map 只剩几页,open_db
+    (create=True) 自己开写事务提交时写满,旧代码把这一步当建索引失败,
+    索引静默不建(reverse_index 是 None)。"""
+    monkeypatch.setattr(_strkeys, "MAP_SIZE_START", 81920)
+    src = _FakeSrc(tmp_path, ROWS_G2)
+    staged = _build(src)
+    assert staged.reverse_index is not None
+    base = _strkeys.keys_base(src)
+    assert int(_db.count_path(base).read_text().strip()) == 600
+    env = open_readonly(_active_env_dir(base))
+    try:
+        assert has_index(env)
+        n_items = sum(1 for _k, _item in walk_index(env))
+    finally:
+        env.close()
+    assert n_items == staged.reverse_index.items
+
+
+def test_write_index_rejects_non_increasing_keys(tmp_path, monkeypatch,
+                                                 caplog):
+    """P1-2 修批:_write_index 写入时自检库键严格递增。把 build_entries
+    换成返回倒序条目(名字不带下划线,补丁闸不数):异常走现有的
+    「建索引失败」路——行照常提交、现役纪元没有子库、一行警告。"""
+    rows = [(f"k{i}.example", _Ev({"i": i})) for i in range(5)]
+    src = _RebuildingSrc(tmp_path, rows)
+    real_build = _revindex.build_entries
+
+    def _reversed_entries(classified):
+        entries, stats = real_build(classified)
+        return list(reversed(entries)), stats
+
+    monkeypatch.setattr(_revindex, "build_entries", _reversed_entries)
+    with caplog.at_level("WARNING"):
+        n = _strkeys.rebuild_with_keys(src)
+    assert n == 1 and src.rebuild_calls == 1       # IP 库照常建
+    base = _strkeys.keys_base(src)
+    assert _db.read_ptr(base) is not None
+    assert int(_db.count_path(base).read_text().strip()) == len(rows)
+    _assert_no_index_record(base)
+    for i in range(5):
+        assert _strkeys.read_rows(base, f"k{i}.example") == [{"i": i}]
+    assert any(r.levelname == "WARNING"
+               and "reverse index build failed" in r.message
+               and "strictly increasing" in r.message
+               for r in caplog.records)
 
 
 # ── G9:两条硬要求 ────────────────────────────────────────
@@ -374,14 +442,14 @@ def test_g10_separator_in_name_not_indexed_counted_logged(tmp_path,
 
 
 def test_g10_every_value_carries_its_entry_name(tmp_path):
+    """G10(P1-1 修批收紧):值里的类别 + 入口名与所在库键互相核对——
+    entry_digest(条目的类别, 条目的入口名) == 库键前 32 字节。"""
     src, _staged = _g2_library(tmp_path)
     env = open_readonly(_active_env_dir(_strkeys.keys_base(src)))
     try:
-        ref = reference_index(ROWS_G2)
-        digest_to_name = {_revindex.entry_digest(kind, name): name
-                          for kind, name in ref}
         for db_key, item in walk_index(env):
-            assert digest_to_name[db_key[:32]] == item.name
+            assert (_revindex.entry_digest(item.kind, item.name)
+                    == db_key[:32]), (db_key[:32], item)
     finally:
         env.close()
 
@@ -409,12 +477,27 @@ def test_switch_off_skips_classification(tmp_path, monkeypatch):
 
 # ── 备份演练守卫(任务书 7.3)──────────────────────────
 
-def test_backup_rehearsal_skips_the_index_subdb_name():
-    """scripts/backup_rehearsal.py 的 check_envs 必须按字面量跳过
-    b"revindex" 登记记录(该函数不许 import ipdb,注释载);子库名
-    改了这条会红,提醒两处一起改。照 test_manual_contract.py 读源码
-    做检查的写法。"""
-    script = Path(_strkeys.__file__).resolve().parents[2] / "scripts" / \
-        "backup_rehearsal.py"
-    text = script.read_text(encoding="utf-8")
-    assert "b'revindex'" in text or 'b"revindex"' in text
+def test_backup_rehearsal_check_envs_passes_on_real_indexed_keystore(
+        tmp_path):
+    """备份演练守卫(P2-6 修批,改行为测试):用 stage_keys 真建一个带
+    反查索引的键库族(放进临时数据目录,形状照
+    scripts/test_backup_rehearsal.py 的造族),跑
+    scripts/backup_rehearsal.py 的 check_envs,断言零失败。子库常量一改
+    (登记记录变成别的名字、逐键数不再跳过)、跳过条件一改,这条都红;
+    旧守卫只查源码里有 b"revindex" 字面量,注释一行就让它空转。"""
+    rows = [(f"k{i}.example.com", _Ev({"malware_name": "mozi"}))
+            for i in range(5)]
+    src = _FakeSrc(tmp_path, rows)
+    staged = _build(src)
+    assert staged.reverse_index is not None
+    script_dir = Path(_strkeys.__file__).resolve().parents[2] / "scripts"
+    sys_path = list(sys.path)
+    sys.path.insert(0, str(script_dir))
+    try:
+        import backup_rehearsal as br
+    finally:
+        sys.path[:] = sys_path
+    opened, fails = br.check_envs(tmp_path)
+    assert fails == []
+    assert {f["base"].name: f["entries"] for f in opened} == {
+        "fake.csv.strkeys.lmdb": 5}

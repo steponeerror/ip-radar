@@ -182,28 +182,41 @@ def _write_index(env, entries) -> int:
     """把 build_entries 给的条目按顺序写进 revindex 子库,返回条数。
 
     传入顺序就是库键的字节序(入口摘要升序、入口内规范键升序),不在
-    事务里跳着写。每事务最多 BATCH_ROWS 条;一个入口可以跨两个事务
-    (序号是「这个入口内的下标」,和事务无关)。值在写的那一刻才编码
-    (不把全部值先编好存在列表里,内存预算见设计稿 §2.8)。
-    MapFullError → _grow_map 后重试同一批(事务已整体回滚);其余异常
-    原样向外抛,交给 _build_reverse_index。"""
-    db = env.open_db(_revindex.REVINDEX_DB_NAME, create=True)   # 主库多一条键 = 子库名的登记记录
+    事务里跳着写;写入时自检库键严格递增(P1-2 修批:乱序是编程错误,
+    盘上体积会膨胀 3 倍,设计稿 §2.3)——上一条库键跨事务保留,重试
+    同一批时从事务外的 prev_committed 重起,不污染。每事务最多
+    BATCH_ROWS 条;一个入口可以跨两个事务(序号是「这个入口内的
+    下标」,和事务无关)。值在写的那一刻才编码(不把全部值先编好存在
+    列表里,内存预算见设计稿 §2.8)。
+    开子库和写入同在「写满 → _grow_map → 重试同一批」里(P2-1 修批:
+    open_db(create=True) 自己开写事务并提交,证据行离 map 上限只剩几
+    页时这一步自己会写满,评审有复现);其余异常原样向外抛,交给
+    _build_reverse_index。"""
     flat = ((_revindex.encode_db_key(digest, seq), item)
             for digest, items in entries
             for seq, item in enumerate(items))
     written = 0
+    prev_committed: bytes | None = None
     while True:
         chunk = list(itertools.islice(flat, BATCH_ROWS))
         if not chunk:
             break
         while True:
             try:
+                db = env.open_db(_revindex.REVINDEX_DB_NAME, create=True)
                 with env.begin(write=True, db=db) as txn:
+                    prev = prev_committed
                     for db_key, item in chunk:
+                        if prev is not None and db_key <= prev:
+                            raise RuntimeError(
+                                "reverse index writes must be strictly "
+                                f"increasing: {prev.hex()} -> {db_key.hex()}")
+                        prev = db_key
                         txn.put(db_key, _revindex.encode_value(item), db=db)
             except lmdb.MapFullError:
                 _grow_map(env)
                 continue
+            prev_committed = prev
             written += len(chunk)
             break
     return written

@@ -88,18 +88,13 @@ def count_via_tail(env, digest: bytes) -> int:
 
 
 def walk_index(env) -> list[tuple[bytes, object]]:
-    """子库全量按键序顺读,返回 (库键, IndexItem)。IndexItem.kind 按
-    库键摘要重填(decode_value 恒填 family,值里没有 kind 字段)。"""
-    from dataclasses import replace
+    """子库全量按键序顺读,返回 (库键, IndexItem)。类别在值里
+    (P1-1 修批),decode_value 直接还原。"""
     db = _subdb(env)
     out = []
     with env.begin(db=db) as txn:
         for k, v in txn.cursor():
-            item = decode_value(v)
-            digest = k[:32]
-            if entry_digest("domain", item.name) == digest:
-                item = replace(item, kind="domain")
-            out.append((k, item))
+            out.append((k, decode_value(v)))
     return out
 
 
