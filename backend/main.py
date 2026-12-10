@@ -43,6 +43,7 @@ from ipdb._cidr import expand_inputs
 from ipdb import _registry as _ipdb_registry
 from ipdb import _keys as _ipdb_keys   # #678 B3:单键识别
 from ipdb import _psl as _ipdb_psl     # #678 B3:公共后缀表预热(B1 评审 E)
+from ipdb import _revindex as _ipdb_revindex   # #1032:反查读侧入口名归类判定
 from ipdb._sources import _lmdb as _ipdb_src_lmdb   # #909 读者句柄关闭口(lifespan shutdown 调)
 from ipdb import _auth as _ipdb_auth
 from ipdb import _apikeys as _ipdb_apikeys  # noqa: F401  (ApiKeyMeta 注册进 Base.metadata,lifespan init_auth_db 建表)
@@ -78,6 +79,7 @@ from ipdb._api_models import (
     OpsItemOut, OpsItemsOut,
     SourceInfoOut,
     KeyRefOut, LookupKeyOut, RelationRefOut, ResolverOut,
+    PslVersionOut, ReverseGroupOut, ReverseLookupOut,
     TaskAcceptedOut,
     TasksSnapshotOut, TokenSetIn, TokenStatusOut,
     UpdateAcceptedOut, UpdateDbOut, UpdateStateOut, VersionOut,
@@ -1251,6 +1253,143 @@ async def update_db_pause():
 async def update_db_resume():
     manager.resume()
     return {"ok": True}
+
+
+# ── 反查(#1032 K2)─────────────────────────────────────────────
+# 两个路由必须写在 /api/lookup/{ip} 之前:Starlette 按声明顺序匹配,
+# 写在后面会被动态段吃掉(by-family 被当 IP,回 400 invalid_ip)。
+
+def _reverse_paging(request: Request) -> tuple[int, int, str | None]:
+    """反查两个路由共用的 offset / limit / exclude 解析(#1032 §6.5)。
+    每页上限按「这次请求带没带 key」在路由层夹:匿名 50、带 key 200
+    (2026-12-10 裁决第四轮第 7 条);Registry.reverse_lookup 只守硬上
+    限 200。limit 超上限夹到上限不报错;回应里的 limit 恒为夹后的值。
+    exclude 必须是规范键(recognize 后 value 原样回来)。"""
+    cap = 50 if getattr(request.state, "api_key_sub", None) is None else 200
+    raw = request.query_params.get("limit")
+    if raw is None:
+        limit = cap
+    else:
+        try:
+            limit = int(raw, 10)
+        except ValueError:
+            raise ApiError(ErrorCode.invalid_key,
+                           f"invalid limit: {raw}") from None
+        if limit < 1:
+            raise ApiError(ErrorCode.invalid_key,
+                           f"invalid limit: {raw}")
+        limit = min(limit, cap)
+    raw = request.query_params.get("offset")
+    if raw is None:
+        offset = 0
+    else:
+        try:
+            offset = int(raw, 10)
+        except ValueError:
+            raise ApiError(ErrorCode.invalid_key,
+                           f"invalid offset: {raw}") from None
+        if offset < 0:
+            raise ApiError(ErrorCode.invalid_key,
+                           f"invalid offset: {raw}")
+    raw = request.query_params.get("exclude")
+    if raw is None:
+        return offset, limit, None
+    k = _ipdb_keys.recognize(raw)
+    if k is None or k.value != raw:
+        raise ApiError(ErrorCode.invalid_key,
+                       f"exclude must be a canonical key: {raw}")
+    return offset, limit, k.value
+
+
+@app.get("/api/lookup/by-family", response_model=ReverseLookupOut,
+          response_model_exclude_none=True,
+          dependencies=[*_QUERY_AUTH_DEPS],
+          responses={"400": {"model": ErrorEnvelope,
+                             "description": "missing or invalid name / "
+                                            "offset / limit / exclude"},
+                     "429": {"model": ErrorEnvelope,
+                             "description": "rate limit exceeded"},
+                     **_ERRS_READY})
+@_ipdb_ratelimit.keyed_query_limit()
+@_ipdb_ratelimit.anon_reverse_limit()
+async def lookup_by_family(request: Request):
+    """按家族名反查(#1032):列出带这个恶意软件家族名的键。入口名 =
+    请求原串一字不差(不去空白、不改大小写,规则一);只回键、键型、
+    来源、末见,不带判定。数据来自各带键源的反查索引(K1,#1031)。"""
+    name = request.query_params.get("name")
+    if not name:
+        raise ApiError(ErrorCode.invalid_key,
+                       "missing or empty name parameter")
+    # 这两种名字建索引时就没收(规则十措施一),提前 400,不碰库。
+    if "\x00" in name or len(name.encode("utf-8")) > \
+            _ipdb_revindex._MAX_NAME_BYTES:
+        raise ApiError(ErrorCode.invalid_key,
+                       "name contains NUL or exceeds 65535 bytes")
+    offset, limit, exclude = _reverse_paging(request)
+    # 键库读走线程(与 lookup_by_key 同款,不堵事件循环)
+    result = await asyncio.to_thread(
+        _ipdb_registry.reverse_lookup, "family", name,
+        offset=offset, limit=limit,
+        allowed_sources=_scope_fset(request), exclude=exclude)
+    result.pop("dropped", None)     # 只写日志,不进回应(#1032 §4.1)
+    result["mode"] = "family"
+    result["group"] = {"name": name}
+    return result
+
+
+@app.get("/api/lookup/by-domain", response_model=ReverseLookupOut,
+          response_model_exclude_none=True,
+          dependencies=[*_QUERY_AUTH_DEPS],
+          responses={"400": {"model": ErrorEnvelope,
+                             "description": "q is not a domain or URL, or "
+                                            "invalid offset / limit / exclude"},
+                     "429": {"model": ErrorEnvelope,
+                             "description": "rate limit exceeded"},
+                     **_ERRS_READY})
+@_ipdb_ratelimit.keyed_query_limit()
+@_ipdb_ratelimit.anon_reverse_limit()
+async def lookup_by_domain(request: Request):
+    """按主域名反查(#1032):列出 q 的主域名名下被检举过的全部键。
+    两个端点都不接受 IP 地址(设计稿 §3.1);q 算不出主域名回 200
+    no_domain(不碰库)。算主域名只此一处调 host_registrable(规则四:
+    算主域名的函数只此一份),结果原样传给 Registry。"""
+    q = (request.query_params.get("q") or "").strip()
+    if not q:
+        raise ApiError(ErrorCode.invalid_key,
+                       "missing or empty q parameter")
+    try:
+        ipaddress.ip_address(q)
+    except ValueError:
+        pass
+    else:
+        raise ApiError(ErrorCode.invalid_key,
+                       "IP addresses are not accepted for reverse lookup")
+    key = _ipdb_keys.recognize(q)
+    if key is None:
+        raise ApiError(ErrorCode.invalid_key, f"unrecognized key: {q}")
+    if key.type == "hash":
+        raise ApiError(ErrorCode.invalid_key,
+                       "hash keys have no hostname")
+    offset, limit, exclude = _reverse_paging(request)
+    domain, why = _ipdb_revindex.host_registrable(key.type, key.value)
+    if why != "ok" or domain is None:
+        # 入口名算不出来:告诉调用方「查的是这个键」(q 的规范形),
+        # 不碰任何库(#1032 §6.2 第 4 步)。
+        return ReverseLookupOut(
+            mode="registrable_domain",
+            group=ReverseGroupOut(name=key.value),
+            status="no_domain",
+            total=0, offset=offset, limit=limit, returned=0,
+            items=[], sources=[],
+            psl_version=PslVersionOut(current=_ipdb_psl.PSL_VERSION))
+    result = await asyncio.to_thread(
+        _ipdb_registry.reverse_lookup, "domain", domain,
+        offset=offset, limit=limit,
+        allowed_sources=_scope_fset(request), exclude=exclude)
+    result.pop("dropped", None)
+    result["mode"] = "registrable_domain"
+    result["group"] = {"name": domain}
+    return result
 
 
 @app.get("/api/lookup/{ip}", response_model=LookupResultOut,

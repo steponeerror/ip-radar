@@ -1,13 +1,16 @@
 """slowapi 限流(spec 2026-09-21 §8;Task 7,Q1-B 修正案口径)。
 
-四个桶:
+五个桶:
 - ANON_BATCH 12/min —— 按远程地址,批量端点(query/upload stream),持合法
   key 时豁免。(#933:原 6/min 演示者连查即挡,2026-12-06 所有者裁松到
   12/min;每 3 秒查一次连查 12 次落在同一固定窗内全放行,第 13 次起 429。)
 - LOOKUP_GET 30/min —— 按远程地址,单查(lookup + stix 共一个预算),持
   key 时豁免。
-- KEYED_BATCH 60/min —— 按 api_key_sub,**一个统一桶**横跨全部四个查询
-  端点(spec §8 修正案);无 key 时豁免。
+- REVERSE_ANON 6/min —— 按远程地址,反查(by-family / by-domain)单独
+  的桶(#1032,2026-12-10 裁决第四轮第 7 条:匿名每分钟 6 次、每页最
+  多 50 条;与单查桶互不计入),持 key 时豁免(带 key 走 keyed 统一桶)。
+- KEYED_BATCH 60/min —— 按 api_key_sub,**一个统一桶**横跨全部查询
+  端点(spec §8 修正案;#1032 起含反查两端点);无 key 时豁免。
 - LOGIN 5/min —— 按远程地址。计**所有**尝试而非只计失败:对暴力破解的
   阻尼,计尝试严格优于计失败(失败计数可被"探测性成功登录"绕过),而
   单管理员的交互式登录节奏远碰不到 5/min,语义上无副作用。
@@ -32,8 +35,9 @@ from slowapi.util import get_remote_address
 # 12/min = #933(2026-12-06 所有者裁「约 10 次/分钟」的可实现档:每 3 秒
 # 一次连查 12 次 0 个 429,10 秒内打 30 次仍拦;防爬面保留)。
 ANON_BATCH = "12/minute"   # 匿名批量查询:按 IP
-KEYED_BATCH = "60/minute"  # keyed 统一桶:批量 + 单查 + stix
+KEYED_BATCH = "60/minute"  # keyed 统一桶:批量 + 单查 + stix + 反查
 LOOKUP_GET = "30/minute"   # 匿名单查(lookup + stix):按 IP
+REVERSE_ANON = "6/minute"  # 匿名反查(by-family / by-domain):按 IP,单独的桶(2026-12-10 裁决第四轮第 7 条)
 LOGIN = "5/minute"         # 登录爆破:按 IP,计所有尝试
 
 limiter = Limiter(
@@ -69,6 +73,15 @@ def anon_batch_limit():
 def anon_lookup_limit():
     """匿名单查桶:30/min 按 IP(lookup 与 stix 同一预算);持 key 豁免。"""
     return limiter.shared_limit(LOOKUP_GET, scope="anon_lookup",
+                                key_func=get_remote_address,
+                                exempt_when=_has_sub)
+
+
+def anon_reverse_limit():
+    """匿名反查桶(#1032,裁决第四轮第 7 条):6/min 按 IP,和单查桶
+    分开(调反查不占单查的 30 次,调单查也不占反查的 6 次);持合法
+    key 豁免(带 key 走 keyed 统一桶)。"""
+    return limiter.shared_limit(REVERSE_ANON, scope="anon_reverse",
                                 key_func=get_remote_address,
                                 exempt_when=_has_sub)
 
