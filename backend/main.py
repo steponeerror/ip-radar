@@ -1430,30 +1430,21 @@ async def lookup_single(request: Request, ip: str):
 
 def _key_related(key) -> list[dict]:
     """related 列表(#678 契约 §3,切法一只有 0 或 1 条):键是域名
-    → 取键本身当主机名;键是 URL → 取 URL 的主机名(urlsplit)。主机名
-    能被 ipaddress 解析的(IP 字面量主机)或归一化失败 → [];注册域为
-    None 或等于主机名本身(已是注册域)→ [];哈希键恒 []。"""
-    if key.type == "domain":
-        host = key.value
-    elif key.type == "url":
-        host = urlsplit(key.value).hostname
-    else:  # hash 恒无关系;IP 键不走这里(端点里直接 [])
+    → 取键本身当主机名;键是 URL → 取 URL 的主机名。哈希键恒 []。
+    主机名 / IP / 各段全数字的排除与主域名计算在 _revindex.host_of +
+    registrable_of(#1032 K2 收重:规则四「算主域名的函数只此一份」;
+    K1 的 test_parity_with_key_related 照旧钉着两处一致);这里只多
+    「注册域等于主机名本身就是没有关系」这一条。"""
+    host, _why = _ipdb_revindex.host_of(key.type, key.value)
+    if host is None:                      # 哈希、取不到主机、主机是 IP、各段全数字
         return []
-    if host is None:
-        return []
-    try:
-        ipaddress.ip_address(host)
-        return []  # IP 字面量主机:不是域名,无注册域关系
-    except ValueError:
-        pass
+    registrable, why = _ipdb_revindex.registrable_of(host)
     canon = _ipdb_keys.normalize_domain(host)
-    if canon is None:
-        return []
-    registrable = _ipdb_psl.registrable_domain(canon)
-    if registrable is None or registrable.domain == canon:
-        return []
+    if (why != "ok" or registrable is None or canon is None
+            or registrable == canon):
+        return []   # IP 字面量主机 / 归一化失败 / 已是注册域:无关系
     # 时间/观察数/触发器切法一恒 null(关系层存储是切法二)
-    return [{"type": "domain", "value": registrable.domain,
+    return [{"type": "domain", "value": registrable,
              "relation": "subdomain-of", "first_seen": None,
              "last_seen": None, "observations": None, "trigger": None}]
 
