@@ -1014,6 +1014,8 @@ const routeFetch = (
   related: LookupKeyResponse["related"],
   lookupOk = true,
   relatedObjects?: LookupKeyResponse["related_objects"],
+  // 修批 P2-6 守卫(#1019):老后端可能整键不给 resolver——桩出这个形状
+  omitResolver = false,
 ) => {
   const fetchMock = vi.fn((input: RequestInfo | URL) => {
     const url = String(input);
@@ -1034,6 +1036,7 @@ const routeFetch = (
         resolver: { configured: false, reachable: null },
       };
       if (relatedObjects !== undefined) body.related_objects = relatedObjects;
+      if (omitResolver) delete body.resolver;
       return Promise.resolve({ ok: true, json: async () => body });
     }
     return Promise.resolve({ ok: true, blob: async () => new Blob(["{}"], { type: "application/json" }) });
@@ -1063,8 +1066,9 @@ describe("ResultTable mixed batch (#678 切法一 F1a)", () => {
     // F1b:首列单元格不换行(评审 F1a 目视项的 DOM 断言)
     expect(within(row).getByText("evil.com")).toHaveClass("whitespace-nowrap");
     expect(within(row).getByText("Domain")).toBeInTheDocument();       // 行首类型
-    // 域名行的 主机/路径/查询串 + 首见/末见 都写 -
-    expect(within(row).getAllByText("-").length).toBeGreaterThanOrEqual(5);
+    // 域名行的 主机/路径/查询串 + 判定 + 标签 + 首见/末见 = 恰好 7 个 -(修批 P2-4:
+    // 旧 ≥5 钉不住——坏两格仍绿)
+    expect(within(row).getAllByText("-").length).toBe(7);
     expect(screen.getByText("http://cdn.example.net/a.js")).toBeInTheDocument();
     // 哈希行只属文件哈希视图
     fireEvent.click(screen.getByRole("tab", { name: "File hash 1" }));
@@ -1222,10 +1226,18 @@ describe("ResultTable mixed batch (#678 切法一 F1a)", () => {
 
   it("关联对象段:团伙 / 技术与工具 / 承继与署名依次渲染(#1017)", async () => {
     vi.stubGlobal("fetch", routeFetch([], true, [rwGroup, rwTechnique, rwTool, rwLineage]));
-    renderWithI18n(<ResultTable results={[obsDomain]} />);
+    const { container } = renderWithI18n(<ResultTable results={[obsDomain]} />);
     fireEvent.click(screen.getByText("evil.com"));
     expect(await screen.findByText("Related objects")).toBeInTheDocument();
     expect(screen.getByText("Group")).toBeInTheDocument();   // 团伙小标题
+    // #1018 评审修批 P2-2:非 IP 面板里「关联对象」段与面板其余段同色——
+    // 不再是写死的 IP 绿条(删除本断言即红:变异锚点)
+    expect(container.querySelector('[class*="from-(--kind-ip)"]')).toBeNull();
+    expect(container.querySelector('[class*="from-(--kind-domain)"]')).not.toBeNull();
+    // 修批追加:面板顶部类型徽章同用该种类强调色(不再是灰底)
+    expect(within(screen.getByText("Related objects").closest("tr")!).getByText("Domain")).toHaveClass(
+      "bg-(--kind-domain-soft)", "text-(--kind-domain)",
+    );
     const groupLink = screen.getByRole("link", { name: "akira" }) as HTMLAnchorElement;
     expect(groupLink.href).toBe("https://www.ransomware.live/group/akira");
     expect(document.body.textContent ?? "").toContain("Aliases: Pandora");
@@ -1570,8 +1582,8 @@ describe("ResultTable three views (#1018)", () => {
     const urlRow = screen.getByText("http://cdn.example.net/a.js").closest("tr")!;
     expect(within(urlRow).getByText("cdn.example.net")).toBeInTheDocument();
     expect(within(urlRow).getByText("/a.js")).toBeInTheDocument();
-    // 查询串为空 → -
-    expect(within(urlRow).getAllByText("-").length).toBeGreaterThanOrEqual(1);
+    // 查询串为空 → -(修批 P2-4:URL 行恰好 5 个 —— 查询串 / 判定 / 标签 / 首见 / 末见)
+    expect(within(urlRow).getAllByText("-").length).toBe(5);
   });
 
   it("只有域名没有 URL(或反之):没有组标题;单种类无标签", () => {
@@ -1587,7 +1599,9 @@ describe("ResultTable three views (#1018)", () => {
     expect(screen.getByRole("columnheader", { name: "Algorithm" })).toBeInTheDocument();
     expect(screen.getByText("SHA256")).toBeInTheDocument();
     const row = screen.getByText("d41d8cd98f00b204e9800998ecf8427e").closest("tr")!;
-    expect(within(row).getAllByText("-").length).toBeGreaterThanOrEqual(1);
+    // 修批 P2-4:恰好 5 个 -(算法 / 判定 / 标签 / 首见 / 末见);旧 ≥1 在算法格
+    // 渲染成空白时照绿,钉不住「对不上前缀写 -」
+    expect(within(row).getAllByText("-").length).toBe(5);
     expect(screen.queryByRole("columnheader", { name: "Type" })).not.toBeInTheDocument();
   });
 
@@ -1602,8 +1616,104 @@ describe("ResultTable three views (#1018)", () => {
     expect(container.querySelector('[class*="from-(--kind-domain)"]')).not.toBeNull();
     fireEvent.click(screen.getByRole("tab", { name: "File hash 1" }));
     expect(screen.getByRole("tab", { name: "File hash 1" }).className).toContain("bg-(--kind-hash)");
-    fireEvent.click(screen.getByTitle("(sha256)"));
+    fireEvent.click(screen.getByTitle(shaHash.key));   // 修批:哈希首列 title = 完整规范键(原是原串)
     expect(container.querySelector('[class*="from-(--kind-hash)"]')).not.toBeNull();
+    vi.unstubAllGlobals();
+  });
+
+  // ── #1018 评审修批(B1)──
+
+  it("换批回退(修批 P2-3):渲染期派生——没点过标签时始终用「第一个有行种类」(旧实现停在自动落的视图,本条先红)", () => {
+    const { rerender } = renderWithI18n(<ResultTable results={[obsDomain]} />);
+    // 单种类:自动落域名 · URL,无标签
+    expect(screen.getByText("evil.com")).toBeInTheDocument();
+    expect(screen.queryByRole("tablist")).not.toBeInTheDocument();
+    // IP 行回来(用户从未点过标签)→ 回到 IP 视图(顺序 IP → 域名 · URL → 文件哈希)
+    rerender(<ResultTable results={[ipA, obsDomain]} />);
+    expect(screen.getByText("8.8.8.8")).toBeInTheDocument();
+    expect(screen.queryByText("evil.com")).not.toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "IP 1" })).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("换批回退(修批 P2-3):从 [ipA, obsDomain] 换成 [obsDomain, shaHash] 落到域名 · URL 且 IP 标签消失", () => {
+    const { rerender } = renderWithI18n(<ResultTable results={[ipA, obsDomain]} />);
+    rerender(<ResultTable results={[obsDomain, shaHash]} />);
+    expect(screen.getByRole("tab", { name: "Domain · URL 1" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.queryByRole("tab", { name: "IP 1" })).not.toBeInTheDocument();
+    expect(screen.getByText("evil.com")).toBeInTheDocument();
+    expect(screen.queryByText(shaHash.key)).not.toBeInTheDocument();
+  });
+
+  it("哈希视图首列:预算 72 字、xl 起放宽到 34rem、title 给完整规范键(修批主会话看图项)", () => {
+    renderWithI18n(<ResultTable results={[shaHash]} />);
+    const span = screen.getByText(shaHash.key);
+    expect(span).toHaveClass("xl:max-w-[34rem]");
+    // title = 完整规范键(旧实现给原串;窄断点仍截断,宽断点 71 字全显)
+    expect(span).toHaveAttribute("title", shaHash.key);
+  });
+
+  it("域名 · URL 视图主机/路径/查询串三列不折行、7rem 上限截断、title 给完整值(修批主会话看图项)", () => {
+    renderWithI18n(<ResultTable results={[obsUrl]} />);
+    const host = screen.getByText("cdn.example.net");
+    expect(host).toHaveClass("whitespace-nowrap", "truncate", "max-w-[7rem]");
+    expect(host).toHaveAttribute("title", "cdn.example.net");
+    expect(screen.getByText("/a.js")).toHaveClass("whitespace-nowrap", "truncate");
+    expect(screen.getByText("/a.js")).toHaveAttribute("title", "/a.js");
+  });
+
+  it("分页按数据行算,组标题不占页容量、不计进 total(修批 P2-5)", () => {
+    const domains = Array.from({ length: 30 }, (_, i) => ({
+      ...obsDomain, key: `d${i}.example.com`, raw: `D${i}.Example.COM`,
+    }));
+    const urls = Array.from({ length: 22 }, (_, i) => ({
+      ...obsUrl, key: `http://u${i}.example.net/a`, raw: `HTTP://U${i}.Example.NET/A`,
+    }));
+    renderWithI18n(<ResultTable results={[...domains, ...urls]} />);
+    // 52 条数据行,页大小 50:total = 52(旧实现把两条组标题算成 54,本条先红)
+    expect(screen.getByText("1–50 / 52")).toBeInTheDocument();
+    // 第二页:剩 2 条 URL 行(urls[20]/[21]),页内仍插 URL 组标题(数据行分页,标题页内派生)
+    fireEvent.click(screen.getByRole("button", { name: "Next page" }));
+    expect(screen.getByText("URLs 22")).toBeInTheDocument();
+    expect(screen.getByText("http://u20.example.net/a")).toBeInTheDocument();
+    expect(screen.getByText("http://u21.example.net/a")).toBeInTheDocument();
+  });
+
+  it("筛选计数分母 = 当前视图行数(修批 P2-6);IP 视图分母仍是整批", () => {
+    renderWithI18n(<ResultTable results={[ipA, ipB, obsDomain, obsUrl]} />);
+    fireEvent.click(screen.getByRole("tab", { name: "Domain · URL 2" }));
+    fireEvent.change(screen.getByPlaceholderText("Filter by domain, URL..."), { target: { value: "evil" } });
+    expect(screen.getByText("1 of 2")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("tab", { name: "IP 2" }));
+    fireEvent.change(screen.getByPlaceholderText("Filter by IP, org, country, range..."), { target: { value: "8.8.8.8" } });
+    expect(screen.getByText("1 of 4")).toBeInTheDocument();
+  });
+
+  it("单视图(kinds<2)时表格容器不挂 role=tabpanel / id(修批 P2-8)", () => {
+    const { container } = renderWithI18n(<ResultTable results={[obsDomain, obsDomainWithEvidence]} />);
+    expect(container.querySelector("[role='tabpanel']")).toBeNull();
+  });
+
+  it("排序之后域名组和 URL 组仍各自连续、域名在前(评审备注 12)", () => {
+    const { container } = renderWithI18n(<ResultTable results={[obsUrl, ipA, obsDomain]} />);
+    fireEvent.click(screen.getByRole("tab", { name: "Domain · URL 2" }));
+    // 升序;再点一次降序(URL 键排在域名前)。选中列头带排序箭头 → 可及名 "Query↑",
+    // 用 /Query(↑|↓)?$/ 两发都钉住(「Query string」带空格不匹配)
+    fireEvent.click(screen.getByRole("columnheader", { name: /^Query(↑|↓)?$/ }));
+    fireEvent.click(screen.getByRole("columnheader", { name: /^Query(↑|↓)?$/ }));
+    // 降序下 sorted = [URL, 域名],但组序不变:域名组在前、各组连续
+    const rows = Array.from(container.querySelectorAll("tbody tr")).map((tr) => tr.textContent ?? "");
+    expect(rows).toHaveLength(4);
+    expect(rows[0]).toContain("Domains 1");
+    expect(rows[1]).toContain("evil.com");
+    expect(rows[2]).toContain("URLs 1");
+    expect(rows[3]).toContain("http://cdn.example.net/a.js");
+  });
+
+  it("单键查询响应缺 resolver 键:按「未配置解析器」显示,不白屏(修批守卫,#1019)", async () => {
+    vi.stubGlobal("fetch", routeFetch([], true, undefined, true));
+    renderWithI18n(<ResultTable results={[obsDomain]} />);
+    fireEvent.click(screen.getByText("evil.com"));
+    expect(await screen.findByText("Resolver not configured")).toBeInTheDocument();
     vi.unstubAllGlobals();
   });
 });
