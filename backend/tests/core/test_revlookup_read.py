@@ -288,6 +288,21 @@ def test_index_meta_none_without_record(tmp_path, caplog):
     assert not caplog.records           # 文件不在是正常状态,不警告
 
 
+def test_index_meta_unreadable_reports_none(tmp_path, caplog):
+    """记录件在但读不出来(不是 JSON / 缺 psl_version)→ None,
+    各打一行 WARNING(P2-4)。"""
+    _src, staged = _build_lib(tmp_path)
+    p = (_active_env_dir(staged.base)
+         / _revindex.REVINDEX_META_NAME)
+    for bad in ("{not json", '{"format": 1}'):
+        caplog.clear()
+        p.write_text(bad, encoding="utf-8")
+        with caplog.at_level(logging.WARNING, logger="ipdb._strkeys"):
+            assert _strkeys.index_meta(staged.base) is None
+        assert any("meta file unreadable" in r.message
+                   for r in caplog.records), bad
+
+
 def test_meta_write_failure_drops_index(tmp_path, monkeypatch, caplog):
     """写记录抛 OSError → 按建索引失败走:删刚建的子库、证据行照常提交。"""
     def _boom(env_dir, meta):
