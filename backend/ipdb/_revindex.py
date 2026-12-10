@@ -8,7 +8,8 @@
 
 规则出处:设计稿 §1.5 规则一到十。其中规则六(主域名入口条数上限
 DOMAIN_ENTRY_CAP=5000)和规则八(读的时候复核)是读侧的事——本模块
-只放常量,并保证值里带入口名(规则十第二条措施),供读侧核对。
+只放常量,并保证值里带入口名和类别字节(规则十第二条措施;值的字节
+格式见 encode_value),供读侧核对。
 
 本模块只依赖标准库与 `_keys` / `_psl` / `_logodds`(只用 parse_ts)。
 **不 import lmdb、不 import _strkeys**(反向:_strkeys import 本模块)。
@@ -111,14 +112,14 @@ def key_type_of(canonical: str) -> str | None:
     return k.type
 
 
-def host_registrable(key_type: str, canonical: str) -> tuple[str | None, str]:
-    """键的入口主域名。判断顺序必须和 main.py `_key_related` 一致
-    (test_parity_with_key_related 钉住),中间多一条规则五:
+def host_of(key_type: str, canonical: str) -> tuple[str | None, str]:
+    """host_registrable 的前半:取主机名 + 前面的排除。判断顺序必须和
+    main.py `_key_related` 一致(test_parity_with_key_related 钉住):
 
     1. 哈希键没有主机名;2. 取主机名(域名键取键本身,网址键取
     urlsplit 的 hostname);3. 主机是 IP 字面量不算域名(规则四);
-    4. 各段全是数字又不是 IP(规则五);5. 归一化失败、6. 算不出注册
-    域(规则九:算不出就不归,不猜);7. 返回注册域。"""
+    4. 各段全是数字又不是 IP(规则五)。主机名能拿到、排除全过 →
+    返回 (主机名, ""),可以继续算主域名;到不了 → (None, 原因)。"""
     if key_type == "hash":
         return None, "hash"
     if key_type == "domain":
@@ -136,6 +137,13 @@ def host_registrable(key_type: str, canonical: str) -> tuple[str | None, str]:
         pass
     if all(seg.isdigit() for seg in host.split(".")):
         return None, "numeric_host"   # 规则五
+    return host, ""
+
+
+def registrable_of(host: str) -> tuple[str | None, str]:
+    """host_registrable 的后半:归一化 + 查公共后缀表。算不出注册域
+    就不归、不猜(规则九);拆成独立函数是为了让 classify_rows 能按
+    主机名记忆化这一半(修批 J,#1031 评审 §9)。"""
     canon = _keys.normalize_domain(host)
     if canon is None:
         return None, "no_domain"
@@ -145,9 +153,34 @@ def host_registrable(key_type: str, canonical: str) -> tuple[str | None, str]:
     return r.domain, "ok"
 
 
-def classify_row(canonical: str, evidence: Mapping) -> RowEntries:
-    """一行证据的归类,规则一到五、七的前半、九、十都在这里。
-    不改入参,不抛异常(怪输入落成「不进」并记原因)。"""
+def host_registrable(key_type: str, canonical: str) -> tuple[str | None, str]:
+    """键的入口主域名 = host_of + registrable_of 相接,行为与拆分前
+    逐字相同(规则用例表、test_parity_with_key_related 照旧钉着)。"""
+    host, early = host_of(key_type, canonical)
+    if host is None:
+        return None, early
+    return registrable_of(host)
+
+
+def _family_entry(evidence: Mapping) -> tuple[str | None, str]:
+    """家族入口判定(规则一、二、三、十措施一),classify_row 与
+    classify_rows 共用:malware_name 原样存、没有归一(规则一、二:
+    不去空白、不转小写、不拆平台前缀)。"""
+    name = evidence.get("malware_name")
+    if not name:
+        return None, "no_name"
+    elif isinstance(name, str) and name in FAMILY_EXCLUDED:
+        return None, "excluded"                       # 规则三
+    elif (not isinstance(name, str) or "\x00" in name
+            or len(name.encode("utf-8")) > _MAX_NAME_BYTES):
+        return None, "bad_name"                       # 规则十措施一
+    return name, "ok"
+
+
+def _classify_one(canonical: str, evidence: Mapping,
+                  cache: dict | None) -> RowEntries:
+    """classify_row / classify_rows 共用的单行归类体;cache 非 None 时
+    主域名按 (键型, 主机名) 记忆化。"""
     key_type = key_type_of(canonical)
     if key_type is None:
         # 索引回的键要能直接喂给 /api/lookup?q=,认不出的键不该出现在
@@ -158,28 +191,45 @@ def classify_row(canonical: str, evidence: Mapping) -> RowEntries:
     last_seen = evidence.get("last_seen")
     if not isinstance(last_seen, str):
         last_seen = ""
-    # 家族入口:malware_name 原样存、没有归一(规则一、二:不去空白、
-    # 不转小写、不拆平台前缀)。
-    name = evidence.get("malware_name")
-    if not name:
-        family, family_reason = None, "no_name"
-    elif isinstance(name, str) and name in FAMILY_EXCLUDED:
-        family, family_reason = None, "excluded"      # 规则三
-    elif (not isinstance(name, str) or "\x00" in name
-            or len(name.encode("utf-8")) > _MAX_NAME_BYTES):
-        family, family_reason = None, "bad_name"      # 规则十措施一
+    family, family_reason = _family_entry(evidence)
+    if cache is None:
+        domain, domain_reason = host_registrable(key_type, canonical)
     else:
-        family, family_reason = name, "ok"
-    domain, domain_reason = host_registrable(key_type, canonical)
+        # 主域名记忆化(修批 J):urlhaus 一类源同一主机名反复出现
+        # (实测 400,462 行只有 2,190 个不同主机名,#1031 评审 §9)。
+        # host_of 每行仍要算(urlsplit 便宜),贵的 registrable_of
+        # 同 (键型, 主机名) 只算一次;键型进键是防同一主机串在域名键
+        # 与网址键下被并成一路(目前 registrable_of 只看主机名,结果
+        # 相同,留键型是保守写法)。
+        host, early = host_of(key_type, canonical)
+        if host is None:
+            domain, domain_reason = None, early
+        else:
+            ck = (key_type, host)
+            hit = cache.get(ck)
+            if hit is None:
+                hit = registrable_of(host)
+                cache[ck] = hit
+            domain, domain_reason = hit
     return RowEntries(key_type=key_type, canonical=canonical,
                       last_seen=last_seen, family=family,
                       family_reason=family_reason, domain=domain,
                       domain_reason=domain_reason)
 
 
+def classify_row(canonical: str, evidence: Mapping) -> RowEntries:
+    """一行证据的归类,规则一到五、七的前半、九、十都在这里。
+    不改入参,不抛异常(怪输入落成「不进」并记原因)。单行入口不缓存
+    (记忆化只在批量入口 classify_rows 的函数内,不跨调用留状态)。"""
+    return _classify_one(canonical, evidence, None)
+
+
 def classify_rows(rows: Iterable[tuple[str, dict]]) -> list[RowEntries]:
-    """逐行归类。单独成函数是为了能单独量「算主域名」的耗时。"""
-    return [classify_row(canonical, evidence) for canonical, evidence in rows]
+    """逐行归类。单独成函数是为了能单独量「算主域名」的耗时;主域名
+    按 (键型, 主机名) 做函数内记忆化(修批 J)。"""
+    cache: dict[tuple[str, str], tuple[str | None, str]] = {}
+    return [_classify_one(canonical, evidence, cache)
+            for canonical, evidence in rows]
 
 
 def build_entries(classified: Iterable[RowEntries]
@@ -290,25 +340,25 @@ def encode_db_key(digest: bytes, seq: int) -> bytes:
 def encode_value(item: IndexItem) -> bytes:
     """定型二进制值,没有版本字节、没有 JSON(实测 JSON 值盘上大 18%)。
 
-    型(1) + 入口名长(2 大端) + 入口名(UTF-8) + 键长(2 大端)
-    + 规范键(UTF-8) + 末见(UTF-8,剩下的全部,可以空)。
-    值里带入口名是规则十的第二条措施(#1032 读的时候核对)。"""
+    型(1) + 类别(1:F 家族 / D 主域名) + 入口名长(2 大端) + 入口名
+    (UTF-8) + 键长(2 大端) + 规范键(UTF-8) + 末见(UTF-8,剩下的
+    全部,可以空)。值里带入口名是规则十的第二条措施(#1032 读的时候
+    核对);类别字节让 decode_value(encode_value(item)) == item 对家族
+    和主域名两类条目都成立(P1-1 修批,#1031 评审;老格式没有类别字节,
+    部署前落盘的老纪元由 #1032 读侧兼容)。"""
     name_b = item.name.encode("utf-8")
     key_b = item.key.encode("utf-8")
-    return (_TYPE_CODE[item.key_type] + struct.pack(">H", len(name_b))
-            + name_b + struct.pack(">H", len(key_b)) + key_b
+    return (_TYPE_CODE[item.key_type] + _KIND_TAG[item.kind]
+            + struct.pack(">H", len(name_b)) + name_b
+            + struct.pack(">H", len(key_b)) + key_b
             + item.last_seen.encode("utf-8"))
 
 
 def decode_value(value: bytes) -> IndexItem:
-    """encode_value 的逆;长度不够、型字节不认识、UTF-8 解不开 →
-    ValueError(不返回半截结果)。
-
-    值里没有 kind 字段(读侧总是先握有入口摘要、由摘要归属入口类别,
-    见 #1032 的读法),decode 恒填 "family":往返相等因此只对家族条目
-    成立;主域名条目的 kind 由调用方按摘要重填(walk_index /
-    read_entry 的做法:entry_digest("family"/"domain", name) 对摘要)。"""
-    if len(value) < 5:
+    """encode_value 的逆;长度不够、型 / 类别字节不认识、UTF-8 解不开
+    → ValueError(不返回半截结果)。decode_value(encode_value(item))
+    == item 对家族、主域名两类条目都成立(类别在值里,P1-1 修批)。"""
+    if len(value) < 6:
         raise ValueError(f"value too short: {len(value)} bytes")
     type_code = value[0:1]
     ktype = None
@@ -318,8 +368,16 @@ def decode_value(value: bytes) -> IndexItem:
             break
     if ktype is None:
         raise ValueError(f"unknown type code: {type_code!r}")
-    name_len = struct.unpack(">H", value[1:3])[0]
-    pos = 3
+    kind_code = value[1:2]
+    kind = None
+    for candidate, code in _KIND_TAG.items():
+        if code == kind_code:
+            kind = candidate
+            break
+    if kind is None:
+        raise ValueError(f"unknown kind code: {kind_code!r}")
+    name_len = struct.unpack(">H", value[2:4])[0]
+    pos = 4
     if len(value) < pos + name_len + 2:
         raise ValueError("truncated value (name field)")
     try:
@@ -340,5 +398,5 @@ def decode_value(value: bytes) -> IndexItem:
         last_seen = value[pos:].decode("utf-8")
     except UnicodeDecodeError as exc:
         raise ValueError(f"last_seen is not UTF-8: {exc}") from None
-    return IndexItem(kind="family", name=name, key_type=ktype, key=key,
+    return IndexItem(kind=kind, name=name, key_type=ktype, key=key,
                      last_seen=last_seen)

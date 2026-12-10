@@ -178,6 +178,19 @@ def test_rule_7_dedup_latest_last_seen(rows, want):
     assert _family_item(rows).last_seen == want
 
 
+# 7d(P2-2 修批):末见同一时刻、原串写法不同 → 名次相同取输入里
+# 靠后的那一行(规则七,_revindex.build_entries 的 rank >= prev[0])。
+_TIE_ROWS = _two_rows("2026-02-01T00:00:00Z", "2026-02-01T00:00:00+00:00")
+
+
+@pytest.mark.parametrize("rows, want", [
+    (_TIE_ROWS, "2026-02-01T00:00:00+00:00"),
+    (list(reversed(_TIE_ROWS)), "2026-02-01T00:00:00Z"),
+])
+def test_rule_7_equal_rank_keeps_the_later_row(rows, want):
+    assert _family_item(rows).last_seen == want
+
+
 def test_rule_10b_value_carries_entry_name():
     item = IndexItem(kind="family", name="elf.mirai", key_type="domain",
                      key="a.example.com",
@@ -234,6 +247,11 @@ def test_value_roundtrip():
         IndexItem(kind="family", name="家族·Mirai✔", key_type="domain",
                   key="b.example.com",
                   last_seen="2026-02-01T00:00:00+00:00"),
+        # P1-1 修批:主域名条目也在往返里(类别在值里,不再恒填 family)
+        IndexItem(kind="domain", name="example.com", key_type="domain",
+                  key="a.example.com", last_seen="2026-01-01T00:00:00Z"),
+        IndexItem(kind="domain", name="example.com", key_type="url",
+                  key="https://a.example.com:8443/p", last_seen=""),
     ]
     for item in items:
         assert decode_value(encode_value(item)) == item
@@ -244,7 +262,10 @@ def test_decode_value_rejects_garbage():
                                   key_type="domain", key="a.example.com",
                                   last_seen=""))
     assert len(good) >= 6
-    for bad in (good[:-1], good[:-3], b"\x00" + good[1:], b"ab"):
+    # P1-1 修批:类别字节不认识也拒(最短长度 5 → 6 随类别字节加入)
+    bad_kind = good[:1] + b"X" + good[2:]
+    for bad in (good[:-1], good[:-3], b"\x00" + good[1:], b"ab", bad_kind,
+                b"d" + bad_kind[1:]):
         with pytest.raises(ValueError):
             decode_value(bad)
 
@@ -293,6 +314,27 @@ def test_reconcile_holds_on_random_rows():
     assert stats.rows == 2000
     assert stats.items == stats.family_items + stats.domain_items
     assert stats.entries == stats.family_entries + stats.domain_entries
+
+
+def test_reconcile_covers_bad_key_and_numeric_host():
+    """对账恒等式的 bad_key、numeric_host 两项要有非零用例(P2-7 修批):
+    随机行的池子里这两类恒 0,第二式删掉任一项变异不红。
+    bad_key 直接喂 classify_rows("250.72" 过不了 recognize,进不了
+    stage_keys,所以只能直调);numeric_host 在 classify_row 这一层
+    到不了——recognize 拒收全部数字段主机的键(实测 http://250.72/、
+    http://1.2.3.4.5/ 都回 None),只能手工造 RowEntries 直喂
+    build_entries;host_registrable 那一层的 numeric_host 由
+    test_rule_5_numeric_and_ip_hosts 守。"""
+    bad = classify_rows([("250.72", {"malware_name": "mozi"})])
+    assert bad[0].family_reason == "bad_key"
+    assert bad[0].domain_reason == "bad_key"
+    numeric = RowEntries(key_type="domain", canonical="250.72",
+                         last_seen="", family=None, family_reason="no_name",
+                         domain=None, domain_reason="numeric_host")
+    _entries, stats = _revindex.build_entries(bad + [numeric])
+    assert stats.bad_key == 1
+    assert stats.numeric_host == 1
+    assert reconcile(stats) == []          # 恒等式在两类非零时仍成立
 
 
 def test_key_type_of_rejects_non_canonical():
