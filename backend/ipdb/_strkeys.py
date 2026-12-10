@@ -29,16 +29,19 @@ scripts/backup_rehearsal.py 的「entries 对 .count」对账天然成立。
 4/6 为字段前提),只进容器日志。
 """
 import hashlib
+import itertools
 import json
 import logging
 import os
 import shutil
 import struct
 import threading
+import time
 from pathlib import Path
 
 import lmdb
 
+from . import _revindex
 from ._sources import _lmdb
 
 logger = logging.getLogger(__name__)
@@ -79,10 +82,13 @@ class StagedKeys:
     n_keys 与 n_rows 恒等:一行证据 = 一个库键(dupsort 不用,同一规范
     键的多条证据按序号各占一个库键),所以提交日志只打 keys=(#981 评审
     G:n_rows 字段保留——调用方在用,但日志两数恒等易误读成键 ≠ 行)。
+    K1(#1031)起 n_keys 取自开子库之前:反查索引的 revindex 子库会让
+    主库多一条登记记录,恒等只在「开子库之前取」这个前提下成立。
     """
 
     def __init__(self, base: Path, epoch: int, target: Path, staging: Path,
-                 n_keys: int, n_rows: int, raw_sig):
+                 n_keys: int, n_rows: int, raw_sig,
+                 reverse_index: "_revindex.IndexStats | None" = None):
         self.base = base
         self.epoch = epoch
         self.target = target
@@ -90,6 +96,8 @@ class StagedKeys:
         self.n_keys = n_keys      # env 主库 entries = 证据行数(恒等,见类注)
         self.n_rows = n_rows
         self.raw_sig = raw_sig    # stage_keys 入口记的原始文件签名(rebuild_with_keys 第 4 步二取比对用)
+        # 反查索引:建成 = IndexStats 计数;开关关着或建失败 = None(#1031)。
+        self.reverse_index = reverse_index
 
     def commit(self) -> None:
         """提交:rename 暂存 → .count → .ptr LAST → prune 旧纪元。
@@ -114,8 +122,11 @@ class StagedKeys:
                         shutil.rmtree(child, ignore_errors=True)
         # 只打 keys=:n_rows 恒等(一行证据 = 一个库键,类注释),两数并
         # 打易被读成「键 ≠ 行」的 IP 库语义(#981 评审 G)。
-        logger.info("rebuild %s keys committed: epoch=%d keys=%d",
-                    self.base.name, self.epoch, self.n_keys)
+        logger.info("rebuild %s keys committed: epoch=%d keys=%d "
+                    "reverse_index=%s",
+                    self.base.name, self.epoch, self.n_keys,
+                    (f"built(items={self.reverse_index.items})"
+                     if self.reverse_index is not None else "not_built"))
 
     def abort(self) -> None:
         """弃提交:删暂存;旧 ptr / 旧纪元 / .count 原样。"""
@@ -142,23 +153,137 @@ def _write_batches(env, rows) -> tuple[int, dict]:
                         txn.put(_db_key(canonical, seq), _db_value(canonical, ev))
                         local[canonical] = local.get(canonical, 0) + 1
             except lmdb.MapFullError:
-                size = env.info()["map_size"]
-                new_size = min(size * 2, MAP_SIZE_MAX)
-                if new_size <= size:
-                    raise RuntimeError(
-                        f"strkeys staging map exhausted at cap {MAP_SIZE_MAX}")
-                # lmdb 2.x(cffi)方法名 set_mapsize,新别名 set_map_size
-                # (任务书原文);两版都在时优先新名,仅老名时退老名。
-                setter = getattr(env, "set_map_size", None)
-                if setter is None:
-                    setter = env.set_mapsize
-                setter(new_size)
+                _grow_map(env)
                 continue        # 重试同一批(事务已整体回滚)
             for k, v in local.items():
                 seqs[k] = seqs.get(k, 0) + v
             written += len(batch)
             break
     return written, seqs
+
+
+def _grow_map(env) -> None:
+    """「写满翻倍」(#1031 从 _write_batches 原样抽出,行为不变):map
+    翻倍、上限 MAP_SIZE_MAX、到顶抛;lmdb 2.x(cffi)方法名 set_mapsize,
+    新别名 set_map_size——两版都在时优先新名,仅老名时退老名。索引写
+    入(_write_index / drop_reverse_index)遇 MapFullError 也走这里。"""
+    size = env.info()["map_size"]
+    new_size = min(size * 2, MAP_SIZE_MAX)
+    if new_size <= size:
+        raise RuntimeError(
+            f"strkeys staging map exhausted at cap {MAP_SIZE_MAX}")
+    setter = getattr(env, "set_map_size", None)
+    if setter is None:
+        setter = env.set_mapsize
+    setter(new_size)
+
+
+def _write_index(env, entries) -> int:
+    """把 build_entries 给的条目按顺序写进 revindex 子库,返回条数。
+
+    传入顺序就是库键的字节序(入口摘要升序、入口内规范键升序),不在
+    事务里跳着写。每事务最多 BATCH_ROWS 条;一个入口可以跨两个事务
+    (序号是「这个入口内的下标」,和事务无关)。值在写的那一刻才编码
+    (不把全部值先编好存在列表里,内存预算见设计稿 §2.8)。
+    MapFullError → _grow_map 后重试同一批(事务已整体回滚);其余异常
+    原样向外抛,交给 _build_reverse_index。"""
+    db = env.open_db(_revindex.REVINDEX_DB_NAME, create=True)   # 主库多一条键 = 子库名的登记记录
+    flat = ((_revindex.encode_db_key(digest, seq), item)
+            for digest, items in entries
+            for seq, item in enumerate(items))
+    written = 0
+    while True:
+        chunk = list(itertools.islice(flat, BATCH_ROWS))
+        if not chunk:
+            break
+        while True:
+            try:
+                with env.begin(write=True, db=db) as txn:
+                    for db_key, item in chunk:
+                        txn.put(db_key, _revindex.encode_value(item), db=db)
+            except lmdb.MapFullError:
+                _grow_map(env)
+                continue
+            written += len(chunk)
+            break
+    return written
+
+
+def drop_reverse_index(env) -> None:
+    """把 revindex 子库整张删掉(名字不带下划线是刻意的:失败注入测试
+    要替换它,而补丁计数闸只数带下划线的名字;patch lmdb.Transaction
+    .drop 不行——Transaction 是不可变类型,类上改不了属性,实测)。
+    只被 _build_reverse_index 调用。
+
+    取句柄必须 create=False:写环境里 open_db 的 create 缺省是 True,
+    不显式关掉会把要删的子库又建出来(实测踩到)。子库不在(建索引在
+    开子库之前就出错)→ lmdb.NotFoundError → 直接返回;删完主库那条
+    登记记录一起消失(实测删完 entries 回到行数)。删的时候遇
+    MapFullError → _grow_map 再试,最多 3 次;其余 lmdb.Error / OSError
+    原样向外抛。"""
+    for _attempt in range(3):
+        try:
+            db = env.open_db(_revindex.REVINDEX_DB_NAME, create=False)
+        except lmdb.NotFoundError:
+            return
+        try:
+            with env.begin(write=True) as txn:
+                txn.drop(db, delete=True)
+            return
+        except lmdb.MapFullError:
+            _grow_map(env)
+            continue
+    raise RuntimeError(
+        f"reverse index drop: map exhausted at cap {MAP_SIZE_MAX}")
+
+
+def _build_reverse_index(env, rows, source_name) -> "_revindex.IndexStats | None":
+    """建反查索引的三步(归类 → 分组 → 写库)各计一次时;建失败打一行
+    警告 + 删掉半截子库 + 返回 None(证据行照常提交,这个源的反查索引
+    算未建、不重试——不去碰 _tasks.py 的失败记账)。删也删不掉是唯一
+    让整轮重建失败的情况(设计稿 §2.3、§6.2 第一条)。只接 Exception:
+    取消、子进程被杀走现有的弃提交路径,不能在这里吞掉。"""
+    t0 = time.perf_counter()
+    try:
+        classified = _revindex.classify_rows(rows)
+        t1 = time.perf_counter()
+        entries, stats = _revindex.build_entries(classified)
+        t2 = time.perf_counter()
+        n = _write_index(env, entries)
+        if n != stats.items:
+            raise RuntimeError(
+                f"reverse index wrote {n} items, expected {stats.items}")
+    except Exception as exc:
+        logger.warning(
+            "rebuild %s: reverse index build failed — key rows still "
+            "committed, reverse index marked not_built (no retry): %s: %s",
+            source_name, type(exc).__name__, str(exc)[-300:])
+        try:
+            drop_reverse_index(env)
+        except Exception as drop_exc:
+            logger.error(
+                "rebuild %s: reverse index drop also failed — half-built "
+                "index could not be dropped (%s: %s), failing this rebuild",
+                source_name, type(drop_exc).__name__, str(drop_exc)[-300:])
+            raise RuntimeError(
+                "reverse index half-built and could not be dropped — "
+                "failing this rebuild") from drop_exc
+        return None
+    logger.info(
+        "rebuild %s reverse index built: entries=%d items=%d "
+        "family_entries=%d family_items=%d domain_entries=%d "
+        "domain_items=%d rows=%d family_rows=%d domain_rows=%d "
+        "excluded=%d no_name=%d bad_name=%d bad_key=%d hash=%d "
+        "ip_host=%d numeric_host=%d no_domain=%d classify_ms=%d "
+        "build_ms=%d write_ms=%d",
+        source_name, stats.entries, stats.items, stats.family_entries,
+        stats.family_items, stats.domain_entries, stats.domain_items,
+        stats.rows, stats.family_rows, stats.domain_rows, stats.excluded,
+        stats.no_name, stats.bad_name, stats.bad_key, stats.hash_rows,
+        stats.ip_host, stats.numeric_host, stats.no_domain,
+        int((t1 - t0) * 1000), int((t2 - t1) * 1000),
+        int((time.perf_counter() - t2) * 1000))
+    return stats
 
 
 def stage_keys(source) -> "StagedKeys | None":
@@ -221,7 +346,23 @@ def stage_keys(source) -> "StagedKeys | None":
     try:
         n_rows, _seqs = _write_batches(env, rows)
         env.sync(True)
+        # 行数必须在开子库之前取:开子库会让主库多一条键 = 子库名的登记
+        # 记录,.count 取的就是这个数,所以 n_keys 要先取(实测 1,000 行
+        # 变 1,001;设计稿 §2.3「必须改 1」)。
         n_keys = env.stat()["entries"]
+        rev = None
+        if _revindex.reverse_index_enabled():        # 开关只在这一处判;关着连 classify_rows 都不跑
+            try:
+                rev = _build_reverse_index(
+                    env, rows, getattr(source, "name", source))
+            except BaseException:
+                # 建失败且连删都删不掉 → 整轮失败(异常向上)。暂存目录
+                # 跟着删(与「原始文件中途被换」的弃提交同律);取消 /
+                # 被杀同样弃,不吞、原样再抛。
+                shutil.rmtree(staging, ignore_errors=True)
+                raise
+            if rev is not None:
+                env.sync(True)             # 索引是在上一次 sync 之后写的
     finally:
         env.close()
     # 暂存写完后原始文件签名二取:中途被换 = 解析期证据与落盘不配套,
@@ -238,7 +379,8 @@ def stage_keys(source) -> "StagedKeys | None":
             f"raw file changed during rebuild: {source._path} "
             f"{raw_sig} -> {new_sig}")
     return StagedKeys(base=base, epoch=epoch, target=target, staging=staging,
-                      n_keys=n_keys, n_rows=n_rows, raw_sig=raw_sig)
+                      n_keys=n_keys, n_rows=n_rows, raw_sig=raw_sig,
+                      reverse_index=rev)
 
 
 def read_rows(base: Path, key: str) -> list[dict]:

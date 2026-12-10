@@ -59,7 +59,7 @@ def read_entry(env, digest: bytes) -> list:
     到前缀变了为止。"""
     out = []
     db = _subdb(env)
-    with env.begin() as txn:
+    with env.begin(db=db) as txn:
         cur = txn.cursor()
         if not cur.set_range(digest + KEY_SEP + b"\x00" * 4):
             return out
@@ -75,7 +75,7 @@ def count_via_tail(env, digest: bytes) -> int:
     set_range(digest + SEP + b"\\xff"*4);落点不是本入口就 cursor.prev();
     仍是本入口 → 末 4 字节按大端解出序号再加 1;不是 → 0。"""
     db = _subdb(env)
-    with env.begin() as txn:
+    with env.begin(db=db) as txn:
         cur = txn.cursor()
         ok = cur.set_range(digest + KEY_SEP + b"\xff" * 4)
         if not ok or cur.key()[:32] != digest:
