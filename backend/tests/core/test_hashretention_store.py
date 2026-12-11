@@ -332,6 +332,36 @@ def test_case20_crash_midway_raw_persists_next_round_works(tmp_path):
         assert len(rd.lookup(_k(2))) == 1 and len(rd.lookup(_k(3))) == 1
 
 
+def test_case20b_batch_boundary_raw_flushes_before_index_commit(tmp_path, monkeypatch):
+    """批界顺序:原始文件先 flush、索引后提交。flush 中途崩 → 本批事务未提交,
+    索引里没有这些哈希(M20 把顺序反过来时提交已发生,lookup 非空 → 红)。"""
+    real_writer = store_mod.RawWriter
+    state = {"n": 0}
+
+    class BoomWriter(real_writer):
+        def flush(self):
+            state["n"] += 1
+            if state["n"] == 1:
+                raise RuntimeError("flush boom")
+            super().flush()
+
+    monkeypatch.setattr(store_mod, "RawWriter", BoomWriter)   # 公开名,不进补丁闸
+    root = tmp_path / "hr"
+    store = RetentionStore(root, batch_rows=1)
+
+    def gen():
+        yield {"k": _k(1), "e": _ev(1)}                        # 第 1 组触发批界 flush → 崩
+
+    with pytest.raises(RuntimeError):
+        store.apply_round("s", T1, gen())
+    # 索引里没有本批(事务未提交)
+    with RetentionReader.open(root) as rd:
+        assert rd.lookup(_k(1)) == []
+    # 原始文件崩前写的行都在(except 收尾 close 落盘)
+    rows = read_raw(root / "raw" / "s" / "2026-12-11.jsonl.gz").rows
+    assert [r["k"] for r in rows] == [_k(1)]
+
+
 def test_case21_skipped_rows_counted(tmp_path):
     root = tmp_path / "hr"
     store = RetentionStore(root)
