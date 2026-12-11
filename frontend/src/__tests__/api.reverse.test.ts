@@ -39,6 +39,7 @@ describe("reverse lookup api", () => {
     expect(fetchMock().mock.calls[0][0]).toBe(
       "/api/lookup/by-domain?q=ransom.example.com&offset=0&exclude=ransom.example.com",
     );
+    expect(fetchMock().mock.calls[0][1].headers["x-ipradar-client"]).toBe("web");
     // 没传 exclude 时不拼(后端 exclude 缺省 = 不排除任何键)
     await lookupByDomain("ransom.example.com", { offset: 50 });
     expect(fetchMock().mock.calls[1][0]).toBe("/api/lookup/by-domain?q=ransom.example.com&offset=50");
