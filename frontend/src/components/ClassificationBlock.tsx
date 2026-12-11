@@ -66,9 +66,13 @@ export function ClassificationBlock({ type, ca, onFamilyNameClick, openFamilyNam
         <span className={`rounded px-1 py-px text-xs font-medium ${VERDICT_STYLE[ca.verdict] ?? VERDICT_STYLE.informational}`}>
           {t(verdictLabelKey(ca.verdict))}
         </span>
-        <span className={`text-xs ${confTextColor(ca.confidence)}`}>{ca.confidence}</span>
-        {/* #854:emoji 算法标记换 AlgorithmIcon(lucide 线性图标 + 两语算法名) */}
-        <AlgorithmIcon algo={ca.algorithm} />
+        {/* #1041:哈希组不打分(confidence null、algorithm "none")——数字与算法图标整段不渲染
+            (AlgorithmIcon 遇不认识的算法名会原样显示成灰字;confTextColor(null) 会走红分支,
+            所以不是只藏数字) */}
+        {ca.confidence !== null && (
+          <span className={`text-xs ${confTextColor(ca.confidence)}`}>{ca.confidence}</span>
+        )}
+        {ca.confidence !== null && <AlgorithmIcon algo={ca.algorithm} />}
         {ca.corroborated && (
           <span className="text-xs text-amber-400" title={t("common.corroboratedTitle")}>{t("common.corroborated")}</span>
         )}

@@ -1,4 +1,4 @@
-import type { ResultEvidence, ThreatSummary } from "../api";
+import type { ClassificationAssessment, ResultEvidence, ThreatSummary } from "../api";
 
 // scanner_ranges 自报段标签本地化(2026-10-26 用户裁定):后端冻结格式
 // 「研究扫描 · <厂商>(自报段)」(scanner_ranges 批 #214 契约钉死,简体数据直出)
@@ -128,24 +128,45 @@ function consumeBackendThreat(
 // 共有 classifications/is_reserved/threat,本函数只读这三个字段。
 export function threatSummary(r: ResultEvidence): {
   verdict: string;
-  confidence: number;
+  confidence: number | null;
   sourceCount: number;
   corroborated: boolean;
   conflict: boolean;
   archive: boolean;
   hasThreats: boolean;
+  fromConclusion: boolean;
 } {
   if (r.is_reserved) {
     // 保留地址分支原样在前:reserved 是展示层概念,后端 threat 无此 verdict
     return { verdict: "reserved", confidence: 0, sourceCount: 0,
-      corroborated: false, conflict: false, archive: false, hasThreats: false };
+      corroborated: false, conflict: false, archive: false, hasThreats: false,
+      fromConclusion: false };
   }
-  const cas = Object.values(r.classifications).filter((c) => c.detected && c.confidence > 0);
+  if (r.conclusion !== undefined) {
+    // 文件哈希行(#1041):结论由后端算好放在 conclusion 里,这里不筛组、
+    // 不比大小、不取最大值 —— confidence 恒 null(哈希不打分)
+    const groups = Object.values(r.classifications);
+    return {
+      verdict: r.conclusion, confidence: null,
+      sourceCount: r.reporting_source_count ?? 0,
+      corroborated: groups.some((c) => c.corroborated),
+      conflict: groups.some((c) => c.verdict_conflict),
+      archive: groups.some((c) => c.has_archive),
+      hasThreats: groups.length > 0,
+      fromConclusion: true,
+    };
+  }
+  const cas = Object.values(r.classifications).filter(
+    (c): c is ClassificationAssessment & { confidence: number } =>
+      c.detected && c.confidence !== null && c.confidence > 0);
   if (cas.length === 0) {
-    return consumeBackendThreat(
-      { verdict: "clean", confidence: 0, sourceCount: 0, corroborated: false, conflict: false, archive: false, hasThreats: false },
-      r.threat,
-    );
+    return {
+      ...consumeBackendThreat(
+        { verdict: "clean", confidence: 0, sourceCount: 0, corroborated: false, conflict: false, archive: false, hasThreats: false, fromConclusion: false },
+        r.threat,
+      ),
+      fromConclusion: false,
+    };
   }
   let worst = cas[0];
   for (const c of cas) {
@@ -164,7 +185,18 @@ export function threatSummary(r: ResultEvidence): {
       conflict: cas.some((c) => c.verdict_conflict),
       archive: cas.some((c) => c.has_archive),
       hasThreats: true,
+      fromConclusion: false,
     },
     r.threat,
   );
+}
+
+export function conclusionLabelKey(code: string): string {
+  return `hashConclusion.${code}`;
+}
+
+// 这一组要不要在标签列出芯片(#1041):IP / 域名 / URL 行看置信度大于 0;
+// 哈希行不打分,检出就算。
+export function isThreatChip(ca: ClassificationAssessment): boolean {
+  return ca.detected && (ca.confidence === null || ca.confidence > 0);
 }

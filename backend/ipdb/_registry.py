@@ -24,6 +24,8 @@ from ._sources._lmdb import representative_record
 from ._reserved import is_reserved_addr
 from . import _logodds as _lo
 from . import _paths
+from . import _keys           # 只认键型(recognize),#1041 哈希分叉用;_keys 不回 import 本模块
+from . import _hash_conclusion  # 哈希结论(#1041);纯函数,不回 import 本模块
 from ._types import SourceHealth, LookupResult, MergedField, ClassificationAssessment, AssetStatement
 from ._merge import (
     FactualVoting,
@@ -33,6 +35,7 @@ from ._merge import (
     _to_attributions,
     to_observation,
     _assess_classification,
+    group_observations,      # 分组单一真源(#1041:哈希汇总同用一份)
     effective_reliability,   # 有效 r 单一解析入口(#317);表本体只经 _merge_mod 填装
 )
 
@@ -1040,7 +1043,8 @@ class Registry:
         返回 ObservableResult(接口契约 cut1/api-contract.md §2):
         key_type / raw 由调用方(B3 端点)填,本层恒 None;classifications
         / attributes / threat 三字段与 GET /api/lookup/{ip} 返回里同名字
-        段同一套代码(LookupResult.to_dict,不另写一份序列化)。不接
+        段同一套代码(LookupResult.to_dict,不另写一份序列化)。哈希键从
+        #1041 起走 _hash_conclusion.conclude,不打分、不带 threat。不接
         端点、不接批量流(B3)。"""
         inp = new_input(key, None, allowed_sources)
         for source in self.enabled_sources():
@@ -1058,6 +1062,15 @@ class Registry:
             self.ingest(inp, source, raw)
         for akey in list(inp.attributes.keys()):
             inp.attributes[akey] = _order_asset_stmts(inp.attributes[akey])
+        # 哈希键不打分(#1041,所有者 2026-12-11 裁:只有恶意和非恶意,不出
+        # 0–100 数字):在 fuse 之前分叉走 _hash_conclusion.conclude,只出三
+        # 种结论之一 + 证据部分。键型在这里自己认(_keys.recognize 单一真源),
+        # 不加参数——三个调用方(main.py 单键/STIX、_stream.py 批量)一个不动;
+        # info 为 None(认不出的串)时照旧走 fuse 老路,行为与今日相同。
+        info = _keys.recognize(key)
+        if info is not None and info.type == "hash":
+            return _hash_conclusion.conclude(key, inp.observations,
+                                             inp.attributes)
         res = self.fuse(inp)
         payload = res.to_dict()
         return {"key": key, "key_type": None, "raw": None,
@@ -1238,6 +1251,34 @@ class Registry:
             cache[ck] = hit
         return hit[0] == entry
 
+    def related_objects(self, result: dict, *,
+                        allowed_sources: frozenset[str] | None = None) -> list[dict]:
+        """关联对象查询(#1017 B2,镜像 lookup_key 的形状):把 result
+        ["classifications"] 里每个分类的 details 摊平成证据行表,只问声明了
+        has_related_objects 的源(和 lookup_key 只问 has_keys 同一形状),
+        且只把 source 等于该源名字的行交给 source.related_objects;各源
+        结果接在总列表后面。allowed_sources 语义与 lookup_key 相同(None =
+        全部启用源,集合 = 白名单)。某源抛异常记 warning 跳过不抛 ——
+        查询不能因为关系查不出来而失败;计分路径(collect/fuse/ingest)
+        不经过这里,关系只展示、不参与判定(所有者已定)。"""
+        out: list[dict] = []
+        for source in self.enabled_sources():
+            if allowed_sources is not None and source.name not in allowed_sources:
+                continue
+            if not getattr(source, "has_related_objects", False):
+                continue
+            details = [d
+                       for ca in (result.get("classifications") or {}).values()
+                       for d in (ca.get("details") or [])
+                       if d.get("source") == source.name]
+            if not details:
+                continue      # 没有本源证据行不白调(省一次函数调用)
+            try:
+                out.extend(source.related_objects(details))
+            except Exception as e:
+                logger.warning(f"{source.name} related_objects failed: {e}")
+                continue
+        return out
     def fuse(self, inp: LookupInput, *, asof: float | None = None) -> LookupResult:
         """只融合段(#444 拆分):吃取数面容器,产出与拆分前 lookup() 逐字节
         相同的 LookupResult。函数体自 context 组装到 return 原样搬自
@@ -1344,32 +1385,9 @@ class Registry:
         is_isp = any(field_values.get("is_isp", {}).values())
 
         # Group observations by classification_type and assess each group.
-        #
-        # benign② 良性断言注入(#188,2026-10-24):verdict=="benign" 的观测
-        # 不按自身 ctype 独立分组,而是 type-agnostic 注入每个指控组同场 ——
-        # 任意指控类型 × 良性断言 = 真对立,由 _assess_classification 既有
-        # benign×指控逻辑产 verdict_conflict(spec 2026-09-06 设计的机制面,
-        # 本票只接线;固定 ctype(如 other)方案否决:223.5.5.5 的 tweetfeed
-        # 指控恰好是 other,但 blacklist 型指控会漏接,任意性不可接受)。
-        # 宁少算不变式自动成立:良性证人不在 _ACCUSING → 不投票(组 conf 与
-        # 顶层重融合池逐位不变)、corroborated 仅指控源;precedence 恒指控胜
-        # (良性不压制指控)。无指控组时良性断言以自身 ctype 成组 = 纯良性面
-        # (verdict=benign, conf≈r)——区别于①无证据弃权(顶层恒
-        # benign/0);纯良性组不产 STIX Indicator(_stix_export 仅指控章)。
-        # 注(#188 评审A P2 缓议):未来第二个良性源异 ctype 时会全部并入首源
-        # ctype 组、组标签失真——今日单良性源不可达,扩源时须改分组键。
-        benign_obs = [o for o in observations if o.verdict == "benign"]
-        groups: dict[str, list] = defaultdict(list)
-        for o in observations:
-            if o.verdict == "benign":
-                continue
-            groups[o.classification_type].append(o)
-        if benign_obs:
-            if groups:
-                for grp in groups.values():
-                    grp.extend(benign_obs)
-            else:
-                groups[benign_obs[0].classification_type].extend(benign_obs)
+        # 分组段原样搬出为 _merge.group_observations(#1041:哈希汇总要用
+        # 一模一样的分组,搬比抄好);分组语义与判例的完整注释随函数走。
+        groups = group_observations(observations)
         classifications = {
             ctype: _assess_classification(grp, asof=asof)
             for ctype, grp in groups.items()
@@ -1701,6 +1719,11 @@ def lookup_key(key: str, *,
 
 def reverse_lookup(mode: str, entry: str, **kwargs) -> dict:
     return default.reverse_lookup(mode, entry, **kwargs)
+
+def related_objects(result: dict, *,
+                    allowed_sources: frozenset[str] | None = None) -> list[dict]:
+    """模块级转发(照上方 lookup_key):给端点用,不另建注册表实例。"""
+    return default.related_objects(result, allowed_sources=allowed_sources)
 
 
 def fuse(inp: LookupInput, *, asof: float | None = None) -> LookupResult:

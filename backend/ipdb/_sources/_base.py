@@ -131,7 +131,9 @@ class SourceBase:
     # 各自接线本 flag。
     # 缺省 True(#531 裁决 2026-11-28):名单里的地址被单一源指控是反复
     # 出现的误报形状(114DNS #392、ControlD #450、1.0.0.1 #514),新接入
-    # 的源默认打开;存量源必须显式声明(59 个 False / 12 个 True,缺声明
+    # 的源默认打开;存量源必须显式声明(现役显式声明 62 个 False / 13 个
+    # True,共 75 源;词条命令不带 $ 锚的读数是 63/14,口径差异记在
+    # GLOSSARY「载入期基础设施过滤」词条;缺声明
     # 由契约测试 tests/source_infra/test_infra_noise_filter_contract.py
     # fail-loud)。名单增改仍由所有者裁决。
     infra_noise_filter: bool = True
@@ -290,6 +292,34 @@ class SourceBase:
         / 超 2048 字符是编程错误,_strkeys.stage_keys 直接抛 ValueError,
         不吞。"""
         return iter(())
+
+    # ── 关系对象钩子(伞票 #678,B1 #1017)──
+
+    # True = 源能对一批本源证据行返回证据指向的 STIX 对象与关系
+    # (related_objects 覆写;B2 接查询接口与 STIX 导出)。getattr 鸭子型
+    # 消费方(同 has_keys / lmdb_backed),缺省 False = 其余源零变化。
+    has_related_objects: bool = False
+
+    def related_objects(self, details) -> list[dict]:
+        """关系对象钩子,缺省不产任何项(声明 has_related_objects=True 的源覆写)。
+
+        契约(#1017 任务书 §4.7):输入 = 本源证据行列表(Evidence.to_dict
+        形状,带 source / extra);输出 = 每项形如
+        {"source": <源名>, "relationship_type": "indicates"|"uses"|
+         "derived-from", "direction": "out"|"in",
+         "relationship_id": <发布者 relationship 对象 id,恒有>,
+         "object": {stix_type, stix_id, name, description, first_seen,
+                    aliases, tool_types, external_references 八键恒在}}。
+        顺序:先各团伙的 indicates(按 details 首现顺序去重),再逐团伙
+        uses(原始文件顺序,团伙内去重),最后逐团伙 derived-from
+        (先 out 后 in)。没有 group_stix_id 的行跳过;团伙不在索引里跳过
+        不抛;空列表返回 []。"""
+        return []
+
+    def stix_objects(self, ids) -> dict[str, dict]:
+        """STIX 导出取发布者原始对象的钩子,缺省不给任何对象(声明
+        has_related_objects=True 的源覆写;#1017 终审 P2-4)。"""
+        return {}
 
     @property
     def keys_base(self) -> Path:

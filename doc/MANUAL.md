@@ -22,7 +22,7 @@ All examples below assume the default deployment: one container on `http://127.0
 
 ## 1. First run
 
-After `docker compose up -d --build`, the container is reachable within seconds — but it is not finished yet. On first start it downloads and builds every keyless feed (66 of the 73 sources) into millions of records. What you will see:
+After `docker compose up -d --build`, the container is reachable within seconds — but it is not finished yet. On first start it downloads and builds every keyless feed (67 of the 75 sources) into millions of records. What you will see:
 
 - **A progress banner at the top** tracks the download/build progress of the keyless feeds, live. It disappears (or goes quiet) once the build settles.
 - **Queries hold until the keyless build settles.** Until then, lookups answer `503` with `X-IPRadar-Reason: warming` — the tool refuses to serve verdicts on a half-built dataset. This is deliberate: never a verdict on partial evidence.
@@ -37,7 +37,7 @@ After `docker compose up -d --build`, the container is reachable within seconds 
 
 Exit code 1 means at least one source's table is missing a layer, its epoch stamp is stale, its store could not be opened, or its key width is unrecognized; exit code 2 means no family could be audited at all (usually a wrong `--data-dir`). Do not run it while background rebuilds are still in progress: run at the moment a rebuild commits, a family being swapped over shows up as a stamp mismatch (exit 1) — rerun once the rebuilds are done. `--json` gives machine-readable output and `--data-dir DIR` audits a copy instead of the live volume.
 
-Expect the first build to take a while and to consume disk: budget **≥ 6 GB** for the data volume. RAM-wise the build bends its concurrency to what the host has; on small boxes it will grind swap but recover. The seven keyed sources (AbuseIPDB, OTX ×2, IP2Proxy, IPinfo, ThreatFox, URLhaus — five keys: the OTX and abuse.ch pairs share one each) stay dark until you add keys to `.env.local` or paste them into the admin console's Sources-tab key fields — see the README [Quick Start](../README.md#quick-start) table.
+Expect the first build to take a while and to consume disk: budget **≥ 6 GB** for the data volume. RAM-wise the build bends its concurrency to what the host has; on small boxes it will grind swap but recover. The eight keyed sources (AbuseIPDB, OTX ×2, IP2Proxy, IPinfo, ThreatFox, URLhaus, Ransomware.live — six keys: the OTX and abuse.ch pairs share one each) stay dark until you add keys to `.env.local` or paste them into the admin console's Sources-tab key fields — see the README [Quick Start](../README.md#quick-start) table.
 
 The status bar at the bottom of the page shows the live state of the store:
 
@@ -60,7 +60,7 @@ The main page is one screen: an input area on top, results below.
 
 **Deep links**: `?ip=<address>` runs a single lookup automatically when the page opens — this is what the README's sample links use. Book one per report template if you paste IPs into documents all day.
 
-**Results table**: one row per expanded address, columns `IP · ASN · Country · City · Operator · Verdict · Tags · Range`. Every column header sorts. The small numbers in parentheses next to values are per-field consensus confidences — see the next chapter for how to read them. The filter box above the table narrows by IP, org, country, or range; pagination is 20/50/100/200 per page.
+**Results table**: one row per expanded address, columns `IP · ASN · Country · City · Operator · Verdict · Tags · Range`. In the IP view every column header sorts; the Domain · URL and File hash views sort only by Key / Verdict / Tags (the added columns don't sort). The small numbers in parentheses next to values are per-field consensus confidences — see the next chapter for how to read them. The filter box above the table narrows by IP, org, country, or range; pagination is 20/50/100/200 per page. When a batch contains two or more kinds of content (IPs, domains / URLs, file hashes — any combination), a row of view tabs appears above the table (IP n / Domain · URL n / File hash n, only kinds that have rows; no tabs when there is just one kind); domains and URLs share one view, grouped (domains first, URLs after — never interleaved), URL rows gain Host / Path / Query-string columns, hash rows gain an Algorithm column, and non-IP views gain First seen / Last seen. The filter box only narrows the current view.
 
 **Row capacity**: tables render up to **50,000** expanded rows. Above that the UI switches modes and streams the results straight into a CSV download instead of a table — the same query, zero DOM cost. (React state memory is the real ceiling, roughly ~50k rows × ~2 KB.)
 
@@ -119,19 +119,22 @@ The `sources[]` breakdown is the full evidence for that field — who said what,
 
 ### Domains, URLs and file hashes
 
-Click a key's row to expand its details panel, which has four parts:
+Click a key's row to expand its details panel, which has four parts (plus a fifth when related objects are returned):
 
 - **Key info**: type, the canonical form (click to copy), and a button that exports STIX.
-- **Intelligence evidence**: one block per source that reported the key, in the same shape as for IPs — verdict, confidence, tags, malware families, first and last seen.
+- **Intelligence evidence**: one block per source that reported the key, in the same shape as for IPs — verdict, confidence, tags, malware families, first and last seen. File hash rows are the exception: no group-level confidence number, only a conclusion.
 - **Resolution**: always empty in this version. The project does not resolve domains to IPs: resolution either leaves the network or needs a local resolver, and neither path has been decided yet — so looking up a domain does not also look up the addresses it resolves to.
 - **Related keys**: the registrable domain it sits under (`a.b.example.com` → `example.com`; for a URL, the host name is used). Click it to query that domain — whether it has evidence of its own depends on whether a source filed a row for it (ThreatFox and tweetfeed domain rows, and URLhaus domain-host rows, do file evidence directly under the registrable domain); the "sits under" relation itself carries no first seen / last seen / observation count.
 
 A few boundaries:
 
-- Evidence comes only from sources that carry domain / URL / hash rows (today ThreatFox, tweetfeed and URLhaus); their IP evidence is unchanged.
+- Evidence comes only from sources that carry domain / URL / hash rows (today ThreatFox, tweetfeed, URLhaus and ransomware_live); their IP evidence is unchanged.
 - A key that is not in a key store comes back with no evidence, exactly like an IP: no evidence is not innocence.
+- Querying a file hash produces no score and no confidence number — only one of three conclusions: Malicious (at least one intel source has an accusing row for it), Not found (no intel source lists it — that is "no record", not "clean"), or Not malicious (only benign intel sources said so). The STIX export emits an indicator only for Malicious, without confidence; the CSV export writes one of the three conclusion words (`malicious` / `not_found` / `benign`) in the `verdict` column and leaves the `verdict_confidence` column empty.
 - Sources differ in how URL evidence is filed: URLhaus files it under both the URL key and the host's domain; ThreatFox and tweetfeed file it under the URL key only.
 - The query API neither resolves nor leaves the network; in a batch, key rows arrive after the IP rows, so the tail is slower when there are many keys.
+
+**Related objects (ransomware group attribution)**: when Ransomware.live evidence is present, the details panel of a domain / URL / file-hash row also shows a **Related objects** section: which ransomware group the key is attributed to (name links to the group's page on ransomware.live, with aliases, first-seen year and an ATT&CK group number when available), the attack techniques and tools that group uses (each linked to its ATT&CK page; more than 12 are behind a "show all" toggle), and rename/succession relations between groups. IP rows do not get this section: their Ransomware.live evidence carries a `Group: <name> · Source: Ransomware.live` attribution line in the evidence block instead (and an evidence row whose group was filtered out still shows the `Source: Ransomware.live` attribution link). These relations are background context only: they never take part in verdicts or confidence. The per-row STIX export includes these objects together with the attribution.
 
 ### Per-type threat evidence
 
@@ -160,11 +163,11 @@ The fields worth knowing: `corroborated` (at least two independent non-aggregato
 
 ## 4. Exports
 
-**CSV** — the `Export CSV` button above the table exports every row currently in results with the full evidence depth: 29 columns including fused verdict + confidence, per-type tags with malware families, the deduplicated family tokens (`detail_families`), the registry organization name (`org_name`, RIPE/AFRINIC/APNIC/ARIN registration data), aggregated `reporter_total` / `corroborated` / `verdict_conflict`, earliest `first_seen` / latest `last_seen` across sources, top source reliability, and the asset attribute set. Values that could execute as spreadsheet formulas are prefixed so hostile feed data stays text. Above 50,000 expanded rows the export happens automatically (table mode switches off — see [Querying](#2-querying)). Key rows are exported too: the key goes in the IP column, plus one Type column; the evidence columns match the table.
+**CSV** — the `Export CSV` button above the table exports every row currently in results with the full evidence depth: 29 columns including fused verdict + confidence, per-type tags with malware families, the deduplicated family tokens (`detail_families`), the registry organization name (`org_name`, RIPE/AFRINIC/APNIC/ARIN registration data), aggregated `reporter_total` / `corroborated` / `verdict_conflict`, earliest `first_seen` / latest `last_seen` across sources, top source reliability, and the asset attribute set. Values that could execute as spreadsheet formulas are prefixed so hostile feed data stays text. Above 50,000 expanded rows the export happens automatically (table mode switches off — see [Querying](#2-querying)). Key rows are exported too: the key goes in the IP column, plus one Type column; the evidence columns match the table. When the export carries Ransomware.live evidence, one more line follows the data rows: `Source: Ransomware.live,https://www.ransomware.live`, padded with empty cells to the header's column count (the table export and the over-50,000-row download behave the same; re-uploading the file counts this line as one invalid row).
 
 **STIX 2.1** — `GET /api/lookup/{ip}/stix` returns a STIX 2.1 bundle for the address: an Identity per contributing source, the address itself as an IPv4 or IPv6 address object (family-dispatched), its Location and Autonomous System when they resolve, the Relationships binding them together, and an Indicator per accusing classification — carrying the same per-source evidence the API carries, plus the merged malware families as `labels` and an `ipradar-detail-summary` external reference (families, first seen, last seen, computed from the accusing rows only) (archive-only evidence accuses nothing, so it produces no Indicator). Non-IP keys export through `GET /api/stix?q=<key>`: the key itself as a domain-name, url, or file object (hash keys carry a `hashes` map), an Indicator per accusing classification in the same shape, and a `related-to` relationship to the registrable domain when the key is a subdomain, or the URL's host is a subdomain. The `stix2` library ships in the image, so this works out of the box — handy for feeding SIEMs that speak STIX natively. The UI's **Export STIX** button (above the results table) produces the same bundle from the current selection (with several rows the button is disabled: export a domain / URL / hash row from its details panel; query an IP on its own to export it).
 
-**Exporting a key** — when `q` is an IP, `GET /api/stix?q=` returns exactly what `/api/lookup/{ip}/stix` returns; the STIX button inside a row's details panel calls this endpoint.
+**Exporting a key** — when `q` is an IP, `GET /api/stix?q=` returns the same bundle as `/api/lookup/{ip}/stix` as long as the IP carries no Ransomware.live evidence; with Ransomware.live evidence, the group and relationship objects are appended after the original objects. IP rows export through the per-row button in the results table, which calls this endpoint.
 
 ## 5. The admin console
 
@@ -174,7 +177,7 @@ After sign-in you get three tabs (plus a floating task-progress pill that mirror
 
 ### Sources (default tab)
 
-![The admin Sources tab: 74 sources (73 public + 1 private honeypot), health, r/consistency (θ) side by side, toggles (screenshot pending update)](../assets/manual/04-admin-sources.png)
+![The admin Sources tab: 76 sources (75 public + 1 private honeypot), health, r/consistency (θ) side by side, toggles (screenshot pending update)](../assets/manual/04-admin-sources.png)
 
 Every source in one list, grouped into **Geo & ASN data / Threat intel / Asset attributes**, with columns:
 
@@ -186,7 +189,7 @@ Every source in one list, grouped into **Geo & ASN data / Threat intel / Asset a
 - **Actions** — the toggle enables/disables the source (disabled sources keep their data but stop refreshing and stop contributing); the **Update** button forces an immediate single-source refresh (its state is a live button label: `Queued`, `Downloading… 42%`, `Loading…`).
 - **Refresh all** at the top enqueues a batch refresh of every enabled source — same thing `POST /api/update-db` does.
 
-**Keyed-source tokens** — the five source keys (AbuseIPDB, IPinfo, IP2Proxy, OTX ×2 sharing one key, ThreatFox + URLhaus sharing one abuse.ch key) can be filled right here: a source whose token is unset shows a key field in its row. A pasted key takes effect from the next refresh — no restart — and is stored on the data volume (`tokens.json`, which takes precedence over `.env.local`). Stored keys are never echoed back: the UI only ever shows *configured* plus the last 4 characters, and clearing a key falls back to the startup `.env` value (or is removed outright when there was none).
+**Keyed-source tokens** — the six source keys (AbuseIPDB, IPinfo, IP2Proxy, OTX ×2 sharing one key, ThreatFox + URLhaus sharing one abuse.ch key, Ransomware.live) can be filled right here: a source whose token is unset shows a key field in its row. A pasted key takes effect from the next refresh — no restart — and is stored on the data volume (`tokens.json`, which takes precedence over `.env.local`). Stored keys are never echoed back: the UI only ever shows *configured* plus the last 4 characters, and clearing a key falls back to the startup `.env` value (or is removed outright when there was none).
 
 ### API Keys
 
@@ -208,14 +211,14 @@ The public page's top banner includes a **Check for updates** button and, when a
 
 ## 6. Source lifecycle: add → evaluate → tune
 
-The 73 shipped sources aren't a ceiling. The whole loop — grow the pool, measure whether a source actually helps, adjust or retire it — is designed to be run by the self-hoster, with a human deciding at every step that matters.
+The 75 shipped sources aren't a ceiling. The whole loop — grow the pool, measure whether a source actually helps, adjust or retire it — is designed to be run by the self-hoster, with a human deciding at every step that matters.
 
 ### Add
 
 Four paths, in order of effort:
 
 1. **Flip a toggle.** Sources you've disabled (or want to quiet) are one switch on the [Sources tab](#5-the-admin-console). No code, no restart.
-2. **Light up a keyed source.** The seven keyed feeds activate by adding their API keys to `.env.local` and restarting — table with key names and signup links in the README [Quick Start](../README.md#quick-start).
+2. **Light up a keyed source.** The eight keyed feeds activate by adding their API keys to `.env.local` and restarting — table with key names and signup links in the README [Quick Start](../README.md#quick-start).
 3. **Let an AI agent wire in a new source.** The repo ships three agent skills (`.pi/skills/`, loaded by agents that read project-level skills, e.g. [pi](https://github.com/earendil-works/pi)). One sentence each: *"Find me threat-intel sources worth adding"* (discover → scored shortlist), *"Add GreyNoise"* (implements one named source end-to-end), *"Check the health of all sources"* (manage/tune loop).
 
    The discover round automatically opens a needs-triage GitHub issue for each qualifying candidate at enqueue time; humans triage. The GitHub token it needs lives in [the admin console → Settings → Providers → Other credentials](#5-the-admin-console); without it the round only writes the candidate list file, and the issues are opened automatically on the next round after you fill it in. To turn auto-issuing off, set the environment variable `OPS_DISCOVER_AUTO_ISSUE=0` (back to candidate-list-only plus the selected.txt nod sweep; clearing the token in the console does not disable it — a token in the container environment still applies as a fallback).
@@ -468,6 +471,35 @@ The same switch as for parallel lookups (see **Spinning-disk deployments** above
 
 Why: on a spinning-disk box (production, 2026-11-30: 2 GB RAM + rotational disk + `mq-deadline`) a big source's child-process rebuild saturated the disk and starved the service's reads and log writes — even `/api/version` timed out at 20 s. What: the rebuild child of the subprocess lane (`IP_RADAR_REBUILD_SUBPROCESS=1`) sets its own IO priority to best-effort lowest at startup — `ioprio_set(IOPRIO_CLASS_BE, 7)`, the same as `ionice -c2 -n7` (disable with `IP_RADAR_REBUILD_IONICE=0`). On schedulers that ignore IO priorities (`mq-deadline`, `none`) this is a no-op; on `bfq` it takes effect, and under contention the rebuild gets only a small share (bfq shares by weight; the lowest level has the smallest weight) while it gets the whole disk when nothing else wants it. The idle class (`ionice -c3`) was deliberately rejected: it only grants bandwidth when the disk is otherwise unused; by that semantics, on a box with steady query traffic a big rebuild would barely progress and would be killed by the stall watchdog (`IP_RADAR_REBUILD_QUIET_MAX_MIN`, 60 minutes without child output counts as hung) and retried in a loop — this is inferred from the semantics, not measured. **On a spinning-disk machine set the disk's scheduler to `bfq`, otherwise the IO priority has no effect**: two files make it survive reboots — `/etc/modules-load.d/bfq.conf` (one line, `bfq`) and a udev rule `/etc/udev/rules.d/60-io-scheduler.rules` (one line, `ACTION=="add|change", KERNEL=="sd[a-z]", ATTR{queue/rotational}=="1", ATTR{queue/scheduler}="bfq"`); without a reboot, `echo bfq > /sys/block/<disk>/queue/scheduler` works until reboot. Check the current scheduler with `cat /sys/block/<disk>/queue/scheduler` (the bracketed one is active). How to confirm it works: on the host `ionice -p <child pid>` answers `best-effort: prio 7`; after a rebuild finishes the container log carries `rebuild child: IO priority set to best-effort lowest` (with the read-back value). If rebuilds get slow enough to approach the 60-minute silence line and log a stall, raise `IP_RADAR_REBUILD_QUIET_MAX_MIN`. This only covers the priority; the rebuild's own memory-map thrashing (a big source took seven hours and never finished on such a box) is #658.
 
+### Optional: built-in recursive resolver (off by default)
+
+The repo ships an optional recursive DNS resolver (Unbound) as a compose service. It is off unless you turn it on — a default deployment neither builds nor starts it, and the app ignores it.
+
+- `IP_RADAR_RESOLVER=unbound:5053` — the app's switch. Put it in `.env.local` (or your deployment's `.env`); empty or unset means resolution stays off.
+- `COMPOSE_PROFILES=resolver` — starts the resolver container. This one is compose's own variable: the command line or the project `.env` count; `.env.local` does not count for it.
+
+To enable both:
+
+```bash
+printf '\nIP_RADAR_RESOLVER=unbound:5053\n' >> .env.local
+COMPOSE_PROFILES=resolver docker compose up -d --build unbound
+docker compose up -d ipradar
+```
+
+Use `printf`, not `echo`: if `.env.local`'s last line has no trailing newline, `echo` appends onto it and corrupts the previous variable's value.
+
+The resolver publishes no ports — only containers on the compose default network can reach it. Its image is only built when you upgrade the pinned version (the Alpine repository keeps only the newest package release, so when upstream ships a new Unbound the old pin turns red at build time — bump the apk version in `docker/unbound/Dockerfile` and the image tag in `docker-compose.yml`, two places):
+
+```bash
+COMPOSE_PROFILES=resolver docker compose build unbound
+```
+
+Day-to-day upgrades (while the profile is on — given on the command line as `COMPOSE_PROFILES=resolver`, or set in `.env` — do not run a bare `up -d --build`: it rebuilds the resolver image too, and turns red as soon as upstream ships a new version):
+
+```bash
+docker compose up -d --build ipradar
+```
+
 ### Maintainer notes
 
 Two traps when cutting a release: the release commit must include at least one non-markdown file change (CI's `paths-ignore` skips `**.md`-only pushes, so an md-only release commit never triggers the tag↔CHANGELOG↔GitHub Release consistency gate); and on the deploy server `git fetch --tags` before build, or the version endpoint falls back to an older baseline and the banner false-announces.
@@ -496,6 +528,7 @@ Every dataset below belongs to its provider — thank you for keeping them open 
 | threatfox | [abuse.ch](https://threatfox.abuse.ch/) | Malware IOC feed (CSV/ZIP; v2 认证导出) | 🔑 |
 | urlhaus | [abuse.ch](https://urlhaus.abuse.ch/) | Malicious URLs → IPs (v2 认证导出) | 🔑 |
 | tweetfeed `*` | [TweetFeed](https://github.com/0xDanielLopez/TweetFeed) | Crowd-sourced IOCs from X/Twitter | |
+| ransomware_live | [Ransomware.live](https://www.ransomware.live/) | Ransomware group attribution: hash / IP / URL / domain → group, plus the group's ATT&CK techniques and tools. Non-commercial use; commercial deployments need written permission from Ransomware.live | 🔑 |
 | ipsum `*` | [IPsum](https://github.com/stamparm/ipsum) | Daily compile of many public blocklists | |
 | firehol `*` | [FireHOL](https://github.com/firehol/blocklist-ipsets) | Level1/2 + abusers/proxies/webserver sublists | |
 | blocklist_de `*` | [Blocklist.de](https://www.blocklist.de/) | 10 attack-type sublists + aggregate | |
@@ -522,6 +555,7 @@ Every dataset below belongs to its provider — thank you for keeping them open 
 | malicious_ip `*` | [romainmarcoux/malicious-ip](https://github.com/romainmarcoux/malicious-ip) | Five-shard union blocklist (~1M distinct IPs, regenerated hourly) | |
 | ustc_blackip | [USTC](https://blackip.ustc.edu.cn/) | Campus self-protection blacklist (~15 years running; unban needs human review) | |
 | mirage_feed | [OffSeq Mirage](https://github.com/offseq/mirage-feed) | Multi-sensor honeypot attacker records (7-day window, tags / ATT&CK / CVE-KEV / confidence) | |
+| netapi | [NetAPI](https://netapi.com/compromised-ips/) | Honeypot attacker records (48-hour window, attack types / ATT&CK / CVE) | |
 | honeypot_fyi | [honeypot.fyi](https://honeypot.fyi/) | Multi-protocol honeypot-fleet attacker blocklist (rolling since 2024, per-IP hit counts) | |
 | gorkemgun_sgb_blocklist | [gorkemgun/sgb-blocklist](https://raw.githubusercontent.com/gorkemgun/sgb-blocklist/main/ipv4.txt) | plain text 行式清单:文件头为 4 行 `#` 注释(标题/Source/Records/Last change),随后每行一个裸 IPv4 地址(数值排序)。无 CSV… (fleet-lifted #366) | |
 | blocklist_netua | [blocklist.net.ua](https://blocklist.net.ua/) | Ukrainian community ban list (WAF and abuse bans; a row leaves the list once its unban date passes) | |

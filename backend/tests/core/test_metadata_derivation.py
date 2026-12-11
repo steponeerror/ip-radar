@@ -27,6 +27,7 @@ OLD_CATEGORIES = {
     "ustc_blackip": "threat",   # 波4 T1 USTC 校园自保黑名单(2026-10-19,非 derived)
     "myip_ms": "threat",        # 波4 T2 myip.ms htaccess 黑名单(2026-10-19,非 derived)
     "mirage_feed": "threat",   # offseq/mirage-feed 多传感器蜜罐攻击真值(#359,2026-11-18)
+    "netapi": "threat",        # NetAPI honeypot attacker feed (48-hour window, hourly; 2026-12-11)
     "scanner_ranges": "threat", # SR-T1 扫描器厂商自报段(2026-10-26,MISP 66+Xpanse,非 derived)
     "cloudzy": "asset",         # 波3 T2 Cloudzy VPS 段标签(2026-10-19,asset 轴非 derived)
     "ip2proxy": "asset", "tor_exits": "asset", "x4bnet_vpn": "asset",
@@ -57,6 +58,7 @@ OLD_CATEGORIES = {
     "maltrail_mass_scanner": "threat",   # 2026-11-30 maltrail mass_scanner 扫描商名单(#685)
     "vps_providers": "asset",   # 2026-12-04 自建 VPS 商家 ASN 表(#824,service=vps 只提示不评分)
     "vps_geofeeds": "asset",   # 2026-12-04 21 家商家官方自报 geofeed(#829+#830,service=vps 只提示不评分)
+    "ransomware_live": "threat",   # 2026-12-09 Ransomware.live TAXII 勒索团伙归属(#1017,自采策展非 derived)
 }
 OLD_RELIABILITY = {
     "ipinfo_lite": 0.95, "iptoasn": 0.90, "cn_isp": 0.85, "geolite_city": 0.85,
@@ -77,6 +79,7 @@ OLD_RELIABILITY = {
     "ustc_blackip": 0.55,       # 波4 T1 USTC 校园自保黑名单(2026-10-19)
     "myip_ms": 0.55,            # 波4 T2 myip.ms htaccess 黑名单(2026-10-19)
     "mirage_feed": 0.65,       # offseq/mirage-feed 多传感器蜜罐攻击真值(#359,2026-11-18;≥3 传感器≥2 网络印证,cf. reportedip 0.65)
+    "netapi": 0.60,            # NetAPI honeypot attacker feed (single-operator fleet, one sensor may list; siberkapan / honeypot_fyi tier)
     "scanner_ranges": 0.90,    # SR-T1 扫描器厂商自报段(2026-10-26,MISP 镜像一跳折档)
     "cloudzy": 0.90,            # 波3 T2 Cloudzy VPS 段标签(2026-10-19)
     "drb_ra": 0.50, "hookzof": 0.50, "thespeedx": 0.50,
@@ -106,6 +109,7 @@ OLD_RELIABILITY = {
     "maltrail_mass_scanner": 0.60,   # 2026-11-30 第三方人工策展扫描商名单(sw_scanners 与 dshield 之间档,#685)
     "vps_providers": 0.80,   # 2026-12-04 自建表,数据来自公开注册库 RIPEstat holder(#824)
     "vps_geofeeds": 0.90,   # 2026-12-04 商家官方自发布,比云厂商 0.95 低一档(#829)
+    "ransomware_live": 0.70,   # 2026-12-09 人工策展团伙归属清单,无发布者置信度字段(#1017,dshield/dataplane/echelon 同档;接入关后校准)
 }
 OLD_AUTHORITATIVE = {
     "is_proxy": ["ip2proxy"], "is_tor": ["tor_exits"], "is_vpn": ["x4bnet_vpn"],
