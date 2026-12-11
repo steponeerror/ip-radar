@@ -28,7 +28,10 @@ const TECHNIQUES_PREVIEW = 12;
 // 链接地址;没有、或地址不是 http(s) 时返回 null(不自己拼网址;做链接
 // 前查协议,P2-3,与 SourceDetailRow.extraHref 同规)。
 function refUrl(o: StixObjectRef, sourceName: string): string | null {
-  const found = o.external_references.find((r) => r.source_name === sourceName && r.url);
+  // r && typeof r === "object":防御后端老版本或别的源原样带的非对象元素
+  // (#1017 终审 P2-5b)——find 回调先验形状再取字段。
+  const found = o.external_references.find(
+    (r) => r && typeof r === "object" && r.source_name === sourceName && r.url);
   return found?.url && /^https?:\/\//.test(found.url) ? found.url : null;
 }
 
@@ -36,7 +39,7 @@ function refUrl(o: StixObjectRef, sourceName: string): string | null {
 // url 同样过 ^https?:// 才保留(P2-3),否则 chip 退成纯文字。
 function mitreRef(o: StixObjectRef): { external_id: string; url?: string } | null {
   const found = o.external_references.find(
-    (r) => r.source_name === "mitre-attack" && typeof r.external_id === "string");
+    (r) => r && typeof r === "object" && r.source_name === "mitre-attack" && typeof r.external_id === "string");
   const url = found?.url && /^https?:\/\//.test(found.url) ? found.url : undefined;
   return found && found.external_id ? { external_id: found.external_id, url } : null;
 }

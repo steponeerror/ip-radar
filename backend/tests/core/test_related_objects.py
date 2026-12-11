@@ -114,7 +114,7 @@ RAW_OBJECTS = {
 
 
 def _view(obj):
-    """B1 契约 §4.7 的 object 七键视图(照 ransomware_live._object_view)。"""
+    """B1 契约 §4.7 的 object 八键视图(照 ransomware_live._object_view)。"""
     return {"stix_type": obj["type"], "stix_id": obj["id"],
             "name": obj.get("name"), "description": obj.get("description"),
             "first_seen": obj.get("first_seen"),
@@ -685,7 +685,10 @@ def test_append_fetches_relationship_endpoints_in_round2(tmp_path):
     → 第二轮补取进 bundle。"""
     from ipdb._stix_export import append_related_objects
     src = _FakeSrc(tmp_path)
-    evidence = dict(EVIDENCE)
+    # deepcopy 而非 dict():浅拷贝后 evidence["extra"].pop(...) 弹的是模块级
+    # EVIDENCE["extra"] 的键,换序跑(如 pytest --lf)会把共享夹具抠缺、
+    # 依赖完整 EVIDENCE 的用例(如测试 9)跟着红(P2-6)。
+    evidence = copy.deepcopy(EVIDENCE)
     evidence["extra"].pop("indicator_stix_id", None)   # 发布者 indicator 只被关系 source_ref 引到
     bundle = _hand_bundle()
     append_related_objects(bundle, "hash", HASH_KEY,

@@ -279,7 +279,9 @@ def test_open_env_read_on_strkeys_env_ok(tmp_path):
     base = _strkeys.keys_base(src)
     env = _lmdb.open_env_read(_db.env_dir(base, _db.read_ptr(base)))
     with env.begin() as txn:
-        assert txn.stat()["entries"] == 1
+        # 主库 = 1 行证据 + 1 条子库名记录(反查索引的子库,K1 #1031)
+        assert txn.stat()["entries"] == 2
+        assert sum(1 for k, _v in txn.cursor() if len(k) == 37) == 1   # 37 字节 = 证据行的库键
 
 
 # ── 重建接线 rebuild_with_keys ─────────────────────────────
@@ -300,6 +302,10 @@ def test_rebuild_error_aborts_keys(tmp_path):
     base = _strkeys.keys_base(src)
     old_epoch = _db.read_ptr(base)
     src.rows = [("b.example", _Ev({}))]
+    # K1 #1031 G5:弃提交时行和索引都不出现——先验证暂存里行和索引都有
+    staged = _strkeys.stage_keys(src)
+    assert staged.reverse_index is not None and staged.reverse_index.items > 0
+    staged.abort()
 
     def _boom(progress=None):
         raise RuntimeError("rebuild exploded")
@@ -309,6 +315,7 @@ def test_rebuild_error_aborts_keys(tmp_path):
         _strkeys.rebuild_with_keys(src)
     assert _db.read_ptr(base) == old_epoch                       # 键库 ptr 不变
     assert not list(tmp_path.glob("*.strkeys.lmdb.*.new.*"))     # 无暂存
+    assert not _db.env_dir(base, old_epoch + 1).exists()         # 新纪元目录不存在(K1 #1031)
     assert src.rebuild_calls == 0
 
 
@@ -329,10 +336,15 @@ def test_raw_swapped_after_ip_commit_keys_not_committed(tmp_path):
     base = _strkeys.keys_base(src)
     old_epoch = _db.read_ptr(base)
     src.rows = [("b.example", _Ev({}))]
+    # K1 #1031 G5:暂存里行和索引都有,弃提交后两者都不出现
+    staged = _strkeys.stage_keys(src)
+    assert staged.reverse_index is not None and staged.reverse_index.items > 0
+    staged.abort()
     with pytest.raises(RuntimeError, match="raw file changed during rebuild"):
         _strkeys.rebuild_with_keys(src)
     assert _db.read_ptr(base) == old_epoch             # 键库不提交
     assert not list(tmp_path.glob("*.strkeys.lmdb.*.new.*"))
+    assert not _db.env_dir(base, old_epoch + 1).exists()   # 新纪元目录不存在(K1 #1031)
 
 
 class _NoKeys(_RebuildingSrc):
