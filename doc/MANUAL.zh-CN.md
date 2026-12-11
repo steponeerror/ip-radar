@@ -22,7 +22,7 @@
 
 ## 1. 首次启动
 
-`docker compose up -d --build` 之后,容器几秒内即可访问--但还没就绪。首次启动会把全部无 key 源（75 个源中的 67 个）下载并构建成数百万条记录。你会看到:
+`docker compose up -d --build` 之后,容器几秒内即可访问--但还没就绪。首次启动会把全部无 key 源（76 个源中的 68 个）下载并构建成数百万条记录。你会看到:
 
 - **顶部进度横幅**实时跟踪无 key 源的下载/构建进度,构建完成后横幅消失。
 - **查询在无 key 源构建完成前保持关闭。**在此之前,查询返回 `503` 与 `X-IPRadar-Reason: warming`——工具拒绝在半成品数据集上给判定。这是刻意的:绝不在残缺证据上出结论。
@@ -119,7 +119,7 @@
 
 ### 域名、URL 与文件哈希
 
-点开一个查询对象的行,详情面板分五段:
+点开一个查询对象的行,详情面板分四段;带出关联对象时再加一段:
 
 - **查询对象信息**:类型、标准写法(点一下复制)、导出 STIX 的按钮。
 - **情报证据**:报过这个查询对象的每个源各一块,内容与 IP 行一样——判定、置信度、标签、恶意软件家族、首见与末见。
@@ -128,7 +128,7 @@
 
 几条边界:
 
-- 证据只来自带域名 / URL / 哈希行的源(现在 ThreatFox、tweetfeed、URLhaus 三个),各自的 IP 证据一点没变。
+- 证据只来自带域名 / URL / 哈希行的源(现在 ThreatFox、tweetfeed、URLhaus、ransomware_live 四个),各自的 IP 证据一点没变。
 - 证据索引里没有的查询对象回「无证据」,与 IP 一样:无证据不等于清白。
 - URL 证据的记法各源不同:URLhaus 同时记到 URL 和主机域名上,ThreatFox 和 tweetfeed 只记 URL。
 - 查询接口不解析、不出网;批量里域名 / URL / 文件哈希的行排在 IP 行之后返回,这类行多的时候后半段会慢一些。
@@ -162,7 +162,7 @@
 
 ## 4. 导出
 
-**CSV**——结果表上方的 `Export CSV` 按钮把当前结果全量导出,带完整证据深度:29 列,含融合判定 + 置信度、逐类型标签与恶意软件家族、去重后的家族词元(`detail_families`)、注册局登记组织名(`org_name`,RIPE/AFRINIC/APNIC/ARIN 注册数据)、聚合的 `reporter_total` / `corroborated` / `verdict_conflict`、跨源最早 `first_seen` / 最晚 `last_seen`、最高源可靠性,以及资产属性全集。可能被电子表格当公式执行的值会加前缀,恶意 feed 数据保持文本。展开超过 50,000 行时自动转为下载模式(表格模式关闭——见[查询](#2-查询))。域名 / URL / 文件哈希的行同样进 CSV:IP 那一列放查询对象,多一列「类型」,后面的证据列与表格一致。
+**CSV**——结果表上方的 `Export CSV` 按钮把当前结果全量导出,带完整证据深度:29 列,含融合判定 + 置信度、逐类型标签与恶意软件家族、去重后的家族词元(`detail_families`)、注册局登记组织名(`org_name`,RIPE/AFRINIC/APNIC/ARIN 注册数据)、聚合的 `reporter_total` / `corroborated` / `verdict_conflict`、跨源最早 `first_seen` / 最晚 `last_seen`、最高源可靠性,以及资产属性全集。可能被电子表格当公式执行的值会加前缀,恶意 feed 数据保持文本。展开超过 50,000 行时自动转为下载模式(表格模式关闭——见[查询](#2-查询))。域名 / URL / 文件哈希的行同样进 CSV:IP 那一列放查询对象,多一列「类型」,后面的证据列与表格一致。导出里含 Ransomware.live 证据时,数据行之后多一行 `Source: Ransomware.live,https://www.ransomware.live`(后补空单元格到表头列数;表格与超过 5 万行的下载两种模式都一样;重新上传该文件时这一行会被计为 1 条无效行)。
 
 **STIX 2.1**——`GET /api/lookup/{ip}/stix` 返回该地址的 STIX 2.1 bundle:每个贡献源一个 identity、地址本身的 IPv4/IPv6 地址对象(按地址族二选一)、它的 location 与 autonomous system(解析得到时才有)、把这些对象连起来的 relationship,以及每条指控分类一个 indicator——带着与 API 相同的逐源证据,外加合并后的恶意软件家族作 `labels` 与一条 `ipradar-detail-summary` 外部引用(家族、首见、末见,只按指控行计算)(纯存档证据不作指控,不产 indicator)。非 IP 的查询对象走 `GET /api/stix?q=<查询对象>`:查询对象本身作 domain-name、url 或 file 对象(文件哈希带 `hashes` 映射),每条指控分类一个同样形状的 indicator,查询对象是子域名、或 URL 的主机名是子域名时,再加一条指向主域名的 `related-to` relationship。镜像内置 `stix2` 库,开箱即用——对接原生讲 STIX 的 SIEM 很顺手。结果表上方的 **Export STIX** 按钮产出同一个 bundle(多行时按钮不可用:域名 / URL / 哈希行在详情面板里导出,IP 行请单独查询)。
 
@@ -176,7 +176,7 @@
 
 ### Sources(默认 tab)
 
-![管理台 Sources tab:76 源（75 公开 + 1 私有蜜罐）、健康、r/源间一致率(θ) 并排、开关（截图待更新）](../assets/manual/04-admin-sources.png)
+![管理台 Sources tab:77 源（76 公开 + 1 私有蜜罐）、健康、r/源间一致率(θ) 并排、开关（截图待更新）](../assets/manual/04-admin-sources.png)
 
 全部源一张清单,按 **Geo & ASN data / Threat intel / Asset attributes** 分组,列有:
 
@@ -210,7 +210,7 @@ Key 是用 `IP_RADAR_API_JWT_SECRET` 签名的 JWT;以 `Authorization: Bearer <k
 
 ## 6. 源生命周期:加 → 评 → 调
 
-自带的 75 个源不是天花板。整条闭环--扩充池子、测量一个源是否真有用、调整或退役--就是为自托管者设计的,每一步要紧的决策都留给人。
+自带的 76 个源不是天花板。整条闭环--扩充池子、测量一个源是否真有用、调整或退役--就是为自托管者设计的,每一步要紧的决策都留给人。
 
 ### 加(Add)
 
@@ -435,6 +435,35 @@ docker compose start ipradar      # 永远不要 `down -v` ——那会删卷
 
 为什么:机械盘机器上(2026-11-30 线上实测,2 GB 内存 + 机械盘 + `mq-deadline`),大源的子进程重建会把磁盘占满,服务进程的读和日志写排不上队,连 `/api/version` 都 20 秒超时。做法:子进程重建(`IP_RADAR_REBUILD_SUBPROCESS=1`)的子进程一启动就把本进程 IO 优先级设成 best-effort 最低档(`ioprio_set(IOPRIO_CLASS_BE, 7)`,等同 `ionice -c2 -n7`;`IP_RADAR_REBUILD_IONICE=0` 可关)。`mq-deadline`/`none` 这类不理 IO 优先级的调度器下是空操作;`bfq` 下生效,最忙时重建只分到一小份(bfq 按权重分,最低档权重最小),没人用时照样独占整盘。刻意不用空闲档(`ionice -c3`):空闲档只在盘完全没人用时才给带宽;按这个语义推断,查询不断的机器上大源重建几乎不走,最后被停顿线(`IP_RADAR_REBUILD_QUIET_MAX_MIN`,60 分钟没读到子进程输出判挂死)杀掉再重试——这条是从语义推出来的,没有专门实测。**机械盘机器把这块盘的调度器设成 `bfq`,否则 IO 优先级不生效**:写两条规则,重启后仍在——开机加载模块 `/etc/modules-load.d/bfq.conf`(内容一行 `bfq`),udev 规则 `/etc/udev/rules.d/60-io-scheduler.rules`(一行 `ACTION=="add|change", KERNEL=="sd[a-z]", ATTR{queue/rotational}=="1", ATTR{queue/scheduler}="bfq"`);不重启的临时办法是 `echo bfq > /sys/block/<盘>/queue/scheduler`。查看当前调度器:`cat /sys/block/<盘>/queue/scheduler`,方括号里的就是。怎么确认生效:宿主机上 `ionice -p <子进程 pid>` 应答 `best-effort: prio 7`;重建结束后容器日志里有 `rebuild child: IO priority set to best-effort lowest`(后面带读回值)。重建因此变慢、逼近 60 分钟静默线报「重建停顿」时,调大 `IP_RADAR_REBUILD_QUIET_MAX_MIN`。这张票只管优先级;重建本身的内存映射抖动(大源在这类机器上七小时没建完)另见 #658。
 
+### 可选:自带递归解析器(默认关)
+
+仓里带一个可选的递归 DNS 解析器(Unbound),做成 compose 服务。不开启就不起——默认部署不构建、不启动它,应用也当它不存在。
+
+- `IP_RADAR_RESOLVER=unbound:5053` —— 应用的开关。写进 `.env.local`(或自己部署目录的 `.env`);留空或不写 = 解析关着。
+- `COMPOSE_PROFILES=resolver` —— 起解析器容器。这个变量是 compose 自己的:命令行或项目目录 `.env` 里给才算,`.env.local` 不算。
+
+两步开:
+
+```bash
+printf '\nIP_RADAR_RESOLVER=unbound:5053\n' >> .env.local
+COMPOSE_PROFILES=resolver docker compose up -d --build unbound
+docker compose up -d ipradar
+```
+
+用 `printf` 不用 `echo`:`.env.local` 末行没有换行时,`echo` 会把新变量接在上一行后面,把前一个变量的值写坏。
+
+解析器不发布任何端口——只有 compose 缺省网络里的容器连得到。镜像只在升钉住版本时才构建(Alpine 仓库只留每个包的最新一版,上游一出新 Unbound 旧版本号就在构建时变红——改 `docker/unbound/Dockerfile` 的 apk 版本号和 `docker-compose.yml` 的 image 标签两处):
+
+```bash
+COMPOSE_PROFILES=resolver docker compose build unbound
+```
+
+日常升级(profile 开着时——命令行给了 `COMPOSE_PROFILES=resolver`,或 `.env` 里写了——不要用不带服务名的 `up -d --build`,它会连带重建解析器镜像,上游一出新版本号就红):
+
+```bash
+docker compose up -d --build ipradar
+```
+
 ### 维护者注记
 
 发版两个坑:release commit 必须含至少一个非 markdown 文件变更(CI 的 `paths-ignore` 跳过纯 `**.md` 推送,纯 md 的发版 commit 不会触发 tag↔CHANGELOG↔GitHub Release 一致性检查闸);部署服务器上构建前先 `git fetch --tags`,否则版本端点回落旧基线、横幅谎报更新。
@@ -496,6 +525,7 @@ docker compose start ipradar      # 永远不要 `down -v` ——那会删卷
 | nerd_medconf | [CESNET NERD](https://nerd.cesnet.cz/) | 中等置信度的信誉 IP（上游由多份公开清单算出） | |
 | honeypot_fyi | [honeypot.fyi](https://honeypot.fyi/) | 多协议蜜罐网络收集的攻击者封禁清单（2024 年起滚动更新，带逐 IP 命中数） | |
 | mirage_feed | [OffSeq Mirage](https://github.com/offseq/mirage-feed) | 多传感器蜜罐的攻击者记录（7 天窗口，带标签、ATT&CK、CVE-KEV 和置信度） | |
+| netapi | [NetAPI](https://netapi.com/compromised-ips/) | 蜜罐的攻击者记录（48 小时窗口，带攻击类型、ATT&CK 和 CVE） | |
 | voipbl | [voipbl.org](https://www.voipbl.org/) | VoIP/SIP 扫描与注册暴破名单（单地址为主，含少量网段） | |
 | maltrail_mass_scanner | [maltrail](https://github.com/stamparm/maltrail) | 大规模扫描商地址策展名单（研究型与商业扫描器），多数行带运营方名称（16,949 带 / 2,251 不带） | |
 
