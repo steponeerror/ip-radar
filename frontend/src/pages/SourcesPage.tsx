@@ -11,7 +11,7 @@ import {
   putAdminToken,
   setSourceEnabled,
 } from "../api";
-import type { BatchState, EvalModelScore, SourceInfo, TaskState, TokenStatus } from "../api";
+import type { BatchState, EvalModelScore, SourceInfo, SourceKeys, TaskState, TokenStatus } from "../api";
 import { isIndeterminate, isTaskActive, isTaskTerminal, stagedFrac } from "../tasks/progress";
 import { useI18n } from "../i18n";
 
@@ -168,6 +168,80 @@ function DetailRow({ label, children }: { label: string; children: ReactNode }) 
   );
 }
 
+/** 证据索引详情值(#1002;三型条数并排小段借鉴 Uptime Kuma 监控列表
+ * MonitorListItem/HeartbeatBar 的多段紧凑密度与文字语义表达:每段带
+ * 明确文字与数字,不靠纯色表达)。四态:not_built(未建)/ unknown
+ * 无 counts(老纪元,只写纪元号 + 等它下一次刷新,绝不渲染猜测的
+ * 0 或 —)/ 有 counts(ok / lagging / 原始文件缺失的 unknown 兑底,
+ * 两行:状态徽章·纪元·写入时间·总行数 + 三型并排)。 */
+function KeysDetailValue({ keys }: { keys: SourceKeys }) {
+  const { t } = useI18n();
+  if (keys.status === "not_built") {
+    return (
+      <span data-detail="keys" className="text-muted-foreground">
+        {t("sources.keys.notBuilt")}
+      </span>
+    );
+  }
+  if (keys.counts == null) {
+    // 老纪元无记录件:未知就不猜——没有任何三型数字
+    return (
+      <span data-detail="keys" className="text-muted-foreground">
+        {keys.epoch != null && (
+          <span>{t("sources.keys.epoch", { n: keys.epoch })} · </span>
+        )}
+        <span>{t("sources.keys.waitingRefresh")}</span>
+      </span>
+    );
+  }
+  const ta = keys.built_at != null ? timeAgo(keys.built_at) : null;
+  return (
+    <span data-detail="keys" className="flex flex-col gap-1">
+      <span className="flex flex-wrap items-center gap-2">
+        {keys.status === "lagging" && (
+          <span
+            data-keys-badge="lagging"
+            title={t("sources.keys.laggingTitle")}
+            className="shrink-0 rounded-md border border-amber-400/40 bg-amber-400/10 px-1.5 py-0.5 text-xs text-amber-400"
+          >
+            {t("sources.keys.lagging")}
+          </span>
+        )}
+        {keys.status === "unknown" && (
+          <span className="text-muted-foreground">{t("sources.keys.statusUnknown")}</span>
+        )}
+        {keys.epoch != null && (
+          <span className="text-muted-foreground">{t("sources.keys.epoch", { n: keys.epoch })}</span>
+        )}
+        {ta != null && (
+          <span className="text-muted-foreground" title={keys.built_at ?? undefined}>
+            {t(ta.key, ta.vars)}
+          </span>
+        )}
+        {keys.total != null && (
+          <span className="text-muted-foreground">
+            {t("sources.keys.total", { n: keys.total.toLocaleString() })}
+          </span>
+        )}
+      </span>
+      <span className="flex flex-wrap items-center gap-x-3 gap-y-0.5 font-mono tabular-nums">
+        <span>
+          <span className="text-muted-foreground">{t("sources.keys.typeDomain")} </span>
+          <span className="text-zinc-200">{keys.counts.domain.toLocaleString()}</span>
+        </span>
+        <span>
+          <span className="text-muted-foreground">{t("sources.keys.typeUrl")} </span>
+          <span className="text-zinc-200">{keys.counts.url.toLocaleString()}</span>
+        </span>
+        <span>
+          <span className="text-muted-foreground">{t("sources.keys.typeHash")} </span>
+          <span className="text-zinc-200">{keys.counts.hash.toLocaleString()}</span>
+        </span>
+      </span>
+    </span>
+  );
+}
+
 export default function SourcesPage({ tasks, batch, onUnauthorized }: SourcesPageProps) {
   const { t } = useI18n();
   const [sources, setSources] = useState<SourceInfo[]>([]);
@@ -274,7 +348,8 @@ export default function SourcesPage({ tasks, batch, onUnauthorized }: SourcesPag
     patch(s.name, { enabled: next });
     try {
       const updated = await setSourceEnabled(s.name, next);
-      patch(s.name, { enabled: updated.enabled, health: updated.health });
+      // keys(#1002):PATCH 返回同构对象,证据索引状态一并同步(徽章不闪旧态)
+      patch(s.name, { enabled: updated.enabled, health: updated.health, keys: updated.keys });
     } catch (e) {
       patch(s.name, { enabled: s.enabled });  // rollback
       failWith(e, t("sources.toggleFailed", { name: s.name }));
@@ -476,11 +551,25 @@ export default function SourcesPage({ tasks, batch, onUnauthorized }: SourcesPag
                                 title={t(`sources.status.${st.id}`)}
                                 className={`h-2 w-2 rounded-full ${st.dot}`}
                               />
-                              <span
-                                className="truncate font-mono text-sm text-zinc-200"
-                                title={s.name}
-                              >
-                                {s.name}
+                              <span className="flex min-w-0 items-center gap-2">
+                                <span
+                                  className="truncate font-mono text-sm text-zinc-200"
+                                  title={s.name}
+                                >
+                                  {s.name}
+                                </span>
+                                {/* 证据索引落后一轮(#1002,Grafana 数据源列表的
+                                    条件徽章交互:健康行零徽章,只有异常主行出
+                                    琥珀色小徽章,悬停说明);其余状态主行不渲染 */}
+                                {s.keys?.status === "lagging" && (
+                                  <span
+                                    data-keys-badge="lagging"
+                                    title={t("sources.keys.laggingTitle")}
+                                    className="shrink-0 rounded-md border border-amber-400/40 bg-amber-400/10 px-1.5 py-0.5 text-xs text-amber-400"
+                                  >
+                                    {t("sources.keys.lagging")}
+                                  </span>
+                                )}
                               </span>
                               <span
                                 className="truncate text-xs text-muted-foreground"
@@ -658,6 +747,12 @@ export default function SourcesPage({ tasks, batch, onUnauthorized }: SourcesPag
                                   <span data-detail="url" className="text-muted-foreground">—</span>
                                 )}
                               </DetailRow>
+                              {/* 证据索引(#1002):仅带键源有这块;其余源零变化 */}
+                              {s.keys != null && (
+                                <DetailRow label={t("sources.detail.keys")}>
+                                  <KeysDetailValue keys={s.keys} />
+                                </DetailRow>
+                              )}
                               {s.health.feeds && s.health.feeds.length > 0 && (
                                 <DetailRow label={t("sources.detail.feeds")}>
                                   <span className="flex flex-wrap gap-x-3 gap-y-0.5">

@@ -814,6 +814,10 @@ class Registry:
             from . import _strkeys
             info["reverse_index"] = _strkeys.reverse_index_state(
                 source.keys_base)
+            # 证据索引三型条数与状态(#1002):写在 reverse_index 之后,
+            # 远离下方 reverse_lookup 与 health 组装段;keys_status 恒回
+            # 词不抛,/api/sources 不得 500 的约定同上。
+            info["keys"] = _strkeys.keys_status(source)
         return info
 
     def list_sources(self) -> list[dict]:

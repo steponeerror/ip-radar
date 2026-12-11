@@ -696,3 +696,131 @@ describe("SourcesPage token wiring (T3)", () => {
     expect(translate("zh-CN", "sources.token.cancel")).toBe("取消");
   });
 });
+
+// ── 证据索引三型条数与状态(#1002):带键源四态 + 普通源对照;按页面
+// 可见文字与语义角色断言,不测内部实现。未知态绝不渲染猜测的 0 或 —。──
+const keyInfo = (over: Partial<NonNullable<SourceInfo["keys"]>>): NonNullable<SourceInfo["keys"]> => ({
+  status: "ok",
+  epoch: 5,
+  built_at: "2026-12-01T06:00:00Z",
+  total: 130994,
+  counts: { domain: 32632, url: 21140, hash: 0 },
+  ...over,
+});
+
+describe("SourcesPage evidence index keys (#1002)", () => {
+  it("ok state: no main-row badge; detail shows Evidence index / Epoch #5 / timeAgo with full UTC title / total / three exact counts (0 renders 0)", async () => {
+    vi.mocked(getSources).mockResolvedValueOnce([
+      src("urlhaus", { fields: ["url"], keys: keyInfo({}) }),
+    ]);
+    const { container } = renderPage();
+    await expandGroup();
+    await waitFor(() => expect(screen.getByText("urlhaus")).toBeInTheDocument());
+    // 主行安静:无落后徽章
+    expect(screen.queryByText("1 round behind")).toBeNull();
+    openDetail("urlhaus");
+    const kv = container.querySelector('[data-detail="keys"]')!;
+    expect(screen.getByText("Evidence index")).toBeInTheDocument();
+    expect(kv.textContent).toContain("Epoch #5");
+    // 写入时间:相对时间 + title 完整 UTC 时间戳
+    expect(kv.querySelector('span[title="2026-12-01T06:00:00Z"]')).not.toBeNull();
+    expect(kv.textContent).toContain("130,994 total");
+    // 三型精确数字:0 行清楚显示 0 而非 -
+    expect(kv.textContent).toContain("Domain 32,632");
+    expect(kv.textContent).toContain("URL 21,140");
+    expect(kv.textContent).toContain("File hash 0");
+  });
+
+  it("lagging state: amber badge on main row without opening detail (with tooltip); detail repeats badge + epoch + time + counts", async () => {
+    vi.mocked(getSources).mockResolvedValueOnce([
+      src("threatfox", {
+        keys: keyInfo({
+          status: "lagging",
+          counts: { domain: 32632, url: 21140, hash: 77222 },
+        }),
+      }),
+    ]);
+    const { container } = renderPage();
+    await expandGroup();
+    const badge = await screen.findByText("1 round behind");
+    expect(badge).toHaveAttribute("data-keys-badge", "lagging");
+    expect(badge).toHaveAttribute(
+      "title",
+      "Raw data updated since this evidence index was built",
+    );
+    // 主行徽章在详情层打开前就已存在(不用点开详情层)
+    expect(container.querySelector('[data-detail="keys"]')).toBeNull();
+    openDetail("threatfox");
+    const badges = screen.getAllByText("1 round behind");
+    expect(badges.length).toBeGreaterThanOrEqual(2);   // 主行 + 详情层各一枚
+    const kv = container.querySelector('[data-detail="keys"]')!;
+    expect(kv.textContent).toContain("Epoch #5");
+    expect(kv.textContent).toContain("77,222");
+    expect(kv.textContent).toContain("130,994 total");
+  });
+
+  it("not_built state: no badge; detail shows Not built with no Epoch or counts", async () => {
+    vi.mocked(getSources).mockResolvedValueOnce([
+      src("ransomware_live", {
+        keys: keyInfo({
+          status: "not_built",
+          epoch: null, built_at: null, total: null, counts: null,
+        }),
+      }),
+    ]);
+    const { container } = renderPage();
+    await expandGroup();
+    await waitFor(() => expect(screen.getByText("ransomware_live")).toBeInTheDocument());
+    expect(screen.queryByText("1 round behind")).toBeNull();
+    openDetail("ransomware_live");
+    const kv = container.querySelector('[data-detail="keys"]')!;
+    expect(kv.textContent).toBe("Not built");
+    expect(screen.getByText("Not built")).toBeInTheDocument();
+    expect(kv.textContent).not.toContain("Epoch #");
+    expect(kv.textContent).not.toContain("Domain");
+    expect(kv.textContent).not.toContain("File hash");
+  });
+
+  it("unknown old epoch (counts null): detail shows Epoch #5 · Waiting for next refresh, never guessed numbers", async () => {
+    vi.mocked(getSources).mockResolvedValueOnce([
+      src("tweetfeed", {
+        keys: keyInfo({
+          status: "unknown",
+          built_at: null, total: null, counts: null,
+        }),
+      }),
+    ]);
+    const { container } = renderPage();
+    await expandGroup();
+    expect(screen.queryByText("1 round behind")).toBeNull();
+    openDetail("tweetfeed");
+    const kv = container.querySelector('[data-detail="keys"]')!;
+    // 精确钉住整段文本:未知就不猜——没有任何三型标题或数字
+    expect(kv.textContent).toBe("Epoch #5 · Waiting for next refresh");
+    expect(screen.getByText("Waiting for next refresh")).toBeInTheDocument();
+    expect(kv.textContent).not.toContain("Domain");
+    expect(kv.textContent).not.toContain("File hash");
+    expect(kv.textContent).not.toContain("0");
+  });
+
+  it("plain source without keys: no badge, no Evidence index row at all", async () => {
+    vi.mocked(getSources).mockResolvedValueOnce([src("feodo")]);
+    const { container } = renderPage();
+    await expandGroup();
+    await waitFor(() => expect(screen.getByText("feodo")).toBeInTheDocument());
+    expect(screen.queryByText("1 round behind")).toBeNull();
+    openDetail("feodo");
+    expect(screen.queryByText("Evidence index")).toBeNull();
+    expect(container.querySelector('[data-detail="keys"]')).toBeNull();
+  });
+
+  it("zh-CN verbatim wording for the evidence-index keys", () => {
+    expect(translate("zh-CN", "sources.detail.keys")).toBe("证据索引");
+    expect(translate("zh-CN", "sources.keys.lagging")).toBe("落后一轮");
+    expect(translate("zh-CN", "sources.keys.notBuilt")).toBe("未建");
+    expect(translate("zh-CN", "sources.keys.waitingRefresh")).toBe("等它下一次刷新");
+    expect(translate("zh-CN", "sources.keys.typeDomain")).toBe("域名");
+    expect(translate("zh-CN", "sources.keys.typeUrl")).toBe("URL");
+    expect(translate("zh-CN", "sources.keys.typeHash")).toBe("文件哈希");
+  });
+});

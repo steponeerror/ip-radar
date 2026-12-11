@@ -55,6 +55,9 @@ MAP_SIZE_MAX = 2 * 1024 * 1024 * 1024
 BATCH_ROWS = 20_000
 # 规范键长度上限(URL 规范键的档;超限 = 编程错误,stage_keys 抛)。
 MAX_KEY_CHARS = 2048
+# 证据索引记录件(#1002):每纪元一份,写进纪元目录(与 revindex.json 同
+# 目录),随 .ptr 一起原子切换;三型条数在写入时数好落盘,请求期只读它。
+KEYS_META_NAME = "keys_meta.json"
 
 
 def keys_base(source) -> Path:
@@ -90,7 +93,9 @@ class StagedKeys:
 
     def __init__(self, base: Path, epoch: int, target: Path, staging: Path,
                  n_keys: int, n_rows: int, raw_sig,
-                 reverse_index: "_revindex.IndexStats | None" = None):
+                 reverse_index: "_revindex.IndexStats | None" = None,
+                 type_counts: "dict[str, int] | None" = None,
+                 raw_files_sig: "list[dict] | None" = None):
         self.base = base
         self.epoch = epoch
         self.target = target
@@ -100,6 +105,12 @@ class StagedKeys:
         self.raw_sig = raw_sig    # stage_keys 入口记的原始文件签名(rebuild_with_keys 第 4 步二取比对用)
         # 反查索引:建成 = IndexStats 计数;开关关着或建失败 = None(#1031)。
         self.reverse_index = reverse_index
+        # keys_meta.json 输入(#1002):三型计数(stage_keys 收行时按
+        # _revindex.key_type_of 数好)+ 原始文件签名(raw_files_signature,
+        # 读侧判「落后一轮」用)。None = 直接构造的旧调用方,commit 不写
+        # 记录件(向后兼容,读侧按 unknown 如实报)。
+        self.type_counts = type_counts
+        self.raw_files_sig = raw_files_sig
 
     def commit(self) -> None:
         """提交:rename 暂存 → .count → .ptr LAST → prune 旧纪元。
@@ -108,6 +119,27 @@ class StagedKeys:
         os.replace),.ptr 最后;然后删 < epoch 的旧纪元目录(照
         _commit_lane:1662-1669 那段循环)。两次 rename 级操作,窗口毫秒级。
         """
+        # keys_meta.json 先刷进暂存目录(#1002),再改名提交:一旦 .ptr
+        # 切到新纪元,读侧一定能读到完整记录件。写失败只 WARNING 照常
+        # 提交(照 revindex.json 先例:约 200 字节的记账文件不挡数据
+        # 切换;读侧随后报 unknown,页面写「等它下一次刷新」,如实状态)。
+        # 只有 OSError 被吞,其他异常照常抛出。
+        if self.type_counts is not None:
+            meta = {
+                "format": 1,
+                "counts": dict(self.type_counts),
+                "total": self.n_keys,
+                "built_at": datetime.now(timezone.utc).strftime(
+                    "%Y-%m-%dT%H:%M:%SZ"),
+                "raw_sig": self.raw_files_sig,
+            }
+            try:
+                write_keys_meta(self.staging, meta)
+            except OSError as exc:
+                logger.warning(
+                    "keys %s: keys_meta.json write failed (%s: %s) — "
+                    "committing without record", self.staging,
+                    type(exc).__name__, str(exc)[-200:])
         # 不用 _lmdb 的 compact:非 writemap 的 env 文件就是真实数据量,
         # os.rename 暂存目录即提交。
         os.rename(self.staging, self.target)
@@ -329,6 +361,11 @@ def stage_keys(source) -> "StagedKeys | None":
     刷新判失败(无证据≠清白,但这是「上游这版真没有键行」的情形)。
     """
     base = keys_base(source)
+    # keys_meta 输入在入口取(#1002):三型签名单独一把尺
+    # (raw_files_signature,与 _lmdb.raw_signature 的防两取漂移尺形状
+    # 不同:相对名 + mtime_ns,跨挂载路径 / 备份还原不误报)。
+    raw_files_sig = raw_files_signature(source)
+    type_counts = {"domain": 0, "url": 0, "hash": 0}
     if not source._path.exists():        # ⓪缺文件 = 空源,同 Source.rebuild 口径(#982 评审 P2-2)
         logger.warning(
             "rebuild %s: raw data file missing (%s) — skipping key store "
@@ -350,6 +387,14 @@ def stage_keys(source) -> "StagedKeys | None":
         # (测试假源形状),证据不丢。
         d = ev.to_dict() if hasattr(ev, "to_dict") else dict(ev)
         rows.append((canonical, d))
+        # 三型计数(#1002):单一权威判法 _revindex.key_type_of(它调
+        # _keys.recognize 并核对往返),不在本模块另抄一套前缀正则——
+        # 今后 _keys 收紧规则时自动同步。认不出(None)不强行塞型、不
+        # 抛(测试假源喂非标准串不炸重建),total 仍等于 n_keys;正常
+        # 源恒 domain+url+hash == total。纯函数,不受反查索引开关影响。
+        kt = _revindex.key_type_of(canonical)
+        if kt is not None:
+            type_counts[kt] += 1
     if not rows:
         cp = _lmdb.count_path(base)
         try:
@@ -414,7 +459,9 @@ def stage_keys(source) -> "StagedKeys | None":
             f"{raw_sig} -> {new_sig}")
     return StagedKeys(base=base, epoch=epoch, target=target, staging=staging,
                       n_keys=n_keys, n_rows=n_rows, raw_sig=raw_sig,
-                      reverse_index=rev)
+                      reverse_index=rev,
+                      type_counts=type_counts,
+                      raw_files_sig=raw_files_sig)
 
 
 def read_rows(base: Path, key: str) -> list[dict]:
@@ -777,3 +824,159 @@ def rebuild_with_keys(source, **kwargs) -> int:
             f"{staged.raw_sig} -> {new_sig}")
     staged.commit()
     return n
+
+
+# ── 证据索引记录件与状态(#1002)──────────────────────────────
+
+
+def raw_files_signature(source) -> "list[dict] | None":
+    """原始数据文件签名,keys_meta.json 的 raw_sig 段与读侧「落后一轮」
+    判定共用同一把尺(#1002,写侧 stage_keys 入口 / 读侧 keys_status 双
+    调,防两处漂移)。清单口径与 source_info(_registry 的 data_files)
+    一致:优先 source._data_files(),无此属性退回 [source._path]。
+
+    逐文件记 {"name", "size", "mtime_ns"}:相对名(在 _data_dir 下取
+    relative_to,否则文件名)——不存绝对路径也不存 st_ino,数据目录换
+    挂载路径或跨盘备份还原后不会把全部源误报成落后;mtime_ns 用整数
+    纳秒,JSON 往返精确相等,无浮点舍入。缺文件 / 非普通文件记
+    None 占位(目录源缺单文件,补上即变)。清单为空或全部文件都不在
+    (含单文件源缺文件)→ None;清单钩子抛异常或 stat 抛非 OSError
+    → None(不设防,同 _lmdb.raw_signature 口径)。按 name 升序。"""
+    try:
+        if hasattr(source, "_data_files"):
+            files = list(source._data_files())
+        else:
+            path = getattr(source, "_path", None)
+            files = [path] if path is not None else []
+    except Exception:
+        return None
+    data_dir = getattr(source, "_data_dir", None)
+    out: list[dict] = []
+    for p in files:
+        if data_dir is not None:
+            try:
+                rel = Path(p).relative_to(data_dir).as_posix()
+            except ValueError:
+                rel = Path(p).name
+        else:
+            rel = Path(p).name
+        try:
+            st = Path(p).stat()
+            if os.path.isfile(str(p)):
+                out.append({"name": rel, "size": st.st_size,
+                            "mtime_ns": st.st_mtime_ns})
+            else:
+                out.append({"name": rel, "size": None, "mtime_ns": None})
+        except OSError:
+            out.append({"name": rel, "size": None, "mtime_ns": None})
+    if not out or all(e["size"] is None for e in out):
+        return None
+    out.sort(key=lambda e: e["name"])
+    return out
+
+
+def write_keys_meta(env_dir: Path, meta: dict) -> None:
+    """提交前把 keys_meta.json 刷进纪元目录(#1002)。名字不带下划线是
+    刻意的:失败注入测试要替换它,补丁计数闸只数带下划线的名字(同
+    write_index_meta 的先例)。经 _lmdb._write_staged + os.replace 刷盘。"""
+    p = Path(env_dir) / KEYS_META_NAME
+    os.replace(_lmdb._write_staged(p, json.dumps(meta, ensure_ascii=False)), p)
+
+
+def _validate_keys_meta(meta) -> bool:
+    """keys_meta.json 结构校验(#1002 §3.3):dict、整数 total >= 0、
+    非空串 built_at、counts 含 domain/url/hash 三个非负整数、raw_sig 为
+    list 或 None。不合法 = 当没记录(read_keys_meta 报 unknown)。"""
+    if not isinstance(meta, dict):
+        return False
+    total = meta.get("total")
+    if not isinstance(total, int) or isinstance(total, bool) or total < 0:
+        return False
+    if not isinstance(meta.get("built_at"), str) or not meta["built_at"]:
+        return False
+    counts = meta.get("counts")
+    if not isinstance(counts, dict):
+        return False
+    for k in ("domain", "url", "hash"):
+        v = counts.get(k)
+        if not isinstance(v, int) or isinstance(v, bool) or v < 0:
+            return False
+    if not isinstance(meta.get("raw_sig"), (list, type(None))):
+        return False
+    return True
+
+
+def read_keys_meta(base: Path) -> "tuple[int | None, dict | None]":
+    """读现役纪元的 keys_meta.json(#1002)。返回 (epoch, meta);epoch
+    取 .ptr。纪元目录切换瞬间防误报:FileNotFoundError 且 ptr 已换,跟
+    新纪元重试一次(最多 2 轮,同 _open_current 协议)。文件不在是老纪
+    元的正常状态(本功能上线前建的),不打警告回 (epoch, None);文件在
+    而读不出 / 结构不合法打一条 WARNING(带路径)回 (epoch, None),
+    绝不抛异常。"""
+    epoch = _lmdb.read_ptr(base)
+    if epoch is None:
+        return None, None
+    p = _lmdb.env_dir(base, epoch) / KEYS_META_NAME
+    for _ in range(2):
+        try:
+            meta = json.loads(p.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            cur = _lmdb.read_ptr(base)
+            if cur is None:
+                return None, None
+            if cur != epoch:
+                epoch = cur
+                p = _lmdb.env_dir(base, epoch) / KEYS_META_NAME
+                continue
+            return epoch, None      # 老纪元无记录件:正常,不警告
+        except (ValueError, OSError, UnicodeDecodeError) as exc:
+            logger.warning(
+                "keys %s: meta file unreadable (%s: %s) — treating as "
+                "no record", p, type(exc).__name__, str(exc)[-200:])
+            return epoch, None
+        if not _validate_keys_meta(meta):
+            logger.warning(
+                "keys %s: meta file failed structure check — treating as "
+                "no record", p)
+            return epoch, None
+        return epoch, meta
+    logger.warning(
+        "keys %s: ptr kept changing (last=%s) — treating as no record",
+        base.name, epoch)
+    return epoch, None
+
+
+def keys_status(source) -> dict:
+    """证据索引状态唯一判法(#1002):Registry.source_info 与将来的健康
+    检查(#989)共用。固定五键 {"status", "epoch", "built_at", "total",
+    "counts"};任何读取异常捕获 + WARNING,绝不让 /api/sources 500。
+
+    status 真值表:ptr 缺失 → not_built(其余四格 None);ptr 在而记录
+    件缺 / 损坏 → unknown(老纪元,页面写「等它下一次刷新」,不猜数字);
+    记录件合法且签名相等 → ok;签名不等 → lagging(原始数据在建库后
+    又更新过);当前签名或记录里的签名任一取不到(如盘上原始文件被删)
+    → unknown 但保留真实 counts / built_at / total。"""
+    empty = {"status": "not_built", "epoch": None, "built_at": None,
+             "total": None, "counts": None}
+    base = keys_base(source)
+    try:
+        epoch, meta = read_keys_meta(base)
+        if epoch is None:
+            return empty
+        out = {"status": "unknown", "epoch": epoch, "built_at": None,
+               "total": None, "counts": None}
+        if meta is None:
+            return out
+        out["built_at"] = meta["built_at"]
+        out["total"] = meta["total"]
+        out["counts"] = {k: meta["counts"][k] for k in ("domain", "url", "hash")}
+        cur = raw_files_signature(source)
+        if cur is None or meta["raw_sig"] is None:
+            return out          # 签名任一侧取不到:unknown 但保留真实读数
+        out["status"] = "ok" if cur == meta["raw_sig"] else "lagging"
+        return out
+    except Exception as exc:
+        logger.warning(
+            "keys %s: status probe failed (%s: %s) — reporting not_built",
+            base.name, type(exc).__name__, str(exc)[-200:])
+        return empty
