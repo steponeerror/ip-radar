@@ -7,8 +7,6 @@
   allowed_sources / asof 传递;
 - lookup / lookup_key 是薄包装,行为逐字节不变(运行时证据 + bench --compare)。
 """
-import ipaddress
-
 import pytest
 
 from ipdb._merge import _assess_classification
@@ -17,6 +15,8 @@ from ipdb._sources._base import CsvSource
 from ipdb._types import EvidenceObservation
 
 ASOF = 1796860800.0   # 2026-12-10T00:00:00Z(语料同一锚)
+FIRST_SEEN = "2026-12-01T00:00:00+00:00"   # 锚前 9 天,近锚几乎不衰减
+FAR_ASOF = ASOF + int(6 * 365.25 * 86400)   # 一远一近,衰减差要能看出来
 
 
 def _obs(**kw):
@@ -76,7 +76,6 @@ ROWS = ("6.6.6.6,c2-server,malicious,80\n"
 
 
 def _loaded_registry(tmp_path):
-    import ipdb._registry as R
     f = tmp_path / "ipsrc.csv"
     f.write_text(ROWS)
     src = _IpSrc(data_dir=tmp_path)
@@ -128,32 +127,36 @@ def test_lookup_with_input_requires_loaded_db(tmp_path):
         reg.lookup_with_input("6.6.6.6")
 
 
+class _KeySrc(CsvSource):
+    """假键源(修批 P2-1:原文件里连续重复定义了两份,提为模块级一份;
+    证据行带固定 first_seen,asof 衰减才有得比)。"""
+
+    name = "keysrc"
+    filename = "keysrc.csv"
+    fields = ("marker",)
+    stale_days = 1
+    reliability = 0.8
+    has_keys = True
+
+    def __init__(self, data_dir):
+        super().__init__(data_dir)
+        self.rows_by_key = {"evil.example": [
+            {"classification_type": "c2-server", "verdict": "malicious",
+             "reliability": 0.8, "confidence": 90,
+             "first_seen": FIRST_SEEN}]}
+
+    def parse_row(self, row):
+        return {"_ip": row[0]}
+
+    def query_key(self, key):
+        return list(self.rows_by_key.get(key, []))
+
+
 def test_lookup_key_with_input_passes_asof(tmp_path):
-    """同一键同锚两次:三件返回两两逐字节相同;与墙钟的 lookup_key 比
-    classifications 只记录不断言(衰减可能差 1)。"""
+    """证据行带固定 first_seen,一近一远两个时间锚各调一次:近锚的
+    classifications["c2-server"]["confidence"] 严格大于远锚(修批 P2-1:
+    原用例同锚两次互比,删掉 asof 传递也不红);同锚两次仍逐字节相同。"""
     import json
-    from ipdb._sources._base import CsvSource as _C
-
-    class _KeySrc(_C):
-        name = "keysrc"
-        filename = "keysrc.csv"
-        fields = ("marker",)
-        stale_days = 1
-        reliability = 0.8
-        has_keys = True
-
-        def __init__(self, data_dir):
-            super().__init__(data_dir)
-            self.rows_by_key = {"evil.example": [
-                {"classification_type": "c2-server", "verdict": "malicious",
-                 "reliability": 0.8, "confidence": 90}]}
-
-        def parse_row(self, row):
-            return {"_ip": row[0]}
-
-        def query_key(self, key):
-            return list(self.rows_by_key.get(key, []))
-
     reg = Registry(sources=[_KeySrc(tmp_path)])
     a = reg.lookup_key_with_input("evil.example", asof=ASOF)
     b = reg.lookup_key_with_input("evil.example", asof=ASOF)
@@ -161,31 +164,31 @@ def test_lookup_key_with_input_passes_asof(tmp_path):
     assert json.dumps(a[2], sort_keys=True) == json.dumps(b[2], sort_keys=True)
     assert [o.source for o in a[1].observations] == \
         [o.source for o in b[1].observations]
+    near = reg.lookup_key_with_input("evil.example", asof=ASOF)[0]
+    far = reg.lookup_key_with_input("evil.example", asof=FAR_ASOF)[0]
+    c_near = near["classifications"]["c2-server"]["confidence"]
+    c_far = far["classifications"]["c2-server"]["confidence"]
+    assert c_near > c_far, (c_near, c_far)
+
+
+def test_lookup_key_with_input_passes_allowed_sources(tmp_path):
+    """allowed_sources 传给取数面:白名单不含 keysrc → 零证据行;
+    含 keysrc / None → 证据回来(修批 P2-1 补的单点)。"""
+    reg = Registry(sources=[_KeySrc(tmp_path)])
+    scope = frozenset({"elsewhere"})
+    payload, inp, _groups = reg.lookup_key_with_input(
+        "evil.example", allowed_sources=scope)
+    assert inp.allowed_sources == scope
+    assert payload["classifications"] == {}
+    payload, inp, _groups = reg.lookup_key_with_input(
+        "evil.example", allowed_sources=frozenset({"keysrc"}))
+    assert payload["classifications"], "白名单含 keysrc 时证据要回来"
+    payload, _inp, _groups = reg.lookup_key_with_input(
+        "evil.example", allowed_sources=None)
+    assert payload["classifications"]
 
 
 def test_lookup_key_wrapper_keeps_wall_clock(tmp_path):
-    from ipdb._sources._base import CsvSource as _C
-
-    class _KeySrc(_C):
-        name = "keysrc"
-        filename = "keysrc.csv"
-        fields = ("marker",)
-        stale_days = 1
-        reliability = 0.8
-        has_keys = True
-
-        def __init__(self, data_dir):
-            super().__init__(data_dir)
-            self.rows_by_key = {"evil.example": [
-                {"classification_type": "c2-server", "verdict": "malicious",
-                 "reliability": 0.8, "confidence": 90}]}
-
-        def parse_row(self, row):
-            return {"_ip": row[0]}
-
-        def query_key(self, key):
-            return list(self.rows_by_key.get(key, []))
-
     reg = Registry(sources=[_KeySrc(tmp_path)])
     assert reg.lookup_key("evil.example") == \
         reg.lookup_key_with_input("evil.example")[0]
