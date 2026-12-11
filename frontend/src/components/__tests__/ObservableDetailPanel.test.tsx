@@ -17,7 +17,7 @@ const ca: ClassificationAssessment = {
 
 const row = (key_type: ObservableResult["key_type"], key: string): ObservableResult => ({
   key, key_type, raw: key, error: null,
-  classifications: { blacklist: ca }, attributes: {}, threat: {},
+  classifications: { blacklist: ca }, attributes: {}, threat: { verdict: "malicious", confidence: 80, types: ["blacklist"], is_cdn: false },
 });
 
 const lookupOk = () => Promise.resolve({

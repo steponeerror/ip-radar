@@ -3,7 +3,7 @@ import {
   isFamilyEntry, nextOffset, remaining,
   getReverseCooldown, setReverseCooldown,
 } from "../reverseLookup";
-import type { ReverseLookupResponse } from "../api";
+import type { ReverseLookupResponse } from "../../api";
 
 // #1033 K3:反查纯函数的钉子。nextOffset 用 limit 不用 returned(后端
 // 「排除自己」在切页之后做,某页可能少回一条,backend/main.py:1261 同口径)。
