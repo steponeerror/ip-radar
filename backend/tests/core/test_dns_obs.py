@@ -933,16 +933,24 @@ def test_commit_round_skips_invalid_and_out_of_window_rows(tmp_path):
     idx.commit_round(
         [make_row("2026-12-11T08:05:00Z", "NEW.EXAMPLE"),   # 未规范化 → 跳过
          make_row("2026-11-01T08:05:00Z", "old.example"),   # 窗口外 → 跳过
+         make_row("2026-12-11T08:05:00Z", "old.example"),   # 窗口内,与上行同键
          make_row("2026-12-11T08:05:00Z", "new.example")],  # 合法 → 入表
         round_record=record,
         names_in_round=["new.example", "PENDING.EXAMPLE", "bad_"])
     st = idx.stats()
-    assert st["names"] == 2 and st["entries"] == 2
+    assert st["names"] == 3 and st["entries"] == 3
     assert idx.query_name("new.example")["state"] == "current"
     assert idx.query_name("new.example")["last_round_at"] == \
         "2026-12-11T08:10:00Z"
-    assert idx.query_name("old.example")["state"] == "not_in_scope"
     assert idx.query_name("base.example")["state"] == "history"
+    # 窗口外同行必须被滤掉,不能并进同键条目拉低 first_seen、虚增
+    # observations(commit_round 尾部的驱逐会把纯窗口外条目删掉,
+    # 钉这条得靠同键合并被污染才红)
+    q_old = idx.query_name("old.example")
+    assert q_old["state"] == "current"
+    assert q_old["records"][0]["observations"] == 1
+    assert q_old["records"][0]["first_seen"] == \
+        q_old["records"][0]["last_seen"] == "2026-12-11T08:05:00Z"
     # 名单规范化后进集合(查得到 = 存的是规范形)
     assert idx.in_last_round_names("pending.example") is True
 
