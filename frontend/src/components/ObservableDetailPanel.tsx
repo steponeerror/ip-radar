@@ -116,7 +116,10 @@ export function ObservableDetailPanel({ r, onExportStix, onRelatedKeyQuery }: {
         </div>
         {r.raw !== r.key && (
           <div className="ml-1 mt-1 text-xs text-muted-foreground">
-            <span className="text-muted-foreground/70">{t("result.observable.raw")}</span>: {" "}
+            {/* #1033 K3:非 IP 行进对比度扫描面(反查态要展开域名行)后,这个
+                70% 透明度标签在深色底 4.18:1 不过 4.5 门 → 提到全量
+                text-muted-foreground(与同 div 其它文字同色) */}
+            <span className="text-muted-foreground">{t("result.observable.raw")}</span>: {" "}
             <span className="font-mono">{r.raw}</span>
           </div>
         )}

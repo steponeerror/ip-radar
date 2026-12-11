@@ -185,6 +185,93 @@ RESULTS = {
     "205.185.112.1": _plain("205.185.112.1", "United States", "Las Vegas"),
 }
 
+# 反查态夹具(#1033 K3):一组非 IP 行(域名 + URL,malware_names 含排除名
+# unknown)供六态扫描。常量名避开 B1 的 OBS_DOMAIN / MIXED_INPUTS(合并避让,
+# 任务书 §12);行的形状与 B1 的 OBS_DOMAIN 同一画法。
+REV_CLASSIFICATION = {
+    "type": "blacklist", "verdict": "malicious", "detected": True,
+    "confidence": 80, "algorithm": "logodds", "corroborated": True,
+    "reporter_total": 3, "verdict_conflict": False, "has_archive": False,
+    "malware_names": ["Akira", "unknown"],
+    "details": [{"source": "threatfox", "verdict": "malicious", "reliability": 0.9,
+                 "first_seen": "2026-11-01", "last_seen": "2026-12-01",
+                 "comment": "C2 domain observed", "tags": ["c2"],
+                 "native_categories": ["c2"]}],
+    "sources": [],
+}
+REV_DOMAIN_ROW = {
+    "key": "ransom.example.com", "key_type": "domain", "raw": "Ransom.Example.COM.",
+    "error": None,
+    "classifications": {"blacklist": REV_CLASSIFICATION},
+}
+REV_URL_ROW = {
+    "key": "http://cdn.example.net/a.js", "key_type": "url",
+    "raw": "HTTP://Cdn.Example.NET/a.js", "error": None,
+    "classifications": {"blacklist": REV_CLASSIFICATION},
+}
+REV_INPUTS = ["ransom.example.com", "http://cdn.example.net/a.js"]
+REV_RESULTS = {
+    "ransom.example.com": REV_DOMAIN_ROW,
+    "http://cdn.example.net/a.js": REV_URL_ROW,
+}
+
+# 流夹具可切换(与 API_ROUTES 的过期 / 演示态同做法):main 在混合批态把
+# inputs/results 换成 MIXED_*,扫完换回。handle_api 闭包读本字典。
+STREAM_STATE = {"inputs": IPS, "results": RESULTS}
+
+# 反查回应夹具(#1033 K3,形状 = backend/ipdb/_api_models.py ReverseLookupOut;
+# 「值是 null 的键不出现在 JSON 里」,夹具也照此省键)。六态:ok / blocked /
+# not_built / partial(含 psl_version.index_matches_current=false)/ 家族段展开 /
+# 429(make_handle_api 按 REVERSE_STATE 回 429 信封)。
+def _rev_item(kt, key, src):
+    return {"key_type": kt, "key": key, "source": src, "last_seen": "2026-12-01"}
+
+_REV_SOURCES = [
+    {"source": "threatfox", "indexed": True, "count": 3},
+    {"source": "urlhaus", "indexed": True, "count": 2},
+]
+REVERSE_OK_DOMAIN = {
+    "mode": "registrable_domain", "group": {"name": "example.com"}, "status": "ok",
+    "total": 53, "offset": 0, "limit": 50, "returned": 2,
+    "items": [_rev_item("domain", "a.example.com", "threatfox"),
+              _rev_item("url", "http://b.example.net/x.js", "urlhaus")],
+    "sources": _REV_SOURCES,
+    "psl_version": {"current": "2026-12-01", "index_matches_current": True},
+}
+REVERSE_OK_FAMILY = {
+    "mode": "family", "group": {"name": "Akira"}, "status": "ok",
+    "total": 2, "offset": 0, "limit": 50, "returned": 2,
+    "items": [_rev_item("domain", "a.example.com", "threatfox"),
+              _rev_item("url", "http://b.example.net/x.js", "urlhaus")],
+    "sources": _REV_SOURCES,
+}
+REVERSE_BLOCKED_DOMAIN = {
+    "mode": "registrable_domain", "group": {"name": "example.com"}, "status": "blocked",
+    "total": 5319, "offset": 0, "limit": 50, "returned": 0,
+    "items": [], "sources": [],
+}
+REVERSE_NOT_BUILT_DOMAIN = {
+    "mode": "registrable_domain", "group": {"name": "example.com"}, "status": "not_built",
+    "total": 0, "offset": 0, "limit": 50, "returned": 0,
+    "items": [], "sources": [],
+}
+REVERSE_PARTIAL_DOMAIN = {
+    "mode": "registrable_domain", "group": {"name": "example.com"}, "status": "partial",
+    "total": 2, "offset": 0, "limit": 50, "returned": 1,
+    "items": [_rev_item("domain", "a.example.com", "urlhaus")],
+    "sources": [{"source": "threatfox", "indexed": False, "reason": "not_built"},
+                {"source": "urlhaus", "indexed": True, "count": 1}],
+    "psl_version": {"current": "2026-12-01", "index_matches_current": False},
+}
+REVERSE_STATES = {
+    "ok": {"domain": REVERSE_OK_DOMAIN, "family": REVERSE_OK_FAMILY},
+    "blocked": {"domain": REVERSE_BLOCKED_DOMAIN, "family": REVERSE_OK_FAMILY},
+    "not_built": {"domain": REVERSE_NOT_BUILT_DOMAIN, "family": REVERSE_OK_FAMILY},
+    "partial": {"domain": REVERSE_PARTIAL_DOMAIN, "family": REVERSE_OK_FAMILY},
+    "family": {"domain": REVERSE_OK_DOMAIN, "family": REVERSE_OK_FAMILY},
+}
+REVERSE_STATE = {"name": "ok"}
+
 DB_STATUS = {"last_updated": "2026-12-04T00:00:00Z", "total_records": 1234567,
              "scalar_records": 1100000, "threat_records": 120000,
              "asset_records": 14567, "is_stale": False, "warnings": [],
@@ -287,6 +374,14 @@ OPS_REPORT_MD = """# 健康轮 12-05 19:00 — 失败。有门红:G_PROBE。
 """
 
 API_ROUTES = {  # 键 = /api 后的路径段(与 handle_api 的 path 口径一致)
+    # 单键查询(#1033 K3:展开非 IP 行时面板会发 GET /api/lookup?q=,缺
+    # 夹具会回 {}、面板读 resolver 崩掉整页)。related 空、resolver 恒未配
+    # (切法一契约);result 不被面板消费(证据段用行自带数据),给最小形状。
+    "/lookup": {"key": {"type": "domain", "value": "x", "raw": "x"},
+                "result": {"key": "x", "key_type": "domain", "raw": "x",
+                           "classifications": {}, "error": None},
+                "related": [],
+                "resolver": {"configured": False, "reachable": None}},
     "/db-status": DB_STATUS,
     "/version": VERSION,
     "/users/me": {"id": "u1", "email": "admin@ipradar.local"},
@@ -397,11 +492,14 @@ API_ROUTES = {  # 键 = /api 后的路径段(与 handle_api 的 path 口径一�
         }}},
 }
 
-# 与 backend/ipdb/_stream.py 事件面同形:start/row/done(api.ts readStream 消费)
+# 与 backend/ipdb/_stream.py 事件面同形:start/row/done(api.ts readStream 消费)。
+# 行集读 STREAM_STATE(混合批态切夹具用)
 def stream_body():
-    lines = [json.dumps({"type": "start", "total": len(IPS)})]
-    for idx, ip in enumerate(IPS):
-        lines.append(json.dumps({"type": "row", "idx": idx, "result": RESULTS[ip]}))
+    inputs = STREAM_STATE["inputs"]
+    results = STREAM_STATE["results"]
+    lines = [json.dumps({"type": "start", "total": len(inputs)})]
+    for idx, key in enumerate(inputs):
+        lines.append(json.dumps({"type": "row", "idx": idx, "result": results[key]}))
     lines.append(json.dumps({"type": "done", "invalid_lines": 0,
                              "ipv6_unsupported": 0}))
     return "\n".join(lines) + "\n"
@@ -415,6 +513,17 @@ def make_handle_api():
         if path == "/query/stream":
             return route.fulfill(content_type="application/x-ndjson",
                                  body=stream_body())
+        # 反查(#1033 K3):按当前态回 200 / 429 信封(retry_after=60)
+        if path in ("/lookup/by-family", "/lookup/by-domain"):
+            name = REVERSE_STATE["name"]
+            if name == "ratelimited":
+                return route.fulfill(content_type="application/json", status=429,
+                                     body=json.dumps({"error": {"code": "rate_limited",
+                                                                "message": "slow down",
+                                                                "retry_after": 60}}))
+            kind = "domain" if path == "/lookup/by-domain" else "family"
+            return route.fulfill(content_type="application/json",
+                                 body=json.dumps(REVERSE_STATES[name][kind]))
         spec = API_ROUTES.get(path, {})
         return route.fulfill(content_type="application/json",
                              body=json.dumps(spec))
@@ -687,8 +796,9 @@ def open_public(pw_browser, handle_api, theme, width: int = 1440):
               timeout=45000)
     return ctx, page
 
-def run_public_query(page):
-    page.fill("#ips", "\n".join(IPS))
+def run_public_query(page, inputs=None):
+    inputs = IPS if inputs is None else inputs
+    page.fill("#ips", "\n".join(inputs))
     page.click("button[type=submit]")
     page.wait_for_selector("table tbody tr td", timeout=60000)
     for _ in range(60):
@@ -767,6 +877,7 @@ def main():
     demo_scans = 0
     confirm_scans = 0
     archive_scans = 0
+    reverse_scans = 0
     try:
         with sync_playwright() as p:
             exe = os.environ.get("IP_RADAR_SCAN_CHROMIUM") or None
@@ -790,6 +901,50 @@ def main():
                 hover_rounds += 1
                 if not hit:
                     hover_canary_fail += 1
+
+            REV_SHOT = REPO / "assets" / "verification" / "1033-k3"
+
+            def scan_reverse_state(page, name, theme, width):
+                # #1033 K3 反查态一轮:切夹具 → 重查 → 展开域名行 → 按态点
+                # 「查看」或家族名 chip → 自检这一态的特征文字在屏 → 扫描 +
+                # 悬停 + 截图。自检不满足回 False(main 里 exit 3)。
+                nonlocal reverse_scans
+                REVERSE_STATE["name"] = name
+                # 上一态展开过的行如果新查询里同序号行还在,ResultTable 的展开
+                # 状态会带着旧面板进新一轮 → 先收掉,保证这轮从折叠态开始
+                exp = page.locator("tbody tr[aria-expanded=true]")
+                if exp.count() > 0:
+                    exp.first.click()
+                    page.wait_for_timeout(200)
+                # 行集夹具换成非 IP 行(B1 混合批同做法),扫完换回
+                STREAM_STATE["inputs"] = REV_INPUTS
+                STREAM_STATE["results"] = REV_RESULTS
+                run_public_query(page, REV_INPUTS)
+                page.locator("tbody tr", has_text="ransom.example.com").first.click()
+                page.wait_for_timeout(400)
+                expect = {
+                    "ok": ("查看", "再取一页"),
+                    "blocked": ("查看", "多人共用的托管地址"),
+                    "not_built": ("查看", "反查索引"),
+                    "partial": ("查看", "公共后缀列表"),
+                    "family": ("Akira", "同一家族名 Akira 下的其他查询对象"),
+                    "ratelimited": ("查看", "查询太频繁"),
+                }[name]
+                page.get_by_role("button", name=expect[0]).first.click()
+                page.wait_for_selector(f"text={expect[1]}", timeout=8000)
+                if name == "family" and page.locator("button", has_text="unknown").count() != 0:
+                    print("exit 3:反查家族态自检失败(排除名单里的 unknown chip "
+                          "变成了按钮)——扫描面失真,门结果不可信")
+                    return False
+                absorb(scan_page(page, f"public-reverse-{name}@{width}", theme))
+                hover(page, f"public-reverse-{name}@{width}", theme)
+                REV_SHOT.mkdir(parents=True, exist_ok=True)
+                page.screenshot(path=str(REV_SHOT / f"{name}-{theme}.png"))
+                reverse_scans += 1
+                REVERSE_STATE["name"] = "ok"
+                STREAM_STATE["inputs"] = IPS
+                STREAM_STATE["results"] = RESULTS
+                return True
 
             for width in VIEWPORTS:
                 for theme in ("light", "dark"):
@@ -822,6 +977,13 @@ def main():
                     absorb(scan_page(page, f"public-expanded@{width}", theme))
                     if width == 1440:
                         hover(page, f"public-expanded@{width}", theme)
+                    if width == 1440:
+                        # #1033 K3:反查六态,只 1440 档(悬停档),深浅各一次;
+                        # 截图在 assets/verification/1033-k3/。自检不满足 exit 3。
+                        for rev_name in ("ok", "blocked", "not_built", "partial",
+                                         "family", "ratelimited"):
+                            if not scan_reverse_state(page, rev_name, theme, width):
+                                return 3
                     if width == 768:
                         # #859 + #862 评审 P2-2:三条几何 + 零 rect;截图在
                         # assert_768_geometry 内部先于断言拍(失败也留证)
@@ -999,6 +1161,8 @@ def main():
                         hover(page, f"ops-archive-ledger@{width}", theme)
                     ctx.close()
             browser.close()
+        print(f"反查态(#1033 K3):六态 × 深浅两档 = {reverse_scans} 次扫描,"
+              f"截图在 assets/verification/1033-k3/")
     finally:
         httpd.shutdown()
         httpd.server_close()  # P2-4:补释放套接字,旧代码只 shutdown 不 close
