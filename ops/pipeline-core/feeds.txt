@@ -78,6 +78,7 @@ https://www.voipbl.org/update/ # voipbl(一行一个 IPv4 网段;首行 `# TOTAL
 https://raw.githubusercontent.com/stamparm/maltrail/master/data/mass_scanner.txt # maltrail_mass_scanner(一行一个 IP,行尾 # 组织名;无内部时间戳)
 https://feeds.offseq.com/mirage-feed/latest/attackers-7d.csv # mirage_feed(仅全记录面;ipv4-1d/30d 同数据面不双收,#359)
 https://netapi.com/api2/?method=compromised&dataset_type=ip&format=jsonl # netapi(仅 JSON Lines 面;纯文本清单与 CSV 面同地址不双收)
+https://netapi.com/api2/?method=compromised&dataset_type=url&format=jsonl # netapi_domains(域名清单面;CC BY 4.0)
 https://nerd.cesnet.cz/nerd/data/bad_ips_med_conf.txt # nerd_medconf(CESNET NERD 中置信;上游礼貌 ≤1 次/h,健康轮日探不违)
 https://api.abuseipdb.com/api/v2/blacklist # abuseipdb(无 key 探测=401→TOKEN_REQUIRED 读数)
 https://otx.alienvault.com/api/v1/pulses/activity # otx(无 key 探测=401→TOKEN_REQUIRED 读数;审后补 reviewer P1-1)
