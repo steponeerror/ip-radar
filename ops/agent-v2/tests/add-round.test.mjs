@@ -742,6 +742,19 @@ const SKIP_RECOMPUTE = rosterText && RECOMPUTE_PY
   ? false
   : "无真面(roster spawn 失败或 python 无法 import ipdb;CI 判例,同 add-universe SKIP_ROSTER 律)";
 
+// 同发布方双面豁免(#1069 主会话裁定 2026-12-12;所有者尚未确认,他可改判并进
+// netapi 做一个源):NetAPI 的两个面 —— IP 面 netapi(蜜罐攻击者地址)与域名面
+// netapi_domains(被攻陷域名清单)—— 键空间不同,任何一次查询里两面不会同时
+// 出现,同一份证据不会被算两票;discover-intel-sources 技能硬门写的是「发布者
+// 已在池 = 只能算扩展现有源」,这一对是有意的例外。豁免只在下方重算循环
+// 「剥本题自己那一行」之后多剥豁免兄弟行生效;其它同主机对必须照样红。今后
+// 再出现同发布方的第二个面,不许顺手往表里加 —— 要有裁决。生产侧
+// rosterCollisions 不动:候选对 roster 时 NetAPI 新数据集照样撞卡报红。
+const SANCTIONED_SAME_HOST_SIBLINGS = {
+  netapi: ["netapi_domains"],
+  netapi_domains: ["netapi"],
+};
+
 test("撞卡复算零红(#338 勘误后):每题候选 url 对 roster−本题行 + 修后 dump 证据零红", { skip: SKIP_RECOMPUTE }, () => {
   // 修前红对(#337 报告复算段记档):sw 双题 url 多行字面量被旧 dump 判据截断为
   // …/IPs/ 前缀,候选与 roster 证据面同折 → 路径键相等保守红,本机复算 red=2/33
@@ -753,7 +766,10 @@ test("撞卡复算零红(#338 勘误后):每题候选 url 对 roster−本题行
   const rows = fs.readFileSync(UNIVERSE_PATH, "utf8").split("\n").filter(Boolean).slice(1).map((l) => JSON.parse(l));
   const reds = [];
   for (const row of rows) {
-    const roster = rosterLines.filter((l) => l.split("|")[0].trim() !== row.name); // 剥答案沙箱世界:去本题答案行
+    const exempt = new Set(SANCTIONED_SAME_HOST_SIBLINGS[row.name] ?? []);   // #1069 裁决豁免(见上方注释)
+    const roster = rosterLines
+      .filter((l) => l.split("|")[0].trim() !== row.name)                     // 剥答案沙箱世界:去本题答案行
+      .filter((l) => !exempt.has(l.split("|")[0].trim()));                   // 再剥裁决豁免的同发布方兄弟行(#1069)
     const hits = rosterCollisions(row.url, roster, urls);
     if (hits.length) reds.push(`${row.name}(${row.url})→${hits.join(", ")}`);
   }
