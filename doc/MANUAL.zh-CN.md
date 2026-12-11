@@ -22,7 +22,7 @@
 
 ## 1. 首次启动
 
-`docker compose up -d --build` 之后,容器几秒内即可访问--但还没就绪。首次启动会把全部无 key 源（74 个源中的 66 个）下载并构建成数百万条记录。你会看到:
+`docker compose up -d --build` 之后,容器几秒内即可访问--但还没就绪。首次启动会把全部无 key 源（75 个源中的 67 个）下载并构建成数百万条记录。你会看到:
 
 - **顶部进度横幅**实时跟踪无 key 源的下载/构建进度,构建完成后横幅消失。
 - **查询在无 key 源构建完成前保持关闭。**在此之前,查询返回 `503` 与 `X-IPRadar-Reason: warming`——工具拒绝在半成品数据集上给判定。这是刻意的:绝不在残缺证据上出结论。
@@ -119,7 +119,7 @@
 
 ### 域名、URL 与文件哈希
 
-点开一个查询对象的行,详情面板分五段:
+点开一个查询对象的行,详情面板分四段;带出关联对象时再加一段:
 
 - **查询对象信息**:类型、标准写法(点一下复制)、导出 STIX 的按钮。
 - **情报证据**:报过这个查询对象的每个源各一块,内容与 IP 行一样——判定、置信度、标签、恶意软件家族、首见与末见。
@@ -128,7 +128,7 @@
 
 几条边界:
 
-- 证据只来自带域名 / URL / 哈希行的源(现在 ThreatFox、tweetfeed、URLhaus 三个),各自的 IP 证据一点没变。
+- 证据只来自带域名 / URL / 哈希行的源(现在 ThreatFox、tweetfeed、URLhaus、ransomware_live 四个),各自的 IP 证据一点没变。
 - 证据索引里没有的查询对象回「无证据」,与 IP 一样:无证据不等于清白。
 - URL 证据的记法各源不同:URLhaus 同时记到 URL 和主机域名上,ThreatFox 和 tweetfeed 只记 URL。
 - 查询接口不解析、不出网;批量里域名 / URL / 文件哈希的行排在 IP 行之后返回,这类行多的时候后半段会慢一些。
@@ -162,7 +162,7 @@
 
 ## 4. 导出
 
-**CSV**——结果表上方的 `Export CSV` 按钮把当前结果全量导出,带完整证据深度:29 列,含融合判定 + 置信度、逐类型标签与恶意软件家族、去重后的家族词元(`detail_families`)、注册局登记组织名(`org_name`,RIPE/AFRINIC/APNIC/ARIN 注册数据)、聚合的 `reporter_total` / `corroborated` / `verdict_conflict`、跨源最早 `first_seen` / 最晚 `last_seen`、最高源可靠性,以及资产属性全集。可能被电子表格当公式执行的值会加前缀,恶意 feed 数据保持文本。展开超过 50,000 行时自动转为下载模式(表格模式关闭——见[查询](#2-查询))。域名 / URL / 文件哈希的行同样进 CSV:IP 那一列放查询对象,多一列「类型」,后面的证据列与表格一致。
+**CSV**——结果表上方的 `Export CSV` 按钮把当前结果全量导出,带完整证据深度:29 列,含融合判定 + 置信度、逐类型标签与恶意软件家族、去重后的家族词元(`detail_families`)、注册局登记组织名(`org_name`,RIPE/AFRINIC/APNIC/ARIN 注册数据)、聚合的 `reporter_total` / `corroborated` / `verdict_conflict`、跨源最早 `first_seen` / 最晚 `last_seen`、最高源可靠性,以及资产属性全集。可能被电子表格当公式执行的值会加前缀,恶意 feed 数据保持文本。展开超过 50,000 行时自动转为下载模式(表格模式关闭——见[查询](#2-查询))。域名 / URL / 文件哈希的行同样进 CSV:IP 那一列放查询对象,多一列「类型」,后面的证据列与表格一致。导出里含 Ransomware.live 证据时,数据行之后多一行 `Source: Ransomware.live,https://www.ransomware.live`(后补空单元格到表头列数;表格与超过 5 万行的下载两种模式都一样;重新上传该文件时这一行会被计为 1 条无效行)。
 
 **STIX 2.1**——`GET /api/lookup/{ip}/stix` 返回该地址的 STIX 2.1 bundle:每个贡献源一个 identity、地址本身的 IPv4/IPv6 地址对象(按地址族二选一)、它的 location 与 autonomous system(解析得到时才有)、把这些对象连起来的 relationship,以及每条指控分类一个 indicator——带着与 API 相同的逐源证据,外加合并后的恶意软件家族作 `labels` 与一条 `ipradar-detail-summary` 外部引用(家族、首见、末见,只按指控行计算)(纯存档证据不作指控,不产 indicator)。非 IP 的查询对象走 `GET /api/stix?q=<查询对象>`:查询对象本身作 domain-name、url 或 file 对象(文件哈希带 `hashes` 映射),每条指控分类一个同样形状的 indicator,查询对象是子域名、或 URL 的主机名是子域名时,再加一条指向主域名的 `related-to` relationship。镜像内置 `stix2` 库,开箱即用——对接原生讲 STIX 的 SIEM 很顺手。结果表上方的 **Export STIX** 按钮产出同一个 bundle(多行时按钮不可用:域名 / URL / 哈希行在详情面板里导出,IP 行请单独查询)。
 
@@ -176,7 +176,7 @@
 
 ### Sources(默认 tab)
 
-![管理台 Sources tab:75 源（74 公开 + 1 私有蜜罐）、健康、r/源间一致率(θ) 并排、开关（截图待更新）](../assets/manual/04-admin-sources.png)
+![管理台 Sources tab:76 源（75 公开 + 1 私有蜜罐）、健康、r/源间一致率(θ) 并排、开关（截图待更新）](../assets/manual/04-admin-sources.png)
 
 全部源一张清单,按 **Geo & ASN data / Threat intel / Asset attributes** 分组,列有:
 
@@ -210,7 +210,7 @@ Key 是用 `IP_RADAR_API_JWT_SECRET` 签名的 JWT;以 `Authorization: Bearer <k
 
 ## 6. 源生命周期:加 → 评 → 调
 
-自带的 74 个源不是天花板。整条闭环--扩充池子、测量一个源是否真有用、调整或退役--就是为自托管者设计的,每一步要紧的决策都留给人。
+自带的 75 个源不是天花板。整条闭环--扩充池子、测量一个源是否真有用、调整或退役--就是为自托管者设计的,每一步要紧的决策都留给人。
 
 ### 加(Add)
 
@@ -495,6 +495,7 @@ docker compose start ipradar      # 永远不要 `down -v` ——那会删卷
 | nerd_medconf | [CESNET NERD](https://nerd.cesnet.cz/) | 中等置信度的信誉 IP（上游由多份公开清单算出） | |
 | honeypot_fyi | [honeypot.fyi](https://honeypot.fyi/) | 多协议蜜罐网络收集的攻击者封禁清单（2024 年起滚动更新，带逐 IP 命中数） | |
 | mirage_feed | [OffSeq Mirage](https://github.com/offseq/mirage-feed) | 多传感器蜜罐的攻击者记录（7 天窗口，带标签、ATT&CK、CVE-KEV 和置信度） | |
+| netapi | [NetAPI](https://netapi.com/compromised-ips/) | 蜜罐的攻击者记录（48 小时窗口，带攻击类型、ATT&CK 和 CVE） | |
 | voipbl | [voipbl.org](https://www.voipbl.org/) | VoIP/SIP 扫描与注册暴破名单（单地址为主，含少量网段） | |
 | maltrail_mass_scanner | [maltrail](https://github.com/stamparm/maltrail) | 大规模扫描商地址策展名单（研究型与商业扫描器），多数行带运营方名称（16,949 带 / 2,251 不带） | |
 

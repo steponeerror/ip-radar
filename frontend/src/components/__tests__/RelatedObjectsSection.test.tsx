@@ -135,4 +135,15 @@ describe("RelatedObjectsSection (direct render, fix-B3 P2-5)", () => {
     expect(screen.queryByRole("button")).toBeNull();
     expect(screen.getByText("T11")).toBeInTheDocument();
   });
+
+  // #1017 终审 P2-5(b):后端老版本或别的源可能原样带非对象元素;
+  // refUrl / mitreRef 的 find 回调得先验 r 是对象再取字段,不能抛。
+  it("external_references with a null entry still renders the MITRE chip without throwing", () => {
+    const hostile = obj({
+      external_references: [null, mitreRef("https://attack.mitre.org/groups/G1024/")],
+    } as unknown as Partial<StixObjectRef>);
+    renderWithI18n(<RelatedObjectsSection objects={[rel({ object: hostile })]} />);
+    const chip = screen.getByRole("link", { name: "[G1024]" }) as HTMLAnchorElement;
+    expect(chip.href).toBe("https://attack.mitre.org/groups/G1024/");
+  });
 });

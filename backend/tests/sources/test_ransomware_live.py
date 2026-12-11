@@ -964,6 +964,33 @@ def test_object_view_name_falls_back_to_stix_id(tmp_path):
     assert out[0]["object"]["name"] == gid
 
 
+def test_object_view_shape_hardening():
+    """#1017 终审 P2-5(a):_object_view 只放行响应模型能序列化的形状。
+    响应模型 StixObjectOut(_api_models.py)对 description / first_seen 是
+    Optional[str]、对 aliases / tool_types / external_references 三个列表
+    只校验是 list;发布者哪天给出别的形状,原样透传会让 /api/lookup?q=
+    在响应序列化时回 500、连带主查询失败(_registry.py 的 try/except 只
+    管取数,管不到这一层的形状)。标量非字符串 → None;列表只留字符串 /
+    字典元素,顺序不变。"""
+    obj = {
+        "type": "intrusion-set",
+        "id": "intrusion-set--c0000000-0000-4000-8000-000000000009",
+        "name": "g",
+        "description": 42,
+        "first_seen": ["2022-03"],
+        "aliases": ["a", 7, None, "b"],
+        "tool_types": ["t1", 2, None],
+        "external_references": [None, "not-a-dict",
+                                {"source_name": "mitre-attack", "external_id": "G1"}],
+    }
+    v = RansomwareLiveSource._object_view(obj)
+    assert v["description"] is None
+    assert v["first_seen"] is None
+    assert v["aliases"] == ["a", "b"]
+    assert v["tool_types"] == ["t1"]
+    assert v["external_references"] == [{"source_name": "mitre-attack", "external_id": "G1"}]
+
+
 def test_index_cache_refreshed_on_file_change(tmp_path):
     iid1 = "indicator--b0000000-0000-4000-8000-000000000001"
     iid2 = "indicator--b0000000-0000-4000-8000-000000000002"
