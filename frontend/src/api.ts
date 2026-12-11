@@ -72,7 +72,8 @@ export interface ClassificationAssessment {
   type: string;
   verdict: string;             // "malicious" | "suspicious" | "benign" | "informational"
   detected: boolean;
-  confidence: number;           // 0-100 integer
+  // 文件哈希不打分(#1041,后端 _hash_conclusion):哈希组恒 null、algorithm "none"
+  confidence: number | null;
   algorithm: string;
   corroborated: boolean;
   reporter_total: number;
@@ -113,6 +114,9 @@ export interface ResultEvidence {
   classifications: Record<string, ClassificationAssessment>;
   attributes?: Record<string, AssetStatement[]>;
   threat?: ThreatSummary;
+  // 文件哈希行(#1041)才有:后端算好的结论与举报源数,前端不自己推。
+  conclusion?: "malicious" | "not_found" | "benign";
+  reporting_source_count?: number;
 }
 
 export interface LookupResult extends ResultEvidence {

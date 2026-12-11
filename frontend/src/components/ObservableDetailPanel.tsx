@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { lookupKey, type LookupKeyResponse, type ObservableResult, type RelationRef } from "../api";
 import { useI18n } from "../i18n";
 import { copyText } from "../lib/utils";
+import { conclusionLabelKey, VERDICT_STYLE } from "./threatDisplay";
 import { cacheLookupFailed, getCachedLookup, lookupKeyCache } from "./lookupKeyCache";
 import { KEY_TYPE_LABEL_KEYS } from "./keyTypes";
 import { ClassificationBlock } from "./ClassificationBlock";
@@ -105,6 +106,15 @@ export function ObservableDetailPanel({ r, onExportStix, onRelatedKeyQuery }: {
           </span>
           {/* 规范键:悬停显示用户原串(证据不灭失;原串与规范键不同才另起一行) */}
           <span className="break-all font-mono text-xs text-zinc-100" title={r.raw}>{r.key}</span>
+          {/* #1041:文件哈希行的结论牌子(后端算好,前端不自己推) */}
+          {r.conclusion !== undefined && (
+            <span className={`inline-flex min-h-6 whitespace-nowrap items-center rounded px-1.5 py-0.5 text-xs font-semibold ${VERDICT_STYLE[r.conclusion] ?? VERDICT_STYLE.informational}`}>
+              {t(conclusionLabelKey(r.conclusion))}
+              {(r.reporting_source_count ?? 0) > 0 && (
+                <span className="ml-1 font-normal text-zinc-400">{t("hashConclusion.reportingSources", { n: r.reporting_source_count ?? 0 })}</span>
+              )}
+            </span>
+          )}
           <button
             type="button"
             onClick={() => void copyKey()}
@@ -128,6 +138,10 @@ export function ObservableDetailPanel({ r, onExportStix, onRelatedKeyQuery }: {
             <span className="text-muted-foreground">{t("result.observable.raw")}</span>: {" "}
             <span className="font-mono">{r.raw}</span>
           </div>
+        )}
+        {/* #1041:「未查出」= 没有源列过,不等于干净(无证据≠清白红线);固定说明 */}
+        {r.conclusion === "not_found" && (
+          <div className="ml-1 mt-1 text-xs text-muted-foreground">{t("hashConclusion.notFoundNote")}</div>
         )}
       </div>
 

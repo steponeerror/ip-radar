@@ -24,6 +24,8 @@ from ._sources._lmdb import representative_record
 from ._reserved import is_reserved_addr
 from . import _logodds as _lo
 from . import _paths
+from . import _keys           # 只认键型(recognize),#1041 哈希分叉用;_keys 不回 import 本模块
+from . import _hash_conclusion  # 哈希结论(#1041);纯函数,不回 import 本模块
 from ._types import SourceHealth, LookupResult, MergedField, ClassificationAssessment, AssetStatement
 from ._merge import (
     FactualVoting,
@@ -33,6 +35,7 @@ from ._merge import (
     _to_attributions,
     to_observation,
     _assess_classification,
+    group_observations,      # 分组单一真源(#1041:哈希汇总同用一份)
     effective_reliability,   # 有效 r 单一解析入口(#317);表本体只经 _merge_mod 填装
 )
 
@@ -1040,7 +1043,8 @@ class Registry:
         返回 ObservableResult(接口契约 cut1/api-contract.md §2):
         key_type / raw 由调用方(B3 端点)填,本层恒 None;classifications
         / attributes / threat 三字段与 GET /api/lookup/{ip} 返回里同名字
-        段同一套代码(LookupResult.to_dict,不另写一份序列化)。不接
+        段同一套代码(LookupResult.to_dict,不另写一份序列化)。哈希键从
+        #1041 起走 _hash_conclusion.conclude,不打分、不带 threat。不接
         端点、不接批量流(B3)。"""
         inp = new_input(key, None, allowed_sources)
         for source in self.enabled_sources():
@@ -1058,6 +1062,15 @@ class Registry:
             self.ingest(inp, source, raw)
         for akey in list(inp.attributes.keys()):
             inp.attributes[akey] = _order_asset_stmts(inp.attributes[akey])
+        # 哈希键不打分(#1041,所有者 2026-12-11 裁:只有恶意和非恶意,不出
+        # 0–100 数字):在 fuse 之前分叉走 _hash_conclusion.conclude,只出三
+        # 种结论之一 + 证据部分。键型在这里自己认(_keys.recognize 单一真源),
+        # 不加参数——三个调用方(main.py 单键/STIX、_stream.py 批量)一个不动;
+        # info 为 None(认不出的串)时照旧走 fuse 老路,行为与今日相同。
+        info = _keys.recognize(key)
+        if info is not None and info.type == "hash":
+            return _hash_conclusion.conclude(key, inp.observations,
+                                             inp.attributes)
         res = self.fuse(inp)
         payload = res.to_dict()
         return {"key": key, "key_type": None, "raw": None,
@@ -1372,32 +1385,9 @@ class Registry:
         is_isp = any(field_values.get("is_isp", {}).values())
 
         # Group observations by classification_type and assess each group.
-        #
-        # benign② 良性断言注入(#188,2026-10-24):verdict=="benign" 的观测
-        # 不按自身 ctype 独立分组,而是 type-agnostic 注入每个指控组同场 ——
-        # 任意指控类型 × 良性断言 = 真对立,由 _assess_classification 既有
-        # benign×指控逻辑产 verdict_conflict(spec 2026-09-06 设计的机制面,
-        # 本票只接线;固定 ctype(如 other)方案否决:223.5.5.5 的 tweetfeed
-        # 指控恰好是 other,但 blacklist 型指控会漏接,任意性不可接受)。
-        # 宁少算不变式自动成立:良性证人不在 _ACCUSING → 不投票(组 conf 与
-        # 顶层重融合池逐位不变)、corroborated 仅指控源;precedence 恒指控胜
-        # (良性不压制指控)。无指控组时良性断言以自身 ctype 成组 = 纯良性面
-        # (verdict=benign, conf≈r)——区别于①无证据弃权(顶层恒
-        # benign/0);纯良性组不产 STIX Indicator(_stix_export 仅指控章)。
-        # 注(#188 评审A P2 缓议):未来第二个良性源异 ctype 时会全部并入首源
-        # ctype 组、组标签失真——今日单良性源不可达,扩源时须改分组键。
-        benign_obs = [o for o in observations if o.verdict == "benign"]
-        groups: dict[str, list] = defaultdict(list)
-        for o in observations:
-            if o.verdict == "benign":
-                continue
-            groups[o.classification_type].append(o)
-        if benign_obs:
-            if groups:
-                for grp in groups.values():
-                    grp.extend(benign_obs)
-            else:
-                groups[benign_obs[0].classification_type].extend(benign_obs)
+        # 分组段原样搬出为 _merge.group_observations(#1041:哈希汇总要用
+        # 一模一样的分组,搬比抄好);分组语义与判例的完整注释随函数走。
+        groups = group_observations(observations)
         classifications = {
             ctype: _assess_classification(grp, asof=asof)
             for ctype, grp in groups.items()

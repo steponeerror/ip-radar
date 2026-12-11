@@ -79,7 +79,7 @@ class ClassificationAssessment:
     type: str
     verdict: str
     detected: bool
-    confidence: int                          # 0-100, log-odds 后验;仅由指控章(malicious/suspicious)源求和,纯存档组退回全量(spec 2026-09-06)
+    confidence: int | None                   # 0-100, log-odds 后验；仅由指控章(malicious/suspicious)源求和,纯存档组退回全量(spec 2026-09-06)。文件哈希不打分(#1041,所有者 2026-12-11 裁)——哈希组恒 None、algorithm "none"
     algorithm: str
     sources: list  # list[SourceAttribution]
     corroborated: bool                       # 「非派生且系数大于 0」的独立源 ≥2(#522,2026-11-28;判式=_logodds.corroborated_after_dedup,取代旧「谱系去重后源数 ≥2」及纯 derived 组互证算印证的 grill Q2 2026-10-11 语义)
@@ -249,25 +249,7 @@ class LookupResult:
             "is_isp": self.is_isp,
             "threat": self.threat_summary(),
             "classifications": {
-                k: {
-                    "type": v.type,
-                    "verdict": v.verdict,
-                    "detected": v.detected,
-                    "confidence": v.confidence,
-                    "algorithm": v.algorithm,
-                    "corroborated": v.corroborated,
-                    "reporter_total": v.reporter_total,
-                    "verdict_conflict": v.verdict_conflict,
-                    "has_archive": v.has_archive,
-                    "malware_names": v.malware_names,
-                    "details": v.details,
-                    "detail_families": v.detail_families,
-                    "detail_first_seen": v.detail_first_seen,
-                    "detail_last_seen": v.detail_last_seen,
-                    "sources": [
-                        _attribution_to_dict(s) for s in v.sources
-                    ],
-                }
+                k: classification_to_dict(v)
                 for k, v in self.classifications.items()
             },
             "attributes": {
@@ -278,6 +260,30 @@ class LookupResult:
             **({"error": self.error} if self.error else {}),
             "is_reserved": self.is_reserved,
         }
+
+
+def classification_to_dict(ca: ClassificationAssessment) -> dict:
+    """分类组 → 出海字典（原 LookupResult.to_dict 内联字典原样搬出，#1041：
+    哈希行用同一个函数出组字典，键序不会出现两种）。键的顺序一个不换。"""
+    return {
+        "type": ca.type,
+        "verdict": ca.verdict,
+        "detected": ca.detected,
+        "confidence": ca.confidence,
+        "algorithm": ca.algorithm,
+        "corroborated": ca.corroborated,
+        "reporter_total": ca.reporter_total,
+        "verdict_conflict": ca.verdict_conflict,
+        "has_archive": ca.has_archive,
+        "malware_names": ca.malware_names,
+        "details": ca.details,
+        "detail_families": ca.detail_families,
+        "detail_first_seen": ca.detail_first_seen,
+        "detail_last_seen": ca.detail_last_seen,
+        "sources": [
+            _attribution_to_dict(s) for s in ca.sources
+        ],
+    }
 
 
 def _attribution_to_dict(s: SourceAttribution) -> dict:

@@ -397,8 +397,11 @@ def test_stream_row_has_no_related_objects(client):
     get_result = client.get("/api/lookup",
                             params={"q": HASH_RAW}).json()["result"]
     assert set(row_result) == set(get_result)
-    assert set(get_result) == {"key", "key_type", "raw", "classifications",
-                               "attributes", "threat", "error"}
+    # 文件哈希行出结论不出 0–100 分(#1041):result 是 conclusion +
+    # reporting_source_count,没有 threat;键序见 test_hash_conclusion.py
+    assert set(get_result) == {"key", "key_type", "raw", "conclusion",
+                               "reporting_source_count", "classifications",
+                               "attributes", "error"}
 
 
 # ── STIX 导出 ──────────────────────────────────────────────────────
