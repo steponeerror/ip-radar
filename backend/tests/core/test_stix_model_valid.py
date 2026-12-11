@@ -15,7 +15,7 @@ from ipdb._stix_model import (assessment_from_dict, assessment_from_object,
                               fused_indicator_id, malware_id, opinion_id,
                               scalars_from_bundle)
 from ipdb._types import _ACCUSING
-from tests.core.stix_corpus import (build_bundle, corpus_meta, load_corpus,
+from tests.core.stix_corpus import (corpus_meta, load_corpus,
                                     cached_bundles)
 
 try:

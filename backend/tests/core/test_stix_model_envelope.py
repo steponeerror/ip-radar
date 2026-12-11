@@ -124,8 +124,7 @@ def test_accuse_archive_benign():
 def test_lookup_block_verbatim():
     """Gate 3a: report.x_ipradar_lookup is the passed key_out, byte-identical
     after canonical_json (values AND key order)."""
-    for case in load_corpus():
-        bundle = build_bundle(case)
+    for case, bundle in cached_bundles():
         report = next(o for o in bundle["objects"]
                       if o.get("type") == "report")
         assert (canonical_json(report["x_ipradar_lookup"])
@@ -137,8 +136,7 @@ def test_evidence_block_verbatim():
     """Gate 3b: report.x_ipradar_evidence row count == observations; every
     row equals {"key_type":…, "key":…, **asdict(row)} with the same key
     order."""
-    for case in load_corpus():
-        bundle = build_bundle(case)
+    for case, bundle in cached_bundles():
         report = next(o for o in bundle["objects"]
                       if o.get("type") == "report")
         # 零证据行(如 error 结果)不写 x_ipradar_evidence 块(有才写口径
