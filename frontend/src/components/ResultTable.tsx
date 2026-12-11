@@ -3,6 +3,7 @@ import { CircleHelp } from "lucide-react";
 import { apiFetch, isUnauthorized, isObservableResult,
   type ObservableResult, type ResultEvidence, type RowResult } from "../api";
 import { ObservableDetailPanel } from "./ObservableDetailPanel";
+import { ErrorBoundary, RegionErrorFallback } from "./ErrorBoundary";
 import { KEY_TYPE_LABEL_KEYS } from "./keyTypes";
 import {
   confTextColor, VERDICT_STYLE, VERDICT_RANK, verdictLabelKey,
@@ -667,6 +668,12 @@ const STICKY_VERDICT_TD =
 const STICKY_THREAT_TD =
   "px-3 py-2 w-(--frozen-tag) max-w-(--frozen-tag) whitespace-normal sm:sticky sm:right-0 sm:bg-zinc-950 sm:group-hover:bg-zinc-900 sm:group-focus-visible:outline-2 sm:group-focus-visible:-outline-offset-2 sm:group-focus-visible:outline-ring";
 
+// #1019 行展开处的错误兑底(与结果区同一个兑底形态;错误详情只在控制台)。
+// resetKey 用该行是否展开:收起再展开即换一把钥匙,边界自动复位。
+const rowPanelFallback = (error: Error, reset: () => void) => (
+  <RegionErrorFallback error={error} reset={reset} />
+);
+
 // #1018(#678 刀 B):域名 · URL / 文件哈希视图的行渲染(非 IP 行只出现在这两个视图,
 // 首列/判定/标签的画法照 IP 表同款单元格)。新列不入排序(先例:「类型」列,
 // ColDef 不进 SortKey);类型徽章样式串唯一出口 kindBadge(detailBlockStyles.ts,
@@ -757,11 +764,14 @@ function ObservableRow({ r, view, isExpanded, colCount, onToggle, onExportStix, 
       {isExpanded && (
         <tr className="fade-in">
           <td colSpan={colCount} className="px-5 py-3 bg-zinc-900/60 border-b border-zinc-800/40">
-            <ObservableDetailPanel
-              r={r}
-              onExportStix={onExportStix}
-              onRelatedKeyQuery={onRelatedKeyQuery}
-            />
+            {/* #1019:行级错误边界——这一行显示出错只坏这一行,表格和其它行照常。 */}
+            <ErrorBoundary resetKey={isExpanded} fallback={rowPanelFallback}>
+              <ObservableDetailPanel
+                r={r}
+                onExportStix={onExportStix}
+                onRelatedKeyQuery={onRelatedKeyQuery}
+              />
+            </ErrorBoundary>
           </td>
         </tr>
       )}
@@ -1399,15 +1409,21 @@ export function ResultTable({ results, placeholderIps, streaming, onRelatedKeyQu
                         {obs ? (
                           // #678 F1b:非 IP 行详情面板(键信息 + 情报证据 + 解析记录
                           // 空态 + 相关键;STIX 导出按钮在面板顶部,导的是本行)
-                          <ObservableDetailPanel
-                            r={r}
-                            onExportStix={() => { void exportRowStix(r); }}
-                            onRelatedKeyQuery={onRelatedKeyQuery}
-                          />
+                          // #1019:两处展开面板各包一层行级错误边界(见上方
+                          // rowPanelFallback 注释)——一行出错不拖垮整张表。
+                          <ErrorBoundary resetKey={expanded.has(rowId)} fallback={rowPanelFallback}>
+                            <ObservableDetailPanel
+                              r={r}
+                              onExportStix={() => { void exportRowStix(r); }}
+                              onRelatedKeyQuery={onRelatedKeyQuery}
+                            />
+                          </ErrorBoundary>
                         ) : r.is_reserved ? (
                           <div className="text-xs text-muted-foreground">{t("reserved.notice")}</div>
                         ) : (
-                          <IpDetailPanel r={r} />
+                          <ErrorBoundary resetKey={expanded.has(rowId)} fallback={rowPanelFallback}>
+                            <IpDetailPanel r={r} />
+                          </ErrorBoundary>
                         )}
                       </td>
                     </tr>
