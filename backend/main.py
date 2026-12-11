@@ -38,6 +38,8 @@ from ipdb import _batch_pool
 from ipdb import _coldstart
 from ipdb import _stream
 from ipdb import _warm as _ipdb_warm  # lifespan 起/停保温线程(#620)
+from ipdb import _dns_obs as _ipdb_dns_obs     # #1048 D2:折索引线程 dns-index
+from ipdb import _dns_round as _ipdb_dns_round  # #1048 D2:探活线程 dns-probe
 from ipdb._cidr import expand_inputs
 from ipdb import _registry as _ipdb_registry
 from ipdb import _keys as _ipdb_keys   # #678 B3:单键识别
@@ -292,6 +294,16 @@ def _ensure_ssd_cache_warm() -> None:
     import 零激活)。"""
     _ensure_warm_hooks()
     _ipdb_warm.start_background()
+
+
+def _ensure_dns_obs() -> None:
+    """#1048 切法二 D2:lifespan 末尾起折索引线程 dns-index;
+    仅在 IP_RADAR_RESOLVER 配置合法时再起探活线程 dns-probe。
+    默认未配置(或空串)时零线程零 DNS 包,resolver.state 报 "off";
+    磁盘上有旧解析记录时 dns-index 照常把最近窗口折进内存供后续
+    D4 / D5 读取。放在启动段末尾,不挡任何启动步骤。"""
+    _ipdb_dns_obs.start_background()
+    _ipdb_dns_round.start_background()
 
 
 def _ensure_warm_hooks() -> None:
@@ -618,11 +630,14 @@ async def lifespan(app: FastAPI):
     await _ipdb_apikeys.migrate_sources_column()
     await _ipdb_apikeys.ensure_demo_row()
     await _ipdb_auth.bootstrap_admin()
+    _ensure_dns_obs()   # #1048 D2:最后起,不挡启动
     try:
         yield
     finally:
         _mark_service_stopped()   # A6(#900):优雅停机写 last_stopped_at
         _ipdb_warm.stop()   # #620 保温线程叫停(守护线程,不 join)
+        _ipdb_dns_round.stop()   # #1048 D2:探活线程叫停(守护线程,不 join)
+        _ipdb_dns_obs.stop()     # #1048 D2:折索引线程叫停(守护线程,不 join)
         if _scheduler_stop is not None:
             _scheduler_stop.set()
         if _valve_stop is not None:
@@ -1203,6 +1218,8 @@ async def db_status(request: Request):
     stale_full = status["stale_sources"]
     status["stale_source_count"] = len(stale_full)
     status["stale_sources"] = stale_full[:5]
+    # #1048 D2:解析器与折索引状态块(纯读内存;模型见 _api_models.ResolverStatusOut)
+    status["resolver"] = _ipdb_dns_round.current_status_snapshot()
     return status
 
 

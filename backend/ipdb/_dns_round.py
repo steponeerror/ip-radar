@@ -34,6 +34,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+import dns.exception
 import dns.resolver
 
 from ipdb import _dns_obs
@@ -237,7 +238,7 @@ def probe_resolver(
         if len(answer) >= 1:
             return True, None
         return False, "empty NS answer for root zone"
-    except (dns.resolver.DNSException, OSError, socket.gaierror) as exc:
+    except (dns.exception.DNSException, OSError, socket.gaierror) as exc:
         return False, f"{type(exc).__name__}: {exc}"
 
 
