@@ -1551,6 +1551,120 @@ async def stix_by_key(request: Request):
     return bundle
 
 
+def _bundle_endpoint_payload(key_out, inp, groups, rel_objects, scope,
+                             asof: float) -> dict:
+    """新端点 GET /api/stix/bundle 的整个装配(A2,任务书 §4.5 第 7 步):
+    在线程里跑。source_updated 只对本次证据行出现过的源各 stat 一次(设计
+    6.8);republishes 取源类声明;发布者对象 + 我们产的关系各自可失败
+    (记 warning、当空,宁少算 —— 照 stix_by_key 追加段的做法)。"""
+    from ipdb._stix_build import bundle_for, publisher_indicates
+    from ipdb._stix_model import publisher_objects
+    present = {row.source for row in inp.observations}
+    source_updated = {s.name: s.health().last_updated
+                      for s in _ipdb_registry.enabled_sources()
+                      if s.name in present}
+    republishes = {s.name: tuple(s.republishes)
+                   for s in _ipdb_registry.enabled_sources()
+                   if getattr(s, "republishes", ())}
+    raw = {}
+    publisher_relations = []
+    try:
+        raw = publisher_objects(rel_objects, inp.observations,
+                                _related_stix_fetcher(scope))
+        publisher_relations = publisher_indicates(
+            key_out["key"]["type"], key_out["key"]["value"],
+            key_out["result"]["classifications"], inp.observations,
+            rel_objects, raw, asof=asof)
+    except Exception as e:
+        # 导出不因为发布者对象 / 关系查不出来而失败(宁少算)
+        logging.getLogger(__name__).warning(
+            f"publisher objects/relations failed for "
+            f"{key_out['key']['value']}: {e}")
+        raw, publisher_relations = {}, []
+    return bundle_for(key_out, inp.observations, groups, source_updated,
+                      asof=asof, republishes=republishes,
+                      raw_objects=raw,
+                      publisher_relations=publisher_relations)
+
+
+@app.get("/api/stix/bundle", response_model=dict,
+          dependencies=[*_QUERY_AUTH_DEPS],
+          responses={"400": {"model": ErrorEnvelope,
+                            "description": "missing or unrecognized key / "
+                                           "reserved IP"},
+                     "429": {"model": ErrorEnvelope,
+                             "description": "rate limit exceeded"},
+                     "501": {"model": ErrorEnvelope,
+                             "description": "stix2 missing from a trimmed build "
+                                            "(the image ships it pre-installed)"},
+                     **_ERRS_READY})
+@_ipdb_ratelimit.keyed_query_limit()
+@_ipdb_ratelimit.anon_lookup_limit()
+async def stix_bundle_by_key(request: Request):
+    """新模型 STIX 2.1 Bundle 导出(A2,任务书 §4.5,设计 6.6):一次
+    lookup_with_input / lookup_key_with_input 拿对象 + 原样块 + 分组(不走
+    _batch_pool —— 进程池缓存的是 LookupResult,没有证据行),related_objects
+    与发布者对象同用请求的源范围;bundle_for 装配(确定性 id、时间锚)。
+    鉴权、限流(与 /api/stix 同桶)、演示站前缀(/api/stix 前缀覆盖)
+    与老端点同构。"""
+    q = (request.query_params.get("q") or "").strip()
+    if not q:
+        raise ApiError(ErrorCode.invalid_key, "missing or empty q parameter")
+    scope = _scope_fset(request)          # 只算一次,后面处处用它
+    asof = time.time()                    # 每请求一次(设计 6.6;不收时间锚参数)
+    try:
+        addr = ipaddress.ip_address(q)
+    except ValueError:
+        addr = None
+    if addr is not None:
+        # IP 键:不走 _batch_pool(坑 4);短路结果不出 bundle
+        result, inp, groups = await asyncio.to_thread(
+            _ipdb_registry.lookup_with_input, addr.compressed, scope)
+        if result.error:
+            raise HTTPException(400, result.error)
+        if result.is_reserved:
+            raise HTTPException(400, "reserved address: no threat intel")
+        out = result.to_dict()
+        out["ip"] = q                     # #940 同款:回显请求原串
+        key_type = "ipv6" if addr.version == 6 else "ipv4"
+        key_value = addr.compressed
+        raw_input = q
+        related = []
+        result_dict = out
+    else:
+        key = _ipdb_keys.recognize(q)
+        if key is None:
+            raise ApiError(ErrorCode.invalid_key, f"unrecognized key: {q}")
+        result, inp, groups = await asyncio.to_thread(
+            _ipdb_registry.lookup_key_with_input, key.value,
+            allowed_sources=scope)
+        result["key_type"] = key.type
+        result["raw"] = key.raw
+        key_type = key.type
+        key_value = key.value
+        raw_input = key.raw
+        related = _key_related(key)
+        result_dict = result
+    rel_objects = await asyncio.to_thread(_ipdb_registry.related_objects,
+                                          result_dict, allowed_sources=scope)
+    key_out = lookup_key_out_dict(build_lookup_key_out(
+        key_type=key_type, key_value=key_value, raw=raw_input,
+        result=result_dict, related=related, related_objects=rel_objects))
+    try:
+        bundle = await asyncio.to_thread(_bundle_endpoint_payload, key_out,
+                                         inp, groups, rel_objects, scope,
+                                         asof)
+    except RuntimeError as e:
+        if "stix2 not installed" in str(e):
+            raise HTTPException(
+                501,
+                "STIX export unavailable: stix2 missing from this trimmed "
+                "build (the image ships it pre-installed)",
+            )
+        raise      # 别的 RuntimeError(例如库没加载)原样往上抛,不吞成 501
+    return bundle
+
+
 @app.get("/api/sources", response_model=list[SourceInfoOut],
           dependencies=[*_ADMIN_DEPS],
           responses=_ERRS_422_500)

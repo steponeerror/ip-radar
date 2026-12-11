@@ -41,6 +41,7 @@ FROZEN = {
     ("GET", "/api/lookup"): "keyed",   # #678 B3 单键查询(同鉴权面)
     ("GET", "/api/lookup/{ip}/stix"): "keyed",
     ("GET", "/api/stix"): "keyed",   # #678 B4:键 STIX 导出(同鉴权面)
+    ("GET", "/api/stix/bundle"): "keyed",   # A2:新模型 bundle 导出(同鉴权面)
     ("GET", "/api/db-status"): "open-status",
     ("GET", "/api/sources"): "admin",
     ("PATCH", "/api/sources/{name}"): "admin",

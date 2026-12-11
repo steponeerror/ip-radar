@@ -380,6 +380,9 @@ def test_demo_stix_same_header_rule_as_lookup():
         assert c.get("/api/stix").status_code == 403
         res = c.get("/api/stix", headers=HEADER)
         assert res.status_code != 403
+        # A2 新端点同前缀("/api/stix/bundle"),同一鉴权面。
+        assert c.get("/api/stix/bundle").status_code == 403
+        assert c.get("/api/stix/bundle", headers=HEADER).status_code != 403
 
 
 def test_demo_admin_credentials_bypass_guard():
