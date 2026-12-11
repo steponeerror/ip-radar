@@ -299,12 +299,14 @@ def _build_reverse_index(env, rows, source_name) -> "_revindex.IndexStats | None
     logger.info(
         "rebuild %s reverse index built: entries=%d items=%d "
         "family_entries=%d family_items=%d domain_entries=%d "
-        "domain_items=%d rows=%d family_rows=%d domain_rows=%d "
+        "domain_items=%d ip_host_entries=%d ip_host_items=%d "
+        "ip_host_rows=%d rows=%d family_rows=%d domain_rows=%d "
         "excluded=%d no_name=%d bad_name=%d bad_key=%d hash=%d "
         "ip_host=%d numeric_host=%d no_domain=%d classify_ms=%d "
         "build_ms=%d write_ms=%d",
         source_name, stats.entries, stats.items, stats.family_entries,
         stats.family_items, stats.domain_entries, stats.domain_items,
+        stats.ip_host_entries, stats.ip_host_items, stats.ip_host_rows,
         stats.rows, stats.family_rows, stats.domain_rows, stats.excluded,
         stats.no_name, stats.bad_name, stats.bad_key, stats.hash_rows,
         stats.ip_host, stats.numeric_host, stats.no_domain,

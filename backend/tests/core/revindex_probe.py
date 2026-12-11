@@ -136,9 +136,10 @@ def reference_index(rows) -> dict[tuple[str, str], list[tuple[str, str, str]]]:
     """独立参考答案:(入口类别, 入口名) → [(键型, 规范键, 末见), …]。
 
     手写读法:键型用 recognize;主机是 IP、各段全数字、算不出主域名
-    的行不归;unknown / unknown_loader 不进;同入口同键一行,末见取
-    最晚(parse_ts;解析不了的排最前,名次相同取靠后的行);每个入口
-    的清单按规范键排序。"""
+    的行不进主域名入口(#1052 R1a:这类行里网址键另发 ip_host 入口,
+    入口名 = 地址的标准写法,带链路作用域的不收);unknown /
+    unknown_loader 不进;同入口同键一行,末见取最晚(parse_ts;解析
+    不了的排最前,名次相同取靠后的行);每个入口的清单按规范键排序。"""
     best: dict[tuple, tuple] = {}
     for canonical, ev in rows:
         k = _keys.recognize(canonical)
@@ -165,6 +166,22 @@ def reference_index(rows) -> dict[tuple[str, str], list[tuple[str, str, str]]]:
             prev = best.get(gk)
             if prev is None or rank >= prev[0]:
                 best[gk] = (rank, (k.type, canonical, ts))
+        # R1a(#1052):主机是 IP 的网址键另发 ip_host 入口(去重取最晚
+        # 与家族 / 主域名同一段规则七)。
+        if k.type == "url":
+            host = urllib.parse.urlsplit(canonical).hostname
+            addr = None
+            if host:
+                try:
+                    addr = ipaddress.ip_address(host)
+                except ValueError:
+                    addr = None
+            if (addr is not None
+                    and getattr(addr, "scope_id", None) is None):
+                gk = ("ip_host", addr.compressed, canonical)
+                prev = best.get(gk)
+                if prev is None or rank >= prev[0]:
+                    best[gk] = (rank, (k.type, canonical, ts))
     out: dict[tuple[str, str], list[tuple[str, str, str]]] = collections.defaultdict(list)
     for (_kind, _name, _canon), (_rank, item) in best.items():
         out[(_kind, _name)].append(item)

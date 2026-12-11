@@ -4,6 +4,7 @@
 「期望」格式:键型;家族入口/原因;主域名入口/原因(— = None)。
 """
 import copy
+import dataclasses
 import random
 import sys
 import os
@@ -54,18 +55,22 @@ def _ev(**kw):
     ("3d", "a.example.com", {"malware_name": "unknown_rat"},
      dict(family="unknown_rat", family_reason="ok",
           domain="example.com", domain_reason="ok")),
-    # 4 / 4b:网址主机是 IP 地址的不算域名,家族照进
+    # 4 / 4b:网址主机是 IP 地址的不算域名,家族照进;R1a(#1052)
+    # 另发 ip_host 入口,入口名 = 地址的标准写法
     ("4", "http://200.14.250.72/payload.bin",
      {"malware_name": "win.vidar"},
      dict(key_type="url", family="win.vidar", family_reason="ok",
-          domain=None, domain_reason="ip_host")),
+          domain=None, domain_reason="ip_host",
+          ip_host="200.14.250.72")),
     ("4b", "http://[2001:db8::1]/x", {"malware_name": "win.vidar"},
      dict(key_type="url", family="win.vidar", family_reason="ok",
-          domain=None, domain_reason="ip_host")),
-    # 9:算不出就不归,不猜(co.kr 本身是公共后缀)
+          domain=None, domain_reason="ip_host",
+          ip_host="2001:db8::1")),
+    # 9:算不出就不归,不猜(co.kr 本身是公共后缀);域名 / 哈希 /
+    # 普通网址 / bad_key 都不产 ip_host 入口(R1a 抽样钉住)
     ("9", "co.kr", {"malware_name": "mozi"},
      dict(key_type="domain", family="mozi", family_reason="ok",
-          domain=None, domain_reason="no_domain")),
+          domain=None, domain_reason="no_domain", ip_host=None)),
     ("9", "http://co.kr/x", {"malware_name": "mozi"},
      dict(key_type="url", family="mozi", family_reason="ok",
           domain=None, domain_reason="no_domain")),
@@ -73,10 +78,10 @@ def _ev(**kw):
     ("10", "a.example.com", {"malware_name": "a\x00b"},
      dict(family=None, family_reason="bad_name",
           domain="example.com", domain_reason="ok")),
-    # 11:哈希键,家族照进,主域名 —/hash
+    # 11:哈希键,家族照进,主域名 —/hash,ip_host —
     ("11", SHA256, {"malware_name": "win.vidar"},
      dict(key_type="hash", family="win.vidar", family_reason="ok",
-          domain=None, domain_reason="hash")),
+          domain=None, domain_reason="hash", ip_host=None)),
     # 12:没有家族名
     ("12", "a.example.com", {},
      dict(family=None, family_reason="no_name",
@@ -92,7 +97,8 @@ def _ev(**kw):
     ("14", "a.b.example.com", {"malware_name": "mozi"},
      dict(domain="example.com", domain_reason="ok")),
     ("14", "https://a.example.com:8443/p", {"malware_name": "mozi"},
-     dict(key_type="url", domain="example.com", domain_reason="ok")),
+     dict(key_type="url", domain="example.com", domain_reason="ok",
+          ip_host=None)),
     # 15:公共后缀表的私有段
     ("15", "http://raw.githubusercontent.com/x/y/main/p.bin",
      {"malware_name": "mozi"},
@@ -101,7 +107,7 @@ def _ev(**kw):
     # 16:不是规范键 → bad_key 双侧
     ("16", "250.72", {"malware_name": "mozi"},
      dict(key_type=None, family=None, family_reason="bad_key",
-          domain=None, domain_reason="bad_key")),
+          domain=None, domain_reason="bad_key", ip_host=None)),
     # 17:家族名不是字符串 / 太长
     ("17", "a.example.com", {"malware_name": 123},
      dict(family=None, family_reason="bad_name",
@@ -312,8 +318,15 @@ def test_reconcile_holds_on_random_rows():
     _entries, stats = _revindex.build_entries(classify_rows(rows))
     assert reconcile(stats) == []
     assert stats.rows == 2000
-    assert stats.items == stats.family_items + stats.domain_items
-    assert stats.entries == stats.family_entries + stats.domain_entries
+    assert stats.items == (stats.family_items + stats.domain_items
+                           + stats.ip_host_items)
+    assert stats.entries == (stats.family_entries + stats.domain_entries
+                             + stats.ip_host_entries)
+    # 随机池含主机是 IP 的网址键(c == 4 / 5),三类入口都得有东西,
+    # 防三项和恒等式空转;新入口行恒等式(§2.1 第 4 条)钉住
+    assert stats.ip_host_items > 0
+    assert stats.ip_host_entries > 0
+    assert stats.ip_host_rows == stats.ip_host
 
 
 def test_reconcile_covers_bad_key_and_numeric_host():
@@ -341,3 +354,133 @@ def test_key_type_of_rejects_non_canonical():
     assert key_type_of("a.example.com") == "domain"
     assert key_type_of("250.72") is None
     assert key_type_of("A.EXAMPLE.COM") is None   # 非规范写法
+
+
+# ── R1a(#1052):「主机是 IP 的 URL」入口 ──────────────────
+
+def test_ip_host_of_ipv4_and_ipv6_compressed():
+    """入口名 = 地址的标准写法(compressed):IPv4 规范串 / IPv6 压缩
+    小写;只收网址键;域名主机、全数字段非 IP、带链路作用域都不收。"""
+    f = _revindex.ip_host_of
+    assert f("url", "http://200.14.250.72/payload.bin") == "200.14.250.72"
+    assert f("url", "http://[2001:db8::1]/x") == "2001:db8::1"
+    # 未压缩 + 带端口 / 大写十六进制 → 同一个压缩小写入口名
+    assert f("url", "http://[2001:0db8:0000:0000::0001]:8080/a") == \
+        "2001:db8::1"
+    assert f("url", "http://[2001:DB8::1]/b") == "2001:db8::1"
+    # 非 URL 键不收(设计稿 §10 第 9 条)
+    assert f("domain", "1.2.3.4") is None
+    assert f("hash", SHA256) is None
+    # 域名主机 / 各段全数字非 IP / 带链路作用域不收
+    assert f("url", "http://a.example.com/x") is None
+    assert f("url", "http://1.2.3.4.5/") is None
+    assert f("url", "http://250.72/") is None
+    assert f("url", "http://[fe80::1%25eth0]/x") is None
+
+
+def test_ip_host_url_enters_ip_host_and_stays_out_of_domain():
+    """同一地址上多条网址键:进 ip_host 入口、去重取最晚、入口内按
+    规范键序;主域名入口一个不进(规则四原样,parity 用例照过)。"""
+    rows = [
+        ("http://200.14.250.72/b.bin",
+         {"malware_name": "win.vidar", "last_seen": None}),
+        ("http://200.14.250.72/a.bin",
+         {"malware_name": "win.vidar",
+          "last_seen": "2026-01-01T00:00:00+00:00"}),
+        # 同键重复,末见更晚 → 取这条(规则七)
+        ("http://200.14.250.72/a.bin",
+         {"malware_name": "win.vidar", "last_seen": "2026-02-01T00:00:00Z"}),
+        ("http://[2001:db8::1]/x",
+         {"malware_name": None, "last_seen": "2026-03-01T00:00:00Z"}),
+        ("a.example.com", {"malware_name": "mozi"}),
+    ]
+    entries, stats = _revindex.build_entries(classify_rows(rows))
+    by_kind = {}
+    for digest, items in entries:
+        by_kind.setdefault(items[0].kind, []).extend(items)
+    ip_items = {(it.name, it.key, it.last_seen)
+                for it in by_kind.get("ip_host", [])}
+    assert ip_items == {
+        ("200.14.250.72", "http://200.14.250.72/a.bin",
+         "2026-02-01T00:00:00Z"),
+        ("200.14.250.72", "http://200.14.250.72/b.bin", ""),
+        ("2001:db8::1", "http://[2001:db8::1]/x",
+         "2026-03-01T00:00:00Z"),
+    }
+    dom_items = by_kind.get("domain", [])
+    assert [(it.name, it.key) for it in dom_items] == \
+        [("example.com", "a.example.com")]
+    assert stats.ip_host_entries == 2
+    assert stats.ip_host_items == 3
+    assert stats.ip_host_rows == 4
+    assert stats.domain_rows == 1
+    assert stats.ip_host == 4
+    # 主域名判定一个字不动:parity 用例原样照过
+    test_parity_with_key_related()
+
+
+def test_entry_digest_three_kinds_distinct():
+    """三类入口同入口名摘要两两不同(F / D / I 三个标签)。"""
+    digests = [entry_digest(kind, "2001:db8::1")
+               for kind in ("family", "domain", "ip_host")]
+    assert len(set(digests)) == 3
+
+
+def test_value_roundtrip_ip_host():
+    items = [
+        IndexItem(kind="ip_host", name="200.14.250.72", key_type="url",
+                  key="http://200.14.250.72/payload.bin", last_seen=""),
+        IndexItem(kind="ip_host", name="2001:db8::1", key_type="url",
+                  key="http://[2001:db8::1]:8080/x",
+                  last_seen="2026-02-01T00:00:00Z"),
+    ]
+    for item in items:
+        assert decode_value(encode_value(item)) == item
+
+
+def test_reconcile_detects_ip_host_mismatch():
+    """新入口恒等式(设计稿 §2.1、§7.3):ip_host == ip_host_rows、
+    items / entries 三项和,各破一处 reconcile 都要报不平。"""
+    rows = [("http://200.14.250.72/a.bin", {"malware_name": "mozi"})]
+    _entries, stats = _revindex.build_entries(classify_rows(rows))
+    assert reconcile(stats) == []
+    assert stats.ip_host == 1 and stats.ip_host_rows == 1
+    assert reconcile(dataclasses.replace(
+        stats, ip_host_rows=stats.ip_host_rows + 1))
+    assert reconcile(dataclasses.replace(
+        stats, ip_host_items=stats.ip_host_items + 1))
+    assert reconcile(dataclasses.replace(
+        stats, ip_host_entries=stats.ip_host_entries + 1))
+    # numeric_host 手造行(负样本):恒等式仍成立,不许误报
+    numeric = RowEntries(key_type="domain", canonical="250.72",
+                         last_seen="", family=None, family_reason="no_name",
+                         domain=None, domain_reason="numeric_host")
+    _e2, stats2 = _revindex.build_entries([numeric])
+    assert stats2.ip_host == 0 and stats2.ip_host_rows == 0
+    assert reconcile(stats2) == []
+
+
+def test_revindex_does_not_import_merge():
+    """静态检查(设计稿 §7.3 最后一行):关系不传判决——_revindex 的
+    import / from-import 里不许出现 _merge。"""
+    import ast
+    path = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(
+        os.path.abspath(__file__)))), "ipdb", "_revindex.py")
+    with open(path, encoding="utf-8") as fh:
+        tree = ast.parse(fh.read())
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                assert alias.name.split(".")[-1] != "_merge", alias.name
+        elif isinstance(node, ast.ImportFrom):
+            assert (node.module or "").split(".")[-1] != "_merge", \
+                node.module
+            if node.level:      # from . import _merge 形状
+                for alias in node.names:
+                    assert alias.name != "_merge", alias.name
+
+
+def test_ip_host_entry_cap_alias_equals_domain_cap():
+    """R1a 沿用规则六的 5,000 上限:别名恒等(关系层设计 §2.1、§9 第 5 条)。"""
+    assert _revindex.IP_HOST_ENTRY_CAP == _revindex.DOMAIN_ENTRY_CAP
+    assert _revindex.IP_HOST_ENTRY_CAP == 5000
