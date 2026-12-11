@@ -32,10 +32,14 @@ KIND_ORDER = ("domain", "url", "md5", "sha1", "sha256", "sha512")
 
 # 同运营方归并(#1012 §3.3,设计稿 §2.2 D 项):threatfox 与 urlhaus 都是
 # abuse.ch 运营(threatfox 的 reference 列有 106 行直接指向 urlhaus)。
+# netapi / netapi_domains 同归一对:工单 #1069 立项裁决(所有者
+# 2026-12-11 确认)「netapi_domains 是 netapi 的 IP 面同一发布者的扩展,
+# 评估口径记为同一发布者,不与 IP 面重复计分」——名字不在池里时这一
+# 对自然不生效,不用特判。threatfox/urlhaus 这一对等 #1030 裁决。
 # 绝不许加进 config.LINEAGE_CLUSTERS——那张表是「派生源家族」表,IP 一侧
 # 五处读数吃它,加了会改掉 IP 读数(test_eval_config.py 钉不住这一点,
 # 靠 git diff origin/master -- config.py exclusive.py 为空自证)。
-SAME_OPERATOR_GROUPS = (("threatfox", "urlhaus"),)
+SAME_OPERATOR_GROUPS = (("threatfox", "urlhaus"), ("netapi", "netapi_domains"))
 
 # 加源门怎么用这个数,一句话固定文案(§3.12;技能文档 discover-intel-sources
 # 的更新归主会话,本票让命令输出自己把这件事说清)。
