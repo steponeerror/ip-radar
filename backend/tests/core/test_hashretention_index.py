@@ -226,11 +226,11 @@ def test_p2_7_exclusive_enolck_raises_immediately(tmp_path, monkeypatch):
     monkeypatch.setattr(fcntl, "flock", enolck)   # 公开名,不进补丁闸
     t0 = time.monotonic()
     with pytest.raises(index_mod.RetentionError) as ei:
-        with index_mod.exclusive(root, wait_s=20.0):
+        with index_mod.exclusive(root, wait_s=1.5):
             pass
     took = time.monotonic() - t0
     monkeypatch.undo()
     assert not isinstance(ei.value, index_mod.RetentionBusy)   # 不是「忙」
     assert "errno" in str(ei.value) or "37" in str(ei.value)
     assert str(root) in str(ei.value)
-    assert took < 5.0                                          # 没空等
+    assert took < 1.0                                          # 没空等
