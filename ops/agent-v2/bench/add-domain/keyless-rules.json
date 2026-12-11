@@ -7,6 +7,7 @@
     { "name": "otx", "env": "OTX_API_KEY", "reason": "API key 闸:download() 缺 key 即 RuntimeError", "_why": "禁词引用:答案分发面名单载体,#308 判例行级豁免" },
     { "name": "otx_subscribed", "env": "OTX_API_KEY", "reason": "API key 闸:download() 缺 key 即 RuntimeError(与 otx 同 env 双源)", "_why": "禁词引用:答案分发面名单载体,#308 判例行级豁免" },
     { "name": "threatfox", "env": "ABUSECH_AUTH_KEY", "reason": "Auth-Key 闸:download() 缺 key 即 RuntimeError(票 #159)", "_why": "禁词引用:答案分发面名单载体,#308 判例行级豁免" },
-    { "name": "urlhaus", "env": "ABUSECH_AUTH_KEY", "reason": "Auth-Key 闸:download() 缺 key 即 RuntimeError(票 #159)", "_why": "禁词引用:答案分发面名单载体,#308 判例行级豁免" }
+    { "name": "urlhaus", "env": "ABUSECH_AUTH_KEY", "reason": "Auth-Key 闸:download() 缺 key 即 RuntimeError(票 #159)", "_why": "禁词引用:答案分发面名单载体,#308 判例行级豁免" },
+    { "name": "ransomware_live", "env": "RANSOMWARE_LIVE_API_KEY", "reason": "TAXII 端点密钥在 X-API-Key 请求头,无 key 无法真跑下载(#1017)", "_why": "禁词引用:答案分发面名单载体,#308 判例行级豁免" }
   ]
 }
