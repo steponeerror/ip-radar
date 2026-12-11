@@ -632,8 +632,10 @@ def verify(root: Path | str, source: str | None = None) -> tuple[int, list[str]]
     逐字节相同,组内行序不计——证据表存的就是排序后的组,修批 P1-2);
     ④「原始文件里有、索引里没有的(哈希 × 源)」计数。
 
-    运维命令,不进查询链:行全量缓存在内存(cache 字典),内存随原始总量
-    涨(修批 P2-4);大库分源跑(verify --source <源>)。"""
+    运维命令,不进查询链:每原始文件的行缓存在内存(cache 字典)。分源跑
+    (verify --source <源>)只扫这一个源的原始文件、索引也只深查它的条目,
+    内存与耗时都随源数下降(P2-1 修批 3;旧说法「大库分源跑内存不降」
+    不成立,已改)。"""
     root = Path(root)
     base = index_base(root)
     if not root.exists():
@@ -647,6 +649,10 @@ def verify(root: Path | str, source: str | None = None) -> tuple[int, list[str]]
     except RetentionUnavailable as exc:
         return 2, [f"unavailable: {exc}"]
     names = sources["ids"]
+    if source is not None and source not in names:
+        # 备注 2(修批 3):不存在的源是用法错,退出 2(旧行为计入 problems
+        # 退出 1,与任务书 §8「用法错 = 2」不符)
+        return 2, [f"unavailable: source {source!r} not in sources.json"]
     sid_names = {v: k for k, v in names.items()}
     epoch_dir = _lmdb.env_dir(base, ptr)
     problems: list[str] = []
@@ -676,7 +682,10 @@ def verify(root: Path | str, source: str | None = None) -> tuple[int, list[str]]
             problems.append(f"no raw files for {sname!r}")
             continue
         for f in sorted(sdir.iterdir()):
-            if not f.is_file():
+            # P2-1(修批 3):与 rebuild、_latest_prior_raw 同一把尺
+            # (_is_raw_name)——.part 这类杂文件两边都不当原始文件,不再被
+            # read_raw 报成 corrupt member 永久红
+            if not f.is_file() or not _is_raw_name(f.name):
                 continue
             rr = _read(f)
             n_raw_lines += len(rr.rows)
@@ -687,21 +696,37 @@ def verify(root: Path | str, source: str | None = None) -> tuple[int, list[str]]
                                 f"#{rr.tail_member})")
             if rr.bad_lines:
                 problems.append(f"{sname}/{f.name}: {rr.bad_lines} unparsable line(s)")
+            nonhash = 0
             for row in rr.rows:
                 k = _hash_value(row.get("k"))
                 if k is not None:
                     raw_pairs.add(hash_key(k, sid))
+                else:
+                    nonhash += 1
+            # P2-1(修批 3):k 不是哈希的行与 rebuild 同一判据——计入
+            # problems、退出 1(旧行为既不计也不报,同一份数据 verify 绿
+            # rebuild 红两套尺度)
+            if nonhash:
+                problems.append(f"{sname}/{f.name}: {nonhash} row(s) "
+                                "with k not a hash")
     try:
         env, sdb, edb = open_env_read(epoch_dir)
     except lmdb.Error as exc:
         return 2, problems + [f"unavailable: index unreadable: {exc}"]
     n_index = 0
     index_keys: set = set()
+    target_sid = names.get(source) if source is not None else None
     try:
         with env.begin() as txn:
             cur = txn.cursor(db=sdb)
             for key, val in cur:
                 n_index += 1
+                # P2-1(修批 3):分源跑只深查这一个源的条目(条数仍全量数,
+                # 与 .count 的核对保持全库口径;键尾 2 字节 = 源编号,不解码
+                # 就能滤,别的源的原始文件不再进 cache)
+                if source is not None and \
+                        int.from_bytes(key[-2:], "big") != target_sid:
+                    continue
                 index_keys.add(key)
                 try:
                     k, sid = decode_hash_key(key)
@@ -791,7 +816,14 @@ def rebuild_from_raw(root: Path | str, *, dry_run: bool = False,
     同一个(轮, 哈希)归成一组,走 _decide + _apply_group 同一份决策。回放里
     每一组都是「新」或「变了」(原始文件只存新哈希与内容变了的哈希),所以
     重建出来的 rounds / last_listed 是下界(设计稿 §1.3);meta.rebuilt 记真。
-    核对不过:不切指针、删新纪元目录、抛 RetentionError(命令退出 1)。
+    核对不过:不切指针、删新纪元目录、抛 RetentionError(命令 error: 退 3,
+    P2-2 修批 3)。回放前先对每个原始文件跑一遍 scan_raw(P2-2 修批 3):
+    中间真损坏(zlib.error)的文件不回放——read_raw 遇 zlib.error 即停,
+    后面成员的行进不了重建,核对的两个数又同源恒过,指针会切到一份静默
+    缺条的索引;真损坏 → 抛 RetentionError(消息带文件名、成员序号、字节
+    偏移),指针不切、旧纪元不删;dry-run 不抛,列出 corrupt member 行后
+    直接返回(命令层回 1)。文件末尾没写完的那一段维持原处理:照常回放
+    完整成员、打一行 note。
 
     运维命令,不进查询链:原始行逐文件解出(不跨文件攒),(哈希 × 源) 对
     集合(valid_pairs/invalid_pairs)随原始总量涨——同 verify,内存随量涨
@@ -832,6 +864,28 @@ def rebuild_from_raw(root: Path | str, *, dry_run: bool = False,
         if stale:
             lines.append("cleaned stale rebuild dirs: "
                          + ", ".join(p.name for p in stale))
+        # P2-2(修批 3):回放前先把每个原始文件扫一遍(scan_raw 流式,不攒
+        # 行)。中间真损坏的文件拒绝重建(理由见 docstring);dry-run 列出
+        # 问题行后直接返回,不抛。
+        corrupt: list[str] = []
+        for sdir_scan in sorted(raw_root.iterdir()):
+            if not sdir_scan.is_dir() or sdir_scan.name not in sources["ids"]:
+                continue
+            for f_scan in sorted(sdir_scan.iterdir()):
+                if not f_scan.is_file() or not _is_raw_name(f_scan.name):
+                    continue
+                sc = scan_raw(f_scan)
+                if sc.tail_corrupt:
+                    corrupt.append(f"{sdir_scan.name}/{f_scan.name}: corrupt "
+                                   f"member #{sc.tail_member} at byte "
+                                   f"{sc.tail[0]} ({sc.tail[1]}B)")
+        if corrupt:
+            if dry_run:
+                lines.extend(corrupt)
+                return lines
+            raise RetentionError(
+                "raw file(s) with mid-member corruption — refusing to "
+                "replay, pointer not switched: " + "; ".join(corrupt))
         # 修批 2 P1:「索引读不出」正是要重建的场景(status/verify 都认的
         # 状态),不能让旧索引打不开就拦住重建——lmdb.Error 接住回 {},输出
         # 加一行说明(修批前重建不碰旧索引,这一步是修批 1 带进来的回归)
@@ -861,13 +915,14 @@ def rebuild_from_raw(root: Path | str, *, dry_run: bool = False,
                 sname = sdir.name
                 sid = sources["ids"][sname]
                 for f in sorted(sdir.iterdir()):
-                    if not f.is_file():
-                        continue
-                    try:
-                        fday = date.fromisoformat(f.name.split(".")[0])
-                    except ValueError:
+                    # P2-1(修批 3):与 verify、_latest_prior_raw 同一把尺
+                    # (_is_raw_name)——旧写法 f.name.split(".")[0] 能解析成
+                    # 日期就当原始文件,2026-12-10.jsonl.gz.part 会被拿去重建,
+                    # 索引从此指向不存在的文件
+                    if not f.is_file() or not _is_raw_name(f.name):
                         lines.append(f"skip unexpected file {sname}/{f.name}")
                         continue
+                    fday = date.fromisoformat(f.name[:10])
                     rr = read_raw(f)
                     if rr.tail is not None:
                         lines.append(f"note: {sname}/{f.name} tail {rr.tail} "

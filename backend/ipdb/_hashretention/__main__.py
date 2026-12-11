@@ -14,16 +14,27 @@ from ipdb._hashretention._store import rebuild_from_raw, status, verify
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(
         prog="python -m ipdb._hashretention",
-        description="哈希留档存储层运维命令(H1,#1042)")
+        description="哈希留存存储层运维命令(H1,#1042)")
     parser.add_argument("--root", default=None,
-                        help="留档根目录(缺省 $IP_RADAR_DATA_DIR/hash-retention)")
+                        help="哈希留存根目录(缺省 $IP_RADAR_DATA_DIR/hash-retention)"
+                             ";备注 1(修批 3):放在子命令前后都可以")
+
+    def _add_root(p):
+        # 备注 1(修批 3):--root 在每个子命令上也挂一份;default=SUPPRESS
+        # 才不会把子命令之前给的值覆写回 None
+        p.add_argument("--root", default=argparse.SUPPRESS,
+                       help="哈希留存根目录(同全局 --root)")
+
     sub = parser.add_subparsers(dest="cmd", required=True)
-    sub.add_parser("status", help="状态:格式版本、各源归档轮、条数核对、失败登记")
+    s = sub.add_parser("status", help="状态:格式版本、各源归档轮、条数核对、失败登记")
+    _add_root(s)
     v = sub.add_parser("verify", help="只读校验:原始文件逐行、索引出处、条数")
+    _add_root(v)
     v.add_argument("--source", default=None, help="只校验这一个源")
-    r = sub.add_parser("rebuild", help="从原始文件回放重建索引")
+    r = sub.add_parser("rebuild", help="从原始文件重建索引")
+    _add_root(r)
     r.add_argument("--from", dest="from_", choices=["raw"], required=True)
-    r.add_argument("--dry-run", action="store_true", help="回放+核对,不写不切指针")
+    r.add_argument("--dry-run", action="store_true", help="重建+核对,不写不切指针")
     args = parser.parse_args(argv)
     root = args.root if args.root is not None else default_root()
     try:
@@ -32,8 +43,17 @@ def main(argv=None) -> int:
         elif args.cmd == "verify":
             code, lines = verify(root, args.source)
         else:
-            lines = rebuild_from_raw(root, dry_run=args.dry_run)
-            code = 0
+            try:
+                lines = rebuild_from_raw(root, dry_run=args.dry_run)
+            except RetentionError as exc:
+                # P2-2(修批 3):rebuild 遇真损坏/核对不过走 error: + 3;
+                # Busy / Unavailable 是它的子类,仍由外层按 busy:/unavailable: 处理
+                if isinstance(exc, (RetentionBusy, RetentionUnavailable)):
+                    raise
+                print(f"error: {exc}", file=sys.stderr)
+                return 3
+            # P2-2(修批 3):dry-run 遇真损坏不抛,列出 corrupt member 行回 1
+            code = 1 if any("corrupt member" in ln for ln in lines) else 0
         for line in lines:
             print(line)
         return code

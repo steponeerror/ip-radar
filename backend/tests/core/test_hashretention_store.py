@@ -801,3 +801,112 @@ def test_case43_lookup_bad_evidence_json_raises_retention_error(tmp_path):
         with pytest.raises(store_mod.RetentionError) as ei:
             rd.lookup(_k(1))
         assert isinstance(ei.value.__cause__, ValueError)
+
+
+# ── 修批 3(终审 P2 清账,#1042)──
+
+def _corrupt_member_head(f):
+    """把文件第一个成员的压缩方法字节(CM)翻成非法值 → zlib 稳定报错
+    (中间真损坏;test_case30 同款手法)。"""
+    data = bytearray(f.read_bytes())
+    data[2] |= 0x20
+    f.write_bytes(bytes(data))
+
+
+def test_p2_1_verify_ignores_stray_files_and_counts_non_hash_rows(tmp_path):
+    """P2-1:verify 与 rebuild 同一把尺(_is_raw_name)——目录里
+    .jsonl.gz.part 之类杂文件不再被报成 corrupt member;k 不是哈希的行计入
+    problems 退出 1(旧行为既不计也不报,同一份数据 verify 绿 rebuild 红)。"""
+    root = tmp_path / "hr"
+    store = RetentionStore(root)
+    store.apply_round("s", T1, [{"k": _k(1), "e": _ev(1)}])
+    sdir = root / "raw" / "s"
+    (sdir / "2026-12-10.jsonl.gz.part").write_bytes(b"junk not gzip")
+    (sdir / "notes.txt").write_bytes(b"meow")
+    code, lines = verify(root)
+    assert code == 0, lines                       # 杂文件不算原始文件
+    f = sdir / "2026-12-11.jsonl.gz"
+    with open(f, "ab") as g:
+        g.write(gzip.compress(raw_line("example.com", _ev(9),
+                                       "2026-12-11T04:10:00Z")))
+    code, lines = verify(root)
+    assert code == 1
+    assert any("k not a hash" in ln for ln in lines)
+
+
+def test_p2_1_verify_source_filters_raw_and_index(tmp_path):
+    """P2-1 + 8b:verify(root, "<源>") 只扫这一个源——另一源的原始文件有
+    真损坏时,指定干净源 → 0,不指定 → 1。备注 2:不存在的源回 2 且
+    lines 以 unavailable: 开头。"""
+    root = tmp_path / "hr"
+    store = RetentionStore(root)
+    store.apply_round("clean", T1, [{"k": _k(1), "e": _ev(1)}])
+    store.apply_round("dirty", T1, [{"k": _k(2), "e": _ev(2)}])
+    _corrupt_member_head(root / "raw" / "dirty" / "2026-12-11.jsonl.gz")
+    code, lines = verify(root, "clean")
+    assert code == 0, lines
+    code, _lines = verify(root)
+    assert code == 1
+    code, lines = verify(root, "ghost")
+    assert code == 2
+    assert lines[0].startswith("unavailable:")
+    assert "ghost" in lines[0]
+
+
+def test_p2_2_rebuild_corrupt_file_refuses_and_dry_run_lists(tmp_path):
+    """P2-2:rebuild 遇中间真损坏的原始文件不回放、不切指针、旧纪元不删
+    (旧行为只打一行 note、指针照切 → M 去掉拒绝 → 红);dry-run 不抛,
+    lines 里有 corrupt member,命令层回 1。"""
+    from ipdb._hashretention.__main__ import main
+    root = tmp_path / "hr"
+    _seed_three_rounds(root)
+    base = index_base(root)
+    ptr_before = _lmdb.read_ptr(base)
+    dirs_before = sorted(p.name for p in base.parent.iterdir()
+                         if p.is_dir() and p.name.startswith(base.name + "."))
+    _corrupt_member_head(root / "raw" / "s" / "2026-12-11.jsonl.gz")
+    with pytest.raises(RetentionError) as ei:
+        rebuild_from_raw(root)
+    assert "2026-12-11.jsonl.gz" in str(ei.value)
+    assert "corrupt member" in str(ei.value)
+    assert "pointer not switched" in str(ei.value)
+    assert _lmdb.read_ptr(base) == ptr_before
+    dirs_after = sorted(p.name for p in base.parent.iterdir()
+                        if p.is_dir() and p.name.startswith(base.name + "."))
+    assert dirs_after == dirs_before
+    lines = rebuild_from_raw(root, dry_run=True)
+    assert any("corrupt member" in ln for ln in lines)
+    assert _lmdb.read_ptr(base) == ptr_before
+    assert main(["--root", str(root),
+                 "rebuild", "--from", "raw", "--dry-run"]) == 1
+
+
+def test_p2_4_sources_json_corrupt_reports_unavailable(tmp_path):
+    """P2-4:sources.json 半截 → RetentionUnavailable(旧写法裸冒
+    ValueError);verify 回 2 且 lines 以 unavailable: 开头;apply_round 抛
+    同类型。"""
+    from ipdb._hashretention.__main__ import main
+    root = tmp_path / "hr"
+    store = RetentionStore(root)
+    store.apply_round("s", T1, [{"k": _k(1), "e": _ev(1)}])
+    p = root / "sources.json"
+    good = p.read_bytes()
+    p.write_bytes(good[: len(good) // 2])         # 半截 JSON
+    with pytest.raises(store_mod.RetentionUnavailable):
+        store.apply_round("s", T2, [{"k": _k(1), "e": _ev(1)}])
+    code, lines = verify(root)
+    assert code == 2
+    assert lines[0].startswith("unavailable:")
+    assert main(["--root", str(root), "verify"]) == 2
+
+
+def test_case22b_cli_root_after_subcommand_and_rebuild_error_exit(tmp_path):
+    """备注 1 + P2-2:--root 放在子命令之后也生效;rebuild 遇真损坏 →
+    error: + 退出 3(旧写法 RetentionError 统一退出 1)。"""
+    from ipdb._hashretention.__main__ import main
+    root = str(tmp_path / "hr")
+    RetentionStore(root).apply_round("s", T1, [{"k": _k(1), "e": _ev(1)}])
+    assert main(["status", "--root", root]) == 0
+    assert main(["verify", "--source", "s", "--root", root]) == 0
+    _corrupt_member_head(tmp_path / "hr" / "raw" / "s" / "2026-12-11.jsonl.gz")
+    assert main(["--root", root, "rebuild", "--from", "raw"]) == 3
