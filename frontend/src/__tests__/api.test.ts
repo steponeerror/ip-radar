@@ -17,6 +17,7 @@ import {
   isObservableResult,
   lookupKey,
 } from "../api";
+import { CSV_HEADER_WITH_TYPE } from "../components/csvExport";
 
 describe("api task functions", () => {
   beforeEach(() => {
@@ -715,6 +716,61 @@ describe("#678 切法一 F1a:非 IP 键", () => {
     }
   });
 
+  // #1017 修批评审 P1-1:csv 模式(>5 万行)是用户拿到的唯一一份导出,
+  // 也要带署名;行带本源证据 → Blob 文本末行是署名行(补齐到表头列数)。
+  it("csv 模式署名:行带 ransomware_live 证据 → 末行是补齐列数的 Source 行", async () => {
+    const n = TABLE_THRESHOLD + 2;
+    const rwRow = {
+      ip: "10.0.0.7",
+      country: { value: "", confidence: 0, algorithm: "", sources: [] },
+      city: { value: "", confidence: 0, algorithm: "", sources: [] },
+      asn: { value: 0, confidence: 0, algorithm: "", sources: [] },
+      as_name: { value: "", confidence: 0, algorithm: "", sources: [] },
+      ip_range: { value: "", confidence: 0, algorithm: "", sources: [] },
+      is_isp: false,
+      classifications: {
+        blacklist: {
+          type: "blacklist", verdict: "malicious", detected: true, confidence: 80,
+          algorithm: "logodds", corroborated: false, reporter_total: 1,
+          verdict_conflict: false, has_archive: false, malware_names: [],
+          details: [{ source: "ransomware_live", verdict: "malicious", reliability: 0.9 }],
+          sources: [{ source: "ransomware_live", value: "10.0.0.7", reliability: 0.9, authoritative: true }],
+        },
+      },
+    };
+    streamMock([
+      `{"type":"start","total":${n}}`,
+      `{"type":"row","idx":0,"result":${JSON.stringify(rwRow)}}`,
+      obsLine(1, "hash", "d41d8cd98f00b204e9800998ecf8427e"),
+      `{"type":"done","invalid_lines":0,"ipv6_unsupported":0,"recognized":1}`,
+    ].join("\n"));
+
+    const URL_CREATE = globalThis.URL.createObjectURL;
+    const REVOKE = globalThis.URL.revokeObjectURL;
+    let captured: Blob | undefined;
+    globalThis.URL.createObjectURL = (blob: Blob | MediaSource) => {
+      captured = blob as Blob;
+      return "blob:x";
+    };
+    globalThis.URL.revokeObjectURL = () => {};
+    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    try {
+      const out = await queryIpsStream(["10.0.0.7", "d41d8cd98f00b204e9800998ecf8427e"], () => {});
+      expect(out.csvDownloaded).toBe(true);
+      const content = await captured!.text();
+      const lines = content.split("\n");
+      // 末行 = 署名行(混合批 → type 列头 30 列,后补 28 个空单元格)
+      expect(lines[lines.length - 1]).toBe(
+        `Source: Ransomware.live,https://www.ransomware.live${",".repeat(CSV_HEADER_WITH_TYPE.trim().split(",").length - 2)}`);
+      // 末行前一行仍是数据行
+      expect(lines[lines.length - 2]).toContain("d41d8cd98f00b204e9800998ecf8427e,hash,");
+    } finally {
+      globalThis.URL.createObjectURL = URL_CREATE;
+      globalThis.URL.revokeObjectURL = REVOKE;
+      clickSpy.mockRestore();
+    }
+  });
+
   it("csv 纯 IP 批:导出头保持 master 原文(无 type 列)", async () => {
     const n = TABLE_THRESHOLD + 1;
     const lines = [`{"type":"start","total":${n}}`];
@@ -739,6 +795,8 @@ describe("#678 切法一 F1a:非 IP 键", () => {
       const content = await captured!.text();
       expect(content.startsWith("ip,asn,country")).toBe(true);
       expect(content).not.toContain("ip,type,");
+      // 无本源证据 → 无署名行(P1-1:csv 模式与表格模式同一契约)
+      expect(content).not.toContain("Source:");
     } finally {
       globalThis.URL.createObjectURL = URL_CREATE;
       globalThis.URL.revokeObjectURL = REVOKE;
