@@ -5,7 +5,11 @@ import { useI18n } from "../i18n";
 import { ClassificationBlock } from "./ClassificationBlock";
 import { assetChips } from "./assetChips";
 import { AssetStrip } from "./AssetStrip";
-import { DETAIL_BLOCK_SECTION as SECTION } from "./detailBlockStyles";
+// #1018(#678 刀 B):区块样式串改为按视图取色(原 DETAIL_BLOCK_SECTION 常量退役);
+// IP 面板固定 ip 色。
+import { detailBlockSection } from "./detailBlockStyles";
+
+const SECTION = detailBlockSection("ip");
 
 // 每个信息区块统一的淡色渐变底 + 左侧色条:用同一种颜色过渡划清各信息边界
 // (客户反馈区块间无边界不清晰;统一色,不做分色分组)。现收拢在
