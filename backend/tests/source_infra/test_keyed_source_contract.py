@@ -23,7 +23,7 @@ KNOWN_KEYED_FILES = {"threatfox.py", "tweetfeed.py", "urlhaus.py",
 
 
 def _class_attrs(cls: ast.ClassDef) -> set[str]:
-    """类体里自己声明的属性名(纯赋值 + 带值注解赋值)。"""
+    """类体里自己声明的属性名(纯赋值 + 注解赋值)。"""
     names: set[str] = set()
     for st in cls.body:
         if isinstance(st, ast.Assign):

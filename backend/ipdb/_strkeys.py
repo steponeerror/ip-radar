@@ -324,7 +324,10 @@ def stage_keys(source) -> "StagedKeys | None":
     raise RuntimeError(文案照 _lmdb._commit_lane,防「解析期与 IP 库
     读到的是不同版数据」);②规范键为空串 / 含 NUL / 超 2048 字符直接
     抛 ValueError(编程错误,不吞);③零行:历史上 .count 存在且 > 0、
-    这次 0 行 → 不提交、删暂存、打一行 WARNING(保留旧键库)、返回 None。
+    这次 0 行 → 不提交、删暂存、打一行 WARNING(保留旧键库)、返回 None;
+    此前没有证据索引(首建,或上一版就是 0 行)而这次 0 行 → 同样
+    打一行 WARNING,提示检查 harvest_keys() 与上游类型取值(#1058
+    T5,此前这里静默),返回 None。
     不抛异常:此时 IP 库多半已经或即将提交成功,键库为空不该把整个源的
     刷新判失败(无证据≠清白,但这是「上游这版真没有键行」的情形)。
     """
@@ -357,7 +360,8 @@ def stage_keys(source) -> "StagedKeys | None":
         except (OSError, ValueError):
             # .count 在而读不出整数 = 按「有历史」处理(#1071 P2-5,
             # _lmdb._zero_records_guard grill Q1 同律);本处不判失败,
-            # 只影响打不打 WARNING —— 守死在 rebuild_with_keys 键车道守卫。
+            # 只影响打哪条 WARNING(按有历史:保留旧库那条;首建:
+            # 检查提示那条)—— 守死在 rebuild_with_keys 键车道守卫。
             logger.warning(
                 "rebuild %s: keys harvest produced 0 rows and .count "
                 "unreadable — treating as having history, keeping old "
