@@ -159,4 +159,23 @@ describe("buildCsvContent (#1017 P2-3 source attribution)", () => {
   it("CSV_ATTRIBUTION ships with the ransomware_live entry (brief-design.md:28)", () => {
     expect(CSV_ATTRIBUTION.ransomware_live).toEqual({ name: "Ransomware.live", url: "https://www.ransomware.live" });
   });
+
+  it("CSV_ATTRIBUTION ships with the netapi_domains entry (#1069 评审 P1-6,照 ransomware_live 行键序)", () => {
+    expect(CSV_ATTRIBUTION.netapi_domains).toEqual({ name: "NetAPI", url: "https://netapi.com/compromised-urls/" });
+  });
+
+  it("domain rows carrying netapi_domains evidence get the NetAPI attribution line (#1069)", () => {
+    const obs: ObservableResult = {
+      ...obsSample,
+      classifications: {
+        blacklist: {
+          ...rwClassification,
+          details: [{ source: "netapi_domains", verdict: "malicious", reliability: 0.65 }],
+        },
+      },
+    };
+    const lines = buildCsvContent([obs]).slice(1).split("\n");
+    expect(lines[lines.length - 1]).toBe(
+      `Source: NetAPI,https://netapi.com/compromised-urls/${",".repeat(CSV_HEADER_WITH_TYPE.trim().split(",").length - 2)}`);
+  });
 });
