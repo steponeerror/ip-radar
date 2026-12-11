@@ -74,6 +74,9 @@ def test_row_roundtrip_five_kinds():
         line = obs.serialize_row(r)
         assert line.endswith(b"}")
         assert b"\n" not in line
+        # 落盘字节的键序钉死(修批 2 顺手):parse 回来的 dict 比较不
+        # 看序,只有这里能挡住序列化键序漂移
+        assert list(json.loads(line).keys()) == list(obs.ROW_KEY_ORDER)
         back = obs.parse_row_line(line)
         assert back == exp
         assert list(back.keys()) == list(obs.ROW_KEY_ORDER)
@@ -340,6 +343,25 @@ def test_iter_daily_gzip_lines_skips_incomplete_member(tmp_path):
     assert names == ["good.example", "after.example"]
 
 
+def test_iter_daily_gzip_lines_50k_lines_under_2s(tmp_path):
+    """拆行耗时护栏(修批 2 P1-1):5 万行单成员文件完整产出 5 万行
+    且耗时 < 2.0 秒。线性拆行实测 ~0.02 秒(帽的 1/100);修前逐行
+    bytes 切片是平方级,评审实测 6 万行 18.25 秒,防止回退。"""
+    root = tmp_path / "dns-obs"
+    root.mkdir()
+    lines = [obs.serialize_row(
+        make_row("2026-12-10T07:15:00Z", f"bulk{i:05d}.example"))
+        for i in range(50_000)]
+    daily = root / "dns-20261210.ndjson.gz"
+    daily.write_bytes(gzip.compress(b"".join(ln + b"\n" for ln in lines)))
+    t0 = time.monotonic()
+    out = list(obs.iter_daily_gzip_lines(daily))
+    elapsed = time.monotonic() - t0
+    assert len(out) == 50_000
+    assert out[0] == lines[0] and out[-1] == lines[-1]
+    assert elapsed < 2.0, f"50k lines took {elapsed:.2f}s (quadratic split?)"
+
+
 def test_truncate_corrupt_gzip_tail(tmp_path):
     root = tmp_path / "dns-obs"
     root.mkdir()
@@ -407,9 +429,6 @@ def test_window_filter_skips_out_of_window_files(tmp_path):
     idx.load_window()
     st = idx.stats()
     assert st["state"] == "ready"
-    names = {idx.query_name(n)["name"] for n in
-             ("d1.example", "d2.example", "d3.example")}
-    assert names == {"d1.example", "d2.example", "d3.example"}
     # 三个域名确实在索引里(修前只断言 name 回显,对不在索引的域名
     # 也恒真——评审 P2-2):无完成轮记账 → 各自 history 且恰 1 条
     for n in ("d1.example", "d2.example", "d3.example"):
@@ -978,6 +997,108 @@ def test_commit_round_skips_invalid_and_out_of_window_rows(tmp_path):
         q_old["records"][0]["last_seen"] == "2026-12-11T08:05:00Z"
     # 名单规范化后进集合(查得到 = 存的是规范形)
     assert idx.in_last_round_names("pending.example") is True
+
+
+def test_commit_round_validates_before_taking_read_lock(tmp_path):
+    """校验在拿读锁 self._lock 之前(修批 2 P2-1):另一线程持 _lock
+    不放,commit_round 批次最后一行是毒行(迭代到它才抛 ValueError)
+    ——异常必须在校验阶段(拿锁前)2 秒内抛出,不等读锁。坏行本身
+    仍是 skip 不抛(上一轮 P2-9 语义不变),毒行只是为在校验阶段
+    制造一个异常来量「校验要不要等读锁」:修前校验在锁内,要先等
+    持锁线程放行(~5 秒)才抛,超 2 秒帽变红(变异③)。"""
+    root = tmp_path / "dns-obs"
+    root.mkdir()
+    now = utc(2026, 12, 11)
+    idx = obs.DnsObsIndex(data_dir=tmp_path, window_days=30,
+                          now_fn=lambda: now)
+    idx.load_window()
+    st0 = idx.stats()
+    record = obs.make_round_record(
+        round_id="20261211-080000", started_at="2026-12-11T08:00:00Z",
+        finished_at="2026-12-11T08:10:00Z", state="done", duration_s=600)
+
+    def poison_rows():
+        yield make_row("2026-12-11T08:05:00Z", "poison-bait.example")
+        raise ValueError("poison row (validation timing probe)")
+
+    lock_held = threading.Event()
+    release_lock = threading.Event()
+
+    def hold_lock():
+        with idx._lock:
+            lock_held.set()
+            release_lock.wait(5.0)
+
+    holder = threading.Thread(target=hold_lock)
+    holder.start()
+    try:
+        assert lock_held.wait(5.0)
+        t0 = time.monotonic()
+        with pytest.raises(ValueError, match="poison row"):
+            idx.commit_round(poison_rows(), round_record=record)
+        elapsed = time.monotonic() - t0
+        assert elapsed < 2.0, (
+            f"validation waited on the read lock: raised after "
+            f"{elapsed:.2f}s")
+        # 抛出后持锁线程还占着锁(证明校验根本没碰 _lock;别的线程
+        # 持有时 RLock 的非阻塞 acquire 必失败),索引态未被改动
+        assert idx._lock.acquire(blocking=False) is False
+        assert idx._entry_count == st0["entries"]
+        assert idx._index_state == st0["state"]
+    finally:
+        release_lock.set()
+        holder.join(5.0)
+    assert not holder.is_alive()
+    # 毒行异常没把 _fold_lock / _lock 漏掉不释放:持锁线程放行后,
+    # 一批合法行提交必须成功
+    idx.commit_round(
+        [make_row("2026-12-11T08:06:00Z", "after.example")],
+        round_record=record)
+    st = idx.stats()
+    assert st["state"] == "ready"
+    assert idx.query_name("after.example")["state"] == "current"
+
+
+def test_commit_during_failed_fold_cannot_resurrect_ready(tmp_path):
+    """折盘异常切 "error" 与并发提交(修批 2 P2-2):折盘失败后完成
+    的提交不许把 "error" 翻回 "ready"(commit_round 只把 "loading"
+    翻 "ready"),最终态必须是 "error" 且提交的行已折进索引。修前
+    异常切 error 在互斥锁外,并发 commit_round 可先把状态改成
+    "ready" 又被 except 块盖回——终态碰巧同是 "error",所以变异④
+    (try/except 挪回锁外)写不出会红的用例,本条只钉不复活。"""
+    root = tmp_path / "dns-obs"
+    root.mkdir()
+    entered = threading.Event()
+    release = threading.Event()
+
+    def hook():
+        entered.set()
+        release.wait(5.0)
+        raise RuntimeError("fold probe failure")
+
+    idx = obs.DnsObsIndex(data_dir=tmp_path, window_days=30,
+                          now_fn=lambda: utc(2026, 12, 11),
+                          on_load_hook=hook)
+    record = obs.make_round_record(
+        round_id="20261211-080000", started_at="2026-12-11T08:00:00Z",
+        finished_at="2026-12-11T08:10:00Z", state="done", duration_s=600)
+    idx.start_background()
+    try:
+        assert entered.wait(5.0)
+        committer = threading.Thread(target=lambda: idx.commit_round(
+            [make_row("2026-12-11T08:05:00Z", "during.example")],
+            round_record=record))
+        committer.start()
+        time.sleep(0.1)
+        release.set()
+        committer.join(5.0)
+        assert not committer.is_alive()
+    finally:
+        idx.stop()
+        idx.join_for_test(5.0)
+    st = idx.stats()
+    assert st["state"] == "error"
+    assert st["entries"] == 1   # 提交的行照常折进索引,没被丢
 
 
 def test_commit_round_survives_concurrent_fold(tmp_path):

@@ -144,9 +144,14 @@ def test_single_resolver_construction_site():
         while isinstance(cur, ast.Attribute):
             parts.append(cur.attr)
             cur = cur.value
-        return isinstance(cur, ast.Name) and cur.id == "dns" \
-            and "resolver" in parts \
-            and ("asyncresolver" in parts or parts[-1] in banned_shortcuts)
+        if not (isinstance(cur, ast.Name) and cur.id == "dns"):
+            return False
+        # parts 是从最外层属性向内收的,parts[-1] 紧跟在 dns 后面
+        # (修批 2 P1-2:修前下标写反成 parts[-1] in banned_shortcuts,
+        # parts[-1] 恒为 'resolver',五条捷径全部静默放行)
+        if parts[-1] == "asyncresolver":
+            return True   # dns.asyncresolver.* 任何调用都拦
+        return parts[-1] == "resolver" and parts[0] in banned_shortcuts
 
     for path in _iter_backend_py_files():
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
@@ -173,6 +178,20 @@ def test_single_resolver_construction_site():
     path, has_configure_false = sites[0]
     assert path.name == "_dns_round.py"
     assert has_configure_false, "the single construction site must pass configure=False"
+    # 守卫自测(内存字符串,不扫仓库;修批 2 P1-2):修前这五条全部
+    # 命中不了(下标写反,守卫静默失效),两条实例方法调用不许误伤
+    for snippet in (
+        "dns.resolver.resolve('a.com', 'A')",
+        "dns.resolver.query('a.com', 'A')",
+        "dns.resolver.resolve_address('1.2.3.4')",
+        "dns.resolver.zone_for_name('a.com')",
+        "dns.asyncresolver.resolve('a.com', 'A')",
+    ):
+        call = ast.parse(snippet, mode="eval").body
+        assert _hits_dns_resolver_shortcut(call.func), snippet
+    for snippet in ("source.query('x')", "res.resolve('.', 'NS')"):
+        call = ast.parse(snippet, mode="eval").body
+        assert not _hits_dns_resolver_shortcut(call.func), snippet
 
 
 def test_build_resolver_with_ip_literal():
