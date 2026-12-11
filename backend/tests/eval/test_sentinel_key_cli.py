@@ -251,8 +251,10 @@ def test_mixed_sentinel_cli_key_leg_non_accusing_or_echo_fails_rc1(
     for ln in fail_lines:
         assert ("accused-by-others[othercand]" in ln
                 or "not-accused" in ln), ln
-    assert any("accused-by-others[othercand]" in ln for ln in fail_lines) or \
-        any("not-accused" in ln for ln in fail_lines)
+    # 15 个回声 + 15 个非指控里抽 20 个,两类必然都出现 —— 用 and 才真钉住
+    # 「两种诊断都会打」(只写 or 时这一句恒真)。
+    assert any("accused-by-others[othercand]" in ln for ln in fail_lines)
+    assert any("not-accused" in ln for ln in fail_lines)
 
 
 def test_mixed_sentinel_cli_key_leg_no_keys_rc1(
@@ -294,6 +296,10 @@ def test_mixed_sentinel_cli_ip_leg_fails_rc1_names_ip_leg_and_still_runs_key_leg
     assert "status=ip:FAILED" in out
     assert "FAIL 10.200.0." in out
     assert "sentinel-keys: mixedcand channel=key pass=False" in out
+    key_fail = [ln.strip() for ln in out.splitlines()
+                if ln.strip().startswith("FAIL ")
+                and ("sha256:" in ln or ".example" in ln)]
+    assert key_fail                             # 查询对象腿的 FAIL 行也印了
 
 
 def test_mixed_sentinel_cli_json_backward_compat_with_key_probe(

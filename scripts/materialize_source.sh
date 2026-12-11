@@ -106,8 +106,17 @@ if [ "$DRY_RUN" = 1 ]; then
   echo "            $PY -c <driver> $SOURCE"
   echo "  [dry-run] 带键源驱动后校验 <filename>.strkeys.lmdb.ptr 为有效整数纪元并打印 ptr(keys) 与 count(keys);缺失或无效则跳过哨兵、先印回滚指引后以 rc=1 退出"
 else
-  DRIVER_OUT="$(cd "$REPO/backend" && IP_RADAR_DATA_DIR="$DATA_DIR" "$PY" -c "$DRIVER" "$SOURCE")"
+  DRIVER_OUT=""
+  _driver_rc=0
+  # `|| _driver_rc=$?` 让 set -e 不在这一行直接退出:命令替换的输出照常赋给
+  # DRIVER_OUT(#1057 评审 P2-3),下面先把它印出来,再按原退出码中止 ——
+  # 长下载 / 重建中途失败时,失败前打出的进度行不会跟着丢。
+  DRIVER_OUT="$(cd "$REPO/backend" && IP_RADAR_DATA_DIR="$DATA_DIR" "$PY" -c "$DRIVER" "$SOURCE")" || _driver_rc=$?
   printf '%s\n' "$DRIVER_OUT"
+  if [ "$_driver_rc" -ne 0 ]; then
+    echo "FAIL: 驱动段(取数 + 重建)以退出码 $_driver_rc 结束,上面是它截至失败时的输出" >&2
+    exit "$_driver_rc"
+  fi
   _fn="$(printf '%s\n' "$DRIVER_OUT" | sed -n 's/^filename=//p' | tail -n 1)"
   _hk="$(printf '%s\n' "$DRIVER_OUT" | sed -n 's/^has_keys=//p' | tail -n 1)"
   _kp="$(printf '%s\n' "$DRIVER_OUT" | sed -n 's/^keys_ptr=//p' | tail -n 1)"

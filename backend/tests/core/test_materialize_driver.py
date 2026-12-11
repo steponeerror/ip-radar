@@ -1,8 +1,9 @@
 """物化驱动回归门(#1071 修批 P1-2):scripts/materialize_source.sh 的
 内联 driver 必须经 ipdb._strkeys.rebuild_with_keys 建键库 —— 带键源走
 src.rebuild() 会漏建键库,键探针验收随后 NO-KEYS(复现读数见 #1071 修批
-任务书第 0 节 P1-2)。本文件只读生产脚本文本做 AST 断言(照
-test_registry_front_door.py 读生产文件的写法),不执行脚本。
+任务书第 0 节 P1-2)。本文件两层:驱动段源码做 AST 断言(照
+test_registry_front_door.py 读生产文件的写法);再用假解释器真跑脚本,核对
+证据索引指针断言、回滚指引与退出码的先后(#1057)。
 """
 import ast
 import os
@@ -13,20 +14,20 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[3]
 SCRIPT = REPO / "scripts" / "materialize_source.sh"
 
-# 假解释器:驱动段(-c)照 T2_DRIVER_OUT 回显元数据,哨兵(-m ipdb._eval
-# --sentinel)按 T2_SENTINEL_RC 退出;每次调用把参数逐行记进 T2_PY_LOG。
+# 假解释器:驱动段(-c)照 T2_DRIVER_OUT 回显元数据后按 T2_DRIVER_RC 退出,
+# 哨兵(-m ipdb._eval --sentinel)按 T2_SENTINEL_RC 退出;每次调用把参数
+# 逐行记进 T2_PY_LOG。
 _STUB_PY = r'''#!/usr/bin/env bash
 printf '%s\n' "$@" >> "$T2_PY_LOG"
 if [ "$1" = "-c" ]; then
-  if [ -n "${T2_DRIVER_HOOK:-}" ]; then bash "$T2_DRIVER_HOOK"; fi
   cat "$T2_DRIVER_OUT"
-  exit 0
+  exit "${T2_DRIVER_RC:-0}"
 fi
 exit "${T2_SENTINEL_RC:-0}"
 '''
 
 
-def _setup_stub(tmp_path, driver_out, sentinel_rc=0):
+def _setup_stub(tmp_path, driver_out, sentinel_rc=0, driver_rc=0):
     """注入假 IP_RADAR_PYTHON 与假数据目录,返回 (env, 调用日志路径)。"""
     stub = tmp_path / "fake-python.sh"
     stub.write_text(_STUB_PY)
@@ -42,6 +43,7 @@ def _setup_stub(tmp_path, driver_out, sentinel_rc=0):
         "T2_PY_LOG": str(log),
         "T2_DRIVER_OUT": str(out),
         "T2_SENTINEL_RC": str(sentinel_rc),
+        "T2_DRIVER_RC": str(driver_rc),
     }
     env.pop("IP_RADAR_EVAL_ENV", None)
     return env, log
@@ -211,6 +213,23 @@ def test_materialize_non_keyed_skips_ptr_assertion_and_runs_sentinel(tmp_path):
     assert r.returncode == 0, r.stderr
     assert "--sentinel" in log.read_text()       # 非键源照常走哨兵
     assert "缺少有效证据索引指针" not in r.stdout + r.stderr
+    assert "ptr(keys)=" not in r.stdout         # 没有证据索引就不打印这一行
+
+
+def test_materialize_driver_failure_keeps_partial_output_and_exits_with_its_code(
+        tmp_path):
+    # 驱动段(取数 + 重建)中途失败:失败前打出的进度行要照常印出来,
+    # 脚本按驱动段的退出码中止,不往下跑哨兵(#1057 评审 P2-3)。
+    out = (
+        "source: cand category=threat raw=x\n"
+        "fetched: /tmp/x.csv 1234 bytes\n"
+    )
+    env, log = _setup_stub(tmp_path, out, driver_rc=3)
+    r = _run_script(env)
+    assert r.returncode == 3
+    assert "fetched: /tmp/x.csv 1234 bytes" in r.stdout
+    assert "驱动段" in r.stderr and "退出码 3" in r.stderr
+    assert "--sentinel" not in log.read_text()
 
 
 def test_materialize_keyed_sentinel_fail_prints_rollback_with_real_filename(

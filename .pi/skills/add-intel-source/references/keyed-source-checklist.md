@@ -81,7 +81,7 @@ cd backend && .venv/bin/python -m pytest tests/sources/test_<name>.py tests/core
 
 (worktree 里解释器用主检出的绝对路径,venv 不随 worktree 走。)
 
-## 6. 验证阶段:补建证据索引 + 抽 20 个查询对象回查
+## 6. 验证阶段:核对证据索引与两条哨兵回查
 
 - [ ] 变异至少三发(先提交再变异):①类型表删掉一种类型 → 该类型的行数断言红;②删
   「哈希声明和长度不符就丢」→ 坏哈希断言红;③删短行守卫 → 短行用例红。
