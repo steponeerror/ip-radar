@@ -7,6 +7,7 @@ monkeypatch.setenv 注入。零外网。
 import gzip
 import json
 import threading
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -23,6 +24,16 @@ def make_row(ts, name, rtype="A", value="1.2.3.4", ttl=300, rcode=0,
 
 def utc(*args):
     return datetime(*args, tzinfo=timezone.utc)
+
+
+def _wait_ready(idx, timeout_s: float = 5.0) -> None:
+    """轮询折盘就绪(上限 5 秒、每 20 毫秒);评审 P2-1:不要在 stop()
+    之前 join_for_test——折完盘线程睡 3600 秒,次次白等超时。"""
+    deadline = time.monotonic() + timeout_s
+    while idx.stats()["state"] != "ready":
+        assert time.monotonic() < deadline, \
+            f"index not ready within {timeout_s}s: {idx.stats()}"
+        time.sleep(0.02)
 
 
 def write_rows(root: Path, day_ymd: str, round_id: str, rows) -> Path:
@@ -52,12 +63,20 @@ def test_row_roundtrip_five_kinds():
         make_row("2026-12-10T10:00:04Z", "gone.example", value=None,
                  ttl=None, rcode=3),
     ]
-    for r in rows:
+    expected = [
+        rows[0],
+        dict(rows[1], value="2001:db8::1"),
+        dict(rows[2], value="cdn.example.net"),
+        rows[3],
+        rows[4],
+    ]
+    for r, exp in zip(rows, expected):
         line = obs.serialize_row(r)
         assert line.endswith(b"}")
         assert b"\n" not in line
         back = obs.parse_row_line(line)
-        assert back == {k: back[k] for k in obs.ROW_KEY_ORDER}
+        assert back == exp
+        assert list(back.keys()) == list(obs.ROW_KEY_ORDER)
     # 规范化落盘:AAAA 压缩形、CNAME 小写去尾点
     assert obs.parse_row_line(obs.serialize_row(rows[1]))["value"] == "2001:db8::1"
     assert obs.parse_row_line(obs.serialize_row(rows[2]))["value"] == "cdn.example.net"
@@ -251,14 +270,25 @@ def test_recover_orphan_tmp(tmp_path):
     assert len(lines) == 3
     assert {ln["name"] for ln in lines} == {"a.example", "crash1.example",
                                             "crash2.example"}
-    # 连一行都没写完的孤儿:整文件皆残段,直接删
+    # 连一行都没写完的孤儿:整文件皆残段,直接删,不碰按天文件
     tmp2 = root / "dns-20261210.ndjson.20261210-090000.tmp"
     tmp2.write_bytes(b'{"ts":"2026-12-10T09')
     rec2 = obs.recover_orphan_tmps(root)
     assert len(rec2) == 1 and rec2[0].rows == 0
     assert rec2[0].dropped_tail_bytes == len(b'{"ts":"2026-12-10T09')
+    assert rec2[0].gzip_bytes == 0
     assert not tmp2.exists()
     assert len(read_gzip_lines(daily)) == 3
+    # 新日期的 0 完整行孤儿:不凭空建出空按天文件(评审 P1-2)
+    tmp4 = root / "dns-20261215.ndjson.20261215-080000.tmp"
+    tmp4.write_bytes(obs.serialize_row(
+        make_row("2026-12-15T08:05:00Z", "never.example"))[:25])
+    rec4 = obs.recover_orphan_tmps(root)
+    entries4 = [r for r in rec4 if r.tmp_name == tmp4.name]
+    assert len(entries4) == 1
+    assert entries4[0].rows == 0 and entries4[0].gzip_bytes == 0
+    assert not tmp4.exists()
+    assert not (root / "dns-20261215.ndjson.gz").exists()
     # 目录不存在:返回 [],不主动建目录
     missing = tmp_path / "nope"
     assert obs.recover_orphan_tmps(missing) == []
@@ -274,6 +304,40 @@ def test_recover_orphan_tmp(tmp_path):
     via = idx3.query_name("via-load.example")
     assert via["state"] == "history" and len(via["records"]) == 1
     assert via["records"][0]["last_seen"] == "2026-12-11T08:05:00Z"
+
+
+def test_iter_daily_gzip_lines_skips_incomplete_member(tmp_path):
+    """残缺末尾成员一行都不许吐(评审 P1-4):1 行完好成员 + 200 行
+    拦腰截断(无 CRC32/ISIZE)的成员 → 只产出完好成员的 1 行。"""
+    root = tmp_path / "dns-obs"
+    root.mkdir()
+    import io
+    daily = write_rows(root, "20261210", "20261210-071000",
+                       [make_row("2026-12-10T07:15:00Z", "good.example")])
+    payload = b"".join(
+        obs.serialize_row(make_row(
+            f"2026-12-10T08:{i // 60:02d}:{i % 60:02d}Z",
+            f"torn{i:03d}.example")) + b"\n"
+        for i in range(200))
+    torn = io.BytesIO()
+    with gzip.GzipFile(fileobj=torn, mode="wb") as gz:
+        gz.write(payload)
+    with open(daily, "ab") as fh:
+        fh.write(torn.getvalue()[:-20])   # 拦腰截断掉尾部 20 字节
+    lines = list(obs.iter_daily_gzip_lines(daily))
+    assert len(lines) == 1
+    assert json.loads(lines[0])["name"] == "good.example"
+    # 0 字节文件:0 行、无异常(修前误抛 _CorruptGzipTail(0))
+    zero = root / "dns-20261209.ndjson.gz"
+    zero.write_bytes(b"")
+    assert list(obs.iter_daily_gzip_lines(zero)) == []
+    # 截掉残缺尾后文件回到只剩完好成员,再追加新段可读
+    assert obs.truncate_corrupt_gzip_tail(daily) > 0
+    write_rows(root, "20261210", "20261210-090000",
+               [make_row("2026-12-10T09:05:00Z", "after.example")])
+    names = [json.loads(ln)["name"]
+             for ln in obs.iter_daily_gzip_lines(daily)]
+    assert names == ["good.example", "after.example"]
 
 
 def test_truncate_corrupt_gzip_tail(tmp_path):
@@ -321,6 +385,11 @@ def test_window_filter_skips_out_of_window_files(tmp_path):
     names = {idx.query_name(n)["name"] for n in
              ("d1.example", "d2.example", "d3.example")}
     assert names == {"d1.example", "d2.example", "d3.example"}
+    # 三个域名确实在索引里(修前只断言 name 回显,对不在索引的域名
+    # 也恒真——评审 P2-2):无完成轮记账 → 各自 history 且恰 1 条
+    for n in ("d1.example", "d2.example", "d3.example"):
+        q = idx.query_name(n)
+        assert q["state"] == "history" and q["total"] == 1, n
     assert idx.query_name("ancient.example")["state"] == "not_in_scope"
     assert st["names"] == 3 and st["entries"] == 3
     # 首见/末见秒戳精确到秒
@@ -534,10 +603,28 @@ def test_loading_and_not_applicable_states(tmp_path):
         assert na["state"] == "not_applicable"
     finally:
         release.set()
-        idx.join_for_test(5.0)
         idx.stop()
+        idx.join_for_test(5.0)
     assert idx.stats()["state"] == "ready"
     assert idx.query_name("a.example")["state"] == "not_in_scope"
+
+
+def test_cutoff_clamped_to_epoch_base_for_max_window(tmp_path):
+    """window_days=3650(合法上限)时窗口起点早于打包基准:钳到基准日,
+    不抛 ValueError、load_window 正常 ready(评审 P1-3)。"""
+    root = tmp_path / "dns-obs"
+    root.mkdir()
+    write_rows(root, "20261210", "20261210-071000",
+               [make_row("2026-12-10T07:15:00Z", "a.example")])
+    obs.append_round_record(root, obs.make_round_record(
+        round_id="20261210-071000", started_at="2026-12-10T07:10:00Z",
+        finished_at="2026-12-10T07:20:00Z", state="done", duration_s=600,
+        rows=1))
+    idx = obs.DnsObsIndex(data_dir=tmp_path, window_days=3650,
+                          now_fn=lambda: utc(2026, 12, 11))
+    idx.load_window()
+    assert idx.stats()["state"] == "ready"
+    assert idx.query_name("a.example")["state"] == "current"
 
 
 # ── 6. 条数上限 50 与排序 ─────────────────────────────────────
@@ -589,9 +676,12 @@ def test_history_limit_50_and_ordering(tmp_path):
     assert last_seens == sorted(last_seens, reverse=True)
     assert tail[0]["last_seen"] == "2026-12-10T07:01:05Z"  # 第 65 条(最新)
     assert all(not r["current"] for r in tail)
-    # records_for_name 不截 50(供未来 D5 用)
+    # records_for_name 不截历史(供未来 D5 用;history_limit=None 也
+    # 是同一条通路,评审 P2-7)
     cur, hist = idx.records_for_name("big.example")
     assert len(cur) == 3 and len(hist) == 65
+    full = idx.query_name("big.example", history_limit=None)
+    assert len(full["records"]) == 68 and full["history_total"] == 65
 
 
 # ── 7. 窗口滚动驱逐与名单/记账文件 ────────────────────────────
@@ -734,10 +824,17 @@ def test_concurrent_reads_during_fold(tmp_path):
 
     def reader():
         try:
-            for name in ("c1.example", "c4.example", "zz.example"):
-                idx.query_name(name)
-                idx.stats()
-                idx.last_round_summary()
+            # 折盘切换期间持续读,读到 ready 才停(评审 P2-1:修前所有
+            # 读线程在放行前就跑完,只测过静态 loading 态)
+            deadline = time.monotonic() + 5.0
+            while idx.stats()["state"] != "ready":
+                for name in ("c1.example", "c4.example", "zz.example"):
+                    idx.query_name(name)
+                    idx.stats()
+                    idx.last_round_summary()
+                if time.monotonic() > deadline:
+                    errors.append(RuntimeError("reader never saw ready"))
+                    return
         except Exception as exc:  # pragma: no cover
             errors.append(exc)
 
@@ -746,14 +843,15 @@ def test_concurrent_reads_during_fold(tmp_path):
         threads = [threading.Thread(target=reader) for _ in range(4)]
         for t in threads:
             t.start()
+        release.set()
         for t in threads:
             t.join(5.0)
         assert errors == []
     finally:
-        release.set()
-        idx.join_for_test(5.0)
         idx.stop()
+        idx.join_for_test(5.0)
     assert idx.stats()["names"] == 5
+    assert idx.stats()["state"] == "ready"
 
 
 # ── 环境旋钮 ──────────────────────────────────────────────────
@@ -780,16 +878,170 @@ def test_default_singleton_lifecycle(tmp_path, monkeypatch):
     try:
         idx = obs.start_background()
         assert obs.get_default_index() is idx
-        idx.join_for_test(5.0)  # 空目录折盘很快
-        assert idx.stats()["state"] == "ready"
+        _wait_ready(idx)  # 空目录折盘很快;不在 stop 前 join(评审 P2-1)
         # 再起:旧实例停,换新实例
         idx2 = obs.start_background()
         assert idx2 is not idx
         assert obs.get_default_index() is idx2
-        idx2.join_for_test(5.0)
-        assert idx2.stats()["state"] == "ready"
+        _wait_ready(idx2)
         obs.reset_default()
         # reset 后新建的实例不是旧实例
         assert obs.get_default_index() is not idx2
     finally:
         obs.reset_default()
+
+
+# ── 9. 修批补用例(评审 P1-3/P1-4/P2-3/P2-5/P2-6/P2-9)────────
+
+
+def test_query_name_reports_error_state(tmp_path):
+    """折盘失败的 error 态如实暴露,不冒充 not_in_scope / pending
+    (评审 P2-3;第七种状态,给 D4 界面承接)。"""
+    root = tmp_path / "dns-obs"
+    root.mkdir()
+    # 名单文件写成非 gzip 垃圾字节:第 4 步读名单必抛 BadGzipFile,
+    # load_window 兜成 error 态——确定性触发,不依赖 chmod 权限语义
+    (root / "names-20261211-071000.txt.gz").write_bytes(b"\x1f\x8bnot-gzip")
+    idx = obs.DnsObsIndex(data_dir=tmp_path, window_days=30,
+                          now_fn=lambda: utc(2026, 12, 11))
+    idx.load_window()
+    assert idx.stats()["state"] == "error"
+    q = idx.query_name("a.example")
+    assert q["state"] == "error"
+    assert q["records"] == [] and q["total"] == 0
+    cur, hist = idx.records_for_name("a.example")
+    assert cur == [] and hist == []
+
+
+def test_commit_round_skips_invalid_and_out_of_window_rows(tmp_path):
+    """commit_round 逐行过 validate_row、窗口外跳过,names_in_round 过
+    域名规范化(评审 P2-9①②③)。"""
+    root = tmp_path / "dns-obs"
+    root.mkdir()
+    now = utc(2026, 12, 11)
+    write_rows(root, "20261211", "20261211-071000",
+               [make_row("2026-12-11T07:15:00Z", "base.example")])
+    obs.append_round_record(root, obs.make_round_record(
+        round_id="20261211-071000", started_at="2026-12-11T07:10:00Z",
+        finished_at="2026-12-11T07:20:00Z", state="done", duration_s=600,
+        rows=1))
+    idx = obs.DnsObsIndex(data_dir=tmp_path, window_days=30, now_fn=lambda: now)
+    idx.load_window()
+    record = obs.make_round_record(
+        round_id="20261211-080000", started_at="2026-12-11T08:00:00Z",
+        finished_at="2026-12-11T08:10:00Z", state="done", duration_s=600)
+    idx.commit_round(
+        [make_row("2026-12-11T08:05:00Z", "NEW.EXAMPLE"),   # 未规范化 → 跳过
+         make_row("2026-11-01T08:05:00Z", "old.example"),   # 窗口外 → 跳过
+         make_row("2026-12-11T08:05:00Z", "new.example")],  # 合法 → 入表
+        round_record=record,
+        names_in_round=["new.example", "PENDING.EXAMPLE", "bad_"])
+    st = idx.stats()
+    assert st["names"] == 2 and st["entries"] == 2
+    assert idx.query_name("new.example")["state"] == "current"
+    assert idx.query_name("new.example")["last_round_at"] == \
+        "2026-12-11T08:10:00Z"
+    assert idx.query_name("old.example")["state"] == "not_in_scope"
+    assert idx.query_name("base.example")["state"] == "history"
+    # 名单规范化后进集合(查得到 = 存的是规范形)
+    assert idx.in_last_round_names("pending.example") is True
+
+
+def test_commit_round_survives_concurrent_fold(tmp_path):
+    """折盘期间提交的一轮在折盘结束后仍在(评审 P2-9④ 折盘/提交互斥)。"""
+    root = tmp_path / "dns-obs"
+    root.mkdir()
+    write_rows(root, "20261210", "20261210-071000",
+               [make_row("2026-12-10T07:15:00Z", "disk.example")])
+    obs.append_round_record(root, obs.make_round_record(
+        round_id="20261210-071000", started_at="2026-12-10T07:10:00Z",
+        finished_at="2026-12-10T07:20:00Z", state="done", duration_s=600,
+        rows=1))
+    release = threading.Event()
+    entered = threading.Event()
+
+    def hook():
+        entered.set()
+        release.wait(5.0)
+
+    idx = obs.DnsObsIndex(data_dir=tmp_path, window_days=30,
+                          now_fn=lambda: utc(2026, 12, 11),
+                          on_load_hook=hook)
+    idx.start_background()
+    record = obs.make_round_record(
+        round_id="20261211-080000", started_at="2026-12-11T08:00:00Z",
+        finished_at="2026-12-11T08:10:00Z", state="done", duration_s=600)
+    try:
+        assert entered.wait(5.0)
+        committer = threading.Thread(target=lambda: idx.commit_round(
+            [make_row("2026-12-11T08:05:00Z", "online.example")],
+            round_record=record))
+        committer.start()
+        time.sleep(0.1)
+        # 折盘未放行,提交在互斥锁上等(不被折盘末尾换引用冲掉的机制)
+        assert committer.is_alive()
+        release.set()
+        committer.join(5.0)
+        assert not committer.is_alive()
+    finally:
+        idx.stop()
+        idx.join_for_test(5.0)
+    assert idx.stats()["state"] == "ready"
+    assert idx.query_name("online.example")["state"] == "current"
+    assert idx.query_name("disk.example")["state"] == "history"
+
+
+def test_last_round_at_matches_sorted_last_done_interval(tmp_path):
+    """乱序写入的记账行:current_rk 与 last_round_at 同取排序后末项
+    (评审 P2-5;修前 last_round_at 按文件读取顺序,会错配成 R1)。"""
+    root = tmp_path / "dns-obs"
+    root.mkdir()
+    # R1(12-10)只见 old.example;R2(12-11)只见 new.example
+    write_rows(root, "20261210", "20261210-071000",
+               [make_row("2026-12-10T07:15:00Z", "old.example",
+                         value="6.6.6.6")])
+    write_rows(root, "20261211", "20261211-071000",
+               [make_row("2026-12-11T07:15:00Z", "new.example")])
+    # 记账乱序追加:先写 R2 再写 R1
+    obs.append_round_record(root, obs.make_round_record(
+        round_id="20261211-071000", started_at="2026-12-11T07:10:00Z",
+        finished_at="2026-12-11T07:20:00Z", state="done", duration_s=600,
+        rows=1))
+    obs.append_round_record(root, obs.make_round_record(
+        round_id="20261210-071000", started_at="2026-12-10T07:10:00Z",
+        finished_at="2026-12-10T07:20:00Z", state="done", duration_s=600,
+        rows=1))
+    idx = obs.DnsObsIndex(data_dir=tmp_path, window_days=30,
+                          now_fn=lambda: utc(2026, 12, 12))
+    idx.load_window()
+    q = idx.query_name("new.example")
+    assert q["state"] == "current"
+    # current 来自 R2,last_round_at 必须同为 R2 的 finished_at
+    assert q["last_round_at"] == "2026-12-11T07:20:00Z"
+    assert idx.query_name("old.example")["state"] == "history"
+
+
+def test_input_validation_caps_and_types(tmp_path):
+    """三处输入校验缺口(评审 P2-6):32 位偏移上限、duration_s 类型、
+    write_names_file 的 round_id 格式。"""
+    # parse_utc_ts:2156 年后拒绝(修前静默回绕成过去时刻)
+    with pytest.raises(ValueError):
+        obs.parse_utc_ts("2200-01-01T00:00:00Z")
+    top = datetime.fromtimestamp(
+        obs.OBS_EPOCH_BASE + 0xFFFFFFFF, tz=timezone.utc
+    ).strftime("%Y-%m-%dT%H:%M:%SZ")
+    assert obs.parse_utc_ts(top) == 0xFFFFFFFF
+    good = dict(
+        round_id="20261210-071000", started_at="2026-12-10T07:10:00Z",
+        finished_at="2026-12-10T07:20:00Z", state="done")
+    for bad in (True, float("nan"), float("inf"), "600"):
+        with pytest.raises(ValueError):
+            obs.make_round_record(**good, duration_s=bad)
+    # append_round_record 同样拒(bad_rec 绕开构造口的防线后,
+    # make_round_record 复检 + json.dumps allow_nan=False 双保险)
+    bad_rec = obs.make_round_record(**good, duration_s=1)
+    bad_rec["duration_s"] = float("nan")
+    with pytest.raises(ValueError):
+        obs.append_round_record(tmp_path, bad_rec)
+    with pytest.raises(ValueError):
+        obs.write_names_file(tmp_path, "bad-id", ["a.example"])

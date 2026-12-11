@@ -23,13 +23,14 @@ import gzip
 import ipaddress
 import json
 import logging
+import math
 import os
 import re
 import threading
 import zlib
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -131,6 +132,10 @@ def parse_utc_ts(ts: str) -> int:
     if off < 1:
         raise ValueError(f"ts {ts!r} is not after the observation epoch "
                          f"(2020-01-01T00:00:00Z)")
+    if off > _OBS_MAX_TS:
+        # 32 位偏移上限(2156-02-07):再往后 pack_entry 会静默回绕
+        raise ValueError(f"ts {ts!r} exceeds the 32-bit offset cap "
+                         f"(2156-02-07T06:28:15Z)")
     return off
 
 
@@ -321,26 +326,29 @@ class _CorruptGzipTail(Exception):
 
 
 def _iter_gzip_chunks(path: Path) -> Iterator[bytes]:
-    """逐 gzip 成员流式解压产出解压字节;末尾成员残缺(上次追加途中
-    掉电)或尾随垃圾时抛 _CorruptGzipTail(good_end)。纯标准库 zlib
-    (16+MAX_WBITS 自动识别 gzip 成员边界),不跨包导入
+    """逐 gzip 成员解压,**按成员暂存、校验通过才对外吐**:一个成员没
+    走到 d.eof(即通过 gzip 尾部的 CRC32 与 ISIZE 校验)之前,它的任何
+    明文都不出本函数——评审 P1-4 实测边解压边 yield 会把拦腰截断的
+    残缺末尾成员的 76 行明文吐进索引。选按成员暂存而非「先扫出
+    good_end 再二次流式读」,是因为一个成员 = 一轮解析记录的整份压缩
+    段、体量有界,单次线性扫描即可,免重开文件。末尾成员残缺(上次
+    追加途中掉电)或尾随垃圾时抛 _CorruptGzipTail(good_end)。纯标准
+    库 zlib(16+MAX_WBITS 自动识别 gzip 成员边界),不跨包导入
     _hashretention(任务书 §8.3)。"""
     d = zlib.decompressobj(16 + zlib.MAX_WBITS)
     buf = b""
     member_start = 0   # 当前成员在文件里的起始偏移
     fed_cur = 0        # 已喂入当前成员解压器的字节数
+    total_read = 0
+    member_out: list[bytes] = []   # 当前成员的明文暂存
     with open(path, "rb") as fh:
         while True:
             chunk = fh.read(_CHUNK)
             if not chunk:
                 break
+            total_read += len(chunk)
             buf += chunk
             while buf:
-                if d.eof:
-                    # 上一成员完整结束:member_start 推到本成员终点
-                    member_start += fed_cur
-                    d = zlib.decompressobj(16 + zlib.MAX_WBITS)
-                    fed_cur = 0
                 try:
                     out = d.decompress(buf)
                 except zlib.error:
@@ -348,8 +356,20 @@ def _iter_gzip_chunks(path: Path) -> Iterator[bytes]:
                 fed_cur += len(buf) - len(d.unused_data)
                 buf = d.unused_data
                 if out:
-                    yield out
-    if not d.eof:
+                    member_out.append(out)
+                if d.eof:
+                    # 成员完整结束(尾部 CRC32 与 ISIZE 校验已过):此刻才
+                    # 对外吐,member_start 推到下一成员起点
+                    yield b"".join(member_out)
+                    member_out = []
+                    member_start += fed_cur
+                    fed_cur = 0
+                    d = zlib.decompressobj(16 + zlib.MAX_WBITS)
+    if total_read == 0:
+        # 0 字节文件(例如全坏单成员被截到 0):无内容,不算损坏
+        return
+    if member_out:
+        # 末尾成员没走到 eof:整段作废,一行明文都不吐
         raise _CorruptGzipTail(member_start)
 
 
@@ -541,6 +561,19 @@ def recover_orphan_tmps(obs_root: Path) -> list[RecoveredTmp]:
             payload = keep
             rows = sum(1 for ln in keep.split(b"\n") if ln.strip())
         daily_path = obs_root / f"dns-{day_ymd}.ndjson.gz"
+        if rows == 0:
+            # 连一行完整行都没有:直接删临时文件、不碰按天文件——凭空
+            # 写出 40 字节空 .gz 会破坏「目录无按天文件 = 首次部署」的
+            # D3 判据(评审 P1-2)
+            tmp_path.unlink(missing_ok=True)
+            logger.warning(
+                "dns-obs: recovered orphan tmp %s (0 complete rows, "
+                "%d trailing bytes dropped, daily file untouched)",
+                tmp_path.name, dropped)
+            recovered.append(RecoveredTmp(
+                tmp_name=tmp_path.name, day_ymd=day_ymd, round_id=round_id,
+                rows=0, dropped_tail_bytes=dropped, gzip_bytes=0))
+            continue
         try:
             gzip_bytes = _append_gzip_member(daily_path, payload)
             tmp_path.unlink(missing_ok=True)
@@ -565,6 +598,8 @@ def write_names_file(obs_root: Path, round_id: str,
                      names: Iterable[str]) -> Path:
     """规范化、去重、字典序排序后写入 names-<round_id>.txt.gz。
     先写同目录 .tmp + fsync,再 os.replace 原子换名。"""
+    if ROUND_ID_RE.fullmatch(round_id) is None:
+        raise ValueError(f"round_id must be YYYYMMDD-HHMMSS, got {round_id!r}")
     unique = sorted({n for n in (_keys.normalize_domain(x) for x in names)
                      if n is not None})
     obs_root.mkdir(parents=True, exist_ok=True)
@@ -645,6 +680,11 @@ def make_round_record(
                          f"got {state!r}")
     parse_utc_ts(started_at)
     parse_utc_ts(finished_at)
+    if isinstance(duration_s, bool) or not isinstance(duration_s, (int, float)) \
+            or not math.isfinite(duration_s):
+        # bool 是 int 子类、NaN/Inf 写进 JSON 行就是非法 JSON,都拒
+        raise ValueError(f"duration_s must be a finite int/float, "
+                         f"got {duration_s!r}")
     if duration_s < 0:
         raise ValueError(f"duration_s must be >= 0, got {duration_s!r}")
     if state == "skipped" and (
@@ -682,7 +722,7 @@ def append_round_record(obs_root: Path,
     """校验并只追加一行到 obs_root/rounds.ndjson(flush + fsync)。"""
     norm = make_round_record(**dict(record))
     obs_root.mkdir(parents=True, exist_ok=True)
-    line = json.dumps(norm, ensure_ascii=False,
+    line = json.dumps(norm, ensure_ascii=False, allow_nan=False,
                       separators=(",", ":")).encode("utf-8") + b"\n"
     path = obs_root / ROUNDS_FILENAME
     existed = path.exists()
@@ -748,6 +788,12 @@ def _cutoff_for(now_utc: datetime, window_days: int) -> tuple[str, int]:
     else:
         now_utc = now_utc.astimezone(timezone.utc)
     cutoff_day = now_utc.date() - timedelta(days=window_days - 1)
+    if cutoff_day <= date(2020, 1, 1):
+        # 合法窗口上限 3650 天,起点可能早于打包基准 2020-01-01
+        # (2026-12-12 设 >=2537 天即触发):钳到基准日(offset 1),
+        # 所有合法记录都落在窗口内;否则 parse_utc_ts 对基准前时刻抛
+        # ValueError,把折盘线程永久打成 error 态(评审 P1-3)
+        return "20200101", 1
     cutoff_ts_off = parse_utc_ts(
         cutoff_day.isoformat() + "T00:00:00Z")
     return cutoff_day.strftime("%Y%m%d"), cutoff_ts_off
@@ -760,7 +806,7 @@ def _done_rk_for_ts(done_starts: list[int], done_intervals: list[tuple[int, int,
     idx = bisect.bisect_right(done_starts, ts_off) - 1
     if idx < 0:
         return 0
-    start, end, rk = done_intervals[idx]
+    start, end, rk, _finished_at = done_intervals[idx]
     if start <= ts_off <= end:
         return rk
     return 0
@@ -791,6 +837,10 @@ class DnsObsIndex:
         self._evict_interval_s = evict_interval_s
         self._on_load_hook = on_load_hook
         self._lock = threading.RLock()
+        # 折盘/提交互斥锁(评审 P2-9):load_window 折盘全程持有,
+        # commit_round 也拿它再拿 _lock;锁序固定 互斥锁 → _lock,
+        # 其余方法只拿 _lock,不会死锁
+        self._fold_lock = threading.Lock()
         self._index_state: str = "loading"
         self._by_name: dict[str, dict[str, int]] = {}
         self._entry_count: int = 0   # 增量维护,stats() O(1)
@@ -806,14 +856,17 @@ class DnsObsIndex:
     def load_window(self, *, now_utc: datetime | None = None) -> None:
         """把最近窗口的按天文件折进内存(可在后台线程调,也可单测同步
         调)。第 1 步先回收孤儿临时文件;第 2 步读记账文件;第 3 步逐
-        行折窗口内按天文件;第 4 步读最新名单;第 5 步拿锁原子换引用。"""
-        if self._on_load_hook is not None:
-            self._on_load_hook()
+        行折窗口内按天文件;第 4 步读最新名单;第 5 步拿锁原子换引用。
+        全程持有折盘/提交互斥锁(评审 P2-9):on_load_hook 也是折盘的
+        一部分,在锁内调,保住「折盘期间 commit_round 被挡住」的语义。"""
         if now_utc is None:
             now_utc = self._now_fn()
         root = obs_dir(self._data_dir)
         try:
-            self._load_window_inner(root, now_utc)
+            with self._fold_lock:
+                if self._on_load_hook is not None:
+                    self._on_load_hook()
+                self._load_window_inner(root, now_utc)
         except Exception:
             logger.exception("dns-index: failed to load window from %s", root)
             with self._lock:
@@ -826,19 +879,20 @@ class DnsObsIndex:
         # 第 2 步:记账文件 → 完成轮区间表与末轮摘要
         rounds, _corrupt = read_rounds(root)
         last_summary = round_to_status_summary(rounds[-1]) if rounds else None
-        done_intervals: list[tuple[int, int, int]] = []
-        last_done: dict[str, Any] | None = None
+        # finished_at 进元组:排序后 current_rk 与 last_round_at 同取
+        # 末项,不再被记账行写入顺序错配(评审 P2-5)
+        done_intervals: list[tuple[int, int, int, str]] = []
         for r in rounds:
             if r["state"] not in FINISHED_ROUND_STATES:
                 continue
             start_off = parse_utc_ts(r["started_at"])
             end_off = max(start_off, parse_utc_ts(r["finished_at"]))
-            done_intervals.append((start_off, end_off, start_off))
-            last_done = r
+            done_intervals.append(
+                (start_off, end_off, start_off, r["finished_at"]))
         done_intervals.sort(key=lambda t: (t[0], t[1]))
         done_starts = [t[0] for t in done_intervals]
         current_rk = done_intervals[-1][2] if done_intervals else 0
-        last_round_at = last_done["finished_at"] if last_done else None
+        last_round_at = done_intervals[-1][3] if done_intervals else None
         # 第 3 步:折窗口内按天文件(日期升序)
         new_by_name: dict[str, dict[str, int]] = {}
         if root.is_dir():
@@ -925,7 +979,10 @@ class DnsObsIndex:
         """把一轮的行合并进索引(语义与冷折完全一致):完成轮
         (done/partial)按 started_at 写 done_round_key 并推进
         current;半截轮(cancelled/failed)按 0 合并、绝不推进 current;
-        五种状态都刷新 last_round 摘要。"""
+        五种状态都刷新 last_round 摘要。行逐条过 validate_row、窗口外
+        跳过,names_in_round 过域名规范化(评审 P2-9);与折盘互斥
+        (_fold_lock 全程持有),折盘期间提交的轮不会被折盘末尾的
+        整体换引用冲掉。"""
         state = round_record["state"]
         if state not in ROUND_STATES:
             raise ValueError(f"unknown round state {state!r}")
@@ -935,21 +992,40 @@ class DnsObsIndex:
             rk = 0
         if now_utc is None:
             now_utc = self._now_fn()
-        with self._lock:
-            added = 0
-            for row in rows:
-                ts_off = parse_utc_ts(row["ts"])
-                if self._merge_row_into(self._by_name, row, ts_off, rk):
-                    added += 1
-            self._entry_count += added
-            if state in FINISHED_ROUND_STATES:
-                self._current_round_key = rk
-                self._last_round_at = round_record["finished_at"]
-            self._last_round_summary = round_to_status_summary(round_record)
-            if names_in_round is not None:
-                self._last_names_set = frozenset(names_in_round)
-            if self._index_state == "loading":
-                self._index_state = "ready"
+        _, cutoff_ts_off = _cutoff_for(now_utc, self._window_days)
+        norm_names: frozenset[str] | None = None
+        if names_in_round is not None:
+            norm_names = frozenset(
+                n for n in (_keys.normalize_domain(x) for x in names_in_round)
+                if n is not None)
+        skipped = 0
+        with self._fold_lock:   # 锁序固定:互斥锁 → _lock
+            with self._lock:
+                added = 0
+                for row in rows:
+                    try:
+                        vrow = validate_row(row)
+                    except ValueError:
+                        skipped += 1
+                        continue
+                    ts_off = parse_utc_ts(vrow["ts"])
+                    if ts_off < cutoff_ts_off:
+                        skipped += 1
+                        continue
+                    if self._merge_row_into(self._by_name, vrow, ts_off, rk):
+                        added += 1
+                self._entry_count += added
+                if state in FINISHED_ROUND_STATES:
+                    self._current_round_key = rk
+                    self._last_round_at = round_record["finished_at"]
+                self._last_round_summary = round_to_status_summary(round_record)
+                if norm_names is not None:
+                    self._last_names_set = norm_names
+                if self._index_state == "loading":
+                    self._index_state = "ready"
+        if skipped:
+            logger.warning("dns-obs: commit_round skipped %d row(s) "
+                           "(invalid or out of window)", skipped)
         self.evict_older_than(now_utc=now_utc)
 
     # ── 驱逐 ──
@@ -982,10 +1058,13 @@ class DnsObsIndex:
         *,
         in_evidence_store: bool = False,
         not_applicable: bool = False,
-        history_limit: int = DEFAULT_HISTORY_LIMIT,
+        history_limit: int | None = DEFAULT_HISTORY_LIMIT,
     ) -> dict[str, Any]:
-        """六态判定(design.md §4.1):
-        not_applicable > loading > current/history > pending/not_in_scope。"""
+        """七态判定(design.md §4.1 六态 + 第七态 error):
+        not_applicable > loading > current/history > pending/not_in_scope;
+        error = 折盘失败,如实暴露给 D4(界面)承接,不冒充
+        not_in_scope / pending(评审 P2-3)。history_limit 传 None =
+        历史不截断(评审 P2-7)。"""
         empty = {
             "name": name, "state": "", "last_round_at": None,
             "window_days": self._window_days, "total": 0,
@@ -998,11 +1077,16 @@ class DnsObsIndex:
             if self._index_state == "loading":
                 empty["state"] = "loading"
                 return empty
+            if self._index_state == "error":
+                empty["state"] = "error"
+                return empty
             norm = _keys.normalize_domain(name)
             bucket = self._by_name.get(norm) if norm is not None else None
             if bucket:
                 current_rows: list[dict[str, Any]] = []
-                history_rows: list[dict[str, Any]] = []
+                # (last_ts_off, rec) 对:历史排序用解包出的整数,不把刚
+                # 转好的字符串再 parse 回去(评审 P2-7)
+                history_rows: list[tuple[int, dict[str, Any]]] = []
                 cur_rk = self._current_round_key
                 for ek, packed in bucket.items():
                     rtype, rcode, value = parse_entry_key(ek)
@@ -1020,24 +1104,25 @@ class DnsObsIndex:
                     if rec["current"]:
                         current_rows.append(rec)
                     else:
-                        history_rows.append(rec)
+                        history_rows.append((last, rec))
                 current_rows.sort(
                     key=lambda r: (RTYPE_ORDER[r["rtype"]], r["value"] or "",
                                    r["rcode"]))
                 history_rows.sort(
-                    key=lambda r: (-parse_utc_ts(r["last_seen"]),
-                                   RTYPE_ORDER[r["rtype"]],
-                                   r["value"] or "", r["rcode"]))
+                    key=lambda t: (-t[0], RTYPE_ORDER[t[1]["rtype"]],
+                                   t[1]["value"] or "", t[1]["rcode"]))
                 total = len(current_rows) + len(history_rows)
+                history_recs = [rec for _, rec in history_rows]
                 out = {
                     "name": norm,
                     "state": "current" if current_rows else "history",
                     "last_round_at": self._last_round_at,
                     "window_days": self._window_days,
                     "total": total,
-                    "history_total": len(history_rows),
+                    "history_total": len(history_recs),
                     "records": current_rows
-                    + history_rows[:history_limit],
+                    + (history_recs if history_limit is None
+                       else history_recs[:history_limit]),
                 }
                 return out
             pending = (norm is not None and norm in self._last_names_set) \
@@ -1050,9 +1135,9 @@ class DnsObsIndex:
     def records_for_name(
         self, name: str,
     ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-        """返回 (current_rows, all_history_rows),不截 50(供未来 D5
+        """返回 (current_rows, all_history_rows),不截历史(供未来 D5
         STIX 导出直接消费);索引未就绪或无记录返回 ([], [])。"""
-        full = self.query_name(name, history_limit=_OBS_MAX_OBS)
+        full = self.query_name(name, history_limit=None)
         if full["state"] not in ("current", "history"):
             return [], []
         current = [r for r in full["records"] if r["current"]]
@@ -1142,6 +1227,8 @@ def start_background(*, data_dir: Path | None = None,
     with _default_lock:
         if _default_index is not None:
             _default_index.stop()
+            # 生产首次启动旧实例为 None 不触发;只在同一进程反复起停
+            # (测试反复起 lifespan)时等到旧线程退出,防线程累积
             _default_index.join_for_test(1.0)
         idx = DnsObsIndex(data_dir=data_dir, window_days=window_days)
         idx.start_background()

@@ -269,8 +269,11 @@ class ResolverState:
         backoff_max_s: float = PROBE_BACKOFF_MAX_S,
     ) -> None:
         self._spec = spec
-        self._resolve_at = resolve_at if resolve_at is not None \
-            else os.environ.get(ENV_RESOLVE_AT)
+        # 环境变量只在 from_env 一处读:这里再回落读 os.environ 会把
+        # from_env(自定义字典) 的隔离击穿——字典里没写 IP_RADAR_RESOLVE_AT
+        # 传进来的是 None,全局设了 23:45 时 next_round_at 就被污染
+        # (评审 P1-5 实测)
+        self._resolve_at = resolve_at
         self._probe_fn = probe_fn if probe_fn is not None else probe_resolver
         self._now_fn = now_fn if now_fn is not None \
             else (lambda: datetime.now(timezone.utc))
@@ -382,10 +385,15 @@ class ResolverState:
     def status_snapshot(self, index: _dns_obs.DnsObsIndex, *,
                         now_utc: datetime | None = None) -> dict[str, Any]:
         """/api/db-status 的 resolver 块(键名逐字对齐 design.md §4.3);
-        纯读内存,绝不在请求线程扫盘或发包。"""
+        纯读内存,绝不在请求线程扫盘或发包。state 与 checked_at 在同一
+        次加锁里取,避免探活线程刚切换状态的一瞬读到旧状态配新时刻
+        (评审 P2-7)。"""
+        with self._lock:
+            status = self._resolver_status
+            checked_at = self._checked_at
         return {
-            "state": self.status,
-            "checked_at": self.checked_at,
+            "state": status,
+            "checked_at": checked_at,
             "next_round_at": self.next_round_at(now_utc=now_utc),
             "index": index.stats(),
             "last_round": index.last_round_summary(),
@@ -413,6 +421,8 @@ def start_background(*, env: Mapping[str, str] | None = None) -> ResolverState:
     with _default_lock:
         if _default_state is not None:
             _default_state.stop()
+            # 生产首次启动旧实例为 None 不触发;只在同一进程反复起停
+            # (测试反复起 lifespan)时等到旧线程退出,防线程累积
             _default_state.join_for_test(1.0)
         state = ResolverState.from_env(env)
         state.start_background()
