@@ -110,10 +110,10 @@ If the feed fails this gate, STOP — do not implement; tell the user the feed a
 5. **测试两边都钉。**夹具十行以内,调 `rebuild_with_keys`(不是 `rebuild()`),IP 库和证据索引的
    `.count` 各对上,`query_key` 逐字段对上,该丢的行确实丢了。测试里凡把 `rebuild` 换成假函数的,
    必须同时把 `harvest_keys` 也换成空迭代,否则会往数据目录写真的证据索引。
-6. **验证阶段补两步。**`scripts/materialize_source.sh` 今天只建 IP 库(修好之前),要手工补跑
-   `python -m ipdb._rebuild_child <name>`,再核对证据索引的 `.ptr` 和 `.count`;哨兵只回查 IP,
-   另外手工抽 20 个查询对象走 `GET /api/lookup?q=` 回查本源证据。只带域名 / URL / 文件哈希、
-   不带 IP 行的源,接入关今天评不了,PR 里写明并请所有者裁。
+6. **验证阶段补两步。**`scripts/materialize_source.sh` 已自动走 `rebuild_with_keys` 建证据索引,
+   并断言 `<数据文件名>.strkeys.lmdb.ptr` 存在、打印 `ptr(keys)` 纪元与 `count(keys)` 行数;哨兵
+   `--sentinel` 对同时产出 IP 行与域名 / URL / 文件哈希行的源,已同时抽 20 个 IP 与 20 个查询
+   对象回查。只带域名 / URL / 文件哈希、不带 IP 行的源,接入关今天评不了,PR 里写明并请所有者裁。
 
 ### Per-field routing — the three-way rule + Evidence tiers
 
