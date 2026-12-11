@@ -32,9 +32,11 @@ class _Reg:
         return self._s
 
 
-@pytest.fixture(autouse=True)
-def _same_op_ab(monkeypatch):
-    """算法测试用 A/B 当同运营方(真表是 threatfox/urlhaus,不碰真源名)。"""
+@pytest.fixture()
+def _ab_groups(monkeypatch):
+    """手工样本用 A/B 当同运营方(真表是 threatfox/urlhaus,不碰真源名)。
+    显式夹具而非 autouse:T3/T4/守卫用例走真表,M1(清空真表)要红在
+    那几条上,不能被这里的 monkeypatch 盖住。"""
     monkeypatch.setattr(ke, "SAME_OPERATOR_GROUPS", _AB_GROUPS)
 
 
@@ -61,12 +63,14 @@ def _make_src(dir_path, name, rows):
     return src
 
 
-def _sample_sources(tmp_path):
-    """手算样本:A={k1,k2,k3} B={k2,k3,k4,k5} C={k3,k6}(全指控行)。"""
+def _sample_sources(tmp_path, names=("A", "B", "C")):
+    """手算样本:names[0]={k1,k2,k3} names[1]={k2,k3,k4,k5}
+    names[2]={k3,k6}(全指控行)。"""
+    na, nb, nc = names
     k = lambda i: f"k{i}.example"
-    a = _make_src(tmp_path / "a", "A", [(k(i), _ev()) for i in (1, 2, 3)])
-    b = _make_src(tmp_path / "b", "B", [(k(i), _ev()) for i in (2, 3, 4, 5)])
-    c = _make_src(tmp_path / "c", "C", [(k(i), _ev()) for i in (3, 6)])
+    a = _make_src(tmp_path / "a", na, [(k(i), _ev()) for i in (1, 2, 3)])
+    b = _make_src(tmp_path / "b", nb, [(k(i), _ev()) for i in (2, 3, 4, 5)])
+    c = _make_src(tmp_path / "c", nc, [(k(i), _ev()) for i in (3, 6)])
     return [a, b, c]
 
 
@@ -85,7 +89,7 @@ def approx(x, y):
 
 # ── 重合(§3.3)───────────────────────────────────────────────
 
-def test_t1_overlap_matrix(tmp_path):
+def test_t1_overlap_matrix(tmp_path, _ab_groups):
     a, b, c = _sample_sources(tmp_path)
     d = _make_src(tmp_path / "d", "D", [("d7.example", _ev())])
     res = ke.build_scorecard(ke.collect_pool([a, b, c, d]), now=NOW)
@@ -107,7 +111,7 @@ def test_t1_overlap_matrix(tmp_path):
     assert _ov(rc, "A")["shared"] == 1                 # C 行同样的数
 
 
-def test_t2_exclusive_and_dedup_denominator(tmp_path):
+def test_t2_exclusive_and_dedup_denominator(tmp_path, _ab_groups):
     a, b, c = _sample_sources(tmp_path)
     res = ke.build_scorecard(ke.collect_pool([a, b, c]), now=NOW)
     assert (_row(res, "A")["exclusive_keys"], _row(res, "A")["keys"]) == (1, 3)
@@ -125,26 +129,28 @@ def test_t2_exclusive_and_dedup_denominator(tmp_path):
 
 
 def test_t3_exclusive_merged(tmp_path):
-    a, b, c = _sample_sources(tmp_path)
+    # 真表(threatfox+urlhaus 一家)上跑:M1(清空 SAME_OPERATOR_GROUPS)
+    # 要红在这条——归并率退回逐源率
+    a, b, c = _sample_sources(tmp_path, names=("threatfox", "urlhaus", "C"))
     res = ke.build_scorecard(ke.collect_pool([a, b, c]), now=NOW)
-    approx(_row(res, "A")["exclusive_rate_merged"], 2 / 3)
-    approx(_row(res, "B")["exclusive_rate_merged"], 3 / 4)
+    approx(_row(res, "threatfox")["exclusive_rate_merged"], 2 / 3)
+    approx(_row(res, "urlhaus")["exclusive_rate_merged"], 3 / 4)
     approx(_row(res, "C")["exclusive_rate_merged"], 1 / 2)
 
 
 def test_t4_overlap_by_operator(tmp_path):
-    a, b, c = _sample_sources(tmp_path)
+    a, b, c = _sample_sources(tmp_path, names=("threatfox", "urlhaus", "C"))
     res = ke.build_scorecard(ke.collect_pool([a, b, c]), now=NOW)
     pairs = {(p["a"], p["b"]): p for p in res["overlap_by_operator"]}
-    assert ("A+B", "C") in pairs
-    p = pairs[("A+B", "C")]
+    assert ("C", "threatfox+urlhaus") in pairs
+    p = pairs[("C", "threatfox+urlhaus")]
     assert p["shared"] == 1
-    approx(p["of_a"], 1 / 5)
-    approx(p["of_b"], 1 / 2)
+    approx(p["of_a"], 1 / 2)   # a=C:{k3,k6} 里 shared 1 个
+    approx(p["of_b"], 1 / 5)   # b=threatfox+urlhaus:{k1..k5} 里 shared 1 个
     approx(p["coefficient"], 1 / 2)
 
 
-def test_t5_drop_one_source(tmp_path):
+def test_t5_drop_one_source(tmp_path, _ab_groups):
     a, b, _c = _sample_sources(tmp_path)
     res = ke.build_scorecard(ke.collect_pool([a, b]), now=NOW)
     ra, rb = _row(res, "A"), _row(res, "B")
@@ -452,7 +458,7 @@ def test_t21_probe_zero_keys(tmp_path):
     assert "零个候选键" in str(ei.value)
 
 
-def test_t22_caveats_three_footnotes(tmp_path):
+def test_t22_caveats_three_footnotes(tmp_path, _ab_groups):
     a, b, c = _sample_sources(tmp_path / "cv")
     res = ke.build_scorecard(ke.collect_pool([a, b, c]), now=NOW)
     cav = res["caveats"]
@@ -469,6 +475,14 @@ def test_t22_caveats_three_footnotes(tmp_path):
     assert "没有真值" in ocav["no_truth"] and ocav["same_operator"]
     otext = ke.overlap_text(o)
     assert "没有真值" in otext and "版本" in otext and "同运营方" in otext
+
+
+def test_same_operator_groups_documented_pairs():
+    """钉真表:M1(清空 SAME_OPERATOR_GROUPS)红在这条。表内容 =
+    threatfox+urlhaus(abuse.ch,设计稿 §2.2 D 项)+ netapi 对
+    (#1069 立项裁决,主会话 2026-12-12 补充)。"""
+    assert ("threatfox", "urlhaus") in ke.SAME_OPERATOR_GROUPS
+    assert ("netapi", "netapi_domains") in ke.SAME_OPERATOR_GROUPS
 
 
 def test_kind_of_mapping():
