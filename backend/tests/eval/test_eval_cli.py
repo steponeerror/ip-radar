@@ -285,7 +285,7 @@ def test_cli_sentinel_keyed_source_dispatches_lookup_key(tmp_path, capsys):
 
 def test_real_registry_namespace_exposes_lookup_key_delegation(tmp_path):
     """评估面 namespace 暴露 lookup_key 且委托真 Registry.lookup_key
-    (#1069 遗漏金丝:#1071 的只键源哨兵分支调 registry.lookup_key,评估
+    (#1069 遗漏金丝雀:#1071 的只键源哨兵分支调 registry.lookup_key,评估
     面 namespace 此前漏暴露,--sentinel <只键源> 必 AttributeError;
     前置票测试直传真 Registry 没走到这。删掉 __main__.py 的 lookup_key
     包装或 SimpleNamespace 注册行,本用例必红——CLI 分派替身测不到生产
