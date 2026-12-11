@@ -263,6 +263,17 @@ def test_recover_orphan_tmp(tmp_path):
     missing = tmp_path / "nope"
     assert obs.recover_orphan_tmps(missing) == []
     assert not missing.exists()
+    # 启动折盘链路(M7 变异钉):load_window 第 1 步自动回收孤儿临时文件
+    tmp3 = root / "dns-20261211.ndjson.20261211-080000.tmp"
+    tmp3.write_bytes(obs.serialize_row(
+        make_row("2026-12-11T08:05:00Z", "via-load.example")) + b"\n")
+    idx3 = obs.DnsObsIndex(data_dir=tmp_path, window_days=30,
+                           now_fn=lambda: utc(2026, 12, 12))
+    idx3.load_window()
+    assert not tmp3.exists()  # 折盘启动时已回收
+    via = idx3.query_name("via-load.example")
+    assert via["state"] == "history" and len(via["records"]) == 1
+    assert via["records"][0]["last_seen"] == "2026-12-11T08:05:00Z"
 
 
 def test_truncate_corrupt_gzip_tail(tmp_path):
