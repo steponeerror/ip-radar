@@ -6,7 +6,9 @@
   Registry.lookup_key —— 不用装载全池、对数据目录纯只读、评估读数
   不与生产打分(_merge/_logodds/_hash_conclusion)绑在一起;
 - 只在原始文件里才有的东西(行数对账)读原始文件,每轮先对账;
-- 对账不平不是错误,照常出数,只是不进任何对照表。
+- 对账不平仍照常输出该源记分卡读数(rows 与重合矩阵都进,评审
+  P1-5/P2-5 改准实况),只在 sources 与人读尾注显式标注差额并标
+  incomplete——不进任何「跨源省略之外」的隐藏。
 
 三条脚注(设计稿 §6 第一组,§3.7):没有真值;榜单版本;同运营方
 归并规则。缺任何一条输出都是不完整读数(T22 钉)。
@@ -30,16 +32,30 @@ from .exclusive import CONTROL_MIN_HITS, DEFAULT_SEED, SAMPLE_N, ControlAbort, s
 
 KIND_ORDER = ("domain", "url", "md5", "sha1", "sha256", "sha512")
 
-# 同运营方归并(#1012 §3.3,设计稿 §2.2 D 项):threatfox 与 urlhaus 都是
-# abuse.ch 运营(threatfox 的 reference 列有 106 行直接指向 urlhaus)。
+# 同运营方归并(#1012 任务书 §3.3,设计稿 §2.2 D 项):threatfox 与
+# urlhaus 都是 abuse.ch 运营(threatfox 的 reference 列有 106 行直接
+# 指向 urlhaus)。
 # netapi / netapi_domains 同归一对:工单 #1069 立项裁决(所有者
 # 2026-12-11 确认)「netapi_domains 是 netapi 的 IP 面同一发布者的扩展,
-# 评估口径记为同一发布者,不与 IP 面重复计分」——名字不在池里时这一
-# 对自然不生效,不用特判。threatfox/urlhaus 这一对等 #1030 裁决。
+# 评估口径记为同一发布者,不与 IP 面重复计分」。两组裁决状态不同,
+# 见 SAME_OPERATOR_META(P1-2:输出不得把待裁口径当成正式口径)。
 # 绝不许加进 config.LINEAGE_CLUSTERS——那张表是「派生源家族」表,IP 一侧
 # 五处读数吃它,加了会改掉 IP 读数(test_eval_config.py 钉不住这一点,
 # 靠 git diff origin/master -- config.py exclusive.py 为空自证)。
 SAME_OPERATOR_GROUPS = (("threatfox", "urlhaus"), ("netapi", "netapi_domains"))
+
+# 每一组的裁决状态(P1-2;键 = SAME_OPERATOR_GROUPS 的组元组,一字不差):
+# threatfox+urlhaus 只是评估侧暂行试算,等所有者在 #1030 / #1036 裁;
+# netapi+netapi_domains 是 #1069 立项时所有者已裁的。
+SAME_OPERATOR_META = {
+    ("threatfox", "urlhaus"):
+        "评估侧暂行试算(同属 abuse.ch,待所有者在 #1030 / #1036 裁决)",
+    ("netapi", "netapi_domains"):
+        "已裁(#1069 立项裁决,同属 NetAPI)",
+}
+# 走后缀比法的良性清单(P1-7 裁决:hits_via_parent 只记这几份;
+# university / public_dns_hostname 与四份哈希清单不走后缀比法,不放)。
+_SUFFIX_MATCH_LISTS = ("bank", "security_vendor_blog", "tranco")
 
 # 加源门怎么用这个数,一句话固定文案(§3.12;技能文档 discover-intel-sources
 # 的更新归主会话,本票让命令输出自己把这件事说清)。
@@ -128,18 +144,18 @@ def scan_keyset(base: Path, epoch: int):
     登记记录 —— 先滤非行记录再数行,绝不用 env.stat()["entries"] 当行数。
     env 走 _lmdb.open_env_read(仓里唯一只读打开入口;按路径复用,不许
     close,不许自己 lmdb.open,坑 8)。"""
-    try:
-        env = _lmdb.open_env_read(_lmdb.env_dir(base, epoch))
-    except Exception:
-        return None
     for _attempt in range(3):
         cur_ptr = _lmdb.read_ptr(base)
         if cur_ptr is None:
             return None
         if cur_ptr != epoch:
-            epoch = cur_ptr      # 换纪元重来,最多两次,追不上 = unreadable
-            continue
-        env = _lmdb.open_env_read(_lmdb.env_dir(base, epoch))
+            epoch = cur_ptr      # 换纪元就地追,不 continue(评审 P1-4:
+                                 # 白耗一次重试;开库也必须在 try 内——
+                                 # 新纪元目录打不开 = unreadable,不抛)
+        try:
+            env = _lmdb.open_env_read(_lmdb.env_dir(base, epoch))
+        except Exception:
+            return None
         try:
             agg: dict = {}
             index_rows = bad = 0
@@ -193,12 +209,14 @@ def recount_raw_rows(src):
     return n, keys
 
 
-def collect_pool(sources) -> list[dict]:
+def collect_pool(sources, *, recount_raw=True) -> list[dict]:
     """逐带键源读证据索引 + 对账,返回 state 列表(按源名排序)。
 
     reconcile 五状态(§3.1 表,别造新词):complete / incomplete /
     raw_missing / no_index / unreadable。no_index / unreadable 的读数
-    全 null(不输出 0 冒充读数)。"""
+    全 null(不输出 0 冒充读数)。recount_raw=False 跳过原始文件重算
+    (E0 探针用:重合读数只吃证据索引,111 MB 原始 CSV 白扫一遍
+    是浪费,评审 P1-3;E1 记分卡缺省 True 照旧三方对账)。"""
     states: list[dict] = []
     for src in sorted(sources, key=lambda s: getattr(s, "name", str(s))):
         name = getattr(src, "name", str(src))
@@ -230,7 +248,8 @@ def collect_pool(sources) -> list[dict]:
         except (OSError, ValueError):
             count_file = None
         raw_exists = bool(getattr(src, "_path", None)) and src._path.exists()
-        recount = recount_raw_rows(src) if raw_exists else None
+        recount = recount_raw_rows(src) if (recount_raw and raw_exists) \
+            else None
         recount_rows = recount[0] if recount is not None else None
         note_parts: list[str] = []
         if bad:
@@ -242,7 +261,7 @@ def collect_pool(sources) -> list[dict]:
             only_idx = sorted(index_keys - raw_keys)
         else:
             rr, only_raw, only_idx = None, [], []
-        if recount is None and raw_exists:
+        if recount is None and raw_exists and recount_raw:
             note_parts.append("multi-file raw recount skipped")
         if not raw_exists:
             note_parts.append("raw file missing")
@@ -261,9 +280,11 @@ def collect_pool(sources) -> list[dict]:
                 f"keys only in raw {len(only_raw)}, "
                 f"only in index {len(only_idx)}")
         elif status == "incomplete":
+            why = ("skipped by request" if raw_exists and not recount_raw
+                   else "unavailable" if raw_exists else "missing")
             note_parts.append(
                 f"index {index_rows} rows, count file {count_file} "
-                f"(raw recount {'unavailable' if raw_exists else 'missing'})")
+                f"(raw recount {why})")
         states.append({
             "source": name, "epoch": epoch, "kinds": _kinds_of(agg),
             "index_rows": index_rows, "count_file": count_file,
@@ -310,11 +331,14 @@ def default_benign_loader():
     return WarningLists().warninglists
 
 
-def load_benign_lists(loader=None) -> dict:
+def load_benign_lists(loader=None, *, versions_only=False) -> dict:
     """加载九份良性清单并预处理:去前导点、转小写收 frozenset。
     千万不调 slow_search=True 线性扫全表(实测 1M 条 Tranco 查 10 个
     未命中要 1.108 s;预处理后标签切片查后缀 33,906 个域名 0.042 s)。
-    取不到的清单值 None、短名进 missing;整个包挂了 error 写原因。"""
+    取不到的清单值 None、短名进 missing;整个包挂了 error 写原因。
+    versions_only=True 只读九个整数版本号,不构造任何 frozenset
+    (E0 探针只要版本脚注,构造 100 万条 Tranco 的集合读完就丢是
+    浪费,评审 P1-3;test_t24 因此从 9.46 s 降到 2 s 内)。"""
     try:
         raw = default_benign_loader() if loader is None else loader()
     except Exception as e:
@@ -331,9 +355,12 @@ def load_benign_lists(loader=None) -> dict:
             entries[short] = None
             versions[short] = None
             continue
-        entries[short] = frozenset(
-            str(x).strip().lstrip(".").lower()
-            for x in wl.list if str(x).strip())
+        if versions_only:
+            entries[short] = None      # 不构造集合,只要版本号
+        else:
+            entries[short] = frozenset(
+                str(x).strip().lstrip(".").lower()
+                for x in wl.list if str(x).strip())
         versions[short] = getattr(wl, "version", None)
     return {"entries": entries, "versions": versions,
             "missing": sorted(missing), "error": None}
@@ -350,10 +377,44 @@ def _suffix_hit(host: str, entries: frozenset):
     return None
 
 
+def _host_lists_verdict(host: str, entries: dict):
+    """一台主机对域名类良性清单的判定(P2-2 主机名记忆化的单元):
+    返回 ("no_reg", ∅, ∅) 或 ("ok", direct, via_parent)。主域名
+    registrable_of 与三次后缀查表每台主机只算一次(20 万条 URL 实际
+    只有约 2,190 台主机,_revindex.py:204 先例)。"""
+    reg, _ = _revindex.registrable_of(host)
+    if reg is None:
+        return "no_reg", frozenset(), frozenset()
+    direct: set = set()
+    via_parent: set = set()
+    for short in _SUFFIX_MATCH_LISTS:
+        if entries[short] is None:
+            continue      # 包里找不到的清单,没量,不比、不冒充 0
+        cand = _suffix_hit(host, entries[short])
+        if cand is not None:
+            if len(cand) < len(reg):
+                via_parent.add(short)   # 主域名挂在公共后缀的父级下
+            else:
+                direct.add(short)
+    if entries["university"] is not None and reg in entries["university"]:
+        direct.add("university")
+    if (entries["public_dns_hostname"] is not None
+            and host in entries["public_dns_hostname"]):
+        direct.add("public_dns_hostname")
+    return "ok", frozenset(direct), frozenset(via_parent)
+
+
 def benign_for_keys(kind: str, keys, lists) -> dict | None:
     """一个「源 × 键型」的良性清单读数。lists = load_benign_lists 结果
     (error 时整块 null,不冒充 0)。哈希键永远是精确相等,via_parent
-    恒 0。"""
+    恒 0。hits_via_parent(P1-7 主会话裁决 2026-12-12):只记走后缀
+    比法的清单(_SUFFIX_MATCH_LISTS,键按字母序),逐份写「多少个查询
+    对象是经父级后缀命中这份清单的」,缺清单记 None——跨清单
+    any_via_parent 的原定义不动(命中至少一份清单且没有任何一份
+    直接命中):urlhaus/url 上 tranco 经父级十几万而 any_via_parent
+    只有 98,是因为 security_vendor_blog v5 直接收录 github.com 与
+    raw.githubusercontent.com,not direct 条件把两清单同时命中的
+    全部压出跨清单口径。"""
     if lists is None or lists["error"]:
         return None
     entries = lists["entries"]
@@ -361,26 +422,21 @@ def benign_for_keys(kind: str, keys, lists) -> dict | None:
         else _HASH_LIST_SHORTS
     per_list = {short: (0 if entries[short] is not None else None)
                 for short in shorts}   # 取不到的清单记 null,不冒充 0
+    via_counts = {short: (0 if entries[short] is not None else None)
+                  for short in sorted(_SUFFIX_MATCH_LISTS)}
     any_hits = 0
     any_via_parent = 0
     registrable_unknown = host_is_ip = host_no_domain = 0
+    host_verdicts: dict = {}
     for key in keys:
         if kind == "domain":
             host = key
-            reg, _ = _revindex.registrable_of(host)
-            if reg is None:
-                registrable_unknown += 1
-                continue
         elif kind == "url":
             host, early = _revindex.host_of("url", key)
             if early == "ip_host":
                 host_is_ip += 1
                 continue
             if host is None:
-                host_no_domain += 1
-                continue
-            reg, _ = _revindex.registrable_of(host)
-            if reg is None:
                 host_no_domain += 1
                 continue
         else:
@@ -392,26 +448,23 @@ def benign_for_keys(kind: str, keys, lists) -> dict | None:
             for s in direct:
                 per_list[s] += 1
             continue
-        direct: set = set()
-        via_parent: set = set()
-        for short in ("tranco", "bank", "security_vendor_blog"):
-            if entries[short] is None:
-                continue      # 包里找不到的清单,没量,不比、不冒充 0
-            cand = _suffix_hit(host, entries[short])
-            if cand is not None:
-                if len(cand) < len(reg):
-                    via_parent.add(short)   # 主域名挂在公共后缀的父级下
-                else:
-                    direct.add(short)
-        if entries["university"] is not None and reg in entries["university"]:
-            direct.add("university")
-        if (entries["public_dns_hostname"] is not None
-                and host in entries["public_dns_hostname"]):
-            direct.add("public_dns_hostname")
+        verdict = host_verdicts.get(host)
+        if verdict is None:
+            verdict = host_verdicts[host] = _host_lists_verdict(host, entries)
+        state, direct, via_parent = verdict
+        if state == "no_reg":
+            if kind == "domain":
+                registrable_unknown += 1
+            else:
+                host_no_domain += 1
+            continue
         if direct or via_parent:
             any_hits += 1
         if via_parent and not direct:
             any_via_parent += 1
+        for s in via_parent:
+            if via_counts[s] is not None:
+                via_counts[s] += 1
         for s in direct | via_parent:
             per_list[s] += 1
     checked = len(keys) - registrable_unknown - host_is_ip - host_no_domain
@@ -422,6 +475,7 @@ def benign_for_keys(kind: str, keys, lists) -> dict | None:
         block["host_is_ip"] = host_is_ip
         block["host_no_domain"] = host_no_domain
     block["hits"] = {short: per_list[short] for short in shorts}
+    block["hits_via_parent"] = dict(via_counts)
     block["any"] = any_hits
     block["any_via_parent"] = any_via_parent
     return block
@@ -456,7 +510,8 @@ def first_seen_days(agg: dict, now: float) -> dict:
 def first_listed(states, kinds_accused, now: float) -> list:
     """谁先列出(§3.6 第二件):每键型每对有共有指控键的源,比各自名下
     最早首见;delta = (A 首 - B 首)/86400 天,负数 = A 更早。"""
-    out = []
+    by_src = {s["source"]: s for s in states}   # P2-7:字典查找,不在
+    out = []                                    # 内层循环线性扫 states
     for kind in KIND_ORDER:
         acc = {s["source"]: kinds_accused[s["source"]].get(kind, set())
                for s in states}
@@ -467,8 +522,8 @@ def first_listed(states, kinds_accused, now: float) -> list:
                 a_earlier = b_earlier = unparsed = 0
                 deltas = []
                 for k in shared:
-                    ta = _ts_of(states, a, kind, k)
-                    tb = _ts_of(states, b, kind, k)
+                    ta = _ts_of(by_src, a, kind, k)
+                    tb = _ts_of(by_src, b, kind, k)
                     if ta is None or tb is None:
                         unparsed += 1
                         continue
@@ -488,22 +543,34 @@ def first_listed(states, kinds_accused, now: float) -> list:
     return out
 
 
-def _ts_of(states, source_name: str, kind: str, key: str):
-    for s in states:
-        if s["source"] == source_name:
-            a = s["kinds"].get(kind, {}).get(key)
-            return a["ts"] if a else None
-    return None
+def _ts_of(by_src, source_name: str, kind: str, key: str):
+    s = by_src.get(source_name)
+    if s is None:
+        return None
+    a = s["kinds"].get(kind, {}).get(key)
+    return a["ts"] if a else None
 
 
 # ── 重合 / 独占(§3.3、§3.4)──────────────────────────────────────
 
 
-def _operator_of(name: str) -> str:
+def _operators_for_kind(names, kinds_accused, kind: str) -> list:
+    """本键型的运营方出表名单(P1-2 主会话裁决 2026-12-12):同一组
+    只有 ≥2 个成员在当前池且在该键型下有指控数据时,才用 a+b 合并名
+    出表;只有单个成员有数据时(例如 netapi 是纯 IP 源、没有证据索引,
+    将来 netapi_domains 单独在池),按该源自己的名字出表,不冠合并名、
+    行内也不写同运营方备注。脚注③仍列全表规则与各自裁决状态。"""
+    ops: list = []
     for group in SAME_OPERATOR_GROUPS:
-        if name in group:
-            return "+".join(sorted(group))
-    return name
+        members = [m for m in group if m in names]
+        active = [m for m in members if kinds_accused.get(m, {}).get(kind)]
+        if len(active) >= 2:
+            ops.append(("+".join(sorted(group)), list(group)))
+        else:
+            ops.extend((m, [m]) for m in members)
+    seen = {m for g in SAME_OPERATOR_GROUPS for m in g}
+    ops.extend((n, [n]) for n in names if n not in seen)
+    return ops
 
 
 def _pair_stats(shared: int, n_a: int, n_b: int) -> dict:
@@ -540,11 +607,8 @@ def build_scorecard(states, *, now, benign=None,
             kinds_accused[s["source"]][kind] = {
                 k for k, a in agg.items() if a["accused"]}
             kinds_keys[s["source"]][kind] = set(agg)
-    operators: list = []
-    for group in SAME_OPERATOR_GROUPS:
-        operators.append(("+".join(sorted(group)), list(group)))
-    seen = {m for g in SAME_OPERATOR_GROUPS for m in g}
-    operators.extend((n, [n]) for n in names if n not in seen)
+    operators_by_kind = {kind: _operators_for_kind(names, kinds_accused, kind)
+                         for kind in KIND_ORDER}
 
     rows = []
     for s in states:
@@ -559,12 +623,12 @@ def build_scorecard(states, *, now, benign=None,
                       for o in names
                       if o != s["source"] and kinds_keys[o].get(kind)]
             overlap = []
-            for o, oacc in sorted(others):
-                shared = len(accused & oacc)
-                # 相交为 0 的也对也列(显式 0 ≠ 没算);分母 = 该源该键型的
-                # 不同规范键数(§3.3「of_a = shared ÷ A 的键数」)。
-                st = _pair_stats(shared, len(keys),
-                                 len(kinds_keys[o].get(kind, ())))
+            for o, oacc in sorted(others, key=lambda x: x[0]):   # P2-5:
+                shared = len(accused & oacc)                     # 显式按源名排
+                # 相交为 0 的对也列(显式 0 ≠ 没算);分母 = 双方指控键数
+                # (P2-1:与 overlap_by_operator 同口径,指控 0 时比率
+                # 为 None,未来接入含非指控行的源两张表不分叉)。
+                st = _pair_stats(shared, len(accused), len(oacc))
                 overlap.append({
                     "other": o, "shared": st["shared"],
                     "of_this": st["of_a"], "of_other": st["of_b"],
@@ -574,11 +638,14 @@ def build_scorecard(states, *, now, benign=None,
             # 独占(§3.4):没有别的带键源指控的键;分母 = 该源该键型的
             # 不同规范键数,不是行数也不是指控数。
             exclusive_keys = len(keys - named_by_others)
-            # 归并后:键没被「别的运营方」指控;池里只有本运营方一家 →
-            # 没有别的家,全量独占(1.0),不是 null(§3.4)。
-            own_op = _operator_of(s["source"])
+            # 归并后(P1-2:归并名单按本键型算,单员在池不冠合并名):
+            # 键没被「别的运营方」指控;池里只有本运营方一家 → 没有别的
+            # 家,全量独占(1.0),不是 null(§3.4)。
+            ops = operators_by_kind[kind]
+            own_op = next(name for name, members in ops
+                          if s["source"] in members)
             other_ops_acc: set = set()
-            for opname, members in operators:
+            for opname, members in ops:
                 if opname == own_op:
                     continue
                 for m in members:
@@ -601,19 +668,23 @@ def build_scorecard(states, *, now, benign=None,
                 row["top_hosts"] = _top_hosts(sorted(keys))
             else:
                 row["top_hosts"] = None
-            group_mates = [g for g in SAME_OPERATOR_GROUPS
-                           if s["source"] in g]
-            row["note"] = (
-                "同运营方:" + ", ".join(m for m in sorted(group_mates[0])
-                                        if m != s["source"])
-                if group_mates else "")
+            # 行内备注(P1-2):只有本源被冠了合并名(同组 ≥2 员在本键型
+            # 有指控数据)才写「同运营方:…」;单员出表不写。
+            note = ""
+            if own_op != s["source"]:
+                group = next(g for g in SAME_OPERATOR_GROUPS
+                             if s["source"] in g)
+                note = (
+                    "同运营方:" + ", ".join(m for m in sorted(group)
+                                            if m != s["source"]))
+            row["note"] = note
             rows.append(row)
     rows.sort(key=lambda r: (KIND_ORDER.index(r["kind"]), r["source"]))
 
     overlap_by_operator = []
     for kind in KIND_ORDER:
         op_acc = {}
-        for opname, members in operators:
+        for opname, members in operators_by_kind[kind]:
             keys = set()
             for m in members:
                 keys |= kinds_accused.get(m, {}).get(kind, set())
@@ -645,7 +716,10 @@ def build_scorecard(states, *, now, benign=None,
     caveats = {
         "no_truth": _NO_TRUTH_NOTE,
         "list_versions": versions,
-        "same_operator": [list(g) for g in SAME_OPERATOR_GROUPS],
+        "same_operator": [
+            {"group": list(g),
+             "status": SAME_OPERATOR_META.get(g, "状态未标注")}
+            for g in SAME_OPERATOR_GROUPS],
         "missing_lists": missing,
         "benign_lists": benign_note,
         "gate_note": GATE_NOTE,
@@ -721,17 +795,25 @@ def load_keyed_control() -> dict:
 
 
 def run_overlap_probe(registry, feed_path, *, seed=DEFAULT_SEED,
-                      control=None) -> dict:
+                      control=None, benign_loader=None) -> dict:
     """E0 dict(§3.9 键序)。对照闸在前,不够 → ControlAbort(rc 2,
     不打印任何读数);一个键都认不出 → ValueError(bad_feed)。
     单键查不出是编程错误,直接抛(不许 except-continue,2026-10-10
-    假零判例)。读数再低 rc 也是 0(不设线)。"""
-    states = collect_pool(pool_sources(registry))
+    假零判例)。读数再低 rc 也是 0(不设线)。
+
+    顺序(P1-3):先读并解析候选文件,零候选或坏文件立即 bad_feed,
+    不再白白扫整个证据索引池;池侧 collect_pool(recount_raw=False)
+    跳过 111 MB 原始 CSV 重算(重合读数只吃证据索引),良性清单
+    versions_only=True 只取九个版本号(不构造 100 万条 Tranco 的
+    frozenset),benign_loader 可注入(测试提速用)。顶层新增
+    pool_status(P1-3):逐源索引状态,人读输出对非 readable 源打印
+    醒目提醒,不再让缺索引的池静默虚高独占率。"""
     text = Path(feed_path).read_text(encoding="utf-8", errors="ignore")
     kinds_keys, ip_tokens = extract_keyed_feed(text)
     total = sum(len(v) for v in kinds_keys.values())
     if total == 0:
         raise ValueError(f"feed 提取零个候选键:{feed_path}")
+    states = collect_pool(pool_sources(registry), recount_raw=False)
     if control is None:
         control = load_keyed_control()
     kinds_accused = {s["source"]: {} for s in states}
@@ -798,20 +880,32 @@ def run_overlap_probe(registry, feed_path, *, seed=DEFAULT_SEED,
             "exclusive_sample": exclusive_sampled[:8],
             "control": control_info[kind],
         }
-    benign = load_benign_lists()
+    benign = load_benign_lists(benign_loader, versions_only=True)
     caveats = {
         "no_truth": _NO_TRUTH_NOTE,
         "list_versions": dict(benign["versions"]),
-        "same_operator": [list(g) for g in SAME_OPERATOR_GROUPS],
+        "same_operator": [
+            {"group": list(g),
+             "status": SAME_OPERATOR_META.get(g, "状态未标注")}
+            for g in SAME_OPERATOR_GROUPS],
         "missing_lists": list(benign["missing"]),
         "benign_lists": "ok" if not benign["error"] else benign["error"],
         "gate_note": GATE_NOTE,
     }
+    pool_status = sorted(
+        ({"source": s["source"],
+          "status": ("readable" if s["reconcile"] in
+                     ("complete", "incomplete", "raw_missing")
+                     else s["reconcile"]),
+          "index_rows": s["index_rows"]}
+         for s in states),
+        key=lambda st: st["source"])
     return {
         "schema": "keyed-overlap/1",
         "feed": str(feed_path),
         "seed": seed,
         "pool": sorted(s["source"] for s in states),
+        "pool_status": pool_status,
         "ip_tokens": ip_tokens,
         "kinds": kinds_out,
         "no_control": no_control,
@@ -824,13 +918,37 @@ def run_overlap_probe(registry, feed_path, *, seed=DEFAULT_SEED,
 
 def _footnote_lines(caveats: dict) -> list:
     groups = caveats["same_operator"]
-    merged = ("+".join(g) for g in groups)
+    # P1-5:脚注②把实际版本串拼进人读输出(按清单名字母序),不再指
+    # 「见 caveats.list_versions」——文本模式下读者根本看不到 JSON。
+    versions = caveats.get("list_versions") or {}
+    missing = caveats.get("missing_lists") or []
+    if versions:
+        body = ", ".join(
+            f"{k}={'没量' if v is None else v}"
+            for k, v in sorted(versions.items()))
+        f2 = f"脚注②:良性清单版本 {body}"
+        if missing:
+            f2 += f"(包里缺:{','.join(missing)})"
+        f2 += "。"
+    else:
+        f2 = "脚注②:良性清单未加载。"
+    # P1-2:脚注③列出全表规则与各组各自的裁决状态,不再混为一谈。
+    parts = "; ".join(
+        f"{'+'.join(g['group'])}({g['status']})" for g in groups)
     return [
         f"脚注①:{caveats['no_truth']}",
-        f"脚注②:良性清单版本见 caveats.list_versions(榜单版本"
-        f"{'; 缺:' + ','.join(caveats['missing_lists']) if caveats['missing_lists'] else ''})。",
-        f"脚注③:同运营方归并:{'; '.join(merged)} 算一家。",
+        f2,
+        f"脚注③:同运营方归并:{parts} 算一家。",
     ]
+
+
+def _benign_hit_str(count, via) -> str:
+    """良性明细一格:P1-5 缺清单印「没量」绝不印 None;经父级命中数
+    >0 的清单顺带印 (经父级 M)。"""
+    s = "没量" if count is None else str(count)
+    if via is not None and via > 0:
+        s += f"(经父级 {via})"
+    return s
 
 
 def scorecard_text(res: dict) -> str:
@@ -845,7 +963,11 @@ def scorecard_text(res: dict) -> str:
             ben_str = "没量"
         elif ben["checked"]:
             pct = ben["any"] / ben["checked"]
-            ben_str = f"{ben['any']}/{ben['checked']} ({pct:.1%})"
+            # P1-5:域名 / URL 顺带印跨清单经父级命中数,不然
+            # tweetfeed 25.3% / urlhaus 99.6% 极易被误读成误报飙升。
+            via = (f"; 仅经父级 {ben['any_via_parent']}"
+                   if r["kind"] in ("domain", "url") else "")
+            ben_str = f"{ben['any']}/{ben['checked']} ({pct:.1%}{via})"
         else:
             ben_str = "没量(可比 0)"
         exc = r["exclusive_rate"]
@@ -860,7 +982,10 @@ def scorecard_text(res: dict) -> str:
             f"{exc_s} | {excm_s} | {ben_str} | {fs_s} | "
             f"{reconcile.get(r['source'], '?')}")
         if ben is not None and ben.get("hits"):
-            det = ", ".join(f"{s} {c}" for s, c in ben["hits"].items())
+            via_map = ben.get("hits_via_parent") or {}
+            det = ", ".join(
+                f"{s} {_benign_hit_str(c, via_map.get(s))}"
+                for s, c in ben["hits"].items())
             lines.append(f"    良性明细 {r['source']}/{r['kind']}: {det}")
     for s in res["sources"]:
         if s["reconcile"] not in ("complete",):
@@ -872,17 +997,22 @@ def scorecard_text(res: dict) -> str:
 
 
 def overlap_text(res: dict) -> str:
-    c0 = next(iter(res["kinds"].values()), None)
     lines = []
-    if c0 is not None:
-        c = c0["control"]
-        lines.append(f"[control] 键对照 {c['hits']}/{c['n']} 池命中")
+    # P1-5:候选含多个类型时逐类型各打一行对照,不再只取第一个。
+    for kind, r in res["kinds"].items():
+        c = r["control"]
+        lines.append(f"[control] {kind} 对照 {c['hits']}/{c['n']} 池命中")
+    # P1-3:池里有索引缺失 / 不可读的源时醒目提醒,不让独占率静默虚高。
+    for st in res.get("pool_status", []):
+        if st["status"] != "readable":
+            lines.append(f"[pool] 注意: {st['source']}({st['status']})"
+                         f"未参与本次池子比对")
     lines.append(f"[sample] seed={res['seed']} IP 词(归 --exclusive):"
                  f" {res['ip_tokens']}")
     for kind, r in res["kinds"].items():
         rate = r["exclusive_rate"]
         lines.append(
-            f"[result] {kind}: 排他 {r['exclusive']}/{r['sampled']} = "
+            f"[result] {kind}: 独占 {r['exclusive']}/{r['sampled']} = "
             f"{rate:.1%}   池已覆盖 {r['covered']}/{r['sampled']}   "
             f"(全量独占率 {r['exclusive_rate_full']:.1%})")
         if r["coverage_sources"]:

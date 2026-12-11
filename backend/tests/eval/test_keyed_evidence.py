@@ -17,7 +17,7 @@ from ipdb._eval.exclusive import ControlAbort
 from ipdb._strkeys import stage_keys
 from tests.core.test_strkeys import _FakeSrc
 
-NOW = 1767225600          # 2026-12-12 00:00:00 UTC,epoch 秒
+NOW = 1767225600          # 2026-01-01 00:00:00 UTC,epoch 秒(P2-5)
 
 _AB_GROUPS = (("A", "B"),)
 
@@ -65,12 +65,20 @@ def _make_src(dir_path, name, rows):
 
 def _sample_sources(tmp_path, names=("A", "B", "C")):
     """手算样本:names[0]={k1,k2,k3} names[1]={k2,k3,k4,k5}
-    names[2]={k3,k6}(全指控行)。"""
+    names[2]={k3,k6}(全指控行)。每键带真实首见时间戳(P1-6:
+    T17 固定 --asof 下才能真测到时钟隔离,MF-5 要同时红在 T12 与
+    T17;没首见的样本 ages 全空、变异不可见)。"""
     na, nb, nc = names
     k = lambda i: f"k{i}.example"
-    a = _make_src(tmp_path / "a", na, [(k(i), _ev()) for i in (1, 2, 3)])
-    b = _make_src(tmp_path / "b", nb, [(k(i), _ev()) for i in (2, 3, 4, 5)])
-    c = _make_src(tmp_path / "c", nc, [(k(i), _ev()) for i in (3, 6)])
+    a = _make_src(tmp_path / "a", na,
+                  [(k(i), _ev(first_seen=_iso(NOW - i * 86400)))
+                   for i in (1, 2, 3)])
+    b = _make_src(tmp_path / "b", nb,
+                  [(k(i), _ev(first_seen=_iso(NOW - i * 86400)))
+                   for i in (2, 3, 4, 5)])
+    c = _make_src(tmp_path / "c", nc,
+                  [(k(i), _ev(first_seen=_iso(NOW - i * 86400)))
+                   for i in (3, 6)])
     return [a, b, c]
 
 
@@ -229,6 +237,9 @@ def test_t9_benign_match_semantics():
     assert b["hits"]["university"] == 1
     assert b["any"] == 5
     assert b["any_via_parent"] == 1      # raw.githubusercontent.com 经父级
+    # P1-7 裁决:经父级命中逐清单可读(tranco 1,其余后缀比法清单 0)
+    assert b["hits_via_parent"] == {"bank": 0, "security_vendor_blog": 0,
+                                    "tranco": 1}
     assert b["registrable_unknown"] == 0 and b["checked"] == 7
 
 
@@ -327,12 +338,11 @@ def test_t15_reconcile_states(tmp_path):
     count = int(_lmdb.count_path(base).read_text().strip())
     # ①反查子库开着建库:主库 entries == count + 1(b"revindex" 登记记录),
     # 扫出的 index_rows == .count,状态 complete,不抛
-    import lmdb
+    # (P1-6:只经 _lmdb.open_env_read 开,不自己 lmdb.open、不 close,
+    # 坑 8)
     epoch = _lmdb.read_ptr(base)
-    env = lmdb.open(str(_lmdb.env_dir(base, epoch)), readonly=True,
-                    lock=False, subdir=True, max_dbs=2)
+    env = _lmdb.open_env_read(_lmdb.env_dir(base, epoch))
     assert env.stat()["entries"] == count + 1
-    env.close()
     st = ke.collect_pool([src])[0]
     assert st["index_rows"] == count and st["recount_rows"] == count
     assert st["reconcile"] == "complete"
@@ -460,11 +470,15 @@ def test_t21_probe_zero_keys(tmp_path):
 
 def test_t22_caveats_three_footnotes(tmp_path, _ab_groups):
     a, b, c = _sample_sources(tmp_path / "cv")
-    res = ke.build_scorecard(ke.collect_pool([a, b, c]), now=NOW)
+    benign = ke.load_benign_lists(loader=lambda: _fake_lists())
+    res = ke.build_scorecard(ke.collect_pool([a, b, c]), now=NOW,
+                             benign=benign)
     cav = res["caveats"]
     assert "没有真值" in cav["no_truth"]
     assert isinstance(cav["list_versions"], dict)
-    assert cav["same_operator"] == [["A", "B"]]
+    # P1-2:同运营方条目带逐组裁决状态
+    assert [g["group"] for g in cav["same_operator"]] == [["A", "B"]]
+    assert all(g["status"] for g in cav["same_operator"])
     assert cav["gate_note"]
     text = ke.scorecard_text(res)
     assert "没有真值" in text and "版本" in text and "同运营方" in text
@@ -490,3 +504,171 @@ def test_kind_of_mapping():
     assert ke.kind_of("md5:" + "a" * 32) == "md5"
     assert ke.kind_of("sha512:" + "a" * 128) == "sha512"
     assert ke.kind_of("a.example") == "domain"
+
+
+# ── 修批补强(P1-4 / P1-2 / P2-1 / P2-6)─────────────────────
+
+
+def test_same_operator_meta_statuses():
+    """P1-2:真表每一组都有裁决状态,待裁与已裁分开。MF-3 外的另一
+    道守卫:状态表丢了直接红。"""
+    for g in ke.SAME_OPERATOR_GROUPS:
+        assert g in ke.SAME_OPERATOR_META and ke.SAME_OPERATOR_META[g]
+    assert "待所有者" in ke.SAME_OPERATOR_META[("threatfox", "urlhaus")]
+    assert "已裁" in ke.SAME_OPERATOR_META[("netapi", "netapi_domains")]
+
+
+def test_single_member_operator_not_merged(tmp_path):
+    """P1-2:池里只有 netapi_domains、没有 netapi(纯 IP 源,无证据
+    索引)→ 按源自己的名字出表,行内无同运营方备注(真表,不
+    monkeypatch);同组两员都在池且有数据时照常出合并名与备注。"""
+    nd = _make_src(tmp_path / "nd", "netapi_domains",
+                   [("d1.example", _ev()), ("d2.example", _ev())])
+    res = ke.build_scorecard(ke.collect_pool([nd]), now=NOW)
+    r = _row(res, "netapi_domains")
+    assert r["note"] == ""
+    assert r["exclusive_rate_merged"] == 1.0
+    assert all("+" not in p["a"] and "+" not in p["b"]
+               for p in res["overlap_by_operator"])
+    a = _make_src(tmp_path / "tf", "threatfox", [("d1.example", _ev())])
+    b = _make_src(tmp_path / "uh", "urlhaus", [("d2.example", _ev())])
+    res2 = ke.build_scorecard(ke.collect_pool([a, b]), now=NOW)
+    assert _row(res2, "threatfox")["note"] == "同运营方:urlhaus"
+
+
+def test_overlap_denominator_is_accused_not_rows(tmp_path, _ab_groups):
+    """P2-1:含非指控行的源,rows[*].overlap 与 overlap_by_operator
+    同以指控数为分母(指控 0 时比率为 None)。"""
+    a, b, c = _sample_sources(tmp_path)
+    d = _make_src(tmp_path / "d", "D", [
+        ("k2.example", _ev()),                      # 指控,与 A/B 共有
+        ("d9.example", {"classification_type": "c2-server",
+                        "verdict": "benign", "reliability": 0.5}),
+    ])
+    res = ke.build_scorecard(ke.collect_pool([a, b, c, d]), now=NOW)
+    rd = _row(res, "D")
+    assert rd["keys"] == 2 and rd["accused_keys"] == 1
+    ov = _ov(rd, "A")
+    assert ov["shared"] == 1
+    approx(ov["of_this"], 1 / 1)     # 分母 = 指控数 1,不是键数 2
+    # 全非指控的源:比率为 None,不冒充 0(与 A/B/C 同池对表)
+    e = _make_src(tmp_path / "e", "E", [
+        ("e1.example", {"classification_type": "c2-server",
+                        "verdict": "benign", "reliability": 0.5})])
+    res2 = ke.build_scorecard(ke.collect_pool([a, b, c, e]), now=NOW)
+    re_ = _row(res2, "E")
+    assert re_["accused_keys"] == 0
+    ov2 = _ov(re_, "A")
+    assert ov2["shared"] == 0 and ov2["of_this"] is None
+
+
+def test_scan_keyset_epoch_switch_open_failure(tmp_path, monkeypatch):
+    """P1-4:换纪元后新纪元目录打不开 → scan_keyset 返回 None,
+    不把异常抛出去(unreadable 契约)。MF-1(开库挪回 try 外)必须红。"""
+    from ipdb._sources import _lmdb
+    src = _make_src(tmp_path / "ek", "EK", [("e1.example", _ev())])
+    base = src.keys_base
+    epoch = _lmdb.read_ptr(base)
+    real_open = _lmdb.open_env_read
+    ptr_seq = iter([epoch, 424242, 424242])
+    monkeypatch.setattr(_lmdb, "read_ptr", lambda b: next(ptr_seq))
+
+    def flaky_open(path):
+        if not hasattr(flaky_open, "opened"):
+            flaky_open.opened = True
+            return real_open(path)       # 第一次(旧纪元)真开
+        raise OSError("new epoch env dir vanished")   # 新纪元打不开
+    monkeypatch.setattr(_lmdb, "open_env_read", flaky_open)
+    assert ke.scan_keyset(base, epoch) is None
+
+
+def test_probe_skips_raw_recount(tmp_path, monkeypatch):
+    """P1-3 / MF-2:探针不重算原始文件(harvest_keys 设成即爆,探针
+    跑通 = 没调它);E1 记分卡缺省仍三方对账。"""
+    reg, feed_keys, pool_keys = _probe_reg(tmp_path / "nr")
+    src = reg.enabled_sources()[0]
+
+    def boom():
+        raise AssertionError("探针不该重扫原始文件(recount_raw=False)")
+    monkeypatch.setattr(src, "harvest_keys", boom)
+    feed = _feed_file(tmp_path / "nrf", feed_keys[:10])
+    r = ke.run_overlap_probe(reg, feed, seed=7,
+                             control={"domain": pool_keys})
+    assert r["kinds"]["domain"]["feed_keys"] == 10
+
+
+def test_probe_over_300_full_rate_exact(tmp_path):
+    """P2-6:>300 条候选采样截断到 300,exclusive_rate_full 按全量算
+    (350 条、池指控 50 → 全量独占率精确 = 300/350)。"""
+    feed_keys = [f"feed{i}.example" for i in range(350)]
+    src = _make_src(tmp_path / "big", "BIG",
+                    [(k, _ev()) for k in feed_keys[:50]])
+    reg = _Reg([src])
+    feed = _feed_file(tmp_path / "bigf", feed_keys)
+    r = ke.run_overlap_probe(reg, feed, seed=7,
+                             control={"domain": feed_keys[:20]})
+    d = r["kinds"]["domain"]
+    assert (d["feed_keys"], d["sampled"]) == (350, 300)
+    assert d["exclusive_rate_full"] == pytest.approx(300 / 350)
+    assert d["coverage_sources"] == {"BIG": 300 - d["exclusive"]}
+
+
+def test_probe_sha512_no_control(tmp_path):
+    """P2-6:候选含 sha512,对照清单该型为空 → 进 no_control 不出读数。"""
+    reg, feed_keys, pool_keys = _probe_reg(tmp_path / "nc")
+    feed = _feed_file(tmp_path / "ncf",
+                      feed_keys[:5] + ["sha512:" + "a" * 128])
+    r = ke.run_overlap_probe(reg, feed, seed=7,
+                             control={"domain": pool_keys})
+    assert r["no_control"] == ["sha512"]
+    assert "sha512" not in r["kinds"]
+    assert r["pool_status"] == [{"source": "PB", "status": "readable",
+                                 "index_rows": 70}]
+
+
+def test_hash_benign_and_hits_via_parent():
+    """P2-6 盲区:哈希型走精确相等,hits_via_parent 字段在(哈希恒 0;
+    缺清单记 None)。"""
+    lists = ke.load_benign_lists(
+        loader=lambda: _fake_lists(
+            benign_files=["d41d8cd98f00b204e9800998ecf8427e"]))
+    keys = ["md5:d41d8cd98f00b204e9800998ecf8427e", "md5:" + "0" * 32]
+    b = ke.benign_for_keys("md5", keys, lists)
+    assert b["hits"]["benign_files"] == 1 and b["any"] == 1
+    assert b["any_via_parent"] == 0
+    assert b["hits_via_parent"] == {"bank": 0, "security_vendor_blog": 0,
+                                    "tranco": 0}
+    full = _fake_lists()
+    del full[ke.BENIGN_LIST_PACKAGE_NAMES["tranco"]]
+    lists2 = ke.load_benign_lists(loader=lambda: full)
+    b2 = ke.benign_for_keys("sha256", ["sha256:" + "a" * 64], lists2)
+    assert b2["hits_via_parent"]["tranco"] is None
+
+
+def test_hits_via_parent_per_list_domain():
+    """P1-7 裁决:经父级命中逐清单可读(两台 githubusercontent 主机
+    都经父级命中 tranco)。"""
+    lists = ke.load_benign_lists(loader=lambda: _fake_lists())
+    b = ke.benign_for_keys(
+        "domain",
+        ["raw.githubusercontent.com", "gist.githubusercontent.com"],
+        lists)
+    assert b["hits_via_parent"]["tranco"] == 2
+    assert b["hits_via_parent"]["bank"] == 0
+    assert b["any_via_parent"] == 2
+
+
+def test_real_keyed_control_json():
+    """P1-6:读入仓真实对照清单(不 monkeypatch load_keyed_control):
+    五个类型全在且非空、每型 ≤20 条、每条过生产认键 recognize 后
+    value == 原串且类型归属匹配 kind_of。MF-6(改坏清单)必须红。"""
+    from ipdb import _keys
+    control = json.loads(ke.CONTROL_PATH.read_text(encoding="utf-8"))
+    for kind in ("domain", "url", "md5", "sha1", "sha256"):
+        items = control[kind]
+        assert 0 < len(items) <= 20, kind
+        for item in items:
+            k = _keys.recognize(item)
+            assert k is not None, item
+            assert k.value == item, item
+            assert ke.kind_of(item) == kind, item

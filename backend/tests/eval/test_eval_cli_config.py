@@ -8,7 +8,7 @@
 - 第二层「缺省不漂」:asdict(load_config(argv)) == 快照 —— 改旗标缺省、
   `type=`、`dest` 名当场红。快照 = 第①笔「纯移动」后的 parser 输出。
 
-夹具 25 条 argv 全部取自仓内真实调用形态(月轮 LEG_ORDER 14 腿 / gate
+夹具 29 条 argv 全部取自仓内真实调用形态(P2-5:四条 keyed 用例加入后 25→29)(月轮 LEG_ORDER 14 腿 / gate
 族 / materialize_source.sh / 排他率探针 / ops measurement.mjs /
 _eval_manager.py / 契约 runner 覆盖)。
 

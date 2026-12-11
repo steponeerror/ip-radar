@@ -141,25 +141,108 @@ def test_cli_overlap_control_abort(keyed_plane, tmp_path, capsys, monkeypatch):
     assert "ABORT" in err
 
 
+def _fake_default_loader():
+    """假缺省良性清单加载器(T24 提速:不构造真 1M 条 Tranco 集合;
+    版本号任意固定,缺省清单进 missing,读数不受影响)。"""
+    pkg = ke.BENIGN_LIST_PACKAGE_NAMES["tranco"]
+    return {pkg: SimpleNamespace(list=["example.com"], version=7)}
+
+
+def _snapshot(root):
+    """递归快照:(相对路径, is_dir, mtime_ns, size) 全集 —— 能同时
+    抓住新建、改写、删除与毫秒级修改(P1-6:不再有 1 秒盲窗)。"""
+    root = Path(root)
+    out = set()
+    for r, dirs, files in os.walk(root):
+        for d in dirs:
+            p = Path(r) / d
+            st = p.stat()
+            out.add((str(p.relative_to(root)), True,
+                     st.st_mtime_ns, st.st_size))
+        for f in files:
+            p = Path(r) / f
+            st = p.stat()
+            out.add((str(p.relative_to(root)), False,
+                     st.st_mtime_ns, st.st_size))
+    return out
+
+
 def test_t24_commands_do_not_touch_data_dir(keyed_plane, tmp_path, capsys,
                                             monkeypatch):
     data, pool_keys = keyed_plane
-    marker = data / ".marker"
-    marker.write_text("x", encoding="utf-8")
-    mtime = marker.stat().st_mtime + 1        # 只抓标记之后动过的
     monkeypatch.setattr(ke, "load_keyed_control",
                         lambda: {"domain": list(pool_keys)})
+    monkeypatch.setattr(ke, "default_benign_loader", _fake_default_loader)
     feed = tmp_path / "feed.txt"
     feed.write_text("cli0.example\n", encoding="utf-8")
+    before = _snapshot(data)
     main(["--keyed-scorecard", "--json"])
     main(["--keyed-overlap", str(feed), "--json"])
-    touched = []
-    for root, _dirs, files in os.walk(data):
-        for f in files:
-            p = Path(root) / f
-            if p != marker and p.stat().st_mtime >= mtime:
-                touched.append(str(p))
-    assert touched == []
+    assert _snapshot(data) == before       # 跑后集合与跑前完全相等
+
+
+def test_cli_overlap_text_smoke(keyed_plane, tmp_path, capsys, monkeypatch):
+    """T23 补(P1-6):--keyed-overlap 非 --json 成功输出自足——逐类型
+    [control] 行、含「独占」不含「排他」、脚注②带具体版本号(不再
+    指 caveats.list_versions)、含 gate_note。"""
+    _data, pool_keys = keyed_plane
+    monkeypatch.setattr(ke, "load_keyed_control",
+                        lambda: {"domain": list(pool_keys),
+                                 "url": ["http://clihost.example/p"]})
+    monkeypatch.setattr(ke, "default_benign_loader", _fake_default_loader)
+    feed = tmp_path / "feed.txt"
+    feed.write_text("cli0.example\nhttp://clihost.example/p\n",
+                    encoding="utf-8")
+    main(["--keyed-overlap", str(feed)])
+    out = capsys.readouterr().out
+    assert "[control] domain 对照 20/20 池命中" in out
+    assert "[control] url 对照 1/1 池命中" in out
+    assert "独占" in out and "排他" not in out
+    assert "脚注②:良性清单版本" in out and "tranco=7" in out
+    assert "caveats.list_versions" not in out
+    assert "gate:" in out
+
+
+def test_cli_overlap_missing_file_exit2(keyed_plane, tmp_path, capsys):
+    """T23 补(P1-3):候选文件不存在 → rc 2 bad_feed,不再先扫池。"""
+    _data, _pk = keyed_plane
+    missing = tmp_path / "nope.txt"
+    with pytest.raises(SystemExit) as ei:
+        main(["--keyed-overlap", str(missing), "--json"])
+    assert ei.value.code == 2
+    assert json.loads(capsys.readouterr().out)["error"]["code"] == \
+        "bad_feed"
+    with pytest.raises(SystemExit) as ei:
+        main(["--keyed-overlap", str(missing)])
+    assert ei.value.code == 2
+    err = capsys.readouterr().err
+    assert err.strip()                      # 非 json:stderr 一行,不裸栈
+    assert "nope.txt" in err
+
+
+def test_cli_overlap_pool_warning_line(keyed_plane, tmp_path, capsys,
+                                       monkeypatch):
+    """P1-3:池里有非 readable 源时,人读输出打醒目提醒行。"""
+    _data, pool_keys = keyed_plane
+    import ipdb._registry as reg
+    ghost = SimpleNamespace(
+        name="ghost", has_keys=True,
+        keys_base=Path("/nonexistent-e0e1/ghost.csv.strkeys.lmdb"))
+    # install_sources 整表替换:把现有带键源连同 ghost 一起装回去
+    keyed = [s for s in reg.enabled_sources()
+             if getattr(s, "has_keys", False)]
+    reg.install_sources(keyed + [ghost])
+    monkeypatch.setattr(ke, "load_keyed_control",
+                        lambda: {"domain": list(pool_keys)})
+    monkeypatch.setattr(ke, "default_benign_loader", _fake_default_loader)
+    feed = tmp_path / "feed.txt"
+    feed.write_text("cli0.example\n", encoding="utf-8")
+    main(["--keyed-overlap", str(feed), "--json"])
+    res = json.loads(capsys.readouterr().out)
+    assert {st["source"]: st["status"] for st in res["pool_status"]} == \
+        {"CLIKEY": "readable", "CLIOTH": "readable", "ghost": "no_index"}
+    out_lines = ke.overlap_text(res)
+    assert "[pool] 注意: ghost(no_index)未参与本次池子比对" in out_lines
 
 
 def test_t25_defaults_flags():
