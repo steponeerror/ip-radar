@@ -15,7 +15,8 @@ from ipdb._stix_model import (assessment_from_dict, assessment_from_object,
                               fused_indicator_id, malware_id, opinion_id,
                               scalars_from_bundle)
 from ipdb._types import _ACCUSING
-from tests.core.stix_corpus import build_bundle, corpus_meta, load_corpus
+from tests.core.stix_corpus import (build_bundle, corpus_meta, load_corpus,
+                                    cached_bundles)
 
 try:
     import stix2 as _stix2  # noqa: F401
@@ -25,56 +26,70 @@ except ImportError:
 
 
 @pytest.mark.skipif(not _HAS_STIX2, reason="stix2 未安装")
-@pytest.mark.parametrize("case", load_corpus(), ids=lambda c: c.id)
-def test_parses(case):
-    """Gate 4a: every sample's bundle passes stix2.parse (allow_custom)."""
+def test_parses():
+    """Gate 4a: every sample's bundle passes stix2.parse (allow_custom).
+    A2 S1 合并:按样本参数化改成单用例遍历全部样本,违例攒列表带样本 id
+    (任务书 §6;检查项一条不少)。"""
     import stix2
-    bundle = build_bundle(case)
-    stix2.parse(bundle, allow_custom=True)
+    errors = []
+    for case, bundle in cached_bundles():
+        try:
+            stix2.parse(bundle, allow_custom=True)
+        except Exception as exc:
+            errors.append(f"{case.id}: stix2.parse failed: {exc}")
+    assert not errors, "\n".join(errors)
 
 
 @pytest.mark.skipif(not _HAS_STIX2, reason="stix2 未安装")
-@pytest.mark.parametrize("case", load_corpus(), ids=lambda c: c.id)
-def test_refs_resolve(case):
+def test_refs_resolve():
     """Gate 4b: every object_refs / source_ref / target_ref / created_by_ref
     points at an id present in the bundle (the library does not check this)."""
-    bundle = build_bundle(case)
-    ids = {o["id"] for o in bundle["objects"]}
-    for obj in bundle["objects"]:
-        for attr in ("object_refs", "object_marking_refs"):
-            for ref in obj.get(attr) or []:
-                assert ref in ids, f"{case.id}: {obj['id']} → dangling {ref}"
-        for attr in ("source_ref", "target_ref", "created_by_ref"):
-            ref = obj.get(attr)
-            if ref:
-                assert ref in ids, f"{case.id}: {obj['id']} → dangling {ref}"
+    errors = []
+    for case, bundle in cached_bundles():
+        ids = {o["id"] for o in bundle["objects"]}
+        for obj in bundle["objects"]:
+            for attr in ("object_refs", "object_marking_refs"):
+                for ref in obj.get(attr) or []:
+                    if ref not in ids:
+                        errors.append(f"{case.id}: {obj['id']} → dangling {ref}")
+            for attr in ("source_ref", "target_ref", "created_by_ref"):
+                ref = obj.get(attr)
+                if ref and ref not in ids:
+                    errors.append(f"{case.id}: {obj['id']} → dangling {ref}")
+    assert not errors, "\n".join(errors)
 
 
 @pytest.mark.skipif(not _HAS_STIX2, reason="stix2 未安装")
-@pytest.mark.parametrize("case", load_corpus(), ids=lambda c: c.id)
-def test_parse_roundtrip_json_equal(case):
+def test_parse_roundtrip_json_equal():
     """Gate 4c: parse → serialize → json.loads equals the original bundle as
     a JSON value (key order irrelevant; the library escapes non-ASCII)."""
     import json as _json
     import stix2
-    bundle = build_bundle(case)
-    parsed = stix2.parse(bundle, allow_custom=True)
-    assert _json.loads(parsed.serialize()) == bundle
+    errors = []
+    for case, bundle in cached_bundles():
+        parsed = stix2.parse(bundle, allow_custom=True)
+        if _json.loads(parsed.serialize()) != bundle:
+            errors.append(f"{case.id}: parse→serialize roundtrip differs")
+    assert not errors, "\n".join(errors)
 
 
 @pytest.mark.skipif(not _HAS_STIX2, reason="stix2 未安装")
-@pytest.mark.parametrize("case", load_corpus(), ids=lambda c: c.id)
-def test_deterministic(case):
+def test_deterministic():
     """Gate 5a: two bundle_for calls in one process with the same anchor
-    produce byte-identical canonical_json."""
+    produce byte-identical canonical_json (A2 S1 合并:覆盖样本数 =
+    语料样本数,合并前后同为 273)。"""
     meta = corpus_meta()
-    a = bundle_for(case.key_out, case.observations, case.groups,
-                   meta["source_updated"], asof=meta["asof"],
-                   republishes=meta.get("republishes") or {})
-    b = bundle_for(case.key_out, case.observations, case.groups,
-                   meta["source_updated"], asof=meta["asof"],
-                   republishes=meta.get("republishes") or {})
-    assert canonical_json(a) == canonical_json(b)
+    errors = []
+    for case, _bundle in cached_bundles():
+        a = bundle_for(case.key_out, case.observations, case.groups,
+                       meta["source_updated"], asof=meta["asof"],
+                       republishes=meta.get("republishes") or {})
+        b = bundle_for(case.key_out, case.observations, case.groups,
+                       meta["source_updated"], asof=meta["asof"],
+                       republishes=meta.get("republishes") or {})
+        if canonical_json(a) != canonical_json(b):
+            errors.append(f"{case.id}: not deterministic")
+    assert not errors, "\n".join(errors)
 
 
 @pytest.mark.skipif(not _HAS_STIX2, reason="stix2 未安装")
@@ -110,123 +125,142 @@ def _row_key(o):
 
 
 @pytest.mark.skipif(not _HAS_STIX2, reason="stix2 未安装")
-@pytest.mark.parametrize("case", load_corpus(), ids=lambda c: c.id)
-def test_evidence_roundtrip(case):
+def test_evidence_roundtrip():
     """evidence_from_objects(bundle) == observations (both sides minus
     publisher-indicator rows), expanded rows unordered."""
-    rows = [o for o in case.observations
-            if not isinstance((o.extra or {}).get("indicator_stix_id"), str)]
-    bundle = build_bundle(case)
-    got = evidence_from_objects(bundle)
-    assert sorted(got, key=_row_key) == sorted(rows, key=_row_key)
+    errors = []
+    for case, bundle in cached_bundles():
+        rows = [o for o in case.observations
+                if not isinstance((o.extra or {}).get("indicator_stix_id"), str)]
+        got = evidence_from_objects(bundle)
+        if sorted(got, key=_row_key) != sorted(rows, key=_row_key):
+            errors.append(f"{case.id}: evidence roundtrip differs")
+    assert not errors, "\n".join(errors)
 
 
 @pytest.mark.skipif(not _HAS_STIX2, reason="stix2 未安装")
-@pytest.mark.parametrize("case", load_corpus(), ids=lambda c: c.id)
-def test_assessment_roundtrip(case):
+def test_assessment_roundtrip():
     """For every group that produced an object, assessment_from_object is
     equal to the result's ClassificationAssessment — the opinion is the full
     15-field table; any missing row turns this red."""
-    result = case.key_out["result"]
-    key_type = case.key_out["key"]["type"]
-    key_value = case.key_out["key"]["value"]
-    bundle = build_bundle(case)
-    by_id = {o["id"]: o for o in bundle["objects"]}
-    for ctype, _idxs in case.groups:
-        verdict = (result["classifications"].get(ctype) or {}).get("verdict")
-        if verdict in _ACCUSING:
-            obj = by_id[fused_indicator_id(key_type, key_value, ctype)]
-        elif verdict == "benign":
-            obj = by_id[opinion_id(key_type, key_value, ctype)]
-        else:
-            continue
-        want = assessment_from_dict(result["classifications"][ctype])
-        got = assessment_from_object(obj)
-        assert got == want, f"{case.id}: group {ctype} roundtrip differs"
+    errors = []
+    for case, bundle in cached_bundles():
+        result = case.key_out["result"]
+        key_type = case.key_out["key"]["type"]
+        key_value = case.key_out["key"]["value"]
+        by_id = {o["id"]: o for o in bundle["objects"]}
+        for ctype, _idxs in case.groups:
+            verdict = (result["classifications"].get(ctype) or {}).get("verdict")
+            if verdict in _ACCUSING:
+                obj = by_id.get(fused_indicator_id(key_type, key_value, ctype))
+            elif verdict == "benign":
+                obj = by_id.get(opinion_id(key_type, key_value, ctype))
+            else:
+                continue
+            want = assessment_from_dict(result["classifications"][ctype])
+            if obj is None:
+                errors.append(f"{case.id}: group {ctype} object missing")
+                continue
+            if assessment_from_object(obj) != want:
+                errors.append(f"{case.id}: group {ctype} roundtrip differs")
+    assert not errors, "\n".join(errors)
 
 
 @pytest.mark.skipif(not _HAS_STIX2, reason="stix2 未安装")
-@pytest.mark.parametrize("case", load_corpus(), ids=lambda c: c.id)
-def test_scalars_roundtrip(case):
+def test_scalars_roundtrip():
     """IP samples: key-set equality FIRST (a missing read-back line can no
     longer hide — P1-2), then per-key values against the result. Non-IP
     samples: the queried object carries exactly the §6.2 scalar customs
     (x_ipradar_raw_input / x_ipradar_key_type / x_ipradar_attributes)."""
-    bundle = build_bundle(case)
-    key_type = case.key_out["key"]["type"]
-    result = case.key_out["result"]
-    if key_type not in ("ipv4", "ipv6"):
-        # the queried object is the only domain-name/url/file carrying the
-        # scalar customs (registrable-domain objects from subdomain
-        # relations carry none)
-        cands = [o for o in bundle["objects"]
-                 if o.get("type") in ("domain-name", "url", "file")
-                 and "x_ipradar_raw_input" in o]
-        assert len(cands) == 1, \
-            f"{case.id}: {len(cands)} queried objects with x_ipradar_raw_input"
-        target = cands[0]
-        want = {"x_ipradar_raw_input": case.key_out["key"]["raw"],
-                "x_ipradar_key_type": key_type}
-        attrs = result.get("attributes") or {}
-        if attrs:
-            want["x_ipradar_attributes"] = {
-                k: [{"source": s["source"], "value": s["value"],
-                     "native_type": s.get("native_type")}
-                    for s in stmts]
-                for k, stmts in attrs.items()}
-        got = {k: target[k] for k in target
-               if k in ("x_ipradar_raw_input", "x_ipradar_key_type",
-                        "x_ipradar_attributes")}
-        assert got == want, f"{case.id}: non-IP target scalars {got} != {want}"
-        return
-    got = scalars_from_bundle(bundle)
-    # expected read-back set, per RESULT_DESTINATIONS landing rules
-    want = {"country", "city", "asn", "as_name", "ip_range",
-            "is_isp", "is_reserved"}
-    for key in ("city_zh", "registration", "abuse_contact", "org_name"):
-        if result.get(key) is not None:
-            want.add(key)
-    asn_val = (result.get("asn") or {}).get("value")
-    if asn_val and asn_val != 0 and result.get("as_org") is not None:
-        want.add("as_org")      # rides on the autonomous-system object
-    loc = result.get("location") or {}
-    if "lat" in loc and "lon" in loc:
-        want.add("location")
-    if result.get("attributes"):
-        want.add("attributes")
-    assert set(got) == want, \
-        f"{case.id}: scalar key set {sorted(got)} != {sorted(want)}"
-    for key, val in got.items():
-        assert val == result[key], f"{case.id}: scalar {key} differs"
+    errors = []
+    for case, bundle in cached_bundles():
+        key_type = case.key_out["key"]["type"]
+        result = case.key_out["result"]
+        if key_type not in ("ipv4", "ipv6"):
+            # the queried object is the only domain-name/url/file carrying the
+            # scalar customs (registrable-domain objects from subdomain
+            # relations carry none)
+            cands = [o for o in bundle["objects"]
+                     if o.get("type") in ("domain-name", "url", "file")
+                     and "x_ipradar_raw_input" in o]
+            if len(cands) != 1:
+                errors.append(
+                    f"{case.id}: {len(cands)} queried objects with "
+                    f"x_ipradar_raw_input")
+                continue
+            target = cands[0]
+            want = {"x_ipradar_raw_input": case.key_out["key"]["raw"],
+                    "x_ipradar_key_type": key_type}
+            attrs = result.get("attributes") or {}
+            if attrs:
+                want["x_ipradar_attributes"] = {
+                    k: [{"source": s["source"], "value": s["value"],
+                         "native_type": s.get("native_type")}
+                        for s in stmts]
+                    for k, stmts in attrs.items()}
+            got = {k: target[k] for k in target
+                   if k in ("x_ipradar_raw_input", "x_ipradar_key_type",
+                            "x_ipradar_attributes")}
+            if got != want:
+                errors.append(f"{case.id}: non-IP target scalars {got} != {want}")
+            continue
+        got = scalars_from_bundle(bundle)
+        # expected read-back set, per RESULT_DESTINATIONS landing rules
+        want = {"country", "city", "asn", "as_name", "ip_range",
+                "is_isp", "is_reserved"}
+        for key in ("city_zh", "registration", "abuse_contact", "org_name"):
+            if result.get(key) is not None:
+                want.add(key)
+        asn_val = (result.get("asn") or {}).get("value")
+        if asn_val and asn_val != 0 and result.get("as_org") is not None:
+            want.add("as_org")      # rides on the autonomous-system object
+        loc = result.get("location") or {}
+        if "lat" in loc and "lon" in loc:
+            want.add("location")
+        if result.get("attributes"):
+            want.add("attributes")
+        if set(got) != want:
+            errors.append(
+                f"{case.id}: scalar key set {sorted(got)} != {sorted(want)}")
+            continue
+        for key, val in got.items():
+            if val != result[key]:
+                errors.append(f"{case.id}: scalar {key} differs")
+    assert not errors, "\n".join(errors)
 
 
 @pytest.mark.skipif(not _HAS_STIX2, reason="stix2 未安装")
-@pytest.mark.parametrize("case", load_corpus(), ids=lambda c: c.id)
-def test_malware_objects_follow_accusing_families(case):
+def test_malware_objects_follow_accusing_families():
     """P2-5: family objects == distinct family names of ACCUSING rows that
-    pass _has_malware_family (publisher rows included — their own objects
-    are A2's wiring); the placeholder `unknown` never becomes a family;
-    an archived row's family name produces neither object nor indicates."""
-    bundle = build_bundle(case)
-    want = {o.malware_name for o in case.observations
-            if o.verdict in _ACCUSING and _has_malware_family(o.malware_name)}
-    fams = [o for o in bundle["objects"] if o.get("type") == "malware"]
-    assert {f["name"] for f in fams} == want, \
-        f"{case.id}: family names {sorted(f['name'] for f in fams)} " \
-        f"!= accusing {sorted(want)}"
-    assert all(f["name"] != "unknown" for f in fams), \
-        f"{case.id}: placeholder 'unknown' became a family object"
-    fam_ids = {f["id"] for f in fams}
-    for o in case.observations:
-        if o.verdict not in _ACCUSING and _has_malware_family(o.malware_name):
-            assert malware_id(o.malware_name) not in fam_ids, \
-                f"{case.id}: archived row's family {o.malware_name!r} " \
-                f"got a family object"
-    ind_targets = {o["target_ref"] for o in bundle["objects"]
-                   if o.get("type") == "relationship"
-                   and o.get("relationship_type") == "indicates"}
-    assert ind_targets <= fam_ids, \
-        f"{case.id}: indicates points outside the family objects"
+    pass _has_malware_family; the placeholder `unknown` never becomes a
+    family; an archived row's family name produces neither object nor
+    indicates. A2 S4 收窄:发布者行(带 indicator_stix_id)不再产我们
+    编号的家族对象(任务书 §4.3 b 2)。"""
+    errors = []
+    for case, bundle in cached_bundles():
+        want = {o.malware_name for o in case.observations
+                if o.verdict in _ACCUSING
+                and _has_malware_family(o.malware_name)
+                and not isinstance((o.extra or {}).get("indicator_stix_id"), str)}
+        fams = [o for o in bundle["objects"] if o.get("type") == "malware"]
+        if {f["name"] for f in fams} != want:
+            errors.append(
+                f"{case.id}: family names {sorted(f['name'] for f in fams)} "
+                f"!= accusing {sorted(want)}")
+        if any(f["name"] == "unknown" for f in fams):
+            errors.append(f"{case.id}: placeholder 'unknown' became a family object")
+        fam_ids = {f["id"] for f in fams}
+        for o in case.observations:
+            if o.verdict not in _ACCUSING and _has_malware_family(o.malware_name):
+                if malware_id(o.malware_name) in fam_ids:
+                    errors.append(f"{case.id}: archived row's family "
+                                  f"{o.malware_name!r} got a family object")
+        ind_targets = {o["target_ref"] for o in bundle["objects"]
+                       if o.get("type") == "relationship"
+                       and o.get("relationship_type") == "indicates"}
+        if not ind_targets <= fam_ids:
+            errors.append(f"{case.id}: indicates points outside the family objects")
+    assert not errors, "\n".join(errors)
 
 
 _REPORT_KEY_ORDER_PINNED = [
@@ -242,16 +276,18 @@ _REPORT_KEY_ORDER_PINNED = [
 
 
 @pytest.mark.skipif(not _HAS_STIX2, reason="stix2 未安装")
-@pytest.mark.parametrize("case", load_corpus(), ids=lambda c: c.id)
-def test_report_key_order_pinned(case):
+def test_report_key_order_pinned():
     """P2-2: the report's key order follows brief §6.2 — labels after
     report_types, x_ipradar_error after x_ipradar_classifications, the
     library's spec_version right after type/id."""
-    bundle = build_bundle(case)
-    report = next(o for o in bundle["objects"] if o.get("type") == "report")
-    expected = [k for k in _REPORT_KEY_ORDER_PINNED if k in report]
-    assert list(report.keys()) == expected, \
-        f"{case.id}: report key order {list(report.keys())} != {expected}"
+    errors = []
+    for case, bundle in cached_bundles():
+        report = next(o for o in bundle["objects"] if o.get("type") == "report")
+        expected = [k for k in _REPORT_KEY_ORDER_PINNED if k in report]
+        if list(report.keys()) != expected:
+            errors.append(
+                f"{case.id}: report key order {list(report.keys())} != {expected}")
+    assert not errors, "\n".join(errors)
 
 
 @pytest.mark.skipif(not _HAS_STIX2, reason="stix2 未安装")
@@ -274,24 +310,25 @@ def test_bundle_is_snapshot_after_json_roundtrip():
 
 
 @pytest.mark.skipif(not _HAS_STIX2, reason="stix2 未安装")
-@pytest.mark.parametrize("case", load_corpus(), ids=lambda c: c.id)
-def test_location_asn_ids_match_existing_endpoint(case):
+def test_location_asn_ids_match_existing_endpoint():
     """Fix batch H: location / autonomous-system ids reuse the existing
     endpoint's uuid5(_NS, "country-<c>" / "asn-<n>") convention
     (_stix_export.py:115/:132) — one country/ASN, one id everywhere."""
     from uuid import uuid5
     from ipdb._stix_export import _NS
-    bundle = build_bundle(case)
-    for obj in bundle["objects"]:
-        if obj.get("type") == "location":
-            want = "location--" + str(uuid5(_NS, f"country-{obj['country']}"))
-            assert obj["id"] == want, \
-                f"{case.id}: location id {obj['id']} != {want}"
-        elif obj.get("type") == "autonomous-system":
-            want = ("autonomous-system--"
-                    + str(uuid5(_NS, f"asn-{obj['number']}")))
-            assert obj["id"] == want, \
-                f"{case.id}: AS id {obj['id']} != {want}"
+    errors = []
+    for case, bundle in cached_bundles():
+        for obj in bundle["objects"]:
+            if obj.get("type") == "location":
+                want = "location--" + str(uuid5(_NS, f"country-{obj['country']}"))
+                if obj["id"] != want:
+                    errors.append(f"{case.id}: location id {obj['id']} != {want}")
+            elif obj.get("type") == "autonomous-system":
+                want = ("autonomous-system--"
+                        + str(uuid5(_NS, f"asn-{obj['number']}")))
+                if obj["id"] != want:
+                    errors.append(f"{case.id}: AS id {obj['id']} != {want}")
+    assert not errors, "\n".join(errors)
 
 
 _BANNED_CLASS_NAMES = {

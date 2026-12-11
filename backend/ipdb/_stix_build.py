@@ -414,11 +414,15 @@ def malware_objects(observations, asof: float) -> list[dict]:
     """One malware object per family name appearing in ACCUSING evidence
     rows that passes _merge._has_malware_family (placeholder `unknown` is
     not a family — existing口径). is_family=False; name is the raw value
-    (lowercase, un-normalized)."""
+    (lowercase, un-normalized). A2 (任务书 §4.3 b 2):发布者行(带
+    indicator_stix_id)不产我们编号的家族对象 —— 同一家族不出现两个编号
+    不同的 malware 对象(A1 评审 P2-5);发布者自己的家族对象另行接线。"""
     anchor = asof_datetime(asof)
     names = sorted({o.malware_name for o in observations
                     if o.verdict in _ACCUSING
-                    and _has_malware_family(o.malware_name)})
+                    and _has_malware_family(o.malware_name)
+                    and not isinstance(
+                        (o.extra or {}).get("indicator_stix_id"), str)})
     return [_make("Malware", {
         "id": malware_id(name),
         "created": anchor,
@@ -479,11 +483,13 @@ def relationships(key_out, observations, groups, assessments, objects, *,
 
     # indicates → malware: from accusing evidence indicators and from fused
     # indicators (only family names of accusing rows in the group); the
-    # seeded id dedupes repeated pairs naturally.
+    # seeded id dedupes repeated pairs naturally. A2:发布者行不产我们的
+    # 家族对象,也不出这条 indicates(malware_objects 同口径,任务书 §4.3 b 2)。
     malware_ids = {o["id"] for o in objects if o.get("type") == "malware"}
     for o in observations:
         if o.verdict not in _ACCUSING \
-                or not _has_malware_family(o.malware_name):
+                or not _has_malware_family(o.malware_name) \
+                or isinstance((o.extra or {}).get("indicator_stix_id"), str):
             continue
         ev = evidence_id(key_type, key_value, o)
         mw = malware_id(o.malware_name)
@@ -497,7 +503,10 @@ def relationships(key_out, observations, groups, assessments, objects, *,
                                for i in idxs
                                if observations[i].verdict in _ACCUSING
                                and _has_malware_family(
-                                   observations[i].malware_name)})
+                                   observations[i].malware_name)
+                               and not isinstance(
+                                   (observations[i].extra or {})
+                                   .get("indicator_stix_id"), str)})
         for name in family_names:
             mw = malware_id(name)
             if mw in malware_ids:

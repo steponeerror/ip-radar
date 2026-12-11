@@ -758,7 +758,8 @@ def _findable(value, texts: set) -> bool:
 
 def check_against_envelope(bundle: dict, result: dict,
                            observations,
-                           groups, *, republishes=None) -> list[str]:
+                           groups, *, republishes=None,
+                           publisher_ids: frozenset[str] | None = None) -> list[str]:
     """Gate 2 checks (§9): 2a custom-property values findable in the verbatim
     blocks (three value-checked exemptions below); 2b object/row counts per
     evidence category; 2c derived-from fan-out; 2d fused indicators ==
@@ -766,7 +767,9 @@ def check_against_envelope(bundle: dict, result: dict,
     `republishes` is the corpus-top-level source→originals mapping — the
     x_ipradar_republishes values come from source-class declarations, not
     from query data, so they are checked against it instead of the blocks.
-    Returns violation descriptions; [] = pass.
+    `publisher_ids` (A2): ids of the publisher objects present in the bundle
+    (the keys of the raw_objects mapping passed to bundle_for); None = no
+    publisher wiring (A1 callers). Returns violation descriptions; [] = pass.
     Test-only by contract (design §7)."""
     errors: list[str] = []
     objects = bundle.get("objects", [])
