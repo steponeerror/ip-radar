@@ -118,6 +118,10 @@ def scan_raw(path: Path) -> RawScan:
     CHUNK = 1 << 20
     size = path.stat().st_size
     lines = 0
+    pending = 0               # 当前成员累计换行数。out 只是本次 decompress 的输出,
+                              # 成员压缩后跨过 CHUNK 边界时 eof 那次的 out 不含前面
+                              # 块的行——不累计就漏数(修批 2 P0:1.9 MB 文件实测
+                              # lines 2492 < rows 2500,第二轮起 raw_line 错位)
     d = None                  # 当前成员的 decompressobj;None = 没有未完成成员
     mi = -1                   # 当前成员序号(从 0 数)
     pos = 0                   # buf 在文件里的绝对偏移
@@ -143,8 +147,10 @@ def scan_raw(path: Path) -> RawScan:
                 consumed = len(buf) - len(d.unused_data)
                 pos += consumed
                 buf = d.unused_data
+                pending += out.count(b"\n")
                 if d.eof:
-                    lines += out.count(b"\n")
+                    lines += pending
+                    pending = 0
                     d = None
         if d is not None:
             # 文件读完成员还没结束 = 半段(合法前缀;它的行属于截掉的区域,不计)
@@ -201,7 +207,17 @@ class RawWriter:
 
     def _member(self) -> gzip.GzipFile:
         if self._gz is None:
+            fresh = not self._path.exists()   # 判断要在 open 之前:open 才创建文件
             self._gz = gzip.GzipFile(str(self._path), mode="ab")
+            if fresh:
+                # 首次建文件后 fsync 父目录(修批 2):目录项不落盘,掉电后
+                # 文件数据在而名字不在,整份原始证据失联;只建一次,后续成员
+                # 追加不重复做
+                fd = os.open(self._path.parent, os.O_RDONLY)
+                try:
+                    os.fsync(fd)
+                finally:
+                    os.close(fd)
         return self._gz
 
     def write(self, k: str, e: dict, round_s: str) -> int:

@@ -4,6 +4,7 @@ import gzip
 import hashlib
 import json
 import os
+import shutil
 import struct
 import tracemalloc
 from datetime import datetime, timezone
@@ -21,7 +22,7 @@ from ipdb._hashretention._layout import (
     ts_number,
     write_meta,
 )
-from ipdb._hashretention._raw import raw_line, read_raw
+from ipdb._hashretention._raw import raw_line, read_raw, scan_raw
 from ipdb._hashretention._store import (
     RetentionError,
     RetentionReader,
@@ -588,7 +589,9 @@ def test_case30_mid_member_corruption_raises_and_keeps_bytes(tmp_path):
     store.apply_round("s", T1, [{"k": _k(1), "e": _ev(1)}])
     f = root / "raw" / "s" / "2026-12-11.jsonl.gz"
     data = bytearray(f.read_bytes())
-    data[2] |= 0x20                               # 成员头 FLG 保留位翻坏(zlib 必报错)
+    data[2] |= 0x20                               # 成员头第 2 字节(压缩方法字节
+                                                  # CM,不是 FLG)翻坏(8|0x20=40
+                                                  # 非法,zlib 必报错)
     f.write_bytes(bytes(data))
     before = f.read_bytes()
     with pytest.raises(store_mod.RetentionError) as ei:
@@ -697,9 +700,104 @@ def test_case37_compaction_mismatch_keeps_ptr(tmp_path):
 
     index_mod._put_batch = drop_one
     try:
-        with pytest.raises(store_mod.RetentionError):
+        with pytest.raises(store_mod.RetentionError,
+                           match="count mismatch"):
             with index_mod.exclusive(root, wait_s=5.0):
                 index_mod.compact(root, map_size=64 * 1024 * 1024)
     finally:
         index_mod._put_batch = real_put
     assert _lmdb.read_ptr(base) == ptr_before
+
+
+# ── 修批 2(P0/P1/应改;评审报告 review-report-H1-fix1.md)──
+
+def test_case38_scan_counts_lines_across_compressed_chunks(tmp_path):
+    """P0:当天文件压缩后 > 1 MiB(scan 按 1 MiB 压缩块读)——成员跨块时,
+    scan_raw 的行数要把每次 decompress 输出的换行累起来,不能只在 eof 那次
+    数 out(旧行为漏数前面块,lines < rows → 本轮 writer 起始行号偏小、新行
+    raw_line 错位、第二轮 verify 假红)。M(修批 2 ①去掉累加)→ 红。"""
+    root = tmp_path / "hr"
+    store = RetentionStore(root)
+
+    def gen(n):
+        for i in range(n):
+            blob = "".join(hashlib.sha256(f"{i}:{j}".encode()).hexdigest()
+                           for j in range(20))       # 高熵,压缩后仍 > 1 MiB
+            yield {"k": _k(i), "e": _ev(i, blob=blob)}
+
+    store.apply_round("s", T1, gen(2500))
+    f = root / "raw" / "s" / "2026-12-11.jsonl.gz"
+    assert f.stat().st_size > (1 << 20)               # 前提:确实跨压缩块
+    assert scan_raw(f).lines == len(read_raw(f).rows) == 2500
+    rep2 = store.apply_round("s", T2, [{"k": _k(9999), "e": _ev(9999)}])
+    assert rep2.rows == 1 and rep2.new == 1
+    rows = read_raw(f).rows
+    assert len(rows) == 2501 and rows[2500]["k"] == _k(9999)
+    code, lines = verify(root)
+    assert code == 0, lines                           # 新行 raw_line == 2500(第一轮行数)
+
+
+def test_case39_reader_failed_refresh_exit_clean(tmp_path):
+    """P1:指针被切到空纪元目录、_refresh 两次都没开成 → lookup 回 [];
+    with 退出不得 AttributeError(旧 close 直接 self._env.close(),_env 已
+    是 None,盖掉真正的异常类型)。M(修批 2 ②加回旧 close)→ 红。"""
+    root = tmp_path / "hr"
+    store = RetentionStore(root)
+    store.apply_round("s", T1, [{"k": _k(1), "e": _ev(1)}])
+    with RetentionReader.open(root) as rd:
+        _switch_ptr_to_fresh_epoch(root)              # 切到空的新纪元目录
+        assert rd.lookup(_k(1)) == []                 # 「本次不可用」不炸查询
+    # 退出已过 __exit__ / close():没抛 AttributeError 即绿
+
+
+def test_case40_rebuild_survives_missing_current_epoch_dir(tmp_path):
+    """P1:「索引读不出」正是要重建的场景(status/verify 都认的状态)——
+    当前纪元目录没了(指针留着)时,_stats_counts_by_source 的 lmdb.Error
+    要接住回 {},重建照常成功、核对过、退出 0(修批 1 带进来的回归;
+    M 修批 2 ③去掉 except → 红)。"""
+    root = tmp_path / "hr"
+    _seed_three_rounds(root)
+    base = index_base(root)
+    shutil.rmtree(_lmdb.env_dir(base, _lmdb.read_ptr(base)))
+    lines = rebuild_from_raw(root)
+    assert any("old index unreadable" in ln for ln in lines)
+    assert any("rebuild ok" in ln for ln in lines)
+    code, vlines = verify(root)
+    assert code == 0, vlines
+
+
+def test_case41_latest_prior_raw_ignores_stray_files(tmp_path):
+    """应改:_latest_prior_raw 只认 YYYY-MM-DD.jsonl.gz 形制的文件名,杂文件
+    (notes.txt、2026-12-10.jsonl.gz.part)不算——否则 apply_round 会把
+    字典序在当天之前的杂文件当「前一天的原始文件」拿去截尾。M(修批 2 ④
+    去掉文件名过滤)→ 红。"""
+    root = tmp_path / "hr"
+    sdir = root / "raw" / "s"
+    sdir.mkdir(parents=True)
+    (sdir / "notes.txt").write_bytes(b"not a raw file")
+    (sdir / "2026-12-10.jsonl.gz.part").write_bytes(b"junk")
+    real = sdir / "2026-12-10.jsonl.gz"
+    real.write_bytes(gzip.compress(raw_line(_k(1), _ev(1), "2026-12-10T00:00:00Z")))
+    assert store_mod._latest_prior_raw(root, "s", T1.date()) == real
+
+
+def test_case43_lookup_bad_evidence_json_raises_retention_error(tmp_path):
+    """应改(评审「三条没做完」①):证据表值写成坏 JSON → lookup 转
+    RetentionError,__cause__ 是 ValueError(json.JSONDecodeError 的基类),
+    不让 ValueError 裸冒进 H3 的查询路径。"""
+    root = tmp_path / "hr"
+    store = RetentionStore(root)
+    store.apply_round("s", T1, [{"k": _k(1), "e": _ev(1)}])
+    epoch_dir = _lmdb.env_dir(index_base(root), _lmdb.read_ptr(index_base(root)))
+    import lmdb
+    env = lmdb.open(str(epoch_dir), subdir=True, max_dbs=2, map_size=MAP_SIZE_START)
+    edb = env.open_db(b"evidence")
+    try:
+        with env.begin(write=True) as txn:
+            txn.put(hash_key(_k(1), 1), b"{not json", db=edb)
+    finally:
+        env.close()
+    with RetentionReader.open(root) as rd:
+        with pytest.raises(store_mod.RetentionError) as ei:
+            rd.lookup(_k(1))
+        assert isinstance(ei.value.__cause__, ValueError)

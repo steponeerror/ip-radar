@@ -82,11 +82,18 @@ def open_env_read(epoch_dir: Path):
     RetentionUnavailable。"""
     try:
         env = lmdb.open(str(epoch_dir), subdir=True, max_dbs=2, readonly=True)
-    except (lmdb.Error, PermissionError):
+    except (lmdb.Error, PermissionError) as first_exc:
+        # 修批 2:回退只在 lock=False 那次成功时才告警——目录缺 / 库坏也走
+        # 到这里,打「read-only medium」是误导;真只读介质 lock=False 能开成,
+        # 那时才确实是没有可写锁文件。两次都败:把第一次的异常原样抛(调用
+        # 方转 RetentionUnavailable,报缺目录/库坏,不报只读介质)
+        try:
+            env = lmdb.open(str(epoch_dir), subdir=True, max_dbs=2,
+                            readonly=True, lock=False)
+        except (lmdb.Error, PermissionError):
+            raise first_exc from None
         _log.warning("open_env_read %s: lock file unavailable (read-only "
                      "medium?) — falling back to lock=False", epoch_dir)
-        env = lmdb.open(str(epoch_dir), subdir=True, max_dbs=2,
-                        readonly=True, lock=False)
     return env, env.open_db(DB_STATS), env.open_db(DB_EVIDENCE)
 
 

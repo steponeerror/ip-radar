@@ -11,6 +11,11 @@ needs_compaction / compact)在同一进程里开同一个纪元目录会撞「al
 open in this process」——本包的读写两面没有给进程内双开留缝。带键源的
 留档一步要么走子进程车道,要么 H3 设计进程内放手缝(读者登记表 + 写前
 让读者放手);进程内调 verify() / status() 同理会撞。
+
+给 H3 的两条(修批 2):RetentionReader 不是线程安全的(实例内 _env /
+_epoch / meta 缓存无锁);写者撞 MapFull 翻倍映射后,长期存活的读者可能
+拋 MapResizedError(LMDB 文档:写进程重定映射大小,别的进程里已开的
+读事务作废)——H3 接到它要整个重开读者,不是重试单次查询。
 """
 import json
 import logging
@@ -264,15 +269,28 @@ def _apply_group(w: _Writer, sid: int, k: str, group: list, round_ts: int,
         w.put("e", skey, ev_bytes)
 
 
+def _is_raw_name(name: str) -> bool:
+    """文件名是 YYYY-MM-DD.jsonl.gz 形制(修批 2:杂文件不算,否则会把
+    同目录里的别的文件当「前一天的原始文件」拿去截尾/数行)。"""
+    if len(name) != 19 or not name.endswith(".jsonl.gz"):
+        return False
+    try:
+        date.fromisoformat(name[:10])
+    except ValueError:
+        return False
+    return True
+
+
 def _latest_prior_raw(root: Path, source: str, day) -> Path | None:
-    """日期小于当天的最新一个原始文件(文件名 ISO 日期,字典序即时间序)。
-    跨日半段用(崩溃矩阵①'',修批 P2-5);没有则 None。"""
+    """日期小于当天的最新一个原始文件(只认 YYYY-MM-DD.jsonl.gz 形制的
+    文件名,修批 2;ISO 字典序即时间序)。跨日半段用(崩溃矩阵①'',修批
+    P2-5);没有则 None。"""
     sdir = raw_dir(root) / source
     if not sdir.is_dir():
         return None
     today = f"{day.isoformat()}.jsonl.gz"
     priors = sorted(p for p in sdir.iterdir()
-                    if p.is_file() and p.name < today)
+                    if p.is_file() and _is_raw_name(p.name) and p.name < today)
     return priors[-1] if priors else None
 
 
@@ -465,7 +483,9 @@ class RetentionReader:
     def _refresh(self) -> bool:
         """公开方法调用前对齐当前纪元(P2-2):指针变了重开环境(上限 2 次);
         meta 与 sources.json 每次重读(两个小文件,不缓存)。追不上两次 →
-        False(调用方按「本次不可用」返回,与「无键库」同形状,不炸查询)。"""
+        False(调用方按「本次不可用」返回,与「无键库」同形状,不炸查询);
+        两条吞异常的路各打一条 WARNING 留痕(修批 2,照 _strkeys.read_rows
+        的写法),返回值不变。"""
         for _ in range(2):
             epoch = _lmdb.read_ptr(self._base)
             if epoch is None:
@@ -475,13 +495,20 @@ class RetentionReader:
                 self._close_env()
                 try:
                     self._open_epoch()
-                except RetentionUnavailable:
-                    continue     # 旧纪元目录刚被切走:按新指针再来一次
+                except RetentionUnavailable as exc:
+                    # 旧纪元目录刚被切走:按新指针再来一次
+                    _log.warning("retention reader %s: epoch switch to %s "
+                                 "failed (%s) — retrying", self._base.name,
+                                 epoch, exc)
+                    continue
             self._meta = read_meta(self._root)
             self._names = {sid: name
                            for name, sid in read_sources(self._root)["ids"].items()}
             if _lmdb.read_ptr(self._base) == self._epoch:
                 return True      # 开到的是活纪元(开事务前再核一次指针)
+        _log.warning(
+            "retention reader %s: ptr kept changing (last=%s) — retention "
+            "skipped for this lookup", self._base.name, epoch)
         return False
 
     @classmethod
@@ -532,9 +559,6 @@ class RetentionReader:
                         f"[{name}]") from exc
                 out.append((name, sv, ev))
         return out
-
-    def close(self) -> None:
-        self._env.close()
 
     def __enter__(self) -> "RetentionReader":
         return self
@@ -767,7 +791,12 @@ def rebuild_from_raw(root: Path | str, *, dry_run: bool = False,
     同一个(轮, 哈希)归成一组,走 _decide + _apply_group 同一份决策。回放里
     每一组都是「新」或「变了」(原始文件只存新哈希与内容变了的哈希),所以
     重建出来的 rounds / last_listed 是下界(设计稿 §1.3);meta.rebuilt 记真。
-    核对不过:不切指针、删新纪元目录、抛 RetentionError(命令退出 1)。"""
+    核对不过:不切指针、删新纪元目录、抛 RetentionError(命令退出 1)。
+
+    运维命令,不进查询链:原始行逐文件解出(不跨文件攒),(哈希 × 源) 对
+    集合(valid_pairs/invalid_pairs)随原始总量涨——同 verify,内存随量涨
+    (修批 2 补注)。开始时删别的 pid 留下的 *.rebuild.* 目录:只清临时目录,
+    不算写盘,dry-run 同(修批 2 注)。"""
     root = Path(root)
     lines: list[str] = []
     try:
@@ -803,7 +832,15 @@ def rebuild_from_raw(root: Path | str, *, dry_run: bool = False,
         if stale:
             lines.append("cleaned stale rebuild dirs: "
                          + ", ".join(p.name for p in stale))
-        old_counts = _stats_counts_by_source(base)   # 旧索引每源条数(切指针前读)
+        # 修批 2 P1:「索引读不出」正是要重建的场景(status/verify 都认的
+        # 状态),不能让旧索引打不开就拦住重建——lmdb.Error 接住回 {},输出
+        # 加一行说明(修批前重建不碰旧索引,这一步是修批 1 带进来的回归)
+        try:
+            old_counts = _stats_counts_by_source(base)
+        except lmdb.Error as exc:
+            old_counts = {}
+            lines.append(f"old index unreadable: {exc}; entry counts before "
+                         "rebuild unavailable")
         # 回放目录名尾段 "rebuild.<pid>" 非数字:next_epoch / cleanup_stale 都
         # 不把它当纪元目录;用完即删,崩了留下也无害(下次重建先 rmtree,P2-7③)。
         replay_dir = base.parent / (base.name + f".rebuild.{os.getpid()}")
@@ -817,15 +854,12 @@ def rebuild_from_raw(root: Path | str, *, dry_run: bool = False,
         bad_rows = 0
         last_round: dict = {}
         try:
-            # 源按编号排序(任务书 §8);不在 sources.json 的目录跳过并报告
+            # 源按编号排序(任务书 §8);不在 sources.json 的目录已在上面拒绝
             dirs = [p for p in raw_root.iterdir() if p.is_dir()]
-            dirs.sort(key=lambda p: (sources["ids"].get(p.name, 1 << 30), p.name))
+            dirs.sort(key=lambda p: (sources["ids"][p.name], p.name))
             for sdir in dirs:
                 sname = sdir.name
-                sid = sources["ids"].get(sname)
-                if sid is None:
-                    lines.append(f"skip raw dir {sname!r}: not in sources.json")
-                    continue
+                sid = sources["ids"][sname]
                 for f in sorted(sdir.iterdir()):
                     if not f.is_file():
                         continue
