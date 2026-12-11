@@ -16,7 +16,7 @@ import pytest
 from ipdb import _tokens
 
 MANAGED_VARS = ["ABUSEIPDB_API_KEY", "IPINFO_TOKEN", "IP2PROXY_TOKEN",
-               "OTX_API_KEY", "ABUSECH_AUTH_KEY"]
+               "OTX_API_KEY", "ABUSECH_AUTH_KEY", "RANSOMWARE_LIVE_API_KEY"]
 
 # 双源共享 key 的冻结映射(env var → 两源);票 #276 ABUSECH 扩裁入表,
 # 与 OTX 同模式

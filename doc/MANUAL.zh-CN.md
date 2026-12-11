@@ -22,7 +22,7 @@
 
 ## 1. 首次启动
 
-`docker compose up -d --build` 之后,容器几秒内即可访问--但还没就绪。首次启动会把全部无 key 源（73 个源中的 66 个）下载并构建成数百万条记录。你会看到:
+`docker compose up -d --build` 之后,容器几秒内即可访问--但还没就绪。首次启动会把全部无 key 源（75 个源中的 67 个）下载并构建成数百万条记录。你会看到:
 
 - **顶部进度横幅**实时跟踪无 key 源的下载/构建进度,构建完成后横幅消失。
 - **查询在无 key 源构建完成前保持关闭。**在此之前,查询返回 `503` 与 `X-IPRadar-Reason: warming`——工具拒绝在半成品数据集上给判定。这是刻意的:绝不在残缺证据上出结论。
@@ -37,7 +37,7 @@
 
 退出码 1 = 至少一个源的旁表缺层、纪元戳对不上、库打不开或键宽不认识;退出码 2 = 一族都没审到(多半是 `--data-dir` 指错,不给一份看起来成功的空审计)。别在后台重建还在进行时跑:重建提交瞬间跑,会把正在换代的族报成「纪元戳不一致 → 失败」,等重建完重跑即可。`--json` 输出机器可读结果,`--data-dir 目录` 可指定对副本跑而不碰线上卷。
 
-首次构建需要时间与磁盘:数据卷预算 **≥ 6 GB**。内存方面,构建并发会迁就主机 RAM;小内存机器会磨一阵 swap 但能恢复。七个 key 源（AbuseIPDB、OTX ×2、IP2Proxy、IPinfo、ThreatFox、URLhaus——共 5 个 key:OTX 与 abuse.ch 两对源各共用一个）在往 `.env.local` 填 key、或在管理台 Sources 页 key 字段粘贴之前保持熄灭——对照 README [三分钟跑起来](../README.zh-CN.md#三分钟跑起来)的表格。
+首次构建需要时间与磁盘:数据卷预算 **≥ 6 GB**。内存方面,构建并发会迁就主机 RAM;小内存机器会磨一阵 swap 但能恢复。八个 key 源（AbuseIPDB、OTX ×2、IP2Proxy、IPinfo、ThreatFox、URLhaus、Ransomware.live——共 6 个 key:OTX 与 abuse.ch 两对源各共用一个）在往 `.env.local` 填 key、或在管理台 Sources 页 key 字段粘贴之前保持熄灭——对照 README [三分钟跑起来](../README.zh-CN.md#三分钟跑起来)的表格。
 
 页面底部状态栏实时显示库的状态:
 
@@ -45,7 +45,7 @@
 22,843,201 records | 12,449,804 scalar · 6,885,171 threat · 3,508,226 asset | Updated 2026-12-05T02:49:35Z | 过期源 1(vps_geofeeds)
 ```
 
-总记录数拆为 scalar(地理/ASN/网段事实)、threat(逐类型威胁证据)、asset(代理/VPN/Tor/服务身份属性)。`7 个源过期(…)` 表示至少一个源的数据文件超过了它自己的新鲜期(或文件缺失)——错峰刷新期间的常态;把鼠标悬在词条上可看源名(至多前 5 个,另有总数)。#860 之前的老后端仍显示旧的 `(stale)` 标记。见[管理台](#5-管理台)。
+总记录数拆为 scalar(地理/ASN/网段事实)、threat(逐类型威胁证据)、asset(代理/VPN/Tor/服务身份属性)。`8 个源过期(…)` 表示至少一个源的数据文件超过了它自己的新鲜期(或文件缺失)——错峰刷新期间的常态;把鼠标悬在词条上可看源名(至多前 5 个,另有总数)。#860 之前的老后端仍显示旧的 `(stale)` 标记。见[管理台](#5-管理台)。
 
 ## 2. 查询
 
@@ -119,7 +119,7 @@
 
 ### 域名、URL 与文件哈希
 
-点开一个查询对象的行,详情面板分四段:
+点开一个查询对象的行,详情面板分四段;带出关联对象时再加一段:
 
 - **查询对象信息**:类型、标准写法(点一下复制)、导出 STIX 的按钮。
 - **情报证据**:报过这个查询对象的每个源各一块,内容与 IP 行一样——判定、置信度、标签、恶意软件家族、首见与末见。
@@ -128,10 +128,12 @@
 
 几条边界:
 
-- 证据只来自带域名 / URL / 哈希行的源(现在 ThreatFox、tweetfeed、URLhaus 三个),各自的 IP 证据一点没变。
+- 证据只来自带域名 / URL / 哈希行的源(现在 ThreatFox、tweetfeed、URLhaus、ransomware_live 四个),各自的 IP 证据一点没变。
 - 证据索引里没有的查询对象回「无证据」,与 IP 一样:无证据不等于清白。
 - URL 证据的记法各源不同:URLhaus 同时记到 URL 和主机域名上,ThreatFox 和 tweetfeed 只记 URL。
 - 查询接口不解析、不出网;批量里域名 / URL / 文件哈希的行排在 IP 行之后返回,这类行多的时候后半段会慢一些。
+
+**关联对象(勒索团伙归属)**:证据里有 Ransomware.live 时,域名 / URL / 文件哈希行的详情面板才多一段**关联对象**:这个键属于哪个勒索团伙(名字链到 ransomware.live 的团伙页,有别名、首见年份和 ATT&CK 群组编号时一并给出)、这个团伙用了哪些攻击技术与工具(各链到自己的 ATT&CK 页;超过 12 条收进「展开全部」),以及团伙之间的改名与承继关系。IP 行没有这一段:它的 Ransomware.live 证据在证据块里多一行「团伙: <名> · Source: Ransomware.live」署名(团伙被过滤掉的证据行也仍保留「Source: Ransomware.live」署名链接)。这些关系只用来了解背景,不参与判定和置信度。按行的 STIX 导出会把这些对象连同署名一起带出。
 
 ### 逐类型威胁证据
 
@@ -160,11 +162,11 @@
 
 ## 4. 导出
 
-**CSV**——结果表上方的 `Export CSV` 按钮把当前结果全量导出,带完整证据深度:29 列,含融合判定 + 置信度、逐类型标签与恶意软件家族、去重后的家族词元(`detail_families`)、注册局登记组织名(`org_name`,RIPE/AFRINIC/APNIC/ARIN 注册数据)、聚合的 `reporter_total` / `corroborated` / `verdict_conflict`、跨源最早 `first_seen` / 最晚 `last_seen`、最高源可靠性,以及资产属性全集。可能被电子表格当公式执行的值会加前缀,恶意 feed 数据保持文本。展开超过 50,000 行时自动转为下载模式(表格模式关闭——见[查询](#2-查询))。域名 / URL / 文件哈希的行同样进 CSV:IP 那一列放查询对象,多一列「类型」,后面的证据列与表格一致。
+**CSV**——结果表上方的 `Export CSV` 按钮把当前结果全量导出,带完整证据深度:29 列,含融合判定 + 置信度、逐类型标签与恶意软件家族、去重后的家族词元(`detail_families`)、注册局登记组织名(`org_name`,RIPE/AFRINIC/APNIC/ARIN 注册数据)、聚合的 `reporter_total` / `corroborated` / `verdict_conflict`、跨源最早 `first_seen` / 最晚 `last_seen`、最高源可靠性,以及资产属性全集。可能被电子表格当公式执行的值会加前缀,恶意 feed 数据保持文本。展开超过 50,000 行时自动转为下载模式(表格模式关闭——见[查询](#2-查询))。域名 / URL / 文件哈希的行同样进 CSV:IP 那一列放查询对象,多一列「类型」,后面的证据列与表格一致。导出里含 Ransomware.live 证据时,数据行之后多一行 `Source: Ransomware.live,https://www.ransomware.live`(后补空单元格到表头列数;表格与超过 5 万行的下载两种模式都一样;重新上传该文件时这一行会被计为 1 条无效行)。
 
 **STIX 2.1**——`GET /api/lookup/{ip}/stix` 返回该地址的 STIX 2.1 bundle:每个贡献源一个 identity、地址本身的 IPv4/IPv6 地址对象(按地址族二选一)、它的 location 与 autonomous system(解析得到时才有)、把这些对象连起来的 relationship,以及每条指控分类一个 indicator——带着与 API 相同的逐源证据,外加合并后的恶意软件家族作 `labels` 与一条 `ipradar-detail-summary` 外部引用(家族、首见、末见,只按指控行计算)(纯存档证据不作指控,不产 indicator)。非 IP 的查询对象走 `GET /api/stix?q=<查询对象>`:查询对象本身作 domain-name、url 或 file 对象(文件哈希带 `hashes` 映射),每条指控分类一个同样形状的 indicator,查询对象是子域名、或 URL 的主机名是子域名时,再加一条指向主域名的 `related-to` relationship。镜像内置 `stix2` 库,开箱即用——对接原生讲 STIX 的 SIEM 很顺手。结果表上方的 **Export STIX** 按钮产出同一个 bundle(多行时按钮不可用:域名 / URL / 哈希行在详情面板里导出,IP 行请单独查询)。
 
-**按查询对象导出**——`q` 是 IP 时,`GET /api/stix?q=` 返回与 `/api/lookup/{ip}/stix` 相同的内容;结果表详情面板里的 STIX 按钮走的就是这个接口。
+**按查询对象导出**——`q` 是 IP 时,`GET /api/stix?q=` 在该 IP 没有 Ransomware.live 证据时返回与 `/api/lookup/{ip}/stix` 相同的内容;有这类证据时,会在原对象后面追加团伙与关系对象。IP 行的导出走结果表行上的按钮,调的就是这个接口。
 
 ## 5. 管理台
 
@@ -174,7 +176,7 @@
 
 ### Sources(默认 tab)
 
-![管理台 Sources tab:74 源（73 公开 + 1 私有蜜罐）、健康、r/源间一致率(θ) 并排、开关（截图待更新）](../assets/manual/04-admin-sources.png)
+![管理台 Sources tab:76 源（75 公开 + 1 私有蜜罐）、健康、r/源间一致率(θ) 并排、开关（截图待更新）](../assets/manual/04-admin-sources.png)
 
 全部源一张清单,按 **Geo & ASN data / Threat intel / Asset attributes** 分组,列有:
 
@@ -186,7 +188,7 @@
 - **Actions**——开关启停源(停用的源保留数据,但不再刷新、不再贡献);**Update** 按钮立即强制单源刷新(按钮标签就是实时状态:`Queued`、`Downloading… 42%`、`Loading…`)。
 - 顶部 **Refresh all** 把全部启用源排一次批量刷新——与 `POST /api/update-db` 同一件事。
 
-**密钥源 token**——五个源密钥（AbuseIPDB、IPinfo、IP2Proxy、OTX ×2 共用一个 key、ThreatFox + URLhaus 共用一个 abuse.ch key）可以就地填:token 未配置的源,行内会出现 key 字段。粘贴的 key 从下一次刷新起生效——无需重启——并持久化在数据卷（`tokens.json`,优先于 `.env.local`）。已存 key 永不回显:界面只显示*已配置*与末 4 位;清除则回落启动时 `.env` 注入的值（没有启动值就直接移除）。
+**密钥源 token**——六个源密钥（AbuseIPDB、IPinfo、IP2Proxy、OTX ×2 共用一个 key、ThreatFox + URLhaus 共用一个 abuse.ch key、Ransomware.live）可以就地填:token 未配置的源,行内会出现 key 字段。粘贴的 key 从下一次刷新起生效——无需重启——并持久化在数据卷（`tokens.json`,优先于 `.env.local`）。已存 key 永不回显:界面只显示*已配置*与末 4 位;清除则回落启动时 `.env` 注入的值（没有启动值就直接移除）。
 
 ### API Keys
 
@@ -208,14 +210,14 @@ Key 是用 `IP_RADAR_API_JWT_SECRET` 签名的 JWT;以 `Authorization: Bearer <k
 
 ## 6. 源生命周期:加 → 评 → 调
 
-自带的 73 个源不是天花板。整条闭环--扩充池子、测量一个源是否真有用、调整或退役--就是为自托管者设计的,每一步要紧的决策都留给人。
+自带的 75 个源不是天花板。整条闭环--扩充池子、测量一个源是否真有用、调整或退役--就是为自托管者设计的,每一步要紧的决策都留给人。
 
 ### 加(Add)
 
 四条路径,按费力程度排:
 
 1. **拨一个开关。**已禁用(或想静音)的源在[管理台 Sources tab](#5-管理台)是一个开关。零代码、零重启。
-2. **点亮 key 源。**七个 key 源往 `.env.local` 填上 API key、重启即激活——key 名与注册链接表在 README [三分钟跑起来](../README.zh-CN.md#三分钟跑起来)。
+2. **点亮 key 源。**八个 key 源往 `.env.local` 填上 API key、重启即激活——key 名与注册链接表在 README [三分钟跑起来](../README.zh-CN.md#三分钟跑起来)。
 3. **让 AI agent 接一个新源。**仓库自带三个 agent skill(`.pi/skills/`,由读项目级 skill 的 agent 加载,如 [pi](https://github.com/earendil-works/pi))。各一句话:*"Find me threat-intel sources worth adding"*(discover → 评分候选表)、*"Add GreyNoise"*(端到端接入一个指定源)、*"Check the health of all sources"*(管理/调优闭环)。
 
    发现轮(discover)入队即自动给达标候选开 needs-triage GitHub 工单,人裁终局;开票用的 GitHub token 在[管理台 设置 → 供应商 → 其他凭据](#5-管理台)填,没填只出候选清单文件、填好后下一轮自动补开。关闭自动开票:设环境变量 `OPS_DISCOVER_AUTO_ISSUE=0`(回到只出清单+selected.txt 点头清扫;清掉页面里的 token 关不掉——容器 env 有令牌时会兜底)。
@@ -474,6 +476,7 @@ docker compose start ipradar      # 永远不要 `down -v` ——那会删卷
 | threatfox | [abuse.ch](https://threatfox.abuse.ch/) | Malware IOC feed (CSV/ZIP) | 🔑 |
 | urlhaus | [abuse.ch](https://urlhaus.abuse.ch/) | Malicious URLs → IPs | 🔑 |
 | tweetfeed `*` | [TweetFeed](https://github.com/0xDanielLopez/TweetFeed) | Crowd-sourced IOCs from X/Twitter | |
+| ransomware_live | [Ransomware.live](https://www.ransomware.live/) | 勒索团伙归属:哈希 / IP / URL / 域名 → 团伙,及团伙用的 ATT&CK 技术与工具。仅限非商用;商用部署须自行取得 Ransomware.live 书面批准 | 🔑 |
 | ipsum `*` | [IPsum](https://github.com/stamparm/ipsum) | Daily compile of many public blocklists | |
 | firehol `*` | [FireHOL](https://github.com/firehol/blocklist-ipsets) | Level1/2 + abusers/proxies/webserver 子列表 | |
 | blocklist_de `*` | [Blocklist.de](https://www.blocklist.de/) | 10 attack-type sublists + aggregate | |
@@ -505,6 +508,7 @@ docker compose start ipradar      # 永远不要 `down -v` ——那会删卷
 | nerd_medconf | [CESNET NERD](https://nerd.cesnet.cz/) | 中等置信度的信誉 IP（上游由多份公开清单算出） | |
 | honeypot_fyi | [honeypot.fyi](https://honeypot.fyi/) | 多协议蜜罐网络收集的攻击者封禁清单（2024 年起滚动更新，带逐 IP 命中数） | |
 | mirage_feed | [OffSeq Mirage](https://github.com/offseq/mirage-feed) | 多传感器蜜罐的攻击者记录（7 天窗口，带标签、ATT&CK、CVE-KEV 和置信度） | |
+| netapi | [NetAPI](https://netapi.com/compromised-ips/) | 蜜罐的攻击者记录（48 小时窗口，带攻击类型、ATT&CK 和 CVE） | |
 | voipbl | [voipbl.org](https://www.voipbl.org/) | VoIP/SIP 扫描与注册暴破名单（单地址为主，含少量网段） | |
 | maltrail_mass_scanner | [maltrail](https://github.com/stamparm/maltrail) | 大规模扫描商地址策展名单（研究型与商业扫描器），多数行带运营方名称（16,949 带 / 2,251 不带） | |
 

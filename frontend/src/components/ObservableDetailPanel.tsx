@@ -5,6 +5,8 @@ import { copyText } from "../lib/utils";
 import { cacheLookupFailed, getCachedLookup, lookupKeyCache } from "./lookupKeyCache";
 import { KEY_TYPE_LABEL_KEYS } from "./keyTypes";
 import { ClassificationBlock } from "./ClassificationBlock";
+import { DETAIL_BLOCK_SECTION as SECTION } from "./detailBlockStyles";
+import { RelatedObjectsSection } from "./RelatedObjectsSection";
 
 // #678 切法一 F1b:非 IP 行(域名 / URL / 哈希)的展开详情面板。
 // 段落顺序照 OpenCTI 可观察对象详情页(StixCyberObservableDetails.tsx):
@@ -19,10 +21,8 @@ const RELATION_LABEL_KEYS: Record<RelationRef["relation"], string> = {
   "subdomain-of": "result.related.subdomainOf",
 };
 
-// 与 IpDetailPanel 同款区块底(两处同一画法;不导出复用是避免把 IP 面板的
-// 布局假设耦合进本面板,样式串冻结 #678 评审口径)。
-const SECTION =
-  "rounded-md border-l-2 border-emerald-500/30 bg-gradient-to-r from-emerald-500/5 to-transparent px-3 py-2";
+// 区块底样式与 IpDetailPanel 同款(现收拢在 detailBlockStyles.ts;
+// #1017 修批 P2-2b:三处逐字拷贝收拢成一份,防漂移)。
 
 export function ObservableDetailPanel({ r, onExportStix, onRelatedKeyQuery }: {
   r: ObservableResult;
@@ -81,6 +81,10 @@ export function ObservableDetailPanel({ r, onExportStix, onRelatedKeyQuery }: {
   // "failed" 时为 null),避免 lookup?.resolver 这类真值字符串上的属性访问炸掉。
   const keyInfo = lookup === "failed" ? null : lookup;
   const related = keyInfo?.related ?? [];
+  // #1017:「关联对象」(团伙归属 / 技术 / 承继)来自同一次单键查询的可选字段;
+  // 老后端不回这个键,缺失或为空时整段不渲染(与相关键段为空不渲染同一做法;
+  // 查询失败的那行「暂时取不到」已由相关键段负责)。
+  const relatedObjects = keyInfo?.related_objects ?? [];
 
   return (
     <div className="grid gap-2.5">
@@ -131,6 +135,12 @@ export function ObservableDetailPanel({ r, onExportStix, onRelatedKeyQuery }: {
           </div>
         )}
       </div>
+
+      {/* 关联对象:#1017 Ransomware.live——这个键属于哪个团伙、团伙用了哪些
+          攻击技术与工具、团伙改名承继关系。数据来自展开时的单键查询;失败态
+          不出这段(相关键段已出「暂时取不到」)。位置 = 情报证据之后、
+          解析记录之前(B3 §4.3) */}
+      {relatedObjects.length > 0 && <RelatedObjectsSection objects={relatedObjects} />}
 
       {/* 解析记录:切法一没有解析器(契约 §3 resolver 恒 configured:false),
           只出空态;切法二接入后在这里补记录表 */}

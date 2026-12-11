@@ -5,11 +5,11 @@ import { useI18n } from "../i18n";
 import { ClassificationBlock } from "./ClassificationBlock";
 import { assetChips } from "./assetChips";
 import { AssetStrip } from "./AssetStrip";
+import { DETAIL_BLOCK_SECTION as SECTION } from "./detailBlockStyles";
 
 // 每个信息区块统一的淡色渐变底 + 左侧色条:用同一种颜色过渡划清各信息边界
-// (客户反馈区块间无边界不清晰;统一色,不做分色分组)。
-const SECTION =
-  "rounded-md border-l-2 border-emerald-500/30 bg-gradient-to-r from-emerald-500/5 to-transparent px-3 py-2";
+// (客户反馈区块间无边界不清晰;统一色,不做分色分组)。现收拢在
+// detailBlockStyles.ts(#1017 修批 P2-2b),供三个面板文件共用。
 
 // abuse_contact 下挂行白名单(与后端 _registry context_fields 同名单;CONTEXT.md「下挂行」:
 // 单证人融合块内的非融合登记声明,不进 conf)。date=true 的键取 ISO 串日期段呈现

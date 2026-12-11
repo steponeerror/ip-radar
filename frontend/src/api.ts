@@ -1,4 +1,13 @@
-import { buildCsvRow, buildObservableCsvRow, CSV_HEADER, CSV_HEADER_WITH_TYPE, downloadCsv } from "./components/csvExport";
+import {
+  buildCsvRow,
+  buildObservableCsvRow,
+  CSV_HEADER,
+  CSV_HEADER_WITH_TYPE,
+  csvAttributionLine,
+  csvColumnCount,
+  downloadCsv,
+  rowAttributionKeys,
+} from "./components/csvExport";
 
 // api 层非 2xx 抛错统一带 status + code(信封语义码"warming" / "no_sources" /
 // "invalid_ip" / ...;见 throwApiError)。调用方按 status+code 分支,不靠文案猜。
@@ -169,6 +178,32 @@ export interface LookupKeyResponse {
   result: LookupResult | ObservableResult;
   related: RelationRef[];
   resolver: { configured: boolean; reachable: boolean | null };
+  // #1017 Ransomware.live:「关联对象」(design.md §5 + 主会话裁定):键 → 团伙
+  // 关系词是 "indicates"(relationship_id = 发布者关系 id,非空)、团伙 → 技术/工具
+  // 是 "uses"、团伙承继是 "derived-from"。可选:老后端不回这个键;批查行不带,
+  // 详情面板展开时随单键查询返回。
+  related_objects?: RelatedObjectRef[];
+}
+
+// 「关联对象」里的对象(#1017;形状 = design.md §5,后端 B2 冻结):
+// 团伙(intrusion-set)/攻击技术(attack-pattern)/工具(tool)。这些对象不是
+// 可查的键(不进 related),链接只指向发布者页面(ransomware.live / ATT&CK)。
+export interface StixObjectRef {
+  stix_type: "intrusion-set" | "attack-pattern" | "tool" | string;
+  stix_id: string;
+  name: string;
+  description: string | null;
+  first_seen: string | null;
+  aliases: string[];
+  tool_types: string[];
+  external_references: { source_name: string; url?: string; external_id?: string }[];
+}
+export interface RelatedObjectRef {
+  source: string;
+  relationship_type: "indicates" | "uses" | "derived-from" | string;
+  direction: "out" | "in";
+  relationship_id: string | null;
+  object: StixObjectRef;
 }
 
 // 批量流 row 事件的两种行(契约 §2):非 IP 行靠 key_type 字段判别。
@@ -318,6 +353,9 @@ async function readStream(
   const resultsByIdx = new Map<number, RowResult>();
   const csvRowsByIdx = new Map<number, string>();
   const csvParts: string[] = [CSV_HEADER];
+  // #1017 修批评审 P1-1:csv 模式也要署名(超过 5 万行的下载不走
+  // buildCsvContent)。行到达时收本行命中的署名表源键,写盘前统一追加。
+  const csvAttributionHits = new Set<string>();
   let invalidLines = 0;
   let error: string | null = null;
   let errorCode: string | null = null;
@@ -353,6 +391,7 @@ async function readStream(
           // IP 行前导留空 type 字段,与非 IP 行列对齐;纯 IP 批(全程无非
           // IP 行)在流结束后剥掉该前导逗号,导出与 master 字节一致。
           if (isObservableResult(r)) sawObservableCsv = true;
+          for (const k of rowAttributionKeys(r)) csvAttributionHits.add(k);
           csvRowsByIdx.set(
             evt.idx,
             isObservableResult(r) ? buildObservableCsvRow(r) : "," + buildCsvRow(r),
@@ -395,6 +434,15 @@ async function readStream(
     if (csvParts.length > 1) {  // more than just the header → has rows
       // #678 切法一 F1a:混合批导出带 type 列头(契约 §2);纯 IP 批头不变。
       if (sawObservableCsv) csvParts[0] = CSV_HEADER_WITH_TYPE;
+      // #1017 修批评审 P1-1:署名段接在数据行之后(前面的段都自带换行,
+      // 署名行自身不带尾换行,与 buildCsvContent 的文件形状一致:末行不
+      // 带换行);列数按这条路径实际用的那份表头算。流被截断的半份文件
+      // 按已到达的行判,同一处代码。
+      if (csvAttributionHits.size > 0) {
+        const columns = csvColumnCount(csvParts[0]);
+        csvParts.push(
+          [...csvAttributionHits].sort().map((src) => csvAttributionLine(src, columns)).join("\n"));
+      }
       downloadCsv(csvParts);
       return { results: [], csvDownloaded: true, invalidLines, error, error_code: errorCode, total, recognized };
     }
