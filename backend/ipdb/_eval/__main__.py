@@ -1447,9 +1447,10 @@ def main(argv=None):
         #   N/A≠失败, 物化流程继续进 gate 提示分支;键集口径 coverage_check
         #   由本 CLI 分派(T2 消费面约定), 信息行不改 rc。
         # run_seed 纪律照 T2: --run-seed 显式传则可复现, 缺省 =
-        # stable_seed(名派生, 进程无关稳定)。哨兵不落报告 → 不钉 env。
+        # stable_seed(名派生, 进程无关稳定)——这只对 IP 哨兵分支成立;
+        # 键通道(只键源)缺省是固定值 20261018。哨兵不落报告 → 不钉 env。
         from .keysets import _source_ips
-        from .sentinel import coverage_check, sentinel_probe
+        from .sentinel import coverage_check, key_sentinel_probe, sentinel_probe
         src = next((s for s in registry.sources
                     if s.name == cfg.sentinel), None)
         if src is None:
@@ -1458,9 +1459,20 @@ def main(argv=None):
                             f"no source named {cfg.sentinel!r}",
                             "GET /api/sources 或查 backend/ipdb/_sources/ 确认源名")
             build_parser().error(f"no source named {cfg.sentinel!r}")
-        r = sentinel_probe(src, registry.lookup, seed=cfg.run_seed)
-        cov = (coverage_check(src, _source_ips(src))
-               if r["pass"] is None else None)
+        if getattr(src, "ip_rows", True) is False:
+            # 只键源(#1069 前置,#1071)走键探针:IP 哨兵从原始文件抽 IP 回查,
+            # 对这类源恒 not-accused(它根本没有 IP 行),改从 harvest_keys
+            # 抽规范键回查 lookup_key(「本源自己以指控判定作证」同判)。
+            # rc 契约不变(pass=False → 1,与下方同一出口行);缺省 seed
+            # 固定 20261018(探针可复算;--run-seed 显式传则覆盖)。
+            r = key_sentinel_probe(src, registry.lookup_key,
+                                   seed=cfg.run_seed if cfg.run_seed is not None
+                                   else 20261018)
+            cov = None
+        else:
+            r = sentinel_probe(src, registry.lookup, seed=cfg.run_seed)
+            cov = (coverage_check(src, _source_ips(src))
+                   if r["pass"] is None else None)
         if cfg.json:
             out = dict(r)
             out["coverage_check"] = cov
@@ -1475,7 +1487,8 @@ def main(argv=None):
                 print(f"  {prefix}{r['reason']}")
             for pr in r["probes"]:
                 if pr["expected"] != pr["actual"]:
-                    print(f"  FAIL {pr['ip']}: expected {pr['expected']}, "
+                    member = pr.get("ip") or pr.get("key")   # 键探针成员是规范键
+                    print(f"  FAIL {member}: expected {pr['expected']}, "
                           f"actual {pr['actual']}")
             if cov is not None:
                 c = "—" if cov["covered"] is None else f"{cov['covered']:.2%}"

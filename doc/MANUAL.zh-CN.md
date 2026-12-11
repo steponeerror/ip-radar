@@ -22,7 +22,7 @@
 
 ## 1. 首次启动
 
-`docker compose up -d --build` 之后,容器几秒内即可访问--但还没就绪。首次启动会把全部无 key 源（74 个源中的 66 个）下载并构建成数百万条记录。你会看到:
+`docker compose up -d --build` 之后,容器几秒内即可访问--但还没就绪。首次启动会把全部无 key 源（76 个源中的 68 个）下载并构建成数百万条记录。你会看到:
 
 - **顶部进度横幅**实时跟踪无 key 源的下载/构建进度,构建完成后横幅消失。
 - **查询在无 key 源构建完成前保持关闭。**在此之前,查询返回 `503` 与 `X-IPRadar-Reason: warming`——工具拒绝在半成品数据集上给判定。这是刻意的:绝不在残缺证据上出结论。
@@ -60,7 +60,7 @@
 
 **深链**:`?ip=<地址>` 打开页面即自动查一次——README 里的示例链接用的就是它。常往文档里贴 IP 的话,给报告模板留一个书签。
 
-**结果表**:每个展开的地址一行,列为 `IP · ASN · Country · City · Operator · Verdict · Tags · Range`。所有列头可排序。值旁边括号里的小数字是逐字段共识置信度——怎么读见下一章。表格上方的过滤框按 IP、组织、国家、网段收窄;分页每页 20/50/100/200。
+**结果表**:每个展开的地址一行,列为 `IP · ASN · Country · City · Operator · Verdict · Tags · Range`。IP 视图所有列头可排序;域名 · URL 与文件哈希视图只有查询对象、判定、标签三列可排序(新增列不入排序)。值旁边括号里的小数字是逐字段共识置信度——怎么读见下一章。表格上方的过滤框按 IP、组织、国家、网段收窄;分页每页 20/50/100/200。一批结果里出现两种以上内容(IP、域名 / URL、文件哈希任意组合)时,结果表上方出现一排视图标签(IP n / 域名 · URL n / 文件哈希 n,只列有行的种类,只有一种内容时不出现);域名和 URL 在同一个视图里分组显示(先域名后 URL,不混排),URL 行多主机、路径、查询串三列,哈希行多算法一列,非 IP 视图带首见 / 末见列。过滤框只作用于当前视图。
 
 **行容量**:表格最多渲染 **50,000** 个展开行。超过后界面切换模式,结果直接流成 CSV 下载而不再进表格——同一个查询,零 DOM 开销。(真正的天花板是 React 状态内存,约 5 万行 × ~2 KB。)
 
@@ -122,7 +122,7 @@
 点开一个查询对象的行,详情面板分四段;带出关联对象时再加一段:
 
 - **查询对象信息**:类型、标准写法(点一下复制)、导出 STIX 的按钮。
-- **情报证据**:报过这个查询对象的每个源各一块,内容与 IP 行一样——判定、置信度、标签、恶意软件家族、首见与末见。
+- **情报证据**:报过这个查询对象的每个源各一块,内容与 IP 行一样——判定、置信度、标签、恶意软件家族、首见与末见。文件哈希行除外:没有组级置信度数字,只有结论。
 - **解析记录**:这一版恒为空。项目不把域名解析成 IP:解析要么出网,要么本地起解析器,两条路都还没定,先不做;所以查一个域名不会连带查到它解析出的地址。
 - **关联项**:它所属的主域名(`a.b.example.com` → `example.com`;URL 取主机名再算)。点一下就查那个主域名——它自己有没有证据,看证据索引里有没有它这一行(threatfox、tweetfeed 的域名行和 URLhaus 的域名主机行都会直接给主域名挂证据);这条「属于」关系本身不带首见 / 末见 / 观察数。
 
@@ -132,6 +132,7 @@
 - 证据索引里没有的查询对象回「无证据」,与 IP 一样:无证据不等于清白。
 - URL 证据的记法各源不同:URLhaus 同时记到 URL 和主机域名上,ThreatFox 和 tweetfeed 只记 URL。
 - 查询接口不解析、不出网;批量里域名 / URL / 文件哈希的行排在 IP 行之后返回,这类行多的时候后半段会慢一些。
+- 查文件哈希不打分、不出置信度数字,只出三种结论之一:恶意(至少一个情报源有指控行)、未查出(没有情报源列过它——这是「没有记录」,不是「干净」)、非恶意(只有良性情报源明确说过);STIX 导出只有恶意才出 indicator,且不带 confidence;CSV 导出的 `verdict` 列写这三个结论词之一(`malicious` / `not_found` / `benign`),`verdict_confidence` 列留空。
 
 **关联对象(勒索团伙归属)**:证据里有 Ransomware.live 时,域名 / URL / 文件哈希行的详情面板才多一段**关联对象**:这个键属于哪个勒索团伙(名字链到 ransomware.live 的团伙页,有别名、首见年份和 ATT&CK 群组编号时一并给出)、这个团伙用了哪些攻击技术与工具(各链到自己的 ATT&CK 页;超过 12 条收进「展开全部」),以及团伙之间的改名与承继关系。IP 行没有这一段:它的 Ransomware.live 证据在证据块里多一行「团伙: <名> · Source: Ransomware.live」署名(团伙被过滤掉的证据行也仍保留「Source: Ransomware.live」署名链接)。这些关系只用来了解背景,不参与判定和置信度。按行的 STIX 导出会把这些对象连同署名一起带出。
 
@@ -176,12 +177,13 @@
 
 ### Sources(默认 tab)
 
-![管理台 Sources tab:75 源（74 公开 + 1 私有蜜罐）、健康、r/源间一致率(θ) 并排、开关（截图待更新）](../assets/manual/04-admin-sources.png)
+![管理台 Sources tab:77 源（76 公开 + 1 私有蜜罐）、健康、r/源间一致率(θ) 并排、开关（截图待更新）](../assets/manual/04-admin-sources.png)
 
 全部源一张清单,按 **Geo & ASN data / Threat intel / Asset attributes** 分组,列有:
 
 - **Field**——该源贡献什么(`is_malicious`、`city`、`is_tor`、`service`…)。
 - **Covered IPs**——已加载快照覆盖的地址空间量。
+- **只带查询对象、没有 IP 行的源**——有的源只提供域名 / URL / 文件哈希证据,没有 IP 行:它的覆盖地址空间和记录数显示 0,证据行数在源状态(`/api/sources` 的 `key_rows`)里另记一格。这类源与其他源按同一节奏刷新。
 - **Updated**——上次刷新的墙钟年龄,悬停显示内容年龄与刷新节奏(`26h · every 12h`——内容年龄是上游数据的内部时间戳,才是诚实的那个)。
 - **Status**——`fresh` / `stale` / `off`。`stale` 表示刷新槽已到或逾期——多个源同时 stale 往往意味着调度器卡住或上游死了。
 - **Eval / r / 源间一致率(θ)**——两种可靠性数字并排。**r** 是声明的、生产权威的权重(手工设定,只能经人工评审 PR 变更)。**源间一致率(θ)** 是评估程序按各源互相印证的程度算出的可靠性参考值——只展示,绝不自动写进生产权重。某源源间一致率(θ)长期低于其 r 就是在超额宣称;见[生命周期章](#6-源生命周期加--评--调)。
@@ -210,7 +212,7 @@ Key 是用 `IP_RADAR_API_JWT_SECRET` 签名的 JWT;以 `Authorization: Bearer <k
 
 ## 6. 源生命周期:加 → 评 → 调
 
-自带的 74 个源不是天花板。整条闭环--扩充池子、测量一个源是否真有用、调整或退役--就是为自托管者设计的,每一步要紧的决策都留给人。
+自带的 76 个源不是天花板。整条闭环--扩充池子、测量一个源是否真有用、调整或退役--就是为自托管者设计的,每一步要紧的决策都留给人。
 
 ### 加(Add)
 
@@ -261,9 +263,10 @@ python -m ipdb._eval --help           # 全部旗标(temporal、demand、readout
 
 | 身份 | 桶 | 限额 |
 |---|---|---|
-| 匿名(按 IP) | 批量查询(`query/stream`、`upload/stream`) | 6 / 分钟 |
+| 匿名(按 IP) | 批量查询(`query/stream`、`upload/stream`) | 12 / 分钟 |
 | 匿名(按 IP) | 单查(`lookup/{ip}`、`…/stix`) | 30 / 分钟 |
-| API key(按 key) | 全部查询端点,共享一桶 | 60 / 分钟 |
+| 匿名(按 IP) | 反查(`lookup/by-family`、`lookup/by-domain`) | 6 / 分钟,每页最多 50 条 |
+| API key(按 key) | 全部查询端点(含反查),共享一桶 | 60 / 分钟 |
 | 任何人(按 IP) | 管理台登录尝试 | 5 / 分钟 |
 
 `IP_RADAR_RATELIMIT=0` 整体关闭(任何可达的部署都不建议)。
@@ -276,10 +279,12 @@ python -m ipdb._eval --help           # 全部旗标(temporal、demand、readout
 | `GET /api/lookup/{ip}/stix` | 同上,STIX 2.1 bundle | key |
 | `GET /api/lookup?q=<查询对象>` | 单查——域名 / URL / 文件哈希;IP 也可以。返回 `key` / `result` / `related` / `resolver` | key |
 | `GET /api/stix?q=` | 任意查询对象(IP / 域名 / URL / 哈希)的 STIX 2.1 bundle(对象种类见[导出](#4-导出)) | key |
+| `GET /api/lookup/by-domain?q=<域名或 URL>` | 反查——`q` 的主域名名下被检举过的全部查询对象。只回键,不带判定。分页(`offset`、`limit` ≤ 200;`exclude` 用来排掉出发的那个键) | key |
+| `GET /api/lookup/by-family?name=<家族名>` | 反查——带着这个恶意软件家族名的全部查询对象,按原串精确匹配。回应形状同上 | key |
 | `POST /api/query/stream` | 批量查询,NDJSON 流 | key |
 | `POST /api/upload/stream` | 文件上传批量查询,NDJSON 流 | key |
 | `GET /api/db-status` | 记录数、过期、预热标志、自动刷新状态 | key |
-| `GET /api/sources` | 源目录 + 健康 | admin |
+| `GET /api/sources` | 源目录 + 健康;带域名 / URL / 哈希行的源多一格 `reverse_index`(`built` / `not_built`) | admin |
 | `PATCH /api/sources/{name}` | 启停源(`{"enabled": false}`) | admin |
 | `POST /api/sources/{name}/update` | 强制单源刷新 → `task_id` | admin |
 | `POST /api/update-db` | 全部启用源排批量刷新 | admin |
@@ -343,6 +348,16 @@ curl -s -H "Authorization: Bearer $KEY" "http://127.0.0.1:8000/api/stix?q=a.b.ex
 ```
 
 认不出的 `q`(包括空值)回 400,错误码 `invalid_key`。
+
+按主域名反查——列出这个域名名下被检举过的查询对象,不带它们的判定(要看判定,拿键去 `GET /api/lookup?q=`):
+
+```bash
+curl -s -H "Authorization: Bearer $KEY" "http://127.0.0.1:8000/api/lookup/by-domain?q=a.b.example.com&exclude=a.b.example.com"
+```
+
+回应示例同英文版那一段(`mode` 为 `registrable_domain`,`group` 是主域名,`items` 只带键型、键、来源、末见)。
+
+`status` 的取值:`ok`(范围内的源都建了反查索引)、`partial`(有的源还没建,或者读的时候复核丢了几条,或者有索引是按另一版公共后缀列表建的)、`not_built`(都没建;每个带键源在自己下次刷新时建)、`blocked`(主域名下的键超过 5,000 个——多人共用的托管地址,比如 `raw.githubusercontent.com`;只回 `total`)、`excluded`(`unknown` / `unknown_loader` 不算家族)、`no_domain`(`q` 算不出主域名)。`total` 是索引里的条数,被排除的那个键也算在里面;按主域名反查的回应里,每个已建的源带一格 `psl_version`,是它的索引建的时候用的那一版公共后缀列表;顶层 `psl_version.index_matches_current` 为 `true` 表示范围内的索引都是用这一版自带的列表建的。为 `false` 时,那些索引是按另一版列表(或者不知道哪一版)分组的,那个源重建之前,个别键可能归在别的主域名下。不接受 IP 地址(回 `400 invalid_key`)。匿名每分钟 6 次、每页最多 50 条。
 
 管理会话——登录种下 HttpOnly cookie(204 无 body);保留 cookie jar:
 
@@ -435,6 +450,35 @@ docker compose start ipradar      # 永远不要 `down -v` ——那会删卷
 
 为什么:机械盘机器上(2026-11-30 线上实测,2 GB 内存 + 机械盘 + `mq-deadline`),大源的子进程重建会把磁盘占满,服务进程的读和日志写排不上队,连 `/api/version` 都 20 秒超时。做法:子进程重建(`IP_RADAR_REBUILD_SUBPROCESS=1`)的子进程一启动就把本进程 IO 优先级设成 best-effort 最低档(`ioprio_set(IOPRIO_CLASS_BE, 7)`,等同 `ionice -c2 -n7`;`IP_RADAR_REBUILD_IONICE=0` 可关)。`mq-deadline`/`none` 这类不理 IO 优先级的调度器下是空操作;`bfq` 下生效,最忙时重建只分到一小份(bfq 按权重分,最低档权重最小),没人用时照样独占整盘。刻意不用空闲档(`ionice -c3`):空闲档只在盘完全没人用时才给带宽;按这个语义推断,查询不断的机器上大源重建几乎不走,最后被停顿线(`IP_RADAR_REBUILD_QUIET_MAX_MIN`,60 分钟没读到子进程输出判挂死)杀掉再重试——这条是从语义推出来的,没有专门实测。**机械盘机器把这块盘的调度器设成 `bfq`,否则 IO 优先级不生效**:写两条规则,重启后仍在——开机加载模块 `/etc/modules-load.d/bfq.conf`(内容一行 `bfq`),udev 规则 `/etc/udev/rules.d/60-io-scheduler.rules`(一行 `ACTION=="add|change", KERNEL=="sd[a-z]", ATTR{queue/rotational}=="1", ATTR{queue/scheduler}="bfq"`);不重启的临时办法是 `echo bfq > /sys/block/<盘>/queue/scheduler`。查看当前调度器:`cat /sys/block/<盘>/queue/scheduler`,方括号里的就是。怎么确认生效:宿主机上 `ionice -p <子进程 pid>` 应答 `best-effort: prio 7`;重建结束后容器日志里有 `rebuild child: IO priority set to best-effort lowest`(后面带读回值)。重建因此变慢、逼近 60 分钟静默线报「重建停顿」时,调大 `IP_RADAR_REBUILD_QUIET_MAX_MIN`。这张票只管优先级;重建本身的内存映射抖动(大源在这类机器上七小时没建完)另见 #658。
 
+### 可选:自带递归解析器(默认关)
+
+仓里带一个可选的递归 DNS 解析器(Unbound),做成 compose 服务。不开启就不起——默认部署不构建、不启动它,应用也当它不存在。
+
+- `IP_RADAR_RESOLVER=unbound:5053` —— 应用的开关。写进 `.env.local`(或自己部署目录的 `.env`);留空或不写 = 解析关着。
+- `COMPOSE_PROFILES=resolver` —— 起解析器容器。这个变量是 compose 自己的:命令行或项目目录 `.env` 里给才算,`.env.local` 不算。
+
+两步开:
+
+```bash
+printf '\nIP_RADAR_RESOLVER=unbound:5053\n' >> .env.local
+COMPOSE_PROFILES=resolver docker compose up -d --build unbound
+docker compose up -d ipradar
+```
+
+用 `printf` 不用 `echo`:`.env.local` 末行没有换行时,`echo` 会把新变量接在上一行后面,把前一个变量的值写坏。
+
+解析器不发布任何端口——只有 compose 缺省网络里的容器连得到。镜像只在升钉住版本时才构建(Alpine 仓库只留每个包的最新一版,上游一出新 Unbound 旧版本号就在构建时变红——改 `docker/unbound/Dockerfile` 的 apk 版本号和 `docker-compose.yml` 的 image 标签两处):
+
+```bash
+COMPOSE_PROFILES=resolver docker compose build unbound
+```
+
+日常升级(profile 开着时——命令行给了 `COMPOSE_PROFILES=resolver`,或 `.env` 里写了——不要用不带服务名的 `up -d --build`,它会连带重建解析器镜像,上游一出新版本号就红):
+
+```bash
+docker compose up -d --build ipradar
+```
+
 ### 维护者注记
 
 发版两个坑:release commit 必须含至少一个非 markdown 文件变更(CI 的 `paths-ignore` 跳过纯 `**.md` 推送,纯 md 的发版 commit 不会触发 tag↔CHANGELOG↔GitHub Release 一致性检查闸);部署服务器上构建前先 `git fetch --tags`,否则版本端点回落旧基线、横幅谎报更新。
@@ -477,6 +521,7 @@ docker compose start ipradar      # 永远不要 `down -v` ——那会删卷
 | f3csystems | [f3cSystems](https://github.com/f3cSystems/BlockList_IP) | Honeypot scanner blocklist (Sekoia sensors) | |
 | reportedip | [ReportedIP](https://github.com/reportedip/reportedip-blacklist) | WordPress-honeypot community reputation | |
 | siberkapan | [SiberKapan](https://siberkapan.org/) | Turkish honeypot-network sensor blocklist | |
+| threatbook_aiagent | [微步在线 Artex FAQ](https://threatbook.cn/ArtexFAQ.txt) | Artex / CyberStrikeAI 智能体相关主机情报（每日两张 IP:端口清单，一张源两表；官方注明命中仅供关联分析，不等于存在攻击） | |
 | threatcluster | [ThreatCluster](https://threatcluster.io/) | Curated high-confidence malicious IPs | |
 | turris_greylist | [Turris Sentinel](https://view.sentinel.turris.cz/greylist-data/) | Distributed-router greylist (protocol probes) | |
 | drb_ra `*` | [C2IntelFeeds](https://github.com/drb-ra/C2IntelFeeds) | Aggregated C2 IPs (30-day hunts) | |
@@ -495,6 +540,7 @@ docker compose start ipradar      # 永远不要 `down -v` ——那会删卷
 | nerd_medconf | [CESNET NERD](https://nerd.cesnet.cz/) | 中等置信度的信誉 IP（上游由多份公开清单算出） | |
 | honeypot_fyi | [honeypot.fyi](https://honeypot.fyi/) | 多协议蜜罐网络收集的攻击者封禁清单（2024 年起滚动更新，带逐 IP 命中数） | |
 | mirage_feed | [OffSeq Mirage](https://github.com/offseq/mirage-feed) | 多传感器蜜罐的攻击者记录（7 天窗口，带标签、ATT&CK、CVE-KEV 和置信度） | |
+| netapi | [NetAPI](https://netapi.com/compromised-ips/) | 蜜罐的攻击者记录（48 小时窗口，带攻击类型、ATT&CK 和 CVE） | |
 | voipbl | [voipbl.org](https://www.voipbl.org/) | VoIP/SIP 扫描与注册暴破名单（单地址为主，含少量网段） | |
 | maltrail_mass_scanner | [maltrail](https://github.com/stamparm/maltrail) | 大规模扫描商地址策展名单（研究型与商业扫描器），多数行带运营方名称（16,949 带 / 2,251 不带） | |
 

@@ -2,10 +2,15 @@ import { useEffect, useState } from "react";
 import { lookupKey, type LookupKeyResponse, type ObservableResult, type RelationRef } from "../api";
 import { useI18n } from "../i18n";
 import { copyText } from "../lib/utils";
+import { conclusionLabelKey, VERDICT_STYLE } from "./threatDisplay";
 import { cacheLookupFailed, getCachedLookup, lookupKeyCache } from "./lookupKeyCache";
 import { KEY_TYPE_LABEL_KEYS } from "./keyTypes";
 import { ClassificationBlock } from "./ClassificationBlock";
-import { DETAIL_BLOCK_SECTION as SECTION } from "./detailBlockStyles";
+// #1018(#678 刀 B):区块样式串改为按视图取色(原 DETAIL_BLOCK_SECTION 常量退役);
+// 哈希行走 hash 色,域名 / URL 行走 domainUrl 色。修批:面板顶部类型徽章
+// 同用该种类强调色(kindBadge),关联对象段随面板种类取色。
+import { detailBlockSection, kindBadge } from "./detailBlockStyles";
+import { obsKindOf } from "./resultKinds";
 import { RelatedObjectsSection } from "./RelatedObjectsSection";
 
 // #678 切法一 F1b:非 IP 行(域名 / URL / 哈希)的展开详情面板。
@@ -21,7 +26,7 @@ const RELATION_LABEL_KEYS: Record<RelationRef["relation"], string> = {
   "subdomain-of": "result.related.subdomainOf",
 };
 
-// 区块底样式与 IpDetailPanel 同款(现收拢在 detailBlockStyles.ts;
+// 区块底样式与 IpDetailPanel 同画法(现收拢在 detailBlockStyles.ts;
 // #1017 修批 P2-2b:三处逐字拷贝收拢成一份,防漂移)。
 
 export function ObservableDetailPanel({ r, onExportStix, onRelatedKeyQuery }: {
@@ -32,6 +37,11 @@ export function ObservableDetailPanel({ r, onExportStix, onRelatedKeyQuery }: {
   onRelatedKeyQuery?: (key: string) => void;
 }) {
   const { t } = useI18n();
+  // #1018 评审修批:面板种类(域名 / URL = domainUrl,哈希 = hash)——顶部
+  // 类型徽章、区块色条、关联对象段三处随它取色(区块取色唯一入口
+  // detailBlockSection / kindBadge)
+  const kind = obsKindOf(r);
+  const SECTION = detailBlockSection(kind);
   const [copied, setCopied] = useState(false);
   // 相关键 / resolver 状态来自展开时的单键查询(设计稿 I 节:批量行不带关系,
   // 展开才调 GET /api/lookup?q=)。修批 P2-1:失败不再静默——失败态出一行
@@ -91,11 +101,20 @@ export function ObservableDetailPanel({ r, onExportStix, onRelatedKeyQuery }: {
       {/* 顶部:对象自己的信息(类型、规范键、操作)——OpenCTI Details 卡在上 */}
       <div className={SECTION}>
         <div className="flex flex-wrap items-center gap-2">
-          <span className="inline-flex min-h-6 items-center whitespace-nowrap rounded bg-zinc-700/40 px-1.5 py-0.5 text-xs font-medium text-zinc-400 ring-1 ring-zinc-600/40">
+          <span className={`inline-flex min-h-6 items-center whitespace-nowrap rounded px-1.5 py-0.5 text-xs font-medium ${kindBadge(kind)}`}>
             {t(KEY_TYPE_LABEL_KEYS[r.key_type])}
           </span>
           {/* 规范键:悬停显示用户原串(证据不灭失;原串与规范键不同才另起一行) */}
           <span className="break-all font-mono text-xs text-zinc-100" title={r.raw}>{r.key}</span>
+          {/* #1041:文件哈希行的结论牌子(后端算好,前端不自己推) */}
+          {r.conclusion !== undefined && (
+            <span className={`inline-flex min-h-6 whitespace-nowrap items-center rounded px-1.5 py-0.5 text-xs font-semibold ${VERDICT_STYLE[r.conclusion] ?? VERDICT_STYLE.informational}`}>
+              {t(conclusionLabelKey(r.conclusion))}
+              {(r.reporting_source_count ?? 0) > 0 && (
+                <span className="ml-1 font-normal text-zinc-400">{t("hashConclusion.reportingSources", { n: r.reporting_source_count ?? 0 })}</span>
+              )}
+            </span>
+          )}
           <button
             type="button"
             onClick={() => void copyKey()}
@@ -113,9 +132,16 @@ export function ObservableDetailPanel({ r, onExportStix, onRelatedKeyQuery }: {
         </div>
         {r.raw !== r.key && (
           <div className="ml-1 mt-1 text-xs text-muted-foreground">
-            <span className="text-muted-foreground/70">{t("result.observable.raw")}</span>: {" "}
+            {/* #1018 修批:前缀标签去 /70——对比度门加混合批展开态后实测
+                light 3.08 / dark 4.18 <4.5(#842 同律:正文元数据走足额
+                muted-foreground,不透明度变体会把已调校的值打折) */}
+            <span className="text-muted-foreground">{t("result.observable.raw")}</span>: {" "}
             <span className="font-mono">{r.raw}</span>
           </div>
+        )}
+        {/* #1041:「未查出」= 没有源列过,不等于干净(无证据≠清白红线);固定说明 */}
+        {r.conclusion === "not_found" && (
+          <div className="ml-1 mt-1 text-xs text-muted-foreground">{t("hashConclusion.notFoundNote")}</div>
         )}
       </div>
 
@@ -140,13 +166,14 @@ export function ObservableDetailPanel({ r, onExportStix, onRelatedKeyQuery }: {
           攻击技术与工具、团伙改名承继关系。数据来自展开时的单键查询;失败态
           不出这段(相关键段已出「暂时取不到」)。位置 = 情报证据之后、
           解析记录之前(B3 §4.3) */}
-      {relatedObjects.length > 0 && <RelatedObjectsSection objects={relatedObjects} />}
+      {relatedObjects.length > 0 && <RelatedObjectsSection objects={relatedObjects} kind={kind} />}
 
       {/* 解析记录:切法一没有解析器(契约 §3 resolver 恒 configured:false),
-          只出空态;切法二接入后在这里补记录表 */}
+          只出空态;切法二接入后在这里补记录表。修批守卫(#1019):resolver
+          是可选键——老后端不给时按「未配置」显示,缺键不白屏。 */}
       <div className={SECTION}>
         <span className="text-xs font-medium text-zinc-300">{t("result.observable.resolver")}</span>
-        {!keyInfo?.resolver.configured && (
+        {!keyInfo?.resolver?.configured && (
           <div className="ml-3 mt-1 text-xs text-muted-foreground">
             {t("result.observable.resolverEmpty")}
           </div>

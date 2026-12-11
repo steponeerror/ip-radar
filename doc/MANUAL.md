@@ -22,7 +22,7 @@ All examples below assume the default deployment: one container on `http://127.0
 
 ## 1. First run
 
-After `docker compose up -d --build`, the container is reachable within seconds — but it is not finished yet. On first start it downloads and builds every keyless feed (66 of the 74 sources) into millions of records. What you will see:
+After `docker compose up -d --build`, the container is reachable within seconds — but it is not finished yet. On first start it downloads and builds every keyless feed (68 of the 76 sources) into millions of records. What you will see:
 
 - **A progress banner at the top** tracks the download/build progress of the keyless feeds, live. It disappears (or goes quiet) once the build settles.
 - **Queries hold until the keyless build settles.** Until then, lookups answer `503` with `X-IPRadar-Reason: warming` — the tool refuses to serve verdicts on a half-built dataset. This is deliberate: never a verdict on partial evidence.
@@ -60,7 +60,7 @@ The main page is one screen: an input area on top, results below.
 
 **Deep links**: `?ip=<address>` runs a single lookup automatically when the page opens — this is what the README's sample links use. Book one per report template if you paste IPs into documents all day.
 
-**Results table**: one row per expanded address, columns `IP · ASN · Country · City · Operator · Verdict · Tags · Range`. Every column header sorts. The small numbers in parentheses next to values are per-field consensus confidences — see the next chapter for how to read them. The filter box above the table narrows by IP, org, country, or range; pagination is 20/50/100/200 per page.
+**Results table**: one row per expanded address, columns `IP · ASN · Country · City · Operator · Verdict · Tags · Range`. In the IP view every column header sorts; the Domain · URL and File hash views sort only by Key / Verdict / Tags (the added columns don't sort). The small numbers in parentheses next to values are per-field consensus confidences — see the next chapter for how to read them. The filter box above the table narrows by IP, org, country, or range; pagination is 20/50/100/200 per page. When a batch contains two or more kinds of content (IPs, domains / URLs, file hashes — any combination), a row of view tabs appears above the table (IP n / Domain · URL n / File hash n, only kinds that have rows; no tabs when there is just one kind); domains and URLs share one view, grouped (domains first, URLs after — never interleaved), URL rows gain Host / Path / Query-string columns, hash rows gain an Algorithm column, and non-IP views gain First seen / Last seen. The filter box only narrows the current view.
 
 **Row capacity**: tables render up to **50,000** expanded rows. Above that the UI switches modes and streams the results straight into a CSV download instead of a table — the same query, zero DOM cost. (React state memory is the real ceiling, roughly ~50k rows × ~2 KB.)
 
@@ -122,7 +122,7 @@ The `sources[]` breakdown is the full evidence for that field — who said what,
 Click a key's row to expand its details panel, which has four parts (plus a fifth when related objects are returned):
 
 - **Key info**: type, the canonical form (click to copy), and a button that exports STIX.
-- **Intelligence evidence**: one block per source that reported the key, in the same shape as for IPs — verdict, confidence, tags, malware families, first and last seen.
+- **Intelligence evidence**: one block per source that reported the key, in the same shape as for IPs — verdict, confidence, tags, malware families, first and last seen. File hash rows are the exception: no group-level confidence number, only a conclusion.
 - **Resolution**: always empty in this version. The project does not resolve domains to IPs: resolution either leaves the network or needs a local resolver, and neither path has been decided yet — so looking up a domain does not also look up the addresses it resolves to.
 - **Related keys**: the registrable domain it sits under (`a.b.example.com` → `example.com`; for a URL, the host name is used). Click it to query that domain — whether it has evidence of its own depends on whether a source filed a row for it (ThreatFox and tweetfeed domain rows, and URLhaus domain-host rows, do file evidence directly under the registrable domain); the "sits under" relation itself carries no first seen / last seen / observation count.
 
@@ -130,6 +130,7 @@ A few boundaries:
 
 - Evidence comes only from sources that carry domain / URL / hash rows (today ThreatFox, tweetfeed, URLhaus and ransomware_live); their IP evidence is unchanged.
 - A key that is not in a key store comes back with no evidence, exactly like an IP: no evidence is not innocence.
+- Querying a file hash produces no score and no confidence number — only one of three conclusions: Malicious (at least one intel source has an accusing row for it), Not found (no intel source lists it — that is "no record", not "clean"), or Not malicious (only benign intel sources said so). The STIX export emits an indicator only for Malicious, without confidence; the CSV export writes one of the three conclusion words (`malicious` / `not_found` / `benign`) in the `verdict` column and leaves the `verdict_confidence` column empty.
 - Sources differ in how URL evidence is filed: URLhaus files it under both the URL key and the host's domain; ThreatFox and tweetfeed file it under the URL key only.
 - The query API neither resolves nor leaves the network; in a batch, key rows arrive after the IP rows, so the tail is slower when there are many keys.
 
@@ -176,12 +177,13 @@ After sign-in you get three tabs (plus a floating task-progress pill that mirror
 
 ### Sources (default tab)
 
-![The admin Sources tab: 75 sources (74 public + 1 private honeypot), health, r/consistency (θ) side by side, toggles (screenshot pending update)](../assets/manual/04-admin-sources.png)
+![The admin Sources tab: 77 sources (76 public + 1 private honeypot), health, r/consistency (θ) side by side, toggles (screenshot pending update)](../assets/manual/04-admin-sources.png)
 
 Every source in one list, grouped into **Geo & ASN data / Threat intel / Asset attributes**, with columns:
 
 - **Field** — what the source contributes (`is_malicious`, `city`, `is_tor`, `service`, …).
 - **Covered IPs** — how much address space the loaded snapshot covers.
+- **Key-only sources** — some sources contribute only domain / URL / file-hash evidence and no IP rows: their covered address space and record count read 0, and their evidence row count is reported separately in the source status (`key_rows` in `/api/sources`). They refresh on the same schedule as every other source.
 - **Updated** — wall-clock age of the last refresh, with content age and refresh cadence on hover (`26h · every 12h` — content age is the upstream data's internal timestamp, which is the honest one).
 - **Status** — `fresh` / `stale` / `off`. `stale` means the refresh slot is due or overdue — watch it across many sources to spot a stuck scheduler or a dead feed.
 - **Eval / r / cross-source consistency (θ)** — the dual reliability track. **r** is the declared, production-authoritative weight (hand-set, changed only by human-reviewed PR). **Cross-source consistency (θ)** is the *measured* corroboration estimate from the eval layer — advisory, never auto-fed into fusion. A source whose score sits far below its r is over-claiming; see [the lifecycle chapter](#6-source-lifecycle-add--evaluate--tune).
@@ -210,7 +212,7 @@ The public page's top banner includes a **Check for updates** button and, when a
 
 ## 6. Source lifecycle: add → evaluate → tune
 
-The 74 shipped sources aren't a ceiling. The whole loop — grow the pool, measure whether a source actually helps, adjust or retire it — is designed to be run by the self-hoster, with a human deciding at every step that matters.
+The 76 shipped sources aren't a ceiling. The whole loop — grow the pool, measure whether a source actually helps, adjust or retire it — is designed to be run by the self-hoster, with a human deciding at every step that matters.
 
 ### Add
 
@@ -263,7 +265,8 @@ The interactive schema lives at `/docs` / `/redoc` / `/openapi.json`, disabled b
 |---|---|---|
 | anonymous (per IP) | batch queries (`query/stream`, `upload/stream`) | 12 / minute |
 | anonymous (per IP) | single lookups (`lookup/{ip}`, `…/stix`) | 30 / minute |
-| API key (per key) | all query endpoints, one shared bucket | 60 / minute |
+| anonymous (per IP) | reverse lookups (`lookup/by-family`, `lookup/by-domain`) | 6 / minute, 50 keys per page |
+| API key (per key) | all query endpoints (including reverse lookups), one shared bucket | 60 / minute |
 | anyone (per IP) | admin login attempts | 5 / minute |
 
 Disable entirely with `IP_RADAR_RATELIMIT=0` (not recommended on anything reachable).
@@ -276,10 +279,12 @@ Disable entirely with `IP_RADAR_RATELIMIT=0` (not recommended on anything reacha
 | `GET /api/lookup/{ip}/stix` | Same, as a STIX 2.1 bundle | key |
 | `GET /api/lookup?q=<key>` | Single-key lookup — domain / URL / file hash; an IP works too. Returns `key` / `result` / `related` / `resolver` | key |
 | `GET /api/stix?q=` | STIX 2.1 bundle for any key (IP / domain / URL / hash; object kinds under [Exports](#4-exports)) | key |
+| `GET /api/lookup/by-domain?q=<domain or URL>` | Reverse lookup — every reported key under the registrable domain of `q`. Returns keys only; no verdicts. Paginated (`offset`, `limit` ≤ 200; `exclude` omits the key you started from) | key |
+| `GET /api/lookup/by-family?name=<family>` | Reverse lookup — every reported key that carries this malware family name, matched exactly as written. Same response shape | key |
 | `POST /api/query/stream` | Batch lookup, NDJSON stream | key |
 | `POST /api/upload/stream` | Batch lookup from uploaded file, NDJSON stream | key |
 | `GET /api/db-status` | Record counts, staleness, warming flag, auto-refresh state | key |
-| `GET /api/sources` | Source catalog + health | admin |
+| `GET /api/sources` | Source catalog + health; `reverse_index` (`built` / `not_built`) for sources that carry domain / URL / hash rows | admin |
 | `PATCH /api/sources/{name}` | Enable/disable a source (`{"enabled": false}`) | admin |
 | `POST /api/sources/{name}/update` | Force single-source refresh → `task_id` | admin |
 | `POST /api/update-db` | Enqueue batch refresh of all enabled sources | admin |
@@ -344,6 +349,35 @@ curl -s -H "Authorization: Bearer $KEY" "http://127.0.0.1:8000/api/stix?q=a.b.ex
 ```
 
 An unrecognized `q` (including an empty one) returns 400 with error code `invalid_key`.
+
+Reverse lookup by registrable domain — lists the keys reported under the domain, not their verdicts (open one with `GET /api/lookup?q=`):
+
+```bash
+curl -s -H "Authorization: Bearer $KEY" "http://127.0.0.1:8000/api/lookup/by-domain?q=a.b.example.com&exclude=a.b.example.com"
+```
+
+```json
+{
+  "mode": "registrable_domain",
+  "group": {"name": "example.com"},
+  "status": "partial",
+  "total": 153,
+  "offset": 0,
+  "limit": 200,
+  "returned": 152,
+  "items": [
+    {"key_type": "url", "key": "http://cdn.example.org/x.bin", "source": "urlhaus", "last_seen": "2026-12-09T00:00:00Z"}
+  ],
+  "sources": [
+    {"source": "threatfox", "indexed": true, "count": 3, "psl_version": "2026-12-07_19-49-44_UTC"},
+    {"source": "urlhaus", "indexed": true, "count": 150, "psl_version": "2026-12-07_19-49-44_UTC"},
+    {"source": "tweetfeed", "indexed": false, "reason": "not_built"}
+  ],
+  "psl_version": {"current": "2026-12-07_19-49-44_UTC", "index_matches_current": true}
+}
+```
+
+`status` is `ok` (every source in scope has a reverse index), `partial` (some source has not built one yet, entries were dropped on re-check, or an index was built with a different public suffix list), `not_built` (none has; each keyed source builds its index at its next refresh), `blocked` (a registrable domain with more than 5,000 keys — shared hosting such as `raw.githubusercontent.com`; only `total` is returned), `excluded` (`unknown` / `unknown_loader` are not families), or `no_domain` (`q` has no registrable domain). `total` is the number of indexed keys and still counts the excluded key. In a domain response each built source carries `psl_version`, the public suffix list its index was built with; `psl_version.index_matches_current` is `true` when every built source in scope used the list shipped with this build. When it is `false`, those indexes were grouped under another list (or their version is unknown), so some keys may be filed under a different registrable domain until that source is rebuilt. IP addresses are not accepted (`400 invalid_key`). Anonymous callers get 6 requests per minute and at most 50 keys per page.
 
 Admin session — login sets an HTTP-only cookie (204, no body); keep a cookie jar:
 
@@ -436,6 +470,35 @@ The same switch as for parallel lookups (see **Spinning-disk deployments** above
 
 Why: on a spinning-disk box (production, 2026-11-30: 2 GB RAM + rotational disk + `mq-deadline`) a big source's child-process rebuild saturated the disk and starved the service's reads and log writes — even `/api/version` timed out at 20 s. What: the rebuild child of the subprocess lane (`IP_RADAR_REBUILD_SUBPROCESS=1`) sets its own IO priority to best-effort lowest at startup — `ioprio_set(IOPRIO_CLASS_BE, 7)`, the same as `ionice -c2 -n7` (disable with `IP_RADAR_REBUILD_IONICE=0`). On schedulers that ignore IO priorities (`mq-deadline`, `none`) this is a no-op; on `bfq` it takes effect, and under contention the rebuild gets only a small share (bfq shares by weight; the lowest level has the smallest weight) while it gets the whole disk when nothing else wants it. The idle class (`ionice -c3`) was deliberately rejected: it only grants bandwidth when the disk is otherwise unused; by that semantics, on a box with steady query traffic a big rebuild would barely progress and would be killed by the stall watchdog (`IP_RADAR_REBUILD_QUIET_MAX_MIN`, 60 minutes without child output counts as hung) and retried in a loop — this is inferred from the semantics, not measured. **On a spinning-disk machine set the disk's scheduler to `bfq`, otherwise the IO priority has no effect**: two files make it survive reboots — `/etc/modules-load.d/bfq.conf` (one line, `bfq`) and a udev rule `/etc/udev/rules.d/60-io-scheduler.rules` (one line, `ACTION=="add|change", KERNEL=="sd[a-z]", ATTR{queue/rotational}=="1", ATTR{queue/scheduler}="bfq"`); without a reboot, `echo bfq > /sys/block/<disk>/queue/scheduler` works until reboot. Check the current scheduler with `cat /sys/block/<disk>/queue/scheduler` (the bracketed one is active). How to confirm it works: on the host `ionice -p <child pid>` answers `best-effort: prio 7`; after a rebuild finishes the container log carries `rebuild child: IO priority set to best-effort lowest` (with the read-back value). If rebuilds get slow enough to approach the 60-minute silence line and log a stall, raise `IP_RADAR_REBUILD_QUIET_MAX_MIN`. This only covers the priority; the rebuild's own memory-map thrashing (a big source took seven hours and never finished on such a box) is #658.
 
+### Optional: built-in recursive resolver (off by default)
+
+The repo ships an optional recursive DNS resolver (Unbound) as a compose service. It is off unless you turn it on — a default deployment neither builds nor starts it, and the app ignores it.
+
+- `IP_RADAR_RESOLVER=unbound:5053` — the app's switch. Put it in `.env.local` (or your deployment's `.env`); empty or unset means resolution stays off.
+- `COMPOSE_PROFILES=resolver` — starts the resolver container. This one is compose's own variable: the command line or the project `.env` count; `.env.local` does not count for it.
+
+To enable both:
+
+```bash
+printf '\nIP_RADAR_RESOLVER=unbound:5053\n' >> .env.local
+COMPOSE_PROFILES=resolver docker compose up -d --build unbound
+docker compose up -d ipradar
+```
+
+Use `printf`, not `echo`: if `.env.local`'s last line has no trailing newline, `echo` appends onto it and corrupts the previous variable's value.
+
+The resolver publishes no ports — only containers on the compose default network can reach it. Its image is only built when you upgrade the pinned version (the Alpine repository keeps only the newest package release, so when upstream ships a new Unbound the old pin turns red at build time — bump the apk version in `docker/unbound/Dockerfile` and the image tag in `docker-compose.yml`, two places):
+
+```bash
+COMPOSE_PROFILES=resolver docker compose build unbound
+```
+
+Day-to-day upgrades (while the profile is on — given on the command line as `COMPOSE_PROFILES=resolver`, or set in `.env` — do not run a bare `up -d --build`: it rebuilds the resolver image too, and turns red as soon as upstream ships a new version):
+
+```bash
+docker compose up -d --build ipradar
+```
+
 ### Maintainer notes
 
 Two traps when cutting a release: the release commit must include at least one non-markdown file change (CI's `paths-ignore` skips `**.md`-only pushes, so an md-only release commit never triggers the tag↔CHANGELOG↔GitHub Release consistency gate); and on the deploy server `git fetch --tags` before build, or the version endpoint falls back to an older baseline and the banner false-announces.
@@ -478,6 +541,7 @@ Every dataset below belongs to its provider — thank you for keeping them open 
 | f3csystems | [f3cSystems](https://github.com/f3cSystems/BlockList_IP) | Honeypot scanner blocklist (Sekoia sensors) | |
 | reportedip | [ReportedIP](https://github.com/reportedip/reportedip-blacklist) | WordPress-honeypot community reputation | |
 | siberkapan | [SiberKapan](https://siberkapan.org/) | Turkish honeypot-network sensor blocklist | |
+| threatbook_aiagent | [ThreatBook Artex FAQ](https://threatbook.cn/ArtexFAQ.txt) | Vendor-curated Artex / CyberStrikeAI AI-agent host feeds (daily IP:port lists; publisher notes hits aid correlation, not a standalone attack verdict) | |
 | threatcluster | [ThreatCluster](https://threatcluster.io/) | Curated high-confidence malicious IPs | |
 | turris_greylist | [Turris Sentinel](https://view.sentinel.turris.cz/greylist-data/) | Distributed-router greylist (protocol probes) | |
 | drb_ra `*` | [C2IntelFeeds](https://github.com/drb-ra/C2IntelFeeds) | Aggregated C2 IPs (30-day hunts) | |
@@ -491,6 +555,7 @@ Every dataset below belongs to its provider — thank you for keeping them open 
 | malicious_ip `*` | [romainmarcoux/malicious-ip](https://github.com/romainmarcoux/malicious-ip) | Five-shard union blocklist (~1M distinct IPs, regenerated hourly) | |
 | ustc_blackip | [USTC](https://blackip.ustc.edu.cn/) | Campus self-protection blacklist (~15 years running; unban needs human review) | |
 | mirage_feed | [OffSeq Mirage](https://github.com/offseq/mirage-feed) | Multi-sensor honeypot attacker records (7-day window, tags / ATT&CK / CVE-KEV / confidence) | |
+| netapi | [NetAPI](https://netapi.com/compromised-ips/) | Honeypot attacker records (48-hour window, attack types / ATT&CK / CVE) | |
 | honeypot_fyi | [honeypot.fyi](https://honeypot.fyi/) | Multi-protocol honeypot-fleet attacker blocklist (rolling since 2024, per-IP hit counts) | |
 | gorkemgun_sgb_blocklist | [gorkemgun/sgb-blocklist](https://raw.githubusercontent.com/gorkemgun/sgb-blocklist/main/ipv4.txt) | plain text 行式清单:文件头为 4 行 `#` 注释(标题/Source/Records/Last change),随后每行一个裸 IPv4 地址(数值排序)。无 CSV… (fleet-lifted #366) | |
 | blocklist_netua | [blocklist.net.ua](https://blocklist.net.ua/) | Ukrainian community ban list (WAF and abuse bans; a row leaves the list once its unban date passes) | |
