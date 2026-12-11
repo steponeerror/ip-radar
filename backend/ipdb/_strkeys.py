@@ -955,7 +955,8 @@ def keys_status(source) -> dict:
     件缺 / 损坏 → unknown(老纪元,页面写「等它下一次刷新」,不猜数字);
     记录件合法且签名相等 → ok;签名不等 → lagging(原始数据在建库后
     又更新过);当前签名或记录里的签名任一取不到(如盘上原始文件被删)
-    → unknown 但保留真实 counts / built_at / total。"""
+    → unknown 但保留真实 counts / built_at / total;探状态时出了没预料到
+    的异常也回 unknown(查不清不冒充没建:没建是一句关于事实的话)。"""
     empty = {"status": "not_built", "epoch": None, "built_at": None,
              "total": None, "counts": None}
     base = keys_base(source)
@@ -977,6 +978,7 @@ def keys_status(source) -> dict:
         return out
     except Exception as exc:
         logger.warning(
-            "keys %s: status probe failed (%s: %s) — reporting not_built",
+            "keys %s: status probe failed (%s: %s) — reporting unknown",
             base.name, type(exc).__name__, str(exc)[-200:])
-        return empty
+        return {"status": "unknown", "epoch": None, "built_at": None,
+                "total": None, "counts": None}

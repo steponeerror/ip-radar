@@ -172,7 +172,7 @@ function DetailRow({ label, children }: { label: string; children: ReactNode }) 
  * MonitorListItem/HeartbeatBar 的多段紧凑密度与文字语义表达:每段带
  * 明确文字与数字,不靠纯色表达)。四态:not_built(未建)/ unknown
  * 无 counts(老纪元,只写纪元号 + 等它下一次刷新,绝不渲染猜测的
- * 0 或 —)/ 有 counts(ok / lagging / 原始文件缺失的 unknown 兑底,
+ * 0 或 —)/ 有 counts(ok / lagging / 原始文件缺失的 unknown 兜底,
  * 两行:状态徽章·纪元·写入时间·总行数 + 三型并排)。 */
 function KeysDetailValue({ keys }: { keys: SourceKeys }) {
   const { t } = useI18n();

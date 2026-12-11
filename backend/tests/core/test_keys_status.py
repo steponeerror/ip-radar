@@ -234,6 +234,25 @@ def test_raw_file_deleted_unknown_keeps_counts(tmp_path):
     assert st["total"] == 7
 
 
+def test_status_probe_exception_reports_unknown(tmp_path, monkeypatch, caplog):
+    """主会话补钉:探状态时出了没预料到的异常,要如实报「查不清」
+    (unknown),不能冒充「没建」(not_built)——没建是一句关于事实的话,
+    查不清不是。"""
+    src = _FakeSrc(tmp_path)
+    _build(src)
+
+    def _boom(base):
+        raise RuntimeError("disk went away")
+
+    monkeypatch.setattr(_strkeys, "read_keys_meta", _boom)
+    with caplog.at_level(logging.WARNING, logger="ipdb._strkeys"):
+        st = _strkeys.keys_status(src)
+    assert st == {"status": "unknown", "epoch": None, "built_at": None,
+                  "total": None, "counts": None}
+    assert any(r.levelno == logging.WARNING and "status probe failed" in r.getMessage()
+               for r in caplog.records)
+
+
 def test_dir_source_any_file_change_lagging(tmp_path):
     src = _DirSrc(tmp_path)
     _build(src)
