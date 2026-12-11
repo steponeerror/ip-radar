@@ -974,6 +974,7 @@ def test_p2_3_open_db_failure_closes_env(tmp_path, monkeypatch):
     seed.open_db(b"evidence")
     seed.close()
     real_open = lmdb_mod.open
+    kept = []                     # 抓住失败环境的引用:不让 GC 替实现者关句柄
 
     class FakeEnv:
         """代理环境:open_db 模拟失败,close 透传(真 Environment 不许赋属性)。"""
@@ -991,7 +992,9 @@ def test_p2_3_open_db_failure_closes_env(tmp_path, monkeypatch):
             return getattr(self._real, item)
 
     def open_boom_db(path, **kw):
-        return FakeEnv(real_open(path, **kw))
+        env = FakeEnv(real_open(path, **kw))
+        kept.append(env)
+        return env
 
     monkeypatch.setattr(index_mod.lmdb, "open", open_boom_db)
     with pytest.raises(lmdb_mod.Error):
