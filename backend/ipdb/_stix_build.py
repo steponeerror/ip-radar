@@ -564,7 +564,10 @@ def relationships(key_out, observations, groups, assessments, objects, *,
     # derived-from → 发布者 Indicator(A2,任务书 §4.3 b 2):组内每条发布
     # 者行,若它的 indicator_stix_id 在已入列对象里(发布者对象先于关系
     # 生成入列),出一条 derived-from(融合 Indicator / opinion → 该发布者
-    # Indicator);不在就不出,也不报悬空(宁少算)。
+    # Indicator);不在就不出,也不报悬空(宁少算)。同一(对象, 发布者
+    # Indicator)只出一条:多行共用同一 indicator_stix_id 时 id 种子相同,
+    # 逐行各出会写出重复 id 的关系对象(修批 P2-6 5 顺带修的潜伏双号)。
+    seen_pub_derived: set[tuple[str, str]] = set()
     for ctype, ca, obj in assessments:
         idxs = next((idxs for c, idxs in groups if c == ctype), [])
         for i in idxs:
@@ -572,8 +575,13 @@ def relationships(key_out, observations, groups, assessments, objects, *,
             iid = (o.extra or {}).get("indicator_stix_id") \
                 if isinstance((o.extra or {}).get("indicator_stix_id"), str) \
                 else None
-            if iid is not None and iid in object_ids:
-                out.append(rel("derived-from", obj["id"], iid))
+            if iid is None or iid not in object_ids:
+                continue
+            pair = (obj["id"], iid)
+            if pair in seen_pub_derived:
+                continue
+            seen_pub_derived.add(pair)
+            out.append(rel("derived-from", obj["id"], iid))
 
     # indicates → malware: from accusing evidence indicators and from fused
     # indicators (only family names of accusing rows in the group); the

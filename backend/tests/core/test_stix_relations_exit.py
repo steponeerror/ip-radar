@@ -347,6 +347,23 @@ def test_bundle_for_skips_publisher_object_id_collisions(tmp_path):
     assert len(ids) == len(set(ids)), "bundle 里出现重复 id"
 
 
+@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 未安装")
+def test_shared_publisher_indicator_yields_one_derived_from(tmp_path):
+    """两行指控行共用同一 indicator_stix_id:同一条 derived-from
+    (同 id 种子)只出一条(修批中发现的潜伏双号:同组多行同发布者
+    Indicator 时 uuid5 种子相同,原实现逐行各出一条 → bundle 重复 id)。"""
+    reg, src = _fake_registry(tmp_path)
+    result, inp, groups = reg.lookup_key_with_input(DOMAIN_WITH_EVIDENCE)
+    rel_objects = reg.related_objects(result)
+    raw = publisher_objects(rel_objects, inp.observations, src.stix_objects)
+    key_out = _minimal_key_out("domain", DOMAIN_WITH_EVIDENCE, [],
+                               result=result)
+    bundle = bundle_for(key_out, inp.observations, groups, {}, asof=ASOF,
+                        republishes={}, raw_objects=raw)
+    ids = [o["id"] for o in bundle["objects"]]
+    assert len(ids) == len(set(ids)), "bundle 里出现重复 id"
+
+
 # ── 门 3 往返 + 2g:语料发布者行样本(ipv4:203.0.113.66) ────────────
 
 PUB_IND_CORPUS = "indicator--11111111-2222-3333-8444-555555555555"
