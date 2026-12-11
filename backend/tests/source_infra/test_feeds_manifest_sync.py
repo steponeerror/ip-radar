@@ -57,6 +57,10 @@ EXEMPT: dict[str, str] = {
     "infra_services": "内嵌 CSV,无网络抓取",
     # 自建 VPS 商家表:表即代码,download() no-op 无上游 URL(#824)。
     "vps_providers": "自建内存表(#824),无上游 URL 无网络抓取",
+    # TAXII 端点密钥在 X-API-Key 请求头,匿名 401 / 403 伪报不可达(#1017);
+    # 新鲜度由源健康 .last_updated 侧覆盖。
+    "ransomware_live": "TAXII 端点密钥在 X-API-Key 请求头,匿名 401 / 403 "
+                       "伪报不可达(#1017)",
     # 自建蜜罐聚合件:download() 走 docker bind mount 本地目录取件,
     # 无上游 URL(#253 url_exempt;ADR 0017)。清单头散文名单当时漏录,
     # 2026-11-26 机读化时补入(#456)。

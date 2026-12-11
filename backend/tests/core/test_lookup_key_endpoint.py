@@ -71,7 +71,8 @@ def test_ipv4_key_result_matches_path_lookup(client):
     b = client.get("/api/lookup/8.8.8.8")
     assert a.status_code == 200
     body = a.json()
-    assert list(body) == ["key", "result", "related", "resolver"]
+    assert list(body) == ["key", "result", "related", "related_objects",
+                          "resolver"]   # #1017 B2 契约增字段
     assert body["key"] == {"type": "ipv4", "value": "8.8.8.8", "raw": "8.8.8.8"}
     assert body["result"] == b.json()          # 同一条 single_lookup 路
     assert body["related"] == []

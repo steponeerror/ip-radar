@@ -26,6 +26,7 @@ TIER_PRECEDENTS = {
     "ciarm": "B",
     "voipbl": "B",   # 2026-11-29 voipbl.org 社区汇总(#642)
     "maltrail_mass_scanner": "B",   # 2026-11-30 maltrail 社区策展扫描商名单(#685)
+    "ransomware_live": "A",   # 2026-12-09 Ransomware.live 自采策展非聚合(#1017,sw_threats 同档)
 }
 
 # sblam 已剔(2026-11-22 撤源 #402)。#796 起 siberkapan/honeypot_fyi 走
