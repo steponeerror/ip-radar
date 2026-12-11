@@ -14,6 +14,8 @@ line, an empty threats list on a documentation address).
 """
 from pathlib import Path
 
+import pytest
+
 from ipdb._sources.netapi import NetapiSource
 from ipdb._sources.netapi import NETAPI_FAMILY_MAP
 
@@ -126,10 +128,113 @@ def test_netapi_empty_threats_fallback_and_dropped_lines(tmp_path: Path):
     assert not s.query("198.51.100.7")                    # broken JSON line dropped
 
 
+# 上游蜜罐威胁目录封闭词表快照(8 值,2026-12-11 实抓 33,228 行面)。写死在
+# 测试里而非拿 NETAPI_FAMILY_MAP 比自己(#1060 评审:自比恒绿,挡不住上游改名
+# /漏抄);上游加减族 → 本快照人裁后更新,映射漂移在此红。
+UPSTREAM_FAMILY_SNAPSHOT = frozenset({
+    "credential-attack", "service-exploit", "web-exploit", "malware",
+    "secret-hunting", "post-login", "spam", "service-scan",
+})
+
+
 def test_netapi_family_map_covers_upstream_vocabulary():
     """The upstream family vocabulary is closed (8 values on 2026-12-11);
     a rename or a new family must trip this, not fall to 'other' silently."""
-    assert set(NETAPI_FAMILY_MAP) == {
-        "credential-attack", "service-exploit", "web-exploit", "malware",
-        "secret-hunting", "post-login", "spam", "service-scan",
-    }
+    for family in UPSTREAM_FAMILY_SNAPSHOT:
+        assert family in NETAPI_FAMILY_MAP, family
+
+
+def test_netapi_service_exploit_maps_to_exploit(tmp_path: Path):
+    (tmp_path / "netapi.jsonl").write_text(
+        '{"ip": "203.0.113.9", "threats": [{"type": "ms17-010", '
+        '"family": "service-exploit"}]}\n', encoding="utf-8")
+    s = NetapiSource(data_dir=tmp_path)
+    s.rebuild()
+    rec = s.query("203.0.113.9")
+    assert len(rec) == 1
+    assert rec[0]["classification_type"] == "exploit"
+
+
+def test_netapi_unknown_family_maps_to_other(tmp_path: Path):
+    (tmp_path / "netapi.jsonl").write_text(
+        '{"ip": "203.0.113.10", "threats": [{"type": "teleport", '
+        '"family": "teleport"}]}\n', encoding="utf-8")
+    s = NetapiSource(data_dir=tmp_path)
+    s.rebuild()
+    rec = s.query("203.0.113.10")
+    assert len(rec) == 1
+    assert rec[0]["classification_type"] == "other"
+
+
+def test_netapi_first_last_compare_by_parsed_time(tmp_path: Path):
+    """上游混格式(有无秒):字符串序 ≠ 时间序——'…16:13Z' > '…16:13:41Z'
+    (':' < 'Z'),字符串 max 会把带秒的更晚一条选丢(#1060 评审)。断言按
+    解析后时间取真正最早 / 最晚,且输出保持被选中那条的原串格式。"""
+    (tmp_path / "netapi.jsonl").write_text(
+        '{"ip": "203.0.113.11", "threats": ['
+        '{"type": "a-probe", "family": "secret-hunting", '
+        '"first": "2026-12-10T16:13Z", "last": "2026-12-10T16:13Z"}, '
+        '{"type": "b-probe", "family": "secret-hunting", '
+        '"first": "2026-12-10T16:13:41Z", "last": "2026-12-10T16:13:41Z"}]}\n',
+        encoding="utf-8")
+    s = NetapiSource(data_dir=tmp_path)
+    s.rebuild()
+    rec = s.query("203.0.113.11")
+    assert len(rec) == 1
+    assert rec[0]["first_seen"] == "2026-12-10T16:13Z"          # 16:13:00 真最早
+    assert rec[0]["last_seen"] == "2026-12-10T16:13:41Z"        # 真最晚(原串格式)
+
+
+def test_netapi_record_count_is_distinct_key_count(tmp_path: Path):
+    """Source 子类口径(add-intel-source 技能 Phase 4):rebuild() 返回值与
+    health().record_count 都是去重键数。"""
+    s = _build(tmp_path)
+    assert s.rebuild() == 7
+    assert s.health().record_count == 7
+
+
+# ── 下载守卫(scratch 落盘 + 200-OK 错页拒交;honeypot_fyi 先例)──
+#
+# 桩走公开缝 download_file(私名 patch 计数闸 scripts/check_patch_baseline.py
+# 基线只能降不能升,#557/#615),monkeypatch.setattr 到模块属性。
+
+
+def _patch_download(monkeypatch, body: bytes):
+    def fake(url, dest, token=None, **kw):
+        dest.write_bytes(body)
+    monkeypatch.setattr("ipdb._sources.netapi.download_file", fake)
+
+
+def test_download_rejects_empty_body_keeps_old_file(tmp_path, monkeypatch):
+    old = b'{"ip": "198.51.100.1", "threats": []}\n'
+    (tmp_path / "netapi.jsonl").write_bytes(old)
+    s = NetapiSource(data_dir=tmp_path)
+    _patch_download(monkeypatch, b"")
+    with pytest.raises(RuntimeError, match="no valid JSON rows"):
+        s.download()
+    assert (tmp_path / "netapi.jsonl").read_bytes() == old       # 旧文件字节不动
+    assert not (tmp_path / "netapi.jsonl.dl").exists()           # 无 scratch 残留
+
+
+def test_download_rejects_html_error_page_keeps_old_file(tmp_path, monkeypatch):
+    old = b'{"ip": "198.51.100.1", "threats": []}\n'
+    (tmp_path / "netapi.jsonl").write_bytes(old)
+    s = NetapiSource(data_dir=tmp_path)
+    _patch_download(
+        monkeypatch,
+        b"<html><body>error code 1020: Access denied - Cloudflare</body></html>\n")
+    with pytest.raises(RuntimeError, match="no valid JSON rows"):
+        s.download()
+    assert (tmp_path / "netapi.jsonl").read_bytes() == old
+    assert not (tmp_path / "netapi.jsonl.dl").exists()
+
+
+def test_download_lands_valid_feed_byte_identical(tmp_path, monkeypatch):
+    stub = (b'{"ip": "203.0.113.20", "threats": [{"type": "ssh-bruteforce", '
+            b'"family": "credential-attack"}]}\n'
+            b'{"ip": "203.0.113.21", "threats": []}\n')
+    s = NetapiSource(data_dir=tmp_path)
+    _patch_download(monkeypatch, stub)
+    s.download()
+    assert (tmp_path / "netapi.jsonl").read_bytes() == stub      # 逐字节等于桩内容
+    assert not (tmp_path / "netapi.jsonl.dl").exists()
