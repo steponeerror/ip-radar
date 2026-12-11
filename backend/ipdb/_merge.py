@@ -434,11 +434,17 @@ def group_observations(observations: list) -> dict[str, list]:
     """把观测按 classification_type 分组（原 _registry.fuse 内联段原样搬出，
     #1041：哈希汇总要用与 IP 路径一模一样的分组，搬比抄好——两份抄本迟早
     不一样）。良性观测并进每个指控组；没有指控组时良性行自己成一组。
-    分组语义与判例见下方原注释（#188 评审A P2 缓议：未来第二个良性源异
+
+    benign② 良性断言注入(#188,2026-10-24):verdict=="benign" 的观测
+    不按自身 ctype 独立分组,而是 type-agnostic 注入每个指控组同场 ——
+    任意指控类型 × 良性断言 = 真对立,由 _assess_classification 既有
+    benign×指控逻辑产 verdict_conflict(spec 2026-09-06 设计的机制面,
+    本票只接线;固定 ctype(如 other)方案否决:223.5.5.5 的 tweetfeed
+    指控恰好是 other,但 blacklist 型指控会漏接,任意性不可接受)。
+    分组语义与判例见下文（#188 评审A P2 缓议：未来第二个良性源异
     ctype 时会全部并入首源 ctype 组、组标签失真——今日单良性源不可达，
     扩源时须改分组键）。
 
-    benign×指控逻辑产 verdict_conflict（spec 2026-09-06 设计的机制面）。
     宁少算不变式自动成立：良性证人不在 _ACCUSING → 不投票（组 conf 与
     顶层重融合池逐位不变）；corroborated 仅指控源；precedence 恒指控胜
     （良性不压制指控）。无指控组时良性断言以自身 ctype 成组 = 纯良性面

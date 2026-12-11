@@ -122,7 +122,7 @@ The `sources[]` breakdown is the full evidence for that field — who said what,
 Click a key's row to expand its details panel, which has four parts:
 
 - **Key info**: type, the canonical form (click to copy), and a button that exports STIX.
-- **Intelligence evidence**: one block per source that reported the key, in the same shape as for IPs — verdict, confidence, tags, malware families, first and last seen.
+- **Intelligence evidence**: one block per source that reported the key, in the same shape as for IPs — verdict, confidence, tags, malware families, first and last seen. File hash rows are the exception: no group-level confidence number, only a conclusion.
 - **Resolution**: always empty in this version. The project does not resolve domains to IPs: resolution either leaves the network or needs a local resolver, and neither path has been decided yet — so looking up a domain does not also look up the addresses it resolves to.
 - **Related keys**: the registrable domain it sits under (`a.b.example.com` → `example.com`; for a URL, the host name is used). Click it to query that domain — whether it has evidence of its own depends on whether a source filed a row for it (ThreatFox and tweetfeed domain rows, and URLhaus domain-host rows, do file evidence directly under the registrable domain); the "sits under" relation itself carries no first seen / last seen / observation count.
 
@@ -130,7 +130,7 @@ A few boundaries:
 
 - Evidence comes only from sources that carry domain / URL / hash rows (today ThreatFox, tweetfeed and URLhaus); their IP evidence is unchanged.
 - A key that is not in a key store comes back with no evidence, exactly like an IP: no evidence is not innocence.
-- Querying a file hash produces no score and no confidence number — only one of three conclusions: Malicious (at least one intel source reported it), Not found (no intel source lists it — that is "no record", not "clean"), or Not malicious (only benign intel sources said so). The STIX export emits an indicator only for Malicious, without confidence; the CSV export writes one of the three conclusion words (`malicious` / `not_found` / `benign`) in the `verdict` column and leaves the `verdict_confidence` column empty.
+- Querying a file hash produces no score and no confidence number — only one of three conclusions: Malicious (at least one intel source has an accusing row for it), Not found (no intel source lists it — that is "no record", not "clean"), or Not malicious (only benign intel sources said so). The STIX export emits an indicator only for Malicious, without confidence; the CSV export writes one of the three conclusion words (`malicious` / `not_found` / `benign`) in the `verdict` column and leaves the `verdict_confidence` column empty.
 - Sources differ in how URL evidence is filed: URLhaus files it under both the URL key and the host's domain; ThreatFox and tweetfeed file it under the URL key only.
 - The query API neither resolves nor leaves the network; in a batch, key rows arrive after the IP rows, so the tail is slower when there are many keys.
 
