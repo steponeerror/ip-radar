@@ -1,6 +1,6 @@
-"""留档存储层:路径与字节格式(H1,工单 #1042)。
+"""哈希留存存储层:路径与字节格式(H1,工单 #1042)。
 
-「留档」= 文件哈希被情报源列过的记录,源以后不再列出、我们自己继续保留的
+「哈希留存」= 文件哈希被情报源列过的记录,源以后不再列出、我们自己继续保留的
 那份(只给文件哈希做;代码一律用 retention,避开仓里已指「存档证据」的
 archive / has_archive,设计稿 §2.6)。本模块只管三件事:目录布局、键与
 定长值的字节格式、sources.json / index.lmdb.meta 两个旁证文件的读写。
@@ -47,7 +47,7 @@ ROW_COUNT_CAP = 255           # 封顶;255 = 255 或更多
 
 
 class RetentionError(Exception):
-    """留档操作失败(校验不过、映射到顶等);H2 接住记 _lag.json。"""
+    """哈希留存操作失败(校验不过、映射到顶等);H2 接住记 _lag.json。"""
 
 
 class RetentionBusy(RetentionError):
@@ -55,7 +55,7 @@ class RetentionBusy(RetentionError):
 
 
 class RetentionUnavailable(RetentionError):
-    """留档不可用:目录缺、.ptr 缺、格式版本不认(H3 接住:查询照常少留档行)。"""
+    """哈希留存不可用:目录缺、.ptr 缺、格式版本不认(H3 接住:查询照常少哈希留存行)。"""
 
 
 class StatsValue(NamedTuple):
@@ -71,7 +71,7 @@ class StatsValue(NamedTuple):
 
 
 def default_root() -> Path:
-    """缺省留档根目录:<data_dir>/hash-retention(设计稿 §1.1)。"""
+    """缺省哈希留存根目录:<data_dir>/hash-retention(设计稿 §1.1)。"""
     return data_dir() / "hash-retention"
 
 

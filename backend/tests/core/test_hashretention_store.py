@@ -300,10 +300,13 @@ def test_case14_unknown_version_unavailable_no_writes(tmp_path):
 
 # ── 用例 19/20/21:内存、半路崩、跳过 ──
 
-def test_case19_streaming_memory_under_64mb(tmp_path):
+def test_case19a_first_round_seen_set_under_32mb(tmp_path):
+    """P2-9(修批 3,拆 1/2):首轮量 _seen ——9 万行,阈值 32 MiB。
+    实测口径(P2-9 修批 3):15 万行实测峰值 21.5 MiB,32 MiB 只剩 1.49 倍
+    余量,不满足「≥2 倍」——降到 9 万行(10 万行实测 16.2 MiB 只有 1.98 倍,9 万 ≈14.6 MiB → 2.2 倍;旧
+    case19 的 64 MiB / 1.5 倍余量在别的 Python 版本上会抖)。整理阈值调大:
+    本用例量的是「一轮处理」的内存,别把缺省阈值的整理混进来。"""
     root = tmp_path / "hr"
-    # 整理阈值调大:本用例量的是「一轮处理」的内存,300k 条的数据文件够大,
-    # 修批 P1-3 后真实文件大小会越过缺省 64 MiB 阈值触发整理,别混进来
     store = RetentionStore(root, compaction_min_bytes=1 << 40)
 
     def gen(n, start=0):
@@ -312,26 +315,39 @@ def test_case19_streaming_memory_under_64mb(tmp_path):
 
     tracemalloc.start()
     base0 = tracemalloc.get_traced_memory()[0]
-    rep = store.apply_round("s", T1, gen(300_000))             # 生成器,不落列表
+    rep = store.apply_round("s", T1, gen(90_000))             # 生成器,不落列表
     peak = tracemalloc.get_traced_memory()[1]
     tracemalloc.stop()
-    assert rep.rows == 300_000 and rep.new == 300_000
+    assert rep.rows == 90_000 and rep.new == 90_000
     growth = peak - base0
-    print(f"case19: peak-base={growth/1048576:.1f} MiB, elapsed={rep.elapsed_s:.1f}s")
-    assert growth < 64 * 1024 * 1024
-    assert _counts(root) == (300_000, 300_000)
-    # 修批 P2-4:当天第二轮(原始文件 300k 行非空)——开头「找尾段 + 数行」
-    # 要一遍流式扫描(不 json.loads、不攒行);修批前 read_raw 整文件解两遍,
-    # 峰值远超 64 MB(评审估 100–170 MB)
+    print(f"case19a: peak-base={growth/1048576:.1f} MiB, elapsed={rep.elapsed_s:.1f}s")
+    assert growth < 32 * 1024 * 1024
+    assert _counts(root) == (90_000, 90_000)
+
+
+def test_case19b_second_round_streaming_scan_under_32mb(tmp_path):
+    """P2-9(修批 3,拆 2/2):第二轮(当天原始文件已 9 万行)开头的
+    「找没写完的末段 + 数行」要一遍流式扫描(scan_raw:不 json.loads、
+    不攒行;整文件解两遍的旧写法在这体量上峰值 50–85 MB → 红;阈值
+    32 MiB,余量 ≥2 倍)。"""
+    root = tmp_path / "hr"
+    store = RetentionStore(root, compaction_min_bytes=1 << 40)
+
+    def gen(n, start=0):
+        for i in range(start, start + n):
+            yield {"k": _k(i), "e": _ev(i)}
+
+    store.apply_round("s", T1, gen(90_000))                   # 造大文件(不量)
     tracemalloc.start()
     base0 = tracemalloc.get_traced_memory()[0]
-    rep2 = store.apply_round("s", T2, gen(1000, start=300_000))
+    rep2 = store.apply_round("s", T2, gen(1000, start=90_000))
     peak = tracemalloc.get_traced_memory()[1]
     tracemalloc.stop()
     assert rep2.rows == 1000 and rep2.new == 1000
     growth2 = peak - base0
-    print(f"case19 round2: peak-base={growth2/1048576:.1f} MiB, elapsed={rep2.elapsed_s:.1f}s")
-    assert growth2 <= 64 * 1024 * 1024
+    print(f"case19b: peak-base={growth2/1048576:.1f} MiB, elapsed={rep2.elapsed_s:.1f}s")
+    assert growth2 < 32 * 1024 * 1024
+    assert scan_raw(root / "raw" / "s" / "2026-12-11.jsonl.gz").lines == 91_000
 
 
 def test_case20_crash_midway_raw_persists_next_round_works(tmp_path):
@@ -1022,3 +1038,61 @@ def test_p2_6_status_lists_epoch_dirs_when_ptr_missing(tmp_path):
     assert any(ln.startswith("epoch dirs: ") and "index.lmdb.1" in ln
                for ln in lines)
     assert any("no index pointer" in ln for ln in lines)
+
+
+def test_case_a_non_contiguous_at_batch_boundary(tmp_path):
+    """8a:两批之间同一哈希第二次出现(不连续)→ 报告 non_contiguous 计数
+    (M 把 _seen 计数整块删掉 → 本条红)。batch_rows=1:每组一批,A|B|A。"""
+    root = tmp_path / "hr"
+    store = RetentionStore(root, batch_rows=1)
+    rows = [{"k": _k(1), "e": _ev(1)},
+            {"k": _k(2), "e": _ev(2)},
+            {"k": _k(1), "e": _ev(1, last_seen="2026-12-11T16:00:00Z")}]
+    rep = store.apply_round("s", T1, rows)
+    assert rep.non_contiguous == 1
+    assert (rep.new, rep.changed) == (2, 1)     # 第二次遇到 A 按「变了」处理
+
+
+def test_case_c_orphan_rows_reclaimed_by_rebuild(tmp_path, monkeypatch):
+    """8c:崩在两批之间 flush 与索引提交之间 → 原始行成孤儿,verify 1;
+    rebuild 收回孤儿行、指针切到新纪元、verify 0(case20b 手法;崩溃矩阵
+    ①唯一的收尾路径)。"""
+    root = tmp_path / "hr"
+    store = RetentionStore(root, batch_rows=1)
+    real_writer = store_mod.RawWriter
+
+    class BoomWriter(real_writer):
+        def flush(self):
+            raise RuntimeError("flush boom")
+
+    monkeypatch.setattr(store_mod, "RawWriter", BoomWriter)   # 公开名,不进补丁闸
+    with pytest.raises(RuntimeError):
+        store.apply_round("s", T1, [{"k": _k(1), "e": _ev(1)}])
+    monkeypatch.undo()
+    assert verify(root)[0] == 1                  # 原始行在、索引里没有
+    lines = rebuild_from_raw(root)
+    assert any("rebuild ok" in ln for ln in lines)
+    base = index_base(root)
+    assert _lmdb.read_ptr(base) == 2             # 指向新纪元(旧纪元 1 已删)
+    assert verify(root)[0] == 0
+
+
+def test_case_d_dry_run_leaves_disk_untouched(tmp_path):
+    """8d:dry-run 只回 lines——.ptr / .count 字节不变、旧纪元目录还在、
+    meta 不变(case22/32 原来只看退出码与 meta 的一个字段)。"""
+    root = tmp_path / "hr"
+    _seed_three_rounds(root)
+    base = index_base(root)
+    ptr_before = _lmdb.ptr_path(base).read_bytes()
+    count_before = _lmdb.count_path(base).read_bytes()
+    meta_before = read_meta(root)
+    dirs_before = sorted(p.name for p in base.parent.iterdir()
+                         if p.is_dir() and p.name.startswith(base.name + "."))
+    lines = rebuild_from_raw(root, dry_run=True)
+    assert any("dry-run ok" in ln for ln in lines)
+    assert _lmdb.ptr_path(base).read_bytes() == ptr_before
+    assert _lmdb.count_path(base).read_bytes() == count_before
+    assert read_meta(root) == meta_before
+    dirs_after = sorted(p.name for p in base.parent.iterdir()
+                        if p.is_dir() and p.name.startswith(base.name + "."))
+    assert dirs_after == dirs_before

@@ -1,6 +1,6 @@
-"""留档存储层:每轮更新、读面、状态、校验、从原始文件重建(H1,任务书 §7/§8)。
+"""哈希留存存储层:每轮更新、读面、状态、校验、从原始文件重建(H1,任务书 §7/§8)。
 
-一轮 = 一个源的一次重建提交成功之后,把它的哈希行交给留档的那一次处理
+一轮 = 一个源的一次重建提交成功之后,把它的哈希行交给哈希留存的那一次处理
 (apply_round)。原始文件先落盘、索引后提交:崩了只会出现「原始文件里有行、
 索引里还没有」(verify 报得出、rebuild 补得上),不会反过来。H2 负责接入
 rebuild_with_keys 与失败登记(_lag.json);本模块不读证据索引、不接查询。
@@ -9,7 +9,7 @@ rebuild_with_keys 与失败登记(_lag.json);本模块不读证据索引、不�
 (lmdb/cffi.py:757-762)。H3 的长期读者与本模块的写者(apply_round /
 needs_compaction / compact)在同一进程里开同一个纪元目录会撞「already
 open in this process」——本包的读写两面没有给进程内双开留缝。带键源的
-留档一步要么走子进程车道,要么 H3 设计进程内放手缝(读者登记表 + 写前
+哈希留存一步要么走子进程车道,要么 H3 设计进程内放手缝(读者登记表 + 写前
 让读者放手);进程内调 verify() / status() 同理会撞。
 
 给 H3 的两条(修批 2):RetentionReader 不是线程安全的(实例内 _env /
@@ -78,7 +78,7 @@ from ipdb._sources import _lmdb
 
 _log = logging.getLogger(__name__)
 
-BATCH_ROWS = 2000    # 每批行数:批界落盘,事务里最多攒两千条写入,内存不随整轮涨
+BATCH_ROWS = 2000    # 每批行数:两批之间落盘,事务里最多攒两千条写入,内存不随整轮涨
 
 
 @dataclass
@@ -160,7 +160,7 @@ class _Grouper:
 
 
 class _Writer:
-    """写事务包装:批界提交 + 映射写满(MapFull)关环境、大小翻倍记 meta、
+    """写事务包装:两批之间提交 + 映射写满(MapFull)关环境、大小翻倍记 meta、
     重开、重放本批(任务书 §6「内存映射大小」;起始大小经构造参数传)。
 
     get 看得到本事务之前已 put 的内容:同一轮里同一(哈希, 源)第二次出现
@@ -287,7 +287,7 @@ def _is_raw_name(name: str) -> bool:
 
 def _latest_prior_raw(root: Path, source: str, day) -> Path | None:
     """日期小于当天的最新一个原始文件(只认 YYYY-MM-DD.jsonl.gz 形制的
-    文件名,修批 2;ISO 字典序即时间序)。跨日半段用(崩溃矩阵①'',修批
+    文件名,修批 2;ISO 字典序即时间序)。跨日的没写完的那一段用(崩溃矩阵①'',修批
     P2-5);没有则 None。"""
     sdir = raw_dir(root) / source
     if not sdir.is_dir():
@@ -299,7 +299,7 @@ def _latest_prior_raw(root: Path, source: str, day) -> Path | None:
 
 
 class RetentionStore:
-    """写面:每轮更新(拿锁 → 截尾半段 → 追加原始 → 更新索引 → 记账 → 压缩)。
+    """写面:每轮更新(拿锁 → 截掉文件末尾没写完的那一段 → 追加原始 → 更新索引 → 记账 → 压缩)。
 
     实例不是线程安全的(备注 4,修批 3):一次只许一个线程调;写面抛
     RetentionError(RetentionBusy / RetentionUnavailable 都是它的子类,
@@ -324,7 +324,7 @@ class RetentionStore:
 
     def apply_round(self, source: str, round_at: datetime, rows,
                     *, epoch: int | None = None) -> RoundReport:
-        """一轮:一个源刚提交的哈希行进留档。rows 每项是 {"k": 标准写法, "e": 证据行}。
+        """一轮:一个源刚提交的哈希行进哈希留存。rows 每项是 {"k": 标准写法, "e": 证据行}。
 
         rows 是迭代器,不先变成列表;round_at 不带时区当 UTC。异常一路抛出去
         (H2 接住记 _lag.json);锁放在 finally 释放,原始文件半途已写的行也会
@@ -342,14 +342,14 @@ class RetentionStore:
             base = index_base(root)
             _lmdb.cleanup_stale(base)
             raw_file = raw_path(root, source, day)
-            # 一遍流式扫描(修批 P2-4):找尾段 + 数行不 json.loads、不攒行
+            # 一遍流式扫描(修批 P2-4):找没写完的那一段 + 数行不 json.loads、不攒行
             scan = scan_raw(raw_file)
             report.truncated_tail_bytes = truncate_partial_tail(raw_file, scan)
-            raw_lines_before = scan.lines       # 截掉半段后的完整行数(writer 起始行号)
+            raw_lines_before = scan.lines       # 截掉没写完的那一段后的完整行数(writer 起始行号)
             prev_raw = _latest_prior_raw(root, source, day)
             if prev_raw is not None:
-                # 跨日半段(崩溃矩阵①'',修批 P2-5):只查当天会把它永远留着,
-                # verify 长期假红;P1-1 成立后尾段只含没提交的行,截掉不丢证据
+                # 跨日的没写完的那一段(崩溃矩阵①'',修批 P2-5):只查当天会把它永远留着,
+                # verify 长期假红;P1-1 成立后没写完的那一段只含没提交的行,截掉不丢证据
                 report.truncated_tail_bytes += truncate_partial_tail(prev_raw)
             meta = read_meta(root)             # 版本不认 → RetentionUnavailable,不猜着写
             sources = read_sources(root)
@@ -455,14 +455,14 @@ class RetentionStore:
 class RetentionReader:
     """读的一方(H3 用,本票只做不用):一次前缀范围扫描取一个哈希的所有源
     (设计稿 §2.2/§4.2)。目录缺、.ptr 缺、版本不认 → RetentionUnavailable
-    (H3 接住:打一行 WARNING,查询照常,只少留档行)。
+    (H3 接住:打一行 WARNING,查询照常,只少哈希留存行)。
 
     非线程安全(备注 4,修批 3:实例内 _env / _epoch / meta 缓存无锁);
-    读不到留档抛 RetentionUnavailable、库字节坏抛 RetentionError(P2-3
+    读不到哈希留存抛 RetentionUnavailable、库字节坏抛 RetentionError(P2-3
     修批 3)——查询侧接住 RetentionError 即两类全接;[] 只许表示「这个
     哈希没有任何源的记录」。
 
-    修批 P2-2,跟纪元:压缩整理/重建会切 .ptr、删旧纪元目录。照
+    修批 P2-2,跟纪元:索引压实/重建会切 .ptr、删旧纪元目录。照
     backend/ipdb/_strkeys.py:244-275(read_rows)的写法——每次公开方法
     调用先读指针,变了就重开环境,上限 2 次;sources.json 与 meta 两个
     小文件每次调用重读(不缓存),新源首次归档后的行不再被跳掉。"""
@@ -548,7 +548,7 @@ class RetentionReader:
     def lookup(self, key: str) -> list:
         """标准写法哈希 → [(源名, StatsValue, 证据行列表), …]。不是哈希键 → []
         (查询侧只对哈希键调;防御:不让 ValueError 冒进 H3 的查询路径)。
-        读不到留档抛 RetentionUnavailable、库字节坏抛 RetentionError(P2-3,
+        读不到哈希留存抛 RetentionUnavailable、库字节坏抛 RetentionError(P2-3,
         修批 3):[] 只表示「这个哈希没有任何源的记录」。MapResizedError
         (写进程翻倍映射后本进程读环境作废,LMDB 文档)在本方法内消化
         一次:关环境重开再查,再失败原样抛(模块注释、类 docstring)。"""
@@ -613,7 +613,7 @@ class RetentionReader:
 
 def status(root: Path | str) -> tuple[int, list[str]]:
     """status 读数面:(退出码, 逐行输出)。0 正常;1 有失败登记(_lag.json 在)
-    或条数对不上;2 留档不可用(目录缺、指针缺、版本不认)(任务书 §8)。"""
+    或条数对不上;2 哈希留存不可用(目录缺、指针缺、版本不认)(任务书 §8)。"""
     root = Path(root)
     base = index_base(root)
     lines: list[str] = []
@@ -672,10 +672,10 @@ def status(root: Path | str) -> tuple[int, list[str]]:
 
 
 def verify(root: Path | str, source: str | None = None) -> tuple[int, list[str]]:
-    """verify 只读校验:(退出码, 逐行输出)。0 全过;1 有不一致(含尾部半段);
+    """verify 只读校验:(退出码, 逐行输出)。0 全过;1 有不一致(含文件末尾没写完的那一段);
     2 不可用(用法错由 argparse 退出 2)(任务书 §8)。
 
-    四件事:①原始文件每行能解、行数、尾部半段;②统计表条数 = .count;③索引
+    四件事:①原始文件每行能解、行数、文件末尾没写完的那一段;②统计表条数 = .count;③索引
     每条在原始文件里找得到出处(raw_day/raw_line 那几行的标准 JSON 与证据表
     逐字节相同,组内行序不计——证据表存的就是排序后的组,修批 P1-2);
     ④「原始文件里有、索引里没有的(哈希 × 源)」计数。
@@ -858,19 +858,19 @@ def check_rebuilt(stats_entries: int, raw_pairs: int) -> bool:
 
 def rebuild_from_raw(root: Path | str, *, dry_run: bool = False,
                      wait_s: float = LOCK_WAIT_S) -> list[str]:
-    """从原始文件回放重建索引(任务书 §8;旧索引不参与回放——它可能就是坏的)。
+    """从原始文件重建索引(任务书 §8;旧索引不参与重建——它可能就是坏的)。
 
-    回放按「源编号、日期、行号」顺序;同一行上的 round 当这一轮的时间,连续的
-    同一个(轮, 哈希)归成一组,走 _decide + _apply_group 同一份决策。回放里
+    重建按「源编号、日期、行号」顺序;同一行上的 round 当这一轮的时间,连续的
+    同一个(轮, 哈希)归成一组,走 _decide + _apply_group 同一份决策。重建过程里
     每一组都是「新」或「变了」(原始文件只存新哈希与内容变了的哈希),所以
     重建出来的 rounds / last_listed 是下界(设计稿 §1.3);meta.rebuilt 记真。
     核对不过:不切指针、删新纪元目录、抛 RetentionError(命令 error: 退 3,
-    P2-2 修批 3)。回放前先对每个原始文件跑一遍 scan_raw(P2-2 修批 3):
-    中间真损坏(zlib.error)的文件不回放——read_raw 遇 zlib.error 即停,
+    P2-2 修批 3)。重建前先对每个原始文件跑一遍 scan_raw(P2-2 修批 3):
+    中间真损坏(zlib.error)的文件不重建——read_raw 遇 zlib.error 即停,
     后面成员的行进不了重建,核对的两个数又同源恒过,指针会切到一份静默
     缺条的索引;真损坏 → 抛 RetentionError(消息带文件名、成员序号、字节
     偏移),指针不切、旧纪元不删;dry-run 不抛,列出 corrupt member 行后
-    直接返回(命令层回 1)。文件末尾没写完的那一段维持原处理:照常回放
+    直接返回(命令层回 1)。文件末尾没写完的那一段维持原处理:照常重建
     完整成员、打一行 note。
 
     运维命令,不进查询链:原始行逐文件解出(不跨文件攒),(哈希 × 源) 对
@@ -904,15 +904,15 @@ def rebuild_from_raw(root: Path | str, *, dry_run: bool = False,
             raise RetentionError(
                 f"raw dir(s) not in sources.json: {', '.join(unknown)}; "
                 "pointer not switched")
-        # 修批 P2-7③:别的 pid 留下的回放目录也清掉(cleanup_stale 只认数字
-        # 尾段,"rebuild.<pid>" 不在册),不让它们混进 status 的 epoch dirs
+        # 修批 P2-7③:别的 pid 留下的重建临时目录也清掉(cleanup_stale 只认数字
+        # 后缀,"rebuild.<pid>" 不在册),不让它们混进 status 的 epoch dirs
         stale = sorted(base.parent.glob(base.name + ".rebuild.*"))
         for d in stale:
             shutil.rmtree(d, ignore_errors=True)
         if stale:
             lines.append("cleaned stale rebuild dirs: "
                          + ", ".join(p.name for p in stale))
-        # P2-2(修批 3):回放前先把每个原始文件扫一遍(scan_raw 流式,不攒
+        # P2-2(修批 3):重建前先把每个原始文件扫一遍(scan_raw 流式,不攒
         # 行)。中间真损坏的文件拒绝重建(理由见 docstring);dry-run 列出
         # 问题行后直接返回,不抛。
         corrupt: list[str] = []
@@ -943,7 +943,7 @@ def rebuild_from_raw(root: Path | str, *, dry_run: bool = False,
             old_counts = {}
             lines.append(f"old index unreadable: {exc}; entry counts before "
                          "rebuild unavailable")
-        # 回放目录名尾段 "rebuild.<pid>" 非数字:next_epoch / cleanup_stale 都
+        # 重建临时目录名的后缀 "rebuild.<pid>" 非数字:next_epoch / cleanup_stale 都
         # 不把它当纪元目录;用完即删,崩了留下也无害(下次重建先 rmtree,P2-7③)。
         replay_dir = base.parent / (base.name + f".rebuild.{os.getpid()}")
         if replay_dir.exists():

@@ -1,11 +1,11 @@
-"""留档存储层:原始证据行文件(H1,任务书 §5;设计稿 §1.2)。
+"""哈希留存存储层:原始证据行文件(H1,任务书 §5;设计稿 §1.2)。
 
 一个源一天一个文件 raw/<源名>/<UTC 日期>.jsonl.gz;一批追加一个完整 gzip
-成员(multi-member:旧内容不重写;批界 flush 结束当前成员,修批 P1-1——
-「没结尾的尾段」恰好是还没提交的那一批)。写侧每行一条标准 JSON
+成员(multi-member:旧内容不重写;两批之间 flush 结束当前成员,修批 P1-1——
+「成员没写完 = 文件末尾没写完的那一段」恰好是还没提交的那一批)。写侧每行一条标准 JSON
 {"k": 标准写法, "e": 证据行原样, "round": 本轮 UTC 时间};一行对应源的
-一行证据。读侧逐成员解,尾部解不完的半段报出来不丢前面的行;追加前先把
-半段截掉——不截的话坏成员夹在中间,标准库 gzip 读到坏成员就停,后面的
+一行证据。读侧逐成员解,文件末尾解不完的那一段报出来不丢前面的行;追加前先把
+没写完的那一段截掉——不截的话坏成员夹在中间,标准库 gzip 读到坏成员就停,后面的
 好成员全被挡住(任务书 §15.5 探针实测)。中间真损坏(zlib.error)不截:
 合法前缀解压不会报错,报错 = 真损坏,只报不截(修批 P2-5)。
 
@@ -24,10 +24,10 @@ from ipdb._hashretention._layout import RetentionError, canonical_json
 
 class RawRead(NamedTuple):
     rows: list                    # 解出的行(dict)
-    tail: tuple | None            # (起始字节偏移, 字节数) 解不开的尾段;None = 干净
+    tail: tuple | None            # (起始字节偏移, 字节数) 解不开的没写完的那一段;None = 干净
     bad_lines: int                # 完整成员里 JSON 解不开(或非对象)的行数
-    tail_corrupt: bool = False    # 尾段是「中间真损坏」(zlib.error)而非「没写完」
-    tail_member: int = -1         # 尾段是第几个成员(从 0 数;报错消息用)
+    tail_corrupt: bool = False    # 没写完的那一段是「中间真损坏」(zlib.error)而非「没写完」
+    tail_member: int = -1         # 没写完的那一段是第几个成员(从 0 数;报错消息用)
 
 
 def raw_line(k: str, e: dict, round_s: str) -> bytes:
@@ -62,8 +62,8 @@ def _parse_lines(chunk: bytes) -> tuple[list, int]:
 
 
 def read_raw(path: Path) -> RawRead:
-    """逐成员解全部行;返回 (行, 尾段, 坏行数)。尾段 = 最后一个成员数据喂完
-    还没到 gzip 结尾(进程追加途中被杀留下的半段),前面的行照常给出。"""
+    """逐成员解全部行;返回 (行, 没写完的那一段, 坏行数)。没写完的那一段 = 最后一个成员数据喂完
+    还没到 gzip 结尾(进程追加途中被杀留下的没写完的那一段),前面的行照常给出。"""
     path = Path(path)
     if not path.exists():
         return RawRead([], None, 0)
@@ -88,7 +88,7 @@ def read_raw(path: Path) -> RawRead:
             tail_member = mi
             break
         if not d.eof:
-            tail = (pos, len(data) - pos)     # 成员未写完 = 半段(合法前缀)
+            tail = (pos, len(data) - pos)     # 成员未写完 = 没写完的那一段(合法前缀)
             tail_member = mi
             break
         more, nbad = _parse_lines(chunk)
@@ -107,11 +107,11 @@ class RawScan(NamedTuple):
 
 def scan_raw(path: Path) -> RawScan:
     """流式扫描:逐成员、逐块解压,数行不 json.loads、不把行收进列表
-    (修批 P2-4:一轮开头的「找尾段 + 数行」一遍过,内存不随当天文件涨)。
+    (修批 P2-4:一轮开头的「找没写完的那一段 + 数行」一遍过,内存不随当天文件涨)。
 
     行数口径 = 完整成员里换行符的个数:写侧保证一行一条标准 JSON + 一个
     换行(raw_line),本模块自己写出的文件两者相等;坏行文件不在这个前提里。
-    尾段(含损坏与否、成员序号)与 read_raw 同口径。"""
+    没写完的那一段(含损坏与否、成员序号)与 read_raw 同口径。"""
     path = Path(path)
     if not path.exists():
         return RawScan(0, None)
@@ -153,15 +153,15 @@ def scan_raw(path: Path) -> RawScan:
                     pending = 0
                     d = None
         if d is not None:
-            # 文件读完成员还没结束 = 半段(合法前缀;它的行属于截掉的区域,不计)
+            # 文件读完成员还没结束 = 没写完的那一段(合法前缀;它的行属于截掉的区域,不计)
             return RawScan(lines, (member_start, size - member_start), False, mi)
     return RawScan(lines, None)
 
 
 def truncate_partial_tail(path: Path, scan: "RawScan | None" = None) -> int:
-    """追加之前把尾部半段截掉;返回截掉的字节数(0 = 干净)。
+    """追加之前把文件末尾没写完的那一段截掉;返回截掉的字节数(0 = 干净)。
 
-    P1-1 之后「一批一段」:半段只可能是上次批界 flush(已提交)之后没写完的
+    P1-1 之后「一批一段」:没写完的那一段只可能是上次两批之间 flush(已提交)之后没写完的
     那几行,那一批的索引事务也没提交,截掉不丢已生效的东西(任务书 §5;
     read_raw 里「中间真损坏不截」的原注释从此重新成立;备注 3 修批 3:
     旧写法自引用行号早已过时)。
@@ -192,11 +192,11 @@ def count_lines(path: Path) -> int:
 
 
 class RawWriter:
-    """一批一个 gzip 成员:首行打开(追加方式)→ 写行 → 批界 flush 结束成员
+    """一批一个 gzip 成员:首行打开(追加方式)→ 写行 → 两批之间 flush 结束成员
     并 fsync → 下一行惰性开新成员;close 同 flush(重复 fsync 幂等)。
 
-    flush 结束当前成员(P1-1,修批):「没结尾的尾段」恰好是「上次 flush
-    之后 = 还没提交的那一批」——硬杀后下一轮截掉的只有没提交的行,批界
+    flush 结束当前成员(P1-1,修批):「成员没写完 = 文件末尾没写完的那一段」恰好是「上次 flush
+    之后 = 还没提交的那一批」——硬杀后下一轮截掉的只有没提交的行,两批之间
     同时变成真 fsync 边界,先于索引提交(P2-6 的掉电窗口一并堵上)。"""
 
     def __init__(self, path: Path, start_line: int = 0):
@@ -237,7 +237,7 @@ class RawWriter:
             os.close(fd)
 
     def flush(self) -> None:
-        """结束当前成员(写 gzip 结尾)+ fsync:批界 = 已提交数据的边界。"""
+        """结束当前成员(写 gzip 结尾)+ fsync:两批之间 = 已提交数据的边界。"""
         if self._gz is not None:
             self._gz.close()
             self._gz = None
