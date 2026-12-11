@@ -434,15 +434,49 @@ def _make_manager(sources, concurrency=2):
                          lock_for=lock_for, concurrency=concurrency)
 
 
-def _wait_terminal(mgr, timeout=5):
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        snap = mgr.snapshot()
-        if all(t["state"] in ("done", "failed", "cancelled")
-               for t in snap["tasks"]) and snap["tasks"]:
-            return snap
-        time.sleep(0.02)
-    return mgr.snapshot()
+def _wait_terminal(mgr, timeout=5, *, wait_batch=False):
+    """终态等待,#1037:事件驱动(wait_snapshot 谓词等待),不再 sleep 轮询。
+    唤醒源覆盖相位转移(_set_state)与终态记账(_settle 尾 _notify_lifecycle);
+    wait_batch=True 额外要求 _active_batch 已清槽(_maybe_finish_batch 把
+    批次置 done 后 _active_batch=None),即批次收口已完成——而 on_terminal
+    回调在 _settle 里先于 _notify_lifecycle,谓词满足时回调必已跑完。"""
+
+    def _all_terminal(snap):
+        return bool(snap["tasks"]) and all(
+            t["state"] in ("done", "failed", "cancelled")
+            for t in snap["tasks"])
+
+    if wait_batch:
+        return mgr.wait_snapshot(
+            lambda snap: _all_terminal(snap) and snap["batch"] is None,
+            timeout=timeout)
+    return mgr.wait_snapshot(_all_terminal, timeout=timeout)
+
+
+class _HookWaiter:
+    """on_terminal 回调等待(#1037):回调在 worker 线程毫秒级尾随终态
+    _set_state,只等任务状态就断言 seen 会竞态。锁内追加 + notify_all;
+    wait(count) 等到 len >= count,超时返回当前副本(不截断——若生产侧
+    多调/漏调,assert len(seen) == n 仍能抓住)。"""
+
+    def __init__(self):
+        self._seen: list[dict] = []
+        self._cv = threading.Condition()
+
+    def __call__(self, td: dict) -> None:
+        with self._cv:
+            self._seen.append(td)
+            self._cv.notify_all()
+
+    def wait(self, count: int, timeout: float = 5.0) -> list[dict]:
+        deadline = time.monotonic() + timeout
+        with self._cv:
+            while len(self._seen) < count:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                self._cv.wait(remaining)
+            return list(self._seen)
 
 
 def test_on_terminal_default_none_zero_intrusion():
@@ -455,10 +489,11 @@ def test_on_terminal_default_none_zero_intrusion():
 
 def test_hook_gets_readonly_snapshot_exactly_once():
     mgr = _make_manager([_FakeTaskSource("bad_src", fail=True)])
-    seen = []
-    mgr.on_terminal = seen.append
+    hook = _HookWaiter()
+    mgr.on_terminal = hook
     t = mgr.enqueue_one("bad_src")
     snap = _wait_terminal(mgr)
+    seen = hook.wait(1)                    # 等 worker 线程 _settle 跑完回调
     assert snap["tasks"][0]["state"] == "failed"
     assert len(seen) == 1
     td = seen[0]
@@ -466,19 +501,22 @@ def test_hook_gets_readonly_snapshot_exactly_once():
     assert td["state"] == "failed"
     assert td["error_code"] == "download"
     mgr._settle(mgr._tasks[t.id])          # cancel/finally 双结算竞态再现
-    assert len(seen) == 1, "_settled 幂等保证恰好一次"
+    assert len(hook.wait(1)) == 1, "_settled 幂等保证恰好一次"
 
 
 def test_hook_exception_swallowed_state_machine_intact():
     mgr = _make_manager([_FakeTaskSource("bad_src", fail=True)])
+    called = threading.Event()
 
     def boom(td):
+        called.set()                       # 证明回调确实被调过并抛错
         raise RuntimeError("detector down")
 
     mgr.on_terminal = boom
     bid = mgr.enqueue_batch(["bad_src"])
-    snap = _wait_terminal(mgr)
-    assert snap["tasks"][0]["state"] == "failed"   # 回调抛错不反噬状态机
+    snap = _wait_terminal(mgr, wait_batch=True)    # 批次收口完再断言
+    assert called.wait(5.0)                        # 回调抛错不反噬状态机
+    assert snap["tasks"][0]["state"] == "failed"
     # 批次计数照常(批次完成后 _active_batch 已释放,直查批次本体)
     assert mgr._batches[bid].to_dict() == {"id": bid, "state": "done",
                                            "done": 1, "total": 1}
@@ -511,12 +549,14 @@ def test_terminal_snapshot_carries_partial_failure(mod, ops_env):
     探测器由此产条;整源失败路径 partial_failure 恒 None(全败 raise)。"""
     mgr = _make_manager([_PartialTaskSource("vps_geofeeds"),
                          _FakeTaskSource("all_dead", fail=True)])
-    seen = []
-    mgr.on_terminal = seen.append
+    hook = _HookWaiter()
+    mgr.on_terminal = hook
     mgr.enqueue_batch(["vps_geofeeds", "all_dead"])
-    snap = _wait_terminal(mgr)
+    snap = _wait_terminal(mgr, wait_batch=True)    # 收口完再读回调结果
     states = {t["source"]: t["state"] for t in snap["tasks"]}
     assert states == {"vps_geofeeds": "done", "all_dead": "failed"}
+    seen = hook.wait(2)
+    assert len(seen) == 2
     by_src = {td["source"]: td for td in seen}
     assert by_src["vps_geofeeds"]["partial_failure"] == ["InterServer"]
     assert by_src["vps_geofeeds"]["partial_errors"] == {
