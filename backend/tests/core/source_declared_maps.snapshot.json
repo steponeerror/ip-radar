@@ -106,6 +106,19 @@
   "web-exploit": "exploit",
   "web-scan": "scanner"
  },
+ "NETAPI_FAMILY_MAP": {
+  "credential-attack": "brute-force",
+  "malware": "infected-system",
+  "post-login": "other",
+  "secret-hunting": "scanner",
+  "service-exploit": "exploit",
+  "service-scan": "scanner",
+  "spam": "spam",
+  "web-exploit": "exploit"
+ },
+ "NETAPI_TYPE_OVERRIDES": {
+  "malware-host": "malware-distribution"
+ },
  "NETUA_MAP": {
   "brute force": "brute-force",
   "ddos": "ddos",
