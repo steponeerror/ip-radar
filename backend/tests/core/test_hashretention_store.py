@@ -147,14 +147,15 @@ def test_case6_multi_row_group_sorted_list_unchanged_when_shuffled(tmp_path):
 def test_case9_two_sources_same_hash_adjacent_ids(tmp_path):
     root = tmp_path / "hr"
     store = RetentionStore(root)
-    store.apply_round("srcA", T1, [{"k": _k(1), "e": _ev(1)}])
-    store.apply_round("srcB", T1, [{"k": _k(1), "e": _ev(1, malware_name="famB")}])
+    # 源名故意让字母序 ≠ 分配序(zoo 先建 = 编号 1):M18「按名字重排编号」要红在这
+    store.apply_round("zoo", T1, [{"k": _k(1), "e": _ev(1)}])
+    store.apply_round("ant", T1, [{"k": _k(1), "e": _ev(1, malware_name="famB")}])
     with RetentionReader.open(root) as rd:
         hits = rd.lookup(_k(1))                                # 一次前缀扫描取全
-    assert [h[0] for h in hits] == ["srcA", "srcB"]
-    assert read_meta(root)["sources"]["srcA"]["round_at"] is not None
+    assert [h[0] for h in hits] == ["zoo", "ant"]
+    assert read_meta(root)["sources"]["zoo"]["round_at"] is not None
     assert json.loads((root / "sources.json").read_text())["ids"] == \
-        {"srcA": 1, "srcB": 2}
+        {"zoo": 1, "ant": 2}
 
 
 # ── 用例 11/12:从原始文件重建 ──
