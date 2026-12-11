@@ -1,4 +1,5 @@
-"""STIX 2.1 Bundle export adapter — the only file that imports stix2.
+"""STIX 2.1 Bundle export adapter — STIX modules (`_stix_build.py`) also
+import stix2.
 
 stix2 ships with the image (pre-installed via requirements.txt) — STIX export
 works out of the box. The ImportError path below is a defensive fallback for
