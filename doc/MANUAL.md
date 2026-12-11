@@ -436,6 +436,35 @@ The same switch as for parallel lookups (see **Spinning-disk deployments** above
 
 Why: on a spinning-disk box (production, 2026-11-30: 2 GB RAM + rotational disk + `mq-deadline`) a big source's child-process rebuild saturated the disk and starved the service's reads and log writes — even `/api/version` timed out at 20 s. What: the rebuild child of the subprocess lane (`IP_RADAR_REBUILD_SUBPROCESS=1`) sets its own IO priority to best-effort lowest at startup — `ioprio_set(IOPRIO_CLASS_BE, 7)`, the same as `ionice -c2 -n7` (disable with `IP_RADAR_REBUILD_IONICE=0`). On schedulers that ignore IO priorities (`mq-deadline`, `none`) this is a no-op; on `bfq` it takes effect, and under contention the rebuild gets only a small share (bfq shares by weight; the lowest level has the smallest weight) while it gets the whole disk when nothing else wants it. The idle class (`ionice -c3`) was deliberately rejected: it only grants bandwidth when the disk is otherwise unused; by that semantics, on a box with steady query traffic a big rebuild would barely progress and would be killed by the stall watchdog (`IP_RADAR_REBUILD_QUIET_MAX_MIN`, 60 minutes without child output counts as hung) and retried in a loop — this is inferred from the semantics, not measured. **On a spinning-disk machine set the disk's scheduler to `bfq`, otherwise the IO priority has no effect**: two files make it survive reboots — `/etc/modules-load.d/bfq.conf` (one line, `bfq`) and a udev rule `/etc/udev/rules.d/60-io-scheduler.rules` (one line, `ACTION=="add|change", KERNEL=="sd[a-z]", ATTR{queue/rotational}=="1", ATTR{queue/scheduler}="bfq"`); without a reboot, `echo bfq > /sys/block/<disk>/queue/scheduler` works until reboot. Check the current scheduler with `cat /sys/block/<disk>/queue/scheduler` (the bracketed one is active). How to confirm it works: on the host `ionice -p <child pid>` answers `best-effort: prio 7`; after a rebuild finishes the container log carries `rebuild child: IO priority set to best-effort lowest` (with the read-back value). If rebuilds get slow enough to approach the 60-minute silence line and log a stall, raise `IP_RADAR_REBUILD_QUIET_MAX_MIN`. This only covers the priority; the rebuild's own memory-map thrashing (a big source took seven hours and never finished on such a box) is #658.
 
+### Optional: built-in recursive resolver (off by default)
+
+The repo ships an optional recursive DNS resolver (Unbound) as a compose service. It is off unless you turn it on — a default deployment neither builds nor starts it, and the app ignores it.
+
+- `IP_RADAR_RESOLVER=unbound:5053` — the app's switch. Put it in `.env.local` (or your deployment's `.env`); empty or unset means resolution stays off.
+- `COMPOSE_PROFILES=resolver` — starts the resolver container. This one is compose's own variable: the command line or the project `.env` count; `.env.local` does not count for it.
+
+To enable both:
+
+```bash
+printf '\nIP_RADAR_RESOLVER=unbound:5053\n' >> .env.local
+COMPOSE_PROFILES=resolver docker compose up -d --build unbound
+docker compose up -d ipradar
+```
+
+Use `printf`, not `echo`: if `.env.local`'s last line has no trailing newline, `echo` appends onto it and corrupts the previous variable's value.
+
+The resolver publishes no ports — only containers on the compose default network can reach it. Its image is only built when you upgrade the pinned version (the Alpine repository keeps only the newest package release, so when upstream ships a new Unbound the old pin turns red at build time — bump the apk version in `docker/unbound/Dockerfile` and the image tag in `docker-compose.yml`, two places):
+
+```bash
+COMPOSE_PROFILES=resolver docker compose build unbound
+```
+
+Day-to-day upgrades (while the profile is on — given on the command line as `COMPOSE_PROFILES=resolver`, or set in `.env` — do not run a bare `up -d --build`: it rebuilds the resolver image too, and turns red as soon as upstream ships a new version):
+
+```bash
+docker compose up -d --build ipradar
+```
+
 ### Maintainer notes
 
 Two traps when cutting a release: the release commit must include at least one non-markdown file change (CI's `paths-ignore` skips `**.md`-only pushes, so an md-only release commit never triggers the tag↔CHANGELOG↔GitHub Release consistency gate); and on the deploy server `git fetch --tags` before build, or the version endpoint falls back to an older baseline and the banner false-announces.
