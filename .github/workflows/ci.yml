@@ -469,6 +469,12 @@ jobs:
       # 语法——钉住 ipradar 服务的 cap_drop == ["ALL"],误删加固块当场红。
       - name: Compose cap_drop ALL pinned (#761)
         run: docker compose config --format json | jq -e '.services.ipradar.cap_drop == ["ALL"]'
+      # D1 修批(评审第 7 条):unbound 服务两态钉住——误删 profile、误开端口、
+      # 误把 depends_on 改回硬依赖,当场红。
+      - name: Resolver service absent without profile (#1047)
+        run: COMPOSE_PROFILES= docker compose config --format json | jq -e '.services.unbound == null'
+      - name: Resolver profiled, portless, non-blocking (#1047)
+        run: COMPOSE_PROFILES=resolver docker compose config --format json | jq -e '.services.unbound.profiles == ["resolver"] and ((.services.unbound.ports // []) | length == 0) and .services.ipradar.depends_on.unbound.required == false'
       # CI-F2: 运行面健康门 —— 生产式端口/env:镜像自带 ENTRYPOINT(uvicorn :8000)
       # + ENV IP_RADAR_DATA_DIR=/app/data,compose 默认部署的 env 面即镜像默认
       # (其余 environment 块全为注释态),裸 run 即对齐生产默认面。
