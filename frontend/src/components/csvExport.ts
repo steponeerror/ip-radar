@@ -1,6 +1,6 @@
 import { isObservableResult } from "../api";
 import type { LookupResult, ObservableResult, ResultEvidence, RowResult } from "../api";
-import { threatSummary, classLabel, familyShort } from "./threatDisplay";
+import { threatSummary, classLabel, familyShort, isThreatChip } from "./threatDisplay";
 import { translate } from "../i18n/translate";
 
 export const CSV_HEADER =
@@ -69,7 +69,7 @@ function threatTags(r: ResultEvidence): string {
   const tags = Object.keys(r.classifications)
     .filter((t) => {
       const ca = r.classifications[t];
-      return ca.detected && ca.confidence > 0;
+      return isThreatChip(ca);   // #1041:哈希组不打分,检出就算
     })
     .map((type) => {
       const ca = r.classifications[type];
@@ -146,7 +146,7 @@ export function buildObservableCsvRow(r: ObservableResult): string {
     "",                            // as_name
     "false",                       // is_isp(非 IP 行无 ISP 概念)
     csvEscape(summary.verdict),    // 以下威胁证据列与 buildCsvRow 同构
-    String(summary.confidence),
+    summary.confidence === null ? "" : String(summary.confidence),   // #1041:哈希行不打分,留空(不出字符串 "null")
     csvEscape(threatTags(r)),
     String(depth.reporter_total),
     String(depth.verdict_conflict),

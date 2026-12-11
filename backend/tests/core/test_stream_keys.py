@@ -120,11 +120,20 @@ def test_key_row_result_shape_and_order(client):
     assert len(rows) == 3
     by_raw = {e["result"]["raw"]: e["result"] for e in rows}
     assert set(by_raw) == {DOMAIN_RAW, URL_RAW, HASH_RAW}
-    for raw, res in by_raw.items():
+    # 域名、URL 行老键序(#1041 起哈希行分叉:_hash_conclusion.conclude,
+    # 新键序 = 老 + conclusion / reporting_source_count,无 threat)
+    for raw in (DOMAIN_RAW, URL_RAW):
+        res = by_raw[raw]
         assert list(res) == ["key", "key_type", "raw", "classifications",
                              "attributes", "threat", "error"]
         assert res["raw"] == raw          # 用户原串
         assert res["error"] is None
+    hash_res = by_raw[HASH_RAW]
+    assert list(hash_res) == ["key", "key_type", "raw", "conclusion",
+                              "reporting_source_count", "classifications",
+                              "attributes", "error"]
+    assert hash_res["raw"] == HASH_RAW
+    assert hash_res["error"] is None
     assert by_raw[DOMAIN_RAW]["key"] == "evil.example"
     assert by_raw[DOMAIN_RAW]["key_type"] == "domain"
     assert "c2-server" in by_raw[DOMAIN_RAW]["classifications"]
@@ -136,6 +145,7 @@ def test_key_row_result_shape_and_order(client):
     assert by_raw[HASH_RAW]["key"] == "md5:d41d8cd98f00b204e9800998ecf8427e"
     assert by_raw[HASH_RAW]["key_type"] == "hash"
     assert "c2-server" in by_raw[HASH_RAW]["classifications"]
+    assert by_raw[HASH_RAW]["conclusion"] == "malicious"   # #1041
 
 
 def test_start_total_progress_monotonic_done_recognized(client):
