@@ -389,7 +389,16 @@ RELATION_DESTINATIONS: dict[str, tuple[Destination, ...]] = {
     "fused_to_evidence": (
         Destination("relationship_type", "standard", note="derived-from"),
         Destination("source_ref", "standard", note="融合 Indicator 或良性 opinion"),
-        Destination("target_ref", "standard", note="该组全部证据对象"),
+        Destination("target_ref", "standard",
+                    note="该组全部证据对象;含发布者 Indicator(A2:组内发布者"
+                         "行的 indicator_stix_id 在已入列对象里时也出一条)"),
+    ),
+    "fused_to_intrusion_set": (
+        Destination("relationship_type", "standard", note="indicates"),
+        Destination("source_ref", "standard", note="融合 Indicator"),
+        Destination("target_ref", "standard",
+                    note="团伙 intrusion-set(publisher_indicates,设计 6.5;"
+                         "A2 新产关系)"),
     ),
     "evidence_to_malware": (
         Destination("relationship_type", "standard", note="indicates"),

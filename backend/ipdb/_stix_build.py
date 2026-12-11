@@ -784,8 +784,13 @@ def bundle_for(key_out: dict, observations, groups, source_updated, *,
     raw_ids: frozenset[str] = frozenset()
     if raw_objects:
         raw_ids = frozenset(raw_objects)
-        entered = {o["id"] for o in objects} | set(raw_objects)
+        existing_ids = {o["id"] for o in objects}
+        entered = existing_ids | set(raw_objects)
         for oid in sorted(raw_objects):
+            if oid in existing_ids:
+                continue      # 同 id 已入列:不重复(老端点
+                              # append_related_objects 跳过 existing_ids
+                              # 同款防重;修批 P2-6 5)
             obj = dict(raw_objects[oid])
             obj.setdefault("id", oid)
             if obj.get("type") == "relationship" and (

@@ -123,7 +123,7 @@ Per-sample assertions live in `tests/core/test_stix_model_shapes.py`
 | syn-a2-authoritative-source | rir_abuse identity has non-empty `x_authoritative` |
 | syn-a2-no-location-no-asn | city+coords without country → no location object |
 | syn-a2-asn-zero | ASN 0 with as_name → no autonomous-system object |
-| syn-a2-zero-row-sources | one row for each of 32 evidence-producing sources that had zero rows |
+| syn-a2-zero-row-sources | one row for each of 33 evidence-producing sources that had zero rows |
 | perf-60 / perf-120 | real malicious rows stacked on one IPv4 (role=perf, timing only) |
 
 Deviation vs the A2 task table: the planned "5 spellings + Z-row same id"

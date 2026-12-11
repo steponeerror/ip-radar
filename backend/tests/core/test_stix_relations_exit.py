@@ -327,6 +327,26 @@ def test_derived_from_reaches_publisher_indicator(tmp_path):
                 assert ref in {x["id"] for x in bundle_wo["objects"]}
 
 
+@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 未安装")
+def test_bundle_for_skips_publisher_object_id_collisions(tmp_path):
+    """raw_objects 里键 = 已入列对象 id 时不重复入列(修批 P2-6 5;老端点
+    append_related_objects 跳过 existing_ids 同款防重)。"""
+    from ipdb._stix_model import fused_indicator_id
+    reg, src = _fake_registry(tmp_path)
+    result, inp, groups = reg.lookup_key_with_input(DOMAIN_WITH_EVIDENCE)
+    rel_objects = reg.related_objects(result)
+    raw = publisher_objects(rel_objects, inp.observations, src.stix_objects)
+    fused = fused_indicator_id("domain", DOMAIN_WITH_EVIDENCE, "c2-server")
+    raw = dict(raw)
+    raw[fused] = {"type": "identity", "id": fused, "name": "collision"}
+    key_out = _minimal_key_out("domain", DOMAIN_WITH_EVIDENCE, [],
+                               result=result)
+    bundle = bundle_for(key_out, inp.observations, groups, {}, asof=ASOF,
+                        republishes={}, raw_objects=raw)
+    ids = [o["id"] for o in bundle["objects"]]
+    assert len(ids) == len(set(ids)), "bundle 里出现重复 id"
+
+
 # ── 门 3 往返 + 2g:语料发布者行样本(ipv4:203.0.113.66) ────────────
 
 PUB_IND_CORPUS = "indicator--11111111-2222-3333-8444-555555555555"
