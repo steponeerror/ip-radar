@@ -177,3 +177,54 @@ def test_strkeys_family_not_in_sampling_pool(tmp_path: Path, monkeypatch):
             else:
                 os.environ[k] = v
     assert any("抽样池空" in f for f in fails), fails
+
+
+# ── 反查索引子库(#1031 K1)──
+
+
+def _make_strkeys_family_with_revindex(data_dir: Path, name: str, epoch: int,
+                                       entries: int, count: int | None) -> Path:
+    """「entries 行证据 + 1 个 revindex 命名子库 + .count 写 entries」的
+    键库族(K1 之后现役纪元的真实形状:主库多一条键字面 b"revindex"
+    的登记记录)。"""
+    base = _make_strkeys_family(data_dir, name, epoch, entries, count)
+    env_dir = data_dir / f"{name}.{epoch}"
+    env = lmdb.open(str(env_dir), map_size=1 << 20, subdir=True, max_dbs=1)
+    rdb = env.open_db(b"revindex")          # 登记记录落在主库
+    with env.begin(write=True, db=rdb) as txn:
+        txn.put(b"d" * 32 + b"\x00" + struct.pack(">I", 0), b"v")
+    env.close()
+    return base
+
+
+def test_strkeys_family_with_reverse_index_subdb_counts_rows_only(tmp_path):
+    """K1 #1031:带反查索引子库的键库族,逐键数跳过 b"revindex" 登记
+    记录后仍等于行数 → check_envs 零失败、entries == 行数。"""
+    d = tmp_path / "with_subdb"
+    d.mkdir()
+    _make_strkeys_family_with_revindex(d, "threatfox.csv.strkeys.lmdb",
+                                       epoch=2, entries=2, count=2)
+    opened, fails = br.check_envs(d)
+    assert fails == []
+    assert {f["base"].name: f["entries"] for f in opened} == {
+        "threatfox.csv.strkeys.lmdb": 2}
+
+
+def test_strkeys_family_extra_evidence_key_still_reported(tmp_path):
+    """K1 #1031:只多跳过子库名那一条——别的多键照样报「≠ env entries」
+    (证明对账没有改松)。"""
+    d = tmp_path / "extra_key"
+    d.mkdir()
+    base = _make_strkeys_family_with_revindex(d, "urlhaus.csv.strkeys.lmdb",
+                                              epoch=1, entries=2, count=2)
+    # 再塞一条 37 字节键(真键形状),.count 少 1 → 恰好一条对账失败
+    env_dir = d / "urlhaus.csv.strkeys.lmdb.1"
+    env = lmdb.open(str(env_dir), map_size=1 << 20, subdir=True)
+    with env.begin(write=True) as txn:
+        txn.put(hashlib.sha256(b"ghost").digest() + b"\x00"
+                + struct.pack(">I", 0), b'{"k":"ghost","e":{}}')
+    env.close()
+    opened, fails = br.check_envs(d)
+    assert len(fails) == 1 and "≠ env entries" in fails[0]
+    assert opened[0]["entries"] == 3
+    del base
