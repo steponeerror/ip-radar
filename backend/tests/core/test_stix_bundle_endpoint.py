@@ -278,13 +278,13 @@ def test_endpoint_deterministic_same_process(client):
     assert _strip(a.json()) == _strip(b.json())
 
 
-def test_scope_passed_to_lookup(pub_client, monkeypatch):
+def test_scope_passed_to_lookup(pub_client, key_client, monkeypatch):
     """带 key 且 api_scope 只许一个源的请求:分类、证据块、关系对象、
     发布者对象全部为空(不带范围的 key 同键非空;照 test_related_objects
-    test_scope_excludes 的发法)。键 = www.example.com,证据 / 关系 /
-    发布者对象全部来自假发布者源(ransomware_live),tiny_db 的
-    ipinfo_lite 是范围白名单里唯一真源 —— 漏把 scope 传进取数 / 关系 /
-    STIX 三处任意一处,本用例即红(修批 P1-2,原版空转)。"""
+    test_scope_excludes 的发法)。IP 键(6.6.6.6,走 lookup_with_input)
+    与非 IP 键(www.example.com,走 lookup_key_with_input,证据 / 关系 /
+    发布者对象全部来自假发布者源)各跑一遍 —— 漏把 scope 传进取数 /
+    关系 / STIX 三处任意一处,本用例即红(修批 P1-2,原版空转)。"""
     from conftest import KEY_JWT_SECRET
     import test_stix_relations_exit as _fx
     from ipdb import _apikeys, _auth
@@ -293,27 +293,31 @@ def test_scope_passed_to_lookup(pub_client, monkeypatch):
     _, all_token = asyncio.run(_apikeys.issue_key("a2-bundle-scope-all"))
     _, scoped_token = asyncio.run(
         _apikeys.issue_key("a2-bundle-scope", sources=["ipinfo_lite"]))
-    q = _fx.DOMAIN_WITH_EVIDENCE
     plain = TestClient(main.app)
-    r = plain.get("/api/stix/bundle", params={"q": q},
-                  headers={"Authorization": f"Bearer {all_token}"})
-    assert r.status_code == 200
-    full_report = bundle_objects_report(r.json())
-    full_block = full_report["x_ipradar_lookup"]
-    assert full_block["result"]["classifications"], "不带范围时分类非空"
-    assert full_block["related_objects"], "不带范围时关系对象非空"
-    r2 = plain.get("/api/stix/bundle", params={"q": q},
-                   headers={"Authorization": f"Bearer {scoped_token}"})
-    assert r2.status_code == 200
-    scoped = r2.json()
-    report = bundle_objects_report(scoped)
-    block = report["x_ipradar_lookup"]
-    assert block["result"]["classifications"] == {}
-    assert not report.get("x_ipradar_evidence"), "被排除源不得留证据块"
-    assert block["related_objects"] == []
     raw_ids = set(_fx.RAW_OBJECTS)
-    leaked = [o["id"] for o in scoped["objects"] if o["id"] in raw_ids]
-    assert not leaked, f"被排除源的发布者对象进了 bundle: {leaked}"
+    for cl, q, want_rel in ((key_client, "6.6.6.6", False),
+                            (pub_client, _fx.DOMAIN_WITH_EVIDENCE, True)):
+        r = plain.get("/api/stix/bundle", params={"q": q},
+                      headers={"Authorization": f"Bearer {all_token}"})
+        assert r.status_code == 200, q
+        full_report = bundle_objects_report(r.json())
+        full_block = full_report["x_ipradar_lookup"]
+        assert full_block["result"]["classifications"], f"不带范围时分类非空: {q}"
+        if want_rel:
+            assert full_block["related_objects"], "不带范围时关系对象非空"
+        r2 = plain.get("/api/stix/bundle", params={"q": q},
+                       headers={"Authorization": f"Bearer {scoped_token}"})
+        assert r2.status_code == 200, q
+        scoped = r2.json()
+        report = bundle_objects_report(scoped)
+        block = report["x_ipradar_lookup"]
+        assert block["result"]["classifications"] == {}, q
+        assert not report.get("x_ipradar_evidence"), \
+            f"被排除源不得留证据块: {q}"
+        assert block["related_objects"] == [], q
+        leaked = [o["id"] for o in scoped["objects"]
+                  if o["id"] in raw_ids]
+        assert not leaked, f"被排除源的发布者对象进了 bundle: {q} {leaked}"
 
 
 def test_single_bundle_request_queries_source_once(key_client):
