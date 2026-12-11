@@ -438,8 +438,9 @@ def _wait_terminal(mgr, timeout=5, *, wait_batch=False):
     """终态等待,#1037:事件驱动(wait_snapshot 谓词等待),不再 sleep 轮询。
     唤醒源覆盖相位转移(_set_state)与终态记账(_settle 尾 _notify_lifecycle);
     wait_batch=True 额外要求 _active_batch 已清槽(_maybe_finish_batch 把
-    批次置 done 后 _active_batch=None),即批次收口已完成——而 on_terminal
-    回调在 _settle 里先于 _notify_lifecycle,谓词满足时回调必已跑完。"""
+    批次置 done 后 _active_batch=None),即批次收口已完成;注意 _maybe_finish_batch
+    在 _settle 里早于 on_terminal 回调执行,断言回调结果仍须配合 _HookWaiter
+    或 Event 等待。"""
 
     def _all_terminal(snap):
         return bool(snap["tasks"]) and all(
