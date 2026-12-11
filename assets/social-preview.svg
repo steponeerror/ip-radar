@@ -67,7 +67,7 @@
   <text x="600" y="316" font-family="DejaVu Sans, sans-serif" font-size="96" font-weight="bold" fill="url(#word)">IP Radar</text>
   <!-- 标语拆两行:单行 34px 约 1066px 宽,从 x=604 起必然出 1280 画布(2026-12-05 前两版 PNG 都被切在「70 sour」)。 -->
   <text x="604" y="380" font-family="DejaVu Sans, sans-serif" font-size="30" fill="#94a3b8">Self-hosted threat intelligence</text>
-  <text x="604" y="422" font-family="DejaVu Sans, sans-serif" font-size="30" fill="#94a3b8">73 sources, one verdict</text>
+  <text x="604" y="422" font-family="DejaVu Sans, sans-serif" font-size="30" fill="#94a3b8">74 sources, one verdict</text>
 
   <!-- corner brackets -->
   <g stroke="#22d3ee" stroke-width="2.5" stroke-linecap="round" opacity="0.5" fill="none">
