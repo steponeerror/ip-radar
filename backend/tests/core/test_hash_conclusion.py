@@ -103,7 +103,13 @@ def test_two_accusing_sources_malicious_shape(tmp_path):
     assert res["conclusion"] == "malicious"
     assert res["reporting_source_count"] == 2
     assert "threat" not in res
+    assert set(res["classifications"]) == {"c2-server"}
     for cls in res["classifications"].values():
+        assert list(cls) == ["type", "verdict", "detected", "confidence",
+                             "algorithm", "corroborated", "reporter_total",
+                             "verdict_conflict", "has_archive", "malware_names",
+                             "details", "detail_families", "detail_first_seen",
+                             "detail_last_seen", "sources"]
         assert cls["confidence"] is None
         assert cls["algorithm"] == "none"
         assert cls["corroborated"] is True
@@ -121,9 +127,19 @@ def test_conclusion_of_excludes_derived_sources():
         EvidenceObservation(source="firehol", classification_type="c2-server",
                             verdict="malicious"),
     ]
-    conclusion, n_sources, _ = _hash_conclusion.conclusion_of(obs)
+    conclusion, n_sources = _hash_conclusion.conclusion_of(obs)
     assert conclusion == "malicious"
     assert n_sources == 1
+    # 组印证(评审 P2-4b):只有聚合器源指控时不算印证 —— conclude 的组级
+    # 过滤(o.source not in DERIVED_SOURCES)单独钉住,1b 上半段只钉了举报源数。
+    agg_obs = [
+        EvidenceObservation(source="firehol", classification_type="c2-server",
+                            verdict="malicious"),
+        EvidenceObservation(source="ipsum", classification_type="c2-server",
+                            verdict="malicious"),
+    ]
+    agg_res = _hash_conclusion.conclude(HASH_KEY, agg_obs, {})
+    assert agg_res["classifications"]["c2-server"]["corroborated"] is False
 
 
 # ── 用例 2:没有任何行 → not_found ─────────────────────────────────
@@ -134,6 +150,17 @@ def test_no_rows_not_found(tmp_path):
     res = reg.lookup_key("beefbeefbeefbeefbeefbeefbeefbeef")  # 没人有证据的哈希
     assert res["conclusion"] == "not_found"
     assert res["reporting_source_count"] == 0
+
+
+# ── 用例 2b:只有 informational 行 → not_found(设计稿 §5.1 表的字面结果,
+# 今天不可达:三个带哈希行的源 verdict 恒 malicious)──────────────
+
+def test_informational_only_not_found():
+    obs = [EvidenceObservation(source="threatfox", classification_type="c2-server",
+                               verdict="informational")]
+    conclusion, n_sources = _hash_conclusion.conclusion_of(obs)
+    assert conclusion == "not_found"
+    assert n_sources == 0
 
 
 # ── 用例 3:只有良性行 → benign ────────────────────────────────────
@@ -149,8 +176,11 @@ def test_only_benign_row_benign(tmp_path):
 # ── 用例 4:指控 × 良性同场 → malicious + verdict_conflict ─────────
 
 def test_accusing_plus_benign_conflict(tmp_path):
+    # 良性行 ctype 用 other(infra_services 的良性断言现实里就是异 ctype):
+    # 同 ctype 的话,「良性单独成组」的分组变异会和指控组同键并回一组,永不红。
     src = _KeySrc(tmp_path,
-                  {HASH_KEY: [dict(EVIDENCE), dict(BENIGN)]})
+                  {HASH_KEY: [dict(EVIDENCE),
+                              dict(BENIGN, classification_type="other")]})
     reg = _registry_with(tmp_path, src)
     res = reg.lookup_key(HASH_KEY)
     assert res["conclusion"] == "malicious"
@@ -193,6 +223,7 @@ def test_assess_evidence_matches_full_assessment(tmp_path):
     reg.ingest(inp, src, src.query_key(HASH_KEY))
     obs = inp.observations
     groups = group_observations(obs)
+    assert set(groups) == {"c2-server"}   # 夹具失效护栏:字典空则整段跳过
     for ctype, grp in groups.items():
         full = _assess_classification(list(grp))
         ev = assess_evidence(list(grp))
@@ -248,6 +279,19 @@ def test_stix_non_malicious_hash_no_indicator(conclusion):
     assert "indicator" not in [o["type"] for o in bundle["objects"]]
 
 
+@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 not installed")
+def test_stix_conclusion_malicious_group_disagreement_no_indicator():
+    # 双保险守卫(评审 P2-4e①/变异 M6):真实路径构造不出「结论非恶意但组
+    # verdict 是指控」——守卫是给手搭的或将来漂移的不一致行准备的,这里
+    # 手搭那种不一致形状,钉住「不出 indicator」的结果不变式。
+    res = _hash_result("malicious")
+    res["conclusion"] = "benign"
+    bundle = to_stix_bundle_for_key("hash", HASH_KEY, res, [])
+    assert bundle is not None
+    assert "file" in [o["type"] for o in bundle["objects"]]
+    assert "indicator" not in [o["type"] for o in bundle["objects"]]
+
+
 # ── 用例 9:单键端点 ────────────────────────────────────────────────
 
 def test_endpoint_hash_result_shape(client):
@@ -261,9 +305,13 @@ def test_endpoint_hash_result_shape(client):
     assert res["conclusion"] == "malicious"
     assert res["reporting_source_count"] == 1
     assert "threat" not in res
+    assert set(res["classifications"]) == {"c2-server"}
     for cls in res["classifications"].values():
         assert cls["confidence"] is None
         assert cls["algorithm"] == "none"
+        # 单源:非聚合器指控源只有 1 个,不算印证(评审 P2-4a;否则把
+        # conclude 里的 >= 2 改成 >= 1 这里照样绿)
+        assert cls["corroborated"] is False
     assert list(res) == HASH_KEY_ORDER
 
 

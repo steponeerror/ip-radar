@@ -6,6 +6,7 @@
    ④「展开低置信行」不展开哈希行。 */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { screen, within, fireEvent } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { renderWithI18n } from "../../test/i18nTestUtils";
 import { ResultTable } from "../ResultTable";
 import { SummaryBar } from "../ResultTable";
@@ -57,26 +58,49 @@ const ipLowConf: LookupResult = {
 
 afterEach(() => localStorage.clear());
 
+// 照 ResultTable.test.tsx「keyboard tooltips」组的写法:徽章 tabIndex=0,
+// tab 聚焦即开 tooltip;tab 上限同源放宽到 24(行内元素数随行型变)
+async function focusBadgeByTab(badge: HTMLElement): Promise<HTMLElement> {
+  for (let i = 0; i < 24 && document.activeElement !== badge; i += 1) {
+    await userEvent.tab();
+  }
+  return badge;
+}
+
 describe("ResultTable hash conclusion rows (#1041)", () => {
   beforeEach(() => resetLookupKeyCache());
 
-  it("①恶意哈希行:结论词、无数字、无字符串 null、标签列出分类芯片", () => {
+  it("①恶意哈希行:结论词、无数字、悬停说明不含 null、标签列出分类芯片", async () => {
     renderWithI18n(<ResultTable results={[hashMalicious]} />);
     const row = screen.getByText("d41d8cd98f00b204e9800998ecf8427e").closest("tr")!;
     expect(within(row).getByText("Malicious")).toBeInTheDocument();   // 结论词(hashConclusion.malicious)
-    // 判定格没有置信度数字(哈希不打分);整页没有 "null" 字符串
-    expect(within(row).queryByText("80")).not.toBeInTheDocument();
-    expect(screen.queryByText("null")).not.toBeInTheDocument();
     // 标签列出分类芯片(isThreatChip:检出就算,不看置信度)
     expect(within(row).getByText("C2")).toBeInTheDocument();
+    // 悬停说明(评审 P2-5①:tab 聚焦开 tooltip 后断言原文 —— 含结论词、
+    // 举报源数、corroborated,不含 confidence 数字也不含 "null" 字符串)
+    const chip = await focusBadgeByTab(within(row).getByText("Malicious"));
+    expect(chip).toHaveFocus();
+    const popup = await screen.findByText(/^Malicious · 1src · Corroborated$/,
+      { selector: "[data-slot='tooltip-content']" });
+    expect(popup).toBeVisible();
+    expect(popup).toHaveTextContent("Malicious");
+    expect(popup).toHaveTextContent("1src");
+    expect(popup).toHaveTextContent("Corroborated");
+    expect(popup).not.toHaveTextContent("null");
   });
 
-  it("②未查出的哈希行:显示「Not found」,固定说明在悬停里", () => {
+  it("②未查出的哈希行:显示「Not found」,固定说明在悬停里", async () => {
     renderWithI18n(<ResultTable results={[hashNotFound]} />);
     const row = screen.getByText("d41d8cd98f00b204e9800998ecf8427e").closest("tr")!;
     expect(within(row).getByText("Not found")).toBeInTheDocument();
     // 判定格是可聚焦的 tooltip 触发器(结论牌,不是 '-')
-    expect(within(row).getByText("Not found").closest("span")).toHaveAttribute("tabindex", "0");
+    const chip = within(row).getByText("Not found").closest("span")!;
+    expect(chip).toHaveAttribute("tabindex", "0");
+    // 悬停说明(评审 P2-5②:tab 聚焦开 tooltip,断言 notFoundNote 原文)
+    await focusBadgeByTab(chip);
+    const popup = await screen.findByText("No intel source has listed it; that does not mean it is clean.",
+      { selector: "[data-slot='tooltip-content']" });
+    expect(popup).toBeVisible();
   });
 
   it("③汇总条:两行哈希 + 一行高置信 IP → 无低置信数,出现不打分一项", () => {

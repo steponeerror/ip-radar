@@ -291,8 +291,9 @@ function ThreatTags({
 }
 
 function lowestConfidence(r: RowResult): number | null {
-  // #1041:文件哈希行不打分——组 confidence 全为 null(且非 IP 行没有 geo 面)
-  // → 回 null,不冒充数字(Math.min 混 null 会被当 0,不报错,必须显式滤)
+  // #1041:文件哈希行不打分——回 null 的条件是「是哈希行」(下方修批 1 的
+  // conclusion 键判据),不是「组全是 null」;null 不冒充数字(混进 Math.min
+  // 会被当 0,不报错,必须显式滤)
   const numeric = Object.values(r.classifications)
     .map((c) => c.confidence)
     .filter((c): c is number => c !== null);

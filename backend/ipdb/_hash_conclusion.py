@@ -15,16 +15,14 @@ from ._merge import assess_evidence, group_observations
 from . import _logodds as _lo
 
 
-def conclusion_of(observations: list) -> tuple[str, int, bool]:
-    """哈希行的(结论, 举报源数, 有没有真对立)。
+def conclusion_of(observations: list) -> tuple[str, int]:
+    """哈希行的(结论, 举报源数)。
 
     规则(设计稿 §5.1,所有者 2026-12-11 点名三个词):有指控行
     (verdict in _ACCUSING)→ malicious;没有指控行也没有良性行
     (verdict == "benign")→ not_found;只有良性行 → benign。
     举报源数 = 有指控行的源里去掉聚合器源(转载别人清单的不算举报,
-    名单单一真源 = _logodds.DERIVED_SOURCES,只对表、不碰系数运算);
-    真对立 = 指控行与良性行同场(组级仍由 assess_evidence 的
-    verdict_conflict 表达,这里给调用方一个顶层视角)。
+    名单单一真源 = _logodds.DERIVED_SOURCES,只对表、不碰系数运算)。
     """
     accusing = [o for o in observations if o.verdict in _ACCUSING]
     benign = [o for o in observations if o.verdict == "benign"]
@@ -33,11 +31,12 @@ def conclusion_of(observations: list) -> tuple[str, int, bool]:
     elif benign:
         conclusion = "benign"
     else:
+        # 只有 informational 行也落这里 → not_found:设计稿 §5.1 表的字面结果,
+        # 今天不可达(三个带哈希行的源 verdict 恒 malicious);用例钉住。
         conclusion = "not_found"
     n_sources = len({o.source for o in accusing
                      if o.source not in _lo.DERIVED_SOURCES})
-    conflict = bool(accusing) and bool(benign)
-    return conclusion, n_sources, conflict
+    return conclusion, n_sources
 
 
 def conclude(key: str, observations: list, attributes: dict) -> dict:
@@ -57,7 +56,7 @@ def conclude(key: str, observations: list, attributes: dict) -> dict:
                        and o.source not in _lo.DERIVED_SOURCES}
         ca.corroborated = len(acc_sources) >= 2
         classifications[ctype] = classification_to_dict(ca)
-    conclusion, n_sources, conflict = conclusion_of(observations)
+    conclusion, n_sources = conclusion_of(observations)
     return {
         "key": key, "key_type": None, "raw": None,
         "conclusion": conclusion,
