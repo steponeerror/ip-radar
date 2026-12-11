@@ -59,6 +59,7 @@ class _KeySrc(CsvSource):
     def __init__(self, data_dir, rows_by_key=None):
         super().__init__(data_dir)
         self.rows_by_key = rows_by_key or {}
+        self.query_calls = 0
 
     def parse_row(self, row):
         return {"_ip": row[0]}
@@ -77,9 +78,17 @@ class _IpEvSrc(CsvSource):
     stale_days = 1
     reliability = 0.8
 
+    def __init__(self, data_dir, rows_by_key=None):
+        super().__init__(data_dir)
+        self.query_calls = 0
+
     def parse_row(self, row):
         return {"_ip": row[0], "classification_type": row[1],
                 "verdict": row[2], "confidence": int(row[3])}
+
+    def query(self, ip: str):
+        self.query_calls += 1      # 公开计数器(修批 P2-6 6):钉 M4
+        return super().query(ip)
 
 
 @pytest.fixture()
@@ -98,7 +107,9 @@ def key_client(tmp_path, tiny_db):
     ipsrc.rebuild()
     ipsrc.load()
     _registry.install_sources(list(_registry.sources()) + [src, ipsrc])
-    return TestClient(main.app, headers=SAME_ORIGIN)
+    client = TestClient(main.app, headers=SAME_ORIGIN)
+    client.ipsrc = ipsrc     # 供 query_calls 计数断言(修批 P2-6 6)
+    return client
 
 
 # ── 门 6a:老端点响应不变(装配函数抽出没改响应) ─────────────────
@@ -135,20 +146,36 @@ def test_old_lookup_endpoint_response_unchanged(key_client, client, client_v6):
 
     import ipaddress
     cases = [
-        (client, "8.8.8.8", lambda q: _manual_ip(q, ipaddress.ip_address(q))),
+        (client, "8.8.8.8", lambda q: _manual_ip(q, ipaddress.ip_address(q)),
+         {"type": "ipv4", "value": "8.8.8.8", "raw": "8.8.8.8"}),
         (client_v6, "2A00:1450:4001:0:0:0:0:1",
-         lambda q: _manual_ip(q, ipaddress.ip_address(q))),
-        (key_client, "www.example.com", _manual_non_ip),
-        (key_client, "https://example.com/phish", _manual_non_ip),
-        (key_client, "sha256:" + "ab" * 32, _manual_non_ip),
+         lambda q: _manual_ip(q, ipaddress.ip_address(q)),
+         {"type": "ipv6", "value": "2a00:1450:4001::1",
+          "raw": "2A00:1450:4001:0:0:0:0:1"}),
+        (key_client, "www.example.com", _manual_non_ip,
+         {"type": "domain", "value": "www.example.com",
+          "raw": "www.example.com"}),
+        (key_client, "https://example.com/phish", _manual_non_ip,
+         {"type": "url", "value": "https://example.com/phish",
+          "raw": "https://example.com/phish"}),
+        (key_client, "sha256:" + "ab" * 32, _manual_non_ip,
+         {"type": "hash", "value": "sha256:" + "ab" * 32,
+          "raw": "sha256:" + "ab" * 32}),
     ]
-    for cl, q, manual in cases:
+    for cl, q, manual, want_key in cases:
         r = cl.get("/api/lookup", params={"q": q})
         assert r.status_code == 200, (q, r.status_code)
         got = r.json()
         want = manual(q)
         assert got == want, q
         assert list(got.keys()) == list(want.keys()), q
+        # 不经过 build_lookup_key_out 的守卫(修批 P2-3):顶层键序、key 与
+        # resolver 字面值写死在这里,两侧同错时这里仍红。
+        assert list(got.keys()) == ["key", "result", "related",
+                                    "related_objects", "resolver"], q
+        assert got["key"] == want_key, q
+        assert got["resolver"] == {"configured": False,
+                                   "reachable": None}, q
 
 
 # ── 门 7:新端点契约 ─────────────────────────────────────────────────
@@ -180,7 +207,6 @@ def test_route_shape():
 @pytest.mark.skipif(not _HAS_STIX2, reason="stix2 未安装")
 def test_bundle_passes_gates_on_endpoint_output(client, tmp_path):
     import stix2
-    from ipdb import _batch_pool
     from ipdb._stix_model import check_against_envelope
     r = client.get("/api/stix/bundle", params={"q": "8.8.8.8"})
     assert r.status_code == 200
@@ -232,12 +258,13 @@ def test_endpoint_501_when_stix2_missing(client, monkeypatch):
 def test_endpoint_deterministic_same_process(client):
     """同进程对同一键连打两次,去掉跟请求时刻走的字段后逐字节相同
     (同时间锚的函数级验证在语料 test_deterministic,A1 已有)。"""
-    import re as _re
     a = client.get("/api/stix/bundle", params={"q": "8.8.8.8"})
     b = client.get("/api/stix/bundle", params={"q": "8.8.8.8"})
     assert a.status_code == b.status_code == 200
+    # 对象 id 是确定的;顶层 bundle 的 id 本函数碰不到(只序列化 objects),
+    # volatile 只剥时间类字段(修批 P2-5,原多剥 "id" 削弱了编号守卫)。
     volatile = {"created", "modified", "published", "valid_from",
-                "first_observed", "last_observed", "x_ipradar_asof", "id"}
+                "first_observed", "last_observed", "x_ipradar_asof"}
 
     def _strip(bundle):
         objs = []
@@ -251,23 +278,50 @@ def test_endpoint_deterministic_same_process(client):
     assert _strip(a.json()) == _strip(b.json())
 
 
-def test_scope_passed_to_lookup(client, monkeypatch):
-    """带 key 且 api_scope 只许一个源的请求:x_ipradar_lookup.result 里
-    只出现那个源(照 test_related_objects test_scope_excludes 的发法)。"""
+def test_scope_passed_to_lookup(pub_client, monkeypatch):
+    """带 key 且 api_scope 只许一个源的请求:分类、证据块、关系对象、
+    发布者对象全部为空(不带范围的 key 同键非空;照 test_related_objects
+    test_scope_excludes 的发法)。键 = www.example.com,证据 / 关系 /
+    发布者对象全部来自假发布者源(ransomware_live),tiny_db 的
+    ipinfo_lite 是范围白名单里唯一真源 —— 漏把 scope 传进取数 / 关系 /
+    STIX 三处任意一处,本用例即红(修批 P1-2,原版空转)。"""
     from conftest import KEY_JWT_SECRET
+    import test_stix_relations_exit as _fx
     from ipdb import _apikeys, _auth
     monkeypatch.setenv("IP_RADAR_API_JWT_SECRET", KEY_JWT_SECRET)
     asyncio.run(_auth.init_auth_db())
-    _, token = asyncio.run(
+    _, all_token = asyncio.run(_apikeys.issue_key("a2-bundle-scope-all"))
+    _, scoped_token = asyncio.run(
         _apikeys.issue_key("a2-bundle-scope", sources=["ipinfo_lite"]))
+    q = _fx.DOMAIN_WITH_EVIDENCE
     plain = TestClient(main.app)
-    r = plain.get("/api/stix/bundle", params={"q": "8.8.8.8"},
-                  headers={"Authorization": f"Bearer {token}"})
+    r = plain.get("/api/stix/bundle", params={"q": q},
+                  headers={"Authorization": f"Bearer {all_token}"})
     assert r.status_code == 200
-    block = bundle_objects_report(r.json())["x_ipradar_lookup"]
-    for ca in block["result"]["classifications"].values():
-        assert all(d.get("source") == "ipinfo_lite"
-                   for d in ca.get("details") or [])
+    full_report = bundle_objects_report(r.json())
+    full_block = full_report["x_ipradar_lookup"]
+    assert full_block["result"]["classifications"], "不带范围时分类非空"
+    assert full_block["related_objects"], "不带范围时关系对象非空"
+    r2 = plain.get("/api/stix/bundle", params={"q": q},
+                   headers={"Authorization": f"Bearer {scoped_token}"})
+    assert r2.status_code == 200
+    scoped = r2.json()
+    report = bundle_objects_report(scoped)
+    block = report["x_ipradar_lookup"]
+    assert block["result"]["classifications"] == {}
+    assert not report.get("x_ipradar_evidence"), "被排除源不得留证据块"
+    assert block["related_objects"] == []
+    raw_ids = set(_fx.RAW_OBJECTS)
+    leaked = [o["id"] for o in scoped["objects"] if o["id"] in raw_ids]
+    assert not leaked, f"被排除源的发布者对象进了 bundle: {leaked}"
+
+
+def test_single_bundle_request_queries_source_once(key_client):
+    """一次 bundle 请求对单个假源只 query 一次(修批 P2-6 6,变异 M4 的
+    红位:IP 键改走 _batch_pool 再单独 collect 一次 → 计数变 2)。"""
+    r = key_client.get("/api/stix/bundle", params={"q": "6.6.6.6"})
+    assert r.status_code == 200
+    assert key_client.ipsrc.query_calls == 1
 
 
 # ── 门 3:原样块原样(端点一级) ─────────────────────────────────
