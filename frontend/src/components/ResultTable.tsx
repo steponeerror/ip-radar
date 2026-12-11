@@ -668,8 +668,9 @@ const STICKY_VERDICT_TD =
 const STICKY_THREAT_TD =
   "px-3 py-2 w-(--frozen-tag) max-w-(--frozen-tag) whitespace-normal sm:sticky sm:right-0 sm:bg-zinc-950 sm:group-hover:bg-zinc-900 sm:group-focus-visible:outline-2 sm:group-focus-visible:-outline-offset-2 sm:group-focus-visible:outline-ring";
 
-// #1019 行展开处的错误兑底(与结果区同一个兑底形态;错误详情只在控制台)。
-// resetKey 用该行是否展开:收起再展开即换一把钥匙,边界自动复位。
+// #1019 行展开处的错误兜底(与结果区同一个兜底形态;错误详情只在控制台)。
+// 行级边界不带 resetKey(修批 P2-3):面板只在展开时挂载——收起时整行卸载、
+// 再展开重新挂载,边界自动复位,行级传恒真的钥匙是冗余。
 const rowPanelFallback = (error: Error, reset: () => void) => (
   <RegionErrorFallback error={error} reset={reset} />
 );
@@ -765,7 +766,7 @@ function ObservableRow({ r, view, isExpanded, colCount, onToggle, onExportStix, 
         <tr className="fade-in">
           <td colSpan={colCount} className="px-5 py-3 bg-zinc-900/60 border-b border-zinc-800/40">
             {/* #1019:行级错误边界——这一行显示出错只坏这一行,表格和其它行照常。 */}
-            <ErrorBoundary resetKey={isExpanded} fallback={rowPanelFallback}>
+            <ErrorBoundary fallback={rowPanelFallback}>
               <ObservableDetailPanel
                 r={r}
                 onExportStix={onExportStix}
@@ -1411,7 +1412,7 @@ export function ResultTable({ results, placeholderIps, streaming, onRelatedKeyQu
                           // 空态 + 相关键;STIX 导出按钮在面板顶部,导的是本行)
                           // #1019:两处展开面板各包一层行级错误边界(见上方
                           // rowPanelFallback 注释)——一行出错不拖垮整张表。
-                          <ErrorBoundary resetKey={expanded.has(rowId)} fallback={rowPanelFallback}>
+                          <ErrorBoundary fallback={rowPanelFallback}>
                             <ObservableDetailPanel
                               r={r}
                               onExportStix={() => { void exportRowStix(r); }}
@@ -1421,7 +1422,7 @@ export function ResultTable({ results, placeholderIps, streaming, onRelatedKeyQu
                         ) : r.is_reserved ? (
                           <div className="text-xs text-muted-foreground">{t("reserved.notice")}</div>
                         ) : (
-                          <ErrorBoundary resetKey={expanded.has(rowId)} fallback={rowPanelFallback}>
+                          <ErrorBoundary fallback={rowPanelFallback}>
                             <IpDetailPanel r={r} />
                           </ErrorBoundary>
                         )}

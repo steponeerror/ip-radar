@@ -64,14 +64,17 @@ export function RegionErrorFallback({ reset }: { error: Error; reset: () => void
   const { t } = useI18n();
   return (
     <div
-      role="alert"
       className="flex items-center justify-between gap-3 rounded-lg border border-red-400/30 bg-red-400/10 px-4 py-2 text-sm text-red-400"
     >
-      <span>{t("errorBoundary.region")}</span>
+      {/* #1019 修批 P2-2:role=alert 挪到纯文字节点(挂在含按钮的容器上,屏幕
+          阅读器会连按钮标签一起播报,先例 ResultTable #852 注释) */}
+      <span role="alert">{t("errorBoundary.region")}</span>
+      {/* #1019 修批 P1-1:悬停不压暗底色(容器已铺 bg-red-400/10,按钮再叠一层
+          同色浅色模式文字对比度掉到 4.5:1 以下),改走边框加深 */}
       <button
         type="button"
         onClick={reset}
-        className="rounded-md border border-red-400/40 px-3 py-1 text-xs font-medium text-red-300 transition-colors hover:bg-red-400/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="rounded-md border border-red-400/40 px-3 py-1 text-xs font-medium text-red-300 transition-colors hover:border-red-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
         {t("errorBoundary.retry")}
       </button>
@@ -85,10 +88,11 @@ export function AppErrorFallback({ error }: { error: Error }) {
   const [showDetails, setShowDetails] = useState(false);
   return (
     <div
-      role="alert"
       className="mx-auto my-24 max-w-md space-y-4 rounded-lg border border-zinc-800 bg-zinc-900 p-6 text-center"
     >
-      <p className="text-sm text-zinc-300">{t("errorBoundary.app")}</p>
+      {/* #1019 修批 P2-2:role=alert 挪到纯文字节点(应用级卡展开还会把整段
+          堆栈连着播报) */}
+      <p role="alert" className="text-sm text-zinc-300">{t("errorBoundary.app")}</p>
       <div>
         <button
           type="button"
@@ -103,12 +107,13 @@ export function AppErrorFallback({ error }: { error: Error }) {
           type="button"
           onClick={() => setShowDetails(!showDetails)}
           aria-expanded={showDetails}
+          aria-controls="app-error-details"
           className="text-xs text-muted-foreground transition-colors hover:text-zinc-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           {showDetails ? t("errorBoundary.hideDetails") : t("errorBoundary.details")}
         </button>
         {showDetails && (
-          <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-all rounded-md bg-zinc-950 p-3 text-left text-xs text-muted-foreground">
+          <pre id="app-error-details" className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-all rounded-md bg-zinc-950 p-3 text-left text-xs text-muted-foreground">
             {error?.stack ?? String(error)}
           </pre>
         )}
