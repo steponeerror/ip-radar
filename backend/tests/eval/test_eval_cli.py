@@ -214,3 +214,89 @@ def test_cli_single_source_run_seed_reaches_artifact(tmp_path, monkeypatch, caps
     out = _json.loads(capsys.readouterr().out)
     assert out["run_seed"] == 7
     assert out["candidate_touched_n"] == 25
+
+
+def test_cli_sentinel_keyed_source_dispatches_lookup_key(tmp_path, capsys):
+    """只键源 --sentinel 的 CLI 分派(#1069 实测 #1071 回归):评估面
+    namespace 此前漏暴露 lookup_key,`--sentinel <只键源>` 在
+    key_sentinel_probe 的 registry.lookup_key 调用处 AttributeError——
+    前置票测试直传真 Registry 没走 CLI,#1069 顺带修(包装见
+    __main__.py lookup_key,与 lookup 同形、零额外过滤)。注册表换表
+    走公开正门 install_sources(autouse 夹具快照恢复;真键库 + 真
+    lookup_key → 生产读路径,不打私名 patch,patch 基线不升)。20 键
+    = 探针全数帽(N=20 时 20/20,不多算不少算)。变异锚:删掉
+    __main__.py 的 lookup_key 包装或 namespace 注册行,本用例必红
+    (AttributeError);替身 namespace 自带 lookup_key 探不到生产
+    namespace 的回归,真锚是同文件的
+    test_real_registry_namespace_exposes_lookup_key_delegation。"""
+    import json as _json
+    from pathlib import Path
+
+    import pytest
+
+    import ipdb._registry as reg_mod
+    from ipdb._eval.__main__ import main
+    from ipdb._strkeys import rebuild_with_keys
+    from ipdb._source_base import Source
+
+    class _Ev:
+        """Evidence 同构最小桩(to_dict 形状,照 test_strkeys.py)。"""
+
+        def __init__(self, d):
+            self._d = d
+
+        def to_dict(self):
+            return dict(self._d)
+
+    class _KeyedCliSource(Source):
+        """只键源桩:harvest 恒空(ip_rows=False 的声明义),键行走
+        harvest_keys;rebuild 走真实 Source.rebuild 提交链。"""
+
+        name = "keyonlycli"
+        filename = "keyonlycli.csv"
+        url = ""
+        category = "threat"
+        fields = ("marker",)
+        has_keys = True
+        ip_rows = False
+
+        def __init__(self, data_dir):
+            super().__init__(Path(data_dir))
+            self._path.write_text("# keyed-only cli raw\n")
+            self.keys = [f"sink{i}.example.org" for i in range(20)]
+
+        def harvest(self):
+            return iter(())
+
+        def harvest_keys(self):
+            for k in self.keys:
+                yield k, _Ev({"classification_type": "c2-server",
+                              "verdict": "malicious", "marker": k})
+
+    src = _KeyedCliSource(tmp_path)
+    rebuild_with_keys(src)
+    reg_mod.install_sources([src])
+    with pytest.raises(SystemExit) as ei:    # rc 契约:pass=True → 0
+        main(["--sentinel", "keyonlycli"])
+    assert ei.value.code == 0
+    out = capsys.readouterr().out
+    assert "channel=key" in out
+    assert "pass=True" in out
+    assert _json.loads('{"ok": true}')["ok"] is True   # json 可用性钉(非断言主体)
+
+
+def test_real_registry_namespace_exposes_lookup_key_delegation():
+    """评估面 namespace 暴露 lookup_key 且委托真 Registry.lookup_key
+    (#1069 回归金丝:#1071 的只键源哨兵分支调 registry.lookup_key,评估
+    面 namespace 此前漏暴露,--sentinel <只键源> 必 AttributeError;
+    前置票测试直传真 Registry 没走到这。删掉 __main__.py 的 lookup_key
+    包装或 SimpleNamespace 注册行,本用例必红——CLI 分派替身测不到生产
+    namespace,本条是真锚)。查一个不存在的键:调用链活着即可,不碰库。"""
+    import ipdb._eval.__main__ as M
+
+    ns = M._real_registry()
+    assert hasattr(ns, "lookup_key"), (
+        "评估面 namespace 缺 lookup_key —— 只键源 --sentinel 会崩(#1069 回归)")
+    res = ns.lookup_key("nonexistent-key.example")
+    assert res["error"] is None
+    assert res["classifications"] == {}
