@@ -359,9 +359,11 @@ def _iter_gzip_chunks(path: Path) -> Iterator[bytes]:
                     member_out.append(out)
                 if d.eof:
                     # 成员完整结束(尾部 CRC32 与 ISIZE 校验已过):此刻才
-                    # 对外吐,member_start 推到下一成员起点
-                    yield b"".join(member_out)
-                    member_out = []
+                    # 对外吐,member_start 推到下一成员起点。交换后逐段
+                    # yield(修批 2 P1-1):b"".join 会把整成员明文再拷
+                    # 一遍,峰值内存翻倍,且下游线性拆行要的是分段
+                    chunks, member_out = member_out, []
+                    yield from chunks
                     member_start += fed_cur
                     fed_cur = 0
                     d = zlib.decompressobj(16 + zlib.MAX_WBITS)
@@ -383,12 +385,16 @@ def iter_daily_gzip_lines(path: Path) -> Iterator[bytes]:
     try:
         for chunk in _iter_gzip_chunks(path):
             buf += chunk
-            while True:
-                nl = buf.find(b"\n")
-                if nl < 0:
-                    break
-                line, buf = buf[:nl], buf[nl + 1:]
-                yield line
+            # 线性拆行(修批 2 P1-1):修前 `line, buf = buf[:nl],
+            # buf[nl + 1:]` 逐行切片,每次把剩余整块拷一遍,平方级
+            # (评审实测 6 万行 18.25 秒,线性 0.02 秒)。split 一次
+            # 切完,末段(无换行的尾行)留回 buf——语义同修前:末行
+            # 无换行符就忽略,跨块拼出完整行,空行照产 b""
+            if b"\n" not in buf:
+                continue
+            parts = buf.split(b"\n")
+            buf = parts.pop()
+            yield from parts
     except _CorruptGzipTail as exc:
         logger.warning("dns-obs: %s has a corrupt gzip tail after byte %d; "
                        "ignoring the incomplete member", path, exc.good_end)
@@ -792,17 +798,18 @@ def _cutoff_for(now_utc: datetime, window_days: int) -> tuple[str, int]:
         now_utc = now_utc.astimezone(timezone.utc)
     cutoff_day = now_utc.date() - timedelta(days=window_days - 1)
     if cutoff_day <= date(2020, 1, 1):
-        # 合法窗口上限 3650 天,起点可能早于打包基准 2020-01-01
-        # (2026-12-12 设 >=2537 天即触发):钳到基准日(offset 1),
-        # 所有合法记录都落在窗口内;否则 parse_utc_ts 对基准前时刻抛
-        # ValueError,把折盘线程永久打成 error 态(评审 P1-3)
+        # 窗口起点早于打包基准 2020-01-01 的(合法窗口上限 3650 天
+        # 时会发生):钳到基准日(offset 1),所有合法记录都落在窗口
+        # 内;否则 parse_utc_ts 对基准前时刻抛 ValueError,把折盘线
+        # 程永久打成 error 态(评审 P1-3)
         return "20200101", 1
     cutoff_ts_off = parse_utc_ts(
         cutoff_day.isoformat() + "T00:00:00Z")
     return cutoff_day.strftime("%Y%m%d"), cutoff_ts_off
 
 
-def _done_rk_for_ts(done_starts: list[int], done_intervals: list[tuple[int, int, int]],
+def _done_rk_for_ts(done_starts: list[int],
+                    done_intervals: list[tuple[int, int, int, str]],
                     ts_off: int) -> int:
     """bisect 查 ts_off 落在哪个完成轮区间 [start, end];相接时选后一轮;
     无命中返回 0。"""
@@ -865,15 +872,20 @@ class DnsObsIndex:
         if now_utc is None:
             now_utc = self._now_fn()
         root = obs_dir(self._data_dir)
-        try:
-            with self._fold_lock:
+        with self._fold_lock:
+            # try/except 整段在互斥锁内(修批 2 P2-2):修前异常切
+            # "error" 落在锁外,并发 commit_round 可在释放互斥锁到写
+            # "error" 之间把状态改成 "ready" 又被盖回 "error"。锁序
+            # 仍严格 互斥锁 → _lock,无死锁
+            try:
                 if self._on_load_hook is not None:
                     self._on_load_hook()
                 self._load_window_inner(root, now_utc)
-        except Exception:
-            logger.exception("dns-index: failed to load window from %s", root)
-            with self._lock:
-                self._index_state = "error"
+            except Exception:
+                logger.exception("dns-index: failed to load window from %s",
+                                 root)
+                with self._lock:
+                    self._index_state = "error"
 
     def _load_window_inner(self, root: Path, now_utc: datetime) -> None:
         cutoff_ymd, cutoff_ts_off = _cutoff_for(now_utc, self._window_days)
@@ -1003,18 +1015,25 @@ class DnsObsIndex:
                 if n is not None)
         skipped = 0
         with self._fold_lock:   # 锁序固定:互斥锁 → _lock
+            # 校验与窗口过滤在拿 _lock 之前做(修批 2 P2-1):评审实测
+            # 15 万行纯校验 3.36 秒、合并只 0.21 秒,持读锁校验会把
+            # D3 每天提交变成堵死全部读接口的几秒~十几秒;校验好一批
+            # 再短持 _lock 合并
+            validated: list[tuple[dict[str, Any], int]] = []
+            for row in rows:
+                try:
+                    vrow = validate_row(row)
+                except ValueError:
+                    skipped += 1
+                    continue
+                ts_off = parse_utc_ts(vrow["ts"])
+                if ts_off < cutoff_ts_off:
+                    skipped += 1
+                    continue
+                validated.append((vrow, ts_off))
             with self._lock:
                 added = 0
-                for row in rows:
-                    try:
-                        vrow = validate_row(row)
-                    except ValueError:
-                        skipped += 1
-                        continue
-                    ts_off = parse_utc_ts(vrow["ts"])
-                    if ts_off < cutoff_ts_off:
-                        skipped += 1
-                        continue
+                for vrow, ts_off in validated:
                     if self._merge_row_into(self._by_name, vrow, ts_off, rk):
                         added += 1
                 self._entry_count += added
