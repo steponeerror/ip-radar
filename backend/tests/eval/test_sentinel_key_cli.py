@@ -4,14 +4,17 @@
 到的查询对象、--run-seed 覆盖缺省种子 20261018。
 
 只测接线不测库件(键探针本体单测在 tests/core/test_keyed_only_sources.py);
-fake reg + 进程内 main() 调用(照 test_eval_gate_cli.py 的 _FakeRegistry
-写法,零网络零真 DB)。
+fake reg + 进程内 main() 调用,零网络零真 DB。夹具复用
+test_eval_gate_cli 的 _gate_env/_patch_registry(仓内既有跨测试模块导入
+写法,如 tests/sources/test_vps_geeeds.py;不在本文件另打私名 patch,
+补丁闸基线 191 不涨)。
 """
 import json
 
 import pytest
 
 import ipdb._eval.__main__ as M
+from tests.eval.test_eval_gate_cli import _gate_env, _patch_registry
 
 KEYS30 = [f"evil{i:02d}.example" for i in range(30)]
 
@@ -53,15 +56,6 @@ class _FakeKeyRegistry:
 
     def load_db(self):
         pass
-
-
-def _gate_env(tmp_path, monkeypatch):
-    monkeypatch.setenv("IP_RADAR_EVAL_DIR", str(tmp_path))
-    monkeypatch.delenv("IP_RADAR_EVAL_ENV", raising=False)
-
-
-def _patch_registry(monkeypatch, reg):
-    monkeypatch.setattr(M, "_real_registry", lambda: reg)
 
 
 def test_key_sentinel_cli_all_hit_rc0(tmp_path, monkeypatch, capsys):
