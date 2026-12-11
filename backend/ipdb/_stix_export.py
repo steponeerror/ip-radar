@@ -415,8 +415,8 @@ def append_related_objects(bundle: dict, key_type: str, value: str,
                            stix_objects: Callable[[list[str]], dict[str, dict]]) -> dict:
     """把发布者的关联对象与关系追加进已导出的 bundle(#1017 B2,任务书
     §4.5)。只追加:bundle 里原有的对象一个字段不改(测试 13 钉);
-    related_objects 为空原样返回(无证据时导出与改前逐字节相同,测试
-    12/14 钉)。
+    related_objects 为空原样返回(无证据时,去掉每次导出都会变的
+    bundle id、随机对象 id 与时间戳后导出与改前相同,测试 12/14 钉)。
 
     bundle:to_stix_bundle / to_stix_bundle_for_key 返回的解析后 JSON 字典
     (objects 是列表)。key_type / value:键型与规范键(我们产的关系 id

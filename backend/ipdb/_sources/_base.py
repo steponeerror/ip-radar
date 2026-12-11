@@ -131,7 +131,9 @@ class SourceBase:
     # 各自接线本 flag。
     # 缺省 True(#531 裁决 2026-11-28):名单里的地址被单一源指控是反复
     # 出现的误报形状(114DNS #392、ControlD #450、1.0.0.1 #514),新接入
-    # 的源默认打开;存量源必须显式声明(59 个 False / 12 个 True,缺声明
+    # 的源默认打开;存量源必须显式声明(现役显式声明 62 个 False / 13 个
+    # True,共 75 源;词条命令不带 $ 锚的读数是 63/14,口径差异记在
+    # GLOSSARY「载入期基础设施过滤」词条;缺声明
     # 由契约测试 tests/source_infra/test_infra_noise_filter_contract.py
     # fail-loud)。名单增改仍由所有者裁决。
     infra_noise_filter: bool = True
@@ -313,6 +315,11 @@ class SourceBase:
         (先 out 后 in)。没有 group_stix_id 的行跳过;团伙不在索引里跳过
         不抛;空列表返回 []。"""
         return []
+
+    def stix_objects(self, ids) -> dict[str, dict]:
+        """STIX 导出取发布者原始对象的钩子,缺省不给任何对象(声明
+        has_related_objects=True 的源覆写;#1017 终审 P2-4)。"""
+        return {}
 
     @property
     def keys_base(self) -> Path:

@@ -43,6 +43,8 @@ DECLARED_MAP_HOMES = {
     "MIRAGE_MAP": "ipdb._sources.mirage_feed",
     "ECHELON_MAP": "ipdb._sources.echelon",
     "NETUA_MAP": "ipdb._sources.blocklist_netua",
+    "NETAPI_FAMILY_MAP": "ipdb._sources.netapi",
+    "NETAPI_TYPE_OVERRIDES": "ipdb._sources.netapi",
 }
 
 
