@@ -19,7 +19,8 @@ the only class NetAPI itself observes via its sinkhole infrastructure),
 ``related-phishing`` → phishing / suspicious (association only, not a
 first-party accusation). An unseen ``threat_type`` SKIPS the row, counts
 it, and WARNINGs once per unseen value (宁少算 — no ``other`` landing,
-owner ruling 2026-12-11).
+main-session ruling 2026-12-11; the owner set no per-row policy at
+kickoff — fix task §一.4, 2026-12-12).
 
 This source has NO IP rows: ``ip_rows=False`` + ``has_keys=True`` (the
 ``__init_subclass__`` guard requires the pair). ``harvest()`` yields
@@ -67,11 +68,23 @@ class NetapiDomainsSource(Source):
     stale_days = 1                      # daily upstream (~01:35 GMT); 2 would
                                         # mean 48h refresh (_scheduler._period_of)
     reliability = 0.65                  # between netapi IP face 0.60 and
-                                        # threatfox 0.85 (owner ruling 2026-12-11)
+                                        # threatfox 0.85 (owner gave the
+                                        # 0.60–0.70 range at kickoff 2026-12-11;
+                                        # midpoint chosen by main session)
     has_keys = True
     ip_rows = False                     # first genuine zero-IP-row source
     authoritative_for = ()
-    provenance_tier = "A"               # NetAPI's own compromised-domain list
+    provenance_tier = "B"               # mixed source (review P1-2): sinkhole-ns
+                                        # is NetAPI's own sinkhole observation,
+                                        # cert-polska is a republication of CERT
+                                        # Poland, related-phishing is association
+                                        # inference — 45.7% of the sample is
+                                        # republication, so the whole source sits
+                                        # at B (same tier as voipbl /
+                                        # maltrail_mass_scanner in
+                                        # TIER_PRECEDENTS). Row-level provenance
+                                        # survives in native_categories and
+                                        # extra.threat_type.
     honeypot_methodology = False        # only sinkhole-ns is NetAPI's own
                                         # sinkhole; cert-polska / related-phishing
                                         # are external reports — a whole-source
@@ -113,11 +126,11 @@ class NetapiDomainsSource(Source):
                         "(likely a 200-OK error page; existing data file kept)")
             _os.replace(scratch, self._path)
             logger.info(f"Downloaded {self.name}")
-        except CancelledError:           # 取消不折进异常清洗(#1023 threatbook_aiagent
-            scratch.unlink(missing_ok=True)   # 判例,netapi 同款):原样上抛、
-            raise                        # 清 scratch,旧文件不动
+        # 没有 except Exception:守卫抛的 RuntimeError 原样上抛(证据
+        # 永不灭失,旧文件不动);取消(CancelledError)同样原样上抛、不折进
+        # 异常清洗(#1023 threatbook_aiagent 判例,netapi 同款)。
         finally:
-            scratch.unlink(missing_ok=True)
+            scratch.unlink(missing_ok=True)   # .dl 残渣由 finally 统一清
 
     def harvest(self):
         """No IP rows: this source only carries domain keys (ip_rows=False,
@@ -127,20 +140,28 @@ class NetapiDomainsSource(Source):
 
     def _row_evidence(self, row: dict, ctype: str, threat_type: str) -> Evidence:
         """一行 → Evidence(categories/verdict/tags/extra 的唯一定义点)。
-        日期原样直写 YYYY-MM-DD(parse_ts 按当天零点算;时间衰减取
-        first/last 较晚者);``evidence`` 上游可为 null → 只在非空时入
-        extra(to_dict 本就丢空值,不发明空串)。"""
+        日期只有非空字符串才写、否则 None(评审 P2-2:上游 JSON 里日期
+        字段可能是整数或别的形状,原样直写会在 parse_ts 处炸;写法同
+        netapi.py 的 asn 守卫),字符串仍原样入库 YYYY-MM-DD(parse_ts
+        按当天零点算;时间衰减取 first/last 较晚者);``evidence`` 只收
+        字符串、去首尾空白、非空才入 extra(评审 P2-4:整数等形状不发明
+        空串,to_dict 本就丢空值)。"""
+        fs_raw = row.get("first_seen")
+        ls_raw = row.get("last_seen")
+        ev_raw = row.get("evidence")
+        ev_str = ev_raw.strip() if isinstance(ev_raw, str) else ""
         return Evidence(
             classification_type=ctype,
             verdict="suspicious" if threat_type == "related-phishing"
                     else "malicious",
-            first_seen=row.get("first_seen") or None,
-            last_seen=row.get("last_seen") or None,
+            first_seen=fs_raw if isinstance(fs_raw, str) and fs_raw.strip()
+                      else None,
+            last_seen=ls_raw if isinstance(ls_raw, str) and ls_raw.strip()
+                      else None,
             native_categories=[threat_type],
             tags=["sinkhole"] if threat_type == "sinkhole-ns" else [],
             extra={"threat_type": threat_type,
-                   **({"evidence": row.get("evidence") or ""}
-                      if (row.get("evidence") or "") else {})},
+                   **({"evidence": ev_str} if ev_str else {})},
         )
 
     def harvest_keys(self):

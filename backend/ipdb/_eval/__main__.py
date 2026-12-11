@@ -240,8 +240,8 @@ def _real_registry():
     def lookup_key(key):
         # 只键源哨兵(#1071)的 CLI 分派走本属性:#1069 实测发现评估面
         # namespace 漏暴露 lookup_key,--sentinel <只键源> 在 key_sentinel_probe
-        # 调用处 AttributeError(#1071 回归——前置票测试直传真 Registry,
-        # 没走 CLI;#1069 顺带修)。Registry.lookup_key 返回的已是 dict,
+        # 调用处 AttributeError(#1071 遗漏——前置票测试直传真 Registry,
+        # 没走 CLI;命令行这条路从来就没通过,#1069 顺带修)。Registry.lookup_key 返回的已是 dict,
         # 不转 to_dict;不加额外过滤/参数改写(源开关、eval_excluded 都经
         # reg 自身状态生效,和 IP 那条一样)。
         return reg.lookup_key(key)

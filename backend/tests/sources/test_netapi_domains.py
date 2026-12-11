@@ -160,7 +160,7 @@ def test_download_sends_default_user_agent(tmp_path, monkeypatch):
 
 # ── harvest_keys:坏行计数、未见过 threat_type、行 → 证据 ──────────
 
-def _collect(src) -> dict[str, list[dict]]:
+def _collect(src) -> dict[str, dict]:
     return {k: ev.to_dict() for k, ev in src.harvest_keys()}
 
 
@@ -187,8 +187,10 @@ def test_harvest_keys_counts_bad_rows_never_raises(tmp_path, caplog):
 
 def test_unseen_threat_type_row_skipped_counted_warned(tmp_path, caplog):
     """没见过的 threat_type:整行跳过、计数、每个取值 WARNING 一次
-    (宁少算,不落到 other;主会话裁定 2026-12-11)。其余行照常。"""
-    caplog.set_level(logging.WARNING, logger="ipdb._sources.netapi_domains")
+    (宁少算,不落到 other;主会话裁定 2026-12-11)。聚合 INFO 里
+    rows= / accepted= / rejected= / threat_type:<值>=n 分账对得上
+    (评审 P1-1);空 threat_type 归 threat_type:empty 同一桶。"""
+    caplog.set_level(logging.INFO, logger="ipdb._sources.netapi_domains")
     body = "\n".join([
         '{"domain": "a.example", "threat_type": "cert-polska"}',
         '{"domain": "b.example", "threat_type": "mystery-kind"}',
@@ -199,26 +201,43 @@ def test_unseen_threat_type_row_skipped_counted_warned(tmp_path, caplog):
     assert set(rows) == {"a.example"}          # 未见过类型的行不产证据
     warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
     assert sum(1 for r in warnings if "mystery-kind" in r.getMessage()) == 1
+    info = next(r for r in caplog.records if "keys harvest" in r.getMessage())
+    assert "rows=3" in info.getMessage()
+    assert "accepted=1" in info.getMessage()
+    assert "rejected=2" in info.getMessage()
+    assert "threat_type:mystery-kind=2" in info.getMessage()
+    # 再加一行空 threat_type:同一桶键 threat_type:empty 计 1
+    caplog.clear()
+    body2 = body + '{"domain": "d.example", "threat_type": ""}\n'
+    _collect(_write(tmp_path, body2))
+    info2 = next(r for r in caplog.records if "keys harvest" in r.getMessage())
+    assert "threat_type:empty=1" in info2.getMessage()
 
 
-def test_three_class_mapping():
-    """三类映射(cert-polska / sinkhole-ns / related-phishing):classification
-    / verdict / native_categories / tags 逐类钉死(判定不动 map 表,表内
-    只放类别)。"""
-    src = NetapiDomainsSource(data_dir=Path("/nonexistent"))  # 不读盘,直接造行
+def test_three_class_mapping(tmp_path):
+    """三类映射(cert-polska / sinkhole-ns / related-phishing):走真路径
+    _write + harvest_keys(评审 P1-1:不再直调 _row_evidence、不把映射表
+    抄进测试——harvest_keys 里查 NETAPI_DOMAINS_TYPE_MAP 的通路被本用例
+    钉住),逐类断言 classification / verdict / native_categories / tags
+    / extra。"""
+    domains = {
+        "cert-polska": "map-cert.example",
+        "sinkhole-ns": "map-sink.example",
+        "related-phishing": "map-related.example",
+    }
+    body = "\n".join(
+        json.dumps({"domain": dom, "threat_type": tt, "evidence": None,
+                    "first_seen": "2026-12-10", "last_seen": "2026-12-11"})
+        for tt, dom in domains.items()) + "\n"
+    got = _collect(_write(tmp_path, body))
+    assert set(got) == set(domains.values())
     cases = {
         "cert-polska": ("phishing", "malicious", []),
         "sinkhole-ns": ("c2-server", "malicious", ["sinkhole"]),
         "related-phishing": ("phishing", "suspicious", []),
     }
     for threat_type, (ctype, verdict, tags) in cases.items():
-        ev = src._row_evidence(
-            {"domain": "x.example", "threat_type": threat_type,
-             "evidence": None, "first_seen": "2026-12-10",
-             "last_seen": "2026-12-11"},
-            ctype={"cert-polska": "phishing", "sinkhole-ns": "c2-server",
-                   "related-phishing": "phishing"}[threat_type],
-            threat_type=threat_type).to_dict()
+        ev = got[domains[threat_type]]
         assert ev["classification_type"] == ctype, threat_type
         assert ev["verdict"] == verdict, threat_type
         assert ev["native_categories"] == [threat_type]
@@ -247,6 +266,74 @@ def test_dates_verbatim(tmp_path):
     assert sink["last_seen"] == "2026-12-10"
 
 
+def test_non_string_or_bad_dates_never_blow_query(tmp_path):
+    """日期守卫(评审 P2-2):first_seen 是整数(上游 JSON 日期字段可能
+    不是字符串)→ 证据行两个日期都是 None,Registry.lookup_key 不炸;
+    日期是坏字符串(not-a-date)→ parse_ts 返 None,查询不炸,字符串
+    仍原样入库。"""
+    body = "\n".join([
+        '{"domain": "num.example", "threat_type": "cert-polska", '
+        '"evidence": null, "first_seen": 20261211, "last_seen": 20261211}',
+        '{"domain": "bad.example", "threat_type": "cert-polska", '
+        '"evidence": null, "first_seen": "not-a-date", '
+        '"last_seen": "not-a-date"}',
+    ]) + "\n"
+    src = _write(tmp_path, body)
+    rows = _collect(src)
+    assert rows["num.example"].get("first_seen") is None   # to_dict 丢 None 值
+    assert rows["num.example"].get("last_seen") is None
+    assert rows["bad.example"]["first_seen"] == "not-a-date"
+    rebuild_with_keys(src)
+    reg = Registry(sources=[NetapiDomainsSource(data_dir=tmp_path)])
+    res = reg.lookup_key("num.example")
+    assert res["error"] is None
+    assert res["classifications"]          # 查询活着,证据在
+    got = src.query_key("bad.example")     # 坏字符串日期:查询不炸
+    assert got[0]["first_seen"] == "not-a-date"
+
+
+def test_evidence_non_string_or_whitespace_never_enters_extra(tmp_path):
+    """evidence 守卫(评审 P2-4):只收字符串、去首尾空白——空白串或
+    非字符串(整数)都不进 extra。"""
+    body = "\n".join([
+        '{"domain": "ws.example", "threat_type": "cert-polska", '
+        '"evidence": "   "}',
+        '{"domain": "int.example", "threat_type": "cert-polska", '
+        '"evidence": 123}',
+    ]) + "\n"
+    rows = _collect(_write(tmp_path, body))
+    assert "evidence" not in rows["ws.example"]["extra"]
+    assert "evidence" not in rows["int.example"]["extra"]
+
+
+def test_same_domain_two_rows_no_premerge(tmp_path):
+    """同域名两行(不同 threat_type)不预合并(评审 P2-3,一行 = 一条库
+    记录,docstring 契约):证据索引 .count = 2、query_key 回 2 行;
+    Registry.lookup_key 的每个分类的 sources 里本源只出现一次(融合在
+    查询侧投票,同源两行证据不重复计票)。"""
+    body = "\n".join([
+        '{"domain": "dual.example", "threat_type": "cert-polska", '
+        '"evidence": null, "first_seen": "2026-12-09", "last_seen": "2026-12-10"}',
+        '{"domain": "dual.example", "threat_type": "sinkhole-ns", '
+        '"evidence": null, "first_seen": "2026-12-10", "last_seen": "2026-12-11"}',
+    ]) + "\n"
+    src = _write(tmp_path, body)
+    rebuild_with_keys(src)
+    keys_base = tmp_path / "netapi_domains.jsonl.strkeys.lmdb"
+    assert int(count_path(keys_base).read_text()) == 2
+    got = src.query_key("dual.example")
+    assert len(got) == 2
+    assert {row["classification_type"] for row in got} == {
+        "phishing", "c2-server"}
+    reg = Registry(sources=[NetapiDomainsSource(data_dir=tmp_path)])
+    res = reg.lookup_key("dual.example")
+    per_cls = {ctype: [d["source"] for d in cls["sources"]]
+               for ctype, cls in res["classifications"].items()}
+    assert per_cls, "至少一个分类在投票"
+    for ctype, voters in per_cls.items():
+        assert voters.count("netapi_domains") == 1, (ctype, voters)
+
+
 # ── 类属性钉面 ────────────────────────────────────────────────
 
 def test_class_attributes_pinned():
@@ -258,7 +345,7 @@ def test_class_attributes_pinned():
     assert s.has_keys is True
     assert s.reliability == 0.65
     assert s.category == "threat"
-    assert s.provenance_tier == "A"
+    assert s.provenance_tier == "B"                # 混合源:45.7% 转载 CERT Poland(评审 P1-2)
     assert s.infra_noise_filter is False           # 显式声明,无 IP 行无物可滤
     assert s.honeypot_methodology is False
     assert s.authoritative_for == ()
