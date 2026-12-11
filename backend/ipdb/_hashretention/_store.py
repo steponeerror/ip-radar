@@ -14,8 +14,9 @@ open in this process」——本包的读写两面没有给进程内双开留缝
 
 给 H3 的两条(修批 2):RetentionReader 不是线程安全的(实例内 _env /
 _epoch / meta 缓存无锁);写者撞 MapFull 翻倍映射后,长期存活的读者可能
-拋 MapResizedError(LMDB 文档:写进程重定映射大小,别的进程里已开的
-读事务作废)——H3 接到它要整个重开读者,不是重试单次查询。
+抛 MapResizedError(LMDB 文档:写进程重定映射大小,别的进程里已开的
+读事务作废)——H3 接到它要整个重开读者,不是重试单次查询。lookup 已在
+读者内部消化一次(P2-3 修批 3):关环境重开再查,再失败才原样抛。
 """
 import json
 import logging
@@ -97,6 +98,9 @@ class RoundReport:
     skipped: int = 0
     compacted: bool = False
     elapsed_s: float = 0.0
+    # P2-5(修批 3):True = 轮已提交(.count 已落盘)但索引文件没压实——
+    # 不算这一轮失败,H2 别把它当「这轮没做」记 _lag.json
+    compaction_failed: bool = False
 
 
 def _hash_value(k) -> str | None:
@@ -295,7 +299,11 @@ def _latest_prior_raw(root: Path, source: str, day) -> Path | None:
 
 
 class RetentionStore:
-    """写面:每轮更新(拿锁 → 截尾半段 → 追加原始 → 更新索引 → 记账 → 压缩)。"""
+    """写面:每轮更新(拿锁 → 截尾半段 → 追加原始 → 更新索引 → 记账 → 压缩)。
+
+    实例不是线程安全的(备注 4,修批 3):一次只许一个线程调;写面抛
+    RetentionError(RetentionBusy / RetentionUnavailable 都是它的子类,
+    接住基类等于全接)。"""
 
     def __init__(self, root: Path | str | None = None, *,
                  wait_s: float = LOCK_WAIT_S,
@@ -416,20 +424,30 @@ class RetentionStore:
             # .count 每轮重写:本轮原地写,条数会变(H1 任务书 §4 我定的第 6 条)
             cp = _lmdb.count_path(base)
             os.replace(_lmdb._write_staged(cp, str(n_stats)), cp)
-            # 要压缩整理就顺手做(§6):环境已关才能对同路径开新环境
-            renv, rstats, rev = open_env_read(epoch_dir)
+            # 要索引压实就顺手做(§6):环境已关才能对同路径开新环境。
+            # P2-5(修批 3):这一步在轮已提交(meta、.count 都落盘)之后,
+            # 失败说明数据没问题、只是索引文件没压实——打 ERROR、报告记
+            # compaction_failed,不连累整轮(H2 接到也按已提交算,_lag.json
+            # 语义不变)
             try:
-                want = needs_compaction(renv, rstats, rev,
-                                        factor=self.compaction_factor,
-                                        min_file_bytes=self.compaction_min_bytes)
-            finally:
-                renv.close()
-            if want:
-                compact(root, map_size=max(meta.get("map_size") or MAP_SIZE_START,
-                                           self.map_size_start),
-                        factor=self.compaction_factor,
-                        min_file_bytes=self.compaction_min_bytes)
-                report.compacted = True
+                renv, rstats, rev = open_env_read(epoch_dir)
+                try:
+                    want = needs_compaction(renv, rstats, rev,
+                                            factor=self.compaction_factor,
+                                            min_file_bytes=self.compaction_min_bytes)
+                finally:
+                    renv.close()
+                if want:
+                    compact(root, map_size=max(meta.get("map_size") or MAP_SIZE_START,
+                                               self.map_size_start),
+                            factor=self.compaction_factor,
+                            min_file_bytes=self.compaction_min_bytes)
+                    report.compacted = True
+            except Exception as exc:
+                report.compaction_failed = True
+                _log.error("hash-retention %s: compaction failed after the "
+                           "round was already committed (%s) — data kept, "
+                           "index file left un-compacted", source, exc)
         report.elapsed_s = time.monotonic() - t0
         return report
 
@@ -438,6 +456,11 @@ class RetentionReader:
     """读的一方(H3 用,本票只做不用):一次前缀范围扫描取一个哈希的所有源
     (设计稿 §2.2/§4.2)。目录缺、.ptr 缺、版本不认 → RetentionUnavailable
     (H3 接住:打一行 WARNING,查询照常,只少留档行)。
+
+    非线程安全(备注 4,修批 3:实例内 _env / _epoch / meta 缓存无锁);
+    读不到留档抛 RetentionUnavailable、库字节坏抛 RetentionError(P2-3
+    修批 3)——查询侧接住 RetentionError 即两类全接;[] 只许表示「这个
+    哈希没有任何源的记录」。
 
     修批 P2-2,跟纪元:压缩整理/重建会切 .ptr、删旧纪元目录。照
     backend/ipdb/_strkeys.py:244-275(read_rows)的写法——每次公开方法
@@ -480,12 +503,14 @@ class RetentionReader:
     def close(self) -> None:
         self._close_env()
 
-    def _refresh(self) -> bool:
+    def _refresh(self) -> None:
         """公开方法调用前对齐当前纪元(P2-2):指针变了重开环境(上限 2 次);
         meta 与 sources.json 每次重读(两个小文件,不缓存)。追不上两次 →
-        False(调用方按「本次不可用」返回,与「无键库」同形状,不炸查询);
-        两条吞异常的路各打一条 WARNING 留痕(修批 2,照 _strkeys.read_rows
-        的写法),返回值不变。"""
+        抛 RetentionUnavailable(P2-3,修批 3):「读不到」必须和「查无此键」
+        分开——静默回 [] 会让查询路径少证据还以为没有(哲学 2)。纪元目录
+        开不了时旧文案「ptr kept changing」措辞不对(指针可能没变,只是
+        目录缺/库坏),一并改准。"""
+        last_err: Exception | None = None
         for _ in range(2):
             epoch = _lmdb.read_ptr(self._base)
             if epoch is None:
@@ -497,7 +522,8 @@ class RetentionReader:
                     self._open_epoch()
                 except RetentionUnavailable as exc:
                     # 旧纪元目录刚被切走:按新指针再来一次
-                    _log.warning("retention reader %s: epoch switch to %s "
+                    last_err = exc
+                    _log.warning("retention reader %s: opening epoch %s "
                                  "failed (%s) — retrying", self._base.name,
                                  epoch, exc)
                     continue
@@ -505,11 +531,10 @@ class RetentionReader:
             self._names = {sid: name
                            for name, sid in read_sources(self._root)["ids"].items()}
             if _lmdb.read_ptr(self._base) == self._epoch:
-                return True      # 开到的是活纪元(开事务前再核一次指针)
-        _log.warning(
-            "retention reader %s: ptr kept changing (last=%s) — retention "
-            "skipped for this lookup", self._base.name, epoch)
-        return False
+                return      # 开到的是活纪元(开事务前再核一次指针)
+        raise RetentionUnavailable(
+            f"hash-retention index under {self._root} not readable after "
+            f"retries (epoch={self._epoch}, last error: {last_err})") from last_err
 
     @classmethod
     def open(cls, root: Path | str) -> "RetentionReader":
@@ -517,19 +542,32 @@ class RetentionReader:
 
     def sources(self) -> dict:
         """已归档的源 → {"epoch":…, "round_at":…}(meta 的 sources 块)。"""
-        if not self._refresh():
-            return {}
+        self._refresh()
         return dict(self._meta["sources"])
 
     def lookup(self, key: str) -> list:
         """标准写法哈希 → [(源名, StatsValue, 证据行列表), …]。不是哈希键 → []
-        (查询侧只对哈希键调;防御:不让 ValueError 冒进 H3 的查询路径)。"""
+        (查询侧只对哈希键调;防御:不让 ValueError 冒进 H3 的查询路径)。
+        读不到留档抛 RetentionUnavailable、库字节坏抛 RetentionError(P2-3,
+        修批 3):[] 只表示「这个哈希没有任何源的记录」。MapResizedError
+        (写进程翻倍映射后本进程读环境作废,LMDB 文档)在本方法内消化
+        一次:关环境重开再查,再失败原样抛(模块注释、类 docstring)。"""
+        if not isinstance(key, str):
+            return []
         try:
             prefix = hash_prefix(key)
         except ValueError:
             return []
-        if not self._refresh():
-            return []
+        self._refresh()
+        try:
+            return self._scan(prefix, key)
+        except lmdb.MapResizedError:
+            self.close()
+            self._open_epoch()
+            self._refresh()
+            return self._scan(prefix, key)
+
+    def _scan(self, prefix: bytes, key: str) -> list:
         out: list = []
         with self._env.begin() as txn:
             cur = txn.cursor(db=self._ev_db)
@@ -543,6 +581,12 @@ class RetentionReader:
                 if name is None:
                     continue    # 编号不在 sources.json(不应发生):跳过,不炸查询
                 sv_bytes = txn.get(k, db=self._stats_db)
+                if sv_bytes is None:
+                    # P2-3(修批 3):证据行在、统计行缺——旧写法
+                    # decode_stats(None) 裸冒 TypeError,except struct.error
+                    # 接不住(修批 1 P2-2 只修了坏字节那一半)
+                    raise RetentionError(
+                        f"retention stats entry missing for {key} [{name}]")
                 try:
                     sv = decode_stats(sv_bytes)
                 except struct.error as exc:
@@ -575,9 +619,15 @@ def status(root: Path | str) -> tuple[int, list[str]]:
     lines: list[str] = []
     if not root.exists():
         return 2, [f"unavailable: no retention dir {root}"]
+    # P2-6(修批 3):纪元目录清单先算——.ptr 缺失时也要列出（设计稿 §2.5:
+    # 「指针坏了但纪元目录还在」正是要看目录的时候），两条早退的返回都带上
+    dirs = sorted(p.name for p in base.parent.iterdir()
+                  if p.is_dir() and p.name.startswith(base.name + "."))
+    dirs_line = "epoch dirs: " + (", ".join(dirs) or "(none)")
     ptr = _lmdb.read_ptr(base)
     if ptr is None:
-        return 2, [f"unavailable: no index pointer {_lmdb.ptr_path(base)}"]
+        return 2, [f"unavailable: no index pointer {_lmdb.ptr_path(base)}",
+                   dirs_line]
     try:
         meta = read_meta(root)
     except RetentionUnavailable as exc:
@@ -590,9 +640,7 @@ def status(root: Path | str) -> tuple[int, list[str]]:
     for name in sorted(meta["sources"]):
         s = meta["sources"][name]
         lines.append(f"source {name}: epoch={s.get('epoch')} round_at={s.get('round_at')}")
-    dirs = sorted(p.name for p in base.parent.iterdir()
-                  if p.is_dir() and p.name.startswith(base.name + "."))
-    lines.append("epoch dirs: " + (", ".join(dirs) or "(none)"))
+    lines.append(dirs_line)
     try:
         env, sdb, _edb = open_env_read(epoch_dir)
     except lmdb.Error as exc:

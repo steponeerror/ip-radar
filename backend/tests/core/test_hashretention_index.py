@@ -65,11 +65,21 @@ def test_case15_two_threads_serialize_byte_identical(tmp_path):
     def run_b():
         rows = [{"k": _k(2), "e": _ev(2)}]
         seq.apply_round("srcB", T1, rows)
-        # 修批 P2-8:只计 par.apply_round 的等待(旧写法把一次不相干的串行轮
-        # 也计进去,不能干净地证明「等的是锁」)
-        t0 = time.monotonic()
-        par.apply_round("srcB", T1, rows)
-        timings["b_wait_s"] = time.monotonic() - t0
+        # 修批 3 备注 5(终审 P2):确定性写法——调 par.apply_round 之前先对
+        # 锁文件做一次非阻塞 flock,拿到 = A 没持锁(前提塌了);被占
+        # (OSError)才继续等。旧写法靠 b_wait_s >= 0.4 的时序余量,机器抖动
+        # 大时偶发红。fd 独自 open:同进程两个 fd 互斥正是 exclusive 的依据
+        fd = os.open(str(par_root / "lock"), os.O_CREAT | os.O_RDWR, 0o644)
+        try:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                timings["lock_free"] = True
+                fcntl.flock(fd, fcntl.LOCK_UN)
+            except OSError:
+                timings["lock_free"] = False       # A 确实持锁
+            par.apply_round("srcB", T1, rows)
+        finally:
+            os.close(fd)
 
     ta = threading.Thread(target=run_a)
     tb = threading.Thread(target=run_b)
@@ -79,7 +89,7 @@ def test_case15_two_threads_serialize_byte_identical(tmp_path):
     ta.join(30)
     tb.join(30)
     assert not ta.is_alive() and not tb.is_alive()
-    assert timings["b_wait_s"] >= 0.4          # B 确实等过 A 的持锁窗
+    assert timings["lock_free"] is False        # B 动手前锁确实被 A 占着
     # 结果逐字节相同(统计 + 证据两张表)
     assert _dump(seq_root) == _dump(par_root)
 
@@ -196,3 +206,31 @@ def test_case42_reader_lock_fallback_warns_on_ro_medium(tmp_path, monkeypatch, c
         assert any("lock" in r.message.lower() for r in caplog.records)
     finally:
         env.close()
+
+
+def test_p2_7_exclusive_enolck_raises_immediately(tmp_path, monkeypatch):
+    """P2-7:exclusive 只把「忙」(EAGAIN / EWOULDBLOCK)当可重试——ENOLCK
+    这类立刻抛 RetentionError(非 Busy 子类)带 errno 与路径,不等完 20 秒
+    (旧写法所有 OSError 都当忙,空转到超时报 lock busy → 红)。"""
+    import errno as errno_mod
+    import ipdb._hashretention._index as index_mod
+    root = tmp_path / "hr"
+    root.mkdir(parents=True)
+    real_flock = fcntl.flock
+
+    def enolck(fd, cmd):
+        if cmd & fcntl.LOCK_UN:
+            return real_flock(fd, cmd)
+        raise OSError(errno_mod.ENOLCK, "No locks available")
+
+    monkeypatch.setattr(fcntl, "flock", enolck)   # 公开名,不进补丁闸
+    t0 = time.monotonic()
+    with pytest.raises(index_mod.RetentionError) as ei:
+        with index_mod.exclusive(root, wait_s=20.0):
+            pass
+    took = time.monotonic() - t0
+    monkeypatch.undo()
+    assert not isinstance(ei.value, index_mod.RetentionBusy)   # 不是「忙」
+    assert "errno" in str(ei.value) or "37" in str(ei.value)
+    assert str(root) in str(ei.value)
+    assert took < 5.0                                          # 没空等

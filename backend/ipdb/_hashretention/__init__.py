@@ -12,6 +12,7 @@ from ipdb._hashretention._layout import (
     RetentionError,
     RetentionUnavailable,
     StatsValue,
+    default_root,
 )
 from ipdb._hashretention._store import (
     RetentionReader,
@@ -31,6 +32,7 @@ __all__ = [
     "RetentionStore",
     "RoundReport",
     "StatsValue",
+    "default_root",           # 备注 8(修批 3):缺省根目录进包面(给 H2/运维)
     "rebuild_from_raw",      # 修批 P2-10:运维三件上包面(给 H2/运维脚本)
     "status",
     "verify",

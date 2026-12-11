@@ -6,7 +6,7 @@
 复用 _lmdb。py-lmdb 规矩:同一路径一个进程里只开一个环境,env.close() 之后
 才许重开——所以每个操作「开 → 用 → 关」,写环境只在拿锁期间开。
 """
-import fcntl
+import errno
 import logging
 import os
 import shutil
@@ -43,7 +43,13 @@ def exclusive(root: Path, wait_s: float = LOCK_WAIT_S):
     即自动释放,无 stale 判龄协议的误杀竞态;锁文件 O_CREAT 常驻不删(空
     文件无害)——同 backend/ipdb/_ops_store.py:120-151 的形制与理由。
     flock 挂在「打开的文件描述」上:同进程两个线程各自 open() 也互斥
-    (用例 15 靠这个;不要两线程共用一个 fd)。等不到 → RetentionBusy。"""
+    (用例 15 靠这个;不要两线程共用一个 fd)。等不到 → RetentionBusy。
+    P2-7(修批 3):只有「忙」(EAGAIN / EWOULDBLOCK)值得重试;ENOLCK /
+    ENOSYS 这类重试到超时也白等,还把真因报成 lock busy——直接抛
+    RetentionError(带 errno 与路径)。fcntl 在函数内导入(备注 10,修批 3,
+    同 _ops_store.py 先例)。"""
+    import fcntl
+
     root = Path(root)
     root.mkdir(parents=True, exist_ok=True)
     fd = os.open(root / "lock", os.O_CREAT | os.O_RDWR, 0o644)
@@ -53,7 +59,12 @@ def exclusive(root: Path, wait_s: float = LOCK_WAIT_S):
             try:
                 fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 break
-            except OSError:
+            except OSError as exc:
+                if exc.errno not in (errno.EAGAIN, errno.EWOULDBLOCK):
+                    raise RetentionError(
+                        f"lock {root / 'lock'} failed: errno {exc.errno} "
+                        f"({os.strerror(exc.errno) if exc.errno is not None else 'unknown'})"
+                    ) from exc
                 if time.monotonic() >= deadline:
                     raise RetentionBusy(
                         f"hash-retention lock busy after {wait_s}s: {root}") from None
@@ -68,10 +79,16 @@ def exclusive(root: Path, wait_s: float = LOCK_WAIT_S):
 
 
 def open_env_write(epoch_dir: Path, map_size: int):
-    """写环境(调用方必须已持锁;用完 close)。返回 (env, stats_db, evidence_db)。"""
+    """写环境(调用方必须已持锁;用完 close)。返回 (env, stats_db, evidence_db)。
+    open_db 失败先 env.close() 再抛(P2-3 修批 3):py-lmdb 同路径同进程
+    只许一个句柄,不关的话这个目录在本进程里此后恒「already open」。"""
     env = lmdb.open(str(epoch_dir), subdir=True, max_dbs=2,
                     map_size=map_size or MAP_SIZE_START)
-    return env, env.open_db(DB_STATS), env.open_db(DB_EVIDENCE)
+    try:
+        return env, env.open_db(DB_STATS), env.open_db(DB_EVIDENCE)
+    except BaseException:
+        env.close()
+        raise
 
 
 def open_env_read(epoch_dir: Path):
@@ -94,7 +111,12 @@ def open_env_read(epoch_dir: Path):
             raise first_exc from None
         _log.warning("open_env_read %s: lock file unavailable (read-only "
                      "medium?) — falling back to lock=False", epoch_dir)
-    return env, env.open_db(DB_STATS), env.open_db(DB_EVIDENCE)
+    try:
+        return env, env.open_db(DB_STATS), env.open_db(DB_EVIDENCE)
+    except BaseException:
+        # P2-3(修批 3):open_db 失败先放手,理由同 open_env_write
+        env.close()
+        raise
 
 
 def _data_mdb_size(env) -> int | None:

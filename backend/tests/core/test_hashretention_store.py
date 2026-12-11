@@ -582,8 +582,10 @@ def test_case29_prior_day_tail_truncated_by_next_round(tmp_path):
 def test_case30_mid_member_corruption_raises_and_keeps_bytes(tmp_path):
     """P2-5:zlib.error(文件中间真损坏)不截——截了会连带删掉后面的好成员;
     抛 RetentionError(消息带文件名与成员序号),文件一个字节不动。
-    损坏造法:gzip 头 FLG 保留位置 1,zlib 稳定报「unknown compression
-    method」(deflate 体翻字节不保证出错,可能仍在合法前缀内)。"""
+    损坏造法:把第一个成员的压缩方法字节(CM,第 3 字节)翻成非法值
+    (8|0x20=40),zlib 稳定报「unknown compression method」(备注 3 修批 3:
+    docstring 旧写法误作 gzip 头 FLG 保留位;deflate 体翻字节不保证出错,
+    可能仍在合法前缀内)。"""
     root = tmp_path / "hr"
     store = RetentionStore(root)
     store.apply_round("s", T1, [{"k": _k(1), "e": _ev(1)}])
@@ -737,16 +739,18 @@ def test_case38_scan_counts_lines_across_compressed_chunks(tmp_path):
     assert code == 0, lines                           # 新行 raw_line == 2500(第一轮行数)
 
 
-def test_case39_reader_failed_refresh_exit_clean(tmp_path):
-    """P1:指针被切到空纪元目录、_refresh 两次都没开成 → lookup 回 [];
+def test_case39_reader_failed_refresh_raises_unavailable(tmp_path):
+    """P2-3(修批 3):指针被切到空纪元目录、追不上两次 → lookup 抛
+    RetentionUnavailable(旧口径回 [] 与「查无此键」同形,M 改回回 [] → 红);
     with 退出不得 AttributeError(旧 close 直接 self._env.close(),_env 已
-    是 None,盖掉真正的异常类型)。M(修批 2 ②加回旧 close)→ 红。"""
+    是 None,盖掉真正的异常类型)。"""
     root = tmp_path / "hr"
     store = RetentionStore(root)
     store.apply_round("s", T1, [{"k": _k(1), "e": _ev(1)}])
     with RetentionReader.open(root) as rd:
         _switch_ptr_to_fresh_epoch(root)              # 切到空的新纪元目录
-        assert rd.lookup(_k(1)) == []                 # 「本次不可用」不炸查询
+        with pytest.raises(store_mod.RetentionUnavailable):
+            rd.lookup(_k(1))
     # 退出已过 __exit__ / close():没抛 AttributeError 即绿
 
 
@@ -910,3 +914,111 @@ def test_case22b_cli_root_after_subcommand_and_rebuild_error_exit(tmp_path):
     assert main(["verify", "--source", "s", "--root", root]) == 0
     _corrupt_member_head(tmp_path / "hr" / "raw" / "s" / "2026-12-11.jsonl.gz")
     assert main(["--root", root, "rebuild", "--from", "raw"]) == 3
+
+
+def test_p2_3_lookup_missing_stats_entry_raises_retention_error(tmp_path):
+    """P2-3:证据表有、统计表缺一行 → RetentionError(旧写法
+    decode_stats(None) 裸冒 TypeError,except struct.error 接不住;修批 1
+    P2-2 只修了坏字节那一半;M 去掉 None 分支 → 红)。"""
+    import lmdb
+    root = tmp_path / "hr"
+    RetentionStore(root).apply_round("s", T1, [{"k": _k(1), "e": _ev(1)}])
+    epoch_dir = _lmdb.env_dir(index_base(root), _lmdb.read_ptr(index_base(root)))
+    env = lmdb.open(str(epoch_dir), subdir=True, max_dbs=2, map_size=MAP_SIZE_START)
+    sdb = env.open_db(b"stats")
+    try:
+        with env.begin(write=True) as txn:
+            txn.delete(hash_key(_k(1), 1), db=sdb)
+    finally:
+        env.close()
+    with RetentionReader.open(root) as rd:
+        with pytest.raises(store_mod.RetentionError) as ei:
+            rd.lookup(_k(1))
+        assert "missing" in str(ei.value)
+
+
+def test_p2_3_lookup_non_string_key_returns_empty(tmp_path):
+    """P2-3:键不是 str → [](旧写法 hash_prefix 冒 AttributeError → 红)。"""
+    root = tmp_path / "hr"
+    RetentionStore(root).apply_round("s", T1, [{"k": _k(1), "e": _ev(1)}])
+    with RetentionReader.open(root) as rd:
+        assert rd.lookup(123) == []
+        assert rd.lookup(None) == []
+
+
+def test_p2_3_open_db_failure_closes_env(tmp_path, monkeypatch):
+    """P2-3:open_db 失败先 env.close() 再抛——否则同进程此后对同一路径恒
+    「already open」(M 去掉 close → 第二次 lmdb.open 报 already open → 红)。"""
+    import lmdb as lmdb_mod
+    import ipdb._hashretention._index as index_mod
+    d = tmp_path / "env"
+    seed = lmdb_mod.open(str(d), subdir=True, max_dbs=2,
+                         map_size=MAP_SIZE_START, lock=False)
+    seed.open_db(b"stats")
+    seed.open_db(b"evidence")
+    seed.close()
+    real_open = lmdb_mod.open
+
+    class FakeEnv:
+        """代理环境:open_db 模拟失败,close 透传(真 Environment 不许赋属性)。"""
+
+        def __init__(self, real):
+            self._real = real
+
+        def open_db(self, name, **kw):
+            raise lmdb_mod.Error("simulated open_db failure")
+
+        def close(self):
+            self._real.close()
+
+        def __getattr__(self, item):
+            return getattr(self._real, item)
+
+    def open_boom_db(path, **kw):
+        return FakeEnv(real_open(path, **kw))
+
+    monkeypatch.setattr(index_mod.lmdb, "open", open_boom_db)
+    with pytest.raises(lmdb_mod.Error):
+        index_mod.open_env_write(d, MAP_SIZE_START)
+    monkeypatch.undo()
+    env2 = lmdb_mod.open(str(d), subdir=True, max_dbs=2,
+                         map_size=MAP_SIZE_START)   # 不报 already open 即绿
+    env2.close()
+
+
+def test_p2_5_compaction_failure_does_not_fail_the_round(tmp_path, monkeypatch):
+    """P2-5:整理阶段(needs_compaction/compact)抛错 → 报告记
+    compaction_failed、不抛(旧写法整轮抛 → M 去掉 try → 红)。轮其实已
+    提交:meta.sources 已是这一轮、verify 0、_lag.json 语义不变。"""
+    root = tmp_path / "hr"
+    store = RetentionStore(root)
+    store.apply_round("s", T1, [{"k": _k(1), "e": _ev(1)}])
+    monkeypatch.setattr(store_mod, "needs_compaction", lambda *a, **k: True)
+
+    def boom(*a, **kw):
+        raise RuntimeError("compact boom")
+
+    monkeypatch.setattr(store_mod, "compact", boom)
+    rep = store.apply_round(
+        "s", T2, [{"k": _k(1), "e": _ev(1, last_seen="2026-12-11T16:00:00Z")}])
+    monkeypatch.undo()
+    assert rep.compaction_failed is True
+    assert rep.compacted is False
+    assert rep.elapsed_s > 0
+    assert read_meta(root)["sources"]["s"]["round_at"] == fmt_round(T2)
+    code, lines = verify(root)
+    assert code == 0, lines
+
+
+def test_p2_6_status_lists_epoch_dirs_when_ptr_missing(tmp_path):
+    """P2-6:.ptr 缺失时 status 也列出纪元目录(旧行为直接回 2 不列,
+    设计稿 §2.5「指针坏了但纪元目录还在」正是要看目录的时候 → 红)。"""
+    root = tmp_path / "hr"
+    RetentionStore(root).apply_round("s", T1, [{"k": _k(1), "e": _ev(1)}])
+    base = index_base(root)
+    _lmdb.ptr_path(base).unlink()
+    code, lines = status(root)
+    assert code == 2
+    assert any(ln.startswith("epoch dirs: ") and "index.lmdb.1" in ln
+               for ln in lines)
+    assert any("no index pointer" in ln for ln in lines)

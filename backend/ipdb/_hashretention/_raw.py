@@ -163,7 +163,8 @@ def truncate_partial_tail(path: Path, scan: "RawScan | None" = None) -> int:
 
     P1-1 之后「一批一段」:半段只可能是上次批界 flush(已提交)之后没写完的
     那几行,那一批的索引事务也没提交,截掉不丢已生效的东西(任务书 §5;
-    _raw.py:91-93 的原注释从此重新成立)。
+    read_raw 里「中间真损坏不截」的原注释从此重新成立;备注 3 修批 3:
+    旧写法自引用行号早已过时)。
     中间真损坏(zlib.error)不截——截了会连带删掉后面的好成员——抛
     RetentionError,消息带文件名与成员序号(修批 P2-5)。"""
     path = Path(path)
