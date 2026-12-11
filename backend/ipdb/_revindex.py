@@ -44,6 +44,11 @@ DOMAIN_ENTRY_CAP: int = 5000
 # 开关:没设 → 开;去首尾空白后恰好 "0" → 关;其余任何值 → 开
 # (缺省开是所有者已裁,设计稿 §6.2;给回滚和对照用)。
 SWITCH_ENV: str = "IP_RADAR_KEY_REVERSE_INDEX"
+# 建索引时写进纪元目录的记录件名(#1032 读侧:规则八要「带上索引建的
+# 时候用的列表版本」,版本必须记下来——文件时间说明不了「索引是不是在
+# 换列表之后建的」,主会话 2026-12-10 裁)。写侧 = _strkeys.write_index_meta,
+# 跟着暂存目录 rename 变成现役纪元;读侧 = _strkeys.index_meta。
+REVINDEX_META_NAME: str = "revindex.json"
 # 值里入口名长度用 2 字节存(规则十措施一:超长的入口名不进索引)。
 _MAX_NAME_BYTES: int = 65535
 _TYPE_CODE: dict[str, bytes] = {"domain": b"d", "url": b"u", "hash": b"h"}
@@ -344,8 +349,8 @@ def encode_value(item: IndexItem) -> bytes:
     (UTF-8) + 键长(2 大端) + 规范键(UTF-8) + 末见(UTF-8,剩下的
     全部,可以空)。值里带入口名是规则十的第二条措施(#1032 读的时候
     核对);类别字节让 decode_value(encode_value(item)) == item 对家族
-    和主域名两类条目都成立(P1-1 修批,#1031 评审;老格式没有类别字节,
-    部署前落盘的老纪元由 #1032 读侧兼容)。"""
+    和主域名两类条目都成立(P1-1 修批,#1031 评审;没有类别字节的老格式
+    只在 K1 评审前的提交里存在过、从未部署,读侧不做兼容)。"""
     name_b = item.name.encode("utf-8")
     key_b = item.key.encode("utf-8")
     return (_TYPE_CODE[item.key_type] + _KIND_TAG[item.kind]

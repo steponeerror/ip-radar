@@ -87,6 +87,7 @@ def test_other_buckets_unchanged(client, rl_on):
     assert _ratelimit.KEYED_BATCH == "60/minute"
     assert _ratelimit.LOOKUP_GET == "30/minute"
     assert _ratelimit.LOGIN == "5/minute"
+    assert _ratelimit.REVERSE_ANON == "6/minute"   # #1032:匿名反查单独桶
 
 
 def test_keyed_not_counted_into_anon_bucket(client, key_env, rl_on):
@@ -186,3 +187,55 @@ def test_limit_decorators_below_route_decorators():
             f"限流不会生效)——route.call={route_call!r}, "
             f"限流器最外层记录={funcs[-1]!r}")
     assert len(marked) >= 5, f"限流注册表异常地小: {sorted(marked)}"
+
+
+# ── #1032:匿名反查桶(6/min 单独桶;带 key 走 keyed 统一桶)──────
+
+
+def test_anon_reverse_7th_429(client, rl_on):
+    """反查匿各名桶 6/min:连打 6 次 200(not_built,tiny_db 无带键源),
+    第 7 次 429 信封 rate_limited,Retry-After 在分钟窗内。"""
+    for i in range(6):
+        r = client.get("/api/lookup/by-family", params={"name": "x"},
+                       headers=SAME_ORIGIN)
+        assert r.status_code == 200, f"volley {i}"
+    r7 = client.get("/api/lookup/by-family", params={"name": "x"},
+                    headers=SAME_ORIGIN)
+    assert r7.status_code == 429
+    assert r7.json()["error"]["code"] == "rate_limited"
+    ra = int(r7.headers["Retry-After"])
+    assert 1 <= ra <= 60
+
+
+def test_anon_reverse_is_its_own_bucket(client, rl_on):
+    """两个方向:①打满单查桶后反查还有自己的 6 次;②清存储后打满反查
+    桶,单查一次仍 200。互不计入(裁决第四轮第 7 条)。"""
+    for _ in range(30):
+        r = client.get("/api/lookup/1.1.1.1", headers=SAME_ORIGIN)
+        assert r.status_code == 200
+    assert client.get("/api/lookup/1.1.1.1",
+                      headers=SAME_ORIGIN).status_code == 429
+    for i in range(6):
+        r = client.get("/api/lookup/by-family", params={"name": "x"},
+                       headers=SAME_ORIGIN)
+        assert r.status_code == 200, f"reverse volley {i}(单查的账不该算进反查桶)"
+    assert client.get("/api/lookup/by-family", params={"name": "x"},
+                      headers=SAME_ORIGIN).status_code == 429
+    _ratelimit.limiter.reset()
+    for i in range(6):
+        r = client.get("/api/lookup/by-family", params={"name": "x"},
+                       headers=SAME_ORIGIN)
+        assert r.status_code == 200
+    r = client.get("/api/lookup/1.1.1.1", headers=SAME_ORIGIN)
+    assert r.status_code == 200   # 反查的账没算进单查桶
+
+
+def test_keyed_reverse_not_in_anon_reverse_bucket(client, key_env, rl_on):
+    """带 key 反查走 keyed 统一桶,不占匿名反查桶(漏进去第 7 次就 429)。"""
+    auth = _bearer("rl-reverse")
+    for _ in range(8):
+        r = client.get("/api/lookup/by-family", params={"name": "x"},
+                       headers=auth)
+        assert r.status_code == 200
+    # keyed 统一桶 60/min 由 test_keyed_61st_429 守(scope=keyed_query,
+    # 同一装饰器),不另写。
