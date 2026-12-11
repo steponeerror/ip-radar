@@ -443,15 +443,23 @@ docker compose start ipradar      # 永远不要 `down -v` ——那会删卷
 两步开:
 
 ```bash
-echo 'IP_RADAR_RESOLVER=unbound:5053' >> .env.local
+printf '\nIP_RADAR_RESOLVER=unbound:5053\n' >> .env.local
 COMPOSE_PROFILES=resolver docker compose up -d --build unbound
 docker compose up -d ipradar
 ```
 
-解析器不发布任何端口——只有 compose 缺省网络里的容器连得到。镜像只在升钉住版本时才构建(Alpine 仓库只留每个包的最新一版,上游一出新 Unbound 旧版本号就在构建时变红——`docker/unbound/Dockerfile`、`docker-compose.yml`、下面的构建命令三处一起改):
+用 `printf` 不用 `echo`:`.env.local` 末行没有换行时,`echo` 会把新变量接在上一行后面,把前一个变量的值写坏。
+
+解析器不发布任何端口——只有 compose 缺省网络里的容器连得到。镜像只在升钉住版本时才构建(Alpine 仓库只留每个包的最新一版,上游一出新 Unbound 旧版本号就在构建时变红——改 `docker/unbound/Dockerfile` 的 apk 版本号和 `docker-compose.yml` 的 image 标签两处):
 
 ```bash
 COMPOSE_PROFILES=resolver docker compose build unbound
+```
+
+日常升级(profile 开着时——命令行给了 `COMPOSE_PROFILES=resolver`,或 `.env` 里写了——不要用不带服务名的 `up -d --build`,它会连带重建解析器镜像,上游一出新版本号就红):
+
+```bash
+docker compose up -d --build ipradar
 ```
 
 ### 维护者注记

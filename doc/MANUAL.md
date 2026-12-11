@@ -444,15 +444,23 @@ The repo ships an optional recursive DNS resolver (Unbound) as a compose service
 To enable both:
 
 ```bash
-echo 'IP_RADAR_RESOLVER=unbound:5053' >> .env.local
+printf '\nIP_RADAR_RESOLVER=unbound:5053\n' >> .env.local
 COMPOSE_PROFILES=resolver docker compose up -d --build unbound
 docker compose up -d ipradar
 ```
 
-The resolver publishes no ports — only containers on the compose default network can reach it. Its image is only built when you upgrade the pinned version (the Alpine repository keeps only the newest package release, so when upstream ships a new Unbound the old pin turns red at build time — bump the version in `docker/unbound/Dockerfile`, `docker-compose.yml`, and the build command below together):
+Use `printf`, not `echo`: if `.env.local`'s last line has no trailing newline, `echo` appends onto it and corrupts the previous variable's value.
+
+The resolver publishes no ports — only containers on the compose default network can reach it. Its image is only built when you upgrade the pinned version (the Alpine repository keeps only the newest package release, so when upstream ships a new Unbound the old pin turns red at build time — bump the apk version in `docker/unbound/Dockerfile` and the image tag in `docker-compose.yml`, two places):
 
 ```bash
 COMPOSE_PROFILES=resolver docker compose build unbound
+```
+
+Day-to-day upgrades (while the profile is on — given on the command line as `COMPOSE_PROFILES=resolver`, or set in `.env` — do not run a bare `up -d --build`: it rebuilds the resolver image too, and turns red as soon as upstream ships a new version):
+
+```bash
+docker compose up -d --build ipradar
 ```
 
 ### Maintainer notes
