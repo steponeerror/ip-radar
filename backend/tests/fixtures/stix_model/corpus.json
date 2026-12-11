@@ -684,7 +684,7 @@
          "malware_name": "win.lockbit",
          "first_seen": "2026-12-01T00:00:00Z",
          "extra": {
-          "indicator_stix_id": "indicator--11111111-2222-3333-4444-555555555555"
+          "indicator_stix_id": "indicator--11111111-2222-3333-8444-555555555555"
          }
         }
        ],
@@ -729,7 +729,7 @@
      "native_categories": [],
      "source_refs": {},
      "extra": {
-      "indicator_stix_id": "indicator--11111111-2222-3333-4444-555555555555"
+      "indicator_stix_id": "indicator--11111111-2222-3333-8444-555555555555"
      }
     }
    ],

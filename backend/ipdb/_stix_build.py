@@ -22,13 +22,16 @@ NOTE: `x_ipradar_lookup` / `x_ipradar_evidence` on the report hold deep
 from __future__ import annotations
 
 import json
+import logging
 from dataclasses import asdict
 from datetime import datetime
+from typing import Mapping, Sequence
 from uuid import uuid5
 
 from ._detail_summary import summarize_details
 from ._merge import _has_malware_family
-from ._stix_export import (_CLASSIFICATION_INDICATOR_TYPES,
+from ._stix_export import (_ATTRIBUTION_BY_SOURCE,
+                           _CLASSIFICATION_INDICATOR_TYPES,
                            _HASH_KEY_BY_ALGO, _NS, _get_src_reliability,
                            _is_authoritative, _pattern_literal,
                            _psl_version)
@@ -41,6 +44,8 @@ from ._types import EvidenceObservation, _ACCUSING
 
 # radar 的固定源名(identity 种子用;§5.1)
 RADAR_NAME = "ip-radar"
+
+logger = logging.getLogger(__name__)
 
 # Report 自定义键的固定顺序(§6.2;report_object 在 _make 后按此重排;
 # labels 排 report_types 后、x_ipradar_error 排 classifications 后,
@@ -433,6 +438,81 @@ def malware_objects(observations, asof: float) -> list[dict]:
     }) for name in names]
 
 
+def publisher_indicates(key_type: str, key_value: str, classifications: dict,
+                        observations, related_objects: list[dict],
+                        raw_objects: Mapping[str, dict], *,
+                        asof: float) -> list[dict]:
+    """我们产的「融合 Indicator → 团伙」关系(A2,任务书 §4.3 a,设计 6.5
+    团伙归属;#1017 那条自制 indicates 的正式出口)。规则照 append_related
+    _objects 的第②段(_stix_export.py,只读着照做、不调它),逐条写死:
+    对每个 verdict ∈ _ACCUSING 的分类组,组里的发布者行(extra.group_stix_id
+    非空,且该行的 source 出现在 related_objects 里);署名查
+    _ATTRIBUTION_BY_SOURCE(表外的源不出这条关系,记一条 warning,每源
+    一条);团伙对象必须在 raw_objects 里;related_objects 里要有指向该
+    团伙的 indicates / out 项;同一(分类, 团伙)只出一条。起点 = 融合
+    Indicator(id 与老端点同式),终点 = 团伙 id;关系 id 种子与老端点逐字
+    相同(uuid5(_NS, "indicates|<键型>|<键值>|<分类>|<团伙 id>")),
+    description / external_references 与老端点逐字相同。比老端点多写三样:
+    created / modified = 时间锚、created_by_ref = ip-radar 的 identity
+    (老的那条这三样是库里填的「现在」;新模型要过确定性门)。"""
+    anchor = asof_datetime(asof)
+    radar = identity_id(RADAR_NAME)
+    rel_sources = {item.get("source") for item in related_objects
+                   if isinstance(item.get("source"), str)}
+    seen_pairs: set[tuple[str, str]] = set()
+    unattributed: set = set()       # 表外源每名告警一条,不刷屏
+    out: list[dict] = []
+    for ctype, ca in (classifications or {}).items():
+        if ca.get("verdict") not in _ACCUSING:
+            continue
+        for o in observations:
+            if o.classification_type != ctype or o.source not in rel_sources:
+                continue
+            gid = (o.extra or {}).get("group_stix_id")
+            if not isinstance(gid, str) or not gid:
+                continue
+            attribution = _ATTRIBUTION_BY_SOURCE.get(o.source)
+            if attribution is None:
+                if o.source not in unattributed:
+                    unattributed.add(o.source)
+                    logger.warning("no attribution entry for source %r; "
+                                   "skipping our indicates relationship",
+                                   o.source)
+                continue
+            if gid not in (raw_objects or {}):
+                continue      # 团伙没取到就不发,关系不悬空(宁少算)
+            if not any(it.get("relationship_type") == "indicates"
+                       and it.get("direction") == "out"
+                       and (it.get("object") or {}).get("stix_id") == gid
+                       and (it.get("object") or {}).get("stix_type")
+                       == "intrusion-set" for it in related_objects):
+                continue
+            pair = (ctype, gid)
+            if pair in seen_pairs:
+                continue
+            seen_pairs.add(pair)
+            iid = (o.extra or {}).get("indicator_stix_id") or ""
+            out.append(_make("Relationship", {
+                "id": "relationship--"
+                      + str(uuid5(_NS, "indicates|" + key_type + "|"
+                                  + key_value + "|" + ctype + "|" + gid)),
+                "created": anchor,
+                "modified": anchor,
+                "created_by_ref": radar,
+                "relationship_type": "indicates",
+                "source_ref": fused_indicator_id(key_type, key_value, ctype),
+                "target_ref": gid,
+                "description": (f"attributed by {attribution['display']} "
+                                f"(indicator {iid})"),
+                "external_references": [{
+                    "source_name": attribution["source_name"],
+                    "url": attribution["url"],
+                    "description": attribution["description"],
+                }],
+            }))
+    return out
+
+
 def relationships(key_out, observations, groups, assessments, objects, *,
                   asof: float, republishes) -> list[dict]:
     """All relationships for one bundle. `assessments` is a list of
@@ -480,6 +560,20 @@ def relationships(key_out, observations, groups, assessments, objects, *,
             ev_id = evidence_id(key_type, key_value, observations[i])
             if ev_id in evidence_ids:
                 out.append(rel("derived-from", obj["id"], ev_id))
+
+    # derived-from → 发布者 Indicator(A2,任务书 §4.3 b 2):组内每条发布
+    # 者行,若它的 indicator_stix_id 在已入列对象里(发布者对象先于关系
+    # 生成入列),出一条 derived-from(融合 Indicator / opinion → 该发布者
+    # Indicator);不在就不出,也不报悬空(宁少算)。
+    for ctype, ca, obj in assessments:
+        idxs = next((idxs for c, idxs in groups if c == ctype), [])
+        for i in idxs:
+            o = observations[i]
+            iid = (o.extra or {}).get("indicator_stix_id") \
+                if isinstance((o.extra or {}).get("indicator_stix_id"), str) \
+                else None
+            if iid is not None and iid in object_ids:
+                out.append(rel("derived-from", obj["id"], iid))
 
     # indicates → malware: from accusing evidence indicators and from fused
     # indicators (only family names of accusing rows in the group); the
@@ -619,7 +713,8 @@ def assemble(objects, *, key_type: str, key_value: str, asof: float) -> dict:
 
 
 def bundle_for(key_out: dict, observations, groups, source_updated, *,
-               asof: float, republishes=None, raw_objects=None) -> dict:
+               asof: float, republishes=None, raw_objects=None,
+               publisher_relations: Sequence[dict] | None = None) -> dict:
     """Assemble the full bundle for one key (§6.2).
 
     key_out = GET /api/lookup?q=<键> 的响应(LookupKeyOut 的字典形);
@@ -680,17 +775,34 @@ def bundle_for(key_out: dict, observations, groups, source_updated, *,
         objects.append(obj)
 
     objects.extend(malware_objects(observations, asof=asof))
+
+    # 发布者对象先于关系生成入列(A2,任务书 §4.3 b 1):入列时丢掉悬空的
+    # 发布者关系 —— 类型是 relationship、而起点或终点不在「已入列对象的
+    # id ∪ 发布者对象 id」里的,不进 bundle,不补取另一端(设计 6.5:另一
+    # 端指向别的键的关系不进 bundle;老端点是把另一端也取进来,新端点不这
+    # 样做)。其余发布者对象原样进,一个字段不加。
+    raw_ids: frozenset[str] = frozenset()
+    if raw_objects:
+        raw_ids = frozenset(raw_objects)
+        entered = {o["id"] for o in objects} | set(raw_objects)
+        for oid in sorted(raw_objects):
+            obj = dict(raw_objects[oid])
+            obj.setdefault("id", oid)
+            if obj.get("type") == "relationship" and (
+                    obj.get("source_ref") not in entered
+                    or obj.get("target_ref") not in entered):
+                continue      # 悬空的发布者关系不进 bundle(设计 6.5)
+            objects.append(obj)
+
     objects.extend(relationships(key_out, observations, groups, assessments,
                                  objects, asof=asof,
                                  republishes=republishes or {}))
 
-    raw_ids: frozenset[str] = frozenset()
-    if raw_objects:
-        raw_ids = frozenset(raw_objects)
-        for oid in sorted(raw_objects):
-            obj = dict(raw_objects[oid])
-            obj.setdefault("id", oid)
-            objects.append(obj)
+    # 调用方给的、已经构造好的关系对象字典列表(我们产的
+    # publisher_indicates):在 relationships(...) 之后、report_object 之前
+    # 追加进 objects(它们是我们产的,进 report.object_refs)。
+    if publisher_relations:
+        objects.extend(publisher_relations)
 
     report = report_object(key_out, observations, objects, asof=asof,
                            radar_id=identity_id(RADAR_NAME),
