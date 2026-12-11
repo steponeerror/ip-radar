@@ -30,7 +30,7 @@ import pytest
 from ipdb._eval.sentinel import key_sentinel_probe
 from ipdb._registry import Registry
 from ipdb._source_base import Source
-from ipdb._sources._lmdb import count_path, ptr_path, rebuild_lmdb
+from ipdb._sources._lmdb import count_path, ptr_path
 from ipdb._strkeys import keys_base, read_rows, rebuild_with_keys, stage_keys
 
 
@@ -97,26 +97,12 @@ class _MixedSource(Source):
                           "verdict": "malicious", "marker": k})
 
 
-def _seed_ip_rows(src):
-    """往 v4 库直接提交一行 IP(模拟「这库曾有 IP 行」:上游曾出 IP、
-    或同文件名曾属 IP 源)。ptr 落在 raw 写入之后,再摸一下 raw 保证
-    下轮 needs_convert 判真(生产里 raw 每天重下,恒新于 ptr)。"""
-    envs = []
-    rebuild_lmdb(
-        [("1.2.3.0/24", [{"classification_type": "c2-server",
-                          "verdict": "malicious"}])],
-        src._lmdb_base, lambda e, d: envs.append(e))
-    envs[0].close()
-    time.sleep(0.02)
-    src._path.write_text("# keyed-only raw (touched)\n")
-
-
 # ── 源类声明 ──────────────────────────────────────────────
 
 def test_ip_rows_false_requires_has_keys():
     """ip_rows=False 而 has_keys 为假 = 声明自相矛盾 → TypeError,
     在类创建处 fail-loud(宁炸在登记期,不带病进重建)。"""
-    with pytest.raises(TypeError):
+    with pytest.raises(TypeError, match="requires has_keys=True"):
         class _Bad(Source):
             name = "badkeyed"
             filename = "bad.csv"
@@ -129,9 +115,10 @@ def test_ip_rows_false_requires_has_keys():
 # ── 重建:守卫放行 + 键车道守卫 ────────────────────────────
 
 def test_keyed_only_two_rounds_both_succeed(tmp_path):
-    """只键源连跑两轮:键 3 行 → 5 行都成功;IP 库 count 恒 0;
-    第二轮(生产口径:raw 重下、恒新于 ptr)后 IP .ptr 指向新纪元;
-    read_rows 读到 5 行。"""
+    """只键源主路径冒烟:连跑两轮(键 3 行 → 5 行)都成功;IP 库 count
+    恒 0;.ptr 照常推进;read_rows 读到 5 行。这不是守卫的判别用例 ——
+    去掉任何放行开关它也绿(复证读数见 #1071 修批任务书第 0 节:基线
+    语义下两轮 rebuild_with_keys 都不抛、count 都是 0)。"""
     src = _KeyedOnlySource(tmp_path, ["a.example", "b.example", "c.example"])
     n1 = rebuild_with_keys(src)
     assert n1 == 0
@@ -151,23 +138,6 @@ def test_keyed_only_two_rounds_both_succeed(tmp_path):
     assert read_rows(keys_base(src), "k1.example") == [
         {"classification_type": "c2-server", "verdict": "malicious",
          "marker": "k1.example"}]
-
-
-def test_keyed_only_empty_ip_commit_over_prev_rows(tmp_path):
-    """守卫放行的判别用例(变异①红位):IP 库曾有行(prev>0)时,只键源
-    的 v4 零记录守卫靠 ip_rows=False 的放行开关才过 —— 去掉开关,这里
-    抛「zero records parsed but previous count was 1」。放行后空 IP 库
-    照常落地(count=0、.ptr 推进),键库照常提交。"""
-    src = _KeyedOnlySource(tmp_path, ["a.example", "b.example", "c.example"])
-    _seed_ip_rows(src)                       # v4 count 旁证 = 1
-    ip_base = tmp_path / "keyedonly.csv.lmdb"
-    assert int(count_path(ip_base).read_text()) == 1
-    ptr1 = int(ptr_path(ip_base).read_text())
-    n = rebuild_with_keys(src)
-    assert n == 0
-    assert int(count_path(ip_base).read_text()) == 0
-    assert int(ptr_path(ip_base).read_text()) > ptr1
-    assert int(count_path(keys_base(src)).read_text()) == 3
 
 
 def test_keyed_only_second_round_zero_keys_raises(tmp_path):
@@ -314,6 +284,7 @@ def test_key_sentinel_no_keys_fail_closed(tmp_path):
     src = _KeyedOnlySource(tmp_path, [])
     r = key_sentinel_probe(src, _stub_lookup({}))
     assert r["pass"] is False and r["n"] == 0
+    assert r["status"] == "NO-KEYS"
 
 
 def test_key_sentinel_end_to_end_registry_lookup_key(tmp_path):
@@ -345,10 +316,86 @@ def test_source_info_reports_key_rows_and_ip_rows(tmp_path):
 
 
 def test_source_info_plain_source_key_rows_none(tmp_path):
-    plain = _MixedSource(tmp_path)                  # has_keys=True 但没建库
-    plain.keys = []
-    plain.ips = []
+    """纯 IP 源(has_keys 缺省 False,Source 基类直系):没建过键库,
+    health.key_rows 恒 None、ip_rows 恒 True(缺省)。"""
+    class _PlainSource(Source):
+        name = "plainsrc"
+        filename = "plainsrc.csv"
+        url = ""
+        category = "threat"
+        fields = ("marker",)          # has_keys/ip_rows 都不声明 = 基类缺省
+
+    plain = _PlainSource(tmp_path)
     reg = Registry(sources=[plain])
     info = reg.source_info(plain)
     assert info["health"]["key_rows"] is None
     assert info["health"]["ip_rows"] is True        # 缺省 True
+
+
+# ── 继承覆盖 / 缺原始文件 / .count 损坏 ─────────────
+
+def test_ip_rows_declaration_inheritance_rules():
+    """声明沿继承链收紧不放宽(#1071 评审 A.7):父类 ip_rows=False +
+    has_keys=True 合法登记;子类把 has_keys 改回 False = 放宽 →
+    TypeError(类创建处即炸);子类保持 has_keys=True → 不抛。"""
+    class _Parent(Source):
+        name = "parentkeyed"
+        filename = "parent.csv"
+        url = ""
+        fields = ("marker",)
+        ip_rows = False
+        has_keys = True
+
+    with pytest.raises(TypeError, match="requires has_keys=True"):
+        class _ChildRelaxes(_Parent):
+            has_keys = False          # 放宽:没有 IP 行又把证据索引丢了
+
+    class _ChildKeeps(_Parent):
+        has_keys = True
+
+    class _ChildInherits(_Parent):
+        pass
+
+    assert _ChildKeeps.ip_rows is False and _ChildKeeps.has_keys is True
+    assert _ChildInherits.ip_rows is False and _ChildInherits.has_keys is True
+
+
+def test_keyed_only_missing_raw_file_rebuild_is_noop(tmp_path):
+    """原始文件缺失(#982 同口径,#1071 评审 A.7):不写原始文件就
+    rebuild_with_keys → 返回 0,什么都不建 —— IP 两族与键库的 .ptr
+    都不存在,数据目录里没有 .new.<pid> 暂存目录。"""
+    src = _KeyedOnlySource(tmp_path, ["a.example"])
+    src._path.unlink()                    # 模拟下载缺席(桩构造时写了文件)
+    n = rebuild_with_keys(src)
+    assert n == 0
+    assert not ptr_path(tmp_path / "keyedonly.csv.lmdb").exists()
+    assert not ptr_path(tmp_path / "keyedonly.csv.v6.lmdb").exists()
+    assert not ptr_path(keys_base(src)).exists()
+    assert not list(tmp_path.glob("*new*"))     # 无暂存残留
+
+
+def test_key_count_corrupt_rejected_as_has_history(tmp_path):
+    """键库 .count 在而读不出整数 = 按「有历史」守死(#1071 P2-5,
+    _lmdb._zero_records_guard grill Q1 同律):这一轮 0 键 → RuntimeError
+    (文案带 .count unreadable),两族停旧纪元;.count 不存在才是首建,
+    放行。"""
+    src = _KeyedOnlySource(tmp_path, ["a.example", "b.example", "c.example"])
+    rebuild_with_keys(src)
+    key_base = keys_base(src)
+    ip_base = tmp_path / "keyedonly.csv.lmdb"
+    ip_ptr1 = int(ptr_path(ip_base).read_text())
+    key_ptr1 = int(ptr_path(key_base).read_text())
+
+    count_path(key_base).write_text("abc")     # 损坏 .count
+    time.sleep(0.02)
+    src._path.write_text("# corrupted download: zero key rows\n")
+    src.keys = []
+    with pytest.raises(RuntimeError, match=r"\.count unreadable"):
+        rebuild_with_keys(src)
+    assert int(ptr_path(ip_base).read_text()) == ip_ptr1     # IP 腿未提交
+    assert int(ptr_path(key_base).read_text()) == key_ptr1   # 键库停旧纪元
+
+    # .count 不存在 = 首建口径,0 键放行(不抛)
+    (tmp_path / "fresh").mkdir()               # 桩构造要写原始文件,先建目录
+    fresh = _KeyedOnlySource(tmp_path / "fresh", [])
+    assert rebuild_with_keys(fresh) == 0
