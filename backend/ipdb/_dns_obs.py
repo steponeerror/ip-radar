@@ -368,8 +368,11 @@ def _iter_gzip_chunks(path: Path) -> Iterator[bytes]:
     if total_read == 0:
         # 0 字节文件(例如全坏单成员被截到 0):无内容,不算损坏
         return
-    if member_out:
-        # 末尾成员没走到 eof:整段作废,一行明文都不吐
+    if member_out or fed_cur:
+        # 末尾成员没走到 eof:整段作废,一行明文都不吐。fed_cur > 0 也算
+        # ——新成员的头只写了几字节时 zlib 既不报错也不出明文,光看
+        # member_out 会把这段残缺头当成完好文件放过;留着它,下一轮
+        # 追加在它后面,再读时 zlib 报错,截尾会把后面的完好成员截掉
         raise _CorruptGzipTail(member_start)
 
 

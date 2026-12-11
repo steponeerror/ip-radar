@@ -362,6 +362,31 @@ def test_truncate_corrupt_gzip_tail(tmp_path):
     assert obs.truncate_corrupt_gzip_tail(root / "missing.gz") == 0
 
 
+def test_truncate_tail_with_silent_partial_header(tmp_path):
+    """主会话补钉(评审后):完整成员后面拖着几个字节的新成员头
+    (zlib 既不报错也不出明文)也算残缺尾。不判的话垃圾会留在文件
+    里,下一轮追加在垃圾后面,再读时 zlib 把「垃圾 + 新成员」当成
+    一个坏成员,截尾会把刚写进去的完好成员一起截掉。"""
+    root = tmp_path / "dns-obs"
+    root.mkdir()
+    daily = write_rows(root, "20261210", "20261210-071000",
+                       [make_row("2026-12-10T07:15:00Z", "a.example")])
+    good_size = daily.stat().st_size
+    with open(daily, "ab") as fh:
+        fh.write(b"\x1f\x8b\x08\x00\x00")   # 5 字节:新成员的头没写完
+    assert obs.truncate_corrupt_gzip_tail(daily) == 5
+    assert daily.stat().st_size == good_size
+    # 另一种:头写完了、压缩数据一个字节都没有
+    with open(daily, "ab") as fh:
+        fh.write(b"\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\x03")
+    assert obs.truncate_corrupt_gzip_tail(daily) == 10
+    assert daily.stat().st_size == good_size
+    write_rows(root, "20261210", "20261210-080000",
+               [make_row("2026-12-10T08:05:00Z", "b.example")])
+    lines = read_gzip_lines(daily)
+    assert [ln["name"] for ln in lines] == ["a.example", "b.example"]
+
+
 def test_window_filter_skips_out_of_window_files(tmp_path):
     root = tmp_path / "dns-obs"
     root.mkdir()
