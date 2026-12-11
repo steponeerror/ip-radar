@@ -1,0 +1,213 @@
+"""A2 门 1(证据行出口)与门 9(老行为不变,#1024 任务书 §5)。
+
+钉什么:
+- group_observations 纯函数:bening 观测并进每个指控组 / 无指控组成一组;
+- fuse 用同一份分组规则(组 details == 单组 _assess_classification);
+- lookup_with_input / lookup_key_with_input:证据行 + 分组出口、守卫短路、
+  allowed_sources / asof 传递;
+- lookup / lookup_key 是薄包装,行为逐字节不变(运行时证据 + bench --compare)。
+"""
+import ipaddress
+
+import pytest
+
+from ipdb._merge import _assess_classification
+from ipdb._registry import (Registry, group_observations, new_input)
+from ipdb._sources._base import CsvSource
+from ipdb._types import EvidenceObservation
+
+ASOF = 1796860800.0   # 2026-12-10T00:00:00Z(语料同一锚)
+
+
+def _obs(**kw):
+    base = dict(source="src", classification_type="c2-server",
+                verdict="malicious")
+    base.update(kw)
+    return EvidenceObservation(**base)
+
+
+# ── 门 1:group_observations 纯函数 ──────────────────────────────────
+
+def test_group_observations_benign_merges_into_every_group():
+    """两条不同类型的指控 + 一条良性 → 两组;每组 = 指控行在前、良性行
+    在后;组顺序 = 首现顺序。"""
+    a = _obs(classification_type="c2-server")
+    b = _obs(classification_type="blacklist")
+    benign = _obs(classification_type="benign_list", verdict="benign")
+    got = group_observations([a, b, benign])
+    assert got == [("c2-server", (0, 2)), ("blacklist", (1, 2))]
+
+
+def test_group_observations_benign_only_forms_one_group():
+    """只有良性 → 一组,类型 = 第一条良性观测的类型。"""
+    b1 = _obs(classification_type="benign_list", verdict="benign")
+    b2 = _obs(classification_type="benign_list", verdict="benign")
+    assert group_observations([b1, b2]) == [("benign_list", (0, 1))]
+
+
+def test_group_observations_no_benign_keeps_first_appearance_order():
+    o1 = _obs(classification_type="blacklist")
+    o2 = _obs(classification_type="c2-server")
+    assert group_observations([o1, o2]) == [("blacklist", (0,)),
+                                            ("c2-server", (1,))]
+
+
+# ── 门 1:fuse 用同一份分组(假 IP 源) ─────────────────────────────
+
+class _IpSrc(CsvSource):
+    """假 IP 证据源:csv 行 "ip,classification_type,verdict,confidence"。
+    6.6.6.6 = 非 curated 公网地址(载入期 infra 过滤放行,test_lossless
+    同款),不用 TEST-NET(保留地址守卫会短路)。"""
+
+    name = "ipsrc"
+    filename = "ipsrc.csv"
+    fields = ("marker",)
+    stale_days = 1
+    reliability = 0.8
+
+    def parse_row(self, row):
+        return {"_ip": row[0], "classification_type": row[1],
+                "verdict": row[2], "confidence": int(row[3])}
+
+
+ROWS = ("6.6.6.6,c2-server,malicious,80\n"
+        "6.6.6.6,blacklist,malicious,70\n"
+        "6.6.6.6,benign_list,benign,50\n")
+
+
+def _loaded_registry(tmp_path):
+    import ipdb._registry as R
+    f = tmp_path / "ipsrc.csv"
+    f.write_text(ROWS)
+    src = _IpSrc(data_dir=tmp_path)
+    src.rebuild()
+    src.load()
+    return Registry(sources=[src]), src
+
+
+def test_fuse_uses_group_observations(tmp_path):
+    reg, _src = _loaded_registry(tmp_path)
+    res, inp, groups = reg.lookup_with_input("6.6.6.6", asof=ASOF)
+    assert groups == group_observations(inp.observations)
+    got = res.to_dict()["classifications"]
+    for ctype, idxs in groups:
+        want = _assess_classification(
+            [inp.observations[i] for i in idxs], asof=ASOF)
+        assert got[ctype]["details"] == want.details
+
+
+def test_lookup_with_input_returns_input_and_groups(tmp_path):
+    reg, _src = _loaded_registry(tmp_path)
+    res, inp, groups = reg.lookup_with_input("6.6.6.6")
+    assert res.to_dict() == reg.lookup("6.6.6.6").to_dict()
+    assert [o.source for o in inp.observations] == ["ipsrc"] * 3
+    assert groups == group_observations(inp.observations)
+    assert ("c2-server", (0, 2)) in groups
+
+
+def test_lookup_with_input_short_circuits(tmp_path):
+    reg, _src = _loaded_registry(tmp_path)
+    res, inp, groups = reg.lookup_with_input("not-an-ip")
+    assert res.error == "invalid IP format" and inp is None and groups is None
+    res, inp, groups = reg.lookup_with_input("192.168.1.1")
+    assert res.is_reserved and inp is None and groups is None
+
+
+def test_lookup_with_input_passes_allowed_sources(tmp_path):
+    reg, _src = _loaded_registry(tmp_path)
+    scope = frozenset({"elsewhere"})
+    _res, inp, _groups = reg.lookup_with_input("6.6.6.6", scope)
+    assert inp.allowed_sources == scope
+    _res, inp, _groups = reg.lookup_with_input("6.6.6.6", None)
+    assert inp.allowed_sources is None
+
+
+def test_lookup_with_input_requires_loaded_db(tmp_path):
+    reg = Registry(sources=[])
+    with pytest.raises(RuntimeError):
+        reg.lookup_with_input("6.6.6.6")
+
+
+def test_lookup_key_with_input_passes_asof(tmp_path):
+    """同一键同锚两次:三件返回两两逐字节相同;与墙钟的 lookup_key 比
+    classifications 只记录不断言(衰减可能差 1)。"""
+    import json
+    from ipdb._sources._base import CsvSource as _C
+
+    class _KeySrc(_C):
+        name = "keysrc"
+        filename = "keysrc.csv"
+        fields = ("marker",)
+        stale_days = 1
+        reliability = 0.8
+        has_keys = True
+
+        def __init__(self, data_dir):
+            super().__init__(data_dir)
+            self.rows_by_key = {"evil.example": [
+                {"classification_type": "c2-server", "verdict": "malicious",
+                 "reliability": 0.8, "confidence": 90}]}
+
+        def parse_row(self, row):
+            return {"_ip": row[0]}
+
+        def query_key(self, key):
+            return list(self.rows_by_key.get(key, []))
+
+    reg = Registry(sources=[_KeySrc(tmp_path)])
+    a = reg.lookup_key_with_input("evil.example", asof=ASOF)
+    b = reg.lookup_key_with_input("evil.example", asof=ASOF)
+    assert json.dumps(a[0], sort_keys=True) == json.dumps(b[0], sort_keys=True)
+    assert json.dumps(a[2], sort_keys=True) == json.dumps(b[2], sort_keys=True)
+    assert [o.source for o in a[1].observations] == \
+        [o.source for o in b[1].observations]
+
+
+def test_lookup_key_wrapper_keeps_wall_clock(tmp_path):
+    from ipdb._sources._base import CsvSource as _C
+
+    class _KeySrc(_C):
+        name = "keysrc"
+        filename = "keysrc.csv"
+        fields = ("marker",)
+        stale_days = 1
+        reliability = 0.8
+        has_keys = True
+
+        def __init__(self, data_dir):
+            super().__init__(data_dir)
+            self.rows_by_key = {"evil.example": [
+                {"classification_type": "c2-server", "verdict": "malicious",
+                 "reliability": 0.8, "confidence": 90}]}
+
+        def parse_row(self, row):
+            return {"_ip": row[0]}
+
+        def query_key(self, key):
+            return list(self.rows_by_key.get(key, []))
+
+    reg = Registry(sources=[_KeySrc(tmp_path)])
+    assert reg.lookup_key("evil.example") == \
+        reg.lookup_key_with_input("evil.example")[0]
+
+
+# ── 门 9:薄包装(运行时证据;字节级另见 bench_lookup.py --compare)──
+
+def test_lookup_is_thin_wrapper(tmp_path):
+    reg, _src = _loaded_registry(tmp_path)
+    for ip in ("6.6.6.6", "2606:4700:4700::1001", "192.168.1.1",
+               "not-an-ip", "9.9.9.9"):
+        assert reg.lookup(ip).to_dict() == reg.lookup_with_input(ip)[0].to_dict(), ip
+
+
+def test_module_level_forwarders(tmp_path):
+    import ipdb._registry as R
+    _reg, src = _loaded_registry(tmp_path)
+    R.install_sources([src])      # 模块级转发走 default 注册表
+    assert R.group_observations is group_observations
+    res, inp, groups = R.lookup_with_input("6.6.6.6", asof=ASOF)
+    assert isinstance(res.to_dict(), dict)
+    assert groups == group_observations(inp.observations)
+    payload, inp2, groups2 = R.lookup_key_with_input("nobody.example")
+    assert payload["key"] == "nobody.example" and payload["error"] is None
+    assert groups2 == []
