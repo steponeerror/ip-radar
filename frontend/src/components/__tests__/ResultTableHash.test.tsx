@@ -1,0 +1,123 @@
+/* #1041:文件哈希行的表格展示(新文件 —— 不往 ResultTable.test.tsx 里加,
+   feat/1017-integration 和 feat/678-b1-views 都在那个文件里加了上百行):
+   ①恶意哈希行显示结论词,旁边没有数字、页面里没有字符串 "null",标签列出分类芯片;
+   ②未查出的哈希行显示「未查出」;
+   ③汇总条:哈希行不打分,单列一项,不进低/中置信档;
+   ④「展开低置信行」不展开哈希行。 */
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { screen, within, fireEvent } from "@testing-library/react";
+import { renderWithI18n } from "../../test/i18nTestUtils";
+import { ResultTable } from "../ResultTable";
+import { SummaryBar } from "../ResultTable";
+import { resetLookupKeyCache } from "../lookupKeyCache";
+import type { ClassificationAssessment, LookupResult, ObservableResult } from "../../api";
+
+const mf = <T,>(value: T, confidence = 95) => ({
+  value, confidence, algorithm: "cascade" as const,
+  sources: [{ source: "geo", value, reliability: 0.9, authoritative: true }],
+});
+
+const hashGroup: ClassificationAssessment = {
+  type: "c2_server", verdict: "malicious", detected: true, confidence: null,
+  algorithm: "none", corroborated: true, reporter_total: 1,
+  verdict_conflict: false, has_archive: false, malware_names: ["win.vidar"],
+  details: [{ source: "threatfox", verdict: "malicious", reliability: 0.8 }],
+  sources: [{ source: "threatfox", value: true, reliability: 0.8, authoritative: false }],
+};
+
+const hashMalicious: ObservableResult = {
+  key: "d41d8cd98f00b204e9800998ecf8427e",
+  key_type: "hash",
+  raw: "D41D8CD98F00B204E9800998ECF8427E",
+  classifications: { c2_server: hashGroup },
+  conclusion: "malicious",
+  reporting_source_count: 1,
+  error: null,
+};
+
+const hashNotFound: ObservableResult = {
+  ...hashMalicious,
+  classifications: {},
+  conclusion: "not_found",
+  reporting_source_count: 0,
+};
+
+const ipHighConf: LookupResult = {
+  ip: "8.8.8.8", country: mf("US"), city: mf("Mountain View"), asn: mf(15169),
+  as_name: mf("Google"), ip_range: mf("8.8.8.0/24"), is_isp: false,
+  classifications: {},
+};
+
+const ipLowConf: LookupResult = {
+  ...ipHighConf,
+  ip: "9.9.9.9",
+  country: mf("US", 20), city: mf("X", 20), asn: mf(1, 20),
+  as_name: mf("Y", 20), ip_range: mf("9.0.0.0/8", 20),
+};
+
+afterEach(() => localStorage.clear());
+
+describe("ResultTable hash conclusion rows (#1041)", () => {
+  beforeEach(() => resetLookupKeyCache());
+
+  it("①恶意哈希行:结论词、无数字、无字符串 null、标签列出分类芯片", () => {
+    renderWithI18n(<ResultTable results={[hashMalicious]} />);
+    const row = screen.getByText("d41d8cd98f00b204e9800998ecf8427e").closest("tr")!;
+    expect(within(row).getByText("Malicious")).toBeInTheDocument();   // 结论词(hashConclusion.malicious)
+    // 判定格没有置信度数字(哈希不打分);整页没有 "null" 字符串
+    expect(within(row).queryByText("80")).not.toBeInTheDocument();
+    expect(screen.queryByText("null")).not.toBeInTheDocument();
+    // 标签列出分类芯片(isThreatChip:检出就算,不看置信度)
+    expect(within(row).getByText("C2")).toBeInTheDocument();
+  });
+
+  it("②未查出的哈希行:显示「Not found」,固定说明在悬停里", () => {
+    renderWithI18n(<ResultTable results={[hashNotFound]} />);
+    const row = screen.getByText("d41d8cd98f00b204e9800998ecf8427e").closest("tr")!;
+    expect(within(row).getByText("Not found")).toBeInTheDocument();
+    // 判定格是可聚焦的 tooltip 触发器(结论牌,不是 '-')
+    expect(within(row).getByText("Not found").closest("span")).toHaveAttribute("tabindex", "0");
+  });
+
+  it("③汇总条:两行哈希 + 一行高置信 IP → 无低置信数,出现不打分一项", () => {
+    renderWithI18n(<ResultTable results={[hashMalicious, hashNotFound, ipHighConf]} />);
+    expect(screen.getByText(/2 file hash row\(s\) with a conclusion only, no score/)).toBeInTheDocument();
+    expect(screen.getByText("1 high conf")).toBeInTheDocument();
+    expect(screen.queryByText(/low conf/)).not.toBeInTheDocument();
+  });
+
+  it("④展开低置信行:只展开低置信 IP,不展开哈希行", async () => {
+    const fetchMock = vi.fn((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.startsWith("/api/lookup?q=")) {
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({
+            key: { type: "hash", value: hashMalicious.key, raw: hashMalicious.raw },
+            result: hashMalicious,
+            related: [],
+            resolver: { configured: false, reachable: null },
+          }),
+        });
+      }
+      return Promise.resolve({ ok: true, blob: async () => new Blob(["{}"], { type: "application/json" }) });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    renderWithI18n(<ResultTable results={[ipLowConf, hashMalicious]} />);
+    const expand = screen.getByRole("button", { name: /expand low-confidence rows/i });
+    fireEvent.click(expand);
+    // IP 行展开(IpDetailPanel 的「Threat details」);哈希行不展开(没有第二个详情面板)
+    expect(await screen.findByText("Threat details")).toBeInTheDocument();
+    expect(screen.queryByText("Intel evidence")).not.toBeInTheDocument();
+    vi.unstubAllGlobals();
+  });
+});
+
+describe("SummaryBar hash rows (#1041)", () => {
+  it("纯哈希批:只出不打分一项,不进任何置信档,不冒充 allHigh", () => {
+    renderWithI18n(<SummaryBar results={[hashMalicious, hashMalicious]} />);
+    expect(screen.getByText(/2 file hash row\(s\) with a conclusion only, no score/)).toBeInTheDocument();
+    expect(screen.queryByText(/high conf/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/low conf/)).not.toBeInTheDocument();
+  });
+});

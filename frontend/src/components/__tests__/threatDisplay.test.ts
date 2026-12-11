@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   classLabel, familyShort, threatSummary, confTextColor, normType, CLASS_KEYS,
+  conclusionLabelKey, isThreatChip,
 } from "../threatDisplay";
 import { translate } from "../../i18n/translate";
 import enLocales from "../../i18n/locales/en.json";
@@ -163,3 +164,68 @@ describe("threatDisplay", () => {
       expect(classLabel(ty, enT)).toBe(translate("en", key));
     }
   });
+
+// ── #1041:文件哈希行(threatSummary 的哈希段;结论由后端算,前端不自己推)──
+describe("threatSummary hash conclusion (#1041)", () => {
+  const hashGroup = (overrides: Record<string, unknown> = {}) => ({
+    type: "c2_server", verdict: "malicious", detected: true, confidence: null,
+    algorithm: "none", corroborated: true, reporter_total: 1,
+    verdict_conflict: false, has_archive: false, malware_names: ["win.vidar"],
+    details: [],
+    sources: [{ source: "threatfox", value: true, reliability: 0.8, authoritative: false }],
+    ...overrides,
+  });
+  const hashRow = (conclusion: string, extra: Record<string, unknown> = {}) => ({
+    key: "d41d8cd98f00b204e9800998ecf8427e", key_type: "hash",
+    raw: "D41D8CD98F00B204E9800998ECF8427E",
+    classifications: { c2_server: hashGroup() },
+    conclusion, reporting_source_count: 1, error: null,
+    ...extra,
+  }) as unknown as LookupResult;
+
+  it("malicious: verdict = conclusion, confidence null, sourceCount from backend", () => {
+    const s = threatSummary(hashRow("malicious"));
+    expect(s.verdict).toBe("malicious");
+    expect(s.confidence).toBeNull();
+    expect(s.sourceCount).toBe(1);
+    expect(s.fromConclusion).toBe(true);
+    expect(s.hasThreats).toBe(true);
+    expect(s.corroborated).toBe(true);
+  });
+
+  it("not_found: reported group with confidence null is not clean (conclusion rules)", () => {
+    const s = threatSummary(hashRow("not_found", { classifications: {} }));
+    expect(s.verdict).toBe("not_found");
+    expect(s.confidence).toBeNull();
+    expect(s.hasThreats).toBe(false);
+    expect(s.fromConclusion).toBe(true);
+  });
+
+  it("benign: verdict = conclusion", () => {
+    const s = threatSummary(hashRow("benign"));
+    expect(s.verdict).toBe("benign");
+    expect(s.confidence).toBeNull();
+    expect(s.fromConclusion).toBe(true);
+  });
+
+  it("non-hash rows keep fromConclusion false and numeric confidence", () => {
+    const s = threatSummary(dirty);
+    expect(s.fromConclusion).toBe(false);
+    expect(s.confidence).toBe(90);
+  });
+
+  it("isThreatChip: numeric confidence needs > 0; hash group (null) counts when detected", () => {
+    expect(isThreatChip(hashGroup() as never)).toBe(true);            // 哈希组:检出就算
+    expect(isThreatChip({ ...hashGroup(), detected: false } as never)).toBe(false);
+    expect(isThreatChip({ ...hashGroup(), confidence: 0 } as never)).toBe(false);
+    expect(isThreatChip({ ...hashGroup(), confidence: 50 } as never)).toBe(true);
+  });
+
+  it("conclusionLabelKey routes to hashConclusion namespace with bilingual copy", () => {
+    expect(conclusionLabelKey("not_found")).toBe("hashConclusion.not_found");
+    expect(translate("en", conclusionLabelKey("malicious"))).toBe("Malicious");
+    expect(translate("en", conclusionLabelKey("not_found"))).toBe("Not found");
+    expect(translate("en", conclusionLabelKey("benign"))).toBe("Not malicious");
+    expect(translate("zh-CN", conclusionLabelKey("not_found"))).toBe("未查出");
+  });
+});

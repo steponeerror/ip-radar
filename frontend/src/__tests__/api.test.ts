@@ -715,6 +715,53 @@ describe("#678 切法一 F1a:非 IP 键", () => {
     }
   });
 
+  it("csv 混合批:哈希行带 conclusion → verdict 列=结论、verdict_confidence 留空(#1041)", async () => {
+    const n = TABLE_THRESHOLD + 2;
+    const hashResult = {
+      key: "d41d8cd98f00b204e9800998ecf8427e", key_type: "hash",
+      raw: "d41d8cd98f00b204e9800998ecf8427e",
+      classifications: {
+        c2_server: {
+          type: "c2_server", verdict: "malicious", detected: true, confidence: null,
+          algorithm: "none", corroborated: false, reporter_total: 1,
+          verdict_conflict: false, has_archive: false, malware_names: [],
+          details: [], sources: [],
+        },
+      },
+      attributes: {},
+      conclusion: "malicious", reporting_source_count: 1, error: null,
+    };
+    streamMock([
+      `{"type":"start","total":${n}}`,
+      fakeIpLine(0),
+      `{"type":"row","idx":1,"result":${JSON.stringify(hashResult)}}`,
+      `{"type":"done","invalid_lines":0,"ipv6_unsupported":0,"recognized":1}`,
+    ].join("\n"));
+
+    const URL_CREATE = globalThis.URL.createObjectURL;
+    const REVOKE = globalThis.URL.revokeObjectURL;
+    let captured: Blob | undefined;
+    globalThis.URL.createObjectURL = (blob: Blob | MediaSource) => {
+      captured = blob as Blob;
+      return "blob:x";
+    };
+    globalThis.URL.revokeObjectURL = () => {};
+    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    try {
+      const out = await queryIpsStream(["10.0.0.0", "d41d8cd98f00b204e9800998ecf8427e"], () => {});
+      expect(out.csvDownloaded).toBe(true);
+      const content = await captured!.text();
+      const header = content.split("\n")[0].split(",");
+      const row = content.split("\n").find((l) => l.startsWith("d41d8cd98f00b204e9800998ecf8427e"))!.split(",");
+      expect(row[header.indexOf("verdict")]).toBe("malicious");
+      expect(row[header.indexOf("verdict_confidence")]).toBe("");
+    } finally {
+      globalThis.URL.createObjectURL = URL_CREATE;
+      globalThis.URL.revokeObjectURL = REVOKE;
+      clickSpy.mockRestore();
+    }
+  });
+
   it("csv 纯 IP 批:导出头保持 master 原文(无 type 列)", async () => {
     const n = TABLE_THRESHOLD + 1;
     const lines = [`{"type":"start","total":${n}}`];

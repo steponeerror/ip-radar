@@ -6,6 +6,7 @@ import { ObservableDetailPanel } from "./ObservableDetailPanel";
 import { KEY_TYPE_LABEL_KEYS } from "./keyTypes";
 import {
   confTextColor, VERDICT_STYLE, VERDICT_RANK, verdictLabelKey,
+  conclusionLabelKey, isThreatChip,
   normType, classLabel, threatSummary, SCORE_SEMANTICS,
   localizeScannerLabel,
 } from "./threatDisplay";
@@ -95,12 +96,20 @@ const TOOLTIP_CONTENT_CLASS =
 
 function VerdictCell({ summary }: { summary: ReturnType<typeof threatSummary> }) {
   const { t } = useI18n();
-  const label = t(verdictLabelKey(summary.verdict));
+  const label = t(summary.fromConclusion
+    ? conclusionLabelKey(summary.verdict)
+    : verdictLabelKey(summary.verdict));
   const style = VERDICT_STYLE[summary.verdict] ?? VERDICT_STYLE.informational;
-  const showConf = summary.verdict === "malicious" || summary.verdict === "suspicious";
-  const tooltip = summary.hasThreats
-    ? `${label}${showConf ? ` ${t("common.confidence")} ${summary.confidence}` : ""}${summary.sourceCount ? ` · ${t("common.sourceCount", { n: summary.sourceCount })}` : ""}${summary.corroborated ? ` · ${t("common.corroborated")}` : ""}${summary.conflict ? ` · ${t("common.conflict")}` : ""}${summary.archive ? ` · ${t("common.archiveBadge")}` : ""}`
-    : "";
+  // #1041:哈希行不打分,数字一律不显(confidence 恒 null)
+  const showConf = (summary.verdict === "malicious" || summary.verdict === "suspicious")
+    && summary.confidence !== null;
+  // #1041:哈希行「未查出」的悬停说明用固定文案(「没有源列过 ≠ 干净」);
+  // 其余照旧拼接(哈希行不显数字,见上一行)
+  const tooltip = summary.fromConclusion && summary.verdict === "not_found"
+    ? t("hashConclusion.notFoundNote")
+    : summary.hasThreats
+      ? `${label}${showConf ? ` ${t("common.confidence")} ${summary.confidence}` : ""}${summary.sourceCount ? ` · ${t("common.sourceCount", { n: summary.sourceCount })}` : ""}${summary.corroborated ? ` · ${t("common.corroborated")}` : ""}${summary.conflict ? ` · ${t("common.conflict")}` : ""}${summary.archive ? ` · ${t("common.archiveBadge")}` : ""}`
+      : "";
   // #887 A1:芯片的选择 = 保留 tabIndex(可聚焦)并把高度提到 min-h-6——
   // #843 立的「tab 聚焦即开 tooltip」是已测行为(ResultTable.test.tsx
   // 「keyboard tooltips」组),去掉 tabindex 会让键盘用户彻底拿不到存档/
@@ -122,7 +131,9 @@ function VerdictCell({ summary }: { summary: ReturnType<typeof threatSummary> })
   }
   // A1 (2026-10-03, 移植 4049f692):informational 是"有证据但无指控立场",不配占判断列徽章,
   // 与 hasThreats=false 同形退位渲染 '-';源级 informational 徽章(SourceDetailRow)不受影响。
-  if (!summary.hasThreats || summary.verdict === "informational")
+  // #1041:「未查出」也画牌(hasThreats=false 但它不是空证据,是「没有源列过」);
+  // informational 同旧口径退位渲染 '-'
+  if ((!summary.hasThreats && summary.verdict !== "not_found") || summary.verdict === "informational")
     return <span className="text-muted-foreground text-xs">-</span>;
   return (
     <Tooltip>
@@ -183,7 +194,7 @@ function ThreatTags({
     const ca = r.classifications[t];
     // #869(修批 P1-1 所有者裁):service dns 芯片在场 → classification dns
     // 不再单出;唯一调用点在本处——详情面板威胁明细是证据清单,不压
-    return ca.detected && ca.confidence > 0 && !classificationCoveredByService(r, t);
+    return isThreatChip(ca) && !classificationCoveredByService(r, t);
   });
   const hasCdnServiceChip = badges.some((a) => a.key === serviceChipKey("cdn"));
   const showCdnBadge = r.threat?.is_cdn && !hasCdnServiceChip;
@@ -204,7 +215,9 @@ function ThreatTags({
         // 不并,逐源行 familyShort 行为不动(主会话裁定 2026-12-06)。汇总为空(仅
         // 占位名如 win.unknown 被后端滤除)→ 不显示短名。
         const family = ca.detail_families?.length ? ca.detail_families[0] : null;
-        const tooltip = `${label}: ${t(verdictLabelKey(ca.verdict))}, ${t("common.confidence")} ${ca.confidence}${ca.corroborated ? `, ${t("common.corroborated")}` : ""}`;
+        // #1041:哈希组 confidence 为 null 时不拼置信度一截(悬停里不出现字符串 "null")
+        const confPart = ca.confidence === null ? "" : `, ${t("common.confidence")} ${ca.confidence}`;
+        const tooltip = `${label}: ${t(verdictLabelKey(ca.verdict))}${confPart}${ca.corroborated ? `, ${t("common.corroborated")}` : ""}`;
         return (
           <Tooltip key={type}>
             <TooltipTrigger
@@ -277,8 +290,14 @@ function ThreatTags({
   );
 }
 
-function lowestConfidence(r: RowResult): number {
-  const confs = [...Object.values(r.classifications).map((c) => c.confidence)];
+function lowestConfidence(r: RowResult): number | null {
+  // #1041:文件哈希行不打分——组 confidence 全为 null(且非 IP 行没有 geo 面)
+  // → 回 null,不冒充数字(Math.min 混 null 会被当 0,不报错,必须显式滤)
+  const numeric = Object.values(r.classifications)
+    .map((c) => c.confidence)
+    .filter((c): c is number => c !== null);
+  if (isObservableResult(r) && numeric.length === 0) return null;
+  const confs = [...numeric];
   if (!isObservableResult(r)) {
     confs.push(
       r.country.confidence,
@@ -373,6 +392,7 @@ export function SummaryBar({ results }: { results: RowResult[] }) {
     let medConf = 0;
     let highConf = 0;
     let reservedCount = 0;
+    let noScore = 0;
 
     for (const r of results) {
       if (r.is_reserved) {
@@ -386,16 +406,17 @@ export function SummaryBar({ results }: { results: RowResult[] }) {
       }
       if (!isObservableResult(r) && r.is_isp) ispCount++;
       const c = lowestConfidence(r);
-      if (c < 30) lowConf++;
+      if (c === null) noScore++;   // #1041:哈希行不打分,单列一项
+      else if (c < 30) lowConf++;
       else if (c < 70) medConf++;
       else highConf++;
     }
 
-    return { classTotals, ispCount, lowConf, medConf, highConf, reservedCount };
+    return { classTotals, ispCount, lowConf, medConf, highConf, reservedCount, noScore };
   }, [results]);
 
   const activeClasses = Object.keys(stats.classTotals);
-  if (activeClasses.length === 0 && stats.ispCount === 0 && stats.lowConf === 0 && stats.medConf === 0 && stats.reservedCount === 0) {
+  if (activeClasses.length === 0 && stats.ispCount === 0 && stats.lowConf === 0 && stats.medConf === 0 && stats.reservedCount === 0 && stats.noScore === 0) {
     // U6:绿点=geo/ASN 字段置信面(中性语义,勿写成「全部安全」;
     // 口径对照 GLOSSARY benign 两层词条;title 说明统计面
     return (
@@ -429,6 +450,13 @@ export function SummaryBar({ results }: { results: RowResult[] }) {
         <span className="flex items-center gap-1.5">
           <span className="inline-block h-1.5 w-1.5 rounded-full bg-emerald-500" />
           {t("summary.highConf", { n: stats.highConf.toLocaleString() })}
+        </span>
+      )}
+      {/* #1041:不打分只出结论的文件哈希行,单列灰点一项 */}
+      {stats.noScore > 0 && (
+        <span className="flex items-center gap-1.5">
+          <span className="inline-block h-1.5 w-1.5 rounded-full bg-zinc-500" />
+          {t("summary.noScore", { n: stats.noScore.toLocaleString() })}
         </span>
       )}
       {activeClasses.length > 0 && <span className="text-muted-foreground/70">|</span>}
@@ -700,9 +728,10 @@ export function ResultTable({ results, placeholderIps, streaming, onRelatedKeyQu
       case "threat": {
         // #869:有意不走 classificationCoveredByService,数真实分类——排序要与
         // 汇总条/后端分类数对账(变异常误伤这里,见 #869 首轮 work-log)
+        // #1041:筛组走 isThreatChip(哈希组不打分,检出就算)
         return Object.keys(r.classifications).filter((t) => {
           const ca = r.classifications[t];
-          return ca.detected && ca.confidence > 0;
+          return isThreatChip(ca);
         }).length;
       }
       case "ip_range": return isObservableResult(r) ? "" : r.ip_range.value;
@@ -712,7 +741,8 @@ export function ResultTable({ results, placeholderIps, streaming, onRelatedKeyQu
   const sorted = useMemo(() => {
     const arr = [...filtered];
     if (disagreementsFirst) {
-      arr.sort((a, b) => lowestConfidence(a) - lowestConfidence(b));
+      // #1041:null(哈希行不打分)排在所有有数字的行后面(null → ∞)
+      arr.sort((a, b) => (lowestConfidence(a) ?? Infinity) - (lowestConfidence(b) ?? Infinity));
       return arr;
     }
     if (!sortKey) return arr;
@@ -771,7 +801,7 @@ export function ResultTable({ results, placeholderIps, streaming, onRelatedKeyQu
 
   const disagreementIps = useMemo(
     () => filtered
-      .filter((r) => !r.is_reserved && lowestConfidence(r) < 70)
+      .filter((r) => !r.is_reserved && lowestConfidence(r) !== null && lowestConfidence(r)! < 70)
       // #678 F1a:非 IP 行以规范键为展开键(canonical key 全批唯一)
       .map((r) => (isObservableResult(r) ? r.key : r.ip)),
     [filtered],

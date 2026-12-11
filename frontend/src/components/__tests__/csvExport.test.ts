@@ -283,3 +283,39 @@ describe("csvEscape formula-injection neutralization", () => {
     expect(row).toContain("8.8.8.8");
   });
 });
+
+// ── #1041:文件哈希行导出 ──
+describe("buildCsvRow hash row (#1041)", () => {
+  const hashObs = {
+    key: "d41d8cd98f00b204e9800998ecf8427e",
+    key_type: "hash",
+    raw: "D41D8CD98F00B204E9800998ECF8427E",
+    classifications: {
+      c2_server: {
+        type: "c2_server", verdict: "malicious", detected: true, confidence: null,
+        algorithm: "none", corroborated: true, reporter_total: 1,
+        verdict_conflict: false, has_archive: false, malware_names: ["win.vidar"],
+        details: [],
+        sources: [{ source: "threatfox", value: true, reliability: 0.8, authoritative: false }],
+      },
+    },
+    conclusion: "malicious",
+    reporting_source_count: 1,
+    error: null,
+  } as unknown as LookupResult;
+
+  it("verdict 列 = 结论,verdict_confidence 列留空(不是字符串 null)", () => {
+    const lines = buildCsvContent([hashObs]).split("\n");
+    const header = lines[0].split(",");
+    const row = lines[1].split(",");
+    expect(row[header.indexOf("verdict")]).toBe("malicious");
+    expect(row[header.indexOf("verdict_confidence")]).toBe("");
+    expect(row.join(",")).not.toContain("null");
+  });
+
+  it("threat_tags 照 isThreatChip 口径:哈希组(confidence null)检出就算", () => {
+    const row = buildCsvContent([hashObs]).split("\n")[1].split(",");
+    const header = buildCsvContent([hashObs]).split("\n")[0].split(",");
+    expect(row[header.indexOf("threat_tags")]).toBe("C2·vidar");
+  });
+});
