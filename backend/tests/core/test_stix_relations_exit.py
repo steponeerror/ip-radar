@@ -33,9 +33,13 @@ ASOF = 1796860800.0   # 语料同一锚
 # ── 假发布者源(照 test_related_objects.py,自抄一份) ────────────────
 
 GROUP_ID = "intrusion-set--026e48e9-70aa-44db-9b2e-3a82d64548e9"
+FAMILY2_ID = "intrusion-set--5e4f1a2b-3c6d-4e8f-9a0b-1c2d3e4f5a6b"
 TECH_ID = "attack-pattern--155a0bdb-7f65-4faa-abc3-a1fb5d69de97"
 REL_IND_ID = "relationship--5f11e6a9-86be-4b89-9560-dfeb1c2e1c0b"
+REL_IND2_ID = "relationship--2c9d7e4a-6b1f-4c38-a5d2-8e0f3b9c1d74"
 REL_USES_ID = "relationship--55c3f779-2a95-478d-8a74-e8ec45bab6c5"
+REL_DERIVED_ID = "relationship--3f2a1c8e-9d04-4e7a-8b21-6c5d0e9f1a2b"
+REL_PUBDER_ID = "relationship--8b4d2f6a-1e3c-4a5b-8d7e-0f1a2b3c4d5e"
 PUB_IND_ID = "indicator--b7a1c7ff-ae93-4ee4-aa67-834aaa7a44d1"
 PUB_IDENT_ID = "identity--f6fd70ff-fe00-4a8b-ac56-7980a196e4ad"
 MARKING_ID = "marking-definition--613f2e26-407d-48c7-9eca-b8e91df99dc9"
@@ -46,9 +50,11 @@ DOMAIN_WITH_EVIDENCE = "www.example.com"
 
 
 def _view(obj):
-    """object 八键视图(照 ransomware_live._object_view)。"""
+    """object 八键视图(照 ransomware_live._object_view,name 缺失回退成
+    对象 id;端点的 object.name 是必填串)。"""
     return {"stix_type": obj["type"], "stix_id": obj["id"],
-            "name": obj.get("name"), "description": obj.get("description"),
+            "name": obj.get("name") or obj["id"],
+            "description": obj.get("description"),
             "first_seen": obj.get("first_seen"),
             "aliases": list(obj.get("aliases") or []),
             "tool_types": list(obj.get("tool_types") or []),
@@ -61,14 +67,27 @@ RAW_OBJECTS = {
                "object_marking_refs": [MARKING_ID],
                "external_references": [{"source_name": "ransomware.live",
                                         "url": "https://www.ransomware.live/group/akira"}]},
+    FAMILY2_ID: {"type": "intrusion-set", "id": FAMILY2_ID,
+                 "name": "akira-spinoff", "created_by_ref": PUB_IDENT_ID},
     TECH_ID: {"type": "attack-pattern", "id": TECH_ID, "name": "T1190",
               "created_by_ref": PUB_IDENT_ID},
     REL_IND_ID: {"type": "relationship", "id": REL_IND_ID,
                  "relationship_type": "indicates", "source_ref": PUB_IND_ID,
                  "target_ref": GROUP_ID, "created_by_ref": PUB_IDENT_ID},
+    REL_IND2_ID: {"type": "relationship", "id": REL_IND2_ID,
+                  "relationship_type": "indicates", "source_ref": PUB_IND_ID,
+                  "target_ref": FAMILY2_ID, "created_by_ref": PUB_IDENT_ID},
     REL_USES_ID: {"type": "relationship", "id": REL_USES_ID,
                   "relationship_type": "uses", "source_ref": GROUP_ID,
                   "target_ref": TECH_ID, "created_by_ref": PUB_IDENT_ID},
+    REL_DERIVED_ID: {"type": "relationship", "id": REL_DERIVED_ID,
+                     "relationship_type": "derived-from",
+                     "source_ref": TECH_ID, "target_ref": GROUP_ID,
+                     "created_by_ref": PUB_IDENT_ID},
+    REL_PUBDER_ID: {"type": "relationship", "id": REL_PUBDER_ID,
+                    "relationship_type": "derived-from",
+                    "source_ref": FAMILY2_ID, "target_ref": GROUP_ID,
+                    "created_by_ref": PUB_IDENT_ID},
     PUB_IND_ID: {"type": "indicator", "id": PUB_IND_ID,
                  "pattern": f"[file:hashes.'MD5' = '{HASH_RAW}']",
                  "pattern_type": "stix", "valid_from": "2026-05-03T00:00:00Z",
@@ -86,15 +105,36 @@ REL_ITEMS = [
     {"source": "ransomware_live", "relationship_type": "indicates",
      "direction": "out", "relationship_id": REL_IND_ID,
      "object": _view(RAW_OBJECTS[GROUP_ID])},
+    {"source": "ransomware_live", "relationship_type": "indicates",
+     "direction": "out", "relationship_id": REL_IND2_ID,
+     "object": _view(RAW_OBJECTS[FAMILY2_ID])},
     {"source": "ransomware_live", "relationship_type": "uses",
      "direction": "out", "relationship_id": REL_USES_ID,
      "object": _view(RAW_OBJECTS[TECH_ID])},
+    {"source": "ransomware_live", "relationship_type": "derived-from",
+     "direction": "in", "relationship_id": REL_DERIVED_ID,
+     "object": _view(RAW_OBJECTS[TECH_ID])},
+    # 同一条发布者 derived-from 两端都是本键的团伙(两个有承继关系的团伙):
+    # 源双端各出一项,投影也要两条都产(修批 P2-4,原 if/elif 漏 in)
+    {"source": "ransomware_live", "relationship_type": "derived-from",
+     "direction": "out", "relationship_id": REL_PUBDER_ID,
+     "object": _view(RAW_OBJECTS[GROUP_ID])},
+    {"source": "ransomware_live", "relationship_type": "derived-from",
+     "direction": "in", "relationship_id": REL_PUBDER_ID,
+     "object": _view(RAW_OBJECTS[FAMILY2_ID])},
 ]
 
 EVIDENCE = Evidence(classification_type="c2-server", verdict="malicious",
                     reliability=0.8, confidence=90,
                     extra={"group_stix_id": GROUP_ID,
                            "indicator_stix_id": PUB_IND_ID}).to_dict()
+
+# 第二条指控行:第二个团伙也落在本键上(P2-4 两端都在的承继场景需要
+# family_ids 里有 FAMILY2;project/indicates 的 family_ids 都从指控行来)
+EVIDENCE_F2 = Evidence(classification_type="c2-server", verdict="malicious",
+                       reliability=0.8, confidence=90,
+                       extra={"group_stix_id": FAMILY2_ID,
+                              "indicator_stix_id": PUB_IND_ID}).to_dict()
 
 
 class _FakeSrc(CsvSource):
@@ -133,7 +173,8 @@ class _FakeSrc(CsvSource):
 
 def _fake_registry(tmp_path):
     src = _FakeSrc(tmp_path, {HASH_KEY: [dict(EVIDENCE)],
-                              DOMAIN_WITH_EVIDENCE: [dict(EVIDENCE)]})
+                              DOMAIN_WITH_EVIDENCE: [dict(EVIDENCE),
+                                                     dict(EVIDENCE_F2)]})
     (tmp_path / "fakesource.csv").write_text("9.9.9.0/24\n")
     src.rebuild()
     src.load()

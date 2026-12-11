@@ -1071,7 +1071,8 @@ def project_related_objects(bundle: dict) -> list[dict]:
     by_id = {o.get("id"): o for o in objects}
     fused_ids = {o["id"] for o in objects
                  if o.get("type") == "indicator"
-                 and "x_ipradar_source" not in o}
+                 and "x_ipradar_source" not in o
+                 and o.get("created_by_ref") == radar_ref}
     family_ids = {o["target_ref"] for o in objects
                   if o.get("type") == "relationship"
                   and o.get("relationship_type") == "indicates"
@@ -1092,16 +1093,23 @@ def project_related_objects(bundle: dict) -> list[dict]:
         if o.get("type") != "relationship" or o.get("id") in ours:
             continue      # 我们产的关系不投影(它们不是 related_objects 项)
         src, tgt = o.get("source_ref"), o.get("target_ref")
+        # 两条独立 if(修批 P2-4):起点在本键的团伙 / 发布者 Indicator 上
+        # → out;终点在团伙上 → in。两端都是本键的团伙时两条都产(与
+        # ransomware_live.related_objects 的双端产出一致,原 elif 漏 in);
+        # 发布者 Indicator → 团伙的关系源只声明 out(indicates 的源声明面),
+        # 不补 in,投影必须与源声明一致(门 4b 相等)。
         if src in family_ids or src in pub_ind_ids:
-            direction, other = "out", tgt
-        elif tgt in family_ids:
-            direction, other = "in", src
-        else:
-            continue      # 两端都不是本键的:不投影(不该出现在 bundle 里)
-        out.append({
-            "relationship_type": o.get("relationship_type"),
-            "direction": direction,
-            "relationship_id": o.get("id"),
-            "object": _publisher_object_view(by_id.get(other) or {}),
-        })
+            out.append({
+                "relationship_type": o.get("relationship_type"),
+                "direction": "out",
+                "relationship_id": o.get("id"),
+                "object": _publisher_object_view(by_id.get(tgt) or {}),
+            })
+        if tgt in family_ids and src not in pub_ind_ids:
+            out.append({
+                "relationship_type": o.get("relationship_type"),
+                "direction": "in",
+                "relationship_id": o.get("id"),
+                "object": _publisher_object_view(by_id.get(src) or {}),
+            })
     return out
