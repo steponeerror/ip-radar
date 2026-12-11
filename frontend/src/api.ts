@@ -494,6 +494,76 @@ export async function lookupKey(q: string): Promise<LookupKeyResponse> {
   }, "Failed to lookup key");
 }
 
+// ── 反查(#1033 K3,契约 = backend/ipdb/_api_models.py:119-154 ReverseLookupOut)──
+// 网页恒匿名(请求不带 Authorization):每页最多 50 条、每分钟 6 次。
+// 「值是 null 的键不出现在 JSON 里」(response_model_exclude_none)→ 可选字段
+// 一律当作「可能没有」。name / q 原串一字不差(只编码,不去空白不改大小写)。
+export interface ReverseItem {
+  key_type: "domain" | "url" | "hash";
+  key: string;      // 标准写法,原样放进 /api/lookup?q= 就能查
+  source: string;
+  last_seen: string; // 空串 = 没有
+}
+
+export interface ReverseSource {
+  source: string;
+  indexed: boolean;
+  count?: number;       // indexed 为真才有
+  reason?: string;      // indexed 为假才有:"not_built"
+  psl_version?: string; // 主域名模式、已建且建时留了记录的源才有
+}
+
+export interface PslVersion {
+  current: string;
+  index_matches_current?: boolean; // false = 有的索引按另一版公共后缀列表建的
+}
+
+export interface ReverseLookupResponse {
+  mode: "family" | "registrable_domain";
+  group: { name?: string };
+  status: "ok" | "partial" | "not_built" | "blocked" | "excluded" | "no_domain";
+  total: number;  // 含被排除的当前查询对象自己
+  offset: number;
+  limit: number;
+  returned: number;
+  items: ReverseItem[];
+  sources: ReverseSource[];
+  psl_version?: PslVersion; // 只有主域名模式、而且不是 blocked 时才有
+}
+
+export interface ReversePagingOpts {
+  offset?: number;
+  exclude?: string;
+}
+
+// 下一页的 offset = 本页 offset + 本页 limit(不是 + returned):「排除自己」
+// 在切页之后才做,某页可能少回一条,returned 比 limit 小不等于到底了。
+// 任务书钉编码原串用 encodeURIComponent(不用 URLSearchParams:它把空格编
+// 成 "+",与 lookupKey 的既有编码口径不一致)。
+function reverseUrl(base: string, primary: string, opts?: ReversePagingOpts): string {
+  const parts = [`${base}=${encodeURIComponent(primary)}`, `offset=${opts?.offset ?? 0}`];
+  if (opts?.exclude !== undefined) parts.push(`exclude=${encodeURIComponent(opts.exclude)}`);
+  return parts.join("&");
+}
+
+export async function lookupByFamily(
+  name: string,
+  opts?: ReversePagingOpts,
+): Promise<ReverseLookupResponse> {
+  return requestJson(`/api/lookup/by-family?${reverseUrl("name", name, opts)}`, {
+    headers: { ...DEMO_CLIENT_HEADER },
+  }, "Failed to reverse lookup by family");
+}
+
+export async function lookupByDomain(
+  q: string,
+  opts?: ReversePagingOpts,
+): Promise<ReverseLookupResponse> {
+  return requestJson(`/api/lookup/by-domain?${reverseUrl("q", q, opts)}`, {
+    headers: { ...DEMO_CLIENT_HEADER },
+  }, "Failed to reverse lookup by domain");
+}
+
 /** 多 feed 源的每家出版方健康(T5 cloud_ranges:AWS/Google/Azure/Oracle
  *  Cloud/Alibaba)。backend _omit_null_feeds:单 feed 源响应中省略 feeds 键
  *  (响应形状零变化红线)→ 前端必须可选。 */
