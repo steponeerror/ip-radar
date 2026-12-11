@@ -849,7 +849,7 @@
   "result.reverse.more": "再取一页(还有 {n} 条)",
   "result.reverse.sourceCount": "共 {n} 条",
   "result.reverse.lastSeen": "末见 {date}",
-  "result.reverse.blocked": "这个主域名下有 {total} 条记录，超过 5,000 条的上限，这里只给总数、不列出（这类主域名通常是多人共用的托管地址，每个账号或仓库才是主体）。",
+  "result.reverse.blocked": "这个主域名下有 {total} 条记录,超过 5,000 条的上限,这里只给总数、不列出(这类主域名通常是多人共用的托管地址,每个账号或仓库才是主体)。",
   "result.reverse.notBuilt": "数据源还没有建反查索引,现在列不出来。到「数据源」页对带域名 / URL / 哈希的源点「更新」,更新一次之后才有;不点的话等它下一次定时刷新。",
   "result.reverse.partialSources": "列表可能不全:这些数据源还没建好反查索引 —— {names}。等它们各更新一次之后才全。",
   "result.reverse.pslMismatch": "有的索引是按另一版公共后缀列表建的。那个数据源更新之前,个别查询对象可能归在别的主域名下。",

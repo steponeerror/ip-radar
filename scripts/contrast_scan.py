@@ -836,8 +836,13 @@ def open_public(pw_browser, handle_api, theme, width: int = 1440):
         "localStorage.setItem('iplookup.locale','zh-CN')")
     page = ctx.new_page()
     page.route("**/api/**", handle_api)
-    page.goto("http://127.0.0.1:%d/" % PORT, wait_until="networkidle",
+    # 不等 networkidle(#961 同律,2026-12-11 K3 修批实测一次:首屏 goto 等
+    # networkidle 45 秒超时):TaskProvider 的 /api/events 空流每 ~3 秒重连,
+    # 与 networkidle 的静默窗相碰时永远等不到。就绪判据 = 查询框上屏
+    # (SPA 挂载完成);各态自己的自检句/选择器照旧有界等待。
+    page.goto("http://127.0.0.1:%d/" % PORT, wait_until="domcontentloaded",
               timeout=45000)
+    page.wait_for_selector("#ips", timeout=45000)
     return ctx, page
 
 def run_public_query(page, inputs=None):
@@ -1042,7 +1047,9 @@ def main():
                         # 只在 768 档跑(余量最紧、会发生折行的那档),深浅各一次。
                         # 自检「个源过期」在屏,不满足 exit 3;扫完立即切回夹具。
                         API_ROUTES["/db-status"] = DB_STATUS_STALE
-                        page.reload(wait_until="networkidle", timeout=45000)
+                        # 不等 networkidle(#961 同律,理由见 open_public);就绪
+                        # 判据走下面「个源过期」的有界轮询
+                        page.reload(wait_until="domcontentloaded", timeout=45000)
                         # 自检「个源过期」在屏;有界轮询——状态栏文本是 reload 后
                         # 异步取数渲染的,旧写法立即读 body 偶发竞态(#1018 修批
                         # 实测一次:500ms 轮询一轮即出),与档案页就绪判据同做法
@@ -1065,7 +1072,9 @@ def main():
                         # zh-CN,同 VersionBanner / 过期态自检做法),不满足
                         # exit 3;扫完切回夹具。
                         API_ROUTES["/version"] = VERSION_DEMO
-                        page.reload(wait_until="networkidle", timeout=45000)
+                        # 不等 networkidle(#961 同律,理由见 open_public);就绪
+                        # 判据走下面「演示模式」的有界等待
+                        page.reload(wait_until="domcontentloaded", timeout=45000)
                         try:
                             page.wait_for_selector("text=演示模式", timeout=5000)
                         except BannerTimeout:
