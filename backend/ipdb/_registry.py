@@ -20,7 +20,7 @@ from typing import Any, Callable, NamedTuple
 
 from ipdb._source_state import load_disabled, save_disabled
 from ._evidence import route_record, SCALAR_SLOTS, ASSET_SLOTS
-from ._sources._lmdb import representative_record
+from ._sources._lmdb import count_path, representative_record
 from ._reserved import is_reserved_addr
 from . import _logodds as _lo
 from . import _paths
@@ -768,6 +768,21 @@ class Registry:
         from ._scheduler import _period_of
         health["refresh_period_h"] = _period_of(
             stale_days if stale_days is not None else 7) / 3600.0
+        # 只键源状态面(#1069 前置):key_rows = 键库 .count 旁证读数
+        # (证据行数,与 backup_rehearsal 的 entries 口径同源);没有键库
+        # (has_keys False 或 .count 缺失/不可解析)→ None。ip_rows 一并
+        # 带出(True = 源产出 IP 行;False = 只有键行)。展示面归前端
+        # (#1002);读失败不擀 /api/sources(None + 上面同一道 warning
+        # 纪律,不得 500)。
+        health["ip_rows"] = bool(getattr(source, "ip_rows", True))
+        health["key_rows"] = None
+        if getattr(source, "has_keys", False):
+            try:
+                from ._strkeys import keys_base
+                cp = count_path(keys_base(source))
+                health["key_rows"] = int(cp.read_text().strip())
+            except (OSError, ValueError):
+                health["key_rows"] = None
         # OL-4:load_db 抓到的加载异常(如 epoch 损坏)并入既有 error 字段
         # ——仅在未加载时合并(重建成功 reader 恢复后旧错误自然退场);
         # SourceHealth dataclass 不动的分层约定同上。
