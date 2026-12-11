@@ -3,13 +3,12 @@
 钉什么(一个用例只钉一件事):
 - 源类声明:ip_rows=False 必须 has_keys=True,否则 TypeError(fail-loud,
   声明自相矛盾不留半态);
-- 重建:只键源连跑两轮都成功(IP 库恒 count=0、.ptr 照常推进)、IP 库
-  曾有行(prev>0,上游曾出 IP 或换格式)也能落空库 —— 守卫的放行开关
-  就钉在这里(变异①:去掉开关 → 本用例红);键车道补对称严格守卫:
-  第二轮 0 键行 + 旧键库 >0 → RuntimeError、两族都停旧纪元(变异②:
-  删守卫 → 本用例红);首建 0 键行放行 + WARNING 一次(变异③:首建
-  也判失败 → 本用例红);ip_rows=True 混源(threatfox 形状)行为不变
-  (0 键行只是 WARNING,IP 腿照常提交);
+- 重建:只键源连跑两轮都成功(IP 库恒 count=0、.ptr 照常推进)——这是
+  主路径冒烟,不是守卫的判别用例;键车道严格守卫:第二轮 0 键行 +
+  旧键库 >0 → RuntimeError、两族都停旧纪元(删守卫 → 本用例红);
+  首建 0 键行放行 + WARNING 一次(首建也判失败 → 本用例红);
+  ip_rows=True 混源(threatfox 形状)行为不变(0 键行只是 WARNING,
+  IP 腿照常提交);
 - 验收:键探针 key_sentinel_probe —— harvest_keys 抽 20 个规范键回查
   lookup_key,要求本源自身以指控判定作证;30 键全命中 pass=True、
   键库缺键 pass=False、不足 20 全取并写「样本不足」(宁少算,IP 哨兵
@@ -112,7 +111,7 @@ def test_ip_rows_false_requires_has_keys():
             has_keys = False           # 却又没有键库 ── 不许
 
 
-# ── 重建:守卫放行 + 键车道守卫 ────────────────────────────
+# ── 重建:主路径冒烟 + 键车道守卫 ────────────────────────────
 
 def test_keyed_only_two_rounds_both_succeed(tmp_path):
     """只键源主路径冒烟:连跑两轮(键 3 行 → 5 行)都成功;IP 库 count
@@ -182,7 +181,7 @@ def test_keyed_only_first_build_zero_keys_allowed_with_warning(tmp_path,
 
 def test_mixed_source_behavior_unchanged(tmp_path, caplog):
     """ip_rows=True 混源(threatfox 形状)行为不变:第二轮键行 0 行只是
-    stage_keys 的 WARNING、键库保留,IP 腿照常提交(:201-211 现行口径)。"""
+    stage_keys 的 WARNING、键库保留,IP 腿照常提交(stage_keys 现行口径)。"""
     src = _MixedSource(tmp_path, ips=("1.2.3.4", "5.6.7.8"),
                        keys=["a.example", "b.example"])
     n1 = rebuild_with_keys(src)
