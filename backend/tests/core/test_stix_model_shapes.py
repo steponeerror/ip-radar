@@ -20,9 +20,6 @@ def _bundle_by_id(corpus_id):
     raise AssertionError(f"corpus has no sample {corpus_id!r}")
 
 
-RADAR_NAME = "ip-radar"
-
-
 def _bundle_objs(bundle, t):
     return [o for o in bundle["objects"] if o.get("type") == t]
 
@@ -118,6 +115,7 @@ def test_syn_a2_voting_detected_false():
     voting = [o for o in fused
               if o["x_classification_type"] == "blacklist"]
     assert voting and voting[0]["x_algorithm"] == "voting"
+    assert "(voting)" in voting[0]["name"], "融合 Indicator 名带算法名(voting)"
     assert any(o.get("x_ipradar_detected") is False for o in fused), \
         "detected=False 的组要落 x_ipradar_detected=False(改成恒 True 要红)"
 
@@ -140,11 +138,12 @@ def test_syn_a2_raw_differs():
                 "syn-a2-raw-differs-domain-dot",
                 "syn-a2-raw-differs-url-host"):
         case, b = _one(cid)
-        report = next(o for o in b["objects"] if o.get("type") == "report")
         raw = case.key_out["key"]["raw"]
         value = case.key_out["key"]["value"]
         assert raw != value
-        ttype = "ipv4-addr" if case.key_out["key"]["type"] == "ipv4" else "domain-name"
+        ttype = {"ipv4": "ipv4-addr", "ipv6": "ipv6-addr",
+                 "domain": "domain-name", "url": "url"}[
+            case.key_out["key"]["type"]]
         target = _bundle_objs(b, ttype)
         assert target and target[0]["x_ipradar_raw_input"] == raw
 
@@ -208,6 +207,8 @@ def test_syn_a2_no_location():
     assert not _bundle_objs(b, "autonomous-system")
     lookup = next(o for o in b["objects"] if o.get("type") == "report")
     assert lookup["x_ipradar_lookup"]["result"]["city"]["value"] == "Berlin"
+    assert lookup["x_ipradar_lookup"]["result"]["location"]["lat"] == 52.52, \
+        "经纬度以真实形状( lat / lon)留在原样块里"
 
 
 @pytest.mark.skipif(not _HAS_STIX2, reason="stix2 未安装")

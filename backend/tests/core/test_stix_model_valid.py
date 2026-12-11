@@ -98,7 +98,7 @@ def test_fused_id_matches_old_key_endpoint():
     the id the existing key endpoint produces for the same classification."""
     meta = corpus_meta()
     checked = 0
-    for case in load_corpus():
+    for case, bundle in cached_bundles():
         key_type = case.key_out["key"]["type"]
         if key_type in ("ipv4", "ipv6"):
             continue      # the old endpoint gives IP keys random ids
@@ -108,7 +108,6 @@ def test_fused_id_matches_old_key_endpoint():
         assert old is not None
         old_ids = {o["id"] for o in old["objects"]
                    if o.get("type") == "indicator"}
-        bundle = build_bundle(case, meta)
         for obj in bundle["objects"]:
             if obj.get("type") == "indicator" \
                     and "x_ipradar_source" not in obj:
@@ -215,8 +214,9 @@ def test_scalars_roundtrip():
         if asn_val and asn_val != 0 and result.get("as_org") is not None:
             want.add("as_org")      # rides on the autonomous-system object
         loc = result.get("location") or {}
-        if "lat" in loc and "lon" in loc:
-            want.add("location")
+        country = (result.get("country") or {}).get("value")
+        if country and country != "N/A" and "lat" in loc and "lon" in loc:
+            want.add("location")     # 与 scalar_objects 同前提:国家有效才产
         if result.get("attributes"):
             want.add("attributes")
         if set(got) != want:

@@ -56534,13 +56534,13 @@
    "role": "general",
    "key_out": {
     "key": {
-     "type": "domain",
+     "type": "url",
      "value": "https://example.net/path",
      "raw": "https://EXAMPLE.net/path"
     },
     "result": {
      "key": "https://example.net/path",
-     "key_type": "domain",
+     "key_type": "url",
      "raw": "https://EXAMPLE.net/path",
      "classifications": {
       "blacklist": {
@@ -57108,23 +57108,8 @@
      "as_org": null,
      "city_zh": null,
      "location": {
-      "value": [
-       52.52,
-       13.405
-      ],
-      "confidence": 90,
-      "algorithm": "specificity",
-      "sources": [
-       {
-        "source": "geolite_city",
-        "value": [
-         52.52,
-         13.405
-        ],
-        "reliability": 0.9,
-        "authoritative": false
-       }
-      ]
+      "lat": 52.52,
+      "lon": 13.405
      },
      "registration": null,
      "abuse_contact": null,
