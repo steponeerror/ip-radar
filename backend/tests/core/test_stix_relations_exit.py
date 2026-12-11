@@ -312,6 +312,26 @@ def _corpus_case():
 
 
 @pytest.mark.skipif(not _HAS_STIX2, reason="stix2 未安装")
+def test_family_objects_skip_publisher_rows():
+    """发布者行(extra.indicator_stix_id 是串)不产我们编号的家族对象
+    (同一家族不出现两个编号;A2 S4 口径,变异 M11 的红位)。"""
+    from ipdb._stix_build import malware_id, malware_objects
+    from ipdb._types import EvidenceObservation
+    pub = EvidenceObservation(
+        source="ransomware_live", classification_type="blacklist",
+        verdict="malicious", reliability=0.8, malware_name="win.lockbit",
+        extra={"indicator_stix_id": "indicator--11111111-2222-3333-8444-555555555555"})
+    plain = EvidenceObservation(
+        source="fake_threat", classification_type="blacklist",
+        verdict="malicious", reliability=0.8, malware_name="win.lockbit")
+    objs = malware_objects([pub], asof=ASOF)
+    assert objs == [], "发布者行不得产我们的家族对象"
+    objs = malware_objects([pub, plain], asof=ASOF)
+    assert [o["id"] for o in objs] == [malware_id("win.lockbit")], \
+        "家族对象只按我们的行出一份"
+
+
+@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 未安装")
 def test_evidence_roundtrip_publisher_rows_stay_out_of_evidence_objects():
     """往返无损扩到发布者对象:传手搭的 raw_objects(放它的发布者
     Indicator),逆回来的证据行集合 == 不带 indicator_stix_id 的行
