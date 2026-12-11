@@ -448,6 +448,8 @@ def test_reconcile_detects_ip_host_mismatch():
     assert reconcile(dataclasses.replace(
         stats, ip_host_rows=stats.ip_host_rows + 1))
     assert reconcile(dataclasses.replace(
+        stats, ip_host_scoped=stats.ip_host_scoped + 1))
+    assert reconcile(dataclasses.replace(
         stats, ip_host_items=stats.ip_host_items + 1))
     assert reconcile(dataclasses.replace(
         stats, ip_host_entries=stats.ip_host_entries + 1))
@@ -457,7 +459,33 @@ def test_reconcile_detects_ip_host_mismatch():
                          domain=None, domain_reason="numeric_host")
     _e2, stats2 = _revindex.build_entries([numeric])
     assert stats2.ip_host == 0 and stats2.ip_host_rows == 0
+    assert stats2.ip_host_scoped == 0
     assert reconcile(stats2) == []
+
+
+def test_scoped_ipv6_url_counted_as_scoped_without_breaking_reconcile():
+    """带链路作用域的 IPv6 URL(recognize 当前照收):记 ip_host_scoped
+    并跳过不入索引,不炸对账恒等式,防止单条外部脏数据把整源反查
+    索引打成 not_built。"""
+    rows = [
+        ("http://200.14.250.72/ok.bin", {"malware_name": "mozi"}),
+        ("http://[fe80::1%eth0]/x", {"malware_name": "mozi"}),
+        ("http://[fe80::1%25eth0]/x", {"malware_name": "mozi"}),
+    ]
+    classified = classify_rows(rows)
+    assert classified[0].ip_host == "200.14.250.72"
+    assert classified[0].ip_host_reason == "ok"
+    assert classified[1].ip_host is None and classified[1].ip_host_reason == "scoped"
+    assert classified[2].ip_host is None and classified[2].ip_host_reason == "scoped"
+    entries, stats = _revindex.build_entries(classified)
+    assert reconcile(stats) == []
+    assert stats.ip_host == 3
+    assert stats.ip_host_rows == 1
+    assert stats.ip_host_scoped == 2
+    ip_entries = [it for _d, items in entries for it in items
+                  if it.kind == "ip_host"]
+    assert [(it.name, it.key) for it in ip_entries] == [
+        ("200.14.250.72", "http://200.14.250.72/ok.bin")]
 
 
 def test_revindex_does_not_import_merge():

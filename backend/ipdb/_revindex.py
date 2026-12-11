@@ -84,7 +84,8 @@ class RowEntries:
     domain: str | None      # 主域名入口名;不进主域名索引 → None
     domain_reason: str      # "ok" | "hash" | "bad_key" | "ip_host" | "numeric_host" | "no_domain"
     ip_host: str | None = None  # R1a(#1052):IP 主机入口名(地址的标准
-    # 写法);只收 domain_reason == "ip_host" 的网址键,其余恒 None
+    # 写法);只收 domain_reason == "ip_host" 且无链路作用域的网址键
+    ip_host_reason: str = "not_ip_host"  # "ok" | "scoped" | "not_ip_host"
 
 
 @dataclass(frozen=True)
@@ -103,6 +104,7 @@ class IndexStats:
     ip_host_entries: int    # R1a(#1052):「主机是 IP 的 URL」入口
     ip_host_items: int
     ip_host_rows: int       # 去重前归到 IP 主机入口的行数
+    ip_host_scoped: int     # 带链路作用域的 IPv6 URL 行数(跳过不进索引,不炸对账)
     no_name: int
     excluded: int
     bad_name: int
@@ -213,6 +215,28 @@ def _family_entry(evidence: Mapping) -> tuple[str | None, str]:
     return name, "ok"
 
 
+def _ip_host_entry(key_type: str, canonical: str,
+                   domain_reason: str) -> tuple[str | None, str]:
+    """区分「正常 IP 主机 URL」「带链路作用域的 IPv6 URL(scoped)」与
+    其他键。显式检查 scope_id 才归 scoped,避免把 ip_host_of 的真实
+    漏收误盖过去;也不让单条外部脏数据(如 tweetfeed 里的
+    http://[fe80::1%eth0]/x)把整源反查索引炸成 not_built。"""
+    if key_type != "url" or domain_reason != "ip_host":
+        return None, "not_ip_host"
+    val = ip_host_of(key_type, canonical)
+    if val is not None:
+        return val, "ok"
+    host = urlsplit(canonical).hostname
+    if host:
+        try:
+            addr = ipaddress.ip_address(host)
+        except ValueError:
+            addr = None
+        if addr is not None and getattr(addr, "scope_id", None) is not None:
+            return None, "scoped"
+    return None, "not_ip_host"
+
+
 def _classify_one(canonical: str, evidence: Mapping,
                   cache: dict | None) -> RowEntries:
     """classify_row / classify_rows 共用的单行归类体;cache 非 None 时
@@ -247,13 +271,14 @@ def _classify_one(canonical: str, evidence: Mapping,
                 hit = registrable_of(host)
                 cache[ck] = hit
             domain, domain_reason = hit
+    ip_host_val, ip_host_reason = _ip_host_entry(
+        key_type, canonical, domain_reason)
     return RowEntries(key_type=key_type, canonical=canonical,
                       last_seen=last_seen, family=family,
                       family_reason=family_reason, domain=domain,
                       domain_reason=domain_reason,
-                      ip_host=(ip_host_of(key_type, canonical)
-                               if key_type == "url"
-                               and domain_reason == "ip_host" else None))
+                      ip_host=ip_host_val,
+                      ip_host_reason=ip_host_reason)
 
 
 def classify_row(canonical: str, evidence: Mapping) -> RowEntries:
@@ -328,6 +353,8 @@ def build_entries(classified: Iterable[RowEntries]
         ip_host_items=sum(1 for _d, items in entries
                           for it in items if it.kind == "ip_host"),
         ip_host_rows=sum(1 for r in rows_list if r.ip_host is not None),
+        ip_host_scoped=sum(1 for r in rows_list
+                           if r.ip_host_reason == "scoped"),
         no_name=sum(1 for r in rows_list if r.family_reason == "no_name"),
         excluded=sum(1 for r in rows_list if r.family_reason == "excluded"),
         bad_name=sum(1 for r in rows_list if r.family_reason == "bad_name"),
@@ -377,11 +404,13 @@ def reconcile(stats: IndexStats) -> list[str]:
             f"{stats.domain_entries} + ip_host_entries="
             f"{stats.ip_host_entries}")
     # R1a(#1052,设计稿 §2.1、§7.3):classify_rows 产出的合法行里,
-    # 任何 domain_reason == "ip_host" 的行都必须产出一条 ip_host 归类;
-    # ip_host_of 漏收或把非网址键算进来,此式立刻报不平。
-    if stats.ip_host != stats.ip_host_rows:
+    # 任何 domain_reason == "ip_host" 的行要么产出一条 ip_host 归类,
+    # 要么是显式跳过不入索引的带链路作用域 IPv6(ip_host_scoped);
+    # ip_host_of 漏收普通 IP 或把非网址键算进来,此式立刻报不平。
+    if stats.ip_host != stats.ip_host_rows + stats.ip_host_scoped:
         problems.append(
-            f"ip_host={stats.ip_host} != ip_host_rows={stats.ip_host_rows}")
+            f"ip_host={stats.ip_host} != ip_host_rows={stats.ip_host_rows} + "
+            f"ip_host_scoped={stats.ip_host_scoped}")
     return problems
 
 
