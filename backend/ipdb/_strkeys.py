@@ -361,10 +361,11 @@ def rebuild_with_keys(source, **kwargs) -> int:
     只键源(#1069 前置,#1071,ip_rows=False)在 ② 之后多一道对称严格守卫:
     stage_keys 零行返回 None(暂存未建,无需 abort)而旧键库 .count > 0
     → 抛 RuntimeError,IP 腿还未提交,两族都停旧纪元 —— 这类源的下载
-    损坏到一行键都产不出时,闸就在这里(IP 腿的零记录守卫对它已放行,
-    见 _lmdb rebuild_dual_family allow_empty4)。首建(无旧键库)0 键行
-    → 放行 + WARNING(ip_rows=True 混源不走这段,保持 :201-211 的
-    stage_keys WARNING + 保留旧键库口径,一字不变)。
+    损坏到一行键都产不出时,闸就在这里(IP 腿不用开关:首建和上一轮
+    0 行本来就放行,见 _lmdb._zero_records_guard;复证读数见 #1071
+    修批任务书第 0 节)。首建(无旧键库)0 键行 → 放行 + WARNING
+    (ip_rows=True 混源不走这段,保持 stage_keys「零行 → WARNING +
+    保留旧键库」的口径,一字不变)。
     """
     if not getattr(source, "has_keys", False):
         return source.rebuild(**kwargs)

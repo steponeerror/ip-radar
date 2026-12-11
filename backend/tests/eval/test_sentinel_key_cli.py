@@ -6,7 +6,7 @@
 只测接线不测库件(键探针本体单测在 tests/core/test_keyed_only_sources.py);
 fake reg + 进程内 main() 调用,零网络零真 DB。夹具复用
 test_eval_gate_cli 的 _gate_env/_patch_registry(仓内既有跨测试模块导入
-写法,如 tests/sources/test_vps_geeeds.py;不在本文件另打私名 patch,
+写法,如 tests/sources/test_vps_geofeeds.py;不在本文件另打私名 patch,
 补丁闸基线 191 不涨)。
 """
 import json
@@ -93,8 +93,9 @@ def test_key_sentinel_cli_json_channel_key(tmp_path, monkeypatch, capsys):
     _gate_env(tmp_path, monkeypatch)
     _patch_registry(monkeypatch,
                     _FakeKeyRegistry(_FakeKeyedSource(KEYS30), KEYS30))
-    with pytest.raises(SystemExit):
+    with pytest.raises(SystemExit) as excinfo:
         M.main(["--sentinel", "keycand", "--json"])
+    assert excinfo.value.code == 0                # 全命中 → rc 0(契约与 IP 哨兵同一行)
     payload = json.loads(capsys.readouterr().out)   # stdout 恰一 JSON 对象
     assert payload["pass"] is True
     assert payload["channel"] == "key"          # 键探针信封标记

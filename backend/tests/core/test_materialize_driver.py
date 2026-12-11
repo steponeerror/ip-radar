@@ -44,8 +44,8 @@ def test_driver_calls_rebuild_with_keys_not_src_rebuild():
         func = node.func
         if isinstance(func, ast.Name) and func.id == "rebuild_with_keys":
             calls_rebuild_with_keys = True
-        if (isinstance(func, ast.Attribute) and func.attr == "rebuild"
-                and isinstance(func.value, ast.Name) and func.value.id == "src"):
+        # 任何接收者上的 .rebuild(...) 都算(不认变量名:driver 改名后这道门不失效)
+        if isinstance(func, ast.Attribute) and func.attr == "rebuild":
             src_rebuild_calls.append(node.lineno)
     assert calls_rebuild_with_keys, "driver must call rebuild_with_keys(src)"
     assert not src_rebuild_calls, \
