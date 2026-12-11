@@ -1,7 +1,6 @@
 import asyncio
 import dataclasses
 import ipaddress
-from urllib.parse import urlsplit
 import json
 import logging
 import math
@@ -43,6 +42,7 @@ from ipdb._cidr import expand_inputs
 from ipdb import _registry as _ipdb_registry
 from ipdb import _keys as _ipdb_keys   # #678 B3:单键识别
 from ipdb import _psl as _ipdb_psl     # #678 B3:公共后缀表预热(B1 评审 E)
+from ipdb import _revindex as _ipdb_revindex   # #1032:反查读侧入口名归类判定
 from ipdb._sources import _lmdb as _ipdb_src_lmdb   # #909 读者句柄关闭口(lifespan shutdown 调)
 from ipdb import _auth as _ipdb_auth
 from ipdb import _apikeys as _ipdb_apikeys  # noqa: F401  (ApiKeyMeta 注册进 Base.metadata,lifespan init_auth_db 建表)
@@ -78,6 +78,7 @@ from ipdb._api_models import (
     OpsItemOut, OpsItemsOut,
     SourceInfoOut,
     KeyRefOut, LookupKeyOut, RelationRefOut, ResolverOut,
+    PslVersionOut, ReverseGroupOut, ReverseLookupOut,
     TaskAcceptedOut,
     TasksSnapshotOut, TokenSetIn, TokenStatusOut,
     UpdateAcceptedOut, UpdateDbOut, UpdateStateOut, VersionOut,
@@ -1253,6 +1254,143 @@ async def update_db_resume():
     return {"ok": True}
 
 
+# ── 反查(#1032 K2)─────────────────────────────────────────────
+# 两个路由必须写在 /api/lookup/{ip} 之前:Starlette 按声明顺序匹配,
+# 写在后面会被动态段吃掉(by-family 被当 IP,回 400 invalid_ip)。
+
+def _reverse_paging(request: Request) -> tuple[int, int, str | None]:
+    """反查两个路由共用的 offset / limit / exclude 解析(#1032 §6.5)。
+    每页上限按「这次请求带没带 key」在路由层夹:匿名 50、带 key 200
+    (2026-12-10 裁决第四轮第 7 条);Registry.reverse_lookup 只守硬上
+    限 200。limit 超上限夹到上限不报错;回应里的 limit 恒为夹后的值。
+    exclude 必须是规范键(recognize 后 value 原样回来)。"""
+    cap = 50 if getattr(request.state, "api_key_sub", None) is None else 200
+    raw = request.query_params.get("limit")
+    if raw is None:
+        limit = cap
+    else:
+        try:
+            limit = int(raw, 10)
+        except ValueError:
+            raise ApiError(ErrorCode.invalid_key,
+                           f"invalid limit: {raw}") from None
+        if limit < 1:
+            raise ApiError(ErrorCode.invalid_key,
+                           f"invalid limit: {raw}")
+        limit = min(limit, cap)
+    raw = request.query_params.get("offset")
+    if raw is None:
+        offset = 0
+    else:
+        try:
+            offset = int(raw, 10)
+        except ValueError:
+            raise ApiError(ErrorCode.invalid_key,
+                           f"invalid offset: {raw}") from None
+        if offset < 0:
+            raise ApiError(ErrorCode.invalid_key,
+                           f"invalid offset: {raw}")
+    raw = request.query_params.get("exclude")
+    if raw is None:
+        return offset, limit, None
+    k = _ipdb_keys.recognize(raw)
+    if k is None or k.value != raw:
+        raise ApiError(ErrorCode.invalid_key,
+                       f"exclude must be a canonical key: {raw}")
+    return offset, limit, k.value
+
+
+@app.get("/api/lookup/by-family", response_model=ReverseLookupOut,
+          response_model_exclude_none=True,
+          dependencies=[*_QUERY_AUTH_DEPS],
+          responses={"400": {"model": ErrorEnvelope,
+                             "description": "missing or invalid name / "
+                                            "offset / limit / exclude"},
+                     "429": {"model": ErrorEnvelope,
+                             "description": "rate limit exceeded"},
+                     **_ERRS_READY})
+@_ipdb_ratelimit.keyed_query_limit()
+@_ipdb_ratelimit.anon_reverse_limit()
+async def lookup_by_family(request: Request):
+    """按家族名反查(#1032):列出带这个恶意软件家族名的键。入口名 =
+    请求原串一字不差(不去空白、不改大小写,规则一);只回键、键型、
+    来源、末见,不带判定。数据来自各带键源的反查索引(K1,#1031)。"""
+    name = request.query_params.get("name")
+    if not name:
+        raise ApiError(ErrorCode.invalid_key,
+                       "missing or empty name parameter")
+    # 这两种名字建索引时就没收(规则十措施一),提前 400,不碰库。
+    if "\x00" in name or len(name.encode("utf-8")) > \
+            _ipdb_revindex._MAX_NAME_BYTES:
+        raise ApiError(ErrorCode.invalid_key,
+                       "name contains NUL or exceeds 65535 bytes")
+    offset, limit, exclude = _reverse_paging(request)
+    # 键库读走线程(与 lookup_by_key 同款,不堵事件循环)
+    result = await asyncio.to_thread(
+        _ipdb_registry.reverse_lookup, "family", name,
+        offset=offset, limit=limit,
+        allowed_sources=_scope_fset(request), exclude=exclude)
+    result.pop("dropped", None)     # 只写日志,不进回应(#1032 §4.1)
+    result["mode"] = "family"
+    result["group"] = {"name": name}
+    return result
+
+
+@app.get("/api/lookup/by-domain", response_model=ReverseLookupOut,
+          response_model_exclude_none=True,
+          dependencies=[*_QUERY_AUTH_DEPS],
+          responses={"400": {"model": ErrorEnvelope,
+                             "description": "q is not a domain or URL, or "
+                                            "invalid offset / limit / exclude"},
+                     "429": {"model": ErrorEnvelope,
+                             "description": "rate limit exceeded"},
+                     **_ERRS_READY})
+@_ipdb_ratelimit.keyed_query_limit()
+@_ipdb_ratelimit.anon_reverse_limit()
+async def lookup_by_domain(request: Request):
+    """按主域名反查(#1032):列出 q 的主域名名下被检举过的全部键。
+    两个端点都不接受 IP 地址(设计稿 §3.1);q 算不出主域名回 200
+    no_domain(不碰库)。算主域名只此一处调 host_registrable(规则四:
+    算主域名的函数只此一份),结果原样传给 Registry。"""
+    q = (request.query_params.get("q") or "").strip()
+    if not q:
+        raise ApiError(ErrorCode.invalid_key,
+                       "missing or empty q parameter")
+    try:
+        ipaddress.ip_address(q)
+    except ValueError:
+        pass
+    else:
+        raise ApiError(ErrorCode.invalid_key,
+                       "IP addresses are not accepted for reverse lookup")
+    key = _ipdb_keys.recognize(q)
+    if key is None:
+        raise ApiError(ErrorCode.invalid_key, f"unrecognized key: {q}")
+    if key.type == "hash":
+        raise ApiError(ErrorCode.invalid_key,
+                       "hash keys have no hostname")
+    offset, limit, exclude = _reverse_paging(request)
+    domain, why = _ipdb_revindex.host_registrable(key.type, key.value)
+    if why != "ok" or domain is None:
+        # 入口名算不出来:告诉调用方「查的是这个键」(q 的规范形),
+        # 不碰任何库(#1032 §6.2 第 4 步)。
+        return ReverseLookupOut(
+            mode="registrable_domain",
+            group=ReverseGroupOut(name=key.value),
+            status="no_domain",
+            total=0, offset=offset, limit=limit, returned=0,
+            items=[], sources=[],
+            psl_version=PslVersionOut(current=_ipdb_psl.PSL_VERSION))
+    result = await asyncio.to_thread(
+        _ipdb_registry.reverse_lookup, "domain", domain,
+        offset=offset, limit=limit,
+        allowed_sources=_scope_fset(request), exclude=exclude)
+    result.pop("dropped", None)
+    result["mode"] = "registrable_domain"
+    result["group"] = {"name": domain}
+    return result
+
+
 @app.get("/api/lookup/{ip}", response_model=LookupResultOut,
           dependencies=[*_QUERY_AUTH_DEPS],
           responses={"400": {"model": ErrorEnvelope,
@@ -1291,30 +1429,21 @@ async def lookup_single(request: Request, ip: str):
 
 def _key_related(key) -> list[dict]:
     """related 列表(#678 契约 §3,切法一只有 0 或 1 条):键是域名
-    → 取键本身当主机名;键是 URL → 取 URL 的主机名(urlsplit)。主机名
-    能被 ipaddress 解析的(IP 字面量主机)或归一化失败 → [];注册域为
-    None 或等于主机名本身(已是注册域)→ [];哈希键恒 []。"""
-    if key.type == "domain":
-        host = key.value
-    elif key.type == "url":
-        host = urlsplit(key.value).hostname
-    else:  # hash 恒无关系;IP 键不走这里(端点里直接 [])
+    → 取键本身当主机名;键是 URL → 取 URL 的主机名。哈希键恒 []。
+    主机名 / IP / 各段全数字的排除与主域名计算在 _revindex.host_of +
+    registrable_of(#1032 K2 收重:规则四「算主域名的函数只此一份」;
+    K1 的 test_parity_with_key_related 照旧钉着两处一致);这里只多
+    「注册域等于主机名本身就是没有关系」这一条。"""
+    host, _why = _ipdb_revindex.host_of(key.type, key.value)
+    if host is None:                      # 哈希、取不到主机、主机是 IP、各段全数字
         return []
-    if host is None:
-        return []
-    try:
-        ipaddress.ip_address(host)
-        return []  # IP 字面量主机:不是域名,无注册域关系
-    except ValueError:
-        pass
+    registrable, why = _ipdb_revindex.registrable_of(host)
     canon = _ipdb_keys.normalize_domain(host)
-    if canon is None:
-        return []
-    registrable = _ipdb_psl.registrable_domain(canon)
-    if registrable is None or registrable.domain == canon:
-        return []
+    if (why != "ok" or registrable is None or canon is None
+            or registrable == canon):
+        return []   # IP 字面量主机 / 归一化失败 / 已是注册域:无关系
     # 时间/观察数/触发器切法一恒 null(关系层存储是切法二)
-    return [{"type": "domain", "value": registrable.domain,
+    return [{"type": "domain", "value": registrable,
              "relation": "subdomain-of", "first_seen": None,
              "last_seen": None, "observations": None, "trigger": None}]
 
@@ -1349,10 +1478,16 @@ async def lookup_by_key(request: Request):
                                          allowed_sources=_scope_fset(request))
         result["key_type"] = key.type
         result["raw"] = key.raw
+        # 关系对象同样走线程(#1017 B2):首次调用要读一份原始文件建内存
+        # 索引,不能堵事件循环;related_objects 恒在,没有就是 []。
+        rel_objects = await asyncio.to_thread(_ipdb_registry.related_objects,
+                                              result,
+                                              allowed_sources=_scope_fset(request))
         return LookupKeyOut(
             key=KeyRefOut(type=key.type, value=key.value, raw=key.raw),
             result=result,
             related=_key_related(key),
+            related_objects=rel_objects,
             resolver=ResolverOut(configured=False, reachable=None),
         )
     key_type = "ipv6" if addr.version == 6 else "ipv4"
@@ -1360,12 +1495,36 @@ async def lookup_by_key(request: Request):
                                      _scope_fset(request))
     out = result.to_dict()
     out["ip"] = q   # #940 同款:回显请求原串
+    rel_objects = await asyncio.to_thread(_ipdb_registry.related_objects, out,
+                                          allowed_sources=_scope_fset(request))
     return LookupKeyOut(
         key=KeyRefOut(type=key_type, value=addr.compressed, raw=q),
         result=out,
         related=[],
+        related_objects=rel_objects,
         resolver=ResolverOut(configured=False, reachable=None),
     )
+
+
+def _related_stix_fetcher(
+        allowed_sources: frozenset[str] | None = None):
+    """STIX 导出追加对象用的取数回调(#1017 B2):合成声明了
+    has_related_objects 的启用源的 stix_objects(ids);allowed_sources
+    限定本次请求的源范围(fix-B2 ③:取数不越过请求范围,与查询同口径);
+    端点不认识 extra.group_stix_id 这类键名,键名只存在于源模块里(设计
+    §5)。"""
+    srcs = [s for s in _ipdb_registry.enabled_sources()
+            if getattr(s, "has_related_objects", False)
+            and (allowed_sources is None or s.name in allowed_sources)]
+
+    def fetch(ids):
+        out: dict[str, dict] = {}
+        for s in srcs:
+            for oid, obj in s.stix_objects(ids).items():
+                out.setdefault(oid, obj)
+        return out
+
+    return fetch
 
 
 async def _stix_by_ip(ip: str, request: Request) -> dict:
@@ -1432,26 +1591,56 @@ async def lookup_stix(request: Request, ip: str):
 @_ipdb_ratelimit.anon_lookup_limit()
 async def stix_by_key(request: Request):
     """键 STIX 2.1 Bundle 导出(#678 B4,契约 cut1/api-contract.md §4):
-    IP 键走 _stix_by_ip(与 GET /api/lookup/{ip}/stix 同一套输出);域名/
-    URL/哈希键走 Registry.lookup_key(B2)+ to_stix_bundle_for_key
-    (键对象用库规范确定性 id;注册域关系一条 related-to)。鉴权、限流、
+    IP 键 = 老端点 GET /api/lookup/{ip}/stix 的输出,再在有 Ransomware.live
+    证据时追加发布者对象与我们产的关系(B2);域名/URL/哈希键走
+    Registry.lookup_key(B2)+ to_stix_bundle_for_key(键对象用库规范
+    确定性 id;注册域关系一条 related-to),同样追加。鉴权、限流、
     演示站前缀与老 STIX 端点同构。"""
     q = (request.query_params.get("q") or "").strip()
     if not q:
         raise ApiError(ErrorCode.invalid_key, "missing or empty q parameter")
     try:
-        ipaddress.ip_address(q)
+        addr = ipaddress.ip_address(q)
     except ValueError:
-        pass
+        addr = None
     else:
-        return await _stix_by_ip(q, request)
+        # IP 键:老结果字典拿到后再追加(#1017 B2)。_stix_by_ip 本身不动
+        #(老端点 GET /api/lookup/{ip}/stix 字节不变;非法 / 保留地址仍由
+        # 它先执 400),这里单独再取一次 result —— 走同一份 LRU 缓存,只
+        # 是 to_dict 现造一份;related_objects 为空时 append 原样返回,
+        # 输出与老端点相同。
+        bundle = await _stix_by_ip(q, request)
+        result = await asyncio.to_thread(_batch_pool.single_lookup, q,
+                                         _scope_fset(request))
+        out = result.to_dict()   # fix-B2 ⑩:to_dict 只算一次
+        rel_objects = await asyncio.to_thread(
+            _ipdb_registry.related_objects, out,
+            allowed_sources=_scope_fset(request))
+        if rel_objects:
+            from ipdb._stix_export import append_related_objects
+            # 整个追加(含取数)放进线程(fix-B2 ⑦ 裁定:bundle 是本次
+            # 请求独有的,放线程安全);关系 id 种子用 addr.compressed
+            # (fix-B2 ④:与 lookup_by_key 的 IP 键一致,同一地址两种
+            # 写法导出同一关系 id)。
+            try:
+                await asyncio.to_thread(
+                    append_related_objects,
+                    bundle, "ipv6" if addr.version == 6 else "ipv4",
+                    addr.compressed, out, rel_objects,
+                    _related_stix_fetcher(_scope_fset(request)))
+            except Exception as e:
+                # fix-B2 ⑨:导出不因为关系查不出来而失败(宁少算):
+                # 记 warning,原样返回没追加的 bundle。
+                logging.getLogger(__name__).warning(
+                    f"append_related_objects failed for {q}: {e}")
+        return bundle
     key = _ipdb_keys.recognize(q)
     if key is None:
         raise ApiError(ErrorCode.invalid_key, f"unrecognized key: {q}")
     # 键库读走线程(与 lookup_by_key 同款,不堵事件循环)
     result = await asyncio.to_thread(_ipdb_registry.lookup_key, key.value,
                                      allowed_sources=_scope_fset(request))
-    from ipdb._stix_export import to_stix_bundle_for_key
+    from ipdb._stix_export import to_stix_bundle_for_key, append_related_objects
     bundle = to_stix_bundle_for_key(key.type, key.value, result,
                                     _key_related(key))
     if bundle is None:
@@ -1460,6 +1649,20 @@ async def stix_by_key(request: Request):
             "STIX export unavailable: stix2 missing from this trimmed build "
             "(the image ships it pre-installed)",
         )
+    # 发布者对象与关系追加(#1017 B2):无证据时 append 原样返回,输出
+    # 与改前相同;整个追加(含取数与关系查)都走线程,不堵事件循环
+    # (fix-B2 ⑦ 裁定);出错 warning 后原样返回(fix-B2 ⑨,宁少算)。
+    rel_objects = await asyncio.to_thread(_ipdb_registry.related_objects,
+                                          result,
+                                          allowed_sources=_scope_fset(request))
+    if rel_objects:
+        try:
+            await asyncio.to_thread(
+                append_related_objects, bundle, key.type, key.value, result,
+                rel_objects, _related_stix_fetcher(_scope_fset(request)))
+        except Exception as e:
+            logging.getLogger(__name__).warning(
+                f"append_related_objects failed for {key.value}: {e}")
     return bundle
 
 

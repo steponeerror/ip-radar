@@ -529,6 +529,16 @@ SCAN_PHRASE_EXCEPTIONS: dict[str, tuple[tuple[str, str], ...]] = {
         (r"43 个源接入题",
          "加源基准冻结宇宙口径(43 钉死在冻结件 universe.jsonl),非登记表现值。"),
     ),
+    "backend/ipdb/_eval/config.py": (
+        (r"5 个源\(gorkemgun_sgb_blocklist n=11",
+         "eval #544 裁决(2026-11-28)注释里的历史实测口径:当时 n∈[10,20) 的 5 个 mover 源"
+         "逐个点名,数字随当时纪元冻结,不随登记表漂移;源名单变了此句照改,失活钉会红逼更新。"),
+    ),
+    "scripts/positive_anchors/build_candidates.py": (
+        (r"1–5 个源",
+         "positive_anchors 文档字符串里的历史实测口径(2026-11-29 两种口径实测:"
+         "段级源逐 IP 归属漏掉只被段覆盖的指控,实测差 1–5 个源),数字随当时实测冻结,非登记表现值。"),
+    ),
     "doc/MANUAL.zh-CN.md": (
         (r"21 家各一份订阅文件",
          "手册附录 vps_geofeeds 源表行(2026-12-07 前在 README.zh-CN.md 源表):"

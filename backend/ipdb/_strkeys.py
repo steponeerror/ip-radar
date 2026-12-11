@@ -29,16 +29,21 @@ scripts/backup_rehearsal.py 的「entries 对 .count」对账天然成立。
 4/6 为字段前提),只进容器日志。
 """
 import hashlib
+import itertools
 import json
 import logging
 import os
 import shutil
 import struct
 import threading
+import time
+from datetime import datetime, timezone
 from pathlib import Path
+from typing import NamedTuple
 
 import lmdb
 
+from . import _psl, _revindex
 from ._sources import _lmdb
 
 logger = logging.getLogger(__name__)
@@ -79,10 +84,13 @@ class StagedKeys:
     n_keys 与 n_rows 恒等:一行证据 = 一个库键(dupsort 不用,同一规范
     键的多条证据按序号各占一个库键),所以提交日志只打 keys=(#981 评审
     G:n_rows 字段保留——调用方在用,但日志两数恒等易误读成键 ≠ 行)。
+    K1(#1031)起 n_keys 取自开子库之前:反查索引的 revindex 子库会让
+    主库多一条登记记录,恒等只在「开子库之前取」这个前提下成立。
     """
 
     def __init__(self, base: Path, epoch: int, target: Path, staging: Path,
-                 n_keys: int, n_rows: int, raw_sig):
+                 n_keys: int, n_rows: int, raw_sig,
+                 reverse_index: "_revindex.IndexStats | None" = None):
         self.base = base
         self.epoch = epoch
         self.target = target
@@ -90,6 +98,8 @@ class StagedKeys:
         self.n_keys = n_keys      # env 主库 entries = 证据行数(恒等,见类注)
         self.n_rows = n_rows
         self.raw_sig = raw_sig    # stage_keys 入口记的原始文件签名(rebuild_with_keys 第 4 步二取比对用)
+        # 反查索引:建成 = IndexStats 计数;开关关着或建失败 = None(#1031)。
+        self.reverse_index = reverse_index
 
     def commit(self) -> None:
         """提交:rename 暂存 → .count → .ptr LAST → prune 旧纪元。
@@ -114,8 +124,11 @@ class StagedKeys:
                         shutil.rmtree(child, ignore_errors=True)
         # 只打 keys=:n_rows 恒等(一行证据 = 一个库键,类注释),两数并
         # 打易被读成「键 ≠ 行」的 IP 库语义(#981 评审 G)。
-        logger.info("rebuild %s keys committed: epoch=%d keys=%d",
-                    self.base.name, self.epoch, self.n_keys)
+        logger.info("rebuild %s keys committed: epoch=%d keys=%d "
+                    "reverse_index=%s",
+                    self.base.name, self.epoch, self.n_keys,
+                    (f"built(items={self.reverse_index.items})"
+                     if self.reverse_index is not None else "not_built"))
 
     def abort(self) -> None:
         """弃提交:删暂存;旧 ptr / 旧纪元 / .count 原样。"""
@@ -142,23 +155,162 @@ def _write_batches(env, rows) -> tuple[int, dict]:
                         txn.put(_db_key(canonical, seq), _db_value(canonical, ev))
                         local[canonical] = local.get(canonical, 0) + 1
             except lmdb.MapFullError:
-                size = env.info()["map_size"]
-                new_size = min(size * 2, MAP_SIZE_MAX)
-                if new_size <= size:
-                    raise RuntimeError(
-                        f"strkeys staging map exhausted at cap {MAP_SIZE_MAX}")
-                # lmdb 2.x(cffi)方法名 set_mapsize,新别名 set_map_size
-                # (任务书原文);两版都在时优先新名,仅老名时退老名。
-                setter = getattr(env, "set_map_size", None)
-                if setter is None:
-                    setter = env.set_mapsize
-                setter(new_size)
+                _grow_map(env)
                 continue        # 重试同一批(事务已整体回滚)
             for k, v in local.items():
                 seqs[k] = seqs.get(k, 0) + v
             written += len(batch)
             break
     return written, seqs
+
+
+def _grow_map(env) -> None:
+    """「写满翻倍」(#1031 从 _write_batches 原样抽出,行为不变):map
+    翻倍、上限 MAP_SIZE_MAX、到顶抛;lmdb 2.x(cffi)方法名 set_mapsize,
+    新别名 set_map_size——两版都在时优先新名,仅老名时退老名。索引写
+    入(_write_index / drop_reverse_index)遇 MapFullError 也走这里。"""
+    size = env.info()["map_size"]
+    new_size = min(size * 2, MAP_SIZE_MAX)
+    if new_size <= size:
+        raise RuntimeError(
+            f"strkeys staging map exhausted at cap {MAP_SIZE_MAX}")
+    setter = getattr(env, "set_map_size", None)
+    if setter is None:
+        setter = env.set_mapsize
+    setter(new_size)
+
+
+def _write_index(env, entries) -> int:
+    """把 build_entries 给的条目按顺序写进 revindex 子库,返回条数。
+
+    传入顺序就是库键的字节序(入口摘要升序、入口内规范键升序),不在
+    事务里跳着写;写入时自检库键严格递增(P1-2 修批:乱序是编程错误,
+    盘上体积会膨胀 3 倍,设计稿 §2.3)——上一条库键跨事务保留,重试
+    同一批时从事务外的 prev_committed 重起,不污染。每事务最多
+    BATCH_ROWS 条;一个入口可以跨两个事务(序号是「这个入口内的
+    下标」,和事务无关)。值在写的那一刻才编码(不把全部值先编好存在
+    列表里,内存预算见设计稿 §2.8)。
+    开子库和写入同在「写满 → _grow_map → 重试同一批」里(P2-1 修批:
+    open_db(create=True) 自己开写事务并提交,证据行离 map 上限只剩几
+    页时这一步自己会写满,评审有复现);其余异常原样向外抛,交给
+    _build_reverse_index。"""
+    flat = ((_revindex.encode_db_key(digest, seq), item)
+            for digest, items in entries
+            for seq, item in enumerate(items))
+    written = 0
+    prev_committed: bytes | None = None
+    while True:
+        chunk = list(itertools.islice(flat, BATCH_ROWS))
+        if not chunk:
+            break
+        while True:
+            try:
+                db = env.open_db(_revindex.REVINDEX_DB_NAME, create=True)
+                with env.begin(write=True, db=db) as txn:
+                    prev = prev_committed
+                    for db_key, item in chunk:
+                        if prev is not None and db_key <= prev:
+                            raise RuntimeError(
+                                "reverse index writes must be strictly "
+                                f"increasing: {prev.hex()} -> {db_key.hex()}")
+                        prev = db_key
+                        txn.put(db_key, _revindex.encode_value(item), db=db)
+            except lmdb.MapFullError:
+                _grow_map(env)
+                continue
+            prev_committed = prev
+            written += len(chunk)
+            break
+    return written
+
+
+def drop_reverse_index(env) -> None:
+    """把 revindex 子库整张删掉(名字不带下划线是刻意的:失败注入测试
+    要替换它,而补丁计数闸只数带下划线的名字;patch lmdb.Transaction
+    .drop 不行——Transaction 是不可变类型,类上改不了属性,实测)。
+    只被 _build_reverse_index 调用。
+
+    取句柄必须 create=False:写环境里 open_db 的 create 缺省是 True,
+    不显式关掉会把要删的子库又建出来(实测踩到)。子库不在(建索引在
+    开子库之前就出错)→ lmdb.NotFoundError → 直接返回;删完主库那条
+    登记记录一起消失(实测删完 entries 回到行数)。删的时候遇
+    MapFullError → _grow_map 再试,最多 3 次;其余 lmdb.Error / OSError
+    原样向外抛。"""
+    for _attempt in range(3):
+        try:
+            db = env.open_db(_revindex.REVINDEX_DB_NAME, create=False)
+        except lmdb.NotFoundError:
+            return
+        try:
+            with env.begin(write=True) as txn:
+                txn.drop(db, delete=True)
+            return
+        except lmdb.MapFullError:
+            _grow_map(env)
+            continue
+    raise RuntimeError(
+        f"reverse index drop: map exhausted at cap {MAP_SIZE_MAX}")
+
+
+def _build_reverse_index(env, rows, source_name) -> "_revindex.IndexStats | None":
+    """建反查索引的三步(归类 → 分组 → 写库)各计一次时;建失败打一行
+    警告 + 删掉半截子库 + 返回 None(证据行照常提交,这个源的反查索引
+    算未建、不重试——不去碰 _tasks.py 的失败记账)。删也删不掉是唯一
+    让整轮重建失败的情况(设计稿 §2.3、§6.2 第一条)。只接 Exception:
+    取消、子进程被杀走现有的弃提交路径,不能在这里吞掉。"""
+    t0 = time.perf_counter()
+    try:
+        classified = _revindex.classify_rows(rows)
+        t1 = time.perf_counter()
+        entries, stats = _revindex.build_entries(classified)
+        t2 = time.perf_counter()
+        n = _write_index(env, entries)
+        if n != stats.items:
+            raise RuntimeError(
+                f"reverse index wrote {n} items, expected {stats.items}")
+        # 建索引成功后写一份记录(§3.4/#1032:规则八要带上索引建的时候用的
+        # 列表版本;版本必须记下来,不比文件时间)。键序固定;写抛 OSError
+        # 落进下面已有的 except:删刚建的子库、按建失败走,证据行照常提交
+        # ——记录和索引要一起有或一起没有。
+        write_index_meta(Path(env.path()), {
+            "format": 1,
+            "source": source_name,
+            "psl_version": _psl.PSL_VERSION,
+            "built_at": datetime.now(timezone.utc).strftime(
+                "%Y-%m-%dT%H:%M:%SZ"),
+            "entries": n,
+        })
+    except Exception as exc:
+        logger.warning(
+            "rebuild %s: reverse index build failed — key rows still "
+            "committed, reverse index marked not_built (no retry): %s: %s",
+            source_name, type(exc).__name__, str(exc)[-300:])
+        try:
+            drop_reverse_index(env)
+        except Exception as drop_exc:
+            logger.error(
+                "rebuild %s: reverse index drop also failed — half-built "
+                "index could not be dropped (%s: %s), failing this rebuild",
+                source_name, type(drop_exc).__name__, str(drop_exc)[-300:])
+            raise RuntimeError(
+                "reverse index half-built and could not be dropped — "
+                "failing this rebuild") from drop_exc
+        return None
+    logger.info(
+        "rebuild %s reverse index built: entries=%d items=%d "
+        "family_entries=%d family_items=%d domain_entries=%d "
+        "domain_items=%d rows=%d family_rows=%d domain_rows=%d "
+        "excluded=%d no_name=%d bad_name=%d bad_key=%d hash=%d "
+        "ip_host=%d numeric_host=%d no_domain=%d classify_ms=%d "
+        "build_ms=%d write_ms=%d",
+        source_name, stats.entries, stats.items, stats.family_entries,
+        stats.family_items, stats.domain_entries, stats.domain_items,
+        stats.rows, stats.family_rows, stats.domain_rows, stats.excluded,
+        stats.no_name, stats.bad_name, stats.bad_key, stats.hash_rows,
+        stats.ip_host, stats.numeric_host, stats.no_domain,
+        int((t1 - t0) * 1000), int((t2 - t1) * 1000),
+        int((time.perf_counter() - t2) * 1000))
+    return stats
 
 
 def stage_keys(source) -> "StagedKeys | None":
@@ -228,7 +380,23 @@ def stage_keys(source) -> "StagedKeys | None":
     try:
         n_rows, _seqs = _write_batches(env, rows)
         env.sync(True)
+        # 行数必须在开子库之前取:开子库会让主库多一条键 = 子库名的登记
+        # 记录,.count 取的就是这个数,所以 n_keys 要先取(实测 1,000 行
+        # 变 1,001;设计稿 §2.3「必须改 1」)。
         n_keys = env.stat()["entries"]
+        rev = None
+        if _revindex.reverse_index_enabled():        # 开关只在这一处判;关着连 classify_rows 都不跑
+            try:
+                rev = _build_reverse_index(
+                    env, rows, getattr(source, "name", source))
+            except BaseException:
+                # 建失败且连删都删不掉 → 整轮失败(异常向上)。暂存目录
+                # 跟着删(与「原始文件中途被换」的弃提交同律);取消 /
+                # 被杀同样弃,不吞、原样再抛。
+                shutil.rmtree(staging, ignore_errors=True)
+                raise
+            if rev is not None:
+                env.sync(True)             # 索引是在上一次 sync 之后写的
     finally:
         env.close()
     # 暂存写完后原始文件签名二取:中途被换 = 解析期证据与落盘不配套,
@@ -245,7 +413,8 @@ def stage_keys(source) -> "StagedKeys | None":
             f"raw file changed during rebuild: {source._path} "
             f"{raw_sig} -> {new_sig}")
     return StagedKeys(base=base, epoch=epoch, target=target, staging=staging,
-                      n_keys=n_keys, n_rows=n_rows, raw_sig=raw_sig)
+                      n_keys=n_keys, n_rows=n_rows, raw_sig=raw_sig,
+                      reverse_index=rev)
 
 
 def read_rows(base: Path, key: str) -> list[dict]:
@@ -335,6 +504,195 @@ def _key_env(path: Path):
         for old in [k for k in _KEY_ENVS if k != key and k.rsplit(".", 1)[0] == stem]:
             _KEY_ENVS.pop(old)
         return env
+
+
+# ── 反查索引的读侧(#1032;写侧见上面的 _write_index / _build_reverse_index)──
+# 读函数放这里(不放 _revindex):开环境入口 _key_env / 强引用表 _KEY_ENVS
+# 是本模块私有名字,read_rows 也在;_revindex 定了不 import lmdb 的约束。
+# 换纪元重试照 read_rows 的写法再写一遍(有意两份,不重构 read_rows——
+# 它在 #1032 G7 里要证明逐字节没变)。
+
+
+def write_index_meta(env_dir: Path, meta: dict) -> None:
+    """建索引成功后把记录写进纪元目录(REVINDEX_META_NAME)。名字不带
+    下划线是刻意的:失败注入测试要替换它,补丁计数闸只数带下划线的名字
+    (同 drop_reverse_index 的先例)。"""
+    (Path(env_dir) / _revindex.REVINDEX_META_NAME).write_text(
+        json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+
+
+class Page(NamedTuple):
+    """read_entry_page 的返回:一页条目 + 复核/结构核对丢的条数 + 异停原因。
+    stop_reason 非 None(索引跳号 / 值解不开)= 索引本身坏了的信号,
+    和规则八的「列表换版复核丢条」不是一回事,调用方记 dropped 时按
+    「至少丢了一条」算。"""
+
+    items: list
+    dropped: int
+    stop_reason: str | None
+
+
+def _open_current(base: Path):
+    """现役纪元的只读 env;追不上纪元或没有键库(ptr 缺失)→ None。
+    循环体照 read_rows 开头那段(有意两份,见本段头注)。"""
+    epoch = _lmdb.read_ptr(base)
+    for _ in range(2):
+        if epoch is None:
+            return None
+        try:
+            env = _key_env(_lmdb.env_dir(base, epoch))
+        except (lmdb.Error, OSError):
+            epoch = _lmdb.read_ptr(base)
+            continue
+        if _lmdb.read_ptr(base) != epoch:
+            epoch = _lmdb.read_ptr(base)
+            continue
+        return env
+    logger.warning(
+        "revindex %s: ptr kept changing (last=%s) — reverse index skipped",
+        base.name, epoch)
+    return None
+
+
+def _index_handle(env):
+    """revindex 子库句柄;这个纪元里没有子库 → None。其他异常(lmdb.Error、
+    OSError)原样向外抛,由调用方按「未建」处理并打警告。不缓存句柄:
+    环境被 _key_env 重开后旧句柄会报 belongs to another environment,
+    为一次微秒级的 open_db 不值(#1032 任务书 §3.2;耗时读数 §14)。"""
+    try:
+        return env.open_db(_revindex.REVINDEX_DB_NAME, create=False)
+    except lmdb.NotFoundError:
+        return None
+
+
+def _check_digest(digest: bytes) -> None:
+    if not isinstance(digest, bytes) or len(digest) != 32:
+        raise ValueError("digest must be a 32-byte entry digest")
+
+
+def count_entry(base: Path, digest: bytes) -> int | None:
+    """这个入口名下有多少条。未建(没键库 / 追不上纪元 / 没子库)→ None。
+    读法照 K1 帮手 revindex_probe.count_via_tail(产品代码里重写,不从
+    测试文件 import):set_range 到入口末尾之后、退一格、末 4 字节解出
+    序号 + 1。这个数成立靠 K1 G9 钉住的两条:序号从 0 连续、入口内按键
+    序写。不看条目的值、不数条数(取总数不靠扫描,#1032 任务书 §3.2)。"""
+    _check_digest(digest)
+    env = _open_current(base)
+    if env is None:
+        return None
+    db = _index_handle(env)
+    if db is None:
+        return None
+    with env.begin(db=db) as txn:
+        cur = txn.cursor()
+        ok = cur.set_range(digest + _revindex.KEY_SEP + b"\xff" * 4)
+        if not ok or cur.key()[:32] != digest:
+            if not cur.prev():
+                return 0
+        k = cur.key()
+        if k[:32] != digest or k[32:33] != _revindex.KEY_SEP:
+            return 0
+        return int.from_bytes(k[-4:], "big") + 1
+
+
+def read_entry_page(base: Path, digest: bytes, offset: int,
+                    limit: int) -> Page | None:
+    """从第 offset 条起顺读,最多 limit 个位置。未建 → None。逐条:
+    ①库键前 32 字节不是本入口 / 第 33 字节不是分隔符 → 到头,停;
+    ②序号必须等于 offset + 已走过的库键个数(consumed,丢掉的也算一个),
+    跳号 → 停,stop_reason="seq_gap";
+    ③decode_value 抛 ValueError → 停,stop_reason="bad_value";
+    ④结构核对(规则十第二条措施):值里的入口名重新摘要必须等于库键
+    摘要,不等 → 丢这一条接着读(dropped += 1,consumed 也加一)。
+    停止按位置不按收下条数:调用方按位置切窗口,下一页从
+    offset + limit 接上,丢掉的条目占一个位置,翻页才不重不漏。
+    stop_reason 非 None 打一行 WARNING(带库路径和原因)。"""
+    _check_digest(digest)
+    if offset < 0:
+        raise ValueError("offset must be >= 0")
+    if limit < 1:
+        raise ValueError("limit must be >= 1")
+    env = _open_current(base)
+    if env is None:
+        return None
+    db = _index_handle(env)
+    if db is None:
+        return None
+    items: list = []
+    dropped = 0
+    consumed = 0          # 走过的库键个数(丢掉的也算一个),停止与序号都按它
+    stop_reason: str | None = None
+    with env.begin(db=db) as txn:
+        cur = txn.cursor()
+        if not cur.set_range(digest + _revindex.KEY_SEP
+                             + struct.pack(">I", offset)):
+            return Page(items=[], dropped=0, stop_reason=None)
+        for k, v in cur:
+            if k[:32] != digest or k[32:33] != _revindex.KEY_SEP:
+                break                                  # ① 到头
+            if int.from_bytes(k[-4:], "big") != offset + consumed:
+                stop_reason = "seq_gap"                # ② 跳号
+                break
+            try:
+                item = _revindex.decode_value(v)
+            except ValueError:
+                stop_reason = "bad_value"              # ③ 值解不开
+                break
+            consumed += 1
+            if _revindex.entry_digest(item.kind, item.name) != digest:
+                dropped += 1                           # ④ 结构核对不过,丢
+                if consumed >= limit:
+                    break
+                continue
+            items.append(item)
+            if consumed >= limit:
+                break
+    if stop_reason is not None:
+        logger.warning(
+            "revindex %s: entry page stopped early (%s) at offset=%d "
+            "got=%d — index may be corrupt",
+            base.name, stop_reason, offset, len(items))
+    return Page(items=items, dropped=dropped, stop_reason=stop_reason)
+
+
+def index_meta(base: Path) -> dict | None:
+    """建索引时写下的那份记录(第 3.4 节)。没有键库、这个纪元没有记录
+    (老纪元或本票之前建的)、记录读不出来 → None。文件不在是正常状态,
+    不打警告;在但解析不了打 WARNING(带路径)。"""
+    epoch = _lmdb.read_ptr(base)
+    if epoch is None:
+        return None
+    p = _lmdb.env_dir(base, epoch) / _revindex.REVINDEX_META_NAME
+    if not p.exists():
+        return None
+    try:
+        meta = json.loads(p.read_text(encoding="utf-8"))
+        if not isinstance(meta, dict) or "psl_version" not in meta:
+            raise ValueError("missing psl_version")
+        return meta
+    except (ValueError, OSError, UnicodeDecodeError) as exc:
+        logger.warning(
+            "revindex %s: meta file unreadable (%s: %s) — treating as "
+            "no record", p, type(exc).__name__, str(exc)[-200:])
+        return None
+
+
+def reverse_index_state(base: Path) -> str:
+    """源状态那一格(#1032 §8):"built"(现役纪元有子库)/ "not_built"
+    (没子库、没键库、读的时候出错)。读不了按缺席,不让 /api/sources
+    500(read_rows 的先例)。"""
+    try:
+        env = _open_current(base)
+        if env is None:
+            return "not_built"
+        if _index_handle(env) is None:
+            return "not_built"
+    except (lmdb.Error, OSError) as exc:
+        logger.warning(
+            "revindex %s: state probe failed (%s: %s) — reporting "
+            "not_built", base.name, type(exc).__name__, str(exc)[-200:])
+        return "not_built"
+    return "built"
 
 
 def rebuild_with_keys(source, **kwargs) -> int:

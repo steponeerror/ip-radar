@@ -75,5 +75,41 @@ services:
       timeout: 10s
       retries: 3
       start_period: 60s   # HTTP 现秒级可达(warming 期 db-status 返 200);60s 留慢机余量
+    depends_on:
+      # 自带递归解析器(resolver profile,平时不起):没启用时不挡应用启动;
+      # 开关变量 IP_RADAR_RESOLVER 走上面的 env_file(.env 留空 = 解析关)。
+      # 只等容器起、不等健康(service_started,主会话裁定):解析器是可选部件,
+      # 它崩溃循环时 compose 不许拖住应用——等健康会在超时后报 dependency
+      # failed to start,应用容器不重建;「能不能真的问出去」由后端自己探活
+      # (设计稿 §2.5:解析器连不上时应用照常跑、记录照常可读)
+      unbound:
+        condition: service_started
+        required: false
+
+  # ── 自带递归解析器(可选,缺省不起;#1047 刀 D1)────────
+  # 普通 `docker compose up` 不含本服务;启用 = 给 COMPOSE_PROFILES=resolver。
+  # COMPOSE_PROFILES 是 compose 自己的变量:只在命令行或本目录 .env 里给才
+  # 算(.env.local 不算);后端开关 IP_RADAR_RESOLVER 走 env_file(在 .env
+  # 或 .env.local 写 unbound:5053)。不发布任何端口,只有 compose 缺省网络
+  # 里的容器连得到;镜像只在升版本时手工构建(手册双语「怎么开」)。
+  unbound:
+    profiles: ["resolver"]
+    build:
+      context: .
+      dockerfile: docker/unbound/Dockerfile
+    image: ipradar-unbound:1.26.3-r0   # 与 docker/unbound/Dockerfile 的 apk 版本钉同升
+    restart: unless-stopped
+    ports: []                # 不发布端口
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 64
+    mem_limit: 96m           # 配置缓存 17 MB、实际用量估 34–43 MB,留一倍余量(设计稿 §2.2)
+    healthcheck:
+      test: ["CMD-SHELL", "pidof unbound >/dev/null"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
 volumes:
   ipradar-data:

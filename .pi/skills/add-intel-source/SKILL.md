@@ -92,6 +92,29 @@ order / delimiter / comment style to write the parser.
 
 If the feed fails this gate, STOP — do not implement; tell the user the feed appears sunset and point them to `discover-intel-sources`'s hard-gate for the rationale. (Verification / dry-run sources — fictional feeds used to validate the pipeline — may bypass the gate with the exemption recorded in the Phase 1 output.)
 
+### 数据里有域名 / URL / 文件哈希的行(带键源)
+
+普通的 IP 源到这里为止。如果源的数据里还有域名 / URL / 文件哈希的行,下面六件事是多做的,
+逐项清单在 `references/keyed-source-checklist.md`,接之前照着勾。
+
+1. **研究阶段先把「类型」那一列的取值数出来。**拿真实样本,对声明类型的列去重计数,每个取值写上
+   行数,再给每一类写去向:进 IP 库、进证据索引、丢弃(带理由)。只写实测到的取值——ThreatFox
+   那次照文档写了字面 `hash`,实测只有 `sha256_hash` / `md5_hash` / `sha1_hash`。
+2. **类体声明 `has_keys = True`。**不声明,这些行只在 `harvest()` 里被跳过,不报错、不留痕。
+3. **「一行 → 证据」只写一段。**IP 行和域名 / URL / 文件哈希的行调同一个私有函数(范本
+   `threatfox.py` 的 `_evidence` + `_fields`),不许抄第二份。
+4. **写 `harvest_keys()`**,产 `(标准写法, 证据)`:按声明的类型选 `normalize_domain` /
+   `normalize_url` / `normalize_hash`(`_keys.py`),不按值的长相猜;归一函数回 `None` 的行跳过并
+   计数;文件哈希声明算法和值长度对不上就丢;短行计数后跳过,不抛——收集证据索引先于 IP 重建,
+   这里一抛整轮 IP 刷新跟着失败。跑完发一条汇总日志(行数 / 接受 / 拒绝 / 前三名原因)。
+5. **测试两边都钉。**夹具十行以内,调 `rebuild_with_keys`(不是 `rebuild()`),IP 库和证据索引的
+   `.count` 各对上,`query_key` 逐字段对上,该丢的行确实丢了。测试里凡把 `rebuild` 换成假函数的,
+   必须同时把 `harvest_keys` 也换成空迭代,否则会往数据目录写真的证据索引。
+6. **验证阶段补两步。**`scripts/materialize_source.sh` 今天只建 IP 库(修好之前),要手工补跑
+   `python -m ipdb._rebuild_child <name>`,再核对证据索引的 `.ptr` 和 `.count`;哨兵只回查 IP,
+   另外手工抽 20 个查询对象走 `GET /api/lookup?q=` 回查本源证据。只带域名 / URL / 文件哈希、
+   不带 IP 行的源,接入关今天评不了,PR 里写明并请所有者裁。
+
 ### Per-field routing — the three-way rule + Evidence tiers
 
 For feeds carrying threat categories, the governing rule (established 2026-08-15):

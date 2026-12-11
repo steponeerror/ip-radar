@@ -25,6 +25,8 @@ MANAGED: dict[str, list[str]] = {
     "IP2PROXY_TOKEN": ["ip2proxy"],
     "OTX_API_KEY": ["otx", "otx_subscribed"],
     "ABUSECH_AUTH_KEY": ["threatfox", "urlhaus"],
+    # 2026-12-09 用户扩裁 #1017:Ransomware.live TAXII 订阅(单源单 key)。
+    "RANSOMWARE_LIVE_API_KEY": ["ransomware_live"],
 }
 
 # 启动快照:模块导入期捕获,先于任何 mutation。「清除」回落 .env 注入的启动值;
