@@ -22,13 +22,15 @@ const ITEM_MAX = 40; // 查询对象超 40 字符截断,title 放全文
 const ITEM_BUTTON =
   "min-h-6 rounded px-1 text-left font-mono text-zinc-300 transition-colors hover:text-emerald-400 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring";
 
-export function ReverseLookupSection({ mode, entry, exclude, sectionClass, onRelatedKeyQuery }: {
+export function ReverseLookupSection({ mode, entry, exclude, sectionClass, onRelatedKeyQuery, id }: {
   mode: "domain" | "family";
   // 主域名模式 = 当 q 传当前行的 r.key;家族模式 = 当 name 传 chip 的原串
   entry: string;
   exclude: string;
   sectionClass: string;
   onRelatedKeyQuery?: (key: string) => void;
+  // 家族段的 DOM id(面板的家族名 chip 用 aria-controls 指向它;#1033 K3)
+  id?: string;
 }) {
   const { t } = useI18n();
   const titleId = useId();
@@ -130,7 +132,7 @@ export function ReverseLookupSection({ mode, entry, exclude, sectionClass, onRel
   };
 
   return (
-    <section aria-labelledby={titleId} className={sectionClass}>
+    <section id={id} aria-labelledby={titleId} className={sectionClass}>
       <h4 id={titleId} className="text-xs font-medium text-zinc-300">{title}</h4>
 
       {phase === "idle" && (

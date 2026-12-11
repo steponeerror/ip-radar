@@ -5,6 +5,7 @@ import { copyText } from "../lib/utils";
 import { cacheLookupFailed, getCachedLookup, lookupKeyCache } from "./lookupKeyCache";
 import { KEY_TYPE_LABEL_KEYS } from "./keyTypes";
 import { ClassificationBlock } from "./ClassificationBlock";
+import { ReverseLookupSection } from "./ReverseLookupSection";
 
 // #678 切法一 F1b:非 IP 行(域名 / URL / 哈希)的展开详情面板。
 // 段落顺序照 OpenCTI 可观察对象详情页(StixCyberObservableDetails.tsx):
@@ -42,6 +43,12 @@ export function ObservableDetailPanel({ r, onExportStix, onRelatedKeyQuery }: {
   const [lookup, setLookup] = useState<LookupKeyResponse | "failed" | null>(
     () => getCachedLookup(r.key) ?? null,
   );
+  // #1033 K3:家族反查段当前开着的家族名(chip 原串);null = 全收起。
+  // 同一个面板同时只开一个家族段:点开着的那颗 chip 收起,点别的换内容。
+  const [openFamily, setOpenFamily] = useState<string | null>(null);
+  const handleFamilyName = (name: string) => {
+    setOpenFamily((prev) => (prev === name ? null : name));
+  };
   useEffect(() => {
     // 挂载即初值(null 或缓存值);r.key 在挂载期内不变(行身份即规范键),
     // 无旧数据残留面,无需在 effect 体内回置。失败条目 10 秒过期(终审
@@ -126,7 +133,9 @@ export function ObservableDetailPanel({ r, onExportStix, onRelatedKeyQuery }: {
         ) : (
           <div className="ml-3 mt-1 space-y-2.5">
             {evidenceKeys.map((type) => (
-              <ClassificationBlock key={type} type={type} ca={r.classifications[type]} />
+              <ClassificationBlock key={type} type={type} ca={r.classifications[type]}
+                onFamilyNameClick={handleFamilyName} openFamilyName={openFamily}
+                familySectionId="reverse-family-section" />
             ))}
           </div>
         )}
@@ -175,6 +184,19 @@ export function ObservableDetailPanel({ r, onExportStix, onRelatedKeyQuery }: {
             </div>
           )}
         </div>
+      )}
+
+      {/* #1033 K3 反查段(任务书 4.5,只加这两块,其余一行不动):
+          主域名段 —— 域名 / URL 行才有(哈希算不出主域名);家族段 —— 点开
+          家族名 chip 才出。两段不依赖 keyInfo(单查失败时照常可用,只用手
+          里这一行的 r.key)。家族段的 id 供 chip 的 aria-controls 指向。 */}
+      {(r.key_type === "domain" || r.key_type === "url") && (
+        <ReverseLookupSection mode="domain" entry={r.key} exclude={r.key}
+          sectionClass={SECTION} onRelatedKeyQuery={onRelatedKeyQuery} />
+      )}
+      {openFamily !== null && (
+        <ReverseLookupSection id="reverse-family-section" mode="family" entry={openFamily} exclude={r.key}
+          sectionClass={SECTION} onRelatedKeyQuery={onRelatedKeyQuery} />
       )}
     </div>
   );

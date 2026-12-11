@@ -5,6 +5,7 @@ import {
 import { AlgorithmIcon } from "./AlgorithmIcon";
 import { useI18n } from "../i18n";
 import { SourceDetailRow } from "./SourceDetailRow";
+import { isFamilyEntry } from "./reverseLookup";
 
 // 详情增量汇总行(ADR 0027 决策 5,设计稿 §5.1 方案 1):逐源行之上一条,归一家族
 // 词元 chips(与上方 malware_names 家族 chip 同样式)+「首见 — 末见」(到天,任一缺
@@ -40,7 +41,19 @@ function DetailSummaryLine({ ca }: { ca: ClassificationAssessment }) {
   );
 }
 
-export function ClassificationBlock({ type, ca }: { type: string; ca: ClassificationAssessment }) {
+export function ClassificationBlock({ type, ca, onFamilyNameClick, openFamilyName, familySectionId }: {
+  type: string;
+  ca: ClassificationAssessment;
+  // #1033 K3:传了才把家族名 chip 变成切换按钮(反查入口);不传(IP 面板)
+  // 与原来完全一样,全是 span。排除名单里的名字(unknown / unknown_loader,
+  // 与 _revindex.py FAMILY_EXCLUDED 一致)不进反查索引,不变成按钮。
+  onFamilyNameClick?: (name: string) => void;
+  // 面板当前开着的家族名(chip 的 aria-pressed)+ 家族段 id(aria-controls);
+  // 与 onFamilyNameClick 同源传进,任务书 4.4 只列了回调 prop,这两项是
+  // 4.5 的 chip 切换语义(aria-pressed / aria-controls)落地所必需。
+  openFamilyName?: string | null;
+  familySectionId?: string;
+}) {
   const { t } = useI18n();
   return (
     <div>
@@ -77,7 +90,21 @@ export function ClassificationBlock({ type, ca }: { type: string; ca: Classifica
       {ca.malware_names.length > 0 && (
         <div className="ml-3 mt-1 flex flex-wrap gap-1">
           {ca.malware_names.map((m) => (
-            <span key={m} className="rounded bg-purple-500/10 px-1 py-px text-xs text-purple-400 font-mono">{m}</span>
+            onFamilyNameClick && isFamilyEntry(m) ? (
+              // 切换按钮:点开 = 面板末尾出家族反查段,再点收起(aria-pressed);
+              // chip 用的仍是原串——端点要求原串一字不差,归一词元(detail_families)不可点
+              <button
+                key={m}
+                type="button"
+                aria-pressed={openFamilyName === m}
+                aria-controls={openFamilyName === m ? familySectionId : undefined}
+                title={t("result.reverse.familyChip.title")}
+                onClick={() => onFamilyNameClick(m)}
+                className="rounded bg-purple-500/10 px-1 py-px text-xs text-purple-400 font-mono focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+              >{m}</button>
+            ) : (
+              <span key={m} className="rounded bg-purple-500/10 px-1 py-px text-xs text-purple-400 font-mono">{m}</span>
+            )
           ))}
         </div>
       )}
