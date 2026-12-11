@@ -17,6 +17,9 @@ from ipdb._hashretention._store import (
     RetentionReader,
     RetentionStore,
     RoundReport,
+    rebuild_from_raw,
+    status,
+    verify,
 )
 
 __all__ = [
@@ -28,4 +31,7 @@ __all__ = [
     "RetentionStore",
     "RoundReport",
     "StatsValue",
+    "rebuild_from_raw",      # 修批 P2-10:运维三件上包面(给 H2/运维脚本)
+    "status",
+    "verify",
 ]

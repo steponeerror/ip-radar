@@ -1,8 +1,10 @@
 """RetentionStore:每轮更新、重建、状态、校验、命令行(H1 用例 2–6、9、11–14、
-19–22;任务书 §9)。全用 tmp_path,时间当参数传,不读系统时钟。"""
+19–22;任务书 §9;修批 1 用例 23–37)。全用 tmp_path,时间当参数传,不读系统时钟。"""
 import gzip
 import hashlib
 import json
+import os
+import struct
 import tracemalloc
 from datetime import datetime, timezone
 
@@ -11,6 +13,9 @@ import pytest
 from ipdb._hashretention import _store as store_mod
 from ipdb._hashretention._index import open_env_read
 from ipdb._hashretention._layout import (
+    MAP_SIZE_START,
+    fmt_round,
+    hash_key,
     index_base,
     read_meta,
     ts_number,
@@ -65,11 +70,13 @@ def test_case2_first_round_three_new_hashes(tmp_path):
     root = tmp_path / "hr"
     store = RetentionStore(root)
     rows = [{"k": _k(i), "e": _ev(i)} for i in range(3)]
-    rep = store.apply_round("s", T1, rows)
+    rep = store.apply_round("s", T1, rows, epoch=5)            # epoch 当参数传
     assert (rep.new, rep.changed, rep.unchanged, rep.rows) == (3, 0, 0, 3)
     assert rep.raw_lines == 3
     assert len(_raw_rows(root, "s")) == 3                      # 原始文件 3 行
     assert _counts(root) == (3, 3)                             # 统计表 3 条、证据表 3 条
+    # 修批 P2-8:epoch 存进 meta 的值做值级断言(原来没有任何断言)
+    assert read_meta(root)["sources"]["s"]["epoch"] == 5
     with RetentionReader.open(root) as rd:
         (name, sv, ev) = rd.lookup(_k(1))[0]
     assert name == "s"
@@ -153,7 +160,8 @@ def test_case9_two_sources_same_hash_adjacent_ids(tmp_path):
     with RetentionReader.open(root) as rd:
         hits = rd.lookup(_k(1))                                # 一次前缀扫描取全
     assert [h[0] for h in hits] == ["zoo", "ant"]
-    assert read_meta(root)["sources"]["zoo"]["round_at"] is not None
+    # 修批 P2-8:round_at 存进 meta 的值做值级断言(原来是 is not None)
+    assert read_meta(root)["sources"]["zoo"]["round_at"] == fmt_round(T1)
     assert json.loads((root / "sources.json").read_text())["ids"] == \
         {"zoo": 1, "ant": 2}
 
@@ -206,7 +214,8 @@ def test_case11_rebuild_from_raw_matches(tmp_path):
         # 轮数和 last_listed 不晚于原值(下界:原始文件没有「内容没变」的轮)
         assert new_sv.rounds <= old_sv.rounds
         assert new_sv.last_listed_ts <= old_sv.last_listed_ts
-    assert before_meta["sources"]["s"]["round_at"] is not None
+    # 修批 P2-8:值级断言(原来是 is not None);三段种子的最后一轮是 T3
+    assert before_meta["sources"]["s"]["round_at"] == fmt_round(T3)
 
 
 def test_case12_rebuild_check_failure_keeps_ptr(tmp_path):
@@ -253,14 +262,18 @@ def test_case13_verify_flags_tail_then_next_round_truncates(tmp_path):
     store.apply_round("s", T1, [{"k": _k(1), "e": _ev(1)},
                                 {"k": _k(2), "e": _ev(2)}])
     f = root / "raw" / "s" / "2026-12-11.jsonl.gz"
+    # 修批 P2-5 口径:尾段要能当「进程被杀留下的合法前缀」才许自动截——这里
+    # 追加一个真成员的前 40 字节(gzip 头 + 半截 deflate;旧写法的垃圾字节
+    # 是真损坏,新口径下会在 test_case30 里走「不截、抛错」那条路)
+    tail = gzip.compress(raw_line(_k(3), _ev(3), "2026-12-11T16:00:00Z"))[:40]
     with open(f, "ab") as g:
-        g.write(b"\x1f\x8b" + b"garbage" * 14)                 # 100 个垃圾字节
+        g.write(tail)
     code, lines = verify(root)
     assert code == 1
     assert any("tail" in ln for ln in lines)                   # 写明半段
     # 再跑一轮:半段被截掉、新成员能读、旧行一个不少
     rep = store.apply_round("s", T2, [{"k": _k(1), "e": _ev(1, last_seen="2026-12-11T16:00:00Z")}])
-    assert rep.truncated_tail_bytes == 100
+    assert rep.truncated_tail_bytes == 40
     rows = _raw_rows(root, "s")
     assert len(rows) == 3                                      # 旧行 2 + 新行 1
     assert [r["k"] for r in rows[:2]] == [_k(1), _k(2)]
@@ -288,10 +301,12 @@ def test_case14_unknown_version_unavailable_no_writes(tmp_path):
 
 def test_case19_streaming_memory_under_64mb(tmp_path):
     root = tmp_path / "hr"
-    store = RetentionStore(root)
+    # 整理阈值调大:本用例量的是「一轮处理」的内存,300k 条的数据文件够大,
+    # 修批 P1-3 后真实文件大小会越过缺省 64 MiB 阈值触发整理,别混进来
+    store = RetentionStore(root, compaction_min_bytes=1 << 40)
 
-    def gen(n):
-        for i in range(n):
+    def gen(n, start=0):
+        for i in range(start, start + n):
             yield {"k": _k(i), "e": _ev(i)}
 
     tracemalloc.start()
@@ -304,6 +319,18 @@ def test_case19_streaming_memory_under_64mb(tmp_path):
     print(f"case19: peak-base={growth/1048576:.1f} MiB, elapsed={rep.elapsed_s:.1f}s")
     assert growth < 64 * 1024 * 1024
     assert _counts(root) == (300_000, 300_000)
+    # 修批 P2-4:当天第二轮(原始文件 300k 行非空)——开头「找尾段 + 数行」
+    # 要一遍流式扫描(不 json.loads、不攒行);修批前 read_raw 整文件解两遍,
+    # 峰值远超 64 MB(评审估 100–170 MB)
+    tracemalloc.start()
+    base0 = tracemalloc.get_traced_memory()[0]
+    rep2 = store.apply_round("s", T2, gen(1000, start=300_000))
+    peak = tracemalloc.get_traced_memory()[1]
+    tracemalloc.stop()
+    assert rep2.rows == 1000 and rep2.new == 1000
+    growth2 = peak - base0
+    print(f"case19 round2: peak-base={growth2/1048576:.1f} MiB, elapsed={rep2.elapsed_s:.1f}s")
+    assert growth2 <= 64 * 1024 * 1024
 
 
 def test_case20_crash_midway_raw_persists_next_round_works(tmp_path):
@@ -325,7 +352,7 @@ def test_case20_crash_midway_raw_persists_next_round_works(tmp_path):
     # 下一轮照常
     store.apply_round("s", T3, [{"k": _k(2), "e": _ev(2)}, {"k": _k(3), "e": _ev(3)}])
     # 原始文件已落盘的行都在(同一日期文件:T1 的 k1 + T2 崩溃前已落的 k2;
-    # k3 那组还没被取到组就撞上异常,所以不在——原始行(3)多于索引里的本轮(0))
+    # k3 那组还没被取到组就撞上异常,所以不在——原始行(2)多于索引里的本轮(0))
     rows_t2 = read_raw(root / "raw" / "s" / "2026-12-11.jsonl.gz").rows
     assert [r["k"] for r in rows_t2] == [_k(1), _k(2)]
     with RetentionReader.open(root) as rd:
@@ -402,3 +429,277 @@ def test_case22_cli_exit_codes(tmp_path, capsys):
     with pytest.raises(SystemExit) as ei:
         main(["--root", root, "rebuild"])
     assert ei.value.code == 2
+
+
+# ── 修批 1(评审 P1/P2):23 硬杀批界后、24 verify 行序、25–27 读者跟纪元、
+#    28 verify 接 struct.error、29–30 尾段边角、31–35 重建、36–37 崩溃矩阵 ──
+
+def _switch_ptr_to_fresh_epoch(root):
+    """把指针切到空的新纪元(绕开 compact/apply_round:它们内部要再开当前
+    纪元目录的读环境,与进程内已开的读者句柄相撞——_store 模块注释里 P2-3
+    记的跨票约束)。返回新纪元号。"""
+    base = index_base(root)
+    epoch = _lmdb.next_epoch(base)
+    _lmdb.env_dir(base, epoch).mkdir(parents=True)
+    ptr = _lmdb.ptr_path(base)
+    os.replace(_lmdb._write_staged(ptr, str(epoch)), ptr)
+    return epoch
+
+
+def _corrupt_stats_value(root, k):
+    """把统计表里 k 的值写坏成 3 字节(decode_stats 的 17 字节结构解不开)。"""
+    epoch_dir = _lmdb.env_dir(index_base(root), _lmdb.read_ptr(index_base(root)))
+    import lmdb
+    env = lmdb.open(str(epoch_dir), subdir=True, max_dbs=2, map_size=MAP_SIZE_START)
+    sdb = env.open_db(b"stats")
+    try:
+        with env.begin(write=True) as txn:
+            txn.put(hash_key(k, 1), b"\x00\x01\x02", db=sdb)
+    finally:
+        env.close()
+
+
+def test_case23_hard_kill_after_batch_commit_next_round_keeps_committed_raw(tmp_path, monkeypatch):
+    """P1-1:硬杀落在第一个批界提交之后(成员还没收尾)。flush 结束当前成员后,
+    「没结尾的尾段」恰好是还没提交的那一批——下一轮同一天只截它,已提交批次的
+    原始行必须在、统计值不变、verify 全过。flush 改回不结束成员(M-P1-1)→ 红。"""
+    real_writer = store_mod.RawWriter
+
+    class Killed(real_writer):
+        def close(self):
+            raise RuntimeError("simulated SIGKILL")
+
+    monkeypatch.setattr(store_mod, "RawWriter", Killed)        # 公开名,不进补丁闸
+    root = tmp_path / "hr"
+    store = RetentionStore(root, batch_rows=1)
+
+    def gen():
+        yield {"k": _k(1), "e": _ev(1)}          # 第 1 组完整走完 → 批界:flush(结束成员)+ 提交
+        yield {"k": _k(2), "e": _ev(2)}          # 第 2 组的行被取走(还没落任何东西)
+        raise RuntimeError("kill")               # 硬杀:第 1 批已提交、第 2 组未处理
+
+    with pytest.raises(RuntimeError):
+        store.apply_round("s", T1, gen())
+    monkeypatch.undo()
+    f = root / "raw" / "s" / "2026-12-11.jsonl.gz"
+    rows = read_raw(f).rows
+    assert [r["k"] for r in rows] == [_k(1)]                   # 已提交批次的原始行还在
+    store.apply_round("s", T2, [{"k": _k(2), "e": _ev(2)}])    # 第二轮:另一个哈希
+    rows = read_raw(f).rows
+    assert [r["k"] for r in rows] == [_k(1), _k(2)]
+    with RetentionReader.open(root) as rd:
+        sv = rd.lookup(_k(1))[0][1]
+        assert sv.rounds == 1 and sv.row_count == 1            # 统计值没变
+        assert len(rd.lookup(_k(2))) == 1
+    code, lines = verify(root)
+    assert code == 0, lines
+
+
+def test_case24_verify_multi_row_group_reversed_order_ok(tmp_path):
+    """P1-2:证据表存的是排序后的组、原始文件按来序写——逆序输入的健康数据
+    verify 必须全过(比较去掉 sorted,M-P1-2 → 本条红)。"""
+    root = tmp_path / "hr"
+    store = RetentionStore(root)
+    evs = [_ev(1, malware_name="famB"), _ev(1, malware_name="famA")]   # 来序 ≠ 排序序
+    store.apply_round("s", T1, [{"k": _k(1), "e": e} for e in evs])
+    code, lines = verify(root)
+    assert code == 0, lines
+
+
+def test_case25_reader_follows_ptr_switch(tmp_path):
+    """P2-2:读者打开后指针被切(压缩整理/重建),下一次查询读到新纪元的行
+    (照 _strkeys.read_rows 的跟指针写法;不跟时查的是被换掉的旧纪元 → 红)。"""
+    root = tmp_path / "hr"
+    store = RetentionStore(root)
+    store.apply_round("s", T1, [{"k": _k(1), "e": _ev(1)}])
+    with RetentionReader.open(root) as rd:
+        assert len(rd.lookup(_k(1))) == 1
+        _switch_ptr_to_fresh_epoch(root)
+        store.apply_round("s", T2, [{"k": _k(2), "e": _ev(2)}])   # 落在新纪元
+        hits = rd.lookup(_k(2))
+        assert len(hits) == 1 and hits[0][0] == "s"
+
+
+def test_case26_reader_sees_new_source_without_reopen(tmp_path):
+    """P2-2:sources.json 不快照——读者打开后新源首次归档,下一次查询读得到
+    它的行(旧行为:编号不在打开时的快照里被 continue 跳掉 → 红)。"""
+    root = tmp_path / "hr"
+    store = RetentionStore(root)
+    store.apply_round("s", T1, [{"k": _k(1), "e": _ev(1)}])
+    with RetentionReader.open(root) as rd:
+        _switch_ptr_to_fresh_epoch(root)
+        store.apply_round("bee", T2, [{"k": _k(2), "e": _ev(2, malware_name="bee")}])
+        hits = rd.lookup(_k(2))
+        assert [h[0] for h in hits] == ["bee"]
+        assert hits[0][2][0]["malware_name"] == "bee"
+        # sources() 也反映新的 meta(meta 每次调用重读,不缓存)
+        assert set(rd.sources()) == {"s", "bee"}
+
+
+def test_case27_reader_corrupt_stats_raises_retention_error(tmp_path):
+    """P2-2:统计值字节坏了解不出(struct.error)→ 转 RetentionError(带
+    __cause__),不让 struct.error 裸冒进 H3 的查询路径(M-P2-2 去掉转换 → 红)。"""
+    root = tmp_path / "hr"
+    store = RetentionStore(root)
+    store.apply_round("s", T1, [{"k": _k(1), "e": _ev(1)}])
+    _corrupt_stats_value(root, _k(1))
+    with RetentionReader.open(root) as rd:
+        with pytest.raises(store_mod.RetentionError) as ei:
+            rd.lookup(_k(1))
+        assert isinstance(ei.value.__cause__, struct.error)
+
+
+def test_case28_verify_survives_corrupt_stats_value(tmp_path):
+    """P2-9:verify 同时接 struct.error(17 字节值坏了是 struct.error 不是
+    ValueError)——报「undecodable」退出 1,不裸崩。"""
+    root = tmp_path / "hr"
+    store = RetentionStore(root)
+    store.apply_round("s", T1, [{"k": _k(1), "e": _ev(1)}])
+    _corrupt_stats_value(root, _k(1))
+    code, lines = verify(root)
+    assert code == 1
+    assert any("undecodable" in ln for ln in lines)
+
+
+def test_case29_prior_day_tail_truncated_by_next_round(tmp_path):
+    """P2-5(崩溃矩阵①''):跨日半段——前一天文件带尾段,只查当天会把它永远
+    留着(verify 长期假红);本轮之后必须 verify == 0。P1-1 成立后尾段只含
+    没提交的行,截掉不丢证据。"""
+    root = tmp_path / "hr"
+    store = RetentionStore(root)
+    t_prev = datetime(2026, 12, 10, 20, 0, 0, tzinfo=timezone.utc)
+    store.apply_round("s", t_prev, [{"k": _k(1), "e": _ev(1)}])
+    f_prev = root / "raw" / "s" / "2026-12-10.jsonl.gz"
+    with open(f_prev, "ab") as g:
+        g.write(gzip.compress(raw_line(_k(3), _ev(3), "2026-12-10T20:00:00Z"))[:12])
+    rep = store.apply_round("s", T1, [{"k": _k(2), "e": _ev(2)}])
+    assert rep.truncated_tail_bytes == 12
+    code, lines = verify(root)
+    assert code == 0, lines
+
+
+def test_case30_mid_member_corruption_raises_and_keeps_bytes(tmp_path):
+    """P2-5:zlib.error(文件中间真损坏)不截——截了会连带删掉后面的好成员;
+    抛 RetentionError(消息带文件名与成员序号),文件一个字节不动。
+    损坏造法:gzip 头 FLG 保留位置 1,zlib 稳定报「unknown compression
+    method」(deflate 体翻字节不保证出错,可能仍在合法前缀内)。"""
+    root = tmp_path / "hr"
+    store = RetentionStore(root)
+    store.apply_round("s", T1, [{"k": _k(1), "e": _ev(1)}])
+    f = root / "raw" / "s" / "2026-12-11.jsonl.gz"
+    data = bytearray(f.read_bytes())
+    data[2] |= 0x20                               # 成员头 FLG 保留位翻坏(zlib 必报错)
+    f.write_bytes(bytes(data))
+    before = f.read_bytes()
+    with pytest.raises(store_mod.RetentionError) as ei:
+        store.apply_round("s", T2, [{"k": _k(2), "e": _ev(2)}])
+    assert "2026-12-11.jsonl.gz" in str(ei.value)
+    assert "member" in str(ei.value)
+    assert f.read_bytes() == before               # 一个字节没动
+
+
+def test_case31_rebuild_rejects_raw_dir_not_in_sources(tmp_path):
+    """P2-7①:原始目录不在 sources.json → 抛 RetentionError(列出目录名),
+    不切指针(旧行为:跳过该目录、核对照过、指针照切、退出 0 → 红)。"""
+    root = tmp_path / "hr"
+    _seed_three_rounds(root)
+    (root / "raw" / "ghost").mkdir()
+    base = index_base(root)
+    ptr_before = _lmdb.read_ptr(base)
+    with pytest.raises(RetentionError) as ei:
+        rebuild_from_raw(root)
+    assert "ghost" in str(ei.value)
+    assert _lmdb.read_ptr(base) == ptr_before
+    assert list(base.parent.glob("*.rebuild.*")) == []
+
+
+def test_case32_rebuild_dry_run_does_not_write_meta(tmp_path):
+    """P2-7②:dry-run 回放撞 MapFull 翻倍也不写 meta(_Writer
+    persist_meta=False;旧行为把翻倍写回 meta → 红)。"""
+    root = tmp_path / "hr"
+    store = RetentionStore(root)
+    big = [{"k": _k(i), "e": _ev(i, blob="x" * 2000)} for i in range(200)]
+    store.apply_round("s", T1, iter(big))
+    meta = read_meta(root)
+    meta["map_size"] = 64 * 1024                  # 故意给小的回放映射:必撞 MapFull
+    write_meta(root, meta)
+    rebuild_from_raw(root, dry_run=True)
+    assert read_meta(root)["map_size"] == 64 * 1024   # 没被翻倍值覆写
+
+
+def test_case33_rebuild_cleans_stale_replay_dirs(tmp_path):
+    """P2-7③:别的 pid 留下的 index.lmdb.rebuild.* 也在重建开始时删掉
+    (cleanup_stale 只认数字尾段;旧行为永远没人清 → 红)。"""
+    root = tmp_path / "hr"
+    _seed_three_rounds(root)
+    base = index_base(root)
+    stale = base.parent / (base.name + ".rebuild.999")
+    stale.mkdir()
+    lines = rebuild_from_raw(root)
+    assert any("cleaned stale rebuild dirs" in ln for ln in lines)
+    assert list(base.parent.glob("*.rebuild.*")) == []
+
+
+def test_case34_rebuild_unreadable_meta_uses_defaults(tmp_path):
+    """P2-7④:meta 读不出来 → 用缺省值重建,不拒绝(WARNING 留痕;旧行为
+    直接 RetentionUnavailable → 红)。重建后写回好 meta。"""
+    root = tmp_path / "hr"
+    _seed_three_rounds(root)
+    (root / "index.lmdb.meta").write_text("not json", encoding="utf-8")
+    lines = rebuild_from_raw(root)
+    assert any("rebuild ok" in ln for ln in lines)
+    assert read_meta(root)["rebuilt"] is True
+    code, _lines = verify(root)
+    assert code == 0
+
+
+def test_case35_rebuild_reports_old_to_new_counts(tmp_path):
+    """P2-7⑤:输出加「旧索引条数 → 新索引条数」(每源 + 合计;掉条看得出)。"""
+    root = tmp_path / "hr"
+    _seed_three_rounds(root)
+    RetentionStore(root).apply_round("bee", T1, [{"k": _k(9), "e": _ev(9, malware_name="bee")}])
+    lines = rebuild_from_raw(root)
+    assert "entries s: 2 -> 2" in lines
+    assert "entries bee: 1 -> 1" in lines
+    assert "entries total: 3 -> 3" in lines
+
+
+def test_case36_count_stale_self_heals_next_round(tmp_path):
+    """崩溃矩阵③:meta 已写、.count 没重写(崩在两者之间)——verify 报条数
+    不符退出 1,下一轮末尾重写 .count 自愈。"""
+    root = tmp_path / "hr"
+    store = RetentionStore(root)
+    store.apply_round("s", T1, [{"k": _k(1), "e": _ev(1)}])
+    _lmdb.count_path(index_base(root)).write_text("999")
+    assert verify(root)[0] == 1
+    store.apply_round("s", T2, [{"k": _k(1), "e": _ev(1)}])    # 内容没变的一轮
+    code, _lines = verify(root)
+    assert code == 0
+
+
+def test_case37_compaction_mismatch_keeps_ptr(tmp_path):
+    """崩溃矩阵⑤:整理中途两表条数对不上 → 不切指针(RetentionError),
+    指针留在旧纪元。手工换入 spy(私名补丁进 check_patch_baseline 闸,
+    只降不升,这里用赋值 + try/finally 还原)。"""
+    import ipdb._hashretention._index as index_mod
+    root = tmp_path / "hr"
+    _seed_three_rounds(root)
+    base = index_base(root)
+    ptr_before = _lmdb.read_ptr(base)
+    real_put = index_mod._put_batch
+    seen = {"n": 0}
+
+    def drop_one(env, db, batch):
+        seen["n"] += 1
+        if seen["n"] == 2:                 # 第二个拷的表丢一条 → 两表核对不过
+            batch = batch[:-1]
+        return real_put(env, db, batch)
+
+    index_mod._put_batch = drop_one
+    try:
+        with pytest.raises(store_mod.RetentionError):
+            with index_mod.exclusive(root, wait_s=5.0):
+                index_mod.compact(root, map_size=64 * 1024 * 1024)
+    finally:
+        index_mod._put_batch = real_put
+    assert _lmdb.read_ptr(base) == ptr_before
