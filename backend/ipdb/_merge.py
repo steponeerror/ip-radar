@@ -325,32 +325,32 @@ def _assess_classification(
                         and any(o.verdict in _ACCUSING for o in obs))
 
     if score:
-        # 投票资格 = 指控章；存档章只展示不计分(spec 2026-09-06)。
-        # 核心不变式：confidence 仅由 voters 决定 —— 增删存档观测不改变数字。
-        # 纯存档组（voters 空）退回全量 Σ（决策 5/乙：平滑淡出，不跳变）。
-        # 同源取 max 在投票观测内执行；仅存档观测的源不产生系数但保留展示。
+        # 投票资格 = 指控章;存档章只展示不计分(spec 2026-09-06)。
+        # 核心不变式:confidence 仅由 voters 决定 —— 增删存档观测不改变数字。
+        # 纯存档组(voters 空)退回全量 Σ(决策 5/乙:平滑淡出,不跳变)。
+        # 同源取 max 在投票观测内执行;仅存档观测的源不产生系数但保留展示。
         voters = [o for o in obs if o.verdict in _ACCUSING]
         pool = voters if voters else obs
-        # F2/S37 时钟锚：asof 非空时衰减按锚刻而非墙钟（月度读数可复现）；
-        # None → coefficient 默认墙钟，现网行为逐位不变。
+        # F2/S37 时钟锚:asof 非空时衰减按锚刻而非墙钟(月度读数可复现);
+        # None → coefficient 默认墙钟,现网行为逐位不变。
         _now = _lo.asof_to_now(asof)
-        # 指控池循环单源化（issue #244，_logodds.accuser_pool）：指控章判定
-        # 在上方 voters-else-回退池调用方预滤（回退池含非指控观测，helper 不
-        # 再滤）；排序口径插入序→sorted（2026-10-30 grill Q2 人裁，仅池列表
-        # 序，Σ/conf/计数不变，回放闸门把关）
+        # 指控池循环单源化(issue #244,_logodds.accuser_pool):指控章判定
+        # 在上方 voters-else-回退池调用方预滤(回退池含非指控观测,helper 不
+        # 再滤);排序口径插入序→sorted(2026-10-30 grill Q2 人裁,仅池列表
+        # 序,Σ/conf/计数不变,回放闸门把关)
         deduped = _lo.accuser_pool(
-            # 五元组（#523 时钟改「最近见到」优先）：第 4 元仍是组 ctype，
-            # 末位带 last_seen——时钟按 last_seen 可解析优先，退 first_seen
+            # 五元组(#523 时钟改「最近见到」优先):第 4 元仍是组 ctype,
+            # 末位带 last_seen——时钟按 last_seen 可解析优先,退 first_seen
             ((o.source, o.reliability, o.first_seen, ctype, o.last_seen)
              for o in pool),
             ctype, now=_now)
         confidence = _lo.assertion_confidence([c for _, c in deduped])
-        # 已印证只数指控源（决策 8）。判式（#522，2026-11-28 丙口径，单一
-        # 真源 _logodds.corroborated_after_dedup，评测重算同调一份）：谱系
+        # 已印证只数指控源(决策 8)。判式(#522,2026-11-28 丙口径,单一
+        # 真源 _logodds.corroborated_after_dedup,评测重算同调一份):谱系
         # 去重后「非派生且系数大于 0」的独立投票源 ≥2。旧判式「谱系去重后
-        # 源数 ≥2」及其现状注记（issue #183，2026-10-24；grill Q2 2026-10-11
-        # 裁定内「纯 derived 组互证仍算 corroborated」，_eval/agg_share.py
-        # 占比披露）被 #522 取代——纯派生互证与零系数源抬旗不再亮旗。
+        # 源数 ≥2」及其现状注记(issue #183,2026-10-24;grill Q2 2026-10-11
+        # 裁定内「纯 derived 组互证仍算 corroborated」,_eval/agg_share.py
+        # 占比披露)被 #522 取代——纯派生互证与零系数源抬旗不再亮旗。
         corroborated = bool(voters) and _lo.corroborated_after_dedup(deduped)
         algorithm = "logodds"
     else:
@@ -359,7 +359,7 @@ def _assess_classification(
         confidence = None
         algorithm = "none"
         corroborated = False
-    # 存档在场提示（黄灯）：组内存在 informational 观测（未知 verdict 不触发）。
+    # 存档在场提示(黄灯):组内存在 informational 观测(未知 verdict 不触发)。
     has_archive = any(o.verdict == "informational" for o in obs)
     distinct_sources = {o.source for o in obs}
 
