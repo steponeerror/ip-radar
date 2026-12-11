@@ -113,6 +113,52 @@ describe("ResultTable hash conclusion rows (#1041)", () => {
   });
 });
 
+// 修批 1:零证据的域名/URL 行(classifications 空、无 conclusion)不是哈希行 ——
+// 照旧计入低置信(F1a 产品口径:零证据的非 IP 行计入低置信),汇总条文字、
+// 「展开低置信行」都不把它当哈希行。lowestConfidence 只认 conclusion 键。
+describe("修批 1:零证据的域名 / URL 行(#1041)", () => {
+  const obsDomain: ObservableResult = {
+    key: "evil.com", key_type: "domain", raw: "EVIL.com.",
+    classifications: {}, error: null,
+  };
+  const obsUrl: ObservableResult = {
+    key: "http://cdn.example.net/a.js", key_type: "url", raw: "HTTP://Cdn.Example.NET/a.js",
+    classifications: {}, error: null,
+  };
+
+  it("汇总条:零证据域名 + 零证据 URL 计入低置信,哈希行单列不打分项", () => {
+    renderWithI18n(<SummaryBar results={[obsDomain, obsUrl, hashNotFound]} />);
+    expect(screen.getByText("2 low conf")).toBeInTheDocument();
+    expect(screen.getByText(/1 file hash row\(s\) with a conclusion only, no score/)).toBeInTheDocument();
+    expect(screen.queryByText(/high conf/)).not.toBeInTheDocument();
+  });
+
+  it("展开低置信行:零证据域名行被展开,哈希行不展开", async () => {
+    const fetchMock = vi.fn((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.startsWith("/api/lookup?q=")) {
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({
+            key: { type: "domain", value: obsDomain.key, raw: obsDomain.raw },
+            result: obsDomain,
+            related: [],
+            resolver: { configured: false, reachable: null },
+          }),
+        });
+      }
+      return Promise.resolve({ ok: true, blob: async () => new Blob(["{}"], { type: "application/json" }) });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    renderWithI18n(<ResultTable results={[obsDomain, hashNotFound]} />);
+    fireEvent.click(screen.getByRole("button", { name: /expand low-confidence rows/i }));
+    // 域名行展开(详情面板出现);哈希行不展开(面板只有一个)
+    expect(await screen.findByText("Intel evidence")).toBeInTheDocument();
+    expect(screen.getAllByText("Intel evidence")).toHaveLength(1);
+    vi.unstubAllGlobals();
+  });
+});
+
 describe("SummaryBar hash rows (#1041)", () => {
   it("纯哈希批:只出不打分一项,不进任何置信档,不冒充 allHigh", () => {
     renderWithI18n(<SummaryBar results={[hashMalicious, hashMalicious]} />);

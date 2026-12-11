@@ -296,7 +296,10 @@ function lowestConfidence(r: RowResult): number | null {
   const numeric = Object.values(r.classifications)
     .map((c) => c.confidence)
     .filter((c): c is number => c !== null);
-  if (isObservableResult(r) && numeric.length === 0) return null;
+  // #1041 修批 1:只认哈希行(conclusion 键只有哈希行带,唯一来源是后端
+  // _hash_conclusion.conclude)。零证据的域名/URL 行照旧回 0 计入低置信
+  // (2026-12-08 F1a 产品口径:零证据的非 IP 行计入低置信,#1041 没有改它)。
+  if (isObservableResult(r) && r.conclusion !== undefined) return null;
   const confs = [...numeric];
   if (!isObservableResult(r)) {
     confs.push(
