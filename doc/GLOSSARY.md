@@ -87,6 +87,7 @@
 - **主域名**:一个子域名所归属的、个人或单位可以自己注册的那一级域名(`a.b.example.com` 的主域名是 `example.com`),按公共后缀列表划界;正式译名见上方「改名对照」该行的括注。出处:backend/ipdb/_psl.py(registrable_domain)
 - **公共后缀列表**:Public Suffix List——Mozilla 维护的公共后缀清单(`com.cn`、`co.uk` 这类——可以在它下面直接注册名字的后缀),判主域名时用它划界;随仓快照落盘。出处:backend/ipdb/_data/public_suffix_list.dat、backend/ipdb/_psl.py(registrable_domain)
 - **关联项**:结果里与查询对象相关、可点过去接着查的条目;切法一只有一种——子域名指向它的主域名。出处:frontend/src/api.ts(RelationRef)
+- **未查出**:查一个文件哈希时,本地情报源里没有一行列出过它——这是「没有记录」,不是「干净」;文件哈希的结论只有三种:恶意(至少一个情报源举报)、未查出、非恶意(只有良性情报源明确说过)。所有者 2026-12-11 点名的词。出处:backend/ipdb/_hash_conclusion.py(conclusion_of)
 
 ## 存储
 
