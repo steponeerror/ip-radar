@@ -308,8 +308,15 @@ def to_stix_bundle_for_key(key_type: str, value: str, result: dict,
     # 4. Indicator SDOs — one per ACCUSING classification (same口径 as
     # to_stix_bundle §5: verdict ∈ _ACCUSING 是真轴,存档/弃权章不指控;
     # detail 汇总块/labels 同 ADR 0027 决策 5 与评审 #948 S-5 的过滤口径).
+    # 哈希行(#1041):认「结果行里有没有 conclusion 键」(不认 key_type ——
+    # 旧形状的手搭测试字典没有这个键,保持老行为);结论非 malicious
+    # (not_found / benign)不出 Indicator,只有 File 对象和 identity;
+    # malicious 出 Indicator 但不带 confidence 属性、不写 x_algorithm、
+    # 扩展块里不写 confidence / algorithm(哈希不打分,#1041)。
+    is_hash_row = "conclusion" in result
+    skip_indicators = is_hash_row and result["conclusion"] != "malicious"
     for ctype, ca in result["classifications"].items():
-        if ca["verdict"] not in _ACCUSING:
+        if skip_indicators or ca["verdict"] not in _ACCUSING:
             continue
         summary = summarize_details(
             [d for d in ca["details"] if d.get("verdict") in _ACCUSING])
@@ -353,12 +360,16 @@ def to_stix_bundle_for_key(key_type: str, value: str, result: dict,
         # covers the three key SCO types, and nothing references these ids.
         ind = Indicator(
             id=f"indicator--{uuid5(_NS, f'indicator|{key_type}|{value}|{ctype}')}",
-            name=f"{value} — {ctype}/{ca['verdict']} ({ca['algorithm']})",
+            name=(f"{value} — {ctype}/{ca['verdict']}"
+                  if is_hash_row else
+                  f"{value} — {ctype}/{ca['verdict']} ({ca['algorithm']})"),
             pattern=pattern,
             pattern_type="stix",
             indicator_types=[indicator_type],
-            confidence=ca["confidence"],
-            x_algorithm=ca["algorithm"],
+            **({} if is_hash_row else {
+                "confidence": ca["confidence"],
+                "x_algorithm": ca["algorithm"],
+            }),
             x_classification_type=ctype,
             x_verdict=ca["verdict"],
             x_corroborated=ca["corroborated"],
@@ -366,8 +377,10 @@ def to_stix_bundle_for_key(key_type: str, value: str, result: dict,
                 _EXT_ID: {
                     "extension_type": "toplevel-property-extension",
                     "detected": ca["detected"],
-                    "confidence": ca["confidence"],
-                    "algorithm": ca["algorithm"],
+                    **({} if is_hash_row else {
+                        "confidence": ca["confidence"],
+                        "algorithm": ca["algorithm"],
+                    }),
                     "corroborated": ca["corroborated"],
                     "reporter_total": ca["reporter_total"],
                     "verdict_conflict": ca["verdict_conflict"],

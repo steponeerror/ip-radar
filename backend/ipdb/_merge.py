@@ -4,6 +4,7 @@
 from typing import Any
 
 import ipaddress
+from collections import defaultdict
 from functools import lru_cache
 
 
@@ -297,7 +298,8 @@ def _has_malware_family(name) -> bool:
 
 
 def _assess_classification(
-        group: list, *, asof: float | None = None) -> ClassificationAssessment:
+        group: list, *, asof: float | None = None,
+        score: bool = True) -> ClassificationAssessment:
     """Assess one classification.type group of observations."""
     obs = group
     ctype = obs[0].classification_type
@@ -322,34 +324,42 @@ def _assess_classification(
     verdict_conflict = ("benign" in distinct_verdicts
                         and any(o.verdict in _ACCUSING for o in obs))
 
-    # 投票资格 = 指控章;存档章只展示不计分(spec 2026-09-06)。
-    # 核心不变式:confidence 仅由 voters 决定 —— 增删存档观测不改变数字。
-    # 纯存档组(voters 空)退回全量 Σ(决策 5/乙:平滑淡出,不跳变)。
-    # 同源取 max 在投票观测内执行;仅存档观测的源不产生系数但保留展示。
-    voters = [o for o in obs if o.verdict in _ACCUSING]
-    pool = voters if voters else obs
-    # F2/S37 时钟锚:asof 非空时衰减按锚刻而非墙钟(月度读数可复现);
-    # None → coefficient 默认墙钟,现网行为逐位不变。
-    _now = _lo.asof_to_now(asof)
-    # 指控池循环单源化(issue #244,_logodds.accuser_pool):指控章判定
-    # 在上方 voters-else-回退池调用方预滤(回退池含非指控观测,helper 不
-    # 再滤);排序口径插入序→sorted(2026-10-30 grill Q2 人裁,仅池列表
-    # 序,Σ/conf/计数不变,回放闸门把关)
-    deduped = _lo.accuser_pool(
-        # 五元组(#523 时钟改「最近见到」优先):第 4 元仍是组 ctype,
-        # 末位带 last_seen——时钟按 last_seen 可解析优先,退 first_seen
-        ((o.source, o.reliability, o.first_seen, ctype, o.last_seen)
-         for o in pool),
-        ctype, now=_now)
-    confidence = _lo.assertion_confidence([c for _, c in deduped])
-    # 已印证只数指控源(决策 8)。判式(#522,2026-11-28 丙口径,单一
-    # 真源 _logodds.corroborated_after_dedup,评测重算同调一份):谱系
-    # 去重后「非派生且系数大于 0」的独立投票源 ≥2。旧判式「谱系去重后
-    # 源数 ≥2」及其现状注记(issue #183,2026-10-24;grill Q2 2026-10-11
-    # 裁定内「纯 derived 组互证仍算 corroborated」,_eval/agg_share.py
-    # 占比披露)被 #522 取代——纯派生互证与零系数源抬旗不再亮旗。
-    corroborated = bool(voters) and _lo.corroborated_after_dedup(deduped)
-    # 存档在场提示(黄灯):组内存在 informational 观测(未知 verdict 不触发)。
+    if score:
+        # 投票资格 = 指控章；存档章只展示不计分(spec 2026-09-06)。
+        # 核心不变式：confidence 仅由 voters 决定 —— 增删存档观测不改变数字。
+        # 纯存档组（voters 空）退回全量 Σ（决策 5/乙：平滑淡出，不跳变）。
+        # 同源取 max 在投票观测内执行；仅存档观测的源不产生系数但保留展示。
+        voters = [o for o in obs if o.verdict in _ACCUSING]
+        pool = voters if voters else obs
+        # F2/S37 时钟锚：asof 非空时衰减按锚刻而非墙钟（月度读数可复现）；
+        # None → coefficient 默认墙钟，现网行为逐位不变。
+        _now = _lo.asof_to_now(asof)
+        # 指控池循环单源化（issue #244，_logodds.accuser_pool）：指控章判定
+        # 在上方 voters-else-回退池调用方预滤（回退池含非指控观测，helper 不
+        # 再滤）；排序口径插入序→sorted（2026-10-30 grill Q2 人裁，仅池列表
+        # 序，Σ/conf/计数不变，回放闸门把关）
+        deduped = _lo.accuser_pool(
+            # 五元组（#523 时钟改「最近见到」优先）：第 4 元仍是组 ctype，
+            # 末位带 last_seen——时钟按 last_seen 可解析优先，退 first_seen
+            ((o.source, o.reliability, o.first_seen, ctype, o.last_seen)
+             for o in pool),
+            ctype, now=_now)
+        confidence = _lo.assertion_confidence([c for _, c in deduped])
+        # 已印证只数指控源（决策 8）。判式（#522，2026-11-28 丙口径，单一
+        # 真源 _logodds.corroborated_after_dedup，评测重算同调一份）：谱系
+        # 去重后「非派生且系数大于 0」的独立投票源 ≥2。旧判式「谱系去重后
+        # 源数 ≥2」及其现状注记（issue #183，2026-10-24；grill Q2 2026-10-11
+        # 裁定内「纯 derived 组互证仍算 corroborated」，_eval/agg_share.py
+        # 占比披露）被 #522 取代——纯派生互证与零系数源抬旗不再亮旗。
+        corroborated = bool(voters) and _lo.corroborated_after_dedup(deduped)
+        algorithm = "logodds"
+    else:
+        # 文件哈希不打分（#1041，所有者 2026-12-11 裁）：不进 log-odds 池，
+        # 只出证据；corroborated 由调用方按非聚合器源数另算。
+        confidence = None
+        algorithm = "none"
+        corroborated = False
+    # 存档在场提示（黄灯）：组内存在 informational 观测（未知 verdict 不触发）。
     has_archive = any(o.verdict == "informational" for o in obs)
     distinct_sources = {o.source for o in obs}
 
@@ -404,7 +414,7 @@ def _assess_classification(
 
     return ClassificationAssessment(
         type=ctype, verdict=verdict, detected=True, confidence=confidence,
-        algorithm="logodds", sources=sources, corroborated=corroborated,
+        algorithm=algorithm, sources=sources, corroborated=corroborated,
         reporter_total=reporter_total, verdict_conflict=verdict_conflict,
         has_archive=has_archive,
         malware_names=malware_names, details=details,
@@ -412,3 +422,38 @@ def _assess_classification(
         detail_first_seen=summary["detail_first_seen"],
         detail_last_seen=summary["detail_last_seen"],
     )
+
+
+def assess_evidence(group: list) -> ClassificationAssessment:
+    """只整理一组观测的证据，不算分（文件哈希不打分，#1041）：confidence None、
+    algorithm "none"；corroborated 这里恒 False，由调用方按源数另算。"""
+    return _assess_classification(group, score=False)
+
+
+def group_observations(observations: list) -> dict[str, list]:
+    """把观测按 classification_type 分组（原 _registry.fuse 内联段原样搬出，
+    #1041：哈希汇总要用与 IP 路径一模一样的分组，搬比抄好——两份抄本迟早
+    不一样）。良性观测并进每个指控组；没有指控组时良性行自己成一组。
+    分组语义与判例见下方原注释（#188 评审A P2 缓议：未来第二个良性源异
+    ctype 时会全部并入首源 ctype 组、组标签失真——今日单良性源不可达，
+    扩源时须改分组键）。
+
+    benign×指控逻辑产 verdict_conflict（spec 2026-09-06 设计的机制面）。
+    宁少算不变式自动成立：良性证人不在 _ACCUSING → 不投票（组 conf 与
+    顶层重融合池逐位不变）；corroborated 仅指控源；precedence 恒指控胜
+    （良性不压制指控）。无指控组时良性断言以自身 ctype 成组 = 纯良性面
+    （verdict=benign, conf≈r）——区别于①无证据弃权（顶层恒
+    benign/0）；纯良性组不产 STIX Indicator（_stix_export 仅指控章）。"""
+    benign_obs = [o for o in observations if o.verdict == "benign"]
+    groups: dict[str, list] = defaultdict(list)
+    for o in observations:
+        if o.verdict == "benign":
+            continue
+        groups[o.classification_type].append(o)
+    if benign_obs:
+        if groups:
+            for grp in groups.values():
+                grp.extend(benign_obs)
+        else:
+            groups[benign_obs[0].classification_type].extend(benign_obs)
+    return groups
