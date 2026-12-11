@@ -350,11 +350,38 @@ def rebuild_with_keys(source, **kwargs) -> int:
 
     任何一步失败键库都不提交(旧 ptr 原样)。staged is None(零行)时
     跳过 ②④⑤,IP 重建照走。
+
+    只键源(#1069 前置,ip_rows=False)在 ② 之后多一道对称严格守卫:
+    stage_keys 零行返回 None(暂存未建,无需 abort)而旧键库 .count > 0
+    → 抛 RuntimeError,IP 腿还未提交,两族都停旧纪元 —— 这类源的下载
+    损坏到一行键都产不出时,闸就在这里(IP 腿的零记录守卫对它已放行,
+    见 _lmdb rebuild_dual_family allow_empty4)。首建(无旧键库)0 键行
+    → 放行 + WARNING(ip_rows=True 混源不走这段,保持 :201-211 的
+    stage_keys WARNING + 保留旧键库口径,一字不变)。
     """
     if not getattr(source, "has_keys", False):
         return source.rebuild(**kwargs)
     staged = stage_keys(source)
     if staged is None:
+        if getattr(source, "ip_rows", True) is False:
+            # 只键源键车道守卫。缺原始文件(0⢠出口,stage_keys 已打
+            # WARNING)不在此判:Source.rebuild 对缺文件返回 0,什么都不
+            # 动,无丢失面;这里只拦「文件在而一行键都没产出」。
+            if source._path.exists():
+                prev = 0
+                try:
+                    prev = int(_lmdb.count_path(
+                        keys_base(source)).read_text().strip())
+                except (OSError, ValueError):
+                    pass
+                if prev > 0:
+                    raise RuntimeError(
+                        f"{source.name}: keys harvest produced 0 rows but "
+                        f"previous key store has {prev}; keeping old epochs")
+                logger.warning(
+                    "rebuild %s: keys harvest produced 0 rows (first build "
+                    "or empty history) — nothing to commit, continuing",
+                    keys_base(source).name)
         return source.rebuild(**kwargs)
     try:
         n = source.rebuild(**kwargs)

@@ -144,6 +144,53 @@ def sentinel_probe(source, lookup_fn, n: int = 20,
             "status": "OK" if ok == len(ips) else "FAILED"}
 
 
+def key_sentinel_probe(source, lookup_fn, n: int = 20,
+                       *, seed: int = 20261018) -> dict:
+    """只键源(ip_rows=False,#1069 前置)的生效性探针 —— IP 哨兵的键
+    通道变体:成员不再从原始文件抽 IP(对只键源恒抽不到/抽到也不是
+    本源指控),改从 source.harvest_keys() 取规范键,按 seed 抽 n 个
+    不同键回查 lookup_fn(生产传 registry.lookup_key),要求每个键都由
+    「本源自身以指控 verdict 作证」(复用 _own_accusing_ctypes,回声禁
+    令同 threat 通道)。输出与 sentinel_probe 同一套(pass/n/ok/probes/
+    status/reason);rc 契约不变:pass=False → 1(CLI 出口同一行)。
+
+    样本不足(< n 个不同键)照 IP 哨兵「成员不足全取、按实探数判」的
+    同一口径(宁少算):不是失败,reason 写明「样本不足」。零键 →
+    NO-KEYS fail-closed(无证据≠生效)。
+    """
+    keys = list(dict.fromkeys(
+        k for k, _ev in source.harvest_keys()))   # 去重,保 harvest 序
+    rng = random.Random(seed)
+    sample = rng.sample(keys, min(n, len(keys))) if keys else []
+    base = {"channel": "key", "seed": seed, "n": len(sample),
+            "source": source.name}
+    if not sample:
+        # fail-closed: 键库/声明里一个键都没有 → 无探针可回查, 绝不放行
+        return {**base, "pass": False, "probes": [], "ok": 0,
+                "status": "NO-KEYS",
+                "reason": "no canonical keys harvested from source"}
+    probes, ok = [], 0
+    for key in sample:
+        payload = lookup_fn(key)
+        if _own_accusing_ctypes(payload, source.name):
+            actual = "accusing"
+            ok += 1
+        else:
+            others = _accusing_sources(payload) - {source.name}
+            actual = (f"accused-by-others[{','.join(sorted(others))}]"
+                      if others else "not-accused")
+        probes.append({"key": key, "expected": "accusing",
+                       "actual": actual})
+    reason = None
+    if len(keys) < n:
+        reason = (f"样本不足: only {len(keys)} distinct keys available "
+                  f"(floor {n}); probed all, pass judged on actual count "
+                  "(宁少算, IP 哨兵成员不足全取同口径)")
+    return {**base, "pass": ok == len(sample), "probes": probes, "ok": ok,
+            "status": "OK" if ok == len(sample) else "FAILED",
+            "reason": reason}
+
+
 def coverage_check(source, keyset) -> dict:
     """S13 键集型: 键集成员经引擎逐源读路径可回查的占比 -> {"covered": float}。
 
