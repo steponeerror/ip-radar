@@ -141,7 +141,9 @@ def test_evidence_block_verbatim():
         bundle = build_bundle(case)
         report = next(o for o in bundle["objects"]
                       if o.get("type") == "report")
-        block = report["x_ipradar_evidence"]
+        # 零证据行(如 error 结果)不写 x_ipradar_evidence 块(有才写口径
+        # 与 x_ipradar_error 一致,A2 syn-a2-error-no-rows 钉住这个分支)
+        block = report.get("x_ipradar_evidence", [])
         key_type = case.key_out["key"]["type"]
         key_value = case.key_out["key"]["value"]
         assert len(block) == len(case.observations)

@@ -55300,6 +55300,7691 @@
     "opinions": 1,
     "fused_indicators": 0
    }
+  },
+  {
+   "id": "syn-a2-accusing-comment",
+   "origin": "synthetic",
+   "role": "general",
+   "key_out": {
+    "key": {
+     "type": "ipv4",
+     "value": "203.0.113.220",
+     "raw": "203.0.113.220"
+    },
+    "result": {
+     "ip": "203.0.113.220",
+     "country": null,
+     "city": null,
+     "asn": null,
+     "as_name": null,
+     "ip_range": null,
+     "as_org": null,
+     "city_zh": null,
+     "location": null,
+     "registration": null,
+     "abuse_contact": null,
+     "org_name": null,
+     "is_isp": false,
+     "is_reserved": false,
+     "attributes": {},
+     "classifications": {
+      "blacklist": {
+       "type": "blacklist",
+       "verdict": "malicious",
+       "detected": true,
+       "confidence": 60,
+       "algorithm": "logodds",
+       "sources": [
+        {
+         "source": "honyport",
+         "value": true,
+         "reliability": 0.5,
+         "authoritative": false
+        }
+       ],
+       "corroborated": false,
+       "reporter_total": 0,
+       "verdict_conflict": false,
+       "has_archive": false,
+       "malware_names": [
+        "win.lockbit"
+       ],
+       "details": [
+        {
+         "source": "honyport",
+         "reliability": 0.5,
+         "verdict": "malicious"
+        }
+       ],
+       "detail_families": [],
+       "detail_first_seen": null,
+       "detail_last_seen": null
+      }
+     },
+     "threat": {
+      "verdict": "malicious",
+      "confidence": 60,
+      "types": [
+       "blacklist"
+      ],
+      "is_cdn": false,
+      "first_hand_source_count": 1
+     }
+    },
+    "related": [],
+    "related_objects": [],
+    "resolver": {
+     "configured": false,
+     "reachable": null
+    }
+   },
+   "observations": [
+    {
+     "source": "honyport",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.6,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": "OPS comment marker: this box phones home",
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {}
+    }
+   ],
+   "groups": [
+    [
+     "blacklist",
+     [
+      0
+     ]
+    ]
+   ],
+   "expect": {
+    "opinions": 0,
+    "fused_indicators": 1
+   }
+  },
+  {
+   "id": "syn-a2-other-comment",
+   "origin": "synthetic",
+   "role": "general",
+   "key_out": {
+    "key": {
+     "type": "ipv4",
+     "value": "203.0.113.221",
+     "raw": "203.0.113.221"
+    },
+    "result": {
+     "ip": "203.0.113.221",
+     "country": null,
+     "city": null,
+     "asn": null,
+     "as_name": null,
+     "ip_range": null,
+     "as_org": null,
+     "city_zh": null,
+     "location": null,
+     "registration": null,
+     "abuse_contact": null,
+     "org_name": null,
+     "is_isp": false,
+     "is_reserved": false,
+     "attributes": {},
+     "classifications": {
+      "blacklist": {
+       "type": "blacklist",
+       "verdict": "benign",
+       "detected": true,
+       "confidence": 0,
+       "algorithm": "voting",
+       "sources": [
+        {
+         "source": "turris_greylist",
+         "value": true,
+         "reliability": 0.5,
+         "authoritative": false
+        }
+       ],
+       "corroborated": false,
+       "reporter_total": 0,
+       "verdict_conflict": false,
+       "has_archive": false,
+       "malware_names": [],
+       "details": [],
+       "detail_families": [],
+       "detail_first_seen": null,
+       "detail_last_seen": null
+      }
+     },
+     "threat": {
+      "verdict": "benign",
+      "confidence": 0,
+      "types": [],
+      "is_cdn": false,
+      "first_hand_source_count": 1
+     }
+    },
+    "related": [],
+    "related_objects": [],
+    "resolver": {
+     "configured": false,
+     "reachable": null
+    }
+   },
+   "observations": [
+    {
+     "source": "turris_greylist",
+     "classification_type": "blacklist",
+     "verdict": "benign",
+     "reliability": 0.5,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": "sinkhole note: resolved to benign sinkhole",
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {}
+    }
+   ],
+   "groups": [
+    [
+     "blacklist",
+     [
+      0
+     ]
+    ]
+   ],
+   "expect": {
+    "opinions": 1,
+    "fused_indicators": 0
+   }
+  },
+  {
+   "id": "syn-a2-source-refs",
+   "origin": "synthetic",
+   "role": "general",
+   "key_out": {
+    "key": {
+     "type": "ipv4",
+     "value": "203.0.113.222",
+     "raw": "203.0.113.222"
+    },
+    "result": {
+     "ip": "203.0.113.222",
+     "country": null,
+     "city": null,
+     "asn": null,
+     "as_name": null,
+     "ip_range": null,
+     "as_org": null,
+     "city_zh": null,
+     "location": null,
+     "registration": null,
+     "abuse_contact": null,
+     "org_name": null,
+     "is_isp": false,
+     "is_reserved": false,
+     "attributes": {},
+     "classifications": {
+      "blacklist": {
+       "type": "blacklist",
+       "verdict": "malicious",
+       "detected": true,
+       "confidence": 60,
+       "algorithm": "logodds",
+       "sources": [
+        {
+         "source": "otx",
+         "value": true,
+         "reliability": 0.5,
+         "authoritative": false
+        }
+       ],
+       "corroborated": false,
+       "reporter_total": 0,
+       "verdict_conflict": false,
+       "has_archive": false,
+       "malware_names": [],
+       "details": [
+        {
+         "source": "otx",
+         "reliability": 0.5,
+         "verdict": "malicious"
+        }
+       ],
+       "detail_families": [],
+       "detail_first_seen": null,
+       "detail_last_seen": null
+      }
+     },
+     "threat": {
+      "verdict": "malicious",
+      "confidence": 60,
+      "types": [
+       "blacklist"
+      ],
+      "is_cdn": false,
+      "first_hand_source_count": 1
+     }
+    },
+    "related": [],
+    "related_objects": [],
+    "resolver": {
+     "configured": false,
+     "reachable": null
+    }
+   },
+   "observations": [
+    {
+     "source": "otx",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.5,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {
+      "url": "https://example.test/ioc/1",
+      "report_id": "42"
+     },
+     "extra": {}
+    }
+   ],
+   "groups": [
+    [
+     "blacklist",
+     [
+      0
+     ]
+    ]
+   ],
+   "expect": {
+    "opinions": 0,
+    "fused_indicators": 1
+   }
+  },
+  {
+   "id": "syn-a2-ts-spellings",
+   "origin": "synthetic",
+   "role": "general",
+   "key_out": {
+    "key": {
+     "type": "ipv4",
+     "value": "203.0.113.223",
+     "raw": "203.0.113.223"
+    },
+    "result": {
+     "ip": "203.0.113.223",
+     "country": null,
+     "city": null,
+     "asn": null,
+     "as_name": null,
+     "ip_range": null,
+     "as_org": null,
+     "city_zh": null,
+     "location": null,
+     "registration": null,
+     "abuse_contact": null,
+     "org_name": null,
+     "is_isp": false,
+     "is_reserved": false,
+     "attributes": {},
+     "classifications": {
+      "blacklist": {
+       "type": "blacklist",
+       "verdict": "malicious",
+       "detected": true,
+       "confidence": 60,
+       "algorithm": "logodds",
+       "sources": [
+        {
+         "source": "greensnow",
+         "value": true,
+         "reliability": 0.5,
+         "authoritative": false
+        },
+        {
+         "source": "hookzof",
+         "value": true,
+         "reliability": 0.5,
+         "authoritative": false
+        },
+        {
+         "source": "dshield",
+         "value": true,
+         "reliability": 0.5,
+         "authoritative": false
+        },
+        {
+         "source": "voipbl",
+         "value": true,
+         "reliability": 0.5,
+         "authoritative": false
+        },
+        {
+         "source": "blocklist_de",
+         "value": true,
+         "reliability": 0.5,
+         "authoritative": false
+        }
+       ],
+       "corroborated": false,
+       "reporter_total": 0,
+       "verdict_conflict": false,
+       "has_archive": false,
+       "malware_names": [],
+       "details": [
+        {
+         "source": "greensnow",
+         "reliability": 0.5,
+         "verdict": "malicious"
+        },
+        {
+         "source": "hookzof",
+         "reliability": 0.5,
+         "verdict": "malicious"
+        },
+        {
+         "source": "dshield",
+         "reliability": 0.5,
+         "verdict": "malicious"
+        },
+        {
+         "source": "voipbl",
+         "reliability": 0.5,
+         "verdict": "malicious"
+        },
+        {
+         "source": "blocklist_de",
+         "reliability": 0.5,
+         "verdict": "malicious"
+        }
+       ],
+       "detail_families": [],
+       "detail_first_seen": null,
+       "detail_last_seen": null
+      }
+     },
+     "threat": {
+      "verdict": "malicious",
+      "confidence": 60,
+      "types": [
+       "blacklist"
+      ],
+      "is_cdn": false,
+      "first_hand_source_count": 5
+     }
+    },
+    "related": [],
+    "related_objects": [],
+    "resolver": {
+     "configured": false,
+     "reachable": null
+    }
+   },
+   "observations": [
+    {
+     "source": "greensnow",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.5,
+     "first_seen": "2026-06-01T12:00:00+00:00",
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {}
+    },
+    {
+     "source": "hookzof",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.5,
+     "first_seen": "2026-06-01",
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {}
+    },
+    {
+     "source": "dshield",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.5,
+     "first_seen": "2026-06-01T12:00:00.123456+00:00",
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {}
+    },
+    {
+     "source": "voipbl",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.5,
+     "first_seen": "not-a-timestamp",
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {}
+    },
+    {
+     "source": "blocklist_de",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.5,
+     "first_seen": "2026-06-01T20:00:00+08:00",
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {}
+    }
+   ],
+   "groups": [
+    [
+     "blacklist",
+     [
+      0,
+      1,
+      2,
+      3,
+      4
+     ]
+    ]
+   ],
+   "expect": {
+    "opinions": 0,
+    "fused_indicators": 1
+   }
+  },
+  {
+   "id": "syn-a2-native-confidence-odd",
+   "origin": "synthetic",
+   "role": "general",
+   "key_out": {
+    "key": {
+     "type": "ipv4",
+     "value": "203.0.113.224",
+     "raw": "203.0.113.224"
+    },
+    "result": {
+     "ip": "203.0.113.224",
+     "country": null,
+     "city": null,
+     "asn": null,
+     "as_name": null,
+     "ip_range": null,
+     "as_org": null,
+     "city_zh": null,
+     "location": null,
+     "registration": null,
+     "abuse_contact": null,
+     "org_name": null,
+     "is_isp": false,
+     "is_reserved": false,
+     "attributes": {},
+     "classifications": {
+      "blacklist": {
+       "type": "blacklist",
+       "verdict": "malicious",
+       "detected": true,
+       "confidence": 60,
+       "algorithm": "logodds",
+       "sources": [
+        {
+         "source": "ipsum",
+         "value": true,
+         "reliability": 0.5,
+         "authoritative": false
+        },
+        {
+         "source": "sw_threats",
+         "value": true,
+         "reliability": 0.5,
+         "authoritative": false
+        },
+        {
+         "source": "sw_scanners",
+         "value": true,
+         "reliability": 0.5,
+         "authoritative": false
+        }
+       ],
+       "corroborated": false,
+       "reporter_total": 0,
+       "verdict_conflict": false,
+       "has_archive": false,
+       "malware_names": [],
+       "details": [
+        {
+         "source": "ipsum",
+         "reliability": 0.5,
+         "verdict": "malicious"
+        },
+        {
+         "source": "sw_threats",
+         "reliability": 0.5,
+         "verdict": "malicious"
+        },
+        {
+         "source": "sw_scanners",
+         "reliability": 0.5,
+         "verdict": "malicious"
+        }
+       ],
+       "detail_families": [],
+       "detail_first_seen": null,
+       "detail_last_seen": null
+      }
+     },
+     "threat": {
+      "verdict": "malicious",
+      "confidence": 60,
+      "types": [
+       "blacklist"
+      ],
+      "is_cdn": false,
+      "first_hand_source_count": 3
+     }
+    },
+    "related": [],
+    "related_objects": [],
+    "resolver": {
+     "configured": false,
+     "reachable": null
+    }
+   },
+   "observations": [
+    {
+     "source": "ipsum",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.5,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": 62.5,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {}
+    },
+    {
+     "source": "sw_threats",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.5,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": 0,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {}
+    },
+    {
+     "source": "sw_scanners",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.5,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": 150,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {}
+    }
+   ],
+   "groups": [
+    [
+     "blacklist",
+     [
+      0,
+      1,
+      2
+     ]
+    ]
+   ],
+   "expect": {
+    "opinions": 0,
+    "fused_indicators": 1
+   }
+  },
+  {
+   "id": "syn-a2-dup-tags",
+   "origin": "synthetic",
+   "role": "general",
+   "key_out": {
+    "key": {
+     "type": "ipv4",
+     "value": "203.0.113.225",
+     "raw": "203.0.113.225"
+    },
+    "result": {
+     "ip": "203.0.113.225",
+     "country": null,
+     "city": null,
+     "asn": null,
+     "as_name": null,
+     "ip_range": null,
+     "as_org": null,
+     "city_zh": null,
+     "location": null,
+     "registration": null,
+     "abuse_contact": null,
+     "org_name": null,
+     "is_isp": false,
+     "is_reserved": false,
+     "attributes": {},
+     "classifications": {
+      "blacklist": {
+       "type": "blacklist",
+       "verdict": "malicious",
+       "detected": true,
+       "confidence": 60,
+       "algorithm": "logodds",
+       "sources": [
+        {
+         "source": "thespeedx",
+         "value": true,
+         "reliability": 0.5,
+         "authoritative": false
+        }
+       ],
+       "corroborated": false,
+       "reporter_total": 0,
+       "verdict_conflict": false,
+       "has_archive": false,
+       "malware_names": [
+        "win.njrat"
+       ],
+       "details": [
+        {
+         "source": "thespeedx",
+         "reliability": 0.5,
+         "verdict": "malicious"
+        }
+       ],
+       "detail_families": [],
+       "detail_first_seen": null,
+       "detail_last_seen": null
+      }
+     },
+     "threat": {
+      "verdict": "malicious",
+      "confidence": 60,
+      "types": [
+       "blacklist"
+      ],
+      "is_cdn": false,
+      "first_hand_source_count": 1
+     }
+    },
+    "related": [],
+    "related_objects": [],
+    "resolver": {
+     "configured": false,
+     "reachable": null
+    }
+   },
+   "observations": [
+    {
+     "source": "thespeedx",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.5,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": "win.njrat",
+     "comment": null,
+     "reporter_count": null,
+     "tags": [
+      "c2",
+      "c2"
+     ],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {}
+    },
+    {
+     "source": "thespeedx",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.5,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": "win.njrat",
+     "comment": null,
+     "reporter_count": null,
+     "tags": [
+      "c2",
+      "c2"
+     ],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {}
+    }
+   ],
+   "groups": [
+    [
+     "blacklist",
+     [
+      0,
+      1
+     ]
+    ]
+   ],
+   "expect": {
+    "opinions": 0,
+    "fused_indicators": 1
+   }
+  },
+  {
+   "id": "syn-a2-voting-detected-false",
+   "origin": "synthetic",
+   "role": "general",
+   "key_out": {
+    "key": {
+     "type": "ipv4",
+     "value": "203.0.113.226",
+     "raw": "203.0.113.226"
+    },
+    "result": {
+     "ip": "203.0.113.226",
+     "country": null,
+     "city": null,
+     "asn": null,
+     "as_name": null,
+     "ip_range": null,
+     "as_org": null,
+     "city_zh": null,
+     "location": null,
+     "registration": null,
+     "abuse_contact": null,
+     "org_name": null,
+     "is_isp": false,
+     "is_reserved": false,
+     "attributes": {},
+     "classifications": {
+      "blacklist": {
+       "type": "blacklist",
+       "verdict": "malicious",
+       "detected": true,
+       "confidence": 60,
+       "algorithm": "voting",
+       "sources": [
+        {
+         "source": "bruteforce",
+         "value": true,
+         "reliability": 0.5,
+         "authoritative": false
+        }
+       ],
+       "corroborated": false,
+       "reporter_total": 0,
+       "verdict_conflict": false,
+       "has_archive": false,
+       "malware_names": [],
+       "details": [
+        {
+         "source": "bruteforce",
+         "reliability": 0.5,
+         "verdict": "malicious"
+        }
+       ],
+       "detail_families": [],
+       "detail_first_seen": null,
+       "detail_last_seen": null
+      },
+      "c2-server": {
+       "type": "c2-server",
+       "verdict": "malicious",
+       "detected": false,
+       "confidence": 60,
+       "algorithm": "logodds",
+       "sources": [
+        {
+         "source": "scanner_ranges",
+         "value": true,
+         "reliability": 0.5,
+         "authoritative": false
+        }
+       ],
+       "corroborated": false,
+       "reporter_total": 0,
+       "verdict_conflict": false,
+       "has_archive": false,
+       "malware_names": [],
+       "details": [
+        {
+         "source": "scanner_ranges",
+         "reliability": 0.5,
+         "verdict": "malicious"
+        }
+       ],
+       "detail_families": [],
+       "detail_first_seen": null,
+       "detail_last_seen": null
+      }
+     },
+     "threat": {
+      "verdict": "malicious",
+      "confidence": 60,
+      "types": [
+       "blacklist",
+       "c2-server"
+      ],
+      "is_cdn": false,
+      "first_hand_source_count": 2
+     }
+    },
+    "related": [],
+    "related_objects": [],
+    "resolver": {
+     "configured": false,
+     "reachable": null
+    }
+   },
+   "observations": [
+    {
+     "source": "bruteforce",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.5,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {}
+    },
+    {
+     "source": "scanner_ranges",
+     "classification_type": "c2-server",
+     "verdict": "malicious",
+     "reliability": 0.5,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {}
+    }
+   ],
+   "groups": [
+    [
+     "c2-server",
+     [
+      1
+     ]
+    ],
+    [
+     "blacklist",
+     [
+      0
+     ]
+    ]
+   ],
+   "expect": {
+    "opinions": 0,
+    "fused_indicators": 2
+   }
+  },
+  {
+   "id": "syn-a2-error-no-rows",
+   "origin": "synthetic",
+   "role": "general",
+   "key_out": {
+    "key": {
+     "type": "ipv4",
+     "value": "203.0.113.227",
+     "raw": "203.0.113.227"
+    },
+    "result": {
+     "ip": "203.0.113.227",
+     "country": null,
+     "city": null,
+     "asn": null,
+     "as_name": null,
+     "ip_range": null,
+     "as_org": null,
+     "city_zh": null,
+     "location": null,
+     "registration": null,
+     "abuse_contact": null,
+     "org_name": null,
+     "is_isp": false,
+     "is_reserved": false,
+     "attributes": {},
+     "classifications": {},
+     "threat": {
+      "verdict": "benign",
+      "confidence": 0,
+      "types": [],
+      "is_cdn": false,
+      "first_hand_source_count": 0
+     },
+     "error": "source rebuild in progress"
+    },
+    "related": [],
+    "related_objects": [],
+    "resolver": {
+     "configured": false,
+     "reachable": null
+    }
+   },
+   "observations": [],
+   "groups": [],
+   "expect": {
+    "opinions": 0,
+    "fused_indicators": 0
+   }
+  },
+  {
+   "id": "syn-a2-raw-differs-domain-upper",
+   "origin": "synthetic",
+   "role": "general",
+   "key_out": {
+    "key": {
+     "type": "domain",
+     "value": "example.com",
+     "raw": "Example.COM"
+    },
+    "result": {
+     "key": "example.com",
+     "key_type": "domain",
+     "raw": "Example.COM",
+     "classifications": {
+      "blacklist": {
+       "type": "blacklist",
+       "verdict": "malicious",
+       "detected": true,
+       "confidence": 60,
+       "algorithm": "logodds",
+       "sources": [
+        {
+         "source": "cps_collected_iocs",
+         "value": true,
+         "reliability": 0.5,
+         "authoritative": false
+        }
+       ],
+       "corroborated": false,
+       "reporter_total": 0,
+       "verdict_conflict": false,
+       "has_archive": false,
+       "malware_names": [],
+       "details": [
+        {
+         "source": "cps_collected_iocs",
+         "reliability": 0.5,
+         "verdict": "malicious"
+        }
+       ],
+       "detail_families": [],
+       "detail_first_seen": null,
+       "detail_last_seen": null
+      }
+     },
+     "attributes": {},
+     "threat": {
+      "verdict": "malicious",
+      "confidence": 60,
+      "types": [
+       "blacklist"
+      ],
+      "is_cdn": false,
+      "first_hand_source_count": 1
+     },
+     "error": null
+    },
+    "related": [],
+    "related_objects": [],
+    "resolver": {
+     "configured": false,
+     "reachable": null
+    }
+   },
+   "observations": [
+    {
+     "source": "cps_collected_iocs",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.5,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {}
+    }
+   ],
+   "groups": [
+    [
+     "blacklist",
+     [
+      0
+     ]
+    ]
+   ],
+   "expect": {
+    "opinions": 0,
+    "fused_indicators": 1
+   }
+  },
+  {
+   "id": "syn-a2-raw-differs-domain-dot",
+   "origin": "synthetic",
+   "role": "general",
+   "key_out": {
+    "key": {
+     "type": "domain",
+     "value": "example.org",
+     "raw": "example.org."
+    },
+    "result": {
+     "key": "example.org",
+     "key_type": "domain",
+     "raw": "example.org.",
+     "classifications": {
+      "blacklist": {
+       "type": "blacklist",
+       "verdict": "malicious",
+       "detected": true,
+       "confidence": 60,
+       "algorithm": "logodds",
+       "sources": [
+        {
+         "source": "f3csystems",
+         "value": true,
+         "reliability": 0.5,
+         "authoritative": false
+        }
+       ],
+       "corroborated": false,
+       "reporter_total": 0,
+       "verdict_conflict": false,
+       "has_archive": false,
+       "malware_names": [],
+       "details": [
+        {
+         "source": "f3csystems",
+         "reliability": 0.5,
+         "verdict": "malicious"
+        }
+       ],
+       "detail_families": [],
+       "detail_first_seen": null,
+       "detail_last_seen": null
+      }
+     },
+     "attributes": {},
+     "threat": {
+      "verdict": "malicious",
+      "confidence": 60,
+      "types": [
+       "blacklist"
+      ],
+      "is_cdn": false,
+      "first_hand_source_count": 1
+     },
+     "error": null
+    },
+    "related": [],
+    "related_objects": [],
+    "resolver": {
+     "configured": false,
+     "reachable": null
+    }
+   },
+   "observations": [
+    {
+     "source": "f3csystems",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.5,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {}
+    }
+   ],
+   "groups": [
+    [
+     "blacklist",
+     [
+      0
+     ]
+    ]
+   ],
+   "expect": {
+    "opinions": 0,
+    "fused_indicators": 1
+   }
+  },
+  {
+   "id": "syn-a2-raw-differs-url-host",
+   "origin": "synthetic",
+   "role": "general",
+   "key_out": {
+    "key": {
+     "type": "domain",
+     "value": "https://example.net/path",
+     "raw": "https://EXAMPLE.net/path"
+    },
+    "result": {
+     "key": "https://example.net/path",
+     "key_type": "domain",
+     "raw": "https://EXAMPLE.net/path",
+     "classifications": {
+      "blacklist": {
+       "type": "blacklist",
+       "verdict": "malicious",
+       "detected": true,
+       "confidence": 60,
+       "algorithm": "logodds",
+       "sources": [
+        {
+         "source": "mirage_feed",
+         "value": true,
+         "reliability": 0.5,
+         "authoritative": false
+        }
+       ],
+       "corroborated": false,
+       "reporter_total": 0,
+       "verdict_conflict": false,
+       "has_archive": false,
+       "malware_names": [],
+       "details": [
+        {
+         "source": "mirage_feed",
+         "reliability": 0.5,
+         "verdict": "malicious"
+        }
+       ],
+       "detail_families": [],
+       "detail_first_seen": null,
+       "detail_last_seen": null
+      }
+     },
+     "attributes": {},
+     "threat": {
+      "verdict": "malicious",
+      "confidence": 60,
+      "types": [
+       "blacklist"
+      ],
+      "is_cdn": false,
+      "first_hand_source_count": 1
+     },
+     "error": null
+    },
+    "related": [],
+    "related_objects": [],
+    "resolver": {
+     "configured": false,
+     "reachable": null
+    }
+   },
+   "observations": [
+    {
+     "source": "mirage_feed",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.5,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {}
+    }
+   ],
+   "groups": [
+    [
+     "blacklist",
+     [
+      0
+     ]
+    ]
+   ],
+   "expect": {
+    "opinions": 0,
+    "fused_indicators": 1
+   }
+  },
+  {
+   "id": "syn-a2-subdomain-attrs",
+   "origin": "synthetic",
+   "role": "general",
+   "key_out": {
+    "key": {
+     "type": "domain",
+     "value": "www.example.net",
+     "raw": "www.example.net"
+    },
+    "result": {
+     "key": "www.example.net",
+     "key_type": "domain",
+     "raw": "www.example.net",
+     "classifications": {
+      "blacklist": {
+       "type": "blacklist",
+       "verdict": "malicious",
+       "detected": true,
+       "confidence": 60,
+       "algorithm": "logodds",
+       "sources": [
+        {
+         "source": "nerd_medconf",
+         "value": true,
+         "reliability": 0.5,
+         "authoritative": false
+        }
+       ],
+       "corroborated": false,
+       "reporter_total": 0,
+       "verdict_conflict": false,
+       "has_archive": false,
+       "malware_names": [],
+       "details": [
+        {
+         "source": "nerd_medconf",
+         "reliability": 0.5,
+         "verdict": "malicious"
+        }
+       ],
+       "detail_families": [],
+       "detail_first_seen": null,
+       "detail_last_seen": null
+      }
+     },
+     "attributes": {},
+     "threat": {
+      "verdict": "malicious",
+      "confidence": 60,
+      "types": [
+       "blacklist"
+      ],
+      "is_cdn": false,
+      "first_hand_source_count": 1
+     },
+     "error": null
+    },
+    "related": [
+     {
+      "type": "domain",
+      "value": "example.net",
+      "relation": "subdomain-of",
+      "first_seen": "2026-05-01T00:00:00+00:00",
+      "last_seen": "2026-05-02T00:00:00+00:00",
+      "observations": 3,
+      "trigger": "cert"
+     }
+    ],
+    "related_objects": [],
+    "resolver": {
+     "configured": false,
+     "reachable": null
+    }
+   },
+   "observations": [
+    {
+     "source": "nerd_medconf",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.5,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {}
+    }
+   ],
+   "groups": [
+    [
+     "blacklist",
+     [
+      0
+     ]
+    ]
+   ],
+   "expect": {
+    "opinions": 0,
+    "fused_indicators": 1
+   }
+  },
+  {
+   "id": "syn-a2-republish-both-ends",
+   "origin": "synthetic",
+   "role": "general",
+   "key_out": {
+    "key": {
+     "type": "ipv4",
+     "value": "203.0.113.228",
+     "raw": "203.0.113.228"
+    },
+    "result": {
+     "ip": "203.0.113.228",
+     "country": null,
+     "city": null,
+     "asn": null,
+     "as_name": null,
+     "ip_range": null,
+     "as_org": null,
+     "city_zh": null,
+     "location": null,
+     "registration": null,
+     "abuse_contact": null,
+     "org_name": null,
+     "is_isp": false,
+     "is_reserved": false,
+     "attributes": {},
+     "classifications": {
+      "blacklist": {
+       "type": "blacklist",
+       "verdict": "malicious",
+       "detected": true,
+       "confidence": 60,
+       "algorithm": "logodds",
+       "sources": [
+        {
+         "source": "danmeuk_tor",
+         "value": true,
+         "reliability": 0.5,
+         "authoritative": false
+        },
+        {
+         "source": "tor_exits",
+         "value": true,
+         "reliability": 0.5,
+         "authoritative": false
+        }
+       ],
+       "corroborated": false,
+       "reporter_total": 0,
+       "verdict_conflict": false,
+       "has_archive": false,
+       "malware_names": [],
+       "details": [
+        {
+         "source": "danmeuk_tor",
+         "reliability": 0.5,
+         "verdict": "malicious"
+        },
+        {
+         "source": "tor_exits",
+         "reliability": 0.5,
+         "verdict": "malicious"
+        }
+       ],
+       "detail_families": [],
+       "detail_first_seen": null,
+       "detail_last_seen": null
+      }
+     },
+     "threat": {
+      "verdict": "malicious",
+      "confidence": 60,
+      "types": [
+       "blacklist"
+      ],
+      "is_cdn": false,
+      "first_hand_source_count": 2
+     }
+    },
+    "related": [],
+    "related_objects": [],
+    "resolver": {
+     "configured": false,
+     "reachable": null
+    }
+   },
+   "observations": [
+    {
+     "source": "danmeuk_tor",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.5,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {}
+    },
+    {
+     "source": "tor_exits",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.5,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {}
+    }
+   ],
+   "groups": [
+    [
+     "blacklist",
+     [
+      0,
+      1
+     ]
+    ]
+   ],
+   "expect": {
+    "opinions": 0,
+    "fused_indicators": 1
+   }
+  },
+  {
+   "id": "syn-a2-republish-one-end",
+   "origin": "synthetic",
+   "role": "general",
+   "key_out": {
+    "key": {
+     "type": "ipv4",
+     "value": "203.0.113.229",
+     "raw": "203.0.113.229"
+    },
+    "result": {
+     "ip": "203.0.113.229",
+     "country": null,
+     "city": null,
+     "asn": null,
+     "as_name": null,
+     "ip_range": null,
+     "as_org": null,
+     "city_zh": null,
+     "location": null,
+     "registration": null,
+     "abuse_contact": null,
+     "org_name": null,
+     "is_isp": false,
+     "is_reserved": false,
+     "attributes": {},
+     "classifications": {
+      "blacklist": {
+       "type": "blacklist",
+       "verdict": "malicious",
+       "detected": true,
+       "confidence": 60,
+       "algorithm": "logodds",
+       "sources": [
+        {
+         "source": "maltrail_mass_scanner",
+         "value": true,
+         "reliability": 0.5,
+         "authoritative": false
+        }
+       ],
+       "corroborated": false,
+       "reporter_total": 0,
+       "verdict_conflict": false,
+       "has_archive": false,
+       "malware_names": [],
+       "details": [
+        {
+         "source": "maltrail_mass_scanner",
+         "reliability": 0.5,
+         "verdict": "malicious"
+        }
+       ],
+       "detail_families": [],
+       "detail_first_seen": null,
+       "detail_last_seen": null
+      }
+     },
+     "threat": {
+      "verdict": "malicious",
+      "confidence": 60,
+      "types": [
+       "blacklist"
+      ],
+      "is_cdn": false,
+      "first_hand_source_count": 1
+     }
+    },
+    "related": [],
+    "related_objects": [],
+    "resolver": {
+     "configured": false,
+     "reachable": null
+    }
+   },
+   "observations": [
+    {
+     "source": "maltrail_mass_scanner",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.5,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {}
+    }
+   ],
+   "groups": [
+    [
+     "blacklist",
+     [
+      0
+     ]
+    ]
+   ],
+   "expect": {
+    "opinions": 0,
+    "fused_indicators": 1
+   }
+  },
+  {
+   "id": "syn-a2-authoritative-source",
+   "origin": "synthetic",
+   "role": "general",
+   "key_out": {
+    "key": {
+     "type": "ipv4",
+     "value": "203.0.113.230",
+     "raw": "203.0.113.230"
+    },
+    "result": {
+     "ip": "203.0.113.230",
+     "country": null,
+     "city": null,
+     "asn": null,
+     "as_name": null,
+     "ip_range": null,
+     "as_org": null,
+     "city_zh": null,
+     "location": null,
+     "registration": null,
+     "abuse_contact": null,
+     "org_name": null,
+     "is_isp": false,
+     "is_reserved": false,
+     "attributes": {},
+     "classifications": {
+      "blacklist": {
+       "type": "blacklist",
+       "verdict": "malicious",
+       "detected": true,
+       "confidence": 60,
+       "algorithm": "logodds",
+       "sources": [
+        {
+         "source": "rir_abuse",
+         "value": true,
+         "reliability": 0.5,
+         "authoritative": false
+        }
+       ],
+       "corroborated": false,
+       "reporter_total": 0,
+       "verdict_conflict": false,
+       "has_archive": false,
+       "malware_names": [],
+       "details": [
+        {
+         "source": "rir_abuse",
+         "reliability": 0.5,
+         "verdict": "malicious"
+        }
+       ],
+       "detail_families": [],
+       "detail_first_seen": null,
+       "detail_last_seen": null
+      }
+     },
+     "threat": {
+      "verdict": "malicious",
+      "confidence": 60,
+      "types": [
+       "blacklist"
+      ],
+      "is_cdn": false,
+      "first_hand_source_count": 1
+     }
+    },
+    "related": [],
+    "related_objects": [],
+    "resolver": {
+     "configured": false,
+     "reachable": null
+    }
+   },
+   "observations": [
+    {
+     "source": "rir_abuse",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.5,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {}
+    }
+   ],
+   "groups": [
+    [
+     "blacklist",
+     [
+      0
+     ]
+    ]
+   ],
+   "expect": {
+    "opinions": 0,
+    "fused_indicators": 1
+   }
+  },
+  {
+   "id": "syn-a2-no-location-no-asn",
+   "origin": "synthetic",
+   "role": "general",
+   "key_out": {
+    "key": {
+     "type": "ipv4",
+     "value": "203.0.113.231",
+     "raw": "203.0.113.231"
+    },
+    "result": {
+     "ip": "203.0.113.231",
+     "country": null,
+     "city": {
+      "value": "Berlin",
+      "confidence": 90,
+      "algorithm": "voting",
+      "sources": [
+       {
+        "source": "geolite_city",
+        "value": "Berlin",
+        "reliability": 0.9,
+        "authoritative": false
+       }
+      ]
+     },
+     "asn": null,
+     "as_name": null,
+     "ip_range": null,
+     "as_org": null,
+     "city_zh": null,
+     "location": {
+      "value": [
+       52.52,
+       13.405
+      ],
+      "confidence": 90,
+      "algorithm": "specificity",
+      "sources": [
+       {
+        "source": "geolite_city",
+        "value": [
+         52.52,
+         13.405
+        ],
+        "reliability": 0.9,
+        "authoritative": false
+       }
+      ]
+     },
+     "registration": null,
+     "abuse_contact": null,
+     "org_name": null,
+     "is_isp": false,
+     "is_reserved": false,
+     "attributes": {},
+     "classifications": {
+      "blacklist": {
+       "type": "blacklist",
+       "verdict": "malicious",
+       "detected": true,
+       "confidence": 60,
+       "algorithm": "logodds",
+       "sources": [
+        {
+         "source": "echelon",
+         "value": true,
+         "reliability": 0.5,
+         "authoritative": false
+        }
+       ],
+       "corroborated": false,
+       "reporter_total": 0,
+       "verdict_conflict": false,
+       "has_archive": false,
+       "malware_names": [],
+       "details": [
+        {
+         "source": "echelon",
+         "reliability": 0.5,
+         "verdict": "malicious"
+        }
+       ],
+       "detail_families": [],
+       "detail_first_seen": null,
+       "detail_last_seen": null
+      }
+     },
+     "threat": {
+      "verdict": "malicious",
+      "confidence": 60,
+      "types": [
+       "blacklist"
+      ],
+      "is_cdn": false,
+      "first_hand_source_count": 1
+     }
+    },
+    "related": [],
+    "related_objects": [],
+    "resolver": {
+     "configured": false,
+     "reachable": null
+    }
+   },
+   "observations": [
+    {
+     "source": "echelon",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.5,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {}
+    }
+   ],
+   "groups": [
+    [
+     "blacklist",
+     [
+      0
+     ]
+    ]
+   ],
+   "expect": {
+    "opinions": 0,
+    "fused_indicators": 1
+   }
+  },
+  {
+   "id": "syn-a2-asn-zero",
+   "origin": "synthetic",
+   "role": "general",
+   "key_out": {
+    "key": {
+     "type": "ipv4",
+     "value": "203.0.113.232",
+     "raw": "203.0.113.232"
+    },
+    "result": {
+     "ip": "203.0.113.232",
+     "country": null,
+     "city": null,
+     "asn": {
+      "value": 0,
+      "confidence": 60,
+      "algorithm": "logodds",
+      "sources": [
+       {
+        "source": "iptoasn",
+        "value": 0,
+        "reliability": 0.6,
+        "authoritative": false
+       }
+      ]
+     },
+     "as_name": {
+      "value": "Unannounced",
+      "confidence": 60,
+      "algorithm": "authority",
+      "sources": [
+       {
+        "source": "iptoasn",
+        "value": "Unannounced",
+        "reliability": 0.6,
+        "authoritative": false
+       }
+      ]
+     },
+     "ip_range": null,
+     "as_org": null,
+     "city_zh": null,
+     "location": null,
+     "registration": null,
+     "abuse_contact": null,
+     "org_name": null,
+     "is_isp": false,
+     "is_reserved": false,
+     "attributes": {},
+     "classifications": {
+      "blacklist": {
+       "type": "blacklist",
+       "verdict": "malicious",
+       "detected": true,
+       "confidence": 60,
+       "algorithm": "logodds",
+       "sources": [
+        {
+         "source": "knock_knock",
+         "value": true,
+         "reliability": 0.5,
+         "authoritative": false
+        }
+       ],
+       "corroborated": false,
+       "reporter_total": 0,
+       "verdict_conflict": false,
+       "has_archive": false,
+       "malware_names": [],
+       "details": [
+        {
+         "source": "knock_knock",
+         "reliability": 0.5,
+         "verdict": "malicious"
+        }
+       ],
+       "detail_families": [],
+       "detail_first_seen": null,
+       "detail_last_seen": null
+      }
+     },
+     "threat": {
+      "verdict": "malicious",
+      "confidence": 60,
+      "types": [
+       "blacklist"
+      ],
+      "is_cdn": false,
+      "first_hand_source_count": 1
+     }
+    },
+    "related": [],
+    "related_objects": [],
+    "resolver": {
+     "configured": false,
+     "reachable": null
+    }
+   },
+   "observations": [
+    {
+     "source": "knock_knock",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.5,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {}
+    }
+   ],
+   "groups": [
+    [
+     "blacklist",
+     [
+      0
+     ]
+    ]
+   ],
+   "expect": {
+    "opinions": 0,
+    "fused_indicators": 1
+   }
+  },
+  {
+   "id": "syn-a2-zero-row-sources",
+   "origin": "synthetic",
+   "role": "general",
+   "key_out": {
+    "key": {
+     "type": "ipv4",
+     "value": "203.0.113.233",
+     "raw": "203.0.113.233"
+    },
+    "result": {
+     "ip": "203.0.113.233",
+     "country": null,
+     "city": null,
+     "asn": null,
+     "as_name": null,
+     "ip_range": null,
+     "as_org": null,
+     "city_zh": null,
+     "location": null,
+     "registration": null,
+     "abuse_contact": null,
+     "org_name": null,
+     "is_isp": false,
+     "is_reserved": false,
+     "attributes": {},
+     "classifications": {
+      "blacklist": {
+       "type": "blacklist",
+       "verdict": "malicious",
+       "detected": true,
+       "confidence": 60,
+       "algorithm": "logodds",
+       "sources": [
+        {
+         "source": "abuseipdb",
+         "value": true,
+         "reliability": 0.5,
+         "authoritative": false
+        },
+        {
+         "source": "binarydefense",
+         "value": true,
+         "reliability": 0.5,
+         "authoritative": false
+        },
+        {
+         "source": "blocklist_de",
+         "value": true,
+         "reliability": 0.5,
+         "authoritative": false
+        },
+        {
+         "source": "bruteforce",
+         "value": true,
+         "reliability": 0.5,
+         "authoritative": false
+        },
+        {
+         "source": "cps_collected_iocs",
+         "value": true,
+         "reliability": 0.5,
+         "authoritative": false
+        },
+        {
+         "source": "danmeuk_tor",
+         "value": true,
+         "reliability": 0.5,
+         "authoritative": false
+        },
+        {
+         "source": "dshield",
+         "value": true,
+         "reliability": 0.5,
+         "authoritative": false
+        },
+        {
+         "source": "echelon",
+         "value": true,
+         "reliability": 0.5,
+         "authoritative": false
+        },
+        {
+         "source": "f3csystems",
+         "value": true,
+         "reliability": 0.5,
+         "authoritative": false
+        },
+        {
+         "source": "gorkemgun_sgb_blocklist",
+         "value": true,
+         "reliability": 0.5,
+         "authoritative": false
+        },
+        {
+         "source": "greensnow",
+         "value": true,
+         "reliability": 0.5,
+         "authoritative": false
+        },
+        {
+         "source": "honyport",
+         "value": true,
+         "reliability": 0.5,
+         "authoritative": false
+        },
+        {
+         "source": "hookzof",
+         "value": true,
+         "reliability": 0.5,
+         "authoritative": false
+        },
+        {
+         "source": "insightflare_asn_blocklist",
+         "value": true,
+         "reliability": 0.5,
+         "authoritative": false
+        },
+        {
+         "source": "ipsum",
+         "value": true,
+         "reliability": 0.5,
+         "authoritative": false
+        },
+        {
+         "source": "knock_knock",
+         "value": true,
+         "reliability": 0.5,
+         "authoritative": false
+        },
+        {
+         "source": "maltrail_mass_scanner",
+         "value": true,
+         "reliability": 0.5,
+         "authoritative": false
+        },
+        {
+         "source": "metowolf_iplist",
+         "value": true,
+         "reliability": 0.5,
+         "authoritative": false
+        },
+        {
+         "source": "mirage_feed",
+         "value": true,
+         "reliability": 0.5,
+         "authoritative": false
+        },
+        {
+         "source": "nerd_medconf",
+         "value": true,
+         "reliability": 0.5,
+         "authoritative": false
+        },
+        {
+         "source": "otx",
+         "value": true,
+         "reliability": 0.5,
+         "authoritative": false
+        },
+        {
+         "source": "otx_subscribed",
+         "value": true,
+         "reliability": 0.5,
+         "authoritative": false
+        },
+        {
+         "source": "reportedip",
+         "value": true,
+         "reliability": 0.5,
+         "authoritative": false
+        },
+        {
+         "source": "rtbh",
+         "value": true,
+         "reliability": 0.5,
+         "authoritative": false
+        },
+        {
+         "source": "scanner_ranges",
+         "value": true,
+         "reliability": 0.5,
+         "authoritative": false
+        },
+        {
+         "source": "stopforumspam",
+         "value": true,
+         "reliability": 0.5,
+         "authoritative": false
+        },
+        {
+         "source": "sw_scanners",
+         "value": true,
+         "reliability": 0.5,
+         "authoritative": false
+        },
+        {
+         "source": "sw_threats",
+         "value": true,
+         "reliability": 0.5,
+         "authoritative": false
+        },
+        {
+         "source": "thespeedx",
+         "value": true,
+         "reliability": 0.5,
+         "authoritative": false
+        },
+        {
+         "source": "threatcluster",
+         "value": true,
+         "reliability": 0.5,
+         "authoritative": false
+        },
+        {
+         "source": "tor_exits",
+         "value": true,
+         "reliability": 0.5,
+         "authoritative": false
+        },
+        {
+         "source": "turris_greylist",
+         "value": true,
+         "reliability": 0.5,
+         "authoritative": false
+        },
+        {
+         "source": "voipbl",
+         "value": true,
+         "reliability": 0.5,
+         "authoritative": false
+        }
+       ],
+       "corroborated": false,
+       "reporter_total": 0,
+       "verdict_conflict": false,
+       "has_archive": false,
+       "malware_names": [],
+       "details": [
+        {
+         "source": "abuseipdb",
+         "reliability": 0.5,
+         "verdict": "malicious"
+        },
+        {
+         "source": "binarydefense",
+         "reliability": 0.5,
+         "verdict": "malicious"
+        },
+        {
+         "source": "blocklist_de",
+         "reliability": 0.5,
+         "verdict": "malicious"
+        },
+        {
+         "source": "bruteforce",
+         "reliability": 0.5,
+         "verdict": "malicious"
+        },
+        {
+         "source": "cps_collected_iocs",
+         "reliability": 0.5,
+         "verdict": "malicious"
+        },
+        {
+         "source": "danmeuk_tor",
+         "reliability": 0.5,
+         "verdict": "malicious"
+        },
+        {
+         "source": "dshield",
+         "reliability": 0.5,
+         "verdict": "malicious"
+        },
+        {
+         "source": "echelon",
+         "reliability": 0.5,
+         "verdict": "malicious"
+        },
+        {
+         "source": "f3csystems",
+         "reliability": 0.5,
+         "verdict": "malicious"
+        },
+        {
+         "source": "gorkemgun_sgb_blocklist",
+         "reliability": 0.5,
+         "verdict": "malicious"
+        },
+        {
+         "source": "greensnow",
+         "reliability": 0.5,
+         "verdict": "malicious"
+        },
+        {
+         "source": "honyport",
+         "reliability": 0.5,
+         "verdict": "malicious"
+        },
+        {
+         "source": "hookzof",
+         "reliability": 0.5,
+         "verdict": "malicious"
+        },
+        {
+         "source": "insightflare_asn_blocklist",
+         "reliability": 0.5,
+         "verdict": "malicious"
+        },
+        {
+         "source": "ipsum",
+         "reliability": 0.5,
+         "verdict": "malicious"
+        },
+        {
+         "source": "knock_knock",
+         "reliability": 0.5,
+         "verdict": "malicious"
+        },
+        {
+         "source": "maltrail_mass_scanner",
+         "reliability": 0.5,
+         "verdict": "malicious"
+        },
+        {
+         "source": "metowolf_iplist",
+         "reliability": 0.5,
+         "verdict": "malicious"
+        },
+        {
+         "source": "mirage_feed",
+         "reliability": 0.5,
+         "verdict": "malicious"
+        },
+        {
+         "source": "nerd_medconf",
+         "reliability": 0.5,
+         "verdict": "malicious"
+        },
+        {
+         "source": "otx",
+         "reliability": 0.5,
+         "verdict": "malicious"
+        },
+        {
+         "source": "otx_subscribed",
+         "reliability": 0.5,
+         "verdict": "malicious"
+        },
+        {
+         "source": "reportedip",
+         "reliability": 0.5,
+         "verdict": "malicious"
+        },
+        {
+         "source": "rtbh",
+         "reliability": 0.5,
+         "verdict": "malicious"
+        },
+        {
+         "source": "scanner_ranges",
+         "reliability": 0.5,
+         "verdict": "malicious"
+        },
+        {
+         "source": "stopforumspam",
+         "reliability": 0.5,
+         "verdict": "malicious"
+        },
+        {
+         "source": "sw_scanners",
+         "reliability": 0.5,
+         "verdict": "malicious"
+        },
+        {
+         "source": "sw_threats",
+         "reliability": 0.5,
+         "verdict": "malicious"
+        },
+        {
+         "source": "thespeedx",
+         "reliability": 0.5,
+         "verdict": "malicious"
+        },
+        {
+         "source": "threatcluster",
+         "reliability": 0.5,
+         "verdict": "malicious"
+        },
+        {
+         "source": "tor_exits",
+         "reliability": 0.5,
+         "verdict": "malicious"
+        },
+        {
+         "source": "turris_greylist",
+         "reliability": 0.5,
+         "verdict": "malicious"
+        },
+        {
+         "source": "voipbl",
+         "reliability": 0.5,
+         "verdict": "malicious"
+        }
+       ],
+       "detail_families": [],
+       "detail_first_seen": null,
+       "detail_last_seen": null
+      }
+     },
+     "threat": {
+      "verdict": "malicious",
+      "confidence": 60,
+      "types": [
+       "blacklist"
+      ],
+      "is_cdn": false,
+      "first_hand_source_count": 33
+     }
+    },
+    "related": [],
+    "related_objects": [],
+    "resolver": {
+     "configured": false,
+     "reachable": null
+    }
+   },
+   "observations": [
+    {
+     "source": "abuseipdb",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.5,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": 50,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {}
+    },
+    {
+     "source": "binarydefense",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.5,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": 51,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {}
+    },
+    {
+     "source": "blocklist_de",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.5,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": 52,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {}
+    },
+    {
+     "source": "bruteforce",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.5,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": 53,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {}
+    },
+    {
+     "source": "cps_collected_iocs",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.5,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": 54,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {}
+    },
+    {
+     "source": "danmeuk_tor",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.5,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": 55,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {}
+    },
+    {
+     "source": "dshield",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.5,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": 56,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {}
+    },
+    {
+     "source": "echelon",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.5,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": 57,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {}
+    },
+    {
+     "source": "f3csystems",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.5,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": 58,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {}
+    },
+    {
+     "source": "gorkemgun_sgb_blocklist",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.5,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": 59,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {}
+    },
+    {
+     "source": "greensnow",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.5,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": 50,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {}
+    },
+    {
+     "source": "honyport",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.5,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": 51,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {}
+    },
+    {
+     "source": "hookzof",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.5,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": 52,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {}
+    },
+    {
+     "source": "insightflare_asn_blocklist",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.5,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": 53,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {}
+    },
+    {
+     "source": "ipsum",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.5,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": 54,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {}
+    },
+    {
+     "source": "knock_knock",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.5,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": 55,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {}
+    },
+    {
+     "source": "maltrail_mass_scanner",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.5,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": 56,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {}
+    },
+    {
+     "source": "metowolf_iplist",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.5,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": 57,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {}
+    },
+    {
+     "source": "mirage_feed",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.5,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": 58,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {}
+    },
+    {
+     "source": "nerd_medconf",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.5,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": 59,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {}
+    },
+    {
+     "source": "otx",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.5,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": 50,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {}
+    },
+    {
+     "source": "otx_subscribed",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.5,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": 51,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {}
+    },
+    {
+     "source": "reportedip",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.5,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": 52,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {}
+    },
+    {
+     "source": "rtbh",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.5,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": 53,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {}
+    },
+    {
+     "source": "scanner_ranges",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.5,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": 54,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {}
+    },
+    {
+     "source": "stopforumspam",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.5,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": 55,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {}
+    },
+    {
+     "source": "sw_scanners",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.5,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": 56,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {}
+    },
+    {
+     "source": "sw_threats",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.5,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": 57,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {}
+    },
+    {
+     "source": "thespeedx",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.5,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": 58,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {}
+    },
+    {
+     "source": "threatcluster",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.5,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": 59,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {}
+    },
+    {
+     "source": "tor_exits",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.5,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": 50,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {}
+    },
+    {
+     "source": "turris_greylist",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.5,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": 51,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {}
+    },
+    {
+     "source": "voipbl",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.5,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": 52,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {}
+    }
+   ],
+   "groups": [
+    [
+     "blacklist",
+     [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      17,
+      18,
+      19,
+      20,
+      21,
+      22,
+      23,
+      24,
+      25,
+      26,
+      27,
+      28,
+      29,
+      30,
+      31,
+      32
+     ]
+    ]
+   ],
+   "expect": {
+    "opinions": 0,
+    "fused_indicators": 1
+   }
+  },
+  {
+   "id": "perf-60",
+   "origin": "synthetic",
+   "role": "perf",
+   "key_out": {
+    "key": {
+     "type": "ipv4",
+     "value": "198.51.100.61",
+     "raw": "198.51.100.61"
+    },
+    "result": {
+     "ip": "198.51.100.61",
+     "country": null,
+     "city": null,
+     "asn": null,
+     "as_name": null,
+     "ip_range": null,
+     "as_org": null,
+     "city_zh": null,
+     "location": null,
+     "registration": null,
+     "abuse_contact": null,
+     "org_name": null,
+     "is_isp": false,
+     "is_reserved": false,
+     "attributes": {},
+     "classifications": {
+      "blacklist": {
+       "type": "blacklist",
+       "verdict": "malicious",
+       "detected": true,
+       "confidence": 69,
+       "algorithm": "logodds",
+       "corroborated": true,
+       "reporter_total": 1,
+       "verdict_conflict": false,
+       "has_archive": false,
+       "malware_names": [],
+       "details": [
+        {
+         "source": "ciarm",
+         "reliability": 0.6,
+         "verdict": "malicious"
+        },
+        {
+         "source": "honeypot_fyi",
+         "reliability": 0.6,
+         "verdict": "malicious",
+         "reporter_count": 1
+        },
+        {
+         "source": "malicious_ip",
+         "reliability": 0.5,
+         "verdict": "malicious"
+        }
+       ],
+       "detail_families": [],
+       "detail_first_seen": null,
+       "detail_last_seen": null,
+       "sources": [
+        {
+         "source": "ciarm",
+         "value": true,
+         "reliability": 0.6,
+         "authoritative": false
+        },
+        {
+         "source": "honeypot_fyi",
+         "value": true,
+         "reliability": 0.6,
+         "authoritative": false
+        },
+        {
+         "source": "malicious_ip",
+         "value": true,
+         "reliability": 0.5,
+         "authoritative": false
+        }
+       ]
+      },
+      "c2-server": {
+       "type": "c2-server",
+       "verdict": "malicious",
+       "detected": true,
+       "confidence": 71,
+       "algorithm": "logodds",
+       "corroborated": false,
+       "reporter_total": 0,
+       "verdict_conflict": false,
+       "has_archive": false,
+       "malware_names": [
+        "win.vidar"
+       ],
+       "details": [
+        {
+         "source": "threatfox",
+         "reliability": 0.85,
+         "verdict": "malicious",
+         "malware_name": "win.vidar",
+         "native_confidence": 100,
+         "first_seen": "2026-10-12 22:28:19",
+         "last_seen": "2026-10-12 22:30:03",
+         "tags": [
+          "6713982832fdd0efe07912b12c5c5b2b",
+          "c2",
+          "loader",
+          "stealer",
+          "Vidar"
+         ],
+         "extra": {
+          "malware_printable": "Vidar",
+          "threatfox_ioc": "1962170"
+         },
+         "native_categories": [
+          "botnet_cc"
+         ]
+        }
+       ],
+       "detail_families": [
+        "vidar"
+       ],
+       "detail_first_seen": "2026-10-12T22:28:19+00:00",
+       "detail_last_seen": "2026-10-12T22:30:03+00:00",
+       "sources": [
+        {
+         "source": "threatfox",
+         "value": true,
+         "reliability": 0.85,
+         "authoritative": false
+        }
+       ]
+      },
+      "malware": {
+       "type": "malware",
+       "verdict": "malicious",
+       "detected": true,
+       "confidence": 69,
+       "algorithm": "logodds",
+       "corroborated": false,
+       "reporter_total": 0,
+       "verdict_conflict": false,
+       "has_archive": false,
+       "malware_names": [
+        "elf.mirai"
+       ],
+       "details": [
+        {
+         "source": "threatfox",
+         "reliability": 0.85,
+         "verdict": "malicious",
+         "malware_name": "elf.mirai",
+         "native_confidence": 100,
+         "first_seen": "2026-10-01 17:39:09",
+         "tags": [
+          "elf",
+          "Mirai",
+          "upx"
+         ],
+         "extra": {
+          "malware_printable": "Mirai",
+          "threatfox_ioc": "1944041"
+         },
+         "native_categories": [
+          "payload"
+         ]
+        }
+       ],
+       "detail_families": [
+        "mirai"
+       ],
+       "detail_first_seen": "2026-10-01T17:39:09+00:00",
+       "detail_last_seen": null,
+       "sources": [
+        {
+         "source": "threatfox",
+         "value": true,
+         "reliability": 0.85,
+         "authoritative": false
+        }
+       ]
+      },
+      "malware-distribution": {
+       "type": "malware-distribution",
+       "verdict": "malicious",
+       "detected": true,
+       "confidence": 77,
+       "algorithm": "logodds",
+       "corroborated": true,
+       "reporter_total": 0,
+       "verdict_conflict": false,
+       "has_archive": false,
+       "malware_names": [
+        "osx.amos"
+       ],
+       "details": [
+        {
+         "source": "threatfox",
+         "reliability": 0.85,
+         "verdict": "malicious",
+         "malware_name": "osx.amos",
+         "native_confidence": 100,
+         "first_seen": "2026-10-25 16:26:58",
+         "tags": [
+          "AMOS",
+          "ClickFix",
+          "Foxveil",
+          "macOS"
+         ],
+         "extra": {
+          "malware_printable": "AMOS",
+          "threatfox_ioc": "1986966"
+         },
+         "native_categories": [
+          "payload_delivery"
+         ]
+        },
+        {
+         "source": "urlhaus",
+         "reliability": 0.55,
+         "verdict": "malicious",
+         "first_seen": "2026-10-25T17:29:55",
+         "last_seen": "2026-12-09T18:39:48",
+         "tags": [
+          "Amos",
+          "ClickFix",
+          "Foxveil",
+          "macOS",
+          "ua-curl"
+         ],
+         "extra": {
+          "reporter": "c4ffeine",
+          "url_status": "online",
+          "urlhaus_link": "https://urlhaus.abuse.ch/url/4013822/"
+         },
+         "native_categories": [
+          "malware_download"
+         ]
+        }
+       ],
+       "detail_families": [
+        "amos"
+       ],
+       "detail_first_seen": "2026-10-25T16:26:58+00:00",
+       "detail_last_seen": "2026-12-09T18:39:48+00:00",
+       "sources": [
+        {
+         "source": "threatfox",
+         "value": true,
+         "reliability": 0.85,
+         "authoritative": false
+        },
+        {
+         "source": "urlhaus",
+         "value": true,
+         "reliability": 0.55,
+         "authoritative": false
+        }
+       ]
+      },
+      "scanner": {
+       "type": "scanner",
+       "verdict": "malicious",
+       "detected": true,
+       "confidence": 83,
+       "algorithm": "logodds",
+       "corroborated": true,
+       "reporter_total": 0,
+       "verdict_conflict": false,
+       "has_archive": false,
+       "malware_names": [],
+       "details": [
+        {
+         "source": "blocklist_netua",
+         "reliability": 0.7,
+         "verdict": "malicious",
+         "first_seen": "2026-11-29T15:21:35Z",
+         "native_categories": [
+          "Несанкционированное сканирование хостов / Unauthorized scanning of hosts"
+         ]
+        },
+        {
+         "source": "dataplane",
+         "reliability": 0.7,
+         "verdict": "malicious",
+         "last_seen": "2026-12-06 21:48:43",
+         "native_categories": [
+          "dnsrd"
+         ]
+        },
+        {
+         "source": "dataplane",
+         "reliability": 0.7,
+         "verdict": "malicious",
+         "last_seen": "2026-12-09 08:57:10",
+         "native_categories": [
+          "sshclient"
+         ]
+        }
+       ],
+       "detail_families": [],
+       "detail_first_seen": "2026-11-29T15:21:35+00:00",
+       "detail_last_seen": "2026-12-09T08:57:10+00:00",
+       "sources": [
+        {
+         "source": "dataplane",
+         "value": true,
+         "reliability": 0.7,
+         "authoritative": false
+        },
+        {
+         "source": "blocklist_netua",
+         "value": true,
+         "reliability": 0.7,
+         "authoritative": false
+        }
+       ]
+      }
+     },
+     "threat": {
+      "verdict": "malicious",
+      "confidence": 83,
+      "types": [
+       "blacklist",
+       "c2-server",
+       "malware",
+       "malware-distribution",
+       "scanner"
+      ],
+      "is_cdn": false,
+      "first_hand_source_count": 7
+     }
+    },
+    "related": [],
+    "related_objects": [],
+    "resolver": {
+     "configured": false,
+     "reachable": null
+    }
+   },
+   "observations": [
+    {
+     "source": "blocklist_netua",
+     "classification_type": "scanner",
+     "verdict": "malicious",
+     "reliability": 0.7,
+     "first_seen": "2026-11-29T15:21:35Z",
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [
+      "Несанкционированное сканирование хостов / Unauthorized scanning of hosts"
+     ],
+     "source_refs": {},
+     "extra": {}
+    },
+    {
+     "source": "ciarm",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.6,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {}
+    },
+    {
+     "source": "dataplane",
+     "classification_type": "scanner",
+     "verdict": "malicious",
+     "reliability": 0.7,
+     "first_seen": null,
+     "last_seen": "2026-12-06 21:48:43",
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [
+      "dnsrd"
+     ],
+     "source_refs": {},
+     "extra": {}
+    },
+    {
+     "source": "dataplane",
+     "classification_type": "scanner",
+     "verdict": "malicious",
+     "reliability": 0.7,
+     "first_seen": null,
+     "last_seen": "2026-12-09 08:57:10",
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [
+      "sshclient"
+     ],
+     "source_refs": {},
+     "extra": {}
+    },
+    {
+     "source": "honeypot_fyi",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.6,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": 1,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {}
+    },
+    {
+     "source": "malicious_ip",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.5,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {}
+    },
+    {
+     "source": "siberkapan",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.6,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {}
+    },
+    {
+     "source": "honeypot_fyi",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.6,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": 2,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {}
+    },
+    {
+     "source": "emerging_threats",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.85,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {}
+    },
+    {
+     "source": "firehol",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.5,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [
+      "firehol_level1"
+     ],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {}
+    },
+    {
+     "source": "spamhaus",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.9,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {
+      "sbl_id": "SBL222568"
+     }
+    },
+    {
+     "source": "ustc_blackip",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.55,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {}
+    },
+    {
+     "source": "spamhaus",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.9,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {
+      "sbl_id": "SBL262364"
+     }
+    },
+    {
+     "source": "spamhaus",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.9,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {
+      "sbl_id": "SBL578949"
+     }
+    },
+    {
+     "source": "spamhaus",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.9,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {
+      "sbl_id": "SBL688338"
+     }
+    },
+    {
+     "source": "spamhaus",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.9,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {
+      "sbl_id": "SBL262062"
+     }
+    },
+    {
+     "source": "spamhaus",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.9,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {
+      "sbl_id": "SBL241018"
+     }
+    },
+    {
+     "source": "spamhaus",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.9,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {
+      "sbl_id": "SBL235649"
+     }
+    },
+    {
+     "source": "spamhaus",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.9,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {
+      "sbl_id": "SBL679050"
+     }
+    },
+    {
+     "source": "spamhaus",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.9,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {
+      "sbl_id": "SBL283229"
+     }
+    },
+    {
+     "source": "spamhaus",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.9,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {
+      "sbl_id": "SBL364590"
+     }
+    },
+    {
+     "source": "spamhaus",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.9,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {
+      "sbl_id": "SBL254875"
+     }
+    },
+    {
+     "source": "spamhaus",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.9,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {
+      "sbl_id": "SBL247795"
+     }
+    },
+    {
+     "source": "spamhaus",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.9,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {
+      "sbl_id": "SBL268203"
+     }
+    },
+    {
+     "source": "spamhaus",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.9,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {
+      "sbl_id": "SBL220085"
+     }
+    },
+    {
+     "source": "spamhaus",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.9,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {
+      "sbl_id": "SBL177387"
+     }
+    },
+    {
+     "source": "spamhaus",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.9,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {
+      "sbl_id": "SBL496060"
+     }
+    },
+    {
+     "source": "spamhaus",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.9,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {
+      "sbl_id": "SBL530025"
+     }
+    },
+    {
+     "source": "spamhaus",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.9,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {
+      "sbl_id": "SBL312494"
+     }
+    },
+    {
+     "source": "spamhaus",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.9,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {
+      "sbl_id": "SBL268451"
+     }
+    },
+    {
+     "source": "spamhaus",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.9,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {
+      "sbl_id": "SBL679048"
+     }
+    },
+    {
+     "source": "spamhaus",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.9,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {
+      "sbl_id": "SBL302620"
+     }
+    },
+    {
+     "source": "spamhaus",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.9,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {
+      "sbl_id": "SBL253581"
+     }
+    },
+    {
+     "source": "spamhaus",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.9,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {
+      "sbl_id": "SBL695367"
+     }
+    },
+    {
+     "source": "spamhaus",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.9,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {
+      "sbl_id": "SBL268270"
+     }
+    },
+    {
+     "source": "spamhaus",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.9,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {
+      "sbl_id": "SBL458208"
+     }
+    },
+    {
+     "source": "spamhaus",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.9,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {
+      "sbl_id": "SBL241020"
+     }
+    },
+    {
+     "source": "spamhaus",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.9,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {
+      "sbl_id": "SBL287439"
+     }
+    },
+    {
+     "source": "spamhaus",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.9,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {
+      "sbl_id": "SBL8148"
+     }
+    },
+    {
+     "source": "spamhaus",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.9,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {
+      "sbl_id": "SBL434605"
+     }
+    },
+    {
+     "source": "spamhaus",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.9,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {
+      "sbl_id": "SBL101196"
+     }
+    },
+    {
+     "source": "spamhaus",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.9,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {
+      "sbl_id": "SBL268212"
+     }
+    },
+    {
+     "source": "spamhaus",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.9,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {
+      "sbl_id": "SBL268364"
+     }
+    },
+    {
+     "source": "spamhaus",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.9,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {
+      "sbl_id": "SBL657508"
+     }
+    },
+    {
+     "source": "spamhaus",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.9,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {
+      "sbl_id": "SBL687374"
+     }
+    },
+    {
+     "source": "spamhaus",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.9,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {
+      "sbl_id": "SBL103083"
+     }
+    },
+    {
+     "source": "threatfox",
+     "classification_type": "c2-server",
+     "verdict": "malicious",
+     "reliability": 0.85,
+     "first_seen": "2026-10-12 22:28:19",
+     "last_seen": "2026-10-12 22:30:03",
+     "confidence": 100,
+     "malware_name": "win.vidar",
+     "comment": null,
+     "reporter_count": null,
+     "tags": [
+      "6713982832fdd0efe07912b12c5c5b2b",
+      "c2",
+      "loader",
+      "stealer",
+      "Vidar"
+     ],
+     "native_categories": [
+      "botnet_cc"
+     ],
+     "source_refs": {},
+     "extra": {
+      "malware_printable": "Vidar",
+      "threatfox_ioc": "1962170"
+     }
+    },
+    {
+     "source": "threatfox",
+     "classification_type": "malware",
+     "verdict": "malicious",
+     "reliability": 0.85,
+     "first_seen": "2026-10-01 17:39:09",
+     "last_seen": null,
+     "confidence": 100,
+     "malware_name": "elf.mirai",
+     "comment": null,
+     "reporter_count": null,
+     "tags": [
+      "elf",
+      "Mirai",
+      "upx"
+     ],
+     "native_categories": [
+      "payload"
+     ],
+     "source_refs": {},
+     "extra": {
+      "malware_printable": "Mirai",
+      "threatfox_ioc": "1944041"
+     }
+    },
+    {
+     "source": "threatfox",
+     "classification_type": "malware",
+     "verdict": "malicious",
+     "reliability": 0.85,
+     "first_seen": "2026-10-21 13:40:46",
+     "last_seen": null,
+     "confidence": 95,
+     "malware_name": "win.coinminer",
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [
+      "payload"
+     ],
+     "source_refs": {},
+     "extra": {
+      "malware_printable": "Coinminer",
+      "threatfox_ioc": "1978271"
+     }
+    },
+    {
+     "source": "threatfox",
+     "classification_type": "malware",
+     "verdict": "malicious",
+     "reliability": 0.85,
+     "first_seen": "2026-10-26 20:20:00",
+     "last_seen": null,
+     "confidence": 100,
+     "malware_name": "osx.amos",
+     "comment": null,
+     "reporter_count": null,
+     "tags": [
+      "AMOS",
+      "ClickFix",
+      "forge",
+      "Foxveil",
+      "macOS"
+     ],
+     "native_categories": [
+      "payload"
+     ],
+     "source_refs": {},
+     "extra": {
+      "malware_printable": "AMOS",
+      "threatfox_ioc": "1991114"
+     }
+    },
+    {
+     "source": "threatfox",
+     "classification_type": "malware",
+     "verdict": "malicious",
+     "reliability": 0.85,
+     "first_seen": "2026-10-02 18:46:41",
+     "last_seen": null,
+     "confidence": 100,
+     "malware_name": "elf.mirai",
+     "comment": null,
+     "reporter_count": null,
+     "tags": [
+      "elf",
+      "Mirai",
+      "upx"
+     ],
+     "native_categories": [
+      "payload"
+     ],
+     "source_refs": {},
+     "extra": {
+      "malware_printable": "Mirai",
+      "threatfox_ioc": "1945648"
+     }
+    },
+    {
+     "source": "threatfox",
+     "classification_type": "malware-distribution",
+     "verdict": "malicious",
+     "reliability": 0.85,
+     "first_seen": "2026-10-25 16:26:58",
+     "last_seen": null,
+     "confidence": 100,
+     "malware_name": "osx.amos",
+     "comment": null,
+     "reporter_count": null,
+     "tags": [
+      "AMOS",
+      "ClickFix",
+      "Foxveil",
+      "macOS"
+     ],
+     "native_categories": [
+      "payload_delivery"
+     ],
+     "source_refs": {},
+     "extra": {
+      "malware_printable": "AMOS",
+      "threatfox_ioc": "1986966"
+     }
+    },
+    {
+     "source": "urlhaus",
+     "classification_type": "malware-distribution",
+     "verdict": "malicious",
+     "reliability": 0.55,
+     "first_seen": "2026-10-25T17:29:55",
+     "last_seen": "2026-12-09T18:39:48",
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [
+      "Amos",
+      "ClickFix",
+      "Foxveil",
+      "macOS",
+      "ua-curl"
+     ],
+     "native_categories": [
+      "malware_download"
+     ],
+     "source_refs": {},
+     "extra": {
+      "reporter": "c4ffeine",
+      "url_status": "online",
+      "urlhaus_link": "https://urlhaus.abuse.ch/url/4013822/"
+     }
+    },
+    {
+     "source": "threatfox",
+     "classification_type": "malware-distribution",
+     "verdict": "malicious",
+     "reliability": 0.85,
+     "first_seen": "2026-12-04 05:12:58",
+     "last_seen": null,
+     "confidence": 100,
+     "malware_name": "win.vshell",
+     "comment": null,
+     "reporter_count": null,
+     "tags": [
+      "China",
+      "elf",
+      "VShell"
+     ],
+     "native_categories": [
+      "payload_delivery"
+     ],
+     "source_refs": {},
+     "extra": {
+      "malware_printable": "VShell",
+      "threatfox_ioc": "2069993"
+     }
+    },
+    {
+     "source": "threatfox",
+     "classification_type": "malware",
+     "verdict": "malicious",
+     "reliability": 0.85,
+     "first_seen": "2026-12-03 07:36:02",
+     "last_seen": null,
+     "confidence": 75,
+     "malware_name": "unknown",
+     "comment": null,
+     "reporter_count": null,
+     "tags": [
+      "SnoopyTriage"
+     ],
+     "native_categories": [
+      "payload"
+     ],
+     "source_refs": {},
+     "extra": {
+      "malware_printable": "Unknown malware",
+      "threatfox_ioc": "2067979"
+     }
+    },
+    {
+     "source": "threatfox",
+     "classification_type": "malware-distribution",
+     "verdict": "malicious",
+     "reliability": 0.85,
+     "first_seen": "2026-05-18 19:08:27",
+     "last_seen": "2026-06-11 10:05:14",
+     "confidence": 100,
+     "malware_name": "js.clearfake",
+     "comment": null,
+     "reporter_count": null,
+     "tags": [
+      "clearfake"
+     ],
+     "native_categories": [
+      "payload_delivery"
+     ],
+     "source_refs": {},
+     "extra": {
+      "malware_printable": "ClearFake",
+      "threatfox_ioc": "1816091"
+     }
+    },
+    {
+     "source": "threatfox",
+     "classification_type": "malware-distribution",
+     "verdict": "malicious",
+     "reliability": 0.85,
+     "first_seen": "2026-08-23 14:19:10",
+     "last_seen": null,
+     "confidence": 100,
+     "malware_name": "js.clearfake",
+     "comment": null,
+     "reporter_count": null,
+     "tags": [
+      "ClearFake",
+      "mac-0xdcf2",
+      "macos"
+     ],
+     "native_categories": [
+      "payload_delivery"
+     ],
+     "source_refs": {},
+     "extra": {
+      "malware_printable": "ClearFake",
+      "threatfox_ioc": "1885397"
+     }
+    },
+    {
+     "source": "threatfox",
+     "classification_type": "malware-distribution",
+     "verdict": "malicious",
+     "reliability": 0.85,
+     "first_seen": "2026-10-09 21:02:39",
+     "last_seen": null,
+     "confidence": 100,
+     "malware_name": "js.iclickfix",
+     "comment": null,
+     "reporter_count": null,
+     "tags": [
+      "ClickFix",
+      "Mac"
+     ],
+     "native_categories": [
+      "payload_delivery"
+     ],
+     "source_refs": {},
+     "extra": {
+      "malware_printable": "IClickFix",
+      "threatfox_ioc": "1959188"
+     }
+    },
+    {
+     "source": "threatfox",
+     "classification_type": "malware",
+     "verdict": "malicious",
+     "reliability": 0.85,
+     "first_seen": "2026-11-24 12:27:23",
+     "last_seen": null,
+     "confidence": 75,
+     "malware_name": "win.coinminer",
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [
+      "payload"
+     ],
+     "source_refs": {},
+     "extra": {
+      "malware_printable": "Coinminer",
+      "threatfox_ioc": "2049586"
+     }
+    },
+    {
+     "source": "threatfox",
+     "classification_type": "malware-distribution",
+     "verdict": "malicious",
+     "reliability": 0.85,
+     "first_seen": "2026-08-03 07:33:23",
+     "last_seen": null,
+     "confidence": 100,
+     "malware_name": "js.clearfake",
+     "comment": null,
+     "reporter_count": null,
+     "tags": [
+      "ClearFake",
+      "win-0x0cd5",
+      "windows"
+     ],
+     "native_categories": [
+      "payload_delivery"
+     ],
+     "source_refs": {},
+     "extra": {
+      "malware_printable": "ClearFake",
+      "threatfox_ioc": "1867641"
+     }
+    }
+   ],
+   "groups": [
+    [
+     "blacklist",
+     [
+      1,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      17,
+      18,
+      19,
+      20,
+      21,
+      22,
+      23,
+      24,
+      25,
+      26,
+      27,
+      28,
+      29,
+      30,
+      31,
+      32,
+      33,
+      34,
+      35,
+      36,
+      37,
+      38,
+      39,
+      40,
+      41,
+      42,
+      43,
+      44,
+      45
+     ]
+    ],
+    [
+     "c2-server",
+     [
+      46
+     ]
+    ],
+    [
+     "malware",
+     [
+      47,
+      48,
+      49,
+      50,
+      54,
+      58
+     ]
+    ],
+    [
+     "malware-distribution",
+     [
+      51,
+      52,
+      53,
+      55,
+      56,
+      57,
+      59
+     ]
+    ],
+    [
+     "scanner",
+     [
+      0,
+      2,
+      3
+     ]
+    ]
+   ],
+   "expect": {
+    "opinions": 0,
+    "fused_indicators": 5
+   }
+  },
+  {
+   "id": "perf-120",
+   "origin": "synthetic",
+   "role": "perf",
+   "key_out": {
+    "key": {
+     "type": "ipv4",
+     "value": "198.51.100.62",
+     "raw": "198.51.100.62"
+    },
+    "result": {
+     "ip": "198.51.100.62",
+     "country": null,
+     "city": null,
+     "asn": null,
+     "as_name": null,
+     "ip_range": null,
+     "as_org": null,
+     "city_zh": null,
+     "location": null,
+     "registration": null,
+     "abuse_contact": null,
+     "org_name": null,
+     "is_isp": false,
+     "is_reserved": false,
+     "attributes": {},
+     "classifications": {
+      "blacklist": {
+       "type": "blacklist",
+       "verdict": "malicious",
+       "detected": true,
+       "confidence": 69,
+       "algorithm": "logodds",
+       "corroborated": true,
+       "reporter_total": 1,
+       "verdict_conflict": false,
+       "has_archive": false,
+       "malware_names": [],
+       "details": [
+        {
+         "source": "ciarm",
+         "reliability": 0.6,
+         "verdict": "malicious"
+        },
+        {
+         "source": "honeypot_fyi",
+         "reliability": 0.6,
+         "verdict": "malicious",
+         "reporter_count": 1
+        },
+        {
+         "source": "malicious_ip",
+         "reliability": 0.5,
+         "verdict": "malicious"
+        }
+       ],
+       "detail_families": [],
+       "detail_first_seen": null,
+       "detail_last_seen": null,
+       "sources": [
+        {
+         "source": "ciarm",
+         "value": true,
+         "reliability": 0.6,
+         "authoritative": false
+        },
+        {
+         "source": "honeypot_fyi",
+         "value": true,
+         "reliability": 0.6,
+         "authoritative": false
+        },
+        {
+         "source": "malicious_ip",
+         "value": true,
+         "reliability": 0.5,
+         "authoritative": false
+        }
+       ]
+      },
+      "c2-server": {
+       "type": "c2-server",
+       "verdict": "malicious",
+       "detected": true,
+       "confidence": 71,
+       "algorithm": "logodds",
+       "corroborated": false,
+       "reporter_total": 0,
+       "verdict_conflict": false,
+       "has_archive": false,
+       "malware_names": [
+        "win.vidar"
+       ],
+       "details": [
+        {
+         "source": "threatfox",
+         "reliability": 0.85,
+         "verdict": "malicious",
+         "malware_name": "win.vidar",
+         "native_confidence": 100,
+         "first_seen": "2026-10-12 22:28:19",
+         "last_seen": "2026-10-12 22:30:03",
+         "tags": [
+          "6713982832fdd0efe07912b12c5c5b2b",
+          "c2",
+          "loader",
+          "stealer",
+          "Vidar"
+         ],
+         "extra": {
+          "malware_printable": "Vidar",
+          "threatfox_ioc": "1962170"
+         },
+         "native_categories": [
+          "botnet_cc"
+         ]
+        }
+       ],
+       "detail_families": [
+        "vidar"
+       ],
+       "detail_first_seen": "2026-10-12T22:28:19+00:00",
+       "detail_last_seen": "2026-10-12T22:30:03+00:00",
+       "sources": [
+        {
+         "source": "threatfox",
+         "value": true,
+         "reliability": 0.85,
+         "authoritative": false
+        }
+       ]
+      },
+      "malware": {
+       "type": "malware",
+       "verdict": "malicious",
+       "detected": true,
+       "confidence": 69,
+       "algorithm": "logodds",
+       "corroborated": false,
+       "reporter_total": 0,
+       "verdict_conflict": false,
+       "has_archive": false,
+       "malware_names": [
+        "elf.mirai"
+       ],
+       "details": [
+        {
+         "source": "threatfox",
+         "reliability": 0.85,
+         "verdict": "malicious",
+         "malware_name": "elf.mirai",
+         "native_confidence": 100,
+         "first_seen": "2026-10-01 17:39:09",
+         "tags": [
+          "elf",
+          "Mirai",
+          "upx"
+         ],
+         "extra": {
+          "malware_printable": "Mirai",
+          "threatfox_ioc": "1944041"
+         },
+         "native_categories": [
+          "payload"
+         ]
+        }
+       ],
+       "detail_families": [
+        "mirai"
+       ],
+       "detail_first_seen": "2026-10-01T17:39:09+00:00",
+       "detail_last_seen": null,
+       "sources": [
+        {
+         "source": "threatfox",
+         "value": true,
+         "reliability": 0.85,
+         "authoritative": false
+        }
+       ]
+      },
+      "malware-distribution": {
+       "type": "malware-distribution",
+       "verdict": "malicious",
+       "detected": true,
+       "confidence": 77,
+       "algorithm": "logodds",
+       "corroborated": true,
+       "reporter_total": 0,
+       "verdict_conflict": false,
+       "has_archive": false,
+       "malware_names": [
+        "osx.amos"
+       ],
+       "details": [
+        {
+         "source": "threatfox",
+         "reliability": 0.85,
+         "verdict": "malicious",
+         "malware_name": "osx.amos",
+         "native_confidence": 100,
+         "first_seen": "2026-10-25 16:26:58",
+         "tags": [
+          "AMOS",
+          "ClickFix",
+          "Foxveil",
+          "macOS"
+         ],
+         "extra": {
+          "malware_printable": "AMOS",
+          "threatfox_ioc": "1986966"
+         },
+         "native_categories": [
+          "payload_delivery"
+         ]
+        },
+        {
+         "source": "urlhaus",
+         "reliability": 0.55,
+         "verdict": "malicious",
+         "first_seen": "2026-10-25T17:29:55",
+         "last_seen": "2026-12-09T18:39:48",
+         "tags": [
+          "Amos",
+          "ClickFix",
+          "Foxveil",
+          "macOS",
+          "ua-curl"
+         ],
+         "extra": {
+          "reporter": "c4ffeine",
+          "url_status": "online",
+          "urlhaus_link": "https://urlhaus.abuse.ch/url/4013822/"
+         },
+         "native_categories": [
+          "malware_download"
+         ]
+        }
+       ],
+       "detail_families": [
+        "amos"
+       ],
+       "detail_first_seen": "2026-10-25T16:26:58+00:00",
+       "detail_last_seen": "2026-12-09T18:39:48+00:00",
+       "sources": [
+        {
+         "source": "threatfox",
+         "value": true,
+         "reliability": 0.85,
+         "authoritative": false
+        },
+        {
+         "source": "urlhaus",
+         "value": true,
+         "reliability": 0.55,
+         "authoritative": false
+        }
+       ]
+      },
+      "other": {
+       "type": "other",
+       "verdict": "malicious",
+       "detected": true,
+       "confidence": 50,
+       "algorithm": "logodds",
+       "corroborated": false,
+       "reporter_total": 0,
+       "verdict_conflict": false,
+       "has_archive": false,
+       "malware_names": [],
+       "details": [
+        {
+         "source": "tweetfeed",
+         "reliability": 0.5,
+         "verdict": "malicious",
+         "first_seen": "2025-12-15T11:30:28",
+         "extra": {
+          "reporter": "skocherhan",
+          "tweet_url": "https://x.com/skocherhan/status/2000528883154620631"
+         }
+        }
+       ],
+       "detail_families": [],
+       "detail_first_seen": "2025-12-15T11:30:28+00:00",
+       "detail_last_seen": null,
+       "sources": [
+        {
+         "source": "tweetfeed",
+         "value": true,
+         "reliability": 0.5,
+         "authoritative": false
+        }
+       ]
+      },
+      "phishing": {
+       "type": "phishing",
+       "verdict": "malicious",
+       "detected": true,
+       "confidence": 80,
+       "algorithm": "logodds",
+       "corroborated": false,
+       "reporter_total": 0,
+       "verdict_conflict": false,
+       "has_archive": false,
+       "malware_names": [
+        "win.skimer"
+       ],
+       "details": [
+        {
+         "source": "threatfox",
+         "reliability": 0.85,
+         "verdict": "malicious",
+         "malware_name": "win.skimer",
+         "native_confidence": 75,
+         "first_seen": "2026-11-21 04:17:19",
+         "tags": [
+          "skimming",
+          "victim"
+         ],
+         "extra": {
+          "malware_printable": "Skimer",
+          "threatfox_ioc": "2037498"
+         },
+         "native_categories": [
+          "cc_skimming"
+         ]
+        }
+       ],
+       "detail_families": [
+        "skimer"
+       ],
+       "detail_first_seen": "2026-11-21T04:17:19+00:00",
+       "detail_last_seen": null,
+       "sources": [
+        {
+         "source": "threatfox",
+         "value": true,
+         "reliability": 0.85,
+         "authoritative": false
+        }
+       ]
+      },
+      "scanner": {
+       "type": "scanner",
+       "verdict": "malicious",
+       "detected": true,
+       "confidence": 83,
+       "algorithm": "logodds",
+       "corroborated": true,
+       "reporter_total": 0,
+       "verdict_conflict": false,
+       "has_archive": false,
+       "malware_names": [],
+       "details": [
+        {
+         "source": "blocklist_netua",
+         "reliability": 0.7,
+         "verdict": "malicious",
+         "first_seen": "2026-11-29T15:21:35Z",
+         "native_categories": [
+          "Несанкционированное сканирование хостов / Unauthorized scanning of hosts"
+         ]
+        },
+        {
+         "source": "dataplane",
+         "reliability": 0.7,
+         "verdict": "malicious",
+         "last_seen": "2026-12-06 21:48:43",
+         "native_categories": [
+          "dnsrd"
+         ]
+        },
+        {
+         "source": "dataplane",
+         "reliability": 0.7,
+         "verdict": "malicious",
+         "last_seen": "2026-12-09 08:57:10",
+         "native_categories": [
+          "sshclient"
+         ]
+        }
+       ],
+       "detail_families": [],
+       "detail_first_seen": "2026-11-29T15:21:35+00:00",
+       "detail_last_seen": "2026-12-09T08:57:10+00:00",
+       "sources": [
+        {
+         "source": "dataplane",
+         "value": true,
+         "reliability": 0.7,
+         "authoritative": false
+        },
+        {
+         "source": "blocklist_netua",
+         "value": true,
+         "reliability": 0.7,
+         "authoritative": false
+        }
+       ]
+      }
+     },
+     "threat": {
+      "verdict": "malicious",
+      "confidence": 83,
+      "types": [
+       "blacklist",
+       "c2-server",
+       "malware",
+       "malware-distribution",
+       "other",
+       "phishing",
+       "scanner"
+      ],
+      "is_cdn": false,
+      "first_hand_source_count": 8
+     }
+    },
+    "related": [],
+    "related_objects": [],
+    "resolver": {
+     "configured": false,
+     "reachable": null
+    }
+   },
+   "observations": [
+    {
+     "source": "blocklist_netua",
+     "classification_type": "scanner",
+     "verdict": "malicious",
+     "reliability": 0.7,
+     "first_seen": "2026-11-29T15:21:35Z",
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [
+      "Несанкционированное сканирование хостов / Unauthorized scanning of hosts"
+     ],
+     "source_refs": {},
+     "extra": {}
+    },
+    {
+     "source": "ciarm",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.6,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {}
+    },
+    {
+     "source": "dataplane",
+     "classification_type": "scanner",
+     "verdict": "malicious",
+     "reliability": 0.7,
+     "first_seen": null,
+     "last_seen": "2026-12-06 21:48:43",
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [
+      "dnsrd"
+     ],
+     "source_refs": {},
+     "extra": {}
+    },
+    {
+     "source": "dataplane",
+     "classification_type": "scanner",
+     "verdict": "malicious",
+     "reliability": 0.7,
+     "first_seen": null,
+     "last_seen": "2026-12-09 08:57:10",
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [
+      "sshclient"
+     ],
+     "source_refs": {},
+     "extra": {}
+    },
+    {
+     "source": "honeypot_fyi",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.6,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": 1,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {}
+    },
+    {
+     "source": "malicious_ip",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.5,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {}
+    },
+    {
+     "source": "siberkapan",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.6,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {}
+    },
+    {
+     "source": "honeypot_fyi",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.6,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": 2,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {}
+    },
+    {
+     "source": "emerging_threats",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.85,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {}
+    },
+    {
+     "source": "firehol",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.5,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [
+      "firehol_level1"
+     ],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {}
+    },
+    {
+     "source": "spamhaus",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.9,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {
+      "sbl_id": "SBL222568"
+     }
+    },
+    {
+     "source": "ustc_blackip",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.55,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {}
+    },
+    {
+     "source": "spamhaus",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.9,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {
+      "sbl_id": "SBL262364"
+     }
+    },
+    {
+     "source": "spamhaus",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.9,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {
+      "sbl_id": "SBL578949"
+     }
+    },
+    {
+     "source": "spamhaus",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.9,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {
+      "sbl_id": "SBL688338"
+     }
+    },
+    {
+     "source": "spamhaus",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.9,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {
+      "sbl_id": "SBL262062"
+     }
+    },
+    {
+     "source": "spamhaus",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.9,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {
+      "sbl_id": "SBL241018"
+     }
+    },
+    {
+     "source": "spamhaus",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.9,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {
+      "sbl_id": "SBL235649"
+     }
+    },
+    {
+     "source": "spamhaus",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.9,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {
+      "sbl_id": "SBL679050"
+     }
+    },
+    {
+     "source": "spamhaus",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.9,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {
+      "sbl_id": "SBL283229"
+     }
+    },
+    {
+     "source": "spamhaus",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.9,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {
+      "sbl_id": "SBL364590"
+     }
+    },
+    {
+     "source": "spamhaus",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.9,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {
+      "sbl_id": "SBL254875"
+     }
+    },
+    {
+     "source": "spamhaus",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.9,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {
+      "sbl_id": "SBL247795"
+     }
+    },
+    {
+     "source": "spamhaus",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.9,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {
+      "sbl_id": "SBL268203"
+     }
+    },
+    {
+     "source": "spamhaus",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.9,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {
+      "sbl_id": "SBL220085"
+     }
+    },
+    {
+     "source": "spamhaus",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.9,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {
+      "sbl_id": "SBL177387"
+     }
+    },
+    {
+     "source": "spamhaus",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.9,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {
+      "sbl_id": "SBL496060"
+     }
+    },
+    {
+     "source": "spamhaus",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.9,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {
+      "sbl_id": "SBL530025"
+     }
+    },
+    {
+     "source": "spamhaus",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.9,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {
+      "sbl_id": "SBL312494"
+     }
+    },
+    {
+     "source": "spamhaus",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.9,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {
+      "sbl_id": "SBL268451"
+     }
+    },
+    {
+     "source": "spamhaus",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.9,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {
+      "sbl_id": "SBL679048"
+     }
+    },
+    {
+     "source": "spamhaus",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.9,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {
+      "sbl_id": "SBL302620"
+     }
+    },
+    {
+     "source": "spamhaus",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.9,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {
+      "sbl_id": "SBL253581"
+     }
+    },
+    {
+     "source": "spamhaus",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.9,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {
+      "sbl_id": "SBL695367"
+     }
+    },
+    {
+     "source": "spamhaus",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.9,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {
+      "sbl_id": "SBL268270"
+     }
+    },
+    {
+     "source": "spamhaus",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.9,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {
+      "sbl_id": "SBL458208"
+     }
+    },
+    {
+     "source": "spamhaus",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.9,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {
+      "sbl_id": "SBL241020"
+     }
+    },
+    {
+     "source": "spamhaus",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.9,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {
+      "sbl_id": "SBL287439"
+     }
+    },
+    {
+     "source": "spamhaus",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.9,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {
+      "sbl_id": "SBL8148"
+     }
+    },
+    {
+     "source": "spamhaus",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.9,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {
+      "sbl_id": "SBL434605"
+     }
+    },
+    {
+     "source": "spamhaus",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.9,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {
+      "sbl_id": "SBL101196"
+     }
+    },
+    {
+     "source": "spamhaus",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.9,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {
+      "sbl_id": "SBL268212"
+     }
+    },
+    {
+     "source": "spamhaus",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.9,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {
+      "sbl_id": "SBL268364"
+     }
+    },
+    {
+     "source": "spamhaus",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.9,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {
+      "sbl_id": "SBL657508"
+     }
+    },
+    {
+     "source": "spamhaus",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.9,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {
+      "sbl_id": "SBL687374"
+     }
+    },
+    {
+     "source": "spamhaus",
+     "classification_type": "blacklist",
+     "verdict": "malicious",
+     "reliability": 0.9,
+     "first_seen": null,
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {
+      "sbl_id": "SBL103083"
+     }
+    },
+    {
+     "source": "threatfox",
+     "classification_type": "c2-server",
+     "verdict": "malicious",
+     "reliability": 0.85,
+     "first_seen": "2026-10-12 22:28:19",
+     "last_seen": "2026-10-12 22:30:03",
+     "confidence": 100,
+     "malware_name": "win.vidar",
+     "comment": null,
+     "reporter_count": null,
+     "tags": [
+      "6713982832fdd0efe07912b12c5c5b2b",
+      "c2",
+      "loader",
+      "stealer",
+      "Vidar"
+     ],
+     "native_categories": [
+      "botnet_cc"
+     ],
+     "source_refs": {},
+     "extra": {
+      "malware_printable": "Vidar",
+      "threatfox_ioc": "1962170"
+     }
+    },
+    {
+     "source": "threatfox",
+     "classification_type": "malware",
+     "verdict": "malicious",
+     "reliability": 0.85,
+     "first_seen": "2026-10-01 17:39:09",
+     "last_seen": null,
+     "confidence": 100,
+     "malware_name": "elf.mirai",
+     "comment": null,
+     "reporter_count": null,
+     "tags": [
+      "elf",
+      "Mirai",
+      "upx"
+     ],
+     "native_categories": [
+      "payload"
+     ],
+     "source_refs": {},
+     "extra": {
+      "malware_printable": "Mirai",
+      "threatfox_ioc": "1944041"
+     }
+    },
+    {
+     "source": "threatfox",
+     "classification_type": "malware",
+     "verdict": "malicious",
+     "reliability": 0.85,
+     "first_seen": "2026-10-21 13:40:46",
+     "last_seen": null,
+     "confidence": 95,
+     "malware_name": "win.coinminer",
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [
+      "payload"
+     ],
+     "source_refs": {},
+     "extra": {
+      "malware_printable": "Coinminer",
+      "threatfox_ioc": "1978271"
+     }
+    },
+    {
+     "source": "threatfox",
+     "classification_type": "malware",
+     "verdict": "malicious",
+     "reliability": 0.85,
+     "first_seen": "2026-10-26 20:20:00",
+     "last_seen": null,
+     "confidence": 100,
+     "malware_name": "osx.amos",
+     "comment": null,
+     "reporter_count": null,
+     "tags": [
+      "AMOS",
+      "ClickFix",
+      "forge",
+      "Foxveil",
+      "macOS"
+     ],
+     "native_categories": [
+      "payload"
+     ],
+     "source_refs": {},
+     "extra": {
+      "malware_printable": "AMOS",
+      "threatfox_ioc": "1991114"
+     }
+    },
+    {
+     "source": "threatfox",
+     "classification_type": "malware",
+     "verdict": "malicious",
+     "reliability": 0.85,
+     "first_seen": "2026-10-02 18:46:41",
+     "last_seen": null,
+     "confidence": 100,
+     "malware_name": "elf.mirai",
+     "comment": null,
+     "reporter_count": null,
+     "tags": [
+      "elf",
+      "Mirai",
+      "upx"
+     ],
+     "native_categories": [
+      "payload"
+     ],
+     "source_refs": {},
+     "extra": {
+      "malware_printable": "Mirai",
+      "threatfox_ioc": "1945648"
+     }
+    },
+    {
+     "source": "threatfox",
+     "classification_type": "malware-distribution",
+     "verdict": "malicious",
+     "reliability": 0.85,
+     "first_seen": "2026-10-25 16:26:58",
+     "last_seen": null,
+     "confidence": 100,
+     "malware_name": "osx.amos",
+     "comment": null,
+     "reporter_count": null,
+     "tags": [
+      "AMOS",
+      "ClickFix",
+      "Foxveil",
+      "macOS"
+     ],
+     "native_categories": [
+      "payload_delivery"
+     ],
+     "source_refs": {},
+     "extra": {
+      "malware_printable": "AMOS",
+      "threatfox_ioc": "1986966"
+     }
+    },
+    {
+     "source": "urlhaus",
+     "classification_type": "malware-distribution",
+     "verdict": "malicious",
+     "reliability": 0.55,
+     "first_seen": "2026-10-25T17:29:55",
+     "last_seen": "2026-12-09T18:39:48",
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [
+      "Amos",
+      "ClickFix",
+      "Foxveil",
+      "macOS",
+      "ua-curl"
+     ],
+     "native_categories": [
+      "malware_download"
+     ],
+     "source_refs": {},
+     "extra": {
+      "reporter": "c4ffeine",
+      "url_status": "online",
+      "urlhaus_link": "https://urlhaus.abuse.ch/url/4013822/"
+     }
+    },
+    {
+     "source": "threatfox",
+     "classification_type": "malware-distribution",
+     "verdict": "malicious",
+     "reliability": 0.85,
+     "first_seen": "2026-12-04 05:12:58",
+     "last_seen": null,
+     "confidence": 100,
+     "malware_name": "win.vshell",
+     "comment": null,
+     "reporter_count": null,
+     "tags": [
+      "China",
+      "elf",
+      "VShell"
+     ],
+     "native_categories": [
+      "payload_delivery"
+     ],
+     "source_refs": {},
+     "extra": {
+      "malware_printable": "VShell",
+      "threatfox_ioc": "2069993"
+     }
+    },
+    {
+     "source": "threatfox",
+     "classification_type": "malware",
+     "verdict": "malicious",
+     "reliability": 0.85,
+     "first_seen": "2026-12-03 07:36:02",
+     "last_seen": null,
+     "confidence": 75,
+     "malware_name": "unknown",
+     "comment": null,
+     "reporter_count": null,
+     "tags": [
+      "SnoopyTriage"
+     ],
+     "native_categories": [
+      "payload"
+     ],
+     "source_refs": {},
+     "extra": {
+      "malware_printable": "Unknown malware",
+      "threatfox_ioc": "2067979"
+     }
+    },
+    {
+     "source": "threatfox",
+     "classification_type": "malware-distribution",
+     "verdict": "malicious",
+     "reliability": 0.85,
+     "first_seen": "2026-05-18 19:08:27",
+     "last_seen": "2026-06-11 10:05:14",
+     "confidence": 100,
+     "malware_name": "js.clearfake",
+     "comment": null,
+     "reporter_count": null,
+     "tags": [
+      "clearfake"
+     ],
+     "native_categories": [
+      "payload_delivery"
+     ],
+     "source_refs": {},
+     "extra": {
+      "malware_printable": "ClearFake",
+      "threatfox_ioc": "1816091"
+     }
+    },
+    {
+     "source": "threatfox",
+     "classification_type": "malware-distribution",
+     "verdict": "malicious",
+     "reliability": 0.85,
+     "first_seen": "2026-08-23 14:19:10",
+     "last_seen": null,
+     "confidence": 100,
+     "malware_name": "js.clearfake",
+     "comment": null,
+     "reporter_count": null,
+     "tags": [
+      "ClearFake",
+      "mac-0xdcf2",
+      "macos"
+     ],
+     "native_categories": [
+      "payload_delivery"
+     ],
+     "source_refs": {},
+     "extra": {
+      "malware_printable": "ClearFake",
+      "threatfox_ioc": "1885397"
+     }
+    },
+    {
+     "source": "threatfox",
+     "classification_type": "malware-distribution",
+     "verdict": "malicious",
+     "reliability": 0.85,
+     "first_seen": "2026-10-09 21:02:39",
+     "last_seen": null,
+     "confidence": 100,
+     "malware_name": "js.iclickfix",
+     "comment": null,
+     "reporter_count": null,
+     "tags": [
+      "ClickFix",
+      "Mac"
+     ],
+     "native_categories": [
+      "payload_delivery"
+     ],
+     "source_refs": {},
+     "extra": {
+      "malware_printable": "IClickFix",
+      "threatfox_ioc": "1959188"
+     }
+    },
+    {
+     "source": "threatfox",
+     "classification_type": "malware",
+     "verdict": "malicious",
+     "reliability": 0.85,
+     "first_seen": "2026-11-24 12:27:23",
+     "last_seen": null,
+     "confidence": 75,
+     "malware_name": "win.coinminer",
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [
+      "payload"
+     ],
+     "source_refs": {},
+     "extra": {
+      "malware_printable": "Coinminer",
+      "threatfox_ioc": "2049586"
+     }
+    },
+    {
+     "source": "threatfox",
+     "classification_type": "malware-distribution",
+     "verdict": "malicious",
+     "reliability": 0.85,
+     "first_seen": "2026-08-03 07:33:23",
+     "last_seen": null,
+     "confidence": 100,
+     "malware_name": "js.clearfake",
+     "comment": null,
+     "reporter_count": null,
+     "tags": [
+      "ClearFake",
+      "win-0x0cd5",
+      "windows"
+     ],
+     "native_categories": [
+      "payload_delivery"
+     ],
+     "source_refs": {},
+     "extra": {
+      "malware_printable": "ClearFake",
+      "threatfox_ioc": "1867641"
+     }
+    },
+    {
+     "source": "threatfox",
+     "classification_type": "malware",
+     "verdict": "malicious",
+     "reliability": 0.85,
+     "first_seen": "2026-10-03 14:46:47",
+     "last_seen": null,
+     "confidence": 100,
+     "malware_name": "elf.mirai",
+     "comment": null,
+     "reporter_count": null,
+     "tags": [
+      "elf",
+      "Mirai"
+     ],
+     "native_categories": [
+      "payload"
+     ],
+     "source_refs": {},
+     "extra": {
+      "malware_printable": "Mirai",
+      "threatfox_ioc": "1948760"
+     }
+    },
+    {
+     "source": "threatfox",
+     "classification_type": "malware-distribution",
+     "verdict": "malicious",
+     "reliability": 0.85,
+     "first_seen": "2026-08-09 11:23:28",
+     "last_seen": null,
+     "confidence": 100,
+     "malware_name": "js.clearfake",
+     "comment": null,
+     "reporter_count": null,
+     "tags": [
+      "ClearFake",
+      "win-0x0cd5",
+      "windows"
+     ],
+     "native_categories": [
+      "payload_delivery"
+     ],
+     "source_refs": {},
+     "extra": {
+      "malware_printable": "ClearFake",
+      "threatfox_ioc": "1871302"
+     }
+    },
+    {
+     "source": "threatfox",
+     "classification_type": "malware",
+     "verdict": "malicious",
+     "reliability": 0.85,
+     "first_seen": "2026-11-10 05:58:21",
+     "last_seen": null,
+     "confidence": 85,
+     "malware_name": "unknown_loader",
+     "comment": null,
+     "reporter_count": null,
+     "tags": [
+      "elf",
+      "loader"
+     ],
+     "native_categories": [
+      "payload"
+     ],
+     "source_refs": {},
+     "extra": {
+      "malware_printable": "Unknown Loader",
+      "threatfox_ioc": "2022742"
+     }
+    },
+    {
+     "source": "threatfox",
+     "classification_type": "malware",
+     "verdict": "malicious",
+     "reliability": 0.85,
+     "first_seen": "2026-12-05 06:02:20",
+     "last_seen": null,
+     "confidence": 100,
+     "malware_name": "win.vshell",
+     "comment": null,
+     "reporter_count": null,
+     "tags": [
+      "exe",
+      "pe",
+      "VShell"
+     ],
+     "native_categories": [
+      "payload"
+     ],
+     "source_refs": {},
+     "extra": {
+      "malware_printable": "VShell",
+      "threatfox_ioc": "2074155"
+     }
+    },
+    {
+     "source": "threatfox",
+     "classification_type": "malware",
+     "verdict": "malicious",
+     "reliability": 0.85,
+     "first_seen": "2026-09-27 08:14:42",
+     "last_seen": null,
+     "confidence": 50,
+     "malware_name": "win.asyncrat",
+     "comment": null,
+     "reporter_count": null,
+     "tags": [
+      "asyncrat",
+      "rat"
+     ],
+     "native_categories": [
+      "payload"
+     ],
+     "source_refs": {},
+     "extra": {
+      "malware_printable": "AsyncRAT",
+      "threatfox_ioc": "1938262"
+     }
+    },
+    {
+     "source": "threatfox",
+     "classification_type": "phishing",
+     "verdict": "malicious",
+     "reliability": 0.85,
+     "first_seen": "2026-11-21 04:17:19",
+     "last_seen": null,
+     "confidence": 75,
+     "malware_name": "win.skimer",
+     "comment": null,
+     "reporter_count": null,
+     "tags": [
+      "skimming",
+      "victim"
+     ],
+     "native_categories": [
+      "cc_skimming"
+     ],
+     "source_refs": {},
+     "extra": {
+      "malware_printable": "Skimer",
+      "threatfox_ioc": "2037498"
+     }
+    },
+    {
+     "source": "threatfox",
+     "classification_type": "malware-distribution",
+     "verdict": "malicious",
+     "reliability": 0.85,
+     "first_seen": "2026-07-28 16:50:06",
+     "last_seen": null,
+     "confidence": 100,
+     "malware_name": "js.clearfake",
+     "comment": null,
+     "reporter_count": null,
+     "tags": [
+      "ClearFake",
+      "win-0x0cd5",
+      "windows"
+     ],
+     "native_categories": [
+      "payload_delivery"
+     ],
+     "source_refs": {},
+     "extra": {
+      "malware_printable": "ClearFake",
+      "threatfox_ioc": "1861651"
+     }
+    },
+    {
+     "source": "threatfox",
+     "classification_type": "malware-distribution",
+     "verdict": "malicious",
+     "reliability": 0.85,
+     "first_seen": "2026-08-13 05:37:00",
+     "last_seen": null,
+     "confidence": 100,
+     "malware_name": "js.clearfake",
+     "comment": null,
+     "reporter_count": null,
+     "tags": [
+      "ClearFake",
+      "win-0x4679",
+      "windows"
+     ],
+     "native_categories": [
+      "payload_delivery"
+     ],
+     "source_refs": {},
+     "extra": {
+      "malware_printable": "ClearFake",
+      "threatfox_ioc": "1873440"
+     }
+    },
+    {
+     "source": "threatfox",
+     "classification_type": "malware",
+     "verdict": "malicious",
+     "reliability": 0.85,
+     "first_seen": "2026-09-20 14:22:03",
+     "last_seen": null,
+     "confidence": 50,
+     "malware_name": "win.asyncrat",
+     "comment": null,
+     "reporter_count": null,
+     "tags": [
+      "asyncrat",
+      "rat"
+     ],
+     "native_categories": [
+      "payload"
+     ],
+     "source_refs": {},
+     "extra": {
+      "malware_printable": "AsyncRAT",
+      "threatfox_ioc": "1925453"
+     }
+    },
+    {
+     "source": "threatfox",
+     "classification_type": "malware",
+     "verdict": "malicious",
+     "reliability": 0.85,
+     "first_seen": "2026-11-24 04:05:45",
+     "last_seen": null,
+     "confidence": 90,
+     "malware_name": "unknown",
+     "comment": null,
+     "reporter_count": null,
+     "tags": [
+      "EasyShell",
+      "elf",
+      "macho",
+      "RAT",
+      "Rust",
+      "SnoopyTriage"
+     ],
+     "native_categories": [
+      "payload"
+     ],
+     "source_refs": {},
+     "extra": {
+      "malware_printable": "Unknown malware",
+      "threatfox_ioc": "2048070"
+     }
+    },
+    {
+     "source": "threatfox",
+     "classification_type": "malware",
+     "verdict": "malicious",
+     "reliability": 0.85,
+     "first_seen": "2026-12-09 14:35:23",
+     "last_seen": null,
+     "confidence": 75,
+     "malware_name": "unknown",
+     "comment": null,
+     "reporter_count": null,
+     "tags": [
+      "SnoopyTriage"
+     ],
+     "native_categories": [
+      "payload"
+     ],
+     "source_refs": {},
+     "extra": {
+      "malware_printable": "Unknown malware",
+      "threatfox_ioc": "2086345"
+     }
+    },
+    {
+     "source": "threatfox",
+     "classification_type": "malware",
+     "verdict": "malicious",
+     "reliability": 0.85,
+     "first_seen": "2026-08-07 20:13:17",
+     "last_seen": null,
+     "confidence": 95,
+     "malware_name": "win.netwire",
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [
+      "payload"
+     ],
+     "source_refs": {},
+     "extra": {
+      "malware_printable": "NetWire RC",
+      "threatfox_ioc": "1870391"
+     }
+    },
+    {
+     "source": "threatfox",
+     "classification_type": "malware",
+     "verdict": "malicious",
+     "reliability": 0.85,
+     "first_seen": "2026-09-27 08:14:52",
+     "last_seen": null,
+     "confidence": 50,
+     "malware_name": "win.asyncrat",
+     "comment": null,
+     "reporter_count": null,
+     "tags": [
+      "asyncrat",
+      "rat"
+     ],
+     "native_categories": [
+      "payload"
+     ],
+     "source_refs": {},
+     "extra": {
+      "malware_printable": "AsyncRAT",
+      "threatfox_ioc": "1938429"
+     }
+    },
+    {
+     "source": "threatfox",
+     "classification_type": "malware",
+     "verdict": "malicious",
+     "reliability": 0.85,
+     "first_seen": "2026-08-14 12:09:55",
+     "last_seen": null,
+     "confidence": 95,
+     "malware_name": "win.vidar",
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [
+      "payload"
+     ],
+     "source_refs": {},
+     "extra": {
+      "malware_printable": "Vidar",
+      "threatfox_ioc": "1874825"
+     }
+    },
+    {
+     "source": "threatfox",
+     "classification_type": "malware",
+     "verdict": "malicious",
+     "reliability": 0.85,
+     "first_seen": "2026-07-13 06:01:20",
+     "last_seen": null,
+     "confidence": 75,
+     "malware_name": "apk.triada",
+     "comment": null,
+     "reporter_count": null,
+     "tags": [
+      "Android",
+      "apk",
+      "GBWhatsApp",
+      "Triada"
+     ],
+     "native_categories": [
+      "payload"
+     ],
+     "source_refs": {},
+     "extra": {
+      "malware_printable": "Triada",
+      "threatfox_ioc": "1849472"
+     }
+    },
+    {
+     "source": "threatfox",
+     "classification_type": "malware",
+     "verdict": "malicious",
+     "reliability": 0.85,
+     "first_seen": "2026-09-01 01:41:03",
+     "last_seen": null,
+     "confidence": 95,
+     "malware_name": "win.vidar",
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [
+      "payload"
+     ],
+     "source_refs": {},
+     "extra": {
+      "malware_printable": "Vidar",
+      "threatfox_ioc": "1892179"
+     }
+    },
+    {
+     "source": "threatfox",
+     "classification_type": "malware",
+     "verdict": "malicious",
+     "reliability": 0.85,
+     "first_seen": "2026-06-21 16:39:52",
+     "last_seen": null,
+     "confidence": 95,
+     "malware_name": "win.vidar",
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [
+      "payload"
+     ],
+     "source_refs": {},
+     "extra": {
+      "malware_printable": "Vidar",
+      "threatfox_ioc": "1834808"
+     }
+    },
+    {
+     "source": "threatfox",
+     "classification_type": "malware-distribution",
+     "verdict": "malicious",
+     "reliability": 0.85,
+     "first_seen": "2026-10-09 23:30:53",
+     "last_seen": null,
+     "confidence": 90,
+     "malware_name": "unknown",
+     "comment": null,
+     "reporter_count": null,
+     "tags": [
+      "ClickFix"
+     ],
+     "native_categories": [
+      "payload_delivery"
+     ],
+     "source_refs": {},
+     "extra": {
+      "malware_printable": "Unknown malware",
+      "threatfox_ioc": "1959567"
+     }
+    },
+    {
+     "source": "threatfox",
+     "classification_type": "malware-distribution",
+     "verdict": "malicious",
+     "reliability": 0.85,
+     "first_seen": "2026-08-18 15:31:00",
+     "last_seen": null,
+     "confidence": 90,
+     "malware_name": "unknown",
+     "comment": null,
+     "reporter_count": null,
+     "tags": [
+      "ClickFix"
+     ],
+     "native_categories": [
+      "payload_delivery"
+     ],
+     "source_refs": {},
+     "extra": {
+      "malware_printable": "Unknown malware",
+      "threatfox_ioc": "1880975"
+     }
+    },
+    {
+     "source": "threatfox",
+     "classification_type": "c2-server",
+     "verdict": "malicious",
+     "reliability": 0.85,
+     "first_seen": "2026-06-14 12:13:26",
+     "last_seen": null,
+     "confidence": 100,
+     "malware_name": "unknown",
+     "comment": null,
+     "reporter_count": null,
+     "tags": [
+      "popa",
+      "proxybotnet"
+     ],
+     "native_categories": [
+      "botnet_cc"
+     ],
+     "source_refs": {},
+     "extra": {
+      "malware_printable": "Unknown malware",
+      "threatfox_ioc": "1824741"
+     }
+    },
+    {
+     "source": "threatfox",
+     "classification_type": "c2-server",
+     "verdict": "malicious",
+     "reliability": 0.85,
+     "first_seen": "2026-07-26 14:50:42",
+     "last_seen": null,
+     "confidence": 75,
+     "malware_name": "win.remcos",
+     "comment": null,
+     "reporter_count": null,
+     "tags": [
+      "remcos"
+     ],
+     "native_categories": [
+      "botnet_cc"
+     ],
+     "source_refs": {},
+     "extra": {
+      "malware_printable": "Remcos",
+      "threatfox_ioc": "1858499"
+     }
+    },
+    {
+     "source": "threatfox",
+     "classification_type": "malware-distribution",
+     "verdict": "malicious",
+     "reliability": 0.85,
+     "first_seen": "2026-11-15 19:18:24",
+     "last_seen": "2026-11-18 12:14:17",
+     "confidence": 90,
+     "malware_name": "unknown",
+     "comment": null,
+     "reporter_count": null,
+     "tags": [
+      "ClickFix",
+      "compromised"
+     ],
+     "native_categories": [
+      "payload_delivery"
+     ],
+     "source_refs": {},
+     "extra": {
+      "malware_printable": "Unknown malware",
+      "threatfox_ioc": "2030468"
+     }
+    },
+    {
+     "source": "threatfox",
+     "classification_type": "malware",
+     "verdict": "malicious",
+     "reliability": 0.85,
+     "first_seen": "2026-10-03 06:47:01",
+     "last_seen": null,
+     "confidence": 100,
+     "malware_name": "elf.mirai",
+     "comment": null,
+     "reporter_count": null,
+     "tags": [
+      "elf",
+      "Mirai"
+     ],
+     "native_categories": [
+      "payload"
+     ],
+     "source_refs": {},
+     "extra": {
+      "malware_printable": "Mirai",
+      "threatfox_ioc": "1947458"
+     }
+    },
+    {
+     "source": "threatfox",
+     "classification_type": "malware",
+     "verdict": "malicious",
+     "reliability": 0.85,
+     "first_seen": "2026-12-04 18:36:10",
+     "last_seen": null,
+     "confidence": 75,
+     "malware_name": "unknown",
+     "comment": null,
+     "reporter_count": null,
+     "tags": [
+      "SnoopyTriage"
+     ],
+     "native_categories": [
+      "payload"
+     ],
+     "source_refs": {},
+     "extra": {
+      "malware_printable": "Unknown malware",
+      "threatfox_ioc": "2072728"
+     }
+    },
+    {
+     "source": "threatfox",
+     "classification_type": "malware-distribution",
+     "verdict": "malicious",
+     "reliability": 0.85,
+     "first_seen": "2026-12-05 08:02:39",
+     "last_seen": null,
+     "confidence": 100,
+     "malware_name": "win.mops_stealer",
+     "comment": null,
+     "reporter_count": null,
+     "tags": [
+      "fake-cheat",
+      "MopsStealer",
+      "RAT",
+      "TrojanPony"
+     ],
+     "native_categories": [
+      "payload_delivery"
+     ],
+     "source_refs": {},
+     "extra": {
+      "malware_printable": "MopsStealer",
+      "threatfox_ioc": "2074326"
+     }
+    },
+    {
+     "source": "threatfox",
+     "classification_type": "malware",
+     "verdict": "malicious",
+     "reliability": 0.85,
+     "first_seen": "2026-08-08 17:26:40",
+     "last_seen": null,
+     "confidence": 95,
+     "malware_name": "win.prometei",
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [
+      "payload"
+     ],
+     "source_refs": {},
+     "extra": {
+      "malware_printable": "Prometei",
+      "threatfox_ioc": "1870962"
+     }
+    },
+    {
+     "source": "threatfox",
+     "classification_type": "malware",
+     "verdict": "malicious",
+     "reliability": 0.85,
+     "first_seen": "2026-11-05 14:34:51",
+     "last_seen": "2026-11-06 14:35:15",
+     "confidence": 95,
+     "malware_name": "win.nanocore",
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [
+      "payload"
+     ],
+     "source_refs": {},
+     "extra": {
+      "malware_printable": "Nanocore RAT",
+      "threatfox_ioc": "2016000"
+     }
+    },
+    {
+     "source": "tweetfeed",
+     "classification_type": "other",
+     "verdict": "malicious",
+     "reliability": 0.5,
+     "first_seen": "2025-12-15T11:30:28",
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {
+      "reporter": "skocherhan",
+      "tweet_url": "https://x.com/skocherhan/status/2000528883154620631"
+     }
+    },
+    {
+     "source": "tweetfeed",
+     "classification_type": "other",
+     "verdict": "malicious",
+     "reliability": 0.5,
+     "first_seen": "2026-12-07T13:53:37",
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {
+      "reporter": "smica83",
+      "tweet_url": "https://x.com/smica83/status/2129937376248017022"
+     }
+    },
+    {
+     "source": "tweetfeed",
+     "classification_type": "other",
+     "verdict": "malicious",
+     "reliability": 0.5,
+     "first_seen": "2026-12-08T22:31:23",
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {
+      "reporter": "1ZRR4H",
+      "tweet_url": "https://x.com/1ZRR4H/status/2130430064860790817"
+     }
+    },
+    {
+     "source": "tweetfeed",
+     "classification_type": "other",
+     "verdict": "malicious",
+     "reliability": 0.5,
+     "first_seen": "2026-08-24T03:03:06",
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {
+      "reporter": "bomccss",
+      "tweet_url": "https://x.com/bomccss/status/2091722942363455705"
+     }
+    },
+    {
+     "source": "tweetfeed",
+     "classification_type": "other",
+     "verdict": "malicious",
+     "reliability": 0.5,
+     "first_seen": "2026-11-19T03:54:13",
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [
+      "#MustangPanda"
+     ],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {
+      "reporter": "Chilaikun",
+      "tweet_url": "https://x.com/Chilaikun/status/2123263549753655391"
+     }
+    },
+    {
+     "source": "tweetfeed",
+     "classification_type": "other",
+     "verdict": "malicious",
+     "reliability": 0.5,
+     "first_seen": "2026-07-30T06:39:00",
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [
+      "#WsgiDAV",
+      "#opendir"
+     ],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {
+      "reporter": "d1v35hresearch",
+      "tweet_url": "https://x.com/d1v35hresearch/status/2082717809445056582"
+     }
+    },
+    {
+     "source": "tweetfeed",
+     "classification_type": "phishing",
+     "verdict": "malicious",
+     "reliability": 0.5,
+     "first_seen": "2026-10-20T16:52:46",
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [
+      "#phishing"
+     ],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {
+      "reporter": "Malwarehunterr",
+      "tweet_url": "https://x.com/Malwarehunterr/status/2112587844342649117"
+     }
+    },
+    {
+     "source": "tweetfeed",
+     "classification_type": "other",
+     "verdict": "malicious",
+     "reliability": 0.5,
+     "first_seen": "2026-11-21T15:20:44",
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [
+      "#scam"
+     ],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {
+      "reporter": "Malwarehunterr",
+      "tweet_url": "https://x.com/Malwarehunterr/status/2124161092381462743"
+     }
+    },
+    {
+     "source": "tweetfeed",
+     "classification_type": "other",
+     "verdict": "malicious",
+     "reliability": 0.5,
+     "first_seen": "2026-12-08T09:28:44",
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {
+      "reporter": "skocherhan",
+      "tweet_url": "https://x.com/skocherhan/status/2130233104564617601"
+     }
+    },
+    {
+     "source": "tweetfeed",
+     "classification_type": "phishing",
+     "verdict": "malicious",
+     "reliability": 0.5,
+     "first_seen": "2026-10-03T01:03:45",
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [
+      "#phishing"
+     ],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {
+      "reporter": "scanmalware",
+      "tweet_url": "https://x.com/scanmalware/status/2106188420917686612"
+     }
+    },
+    {
+     "source": "tweetfeed",
+     "classification_type": "other",
+     "verdict": "malicious",
+     "reliability": 0.5,
+     "first_seen": "2026-01-05T12:29:53",
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {
+      "reporter": "CarlyGriggs13",
+      "tweet_url": "https://x.com/CarlyGriggs13/status/2008153981198172329"
+     }
+    },
+    {
+     "source": "tweetfeed",
+     "classification_type": "phishing",
+     "verdict": "malicious",
+     "reliability": 0.5,
+     "first_seen": "2026-01-07T16:13:48",
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [
+      "#phishing",
+      "#scam"
+     ],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {
+      "reporter": "c9lab_soc",
+      "tweet_url": "https://x.com/c9lab_soc/status/2008935105541358029"
+     }
+    },
+    {
+     "source": "tweetfeed",
+     "classification_type": "malware",
+     "verdict": "malicious",
+     "reliability": 0.5,
+     "first_seen": "2026-11-27T21:22:17",
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [
+      "#Android",
+      "#malware"
+     ],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {
+      "reporter": "Merlax_",
+      "tweet_url": "https://x.com/Merlax_/status/2126426410114068613"
+     }
+    },
+    {
+     "source": "tweetfeed",
+     "classification_type": "other",
+     "verdict": "malicious",
+     "reliability": 0.5,
+     "first_seen": "2026-12-09T21:01:37",
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {
+      "reporter": "skocherhan",
+      "tweet_url": "https://x.com/skocherhan/status/2130769862204989813"
+     }
+    },
+    {
+     "source": "tweetfeed",
+     "classification_type": "phishing",
+     "verdict": "malicious",
+     "reliability": 0.5,
+     "first_seen": "2026-05-17T08:02:00",
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [
+      "#phishing"
+     ],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {
+      "reporter": "skocherhan",
+      "tweet_url": "https://x.com/skocherhan/status/2055921967534928228"
+     }
+    },
+    {
+     "source": "tweetfeed",
+     "classification_type": "phishing",
+     "verdict": "malicious",
+     "reliability": 0.5,
+     "first_seen": "2026-08-09T23:18:24",
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [
+      "#phishing"
+     ],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {
+      "reporter": "skocherhan",
+      "tweet_url": "https://x.com/skocherhan/status/2086592966127177859"
+     }
+    },
+    {
+     "source": "tweetfeed",
+     "classification_type": "phishing",
+     "verdict": "malicious",
+     "reliability": 0.5,
+     "first_seen": "2026-07-27T04:33:00",
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [
+      "#phishing"
+     ],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {
+      "reporter": "tial_cl",
+      "tweet_url": "https://x.com/tial_cl/status/2081598767409647929"
+     }
+    },
+    {
+     "source": "tweetfeed",
+     "classification_type": "other",
+     "verdict": "malicious",
+     "reliability": 0.5,
+     "first_seen": "2026-04-21T12:51:29",
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {
+      "reporter": "500mk500",
+      "tweet_url": "https://x.com/500mk500/status/2046572531251913108"
+     }
+    },
+    {
+     "source": "tweetfeed",
+     "classification_type": "other",
+     "verdict": "malicious",
+     "reliability": 0.5,
+     "first_seen": "2026-01-12T14:15:48",
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {
+      "reporter": "CarlyGriggs13",
+      "tweet_url": "https://x.com/CarlyGriggs13/status/2010717350144655855"
+     }
+    },
+    {
+     "source": "tweetfeed",
+     "classification_type": "other",
+     "verdict": "malicious",
+     "reliability": 0.5,
+     "first_seen": "2026-07-12T08:16:00",
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {
+      "reporter": "smica83",
+      "tweet_url": "https://x.com/smica83/status/2076219098476732847"
+     }
+    },
+    {
+     "source": "tweetfeed",
+     "classification_type": "other",
+     "verdict": "malicious",
+     "reliability": 0.5,
+     "first_seen": "2026-01-03T01:52:45",
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {
+      "reporter": "CarlyGriggs13",
+      "tweet_url": "https://x.com/CarlyGriggs13/status/2007268865542369479"
+     }
+    },
+    {
+     "source": "tweetfeed",
+     "classification_type": "other",
+     "verdict": "malicious",
+     "reliability": 0.5,
+     "first_seen": "2026-05-17T20:30:00",
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {
+      "reporter": "skocherhan",
+      "tweet_url": "https://x.com/skocherhan/status/2056110040017191018"
+     }
+    },
+    {
+     "source": "tweetfeed",
+     "classification_type": "phishing",
+     "verdict": "malicious",
+     "reliability": 0.5,
+     "first_seen": "2026-10-14T13:39:43",
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [
+      "#phishing"
+     ],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {
+      "reporter": "masaomi346",
+      "tweet_url": "https://x.com/masaomi346/status/2110364935297589439"
+     }
+    },
+    {
+     "source": "tweetfeed",
+     "classification_type": "other",
+     "verdict": "malicious",
+     "reliability": 0.5,
+     "first_seen": "2026-07-06T14:32:00",
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [
+      "#Dcrat"
+     ],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {
+      "reporter": "skocherhan",
+      "tweet_url": "https://x.com/skocherhan/status/2074139330021372332"
+     }
+    },
+    {
+     "source": "tweetfeed",
+     "classification_type": "c2-server",
+     "verdict": "malicious",
+     "reliability": 0.5,
+     "first_seen": "2026-07-21T10:07:00",
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [
+      "#AsyncRAT"
+     ],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {
+      "reporter": "skocherhan",
+      "tweet_url": "https://x.com/skocherhan/status/2079508536132845897"
+     }
+    },
+    {
+     "source": "tweetfeed",
+     "classification_type": "other",
+     "verdict": "malicious",
+     "reliability": 0.5,
+     "first_seen": "2026-05-24T18:33:00",
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [
+      "#DPRK",
+      "#Kimsuky"
+     ],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {
+      "reporter": "skocherhan",
+      "tweet_url": "https://x.com/skocherhan/status/2058617342477701164"
+     }
+    },
+    {
+     "source": "tweetfeed",
+     "classification_type": "other",
+     "verdict": "malicious",
+     "reliability": 0.5,
+     "first_seen": "2025-12-29T17:20:41",
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {
+      "reporter": "smica83",
+      "tweet_url": "https://x.com/smica83/status/2005690449097527578"
+     }
+    },
+    {
+     "source": "tweetfeed",
+     "classification_type": "c2-server",
+     "verdict": "malicious",
+     "reliability": 0.5,
+     "first_seen": "2025-12-17T21:00:03",
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [
+      "#C2"
+     ],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {
+      "reporter": "threatquery",
+      "tweet_url": "https://x.com/threatquery/status/2001396999543751168"
+     }
+    },
+    {
+     "source": "tweetfeed",
+     "classification_type": "other",
+     "verdict": "malicious",
+     "reliability": 0.5,
+     "first_seen": "2026-01-29T13:09:26",
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {
+      "reporter": "CarlyGriggs13",
+      "tweet_url": "https://x.com/CarlyGriggs13/status/2016861245056680375"
+     }
+    },
+    {
+     "source": "tweetfeed",
+     "classification_type": "other",
+     "verdict": "malicious",
+     "reliability": 0.5,
+     "first_seen": "2026-07-12T16:51:00",
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [
+      "#DPRK",
+      "#Kimsuky"
+     ],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {
+      "reporter": "skocherhan",
+      "tweet_url": "https://x.com/skocherhan/status/2076348659956953492"
+     }
+    },
+    {
+     "source": "tweetfeed",
+     "classification_type": "other",
+     "verdict": "malicious",
+     "reliability": 0.5,
+     "first_seen": "2026-11-03T09:45:03",
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {
+      "reporter": "malwrhunterteam",
+      "tweet_url": "https://x.com/malwrhunterteam/status/2117553636213473680"
+     }
+    },
+    {
+     "source": "tweetfeed",
+     "classification_type": "phishing",
+     "verdict": "malicious",
+     "reliability": 0.5,
+     "first_seen": "2026-09-07T22:49:11",
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [
+      "#phishing"
+     ],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {
+      "reporter": "skocherhan",
+      "tweet_url": "https://x.com/skocherhan/status/2097094859790168464"
+     }
+    },
+    {
+     "source": "tweetfeed",
+     "classification_type": "other",
+     "verdict": "malicious",
+     "reliability": 0.5,
+     "first_seen": "2026-01-30T16:48:01",
+     "last_seen": null,
+     "confidence": null,
+     "malware_name": null,
+     "comment": null,
+     "reporter_count": null,
+     "tags": [],
+     "native_categories": [],
+     "source_refs": {},
+     "extra": {
+      "reporter": "CarlyGriggs13",
+      "tweet_url": "https://x.com/CarlyGriggs13/status/2017278638534590732"
+     }
+    }
+   ],
+   "groups": [
+    [
+     "blacklist",
+     [
+      1,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      17,
+      18,
+      19,
+      20,
+      21,
+      22,
+      23,
+      24,
+      25,
+      26,
+      27,
+      28,
+      29,
+      30,
+      31,
+      32,
+      33,
+      34,
+      35,
+      36,
+      37,
+      38,
+      39,
+      40,
+      41,
+      42,
+      43,
+      44,
+      45
+     ]
+    ],
+    [
+     "c2-server",
+     [
+      46,
+      79,
+      80,
+      111,
+      114
+     ]
+    ],
+    [
+     "malware",
+     [
+      47,
+      48,
+      49,
+      50,
+      54,
+      58,
+      60,
+      62,
+      63,
+      64,
+      68,
+      69,
+      70,
+      71,
+      72,
+      73,
+      74,
+      75,
+      76,
+      82,
+      83,
+      85,
+      86,
+      99
+     ]
+    ],
+    [
+     "malware-distribution",
+     [
+      51,
+      52,
+      53,
+      55,
+      56,
+      57,
+      59,
+      61,
+      66,
+      67,
+      77,
+      78,
+      81,
+      84
+     ]
+    ],
+    [
+     "other",
+     [
+      87,
+      88,
+      89,
+      90,
+      91,
+      92,
+      94,
+      95,
+      97,
+      100,
+      104,
+      105,
+      106,
+      107,
+      108,
+      110,
+      112,
+      113,
+      115,
+      116,
+      117,
+      119
+     ]
+    ],
+    [
+     "phishing",
+     [
+      65,
+      93,
+      96,
+      98,
+      101,
+      102,
+      103,
+      109,
+      118
+     ]
+    ],
+    [
+     "scanner",
+     [
+      0,
+      2,
+      3
+     ]
+    ]
+   ],
+   "expect": {
+    "opinions": 0,
+    "fused_indicators": 7
+   }
   }
  ]
 }
