@@ -4,6 +4,9 @@
   python -m ipdb._eval --rebuild     # rebuild the frozen benchmark corpus
   python -m ipdb._eval --all         # per-source verdict table (no ranking in v1)
   python -m ipdb._eval --model       # corroboration-contrast model over all sources + acceptance suite
+  python -m ipdb._eval --exclusive <feed>   # 候选 feed IP 排他率探针(2026-10-18)
+  python -m ipdb._eval --keyed-overlap <feed>  # 候选文件键重合探针(#1012,只读证据索引)
+  python -m ipdb._eval --keyed-scorecard       # 键证据记分卡(#1012,源×键型,只读证据索引)
   python -m ipdb._eval --temporal    # λ_s prequential confirmation rate over model history (W1)
   python -m ipdb._eval --consensus-share  # 源可靠度试算(#544 C,只测量不持门)
   python -m ipdb._eval --sentinel <source>  # 物化生效性哨兵(Q18 §3.2, materialize_source.sh 2/3)
@@ -973,6 +976,52 @@ def main(argv=None):
             for s, k in res["coverage_sources"].items():
                 print(f"    {s:<24} {k}")
             print(f"[exclusive-sample] {res['exclusive_sample']}")
+        return
+
+    # ── --keyed-overlap / --keyed-scorecard(#1012 E0/E1)──────────
+    # 只读证据索引,不调 load_db():重合与独占只读键集就能算(设计稿
+    # §3.2),不跑融合;也不在 --exclusive 里分支——#1012 验收要 IP
+    # 输出与改前逐字相同,--exclusive 的代码路径不多一个分支最容易证明。
+    if cfg.keyed_scorecard:
+        import ipdb._registry as _regmod
+        from . import keyed_evidence as _ke
+        # 只引模块取属性:在 main() 里 from-import ControlAbort 会把该名
+        # 变成本函数局部变量,把前面 --exclusive 分支的 except ControlAbort
+        # 打成 UnboundLocalError(exclusive.py 同名异常两处共用)。
+        try:
+            res = _ke.run_scorecard(_regmod, asof=cfg.asof)
+        except _ke.NoKeyStore as e:
+            if cfg.json:
+                _json_error("no_key_store", str(e), _JSON_HINT, rc=2)
+            print(str(e), file=sys.stderr)
+            sys.exit(2)
+        if cfg.json:
+            print(json.dumps(res, ensure_ascii=False, indent=1))
+        else:
+            print(_ke.scorecard_text(res))
+        return
+
+    if cfg.keyed_overlap:
+        import ipdb._registry as _regmod
+        from . import keyed_evidence as _ke
+        try:
+            res = _ke.run_overlap_probe(_regmod, cfg.keyed_overlap,
+                                        seed=cfg.seed)
+        except _ke.ControlAbort as e:
+            if cfg.json:
+                _json_error("control_failed", str(e), _JSON_HINT, rc=2)
+            print(str(e), file=sys.stderr)
+            sys.exit(2)
+        except (ValueError, OSError) as e:
+            # abort 族:零候选键(空分母不冒充 0)+ feed 文件缺失/不可读
+            if cfg.json:
+                _json_error("bad_feed", str(e), _JSON_HINT, rc=2)
+            print(str(e), file=sys.stderr)
+            sys.exit(2)
+        if cfg.json:
+            print(json.dumps(res, ensure_ascii=False, indent=1))
+        else:
+            print(_ke.overlap_text(res))
         return
 
     if cfg.json:
