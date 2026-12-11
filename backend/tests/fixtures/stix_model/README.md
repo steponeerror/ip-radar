@@ -97,3 +97,37 @@ Google/Quad9 addresses).
 - Cross-process byte-identity (determinism gate 5c) is NOT asserted by a
   test (same process twice is gate 5a); rebuilding the corpus twice and
   diffing the bundles is the manual check.
+
+## A2 samples (2026-12-11, worktree feat/678-a2-stix)
+
+Appended by `dev/678-a2/add_synthetic_a2.py` (untracked, idempotent: removes
+existing `syn-a2-*` / `perf-*` ids then re-appends; byte-stability gate
+asserts the pre-existing file is canonical `json.dumps(…, indent=1)` form).
+Per-sample assertions live in `tests/core/test_stix_model_shapes.py`
+(id-addressed: a missing sample is red, so the shape cannot silently vanish).
+
+| id | what it pins |
+|---|---|
+| syn-a2-accusing-comment | comment → evidence indicator `description` |
+| syn-a2-other-comment | benign row comment → observed-data `x_ipradar_comment` |
+| syn-a2-source-refs | scalar `source_refs` dict → `x_ipradar_source_refs` verbatim |
+| syn-a2-ts-spellings | 5 first_seen spellings, each its own object, raw strings preserved |
+| syn-a2-native-confidence-odd | native confidence 62.5 / 0 / 150 verbatim; no standard `confidence` |
+| syn-a2-dup-tags | raw-identical rows share one id (row_count 2), `labels` kept raw |
+| syn-a2-voting-detected-false | fused `x_algorithm=voting`; `x_ipradar_detected=False` lands |
+| syn-a2-error-no-rows | `x_ipradar_error` on report; no labels/evidence; object_refs = target only |
+| syn-a2-raw-differs-domain-upper / -domain-dot / -url-host | raw ≠ canonical → target `x_ipradar_raw_input` |
+| syn-a2-subdomain-attrs | subdomain-of relationship carries first_seen/last_seen/observations/trigger |
+| syn-a2-republish-both-ends | danmeuk_tor + tor_exits identities → derived-from |
+| syn-a2-republish-one-end | maltrail alone → no republish relationship |
+| syn-a2-authoritative-source | rir_abuse identity has non-empty `x_authoritative` |
+| syn-a2-no-location-no-asn | city+coords without country → no location object |
+| syn-a2-asn-zero | ASN 0 with as_name → no autonomous-system object |
+| syn-a2-zero-row-sources | one row for each of 32 evidence-producing sources that had zero rows |
+| perf-60 / perf-120 | real malicious rows stacked on one IPv4 (role=perf, timing only) |
+
+Deviation vs the A2 task table: the planned "5 spellings + Z-row same id"
+pair was dropped — merged evidence objects keep only the first row's raw
+spelling, so a same-seed/spelling-differing pair can never pass the
+evidence-roundtrip gate (1b). Same-id merge behavior is pinned by
+syn-a2-dup-tags instead.
