@@ -176,7 +176,10 @@ describe("ReverseLookupSection", () => {
     const show = await screen.findByRole("button", { name: "Show" });
     fireEvent.click(show);
     expect(await screen.findByText("Loading...")).toBeInTheDocument();
-    fireEvent.click(show);   // 在途再点:不发第二次
+    // 在途再点:读取中那颗按钮(禁用)接不到点击;禁用 + 在途守卫一起拆
+    // (变异 M4)才会发出第二发
+    const loadingBtn = await screen.findByRole("button", { name: "Show" });
+    fireEvent.click(loadingBtn);
     expect(fetchMock).toHaveBeenCalledTimes(1);
     release?.();
     expect(await screen.findByText("a.example.com")).toBeInTheDocument();

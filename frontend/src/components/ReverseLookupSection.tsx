@@ -161,6 +161,7 @@ export function ReverseLookupSection({ mode, entry, exclude, sectionClass, onRel
               type="button"
               disabled
               aria-busy="true"
+              onClick={() => void load(0)}
               className="min-h-6 rounded-md border border-zinc-700 px-2 text-xs text-zinc-300"
             >
               {t("result.reverse.show")}
