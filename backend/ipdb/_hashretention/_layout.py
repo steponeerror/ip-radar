@@ -79,8 +79,19 @@ def raw_dir(root: Path) -> Path:
     return Path(root) / "raw"
 
 
+def check_source_name(source: str) -> str:
+    """源名当路径分量校验(修批 P2-9):空名会把原始文件写到 raw/ 根下
+    (verify 和 rebuild 都不认),含 / 或 NUL 会逃出 raw/<源名>/ 目录,
+    '.' / '..' 是目录项特殊名。过不了 → RetentionError。"""
+    if (not source or source in (".", "..")
+            or "/" in source or "\x00" in source):
+        raise RetentionError(f"bad retention source name: {source!r}")
+    return source
+
+
 def raw_path(root: Path, source: str, day: date) -> Path:
     """原始证据行文件:raw/<源名>/<UTC 日期>.jsonl.gz,一天一个。"""
+    check_source_name(source)
     return raw_dir(root) / source / f"{day.isoformat()}.jsonl.gz"
 
 
@@ -249,6 +260,11 @@ def source_id_for(sources: dict, name: str) -> tuple[int, bool]:
     if name in ids:
         return ids[name], False
     sid = sources["next_id"]
+    if sid > 0xFFFF:
+        # 键里源编号只有 2 字节(修批 P2-9):到顶在分配前拒绝——不然编号先
+        # 落盘,轮里深处 put 时才 OverflowError(_layout 编码处的封顶)
+        raise RetentionError(
+            f"retention source id exhausted at {sid}: 2-byte key field full")
     ids[name] = sid
     sources["next_id"] = sid + 1
     return sid, True

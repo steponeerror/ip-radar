@@ -7,6 +7,7 @@
 才许重开——所以每个操作「开 → 用 → 关」,写环境只在拿锁期间开。
 """
 import fcntl
+import logging
 import os
 import shutil
 import time
@@ -27,6 +28,8 @@ from ipdb._sources import _lmdb
 
 DB_STATS = b"stats"        # 统计表:键同证据表,值定长 17 字节(_layout._STATS_STRUCT)
 DB_EVIDENCE = b"evidence"  # 证据表:值 = 该「哈希 × 源」最新一组证据行的标准 JSON(恒列表)
+_log = logging.getLogger(__name__)
+
 LOCK_WAIT_S = 120.0        # 等锁上限:单源一轮写入秒级,两个源同时重建是最多的情况
 LOCK_POLL_S = 0.2
 BATCH_COMMIT = 50_000      # 压缩整理拷贝批大小
@@ -72,11 +75,28 @@ def open_env_write(epoch_dir: Path, map_size: int):
 
 
 def open_env_read(epoch_dir: Path):
-    """读环境:readonly + lock=False(不与写者互斥;Unix 下删旧纪元目录不影响
-    已打开的文件)。目录缺 / 库坏由调用方转成 RetentionUnavailable。"""
-    env = lmdb.open(str(epoch_dir), subdir=True, max_dbs=2,
-                    readonly=True, lock=False)
+    """读环境:readonly + 带锁(修批 P2-1:留档索引每轮原地提交,读者要登记
+    读槽——lock=False 时写者可能复用读者还在读的页,读到撕页的值;只读+
+    带锁并不挡写者)。只读介质上开不了锁文件(lmdb.Error / PermissionError)
+    才退回 lock=False 并打 WARNING。目录缺 / 库坏由调用方转成
+    RetentionUnavailable。"""
+    try:
+        env = lmdb.open(str(epoch_dir), subdir=True, max_dbs=2, readonly=True)
+    except (lmdb.Error, PermissionError):
+        _log.warning("open_env_read %s: lock file unavailable (read-only "
+                     "medium?) — falling back to lock=False", epoch_dir)
+        env = lmdb.open(str(epoch_dir), subdir=True, max_dbs=2,
+                        readonly=True, lock=False)
     return env, env.open_db(DB_STATS), env.open_db(DB_EVIDENCE)
+
+
+def _data_mdb_size(env) -> int | None:
+    """索引库文件 data.mdb 的实际大小。env.path() 在 subdir=True 下是目录
+    (评审探针 3:目录项恒几千字节 ≠ 库文件大小,P1-3 的错根)。"""
+    try:
+        return os.path.getsize(os.path.join(env.path(), "data.mdb"))
+    except OSError:
+        return None
 
 
 def needs_compaction(env, stats_db, ev_db, *, factor: float = 2.0,
@@ -94,11 +114,8 @@ def needs_compaction(env, stats_db, ev_db, *, factor: float = 2.0,
             used += st["branch_pages"] + st["leaf_pages"] + st["overflow_pages"]
     if file_pages <= factor * used:
         return False
-    try:
-        size = os.path.getsize(env.path())
-    except OSError:
-        return False
-    return size >= min_file_bytes
+    size = _data_mdb_size(env)
+    return size is not None and size >= min_file_bytes
 
 
 def switch_ptr(base: Path, epoch: int, count: int) -> None:
@@ -148,8 +165,9 @@ def compact(root: Path, *, map_size: int, factor: float = 2.0,
         target = _lmdb.env_dir(base, new_epoch)
         if target.exists():
             shutil.rmtree(target)
-        # 目标映射给足:不低于 meta 记账,也不低于旧文件实际大小两倍
-        size = max(map_size, os.path.getsize(renv.path()) * 2)
+        # 目标映射给足:不低于 meta 记账,也不低于旧库文件实际大小两倍
+        # (P1-3:取 data.mdb 本体,不是目录项)
+        size = max(map_size, (_data_mdb_size(renv) or 0) * 2)
         wenv, wstats, wev = open_env_write(target, size)
         try:
             for rdb, wdb in ((rstats, wstats), (rev, wev)):

@@ -59,8 +59,10 @@ def test_case13_two_members_append_then_read(tmp_path):
     f = tmp_path / "m.jsonl.gz"
     w = RawWriter(f, start_line=7)          # 模拟文件里已有 7 行
     assert w.write(_k(1), _ev(1), "2026-12-11T00:00:00Z") == 7
-    w.flush()                               # 批界 flush 不结束成员
-    assert w.write(_k(2), _ev(2), "2026-12-11T00:00:00Z") == 8
+    w.flush()                               # 修批 P1-1:flush 结束当前成员(一批一段)
+    rr = read_raw(f)
+    assert len(rr.rows) == 1 and rr.tail is None    # 成员已完整可读(旧口径不结束成员 → 红)
+    assert w.write(_k(2), _ev(2), "2026-12-11T00:00:00Z") == 8   # 下一行惰性开新成员
     w.close()
     rr = read_raw(f)
     assert len(rr.rows) == 2 and rr.tail is None
@@ -87,4 +89,5 @@ def test_case7_rounds_across_utc_midnight_hit_two_files(tmp_path):
     assert sv.raw_day == day_number(date(2026, 12, 11))
     assert sv.raw_line == 0
     assert rep1.raw_lines == 1 and rep2.raw_lines == 1
-    assert len(read_meta(root)["sources"]["s"]["round_at"]) > 0
+    # 修批 P2-8:值级断言(原来是 len > 0)
+    assert read_meta(root)["sources"]["s"]["round_at"] == "2026-12-11T00:01:00Z"

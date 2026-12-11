@@ -4,10 +4,19 @@
 (apply_round)。原始文件先落盘、索引后提交:崩了只会出现「原始文件里有行、
 索引里还没有」(verify 报得出、rebuild 补得上),不会反过来。H2 负责接入
 rebuild_with_keys 与失败登记(_lag.json);本模块不读证据索引、不接查询。
+
+跨票约束(评审 P2-3,#1042):py-lmdb 一个路径一个进程只许一个句柄
+(lmdb/cffi.py:757-762)。H3 的长期读者与本模块的写者(apply_round /
+needs_compaction / compact)在同一进程里开同一个纪元目录会撞「already
+open in this process」——本包的读写两面没有给进程内双开留缝。带键源的
+留档一步要么走子进程车道,要么 H3 设计进程内放手缝(读者登记表 + 写前
+让读者放手);进程内调 verify() / status() 同理会撞。
 """
 import json
+import logging
 import os
 import shutil
+import struct
 import time
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
@@ -26,6 +35,7 @@ from ipdb._hashretention._index import (
     switch_ptr,
 )
 from ipdb._hashretention._layout import (
+    FORMAT_VERSION,
     MAP_SIZE_MAX,
     MAP_SIZE_START,
     ROUNDS_CAP,
@@ -56,9 +66,11 @@ from ipdb._hashretention._layout import (
     write_meta,
     write_sources,
 )
-from ipdb._hashretention._raw import RawWriter, count_lines, read_raw, truncate_partial_tail
+from ipdb._hashretention._raw import RawWriter, read_raw, scan_raw, truncate_partial_tail
 from ipdb._logodds import parse_ts
 from ipdb._sources import _lmdb
+
+_log = logging.getLogger(__name__)
 
 BATCH_ROWS = 2000    # 每批行数:批界落盘,事务里最多攒两千条写入,内存不随整轮涨
 
@@ -252,6 +264,18 @@ def _apply_group(w: _Writer, sid: int, k: str, group: list, round_ts: int,
         w.put("e", skey, ev_bytes)
 
 
+def _latest_prior_raw(root: Path, source: str, day) -> Path | None:
+    """日期小于当天的最新一个原始文件(文件名 ISO 日期,字典序即时间序)。
+    跨日半段用(崩溃矩阵①'',修批 P2-5);没有则 None。"""
+    sdir = raw_dir(root) / source
+    if not sdir.is_dir():
+        return None
+    today = f"{day.isoformat()}.jsonl.gz"
+    priors = sorted(p for p in sdir.iterdir()
+                    if p.is_file() and p.name < today)
+    return priors[-1] if priors else None
+
+
 class RetentionStore:
     """写面:每轮更新(拿锁 → 截尾半段 → 追加原始 → 更新索引 → 记账 → 压缩)。"""
 
@@ -292,7 +316,15 @@ class RetentionStore:
             base = index_base(root)
             _lmdb.cleanup_stale(base)
             raw_file = raw_path(root, source, day)
-            report.truncated_tail_bytes = truncate_partial_tail(raw_file)
+            # 一遍流式扫描(修批 P2-4):找尾段 + 数行不 json.loads、不攒行
+            scan = scan_raw(raw_file)
+            report.truncated_tail_bytes = truncate_partial_tail(raw_file, scan)
+            raw_lines_before = scan.lines       # 截掉半段后的完整行数(writer 起始行号)
+            prev_raw = _latest_prior_raw(root, source, day)
+            if prev_raw is not None:
+                # 跨日半段(崩溃矩阵①'',修批 P2-5):只查当天会把它永远留着,
+                # verify 长期假红;P1-1 成立后尾段只含没提交的行,截掉不丢证据
+                report.truncated_tail_bytes += truncate_partial_tail(prev_raw)
             meta = read_meta(root)             # 版本不认 → RetentionUnavailable,不猜着写
             sources = read_sources(root)
             sid, allocated = source_id_for(sources, source)
@@ -310,8 +342,11 @@ class RetentionStore:
             raw_start = raw_file.stat().st_size if raw_file.exists() else 0
             writer: RawWriter | None = None
             writer_closed = False
-            w = _Writer(root, epoch_dir, self.map_size_start, meta,
-                        batch_rows=self.batch_rows)
+            # P1-4(修批):撞过 MapFull 翻倍记进 meta 之后,下一轮要认账——
+            # 拿起始大小硬开一个已经更大的库,不是打不开就是每轮白撞一次 MapFull
+            w = _Writer(root, epoch_dir,
+                        max(self.map_size_start, int(meta.get("map_size") or 0)),
+                        meta, batch_rows=self.batch_rows)
             grouper = _Grouper(rows)
             try:
                 for gk, group in grouper.groups():
@@ -319,7 +354,7 @@ class RetentionStore:
                     first_line = None
                     if kind != "unchanged":
                         if writer is None:
-                            writer = RawWriter(raw_file, count_lines(raw_file))
+                            writer = RawWriter(raw_file, raw_lines_before)
                         first_line = writer.line_no   # 本组第一行的文件内行号(从 0 数)
                         for k_, e_ in group:
                             writer.write(k_, e_, round_s)
@@ -382,18 +417,34 @@ class RetentionStore:
 
 
 class RetentionReader:
-    """读的一方(H3 用,本票只做不用):不拿锁,一次前缀范围扫描取一个哈希的
-    所有源(设计稿 §2.2/§4.2)。目录缺、.ptr 缺、版本不认 → RetentionUnavailable
-    (H3 接住:打一行 WARNING,查询照常,只少留档行)。"""
+    """读的一方(H3 用,本票只做不用):一次前缀范围扫描取一个哈希的所有源
+    (设计稿 §2.2/§4.2)。目录缺、.ptr 缺、版本不认 → RetentionUnavailable
+    (H3 接住:打一行 WARNING,查询照常,只少留档行)。
+
+    修批 P2-2,跟纪元:压缩整理/重建会切 .ptr、删旧纪元目录。照
+    backend/ipdb/_strkeys.py:244-275(read_rows)的写法——每次公开方法
+    调用先读指针,变了就重开环境,上限 2 次;sources.json 与 meta 两个
+    小文件每次调用重读(不缓存),新源首次归档后的行不再被跳掉。"""
 
     def __init__(self, root: Path | str):
         root = Path(root)
-        base = index_base(root)
-        epoch = _lmdb.read_ptr(base)
+        self._root = root
+        self._base = index_base(root)
+        self._env = None
+        self._stats_db = None
+        self._ev_db = None
+        self._epoch = None
+        self._meta: dict = {}
+        self._names: dict = {}
+        self._open_epoch()           # 打开即校验可用性(指针缺/版本不认在此抛)
+
+    def _open_epoch(self) -> None:
+        epoch = _lmdb.read_ptr(self._base)
         if epoch is None:
-            raise RetentionUnavailable(f"no hash-retention index pointer under {root}")
-        self._meta = read_meta(root)            # 版本不认在此抛
-        epoch_dir = _lmdb.env_dir(base, epoch)
+            raise RetentionUnavailable(
+                f"no hash-retention index pointer under {self._root}")
+        self._meta = read_meta(self._root)      # 版本不认在此抛
+        epoch_dir = _lmdb.env_dir(self._base, epoch)
         if not epoch_dir.exists():
             raise RetentionUnavailable(f"retention epoch dir missing: {epoch_dir}")
         try:
@@ -401,8 +452,37 @@ class RetentionReader:
         except lmdb.Error as exc:
             raise RetentionUnavailable(f"retention index unreadable: {exc}") from None
         self._env = env
-        self._names = {sid: name
-                       for name, sid in read_sources(root)["ids"].items()}
+        self._epoch = epoch
+
+    def _close_env(self) -> None:
+        if self._env is not None:
+            self._env.close()
+            self._env = None
+
+    def close(self) -> None:
+        self._close_env()
+
+    def _refresh(self) -> bool:
+        """公开方法调用前对齐当前纪元(P2-2):指针变了重开环境(上限 2 次);
+        meta 与 sources.json 每次重读(两个小文件,不缓存)。追不上两次 →
+        False(调用方按「本次不可用」返回,与「无键库」同形状,不炸查询)。"""
+        for _ in range(2):
+            epoch = _lmdb.read_ptr(self._base)
+            if epoch is None:
+                raise RetentionUnavailable(
+                    f"no hash-retention index pointer under {self._root}")
+            if epoch != self._epoch:
+                self._close_env()
+                try:
+                    self._open_epoch()
+                except RetentionUnavailable:
+                    continue     # 旧纪元目录刚被切走:按新指针再来一次
+            self._meta = read_meta(self._root)
+            self._names = {sid: name
+                           for name, sid in read_sources(self._root)["ids"].items()}
+            if _lmdb.read_ptr(self._base) == self._epoch:
+                return True      # 开到的是活纪元(开事务前再核一次指针)
+        return False
 
     @classmethod
     def open(cls, root: Path | str) -> "RetentionReader":
@@ -410,6 +490,8 @@ class RetentionReader:
 
     def sources(self) -> dict:
         """已归档的源 → {"epoch":…, "round_at":…}(meta 的 sources 块)。"""
+        if not self._refresh():
+            return {}
         return dict(self._meta["sources"])
 
     def lookup(self, key: str) -> list:
@@ -418,6 +500,8 @@ class RetentionReader:
         try:
             prefix = hash_prefix(key)
         except ValueError:
+            return []
+        if not self._refresh():
             return []
         out: list = []
         with self._env.begin() as txn:
@@ -431,8 +515,22 @@ class RetentionReader:
                 name = self._names.get(sid)
                 if name is None:
                     continue    # 编号不在 sources.json(不应发生):跳过,不炸查询
-                sv = txn.get(k, db=self._stats_db)
-                out.append((name, decode_stats(sv), json.loads(v)))
+                sv_bytes = txn.get(k, db=self._stats_db)
+                try:
+                    sv = decode_stats(sv_bytes)
+                except struct.error as exc:
+                    # 库字节坏了解不出(修批 P2-2):转 RetentionError 带
+                    # __cause__,不让 struct.error 裸冒进 H3 的查询路径
+                    raise RetentionError(
+                        f"retention stats value corrupt for {key} "
+                        f"[{name}]") from exc
+                try:
+                    ev = json.loads(v)
+                except (ValueError, UnicodeDecodeError) as exc:
+                    raise RetentionError(
+                        f"retention evidence bytes unparsable for {key} "
+                        f"[{name}]") from exc
+                out.append((name, sv, ev))
         return out
 
     def close(self) -> None:
@@ -507,7 +605,11 @@ def verify(root: Path | str, source: str | None = None) -> tuple[int, list[str]]
 
     四件事:①原始文件每行能解、行数、尾部半段;②统计表条数 = .count;③索引
     每条在原始文件里找得到出处(raw_day/raw_line 那几行的标准 JSON 与证据表
-    逐字节相同);④「原始文件里有、索引里没有的(哈希 × 源)」计数。"""
+    逐字节相同,组内行序不计——证据表存的就是排序后的组,修批 P1-2);
+    ④「原始文件里有、索引里没有的(哈希 × 源)」计数。
+
+    运维命令,不进查询链:行全量缓存在内存(cache 字典),内存随原始总量
+    涨(修批 P2-4);大库分源跑(verify --source <源>)。"""
     root = Path(root)
     base = index_base(root)
     if not root.exists():
@@ -524,7 +626,7 @@ def verify(root: Path | str, source: str | None = None) -> tuple[int, list[str]]
     sid_names = {v: k for k, v in names.items()}
     epoch_dir = _lmdb.env_dir(base, ptr)
     problems: list[str] = []
-    cache: dict = {}
+    cache: dict = {}     # 运维命令:每文件的行缓存在内存,随原始总量涨(P2-4)
     raw_pairs: set = set()
 
     def _read(f):
@@ -555,8 +657,10 @@ def verify(root: Path | str, source: str | None = None) -> tuple[int, list[str]]
             rr = _read(f)
             n_raw_lines += len(rr.rows)
             if rr.tail is not None:
+                kind = "corrupt member" if rr.tail_corrupt else "unfinished write"
                 problems.append(f"{sname}/{f.name}: undecodable tail from byte "
-                                f"{rr.tail[0]} ({rr.tail[1]}B)")
+                                f"{rr.tail[0]} ({rr.tail[1]}B, {kind} "
+                                f"#{rr.tail_member})")
             if rr.bad_lines:
                 problems.append(f"{sname}/{f.name}: {rr.bad_lines} unparsable line(s)")
             for row in rr.rows:
@@ -578,7 +682,7 @@ def verify(root: Path | str, source: str | None = None) -> tuple[int, list[str]]
                 try:
                     k, sid = decode_hash_key(key)
                     sv = decode_stats(val)
-                except ValueError:
+                except (ValueError, struct.error):   # 17 字节值坏是 struct.error(P2-9)
                     problems.append(f"stats key {key.hex()} undecodable")
                     continue
                 ev = txn.get(key, db=edb)
@@ -601,7 +705,10 @@ def verify(root: Path | str, source: str | None = None) -> tuple[int, list[str]]
                 rr = _read(f)
                 sl = [r.get("e") if isinstance(r, dict) else None
                       for r in rr.rows[sv.raw_line: sv.raw_line + len(ev_list)]]
-                if len(sl) != len(ev_list) or canonical_json(sl) != ev:
+                # P1-2(修批):原始文件按来序、证据表存排序后的组——比较前
+                # 用同一把排序钥匙排两边,多行组来序 ≠ 排序序不再假红
+                if len(sl) != len(ev_list) \
+                        or canonical_json(sorted(sl, key=canonical_json)) != ev:
                     problems.append(f"stats {k} [{name}]: raw {f.name}:{sv.raw_line}"
                                     f"..{sv.raw_line + len(ev_list)} != evidence content")
         cp = _lmdb.count_path(base)
@@ -623,6 +730,28 @@ def verify(root: Path | str, source: str | None = None) -> tuple[int, list[str]]
     return 0, [summary]
 
 
+def _count_stats_by_source_env(env, sdb) -> dict[int, int]:
+    """统计表按源编号计条数(键尾 2 字节 = 源编号)。"""
+    counts: dict[int, int] = {}
+    with env.begin() as txn:
+        for key, _ in txn.cursor(db=sdb):
+            sid = int.from_bytes(key[-2:], "big")
+            counts[sid] = counts.get(sid, 0) + 1
+    return counts
+
+
+def _stats_counts_by_source(base: Path) -> dict[int, int]:
+    """当前纪元统计表每源条数(重建输出「旧 → 新」用);无指针 → {}。"""
+    epoch = _lmdb.read_ptr(base)
+    if epoch is None:
+        return {}
+    env, sdb, _edb = open_env_read(_lmdb.env_dir(base, epoch))
+    try:
+        return _count_stats_by_source_env(env, sdb)
+    finally:
+        env.close()
+
+
 def check_rebuilt(stats_entries: int, raw_pairs: int) -> bool:
     """重建核对:原始文件里出现过的不同(哈希, 源)数 == 统计表条数。
 
@@ -641,7 +770,15 @@ def rebuild_from_raw(root: Path | str, *, dry_run: bool = False,
     核对不过:不切指针、删新纪元目录、抛 RetentionError(命令退出 1)。"""
     root = Path(root)
     lines: list[str] = []
-    meta = read_meta(root)                  # 版本不认 → RetentionUnavailable
+    try:
+        meta = read_meta(root)
+    except RetentionUnavailable as exc:
+        # 修批 P2-7④:重建不依赖 meta(统计值从原始行重算)——读不出来就用
+        # 缺省值重建,不拒绝;WARNING 留痕
+        _log.warning("rebuild %s: meta unreadable (%s) — rebuilding with "
+                     "defaults", root, exc)
+        meta = {"format": FORMAT_VERSION, "rebuilt": False,
+                "map_size": MAP_SIZE_START, "sources": {}}
     sources = read_sources(root)
     raw_root = raw_dir(root)
     if not raw_root.is_dir():
@@ -650,12 +787,31 @@ def rebuild_from_raw(root: Path | str, *, dry_run: bool = False,
     with exclusive(root, wait_s=wait_s):
         base = index_base(root)
         _lmdb.cleanup_stale(base)
+        # 修批 P2-7①:原始目录不在 sources.json → 拒绝重建。旧行为只打一行
+        # skip、核对照过、指针照切、退出 0——索引里从此没有这个源(原始行还在)
+        unknown = sorted(p.name for p in raw_root.iterdir()
+                         if p.is_dir() and p.name not in sources["ids"])
+        if unknown:
+            raise RetentionError(
+                f"raw dir(s) not in sources.json: {', '.join(unknown)}; "
+                "pointer not switched")
+        # 修批 P2-7③:别的 pid 留下的回放目录也清掉(cleanup_stale 只认数字
+        # 尾段,"rebuild.<pid>" 不在册),不让它们混进 status 的 epoch dirs
+        stale = sorted(base.parent.glob(base.name + ".rebuild.*"))
+        for d in stale:
+            shutil.rmtree(d, ignore_errors=True)
+        if stale:
+            lines.append("cleaned stale rebuild dirs: "
+                         + ", ".join(p.name for p in stale))
+        old_counts = _stats_counts_by_source(base)   # 旧索引每源条数(切指针前读)
         # 回放目录名尾段 "rebuild.<pid>" 非数字:next_epoch / cleanup_stale 都
-        # 不把它当纪元目录;用完即删,崩了留下也无害(下次重建先 rmtree)。
+        # 不把它当纪元目录;用完即删,崩了留下也无害(下次重建先 rmtree,P2-7③)。
         replay_dir = base.parent / (base.name + f".rebuild.{os.getpid()}")
         if replay_dir.exists():
             shutil.rmtree(replay_dir)
-        w = _Writer(root, replay_dir, meta.get("map_size") or MAP_SIZE_START, meta)
+        # 修批 P2-7②:dry-run 连 MapFull 翻倍都不写 meta(persist_meta=False)
+        w = _Writer(root, replay_dir, meta.get("map_size") or MAP_SIZE_START,
+                    meta, persist_meta=not dry_run)
         valid_pairs: set = set()
         invalid_pairs: set = set()
         bad_rows = 0
@@ -718,8 +874,21 @@ def rebuild_from_raw(root: Path | str, *, dry_run: bool = False,
                             w.commit()
             w.commit()
             n_stats = w.entries(w.sdb)
+            new_counts = _count_stats_by_source_env(w.env, w.sdb)
         finally:
             w.close()
+
+        def _entry_lines() -> list[str]:
+            """每源与合计的「旧索引条数 → 新索引条数」(P2-7⑤)。"""
+            sid_names = {v: k for k, v in sources["ids"].items()}
+            out = []
+            for sid in sorted(set(old_counts) | set(new_counts)):
+                name = sid_names.get(sid, f"id{sid}")
+                out.append(f"entries {name}: {old_counts.get(sid, 0)} -> "
+                           f"{new_counts.get(sid, 0)}")
+            out.append(f"entries total: {sum(old_counts.values())} -> "
+                       f"{sum(new_counts.values())}")
+            return out
         raw_count = len(valid_pairs) + len(invalid_pairs)
         if not check_rebuilt(n_stats, raw_count):
             shutil.rmtree(replay_dir, ignore_errors=True)
@@ -733,6 +902,7 @@ def rebuild_from_raw(root: Path | str, *, dry_run: bool = False,
             lines.append(f"dry-run ok: raw pairs={raw_count} "
                          f"(invalid={len(invalid_pairs)}, bad rows={bad_rows}) == "
                          f"index entries={n_stats}; replay {took:.1f}s")
+            lines.extend(_entry_lines())
             return lines
         new_epoch = _lmdb.next_epoch(base)
         target = _lmdb.env_dir(base, new_epoch)
@@ -748,6 +918,7 @@ def rebuild_from_raw(root: Path | str, *, dry_run: bool = False,
         lines.append(f"rebuild ok: epoch={new_epoch} entries={n_stats} "
                      f"raw pairs={raw_count} (invalid={len(invalid_pairs)}, "
                      f"bad rows={bad_rows}); {took:.1f}s")
+        lines.extend(_entry_lines())
         return lines
 
 

@@ -1,9 +1,16 @@
-"""_layout:键/值编解码、时间解析、sources.json(H1 用例 1、8、10;任务书 §9)。"""
+"""_layout:键/值编解码、时间解析、sources.json(H1 用例 1、8、10;任务书 §9;
+修批 1 用例 38–39、原子写断言升级)。"""
+import json
+import os
 import struct
-from datetime import date
+from datetime import date, datetime, timezone
+from pathlib import Path
+
+import pytest
 
 from ipdb._hashretention._layout import (
     UNKNOWN_DAY,
+    RetentionError,
     StatsValue,
     decode_hash_key,
     decode_stats,
@@ -12,6 +19,7 @@ from ipdb._hashretention._layout import (
     hash_key,
     hash_prefix,
     parse_hash_key,
+    raw_path,
     read_sources,
     source_id_for,
     write_sources,
@@ -73,7 +81,7 @@ def test_case8_missing_or_unparsable_time_is_unknown():
     assert ls == (date(2026, 12, 1) - date(2020, 1, 1)).days
 
 
-def test_case10_source_ids_stable_not_reused(tmp_path):
+def test_case10_source_ids_stable_not_reused(tmp_path, monkeypatch):
     s = read_sources(tmp_path)
     assert source_id_for(s, "threatfox") == (1, True)
     assert source_id_for(s, "tweetfeed") == (2, True)
@@ -84,8 +92,48 @@ def test_case10_source_ids_stable_not_reused(tmp_path):
     s2 = read_sources(tmp_path)
     del s2["ids"]["threatfox"]
     write_sources(tmp_path, s2)
+    # 修批 P2-8:原子写断言升级——包住 os.replace 证明走过它,且替换前目标
+    # 文件始终可读(内容是旧的或新的),写完没有半截临时文件残留(旧断言
+    # glob == [] 分不出原子写和直接写)
+    import ipdb._hashretention._layout as layout_mod
+    real_replace = os.replace
+    calls = []
+
+    def spy(src, dst, *a, **kw):
+        dst = Path(str(dst))
+        if dst.name == "sources.json" and dst.exists():
+            json.loads(dst.read_text(encoding="utf-8"))   # 旧内容可读
+        calls.append(dst.name)
+        return real_replace(src, dst, *a, **kw)
+
+    monkeypatch.setattr(os, "replace", spy)
     s3 = read_sources(tmp_path)
-    assert source_id_for(s3, "urlhaus") == (3, True)
-    assert source_id_for(s3, "threatfox") == (4, True)   # 旧名字回来也是新号
-    # 原子写:没有半截临时文件残留
+    source_id_for(s3, "urlhaus")
+    write_sources(tmp_path, s3)
+    monkeypatch.undo()
+    assert calls == ["sources.json"]
     assert list(tmp_path.glob("sources.json.new.*")) == []
+    s4 = read_sources(tmp_path)
+    assert source_id_for(s4, "urlhaus") == (3, False)
+    assert source_id_for(s4, "threatfox") == (4, True)   # 旧名字回来也是新号
+
+
+def test_case38_source_name_is_path_component_guard(tmp_path):
+    """P2-9:源名当路径分量校验——空名会把原始文件写到 raw/ 根下(verify
+    和 rebuild 都不认),含 / 或 NUL 会逃出 raw/<源名>/ → RetentionError。"""
+    for bad in ["", ".", "..", "a/b", "a\x00b"]:
+        with pytest.raises(RetentionError):
+            raw_path(tmp_path, bad, date(2026, 12, 11))
+    from ipdb._hashretention._store import RetentionStore
+    with pytest.raises(RetentionError):
+        RetentionStore(tmp_path / "hr").apply_round(
+            "", datetime(2026, 12, 11, 4, 10, tzinfo=timezone.utc), [])
+
+
+def test_case39_source_id_cap_65535(tmp_path):
+    """P2-9:键里源编号只有 2 字节——到顶在分配前拒绝(编号先落盘、轮里
+    深处才 OverflowError 的旧行为 → 红)。"""
+    s = {"format": 1, "next_id": 65536, "ids": {}}
+    with pytest.raises(RetentionError):
+        source_id_for(s, "toomuch")
+    assert s["next_id"] == 65536 and "toomuch" not in s["ids"]   # 没有半分配态
