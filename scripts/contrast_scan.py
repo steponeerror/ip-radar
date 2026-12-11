@@ -1025,6 +1025,8 @@ def main():
                     if width == 1440:
                         # #1033 K3:反查六态,只 1440 档(悬停档),深浅各一次;
                         # 截图在 assets/verification/1033-k3/。自检不满足 exit 3。
+                        # ratelimited 态会在页面里留下 60 秒冷却,必须排最后;
+                        # 挪到前面后面的态会以超时失败(K3 修批 P2-9 写明)
                         for rev_name in ("ok", "blocked", "not_built", "partial",
                                          "family", "ratelimited"):
                             if not scan_reverse_state(page, rev_name, theme, width):

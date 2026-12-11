@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { lookupKey, type LookupKeyResponse, type ObservableResult, type RelationRef } from "../api";
 import { useI18n } from "../i18n";
 import { copyText } from "../lib/utils";
@@ -57,6 +57,9 @@ export function ObservableDetailPanel({ r, onExportStix, onRelatedKeyQuery }: {
   // #1033 K3:家族反查段当前开着的家族名(chip 原串);null = 全收起。
   // 同一个面板同时只开一个家族段:点开着的那颗 chip 收起,点别的换内容。
   const [openFamily, setOpenFamily] = useState<string | null>(null);
+  // 家族段的 DOM id:useId 生成,不写死 —— 结果表可以同时展开多行,两行都
+  // 开着家族段时页面里就有两个段,写死的 id 会撞(K3 修批 P2-5)
+  const familySectionId = useId();
   const handleFamilyName = (name: string) => {
     setOpenFamily((prev) => (prev === name ? null : name));
   };
@@ -166,7 +169,7 @@ export function ObservableDetailPanel({ r, onExportStix, onRelatedKeyQuery }: {
             {evidenceKeys.map((type) => (
               <ClassificationBlock key={type} type={type} ca={r.classifications[type]}
                 onFamilyNameClick={handleFamilyName} openFamilyName={openFamily}
-                familySectionId="reverse-family-section" />
+                familySectionId={familySectionId} />
             ))}
           </div>
         )}
@@ -233,7 +236,11 @@ export function ObservableDetailPanel({ r, onExportStix, onRelatedKeyQuery }: {
           sectionClass={SECTION} onRelatedKeyQuery={onRelatedKeyQuery} />
       )}
       {openFamily !== null && (
-        <ReverseLookupSection id="reverse-family-section" mode="family" entry={openFamily} exclude={r.key}
+        /* key = openFamily(修批 P1-1):换家族名时整段重挂载 —— 没有 key 时
+           React 只换参数不重建,旧回应和状态全留着,且取数 effect 依赖空数组
+           不会再为新名字发请求,屏上出现「标题 B、条目 A」。key 换段后旧段
+           卸载、在途请求回来是空操作,不会串进新段。 */
+        <ReverseLookupSection key={openFamily} id={familySectionId} mode="family" entry={openFamily} exclude={r.key}
           sectionClass={SECTION} onRelatedKeyQuery={onRelatedKeyQuery} />
       )}
     </div>

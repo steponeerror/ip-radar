@@ -1,5 +1,5 @@
 import { fetchMock, installFetchMock } from "../test/fetchMock";
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, beforeEach } from "vitest";
 import { lookupByFamily, lookupByDomain, type ReverseLookupResponse } from "../api";
 
 // #1033 K3:反查两个请求函数的契约钉子(端点形状照 backend/main.py:1303/1339)。
@@ -44,7 +44,6 @@ describe("reverse lookup api", () => {
     await lookupByDomain("ransom.example.com", { offset: 50 });
     expect(fetchMock().mock.calls[1][0]).toBe("/api/lookup/by-domain?q=ransom.example.com&offset=50");
     expect(fetchMock().mock.calls[1][0]).not.toContain("exclude");
-    vi.unstubAllGlobals();
   });
 
   it("429 信封 → 错误对象带 status + retry_after", async () => {
@@ -57,6 +56,5 @@ describe("reverse lookup api", () => {
     const err = await lookupByFamily("Akira").then(() => null, (e: unknown) => e as Error & { retry_after?: number });
     expect((err as unknown as { status: number }).status).toBe(429);
     expect(err?.retry_after).toBe(42);
-    vi.unstubAllGlobals();
   });
 });

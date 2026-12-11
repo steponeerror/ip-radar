@@ -546,7 +546,7 @@ export async function lookupKey(q: string): Promise<LookupKeyResponse> {
   }, "Failed to lookup key");
 }
 
-// ── 反查(#1033 K3,契约 = backend/ipdb/_api_models.py:119-154 ReverseLookupOut)──
+// ── 反查(#1033 K3,契约 = backend/ipdb/_api_models.py:170-183 ReverseLookupOut)──
 // 网页恒匿名(请求不带 Authorization):每页最多 50 条、每分钟 6 次。
 // 「值是 null 的键不出现在 JSON 里」(response_model_exclude_none)→ 可选字段
 // 一律当作「可能没有」。name / q 原串一字不差(只编码,不去空白不改大小写)。

@@ -104,7 +104,12 @@ export function ClassificationBlock({ type, ca, onFamilyNameClick, openFamilyNam
                 aria-controls={openFamilyName === m ? familySectionId : undefined}
                 title={t("result.reverse.familyChip.title")}
                 onClick={() => onFamilyNameClick(m)}
-                className="rounded bg-purple-500/10 px-1 py-px text-xs text-purple-400 font-mono focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+                // 高度照 ResultTable.tsx:560-564 的 24px 点击地板做法(inline-flex
+                // min-h-6 -my-1 items-center);悬停 / 开着加底色变化(修批 P2-5:
+                // 原先和不可点的 unknown span 一模一样,只能靠 aria-pressed 分),
+                // 文字色不动(purple-400 已全局覆写为 #7e22ce,对比度门扫过),
+                // 只调底色透明度最不容易把已调校的对比度打折
+                className="inline-flex min-h-6 -my-1 items-center rounded bg-purple-500/10 px-1 py-px text-xs text-purple-400 font-mono transition-colors hover:bg-purple-500/25 aria-pressed:bg-purple-500/25 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
               >{m}</button>
             ) : (
               <span key={m} className="rounded bg-purple-500/10 px-1 py-px text-xs text-purple-400 font-mono">{m}</span>

@@ -12,7 +12,7 @@ import { getReverseCooldown, nextOffset, remaining, setReverseCooldown } from ".
 // 列表整行可点、带类型标记与浅色次要信息)与 pentagi data-table.tsx:845-855
 // (「已显示 X 条,共 N 条」计数句、无更多时按钮不出现)。段落外框颜色由面板
 // 经 sectionClass 传入(组件不写死颜色;--kind-* 变量在 B1 分支才有,基线没有)。
-// 匿名限流 6 次/分钟(backend/_ratelimit.py REVERSE_ANON),所以不自动取:
+// 匿名限流 6 次/分钟(backend/ipdb/_ratelimit.py:40 REVERSE_ANON),所以不自动取:
 // 主域名模式等「查看」,家族模式由面板的家族名 chip 点开(chip 点击即用户意图)。
 
 type Phase = "idle" | "loading" | "ok" | "failed" | "ratelimited";
@@ -92,13 +92,25 @@ export function ReverseLookupSection({ mode, entry, exclude, sectionClass, onRel
 
   const first = pages[0];
   const last = pages[pages.length - 1];
+  // no_domain 时后端把查询对象自己放进 group.name(backend/main.py:1379 一带),
+  // 标题再用它就自相矛盾(标题写「同一主域名 http://… 下的…」,下面说算不出
+  // 主域名);这时用不带名字的那句(修批 P2-10)
   const title = mode === "family"
     ? t("result.reverse.family.title", { name: entry })
-    : t(first ? "result.reverse.domain.titleNamed" : "result.reverse.domain.title",
-        first ? { name: first.group.name ?? entry } : {});
+    : first && first.status !== "no_domain"
+      ? t("result.reverse.domain.titleNamed", { name: first.group.name ?? entry })
+      : t("result.reverse.domain.title");
 
   // ok / partial:条目按来源分组(组序 = 首次出现序;计数取 sources[] 同名项的 count)
-  const items = pages.flatMap((p) => p.items);
+  // 各页拼接时按「来源 + 查询对象」去重(宁少算:翻页之间源重建可能让条目挪位,
+  // 同一份证据不列两遍、不数两遍;修批 P2-3)
+  const seenItems = new Set<string>();
+  const items = pages.flatMap((p) => p.items).filter((it) => {
+    const k = `${it.source}\u0000${it.key}`;
+    if (seenItems.has(k)) return false;
+    seenItems.add(k);
+    return true;
+  });
   const sourceOrder: string[] = [];
   for (const it of items) if (!sourceOrder.includes(it.source)) sourceOrder.push(it.source);
   const countOf = (src: string): number | undefined => {
@@ -108,9 +120,18 @@ export function ReverseLookupSection({ mode, entry, exclude, sectionClass, onRel
     }
     return undefined;
   };
-  const shown = pages.reduce((n, p) => n + p.returned, 0);
+  // 已显示 = 屏上实际列出的行数(去重后);重复的那条不数第二遍(P2-3)
+  const shown = items.length;
   const total = first?.total ?? 0;
-  const notBuiltNames = first?.sources.filter((s) => !s.indexed).map((s) => s.source) ?? [];
+  // 「不全」的几条说明看全部页:任一页 partial 就出;没建的源名从各页 sources
+  // 合并着取、去重(修批 P2-4:第二页以后回来的 partial 原先一个字都不提)
+  const anyPartial = pages.some((p) => p.status === "partial");
+  const notBuiltNames = [...new Set(
+    pages.flatMap((p) => p.sources.filter((s) => !s.indexed).map((s) => s.source)),
+  )];
+  // 后一页 total 与第一页不同 = 翻页之间索引换过,可能有重复 / 漏(去重只能
+  // 挡住重复面,漏的一面挡不住),段尾出一句提示(修批 P2-3)
+  const totalChanged = first !== undefined && pages.some((p) => p.total !== first.total);
   const pslMismatch = first?.psl_version?.index_matches_current === false;
 
   const renderItem = (it: ReverseItem) => {
@@ -142,7 +163,10 @@ export function ReverseLookupSection({ mode, entry, exclude, sectionClass, onRel
     <section id={id} aria-labelledby={titleId} className={sectionClass}>
       <h4 id={titleId} className="text-xs font-medium text-zinc-300">{title}</h4>
 
-      {phase === "idle" && (
+      {/* 还没有任何一页:整段只出状态(第一次请求 / 冷却 / 失败)。取到过
+          至少一页后,列表一直在,状态行改到列表下面(修批 P1-2:翻页撞 429
+          或失败时,已取到的列表不再整段消失) */}
+      {pages.length === 0 && phase === "idle" && (
         <div className="ml-3 mt-1">
           <button
             type="button"
@@ -154,14 +178,13 @@ export function ReverseLookupSection({ mode, entry, exclude, sectionClass, onRel
         </div>
       )}
 
-      {phase === "loading" && (
+      {pages.length === 0 && phase === "loading" && (
         <div className="ml-3 mt-1 flex items-center gap-2">
           {mode === "domain" && (
             <button
               type="button"
               disabled
               aria-busy="true"
-              onClick={() => void load(0)}
               className="min-h-6 rounded-md border border-zinc-700 px-2 text-xs text-zinc-300"
             >
               {t("result.reverse.show")}
@@ -171,7 +194,7 @@ export function ReverseLookupSection({ mode, entry, exclude, sectionClass, onRel
         </div>
       )}
 
-      {phase === "ratelimited" && (
+      {pages.length === 0 && phase === "ratelimited" && (
         <div className="ml-3 mt-1 text-xs text-muted-foreground">
           {seconds > 0
             ? t("result.reverse.rateLimited", { seconds })
@@ -187,7 +210,7 @@ export function ReverseLookupSection({ mode, entry, exclude, sectionClass, onRel
         </div>
       )}
 
-      {phase === "failed" && (
+      {pages.length === 0 && phase === "failed" && (
         <div className="ml-3 mt-1 text-xs text-muted-foreground">
           {t("result.reverse.failed")}{" "}
           <button
@@ -200,7 +223,10 @@ export function ReverseLookupSection({ mode, entry, exclude, sectionClass, onRel
         </div>
       )}
 
-      {phase === "ok" && first && (
+      {/* 取到过至少一页:列表、计数句一直在,翻页中的状态(读取中 / 429 冷却 /
+          失败 + 重试)出在列表下面;「再取一页」读取中禁用 + aria-busy(不拿掉,
+          键盘焦点不丢;修批 P1-2) */}
+      {first && (
         <div className="ml-3 mt-1 space-y-1 text-xs">
           {first.status === "excluded" && (
             <div className="text-muted-foreground">{t("result.reverse.excluded", { name: entry })}</div>
@@ -218,7 +244,10 @@ export function ReverseLookupSection({ mode, entry, exclude, sectionClass, onRel
           {(first.status === "ok" || first.status === "partial") && total === 0 && (
             <div className="text-muted-foreground">{t("result.reverse.empty")}</div>
           )}
-          {(first.status === "ok" || first.status === "partial") && total > 0 && first.returned === 0 && (
+          {/* selfOnly 只在 ok 时出:partial 且一条没回,还有「条目被复核丢掉」
+              这种可能,这句会说假话(修批 P2-1;partial 那种情况下面出
+              partialDropped 说明) */}
+          {first.status === "ok" && total > 0 && first.returned === 0 && (
             <div className="text-muted-foreground">{t("result.reverse.selfOnly")}</div>
           )}
 
@@ -244,7 +273,7 @@ export function ReverseLookupSection({ mode, entry, exclude, sectionClass, onRel
             </>
           )}
 
-          {first.status === "partial" && notBuiltNames.length > 0 && (
+          {anyPartial && notBuiltNames.length > 0 && (
             <div className="text-muted-foreground">
               {t("result.reverse.partialSources", { names: notBuiltNames.join(", ") })}
             </div>
@@ -252,8 +281,11 @@ export function ReverseLookupSection({ mode, entry, exclude, sectionClass, onRel
           {pslMismatch && (
             <div className="text-muted-foreground">{t("result.reverse.pslMismatch")}</div>
           )}
-          {first.status === "partial" && notBuiltNames.length === 0 && !pslMismatch && (
+          {anyPartial && notBuiltNames.length === 0 && !pslMismatch && (
             <div className="text-muted-foreground">{t("result.reverse.partialDropped")}</div>
+          )}
+          {totalChanged && (
+            <div className="text-muted-foreground">{t("result.reverse.totalChanged")}</div>
           )}
 
           {/* 再取一页:还有 N 条才出现;上一页回了 0 条就收起(排除自己后可能空页) */}
@@ -261,10 +293,46 @@ export function ReverseLookupSection({ mode, entry, exclude, sectionClass, onRel
             <button
               type="button"
               onClick={() => void load(nextOffset(last))}
-              className="min-h-6 rounded-md border border-zinc-700 px-2 text-zinc-300 transition-colors hover:border-emerald-500/50 hover:text-emerald-400 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+              disabled={phase === "loading"}
+              aria-busy={phase === "loading" || undefined}
+              className="min-h-6 rounded-md border border-zinc-700 px-2 text-zinc-300 transition-colors hover:border-emerald-500/50 hover:text-emerald-400 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring disabled:opacity-60"
             >
               {t("result.reverse.more", { n: remaining(last) })}
             </button>
+          )}
+
+          {/* 翻页中的状态行(列表已在屏上):读取中 / 429 冷却 / 失败 + 重试 */}
+          {phase === "loading" && (
+            <div>
+              <span role="status" className="text-muted-foreground">{t("result.reverse.loading")}</span>
+            </div>
+          )}
+          {phase === "ratelimited" && (
+            <div className="text-muted-foreground">
+              {seconds > 0
+                ? t("result.reverse.rateLimited", { seconds })
+                : t("result.reverse.rateLimitedNoWait")}
+              {" "}
+              <button
+                type="button"
+                onClick={() => void load(attemptOffset.current)}
+                className="min-h-6 rounded px-1 text-zinc-300 transition-colors hover:text-emerald-400 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+              >
+                {t("result.reverse.retry")}
+              </button>
+            </div>
+          )}
+          {phase === "failed" && (
+            <div className="text-muted-foreground">
+              {t("result.reverse.failed")}{" "}
+              <button
+                type="button"
+                onClick={() => void load(attemptOffset.current)}
+                className="min-h-6 rounded px-1 text-zinc-300 transition-colors hover:text-emerald-400 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+              >
+                {t("result.reverse.retry")}
+              </button>
+            </div>
           )}
         </div>
       )}

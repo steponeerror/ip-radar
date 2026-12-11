@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import {
   isFamilyEntry, nextOffset, remaining,
-  getReverseCooldown, setReverseCooldown,
+  getReverseCooldown, setReverseCooldown, FAMILY_EXCLUDED,
 } from "../reverseLookup";
 import type { ReverseLookupResponse } from "../../api";
 
@@ -26,6 +26,24 @@ describe("reverseLookup pure helpers", () => {
     expect(isFamilyEntry("unknown_loader")).toBe(false);
     expect(isFamilyEntry("Akira")).toBe(true);
     expect(isFamilyEntry("unknown_loader.exe")).toBe(true);
+  });
+
+  // 排除名单前后端各抄一份(K3 修批 P2-8),哪边加了名字另一边不会跟着变 ——
+  // 直接读后端源文件逐个比(先例:warmReasonNail.test.ts 跨栈读 _coldstart.py)
+  it("FAMILY_EXCLUDED 与后端 _revindex.py 对拍(逐个名字)", async () => {
+    const { readFileSync } = await import("node:fs");
+    const { dirname, join } = await import("node:path");
+    const { fileURLToPath } = await import("node:url");
+    // __tests__ → components → src → frontend → 仓根
+    const root = join(dirname(fileURLToPath(import.meta.url)), "../../../..");
+    const src = readFileSync(join(root, "backend/ipdb/_revindex.py"), "utf8");
+    const m = src.match(/FAMILY_EXCLUDED[^=]*=\s*frozenset\(\{([^}]*)\}\)/);
+    expect(m).not.toBeNull();
+    const backendNames = m![1]!.split(",")
+      .map((s) => s.trim().replace(/^["']+|["']+$/g, ""))
+      .filter((s) => s.length > 0)
+      .sort();
+    expect([...FAMILY_EXCLUDED].sort()).toEqual(backendNames);
   });
 
   it("nextOffset 用 limit 不用 returned", () => {

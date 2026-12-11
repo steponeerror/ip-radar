@@ -119,7 +119,7 @@ The `sources[]` breakdown is the full evidence for that field — who said what,
 
 ### Domains, URLs and file hashes
 
-Click a key's row to expand its details panel, which has four parts (plus a fifth when related objects are returned):
+Click a key's row to expand its details panel. It runs, in order: the key's own info, intelligence evidence, resolution records, related keys; related objects add one more part; domain and URL rows also get a registrable-domain reverse section, and opening a family name adds one more:
 
 - **Key info**: type, the canonical form (click to copy), and a button that exports STIX.
 - **Intelligence evidence**: one block per source that reported the key, in the same shape as for IPs — verdict, confidence, tags, malware families, first and last seen. File hash rows are the exception: no group-level confidence number, only a conclusion.
