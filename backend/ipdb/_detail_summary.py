@@ -64,7 +64,7 @@ def summarize_details(details: list[dict]) -> dict:
     时间口径(设计稿 §2.2;与 _logodds.accuser_pool 合并钟同规则):
     - 首见:只在「首见语义」的源里比——声明 single_timestamp_means ==
       "last_seen" 的源(abuseipdb/reportedip/dataplane/stopforumspam/
-      tor_exits,以源类属性为准)其 first_seen 实为「最近见到」,不参与;
+      tor_exits/threatbook_aiagent,以源类属性为准)其 first_seen 实为「最近见到」,不参与;
     - 末见:任意源;上述源的 first_seen 在这里当末见用;
     - 不可解析的时间戳不参与(宁少算)。
     - 输入的 details 含存档章(informational / benign)观测,与
@@ -112,7 +112,7 @@ def detail_increment(candidate: list[dict], others: list[dict], *,
                                      #  ≥ horizon_days
 
     归一规则不在此抄第二份:两侧都走 summarize_details(家族词元、
-    single_timestamp_means=="last_seen" 五源的 first_seen 当末见不进
+    single_timestamp_means=="last_seen" 六源的 first_seen 当末见不进
     首见、不可解析时间戳不参与,全部同一处)。任一侧无读数 → False
     (宁少算,哲学 3):比较窗口 horizon_days 由调用方给
     (_eval/config.DETAIL_HORIZON_DAYS,所有者裁),本函数不自带缺省。

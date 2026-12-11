@@ -283,7 +283,7 @@ def first_hand_votes(entries: Iterable[tuple[str, float, str | None]
 
 # 源时间语义缓存(#701):源名 → SourceBase.single_timestamp_means 取值
 # ("first_seen" 缺省 / "last_seen")。声明面只在各源 class attr
-# (SourceBase.single_timestamp_means;现值五个 last_seen 语义源 =
+# (SourceBase.single_timestamp_means;现值六个 last_seen 语义源 =
 # tor_exits / abuseipdb / reportedip / dataplane / stopforumspam,名单
 # 以声明面 grep single_timestamp_means 为准),首次调用 accuser_pool
 # 时经 _registry 灌装——不学 DERIVED_SOURCES/LINEAGE_ANCHORS 的 import

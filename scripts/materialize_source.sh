@@ -2,9 +2,11 @@
 # 新源物化编排(Q18,spec 2026-10-12-eval-loop-hardening-design.md §3.2):
 # fetch → rebuild → 生效性哨兵 20/20 →(提示)跑 --gate → epoch 清理/回滚指引。
 # 只编排既有命令,不发明新数据通路,引擎零改动:
-#   - fetch/rebuild:离线驱动源自身 download()+rebuild()(_tasks._run_task
-#     同款两条调用;rebuild 是唯一写路径,UpdateManager 队列是进程内机制,
-#     离线物化在独立进程走同一通路 —— monthly_eval.sh 驱动 python 同款形态)。
+#   - fetch/rebuild:离线驱动源自身 download() + rebuild_with_keys()
+#     (ipdb._strkeys.rebuild_with_keys;生产调用点是 _tasks.py 与
+#     _rebuild_child.py,UpdateManager 队列是进程内机制,离线物化在独立
+#     进程走同一写路径 —— monthly_eval.sh 驱动 python 同款形态)。非键源
+#     (has_keys=False)rebuild_with_keys 原样委托给 source.rebuild。
 #   - 哨兵:python -m ipdb._eval --sentinel <source>(T2 sentinel.py 的 CLI
 #     接线,同分支 Task 9 落地;本脚本只引用,验证范围按计划=语法+dry-run)。
 #   - gate 只提示不代跑(测量建言,人裁终局);epoch 清理/回滚只出指引行,
@@ -59,12 +61,14 @@ echo
 echo "注意: 若 $DATA_DIR 正被运行中服务使用,改走服务入口(经 UpdateManager"
 echo "      队列串行):POST /api/sources/$SOURCE/update,勿与本脚本并发。"
 
-# ── 1/3 fetch + rebuild(离线驱动,唯一写路径)──
+# ── 1/3 fetch + rebuild(离线驱动)──
 # driver 内联 -c:未知源具名列出全部注册名防 typo;download 原子发布原始
-# 文件,rebuild 新 epoch + ptr swap(与 _tasks._run_task 的两次调用逐字同源)。
+# 文件;带键源走 rebuild_with_keys(键库与 IP 库一起换新),非键源原样
+# 委托给 source.rebuild。
 DRIVER='
 import sys
 from ipdb import _registry as reg
+from ipdb._strkeys import rebuild_with_keys
 name = sys.argv[1]
 src = next((x for x in reg.sources() if x.name == name), None)
 if src is None:
@@ -75,11 +79,11 @@ print("source: " + name
       + " raw=" + str(src._path))
 src.download()
 print("fetched: " + str(src._path))
-n = src.rebuild()
+n = rebuild_with_keys(src)
 print("rebuild returned: " + str(n) + " (语义随基类而异, 见 add-intel-source skill Phase 4)")
 '
 echo
-echo "==> 1/3 fetch+rebuild: $PY -c <driver> $SOURCE   # download()+rebuild() 经 ipdb._registry"
+echo "==> 1/3 fetch+rebuild: $PY -c <driver> $SOURCE   # download()+rebuild_with_keys() 经 ipdb._registry"
 if [ "$DRY_RUN" != 1 ]; then
   ( cd "$REPO/backend" && IP_RADAR_DATA_DIR="$DATA_DIR" "$PY" -c "$DRIVER" "$SOURCE" )
 fi
@@ -117,7 +121,8 @@ fi
 if [ "$SENTINEL_RC" != 0 ]; then
   echo "==> 3/3 哨兵未过(rc=$SENTINEL_RC): 不进 gate"
   echo "    fail-closed 语义见哨兵输出:not-accused=引擎全静默 /"
-  echo "    accused-by-others[...]=他源回声、本源缺席 / NO-MEMBERS / NO-ASSET-AXIS"
+  echo "    accused-by-others[...]=他源回声、本源缺席 / NO-MEMBERS / NO-ASSET-AXIS /"
+  echo "    NO-KEYS=带键源键库没建出来(检查上一步是否走了 rebuild_with_keys)"
 else
   echo "==> 3/3 哨兵通过: 提示跑接入关(人裁终局,本脚本不代跑)"
   echo "    cd backend && IP_RADAR_EVAL_ENV=gate \\"
@@ -145,12 +150,13 @@ cat <<EOF
       (set_source_enabled 持久化 source_state.json)
       或遮蔽不入舰队查询: IP_RADAR_PRIVATE_SOURCES=$SOURCE
     摘除(确认弃用;filename 以源模块为准,house style filename==name):
-      rm -rf "$DATA_DIR/$SOURCE".lmdb.* "$DATA_DIR/$SOURCE".v6.lmdb.* "$DATA_DIR/$SOURCE"
+      rm -rf "$DATA_DIR/$SOURCE".lmdb.* "$DATA_DIR/$SOURCE".v6.lmdb.* \
+             "$DATA_DIR/$SOURCE".strkeys.lmdb.* "$DATA_DIR/$SOURCE"
     未合入的候选: 移除 backend/ipdb/_sources/$SOURCE.py 即回滚。
   修复/迭代后重跑本脚本即可(rebuild 自 prune 上一轮 epoch)。
   当前物化产物(只读列出):
 EOF
-find "$DATA_DIR" -maxdepth 1 \( -name "$SOURCE.lmdb.*" -o -name "$SOURCE.v6.lmdb.*" -o -name "$SOURCE" \) 2>/dev/null | sort | sed 's/^/    /' || true
+find "$DATA_DIR" -maxdepth 1 \( -name "$SOURCE.lmdb.*" -o -name "$SOURCE.v6.lmdb.*" -o -name "$SOURCE.strkeys.lmdb.*" -o -name "$SOURCE" \) 2>/dev/null | sort | sed 's/^/    /' || true
 PTR="$DATA_DIR/$SOURCE.lmdb.ptr"
 if [ -f "$PTR" ]; then
   echo "    ptr(v4)=$(cat "$PTR")   ptr(v6)=$(cat "$DATA_DIR/$SOURCE.v6.lmdb.ptr" 2>/dev/null || echo -)"

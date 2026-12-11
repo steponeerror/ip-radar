@@ -351,11 +351,18 @@ def stage_keys(source) -> "StagedKeys | None":
         d = ev.to_dict() if hasattr(ev, "to_dict") else dict(ev)
         rows.append((canonical, d))
     if not rows:
-        prev = 0
+        cp = _lmdb.count_path(base)
         try:
-            prev = int(_lmdb.count_path(base).read_text().strip())
+            prev = int(cp.read_text().strip()) if cp.exists() else 0
         except (OSError, ValueError):
-            pass
+            # .count 在而读不出整数 = 按「有历史」处理(#1071 P2-5,
+            # _lmdb._zero_records_guard grill Q1 同律);本处不判失败,
+            # 只影响打不打 WARNING —— 守死在 rebuild_with_keys 键车道守卫。
+            logger.warning(
+                "rebuild %s: keys harvest produced 0 rows and .count "
+                "unreadable — treating as having history, keeping old "
+                "key store", base.name)
+            return None
         if prev > 0:
             logger.warning(
                 "rebuild %s: keys harvest produced 0 rows (previous store "
@@ -708,11 +715,46 @@ def rebuild_with_keys(source, **kwargs) -> int:
 
     任何一步失败键库都不提交(旧 ptr 原样)。staged is None(零行)时
     跳过 ②④⑤,IP 重建照走。
+
+    只键源(#1069 前置,#1071,ip_rows=False)在 ② 之后多一道对称严格守卫:
+    stage_keys 零行返回 None(暂存未建,无需 abort)而旧键库 .count > 0
+    → 抛 RuntimeError,IP 腿还未提交,两族都停旧纪元 —— 这类源的下载
+    损坏到一行键都产不出时,闸就在这里(IP 腿不用开关:首建和上一轮
+    0 行本来就放行,见 _lmdb._zero_records_guard;复证读数见 #1071
+    修批任务书第 0 节)。首建(无旧键库)0 键行 → 放行 + WARNING
+    (ip_rows=True 混源不走这段,保持 stage_keys「零行 → WARNING +
+    保留旧键库」的口径,一字不变)。
     """
     if not getattr(source, "has_keys", False):
         return source.rebuild(**kwargs)
     staged = stage_keys(source)
     if staged is None:
+        if getattr(source, "ip_rows", True) is False:
+            # 只键源键车道守卫(#1069 前置,#1071)。缺原始文件那条出口
+            # (stage_keys 已打 WARNING)不在此判:Source.rebuild 对缺文
+            # 件返回 0,什么都不动,无丢失面;这里只拦「文件在而一行键
+            # 都没产出」。
+            if source._path.exists():
+                cp = _lmdb.count_path(keys_base(source))
+                prev = 0
+                if cp.exists():
+                    try:
+                        prev = int(cp.read_text().strip())
+                    except (OSError, ValueError):
+                        # .count 在而读不出整数 = 按有历史守死(grill Q1
+                        # 同律,#1071 P2-5;与 _lmdb._zero_records_guard
+                        # 同口径)
+                        raise RuntimeError(
+                            f"{source.name}: key store .count unreadable "
+                            f"({cp}); keeping old epochs")
+                if prev > 0:
+                    raise RuntimeError(
+                        f"{source.name}: keys harvest produced 0 rows but "
+                        f"previous key store has {prev}; keeping old epochs")
+                logger.warning(
+                    "rebuild %s: keys harvest produced 0 rows (first build "
+                    "or empty history) — nothing to commit, continuing",
+                    keys_base(source).name)
         return source.rebuild(**kwargs)
     try:
         n = source.rebuild(**kwargs)
