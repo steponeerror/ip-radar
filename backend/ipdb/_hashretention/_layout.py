@@ -1,0 +1,296 @@
+"""留档存储层:路径与字节格式(H1,工单 #1042)。
+
+「留档」= 文件哈希被情报源列过的记录,源以后不再列出、我们自己继续保留的
+那份(只给文件哈希做;代码一律用 retention,避开仓里已指「存档证据」的
+archive / has_archive,设计稿 §2.6)。本模块只管三件事:目录布局、键与
+定长值的字节格式、sources.json / index.lmdb.meta 两个旁证文件的读写。
+
+设计依据:docs/reports/2026-12-07-day-batch/678-nonip-keys/hash-retention-2026-12-11/
+design.md §1(存什么、放哪)、§2.2/§2.4(两张表与体积);任务书 §4。
+"""
+import json
+import os
+import struct
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+from typing import NamedTuple
+
+from ipdb._logodds import parse_ts
+from ipdb._paths import data_dir
+from ipdb._sources import _lmdb
+
+FORMAT_VERSION = 1
+
+# 日子纪元 2020-01-01(u16 天数够用到 2195 年);秒数纪元同日零点(u32 够
+# 用到 2148 年)。证据行可能给 2020 以前的 first_seen(上游脏数据):宁少算,
+# 钳到纪元,不炸整轮。
+DAY_EPOCH = date(2020, 1, 1)
+TS_EPOCH = datetime(2020, 1, 1, tzinfo=timezone.utc)
+UNKNOWN_DAY = 0xFFFF          # 统计值里「源没给过 / 解析不了」的日期哨兵
+
+MAP_SIZE_START = 256 * 1024 * 1024      # 起始映射(文件稀疏,但月轮镜像按实际大小占盘)
+MAP_SIZE_MAX = 8 * 1024 * 1024 * 1024   # 写满翻倍的上限;到顶还满 = RetentionError
+
+# 键 = 算法 1 字节 + 原始摘要 + 源编号 2 字节(大端)。同一哈希的所有源在
+# 库里按键序挨着,查询一次前缀范围扫描取全(设计稿 §2.2)。
+_ALGO_NUM = {"md5": 1, "sha1": 2, "sha256": 3, "sha512": 4}
+_NUM_ALGO = {v: k for k, v in _ALGO_NUM.items()}
+_DIGEST_LEN = {1: 16, 2: 20, 3: 32, 4: 64}
+
+# 统计表值:定长 17 字节,大端,字段序 = struct 串序
+# (first_seen_day, last_seen_day, last_listed_ts, rounds, row_count,
+#  raw_day, raw_line)。last_listed_ts 必填每轮都写:所有者 2026-12-11 11:07
+# 裁「超过 5 年」按末见与 last_listed 较晚者算,还列着的永不过期(设计稿 §6)。
+_STATS_STRUCT = struct.Struct(">HHIHBHI")
+ROUNDS_CAP = 0xFFFF
+ROW_COUNT_CAP = 255           # 封顶;255 = 255 或更多
+
+
+class RetentionError(Exception):
+    """留档操作失败(校验不过、映射到顶等);H2 接住记 _lag.json。"""
+
+
+class RetentionBusy(RetentionError):
+    """文件锁等不到(缺省 120 秒)。"""
+
+
+class RetentionUnavailable(RetentionError):
+    """留档不可用:目录缺、.ptr 缺、格式版本不认(H3 接住:查询照常少留档行)。"""
+
+
+class StatsValue(NamedTuple):
+    """统计表一条的解码视图;未知日期以 None 表示(编码为 UNKNOWN_DAY)。"""
+
+    first_seen_day: int | None
+    last_seen_day: int | None
+    last_listed_ts: int
+    rounds: int
+    row_count: int
+    raw_day: int
+    raw_line: int
+
+
+def default_root() -> Path:
+    """缺省留档根目录:<data_dir>/hash-retention(设计稿 §1.1)。"""
+    return data_dir() / "hash-retention"
+
+
+def raw_dir(root: Path) -> Path:
+    return Path(root) / "raw"
+
+
+def check_source_name(source: str) -> str:
+    """源名当路径分量校验(修批 P2-9):空名会把原始文件写到 raw/ 根下
+    (verify 和 rebuild 都不认),含 / 或 NUL 会逃出 raw/<源名>/ 目录,
+    '.' / '..' 是目录项特殊名。过不了 → RetentionError。"""
+    if (not source or source in (".", "..")
+            or "/" in source or "\x00" in source):
+        raise RetentionError(f"bad retention source name: {source!r}")
+    return source
+
+
+def raw_path(root: Path, source: str, day: date) -> Path:
+    """原始证据行文件:raw/<源名>/<UTC 日期>.jsonl.gz,一天一个。"""
+    check_source_name(source)
+    return raw_dir(root) / source / f"{day.isoformat()}.jsonl.gz"
+
+
+def index_base(root: Path) -> Path:
+    """索引库基名:index.lmdb(ptr/.count/meta 挂在 root 下同名后缀)。"""
+    return Path(root) / "index.lmdb"
+
+
+def sources_path(root: Path) -> Path:
+    return Path(root) / "sources.json"
+
+
+def meta_path(root: Path) -> Path:
+    return Path(root) / "index.lmdb.meta"
+
+
+def lag_path(root: Path) -> Path:
+    return Path(root) / "_lag.json"      # 失败登记,H2 写;status 只读
+
+
+def canonical_json(obj) -> bytes:
+    """标准 JSON 字节:键排序、不转义非 ASCII、紧凑分隔符(全模块统一)。"""
+    return json.dumps(obj, sort_keys=True, ensure_ascii=False,
+                      separators=(",", ":")).encode("utf-8")
+
+
+def day_number(d: date) -> int:
+    """日期 → 距 DAY_EPOCH 的天数;越界钳到 [0, UNKNOWN_DAY-1](脏数据钳纪元)。"""
+    n = (d - DAY_EPOCH).days
+    return max(0, min(n, UNKNOWN_DAY - 1))
+
+
+def day_from_number(n: int) -> date:
+    return DAY_EPOCH + timedelta(days=n)
+
+
+def ts_number(dt: datetime) -> int:
+    """时刻 → 距 TS_EPOCH 的秒数(naive 当 UTC,同 _logodds.parse_ts 口径)。"""
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return int((dt.astimezone(timezone.utc) - TS_EPOCH).total_seconds())
+
+
+def fmt_round(dt: datetime) -> str:
+    """轮时间的标准字符串:UTC、秒级、Z 结尾(原始文件 round 字段与 meta.round_at)。"""
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc).replace(microsecond=0).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def parse_hash_key(k: str) -> tuple[int, bytes]:
+    """标准写法哈希 → (算法编号, 原始摘要字节);不是四种哈希之一 → ValueError。"""
+    algo, _, hexpart = k.partition(":")
+    num = _ALGO_NUM.get(algo)
+    if num is None:
+        raise ValueError(f"not a hash key: {k!r}")
+    raw = bytes.fromhex(hexpart)
+    if len(raw) != _DIGEST_LEN[num]:
+        raise ValueError(f"bad digest length for {k!r}")
+    return num, raw
+
+
+def hash_prefix(k: str) -> bytes:
+    """前缀扫描键:算法 + 摘要(不含源编号),一次范围扫描取全同哈希各源。"""
+    num, raw = parse_hash_key(k)
+    return bytes((num,)) + raw
+
+
+def hash_key(k: str, source_id: int) -> bytes:
+    return hash_prefix(k) + source_id.to_bytes(2, "big")
+
+
+def decode_hash_key(raw: bytes) -> tuple[str, int]:
+    """键字节 → (标准写法, 源编号);长度不对 → ValueError。"""
+    if len(raw) < 3:
+        raise ValueError(f"bad key bytes: {raw!r}")
+    algo = _NUM_ALGO.get(raw[0])
+    if algo is None:
+        raise ValueError(f"bad algo byte: {raw[0]!r}")
+    digest = raw[1:-2]
+    if len(digest) != _DIGEST_LEN[raw[0]]:
+        raise ValueError(f"bad key length: {len(raw)}")
+    return f"{algo}:{digest.hex()}", int.from_bytes(raw[-2:], "big")
+
+
+def _enc_day(v: int | None) -> int:
+    """天数字段编码:None(或哨兵 0xFFFF 原样)→ UNKNOWN_DAY,其余钳到合法区间。"""
+    if v is None or v == UNKNOWN_DAY:
+        return UNKNOWN_DAY
+    return max(0, min(v, UNKNOWN_DAY - 1))
+
+
+def encode_stats(sv: StatsValue) -> bytes:
+    return _STATS_STRUCT.pack(
+        _enc_day(sv.first_seen_day), _enc_day(sv.last_seen_day),
+        max(0, sv.last_listed_ts), min(sv.rounds, ROUNDS_CAP),
+        min(sv.row_count, ROW_COUNT_CAP), _enc_day(sv.raw_day),
+        max(0, sv.raw_line))
+
+
+def decode_stats(buf: bytes) -> StatsValue:
+    fs, ls, ts, rounds, rows, rday, rline = _STATS_STRUCT.unpack(buf)
+    return StatsValue(
+        None if fs == UNKNOWN_DAY else fs,
+        None if ls == UNKNOWN_DAY else ls,
+        ts, rounds, rows, rday, rline)
+
+
+def merge_min_day(old: int | None, new: int | None) -> int | None:
+    """首见合并:取更早(数值更小);未知让位给已知(双方都未知 → None)。"""
+    if old is None:
+        return new
+    if new is None:
+        return old
+    return min(old, new)
+
+
+def merge_max_day(old: int | None, new: int | None) -> int | None:
+    """末见合并:取更晚;未知让位给已知。"""
+    if old is None:
+        return new
+    if new is None:
+        return old
+    return max(old, new)
+
+
+def first_last_days(rows: list) -> tuple[int | None, int | None]:
+    """一组证据行 → (首见天, 末见天)。时间解析一律走 _logodds.parse_ts
+    (两种写法都认,解析不了回 None;不许另写一套,任务书 §4)。"""
+    fs = ls = None
+    for _, e in rows:
+        ts = parse_ts(e.get("first_seen"))
+        if ts is not None:
+            d = day_number(ts.date())
+            fs = d if fs is None else min(fs, d)
+        ts = parse_ts(e.get("last_seen"))
+        if ts is not None:
+            d = day_number(ts.date())
+            ls = d if ls is None else max(ls, d)
+    return fs, ls
+
+
+def read_sources(root: Path) -> dict:
+    """sources.json → {"format":1,"next_id":N,"ids":{源名:编号}};缺文件给空态。
+    编号稳定不重用:删源后名字从文件里消失,编号与 next_id 留着(任务书 §4)。"""
+    p = sources_path(root)
+    if not p.exists():
+        return {"format": FORMAT_VERSION, "next_id": 1, "ids": {}}
+    data = json.loads(p.read_text(encoding="utf-8"))
+    data.setdefault("format", FORMAT_VERSION)
+    data.setdefault("next_id", 1)
+    data.setdefault("ids", {})
+    return data
+
+
+def write_sources(root: Path, sources: dict) -> None:
+    """原子写(临时文件 + os.replace,经 _lmdb._write_staged 同款 fsync)。"""
+    Path(root).mkdir(parents=True, exist_ok=True)
+    p = sources_path(root)
+    os.replace(_lmdb._write_staged(p, canonical_json(sources).decode("utf-8")), p)
+
+
+def source_id_for(sources: dict, name: str) -> tuple[int, bool]:
+    """取源编号;没有就分配下一个(稳定不重用)。返回 (编号, 是否新分配)。"""
+    ids = sources["ids"]
+    if name in ids:
+        return ids[name], False
+    sid = sources["next_id"]
+    if sid > 0xFFFF:
+        # 键里源编号只有 2 字节(修批 P2-9):到顶在分配前拒绝——不然编号先
+        # 落盘,轮里深处 put 时才 OverflowError(_layout 编码处的封顶)
+        raise RetentionError(
+            f"retention source id exhausted at {sid}: 2-byte key field full")
+    ids[name] = sid
+    sources["next_id"] = sid + 1
+    return sid, True
+
+
+def read_meta(root: Path) -> dict:
+    """index.lmdb.meta → dict;缺文件给新态;版本不认 → RetentionUnavailable
+    (不猜着读,H3 打 WARNING 后查询照常,设计稿 §2.4)。"""
+    p = meta_path(root)
+    if not p.exists():
+        return {"format": FORMAT_VERSION, "rebuilt": False,
+                "map_size": MAP_SIZE_START, "sources": {}}
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise RetentionUnavailable(f"unreadable meta {p}: {exc}") from None
+    if data.get("format") != FORMAT_VERSION:
+        raise RetentionUnavailable(
+            f"unsupported retention format {data.get('format')!r} in {p}")
+    data.setdefault("rebuilt", False)
+    data.setdefault("map_size", MAP_SIZE_START)
+    data.setdefault("sources", {})
+    return data
+
+
+def write_meta(root: Path, meta: dict) -> None:
+    Path(root).mkdir(parents=True, exist_ok=True)
+    p = meta_path(root)
+    os.replace(_lmdb._write_staged(p, canonical_json(meta).decode("utf-8")), p)
