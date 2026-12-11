@@ -77,9 +77,16 @@ export function ReverseLookupSection({ mode, entry, exclude, sectionClass, onRel
   };
 
   // 家族模式:面板点 chip 挂上来的,挂载即取第一页;主域名模式等「查看」。
-  // 条件挂载(面板只在 openFamily 非空时渲染本组件)→ 只跑一次。
+  // 条件挂载(面板只在 openFamily 非空时渲染本组件)→ 只跑一次。发请求挪
+  // 到微任务里(effect 体内同步 setState 会级联渲染,react-hooks/
+  // set-state-in-effect 拦;初值 phase 已是 loading,不依赖这次同步置态)。
   useEffect(() => {
-    if (mode === "family") void load(0);
+    if (mode !== "family") return;
+    let alive = true;
+    void Promise.resolve().then(() => {
+      if (alive) void load(0);
+    });
+    return () => { alive = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
