@@ -56,7 +56,8 @@ def families(data_dir: Path) -> list[dict]:
     v6 族 base 以 `.v6.lmdb` 结尾)。epoch/计数文件路径均按 STRING concat
     布局(_sources/_lmdb.py,禁 with_suffix)。非 IP 键库族(#981 B2:
     base 以 `.strkeys.lmdb` 结尾)打 strkeys=True 标记;entries 对 .count
-    对账对它照常生效(单库,无 payloads 登记键,逐键数即行数)。"""
+    对账对它照常生效(单库,无 payloads 登记键,逐键数即行数;反查索引
+    子库的登记记录同样跳过,#1031)。"""
     out = []
     for ptr in sorted(data_dir.rglob("*.lmdb.ptr")):
         base = ptr.parent / ptr.name[:-len(".ptr")]
@@ -105,11 +106,15 @@ def check_envs(data_dir: Path) -> tuple[list[dict], list[str]]:
             # .count 写方同律减 1(_sources/_lmdb.py:830),但那支 premised on
             # 提交 env 恒带 payloads 子库;演练面对的目录可能来自任意历史纪元,
             # 逐键数才是无前提的对账口径。键序 memcmp,IP 键 4/16 字节定长。
+            # 键库族(#1031 起)还要跳过反查索引子库的登记记录:键字面
+            # b"revindex"(= ipdb._revindex.REVINDEX_DB_NAME,两处要一起改;
+            # 这里不 import ipdb——本函数在数据目录环境变量设好之前就可能
+            # 被调用,import ipdb 会把数据目录路径定下来,conftest.py:15-21 注)
             n_keys = 0
             with env.begin() as txn:
                 cur = txn.cursor()
                 for k, _ in cur:
-                    if k != b"payloads":
+                    if k != b"payloads" and k != b"revindex":
                         n_keys += 1
         finally:
             env.close()

@@ -24,6 +24,8 @@ from ._sources._lmdb import count_path, representative_record
 from ._reserved import is_reserved_addr
 from . import _logodds as _lo
 from . import _paths
+from . import _keys           # 只认键型(recognize),#1041 哈希分叉用;_keys 不回 import 本模块
+from . import _hash_conclusion  # 哈希结论(#1041);纯函数,不回 import 本模块
 from ._types import SourceHealth, LookupResult, MergedField, ClassificationAssessment, AssetStatement
 from ._merge import (
     FactualVoting,
@@ -33,6 +35,7 @@ from ._merge import (
     _to_attributions,
     to_observation,
     _assess_classification,
+    group_observations,      # 分组单一真源(#1041:哈希汇总同用一份)
     effective_reliability,   # 有效 r 单一解析入口(#317);表本体只经 _merge_mod 填装
 )
 
@@ -789,7 +792,7 @@ class Registry:
         if not health.get("loaded"):
             health["error"] = health.get("error") \
                 or getattr(source, "load_error", None)
-        return {
+        info = {
             "name": source.name,
             "enabled": self.is_enabled(source.name),
             "category": _category(source.name),
@@ -803,6 +806,15 @@ class Registry:
             "stale_days": stale_days,
             "health": health,
         }
+        # 反查索引一格(#1032 §8):只有带键源才有这个键(其余 ~70 个源
+        # 的回应一个字节不变);放顶层不进 health——health 每格都是 IP
+        # 库读数,告警侧(_alerts)在读它,不混。读不了按缺席
+        # (reverse_index_state 恒回词,不抛),/api/sources 不得 500。
+        if getattr(source, "has_keys", False):
+            from . import _strkeys
+            info["reverse_index"] = _strkeys.reverse_index_state(
+                source.keys_base)
+        return info
 
     def list_sources(self) -> list[dict]:
         """Metadata + health + enabled flag for every discovered source."""
@@ -1046,7 +1058,8 @@ class Registry:
         返回 ObservableResult(接口契约 cut1/api-contract.md §2):
         key_type / raw 由调用方(B3 端点)填,本层恒 None;classifications
         / attributes / threat 三字段与 GET /api/lookup/{ip} 返回里同名字
-        段同一套代码(LookupResult.to_dict,不另写一份序列化)。不接
+        段同一套代码(LookupResult.to_dict,不另写一份序列化)。哈希键从
+        #1041 起走 _hash_conclusion.conclude,不打分、不带 threat。不接
         端点、不接批量流(B3)。"""
         inp = new_input(key, None, allowed_sources)
         for source in self.enabled_sources():
@@ -1064,6 +1077,15 @@ class Registry:
             self.ingest(inp, source, raw)
         for akey in list(inp.attributes.keys()):
             inp.attributes[akey] = _order_asset_stmts(inp.attributes[akey])
+        # 哈希键不打分(#1041,所有者 2026-12-11 裁:只有恶意和非恶意,不出
+        # 0–100 数字):在 fuse 之前分叉走 _hash_conclusion.conclude,只出三
+        # 种结论之一 + 证据部分。键型在这里自己认(_keys.recognize 单一真源),
+        # 不加参数——三个调用方(main.py 单键/STIX、_stream.py 批量)一个不动;
+        # info 为 None(认不出的串)时照旧走 fuse 老路,行为与今日相同。
+        info = _keys.recognize(key)
+        if info is not None and info.type == "hash":
+            return _hash_conclusion.conclude(key, inp.observations,
+                                             inp.attributes)
         res = self.fuse(inp)
         payload = res.to_dict()
         return {"key": key, "key_type": None, "raw": None,
@@ -1072,6 +1094,206 @@ class Registry:
                 "threat": payload["threat"],
                 "error": None}
 
+    def reverse_lookup(self, mode: str, entry: str, *,
+                       offset: int = 0, limit: int = 200,
+                       allowed_sources: frozenset[str] | None = None,
+                       exclude: str | None = None) -> dict:
+        """反查(#1032 K2):按入口名(家族名 / 主域名)从各带键源的反查
+        索引里取总数与一页条目,多源合并。规则出处:设计稿 §1.2 / §3.2、
+        #1032 任务书 §4。
+
+        入参:mode "family" / "domain";entry = 入口名原串(家族)或
+        已算好的主域名(主域名模式,算主域名是路由的事,本方法不算,
+        规则四「算主域名的函数只此一份」)。offset ≥ 0;
+        1 ≤ limit ≤ 200(每页上限匿名 50 / 带 key 200 由路由夹,这里只
+        守硬上限 200);越界 ValueError。exclude = 要排掉的规范键
+        (total 不变,items 里去掉那一条——设计稿 §3.2「算在 total 里」)。
+
+        全局顺序 = 先按源(-enabled_sources() 顺序),源内按规范键;每个
+        源贡献它那段连续区间。读到的条目按当前公共后缀列表复核(规则
+        八,只主域名模式);复核丢的与结构核对丢的都进 dropped(只写日
+        志语义,路由不回传)。返回 dict 键序 = status, total, offset,
+        limit, returned, items, sources, dropped(, psl_version——只有
+        主域名模式走到读页那一步才有;excluded / not_built / blocked
+        提前结束,不带)。"""
+        from . import _psl, _revindex, _strkeys
+        import lmdb
+        if mode not in ("family", "domain"):
+            raise ValueError(f"unknown reverse lookup mode: {mode!r}")
+        if offset < 0:
+            raise ValueError("offset must be >= 0")
+        if not 1 <= limit <= 200:
+            raise ValueError("limit must be within 1..200")
+        if allowed_sources is None:
+            # None = 全部公开源(私源必须显式点名),与路由 _scope_fset
+            # 同一 resolve_allowed 口径(规则用例表第 21 行);
+            allowed_sources = self.resolve_allowed(None)
+        out = {"status": "ok", "total": 0, "offset": offset,
+               "limit": limit, "returned": 0, "items": [], "sources": [],
+               "dropped": 0}
+        # 规则三:unknown / unknown_loader 不是家族,精确比较,不碰库。
+        if mode == "family" and entry in _revindex.FAMILY_EXCLUDED:
+            out["status"] = "excluded"
+            return out
+        # 范围内带键源清单只算一次(#1032 §4.2):后面取总数、切窗口、
+        # 状态判定都用这同一份。
+        in_scope = [s for s in self.enabled_sources()
+                    if allowed_sources is None
+                    or s.name in allowed_sources]
+        in_scope = [s for s in in_scope
+                    if getattr(s, "has_keys", False)]
+        digest = _revindex.entry_digest(mode, entry)
+        # 逐源取总数;count_entry 抛别的异常按 read_rows 先例:本次缺席,
+        # 与「无键库」同形状,不炸查询链(#1032 §4.3 第 2 步)。
+        counts = []          # (source, count, meta_psl or None) 仅已建
+        for source in in_scope:
+            base = source.keys_base
+            try:
+                n = _strkeys.count_entry(base, digest)
+            except (lmdb.Error, OSError) as e:
+                logger.warning(
+                    "reverse_lookup %s: count failed for %s (%s: %s) — "
+                    "treating as not_built", entry, source.name,
+                    type(e).__name__, str(e)[-200:])
+                n = None
+            if n is None:
+                out["sources"].append({"source": source.name,
+                                       "indexed": False,
+                                       "reason": "not_built"})
+                continue
+            meta_psl = None
+            if mode == "domain":
+                try:
+                    meta = _strkeys.index_meta(base)
+                except (lmdb.Error, OSError) as e:
+                    logger.warning(
+                        "reverse_lookup %s: index_meta failed for %s "
+                        "(%s: %s) — treating as no record", entry,
+                        source.name, type(e).__name__, str(e)[-200:])
+                    meta = None
+                if meta is not None:
+                    meta_psl = meta.get("psl_version")
+            counts.append((source, n, meta_psl))
+            rec = {"source": source.name, "indexed": True, "count": n}
+            if meta_psl is not None:
+                rec["psl_version"] = meta_psl
+            out["sources"].append(rec)
+        out["total"] = sum(n for _s, n, _p in counts)
+        if not counts:
+            # 「所有带键源都未建」和「范围内没有带键源」都是这个结果;
+            # 后者 sources 是空列表(#1032 §4.3 第 4 步)。
+            out["status"] = "not_built"
+            return out
+        # 规则六(只主域名):按各源条数之和判断,超上限一页都不读
+        # (第 5 步在第 6 步之前;恰好 5000 不算超)。
+        if mode == "domain" and out["total"] > _revindex.DOMAIN_ENTRY_CAP:
+            out["status"] = "blocked"
+            out["returned"] = 0
+            return out
+        # 读这一页:全局窗口 [offset, offset+limit) 落到各源自己的连续
+        # 区间上,有交集的源读它那段。
+        items = out["items"]
+        dropped = 0
+        recheck_cache: dict = {}      # 规则八记忆化:函数内,不跨调用(#1032 §4.3 第 7 步)
+        cursor = 0
+        for source, n, _meta_psl in counts:
+            start, end = cursor, cursor + n
+            cursor = end
+            lo = max(offset, start)
+            hi = min(offset + limit, end)
+            if lo >= hi:
+                continue
+            try:
+                page = _strkeys.read_entry_page(
+                    source.keys_base, digest, lo - start, hi - lo)
+            except (lmdb.Error, OSError) as e:
+                logger.warning(
+                    "reverse_lookup %s: page read failed for %s (%s: %s)",
+                    entry, source.name, type(e).__name__, str(e)[-200:])
+                dropped += 1
+                continue
+            if page is None:          # 取总数后纪元被换:按缺席(宁少算)
+                dropped += 1
+                continue
+            dropped += page.dropped
+            if page.stop_reason is not None:
+                dropped += 1          # 异停按「至少丢了一条」算(§4.3 第 8 步)
+            for it in page.items:
+                if mode == "domain" and not self._revindex_recheck(
+                        _revindex, recheck_cache, it, entry):
+                    dropped += 1
+                    continue
+                items.append({"key_type": it.key_type, "key": it.key,
+                              "source": source.name,
+                              "last_seen": it.last_seen})
+        out["dropped"] = dropped
+        # 排除自己(total 不变;切窗口之后做,翻页偏移稳定——含着它的
+        # 那一页会少回一条,设计稿 §3.2)。
+        if exclude is not None:
+            out["items"] = [x for x in items if x["key"] != exclude]
+        out["returned"] = len(out["items"])
+        # 状态判定(先后序,#1032 §4.3 第 11 步;not_built / blocked 已
+        # 提前结束):有源未建或丢了条 → partial;主域名再核列表版本。
+        if len(out["sources"]) != len(counts) or dropped > 0:
+            out["status"] = "partial"
+        elif mode == "domain":
+            if any(p is None or p != _psl.PSL_VERSION
+                   for _s, _n, p in counts):
+                out["status"] = "partial"
+        if mode == "domain":
+            if any(p is None for _s, _n, p in counts):
+                matches = False
+            else:
+                matches = all(p == _psl.PSL_VERSION
+                              for _s, _n, p in counts)
+            out["psl_version"] = {"current": _psl.PSL_VERSION,
+                                  "index_matches_current": matches}
+        return out
+
+    @staticmethod
+    def _revindex_recheck(_revindex, cache, item, entry) -> bool:
+        """规则八(读的时候复核,只主域名模式):条目现在算出的主域名
+        必须还是入口本身,否则丢。按 (键型, 主机名) 函数内记忆化
+        (host_of 便宜仍每条算,贵的 registrable_of 同主机只算一次;
+        做法 K1 修批 classify_rows 同款,#1032 §4.3 第 7 步)。"""
+        host, _why = _revindex.host_of(item.key_type, item.key)
+        if host is None:
+            return False
+        ck = (item.key_type, host)
+        hit = cache.get(ck)
+        if hit is None:
+            hit = _revindex.registrable_of(host)
+            cache[ck] = hit
+        return hit[0] == entry
+
+    def related_objects(self, result: dict, *,
+                        allowed_sources: frozenset[str] | None = None) -> list[dict]:
+        """关联对象查询(#1017 B2,镜像 lookup_key 的形状):把 result
+        ["classifications"] 里每个分类的 details 摊平成证据行表,只问声明了
+        has_related_objects 的源(和 lookup_key 只问 has_keys 同一形状),
+        且只把 source 等于该源名字的行交给 source.related_objects;各源
+        结果接在总列表后面。allowed_sources 语义与 lookup_key 相同(None =
+        全部启用源,集合 = 白名单)。某源抛异常记 warning 跳过不抛 ——
+        查询不能因为关系查不出来而失败;计分路径(collect/fuse/ingest)
+        不经过这里,关系只展示、不参与判定(所有者已定)。"""
+        out: list[dict] = []
+        for source in self.enabled_sources():
+            if allowed_sources is not None and source.name not in allowed_sources:
+                continue
+            if not getattr(source, "has_related_objects", False):
+                continue
+            details = [d
+                       for ca in (result.get("classifications") or {}).values()
+                       for d in (ca.get("details") or [])
+                       if d.get("source") == source.name]
+            if not details:
+                continue      # 没有本源证据行不白调(省一次函数调用)
+            try:
+                out.extend(source.related_objects(details))
+            except Exception as e:
+                logger.warning(f"{source.name} related_objects failed: {e}")
+                continue
+        return out
     def fuse(self, inp: LookupInput, *, asof: float | None = None) -> LookupResult:
         """只融合段(#444 拆分):吃取数面容器,产出与拆分前 lookup() 逐字节
         相同的 LookupResult。函数体自 context 组装到 return 原样搬自
@@ -1178,32 +1400,9 @@ class Registry:
         is_isp = any(field_values.get("is_isp", {}).values())
 
         # Group observations by classification_type and assess each group.
-        #
-        # benign② 良性断言注入(#188,2026-10-24):verdict=="benign" 的观测
-        # 不按自身 ctype 独立分组,而是 type-agnostic 注入每个指控组同场 ——
-        # 任意指控类型 × 良性断言 = 真对立,由 _assess_classification 既有
-        # benign×指控逻辑产 verdict_conflict(spec 2026-09-06 设计的机制面,
-        # 本票只接线;固定 ctype(如 other)方案否决:223.5.5.5 的 tweetfeed
-        # 指控恰好是 other,但 blacklist 型指控会漏接,任意性不可接受)。
-        # 宁少算不变式自动成立:良性证人不在 _ACCUSING → 不投票(组 conf 与
-        # 顶层重融合池逐位不变)、corroborated 仅指控源;precedence 恒指控胜
-        # (良性不压制指控)。无指控组时良性断言以自身 ctype 成组 = 纯良性面
-        # (verdict=benign, conf≈r)——区别于①无证据弃权(顶层恒
-        # benign/0);纯良性组不产 STIX Indicator(_stix_export 仅指控章)。
-        # 注(#188 评审A P2 缓议):未来第二个良性源异 ctype 时会全部并入首源
-        # ctype 组、组标签失真——今日单良性源不可达,扩源时须改分组键。
-        benign_obs = [o for o in observations if o.verdict == "benign"]
-        groups: dict[str, list] = defaultdict(list)
-        for o in observations:
-            if o.verdict == "benign":
-                continue
-            groups[o.classification_type].append(o)
-        if benign_obs:
-            if groups:
-                for grp in groups.values():
-                    grp.extend(benign_obs)
-            else:
-                groups[benign_obs[0].classification_type].extend(benign_obs)
+        # 分组段原样搬出为 _merge.group_observations(#1041:哈希汇总要用
+        # 一模一样的分组,搬比抄好);分组语义与判例的完整注释随函数走。
+        groups = group_observations(observations)
         classifications = {
             ctype: _assess_classification(grp, asof=asof)
             for ctype, grp in groups.items()
@@ -1531,6 +1730,15 @@ def collect(ip: str, addr=None, *,
 def lookup_key(key: str, *,
                allowed_sources: frozenset[str] | None = None) -> dict:
     return default.lookup_key(key, allowed_sources=allowed_sources)
+
+
+def reverse_lookup(mode: str, entry: str, **kwargs) -> dict:
+    return default.reverse_lookup(mode, entry, **kwargs)
+
+def related_objects(result: dict, *,
+                    allowed_sources: frozenset[str] | None = None) -> list[dict]:
+    """模块级转发(照上方 lookup_key):给端点用,不另建注册表实例。"""
+    return default.related_objects(result, allowed_sources=allowed_sources)
 
 
 def fuse(inp: LookupInput, *, asof: float | None = None) -> LookupResult:

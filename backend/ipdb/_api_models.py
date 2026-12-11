@@ -102,14 +102,84 @@ class ResolverOut(_Out):
     reachable: Optional[bool] = None
 
 
+class StixObjectOut(_Out):
+    """related_objects[].object:发布者原始 STIX 对象的八键视图
+    (#1017 B2;B1 契约 §4.7,external_references 源侧已只留字典元素
+    (ransomware_live._object_view 形状加固,P2-5a);B1 修批保证
+    name 恒为字符串——缺失时回退对象 id——所以这里保持必填)。"""
+    stix_type: str
+    stix_id: str
+    name: str
+    description: Optional[str] = None
+    first_seen: Optional[str] = None
+    aliases: list = []
+    tool_types: list = []
+    external_references: list = []
+
+
+class RelatedObjectOut(_Out):
+    """related_objects[]:被查键的关联对象(团伙 / 它用的技术与工具,
+    #1017 B2;关系词用发布者自己的 indicates/uses/derived-from)。"""
+    source: str
+    relationship_type: str
+    direction: str
+    relationship_id: Optional[str] = None
+    object: StixObjectOut
+
+
 class LookupKeyOut(_Out):
     """GET /api/lookup?q= 响应。result 声明成 dict(不过滤、不重排):
     IP 键 = LookupResult 字形、其他键 = ObservableResult 字形,保证与
-    流里 row.result 同字节(契约 §2/§3)。"""
+    流里 row.result 同字节(契约 §2/§3)。related_objects 恒在(#1017
+    B2),没有就是空列表;它只展示、不参与判定,批查流行不带。"""
     key: KeyRefOut
     result: dict
     related: list[RelationRefOut]
+    related_objects: list[RelatedObjectOut] = []
     resolver: ResolverOut
+
+
+# ── 反查(#1032 K2):GET /api/lookup/by-family、/api/lookup/by-domain ──
+# 「没有的键不出现」由路由上的 response_model_exclude_none 实现(先例
+# main.py ops/lark/callback),不在模型内另写包装序列化器。
+
+class ReverseGroupOut(_Out):
+    name: Optional[str] = None
+
+
+class ReverseItemOut(_Out):
+    key_type: str            # "domain" | "url" | "hash"
+    key: str                 # 规范键,原样放进 /api/lookup?q= 就能查
+    source: str
+    last_seen: str           # 证据行 last_seen 的原串;没有就是 ""
+
+
+class ReverseSourceOut(_Out):
+    source: str
+    indexed: bool
+    count: Optional[int] = None      # indexed 为真时才有
+    reason: Optional[str] = None     # indexed 为假时才有:"not_built"
+    psl_version: Optional[str] = None  # 主域名模式、已建且建时留了记录的源才有
+
+
+class PslVersionOut(_Out):
+    current: str                      # _psl.PSL_VERSION
+    index_matches_current: Optional[bool] = None  # 见 #1032 任务书 §4.4
+
+
+class ReverseLookupOut(_Out):
+    """反查响应。键序定死 = 字段声明顺序;dropped 只写日志不进回应;
+    status ∈ ok / partial / not_built / blocked / excluded / no_domain。"""
+    mode: str                 # "family" | "registrable_domain"
+    group: ReverseGroupOut
+    status: str
+    total: int
+    offset: int
+    limit: int
+    returned: int
+    items: list[ReverseItemOut]
+    sources: list[ReverseSourceOut]
+    psl_version: Optional[PslVersionOut] = None   # 只有主域名模式有
 
 
 class LookupResultOut(_Out):
@@ -187,6 +257,16 @@ class SourceInfoOut(_Out):
     stale_days: Optional[int] = None
     health: SourceHealthOut
     eval: Optional[EvalBadgeOut] = None
+    reverse_index: Optional[str] = None   # #1032:仅带键源有("built"/"not_built")
+
+    @model_serializer(mode="wrap")
+    def _omit_null_reverse_index(self, handler):
+        # reverse_index 只在带键源出现;模型默认值不得给其余源补成 null
+        # (响应形状零变化红线,同 _omit_null_feeds 先例)。其余键照常。
+        out = handler(self)
+        if out.get("reverse_index") is None:
+            out.pop("reverse_index", None)
+        return out
 
 
 # ── 更新任务链 ──

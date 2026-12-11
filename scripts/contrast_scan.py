@@ -8,6 +8,17 @@
 # 从此进门);深浅两套主题,
 # 视口 1440 与 768 两档都全量跑(#859:768 档 #844 评审 P2-5 要求;
 # 1440 档另跑悬停探针,见 hover_probe)。
+# 混合批态(#1018 评审修批 P2-1,仅 1440 档、深浅各一次):一批同时有 IP、
+# 域名、URL、哈希行——切到域名 · URL 视图扫「类型徽章」的静止 / 行悬停 /
+# 行展开三态(旧夹具是纯 IP 批,本票新加的 --kind-* 徽章从没进过门,P2-1
+# 即由此漏网:浅色轨徽章在行悬停 / 行展开底上不到 4.5:1)。展开态同时把
+# 详情面板顶部类型徽章(修批改同种类强调色)带进门;截图留档
+# assets/verification/1018-b1/(浅/深混合批 + 展开域名行)。
+# /api/version 夹具为「有新版本」态(#863):VersionBanner 连同「立即更新」钮
+# 上屏才量得到;横幅不在屏 exit 3(#864 评审 P1-1)。public-demo@1440 态
+# (#865)把夹具切 public_demo=true,Layout 渲染演示站横幅 DemoBanner、不渲染
+# VersionBanner,深浅各扫一次(含链接悬停)——#864 评审 P2-1 指出的盲区;
+# 横幅文案「演示模式」不在屏 exit 3。
 # /api/version 夹具为「有新版本」态(#863):VersionBanner 连同「立即更新」钮
 # 上屏才量得到;横幅不在屏 exit 3(#864 评审 P1-1)。public-demo@1440 态
 # (#865)把夹具切 public_demo=true,Layout 渲染演示站横幅 DemoBanner、不渲染
@@ -184,6 +195,44 @@ RESULTS = {
     "173.212.193.1": _plain("173.212.193.1", "Germany", "Falkenstein"),
     "205.185.112.1": _plain("205.185.112.1", "United States", "Las Vegas"),
 }
+
+# 混合批态夹具(#1018 评审修批 P2-1):IP + 域名 + URL + 哈希各一。域名行带
+# 一组指控证据(判定芯片 + 标签芯片 + 展开面板的证据段全上屏),URL / 哈希
+# 行空证据(判定 / 标签格的「-」分支)。形状 = api.ts ObservableResult
+# (批量流行 result 键,key_type 判别)。
+OBS_DOMAIN = {
+    "key": "ransom.example.com", "key_type": "domain", "raw": "Ransom.Example.COM.",
+    "error": None,
+    "classifications": {
+        "blacklist": {
+            "type": "blacklist", "verdict": "malicious", "detected": True,
+            "confidence": 80, "algorithm": "logodds", "corroborated": True,
+            "reporter_total": 3, "verdict_conflict": False, "has_archive": False,
+            "malware_names": ["Akira"],
+            "details": [{"source": "threatfox", "verdict": "malicious",
+                         "reliability": 0.9, "native_confidence": "high",
+                         "first_seen": "2026-11-01", "last_seen": "2026-12-01",
+                         "comment": "C2 domain observed", "tags": ["c2"],
+                         "native_categories": ["c2"]}],
+            "sources": [],
+        },
+    },
+}
+OBS_URL = {"key": "http://cdn.example.net/a.js", "key_type": "url",
+           "raw": "HTTP://Cdn.Example.NET/a.js", "classifications": {}, "error": None}
+OBS_HASH = {"key": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "key_type": "hash", "raw": "(sha256)", "classifications": {}, "error": None}
+MIXED_INPUTS = ["9.9.9.9", "ransom.example.com", "http://cdn.example.net/a.js", OBS_HASH["key"]]
+MIXED_RESULTS = {
+    "9.9.9.9": _plain("9.9.9.9", "United States", "New York"),
+    "ransom.example.com": OBS_DOMAIN,
+    "http://cdn.example.net/a.js": OBS_URL,
+    OBS_HASH["key"]: OBS_HASH,
+}
+
+# 流夹具可切换(与 API_ROUTES 的过期 / 演示态同做法):main 在混合批态把
+# inputs/results 换成 MIXED_*,扫完换回。handle_api 闭包读本字典。
+STREAM_STATE = {"inputs": IPS, "results": RESULTS}
 
 DB_STATUS = {"last_updated": "2026-12-04T00:00:00Z", "total_records": 1234567,
              "scalar_records": 1100000, "threat_records": 120000,
@@ -397,11 +446,14 @@ API_ROUTES = {  # 键 = /api 后的路径段(与 handle_api 的 path 口径一�
         }}},
 }
 
-# 与 backend/ipdb/_stream.py 事件面同形:start/row/done(api.ts readStream 消费)
+# 与 backend/ipdb/_stream.py 事件面同形:start/row/done(api.ts readStream 消费)。
+# 行集读 STREAM_STATE(混合批态切夹具用)
 def stream_body():
-    lines = [json.dumps({"type": "start", "total": len(IPS)})]
-    for idx, ip in enumerate(IPS):
-        lines.append(json.dumps({"type": "row", "idx": idx, "result": RESULTS[ip]}))
+    inputs = STREAM_STATE["inputs"]
+    results = STREAM_STATE["results"]
+    lines = [json.dumps({"type": "start", "total": len(inputs)})]
+    for idx, key in enumerate(inputs):
+        lines.append(json.dumps({"type": "row", "idx": idx, "result": results[key]}))
     lines.append(json.dumps({"type": "done", "invalid_lines": 0,
                              "ipv6_unsupported": 0}))
     return "\n".join(lines) + "\n"
@@ -687,8 +739,9 @@ def open_public(pw_browser, handle_api, theme, width: int = 1440):
               timeout=45000)
     return ctx, page
 
-def run_public_query(page):
-    page.fill("#ips", "\n".join(IPS))
+def run_public_query(page, inputs=None):
+    inputs = IPS if inputs is None else inputs
+    page.fill("#ips", "\n".join(inputs))
     page.click("button[type=submit]")
     page.wait_for_selector("table tbody tr td", timeout=60000)
     for _ in range(60):
@@ -767,6 +820,7 @@ def main():
     demo_scans = 0
     confirm_scans = 0
     archive_scans = 0
+    mixed_scans = 0
     try:
         with sync_playwright() as p:
             exe = os.environ.get("IP_RADAR_SCAN_CHROMIUM") or None
@@ -834,6 +888,13 @@ def main():
                         # 自检「个源过期」在屏,不满足 exit 3;扫完立即切回夹具。
                         API_ROUTES["/db-status"] = DB_STATUS_STALE
                         page.reload(wait_until="networkidle", timeout=45000)
+                        # 自检「个源过期」在屏;有界轮询——状态栏文本是 reload 后
+                        # 异步取数渲染的,旧写法立即读 body 偶发竞态(#1018 修批
+                        # 实测一次:500ms 轮询一轮即出),与档案页就绪判据同做法
+                        for _ in range(20):
+                            if "个源过期" in page.inner_text("body"):
+                                break
+                            page.wait_for_timeout(500)
                         if "个源过期" not in page.inner_text("body"):
                             print("exit 3:过期态自检失败(db-status 夹具切到 STALE 后"
                                   "「个源过期」不在屏)——扫描面失真,门结果不可信")
@@ -861,6 +922,48 @@ def main():
                         hover(page, f"public-demo@{width}", theme)
                         demo_scans += 1
                         API_ROUTES["/version"] = VERSION
+                    if width == 1440:
+                        # #1018 评审修批 P2-1:混合批态(IP + 域名 + URL + 哈希),
+                        # 只在 1440 档(悬停档)。切到域名 · URL 视图:静态扫标签 +
+                        # 类型徽章,悬停探针量行悬停底上的徽章;再展开域名行,扫
+                        # 行展开底 + 详情面板(面板顶部类型徽章同进门)。自检两道:
+                        # 域名行在屏 / 面板「情报证据」在屏;截图留档 1018-b1。
+                        STREAM_STATE["inputs"] = MIXED_INPUTS
+                        STREAM_STATE["results"] = MIXED_RESULTS
+                        run_public_query(page, MIXED_INPUTS)
+                        tab = page.get_by_role("tab", name="域名 · URL 2")
+                        if tab.count() == 0:
+                            print("exit 3:混合批态自检失败(「域名 · URL 2」标签不在屏)——"
+                                  "扫描面失真,门结果不可信")
+                            STREAM_STATE["inputs"] = IPS
+                            STREAM_STATE["results"] = RESULTS
+                            return 3
+                        tab.click()
+                        page.wait_for_timeout(300)
+                        if "ransom.example.com" not in page.inner_text("body"):
+                            print("exit 3:混合批态自检失败(切到域名 · URL 视图后域名行不在屏)——"
+                                  "扫描面失真,门结果不可信")
+                            STREAM_STATE["inputs"] = IPS
+                            STREAM_STATE["results"] = RESULTS
+                            return 3
+                        absorb(scan_page(page, f"public-mixed-domain@{width}", theme))
+                        hover(page, f"public-mixed-domain@{width}", theme)
+                        shot = REPO / "assets" / "verification" / "1018-b1"
+                        shot.mkdir(parents=True, exist_ok=True)
+                        page.locator("tbody tr", has_text="ransom.example.com").first.click()
+                        page.wait_for_timeout(500)
+                        if not page.get_by_text("情报证据").first.is_visible():
+                            print("exit 3:混合批展开态自检失败(域名行展开后面板「情报证据」不在屏)——"
+                                  "扫描面失真,门结果不可信")
+                            STREAM_STATE["inputs"] = IPS
+                            STREAM_STATE["results"] = RESULTS
+                            return 3
+                        page.screenshot(path=str(shot / f"{theme}-mixed-expanded.png"), full_page=True)
+                        absorb(scan_page(page, f"public-mixed-expanded@{width}", theme))
+                        hover(page, f"public-mixed-expanded@{width}", theme)
+                        mixed_scans += 1
+                        STREAM_STATE["inputs"] = IPS
+                        STREAM_STATE["results"] = RESULTS
                     ctx.close()
                     ctx, page, ok = open_admin(browser, handle_api, theme, width)
                     if not ok:
@@ -1039,7 +1142,8 @@ def main():
               f"标签格 [{g['tagsLeft']:.1f}, {g['tagsRight']:.1f}]")
     print(f"对比度门通过:六态 × 深浅 × {VIEWPORTS[0]}/{VIEWPORTS[1]} 两档 = {scans} 次扫描"
           f"(含过期态 {stale_scans} 次,仅 768 档;演示横幅态 {demo_scans} 次,仅 1440 档;"
-          f"清除确认框态 {confirm_scans} 次,#886 修批 P2-2;档案列表 / 详情 / 门面板 / 历史执行大表与细节态 {archive_scans} 次,档案页第 1、2 步)、"
+          f"清除确认框态 {confirm_scans} 次,#886 修批 P2-2;档案列表 / 详情 / 门面板 / 历史执行大表与细节态 {archive_scans} 次,档案页第 1、2 步;"
+          f"混合批域名 · URL 视图静止 / 行悬停 / 行展开态 {mixed_scans} 主题 × 2 次扫描,仅 1440 档,#1018 修批 P2-1)、"
           f"{total_leaves} 个文本叶子;悬停 {hover_checked} 个元素(仅 1440 档,含各轮金丝雀钮;"
           f"跳过 {sum(hover_skips.values())} 条:禁用 {hover_skips['disabled']} / "
           f"不可达 {hover_skips['hidden']} / 全透明 {hover_skips['transparent']} / "
