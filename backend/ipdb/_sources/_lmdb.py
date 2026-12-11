@@ -1949,7 +1949,6 @@ def rebuild_dual_family(records, v4_base: Path, v6_base: Path, *,
                         write_mode: "WriteMode | None" = None,
                         records_sorted: bool = False,
                         source_name: "str | None" = None,
-                        allow_empty4: bool = False,
                         ) -> tuple[int, int]:
     """One records source → both family envs (spec §3).
 
@@ -1992,11 +1991,6 @@ def rebuild_dual_family(records, v4_base: Path, v6_base: Path, *,
     驱动起算)。source_name:注册源名(#898 修批 P2-1),透传到提交尾的
     rebuild-log.ndjson `source` 字段;直调本函数的脚本/测试可缺省(None
     → ndjson 回落库名),生产链路由 commit_dual_family 从 owner.name 取。
-    allow_empty4(#1069 前置):只键源(声明 ip_rows=False)的 v4 主族
-    允许空 —— 它的 IP 腿本来就恒产出 0 行,零记录守卫对它是常态而非
-    异常;缺省 False = 现有调用逐字节不变(生产链路由 commit_dual_family
-    从 owner.ip_rows 读,#658 PR3a 同款)。只作用 v4 主族那一次;v6 腿
-    松紧不变(见下方 v6 调用点)。
     """
     # #913:绕过 commit_dual_family 的直调入口也要有物化打点(修批 S-1
     # 按实情改:今日生产无直调点,_source_base 走 commit 入口,剩的直调
@@ -2018,7 +2012,6 @@ def rebuild_dual_family(records, v4_base: Path, v6_base: Path, *,
             write_mode=write_mode,             # #658 PR3b 透传一遍分流
             records_sorted=records_sorted,     # #658 PR3b 透传一遍分流
             source_name=source_name,           # #898 修批 P2-1:源名透传 ndjson
-            allow_empty4=allow_empty4,         # #1069 前置:只键源 v4 允许空
             raw=raw, raw_files=raw_files, raw_sig0=raw_sig0)
     if callable(records):
         # 注意 PEP 289:genexp 最外层 iterable 在创建时即求值 —— 分区必须
@@ -2041,7 +2034,6 @@ def rebuild_dual_family(records, v4_base: Path, v6_base: Path, *,
                           write_mode=write_mode,             # #658 PR3b 透传两腿
                           records_sorted=records_sorted,     # #658 PR3b 透传两腿
                           source_name=source_name,           # #898 修批 P2-1
-                          allow_empty=allow_empty4,      # #1069 前置:只键源 v4 允许空
                           raw=raw,                       # #669 混代守卫透传
                           raw_files=raw_files,           # #675 目录清单透传
                           raw_sig0=raw_sig0)             # 返工必改 1:预取签名透传
@@ -2077,7 +2069,6 @@ def _dual_rebuild_one_pass(records, v4_base: Path, v6_base: Path, *,
                            write_mode: "WriteMode | None" = None,
                            records_sorted: bool = False,
                            source_name: "str | None" = None,
-                           allow_empty4: bool = False,
                            raw, raw_files, raw_sig0) -> tuple[int, int]:
     """两族一遍分流(#658 PR3c,设计草案 658-第三张定稿 §5)。
 
@@ -2145,10 +2136,7 @@ def _dual_rebuild_one_pass(records, v4_base: Path, v6_base: Path, *,
     lane6.flush()
     t_built = time.monotonic()   # 构建循环结束点(评审二-2:两腿 build_s 用它,
     # 不再把 v4 提交尾灌进 v6 的 build_s;单腿路径不传,行为不变)
-    # v4 主族守卫:恒严格,除只键源(ip_rows=False,#1069 前置)——它的
-    # IP 腿恒产 0 行,是声明义而非 feed 异常(键车道另配对称严格守卫,
-    # 见 _strkeys.rebuild_with_keys)。
-    _zero_records_guard(lane4, allow_empty=allow_empty4)
+    _zero_records_guard(lane4, allow_empty=False)      # v4 主族守卫恒严格
     # v6 空重建仅当 v4 主族健康(n4>0)允许提交 —— v4-only feed 的 v6
     # 幻影 count 随下次重建归零(Q3/T4,语义不变)。
     _zero_records_guard(lane6, allow_empty=lane4.n > 0)
@@ -2241,10 +2229,6 @@ def commit_dual_family(owner, records, *,
             f"owner {type(owner).__name__}.rebuild_write_mode must be "
             f"'legacy' or 'batched', got {wm_name!r}")
     records_sorted = bool(getattr(owner, "records_sorted", False))
-    # #1069 前置:只键源(声明 ip_rows=False)的 v4 主族允许空 —— 从
-    # owner 属性读(#658 PR3a 同款:忘传不可能,鸭子型缺省 True = 全部
-    # IP 源零变化),经 rebuild_dual_family 只透传到 v4 主族那一次。
-    allow_empty4 = getattr(owner, "ip_rows", True) is False
     auto4, auto6 = cov4 is Auto, cov6 is Auto
     n4, n6 = rebuild_dual_family(
         records, owner._lmdb_base, owner._lmdb6_base,
@@ -2260,7 +2244,6 @@ def commit_dual_family(owner, records, *,
         intern_payloads=intern_payloads,
         write_mode=write_mode,          # #658 PR3b:写法从 owner 属性选
         records_sorted=records_sorted,  # #658 PR3b:有序声明从 owner 属性读
-        allow_empty4=allow_empty4,      # #1069 前置:只键源 v4 允许空
         raw=owner._path,      # 族级增量:raw 已收敛的族跳过(两基类契约 _path=原始数据)
         raw_files=owner._data_files,   # #675:目录型源清单钩子,目录签名之尺
         raw_sig0=raw_sig0)             # 返工必改 1:源侧读前预取签名透传

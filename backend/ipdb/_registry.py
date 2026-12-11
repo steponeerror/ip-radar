@@ -768,12 +768,12 @@ class Registry:
         from ._scheduler import _period_of
         health["refresh_period_h"] = _period_of(
             stale_days if stale_days is not None else 7) / 3600.0
-        # 只键源状态面(#1069 前置):key_rows = 键库 .count 旁证读数
-        # (证据行数,与 backup_rehearsal 的 entries 口径同源);没有键库
-        # (has_keys False 或 .count 缺失/不可解析)→ None。ip_rows 一并
-        # 带出(True = 源产出 IP 行;False = 只有键行)。展示面归前端
-        # (#1002);读失败不擀 /api/sources(None + 上面同一道 warning
-        # 纪律,不得 500)。
+        # 只键源状态面(#1069 前置,#1071):key_rows = 键库证据行数
+        # (库内一行一条记录,n_keys == n_rows,.count 写的就是这个数;
+        # #1071 评审 P2-2);没有键库(has_keys False 或 .count 缺失/
+        # 不可解析)→ None。ip_rows 一并带出(True = 源产出 IP 行;
+        # False = 只有键行)。展示面归前端(#1002);读不到回 None,
+        # 不打日志,不得 500。
         health["ip_rows"] = bool(getattr(source, "ip_rows", True))
         health["key_rows"] = None
         if getattr(source, "has_keys", False):

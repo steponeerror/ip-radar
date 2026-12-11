@@ -193,13 +193,13 @@ class SourceBase:
     # 假源验证。getattr 鸭子型消费方(lmdb_backed 同款)缺省 False =
     # 全部 IP 源零变化。
     has_keys: bool = False
-    # IP 行声明(#1069 前置,2026-12-11):True = 这个源产出 IP 行(现役
-    # 全部源,含 threatfox / tweetfeed / urlhaus 这种 IP 行 + 键行都有的
-    # 混源);False = 只有键行(第一例是 #1069 的 NetAPI 域名源)。消费
-    # 两处:①重建放行 —— ip_rows=False 的源 IP 腿允许空(键车道另配对
-    # 称严格守卫,见 _strkeys.rebuild_with_keys),经 commit_dual_family
-    # 从 owner 属性读(#658 PR3a 同款鸭子型,缺省 True = 全部现有源零
-    # 变化);②状态面 —— Registry.source_info 把它带出(health.ip_rows)。
+    # IP 行声明(#1069 前置,#1071,2026-12-11):True = 这个源产出 IP 行
+    # (现役全部源,含 threatfox / tweetfeed / urlhaus 这种 IP 行 + 键行
+    # 都有的混源);False = 只有键行(第一例是 #1069 的 NetAPI 域名源)。
+    # 消费三处:①键车道守卫 —— ip_rows=False 的源在 _strkeys.
+    # rebuild_with_keys 里走对称严格守卫(零键行按有历史拒提交);
+    # ②状态面 —— Registry.source_info 把它带出(health.ip_rows);
+    # ③验收面 —— ipdb._eval --sentinel 按它分派键探针/IP 哨兵。
     ip_rows: bool = True
 
     def __init_subclass__(cls, **kwargs):

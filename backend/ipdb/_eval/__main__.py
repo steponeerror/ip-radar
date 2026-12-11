@@ -1447,7 +1447,8 @@ def main(argv=None):
         #   N/A≠失败, 物化流程继续进 gate 提示分支;键集口径 coverage_check
         #   由本 CLI 分派(T2 消费面约定), 信息行不改 rc。
         # run_seed 纪律照 T2: --run-seed 显式传则可复现, 缺省 =
-        # stable_seed(名派生, 进程无关稳定)。哨兵不落报告 → 不钉 env。
+        # stable_seed(名派生, 进程无关稳定)——这只对 IP 哨兵分支成立;
+        # 键通道(只键源)缺省是固定值 20261018。哨兵不落报告 → 不钉 env。
         from .keysets import _source_ips
         from .sentinel import coverage_check, key_sentinel_probe, sentinel_probe
         src = next((s for s in registry.sources
@@ -1459,7 +1460,7 @@ def main(argv=None):
                             "GET /api/sources 或查 backend/ipdb/_sources/ 确认源名")
             build_parser().error(f"no source named {cfg.sentinel!r}")
         if getattr(src, "ip_rows", True) is False:
-            # 只键源(#1069 前置)走键探针:IP 哨兵从原始文件抽 IP 回查,
+            # 只键源(#1069 前置,#1071)走键探针:IP 哨兵从原始文件抽 IP 回查,
             # 对这类源恒 not-accused(它根本没有 IP 行),改从 harvest_keys
             # 抽规范键回查 lookup_key(「本源自己以指控判定作证」同判)。
             # rc 契约不变(pass=False → 1,与下方同一出口行);缺省 seed
