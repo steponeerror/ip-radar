@@ -162,6 +162,9 @@ def test_bundle_endpoint_shares_lookup_budget(client, rl_on):
             assert r.status_code == 200, f"volley {i} {path}"
     r31 = client.get("/api/lookup/1.1.1.1", headers=SAME_ORIGIN)
     assert r31.status_code == 429
+
+
+def test_limit_decorators_below_route_decorators():
     """装饰器顺序红线(票 #482;main.py Task 7 注释只说不证):应当限流的每个
     端点,路由上挂的必须是「包了限流的那一层」。slowapi 0.1.10(requirements
     钉版)的 limit 装饰器把「它包到的函数」记进 limiter 的
