@@ -211,7 +211,7 @@ function buildLoop(spec) {
 }
 
 // ── SPEC:图里说什么(中英各一份;改图改这里)────────────────────────────────────
-// 数字与说法的出处:76 = 68 免钥 + 8 带钥(scripts/check_source_counts.py 钉);节拍 = README
+// 数字与说法的出处:77 = 69 免钥 + 8 带钥(scripts/check_source_counts.py 钉);节拍 = README
 // 「情报怎么运营」(日更 2 次 / 周更 1 次错峰,健康轮演示站 8 小时,月帽 ¥30、发现轮 ¥20);
 // 载入期基础设施过滤 / 镜像对转载去重 / 佐证旗 = GLOSSARY 同名词条;60 天半衰期、native
 // 标签原样保留、--anchors 回归门、权重只走评审 PR = MANUAL「读懂结果」与第 6 章。

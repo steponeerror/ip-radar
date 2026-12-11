@@ -37,7 +37,7 @@ function countsBy(rows, key) {
   return m;
 }
 
-test("split.jsonl 结构不变式:50 演化 + 16 留出,类别分层覆盖,名单行全带行级豁免标记", () => {
+test("split.jsonl 结构不变式:50 演化 + 18 留出,类别分层覆盖,名单行全带行级豁免标记", () => {
   const { meta, rows, nameLines } = loadSplit();
   assert.equal(meta.kind, "ipradar-rrsi-split");
   assert.equal(meta.frozen, true, "名单钉死:meta.frozen 必须为真(重生成须重走裁决)");

@@ -742,8 +742,11 @@ const SKIP_RECOMPUTE = rosterText && RECOMPUTE_PY
   ? false
   : "无真面(roster spawn 失败或 python 无法 import ipdb;CI 判例,同 add-universe SKIP_ROSTER 律)";
 
-// 同发布方双面豁免(#1069 主会话裁定 2026-12-12;所有者尚未确认,他可改判并进
-// netapi 做一个源):NetAPI 的两个面 —— IP 面 netapi(蜜罐攻击者地址)与域名面
+// 同发布方双面豁免(两源分立是所有者 2026-12-11 立项时确认的,工单 #1069 的
+// 裁决记录 rulings.md:「做成独立的一个源 netapi_domains,与 netapi 的 IP 面分
+// 在两个类里——确认」;豁免表本身是主会话 2026-12-12 的实现选择,评估口径里
+// 记为同一发布者的扩展,不与 IP 面重复计分):NetAPI 的两个面 —— IP 面 netapi
+// (蜜罐攻击者地址)与域名面
 // netapi_domains(被攻陷域名清单)—— 键空间不同,任何一次查询里两面不会同时
 // 出现,同一份证据不会被算两票;discover-intel-sources 技能硬门写的是「发布者
 // 已在池 = 只能算扩展现有源」,这一对是有意的例外。豁免只在下方重算循环

@@ -293,7 +293,7 @@ test("§7 feed_freshness:179/180/200 边界+live+坏端口;freshness_flags 标�
   assert.match(flags.stdout, new RegExp(`不可达.*:${closedPort}/`));
 });
 
-test("§7 extract_feed_urls:真实清单 ≥EFU_BASELINE=147 全 https+排除面;-t 标源对 fixture", () => {
+test("§7 extract_feed_urls:真实清单 ≥EFU_BASELINE=152 全 https+排除面;-t 标源对 fixture", () => {
   const r = sh("extract_feed_urls");
   assert.equal(r.status, 0, r.stderr);
   const lines = r.stdout.trim().split("\n").filter((l) => l !== "");
