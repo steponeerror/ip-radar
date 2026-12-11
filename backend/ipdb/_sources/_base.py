@@ -195,6 +195,25 @@ class SourceBase:
     # 假源验证。getattr 鸭子型消费方(lmdb_backed 同款)缺省 False =
     # 全部 IP 源零变化。
     has_keys: bool = False
+    # IP 行声明(#1069 前置,#1071,2026-12-11):True = 这个源产出 IP 行
+    # (现役全部源,含 threatfox / tweetfeed / urlhaus 这种 IP 行 + 键行
+    # 都有的混源);False = 只有键行(第一例是 #1069 的 NetAPI 域名源)。
+    # 消费三处:①键车道守卫 —— ip_rows=False 的源在 _strkeys.
+    # rebuild_with_keys 里走对称严格守卫(零键行按有历史拒提交);
+    # ②状态面 —— Registry.source_info 把它带出(health.ip_rows);
+    # ③验收面 —— ipdb._eval --sentinel 按它分派键探针/IP 哨兵。
+    ip_rows: bool = True
+
+    def __init_subclass__(cls, **kwargs):
+        super().__init_subclass__(**kwargs)
+        # 声明自洽守卫:没有 IP 行的源必须同时有键库,否则它对查询面、
+        # 状态面、验收面全是空集 —— 与其带病登记,类创建处即炸(fail-
+        # loud,元数据契约同款)。
+        if getattr(cls, "ip_rows", True) is False \
+                and not getattr(cls, "has_keys", False):
+            raise TypeError(
+                f"{cls.__name__}: ip_rows=False (key-only source) requires "
+                f"has_keys=True")
 
     def __init__(self, data_dir: Path):
         self._data_dir = data_dir
