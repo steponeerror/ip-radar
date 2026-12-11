@@ -77,9 +77,13 @@ services:
       start_period: 60s   # HTTP 现秒级可达(warming 期 db-status 返 200);60s 留慢机余量
     depends_on:
       # 自带递归解析器(resolver profile,平时不起):没启用时不挡应用启动;
-      # 开关变量 IP_RADAR_RESOLVER 走上面的 env_file(.env 留空 = 解析关)
+      # 开关变量 IP_RADAR_RESOLVER 走上面的 env_file(.env 留空 = 解析关)。
+      # 只等容器起、不等健康(service_started,主会话裁定):解析器是可选部件,
+      # 它崩溃循环时 compose 不许拖住应用——等健康会在超时后报 dependency
+      # failed to start,应用容器不重建;「能不能真的问出去」由后端自己探活
+      # (设计稿 §2.5:解析器连不上时应用照常跑、记录照常可读)
       unbound:
-        condition: service_healthy
+        condition: service_started
         required: false
 
   # ── 自带递归解析器(可选,缺省不起;#1047 刀 D1)────────
