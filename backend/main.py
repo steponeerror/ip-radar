@@ -1319,6 +1319,27 @@ def _key_related(key) -> list[dict]:
              "last_seen": None, "observations": None, "trigger": None}]
 
 
+def build_lookup_key_out(*, key_type: str, key_value: str, raw: str,
+                         result: dict, related: list[dict],
+                         related_objects: list[dict]) -> LookupKeyOut:
+    """GET /api/lookup?q= 的响应体(#678 B3);老端点和新端点共用(设计 6.6,
+    A2 抽出,任务书 §4.4)。result:IP 键 = LookupResult.to_dict() 且已把
+    ip 换成请求原串;非 IP 键 = lookup_key 返回的字典且已填 key_type / raw。"""
+    return LookupKeyOut(
+        key=KeyRefOut(type=key_type, value=key_value, raw=raw),
+        result=result,
+        related=related,
+        related_objects=related_objects,
+        resolver=ResolverOut(configured=False, reachable=None),
+    )
+
+
+def lookup_key_out_dict(out: LookupKeyOut) -> dict:
+    """LookupKeyOut → JSON 形状的字典(json.loads(out.model_dump_json()));
+    值与 FastAPI 的响应体相等(门 6a 钉),键序同模型字段序。"""
+    return json.loads(out.model_dump_json())
+
+
 @app.get("/api/lookup", response_model=LookupKeyOut,
           dependencies=[*_QUERY_AUTH_DEPS],
           responses={"400": {"model": ErrorEnvelope,
@@ -1354,13 +1375,10 @@ async def lookup_by_key(request: Request):
         rel_objects = await asyncio.to_thread(_ipdb_registry.related_objects,
                                               result,
                                               allowed_sources=_scope_fset(request))
-        return LookupKeyOut(
-            key=KeyRefOut(type=key.type, value=key.value, raw=key.raw),
-            result=result,
-            related=_key_related(key),
-            related_objects=rel_objects,
-            resolver=ResolverOut(configured=False, reachable=None),
-        )
+        return build_lookup_key_out(
+            key_type=key.type, key_value=key.value, raw=key.raw,
+            result=result, related=_key_related(key),
+            related_objects=rel_objects)
     key_type = "ipv6" if addr.version == 6 else "ipv4"
     result = await asyncio.to_thread(_batch_pool.single_lookup, q,
                                      _scope_fset(request))
@@ -1368,13 +1386,9 @@ async def lookup_by_key(request: Request):
     out["ip"] = q   # #940 同款:回显请求原串
     rel_objects = await asyncio.to_thread(_ipdb_registry.related_objects, out,
                                           allowed_sources=_scope_fset(request))
-    return LookupKeyOut(
-        key=KeyRefOut(type=key_type, value=addr.compressed, raw=q),
-        result=out,
-        related=[],
-        related_objects=rel_objects,
-        resolver=ResolverOut(configured=False, reachable=None),
-    )
+    return build_lookup_key_out(
+        key_type=key_type, key_value=addr.compressed, raw=q,
+        result=out, related=[], related_objects=rel_objects)
 
 
 def _related_stix_fetcher(
