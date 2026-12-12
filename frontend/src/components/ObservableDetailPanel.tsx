@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { lookupKey, type LookupKeyResponse, type ObservableResult, type RelationRef } from "../api";
 import { useI18n } from "../i18n";
 import { copyText } from "../lib/utils";
@@ -6,6 +6,8 @@ import { conclusionLabelKey, VERDICT_STYLE } from "./threatDisplay";
 import { cacheLookupFailed, getCachedLookup, lookupKeyCache } from "./lookupKeyCache";
 import { KEY_TYPE_LABEL_KEYS } from "./keyTypes";
 import { ClassificationBlock } from "./ClassificationBlock";
+import { ReverseLookupSection } from "./ReverseLookupSection";
+
 // #1018(#678 刀 B):区块样式串改为按视图取色(原 DETAIL_BLOCK_SECTION 常量退役);
 // 哈希行走 hash 色,域名 / URL 行走 domainUrl 色。修批:面板顶部类型徽章
 // 同用该种类强调色(kindBadge),关联对象段随面板种类取色。
@@ -52,6 +54,15 @@ export function ObservableDetailPanel({ r, onExportStix, onRelatedKeyQuery }: {
   const [lookup, setLookup] = useState<LookupKeyResponse | "failed" | null>(
     () => getCachedLookup(r.key) ?? null,
   );
+  // #1033 K3:家族反查段当前开着的家族名(chip 原串);null = 全收起。
+  // 同一个面板同时只开一个家族段:点开着的那颗 chip 收起,点别的换内容。
+  const [openFamily, setOpenFamily] = useState<string | null>(null);
+  // 家族段的 DOM id:useId 生成,不写死 —— 结果表可以同时展开多行,两行都
+  // 开着家族段时页面里就有两个段,写死的 id 会撞(K3 修批 P2-5)
+  const familySectionId = useId();
+  const handleFamilyName = (name: string) => {
+    setOpenFamily((prev) => (prev === name ? null : name));
+  };
   useEffect(() => {
     // 挂载即初值(null 或缓存值);r.key 在挂载期内不变(行身份即规范键),
     // 无旧数据残留面,无需在 effect 体内回置。失败条目 10 秒过期(终审
@@ -156,7 +167,9 @@ export function ObservableDetailPanel({ r, onExportStix, onRelatedKeyQuery }: {
         ) : (
           <div className="ml-3 mt-1 space-y-2.5">
             {evidenceKeys.map((type) => (
-              <ClassificationBlock key={type} type={type} ca={r.classifications[type]} />
+              <ClassificationBlock key={type} type={type} ca={r.classifications[type]}
+                onFamilyNameClick={handleFamilyName} openFamilyName={openFamily}
+                familySectionId={familySectionId} />
             ))}
           </div>
         )}
@@ -212,6 +225,23 @@ export function ObservableDetailPanel({ r, onExportStix, onRelatedKeyQuery }: {
             </div>
           )}
         </div>
+      )}
+
+      {/* #1033 K3 反查段(任务书 4.5,只加这两块,其余一行不动):
+          主域名段 —— 域名 / URL 行才有(哈希算不出主域名);家族段 —— 点开
+          家族名 chip 才出。两段不依赖 keyInfo(单查失败时照常可用,只用手
+          里这一行的 r.key)。家族段的 id 供 chip 的 aria-controls 指向。 */}
+      {(r.key_type === "domain" || r.key_type === "url") && (
+        <ReverseLookupSection mode="domain" entry={r.key} exclude={r.key}
+          sectionClass={SECTION} onRelatedKeyQuery={onRelatedKeyQuery} />
+      )}
+      {openFamily !== null && (
+        /* key = openFamily(修批 P1-1):换家族名时整段重挂载 —— 没有 key 时
+           React 只换参数不重建,旧回应和状态全留着,且取数 effect 依赖空数组
+           不会再为新名字发请求,屏上出现「标题 B、条目 A」。key 换段后旧段
+           卸载、在途请求回来是空操作,不会串进新段。 */
+        <ReverseLookupSection key={openFamily} id={familySectionId} mode="family" entry={openFamily} exclude={r.key}
+          sectionClass={SECTION} onRelatedKeyQuery={onRelatedKeyQuery} />
       )}
     </div>
   );
