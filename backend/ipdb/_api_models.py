@@ -385,6 +385,40 @@ class AutoRefreshOut(_Out):
     scheduler_age_s: Optional[float] = None
 
 
+class ResolverIndexOut(_Out):
+    """#1048 D2:/api/db-status 的 resolver.index 块(折索引 O(1) 快照)。"""
+    state: str
+    window_days: int
+    names: int
+    entries: int
+
+
+class ResolverLastRoundOut(_Out):
+    """#1048 D2:resolver.last_round(记账文件最后一行的 12 键投影)。"""
+    round_id: str
+    state: str
+    finished_at: str
+    names_total: int
+    names_reached: int
+    answered: int
+    nxdomain: int
+    nodata: int
+    servfail: int
+    timeout: int
+    rows: int
+    duration_s: float | int
+
+
+class ResolverStatusOut(_Out):
+    """#1048 D2:/api/db-status 的 resolver 块(键名逐字对齐
+design.md §4.3);纯读内存,请求线程不扫盘不发包。"""
+    state: str
+    checked_at: Optional[str] = None
+    next_round_at: Optional[str] = None
+    index: ResolverIndexOut
+    last_round: Optional[ResolverLastRoundOut] = None
+
+
 class DbStatusOut(_Out):
     last_updated: str
     total_records: int
@@ -399,6 +433,9 @@ class DbStatusOut(_Out):
     covered_v6_nets: int
     warming_up: bool
     auto_refresh: AutoRefreshOut
+    # #1048 D2:解析器与折索引状态块(老前端忽略新键不受影响;
+    # GET /api/lookup 的 ResolverOut 占位归 D4,不在此动)
+    resolver: ResolverStatusOut
 
 
 # ── eval 成绩单 ──
