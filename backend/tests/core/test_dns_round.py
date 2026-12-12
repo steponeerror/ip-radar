@@ -555,3 +555,20 @@ def test_no_writes_to_repo_backend_data(tmp_path, monkeypatch):
     assert repo_data.exists() == before
     if not before:
         assert not repo_data.exists()
+
+
+def test_default_sources_fn_only_enabled_public_sources(monkeypatch):
+    """名字收集的源列表 = 启用且不是私源的源(D4 复审建议改第 4 条:
+    原先直接拿注册表全表,被禁用的源和私源的名字也会被拿去解析)。"""
+    from types import SimpleNamespace
+    from ipdb import _registry
+
+    a, b, c, d = (SimpleNamespace(name=n)
+                  for n in ("alpha", "beta", "gamma", "delta"))
+    monkeypatch.setattr(_registry, "sources", lambda: (a, b, c, d))
+    monkeypatch.setattr(_registry, "is_enabled",
+                        lambda name: name != "beta")       # beta 被禁用
+    monkeypatch.setattr(_registry, "private_source_names",
+                        lambda: frozenset({"gamma"}))     # gamma 是私源
+    names = [s.name for s in _dns_round._default_sources_fn()]
+    assert names == ["alpha", "delta"]

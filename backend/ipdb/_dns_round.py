@@ -842,10 +842,15 @@ class DnsRoundScheduler:
 
 
 def _default_sources_fn() -> list:
-    """生产接线:解析轮名字收集的源列表(只读;活对象副本)。惰性
-    import 避免模块级依赖环。"""
+    """生产接线:解析轮名字收集的源列表(只读;活对象副本)。只收
+    「启用且不是私源」的带键源,和 /api/lookup?q= 判断「在不在每天
+    解析的名单里」时问的那批源同一口径(D4 复审建议改第 4 条,
+    2026-12-12):被禁用的源不解析;私源的名字不拿去发 DNS 查询。
+    惰性 import 避免模块级依赖环。"""
     from ipdb import _registry
-    return list(_registry.sources())
+    private = _registry.private_source_names()
+    return [s for s in _registry.sources()
+            if _registry.is_enabled(s.name) and s.name not in private]
 
 
 # ── 模块级调度器单例(公有函数名,测试免私名 patch)──────────────
