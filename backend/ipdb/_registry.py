@@ -1169,32 +1169,50 @@ class Registry:
                        offset: int = 0, limit: int = 200,
                        allowed_sources: frozenset[str] | None = None,
                        exclude: str | None = None) -> dict:
-        """反查(#1032 K2):按入口名(家族名 / 主域名)从各带键源的反查
-        索引里取总数与一页条目,多源合并。规则出处:设计稿 §1.2 / §3.2、
-        #1032 任务书 §4。
+        """反查(#1032 K2):按入口名(家族名 / 主域名 / IP 主机地址)
+        从各带键源的反查索引里取总数与一页条目,多源合并。规则出处:
+        设计稿 §1.2 / §3.2、#1032 任务书 §4;IP 主机模式出自关系层
+        设计稿 §2.1(#1052 R1a)。
 
-        入参:mode "family" / "domain";entry = 入口名原串(家族)或
-        已算好的主域名(主域名模式,算主域名是路由的事,本方法不算,
-        规则四「算主域名的函数只此一份」)。offset ≥ 0;
+        入参:mode "family" / "domain" / "ip_host";entry = 入口名原串
+        (家族)、已算好的主域名(主域名模式,算主域名是路由的事,本
+        方法不算,规则四「算主域名的函数只此一份」)或 IP 地址
+        (IP 主机模式;本方法先过 ipaddress 规范化成压缩小写再查,
+        非法地址抛 ValueError,带链路作用域的不支持)。offset ≥ 0;
         1 ≤ limit ≤ 200(每页上限匿名 50 / 带 key 200 由路由夹,这里只
         守硬上限 200);越界 ValueError。exclude = 要排掉的规范键
         (total 不变,items 里去掉那一条——设计稿 §3.2「算在 total 里」)。
 
         全局顺序 = 先按源(-enabled_sources() 顺序),源内按规范键;每个
         源贡献它那段连续区间。读到的条目按当前公共后缀列表复核(规则
-        八,只主域名模式);复核丢的与结构核对丢的都进 dropped(只写日
-        志语义,路由不回传)。返回 dict 键序 = status, total, offset,
+        八,只主域名模式;IP 主机模式不走 PSL、不带 psl_version);
+        复核丢的与结构核对丢的都进 dropped(只写日志语义,路由不回
+        传)。主域名与 IP 主机模式沿用规则六上限:跨源总和超 5,000 →
+        blocked 且不读页。返回 dict 键序 = status, total, offset,
         limit, returned, items, sources, dropped(, psl_version——只有
         主域名模式走到读页那一步才有;excluded / not_built / blocked
         提前结束,不带)。"""
         from . import _psl, _revindex, _strkeys
         import lmdb
-        if mode not in ("family", "domain"):
+        if mode not in ("family", "domain", "ip_host"):
             raise ValueError(f"unknown reverse lookup mode: {mode!r}")
         if offset < 0:
             raise ValueError("offset must be >= 0")
         if not 1 <= limit <= 200:
             raise ValueError("limit must be within 1..200")
+        # R1a(#1052,关系层设计稿 §2.1):IP 主机模式的入口先过
+        # ipaddress 规范化(压缩小写),和 IP 查询端点回显的规范地址
+        # 同一写法;非法地址 / 带链路作用域的不收。
+        if mode == "ip_host":
+            try:
+                addr = ipaddress.ip_address(entry)
+            except (TypeError, ValueError):
+                raise ValueError(
+                    f"invalid ip_host entry: {entry!r}") from None
+            if getattr(addr, "scope_id", None) is not None:
+                raise ValueError(
+                    f"scoped ip_host entry not supported: {entry!r}")
+            entry = addr.compressed
         if allowed_sources is None:
             # None = 全部公开源(私源必须显式点名),与路由 _scope_fset
             # 同一 resolve_allowed 口径(规则用例表第 21 行);
@@ -1255,9 +1273,16 @@ class Registry:
             # 后者 sources 是空列表(#1032 §4.3 第 4 步)。
             out["status"] = "not_built"
             return out
-        # 规则六(只主域名):按各源条数之和判断,超上限一页都不读
+        # 规则六(主域名;R1a:IP 主机入口沿用同一上限,关系层设计稿
+        # §2.1、§9 第 5 条):按各源条数之和判断,超上限一页都不读
         # (第 5 步在第 6 步之前;恰好 5000 不算超)。
-        if mode == "domain" and out["total"] > _revindex.DOMAIN_ENTRY_CAP:
+        if mode == "domain":
+            cap = _revindex.DOMAIN_ENTRY_CAP
+        elif mode == "ip_host":
+            cap = _revindex.IP_HOST_ENTRY_CAP
+        else:
+            cap = None
+        if cap is not None and out["total"] > cap:
             out["status"] = "blocked"
             out["returned"] = 0
             return out
