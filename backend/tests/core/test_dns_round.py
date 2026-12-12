@@ -137,7 +137,8 @@ def test_single_resolver_construction_site():
     # 本地与确定性):全仓禁用;asyncresolver 是对象,拦它身上的一切
     # 调用(评审备注 N2 顺手扩)
     banned_shortcuts = {"resolve", "resolve_address", "zone_for_name",
-                        "query"}
+                        "query", "resolve_name", "canonical_name",
+                        "resolve_at"}
 
     def _hits_dns_resolver_shortcut(node):
         cur, parts = node, []
@@ -168,8 +169,9 @@ def test_single_resolver_construction_site():
                 if name in banned_names:
                     pytest.fail(f"banned default-resolver shortcut {name} "
                                 f"in {path}")
-                # dns.resolver.query / resolve_address / zone_for_name 等
-                # 模块级捷径,以及 dns.resolver.asyncresolver.<任意>(
+                # dns.resolver.query / resolve_address / zone_for_name /
+                # resolve_name / canonical_name / resolve_at 等模块级捷径,
+                # 以及 dns.asyncresolver.<任意>(
                 # 实例方法 .query( 不在列,_base.py 的 source.query 不受累)
                 if isinstance(func, ast.Attribute) and \
                         _hits_dns_resolver_shortcut(func):
@@ -178,14 +180,18 @@ def test_single_resolver_construction_site():
     path, has_configure_false = sites[0]
     assert path.name == "_dns_round.py"
     assert has_configure_false, "the single construction site must pass configure=False"
-    # 守卫自测(内存字符串,不扫仓库;修批 2 P1-2):修前这五条全部
-    # 命中不了(下标写反,守卫静默失效),两条实例方法调用不许误伤
+    # 守卫自测(内存字符串,不扫仓库;修批 2 P1-2):修前这几条全部
+    # 命中不了(下标写反,守卫静默失效),两条实例方法调用不许误伤;
+    # dnspython 2.9.2 相邻的三个模块级默认解析捷径(复审 P2-3)同样拦截
     for snippet in (
         "dns.resolver.resolve('a.com', 'A')",
         "dns.resolver.query('a.com', 'A')",
         "dns.resolver.resolve_address('1.2.3.4')",
         "dns.resolver.zone_for_name('a.com')",
         "dns.asyncresolver.resolve('a.com', 'A')",
+        "dns.resolver.resolve_name('a.com')",
+        "dns.resolver.canonical_name('a.com')",
+        "dns.resolver.resolve_at('a.com', '1.2.3.4')",
     ):
         call = ast.parse(snippet, mode="eval").body
         assert _hits_dns_resolver_shortcut(call.func), snippet
