@@ -1,5 +1,5 @@
-import { describe, it, expect } from "vitest";
-import { screen } from "@testing-library/react";
+import { describe, it, expect, vi } from "vitest";
+import { fireEvent, screen } from "@testing-library/react";
 import { renderWithI18n } from "../../test/i18nTestUtils";
 import { ClassificationBlock } from "../ClassificationBlock";
 import type { ClassificationAssessment } from "../../api";
@@ -134,5 +134,32 @@ describe("ClassificationBlock", () => {
   it("renders nothing when summary keys absent (pre-summary payload)", () => {
     renderWithI18n(<ClassificationBlock type="c2_server" ca={ca} />);
     expect(screen.queryByText("Families")).not.toBeInTheDocument();
+  });
+
+  // --- #1033 K3:家族名 chip 变反查入口(只在传了 onFamilyNameClick 时)---
+
+  it("不传 onFamilyNameClick 时 chips 都是 span(IP 面板,不出现新入口)", () => {
+    renderWithI18n(<ClassificationBlock type="c2_server" ca={ca} />);
+    expect(screen.getByText("win.vidar").tagName).toBe("SPAN");
+    expect(screen.queryByRole("button", { name: "win.vidar" })).not.toBeInTheDocument();
+  });
+
+  it("传了 onFamilyNameClick:win.vidar 是切换按钮(aria-pressed / aria-controls),点击回调带原串", () => {
+    const onPick = vi.fn();
+    renderWithI18n(<ClassificationBlock type="c2_server" ca={ca}
+      onFamilyNameClick={onPick} openFamilyName={null} familySectionId="reverse-family-section" />);
+    const chip = screen.getByRole("button", { name: "win.vidar" });
+    expect(chip).toHaveAttribute("aria-pressed", "false");
+    fireEvent.click(chip);
+    expect(onPick).toHaveBeenCalledWith("win.vidar");
+  });
+
+  it("排除名单里的名字(unknown)传了回调也仍是 span(与 _revindex.py FAMILY_EXCLUDED 一致)", () => {
+    const withUnknown: ClassificationAssessment = { ...ca, malware_names: ["win.vidar", "unknown"] };
+    renderWithI18n(<ClassificationBlock type="c2_server" ca={withUnknown}
+      onFamilyNameClick={() => {}} familySectionId="reverse-family-section" />);
+    expect(screen.getByRole("button", { name: "win.vidar" })).toBeInTheDocument();
+    expect(screen.getByText("unknown").tagName).toBe("SPAN");
+    expect(screen.queryByRole("button", { name: "unknown" })).not.toBeInTheDocument();
   });
 });

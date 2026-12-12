@@ -14,6 +14,12 @@ import json
 import os
 from dataclasses import dataclass
 
+# A2 S1 合并(任务书 §6,#1024 P2-1):语料只读一遍、bundle 每样本只建
+# 一次。tests/core/ 没有自己的 conftest,缓存放在本模块(谁用谁调)。
+_CASES_CACHE: dict[str, list["Case"]] = {}
+_META_CACHE: dict[str, dict] = {}
+_BUNDLE_CACHE: dict[str, list[dict]] = {}
+
 from ipdb._stix_model import assessment_from_dict
 from ipdb._types import ClassificationAssessment, EvidenceObservation
 
@@ -62,10 +68,23 @@ def _assert_result_shape(c: dict, i: int, file: str) -> None:
                 f"{missing}, ip present: {'ip' in result})")
 
 
+def _corpus_file(path: str | None = None) -> str:
+    return path or os.environ.get(_CORPUS_ENV) or _DEFAULT_PATH
+
+
 def load_corpus(path: str | None = None) -> list[Case]:
     """load_corpus() -> list[Case]; raises FileNotFoundError / ValueError on
-    a missing or malformed fixture (never returns a silent empty list)."""
-    file = path or os.environ.get(_CORPUS_ENV) or _DEFAULT_PATH
+    a missing or malformed fixture (never returns a silent empty list).
+    Cached per corpus file (A2 S1): callers must treat the returned Case
+    objects (and their nested lists) as read-only."""
+    file = _corpus_file(path)
+    cases = _CASES_CACHE.get(file)
+    if cases is None:
+        cases = _CASES_CACHE[file] = _load_cases(file)
+    return cases
+
+
+def _load_cases(file: str) -> list[Case]:
     with open(file, "r", encoding="utf-8") as fh:
         raw = json.load(fh)
     cases: list[Case] = []
@@ -100,15 +119,37 @@ def build_bundle(case: Case, meta: dict | None = None) -> dict:
                       republishes=meta.get("republishes") or {})
 
 
+def cached_bundles(path: str | None = None) -> list[tuple[Case, dict]]:
+    """[(case, bundle)] once per corpus sample, built on first call (A2 S1).
+    Bundles are shared between tests — treat them as read-only. Cache key
+    is the corpus file, NOT the case id: the fixture contains duplicate
+    case ids with different content (ipv6:2001:4860:4860::8888 等 4 个),
+    so per-id keys would serve one sample's bundle to another."""
+    file = _corpus_file(path)
+    cases = load_corpus(file)
+    meta = corpus_meta(file)
+    bundles = _BUNDLE_CACHE.get(file)
+    if bundles is None:
+        bundles = _BUNDLE_CACHE[file] = [build_bundle(c, meta)
+                                         for c in cases]
+    return list(zip(cases, bundles))
+
+
 def corpus_meta(path: str | None = None) -> dict:
-    """Top-level corpus metadata (asof / source_updated / republishes)."""
-    file = path or os.environ.get(_CORPUS_ENV) or _DEFAULT_PATH
-    with open(file, "r", encoding="utf-8") as fh:
-        raw = json.load(fh)
-    return {"asof": raw["asof"],
-            "source_updated": raw.get("source_updated", {}),
-            "republishes": raw.get("republishes", {})}
+    """Top-level corpus metadata (asof / source_updated / republishes);
+    cached per corpus file (A2 S1)."""
+    file = _corpus_file(path)
+    meta = _META_CACHE.get(file)
+    if meta is None:
+        with open(file, "r", encoding="utf-8") as fh:
+            raw = json.load(fh)
+        meta = {"asof": raw["asof"],
+                "source_updated": raw.get("source_updated", {}),
+                "republishes": raw.get("republishes", {})}
+        _META_CACHE[file] = meta
+    return meta
 
 
 __all__ = ["Case", "load_corpus", "corpus_meta", "build_bundle",
+           "cached_bundles",
            "assessment_from_dict", "ClassificationAssessment"]
