@@ -868,6 +868,11 @@ class DnsObsIndex:
         self._evict_interval_s = evict_interval_s
         self._on_load_hook = on_load_hook
         self._lock = threading.RLock()
+        # 孤儿回收完成事件(#1049 D3 写手次序,D2 评审备忘 2):dns-round
+        # 调度线程起跑前必须等它,防止启动回收把正在写的 .tmp 当孤儿
+        # 临时文件收走。load_window 的 finally 里也补一次 set——折盘异常
+        # 时等待方不能永久阻塞。
+        self._orphan_recovery_done = threading.Event()
         # 折盘/提交互斥锁(评审 P2-9):load_window 折盘全程持有,
         # commit_round 也拿它再拿 _lock;锁序固定 互斥锁 → _lock,
         # 其余方法只拿 _lock,不会死锁
@@ -921,11 +926,16 @@ class DnsObsIndex:
                                  root)
                 with self._lock:
                     self._index_state = "error"
+            finally:
+                # 孤儿回收已完成(成功或折盘异常都不该让 dns-round 永等)
+                self._orphan_recovery_done.set()
 
     def _load_window_inner(self, root: Path, now_utc: datetime) -> None:
         cutoff_ymd, cutoff_ts_off = _cutoff_for(now_utc, self._window_days)
         # 第 1 步:崩溃遗留的临时文件先接回当天文件
         recover_orphan_tmps(root)
+        # 孤儿回收完成(D3 写手次序:dns-round 等这一刻过后才建写手)
+        self._orphan_recovery_done.set()
         # 第 2 步:记账文件 → 完成轮区间表与末轮摘要
         rounds, _corrupt = read_rounds(root)
         last_summary = round_to_status_summary(rounds[-1]) if rounds else None
@@ -1608,6 +1618,24 @@ class DnsObsIndex:
             if self._last_round_summary is None:
                 return None
             return dict(self._last_round_summary)
+
+    # ── D3 解析轮的三个公有同步/只读口(#1049)──────────────────
+
+    def wait_orphan_recovery_done(self, timeout: float | None = None) -> bool:
+        """等启动孤儿回收完成(dns-round 线程起跑前必等,防它建写手时
+        被启动回收把 .tmp 当孤儿收走,D2 评审备忘 2);折盘异常也会置位
+        (load_window 的 finally)。返回是否已置位。"""
+        return self._orphan_recovery_done.wait(timeout)
+
+    def orphan_recovery_done(self) -> bool:
+        """非阻塞查孤儿回收完成事件是否已置位。"""
+        return self._orphan_recovery_done.is_set()
+
+    def known_names(self) -> frozenset[str]:
+        """已见名字集合只读快照(D3 四段排序判「是否曾查过」用,避免
+        跨模块碰私有 _by_name)。"""
+        with self._lock:
+            return frozenset(self._by_name.keys())
 
     # ── 后台守护线程生命周期(_warm.py:254-308 惯例)──
 

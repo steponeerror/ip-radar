@@ -29,9 +29,11 @@ import os
 import re
 import socket
 import threading
+import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import Any
 
 import dns.exception
@@ -41,10 +43,13 @@ from ipdb import _dns_obs
 
 logger = logging.getLogger(__name__)
 
-# ── A. 常量(供 D2 与未来 D3 共用)────────────────────────────
+# ── A. 常量(供 D2/D3 与手册、更新日志共用;缺省值只写这一处,#1049
+#    D3 主会话补充第 3 条)────────────────────────────
 
 ENV_RESOLVER = "IP_RADAR_RESOLVER"
 ENV_RESOLVE_AT = "IP_RADAR_RESOLVE_AT"
+ENV_ROUND_MAX_MIN = "IP_RADAR_RESOLVE_ROUND_MAX_MIN"
+ENV_MAX_NAMES = "IP_RADAR_RESOLVE_MAX_NAMES"
 
 DEFAULT_RESOLVE_AT = "07:10"
 DEFAULT_ROUND_MAX_MIN = 20
@@ -59,6 +64,12 @@ DEFAULT_MAX_RETRIES = 1
 DEFAULT_CONSECUTIVE_TIMEOUT_ABORT = 100
 DEFAULT_LANE_RETRY_INTERVAL_S = 1800
 DEFAULT_LANE_MAX_ATTEMPTS = 4
+DEFAULT_CONCURRENCY = 32
+DEFAULT_PROGRESS_EVERY = 500
+DEFAULT_FIRST_DEPLOY_POLL_S = 60.0
+DEFAULT_FIRST_DEPLOY_POLL_MAX = 10
+MAX_ROUND_MAX_MIN = 1440
+MAX_MAX_NAMES = 5_000_000
 PROBE_BACKOFF_INITIAL_S = 60.0
 PROBE_BACKOFF_MAX_S = 600.0
 
@@ -170,6 +181,45 @@ def compute_next_round_at(resolve_at: str | None, now_utc: datetime) -> str:
     if candidate <= now_utc:
         candidate += timedelta(days=1)
     return candidate.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def round_max_min_from_env(env: Mapping[str, str] | None = None) -> int:
+    """IP_RADAR_RESOLVE_ROUND_MAX_MIN:未设/空串 → 20;合法 1..1440;
+    写错打 WARNING 回落 20(#1049 D3,缺省值出处 = 本模块常量)。"""
+    raw = (os.environ if env is None else env).get(ENV_ROUND_MAX_MIN)
+    if raw is None or raw.strip() == "":
+        return DEFAULT_ROUND_MAX_MIN
+    try:
+        n = int(raw.strip())
+    except ValueError:
+        logger.warning("%s=%r is not an integer; using default %s",
+                       ENV_ROUND_MAX_MIN, raw, DEFAULT_ROUND_MAX_MIN)
+        return DEFAULT_ROUND_MAX_MIN
+    if not (1 <= n <= MAX_ROUND_MAX_MIN):
+        logger.warning("%s=%r out of range 1..%d; using default %s",
+                       ENV_ROUND_MAX_MIN, raw, MAX_ROUND_MAX_MIN,
+                       DEFAULT_ROUND_MAX_MIN)
+        return DEFAULT_ROUND_MAX_MIN
+    return n
+
+
+def max_names_from_env(env: Mapping[str, str] | None = None) -> int:
+    """IP_RADAR_RESOLVE_MAX_NAMES:未设/空串 → 150000;合法
+    1..5000000;写错打 WARNING 回落 150000(#1049 D3)。"""
+    raw = (os.environ if env is None else env).get(ENV_MAX_NAMES)
+    if raw is None or raw.strip() == "":
+        return DEFAULT_MAX_NAMES
+    try:
+        n = int(raw.strip())
+    except ValueError:
+        logger.warning("%s=%r is not an integer; using default %s",
+                       ENV_MAX_NAMES, raw, DEFAULT_MAX_NAMES)
+        return DEFAULT_MAX_NAMES
+    if not (1 <= n <= MAX_MAX_NAMES):
+        logger.warning("%s=%r out of range 1..%d; using default %s",
+                       ENV_MAX_NAMES, raw, MAX_MAX_NAMES, DEFAULT_MAX_NAMES)
+        return DEFAULT_MAX_NAMES
+    return n
 
 
 # ── C. 全后端唯一的解析器构造口与根域 NS 探活 ─────────────────
@@ -284,6 +334,13 @@ class ResolverState:
         self._lock = threading.RLock()
         self._stop_event: threading.Event | None = None
         self._thread: threading.Thread | None = None
+        # stop() 后置 True(#1049 D3):record_probe(False) 只在未叫停时
+        # 才自动重启退避重探线程;start_background() 置回 False。
+        self._stopped: bool = False
+        # 重试窗口内的「下轮」覆盖值(design.md §4.1:下一次重试时刻比
+        # 定时点更近时,db-status 的 next_round_at 优先显示它;
+        # set_next_retry_at 写,轮真正起跑 / 周期结束清空回落定时点)
+        self._next_retry_at: str | None = None
         if spec.kind == "off":
             self._resolver_status = "off"
         elif spec.kind == "invalid":
@@ -327,8 +384,16 @@ class ResolverState:
         """仅 configured 起线程;off/invalid 直接 False、零线程零包。"""
         if self._spec.kind != "configured":
             return False
-        if self._thread is not None and self._thread.is_alive():
-            return True
+        with self._lock:
+            if self._thread is not None and self._thread.is_alive():
+                return True
+            self._stopped = False
+            return self._spawn_probe_thread_locked()
+
+    def _spawn_probe_thread_locked(self) -> bool:
+        """须持 self._lock 调用:置新 stop_event 并起探活线程。「判没
+        停过 + 起线程」同一把锁(D3b 评审 P2-2):record_probe 的自动
+        重启与 stop() 并发时,不会在 stop() 之后又起一个线程。"""
         stop_event = threading.Event()
         self._stop_event = stop_event
         self._thread = threading.Thread(
@@ -365,20 +430,67 @@ class ResolverState:
             logger.exception("dns-probe: probe loop crashed")
 
     def stop(self) -> None:
-        """只 set 不 join。"""
-        if self._stop_event is not None:
-            self._stop_event.set()
+        """只 set 不 join。与起线程同一把锁(D3b 修批复审 P1-1):
+        record_probe 的自动重启正持锁走进起线程时,stop() 在锁外等到
+        它出来才置停,不会出现「stop() 已返回、新探活线程才挂上去」
+        的竞态;所有持锁块只做内存读写和起线程,这里等锁不会死锁。"""
+        with self._lock:
+            self._stopped = True
+            if self._stop_event is not None:
+                self._stop_event.set()
+
+    # ── 公有更新口(#1049 D3,D2 评审备忘 2 + design.md §4.1)──
+
+    def record_probe(self, ok: bool, err: str | None = None) -> None:
+        """把一次探活结果写回同一实例(轮前重探与连续超时熔断用)。
+        调度器和 /api/db-status 拿着本实例——重建实例会让它们读到僵尸
+        状态,所以探活失败后在本实例上重启退避重探线程,绝不调会重建
+        实例的入口(D3 主会话补充第 1 条)。ok=True 置 ok;ok=False 且
+        configured 置 unreachable 并在未叫停且线程已退出时自动重启
+        start_background()(与 _probe_loop 的成功即收线程配套:熔断
+        时探活线程多半已退出,重启让它继续盯)。"""
+        with self._lock:
+            self._checked_at = _format_now_utc(self._now_fn())
+            if ok:
+                self._resolver_status = "ok"
+            elif self._spec.kind == "configured":
+                self._resolver_status = "unreachable"
+                if err:
+                    logger.warning("dns-probe: resolver %r unreachable (%s)",
+                                   self._spec.raw, err)
+                if not self._stopped and (
+                        self._thread is None or not self._thread.is_alive()):
+                    # 同一实例重启:判「没停过」与起线程在同一把锁里
+                    # 走持锁内部版(D3b 评审 P2-2),不再释放锁后才
+                    # start_background——旧行为与 stop() 并发时会在
+                    # stop() 之后又起一个线程
+                    self._spawn_probe_thread_locked()
+
+    def set_next_retry_at(self, iso_utc: str | None) -> None:
+        """写/清重试窗口覆盖值(design.md §4.1);清空后 next_round_at
+        回落 compute_next_round_at。"""
+        with self._lock:
+            self._next_retry_at = iso_utc
 
     def join_for_test(self, timeout: float = 5.0) -> None:
-        if self._thread is not None and self._thread.is_alive():
-            self._thread.join(timeout=timeout)
+        # 持锁取引用、锁外 join:join 等线程退出,线程体里会拿锁,
+        # 持锁 join 会自等
+        with self._lock:
+            thread = self._thread
+        if thread is not None and thread.is_alive():
+            thread.join(timeout=timeout)
 
     # ── 时刻与快照 ──
 
     def next_round_at(self, *, now_utc: datetime | None = None) -> str | None:
-        """下轮计划时刻;未配置(off/invalid)返回 None。"""
+        """下轮计划时刻;未配置(off/invalid)返回 None。重试窗口内
+        (set_next_retry_at 写入未清)优先返回重试时刻(design.md §4.1)。"""
         if self._spec.kind != "configured":
             return None
+        with self._lock:
+            override = self._next_retry_at
+        if override is not None:
+            return override
         return compute_next_round_at(
             self._resolve_at, now_utc if now_utc is not None else self._now_fn())
 
@@ -438,8 +550,11 @@ def stop() -> None:
 
 
 def reset_default() -> None:
-    """停线程并清空默认单例(测试清理用)。"""
+    """停线程并清空默认单例(测试清理用);#1049 D3 起连带停并清理
+    dns-round 调度器单例(任务书 §1.6:reset_default 连带停调度器)。"""
     global _default_state
+    stop_scheduler()
+    reset_scheduler_default()
     with _default_lock:
         if _default_state is not None:
             _default_state.stop()
@@ -457,3 +572,331 @@ def current_status_snapshot(index: _dns_obs.DnsObsIndex | None = None
         state = ResolverState.from_env()
     idx = index if index is not None else _dns_obs.get_default_index()
     return state.status_snapshot(idx)
+
+
+# ── E. 每天一轮的应用内调度线程 dns-round(#1049 D3,design.md §3.2)──
+
+
+def _parse_iso_utc(s: str) -> datetime:
+    return datetime.strptime(s, "%Y-%m-%dT%H:%M:%SZ").replace(
+        tzinfo=timezone.utc)
+
+
+def is_first_deploy(obs_root: Path) -> bool:
+    """dns-obs/ 下没有任何按天文件且没有记账文件 = 首次部署
+    (design.md §3.8;recover_orphan_tmps 对 0 行孤儿不凭空写空 .gz,
+    D2 评审 P1-2,「目录无按天文件 = 首次部署」判据因此成立)。"""
+    if not obs_root.is_dir():
+        return True
+    for name in os.listdir(obs_root):
+        if _dns_obs.DAILY_FILE_RE.fullmatch(name) is not None:
+            return False
+        if name == _dns_obs.ROUNDS_FILENAME:
+            return False
+    return True
+
+
+class DnsRoundScheduler:
+    """每天一轮解析的应用内调度线程(线程名 ``dns-round``)。
+
+    到点 → 重探 → 占串行车道(start_ops_round("resolve"))→ 跑一轮 →
+    收口;占不上或探活失败隔 30 分钟再试,最多再试 4 次(含首次共 5 次:
+    07:10、07:40、08:10、08:40、09:10 UTC),全失败写一条 state="skipped"
+    记账行(design.md §3.2)。首次部署分支见 _first_deploy_phase。
+
+    依赖全部构造注入(manager/index/resolver_state/sources_fn/
+    run_round_fn/now_fn/wait_fn/clock_fn/重试间隔/首次部署轮询参数),
+    测试免私名 patch。run_round_fn 契约:占道后执行一轮并负责
+    finish_ops_round 收口,返回记账 dict(至少含 "state");缺省经惰性
+    import 落到 _dns_resolve.execute_resolve_round(避免本模块 ↔
+    _dns_resolve 循环 import)。线程体最外层兜 Exception(conftest
+    no_thread_exception_leaks:后台线程漏异常会打红无关用例)。
+
+    stop() 只置 stop_event 并取消当前在飞解析任务的 CancelToken,不阻塞
+    join(测试清场用 join_for_test)。
+    """
+
+    def __init__(
+        self,
+        *,
+        manager: Any,
+        index: _dns_obs.DnsObsIndex,
+        resolver_state: "ResolverState",
+        sources_fn: Callable[[], list],
+        run_round_fn: Callable[..., dict[str, Any] | None] | None = None,
+        resolve_at: str | None = None,
+        obs_root: Path | None = None,
+        now_fn: Callable[[], datetime] | None = None,
+        wait_fn: Callable[[threading.Event, float], bool] | None = None,
+        clock_fn: Callable[[], float] | None = None,
+        lane_retry_interval_s: float = DEFAULT_LANE_RETRY_INTERVAL_S,
+        lane_max_attempts: int = DEFAULT_LANE_MAX_ATTEMPTS,
+        first_deploy_poll_s: float = DEFAULT_FIRST_DEPLOY_POLL_S,
+        first_deploy_poll_max: int = DEFAULT_FIRST_DEPLOY_POLL_MAX,
+        probe_fn: Callable[[ResolverSpec], tuple[bool, str | None]] | None = None,
+    ) -> None:
+        self._manager = manager
+        self._index = index
+        self._state = resolver_state
+        self._sources_fn = sources_fn
+        self._run_round_fn = run_round_fn
+        self._resolve_at = resolve_at
+        self._obs_root = obs_root if obs_root is not None \
+            else _dns_obs.obs_dir()
+        self._now_fn = now_fn if now_fn is not None \
+            else (lambda: datetime.now(timezone.utc))
+        self._wait_fn = wait_fn if wait_fn is not None \
+            else (lambda ev, t: ev.wait(t))
+        self._clock_fn = clock_fn if clock_fn is not None \
+            else time.monotonic
+        self._lane_retry_interval_s = lane_retry_interval_s
+        self._lane_max_attempts = lane_max_attempts
+        self._first_deploy_poll_s = first_deploy_poll_s
+        self._first_deploy_poll_max = first_deploy_poll_max
+        self._probe_fn = probe_fn if probe_fn is not None else probe_resolver
+        self._stop_event = threading.Event()
+        self._thread: threading.Thread | None = None
+        self._current_task: Any = None
+        self._task_lock = threading.Lock()
+
+    # ── 生命周期 ──
+
+    def start_background(self) -> bool:
+        """仅 configured 起线程(与 ResolverState.start_background 同形;
+        main 侧 start_scheduler_background 也只对 configured 调)。"""
+        if self._state.spec.kind != "configured":
+            return False
+        if self._thread is not None and self._thread.is_alive():
+            return True
+        self._thread = threading.Thread(
+            target=self._body, daemon=True, name="dns-round")
+        self._thread.start()
+        return True
+
+    def stop(self) -> None:
+        """置停事件并取消当前在飞解析任务(不阻塞 join)。"""
+        self._stop_event.set()
+        with self._task_lock:
+            task = self._current_task
+        if task is not None:
+            try:
+                task.token.cancel()
+            except Exception:
+                logger.exception("dns-round: cancel of in-flight round failed")
+
+    def join_for_test(self, timeout: float = 5.0) -> None:
+        if self._thread is not None and self._thread.is_alive():
+            self._thread.join(timeout=timeout)
+
+    # ── 线程体 ──
+
+    def _body(self) -> None:
+        try:
+            # 第 0 步(D2 评审备忘 2 写手次序):等启动孤儿回收完成,
+            # 防止首轮写手刚建 .tmp 就被启动回收当孤儿收走。折盘异常也
+            # 会置位(wait_orphan_recovery_done 的 finally),不会永等。
+            while not self._stop_event.is_set():
+                if self._index.wait_orphan_recovery_done(timeout=0.5):
+                    break
+            if self._stop_event.is_set():
+                return
+            if is_first_deploy(self._obs_root):
+                self._first_deploy_phase()
+            while not self._stop_event.is_set():
+                self._wait_until_due_and_run()
+        except Exception:
+            logger.exception("dns-round: scheduler crashed")
+
+    def _wait_until_due_and_run(self) -> None:
+        next_at = compute_next_round_at(self._resolve_at, self._now_fn())
+        due = _parse_iso_utc(next_at)
+        while not self._stop_event.is_set():
+            remaining = (due - self._now_fn()).total_seconds()
+            if remaining <= 0:
+                break
+            # 可被 stop 唤醒(wait_fn 收 stop_event);睡足到点
+            if self._wait_fn(self._stop_event, min(remaining, 3600.0)):
+                return
+        if self._stop_event.is_set():
+            return
+        self._attempt_cycle()
+
+    def _first_deploy_phase(self) -> None:
+        """首次部署(design.md §3.8):先等探活通过或到点(按
+        first_deploy_poll_s 轮询);通了后每 first_deploy_poll_s 尝试占道
+        最多 first_deploy_poll_max 次(热启动几分钟内起跑),仍占不上则
+        转入 30 分钟 × 4 次标准重试,全失败写 skipped 记账行(冷启动兜底;
+        skipped 行落盘后 rounds.ndjson 存在,重启后不再反复判首次部署);
+        首跑判 failed 也转入标准重试周期(D3b 评审 P2-3),不白等到明天。"""
+        due = _parse_iso_utc(
+            compute_next_round_at(self._resolve_at, self._now_fn()))
+        while not self._stop_event.is_set() and self._state.status != "ok":
+            if self._now_fn() >= due:
+                break
+            if self._wait_fn(self._stop_event, self._first_deploy_poll_s):
+                return
+        if self._stop_event.is_set():
+            return
+        if self._state.status == "ok":
+            for _ in range(self._first_deploy_poll_max):
+                task, _reason = self._manager.start_ops_round("resolve")
+                if task is not None:
+                    # 跑完 done / partial / cancelled 才算今天有交代
+                    # (D3b 评审 P2-3):failed(或轮体崩了拿不到记账)
+                    # 落入标准重试周期,不等到明天
+                    state = (self._run(task) or {}).get("state")
+                    if state in ("done", "partial", "cancelled"):
+                        return
+                    break
+                if self._wait_fn(self._stop_event, self._first_deploy_poll_s):
+                    return
+        # 探活始终未通(到点了)或轮询占道用尽:标准重试周期接手
+        self._attempt_cycle()
+
+    def _attempt_cycle(self) -> None:
+        """一次尝试周期:最多 1 次首试 + lane_max_attempts 次重试,间隔
+        lane_retry_interval_s;每次先重探并经 record_probe 写回同一
+        ResolverState 实例(D3 主会话补充第 1 条),探活过再占道;跑完
+        failed(如 100 超时熔断)且还有剩余次数则继续重试;全失败写
+        skipped 记账行(design.md §3.2)。"""
+        spec = self._state.spec
+        attempts: list[dict[str, Any]] = []
+        total = self._lane_max_attempts + 1
+        for i in range(total):
+            if self._stop_event.is_set():
+                return
+            ok, err = self._probe_fn(spec)
+            self._state.record_probe(ok, err)
+            if not ok:
+                attempts.append({"at": _format_now_utc(self._now_fn()),
+                                 "reason": f"probe failed: {err}"})
+            else:
+                self._state.set_next_retry_at(None)
+                task, reason = self._manager.start_ops_round("resolve")
+                if task is None:
+                    attempts.append({"at": _format_now_utc(self._now_fn()),
+                                     "reason": f"lane busy: {reason}"})
+                else:
+                    record = self._run(task)
+                    state = (record or {}).get("state")
+                    if state in ("done", "partial", "cancelled"):
+                        return
+                    attempts.append({
+                        "at": _format_now_utc(self._now_fn()),
+                        "reason": f"round failed ({state or 'crashed'})"})
+            # 首试 + 重试共用一条 30 分钟间隔(design.md §3.2)
+            if i < total - 1:
+                self._state.set_next_retry_at(_format_now_utc(
+                    self._now_fn()
+                    + timedelta(seconds=self._lane_retry_interval_s)))
+                if self._wait_fn(self._stop_event, self._lane_retry_interval_s):
+                    return
+        self._state.set_next_retry_at(None)
+        self._write_skipped(attempts)
+
+    def _run(self, task: Any) -> dict[str, Any] | None:
+        with self._task_lock:
+            self._current_task = task
+        try:
+            run_round_fn = self._run_round_fn
+            if run_round_fn is None:
+                from ipdb import _dns_resolve
+                run_round_fn = _dns_resolve.execute_resolve_round
+            return run_round_fn(
+                self._manager, task, index=self._index,
+                sources=self._sources_fn(), spec=self._state.spec,
+                resolver_state=self._state, obs_root=self._obs_root)
+        except Exception:
+            logger.exception("dns-round: run_round_fn crashed (task %s)",
+                             task.id)
+            return None
+        finally:
+            with self._task_lock:
+                self._current_task = None
+
+    def _write_skipped(self, attempts: list[dict[str, Any]]) -> None:
+        now = self._now_fn()
+        try:
+            record = _dns_obs.make_round_record(
+                round_id=now.strftime("%Y%m%d-%H%M%S"),
+                started_at=_format_now_utc(now),
+                finished_at=_format_now_utc(now),
+                state="skipped",
+                duration_s=0,
+                skip_reason="resolver unreachable or lane busy after all "
+                            "retry attempts",
+                attempts=attempts,
+                resolver_name=DEFAULT_RESOLVER_NAME,
+                resolver_version=None,
+                config_summary={
+                    "resolve_at": self._resolve_at,
+                    "lane_retry_interval_s": self._lane_retry_interval_s,
+                    "lane_max_attempts": self._lane_max_attempts,
+                })
+            _dns_obs.append_round_record(self._obs_root, record)
+            self._index.commit_round([], round_record=record)
+            logger.warning("dns-round: resolve round skipped today "
+                           "(%d attempt(s))", len(attempts))
+        except Exception:
+            logger.exception("dns-round: failed to write skipped record")
+
+
+def _default_sources_fn() -> list:
+    """生产接线:解析轮名字收集的源列表(只读;活对象副本)。只收
+    「启用且不是私源」的带键源,和 /api/lookup?q= 判断「在不在每天
+    解析的名单里」时问的那批源同一口径(D4 复审建议改第 4 条,
+    2026-12-12):被禁用的源不解析;私源的名字不拿去发 DNS 查询。
+    惰性 import 避免模块级依赖环。"""
+    from ipdb import _registry
+    private = _registry.private_source_names()
+    return [s for s in _registry.sources()
+            if _registry.is_enabled(s.name) and s.name not in private]
+
+
+# ── 模块级调度器单例(公有函数名,测试免私名 patch)──────────────
+
+_scheduler_lock = threading.Lock()
+_default_scheduler: DnsRoundScheduler | None = None
+
+
+def start_scheduler_background(
+    *, manager: Any, index: _dns_obs.DnsObsIndex,
+    state: ResolverState, env: Mapping[str, str] | None = None,
+) -> DnsRoundScheduler | None:
+    """起默认调度器单例;仅 configured 真起 dns-round 线程(off/invalid
+    零线程,#1049 D3)。同进程反复起停(测试 lifespan)先停旧实例。"""
+    global _default_scheduler
+    src = os.environ if env is None else env
+    with _scheduler_lock:
+        if _default_scheduler is not None:
+            _default_scheduler.stop()
+            _default_scheduler.join_for_test(1.0)
+            _default_scheduler = None
+        if state.spec.kind != "configured":
+            return None
+        sched = DnsRoundScheduler(
+            manager=manager, index=index, resolver_state=state,
+            sources_fn=_default_sources_fn,
+            resolve_at=src.get(ENV_RESOLVE_AT))
+        sched.start_background()
+        _default_scheduler = sched
+        return sched
+
+
+def stop_scheduler() -> None:
+    """停默认调度器:置停事件并取消在飞解析任务,不阻塞 join
+    (lifespan 关停顺序:先调度器 → 探活 → 折索引)。"""
+    global _default_scheduler
+    with _scheduler_lock:
+        if _default_scheduler is not None:
+            _default_scheduler.stop()
+
+
+def reset_scheduler_default() -> None:
+    """停线程并清空调度器单例(测试清理用)。"""
+    global _default_scheduler
+    with _scheduler_lock:
+        if _default_scheduler is not None:
+            _default_scheduler.stop()
+            _default_scheduler.join_for_test(1.0)
+        _default_scheduler = None
