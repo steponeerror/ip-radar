@@ -79,6 +79,17 @@ def test_t1_roundtrip_three_rtypes_cold_fold_matches_commit(tmp_path):
         make_row("2026-12-10T08:05:02Z", "cdn.example", rtype="CNAME",
                  value="Target.Example.NET."),
         make_row("2026-12-10T08:05:03Z", "b.example", value="5.6.7.8"),
+        # 共享地址多元素桶(P1-2):完整摆法 bisect_left 命中旧项后
+        # 原地覆写打包整数的那条路径,靠中间和末位名字的二轮再观测钉住
+        make_row("2026-12-10T08:05:04Z", "c1.example", value="9.9.8.7"),
+        make_row("2026-12-10T08:05:05Z", "c2.example", value="9.9.8.7"),
+        make_row("2026-12-10T08:05:06Z", "c3.example", value="9.9.8.7"),
+        make_row("2026-12-10T08:05:07Z", "c6a.example", rtype="AAAA",
+                 value="2001:db8::9:9"),
+        make_row("2026-12-10T08:05:08Z", "c6b.example", rtype="AAAA",
+                 value="2001:db8::9:9"),
+        make_row("2026-12-10T08:05:09Z", "c6c.example", rtype="AAAA",
+                 value="2001:db8::9:9"),
     ]
     write_rows(root, "20261210", "20261210-080000", rows)
     rec = done_record("20261210-080000", "2026-12-10T08:00:00Z",
@@ -122,6 +133,53 @@ def test_t1_roundtrip_three_rtypes_cold_fold_matches_commit(tmp_path):
         idx.aliases_for_name("target.example.net")
     assert idx2.reverse_stats()["addr_pairs"] == \
         idx.reverse_stats()["addr_pairs"]
+
+    # 二轮再观测共享桶里排中间与末尾的域名(不同时间戳、不同 TTL;
+    # P1-2):冷折(load_window 重折)与在线提交(commit_round)两条
+    # 路都走,断言反向条原地覆写刷新且与正向逐字段一致
+    round2_rows = [
+        make_row("2026-12-10T09:05:00Z", "c2.example", value="9.9.8.7",
+                 ttl=77),
+        make_row("2026-12-10T09:06:00Z", "c3.example", value="9.9.8.7",
+                 ttl=88),
+        make_row("2026-12-10T09:07:00Z", "c6b.example", rtype="AAAA",
+                 value="2001:db8::9:9", ttl=177),
+        make_row("2026-12-10T09:08:00Z", "c6c.example", rtype="AAAA",
+                 value="2001:db8::9:9", ttl=188),
+    ]
+    write_rows(root, "20261210", "20261210-090000", round2_rows)
+    rec2 = done_record("20261210-090000", "2026-12-10T09:00:00Z",
+                       "2026-12-10T09:10:00Z", rows=len(round2_rows))
+    obs.append_round_record(root, rec2)
+    idx.load_window()   # 冷折重折,两轮都进表
+    idx2.commit_round(round2_rows, round_record=rec2,
+                      now_utc=utc(2026, 12, 11))
+    expectations = {
+        "9.9.8.7": {"c2.example": (77, "2026-12-10T09:05:00Z"),
+                    "c3.example": (88, "2026-12-10T09:06:00Z")},
+        "2001:db8::9:9": {"c6b.example": (177, "2026-12-10T09:07:00Z"),
+                          "c6c.example": (188, "2026-12-10T09:08:00Z")},
+    }
+    for addr, exp in expectations.items():
+        st, total, items = idx.names_for_address(addr)
+        assert (st, total) == ("ok", 3)
+        names = [it["name"] for it in items]
+        assert names == sorted(names)   # 存活列表仍按名字升序
+        by = {it["name"]: it for it in items}
+        for n, (ttl, last_seen) in exp.items():
+            it = by[n]
+            assert it["observations"] == 2 and it["ttl"] == ttl, n
+            assert it["last_seen"] == last_seen and it["current"] is True, n
+            arec = [r for r in idx.query_name(n)["records"]
+                    if r["value"] == addr][0]
+            for k in ("first_seen", "last_seen", "observations", "ttl",
+                      "current"):
+                assert it[k] == arec[k], (n, k)
+        # 未再观测的首位名字保持第一轮原值;总对数没涨重复项
+        first = by[names[0]]
+        assert first["observations"] == 1 and first["current"] is False
+    for addr in expectations:
+        assert idx2.names_for_address(addr) == idx.names_for_address(addr)
 
 
 # ── T2:NXDOMAIN 与 nodata 过滤 ────────────────────────────────
@@ -289,13 +347,41 @@ def test_t5_window_roll_evicts_all_three_tables(tmp_path):
         make_row("2026-11-10T08:05:01Z", "duo.example", value="4.4.4.4"),
         make_row("2026-11-10T08:05:02Z", "alias.example", rtype="CNAME",
                  value="target.example"),
+        # 共享桶(P1-1):驱逐的 dead_* 收集、一次过滤、部分驱逐、
+        # 整桶清零与 IPv6 分支全靠这几组多元素桶跑到
+        make_row("2026-11-10T08:05:03Z", "s1.example", value="8.8.4.4"),
+        make_row("2026-11-10T08:05:04Z", "s2.example", value="8.8.4.4"),
+        make_row("2026-11-10T08:05:05Z", "s3.example", value="8.8.4.4"),
+        make_row("2026-11-10T08:05:06Z", "s6old.example", rtype="AAAA",
+                 value="2001:db8::9:9"),
+        make_row("2026-11-10T08:05:07Z", "s6new.example", rtype="AAAA",
+                 value="2001:db8::9:9"),
+        make_row("2026-11-10T08:05:08Z", "al1.example", rtype="CNAME",
+                 value="shared-target.example"),
+        make_row("2026-11-10T08:05:09Z", "al2.example", rtype="CNAME",
+                 value="shared-target.example"),
+        make_row("2026-11-10T08:05:10Z", "al3.example", rtype="CNAME",
+                 value="shared-target.example"),
+        # 全过期的双元素共享桶:驱逐后键整个删掉
+        make_row("2026-11-10T08:05:11Z", "g1.example", value="9.9.9.9"),
+        make_row("2026-11-10T08:05:12Z", "g2.example", value="9.9.9.9"),
     ]
     write_rows(root, "20261110", "20261110-080000", day1_rows)
     obs.append_round_record(root, done_record(
         "20261110-080000", "2026-11-10T08:00:00Z",
         "2026-11-10T08:10:00Z", rows=len(day1_rows)))
-    fresh_rows = [make_row("2026-12-09T08:05:00Z", "duo.example",
-                           value="5.5.5.5")]
+    fresh_rows = [
+        make_row("2026-12-09T08:05:00Z", "duo.example", value="5.5.5.5"),
+        # 存活成员续命(P1-1):共享桶里不续命的成员滑出窗口
+        make_row("2026-12-09T08:05:01Z", "s2.example", value="8.8.4.4"),
+        make_row("2026-12-09T08:05:02Z", "s3.example", value="8.8.4.4"),
+        make_row("2026-12-09T08:05:03Z", "s6new.example", rtype="AAAA",
+                 value="2001:db8::9:9"),
+        make_row("2026-12-09T08:05:04Z", "al2.example", rtype="CNAME",
+                 value="shared-target.example"),
+        make_row("2026-12-09T08:05:05Z", "al3.example", rtype="CNAME",
+                 value="shared-target.example"),
+    ]
     write_rows(root, "20261209", "20261209-080000", fresh_rows)
     obs.append_round_record(root, done_record(
         "20261209-080000", "2026-12-09T08:00:00Z",
@@ -303,8 +389,11 @@ def test_t5_window_roll_evicts_all_three_tables(tmp_path):
     idx = obs.DnsObsIndex(data_dir=tmp_path, window_days=30,
                           now_fn=lambda: now)
     idx.load_window()
-    assert idx.reverse_stats()["addr_pairs"] == 3
-    assert idx.reverse_stats()["alias_pairs"] == 1
+    # 驱逐前:地址对 10(v4 8 + v6 2)、别名对 4,共享桶全员在册
+    rs = idx.reverse_stats()
+    assert rs["addr_pairs"] == 10 and rs["alias_pairs"] == 4
+    st, total, items = idx.names_for_address("8.8.4.4")
+    assert (st, total) == ("ok", 3)
     before_files = {p.name: read_gzip_lines(p)
                     for p in sorted(root.glob("dns-*.ndjson.gz"))}
 
@@ -324,18 +413,38 @@ def test_t5_window_roll_evicts_all_three_tables(tmp_path):
     assert idx.names_for_address("3.3.3.3") == ("ok", 0, [])
     assert idx.names_for_address("4.4.4.4") == ("ok", 0, [])
     assert idx.aliases_for_name("target.example") == ("ok", 0, [])
+    # 共享 IPv4 桶部分驱逐:只剩存活成员,且仍按名字升序(P1-1)
+    st, total, items = idx.names_for_address("8.8.4.4")
+    assert (st, total) == ("ok", 2)
+    assert [it["name"] for it in items] == ["s2.example", "s3.example"]
+    # 共享 IPv6 桶:过期成员删、存活成员留
+    st, total, items = idx.names_for_address("2001:db8::9:9")
+    assert (st, total) == ("ok", 1) and items[0]["name"] == "s6new.example"
+    # 共享别名桶部分驱逐
+    st, total, items = idx.aliases_for_name("shared-target.example")
+    assert (st, total) == ("ok", 2)
+    assert [it["name"] for it in items] == ["al2.example", "al3.example"]
+    # 全过期的双元素共享桶:键整个删掉
+    assert idx.names_for_address("9.9.9.9") == ("ok", 0, [])
     # 同域双地址只过期一个:活地址保留
     st, total, items = idx.names_for_address("5.5.5.5")
     assert (st, total) == ("ok", 1) and items[0]["name"] == "duo.example"
     duo = idx.query_name("duo.example")
     duo_vals = [r["value"] for r in duo["records"]]
     assert "5.5.5.5" in duo_vals and "4.4.4.4" not in duo_vals
-    # 计数归零口径:正向 2 条(duo 5.5.5.5 + fresh),反向 2 对、0 别名
+    # 计数口径:正向 7 条(duo、fresh、s2、s3、s6new、al2、al3),
+    # 反向 5 对、2 别名(P1-1)
     assert idx.stats() == {"state": "ready", "window_days": 30,
-                           "names": 2, "entries": 2}
+                           "names": 7, "entries": 7}
     rs = idx.reverse_stats()
-    assert rs["addr_pairs"] == 2 and rs["alias_pairs"] == 0
-    assert rs["ipv4_keys"] == 2 and rs["alias_keys"] == 0
+    assert rs["addr_pairs"] == 5 and rs["alias_pairs"] == 2
+    assert rs["ipv4_keys"] == 3 and rs["ipv6_keys"] == 1
+    assert rs["alias_keys"] == 1
+    # reverse_stats 计数与公开口逐地址/逐名字数出来的实数相等(P1-1)
+    known = ["duo.example", "fresh.example", "s2.example", "s3.example",
+             "s6new.example", "al2.example", "al3.example"]
+    addr_n, alias_n = count_pairs(idx, known)
+    assert rs["addr_pairs"] == addr_n and rs["alias_pairs"] == alias_n
     # 0 驱逐调用不报错
     assert idx.evict_older_than(now_utc=now2) == 0
     # 磁盘按天文件逐行未动(第 31 天文件是新写的,不在对拍面)
@@ -362,6 +471,17 @@ def threshold_data(tmp_path):
     obs.append_round_record(root, done_record(
         "20261210-080000", "2026-12-10T08:00:00Z",
         "2026-12-10T08:10:00Z", rows=len(rows)))
+    # 共享地址三名字(P1-1 紧凑摆法部分驱逐):单独一天文件,11-15
+    # 在 12-11 的窗口内(门槛日 11-12)会被折进表
+    shared_rows = [
+        make_row("2026-11-15T08:05:00Z", "sh1.example", value="8.8.4.4"),
+        make_row("2026-11-15T08:05:01Z", "sh2.example", value="8.8.4.4"),
+        make_row("2026-11-15T08:05:02Z", "sh3.example", value="8.8.4.4"),
+    ]
+    write_rows(root, "20261115", "20261115-080000", shared_rows)
+    obs.append_round_record(root, done_record(
+        "20261115-080000", "2026-11-15T08:00:00Z",
+        "2026-11-15T08:10:00Z", rows=len(shared_rows)))
     return tmp_path
 
 
@@ -382,7 +502,8 @@ def test_t6_compact_threshold_switch(caplog, threshold_data):
     assert any("switched to compact layout" in r.getMessage()
                for r in caplog.records)
     # 紧凑摆法读出的条目与完整摆法逐字段一致
-    for addr in ("1.2.3.4", "5.6.7.8", "2001:db8::1", "9.9.9.9"):
+    for addr in ("1.2.3.4", "5.6.7.8", "2001:db8::1", "9.9.9.9",
+                 "8.8.4.4"):
         assert idx_c.names_for_address(addr) == \
             idx_full.names_for_address(addr)
     assert idx_c.aliases_for_name("target.example") == \
@@ -414,6 +535,26 @@ def test_t6_compact_threshold_switch(caplog, threshold_data):
     # 整个测试只有折盘时那一次切换 WARNING,读与提交不触发切换
     assert len([r for r in caplog.records
                 if "switched to compact" in r.getMessage()]) == 1
+    # 紧凑摆法的共享地址多元素桶部分驱逐(P1-1):过期一个成员留两
+    # 个,覆盖紧凑过滤分支
+    st, total, items = idx_c.names_for_address("8.8.4.4")
+    assert (st, total) == ("ok", 3)
+    assert [it["name"] for it in items] == \
+        ["sh1.example", "sh2.example", "sh3.example"]
+    refresh_rows = [
+        make_row("2026-12-18T09:00:00Z", "sh2.example", value="8.8.4.4"),
+        make_row("2026-12-18T09:01:00Z", "sh3.example", value="8.8.4.4"),
+    ]
+    idx_c.commit_round(refresh_rows, round_record=done_record(
+        "20261218-090000", "2026-12-18T09:00:00Z",
+        "2026-12-18T09:10:00Z", rows=len(refresh_rows)),
+        now_utc=utc(2026, 12, 19))
+    # commit_round 尾部自带一次驱逐(驱逐线 = 11-20):sh1(末次
+    # 11-15)在这里滑出,sh2/sh3(12-18)留;再显式驱逐一次应剩 0
+    st, total, items = idx_c.names_for_address("8.8.4.4")
+    assert (st, total) == ("ok", 2)
+    assert [it["name"] for it in items] == ["sh2.example", "sh3.example"]
+    assert idx_c.evict_older_than(now_utc=utc(2026, 12, 20)) == 0
     # 切后驱逐仍一致
     entries_before = idx_c.stats()["entries"]
     evicted = idx_c.evict_older_than(now_utc=utc(2027, 2, 1))
@@ -421,6 +562,10 @@ def test_t6_compact_threshold_switch(caplog, threshold_data):
     assert idx_c.stats()["entries"] == 0
     assert idx_c.reverse_stats()["addr_pairs"] == 0
     assert idx_c.names_for_address("8.8.8.8") == ("ok", 0, [])
+    # 别名对清零后 alias_pairs / alias_keys 都归零(P1-1)
+    rs_end = idx_c.reverse_stats()
+    assert rs_end["alias_pairs"] == 0 and rs_end["alias_keys"] == 0
+    assert rs_end["ipv4_keys"] == 0 and rs_end["ipv6_keys"] == 0
 
 
 # ── T7:稳定排序与翻页 ────────────────────────────────────────
@@ -714,14 +859,18 @@ def test_t10_static_ast_invariants():
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for a in node.names:
-                assert a.name != "_merge", a.name
+                # 按点分段查(P1-3):防 import ipdb._merge 这类完整模
+                # 块名写成 a.name == "_merge" 拦不住
+                assert "_merge" not in a.name.split("."), a.name
                 assert not a.name.split(".")[0].startswith("dns"), a.name
         if isinstance(node, ast.ImportFrom):
             mod = node.module or ""
+            # from ipdb._merge import x 与 from ipdb import _merge
+            # 两种写法都要拦(P1-3):后者 module 是 ipdb,看 alias 名
+            assert "_merge" not in mod.split("."), mod
             assert not mod.split(".")[0].startswith("dns"), mod
             for a in node.names:
-                assert not (mod.endswith("_merge") or a.name == "_merge"), \
-                    (mod, a.name)
+                assert a.name != "_merge", (mod, a.name)
     # 词汇守卫镜像:无 <obj>.state = ... 赋值
     for node in ast.walk(tree):
         if isinstance(node, (ast.Assign, ast.AnnAssign)):
@@ -743,3 +892,48 @@ def test_module_level_forwarders_exist():
         assert list(sig.parameters) == [first, "offset", "limit"]
         assert sig.parameters["offset"].default == 0
         assert sig.parameters["limit"].default == obs.DEFAULT_REVERSE_LIMIT
+
+
+# ── P2-5:边界用例与门槛恰好相等 ──────────────────────────────
+
+
+def test_p2_5_argument_validation_and_module_forwarders(tmp_path):
+    # 阈值参数:负数 / True / 字符串都抛 ValueError(校验在构造时)
+    for bad in (-1, True, "100"):
+        with pytest.raises(ValueError):
+            obs.DnsObsIndex(data_dir=tmp_path,
+                            rev_compact_threshold_bytes=bad)
+    # aliases_for_name 分页参数 bool 拦截(校验在拿锁之前,免折盘)
+    with pytest.raises(ValueError):
+        obs.aliases_for_name("x.example", offset=True)
+    with pytest.raises(ValueError):
+        obs.aliases_for_name("x.example", limit=True)
+    # 模块级薄转发真的各调一次(P2-5):默认单例未折盘,回 loading 态;
+    # 非法入参同样抛 ValueError
+    try:
+        assert obs.names_for_address("1.2.3.4") == ("loading", 0, [])
+        assert obs.aliases_for_name("x.example") == ("loading", 0, [])
+        with pytest.raises(ValueError):
+            obs.names_for_address(123)
+    finally:
+        obs.reset_default()
+
+
+def test_p2_5_threshold_exact_estimate_stays_full(threshold_data):
+    # 估算恰好等于门槛:不切(只有超过才切);超 1 字节才切紧凑
+    now = lambda: utc(2026, 12, 11)   # noqa: E731
+    probe = obs.DnsObsIndex(data_dir=threshold_data, window_days=30,
+                            now_fn=now)
+    probe.load_window()
+    est = probe.reverse_stats()["estimated_bytes"]
+    assert est > 0
+    idx_eq = obs.DnsObsIndex(data_dir=threshold_data, window_days=30,
+                             now_fn=now,
+                             rev_compact_threshold_bytes=est)
+    idx_eq.load_window()
+    assert idx_eq.reverse_stats()["layout"] == "full"
+    idx_over = obs.DnsObsIndex(data_dir=threshold_data, window_days=30,
+                               now_fn=now,
+                               rev_compact_threshold_bytes=est - 1)
+    idx_over.load_window()
+    assert idx_over.reverse_stats()["layout"] == "compact"

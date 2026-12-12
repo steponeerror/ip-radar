@@ -981,7 +981,11 @@ class DnsObsIndex:
                                               ts_off)
                     row["name"] = name_pool.setdefault(row["name"],
                                                        row["name"])
-                    if row["value"] is not None:
+                    # 地址串不进池(评审 P2-1):ipaddress 规范化出的压缩
+                    # 形每次都是新串,池化了也没有第二个使用者,折盘期间
+                    # 白占约 25–30 MB;只有 CNAME 目标域名会同时进正向表
+                    # 与别名反向表,值得复用
+                    if row["rtype"] == "CNAME" and row["value"] is not None:
                         row["value"] = name_pool.setdefault(row["value"],
                                                             row["value"])
                     a_fwd, a_addr, a_cname = self._merge_row_into(
@@ -1011,8 +1015,10 @@ class DnsObsIndex:
                 for addr, lst in rev_map.items():
                     rev_map[addr] = [n for n, _ in lst]
             new_compact = True
-            est_after = (new_rev_addr_pairs + new_rev_cname_pairs) \
-                * REV_ADDR_BYTES_PER_PAIR_COMPACT
+            # 与 reverse_stats() 同口径:地址对、别名对分开相乘,免得日
+            # 后单改一个每对字节常量时两处估算漂移(评审 P2-5)
+            est_after = new_rev_addr_pairs * REV_ADDR_BYTES_PER_PAIR_COMPACT \
+                + new_rev_cname_pairs * REV_CNAME_BYTES_PER_PAIR
             logger.warning(
                 "dns-obs: reverse addr table switched to compact layout "
                 "(estimated %d bytes > threshold %d; compact estimate "
@@ -1091,6 +1097,12 @@ class DnsObsIndex:
             return (added_fwd, 0, 0)
         rtype = row["rtype"]
         if rtype in ("A", "AAAA"):
+            # 紧凑摆法只在新增正向条目时插反向(任务书 §8 第 7 条);
+            # 重复观测无新增时提前返回,省一次地址规范化与查表,也不
+            # 会塞进空列表(评审 P2-3)。完整摆法不能提前返回:还要
+            # 原地覆写打包整数刷新 last_seen / observations / ttl
+            if rev_compact and not added_fwd:
+                return (added_fwd, 0, 0)
             # 写入口规范化一次(读入口 names_for_address 也做):免得手
             # 写或旧文件里的地址写法不统一时两头对不上;规范化失败的行
             # 照旧进正向表、不进反向表
@@ -1126,6 +1138,10 @@ class DnsObsIndex:
             lst.insert(i, (name, packed))
             return (added_fwd, 1, 0)
         if rtype == "CNAME":
+            # 别名反向表只在新增正向条目时插(同上,评审 P2-3);重复
+            # 观测提前返回,不做查表也不建空桶
+            if not added_fwd:
+                return (added_fwd, 0, 0)
             # 别名反向表恒为 [名字](不存打包整数,读页时从正向表补查);
             # row["value"] 已经 validate_row 规范化(小写去尾点)
             lst = by_cname.get(value)
@@ -1194,7 +1210,9 @@ class DnsObsIndex:
                     continue
                 vrow["name"] = name_pool.setdefault(vrow["name"],
                                                     vrow["name"])
-                if vrow["value"] is not None:
+                # 地址串不进池(评审 P2-1,同 _load_window_inner 口径):
+                # ipaddress 规范化串无第二使用者,池化白占内存
+                if vrow["rtype"] == "CNAME" and vrow["value"] is not None:
                     vrow["value"] = name_pool.setdefault(vrow["value"],
                                                          vrow["value"])
                 validated.append((vrow, ts_off))
@@ -1457,12 +1475,24 @@ class DnsObsIndex:
             pairs = list(page)   # 完整摆法:页内就是 (名字, 打包整数)
         else:
             ek = make_entry_key(rtype, 0, norm_key)
+            # 紧凑摆法与别名表逐名补查正向表;正常路径下正向与反向同锁
+            # 同步写驱,理论上必命中——万一将来改动把三表改得不同步,
+            # 这里不能静默少返回(评审 P2-4):聚合计数,一次调用最多
+            # 打一条 WARNING,照旧不抛异常不让查询崩
+            missing = 0
             for n in page:
                 bucket = self._by_name.get(n)
-                if bucket is not None:
-                    packed = bucket.get(ek)
-                    if packed is not None:
-                        pairs.append((n, packed))
+                packed = bucket.get(ek) if bucket is not None else None
+                if packed is not None:
+                    pairs.append((n, packed))
+                else:
+                    missing += 1
+            if missing:
+                logger.warning(
+                    "dns-obs: reverse page for %s %r dropped %d of %d "
+                    "name(s) whose forward entry is missing (forward and "
+                    "reverse tables out of sync?)",
+                    rtype, norm_key, missing, len(page))
         return total, pairs, cur_rk
 
     @staticmethod
@@ -1493,6 +1523,9 @@ class DnsObsIndex:
         地址经 ipaddress 规范化成压缩小写,IPv4 与 IPv6 分开查;总数直
         接取列表长度、不读盘;装载中回 ("loading", 0, []),折盘失败回
         ("not_built", 0, []);按名字字典序稳定排序,翻页不重不漏。
+        抛错约定(评审 P2-2):合法地址但没有记录回 ("ok", 0, []);
+        非法地址或非字符串、带网卡区域后缀(scope_id)的 IPv6、越界的
+        分页参数,在拿锁之前直接抛 ValueError,不返回状态元组。
         不设 5,000 条总数上限(design.md §9 第 5 条),每页 limit 由
         调用方定(路由夹法在端点层)。"""
         # 入参校验在拿 _lock 之前(bool 是 int 子类、
@@ -1666,7 +1699,10 @@ def names_for_address(
     addr: str, *, offset: int = 0,
     limit: int = DEFAULT_REVERSE_LIMIT,
 ) -> tuple[str, int, list[dict[str, Any]]]:
-    """模块级薄转发(调默认单例;R1c 端点直接 import 这个名字)。"""
+    """模块级薄转发(调默认单例;R1c 端点直接 import 这个名字)。
+    抛错约定(评审 P2-2):合法地址但没有记录回 ("ok", 0, []);
+    非法地址或非字符串、带网卡区域后缀的 IPv6、越界的分页参数直接抛
+    ValueError,不返回状态元组。"""
     return get_default_index().names_for_address(addr, offset=offset,
                                                  limit=limit)
 
@@ -1675,6 +1711,9 @@ def aliases_for_name(
     name: str, *, offset: int = 0,
     limit: int = DEFAULT_REVERSE_LIMIT,
 ) -> tuple[str, int, list[dict[str, Any]]]:
-    """模块级薄转发(调默认单例;R1c 端点直接 import 这个名字)。"""
+    """模块级薄转发(调默认单例;R1c 端点直接 import 这个名字)。
+    抛错约定(评审 P2-2):合法域名但没有记录回 ("ok", 0, []);
+    非法域名或非字符串、越界的分页参数直接抛 ValueError,不返回
+    状态元组。"""
     return get_default_index().aliases_for_name(name, offset=offset,
                                                 limit=limit)
