@@ -323,8 +323,9 @@ def test_key_without_evidence_related_objects_empty(client):
     (旧测试面由 test_lookup_key_endpoint.py 全绿兜住)。"""
     body = client.get("/api/lookup", params={"q": DOMAIN_CLEAN}).json()
     assert body["related_objects"] == []
+    # #1048 D4:域名键顶层增第六键 resolutions(IP / 哈希键仍五键)
     assert list(body) == ["key", "result", "related",
-                          "related_objects", "resolver"]
+                          "related_objects", "resolver", "resolutions"]
     assert body["related"] == [{"type": "domain", "value": "example.org",
                                 "relation": "subdomain-of",
                                 "first_seen": None, "last_seen": None,

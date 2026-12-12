@@ -79,7 +79,7 @@ from ipdb._api_models import (
     OpsPackageOut, OpsPrecedentsOut, OpsRoundIn, OpsRulingIn, OpsRulingOut,
     OpsItemOut, OpsItemsOut,
     SourceInfoOut,
-    KeyRefOut, LookupKeyOut, RelationRefOut, ResolverOut,
+    KeyRefOut, LookupKeyOut, RelationRefOut, ResolutionsOut, ResolverOut,
     PslVersionOut, ReverseGroupOut, ReverseLookupOut,
     TaskAcceptedOut,
     TasksSnapshotOut, TokenSetIn, TokenStatusOut,
@@ -1472,7 +1472,77 @@ def _key_related(key) -> list[dict]:
              "last_seen": None, "observations": None, "trigger": None}]
 
 
+def _resolver_out(snap: dict) -> ResolverOut:
+    """解析器状态快照 → GET /api/lookup?q= 的 resolver 块(#1048 D4,
+    主会话裁定①):旧两键由 state 推出(configured = state 不属
+    {off, invalid};reachable 仅 ok→true、unreachable→false,其余
+    null),后五键原样透传——去掉前两键后与 /api/db-status 的
+    resolver 逐键相等(同源,不另算一份)。纯读内存。"""
+    state = snap.get("state", "off")
+    reachable = {"ok": True, "unreachable": False}.get(state)
+    return ResolverOut(
+        configured=state not in ("off", "invalid"),
+        reachable=reachable,
+        state=state,
+        checked_at=snap.get("checked_at"),
+        next_round_at=snap.get("next_round_at"),
+        index=snap.get("index"),
+        last_round=snap.get("last_round"),
+    )
+
+
+def _result_has_evidence(result: dict) -> bool:
+    """单查结果里有没有证据(#1048 D4;query_name 的 in_evidence_store
+    判据)。任务书 §3.2 写 result.get("evidence"),但单查结果的证据
+    键是 classifications(没有顶层 evidence 键)——按前端证据段的同
+    一判据(detected / details / malware_names 任一非空)算;「证据
+    命中但不在上轮名单 → pending」由变异 M3 的用例钉住。"""
+    for ca in (result.get("classifications") or {}).values():
+        if ca.get("detected") or ca.get("details") or ca.get("malware_names"):
+            return True
+    return False
+
+
+def _key_resolutions(key, result: dict,
+                     resolver_snap: dict) -> ResolutionsOut | None:
+    """域名 / URL 键的 resolutions 块(#1048 D4,任务书 §3.2):读逻辑
+    直接调 DnsObsIndex.query_name,不新写一份。哈希 / IP 键返回 None
+    (响应不带 resolutions 键)。URL 主机取不出(IP 字面量等)→
+    not_applicable,照原键问;问得到的七态原样透传(含第七态 error),
+    next_round_at 从解析器状态快照插到 last_round_at 之后,拼定死
+    八键序。"""
+    if key.type not in ("domain", "url"):
+        return None
+    not_applicable = False
+    if key.type == "domain":
+        target = key.value
+    else:
+        host, _why = _ipdb_revindex.host_of("url", key.value)
+        if host is None:                  # 主机直接是 IP 字面量等
+            target = key.value
+            not_applicable = True
+        else:
+            target = host
+    q = _ipdb_dns_obs.get_default_index().query_name(
+        target,
+        in_evidence_store=_result_has_evidence(result),
+        not_applicable=not_applicable,
+        history_limit=50,
+    )
+    return ResolutionsOut(
+        name=q["name"],
+        state=q["state"],
+        last_round_at=q.get("last_round_at"),
+        next_round_at=resolver_snap.get("next_round_at"),
+        window_days=q["window_days"],
+        total=q["total"],
+        history_total=q["history_total"],
+        records=q["records"],
+    )
+
+
 @app.get("/api/lookup", response_model=LookupKeyOut,
+          response_model_exclude_unset=True,
           dependencies=[*_QUERY_AUTH_DEPS],
           responses={"400": {"model": ErrorEnvelope,
                             "description": "unrecognized key"},
@@ -1507,13 +1577,21 @@ async def lookup_by_key(request: Request):
         rel_objects = await asyncio.to_thread(_ipdb_registry.related_objects,
                                               result,
                                               allowed_sources=_scope_fset(request))
-        return LookupKeyOut(
+        # 解析器状态与解析记录(#1048 D4):纯读内存,不走线程;
+        # resolutions 只对域名 / URL 键构造(exclude_unset 下传了才在,
+        # IP / 哈希不带键——传 None 会出 "resolutions": null)。
+        resolver_snap = _ipdb_dns_round.current_status_snapshot()
+        fields = dict(
             key=KeyRefOut(type=key.type, value=key.value, raw=key.raw),
             result=result,
             related=_key_related(key),
             related_objects=rel_objects,
-            resolver=ResolverOut(configured=False, reachable=None),
+            resolver=_resolver_out(resolver_snap),
         )
+        resolutions = _key_resolutions(key, result, resolver_snap)
+        if resolutions is not None:
+            fields["resolutions"] = resolutions
+        return LookupKeyOut(**fields)
     key_type = "ipv6" if addr.version == 6 else "ipv4"
     result = await asyncio.to_thread(_batch_pool.single_lookup, q,
                                      _scope_fset(request))
@@ -1521,12 +1599,13 @@ async def lookup_by_key(request: Request):
     out["ip"] = q   # #940 同款:回显请求原串
     rel_objects = await asyncio.to_thread(_ipdb_registry.related_objects, out,
                                           allowed_sources=_scope_fset(request))
+    resolver_snap = _ipdb_dns_round.current_status_snapshot()
     return LookupKeyOut(
         key=KeyRefOut(type=key_type, value=addr.compressed, raw=q),
         result=out,
         related=[],
         related_objects=rel_objects,
-        resolver=ResolverOut(configured=False, reachable=None),
+        resolver=_resolver_out(resolver_snap),
     )
 
 

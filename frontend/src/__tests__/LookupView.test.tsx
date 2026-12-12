@@ -574,7 +574,7 @@ describe("LookupView related-key wiring (#678 F1b)", () => {
       key: { type: "domain", value: "evil.com", raw: "EVIL.com." },
       result: obsRow,
       related: [{ type: "domain", value: "example.com", relation: "subdomain-of", first_seen: null, last_seen: null, observations: null, trigger: null }],
-      resolver: { configured: false, reachable: null },
+      resolver: { configured: false, reachable: null, state: "off", checked_at: null, next_round_at: null, index: { state: "ready", window_days: 30, names: 0, entries: 0 }, last_round: null },
     });
     const { container } = renderLookup();
     await waitFor(() => expect((container.querySelector("textarea") as HTMLTextAreaElement).disabled).toBe(false));
@@ -599,7 +599,7 @@ describe("LookupView related-key wiring (#678 F1b)", () => {
       key: { type: "domain", value: "evil.com", raw: "EVIL.com." },
       result: obsRow,
       related: [{ type: "domain", value: "example.com", relation: "subdomain-of", first_seen: null, last_seen: null, observations: null, trigger: null }],
-      resolver: { configured: false, reachable: null },
+      resolver: { configured: false, reachable: null, state: "off", checked_at: null, next_round_at: null, index: { state: "ready", window_days: 30, names: 0, entries: 0 }, last_round: null },
     });
     const { container } = renderLookup();
     await waitFor(() => expect((container.querySelector("textarea") as HTMLTextAreaElement).disabled).toBe(false));

@@ -1,6 +1,14 @@
 import { useEffect, useState } from "react";
-import { lookupKey, type LookupKeyResponse, type ObservableResult, type RelationRef } from "../api";
-import { useI18n } from "../i18n";
+import {
+  lookupKey,
+  type LookupKeyResponse,
+  type ObservableResult,
+  type RelationRef,
+  type ResolutionRecord,
+  type ResolutionsInfo,
+  type ResolverStatus,
+} from "../api";
+import { useI18n, type TFn } from "../i18n";
 import { copyText } from "../lib/utils";
 import { conclusionLabelKey, VERDICT_STYLE } from "./threatDisplay";
 import { cacheLookupFailed, getCachedLookup, lookupKeyCache } from "./lookupKeyCache";
@@ -26,8 +34,168 @@ const RELATION_LABEL_KEYS: Record<RelationRef["relation"], string> = {
   "subdomain-of": "result.related.subdomainOf",
 };
 
+// ── 解析记录(#1048 切法二 D4,文案表见任务书 §3.5)───────────────
+
+// 状态行文案键:resolutions.state 七态 × resolver.state 组合出固定一句。
+// 老后端不给 resolutions / resolver(或 resolver 还是切法一旧两键形状,
+// 读不到 state)→ 按「解析器未配置」。pending 且探不通又无下轮时刻时
+// 借「连不上」那句(「未配置」会是假话);文案表未定义这一格,实现时补。
+function resolverStatusLine(
+  resolutions: ResolutionsInfo | undefined,
+  resolver: ResolverStatus | undefined,
+): { key: string; when?: string } {
+  const state = resolutions?.state;
+  const rstate = resolver?.state;
+  switch (state) {
+    case "not_applicable":
+      return { key: "result.observable.resolverNotApplicable" };
+    case "loading":
+      return { key: "result.observable.resolverLoading" };
+    case "error":
+      return { key: "result.observable.resolverError" };
+    case "not_in_scope":
+      return { key: "result.observable.resolverNotInScope" };
+    case "current":
+      if (rstate === "ok") return { key: "result.observable.resolverCurrentOk" };
+      if (rstate === "unreachable") return { key: "result.observable.resolverCurrentUnreachable" };
+      return { key: "result.observable.resolverCurrentOff" };   // off / invalid / 旧两键形状
+    case "history":
+      return { key: "result.observable.resolverHistory" };
+    case "pending":
+      if (resolutions?.next_round_at) {
+        return { key: "result.observable.resolverPendingNext", when: resolutions.next_round_at };
+      }
+      if (rstate === "unreachable") return { key: "result.observable.resolverCurrentUnreachable" };
+      return { key: "result.observable.resolverEmpty" };   // off / invalid / 旧两键形状
+    default:
+      return { key: "result.observable.resolverEmpty" };
+  }
+}
+
+// §5.3:接口给 UTC 时刻,页面按观众本地时区格式化;「今天 / 明天」按
+// 观众本地日期算(相对日标签走文案键 resolverToday / resolverTomorrow)。
+function formatWhen(t: TFn, iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  const hm = d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", hour12: false });
+  const dayKey = (x: Date) => `${x.getFullYear()}/${x.getMonth()}/${x.getDate()}`;
+  const now = new Date();
+  if (dayKey(d) === dayKey(now)) return `${t("result.observable.resolverToday")} ${hm}`;
+  const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+  if (dayKey(d) === dayKey(tomorrow)) return `${t("result.observable.resolverTomorrow")} ${hm}`;
+  return `${d.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" })} ${hm}`;
+}
+
+// 表格时间列:浏览器本地时区的日期 + 时刻(解析不开时原样回显)。
+function formatTs(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleString(undefined, {
+    year: "numeric", month: "short", day: "numeric",
+    hour: "2-digit", minute: "2-digit", hour12: false,
+  });
+}
+
 // 区块底样式与 IpDetailPanel 同画法(现收拢在 detailBlockStyles.ts;
 // #1017 修批 P2-2b:三处逐字拷贝收拢成一份,防漂移)。
+
+// 值格:可点值(A / CNAME 等有答案的行,照「相关键」段同款交互——没有
+// handler 时不渲染动作按钮,ResultTable 「缺省不可点」同一兑现);
+// NXDOMAIN / NODATA 出固定文案(无值可点)。
+function RecordValueCell({ rec, onRelatedKeyQuery, t }: {
+  rec: ResolutionRecord;
+  onRelatedKeyQuery?: (key: string) => void;
+  t: TFn;
+}) {
+  if (rec.rcode === 3) {
+    return <span className="text-muted-foreground">{t("result.observable.resolverNxdomain")}</span>;
+  }
+  if (rec.rcode === 0 && rec.value === null) {
+    return <span className="text-muted-foreground">{t("result.observable.resolverNodata")}</span>;
+  }
+  if (!rec.value) return <span className="text-muted-foreground">—</span>;
+  if (onRelatedKeyQuery) {
+    return (
+      <button
+        type="button"
+        onClick={() => onRelatedKeyQuery(rec.value as string)}
+        className="min-h-6 rounded px-1 font-mono text-zinc-300 transition-colors hover:text-emerald-400 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+      >
+        {rec.value}
+      </button>
+    );
+  }
+  return <span className="font-mono text-zinc-300">{rec.value}</span>;
+}
+
+// 记录表:当前在前、历史在后,各组标题只在有行时出现;历史被截断
+// (history_total > 已列数)时组尾出「还有更早的 N 条」。
+function ResolverRecordsTable({ res, onRelatedKeyQuery, t }: {
+  res: ResolutionsInfo;
+  onRelatedKeyQuery?: (key: string) => void;
+  t: TFn;
+}) {
+  const currentRecords = res.records.filter((rec) => rec.current);
+  const historyRecords = res.records.filter((rec) => !rec.current);
+  if (res.records.length === 0) return null;
+  const groupHead = (label: string) => (
+    <tr>
+      <td colSpan={6} className="pt-2 text-xs font-medium text-muted-foreground">{label}</td>
+    </tr>
+  );
+  const row = (rec: ResolutionRecord, i: number) => {
+    const special = rec.rcode === 3 || (rec.rcode === 0 && rec.value === null);
+    return (
+      <tr key={`${rec.rtype}:${rec.value ?? "none"}:${i}`} className="text-xs">
+        <td className="py-0.5 pr-3 font-mono text-muted-foreground">{rec.rtype}</td>
+        <td className="py-0.5 pr-3"><RecordValueCell rec={rec} onRelatedKeyQuery={onRelatedKeyQuery} t={t} /></td>
+        <td className="py-0.5 pr-3 text-muted-foreground">{special ? "—" : (rec.ttl ?? "—")}</td>
+        <td className="py-0.5 pr-3 text-muted-foreground">{formatTs(rec.last_seen)}</td>
+        <td className="py-0.5 pr-3 text-muted-foreground">{formatTs(rec.first_seen)}</td>
+        <td className="py-0.5 text-muted-foreground">{rec.observations}</td>
+      </tr>
+    );
+  };
+  return (
+    <div className="ml-3 mt-1">
+      <table className="w-full border-collapse text-left">
+        <thead>
+          <tr className="text-xs text-muted-foreground">
+            <th className="pr-3 font-normal">{t("result.observable.resolverColType")}</th>
+            <th className="pr-3 font-normal">{t("result.observable.resolverColValue")}</th>
+            <th className="pr-3 font-normal">{t("result.observable.resolverColTtl")}</th>
+            <th className="pr-3 font-normal">{t("result.observable.resolverColLastSeen")}</th>
+            <th className="pr-3 font-normal">{t("result.observable.resolverColFirstSeen")}</th>
+            <th className="font-normal">{t("result.observable.resolverColObs")}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {currentRecords.length > 0 && (
+            <>
+              {groupHead(t("result.observable.resolverGroupCurrent"))}
+              {currentRecords.map(row)}
+            </>
+          )}
+          {historyRecords.length > 0 && (
+            <>
+              {groupHead(t("result.observable.resolverGroupHistory", { days: res.window_days }))}
+              {historyRecords.map(row)}
+              {res.history_total > historyRecords.length && (
+                <tr className="text-xs">
+                  <td colSpan={6} className="pt-1 text-muted-foreground">
+                    {t("result.observable.resolverHistoryMore", { count: res.history_total - historyRecords.length })}
+                  </td>
+                </tr>
+              )}
+            </>
+          )}
+        </tbody>
+      </table>
+      {/* 常驻小字:记录不是实时结果(无证据即无话的同源:说明来源与时效) */}
+      <div className="mt-1 text-xs text-muted-foreground">{t("result.observable.resolverNote")}</div>
+    </div>
+  );
+}
 
 export function ObservableDetailPanel({ r, onExportStix, onRelatedKeyQuery }: {
   r: ObservableResult;
@@ -168,17 +336,40 @@ export function ObservableDetailPanel({ r, onExportStix, onRelatedKeyQuery }: {
           解析记录之前(B3 §4.3) */}
       {relatedObjects.length > 0 && <RelatedObjectsSection objects={relatedObjects} kind={kind} />}
 
-      {/* 解析记录:切法一没有解析器(契约 §3 resolver 恒 configured:false),
-          只出空态;切法二接入后在这里补记录表。修批守卫(#1019):resolver
-          是可选键——老后端不给时按「未配置」显示,缺键不白屏。 */}
-      <div className={SECTION}>
-        <span className="text-xs font-medium text-zinc-300">{t("result.observable.resolver")}</span>
-        {!keyInfo?.resolver?.configured && (
-          <div className="ml-3 mt-1 text-xs text-muted-foreground">
-            {t("result.observable.resolverEmpty")}
-          </div>
-        )}
-      </div>
+      {/* 解析记录(#1048 切法二 D4,主会话裁定②):域名 / URL 行始终显示
+          本段;哈希行没有解析这回事,整段不渲染(连「未配置」空态也不出)。
+          守卫(#1019 沿用):lookup 没回来不出正文,查询失败出「暂时取不到」,
+          老后端不给键(或 resolver 还是旧两键形状)按「未配置」,缺键不白屏。 */}
+      {r.key_type !== "hash" && (
+        <div className={SECTION}>
+          <span className="text-xs font-medium text-zinc-300">{t("result.observable.resolver")}</span>
+          {lookup === "failed" ? (
+            <div className="ml-3 mt-1 text-xs text-muted-foreground">
+              {t("result.observable.resolverUnavailable")}
+            </div>
+          ) : keyInfo && (() => {
+            const res = keyInfo.resolutions;
+            const line = resolverStatusLine(res, keyInfo.resolver);
+            return (
+              <div className="ml-3 mt-1">
+                <div className="text-xs text-muted-foreground">
+                  <span>
+                    {t(line.key, line.when !== undefined ? { time: formatWhen(t, line.when) } : undefined)}
+                  </span>
+                  {res?.last_round_at && (
+                    <span>
+                      {" "}{t("result.observable.resolverLastRound", { time: formatWhen(t, res.last_round_at) })}
+                    </span>
+                  )}
+                </div>
+                {res && res.records.length > 0 && (
+                  <ResolverRecordsTable res={res} onRelatedKeyQuery={onRelatedKeyQuery} t={t} />
+                )}
+              </div>
+            );
+          })()}
+        </div>
+      )}
 
       {/* 相关键:切法一只有「它属于的注册域」(subdomain-of);为空不显示这一段,
           查询失败(修批 P2-1)出「暂时取不到」一行。修批 P2-4:没有 handler 时
