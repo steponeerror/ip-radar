@@ -507,14 +507,18 @@ def test_retry_wait_budget_ends_partial_no_new_queries(tmp_path, server):
 
 
 def test_budget_deadline_harvests_completed_inflight(tmp_path, server):
-    """D3b 评审 P2-1:预算到点退出线程池时,已跑完的在飞结果补收一次
-    (写行、计 reached、进计数),不再白丢;退出后不再发新查询、
-    不再往重试队列塞项。"""
+    """D3b 评审 P2-1(修批复审 P2-2 加落盘与索引断言):预算到点退出
+    线程池时,已跑完的在飞结果补收一次——写行落当天压缩文件、计
+    reached、进索引「当前」;退出后不再发新查询、不再往重试队列塞项。"""
     data = tmp_path / "data"
     obs = data / "dns-obs"
     names = _round_names(4)
     src = _build_store(tmp_path / "src", [(n, _EV) for n in names])
-    server.rules = {(n, "A"): "drop" for n in names}   # 全部静默超时
+    server._reply_delay_s = 0.4   # 每应答 0.4s、串行:到线时在飞的还没回
+    for n in names:
+        server.rules[(n, "A")] = (
+            "answer", (n + ".", 60, "IN", "A", "8.8.8.8"))
+        server.rules[(n, "AAAA")] = "nodata"
     idx = _dns_obs.DnsObsIndex(data_dir=data)
     st = ResolverState(spec=server.spec())
     st.record_probe(True)
@@ -523,18 +527,119 @@ def test_budget_deadline_harvests_completed_inflight(tmp_path, server):
     record = _dns_resolve.execute_resolve_round(
         mgr, task, index=idx, sources=[src], spec=server.spec(),
         resolver_state=st, obs_root=obs, round_id="20261212-030007",
-        max_names=100, round_max_min=0.01, concurrency=2,
-        query_lifetime_s=1.0, retry_delay_s=60, max_retries=3,
-        progress_every=1000)
+        now_fn=_fixed_now, max_names=100, round_max_min=0.01,
+        concurrency=2, query_lifetime_s=1.0, retry_delay_s=60,
+        max_retries=3, progress_every=1000)
     assert record["state"] == "partial"
-    # 到线时 2 个在飞查询已在跑:补收后计 reached;没轮到的 2 个算
-    # unreached,账目闭合
+    # 预算线 0.6s:到线时第一波 2 个查询(串行 0.4s/应答)还没回,
+    # 收尾补收计 reached;没轮到的 2 个算 unreached,账目闭合
     assert record["names_reached"] == 2
-    assert record["timeout"] == 2
+    assert record["answered"] == 2
+    assert record["timeout"] == 0
     assert record["names_unreached"] == 2
     # 每个名字最多查过一次:退出后没有再发查询、没有重试
     counts = [server.count(n, "A") for n in names]
     assert sorted(counts) == [0, 0, 1, 1]
+    # 补收的行真的落盘(当天压缩文件),且真的进了索引
+    # (partial 是完成轮,推进「当前」;第一波 = 四段序的哈希序前两名)
+    first_wave = sorted(names, key=_name_hash)[:2]
+    assert record["rows"] >= 2
+    rows = _read_daily_rows(obs, "20261212")
+    assert {r["name"] for r in rows} == set(first_wave)
+    assert [r["value"] for r in rows if r["rtype"] == "A"] \
+        == ["8.8.8.8", "8.8.8.8"]
+    for n in first_wave:
+        snap = idx.query_name(n)
+        assert snap["state"] == "current"
+        assert any(r["value"] == "8.8.8.8" and r["rtype"] == "A"
+                   for r in snap["records"])
+    assert mgr.ops_lane_owner() is None
+
+
+def test_budget_line_crossed_no_extra_dispatch_wave(tmp_path, server):
+    """D3b 修批复审 P2-1:预算线被越过、醒来时有在飞查询刚完成,
+    收割完直接 partial——一个新查询都不派(旧顺序先派发后检查,会
+    把下一个名字也派出去)。可控时钟:假 DNS 应答首个名字的 AAAA 时
+    把时钟拨过预算线,唯一在飞的未来随即完成——醒来时线已过、
+    槽位空出。"""
+    data = tmp_path / "data"
+    obs = data / "dns-obs"
+    names = _round_names(3)
+    src = _build_store(tmp_path / "src", [(n, _EV) for n in names])
+    clock = {"now": 0.0}
+
+    def _clock_jump_then_nodata(_n):
+        clock["now"] = 1.0
+        return "nodata"
+
+    server.rules = {
+        (n, "A"): ("answer", (n + ".", 60, "IN", "A", "9.9.9.9"))
+        for n in names
+    }
+    # 四段序按哈希排序,哪个名字先派出不可预设:拨钟挂在所有名字的
+    # AAAA 上——首个在飞名字走到 AAAA 时钟就已越过预算线
+    for n in names:
+        server.rules[(n, "AAAA")] = _clock_jump_then_nodata
+    idx = _dns_obs.DnsObsIndex(data_dir=data)
+    st = ResolverState(spec=server.spec())
+    st.record_probe(True)
+    mgr, _ = _make_manager(concurrency=1)
+    task, _ = mgr.start_ops_round("resolve")
+    record = _dns_resolve.execute_resolve_round(
+        mgr, task, index=idx, sources=[src], spec=server.spec(),
+        resolver_state=st, obs_root=obs, round_id="20261212-030009",
+        max_names=100, round_max_min=0.01, concurrency=1,
+        query_lifetime_s=1.0, retry_delay_s=60, max_retries=3,
+        progress_every=1000, clock_fn=lambda: clock["now"])
+    assert record["state"] == "partial"
+    assert record["names_reached"] == 1
+    assert record["names_unreached"] == 2
+    # 越线后零新派发:只有第一波那一个名字发出过查询
+    queried = [n for n in names if server.count(n, "A") == 1]
+    assert len(queried) == 1
+    assert all(server.count(n, "A") == 0
+               for n in names if n != queried[0])
+    assert mgr.ops_lane_owner() is None
+
+
+def test_budget_harvest_first_attempt_timeout_not_final_failed(
+        tmp_path, server):
+    """D3b 修批复审 P2-3:预算到点补收的名字若只是首试超时(重试额度
+    还没用完),不记最终失败——与早几毫秒进重试队列的同类名字同口径,
+    下轮排第 2 段优先补查,不降到第 4 段末尾。"""
+    data = tmp_path / "data"
+    obs = data / "dns-obs"
+    names = _round_names(3)
+    src = _build_store(tmp_path / "src", [(n, _EV) for n in names])
+    server.rules = {(n, "A"): "drop" for n in names}   # 全部静默超时
+    idx = _dns_obs.DnsObsIndex(data_dir=data)
+    st = ResolverState(spec=server.spec())
+    st.record_probe(True)
+    mgr, _ = _make_manager(concurrency=1)
+    task, _ = mgr.start_ops_round("resolve")
+    record = _dns_resolve.execute_resolve_round(
+        mgr, task, index=idx, sources=[src], spec=server.spec(),
+        resolver_state=st, obs_root=obs, round_id="20261212-030010",
+        max_names=100, round_max_min=0.005, concurrency=1,
+        query_lifetime_s=1.0, retry_delay_s=60, max_retries=3,
+        progress_every=1000)
+    assert record["state"] == "partial"
+    # 预算线 0.3s:只有第一个名字派出去且还没超时(1.0s),收尾补收
+    assert record["names_reached"] == 1
+    assert record["timeout"] == 1
+    harvested = [n for n in names if server.count(n, "A") == 1]
+    assert len(harvested) == 1
+    # 首试超时 + 重试额度没用完:归「没轮到」(第 2 段),不算最终失败
+    order_state = _dns_resolve.read_order_state(obs)
+    assert harvested[0] not in order_state["failed"]
+    assert harvested[0] in order_state["unreached"]
+    # 下一轮排序:补收的名字在第 2 段(前 3 位),不在末尾
+    ordered_next = _dns_resolve.order_names_for_round(
+        names, known_names=frozenset(names),
+        prev_unreached=order_state["unreached"],
+        prev_failed=order_state["failed"])
+    assert ordered_next[-1] != harvested[0]
+    assert harvested[0] in ordered_next[:3]
     assert mgr.ops_lane_owner() is None
 
 
@@ -588,7 +693,8 @@ def test_consecutive_timeout_abort_flips_state(tmp_path, server):
         assert record["state"] == "failed"
         assert record["timeout"] == 100
         assert record["answered"] == 5 and record["rows"] == 10
-        # 熔断跳出时在飞的未来不收割:它们不算 reached
+        # 熔断跳出时退出点已无在飞未来(105 个名字全部派完):
+        # 补收循环零补收,账目闭合
         assert record["names_reached"] + record["names_unreached"] == 105
         assert "timeout" in record
         assert mgr.ops_lane_owner() is None   # 车道释放
@@ -810,6 +916,12 @@ def test_lifespan_configured_starts_scheduler_thread(server, monkeypatch):
         assert any(t.name == "dns-round" for t in threading.enumerate())
         # dns-probe 线程首探成功即自收(设计如此),不断言其存活;
         # status == ok 已证明探活真跑过
+    # lifespan 收尾只发停事件不等线程退出:有界轮询等调度线程消失
+    # (机器一载立刻断言会偶红,D3b 修批复审备忘)
+    deadline = time.monotonic() + 5.0
+    while any(t.name == "dns-round" for t in threading.enumerate()) \
+            and time.monotonic() < deadline:
+        time.sleep(0.02)
     assert not any(t.name == "dns-round" for t in threading.enumerate())
 
 
@@ -1068,31 +1180,68 @@ def test_record_probe_restarts_probe_thread_on_same_instance():
     assert st._stopped is True
 
 
-def test_record_probe_after_stop_spawns_no_thread():
-    """D3b 评审 P2-2:stop() 之后再 record_probe(False),线程数不增
-    加(判「没停过」与起线程同一把锁;旧实现在锁外调
-    start_background,极端时序下 stop() 后又起一个线程)。"""
+def test_record_probe_after_stop_spawns_no_thread(monkeypatch):
+    """D3b 评审 P2-2(修批复审 P1-1 改并发用例):record_probe 持锁
+    走进起线程那一刻,stop() 必须被同一把锁挡住,直到起线程走完才
+    返回——否则 stop() 返回后新探活线程才挂上去,叫停等于没叫。
+    卡点用替换公开名 threading.Thread.start(只拦 dns-probe 线程),
+    不碰任何下划线名字,私名 patch 基线不动。"""
     calls = {"n": 0}
 
     def probe(_spec):
         calls["n"] += 1
         return False, "down"
 
+    entered = threading.Event()
+    release = threading.Event()
+    real_start = threading.Thread.start
+
+    def slow_start(self):
+        if self.name == "dns-probe":
+            # 只卡探活线程的起线程:此刻 record_probe 正持着实例锁
+            entered.set()
+            release.wait(5.0)
+        real_start(self)
+
+    monkeypatch.setattr(threading.Thread, "start", slow_start)
+
     st = ResolverState(spec=ResolverSpec(kind="configured", host="127.0.0.1",
                                          port=53, raw="127.0.0.1:53"),
-                       probe_fn=probe, backoff_initial_s=600)
-    st.start_background()
+                       probe_fn=probe, backoff_initial_s=0.05)
+    a_done = threading.Event()
+
+    def do_record_probe():
+        st.record_probe(False, "down")
+        a_done.set()
+
+    thread_a = threading.Thread(target=do_record_probe, name="recorder")
+    thread_a.start()
+    assert entered.wait(5.0)      # A 已持锁卡在起线程上
+    b_done = threading.Event()
+
+    def do_stop():
+        st.stop()
+        b_done.set()
+
+    thread_b = threading.Thread(target=do_stop, name="stopper")
+    thread_b.start()
+    # 修好的 stop() 会被实例锁挡住;旧实现(锁外置停)立刻返回
+    assert not b_done.wait(0.3), (
+        "stop() 在 record_probe 还持锁起线程时就返回了:互斥失效")
+    release.set()
+    thread_a.join(5.0)
+    thread_b.join(5.0)
+    assert a_done.is_set() and b_done.is_set()
+    # stop() 挂上的停事件对最终这个探活线程生效:线程收尾,不再有
+    # dns-probe 线程,也不再发出新的探活调用
     deadline = time.monotonic() + 2.0
-    while calls["n"] == 0 and time.monotonic() < deadline:
+    while any(t.name == "dns-probe" for t in threading.enumerate()) \
+            and time.monotonic() < deadline:
         time.sleep(0.02)
-    assert calls["n"] >= 1
-    st.stop()
-    st.join_for_test(2.0)
-    before = sum(1 for t in threading.enumerate() if t.name == "dns-probe")
-    st.record_probe(False, "down")
-    time.sleep(0.2)   # 给竞态窗:旧实现此处会起新线程
-    after = sum(1 for t in threading.enumerate() if t.name == "dns-probe")
-    assert before == 0 and after == 0
+    assert not any(t.name == "dns-probe" for t in threading.enumerate())
+    settled = calls["n"]
+    time.sleep(0.3)   # 旧实现此处探活线程还在 0.05s 步进重探
+    assert calls["n"] == settled
     assert st._stopped is True
 
 
@@ -1165,7 +1314,7 @@ def test_max_names_truncation_partial_round(tmp_path, server):
 
 def test_lane_guard_crash_writes_failed_row_and_releases_lane(
         tmp_path, server, monkeypatch):
-    """D3b 评审 P2-4①:轮体抛未捕获异常时,_resolve_lane_guard 兑底:
+    """D3b 评审 P2-4①:轮体抛未捕获异常时,_resolve_lane_guard 兜底:
     rounds.ndjson 补一条 failed 记账行、释放车道,且绝不向
     ops/ledger.md 写任何行(解析轮不进「历史执行」表)。"""
     monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path))
@@ -1196,7 +1345,7 @@ def test_lane_guard_crash_writes_failed_row_and_releases_lane(
 
 def test_disk_write_failure_still_releases_lane(tmp_path, server):
     """D3b 评审 P2-4②:写盘失败(obs_root 不可写)时车道仍能释放:
-    兑底记账行写不进去不挡 finish_ops_round,车道不泄漏。"""
+    兜底记账行写不进去不挡 finish_ops_round,车道不泄漏。"""
     data = tmp_path / "data"
     obs = data / "dns-obs"
     obs.mkdir(parents=True)
