@@ -265,7 +265,7 @@ The interactive schema lives at `/docs` / `/redoc` / `/openapi.json`, disabled b
 |---|---|---|
 | anonymous (per IP) | batch queries (`query/stream`, `upload/stream`) | 12 / minute |
 | anonymous (per IP) | single lookups (`lookup/{ip}`, `…/stix`) | 30 / minute |
-| anonymous (per IP) | reverse lookups (`lookup/by-family`, `lookup/by-domain`) | 6 / minute, 50 keys per page |
+| anonymous (per IP) | reverse lookups (`lookup/by-family`, `lookup/by-domain`, `lookup/related`) | 6 / minute, 50 keys per page |
 | API key (per key) | all query endpoints (including reverse lookups), one shared bucket | 60 / minute |
 | anyone (per IP) | admin login attempts | 5 / minute |
 
@@ -277,7 +277,8 @@ Disable entirely with `IP_RADAR_RATELIMIT=0` (not recommended on anything reacha
 |---|---|---|
 | `GET /api/lookup/{ip}` | Single lookup — full fused result | key |
 | `GET /api/lookup/{ip}/stix` | Same, as a STIX 2.1 bundle | key |
-| `GET /api/lookup?q=<key>` | Single-key lookup — domain / URL / file hash; an IP works too. Returns `key` / `result` / `related` / `resolver` | key |
+| `GET /api/lookup?q=<key>` | Single-key lookup — domain / URL / file hash; an IP works too. Returns `key` / `result` / `related` / `resolver`. `related` / `related_objects` are just the two small sections riding along in a single lookup; the full relation list lives at `GET /api/lookup/related` | key |
+| `GET /api/lookup/related?q=<key>` | Unified relations for any query object (IP / domain / URL / hash) — one group per applicable relation kind, each with a status and one page of entries; paginate one kind with `kind=`, `offset`, `limit` (≤ 200). Entries carry direction + relation + target + source, no verdicts; every `target` can be fed straight into `GET /api/lookup?q=` | key |
 | `GET /api/stix?q=` | STIX 2.1 bundle for any key (IP / domain / URL / hash; object kinds under [Exports](#4-exports)) | key |
 | `GET /api/lookup/by-domain?q=<domain or URL>` | Reverse lookup — every reported key under the registrable domain of `q`. Returns keys only; no verdicts. Paginated (`offset`, `limit` ≤ 200; `exclude` omits the key you started from) | key |
 | `GET /api/lookup/by-family?name=<family>` | Reverse lookup — every reported key that carries this malware family name, matched exactly as written. Same response shape | key |
@@ -378,6 +379,28 @@ curl -s -H "Authorization: Bearer $KEY" "http://127.0.0.1:8000/api/lookup/by-dom
 ```
 
 `status` is `ok` (every source in scope has a reverse index), `partial` (some source has not built one yet, entries were dropped on re-check, or an index was built with a different public suffix list), `not_built` (none has; each keyed source builds its index at its next refresh), `blocked` (a registrable domain with more than 5,000 keys — shared hosting such as `raw.githubusercontent.com`; only `total` is returned), `excluded` (`unknown` / `unknown_loader` are not families), or `no_domain` (`q` has no registrable domain). `total` is the number of indexed keys and still counts the excluded key. In a domain response each built source carries `psl_version`, the public suffix list its index was built with; `psl_version.index_matches_current` is `true` when every built source in scope used the list shipped with this build. When it is `false`, those indexes were grouped under another list (or their version is unknown), so some keys may be filed under a different registrable domain until that source is rebuilt. IP addresses are not accepted (`400 invalid_key`). Anonymous callers get 6 requests per minute and at most 50 keys per page.
+
+All relations of one query object in a single call — the unified relations endpoint answers with one group per applicable relation kind (an IP gets `resolved-by` / `urls-at` / `family`; a domain gets `subdomain-of` / `resolves-to` / `alias` / `subdomains` / `aliased-by` / `family`; a URL and a file hash get their own subsets). Relations state only that two objects were seen together; whether the other side is malicious is its own lookup's business. Paginate one kind with `kind=`, `offset` and `limit`:
+
+```bash
+curl -s -H "Authorization: Bearer $KEY" "http://127.0.0.1:8000/api/lookup/related?q=203.0.113.7"
+```
+
+```json
+{
+  "key": {"type": "ipv4", "value": "203.0.113.7", "raw": "203.0.113.7"},
+  "groups": [
+    {"kind": "urls-at", "status": "ok", "source_kind": "revindex",
+     "total": 1, "offset": 0, "limit": 20, "returned": 1,
+     "items": [{"direction": "in", "relation": "hosted-on",
+                "target": {"type": "url", "value": "http://203.0.113.7/p.exe"},
+                "source": "urlhaus", "last_seen": "2026-12-09T00:00:00Z"}]},
+    {"kind": "family", "status": "not_built", "source_kind": "revindex", "returned": 0, "items": []}
+  ]
+}
+```
+
+Besides the reverse-lookup statuses above, the per-group `status` here adds five values: `off` (the built-in recursive resolver is not configured, so DNS relations are unavailable), `invalid` (the resolver configuration is broken — different from not configured; details under `/api/db-status`), `loading` (the resolver's in-memory index is still being folded, try again shortly), `pending` (the resolver is configured and reachable but has not finished its first resolution round yet), and `not_applicable` (the question does not apply to this object, for example `resolves-to` on a URL whose host is already an IP, or `subdomains` on a public suffix such as `co.uk`). Empty fields are omitted: a group with no page carries no `total` / `offset` / `limit`, and a derived relation (such as `subdomain-of`) carries no timestamps.
 
 Admin session — login sets an HTTP-only cookie (204, no body); keep a cookie jar:
 

@@ -389,6 +389,11 @@ def test_demo_stix_same_header_rule_as_lookup():
                      headers=HEADER).status_code != 403
         assert c.get("/api/lookup/by-domain",
                      headers=HEADER).status_code != 403
+        # #1054 R2:统一关系端点同一前缀(/api/lookup 已在
+        # _DEMO_HEADER_PREFIXES,不改表):无头 403(守卫);带头非 403。
+        assert c.get("/api/lookup/related").status_code == 403
+        assert c.get("/api/lookup/related",
+                     headers=HEADER).status_code != 403
 
 
 def test_demo_admin_credentials_bypass_guard():
