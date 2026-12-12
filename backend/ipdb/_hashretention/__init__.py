@@ -1,7 +1,7 @@
-"""留档存储层(H1,工单 #1042)。只做再导出,不执行任何代码
+"""哈希留存存储层(H1,工单 #1042)。只做再导出,不执行任何代码
 (导入无副作用门:`python -c "import ipdb._hashretention"` 零输出、不建文件)。
 
-「留档」= 文件哈希被情报源列过、源以后不再列出、我们自己继续保留的那份记录
+「哈希留存」= 文件哈希被情报源列过、源以后不再列出、我们自己继续保留的那份记录
 (只给文件哈希做;代码一律用 retention,避开仓里已指「存档证据」的
 archive / has_archive,设计稿 §2.6)。接入点(rebuild_with_keys)是 H2,
 查询并入是 H3;本包提供存储层与运维命令(python -m ipdb._hashretention)。
@@ -12,6 +12,7 @@ from ipdb._hashretention._layout import (
     RetentionError,
     RetentionUnavailable,
     StatsValue,
+    default_root,
 )
 from ipdb._hashretention._store import (
     RetentionReader,
@@ -31,6 +32,7 @@ __all__ = [
     "RetentionStore",
     "RoundReport",
     "StatsValue",
+    "default_root",           # 备注 8(修批 3):缺省根目录进包面(给 H2/运维)
     "rebuild_from_raw",      # 修批 P2-10:运维三件上包面(给 H2/运维脚本)
     "status",
     "verify",

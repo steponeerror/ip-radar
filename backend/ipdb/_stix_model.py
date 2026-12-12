@@ -389,7 +389,16 @@ RELATION_DESTINATIONS: dict[str, tuple[Destination, ...]] = {
     "fused_to_evidence": (
         Destination("relationship_type", "standard", note="derived-from"),
         Destination("source_ref", "standard", note="融合 Indicator 或良性 opinion"),
-        Destination("target_ref", "standard", note="该组全部证据对象"),
+        Destination("target_ref", "standard",
+                    note="该组全部证据对象;含发布者 Indicator(A2:组内发布者"
+                         "行的 indicator_stix_id 在已入列对象里时也出一条)"),
+    ),
+    "fused_to_intrusion_set": (
+        Destination("relationship_type", "standard", note="indicates"),
+        Destination("source_ref", "standard", note="融合 Indicator"),
+        Destination("target_ref", "standard",
+                    note="团伙 intrusion-set(publisher_indicates,设计 6.5;"
+                         "A2 新产关系)"),
     ),
     "evidence_to_malware": (
         Destination("relationship_type", "standard", note="indicates"),
@@ -758,21 +767,28 @@ def _findable(value, texts: set) -> bool:
 
 def check_against_envelope(bundle: dict, result: dict,
                            observations,
-                           groups, *, republishes=None) -> list[str]:
+                           groups, *, republishes=None,
+                           publisher_ids: frozenset[str] | None = None) -> list[str]:
     """Gate 2 checks (§9): 2a custom-property values findable in the verbatim
     blocks (three value-checked exemptions below); 2b object/row counts per
     evidence category; 2c derived-from fan-out; 2d fused indicators ==
-    accusing groups with accusing verdicts; 2e opinions == benign groups.
-    `republishes` is the corpus-top-level source→originals mapping — the
+    accusing groups with accusing verdicts; 2e opinions == benign groups;
+    2g (A2) publisher indicators in the bundle must be declared in
+    publisher_ids and reached by a derived-from from each group they
+    belong to. `republishes` is the corpus-top-level source→originals mapping — the
     x_ipradar_republishes values come from source-class declarations, not
     from query data, so they are checked against it instead of the blocks.
-    Returns violation descriptions; [] = pass.
+    `publisher_ids` (A2): ids of the publisher objects present in the bundle
+    (the keys of the raw_objects mapping passed to bundle_for); None = no
+    publisher wiring (A1 callers). Returns violation descriptions; [] = pass.
     Test-only by contract (design §7)."""
     errors: list[str] = []
     objects = bundle.get("objects", [])
     report = next((o for o in objects if o.get("type") == "report"), None)
     if report is None:
         return ["no report object in bundle"]
+    pub_ids = publisher_ids or frozenset()
+    bundle_ids = {o.get("id") for o in objects}
     texts: set = set()
     _collect_texts(report.get("x_ipradar_lookup"), texts)
     _collect_texts(report.get("x_ipradar_evidence"), texts)
@@ -784,8 +800,12 @@ def check_against_envelope(bundle: dict, result: dict,
     # (_ENVELOPE_EXEMPT_COMPUTED), identity reliability/authoritative
     # (checked against the source declaration tables here), and evidence
     # republishes (checked against the republishes mapping here).
+    # A2:发布者对象(id 在 publisher_ids 里)整个跳过 —— 它们的自定义
+    # 属性不归原样块管(任务书 §4.2 2a)。
     for obj in objects:
         otype = obj.get("type")
+        if obj.get("id") in pub_ids:
+            continue
         if otype == "identity":
             name = obj.get("name")
             declared_rel = _get_src_reliability(name)
@@ -852,10 +872,16 @@ def check_against_envelope(bundle: dict, result: dict,
                 f"2b: {label}: Σ x_ipradar_row_count {total} != "
                 f"{len(group_rows)} rows")
 
-    # 2c — derived-from fan-out per fused indicator / opinion.
+    # 2c — derived-from fan-out per fused indicator / opinion. A2:发布者行
+    # 里 id 已入列 bundle 的发布者 Indicator 也算 expected(任务书 §4.2 2c:
+    # 本组我们产了对象的证据行 id ∪ 本组发布者行里「id 在 bundle 里」的 id)。
     ev_ids_by_index = {}
+    pub_ind_by_index = {}
     for i, o in enumerate(observations):
         if isinstance((o.extra or {}).get("indicator_stix_id"), str):
+            iid = o.extra["indicator_stix_id"]
+            if iid in bundle_ids:
+                pub_ind_by_index[i] = iid
             continue
         ev_ids_by_index[i] = evidence_id(key_type, key_value, o)
     derived: dict[str, set] = {}
@@ -874,6 +900,8 @@ def check_against_envelope(bundle: dict, result: dict,
             continue
         expected = {ev_ids_by_index[i] for i in idxs
                     if i in ev_ids_by_index}
+        expected |= {pub_ind_by_index[i] for i in idxs
+                     if i in pub_ind_by_index}
         actual = derived.get(gid, set())
         if actual != expected:
             errors.append(
@@ -886,7 +914,9 @@ def check_against_envelope(bundle: dict, result: dict,
     accusing_groups = [c for c, v in verdicts.items() if v in _ACCUSING]
     benign_groups = [c for c, v in verdicts.items() if v == "benign"]
     fused = [o for o in objects if o.get("type") == "indicator"
-             and "x_ipradar_source" not in o]
+             and "x_ipradar_source" not in o
+             and o.get("id") not in pub_ids]   # 2d(A2):发布者 Indicator 无
+                                               # x_ipradar_source,按 id 排除
     opinions = [o for o in objects if o.get("type") == "opinion"]
     if len(fused) != len(accusing_groups):
         errors.append(f"2d: {len(fused)} fused indicators != "
@@ -898,4 +928,197 @@ def check_against_envelope(bundle: dict, result: dict,
     if len(opinions) != len(benign_groups):
         errors.append(f"2e: {len(opinions)} opinions != "
                       f"{len(benign_groups)} benign groups")
+
+    # 2g (A2) — bundle 里的发布者 Indicator:必须在 publisher_ids 里;所属
+    # 每个指控组 / 良性组的融合 Indicator / opinion 必须有一条 derived-from
+    # 指向它。不在 bundle 里的发布者行只留在原样块,不算违例(宁少算:
+    # 原始文件里取不到就不造,任务书 §4.2 2g)。
+    for i, o in enumerate(observations):
+        iid = (o.extra or {}).get("indicator_stix_id")
+        if not isinstance(iid, str) or iid not in bundle_ids:
+            continue
+        if iid not in pub_ids:
+            errors.append(f"2g: publisher indicator {iid} in bundle "
+                          f"but missing from publisher_ids")
+        for ctype, idxs in groups:
+            if i not in idxs:
+                continue
+            verdict = (result.get("classifications") or {}).get(ctype, {}) \
+                .get("verdict")
+            if verdict in _ACCUSING:
+                gid = fused_indicator_id(key_type, key_value, ctype)
+            elif verdict == "benign":
+                gid = opinion_id(key_type, key_value, ctype)
+            else:
+                continue
+            if iid not in derived.get(gid, set()):
+                errors.append(
+                    f"2g: group {ctype}: no derived-from from "
+                    f"{gid} to publisher indicator {iid}")
     return errors
+
+
+# ── 发布者对象:挑选、取回与投影(A2,任务书 §4.2,#1024) ────────────
+
+def publisher_object_ids(related_objects: list[dict], observations) -> list[str]:
+    """第一轮要取的发布者对象 id(去重,按出现顺序):related_objects 每项的
+    object.stix_id、relationship_id;发布者行(带 indicator_stix_id)的
+    extra.indicator_stix_id。发布者行的收集面 = related_objects 里出现过的
+    源(照老端点 append_related_objects 的口径:关系对象是哪个源的,它的
+    指标 id 就从哪个源的证据行拿;新 ⊆ 老,门 6b 靠这个)。"""
+    ids: list[str] = []
+    seen: set[str] = set()
+
+    def _add(x) -> None:
+        if isinstance(x, str) and x and x not in seen:
+            seen.add(x)
+            ids.append(x)
+
+    for item in related_objects:
+        obj = item.get("object") or {}
+        _add(obj.get("stix_id"))
+        _add(item.get("relationship_id"))
+    rel_sources = {item.get("source") for item in related_objects
+                   if isinstance(item.get("source"), str)}
+    for o in observations:
+        if o.source not in rel_sources:
+            continue
+        iid = (o.extra or {}).get("indicator_stix_id")
+        if isinstance(iid, str):
+            _add(iid)
+    return ids
+
+
+def publisher_objects(related_objects, observations, fetch) -> dict[str, dict]:
+    """调 fetch(ids)(端点传 _related_stix_fetcher(源范围))取回原始对象;
+    再对取回的对象补一轮 created_by_ref / object_marking_refs(只取这两类)。
+    只收 fetch 真给回的(没给回的 id 不算错,宁少算)。返回 {id: 原始对象},
+    一个字段不改。"""
+    ids = publisher_object_ids(related_objects, observations)
+    fetched: dict[str, dict] = {}
+    if ids:
+        fetched.update(fetch(ids) or {})
+        round2: list[str] = []
+        for o in fetched.values():
+            ref = o.get("created_by_ref")
+            if isinstance(ref, str) and ref not in fetched:
+                round2.append(ref)
+            for ref in o.get("object_marking_refs") or []:
+                if isinstance(ref, str) and ref not in fetched:
+                    round2.append(ref)
+        if round2:
+            fetched.update(fetch(round2) or {})
+    return fetched
+
+
+def project_related(bundle: dict) -> list[dict]:
+    """只给测试用(任务书 §4.2):从 bundle 里我们产的关系对象投影回
+    LookupKeyOut["related"] 的形状 —— relationship_type=="related-to" 且
+    x_ipradar_relation=="subdomain-of" 的那条:type="domain"、value=终点
+    domain-name 的 value、relation、first_seen / last_seen / observations /
+    trigger 取四个同名自定义属性,没有写 None。门 4a 用它与 key_out
+    ["related"] 逐项相等(设计 9:关系出口少给一条 → 相等门红)。"""
+    by_id = {o.get("id"): o for o in bundle.get("objects", [])}
+    out: list[dict] = []
+    for o in bundle.get("objects", []):
+        if o.get("type") != "relationship" \
+                or o.get("relationship_type") != "related-to" \
+                or o.get("x_ipradar_relation") != "subdomain-of":
+            continue
+        target = by_id.get(o.get("target_ref")) or {}
+        out.append({
+            "type": "domain",
+            "value": target.get("value"),
+            "relation": "subdomain-of",
+            "first_seen": o.get("x_ipradar_first_seen"),
+            "last_seen": o.get("x_ipradar_last_seen"),
+            "observations": o.get("x_ipradar_observations"),
+            "trigger": o.get("x_ipradar_trigger"),
+        })
+    return out
+
+
+def _publisher_object_view(obj: dict) -> dict:
+    """发布者对象的八键视图,照 ransomware_live._object_view 的降级规则
+    (name 缺失回退成对象 id;标量非字符串降成 None;列表只留合规元素)。"""
+    name = obj.get("name")
+    description = obj.get("description")
+    first_seen = obj.get("first_seen")
+    aliases = obj.get("aliases")
+    tool_types = obj.get("tool_types")
+    extrefs = obj.get("external_references")
+    return {
+        "stix_type": obj.get("type"),
+        "stix_id": obj.get("id"),
+        "name": name if isinstance(name, str) else obj.get("id"),
+        "description": description if isinstance(description, str) else None,
+        "first_seen": first_seen if isinstance(first_seen, str) else None,
+        "aliases": [a for a in (aliases or []) if isinstance(a, str)],
+        "tool_types": [t for t in (tool_types or []) if isinstance(t, str)],
+        "external_references": [r for r in (extrefs or [])
+                                if isinstance(r, dict)],
+    }
+
+
+def project_related_objects(bundle: dict) -> list[dict]:
+    """只给测试用(任务书 §4.2):从发布者关系对象投影回
+    LookupKeyOut["related_objects"] 每项里推得出的四个键
+    (relationship_type / direction / relationship_id / object 八键视图),
+    不含 source(它来自证据行的源名,原值在 x_ipradar_lookup 里,设计 6.5)。
+
+    「本键的团伙」= 我们产的那几条 indicates 关系(created_by_ref 是
+    ip-radar 的 identity)中起点是融合 Indicator 的那些的终点。「本键的
+    发布者 Indicator」= 原样块证据行里的 indicator_stix_id。发布者关系
+    (created_by_ref 不是 ip-radar)里:起点落在团伙或发布者 Indicator 上
+    → direction="out"、object = 终点的对象;derived-from 的终点是团伙
+    → direction="in"。两端都不是的发布者关系(另一端指向别的键)不在
+    bundle 里(bundle_for 丢了悬空的),自然投影不出来。顺序不比:bundle
+    按 (type, id) 排序,接口的顺序是源给的(门 4b 按 relationship_id
+    排序后比)。"""
+    objects = bundle.get("objects", [])
+    radar_ref = identity_id("ip-radar")     # RADAR_NAME 在 _stix_build;种子同源
+    by_id = {o.get("id"): o for o in objects}
+    fused_ids = {o["id"] for o in objects
+                 if o.get("type") == "indicator"
+                 and "x_ipradar_source" not in o
+                 and o.get("created_by_ref") == radar_ref}
+    family_ids = {o["target_ref"] for o in objects
+                  if o.get("type") == "relationship"
+                  and o.get("relationship_type") == "indicates"
+                  and o.get("created_by_ref") == radar_ref
+                  and o.get("source_ref") in fused_ids}
+    report = next((o for o in objects if o.get("type") == "report"), None)
+    pub_ind_ids: set[str] = set()
+    if report:
+        for row in report.get("x_ipradar_evidence") or []:
+            iid = (row.get("extra") or {}).get("indicator_stix_id")
+            if isinstance(iid, str):
+                pub_ind_ids.add(iid)
+    ours = {o.get("id") for o in objects
+            if o.get("type") == "relationship"
+            and o.get("created_by_ref") == radar_ref}
+    out: list[dict] = []
+    for o in objects:
+        if o.get("type") != "relationship" or o.get("id") in ours:
+            continue      # 我们产的关系不投影(它们不是 related_objects 项)
+        src, tgt = o.get("source_ref"), o.get("target_ref")
+        # 两条独立 if(修批 P2-4):起点在本键的团伙 / 发布者 Indicator 上
+        # → out;终点在团伙上 → in。两端都是本键的团伙时两条都产(与
+        # ransomware_live.related_objects 的双端产出一致,原 elif 漏 in);
+        # 发布者 Indicator → 团伙的关系源只声明 out(indicates 的源声明面),
+        # 不补 in,投影必须与源声明一致(门 4b 相等)。
+        if src in family_ids or src in pub_ind_ids:
+            out.append({
+                "relationship_type": o.get("relationship_type"),
+                "direction": "out",
+                "relationship_id": o.get("id"),
+                "object": _publisher_object_view(by_id.get(tgt) or {}),
+            })
+        if tgt in family_ids and src not in pub_ind_ids:
+            out.append({
+                "relationship_type": o.get("relationship_type"),
+                "direction": "in",
+                "relationship_id": o.get("id"),
+                "object": _publisher_object_view(by_id.get(src) or {}),
+            })
+    return out
