@@ -304,6 +304,38 @@ def test_t2_family_multi_merge_dedup(client):
     assert all(v != "multi.example" for v in vals)
 
 
+class _FakeFamilyRegistry:
+    """假注册表:每个家族 fam_size 条、status 恒 ok,只喂
+    _family_merged 需要的 reverse_lookup 形状(修批任务书 P1-1 明示
+    假注册表可用——不必为 3,000 行真建库)。"""
+
+    def __init__(self, fam_size):
+        self.fam_size = fam_size
+
+    def reverse_lookup(self, kind, name, *, offset, limit,
+                       allowed_sources, exclude):
+        assert kind == "family"
+        items = [{"key": f"k{i}", "key_type": "domain",
+                  "source": "fake", "last_seen": ""}
+                 for i in range(offset, min(offset + limit, self.fam_size))]
+        return {"status": "ok", "total": self.fam_size, "items": items}
+
+
+def test_t2_family_merge_cap_total_counted_once_per_family():
+    """多家族触顶 FAMILY_MERGE_CAP(缺省 2,000):total = 已扫描家族
+    的原始总数之和,每家族只加一次(2026-12-12 评审 P1-1:累加写在
+    翻页循环内时两个 1,500 条家族被算成 16,500,真实 3,000)。缺省
+    帽下第一家族整族扫完(1,500 条),第二家族第 3 页后触顶。"""
+    res = _related._family_merged(
+        ["fama", "famb"], None, offset=0, limit=50,
+        allowed_sources=None, registry=_FakeFamilyRegistry(1500))
+    assert res["status"] == "partial"
+    assert res["total"] == 3000
+    vals = [it["target"]["value"] for it in res["items"]]
+    assert len(vals) == len(set(vals))       # 跨家族去重
+    assert len(vals) <= 50
+
+
 def test_t2_family_excluded_names_not_reported(client):
     """证据行只有 unknown 时不回 excluded,回 ok total=0(规则三:
     excluded 是反查入口的状态,不是对象家族组的)。"""
@@ -351,7 +383,7 @@ def test_t3_inapplicable_kind_400(client):
 def test_t4_dns_states_via_public_adapter(client, monkeypatch):
     """loading / pending 经公有适配函数 dns_readiness 打进接口层
     (不碰私有符号)。"""
-    for state in ("loading", "pending"):
+    for state in ("loading", "pending", "invalid"):
         monkeypatch.setattr(_related, "dns_readiness",
                             lambda state=state: state)
         body = client.get("/api/lookup/related",
@@ -422,6 +454,11 @@ def test_t4_dns_readiness_mapping_table():
     assert _related.dns_readiness(
         snapshot={"state": "unreachable",
                   "index": {"state": "ready"}}) == "pending"
+    # unreachable + ready + 已跑完一轮:不可达 = 暂不能查,不是没建表
+    # (2026-12-12 评审 P1-2:漏判时这条掉进 last_round 判断回 not_built)
+    assert _related.dns_readiness(
+        snapshot={"state": "unreachable", "index": {"state": "ready"},
+                  "last_round": {"finished_at": "x"}}) == "pending"
     assert _related.dns_readiness(
         snapshot={"state": "ok",
                   "index": {"state": "loading"}}) == "loading"
@@ -629,10 +666,15 @@ def test_related_does_not_import_merge():
         elif isinstance(node, ast.ImportFrom):
             names = {a.name for a in node.names}
             mod = node.module or ""
-            # 相对导入(from . import _merge / from ._merge import x)
-            assert not (node.level and "_merge" in names), names
+            # 相对导入(from . import _merge / from ._merge import x;
+            # 2026-12-12 评审 P1-3:from ._merge import fuse 时
+            # level==1、module=="_merge",旧 level+names 判断不中)
+            assert not (node.level and ("_merge" in names
+                                        or mod == "_merge"
+                                        or mod.startswith("_merge."))), names
             # 绝对导入(from ipdb import _merge / from ipdb._merge import x)
             assert not (mod == "ipdb._merge"
+                        or mod.startswith("ipdb._merge.")
                         or (mod == "ipdb" and "_merge" in names)), mod
 
 

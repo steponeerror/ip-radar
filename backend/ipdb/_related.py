@@ -145,6 +145,8 @@ def dns_readiness(*, snapshot: dict | None = None) -> str:
     - state "invalid" → "invalid"(配置写错)
     - index "loading" → "loading"(后台折索引未完)
     - index "error" → "not_built"(折索引失败,暂无可用表)
+    - index "ready" + state "unreachable" → "pending"(曾跑完轮但
+      当前不可达:暂不能查,不是没建表)
     - index "ready" + last_round None → "pending"(已连通,首轮未完)
     - index "ready" + last_round 非 None → "not_built"(R2 尚未接 R1b
       读函数;R1b 并入后此处改回 "ok" 并放行查表)
@@ -168,7 +170,10 @@ def dns_readiness(*, snapshot: dict | None = None) -> str:
     if idx_state == "error":
         return "not_built"
     if idx_state == "ready":
-        if snapshot.get("last_round") is None:
+        # unreachable 单独判:曾跑完轮但当前不可达 = 暂不能查,不是没建
+        # 表(2026-12-12 评审 P1-2:漏判时掉进 last_round 判断误回
+        # not_built)。
+        if state == "unreachable" or snapshot.get("last_round") is None:
             return "pending"
         # R2 基线:R1b 的读函数还没并,不能装作有表;合并后改 "ok"。
         return "not_built"
@@ -431,8 +436,12 @@ def _family_merged(families: list[str], self_key: str | None,
             any_built = True
             if st == "partial":
                 any_partial = True
-            # 各家族原始 total(含被 exclude 掉的自条)只在触顶时用。
-            raw_total_sum += res["total"]
+            if cur == 0:
+                # 各家族原始 total(含被 exclude 掉的自条)只在触顶时用;
+                # total 对同一家族的每一页恒定,只在本家族第一页累加一次
+                # ——放进翻页循环会按页数重复累加(2026-12-12 评审 P1-1:
+                # 两个 1,500 条家族被算成 16,500,真实 3,000)。
+                raw_total_sum += res["total"]
             for it in res["items"]:
                 k = it["key"]
                 if self_key is not None and k == self_key:

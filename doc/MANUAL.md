@@ -390,6 +390,8 @@ curl -s -H "Authorization: Bearer $KEY" "http://127.0.0.1:8000/api/lookup/relate
 {
   "key": {"type": "ipv4", "value": "203.0.113.7", "raw": "203.0.113.7"},
   "groups": [
+    {"kind": "resolved-by", "status": "off", "source_kind": "dns",
+     "returned": 0, "items": []},
     {"kind": "urls-at", "status": "ok", "source_kind": "revindex",
      "total": 1, "offset": 0, "limit": 20, "returned": 1,
      "items": [{"direction": "in", "relation": "hosted-on",
