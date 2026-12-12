@@ -381,9 +381,11 @@ class _CountingKeySrc(_KeySrc):
     def __init__(self, data_dir, rows_by_key=None):
         super().__init__(data_dir, rows_by_key)
         self.calls: list[str] = []
+        self.threads: list[int] = []   # query_key 所在线程 id(V-E 探针)
 
     def query_key(self, key: str) -> list[dict]:
         self.calls.append(key)
+        self.threads.append(threading.get_ident())
         return super().query_key(key)
 
 
@@ -482,44 +484,46 @@ def test_anonymous_full_scope_skips_slow_path(client, tmp_path):
     assert src.calls == ["anon-skip.example"]        # 只有主路那一发
 
 
-def test_private_source_not_asked_and_not_in_scope(client, tmp_path, monkeypatch):
+def test_private_source_not_asked_and_not_in_scope(client, tmp_path):
     """修批2 建议改2:私源不进慢路——只在私源里有证据的名字回
     not_in_scope(私源的名字不经 pending 泄露),慢路也不问私源
     (V-F 的红位:去掉 s.name not in allowed 过滤,计数变 1 且
-    state 变 pending)。"""
+    state 变 pending)。私名走公开门 set_private_names,try/finally
+    还原(私有名字一律走公开门,#557;不进 patch 基线计数)。"""
     from ipdb import _registry
     src = _install_counting_keysrc(tmp_path, "keysrc-priv",
                                    {"priv-count.example": [dict(EVIDENCE)]})
-    monkeypatch.setattr(
-        _registry.default, "_PRIVATE",
-        _registry.default.private_source_names() | {src.name})
-    res = _lookup(client, "priv-count.example").json()["resolutions"]
+    old = _registry.private_source_names()
+    _registry.set_private_names(old | {src.name})
+    try:
+        res = _lookup(client, "priv-count.example").json()["resolutions"]
+    finally:
+        _registry.set_private_names(old)
     assert res["state"] == "not_in_scope"
     assert src.calls == []
 
 
-def test_lookup_assembly_off_event_loop(client, monkeypatch):
+def test_lookup_assembly_off_event_loop(client, key_env, tmp_path):
     """修批2 建议改1 ③:_lookup_key_out(慢路可能读键库)在 to_thread
-    里跑,不在事件循环线程(V-E 的红位:去掉 to_thread,两个线程 id
-    相等)。事件循环线程的 id 用同请求里在循环上跑的 _scope_fset 采。"""
-    loop_threads: set[int] = set()
-    spy_threads: list[int] = []
-    real_scope, real_out = main._scope_fset, main._lookup_key_out
-
-    def scope_spy(request):
-        loop_threads.add(threading.get_ident())
-        return real_scope(request)
-
-    def out_spy(*args, **kwargs):
-        spy_threads.append(threading.get_ident())
-        return real_out(*args, **kwargs)
-
-    monkeypatch.setattr(main, "_scope_fset", scope_spy)
-    monkeypatch.setattr(main, "_lookup_key_out", out_spy)
-    body = _lookup(client, "nowhere.example").json()
-    assert body["resolutions"]["state"] == "not_in_scope"
-    assert spy_threads and loop_threads
-    assert all(t not in loop_threads for t in spy_threads)
+    里跑,不在事件循环线程(V-E 的红位:去掉 to_thread,两处线程 id
+    相同)。事件循环线程的 id 用 FastAPI 公开测缝 dependency_overrides
+    顶掉 require_ready 采(依赖在循环上跑);装配线程的 id 从计数源的
+    query_key 采(受限密钥让慢路真跑;计数源不在密钥范围,主路问不到
+    它,采到的就是慢路线程)。"""
+    loop_ids: set[int] = set()
+    src = _install_counting_keysrc(
+        tmp_path, "keysrc-thread",
+        {"thread-check.example": [dict(EVIDENCE)]})
+    main.app.dependency_overrides[main.require_ready] = (
+        lambda: loop_ids.add(threading.get_ident()))
+    try:
+        res = _lookup(client, "thread-check.example",
+                      headers=_restricted_key()).json()["resolutions"]
+    finally:
+        main.app.dependency_overrides.pop(main.require_ready, None)
+    assert res["state"] == "pending"
+    assert src.threads and loop_ids
+    assert all(t not in loop_ids for t in src.threads)
 
 
 def test_build_lookup_key_out_without_resolver_off_placeholder():

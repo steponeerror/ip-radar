@@ -17,7 +17,7 @@ from fastapi.testclient import TestClient
 
 import main
 from conftest import SAME_ORIGIN
-from ipdb import _registry
+from ipdb import _apikeys, _auth, _registry
 from ipdb._sources._base import CsvSource
 
 try:
@@ -191,30 +191,46 @@ def test_old_lookup_endpoint_response_unchanged(key_client, client, client_v6):
         assert got["resolver"]["index"]["entries"] == 0, q
 
 
-def test_bundle_assembly_off_event_loop(client, monkeypatch):
+class _ThreadSpyKeySrc(_KeySrc):
+    """同 _KeySrc,但记下 query_key 所在线程 id(修批2 V-E 的装配线程
+    探针;计数公开属性,不进 patch 基线)。"""
+
+    def __init__(self, data_dir, rows_by_key=None):
+        super().__init__(data_dir, rows_by_key)
+        self.query_threads: list[int] = []
+
+    def query_key(self, key: str) -> list[dict]:
+        self.query_threads.append(threading.get_ident())
+        return super().query_key(key)
+
+
+def test_bundle_assembly_off_event_loop(client, key_env, tmp_path):
     """修批2 建议改1(D4 复审,2026-12-12):新端点的 _lookup_key_out
-    装配(慢路可能读键库)在 to_thread 里跑,不在事件循环线程。
-    事件循环线程的 id 用同请求里在循环上跑的 _scope_fset 采;同款
-    断言在老端点 = test_lookup_resolutions.test_lookup_assembly_off_
-    event_loop。"""
-    loop_threads: set[int] = set()
-    spy_threads: list[int] = []
-    real_scope, real_out = main._scope_fset, main._lookup_key_out
-
-    def scope_spy(request):
-        loop_threads.add(threading.get_ident())
-        return real_scope(request)
-
-    def out_spy(*args, **kwargs):
-        spy_threads.append(threading.get_ident())
-        return real_out(*args, **kwargs)
-
-    monkeypatch.setattr(main, "_scope_fset", scope_spy)
-    monkeypatch.setattr(main, "_lookup_key_out", out_spy)
-    r = client.get("/api/stix/bundle", params={"q": "8.8.8.8"})
+    装配(慢路可能读键库)在 to_thread 里跑,不在事件循环线程(V-E
+    的红位:去掉 to_thread,两处线程 id 相同)。事件循环线程的 id 用
+    FastAPI 公开测缝 dependency_overrides 顶掉 require_ready 采;装配
+    线程的 id 从计数源的 query_key 采(受限密钥让慢路真跑;计数源不在
+    密钥范围,主路问不到它)。同款断言在老端点 = test_lookup_
+    resolutions.test_lookup_assembly_off_event_loop。"""
+    asyncio.run(_auth.init_auth_db())
+    _, token = asyncio.run(_apikeys.issue_key(
+        "d4-fix2-bundle", sources=["keysrc"]))
+    src = _ThreadSpyKeySrc(tmp_path, {"thread-check.example": [dict(EVIDENCE)]})
+    src.name = "keysrc-thread"
+    src.filename = "keysrc-thread.csv"
+    _registry.install_sources(list(_registry.sources()) + [src])
+    loop_ids: set[int] = set()
+    main.app.dependency_overrides[main.require_ready] = (
+        lambda: loop_ids.add(threading.get_ident()))
+    try:
+        r = client.get("/api/stix/bundle",
+                       params={"q": "thread-check.example"},
+                       headers={"Authorization": f"Bearer {token}"})
+    finally:
+        main.app.dependency_overrides.pop(main.require_ready, None)
     assert r.status_code == 200
-    assert spy_threads and loop_threads
-    assert all(t not in loop_threads for t in spy_threads)
+    assert src.query_threads and loop_ids
+    assert all(t not in loop_ids for t in src.query_threads)
 
 
 # ── 门 7:新端点契约 ─────────────────────────────────────────────────
