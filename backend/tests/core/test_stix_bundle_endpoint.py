@@ -220,8 +220,9 @@ def test_bundle_assembly_off_event_loop(client, key_env, tmp_path):
     src.filename = "keysrc-thread.csv"
     _registry.install_sources(list(_registry.sources()) + [src])
     loop_ids: set[int] = set()
-    main.app.dependency_overrides[main.require_ready] = (
-        lambda: loop_ids.add(threading.get_ident()))
+    async def loop_probe():
+        loop_ids.add(threading.get_ident())   # async 依赖才在循环上跑
+    main.app.dependency_overrides[main.require_ready] = loop_probe
     try:
         r = client.get("/api/stix/bundle",
                        params={"q": "thread-check.example"},

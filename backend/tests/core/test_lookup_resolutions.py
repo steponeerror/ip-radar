@@ -484,19 +484,21 @@ def test_anonymous_full_scope_skips_slow_path(client, tmp_path):
     assert src.calls == ["anon-skip.example"]        # 只有主路那一发
 
 
-def test_private_source_not_asked_and_not_in_scope(client, tmp_path):
+def test_private_source_not_asked_and_not_in_scope(client, key_env, tmp_path):
     """修批2 建议改2:私源不进慢路——只在私源里有证据的名字回
     not_in_scope(私源的名字不经 pending 泄露),慢路也不问私源
-    (V-F 的红位:去掉 s.name not in allowed 过滤,计数变 1 且
-    state 变 pending)。私名走公开门 set_private_names,try/finally
-    还原(私有名字一律走公开门,#557;不进 patch 基线计数)。"""
+    (V-F 的红位:去掉 s.name not in anon_visible 过滤,计数变 1 且
+    state 变 pending)。用受限密钥让慢路真跑(匿名访客被范围跳过短路,
+    根本走不到源循环,打不到这发)。私名走公开门 set_private_names,
+    try/finally 还原(私有名字一律走公开门,#557;不进 patch 基线计数)。"""
     from ipdb import _registry
     src = _install_counting_keysrc(tmp_path, "keysrc-priv",
                                    {"priv-count.example": [dict(EVIDENCE)]})
     old = _registry.private_source_names()
     _registry.set_private_names(old | {src.name})
     try:
-        res = _lookup(client, "priv-count.example").json()["resolutions"]
+        res = _lookup(client, "priv-count.example",
+                      headers=_restricted_key()).json()["resolutions"]
     finally:
         _registry.set_private_names(old)
     assert res["state"] == "not_in_scope"
@@ -514,8 +516,9 @@ def test_lookup_assembly_off_event_loop(client, key_env, tmp_path):
     src = _install_counting_keysrc(
         tmp_path, "keysrc-thread",
         {"thread-check.example": [dict(EVIDENCE)]})
-    main.app.dependency_overrides[main.require_ready] = (
-        lambda: loop_ids.add(threading.get_ident()))
+    async def loop_probe():
+        loop_ids.add(threading.get_ident())   # async 依赖才在循环上跑
+    main.app.dependency_overrides[main.require_ready] = loop_probe
     try:
         res = _lookup(client, "thread-check.example",
                       headers=_restricted_key()).json()["resolutions"]
