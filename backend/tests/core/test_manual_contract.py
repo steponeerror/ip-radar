@@ -10,11 +10,12 @@ observed-data、graylog 顶层置信度写成「最差组选角」。本文件�
    同段解释文字里的 `informational` 提及不算数)。
 2. 分类词表:两份 MANUAL 的「IntelMQ 词表/vocabulary」行反引号词集
    == ipdb._classification.CLASSIFICATION_TYPES(全集等值,多漏都红)。
-3. STIX 对象清单:backend/ipdb/_stix_export.py 实际构造的 stix2 对象
-   类型(ast Call 全量扫描)↔ 本文件固定清单——以后新增对象类型而
-   手册没跟,先在构造侧红,清单更新后手册提及腿接着钉文档侧;
-   两份 MANUAL 的 STIX 段逐类提到(按手册自己的叫法)且禁现
-   observed-data。
+3. STIX 对象清单:backend/ipdb/_stix_export.py(老端点,10 类)与
+   backend/ipdb/_stix_build.py(新端点 #1025 A2,全集 14 类)实际构造的
+   stix2 对象类型 ↔ 本文件固定清单——以后新增对象类型而手册没跟,先在
+   构造侧红,清单更新后手册提及腿接着钉文档侧;两份 MANUAL 的 STIX 段
+   按新老端点分段(#1027 刀 A3)逐类提到(按手册自己的叫法):老端点段
+   禁现新模型 4 类的任何写法,新端点段提及全集 14 类。
 4. graylog README:verdict 行反引号词集 ⊇ VERDICT_PRECEDENCE 键;旧说法
    "worst classification by precedence" 禁现(顶层置信度是全部指控组
    证人明细池化重算的后验,_types.LookupResult.threat_summary
@@ -38,17 +39,22 @@ MANUAL_EN = REPO / "doc/MANUAL.md"
 MANUAL_ZH = REPO / "doc/MANUAL.zh-CN.md"
 GRAYLOG_README = REPO / "integrations/graylog/README.md"
 STIX_EXPORT_PY = REPO / "backend/ipdb/_stix_export.py"
+STIX_BUILD_PY = REPO / "backend/ipdb/_stix_build.py"
 MERGE_PY = REPO / "backend/ipdb/_merge.py"
 
 # _stix_export.py 实际构造的 stix2 对象类型(2026-11-27 #510 逐类核对;
 # 2026-12-08 #678 B4 +DomainName/URL/File,键导出函数 to_stix_bundle_for_key):
 # Bundle 是容器不算对象类型;UUID/ValueError 是 stdlib 调用(后者 = 键型
 # 不支持时的 raise ValueError,非 stix2 构造)。
-_STIX_OBJECT_TYPES = {
+# #1027 刀 A3:清单拆两层——老端点模块(_stix_export.py)仍只产 10 类;
+# 新端点构建模块(_stix_build.py,#1025 A2)多产 4 类,全集 14 类。
+_STIX_LEGACY_OBJECT_TYPES = {
     "Identity", "Indicator", "Relationship",
     "IPv4Address", "IPv6Address", "AutonomousSystem", "Location",
     "DomainName", "URL", "File",
 }
+_STIX_BUNDLE_EXTRA_TYPES = {"ObservedData", "Opinion", "Malware", "Report"}
+_STIX_OBJECT_TYPES = _STIX_LEGACY_OBJECT_TYPES | _STIX_BUNDLE_EXTRA_TYPES
 _STIX_SANCTIONED_NON_OBJECT_CALLS = {"Bundle", "UUID", "ValueError"}
 # 手册 STIX 段对每个对象类型的提及词(按手册自己的叫法,不硬套 STIX
 # 类型名;两份手册都用英文词,大小写不敏感、整词比对——免得 geolocation、
@@ -65,7 +71,28 @@ _STIX_MANUAL_MENTIONS = {
     "DomainName": "domain-name",
     "URL": "url",
     "File": "file",
+    # #1025 A2:#678 刀 A 新模型的 4 种对象(手册按 STIX 类型名提及)
+    "ObservedData": "observed-data",
+    "Opinion": "opinion",
+    "Malware": "malware",
+    "Report": "report",
 }
+
+# 老端点段禁词:4 种新模型对象在 _stix_export.py 老端点里不产出,手册
+# 老端点段一个字都不能出现(#1027 刀 A3;正则同时拦连字符、空格与驼峰写法)。
+_STIX_LEGACY_FORBIDDEN_PATTERNS = {
+    "ObservedData": r"observed[- ]?data",
+    "Opinion": r"\bopinions?\b",
+    "Malware": r"\bmalware\b",
+    "Report": r"\breports?\b",
+}
+
+# 手册第 4 节 STIX 两段的开头前缀(#1027 刀 A3 改版;提取器按这些前缀
+# 精确取段,0 处或多于 1 处都红——避免句式漂移时漏检)。
+_STIX_BUNDLE_PREFIX_EN = "**STIX 2.1 (bundle endpoint"
+_STIX_BUNDLE_PREFIX_ZH = "**STIX 2.1（新端点"
+_STIX_LEGACY_PREFIX_EN = "**STIX 2.1 (legacy endpoints"
+_STIX_LEGACY_PREFIX_ZH = "**STIX 2.1（旧端点"
 
 
 def _precedence_keys() -> set[str]:
@@ -108,18 +135,68 @@ def _verdict_enum_segment(line: str, path: Path) -> str:
         "要照真文档改,不照想象写)")
 
 
-def _stix_paragraph(text: str, path: Path) -> str:
-    """STIX 段 = `**STIX 2.1**` 起到空行为止的连续块(Exports 小节内)。"""
-    lines = text.splitlines()
-    start = next((i for i, ln in enumerate(lines)
-                  if ln.lstrip().startswith("**STIX 2.1**")), None)
-    assert start is not None, f"{path.name}: 找不到 STIX 段(**STIX 2.1** 起)"
+def _paragraph_starting(section: str, prefix: str, path: Path) -> str:
+    """段 = `prefix` 开头的行起到第一个空行为止的连续块(#1027 刀 A3:
+    取代单段版 _stix_paragraph,按明确前缀取新老端点段;恰好 1 处才过,
+    0 处或多于 1 处都报红——避免漏检)。"""
+    lines = section.splitlines()
+    starts = [i for i, ln in enumerate(lines) if ln.lstrip().startswith(prefix)]
+    assert len(starts) == 1, (
+        f"{path.name}: 前缀 {prefix!r} 命中 {len(starts)} 处(应恰好 1 处;"
+        "句式漂了测试选择器要跟着改,不许静默放过)")
     body = []
-    for ln in lines[start:]:
+    for ln in lines[starts[0]:]:
         if not ln.strip() and body:
             break
         body.append(ln)
     return "\n".join(body)
+
+
+def _extract_stix_build_object_types(path: Path) -> set[str]:
+    """扫 _stix_build.py 全部 `_make(arg0, …)` 调用的类型名(#1027 刀 A3:
+    新模型对象全部经 _make 构造,test_stix_model_valid.py 已钉不绕过)。
+    arg0 是字符串字面量直接取;是局部变量则回函数体内 `var = "Lit"` 或
+    `var = "LitA" if cond else "LitB"` 的简单赋值(覆盖 :141→:164 的
+    IPv4Address/IPv6Address 条件式);解不出的动态参数直接断言失败,
+    绝不静默放过。"""
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    found: set[str] = set()
+    for node in ast.walk(tree):
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        # 函数体内局部变量的简单字符串映射(含条件表达式两端)
+        var_strings: dict[str, set[str]] = {}
+        for stmt in ast.walk(node):
+            if isinstance(stmt, ast.Assign) and len(stmt.targets) == 1 \
+                    and isinstance(stmt.targets[0], ast.Name):
+                value = stmt.value
+                lits: set[str] = set()
+                if isinstance(value, ast.Constant) and isinstance(value.value, str):
+                    lits = {value.value}
+                elif isinstance(value, ast.IfExp) \
+                        and isinstance(value.body, ast.Constant) \
+                        and isinstance(value.body.value, str) \
+                        and isinstance(value.orelse, ast.Constant) \
+                        and isinstance(value.orelse.value, str):
+                    lits = {value.body.value, value.orelse.value}
+                if lits:
+                    var_strings.setdefault(stmt.targets[0].id, set()).update(lits)
+        for call in ast.walk(node):
+            if not (isinstance(call, ast.Call) and isinstance(call.func, ast.Name)
+                    and call.func.id == "_make"):
+                continue
+            assert call.args, f"{path.name}: _make( 调用缺第一个参数(结构漂了)"
+            arg0 = call.args[0]
+            if isinstance(arg0, ast.Constant) and isinstance(arg0.value, str):
+                found.add(arg0.value)
+            elif isinstance(arg0, ast.Name) and arg0.id in var_strings:
+                found.update(var_strings[arg0.id])
+            else:
+                raise AssertionError(
+                    f"{path.name}: _make( 的类型名参数无法静态确定"
+                    f"(ast.{type(arg0).__name__},行 {call.lineno})——新增动态"
+                    "类型名要把提取器跟着扩,不许静默放过")
+    return found
 
 
 # --- 1. 判定值集 ----------------------------------------------------------
@@ -172,11 +249,12 @@ def test_stix_export_constructs_exactly_documented_object_types():
         "backend/ipdb/_stix_export.py 里扫不到 Bundle( 构造——扫描空转,"
         "文件换结构了要改选择器")
     objects = called - _STIX_SANCTIONED_NON_OBJECT_CALLS
-    assert objects == _STIX_OBJECT_TYPES, (
-        f"_stix_export.py 实际构造的对象类型 {sorted(objects)} ≠ 固定清单 "
-        f"{sorted(_STIX_OBJECT_TYPES)}(多出的类型 = 新增了手册没跟的对象;"
+    assert objects == _STIX_LEGACY_OBJECT_TYPES, (
+        f"_stix_export.py 实际构造的对象类型 {sorted(objects)} ≠ 老端点固定清单 "
+        f"{sorted(_STIX_LEGACY_OBJECT_TYPES)}(多出的类型 = 新增了手册没跟的对象;"
         "少了 = 有对象类型被删)。两边一起改:先更本清单,手册 STIX 段"
-        "跟着提及,test_manual_stix_sections_* 会钉文档侧)")
+        "跟着提及,test_manual_stix_sections_* 会钉文档侧;新模型 4 类只在 "
+        "_stix_build.py 产(#1025 A2),不回填老端点)")
 
 
 def test_stix_export_imports_match_object_types():
@@ -187,9 +265,24 @@ def test_stix_export_imports_match_object_types():
         if isinstance(node, ast.ImportFrom) and (node.module or "").startswith("stix2"):
             imported.update(alias.name for alias in node.names)
     assert imported, "backend/ipdb/_stix_export.py 扫不到 from stix2 import …(文件换写法了)"
-    assert imported == _STIX_OBJECT_TYPES | {"Bundle"}, (
-        f"_stix_export.py 从 stix2 导入的名字 {sorted(imported)} ≠ 对象类型清单"
-        f"加 Bundle {sorted(_STIX_OBJECT_TYPES | {'Bundle'})}(导入了没构造,或构造的没在这里导入)")
+    assert imported == _STIX_LEGACY_OBJECT_TYPES | {"Bundle"}, (
+        f"_stix_export.py 从 stix2 导入的名字 {sorted(imported)} ≠ 老端点对象类型清单"
+        f"加 Bundle {sorted(_STIX_LEGACY_OBJECT_TYPES | {'Bundle'})}(导入了没构造,或构造的没在这里导入)")
+
+
+def test_stix_build_constructs_exactly_documented_object_types():
+    """新端点构建模块(#1025 A2)构造的 stix2 对象类型全集 = 14 类
+    (#1027 刀 A3;全部经 _make,test_stix_model_valid.py 已钉不绕过)。
+    对象类型非空断言防扫描空转(文件换结构时立刻红)。"""
+    found = _extract_stix_build_object_types(STIX_BUILD_PY)
+    assert found, (
+        "backend/ipdb/_stix_build.py 扫不到任何 _make( 构造——扫描空转,"
+        "文件换结构了要改选择器")
+    assert found == _STIX_OBJECT_TYPES, (
+        f"_stix_build.py 实际构造的对象类型 {sorted(found)} ≠ 全集清单 "
+        f"{sorted(_STIX_OBJECT_TYPES)}(多出 {sorted(found - _STIX_OBJECT_TYPES)} / "
+        f"缺 {sorted(_STIX_OBJECT_TYPES - found)};多出的类型 = 新增了手册没跟的对象,"
+        "少了 = 有对象类型被删。先更本清单,手册新端点段跟着提及)")
 
 
 def test_verdict_precedence_single_home():
@@ -244,22 +337,42 @@ def test_verdict_precedence_single_home():
         f"{VERDICT_PRECEDENCE}(旧规则镜像漂了)")
 
 
-def test_manual_stix_sections_mention_every_object_type_and_no_observed_data():
-    for path, header in ((MANUAL_EN, "## 4. Exports"), (MANUAL_ZH, "## 4. 导出")):
-        para = _stix_paragraph(
-            _manual_section(path.read_text(encoding="utf-8"), header), path)
-        assert "observed-data" not in para, (
-            f"{path.name}: STIX 段不许再写 observed-data——_stix_export.py"
-            "不产该对象(Identity/地址 SCO/location/autonomous-system/"
-            "relationship/Indicator)")
-        assert not re.search(r"observed[- ]data", para, re.IGNORECASE), (
-            f"{path.name}: STIX 段不许再写 observed data / ObservedData 的任何写法"
-            "——_stix_export.py 不产该对象")
+def test_manual_stix_legacy_section_mentions_legacy_types_and_forbids_bundle_extras():
+    """老端点段(#1027 刀 A3 改版):老 10 类逐类提及,4 种新模型对象
+    (observed-data / opinion / malware / report)任何写法都禁现——
+    _stix_export.py 老端点不产它们。"""
+    for path, header, prefix in (
+            (MANUAL_EN, "## 4. Exports", _STIX_LEGACY_PREFIX_EN),
+            (MANUAL_ZH, "## 4. 导出", _STIX_LEGACY_PREFIX_ZH)):
+        para = _paragraph_starting(
+            _manual_section(path.read_text(encoding="utf-8"), header), prefix, path)
+        for obj, pattern in _STIX_LEGACY_FORBIDDEN_PATTERNS.items():
+            assert not re.search(pattern, para, re.IGNORECASE), (
+                f"{path.name}: 老端点段禁现 {obj} 的任何写法——"
+                "_stix_export.py 老端点不产该对象(新模型 4 类只在 "
+                "_stix_build.py 新端点产,写进新端点段)")
+        missing = [obj for obj in _STIX_LEGACY_OBJECT_TYPES
+                   if not re.search(
+                       rf"\b{re.escape(_STIX_MANUAL_MENTIONS[obj])}s?\b",
+                       para, re.IGNORECASE)]
+        assert not missing, (
+            f"{path.name}: 老端点段缺对象类型提及 {missing}(老端点固定清单见 "
+            "test_stix_export_constructs_exactly_documented_object_types)")
+
+
+def test_manual_stix_bundle_section_mentions_all_object_types():
+    """新端点段(#1027 刀 A3 改版):全部 14 类逐类提及(含 ObservedData、
+    Opinion、Malware、Report 四种新模型对象)。"""
+    for path, header, prefix in (
+            (MANUAL_EN, "## 4. Exports", _STIX_BUNDLE_PREFIX_EN),
+            (MANUAL_ZH, "## 4. 导出", _STIX_BUNDLE_PREFIX_ZH)):
+        para = _paragraph_starting(
+            _manual_section(path.read_text(encoding="utf-8"), header), prefix, path)
         missing = [obj for obj, mention in _STIX_MANUAL_MENTIONS.items()
                    if not re.search(rf"\b{re.escape(mention)}s?\b", para, re.IGNORECASE)]
         assert not missing, (
-            f"{path.name}: STIX 段缺对象类型提及 {missing}(固定清单见 "
-            "test_stix_export_constructs_exactly_documented_object_types)")
+            f"{path.name}: 新端点段缺对象类型提及 {missing}(全集清单见 "
+            "test_stix_build_constructs_exactly_documented_object_types)")
 
 
 # --- 4. graylog README ----------------------------------------------------
