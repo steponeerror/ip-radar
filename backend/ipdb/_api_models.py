@@ -182,6 +182,48 @@ class ReverseLookupOut(_Out):
     psl_version: Optional[PslVersionOut] = None   # 只有主域名模式有
 
 
+# 统一关系端点(#678 R2,#1054;查询层 ipdb/_related.py,路由 main.py
+# lookup_related)。键序定死 = 字段声明顺序;「没有的键不出现」由路由
+# response_model_exclude_none 实现(先例同上)。
+
+class RelatedTargetOut(_Out):
+    """关系另一头的查询对象:type ∈ ipv4|ipv6|domain|url|hash;value =
+    规范键,原样放进 /api/lookup?q= 就能查(设计稿 §4.2;发布者团伙 /
+    技术对象不可点,不进本端点)。"""
+    type: str
+    value: str
+
+
+class RelatedItemOut(_Out):
+    direction: str            # "out" = 从被查对象指出去,"in" = 指向它
+    relation: str             # 动词,与 STIX 出口同名
+    target: RelatedTargetOut
+    source: str               # 源名,或 ip-radar:psl / ip-radar:url / ip-radar:resolver
+    first_seen: Optional[str] = None    # 写法现算与反查条目恒缺省省略
+    last_seen: Optional[str] = None     # 证据行 last_seen 原串;没有就省略
+    observations: Optional[int] = None  # 解析组(R1b)才带
+    current: Optional[bool] = None      # 解析组(R1b)才带
+
+
+class RelatedGroupOut(_Out):
+    kind: str                 # VALID_KINDS 之一
+    status: str               # ok/partial/not_built/blocked/off/invalid/loading/pending/not_applicable
+    source_kind: str          # "derived" | "revindex" | "dns"
+    total: Optional[int] = None
+    offset: Optional[int] = None
+    limit: Optional[int] = None
+    returned: int = 0
+    window_days: Optional[int] = None   # 解析组(R1b)才带
+    items: list[RelatedItemOut] = []
+
+
+class RelatedLookupOut(_Out):
+    """统一关系回应:顶层只有 key 与 groups 两组(不设自己的 resolver
+    块——解析器状态只通过解析组的 status 体现,R2 任务书 §0 已定事项 5)。"""
+    key: KeyRefOut
+    groups: list[RelatedGroupOut]
+
+
 class LookupResultOut(_Out):
     """GET /api/lookup/{ip} — 与 POST /api/query/stream 每行同构。"""
     ip: str
@@ -243,6 +285,22 @@ class EvalBadgeOut(_Out):
     at: Optional[str] = None
 
 
+class SourceKeyCountsOut(_Out):
+    """证据索引三型条数(#1002):域名 / URL / 文件哈希各多少行。"""
+    domain: int
+    url: int
+    hash: int
+
+
+class SourceKeysOut(_Out):
+    """证据索引状态块(#1002):仅带键源出现(keys_status 五格)。"""
+    status: str
+    epoch: Optional[int] = None
+    built_at: Optional[str] = None
+    total: Optional[int] = None
+    counts: Optional[SourceKeyCountsOut] = None
+
+
 class SourceInfoOut(_Out):
     """GET /api/sources 单项;PATCH 返回同构(T7 后含 eval=null)。"""
     name: str
@@ -258,14 +316,16 @@ class SourceInfoOut(_Out):
     health: SourceHealthOut
     eval: Optional[EvalBadgeOut] = None
     reverse_index: Optional[str] = None   # #1032:仅带键源有("built"/"not_built")
+    keys: Optional[SourceKeysOut] = None  # #1002:仅带键源有(证据索引状态)
 
     @model_serializer(mode="wrap")
     def _omit_null_reverse_index(self, handler):
-        # reverse_index 只在带键源出现;模型默认值不得给其余源补成 null
+        # reverse_index / keys 只在带键源出现;模型默认值不得给其余源补成 null
         # (响应形状零变化红线,同 _omit_null_feeds 先例)。其余键照常。
         out = handler(self)
-        if out.get("reverse_index") is None:
-            out.pop("reverse_index", None)
+        for _k in ("reverse_index", "keys"):
+            if out.get(_k) is None:
+                out.pop(_k, None)
         return out
 
 

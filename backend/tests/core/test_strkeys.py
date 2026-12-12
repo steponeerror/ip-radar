@@ -211,11 +211,21 @@ def test_zero_rows_returns_none_with_warning(tmp_path, caplog):
     assert _db.read_ptr(base) == old_epoch          # ptr 不变
 
 
-def test_zero_rows_no_history_returns_none_silent(tmp_path, caplog):
+def test_zero_rows_no_history_returns_none_with_warning(tmp_path, caplog):
+    """#1058 T5:首建(无旧键库)零行不再静默——stage_keys 统一打一条
+    WARNING(含检查提示、指名来源),且不建任何暂存 / 指针 / .count。
+    (#1071 时代这里断言「静默」,变异③红位随 T5 挪到本用例 +
+    test_keyed_only_sources 首建用例——唯一那条 "0 rows" 告警出自
+    stage_keys,rebuild_with_keys 不再重复打。)"""
     src = _FakeSrc(tmp_path, [])
     with caplog.at_level("WARNING"):
-        assert _strkeys.stage_keys(src) is None     # 无历史:静默零态
-    assert not any("keeping old key store" in r.message for r in caplog.records)
+        assert _strkeys.stage_keys(src) is None     # 仍返回 None,不建暂存
+    hits = [r for r in caplog.records
+            if "harvest_keys()" in r.message and "0 rows" in r.message]
+    assert len(hits) == 1 and hits[0].funcName == "stage_keys"
+    assert not any("keeping old key store" in r.message
+                   for r in caplog.records)
+    assert not list(tmp_path.glob("*.strkeys.lmdb*"))
 
 
 def test_stage_keys_missing_raw_file_returns_none(tmp_path, caplog):
