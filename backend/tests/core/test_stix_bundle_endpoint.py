@@ -8,6 +8,7 @@ import asyncio
 import json
 import os
 import sys
+import threading
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
@@ -188,6 +189,32 @@ def test_old_lookup_endpoint_response_unchanged(key_client, client, client_v6):
         assert got["resolver"]["last_round"] is None, q
         assert got["resolver"]["index"]["names"] == 0, q
         assert got["resolver"]["index"]["entries"] == 0, q
+
+
+def test_bundle_assembly_off_event_loop(client, monkeypatch):
+    """修批2 建议改1(D4 复审,2026-12-12):新端点的 _lookup_key_out
+    装配(慢路可能读键库)在 to_thread 里跑,不在事件循环线程。
+    事件循环线程的 id 用同请求里在循环上跑的 _scope_fset 采;同款
+    断言在老端点 = test_lookup_resolutions.test_lookup_assembly_off_
+    event_loop。"""
+    loop_threads: set[int] = set()
+    spy_threads: list[int] = []
+    real_scope, real_out = main._scope_fset, main._lookup_key_out
+
+    def scope_spy(request):
+        loop_threads.add(threading.get_ident())
+        return real_scope(request)
+
+    def out_spy(*args, **kwargs):
+        spy_threads.append(threading.get_ident())
+        return real_out(*args, **kwargs)
+
+    monkeypatch.setattr(main, "_scope_fset", scope_spy)
+    monkeypatch.setattr(main, "_lookup_key_out", out_spy)
+    r = client.get("/api/stix/bundle", params={"q": "8.8.8.8"})
+    assert r.status_code == 200
+    assert spy_threads and loop_threads
+    assert all(t not in loop_threads for t in spy_threads)
 
 
 # ── 门 7:新端点契约 ─────────────────────────────────────────────────

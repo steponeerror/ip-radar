@@ -127,8 +127,8 @@ def _wait_state(client, state, timeout_s=10.0):
         time.sleep(0.05)
 
 
-def _lookup(client, q):
-    return client.get("/api/lookup", params={"q": q})
+def _lookup(client, q, headers=None):
+    return client.get("/api/lookup", params={"q": q}, headers=headers)
 
 
 RESOLUTION_KEYS = ["name", "state", "last_round_at", "next_round_at",
@@ -191,6 +191,16 @@ def _install_keysrc(tmp_path, name, rows):
     query_key 直接读内存行,不需要 LMDB)。"""
     from ipdb import _registry
     src = _KeySrc(tmp_path, rows)
+    src.name = name
+    src.filename = f"{name}.csv"
+    _registry.install_sources(list(_registry.sources()) + [src])
+    return src
+
+
+def _install_counting_keysrc(tmp_path, name, rows):
+    """同上,但用会计数的 _CountingKeySrc(修批2 的新用例用)。"""
+    from ipdb import _registry
+    src = _CountingKeySrc(tmp_path, rows)
     src.name = name
     src.filename = f"{name}.csv"
     _registry.install_sources(list(_registry.sources()) + [src])
@@ -358,3 +368,175 @@ def test_resolver_legacy_keys_state_matrix(state, configured, reachable):
     assert out["reachable"] is reachable
     assert out["checked_at"] == "2026-12-11T07:10:01Z"
     assert out["next_round_at"] == "2026-12-12T07:10:00Z"
+
+
+# ── 修批2(D4 复审,2026-12-12):慢路异常保护 / 惰性 / 范围跳过 /────
+# ── to_thread / 私源不问 / 占位 index ────────────────────────────
+
+class _CountingKeySrc(_KeySrc):
+    """会数自己被问了几次的带键源(修批2 建议改1/2 的红位):计数在
+    query_key 上,主路(registry.lookup_key)与慢路(_key_in_evidence)
+    都经它,靠「调用方源范围把主路挡在外面」区分两路。"""
+
+    def __init__(self, data_dir, rows_by_key=None):
+        super().__init__(data_dir, rows_by_key)
+        self.calls: list[str] = []
+
+    def query_key(self, key: str) -> list[dict]:
+        self.calls.append(key)
+        return super().query_key(key)
+
+
+class _RaisingKeySrc(_KeySrc):
+    """query_key 恒抛异常的带键源(修批2 必须改的红位)。"""
+
+    def query_key(self, key: str) -> list[dict]:
+        raise RuntimeError("keysrc-raise exploded")
+
+
+def _restricted_key(sources=("keysrc",)):
+    """发一把只授权部分源的查询密钥,返回 Bearer 头(慢路要真跑,
+    必须让调用方源范围盖不满匿名可见源,否则被范围跳过短路)。"""
+    asyncio.run(_auth.init_auth_db())
+    _, token = asyncio.run(_apikeys.issue_key("d4-fix2", sources=list(sources)))
+    return {"Authorization": f"Bearer {token}"}
+
+
+def test_slow_path_swallows_key_source_exception(client, key_env, tmp_path):
+    """修批2 必须改:带键源 query_key 抛异常时慢路记 warning、当这个
+    源没命中,请求照常 200(V-A 的红位:去掉保护直接炸到 500)。
+    用受限密钥让慢路真跑(匿名访客被范围跳过短路,打不到这发)。"""
+    from ipdb import _registry
+    src = _RaisingKeySrc(tmp_path, {})
+    src.name = "keysrc-raise"
+    src.filename = "keysrc-raise.csv"
+    _registry.install_sources(list(_registry.sources()) + [src])
+    r = client.get("/api/lookup", params={"q": "raise-guard.example"},
+                   headers=_restricted_key())
+    assert r.status_code == 200
+    body = r.json()
+    assert body["resolutions"]["state"] == "not_in_scope"
+    assert body["result"] and isinstance(body["related_objects"], list)
+
+
+def test_slow_path_not_asked_unless_not_in_scope(client, key_env, tmp_path,
+                                                 monkeypatch):
+    """修批2 建议改1:query_name 判完,只有落 not_in_scope 才问源——
+    有记录(current / history)、loading、error、not_applicable 四种
+    情况一次都不问(V-B 的红位:改回当参数直接算,这里的计数全变 1)。
+    受限密钥让慢路有资格跑;计数源不在密钥范围里,主路不会问它。"""
+    from ipdb import _dns_obs as obs
+    src = _install_counting_keysrc(tmp_path, "keysrc-count", {})
+    headers = _restricted_key()
+
+    # current / history:索引里有记录,一次都不问
+    assert _lookup(client, "cur.example", headers=headers)
+    assert _lookup(client, "old.example", headers=headers)
+    assert src.calls == []
+
+    # not_applicable:URL 主机是 IP 字面量,一次都不问
+    assert _lookup(client, "http://1.2.3.4/x", headers=headers)
+    assert src.calls == []
+
+    # loading / error:公有入口注入一个被钉住状态的索引(test_loading_
+    # state 同款做法,不起线程,直接钉 _index_state)
+    idx = obs.DnsObsIndex(data_dir=tmp_path / "empty2", window_days=30)
+    idx._index_state = "loading"
+    monkeypatch.setattr(obs, "get_default_index", lambda: idx)
+    res = _lookup(client, "a.example", headers=headers).json()["resolutions"]
+    assert res["state"] == "loading"
+    assert src.calls == []
+
+    idx._index_state = "error"
+    res = _lookup(client, "a.example", headers=headers).json()["resolutions"]
+    assert res["state"] == "error"
+    assert src.calls == []
+
+
+def test_slow_path_asks_when_not_in_scope(client, key_env, tmp_path):
+    """修批2 建议改1 的另一面:真落 not_in_scope(不在索引也不在名单)
+    才去问源——受限密钥(只授权 keysrc),证据在计数源里(主路问不到):
+    慢路问一次 → pending;无证据时慢路也问一次(仍是 not_in_scope)。"""
+    src = _install_counting_keysrc(tmp_path, "keysrc-outside",
+                                   {"outside.example": [dict(EVIDENCE)]})
+    headers = _restricted_key()
+    res = _lookup(client, "outside.example", headers=headers).json()["resolutions"]
+    assert res["state"] == "pending"
+    assert src.calls == ["outside.example"]          # 只慢路问了这一发
+    src2 = _install_counting_keysrc(tmp_path, "keysrc-outside2", {})
+    res = _lookup(client, "nowhere-fix2.example",
+                  headers=headers).json()["resolutions"]
+    assert res["state"] == "not_in_scope"
+    assert src2.calls == ["nowhere-fix2.example"]    # 问过一遍才回「不在」
+
+
+def test_anonymous_full_scope_skips_slow_path(client, tmp_path):
+    """修批2 建议改1 ②:调用方源范围盖满全部匿名可见源(匿名访客)
+    时不问——主路已把同一批源问过一遍,没证据时慢路只可能回「不在」
+    (V-C 的红位:去掉这个短路,计数变 2)。URL 主机不同的 URL 键是
+    例外(主路只拿 URL 原串问过),由 test_pending_via_url_host_
+    evidence 钉住,这里不重复。"""
+    src = _install_counting_keysrc(tmp_path, "keysrc-anonskip", {})
+    res = _lookup(client, "anon-skip.example").json()["resolutions"]
+    assert res["state"] == "not_in_scope"
+    assert src.calls == ["anon-skip.example"]        # 只有主路那一发
+
+
+def test_private_source_not_asked_and_not_in_scope(client, tmp_path, monkeypatch):
+    """修批2 建议改2:私源不进慢路——只在私源里有证据的名字回
+    not_in_scope(私源的名字不经 pending 泄露),慢路也不问私源
+    (V-F 的红位:去掉 s.name not in allowed 过滤,计数变 1 且
+    state 变 pending)。"""
+    from ipdb import _registry
+    src = _install_counting_keysrc(tmp_path, "keysrc-priv",
+                                   {"priv-count.example": [dict(EVIDENCE)]})
+    monkeypatch.setattr(
+        _registry.default, "_PRIVATE",
+        _registry.default.private_source_names() | {src.name})
+    res = _lookup(client, "priv-count.example").json()["resolutions"]
+    assert res["state"] == "not_in_scope"
+    assert src.calls == []
+
+
+def test_lookup_assembly_off_event_loop(client, monkeypatch):
+    """修批2 建议改1 ③:_lookup_key_out(慢路可能读键库)在 to_thread
+    里跑,不在事件循环线程(V-E 的红位:去掉 to_thread,两个线程 id
+    相等)。事件循环线程的 id 用同请求里在循环上跑的 _scope_fset 采。"""
+    loop_threads: set[int] = set()
+    spy_threads: list[int] = []
+    real_scope, real_out = main._scope_fset, main._lookup_key_out
+
+    def scope_spy(request):
+        loop_threads.add(threading.get_ident())
+        return real_scope(request)
+
+    def out_spy(*args, **kwargs):
+        spy_threads.append(threading.get_ident())
+        return real_out(*args, **kwargs)
+
+    monkeypatch.setattr(main, "_scope_fset", scope_spy)
+    monkeypatch.setattr(main, "_lookup_key_out", out_spy)
+    body = _lookup(client, "nowhere.example").json()
+    assert body["resolutions"]["state"] == "not_in_scope"
+    assert spy_threads and loop_threads
+    assert all(t not in loop_threads for t in spy_threads)
+
+
+def test_build_lookup_key_out_without_resolver_off_placeholder():
+    """修批2 建议改4:不传 resolver 也能构造——占位 = off 态七键,
+    index 用折索引实时 stats()(ResolverOut.index 必填,旧占位传 None
+    构造就抛 ValidationError);序列化结果与显式传 off 态 resolver 时
+    一样(V-D 的红位:占位改回 index=None,这里直接抛)。"""
+    kwargs = dict(key_type="domain", key_value="ph.example",
+                  raw="ph.example", result={}, related=[],
+                  related_objects=[])
+    out = main.build_lookup_key_out(**kwargs)
+    snap = {"state": "off", "checked_at": None, "next_round_at": None,
+            "index": _default_index().stats(), "last_round": None}
+    explicit = main.build_lookup_key_out(**kwargs,
+                                         resolver=main._resolver_out(snap))
+    assert out == explicit
+    assert out.resolver.state == "off"
+    assert out.resolver.configured is False
+    assert out.resolver.reachable is None
+    assert out.resolver.index.model_dump() == _default_index().stats()

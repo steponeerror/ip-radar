@@ -1532,19 +1532,17 @@ def build_lookup_key_out(*, key_type: str, key_value: str, raw: str,
     A2 抽出,任务书 §4.4)。result:IP 键 = LookupResult.to_dict() 且已把
     ip 换成请求原串;非 IP 键 = lookup_key 返回的字典且已填 key_type / raw。
     resolver(#1048 D4 并入时加):GET /api/lookup?q= 传真状态(_resolver_out);
-    不传 = 解析器没接入时的占位(off 态七键;两个端点现在都传真状态,
-    走 _lookup_key_out)。resolutions:只对域名 / URL 传;None = 不带
-    这个键(路由上 exclude_unset,传 None 会出 "resolutions": null)。"""
+    不传 = 解析器没接入时的占位(off 态七键,见 _resolver_off_placeholder;
+    两个端点现在都传真状态,走 _lookup_key_out)。resolutions:只对
+    域名 / URL 传;None = 不带这个键(路由上 exclude_unset,传 None 会出
+    "resolutions": null)。"""
     fields = dict(
         key=KeyRefOut(type=key_type, value=key_value, raw=raw),
         result=result,
         related=related,
         related_objects=related_objects,
         resolver=(resolver if resolver is not None
-                  else ResolverOut(configured=False, reachable=None,
-                                   state="off", checked_at=None,
-                                   next_round_at=None, index=None,
-                                   last_round=None)),
+                  else _resolver_off_placeholder()),
     )
     if resolutions is not None:
         fields["resolutions"] = resolutions
@@ -1553,13 +1551,19 @@ def build_lookup_key_out(*, key_type: str, key_value: str, raw: str,
 
 def _lookup_key_out(key_type: str, key_value: str, raw: str, result: dict,
                      related: list[dict], related_objects: list[dict],
-                     key=None) -> LookupKeyOut:
+                     key=None,
+                     allowed_sources: frozenset[str] | None = None
+                     ) -> LookupKeyOut:
     """GET /api/lookup?q= 与 GET /api/stix/bundle 共用的装配(#1048 D4 并入
     master 时定,设计 6.6「原样块 = 接口 JSON 整份」):解析器状态取同一份
     快照;resolutions 只在给了识别出的查询对象(域名 / URL)时构造,IP 键
-    与文件哈希不带这个键。纯读内存,不走线程。"""
+    与文件哈希不带这个键。快照与名单查询纯读内存;resolutions 落到
+    not_in_scope 时慢路可能问键库(修批2 建议改1),调用方一律放
+    asyncio.to_thread,不堵事件循环;allowed_sources 传请求的源范围
+    (_scope_fset),盖满匿名可见源时慢路直接不问(同修批2)。"""
     snap = _ipdb_dns_round.current_status_snapshot()
-    resolutions = None if key is None else _key_resolutions(key, result, snap)
+    resolutions = None if key is None else _key_resolutions(
+        key, result, snap, allowed_sources)
     return build_lookup_key_out(
         key_type=key_type, key_value=key_value, raw=raw, result=result,
         related=related, related_objects=related_objects,
@@ -1593,6 +1597,19 @@ def _resolver_out(snap: dict) -> ResolverOut:
     )
 
 
+def _resolver_off_placeholder() -> ResolverOut:
+    """解析器没接入时 build_lookup_key_out 的占位(D4 修批2 建议改4,
+    2026-12-12):off 态七键。index 必须给合法字典——ResolverOut.index
+    是必填的 ResolverIndexOut,传 None 构造就抛 ValidationError(评审人
+    实测,D4 复审建议改4);值取折索引的实时 stats(),与 /api/db-status
+    在同一部署下 resolver 块的 index 同形(索引还没折完就照实报
+    loading,不冒充 ready)。纯读内存(stats O(1))。"""
+    return _resolver_out({"state": "off", "checked_at": None,
+                          "next_round_at": None,
+                          "index": _ipdb_dns_obs.get_default_index().stats(),
+                          "last_round": None})
+
+
 def _result_has_evidence(result: dict) -> bool:
     """单查结果里有没有证据(#1048 D4)。任务书 §3.2 写
     result.get("evidence"),但单查结果的证据键是 classifications(没有
@@ -1607,41 +1624,72 @@ def _result_has_evidence(result: dict) -> bool:
     return False
 
 
-def _key_in_evidence(key, result: dict, host: str | None) -> bool:
+def _key_in_evidence(key, result: dict, host: str | None,
+                     allowed_sources: frozenset[str] | None = None) -> bool:
     """「证据在不在」存在性检查(#1048 D4 修批 P1-2):resolutions 的
     pending 判据只问证据在不在,不走打分融合,也不看按调用方密钥源
-    范围过滤后的结果——解析轮收集名单扫的是全部启用且带键索引的公开
-    源(_dns_round 同口径),不按某把密钥的范围裁剪;只授权了部分源的
-    密钥,查别的公开源有证据的名字也该报 pending(而不是 not_in_scope)。
-    源集合 = 匿名访客能看到的源(resolve_allowed(None),自然不含私有
-    源——私有源的名字不会经 pending 泄露)里 has_keys 为真的,逐个
-    query_key,任一返回非空即在。URL 用原 URL 和提取出的主机域名各问
-    一遍(源可能只记了域名没记完整 URL)。调用方 result 里已有证据时
-    直接算在,省一遍源循环;只有没有证据时才走这条慢路。"""
+    范围过滤后的结果——解析轮收集名单扫的是「启用且不是私源」的带键
+    源(_dns_round._default_sources_fn,D3b 7e4979b3 起两边同口径;
+    对齐出处 = D4 复审建议改第 4 条,2026-12-12),不按某把密钥的
+    范围裁剪;只授权了部分源的密钥,查别的公开源有证据的名字也该报
+    pending(而不是 not_in_scope)。源集合 = 匿名访客能看到的源
+    (resolve_allowed(None),自然不含私源——私源的名字不会经 pending
+    泄露)里 has_keys 为真的,逐个 query_key,任一返回非空即在。URL
+    用原 URL 和提取出的主机域名各问一遍(源可能只记了域名没记完整
+    URL)。调用方 result 里已有证据时直接算在,省一遍源循环;只有没有
+    证据时才走这条慢路。
+
+    修批2(D4 复审,2026-12-12)两处加固:①query_key 抛异常记
+    warning、当这个源没命中,继续问下一个——与主结果路
+    (_registry.lookup_key_with_input)同待遇,展示用的附加块不能弄丢
+    整份响应;②调用方源范围已盖满全部匿名可见源时(allowed_sources
+    ⊇ resolve_allowed(None),即无范围限制的匿名访客)不再问——主结果
+    已把同一批源问过一遍,没证据时慢路只可能回「不在」,白跑。例外:
+    URL 键且主机与原串不同——主路只拿 URL 原串问过,慢路还要拿主机
+    域名问一遍(修批 P1-2② 的钉子用例 test_pending_via_url_host_
+    evidence 就是这条),这种情况照旧问。allowed_sources=None =
+    旧调用方(不跳过,照旧问)。"""
     if _result_has_evidence(result):
         return True
+    anon_visible = _ipdb_registry.resolve_allowed(None)
+    url_host_extra = (key.type == "url" and host is not None
+                      and host != key.value)
+    if (allowed_sources is not None and anon_visible <= allowed_sources
+            and not url_host_extra):
+        return False
     keys = [key.value]
-    if key.type == "url" and host is not None and host != key.value:
+    if url_host_extra:
         keys.append(host)
-    allowed = _ipdb_registry.resolve_allowed(None)
     for s in _ipdb_registry.enabled_sources():
-        if not getattr(s, "has_keys", False) or s.name not in allowed:
+        if not getattr(s, "has_keys", False) or s.name not in anon_visible:
             continue
         for k in keys:
-            if s.query_key(k):
+            try:
+                hit = s.query_key(k)
+            except Exception as e:
+                logging.getLogger(__name__).warning(
+                    f"{s.name} query_key failed for {k}: {e}")
+                continue
+            if hit:
                 return True
     return False
 
 
-def _key_resolutions(key, result: dict,
-                     resolver_snap: dict) -> ResolutionsOut | None:
+def _key_resolutions(key, result: dict, resolver_snap: dict,
+                     allowed_sources: frozenset[str] | None = None
+                     ) -> ResolutionsOut | None:
     """域名 / URL 的 resolutions 块(#1048 D4,任务书 §3.2):读逻辑
     直接调 DnsObsIndex.query_name,不新写一份。文件哈希与 IP 返回 None
     (响应不带 resolutions 键)。URL 主机取不出(IP 字面量等)→
     not_applicable,照原键问;问得到的七态原样透传(含第七态 error),
     next_round_at 从解析器状态快照插到 last_round_at 之后,拼定死
     八键序。pending 判据(证据在不在)走 _key_in_evidence(修批
-    P1-2:不看调用方源范围过滤后的结果;URL 主机域名一并问)。"""
+    P1-2:不看调用方源范围过滤后的结果;URL 主机域名一并问)。
+
+    慢路惰性(D4 修批2 建议改1,2026-12-12):in_evidence_store 只在
+    七态落到 not_in_scope 时才可能改判 pending(有记录 / loading /
+    error / not_applicable / 名单命中都不看它),所以先不带它判一遍,
+    只有真落到 not_in_scope 才去问源——那四种情况一次都不问。"""
     if key.type not in ("domain", "url"):
         return None
     not_applicable = False
@@ -1655,12 +1703,13 @@ def _key_resolutions(key, result: dict,
             not_applicable = True
         else:
             target = host
-    q = _ipdb_dns_obs.get_default_index().query_name(
-        target,
-        in_evidence_store=_key_in_evidence(key, result, host),
-        not_applicable=not_applicable,
-        history_limit=50,
-    )
+    idx = _ipdb_dns_obs.get_default_index()
+    q = idx.query_name(target, not_applicable=not_applicable,
+                       history_limit=50)
+    if q["state"] == "not_in_scope" and _key_in_evidence(
+            key, result, host, allowed_sources):
+        q = idx.query_name(target, in_evidence_store=True,
+                           not_applicable=not_applicable, history_limit=50)
     return ResolutionsOut(
         name=q["name"],
         state=q["state"],
@@ -1709,9 +1758,12 @@ async def lookup_by_key(request: Request):
         rel_objects = await asyncio.to_thread(_ipdb_registry.related_objects,
                                               result,
                                               allowed_sources=_scope_fset(request))
-        # 解析器状态与解析记录(#1048 D4)走 _lookup_key_out(与新端点同一份)
-        return _lookup_key_out(key.type, key.value, key.raw, result,
-                               _key_related(key), rel_objects, key=key)
+        # 解析器状态与解析记录(#1048 D4)走 _lookup_key_out(与新端点同一份);
+        # 慢路可能读键库,放线程(同上,不堵事件循环;修批2 建议改1)
+        return await asyncio.to_thread(
+            _lookup_key_out, key.type, key.value, key.raw, result,
+            _key_related(key), rel_objects, key=key,
+            allowed_sources=_scope_fset(request))
     key_type = "ipv6" if addr.version == 6 else "ipv4"
     result = await asyncio.to_thread(_batch_pool.single_lookup, q,
                                      _scope_fset(request))
@@ -1719,8 +1771,10 @@ async def lookup_by_key(request: Request):
     out["ip"] = q   # #940 同款:回显请求原串
     rel_objects = await asyncio.to_thread(_ipdb_registry.related_objects, out,
                                           allowed_sources=_scope_fset(request))
-    return _lookup_key_out(key_type, addr.compressed, q, out, [],
-                           rel_objects)
+    # IP 键不带 resolutions(慢路不存在),装配同样放线程(同函数内其他
+    # 键库读取同待遇;修批2 建议改1)
+    return await asyncio.to_thread(_lookup_key_out, key_type, addr.compressed,
+                                   q, out, [], rel_objects)
 
 
 def _related_stix_fetcher(
@@ -1982,10 +2036,11 @@ async def stix_bundle_by_key(request: Request):
     rel_objects = await asyncio.to_thread(_ipdb_registry.related_objects,
                                           result_dict, allowed_sources=scope)
     # 原样块 = 接口 JSON 整份(设计 6.6):和 GET /api/lookup?q= 同一份装配,
-    # 解析器状态与解析记录一并带上(#1048 D4)
-    key_out = lookup_key_out_dict(_lookup_key_out(
-        key_type, key_value, raw_input, result_dict, related, rel_objects,
-        key=res_key))
+    # 解析器状态与解析记录一并带上(#1048 D4);慢路可能读键库,放线程
+    # (不堵事件循环;修批2 建议改1)
+    key_out = lookup_key_out_dict(await asyncio.to_thread(
+        _lookup_key_out, key_type, key_value, raw_input, result_dict,
+        related, rel_objects, key=res_key, allowed_sources=scope))
     try:
         bundle = await asyncio.to_thread(_bundle_endpoint_payload, key_out,
                                          inp, groups, rel_objects, scope,
