@@ -528,7 +528,7 @@ def test_budget_deadline_harvests_completed_inflight(tmp_path, server):
         mgr, task, index=idx, sources=[src], spec=server.spec(),
         resolver_state=st, obs_root=obs, round_id="20261212-030007",
         now_fn=_fixed_now, max_names=100, round_max_min=0.01,
-        concurrency=2, query_lifetime_s=1.0, retry_delay_s=60,
+        concurrency=2, query_lifetime_s=3.0, retry_delay_s=60,
         max_retries=3, progress_every=1000)
     assert record["state"] == "partial"
     # 预算线 0.6s:到线时第一波 2 个查询(串行 0.4s/应答)还没回,
@@ -604,9 +604,10 @@ def test_budget_line_crossed_no_extra_dispatch_wave(tmp_path, server):
 
 def test_budget_harvest_first_attempt_timeout_not_final_failed(
         tmp_path, server):
-    """D3b 修批复审 P2-3:预算到点补收的名字若只是首试超时(重试额度
-    还没用完),不记最终失败——与早几毫秒进重试队列的同类名字同口径,
-    下轮排第 2 段优先补查,不降到第 4 段末尾。"""
+    """D3b 修批复审 P2-3/P2-2:预算到点补收的名字若只是首试超时(重试
+    额度还没用完),不记最终失败、也不算已应答——记账/日志/排序状态与
+    主循环里进重试队列的同类名字同口径归「没轮到」,下轮排第 2 段优先
+    补查,不降到第 4 段末尾。"""
     data = tmp_path / "data"
     obs = data / "dns-obs"
     names = _round_names(3)
@@ -624,9 +625,18 @@ def test_budget_harvest_first_attempt_timeout_not_final_failed(
         query_lifetime_s=1.0, retry_delay_s=60, max_retries=3,
         progress_every=1000)
     assert record["state"] == "partial"
-    # 预算线 0.3s:只有第一个名字派出去且还没超时(1.0s),收尾补收
-    assert record["names_reached"] == 1
-    assert record["timeout"] == 1
+    # 预算线 0.3s:只有第一个名字派出去且还没超时(1.0s),收尾补收;
+    # 首试超时且重试额度没用完:不算已应答、不算超时(修批复审 P2-2,
+    # 记账口径与主循环对齐)
+    assert record["names_reached"] == 0
+    assert record["timeout"] == 0
+    # 补收的它 + 没派出去的另两个,全归「没轮到」(reached=0)
+    assert record["names_unreached"] == 3
+    # 记账行自洽:reached + unreached == total,各类之和 == reached
+    assert record["names_reached"] + record["names_unreached"] \
+        == record["names_total"] == 3
+    assert record["answered"] + record["nxdomain"] + record["nodata"] \
+        + record["servfail"] + record["timeout"] == record["names_reached"]
     harvested = [n for n in names if server.count(n, "A") == 1]
     assert len(harvested) == 1
     # 首试超时 + 重试额度没用完:归「没轮到」(第 2 段),不算最终失败
@@ -1187,6 +1197,7 @@ def test_record_probe_after_stop_spawns_no_thread(monkeypatch):
     卡点用替换公开名 threading.Thread.start(只拦 dns-probe 线程),
     不碰任何下划线名字,私名 patch 基线不动。"""
     calls = {"n": 0}
+    probe_starts = {"n": 0}   # 假线程工厂:探活线程起线程计数
 
     def probe(_spec):
         calls["n"] += 1
@@ -1199,6 +1210,7 @@ def test_record_probe_after_stop_spawns_no_thread(monkeypatch):
     def slow_start(self):
         if self.name == "dns-probe":
             # 只卡探活线程的起线程:此刻 record_probe 正持着实例锁
+            probe_starts["n"] += 1
             entered.set()
             release.wait(5.0)
         real_start(self)
@@ -1216,18 +1228,21 @@ def test_record_probe_after_stop_spawns_no_thread(monkeypatch):
 
     thread_a = threading.Thread(target=do_record_probe, name="recorder")
     thread_a.start()
-    assert entered.wait(5.0)      # A 已持锁卡在起线程上
-    b_done = threading.Event()
+    try:
+        assert entered.wait(5.0)      # A 已持锁卡在起线程上
+        b_done = threading.Event()
 
-    def do_stop():
-        st.stop()
-        b_done.set()
+        def do_stop():
+            st.stop()
+            b_done.set()
 
-    thread_b = threading.Thread(target=do_stop, name="stopper")
-    thread_b.start()
-    # 修好的 stop() 会被实例锁挡住;旧实现(锁外置停)立刻返回
-    assert not b_done.wait(0.3), (
-        "stop() 在 record_probe 还持锁起线程时就返回了:互斥失效")
+        thread_b = threading.Thread(target=do_stop, name="stopper")
+        thread_b.start()
+        # 修好的 stop() 会被实例锁挡住;旧实现(锁外置停)立刻返回
+        assert not b_done.wait(0.3), (
+            "stop() 在 record_probe 还持锁起线程时就返回了:互斥失效")
+    finally:
+        release.set()   # 断言失败也要放行线程 A,免得它白等满超时
     release.set()
     thread_a.join(5.0)
     thread_b.join(5.0)
@@ -1243,6 +1258,13 @@ def test_record_probe_after_stop_spawns_no_thread(monkeypatch):
     time.sleep(0.3)   # 旧实现此处探活线程还在 0.05s 步进重探
     assert calls["n"] == settled
     assert st._stopped is True
+    assert probe_starts["n"] == 1
+    # 修批复审 P2-1:停了以后再探活失败,不许再起探活线程、不再探活
+    st.record_probe(False, "still down")
+    assert not any(t.name == "dns-probe" for t in threading.enumerate())
+    time.sleep(0.3)   # 若被起了,退避 0.05s 步进内必已发出探活/起线程
+    assert calls["n"] == settled
+    assert probe_starts["n"] == 1
 
 
 def test_set_next_retry_at_override():

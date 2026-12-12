@@ -591,10 +591,6 @@ def _run_round_body(
     reached = 0
     reached_names: set[str] = set()
     this_failed_names: set[str] = set()
-    # 补收时重试额度还没用完的超时/SERVFAIL 名字:不算最终失败,
-    # 与主循环里进重试队列的同类名字同口径归「没轮到」(D3b 修批复审
-    # P2-3),下轮第 2 段优先补查
-    budget_retry_unfinished: set[str] = set()
     consecutive_timeouts = 0
     abort_reason: str | None = None
     state = "done"
@@ -713,26 +709,30 @@ def _run_round_body(
                     return_when=cf.FIRST_COMPLETED)
 
     # 线程池收尾的 shutdown 已等在飞线程跑完(D3b 评审 P2-1):退出
-    # 后对没抛异常的 future 补收一次——只写行、计 reached,不再往
-    # 重试队列塞新项(已到退出点,重试没有下一次了);抛异常的结果
-    # 丢弃(query_one_name 自身兜异常,此处只是保险)。
+    # 后对没抛异常的 future 补收一次——重试额度没用完的失败例外
+    # (见循环内注释),其余写行、计 reached;不再往重试队列塞新项
+    # (已到退出点,重试没有下一次了);抛异常的结果丢弃
+    # (query_one_name 自身兜异常,此处只是保险)。
     for f in [f for f in inflight if f.done()]:
         name, _attempt = inflight.pop(f)
         try:
             outcome = f.result()
         except Exception:
             continue
+        if outcome.kind in _FINAL_FAILED_KINDS and _attempt < max_retries:
+            # 重试额度没用完的超时/SERVFAIL:不算已应答、不写行,与
+            # 主循环里进重试队列的同类名字同口径归「没轮到」(D3b 修批
+            # 复审 P2-2,记账/日志/排序状态三处对齐)——自然落进
+            # set(ordered) - reached_names,下轮第 2 段优先补查
+            continue
         reached += 1
         counters["reached"] = reached
         reached_names.add(name)
         kind_counts[outcome.kind] += 1
         if outcome.kind in _FINAL_FAILED_KINDS:
-            # 重试额度没用完的不算最终失败(D3b 修批复审 P2-3);
-            # 重试耗尽的才进第 4 段
-            if _attempt >= max_retries:
-                this_failed_names.add(name)
-            else:
-                budget_retry_unfinished.add(name)
+            # 能进这里的最终失败只剩重试耗尽的(额度没用完的上面已挡),
+            # 进第 4 段
+            this_failed_names.add(name)
         for row in outcome.rows:
             writer.write_row(row)
             counters["rows"] = writer.row_count
@@ -781,8 +781,8 @@ def _run_round_body(
     if state in _dns_obs.FINISHED_ROUND_STATES:
         write_order_state(obs_root, advance_order_state(
             prev, this_failed=this_failed_names,
-            this_unreached=(set(ordered) - reached_names)
-            | budget_retry_unfinished, round_id=round_id))
+            this_unreached=set(ordered) - reached_names,
+            round_id=round_id))
     logger.info(
         "resolve round %s: state=%s names=%d reached=%d answered=%d "
         "nxdomain=%d nodata=%d servfail=%d timeout=%d rows=%d duration=%.1fs",
