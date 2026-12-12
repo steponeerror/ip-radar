@@ -511,6 +511,15 @@ def test_case15_startup_seed_archives_once_and_skips_on_restart(tmp_path):
     seeded3 = seed_unarchived_sources([s1, s2], root=root2,
                                       now_fn=lambda: FIXED_NOW)
     assert seeded3 == ["seedtwo"]
+    # 已归档源纪元推进也不重播(留档追赶归 H2 重建接入点,不归播种):
+    # 重播会让 restart 每次把新纪元补进留档,与「播种只补首建」语义相悴。
+    _commit_store(s1)                                  # s1 推进到纪元 2
+    seeded4 = seed_unarchived_sources([s1], root=root2,
+                                      now_fn=lambda: FIXED_NOW)
+    assert seeded4 == []
+    with RetentionReader.open(root2) as rd:
+        sv = rd.lookup("md5:" + "a" * 32)[0][1]
+    assert sv.rounds == 1                              # rounds 未推进
 
 
 def test_lifespan_starts_seed_thread_and_clean_on_empty_dir(monkeypatch):
