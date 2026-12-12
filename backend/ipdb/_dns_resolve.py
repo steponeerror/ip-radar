@@ -374,10 +374,10 @@ def _resolve_lane_guard(
     收口)都保证:rounds.ndjson 补一条 failed 记账行 + finish_ops_round
     释放车道。仿 _ops_rounds.ops_lane_guard 的结构,但绝不碰
     _ops_store.append_ledger(解析轮不进「历史执行」表,D3 任务书坑 2);
-    failed 兑底行只补一条(flags['record_written'] 防回声,哲学 3)。
+    failed 兜底行只补一条(flags['record_written'] 防回声,哲学 3)。
 
     flags 由轮体维护:record_written(记账行已落盘)/ finished(车道
-    已收口),供兑底面判重。"""
+    已收口),供兜底面判重。"""
 
     def _fail(reason: str) -> None:
         if not flags["record_written"]:
@@ -591,6 +591,10 @@ def _run_round_body(
     reached = 0
     reached_names: set[str] = set()
     this_failed_names: set[str] = set()
+    # 补收时重试额度还没用完的超时/SERVFAIL 名字:不算最终失败,
+    # 与主循环里进重试队列的同类名字同口径归「没轮到」(D3b 修批复审
+    # P2-3),下轮第 2 段优先补查
+    budget_retry_unfinished: set[str] = set()
     consecutive_timeouts = 0
     abort_reason: str | None = None
     state = "done"
@@ -663,6 +667,16 @@ def _run_round_body(
                 _handle(f)
             if state == "failed":
                 break
+            # 「全部做完退出」与预算到线都排在派发之前(D3b 修批复审
+            # P2-1):等待期间越过预算线时,这一轮收割完一个新查询都
+            # 不派,直接 partial——旧顺序先派发后检查,到线瞬间还会
+            # 按空闲槽位再多派最多一轮
+            if not inflight and next_idx >= len(to_process) \
+                    and not retry_heap:
+                break  # 全部处理完
+            if clock_fn() >= deadline:
+                state = "partial"
+                break
             # 派发:优先派发已满 retry_delay_s 的重试项,再派新名字
             now_c = clock_fn()
             while len(inflight) < concurrency:
@@ -679,19 +693,15 @@ def _run_round_body(
                 inflight[fut] = (nxt, nattempt)
                 now_c = clock_fn()
             if not inflight:
-                if next_idx >= len(to_process) and not retry_heap:
-                    break  # 全部处理完
-                # 只剩未到期重试项:可取消等到最近到期点
-                wait_due = retry_heap[0][0] - clock_fn()
+                # 只剩未到期重试项:可取消等到最近到期点(预算到线
+                # 已在派发前拦下,这里 budget 必为正)
                 budget = deadline - clock_fn()
+                wait_due = retry_heap[0][0] - clock_fn()
                 wait_for = min(max(wait_due, 0.05), max(budget, 0.05), 0.5)
                 if task.token.wait(wait_for):
                     state = "cancelled"
                     break
                 continue
-            if clock_fn() >= deadline:
-                state = "partial"
-                break
             # 等任一完成 / 重试到期 / 取消 / 死线(短窗轮询,取消及时)
             next_retry_due = retry_heap[0][0] - clock_fn() if retry_heap \
                 else None
@@ -701,6 +711,31 @@ def _run_round_body(
                 timeout_s = min(timeout_s, max(next_retry_due, 0.05))
             cf.wait(list(inflight.keys()), timeout=max(timeout_s, 0.02),
                     return_when=cf.FIRST_COMPLETED)
+
+    # 线程池收尾的 shutdown 已等在飞线程跑完(D3b 评审 P2-1):退出
+    # 后对没抛异常的 future 补收一次——只写行、计 reached,不再往
+    # 重试队列塞新项(已到退出点,重试没有下一次了);抛异常的结果
+    # 丢弃(query_one_name 自身兜异常,此处只是保险)。
+    for f in [f for f in inflight if f.done()]:
+        name, _attempt = inflight.pop(f)
+        try:
+            outcome = f.result()
+        except Exception:
+            continue
+        reached += 1
+        counters["reached"] = reached
+        reached_names.add(name)
+        kind_counts[outcome.kind] += 1
+        if outcome.kind in _FINAL_FAILED_KINDS:
+            # 重试额度没用完的不算最终失败(D3b 修批复审 P2-3);
+            # 重试耗尽的才进第 4 段
+            if _attempt >= max_retries:
+                this_failed_names.add(name)
+            else:
+                budget_retry_unfinished.add(name)
+        for row in outcome.rows:
+            writer.write_row(row)
+            counters["rows"] = writer.row_count
 
     # 全做完且受 max_names 截断 → partial(design.md §3.5:没轮到的
     # 下轮排第 2 段)
@@ -746,7 +781,8 @@ def _run_round_body(
     if state in _dns_obs.FINISHED_ROUND_STATES:
         write_order_state(obs_root, advance_order_state(
             prev, this_failed=this_failed_names,
-            this_unreached=set(ordered) - reached_names, round_id=round_id))
+            this_unreached=(set(ordered) - reached_names)
+            | budget_retry_unfinished, round_id=round_id))
     logger.info(
         "resolve round %s: state=%s names=%d reached=%d answered=%d "
         "nxdomain=%d nodata=%d servfail=%d timeout=%d rows=%d duration=%.1fs",

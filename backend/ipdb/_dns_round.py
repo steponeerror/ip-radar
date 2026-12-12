@@ -384,9 +384,16 @@ class ResolverState:
         """仅 configured 起线程;off/invalid 直接 False、零线程零包。"""
         if self._spec.kind != "configured":
             return False
-        if self._thread is not None and self._thread.is_alive():
-            return True
-        self._stopped = False
+        with self._lock:
+            if self._thread is not None and self._thread.is_alive():
+                return True
+            self._stopped = False
+            return self._spawn_probe_thread_locked()
+
+    def _spawn_probe_thread_locked(self) -> bool:
+        """须持 self._lock 调用:置新 stop_event 并起探活线程。「判没
+        停过 + 起线程」同一把锁(D3b 评审 P2-2):record_probe 的自动
+        重启与 stop() 并发时,不会在 stop() 之后又起一个线程。"""
         stop_event = threading.Event()
         self._stop_event = stop_event
         self._thread = threading.Thread(
@@ -423,10 +430,14 @@ class ResolverState:
             logger.exception("dns-probe: probe loop crashed")
 
     def stop(self) -> None:
-        """只 set 不 join。"""
-        self._stopped = True
-        if self._stop_event is not None:
-            self._stop_event.set()
+        """只 set 不 join。与起线程同一把锁(D3b 修批复审 P1-1):
+        record_probe 的自动重启正持锁走进起线程时,stop() 在锁外等到
+        它出来才置停,不会出现「stop() 已返回、新探活线程才挂上去」
+        的竞态;所有持锁块只做内存读写和起线程,这里等锁不会死锁。"""
+        with self._lock:
+            self._stopped = True
+            if self._stop_event is not None:
+                self._stop_event.set()
 
     # ── 公有更新口(#1049 D3,D2 评审备忘 2 + design.md §4.1)──
 
@@ -438,7 +449,6 @@ class ResolverState:
         configured 置 unreachable 并在未叫停且线程已退出时自动重启
         start_background()(与 _probe_loop 的成功即收线程配套:熔断
         时探活线程多半已退出,重启让它继续盯)。"""
-        restart = False
         with self._lock:
             self._checked_at = _format_now_utc(self._now_fn())
             if ok:
@@ -450,11 +460,11 @@ class ResolverState:
                                    self._spec.raw, err)
                 if not self._stopped and (
                         self._thread is None or not self._thread.is_alive()):
-                    restart = True
-        if restart:
-            # 同一实例重启(start_background 自带在飞检查);不持锁调用
-            # ——新线程体随后自会拿 _lock,此处先拿无必要
-            self.start_background()
+                    # 同一实例重启:判「没停过」与起线程在同一把锁里
+                    # 走持锁内部版(D3b 评审 P2-2),不再释放锁后才
+                    # start_background——旧行为与 stop() 并发时会在
+                    # stop() 之后又起一个线程
+                    self._spawn_probe_thread_locked()
 
     def set_next_retry_at(self, iso_utc: str | None) -> None:
         """写/清重试窗口覆盖值(design.md §4.1);清空后 next_round_at
@@ -463,8 +473,12 @@ class ResolverState:
             self._next_retry_at = iso_utc
 
     def join_for_test(self, timeout: float = 5.0) -> None:
-        if self._thread is not None and self._thread.is_alive():
-            self._thread.join(timeout=timeout)
+        # 持锁取引用、锁外 join:join 等线程退出,线程体里会拿锁,
+        # 持锁 join 会自等
+        with self._lock:
+            thread = self._thread
+        if thread is not None and thread.is_alive():
+            thread.join(timeout=timeout)
 
     # ── 时刻与快照 ──
 
@@ -712,7 +726,8 @@ class DnsRoundScheduler:
         first_deploy_poll_s 轮询);通了后每 first_deploy_poll_s 尝试占道
         最多 first_deploy_poll_max 次(热启动几分钟内起跑),仍占不上则
         转入 30 分钟 × 4 次标准重试,全失败写 skipped 记账行(冷启动兜底;
-        skipped 行落盘后 rounds.ndjson 存在,重启后不再反复判首次部署)。"""
+        skipped 行落盘后 rounds.ndjson 存在,重启后不再反复判首次部署);
+        首跑判 failed 也转入标准重试周期(D3b 评审 P2-3),不白等到明天。"""
         due = _parse_iso_utc(
             compute_next_round_at(self._resolve_at, self._now_fn()))
         while not self._stop_event.is_set() and self._state.status != "ok":
@@ -726,8 +741,13 @@ class DnsRoundScheduler:
             for _ in range(self._first_deploy_poll_max):
                 task, _reason = self._manager.start_ops_round("resolve")
                 if task is not None:
-                    self._run(task)
-                    return
+                    # 跑完 done / partial / cancelled 才算今天有交代
+                    # (D3b 评审 P2-3):failed(或轮体崩了拿不到记账)
+                    # 落入标准重试周期,不等到明天
+                    state = (self._run(task) or {}).get("state")
+                    if state in ("done", "partial", "cancelled"):
+                        return
+                    break
                 if self._wait_fn(self._stop_event, self._first_deploy_poll_s):
                     return
         # 探活始终未通(到点了)或轮询占道用尽:标准重试周期接手
