@@ -645,10 +645,10 @@ describe("ResultTable STIX export (fetch+blob, Q1-B companion)", () => {
     renderWithI18n(<ResultTable results={[lowConfSingle]} />);
     fireEvent.click(screen.getByRole("button", { name: /Export STIX/i }));
 
-    // #1017 裁定 ③:IP 行也走统一端点 GET /api/stix?q=(导出的 bundle 带
+    // #1017 裁定 ③:IP 行也走统一端点 GET /api/stix/bundle?q=(导出的 bundle 带
     // 团伙对象和署名链接);文件名维持 IP 行旧口径 stix-<ip>.json。
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(
-      "/api/stix?q=203.0.113.5",
+      "/api/stix/bundle?q=203.0.113.5",
       { headers: { "x-ipradar-client": "web" } },
     ));  // apiFetch:demo 守卫与其它查询同规
     await waitFor(() => expect(createObjectURL).toHaveBeenCalled());
@@ -1006,7 +1006,7 @@ const ipA: LookupResult = {
 const ipB: LookupResult = { ...ipA, ip: "1.1.1.1" };
 
 // #678 F1b:详情面板展开时 lookupKey(GET /api/lookup?q=,契约 §3)与
-// 非 IP 行 STIX 导出(GET /api/stix?q=,契约 §4)都走 global fetch;
+// 非 IP 行 STIX 导出(GET /api/stix/bundle?q=,契约 §4)都走 global fetch;
 // 按 URL 前缀分流的桩(lookupKey 恒回 resolver.configured=false + related)。
 // #1017 B3:第三个参数 relatedObjects 桩住 /api/lookup?q= 的 related_objects
 // (undefined = 老后端不回这个键,[] = 回空列表,两种空态分开测)。
@@ -1324,7 +1324,7 @@ describe("ResultTable mixed batch (#678 切法一 F1a)", () => {
     vi.unstubAllGlobals();
   });
 
-  it("非 IP 单行:顶栏 STIX 导出可用,走 /api/stix?q=<键>(契约 §4)", async () => {
+  it("非 IP 单行:顶栏 STIX 导出可用,走 /api/stix/bundle?q=<键>(契约 §4)", async () => {
     const fetchMock = routeFetch([]);
     const downloads: string[] = [];
     const clickSpy = vi
@@ -1337,7 +1337,7 @@ describe("ResultTable mixed batch (#678 切法一 F1a)", () => {
     expect(btn).toBeEnabled();   // F1a 时禁用,F1b 接上统一端点后放开
     fireEvent.click(btn);
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(
-      "/api/stix?q=evil.com",
+      "/api/stix/bundle?q=evil.com",
       { headers: { "x-ipradar-client": "web" } },
     ));
     await waitFor(() => expect(downloads).toEqual(["stix-evil.com-fcde8088.json"]));
@@ -1359,7 +1359,7 @@ describe("ResultTable mixed batch (#678 切法一 F1a)", () => {
     renderWithI18n(<ResultTable results={[obsUrl]} />);
     fireEvent.click(screen.getByRole("button", { name: /Export STIX/i }));
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(
-      "/api/stix?q=http%3A%2F%2Fcdn.example.net%2Fa.js",
+      "/api/stix/bundle?q=http%3A%2F%2Fcdn.example.net%2Fa.js",
       expect.anything(),
     ));
     await waitFor(() => expect(downloads).toEqual(["stix-http-cdn.example.net-a.js-281a9940.json"]));
@@ -1382,7 +1382,7 @@ describe("ResultTable mixed batch (#678 切法一 F1a)", () => {
       renderWithI18n(<ResultTable results={[obsUrl]} />);
       fireEvent.click(screen.getByRole("button", { name: /Export STIX/i }));
       await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(
-        "/api/stix?q=http%3A%2F%2Fcdn.example.net%2Fa.js",
+        "/api/stix/bundle?q=http%3A%2F%2Fcdn.example.net%2Fa.js",
         expect.anything(),
       ));
       await waitFor(() => expect(downloads).toEqual(["stix-http-cdn.example.net-a.js-281a9940.json"]));
@@ -1449,7 +1449,7 @@ describe("ResultTable mixed batch (#678 切法一 F1a)", () => {
     expect(name.length).toBeLessThan(100);
     expect(name).not.toMatch(/[:/?#]/);
     expect(name).toMatch(/^stix-.*\.json$/);
-    expect(fetchMock).toHaveBeenCalledWith(`/api/stix?q=${encodeURIComponent(longUrl.key)}`, expect.anything());
+    expect(fetchMock).toHaveBeenCalledWith(`/api/stix/bundle?q=${encodeURIComponent(longUrl.key)}`, expect.anything());
     clickSpy.mockRestore();
     vi.unstubAllGlobals();
   });

@@ -220,7 +220,7 @@ function ResolverRecordsTable({ res, onRelatedKeyQuery, t }: {
 
 export function ObservableDetailPanel({ r, onExportStix, onRelatedKeyQuery }: {
   r: ObservableResult;
-  // 导出当前行的 STIX(非 IP 行走 GET /api/stix?q=,失败提示条在 ResultTable)
+  // 导出当前行的 STIX(统一走 GET /api/stix/bundle?q=,失败提示条在 ResultTable;两个老 STIX 端点后端保留但界面不再调)
   onExportStix: () => void;
   // 点关联项 = 把该键填进输入框并发起查询(现有查询流程,LookupView 接线)
   onRelatedKeyQuery?: (key: string) => void;

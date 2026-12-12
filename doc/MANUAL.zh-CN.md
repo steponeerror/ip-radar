@@ -121,7 +121,7 @@
 
 点开一个查询对象的行,详情面板依次是:查询对象自己的信息、情报证据、解析记录、关联项;带出关联对象时多一段;域名和网址行还有按主域名反查的一段,点开家族名再多一段:
 
-- **查询对象信息**:类型、标准写法(点一下复制)、导出 STIX 的按钮。
+- **查询对象信息**:类型、标准写法(点一下复制)、导出 STIX 的按钮(按钮调 `GET /api/stix/bundle?q=`,下载完整 STIX 2.1 bundle)。
 - **情报证据**:报过这个查询对象的每个源各一块,内容与 IP 行一样——判定、置信度、标签、恶意软件家族、首见与末见。文件哈希行除外:没有组级置信度数字,只有结论。
 - **解析记录**:解析器开着(`IP_RADAR_RESOLVER` 配了地址)时,这里列出本站解析器最近查到的这个域名的答案——地址、别名、「这个名字不存在」都算,每条带查询时间与存活时间;「值」可点,点一下就查那个地址或别名。答案分两组:「当前」是最近一轮解析查到的,「历史」是更早轮次的(最多列 50 条,超出时提示还剩多少条)。这些是每天一轮解析存下来的记录,不是实时查询:域名刚换地址,这里可能还是旧答案。解析器没开、还没轮到它、或这个查询对象不在每天解析的名单里时,状态行会说明原因。文件哈希行没有解析记录,不出这一段。
 - **关联项**:它所属的主域名(`a.b.example.com` → `example.com`;URL 取主机名再算)。点一下就查那个主域名——它自己有没有证据,看证据索引里有没有它这一行(threatfox、tweetfeed 的域名行和 URLhaus 的域名主机行都会直接给主域名挂证据);这条「属于」关系本身不带首见 / 末见 / 观察数。
@@ -134,7 +134,7 @@
 - 查询接口不解析、不出网;批量里域名 / URL / 文件哈希的行排在 IP 行之后返回,这类行多的时候后半段会慢一些。
 - 查文件哈希不打分、不出置信度数字,只出三种结论之一:恶意(至少一个情报源有指控行)、未查出(没有情报源列过它——这是「没有记录」,不是「干净」)、非恶意(只有良性情报源明确说过);STIX 导出只有恶意才出 indicator,且不带 confidence;CSV 导出的 `verdict` 列写这三个结论词之一(`malicious` / `not_found` / `benign`),`verdict_confidence` 列留空。
 
-**关联对象(勒索团伙归属)**:证据里有 Ransomware.live 时,域名 / URL / 文件哈希行的详情面板才多一段**关联对象**:这个键属于哪个勒索团伙(名字链到 ransomware.live 的团伙页,有别名、首见年份和 ATT&CK 群组编号时一并给出)、这个团伙用了哪些攻击技术与工具(各链到自己的 ATT&CK 页;超过 12 条收进「展开全部」),以及团伙之间的改名与承继关系。IP 行没有这一段:它的 Ransomware.live 证据在证据块里多一行「团伙: <名> · Source: Ransomware.live」署名(团伙被过滤掉的证据行也仍保留「Source: Ransomware.live」署名链接)。这些关系只用来了解背景,不参与判定和置信度。按行的 STIX 导出会把这些对象连同署名一起带出。
+**关联对象(勒索团伙归属)**:证据里有 Ransomware.live 时,域名 / URL / 文件哈希行的详情面板才多一段**关联对象**:这个键属于哪个勒索团伙(名字链到 ransomware.live 的团伙页,有别名、首见年份和 ATT&CK 群组编号时一并给出)、这个团伙用了哪些攻击技术与工具(各链到自己的 ATT&CK 页;超过 12 条收进「展开全部」),以及团伙之间的改名与承继关系。IP 行没有这一段:它的 Ransomware.live 证据在证据块里多一行「团伙: <名> · Source: Ransomware.live」署名(团伙被过滤掉的证据行也仍保留「Source: Ransomware.live」署名链接)。这些关系只用来了解背景,不参与判定和置信度。页面的 STIX 导出(`GET /api/stix/bundle?q=`)与旧键端点(`GET /api/stix?q=`)都会把这些对象连同署名一起带出。
 
 ### 逐类型威胁证据
 
@@ -165,9 +165,9 @@
 
 **CSV**——结果表上方的 `Export CSV` 按钮把当前结果全量导出,带完整证据深度:29 列,含融合判定 + 置信度、逐类型标签与恶意软件家族、去重后的家族词元(`detail_families`)、注册局登记组织名(`org_name`,RIPE/AFRINIC/APNIC/ARIN 注册数据)、聚合的 `reporter_total` / `corroborated` / `verdict_conflict`、跨源最早 `first_seen` / 最晚 `last_seen`、最高源可靠性,以及资产属性全集。可能被电子表格当公式执行的值会加前缀,恶意 feed 数据保持文本。展开超过 50,000 行时自动转为下载模式(表格模式关闭——见[查询](#2-查询))。域名 / URL / 文件哈希的行同样进 CSV:IP 那一列放查询对象,多一列「类型」,后面的证据列与表格一致。导出里含 Ransomware.live 证据时,数据行之后多一行 `Source: Ransomware.live,https://www.ransomware.live`(后补空单元格到表头列数;表格与超过 5 万行的下载两种模式都一样;重新上传该文件时这一行会被计为 1 条无效行)。
 
-**STIX 2.1**——`GET /api/lookup/{ip}/stix` 返回该地址的 STIX 2.1 bundle:每个贡献源一个 identity、地址本身的 IPv4/IPv6 地址对象(按地址族二选一)、它的 location 与 autonomous system(解析得到时才有)、把这些对象连起来的 relationship,以及每条指控分类一个 indicator——带着与 API 相同的逐源证据,外加合并后的恶意软件家族作 `labels` 与一条 `ipradar-detail-summary` 外部引用(家族、首见、末见,只按指控行计算)(纯存档证据不作指控,不产 indicator)。非 IP 的查询对象走 `GET /api/stix?q=<查询对象>`:查询对象本身作 domain-name、url 或 file 对象(文件哈希带 `hashes` 映射),每条指控分类一个同样形状的 indicator,查询对象是子域名、或 URL 的主机名是子域名时,再加一条指向主域名的 `related-to` relationship。镜像内置 `stix2` 库,开箱即用——对接原生讲 STIX 的 SIEM 很顺手。结果表上方的 **Export STIX** 按钮产出同一个 bundle(多行时按钮不可用:域名 / URL / 哈希行在详情面板里导出,IP 行请单独查询)。
+**STIX 2.1（新端点——页面导出默认）**——`GET /api/stix/bundle?q=<查询对象>` 返回新模型 bundle,四种键型(IP / 域名 / URL / 文件哈希)都走它。页面结果表上方的 **Export STIX** 按钮(单行导出,IP 行也在内)与非 IP 详情面板里的按钮产出的都是这一形状(多行时顶栏按钮不可用:域名 / URL / 哈希行在详情面板里导出,IP 行请单独查询)。对象种类:每个贡献源一个 `identity`、查询对象本身的 `IPv4` / `IPv6` 地址对象或 `domain-name` / `url` / `file` 对象、解析得到时的 `location` 与 `autonomous system`、把这些对象连起来的 `relationship`,每条指控分类一个 `indicator`(家族名合并作 `labels`,与旧端点一致);新模型另有四类:`report` 总结对象(原样携带单查回应块 `x_ipradar_lookup`——其来源就是 `GET /api/lookup?q=` 的回应 JSON——以及原始证据行 `x_ipradar_evidence`)、非指控证据行的 `observed-data`、良性分类组的 `opinion`、指控证据里点名的恶意软件家族的 `malware`。对象 id 是确定性的(同样输入得同样 id);bundle 的 `id` 与时间戳字段(`created`、`modified`、`published`、`x_ipradar_asof`)每次请求都不同。批量接口(`/api/query/stream`、`/api/upload/stream`)不生成 STIX——要导出请按查询对象走这个端点。镜像内置 `stix2` 库,开箱即用。
 
-**按查询对象导出**——`q` 是 IP 时,`GET /api/stix?q=` 在该 IP 没有 Ransomware.live 证据时返回与 `/api/lookup/{ip}/stix` 相同的内容;有这类证据时,会在原对象后面追加团伙与关系对象。IP 行的导出走结果表行上的按钮,调的就是这个接口。
+**STIX 2.1（旧端点，保留兼容）**——`GET /api/lookup/{ip}/stix` 返回该地址的 STIX 2.1 bundle:每个贡献源一个 identity、地址本身的 IPv4/IPv6 地址对象(按地址族二选一)、它的 location 与 autonomous system(解析得到时才有)、把这些对象连起来的 relationship,以及每条指控分类一个 indicator——带着与 API 相同的逐源证据,外加合并后的恶意软件家族作 `labels` 与一条 `ipradar-detail-summary` 外部引用(家族、首见、末见,只按指控行计算)(纯存档证据不作指控,不产 indicator)。非 IP 的查询对象走 `GET /api/stix?q=<查询对象>`:查询对象本身作 domain-name、url 或 file 对象(文件哈希带 `hashes` 映射),每条指控分类一个同样形状的 indicator,查询对象是子域名、或 URL 的主机名是子域名时,再加一条指向主域名的 `related-to` relationship。`q` 是 IP 时,`GET /api/stix?q=` 在该 IP 没有 Ransomware.live 证据时返回与 `/api/lookup/{ip}/stix` 相同的内容;有这类证据时,会在原对象后面追加团伙与关系对象。这两个旧端点为已有插件与旧集成原样保留,页面不再调用它们。
 
 ## 5. 管理台
 
@@ -265,7 +265,7 @@ python -m ipdb._eval --help           # 全部旗标(temporal、demand、readout
 | 身份 | 桶 | 限额 |
 |---|---|---|
 | 匿名(按 IP) | 批量查询(`query/stream`、`upload/stream`) | 12 / 分钟 |
-| 匿名(按 IP) | 单查(`lookup/{ip}`、`…/stix`) | 30 / 分钟 |
+| 匿名(按 IP) | 单查(`lookup/{ip}`、`…/stix`、`stix/bundle`) | 30 / 分钟 |
 | 匿名(按 IP) | 反查(`lookup/by-family`、`lookup/by-domain`、`lookup/related`) | 6 / 分钟,每页最多 50 条 |
 | API key(按 key) | 全部查询端点(含反查),共享一桶 | 60 / 分钟 |
 | 任何人(按 IP) | 管理台登录尝试 | 5 / 分钟 |
@@ -277,14 +277,15 @@ python -m ipdb._eval --help           # 全部旗标(temporal、demand、readout
 | 方法与路径 | 作用 | 鉴权 |
 |---|---|---|
 | `GET /api/lookup/{ip}` | 单查——完整融合结果 | key |
-| `GET /api/lookup/{ip}/stix` | 同上,STIX 2.1 bundle | key |
-| `GET /api/lookup?q=<查询对象>` | 单查——域名 / URL / 文件哈希;IP 也可以。返回 `key` / `result` / `related` / `resolver`。`related` / `related_objects` 只是单查回应里顺带的两小段;全部关系在 `GET /api/lookup/related` | key |
+| `GET /api/lookup/{ip}/stix` | 同上,STIX 2.1 bundle(旧形状,保留兼容) | key |
+| `GET /api/lookup?q=<查询对象>` | 单查——域名 / URL / 文件哈希;IP 也可以。返回 `key` / `result` / `related` / `resolver`。`related` / `related_objects` 只是单查回应里顺带的两小段;全部关系在 `GET /api/lookup/related`。它的回应 JSON 也是 `GET /api/stix/bundle?q=` 里 `report.x_ipradar_lookup` 块的来源 | key |
 | `GET /api/lookup/related?q=<查询对象>` | 一个查询对象(IP / 域名 / URL / 文件哈希)的全部关系——每种适用的关系一组,各带状态与一页条目;翻某一种的后续页带 `kind=`、`offset`、`limit`(≤ 200)。条目 = 方向 + 动词 + 对象 + 来源,不带判定;每个 `target` 都能直接喂给 `GET /api/lookup?q=` | key |
-| `GET /api/stix?q=` | 任意查询对象(IP / 域名 / URL / 哈希)的 STIX 2.1 bundle(对象种类见[导出](#4-导出)) | key |
+| `GET /api/stix?q=` | 任意查询对象(IP / 域名 / URL / 哈希)的 STIX 2.1 bundle(旧形状,保留兼容;对象种类见[导出](#4-导出)) | key |
+| `GET /api/stix/bundle?q=<查询对象>` | 新模型的 STIX 2.1 bundle——页面导出默认,任意键型(对象种类见[导出](#4-导出)) | key |
 | `GET /api/lookup/by-domain?q=<域名或 URL>` | 反查——`q` 的主域名名下被检举过的全部查询对象。只回键,不带判定。分页(`offset`、`limit` ≤ 200;`exclude` 用来排掉出发的那个键) | key |
 | `GET /api/lookup/by-family?name=<家族名>` | 反查——带着这个恶意软件家族名的全部查询对象,按原串精确匹配。回应形状同上 | key |
-| `POST /api/query/stream` | 批量查询,NDJSON 流 | key |
-| `POST /api/upload/stream` | 文件上传批量查询,NDJSON 流 | key |
+| `POST /api/query/stream` | 批量查询,NDJSON 流(不生成 STIX) | key |
+| `POST /api/upload/stream` | 文件上传批量查询,NDJSON 流(不生成 STIX) | key |
 | `GET /api/db-status` | 记录数、过期、预热标志、自动刷新状态 | key |
 | `GET /api/sources` | 源目录 + 健康;带域名 / URL / 哈希行的源多一格 `reverse_index`(`built` / `not_built`)和一个 `keys` 块(状态 `ok` / `lagging` / `not_built` / `unknown`、纪元号、写入时间、总条数与三类条数) | admin |
 | `PATCH /api/sources/{name}` | 启停源(`{"enabled": false}`) | admin |
@@ -346,7 +347,10 @@ curl -s -H "Authorization: Bearer $KEY" "http://127.0.0.1:8000/api/lookup?q=a.b.
 # → {"key":{"type":"domain","value":"a.b.example.com","raw":"a.b.example.com"},
 #     "result":{...同 IP 的融合结果...},"related":[{"relation":"subdomain-of","type":"domain","value":"example.com"}],
 #     "resolver":{"configured":false,"reachable":null}}
+curl -s -H "Authorization: Bearer $KEY" "http://127.0.0.1:8000/api/stix/bundle?q=a.b.example.com"
+# → 新形状,与页面 Export STIX 下载的相同(见第 4 节)
 curl -s -H "Authorization: Bearer $KEY" "http://127.0.0.1:8000/api/stix?q=a.b.example.com"
+# → 旧形状,保留兼容
 ```
 
 认不出的 `q`(包括空值)回 400,错误码 `invalid_key`。

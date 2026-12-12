@@ -6,6 +6,9 @@
 
 ### 新增 Added
 
+  - **页面「导出 STIX」统一切到新端点(#1027 / #678 刀 A3,2026-12-12)**:页面的 STIX 导出(IP、域名、URL、文件哈希四种行共用同一出口)从 `GET /api/stix?q=` 切到 `GET /api/stix/bundle?q=`,下载文件名规则不变,前端不解析响应内容;两个旧 STIX 端点(`GET /api/lookup/{ip}/stix`、`GET /api/stix?q=`)原样保留给已有插件与旧集成。双语手册第 4 节改写成新端点与旧端点两段,端点表补新端点一行、写明单查 JSON(`GET /api/lookup?q=`)是 `report.x_ipradar_lookup` 的来源、批量接口不生成 STIX,并补两种形状的 curl 示例;手册守卫扩展为同时扫描新构建模块(`backend/ipdb/_stix_build.py`)构造的对象类型并按新老端点分段校验手册。
+  - **The page's Export STIX switches to the new endpoint (#1027 / #678 cut A3, 2026-12-12)**: the UI's STIX export (one shared path for IP, domain, URL and file-hash rows) moves from `GET /api/stix?q=` to `GET /api/stix/bundle?q=`; the download filename rules are unchanged and the frontend stores the response as a blob without parsing it. The two legacy STIX endpoints (`GET /api/lookup/{ip}/stix`, `GET /api/stix?q=`) stay unchanged for existing plugins and integrations. Both manuals' section 4 now describes the bundle endpoint and the legacy endpoints as two separate paragraphs, the endpoint table gains the new-endpoint row, documents that the single-lookup JSON (`GET /api/lookup?q=`) is the source of `report.x_ipradar_lookup` and that the batch endpoints produce no STIX, and shows curl examples for both shapes; the manual guard test now also scans the object types constructed by the new build module (`backend/ipdb/_stix_build.py`) and checks the two manual paragraphs separately.
+
 ### 变更 Changed
 
 ### 修复 Fixed
