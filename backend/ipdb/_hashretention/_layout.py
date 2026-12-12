@@ -1,6 +1,6 @@
-"""留档存储层:路径与字节格式(H1,工单 #1042)。
+"""哈希留存存储层:路径与字节格式(H1,工单 #1042)。
 
-「留档」= 文件哈希被情报源列过的记录,源以后不再列出、我们自己继续保留的
+「哈希留存」= 文件哈希被情报源列过的记录,源以后不再列出、我们自己继续保留的
 那份(只给文件哈希做;代码一律用 retention,避开仓里已指「存档证据」的
 archive / has_archive,设计稿 §2.6)。本模块只管三件事:目录布局、键与
 定长值的字节格式、sources.json / index.lmdb.meta 两个旁证文件的读写。
@@ -47,7 +47,7 @@ ROW_COUNT_CAP = 255           # 封顶;255 = 255 或更多
 
 
 class RetentionError(Exception):
-    """留档操作失败(校验不过、映射到顶等);H2 接住记 _lag.json。"""
+    """哈希留存操作失败(校验不过、映射到顶等);H2 接住记 _lag.json。"""
 
 
 class RetentionBusy(RetentionError):
@@ -55,7 +55,7 @@ class RetentionBusy(RetentionError):
 
 
 class RetentionUnavailable(RetentionError):
-    """留档不可用:目录缺、.ptr 缺、格式版本不认(H3 接住:查询照常少留档行)。"""
+    """哈希留存不可用:目录缺、.ptr 缺、格式版本不认(H3 接住:查询照常少哈希留存行)。"""
 
 
 class StatsValue(NamedTuple):
@@ -71,7 +71,7 @@ class StatsValue(NamedTuple):
 
 
 def default_root() -> Path:
-    """缺省留档根目录:<data_dir>/hash-retention(设计稿 §1.1)。"""
+    """缺省哈希留存根目录:<data_dir>/hash-retention(设计稿 §1.1)。"""
     return data_dir() / "hash-retention"
 
 
@@ -236,14 +236,35 @@ def first_last_days(rows: list) -> tuple[int | None, int | None]:
 
 def read_sources(root: Path) -> dict:
     """sources.json → {"format":1,"next_id":N,"ids":{源名:编号}};缺文件给空态。
-    编号稳定不重用:删源后名字从文件里消失,编号与 next_id 留着(任务书 §4)。"""
+    编号稳定不重用:删源后名字从文件里消失,编号与 next_id 留着(任务书 §4)。
+    P2-4(修批 3):解不出、不是对象、ids 不是字典、编号越界、format 不认
+    → RetentionUnavailable(旧写法裸冒 ValueError/TypeError/OverflowError,
+    命令行上是 traceback 而不是 unavailable + 退出 2;meta 早已同口径)。"""
     p = sources_path(root)
     if not p.exists():
         return {"format": FORMAT_VERSION, "next_id": 1, "ids": {}}
-    data = json.loads(p.read_text(encoding="utf-8"))
-    data.setdefault("format", FORMAT_VERSION)
-    data.setdefault("next_id", 1)
-    data.setdefault("ids", {})
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise RetentionUnavailable(f"unreadable sources {p}: {exc}") from None
+    if not isinstance(data, dict):
+        raise RetentionUnavailable(f"sources {p}: not a JSON object")
+    if data.setdefault("format", FORMAT_VERSION) != FORMAT_VERSION:
+        raise RetentionUnavailable(
+            f"unsupported sources format {data.get('format')!r} in {p}")
+    ids = data.setdefault("ids", {})
+    if not isinstance(ids, dict):
+        raise RetentionUnavailable(f"sources {p}: 'ids' is not an object")
+    for name, sid in ids.items():
+        # 键里源编号只有 2 字节:越界或不是整数都当文件坏,不猜着读
+        if not isinstance(sid, int) or isinstance(sid, bool) \
+                or not (0 < sid <= 0xFFFF):
+            raise RetentionUnavailable(
+                f"sources {p}: source id out of range for {name!r}: {sid!r}")
+    nid = data.setdefault("next_id", 1)
+    if not isinstance(nid, int) or isinstance(nid, bool) \
+            or not (0 < nid <= 0x10000):
+        raise RetentionUnavailable(f"sources {p}: bad next_id {nid!r}")
     return data
 
 
