@@ -966,3 +966,133 @@ def test_done_records_cost_to_rebuild_cost_json(tmp_path):
     assert data["a"]["cost_s"] > 0
     assert isinstance(data["a"]["ts"], float)
     assert list(tmp_path.glob(".*.tmp")) == []   # 原子写:rename 后无残件
+
+
+# --- ops 车道让路(#1049 D3a):占道只认真跑着的源任务 + 已派发集合 ---
+
+class _GateSource:
+    """download / rebuild 各自阻在 Event 上的最小源桩(让路用例专用):
+    download 阻 = 任务停在 downloading,rebuild 阻 = 停在 loading。"""
+
+    def __init__(self, name, download_gate, rebuild_gate):
+        self.name = name
+        self.download_host = None
+        self.download_calls = 0
+        self._download_gate = download_gate
+        self._rebuild_gate = rebuild_gate
+
+    def download(self, token=None):
+        self.download_calls += 1
+        if not self._download_gate.wait(30):
+            raise RuntimeError("test download gate never released")
+        if token is not None and token.is_cancelled():
+            from ipdb._sources._download import CancelledError
+            raise CancelledError()
+
+    def rebuild(self, progress=None):
+        if not self._rebuild_gate.wait(30):
+            raise RuntimeError("test rebuild gate never released")
+
+
+def _states_by_source(snap):
+    return {t["source"]: t["state"] for t in snap["tasks"]}
+
+
+def test_ops_round_blocked_while_source_downloading_or_loading():
+    """T10a-①:源任务真跑着(downloading / loading)→ start_ops_round 回
+    (None, "sources");排队让路不放宽到放跑真重建(内存互斥保留面)。"""
+    for blocking in ("download", "rebuild"):
+        dl = threading.Event()
+        rb = threading.Event()
+        if blocking == "download":
+            rb.set()               # rebuild 即返:任务停在 downloading
+        else:
+            dl.set()               # download 即返:任务停在 loading(rebuild 阻)
+        m, by_name = _make_manager([_GateSource("a", dl, rb)], concurrency=1)
+        m.enqueue_batch(["a"])
+        want = "downloading" if blocking == "download" else "loading"
+        assert _wait_states(m, lambda s: _states_by_source(s).get("a") == want,
+                            timeout=10), f"任务没到 {want}"
+        task, reason = m.start_ops_round("resolve")
+        assert (task, reason) == (None, "sources")
+        dl.set()
+        rb.set()
+        assert _wait_states(m, lambda s: _states_by_source(s).get("a") == "done",
+                            timeout=10)
+
+
+def test_ops_round_yields_to_queued_source_and_defers_dispatch():
+    """T10a-②:源任务 queued(排队中,未派发)→ 解析轮占道成功;占道期间
+    即使恢复派发,排队任务也不出队;finish_ops_round 后照常被取走到 done。
+    同一批里钉双向互斥:轮在飞时另一轮回 (None, "round")。M1(占道集合
+    改回在飞四态)红在本用例占道那一步。"""
+    gate = threading.Event()
+    rebuild_gate = threading.Event()
+    m, by_name = _make_manager([_GateSource("a", gate, rebuild_gate)],
+                               concurrency=1)
+    m.pause()                      # worker 停摆 = 任务稳在 queued(公开缝)
+    m.enqueue_batch(["a"])
+    assert _wait_states(m, lambda s: _states_by_source(s).get("a") == "queued",
+                        timeout=10)
+    task, reason = m.start_ops_round("resolve")
+    assert reason is None and task is not None
+    # 双向:解析轮在飞,ops 轮回 (None, "round")(反之在 ③ 单独钉)
+    t2, r2 = m.start_ops_round("health")
+    assert (t2, r2) == (None, "round")
+    m.resume()                     # 派发恢复,但轮占道 → worker 仍停摆
+    # 缺席观察(无事件面,短窗探一次):排队任务没被取走、没翻 downloading
+    time.sleep(0.3)
+    assert by_name["a"].download_calls == 0
+    states = _states_by_source(m.snapshot())
+    assert states.get("a") == "queued" and states.get("ops") == "running"
+    m.finish_ops_round(task.id, "done")
+    # 车道释放:排队任务被取出,download 真跑起来
+    assert _wait_states(m, lambda s: _states_by_source(s).get("a") == "downloading",
+                        timeout=10)
+    gate.set()
+    rebuild_gate.set()
+    assert _wait_states(m, lambda s: _states_by_source(s).get("a") == "done",
+                        timeout=10)
+    assert by_name["a"].download_calls == 1
+
+
+def test_ops_round_types_share_one_lane():
+    """T10a-③(反之向):health 轮在飞,解析轮回 (None, "round");收口后
+    车道空出,解析轮占道成功(一轮一车道,轮类型不各占一条)。"""
+    m, _ = _make_manager([], concurrency=1)
+    task, reason = m.start_ops_round("health")
+    assert reason is None and task is not None
+    t2, r2 = m.start_ops_round("resolve")
+    assert (t2, r2) == (None, "round")
+    m.finish_ops_round(task.id, "done")
+    t3, r3 = m.start_ops_round("resolve")
+    assert r3 is None and t3 is not None
+    m.finish_ops_round(t3.id, "done")
+
+
+def test_ops_round_blocked_in_worker_dequeue_window():
+    """T10a-④:worker 刚出队、还没翻态的窗口。公开缝构造:lock_for 返回
+    一把已被持有的锁,_run_task 在翻 downloading 之前阻塞在源锁上——此刻
+    任务不在 _queue 里、state 仍 queued,占道判定全靠已派发集合
+    _dispatched 看见它;M1b(删 _dispatched.add)红在占道被误放行。"""
+    dl = threading.Event(); dl.set()   # 出锁即返:本用例只钉窗口,不让任务真卡下载
+    rb = threading.Event(); rb.set()
+    src = _GateSource("a", dl, rb)
+    dequeued = threading.Event()
+    src_lock = threading.Lock()
+    src_lock.acquire()             # 预持有:_run_task 取锁即阻塞在翻态前
+
+    def lock_for(_name):
+        dequeued.set()             # _run_task 取源锁 = worker 已出队并登记
+        return src_lock
+
+    m = UpdateManager(resolve_source=lambda _n: src, lock_for=lock_for,
+                      concurrency=1)
+    m.enqueue_one("a")
+    assert dequeued.wait(10), "worker 没在时限内出队"
+    task, reason = m.start_ops_round("resolve")
+    assert (task, reason) == (None, "sources"), \
+        "出队未翻态窗口被误放行——_dispatched 登记缺失(M1b 靶)"
+    src_lock.release()             # 放行 worker,任务照常跑完
+    assert _wait_states(m, lambda s: _states_by_source(s).get("a") == "done",
+                        timeout=10)

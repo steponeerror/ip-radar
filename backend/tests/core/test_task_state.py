@@ -24,7 +24,8 @@ from ipdb._task_state import (
     BATCH_STATES, BATCH_TRANSITIONS,
     ILLEGAL_TRANSITION_LOG_PREFIX, NO_WRITE_FROM, OPS_ROUND_ONLY_STATES,
     OPS_ROUND_SOURCE, TASK_STATES, TASK_STATES_IN_FLIGHT,
-    TASK_STATES_TERMINAL, TASK_STATES_WAITING, TASK_TRANSITIONS,
+    TASK_STATES_RUNNING_SOURCE, TASK_STATES_TERMINAL, TASK_STATES_WAITING,
+    TASK_TRANSITIONS,
     illegal_transition_count,
 )
 from ipdb._tasks import Batch, Task, UpdateManager
@@ -394,6 +395,11 @@ def test_tables_are_well_formed():
     assert (TASK_STATES_IN_FLIGHT | TASK_STATES_TERMINAL
             | OPS_ROUND_ONLY_STATES) == set(TASK_STATES)
     assert TASK_STATES_WAITING <= TASK_STATES_IN_FLIGHT
+    # 真跑两态 + 排队两态不重不漏盖满在飞四态(#1049 D3a):占道判定只认
+    # RUNNING_SOURCE,等待谓词/取消/去重仍用全在飞——两集合漂移即红。
+    assert (TASK_STATES_RUNNING_SOURCE | TASK_STATES_WAITING
+            == TASK_STATES_IN_FLIGHT)
+    assert not (TASK_STATES_RUNNING_SOURCE & TASK_STATES_WAITING)
     for terminal in ("done", "failed", "cancelled"):
         assert TASK_TRANSITIONS[terminal] == frozenset(), f"{terminal} 不该有出边"
     for s in set(TASK_STATES) - TASK_STATES_TERMINAL:

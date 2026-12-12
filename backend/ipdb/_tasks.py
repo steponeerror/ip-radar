@@ -24,8 +24,8 @@ from ._paths import data_dir
 from ._sources._download import CancelledError, CancelToken
 from ._task_state import (
     BatchState, OPS_ROUND_SOURCE, TaskState, TerminalTaskState,
-    TASK_STATES_IN_FLIGHT, TASK_STATES_TERMINAL, TASK_STATES_WAITING,
-    enforce_batch_transition, enforce_task_transition,
+    TASK_STATES_IN_FLIGHT, TASK_STATES_RUNNING_SOURCE, TASK_STATES_TERMINAL,
+    TASK_STATES_WAITING, enforce_batch_transition, enforce_task_transition,
 )
 
 logger = logging.getLogger(__name__)
@@ -353,6 +353,15 @@ class UpdateManager:
 
         self._queue: deque[str] = deque()
         self._queue_cv = threading.Condition()
+
+        # 已派发集合(#1049 D3a):已被 worker 从 _queue 弹出、正在 _run_task
+        # 里但还没翻出 queued 的源任务 id。老占道判定只看任务 state,而
+        # 「刚弹出、还没翻成 downloading」这个窗口里 state 仍是 queued,
+        # 既不在队列里也不在 RUNNING_SOURCE 里——start_ops_round 会在
+        # 这个窗里误放行解析轮,源任务随后起跑就撞上轮占道。由
+        # _queue_cv 保护(worker 弹出与登记同一临界区,占道判定外层先拿
+        # _queue_cv),等待两态之外多一道与队列无关的占道证据。
+        self._dispatched: set[str] = set()
 
         # #942 重建代价账本:源名 -> {"cost_s": 上次重建代价, "ts": 墙钟}。
         # 代价 = done 行四段之和(prep+mat+build+commit;download 不计——
@@ -752,19 +761,29 @@ class UpdateManager:
     def start_ops_round(self, round_type: str):
         """占串行车道并登记 ops 轮任务;返回 (Task, None) 或 (None, busy_reason)。
 
-        busy_reason="sources" = 任一源任务 queued/downloading/loading/throttled
-        (queued 也算:worker pop 后未翻相位的任务 state 仍 queued,拒绝即无
-        并发窗);"round" = ops 轮在飞(一轮一车道)。占道成功即建 running 态
-        任务并发 task 事件;ops 任务不入 worker 队列/_by_source(驱动方是轮次
-        线程,不走 _run_task/_settle)。清扫上一轮终态 ops 任务(镜像
-        _enqueue_one 的 stale 清扫,快照不随轮次累积)。
+        busy_reason="sources" = 任一源任务真跑着(downloading/loading,#1049
+        D3a 起)或已被 worker 出队尚未翻态(已派发集合 _dispatched);
+        queued/throttled 排队中的不算占道——排队源任务给解析轮/运营轮
+        让路,worker 的等待谓词照旧在 _ops_active 非空时停摆,排队任务
+        不会被取走,车道释放后照常被取出。"round" = ops 轮在飞(一轮一
+        车道)。占道成功即建 running 态任务并发 task 事件;ops 任务不入
+        worker 队列/_by_source(驱动方是轮次线程,不走 _run_task/_settle)。
+        清扫上一轮终态 ops 任务(镜像 _enqueue_one 的 stale 清扫,快照不
+        随轮次累积)。
+
+        锁序(#1049 D3a):外层 _queue_cv → 内层 _lock(全局锁序合法向)——
+        _dispatched 与 _queue 同受 _queue_cv 保护,占道判定拿一份连贯
+        快照,消除「worker 刚弹出、尚未翻成 downloading」的并发窗。
         """
-        with self._lock:
-            if self._ops_active is not None:
-                return None, "round"
-            for t in self._tasks.values():
-                if t.state in TASK_STATES_IN_FLIGHT:
+        with self._queue_cv:
+            with self._lock:
+                if self._ops_active is not None:
+                    return None, "round"
+                if self._dispatched:
                     return None, "sources"
+                for t in self._tasks.values():
+                    if t.state in TASK_STATES_RUNNING_SOURCE:
+                        return None, "sources"
             stale = [tid for tid, t in self._tasks.items()
                      if t.source_name == OPS_ROUND_SOURCE
                      and t.state in TASK_STATES_TERMINAL]
@@ -788,18 +807,23 @@ class UpdateManager:
     def finish_ops_round(self, task_id: str, state: TerminalTaskState,
                          error: Optional[str] = None,
                          error_code: Optional[str] = None) -> None:
-        """ops 轮收口:终态落任务(emit)+ 释放车道(notify_all 放行源 worker)。"""
-        with self._lock:
-            task = self._tasks.get(task_id)
-            if task is not None:
-                # #484:终态经写入口落(判转移 + 写字段 + 发 task 事件)。在
-                # self._lock 内调用:写入口自身不取锁、不唤醒,锁序不变。
-                self._write_state(task, state, error, error_code)
-            if self._ops_active == task_id:
-                self._ops_active = None
-        self._notify_lifecycle()  # ops 轮收口写点(#411;同上不经 _set_state)
+        """ops 轮收口:终态落任务(emit)+ 释放车道(notify_all 放行源 worker)。
+
+        锁序(#1049 D3a):外层 _queue_cv → 内层 _lock;唤醒在 _queue_cv 内
+        (worker 的等待谓词与已派发登记同在这个 cv 上,一次唤醒放行);
+        _notify_lifecycle 退完两把锁再调(锁序纪律:通知不持 self._lock)。
+        """
         with self._queue_cv:
+            with self._lock:
+                task = self._tasks.get(task_id)
+                if task is not None:
+                    # #484:终态经写入口落(判转移 + 写字段 + 发 task 事件)。在
+                    # self._lock 内调用:写入口自身不取锁、不唤醒,锁序不变。
+                    self._write_state(task, state, error, error_code)
+                if self._ops_active == task_id:
+                    self._ops_active = None
             self._queue_cv.notify_all()
+        self._notify_lifecycle()  # ops 轮收口写点(#411;同上不经 _set_state)
 
     def ops_lane_owner(self) -> Optional[str]:
         """当前占道的 ops 轮 task_id(None=车道空闲)。#411 结构性收口面:
@@ -894,6 +918,11 @@ class UpdateManager:
                 while (not self._go.is_set()) or (not self._queue) \
                         or (self._ops_active is not None):
                     self._queue_cv.wait()
+                # 出队前防御复查(#1049 D3a):谓词醒来到出队之间理论上有
+                # _ops_active 翻非空的可能,真被轮占了就不出队、留在原队列
+                # 里(排队源任务给轮让路的出队侧半边)。
+                if self._ops_active is not None:
+                    continue
                 # Scan the queue for ADMISSIBLE tasks instead of only peeking
                 # queue[0]. A throttled (valve-blocked) task at the head must
                 # not starve tasks queued behind it — pre-fix, workers peeked
@@ -947,13 +976,22 @@ class UpdateManager:
                         self._set_state(task, "queued")
                     self._valve.on_start()
                 del self._queue[chosen_idx]
+                # 已派发登记(#1049 D3a):此刻起任务不在 _queue 里、state 仍
+                # queued——start_ops_round 的占道判定经 _dispatched 仍能看见
+                # 它(消除「刚弹出尚未翻态」的并发窗);仍在 _queue_cv 内,
+                # 与占道判定互斥。discard 在下方 finally 同锁段执行。
+                self._dispatched.add(task_id)
             try:
                 self._run_task(task)
             finally:
                 if self._valve is not None:
                     self._valve.on_finish()
-                    with self._queue_cv:
-                        self._queue_cv.notify_all()
+                # 已派发出队(#1049 D3a):无论任务成败,出队即清,顺带唤醒
+                # (等这任务收口的占道判定/等待谓词同在这把 cv 上)。原来
+                # notify_all 只在有阀门时发;登记面不依赖阀门,一律执行。
+                with self._queue_cv:
+                    self._dispatched.discard(task_id)
+                    self._queue_cv.notify_all()
 
     def _write_state(self, task: Task, state: TaskState,
                      error: Optional[str] = None,
