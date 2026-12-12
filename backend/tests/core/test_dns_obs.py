@@ -883,7 +883,7 @@ def test_concurrent_reads_during_fold(tmp_path):
 
     def hook():
         entered.set()
-        release.wait(5.0)
+        release.wait(30.0)
 
     idx = obs.DnsObsIndex(data_dir=tmp_path, window_days=30,
                           now_fn=lambda: utc(2026, 12, 11),
@@ -895,12 +895,17 @@ def test_concurrent_reads_during_fold(tmp_path):
         try:
             # 折盘切换期间持续读,读到 ready 才停(评审 P2-1:修前所有
             # 读线程在放行前就跑完,只测过静态 loading 态)
-            deadline = time.monotonic() + 5.0
+            # 读线程每圈让出一次(2026-12-12 #1093 的 CI 红在本文:两个核的
+            # CI 机器上四个读线程紧挨着转,把折盘线程挤到读线程自己的
+            # 5 秒期限之后,三个读线程报 reader never saw ready)。期限
+            # 只是防死锁的保险,放宽到 30 秒;真卡死仍然会红。
+            deadline = time.monotonic() + 30.0
             while idx.stats()["state"] != "ready":
                 for name in ("c1.example", "c4.example", "zz.example"):
                     idx.query_name(name)
                     idx.stats()
                     idx.last_round_summary()
+                time.sleep(0.001)
                 if time.monotonic() > deadline:
                     errors.append(RuntimeError("reader never saw ready"))
                     return
@@ -908,13 +913,14 @@ def test_concurrent_reads_during_fold(tmp_path):
             errors.append(exc)
 
     try:
-        assert entered.wait(5.0)
+        assert entered.wait(30.0)
         threads = [threading.Thread(target=reader) for _ in range(4)]
         for t in threads:
             t.start()
         release.set()
         for t in threads:
-            t.join(5.0)
+            t.join(35.0)
+        assert not any(t.is_alive() for t in threads), "读线程没退出"
         assert errors == []
     finally:
         idx.stop()
