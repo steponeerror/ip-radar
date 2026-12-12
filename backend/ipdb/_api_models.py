@@ -243,6 +243,22 @@ class EvalBadgeOut(_Out):
     at: Optional[str] = None
 
 
+class SourceKeyCountsOut(_Out):
+    """证据索引三型条数(#1002):域名 / URL / 文件哈希各多少行。"""
+    domain: int
+    url: int
+    hash: int
+
+
+class SourceKeysOut(_Out):
+    """证据索引状态块(#1002):仅带键源出现(keys_status 五格)。"""
+    status: str
+    epoch: Optional[int] = None
+    built_at: Optional[str] = None
+    total: Optional[int] = None
+    counts: Optional[SourceKeyCountsOut] = None
+
+
 class SourceInfoOut(_Out):
     """GET /api/sources 单项;PATCH 返回同构(T7 后含 eval=null)。"""
     name: str
@@ -258,14 +274,16 @@ class SourceInfoOut(_Out):
     health: SourceHealthOut
     eval: Optional[EvalBadgeOut] = None
     reverse_index: Optional[str] = None   # #1032:仅带键源有("built"/"not_built")
+    keys: Optional[SourceKeysOut] = None  # #1002:仅带键源有(证据索引状态)
 
     @model_serializer(mode="wrap")
     def _omit_null_reverse_index(self, handler):
-        # reverse_index 只在带键源出现;模型默认值不得给其余源补成 null
+        # reverse_index / keys 只在带键源出现;模型默认值不得给其余源补成 null
         # (响应形状零变化红线,同 _omit_null_feeds 先例)。其余键照常。
         out = handler(self)
-        if out.get("reverse_index") is None:
-            out.pop("reverse_index", None)
+        for _k in ("reverse_index", "keys"):
+            if out.get(_k) is None:
+                out.pop(_k, None)
         return out
 
 

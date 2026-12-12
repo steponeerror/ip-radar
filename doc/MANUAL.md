@@ -184,6 +184,7 @@ Every source in one list, grouped into **Geo & ASN data / Threat intel / Asset a
 - **Field** — what the source contributes (`is_malicious`, `city`, `is_tor`, `service`, …).
 - **Covered IPs** — how much address space the loaded snapshot covers.
 - **Key-only sources** — some sources contribute only domain / URL / file-hash evidence and no IP rows: their covered address space and record count read 0, and their evidence row count is reported separately in the source status (`key_rows` in `/api/sources`). They refresh on the same schedule as every other source.
+- **Evidence index** — every source that carries domain / URL / file-hash rows shows its evidence-index three-type counts and build epoch when expanded in the list; when the raw data has updated since the index was built, the main row and the detail layer show a `1 round behind` badge.
 - **Updated** — wall-clock age of the last refresh, with content age and refresh cadence on hover (`26h · every 12h` — content age is the upstream data's internal timestamp, which is the honest one).
 - **Status** — `fresh` / `stale` / `off`. `stale` means the refresh slot is due or overdue — watch it across many sources to spot a stuck scheduler or a dead feed.
 - **Eval / r / cross-source consistency (θ)** — the dual reliability track. **r** is the declared, production-authoritative weight (hand-set, changed only by human-reviewed PR). **Cross-source consistency (θ)** is the *measured* corroboration estimate from the eval layer — advisory, never auto-fed into fusion. A source whose score sits far below its r is over-claiming; see [the lifecycle chapter](#6-source-lifecycle-add--evaluate--tune).
@@ -284,7 +285,7 @@ Disable entirely with `IP_RADAR_RATELIMIT=0` (not recommended on anything reacha
 | `POST /api/query/stream` | Batch lookup, NDJSON stream | key |
 | `POST /api/upload/stream` | Batch lookup from uploaded file, NDJSON stream | key |
 | `GET /api/db-status` | Record counts, staleness, warming flag, auto-refresh state | key |
-| `GET /api/sources` | Source catalog + health; `reverse_index` (`built` / `not_built`) for sources that carry domain / URL / hash rows | admin |
+| `GET /api/sources` | Source catalog + health; sources that carry domain / URL / hash rows also carry `reverse_index` (`built` / `not_built`) and a `keys` block (status `ok` / `lagging` / `not_built` / `unknown`, epoch, build time, total, and three-type counts) | admin |
 | `PATCH /api/sources/{name}` | Enable/disable a source (`{"enabled": false}`) | admin |
 | `POST /api/sources/{name}/update` | Force single-source refresh → `task_id` | admin |
 | `POST /api/update-db` | Enqueue batch refresh of all enabled sources | admin |

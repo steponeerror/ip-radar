@@ -417,6 +417,43 @@ OPS_REPORT_MD = """# 健康轮 12-05 19:00 — 失败。有门红:G_PROBE。
 | PROBE | done | 56 秒 |
 """
 
+# 源管理页带键源证据索引态(#1002):4 个 category=threat 的带键源覆盖
+# lagging / ok / unknown / not_built 全部四态(threatfox 主行出琥珀
+# 「落后一轮」徽章;tweetfeed 老纪元无记录件——「等它下一次刷新」;
+# ransomware_live 未建——「未建」),外加 1 个普通 IP 源对照(无 keys
+# 键)。扫描时临时替换 API_ROUTES["/sources"],扫完立即复原 []。
+def _src_info(name, keys=None):
+    return {"name": name, "enabled": True, "category": "threat",
+            "archetype": "offline", "fields": ["ip"], "reliability": 0.5,
+            "authoritative_for": [], "classification_type": None,
+            "url": None, "stale_days": None, "eval": None,
+            "health": {"name": name, "loaded": True, "record_count": 10,
+                       "covered_ips": 10,
+                       "last_updated": "2026-12-11T06:00:00Z",
+                       "is_stale": False, "error": None,
+                       "content_age_h": 24.0, "observed_interval_h": 168.0,
+                       "refresh_period_h": 168.0},
+            **({"keys": keys} if keys is not None else {})}
+
+
+SOURCES_KEYED = [
+    _src_info("threatfox", keys={
+        "status": "lagging", "epoch": 5,
+        "built_at": "2026-12-11T06:00:00Z", "total": 130994,
+        "counts": {"domain": 32632, "url": 21140, "hash": 77222}}),
+    _src_info("urlhaus", keys={
+        "status": "ok", "epoch": 12,
+        "built_at": "2026-12-11T06:00:00Z", "total": 412278,
+        "counts": {"domain": 100000, "url": 300000, "hash": 12278}}),
+    _src_info("tweetfeed", keys={
+        "status": "unknown", "epoch": 5, "built_at": None,
+        "total": None, "counts": None}),
+    _src_info("ransomware_live", keys={
+        "status": "not_built", "epoch": None, "built_at": None,
+        "total": None, "counts": None}),
+    _src_info("blocklist_netua"),
+]
+
 API_ROUTES = {  # 键 = /api 后的路径段(与 handle_api 的 path 口径一致)
     # 单键查询(#1033 K3:展开非 IP 行时面板会发 GET /api/lookup?q=,缺
     # 夹具会回 {}、面板读 resolver 崩掉整页)。related 空、resolver 恒未配
@@ -887,6 +924,17 @@ def open_admin(pw_browser, handle_api, theme, width: int = 1440,
                   "钟面/轮型「健康轮」不在屏)——页面未就绪,门结果不可信")
             return ctx, page, False
         return ctx, page, True
+    if admin_path.startswith("/admin.html?tab=sources"):
+        # #1002:源管理页就绪自检——夹具威胁组组头在屏(取数异步,有界轮询)
+        for _ in range(20):
+            if "威胁情报" in page.inner_text("body"):
+                break
+            page.wait_for_timeout(500)
+        if "威胁情报" not in page.inner_text("body"):
+            print("exit 3:源管理页自检失败(夹具威胁组「威胁情报」不在屏)"
+                  "——页面未就绪,门结果不可信")
+            return ctx, page, False
+        return ctx, page, True
     if "fake-prov" not in body or "zai-coding-cn" not in body:
         print("exit 3:设置页自检失败(夹具供应商名 fake-prov / zai-coding-cn 不在屏)"
               "——页面未就绪,门结果不可信")
@@ -928,6 +976,7 @@ def main():
     archive_scans = 0
     reverse_scans = 0
     mixed_scans = 0
+    keyed_scans = 0
     try:
         with sync_playwright() as p:
             exe = os.environ.get("IP_RADAR_SCAN_CHROMIUM") or None
@@ -1152,6 +1201,78 @@ def main():
                         hover(page, f"settings-clear-confirm@{width}", theme)
                     page.keyboard.press("Escape")
                     ctx.close()
+                    # 源管理页带键源证据索引态(#1002):4 带键源覆盖
+                    # lagging / ok / unknown / not_built 四态 + 1 普通 IP
+                    # 源对照。临时切 /sources 夹具,扫完立即复原 [];复原
+                    # 收口走 finally(修批:原先 5 个提前 return 3 出口
+                    # 各手工复原一次,容易漏)。
+                    API_ROUTES["/sources"] = SOURCES_KEYED
+                    ctx = None
+                    try:
+                        ctx, page, ok = open_admin(browser, handle_api, theme,
+                                                   width, "/admin.html?tab=sources")
+                        if not ok:
+                            return 3
+                        grp = page.get_by_role("button", name="威胁情报")
+                        for _ in range(10):
+                            if grp.count() > 0 and grp.first.is_visible():
+                                break
+                            page.wait_for_timeout(300)
+                        if grp.count() == 0:
+                            print("exit 3:源管理页自检失败(「威胁情报」组头不在屏)"
+                                  "——扫描面失真,门结果不可信")
+                            return 3
+                        grp.first.click()
+                        for _ in range(10):
+                            body = page.inner_text("body")
+                            if "threatfox" in body and "落后一轮" in body:
+                                break
+                            page.wait_for_timeout(500)
+                        if "threatfox" not in page.inner_text("body") \
+                                or "落后一轮" not in page.inner_text("body"):
+                            print("exit 3:源管理页带键源态自检失败(展开威胁情报组后 "
+                                  "threatfox 行或「落后一轮」徽章不在屏)——扫描面失真,"
+                                  "门结果不可信")
+                            return 3
+                        res_row = scan_page(page, f"sources-keyed@{width}", theme)
+                        absorb(res_row)
+                        keyed_base_leaves = res_row[3]
+                        if width == 1440:
+                            hover(page, f"sources-keyed@{width}", theme)
+                        # 依次展开四条带键源详情层,自检四态文字都在屏:
+                        # 「证据索引」标签 / unknown 老纪元「等它下一次刷新」 /
+                        # 未建「未建」 / threatfox 三型数字「32,632」(千分位)
+                        for _n in ("threatfox", "urlhaus", "tweetfeed",
+                                   "ransomware_live"):
+                            page.get_by_role("button", name=f"展开 {_n} 详情").first.click()
+                            page.wait_for_timeout(200)
+                        for _ in range(10):
+                            body = page.inner_text("body")
+                            if all(s in body for s in ("证据索引", "等它下一次刷新",
+                                                       "未建", "32,632")):
+                                break
+                            page.wait_for_timeout(500)
+                        _missing = [s for s in ("证据索引", "等它下一次刷新", "未建",
+                                                "32,632")
+                                    if s not in page.inner_text("body")]
+                        if _missing:
+                            print(f"exit 3:源管理页详情层态自检失败(展开四条带键源后 "
+                                  f"{'、'.join(_missing)} 不在屏)——扫描面失真,门结果不可信")
+                            return 3
+                        res_det = scan_page(page, f"sources-keyed-expanded@{width}", theme)
+                        absorb(res_det)
+                        if res_det[3] <= keyed_base_leaves:
+                            print(f"exit 3:源管理页展开态叶子数({res_det[3]})未多于"
+                                  f"未展开态({keyed_base_leaves})——详情层文字没进扫描面,"
+                                  "门结果不可信")
+                            return 3
+                        if width == 1440:
+                            hover(page, f"sources-keyed-expanded@{width}", theme)
+                        keyed_scans += 2
+                    finally:
+                        API_ROUTES["/sources"] = []
+                        if ctx is not None:
+                            ctx.close()
                     # 档案页改造第 1 步:报告列表态 + 报告详情态(brief §C)。
                     # 列表态自检「健康轮」在屏(open_admin 内);详情态走真路由
                     # ?report= 深链,自检三档结论句在屏。
@@ -1309,7 +1430,8 @@ def main():
     print(f"对比度门通过:六态 × 深浅 × {VIEWPORTS[0]}/{VIEWPORTS[1]} 两档 = {scans} 次扫描"
           f"(含过期态 {stale_scans} 次,仅 768 档;演示横幅态 {demo_scans} 次,仅 1440 档;"
           f"清除确认框态 {confirm_scans} 次,#886 修批 P2-2;档案列表 / 详情 / 门面板 / 历史执行大表与细节态 {archive_scans} 次,档案页第 1、2 步;"
-          f"混合批域名 · URL 视图静止 / 行悬停 / 行展开态 {mixed_scans} 主题 × 2 次扫描,仅 1440 档,#1018 修批 P2-1)、"
+          f"混合批域名 · URL 视图静止 / 行悬停 / 行展开态 {mixed_scans} 主题 × 2 次扫描,仅 1440 档,#1018 修批 P2-1;"
+          f"源管理页带键源静止 / 详情展开态 {keyed_scans} 次,#1002)、"
           f"{total_leaves} 个文本叶子;悬停 {hover_checked} 个元素(仅 1440 档,含各轮金丝雀钮;"
           f"跳过 {sum(hover_skips.values())} 条:禁用 {hover_skips['disabled']} / "
           f"不可达 {hover_skips['hidden']} / 全透明 {hover_skips['transparent']} / "

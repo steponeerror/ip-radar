@@ -653,6 +653,23 @@ export interface SourceHealth {
  *  verdict.py 钉死,reason ∈ empty/collapsed):源未在贡献,渲染灰底红字。 */
 export interface EvalInfo { verdict: string; at: string }
 
+export type SourceKeysStatus = "ok" | "lagging" | "unknown" | "not_built";
+
+export interface SourceKeyCounts {
+  domain: number;
+  url: number;
+  hash: number;
+}
+
+// 证据索引状态块(#1002):仅带键源出现,其余源无 keys 键(回应字节不变)。
+export interface SourceKeys {
+  status: SourceKeysStatus;
+  epoch: number | null;
+  built_at: string | null;
+  total: number | null;
+  counts: SourceKeyCounts | null;
+}
+
 export interface SourceInfo {
   name: string;
   enabled: boolean;
@@ -666,6 +683,7 @@ export interface SourceInfo {
   stale_days: number | null;
   eval: EvalInfo | null;
   health: SourceHealth;
+  keys?: SourceKeys;
 }
 
 // ── 取数助手(票 #257 折并)──
