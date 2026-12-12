@@ -603,6 +603,12 @@ def iter_rows(base: Path):
     纪元」抛 RuntimeError——读不到证据索引绝不能伪装成「0 行哈希」
     静默吞掉(H2 接住记 _lag.json,无证据≠清白)。
 
+    有意不走查询侧 _key_env 强引用表(#1043):那表为查询热路径复用而
+    生,强引用常驻进程;归档是一次性全扫,句柄用完即关(finally
+    close),不留强引用挡住同路径后续的直接 lmdb.open(运维探针 /
+    测试 probe 都走直开)。本生成器单线程自用一把句柄,无并发读者,
+    显式 close 不触查询侧「不自 close」约定的段错误面。
+
     键过滤与坏行口径同 scan_canonical_keys(非 37 字节键跳过;JSON 解
     崩 / k 非字符串 / e 非字典计 bad 打汇总 WARNING)。库键以
     sha256(canonical) + b"\\x00" + 序号排序,同一规范键的多条证据天
@@ -612,35 +618,39 @@ def iter_rows(base: Path):
         if epoch is None:
             return
         try:
-            env = _key_env(_lmdb.env_dir(base, epoch))
+            env = _lmdb.open_env_read(_lmdb.env_dir(base, epoch))
         except (lmdb.Error, OSError):
             epoch = _lmdb.read_ptr(base)
             continue
         if _lmdb.read_ptr(base) != epoch:
+            env.close()              # 自有句柄,弃死纪元即关
             epoch = _lmdb.read_ptr(base)
             continue
         bad = 0
-        with env.begin() as txn:
-            for k, v in txn.cursor():
-                if len(k) != 37 or k[32:33] != b"\x00":
-                    continue  # 反查子库登记项等非证据行键
-                try:
-                    row = orjson.loads(v)
-                except ValueError:
-                    bad += 1
-                    continue
-                if not isinstance(row, dict):
-                    bad += 1
-                    continue
-                key = row.get("k")
-                ev = row.get("e")
-                if not isinstance(key, str) or not isinstance(ev, dict):
-                    bad += 1
-                    continue
-                yield key, ev
-        if bad:
-            logger.warning(
-                "iter_rows %s: %d bad row(s) skipped", base.name, bad)
+        try:
+            with env.begin() as txn:
+                for k, v in txn.cursor():
+                    if len(k) != 37 or k[32:33] != b"\x00":
+                        continue  # 反查子库登记项等非证据行键
+                    try:
+                        row = orjson.loads(v)
+                    except ValueError:
+                        bad += 1
+                        continue
+                    if not isinstance(row, dict):
+                        bad += 1
+                        continue
+                    key = row.get("k")
+                    ev = row.get("e")
+                    if not isinstance(key, str) or not isinstance(ev, dict):
+                        bad += 1
+                        continue
+                    yield key, ev
+            if bad:
+                logger.warning(
+                    "iter_rows %s: %d bad row(s) skipped", base.name, bad)
+        finally:
+            env.close()              # 自有句柄用完即关(含消费方中途弃扫)
         return
     raise RuntimeError(
         f"iter_rows {base.name}: failed to open stable epoch (last={epoch})")
