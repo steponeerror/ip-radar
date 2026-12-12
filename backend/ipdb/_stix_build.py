@@ -38,9 +38,10 @@ from ._stix_export import (_ATTRIBUTION_BY_SOURCE,
 from ._stix_model import (asof_datetime, assessment_from_dict, bundle_id,
                           evidence_id, evidence_window_pair,
                           fused_indicator_id, identity_id, malware_id,
-                          number_observed, opinion_id, relationship_id,
-                          report_id)
+                          number_observed, opinion_id, parse_full_ts,
+                          relationship_id, report_id, resolution_target_spec)
 from ._types import EvidenceObservation, _ACCUSING
+from . import _keys
 
 # radar 的固定源名(identity 种子用;§5.1)
 RADAR_NAME = "ip-radar"
@@ -633,6 +634,111 @@ def relationships(key_out, observations, groups, assessments, objects, *,
             if rel_item.get(key) is not None:
                 extra[attr] = rel_item[key]
         out.append(rel("related-to", target_id, registrable["id"], **extra))
+
+    # resolves-to(#1051 D5):域名 / URL 键带解析记录时,一条索引记录一条
+    # 关系(域名 → 地址 / 别名域名)。目标对象不传显式 id —— 库算规范
+    # UUIDv5,与 /api/stix/bundle?q=<该地址> 的地址对象同号;NXDOMAIN /
+    # NODATA / 空值不产关系,原样留在 x_ipradar_lookup.resolutions。
+    # 可产关系判定统一收口到 resolution_target_spec(与门 2h 同源,M4
+    # 变异打点);时间规则见 parse_full_ts 与 §0.2 e(stix2 3.0.2 强制
+    # stop_time > start_time,单次观测历史记录省略,不接造时间)。
+    resolutions = key_out.get("resolutions")
+    if key_type in ("domain", "url") and isinstance(resolutions, Mapping) \
+            and resolutions.get("state") != "not_applicable" \
+            and resolutions.get("records"):
+        res_rows: list[tuple[Mapping, str, str, datetime]] = []
+        for rec in resolutions["records"]:
+            if not isinstance(rec, Mapping):
+                continue
+            spec = resolution_target_spec(rec)
+            if spec is None:
+                # rcode==0 且值非空但解析不过(坏值)打 WARNING;其余
+                # (NXDOMAIN / NODATA / 空值)是正常形态,静默跳过
+                if rec.get("rcode") == 0 and rec.get("value"):
+                    logger.warning("stix: resolves-to skipped record with "
+                                   "unparseable %s value %r",
+                                   rec.get("rtype"), rec.get("value"))
+                continue
+            start_dt = parse_full_ts(rec.get("first_seen"))
+            if start_dt is None:
+                logger.warning("stix: resolves-to skipped record for %r: "
+                               "missing or date-only first_seen %r",
+                               rec.get("value"), rec.get("first_seen"))
+                continue
+            res_rows.append((rec, spec[0], spec[2], start_dt))
+        if res_rows:
+            # 实时去重集(坑 3):subdomain-of 刚追加的主域名对象不在
+            # 开头算的旧 object_ids 里;每追加一个对象立刻入集
+            existing_ids = {o["id"] for o in objects}
+            seen_resolves: set[str] = set()
+            if key_type == "url":
+                # URL 键的 source 是主机域名对象(§5.2;与门 2h 同口径,
+                # URL 键不回落键值)
+                source_name = _keys.normalize_domain(resolutions.get("name"))
+                if source_name is None:
+                    logger.warning("stix: resolves-to skipped for url key "
+                                   "%r: unparseable host %r", key_value,
+                                   resolutions.get("name"))
+                    res_rows = []
+                else:
+                    src_obj = _make("DomainName", {"value": source_name})
+                    if src_obj["id"] not in existing_ids:
+                        objects.append(src_obj)
+                        existing_ids.add(src_obj["id"])
+                    source_ref = src_obj["id"]
+            else:
+                source_name = (_keys.normalize_domain(resolutions.get("name"))
+                               or _keys.normalize_domain(key_value))
+                if source_name is not None and source_name != key_value:
+                    src_obj = _make("DomainName", {"value": source_name})
+                    if src_obj["id"] not in existing_ids:
+                        objects.append(src_obj)
+                        existing_ids.add(src_obj["id"])
+                    source_ref = src_obj["id"]
+                else:
+                    source_ref = target_id
+        if res_rows:
+            resolver_val = resolutions.get("resolver")
+            window_days = resolutions.get("window_days")
+            for rec, cls_name, canonical_val, start_dt in res_rows:
+                tgt_obj = _make(cls_name, {"value": canonical_val})
+                if tgt_obj["id"] not in existing_ids:
+                    objects.append(tgt_obj)
+                    existing_ids.add(tgt_obj["id"])
+                rid = relationship_id("resolves-to", source_ref,
+                                      tgt_obj["id"], RADAR_NAME)
+                if rid in seen_resolves:
+                    continue
+                seen_resolves.add(rid)
+                extra = {"start_time": start_dt}
+                if not rec.get("current"):
+                    stop_dt = parse_full_ts(rec.get("last_seen"))
+                    if stop_dt is not None and stop_dt > start_dt:
+                        extra["stop_time"] = stop_dt
+                    elif stop_dt is None:
+                        logger.warning(
+                            "stix: resolves-to for %r: missing or invalid "
+                            "last_seen %r on a non-current record, "
+                            "stop_time omitted", canonical_val,
+                            rec.get("last_seen"))
+                    elif stop_dt < start_dt:
+                        logger.warning(
+                            "stix: resolves-to for %r: last_seen %r before "
+                            "first_seen, stop_time omitted", canonical_val,
+                            rec.get("last_seen"))
+                if isinstance(resolver_val, str) and resolver_val:
+                    extra["x_ipradar_resolver"] = resolver_val
+                obs = rec.get("observations")
+                if isinstance(obs, int) and not isinstance(obs, bool):
+                    extra["x_ipradar_observations"] = obs
+                ttl = rec.get("ttl")
+                if isinstance(ttl, int) and not isinstance(ttl, bool):
+                    extra["x_ipradar_ttl"] = ttl     # 0 是合法存活时间照写
+                if isinstance(window_days, int) \
+                        and not isinstance(window_days, bool):
+                    extra["x_ipradar_window_days"] = window_days
+                out.append(rel("resolves-to", source_ref, tgt_obj["id"],
+                               **extra))
 
     # address → location / autonomous system (existing shapes; seeded ids
     # and anchored times instead of the library's random ids / "now")

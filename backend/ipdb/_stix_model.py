@@ -17,13 +17,15 @@ Three verdict spellings in one bundle (task §4.6 note; do NOT unify):
 from __future__ import annotations
 
 import hashlib
+import ipaddress
 import json
 import re
 from dataclasses import dataclass, fields as dc_fields
 from datetime import datetime, timezone
-from typing import Literal, Optional
+from typing import Literal, Mapping, Optional
 from uuid import UUID, uuid5
 
+from . import _keys
 from ._logodds import parse_ts
 from ._stix_export import (_CLASSIFICATION_INDICATOR_TYPES, _NS,
                            _get_src_reliability, _is_authoritative)
@@ -433,6 +435,27 @@ RELATION_DESTINATIONS: dict[str, tuple[Destination, ...]] = {
         Destination("source_ref", "standard", note="转载源的 identity"),
         Destination("target_ref", "standard", note="原创源的 identity"),
     ),
+    "domain_resolves_to": (
+        Destination("relationship_type", "standard", note="resolves-to(#1051 D5)"),
+        Destination("source_ref", "standard",
+                    note="域名 domain-name:键自身或补的主机对象(URL 键)"),
+        Destination("target_ref", "standard",
+                    note="ipv4-addr / ipv6-addr / domain-name;目标对象不传"
+                         "显式 id,库规范 UUIDv5(与 IP 键 bundle 同号)"),
+        Destination("start_time", "standard",
+                    note="记录首见(完整时间戳,缺不产关系,§0.2 e)"),
+        Destination("stop_time", "standard", empty_ok=True,
+                    note="仅不再 current 且 last_seen > first_seen 时写"
+                         "(stix2 3.0.2 强制严格大于)"),
+        Destination("x_ipradar_resolver", "custom", empty_ok=True,
+                    note="索引按名记的行级解析器真值;空时不写,不写死"),
+        Destination("x_ipradar_observations", "custom",
+                    note="记录观测次数"),
+        Destination("x_ipradar_ttl", "custom", empty_ok=True,
+                    note="0 是合法存活时间照写,不按真值判空吞掉"),
+        Destination("x_ipradar_window_days", "custom",
+                    note="索引窗口天数"),
+    ),
 }
 
 
@@ -596,6 +619,63 @@ def asof_datetime(asof: float) -> datetime:
     created/modified explicitly from this (library defaults would be "now"
     and break byte-identical regeneration)."""
     return datetime.fromtimestamp(asof, tz=timezone.utc)
+
+
+# ── resolves-to shared helpers (#1051 D5) ────────────────────────────────
+
+def parse_full_ts(value) -> datetime | None:
+    """仅接受带日期、时间与时区的完整时间戳(#1051 D5,§0.2 e)。
+
+    stix2 3.0.2 拒收仅日期串与空串,所以 NXDOMAIN 之外的 "2026-12-10"
+    这类只有日期的 first_seen 也必须挡在产关系之前。None / 非串 / 空串 /
+    无 T / 无时区 / 解析失败 → None;成功统一转 UTC。供 _stix_build.py
+    与门 2h 共用,避免两处时间口径漂移。零 stix2 导入(模块约定)。"""
+    if not isinstance(value, str):
+        return None
+    s = value.strip()
+    if not s or ("T" not in s and "t" not in s):
+        return None
+    try:
+        dt = datetime.fromisoformat(s.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        return None
+    return dt.astimezone(timezone.utc)
+
+
+def resolution_target_spec(rec: Mapping) -> tuple[str, str, str] | None:
+    """一条解析记录 → ``(stix2 类名, STIX 类型, 规范目标值)``;不可产
+    关系(rcode != 0、rtype 不在 A/AAAA/CNAME、值缺失 / 非串 / 空串、
+    地址版本不匹配、域名规范化失败)返回 None(#1051 D5,§0.2 a)。
+
+    返回的类名是字符串字面量,由 _stix_build.py 原样传给 _make(...)——
+    ipaddress 校验收在本模块,_stix_build.py 不出现 IPv4Address 等
+    标识符(AST 标识符守卫,test_stix_model_valid.py)。供构建侧与门
+    2h 共用,避免两处「可产关系」口径漂移(M4 变异的打点)。"""
+    if rec.get("rcode") != 0:
+        return None
+    rtype = rec.get("rtype")
+    value = rec.get("value")
+    if rtype not in ("A", "AAAA", "CNAME") \
+            or not isinstance(value, str) or not value:
+        return None
+    if rtype in ("A", "AAAA"):
+        try:
+            addr = ipaddress.ip_address(value)
+        except ValueError:
+            return None
+        if rtype == "A" and addr.version != 4:
+            return None
+        if rtype == "AAAA" and addr.version != 6:
+            return None
+        if rtype == "A":
+            return ("IPv4Address", "ipv4-addr", addr.compressed)
+        return ("IPv6Address", "ipv6-addr", addr.compressed)
+    norm = _keys.normalize_domain(value)
+    if not norm:
+        return None
+    return ("DomainName", "domain-name", norm)
 
 
 # ── dict → ClassificationAssessment (shared with the test corpus loader) ─
@@ -955,6 +1035,129 @@ def check_against_envelope(bundle: dict, result: dict,
                 errors.append(
                     f"2g: group {ctype}: no derived-from from "
                     f"{gid} to publisher indicator {iid}")
+
+    # 2h (#1051 D5) — resolves-to 两道证明:
+    # ① bundle 里每条我们产的 resolves-to 都能在原样块 resolutions.records
+    #   里找到对应可产关系记录,且源 / 目标对象、时间、四个自定义属性、
+    #   作者一致,无 confidence / 判定属性;
+    # ② 原样块里每条可产关系记录(A/AAAA/CNAME、rcode==0、值合法非空、
+    #   first_seen 完整)都有且仅有一条 resolves-to。
+    resolutions = (report.get("x_ipradar_lookup") or {}).get("resolutions")
+    res_rels = [o for o in objects
+                if o.get("type") == "relationship"
+                and o.get("relationship_type") == "resolves-to"
+                and o.get("id") not in pub_ids]
+    if not isinstance(resolutions, Mapping) or key_type not in ("domain", "url") \
+            or resolutions.get("state") == "not_applicable":
+        if res_rels:
+            errors.append(f"2h: {len(res_rels)} resolves-to relationship(s) "
+                          f"but no applicable resolutions block")
+    else:
+        # source_name 口径与 _stix_build.py 相同:先试 resolutions.name,
+        # 仅域名键且前值为空时回落被查键值(URL 键不回落)
+        source_name = _keys.normalize_domain(resolutions.get("name"))
+        if source_name is None and key_type == "domain":
+            source_name = _keys.normalize_domain(key_value)
+        expected: dict[tuple, dict] = {}
+        if source_name is not None:
+            for rec in resolutions.get("records") or []:
+                if not isinstance(rec, Mapping):
+                    continue
+                spec = resolution_target_spec(rec)
+                start_dt = parse_full_ts(rec.get("first_seen"))
+                if spec is None or start_dt is None:
+                    continue
+                # 保留首条,与构建侧 seen_resolves 去重口径对齐
+                expected.setdefault((spec[1], spec[2]), rec)
+        matched: set = set()
+        by_id = {o.get("id"): o for o in objects}
+        for r in res_rels:
+            if "confidence" in r or "x_verdict" in r \
+                    or "x_ipradar_verdict" in r:
+                errors.append(f"2h: resolves-to {r.get('id')} carries "
+                              f"confidence / verdict properties")
+            if r.get("created_by_ref") != identity_id("ip-radar"):
+                errors.append(f"2h: resolves-to {r.get('id')} author "
+                              f"{r.get('created_by_ref')!r} != ip-radar")
+            src_obj = by_id.get(r.get("source_ref"))
+            if src_obj is None or src_obj.get("type") != "domain-name" \
+                    or src_obj.get("value") != source_name:
+                errors.append(f"2h: resolves-to {r.get('id')} source_ref "
+                              f"does not point at domain-name "
+                              f"{source_name!r}")
+            tgt = by_id.get(r.get("target_ref"))
+            tkey = (tgt.get("type"), tgt.get("value")) if tgt else None
+            if tkey not in expected:
+                errors.append(f"2h: resolves-to {r.get('id')} target "
+                              f"{tkey!r} has no corresponding record")
+            elif tkey in matched:
+                errors.append(f"2h: resolves-to {r.get('id')} duplicate "
+                              f"target {tkey!r}")
+            else:
+                matched.add(tkey)
+                rec = expected[tkey]
+                start_dt = parse_full_ts(rec["first_seen"])
+                # 关系上的 start_time 经 _make 序列化后是字符串,先过
+                # parse_full_ts 再比(不比字符串字面,免得库改序列化精
+                # 度时两处漂移)
+                rel_start = parse_full_ts(r.get("start_time"))
+                if rel_start is None or start_dt is None \
+                        or rel_start != start_dt:
+                    errors.append(f"2h: resolves-to {r.get('id')} start_time "
+                                  f"{r.get('start_time')!r} != first_seen "
+                                  f"{rec['first_seen']!r}")
+                stop_v = r.get("stop_time")
+                if rec.get("current"):
+                    if stop_v is not None:
+                        errors.append(f"2h: resolves-to {r.get('id')} has "
+                                      f"stop_time on a current record")
+                else:
+                    last_dt = parse_full_ts(rec.get("last_seen"))
+                    if last_dt is not None and start_dt is not None \
+                            and last_dt > start_dt:
+                        if parse_full_ts(stop_v) != last_dt:
+                            errors.append(
+                                f"2h: resolves-to {r.get('id')} stop_time "
+                                f"{stop_v!r} != last_seen "
+                                f"{rec['last_seen']!r}")
+                    elif stop_v is not None:
+                        errors.append(f"2h: resolves-to {r.get('id')} has "
+                                      f"stop_time but record has none")
+                # 四个自定义属性与记录 / 原样块原值相等(空值时属性缺席)
+                resolver_val = resolutions.get("resolver")
+                if isinstance(resolver_val, str) and resolver_val:
+                    if r.get("x_ipradar_resolver") != resolver_val:
+                        errors.append(
+                            f"2h: resolves-to {r.get('id')} x_ipradar_resolver "
+                            f"{r.get('x_ipradar_resolver')!r} != "
+                            f"{resolver_val!r}")
+                elif "x_ipradar_resolver" in r:
+                    errors.append(f"2h: resolves-to {r.get('id')} has "
+                                  f"x_ipradar_resolver but block has none")
+                if r.get("x_ipradar_observations") != rec.get("observations"):
+                    errors.append(
+                        f"2h: resolves-to {r.get('id')} x_ipradar_observations "
+                        f"{r.get('x_ipradar_observations')!r} != "
+                        f"{rec.get('observations')!r}")
+                ttl = rec.get("ttl")
+                if ttl is None:
+                    if "x_ipradar_ttl" in r:
+                        errors.append(f"2h: resolves-to {r.get('id')} has "
+                                      f"x_ipradar_ttl but record ttl is null")
+                elif r.get("x_ipradar_ttl") != ttl:
+                    errors.append(f"2h: resolves-to {r.get('id')} "
+                                  f"x_ipradar_ttl {r.get('x_ipradar_ttl')!r} "
+                                  f"!= {ttl!r}")
+                wd = resolutions.get("window_days")
+                if r.get("x_ipradar_window_days") != wd:
+                    errors.append(
+                        f"2h: resolves-to {r.get('id')} "
+                        f"x_ipradar_window_days "
+                        f"{r.get('x_ipradar_window_days')!r} != {wd!r}")
+        # 证明②:每条可产记录恰有一条关系
+        for tkey in set(expected) - matched:
+            errors.append(f"2h: record with target {tkey!r} has no "
+                          f"resolves-to relationship in bundle")
     return errors
 
 
