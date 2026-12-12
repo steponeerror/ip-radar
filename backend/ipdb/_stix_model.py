@@ -635,8 +635,12 @@ def parse_full_ts(value) -> datetime | None:
     s = value.strip()
     if not s or ("T" not in s and "t" not in s):
         return None
+    if s.endswith(("Z", "z")):
+        # P2-2(#1051 修批):小写 z 也当 UTC 尾标(stix2 序列化恒大写,
+        # 输入侧放宽解析口径)
+        s = s[:-1] + "+00:00"
     try:
-        dt = datetime.fromisoformat(s.replace("Z", "+00:00"))
+        dt = datetime.fromisoformat(s)
     except ValueError:
         return None
     if dt.tzinfo is None:
@@ -653,7 +657,8 @@ def resolution_target_spec(rec: Mapping) -> tuple[str, str, str] | None:
     ipaddress 校验收在本模块,_stix_build.py 不出现 IPv4Address 等
     标识符(AST 标识符守卫,test_stix_model_valid.py)。供构建侧与门
     2h 共用,避免两处「可产关系」口径漂移(M4 变异的打点)。"""
-    if rec.get("rcode") != 0:
+    rcode = rec.get("rcode")
+    if isinstance(rcode, bool) or rcode != 0:
         return None
     rtype = rec.get("rtype")
     value = rec.get("value")

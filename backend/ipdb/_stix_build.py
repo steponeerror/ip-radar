@@ -641,7 +641,7 @@ def relationships(key_out, observations, groups, assessments, objects, *,
     # NODATA / 空值不产关系,原样留在 x_ipradar_lookup.resolutions。
     # 可产关系判定统一收口到 resolution_target_spec(与门 2h 同源,M4
     # 变异打点);时间规则见 parse_full_ts 与 §0.2 e(stix2 3.0.2 强制
-    # stop_time > start_time,单次观测历史记录省略,不接造时间)。
+    # stop_time > start_time,单次观测历史记录省略,不捏造时间)。
     resolutions = key_out.get("resolutions")
     if key_type in ("domain", "url") and isinstance(resolutions, Mapping) \
             and resolutions.get("state") != "not_applicable" \
@@ -654,7 +654,9 @@ def relationships(key_out, observations, groups, assessments, objects, *,
             if spec is None:
                 # rcode==0 且值非空但解析不过(坏值)打 WARNING;其余
                 # (NXDOMAIN / NODATA / 空值)是正常形态,静默跳过
-                if rec.get("rcode") == 0 and rec.get("value"):
+                # P2-2(#1051 修批):布尔 rcode 不是合法三态,静默跳过
+                rc = rec.get("rcode")
+                if not isinstance(rc, bool) and rc == 0 and rec.get("value"):
                     logger.warning("stix: resolves-to skipped record with "
                                    "unparseable %s value %r",
                                    rec.get("rtype"), rec.get("value"))
@@ -689,7 +691,15 @@ def relationships(key_out, observations, groups, assessments, objects, *,
             else:
                 source_name = (_keys.normalize_domain(resolutions.get("name"))
                                or _keys.normalize_domain(key_value))
-                if source_name is not None and source_name != key_value:
+                if source_name is None:
+                    # P2-2(#1051 修批):域名键连键值都规范化不出时与门
+                    # 2h(_stix_model.py:source_name 为 None 不产 expected)
+                    # 完全对齐,整段跳过不产关系
+                    logger.warning("stix: resolves-to skipped for domain "
+                                   "key %r: unparseable name %r", key_value,
+                                   resolutions.get("name"))
+                    res_rows = []
+                elif source_name != key_value:
                     src_obj = _make("DomainName", {"value": source_name})
                     if src_obj["id"] not in existing_ids:
                         objects.append(src_obj)
@@ -701,7 +711,19 @@ def relationships(key_out, observations, groups, assessments, objects, *,
             resolver_val = resolutions.get("resolver")
             window_days = resolutions.get("window_days")
             for rec, cls_name, canonical_val, start_dt in res_rows:
-                tgt_obj = _make(cls_name, {"value": canonical_val})
+                # P1-1(#1051 修批):_make 的类型名参数必须是字符串字面量
+                # ——A3(#1027)的 _extract_stix_build_object_types 静态扫描
+                # 守卫过不了变量形式(test_manual_contract.py),显式三分支
+                # 加兜底,resolution_target_spec 只可能返回这三类
+                if cls_name == "IPv4Address":
+                    tgt_obj = _make("IPv4Address", {"value": canonical_val})
+                elif cls_name == "IPv6Address":
+                    tgt_obj = _make("IPv6Address", {"value": canonical_val})
+                elif cls_name == "DomainName":
+                    tgt_obj = _make("DomainName", {"value": canonical_val})
+                else:
+                    raise ValueError(
+                        f"unsupported resolves-to target class: {cls_name!r}")
                 if tgt_obj["id"] not in existing_ids:
                     objects.append(tgt_obj)
                     existing_ids.add(tgt_obj["id"])

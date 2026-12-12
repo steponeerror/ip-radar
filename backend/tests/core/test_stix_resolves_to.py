@@ -16,6 +16,7 @@ ip-radar,不写 confidence 与判定属性;x_ipradar_resolver 读索引按名记
 零外网、tmp_path 自造按天文件、零新增私名 patch(索引经
 DnsObsIndex(data_dir=…) 公有构造,不 patch 私有符号)。
 """
+import copy
 import json
 import logging
 import statistics
@@ -217,6 +218,7 @@ def test_nxdomain_nodata_and_missing_start_time_produce_no_relation(caplog):
         _rec(rtype="A", value=None, rcode=0, ttl=None),           # NODATA
         _rec(value="5.5.5.5", first=None, last=None),             # 缺 first_seen
         _rec(value="6.6.6.6", first="2026-12-10", last=None),     # 仅日期
+        _rec(value="7.7.7.7", rcode=False),                       # P2-2:布尔 rcode
     ]
     key_out = _minimal_key_out("domain", DOMAIN, resolutions=_res(records))
     with caplog.at_level(logging.WARNING, logger="ipdb._stix_build"):
@@ -224,10 +226,10 @@ def test_nxdomain_nodata_and_missing_start_time_produce_no_relation(caplog):
     assert _rels(bundle) == []
     assert not [o for o in bundle["objects"]
                 if o.get("type") in ("ipv4-addr", "ipv6-addr")]
-    # NXDOMAIN / NODATA 原样留在原样块
+    # NXDOMAIN / NODATA 原样留在原样块(布尔 rcode 记录也原样保留)
     env_records = (_report(bundle)["x_ipradar_lookup"]["resolutions"]
                    ["records"])
-    assert [r["rcode"] for r in env_records] == [3, 0, 0, 0]
+    assert [r["rcode"] for r in env_records] == [3, 0, 0, 0, False]
     assert [r["value"] for r in env_records[:2]] == [None, None]
     warns = [r.getMessage() for r in caplog.records
              if r.levelno == logging.WARNING]
@@ -261,11 +263,16 @@ def test_four_custom_properties_and_resolver_from_index():
     assert rel["x_ipradar_window_days"] == 30
 
     # resolutions.resolver 为空时不写 x_ipradar_resolver
-    key_out = _minimal_key_out(
+    key_out_none = _minimal_key_out(
         "domain", DOMAIN,
         resolutions=_res([_rec(value="9.9.9.9")], resolver=None))
-    rel = _rels(bundle_for(key_out, [], [], {}, asof=ASOF))[0]
+    bundle_none = bundle_for(key_out_none, [], [], {}, asof=ASOF)
+    rel = _rels(bundle_none)[0]
     assert "x_ipradar_resolver" not in rel
+    # P1-2 修批(测试 6):两个 bundle 都要过门 2h
+    assert check_against_envelope(bundle, key_out["result"], [], []) == []
+    assert check_against_envelope(
+        bundle_none, key_out_none["result"], [], []) == []
 
 
 # ── 7: 门 2h 两道证明 ─────────────────────────────────────────────
@@ -310,6 +317,144 @@ def test_two_proofs_gate_2h_catches_extra_and_missing():
     assert any(e.startswith("2h:") for e in errs), errs
 
 
+# ── 7b: 门 2h 核对段篡改表(P1-2 修批:打坏每一项都必须红) ───────
+
+def _copy_bundle(bundle):
+    # 深拷:篡改表用例会改 report 原样块嵌套 dict,浅拷会漏回基底 bundle
+    return dict(bundle, objects=copy.deepcopy(bundle["objects"]))
+
+
+def _rel_for(bundle, value):
+    tgt = next(o for o in bundle["objects"]
+               if o.get("type") in ("ipv4-addr", "ipv6-addr", "domain-name")
+               and o.get("value") == value)
+    return next(r for r in _rels(bundle) if r["target_ref"] == tgt["id"])
+
+
+@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 未安装")
+def test_gate_2h_tamper_table():
+    from ipdb._stix_build import relationship_id, RADAR_NAME
+    from ipdb import _stix_model as m
+    records = [
+        _rec(value="9.9.9.9", first="2026-12-10T07:15:00Z",
+             last="2026-12-11T07:15:00Z", current=True),      # 当前多轮
+        _rec(rtype="AAAA", value="2001:db8::1",
+             first="2026-12-10T07:15:00Z", last="2026-12-11T07:15:00Z",
+             current=False),                                   # 历史多轮
+        _rec(rtype="CNAME", value="cdn.example.net",
+             first="2026-12-10T07:15:00Z", last="2026-12-10T07:15:00Z",
+             current=False),                                   # 单次观测
+        _rec(value="5.5.5.5", first="2026-12-11T07:15:00Z",
+             last="2026-12-10T07:15:00Z", current=False),      # 倒置历史
+        _rec(value="6.6.6.6", ttl=None),                       # ttl=null
+        _rec(rtype="A", value=None, rcode=3, ttl=None),        # NXDOMAIN
+        _rec(rtype="A", value=None, rcode=0, ttl=None),        # NODATA
+    ]
+    key_out = _minimal_key_out("domain", DOMAIN, resolutions=_res(records))
+    bundle = bundle_for(key_out, [], [], {}, asof=ASOF)
+    result = key_out["result"]
+    assert check_against_envelope(bundle, result, [], []) == []
+
+    def add_stop(bundle, value, ts="2026-12-11T08:00:00Z"):
+        _rel_for(bundle, value)["stop_time"] = ts
+
+    bogus_src = "domain-name--" + m.seed_uuid(
+        "domain-name", "other.example")
+
+    def wrong_source(bundle):
+        bundle["objects"].append({"type": "domain-name", "id": bogus_src,
+                                  "value": "other.example"})
+        _rel_for(bundle, "9.9.9.9")["source_ref"] = bogus_src
+
+    cases = [
+        ("禁用属性 confidence",
+         lambda b: _rel_for(b, "9.9.9.9").update(confidence=50),
+         ["2h:", "confidence"]),
+        ("禁用属性 x_verdict",
+         lambda b: _rel_for(b, "9.9.9.9").update(x_verdict="malicious"),
+         ["2h:", "verdict"]),
+        ("禁用属性 x_ipradar_verdict",
+         lambda b: _rel_for(b, "9.9.9.9").update(x_ipradar_verdict="benign"),
+         ["2h:", "verdict"]),
+        ("created_by_ref 错主",
+         lambda b: _rel_for(b, "9.9.9.9").update(
+             created_by_ref=identity_id("some-other-source")),
+         ["2h:", "author"]),
+        ("source_ref 指错域名", wrong_source, ["2h:", "source_ref"]),
+        ("重复目标关系",
+         lambda b: b["objects"].append(
+             dict(_rel_for(b, "9.9.9.9"),
+                  id=relationship_id("resolves-to",
+                                     _rel_for(b, "9.9.9.9")["source_ref"],
+                                     _rel_for(b, "9.9.9.9")["target_ref"],
+                                     "dup-seed"))),
+         ["2h:", "duplicate"]),
+        ("start_time 与 first_seen 不一致",
+         lambda b: _rel_for(b, "9.9.9.9").update(
+             start_time="2026-12-09T07:15:00Z"),
+         ["2h:", "start_time"]),
+        ("current=True 错带 stop_time",
+         lambda b: add_stop(b, "9.9.9.9"),
+         ["2h:", "stop_time on a current record"]),
+        ("current=False 历史漏写 stop_time",
+         lambda b: _rel_for(b, "2001:db8::1").pop("stop_time"),
+         ["2h:", "stop_time"]),
+        ("单次观测错带 stop_time",
+         lambda b: add_stop(b, "cdn.example.net"),
+         ["2h:", "stop_time but record has none"]),
+        ("倒置历史错带 stop_time",
+         lambda b: add_stop(b, "5.5.5.5"),
+         ["2h:", "stop_time but record has none"]),
+        ("x_ipradar_observations 错值",
+         lambda b: _rel_for(b, "9.9.9.9").update(x_ipradar_observations=99),
+         ["2h:", "x_ipradar_observations"]),
+        ("x_ipradar_ttl 错值",
+         lambda b: _rel_for(b, "9.9.9.9").update(x_ipradar_ttl=999),
+         ["2h:", "x_ipradar_ttl"]),
+        ("ttl=null 记录错写 x_ipradar_ttl",
+         lambda b: _rel_for(b, "6.6.6.6").update(x_ipradar_ttl=300),
+         ["2h:", "x_ipradar_ttl"]),
+        ("x_ipradar_window_days 错值",
+         lambda b: _rel_for(b, "9.9.9.9").update(x_ipradar_window_days=999),
+         ["2h:", "x_ipradar_window_days"]),
+    ]
+    for name, mut, needles in cases:
+        tb = _copy_bundle(bundle)
+        mut(tb)
+        errs = check_against_envelope(tb, result, [], [])
+        assert any(all(n in e for n in needles) for e in errs), (name, errs)
+
+    # resolver 篡改为 "unbound"(原样块是 custom-unbound):门 2a 与
+    # 门 2h 同时打红
+    cu = _minimal_key_out(
+        "domain", DOMAIN,
+        resolutions=_res([_rec(value="9.9.9.9")], resolver="custom-unbound"))
+    cu_bundle = bundle_for(cu, [], [], {}, asof=ASOF)
+    assert check_against_envelope(cu_bundle, cu["result"], [], []) == []
+    tb = _copy_bundle(cu_bundle)
+    _rel_for(tb, "9.9.9.9")["x_ipradar_resolver"] = "unbound"
+    errs = check_against_envelope(tb, cu["result"], [], [])
+    assert any(e.startswith("2h:") and "x_ipradar_resolver" in e
+               for e in errs), errs
+    assert any(e.startswith("2a:") for e in errs), errs
+
+    # 在 state=not_applicable 下强塞 resolves-to 关系 → 门 2h 打红
+    tb = _copy_bundle(bundle)
+    _report(tb)["x_ipradar_lookup"]["resolutions"]["state"] \
+        = "not_applicable"
+    errs = check_against_envelope(tb, result, [], [])
+    assert any("no applicable resolutions block" in e for e in errs), errs
+
+    # 在 IP 键下强塞 resolves-to 关系 → 门 2h 打红(把 report 原样块的
+    # key 换成 ipv4,门按 key_type 判定不适用)
+    tb = _copy_bundle(bundle)
+    _report(tb)["x_ipradar_lookup"]["key"] = {"type": "ipv4",
+                                              "value": "9.9.9.9",
+                                              "raw": "9.9.9.9"}
+    errs = check_against_envelope(tb, result, [], [])
+    assert any("no applicable resolutions block" in e for e in errs), errs
+
+
 # ── 8: URL 键主机 source;零可产记录逐字节不变 ────────────────────
 
 @pytest.mark.skipif(not _HAS_STIX2, reason="stix2 未安装")
@@ -328,7 +473,9 @@ def test_url_key_host_source_and_no_records_byte_identical():
     assert check_against_envelope(
         bundle, key_out["result"], [], []) == []
 
-    # 零可产记录:除原样块外逐字节不变;两次构造 canonical_json 相同
+    # 零可产记录(无 resolutions 块 / not_applicable / state=current
+    # 但全 NXDOMAIN / NODATA):仅剔除 report 里的 x_ipradar_lookup 键后
+    # 逐字节相等(P1-2 修批测试 8:保留 report 与 object_refs 比对)
     for key_type, value in (("domain", DOMAIN), ("url", url)):
         base = _minimal_key_out(key_type, value)
         no_res = {k: v for k, v in base.items() if k != "resolutions"}
@@ -336,14 +483,43 @@ def test_url_key_host_source_and_no_records_byte_identical():
             key_type, value,
             resolutions=_res([_rec(rtype="A", value=None, rcode=3,
                                    ttl=None)], state="not_applicable"))
+        dead_res = _minimal_key_out(
+            key_type, value,
+            resolutions=_res([_rec(rtype="A", value=None, rcode=3, ttl=None),
+                              _rec(rtype="A", value=None, rcode=0,
+                                   ttl=None)]))
         b1 = bundle_for(base, [], [], {}, asof=ASOF)
         b2 = bundle_for(no_res, [], [], {}, asof=ASOF)
         b3 = bundle_for(empty_res, [], [], {}, asof=ASOF)
-        strip = lambda b: {**b, "objects": [o for o in b["objects"]
-                                            if o["type"] != "report"]}
-        assert strip(b1) == strip(b2) == strip(b3)
+        b4 = bundle_for(dead_res, [], [], {}, asof=ASOF)
+
+        def strip(b):
+            objs = []
+            for o in b["objects"]:
+                if o["type"] == "report":
+                    o = {k: v for k, v in o.items()
+                         if k != "x_ipradar_lookup"}
+                objs.append(o)
+            return {**b, "objects": objs}
+
+        assert strip(b1) == strip(b2) == strip(b3) == strip(b4)
+        assert _rels(b4) == []
         assert canonical_json(b1) == canonical_json(bundle_for(
             base, [], [], {}, asof=ASOF))
+
+    # URL 键 state=current 但零可产记录:不多补主机 domain-name,
+    # report["object_refs"] 不变
+    dead_url = _minimal_key_out(
+        "url", url,
+        resolutions=_res([_rec(rtype="A", value=None, rcode=3, ttl=None),
+                          _rec(rtype="A", value=None, rcode=0, ttl=None)]))
+    b_dead = bundle_for(dead_url, [], [], {}, asof=ASOF)
+    assert not [o for o in b_dead["objects"]
+                if o.get("type") == "domain-name" and o["value"] == DOMAIN]
+    plain_url = {k: v for k, v in _minimal_key_out("url", url).items()
+                 if k != "resolutions"}
+    assert _report(b_dead)["object_refs"] == _report(
+        bundle_for(plain_url, [], [], {}, asof=ASOF))["object_refs"]
 
 
 # ── 9: 索引端到端(冷折==commit_round、驱逐、真端点往返) ──────────
@@ -444,20 +620,29 @@ def _no_startup_warm(monkeypatch):
 
 @pytest.fixture()
 def client(tmp_path, tiny_db):
-    _write_round(tmp_path / "dns-obs", "20261210", "20261210-071000", [
-        _dns_row("2026-12-10T07:15:00Z", "hist.example", value="6.6.6.6"),
-        _dns_row("2026-12-10T07:15:01Z", DOMAIN, value="6.6.6.6"),
+    # P2-1(#1051 修批):日期动态生成(now-2 天 / now-1 天),不写死,
+    # 30 天后不过期;行内 07:15 定锚恒在过去,且都落在 30 天窗口内
+    from datetime import datetime, timedelta, timezone
+    day1 = datetime.now(timezone.utc) - timedelta(days=2)
+    day2 = datetime.now(timezone.utc) - timedelta(days=1)
+    d1, d2 = day1.strftime("%Y%m%d"), day2.strftime("%Y%m%d")
+    _write_round(tmp_path / "dns-obs", d1, f"{d1}-071000", [
+        _dns_row(f"{day1:%Y-%m-%dT}07:15:00Z", "hist.example",
+                 value="6.6.6.6"),
+        _dns_row(f"{day1:%Y-%m-%dT}07:15:01Z", DOMAIN, value="6.6.6.6"),
     ])
-    _write_round(tmp_path / "dns-obs", "20261211", "20261211-071000", [
-        _dns_row("2026-12-11T07:15:00Z", DOMAIN, value="9.9.9.9"),
-        _dns_row("2026-12-11T07:15:01Z", DOMAIN, rtype="AAAA",
+    _write_round(tmp_path / "dns-obs", d2, f"{d2}-071000", [
+        _dns_row(f"{day2:%Y-%m-%dT}07:15:00Z", DOMAIN, value="9.9.9.9"),
+        _dns_row(f"{day2:%Y-%m-%dT}07:15:01Z", DOMAIN, rtype="AAAA",
                  value="2001:db8::1"),
-        _dns_row("2026-12-11T07:15:02Z", DOMAIN, rtype="CNAME",
+        _dns_row(f"{day2:%Y-%m-%dT}07:15:02Z", DOMAIN, rtype="CNAME",
                  value="cdn.example.net"),
-        _dns_row("2026-12-11T07:15:03Z", "nx.example", value=None, ttl=None,
-                 rcode=3),
+        _dns_row(f"{day2:%Y-%m-%dT}07:15:03Z", DOMAIN, value=None,
+                 ttl=None, rcode=0),   # P2-3:NODATA 原样保留不产关系
+        _dns_row(f"{day2:%Y-%m-%dT}07:15:04Z", "nx.example", value=None,
+                 ttl=None, rcode=3),
     ])
-    _dns_obs.write_names_file(tmp_path / "dns-obs", "20261211-071000",
+    _dns_obs.write_names_file(tmp_path / "dns-obs", f"{d2}-071000",
                               [DOMAIN])
     with TestClient(main.app, headers=SAME_ORIGIN) as c:
         deadline = time.monotonic() + 10.0
@@ -475,7 +660,7 @@ def test_endpoint_resolutions_ninth_key_evict_and_bundle_roundtrip(client):
                          "window_days", "total", "history_total", "records",
                          "resolver"]
     assert res["resolver"] == "unbound"
-    assert res["state"] == "current" and res["total"] == 4
+    assert res["state"] == "current" and res["total"] == 5
 
     resp = client.get("/api/stix/bundle", params={"q": DOMAIN})
     assert resp.status_code == 200, resp.text
@@ -483,13 +668,91 @@ def test_endpoint_resolutions_ninth_key_evict_and_bundle_roundtrip(client):
     report = next(o for o in bundle["objects"] if o["type"] == "report")
     assert report["x_ipradar_lookup"]["resolutions"] == res   # 原样块 == 接口
     rels = _rels(bundle)
-    assert len(rels) == 4        # A + AAAA + CNAME 各一条,NXDOMAIN 不产
-    assert all("x_ipradar_resolver" not in r
-               or r["x_ipradar_resolver"] == "unbound" for r in rels)
+    # 历史 A(6.6.6.6)+ 当前 A(9.9.9.9)/ AAAA / CNAME 各一条;DOMAIN 的
+    # NODATA 与 nx.example 的 NXDOMAIN 不产关系(P2-3:注释与记录数对齐)
+    assert len(rels) == 4
+    assert all(r.get("x_ipradar_resolver") == "unbound" for r in rels)
     result = report["x_ipradar_lookup"]["result"]
     assert check_against_envelope(bundle, result, [], []) == []
     _assert_all_refs_resolve(bundle)
     _stix2.parse(bundle, allow_custom=True)
+
+
+# ── 9b: 边界用例(P1-2 修批测试 9)──
+
+@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 未安装")
+def test_resolves_to_duplicate_canonical_target_ttl_null_target_ids():
+    # ① 同一规范目标重复出现两条记录(大小写域名 / 压缩与非压缩 IPv6):
+    #   seen_resolves 与门 2h expected.setdefault 同口径保留首条,整包过门
+    # ② ttl=None 的合法回答记录省略 x_ipradar_ttl
+    # ③ IPv6 / CNAME 目标对象 id 与 target_object 同号
+    records = [
+        _rec(rtype="CNAME", value="CDN.EXAMPLE.NET.",
+             first="2026-12-10T07:15:00Z"),
+        _rec(rtype="CNAME", value="cdn.example.net",
+             first="2026-12-10T09:00:00Z"),
+        _rec(rtype="AAAA", value="2001:0db8:0000:0000:0000:0000:0000:0001",
+             first="2026-12-10T07:15:00Z"),
+        _rec(rtype="AAAA", value="2001:db8::1",
+             first="2026-12-10T09:00:00Z"),
+        _rec(value="7.7.7.7", ttl=None),
+    ]
+    key_out = _minimal_key_out("domain", DOMAIN, resolutions=_res(records))
+    bundle = bundle_for(key_out, [], [], {}, asof=ASOF)
+    rels = _rels(bundle)
+    assert len(rels) == 3     # 5 条记录去重到 3 个规范目标
+    v6 = next(o for o in bundle["objects"]
+              if o.get("type") == "ipv6-addr")
+    cname = next(o for o in bundle["objects"]
+                 if o.get("type") == "domain-name"
+                 and o["value"] == "cdn.example.net")
+    assert v6["value"] == "2001:db8::1"
+    assert v6["id"] == target_object(
+        "ipv6", "2001:db8::1",
+        _minimal_key_out("ipv6", "2001:db8::1"))["id"]
+    assert cname["id"] == target_object(
+        "domain", "cdn.example.net",
+        _minimal_key_out("domain", "cdn.example.net"))["id"]
+    by_tgt = {r["target_ref"]: r for r in rels}
+    assert len(by_tgt) == 3
+    assert by_tgt[cname["id"]]["start_time"] == "2026-12-10T07:15:00Z"
+    assert by_tgt[v6["id"]]["start_time"] == "2026-12-10T07:15:00Z"
+    v4 = next(o for o in bundle["objects"]
+              if o.get("type") == "ipv4-addr")
+    assert "x_ipradar_ttl" not in by_tgt[v4["id"]]
+    assert check_against_envelope(bundle, key_out["result"], [], []) == []
+    _stix2.parse(bundle, allow_custom=True)
+
+
+@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 未安装")
+def test_non_current_missing_or_date_only_last_seen_warns_no_stop_time(
+        caplog):
+    # ④ current=False 且 last_seen 缺 / 仅日期:WARNING 并省略 stop_time
+    records = [
+        _rec(value="8.8.8.8", current=False, last=None),
+        _rec(value="9.9.9.10", current=False, last="2026-12-10"),
+    ]
+    key_out = _minimal_key_out("domain", DOMAIN, resolutions=_res(records))
+    with caplog.at_level(logging.WARNING, logger="ipdb._stix_build"):
+        bundle = bundle_for(key_out, [], [], {}, asof=ASOF)
+    rels = _rels(bundle)
+    assert len(rels) == 2
+    assert all("stop_time" not in r for r in rels)
+    warns = [r.getMessage() for r in caplog.records
+             if r.levelno == logging.WARNING]
+    assert any("8.8.8.8" in m for m in warns), warns
+    assert any("9.9.9.10" in m for m in warns), warns
+    _stix2.parse(bundle, allow_custom=True)
+
+
+def test_parse_full_ts_lowercase_t_and_z():
+    # P2-2(#1051 修批):parse_full_ts 放宽小写 t 分隔与 z 尾标
+    from ipdb._stix_model import parse_full_ts
+    dt = parse_full_ts("2026-12-10t07:15:00z")
+    assert dt is not None
+    assert dt == parse_full_ts("2026-12-10T07:15:00Z")
+    assert parse_full_ts("2026-12-10") is None
+    assert parse_full_ts("") is None
 
 
 # ── 10: 装配耗时读数(1 / 20 / 200 条;不断言上限) ─────────────────
