@@ -298,12 +298,16 @@ def _ensure_ssd_cache_warm() -> None:
 
 def _ensure_dns_obs() -> None:
     """#1048 切法二 D2:lifespan 末尾起折索引线程 dns-index;
-    仅在 IP_RADAR_RESOLVER 配置合法时再起探活线程 dns-probe。
+    仅在 IP_RADAR_RESOLVER 配置合法时再起探活线程 dns-probe;
+    #1049 D3:configured 时最后起 dns-round 调度线程(顺序固定:
+    dns-index → dns-probe → dns-round,调度器起跑前先等孤儿回收完成)。
     默认未配置(或空串)时零线程零 DNS 包,resolver.state 报 "off";
     磁盘上有旧解析记录时 dns-index 照常把最近窗口折进内存供后续
     D4 / D5 读取。放在启动段末尾,不挡任何启动步骤。"""
-    _ipdb_dns_obs.start_background()
-    _ipdb_dns_round.start_background()
+    idx = _ipdb_dns_obs.start_background()
+    st = _ipdb_dns_round.start_background()
+    _ipdb_dns_round.start_scheduler_background(manager=manager, index=idx,
+                                               state=st)
 
 
 def _ensure_warm_hooks() -> None:
@@ -636,6 +640,9 @@ async def lifespan(app: FastAPI):
     finally:
         _mark_service_stopped()   # A6(#900):优雅停机写 last_stopped_at
         _ipdb_warm.stop()   # #620 保温线程叫停(守护线程,不 join)
+        # #1049 D3:关停顺序固定 调度器 → 探活 → 折索引(调度器取消在飞
+        # 解析任务令牌后,轮体收口不再依赖探活/折盘线程)
+        _ipdb_dns_round.stop_scheduler()
         _ipdb_dns_round.stop()   # #1048 D2:探活线程叫停(守护线程,不 join)
         _ipdb_dns_obs.stop()     # #1048 D2:折索引线程叫停(守护线程,不 join)
         if _scheduler_stop is not None:
