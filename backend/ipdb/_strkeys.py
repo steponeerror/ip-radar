@@ -43,6 +43,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 import lmdb
+import orjson
 
 from . import _psl, _revindex
 from ._sources import _lmdb
@@ -529,6 +530,65 @@ def read_rows(base: Path, key: str) -> list[dict]:
         "read_rows %s: ptr kept changing (last=%s) — key store skipped "
         "for this lookup", base.name, epoch)
     return []
+
+
+def scan_canonical_keys(base: Path) -> set[str]:
+    """只读全库游标扫现役纪元主库,返回去重后的全部规范键字符串集合
+    (#1049 切法二 D3:解析轮的名字收集口;只读,不碰 .ptr/.count,
+    不碰任何写路径)。
+
+    键过滤(踩坑 6):证据行键固定 37 字节(sha256 32B + b"\\x00" + 4B
+    序号,模块头「键的编码」节);建了反查索引的源主库里另有一条子库名
+    登记项(REVINDEX_DB_NAME,长度不是 37),它的值不是行 JSON——不过滤
+    会让 JSON 解析打崩,所以 len(k) != 37 或 k[32:33] != b"\\x00" 的键
+    一律跳过。
+
+    换纪元重试照 read_rows 同款:读 ptr → 取 env → 开事务前再读一次
+    ptr,变了 / env 开不了就按新 ptr 重来,上限 2 次;ptr 缺失或连续
+    2 次追不上纪元换代返回空集(打 WARNING;证据索引落后于原始文件的
+    源本次不贡献名字,#989 管指针何时跟上,这里只读指针)。值侧用
+    orjson.loads(与 _sources._lmdb / _stream 同款)取 row["k"];坏行计数
+    并打一条汇总 WARNING 跳过(宁少算,勿多算)。
+    """
+    epoch = _lmdb.read_ptr(base)
+    for _ in range(2):
+        if epoch is None:
+            logger.warning(
+                "scan_canonical_keys %s: no active epoch ptr (evidence "
+                "index behind raw file?) — source skipped", base.name)
+            return set()
+        try:
+            env = _key_env(_lmdb.env_dir(base, epoch))
+        except (lmdb.Error, OSError):
+            epoch = _lmdb.read_ptr(base)
+            continue
+        if _lmdb.read_ptr(base) != epoch:
+            epoch = _lmdb.read_ptr(base)
+            continue
+        out: set[str] = set()
+        bad = 0
+        with env.begin() as txn:
+            for k, v in txn.cursor():
+                if len(k) != 37 or k[32:33] != b"\x00":
+                    continue  # 反查子库登记项等非证据行键
+                try:
+                    row = orjson.loads(v)
+                except ValueError:
+                    bad += 1
+                    continue
+                key = row.get("k")
+                if isinstance(key, str):
+                    out.add(key)
+                else:
+                    bad += 1
+        if bad:
+            logger.warning(
+                "scan_canonical_keys %s: %d bad row(s) skipped", base.name, bad)
+        return out
+    logger.warning(
+        "scan_canonical_keys %s: ptr kept changing (last=%s) — key store "
+        "skipped for this resolve round", base.name, epoch)
+    return set()
 
 
 # 查询侧 env 强引用表(#981 修批 P2-2):_lmdb.open_env_read 的进程内复用
