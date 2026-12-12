@@ -35,7 +35,8 @@ from ._merge import (
     _to_attributions,
     to_observation,
     _assess_classification,
-    group_observations,      # 分组单一真源(#1041:哈希汇总同用一份)
+    # 分组单一真源是 _merge.group_observations(#1041):这里不裸导入了——
+    # 模块级 group_observations 是它的下标形派生(A2 证据行出口用),见下文。
     effective_reliability,   # 有效 r 单一解析入口(#317);表本体只经 _merge_mod 填装
 )
 
@@ -488,6 +489,29 @@ def expand_payloads(records: list) -> list:
             out.append(rec)
     return out
 
+
+
+Group = tuple[str, tuple[int, ...]]
+"""一个分类组:(分类类型, 组内证据行在 observations 里的下标,升序)。
+A2 证据行出口(任务书 §4.1,#1024):fuse 内部分组那一段抽成纯函数,
+fuse / lookup_with_input / lookup_key_with_input 三处共用这一份规则,
+导出面不再复算一遍。"""
+
+
+def group_observations(observations) -> list[Group]:
+    """证据行出口用的下标形分组(A2,设计 6.10):规则只有一份 ——
+    _merge.group_observations(#1041 起的单一真源,良性观测并进每个指控组、
+    没有指控组时自成一组);这里只把「分类类型 → 观测对象列表」换成
+    「分类类型 → 下标元组」,好拿行去 observations 里取证据。返回顺序 =
+    各组首次出现的顺序;组内下标升序,良性观测排在本组非良性观测之后
+    (与 _merge 那份的列表顺序逐项对应)。同一实例在 observations 里出现
+    两次按第一次出现的下标算(正常调用方不会这样传)。"""
+    first_index: dict[int, int] = {}
+    for i, o in enumerate(observations):
+        first_index.setdefault(id(o), i)
+    return [(ctype, tuple(first_index[id(o)] for o in grp))
+            for ctype, grp in
+            _merge_mod.group_observations(observations).items()]
 
 
 class Registry:
@@ -1047,20 +1071,15 @@ class Registry:
             inp.attributes[akey] = _order_asset_stmts(inp.attributes[akey])
         return inp
 
-    def lookup_key(self, key: str, *,
-                   allowed_sources: frozenset[str] | None = None) -> dict:
-        """非 IP 键查询(伞票 #678 切法一 B2,#981):镜像 collect + fuse
-        的两段式,只问有键库(has_keys)的源。没有键库的源不参与、也不
-        计数。inp.addr 传 None:非 IP 键没有地址对象,fuse 的 context 走
-        _merge.RangeSpecificity.merge 的 None 分支(证人带 ip_range 才碰
-        地址;test_lookup_key.py 用测试证明 addr=None 跑得通)。
-
-        返回 ObservableResult(接口契约 cut1/api-contract.md §2):
-        key_type / raw 由调用方(B3 端点)填,本层恒 None;classifications
-        / attributes / threat 三字段与 GET /api/lookup/{ip} 返回里同名字
-        段同一套代码(LookupResult.to_dict,不另写一份序列化)。哈希键从
-        #1041 起走 _hash_conclusion.conclude,不打分、不带 threat。不接
-        端点、不接批量流(B3)。"""
+    def lookup_key_with_input(self, key: str, *,
+                              allowed_sources: frozenset[str] | None = None,
+                              asof: float | None = None) -> tuple[dict, LookupInput, list[Group]]:
+        """非 IP 键查询的证据行出口(A2,任务书 §4.1 b):lookup_key 的
+        方法体原样,只改两处 —— fuse 接收 asof(薄包装 lookup_key 不传,
+        衰减仍按墙钟);返回 (原字典, inp, group_observations(inp
+        .observations))。非 IP 键没有守卫短路线,后两项恒有值。返回字典
+        形状不变(key / key_type=None / raw=None / classifications /
+        attributes / threat / error 键序照旧)。"""
         inp = new_input(key, None, allowed_sources)
         for source in self.enabled_sources():
             if allowed_sources is not None and source.name not in allowed_sources:
@@ -1084,15 +1103,63 @@ class Registry:
         # info 为 None(认不出的串)时照旧走 fuse 老路,行为与今日相同。
         info = _keys.recognize(key)
         if info is not None and info.type == "hash":
-            return _hash_conclusion.conclude(key, inp.observations,
-                                             inp.attributes)
-        res = self.fuse(inp)
+            return (_hash_conclusion.conclude(key, inp.observations,
+                                              inp.attributes),
+                    inp, group_observations(inp.observations))
+        res = self.fuse(inp, asof=asof)
         payload = res.to_dict()
-        return {"key": key, "key_type": None, "raw": None,
-                "classifications": payload["classifications"],
-                "attributes": payload["attributes"],
-                "threat": payload["threat"],
-                "error": None}
+        return ({"key": key, "key_type": None, "raw": None,
+                 "classifications": payload["classifications"],
+                 "attributes": payload["attributes"],
+                 "threat": payload["threat"],
+                 "error": None},
+                inp, group_observations(inp.observations))
+
+    def lookup_key(self, key: str, *,
+                   allowed_sources: frozenset[str] | None = None) -> dict:
+        """非 IP 键查询(伞票 #678 切法一 B2,#981):镜像 collect + fuse
+        的两段式,只问有键库(has_keys)的源。没有键库的源不参与、也不
+        计数。inp.addr 传 None:非 IP 键没有地址对象,fuse 的 context 走
+        _merge.RangeSpecificity.merge 的 None 分支(证人带 ip_range 才碰
+        地址;test_lookup_key.py 用测试证明 addr=None 跑得通)。
+
+        哈希键从 #1041 起走 _hash_conclusion.conclude,不打分、不带 threat
+        (分叉在 lookup_key_with_input 里,三个调用方不用各判一次)。
+
+        A2 薄包装:守卫/取数在 lookup_key_with_input 里,本方法不传 asof
+        (衰减仍按墙钟,与拆出前逐字节相同)。"""
+        payload, _, _ = self.lookup_key_with_input(
+            key, allowed_sources=allowed_sources)
+        return payload
+
+    def related_objects(self, result: dict, *,
+                        allowed_sources: frozenset[str] | None = None) -> list[dict]:
+        """关联对象查询(#1017 B2,镜像 lookup_key 的形状):把 result
+        ["classifications"] 里每个分类的 details 摊平成证据行表,只问声明了
+        has_related_objects 的源(和 lookup_key 只问 has_keys 同一形状),
+        且只把 source 等于该源名字的行交给 source.related_objects;各源
+        结果接在总列表后面。allowed_sources 语义与 lookup_key 相同(None =
+        全部启用源,集合 = 白名单)。某源抛异常记 warning 跳过不抛 ——
+        查询不能因为关系查不出来而失败;计分路径(collect/fuse/ingest)
+        不经过这里,关系只展示、不参与判定(所有者已定)。"""
+        out: list[dict] = []
+        for source in self.enabled_sources():
+            if allowed_sources is not None and source.name not in allowed_sources:
+                continue
+            if not getattr(source, "has_related_objects", False):
+                continue
+            details = [d
+                       for ca in (result.get("classifications") or {}).values()
+                       for d in (ca.get("details") or [])
+                       if d.get("source") == source.name]
+            if not details:
+                continue      # 没有本源证据行不白调(省一次函数调用)
+            try:
+                out.extend(source.related_objects(details))
+            except Exception as e:
+                logger.warning(f"{source.name} related_objects failed: {e}")
+                continue
+        return out
 
     def reverse_lookup(self, mode: str, entry: str, *,
                        offset: int = 0, limit: int = 200,
@@ -1427,7 +1494,9 @@ class Registry:
         # Group observations by classification_type and assess each group.
         # 分组段原样搬出为 _merge.group_observations(#1041:哈希汇总要用
         # 一模一样的分组,搬比抄好);分组语义与判例的完整注释随函数走。
-        groups = group_observations(observations)
+        # (A2 的证据行出口要的是下标形,由模块级 group_observations 在
+        # 这一份上派生;fuse 自己不再调它,分组规则只有 _merge 这一份。)
+        groups = _merge_mod.group_observations(observations)
         classifications = {
             ctype: _assess_classification(grp, asof=asof)
             for ctype, grp in groups.items()
@@ -1485,6 +1554,34 @@ class Registry:
             inp.attributes[akey] = _order_asset_stmts(inp.attributes[akey])
         return self.fuse(inp, asof=asof)
 
+    def lookup_with_input(self, ip: str,
+                          allowed_sources: frozenset[str] | None = None, *,
+                          asof: float | None = None) \
+            -> tuple[LookupResult, LookupInput | None, list[Group] | None]:
+        """IP 单查的证据行出口(A2,任务书 §4.1 b):lookup 的方法体原样
+        (三处守卫原样、不复刻),正常路径额外返回 (inp, groups)。
+        库没加载照旧抛 RuntimeError(端点的 503 由路由依赖 require_ready
+        给);地址解析失败 / 保留地址 → (短路线结果, None, None)。
+        allowed_sources 必须传给 collect(漏传即越过调用方被允许的范围)。"""
+        if not self.db_loaded():
+            raise RuntimeError("Database not loaded")
+        try:
+            addr = ipaddress.ip_address(ip)
+        except (ipaddress.AddressValueError, ValueError):
+            return _error_result(ip), None, None
+        if addr.version == 6:
+            # v6 bogon 纯 stdlib(spec 2026-08-23 §2 Q6):IANA 特殊用途表驱动,与 v4 同构。
+            # quirk(spec 2026-08-23 §4.2):v4-mapped(::ffff:x)is_global=True→当公网 v6 查,
+            # 各源 miss 显示 clean;6to4(2002::/16)is_global=False→reserved。
+            if not addr.is_global or addr.is_multicast:
+                return _reserved_result(ip), None, None
+        elif is_reserved_addr(addr):
+            return _reserved_result(ip), None, None
+
+        inp = self.collect(ip, addr, allowed_sources=allowed_sources)
+        res = self.fuse(inp, asof=asof)
+        return res, inp, group_observations(inp.observations)
+
     def lookup(self, ip: str, allowed_sources: frozenset[str] | None = None, *,
                asof: float | None = None) -> LookupResult:
         """Look up an IP address and return a typed LookupResult.
@@ -1493,27 +1590,10 @@ class Registry:
         asof(F2/S37 时钟锚,仅限关键字):epoch 秒,非空时证据衰减按锚刻
         而非墙钟(eval 月度读数可复现);None 默认 = 墙钟,现网行为逐位不变。
 
-        #444 拆分(规格 §4.1):本函数 = 守卫(库加载门/地址解析/保留地址
-        短路)→ collect 逐源取数 → fuse 只融合。对外形状与拆分前逐字节
-        不变,门 = backend/scripts/bench_lookup.py --compare 零差异。
-        """
-        if not self.db_loaded():
-            raise RuntimeError("Database not loaded")
-        try:
-            addr = ipaddress.ip_address(ip)
-        except (ipaddress.AddressValueError, ValueError):
-            return _error_result(ip)
-        if addr.version == 6:
-            # v6 bogon 纯 stdlib(spec 2026-08-23 §2 Q6):IANA 特殊用途表驱动,与 v4 同构。
-            # quirk(spec 2026-08-23 §4.2):v4-mapped(::ffff:x)is_global=True→当公网 v6 查,
-            # 各源 miss 显示 clean;6to4(2002::/16)is_global=False→reserved。
-            if not addr.is_global or addr.is_multicast:
-                return _reserved_result(ip)
-        elif is_reserved_addr(addr):
-            return _reserved_result(ip)
-
-        return self.fuse(self.collect(ip, addr, allowed_sources=allowed_sources),
-                         asof=asof)
+        A2 薄包装:守卫/取数在 lookup_with_input 里,对外形状与拆分前
+        逐字节不变,门 = backend/scripts/bench_lookup.py --compare 零差异。"""
+        res, _, _ = self.lookup_with_input(ip, allowed_sources, asof=asof)
+        return res
 
     def get_status(self, allowed: frozenset[str] | None = None) -> dict:
         enabled = [s for s in self.enabled_sources()
@@ -1755,6 +1835,21 @@ def collect(ip: str, addr=None, *,
 def lookup_key(key: str, *,
                allowed_sources: frozenset[str] | None = None) -> dict:
     return default.lookup_key(key, allowed_sources=allowed_sources)
+
+
+def lookup_key_with_input(key: str, *,
+                          allowed_sources: frozenset[str] | None = None,
+                          asof: float | None = None) -> tuple[dict, LookupInput, list[Group]]:
+    """模块级转发(照上方 lookup_key):给端点用,不另建注册表实例。"""
+    return default.lookup_key_with_input(key, allowed_sources=allowed_sources,
+                                         asof=asof)
+
+
+def lookup_with_input(ip: str, allowed_sources: frozenset[str] | None = None, *,
+                      asof: float | None = None) \
+        -> tuple[LookupResult, LookupInput | None, list[Group] | None]:
+    """模块级转发(照上方 lookup_key):给端点用,不另建注册表实例。"""
+    return default.lookup_with_input(ip, allowed_sources, asof=asof)
 
 
 def reverse_lookup(mode: str, entry: str, **kwargs) -> dict:
