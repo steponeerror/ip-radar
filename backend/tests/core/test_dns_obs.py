@@ -1113,12 +1113,16 @@ def test_commit_during_failed_fold_cannot_resurrect_ready(tmp_path):
     root = tmp_path / "dns-obs"
     root.mkdir()
     entered = threading.Event()
+    fail_now = threading.Event()
     release = threading.Event()
     pauser = _PauseOnFoldFailure(release)
 
     def hook():
+        # 等测试线程放行后才抛,不靠定时器竞速。原写法是两个 5 秒定时器
+        # 赛跑(这里的等待与下面 pauser.hit.wait 各 5 秒,几乎同时起跑),
+        # 机器一载、折盘线程晚醒几毫秒就红(CI 两连红,本地负载下六跑四红)。
         entered.set()
-        release.wait(5.0)
+        fail_now.wait(15.0)
         raise RuntimeError("fold probe failure")
 
     idx = obs.DnsObsIndex(data_dir=tmp_path, window_days=30,
@@ -1136,6 +1140,7 @@ def test_commit_during_failed_fold_cannot_resurrect_ready(tmp_path):
             [make_row("2026-12-11T08:05:00Z", "during.example")],
             round_record=record))
         committer.start()
+        fail_now.set()                # 提交线程已在路上,这时才让折盘失败
         assert pauser.hit.wait(5.0)   # except 块已进入日志处理器(阻塞中)
         # 阻塞窗口(上限 0.5 秒)内给提交线程机会:互斥锁还被折盘线程
         # 持有,正常实现下它完不成;变异④下它直接完成
