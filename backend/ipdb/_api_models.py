@@ -154,8 +154,8 @@ class ResolutionRecordOut(_Out):
 class ResolutionsOut(_Out):
     """GET /api/lookup?q= 的 resolutions 块(#1048 D4):直接透传
     DnsObsIndex.query_name 的七态结果,next_round_at 由请求层从解析器
-    状态快照补进(定死八键序,任务书 §3.1;域名 / URL 才有,IP /
-    文件哈希不带这个键)。"""
+    状态快照补进、resolver 由 query_name 按名带出(#1051 D5;定死九
+    键序;域名 / URL 才有,IP / 文件哈希不带这个键)。"""
     name: str
     state: str
     last_round_at: Optional[str] = None
@@ -164,6 +164,7 @@ class ResolutionsOut(_Out):
     total: int
     history_total: int
     records: list[ResolutionRecordOut] = []
+    resolver: Optional[str] = None
 
 
 class StixObjectOut(_Out):

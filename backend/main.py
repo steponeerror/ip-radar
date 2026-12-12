@@ -1719,6 +1719,9 @@ def _key_resolutions(key, result: dict, resolver_snap: dict,
         total=q["total"],
         history_total=q["history_total"],
         records=q["records"],
+        # 显式传参:exclude_unset 下 None 也恒输出第九键 "resolver": null
+        # (与 last_round_at / next_round_at 同口径;#1051 D5)
+        resolver=q.get("resolver"),
     )
 
 

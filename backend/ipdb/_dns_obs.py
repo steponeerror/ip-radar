@@ -879,6 +879,12 @@ class DnsObsIndex:
         self._fold_lock = threading.Lock()
         self._index_state: str = "loading"
         self._by_name: dict[str, dict[str, int]] = {}
+        # 行级解析器按名快照(#1051 D5):每个域名记最新一行
+        # (ts_off, resolver),供 query_name 顶层带出、STIX 导出写
+        # x_ipradar_resolver;不动打包整数格式与反向表。驱逐按
+        # last_ts 切,只要该名还有任一条目留在 _by_name,最大 ts_off
+        # 必属于存活条目,不会留过期解析器名
+        self._resolver_by_name: dict[str, tuple[int, str]] = {}
         self._entry_count: int = 0   # 增量维护,stats() O(1)
         # 反向表(R1b):地址反向拆 IPv4 / IPv6 两张,严格「IPv4 与 IPv6
         # 分开」——连 ::ffff:x.x.x.x(AAAA)与 x.x.x.x(A)也在存储与查
@@ -955,6 +961,7 @@ class DnsObsIndex:
         last_round_at = done_intervals[-1][3] if done_intervals else None
         # 第 3 步:折窗口内按天文件(日期升序)
         new_by_name: dict[str, dict[str, int]] = {}
+        new_resolver_by_name: dict[str, tuple[int, str]] = {}
         new_by_ipv4: dict[str, list[Any]] = {}
         new_by_ipv6: dict[str, list[Any]] = {}
         new_by_cname: dict[str, list[str]] = {}
@@ -966,6 +973,8 @@ class DnsObsIndex:
         # 表与第 4 步 last_names 共用,省掉约 12–15 MB 重复域名串;折完
         # 随局部变量自然释放
         name_pool: dict[str, str] = {}
+        # 解析器名串池(#1051 D5):"unbound" 等重复串折盘期间只存一份
+        resolver_pool: dict[str, str] = {}
         if root.is_dir():
             daily_names = sorted(
                 n for n in os.listdir(root)
@@ -998,9 +1007,12 @@ class DnsObsIndex:
                     if row["rtype"] == "CNAME" and row["value"] is not None:
                         row["value"] = name_pool.setdefault(row["value"],
                                                             row["value"])
+                    row["resolver"] = resolver_pool.setdefault(
+                        row["resolver"], row["resolver"])
                     a_fwd, a_addr, a_cname = self._merge_row_into(
                         new_by_name, new_by_ipv4, new_by_ipv6, new_by_cname,
-                        row, ts_off, done_rk)
+                        row, ts_off, done_rk,
+                        resolver_by_name=new_resolver_by_name)
                     new_entry_count += a_fwd
                     new_rev_addr_pairs += a_addr
                     new_rev_cname_pairs += a_cname
@@ -1046,6 +1058,7 @@ class DnsObsIndex:
         # sum(len(v) ...)——计数在折盘循环里增量累加)
         with self._lock:
             self._by_name = new_by_name
+            self._resolver_by_name = new_resolver_by_name
             self._entry_count = new_entry_count
             self._by_ipv4 = new_by_ipv4
             self._by_ipv6 = new_by_ipv6
@@ -1070,6 +1083,7 @@ class DnsObsIndex:
         done_rk: int,
         *,
         rev_compact: bool = False,
+        resolver_by_name: dict[str, tuple[int, str]] | None = None,
     ) -> tuple[int, int, int]:
         """合并一行进正向表与反向表(R1b);返回 ``(added_fwd,
         added_addr, added_cname)``,各项为 0 或 1,供冷折与在线提交
@@ -1100,6 +1114,15 @@ class DnsObsIndex:
             packed = merge_packed_entry(old, ts_off, row["ttl"], done_rk)
             bucket[entry_key] = packed
             added_fwd = 0
+        # 行级解析器按名快照(#1051 D5):在反向过滤之前记,任何
+        # rtype/rcode 的行都可能带 resolver。>= 保证乱序旧行绝不覆盖
+        # 新行;同秒行冷折与 commit_round 按同一文件顺序得到同结果
+        if resolver_by_name is not None:
+            res_name = row.get("resolver")
+            if res_name:
+                prev = resolver_by_name.get(name)
+                if prev is None or ts_off >= prev[0]:
+                    resolver_by_name[name] = (ts_off, res_name)
         # R1b hook: reverse index (ip -> name) inserts here
         rcode = row["rcode"]
         value = row["value"]
@@ -1202,6 +1225,8 @@ class DnsObsIndex:
         # 校验阶段轻量字符串池(R1b):同一域名串在本轮/跨轮重复出现,
         # 归一成同一 str 对象再入表,免得索引里存同一域名的几百个副本
         name_pool: dict[str, str] = {}
+        # 解析器名串池(#1051 D5,同 _load_window_inner 口径)
+        resolver_pool: dict[str, str] = {}
         with self._fold_lock:   # 锁序固定:互斥锁 → _lock
             # 校验与窗口过滤在拿 _lock 之前做(修批 2 P2-1):评审实测
             # 15 万行纯校验 3.36 秒、合并只 0.21 秒,持读锁校验会把
@@ -1225,6 +1250,8 @@ class DnsObsIndex:
                 if vrow["rtype"] == "CNAME" and vrow["value"] is not None:
                     vrow["value"] = name_pool.setdefault(vrow["value"],
                                                          vrow["value"])
+                vrow["resolver"] = resolver_pool.setdefault(
+                    vrow["resolver"], vrow["resolver"])
                 validated.append((vrow, ts_off))
             with self._lock:
                 added = 0
@@ -1234,7 +1261,8 @@ class DnsObsIndex:
                     a_fwd, a_addr, a_cname = self._merge_row_into(
                         self._by_name, self._by_ipv4, self._by_ipv6,
                         self._by_cname, vrow, ts_off, rk,
-                        rev_compact=self._rev_compact)
+                        rev_compact=self._rev_compact,
+                        resolver_by_name=self._resolver_by_name)
                     added += a_fwd
                     addr_added += a_addr
                     cname_added += a_cname
@@ -1313,6 +1341,9 @@ class DnsObsIndex:
                                 dead_cname.setdefault(value, set()).add(name)
                 if not bucket:
                     del self._by_name[name]
+                    # 行级解析器快照同步删键(#1051 D5):防已驱逐域名
+                    # 残留内存
+                    self._resolver_by_name.pop(name, None)
             # 多元素桶一次性过滤(受影响桶才碰,热点共享地址删 500 条
             # 也只做一次列表推导,不是 500 次 del 搬移)
             for rev_map, dead in ((self._by_ipv4, dead_v4),
@@ -1365,7 +1396,7 @@ class DnsObsIndex:
         empty = {
             "name": name, "state": "", "last_round_at": None,
             "window_days": self._window_days, "total": 0,
-            "history_total": 0, "records": [],
+            "history_total": 0, "records": [], "resolver": None,
         }
         if not_applicable:
             empty["state"] = "not_applicable"
@@ -1420,6 +1451,10 @@ class DnsObsIndex:
                     "records": current_rows
                     + (history_recs if history_limit is None
                        else history_recs[:history_limit]),
+                    # 最新一行行级解析器(#1051 D5);无记录名不会到这
+                    "resolver": res_pair[1] if (res_pair :=
+                                                self._resolver_by_name.get(norm))
+                    is not None else None,
                 }
                 return out
             pending = (norm is not None and norm in self._last_names_set) \
@@ -1433,7 +1468,9 @@ class DnsObsIndex:
         self, name: str,
     ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
         """返回 (current_rows, all_history_rows),不截历史(供未来 D5
-        STIX 导出直接消费);索引未就绪或无记录返回 ([], [])。"""
+        STIX 导出直接消费);索引未就绪或无记录返回 ([], [])。
+        需要顶层 ``resolver`` 时请调 ``query_name(name,
+        history_limit=None)``(#1051 D5)。"""
         full = self.query_name(name, history_limit=None)
         if full["state"] not in ("current", "history"):
             return [], []
