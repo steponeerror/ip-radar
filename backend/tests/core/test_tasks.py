@@ -1249,18 +1249,22 @@ def test_ops_round_tasks_mutation_locked_against_snapshot_stress():
 def test_enqueue_one_and_ops_round_alternation_no_deadlock():
     """P0-1 修批钉子(确定性死锁复现):修前 enqueue_one 持 self._lock 走
     _enqueue 拿 _queue_cv,与 start/finish_ops_round 的 _queue_cv →
-    self._lock 对上锁序即永久卡死;两线程 200 轮交替,join(5) 兜底,
-    线程未收即 fail。V1(外层 with self._lock 加回去)在本用例红。"""
+    self._lock 对上锁序即永久卡死。两线程各紧循环 2 秒(数千轮交替;
+    隔 barrier 的锁步起跑反而不撞——临界区微秒级,先跑完的整段原子,
+    只有自由紧循环才能让两把锁真正重叠),join(5) 兜底,线程未收即
+    fail。V1(外层 with self._lock 加回去)在本用例红。"""
     m, _ = _make_manager([FakeSource("a")], concurrency=1)
-    rounds = 200
+    deadline = time.monotonic() + 2.0
 
     def enqueuer():
-        for _ in range(rounds):
+        # 每轮等终态再入队:在飞时 dedup 早退,走不到 _enqueue 的
+        # _queue_cv 段(P0-1 的危险路径只在新建任务时经过)。
+        while time.monotonic() < deadline:
             t = m.enqueue_one("a")
             m.wait_for_state(t.id, ("done", "failed", "cancelled"), timeout=10)
 
     def rounder():
-        for _ in range(rounds):
+        while time.monotonic() < deadline:
             task, reason = m.start_ops_round("resolve")
             if task is not None:
                 m.finish_ops_round(task.id, "done")
@@ -1273,6 +1277,11 @@ def test_enqueue_one_and_ops_round_alternation_no_deadlock():
     tr.join(5)
     if te.is_alive() or tr.is_alive():
         pytest.fail("deadlock: enqueue_one 与 ops 轮交替持锁卡死(P0-1)")
+    snap = _wait_states(m, lambda s: all(
+        t["state"] in ("done", "failed", "cancelled") for t in s["tasks"]),
+        timeout=10)
+    assert all(t["state"] in ("done", "failed", "cancelled")
+               for t in snap["tasks"]), "收尾仍有在飞任务"
 
 
 def test_enqueue_batch_and_ops_round_high_frequency_alternation():
