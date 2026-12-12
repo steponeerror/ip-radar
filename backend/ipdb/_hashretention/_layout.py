@@ -307,6 +307,11 @@ def read_meta(root: Path) -> dict:
         data = json.loads(p.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
         raise RetentionUnavailable(f"unreadable meta {p}: {exc}") from None
+    if not isinstance(data, dict):
+        # 合法 JSON 但顶层不是对象([]/null/字符串):同坏处理,不猜着读
+        # (修批 P1-4;与 read_sources 同口径)
+        raise RetentionUnavailable(
+            f"retention meta top level is not an object in {p}")
     if data.get("format") != FORMAT_VERSION:
         raise RetentionUnavailable(
             f"unsupported retention format {data.get('format')!r} in {p}")
@@ -397,6 +402,11 @@ def clear_lag(root: Path | str, source: str) -> None:
         return
     with _lag_lock(lp.parent):
         data = _read_lag_unlocked(lp)
+        if not data:
+            # 盘上残留空 {} 或坏 _lag.json(异常/人工改坏才会出现):顺手
+            # 删掉,免得 status(root) 因 lp.exists() 永远退出码 1(修批 P2-3)
+            lp.unlink(missing_ok=True)
+            return
         if source not in data:
             return
         del data[source]

@@ -84,10 +84,19 @@ def archive_source_keys(source, *, root=None, round_at=None,
     prev_epoch = None
     try:
         meta = read_meta(target_root)   # 纯 JSON 读,不开 LMDB
-        prev_rec = meta["sources"].get(source_name)
+        sources_map = meta.get("sources")
+        prev_rec = sources_map.get(source_name) \
+            if isinstance(sources_map, dict) else None
         if isinstance(prev_rec, dict):
             prev_epoch = prev_rec.get("epoch")
-        if isinstance(prev_epoch, int) and prev_epoch == epoch:
+        # 布尔守卫(修批 P1-4):isinstance(True, int) 为真,坏 meta 写
+        # "epoch": true 不能误判成纪元 1 已归档直接跳过。
+        # 同纪元幂等判断在主锁之外存在窄并发窗口(修批 P2-4):启动播种与
+        # 源重建并发处理同一 (源,纪元) 时,后到者拿锁后仍会多算一轮
+        # rounds;留待后续把该判断挪进 apply_round 持锁区——本票不动
+        # _store.py 执行语句。
+        if isinstance(prev_epoch, int) and not isinstance(prev_epoch, bool) \
+                and prev_epoch == epoch:
             # 同一源同一纪元已成功归档过:清残留登记后跳过,防重入把
             # rounds 多算一次(启动播种与重建临界的幂等门)
             try:
@@ -96,8 +105,9 @@ def archive_source_keys(source, *, root=None, round_at=None,
                 _log.warning("hash retention clear_lag failed for %s: %s",
                              source_name, exc)
             return None
-    except RetentionUnavailable:
-        # 版本不认 / meta 坏:继续进 apply_round,按失败语义统一留痕
+    except Exception:                # noqa: BLE001 — meta 坏(含非对象 JSON,
+        # RetentionUnavailable 之外的 AttributeError 等)一律不外抛挡重建,
+        # 继续进 apply_round 按失败语义统一留痕(修批 P1-4)
         prev_epoch = None
     st = store if store is not None else RetentionStore(target_root)
     now = round_at if round_at is not None else datetime.now(timezone.utc)
@@ -111,7 +121,7 @@ def archive_source_keys(source, *, root=None, round_at=None,
                    source_name, epoch, err_tail)
         try:
             record_lag(target_root, source_name, epoch, err_tail, at=now)
-        except OSError:
+        except Exception:            # noqa: BLE001 — 登记失败只加日志,绝不外抛
             _log.error("hash retention record_lag failed for %s (disk?)",
                        source_name, exc_info=True)
         return None
@@ -122,7 +132,8 @@ def archive_source_keys(source, *, root=None, round_at=None,
     except OSError as exc:
         _log.warning("hash retention clear_lag failed for %s: %s",
                      source_name, exc)
-    if isinstance(prev_epoch, int) and epoch - prev_epoch > 1:
+    if isinstance(prev_epoch, int) and not isinstance(prev_epoch, bool) \
+            and epoch - prev_epoch > 1:
         _log.warning(
             "hash retention skipped epochs for %s: previous=%d current=%d "
             "(intermediate exports not archived)",
@@ -168,13 +179,11 @@ def seed_unarchived_sources(sources=None, *, root=None, now_fn=None,
             break
         name = getattr(s, "name", None) or getattr(s, "filename", str(s))
         if name in archived:
-            continue                 # 已有归档记录,不重播
-        # 再核一次最新 meta:并发重建可能刚刚完成了该源的归档
-        try:
-            if name in read_meta(target_root)["sources"]:
-                continue
-        except RetentionUnavailable:
-            pass                     # 读不出就交给 archive_source_keys 判
+            continue                 # 已有归档记录,不重播(meta 只增不减,
+            # 纪元推进也不重播——追赶归 H2 重建接入点)。同纪元并发去重
+            # 由 archive_source_keys 入口的 prev_epoch == epoch 兜底
+            # (修批 P1-2:删掉了循环内重复的 read_meta 二次核对——meta
+            # 只增不减,留着的旧核对曾掩蔽 M-H2-4 变异)
         rep = archive_source_keys(
             s, root=target_root,
             round_at=(now_fn() if now_fn is not None else None))

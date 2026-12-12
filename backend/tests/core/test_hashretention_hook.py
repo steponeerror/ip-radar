@@ -25,7 +25,7 @@ import json
 import logging
 import os
 import threading
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 import lmdb
@@ -44,6 +44,7 @@ from ipdb._hashretention import (
 )
 from ipdb._hashretention._index import exclusive
 from ipdb._hashretention._layout import (
+    day_number,
     lag_path,
     read_meta,
     ts_number,
@@ -114,6 +115,47 @@ def test_iter_rows_streams_and_skips_revindex_and_bad_rows(tmp_path,
     ev0 = dict(out[0][1])
     assert ev0["classification_type"] == "c2-server"
     assert any("bad row(s) skipped" in r.message for r in caplog.records)
+
+
+def test_iter_rows_shares_env_with_concurrent_reads(tmp_path):
+    """修批 P1-1:iter_rows 借 _OPEN_ENVS 弱值表共享只读 env 且绝不显式
+    close——先 read_rows 预热 _KEY_ENVS,在查询侧活跃读事务期间跑
+    iter_rows(含提前 break),共享 env、事务与后续 read_rows 全部正常,
+    不复现 lmdb.Error: Attempt to operate on closed/deleted/dropped object。"""
+    src = _FakeSrc(tmp_path, ROWS)
+    _commit_store(src)
+    base = _strkeys.keys_base(src)
+    assert _strkeys.read_rows(base, "md5:" + "a" * 32)   # 预热 _KEY_ENVS
+    q_env = _strkeys._key_env(
+        _db.env_dir(base, _db.read_ptr(base)))            # 查询侧共享句柄
+    with q_env.begin() as txn:
+        assert txn.get(b"__warm__") is None               # 事务活跃中
+        out = list(_strkeys.iter_rows(base))              # 全扫不打崩共享 env
+        assert {"md5:" + "a" * 32, "md5:" + "b" * 32,
+                "evil.example"} <= {k for k, _e in out}
+        it = _strkeys.iter_rows(base)
+        next(it)                                          # 消费方提前 break
+        del it                                            # 触发生成器 finally
+        assert txn.get(b"__warm__") is None               # 事务仍活着
+        assert q_env.info()["map_size"] > 0               # env 未被关死
+    assert _strkeys.read_rows(base, "md5:" + "b" * 32)    # 后续查询照常
+
+
+def test_iter_rows_unreadable_epoch_raises_and_archive_records_lag(tmp_path):
+    """修批 P2-2①:证据索引现役纪元目录缺失 → iter_rows 重试 2 次后打
+    WARNING 抛 RuntimeError(不伪装成 0 行哈希);archive_source_keys
+    接住并记 _lag.json。"""
+    import shutil
+
+    src = _FakeSrc(tmp_path, [("md5:" + "a" * 32, _Ev({"v": 1}))])
+    _commit_store(src)
+    base = _strkeys.keys_base(src)
+    shutil.rmtree(_db.env_dir(base, _db.read_ptr(base)))  # 删现役纪元目录
+    with pytest.raises(RuntimeError):
+        list(_strkeys.iter_rows(base))
+    root = tmp_path / "hash-retention"
+    assert archive_source_keys(src, root=root, round_at=FIXED_NOW) is None
+    assert read_lag(root)["fakekeys"]["epoch"] == 1
 
 
 def test_hash_filter_matches_key_type_of(tmp_path):
@@ -296,108 +338,87 @@ def _data_dir_root():
     return dr()
 
 
-def _cleanup_global_retention(data_dir, names=("fakekeys",)):
-    """把本测试写进全局测试态 data_dir 的东西清干净(不污染后续用例)。"""
-    import shutil
-    shutil.rmtree(data_dir / "hash-retention", ignore_errors=True)
-    for stem in names:
-        for suffix in (".strkeys.lmdb", ".lmdb", ".lmdb.v6",
-                       ".strkeys.lmdb.v6"):
-            base = data_dir / f"{stem}{suffix}"
-            if base.is_dir():
-                shutil.rmtree(base, ignore_errors=True)
-        for side in (".strkeys.lmdb.ptr", ".strkeys.lmdb.count",
-                     ".lmdb.ptr", ".lmdb.count", ".lmdb.v6.ptr",
-                     ".lmdb.v6.count", ".strkeys.lmdb.revindex.json"):
-            p = data_dir / f"{stem}{side}"
-            try:
-                p.unlink()
-            except FileNotFoundError:
-                pass
-
-
 def test_case14_apply_failure_does_not_block_rebuild_and_records_three_traces(
-        monkeypatch, caplog):
+        tmp_path, monkeypatch, caplog):
     """用例 14:第 2 轮 apply_round 桩成 disk full → 重建照常、.ptr=2、
     三痕迹齐;第 3 轮补课(epoch=3)→ _lag.json 删、status 回 0、
     db-status 警告清空、跨纪元 WARNING(previous=1 current=3)。"""
-    import shutil
-
     from ipdb import _registry as reg
     from ipdb._hashretention._store import RetentionStore, status
     from ipdb._strkeys import rebuild_with_keys
 
-    data_dir = Path(os.environ["IP_RADAR_DATA_DIR"])
-    _cleanup_global_retention(data_dir)
+    monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path))
     reg.install_sources([_StatusOnlySource("fakekeys")])
-    src = _RebuildingSrc(data_dir, CASE10_ROWS)
+    src = _RebuildingSrc(tmp_path, CASE10_ROWS)
     root = _data_dir_root()
+    n1 = rebuild_with_keys(src)                       # 第 1 轮成功 epoch=1
+    assert n1 > 0
+    assert read_meta(root)["sources"]["fakekeys"]["epoch"] == 1
+
+    def boom(self, source, round_at, rows, *, epoch=None):
+        raise RuntimeError("disk full")
+
+    mp = pytest.MonkeyPatch()
+    mp.setattr(RetentionStore, "apply_round", boom)
     try:
-        n1 = rebuild_with_keys(src)                       # 第 1 轮成功 epoch=1
-        assert n1 > 0
-        assert read_meta(root)["sources"]["fakekeys"]["epoch"] == 1
-
-        def boom(self, source, round_at, rows, *, epoch=None):
-            raise RuntimeError("disk full")
-
-        mp = pytest.MonkeyPatch()
-        mp.setattr(RetentionStore, "apply_round", boom)
-        try:
-            os.utime(src._path, (1_700_000_100, 1_700_000_100))
-            with caplog.at_level(logging.ERROR,
-                                 logger="ipdb._hashretention._hook"):
-                n2 = rebuild_with_keys(src)               # 第 2 轮:归档失败
-        finally:
-            mp.undo()
-        assert n2 > 0                                     # ① 重建不被挡
-        assert _db.read_ptr(_strkeys.keys_base(src)) == 2  # 键库照常推进
-        # 痕迹 ①:日志 ERROR
-        assert any("hash retention apply failed for fakekeys epoch=2" in r.message
-                   and "disk full" in r.message
-                   for r in caplog.records if r.levelno == logging.ERROR)
-        # 痕迹 ②:_lag.json + status 退出码 1
-        lag = read_lag(root)
-        assert lag["fakekeys"]["epoch"] == 2
-        assert "disk full" in lag["fakekeys"]["error"]
-        code, _lines = status(root)
-        assert code == 1
-        # 痕迹 ③:GET /api/db-status warnings(经 default_root 消费)
-        from fastapi.testclient import TestClient
-        import main
-        client = TestClient(main.app)
-        r = client.get("/api/db-status", headers={"x-ipradar-client": "web"})
-        assert r.status_code == 200
-        assert r.json()["warnings"] == ["哈希留档落后:fakekeys"]
-
-        # 第 3 轮撤桩补课(epoch=3,隔了纪元 2)
-        caplog.clear()
-        os.utime(src._path, (1_700_000_200, 1_700_000_200))
-        with caplog.at_level(logging.WARNING,
+        os.utime(src._path, (1_700_000_100, 1_700_000_100))
+        with caplog.at_level(logging.ERROR,
                              logger="ipdb._hashretention._hook"):
-            n3 = rebuild_with_keys(src)
-        assert n3 > 0
-        assert read_meta(root)["sources"]["fakekeys"]["epoch"] == 3
-        assert not lag_path(root).exists()                # _lag.json 文件被删
-        code3, _l3 = status(root)
-        assert code3 == 0
-        r3 = client.get("/api/db-status", headers={"x-ipradar-client": "web"})
-        assert r3.json()["warnings"] == []
-        assert any("hash retention skipped epochs" in r.message
-                   and "previous=1" in r.message and "current=3" in r.message
-                   for r in caplog.records if r.levelno == logging.WARNING)
+            n2 = rebuild_with_keys(src)               # 第 2 轮:归档失败
     finally:
-        _cleanup_global_retention(data_dir)
+        mp.undo()
+    assert n2 > 0                                     # ① 重建不被挡
+    assert _db.read_ptr(_strkeys.keys_base(src)) == 2  # 键库照常推进
+    # 痕迹 ①:日志 ERROR
+    assert any("hash retention apply failed for fakekeys epoch=2" in r.message
+               and "disk full" in r.message
+               for r in caplog.records if r.levelno == logging.ERROR)
+    # 痕迹 ②:_lag.json + status 退出码 1
+    lag = read_lag(root)
+    assert lag["fakekeys"]["epoch"] == 2
+    assert "disk full" in lag["fakekeys"]["error"]
+    code, _lines = status(root)
+    assert code == 1
+    # 痕迹 ③:GET /api/db-status warnings(经 default_root 消费;
+    # 端点实时读 IP_RADAR_DATA_DIR,已 monkeypatch 进 tmp_path)
+    from fastapi.testclient import TestClient
+    import main
+    client = TestClient(main.app)
+    r = client.get("/api/db-status", headers={"x-ipradar-client": "web"})
+    assert r.status_code == 200
+    assert r.json()["warnings"] == ["哈希留档落后:fakekeys"]
+
+    # 第 3 轮撤桩补课(epoch=3,隔了纪元 2)
+    caplog.clear()
+    os.utime(src._path, (1_700_000_200, 1_700_000_200))
+    with caplog.at_level(logging.WARNING,
+                         logger="ipdb._hashretention._hook"):
+        n3 = rebuild_with_keys(src)
+    assert n3 > 0
+    assert read_meta(root)["sources"]["fakekeys"]["epoch"] == 3
+    assert not lag_path(root).exists()                # _lag.json 文件被删
+    code3, _l3 = status(root)
+    assert code3 == 0
+    r3 = client.get("/api/db-status", headers={"x-ipradar-client": "web"})
+    assert r3.json()["warnings"] == []
+    assert any("hash retention skipped epochs" in r.message
+               and "previous=1" in r.message and "current=3" in r.message
+               for r in caplog.records if r.levelno == logging.WARNING)
 
 
 def test_db_status_warnings_respects_allowed_scope_no_private_leak(
-        scoped_registry, key_env):
-    """痕迹 ③ 私源收窄:匿名绝不见私源名;合法 Bearer 点名才见。"""
+        tmp_path, monkeypatch, scoped_registry, key_env):
+    """痕迹 ③ 私源收窄:匿名绝不见私源名;合法 Bearer 点名才见。
+    修批 P1-3:不碰全局 default_root,IP_RADAR_DATA_DIR 指进 tmp_path
+    (_lag.json 与 _lag.lock 都落临时目录)。"""
     from fastapi.testclient import TestClient
     import main
 
-    lp = lag_path(default_root())
+    monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path))
+    root = default_root()
+    lp = lag_path(root)
     try:
-        record_lag(default_root(), "priv_x", 2, "boom", at=FIXED_NOW)
+        record_lag(root, "priv_x", 2, "boom", at=FIXED_NOW)
         client = TestClient(main.app)
         anon = client.get("/api/db-status", headers={"x-ipradar-client": "web"})
         assert anon.status_code == 200
@@ -406,7 +427,7 @@ def test_db_status_warnings_respects_allowed_scope_no_private_leak(
         authed = client.get("/api/db-status",
                             headers={"Authorization": f"Bearer {token}"})
         assert authed.json()["warnings"] == ["哈希留档落后:priv_x"]
-        record_lag(default_root(), "pub_a", 1, "boom", at=FIXED_NOW)
+        record_lag(root, "pub_a", 1, "boom", at=FIXED_NOW)
         anon2 = client.get("/api/db-status", headers={"x-ipradar-client": "web"})
         assert anon2.json()["warnings"] == ["哈希留档落后:pub_a"]
     finally:
@@ -463,6 +484,47 @@ def test_lock_held_busy_does_not_block_rebuild_and_records_lag(tmp_path,
         t.join(5)
 
 
+def test_bad_meta_json_does_not_escape_archive(tmp_path, caplog):
+    """修批 P1-4:index.lmdb.meta 写成非对象 JSON([])时
+    archive_source_keys 绝不外抛——返回 None,apply_round 因 read_meta
+    unavailable 失败后按三痕迹记 _lag.json。"""
+    src = _FakeSrc(tmp_path, [("md5:" + "a" * 32, _Ev({"v": 1}))])
+    _commit_store(src)
+    root = tmp_path / "hash-retention"
+    root.mkdir(parents=True)
+    (root / "index.lmdb.meta").write_text("[]", encoding="utf-8")
+    with caplog.at_level(logging.ERROR, logger="ipdb._hashretention._hook"):
+        rep = archive_source_keys(src, root=root, round_at=FIXED_NOW)
+    assert rep is None                                 # 不外抛,返回 None
+    assert any("hash retention apply failed for fakekeys epoch=1"
+               in r.message for r in caplog.records)
+    assert read_lag(root)["fakekeys"]["epoch"] == 1    # 写入 _lag.json
+
+
+def test_read_lag_corrupt_or_non_object_returns_empty(tmp_path):
+    """修批 P2-2②:_lag.json 损坏或顶层非对象时 read_lag 不抛,返回 {}。"""
+    root = tmp_path / "hash-retention"
+    root.mkdir(parents=True)
+    lp = lag_path(root)
+    for payload in ("{broken json", "[]"):
+        lp.write_text(payload, encoding="utf-8")
+        assert read_lag(root) == {}
+
+
+def test_clear_lag_partial_keeps_file_until_last(tmp_path):
+    """修批 P2-2③:两个落后源时 clear_lag 清一个仍保留文件与另一源;
+    清完最后一个才删文件。"""
+    root = tmp_path / "hash-retention"
+    root.mkdir(parents=True)
+    record_lag(root, "s1", 1, "boom", at=FIXED_NOW)
+    record_lag(root, "s2", 2, "boom", at=FIXED_NOW)
+    clear_lag(root, "s1")
+    assert lag_path(root).exists()
+    assert set(read_lag(root)) == {"s2"}
+    clear_lag(root, "s2")
+    assert not lag_path(root).exists()
+
+
 # ── 用例 15:启动播种 + 幂等 ──
 
 def _seed_src(parent, name, rows=()):
@@ -479,7 +541,8 @@ def test_case15_startup_seed_archives_once_and_skips_on_restart(tmp_path):
 
     root = tmp_path / "hash-retention"
     row = [("md5:" + "a" * 32, _Ev({"classification_type": "c2-server",
-                                    "verdict": "malicious"}))]
+                                    "verdict": "malicious",
+                                    "first_seen": "2024-05-01T00:00:00Z"}))]
     s1 = _seed_src(tmp_path, "seedone", row)
     s2 = _seed_src(tmp_path, "seedtwo", row)
     s3 = _seed_src(tmp_path, "seedthree", row)        # 无 .ptr:不上 ready
@@ -495,7 +558,10 @@ def test_case15_startup_seed_archives_once_and_skips_on_restart(tmp_path):
         assert {h[0] for h in hits} == {"seedone", "seedtwo"}
         for _n, sv, _ev in hits:
             assert sv.rounds == 1
-            assert sv.last_listed_ts == ts_number(FIXED_NOW)   # 首见取 round_at
+            # 证据无 last_listed → last_listed_ts 取 round_at;首见天取
+            # 证据行自带 first_seen(修批 P2-1,注释原误写「首见取 round_at」)
+            assert sv.last_listed_ts == ts_number(FIXED_NOW)
+            assert sv.first_seen_day == day_number(date(2024, 5, 1))
     meta = read_meta(root)
     assert "seedthree" not in meta["sources"]
 
@@ -522,10 +588,10 @@ def test_case15_startup_seed_archives_once_and_skips_on_restart(tmp_path):
     assert sv.rounds == 1                              # rounds 未推进
 
 
-def test_lifespan_starts_seed_thread_and_clean_on_empty_dir(monkeypatch):
-    """真 lifespan:①空目录起停零写盘;②带已提交纪元的带键源 → 播种归档。"""
-    import shutil
-
+def test_lifespan_starts_seed_thread_and_clean_on_empty_dir(tmp_path,
+                                                             monkeypatch):
+    """真 lifespan:①空目录起停零写盘;②带已提交纪元的带键源 → 播种归档。
+    修批 P1-3:IP_RADAR_DATA_DIR 指进 tmp_path,不读写删全局目录。"""
     import main
     from fastapi.testclient import TestClient
     from ipdb import _registry as reg
@@ -535,44 +601,38 @@ def test_lifespan_starts_seed_thread_and_clean_on_empty_dir(monkeypatch):
     )
 
     monkeypatch.setattr(main.manager, "enqueue_batch", lambda *a, **k: None)
-    data_dir = Path(os.environ["IP_RADAR_DATA_DIR"])
+    monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path))
+    data_dir = tmp_path
     root = data_dir / "hash-retention"
-    _cleanup_global_retention(data_dir)
-    try:
-        # ① 空目录:无已提交键库 → 线程零写盘秒退
-        with TestClient(main.app) as client:
-            assert client.get("/api/db-status",
-                              headers={"x-ipradar-client": "web"}
-                              ).status_code == 200
-            join_seed_for_test(5.0)
-        assert not root.exists()
+    # ① 空目录:无已提交键库 → 线程零写盘秒退
+    with TestClient(main.app) as client:
+        assert client.get("/api/db-status",
+                          headers={"x-ipradar-client": "web"}
+                          ).status_code == 200
+        join_seed_for_test(5.0)
+    assert not root.exists()
 
-        # ② 有已提交纪元的带键源(进注册表)→ 播种线程归档它
-        class _SeedSrc(_RebuildingSrc):
-            name = "lifeseed"
-            filename = "lifeseed.csv"
+    # ② 有已提交纪元的带键源(进注册表)→ 播种线程归档它
+    class _SeedSrc(_RebuildingSrc):
+        name = "lifeseed"
+        filename = "lifeseed.csv"
 
-            def health(self):
-                from ipdb._types import SourceHealth
-                return SourceHealth(name=self.name, loaded=False,
-                                    record_count=0, last_updated=None,
-                                    is_stale=False)
-        s = _SeedSrc(data_dir, [("md5:" + "b" * 32,
-                                 _Ev({"classification_type": "c2-server",
-                                      "verdict": "malicious"}))])
-        _commit_store(s)
-        reg.install_sources([s])   # 播种面 = enabled_sources();带键源本体进注册表
-        try:
-            with TestClient(main.app):
-                join_seed_for_test(5.0)
-            assert root.exists()
-            with RetentionReader.open(root) as rd:
-                hits = rd.lookup("md5:" + "b" * 32)
-                assert hits and hits[0][0] == "lifeseed"
-        finally:
-            _cleanup_global_retention(data_dir, names=("lifeseed",))
-    finally:
-        shutil.rmtree(root, ignore_errors=True)
+        def health(self):
+            from ipdb._types import SourceHealth
+            return SourceHealth(name=self.name, loaded=False,
+                                record_count=0, last_updated=None,
+                                is_stale=False)
+    s = _SeedSrc(data_dir, [("md5:" + "b" * 32,
+                             _Ev({"classification_type": "c2-server",
+                                  "verdict": "malicious"}))])
+    _commit_store(s)
+    reg.install_sources([s])   # 播种面 = enabled_sources();带键源本体进注册表
+    with TestClient(main.app):
+        join_seed_for_test(5.0)
+    assert root.exists()
+    with RetentionReader.open(root) as rd:
+        hits = rd.lookup("md5:" + "b" * 32)
+        assert hits and hits[0][0] == "lifeseed"
 
 
 # ── 内存红线(假源读数)──
