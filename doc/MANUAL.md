@@ -119,7 +119,7 @@ The `sources[]` breakdown is the full evidence for that field — who said what,
 
 ### Domains, URLs and file hashes
 
-Click a key's row to expand its details panel, which has four parts (plus a fifth when related objects are returned):
+Click a key's row to expand its details panel. It runs, in order: the key's own info, intelligence evidence, resolution records, related keys; related objects add one more part; domain and URL rows also get a registrable-domain reverse section, and opening a family name adds one more:
 
 - **Key info**: type, the canonical form (click to copy), and a button that exports STIX.
 - **Intelligence evidence**: one block per source that reported the key, in the same shape as for IPs — verdict, confidence, tags, malware families, first and last seen. File hash rows are the exception: no group-level confidence number, only a conclusion.
@@ -378,6 +378,8 @@ curl -s -H "Authorization: Bearer $KEY" "http://127.0.0.1:8000/api/lookup/by-dom
 ```
 
 `status` is `ok` (every source in scope has a reverse index), `partial` (some source has not built one yet, entries were dropped on re-check, or an index was built with a different public suffix list), `not_built` (none has; each keyed source builds its index at its next refresh), `blocked` (a registrable domain with more than 5,000 keys — shared hosting such as `raw.githubusercontent.com`; only `total` is returned), `excluded` (`unknown` / `unknown_loader` are not families), or `no_domain` (`q` has no registrable domain). `total` is the number of indexed keys and still counts the excluded key. In a domain response each built source carries `psl_version`, the public suffix list its index was built with; `psl_version.index_matches_current` is `true` when every built source in scope used the list shipped with this build. When it is `false`, those indexes were grouped under another list (or their version is unknown), so some keys may be filed under a different registrable domain until that source is rebuilt. IP addresses are not accepted (`400 invalid_key`). Anonymous callers get 6 requests per minute and at most 50 keys per page.
+
+Reverse lookup in the web UI (#1033): in the details panel, family names on the evidence lines are clickable — clicking one lists the other keys carrying that family name, clicking again collapses it (`unknown` / `unknown_loader` are not families and are not clickable); domain and URL rows also get a section that lists the other reported keys under the same registrable domain, loaded only when you click "Show". A registrable domain with more than 5,000 keys shows only the total; until a source has built its reverse index nothing can be listed — update the source once on the Sources page. Each section shows at most 50 keys per page (the web is anonymous); click "Load the next page" for more. Clicking an entry in the list puts that key into the input box and starts a new single lookup. Anonymous reverse lookups are limited to 6 requests per minute; when you hit the limit the page tells you how long to wait before retrying.
 
 Admin session — login sets an HTTP-only cookie (204, no body); keep a cookie jar:
 
