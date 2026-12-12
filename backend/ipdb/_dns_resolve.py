@@ -681,9 +681,15 @@ def _run_round_body(
             if not inflight:
                 if next_idx >= len(to_process) and not retry_heap:
                     break  # 全部处理完
+                # 预算检查在每一轮都生效(D3b 评审 P1):只剩未到期
+                # 重试项时到预算线,立刻 partial——旧行为会白等
+                # retry_delay_s 再多发一轮查询
+                budget = deadline - clock_fn()
+                if budget <= 0:
+                    state = "partial"
+                    break
                 # 只剩未到期重试项:可取消等到最近到期点
                 wait_due = retry_heap[0][0] - clock_fn()
-                budget = deadline - clock_fn()
                 wait_for = min(max(wait_due, 0.05), max(budget, 0.05), 0.5)
                 if task.token.wait(wait_for):
                     state = "cancelled"
@@ -701,6 +707,26 @@ def _run_round_body(
                 timeout_s = min(timeout_s, max(next_retry_due, 0.05))
             cf.wait(list(inflight.keys()), timeout=max(timeout_s, 0.02),
                     return_when=cf.FIRST_COMPLETED)
+
+    # 线程池收尾的 shutdown 已等在飞线程跑完(D3b 评审 P2-1):退出
+    # 后对没抛异常的 future 补收一次——只写行、计 reached,不再往
+    # 重试队列塞新项(已到退出点,重试没有下一次了);抛异常的结果
+    # 丢弃(query_one_name 自身兜异常,此处只是保险)。
+    for f in [f for f in inflight if f.done()]:
+        name, _attempt = inflight.pop(f)
+        try:
+            outcome = f.result()
+        except Exception:
+            continue
+        reached += 1
+        counters["reached"] = reached
+        reached_names.add(name)
+        kind_counts[outcome.kind] += 1
+        if outcome.kind in _FINAL_FAILED_KINDS:
+            this_failed_names.add(name)
+        for row in outcome.rows:
+            writer.write_row(row)
+            counters["rows"] = writer.row_count
 
     # 全做完且受 max_names 截断 → partial(design.md §3.5:没轮到的
     # 下轮排第 2 段)
