@@ -20,6 +20,7 @@ from ipdb._hashretention._layout import (
     default_root,
     index_base,
     lag_path,
+    read_lag,
     read_meta,
     record_lag,
 )

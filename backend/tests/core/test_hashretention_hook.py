@@ -24,6 +24,7 @@ import inspect
 import json
 import logging
 import os
+import threading
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -44,10 +45,12 @@ from ipdb._hashretention import (
 from ipdb._hashretention._index import exclusive
 from ipdb._hashretention._layout import (
     lag_path,
-    meta_path,
+    read_meta,
+    ts_number,
 )
 from ipdb._hashretention._store import status
 from ipdb._sources import _lmdb as _db
+from tests.core.test_scope_wiring import _issue, scoped_registry
 from tests.core.test_strkeys import _Ev, _FakeSrc, _RebuildingSrc
 
 
@@ -143,3 +146,477 @@ def test_hash_filter_matches_key_type_of(tmp_path):
     ks = sorted(json.loads(l)["k"] for l in lines)
     assert ks == ["md5:" + "a" * 32, "sha1:" + "b" * 40,
                   "sha256:" + "c" * 64, "sha512:" + "d" * 128]
+
+
+# ── 用例 10:rebuild_with_keys 接入 + 同纪元幂等 + 跨纪元推进 ──
+
+CASE10_ROWS = [
+    ("md5:" + "1" * 32, _Ev({"classification_type": "c2-server",
+                             "verdict": "malicious", "marker": "h1"})),
+    ("sha256:" + "2" * 64, _Ev({"classification_type": "c2-server",
+                                "verdict": "malicious", "marker": "h2"})),
+    ("sha1:" + "3" * 40, _Ev({"classification_type": "c2-server",
+                              "verdict": "malicious", "marker": "h3"})),
+    ("evil.example", _Ev({"classification_type": "c2-server",
+                          "verdict": "malicious", "marker": "d1"})),
+    ("other.example", _Ev({"classification_type": "c2-server",
+                           "verdict": "malicious", "marker": "d2"})),
+]
+
+
+def _raw_lines(root, source):
+    import gzip
+    files = sorted((root / "raw" / source).glob("*.jsonl.gz"))
+    assert files
+    return [json.loads(l) for f in files
+            for l in gzip.decompress(f.read_bytes()).decode("utf-8").splitlines()]
+
+
+def _stats(root, key):
+    from ipdb._hashretention import RetentionReader
+    with RetentionReader.open(root) as rd:
+        hits = rd.lookup(key)
+        assert hits, f"no retention entry for {key}"
+        return hits[0][0], hits[0][1]
+
+
+def test_case10_rebuild_with_keys_archives_and_dedups_second_round(tmp_path,
+                                                                   monkeypatch):
+    """用例 10:首轮建档(3 哈希进,2 域名不进,epoch=1);改 mtime 二轮
+    (同内容新纪元)→ rounds=2、last_listed_ts 推进、meta 纪元推进。"""
+    from ipdb._hashretention._layout import read_meta, ts_number
+    from ipdb._strkeys import rebuild_with_keys
+
+    src = _RebuildingSrc(tmp_path, CASE10_ROWS)
+    n = rebuild_with_keys(src)
+    assert n > 0                              # IP 腿照常提交
+    root = tmp_path / "hash-retention"
+    meta = read_meta(root)
+    assert meta["sources"]["fakekeys"]["epoch"] == 1
+    lines = _raw_lines(root, "fakekeys")
+    assert sorted(l["k"] for l in lines) == [
+        "md5:" + "1" * 32, "sha1:" + "3" * 40, "sha256:" + "2" * 64]
+    name1, sv1 = _stats(root, "md5:" + "1" * 32)
+    assert (name1, sv1.rounds) == ("fakekeys", 1)
+    ts1 = sv1.last_listed_ts
+
+    os.utime(src._path, (1_700_000_000, 1_700_000_000))   # 换 mtime → 新签名
+    n2 = rebuild_with_keys(src)
+    assert n2 > 0
+    meta2 = read_meta(root)
+    assert meta2["sources"]["fakekeys"]["epoch"] == 2
+    assert len(_raw_lines(root, "fakekeys")) == 3   # unchanged 不追加原始行
+    _name2, sv2 = _stats(root, "md5:" + "1" * 32)
+    assert sv2.rounds == 2
+    assert sv2.last_listed_ts > ts1 or sv2.last_listed_ts >= ts_number(
+        datetime.now(timezone.utc).replace(microsecond=0)) - 5
+
+
+def test_same_epoch_second_call_skips_without_double_round(tmp_path):
+    from ipdb._hashretention import archive_source_keys as arch
+    src = _FakeSrc(tmp_path, [("md5:" + "a" * 32, _Ev({"v": 1}))])
+    _commit_store(src)
+    root = tmp_path / "hash-retention"
+    rep1 = arch(src, root=root, round_at=FIXED_NOW)
+    assert rep1 is not None
+    _n, sv = _stats(root, "md5:" + "a" * 32)
+    assert sv.rounds == 1
+    rep2 = arch(src, root=root, round_at=FIXED_NOW)   # 同 (源, 纪元) 重入
+    assert rep2 is None
+    _n2, sv2 = _stats(root, "md5:" + "a" * 32)
+    assert sv2.rounds == 1
+
+
+def test_no_archive_when_commit_skipped_or_aborted(tmp_path):
+    """四条未提交场景都不触达留档:has_keys=False / 0 行 / rebuild 抛错 /
+    IP 提交后原始文件被换。"""
+    from ipdb._strkeys import rebuild_with_keys
+
+    # ① has_keys=False
+    class _NoKeys(_RebuildingSrc):
+        has_keys = False
+    d1 = tmp_path / "s1"; d1.mkdir()
+    s1 = _NoKeys(d1, CASE10_ROWS)
+    assert rebuild_with_keys(s1) > 0
+    assert not (d1 / "hash-retention").exists()
+
+    # ② staged is None(0 行)
+    d2 = tmp_path / "s2"; d2.mkdir()
+    s2 = _RebuildingSrc(d2, [])
+    assert rebuild_with_keys(s2) > 0
+    assert not (d2 / "hash-retention").exists()
+
+    # ③ rebuild 抛错
+    d3 = tmp_path / "s3"; d3.mkdir()
+    class _Boom(_RebuildingSrc):
+        def rebuild(self, progress=None):
+            raise RuntimeError("boom")
+    s3 = _Boom(d3, CASE10_ROWS)
+    with pytest.raises(RuntimeError):
+        rebuild_with_keys(s3)
+    assert not (d3 / "hash-retention").exists()
+
+    # ④ IP 提交后原始文件被换(键库提交中止)
+    d4 = tmp_path / "s4"; d4.mkdir()
+    class _Swap(_RebuildingSrc):
+        def rebuild(self, progress=None):
+            n = super().rebuild(progress)
+            self._path.write_text("9.9.9.9\n")
+            return n
+    s4 = _Swap(d4, CASE10_ROWS)
+    with pytest.raises(RuntimeError, match="raw file changed"):
+        rebuild_with_keys(s4)
+    assert not (d4 / "hash-retention").exists()
+
+
+# ── 用例 14:失败不挡重建 + 三痕迹 + 补课 + 跨纪元 WARNING ──
+
+class _StatusOnlySource:
+    """进注册表只为了 /api/db-status 的 enabled 名单带出源名
+    (照 test_scope_wiring.FakeSource 同形;不参与重建)。"""
+
+    def __init__(self, name, records=1):
+        self.name = name
+        self.fields = ("marker",)
+        self._records = records
+
+    def health(self):
+        from ipdb._types import SourceHealth
+        return SourceHealth(name=self.name, loaded=True,
+                            record_count=self._records,
+                            last_updated="2026-06-12T00:00:00Z",
+                            is_stale=False)
+
+    def query(self, ip):
+        return {"country_code": "AA"}
+
+
+def _data_dir_root():
+    from ipdb._hashretention._layout import default_root as dr
+    return dr()
+
+
+def _cleanup_global_retention(data_dir, names=("fakekeys",)):
+    """把本测试写进全局测试态 data_dir 的东西清干净(不污染后续用例)。"""
+    import shutil
+    shutil.rmtree(data_dir / "hash-retention", ignore_errors=True)
+    for stem in names:
+        for suffix in (".strkeys.lmdb", ".lmdb", ".lmdb.v6",
+                       ".strkeys.lmdb.v6"):
+            base = data_dir / f"{stem}{suffix}"
+            if base.is_dir():
+                shutil.rmtree(base, ignore_errors=True)
+        for side in (".strkeys.lmdb.ptr", ".strkeys.lmdb.count",
+                     ".lmdb.ptr", ".lmdb.count", ".lmdb.v6.ptr",
+                     ".lmdb.v6.count", ".strkeys.lmdb.revindex.json"):
+            p = data_dir / f"{stem}{side}"
+            try:
+                p.unlink()
+            except FileNotFoundError:
+                pass
+
+
+def test_case14_apply_failure_does_not_block_rebuild_and_records_three_traces(
+        monkeypatch, caplog):
+    """用例 14:第 2 轮 apply_round 桩成 disk full → 重建照常、.ptr=2、
+    三痕迹齐;第 3 轮补课(epoch=3)→ _lag.json 删、status 回 0、
+    db-status 警告清空、跨纪元 WARNING(previous=1 current=3)。"""
+    import shutil
+
+    from ipdb import _registry as reg
+    from ipdb._hashretention._store import RetentionStore, status
+    from ipdb._strkeys import rebuild_with_keys
+
+    data_dir = Path(os.environ["IP_RADAR_DATA_DIR"])
+    _cleanup_global_retention(data_dir)
+    reg.install_sources([_StatusOnlySource("fakekeys")])
+    src = _RebuildingSrc(data_dir, CASE10_ROWS)
+    root = _data_dir_root()
+    try:
+        n1 = rebuild_with_keys(src)                       # 第 1 轮成功 epoch=1
+        assert n1 > 0
+        assert read_meta(root)["sources"]["fakekeys"]["epoch"] == 1
+
+        def boom(self, source, round_at, rows, *, epoch=None):
+            raise RuntimeError("disk full")
+
+        mp = pytest.MonkeyPatch()
+        mp.setattr(RetentionStore, "apply_round", boom)
+        try:
+            os.utime(src._path, (1_700_000_100, 1_700_000_100))
+            with caplog.at_level(logging.ERROR,
+                                 logger="ipdb._hashretention._hook"):
+                n2 = rebuild_with_keys(src)               # 第 2 轮:归档失败
+        finally:
+            mp.undo()
+        assert n2 > 0                                     # ① 重建不被挡
+        assert _db.read_ptr(_strkeys.keys_base(src)) == 2  # 键库照常推进
+        # 痕迹 ①:日志 ERROR
+        assert any("hash retention apply failed for fakekeys epoch=2" in r.message
+                   and "disk full" in r.message
+                   for r in caplog.records if r.levelno == logging.ERROR)
+        # 痕迹 ②:_lag.json + status 退出码 1
+        lag = read_lag(root)
+        assert lag["fakekeys"]["epoch"] == 2
+        assert "disk full" in lag["fakekeys"]["error"]
+        code, _lines = status(root)
+        assert code == 1
+        # 痕迹 ③:GET /api/db-status warnings(经 default_root 消费)
+        from fastapi.testclient import TestClient
+        import main
+        client = TestClient(main.app)
+        r = client.get("/api/db-status", headers={"x-ipradar-client": "web"})
+        assert r.status_code == 200
+        assert r.json()["warnings"] == ["哈希留档落后:fakekeys"]
+
+        # 第 3 轮撤桩补课(epoch=3,隔了纪元 2)
+        caplog.clear()
+        os.utime(src._path, (1_700_000_200, 1_700_000_200))
+        with caplog.at_level(logging.WARNING,
+                             logger="ipdb._hashretention._hook"):
+            n3 = rebuild_with_keys(src)
+        assert n3 > 0
+        assert read_meta(root)["sources"]["fakekeys"]["epoch"] == 3
+        assert not lag_path(root).exists()                # _lag.json 文件被删
+        code3, _l3 = status(root)
+        assert code3 == 0
+        r3 = client.get("/api/db-status", headers={"x-ipradar-client": "web"})
+        assert r3.json()["warnings"] == []
+        assert any("hash retention skipped epochs" in r.message
+                   and "previous=1" in r.message and "current=3" in r.message
+                   for r in caplog.records if r.levelno == logging.WARNING)
+    finally:
+        _cleanup_global_retention(data_dir)
+
+
+def test_db_status_warnings_respects_allowed_scope_no_private_leak(
+        scoped_registry, key_env):
+    """痕迹 ③ 私源收窄:匿名绝不见私源名;合法 Bearer 点名才见。"""
+    from fastapi.testclient import TestClient
+    import main
+
+    lp = lag_path(default_root())
+    try:
+        record_lag(default_root(), "priv_x", 2, "boom", at=FIXED_NOW)
+        client = TestClient(main.app)
+        anon = client.get("/api/db-status", headers={"x-ipradar-client": "web"})
+        assert anon.status_code == 200
+        assert anon.json()["warnings"] == []          # 私源名不出海
+        token = _issue("warn-scoped", sources=["priv_x"])
+        authed = client.get("/api/db-status",
+                            headers={"Authorization": f"Bearer {token}"})
+        assert authed.json()["warnings"] == ["哈希留档落后:priv_x"]
+        record_lag(default_root(), "pub_a", 1, "boom", at=FIXED_NOW)
+        anon2 = client.get("/api/db-status", headers={"x-ipradar-client": "web"})
+        assert anon2.json()["warnings"] == ["哈希留档落后:pub_a"]
+    finally:
+        lp.unlink(missing_ok=True)
+
+
+def test_compaction_failure_does_not_record_lag(tmp_path, monkeypatch):
+    """compaction_failed=True = 轮已提交:清旧登记、不新记(H1 修批 P2-5)。"""
+    from ipdb._hashretention._store import RoundReport, RetentionStore
+    src = _FakeSrc(tmp_path, [("md5:" + "a" * 32, _Ev({"v": 1}))])
+    _commit_store(src)
+    root = tmp_path / "hash-retention"
+    record_lag(root, "fakekeys", 9, "old failure", at=FIXED_NOW)
+    assert lag_path(root).exists()
+
+    def fake_apply(self, source, round_at, rows, *, epoch=None):
+        return RoundReport(source=source, round_at=round_at, rows=1,
+                           compaction_failed=True)
+
+    monkeypatch.setattr(RetentionStore, "apply_round", fake_apply)
+    rep = archive_source_keys(src, root=root, round_at=FIXED_NOW)
+    assert rep is not None and rep.compaction_failed
+    assert not lag_path(root).exists()               # 清掉了,且没有新登记
+
+
+def test_lock_held_busy_does_not_block_rebuild_and_records_lag(tmp_path,
+                                                               caplog):
+    """主锁被占:RetentionBusy 被接住不外抛,_lag.json 走独立短锁立即落盘。"""
+    src = _FakeSrc(tmp_path, [("md5:" + "a" * 32, _Ev({"v": 1}))])
+    _commit_store(src)
+    root = tmp_path / "hash-retention"
+    acquired = threading.Event()
+    release = threading.Event()
+
+    def hold():
+        with exclusive(root):
+            acquired.set()
+            release.wait(10)
+
+    t = threading.Thread(target=hold, daemon=True)
+    t.start()
+    assert acquired.wait(5)
+    try:
+        with caplog.at_level(logging.ERROR, logger="ipdb._hashretention._hook"):
+            rep = archive_source_keys(src, root=root,
+                                      store=RetentionStore(root, wait_s=0.3))
+        assert rep is None                            # 不外抛
+        assert any("hash retention apply failed" in r.message
+                   for r in caplog.records)
+        assert lag_path(root).exists()                # 主锁仍被占时已落盘
+        assert not release.is_set()
+    finally:
+        release.set()
+        t.join(5)
+
+
+# ── 用例 15:启动播种 + 幂等 ──
+
+def _seed_src(parent, name, rows=()):
+    class _S(_FakeSrc):
+        pass
+    _S.name = name
+    _S.filename = f"{name}.csv"
+    return _S(parent, rows)
+
+
+def test_case15_startup_seed_archives_once_and_skips_on_restart(tmp_path):
+    from ipdb._hashretention import RetentionReader, seed_unarchived_sources
+    from ipdb._hashretention._layout import read_meta, ts_number
+
+    root = tmp_path / "hash-retention"
+    row = [("md5:" + "a" * 32, _Ev({"classification_type": "c2-server",
+                                    "verdict": "malicious"}))]
+    s1 = _seed_src(tmp_path, "seedone", row)
+    s2 = _seed_src(tmp_path, "seedtwo", row)
+    s3 = _seed_src(tmp_path, "seedthree", row)        # 无 .ptr:不上 ready
+    _commit_store(s1)
+    _commit_store(s2)
+    assert _db.read_ptr(_strkeys.keys_base(s3)) is None
+
+    seeded = seed_unarchived_sources([s1, s2, s3], root=root,
+                                     now_fn=lambda: FIXED_NOW)
+    assert seeded == ["seedone", "seedtwo"]           # 无 .ptr 源被跳过
+    with RetentionReader.open(root) as rd:
+        hits = rd.lookup("md5:" + "a" * 32)
+        assert {h[0] for h in hits} == {"seedone", "seedtwo"}
+        for _n, sv, _ev in hits:
+            assert sv.rounds == 1
+            assert sv.last_listed_ts == ts_number(FIXED_NOW)   # 首见取 round_at
+    meta = read_meta(root)
+    assert "seedthree" not in meta["sources"]
+
+    seeded2 = seed_unarchived_sources([s1, s2, s3], root=root,
+                                      now_fn=lambda: FIXED_NOW)
+    assert seeded2 == []                              # 重启幂等
+    _n, sv = _stats(root, "md5:" + "a" * 32)
+    assert sv.rounds == 1
+
+    # 部分已归档:新源触发播种,且不撞同进程 already open
+    root2 = tmp_path / "ret2"
+    seed_unarchived_sources([s1], root=root2, now_fn=lambda: FIXED_NOW)
+    seeded3 = seed_unarchived_sources([s1, s2], root=root2,
+                                      now_fn=lambda: FIXED_NOW)
+    assert seeded3 == ["seedtwo"]
+
+
+def test_lifespan_starts_seed_thread_and_clean_on_empty_dir(monkeypatch):
+    """真 lifespan:①空目录起停零写盘;②带已提交纪元的带键源 → 播种归档。"""
+    import shutil
+
+    import main
+    from fastapi.testclient import TestClient
+    from ipdb import _registry as reg
+    from ipdb._hashretention import (
+        RetentionReader,
+        join_seed_for_test,
+    )
+
+    monkeypatch.setattr(main.manager, "enqueue_batch", lambda *a, **k: None)
+    data_dir = Path(os.environ["IP_RADAR_DATA_DIR"])
+    root = data_dir / "hash-retention"
+    _cleanup_global_retention(data_dir)
+    try:
+        # ① 空目录:无已提交键库 → 线程零写盘秒退
+        with TestClient(main.app) as client:
+            assert client.get("/api/db-status",
+                              headers={"x-ipradar-client": "web"}
+                              ).status_code == 200
+            join_seed_for_test(5.0)
+        assert not root.exists()
+
+        # ② 有已提交纪元的带键源(进注册表)→ 播种线程归档它
+        class _SeedSrc(_RebuildingSrc):
+            name = "lifeseed"
+            filename = "lifeseed.csv"
+
+            def health(self):
+                from ipdb._types import SourceHealth
+                return SourceHealth(name=self.name, loaded=False,
+                                    record_count=0, last_updated=None,
+                                    is_stale=False)
+        s = _SeedSrc(data_dir, [("md5:" + "b" * 32,
+                                 _Ev({"classification_type": "c2-server",
+                                      "verdict": "malicious"}))])
+        _commit_store(s)
+        reg.install_sources([s])   # 播种面 = enabled_sources();带键源本体进注册表
+        try:
+            with TestClient(main.app):
+                join_seed_for_test(5.0)
+            assert root.exists()
+            with RetentionReader.open(root) as rd:
+                hits = rd.lookup("md5:" + "b" * 32)
+                assert hits and hits[0][0] == "lifeseed"
+        finally:
+            _cleanup_global_retention(data_dir, names=("lifeseed",))
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+
+# ── 内存红线(假源读数)──
+
+def test_streaming_archive_memory_growth_under_64mb(tmp_path, monkeypatch,
+                                                    capsys):
+    """10,000 哈希行 + 20,000 非哈希行(假源):archive_source_keys 全程
+    tracemalloc 峰值增量 < 32 MB(红线 64 MB 的 2 倍余量)。建库阶段不计。"""
+    import time
+    import tracemalloc
+
+    monkeypatch.setenv(_revindex.SWITCH_ENV, "0")     # 关反查索引,量归档不量建库
+    rows = [(f"md5:{i:032x}", _Ev({"classification_type": "c2-server",
+                                   "verdict": "malicious"}))
+            for i in range(10_000)]
+    rows += [(f"d{i}.example", _Ev({"classification_type": "c2-server",
+                                    "verdict": "malicious"}))
+             for i in range(20_000)]
+    src = _FakeSrc(tmp_path, rows)
+    staged = _strkeys.stage_keys(src)
+    assert staged is not None
+    staged.commit()
+    root = tmp_path / "hash-retention"
+
+    tracemalloc.start()
+    _base, _ = tracemalloc.get_traced_memory()
+    t0 = time.monotonic()
+    rep = archive_source_keys(src, root=root, round_at=FIXED_NOW,
+                              store=RetentionStore(root, compaction_min_bytes=1 << 40))
+    elapsed = time.monotonic() - t0
+    _cur, peak = tracemalloc.get_traced_memory()
+    tracemalloc.stop()
+    growth = peak - _base
+    print(f"fake-source scan+archive: rows=30000 "
+          f"peak_growth={growth / 1048576:.1f} MiB elapsed={elapsed:.2f}s")
+    assert rep is not None and rep.rows == 10_000
+    assert growth < 32 * 1024 * 1024
+
+
+# ── ransomware_live(STIX 夹具)──
+
+def test_ransomware_live_rebuild_with_keys_archives_hashes(tmp_path):
+    from tests.sources.test_ransomware_live import MD5, _hash_fixture
+    from ipdb._hashretention import RetentionReader
+    from ipdb._strkeys import rebuild_with_keys
+
+    src = _hash_fixture(tmp_path)                     # 已落原始 jsonl + STIX 对象
+    n = rebuild_with_keys(src)                        # 夹具只含哈希指标,IP 腿可为 0
+    root = tmp_path / "hash-retention"
+    with RetentionReader.open(root) as rd:
+        hits = rd.lookup(f"md5:{MD5}")
+        assert hits and hits[0][0] == "ransomware_live"
+        ev = hits[0][2][0]
+        assert ev["classification_type"] == "malware"
+    lines = _raw_lines(root, "ransomware_live")
+    assert len(lines) == 1                            # 域名/URL 行不进
