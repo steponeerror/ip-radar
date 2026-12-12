@@ -6,6 +6,9 @@
 
 ### 新增 Added
 
+  - **哈希留档接入点、失败语义与启动播种(#1043,哈希留档 H2,2026-12-12)**:带键源每次在 `_strkeys.rebuild_with_keys` 原子提交新证据索引纪元之后,顺手把本次证据里的文件哈希行流式扫进长期留档(`backend/ipdb/_hashretention/_hook.py`,走新建的流式遍历 `_strkeys.iter_rows`,不把全库收进内存;只处理文件哈希,域名和 URL 直接跳过)。归档失败(磁盘满、损坏元数据或锁被占)绝不打断源重建,只留三条痕迹:错误日志、留档目录下的 `_lag.json` 落后登记(全部源追平后自动删文件)以及 `/api/db-status` 顶层 `warnings` 列表里的「哈希留档落后:<源名>」提示(按调用方源权限过滤,私有源名字绝不向匿名请求泄露)。应用启动时由独立后台线程 `hash-retention-seed` 扫描所有已启用且已有证据索引但从未进过留档的带键源,为首次部署补齐首轮留档,之后重启幂等跳过。查询返回形状、IP 路径字节结果和既有留档存储执行代码全部不变(查询侧并入留档行在下一票 H3)。
+  - **Hash retention write hook, failure semantics and startup seeding (#1043, hash retention H2, 2026-12-12)**: right after `_strkeys.rebuild_with_keys` atomically commits a new evidence-index epoch for a keyed source, file-hash rows from that epoch are streamed into the long-term retention archive (`backend/ipdb/_hashretention/_hook.py`, via the new streaming iterator `_strkeys.iter_rows`, without materializing the full index in memory; non-hash rows are skipped). Any archive failure (disk full, corrupt metadata or busy lock) never aborts a source rebuild and instead leaves three traces: an error log entry, a per-source entry in `<retention_root>/_lag.json` (the file is removed once every lagging source catches up), and a warning string in `/api/db-status`'s top-level `warnings` list (filtered by the caller's source scope so private source names never leak to anonymous callers). On startup a dedicated `hash-retention-seed` background thread seeds any enabled keyed source that already has a committed evidence index not yet recorded in retention, and skips already-archived sources idempotently on restart. Lookup response shapes, IP-path byte output and existing retention store execution logic are unchanged (merging archived rows into queries follows in H3).
+
 ### 变更 Changed
 
 ### 修复 Fixed
