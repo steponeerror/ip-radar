@@ -210,7 +210,22 @@ def test_old_epoch_unknown_no_warning(tmp_path, caplog):
     assert not any(r.levelno == logging.WARNING for r in caplog.records)
 
 
-@pytest.mark.parametrize("bad", ["not json{", '{"format": 1}'])
+_GOOD_META = {"format": 1, "total": 7, "built_at": "2026-12-01T06:00:00Z",
+              "counts": dict(COUNTS),
+              "raw_sig": [{"name": "fake.csv", "size": 8, "mtime_ns": 1}]}
+
+
+@pytest.mark.parametrize("bad", [
+    "not json{",
+    '{"format": 1}',
+    # 修批 P1-1 三组漏网:缺 raw_sig 键(原先 keys_status 里 KeyError,
+    # 丢纪元号还打误导性的 status probe failed)/ raw_sig 元素不合法
+    # (签名比较恒不等 → 损坏被静默报成落后一轮)/ 三类之和 > total
+    # (数学上不可能,页面显示自相矛盾数字)。
+    json.dumps({k: v for k, v in _GOOD_META.items() if k != "raw_sig"}),
+    json.dumps({**_GOOD_META, "raw_sig": [123]}),
+    json.dumps({**_GOOD_META, "total": 1}),
+])
 def test_corrupt_meta_warns(tmp_path, caplog, bad):
     src = _FakeSrc(tmp_path)
     _build(src)
@@ -218,8 +233,17 @@ def test_corrupt_meta_warns(tmp_path, caplog, bad):
     with caplog.at_level(logging.WARNING, logger="ipdb._strkeys"):
         st = _strkeys.keys_status(src)
     assert st["status"] == "unknown"
+    assert st["epoch"] == _lmdb.read_ptr(_strkeys.keys_base(src))  # 纪元号不丢
     assert st["counts"] is None
-    assert any(r.levelno == logging.WARNING for r in caplog.records)
+    # JSON 能解析的坏记录走「结构校验警告」,不是误导性的「探状态失败」
+    # (P1-1:原先缺 raw_sig 键走 KeyError 兑底,打的是 status probe failed);
+    # 纯坏 JSON 走 unreadable 路径,只要求有 WARNING。
+    if bad.startswith("{"):
+        assert any(r.levelno == logging.WARNING
+                   and "failed structure check" in r.getMessage()
+                   for r in caplog.records)
+    assert not any("status probe failed" in r.getMessage()
+                   for r in caplog.records)
 
 
 def test_raw_file_deleted_unknown_keeps_counts(tmp_path):
@@ -360,3 +384,142 @@ def test_source_info_keys_shape_and_non_keyed_untouched(tmp_path):
     assert "keys" not in plain_out
     assert "reverse_index" not in plain_out
     assert '"keys"' not in SourceInfoOut.model_validate(plain_info).model_dump_json()
+
+
+# ── 修批(#1002 评审 P1-1/P2-1/P2-2 + 备忘两条)─────────
+
+def test_keys_status_broken_source_reports_unknown_not_raise():
+    """P2-1:keys_base 在 try 里——源对象缺 _data_dir 的读取面也会炸,
+    统一走 unknown 兑底(keys_status「绝不让 /api/sources 500」契约)。
+    变异②(keys_base 挪回 try 外)本用例红:AttributeError 直接抛出。"""
+    class _Broken:
+        name = "brokensrc"
+        has_keys = True
+        # 故意不建 _data_dir / filename
+
+    st = _strkeys.keys_status(_Broken())
+    assert st == {"status": "unknown", "epoch": None, "built_at": None,
+                  "total": None, "counts": None}
+
+
+def test_write_keys_meta_oserror_removes_half_written_tmp(tmp_path, caplog):
+    """P2-2:写记录件失败要删半截临时件——不然它随暂存目录 rename 一起
+    变成现役纪元目录里的垃圾文件。变异③(去掉 unlink)本用例红。
+    注入方式:把暂存纪元目录里的 keys_meta.json 占成目录,os.replace
+    对目录必抛 OSError(IsADirectoryError),而 _write_staged 已真写出
+    半截临时件——不添新私有名 patch(补丁计数闸基线只能降,#557)。"""
+    src = _FakeSrc(tmp_path)
+    _build(src)
+    base = _strkeys.keys_base(src)
+    old_epoch = _lmdb.read_ptr(base)
+    staged = _strkeys.stage_keys(src)
+    (staged.staging / _strkeys.KEYS_META_NAME).mkdir()   # 让 replace 必炸
+    src._path.write_text("1.2.3.4\n1.2.3.5\n")
+    with caplog.at_level(logging.WARNING, logger="ipdb._strkeys"):
+        staged.commit()                    # 提交照常完成(OSError 被吞)
+    assert _lmdb.read_ptr(base) == old_epoch + 1
+    epoch_dir = _lmdb.env_dir(base, _lmdb.read_ptr(base))
+    assert list(epoch_dir.glob("keys_meta.json.new.*")) == []
+    assert any(r.levelno == logging.WARNING for r in caplog.records)
+
+
+def test_read_keys_meta_follows_ptr_switch_mid_read(tmp_path, monkeypatch):
+    """备忘①:首轮读到 FileNotFoundError 且 .ptr 已换到新纪元 → 跟新
+    纪元重读一轮成功(纪元切换瞬间的防误报协议,read_keys_meta 内注释
+    所钉;这里补一条直接钉住第二读成功的用例)。"""
+    src = _FakeSrc(tmp_path)
+    _build(src)
+    base = _strkeys.keys_base(src)
+    e1 = _lmdb.read_ptr(base)
+    src._path.write_text("1.2.3.4\n1.2.3.5\n")
+    _build(src)
+    e2 = _lmdb.read_ptr(base)
+    assert e2 == e1 + 1
+    # 第一次查 ptr 还回旧纪元(此刻旧纪元目录已被 prune,记录件必缺);
+    # 重查 ptr 见新纪元 → 第二轮读新记录件成功。
+    ptrs = iter([e1, e2])
+    monkeypatch.setattr(_lmdb, "read_ptr", lambda _b: next(ptrs))
+    epoch, meta = _strkeys.read_keys_meta(base)
+    assert epoch == e2
+    assert meta is not None and meta["total"] == 7
+
+
+def test_write_keys_meta_non_oserror_propagates_and_ptr_stays(tmp_path,
+                                                              monkeypatch):
+    """备忘②:写记录件抛非 OSError(如 TypeError)不被吞——commit 只兜
+    OSError,其他异常照常上抛且 .ptr 不切(暂存目录没 rename,数据没
+    变,不留下半提交状态)。"""
+    src = _FakeSrc(tmp_path)
+    _build(src)
+    base = _strkeys.keys_base(src)
+    ptr_before = _lmdb.read_ptr(base)
+
+    def _boom(env_dir, meta):
+        raise TypeError("not my day")
+
+    monkeypatch.setattr(_strkeys, "write_keys_meta", _boom)
+    src._path.write_text("1.2.3.4\n1.2.3.5\n")
+    with pytest.raises(TypeError):
+        _strkeys.stage_keys(src).commit()
+    assert _lmdb.read_ptr(base) == ptr_before
+
+
+def _stub_keyed_source():
+    """带键源桩(P2-3):与 _registry.source_info / SourceInfoOut 同构,
+    keys 五格 + counts 键序按接口约定钉死。"""
+    return {
+        "name": "keyedsrc", "enabled": True, "category": "threat",
+        "archetype": "offline", "fields": ["domain"], "reliability": 0.5,
+        "authoritative_for": [], "classification_type": None, "url": None,
+        "stale_days": 7,
+        "health": {"name": "keyedsrc", "loaded": True, "record_count": 0,
+                   "last_updated": None, "is_stale": False, "covered_ips": 0,
+                   "covered_v6_nets": 0, "error": None},
+        "reverse_index": "built",
+        "keys": {"status": "ok", "epoch": 3,
+                 "built_at": "2026-12-01T06:00:00Z", "total": 10,
+                 "counts": {"domain": 6, "url": 3, "hash": 1}},
+    }
+
+
+def _stub_plain_source():
+    """普通 IP 源桩:无 keys / reverse_index 块。"""
+    return {
+        "name": "plainsrc", "enabled": True, "category": "geo_asn",
+        "archetype": "offline", "fields": ["country"], "reliability": 0.5,
+        "authoritative_for": [], "classification_type": None, "url": None,
+        "stale_days": 7,
+        "health": {"name": "plainsrc", "loaded": True, "record_count": 1,
+                   "last_updated": None, "is_stale": False, "covered_ips": 0,
+                   "covered_v6_nets": 0, "error": None},
+    }
+
+
+def test_sources_routes_keys_block_shape(monkeypatch, client_as_admin):
+    """P2-3:接口层钉 keys 块形状——GET 与 PATCH 同构(前端按同一形状
+    读两处),键序固定五格 + counts 固定 domain/url/hash;普通源原始
+    JSON 文本不含 "keys"(响应字节不变红线)。只钉接口形状,不改生产
+    代码。"""
+    import main
+
+    monkeypatch.setattr(main, "list_sources", lambda: [_stub_keyed_source()])
+    monkeypatch.setattr(main, "read_overview", lambda: [])
+    resp = client_as_admin.get("/api/sources")
+    assert resp.status_code == 200
+    item = resp.json()[0]
+    assert list(item["keys"].keys()) == ["status", "epoch", "built_at",
+                                         "total", "counts"]
+    assert list(item["keys"]["counts"].keys()) == ["domain", "url", "hash"]
+
+    monkeypatch.setattr(main, "list_sources", lambda: [_stub_plain_source()])
+    resp_plain = client_as_admin.get("/api/sources")
+    assert resp_plain.status_code == 200
+    assert '"keys"' not in resp_plain.text
+
+    keyed = _stub_keyed_source()
+    monkeypatch.setattr(main, "set_source_enabled",
+                        lambda name, enabled: keyed)
+    resp_patch = client_as_admin.patch("/api/sources/keyedsrc",
+                                       json={"enabled": False})
+    assert resp_patch.status_code == 200
+    assert resp_patch.json()["keys"] == item["keys"]

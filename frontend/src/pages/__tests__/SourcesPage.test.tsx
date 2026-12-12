@@ -803,6 +803,63 @@ describe("SourcesPage evidence index keys (#1002)", () => {
     expect(kv.textContent).not.toContain("0");
   });
 
+  it("unknown with counts (raw file gone): detail shows Status unknown + epoch + real counts, no lagging badge", async () => {
+    vi.mocked(getSources).mockResolvedValueOnce([
+      src("urlhaus", { keys: keyInfo({ status: "unknown" }) }),
+    ]);
+    const { container } = renderPage();
+    await expandGroup();
+    await waitFor(() => expect(screen.getByText("urlhaus")).toBeInTheDocument());
+    expect(screen.queryByText("1 round behind")).toBeNull();   // 无签名可比 ≠ 落后
+    openDetail("urlhaus");
+    const kv = container.querySelector('[data-detail="keys"]')!;
+    // 状态未知 + 真实三类条数并存(修批 P2-4 分支①:unknown 有 counts)
+    expect(screen.getByText("Status unknown")).toBeInTheDocument();
+    expect(kv.textContent).toContain("Epoch #5");
+    expect(kv.textContent).toContain("Domain 32,632");
+    expect(kv.textContent).toContain("File hash 0");
+  });
+
+  it("probe failed (unknown, no epoch, no counts): detail shows only Status unknown, not the refresh line", async () => {
+    vi.mocked(getSources).mockResolvedValueOnce([
+      src("tweetfeed", {
+        keys: keyInfo({
+          status: "unknown",
+          epoch: null, built_at: null, total: null, counts: null,
+        }),
+      }),
+    ]);
+    const { container } = renderPage();
+    await expandGroup();
+    openDetail("tweetfeed");
+    const kv = container.querySelector('[data-detail="keys"]')!;
+    // 精确钉住整段文本:探测出意外不冒充「等它下一次刷新」(修批 P2-4 分支②)
+    expect(kv.textContent).toBe("Status unknown");
+    expect(kv.textContent).not.toContain("Epoch #");
+    expect(kv.textContent).not.toContain("Waiting for next refresh");
+    expect(kv.textContent).not.toContain("Domain");
+  });
+
+  it("toggle PATCH syncs the keys block: lagging badge appears without refetch (handleToggle applies updated.keys)", async () => {
+    vi.mocked(getSources).mockResolvedValueOnce([
+      src("threatfox", { keys: keyInfo({ status: "ok" }) }),
+    ]);
+    // PATCH 返回同构对象,keys 带新状态(修批 P2-4 分支③)
+    vi.mocked(setSourceEnabled).mockResolvedValueOnce(
+      src("threatfox", {
+        enabled: false,
+        keys: keyInfo({ status: "lagging", counts: { domain: 32632, url: 21140, hash: 77222 } }),
+      }),
+    );
+    renderPage();
+    await expandGroup();
+    expect(screen.queryByText("1 round behind")).toBeNull();
+    fireEvent.click(await screen.findByRole("switch"));
+    await waitFor(() => expect(setSourceEnabled).toHaveBeenCalledWith("threatfox", false));
+    // 徽章来自同步后的 keys,不等下一次 refetch
+    expect(await screen.findByText("1 round behind")).toBeInTheDocument();
+  });
+
   it("plain source without keys: no badge, no Evidence index row at all", async () => {
     vi.mocked(getSources).mockResolvedValueOnce([src("feodo")]);
     const { container } = renderPage();

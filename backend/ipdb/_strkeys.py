@@ -34,6 +34,7 @@ import json
 import logging
 import os
 import shutil
+import stat
 import struct
 import threading
 import time
@@ -862,7 +863,9 @@ def raw_files_signature(source) -> "list[dict] | None":
             rel = Path(p).name
         try:
             st = Path(p).stat()
-            if os.path.isfile(str(p)):
+            # S_ISREG 直接用 stat 结果判普通文件(修批 P2-5):原先
+            # os.path.isfile 对同一路径再 stat 一次,目录源每文件多一趟系统调用
+            if stat.S_ISREG(st.st_mode):
                 out.append({"name": rel, "size": st.st_size,
                             "mtime_ns": st.st_mtime_ns})
             else:
@@ -878,16 +881,36 @@ def raw_files_signature(source) -> "list[dict] | None":
 def write_keys_meta(env_dir: Path, meta: dict) -> None:
     """提交前把 keys_meta.json 刷进纪元目录(#1002)。名字不带下划线是
     刻意的:失败注入测试要替换它,补丁计数闸只数带下划线的名字(同
-    write_index_meta 的先例)。经 _lmdb._write_staged + os.replace 刷盘。"""
+    write_index_meta 的先例)。经 _lmdb._write_staged + os.replace 刷盘。
+    OSError 先删半截临时件再原样上抛(修批 P2-2:半截件留在暂存纪元
+    目录里会随 rename 一起变成现役目录里的垃圾文件);非 OSError 不吞,
+    照常上抛(暂存目录不 rename,.ptr 不切)。"""
     p = Path(env_dir) / KEYS_META_NAME
-    os.replace(_lmdb._write_staged(p, json.dumps(meta, ensure_ascii=False)), p)
+    tmp = p.parent / f"{p.name}.new.{os.getpid()}"
+    try:
+        os.replace(_lmdb._write_staged(p, json.dumps(meta, ensure_ascii=False)), p)
+    except OSError:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass                      # 半截件本来就不在:没东西可清
+        raise
 
 
 def _validate_keys_meta(meta) -> bool:
-    """keys_meta.json 结构校验(#1002 §3.3):dict、整数 total >= 0、
-    非空串 built_at、counts 含 domain/url/hash 三个非负整数、raw_sig 为
-    list 或 None。不合法 = 当没记录(read_keys_meta 报 unknown)。"""
+    """keys_meta.json 结构校验(#1002 §3.3;修批 P1-1 补四条):dict、
+    format==1、整数 total >= 0、非空串 built_at、counts 含 domain/url/hash
+    三个非负整数、raw_sig 键在且为 list(逐项 dict:非空串 name、size 为
+    None 或非负整数、mtime_ns 为 None 或整数,size/mtime_ns 均不收 bool)
+    或 None。补的四条各有实害:缺 raw_sig 键会在 keys_status 里
+    KeyError,漏成「探状态失败」还丢了已知纪元号;元素不合法让签名比较
+    恒不等,损坏文件被静默报成「落后一轮」(#989 自动补建接入后会反复
+    无意义重建);三型之和 > total 数学上不可能,页面会显示自相矛盾的
+    数字;format!=1 = 别的版本写的,不硬读。不合法 = 当没记录
+    (read_keys_meta 报 unknown)。"""
     if not isinstance(meta, dict):
+        return False
+    if meta.get("format") != 1:
         return False
     total = meta.get("total")
     if not isinstance(total, int) or isinstance(total, bool) or total < 0:
@@ -897,12 +920,34 @@ def _validate_keys_meta(meta) -> bool:
     counts = meta.get("counts")
     if not isinstance(counts, dict):
         return False
+    csum = 0
     for k in ("domain", "url", "hash"):
         v = counts.get(k)
         if not isinstance(v, int) or isinstance(v, bool) or v < 0:
             return False
-    if not isinstance(meta.get("raw_sig"), (list, type(None))):
+        csum += v
+    if csum > total:
         return False
+    if "raw_sig" not in meta:
+        return False
+    raw_sig = meta["raw_sig"]
+    if raw_sig is None:
+        return True
+    if not isinstance(raw_sig, list):
+        return False
+    for e in raw_sig:
+        if not isinstance(e, dict):
+            return False
+        if not isinstance(e.get("name"), str) or not e["name"]:
+            return False
+        size = e.get("size")
+        if size is not None and (not isinstance(size, int)
+                                 or isinstance(size, bool) or size < 0):
+            return False
+        mtime = e.get("mtime_ns")
+        if mtime is not None and (not isinstance(mtime, int)
+                                  or isinstance(mtime, bool)):
+            return False
     return True
 
 
@@ -959,8 +1004,10 @@ def keys_status(source) -> dict:
     的异常也回 unknown(查不清不冒充没建:没建是一句关于事实的话)。"""
     empty = {"status": "not_built", "epoch": None, "built_at": None,
              "total": None, "counts": None}
-    base = keys_base(source)
     try:
+        # keys_base 在 try 里(修批 P2-1):缺 _data_dir 的异常源也走统一
+        # 的 unknown 兜底,不在兜底外面就炸
+        base = keys_base(source)
         epoch, meta = read_keys_meta(base)
         if epoch is None:
             return empty
@@ -979,6 +1026,7 @@ def keys_status(source) -> dict:
     except Exception as exc:
         logger.warning(
             "keys %s: status probe failed (%s: %s) — reporting unknown",
-            base.name, type(exc).__name__, str(exc)[-200:])
+            getattr(source, "name", source), type(exc).__name__,
+            str(exc)[-200:])
         return {"status": "unknown", "epoch": None, "built_at": None,
                 "total": None, "counts": None}

@@ -1039,75 +1039,76 @@ def main():
                     ctx.close()
                     # 源管理页带键源证据索引态(#1002):4 带键源覆盖
                     # lagging / ok / unknown / not_built 四态 + 1 普通 IP
-                    # 源对照。临时切 /sources 夹具,扫完立即复原 []。
+                    # 源对照。临时切 /sources 夹具,扫完立即复原 [];复原
+                    # 收口走 finally(修批:原先 5 个提前 return 3 出口
+                    # 各手工复原一次,容易漏)。
                     API_ROUTES["/sources"] = SOURCES_KEYED
-                    ctx, page, ok = open_admin(browser, handle_api, theme,
-                                               width, "/admin.html?tab=sources")
-                    if not ok:
+                    ctx = None
+                    try:
+                        ctx, page, ok = open_admin(browser, handle_api, theme,
+                                                   width, "/admin.html?tab=sources")
+                        if not ok:
+                            return 3
+                        grp = page.get_by_role("button", name="威胁情报")
+                        for _ in range(10):
+                            if grp.count() > 0 and grp.first.is_visible():
+                                break
+                            page.wait_for_timeout(300)
+                        if grp.count() == 0:
+                            print("exit 3:源管理页自检失败(「威胁情报」组头不在屏)"
+                                  "——扫描面失真,门结果不可信")
+                            return 3
+                        grp.first.click()
+                        for _ in range(10):
+                            body = page.inner_text("body")
+                            if "threatfox" in body and "落后一轮" in body:
+                                break
+                            page.wait_for_timeout(500)
+                        if "threatfox" not in page.inner_text("body") \
+                                or "落后一轮" not in page.inner_text("body"):
+                            print("exit 3:源管理页带键源态自检失败(展开威胁情报组后 "
+                                  "threatfox 行或「落后一轮」徽章不在屏)——扫描面失真,"
+                                  "门结果不可信")
+                            return 3
+                        res_row = scan_page(page, f"sources-keyed@{width}", theme)
+                        absorb(res_row)
+                        keyed_base_leaves = res_row[3]
+                        if width == 1440:
+                            hover(page, f"sources-keyed@{width}", theme)
+                        # 依次展开四条带键源详情层,自检四态文字都在屏:
+                        # 「证据索引」标签 / unknown 老纪元「等它下一次刷新」 /
+                        # 未建「未建」 / threatfox 三型数字「32,632」(千分位)
+                        for _n in ("threatfox", "urlhaus", "tweetfeed",
+                                   "ransomware_live"):
+                            page.get_by_role("button", name=f"展开 {_n} 详情").first.click()
+                            page.wait_for_timeout(200)
+                        for _ in range(10):
+                            body = page.inner_text("body")
+                            if all(s in body for s in ("证据索引", "等它下一次刷新",
+                                                       "未建", "32,632")):
+                                break
+                            page.wait_for_timeout(500)
+                        _missing = [s for s in ("证据索引", "等它下一次刷新", "未建",
+                                                "32,632")
+                                    if s not in page.inner_text("body")]
+                        if _missing:
+                            print(f"exit 3:源管理页详情层态自检失败(展开四条带键源后 "
+                                  f"{'、'.join(_missing)} 不在屏)——扫描面失真,门结果不可信")
+                            return 3
+                        res_det = scan_page(page, f"sources-keyed-expanded@{width}", theme)
+                        absorb(res_det)
+                        if res_det[3] <= keyed_base_leaves:
+                            print(f"exit 3:源管理页展开态叶子数({res_det[3]})未多于"
+                                  f"未展开态({keyed_base_leaves})——详情层文字没进扫描面,"
+                                  "门结果不可信")
+                            return 3
+                        if width == 1440:
+                            hover(page, f"sources-keyed-expanded@{width}", theme)
+                        keyed_scans += 2
+                    finally:
                         API_ROUTES["/sources"] = []
-                        return 3
-                    grp = page.get_by_role("button", name="威胁情报")
-                    for _ in range(10):
-                        if grp.count() > 0 and grp.first.is_visible():
-                            break
-                        page.wait_for_timeout(300)
-                    if grp.count() == 0:
-                        print("exit 3:源管理页自检失败(「威胁情报」组头不在屏)"
-                              "——扫描面失真,门结果不可信")
-                        API_ROUTES["/sources"] = []
-                        return 3
-                    grp.first.click()
-                    for _ in range(10):
-                        body = page.inner_text("body")
-                        if "threatfox" in body and "落后一轮" in body:
-                            break
-                        page.wait_for_timeout(500)
-                    if "threatfox" not in page.inner_text("body") \
-                            or "落后一轮" not in page.inner_text("body"):
-                        print("exit 3:源管理页带键源态自检失败(展开威胁情报组后 "
-                              "threatfox 行或「落后一轮」徽章不在屏)——扫描面失真,"
-                              "门结果不可信")
-                        API_ROUTES["/sources"] = []
-                        return 3
-                    res_row = scan_page(page, f"sources-keyed@{width}", theme)
-                    absorb(res_row)
-                    keyed_base_leaves = res_row[3]
-                    if width == 1440:
-                        hover(page, f"sources-keyed@{width}", theme)
-                    # 依次展开四条带键源详情层,自检四态文字都在屏:
-                    # 「证据索引」标签 / unknown 老纪元「等它下一次刷新」 /
-                    # 未建「未建」 / threatfox 三型数字「32,632」(千分位)
-                    for _n in ("threatfox", "urlhaus", "tweetfeed",
-                               "ransomware_live"):
-                        page.get_by_role("button", name=f"展开 {_n} 详情").first.click()
-                        page.wait_for_timeout(200)
-                    for _ in range(10):
-                        body = page.inner_text("body")
-                        if all(s in body for s in ("证据索引", "等它下一次刷新",
-                                                   "未建", "32,632")):
-                            break
-                        page.wait_for_timeout(500)
-                    _missing = [s for s in ("证据索引", "等它下一次刷新", "未建",
-                                            "32,632")
-                                if s not in page.inner_text("body")]
-                    if _missing:
-                        print(f"exit 3:源管理页详情层态自检失败(展开四条带键源后 "
-                              f"{'、'.join(_missing)} 不在屏)——扫描面失真,门结果不可信")
-                        API_ROUTES["/sources"] = []
-                        return 3
-                    res_det = scan_page(page, f"sources-keyed-expanded@{width}", theme)
-                    absorb(res_det)
-                    if res_det[3] <= keyed_base_leaves:
-                        print(f"exit 3:源管理页展开态叶子数({res_det[3]})未多于"
-                              f"未展开态({keyed_base_leaves})——详情层文字没进扫描面,"
-                              "门结果不可信")
-                        API_ROUTES["/sources"] = []
-                        return 3
-                    if width == 1440:
-                        hover(page, f"sources-keyed-expanded@{width}", theme)
-                    keyed_scans += 2
-                    API_ROUTES["/sources"] = []
-                    ctx.close()
+                        if ctx is not None:
+                            ctx.close()
                     # 档案页改造第 1 步:报告列表态 + 报告详情态(brief §C)。
                     # 列表态自检「健康轮」在屏(open_admin 内);详情态走真路由
                     # ?report= 深链,自检三档结论句在屏。

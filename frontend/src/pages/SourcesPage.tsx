@@ -171,8 +171,9 @@ function DetailRow({ label, children }: { label: string; children: ReactNode }) 
 /** 证据索引详情值(#1002;三型条数并排小段借鉴 Uptime Kuma 监控列表
  * MonitorListItem/HeartbeatBar 的多段紧凑密度与文字语义表达:每段带
  * 明确文字与数字,不靠纯色表达)。四态:not_built(未建)/ unknown
- * 无 counts(老纪元,只写纪元号 + 等它下一次刷新,绝不渲染猜测的
- * 0 或 —)/ 有 counts(ok / lagging / 原始文件缺失的 unknown 兜底,
+ * 无 counts(老纪元有 epoch:纪元号 + 等它下一次刷新;epoch 也缺 =
+ * 读盘探测出意外,只写「状态未知」,修批 P2-4:不冒充「等刷新」)/
+ * 有 counts(ok / lagging / 原始文件缺失的 unknown 兜底,
  * 两行:状态徽章·纪元·写入时间·总行数 + 三型并排)。 */
 function KeysDetailValue({ keys }: { keys: SourceKeys }) {
   const { t } = useI18n();
@@ -184,13 +185,19 @@ function KeysDetailValue({ keys }: { keys: SourceKeys }) {
     );
   }
   if (keys.counts == null) {
-    // 老纪元无记录件:未知就不猜——没有任何三型数字
+    // 未知就不猜——没有任何三型数字。老纪元有 epoch:纪元号 + 等它
+    // 下一次刷新;epoch 也缺(读盘探测出意外)只写「状态未知」,
+    // 不冒充「等刷新」(修批 P2-4)
     return (
       <span data-detail="keys" className="text-muted-foreground">
-        {keys.epoch != null && (
-          <span>{t("sources.keys.epoch", { n: keys.epoch })} · </span>
+        {keys.epoch != null ? (
+          <>
+            <span>{t("sources.keys.epoch", { n: keys.epoch })} · </span>
+            <span>{t("sources.keys.waitingRefresh")}</span>
+          </>
+        ) : (
+          <span>{t("sources.keys.statusUnknown")}</span>
         )}
-        <span>{t("sources.keys.waitingRefresh")}</span>
       </span>
     );
   }
