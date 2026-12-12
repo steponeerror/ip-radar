@@ -8,6 +8,7 @@ import asyncio
 import json
 import os
 import sys
+import threading
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
@@ -16,7 +17,7 @@ from fastapi.testclient import TestClient
 
 import main
 from conftest import SAME_ORIGIN
-from ipdb import _registry
+from ipdb import _apikeys, _auth, _dns_obs, _registry
 from ipdb._sources._base import CsvSource
 
 try:
@@ -115,8 +116,9 @@ def key_client(tmp_path, tiny_db):
 # ── 门 6a:老端点响应不变(装配函数抽出没改响应) ─────────────────
 
 def test_old_lookup_endpoint_response_unchanged(key_client, client, client_v6):
-    """对五种键,GET /api/lookup?q= 的响应 JSON 与「用 build_lookup_key_out
-    手工拼出来再 json.loads(out.model_dump_json())」值相等、键序相同。"""
+    """对五种键,GET /api/lookup?q= 的响应 JSON 与「用 _lookup_key_out
+    手工拼出来再 lookup_key_out_dict」值相等、键序相同(#1048 D4 并入后:
+    装配多了解析器状态与解析记录,手工拼的一侧走同一个装配函数)。"""
     from ipdb._registry import lookup_key, related_objects
 
     def _manual_non_ip(q):
@@ -126,10 +128,9 @@ def test_old_lookup_endpoint_response_unchanged(key_client, client, client_v6):
         result["key_type"] = key.type
         result["raw"] = key.raw
         rel_objects = related_objects(result)
-        out = main.build_lookup_key_out(
-            key_type=key.type, key_value=key.value, raw=key.raw,
-            result=result, related=main._key_related(key),
-            related_objects=rel_objects)
+        out = main._lookup_key_out(
+            key.type, key.value, key.raw, result, main._key_related(key),
+            rel_objects, key=key)
         return main.lookup_key_out_dict(out)
 
     def _manual_ip(q, addr):
@@ -138,10 +139,9 @@ def test_old_lookup_endpoint_response_unchanged(key_client, client, client_v6):
         out_dict = result.to_dict()
         out_dict["ip"] = q
         rel_objects = related_objects(out_dict)
-        out = main.build_lookup_key_out(
-            key_type="ipv6" if addr.version == 6 else "ipv4",
-            key_value=addr.compressed, raw=q,
-            result=out_dict, related=[], related_objects=rel_objects)
+        out = main._lookup_key_out(
+            "ipv6" if addr.version == 6 else "ipv4", addr.compressed, q,
+            out_dict, [], rel_objects)
         return main.lookup_key_out_dict(out)
 
     import ipaddress
@@ -169,13 +169,77 @@ def test_old_lookup_endpoint_response_unchanged(key_client, client, client_v6):
         want = manual(q)
         assert got == want, q
         assert list(got.keys()) == list(want.keys()), q
-        # 不经过 build_lookup_key_out 的守卫(修批 P2-3):顶层键序、key 与
-        # resolver 字面值写死在这里,两侧同错时这里仍红。
-        assert list(got.keys()) == ["key", "result", "related",
-                                    "related_objects", "resolver"], q
+        # 不经过装配函数的守卫(修批 P2-3):顶层键序、key 与 resolver 的
+        # 字面值写死在这里,两侧同错时这里仍红。#1048 D4 起:域名 / URL 多
+        # 一个 resolutions 键(排最后),解析器块由旧两键变七键;没配解析器
+        # 时旧两键仍是 false / null、状态是 off、索引里没有名字。
+        base_keys = ["key", "result", "related", "related_objects", "resolver"]
+        if want_key["type"] in ("domain", "url"):
+            base_keys = base_keys + ["resolutions"]
+        assert list(got.keys()) == base_keys, q
         assert got["key"] == want_key, q
-        assert got["resolver"] == {"configured": False,
-                                   "reachable": None}, q
+        assert list(got["resolver"].keys()) == [
+            "configured", "reachable", "state", "checked_at",
+            "next_round_at", "index", "last_round"], q
+        assert got["resolver"]["configured"] is False, q
+        assert got["resolver"]["reachable"] is None, q
+        assert got["resolver"]["state"] == "off", q
+        assert got["resolver"]["checked_at"] is None, q
+        assert got["resolver"]["next_round_at"] is None, q
+        assert got["resolver"]["last_round"] is None, q
+        assert got["resolver"]["index"]["names"] == 0, q
+        assert got["resolver"]["index"]["entries"] == 0, q
+
+
+class _ThreadSpyKeySrc(_KeySrc):
+    """同 _KeySrc,但记下 query_key 所在线程 id(修批2 V-E 的装配线程
+    探针;计数公开属性,不进 patch 基线)。"""
+
+    def __init__(self, data_dir, rows_by_key=None):
+        super().__init__(data_dir, rows_by_key)
+        self.query_threads: list[int] = []
+
+    def query_key(self, key: str) -> list[dict]:
+        self.query_threads.append(threading.get_ident())
+        return super().query_key(key)
+
+
+def test_bundle_assembly_off_event_loop(client, key_env, tmp_path,
+                                      monkeypatch):
+    """修批2 建议改1(D4 复审,2026-12-12):新端点的 _lookup_key_out
+    装配(慢路可能读键库)在 to_thread 里跑,不在事件循环线程(V-E
+    的红位:去掉 to_thread,两处线程 id 相同)。事件循环线程的 id 用
+    FastAPI 公开测缝 dependency_overrides 顶掉 require_ready 采;装配
+    线程的 id 从计数源的 query_key 采(受限密钥让慢路真跑;计数源不在
+    密钥范围,主路问不到它)。同款断言在老端点 = test_lookup_
+    resolutions.test_lookup_assembly_off_event_loop。"""
+    # 自给自足:本文件的 client 夹具不进 lifespan,单跑时默认折索引是
+    # 新建的、loading 态,惰性慢路根本不会被问到(之前绿是靠别的用例
+    # 跑过 lifespan 后泄漏的 ready 态单例;D4 修批 2 复审必须改 1,
+    # 2026-12-12)。这里注入一个空目录、同步折完(ready)的索引。
+    idx = _dns_obs.DnsObsIndex(data_dir=tmp_path / "empty-obs")
+    idx.load_window()
+    monkeypatch.setattr(_dns_obs, "get_default_index", lambda: idx)
+    asyncio.run(_auth.init_auth_db())
+    _, token = asyncio.run(_apikeys.issue_key(
+        "d4-fix2-bundle", sources=["keysrc"]))
+    src = _ThreadSpyKeySrc(tmp_path, {"thread-check.example": [dict(EVIDENCE)]})
+    src.name = "keysrc-thread"
+    src.filename = "keysrc-thread.csv"
+    _registry.install_sources(list(_registry.sources()) + [src])
+    loop_ids: set[int] = set()
+    async def loop_probe():
+        loop_ids.add(threading.get_ident())   # async 依赖才在循环上跑
+    main.app.dependency_overrides[main.require_ready] = loop_probe
+    try:
+        r = client.get("/api/stix/bundle",
+                       params={"q": "thread-check.example"},
+                       headers={"Authorization": f"Bearer {token}"})
+    finally:
+        main.app.dependency_overrides.pop(main.require_ready, None)
+    assert r.status_code == 200
+    assert src.query_threads and loop_ids
+    assert all(t not in loop_ids for t in src.query_threads)
 
 
 # ── 门 7:新端点契约 ─────────────────────────────────────────────────

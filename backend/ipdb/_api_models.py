@@ -95,18 +95,87 @@ class RelationRefOut(_Out):
     trigger: Any = None
 
 
+class ResolverIndexOut(_Out):
+    """#1048 D2:/api/db-status 的 resolver.index 块(折索引 O(1) 快照)。
+    (#1048 D4 起挪到 LookupKeyOut.resolver 之前:ResolverOut 七键里
+    直接复用这两个类型,Pydantic 建模时不许前向引用。)"""
+    state: str
+    window_days: int
+    names: int
+    entries: int
+
+
+class ResolverLastRoundOut(_Out):
+    """#1048 D2:resolver.last_round(记账文件最后一行的 12 键投影)。"""
+    round_id: str
+    state: str
+    finished_at: str
+    names_total: int
+    names_reached: int
+    answered: int
+    nxdomain: int
+    nodata: int
+    servfail: int
+    timeout: int
+    rows: int
+    duration_s: float | int
+
+
 class ResolverOut(_Out):
-    """resolver 块:切法一恒 {"configured": false, "reachable": null}
-    (解析器是切法二,契约 §3)。"""
+    """GET /api/lookup?q= 的 resolver 块(#1048 D4,主会话裁定①):
+    切法一占位的旧两键 configured / reachable 保留(外部调用方在读),
+    由真实状态快照推出——configured = state 不属 {off, invalid};
+    reachable 仅 state==ok 时 true、state==unreachable 时 false,其余
+    null。后五键与 /api/db-status 的 ResolverStatusOut 同源(去掉前两
+    键后与那边逐键相等,同源校验钉在 test_dns_round)。"""
     configured: bool
     reachable: Optional[bool] = None
+    state: str
+    checked_at: Optional[str] = None
+    next_round_at: Optional[str] = None
+    index: ResolverIndexOut
+    last_round: Optional[ResolverLastRoundOut] = None
+
+
+class ResolutionRecordOut(_Out):
+    """resolutions.records[](#1048 D4):与 DnsObsIndex.query_name 的
+    单条记录同形同序(任务书 §3.1);value / ttl 合法取值就是 null
+    (NXDOMAIN / NODATA),路由绝不许开 exclude_none。"""
+    rtype: str
+    value: Optional[str] = None
+    rcode: int
+    ttl: Optional[int] = None
+    first_seen: str
+    last_seen: str
+    observations: int
+    current: bool
+
+
+class ResolutionsOut(_Out):
+    """GET /api/lookup?q= 的 resolutions 块(#1048 D4):直接透传
+    DnsObsIndex.query_name 的七态结果,next_round_at 由请求层从解析器
+    状态快照补进(定死八键序,任务书 §3.1;域名 / URL 才有,IP /
+    文件哈希不带这个键)。"""
+    name: str
+    state: str
+    last_round_at: Optional[str] = None
+    next_round_at: Optional[str] = None
+    window_days: int
+    total: int
+    history_total: int
+    records: list[ResolutionRecordOut] = []
 
 
 class StixObjectOut(_Out):
     """related_objects[].object:发布者原始 STIX 对象的八键视图
     (#1017 B2;B1 契约 §4.7,external_references 源侧已只留字典元素
     (ransomware_live._object_view 形状加固,P2-5a);B1 修批保证
-    name 恒为字符串——缺失时回退对象 id——所以这里保持必填)。"""
+    name 恒为字符串——缺失时回退对象 id——所以这里保持必填)。
+    契约(D4 修批 P2-1):/api/lookup?q= 路由开着
+    response_model_exclude_unset=True,它递归作用到本模型——提供关联
+    对象的源必须把全部八个对象键显式传齐(缺省键会被当「未赋值」
+    静默省掉,响应就少键);钉住这条的契约测试在
+    tests/core/test_related_objects.py。"""
     stix_type: str
     stix_id: str
     name: str
@@ -119,7 +188,10 @@ class StixObjectOut(_Out):
 
 class RelatedObjectOut(_Out):
     """related_objects[]:被查键的关联对象(团伙 / 它用的技术与工具,
-    #1017 B2;关系词用发布者自己的 indicates/uses/derived-from)。"""
+    #1017 B2;关系词用发布者自己的 indicates/uses/derived-from)。
+    契约(D4 修批 P2-1):路由的 response_model_exclude_unset=True
+    递归生效——relationship_id 必须由源显式传入(含 None 也要显式传),
+    否则响应静默少键;见 tests/core/test_related_objects.py 的契约测试。"""
     source: str
     relationship_type: str
     direction: str
@@ -131,12 +203,17 @@ class LookupKeyOut(_Out):
     """GET /api/lookup?q= 响应。result 声明成 dict(不过滤、不重排):
     IP 键 = LookupResult 字形、其他键 = ObservableResult 字形,保证与
     流里 row.result 同字节(契约 §2/§3)。related_objects 恒在(#1017
-    B2),没有就是空列表;它只展示、不参与判定,批查流行不带。"""
+    B2),没有就是空列表;它只展示、不参与判定,批查流行不带。
+    resolutions(#1048 D4)只对域名 / URL 构造(传了才在,路由开
+    response_model_exclude_unset;IP / 哈希与老后端不带键,绝不传
+    None 占位);checked_at / next_round_at / records[].value / ttl
+    合法取值就是 null,路由绝不开 exclude_none。"""
     key: KeyRefOut
     result: dict
     related: list[RelationRefOut]
     related_objects: list[RelatedObjectOut] = []
     resolver: ResolverOut
+    resolutions: Optional[ResolutionsOut] = None
 
 
 # ── 反查(#1032 K2):GET /api/lookup/by-family、/api/lookup/by-domain ──
@@ -383,30 +460,6 @@ class AutoRefreshOut(_Out):
     interval_s: Optional[int] = None
     last_scan_age_s: Optional[float] = None
     scheduler_age_s: Optional[float] = None
-
-
-class ResolverIndexOut(_Out):
-    """#1048 D2:/api/db-status 的 resolver.index 块(折索引 O(1) 快照)。"""
-    state: str
-    window_days: int
-    names: int
-    entries: int
-
-
-class ResolverLastRoundOut(_Out):
-    """#1048 D2:resolver.last_round(记账文件最后一行的 12 键投影)。"""
-    round_id: str
-    state: str
-    finished_at: str
-    names_total: int
-    names_reached: int
-    answered: int
-    nxdomain: int
-    nodata: int
-    servfail: int
-    timeout: int
-    rows: int
-    duration_s: float | int
 
 
 class ResolverStatusOut(_Out):

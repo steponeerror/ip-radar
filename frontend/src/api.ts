@@ -181,12 +181,89 @@ export interface LookupKeyResponse {
   key: KeyRef;
   result: LookupResult | ObservableResult;
   related: RelationRef[];
-  resolver: { configured: boolean; reachable: boolean | null };
+  // #1048 切法二 D4:真实解析器状态(与 /api/db-status 的 resolver 块
+  // 同源,后端 ResolverStatusOut 五键 + lookup 侧保留的旧两键
+  // configured / reachable);可选:老后端可能是旧两键形状或不给整键,
+  // 缺 state 时按「解析器未配置」显示,缺键不白屏(守卫 #1019)。
+  resolver?: ResolverStatus;
+  // #1048 切法二 D4:解析记录(七态 + 记录,直接透传折索引 query_name);
+  // 只有域名 / URL 键才有,IP / 哈希及老后端不给 —— 缺键时哈希行整段
+  // 不渲染、域名 / URL 行按「解析器未配置」。
+  resolutions?: ResolutionsInfo;
   // #1017 Ransomware.live:「关联对象」(design.md §5 + 主会话裁定):键 → 团伙
   // 关系词是 "indicates"(relationship_id = 发布者关系 id,非空)、团伙 → 技术/工具
   // 是 "uses"、团伙承继是 "derived-from"。可选:老后端不回这个键;批查行不带,
   // 详情面板展开时随单键查询返回。
   related_objects?: RelatedObjectRef[];
+}
+
+// ── 解析记录(#1048 切法二 D4;键名与后端 _api_models.ResolverStatusOut /
+// ResolutionsOut / ResolutionRecordOut 一一对应,顺序不锁)────────────
+
+// resolver.index:折索引 O(1) 快照。
+export interface ResolverIndexInfo {
+  state: string;
+  window_days: number;
+  names: number;
+  entries: number;
+}
+
+// resolver.last_round:最近一轮解析轮的记账投影。
+export interface ResolverLastRoundInfo {
+  round_id: string;
+  state: string;
+  finished_at: string;
+  names_total: number;
+  names_reached: number;
+  answered: number;
+  nxdomain: number;
+  nodata: number;
+  servfail: number;
+  timeout: number;
+  rows: number;
+  duration_s: number;
+}
+
+// 解析器状态七键:state ∈ off / invalid / unreachable / ok(探活线程);
+// configured / reachable 只有 lookup 侧才有(db-status 不带),由 state
+// 推出:configured = state 不属 off/invalid;reachable 仅 ok→true、
+// unreachable→false。
+export interface ResolverStatus {
+  configured?: boolean;
+  reachable?: boolean | null;
+  state: string;
+  checked_at: string | null;
+  next_round_at: string | null;
+  index: ResolverIndexInfo;
+  last_round: ResolverLastRoundInfo | null;
+}
+
+// resolutions.records[]:一条解析记录;value / ttl 合法取值就是 null
+// (rcode 3 = NXDOMAIN、rcode 0 且无值 = NODATA)。
+export interface ResolutionRecord {
+  rtype: string;
+  value: string | null;
+  rcode: number;
+  ttl: number | null;
+  first_seen: string;
+  last_seen: string;
+  observations: number;
+  current: boolean;
+}
+
+// resolutions 块:state 七态(current / history / pending / not_in_scope /
+// loading / not_applicable / error);next_round_at 由后端从解析器状态
+// 快照补进;records 当前在前、历史在后,历史最多 50 条(以 history_total
+// 为准,截断时 UI 出「还有更早的 N 条」)。
+export interface ResolutionsInfo {
+  name: string;
+  state: string;
+  last_round_at: string | null;
+  next_round_at: string | null;
+  window_days: number;
+  total: number;
+  history_total: number;
+  records: ResolutionRecord[];
 }
 
 // 「关联对象」里的对象(#1017;形状 = design.md §5,后端 B2 冻结):

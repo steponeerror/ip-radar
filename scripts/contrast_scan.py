@@ -474,6 +474,47 @@ API_ROUTES = {  # 键 = /api 后的路径段(与 handle_api 的 path 口径一�
     "/ops/notify": {"enabled": False, "webhook_url": "", "channel": "lark",
                    "lark_app_id": "", "lark_secret": ""},
     "/eval/model": {"latest": None},
+    # #1048 D4:详情面板「解析记录」段夹具(混合批展开态调 /api/lookup?q= 时
+    # 命中):当前 / 历史两组、NXDOMAIN 文案、截断提示、底部小字都真进
+    # 对比度门(此前桩空手,新表只靠复用已调校色类,门扫不到)。
+    "/lookup": {
+        "key": {"type": "domain", "value": "ransom.example.com", "raw": "ransom.example.com"},
+        "result": {"key": "ransom.example.com", "key_type": "domain", "raw": "ransom.example.com",
+                   "classifications": {}, "attributes": {}, "threat": {},
+                   "error": None},
+        "related": [],
+        "related_objects": [],
+        "resolver": {"configured": True, "reachable": True, "state": "ok",
+                     "checked_at": "2026-12-11T07:00:00Z",
+                     "next_round_at": "2026-12-12T08:10:00Z",
+                     "index": {"state": "ready", "window_days": 30,
+                               "names": 1, "entries": 4},
+                     "last_round": None},
+        "resolutions": {
+            "name": "ransom.example.com", "state": "current",
+            "last_round_at": "2026-12-11T07:20:00Z",
+            "next_round_at": "2026-12-12T08:10:00Z",
+            "window_days": 30, "total": 4, "history_total": 55,
+            "records": [
+                {"rtype": "CNAME", "value": "cdn.example", "rcode": 0,
+                 "ttl": 300, "first_seen": "2026-12-11T07:15:00Z",
+                 "last_seen": "2026-12-11T07:15:00Z", "observations": 2,
+                 "current": True},
+                {"rtype": "A", "value": "9.9.9.9", "rcode": 0, "ttl": 60,
+                 "first_seen": "2026-12-11T07:15:01Z",
+                 "last_seen": "2026-12-11T07:15:01Z", "observations": 1,
+                 "current": True},
+                {"rtype": "A", "value": "6.6.6.6", "rcode": 0, "ttl": 60,
+                 "first_seen": "2026-12-10T07:15:00Z",
+                 "last_seen": "2026-12-10T07:15:00Z", "observations": 3,
+                 "current": False},
+                {"rtype": "A", "value": None, "rcode": 3, "ttl": None,
+                 "first_seen": "2026-12-10T07:15:01Z",
+                 "last_seen": "2026-12-10T07:15:01Z", "observations": 1,
+                 "current": False},
+            ],
+        },
+    },
     "/admin/tokens": [],
     # 档案页改造第 1 步:报告列表态 + 报告详情态两态夹具(brief §C)。报告样本
     # 按 spec(report-content-spec.md)新格式段序手写(门含一道 FAIL,红色

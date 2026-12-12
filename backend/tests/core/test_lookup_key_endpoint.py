@@ -72,11 +72,19 @@ def test_ipv4_key_result_matches_path_lookup(client):
     assert a.status_code == 200
     body = a.json()
     assert list(body) == ["key", "result", "related", "related_objects",
-                          "resolver"]   # #1017 B2 契约增字段
+                          "resolver"]   # #1017 B2 契约增字段;IP 不带 resolutions
     assert body["key"] == {"type": "ipv4", "value": "8.8.8.8", "raw": "8.8.8.8"}
     assert body["result"] == b.json()          # 同一条 single_lookup 路
     assert body["related"] == []
-    assert body["resolver"] == {"configured": False, "reachable": None}
+    # #1048 D4(主会话裁定①):旧两键保留由 state 推出 + 新五键同源
+    # db-status;这里没配解析器,state 恒 off → false / null。
+    r = body["resolver"]
+    assert list(r) == ["configured", "reachable", "state", "checked_at",
+                       "next_round_at", "index", "last_round"]
+    assert r["state"] == "off"
+    assert r["configured"] is False and r["reachable"] is None
+    assert r["next_round_at"] is None
+    assert "resolutions" not in body
 
 
 def test_ipv6_key_result_matches_path_lookup(client, tiny_db_v6):

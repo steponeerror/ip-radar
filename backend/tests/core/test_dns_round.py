@@ -438,15 +438,6 @@ def test_probe_loopback_fake_dns_ok():
 
 
 @pytest.fixture(autouse=True)
-def _reset_dns_defaults():
-    _dns_obs.reset_default()
-    _dns_round.reset_default()
-    yield
-    _dns_obs.reset_default()
-    _dns_round.reset_default()
-
-
-@pytest.fixture(autouse=True)
 def _no_cold_batch(monkeypatch):
     """本文件四条 TestClient 用例跑真 lifespan(_startup 冷分支会向进程级
     单例 UpdateManager 排 ~76 个缺数据源的真下载任务)。在飞任务会顶红
@@ -509,8 +500,11 @@ def test_db_status_off_but_folds_existing_files(tmp_path, monkeypatch):
         assert r["last_round"]["rows"] == 1
 
 
-def test_lookup_endpoint_untouched(tmp_path, monkeypatch):
-    """D4 边界:GET /api/lookup?q= 的 resolver 占位一字不动。"""
+def test_lookup_resolver_same_source_as_db_status(tmp_path, monkeypatch):
+    """D4 边界(主会话裁定①取代 D2 的「占位一字不动」):GET
+    /api/lookup?q= 的 resolver 块与 /api/db-status 的 resolver 块完全
+    同源——去掉 lookup 侧保留的旧两键(configured / reachable)后逐键
+    相等,且两键与 state 的对应关系钉死(off → false / null)。"""
     from ipdb import _registry
     from ipdb._sources._lmdb import rebuild_lmdb
     envs = []
@@ -527,9 +521,19 @@ def test_lookup_endpoint_untouched(tmp_path, monkeypatch):
     monkeypatch.setattr(main._cold_gate, "coverage_building", lambda: False)
     with TestClient(main.app, headers=SAME_ORIGIN) as client:
         body = client.get("/api/lookup", params={"q": "8.8.8.8"}).json()
+        db = client.get("/api/db-status").json()
     assert list(body) == ["key", "result", "related", "related_objects",
                           "resolver"]
-    assert body["resolver"] == {"configured": False, "reachable": None}
+    r = body["resolver"]
+    assert list(r) == ["configured", "reachable", "state", "checked_at",
+                       "next_round_at", "index", "last_round"]
+    tail = {k: v for k, v in r.items()
+            if k not in ("configured", "reachable")}
+    assert tail == db["resolver"]
+    # 对应关系(off → false / null;ok / unreachable / invalid 的分支
+    # 在 test_lookup_resolutions 的状态矩阵里逐态钉)
+    assert r["state"] == "off"
+    assert r["configured"] is False and r["reachable"] is None
 
 
 def test_no_writes_to_repo_backend_data(tmp_path, monkeypatch):

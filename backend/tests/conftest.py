@@ -1,6 +1,7 @@
 """Shared test fixtures/helpers for the ipdb test suite."""
 import asyncio
 import os
+import sys
 import tempfile
 import threading
 import warnings
@@ -118,6 +119,33 @@ def registry_snapshot_restore():
     _registry.set_disabled(snap[1])
     _registry.set_private_names(snap[2])
     _registry.swap_strategies(snap[3])
+
+
+_DNS_DEFAULT_MODULES = ("ipdb._dns_round", "ipdb._dns_obs")
+
+
+def _reset_dns_default_singletons() -> None:
+    # 先清解析轮、再清折索引(解析轮状态持有折索引的引用;test_dns_round
+    # 原局部夹具同序)。模块没被导入就什么都不做。
+    for mod_name in _DNS_DEFAULT_MODULES:
+        mod = sys.modules.get(mod_name)
+        if mod is not None:
+            mod.reset_default()
+
+
+@pytest.fixture(autouse=True)
+def dns_default_singletons_hygiene():
+    """每测一扇干净门:解析轮状态 / 折索引两个模块级默认单例。
+
+    生产的 lifespan 只在启动时建、退出时不清(#1048 / #1049),测试里进过
+    lifespan 的用例会把带数据的单例留给后面的用例。D4 修批 2 复审
+    (2026-12-12,#1050):全量没红只靠文件名字母序——test_lookup_resolutions
+    留下带 3 个名字的折索引,紧跟的 test_stix_bundle_endpoint 的
+    test_old_lookup_endpoint_response_unchanged 就红。这里每测前后各清一次;
+    test_dns_round 原来的局部夹具并入这里。"""
+    _reset_dns_default_singletons()
+    yield
+    _reset_dns_default_singletons()
 
 
 @pytest.fixture

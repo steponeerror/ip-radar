@@ -4,7 +4,7 @@
 钉什么:
 - 顶层键序 key → result → related → related_objects → resolver;
   related_objects 永远在,没有就是 [](测试 1/2);
-- IP 键 / 域名键 / 哈希键都带;related 内容一个字节不变(测试 3/4);
+- IP 键 / 域名 / 文件哈希都带;related 内容一个字节不变(测试 3/4);
 - api_scope 不含该源 → 证据与 related_objects 都没有(测试 5);
 - 源抛异常:200 + [] + 一条 warning(测试 6);
 - 批查流 row.result 不带 related_objects(测试 7);
@@ -323,8 +323,9 @@ def test_key_without_evidence_related_objects_empty(client):
     (旧测试面由 test_lookup_key_endpoint.py 全绿兜住)。"""
     body = client.get("/api/lookup", params={"q": DOMAIN_CLEAN}).json()
     assert body["related_objects"] == []
+    # #1048 D4:域名顶层增第六键 resolutions(IP / 文件哈希仍五键)
     assert list(body) == ["key", "result", "related",
-                          "related_objects", "resolver"]
+                          "related_objects", "resolver", "resolutions"]
     assert body["related"] == [{"type": "domain", "value": "example.org",
                                 "relation": "subdomain-of",
                                 "first_seen": None, "last_seen": None,
@@ -344,7 +345,7 @@ def test_ip_key_related_objects_and_result_untouched(client):
 
 
 def test_domain_key_related_and_related_objects_coexist(client):
-    """测试 4:域名键既有 related(subdomain-of)又有 related_objects;
+    """测试 4:域名既有 related(subdomain-of)又有 related_objects;
     related 内容不变。"""
     body = client.get("/api/lookup",
                       params={"q": DOMAIN_WITH_EVIDENCE}).json()
@@ -840,3 +841,74 @@ def test_stix_append_failure_returns_unappended_bundle(
                    for o in r.json()["objects"])
     assert any("append_related_objects failed" in rec.message
                for rec in caplog.records)
+
+
+# ── 修批 P2-1(#1048 D4):exclude_unset 对嵌套模型的契约 ────────────
+
+def test_related_objects_source_contract_exclude_unset(tmp_path):
+    """/api/lookup?q= 路由开着 response_model_exclude_unset=True,它递归
+    作用到嵌套模型——提供关联对象的源必须把八个对象键与 relationship_id
+    显式传齐,少传一键响应就静默少键(不再由模型补缺省)。用
+    ransomware_live 真实产出的关联对象构造 LookupKeyOut 并按
+    exclude_unset 序列化钉住(现在声明 has_related_objects 的源只有它;
+    接入第二个源时本用例同步扩)。"""
+    from ipdb import _registry
+    from ipdb._api_models import KeyRefOut, LookupKeyOut, ResolverOut
+    from ipdb._sources.ransomware_live import RansomwareLiveSource
+
+    assert any(getattr(s, "has_related_objects", False)
+               for s in _registry.sources()), "声明关系源的源不能绝迹"
+
+    eight_keys = {"stix_type", "stix_id", "name", "description",
+                  "first_seen", "aliases", "tool_types",
+                  "external_references"}
+    marking = {"type": "marking-definition", "spec_version": "2.1",
+               "id": "marking-definition--a0000000-0000-4000-8000-000000000001",
+               "created": "2020-01-01T00:00:00.000Z",
+               "definition_type": "tlp", "name": "TLP:WHITE",
+               "definition": {"tlp": "white"}}
+    gid = "intrusion-set--c0000000-0000-4000-8000-000000000001"
+    iid = "indicator--b0000000-0000-4000-8000-000000000001"
+    rid = "relationship--d0000000-0000-4000-8000-000000000001"
+    objs = [marking,
+            {"type": "identity", "spec_version": "2.1",
+             "id": "identity--a0000000-0000-4000-8000-0000000000aa",
+             "name": "Ransomware.live", "identity_class": "organization",
+             "created": "2026-05-03T00:00:00.000Z"},
+            {"type": "intrusion-set", "spec_version": "2.1", "id": gid,
+             "name": "akira", "created": "2026-05-03T00:00:00.000Z",
+             "modified": "2026-05-03T00:00:00.000Z",
+             "object_marking_refs": [marking["id"]]},
+            {"type": "indicator", "spec_version": "2.1", "id": iid,
+             "pattern": "[ipv4-addr:value = '1.2.3.4']",
+             "pattern_type": "stix",
+             "valid_from": "2026-05-03T11:17:27.419Z",
+             "created": "2026-05-03T00:00:00.000Z",
+             "modified": "2026-05-03T00:00:00.000Z",
+             "object_marking_refs": [marking["id"]]},
+            {"type": "relationship", "spec_version": "2.1", "id": rid,
+             "relationship_type": "indicates", "source_ref": iid,
+             "target_ref": gid, "created": "2026-05-03T00:00:00.000Z",
+             "modified": "2026-05-03T00:00:00.000Z",
+             "object_marking_refs": [marking["id"]]}]
+    (tmp_path / "ransomware_live.jsonl").write_text(
+        "".join(json.dumps(o) + "\n" for o in objs), encoding="utf-8")
+    src = RansomwareLiveSource(data_dir=tmp_path)
+    _ip, ev = next(src.harvest())
+    items = src.related_objects([{"source": src.name, **ev.to_dict()}])
+    assert items and items[0]["source"] == "ransomware_live"
+
+    # 构造响应(端点同款:整包 LookupKeyOut + exclude_unset 序列化)
+    out = LookupKeyOut(
+        key=KeyRefOut(type="ipv4", value="1.2.3.4", raw="1.2.3.4"),
+        result={}, related=[], related_objects=items,
+        resolver=ResolverOut(configured=False, reachable=None, state="off",
+                             checked_at=None, next_round_at=None,
+                             index={"state": "ready", "window_days": 30,
+                                    "names": 0, "entries": 0},
+                             last_round=None))
+    dumped = out.model_dump(mode="json", exclude_unset=True)
+    assert dumped["related_objects"], "exclude_unset 后关联项不该消失"
+    for item in dumped["related_objects"]:
+        assert item["relationship_id"] is not None
+        assert set(item["object"]) == eight_keys
