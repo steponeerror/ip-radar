@@ -6,6 +6,7 @@ monkeypatch.setenv 注入。零外网。
 """
 import gzip
 import json
+import logging
 import threading
 import time
 from datetime import datetime, timedelta, timezone
@@ -360,6 +361,30 @@ def test_iter_daily_gzip_lines_50k_lines_under_2s(tmp_path):
     assert len(out) == 50_000
     assert out[0] == lines[0] and out[-1] == lines[-1]
     assert elapsed < 2.0, f"50k lines took {elapsed:.2f}s (quadratic split?)"
+
+
+def test_iter_daily_gzip_lines_boundary_semantics(tmp_path):
+    """拆行边界语义钉死(修批 2 复审 P2-2,任务书 P1-1 第 2 点补留):
+    末行无换行符不产、跨成员(跨块同理)拼完整行、空行照产 b""、
+    空成员不产行。期望值按原拆行语义推定后写死。"""
+    root = tmp_path / "dns-obs"
+    root.mkdir()
+    cases = [
+        # 无尾换行 + 中间空行:split 出 b"b" 无换行留回 buf,不产
+        (gzip.compress(b"a\n\nb"), [b"a", b""]),
+        # 两个独立成员首尾相接,前员末行无换行 → 跨成员拼成一行
+        (gzip.compress(b"part1") + gzip.compress(b"part2\n"),
+         [b"part1part2"]),
+        # 纯换行成员:产一个空行
+        (gzip.compress(b"\n"), [b""]),
+        # 空成员(合法 gzip,明文 0 字节):不产行
+        (gzip.compress(b""), []),
+    ]
+    for i, (blob, expected) in enumerate(cases):
+        daily = root / f"dns-2026121{i}.ndjson.gz"
+        daily.write_bytes(blob)
+        got = list(obs.iter_daily_gzip_lines(daily))
+        assert got == expected, f"case {i} {blob!r}: got {got!r}"
 
 
 def test_truncate_corrupt_gzip_tail(tmp_path):
@@ -1059,17 +1084,37 @@ def test_commit_round_validates_before_taking_read_lock(tmp_path):
     assert idx.query_name("after.example")["state"] == "current"
 
 
+class _PauseOnFoldFailure(logging.Handler):
+    """捕获到折盘失败日志时阻塞放行线程,制造「except 块正在跑」的
+    可观测窗口(修批 2 复审 P2-1 钉变异④)。只用 logging 公开接口,
+    不碰任何私有名(补丁基线锁 191)。"""
+
+    def __init__(self, release: threading.Event):
+        super().__init__(level=logging.ERROR)
+        self.hit = threading.Event()
+        self._release = release
+
+    def emit(self, record: logging.LogRecord) -> None:
+        if "failed to load window" in record.getMessage():
+            self.hit.set()
+            self._release.wait(5.0)
+
+
 def test_commit_during_failed_fold_cannot_resurrect_ready(tmp_path):
     """折盘异常切 "error" 与并发提交(修批 2 P2-2):折盘失败后完成
     的提交不许把 "error" 翻回 "ready"(commit_round 只把 "loading"
-    翻 "ready"),最终态必须是 "error" 且提交的行已折进索引。修前
-    异常切 error 在互斥锁外,并发 commit_round 可先把状态改成
-    "ready" 又被 except 块盖回——终态碰巧同是 "error",所以变异④
-    (try/except 挪回锁外)写不出会红的用例,本条只钉不复活。"""
+    翻 "ready"),最终态必须是 "error" 且提交的行已折进索引。
+    修批 2 复审 P2-1 补变异④区分:折盘失败日志("failed to load
+    window")处用 logging.Handler 阻塞 0.5 秒——except 块在互斥锁内
+    (现行实现)时 commit_round 被 _fold_lock 挡住,阻塞窗口内提交
+    线程完不成、中途状态是 "loading";变异④(try/except 挪回锁外)
+    时提交线程在窗口内冲进临界区完成提交,中途状态是瞬态假
+    "ready"。终态碰巧同是 "error",所以只断终态的旧写法钉不住。"""
     root = tmp_path / "dns-obs"
     root.mkdir()
     entered = threading.Event()
     release = threading.Event()
+    pauser = _PauseOnFoldFailure(release)
 
     def hook():
         entered.set()
@@ -1082,6 +1127,8 @@ def test_commit_during_failed_fold_cannot_resurrect_ready(tmp_path):
     record = obs.make_round_record(
         round_id="20261211-080000", started_at="2026-12-11T08:00:00Z",
         finished_at="2026-12-11T08:10:00Z", state="done", duration_s=600)
+    fold_logger = logging.getLogger("ipdb._dns_obs")
+    fold_logger.addHandler(pauser)
     idx.start_background()
     try:
         assert entered.wait(5.0)
@@ -1089,13 +1136,26 @@ def test_commit_during_failed_fold_cannot_resurrect_ready(tmp_path):
             [make_row("2026-12-11T08:05:00Z", "during.example")],
             round_record=record))
         committer.start()
-        time.sleep(0.1)
+        assert pauser.hit.wait(5.0)   # except 块已进入日志处理器(阻塞中)
+        # 阻塞窗口(上限 0.5 秒)内给提交线程机会:互斥锁还被折盘线程
+        # 持有,正常实现下它完不成;变异④下它直接完成
+        deadline = time.monotonic() + 0.5
+        while committer.is_alive() and time.monotonic() < deadline:
+            time.sleep(0.02)
+        sneaked_in = not committer.is_alive()
+        mid_state = idx.stats()["state"]
         release.set()
         committer.join(5.0)
         assert not committer.is_alive()
     finally:
+        fold_logger.removeHandler(pauser)
+        release.set()
         idx.stop()
         idx.join_for_test(5.0)
+    assert not sneaked_in, ("commit_round 在折盘失败日志阻塞窗口内就完成"
+                            "了提交(try/except 挪回互斥锁外的变异④);"
+                            f"中途状态={mid_state!r}")
+    assert mid_state != "ready", "阻塞窗口内出现瞬态假 ready(变异④)"
     st = idx.stats()
     assert st["state"] == "error"
     assert st["entries"] == 1   # 提交的行照常折进索引,没被丢
