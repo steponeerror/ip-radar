@@ -1350,8 +1350,13 @@ def test_ops_round_not_blocked_by_terminal_task_settle_window():
     m.finish_ops_round(task.id, "done")
 
 
-class _ExplodingValve:
-    """P2-2 钉子:on_finish 抛异常的阀门桩(can_run / on_start 正常)。"""
+class _ExplodeOnceValve:
+    """P2-2 钉子:首次 on_finish 抛异常、之后正常的阀门桩
+    (can_run / on_start 正常)。只炸一次:concurrency=2 下还能留下一个
+    活 worker 跑后续任务。"""
+
+    def __init__(self):
+        self.finish_calls = 0
 
     def can_run(self):
         return True
@@ -1360,7 +1365,9 @@ class _ExplodingValve:
         pass
 
     def on_finish(self):
-        raise RuntimeError("valve on_finish exploded (P2-2 test stub)")
+        self.finish_calls += 1
+        if self.finish_calls == 1:
+            raise RuntimeError("valve on_finish exploded (P2-2 test stub)")
 
 
 @pytest.mark.thread_exception_expected(
@@ -1368,10 +1375,12 @@ class _ExplodingValve:
            "线程带异常退出;本用例钉的是 discard 仍先于外溢执行")
 def test_dispatched_discarded_even_when_valve_on_finish_raises():
     """P2-2 修批钉子:finally 里阀门 on_finish 抛异常不得跳过
-    _dispatched.discard——否则 task_id 永留集合,后续轮次永久被拒。
-    V6(去掉内层 try/finally)红在占道被拒。"""
-    m, _ = _make_manager([FakeSource("a")], concurrency=1,
-                         valve=_ExplodingValve())
+    _dispatched.discard。V6(去掉内层 try/finally)红在占道被永久拒:
+    漏 discard 的 tid 在同源再入队时被 _enqueue_one 清扫出 _tasks,此后
+    占道判定查无任务对象 → 按保守处理永久拒绝轮次(单任务时终态
+    已不挡轮次,P1-3 收窄后泄漏要经清扫路径才暴露)。"""
+    m, _ = _make_manager([FakeSource("a")], concurrency=2,
+                         valve=_ExplodeOnceValve())
     # 钉住线程退出时机:excepthook 已触发才继续断言,免 teardown 与
     # no_thread_exception_leaks 夹具赛跑(预期内异常,marker 豁免)。
     died = threading.Event()
@@ -1383,9 +1392,13 @@ def test_dispatched_discarded_even_when_valve_on_finish_raises():
 
     threading.excepthook = _spy
     try:
-        t = m.enqueue_one("a")
-        assert m.wait_for_state(t.id, ("done",), timeout=10) == "done"
+        t1 = m.enqueue_one("a")
+        assert m.wait_for_state(t1.id, ("done",), timeout=10) == "done"
         assert died.wait(10), "worker 线程没按预期带异常退出(夹具失灵)"
+        # 同源再入队:终态 t1 被清扫出 _tasks;V6 漏 discard 则其 tid 永留
+        # _dispatched 且查无对象 → 轮次永久被拒。
+        t2 = m.enqueue_one("a")
+        assert m.wait_for_state(t2.id, ("done",), timeout=10) == "done"
     finally:
         threading.excepthook = prev_hook
     # discard 必须在异常外溢前完成(内层 try/finally):轮次此刻占道成功。
