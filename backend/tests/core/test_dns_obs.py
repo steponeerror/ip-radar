@@ -883,7 +883,7 @@ def test_concurrent_reads_during_fold(tmp_path):
 
     def hook():
         entered.set()
-        release.wait(5.0)
+        release.wait(30.0)
 
     idx = obs.DnsObsIndex(data_dir=tmp_path, window_days=30,
                           now_fn=lambda: utc(2026, 12, 11),
@@ -895,12 +895,17 @@ def test_concurrent_reads_during_fold(tmp_path):
         try:
             # 折盘切换期间持续读,读到 ready 才停(评审 P2-1:修前所有
             # 读线程在放行前就跑完,只测过静态 loading 态)
-            deadline = time.monotonic() + 5.0
+            # 读线程每圈让出一次(2026-12-12 #1093 的 CI 红在本文:两个核的
+            # CI 机器上四个读线程紧挨着转,把折盘线程挤到读线程自己的
+            # 5 秒期限之后,三个读线程报 reader never saw ready)。期限
+            # 只是防死锁的保险,放宽到 30 秒;真卡死仍然会红。
+            deadline = time.monotonic() + 30.0
             while idx.stats()["state"] != "ready":
                 for name in ("c1.example", "c4.example", "zz.example"):
                     idx.query_name(name)
                     idx.stats()
                     idx.last_round_summary()
+                time.sleep(0.001)
                 if time.monotonic() > deadline:
                     errors.append(RuntimeError("reader never saw ready"))
                     return
@@ -908,13 +913,14 @@ def test_concurrent_reads_during_fold(tmp_path):
             errors.append(exc)
 
     try:
-        assert entered.wait(5.0)
+        assert entered.wait(30.0)
         threads = [threading.Thread(target=reader) for _ in range(4)]
         for t in threads:
             t.start()
         release.set()
         for t in threads:
-            t.join(5.0)
+            t.join(35.0)
+        assert not any(t.is_alive() for t in threads), "读线程没退出"
         assert errors == []
     finally:
         idx.stop()
@@ -1113,12 +1119,16 @@ def test_commit_during_failed_fold_cannot_resurrect_ready(tmp_path):
     root = tmp_path / "dns-obs"
     root.mkdir()
     entered = threading.Event()
+    fail_now = threading.Event()
     release = threading.Event()
     pauser = _PauseOnFoldFailure(release)
 
     def hook():
+        # 等测试线程放行后才抛,不靠定时器竞速。原写法是两个 5 秒定时器
+        # 赛跑(这里的等待与下面 pauser.hit.wait 各 5 秒,几乎同时起跑),
+        # 机器一载、折盘线程晚醒几毫秒就红(CI 两连红,本地负载下六跑四红)。
         entered.set()
-        release.wait(5.0)
+        fail_now.wait(15.0)
         raise RuntimeError("fold probe failure")
 
     idx = obs.DnsObsIndex(data_dir=tmp_path, window_days=30,
@@ -1136,6 +1146,7 @@ def test_commit_during_failed_fold_cannot_resurrect_ready(tmp_path):
             [make_row("2026-12-11T08:05:00Z", "during.example")],
             round_record=record))
         committer.start()
+        fail_now.set()                # 提交线程已在路上,这时才让折盘失败
         assert pauser.hit.wait(5.0)   # except 块已进入日志处理器(阻塞中)
         # 阻塞窗口(上限 0.5 秒)内给提交线程机会:互斥锁还被折盘线程
         # 持有,正常实现下它完不成;变异④下它直接完成
