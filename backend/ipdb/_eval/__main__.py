@@ -4,6 +4,9 @@
   python -m ipdb._eval --rebuild     # rebuild the frozen benchmark corpus
   python -m ipdb._eval --all         # per-source verdict table (no ranking in v1)
   python -m ipdb._eval --model       # corroboration-contrast model over all sources + acceptance suite
+  python -m ipdb._eval --exclusive <feed>   # 候选 feed IP 排他率探针(2026-10-18)
+  python -m ipdb._eval --keyed-overlap <feed>  # 候选文件键重合探针(#1012,只读证据索引)
+  python -m ipdb._eval --keyed-scorecard       # 键证据记分卡(#1012,源×键型,只读证据索引)
   python -m ipdb._eval --temporal    # λ_s prequential confirmation rate over model history (W1)
   python -m ipdb._eval --consensus-share  # 源可靠度试算(#544 C,只测量不持门)
   python -m ipdb._eval --sentinel <source>  # 物化生效性哨兵(Q18 §3.2, materialize_source.sh 2/3)
@@ -237,6 +240,15 @@ def _real_registry():
         # asof(T10 时钟锚)仅月轮读数用; 其它调用方单参不变
         return reg.lookup(ip, asof=asof).to_dict()
 
+    def lookup_key(key):
+        # 只键源哨兵(#1071)的 CLI 分派走本属性:#1069 实测发现评估面
+        # namespace 漏暴露 lookup_key,--sentinel <只键源> 在 key_sentinel_probe
+        # 调用处 AttributeError(#1071 遗漏——前置票测试直传真 Registry,
+        # 没走 CLI;命令行这条路从来就没通过,#1069 顺带修)。Registry.lookup_key 返回的已是 dict,
+        # 不转 to_dict;不加额外过滤/参数改写(源开关、eval_excluded 都经
+        # reg 自身状态生效,和 IP 那条一样)。
+        return reg.lookup_key(key)
+
     def toggle(name, enabled):
         # in-memory only — NEVER reg.set_source_enabled (which persists).
         # 必须整表替换而非原地 .add/.discard(set_disabled 同款,#555):
@@ -261,8 +273,29 @@ def _real_registry():
         eval_excluded_sources=_excluded,
         load_db=reg.load_db,
         lookup=lookup,
+        lookup_key=lookup_key,
         toggle=toggle,
     )
+
+
+def combine_sentinel_results(ip_res: dict, key_res: dict) -> dict:
+    """混合带键源(ip_rows=True 且 has_keys=True,#1057)两腿合成:
+    IP 腿结果为底(既有顶层键全保留),原样附查询对象腿结果为
+    key_probe;顶层 pass/status 按先败的腿点名 —— IP 腿先跑先败,任一
+    腿失败即 pass=False(status=ip:<原状态> / key:<原状态>),两腿都过
+    才 pass=True + status=OK。rc 契约不变(出口同一行 pass=False → 1)。"""
+    out = dict(ip_res)
+    out["key_probe"] = dict(key_res)
+    if ip_res["pass"] is False:
+        out["pass"] = False
+        out["status"] = f"ip:{ip_res['status']}"
+    elif key_res["pass"] is False:
+        out["pass"] = False
+        out["status"] = f"key:{key_res['status']}"
+    else:
+        out["pass"] = True
+        out["status"] = "OK"
+    return out
 
 
 def _eval_source_faces(registry) -> tuple[list, list]:
@@ -975,6 +1008,52 @@ def main(argv=None):
             print(f"[exclusive-sample] {res['exclusive_sample']}")
         return
 
+    # ── --keyed-overlap / --keyed-scorecard(#1012 E0/E1)──────────
+    # 只读证据索引,不调 load_db():重合与独占只读键集就能算(设计稿
+    # §3.2),不跑融合;也不在 --exclusive 里分支——#1012 验收要 IP
+    # 输出与改前逐字相同,--exclusive 的代码路径不多一个分支最容易证明。
+    if cfg.keyed_scorecard:
+        import ipdb._registry as _regmod
+        from . import keyed_evidence as _ke
+        # 只引模块取属性:在 main() 里 from-import ControlAbort 会把该名
+        # 变成本函数局部变量,把前面 --exclusive 分支的 except ControlAbort
+        # 打成 UnboundLocalError(exclusive.py 同名异常两处共用)。
+        try:
+            res = _ke.run_scorecard(_regmod, asof=cfg.asof)
+        except _ke.NoKeyStore as e:
+            if cfg.json:
+                _json_error("no_key_store", str(e), _JSON_HINT, rc=2)
+            print(str(e), file=sys.stderr)
+            sys.exit(2)
+        if cfg.json:
+            print(json.dumps(res, ensure_ascii=False, indent=1))
+        else:
+            print(_ke.scorecard_text(res))
+        return
+
+    if cfg.keyed_overlap:
+        import ipdb._registry as _regmod
+        from . import keyed_evidence as _ke
+        try:
+            res = _ke.run_overlap_probe(_regmod, cfg.keyed_overlap,
+                                        seed=cfg.seed)
+        except _ke.ControlAbort as e:
+            if cfg.json:
+                _json_error("control_failed", str(e), _JSON_HINT, rc=2)
+            print(str(e), file=sys.stderr)
+            sys.exit(2)
+        except (ValueError, OSError) as e:
+            # abort 族:零候选键(空分母不冒充 0)+ feed 文件缺失/不可读
+            if cfg.json:
+                _json_error("bad_feed", str(e), _JSON_HINT, rc=2)
+            print(str(e), file=sys.stderr)
+            sys.exit(2)
+        if cfg.json:
+            print(json.dumps(res, ensure_ascii=False, indent=1))
+        else:
+            print(_ke.overlap_text(res))
+        return
+
     if cfg.json:
         # --json 下前置失败也必须走 stdout JSON 信封,不许 stderr 裸栈(spec §5.2)
         try:
@@ -1448,7 +1527,9 @@ def main(argv=None):
         #   由本 CLI 分派(T2 消费面约定), 信息行不改 rc。
         # run_seed 纪律照 T2: --run-seed 显式传则可复现, 缺省 =
         # stable_seed(名派生, 进程无关稳定)——这只对 IP 哨兵分支成立;
-        # 键通道(只键源)缺省是固定值 20261018。哨兵不落报告 → 不钉 env。
+        # 键通道(只键源与混合带键源的查询对象腿)缺省是固定值
+        # 20261018。混合带键源(#1057)显式传 --run-seed 时两腿同用 S,
+        # 整次哨兵抽样可复现。哨兵不落报告 → 不钉 env。
         from .keysets import _source_ips
         from .sentinel import coverage_check, key_sentinel_probe, sentinel_probe
         src = next((s for s in registry.sources
@@ -1459,20 +1540,27 @@ def main(argv=None):
                             f"no source named {cfg.sentinel!r}",
                             "GET /api/sources 或查 backend/ipdb/_sources/ 确认源名")
             build_parser().error(f"no source named {cfg.sentinel!r}")
+        key_seed = (cfg.run_seed if cfg.run_seed is not None else 20261018)
+        key_r = None
         if getattr(src, "ip_rows", True) is False:
             # 只键源(#1069 前置,#1071)走键探针:IP 哨兵从原始文件抽 IP 回查,
             # 对这类源恒 not-accused(它根本没有 IP 行),改从 harvest_keys
             # 抽规范键回查 lookup_key(「本源自己以指控判定作证」同判)。
             # rc 契约不变(pass=False → 1,与下方同一出口行);缺省 seed
             # 固定 20261018(探针可复算;--run-seed 显式传则覆盖)。
-            r = key_sentinel_probe(src, registry.lookup_key,
-                                   seed=cfg.run_seed if cfg.run_seed is not None
-                                   else 20261018)
+            r = key_sentinel_probe(src, registry.lookup_key, seed=key_seed)
             cov = None
         else:
             r = sentinel_probe(src, registry.lookup, seed=cfg.run_seed)
             cov = (coverage_check(src, _source_ips(src))
                    if r["pass"] is None else None)
+            if getattr(src, "has_keys", False):
+                # 混合带键源(#1057): IP 腿之外再跑查询对象腿 —— 即使
+                # IP 腿失败也跑完, 一次性给出全部诊断, 不遮蔽另一条腿。
+                # 两腿签名与返回键都不改, 组合在 combine_sentinel_results。
+                key_r = key_sentinel_probe(src, registry.lookup_key,
+                                           seed=key_seed)
+                r = combine_sentinel_results(r, key_r)
         if cfg.json:
             out = dict(r)
             out["coverage_check"] = cov
@@ -1490,6 +1578,19 @@ def main(argv=None):
                     member = pr.get("ip") or pr.get("key")   # 键探针成员是规范键
                     print(f"  FAIL {member}: expected {pr['expected']}, "
                           f"actual {pr['actual']}")
+            if key_r is not None:
+                # 混合带键源(#1057): 查询对象腿摘要 + 未命中条目逐条列出,
+                # 绝不静默跳过(本源非指控 / 他源回声都算未命中)。
+                print(f"  sentinel-keys: {key_r['source']} "
+                      f"channel={key_r['channel']} "
+                      f"pass={key_r['pass']} status={key_r['status']} "
+                      f"({key_r['ok']}/{key_r['n']}, seed={key_r['seed']})")
+                if key_r.get("reason"):
+                    print(f"    {key_r['reason']}")
+                for pr in key_r["probes"]:
+                    if pr["expected"] != pr["actual"]:
+                        print(f"    FAIL {pr['key']}: expected {pr['expected']}, "
+                              f"actual {pr['actual']}")
             if cov is not None:
                 c = "—" if cov["covered"] is None else f"{cov['covered']:.2%}"
                 print(f"  coverage_check(键集口径, 信息行不改 rc): "

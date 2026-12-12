@@ -22,7 +22,7 @@ All examples below assume the default deployment: one container on `http://127.0
 
 ## 1. First run
 
-After `docker compose up -d --build`, the container is reachable within seconds — but it is not finished yet. On first start it downloads and builds every keyless feed (68 of the 76 sources) into millions of records. What you will see:
+After `docker compose up -d --build`, the container is reachable within seconds — but it is not finished yet. On first start it downloads and builds every keyless feed (69 of the 77 sources) into millions of records. What you will see:
 
 - **A progress banner at the top** tracks the download/build progress of the keyless feeds, live. It disappears (or goes quiet) once the build settles.
 - **Queries hold until the keyless build settles.** Until then, lookups answer `503` with `X-IPRadar-Reason: warming` — the tool refuses to serve verdicts on a half-built dataset. This is deliberate: never a verdict on partial evidence.
@@ -119,7 +119,7 @@ The `sources[]` breakdown is the full evidence for that field — who said what,
 
 ### Domains, URLs and file hashes
 
-Click a key's row to expand its details panel, which has four parts (plus a fifth when related objects are returned):
+Click a key's row to expand its details panel. It runs, in order: the key's own info, intelligence evidence, resolution records, related keys; related objects add one more part; domain and URL rows also get a registrable-domain reverse section, and opening a family name adds one more:
 
 - **Key info**: type, the canonical form (click to copy), and a button that exports STIX.
 - **Intelligence evidence**: one block per source that reported the key, in the same shape as for IPs — verdict, confidence, tags, malware families, first and last seen. File hash rows are the exception: no group-level confidence number, only a conclusion.
@@ -128,7 +128,7 @@ Click a key's row to expand its details panel, which has four parts (plus a fift
 
 A few boundaries:
 
-- Evidence comes only from sources that carry domain / URL / hash rows (today ThreatFox, tweetfeed, URLhaus and ransomware_live); their IP evidence is unchanged.
+- Evidence comes only from sources that carry domain / URL / hash rows (today ThreatFox, tweetfeed, URLhaus, ransomware_live and netapi_domains — the last one carries domain rows only and no IP rows); their IP evidence is unchanged.
 - A key that is not in a key store comes back with no evidence, exactly like an IP: no evidence is not innocence.
 - Querying a file hash produces no score and no confidence number — only one of three conclusions: Malicious (at least one intel source has an accusing row for it), Not found (no intel source lists it — that is "no record", not "clean"), or Not malicious (only benign intel sources said so). The STIX export emits an indicator only for Malicious, without confidence; the CSV export writes one of the three conclusion words (`malicious` / `not_found` / `benign`) in the `verdict` column and leaves the `verdict_confidence` column empty.
 - Sources differ in how URL evidence is filed: URLhaus files it under both the URL key and the host's domain; ThreatFox and tweetfeed file it under the URL key only.
@@ -177,13 +177,14 @@ After sign-in you get three tabs (plus a floating task-progress pill that mirror
 
 ### Sources (default tab)
 
-![The admin Sources tab: 77 sources (76 public + 1 private honeypot), health, r/consistency (θ) side by side, toggles (screenshot pending update)](../assets/manual/04-admin-sources.png)
+![The admin Sources tab: 78 sources (77 public + 1 private honeypot), health, r/consistency (θ) side by side, toggles (screenshot pending update)](../assets/manual/04-admin-sources.png)
 
 Every source in one list, grouped into **Geo & ASN data / Threat intel / Asset attributes**, with columns:
 
 - **Field** — what the source contributes (`is_malicious`, `city`, `is_tor`, `service`, …).
 - **Covered IPs** — how much address space the loaded snapshot covers.
 - **Key-only sources** — some sources contribute only domain / URL / file-hash evidence and no IP rows: their covered address space and record count read 0, and their evidence row count is reported separately in the source status (`key_rows` in `/api/sources`). They refresh on the same schedule as every other source.
+- **Evidence index** — every source that carries domain / URL / file-hash rows shows its evidence-index three-type counts and build epoch when expanded in the list; when the raw data has updated since the index was built, the main row and the detail layer show a `1 round behind` badge.
 - **Updated** — wall-clock age of the last refresh, with content age and refresh cadence on hover (`26h · every 12h` — content age is the upstream data's internal timestamp, which is the honest one).
 - **Status** — `fresh` / `stale` / `off`. `stale` means the refresh slot is due or overdue — watch it across many sources to spot a stuck scheduler or a dead feed.
 - **Eval / r / cross-source consistency (θ)** — the dual reliability track. **r** is the declared, production-authoritative weight (hand-set, changed only by human-reviewed PR). **Cross-source consistency (θ)** is the *measured* corroboration estimate from the eval layer — advisory, never auto-fed into fusion. A source whose score sits far below its r is over-claiming; see [the lifecycle chapter](#6-source-lifecycle-add--evaluate--tune).
@@ -212,7 +213,7 @@ The public page's top banner includes a **Check for updates** button and, when a
 
 ## 6. Source lifecycle: add → evaluate → tune
 
-The 76 shipped sources aren't a ceiling. The whole loop — grow the pool, measure whether a source actually helps, adjust or retire it — is designed to be run by the self-hoster, with a human deciding at every step that matters.
+The 77 shipped sources aren't a ceiling. The whole loop — grow the pool, measure whether a source actually helps, adjust or retire it — is designed to be run by the self-hoster, with a human deciding at every step that matters.
 
 ### Add
 
@@ -265,7 +266,7 @@ The interactive schema lives at `/docs` / `/redoc` / `/openapi.json`, disabled b
 |---|---|---|
 | anonymous (per IP) | batch queries (`query/stream`, `upload/stream`) | 12 / minute |
 | anonymous (per IP) | single lookups (`lookup/{ip}`, `…/stix`) | 30 / minute |
-| anonymous (per IP) | reverse lookups (`lookup/by-family`, `lookup/by-domain`) | 6 / minute, 50 keys per page |
+| anonymous (per IP) | reverse lookups (`lookup/by-family`, `lookup/by-domain`, `lookup/related`) | 6 / minute, 50 keys per page |
 | API key (per key) | all query endpoints (including reverse lookups), one shared bucket | 60 / minute |
 | anyone (per IP) | admin login attempts | 5 / minute |
 
@@ -277,14 +278,15 @@ Disable entirely with `IP_RADAR_RATELIMIT=0` (not recommended on anything reacha
 |---|---|---|
 | `GET /api/lookup/{ip}` | Single lookup — full fused result | key |
 | `GET /api/lookup/{ip}/stix` | Same, as a STIX 2.1 bundle | key |
-| `GET /api/lookup?q=<key>` | Single-key lookup — domain / URL / file hash; an IP works too. Returns `key` / `result` / `related` / `resolver` | key |
+| `GET /api/lookup?q=<key>` | Single-key lookup — domain / URL / file hash; an IP works too. Returns `key` / `result` / `related` / `resolver`. `related` / `related_objects` are just the two small sections riding along in a single lookup; the full relation list lives at `GET /api/lookup/related` | key |
+| `GET /api/lookup/related?q=<key>` | Unified relations for any query object (IP / domain / URL / hash) — one group per applicable relation kind, each with a status and one page of entries; paginate one kind with `kind=`, `offset`, `limit` (≤ 200). Entries carry direction + relation + target + source, no verdicts; every `target` can be fed straight into `GET /api/lookup?q=` | key |
 | `GET /api/stix?q=` | STIX 2.1 bundle for any key (IP / domain / URL / hash; object kinds under [Exports](#4-exports)) | key |
 | `GET /api/lookup/by-domain?q=<domain or URL>` | Reverse lookup — every reported key under the registrable domain of `q`. Returns keys only; no verdicts. Paginated (`offset`, `limit` ≤ 200; `exclude` omits the key you started from) | key |
 | `GET /api/lookup/by-family?name=<family>` | Reverse lookup — every reported key that carries this malware family name, matched exactly as written. Same response shape | key |
 | `POST /api/query/stream` | Batch lookup, NDJSON stream | key |
 | `POST /api/upload/stream` | Batch lookup from uploaded file, NDJSON stream | key |
 | `GET /api/db-status` | Record counts, staleness, warming flag, auto-refresh state | key |
-| `GET /api/sources` | Source catalog + health; `reverse_index` (`built` / `not_built`) for sources that carry domain / URL / hash rows | admin |
+| `GET /api/sources` | Source catalog + health; sources that carry domain / URL / hash rows also carry `reverse_index` (`built` / `not_built`) and a `keys` block (status `ok` / `lagging` / `not_built` / `unknown`, epoch, build time, total, and three-type counts) | admin |
 | `PATCH /api/sources/{name}` | Enable/disable a source (`{"enabled": false}`) | admin |
 | `POST /api/sources/{name}/update` | Force single-source refresh → `task_id` | admin |
 | `POST /api/update-db` | Enqueue batch refresh of all enabled sources | admin |
@@ -378,6 +380,32 @@ curl -s -H "Authorization: Bearer $KEY" "http://127.0.0.1:8000/api/lookup/by-dom
 ```
 
 `status` is `ok` (every source in scope has a reverse index), `partial` (some source has not built one yet, entries were dropped on re-check, or an index was built with a different public suffix list), `not_built` (none has; each keyed source builds its index at its next refresh), `blocked` (a registrable domain with more than 5,000 keys — shared hosting such as `raw.githubusercontent.com`; only `total` is returned), `excluded` (`unknown` / `unknown_loader` are not families), or `no_domain` (`q` has no registrable domain). `total` is the number of indexed keys and still counts the excluded key. In a domain response each built source carries `psl_version`, the public suffix list its index was built with; `psl_version.index_matches_current` is `true` when every built source in scope used the list shipped with this build. When it is `false`, those indexes were grouped under another list (or their version is unknown), so some keys may be filed under a different registrable domain until that source is rebuilt. IP addresses are not accepted (`400 invalid_key`). Anonymous callers get 6 requests per minute and at most 50 keys per page.
+
+Reverse lookup in the web UI (#1033): in the details panel, family names on the evidence lines are clickable — clicking one lists the other keys carrying that family name, clicking again collapses it (`unknown` / `unknown_loader` are not families and are not clickable); domain and URL rows also get a section that lists the other reported keys under the same registrable domain, loaded only when you click "Show". A registrable domain with more than 5,000 keys shows only the total; until a source has built its reverse index nothing can be listed — update the source once on the Sources page. Each section shows at most 50 keys per page (the web is anonymous); click "Load the next page" for more. Clicking an entry in the list puts that key into the input box and starts a new single lookup. Anonymous reverse lookups are limited to 6 requests per minute; when you hit the limit the page tells you how long to wait before retrying.
+
+All relations of one query object in a single call — the unified relations endpoint answers with one group per applicable relation kind (an IP gets `resolved-by` / `urls-at` / `family`; a domain gets `subdomain-of` / `resolves-to` / `alias` / `subdomains` / `aliased-by` / `family`; a URL and a file hash get their own subsets). Relations state only that two objects were seen together; whether the other side is malicious is its own lookup's business. Paginate one kind with `kind=`, `offset` and `limit`:
+
+```bash
+curl -s -H "Authorization: Bearer $KEY" "http://127.0.0.1:8000/api/lookup/related?q=203.0.113.7"
+```
+
+```json
+{
+  "key": {"type": "ipv4", "value": "203.0.113.7", "raw": "203.0.113.7"},
+  "groups": [
+    {"kind": "resolved-by", "status": "off", "source_kind": "dns",
+     "returned": 0, "items": []},
+    {"kind": "urls-at", "status": "ok", "source_kind": "revindex",
+     "total": 1, "offset": 0, "limit": 20, "returned": 1,
+     "items": [{"direction": "in", "relation": "hosted-on",
+                "target": {"type": "url", "value": "http://203.0.113.7/p.exe"},
+                "source": "urlhaus", "last_seen": "2026-12-09T00:00:00Z"}]},
+    {"kind": "family", "status": "not_built", "source_kind": "revindex", "returned": 0, "items": []}
+  ]
+}
+```
+
+Besides the reverse-lookup statuses above, the per-group `status` here adds five values: `off` (the built-in recursive resolver is not configured, so DNS relations are unavailable), `invalid` (the resolver configuration is broken — different from not configured; details under `/api/db-status`), `loading` (the resolver's in-memory index is still being folded, try again shortly), `pending` (the resolver is configured and reachable but has not finished its first resolution round yet), and `not_applicable` (the question does not apply to this object, for example `resolves-to` on a URL whose host is already an IP, or `subdomains` on a public suffix such as `co.uk`). Empty fields are omitted: a group with no page carries no `total` / `offset` / `limit`, and a derived relation (such as `subdomain-of`) carries no timestamps.
 
 Admin session — login sets an HTTP-only cookie (204, no body); keep a cookie jar:
 
@@ -556,6 +584,7 @@ Every dataset below belongs to its provider — thank you for keeping them open 
 | ustc_blackip | [USTC](https://blackip.ustc.edu.cn/) | Campus self-protection blacklist (~15 years running; unban needs human review) | |
 | mirage_feed | [OffSeq Mirage](https://github.com/offseq/mirage-feed) | Multi-sensor honeypot attacker records (7-day window, tags / ATT&CK / CVE-KEV / confidence) | |
 | netapi | [NetAPI](https://netapi.com/compromised-ips/) | Honeypot attacker records (48-hour window, attack types / ATT&CK / CVE) | |
+| netapi_domains | [NetAPI](https://netapi.com/compromised-urls/) | Compromised-domain list (sinkhole and phishing, three threat_type classes, domain rows only; CC BY 4.0) | |
 | honeypot_fyi | [honeypot.fyi](https://honeypot.fyi/) | Multi-protocol honeypot-fleet attacker blocklist (rolling since 2024, per-IP hit counts) | |
 | gorkemgun_sgb_blocklist | [gorkemgun/sgb-blocklist](https://raw.githubusercontent.com/gorkemgun/sgb-blocklist/main/ipv4.txt) | plain text 行式清单:文件头为 4 行 `#` 注释(标题/Source/Records/Last change),随后每行一个裸 IPv4 地址(数值排序)。无 CSV… (fleet-lifted #366) | |
 | blocklist_netua | [blocklist.net.ua](https://blocklist.net.ua/) | Ukrainian community ban list (WAF and abuse bans; a row leaves the list once its unban date passes) | |

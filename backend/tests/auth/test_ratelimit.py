@@ -153,6 +153,18 @@ def test_lookup_shared_budget_across_paths_and_stix(client, rl_on):
     assert r31.status_code == 429
 
 
+def test_bundle_endpoint_shares_lookup_budget(client, rl_on):
+    # A2:新端点 GET /api/stix/bundle 与 lookup / stix 同桶(同两个限流
+    # 装饰器)。3 路径 × 10 = 30 发,第 31 发 429。
+    for i in range(10):
+        for path in ("/api/lookup/1.1.1.1", "/api/stix?q=8.8.8.8",
+                     "/api/stix/bundle?q=8.8.8.8"):
+            r = client.get(path, headers=SAME_ORIGIN)
+            assert r.status_code == 200, f"volley {i} {path}"
+    r31 = client.get("/api/lookup/1.1.1.1", headers=SAME_ORIGIN)
+    assert r31.status_code == 429
+
+
 def test_limit_decorators_below_route_decorators():
     """装饰器顺序红线(票 #482;main.py Task 7 注释只说不证):应当限流的每个
     端点,路由上挂的必须是「包了限流的那一层」。slowapi 0.1.10(requirements
@@ -239,3 +251,56 @@ def test_keyed_reverse_not_in_anon_reverse_bucket(client, key_env, rl_on):
         assert r.status_code == 200
     # keyed 统一桶 60/min 由 test_keyed_61st_429 守(scope=keyed_query,
     # 同一装饰器),不另写。
+
+
+# ── #1054 R2:统一关系端点与反查两端点共用桶 ──────────────────────
+
+
+def test_related_shares_anon_reverse_bucket(client, rl_on):
+    """related 与 by-family / by-domain 同一个 6/min 匿名反查桶(#1054
+    R2,不新开):3 次 by-family + 3 次 related 均 200,第 7 次(related)
+    429;清存储后反方向 6 次 related,by-domain 第 7 次 429。"""
+    for i in range(3):
+        r = client.get("/api/lookup/by-family", params={"name": "x"},
+                       headers=SAME_ORIGIN)
+        assert r.status_code == 200, f"by-family volley {i}"
+    for i in range(3):
+        r = client.get("/api/lookup/related", params={"q": "1.1.1.1"},
+                       headers=SAME_ORIGIN)
+        assert r.status_code == 200, f"related volley {i}"
+    r7 = client.get("/api/lookup/related", params={"q": "1.1.1.1"},
+                    headers=SAME_ORIGIN)
+    assert r7.status_code == 429
+    assert r7.json()["error"]["code"] == "rate_limited"
+    _ratelimit.limiter.reset()
+    for i in range(6):
+        r = client.get("/api/lookup/related", params={"q": "1.1.1.1"},
+                       headers=SAME_ORIGIN)
+        assert r.status_code == 200, f"reverse volley {i}"
+    r = client.get("/api/lookup/by-domain", params={"q": "a.example.com"},
+                   headers=SAME_ORIGIN)
+    assert r.status_code == 429   # 同一桶,反方向也吃满
+
+
+def test_related_not_in_anon_lookup_bucket(client, rl_on):
+    """打满反查桶后匿名单查 /api/lookup/{ip} 仍 200:related 记在反查
+    6/min 桶,不占单查 30/min 桶(漏进去这次就 429)。"""
+    for i in range(6):
+        r = client.get("/api/lookup/related", params={"q": "1.1.1.1"},
+                       headers=SAME_ORIGIN)
+        assert r.status_code == 200, f"related volley {i}"
+    assert client.get("/api/lookup/related", params={"q": "1.1.1.1"},
+                      headers=SAME_ORIGIN).status_code == 429
+    r = client.get("/api/lookup/1.1.1.1", headers=SAME_ORIGIN)
+    assert r.status_code == 200   # 反查的账没算进单查桶
+
+
+def test_keyed_related_not_in_anon_reverse_bucket(client, key_env, rl_on):
+    """带 key 的 related 走 keyed 统一桶(60/min),不占匿名反查桶
+    (漏进去第 7 次就 429)。"""
+    auth = _bearer("rl-related")
+    for i in range(8):
+        r = client.get("/api/lookup/related", params={"q": "1.1.1.1"},
+                       headers=auth)
+        assert r.status_code == 200, f"keyed volley {i}"
+    # keyed 统一桶 60/min 由 test_keyed_61st_429 守(同一装饰器),不另写。
