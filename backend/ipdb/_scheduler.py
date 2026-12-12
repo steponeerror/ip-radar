@@ -84,6 +84,12 @@ SCHEDULING_SPECIAL_CASES: dict[str, tuple[str, str]] = {
     # 有嵌套 docs 仓的机器上,CI 无 docs 仓即 skip)
     "refresh-exempt":
         ("ipdb/_scheduler.py", 'getattr(source, "refresh_exempt", False)'),
+    # 排队中的源任务给解析轮/运营轮让路(#1049 D3a):占道只认真跑着的
+    # 源任务(downloading/loading)与已出队尚未翻态的 _dispatched 集合,
+    # queued/throttled 排队中的不算——worker 停摆谓词不变,排队任务
+    # 不出队;出队登记与占道判定同在 _queue_cv 上互斥
+    "ops-lane-yield-queued":
+        ("ipdb/_tasks.py", "TASK_STATES_RUNNING_SOURCE"),
 }
 
 

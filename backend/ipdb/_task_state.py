@@ -47,8 +47,9 @@ TerminalTaskState = Literal["done", "failed", "cancelled"]
 
 TASK_STATES: tuple[str, ...] = get_args(TaskState)
 
-# 在飞四态:查询门 has_active_offline_tasks、同源去重 _enqueue_one、ops 车道
-# 占道判定 start_ops_round、整批取消 cancel_batch、scheduler reconcile 共用。
+# 在飞四态:查询门 has_active_offline_tasks、同源去重 _enqueue_one、整批
+# 取消 cancel_batch、scheduler reconcile 共用(#1049 D3a 起 ops 车道占道
+# 判定已收窄到 TASK_STATES_RUNNING_SOURCE,不再用本表)。
 # 刻意不含 running:轮次不阻查询门(冷启动验收 1)。
 TASK_STATES_IN_FLIGHT: frozenset[str] = frozenset(
     {"queued", "downloading", "loading", "throttled"})
@@ -64,6 +65,15 @@ OPS_ROUND_ONLY_STATES: frozenset[str] = frozenset({"running"})    # 只属于运
 # 分支(经写入口落 cancelled)共用——它是「在飞」的真子集,不是另一个概念
 # 的三次手抄。
 TASK_STATES_WAITING: frozenset[str] = frozenset({"queued", "throttled"})
+
+# 真跑着的源任务两态(#1049 D3a):worker 已把它翻出等待集、_run_task 相位
+# 在 downloading/loading。ops 车道占道判定 start_ops_round 只认这两态加上
+# 「已出队尚未翻态」的已派发集合(_tasks.UpdateManager._dispatched),
+# queued/throttled 排队中的不算占道——排队源任务给解析轮让路;worker 的
+# 等待谓词照旧在 _ops_active 非空时停摆,排队任务不会被取走。它是在飞
+# 四态的真子集(RUNNING_SOURCE | WAITING == IN_FLIGHT,test_task_state.py
+# 钉死不重不漏),不是第四份手抄词表。
+TASK_STATES_RUNNING_SOURCE: frozenset[str] = frozenset({"downloading", "loading"})
 
 # 运营轮任务的 source_name(原 _tasks.py 里的魔法字符串,#484 返工评审第 4 条
 # 提成常量:类别闸和出生/清扫两处判定共用一个拼写出处)。
