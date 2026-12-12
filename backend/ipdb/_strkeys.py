@@ -898,19 +898,24 @@ def write_keys_meta(env_dir: Path, meta: dict) -> None:
 
 
 def _validate_keys_meta(meta) -> bool:
-    """keys_meta.json 结构校验(#1002 §3.3;修批 P1-1 补四条):dict、
-    format==1、整数 total >= 0、非空串 built_at、counts 含 domain/url/hash
-    三个非负整数、raw_sig 键在且为 list(逐项 dict:非空串 name、size 为
-    None 或非负整数、mtime_ns 为 None 或整数,size/mtime_ns 均不收 bool)
-    或 None。补的四条各有实害:缺 raw_sig 键会在 keys_status 里
-    KeyError,漏成「探状态失败」还丢了已知纪元号;元素不合法让签名比较
+    """keys_meta.json 结构校验(#1002 §3.3;修批 P1-1 补四条,复审
+    P2-1 再收三处):dict、format 精确整数 ==1(type 判,Python 里
+    True==1 且 1.0==1,不收 bool / 浮点)、整数 total >= 0、非空串
+    built_at、counts 含 domain/url/hash 三个非负整数、raw_sig 键在且为
+    非空 list(逐项 dict:键集精确等于 {name, size, mtime_ns}——缺键
+    会让签名比较恒不等、多余键是没见过的记录件形状;非空串 name;
+    size 为 None 或非负整数、mtime_ns 为 None 或整数,均不收 bool,
+    且两个 None 必须成对——写侧 raw_files_signature 对缺文件 / 非普通
+    文件记成对 None 占位,半空半满是坏记录)或 None;空 list 拒绝
+    (写侧永远不会产出空清单)。漏网的实害同前:元素不合法让签名比较
     恒不等,损坏文件被静默报成「落后一轮」(#989 自动补建接入后会反复
     无意义重建);三型之和 > total 数学上不可能,页面会显示自相矛盾的
     数字;format!=1 = 别的版本写的,不硬读。不合法 = 当没记录
     (read_keys_meta 报 unknown)。"""
     if not isinstance(meta, dict):
         return False
-    if meta.get("format") != 1:
+    fmt = meta.get("format")
+    if type(fmt) is not int or fmt != 1:
         return False
     total = meta.get("total")
     if not isinstance(total, int) or isinstance(total, bool) or total < 0:
@@ -935,8 +940,12 @@ def _validate_keys_meta(meta) -> bool:
         return True
     if not isinstance(raw_sig, list):
         return False
+    if not raw_sig:
+        return False
     for e in raw_sig:
         if not isinstance(e, dict):
+            return False
+        if set(e.keys()) != {"name", "size", "mtime_ns"}:
             return False
         if not isinstance(e.get("name"), str) or not e["name"]:
             return False
@@ -947,6 +956,8 @@ def _validate_keys_meta(meta) -> bool:
         mtime = e.get("mtime_ns")
         if mtime is not None and (not isinstance(mtime, int)
                                   or isinstance(mtime, bool)):
+            return False
+        if (size is None) != (mtime is None):
             return False
     return True
 

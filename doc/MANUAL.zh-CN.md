@@ -183,7 +183,8 @@
 
 - **Field**——该源贡献什么(`is_malicious`、`city`、`is_tor`、`service`…)。
 - **Covered IPs**——已加载快照覆盖的地址空间量。
-- **只带查询对象、没有 IP 行的源**——有的源只提供域名 / URL / 文件哈希证据,没有 IP 行:它的覆盖地址空间和记录数显示 0,证据行数在源状态(`/api/sources` 的 `key_rows`)里另记一格。在清单里展开这种源,能看到证据索引三类条数;建库后原始数据又更新过,会出「落后一轮」标记。这类源与其他源按同一节奏刷新。
+- **只带查询对象、没有 IP 行的源**——有的源只提供域名 / URL / 文件哈希证据,没有 IP 行:它的覆盖地址空间和记录数显示 0,证据行数在源状态(`/api/sources` 的 `key_rows`)里另记一格。这类源与其他源按同一节奏刷新。
+- **证据索引**——凡带域名 / URL / 文件哈希行的源,在清单里展开都能看到证据索引三类条数与写入纪元;建库后原始数据又更新过的,主行与详情层会显示「落后一轮」徽章。
 - **Updated**——上次刷新的墙钟年龄,悬停显示内容年龄与刷新节奏(`26h · every 12h`——内容年龄是上游数据的内部时间戳,才是诚实的那个)。
 - **Status**——`fresh` / `stale` / `off`。`stale` 表示刷新槽已到或逾期——多个源同时 stale 往往意味着调度器卡住或上游死了。
 - **Eval / r / 源间一致率(θ)**——两种可靠性数字并排。**r** 是声明的、生产权威的权重(手工设定,只能经人工评审 PR 变更)。**源间一致率(θ)** 是评估程序按各源互相印证的程度算出的可靠性参考值——只展示,绝不自动写进生产权重。某源源间一致率(θ)长期低于其 r 就是在超额宣称;见[生命周期章](#6-源生命周期加--评--调)。
@@ -284,7 +285,7 @@ python -m ipdb._eval --help           # 全部旗标(temporal、demand、readout
 | `POST /api/query/stream` | 批量查询,NDJSON 流 | key |
 | `POST /api/upload/stream` | 文件上传批量查询,NDJSON 流 | key |
 | `GET /api/db-status` | 记录数、过期、预热标志、自动刷新状态 | key |
-| `GET /api/sources` | 源目录 + 健康;带域名 / URL / 哈希行的源多一格 `reverse_index`(`built` / `not_built`);带键源再多一个 `keys` 块(证据索引状态、纪元号、三类条数、「落后一轮」标记) | admin |
+| `GET /api/sources` | 源目录 + 健康;带域名 / URL / 哈希行的源多一格 `reverse_index`(`built` / `not_built`)和一个 `keys` 块(状态 `ok` / `lagging` / `not_built` / `unknown`、纪元号、写入时间、总条数与三类条数) | admin |
 | `PATCH /api/sources/{name}` | 启停源(`{"enabled": false}`) | admin |
 | `POST /api/sources/{name}/update` | 强制单源刷新 → `task_id` | admin |
 | `POST /api/update-db` | 全部启用源排批量刷新 | admin |

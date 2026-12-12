@@ -225,6 +225,23 @@ _GOOD_META = {"format": 1, "total": 7, "built_at": "2026-12-01T06:00:00Z",
     json.dumps({k: v for k, v in _GOOD_META.items() if k != "raw_sig"}),
     json.dumps({**_GOOD_META, "raw_sig": [123]}),
     json.dumps({**_GOOD_META, "total": 1}),
+    # 复审 P2-1 补的漏网:format 不收 bool / 浮点(True==1、1.0==1);
+    # raw_sig 空清单(写侧不会产出)与元素缺键({"name"} / 缺 mtime_ns)
+    # 原先滑过校验,签名比较恒不等,坏记录被静默报成「落后一轮」。
+    json.dumps({**_GOOD_META, "format": True}),
+    json.dumps({**_GOOD_META, "format": 1.0}),
+    json.dumps({**_GOOD_META, "raw_sig": []}),
+    json.dumps({**_GOOD_META, "raw_sig": [{"name": "fake.csv"}]}),
+    json.dumps({**_GOOD_META, "raw_sig": [{"name": "fake.csv", "size": 8}]}),
+    json.dumps({**_GOOD_META,
+                "raw_sig": [{"name": "fake.csv", "size": True,
+                             "mtime_ns": 1}]}),
+    json.dumps({**_GOOD_META,
+                "raw_sig": [{"name": "fake.csv", "size": -1,
+                             "mtime_ns": 1}]}),
+    json.dumps({**_GOOD_META,
+                "raw_sig": [{"name": "fake.csv", "size": None,
+                             "mtime_ns": 1}]}),
 ])
 def test_corrupt_meta_warns(tmp_path, caplog, bad):
     src = _FakeSrc(tmp_path)
@@ -237,10 +254,15 @@ def test_corrupt_meta_warns(tmp_path, caplog, bad):
     assert st["counts"] is None
     # JSON 能解析的坏记录走「结构校验警告」,不是误导性的「探状态失败」
     # (P1-1:原先缺 raw_sig 键走 KeyError 兑底,打的是 status probe failed);
-    # 纯坏 JSON 走 unreadable 路径,只要求有 WARNING。
+    # 纯坏 JSON 走 unreadable 路径(复审 P2-2:else 分支补上,原先第一参
+    # 跳过断言,把 read_keys_meta 的警告删光这条也照绿)。
     if bad.startswith("{"):
         assert any(r.levelno == logging.WARNING
                    and "failed structure check" in r.getMessage()
+                   for r in caplog.records)
+    else:
+        assert any(r.levelno == logging.WARNING
+                   and "meta file unreadable" in r.getMessage()
                    for r in caplog.records)
     assert not any("status probe failed" in r.getMessage()
                    for r in caplog.records)
