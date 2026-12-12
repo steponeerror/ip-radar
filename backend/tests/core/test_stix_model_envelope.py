@@ -10,7 +10,8 @@ from ipdb._stix_build import canonical_json
 from ipdb._stix_model import (check_against_envelope, fused_indicator_id,
                               opinion_id)
 from ipdb._types import _ACCUSING
-from tests.core.stix_corpus import build_bundle, corpus_meta, load_corpus
+from tests.core.stix_corpus import (build_bundle, corpus_meta, load_corpus,
+                                    cached_bundles)
 
 try:
     import stix2 as _stix2  # noqa: F401
@@ -26,34 +27,46 @@ def _case_by_role(role):
 
 
 @pytest.mark.skipif(not _HAS_STIX2, reason="stix2 未安装")
-@pytest.mark.parametrize("case", load_corpus(), ids=lambda c: c.id)
-def test_envelope(case):
-    """Gate 2 (2a–2f): check_against_envelope returns no violations, and the
-    sampling-time expectations hold."""
-    bundle = build_bundle(case)
-    meta = corpus_meta()
-    errors = check_against_envelope(bundle, case.key_out["result"],
-                                    case.observations, case.groups,
-                                    republishes=meta.get("republishes") or {})
-    assert errors == []
-    key_type = case.key_out["key"]["type"]
-    key_value = case.key_out["key"]["value"]
-    verdicts = {ctype: ca["verdict"] for ctype, ca
-                in case.key_out["result"]["classifications"].items()}
-    fused = [o for o in bundle["objects"]
-             if o.get("type") == "indicator" and "x_ipradar_source" not in o]
-    opinions = [o for o in bundle["objects"] if o.get("type") == "opinion"]
-    want_fused = sum(1 for v in verdicts.values() if v in _ACCUSING)
-    want_opinions = sum(1 for v in verdicts.values() if v == "benign")
-    assert len(fused) == want_fused == case.expect["fused_indicators"]
-    assert len(opinions) == want_opinions == case.expect["opinions"]
-    # 2f 用 expect 之外的独立来源再核对一遍:对象的 id 可由种子复算
-    for obj in fused:
-        assert obj["id"] == fused_indicator_id(
-            key_type, key_value, obj["x_classification_type"])
-    for obj in opinions:
-        assert obj["id"] == opinion_id(
-            key_type, key_value, obj["x_classification_type"])
+def test_envelope():
+    """Gate 2 (2a–2g): check_against_envelope returns no violations, and the
+    sampling-time expectations hold. A2 S1 合并:单用例遍历全部样本(任务书
+    §6);A2 之后传 publisher_ids=frozenset()(语料无发布者对象,任务书
+    §4.2)。"""
+    bundle_meta = corpus_meta()
+    errors: list[str] = []
+    for case, bundle in cached_bundles():
+        errs = check_against_envelope(bundle, case.key_out["result"],
+                                      case.observations, case.groups,
+                                      republishes=bundle_meta.get("republishes") or {},
+                                      publisher_ids=frozenset())
+        errors.extend(f"{case.id}: {e}" for e in errs)
+        key_type = case.key_out["key"]["type"]
+        key_value = case.key_out["key"]["value"]
+        verdicts = {ctype: ca["verdict"] for ctype, ca
+                    in case.key_out["result"]["classifications"].items()}
+        fused = [o for o in bundle["objects"]
+                 if o.get("type") == "indicator" and "x_ipradar_source" not in o]
+        opinions = [o for o in bundle["objects"] if o.get("type") == "opinion"]
+        want_fused = sum(1 for v in verdicts.values() if v in _ACCUSING)
+        want_opinions = sum(1 for v in verdicts.values() if v == "benign")
+        if not (len(fused) == want_fused == case.expect["fused_indicators"]):
+            errors.append(
+                f"{case.id}: fused {len(fused)} != want {want_fused} "
+                f"== expect {case.expect['fused_indicators']}")
+        if not (len(opinions) == want_opinions == case.expect["opinions"]):
+            errors.append(
+                f"{case.id}: opinions {len(opinions)} != want {want_opinions} "
+                f"== expect {case.expect['opinions']}")
+        # 2f 用 expect 之外的独立来源再核对一遍:对象的 id 可由种子复算
+        for obj in fused:
+            if obj["id"] != fused_indicator_id(
+                    key_type, key_value, obj["x_classification_type"]):
+                errors.append(f"{case.id}: fused id {obj['id']} mismatch")
+        for obj in opinions:
+            if obj["id"] != opinion_id(
+                    key_type, key_value, obj["x_classification_type"]):
+                errors.append(f"{case.id}: opinion id {obj['id']} mismatch")
+    assert not errors, "\n".join(errors)
 
 
 @pytest.mark.skipif(not _HAS_STIX2, reason="stix2 未安装")
@@ -111,8 +124,7 @@ def test_accuse_archive_benign():
 def test_lookup_block_verbatim():
     """Gate 3a: report.x_ipradar_lookup is the passed key_out, byte-identical
     after canonical_json (values AND key order)."""
-    for case in load_corpus():
-        bundle = build_bundle(case)
+    for case, bundle in cached_bundles():
         report = next(o for o in bundle["objects"]
                       if o.get("type") == "report")
         assert (canonical_json(report["x_ipradar_lookup"])
@@ -124,11 +136,12 @@ def test_evidence_block_verbatim():
     """Gate 3b: report.x_ipradar_evidence row count == observations; every
     row equals {"key_type":…, "key":…, **asdict(row)} with the same key
     order."""
-    for case in load_corpus():
-        bundle = build_bundle(case)
+    for case, bundle in cached_bundles():
         report = next(o for o in bundle["objects"]
                       if o.get("type") == "report")
-        block = report["x_ipradar_evidence"]
+        # 零证据行(如 error 结果)不写 x_ipradar_evidence 块(有才写口径
+        # 与 x_ipradar_error 一致,A2 syn-a2-error-no-rows 钉住这个分支)
+        block = report.get("x_ipradar_evidence", [])
         key_type = case.key_out["key"]["type"]
         key_value = case.key_out["key"]["value"]
         assert len(block) == len(case.observations)

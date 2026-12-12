@@ -1,4 +1,4 @@
-"""留档存储层:索引环境、文件锁、提交与压缩整理(H1,任务书 §6)。
+"""哈希留存存储层:索引环境、文件锁、提交与索引压实(H1,任务书 §6)。
 
 两张子库(stats / evidence)在同一个 LMDB 环境;不复用 _lmdb.open_env_read
 ——它给 IP 库量身做,固定 max_dbs=2 还预热 payloads 子库占名额(任务书 §6
@@ -6,7 +6,7 @@
 复用 _lmdb。py-lmdb 规矩:同一路径一个进程里只开一个环境,env.close() 之后
 才许重开——所以每个操作「开 → 用 → 关」,写环境只在拿锁期间开。
 """
-import fcntl
+import errno
 import logging
 import os
 import shutil
@@ -32,7 +32,7 @@ _log = logging.getLogger(__name__)
 
 LOCK_WAIT_S = 120.0        # 等锁上限:单源一轮写入秒级,两个源同时重建是最多的情况
 LOCK_POLL_S = 0.2
-BATCH_COMMIT = 50_000      # 压缩整理拷贝批大小
+BATCH_COMMIT = 50_000      # 索引压实拷贝批大小
 
 
 @contextmanager
@@ -43,7 +43,13 @@ def exclusive(root: Path, wait_s: float = LOCK_WAIT_S):
     即自动释放,无 stale 判龄协议的误杀竞态;锁文件 O_CREAT 常驻不删(空
     文件无害)——同 backend/ipdb/_ops_store.py:120-151 的形制与理由。
     flock 挂在「打开的文件描述」上:同进程两个线程各自 open() 也互斥
-    (用例 15 靠这个;不要两线程共用一个 fd)。等不到 → RetentionBusy。"""
+    (用例 15 靠这个;不要两线程共用一个 fd)。等不到 → RetentionBusy。
+    P2-7(修批 3):只有「忙」(EAGAIN / EWOULDBLOCK)值得重试;ENOLCK /
+    ENOSYS 这类重试到超时也白等,还把真因报成 lock busy——直接抛
+    RetentionError(带 errno 与路径)。fcntl 在函数内导入(备注 10,修批 3,
+    同 _ops_store.py 先例)。"""
+    import fcntl
+
     root = Path(root)
     root.mkdir(parents=True, exist_ok=True)
     fd = os.open(root / "lock", os.O_CREAT | os.O_RDWR, 0o644)
@@ -53,7 +59,12 @@ def exclusive(root: Path, wait_s: float = LOCK_WAIT_S):
             try:
                 fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 break
-            except OSError:
+            except OSError as exc:
+                if exc.errno not in (errno.EAGAIN, errno.EWOULDBLOCK):
+                    raise RetentionError(
+                        f"lock {root / 'lock'} failed: errno {exc.errno} "
+                        f"({os.strerror(exc.errno) if exc.errno is not None else 'unknown'})"
+                    ) from exc
                 if time.monotonic() >= deadline:
                     raise RetentionBusy(
                         f"hash-retention lock busy after {wait_s}s: {root}") from None
@@ -68,14 +79,20 @@ def exclusive(root: Path, wait_s: float = LOCK_WAIT_S):
 
 
 def open_env_write(epoch_dir: Path, map_size: int):
-    """写环境(调用方必须已持锁;用完 close)。返回 (env, stats_db, evidence_db)。"""
+    """写环境(调用方必须已持锁;用完 close)。返回 (env, stats_db, evidence_db)。
+    open_db 失败先 env.close() 再抛(P2-3 修批 3):py-lmdb 同路径同进程
+    只许一个句柄,不关的话这个目录在本进程里此后恒「already open」。"""
     env = lmdb.open(str(epoch_dir), subdir=True, max_dbs=2,
                     map_size=map_size or MAP_SIZE_START)
-    return env, env.open_db(DB_STATS), env.open_db(DB_EVIDENCE)
+    try:
+        return env, env.open_db(DB_STATS), env.open_db(DB_EVIDENCE)
+    except BaseException:
+        env.close()
+        raise
 
 
 def open_env_read(epoch_dir: Path):
-    """读环境:readonly + 带锁(修批 P2-1:留档索引每轮原地提交,读者要登记
+    """读环境:readonly + 带锁(修批 P2-1:哈希留存索引每轮原地提交,读者要登记
     读槽——lock=False 时写者可能复用读者还在读的页,读到撕页的值;只读+
     带锁并不挡写者)。只读介质上开不了锁文件(lmdb.Error / PermissionError)
     才退回 lock=False 并打 WARNING。目录缺 / 库坏由调用方转成
@@ -94,7 +111,12 @@ def open_env_read(epoch_dir: Path):
             raise first_exc from None
         _log.warning("open_env_read %s: lock file unavailable (read-only "
                      "medium?) — falling back to lock=False", epoch_dir)
-    return env, env.open_db(DB_STATS), env.open_db(DB_EVIDENCE)
+    try:
+        return env, env.open_db(DB_STATS), env.open_db(DB_EVIDENCE)
+    except BaseException:
+        # P2-3(修批 3):open_db 失败先放手,理由同 open_env_write
+        env.close()
+        raise
 
 
 def _data_mdb_size(env) -> int | None:
@@ -159,7 +181,7 @@ def _n_stats(env, sdb) -> int:
 
 def compact(root: Path, *, map_size: int, factor: float = 2.0,
             min_file_bytes: int = 64 * 1024 * 1024) -> int:
-    """压缩整理:全部内容写进新纪元目录 → 核对两张表条数 → 写 .count →
+    """索引压实:全部内容写进新纪元目录 → 核对两张表条数 → 写 .count →
     切 .ptr → 删旧纪元。调用方必须已持锁,且当前写环境已关(同路径不能开
     两个环境)。返回新纪元号。"""
     base = index_base(root)

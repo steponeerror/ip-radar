@@ -324,7 +324,10 @@ def stage_keys(source) -> "StagedKeys | None":
     raise RuntimeError(文案照 _lmdb._commit_lane,防「解析期与 IP 库
     读到的是不同版数据」);②规范键为空串 / 含 NUL / 超 2048 字符直接
     抛 ValueError(编程错误,不吞);③零行:历史上 .count 存在且 > 0、
-    这次 0 行 → 不提交、删暂存、打一行 WARNING(保留旧键库)、返回 None。
+    这次 0 行 → 不提交、删暂存、打一行 WARNING(保留旧键库)、返回 None;
+    此前没有证据索引(首建,或上一版就是 0 行)而这次 0 行 → 同样
+    打一行 WARNING,提示检查 harvest_keys() 与上游类型取值(#1058
+    T5,此前这里静默),返回 None。
     不抛异常:此时 IP 库多半已经或即将提交成功,键库为空不该把整个源的
     刷新判失败(无证据≠清白,但这是「上游这版真没有键行」的情形)。
     """
@@ -357,7 +360,8 @@ def stage_keys(source) -> "StagedKeys | None":
         except (OSError, ValueError):
             # .count 在而读不出整数 = 按「有历史」处理(#1071 P2-5,
             # _lmdb._zero_records_guard grill Q1 同律);本处不判失败,
-            # 只影响打不打 WARNING —— 守死在 rebuild_with_keys 键车道守卫。
+            # 只影响打哪条 WARNING(按有历史:保留旧库那条;首建:
+            # 检查提示那条)—— 守死在 rebuild_with_keys 键车道守卫。
             logger.warning(
                 "rebuild %s: keys harvest produced 0 rows and .count "
                 "unreadable — treating as having history, keeping old "
@@ -367,6 +371,13 @@ def stage_keys(source) -> "StagedKeys | None":
             logger.warning(
                 "rebuild %s: keys harvest produced 0 rows (previous store "
                 "has %d rows) — keeping old key store", base.name, prev)
+        else:
+            # #1058(加源流程 T5,设计稿 §6 第 3 条):首次建库零行不再静默,
+            # 免得新接带键源或上游改列名时静默空转。
+            logger.warning(
+                "rebuild %s: keys harvest produced 0 rows (no prior key "
+                "store) — check harvest_keys() and feed type values",
+                base.name)
         return None
     epoch = _lmdb.next_epoch(base)
     target = _lmdb.env_dir(base, epoch)
@@ -721,8 +732,10 @@ def rebuild_with_keys(source, **kwargs) -> int:
     → 抛 RuntimeError,IP 腿还未提交,两族都停旧纪元 —— 这类源的下载
     损坏到一行键都产不出时,闸就在这里(IP 腿不用开关:首建和上一轮
     0 行本来就放行,见 _lmdb._zero_records_guard;复证读数见 #1071
-    修批任务书第 0 节)。首建(无旧键库)0 键行 → 放行 + WARNING
-    (ip_rows=True 混源不走这段,保持 stage_keys「零行 → WARNING +
+    修批任务书第 0 节)。首建(无旧键库)0 键行 → 放行(告警由
+    stage_keys 统一发出,#1058 T5 前这里也打一条,与 stage_keys 首建
+    零行告警说同一件事,删掉留一条,免得同一件事数两次;
+    ip_rows=True 混源不走这段,保持 stage_keys「零行 → WARNING +
     保留旧键库」的口径,一字不变)。
     """
     if not getattr(source, "has_keys", False):
@@ -751,10 +764,8 @@ def rebuild_with_keys(source, **kwargs) -> int:
                     raise RuntimeError(
                         f"{source.name}: keys harvest produced 0 rows but "
                         f"previous key store has {prev}; keeping old epochs")
-                logger.warning(
-                    "rebuild %s: keys harvest produced 0 rows (first build "
-                    "or empty history) — nothing to commit, continuing",
-                    keys_base(source).name)
+                # 首建零行放行,不另打告警:stage_keys 已对一切带键源统一
+                # 发(#1058 T5),这里再打就是同一件事数两次。
         return source.rebuild(**kwargs)
     try:
         n = source.rebuild(**kwargs)

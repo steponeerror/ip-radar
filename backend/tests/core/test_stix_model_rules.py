@@ -119,6 +119,18 @@ def test_evidence_id_timestamp_spellings_same_id():
     assert a == b
 
 
+def test_evidence_id_duplicate_tags_and_categories_same_id():
+    """重复 tags / native_categories 元素去重后才进种子(修批 P2-6 3):
+    同行只差重复元素 → 同 id,同源重复不重算(宁少算)。"""
+    a = evidence_id("ipv4", "1.2.3.4", _obs(tags=["c2"]))
+    b = evidence_id("ipv4", "1.2.3.4", _obs(tags=["c2", "c2"]))
+    assert a == b
+    a = evidence_id("ipv4", "1.2.3.4", _obs(native_categories=["scanner"]))
+    b = evidence_id("ipv4", "1.2.3.4",
+                    _obs(native_categories=["scanner", "scanner"]))
+    assert a == b
+
+
 def test_evidence_id_unparseable_ts_equals_missing():
     a = evidence_id("ipv4", "1.2.3.4", _obs(first_seen="garbage"))
     b = evidence_id("ipv4", "1.2.3.4", _obs(first_seen=None))
