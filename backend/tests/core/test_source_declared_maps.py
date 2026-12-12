@@ -45,6 +45,7 @@ DECLARED_MAP_HOMES = {
     "NETUA_MAP": "ipdb._sources.blocklist_netua",
     "NETAPI_FAMILY_MAP": "ipdb._sources.netapi",
     "NETAPI_TYPE_OVERRIDES": "ipdb._sources.netapi",
+    "NETAPI_DOMAINS_TYPE_MAP": "ipdb._sources.netapi_domains",
 }
 
 

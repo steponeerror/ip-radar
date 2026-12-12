@@ -187,6 +187,7 @@ export const CSV_HEADER_WITH_TYPE = CSV_HEADER.replace("ip,", "ip,type,");
 export type CsvAttribution = Readonly<Record<string, { name: string; url: string }>>;
 export const CSV_ATTRIBUTION: CsvAttribution = {
   ransomware_live: { name: "Ransomware.live", url: "https://www.ransomware.live" },
+  netapi_domains: { name: "NetAPI", url: "https://netapi.com/compromised-urls/" },
 };
 
 // 这一行的证据 detail 命中了署名表里的哪些源(键,表序)。表格模式

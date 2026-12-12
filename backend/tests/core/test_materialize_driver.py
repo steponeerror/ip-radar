@@ -1,15 +1,58 @@
 """物化驱动回归门(#1071 修批 P1-2):scripts/materialize_source.sh 的
 内联 driver 必须经 ipdb._strkeys.rebuild_with_keys 建键库 —— 带键源走
 src.rebuild() 会漏建键库,键探针验收随后 NO-KEYS(复现读数见 #1071 修批
-任务书第 0 节 P1-2)。本文件只读生产脚本文本做 AST 断言(照
-test_registry_front_door.py 读生产文件的写法),不执行脚本。
+任务书第 0 节 P1-2)。本文件两层:驱动段源码做 AST 断言(照
+test_registry_front_door.py 读生产文件的写法);再用假解释器真跑脚本,核对
+证据索引指针断言、回滚指引与退出码的先后(#1057)。
 """
 import ast
+import os
 import re
+import subprocess
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[3]
 SCRIPT = REPO / "scripts" / "materialize_source.sh"
+
+# 假解释器:驱动段(-c)照 T2_DRIVER_OUT 回显元数据后按 T2_DRIVER_RC 退出,
+# 哨兵(-m ipdb._eval --sentinel)按 T2_SENTINEL_RC 退出;每次调用把参数
+# 逐行记进 T2_PY_LOG。
+_STUB_PY = r'''#!/usr/bin/env bash
+printf '%s\n' "$@" >> "$T2_PY_LOG"
+if [ "$1" = "-c" ]; then
+  cat "$T2_DRIVER_OUT"
+  exit "${T2_DRIVER_RC:-0}"
+fi
+exit "${T2_SENTINEL_RC:-0}"
+'''
+
+
+def _setup_stub(tmp_path, driver_out, sentinel_rc=0, driver_rc=0):
+    """注入假 IP_RADAR_PYTHON 与假数据目录,返回 (env, 调用日志路径)。"""
+    stub = tmp_path / "fake-python.sh"
+    stub.write_text(_STUB_PY)
+    stub.chmod(0o755)
+    log = tmp_path / "pycalls.log"
+    log.write_text("")
+    out = tmp_path / "driver-out.txt"
+    out.write_text(driver_out)
+    env = {
+        **os.environ,
+        "IP_RADAR_PYTHON": str(stub),
+        "IP_RADAR_DATA_DIR": str(tmp_path / "data"),
+        "T2_PY_LOG": str(log),
+        "T2_DRIVER_OUT": str(out),
+        "T2_SENTINEL_RC": str(sentinel_rc),
+        "T2_DRIVER_RC": str(driver_rc),
+    }
+    env.pop("IP_RADAR_EVAL_ENV", None)
+    return env, log
+
+
+def _run_script(env):
+    return subprocess.run(
+        ["bash", "scripts/materialize_source.sh", "cand"],
+        cwd=REPO, env=env, capture_output=True, text=True, timeout=60)
 
 
 def _driver_source() -> str:
@@ -50,3 +93,155 @@ def test_driver_calls_rebuild_with_keys_not_src_rebuild():
     assert calls_rebuild_with_keys, "driver must call rebuild_with_keys(src)"
     assert not src_rebuild_calls, \
         f"driver must not call src.rebuild() (found at lines {src_rebuild_calls})"
+
+
+def test_driver_emits_key_metadata_via_keys_base():
+    """#1057:驱动段 rebuild 后经 keys_base/ptr_path/count_path 打印
+    filename= / has_keys= / keys_ptr= / keys_count= 四行机器可读元数据,
+    shell 侧不再按源名猜文件名(ransomware_live.jsonl 等源 filename≠名)。"""
+    tree = _driver_tree()
+    imports = {
+        (node.module, alias.name)
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom)
+        for alias in node.names
+    }
+    assert ("ipdb._strkeys", "keys_base") in imports
+    assert ("ipdb._sources._lmdb", "ptr_path") in imports
+    assert ("ipdb._sources._lmdb", "count_path") in imports
+    printed = {
+        node.value
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Constant) and isinstance(node.value, str)
+    }
+    for prefix in ("filename=", "has_keys=", "keys_ptr=", "keys_count="):
+        assert any(p.startswith(prefix) for p in printed), \
+            f"driver must print {prefix!r} metadata line"
+
+
+def test_materialize_script_bash_syntax_ok():
+    r = subprocess.run(["bash", "-n", str(SCRIPT)],
+                       capture_output=True, text=True, timeout=30)
+    assert r.returncode == 0, r.stderr
+
+
+def test_materialize_dry_run_mentions_key_ptr_check_and_runs_nothing(tmp_path):
+    env, log = _setup_stub(tmp_path, "")
+    r = subprocess.run(
+        ["bash", "scripts/materialize_source.sh", "cand", "--dry-run"],
+        cwd=REPO, env=env, capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0, r.stderr
+    blob = r.stdout + r.stderr
+    assert "rebuild_with_keys" in blob
+    assert "strkeys.lmdb.ptr" in blob          # 带键源指针校验的 dry-run 说明
+    assert "--sentinel" in blob
+    assert log.read_text() == ""               # 假解释器一次都没被调
+    d = tmp_path / "data"
+    assert not d.exists() or not any(d.iterdir())   # 数据目录零新增文件
+
+
+def _keyed_driver_out(tmp_path):
+    data = tmp_path / "data"
+    ptr = data / "cand.jsonl.strkeys.lmdb.ptr"
+    count = data / "cand.jsonl.strkeys.lmdb.count"
+    out = (
+        "source: cand category=threat raw=x\n"
+        "fetched: x\n"
+        "rebuild returned: 12\n"
+        "filename=cand.jsonl\n"
+        "has_keys=true\n"
+        f"keys_ptr={ptr}\n"
+        f"keys_count={count}\n"
+    )
+    return out, ptr, count
+
+
+def test_materialize_keyed_missing_ptr_fails_before_sentinel_with_rollback(
+        tmp_path):
+    out, _ptr, _count = _keyed_driver_out(tmp_path)
+    env, log = _setup_stub(tmp_path, out)
+    r = _run_script(env)
+    assert r.returncode == 1
+    assert "--sentinel" not in log.read_text()   # 指针缺失就不进哨兵
+    blob = r.stdout + r.stderr
+    assert "缺少有效证据索引指针" in blob
+    assert "cand.jsonl.strkeys.lmdb.*" in blob   # 回滚指引按真实文件名
+    assert "rm -rf" in blob
+    assert blob.index("rm -rf") < blob.index("中止")   # 回滚指引先于退出
+
+
+def test_materialize_keyed_corrupt_ptr_fails_closed(tmp_path):
+    out, ptr, _count = _keyed_driver_out(tmp_path)
+    ptr.parent.mkdir(parents=True)
+    for bad in ("", "not-an-int"):
+        ptr.write_text(bad)
+        env, log = _setup_stub(tmp_path, out)
+        r = _run_script(env)
+        assert r.returncode == 1, repr(bad)
+        assert "--sentinel" not in log.read_text()
+        blob = r.stdout + r.stderr
+        assert "缺少有效证据索引指针" in blob
+        assert "rm -rf" in blob                  # 回滚指引仍在退出前给出
+
+
+def test_materialize_keyed_valid_ptr_prints_count_and_runs_sentinel(tmp_path):
+    out, ptr, count = _keyed_driver_out(tmp_path)
+    ptr.parent.mkdir(parents=True)
+    ptr.write_text("3")
+    count.write_text("42")
+    env, log = _setup_stub(tmp_path, out)
+    r = _run_script(env)
+    assert r.returncode == 0, r.stderr
+    assert "ptr(keys)=3" in r.stdout
+    assert "count(keys)=42" in r.stdout
+    sent = log.read_text()
+    for token in ("-m", "ipdb._eval", "--sentinel", "cand"):
+        assert token in sent
+
+
+def test_materialize_non_keyed_skips_ptr_assertion_and_runs_sentinel(tmp_path):
+    out = (
+        "source: cand category=threat raw=x\n"
+        "rebuild returned: 7\n"
+        "filename=plain\n"
+        "has_keys=false\n"
+        "keys_ptr=" + str(tmp_path / "data" / "plain.strkeys.lmdb.ptr") + "\n"
+        "keys_count=" + str(tmp_path / "data" / "plain.strkeys.lmdb.count") + "\n"
+    )
+    env, log = _setup_stub(tmp_path, out)
+    r = _run_script(env)
+    assert r.returncode == 0, r.stderr
+    assert "--sentinel" in log.read_text()       # 非键源照常走哨兵
+    assert "缺少有效证据索引指针" not in r.stdout + r.stderr
+    assert "ptr(keys)=" not in r.stdout         # 没有证据索引就不打印这一行
+
+
+def test_materialize_driver_failure_keeps_partial_output_and_exits_with_its_code(
+        tmp_path):
+    # 驱动段(取数 + 重建)中途失败:失败前打出的进度行要照常印出来,
+    # 脚本按驱动段的退出码中止,不往下跑哨兵(#1057 评审 P2-3)。
+    out = (
+        "source: cand category=threat raw=x\n"
+        "fetched: /tmp/x.csv 1234 bytes\n"
+    )
+    env, log = _setup_stub(tmp_path, out, driver_rc=3)
+    r = _run_script(env)
+    assert r.returncode == 3
+    assert "fetched: /tmp/x.csv 1234 bytes" in r.stdout
+    assert "驱动段" in r.stderr and "退出码 3" in r.stderr
+    assert "--sentinel" not in log.read_text()
+
+
+def test_materialize_keyed_sentinel_fail_prints_rollback_with_real_filename(
+        tmp_path):
+    out, ptr, count = _keyed_driver_out(tmp_path)
+    ptr.parent.mkdir(parents=True)
+    ptr.write_text("3")
+    count.write_text("42")
+    env, log = _setup_stub(tmp_path, out, sentinel_rc=1)
+    r = _run_script(env)
+    assert r.returncode == 1
+    blob = r.stdout + r.stderr
+    assert "哨兵未过" in blob
+    assert "cand.jsonl.strkeys.lmdb.*" in blob   # rm -rf 行指向真实文件名
+

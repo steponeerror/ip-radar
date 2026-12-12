@@ -300,10 +300,13 @@ def test_case14_unknown_version_unavailable_no_writes(tmp_path):
 
 # ── 用例 19/20/21:内存、半路崩、跳过 ──
 
-def test_case19_streaming_memory_under_64mb(tmp_path):
+def test_case19a_first_round_seen_set_under_32mb(tmp_path):
+    """P2-9(修批 3,拆 1/2):首轮量 _seen ——9 万行,阈值 32 MiB。
+    实测口径(P2-9 修批 3):15 万行实测峰值 21.5 MiB,32 MiB 只剩 1.49 倍
+    余量,不满足「≥2 倍」——降到 9 万行(10 万行实测 16.2 MiB 只有 1.98 倍,9 万 ≈14.6 MiB → 2.2 倍;旧
+    case19 的 64 MiB / 1.5 倍余量在别的 Python 版本上会抖)。整理阈值调大:
+    本用例量的是「一轮处理」的内存,别把缺省阈值的整理混进来。"""
     root = tmp_path / "hr"
-    # 整理阈值调大:本用例量的是「一轮处理」的内存,300k 条的数据文件够大,
-    # 修批 P1-3 后真实文件大小会越过缺省 64 MiB 阈值触发整理,别混进来
     store = RetentionStore(root, compaction_min_bytes=1 << 40)
 
     def gen(n, start=0):
@@ -312,26 +315,39 @@ def test_case19_streaming_memory_under_64mb(tmp_path):
 
     tracemalloc.start()
     base0 = tracemalloc.get_traced_memory()[0]
-    rep = store.apply_round("s", T1, gen(300_000))             # 生成器,不落列表
+    rep = store.apply_round("s", T1, gen(90_000))             # 生成器,不落列表
     peak = tracemalloc.get_traced_memory()[1]
     tracemalloc.stop()
-    assert rep.rows == 300_000 and rep.new == 300_000
+    assert rep.rows == 90_000 and rep.new == 90_000
     growth = peak - base0
-    print(f"case19: peak-base={growth/1048576:.1f} MiB, elapsed={rep.elapsed_s:.1f}s")
-    assert growth < 64 * 1024 * 1024
-    assert _counts(root) == (300_000, 300_000)
-    # 修批 P2-4:当天第二轮(原始文件 300k 行非空)——开头「找尾段 + 数行」
-    # 要一遍流式扫描(不 json.loads、不攒行);修批前 read_raw 整文件解两遍,
-    # 峰值远超 64 MB(评审估 100–170 MB)
+    print(f"case19a: peak-base={growth/1048576:.1f} MiB, elapsed={rep.elapsed_s:.1f}s")
+    assert growth < 32 * 1024 * 1024
+    assert _counts(root) == (90_000, 90_000)
+
+
+def test_case19b_second_round_streaming_scan_under_32mb(tmp_path):
+    """P2-9(修批 3,拆 2/2):第二轮(当天原始文件已 9 万行)开头的
+    「找没写完的末段 + 数行」要一遍流式扫描(scan_raw:不 json.loads、
+    不攒行;整文件解两遍的旧写法在这体量上峰值 50–85 MB → 红;阈值
+    32 MiB,余量 ≥2 倍)。"""
+    root = tmp_path / "hr"
+    store = RetentionStore(root, compaction_min_bytes=1 << 40)
+
+    def gen(n, start=0):
+        for i in range(start, start + n):
+            yield {"k": _k(i), "e": _ev(i)}
+
+    store.apply_round("s", T1, gen(90_000))                   # 造大文件(不量)
     tracemalloc.start()
     base0 = tracemalloc.get_traced_memory()[0]
-    rep2 = store.apply_round("s", T2, gen(1000, start=300_000))
+    rep2 = store.apply_round("s", T2, gen(1000, start=90_000))
     peak = tracemalloc.get_traced_memory()[1]
     tracemalloc.stop()
     assert rep2.rows == 1000 and rep2.new == 1000
     growth2 = peak - base0
-    print(f"case19 round2: peak-base={growth2/1048576:.1f} MiB, elapsed={rep2.elapsed_s:.1f}s")
-    assert growth2 <= 64 * 1024 * 1024
+    print(f"case19b: peak-base={growth2/1048576:.1f} MiB, elapsed={rep2.elapsed_s:.1f}s")
+    assert growth2 < 32 * 1024 * 1024
+    assert scan_raw(root / "raw" / "s" / "2026-12-11.jsonl.gz").lines == 91_000
 
 
 def test_case20_crash_midway_raw_persists_next_round_works(tmp_path):
@@ -582,8 +598,10 @@ def test_case29_prior_day_tail_truncated_by_next_round(tmp_path):
 def test_case30_mid_member_corruption_raises_and_keeps_bytes(tmp_path):
     """P2-5:zlib.error(文件中间真损坏)不截——截了会连带删掉后面的好成员;
     抛 RetentionError(消息带文件名与成员序号),文件一个字节不动。
-    损坏造法:gzip 头 FLG 保留位置 1,zlib 稳定报「unknown compression
-    method」(deflate 体翻字节不保证出错,可能仍在合法前缀内)。"""
+    损坏造法:把第一个成员的压缩方法字节(CM,第 3 字节)翻成非法值
+    (8|0x20=40),zlib 稳定报「unknown compression method」(备注 3 修批 3:
+    docstring 旧写法误作 gzip 头 FLG 保留位;deflate 体翻字节不保证出错,
+    可能仍在合法前缀内)。"""
     root = tmp_path / "hr"
     store = RetentionStore(root)
     store.apply_round("s", T1, [{"k": _k(1), "e": _ev(1)}])
@@ -737,16 +755,18 @@ def test_case38_scan_counts_lines_across_compressed_chunks(tmp_path):
     assert code == 0, lines                           # 新行 raw_line == 2500(第一轮行数)
 
 
-def test_case39_reader_failed_refresh_exit_clean(tmp_path):
-    """P1:指针被切到空纪元目录、_refresh 两次都没开成 → lookup 回 [];
+def test_case39_reader_failed_refresh_raises_unavailable(tmp_path):
+    """P2-3(修批 3):指针被切到空纪元目录、追不上两次 → lookup 抛
+    RetentionUnavailable(旧口径回 [] 与「查无此键」同形,M 改回回 [] → 红);
     with 退出不得 AttributeError(旧 close 直接 self._env.close(),_env 已
-    是 None,盖掉真正的异常类型)。M(修批 2 ②加回旧 close)→ 红。"""
+    是 None,盖掉真正的异常类型)。"""
     root = tmp_path / "hr"
     store = RetentionStore(root)
     store.apply_round("s", T1, [{"k": _k(1), "e": _ev(1)}])
     with RetentionReader.open(root) as rd:
         _switch_ptr_to_fresh_epoch(root)              # 切到空的新纪元目录
-        assert rd.lookup(_k(1)) == []                 # 「本次不可用」不炸查询
+        with pytest.raises(store_mod.RetentionUnavailable):
+            rd.lookup(_k(1))
     # 退出已过 __exit__ / close():没抛 AttributeError 即绿
 
 
@@ -801,3 +821,281 @@ def test_case43_lookup_bad_evidence_json_raises_retention_error(tmp_path):
         with pytest.raises(store_mod.RetentionError) as ei:
             rd.lookup(_k(1))
         assert isinstance(ei.value.__cause__, ValueError)
+
+
+# ── 修批 3(终审 P2 清账,#1042)──
+
+def _corrupt_member_head(f):
+    """把文件第一个成员的压缩方法字节(CM)翻成非法值 → zlib 稳定报错
+    (中间真损坏;test_case30 同款手法)。"""
+    data = bytearray(f.read_bytes())
+    data[2] |= 0x20
+    f.write_bytes(bytes(data))
+
+
+def test_p2_1_verify_ignores_stray_files_and_counts_non_hash_rows(tmp_path):
+    """P2-1:verify 与 rebuild 同一把尺(_is_raw_name)——目录里
+    .jsonl.gz.part 之类杂文件不再被报成 corrupt member;k 不是哈希的行计入
+    problems 退出 1(旧行为既不计也不报,同一份数据 verify 绿 rebuild 红)。"""
+    root = tmp_path / "hr"
+    store = RetentionStore(root)
+    store.apply_round("s", T1, [{"k": _k(1), "e": _ev(1)}])
+    sdir = root / "raw" / "s"
+    (sdir / "2026-12-10.jsonl.gz.part").write_bytes(b"junk not gzip")
+    (sdir / "notes.txt").write_bytes(b"meow")
+    code, lines = verify(root)
+    assert code == 0, lines                       # 杂文件不算原始文件
+    f = sdir / "2026-12-11.jsonl.gz"
+    with open(f, "ab") as g:
+        g.write(gzip.compress(raw_line("example.com", _ev(9),
+                                       "2026-12-11T04:10:00Z")))
+    code, lines = verify(root)
+    assert code == 1
+    assert any("k not a hash" in ln for ln in lines)
+
+
+def test_p2_1_verify_source_filters_raw_and_index(tmp_path):
+    """P2-1 + 8b:verify(root, "<源>") 只扫这一个源——另一源的原始文件有
+    真损坏时,指定干净源 → 0,不指定 → 1。备注 2:不存在的源回 2 且
+    lines 以 unavailable: 开头。"""
+    root = tmp_path / "hr"
+    store = RetentionStore(root)
+    store.apply_round("clean", T1, [{"k": _k(1), "e": _ev(1)}])
+    store.apply_round("dirty", T1, [{"k": _k(2), "e": _ev(2)}])
+    _corrupt_member_head(root / "raw" / "dirty" / "2026-12-11.jsonl.gz")
+    code, lines = verify(root, "clean")
+    assert code == 0, lines
+    code, _lines = verify(root)
+    assert code == 1
+    code, lines = verify(root, "ghost")
+    assert code == 2
+    assert lines[0].startswith("unavailable:")
+    assert "ghost" in lines[0]
+
+
+def test_p2_2_rebuild_corrupt_file_refuses_and_dry_run_lists(tmp_path):
+    """P2-2:rebuild 遇中间真损坏的原始文件不回放、不切指针、旧纪元不删
+    (旧行为只打一行 note、指针照切 → M 去掉拒绝 → 红);dry-run 不抛,
+    lines 里有 corrupt member,命令层回 1。"""
+    from ipdb._hashretention.__main__ import main
+    root = tmp_path / "hr"
+    _seed_three_rounds(root)
+    base = index_base(root)
+    ptr_before = _lmdb.read_ptr(base)
+    dirs_before = sorted(p.name for p in base.parent.iterdir()
+                         if p.is_dir() and p.name.startswith(base.name + "."))
+    _corrupt_member_head(root / "raw" / "s" / "2026-12-11.jsonl.gz")
+    with pytest.raises(RetentionError) as ei:
+        rebuild_from_raw(root)
+    assert "2026-12-11.jsonl.gz" in str(ei.value)
+    assert "corrupt member" in str(ei.value)
+    assert "pointer not switched" in str(ei.value)
+    assert _lmdb.read_ptr(base) == ptr_before
+    dirs_after = sorted(p.name for p in base.parent.iterdir()
+                        if p.is_dir() and p.name.startswith(base.name + "."))
+    assert dirs_after == dirs_before
+    lines = rebuild_from_raw(root, dry_run=True)
+    assert any("corrupt member" in ln for ln in lines)
+    assert _lmdb.read_ptr(base) == ptr_before
+    assert main(["--root", str(root),
+                 "rebuild", "--from", "raw", "--dry-run"]) == 1
+
+
+def test_p2_4_sources_json_corrupt_reports_unavailable(tmp_path):
+    """P2-4:sources.json 半截 → RetentionUnavailable(旧写法裸冒
+    ValueError);verify 回 2 且 lines 以 unavailable: 开头;apply_round 抛
+    同类型。"""
+    from ipdb._hashretention.__main__ import main
+    root = tmp_path / "hr"
+    store = RetentionStore(root)
+    store.apply_round("s", T1, [{"k": _k(1), "e": _ev(1)}])
+    p = root / "sources.json"
+    good = p.read_bytes()
+    p.write_bytes(good[: len(good) // 2])         # 半截 JSON
+    with pytest.raises(store_mod.RetentionUnavailable):
+        store.apply_round("s", T2, [{"k": _k(1), "e": _ev(1)}])
+    code, lines = verify(root)
+    assert code == 2
+    assert lines[0].startswith("unavailable:")
+    assert main(["--root", str(root), "verify"]) == 2
+
+
+def test_case22b_cli_root_after_subcommand_and_rebuild_error_exit(tmp_path):
+    """备注 1 + P2-2:--root 放在子命令之后也生效;rebuild 遇真损坏 →
+    error: + 退出 3(旧写法 RetentionError 统一退出 1)。"""
+    from ipdb._hashretention.__main__ import main
+    root = str(tmp_path / "hr")
+    RetentionStore(root).apply_round("s", T1, [{"k": _k(1), "e": _ev(1)}])
+    assert main(["status", "--root", root]) == 0
+    assert main(["verify", "--source", "s", "--root", root]) == 0
+    _corrupt_member_head(tmp_path / "hr" / "raw" / "s" / "2026-12-11.jsonl.gz")
+    assert main(["--root", root, "rebuild", "--from", "raw"]) == 3
+
+
+def test_p2_3_lookup_missing_stats_entry_raises_retention_error(tmp_path):
+    """P2-3:证据表有、统计表缺一行 → RetentionError(旧写法
+    decode_stats(None) 裸冒 TypeError,except struct.error 接不住;修批 1
+    P2-2 只修了坏字节那一半;M 去掉 None 分支 → 红)。"""
+    import lmdb
+    root = tmp_path / "hr"
+    RetentionStore(root).apply_round("s", T1, [{"k": _k(1), "e": _ev(1)}])
+    epoch_dir = _lmdb.env_dir(index_base(root), _lmdb.read_ptr(index_base(root)))
+    env = lmdb.open(str(epoch_dir), subdir=True, max_dbs=2, map_size=MAP_SIZE_START)
+    sdb = env.open_db(b"stats")
+    try:
+        with env.begin(write=True) as txn:
+            txn.delete(hash_key(_k(1), 1), db=sdb)
+    finally:
+        env.close()
+    with RetentionReader.open(root) as rd:
+        with pytest.raises(store_mod.RetentionError) as ei:
+            rd.lookup(_k(1))
+        assert "missing" in str(ei.value)
+
+
+def test_p2_3_lookup_non_string_key_returns_empty(tmp_path):
+    """P2-3:键不是 str → [](旧写法 hash_prefix 冒 AttributeError → 红)。"""
+    root = tmp_path / "hr"
+    RetentionStore(root).apply_round("s", T1, [{"k": _k(1), "e": _ev(1)}])
+    with RetentionReader.open(root) as rd:
+        assert rd.lookup(123) == []
+        assert rd.lookup(None) == []
+
+
+def test_p2_3_open_db_failure_closes_env(tmp_path, monkeypatch):
+    """P2-3:open_db 失败先 env.close() 再抛——否则同进程此后对同一路径恒
+    「already open」(M 去掉 close → 第二次 lmdb.open 报 already open → 红)。"""
+    import lmdb as lmdb_mod
+    import ipdb._hashretention._index as index_mod
+    d = tmp_path / "env"
+    seed = lmdb_mod.open(str(d), subdir=True, max_dbs=2,
+                         map_size=MAP_SIZE_START, lock=False)
+    seed.open_db(b"stats")
+    seed.open_db(b"evidence")
+    seed.close()
+    real_open = lmdb_mod.open
+    kept = []                     # 抓住失败环境的引用:不让 GC 替实现者关句柄
+
+    class FakeEnv:
+        """代理环境:open_db 模拟失败,close 透传(真 Environment 不许赋属性)。"""
+
+        def __init__(self, real):
+            self._real = real
+
+        def open_db(self, name, **kw):
+            raise lmdb_mod.Error("simulated open_db failure")
+
+        def close(self):
+            self._real.close()
+
+        def __getattr__(self, item):
+            return getattr(self._real, item)
+
+    def open_boom_db(path, **kw):
+        env = FakeEnv(real_open(path, **kw))
+        kept.append(env)
+        return env
+
+    monkeypatch.setattr(index_mod.lmdb, "open", open_boom_db)
+    with pytest.raises(lmdb_mod.Error):
+        index_mod.open_env_write(d, MAP_SIZE_START)
+    monkeypatch.undo()
+    env2 = lmdb_mod.open(str(d), subdir=True, max_dbs=2,
+                         map_size=MAP_SIZE_START)   # 不报 already open 即绿
+    env2.close()
+
+
+def test_p2_5_compaction_failure_does_not_fail_the_round(tmp_path, monkeypatch):
+    """P2-5:整理阶段(needs_compaction/compact)抛错 → 报告记
+    compaction_failed、不抛(旧写法整轮抛 → M 去掉 try → 红)。轮其实已
+    提交:meta.sources 已是这一轮、verify 0、_lag.json 语义不变。"""
+    root = tmp_path / "hr"
+    store = RetentionStore(root)
+    store.apply_round("s", T1, [{"k": _k(1), "e": _ev(1)}])
+    monkeypatch.setattr(store_mod, "needs_compaction", lambda *a, **k: True)
+
+    def boom(*a, **kw):
+        raise RuntimeError("compact boom")
+
+    monkeypatch.setattr(store_mod, "compact", boom)
+    rep = store.apply_round(
+        "s", T2, [{"k": _k(1), "e": _ev(1, last_seen="2026-12-11T16:00:00Z")}])
+    monkeypatch.undo()
+    assert rep.compaction_failed is True
+    assert rep.compacted is False
+    assert rep.elapsed_s > 0
+    assert read_meta(root)["sources"]["s"]["round_at"] == fmt_round(T2)
+    code, lines = verify(root)
+    assert code == 0, lines
+
+
+def test_p2_6_status_lists_epoch_dirs_when_ptr_missing(tmp_path):
+    """P2-6:.ptr 缺失时 status 也列出纪元目录(旧行为直接回 2 不列,
+    设计稿 §2.5「指针坏了但纪元目录还在」正是要看目录的时候 → 红)。"""
+    root = tmp_path / "hr"
+    RetentionStore(root).apply_round("s", T1, [{"k": _k(1), "e": _ev(1)}])
+    base = index_base(root)
+    _lmdb.ptr_path(base).unlink()
+    code, lines = status(root)
+    assert code == 2
+    assert any(ln.startswith("epoch dirs: ") and "index.lmdb.1" in ln
+               for ln in lines)
+    assert any("no index pointer" in ln for ln in lines)
+
+
+def test_case_a_non_contiguous_at_batch_boundary(tmp_path):
+    """8a:两批之间同一哈希第二次出现(不连续)→ 报告 non_contiguous 计数
+    (M 把 _seen 计数整块删掉 → 本条红)。batch_rows=1:每组一批,A|B|A。"""
+    root = tmp_path / "hr"
+    store = RetentionStore(root, batch_rows=1)
+    rows = [{"k": _k(1), "e": _ev(1)},
+            {"k": _k(2), "e": _ev(2)},
+            {"k": _k(1), "e": _ev(1, last_seen="2026-12-11T16:00:00Z")}]
+    rep = store.apply_round("s", T1, rows)
+    assert rep.non_contiguous == 1
+    assert (rep.new, rep.changed) == (2, 1)     # 第二次遇到 A 按「变了」处理
+
+
+def test_case_c_orphan_rows_reclaimed_by_rebuild(tmp_path, monkeypatch):
+    """8c:崩在两批之间 flush 与索引提交之间 → 原始行成孤儿,verify 1;
+    rebuild 收回孤儿行、指针切到新纪元、verify 0(case20b 手法;崩溃矩阵
+    ①唯一的收尾路径)。"""
+    root = tmp_path / "hr"
+    store = RetentionStore(root, batch_rows=1)
+    real_writer = store_mod.RawWriter
+
+    class BoomWriter(real_writer):
+        def flush(self):
+            raise RuntimeError("flush boom")
+
+    monkeypatch.setattr(store_mod, "RawWriter", BoomWriter)   # 公开名,不进补丁闸
+    with pytest.raises(RuntimeError):
+        store.apply_round("s", T1, [{"k": _k(1), "e": _ev(1)}])
+    monkeypatch.undo()
+    assert verify(root)[0] == 1                  # 原始行在、索引里没有
+    lines = rebuild_from_raw(root)
+    assert any("rebuild ok" in ln for ln in lines)
+    base = index_base(root)
+    assert _lmdb.read_ptr(base) == 2             # 指向新纪元(旧纪元 1 已删)
+    assert verify(root)[0] == 0
+
+
+def test_case_d_dry_run_leaves_disk_untouched(tmp_path):
+    """8d:dry-run 只回 lines——.ptr / .count 字节不变、旧纪元目录还在、
+    meta 不变(case22/32 原来只看退出码与 meta 的一个字段)。"""
+    root = tmp_path / "hr"
+    _seed_three_rounds(root)
+    base = index_base(root)
+    ptr_before = _lmdb.ptr_path(base).read_bytes()
+    count_before = _lmdb.count_path(base).read_bytes()
+    meta_before = read_meta(root)
+    dirs_before = sorted(p.name for p in base.parent.iterdir()
+                         if p.is_dir() and p.name.startswith(base.name + "."))
+    lines = rebuild_from_raw(root, dry_run=True)
+    assert any("dry-run ok" in ln for ln in lines)
+    assert _lmdb.ptr_path(base).read_bytes() == ptr_before
+    assert _lmdb.count_path(base).read_bytes() == count_before
+    assert read_meta(root) == meta_before
+    dirs_after = sorted(p.name for p in base.parent.iterdir()
+                        if p.is_dir() and p.name.startswith(base.name + "."))
+    assert dirs_after == dirs_before

@@ -10,6 +10,7 @@ test_eval_gate_cli 的 _gate_env/_patch_registry(仓内既有跨测试模块导�
 补丁闸基线 191 不涨)。
 """
 import json
+from pathlib import Path
 
 import pytest
 
@@ -110,3 +111,345 @@ def test_key_sentinel_cli_run_seed_overrides_default(
         M.main(["--sentinel", "keycand", "--run-seed", "1234"])
     assert e.value.code == 0
     assert "seed=1234" in capsys.readouterr().out   # 显式种子覆盖缺省 20261018
+
+
+# ── 混合带键源(#1057): IP 腿 + 查询对象腿两腿都跑 ─────────────
+
+IPS30 = [f"10.200.0.{i}" for i in range(1, 31)]
+
+
+def _sha(i):
+    return "sha256:" + format(i, "064x")
+
+
+# 30 个混合查询对象: 10 域名 / 10 URL / 10 sha256 文件哈希
+KEYS_MIXED = ([f"host{i:02d}.example" for i in range(10)]
+              + [f"http://host{i:02d}.example/p" for i in range(10)]
+              + [_sha(i) for i in range(10)])
+
+
+class _FakeMixedSource:
+    """混合带键源替身(ip_rows=True + has_keys=True): IP 腿从 _path 原始
+    文件采样,查询对象腿从 harvest_keys 采样。"""
+
+    name = "mixedcand"
+    filename = "mixedcand.csv"
+    category = "threat"
+    ip_rows = True
+    has_keys = True
+
+    def __init__(self, tmp_path, keys):
+        self._path = tmp_path / "mixedcand.txt"
+        self._path.write_text("\n".join(IPS30) + "\n")
+        self.keys = list(keys)
+
+    def harvest_keys(self):
+        for k in self.keys:
+            yield k, None
+
+
+class _FakeMixedRegistry:
+    """同时实现 lookup(IP 腿)与 lookup_key(查询对象腿)的指控替身。
+    key_payloads 可逐键给非指控载荷(回声 / informational)。"""
+
+    def __init__(self, source, ips_present, keys_present, key_payloads=None):
+        self.sources = [source]
+        self._ips = set(ips_present)
+        self._keys = set(keys_present)
+        self._key_payloads = dict(key_payloads or {})
+        self.disabled = set()
+
+    @staticmethod
+    def _accusing(name, key):
+        return {"classifications": {"c2-server": {
+            "type": "c2-server", "verdict": "malicious", "detected": True,
+            "details": [{"source": name, "verdict": "malicious",
+                         "reliability": 0.5}]}}}
+
+    def lookup(self, ip):
+        if ip not in self._ips:
+            return {"ip": ip, "classifications": {}}
+        return self._accusing("mixedcand", ip)
+
+    def lookup_key(self, key):
+        if key in self._key_payloads:
+            return self._key_payloads[key]
+        if key not in self._keys:
+            return {"classifications": {}}
+        return self._accusing("mixedcand", key)
+
+    def load_db(self):
+        pass
+
+
+def _echo_payload(key):
+    """他源回声: 键在库但证人是别的源。"""
+    return {"classifications": {"c2-server": {
+        "type": "c2-server", "verdict": "malicious", "detected": True,
+        "details": [{"source": "othercand", "verdict": "malicious",
+                     "reliability": 0.5}]}}}
+
+
+def _informational_payload(key):
+    """本源在库但只有非指控判定。"""
+    return {"classifications": {"info": {
+        "type": "info", "verdict": "informational", "detected": True,
+        "details": [{"source": "mixedcand", "verdict": "informational",
+                     "reliability": 0.5}]}}}
+
+
+def test_mixed_sentinel_cli_both_legs_pass_rc0(tmp_path, monkeypatch, capsys):
+    _gate_env(tmp_path, monkeypatch)
+    src = _FakeMixedSource(tmp_path, KEYS_MIXED)
+    _patch_registry(monkeypatch,
+                    _FakeMixedRegistry(src, IPS30, KEYS_MIXED))
+    with pytest.raises(SystemExit) as e:
+        M.main(["--sentinel", "mixedcand"])
+    assert e.value.code == 0
+    out = capsys.readouterr().out
+    assert "sentinel: mixedcand channel=threat pass=True status=OK (20/20" in out
+    assert "sentinel-keys: mixedcand channel=key pass=True status=OK (20/20" in out
+
+
+def test_mixed_sentinel_cli_key_leg_missing_rc1_names_key_leg(
+        tmp_path, monkeypatch, capsys):
+    _gate_env(tmp_path, monkeypatch)
+    src = _FakeMixedSource(tmp_path, KEYS_MIXED)
+    present = set(KEYS_MIXED[:15])          # 30 个查询对象仅 15 在库
+    _patch_registry(monkeypatch, _FakeMixedRegistry(src, IPS30, present))
+    with pytest.raises(SystemExit) as e:
+        M.main(["--sentinel", "mixedcand"])
+    assert e.value.code == 1
+    out = capsys.readouterr().out
+    assert "pass=False" in out and "status=key:FAILED" in out
+    absent = set(KEYS_MIXED) - present
+    key_fail_lines = [ln.strip() for ln in out.splitlines()
+                      if ln.strip().startswith("FAIL ")
+                      and ("sha256:" in ln or ".example" in ln)]
+    assert key_fail_lines
+    printed_keys = {ln.split()[1].rstrip(":") for ln in key_fail_lines}
+    assert printed_keys and printed_keys <= absent   # FAIL 行都是缺失的查询对象
+
+
+def test_mixed_sentinel_cli_key_leg_non_accusing_or_echo_fails_rc1(
+        tmp_path, monkeypatch, capsys):
+    _gate_env(tmp_path, monkeypatch)
+    src = _FakeMixedSource(tmp_path, KEYS_MIXED)
+    payloads = {k: (_echo_payload(k) if i < 15 else _informational_payload(k))
+                for i, k in enumerate(KEYS_MIXED)}
+    _patch_registry(monkeypatch,
+                    _FakeMixedRegistry(src, IPS30, KEYS_MIXED, payloads))
+    with pytest.raises(SystemExit) as e:
+        M.main(["--sentinel", "mixedcand"])
+    assert e.value.code == 1
+    out = capsys.readouterr().out
+    assert "pass=False" in out and "status=key:FAILED" in out
+    fail_lines = [ln.strip() for ln in out.splitlines()
+                  if ln.strip().startswith("FAIL ")
+                  and ("sha256:" in ln or ".example" in ln)]
+    assert fail_lines
+    for ln in fail_lines:
+        assert ("accused-by-others[othercand]" in ln
+                or "not-accused" in ln), ln
+    # 15 个回声 + 15 个非指控里抽 20 个,两类必然都出现 —— 用 and 才真钉住
+    # 「两种诊断都会打」(只写 or 时这一句恒真)。
+    assert any("accused-by-others[othercand]" in ln for ln in fail_lines)
+    assert any("not-accused" in ln for ln in fail_lines)
+
+
+def test_mixed_sentinel_cli_key_leg_no_keys_rc1(
+        tmp_path, monkeypatch, capsys):
+    _gate_env(tmp_path, monkeypatch)
+    src = _FakeMixedSource(tmp_path, [])            # harvest_keys 恒空
+    _patch_registry(monkeypatch, _FakeMixedRegistry(src, IPS30, set()))
+    with pytest.raises(SystemExit) as e:
+        M.main(["--sentinel", "mixedcand"])
+    assert e.value.code == 1
+    out = capsys.readouterr().out
+    assert "NO-KEYS" in out and "status=key:NO-KEYS" in out
+    # IP 腿仍全过(20/20),顶层状态点名先败的查询对象腿
+    assert ("sentinel: mixedcand channel=threat pass=False "
+            "status=key:NO-KEYS (20/20") in out
+
+
+def test_mixed_sentinel_cli_ip_leg_fails_rc1_names_ip_leg_and_still_runs_key_leg(
+        tmp_path, monkeypatch, capsys):
+    _gate_env(tmp_path, monkeypatch)
+    # 场景 A: IP 腿缺(15/30)、查询对象腿全过
+    src = _FakeMixedSource(tmp_path, KEYS_MIXED)
+    _patch_registry(monkeypatch,
+                    _FakeMixedRegistry(src, IPS30[:15], KEYS_MIXED))
+    with pytest.raises(SystemExit) as e:
+        M.main(["--sentinel", "mixedcand"])
+    assert e.value.code == 1
+    out = capsys.readouterr().out
+    assert "status=ip:FAILED" in out
+    assert "FAIL 10.200.0." in out                  # IP 腿 FAIL 行可见
+    assert "sentinel-keys: mixedcand channel=key pass=True" in out
+    # 场景 B: 两腿都失败 → 顶层仍点名先败的 IP 腿, 两边 FAIL 都印
+    _patch_registry(monkeypatch,
+                    _FakeMixedRegistry(src, IPS30[:15], set(KEYS_MIXED[:15])))
+    with pytest.raises(SystemExit) as e:
+        M.main(["--sentinel", "mixedcand"])
+    assert e.value.code == 1
+    out = capsys.readouterr().out
+    assert "status=ip:FAILED" in out
+    assert "FAIL 10.200.0." in out
+    assert "sentinel-keys: mixedcand channel=key pass=False" in out
+    key_fail = [ln.strip() for ln in out.splitlines()
+                if ln.strip().startswith("FAIL ")
+                and ("sha256:" in ln or ".example" in ln)]
+    assert key_fail                             # 查询对象腿的 FAIL 行也印了
+
+
+def test_mixed_sentinel_cli_json_backward_compat_with_key_probe(
+        tmp_path, monkeypatch, capsys):
+    _gate_env(tmp_path, monkeypatch)
+    src = _FakeMixedSource(tmp_path, KEYS_MIXED)
+    _patch_registry(monkeypatch,
+                    _FakeMixedRegistry(src, IPS30, KEYS_MIXED))
+    with pytest.raises(SystemExit) as e:
+        M.main(["--sentinel", "mixedcand", "--json"])
+    assert e.value.code == 0
+    payload = json.loads(capsys.readouterr().out)
+    for k in ("source", "channel", "pass", "status", "seed", "n", "ok",
+              "probes", "coverage_check"):
+        assert k in payload, k                      # 既有顶层键不动
+    assert payload["key_probe"]["channel"] == "key"
+    assert payload["key_probe"]["pass"] is True
+    assert payload["key_probe"]["ok"] == 20 and payload["key_probe"]["n"] == 20
+    # 键腿失败: 顶层合成 pass=False / status=key:FAILED, rc=1
+    present = set(KEYS_MIXED[:15])
+    _patch_registry(monkeypatch,
+                    _FakeMixedRegistry(src, IPS30, present))
+    with pytest.raises(SystemExit) as e:
+        M.main(["--sentinel", "mixedcand", "--json"])
+    assert e.value.code == 1
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["pass"] is False
+    assert payload["status"] == "key:FAILED"
+    assert payload["key_probe"]["pass"] is False
+    # 对照: 纯 IP 源与只键源 --json 不含 key_probe 键(向后兼容)
+    plain = _FakeMixedSource.__new__(_FakeMixedSource)
+    plain.name = "plaincand"
+    plain.filename = "plaincand.csv"
+    plain.category = "threat"
+    plain.ip_rows = True
+    plain.has_keys = False
+    plain._path = tmp_path / "plaincand.txt"
+    plain._path.write_text("\n".join(IPS30) + "\n")
+
+    class _PlainRegistry:
+        sources = [plain]
+        disabled = set()
+
+        def lookup(self, ip):
+            return {"ip": ip, "classifications": {"c2-server": {
+                "type": "c2-server", "verdict": "malicious",
+                "detected": True,
+                "details": [{"source": "plaincand",
+                             "verdict": "malicious"}]}}}
+
+        def load_db(self):
+            pass
+
+    _patch_registry(monkeypatch, _PlainRegistry())
+    with pytest.raises(SystemExit):
+        M.main(["--sentinel", "plaincand", "--json"])
+    assert "key_probe" not in json.loads(capsys.readouterr().out)
+    keyonly = _FakeKeyedSource(KEYS30)
+    _patch_registry(monkeypatch,
+                    _FakeKeyRegistry(keyonly, KEYS30))
+    with pytest.raises(SystemExit):
+        M.main(["--sentinel", "keycand", "--json"])
+    assert "key_probe" not in json.loads(capsys.readouterr().out)
+
+
+def test_mixed_sentinel_cli_run_seed_controls_both_legs(
+        tmp_path, monkeypatch, capsys):
+    from ipdb._eval.corpus import stable_seed
+    _gate_env(tmp_path, monkeypatch)
+    src = _FakeMixedSource(tmp_path, KEYS_MIXED)
+    _patch_registry(monkeypatch,
+                    _FakeMixedRegistry(src, IPS30, KEYS_MIXED))
+    with pytest.raises(SystemExit):
+        M.main(["--sentinel", "mixedcand", "--run-seed", "4321", "--json"])
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["seed"] == 4321
+    assert payload["key_probe"]["seed"] == 4321
+    _patch_registry(monkeypatch,
+                    _FakeMixedRegistry(src, IPS30, KEYS_MIXED))
+    with pytest.raises(SystemExit):
+        M.main(["--sentinel", "mixedcand", "--json"])
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["seed"] == stable_seed("mixedcand")
+    assert payload["key_probe"]["seed"] == 20261018
+
+
+def test_real_registry_exposes_lookup_key(tmp_path, monkeypatch):
+    """#1057:真注册表 namespace 必须带 lookup_key —— #1071 的 CLI 测试
+    全换假注册表、真跑只走过 IP 腿的 threatfox,没撞到这条线;真跑任何
+    带键源的 --sentinel 都会炸 AttributeError。"""
+    _gate_env(tmp_path, monkeypatch)
+    ns = M._real_registry()
+    assert hasattr(ns, "lookup_key") and callable(ns.lookup_key)
+
+
+def test_mixed_sentinel_end_to_end_real_registry_with_hash_domain_url(tmp_path):
+    """端到端(#1057):真 Source 子类 + rebuild_with_keys + 真 Registry,
+    IP 行与域名 / URL / sha256 文件哈希行都进库;IP 腿与查询对象腿经
+    真实读路径(文件哈希走 _hash_conclusion.conclude)全部判为本源指控。"""
+    from ipdb._eval.sentinel import key_sentinel_probe, sentinel_probe
+    from ipdb._registry import Registry
+    from ipdb._source_base import Source
+    from ipdb._strkeys import rebuild_with_keys
+
+    class _Ev:
+        def __init__(self, d):
+            self._d = dict(d)
+
+        def to_dict(self):
+            return dict(self._d)
+
+    class _RealMixed(Source):
+        name = "realmixed"
+        filename = "realmixed.csv"
+        url = ""
+        category = "threat"
+        fields = ("marker",)
+        has_keys = True
+
+        def __init__(self, data_dir):
+            super().__init__(Path(data_dir))
+            # 公网样本段(fuse 对私网地址的判定路径不同,见探针读数)
+            ips = [f"89.160.20.{i}" for i in range(1, 26)]
+            self._path.write_text("\n".join(ips) + "\n")
+            self.ips = ips
+            self.keys = ([f"rh{i:02d}.example" for i in range(10)]
+                         + [f"http://rh{i:02d}.example/x" for i in range(10)]
+                         + ["sha256:" + format(i, "064x") for i in range(10)])
+
+        def harvest(self):
+            for ip in self.ips:
+                yield f"{ip}/32", _Ev({"classification_type": "c2-server",
+                                       "verdict": "malicious"})
+
+        def harvest_keys(self):
+            for k in self.keys:
+                yield k, _Ev({"classification_type": "c2-server",
+                              "verdict": "malicious", "marker": k})
+
+    src = _RealMixed(tmp_path)
+    n = rebuild_with_keys(src)
+    assert n == 25                      # IP 行数(harvest 25 个地址)
+    src.load()
+    reg = Registry(sources=[src])
+    r_ip = sentinel_probe(src, lambda ip: reg.lookup(ip).to_dict())
+    r_key = key_sentinel_probe(src, reg.lookup_key)
+    assert r_ip["pass"] is True and r_ip["ok"] == 20
+    assert r_key["pass"] is True and r_key["ok"] == 20
+    # 文件哈希确实走了真实 _hash_conclusion.conclude 路径(结论词 + 本源证人)
+    hash_payload = reg.lookup_key("sha256:" + format(3, "064x"))
+    assert hash_payload["conclusion"] == "malicious"
+    assert any(d["source"] == "realmixed"
+               for d in hash_payload["classifications"]["c2-server"]["details"])

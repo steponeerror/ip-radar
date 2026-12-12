@@ -2,7 +2,9 @@
 
 回答一个问题:「一行证据该归到哪个入口名」。家族入口 = 证据的
 `malware_name` 原串;主域名入口 = 键的主机名算出的注册域
-(`_keys.normalize_domain` + `_psl.registrable_domain`)。归类结果由
+(`_keys.normalize_domain` + `_psl.registrable_domain`);IP 主机入口
+(#1052 R1a)= 主机是 IP 字面量的网址键,入口名 = 地址的标准写法。
+归类结果由
 `_strkeys._build_reverse_index` 写进证据索引库环境里的 `revindex`
 子库;读侧(#1032)再从入口名反查键。
 
@@ -41,6 +43,9 @@ KEY_SEP: bytes = b"\x00"
 FAMILY_EXCLUDED: frozenset[str] = frozenset({"unknown", "unknown_loader"})
 # 规则六(所有者已裁):主域名入口条数上限,读侧用;K1 的写入不设上限。
 DOMAIN_ENTRY_CAP: int = 5000
+# R1a(#1052):「主机是 IP 的 URL」入口沿用同一上限(关系层设计稿
+# §2.1、§9 第 5 条:超出只报总数、不读页;写入不设上限)。
+IP_HOST_ENTRY_CAP: int = DOMAIN_ENTRY_CAP
 # 开关:没设 → 开;去首尾空白后恰好 "0" → 关;其余任何值 → 开
 # (缺省开是所有者已裁,设计稿 §6.2;给回滚和对照用)。
 SWITCH_ENV: str = "IP_RADAR_KEY_REVERSE_INDEX"
@@ -52,14 +57,15 @@ REVINDEX_META_NAME: str = "revindex.json"
 # 值里入口名长度用 2 字节存(规则十措施一:超长的入口名不进索引)。
 _MAX_NAME_BYTES: int = 65535
 _TYPE_CODE: dict[str, bytes] = {"domain": b"d", "url": b"u", "hash": b"h"}
-_KIND_TAG: dict[str, bytes] = {"family": b"F", "domain": b"D"}
+_KIND_TAG: dict[str, bytes] = {"family": b"F", "domain": b"D",
+                               "ip_host": b"I"}
 
 
 @dataclass(frozen=True)
 class IndexItem:
     """索引里一条的值,解码后的样子。"""
 
-    kind: str               # "family" | "domain"
+    kind: str               # "family" | "domain" | "ip_host"
     name: str               # 入口名原串
     key_type: str           # "domain" | "url" | "hash"
     key: str                # 规范键
@@ -77,6 +83,9 @@ class RowEntries:
     family_reason: str      # "ok" | "no_name" | "excluded" | "bad_name" | "bad_key"
     domain: str | None      # 主域名入口名;不进主域名索引 → None
     domain_reason: str      # "ok" | "hash" | "bad_key" | "ip_host" | "numeric_host" | "no_domain"
+    ip_host: str | None = None  # R1a(#1052):IP 主机入口名(地址的标准
+    # 写法);只收 domain_reason == "ip_host" 且无链路作用域的网址键
+    ip_host_reason: str = "not_ip_host"  # "ok" | "scoped" | "not_ip_host"
 
 
 @dataclass(frozen=True)
@@ -84,14 +93,18 @@ class IndexStats:
     """建索引的计数,日志和对账都用它。"""
 
     rows: int
-    entries: int            # 入口数(家族入口数 + 主域名入口数)
-    items: int              # 写进索引的条数 = family_items + domain_items
+    entries: int            # 入口数(家族入口数 + 主域名入口数 + IP 主机入口数)
+    items: int              # 写进索引的条数 = family_items + domain_items + ip_host_items
     family_entries: int
     family_items: int       # 去重后的条数
     family_rows: int        # 去重前归到家族入口的行数
     domain_entries: int
     domain_items: int
     domain_rows: int        # 去重前归到主域名入口的行数
+    ip_host_entries: int    # R1a(#1052):「主机是 IP 的 URL」入口
+    ip_host_items: int
+    ip_host_rows: int       # 去重前归到 IP 主机入口的行数
+    ip_host_scoped: int     # 带链路作用域的 IPv6 URL 行数(跳过不进索引,不炸对账)
     no_name: int
     excluded: int
     bad_name: int
@@ -145,6 +158,26 @@ def host_of(key_type: str, canonical: str) -> tuple[str | None, str]:
     return host, ""
 
 
+def ip_host_of(key_type: str, canonical: str) -> str | None:
+    """R1a(#1052):「主机是 IP 的 URL」的 IP 主机入口名。只收网址键
+    (设计稿 §10 第 9 条);主机能被 ipaddress 解析且不带链路作用域
+    (scope_id,本地接口名不作入口名)才收,入口名 = 地址的标准写法
+    (compressed:IPv4 规范串 / IPv6 压缩小写);其余一律 None。
+    主域名判定(host_of)一个字不动(规则四)。"""
+    if key_type != "url":
+        return None
+    host = urlsplit(canonical).hostname
+    if not host:
+        return None
+    try:
+        addr = ipaddress.ip_address(host)
+    except ValueError:
+        return None
+    if getattr(addr, "scope_id", None) is not None:
+        return None
+    return addr.compressed
+
+
 def registrable_of(host: str) -> tuple[str | None, str]:
     """host_registrable 的后半:归一化 + 查公共后缀表。算不出注册域
     就不归、不猜(规则九);拆成独立函数是为了让 classify_rows 能按
@@ -182,6 +215,28 @@ def _family_entry(evidence: Mapping) -> tuple[str | None, str]:
     return name, "ok"
 
 
+def _ip_host_entry(key_type: str, canonical: str,
+                   domain_reason: str) -> tuple[str | None, str]:
+    """区分「正常 IP 主机 URL」「带链路作用域的 IPv6 URL(scoped)」与
+    其他键。显式检查 scope_id 才归 scoped,避免把 ip_host_of 的真实
+    漏收误盖过去;也不让单条外部脏数据(如 tweetfeed 里的
+    http://[fe80::1%eth0]/x)把整源反查索引炸成 not_built。"""
+    if key_type != "url" or domain_reason != "ip_host":
+        return None, "not_ip_host"
+    val = ip_host_of(key_type, canonical)
+    if val is not None:
+        return val, "ok"
+    host = urlsplit(canonical).hostname
+    if host:
+        try:
+            addr = ipaddress.ip_address(host)
+        except ValueError:
+            addr = None
+        if addr is not None and getattr(addr, "scope_id", None) is not None:
+            return None, "scoped"
+    return None, "not_ip_host"
+
+
 def _classify_one(canonical: str, evidence: Mapping,
                   cache: dict | None) -> RowEntries:
     """classify_row / classify_rows 共用的单行归类体;cache 非 None 时
@@ -216,10 +271,14 @@ def _classify_one(canonical: str, evidence: Mapping,
                 hit = registrable_of(host)
                 cache[ck] = hit
             domain, domain_reason = hit
+    ip_host_val, ip_host_reason = _ip_host_entry(
+        key_type, canonical, domain_reason)
     return RowEntries(key_type=key_type, canonical=canonical,
                       last_seen=last_seen, family=family,
                       family_reason=family_reason, domain=domain,
-                      domain_reason=domain_reason)
+                      domain_reason=domain_reason,
+                      ip_host=ip_host_val,
+                      ip_host_reason=ip_host_reason)
 
 
 def classify_row(canonical: str, evidence: Mapping) -> RowEntries:
@@ -253,7 +312,8 @@ def build_entries(classified: Iterable[RowEntries]
     for r in rows_list:
         ts = _logodds.parse_ts(r.last_seen)
         rank = (1, ts) if ts is not None else (0, None)
-        for kind, name in (("family", r.family), ("domain", r.domain)):
+        for kind, name in (("family", r.family), ("domain", r.domain),
+                           ("ip_host", r.ip_host)):
             if name is None:
                 continue
             item = IndexItem(kind=kind, name=name, key_type=r.key_type,
@@ -271,7 +331,12 @@ def build_entries(classified: Iterable[RowEntries]
         entries.append((digest, items))
     family_entries = sum(1 for _d, items in entries
                          if items[0].kind == "family")
-    domain_entries = len(entries) - family_entries
+    # 三类各按首条的种类分别计数(不能拿总数减家族数,否则第三类会
+    # 被算进主域名——R1a #1052 对账恒等式会报不平)
+    domain_entries = sum(1 for _d, items in entries
+                         if items[0].kind == "domain")
+    ip_host_entries = sum(1 for _d, items in entries
+                          if items[0].kind == "ip_host")
     stats = IndexStats(
         rows=len(rows_list),
         entries=len(entries),
@@ -284,6 +349,12 @@ def build_entries(classified: Iterable[RowEntries]
         domain_items=sum(1 for _d, items in entries
                          for it in items if it.kind == "domain"),
         domain_rows=sum(1 for r in rows_list if r.domain_reason == "ok"),
+        ip_host_entries=ip_host_entries,
+        ip_host_items=sum(1 for _d, items in entries
+                          for it in items if it.kind == "ip_host"),
+        ip_host_rows=sum(1 for r in rows_list if r.ip_host is not None),
+        ip_host_scoped=sum(1 for r in rows_list
+                           if r.ip_host_reason == "scoped"),
         no_name=sum(1 for r in rows_list if r.family_reason == "no_name"),
         excluded=sum(1 for r in rows_list if r.family_reason == "excluded"),
         bad_name=sum(1 for r in rows_list if r.family_reason == "bad_name"),
@@ -302,7 +373,8 @@ def build_entries(classified: Iterable[RowEntries]
 
 
 def reconcile(stats: IndexStats) -> list[str]:
-    """对账恒等式(设计稿 G3,每源两条 + 条数恒等)。空列表 = 通过。"""
+    """对账恒等式(设计稿 G3,每源两条 + 条数恒等;R1a #1052 扩到
+    三类入口 + IP 主机行恒等式)。空列表 = 通过。"""
     problems = []
     if stats.rows != (stats.family_rows + stats.no_name + stats.excluded
                       + stats.bad_name + stats.bad_key):
@@ -318,16 +390,34 @@ def reconcile(stats: IndexStats) -> list[str]:
             f"hash_rows={stats.hash_rows} + bad_key={stats.bad_key} + "
             f"ip_host={stats.ip_host} + numeric_host={stats.numeric_host} + "
             f"no_domain={stats.no_domain}")
-    if stats.items != stats.family_items + stats.domain_items:
+    if stats.items != (stats.family_items + stats.domain_items
+                       + stats.ip_host_items):
         problems.append(
             f"items={stats.items} != family_items={stats.family_items} + "
-            f"domain_items={stats.domain_items}")
+            f"domain_items={stats.domain_items} + "
+            f"ip_host_items={stats.ip_host_items}")
+    if stats.entries != (stats.family_entries + stats.domain_entries
+                         + stats.ip_host_entries):
+        problems.append(
+            f"entries={stats.entries} != family_entries="
+            f"{stats.family_entries} + domain_entries="
+            f"{stats.domain_entries} + ip_host_entries="
+            f"{stats.ip_host_entries}")
+    # R1a(#1052,设计稿 §2.1、§7.3):classify_rows 产出的合法行里,
+    # 任何 domain_reason == "ip_host" 的行要么产出一条 ip_host 归类,
+    # 要么是显式跳过不入索引的带链路作用域 IPv6(ip_host_scoped);
+    # ip_host_of 漏收普通 IP 或把非网址键算进来,此式立刻报不平。
+    if stats.ip_host != stats.ip_host_rows + stats.ip_host_scoped:
+        problems.append(
+            f"ip_host={stats.ip_host} != ip_host_rows={stats.ip_host_rows} + "
+            f"ip_host_scoped={stats.ip_host_scoped}")
     return problems
 
 
 def entry_digest(kind: str, name: str) -> bytes:
     """入口摘要 = sha256(标签 + NUL + 入口名 UTF-8),32 字节。家族标签
-    F、主域名标签 D:家族 a 和主域名 a 是两个入口,摘要不会一样。"""
+    F、主域名标签 D、IP 主机标签 I(R1a #1052):家族 a、主域名 a 和
+    IP 主机 a 是三个入口,摘要不会一样。"""
     try:
         tag = _KIND_TAG[kind]
     except KeyError:
@@ -345,12 +435,13 @@ def encode_db_key(digest: bytes, seq: int) -> bytes:
 def encode_value(item: IndexItem) -> bytes:
     """定型二进制值,没有版本字节、没有 JSON(实测 JSON 值盘上大 18%)。
 
-    型(1) + 类别(1:F 家族 / D 主域名) + 入口名长(2 大端) + 入口名
+    型(1) + 类别(1:F 家族 / D 主域名 / I IP 主机) + 入口名长(2 大端) + 入口名
     (UTF-8) + 键长(2 大端) + 规范键(UTF-8) + 末见(UTF-8,剩下的
     全部,可以空)。值里带入口名是规则十的第二条措施(#1032 读的时候
-    核对);类别字节让 decode_value(encode_value(item)) == item 对家族
-    和主域名两类条目都成立(P1-1 修批,#1031 评审;没有类别字节的老格式
-    只在 K1 评审前的提交里存在过、从未部署,读侧不做兼容)。"""
+    核对);类别字节让 decode_value(encode_value(item)) == item 对
+    家族、主域名、IP 主机三类条目都成立(P1-1 修批,#1031 评审;没有
+    类别字节的老格式只在 K1 评审前的提交里存在过、从未部署,读侧不做
+    兼容)。"""
     name_b = item.name.encode("utf-8")
     key_b = item.key.encode("utf-8")
     return (_TYPE_CODE[item.key_type] + _KIND_TAG[item.kind]
@@ -362,7 +453,8 @@ def encode_value(item: IndexItem) -> bytes:
 def decode_value(value: bytes) -> IndexItem:
     """encode_value 的逆;长度不够、型 / 类别字节不认识、UTF-8 解不开
     → ValueError(不返回半截结果)。decode_value(encode_value(item))
-    == item 对家族、主域名两类条目都成立(类别在值里,P1-1 修批)。"""
+    == item 对家族、主域名、IP 主机三类条目都成立(类别在值里,P1-1
+    修批)。"""
     if len(value) < 6:
         raise ValueError(f"value too short: {len(value)} bytes")
     type_code = value[0:1]

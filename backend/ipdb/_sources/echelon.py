@@ -211,6 +211,9 @@ class EchelonSource(IpListSource):
                     download_file(f"{_BASE_URL}/{slug}", scratch, token=token,
                                   headers={"User-Agent": DEFAULT_USER_AGENT})
                     landed.append((scratch, dest))
+                except CancelledError:      # 取消不折进 failed(#1022,#835 判例):原样上抛、清 scratch,旧文件不动
+                    scratch.unlink(missing_ok=True)
+                    raise
                 except Exception as e:
                     failed.append(slug)
                     errors[slug] = error_tail(e)   # #880 修批 P2-1

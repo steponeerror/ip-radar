@@ -68,7 +68,8 @@ echo "      队列串行):POST /api/sources/$SOURCE/update,勿与本脚本并发
 DRIVER='
 import sys
 from ipdb import _registry as reg
-from ipdb._strkeys import rebuild_with_keys
+from ipdb._sources._lmdb import count_path, ptr_path
+from ipdb._strkeys import keys_base, rebuild_with_keys
 name = sys.argv[1]
 src = next((x for x in reg.sources() if x.name == name), None)
 if src is None:
@@ -81,11 +82,62 @@ src.download()
 print("fetched: " + str(src._path))
 n = rebuild_with_keys(src)
 print("rebuild returned: " + str(n) + " (语义随基类而异, 见 add-intel-source skill Phase 4)")
+has_keys = bool(getattr(src, "has_keys", False))
+kb = keys_base(src)
+print("filename=" + str(src.filename))
+print("has_keys=" + ("true" if has_keys else "false"))
+print("keys_ptr=" + str(ptr_path(kb)))
+print("keys_count=" + str(count_path(kb)))
 '
 echo
 echo "==> 1/3 fetch+rebuild: $PY -c <driver> $SOURCE   # download()+rebuild_with_keys() 经 ipdb._registry"
-if [ "$DRY_RUN" != 1 ]; then
-  ( cd "$REPO/backend" && IP_RADAR_DATA_DIR="$DATA_DIR" "$PY" -c "$DRIVER" "$SOURCE" )
+# 证据索引指针断言(#1057):带键源 rebuild_with_keys 之后必须有
+# <数据文件名>.strkeys.lmdb.ptr(整数纪元)。文件名不按源名猜 —— 由
+# 驱动段直接报 src.filename 与真实路径(ransomware_live.jsonl /
+# threatfox.csv 等 filename≠源名的源照常命中)。缺失或无效 → 跳过哨兵,
+# 先印回滚指引再 rc=1 退出(回滚指引在前、退出码在后)。
+FNAME="$SOURCE"
+HAS_KEYS="false"
+KEYS_PTR="$DATA_DIR/$FNAME.strkeys.lmdb.ptr"
+KEYS_COUNT="$DATA_DIR/$FNAME.strkeys.lmdb.count"
+KEY_PTR_RC=0
+if [ "$DRY_RUN" = 1 ]; then
+  echo "  [dry-run] cd backend && IP_RADAR_DATA_DIR=$DATA_DIR \\"
+  echo "            $PY -c <driver> $SOURCE"
+  echo "  [dry-run] 带键源驱动后校验 <filename>.strkeys.lmdb.ptr 为有效整数纪元并打印 ptr(keys) 与 count(keys);缺失或无效则跳过哨兵、先印回滚指引后以 rc=1 退出"
+else
+  DRIVER_OUT=""
+  _driver_rc=0
+  # `|| _driver_rc=$?` 让 set -e 不在这一行直接退出:命令替换的输出照常赋给
+  # DRIVER_OUT(#1057 评审 P2-3),下面先把它印出来,再按原退出码中止 ——
+  # 长下载 / 重建中途失败时,失败前打出的进度行不会跟着丢。
+  DRIVER_OUT="$(cd "$REPO/backend" && IP_RADAR_DATA_DIR="$DATA_DIR" "$PY" -c "$DRIVER" "$SOURCE")" || _driver_rc=$?
+  printf '%s\n' "$DRIVER_OUT"
+  if [ "$_driver_rc" -ne 0 ]; then
+    echo "FAIL: 驱动段(取数 + 重建)以退出码 $_driver_rc 结束,上面是它截至失败时的输出" >&2
+    exit "$_driver_rc"
+  fi
+  _fn="$(printf '%s\n' "$DRIVER_OUT" | sed -n 's/^filename=//p' | tail -n 1)"
+  _hk="$(printf '%s\n' "$DRIVER_OUT" | sed -n 's/^has_keys=//p' | tail -n 1)"
+  _kp="$(printf '%s\n' "$DRIVER_OUT" | sed -n 's/^keys_ptr=//p' | tail -n 1)"
+  _kc="$(printf '%s\n' "$DRIVER_OUT" | sed -n 's/^keys_count=//p' | tail -n 1)"
+  [ -n "$_fn" ] && FNAME="$_fn"
+  [ -n "$_hk" ] && HAS_KEYS="$_hk"
+  [ -n "$_kp" ] && KEYS_PTR="$_kp"
+  [ -n "$_kc" ] && KEYS_COUNT="$_kc"
+  if [ "$HAS_KEYS" = "true" ]; then
+    KEYS_EPOCH=""
+    if [ -f "$KEYS_PTR" ]; then
+      KEYS_EPOCH="$(cat "$KEYS_PTR" 2>/dev/null || true)"
+    fi
+    if [ -f "$KEYS_PTR" ] && [[ "$KEYS_EPOCH" =~ ^[0-9]+$ ]]; then
+      KEYS_CNT="$(cat "$KEYS_COUNT" 2>/dev/null || echo -)"
+      echo "    证据索引指针校验通过: ptr(keys)=$KEYS_EPOCH   count(keys)=$KEYS_CNT"
+    else
+      KEY_PTR_RC=1
+      echo "FAIL: 带键源 $SOURCE 缺少有效证据索引指针: $KEYS_PTR (检查 rebuild_with_keys 或 harvest_keys 是否产出 0 行)" >&2
+    fi
+  fi
 fi
 
 # ── 2/3 生效性哨兵(spec §3.2「哨兵 20/20」;T9 CLI,geo_asn 标量轴=N/A,
@@ -98,6 +150,9 @@ echo "==> 2/3 sentinel: $PY -m ipdb._eval --sentinel $SOURCE   # 期望 20/20 pa
 if [ "$DRY_RUN" = 1 ]; then
   echo "  [dry-run] cd backend && IP_RADAR_DATA_DIR=$DATA_DIR \\"
   echo "            $PY -m ipdb._eval --sentinel $SOURCE"
+  echo "  [dry-run] 混合带键源(有 IP 行且有域名 / URL / 文件哈希行)同时抽 20 个 IP 与 20 个查询对象回查, 两腿都过才 rc=0"
+elif [ "$KEY_PTR_RC" != 0 ]; then
+  echo "  (跳过哨兵: 证据索引指针未建出, 见 1/3 的 FAIL 行)"
 else
   ( cd "$REPO/backend" && IP_RADAR_DATA_DIR="$DATA_DIR" \
       "$PY" -m ipdb._eval --sentinel "$SOURCE" ) || SENTINEL_RC=$?
@@ -112,17 +167,22 @@ if [ "$DRY_RUN" = 1 ]; then
   echo "            $PY -m ipdb._eval --gate $SOURCE(不代跑)"
   echo "  [dry-run] 指引块: 清理(保留至 gate 过;rebuild 自 prune)/"
   echo "            回滚(停用 PATCH enabled=false 或 IP_RADAR_PRIVATE_SOURCES / 摘除 rm)"
+  echo "  [dry-run] 证据索引指针缺失分支: 不进哨兵也不进 gate, 打印回滚指引后以 rc=1 退出"
   echo "  [dry-run] 哨兵未过分支: 不进 gate,打印回滚指引后以哨兵 rc 退出"
   echo
   echo "完成(dry-run)。"
   exit 0
 fi
 
-if [ "$SENTINEL_RC" != 0 ]; then
+if [ "$KEY_PTR_RC" != 0 ]; then
+  echo "==> 3/3 证据索引指针缺失(rc=1): 已跳过哨兵, 不进 gate"
+  echo "    fail-closed 语义见 1/3 的 FAIL 行: 无证据≠生效, 带键源没有"
+  echo "    证据索引指针就不算物化成功"
+elif [ "$SENTINEL_RC" != 0 ]; then
   echo "==> 3/3 哨兵未过(rc=$SENTINEL_RC): 不进 gate"
   echo "    fail-closed 语义见哨兵输出:not-accused=引擎全静默 /"
   echo "    accused-by-others[...]=他源回声、本源缺席 / NO-MEMBERS / NO-ASSET-AXIS /"
-  echo "    NO-KEYS=带键源键库没建出来(检查上一步是否走了 rebuild_with_keys)"
+  echo "    NO-KEYS=带键源证据索引没建出来(检查上一步是否走了 rebuild_with_keys)"
 else
   echo "==> 3/3 哨兵通过: 提示跑接入关(人裁终局,本脚本不代跑)"
   echo "    cd backend && IP_RADAR_EVAL_ENV=gate \\"
@@ -149,20 +209,28 @@ cat <<EOF
       PATCH /api/sources/$SOURCE   body {"enabled": false}
       (set_source_enabled 持久化 source_state.json)
       或遮蔽不入舰队查询: IP_RADAR_PRIVATE_SOURCES=$SOURCE
-    摘除(确认弃用;filename 以源模块为准,house style filename==name):
-      rm -rf "$DATA_DIR/$SOURCE".lmdb.* "$DATA_DIR/$SOURCE".v6.lmdb.* \
-             "$DATA_DIR/$SOURCE".strkeys.lmdb.* "$DATA_DIR/$SOURCE"
+    摘除(确认弃用;按源真实文件名, 由驱动段报出的 filename 对齐):
+      rm -rf "$DATA_DIR/$FNAME".lmdb.* "$DATA_DIR/$FNAME".v6.lmdb.* \
+             "$DATA_DIR/$FNAME".strkeys.lmdb.* "$DATA_DIR/$FNAME"
+      (匹配的文件族: $FNAME.lmdb.* / $FNAME.v6.lmdb.* / $FNAME.strkeys.lmdb.*)
     未合入的候选: 移除 backend/ipdb/_sources/$SOURCE.py 即回滚。
   修复/迭代后重跑本脚本即可(rebuild 自 prune 上一轮 epoch)。
   当前物化产物(只读列出):
 EOF
-find "$DATA_DIR" -maxdepth 1 \( -name "$SOURCE.lmdb.*" -o -name "$SOURCE.v6.lmdb.*" -o -name "$SOURCE.strkeys.lmdb.*" -o -name "$SOURCE" \) 2>/dev/null | sort | sed 's/^/    /' || true
-PTR="$DATA_DIR/$SOURCE.lmdb.ptr"
+find "$DATA_DIR" -maxdepth 1 \( -name "$FNAME.lmdb.*" -o -name "$FNAME.v6.lmdb.*" -o -name "$FNAME.strkeys.lmdb.*" -o -name "$FNAME" \) 2>/dev/null | sort | sed 's/^/    /' || true
+PTR="$DATA_DIR/$FNAME.lmdb.ptr"
 if [ -f "$PTR" ]; then
-  echo "    ptr(v4)=$(cat "$PTR")   ptr(v6)=$(cat "$DATA_DIR/$SOURCE.v6.lmdb.ptr" 2>/dev/null || echo -)"
+  echo "    ptr(v4)=$(cat "$PTR")   ptr(v6)=$(cat "$DATA_DIR/$FNAME.v6.lmdb.ptr" 2>/dev/null || echo -)"
+fi
+if [ "$HAS_KEYS" = "true" ] || [ -f "$KEYS_PTR" ]; then
+  echo "    ptr(keys)=$(cat "$KEYS_PTR" 2>/dev/null || echo -)   count(keys)=$(cat "$KEYS_COUNT" 2>/dev/null || echo -)"
 fi
 
 echo
+if [ "$KEY_PTR_RC" != 0 ]; then
+  echo "中止: 证据索引指针未建出, 物化产物保留待人裁(回滚见上)。"
+  exit "$KEY_PTR_RC"
+fi
 if [ "$SENTINEL_RC" != 0 ]; then
   echo "中止: 哨兵未过,物化产物保留待人裁(回滚见上)。"
   exit "$SENTINEL_RC"

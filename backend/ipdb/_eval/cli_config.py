@@ -123,6 +123,16 @@ def build_parser() -> argparse.ArgumentParser:  # #726:自 __main__ 纯移动,�
                         "阳性对照闸(binarydefense 前 20 bare IP 池命中 ≥18,否则 "
                         "exit 2)→ 稳定 seed 采样 300 逐点查池;排他 = 池内无任何"
                         "指控 detail。只读装载(不动数据面)")
+    p.add_argument("--keyed-overlap", metavar="FEED_FILE",
+                   help="候选文件的键重合探针(#1012):认出域名/网址/哈希,按键型对照闸+"
+                        "采样实测与带键源池的重合与独占(只读证据索引,不跑融合,"
+                        "IP 归 --exclusive)。只报数不设线,不写文件")
+    p.add_argument("--keyed-scorecard", action="store_true",
+                   help="键证据记分卡(#1012):对池内带键源按源×键型出重合/独占/"
+                        "时效/良性清单命中读数(只读证据索引,不跑融合,不写文件,"
+                        "不设线)")
+    p.add_argument("--asof", type=int, default=None,
+                   help="记分卡计算首见天数用的时钟,epoch 秒;缺省取启动时刻")
     p.add_argument("--matrix-scan", action="store_true",
                    help="语义契约矩阵现状扫描(ADR 0003 Task 2): 四层取样→"
                         "逐通道显形观测→matrix.json 裁决 diff 三桶;退出码 "
@@ -155,7 +165,7 @@ def build_parser() -> argparse.ArgumentParser:  # #726:自 __main__ 纯移动,�
 
 @dataclass(frozen=True)
 class EvalConfig:
-    """评测命令的解析结果(35 字段,顺序 = parser 声明顺序,名字 = dest)。"""
+    """评测命令的解析结果(38 字段,顺序 = parser 声明顺序,名字 = dest)。"""
 
     source: str | None                    # 位置参数
     rebuild: bool
@@ -185,6 +195,9 @@ class EvalConfig:
     canary: bool
     sentinel: str | None
     exclusive: str | None
+    keyed_overlap: str | None             # --keyed-overlap(#1012 E0)
+    keyed_scorecard: bool                 # --keyed-scorecard(#1012 E1)
+    asof: int | None                      # 记分卡首见天数时钟(epoch 秒;None = 启动时刻)
     matrix_scan: bool
     quality_contract: bool
     contract_path: str | None

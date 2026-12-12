@@ -43,6 +43,7 @@ from ipdb import _dns_round as _ipdb_dns_round  # #1048 D2:探活线程 dns-prob
 from ipdb._cidr import expand_inputs
 from ipdb import _registry as _ipdb_registry
 from ipdb import _keys as _ipdb_keys   # #678 B3:单键识别
+from ipdb import _related as _ipdb_related  # #1054 R2:统一关系查询层
 from ipdb import _psl as _ipdb_psl     # #678 B3:公共后缀表预热(B1 评审 E)
 from ipdb import _revindex as _ipdb_revindex   # #1032:反查读侧入口名归类判定
 from ipdb._sources import _lmdb as _ipdb_src_lmdb   # #909 读者句柄关闭口(lifespan shutdown 调)
@@ -80,7 +81,7 @@ from ipdb._api_models import (
     OpsItemOut, OpsItemsOut,
     SourceInfoOut,
     KeyRefOut, LookupKeyOut, RelationRefOut, ResolutionsOut, ResolverOut,
-    PslVersionOut, ReverseGroupOut, ReverseLookupOut,
+    PslVersionOut, RelatedLookupOut, ReverseGroupOut, ReverseLookupOut,
     TaskAcceptedOut,
     TasksSnapshotOut, TokenSetIn, TokenStatusOut,
     UpdateAcceptedOut, UpdateDbOut, UpdateStateOut, VersionOut,
@@ -1282,12 +1283,14 @@ async def update_db_resume():
 # 两个路由必须写在 /api/lookup/{ip} 之前:Starlette 按声明顺序匹配,
 # 写在后面会被动态段吃掉(by-family 被当 IP,回 400 invalid_ip)。
 
-def _reverse_paging(request: Request) -> tuple[int, int, str | None]:
-    """反查两个路由共用的 offset / limit / exclude 解析(#1032 §6.5)。
+def _paging_window(request: Request) -> tuple[int, int]:
+    """统一关系端点与反查两路由共用的 offset / limit 解析(#1054 R2
+    抽出;_reverse_paging 在它上面加 exclude,不复制)。
     每页上限按「这次请求带没带 key」在路由层夹:匿名 50、带 key 200
     (2026-12-10 裁决第四轮第 7 条);Registry.reverse_lookup 只守硬上
-    限 200。limit 超上限夹到上限不报错;回应里的 limit 恒为夹后的值。
-    exclude 必须是规范键(recognize 后 value 原样回来)。"""
+    限 200。limit 超上限夹到上限不报错;<1 / 非整数 400 invalid_key;
+    offset 缺省 0,<0 / 非整数 400 invalid_key。回应里的 limit 恒为夹
+    后的值。"""
     cap = 50 if getattr(request.state, "api_key_sub", None) is None else 200
     raw = request.query_params.get("limit")
     if raw is None:
@@ -1314,6 +1317,14 @@ def _reverse_paging(request: Request) -> tuple[int, int, str | None]:
         if offset < 0:
             raise ApiError(ErrorCode.invalid_key,
                            f"invalid offset: {raw}")
+    return offset, limit
+
+
+def _reverse_paging(request: Request) -> tuple[int, int, str | None]:
+    """反查两个路由共用的 offset / limit / exclude 解析(#1032 §6.5;
+    #1054 起分页半段抽到 _paging_window 与统一关系端点共用)。exclude
+    必须是规范键(recognize 后 value 原样回来)。"""
+    offset, limit = _paging_window(request)
     raw = request.query_params.get("exclude")
     if raw is None:
         return offset, limit, None
@@ -1415,6 +1426,49 @@ async def lookup_by_domain(request: Request):
     return result
 
 
+@app.get("/api/lookup/related", response_model=RelatedLookupOut,
+          response_model_exclude_none=True,
+          dependencies=[*_QUERY_AUTH_DEPS],
+          responses={"400": {"model": ErrorEnvelope,
+                             "description": "missing or invalid q / kind / "
+                                            "offset / limit"},
+                     "429": {"model": ErrorEnvelope,
+                             "description": "rate limit exceeded"},
+                     **_ERRS_READY})
+@_ipdb_ratelimit.keyed_query_limit()
+@_ipdb_ratelimit.anon_reverse_limit()
+async def lookup_related(request: Request):
+    """统一关系端点(#678 关系层 R2,#1054;设计
+    docs/reports/2026-12-11-678-design-backlog/relations/design.md §4,
+    查询层 ipdb/_related.py)。四种查询对象同一个入口,一次回所有适用的
+    关系种类(各带状态与一页条目);要翻某一种的后续页带 kind=/offset=/
+    limit=。关系不传判决,条目上的对象都能直接喂给 GET /api/lookup?q=;
+    限流与两个反查端点共用桶(匿名 6/min、带 key 60/min),不新开。
+    路由必须声明在 /api/lookup/{ip} 之前(Starlette 按声明序匹配,
+    写在后面会被动态段吃掉,同 by-family / by-domain 两路由的注释)。"""
+    q = request.query_params.get("q")
+    target = _ipdb_related.recognize_target(q)
+    if target is None:
+        raise ApiError(ErrorCode.invalid_key, f"unrecognized key: {q}")
+    kind = request.query_params.get("kind")
+    if kind is None:
+        # 概览模式不带翻页参数(每组固定回一页前 20 条);带了就拒,
+        # 免得调用方误以为翻的是全部种类的合并清单。
+        if "offset" in request.query_params or "limit" in request.query_params:
+            raise ApiError(ErrorCode.invalid_key,
+                           "offset and limit require kind")
+        offset, limit = 0, _ipdb_related.DEFAULT_GROUP_LIMIT
+    else:
+        kind = kind.strip()
+        if not kind or kind not in _ipdb_related.applicable_kinds(target):
+            raise ApiError(ErrorCode.invalid_key,
+                           f"kind not applicable: {kind}")
+        offset, limit = _paging_window(request)
+    return await asyncio.to_thread(
+        _ipdb_related.query_related, target, kind=kind, offset=offset,
+        limit=limit, allowed_sources=_scope_fset(request))
+
+
 @app.get("/api/lookup/{ip}", response_model=LookupResultOut,
           dependencies=[*_QUERY_AUTH_DEPS],
           responses={"400": {"model": ErrorEnvelope,
@@ -1454,22 +1508,70 @@ async def lookup_single(request: Request, ip: str):
 def _key_related(key) -> list[dict]:
     """related 列表(#678 契约 §3,切法一只有 0 或 1 条):键是域名
     → 取键本身当主机名;键是 URL → 取 URL 的主机名。文件哈希恒 []。
-    主机名 / IP / 各段全数字的排除与主域名计算在 _revindex.host_of +
-    registrable_of(#1032 K2 收重:规则四「算主域名的函数只此一份」;
-    K1 的 test_parity_with_key_related 照旧钉着两处一致);这里只多
-    「注册域等于主机名本身就是没有关系」这一条。"""
-    host, _why = _ipdb_revindex.host_of(key.type, key.value)
-    if host is None:                      # 哈希、取不到主机、主机是 IP、各段全数字
+    主机名 / IP / 各段全数字的排除与主域名计算在 _related.subdomain_parent
+    (规则四「算主域名的函数只此一份」;#1054 R2 起本函数只是把判定
+    抽到 _related.py,与统一关系端点的 subdomain-of 组共用同一份,
+    test_parity_with_key_related 照旧钉着两处一致);那里也管「注册域
+    等于主机名本身就是没有关系」这一条。"""
+    parent = _ipdb_related.subdomain_parent(key.type, key.value)
+    if parent is None:
         return []
-    registrable, why = _ipdb_revindex.registrable_of(host)
-    canon = _ipdb_keys.normalize_domain(host)
-    if (why != "ok" or registrable is None or canon is None
-            or registrable == canon):
-        return []   # IP 字面量主机 / 归一化失败 / 已是注册域:无关系
     # 时间/观察数/触发器切法一恒 null(关系层存储是切法二)
-    return [{"type": "domain", "value": registrable,
+    return [{"type": "domain", "value": parent,
              "relation": "subdomain-of", "first_seen": None,
              "last_seen": None, "observations": None, "trigger": None}]
+
+
+def build_lookup_key_out(*, key_type: str, key_value: str, raw: str,
+                         result: dict, related: list[dict],
+                         related_objects: list[dict],
+                         resolver: ResolverOut | None = None,
+                         resolutions: ResolutionsOut | None = None,
+                         ) -> LookupKeyOut:
+    """GET /api/lookup?q= 的响应体(#678 B3);老端点和新端点共用(设计 6.6,
+    A2 抽出,任务书 §4.4)。result:IP 键 = LookupResult.to_dict() 且已把
+    ip 换成请求原串;非 IP 键 = lookup_key 返回的字典且已填 key_type / raw。
+    resolver(#1048 D4 并入时加):GET /api/lookup?q= 传真状态(_resolver_out);
+    不传 = 解析器没接入时的占位(off 态七键;两个端点现在都传真状态,
+    走 _lookup_key_out)。resolutions:只对域名 / URL 传;None = 不带
+    这个键(路由上 exclude_unset,传 None 会出 "resolutions": null)。"""
+    fields = dict(
+        key=KeyRefOut(type=key_type, value=key_value, raw=raw),
+        result=result,
+        related=related,
+        related_objects=related_objects,
+        resolver=(resolver if resolver is not None
+                  else ResolverOut(configured=False, reachable=None,
+                                   state="off", checked_at=None,
+                                   next_round_at=None, index=None,
+                                   last_round=None)),
+    )
+    if resolutions is not None:
+        fields["resolutions"] = resolutions
+    return LookupKeyOut(**fields)
+
+
+def _lookup_key_out(key_type: str, key_value: str, raw: str, result: dict,
+                     related: list[dict], related_objects: list[dict],
+                     key=None) -> LookupKeyOut:
+    """GET /api/lookup?q= 与 GET /api/stix/bundle 共用的装配(#1048 D4 并入
+    master 时定,设计 6.6「原样块 = 接口 JSON 整份」):解析器状态取同一份
+    快照;resolutions 只在给了识别出的查询对象(域名 / URL)时构造,IP 键
+    与文件哈希不带这个键。纯读内存,不走线程。"""
+    snap = _ipdb_dns_round.current_status_snapshot()
+    resolutions = None if key is None else _key_resolutions(key, result, snap)
+    return build_lookup_key_out(
+        key_type=key_type, key_value=key_value, raw=raw, result=result,
+        related=related, related_objects=related_objects,
+        resolver=_resolver_out(snap), resolutions=resolutions)
+
+
+def lookup_key_out_dict(out: LookupKeyOut) -> dict:
+    """LookupKeyOut → JSON 形状的字典;值与 FastAPI 的响应体相等(门 6a
+    钉),键序同模型字段序。路由上是 response_model_exclude_unset=True
+    (#1048 D4:没构造的键不出),这里也按「只输出赋过值的字段」转——否则
+    IP 键会多出一个 "resolutions": null,原样块就和接口 JSON 不相等了。"""
+    return json.loads(out.model_dump_json(exclude_unset=True))
 
 
 def _resolver_out(snap: dict) -> ResolverOut:
@@ -1607,21 +1709,9 @@ async def lookup_by_key(request: Request):
         rel_objects = await asyncio.to_thread(_ipdb_registry.related_objects,
                                               result,
                                               allowed_sources=_scope_fset(request))
-        # 解析器状态与解析记录(#1048 D4):纯读内存,不走线程;
-        # resolutions 只对域名 / URL 构造(exclude_unset 下传了才在,
-        # IP / 哈希不带键——传 None 会出 "resolutions": null)。
-        resolver_snap = _ipdb_dns_round.current_status_snapshot()
-        fields = dict(
-            key=KeyRefOut(type=key.type, value=key.value, raw=key.raw),
-            result=result,
-            related=_key_related(key),
-            related_objects=rel_objects,
-            resolver=_resolver_out(resolver_snap),
-        )
-        resolutions = _key_resolutions(key, result, resolver_snap)
-        if resolutions is not None:
-            fields["resolutions"] = resolutions
-        return LookupKeyOut(**fields)
+        # 解析器状态与解析记录(#1048 D4)走 _lookup_key_out(与新端点同一份)
+        return _lookup_key_out(key.type, key.value, key.raw, result,
+                               _key_related(key), rel_objects, key=key)
     key_type = "ipv6" if addr.version == 6 else "ipv4"
     result = await asyncio.to_thread(_batch_pool.single_lookup, q,
                                      _scope_fset(request))
@@ -1629,14 +1719,8 @@ async def lookup_by_key(request: Request):
     out["ip"] = q   # #940 同款:回显请求原串
     rel_objects = await asyncio.to_thread(_ipdb_registry.related_objects, out,
                                           allowed_sources=_scope_fset(request))
-    resolver_snap = _ipdb_dns_round.current_status_snapshot()
-    return LookupKeyOut(
-        key=KeyRefOut(type=key_type, value=addr.compressed, raw=q),
-        result=out,
-        related=[],
-        related_objects=rel_objects,
-        resolver=_resolver_out(resolver_snap),
-    )
+    return _lookup_key_out(key_type, addr.compressed, q, out, [],
+                           rel_objects)
 
 
 def _related_stix_fetcher(
@@ -1796,6 +1880,124 @@ async def stix_by_key(request: Request):
         except Exception as e:
             logging.getLogger(__name__).warning(
                 f"append_related_objects failed for {key.value}: {e}")
+    return bundle
+
+
+def _bundle_endpoint_payload(key_out, inp, groups, rel_objects, scope,
+                             asof: float) -> dict:
+    """新端点 GET /api/stix/bundle 的整个装配(A2,任务书 §4.5 第 7 步):
+    在线程里跑。source_updated 只对本次证据行出现过的源各 stat 一次(设计
+    6.8);republishes 取源类声明;发布者对象 + 我们产的关系各自可失败
+    (记 warning、当空,宁少算 —— 照 stix_by_key 追加段的做法)。"""
+    from ipdb._stix_build import bundle_for, publisher_indicates
+    from ipdb._stix_model import publisher_objects
+    present = {row.source for row in inp.observations}
+    source_updated = {s.name: s.health().last_updated
+                      for s in _ipdb_registry.enabled_sources()
+                      if s.name in present}
+    republishes = {s.name: tuple(s.republishes)
+                   for s in _ipdb_registry.enabled_sources()
+                   if getattr(s, "republishes", ())}
+    raw = {}
+    publisher_relations = []
+    try:
+        raw = publisher_objects(rel_objects, inp.observations,
+                                _related_stix_fetcher(scope))
+        publisher_relations = publisher_indicates(
+            key_out["key"]["type"], key_out["key"]["value"],
+            key_out["result"]["classifications"], inp.observations,
+            rel_objects, raw, asof=asof)
+    except Exception as e:
+        # 导出不因为发布者对象 / 关系查不出来而失败(宁少算)
+        logging.getLogger(__name__).warning(
+            f"publisher objects/relations failed for "
+            f"{key_out['key']['value']}: {e}")
+        raw, publisher_relations = {}, []
+    return bundle_for(key_out, inp.observations, groups, source_updated,
+                      asof=asof, republishes=republishes,
+                      raw_objects=raw,
+                      publisher_relations=publisher_relations)
+
+
+@app.get("/api/stix/bundle", response_model=dict,
+          dependencies=[*_QUERY_AUTH_DEPS],
+          responses={"400": {"model": ErrorEnvelope,
+                            "description": "missing or unrecognized key / "
+                                           "reserved IP"},
+                     "429": {"model": ErrorEnvelope,
+                             "description": "rate limit exceeded"},
+                     "501": {"model": ErrorEnvelope,
+                             "description": "stix2 missing from a trimmed build "
+                                            "(the image ships it pre-installed)"},
+                     **_ERRS_READY})
+@_ipdb_ratelimit.keyed_query_limit()
+@_ipdb_ratelimit.anon_lookup_limit()
+async def stix_bundle_by_key(request: Request):
+    """新模型 STIX 2.1 Bundle 导出(A2,任务书 §4.5,设计 6.6):一次
+    lookup_with_input / lookup_key_with_input 拿对象 + 原样块 + 分组(不走
+    _batch_pool —— 进程池缓存的是 LookupResult,没有证据行),related_objects
+    与发布者对象同用请求的源范围;bundle_for 装配(确定性 id、时间锚)。
+    鉴权、限流(与 /api/stix 同桶)、演示站前缀(/api/stix 前缀覆盖)
+    与老端点同构。"""
+    q = (request.query_params.get("q") or "").strip()
+    if not q:
+        raise ApiError(ErrorCode.invalid_key, "missing or empty q parameter")
+    scope = _scope_fset(request)          # 只算一次,后面处处用它
+    asof = time.time()                    # 每请求一次(设计 6.6;不收时间锚参数)
+    try:
+        addr = ipaddress.ip_address(q)
+    except ValueError:
+        addr = None
+    if addr is not None:
+        # IP 键:不走 _batch_pool(坑 4);短路结果不出 bundle
+        result, inp, groups = await asyncio.to_thread(
+            _ipdb_registry.lookup_with_input, addr.compressed, scope)
+        if result.error:
+            raise HTTPException(400, result.error)
+        if result.is_reserved:
+            raise HTTPException(400, "reserved address: no threat intel")
+        out = result.to_dict()
+        out["ip"] = q                     # #940 同款:回显请求原串
+        key_type = "ipv6" if addr.version == 6 else "ipv4"
+        key_value = addr.compressed
+        raw_input = q
+        related = []
+        result_dict = out
+        res_key = None
+    else:
+        key = _ipdb_keys.recognize(q)
+        if key is None:
+            raise ApiError(ErrorCode.invalid_key, f"unrecognized key: {q}")
+        result, inp, groups = await asyncio.to_thread(
+            _ipdb_registry.lookup_key_with_input, key.value,
+            allowed_sources=scope)
+        result["key_type"] = key.type
+        result["raw"] = key.raw
+        key_type = key.type
+        key_value = key.value
+        raw_input = key.raw
+        related = _key_related(key)
+        result_dict = result
+        res_key = key
+    rel_objects = await asyncio.to_thread(_ipdb_registry.related_objects,
+                                          result_dict, allowed_sources=scope)
+    # 原样块 = 接口 JSON 整份(设计 6.6):和 GET /api/lookup?q= 同一份装配,
+    # 解析器状态与解析记录一并带上(#1048 D4)
+    key_out = lookup_key_out_dict(_lookup_key_out(
+        key_type, key_value, raw_input, result_dict, related, rel_objects,
+        key=res_key))
+    try:
+        bundle = await asyncio.to_thread(_bundle_endpoint_payload, key_out,
+                                         inp, groups, rel_objects, scope,
+                                         asof)
+    except RuntimeError as e:
+        if "stix2 not installed" in str(e):
+            raise HTTPException(
+                501,
+                "STIX export unavailable: stix2 missing from this trimmed "
+                "build (the image ships it pre-installed)",
+            )
+        raise      # 别的 RuntimeError(例如库没加载)原样往上抛,不吞成 501
     return bundle
 
 
