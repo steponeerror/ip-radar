@@ -1423,7 +1423,7 @@ export function ResultTable({ results, placeholderIps, streaming, onRelatedKeyQu
                           <div className="text-xs text-muted-foreground">{t("reserved.notice")}</div>
                         ) : (
                           <ErrorBoundary fallback={rowPanelFallback}>
-                            <IpDetailPanel r={r} />
+                            <IpDetailPanel r={r} onRelatedKeyQuery={onRelatedKeyQuery} />
                           </ErrorBoundary>
                         )}
                       </td>
