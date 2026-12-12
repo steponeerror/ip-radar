@@ -4,9 +4,9 @@ ResolverState 公有更新口 / scan_canonical_keys)定向单测(任务书 §2
 
 硬规则:零外网(LoopbackDnsServer 只绑 127.0.0.1:0);零新增私名 patch
 (时钟 / 等待 / 探活 / 源列表 / 解析器地址一律构造参数注入);
-「一边放源任务、一边起解析轮」的并发场景用串行顺序写(先放到位再起轮)
-——enqueue_one 的 _lock→_queue_cv 死锁修批未并入本分支(主会话
-2026-12-12 提示),并发版等修批并进来再补。
+「一边放源任务、一边起解析轮」的场景按串行顺序写(先放到位再起轮,
+状态断言不与 worker 出队竞速)——并发交错属 D3a 修批(feat/678-d3a-lane
+@6bddaa1b)后的独立补强面,不在本步断言范围。
 """
 import gzip
 import hashlib
@@ -827,7 +827,15 @@ def test_scheduler_waits_for_orphan_recovery(tmp_path, server):
         today = datetime.now(UTC).strftime("%Y%m%d")
         rows = _read_daily_rows(obs, today)
         assert {r["name"] for r in rows} == {"round.example"}
-        assert idx.query_name("round.example")["state"] == "current"
+        # 轮内记账落盘(rounds.ndjson)与索引内存折入是两步:轮询等 current
+        deadline = time.monotonic() + 5
+        state = ""
+        while time.monotonic() < deadline:
+            state = idx.query_name("round.example")["state"]
+            if state == "current":
+                break
+            time.sleep(0.05)
+        assert state == "current"
     finally:
         sched.stop()
         sched.join_for_test(2.0)

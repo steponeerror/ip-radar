@@ -479,6 +479,8 @@ COMPOSE_PROFILES=resolver docker compose build unbound
 docker compose up -d --build ipradar
 ```
 
+解析器开着之后,应用还会每天跑一轮解析(后台 `dns-round` 调度线程):每天到 `IP_RADAR_RESOLVE_AT`(缺省 `07:10` UTC)先重探解析器、再占运营串行车道(真在下载 / 建库的源任务优先,排队的源任务继续等着),然后解析所有启用带键源的证据索引里出现过的域名和「URL 主机是域名」的名字。四个可调变量,缺省值只在 `backend/ipdb/_dns_round.py` 写一处(手册与本更新日志引用同一处数字):`IP_RADAR_RESOLVE_AT`(`07:10`,`HH:MM` UTC)、`IP_RADAR_RESOLVE_ROUND_MAX_MIN`(每轮 `20` 分钟)、`IP_RADAR_RESOLVE_MAX_NAMES`(每轮 `150000` 个名字)、`IP_RADAR_RESOLVE_WINDOW_DAYS`(滚动索引保留 `30` 天,D2 的变量)。占不上道或探活失败隔 30 分钟再试,最多 4 次,全失败记一条 `skipped` 轮;启用后的首次部署会在探活通过后几分钟内补跑一轮。一轮到预算即停(`partial`),可被取消,连续 100 个超时且重探失败即熔断。记录照 D2 的手写语义落在 `<data_dir>/dns-obs/` 下——不开解析器就不会发出任何查询。
+
 ### 维护者注记
 
 发版两个坑:release commit 必须含至少一个非 markdown 文件变更(CI 的 `paths-ignore` 跳过纯 `**.md` 推送,纯 md 的发版 commit 不会触发 tag↔CHANGELOG↔GitHub Release 一致性检查闸);部署服务器上构建前先 `git fetch --tags`,否则版本端点回落旧基线、横幅谎报更新。
