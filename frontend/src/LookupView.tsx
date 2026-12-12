@@ -3,6 +3,7 @@ import { flushSync } from "react-dom";
 import { IpInput } from "./components/IpInput";
 import { FileUpload } from "./components/FileUpload";
 import { ResultTable } from "./components/ResultTable";
+import { ErrorBoundary, RegionErrorFallback } from "./components/ErrorBoundary";
 import { ExportCsv } from "./components/ExportCsv";
 import { Modal } from "./components/Modal";
 import { WarmupBanner } from "./components/WarmupBanner";
@@ -62,6 +63,9 @@ function LookupViewInner() {
   // 文本路径的输入清单(占位行首列显 IP;文件路径拿不到清单 → null,占位行只显
   // 序号)。用 state 不用 ref:render 期要读它(react-hooks/refs 禁 render 读 ref)。
   const [queryIps, setQueryIps] = useState<string[] | null>(null);
+  // #1019:最近一次发起查询的代次(与 lookupSeqRef 同步记一份 state),
+  // 作结果区错误边界的复位钥匙——换了新查询就重新渲染结果子树,不用点按钮。
+  const [lastQuerySeq, setLastQuerySeq] = useState(0);
 
   const flushPendingRows = () => {
     flushTimerRef.current = null;
@@ -145,6 +149,8 @@ function LookupViewInner() {
     fallbackKey: string,
   ) => {
     const seq = ++lookupSeqRef.current;
+    // #1019:同步记一份到 state,见 lastQuerySeq 注释。
+    setLastQuerySeq(seq);
     // 流回调带代次守卫:seq 过期的 row/progress 一律丢弃(S-1)。
     const onProgress = (p: Progress) => {
       if (seq !== lookupSeqRef.current) return;
@@ -415,12 +421,19 @@ function LookupViewInner() {
             <span className="text-sm text-muted-foreground">{t("lookup.waiting")}</span>
           </div>
         ) : tableRows.length > 0 ? (
-          <ResultTable
-            results={tableRows}
-            placeholderIps={placeholderIps}
-            streaming={streamingNow}
-            onRelatedKeyQuery={handleRelatedKey}
-          />
+          // #1019:结果区错误边界——表格画不出来时只坏结果区,输入框、上传、
+          // 横幅照常;新查询(代次变化)自动复位重试。
+          <ErrorBoundary
+            resetKey={lastQuerySeq}
+            fallback={(error, reset) => <RegionErrorFallback error={error} reset={reset} />}
+          >
+            <ResultTable
+              results={tableRows}
+              placeholderIps={placeholderIps}
+              streaming={streamingNow}
+              onRelatedKeyQuery={handleRelatedKey}
+            />
+          </ErrorBoundary>
         ) : (
           // #845 空态给下一步(B3):不止「暂无结果」,给文案 + 粘贴示例钮;
           // 修批 P1-1 选法 (a):只在文本 tab 渲染,文件 tab 不出空态
