@@ -438,15 +438,6 @@ def test_probe_loopback_fake_dns_ok():
 
 
 @pytest.fixture(autouse=True)
-def _reset_dns_defaults():
-    _dns_obs.reset_default()
-    _dns_round.reset_default()
-    yield
-    _dns_obs.reset_default()
-    _dns_round.reset_default()
-
-
-@pytest.fixture(autouse=True)
 def _no_cold_batch(monkeypatch):
     """本文件四条 TestClient 用例跑真 lifespan(_startup 冷分支会向进程级
     单例 UpdateManager 排 ~76 个缺数据源的真下载任务)。在飞任务会顶红
