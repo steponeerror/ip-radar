@@ -47,8 +47,9 @@ TerminalTaskState = Literal["done", "failed", "cancelled"]
 
 TASK_STATES: tuple[str, ...] = get_args(TaskState)
 
-# 在飞四态:查询门 has_active_offline_tasks、同源去重 _enqueue_one、ops 车道
-# 占道判定 start_ops_round、整批取消 cancel_batch、scheduler reconcile 共用。
+# 在飞四态:查询门 has_active_offline_tasks、同源去重 _enqueue_one、整批
+# 取消 cancel_batch、scheduler reconcile 共用(#1049 D3a 起 ops 车道占道
+# 判定已收窄到 TASK_STATES_RUNNING_SOURCE,不再用本表)。
 # 刻意不含 running:轮次不阻查询门(冷启动验收 1)。
 TASK_STATES_IN_FLIGHT: frozenset[str] = frozenset(
     {"queued", "downloading", "loading", "throttled"})

@@ -404,8 +404,12 @@ class UpdateManager:
     def enqueue_one(self, name: str) -> Task:
         # _active_batch 必须在锁内读:锁外求值拿到 stale batch_id 会把任务
         # 挂上已完成 batch,后续 _settle 把 done 推过 total(3/2 · 150%)。
-        with self._lock:
-            return self._enqueue_one(name, self._active_batch)
+        # 读点在 _enqueue_one 自己的锁段内(attach_active_batch 参数,
+        # #1049 D3a 修批 P0-1):本方法不得持 self._lock 再走 _enqueue——
+        # _enqueue 拿 _queue_cv,而 start/finish_ops_round 是 _queue_cv →
+        # self._lock;外层 RLock 在 _enqueue 返回前不真正释放 =
+        # _lock → _queue_cv 与之闭成双锁死锁环(评审探针 100% 复现)。
+        return self._enqueue_one(name, None, attach_active_batch=True)
 
     def enqueue_one_detached(self, name: str, rebuild_only: bool = False) -> Task:
         """Enqueue a task with batch_id=None, so scheduler-triggered refreshes
@@ -419,11 +423,14 @@ class UpdateManager:
         return self._enqueue_one(name, None, rebuild_only=rebuild_only)
 
     def _enqueue_one(self, name: str, batch_id: Optional[str],
-                     rebuild_only: bool = False) -> Task:
+                     rebuild_only: bool = False,
+                     attach_active_batch: bool = False) -> Task:
         source = self._resolve(name)
         if source is None:
             raise ValueError(f"unknown source: {name}")
         with self._lock:
+            if attach_active_batch:
+                batch_id = self._active_batch
             existing = self._by_source.get(name)
             if existing and self._tasks[existing].state in TASK_STATES_IN_FLIGHT:
                 return self._tasks[existing]
@@ -779,28 +786,39 @@ class UpdateManager:
             with self._lock:
                 if self._ops_active is not None:
                     return None, "round"
-                if self._dispatched:
+                # 已派发集合只拦未进终态的(P1-3 #1049 修批):任务落终态
+                # 后要等 _settle、终态回调(on_terminal)、worker 的 finally
+                # 跑完才 discard,这段调度延迟不再误挡轮次;任务对象缺失
+                # (已清扫)时按占道保守处理。刚出队未翻态(queued)与
+                # _run_task 意外异常尚未落终态的任务照样被拦(T10a-④)。
+                if any((t := self._tasks.get(tid)) is None
+                       or t.state not in TASK_STATES_TERMINAL
+                       for tid in self._dispatched):
                     return None, "sources"
                 for t in self._tasks.values():
                     if t.state in TASK_STATES_RUNNING_SOURCE:
                         return None, "sources"
-            stale = [tid for tid, t in self._tasks.items()
-                     if t.source_name == OPS_ROUND_SOURCE
-                     and t.state in TASK_STATES_TERMINAL]
-            for tid in stale:
-                self._tasks.pop(tid, None)
-                self._prog.pop(tid, None)
-                self._prog_info_log.pop(tid, None)  # F3 节流表同清(#658 返工建议 4)
-                self._ops_logs.pop(tid, None)
-            task = Task(id=uuid.uuid4().hex[:12], source_name=OPS_ROUND_SOURCE, host=None)
-            self._tasks[task.id] = task
-            self._ops_logs[task.id] = deque(maxlen=_OPS_LOG_KEEP)
-            self._ops_active = task.id
-            # #484:ops 任务出生即 running——以缺省 queued 构造,在同一锁段内经
-            # 写入口进 running(转移表的出生边 queued → running);task 事件
-            # 由写入口发。写入口不唤醒,唤醒照旧在锁段外(_notify_lifecycle)。
-            self._write_state(task, "running")
-            result = (task, None)
+                # 以下清扫、建任务、写 _ops_active 与 _write_state 全在同一
+                # _queue_cv → _lock 临界区内原子完成(P0-2 #1049 修批:
+                # 曾缩进漏出锁外,并发 snapshot() 字典瘦身 RuntimeError、
+                # cancel_batch(None) 误抓半成品 ops 任务)。
+                stale = [tid for tid, t in self._tasks.items()
+                         if t.source_name == OPS_ROUND_SOURCE
+                         and t.state in TASK_STATES_TERMINAL]
+                for tid in stale:
+                    self._tasks.pop(tid, None)
+                    self._prog.pop(tid, None)
+                    self._prog_info_log.pop(tid, None)  # F3 节流表同清(#658 返工建议 4)
+                    self._ops_logs.pop(tid, None)
+                task = Task(id=uuid.uuid4().hex[:12], source_name=OPS_ROUND_SOURCE, host=None)
+                self._tasks[task.id] = task
+                self._ops_logs[task.id] = deque(maxlen=_OPS_LOG_KEEP)
+                self._ops_active = task.id
+                # #484:ops 任务出生即 running——以缺省 queued 构造,在同一锁段内经
+                # 写入口进 running(转移表的出生边 queued → running);task 事件
+                # 由写入口发。写入口不唤醒,唤醒照旧在锁段外(_notify_lifecycle)。
+                self._write_state(task, "running")
+                result = (task, None)
         self._notify_lifecycle()  # ops 轮相位不经 _set_state:占道写点自通知(#411)
         return result
 
@@ -918,11 +936,6 @@ class UpdateManager:
                 while (not self._go.is_set()) or (not self._queue) \
                         or (self._ops_active is not None):
                     self._queue_cv.wait()
-                # 出队前防御复查(#1049 D3a):谓词醒来到出队之间理论上有
-                # _ops_active 翻非空的可能,真被轮占了就不出队、留在原队列
-                # 里(排队源任务给轮让路的出队侧半边)。
-                if self._ops_active is not None:
-                    continue
                 # Scan the queue for ADMISSIBLE tasks instead of only peeking
                 # queue[0]. A throttled (valve-blocked) task at the head must
                 # not starve tasks queued behind it — pre-fix, workers peeked
@@ -971,6 +984,13 @@ class UpdateManager:
                 if task is None or task.state not in TASK_STATES_WAITING:
                     del self._queue[chosen_idx]
                     continue
+                # 出队前防御复查(#1049 D3a 修批 P2-1 挪位):谓词醒来到真正
+                # 出队之间理论上有 _ops_active 翻非空的可能(测试直接改
+                # _ops_active 绕开锁时是真实窗口;原位紧贴等待谓词 = 走不到
+                # 的死代码),真被轮占了就不出队、留在原队列里(排队源任务
+                # 给轮让路的出队侧半边)。
+                if self._ops_active is not None:
+                    continue
                 if self._valve is not None:
                     if task.state == "throttled":
                         self._set_state(task, "queued")
@@ -984,14 +1004,20 @@ class UpdateManager:
             try:
                 self._run_task(task)
             finally:
-                if self._valve is not None:
-                    self._valve.on_finish()
-                # 已派发出队(#1049 D3a):无论任务成败,出队即清,顺带唤醒
-                # (等这任务收口的占道判定/等待谓词同在这把 cv 上)。原来
-                # notify_all 只在有阀门时发;登记面不依赖阀门,一律执行。
-                with self._queue_cv:
-                    self._dispatched.discard(task_id)
-                    self._queue_cv.notify_all()
+                # 阀门计数先减、再清登记并唤醒(P2-2 #1049 修批:内层
+                # try/finally 保证 on_finish 抛异常也一定清理;顺序不能反——
+                # notify 必须在计数递减之后,否则醒来的 worker 看旧计数又
+                # 睡回去)。
+                try:
+                    if self._valve is not None:
+                        self._valve.on_finish()
+                finally:
+                    # 已派发出队(#1049 D3a):无论任务成败,出队即清,顺带唤醒
+                    # (等这任务收口的占道判定/等待谓词同在这把 cv 上)。原来
+                    # notify_all 只在有阀门时发;登记面不依赖阀门,一律执行。
+                    with self._queue_cv:
+                        self._dispatched.discard(task_id)
+                        self._queue_cv.notify_all()
 
     def _write_state(self, task: Task, state: TaskState,
                      error: Optional[str] = None,
