@@ -81,37 +81,31 @@ cd backend && .venv/bin/python -m pytest tests/sources/test_<name>.py tests/core
 
 (worktree 里解释器用主检出的绝对路径,venv 不随 worktree 走。)
 
-## 6. 验证阶段:补建证据索引 + 抽 20 个查询对象回查
+## 6. 验证阶段:核对证据索引与两条哨兵回查
 
 - [ ] 变异至少三发(先提交再变异):①类型表删掉一种类型 → 该类型的行数断言红;②删
   「哈希声明和长度不符就丢」→ 坏哈希断言红;③删短行守卫 → 短行用例红。
-- [ ] 物化(今天只建 IP 库):
+- [ ] 物化(脚本已自动走 `rebuild_with_keys` 建证据索引,并断言证据索引指针
+  `.strkeys.lmdb.ptr` 为有效整数纪元、打印 `ptr(keys)` 与 `count(keys)`;缺失则跳过哨兵、
+  先印回滚指引后非零退出):
 
 ```bash
 IP_RADAR_DATA_DIR=<repo>/.eval-gate-mirror bash scripts/materialize_source.sh <name>
 ```
 
-- [ ] 手工补建证据索引(物化脚本修好之前必做;它走 `rebuild_with_keys`):
-
-```bash
-cd backend && IP_RADAR_DATA_DIR=<repo>/.eval-gate-mirror python -m ipdb._rebuild_child <name>
-```
-
-- [ ] 核对三样:`<数据文件名>.strkeys.lmdb.ptr` 在;`.count` 等于日志
+- [ ] 核对脚本输出三样:`ptr(keys)=<纪元>` 在;`count(keys)` 等于日志
   `rebuild … keys committed: epoch=… keys=N` 里的 N;汇总日志
   `keys harvest: rows= accepted= rejected= top=…` 前三名拒绝原因逐个说得通。
-- [ ] 哨兵照跑,要 20/20;但它只回查 IP,对域名 / URL / 文件哈希的行什么都不证明。
-- [ ] 手工抽 20 个查询对象回查(哨兵缺的那条腿):从原始文件各抽几个域名 / URL /
-  文件哈希,整理成标准写法,走 `GET /api/lookup?q=<标准写法>` 或 `Registry.lookup_key`,
-  要能回本源自己的证据;再抽几个不存在的,要回空。
+- [ ] 哨兵照跑:同时产出 IP 行与域名 / URL / 文件哈希行的源,`--sentinel` 已同时抽
+  20 个 IP 与 20 个查询对象回查(输出里 `sentinel:` 与 `sentinel-keys:` 两行都要
+  20/20 pass=True);只带域名 / URL / 文件哈希、不带 IP 行的源走查询对象腿。
 - [ ] 接入关与矩阵闸照普通源跑(命令见 `SKILL.md` Phase 4);独占率探针只认 IP,纯
   域名 / URL / 文件哈希的源在报告里写「不适用」,不拿 0 当读数。
 - [ ] 给现有源补 `has_keys` 的(全新源没有「改前」,跳过):改前改后各重建一次,逐键逐值
   比 + `backend/scripts/bench_lookup.py` 逐字节比,证明 IP 证据没变。
 
-## 已知不覆盖面(截至 2026-12-11)
+## 已知不覆盖面(截至 2026-12-12)
 
-- 物化脚本不建证据索引(地图票 #1010 的 T2);上面第 6 节的手工补跑在脚本修好之前是必做步。
 - 证据索引缓存盘保温:#988。
 - 证据索引落后自动补建与排程:#989。
 - 镜像对齐闸对 `.strkeys.lmdb*` 一族的真实行为:#990。

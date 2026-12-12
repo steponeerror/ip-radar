@@ -576,9 +576,9 @@ def test_equality_gate_single_source(tmp_path):
     src = _install(tmp_path, ROWS_GATE)
     base = _strkeys.keys_base(src)
     for (kind, name), entries in reference_index(ROWS_GATE).items():
-        mode = "family" if kind == "family" else "domain"
+        mode = kind      # R1a(#1052)起 kind 即 mode(family/domain/ip_host)
         out = _rev(mode, name)
-        if kind == "domain" and len(entries) > 5000:
+        if kind in ("domain", "ip_host") and len(entries) > 5000:
             continue
         assert out["total"] == len(entries), (kind, name)
         got = _page_all(mode, name)
@@ -591,8 +591,8 @@ def test_equality_gate_two_sources(tmp_path):
     src_b = _make_source(tmp_path, ROWS_GATE, name="srcB", filename="b.csv")
     _registry.install_sources([src_a, src_b])
     for (kind, name), entries in reference_index(ROWS_GATE).items():
-        mode = "family" if kind == "family" else "domain"
-        if kind == "domain" and len(entries) > 5000:
+        mode = kind      # R1a(#1052)起 kind 即 mode(family/domain/ip_host)
+        if kind in ("domain", "ip_host") and len(entries) > 5000:
             continue
         got = _page_all(mode, name)
         want = (_flat_entries(entries, "srcA")
@@ -621,3 +621,185 @@ def test_source_info_non_keyed_no_key(tmp_path):
     info = _registry.source_info(src)
     assert "reverse_index" not in info
     assert "reverse_index" not in json.dumps(info)
+
+
+# ── R1a(#1052):mode="ip_host"(主机是 IP 的 URL → 那个地址)──
+
+def _ip_host_rows(n, ip="200.14.250.72"):
+    return [(f"http://{ip}/p{i}.bin", {"malware_name": None,
+                                       "last_seen": None})
+            for i in range(n)]
+
+
+def test_ip_host_multi_source_merge_order_and_paging(tmp_path):
+    """IPv4 正常查询:多源合并顺序(源序、源内规范键序)、翻页不重
+    不漏、逐项等于 reference_index 的 ("ip_host", ip)。"""
+    rows = [
+        ("http://200.14.250.72/b.bin", {"malware_name": None,
+                                        "last_seen": None}),
+        ("http://200.14.250.72/a.bin",
+         {"malware_name": "Mozi", "last_seen": "2026-01-01T00:00:00+00:00"}),
+        ("http://200.14.250.72/c.bin",
+         {"malware_name": "win.vidar", "last_seen": None}),
+        ("http://[2001:db8::5]/x", {"malware_name": None, "last_seen": None}),
+        ("a.example.com", {"malware_name": None, "last_seen": None}),
+    ]
+    src_a = _make_source(tmp_path, rows, name="srcA", filename="a.csv")
+    src_b = _make_source(tmp_path, rows, name="srcB", filename="b.csv")
+    _registry.install_sources([src_a, src_b])
+    out = _rev("ip_host", "200.14.250.72", limit=2)
+    assert out["status"] == "ok"
+    assert out["total"] == 6          # 每源 3 条网址键 × 2 源
+    ref = reference_index(rows)[("ip_host", "200.14.250.72")]
+    want = (_flat_entries(ref, "srcA") + _flat_entries(ref, "srcB"))
+    got = []
+    offset = 0
+    sizes = []
+    while True:
+        page = _rev("ip_host", "200.14.250.72", offset=offset, limit=2)
+        if not page["items"]:
+            break
+        sizes.append(page["returned"])
+        got.extend(_items(page))
+        offset += page["returned"]
+    assert sizes == [2, 2, 2]
+    assert got == want
+    # 跨源同键是预期(同一证据在两个源都见过),唯一性只在单源内成立
+    assert len(set(k for _t, k, s, _l in got if s == "srcA")) == 3
+    assert _rev("ip_host", "200.14.250.72", offset=6)["items"] == []
+
+
+def test_ip_host_ipv6_uncompressed_uppercase_hits_same_entry(tmp_path):
+    """读侧入口规范化:未压缩 / 大写 IPv6 查询命中同一压缩小写入口。"""
+    rows = [("http://[2001:db8::1]/x", {"malware_name": None,
+                                        "last_seen": None})]
+    _install(tmp_path, rows)
+    plain = _rev("ip_host", "2001:db8::1")
+    for entry in ("2001:0DB8:0000:0000:0000:0000:0000:0001",
+                  "2001:DB8::1"):
+        out = _rev("ip_host", entry)
+        assert (out["status"], out["total"], out["returned"]) == \
+            ("ok", 1, 1), entry
+        assert _items(out) == _items(plain) == \
+            [("url", "http://[2001:db8::1]/x", "fakekeys", "")]
+
+
+def test_ip_host_cap_5000_exact_ok(tmp_path):
+    _install(tmp_path, _ip_host_rows(5000))
+    out = _rev("ip_host", "200.14.250.72")
+    assert (out["status"], out["total"], out["returned"]) == \
+        ("ok", 5000, 200)
+    seen = 0
+    offset = 0
+    while True:
+        page = _rev("ip_host", "200.14.250.72", offset=offset, limit=200)
+        if not page["items"]:
+            break
+        seen += page["returned"]
+        offset += page["returned"]
+    assert seen == 5000
+
+
+def test_ip_host_cap_5001_blocked(tmp_path):
+    _install(tmp_path, _ip_host_rows(5001))
+    out = _rev("ip_host", "200.14.250.72")
+    assert (out["status"], out["total"], out["returned"]) == \
+        ("blocked", 5001, 0)
+    assert out["items"] == []
+    src_item = out["sources"][0]
+    assert src_item["indexed"] is True and src_item["count"] == 5001
+
+
+def test_ip_host_cap_blocked_reads_no_page(tmp_path, monkeypatch):
+    _install(tmp_path, _ip_host_rows(5001))
+
+    def _boom(*a, **k):
+        raise AssertionError("read_entry_page must not be called when blocked")
+
+    monkeypatch.setattr(_strkeys, "read_entry_page", _boom)
+    out = _rev("ip_host", "200.14.250.72")     # 不抛即过
+    assert out["status"] == "blocked"
+
+
+def test_ip_host_cap_cross_source_sum_blocked(tmp_path):
+    a = _make_source(tmp_path, _ip_host_rows(3000), name="srcA",
+                     filename="a.csv")
+    b = _make_source(tmp_path, _ip_host_rows(3000), name="srcB",
+                     filename="b.csv")
+    _registry.install_sources([a, b])
+    out = _rev("ip_host", "200.14.250.72")
+    assert (out["status"], out["total"]) == ("blocked", 6000)
+
+
+def test_ip_host_exclude_removes_one_keeps_total(tmp_path):
+    rows = _ip_host_rows(5)
+    _install(tmp_path, rows)
+    ref = reference_index(rows)[("ip_host", "200.14.250.72")]
+    second = ref[1][1]
+    out = _rev("ip_host", "200.14.250.72", exclude=second)
+    assert out["total"] == 5
+    assert out["returned"] == 4
+    assert all(i["key"] != second for i in out["items"])
+
+
+def test_ip_host_allowed_sources_scope(tmp_path):
+    rows = _ip_host_rows(4)
+    a = _make_source(tmp_path, rows, name="srcA", filename="a.csv")
+    b = _make_source(tmp_path, _ip_host_rows(2), name="srcB",
+                     filename="b.csv")
+    _registry.install_sources([a, b])
+    out = _rev("ip_host", "200.14.250.72",
+               allowed_sources=frozenset({"srcA"}))
+    assert out["total"] == 4
+    assert [s["source"] for s in out["sources"]] == ["srcA"]
+    assert {i["source"] for i in out["items"]} == {"srcA"}
+
+
+def test_ip_host_not_built_and_partial(tmp_path, monkeypatch):
+    # 开关关着建 → 未建(整表换成它一个,与 _install 同口径)
+    a = _make_source(tmp_path, _ip_host_rows(2), name="srcA",
+                     filename="a.csv", monkeypatch=monkeypatch, switch="0")
+    _registry.install_sources([a])
+    out = _rev("ip_host", "200.14.250.72")
+    assert (out["status"], out["total"], out["returned"]) == \
+        ("not_built", 0, 0)
+    assert out["sources"] == [
+        {"source": "srcA", "indexed": False, "reason": "not_built"}]
+    # 一源建一源未建 → partial,已建那段照回(a 是开关关着建的;
+    # 先把开关环境变量刪掉,b 才按缺省开关建)
+    monkeypatch.delenv(_revindex.SWITCH_ENV, raising=False)
+    b = _make_source(tmp_path, _ip_host_rows(2), name="srcB",
+                     filename="b.csv")
+    _registry.install_sources([a, b])
+    out = _rev("ip_host", "200.14.250.72")
+    assert out["status"] == "partial"
+    assert out["total"] == 2
+    by = {s["source"]: s for s in out["sources"]}
+    assert by["srcB"]["indexed"] is True and by["srcB"]["count"] == 2
+    assert by["srcA"] == {"source": "srcA", "indexed": False,
+                          "reason": "not_built"}
+
+
+def test_ip_host_no_psl_version_and_no_recheck(tmp_path, monkeypatch):
+    """mode="ip_host" 不查 index_meta、不带 psl_version、不走 PSL 复核
+    (这三件都只属于主域名模式)。"""
+    rows = _ip_host_rows(3)
+    _install(tmp_path, rows)
+
+    def _boom(*a, **k):
+        raise AssertionError("ip_host mode must not consult the PSL")
+
+    monkeypatch.setattr(_psl, "registrable_domain", _boom)
+    out = _rev("ip_host", "200.14.250.72")
+    assert out["status"] == "ok"
+    assert "psl_version" not in out
+    assert "psl_version" not in out["sources"][0]
+    assert out["returned"] == 3
+
+
+@pytest.mark.parametrize("entry", ["not-an-ip", "", "example.com",
+                                   "fe80::1%eth0"])
+def test_ip_host_invalid_entry_valueerror(tmp_path, entry):
+    _install(tmp_path, _ip_host_rows(2))
+    with pytest.raises(ValueError):
+        _rev("ip_host", entry)

@@ -8,7 +8,7 @@
 - 第二层「缺省不漂」:asdict(load_config(argv)) == 快照 —— 改旗标缺省、
   `type=`、`dest` 名当场红。快照 = 第①笔「纯移动」后的 parser 输出。
 
-夹具 25 条 argv 全部取自仓内真实调用形态(月轮 LEG_ORDER 14 腿 / gate
+夹具 29 条 argv 全部取自仓内真实调用形态(P2-5:四条 keyed 用例加入后 25→29)(月轮 LEG_ORDER 14 腿 / gate
 族 / materialize_source.sh / 排他率探针 / ops measurement.mjs /
 _eval_manager.py / 契约 runner 覆盖)。
 
@@ -69,6 +69,13 @@ _ARGV_CASES: list[tuple[str, list[str]]] = [
     ("exclusive-feed", ["--exclusive", "/tmp/x/feed.txt"]),
     ("exclusive-feed-seed-json", ["--exclusive", "/tmp/x/feed.txt",
                                   "--seed", "7", "--json"]),
+    # 键重合探针 / 键证据记分卡(#1012 E0/E1)
+    ("keyed-overlap-feed", ["--keyed-overlap", "/tmp/x/feed.txt"]),
+    ("keyed-overlap-feed-seed-json", ["--keyed-overlap", "/tmp/x/feed.txt",
+                                      "--seed", "7", "--json"]),
+    ("keyed-scorecard", ["--keyed-scorecard"]),
+    ("keyed-scorecard-asof-json", ["--keyed-scorecard", "--asof",
+                                   "1767225600", "--json"]),
     # ops measurement.mjs(矩阵扫描 / 锚巡检,均带 --json)
     ("matrix-scan-json-assets", ["--matrix-scan", "--json",
                                  "--assets-dir", "/tmp/x/data/eval/assets"]),
@@ -112,7 +119,7 @@ def test_eval_config_is_frozen():
 
 
 def test_eval_config_has_exactly_parser_fields():
-    """字段集合 = 解析结果键集合(35 个,不多不少,名字逐字 = dest)。"""
+    """字段集合 = 解析结果键集合(38 个,不多不少,名字逐字 = dest)。"""
     ns = vars(build_parser().parse_args([]))
     assert set(EvalConfig.__dataclass_fields__) == set(ns)
 

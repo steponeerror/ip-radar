@@ -8,8 +8,12 @@ tls.txt 实抓为 0 字节(合法空)。
 """
 from pathlib import Path
 
+import pytest
+
+import ipdb._sources.echelon as echelon_module
 from ipdb._sources.echelon import EchelonSource, _SLUGS
 from ipdb._sources.echelon import ECHELON_MAP
+from ipdb._sources._download import CancelToken, CancelledError
 
 # verbatim from /tmp/echelon-full (2026-11-22 snapshot)
 TAG_SSH_BRUTE = "1.214.214.114\n1.238.106.229\n2.57.121.25\n"
@@ -259,6 +263,39 @@ def test_download_cancel_leaves_no_scratch(tmp_path: Path):
             src.download(token=token)
     assert old.read_text() == "1.2.3.4\n"
     assert not (src._path / "ssh-bruteforcer.txt.dl").exists()
+
+
+@pytest.mark.parametrize("victim", _SLUGS)
+def test_download_cancel_inside_fetch_propagates(tmp_path, monkeypatch, victim):
+    """#1022(#1020 评审备注 B-13,#835 cloud_ranges 判例):取消落在任一份
+    下载流中 → CancelledError 原样上抛、不折进 failed(_SLUGS 61 份参数化
+    逐份钉住)。变异:删掉内层 except CancelledError 三行 → 受害者 =
+    末份(wordpress-enumeration)的参数红(取消被折进 failed,download
+    正常返回,旧文件被替换、哨兵被改写);受害者非末份的参数由循环顶
+    预检钉住 token 透传。哨兵钉「不清不写」:取消后 last_partial_failure /
+    last_partial_errors 不被重写(S-1,保留上一轮语义)。打桩走公开缝
+    echelon_module.download_file(模块级公开名字,不算私名 patch)。"""
+    old = {slug: f"OLD-{slug}\n" for slug in _SLUGS}
+    src = _write(tmp_path, old)
+    token = CancelToken()
+
+    def fake_dl(url, dest, token=None, headers=None, **kw):
+        slug = url.rsplit("/", 1)[-1]
+        if slug == victim:
+            token.cancel()
+            raise CancelledError(f"cancelled inside fetch: {slug}")
+        Path(dest).write_bytes(f"NEW-{slug}\n".encode("utf-8"))
+
+    monkeypatch.setattr(echelon_module, "download_file", fake_dl)
+    src.last_partial_failure = ["sentinel"]       # S-1:取消不清也不写
+    src.last_partial_errors = {"sentinel": "sentinel"}
+    with pytest.raises(CancelledError):
+        src.download(token=token)
+    for slug in _SLUGS:
+        assert (src._path / f"{slug}.txt").read_text(encoding="utf-8") == old[slug]
+    assert not list(src._path.glob("*.dl"))       # scratch 清干净
+    assert src.last_partial_failure == ["sentinel"]
+    assert src.last_partial_errors == {"sentinel": "sentinel"}
 
 
 def test_download_serial_politeness_no_concurrency(tmp_path: Path):
