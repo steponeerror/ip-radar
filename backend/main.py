@@ -41,6 +41,7 @@ from ipdb import _warm as _ipdb_warm  # lifespan 起/停保温线程(#620)
 from ipdb._cidr import expand_inputs
 from ipdb import _registry as _ipdb_registry
 from ipdb import _keys as _ipdb_keys   # #678 B3:单键识别
+from ipdb import _related as _ipdb_related  # #1054 R2:统一关系查询层
 from ipdb import _psl as _ipdb_psl     # #678 B3:公共后缀表预热(B1 评审 E)
 from ipdb import _revindex as _ipdb_revindex   # #1032:反查读侧入口名归类判定
 from ipdb._sources import _lmdb as _ipdb_src_lmdb   # #909 读者句柄关闭口(lifespan shutdown 调)
@@ -78,7 +79,7 @@ from ipdb._api_models import (
     OpsItemOut, OpsItemsOut,
     SourceInfoOut,
     KeyRefOut, LookupKeyOut, RelationRefOut, ResolverOut,
-    PslVersionOut, ReverseGroupOut, ReverseLookupOut,
+    PslVersionOut, RelatedLookupOut, ReverseGroupOut, ReverseLookupOut,
     TaskAcceptedOut,
     TasksSnapshotOut, TokenSetIn, TokenStatusOut,
     UpdateAcceptedOut, UpdateDbOut, UpdateStateOut, VersionOut,
@@ -1258,12 +1259,14 @@ async def update_db_resume():
 # 两个路由必须写在 /api/lookup/{ip} 之前:Starlette 按声明顺序匹配,
 # 写在后面会被动态段吃掉(by-family 被当 IP,回 400 invalid_ip)。
 
-def _reverse_paging(request: Request) -> tuple[int, int, str | None]:
-    """反查两个路由共用的 offset / limit / exclude 解析(#1032 §6.5)。
+def _paging_window(request: Request) -> tuple[int, int]:
+    """统一关系端点与反查两路由共用的 offset / limit 解析(#1054 R2
+    抽出;_reverse_paging 在它上面加 exclude,不复制)。
     每页上限按「这次请求带没带 key」在路由层夹:匿名 50、带 key 200
     (2026-12-10 裁决第四轮第 7 条);Registry.reverse_lookup 只守硬上
-    限 200。limit 超上限夹到上限不报错;回应里的 limit 恒为夹后的值。
-    exclude 必须是规范键(recognize 后 value 原样回来)。"""
+    限 200。limit 超上限夹到上限不报错;<1 / 非整数 400 invalid_key;
+    offset 缺省 0,<0 / 非整数 400 invalid_key。回应里的 limit 恒为夹
+    后的值。"""
     cap = 50 if getattr(request.state, "api_key_sub", None) is None else 200
     raw = request.query_params.get("limit")
     if raw is None:
@@ -1290,6 +1293,14 @@ def _reverse_paging(request: Request) -> tuple[int, int, str | None]:
         if offset < 0:
             raise ApiError(ErrorCode.invalid_key,
                            f"invalid offset: {raw}")
+    return offset, limit
+
+
+def _reverse_paging(request: Request) -> tuple[int, int, str | None]:
+    """反查两个路由共用的 offset / limit / exclude 解析(#1032 §6.5;
+    #1054 起分页半段抽到 _paging_window 与统一关系端点共用)。exclude
+    必须是规范键(recognize 后 value 原样回来)。"""
+    offset, limit = _paging_window(request)
     raw = request.query_params.get("exclude")
     if raw is None:
         return offset, limit, None
@@ -1391,6 +1402,49 @@ async def lookup_by_domain(request: Request):
     return result
 
 
+@app.get("/api/lookup/related", response_model=RelatedLookupOut,
+          response_model_exclude_none=True,
+          dependencies=[*_QUERY_AUTH_DEPS],
+          responses={"400": {"model": ErrorEnvelope,
+                             "description": "missing or invalid q / kind / "
+                                            "offset / limit"},
+                     "429": {"model": ErrorEnvelope,
+                             "description": "rate limit exceeded"},
+                     **_ERRS_READY})
+@_ipdb_ratelimit.keyed_query_limit()
+@_ipdb_ratelimit.anon_reverse_limit()
+async def lookup_related(request: Request):
+    """统一关系端点(#678 关系层 R2,#1054;设计
+    docs/reports/2026-12-11-678-design-backlog/relations/design.md §4,
+    查询层 ipdb/_related.py)。四种查询对象同一个入口,一次回所有适用的
+    关系种类(各带状态与一页条目);要翻某一种的后续页带 kind=/offset=/
+    limit=。关系不传判决,条目上的对象都能直接喂给 GET /api/lookup?q=;
+    限流与两个反查端点共用桶(匿名 6/min、带 key 60/min),不新开。
+    路由必须声明在 /api/lookup/{ip} 之前(Starlette 按声明序匹配,
+    写在后面会被动态段吃掉,同 by-family / by-domain 两路由的注释)。"""
+    q = request.query_params.get("q")
+    target = _ipdb_related.recognize_target(q)
+    if target is None:
+        raise ApiError(ErrorCode.invalid_key, f"unrecognized key: {q}")
+    kind = request.query_params.get("kind")
+    if kind is None:
+        # 概览模式不带翻页参数(每组固定回一页前 20 条);带了就拒,
+        # 免得调用方误以为翻的是全部种类的合并清单。
+        if "offset" in request.query_params or "limit" in request.query_params:
+            raise ApiError(ErrorCode.invalid_key,
+                           "offset and limit require kind")
+        offset, limit = 0, _ipdb_related.DEFAULT_GROUP_LIMIT
+    else:
+        kind = kind.strip()
+        if not kind or kind not in _ipdb_related.applicable_kinds(target):
+            raise ApiError(ErrorCode.invalid_key,
+                           f"kind not applicable: {kind}")
+        offset, limit = _paging_window(request)
+    return await asyncio.to_thread(
+        _ipdb_related.query_related, target, kind=kind, offset=offset,
+        limit=limit, allowed_sources=_scope_fset(request))
+
+
 @app.get("/api/lookup/{ip}", response_model=LookupResultOut,
           dependencies=[*_QUERY_AUTH_DEPS],
           responses={"400": {"model": ErrorEnvelope,
@@ -1430,20 +1484,16 @@ async def lookup_single(request: Request, ip: str):
 def _key_related(key) -> list[dict]:
     """related 列表(#678 契约 §3,切法一只有 0 或 1 条):键是域名
     → 取键本身当主机名;键是 URL → 取 URL 的主机名。哈希键恒 []。
-    主机名 / IP / 各段全数字的排除与主域名计算在 _revindex.host_of +
-    registrable_of(#1032 K2 收重:规则四「算主域名的函数只此一份」;
-    K1 的 test_parity_with_key_related 照旧钉着两处一致);这里只多
-    「注册域等于主机名本身就是没有关系」这一条。"""
-    host, _why = _ipdb_revindex.host_of(key.type, key.value)
-    if host is None:                      # 哈希、取不到主机、主机是 IP、各段全数字
+    主机名 / IP / 各段全数字的排除与主域名计算在 _related.subdomain_parent
+    (规则四「算主域名的函数只此一份」;#1054 R2 起本函数只是把判定
+    抽到 _related.py,与统一关系端点的 subdomain-of 组共用同一份,
+    test_parity_with_key_related 照旧钉着两处一致);那里也管「注册域
+    等于主机名本身就是没有关系」这一条。"""
+    parent = _ipdb_related.subdomain_parent(key.type, key.value)
+    if parent is None:
         return []
-    registrable, why = _ipdb_revindex.registrable_of(host)
-    canon = _ipdb_keys.normalize_domain(host)
-    if (why != "ok" or registrable is None or canon is None
-            or registrable == canon):
-        return []   # IP 字面量主机 / 归一化失败 / 已是注册域:无关系
     # 时间/观察数/触发器切法一恒 null(关系层存储是切法二)
-    return [{"type": "domain", "value": registrable,
+    return [{"type": "domain", "value": parent,
              "relation": "subdomain-of", "first_seen": None,
              "last_seen": None, "observations": None, "trigger": None}]
 

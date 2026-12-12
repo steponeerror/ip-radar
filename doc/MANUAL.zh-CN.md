@@ -266,7 +266,7 @@ python -m ipdb._eval --help           # 全部旗标(temporal、demand、readout
 |---|---|---|
 | 匿名(按 IP) | 批量查询(`query/stream`、`upload/stream`) | 12 / 分钟 |
 | 匿名(按 IP) | 单查(`lookup/{ip}`、`…/stix`) | 30 / 分钟 |
-| 匿名(按 IP) | 反查(`lookup/by-family`、`lookup/by-domain`) | 6 / 分钟,每页最多 50 条 |
+| 匿名(按 IP) | 反查(`lookup/by-family`、`lookup/by-domain`、`lookup/related`) | 6 / 分钟,每页最多 50 条 |
 | API key(按 key) | 全部查询端点(含反查),共享一桶 | 60 / 分钟 |
 | 任何人(按 IP) | 管理台登录尝试 | 5 / 分钟 |
 
@@ -278,7 +278,8 @@ python -m ipdb._eval --help           # 全部旗标(temporal、demand、readout
 |---|---|---|
 | `GET /api/lookup/{ip}` | 单查——完整融合结果 | key |
 | `GET /api/lookup/{ip}/stix` | 同上,STIX 2.1 bundle | key |
-| `GET /api/lookup?q=<查询对象>` | 单查——域名 / URL / 文件哈希;IP 也可以。返回 `key` / `result` / `related` / `resolver` | key |
+| `GET /api/lookup?q=<查询对象>` | 单查——域名 / URL / 文件哈希;IP 也可以。返回 `key` / `result` / `related` / `resolver`。`related` / `related_objects` 只是单查回应里顺带的两小段;全部关系在 `GET /api/lookup/related` | key |
+| `GET /api/lookup/related?q=<查询对象>` | 一个查询对象(IP / 域名 / URL / 文件哈希)的全部关系——每种适用的关系一组,各带状态与一页条目;翻某一种的后续页带 `kind=`、`offset`、`limit`(≤ 200)。条目 = 方向 + 动词 + 对象 + 来源,不带判定;每个 `target` 都能直接喂给 `GET /api/lookup?q=` | key |
 | `GET /api/stix?q=` | 任意查询对象(IP / 域名 / URL / 哈希)的 STIX 2.1 bundle(对象种类见[导出](#4-导出)) | key |
 | `GET /api/lookup/by-domain?q=<域名或 URL>` | 反查——`q` 的主域名名下被检举过的全部查询对象。只回键,不带判定。分页(`offset`、`limit` ≤ 200;`exclude` 用来排掉出发的那个键) | key |
 | `GET /api/lookup/by-family?name=<家族名>` | 反查——带着这个恶意软件家族名的全部查询对象,按原串精确匹配。回应形状同上 | key |
@@ -361,6 +362,30 @@ curl -s -H "Authorization: Bearer $KEY" "http://127.0.0.1:8000/api/lookup/by-dom
 `status` 的取值:`ok`(范围内的源都建了反查索引)、`partial`(有的源还没建,或者读的时候复核丢了几条,或者有索引是按另一版公共后缀列表建的)、`not_built`(都没建;每个带键源在自己下次刷新时建)、`blocked`(主域名下的键超过 5,000 个——多人共用的托管地址,比如 `raw.githubusercontent.com`;只回 `total`)、`excluded`(`unknown` / `unknown_loader` 不算家族)、`no_domain`(`q` 算不出主域名)。`total` 是索引里的条数,被排除的那个键也算在里面;按主域名反查的回应里,每个已建的源带一格 `psl_version`,是它的索引建的时候用的那一版公共后缀列表;顶层 `psl_version.index_matches_current` 为 `true` 表示范围内的索引都是用这一版自带的列表建的。为 `false` 时,那些索引是按另一版列表(或者不知道哪一版)分组的,那个源重建之前,个别键可能归在别的主域名下。不接受 IP 地址(回 `400 invalid_key`)。匿名每分钟 6 次、每页最多 50 条。
 
 网页上的反查入口(#1033):详情面板里,证据行上的家族名可以点——点开列出带着同一个家族名的其他查询对象,再点一下收起(`unknown`、`unknown_loader` 不算家族名,不可点);域名和 URL 行另有一段,点「查看」列出同一主域名下的其他被检举查询对象。超过 5,000 条的主域名只给总数;数据源还没建反查索引时列不出来,到「数据源」页让源更新一次之后才有。每段首屏最多 50 条(网页是匿名),点「再取一页」取下一页;点列表里的一条,就是把它填进输入框、发一次新的单查。反查匿名每分钟 6 次,查询太频繁时页面会提示等一会儿再试。
+
+一次要全一个查询对象的关系——统一关系端点按对象类型回「适用的每种关系一组」(IP 是 `resolved-by` / `urls-at` / `family`;域名是 `subdomain-of` / `resolves-to` / `alias` / `subdomains` / `aliased-by` / `family`;URL 和文件哈希各是自己的子集)。关系只说明两个对象之间见过的事实;对方是不是恶意的,要看它自己的查询。翻某一种的后续页带 `kind=`、`offset`、`limit`:
+
+```bash
+curl -s -H "Authorization: Bearer $KEY" "http://127.0.0.1:8000/api/lookup/related?q=203.0.113.7"
+```
+
+```json
+{
+  "key": {"type": "ipv4", "value": "203.0.113.7", "raw": "203.0.113.7"},
+  "groups": [
+    {"kind": "resolved-by", "status": "off", "source_kind": "dns",
+     "returned": 0, "items": []},
+    {"kind": "urls-at", "status": "ok", "source_kind": "revindex",
+     "total": 1, "offset": 0, "limit": 20, "returned": 1,
+     "items": [{"direction": "in", "relation": "hosted-on",
+                "target": {"type": "url", "value": "http://203.0.113.7/p.exe"},
+                "source": "urlhaus", "last_seen": "2026-12-09T00:00:00Z"}]},
+    {"kind": "family", "status": "not_built", "source_kind": "revindex", "returned": 0, "items": []}
+  ]
+}
+```
+
+这里每组的 `status` 在上面反查那几个取值之外多五种:`off`(自带的递归解析器没配置,解析类关系不可用)、`invalid`(解析器配置写错了——和「没配置」是两件事,详情看 `/api/db-status`)、`loading`(解析器的内存索引还在折,稍后再查)、`pending`(解析器已配置且可达,但第一轮解析还没跑完)、`not_applicable`(这个问题对这个对象不适用,比如主机已经是 IP 的 URL 查 `resolves-to`,或者 `co.uk` 这类公共后缀本身查 `subdomains`)。空的字段不出现:没有页的组不带 `total` / `offset` / `limit`,写法现算的关系(比如 `subdomain-of`)不带时间。
 
 管理会话——登录种下 HttpOnly cookie(204 无 body);保留 cookie jar:
 
