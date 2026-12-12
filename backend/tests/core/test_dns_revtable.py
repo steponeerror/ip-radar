@@ -908,11 +908,15 @@ def test_p2_5_argument_validation_and_module_forwarders(tmp_path):
         obs.aliases_for_name("x.example", offset=True)
     with pytest.raises(ValueError):
         obs.aliases_for_name("x.example", limit=True)
-    # 模块级薄转发真的各调一次(P2-5):默认单例未折盘,回 loading 态;
-    # 非法入参同样抛 ValueError
+    # 模块级薄转发真的各调一次(P2-5):地址 / 名字都不在表里,回 0 条、
+    # 空列表。状态看默认单例当时折没折盘——全量下别的用例(起 lifespan
+    # 的那些)可能已经把单例起起来并折完,那时回 ok;没起过回 loading。
+    # 两种都说明问到了默认索引(#1098 CI 偶红,2026-12-12)。
     try:
-        assert obs.names_for_address("1.2.3.4") == ("loading", 0, [])
-        assert obs.aliases_for_name("x.example") == ("loading", 0, [])
+        for got in (obs.names_for_address("1.2.3.4"),
+                    obs.aliases_for_name("x.example")):
+            assert got[1:] == (0, []), got
+            assert got[0] in ("loading", "ok"), got
         with pytest.raises(ValueError):
             obs.names_for_address(123)
     finally:
