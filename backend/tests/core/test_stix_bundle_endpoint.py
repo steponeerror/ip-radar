@@ -17,7 +17,7 @@ from fastapi.testclient import TestClient
 
 import main
 from conftest import SAME_ORIGIN
-from ipdb import _apikeys, _auth, _registry
+from ipdb import _apikeys, _auth, _dns_obs, _registry
 from ipdb._sources._base import CsvSource
 
 try:
@@ -204,7 +204,8 @@ class _ThreadSpyKeySrc(_KeySrc):
         return super().query_key(key)
 
 
-def test_bundle_assembly_off_event_loop(client, key_env, tmp_path):
+def test_bundle_assembly_off_event_loop(client, key_env, tmp_path,
+                                      monkeypatch):
     """修批2 建议改1(D4 复审,2026-12-12):新端点的 _lookup_key_out
     装配(慢路可能读键库)在 to_thread 里跑,不在事件循环线程(V-E
     的红位:去掉 to_thread,两处线程 id 相同)。事件循环线程的 id 用
@@ -212,6 +213,13 @@ def test_bundle_assembly_off_event_loop(client, key_env, tmp_path):
     线程的 id 从计数源的 query_key 采(受限密钥让慢路真跑;计数源不在
     密钥范围,主路问不到它)。同款断言在老端点 = test_lookup_
     resolutions.test_lookup_assembly_off_event_loop。"""
+    # 自给自足:本文件的 client 夹具不进 lifespan,单跑时默认折索引是
+    # 新建的、loading 态,惰性慢路根本不会被问到(之前绿是靠别的用例
+    # 跑过 lifespan 后泄漏的 ready 态单例;D4 修批 2 复审必须改 1,
+    # 2026-12-12)。这里注入一个空目录、同步折完(ready)的索引。
+    idx = _dns_obs.DnsObsIndex(data_dir=tmp_path / "empty-obs")
+    idx.load_window()
+    monkeypatch.setattr(_dns_obs, "get_default_index", lambda: idx)
     asyncio.run(_auth.init_auth_db())
     _, token = asyncio.run(_apikeys.issue_key(
         "d4-fix2-bundle", sources=["keysrc"]))
