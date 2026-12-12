@@ -9,8 +9,10 @@ archive / has_archive,设计稿 §2.6)。本模块只管三件事:目录布局�
 design.md §1(存什么、放哪)、§2.2/§2.4(两张表与体积);任务书 §4。
 """
 import json
+import logging
 import os
 import struct
+from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import NamedTuple
@@ -44,6 +46,9 @@ _DIGEST_LEN = {1: 16, 2: 20, 3: 32, 4: 64}
 _STATS_STRUCT = struct.Struct(">HHIHBHI")
 ROUNDS_CAP = 0xFFFF
 ROW_COUNT_CAP = 255           # 封顶;255 = 255 或更多
+
+
+_log = logging.getLogger(__name__)
 
 
 class RetentionError(Exception):
@@ -315,3 +320,89 @@ def write_meta(root: Path, meta: dict) -> None:
     Path(root).mkdir(parents=True, exist_ok=True)
     p = meta_path(root)
     os.replace(_lmdb._write_staged(p, canonical_json(meta).decode("utf-8")), p)
+
+
+# ── _lag.json:失败登记(H2,#1043)───────────────────────────
+
+@contextmanager
+def _lag_lock(root: Path):
+    """<root>/_lag.lock 独立短锁(毫秒级)。绝不能复用 hash-retention/lock:
+    apply_round 若因等主锁超时(RetentionBusy)失败,记 _lag.json 再等
+    主锁就是二次卡死——失败登记必须永远走得通。形制照 _index.exclusive
+    (flock 挂 open file description,进程死即释放;锁文件常驻不删)。"""
+    import fcntl
+
+    root.mkdir(parents=True, exist_ok=True)
+    fd = os.open(root / "_lag.lock", os.O_CREAT | os.O_RDWR, 0o644)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+        except OSError:
+            pass
+        os.close(fd)
+
+
+def _read_lag_unlocked(lp: Path) -> dict:
+    """持锁 / 单线程读 _lag.json 的共用体:文件缺 = {};解不了或顶层不是
+    dict = 打 WARNING 返回 {}(绝不上抛,/api/db-status 不许 500);
+    值不是 dict 的项滤掉,返回浅拷贝。"""
+    if not lp.exists():
+        return {}
+    try:
+        data = json.loads(lp.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        _log.warning("_lag.json unreadable, treating as empty (%s: %s)",
+                     type(exc).__name__, str(exc)[-200:])
+        return {}
+    if not isinstance(data, dict):
+        _log.warning("_lag.json top level is not an object, treating as empty")
+        return {}
+    return {k: v for k, v in data.items() if isinstance(v, dict)}
+
+
+def read_lag(root: Path | str | None = None) -> dict[str, dict]:
+    """读失败登记 _lag.json(源名 → {epoch, at, error})。文件缺直接
+    {}:绝大多数正常请求只付一次 exists(),零开销。只读,不拿锁——
+    写侧原子替换(os.replace),读者最多读到旧整份或新整份。"""
+    lp = lag_path(Path(root) if root is not None else default_root())
+    return _read_lag_unlocked(lp)
+
+
+def record_lag(root: Path | str, source: str, epoch: int | None, error: str,
+               *, at: datetime | None = None) -> None:
+    """登记一个落后源(留档失败三痕迹之二,设计稿 §3.4)。error 只留尾
+    300 字符(与日志尾摘同口径);原子写(_write_staged + os.replace)。"""
+    lp = lag_path(Path(root))
+    with _lag_lock(lp.parent):
+        data = _read_lag_unlocked(lp)
+        data[source] = {
+            "epoch": epoch,
+            "at": fmt_round(at if at is not None else datetime.now(timezone.utc)),
+            "error": str(error)[-300:],
+        }
+        lp.parent.mkdir(parents=True, exist_ok=True)
+        os.replace(_lmdb._write_staged(lp, canonical_json(data).decode("utf-8")),
+                   lp)
+
+
+def clear_lag(root: Path | str, source: str) -> None:
+    """一个落后源恢复后摘掉它的登记。最后一个落后源摘完直接删文件:
+    H1 的 status() 按 lag_path.exists() 定退出码 1,留一个空 {} 文件会让
+    退出码永远 1。快速路径(文件不在)免建目录免拿锁。"""
+    lp = lag_path(Path(root))
+    if not lp.exists():
+        return
+    with _lag_lock(lp.parent):
+        data = _read_lag_unlocked(lp)
+        if source not in data:
+            return
+        del data[source]
+        if not data:
+            lp.unlink(missing_ok=True)
+        else:
+            os.replace(
+                _lmdb._write_staged(lp, canonical_json(data).decode("utf-8")),
+                lp)

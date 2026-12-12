@@ -22,6 +22,19 @@ from ipdb._hashretention._store import (
     status,
     verify,
 )
+from ipdb._hashretention._layout import (
+    clear_lag,
+    read_lag,
+    record_lag,
+)
+from ipdb._hashretention._hook import (
+    archive_source_keys,
+    join_seed_for_test,
+    lag_warning_line,
+    seed_unarchived_sources,
+    start_seed_background,
+    stop_seed,
+)
 
 __all__ = [
     "FORMAT_VERSION",
@@ -36,4 +49,14 @@ __all__ = [
     "rebuild_from_raw",      # 修批 P2-10:运维三件上包面(给 H2/运维脚本)
     "status",
     "verify",
+    # ── H2(#1043)接入面 ──
+    "clear_lag",
+    "read_lag",
+    "record_lag",
+    "archive_source_keys",
+    "seed_unarchived_sources",
+    "start_seed_background",
+    "stop_seed",
+    "join_seed_for_test",
+    "lag_warning_line",
 ]
