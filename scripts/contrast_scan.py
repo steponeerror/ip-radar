@@ -351,8 +351,8 @@ API_ROUTES = {  # 键 = /api 后的路径段(与 handle_api 的 path 口径一�
     # 命中):当前 / 历史两组、NXDOMAIN 文案、截断提示、底部小字都真进
     # 对比度门(此前桩空手,新表只靠复用已调校色类,门扫不到)。
     "/lookup": {
-        "key": {"type": "domain", "value": "evil.com", "raw": "evil.com"},
-        "result": {"key": "evil.com", "key_type": "domain", "raw": "evil.com",
+        "key": {"type": "domain", "value": "ransom.example.com", "raw": "ransom.example.com"},
+        "result": {"key": "ransom.example.com", "key_type": "domain", "raw": "ransom.example.com",
                    "classifications": {}, "attributes": {}, "threat": {},
                    "error": None},
         "related": [],
@@ -364,7 +364,7 @@ API_ROUTES = {  # 键 = /api 后的路径段(与 handle_api 的 path 口径一�
                                "names": 1, "entries": 4},
                      "last_round": None},
         "resolutions": {
-            "name": "evil.com", "state": "current",
+            "name": "ransom.example.com", "state": "current",
             "last_round_at": "2026-12-11T07:20:00Z",
             "next_round_at": "2026-12-12T08:10:00Z",
             "window_days": 30, "total": 4, "history_total": 55,

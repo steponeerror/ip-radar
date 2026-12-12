@@ -416,6 +416,7 @@
   "result.observable.resolverCurrentUnreachable": "解析器现在连不上,记录可能不更新",
   "result.observable.resolverHistory": "最近一轮没拿到答案,下面是更早的记录",
   "result.observable.resolverPendingNext": "还没有记录;下一轮解析在 {time}",
+  "result.observable.resolverPendingUnreachable": "还没有记录;解析器现在连不上,下一轮重试在 {time}",
   "result.observable.resolverNotInScope": "这个查询对象不在每天解析的名单里",
   "result.observable.resolverLoading": "解析记录还在加载,稍后再看",
   "result.observable.resolverNotApplicable": "这个 URL 的主机直接是 IP,不走解析",

@@ -10,6 +10,7 @@ state 的对应关系矩阵;URL 主机提取。零外网、不 patch 私有符�
 loading 态经公有入口 ipdb._dns_obs.get_default_index 注入折盘中的
 索引(补丁闸不计数:get_default_index 无下划线前缀)。
 """
+import asyncio
 import sys
 import threading
 import time
@@ -21,7 +22,7 @@ from fastapi.testclient import TestClient
 
 import main
 from conftest import SAME_ORIGIN
-from ipdb import _dns_obs
+from ipdb import _auth, _apikeys, _dns_obs
 from ipdb._sources._base import CsvSource
 
 
@@ -185,6 +186,41 @@ def test_pending_via_evidence_store(client):
     assert res["state"] == "pending" and res["records"] == []
 
 
+def _install_keysrc(tmp_path, name, rows):
+    """再加一个假键源(test_stix_keys 的 keysrc-b 同款:装进注册表后
+    query_key 直接读内存行,不需要 LMDB)。"""
+    from ipdb import _registry
+    src = _KeySrc(tmp_path, rows)
+    src.name = name
+    src.filename = f"{name}.csv"
+    _registry.install_sources(list(_registry.sources()) + [src])
+    return src
+
+
+def test_pending_survives_key_source_scope(client, key_env, tmp_path):
+    """修批 P1-2①(V9 的红位):pending 判据不看按调用方密钥源范围
+    过滤后的结果——解析轮收集名单扫的是全部启用带键公开源,不按某把
+    密钥的范围裁剪;只授权 keysrc 的密钥,查只在 keysrc-b 有证据的名字
+    仍是 pending,不是 not_in_scope。"""
+    _install_keysrc(tmp_path, "keysrc-b",
+                    {"other.example": [dict(EVIDENCE)]})
+    asyncio.run(_auth.init_auth_db())
+    _, token = asyncio.run(_apikeys.issue_key("d4-scope", sources=["keysrc"]))
+    r = client.get("/api/lookup", params={"q": "other.example"},
+                   headers={"Authorization": f"Bearer {token}"})
+    assert r.status_code == 200
+    assert r.json()["resolutions"]["state"] == "pending"
+
+
+def test_pending_via_url_host_evidence(client, tmp_path):
+    """修批 P1-2②(V9 的红位):URL 本身无证据、主机域名有证据 →
+    pending(解析目标是主机;改回只看调用方的 result 即红)。"""
+    _install_keysrc(tmp_path, "keysrc-urlhost",
+                    {"urlhost.example": [dict(EVIDENCE)]})
+    res = _lookup(client, "http://urlhost.example/x").json()["resolutions"]
+    assert res["state"] == "pending" and res["name"] == "urlhost.example"
+
+
 def test_not_in_scope_state(client):
     res = _lookup(client, "nowhere.example").json()["resolutions"]
     assert res["state"] == "not_in_scope" and res["records"] == []
@@ -193,13 +229,18 @@ def test_not_in_scope_state(client):
 def test_not_applicable_ip_host_url(client):
     body = _lookup(client, "http://1.2.3.4/x").json()
     res = body["resolutions"]
+    # 修批顺手:URL 两个用例补顶层六键序断言(resolutions 在 related_objects 之后)
+    assert list(body) == ["key", "result", "related", "related_objects",
+                          "resolver", "resolutions"]
     assert res["state"] == "not_applicable"
     assert res["name"] == "http://1.2.3.4/x" and res["records"] == []
 
 
 def test_url_host_extracted_into_name(client):
-    res = _lookup(client, "https://bad.example.com/a/b").json()["resolutions"]
-    assert res["name"] == "bad.example.com"
+    body = _lookup(client, "https://bad.example.com/a/b").json()
+    assert list(body) == ["key", "result", "related", "related_objects",
+                          "resolver", "resolutions"]
+    assert body["resolutions"]["name"] == "bad.example.com"
 
 
 def test_error_state_passthrough(tmp_path, tiny_db):
@@ -242,6 +283,38 @@ def test_loading_state(tmp_path, tiny_db, monkeypatch):
 
 # ── IP / 哈希不带 resolutions 键 ─────────────────────────────────
 
+def test_resolver_state_end_to_end_passthrough(client, monkeypatch):
+    """修批 P1-3(V4 的红位):配了解析器(state=ok)后三处时间字段
+    真透传——resolver 的 checked_at / next_round_at 与 resolutions 的
+    next_round_at 全非空,resolutions 与 resolver 的 next_round_at 相等;
+    去掉旧两键后 resolver 与 /api/db-status 的解析器块逐键相等。
+    注入缝 = current_status_snapshot(db-status 与 lookup 同读这一个
+    函数,同源断言不失真;公有名,补丁闸不计数)。"""
+    snap = {"state": "ok",
+            "checked_at": "2026-12-11T07:10:01Z",
+            "next_round_at": "2026-12-12T07:10:00Z",
+            "index": {"state": "ready", "window_days": 30, "names": 2,
+                      "entries": 4},
+            "last_round": {"round_id": "20261211-071000", "state": "done",
+                           "finished_at": "2026-12-11T07:20:00Z",
+                           "names_total": 2, "names_reached": 2,
+                           "answered": 2, "nxdomain": 0, "nodata": 0,
+                           "servfail": 0, "timeout": 0, "rows": 3,
+                           "duration_s": 600}}
+    monkeypatch.setattr(main._ipdb_dns_round, "current_status_snapshot",
+                        lambda index=None: dict(snap))
+    db = client.get("/api/db-status").json()["resolver"]
+    body = _lookup(client, "pending.example").json()
+    r = body["resolver"]
+    assert r["checked_at"] == "2026-12-11T07:10:01Z"
+    assert r["next_round_at"] == "2026-12-12T07:10:00Z"
+    assert body["resolutions"]["next_round_at"] == "2026-12-12T07:10:00Z"
+    assert body["resolutions"]["next_round_at"] == r["next_round_at"]
+    tail = {k: v for k, v in r.items()
+            if k not in ("configured", "reachable")}
+    assert tail == db
+
+
 def test_hash_key_has_no_resolutions(client):
     body = _lookup(client, "d41d8cd98f00b204e9800998ecf8427e").json()
     assert list(body) == ["key", "result", "related", "related_objects",
@@ -273,11 +346,15 @@ def test_resolver_same_source_as_db_status(client):
     ("ok", True, True),
 ])
 def test_resolver_legacy_keys_state_matrix(state, configured, reachable):
-    """configured / reachable 由 state 推出的对应关系(主会话裁定①)。"""
-    snap = {"state": state, "checked_at": None, "next_round_at": None,
+    """configured / reachable 由 state 推出的对应关系(主会话裁定①);
+    checked_at / next_round_at 非空值原样透传(修批 P1-3,V4 红位)。"""
+    snap = {"state": state, "checked_at": "2026-12-11T07:10:01Z",
+            "next_round_at": "2026-12-12T07:10:00Z",
             "index": {"state": "ready", "window_days": 30, "names": 0,
                       "entries": 0}, "last_round": None}
     out = main._resolver_out(snap).model_dump()
     assert list(out) == RESOLVER_KEYS
     assert out["configured"] is configured
     assert out["reachable"] is reachable
+    assert out["checked_at"] == "2026-12-11T07:10:01Z"
+    assert out["next_round_at"] == "2026-12-12T07:10:00Z"

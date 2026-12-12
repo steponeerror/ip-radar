@@ -154,7 +154,7 @@ class ResolutionRecordOut(_Out):
 class ResolutionsOut(_Out):
     """GET /api/lookup?q= 的 resolutions 块(#1048 D4):直接透传
     DnsObsIndex.query_name 的七态结果,next_round_at 由请求层从解析器
-    状态快照补进(定死八键序,任务书 §3.1;域名 / URL 键才有,IP /
+    状态快照补进(定死八键序,任务书 §3.1;域名 / URL 才有,IP /
     文件哈希不带这个键)。"""
     name: str
     state: str
@@ -170,7 +170,12 @@ class StixObjectOut(_Out):
     """related_objects[].object:发布者原始 STIX 对象的八键视图
     (#1017 B2;B1 契约 §4.7,external_references 源侧已只留字典元素
     (ransomware_live._object_view 形状加固,P2-5a);B1 修批保证
-    name 恒为字符串——缺失时回退对象 id——所以这里保持必填)。"""
+    name 恒为字符串——缺失时回退对象 id——所以这里保持必填)。
+    契约(D4 修批 P2-1):/api/lookup?q= 路由开着
+    response_model_exclude_unset=True,它递归作用到本模型——提供关联
+    对象的源必须把全部八个对象键显式传齐(缺省键会被当「未赋值」
+    静默省掉,响应就少键);钉住这条的契约测试在
+    tests/core/test_related_objects.py。"""
     stix_type: str
     stix_id: str
     name: str
@@ -183,7 +188,10 @@ class StixObjectOut(_Out):
 
 class RelatedObjectOut(_Out):
     """related_objects[]:被查键的关联对象(团伙 / 它用的技术与工具,
-    #1017 B2;关系词用发布者自己的 indicates/uses/derived-from)。"""
+    #1017 B2;关系词用发布者自己的 indicates/uses/derived-from)。
+    契约(D4 修批 P2-1):路由的 response_model_exclude_unset=True
+    递归生效——relationship_id 必须由源显式传入(含 None 也要显式传),
+    否则响应静默少键;见 tests/core/test_related_objects.py 的契约测试。"""
     source: str
     relationship_type: str
     direction: str
@@ -196,7 +204,7 @@ class LookupKeyOut(_Out):
     IP 键 = LookupResult 字形、其他键 = ObservableResult 字形,保证与
     流里 row.result 同字节(契约 §2/§3)。related_objects 恒在(#1017
     B2),没有就是空列表;它只展示、不参与判定,批查流行不带。
-    resolutions(#1048 D4)只对域名 / URL 键构造(传了才在,路由开
+    resolutions(#1048 D4)只对域名 / URL 构造(传了才在,路由开
     response_model_exclude_unset;IP / 哈希与老后端不带键,绝不传
     None 占位);checked_at / next_round_at / records[].value / ttl
     合法取值就是 null,路由绝不开 exclude_none。"""

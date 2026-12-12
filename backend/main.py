@@ -1453,7 +1453,7 @@ async def lookup_single(request: Request, ip: str):
 
 def _key_related(key) -> list[dict]:
     """related 列表(#678 契约 §3,切法一只有 0 或 1 条):键是域名
-    → 取键本身当主机名;键是 URL → 取 URL 的主机名。哈希键恒 []。
+    → 取键本身当主机名;键是 URL → 取 URL 的主机名。文件哈希恒 []。
     主机名 / IP / 各段全数字的排除与主域名计算在 _revindex.host_of +
     registrable_of(#1032 K2 收重:规则四「算主域名的函数只此一份」;
     K1 的 test_parity_with_key_related 照旧钉着两处一致);这里只多
@@ -1492,28 +1492,58 @@ def _resolver_out(snap: dict) -> ResolverOut:
 
 
 def _result_has_evidence(result: dict) -> bool:
-    """单查结果里有没有证据(#1048 D4;query_name 的 in_evidence_store
-    判据)。任务书 §3.2 写 result.get("evidence"),但单查结果的证据
-    键是 classifications(没有顶层 evidence 键)——按前端证据段的同
-    一判据(detected / details / malware_names 任一非空)算;「证据
-    命中但不在上轮名单 → pending」由变异 M3 的用例钉住。"""
+    """单查结果里有没有证据(#1048 D4)。任务书 §3.2 写
+    result.get("evidence"),但单查结果的证据键是 classifications(没有
+    顶层 evidence 键)——按前端证据段的同一判据(detected / details /
+    malware_names 任一非空)算;「证据命中但不在上轮名单 → pending」
+    由变异 M3 的用例钉住。注意:这个结果已按调用方密钥的源范围过滤,
+    resolutions 的 pending 判据不能直接用它(修批 P1-2,见
+    _key_in_evidence)。"""
     for ca in (result.get("classifications") or {}).values():
         if ca.get("detected") or ca.get("details") or ca.get("malware_names"):
             return True
     return False
 
 
+def _key_in_evidence(key, result: dict, host: str | None) -> bool:
+    """「证据在不在」存在性检查(#1048 D4 修批 P1-2):resolutions 的
+    pending 判据只问证据在不在,不走打分融合,也不看按调用方密钥源
+    范围过滤后的结果——解析轮收集名单扫的是全部启用且带键索引的公开
+    源(_dns_round 同口径),不按某把密钥的范围裁剪;只授权了部分源的
+    密钥,查别的公开源有证据的名字也该报 pending(而不是 not_in_scope)。
+    源集合 = 匿名访客能看到的源(resolve_allowed(None),自然不含私有
+    源——私有源的名字不会经 pending 泄露)里 has_keys 为真的,逐个
+    query_key,任一返回非空即在。URL 用原 URL 和提取出的主机域名各问
+    一遍(源可能只记了域名没记完整 URL)。调用方 result 里已有证据时
+    直接算在,省一遍源循环;只有没有证据时才走这条慢路。"""
+    if _result_has_evidence(result):
+        return True
+    keys = [key.value]
+    if key.type == "url" and host is not None and host != key.value:
+        keys.append(host)
+    allowed = _ipdb_registry.resolve_allowed(None)
+    for s in _ipdb_registry.enabled_sources():
+        if not getattr(s, "has_keys", False) or s.name not in allowed:
+            continue
+        for k in keys:
+            if s.query_key(k):
+                return True
+    return False
+
+
 def _key_resolutions(key, result: dict,
                      resolver_snap: dict) -> ResolutionsOut | None:
-    """域名 / URL 键的 resolutions 块(#1048 D4,任务书 §3.2):读逻辑
-    直接调 DnsObsIndex.query_name,不新写一份。哈希 / IP 键返回 None
+    """域名 / URL 的 resolutions 块(#1048 D4,任务书 §3.2):读逻辑
+    直接调 DnsObsIndex.query_name,不新写一份。文件哈希与 IP 返回 None
     (响应不带 resolutions 键)。URL 主机取不出(IP 字面量等)→
     not_applicable,照原键问;问得到的七态原样透传(含第七态 error),
     next_round_at 从解析器状态快照插到 last_round_at 之后,拼定死
-    八键序。"""
+    八键序。pending 判据(证据在不在)走 _key_in_evidence(修批
+    P1-2:不看调用方源范围过滤后的结果;URL 主机域名一并问)。"""
     if key.type not in ("domain", "url"):
         return None
     not_applicable = False
+    host = None
     if key.type == "domain":
         target = key.value
     else:
@@ -1525,7 +1555,7 @@ def _key_resolutions(key, result: dict,
             target = host
     q = _ipdb_dns_obs.get_default_index().query_name(
         target,
-        in_evidence_store=_result_has_evidence(result),
+        in_evidence_store=_key_in_evidence(key, result, host),
         not_applicable=not_applicable,
         history_limit=50,
     )
@@ -1578,7 +1608,7 @@ async def lookup_by_key(request: Request):
                                               result,
                                               allowed_sources=_scope_fset(request))
         # 解析器状态与解析记录(#1048 D4):纯读内存,不走线程;
-        # resolutions 只对域名 / URL 键构造(exclude_unset 下传了才在,
+        # resolutions 只对域名 / URL 构造(exclude_unset 下传了才在,
         # IP / 哈希不带键——传 None 会出 "resolutions": null)。
         resolver_snap = _ipdb_dns_round.current_status_snapshot()
         fields = dict(
@@ -1695,7 +1725,7 @@ async def lookup_stix(request: Request, ip: str):
 async def stix_by_key(request: Request):
     """键 STIX 2.1 Bundle 导出(#678 B4,契约 cut1/api-contract.md §4):
     IP 键 = 老端点 GET /api/lookup/{ip}/stix 的输出,再在有 Ransomware.live
-    证据时追加发布者对象与我们产的关系(B2);域名/URL/哈希键走
+    证据时追加发布者对象与我们产的关系(B2);域名 / URL / 文件哈希走
     Registry.lookup_key(B2)+ to_stix_bundle_for_key(键对象用库规范
     确定性 id;注册域关系一条 related-to),同样追加。鉴权、限流、
     演示站前缀与老 STIX 端点同构。"""

@@ -208,3 +208,174 @@ describe("ObservableDetailPanel resolution records (#1048 D4)", () => {
     expect(screen.queryByRole("table")).not.toBeInTheDocument();
   });
 });
+
+// ── 修批(#1048 D4 评审):状态矩阵、NODATA、查询失败、formatWhen、URL 行 ──
+
+// 七种解析记录状态 × 解析器状态的合理组合(设计稿 4.2 状态表 + 修批
+// P1-1「未配置压过 not_in_scope / pending」+ P2-3①unreachable 优先)。
+// lastRound = 该组合是否出「最近一轮:…」(修批 P2-3②:异常态不拼)。
+const STATE_MATRIX: Array<{
+  name: string;
+  resState: string;
+  resolverState?: string;
+  nextRoundAt?: string | null;
+  line: string | RegExp;
+  forbid?: RegExp;
+  lastRound: boolean;
+}> = [
+  { name: "current × ok", resState: "current", resolverState: "ok",
+    line: "Current resolution records", lastRound: true },
+  { name: "current × unreachable", resState: "current", resolverState: "unreachable",
+    line: "Resolver is unreachable; records may be outdated", lastRound: true },
+  { name: "current × off", resState: "current", resolverState: "off",
+    line: "Resolver not configured; showing earlier records", lastRound: true },
+  { name: "current × invalid", resState: "current", resolverState: "invalid",
+    line: "Resolver not configured; showing earlier records", lastRound: true },
+  { name: "history × ok", resState: "history", resolverState: "ok",
+    line: "No answer in the latest round; showing earlier records", lastRound: true },
+  { name: "pending × ok 有下轮", resState: "pending", resolverState: "ok",
+    nextRoundAt: "2026-12-12T08:10:00Z",
+    line: /No records yet; next round at /, lastRound: true },
+  { name: "pending × unreachable 有下轮(连不上优先)", resState: "pending",
+    resolverState: "unreachable", nextRoundAt: "2026-12-12T08:10:00Z",
+    line: /resolver is unreachable, next retry at /, lastRound: true },
+  { name: "pending × unreachable 无下轮", resState: "pending",
+    resolverState: "unreachable", nextRoundAt: null,
+    line: "Resolver is unreachable; records may be outdated", lastRound: true },
+  { name: "pending × off(P1-1)", resState: "pending", resolverState: "off",
+    line: "Resolver not configured",
+    forbid: /not in the daily resolution scope/, lastRound: true },
+  { name: "pending × invalid(P1-1)", resState: "pending", resolverState: "invalid",
+    line: "Resolver not configured",
+    forbid: /not in the daily resolution scope/, lastRound: true },
+  { name: "pending × 老后端无 state 键(P1-1)", resState: "pending",
+    resolverState: undefined,
+    line: "Resolver not configured",
+    forbid: /not in the daily resolution scope/, lastRound: true },
+  { name: "not_in_scope × ok", resState: "not_in_scope", resolverState: "ok",
+    line: "This observable is not in the daily resolution scope", lastRound: true },
+  { name: "not_in_scope × unreachable", resState: "not_in_scope",
+    resolverState: "unreachable",
+    line: "This observable is not in the daily resolution scope", lastRound: true },
+  { name: "not_in_scope × off(P1-1)", resState: "not_in_scope", resolverState: "off",
+    line: "Resolver not configured",
+    forbid: /not in the daily resolution scope/, lastRound: true },
+  { name: "not_in_scope × invalid(P1-1)", resState: "not_in_scope",
+    resolverState: "invalid",
+    line: "Resolver not configured",
+    forbid: /not in the daily resolution scope/, lastRound: true },
+  { name: "not_in_scope × 老后端无 state 键(P1-1)", resState: "not_in_scope",
+    resolverState: undefined,
+    line: "Resolver not configured",
+    forbid: /not in the daily resolution scope/, lastRound: true },
+  { name: "loading", resState: "loading", resolverState: "ok",
+    line: "Resolution records are still loading; check back shortly", lastRound: false },
+  { name: "not_applicable", resState: "not_applicable", resolverState: "ok",
+    line: "This URL uses an IP host directly and does not resolve via DNS", lastRound: false },
+  { name: "error", resState: "error", resolverState: "ok",
+    line: "Resolution records are temporarily unavailable; try again later", lastRound: false },
+];
+
+const emptyResolutions = (state: string, nextRoundAt: string | null = null) => ({
+  name: domainRow.key, state, last_round_at: "2026-12-11T07:20:00Z",
+  next_round_at: nextRoundAt, window_days: 30, total: 0, history_total: 0,
+  records: [],
+});
+
+describe("ObservableDetailPanel resolution state matrix (D4 修批)", () => {
+  beforeEach(() => resetLookupKeyCache());
+
+  it.each(STATE_MATRIX)("$name", async ({ resState, resolverState, nextRoundAt, line, forbid, lastRound }) => {
+    const resolver = resolverState === undefined
+      ? { configured: false, reachable: null }   // 老后端旧两键形状,没有 state 键
+      : { ...resolverOk, state: resolverState };
+    const resolutions = (resState === "current" || resState === "history")
+      ? { ...resolutionsOk, state: resState }
+      : emptyResolutions(resState, nextRoundAt ?? null);
+    stubLookup(lookupBody({ resolver, resolutions }));
+    renderWithI18n(<ObservableDetailPanel r={domainRow} onExportStix={() => {}} />);
+    expect(await screen.findByText(line)).toBeInTheDocument();
+    if (forbid) expect(screen.queryByText(forbid)).not.toBeInTheDocument();
+    if (lastRound) expect(screen.getByText(/Last round:/)).toBeInTheDocument();
+    else expect(screen.queryByText(/Last round:/)).not.toBeInTheDocument();
+  });
+
+  it("NODATA 行(rcode 0 无值):出「No record of this type」", async () => {
+    stubLookup(lookupBody({
+      resolutions: { ...resolutionsOk, records: [
+        { rtype: "TXT", value: null, rcode: 0, ttl: null,
+          first_seen: "2026-12-11T07:15:00Z", last_seen: "2026-12-11T07:15:00Z",
+          observations: 1, current: true },
+      ], total: 1, history_total: 0 },
+    }));
+    renderWithI18n(<ObservableDetailPanel r={domainRow} onExportStix={() => {}} />);
+    expect(await screen.findByText("No record of this type")).toBeInTheDocument();
+    expect(screen.queryByText("Name does not exist (NXDOMAIN)")).not.toBeInTheDocument();
+  });
+
+  it("单查失败:解析记录段出「could not be loaded」,不出状态行", async () => {
+    vi.stubGlobal("fetch", vi.fn(() => Promise.reject(new Error("network down"))));
+    renderWithI18n(<ObservableDetailPanel r={domainRow} onExportStix={() => {}} />);
+    expect(await screen.findByText("Resolution records could not be loaded right now.")).toBeInTheDocument();
+    expect(screen.queryByText(/Last round:/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("table")).not.toBeInTheDocument();
+  });
+
+  it("formatWhen 今天 / 明天 / 跨日三分支(本地日期算相对日标签)", async () => {
+    const localIso = (dayOffset: number) => {
+      const d = new Date();
+      d.setDate(d.getDate() + dayOffset);
+      d.setHours(12, 0, 0, 0);
+      return d.toString();   // 本地时刻串,formatWhen 的 new Date 能解析
+    };
+    // 今天
+    stubLookup(lookupBody({
+      resolutions: { ...emptyResolutions("pending", localIso(0)), next_round_at: localIso(0) },
+    }));
+    const { unmount } = renderWithI18n(<ObservableDetailPanel r={domainRow} onExportStix={() => {}} />);
+    expect(await screen.findByText(/No records yet; next round at Today /)).toBeInTheDocument();
+    unmount();
+    resetLookupKeyCache();
+    // 明天
+    stubLookup(lookupBody({
+      resolutions: emptyResolutions("pending", localIso(1)),
+    }));
+    const { unmount: unmount2 } = renderWithI18n(<ObservableDetailPanel r={domainRow} onExportStix={() => {}} />);
+    expect(await screen.findByText(/No records yet; next round at Tomorrow /)).toBeInTheDocument();
+    unmount2();
+    resetLookupKeyCache();
+    // 跨日:出本地完整日期(与 formatWhen 同一引擎算期望值)
+    const d = new Date();
+    d.setDate(d.getDate() + 3);
+    d.setHours(12, 0, 0, 0);
+    const iso = d.toString();
+    const expected = new Date(iso).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
+    stubLookup(lookupBody({ resolutions: emptyResolutions("pending", iso) }));
+    renderWithI18n(<ObservableDetailPanel r={domainRow} onExportStix={() => {}} />);
+    const line = await screen.findByText(/No records yet; next round at /);
+    expect(line.textContent).toContain(expected);
+    expect(line.textContent).not.toContain("Today");
+    expect(line.textContent).not.toContain("Tomorrow");
+  });
+
+  it("URL 行(key_type = url):展开后解析记录段正常出现", async () => {
+    const urlRow: ObservableResult = {
+      key: "https://bad.example.com/a/b",
+      key_type: "url",
+      raw: "https://bad.example.com/a/b",
+      classifications: {},
+      error: null,
+    };
+    stubLookup({
+      key: { type: "url", value: urlRow.key, raw: urlRow.raw },
+      result: urlRow,
+      related: [],
+      resolver: resolverOk,
+      resolutions: { ...resolutionsOk, name: "bad.example.com" },
+    });
+    renderWithI18n(<ObservableDetailPanel r={urlRow} onExportStix={() => {}} />);
+    expect(await screen.findByText("Current resolution records")).toBeInTheDocument();
+    expect(screen.getByRole("table")).toBeInTheDocument();
+    expect(screen.getByText("9.9.9.9")).toBeInTheDocument();
+  });
+});

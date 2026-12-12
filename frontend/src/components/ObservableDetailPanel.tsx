@@ -23,8 +23,8 @@ import { RelatedObjectsSection } from "./RelatedObjectsSection";
 
 // #678 切法一 F1b:非 IP 行(域名 / URL / 哈希)的展开详情面板。
 // 段落顺序照 OpenCTI 可观察对象详情页(StixCyberObservableDetails.tsx):
-// 对象自己的信息(类型 + 规范键 + 操作按钮)在上,关系视图(相关键)在下;
-// 「相关键」每行可点的交互照搬 EntityStixCoreRelationshipsStixCyberObservable.tsx
+// 对象自己的信息(类型 + 规范键 + 操作按钮)在上,关系视图(关联项)在下;
+// 「关联项」每行可点的交互照搬 EntityStixCoreRelationshipsStixCyberObservable.tsx
 // (关系视图在详情卡下方、行可点)。视觉走本项目现有样式(SECTION 渐变底与
 // IpDetailPanel 同一画法)。
 
@@ -36,24 +36,30 @@ const RELATION_LABEL_KEYS: Record<RelationRef["relation"], string> = {
 
 // ── 解析记录(#1048 切法二 D4,文案表见任务书 §3.5)───────────────
 
-// 状态行文案键:resolutions.state 七态 × resolver.state 组合出固定一句。
+// 状态行文案键:resolutions.state 七种状态 × resolver.state 组合出固定一句。
 // 老后端不给 resolutions / resolver(或 resolver 还是切法一旧两键形状,
-// 读不到 state)→ 按「解析器未配置」。pending 且探不通又无下轮时刻时
-// 借「连不上」那句(「未配置」会是假话);文案表未定义这一格,实现时补。
+// 读不到 state)→ 按「解析器未配置」。设计稿 4.2:解析器没配置时,
+// current 和 history 照常算,pending 和 not_in_scope 换成「解析器未配置」
+// (修批 P1-1:这两个分支开头先看解析器状态)。pending 遇上 unreachable
+// 优先出「连不上」(修批 P2-3①:真后端 next_round_at 恒非空,先判它
+// 会把「连不上」变死分支);有下轮时刻用带重试时刻的新文案键。
 function resolverStatusLine(
   resolutions: ResolutionsInfo | undefined,
   resolver: ResolverStatus | undefined,
 ): { key: string; when?: string } {
   const state = resolutions?.state;
   const rstate = resolver?.state;
+  // off / invalid / 老后端没带 state 键(旧两键形状)= 没配解析器
+  const resolverOff = rstate !== "ok" && rstate !== "unreachable";
   switch (state) {
+    case "error":
+      return { key: "result.observable.resolverError" };
     case "not_applicable":
       return { key: "result.observable.resolverNotApplicable" };
     case "loading":
       return { key: "result.observable.resolverLoading" };
-    case "error":
-      return { key: "result.observable.resolverError" };
     case "not_in_scope":
+      if (resolverOff) return { key: "result.observable.resolverEmpty" };
       return { key: "result.observable.resolverNotInScope" };
     case "current":
       if (rstate === "ok") return { key: "result.observable.resolverCurrentOk" };
@@ -62,15 +68,26 @@ function resolverStatusLine(
     case "history":
       return { key: "result.observable.resolverHistory" };
     case "pending":
+      if (resolverOff) return { key: "result.observable.resolverEmpty" };
+      if (rstate === "unreachable") {
+        if (resolutions?.next_round_at) {
+          return { key: "result.observable.resolverPendingUnreachable", when: resolutions.next_round_at };
+        }
+        return { key: "result.observable.resolverCurrentUnreachable" };   // 探不通又无下轮时刻:借「连不上」那句
+      }
       if (resolutions?.next_round_at) {
         return { key: "result.observable.resolverPendingNext", when: resolutions.next_round_at };
       }
-      if (rstate === "unreachable") return { key: "result.observable.resolverCurrentUnreachable" };
-      return { key: "result.observable.resolverEmpty" };   // off / invalid / 旧两键形状
+      return { key: "result.observable.resolverEmpty" };   // ok 但无下轮时刻:文案表未定义,借「未配置」(沿用旧态)
     default:
       return { key: "result.observable.resolverEmpty" };
   }
 }
+
+// 「最近一轮:…」只在正常读数态(current / history / pending /
+// not_in_scope)且 last_round_at 非空时显示(修批 P2-3②:loading /
+// not_applicable / error 不拼)。
+const LAST_ROUND_STATES = new Set(["current", "history", "pending", "not_in_scope"]);
 
 // §5.3:接口给 UTC 时刻,页面按观众本地时区格式化;「今天 / 明天」按
 // 观众本地日期算(相对日标签走文案键 resolverToday / resolverTomorrow)。
@@ -99,7 +116,7 @@ function formatTs(iso: string): string {
 // 区块底样式与 IpDetailPanel 同画法(现收拢在 detailBlockStyles.ts;
 // #1017 修批 P2-2b:三处逐字拷贝收拢成一份,防漂移)。
 
-// 值格:可点值(A / CNAME 等有答案的行,照「相关键」段同款交互——没有
+// 值格:可点值(A / CNAME 等有答案的行,照「关联项」段同款交互——没有
 // handler 时不渲染动作按钮,ResultTable 「缺省不可点」同一兑现);
 // NXDOMAIN / NODATA 出固定文案(无值可点)。
 function RecordValueCell({ rec, onRelatedKeyQuery, t }: {
@@ -119,7 +136,7 @@ function RecordValueCell({ rec, onRelatedKeyQuery, t }: {
       <button
         type="button"
         onClick={() => onRelatedKeyQuery(rec.value as string)}
-        className="min-h-6 rounded px-1 font-mono text-zinc-300 transition-colors hover:text-emerald-400 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+        className="-ml-1 min-h-6 rounded px-1 font-mono text-zinc-300 transition-colors hover:text-emerald-400 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
       >
         {rec.value}
       </button>
@@ -148,16 +165,18 @@ function ResolverRecordsTable({ res, onRelatedKeyQuery, t }: {
     return (
       <tr key={`${rec.rtype}:${rec.value ?? "none"}:${i}`} className="text-xs">
         <td className="py-0.5 pr-3 font-mono text-muted-foreground">{rec.rtype}</td>
-        <td className="py-0.5 pr-3"><RecordValueCell rec={rec} onRelatedKeyQuery={onRelatedKeyQuery} t={t} /></td>
+        <td className="break-all py-0.5 pr-3"><RecordValueCell rec={rec} onRelatedKeyQuery={onRelatedKeyQuery} t={t} /></td>
         <td className="py-0.5 pr-3 text-muted-foreground">{special ? "—" : (rec.ttl ?? "—")}</td>
-        <td className="py-0.5 pr-3 text-muted-foreground">{formatTs(rec.last_seen)}</td>
-        <td className="py-0.5 pr-3 text-muted-foreground">{formatTs(rec.first_seen)}</td>
+        <td className="py-0.5 pr-3 whitespace-nowrap text-muted-foreground">{formatTs(rec.last_seen)}</td>
+        <td className="py-0.5 pr-3 whitespace-nowrap text-muted-foreground">{formatTs(rec.first_seen)}</td>
         <td className="py-0.5 text-muted-foreground">{rec.observations}</td>
       </tr>
     );
   };
   return (
-    <div className="ml-3 mt-1">
+    <div className="ml-3 mt-1 overflow-x-auto">
+      {/* 修批 P2-2:窄屏下六列表自横滚(overflow-x-auto)+ 值格 break-all
+          + 两个时间列不折行,不把外层结果表撑宽 */}
       <table className="w-full border-collapse text-left">
         <thead>
           <tr className="text-xs text-muted-foreground">
@@ -201,7 +220,7 @@ export function ObservableDetailPanel({ r, onExportStix, onRelatedKeyQuery }: {
   r: ObservableResult;
   // 导出当前行的 STIX(非 IP 行走 GET /api/stix?q=,失败提示条在 ResultTable)
   onExportStix: () => void;
-  // 点相关键 = 把该键填进输入框并发起查询(现有查询流程,LookupView 接线)
+  // 点关联项 = 把该键填进输入框并发起查询(现有查询流程,LookupView 接线)
   onRelatedKeyQuery?: (key: string) => void;
 }) {
   const { t } = useI18n();
@@ -211,9 +230,9 @@ export function ObservableDetailPanel({ r, onExportStix, onRelatedKeyQuery }: {
   const kind = obsKindOf(r);
   const SECTION = detailBlockSection(kind);
   const [copied, setCopied] = useState(false);
-  // 相关键 / resolver 状态来自展开时的单键查询(设计稿 I 节:批量行不带关系,
+  // 关联项 / resolver 状态来自展开时的单键查询(设计稿 I 节:批量行不带关系,
   // 展开才调 GET /api/lookup?q=)。修批 P2-1:失败不再静默——失败态出一行
-  // 「相关键暂时取不到」,与「无关系」(related 为空、整段不渲染)分得开;
+  // 「关联项暂时取不到」,与「无关系」(related 为空、整段不渲染)分得开;
   // 证据段(行自带数据)不受影响。初值从 lookupKeyCache 惰性取(含 "failed"):
   // 面板只在展开时挂载(条件渲染),挂载即定行、r.key 不变,缓存命中就不发
   // 请求(绕限流帽,见 lookupKeyCache 注释);未命中才在 effect 里发。
@@ -260,8 +279,8 @@ export function ObservableDetailPanel({ r, onExportStix, onRelatedKeyQuery }: {
   const keyInfo = lookup === "failed" ? null : lookup;
   const related = keyInfo?.related ?? [];
   // #1017:「关联对象」(团伙归属 / 技术 / 承继)来自同一次单键查询的可选字段;
-  // 老后端不回这个键,缺失或为空时整段不渲染(与相关键段为空不渲染同一做法;
-  // 查询失败的那行「暂时取不到」已由相关键段负责)。
+  // 老后端不回这个键,缺失或为空时整段不渲染(与关联项段为空不渲染同一做法;
+  // 查询失败的那行「暂时取不到」已由关联项段负责)。
   const relatedObjects = keyInfo?.related_objects ?? [];
 
   return (
@@ -332,7 +351,7 @@ export function ObservableDetailPanel({ r, onExportStix, onRelatedKeyQuery }: {
 
       {/* 关联对象:#1017 Ransomware.live——这个键属于哪个团伙、团伙用了哪些
           攻击技术与工具、团伙改名承继关系。数据来自展开时的单键查询;失败态
-          不出这段(相关键段已出「暂时取不到」)。位置 = 情报证据之后、
+          不出这段(关联项段已出「暂时取不到」)。位置 = 情报证据之后、
           解析记录之前(B3 §4.3) */}
       {relatedObjects.length > 0 && <RelatedObjectsSection objects={relatedObjects} kind={kind} />}
 
@@ -356,7 +375,7 @@ export function ObservableDetailPanel({ r, onExportStix, onRelatedKeyQuery }: {
                   <span>
                     {t(line.key, line.when !== undefined ? { time: formatWhen(t, line.when) } : undefined)}
                   </span>
-                  {res?.last_round_at && (
+                  {res && LAST_ROUND_STATES.has(res.state) && res.last_round_at && (
                     <span>
                       {" "}{t("result.observable.resolverLastRound", { time: formatWhen(t, res.last_round_at) })}
                     </span>
@@ -371,7 +390,7 @@ export function ObservableDetailPanel({ r, onExportStix, onRelatedKeyQuery }: {
         </div>
       )}
 
-      {/* 相关键:切法一只有「它属于的注册域」(subdomain-of);为空不显示这一段,
+      {/* 关联项:切法一只有「它属于的注册域」(subdomain-of);为空不显示这一段,
           查询失败(修批 P2-1)出「暂时取不到」一行。修批 P2-4:没有 handler 时
           键是纯文本 span——没有动作的按钮不该可聚焦(ResultTable 注释里
           「缺省不可点」的 DOM 兑现)。 */}
