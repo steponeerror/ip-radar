@@ -507,7 +507,15 @@ def _install_adaptive_registry(monkeypatch, log, *, n_slow_at: int | None = None
 
 
 def test_adaptive_all_fast_never_touches_pool(monkeypatch, tmp_path):
-    """#624 用例 1:整批都快(数据全在内存)→ 不碰线程池,结果按输入序。"""
+    """#624 用例 1:整批都快(数据全在内存)→ 不碰线程池,结果按输入序。
+
+    #1091:「快 / 慢」原本按真实墙钟与 `PARALLEL_AFTER_S`(0.010 s,
+    `backend/ipdb/_batch_pool.py:218`)比较来判;CI 负载下单次假查的墙钟
+    (含本线程被抢占的时间)也能超阈值,例如 PR #1088 的 backend job 上
+    后 15 个地址被误交线程池(偶红)。这里把公开阈值常量显式设到「永不
+    判慢」一档:判据时间差是有限值,不可能 ≥ inf,于是「全快」这个输入
+    由测试给定,不依赖真实墙钟;断言不放宽。"""
+    monkeypatch.setattr(bp, "PARALLEL_AFTER_S", float("inf"))
     log = _install_adaptive_registry(monkeypatch, _CallLog())
     pool = _install_fake_pool(monkeypatch)
     monkeypatch.setenv("IP_RADAR_DISK_CACHE_TIER", "1")

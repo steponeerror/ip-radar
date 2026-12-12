@@ -79,6 +79,8 @@ def test_count_entry_matches_reference(tmp_path):
     _src, staged = _build_lib(tmp_path)
     base = staged.base
     ref = reference_index(ROWS)
+    # 随机池含主机是 IP 的网址键,ip_host 入口必须在场(防空转)
+    assert any(k == "ip_host" for k, _n in ref)
     for (kind, name), entries in ref.items():
         assert _strkeys.count_entry(
             base, _revindex.entry_digest(kind, name)) == len(entries)
@@ -381,3 +383,34 @@ def test_state_probe_error_reports_not_built(tmp_path, monkeypatch, caplog):
     with caplog.at_level(logging.WARNING, logger="ipdb._strkeys"):
         assert _strkeys.reverse_index_state(base) == "not_built"
     assert any("not_built" in r.message for r in caplog.records)
+
+
+# ── R1a(#1052):ip_host 入口落在库上 ──────────────────────
+
+def test_forged_ip_host_entry_name_dropped(tmp_path):
+    """值里入口名被伪造的 ip_host 条目:结构核对丢条(dropped=1),
+    同页后面的条目照样回(与家族 / 主域名同一段规则十第二条措施)。
+    随机池的 ip_host 入口都只有 1 条,这里自造 5 条同地址的网址键。"""
+    rows = ([(f"http://200.14.250.72/p{i}.bin", {"malware_name": None,
+                                                 "last_seen": None})
+             for i in range(5)]
+            + [("a.example.com", {"malware_name": "Mozi"})])
+    src = _FakeSrc(tmp_path, rows)
+    staged = _build(src)
+    base = staged.base
+    kind, name, entries = ("ip_host", "200.14.250.72",
+                           reference_index(rows)[("ip_host",
+                                                  "200.14.250.72")])
+    victim = _middle_db_key(base, kind, name)
+    seq = int.from_bytes(victim[-4:], "big")
+    orig = next(item for k, item in _walk_all(base) if k == victim)
+    forged = _revindex.IndexItem(kind=orig.kind, name="203.0.113.9",
+                                 key_type=orig.key_type, key=orig.key,
+                                 last_seen=orig.last_seen)
+    _inject(base, lambda txn: txn.put(
+        victim, _revindex.encode_value(forged)))
+    page = _strkeys.read_entry_page(base, victim[:32], 0, 100)
+    assert page.dropped == 1
+    assert page.stop_reason is None
+    got = [(it.key_type, it.key, it.last_seen) for it in page.items]
+    assert got == entries[:seq] + entries[seq + 1:]

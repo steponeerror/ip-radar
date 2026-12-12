@@ -119,12 +119,15 @@ def test_g2_index_equals_independent_reference(tmp_path):
         keys_in_index = {item.key for _k, item in walk_index(env)}
         fam_by_key = {}
         dom_by_key = {}
+        ip_by_key = {}
         for (kind, name), items in indexed.items():
             for _ktype, canonical, _ts in items:
                 if kind == "family":
                     fam_by_key.setdefault(canonical, set()).add(name)
-                else:
+                elif kind == "domain":
                     dom_by_key[canonical] = name
+                else:
+                    ip_by_key[canonical] = name
     finally:
         env.close()
     # 反向查三件(不用 _revindex 的归类;read_rows 放最后)
@@ -140,9 +143,11 @@ def test_g2_index_equals_independent_reference(tmp_path):
                     else urllib.parse.urlsplit(canonical).hostname)
             try:
                 ipaddress.ip_address(host)
-                continue                          # 主机是 IP:不归主域名
+                is_ip = True
             except ValueError:
-                pass
+                is_ip = False
+            # 规则四防回退:主机是 IP 的键绝不该出现在主域名入口
+            assert not is_ip, f"rule 4 regression: {canonical}"
             if all(seg.isdigit() for seg in host.split(".")):
                 continue
             from ipdb._keys import normalize_domain
@@ -151,6 +156,14 @@ def test_g2_index_equals_independent_reference(tmp_path):
             r = registrable_domain(canon) if canon else None
             assert r is not None and r.domain == dom_by_key[canonical], \
                 (canonical, dom_by_key[canonical])
+        if canonical in ip_by_key:
+            # R1a(#1052)反回核对:ip_host 入口里的键必须是网址键,
+            # 且入口名 = 主机地址的标准写法
+            ktype = _revindex.key_type_of(canonical)
+            assert ktype == "url", canonical
+            host = urllib.parse.urlsplit(canonical).hostname
+            assert host and ipaddress.ip_address(host).compressed == \
+                ip_by_key[canonical], (canonical, ip_by_key[canonical])
 
 
 # ── G4:旧代码读新目录 ────────────────────────────────────

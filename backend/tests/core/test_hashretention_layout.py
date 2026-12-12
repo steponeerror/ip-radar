@@ -137,3 +137,27 @@ def test_case39_source_id_cap_65535(tmp_path):
     with pytest.raises(RetentionError):
         source_id_for(s, "toomuch")
     assert s["next_id"] == 65536 and "toomuch" not in s["ids"]   # 没有半分配态
+
+
+def test_p2_4_read_sources_rejects_bad_shapes(tmp_path):
+    """P2-4:read_sources 对「非对象 / ids 非字典 / 编号越界或非整数 /
+    format 不认 / 解不出」全部回 RetentionUnavailable(旧写法裸冒
+    AttributeError / TypeError / OverflowError / ValueError → M 还原任一
+    分支 → 红);format 缺省仍容忍(向后兼容)。"""
+    from ipdb._hashretention._layout import RetentionUnavailable
+    p = tmp_path / "sources.json"
+    bad = [
+        "[1, 2]",
+        "not json at all",
+        '{"format": 1, "next_id": 1, "ids": [1, 2]}',
+        '{"format": 1, "next_id": 1, "ids": {"s": 70000}}',
+        '{"format": 1, "next_id": 1, "ids": {"s": "x"}}',
+        '{"format": 99, "next_id": 1, "ids": {}}',
+        '{"format": 1, "next_id": "x", "ids": {}}',
+    ]
+    for text in bad:
+        p.write_text(text, encoding="utf-8")
+        with pytest.raises(RetentionUnavailable):
+            read_sources(tmp_path)
+    p.write_text('{"next_id": 1, "ids": {}}', encoding="utf-8")
+    assert read_sources(tmp_path)["format"] == 1   # 缺 format 给缺省
