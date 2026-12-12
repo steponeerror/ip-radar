@@ -917,11 +917,21 @@ def test_lifespan_configured_starts_scheduler_thread(server, monkeypatch):
     from fastapi.testclient import TestClient
     monkeypatch.setenv("IP_RADAR_RESOLVER", f"127.0.0.1:{server.port}")
     server.rules = {(".", "NS"): server.ns_rule()}
+    # 首探失败后的重试间隔缺省 60 秒;测试里换小,机器一载首探超时也不用
+    # 干等一分钟(#1097 CI 偶红:请求比探活线程先到)
+    monkeypatch.setattr(_dns_round, "PROBE_BACKOFF_INITIAL_S", 0.2)
     monkeypatch.setattr(main.manager, "enqueue_batch", lambda *a, **k: None)
     with TestClient(main.app) as client:
-        resp = client.get("/api/db-status", headers=dict(SAME_ORIGIN))
-        r = resp.json()["resolver"]
-        assert r["state"] == "ok"
+        # 探活线程和这次请求谁先到没有保证:有界轮询到状态变 ok
+        r = None
+        deadline = time.monotonic() + 30.0
+        while time.monotonic() < deadline:
+            resp = client.get("/api/db-status", headers=dict(SAME_ORIGIN))
+            r = resp.json()["resolver"]
+            if r["state"] == "ok":
+                break
+            time.sleep(0.05)
+        assert r["state"] == "ok", r
         assert r["next_round_at"] is not None
         assert any(t.name == "dns-round" for t in threading.enumerate())
         # dns-probe 线程首探成功即自收(设计如此),不断言其存活;

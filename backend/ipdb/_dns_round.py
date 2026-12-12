@@ -315,8 +315,8 @@ class ResolverState:
         probe_fn: Callable[[ResolverSpec], tuple[bool, str | None]] | None = None,
         now_fn: Callable[[], datetime] | None = None,
         wait_fn: Callable[[threading.Event, float], bool] | None = None,
-        backoff_initial_s: float = PROBE_BACKOFF_INITIAL_S,
-        backoff_max_s: float = PROBE_BACKOFF_MAX_S,
+        backoff_initial_s: float | None = None,
+        backoff_max_s: float | None = None,
     ) -> None:
         self._spec = spec
         # 环境变量只在 from_env 一处读:这里再回落读 os.environ 会把
@@ -329,8 +329,13 @@ class ResolverState:
             else (lambda: datetime.now(timezone.utc))
         self._wait_fn = wait_fn if wait_fn is not None \
             else (lambda ev, t: ev.wait(t))
-        self._backoff_initial_s = backoff_initial_s
-        self._backoff_max_s = backoff_max_s
+        # 缺省值在构造时才取模块常量(不写进参数缺省):测试可以把
+        # PROBE_BACKOFF_INITIAL_S 换小,让首探失败的重试马上就来
+        # (test_lifespan_configured_starts_scheduler_thread,#1097 CI 偶红)
+        self._backoff_initial_s = (PROBE_BACKOFF_INITIAL_S if backoff_initial_s is None
+                                   else backoff_initial_s)
+        self._backoff_max_s = (PROBE_BACKOFF_MAX_S if backoff_max_s is None
+                               else backoff_max_s)
         self._lock = threading.RLock()
         self._stop_event: threading.Event | None = None
         self._thread: threading.Thread | None = None

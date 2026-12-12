@@ -63,8 +63,22 @@ OBS_EPOCH_BASE = 1577836800
 DEFAULT_WINDOW_DAYS = 30
 DEFAULT_FLUSH_EVERY = 5000
 DEFAULT_HISTORY_LIMIT = 50
+DEFAULT_REVERSE_LIMIT = 50
 EVICT_INTERVAL_S = 3600.0
 ENV_WINDOW_DAYS = "IP_RADAR_RESOLVE_WINDOW_DAYS"
+
+# 反向表(#678 R1b,relations/design.md §2.2):内存「地址 → 名字」与
+# 「被指向名字 → 指向它的名字」,随正向索引一起折盘/提交/驱逐。
+# 估算字节口径 = 设计稿探针 probe_reverse_dns_index.py 的 SI 字节:
+# 摆法 A(地址 → [(名字, 打包整数)])实测每对 170 字节;摆法 B
+# (地址 → [名字],读页时从正向表补查打包整数)每对 114 字节;
+# 别名反向表恒为 [名字],同摆法 B 口径。反向表估算占用超过
+# DEFAULT_REV_COMPACT_THRESHOLD_BYTES(100 MB)即切摆法 B,只在
+# load_window 折盘末尾判一次并打一行日志,不在请求期判。
+DEFAULT_REV_COMPACT_THRESHOLD_BYTES = 100_000_000
+REV_ADDR_BYTES_PER_PAIR_FULL = 170
+REV_ADDR_BYTES_PER_PAIR_COMPACT = 114
+REV_CNAME_BYTES_PER_PAIR = 114
 
 # 六态排序键(design.md §4.1):当前记录 CNAME 在 A/AAAA 前。
 RTYPE_ORDER = {"CNAME": 0, "A": 1, "AAAA": 2}
@@ -838,7 +852,14 @@ class DnsObsIndex:
         now_fn: Callable[[], datetime] | None = None,
         evict_interval_s: float = EVICT_INTERVAL_S,
         on_load_hook: Callable[[], None] | None = None,  # 仅测试同步用
+        rev_compact_threshold_bytes: int = DEFAULT_REV_COMPACT_THRESHOLD_BYTES,
     ) -> None:
+        if isinstance(rev_compact_threshold_bytes, bool) \
+                or not isinstance(rev_compact_threshold_bytes, int) \
+                or rev_compact_threshold_bytes < 0:
+            raise ValueError(
+                f"rev_compact_threshold_bytes must be a non-negative int, "
+                f"got {rev_compact_threshold_bytes!r}")
         self._data_dir = data_dir
         self._window_days = window_days if window_days is not None \
             else window_days_from_env()
@@ -859,6 +880,20 @@ class DnsObsIndex:
         self._index_state: str = "loading"
         self._by_name: dict[str, dict[str, int]] = {}
         self._entry_count: int = 0   # 增量维护,stats() O(1)
+        # 反向表(R1b):地址反向拆 IPv4 / IPv6 两张,严格「IPv4 与 IPv6
+        # 分开」——连 ::ffff:x.x.x.x(AAAA)与 x.x.x.x(A)也在存储与查
+        # 询两头隔离;紧凑摆法补查时 IPv4 固定查 make_entry_key("A", 0,
+        # addr)、IPv6 固定查 make_entry_key("AAAA", 0, addr),每个
+        # (地址, 名字)与正向条目一一对应。完整摆法存
+        # list[tuple[str, int]](按名字升序),紧凑摆法与别名表存
+        # list[str](恒不存打包整数)。
+        self._by_ipv4: dict[str, list[Any]] = {}
+        self._by_ipv6: dict[str, list[Any]] = {}
+        self._by_cname: dict[str, list[str]] = {}
+        self._rev_addr_pairs: int = 0    # _by_ipv4 + _by_ipv6 对数,增量维护
+        self._rev_cname_pairs: int = 0   # _by_cname 对数,增量维护
+        self._rev_compact: bool = False  # 地址反向表是否处于紧凑摆法
+        self._rev_compact_threshold_bytes = rev_compact_threshold_bytes
         self._current_round_key: int = 0
         self._last_round_at: str | None = None
         self._last_round_summary: dict[str, Any] | None = None
@@ -920,6 +955,17 @@ class DnsObsIndex:
         last_round_at = done_intervals[-1][3] if done_intervals else None
         # 第 3 步:折窗口内按天文件(日期升序)
         new_by_name: dict[str, dict[str, int]] = {}
+        new_by_ipv4: dict[str, list[Any]] = {}
+        new_by_ipv6: dict[str, list[Any]] = {}
+        new_by_cname: dict[str, list[str]] = {}
+        new_entry_count = 0
+        new_rev_addr_pairs = 0
+        new_rev_cname_pairs = 0
+        # 字符串对象复用(R1b,对齐设计稿探针口径):同一域名串在 30 天
+        # 文件里重复出现几百次,经 name_pool 归一成同一 str 对象供四张
+        # 表与第 4 步 last_names 共用,省掉约 12–15 MB 重复域名串;折完
+        # 随局部变量自然释放
+        name_pool: dict[str, str] = {}
         if root.is_dir():
             daily_names = sorted(
                 n for n in os.listdir(root)
@@ -943,7 +989,21 @@ class DnsObsIndex:
                         continue  # 滑出窗口的行不进索引
                     done_rk = _done_rk_for_ts(done_starts, done_intervals,
                                               ts_off)
-                    self._merge_row_into(new_by_name, row, ts_off, done_rk)
+                    row["name"] = name_pool.setdefault(row["name"],
+                                                       row["name"])
+                    # 地址串不进池(评审 P2-1):ipaddress 规范化出的压缩
+                    # 形每次都是新串,池化了也没有第二个使用者,折盘期间
+                    # 白占约 25–30 MB;只有 CNAME 目标域名会同时进正向表
+                    # 与别名反向表,值得复用
+                    if row["rtype"] == "CNAME" and row["value"] is not None:
+                        row["value"] = name_pool.setdefault(row["value"],
+                                                            row["value"])
+                    a_fwd, a_addr, a_cname = self._merge_row_into(
+                        new_by_name, new_by_ipv4, new_by_ipv6, new_by_cname,
+                        row, ts_off, done_rk)
+                    new_entry_count += a_fwd
+                    new_rev_addr_pairs += a_addr
+                    new_rev_cname_pairs += a_cname
                 if bad:
                     logger.warning("dns-obs: %d bad row(s) skipped in %s",
                                    bad, path)
@@ -951,15 +1011,48 @@ class DnsObsIndex:
         last_names: frozenset[str] = frozenset()
         names_path = latest_names_file(root)
         if names_path is not None:
-            name_objs: dict[str, str] = {}
-            for k in new_by_name:
-                name_objs[k] = k
             last_names = frozenset(
-                name_objs.get(n, n) for n in read_names_file(names_path))
-        # 第 5 步:原子换引用
+                name_pool.get(n, n) for n in read_names_file(names_path))
+        # 第 4.5 步(R1b):反向表内存估算与摆法切换——在拿 _lock 之前
+        # 在本地字典上做,锁内只做 O(1) 换引用。估算公式与切法二稿正向
+        # 表同款:对数 × 实测每对字节(design.md §2.2 探针口径)。
+        est_full = new_rev_addr_pairs * REV_ADDR_BYTES_PER_PAIR_FULL \
+            + new_rev_cname_pairs * REV_CNAME_BYTES_PER_PAIR
+        if est_full > self._rev_compact_threshold_bytes:
+            # 就地降级:每个地址桶替换为 [名字](原序保持、逐桶释放旧
+            # 元组列表);对数不变,只是表示变紧凑
+            for rev_map in (new_by_ipv4, new_by_ipv6):
+                for addr, lst in rev_map.items():
+                    rev_map[addr] = [n for n, _ in lst]
+            new_compact = True
+            # 与 reverse_stats() 同口径:地址对、别名对分开相乘,免得日
+            # 后单改一个每对字节常量时两处估算漂移(评审 P2-5)
+            est_after = new_rev_addr_pairs * REV_ADDR_BYTES_PER_PAIR_COMPACT \
+                + new_rev_cname_pairs * REV_CNAME_BYTES_PER_PAIR
+            logger.warning(
+                "dns-obs: reverse addr table switched to compact layout "
+                "(estimated %d bytes > threshold %d; compact estimate "
+                "%d bytes; %d addr pairs, %d alias pairs)",
+                est_full, self._rev_compact_threshold_bytes, est_after,
+                new_rev_addr_pairs, new_rev_cname_pairs)
+        else:
+            new_compact = False
+            logger.info(
+                "dns-obs: reverse tables loaded (layout=full, estimated "
+                "%d bytes, threshold %d; %d addr pairs, %d alias pairs)",
+                est_full, self._rev_compact_threshold_bytes,
+                new_rev_addr_pairs, new_rev_cname_pairs)
+        # 第 5 步:原子换引用(O(1) 引用与计数替换,不再在锁内跑
+        # sum(len(v) ...)——计数在折盘循环里增量累加)
         with self._lock:
             self._by_name = new_by_name
-            self._entry_count = sum(len(v) for v in new_by_name.values())
+            self._entry_count = new_entry_count
+            self._by_ipv4 = new_by_ipv4
+            self._by_ipv6 = new_by_ipv6
+            self._by_cname = new_by_cname
+            self._rev_addr_pairs = new_rev_addr_pairs
+            self._rev_cname_pairs = new_rev_cname_pairs
+            self._rev_compact = new_compact
             self._current_round_key = current_rk
             self._last_round_at = last_round_at
             self._last_round_summary = last_summary
@@ -969,27 +1062,109 @@ class DnsObsIndex:
     @staticmethod
     def _merge_row_into(
         by_name: dict[str, dict[str, int]],
+        by_ipv4: dict[str, list[Any]],
+        by_ipv6: dict[str, list[Any]],
+        by_cname: dict[str, list[str]],
         row: Mapping[str, Any],
         ts_off: int,
         done_rk: int,
-    ) -> bool:
-        """合并一行;返回是否新增了条目(供 _entry_count 增量维护)。"""
-        bucket = by_name.get(row["name"])
+        *,
+        rev_compact: bool = False,
+    ) -> tuple[int, int, int]:
+        """合并一行进正向表与反向表(R1b);返回 ``(added_fwd,
+        added_addr, added_cname)``,各项为 0 或 1,供冷折与在线提交
+        O(1) 累加 ``_entry_count`` / ``_rev_addr_pairs`` /
+        ``_rev_cname_pairs``。
+
+        反向过滤口径(design.md §5.2):仅 ``rcode == 0`` 且 ``value``
+        非空的 A / AAAA 行进地址反向表,仅同类 CNAME 行进别名反向表;
+        NXDOMAIN 与 nodata 绝不进反向表。地址反向表按名字升序存储,
+        完整摆法原地覆写打包整数(同 (名字, 地址) 跨 30 天会折进几十
+        次,绝不做无去重 append);紧凑摆法与别名表仅在新增正向条目时
+        有序去重插入。
+        """
+        name = row["name"]
+        bucket = by_name.get(name)
         if bucket is None:
             bucket = {}
-            by_name[row["name"]] = bucket
+            by_name[name] = bucket
         entry_key = make_entry_key(row["rtype"], row["rcode"], row["value"])
         old = bucket.get(entry_key)
         if old is None:
-            bucket[entry_key] = pack_entry(
+            packed = pack_entry(
                 first_ts=ts_off, last_ts=ts_off, done_round_key=done_rk,
                 observations=1, ttl=row["ttl"])
-            return True
-        bucket[entry_key] = merge_packed_entry(old, ts_off, row["ttl"],
-                                               done_rk)
-        return False
+            bucket[entry_key] = packed
+            added_fwd = 1
+        else:
+            packed = merge_packed_entry(old, ts_off, row["ttl"], done_rk)
+            bucket[entry_key] = packed
+            added_fwd = 0
         # R1b hook: reverse index (ip -> name) inserts here
-        # (A/AAAA 且 rcode==0 且 value 非空的行在此可见)
+        rcode = row["rcode"]
+        value = row["value"]
+        if rcode != 0 or not value:
+            return (added_fwd, 0, 0)
+        rtype = row["rtype"]
+        if rtype in ("A", "AAAA"):
+            # 紧凑摆法只在新增正向条目时插反向(任务书 §8 第 7 条);
+            # 重复观测无新增时提前返回,省一次地址规范化与查表,也不
+            # 会塞进空列表(评审 P2-3)。完整摆法不能提前返回:还要
+            # 原地覆写打包整数刷新 last_seen / observations / ttl
+            if rev_compact and not added_fwd:
+                return (added_fwd, 0, 0)
+            # 写入口规范化一次(读入口 names_for_address 也做):免得手
+            # 写或旧文件里的地址写法不统一时两头对不上;规范化失败的行
+            # 照旧进正向表、不进反向表
+            try:
+                norm_addr = ipaddress.ip_address(value).compressed
+            except ValueError:
+                logger.warning("dns-obs: reverse index skipped row with "
+                               "unparseable %s value %r", rtype, value)
+                return (added_fwd, 0, 0)
+            rev_map = by_ipv4 if rtype == "A" else by_ipv6
+            lst = rev_map.get(norm_addr)
+            if lst is None:
+                lst = []
+                rev_map[norm_addr] = lst
+            if rev_compact:
+                # 紧凑摆法不存打包整数,只在新增正向条目时有序去重插入
+                if added_fwd:
+                    i = bisect.bisect_left(lst, name)
+                    if i >= len(lst) or lst[i] != name:
+                        lst.insert(i, name)
+                        return (added_fwd, 1, 0)
+                return (added_fwd, 0, 0)
+            # 完整摆法有序 upsert (名字, 打包整数)
+            if len(lst) == 1 and lst[0][0] == name:
+                # 单元素快路:覆盖约 95% 独享地址
+                lst[0] = (name, packed)
+                return (added_fwd, 0, 0)
+            i = bisect.bisect_left(lst, (name, -1))
+            # 合法打包整数恒 > 0,哨兵 -1 保证精确命中或落到插入点
+            if i < len(lst) and lst[i][0] == name:
+                lst[i] = (name, packed)
+                return (added_fwd, 0, 0)
+            lst.insert(i, (name, packed))
+            return (added_fwd, 1, 0)
+        if rtype == "CNAME":
+            # 别名反向表只在新增正向条目时插(同上,评审 P2-3);重复
+            # 观测提前返回,不做查表也不建空桶
+            if not added_fwd:
+                return (added_fwd, 0, 0)
+            # 别名反向表恒为 [名字](不存打包整数,读页时从正向表补查);
+            # row["value"] 已经 validate_row 规范化(小写去尾点)
+            lst = by_cname.get(value)
+            if lst is None:
+                lst = []
+                by_cname[value] = lst
+            if added_fwd:
+                i = bisect.bisect_left(lst, name)
+                if i >= len(lst) or lst[i] != name:
+                    lst.insert(i, name)
+                    return (added_fwd, 0, 1)
+            return (added_fwd, 0, 0)
+        return (added_fwd, 0, 0)
 
     # ── 在线提交(供未来 D3 每轮收口及 D2 单测)──
 
@@ -1024,6 +1199,9 @@ class DnsObsIndex:
                 n for n in (_keys.normalize_domain(x) for x in names_in_round)
                 if n is not None)
         skipped = 0
+        # 校验阶段轻量字符串池(R1b):同一域名串在本轮/跨轮重复出现,
+        # 归一成同一 str 对象再入表,免得索引里存同一域名的几百个副本
+        name_pool: dict[str, str] = {}
         with self._fold_lock:   # 锁序固定:互斥锁 → _lock
             # 校验与窗口过滤在拿 _lock 之前做(修批 2 P2-1):评审实测
             # 15 万行纯校验 3.36 秒、合并只 0.21 秒,持读锁校验会把
@@ -1040,13 +1218,29 @@ class DnsObsIndex:
                 if ts_off < cutoff_ts_off:
                     skipped += 1
                     continue
+                vrow["name"] = name_pool.setdefault(vrow["name"],
+                                                    vrow["name"])
+                # 地址串不进池(评审 P2-1,同 _load_window_inner 口径):
+                # ipaddress 规范化串无第二使用者,池化白占内存
+                if vrow["rtype"] == "CNAME" and vrow["value"] is not None:
+                    vrow["value"] = name_pool.setdefault(vrow["value"],
+                                                         vrow["value"])
                 validated.append((vrow, ts_off))
             with self._lock:
                 added = 0
+                addr_added = 0
+                cname_added = 0
                 for vrow, ts_off in validated:
-                    if self._merge_row_into(self._by_name, vrow, ts_off, rk):
-                        added += 1
+                    a_fwd, a_addr, a_cname = self._merge_row_into(
+                        self._by_name, self._by_ipv4, self._by_ipv6,
+                        self._by_cname, vrow, ts_off, rk,
+                        rev_compact=self._rev_compact)
+                    added += a_fwd
+                    addr_added += a_addr
+                    cname_added += a_cname
                 self._entry_count += added
+                self._rev_addr_pairs += addr_added
+                self._rev_cname_pairs += cname_added
                 if state in FINISHED_ROUND_STATES:
                     self._current_round_key = rk
                     self._last_round_at = round_record["finished_at"]
@@ -1064,21 +1258,92 @@ class DnsObsIndex:
 
     def evict_older_than(self, *, now_utc: datetime | None = None) -> int:
         """驱逐所有 last_ts < 窗口驱逐线的条目,清空变空的名字桶,
-        返回驱逐条数。"""
+        返回驱逐条数。反向表(R1b)由正向驱逐循环驱动精确删除:删除
+        正向条目那一刻,地址/CNAME 目标在 entry_key 里(parse_entry_key
+        一次),不重算整表、不独立扫反向表、绝不二次解包打包整数。
+        多元素共享地址桶把待删名字按地址收进 dead_* 集合,循环结束后
+        每个受影响桶只做一次列表推导过滤(自动保持字典序);单元素桶
+        直接在循环里 O(1) 删键。全程同一 _lock 临界区,三表时刻一致。
+        """
         if now_utc is None:
             now_utc = self._now_fn()
         _, cutoff_ts_off = _cutoff_for(now_utc, self._window_days)
         evicted = 0
         with self._lock:
+            dead_v4: dict[str, set[str]] = {}
+            dead_v6: dict[str, set[str]] = {}
+            dead_cname: dict[str, set[str]] = {}
             for name in list(self._by_name):
                 bucket = self._by_name[name]
                 for ek in list(bucket):
-                    _, last_ts, _rk, _obs, _ttl = unpack_entry(bucket[ek])
+                    packed = bucket[ek]
+                    _, last_ts, _rk, _obs, _ttl = unpack_entry(packed)
                     if last_ts < cutoff_ts_off:
                         del bucket[ek]
                         evicted += 1
+                        rtype, rcode, value = parse_entry_key(ek)
+                        # NXDOMAIN / nodata 本就不在反向表,跳过
+                        if rcode != 0 or value is None:
+                            continue
+                        if rtype == "A" or rtype == "AAAA":
+                            rev_map = self._by_ipv4 if rtype == "A" \
+                                else self._by_ipv6
+                            lst = rev_map.get(value)
+                            if lst is None:
+                                continue
+                            if self._rev_compact:
+                                single = len(lst) == 1 and lst[0] == name
+                            else:
+                                single = len(lst) == 1 \
+                                    and lst[0][0] == name
+                            if single:
+                                del rev_map[value]
+                                self._rev_addr_pairs -= 1
+                            else:
+                                dead = dead_v4 if rtype == "A" else dead_v6
+                                dead.setdefault(value, set()).add(name)
+                        elif rtype == "CNAME":
+                            lst = self._by_cname.get(value)
+                            if lst is None:
+                                continue
+                            if len(lst) == 1 and lst[0] == name:
+                                del self._by_cname[value]
+                                self._rev_cname_pairs -= 1
+                            else:
+                                dead_cname.setdefault(value, set()).add(name)
                 if not bucket:
                     del self._by_name[name]
+            # 多元素桶一次性过滤(受影响桶才碰,热点共享地址删 500 条
+            # 也只做一次列表推导,不是 500 次 del 搬移)
+            for rev_map, dead in ((self._by_ipv4, dead_v4),
+                                  (self._by_ipv6, dead_v6)):
+                for value, names in dead.items():
+                    lst = rev_map.get(value)
+                    if lst is None:
+                        continue
+                    if self._rev_compact:
+                        kept = [n for n in lst if n not in names]
+                    else:
+                        kept = [p for p in lst if p[0] not in names]
+                    removed = len(lst) - len(kept)
+                    if removed:
+                        self._rev_addr_pairs -= removed
+                        if kept:
+                            lst[:] = kept
+                        else:
+                            del rev_map[value]
+            for value, names in dead_cname.items():
+                lst = self._by_cname.get(value)
+                if lst is None:
+                    continue
+                kept = [n for n in lst if n not in names]
+                removed = len(lst) - len(kept)
+                if removed:
+                    self._rev_cname_pairs -= removed
+                    if kept:
+                        lst[:] = kept
+                    else:
+                        del self._by_cname[value]
             self._entry_count -= evicted
         return evicted
 
@@ -1192,6 +1457,161 @@ class DnsObsIndex:
                 "entries": self._entry_count,
             }
 
+    # ── 反向表读接口(R1b,供未来 R1c 端点与单测)──
+
+    def _reverse_page(
+        self,
+        rev_map: dict[str, list[Any]],
+        norm_key: str,
+        rtype: str,
+        *,
+        offset: int,
+        limit: int,
+    ) -> tuple[int, list[tuple[str, int]], int]:
+        """锁内切页(须已持 _lock 且 _index_state == "ready");返回
+        ``(total, pairs, current_round_key)``。地址表完整摆法直接拷页;
+        紧凑摆法与别名表(恒不存打包整数)用单次构造的 entry_key 从
+        正向表补查(每页最多 limit 次内存字典查找,不读盘)。"""
+        lst = rev_map.get(norm_key)
+        if not lst:
+            return 0, [], self._current_round_key
+        total = len(lst)
+        if offset >= total:
+            return total, [], self._current_round_key
+        page = lst[offset:offset + limit]
+        cur_rk = self._current_round_key
+        pairs: list[tuple[str, int]] = []
+        if not self._rev_compact and rtype != "CNAME":
+            pairs = list(page)   # 完整摆法:页内就是 (名字, 打包整数)
+        else:
+            ek = make_entry_key(rtype, 0, norm_key)
+            # 紧凑摆法与别名表逐名补查正向表;正常路径下正向与反向同锁
+            # 同步写驱,理论上必命中——万一将来改动把三表改得不同步,
+            # 这里不能静默少返回(评审 P2-4):聚合计数,一次调用最多
+            # 打一条 WARNING,照旧不抛异常不让查询崩
+            missing = 0
+            for n in page:
+                bucket = self._by_name.get(n)
+                packed = bucket.get(ek) if bucket is not None else None
+                if packed is not None:
+                    pairs.append((n, packed))
+                else:
+                    missing += 1
+            if missing:
+                logger.warning(
+                    "dns-obs: reverse page for %s %r dropped %d of %d "
+                    "name(s) whose forward entry is missing (forward and "
+                    "reverse tables out of sync?)",
+                    rtype, norm_key, missing, len(page))
+        return total, pairs, cur_rk
+
+    @staticmethod
+    def _reverse_items(
+        pairs: list[tuple[str, int]], cur_rk: int,
+    ) -> list[dict[str, Any]]:
+        """锁外解包组装(每条命中只解包一次),六键字典与 query_name
+        的记录字段口径对齐——完整摆法与紧凑摆法返回逐字段完全相同,
+        对 R1c 透明。"""
+        items: list[dict[str, Any]] = []
+        for n, packed in pairs:
+            first, last, done_rk, o, ttl = unpack_entry(packed)
+            items.append({
+                "name": n,
+                "first_seen": format_utc_ts(first),
+                "last_seen": format_utc_ts(last),
+                "observations": o,
+                "ttl": ttl,
+                "current": bool(cur_rk != 0 and done_rk == cur_rk),
+            })
+        return items
+
+    def names_for_address(
+        self, addr: str, *, offset: int = 0,
+        limit: int = DEFAULT_REVERSE_LIMIT,
+    ) -> tuple[str, int, list[dict[str, Any]]]:
+        """「地址 → 名字」反向读:返回 ``(status, total, items)``。
+        地址经 ipaddress 规范化成压缩小写,IPv4 与 IPv6 分开查;总数直
+        接取列表长度、不读盘;装载中回 ("loading", 0, []),折盘失败回
+        ("not_built", 0, []);按名字字典序稳定排序,翻页不重不漏。
+        抛错约定(评审 P2-2):合法地址但没有记录回 ("ok", 0, []);
+        非法地址或非字符串、带网卡区域后缀(scope_id)的 IPv6、越界的
+        分页参数,在拿锁之前直接抛 ValueError,不返回状态元组。
+        不设 5,000 条总数上限(design.md §9 第 5 条),每页 limit 由
+        调用方定(路由夹法在端点层)。"""
+        # 入参校验在拿 _lock 之前(bool 是 int 子类、
+        # ipaddress.ip_address(12345) 会静默成功,都要显式拦)
+        if isinstance(offset, bool) or not isinstance(offset, int) \
+                or offset < 0:
+            raise ValueError(f"offset must be a non-negative int, got {offset!r}")
+        if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
+            raise ValueError(f"limit must be a positive int, got {limit!r}")
+        if not isinstance(addr, str):
+            raise ValueError(f"addr must be a str, got {type(addr).__name__}")
+        try:
+            ip_obj = ipaddress.ip_address(addr)
+        except ValueError:
+            raise ValueError(
+                f"addr must be a valid IP address, got {addr!r}") from None
+        scope_id = getattr(ip_obj, "scope_id", None)
+        if scope_id:
+            raise ValueError(
+                f"addr with scope_id is not supported, got {addr!r}")
+        norm_addr = ip_obj.compressed
+        rtype = "A" if ip_obj.version == 4 else "AAAA"
+        with self._lock:
+            if self._index_state == "loading":
+                return ("loading", 0, [])
+            if self._index_state != "ready":
+                return ("not_built", 0, [])
+            total, pairs, cur_rk = self._reverse_page(
+                self._by_ipv4 if rtype == "A" else self._by_ipv6,
+                norm_addr, rtype, offset=offset, limit=limit)
+        return ("ok", total, self._reverse_items(pairs, cur_rk))
+
+    def aliases_for_name(
+        self, name: str, *, offset: int = 0,
+        limit: int = DEFAULT_REVERSE_LIMIT,
+    ) -> tuple[str, int, list[dict[str, Any]]]:
+        """「被 CNAME 指向的名字 → 指向它的名字」反向读:返回
+        ``(status, total, items)``。名字经 normalize_domain 规范化
+        (非法键抛 ValueError,与 names_for_address 对称;合法但无记录
+        的域名回 ("ok", 0, []))。状态语义同 names_for_address。"""
+        if isinstance(offset, bool) or not isinstance(offset, int) \
+                or offset < 0:
+            raise ValueError(f"offset must be a non-negative int, got {offset!r}")
+        if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
+            raise ValueError(f"limit must be a positive int, got {limit!r}")
+        norm = _keys.normalize_domain(name) if isinstance(name, str) else None
+        if norm is None:
+            raise ValueError(f"name must be a valid domain, got {name!r}")
+        with self._lock:
+            if self._index_state == "loading":
+                return ("loading", 0, [])
+            if self._index_state != "ready":
+                return ("not_built", 0, [])
+            total, pairs, cur_rk = self._reverse_page(
+                self._by_cname, norm, "CNAME", offset=offset, limit=limit)
+        return ("ok", total, self._reverse_items(pairs, cur_rk))
+
+    def reverse_stats(self) -> dict[str, Any]:
+        """反向表 O(1) 快照(既有 stats() 保持四键不变,/api/db-status
+        依赖它);estimated_bytes 与折盘时同一套对数 × 每对字节口径。"""
+        with self._lock:
+            per_pair = REV_ADDR_BYTES_PER_PAIR_COMPACT if self._rev_compact \
+                else REV_ADDR_BYTES_PER_PAIR_FULL
+            return {
+                "state": self._index_state,
+                "layout": "compact" if self._rev_compact else "full",
+                "ipv4_keys": len(self._by_ipv4),
+                "ipv6_keys": len(self._by_ipv6),
+                "addr_pairs": self._rev_addr_pairs,
+                "alias_keys": len(self._by_cname),
+                "alias_pairs": self._rev_cname_pairs,
+                "estimated_bytes": self._rev_addr_pairs * per_pair
+                + self._rev_cname_pairs * REV_CNAME_BYTES_PER_PAIR,
+                "compact_threshold_bytes": self._rev_compact_threshold_bytes,
+            }
+
     def last_round_summary(self) -> dict[str, Any] | None:
         """最近一条记账(不论状态)的 12 键摘要;无则 None。O(1)。"""
         with self._lock:
@@ -1301,3 +1721,27 @@ def reset_default() -> None:
             _default_index.stop()
             _default_index.join_for_test(1.0)
         _default_index = None
+
+
+def names_for_address(
+    addr: str, *, offset: int = 0,
+    limit: int = DEFAULT_REVERSE_LIMIT,
+) -> tuple[str, int, list[dict[str, Any]]]:
+    """模块级薄转发(调默认单例;R1c 端点直接 import 这个名字)。
+    抛错约定(评审 P2-2):合法地址但没有记录回 ("ok", 0, []);
+    非法地址或非字符串、带网卡区域后缀的 IPv6、越界的分页参数直接抛
+    ValueError,不返回状态元组。"""
+    return get_default_index().names_for_address(addr, offset=offset,
+                                                 limit=limit)
+
+
+def aliases_for_name(
+    name: str, *, offset: int = 0,
+    limit: int = DEFAULT_REVERSE_LIMIT,
+) -> tuple[str, int, list[dict[str, Any]]]:
+    """模块级薄转发(调默认单例;R1c 端点直接 import 这个名字)。
+    抛错约定(评审 P2-2):合法域名但没有记录回 ("ok", 0, []);
+    非法域名或非字符串、越界的分页参数直接抛 ValueError,不返回
+    状态元组。"""
+    return get_default_index().aliases_for_name(name, offset=offset,
+                                                limit=limit)
