@@ -591,6 +591,87 @@ def scan_canonical_keys(base: Path) -> set[str]:
     return set()
 
 
+def iter_rows(base: Path):
+    """只读流式遍历现役纪元主库,逐行产出 (规范键, 证据 dict)(#1043 H2;
+    read_rows 是单键点查、scan_canonical_keys 全扫但丢证据行,归档要
+    两者合体且不先收进列表——内存增量红线 64 MB,设计稿 §7)。
+
+    开库与换纪元重试照 scan_canonical_keys 同款:读 ptr → 取 env → 开
+    事务前再核 ptr,上限 2 次。差异:ptr 缺失只在首次入口静默空迭代
+    (调用方 archive_source_keys 在入口已判过 epoch is None 不动留档,
+    这里再遇到只说明恰好被 prune,不是错误;修批 P2-6 把判空收窄到
+    入口,重试中 ptr 变 None 不再静默出 0 行);「有 ptr 而连续 2 次
+    开不出稳定纪元」打 WARNING 后抛 RuntimeError——读不到证据索引
+    绝不能伪装成「0 行哈希」静默吞掉(H2 接住记 _lag.json,无证据≠清白)。
+
+    有意不走查询侧 _key_env 强引用表(#1043):那表为查询热路径复用而
+    生,强引用常驻进程;归档是一次性全扫,不开强引用。这里经
+    _lmdb.open_env_read 借进程级弱值复用表 _OPEN_ENVS 取句柄——同
+    进程已有查询持同一纪元时共享同一把只读 env(LMDB 只读环境天然
+    支持多读事务并发,绝不互相打崩);没人持柄时局部引用一释放,句柄
+    随引用计数立即关闭,不挡同路径后续的直接 lmdb.open(运维探针 /
+    测试 probe 都走直开)。因此全程绝不显式 env.close()——那会关掉
+    并发读者正在用的共享句柄(修批 P1-1,#1043 实测:在活跃读事务内
+    close 复现 lmdb.Error: Attempt to operate on closed/deleted/dropped
+    object);换纪元 / 用完一律 env = None 释放局部引用。
+
+    键过滤与坏行口径同 scan_canonical_keys(非 37 字节键跳过;JSON 解
+    崩 / k 非字符串 / e 非字典计 bad 打汇总 WARNING)。库键以
+    sha256(canonical) + b"\\x00" + 序号排序,同一规范键的多条证据天
+    然相邻——直接满足 RetentionStore.apply_round 的连续分组前提。"""
+    epoch = _lmdb.read_ptr(base)
+    if epoch is None:
+        return                       # 首次就无指针:空迭代(修批 P2-6 判空
+                                     # 收窄到入口;重试中变 None 走到底抛)
+    for _ in range(2):
+        try:
+            env = _lmdb.open_env_read(_lmdb.env_dir(base, epoch))
+        except (lmdb.Error, OSError):
+            epoch = _lmdb.read_ptr(base)
+            if epoch is None:
+                break                # 重试中指针被 prune 拿掉:不静默出 0 行
+            continue
+        if _lmdb.read_ptr(base) != epoch:
+            env = None               # 共享句柄不能 close(修批 P1-1);弃局部引用
+            epoch = _lmdb.read_ptr(base)
+            if epoch is None:
+                break
+            continue
+        bad = 0
+        try:
+            with env.begin() as txn:
+                for k, v in txn.cursor():
+                    if len(k) != 37 or k[32:33] != b"\x00":
+                        continue  # 反查子库登记项等非证据行键
+                    try:
+                        row = orjson.loads(v)
+                    except ValueError:
+                        bad += 1
+                        continue
+                    if not isinstance(row, dict):
+                        bad += 1
+                        continue
+                    key = row.get("k")
+                    ev = row.get("e")
+                    if not isinstance(key, str) or not isinstance(ev, dict):
+                        bad += 1
+                        continue
+                    yield key, ev
+            if bad:
+                logger.warning(
+                    "iter_rows %s: %d bad row(s) skipped", base.name, bad)
+        finally:
+            env = None               # 借 _OPEN_ENVS 弱值表的共享句柄,绝不
+                                     # 显式 close(修批 P1-1);释放局部引用,
+                                     # 没人持柄时随引用计数立即关闭(含中途弃扫)
+        return
+    logger.warning(
+        "iter_rows %s: failed to open stable epoch (last=%s) — "
+        "hash rows skipped for this archive round", base.name, epoch)
+    raise RuntimeError(
+        f"iter_rows {base.name}: failed to open stable epoch (last={epoch})")
+
+
 # 查询侧 env 强引用表(#981 修批 P2-2):_lmdb.open_env_read 的进程内复用
 # 表是弱值表(_OPEN_ENVS),没人持强引用时 env 随时被回收关闭,下一次同
 # 路径重开会撞 py-lmdb「already open in this process」的注册表竞态
@@ -899,6 +980,14 @@ def rebuild_with_keys(source, **kwargs) -> int:
             f"raw file changed during rebuild: {source._path} "
             f"{staged.raw_sig} -> {new_sig}")
     staged.commit()
+    # #1043 H2:留档接入点。必须在 staged.commit() 返回之后(IP 库、键库
+    # 都已提交;has_keys=False / staged is None / rebuild 抛错 / 原始文件
+    # 签名变动四条提前退出路都不触达这里)。就地扫刚提交的证据索引最省
+    # IO(页还热);子进程车道下本调用跑在重建子进程里,天然避开
+    # py-lmdb 同进程双开句柄限制。失败不挡源重建(archive_source_keys
+    # 内部接住,三痕迹:日志 ERROR / _lag.json / db-status warnings)。
+    from . import _hashretention
+    _hashretention.archive_source_keys(source)
     return n
 
 

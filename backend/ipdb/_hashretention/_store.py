@@ -328,7 +328,14 @@ class RetentionStore:
 
         rows 是迭代器,不先变成列表;round_at 不带时区当 UTC。异常一路抛出去
         (H2 接住记 _lag.json);锁放在 finally 释放,原始文件半途已写的行也会
-        落盘(用例 20)。"""
+        落盘(用例 20)。
+
+        epoch(#1043 H2,#1042 修批裁定):该源证据索引当前已提交的纪元号,
+        由调用方从 <源>.strkeys.lmdb.ptr 读取传入(原样存进 index.lmdb.meta
+        的 sources[source]["epoch"])。语义是「源证据索引的纪元」,不是留档
+        索引自身的纪元——H2 拿它做同纪元去重(同一纪元重复归档跳过)与
+        跨纪元告警(隔了多个纪元才补上归档打 WARNING)。None = 调用方没给
+        (老调用方),meta 里照旧存 None。"""
         t0 = time.monotonic()
         if round_at.tzinfo is None:
             round_at = round_at.replace(tzinfo=timezone.utc)

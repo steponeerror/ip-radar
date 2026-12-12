@@ -1614,6 +1614,12 @@ class Registry:
         # (main.py /api/db-status)。不要改用 stale_source_names():它不收窄,
         # 私源名会向未点名者泄露。
         stale_sources = [s.name for s, h in zip(enabled, healths) if h.is_stale]
+        # #1043 H2:哈希留档落后警告。名单直接从按 allowed 收窄后的 enabled
+        # 取(与 stale_sources 同一道隔离线,私源名不向未点名者泄露);
+        # read_lag 内部自带异常兑底,db-status 绝不 500。
+        from . import _hashretention
+        lag_warn = _hashretention.lag_warning_line(s.name for s in enabled)
+        warnings = [lag_warn] if lag_warn else []
         return {
             "last_updated": last_updated,
             "total_records": total_count,
@@ -1623,6 +1629,7 @@ class Registry:
             "is_stale": any(h.is_stale for h in healths),
             "stale_sources": stale_sources,
             "covered_v6_nets": sum(h.covered_v6_nets for h in healths),
+            "warnings": warnings,
         }
 
     def roster(self) -> list[str]:

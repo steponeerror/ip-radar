@@ -489,6 +489,9 @@ class DbStatusOut(_Out):
     # #1048 D2:解析器与折索引状态块(老前端忽略新键不受影响;
     # GET /api/lookup 的 ResolverOut 占位归 D4,不在此动)
     resolver: ResolverStatusOut
+    # #1043 H2:哈希留档落后警告(与 stale_sources 同一道 allowed 收窄;
+    # 空列表 = 无警告,老前端忽略新键不受影响)
+    warnings: list[str] = Field(default_factory=list)
 
 
 # ── eval 成绩单 ──
