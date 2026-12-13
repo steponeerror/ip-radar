@@ -6,6 +6,9 @@
 
 ### 新增 Added
 
+  - **带键源的键库指针缺失或落后时自动补建(#989 / #678 B2c,2026-12-13)**:新增只读判定 `keys_rebuild_reason` / `keys_need_rebuild_of`,在不动既有 IP 族重建判定的前提下,识别带键源的 `.strkeys.lmdb.ptr` 指针缺失或修改时间早于原始文件。接入后台定时排程(`RefreshScheduler.scan` 走跳过下载的立即重建车道,`_reconcile` 补齐两处收敛刹车、保持 1 小时起步退避梯不变)与暖启动补账(`_startup_warm` 按原始文件大小升序并入既有补账队列,复用串行源锁与内存阀门)。老带键源首次部署后启动即自动补建,重建中途因原始文件变化放弃提交时退避到期也能自动追平。
+  - **Automatic rebuild catch-up when a keyed source's key-store pointer is missing or stale (#989 / #678 B2c, 2026-12-13)**: adds read-only `keys_rebuild_reason` / `keys_need_rebuild_of` without altering IP-family rebuild detection, spotting missing `.strkeys.lmdb.ptr` pointers or pointers older than the raw file. Wired into `RefreshScheduler` (`scan` enqueues a rebuild-only lane and `_reconcile` keeps the 1-hour backoff ladder and convergence brakes intact) and `_startup_warm` (merged small-first into the existing catch-up batch under the existing source locks and memory valve).
+
 ### 变更 Changed
 
 ### 修复 Fixed
