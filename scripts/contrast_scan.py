@@ -971,6 +971,8 @@ def assert_public_expanded(page):
     # 门静默变绿。有界等 5 秒,标题「关系」+ 两个样本内容都上屏才算就绪。
     from playwright.sync_api import TimeoutError as RelTimeout
     try:
+        # 修批 P2-5:显式查标题「关系」再等样本,别拿别的 h4 或别的段当就绪
+        page.wait_for_selector("h4:has-text('关系')", timeout=5000)
         page.wait_for_selector("text=解析器未配置", timeout=5000)
         page.wait_for_selector("text=http://185.220.101.1/stage2.bin", timeout=5000)
     except RelTimeout:

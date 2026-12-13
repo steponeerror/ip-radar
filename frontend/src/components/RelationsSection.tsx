@@ -97,10 +97,22 @@ function groupStatusMsg(
 }
 
 // 单组翻页的在途/出错状态:loading 只体现在按钮(disabled + aria-busy),
-// 出错行(role="status")带重试,重发同一页 offset。
-type PageErr = { gi: number; kind: "failed" | "ratelimited"; seconds: number } | null;
+// 出错行(role="status")带重试,重发同一页 offset。两者都按组下标独立保存,
+// 多组并发翻页互不覆盖(评审 R3 P2-2)。
+type PageErr = { kind: "failed" | "ratelimited"; seconds: number };
 
-export function RelationsSection({ queryKey, kind, onRelatedKeyQuery }: {
+export function RelationsSection(props: {
+  queryKey: string;
+  kind: ResultKind;
+  onRelatedKeyQuery?: (key: string) => void;
+}) {
+  // queryKey 原位切换(父面板不卸载本段直接换查询对象)时用 React key 干净
+  // 重挂:零旧状态、零在途请求串台,缓存态随新 key 的初值重新读取
+  // (评审 R3 P2-3;导出签名不变,卸载时 Inner 的 cancelled 旗标仍拦旧请求回写)。
+  return <RelationsSectionInner key={props.queryKey} {...props} />;
+}
+
+function RelationsSectionInner({ queryKey, kind, onRelatedKeyQuery }: {
   queryKey: string;
   kind: ResultKind;
   onRelatedKeyQuery?: (key: string) => void;
@@ -117,8 +129,8 @@ export function RelationsSection({ queryKey, kind, onRelatedKeyQuery }: {
     return hit !== undefined && hit !== "failed" ? hit.groups.map((g) => [g]) : [];
   });
   const [seconds, setSeconds] = useState(0); // 首屏 429 展示的等待秒数
-  const [paging, setPaging] = useState<number | null>(null); // 正在翻页的组下标
-  const [pageErr, setPageErr] = useState<PageErr>(null);
+  const [paging, setPaging] = useState<ReadonlySet<number>>(() => new Set()); // 正在翻页的组下标集合
+  const [pageErr, setPageErr] = useState<Record<number, PageErr>>({});
   // 同一段同一时刻只许一个首屏请求;每组各自独立在途锁(连点不发第二次)
   const inFlight = useRef(false);
   const pageInFlight = useRef(new Set<number>());
@@ -178,6 +190,15 @@ export function RelationsSection({ queryKey, kind, onRelatedKeyQuery }: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [queryKey]);
 
+  // 只清 / 只写指定组的错误,别的组的错误原样保留
+  const clearPageErr = (gi: number) =>
+    setPageErr((prev) => {
+      if (!(gi in prev)) return prev;
+      const next = { ...prev };
+      delete next[gi];
+      return next;
+    });
+
   // 单组翻页:offset = 本页 offset + 本页 limit(后端「排除自己」在切页之后
   // 才做的口径与反查不同,这里没有排除,但同用 offset+limit 推进,limit 显式
   // 传 20——不传时后端匿名默认回 50)。
@@ -189,30 +210,36 @@ export function RelationsSection({ queryKey, kind, onRelatedKeyQuery }: {
     const offset = (last.offset ?? 0) + (last.limit ?? 20);
     const cd = getReverseCooldown();
     if (cd > 0) {
-      setPageErr({ gi, kind: "ratelimited", seconds: cd });
+      setPageErr((prev) => ({ ...prev, [gi]: { kind: "ratelimited", seconds: cd } }));
       return;
     }
     pageInFlight.current.add(gi);
-    setPaging(gi);
+    setPaging((prev) => new Set(prev).add(gi));
+    clearPageErr(gi);
     try {
       const resp = await lookupRelated(queryKey, { kind: first.kind, offset, limit: 20 });
       if (!isValidRelatedResponse(resp) || resp.groups.length === 0) {
-        setPageErr({ gi, kind: "failed", seconds: 0 });
+        setPageErr((prev) => ({ ...prev, [gi]: { kind: "failed", seconds: 0 } }));
         return;
       }
       setGroupPages((prev) => prev.map((p, i) => (i === gi ? [...p, resp.groups[0]] : p)));
-      setPageErr(null);
+      clearPageErr(gi);
     } catch (e) {
       const err = e as ApiError;
       if (err?.status === 429) {
         setReverseCooldown(err.retry_after ?? 60);
-        setPageErr({ gi, kind: "ratelimited", seconds: err.retry_after ?? 0 });
+        setPageErr((prev) => ({ ...prev, [gi]: { kind: "ratelimited", seconds: err.retry_after ?? 0 } }));
       } else {
-        setPageErr({ gi, kind: "failed", seconds: 0 });
+        setPageErr((prev) => ({ ...prev, [gi]: { kind: "failed", seconds: 0 } }));
       }
     } finally {
       pageInFlight.current.delete(gi);
-      setPaging(null);
+      setPaging((prev) => {
+        if (!prev.has(gi)) return prev;
+        const next = new Set(prev);
+        next.delete(gi);
+        return next;
+      });
     }
   };
 
@@ -262,7 +289,9 @@ export function RelationsSection({ queryKey, kind, onRelatedKeyQuery }: {
       </>
     );
     return (
-      <li key={`${it.direction}\u0000${it.target.type}\u0000${it.target.value}`}>
+      // key 与 renderGroup 的去重口径一致(含 it.source)再叠加方向,多源同
+      // 目标时键不碰撞(评审 R3 P1-1)
+      <li key={`${it.source}\u0000${it.direction}\u0000${it.target.type}\u0000${it.target.value}`}>
         {onRelatedKeyQuery ? (
           <button type="button" className={ITEM_BUTTON} onClick={() => onRelatedKeyQuery(it.target.value)}>
             {label}
@@ -319,19 +348,19 @@ export function RelationsSection({ queryKey, kind, onRelatedKeyQuery }: {
           <button
             type="button"
             onClick={() => void loadPage(gi)}
-            disabled={paging === gi}
-            aria-busy={paging === gi || undefined}
+            disabled={paging.has(gi)}
+            aria-busy={paging.has(gi) || undefined}
             className="mt-1 min-h-6 rounded-md border border-zinc-700 px-2 text-zinc-300 transition-colors hover:border-emerald-500/50 hover:text-emerald-400 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring disabled:opacity-60"
           >
             {t("result.relations.more", { n: rem })}
           </button>
         )}
         {/* 翻页失败 / 429:已有条目不清,单组状态行出在按钮下面(重发同一页) */}
-        {pageErr && pageErr.gi === gi && (
+        {pageErr[gi] && (
           <div role="status" className="text-muted-foreground">
-            {pageErr.kind === "ratelimited"
-              ? pageErr.seconds > 0
-                ? t("result.reverse.rateLimited", { seconds: pageErr.seconds })
+            {pageErr[gi].kind === "ratelimited"
+              ? pageErr[gi].seconds > 0
+                ? t("result.reverse.rateLimited", { seconds: pageErr[gi].seconds })
                 : t("result.reverse.rateLimitedNoWait")
               : t("result.relations.failed")}
             {" "}

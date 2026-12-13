@@ -45,6 +45,20 @@ describe("related lookup api", () => {
     );
   });
 
+  it("无 kind 或空 kind:翻页参数不上 URL,只带 q(评审 R3 P2-1)", async () => {
+    fetchMock().mockResolvedValue({ ok: true, json: async () => body });
+    // 完全不传 kind
+    await lookupRelated("1.2.3.4", { offset: 20, limit: 20 });
+    expect(String(fetchMock().mock.calls[0][0])).toBe("/api/lookup/related?q=1.2.3.4");
+    // 空 kind:同概览语义
+    await lookupRelated("1.2.3.4", { kind: "", offset: 20, limit: 20 });
+    const url = String(fetchMock().mock.calls[1][0]);
+    expect(url).toBe("/api/lookup/related?q=1.2.3.4");
+    expect(url).not.toContain("kind=");
+    expect(url).not.toContain("offset=");
+    expect(url).not.toContain("limit=");
+  });
+
   it("429 信封 → 错误对象带 status + retry_after", async () => {
     fetchMock().mockResolvedValue(
       new Response(

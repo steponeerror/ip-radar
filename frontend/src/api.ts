@@ -751,12 +751,15 @@ export interface RelatedLookupOpts {
   limit?: number;
 }
 
-// 概览:只拼 q;kind/offset/limit 定义了才拼(概览绝不带 offset/limit)。
+// 概览:只拼 q;仅 kind 非空才拼 kind/offset/limit(概览/空 kind 绝不带翻页
+// 参数,后端 400;评审 R3 P2-1 / 任务书 §3.1)。
 function relatedUrl(q: string, opts?: RelatedLookupOpts): string {
   const parts = [`q=${encodeURIComponent(q)}`];
-  if (opts?.kind !== undefined) parts.push(`kind=${encodeURIComponent(opts.kind)}`);
-  if (opts?.offset !== undefined) parts.push(`offset=${opts.offset}`);
-  if (opts?.limit !== undefined) parts.push(`limit=${opts.limit}`);
+  if (opts?.kind) {
+    parts.push(`kind=${encodeURIComponent(opts.kind)}`);
+    if (opts.offset !== undefined) parts.push(`offset=${opts.offset}`);
+    if (opts.limit !== undefined) parts.push(`limit=${opts.limit}`);
+  }
   return parts.join("&");
 }
 

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { renderWithI18n } from "../../test/i18nTestUtils";
 import { ErrorBoundary } from "../ErrorBoundary";
 import { RelationsSection } from "../RelationsSection";
@@ -95,6 +95,9 @@ describe("RelationsSection", () => {
     expect(screen.getByText(/First seen 2026-12-01 → Last seen 2026-12-11/)).toBeInTheDocument();
     expect(screen.getByText(/Current/)).toBeInTheDocument();
     expect(screen.getByText(/seen 3 times/)).toBeInTheDocument();
+    // 方向箭头与 title(dirOut/dirIn,评审 R3 P2-4 细缝):in → ←、out → →
+    expect(screen.getByTitle("points to it").textContent).toContain("←");
+    expect(screen.getByTitle("points out from it").textContent).toContain("→");
     // 点一条把目标值交回回调
     fireEvent.click(screen.getByRole("button", { name: /9\.9\.9\.9/ }));
     expect(onPick).toHaveBeenCalledWith("9.9.9.9");
@@ -217,7 +220,7 @@ describe("RelationsSection", () => {
       mk("aliased-by", "same-family", "domain", "ab.example.com",
         { first_seen: "2026-01-01", last_seen: "2026-02-02", current: true, observations: 3 }),
     ])));
-    renderSection();
+    const en = renderSection();
     // 9 组标题
     for (const title of [
       "Domains resolving to it", "URLs hosted on it", "Objects in the same family",
@@ -241,14 +244,46 @@ describe("RelationsSection", () => {
     expect(screen.getByText(/seen 3 times/)).toBeInTheDocument();
     // 不露 i18n 键名
     expect(document.body.textContent).not.toMatch(/kinds\.|verbs\.|keyType\./);
-    // 中文侧再过一遍(换 queryKey 避开成功缓存)
+    en.unmount(); // 英文侧断言完先卸载,两份 DOM 不混在 document.body(评审 R3 P2-4)
+    // 中文侧:同一份 9/4/5 合成回应全量再过一遍(换 queryKey 避开成功缓存)。
+    // 断言定位到列表项内精确节点文本,不用会被组标题子串遮蔽的 body 检查。
     vi.unstubAllGlobals();
-    stubFetch(okJson(resp([mk("resolved-by", "resolves-to", "domain", "r1.example.com")])));
+    stubFetch(okJson(resp([
+      mk("resolved-by", "resolves-to", "domain", "r1.example.com"),
+      mk("urls-at", "hosted-on", "url", "http://x/u"),
+      mk("family", "same-family", "hash", "sha256:abc"),
+      mk("subdomain-of", "subdomain-of", "domain", "sub.example.com"),
+      mk("hosted-on", "hosted-on", "ipv4", "9.9.9.9"),
+      mk("resolves-to", "resolves-to", "ipv6", "::1"),
+      mk("alias", "resolves-to", "domain", "al.example.com"),
+      mk("subdomains", "subdomain-of", "domain", "sd.example.com"),
+      mk("aliased-by", "same-family", "domain", "ab.example.com"),
+    ])));
     const zh = renderSection(undefined, { locale: "zh-CN", queryKey: "2.2.2.2" });
-    expect(await zh.findByText(/^解析到它的域名 · /)).toBeInTheDocument();
+    // 9 个组标题(正则 ^ 定在开头,不被别的标题或条目子串遮蔽)
+    for (const title of [
+      "解析到它的域名", "它上面的 URL", "同一家族的对象", "所属主域名", "主机",
+      "解析到", "别名指向", "主域名名下的对象", "别名指向它的名字",
+    ]) {
+      expect(await zh.findByText(new RegExp(`^${title} · `))).toBeInTheDocument();
+    }
+    // 4 个动词 + 5 个目标类型标签:逐条在列表项内按精确文本断言
+    const liOf = (value: string) => zh.getByTitle(value).closest("li") as HTMLElement;
+    expect(within(liOf("r1.example.com")).getByText((_, el) => el?.textContent === "→ 解析到")).toBeInTheDocument();
+    expect(within(liOf("r1.example.com")).getByText("域名")).toBeInTheDocument();
+    expect(within(liOf("http://x/u")).getByText((_, el) => el?.textContent === "→ 主机是")).toBeInTheDocument();
+    expect(within(liOf("http://x/u")).getByText("URL")).toBeInTheDocument();
+    expect(within(liOf("sha256:abc")).getByText((_, el) => el?.textContent === "→ 同一家族")).toBeInTheDocument();
+    expect(within(liOf("sha256:abc")).getByText("哈希")).toBeInTheDocument();
+    expect(within(liOf("sub.example.com")).getByText((_, el) => el?.textContent === "→ 属于")).toBeInTheDocument();
+    expect(within(liOf("9.9.9.9")).getByText((_, el) => el?.textContent === "→ 主机是")).toBeInTheDocument();
+    expect(within(liOf("9.9.9.9")).getByText("IPv4")).toBeInTheDocument();
+    expect(within(liOf("::1")).getByText((_, el) => el?.textContent === "→ 解析到")).toBeInTheDocument();
+    expect(within(liOf("::1")).getByText("IPv6")).toBeInTheDocument();
+    expect(within(liOf("al.example.com")).getByText((_, el) => el?.textContent === "→ 解析到")).toBeInTheDocument();
+    expect(within(liOf("sd.example.com")).getByText((_, el) => el?.textContent === "→ 属于")).toBeInTheDocument();
+    expect(within(liOf("ab.example.com")).getByText((_, el) => el?.textContent === "→ 同一家族")).toBeInTheDocument();
     const zhBody = document.body.textContent ?? "";
-    expect(zhBody).toContain("解析到");              // 动词 resolves-to
-    expect(zhBody).toContain("域名");             // 类型标记
     expect(zhBody).toContain("关系只说明两个对象之间见过的事实"); // 段底声明
     expect(zhBody).not.toMatch(/kinds\.|verbs\.|keyType\./);
   });
@@ -418,5 +453,92 @@ describe("RelationsSection", () => {
       vi.unstubAllGlobals();
       resetRelatedCache();
     }
+  });
+
+  it("多源同目标:两条来源不同、方向与目标相同的记录都渲染,无 React 重复 key 告警(P1-1)", async () => {
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    stubFetch(okJson(resp([
+      g({ total: 2, returned: 2, items: [
+        item({ source: "urlhaus", relation: "resolves-to", direction: "out",
+          target: { type: "url", value: "http://185.220.101.1/dup.bin" } }),
+        item({ source: "threatfox", relation: "resolves-to", direction: "out",
+          target: { type: "url", value: "http://185.220.101.1/dup.bin" } }),
+      ] }),
+    ])));
+    renderSection();
+    // 去重口径(来源+目标)保住两条,都必须正常渲染
+    const hits = await screen.findAllByText("http://185.220.101.1/dup.bin");
+    expect(hits).toHaveLength(2);
+    const dupKeyWarnings = errSpy.mock.calls.filter((args) =>
+      args.some((a) => typeof a === "string" && /same key|duplicate key/i.test(a)),
+    );
+    expect(dupKeyWarnings).toHaveLength(0); // key 缺 it.source 时这里必红
+    errSpy.mockRestore();
+  });
+
+  it("多组并发翻页:loading 与错误按组独立,组 1 完成不抹掉组 0 的错误(P2-2)", async () => {
+    type FetchResult = { ok: boolean; json: () => Promise<unknown> };
+    let resolve0!: (v: FetchResult) => void;
+    let resolve1!: (v: FetchResult) => void;
+    const p0 = new Promise<FetchResult>((r) => { resolve0 = r; });
+    const p1 = new Promise<FetchResult>((r) => { resolve1 = r; });
+    stubFetch((url: string) => {
+      const u = new URL(url, "http://x");
+      const offset = Number(u.searchParams.get("offset") ?? "0");
+      if (offset === 0) {
+        return Promise.resolve({ ok: true, json: async () => resp([
+          g({ kind: "urls-at", total: 25, returned: 1, items: [
+            item({ target: { type: "url", value: "http://x/zero-a.js" } }),
+          ] }),
+          g({ kind: "resolved-by", total: 25, returned: 1, items: [
+            item({ relation: "resolves-to", direction: "out",
+              target: { type: "domain", value: "one.example.com" } }),
+          ] }),
+        ]) });
+      }
+      return u.searchParams.get("kind") === "urls-at" ? p0 : p1;
+    });
+    renderSection();
+    expect(await screen.findByText("http://x/zero-a.js")).toBeInTheDocument();
+    const g0 = screen.getByTestId("relations-group-0");
+    const g1 = screen.getByTestId("relations-group-1");
+    // 两组同时翻页
+    fireEvent.click(within(g0).getByRole("button", { name: /Show more/ }));
+    fireEvent.click(within(g1).getByRole("button", { name: /Show more/ }));
+    // 组 0 先报错:此刻组 1 仍应在途(disabled + aria-busy),组 0 错误已在
+    resolve0({ ok: false, json: async () => ({ error: { code: "internal", message: "boom" } }) });
+    expect(await within(g0).findByText(/Relations could not be loaded/)).toBeInTheDocument();
+    const more1 = within(g1).getByRole("button", { name: /Show more/ });
+    expect(more1).toBeDisabled();
+    expect(more1).toHaveAttribute("aria-busy", "true");
+    // 组 1 成功:条目追加、无错误,且组 0 的错误没被抹掉
+    resolve1({ ok: true, json: async () => resp([g({ kind: "resolved-by", total: 25,
+      offset: 20, limit: 20, returned: 1, items: [
+        item({ relation: "resolves-to", direction: "out",
+          target: { type: "domain", value: "two.example.com" } }),
+      ] })]) });
+    expect(await within(g1).findByText("two.example.com")).toBeInTheDocument();
+    expect(within(g1).queryByText(/Relations could not be loaded/)).toBeNull();
+    expect(within(g0).getByText(/Relations could not be loaded/)).toBeInTheDocument();
+  });
+
+  it("queryKey 原位切换:组件干净重挂,立即切到新 key 内容且不残留旧条目(P2-3)", async () => {
+    stubFetch(okJson(resp([g({ total: 1, returned: 1, items: [
+      item({ target: { type: "url", value: "http://one.example/a.js" } }),
+    ] })])));
+    const view = renderWithI18n(<RelationsSection queryKey="1.1.1.1" kind="ip" />);
+    expect(await view.findByText("http://one.example/a.js")).toBeInTheDocument();
+    // 预热 2.2.2.2 的缓存(旧实现:rerender 后 effect 见缓存命中提前返回,
+    // 旧内容永驻 → 本用例必红;key 重挂实现:初值直接读缓存)
+    stubFetch(okJson(resp([g({ total: 1, returned: 1, items: [
+      item({ target: { type: "url", value: "http://two.example/b.js" } }),
+    ] })])));
+    const warm = renderWithI18n(<RelationsSection queryKey="2.2.2.2" kind="ip" />);
+    expect(await warm.findByText("http://two.example/b.js")).toBeInTheDocument();
+    warm.unmount();
+    // 原位 rerender 换 queryKey
+    view.rerender(<RelationsSection queryKey="2.2.2.2" kind="ip" />);
+    expect(await view.findByText("http://two.example/b.js")).toBeInTheDocument();
+    expect(view.queryByText("http://one.example/a.js")).not.toBeInTheDocument();
   });
 });
