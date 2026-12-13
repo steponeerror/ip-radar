@@ -653,7 +653,8 @@ def resolution_target_spec(rec: Mapping) -> tuple[str, str, str] | None:
     关系(rcode != 0、rtype 不在 A/AAAA/CNAME、值缺失 / 非串 / 空串、
     地址版本不匹配、域名规范化失败)返回 None(#1051 D5,§0.2 a)。
 
-    返回的类名是字符串字面量,由 _stix_build.py 原样传给 _make(...)——
+    返回的类名是字符串字面量,供 _stix_build.py 按类名分发到对应的三条
+    字面量 _make(...) 调用(修批复审 P2-1:不再把变量原样传给 _make)——
     ipaddress 校验收在本模块,_stix_build.py 不出现 IPv4Address 等
     标识符(AST 标识符守卫,test_stix_model_valid.py)。供构建侧与门
     2h 共用,避免两处「可产关系」口径漂移(M4 变异的打点)。"""
