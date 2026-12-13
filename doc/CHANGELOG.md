@@ -6,6 +6,9 @@
 
 ### 新增 Added
 
+  - **IP 详情面板新增「关系」段与共用关系组件(#1055 / #678 关系层 R3,2026-12-13)**:新建供四个详情面板共用的 `RelationsSection` 组件与 `relatedCache` 概览缓存,首票接入 IP 详情面板(位于「威胁明细」之后、「网段」之前)。自动请求 `GET /api/lookup/related?q=`,按组展示解析到它的域名、挂在此地址上的 URL 与同家族条目,完整覆盖 9 种关系种类、4 种动词、9 种组状态(严格区分三种空态)与单组翻页(每页 20 条、按来源与目标去重、多组并发翻页互不覆盖);复用反查共享的 429 冷却,点击目标可直接跳查。
+  - **IP detail panel gains a Relations section and shared RelationsSection component (#1055 / #678 relations R3, 2026-12-13)**: adds the shared `RelationsSection` component and `relatedCache` overview cache, wired first into `IpDetailPanel` (between Threat details and Range). Queries `GET /api/lookup/related?q=` to render grouped `resolved-by`, `urls-at`, and `family` entries across all 9 relation kinds, 4 verbs, and 9 group statuses (distinguishing the three empty states), with independent per-group pagination (limit 20, source+target dedup), shared 429 cooldown, and click-to-lookup navigation.
+
 ### 变更 Changed
 
 ### 修复 Fixed
