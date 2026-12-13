@@ -516,6 +516,29 @@ API_ROUTES = {  # 键 = /api 后的路径段(与 handle_api 的 path 口径一�
         },
     },
     "/admin/tokens": [],
+    # #1055 R3:IP 详情面板「关系」段夹具(展开 185.220.101.1 行时命中)。
+    # 形状照 backend/ipdb/_api_models.py RelatedLookupOut;3 组 = IP 适用序:
+    # resolved-by(off,测「解析器未配置」)、urls-at(ok,total=25 让「再看
+    # 更多(还有 5 条)」按钮上屏过悬停探针)、family(ok 且 total=0,测
+    # 「有这类数据但没有一条指向它」)。
+    "/lookup/related": {
+        "key": {"type": "ipv4", "value": "185.220.101.1", "raw": "185.220.101.1"},
+        "groups": [
+            {"kind": "resolved-by", "status": "off", "source_kind": "dns",
+             "returned": 0, "items": []},
+            {"kind": "urls-at", "status": "ok", "source_kind": "revindex",
+             "total": 25, "offset": 0, "limit": 20, "returned": 2,
+             "items": [
+                 {"direction": "in", "relation": "hosted-on", "source": "urlhaus",
+                  "target": {"type": "url", "value": "http://185.220.101.1/stage2.bin"},
+                  "last_seen": "2026-12-10"},
+                 {"direction": "in", "relation": "hosted-on", "source": "threatfox",
+                  "target": {"type": "url", "value": "http://185.220.101.1/dropper.exe"}},
+             ]},
+            {"kind": "family", "status": "ok", "source_kind": "revindex",
+             "total": 0, "offset": 0, "limit": 20, "returned": 0, "items": []},
+        ],
+    },
     # 档案页改造第 1 步:报告列表态 + 报告详情态两态夹具(brief §C)。报告样本
     # 按 spec(report-content-spec.md)新格式段序手写(门含一道 FAIL,红色
     # 失败行/展开态进门);headline 两条 = 列表行结论句与旧包无结论(显 —)两路。
@@ -942,6 +965,18 @@ def assert_public_expanded(page):
     if n_rows != len(IPS) or n_open != 1 or not rich_visible:
         print(f"exit 3:展开态自检失败(结果行 {n_rows},期望 {len(IPS)};展开行 {n_open},期望 1;"
               f"恶意软件名 cobaltstrike 可见 = {rich_visible})——扫描面失真,门结果不可信")
+        return False
+    # #1055 R3:关系段自检——IpDetailPanel 挂载即异步拉 /api/lookup/related,
+    # 扫描抢跑在「读取中...」会把整个关系段漏扫;样本失效(夹具与渲染脱钩)则
+    # 门静默变绿。有界等 5 秒,标题「关系」+ 两个样本内容都上屏才算就绪。
+    from playwright.sync_api import TimeoutError as RelTimeout
+    try:
+        page.wait_for_selector("text=解析器未配置", timeout=5000)
+        page.wait_for_selector("text=http://185.220.101.1/stage2.bin", timeout=5000)
+    except RelTimeout:
+        print("exit 3:关系段自检失败(#1055:标题「关系」在屏但样本内容「解析器未配置」"
+              "或 http://185.220.101.1/stage2.bin 未上屏)——/lookup/related 夹具与"
+              "渲染脱钩,扫描面失真,门结果不可信")
         return False
     return True
 
