@@ -41,6 +41,22 @@ def _ipdb_blob() -> str:
     return "\n".join(parts)
 
 
+def _skill_source_blob(skill_dir: Path) -> str:
+    """技能自带规约/脚本的源码 blob (*.tla/*.cfg/*.sh/*.py).
+
+    单向漂移守卫的对称面: SKILL.md 引用本技能目录内 TLA+ 规约符号
+    (TypeOK/ValveCeiling/…) 或脚本符号 (KNOWN_FAIL/PASSING_GROUP) 时,
+    以技能源码为准判存在; 改了 .tla 符号没改 SKILL.md 同样会红.
+    """
+    parts = [p.read_text(encoding="utf-8", errors="replace")
+             for pat in ("*.tla", "*.cfg", "*.sh", "*.py")
+             for p in sorted(skill_dir.rglob(pat))]
+    return "\n".join(parts)
+
+
+_LINE_SUFFIX = re.compile(r":\d+(?:[-,]\d+)*$")     # 行号/范围后缀 (:178 / :715,734 / :432-464)
+
+
 def _skill_tokens():
     for md in sorted(SKILLS.rglob("*.md")):
         for tok in _BT.findall(md.read_text(encoding="utf-8")):
@@ -61,13 +77,17 @@ def test_skill_code_references_resolve():
         if tok in ALLOWLIST or " " in tok or "/" in tok and ".py" not in tok:
             continue                                   # 白名单/自然语言/shell 片段
         if _IS_FILE(tok):
-            # 三类候选: 根相对路径 / backend/ipdb 直下或 ipdb 相对路径 / _sources 裸文件名
+            # 剥离末尾行号/范围后缀得到纯路径 (SKILL.md 引用 `_tasks.py:715,734` 类带行号锚点)
+            clean = _LINE_SUFFIX.sub("", tok)
+            # 四类候选: 根相对路径 / backend/ipdb 直下或 ipdb 相对路径 / _sources 裸文件名 /
+            # 技能目录相对路径 (如 scripts/repro_findings.py)
             # (triage (b): _source_base.py、_sources/_base.py 等真实文件曾因缺第二候选误报)
-            cands = [tok] if tok.startswith("backend/") else \
-                [f"backend/ipdb/{tok}", f"backend/ipdb/_sources/{tok}", tok]
-            if not any((REPO / c).exists() for c in cands):
+            cands = [clean] if tok.startswith("backend/") else \
+                [f"backend/ipdb/{clean}", f"backend/ipdb/_sources/{clean}", clean]
+            if not any((REPO / c).exists() for c in cands) and \
+                    not (md.parent / clean).exists():
                 problems.append(f"{md.relative_to(REPO)}: file not found: {tok}")
         elif _IS_CAMEL.match(tok) or _IS_SNAKE.match(tok):
-            if tok not in blob:
+            if tok not in blob and tok not in _skill_source_blob(md.parent):
                 problems.append(f"{md.relative_to(REPO)}: symbol not in backend/ipdb: {tok}")
     assert not problems, "\n".join(problems)
