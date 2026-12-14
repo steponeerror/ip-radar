@@ -494,7 +494,7 @@ def test_retry_wait_budget_ends_partial_no_new_queries(tmp_path, server):
     record = _dns_resolve.execute_resolve_round(
         mgr, task, index=idx, sources=[src], spec=server.spec(),
         resolver_state=st, obs_root=obs, round_id="20261212-030006",
-        max_names=100, round_max_min=0.02, concurrency=1,
+        now_fn=_fixed_now, max_names=100, round_max_min=0.02, concurrency=1,
         query_lifetime_s=0.2, retry_delay_s=60, max_retries=3,
         progress_every=1000)
     assert record["state"] == "partial"
@@ -588,7 +588,7 @@ def test_budget_line_crossed_no_extra_dispatch_wave(tmp_path, server):
     record = _dns_resolve.execute_resolve_round(
         mgr, task, index=idx, sources=[src], spec=server.spec(),
         resolver_state=st, obs_root=obs, round_id="20261212-030009",
-        max_names=100, round_max_min=0.01, concurrency=1,
+        now_fn=_fixed_now, max_names=100, round_max_min=0.01, concurrency=1,
         query_lifetime_s=1.0, retry_delay_s=60, max_retries=3,
         progress_every=1000, clock_fn=lambda: clock["now"])
     assert record["state"] == "partial"
@@ -621,7 +621,7 @@ def test_budget_harvest_first_attempt_timeout_not_final_failed(
     record = _dns_resolve.execute_resolve_round(
         mgr, task, index=idx, sources=[src], spec=server.spec(),
         resolver_state=st, obs_root=obs, round_id="20261212-030010",
-        max_names=100, round_max_min=0.005, concurrency=1,
+        now_fn=_fixed_now, max_names=100, round_max_min=0.005, concurrency=1,
         query_lifetime_s=1.0, retry_delay_s=60, max_retries=3,
         progress_every=1000)
     assert record["state"] == "partial"
@@ -695,7 +695,7 @@ def test_consecutive_timeout_abort_flips_state(tmp_path, server):
     record = _dns_resolve.execute_resolve_round(
         mgr, task, index=idx, sources=[src], spec=server.spec(),
         resolver_state=st, obs_root=obs, round_id="20261212-030002",
-        max_names=10000, round_max_min=20, concurrency=20,
+        now_fn=_fixed_now, max_names=10000, round_max_min=20, concurrency=20,
         query_lifetime_s=0.15, retry_delay_s=0.0, max_retries=0,
         consecutive_timeout_abort=100, progress_every=10000,
         probe_fn=lambda _spec: (False, "down"))
@@ -742,7 +742,7 @@ def test_consecutive_timeout_probe_ok_continues(tmp_path, server):
     record = _dns_resolve.execute_resolve_round(
         mgr, task, index=idx, sources=[src], spec=server.spec(),
         resolver_state=st, obs_root=obs, round_id="20261212-030003",
-        max_names=10000, round_max_min=20, concurrency=20,
+        now_fn=_fixed_now, max_names=10000, round_max_min=20, concurrency=20,
         query_lifetime_s=0.15, retry_delay_s=0.0, max_retries=1,
         consecutive_timeout_abort=100, progress_every=10000,
         probe_fn=lambda _spec: (True, None))
@@ -780,7 +780,7 @@ def test_cancel_preserves_rows_and_releases_lane(tmp_path, server, monkeypatch):
         out["record"] = _dns_resolve.execute_resolve_round(
             mgr, task, index=idx, sources=[src], spec=server.spec(),
             resolver_state=st, obs_root=obs, round_id="20261212-030004",
-            max_names=10000, round_max_min=20, concurrency=4,
+            now_fn=_fixed_now, max_names=10000, round_max_min=20, concurrency=4,
             query_lifetime_s=2.0, progress_every=5)
 
     th = threading.Thread(target=run, daemon=True)
@@ -1366,7 +1366,7 @@ def test_lane_guard_crash_writes_failed_row_and_releases_lane(
     record = _dns_resolve.execute_resolve_round(
         mgr, task, index=idx, sources=[src], spec=server.spec(),
         resolver_state=st, obs_root=obs, round_id="20261212-030008",
-        max_names=10, round_max_min=5, concurrency=1,
+        now_fn=_fixed_now, max_names=10, round_max_min=5, concurrency=1,
         build_fn=exploding_build, progress_every=1000)
     assert record is None
     records = _read_rounds(obs)
@@ -1392,7 +1392,7 @@ def test_disk_write_failure_still_releases_lane(tmp_path, server):
         record = _dns_resolve.execute_resolve_round(
             mgr, task, index=idx, sources=[src], spec=server.spec(),
             resolver_state=st, obs_root=obs, round_id="20261212-030009",
-            max_names=10, round_max_min=5, concurrency=1,
+            now_fn=_fixed_now, max_names=10, round_max_min=5, concurrency=1,
             progress_every=1000)
         assert record is None
         assert mgr.ops_lane_owner() is None

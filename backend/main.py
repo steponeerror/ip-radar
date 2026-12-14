@@ -297,6 +297,14 @@ def _ensure_ssd_cache_warm() -> None:
     _ipdb_warm.start_background()
 
 
+def _ensure_hash_retention_seed() -> None:
+    """#1043 H2:启动加载完成后起后台守护线程,对未归档且已有证据索引纪元的
+    启用带键源做一次首次播种(设计稿 §3.4 用例 15)。空数据目录 / 冷启动
+    无已提交键库时线程零写盘秒退;放在启动段末尾,不挡任何启动步骤。"""
+    from ipdb import _hashretention
+    _hashretention.start_seed_background()
+
+
 def _ensure_dns_obs() -> None:
     """#1048 切法二 D2:lifespan 末尾起折索引线程 dns-index;
     仅在 IP_RADAR_RESOLVER 配置合法时再起探活线程 dns-probe;
@@ -649,10 +657,13 @@ async def lifespan(app: FastAPI):
     await _ipdb_apikeys.ensure_demo_row()
     await _ipdb_auth.bootstrap_admin()
     _ensure_dns_obs()   # #1048 D2:最后起,不挡启动
+    _ensure_hash_retention_seed()   # #1043 H2:首次播种(守护线程,不挡启动)
     try:
         yield
     finally:
         _mark_service_stopped()   # A6(#900):优雅停机写 last_stopped_at
+        from ipdb import _hashretention as _ipdb_hashretention
+        _ipdb_hashretention.stop_seed()   # #1043 H2:播种线程叫停(守护线程,不 join)
         _ipdb_warm.stop()   # #620 保温线程叫停(守护线程,不 join)
         # #1049 D3:关停顺序固定 调度器 → 探活 → 折索引(调度器取消在飞
         # 解析任务令牌后,轮体收口不再依赖探活/折盘线程)
@@ -1696,7 +1707,7 @@ def _key_resolutions(key, result: dict, resolver_snap: dict,
     (响应不带 resolutions 键)。URL 主机取不出(IP 字面量等)→
     not_applicable,照原键问;问得到的七态原样透传(含第七态 error),
     next_round_at 从解析器状态快照插到 last_round_at 之后,拼定死
-    八键序。pending 判据(证据在不在)走 _key_in_evidence(修批
+    九键序。pending 判据(证据在不在)走 _key_in_evidence(修批
     P1-2:不看调用方源范围过滤后的结果;URL 主机域名一并问)。
 
     慢路惰性(D4 修批2 建议改1,2026-12-12):in_evidence_store 只在
@@ -1732,6 +1743,9 @@ def _key_resolutions(key, result: dict, resolver_snap: dict,
         total=q["total"],
         history_total=q["history_total"],
         records=q["records"],
+        # 显式传参:exclude_unset 下 None 也恒输出第九键 "resolver": null
+        # (与 last_round_at / next_round_at 同口径;#1051 D5)
+        resolver=q.get("resolver"),
     )
 
 
