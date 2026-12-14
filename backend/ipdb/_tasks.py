@@ -460,6 +460,14 @@ class UpdateManager:
             # (上方)不加:batchless 既有任务不入批结算,两头平衡。
             if batch_id is not None and batch_id == self._active_batch:
                 self._batches[batch_id].total += 1
+                # 批运行中途再挂单源时即时推 batch 事件(#1106 评审 P1,
+                # 2026-12-14):否则事件流里的 total 停在建批时的值。填充期
+                # (populating)不发——建批循环逐源各发一条会把 SSE 队列消息
+                # 量翻倍,填充结束由 enqueue_batch 的 finally 统一补推一条
+                # 带实际 total 的事件。
+                if not self._populating_batch:
+                    self._emit({"type": "batch",
+                                "batch": self._batches[batch_id].to_dict()})
             self._emit({"type": "task", "task": task.to_dict()})
         # 入队出锁序段(#411 终审 P1):旧序在此持 self._lock 嵌套取 _queue_cv,
         # 与 worker 的 _queue_cv→_lifecycle_cv(转移通知)及等待者的
@@ -595,10 +603,12 @@ class UpdateManager:
             # 都在同一把 self._lock 内,恒等式不依赖事后重算。旧口径预填
             # len(names) + 循环末按 _tasks 残留重算,在填充期任务被同源再入队
             # 清扫(_enqueue_one 的 stale sweep)时会漏计,出现 done > total
-            # 倒挂或提前结批(BatchAccountingSound)。可见变化只有一条:建批
-            # 瞬间首条 batch 事件的 total 是 0,随后随逐源入队涨到实际数——
-            # 前端进度计算有 batch.total > 0 守卫(frontend/src/tasks/
-            # progress.ts:33),不受影响。
+            # 倒挂或提前结批(BatchAccountingSound)。事件流口径(#1106 评审
+            # P1,2026-12-14 补):建批瞬间首条 batch 事件的 total 是 0,填充
+            # 结束(enqueue_batch 的 finally)再推一条带实际 total 的 batch
+            # 事件,批内中途新增单源也即时推 batch 事件(_enqueue_one,填充
+            # 期除外)——订阅端不会停在 0/0;前端进度计算有 batch.total > 0
+            # 守卫(frontend/src/tasks/progress.ts:33),不受影响。
             # Hold the populate guard across the enqueue loop so a fast-first
             # source finishing mid-loop cannot null _active_batch (via
             # _settle→_maybe_finish_batch) before later tasks are enqueued —
@@ -620,6 +630,15 @@ class UpdateManager:
                 # 旧口径在这里按 _tasks 残留重算 total(2026-12-13 删,#1106
                 # 修法 D):计数已改为 _enqueue_one 入批加一,重算在清扫窗
                 # 里漏计反而造假账。
+                # 填充结束补推真实总数(#1106 评审 P1,2026-12-14):首条
+                # batch 事件 total=0,填充期逐源入队只涨内存计数不发事件,
+                # 首个源结算前订阅端会停在 0/0——这里补一条带实际 total 的
+                # 事件;批次已不在活跃槽(槽被后续批次复用)时不补,不给
+                # 别的批次造幽灵事件。
+                if (self._active_batch == batch.id
+                        and self._batches[batch.id].total > 0):
+                    self._emit({"type": "batch",
+                                "batch": self._batches[batch.id].to_dict()})
         self._maybe_finish_batch()
         return batch.id
 
@@ -726,7 +745,7 @@ class UpdateManager:
             # _go 打开」的窗口——不变式:_go 关 ⇔ 存在 paused 的活跃批次。
             # 无活跃批次时也置(既有行为:worker 选队用例手动 clear 后靠
             # resume() 公开恢复);pause() 对 batchless 是 no-op,不会造出
-            # 诚 _go 关而无 paused 批次的状态。
+            # _go 关而无 paused 批次的状态。
             self._go.set()
         with self._queue_cv:
             self._queue_cv.notify_all()
@@ -1519,9 +1538,11 @@ class UpdateManager:
                         # 取消优先(#1106 第 6 项,2026-12-13 所有者定):token 已设
                         # 的普通异常按 cancelled 收口,不落 failed、不进下载失败
                         # 账本(与子进程车道的取消收口同口径);为假才照旧写
-                        # failed。已终态不重写(同下方各取消检查点)。
-                        logger.info("download aborted for %s: cancelled",
-                                    task.source_name)
+                        # failed。已终态不重写(同下方各取消检查点)。日志带
+                        # 异常类名(#1106 评审 P2):取消与真故障撞在同一瞬间
+                        # 时,容器日志里查得到当时抛了什么。
+                        logger.info("download aborted for %s: cancelled (suppressed %s)",
+                                    task.source_name, type(e).__name__)
                         if task.state != "cancelled":
                             self._set_state(task, "cancelled")
                         return
@@ -1701,8 +1722,11 @@ class UpdateManager:
                     if task.token.is_cancelled():
                         # 取消优先(#1106 第 6 项,2026-12-13 所有者定):同下载段,
                         # token 已设的重建异常按 cancelled 收口,不落 failed。
-                        logger.info("in-process rebuild aborted for %s: cancelled",
-                                    task.source_name)
+                        # 日志带异常类名(#1106 评审 P2),排查取消撞真故障。
+                        logger.info(
+                            "in-process rebuild aborted for %s: "
+                            "cancelled (suppressed %s)",
+                            task.source_name, type(e).__name__)
                         if task.state != "cancelled":
                             self._set_state(task, "cancelled")
                         return
