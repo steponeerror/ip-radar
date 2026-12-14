@@ -330,14 +330,16 @@ function lowestConfidence(r: RowResult): number | null {
 
 // Q1-B 配套:同源 fetch → blob → 临时 object URL 触发下载(鉴权路径与页面
 // 一致;window.open 不带 Origin/Referer,过不了同源判——这个理由是 Q1-B
-// 的)。#678 F1b 给非 IP 行接了统一端点 GET /api/stix?q=;#1017 起 IP 行
-// 也走这里(裁定 ③)。apiFetch 附带 demo 守卫要求的 x-ipradar-client(与其它查询同规)。
+// 的)。#678 F1b 给非 IP 行接了统一 STIX 导出端点;#1017 起 IP 行也走这里
+// (裁定 ③)。apiFetch 附带 demo 守卫要求的 x-ipradar-client(与其它查询同规)。
+// #1027 刀 A3:统一出口切到 GET /api/stix/bundle?q=<键>(新模型 bundle,
+// #1025 A2 新增);老的两个 STIX 端点后端保留但界面不再调。
 // #846 M1:失败不再 window.alert,由调用方在结果区上方亮提示条。
 // #852 评审修批 P2-2:不再吞状态码——布尔改回传 { ok, status },
 // catch 接住错误对象(网络层异常无状态码),401 由调用方走专属文案。
-// #1017 裁定 ③:统一端点 GET /api/stix?q=<键>——IP 行与非 IP 行都走这里
-// (IP 行导出的 bundle 也要带团伙对象和署名链接);老端点
-// /api/lookup/{ip}/stix 后端保留但界面不再调。filename 可覆写:IP 行维持
+// #1027 刀 A3:统一出口 GET /api/stix/bundle?q=<键>——IP 行与非 IP 行都走这里
+// (IP 行导出的 bundle 也要带团伙对象和署名链接);两个老端点
+// /api/lookup/{ip}/stix 与 /api/stix?q= 后端保留给已有插件与旧集成。filename 可覆写:IP 行维持
 // 旧口径 stix-<ip>.json;缺省用 stixKeyFilename(键清洗 + 尾哈希,见下)。
 // 修批 P2-2:文件名不用整键——URL 键最长 2048 字符,超 255 字节被浏览器截断,
 // `?` 在 Windows 下载时被改写。清洗:非 [A-Za-z0-9._-] 换 -、连续 - 合并、
@@ -362,7 +364,7 @@ function stixKeyFilename(key: string): string {
 }
 async function exportStixKey(key: string, filename?: string): Promise<{ ok: true } | { ok: false; status?: number }> {
   try {
-    const res = await apiFetch(`/api/stix?q=${encodeURIComponent(key)}`);
+    const res = await apiFetch(`/api/stix/bundle?q=${encodeURIComponent(key)}`);
     if (!res.ok) return { ok: false, status: res.status };
     const url = URL.createObjectURL(await res.blob());
     const a = document.createElement("a");
@@ -1017,7 +1019,7 @@ export function ResultTable({ results, placeholderIps, streaming, onRelatedKeyQu
   // memo 的引用保不了 manual memoization,lint 既往同律)
   const dismissStixFailed = () => setStixFailed(null);
   // #678 F1b:导出当前行的 STIX;#1017 裁定 ③:所有行都走统一端点
-  // GET /api/stix?q=<键>(IP 行导出的 bundle 也要带团伙对象和署名链接),
+  // GET /api/stix/bundle?q=<键>(IP 行导出的 bundle 也要带团伙对象和署名链接),
   // 文件名 IP 行维持 stix-<ip>.json、非 IP 行用 stixKeyFilename;顶栏按钮导
   // 首行,详情面板按钮导所在行(同一下口)。
   const exportRowStix = async (row: RowResult) => {

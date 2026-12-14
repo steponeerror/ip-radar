@@ -132,7 +132,8 @@ def _lookup(client, q, headers=None):
 
 
 RESOLUTION_KEYS = ["name", "state", "last_round_at", "next_round_at",
-                   "window_days", "total", "history_total", "records"]
+                   "window_days", "total", "history_total", "records",
+                   "resolver"]
 RECORD_KEYS = ["rtype", "value", "rcode", "ttl", "first_seen", "last_seen",
                "observations", "current"]
 RESOLVER_KEYS = ["configured", "reachable", "state", "checked_at",
@@ -151,6 +152,7 @@ def test_domain_current_with_history_and_key_orders(client):
     assert res["state"] == "current"
     assert res["name"] == "cur.example"
     assert res["next_round_at"] is None        # 没配解析器:无下轮时刻
+    assert res["resolver"] == "unbound"        # 索引按名记的行级解析器(#1051 D5)
     assert res["total"] == 2 and res["history_total"] == 1
     assert [r["value"] for r in res["records"]] == ["9.9.9.9", "6.6.6.6"]
     assert [r["current"] for r in res["records"]] == [True, False]
@@ -177,6 +179,7 @@ def test_history_state(client):
 def test_pending_via_names_file(client):
     res = _lookup(client, "pending.example").json()["resolutions"]
     assert res["state"] == "pending" and res["records"] == []
+    assert res["resolver"] is None
 
 
 def test_pending_via_evidence_store(client):
@@ -234,6 +237,7 @@ def test_pending_via_url_host_evidence(client, tmp_path):
 def test_not_in_scope_state(client):
     res = _lookup(client, "nowhere.example").json()["resolutions"]
     assert res["state"] == "not_in_scope" and res["records"] == []
+    assert res["resolver"] is None
 
 
 def test_not_applicable_ip_host_url(client):
