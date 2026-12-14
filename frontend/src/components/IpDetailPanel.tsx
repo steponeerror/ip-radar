@@ -8,6 +8,9 @@ import { AssetStrip } from "./AssetStrip";
 // #1018(#678 刀 B):区块样式串改为按视图取色(原 DETAIL_BLOCK_SECTION 常量退役);
 // IP 面板固定 ip 色。
 import { detailBlockSection } from "./detailBlockStyles";
+// #1055 R3:威胁明细之后、网段之前的「关系」段(共用组件,域名 / URL /
+// 哈希面板接入归 R4);「点一条再查」回调由 ResultTable 透传。
+import { RelationsSection } from "./RelationsSection";
 
 const SECTION = detailBlockSection("ip");
 
@@ -115,7 +118,11 @@ function FieldDetail<T>({
   );
 }
 
-export function IpDetailPanel({ r }: { r: LookupResult }) {
+export function IpDetailPanel({ r, onRelatedKeyQuery }: {
+  r: LookupResult;
+  // 点关系条目再查(#1055 R3):ResultTable 传入,无则条目退纯文本
+  onRelatedKeyQuery?: (key: string) => void;
+}) {
   const { t } = useI18n();
   // #869 修批(P1-1 所有者裁取 b):威胁明细是证据清单,不压——service dns
   // 芯片的展示层去重只落结果表标签列(唯一调用点 ResultTable.ThreatTags);
@@ -246,6 +253,9 @@ export function IpDetailPanel({ r }: { r: LookupResult }) {
           </div>
         )}
       </div>
+      {/* #1055 R3:关系段位置 = 威胁明细之后、网段之前(设计稿 §6.2 段序
+          已过时,以主检出真实段序为准;2026-12-12 任务书拍板 2) */}
+      <RelationsSection queryKey={r.ip} kind="ip" onRelatedKeyQuery={onRelatedKeyQuery} />
       <FieldDetail label={t("ipDetail.range")} field={r.ip_range} format={String} />
     </div>
   );

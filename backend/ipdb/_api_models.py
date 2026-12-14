@@ -154,8 +154,8 @@ class ResolutionRecordOut(_Out):
 class ResolutionsOut(_Out):
     """GET /api/lookup?q= 的 resolutions 块(#1048 D4):直接透传
     DnsObsIndex.query_name 的七态结果,next_round_at 由请求层从解析器
-    状态快照补进(定死八键序,任务书 §3.1;域名 / URL 才有,IP /
-    文件哈希不带这个键)。"""
+    状态快照补进、resolver 由 query_name 按名带出(#1051 D5;定死九
+    键序;域名 / URL 才有,IP / 文件哈希不带这个键)。"""
     name: str
     state: str
     last_round_at: Optional[str] = None
@@ -164,6 +164,7 @@ class ResolutionsOut(_Out):
     total: int
     history_total: int
     records: list[ResolutionRecordOut] = []
+    resolver: Optional[str] = None
 
 
 class StixObjectOut(_Out):
@@ -489,6 +490,9 @@ class DbStatusOut(_Out):
     # #1048 D2:解析器与折索引状态块(老前端忽略新键不受影响;
     # GET /api/lookup 的 ResolverOut 占位归 D4,不在此动)
     resolver: ResolverStatusOut
+    # #1043 H2:哈希留档落后警告(与 stale_sources 同一道 allowed 收窄;
+    # 空列表 = 无警告,老前端忽略新键不受影响)
+    warnings: list[str] = Field(default_factory=list)
 
 
 # ── eval 成绩单 ──

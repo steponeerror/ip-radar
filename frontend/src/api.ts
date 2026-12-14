@@ -693,6 +693,85 @@ export async function lookupByDomain(
   }, "Failed to reverse lookup by domain");
 }
 
+// ── 关系层(#1055 R3,契约 = backend/ipdb/_api_models.py:266-301 RelatedLookupOut)──
+// 网页恒匿名,与两个反查端点共用后端匿名 6 次/分钟限流桶(_ratelimit.py
+// REVERSE_ANON)。response_model_exclude_none:可选字段为 None 时整键省略
+// (不是 null)→ 下面类型全按可选(?:)写。概览模式(不带 kind)后端禁止
+// 传 offset/limit(main.py:1457-1459,带了直接 400);带 kind 翻页不传
+// limit 时后端匿名默认回 50,前端翻页显式传 20。编码口径同 reverseUrl:
+// encodeURIComponent 原串,不用 URLSearchParams(空格不编成 "+")。
+export type RelatedKind =
+  | "subdomain-of" | "hosted-on" | "resolves-to" | "alias" | "subdomains"
+  | "resolved-by" | "aliased-by" | "urls-at" | "family";
+
+// 九种组状态;loading = 该组索引正在后台重建(详情见 _related.py)。
+export type RelatedStatus =
+  | "ok" | "partial" | "not_built" | "blocked" | "off" | "invalid"
+  | "loading" | "pending" | "not_applicable";
+
+export type RelatedRelation = "resolves-to" | "hosted-on" | "subdomain-of" | "same-family";
+
+export interface RelatedTarget {
+  type: KeyType;
+  value: string;
+}
+
+export interface RelatedItem {
+  direction: "out" | "in";
+  // 已知四种之外允许后端未来加新动词(前端未知动词回退原串)
+  relation: RelatedRelation | string;
+  target: RelatedTarget;
+  source: string;
+  first_seen?: string;
+  last_seen?: string;
+  observations?: number;
+  current?: boolean;
+}
+
+export interface RelatedGroup {
+  kind: RelatedKind | string;
+  status: RelatedStatus | string;
+  source_kind: "derived" | "revindex" | "dns" | string;
+  total?: number;      // blocked 恒有;ok/partial 才保证有
+  offset?: number;
+  limit?: number;
+  returned: number;
+  window_days?: number;
+  items: RelatedItem[];
+}
+
+export interface RelatedLookupResponse {
+  key: KeyRef;
+  groups: RelatedGroup[];
+}
+
+export interface RelatedLookupOpts {
+  kind?: RelatedKind | string;
+  offset?: number;
+  limit?: number;
+}
+
+// 概览:只拼 q;仅 kind 非空才拼 kind/offset/limit(概览/空 kind 绝不带翻页
+// 参数,后端 400;评审 R3 P2-1 / 任务书 §3.1)。
+function relatedUrl(q: string, opts?: RelatedLookupOpts): string {
+  const parts = [`q=${encodeURIComponent(q)}`];
+  if (opts?.kind) {
+    parts.push(`kind=${encodeURIComponent(opts.kind)}`);
+    if (opts.offset !== undefined) parts.push(`offset=${opts.offset}`);
+    if (opts.limit !== undefined) parts.push(`limit=${opts.limit}`);
+  }
+  return parts.join("&");
+}
+
+export async function lookupRelated(
+  q: string,
+  opts?: RelatedLookupOpts,
+): Promise<RelatedLookupResponse> {
+  return requestJson(`/api/lookup/related?${relatedUrl(q, opts)}`, {
+    headers: { ...DEMO_CLIENT_HEADER },
+  }, "Failed to lookup related");
+}
+
 /** 多 feed 源的每家出版方健康(T5 cloud_ranges:AWS/Google/Azure/Oracle
  *  Cloud/Alibaba)。backend _omit_null_feeds:单 feed 源响应中省略 feeds 键
  *  (响应形状零变化红线)→ 前端必须可选。 */
