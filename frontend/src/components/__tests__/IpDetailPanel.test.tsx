@@ -1,8 +1,39 @@
-import { describe, it, expect } from "vitest";
-import { screen, within } from "@testing-library/react";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { screen, within, fireEvent } from "@testing-library/react";
 import { renderWithI18n } from "../../test/i18nTestUtils";
 import { IpDetailPanel } from "../IpDetailPanel";
-import type { LookupResult } from "../../api";
+import { resetRelatedCache } from "../relatedCache";
+import { setReverseCooldown } from "../reverseLookup";
+import type { LookupResult, RelatedLookupResponse } from "../../api";
+
+// #1055 R3:IpDetailPanel 挂载即经 RelationsSection 发 GET /api/lookup/related
+// (共享匿名限流桶)。本文件原先无 fetch 桩:Node 22 + jsdom 下未桩的相对地址
+// fetch 会抛 TypeError,还会把 "8.8.8.8" 写进模块级失败记账污染后续用例。
+// 统一桩成 3 个空组的合法回应,不动任何旧断言;模块级缓存 / 冷却每用例复位。
+const emptyRelated: RelatedLookupResponse = {
+  key: { type: "ipv4", value: "8.8.8.8", raw: "8.8.8.8" },
+  groups: [
+    { kind: "resolved-by", status: "off", source_kind: "dns", returned: 0, items: [] },
+    { kind: "urls-at", status: "not_applicable", source_kind: "revindex", returned: 0, items: [] },
+    { kind: "family", status: "ok", source_kind: "revindex", total: 0, returned: 0, items: [] },
+  ],
+};
+
+beforeEach(() => {
+  resetRelatedCache();
+  setReverseCooldown(0);
+  vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.startsWith("/api/lookup/related")) {
+      return Promise.resolve({ ok: true, json: async () => emptyRelated });
+    }
+    return Promise.resolve({ ok: true, json: async () => ({}) });
+  }));
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 
 const mf = <T,>(value: T, confidence = 95) => ({
   value, confidence, algorithm: "cascade" as const,
@@ -395,5 +426,34 @@ describe("as_org display dedupe + registration styling (2026-10-11 user report)"
     // demo 吸收后 SECTION 上岸 master:registration 与其余区块同底(左色条+渐变),
     // 不再是裸 flex 行——2026-10-11 用户报的样式茬终验
     expect(screen.getByText("Registry allocation").closest(".border-l-2")).not.toBeNull();
+  });
+
+  // #1055 R3:关系段位置 = 威胁明细(Threat details)之后、网段(Range)之前
+  it("renders the Relations section between Threat details and Range (#1055)", () => {
+    renderWithI18n(<IpDetailPanel r={r} />);
+    const relations = screen.getByText("Relations");
+    const threat = screen.getByText("Threat details");
+    const range = screen.getByText("Range");
+    expect(threat.compareDocumentPosition(relations) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(relations.compareDocumentPosition(range) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  // #1055 R3:点关系条目把目标值交回透传的回调
+  it("forwards a related-entry click to onRelatedKeyQuery (#1055)", async () => {
+    const onPick = vi.fn();
+    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve({ ok: true, json: async () => ({
+      key: { type: "ipv4", value: "8.8.8.8", raw: "8.8.8.8" },
+      groups: [{
+        kind: "urls-at", status: "ok", source_kind: "revindex",
+        total: 1, offset: 0, limit: 20, returned: 1,
+        items: [{
+          direction: "in", relation: "hosted-on", source: "urlhaus",
+          target: { type: "url", value: "http://8.8.8.8/x" },
+        }],
+      }],
+    }) })));
+    renderWithI18n(<IpDetailPanel r={r} onRelatedKeyQuery={onPick} />);
+    fireEvent.click(await screen.findByRole("button", { name: /http:\/\/8\.8\.8\.8\/x/ }));
+    expect(onPick).toHaveBeenCalledWith("http://8.8.8.8/x");
   });
 });
