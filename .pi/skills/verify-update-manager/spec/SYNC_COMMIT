@@ -1,7 +1,7 @@
 # UpdateManager model sync point. Line 1 = commit at which spec/UpdateManager.tla was last
 # confirmed to describe the covered code; then one '<path> <git blob hash>' line per file.
 # Move the commit and hashes forward ONLY after re-checking every modeled line (SKILL.md).
-00d4d39155f690d97c4d93e8d08a0d203ce9bfbf
-backend/ipdb/_tasks.py d9c6a4b9175fea735b742a5efed2e3d9dd0cc1c5
+1eac59de16aa5c0ef5f977340910ad945143201b
+backend/ipdb/_tasks.py d198cdeabd0b03a158fe03281220474b42fb07f4
 backend/ipdb/_task_state.py b9f92e8ca36bc42dfda199dfee9eb5e2e56ca442
 backend/ipdb/_memory_valve.py 35dc31aa3ae3db1561e7fc11c0f623767da0be6a
