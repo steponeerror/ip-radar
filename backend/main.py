@@ -297,6 +297,14 @@ def _ensure_ssd_cache_warm() -> None:
     _ipdb_warm.start_background()
 
 
+def _ensure_hash_retention_seed() -> None:
+    """#1043 H2:启动加载完成后起后台守护线程,对未归档且已有证据索引纪元的
+    启用带键源做一次首次播种(设计稿 §3.4 用例 15)。空数据目录 / 冷启动
+    无已提交键库时线程零写盘秒退;放在启动段末尾,不挡任何启动步骤。"""
+    from ipdb import _hashretention
+    _hashretention.start_seed_background()
+
+
 def _ensure_dns_obs() -> None:
     """#1048 切法二 D2:lifespan 末尾起折索引线程 dns-index;
     仅在 IP_RADAR_RESOLVER 配置合法时再起探活线程 dns-probe;
@@ -636,10 +644,13 @@ async def lifespan(app: FastAPI):
     await _ipdb_apikeys.ensure_demo_row()
     await _ipdb_auth.bootstrap_admin()
     _ensure_dns_obs()   # #1048 D2:最后起,不挡启动
+    _ensure_hash_retention_seed()   # #1043 H2:首次播种(守护线程,不挡启动)
     try:
         yield
     finally:
         _mark_service_stopped()   # A6(#900):优雅停机写 last_stopped_at
+        from ipdb import _hashretention as _ipdb_hashretention
+        _ipdb_hashretention.stop_seed()   # #1043 H2:播种线程叫停(守护线程,不 join)
         _ipdb_warm.stop()   # #620 保温线程叫停(守护线程,不 join)
         # #1049 D3:关停顺序固定 调度器 → 探活 → 折索引(调度器取消在飞
         # 解析任务令牌后,轮体收口不再依赖探活/折盘线程)
