@@ -1,17 +1,21 @@
 #!/usr/bin/env bash
 # Formal check of IP Radar's UpdateManager concurrency protocol (TLA+ / TLC).
 #
+# All 8 invariants PASS at the sync commit (00d4d391, the #1106 step-1 fix
+# commit) — the five #1106 findings are fixed in code and mirrored in the
+# model, so there is no known-fail baseline anymore.
+#
 # Usage (run from anywhere):
-#   .pi/skills/verify-update-manager/scripts/check.sh            # sync gate + all 8 invariants
-#   .pi/skills/verify-update-manager/scripts/check.sh --quick    # sync gate + the 5 invariants that
-#                                                                # stop at their first violation
-#   .pi/skills/verify-update-manager/scripts/check.sh --passing  # exhaustive run of the 3 passing invariants only
+#   .pi/skills/verify-update-manager/scripts/check.sh            # sync gate + all 8 invariants (default)
+#   .pi/skills/verify-update-manager/scripts/check.sh --quick    # sync gate + the 5 finding invariants
+#                                                                # (see QUICK_GROUP below for the pick)
+#   .pi/skills/verify-update-manager/scripts/check.sh --passing  # the 3 structural invariants only
 #   .pi/skills/verify-update-manager/scripts/check.sh --invariant NAME
 #   .pi/skills/verify-update-manager/scripts/check.sh --trace NAME   # full TLC output incl. counterexample
 #   .pi/skills/verify-update-manager/scripts/check.sh --sync     # covered-code sync gate only (no TLC)
 #
-# Exit codes: 0 = every invariant passes; 2 = result equals the recorded baseline
-# (known findings still open, none new); 1 = deviation from the baseline or tool error.
+# Exit codes: 0 = every requested invariant passes; 1 = an invariant failed,
+# a tool error occurred, or the model deviates from the all-pass baseline.
 #
 # Tool versions (pinned; see SKILL.md "Tooling"):
 #   - TLA+ Tools v1.7.4 (TLC 2.19), sha256 936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88
@@ -41,17 +45,46 @@ COVERED=(
 
 # Result recorded at the sync commit (keep in step with SKILL.md "Findings").
 BASELINE=(
-  "SerialLaneExclusion:FAIL"
-  "NoWedgedWorkers:FAIL"
-  "PauseHonorsGo:FAIL"
-  "NoIllegalStateTransitions:FAIL"
-  "BatchAccountingSound:FAIL"
+  "SerialLaneExclusion:PASS"
+  "NoWedgedWorkers:PASS"
+  "PauseHonorsGo:PASS"
+  "NoIllegalStateTransitions:PASS"
+  "BatchAccountingSound:PASS"
   "TypeOK:PASS"
   "ValveCountMatchesWorkers:PASS"
   "SingleSourceMutex:PASS"
 )
-KNOWN_FAIL=(SerialLaneExclusion NoWedgedWorkers PauseHonorsGo NoIllegalStateTransitions BatchAccountingSound)
-PASSING_GROUP=(TypeOK ValveCountMatchesWorkers SingleSourceMutex)
+# Every invariant the model promises — checked together in ONE TLC job for
+# --all: a passing run must exhaust the full state space either way, so one
+# exploration shared by 8 invariants is ~8x cheaper than 8 solo runs. If the
+# group job reports a violation, each invariant is re-run solo below to name
+# the culprit (a group job stops at its first violation).
+PASSING_GROUP=(
+  SerialLaneExclusion
+  NoWedgedWorkers
+  PauseHonorsGo
+  NoIllegalStateTransitions
+  BatchAccountingSound
+  TypeOK
+  ValveCountMatchesWorkers
+  SingleSourceMutex
+)
+# --quick: sync gate + these 5 only. 挑法:每条各守 #1106 五类缺陷中的一类
+# (cancel 与已派发任务的竞态 / 暂停收批卡死派发 / resume-pause 交错 / 终态
+# 非法改写 / 批次 done-total 记账)。耗时预期要写实话:全部不变式如今都
+# PASS,任何一条都得把全状态空间走完才给绿——耗时由状态生成决定,不变式
+# 个数只是每状态的常数开销,所以 quick 比 --all 只少 3 条结构不变式的每状
+# 态判定,量级相同;真要省时间只能砍规模常数,那会削弱验证,不是 quick
+# 的职责。结构不变式由 --all 或 --passing 覆盖。
+QUICK_GROUP=(
+  SerialLaneExclusion
+  NoWedgedWorkers
+  PauseHonorsGo
+  NoIllegalStateTransitions
+  BatchAccountingSound
+)
+# --passing: the 3 structural (defect-independent) invariants.
+STRUCTURAL_GROUP=(TypeOK ValveCountMatchesWorkers SingleSourceMutex)
 
 # Bounds. Default = the bounds every number in SKILL.md was measured at.
 CFG_SOURCES='{s1, s2}'
@@ -155,19 +188,11 @@ tool_error() {
 }
 
 report() {
-  local inv="$1" verdict="$2" note=""
+  local inv="$1" verdict="$2"
   if [[ "$verdict" == PASS ]]; then
-    if printf '%s\n' "${KNOWN_FAIL[@]}" | grep -qx "$inv"; then
-      echo "  NEW-PASS   $inv  (was FAIL at the sync commit — did the code change? check the sync gate)"
-    else
-      echo "  PASS       $inv  ($ELAPSED)"
-    fi
+    echo "  PASS       $inv  ($ELAPSED)"
   elif [[ "$verdict" == FAIL ]]; then
-    if printf '%s\n' "${KNOWN_FAIL[@]}" | grep -qx "$inv"; then
-      echo "  KNOWN-FAIL $inv  ($STATS; $ELAPSED) — open finding, see SKILL.md"
-    else
-      echo "  NEW-FAIL   $inv  ($STATS; $ELAPSED) — regression vs. the sync commit"
-    fi
+    echo "  FAIL       $inv  ($STATS; $ELAPSED)"
   else
     echo "  ERROR      $inv"
     tool_error
@@ -198,10 +223,10 @@ case "$MODE" in
     ;;
 
   --passing)
-    echo "TLC 2.19 (tla2tools v1.7.4) — exhaustive check of ${PASSING_GROUP[*]}"
+    echo "TLC 2.19 (tla2tools v1.7.4) — exhaustive check of ${STRUCTURAL_GROUP[*]}"
     echo "Bounds: Sources=$CFG_SOURCES Workers=$CFG_WORKERS MaxTasks=$CFG_MAXTASKS MaxBatches=$CFG_MAXBATCHES ValveCeiling=$CFG_VALVE"
-    run_job "${PASSING_GROUP[@]}"
-    for INV in "${PASSING_GROUP[@]}"; do
+    run_job "${STRUCTURAL_GROUP[@]}"
+    for INV in "${STRUCTURAL_GROUP[@]}"; do
       if [[ "$RC" -eq 0 ]]; then report "$INV" PASS; elif [[ "$RC" -eq 12 ]]; then report "$INV" FAIL; else report "$INV" ERROR; fi
     done
     [[ "$RC" -ne 12 ]] || grep -A 400 -E '^Error: Invariant' "$JOB_OUT" | head -n 160
@@ -209,6 +234,7 @@ case "$MODE" in
     ;;
 
   --quick|--all)
+    if [[ "$MODE" == "--all" ]]; then GROUP=("${PASSING_GROUP[@]}"); else GROUP=("${QUICK_GROUP[@]}"); fi
     echo "TLC 2.19 (tla2tools v1.7.4) — UpdateManager formal check ($MODE)"
     echo "Spec:   $SPEC_DIR/$MODULE.tla"
     echo "Bounds: Sources=$CFG_SOURCES Workers=$CFG_WORKERS MaxTasks=$CFG_MAXTASKS MaxBatches=$CFG_MAXBATCHES ValveCeiling=$CFG_VALVE (SYMMETRY Sym)"
@@ -216,33 +242,29 @@ case "$MODE" in
     echo ""
     sync_gate || true
     echo ""
-    echo "Invariants:"
+    echo "Invariants (one TLC job over ${GROUP[*]}):"
     DEV=0
-    for INV in "${KNOWN_FAIL[@]}"; do
-      run_job "$INV"
-      if [[ "$RC" -eq 12 ]]; then report "$INV" FAIL
-      elif [[ "$RC" -eq 0 ]]; then report "$INV" PASS; DEV=1
-      else report "$INV" ERROR; DEV=1; fi
-    done
-    if [[ "$MODE" != "--quick" ]]; then
-      run_job "${PASSING_GROUP[@]}"
-      for INV in "${PASSING_GROUP[@]}"; do
-        if [[ "$RC" -eq 0 ]]; then report "$INV" PASS
-        elif [[ "$RC" -eq 12 ]]; then
-          # The group run stops at the first violation: find which one, then re-run the rest.
-          run_job "$INV"
-          if [[ "$RC" -eq 12 ]]; then report "$INV" FAIL; DEV=1; elif [[ "$RC" -eq 0 ]]; then report "$INV" PASS; else report "$INV" ERROR; DEV=1; fi
-        else report "$INV" ERROR; DEV=1
-        fi
+    run_job "${GROUP[@]}"
+    if [[ "$RC" -eq 0 ]]; then
+      for INV in "${GROUP[@]}"; do report "$INV" PASS; done
+    else
+      # The group run stops at its first violation (or hit a tool error):
+      # re-run each invariant solo to name the culprit(s).
+      for INV in "${GROUP[@]}"; do
+        run_job "$INV"
+        if [[ "$RC" -eq 12 ]]; then report "$INV" FAIL; DEV=1
+        elif [[ "$RC" -eq 0 ]]; then report "$INV" PASS
+        else report "$INV" ERROR; DEV=1; fi
+        [[ "$RC" -ne 12 ]] || grep -A 400 -E '^Error: Invariant' "$JOB_OUT" | head -n 40
       done
     fi
     echo ""
     if [[ "$DEV" -ne 0 ]]; then
-      echo "RESULT: DEVIATES FROM BASELINE — see NEW-FAIL / NEW-PASS / ERROR lines above."
+      echo "RESULT: DEVIATES FROM THE ALL-PASS BASELINE — see FAIL / ERROR lines above."
       exit 1
     fi
-    echo "RESULT: baseline reproduced — 3 invariants pass, 5 known findings still open (exit 2)."
-    exit 2
+    echo "RESULT: ALL ${#GROUP[@]} INVARIANTS PASS."
+    exit 0
     ;;
 
   *)
