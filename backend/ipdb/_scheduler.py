@@ -159,10 +159,15 @@ class _Backoff:
 class RefreshScheduler:
     def __init__(self, manager, enabled_offline_sources: Callable[[], list],
                  needs_rebuild_of: Callable[[object], bool], interval: int = 1800,
-                 on_scan: Optional[Callable[[list, float], None]] = None):
+                 on_scan: Optional[Callable[[list, float], None]] = None,
+                 keys_rebuild_reason_of: Optional[Callable[[object], Optional[str]]] = None):
         self._manager = manager
         self._enabled_offline_sources = enabled_offline_sources
         self._needs_rebuild_of = needs_rebuild_of
+        # #989:键库补建判定回调(缺省恒 None = 位等价,既有装配零变化)。
+        self._keys_rebuild_reason_of = (keys_rebuild_reason_of
+                                        if keys_rebuild_reason_of is not None
+                                        else (lambda _s: None))
         self._interval = interval
         # P1 T2 超龄探测器旁挂(票 #154,spec #152 §2):每轮扫描尾回调
         # (enabled_sources, now) 只读消费;None = 位等价(既有测试零变化)。
@@ -281,8 +286,13 @@ class RefreshScheduler:
                 if b is not None and now < b.next_attempt:
                     continue  # still backing off
                 partial = self._partial_failure_of(source)
+                # #989:IP 族要重建或键库要补建,任一成立即走立即车道
+                # (rebuild-only 跳下载),仍受上方退避闸与内存阀门管束。
+                ip_needs = self._needs_rebuild_of(source)
+                keys_reason = self._keys_rebuild_reason_of(source)
+                needs_any_rebuild = ip_needs or (keys_reason is not None)
                 rebuild_only = False
-                if partial is None and not self._needs_rebuild_of(source):
+                if partial is None and not needs_any_rebuild:
                     # needs_rebuild is immediate (local integrity, no quota).
                     # Otherwise: slot-based due. mtime None (download-failure
                     # residue) is immediately due; backoff throttles retries.
@@ -302,6 +312,11 @@ class RefreshScheduler:
                     # 均不传。needs_rebuild=True 蕴含 raw 在,故 _run_task
                     # 的 raw 缺失回退分支在此仅是防御。
                     rebuild_only = True
+                    if keys_reason is not None:   # #989:键库补建排程留一句日志
+                        logger.info(
+                            "scheduler: enqueueing %s for key-store rebuild "
+                            "(reason=%s, ip_needs_rebuild=%s)",
+                            name, keys_reason, ip_needs)
                 task = self._manager.enqueue_one_detached(
                     name, rebuild_only=rebuild_only)
                 self._last_task[name] = task.id
@@ -392,13 +407,16 @@ class RefreshScheduler:
                 self._escalate_backoff(name, now, kind="download",
                                        error=self._task_error_tail(task_id)
                                        or self._partial_error_tail(source))
-            elif self._needs_rebuild_of(source):
+            elif self._needs_rebuild_of(source) \
+                    or (self._keys_rebuild_reason_of(source) is not None):
                 # 2026-10-14 demo 五源自增强环:mtime 前进(下载成功)但 ptr
                 # 未推进(rebuild 被 memory valve 卡住/纪元冻结)= 完整性未
                 # 恢复;归成功清退避会失去唯一刹车 → 每 30min scan 全量重抓
                 # (ipinfo 330MB/轮)。升退避 1h→12h 梯;ptr 推进后自动回
                 # else 清退避,正常槽位节奏不受影响。ptr 冻结 = 构建未成
                 # → kind=rebuild(2026-10-17 裁定)。
+                # #989:键库提交被放弃(IP 提交而键库落后)同罪——不清退避,
+                # 按 kind=rebuild 升梯,退避期满由 scan 的键库补建车道追平。
                 self._escalate_backoff(name, now, kind="rebuild",
                                        error=self._task_error_tail(task_id))
             else:
@@ -455,7 +473,11 @@ class RefreshScheduler:
                 # 仍 needs_rebuild(另一族被 valve 卡住仍冻)→ 升梯,
                 # ptr 推进前不重抓(与 mtime-advanced 分支同刹车);ptr 冻
                 # = 构建未成 → kind=rebuild(2026-10-17 裁定)。
-                if self._needs_rebuild_of(source):
+                if self._needs_rebuild_of(source) \
+                        or (self._keys_rebuild_reason_of(source) is not None):
+                    # #989:rebuild-only 完成但键库指针仍缺/仍旧(如混源本次
+                    # 0 键行被 stage_keys 跳过)= 未收敛 → 升梯刹车,不让
+                    # 调度器每 30 分钟空转重排;指针推进后双判均假,照旧清。
                     self._escalate_backoff(name, now, kind="rebuild",
                                            error=self._task_error_tail(task_id))
                 else:

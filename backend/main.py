@@ -397,7 +397,8 @@ def _ensure_refresh_scheduler() -> None:
     if _refresh_scheduler is not None:
         return
     from ipdb._scheduler import RefreshScheduler
-    from ipdb._registry import enabled_offline_sources, _needs_rebuild_of
+    from ipdb._registry import (
+        enabled_offline_sources, keys_rebuild_reason, _needs_rebuild_of)
     # P1 T2(票 #154):超龄探测器搭 scheduler 扫描节律(on_scan 只读旁挂,
     # 扫描尾独立兑错);探测器装配统一见 _ensure_ops_detectors。
     from ipdb import _ops_detectors
@@ -407,7 +408,8 @@ def _ensure_refresh_scheduler() -> None:
         enabled_offline_sources=enabled_offline_sources,
         needs_rebuild_of=_needs_rebuild_of,
         interval=interval,
-        on_scan=_ops_detectors.run_staleness_detector)
+        on_scan=_ops_detectors.run_staleness_detector,
+        keys_rebuild_reason_of=keys_rebuild_reason)
     _scheduler_stop = threading.Event()
     threading.Thread(
         target=_refresh_scheduler.start, args=(_scheduler_stop,),
@@ -464,14 +466,25 @@ def _catchup_footprint(source) -> int:
 def _startup_warm():
     """Warm path: load all sources from disk immediately, then refresh any stale
     ones in the background (non-blocking — the whole point of the warm branch)."""
-    from ipdb._registry import sources_needing_rebuild
+    from ipdb._registry import keys_rebuild_reason, sources_needing_rebuild
     load_db()
     _ensure_valve_sampler()
     needs_rebuild = sources_needing_rebuild()
     stale = stale_source_names()
-    merge = list(dict.fromkeys(needs_rebuild + stale))
+    # 键库补建(#989):指针缺失/旧于原始文件的带键源并入补账批,首次
+    # 部署多源同判时靠现有串行源锁与内存阀门逐个推进,不新写并发控制。
+    enabled = _ipdb_registry.enabled_sources()
+    keys_rebuild = []
+    for s in enabled:
+        reason = keys_rebuild_reason(s)
+        if reason is not None:
+            keys_rebuild.append(s.name)
+            logging.getLogger(__name__).info(
+                "startup_warm: enqueueing %s for key-store rebuild (reason=%s)",
+                s.name, reason)
+    merge = list(dict.fromkeys(needs_rebuild + keys_rebuild + stale))
     if merge:
-        by_name = {s.name: s for s in _ipdb_registry.enabled_sources()}
+        by_name = {s.name: s for s in enabled}
         merge.sort(key=lambda n: _catchup_footprint(by_name.get(n)))
         manager.enqueue_stale(merge)
 

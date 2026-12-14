@@ -255,6 +255,51 @@ def _needs_rebuild_of(source) -> bool:
     return needs_convert(raw, base)
 
 
+def keys_rebuild_reason(source) -> str | None:
+    """Per-source key-store lag signal (#989, B2c): "missing_ptr" when the
+    key-store pointer file (<raw>.strkeys.lmdb.ptr) is absent, "stale_ptr"
+    when its mtime is older than the raw file, else None.
+
+    只读判定,与 IP 族的 _needs_rebuild_of 并行不改它(mtime 比较与
+    needs_convert 的 ptr 腿同口径)。三道防线沿用:不带键源(has_keys
+    缺省 False)、无 LMDB 源(lmdb_backed=False,防幻影重抓)、属性缺失
+    或原始文件不存在(OSError)一律 None。半截暂存目录
+    (<base>.<epoch>.new.<pid>)不算信号——下次重建入口的 cleanup_stale
+    会清,这里绝不扫它。"""
+    if not getattr(source, "has_keys", False):
+        return None
+    if not getattr(source, "lmdb_backed", True):
+        return None
+    raw_path = getattr(source, "_path", None)
+    data_dir = getattr(source, "_data_dir", None)
+    filename = getattr(source, "filename", None)
+    if not raw_path or not data_dir or not filename:
+        return None
+    raw = Path(raw_path)
+    try:
+        raw_mtime = raw.stat().st_mtime
+    except OSError:
+        return None
+    # 惰性导入防环:_registry ← _strkeys/_lmdb 只在调用期需要。
+    from ._sources._lmdb import ptr_path
+    from ._strkeys import keys_base
+    ptr = ptr_path(keys_base(source))
+    try:
+        ptr_mtime = ptr.stat().st_mtime
+    except FileNotFoundError:
+        return "missing_ptr"
+    except OSError:
+        return None
+    if ptr_mtime < raw_mtime:
+        return "stale_ptr"
+    return None
+
+
+def keys_need_rebuild_of(source) -> bool:
+    """布尔包装(keys_rebuild_reason != None),给调度器/暖启动当判定位。"""
+    return keys_rebuild_reason(source) is not None
+
+
 def _order_asset_stmts(stmts: list) -> list:
     """asset 布林后验排序(spec 2026-08-29 §4):True 源 +logit(r)、False 源
     −logit(r),MAP 方向前置,同方向按 r 降序;非全布尔键原序返回。

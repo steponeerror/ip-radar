@@ -911,10 +911,9 @@ def rebuild_with_keys(source, **kwargs) -> int:
        IP 库未提交,键库也不许提交;
     ④ IP 库提交完之后再核一次原始文件签名:变了 → staged.abort() + 抛。
        此时 IP 库已是新文件的数据、键库还是旧版——键库就此落后于原始
-       文件,要等该源下一次因任何原因重建才会追上(失败任务进既有退避
-       梯,但期满重排只看 IP 族与到期槽位,不认键库落后——如实账;排程
-       补腿「键库 ptr 缺失或旧于 raw 进重建队列」在另一张票,#981 评审
-       P2-1 主会话裁定);
+       文件:失败任务进既有退避梯(1h 起步封顶 12h),期满后调度器凭
+       键库指针落后(ptr 缺失或旧于 raw,#989)自动排 rebuild-only
+       重试追平;
     ⑤ staged.commit()(两次 rename 级操作,窗口毫秒级)。
 
     任何一步失败键库都不提交(旧 ptr 原样)。staged is None(零行)时
@@ -972,9 +971,8 @@ def rebuild_with_keys(source, **kwargs) -> int:
         logger.warning(
             "rebuild %s: raw file changed during rebuild — IP epoch already "
             "committed, keys commit aborted (old key store kept; keys lag "
-            "until the source rebuilds again for any reason — retry "
-            "scheduling does not track key-store lag yet, tracked in a "
-            "separate ticket): %s %s -> %s",
+            "until the source rebuilds again for any reason — scheduler "
+            "will enqueue a rebuild-only retry after backoff): %s %s -> %s",
             staged.base.name, source._path, staged.raw_sig, new_sig)
         raise RuntimeError(
             f"raw file changed during rebuild: {source._path} "
