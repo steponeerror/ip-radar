@@ -1694,7 +1694,7 @@ def _key_resolutions(key, result: dict, resolver_snap: dict,
     (响应不带 resolutions 键)。URL 主机取不出(IP 字面量等)→
     not_applicable,照原键问;问得到的七态原样透传(含第七态 error),
     next_round_at 从解析器状态快照插到 last_round_at 之后,拼定死
-    八键序。pending 判据(证据在不在)走 _key_in_evidence(修批
+    九键序。pending 判据(证据在不在)走 _key_in_evidence(修批
     P1-2:不看调用方源范围过滤后的结果;URL 主机域名一并问)。
 
     慢路惰性(D4 修批2 建议改1,2026-12-12):in_evidence_store 只在
@@ -1730,6 +1730,9 @@ def _key_resolutions(key, result: dict, resolver_snap: dict,
         total=q["total"],
         history_total=q["history_total"],
         records=q["records"],
+        # 显式传参:exclude_unset 下 None 也恒输出第九键 "resolver": null
+        # (与 last_round_at / next_round_at 同口径;#1051 D5)
+        resolver=q.get("resolver"),
     )
 
 
