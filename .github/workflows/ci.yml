@@ -29,6 +29,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       non_frontend: ${{ steps.c.outputs.non_frontend }}
+      update_manager: ${{ steps.c.outputs.update_manager }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -39,16 +40,27 @@ jobs:
           zero=0000000000000000000000000000000000000000
           if [ -z "$base" ] || [ "$base" = "$zero" ] || ! git cat-file -e "${base}^{commit}" 2>/dev/null; then
             echo "no usable base commit; running everything"
-            echo "non_frontend=true" >> "$GITHUB_OUTPUT"; exit 0
+            echo "non_frontend=true" >> "$GITHUB_OUTPUT"
+            echo "update_manager=true" >> "$GITHUB_OUTPUT"; exit 0
           fi
           if ! files="$(git diff --name-only "$base" HEAD)"; then
             echo "git diff failed; running everything"
-            echo "non_frontend=true" >> "$GITHUB_OUTPUT"; exit 0
+            echo "non_frontend=true" >> "$GITHUB_OUTPUT"
+            echo "update_manager=true" >> "$GITHUB_OUTPUT"; exit 0
           fi
           if printf '%s\n' "$files" | grep -v '^frontend/' | grep -q .; then
             echo "non_frontend=true" >> "$GITHUB_OUTPUT"
           else
             echo "non_frontend=false" >> "$GITHUB_OUTPUT"
+          fi
+          # UpdateManager 形式化验证门(#1106 第二步):碰了调度器三个覆盖文件
+          # (与 .pi/skills/verify-update-manager 的 COVERED 清单一致)、技能自身、
+          # 或本 workflow(改门自身要重跑)就跑 TLC 全检。基点算不出按「碰到了」算
+          # (上面两个早退分支)。
+          if printf '%s\n' "$files" | grep -Eq '^backend/ipdb/(_tasks|_task_state|_memory_valve)\.py$|^\.pi/skills/verify-update-manager/|^\.github/workflows/ci\.yml$'; then
+            echo "update_manager=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "update_manager=false" >> "$GITHUB_OUTPUT"
           fi
 
   frontend:
@@ -428,6 +440,33 @@ jobs:
       # -rs:跳过原因进日志,与 ops 侧 TAP 的 # SKIP 同口径
       - name: Tests — top-level whole-dir (ops store/read/review/ruling/items/detectors/config/rounds, paths, precedent schema)
         run: python -m pytest tests/test_*.py -q -rs -p no:cacheprovider
+
+  # ③ verify-update-manager:UpdateManager 并发协议的 TLC 形式化全检
+  #    (#1106 第二步;技能 = .pi/skills/verify-update-manager/)。只在 changes
+  #    算出 update_manager=true 时跑(三个覆盖文件 / 技能自身 / 本 workflow);
+  #    其余 PR 直接 skip,必需检查语义里 skip 算通过。门 = check.sh --all:
+  #    同步门 + 8 条不变式一次全过(本机实测 ~10 秒,jar 下载另计);jar 的
+  #    sha256 校验在 check.sh 里(钉 v1.7.4),下载地址即其报错提示里那条。
+  #    不进分支保护必需检查(仓库设置,由所有者另定)。
+  verify_update_manager:
+    name: UpdateManager formal check (TLC)
+    needs: changes
+    if: needs.changes.outputs.update_manager == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Download tla2tools v1.7.4 (sha256 verified by check.sh)
+        run: |
+          mkdir -p ~/.local/opt/tla
+          curl -fsSL -o ~/.local/opt/tla/tla2tools-1.7.4.jar \
+            https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar
+      - name: TLC model check (--all)
+        run: .pi/skills/verify-update-manager/scripts/check.sh --all
 
   docker:
     # validates the artifact users actually deploy: docker compose up -d --build

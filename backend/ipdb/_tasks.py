@@ -453,15 +453,21 @@ class UpdateManager:
                         _t_enqueued=self._clock())
             self._tasks[task.id] = task
             self._by_source[name] = task.id
-            # A task attaching to the active batch AFTER populate (re-enable
-            # path: set_source_enabled → enqueue_one) must grow that batch's
-            # total, or its later _settle increment pushes done past total and
-            # can complete the batch while the straggler is still in flight.
-            # During populate the post-loop re-stamp counts every attachment,
-            # so skip to avoid double-counting.
-            if (batch_id is not None and batch_id == self._active_batch
-                    and not self._populating_batch):
+            # 挂上活跃批次就计数(#1106 修法 D,2026-12-13 所有者定):这是
+            # total 唯一的加一入口,填充期(populating)也加——旧口径填充期跳
+            # 过、靠循环末按 _tasks 重算兜底,清扫窗里会漏计;新口径入批/
+            # 结算两头各加一,恒等式不依赖重算。去重命中返回既有任务的早退
+            # (上方)不加:batchless 既有任务不入批结算,两头平衡。
+            if batch_id is not None and batch_id == self._active_batch:
                 self._batches[batch_id].total += 1
+                # 批运行中途再挂单源时即时推 batch 事件(#1106 评审 P1,
+                # 2026-12-14):否则事件流里的 total 停在建批时的值。填充期
+                # (populating)不发——建批循环逐源各发一条会把 SSE 队列消息
+                # 量翻倍,填充结束由 enqueue_batch 的 finally 统一补推一条
+                # 带实际 total 的事件。
+                if not self._populating_batch:
+                    self._emit({"type": "batch",
+                                "batch": self._batches[batch_id].to_dict()})
             self._emit({"type": "task", "task": task.to_dict()})
         # 入队出锁序段(#411 终审 P1):旧序在此持 self._lock 嵌套取 _queue_cv,
         # 与 worker 的 _queue_cv→_lifecycle_cv(转移通知)及等待者的
@@ -591,7 +597,18 @@ class UpdateManager:
             self._active_batch = batch.id
             names = [n for n in source_names
                      if self._resolve(n) is not None]
-            batch.total = len(names)
+            # total 不再预填(#1106 修法 D,2026-12-13 所有者定):总数改为
+            # 「入批加一、结算加一」——_enqueue_one 每挂一个新任务进本批就
+            # total += 1,_settle 每收口一个挂批任务就 done += 1,两头的加一
+            # 都在同一把 self._lock 内,恒等式不依赖事后重算。旧口径预填
+            # len(names) + 循环末按 _tasks 残留重算,在填充期任务被同源再入队
+            # 清扫(_enqueue_one 的 stale sweep)时会漏计,出现 done > total
+            # 倒挂或提前结批(BatchAccountingSound)。事件流口径(#1106 评审
+            # P1,2026-12-14 补):建批瞬间首条 batch 事件的 total 是 0,填充
+            # 结束(enqueue_batch 的 finally)再推一条带实际 total 的 batch
+            # 事件,批内中途新增单源也即时推 batch 事件(_enqueue_one,填充
+            # 期除外)——订阅端不会停在 0/0;前端进度计算有 batch.total > 0
+            # 守卫(frontend/src/tasks/progress.ts:33),不受影响。
             # Hold the populate guard across the enqueue loop so a fast-first
             # source finishing mid-loop cannot null _active_batch (via
             # _settle→_maybe_finish_batch) before later tasks are enqueued —
@@ -610,15 +627,18 @@ class UpdateManager:
             # future batch as perpetually "running".
             with self._lock:
                 self._populating_batch = False
-                # Counter-based completion (see _maybe_finish_batch) needs
-                # total == number of tasks that will actually settle into this
-                # batch. A batchless in-flight task (scheduler-detached refresh)
-                # absorbs its source's slot via dedup — no task is created for
-                # this batch — so re-stamp total to the attached count.
-                b = self._batches[batch.id]
-                if b.state != "done":
-                    b.total = sum(1 for t in self._tasks.values()
-                                  if t.batch_id == b.id)
+                # 旧口径在这里按 _tasks 残留重算 total(2026-12-13 删,#1106
+                # 修法 D):计数已改为 _enqueue_one 入批加一,重算在清扫窗
+                # 里漏计反而造假账。
+                # 填充结束补推真实总数(#1106 评审 P1,2026-12-14):首条
+                # batch 事件 total=0,填充期逐源入队只涨内存计数不发事件,
+                # 首个源结算前订阅端会停在 0/0——这里补一条带实际 total 的
+                # 事件;批次已不在活跃槽(槽被后续批次复用)时不补,不给
+                # 别的批次造幽灵事件。
+                if (self._active_batch == batch.id
+                        and self._batches[batch.id].total > 0):
+                    self._emit({"type": "batch",
+                                "batch": self._batches[batch.id].to_dict()})
         self._maybe_finish_batch()
         return batch.id
 
@@ -649,6 +669,7 @@ class UpdateManager:
         # on_batch_done 快照(#620):锁外消费(与 _settle 的 on_terminal 同序
         # ——回调不持 self._lock,保温整读 25 s 级绝不占锁),锁内只取快照。
         done_snapshot = None
+        finished = False
         with self._lock:
             if not self._active_batch:
                 return
@@ -675,8 +696,22 @@ class UpdateManager:
             # the finished batch, accruing its done/total counter (e.g.
             # 3/2 · 150%) and showing stale batch context.
             self._active_batch = None
+            # 批次收尾时重开派发闸(#1106 修法 C,2026-12-13 所有者定):暂停中
+            # 的批次跑完也会走到这里(paused → done 是合法转移),不重开 _go
+            # 的话 worker 永远睡在 _queue_cv.wait(),之后排队的单源更新永不
+            # 派发且无 Resume 入口(NoWedgedWorkers)。与 pause 的 clear、
+            # resume 的 set 同锁串行,保住不变式:_go 关 ⇔ 存在 paused 的
+            # 活跃批次(提前返回的分支不碰 _go)。
+            self._go.set()
+            finished = True
             if self.on_batch_done is not None:
                 done_snapshot = b.to_dict()
+        if finished:
+            # _go.set() 本身不唤醒 cv-wait 的 worker(Event 与条件变量无关),
+            # 必须在锁外补一次 notify_all(#1106 修法 C;resume/finish_ops_round
+            # 同款——持 _lock 取 _queue_cv 是已拆的坏边,#411)。
+            with self._queue_cv:
+                self._queue_cv.notify_all()
         if done_snapshot is not None:
             try:
                 self.on_batch_done(done_snapshot)
@@ -704,44 +739,56 @@ class UpdateManager:
                 b = self._batches[self._active_batch]
                 if b.state == "paused":
                     self._write_batch_state(b, "running")
-        self._go.set()
+            # _go.set() 挪进 _lock(#1106 修法 C,2026-12-13 所有者定):与
+            # pause() 的 clear 同锁串行,消除「resume 写完 running、放锁后
+            # set 前插进一个 pause(批回 paused、_go 已清),陈旧的 set 再把
+            # _go 打开」的窗口——不变式:_go 关 ⇔ 存在 paused 的活跃批次。
+            # 无活跃批次时也置(既有行为:worker 选队用例手动 clear 后靠
+            # resume() 公开恢复);pause() 对 batchless 是 no-op,不会造出
+            # _go 关而无 paused 批次的状态。
+            self._go.set()
         with self._queue_cv:
             self._queue_cv.notify_all()
 
     def cancel(self, task_id):
-        task = self._tasks.get(task_id)
-        if task is None:
-            return
-        if task.state in TASK_STATES_WAITING:
-            # Defensive: a worker may have just read state='queued' under the cv
-            # and be about to popleft+run it. Re-check under the cv (in _worker)
-            # is the primary guard; cancelling the token covers the residual
-            # window between that re-check and _run_task (#1 cancel race).
+        # 判定整体进 _queue_cv(#1106 修法 A,2026-12-13 所有者定):与 worker
+        # 的出队/已派发登记(_dispatched 同受本 cv 保护,_worker 出队段)互斥,
+        # 消除「无锁读到 queued、任务其实已被领走」的判定窗。锁序不变:
+        # _queue_cv → self._lock(_settle 在临界区外调,#411 合法向)。
+        settle_task = None
+        with self._queue_cv:
+            task = self._tasks.get(task_id)
+            if task is None:
+                return
+            if task_id in self._dispatched or task.state not in TASK_STATES_WAITING:
+                # 已被工作线程领走(已派发集合)或在飞/终态/运营轮任务:状态
+                # 只由工作线程写(#1106 第 1、4 项,2026-12-13 所有者定)。
+                # 此前 cancel() 对无锁读到的 queued 代写 cancelled,而 worker
+                # 可能已过起跑预检、马上翻相位——健康检查轮(start_ops_round)
+                # 见任务「已终态」便与真跑着的源并行(SerialLaneExclusion),
+                # 严格模式下 worker 的相位写还打出非法转移炸死线程。这里只设
+                # 取消标记,不写状态、不结算;收口交给 _run_task 自己(起跑
+                # 预检 / 下载与重建段的取消检查,写法见各检查点)。
+                task.token.cancel()
+                return
+            # 排队中且未被领走:token 先于状态写(#484:外界看到 cancelled 时
+            # 下载一定已被叫停)。不重写已 cancelled 的任务(重写 = cancelled
+            # → cancelled,出边清空后属非法转移,还会重发终态事件)。队列
+            # 清理与 _settle 照走,两者对终态任务幂等(_settled 旗标)。
             task.token.cancel()
-            # #484:终态经写入口落(判转移 + 写字段 + 发 task 事件)。token 先于
-            # 状态写:外界看到 cancelled 时下载一定已被叫停。本分支「读态 →
-            # 写 cancelled」不持 self._lock,与 worker 起跑之间没有互斥(#1
-            # cancel race):worker 已过 _queue_cv 复查、卡在 _run_task 开头的
-            # 主机锁/源锁上时,同主机源排队要等前一个源整个下载完——这段宽
-            # 窗口曾让 worker 拿到锁后把 cancelled 翻回在飞(#488 2026-11-28,转移表
-            # 因此登记过四条 cancelled 出边)。根修在 _run_task 起跑前查
-            # token(不加锁、不碰 #411 锁序);此处不再重写已 cancelled 的
-            # 任务(窄窗口:读态之后写之前,worker 可能已靠 CancelledError
-            # 落过一次 cancelled;重写 = cancelled → cancelled,出边清空后
-            # 属非法转移,还会重发终态事件)。队列清理与 _settle 照走,
-            # 两者对终态任务幂等(_settled 旗标)。
             if task.state != "cancelled":
                 self._write_state(task, "cancelled")
-            with self._queue_cv:
-                self._queue = deque(t for t in self._queue if t != task_id)
-                self._queue_cv.notify_all()
-            # #411:排队中分支落终态(_write_state 不唤醒)后的唤醒由紧随的
-            # _settle 尾部通知承担(同线程同步到达,无丢唤醒窗口);此处不
-            # 另发——避免任何 cancel 调用点未来被包进 self._lock 时引入
-            # cv 反序嵌套。
-            self._settle(task)
-        else:
-            task.token.cancel()
+            self._queue = deque(t for t in self._queue if t != task_id)
+            self._queue_cv.notify_all()
+            settle_task = task
+        # _settle 会跑 on_terminal 用户钩子,必须在 _queue_cv 外调(#1106:
+        # 持 cv 调它会卡死所有 worker;钉子
+        # test_ops_round_not_blocked_by_terminal_task_settle_window 用的就是
+        # 阻塞钩子)。#411:排队中分支落终态(_write_state 不唤醒)后的唤醒
+        # 由 _settle 尾部通知承担(同线程同步到达,无丢唤醒窗口);此处不
+        # 另发——避免任何 cancel 调用点未来被包进 self._lock 时引入
+        # cv 反序嵌套。
+        self._settle(settle_task)
 
     def cancel_batch(self, batch_id: str | None = None):
         with self._lock:
@@ -1443,9 +1490,14 @@ class UpdateManager:
             # self._lock(#411 锁序,该路径不碰条件变量),worker 卡在本方法
             # 开头的主机锁/源锁上(同主机前一个源整个下载完)时,任务可能已
             # 落 cancelled;起跑前查取消标记,已置位直接返回——不加锁、不碰
-            # #411 锁序。finally 收尾幂等:锁必释放,_settle 有 _settled
+            # #411 锁序。#1106 修法 A 起 cancel() 对已派发任务只设标记不写
+            # 状态(状态只由工作线程写),所以收口在这里自己补写 cancelled
+            # (已终态不重写,写法与下方 CancelledError / 下载后 / 重建后
+            # 检查同款);finally 收尾幂等:锁必释放,_settle 有 _settled
             # 旗标(#1);cancelled 的登记出边随之清空(_task_state.py)。
             if task.token.is_cancelled():
+                if task.state != "cancelled":
+                    self._set_state(task, "cancelled")
                 return
             # #901 耗时账起点:四段(download/prep/build/commit)从这里
             # 起量。elapsed_s 另从入队时刻(task._t_enqueued)起算 —— 两点
@@ -1482,6 +1534,18 @@ class UpdateManager:
                         self._set_state(task, "cancelled")
                     return
                 except Exception as e:
+                    if task.token.is_cancelled():
+                        # 取消优先(#1106 第 6 项,2026-12-13 所有者定):token 已设
+                        # 的普通异常按 cancelled 收口,不落 failed、不进下载失败
+                        # 账本(与子进程车道的取消收口同口径);为假才照旧写
+                        # failed。已终态不重写(同下方各取消检查点)。日志带
+                        # 异常类名(#1106 评审 P2):取消与真故障撞在同一瞬间
+                        # 时,容器日志里查得到当时抛了什么。
+                        logger.info("download aborted for %s: cancelled (suppressed %s)",
+                                    task.source_name, type(e).__name__)
+                        if task.state != "cancelled":
+                            self._set_state(task, "cancelled")
+                        return
                     # 静默失败清偿(2026-10 小机事故诊断痛点):失败必须留痕。
                     logger.warning("download failed for %s: %s",
                                    task.source_name, e)
@@ -1655,6 +1719,17 @@ class UpdateManager:
                     else:
                         _strkeys.rebuild_with_keys(source)
                 except Exception as e:
+                    if task.token.is_cancelled():
+                        # 取消优先(#1106 第 6 项,2026-12-13 所有者定):同下载段,
+                        # token 已设的重建异常按 cancelled 收口,不落 failed。
+                        # 日志带异常类名(#1106 评审 P2),排查取消撞真故障。
+                        logger.info(
+                            "in-process rebuild aborted for %s: "
+                            "cancelled (suppressed %s)",
+                            task.source_name, type(e).__name__)
+                        if task.state != "cancelled":
+                            self._set_state(task, "cancelled")
+                        return
                     # 静默失败清偿(2026-10 小机事故诊断痛点):失败必须留痕。
                     logger.warning("in-process rebuild failed for %s: %s",
                                    task.source_name, e)
