@@ -1781,6 +1781,7 @@ async def lookup_by_key(request: Request):
     q = (request.query_params.get("q") or "").strip()
     if not q:
         raise ApiError(ErrorCode.invalid_key, "missing or empty q parameter")
+    scope = _scope_fset(request)   # 只算一次,后面处处用它(#1100 建议改3)
     try:
         addr = ipaddress.ip_address(q)
     except ValueError:
@@ -1789,27 +1790,26 @@ async def lookup_by_key(request: Request):
             raise ApiError(ErrorCode.invalid_key, f"unrecognized key: {q}")
         # 键库读走线程(与 IP 单查同款,不堵事件循环)
         result = await asyncio.to_thread(_ipdb_registry.lookup_key, key.value,
-                                         allowed_sources=_scope_fset(request))
+                                         allowed_sources=scope)
         result["key_type"] = key.type
         result["raw"] = key.raw
         # 关系对象同样走线程(#1017 B2):首次调用要读一份原始文件建内存
         # 索引,不能堵事件循环;related_objects 恒在,没有就是 []。
         rel_objects = await asyncio.to_thread(_ipdb_registry.related_objects,
                                               result,
-                                              allowed_sources=_scope_fset(request))
+                                              allowed_sources=scope)
         # 解析器状态与解析记录(#1048 D4)走 _lookup_key_out(与新端点同一份);
         # 慢路可能读键库,放线程(同上,不堵事件循环;修批2 建议改1)
         return await asyncio.to_thread(
             _lookup_key_out, key.type, key.value, key.raw, result,
             _key_related(key), rel_objects, key=key,
-            allowed_sources=_scope_fset(request))
+            allowed_sources=scope)
     key_type = "ipv6" if addr.version == 6 else "ipv4"
-    result = await asyncio.to_thread(_batch_pool.single_lookup, q,
-                                     _scope_fset(request))
+    result = await asyncio.to_thread(_batch_pool.single_lookup, q, scope)
     out = result.to_dict()
     out["ip"] = q   # #940 同款:回显请求原串
     rel_objects = await asyncio.to_thread(_ipdb_registry.related_objects, out,
-                                          allowed_sources=_scope_fset(request))
+                                          allowed_sources=scope)
     # IP 键不带 resolutions(慢路不存在),装配同样放线程(同函数内其他
     # 键库读取同待遇;修批2 建议改1)
     return await asyncio.to_thread(_lookup_key_out, key_type, addr.compressed,

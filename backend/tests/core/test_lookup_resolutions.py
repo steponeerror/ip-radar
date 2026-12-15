@@ -132,6 +132,14 @@ def _lookup(client, q, headers=None):
     return client.get("/api/lookup", params={"q": q}, headers=headers)
 
 
+def _res(client, q, headers=None):
+    """取 resolutions 块,顺带钉住 200(#1100 建议改4:原来写的是
+    `assert _lookup(...)`,拿到的是 Response 对象,恒为真)。"""
+    r = _lookup(client, q, headers=headers)
+    assert r.status_code == 200, r.text
+    return r.json()["resolutions"]
+
+
 RESOLUTION_KEYS = ["name", "state", "last_round_at", "next_round_at",
                    "window_days", "total", "history_total", "records",
                    "resolver"]
@@ -401,6 +409,19 @@ class _RaisingKeySrc(_KeySrc):
         raise RuntimeError("keysrc-raise exploded")
 
 
+class _FlakyKeySrc(_CountingKeySrc):
+    """只对指定的那个键抛异常,其余键照常查(#1100 建议改5)。"""
+
+    def __init__(self, data_dir, fail_on, rows_by_key=None):
+        super().__init__(data_dir, rows_by_key)
+        self.fail_on = fail_on
+
+    def query_key(self, key: str) -> list[dict]:
+        if key == self.fail_on:
+            raise RuntimeError("keysrc-flaky exploded")
+        return super().query_key(key)
+
+
 def _restricted_key(sources=("keysrc",)):
     """发一把只授权部分源的查询密钥,返回 Bearer 头(慢路要真跑,
     必须让调用方源范围盖不满匿名可见源,否则被范围跳过短路)。"""
@@ -426,6 +447,44 @@ def test_slow_path_swallows_key_source_exception(client, key_env, tmp_path):
     assert body["result"] and isinstance(body["related_objects"], list)
 
 
+def test_slow_path_exception_then_later_source_is_asked(client, key_env,
+                                                        tmp_path, caplog):
+    """#1100 建议改5:抛异常的源后面再装一个带证据的正常源。异常源被
+    「当没命中、接着问」跳过之后,后面的源要能被问到 → pending。只装
+    一个异常源时,写成「一出异常就回不在」也测不出来,所以要有这条。"""
+    from ipdb import _registry
+    src = _RaisingKeySrc(tmp_path, {})
+    src.name = "keysrc-raise"
+    src.filename = "keysrc-raise.csv"
+    _registry.install_sources(list(_registry.sources()) + [src])
+    _install_keysrc(tmp_path, "keysrc-after-raise",
+                    {"raise-guard.example": [dict(EVIDENCE)]})
+    r = client.get("/api/lookup", params={"q": "raise-guard.example"},
+                   headers=_restricted_key())
+    assert r.status_code == 200
+    assert r.json()["resolutions"]["state"] == "pending"
+    assert any("keysrc-raise query_key failed for raise-guard.example"
+               in rec.getMessage() for rec in caplog.records)
+
+
+def test_slow_path_key_exception_skips_only_that_key(client, key_env,
+                                                     tmp_path):
+    """#1100 建议改5 的另一半:异常只跳过出错的那个键,同一个源的
+    下一个键照问。受限密钥 + URL 键 = 慢路要问原 URL 和主机名两个
+    键;源对原 URL 抛异常、主机名有证据 → pending(把 continue 写成
+    break,主机名那一发被跳过,回 not_in_scope)。"""
+    from ipdb import _registry
+    src = _FlakyKeySrc(tmp_path, fail_on="http://flaky.example/x",
+                       rows_by_key={"flaky.example": [dict(EVIDENCE)]})
+    src.name = "keysrc-flaky"
+    src.filename = "keysrc-flaky.csv"
+    _registry.install_sources(list(_registry.sources()) + [src])
+    res = _lookup(client, "http://flaky.example/x",
+                  headers=_restricted_key()).json()["resolutions"]
+    assert res["state"] == "pending"
+    assert src.calls == ["flaky.example"]    # 出错的键不计数,主机名问了
+
+
 def test_slow_path_not_asked_unless_not_in_scope(client, key_env, tmp_path,
                                                  monkeypatch):
     """修批2 建议改1:query_name 判完,只有落 not_in_scope 才问源——
@@ -437,12 +496,13 @@ def test_slow_path_not_asked_unless_not_in_scope(client, key_env, tmp_path,
     headers = _restricted_key()
 
     # current / history:索引里有记录,一次都不问
-    assert _lookup(client, "cur.example", headers=headers)
-    assert _lookup(client, "old.example", headers=headers)
+    assert _res(client, "cur.example", headers=headers)["state"] == "current"
+    assert _res(client, "old.example", headers=headers)["state"] == "history"
     assert src.calls == []
 
     # not_applicable:URL 主机是 IP 字面量,一次都不问
-    assert _lookup(client, "http://1.2.3.4/x", headers=headers)
+    assert _res(client, "http://1.2.3.4/x",
+                headers=headers)["state"] == "not_applicable"
     assert src.calls == []
 
     # loading / error:公有入口注入一个被钉住状态的索引(test_loading_
