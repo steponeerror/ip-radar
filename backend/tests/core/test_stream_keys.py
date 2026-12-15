@@ -328,3 +328,35 @@ def test_key_rows_scoped_by_allowed_sources(client, tmp_path, monkeypatch):
     assert len(rows) == 1
     cls = rows[0]["result"]["classifications"]["c2-server"]
     assert [s["source"] for s in cls["sources"]] == ["keysrc"]
+
+
+# ── #1059:批量流网址行同发布者三新键 ─────────────────────────────
+
+def test_stream_url_row_same_publisher_keys(tiny_db, monkeypatch):
+    """威胁 fox+urlhaus 同列一网址(真名源 monkeypatch query_key,不装
+    同名假源):组带三新键、印证旗不亮、顶层徽标 1。顶层七键序不变
+    (test_key_row_result_shape_and_order 照旧绿)。"""
+    from ipdb import _registry
+
+    key = URL_RAW
+    for name in ("threatfox", "urlhaus"):
+        src = next(s for s in _registry.sources() if s.name == name)
+        monkeypatch.setattr(
+            src, "query_key",
+            lambda k, _name=name: ([dict(EVIDENCE)] if k == key else []))
+    c = TestClient(main.app, headers=SAME_ORIGIN)
+    r = c.post("/api/query/stream", json={"ips": [URL_RAW]})
+    assert r.status_code == 200
+    events = [json.loads(l) for l in r.text.splitlines() if l]
+    rows = _key_rows(events)
+    assert len(rows) == 1
+    res = rows[0]["result"]
+    assert list(res) == ["key", "key_type", "raw", "classifications",
+                         "attributes", "threat", "error"]
+    cls = res["classifications"]["c2-server"]
+    assert cls["corroborated"] is False
+    assert cls["publishers"] == ["abuse.ch"]
+    assert cls["publisher_total"] == 1
+    assert cls["same_publisher"] == [
+        {"publisher": "abuse.ch", "sources": ["threatfox", "urlhaus"]}]
+    assert res["threat"]["first_hand_source_count"] == 1

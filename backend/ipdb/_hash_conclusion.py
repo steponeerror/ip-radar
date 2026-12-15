@@ -34,8 +34,9 @@ def conclusion_of(observations: list) -> tuple[str, int]:
         # 只有 informational 行也落这里 → not_found:设计稿 §5.1 表的字面结果,
         # 今天不可达(三个带哈希行的源 verdict 恒 malicious);用例钉住。
         conclusion = "not_found"
-    n_sources = len({o.source for o in accusing
+    n_sources = len({_lo.publisher_of(o.source) for o in accusing
                      if o.source not in _lo.DERIVED_SOURCES})
+    # #1059:同发布者算一个,与域名、网址共用 publisher_of。
     return conclusion, n_sources
 
 
@@ -51,11 +52,15 @@ def conclude(key: str, observations: list, attributes: dict) -> dict:
         ca = assess_evidence(grp)
         # 印证另算(#1041 设计稿 §4.4):组内非聚合器的指控源 ≥2 才算,
         # 不经过衰减、不看 reliability(assess_evidence 恒 False,这里覆盖)。
-        acc_sources = {o.source for o in grp
+        # #1059:按发布者数(同发布者算一个,与域名、网址共用 publisher_of)。
+        acc_sources = {_lo.publisher_of(o.source) for o in grp
                        if o.verdict in _ACCUSING
                        and o.source not in _lo.DERIVED_SOURCES}
         ca.corroborated = len(acc_sources) >= 2
-        classifications[ctype] = classification_to_dict(ca)
+        # #1059:哈希行恒在键侧,组字典照键侧口径带同发布者三新键
+        # (只在真归并时写出,见 classification_to_dict;现役数据上
+        # 哈希行无同发布者成对源,逐字节不变)。
+        classifications[ctype] = classification_to_dict(ca, by_publisher=True)
     conclusion, n_sources = conclusion_of(observations)
     return {
         "key": key, "key_type": None, "raw": None,

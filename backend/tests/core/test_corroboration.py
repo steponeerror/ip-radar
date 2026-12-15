@@ -196,3 +196,90 @@ def test_first_hand_plus_stronger_derived_survivor_no_flag():
     grp = [_obs("abuseipdb", reliability=0.80), _obs("otx", reliability=0.90)]
     a = _assess_classification(grp)
     assert a.corroborated is False
+
+
+# ── #1059 同发布者去重(键侧;开关缺省关,IP 侧不走这段)──────
+
+from ipdb import _logodds as _lo
+
+
+def test_dedup_publisher_keeps_one_positive_per_publisher():
+    # 同发布者只留系数最高的一个;相等留源名字母序(threatfox < urlhaus),
+    # 与输入顺序无关;输出序 = 输入序。
+    table = {"a": "P", "b": "P", "c": "Q"}
+    assert _lo.dedup_publisher(
+        [("a", 1.0), ("b", 0.3), ("c", 5.0)], table) == [
+        ("a", 1.0), ("c", 5.0)]
+    # 全局表(import 后已按真源灌装):threatfox/urlhaus 同属一家
+    assert _lo.dedup_publisher(
+        [("urlhaus", 1.0), ("threatfox", 1.0)]) == [("threatfox", 1.0)]
+    # 输出序 = 输入序(不是排序)
+    assert _lo.dedup_publisher(
+        [("urlhaus", 1.0), ("c", 5.0), ("threatfox", 1.0)]) == [
+        ("c", 5.0), ("threatfox", 1.0)]
+
+
+def test_dedup_publisher_sum_never_increases():
+    # 合计只降不升;≤0 成员原样保留(剔了会把合计往上抬,违反宁少算);
+    # 输出是输入子集;每发布者至多一个正系数。
+    table = {"a": "P", "b": "P", "c": "Q"}
+    cases = [
+        [("a", 1.0), ("b", 0.3)],
+        [("a", 1.0), ("b", -0.5)],
+        [("a", -1.0), ("b", -2.0)],
+        [("a", 0.0), ("b", 0.2)],
+        [("a", 1.0), ("b", 1.0), ("c", 5.0)],
+    ]
+    for coeffs in cases:
+        out = _lo.dedup_publisher(list(coeffs), table)
+        assert sum(c for _, c in out) <= sum(c for _, c in coeffs), coeffs
+        assert set(out) <= set(coeffs), coeffs
+        seen_pos: set[str] = set()
+        for s, c in out:
+            if c > 0:
+                p = _lo.publisher_of(s, table)
+                assert p not in seen_pos, coeffs
+                seen_pos.add(p)
+        for s, c in coeffs:
+            if c <= 0:
+                assert (s, c) in out, coeffs
+
+
+def test_accuser_pool_publisher_dedup_keeps_highest_coefficient():
+    # 陈旧 threatfox(r=0.85,首见 240d 前 → 系数 0.108) vs 新鲜 urlhaus
+    # (r=0.55 → 系数 0.201):留系数最高的 urlhaus,不是可靠性最高的。
+    # 开关缺省关:不开 by_publisher 两个都在。
+    now = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    stale = (now - timedelta(days=240)).isoformat()
+    entries = [("threatfox", 0.85, stale), ("urlhaus", 0.55, None)]
+    plain = _lo.accuser_pool(entries, "c2-server", now=now)
+    assert [s for s, _ in plain] == ["threatfox", "urlhaus"]
+    deduped = _lo.accuser_pool(entries, "c2-server", now=now,
+                               by_publisher=True)
+    assert [s for s, _ in deduped] == ["urlhaus"]
+
+
+def test_assess_classification_same_publisher_not_corroborated():
+    # threatfox+urlhaus 同属 abuse.ch:一个证人,旗不亮;confidence =
+    # 较强那家(threatfox)单独的值;sources 照旧列全(证据不灭失)。
+    a = _assess_classification(
+        [_obs("threatfox", reliability=0.85),
+         _obs("urlhaus", reliability=0.55)], by_publisher=True)
+    assert a.corroborated is False
+    assert a.confidence == 85
+    assert len(a.sources) == 2
+
+
+def test_assess_classification_third_publisher_corroborates():
+    # 加一家不同发布者的(abuseipdb):两个证人,旗亮;confidence 与
+    # 「只有 threatfox + abuseipdb」那组逐字相等(同发布者那家被剔后
+    # 剩下的就是这两家)。
+    ref = _assess_classification(
+        [_obs("threatfox", reliability=0.85),
+         _obs("abuseipdb", reliability=0.70)])
+    a = _assess_classification(
+        [_obs("threatfox", reliability=0.85),
+         _obs("urlhaus", reliability=0.55),
+         _obs("abuseipdb", reliability=0.70)], by_publisher=True)
+    assert a.corroborated is True
+    assert a.confidence == ref.confidence

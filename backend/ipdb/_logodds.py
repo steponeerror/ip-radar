@@ -6,7 +6,7 @@
 """
 import logging
 import math
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from datetime import datetime, timezone
 
 from . import _classification
@@ -90,6 +90,11 @@ DERIVED_SOURCES: set[str] = {
 # 2026-10-11)。判式不变(卡2后半另票):任一锚在场且系数不低于
 # target → target 视为回声剔除(宁少算);锚全缺席或更强 → 保留。
 LINEAGE_ANCHORS: dict[str, tuple[str, ...]] = {}
+
+SOURCE_PUBLISHERS: dict[str, str] = {}
+"""源名 → 发布者名(#1059)。_registry 导入时 clear+update 原位灌装
+(同 LINEAGE_ANCHORS,严禁重新赋值)。表里没有的名字按源名算——
+测试假源与不经注册表的调用方都走这条。"""
 
 
 def logit(p: float) -> float:
@@ -244,6 +249,41 @@ def dedup_lineage(coeffs: list[tuple[str, float]]) -> list[tuple[str, float]]:
     return kept
 
 
+def publisher_of(source: str, table: Mapping[str, str] | None = None) -> str:
+    """源名的发布者;表里没有 = 源名自己(#1059)。"""
+    return (SOURCE_PUBLISHERS if table is None else table).get(source, source)
+
+
+def publisher_groups(sources: Iterable[str],
+                     table: Mapping[str, str] | None = None) -> dict[str, list[str]]:
+    """按发布者分组:发布者名 → 成员源名。键和成员都排序(#1059)。"""
+    groups: dict[str, list[str]] = {}
+    for s in sources:
+        groups.setdefault(publisher_of(s, table), []).append(s)
+    return {p: sorted(m) for p, m in sorted(groups.items())}
+
+
+def dedup_publisher(coeffs: list[tuple[str, float]],
+                    table: Mapping[str, str] | None = None
+                    ) -> list[tuple[str, float]]:
+    """同发布者去重(#1059,排在 dedup_lineage 之后;只对键侧开,IP 侧
+    不调):同一发布者下系数 > 0 的成员只留系数最高的一个,相等留源名
+    字母序靠前的(结果确定)。系数 ≤ 0 的成员原样保留——它们本来就不
+    算证人(_first_hand_names 只数 > 0),留着只会把合计往下拉;若也剔,
+    合计会升(例:+1.0 与 -0.5 剔后者,合计从 +0.5 变 +1.0),与
+    「宁少算」相反。本函数保证合计只降不升,不依赖校准值。保持输入顺序。"""
+    best: dict[str, tuple[float, str]] = {}
+    for s, c in coeffs:
+        if c <= 0.0:
+            continue
+        p = publisher_of(s, table)
+        cur = best.get(p)
+        if cur is None or c > cur[0] or (c == cur[0] and s < cur[1]):
+            best[p] = (c, s)
+    keep = {s for _c, s in best.values()}
+    return [(s, c) for s, c in coeffs if c <= 0.0 or s in keep]
+
+
 def _first_hand_names(pool: list[tuple[str, float]]) -> tuple[str, ...]:
     """第一手指控源资格滤(单一真源,#576 返工 2026-11-29 主会话裁
     「和印证旗同一条流水线」):非派生(不在 DERIVED_SOURCES)且系数
@@ -260,7 +300,8 @@ def first_hand_votes(entries: Iterable[tuple[str, float, str | None]
                                        | tuple[str, float, str | None, str | None,
                                                str | None]],
                      ctype: str | None = None, *,
-                     now: datetime | None = None) -> tuple[str, ...]:
+                     now: datetime | None = None,
+                     by_publisher: bool = False) -> tuple[str, ...]:
     """第一手指控源名(#576 返工;#521 first_hand_source_count 口径收口):
     accuser_pool(逐源系数取 max → dedup_lineage)→ _first_hand_names
     资格滤——与印证旗完全同一条流水线:同一地址同一分类组,徽标上的
@@ -277,8 +318,13 @@ def first_hand_votes(entries: Iterable[tuple[str, float, str | None]
        徽标 2、旗亮——按 dedup_lineage 现行取舍是主人裁决明说允许的;
        改 dedup_lineage 本身走同数据重跑比对,另票。
     entries 形制同 accuser_pool(三/四/五元组);now 非 None = F2/S37
-    时钟锚(eval 快照重算走默认墙钟)。"""
-    return _first_hand_names(accuser_pool(entries, ctype, now=now))
+    时钟锚(eval 快照重算走默认墙钟)。
+
+    by_publisher(#1059):键侧传真——在转载去重之后再做同发布者去重
+    (dedup_publisher,同一发布者的几个源只算一个证人);缺省关,IP 侧
+    逐位不变。"""
+    return _first_hand_names(accuser_pool(entries, ctype, now=now,
+                                          by_publisher=by_publisher))
 
 
 # 源时间语义缓存(#701):源名 → SourceBase.single_timestamp_means 取值
@@ -332,7 +378,8 @@ def accuser_pool(entries: Iterable[tuple[str, float, str | None]
                                    | tuple[str, float, str | None, str | None,
                                            str | None]],
                  ctype: str | None = None, *,
-                 now: datetime | None = None) -> list[tuple[str, float]]:
+                 now: datetime | None = None,
+                 by_publisher: bool = False) -> list[tuple[str, float]]:
     """指控池核心循环,单源化(issue #244;GLOSSARY「指控池」「k 族」):
     逐源 coefficient(r, first_seen, ctype)×decay 取 max → dedup_lineage,
     排序口径统一 sorted()(2026-10-30 grill Q2 人裁;此前 eval 四份
@@ -383,7 +430,10 @@ def accuser_pool(entries: Iterable[tuple[str, float, str | None]
     属入库绊线辖区,不在此另判也不在计分路径告警)。胜出行概念对系数
     失效(同源各行同系数);details 展示逐观测自己的 fs/ls,不经本函数,
     不受影响。
-    """
+
+    by_publisher(#1059):键侧(by_publisher=True)在转载去重之后再做
+    同发布者去重(dedup_publisher,同一发布者的几个源只算一个证人);
+    缺省关,IP 侧逐位不变。"""
     merged: dict[str, tuple[list, list, set]] = {}
     # 值 = (可解析 fs 列表, 可解析 ls 列表, (r, 有效ctype) 组合集);
     # 组合集逐行收,跨组池化下同源不同 ctype 各按合并钟算一次取 max
@@ -412,7 +462,11 @@ def accuser_pool(entries: Iterable[tuple[str, float, str | None]
         by_source[src] = max(
             coefficient(r, fs_s, ct, now=now, last_seen=ls_s)
             for r, ct in rctypes)
-    return dedup_lineage(sorted(by_source.items()))
+    deduped = dedup_lineage(sorted(by_source.items()))
+    # #1059:键侧(by_publisher=True)在转载去重之后再做同发布者去重;
+    # 缺省关,IP 侧逐位不变。哈希侧不经本函数,另一套计数
+    # (_hash_conclusion)单独改数发布者。
+    return dedup_publisher(deduped) if by_publisher else deduped
 
 
 def strongest_ctype(entries, pool, *, now=None) -> str | None:

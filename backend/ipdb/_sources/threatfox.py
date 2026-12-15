@@ -76,6 +76,9 @@ class ThreatFoxSource(Source):
     # B2b(#982,#678 切法一):domain / url / hash 行不再丢,harvest_keys()
     # 经 _strkeys 键库存证;IP 行路径(harvest / parse_row)零变化。
     has_keys = True
+    # 与 urlhaus 同一把密钥(_tokens.py ABUSECH_AUTH_KEY)、同一运营方:
+    # 键侧打分算一个证人(#1059)。
+    publisher = "abuse.ch"
 
     # 键遍类型表(评审 P2-5:类属性,与 tweetfeed._HASH_TYPES 同款写法,
     # 不落函数局部)。_DOMAIN_NORMS:ioc_type → 归一函数;_HASH_ALGOS:
