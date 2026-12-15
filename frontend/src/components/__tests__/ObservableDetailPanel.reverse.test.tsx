@@ -169,7 +169,7 @@ describe("ObservableDetailPanel 反查接线(#1033 K3)", () => {
     vi.stubGlobal("fetch", fetchMock);
     renderWithI18n(<ObservableDetailPanel r={row("domain", "ransom.example.com")} onExportStix={() => {}} />);
     fireEvent.click(await screen.findByRole("button", { name: "Akira" }));
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2)); // 单查 + Akira 在途
+    await waitFor(() => expect(callsTo(fetchMock, "/api/lookup/by-family")).toHaveLength(1)); // 单查 + 关系 + Akira 在途
     fireEvent.click(screen.getByRole("button", { name: "vidar" }));
     expect(await screen.findByText("vidar.example.net")).toBeInTheDocument();
     // Akira 的回应此刻才回来:段已随 B 重挂载,A 的条目不允许上屏

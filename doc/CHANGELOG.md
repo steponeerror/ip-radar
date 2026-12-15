@@ -22,6 +22,9 @@
 
 ### 变更 Changed
 
+  - **域名 / URL / 文件哈希详情面板多出「关系」段,旧「关联项」段并进去(#1103 / #678 关系层 R4,2026-12-15)**:三类查询对象的详情面板接入与 IP 面板同款的「关系」段(自动请求 `GET /api/lookup/related?q=`,按组展示所属主域名、同家族对象等,空态分「解析器未配置」「有这类数据但没有一条指向它」等);旧「关联项」段(子域名 → 主域名一条)整段删除,由关系段的「所属主域名」组兑现同一语义;文件哈希行照显关系段(只回 family 一组)。两份手册同步改写。
+  - **Domain / URL / file-hash detail panels gain the Relations section; the old Related-keys section is merged in (#1103 / #678 relations R4, 2026-12-15)**: the three observable detail panels now embed the same Relations section as the IP panel (queries `GET /api/lookup/related?q=`, grouped entries for registrable domain, same-family objects, etc., with empty states like "Resolver not configured" and "Data exists for this relation, but nothing points here"); the old Related-keys section (a single subdomain → registrable-domain row) is removed and its semantics live on as the Relations section's registrable-domain group; file-hash rows show the section too (family group only). Both manuals updated accordingly.
+
 ### 修复 Fixed
 
   - **UpdateManager 并发竞态四处修复与批次总数事件流补推(#1106,2026-12-14)**:取消语义三处收紧——已被工作线程领走(出队进在飞集合)的任务,取消只设令牌、不再代写状态,也不再提前放行运营串行车道(轮次占道以工作线程自己收口为准);下载或进程内重建抛普通异常时若取消令牌已设,按取消收口、不落失败、不进下载失败账本;暂停中的批次跑完收尾时重开派发闸,恢复闸的置位与暂停闸的清除改同锁串行(消除「恢复写完状态、放锁后插进一个暂停」的窗口),批次收尾在锁外补发条件变量唤醒,睡着的 worker 不再永久卡死。批次总数改为「入批加一、结算加一」,建批不再预填与事后重算;并补齐 SSE 事件流:建批首条批次事件 total 为 0,填充结束补推一条带实际 total 的批次事件,批运行中途再挂单源也即时推批次事件——订阅端不再停在 0/0。同票把 UpdateManager 的 TLA+ 全状态检查转成全绿门(8 条不变式)并接入 CI。

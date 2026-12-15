@@ -1168,7 +1168,8 @@ describe("ResultTable mixed batch (#678 切法一 F1a)", () => {
     expect(await screen.findByText("Relations")).toBeInTheDocument();
     // 旧「关联项」段收并:标题不再单独出现(变异锚点:旧段少删一行本条红)
     expect(screen.queryByText("Related keys")).not.toBeInTheDocument();
-    // 请求 URL = 统一端点带规范键(样板 = ResultTable.relations.test.tsx)
+    // 旧段 i18n 键删净:缺键会渲染成字面量键名,一并否定(变异锚点:恢复 JSX 不恢复 en 键本条红)
+    expect(screen.queryByText(/^result\.related\./)).not.toBeInTheDocument();
     await waitFor(() =>
       expect(fetchMock.mock.calls.some((c) => String(c[0]) === "/api/lookup/related?q=evil.com")).toBe(true),
     );
@@ -1185,6 +1186,8 @@ describe("ResultTable mixed batch (#678 切法一 F1a)", () => {
     await screen.findByText("Relations");
     // 旧段不管数据有无都不再出现
     expect(screen.queryByText("Related keys")).not.toBeInTheDocument();
+    // 旧段 i18n 键删净:缺键会渲染成字面量键名,一并否定
+    expect(screen.queryByText(/^result\.related\./)).not.toBeInTheDocument();
     // 空组诚实空态(无证据≠清白口径:不说「干净」)
     expect(screen.getByText("Data exists for this relation, but nothing points here — that does not mean none exists.")).toBeInTheDocument();
     vi.unstubAllGlobals();

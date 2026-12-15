@@ -34,13 +34,12 @@ const subdomainOfRelated: RelatedLookupResponse = {
   }],
 };
 
-const familyRelated: RelatedLookupResponse = {
+const familyEmpty: RelatedLookupResponse = {
   key: { type: "hash", value: hashRow.key, raw: hashRow.raw },
   groups: [{
     kind: "family", status: "ok", source_kind: "revindex",
-    total: 1, offset: 0, limit: 20, returned: 1,
-    items: [{ direction: "in", relation: "same-family", source: "threatfox",
-      target: { type: "domain", value: "win.vidar.sample" } }],
+    total: 0, offset: 0, limit: 20, returned: 0,
+    items: [],
   }],
 };
 
@@ -106,8 +105,8 @@ describe("ObservableDetailPanel relations wiring (#1103 R4)", () => {
     expect(screen.queryByRole("button", { name: /example\.com/ })).not.toBeInTheDocument();
   });
 
-  it("哈希行:桩回 family 单组;解析 / 主域类组不出现(后端适用序决定,前端照渲染);色条 = hash", async () => {
-    const fetchMock = stubPanelFetch(familyRelated);
+  it("哈希行:桩回 family 单组但零条目;空态文案上屏;色条 = hash", async () => {
+    const fetchMock = stubPanelFetch(familyEmpty);
     vi.stubGlobal("fetch", fetchMock);
     renderWithI18n(
       <ObservableDetailPanel r={hashRow} onExportStix={() => {}} />,
@@ -118,9 +117,10 @@ describe("ObservableDetailPanel relations wiring (#1103 R4)", () => {
         (c) => String(c[0]) === `/api/lookup/related?q=${encodeURIComponent(hashRow.key)}`,
       )).toBe(true),
     );
-    expect(screen.getByText(/Objects in the same family/)).toBeInTheDocument();
-    // 适用序之外的组不出现:domain 才有的「所属主域名」组标题不出现在哈希面板
-    expect(screen.queryByText("Registrable domain")).not.toBeInTheDocument();
+    // 有这类数据但没有一条指向它——空态明说「这不等于它没有」
+    expect(await screen.findByText(
+      "Data exists for this relation, but nothing points here — that does not mean none exists.",
+    )).toBeInTheDocument();
     expect(screen.getByText("Relations").closest("section")!.className).toContain("from-(--kind-hash)");
   });
 });

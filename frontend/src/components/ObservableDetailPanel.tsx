@@ -113,7 +113,7 @@ function formatTs(iso: string): string {
 // 区块底样式与 IpDetailPanel 同画法(现收拢在 detailBlockStyles.ts;
 // #1017 修批 P2-2b:三处逐字拷贝收拢成一份,防漂移)。
 
-// 值格:可点值(A / CNAME 等有答案的行,照「关联项」段同款交互——没有
+// 值格:可点值(A / CNAME 等有答案的行,照关系段同款交互——没有
 // handler 时不渲染动作按钮,ResultTable 「缺省不可点」同一兑现);
 // NXDOMAIN / NODATA 出固定文案(无值可点)。
 function RecordValueCell({ rec, onRelatedKeyQuery, t }: {
@@ -360,7 +360,7 @@ export function ObservableDetailPanel({ r, onExportStix, onRelatedKeyQuery }: {
 
       {/* 关联对象:#1017 Ransomware.live——这个键属于哪个团伙、团伙用了哪些
           攻击技术与工具、团伙改名承继关系。数据来自展开时的单键查询;失败态
-          不出这段(关联项段已出「暂时取不到」)。位置 = 情报证据之后、
+          不出这段(解析记录段已出「暂时取不到」)。位置 = 情报证据之后、
           解析记录之前(B3 §4.3) */}
       {relatedObjects.length > 0 && <RelatedObjectsSection objects={relatedObjects} kind={kind} />}
 
