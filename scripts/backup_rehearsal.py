@@ -14,7 +14,8 @@ SQLite 热拷贝可能撕裂,不在本验证范围(MANUAL「备份与恢复」�
      只读打开成功(lmdb.open readonly,open_env_read 同参;真查询路径另由
      第 2 样覆盖:registry.load_db 后逐源查 load_error)。
   2. 随机抽 N(缺省 20)个地址查得到结果:从各源 v4 主库键空间 set_range
-     随机抽地址(键=4 字节大端 start_ip,见 _sources/_lmdb.py 布局注释),
+     随机抽地址(键 = 大端 start_ip,旧格式 4/16 字节;#575 后新格式尾带
+     1 字节 plen 共 5/17 字节,见 _sources/_lmdb.py encode_key 注释),
      ipdb._registry.load_db() 后逐个 lookup——查不抛异常即过(留证据计数:
      其中多少条带证人)。
   3. 旁证文件 `.lmdb.count` 的记录数和清单对得上:每族 .count 旁证
@@ -153,7 +154,8 @@ def lookup_probe(data_dir: Path, samples: int, seed: int,
 
     # 抽样池:第 1 样里健康的族(v4+v6 都入池),随机取族 —— 首版固定
     # i%len(v4) 只抽字典序前 20 个 v4 族,其余 v4 与全部 v6 族永不入查
-    # (#550 评审建议改1)。键 = 定长大端 start_ip;set_range 到随机键取
+    # (#550 评审建议改1)。键 = 大端 start_ip(#575 后新格式尾带 plen 字节,
+    # 抽样两种键长都收,见下);set_range 到随机键取
     # 首个 ≥ 键 = 均匀覆盖键空间的抽法。strkeys 族(#981 B2)不入池:
     # 它的库键是 37 字节摘要(sha256 + NUL + 序号),抽不出 IP。
     pool = [f for f in opened
@@ -170,7 +172,7 @@ def lookup_probe(data_dir: Path, samples: int, seed: int,
     while len(picked) < samples and tries < max_tries:
         tries += 1
         fam = pool[rng.randrange(len(pool))]
-        klen = 16 if fam["v6"] else 4
+        key_w = 16 if fam["v6"] else 4
         # 复用查询侧幂等 opener(_lmdb.open_env_read,进程内同路径缓存):
         # 同族被抽中多次/registry 已开同路径 env 时,raw lmdb.open 二次开
         # 同一进程同一 env 报 "already open in this process"(#550 真镜像
@@ -181,13 +183,16 @@ def lookup_probe(data_dir: Path, samples: int, seed: int,
         with env.begin() as txn:
             cur = txn.cursor()
             want = (struct.pack(">QQ", rng.getrandbits(64), rng.getrandbits(64))
-                    if klen == 16 else struct.pack(">I", rng.getrandbits(32)))
+                    if key_w == 16 else struct.pack(">I", rng.getrandbits(32)))
             if not cur.set_range(want) or not cur.key():
                 cur.first()
             key = cur.key()
-        if len(key) != klen:
+        # #1142:键长即格式标签(#575 后写侧键尾带 plen 字节,键 5/17 字节;
+        # 已撤源旧纪元族仍为 4/16 字节裸起点)。两种都收,新格式截尾字节
+        # 还原 IP;其它键长(payloads 8 字节登记键/异常)重抽不计样本。
+        if len(key) not in (key_w, key_w + 1):
             continue  # 落在 payloads 登记键/异常键长:重抽,不计样本
-        picked.append(str(ipaddress.ip_address(key)))
+        picked.append(str(ipaddress.ip_address(key[:key_w])))
     if len(picked) < samples:
         fails.append(f"抽样不足: {len(picked)}/{samples}"
                      f"({tries} 次重抽仍拿不够合法数据键)")

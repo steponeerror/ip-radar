@@ -33,12 +33,22 @@ SCRIPT = Path(__file__).resolve().parent / "backup_rehearsal.py"
 
 
 def _make_family(data_dir: Path, name: str, epoch: int, keys: int,
-                 count: int | None) -> Path:
-    """造一族:<name>.lmdb.<epoch>/ 真 LMDB env(keys 个 4 字节键)+
-    <name>.lmdb.ptr + <name>.lmdb.count 旁证(count=None = 不写旁证)。
+                 count: int | None, plen_tail: bool = True) -> Path:
+    """造一族:<name>.lmdb.<epoch>/ 真 LMDB env + <name>.lmdb.ptr +
+    <name>.lmdb.count 旁证(count=None = 不写旁证)。键格式默认 #575
+    之后写侧现役新格式(_sources/_lmdb.py encode_key/encode_key6:起点
+    4/16 字节大端 + 1 字节前缀长度尾字节,共 5/17 字节);plen_tail=False
+    造旧格式裸起点键(4/16 字节,已撤源旧纪元族仍如此,如 sblam)。
     env 带 payloads 命名子库并放一条记录(#550 评审建议改3):真写方
     (_sources/_lmdb.py)提交时主库含键字面 b"payloads" 的登记记录,
     .count 同律减 1 —— 夹具同形,「改回 stat() 计数」的变异才会红。"""
+    key_w = 16 if name.endswith(".v6.lmdb") else 4
+    start = 0 if key_w == 16 else 10_000
+
+    def _key(i: int) -> bytes:
+        k = (struct.pack(">QQ", 0, i) if key_w == 16
+             else struct.pack(">I", start + i))
+        return k + bytes((128 if key_w == 16 else 32,)) if plen_tail else k
     base = data_dir / name
     env_dir = data_dir / f"{name}.{epoch}"
     env = lmdb.open(str(env_dir), map_size=1 << 20, subdir=True, max_dbs=2)
@@ -47,7 +57,7 @@ def _make_family(data_dir: Path, name: str, epoch: int, keys: int,
         txn.put(struct.pack(">I", 99_000), struct.pack(">I", 99_001))
     with env.begin(write=True) as txn:
         for i in range(keys):
-            txn.put(struct.pack(">I", 10_000 + i), struct.pack(">I", 20_000 + i))
+            txn.put(_key(i), struct.pack(">I", 20_000 + i))
     env.close()
     (data_dir / f"{name}.ptr").write_text(f"{epoch}\n")
     if count is not None:
@@ -128,6 +138,46 @@ def test_missing_data_dir_fails_fast(tmp_path: Path):
                        capture_output=True, text=True, timeout=60)
     assert r.returncode == 1
     assert "数据目录不存在" in r.stdout
+
+
+# ── lookup 抽样键长(#1142:#575 后写侧键尾带 plen 字节)──
+
+
+def _run_lookup_probe(tmp_path: Path, samples: int, seed: int):
+    """在夹具目录上跑 lookup_probe 并还原进程 env/sys.path
+    (lookup_probe 会硬设 IP_RADAR_DATA_DIR / IP_RADAR_POOL_CHILD)。"""
+    saved = {k: os.environ.get(k) for k in ("IP_RADAR_DATA_DIR",
+                                           "IP_RADAR_POOL_CHILD")}
+    sys_path = list(sys.path)
+    try:
+        return br.lookup_probe(tmp_path, samples=samples, seed=seed,
+                               opened=br.check_envs(tmp_path)[0])
+    finally:
+        sys.path[:] = sys_path
+        for k, v in saved.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+
+
+def test_new_format_keys_are_sampled(tmp_path: Path):
+    """#1142 核心:#575 后写侧新格式键(v4 5 字节 / v6 17 字节,尾字节
+    plen)必须能被抽到并还原成 IP —— 抽样不得因键长多 1 字节而拒收
+    (修复前:全拒收 → 抽样不足,本条红)。"""
+    _make_family(tmp_path, "alpha.csv.lmdb", epoch=7, keys=3, count=3)
+    _make_family(tmp_path, "beta.txt.v6.lmdb", epoch=2, keys=2, count=2)
+    fails = _run_lookup_probe(tmp_path, samples=4, seed=1)
+    assert not any("抽样不足" in f for f in fails), fails
+
+
+def test_old_format_keys_still_sampled(tmp_path: Path):
+    """向后兼容:旧格式裸起点键(4/16 字节,已撤源旧纪元族如 sblam
+    仍如此)照旧能被抽到。"""
+    _make_family(tmp_path, "gamma.csv.lmdb", epoch=3, keys=2, count=2,
+                 plen_tail=False)
+    fails = _run_lookup_probe(tmp_path, samples=2, seed=1)
+    assert not any("抽样不足" in f for f in fails), fails
 
 
 # ── strkeys 族(#981 B2)──
