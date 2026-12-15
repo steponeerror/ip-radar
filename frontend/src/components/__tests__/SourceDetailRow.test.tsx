@@ -449,3 +449,115 @@ describe("SourceDetailRow", () => {
     expect(text).toContain("group_stix_id: ");
   });
 });
+
+// ── 哈希留档(#1045 H4):判据只能是数据里有没有 extra.retention,不判行型 ──
+
+describe("SourceDetailRow hash retention (#1045)", () => {
+  const retainedExtra = {
+    retention: { retained: true, first_seen: "2026-10-01 17:39:09",
+                 last_listed: "2026-12-11T04:10:00Z", rounds_listed: 412, over_5y: false },
+  };
+  const retainedRow: ClassificationDetail = { source: "threatfox", verdict: "malicious", reliability: 0.8,
+    first_seen: "2026-10-01 17:39:09", extra: retainedExtra };
+
+  it("A1: 留档行出「Retained」徽标,是 span 不可聚焦", () => {
+    renderWithI18n(<SourceDetailRow detail={retainedRow} />);
+    const badge = screen.getByText("Retained");
+    expect(badge).toBeInTheDocument();
+    expect(badge.tagName).toBe("SPAN");
+  });
+
+  it("A2: 「Last listed」跟在后面,日期取到日(fmtDate slice,不是 ISO 原串)", () => {
+    renderWithI18n(<SourceDetailRow detail={retainedRow} />);
+    expect(screen.getByText("Last listed: 2026-12-11")).toBeInTheDocument();
+    expect(screen.queryByText(/2026-12-11T04:10:00Z/)).not.toBeInTheDocument();
+  });
+
+  it("A3: over_5y: false → 没有「Over 5 years」", () => {
+    renderWithI18n(<SourceDetailRow detail={retainedRow} />);
+    expect(screen.queryByText("Over 5 years")).not.toBeInTheDocument();
+  });
+
+  it("A4: over_5y: true → 有「Over 5 years」", () => {
+    const d: ClassificationDetail = { ...retainedRow,
+      extra: { retention: { ...retainedExtra.retention, over_5y: true } } };
+    renderWithI18n(<SourceDetailRow detail={d} />);
+    expect(screen.getByText("Over 5 years")).toBeInTheDocument();
+  });
+
+  it("A5: 现在的行(没有 extra.retention)三句一个都没有", () => {
+    renderWithI18n(<SourceDetailRow detail={{ ...base, extra: { port: 80 } }} />);
+    expect(screen.queryByText("Retained")).not.toBeInTheDocument();
+    expect(screen.queryByText(/Last listed:/)).not.toBeInTheDocument();
+    expect(screen.queryByText("Over 5 years")).not.toBeInTheDocument();
+  });
+
+  it("A6: retention 键存在但 retained 不是 true → 不当留档行,键照旧进折叠", () => {
+    const d: ClassificationDetail = { ...base,
+      extra: { retention: { retained: false, last_listed: "2026-12-11T04:10:00Z", over_5y: true } } };
+    renderWithI18n(<SourceDetailRow detail={d} />);
+    expect(screen.queryByText("Retained")).not.toBeInTheDocument();
+    expect(screen.queryByText(/Last listed:/)).not.toBeInTheDocument();
+    expect(screen.queryByText("Over 5 years")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /extra 1 keys/i })).toBeInTheDocument();
+  });
+
+  it("A7: retention 键不进通用 extra 折叠(按钮 extra 1 keys,展开无 retention 原始 JSON)", () => {
+    const d: ClassificationDetail = { ...base,
+      extra: { ...retainedExtra, port: 80 } };
+    renderWithI18n(<SourceDetailRow detail={d} />);
+    fireEvent.click(screen.getByRole("button", { name: /extra 1 keys/i }));
+    const text = document.body.textContent ?? "";
+    expect(text).not.toContain("rounds_listed");
+    expect(text).toContain("port: ");
+  });
+
+  it("A8: 行自己的 first_seen 原样照旧显示,不被留档块改写", () => {
+    renderWithI18n(<SourceDetailRow detail={retainedRow} />);
+    expect(screen.getByText(/first 2026-10-01/)).toBeInTheDocument();
+  });
+
+  it("A9: 畸形 retention 不炸:非对象/ null 一句不出;缺 last_listed 只出 Retained", () => {
+    const a = renderWithI18n(<SourceDetailRow detail={{ ...base, extra: { retention: "oops" } }} />);
+    expect(screen.queryByText("Retained")).not.toBeInTheDocument();
+    a.unmount();
+    const b = renderWithI18n(<SourceDetailRow detail={{ ...base, extra: { retention: null } }} />);
+    expect(screen.queryByText("Retained")).not.toBeInTheDocument();
+    b.unmount();
+    renderWithI18n(<SourceDetailRow detail={{ ...base,
+      extra: { retention: { retained: true } } }} />);
+    expect(screen.getByText("Retained")).toBeInTheDocument();
+    expect(screen.queryByText(/Last listed:/)).not.toBeInTheDocument();
+    expect(screen.queryByText("Over 5 years")).not.toBeInTheDocument();
+  });
+
+  it("A10: 顺序 = last_seen 之后 Retained,Over 5 years 在 Retained 之后", () => {
+    const d: ClassificationDetail = { ...retainedRow, last_seen: "2026-01-01T00:00:00Z",
+      extra: { retention: { ...retainedExtra.retention, over_5y: true } } };
+    renderWithI18n(<SourceDetailRow detail={d} />);
+    const text = screen.getByText(/last 2026/).closest("div")!.textContent ?? "";
+    expect(text.indexOf("Retained")).toBeGreaterThan(text.indexOf("last 2026"));
+    expect(text.indexOf("Over 5 years")).toBeGreaterThan(text.indexOf("Retained"));
+  });
+});
+
+describe("locale copy: hash retention (#1045)", () => {
+  it("B1: zh-CN 三句原文", () => {
+    expect(translate("zh-CN", "hashConclusion.retained")).toBe("留档");
+    expect(translate("zh-CN", "hashConclusion.lastListed", { date: "2026-12-11" }))
+      .toBe("最近一次被列出:2026-12-11");
+    expect(translate("zh-CN", "hashConclusion.overFiveYears")).toBe("超过 5 年");
+  });
+
+  it("B2: en 三句原文", () => {
+    expect(translate("en", "hashConclusion.retained")).toBe("Retained");
+    expect(translate("en", "hashConclusion.lastListed", { date: "2026-12-11" }))
+      .toBe("Last listed: 2026-12-11");
+    expect(translate("en", "hashConclusion.overFiveYears")).toBe("Over 5 years");
+  });
+
+  it("B3: H0 五句没被改(notFoundNote 原文)", () => {
+    expect(translate("zh-CN", "hashConclusion.notFoundNote"))
+      .toBe("没有情报源列过它，不等于它是干净的");
+  });
+});

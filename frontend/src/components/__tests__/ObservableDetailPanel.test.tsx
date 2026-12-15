@@ -80,6 +80,89 @@ describe("ObservableDetailPanel hash conclusion (#1041)", () => {
   });
 });
 
+// ── 哈希留档(#1045 H4):逐源行徽标只看 extra.retention,顶层块无渲染点 ──
+
+const retainedDetail = {
+  source: "threatfox", verdict: "malicious", reliability: 0.8,
+  first_seen: "2026-10-01 17:39:09",
+  extra: { retention: { retained: true, first_seen: "2026-10-01 17:39:09",
+                        last_listed: "2026-12-11T04:10:00Z", rounds_listed: 412, over_5y: true } },
+};
+
+const hashGroupRetained = {
+  ...hashGroup,
+  reporter_total: 2,
+  details: [
+    { source: "urlhaus", verdict: "malicious", reliability: 0.8,
+      first_seen: "2026-12-01T00:00:00Z", last_seen: "2026-12-10T00:00:00Z" },
+    retainedDetail,
+  ],
+};
+
+const hashRetained: ObservableResult = {
+  ...hashMalicious,
+  classifications: { c2_server: hashGroupRetained },
+  reporting_source_count: 2,
+  retention: {
+    retained_sources: ["threatfox"], first_seen: "2026-10-01 17:39:09",
+    last_listed: "2026-12-11T04:10:00Z", over_5y: true,
+  },
+};
+
+describe("ObservableDetailPanel hash retention (#1045)", () => {
+  beforeEach(() => {
+    resetLookupKeyCache();
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.startsWith("/api/lookup?q=")) {
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({
+            key: { type: "hash", value: hashRetained.key, raw: hashRetained.raw },
+            result: hashRetained,
+            related: [],
+            resolver: { configured: false, reachable: null },
+          }),
+        });
+      }
+      return Promise.resolve({ ok: true, blob: async () => new Blob(["{}"], { type: "application/json" }) });
+    }));
+  });
+
+  it("C1: 一个现在的源 + 一个留档源:留档三句各恰好 1 处,现在的行不带", () => {
+    renderWithI18n(<ObservableDetailPanel r={hashRetained} onExportStix={() => {}} />);
+    expect(screen.getAllByText("Retained").length).toBe(1);
+    expect(screen.getAllByText("Last listed: 2026-12-11").length).toBe(1);
+    expect(screen.getAllByText("Over 5 years").length).toBe(1);
+    const urlhausRow = screen.getByText("urlhaus").closest("div")!;
+    expect(urlhausRow.textContent).not.toContain("Retained");
+    expect(urlhausRow.textContent).not.toContain("Last listed");
+    expect(urlhausRow.textContent).not.toContain("Over 5 years");
+  });
+
+  it("C2: 「N 个情报源举报」把留档源算在内(reporting_source_count 后端算好,前端照显示)", () => {
+    renderWithI18n(<ObservableDetailPanel r={hashRetained} onExportStix={() => {}} />);
+    expect(screen.getByText("reported by 2 intel source(s)")).toBeInTheDocument();
+  });
+
+  it("C3: 没有留档行的哈希结果(顶层无 retention 键):三句都不在 DOM", () => {
+    renderWithI18n(<ObservableDetailPanel r={hashMalicious} onExportStix={() => {}} />);
+    expect(screen.queryByText("Retained")).not.toBeInTheDocument();
+    expect(screen.queryByText(/Last listed:/)).not.toBeInTheDocument();
+    expect(screen.queryByText("Over 5 years")).not.toBeInTheDocument();
+    // 与否定断言成对的肯定断言:同面板 Malicious 牌子在该出现时出现
+    expect(screen.getAllByText("Malicious").length).toBeGreaterThanOrEqual(1);
+  });
+
+  it("C4: 结论牌照读 r.conclusion,面板不自己推(留档行不计入「未查出」分支)", () => {
+    renderWithI18n(<ObservableDetailPanel r={hashRetained} onExportStix={() => {}} />);
+    // conclusion = "malicious" → 不出「未查出」固定说明;留档行照常渲染
+    expect(screen.queryByText("No intel source has listed it; that does not mean it is clean."))
+      .not.toBeInTheDocument();
+    expect(screen.getByText("Retained")).toBeInTheDocument();
+  });
+});
+
 // ── 解析记录(#1048 切法二 D4)────────────────────────────────────
 
 const domainRow: ObservableResult = {
