@@ -160,6 +160,9 @@ class LookupResult:
         同底)。纯展示口径,不进评分、不随置信度走;网页徽标读这个
         源数、随 /api/query 的 threat 字段出海,CSV、fail2ban 读的
         是同一个置信度。
+        键侧 by_publisher=True 时(#1059,评审 P2-6):不从各组取并集,
+        直接从顶层池化去重池取,与分类组过同一道同发布者去重,徽标数才
+        和「已印证」对得上;IP 侧 by_publisher=False 走上面的老路,逐字节不变。
 
         by_publisher(#1059):键侧传真 —— 顶层池化与分类组过同一道同
         发布者去重,不然徽标数(first_hand_source_count)与各组的

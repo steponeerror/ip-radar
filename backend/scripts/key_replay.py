@@ -210,14 +210,15 @@ def main() -> int:
         if changed != expected_changed:
             ok = False
         missing = sorted(expected_changed - changed)
-        extra = sorted(changed - expected_changed)
+        # changed 只在 expected_changed 里数,「意外变化的键」由判据 2 兜住
+        # (评审 P2-7:这里曾有一段恒为空的 extra 计算,已删)。
         by_type: dict[str, int] = {}
         for k in sorted(changed):
             by_type[_key_type(k)] = by_type.get(_key_type(k), 0) + 1
         print(f"3. changed={len(changed)} expected={len(expected_changed)} "
               f"by-type={by_type}"
               + (f" missing-change: {missing[:5]}" if missing else "")
-              + (f" unexpected-change: {extra[:5]}" if extra else ""))
+              )
 
         bad4 = [k for k in sorted(changed)
                 if stripped_bytes(k)

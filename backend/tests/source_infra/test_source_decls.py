@@ -288,7 +288,7 @@ def test_publisher_foreign_name_alone_raises():
 
 
 @pytest.mark.parametrize("bad", [" abuse.ch", "abuse.ch ", "   ",
-                                 ("abuse.ch",), 123])
+                                 ("abuse.ch",), 123, (), 0, None, False])
 def test_publisher_bad_shape_raises(bad, monkeypatch):
     """#1059 三条机检:非字符串 / 空串 / 带首尾空白 → 启动即炸;失败
     路径不得动表。"""

@@ -57,9 +57,10 @@ def conclude(key: str, observations: list, attributes: dict) -> dict:
                        if o.verdict in _ACCUSING
                        and o.source not in _lo.DERIVED_SOURCES}
         ca.corroborated = len(acc_sources) >= 2
-        # #1059:哈希行恒在键侧,组字典照键侧口径带同发布者三新键
-        # (只在真归并时写出,见 classification_to_dict;现役数据上
-        # 哈希行无同发布者成对源,逐字节不变)。
+        # #1059:哈希行恒在键侧,组字典带同发布者三新键;三新键由
+        # classification_to_dict 自己算并写出(只在真归并时),这里的
+        # by_publisher=True 只放行那一步,本函数不参与归并(评审 P2-5)。
+        # 现役数据上哈希行无同发布者成对源,逐字节不变(键侧重跑门按键型读数)。
         classifications[ctype] = classification_to_dict(ca, by_publisher=True)
     conclusion, n_sources = conclusion_of(observations)
     return {

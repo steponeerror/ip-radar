@@ -159,7 +159,11 @@ def _apply_publishers(sources):
     失败路径不动表。"""
     table: dict[str, str] = {}
     for s in sources:
-        declared = getattr(s, "publisher", "") or s.name
+        # 只把「没写」(空串)落回源名;()、0、None 这类假值是写岔了,要炸
+        # (评审 P2-3:`or s.name` 会把它们静默放行,`publisher = ()` 是现成的笔误形状)。
+        declared = getattr(s, "publisher", "")
+        if declared == "":
+            declared = s.name
         if (not isinstance(declared, str) or not declared
                 or declared != declared.strip()):
             raise RuntimeError(
