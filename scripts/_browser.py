@@ -22,7 +22,7 @@ def _check_selector(selector: str) -> str:
     支持:标准 CSS。拒绝:`:has-text(`、`:text(`、`text=` 前缀——Vibium 的
     find 里 text 是关键字参数,不是选择器字符串,这类调用改用
     page.find(text=..., timeout=...)。"""
-    if ":has-text(" in selector or ":text(" in selector:
+    if ":has-text(" in selector or ":text(" in selector or ":text-is(" in selector:
         raise ValueError(
             f"Playwright 专有选择器 {selector!r} 不被 Vibium 垫层支持:"
             "请改用 page.find(text=..., timeout=...) 或标准 CSS"
@@ -31,6 +31,13 @@ def _check_selector(selector: str) -> str:
         raise ValueError(
             f"Playwright 专有选择器 {selector!r} 不被 Vibium 垫层支持:"
             "请改用 page.find(text=..., timeout=...)"
+        )
+    # P2-6(#1124 评审):链式 >> 与 nth= 同为 Playwright 专有语法,到
+    # Vibium 那边才报错,这里提前拒绝。
+    if ">>" in selector or "nth=" in selector:
+        raise ValueError(
+            f"Playwright 专有选择器 {selector!r} 不被 Vibium 垫层支持:"
+            "请改用 locator(sel).nth(i) 或标准 CSS"
         )
     return selector
 
@@ -42,7 +49,9 @@ class _Namespace:
         self._d = d
 
     def __getattr__(self, name: str) -> Any:
-        return self._d[name]
+        # P2-5(#1124 评审):缺键回 None(如 GET 请求的 route.request.post_data),
+        # 与 Playwright Request 属性缺省 None 对齐,不抛 KeyError。
+        return self._d.get(name)
 
 
 def _find_kwargs(**kw: Any) -> Dict[str, Any]:
@@ -127,10 +136,13 @@ class Element:
     _css_sel 有值时支持 evaluate(js)(Playwright locator.evaluate 的替代,
     Vibium 元素上无 evaluate,翻成页级 querySelector)。"""
 
-    def __init__(self, vib_el: Any, page: "Page", css_sel: Optional[str]) -> None:
+    def __init__(self, vib_el: Any, page: "Page", css_sel: Optional[str],
+                 css_idx: Optional[int] = None) -> None:
         self._vib = vib_el
         self._page = page
         self._css_sel = css_sel
+        # P2-2(#1124 评审):同一 CSS 定位的第几个命中(locator(sel).nth(i))。
+        self._css_idx = css_idx
 
     def inner_text(self) -> str:
         return self._vib.inner_text()
@@ -176,7 +188,8 @@ class Element:
         # 翻成页级 document.querySelector + 调用(仅 CSS 定位的元素支持)。
         if not self._css_sel:
             raise ValueError("Element.evaluate 仅支持 CSS 定位的元素(垫层限制)")
-        return self._page.evaluate(js, arg=arg, sel=self._css_sel)
+        return self._page.evaluate(js, arg=arg, sel=self._css_sel,
+                                   sel_idx=self._css_idx)
 
 
 class Locator:
@@ -218,16 +231,21 @@ class Locator:
             return self._apply_exact(out)
         if self._css is not None:
             els = self._page._vib.find_all(css=self._css, timeout=timeout_ms)
-            return self._apply_exact([Element(e, self._page, self._css) for e in els])
+            # P2-2:每个 Element 记下自己在命中序里的序号,evaluate 按序号算。
+            return self._apply_exact(
+                [Element(e, self._page, self._css, css_idx=i)
+                 for i, e in enumerate(els)])
         els = self._page._vib.find_all(timeout=timeout_ms, **_find_kwargs(
             role=self._kw.get("role"), name=self._kw.get("name"),
             text=self._kw.get("text"), placeholder=self._kw.get("placeholder")))
         out = [Element(e, self._page, None) for e in els]
         # #1124 实测:find_all(text=) 把命中文本的所有祖先(直至 body)一并返回,
         # DOM 序首个是 <body>,els[0].click() 点的是页面中心不是目标。Vibium 页级
-        # find 的语义 = 取文本最短者;这里按 text 长度升序稳定排序对齐(祖先文本
-        # 总是更长,最短者 = 最内层命中)。
-        out.sort(key=lambda e: len(e.text()))
+        # find 的语义 = 取文本最短者。P1-2(#1124 评审):祖先混入是 text= 特有,
+        # 排序只在纯 text= 定位(无 role/name/placeholder/exact)时做;role 与
+        # CSS 定位的 .first/.nth 保持 DOM 顺序(Playwright 语义)。
+        if set(self._kw) <= {"text"}:
+            out.sort(key=lambda e: len(e.text()))
         return self._apply_exact(out)
 
     def _resolve_wait(self, timeout_ms: Optional[int] = None) -> List[Element]:
@@ -330,6 +348,11 @@ class Page:
     # —— 导航 ——
     def goto(self, url: str, wait_until: str = "load",
              timeout: Optional[int] = None) -> None:
+        # P2-4(#1124 评审):timeout 收下但 Vibium go 不支持,告警不静默丢。
+        if timeout is not None:
+            warnings.warn(
+                f"goto(timeout={timeout}) 被忽略:Vibium go 无超时参数"
+                "(navigate 自等到 load)")
         # Playwright page.goto(url, wait_until=);Vibium go(url) 不收等待参数,
         # 但 navigate 命令本身等到 load 才返回(2026-12-15 实测:go 返回后
         # document.readyState 已是 "complete");wait_until 缺省 load/domo-
@@ -362,8 +385,24 @@ class Page:
         _check_selector(selector)
         if state not in ("visible", "attached", None):
             raise ValueError(f"wait_for_selector state={state!r} 垫层不支持")
-        return Element(self._vib.find(css=selector, timeout=timeout),
-                       self, css_sel=selector)
+        el = Element(self._vib.find(css=selector, timeout=timeout),
+                     self, css_sel=selector)
+        # P2-3(#1124 评审):state="visible" 等到可见(Playwright 语义);
+        # attached 不等(元素挂上即回,垫层缺口照旧)。
+        if state == "visible":
+            import time as _time
+            deadline = _time.monotonic() + timeout / 1000
+            while not el.is_visible():
+                if _time.monotonic() >= deadline:
+                    raise _vibium.TimeoutError(
+                        f"wait_for_selector visible 超时:{selector}")
+                _time.sleep(0.1)
+                try:
+                    el = Element(self._vib.find(css=selector, timeout=100),
+                                 self, css_sel=selector)
+                except Exception:
+                    continue
+        return el
 
     def wait_for_function(self, js: str, timeout: Optional[int] = None) -> Any:
         return self._vib.wait_for_function(js, timeout=timeout)
@@ -387,13 +426,21 @@ class Page:
                        css_sel=selector).inner_text()
 
     def evaluate(self, js: str, arg: Optional[Any] = None,
-                 sel: Optional[str] = None) -> Any:
+                 sel: Optional[str] = None,
+                 sel_idx: Optional[int] = None) -> Any:
         # Playwright page.evaluate(js[, arg]);Vibium evaluate(expression) 单参。
         # arg 非空时把值 JSON 内嵌进表达式再调(js 须为函数形态);
-        # sel 非空时先 querySelector 再把元素交给 js(locator.evaluate 的翻译)。
+        # sel 非空时按序号取命中再交给 js(locator.evaluate 的翻译;P2-2:
+        # sel_idx 缺省 None 时取第一个,与旧 querySelector 行为一致)。
         if sel is not None:
-            expr = (f"(() => {{ const el = document.querySelector({json.dumps(sel)});"
-                    f" return el ? ({js})(el) : null; }})()")
+            if sel_idx is not None:
+                get_el = (f"document.querySelectorAll({json.dumps(sel)})"
+                          f"[{sel_idx}]")
+            else:
+                get_el = f"document.querySelector({json.dumps(sel)})"
+            call = f"({js})(el)" if arg is None else f"({js})(el, {json.dumps(arg)})"
+            expr = (f"(() => {{ const el = {get_el};"
+                    f" return el ? {call} : null; }})()")
             return self._vib.evaluate(expr)
         # Vibium evaluate 只求值表达式、不自动调函数(2026-12-15 实测:
         # evaluate("() => document.readyState") 回 None);函数形态一律
@@ -497,9 +544,14 @@ class Page:
     def on(self, event: str, fn: Callable) -> None:
         # Playwright page.on("console"/"pageerror"/"response"/"request");
         # Vibium on_console / on_error / on_response / on_request(回调直收)。
+        # P2-1(#1124 评审):垫层登记 console/pageerror 回调但 Vibium 真浏览器
+        # 上永不触发(静默失效),先抛 NotImplementedError,第二刀实现 Vibium
+        # 的收集模式(on_console + errors 缓冲)时再放回。
+        if event in ("console", "pageerror"):
+            raise NotImplementedError(
+                f"page.on({event!r}) 垫层暂不支持(回调登记了也不触发);"
+                "第二刀换 Vibium 收集模式")
         mapping = {
-            "console": self._vib.on_console,
-            "pageerror": self._vib.on_error,
             "response": self._vib.on_response,
             "request": self._vib.on_request,
         }
@@ -537,6 +589,7 @@ class Browser:
 
     def __init__(self, vib_browser: Any) -> None:
         self._vib = vib_browser
+        self._closed = False  # P1-1:close 幂等(vib stop 对已停会话抛 RuntimeError)
 
     def new_page(self, viewport: Optional[Dict[str, int]] = None,
                  color_scheme: Optional[str] = None) -> Page:
@@ -561,11 +614,19 @@ class Browser:
 
     def close(self) -> None:
         # Playwright browser.close();Vibium 是 stop()(连事件循环线程一起收)。
+        # P1-1(#1124 评审):脚本已调过 close 后,with 退出再收一次时直接跳过
+        # (vib stop 对已停会话抛 RuntimeError: Event loop not started,实测)。
+        if self._closed:
+            return
+        self._closed = True
         self._vib.stop()
 
 
 class _Chromium:
     """Playwright p.chromium 占位;Vibium 只有 chrome/firefox,无 WebKit。"""
+
+    def __init__(self, pw: "_Playwright") -> None:
+        self._pw = pw
 
     def launch(self, headless: bool = True,
                executable_path: Optional[str] = None) -> Browser:
@@ -577,21 +638,33 @@ class _Chromium:
             warnings.warn(
                 f"executable_path={executable_path!r} 被忽略:Vibium 不支持指定"
                 "浏览器二进制(engine 只能 chrome/firefox),用默认 Chrome for Testing")
-        return Browser(_vibium.browser.start(engine="chrome", headless=headless))
+        browser = Browser(_vibium.browser.start(engine="chrome", headless=headless))
+        # P1-1(#1124 评审):登记给 sync_playwright,with 退出统一收。
+        self._pw._browsers.append(browser)
+        return browser
 
 
 class _Playwright:
     """Playwright sync_playwright() 出参;只需 .chromium。"""
 
     def __init__(self) -> None:
-        self.chromium = _Chromium()
+        self.chromium = _Chromium(self)
+        self._browsers: List[Browser] = []
 
 
 @contextmanager
 def sync_playwright():
-    """Playwright sync_playwright() 上下文管理器换名;Vibium 无全局会话,
-    生命周期归 Browser.stop(),退出时无全局可收(no-op)。"""
-    yield _Playwright()
+    """Playwright sync_playwright() 上下文管理器换名;Vibium 生命周期归
+    Browser.stop()。P1-1(#1124 评审):with 退出(含异常退出)对每次 launch
+    出的 Browser 调 close()——Playwright 的 with 退出会连带关浏览器,脚本
+    断言抛异常跳过 browser.close() 时不能残留。close 已在脚本里调过的
+    (vib stop)重复调一次无副作用(会话已停)。"""
+    pw = _Playwright()
+    try:
+        yield pw
+    finally:
+        for b in pw._browsers:
+            b.close()
 
 
 __all__ = ["sync_playwright", "Route", "Element", "Locator",

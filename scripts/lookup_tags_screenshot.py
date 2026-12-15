@@ -44,7 +44,17 @@ def proxy_api(route):
                                  data=data,
                                  headers=INJECTED_HEADERS,
                                  method=route.request.method)
-    with urllib.request.urlopen(req, timeout=120) as upstream:
+    # P2-9(#1124 评审):演示站回 4xx/5xx(限流 429 很常见)时 urlopen 抛
+    # HTTPError,不再让脚本中断——把上游状态码和错误体原样回给页面
+    # (对齐 Playwright route.fetch 把状态码透传的行为)。
+    try:
+        resp_ctx = urllib.request.urlopen(req, timeout=120)
+    except urllib.error.HTTPError as e:
+        route.fulfill(status=e.code,
+                      content_type=e.headers.get("Content-Type"),
+                      body=e.read().decode("utf-8"))
+        return
+    with resp_ctx as upstream:
         route.fulfill(status=upstream.status,
                       content_type=upstream.headers.get("Content-Type"),
                       body=upstream.read().decode("utf-8"))

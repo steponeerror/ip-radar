@@ -208,7 +208,18 @@ def test_launch_defaults_headless(env):
     assert launcher.start_kwargs == {"url": None, "engine": "chrome",
                                      "headless": True}
     assert isinstance(b, _browser.Browser)
-    assert not browser.stopped
+    # P1-1(#1124 评审):sync_playwright 退出收掉 launch 出的浏览器。
+    assert browser.stopped
+
+
+def test_sync_playwright_exit_closes_browser_on_exception(env):
+    # P1-1(#1124 评审):with 块内抛异常,浏览器仍要收(stop)。
+    fp, browser, launcher = env
+    with pytest.raises(RuntimeError):
+        with sync_playwright() as p:
+            p.chromium.launch()
+            raise RuntimeError("script assertion blew up")
+    assert browser.stopped is True
 
 
 def test_launch_executable_path_ignored_with_warning(env):
@@ -257,7 +268,8 @@ def test_context_viewport_applied_per_page(env):
 
 
 @pytest.mark.parametrize("sel", ["h4:has-text('关系')", "text=解析器未配置",
-                                 "button:text('x')"])
+                                 "button:text('x')", "button:text-is('x')",
+                                 "div >> button", "button >> nth=2"])
 def test_proprietary_selectors_raise_value_error(env, sel):
     fp, browser, launcher = env
     with sync_playwright() as p:
@@ -343,14 +355,30 @@ def test_get_by_role_exact_filters_by_full_text(env):
     assert clicked[0]._text == "取消"
 
 
-def test_get_by_text_first_is_dom_first(env):
+def test_get_by_text_first_is_innermost_shortest(env):
+    # P1-2(#1124 评审):text= 定位命中的祖先文本更长,排序后最短者
+    # (最内层)排前;夹具故意让 DOM 首个是长文本祖先——删掉排序此测试必红。
     fp, browser, launcher = env
-    fp._els = [FakeEl("2.26.0.5"), FakeEl("2.26.0.5 detail")]
+    fp._els = [FakeEl("2.26.0.5 detail"), FakeEl("2.26.0.5")]
     with sync_playwright() as p:
         b = p.chromium.launch()
         page = b.new_page()
         page.get_by_text("2.26.0.5").first.click()
-    assert fp._els[0].calls and not fp._els[1].calls
+    assert fp._els[1].calls and not fp._els[0].calls
+
+
+def test_locator_first_keeps_dom_order_for_css_and_role(env):
+    # P1-2(#1124 评审):.first / .nth 在 CSS 与 role 定位上是 DOM 顺序,
+    # 不做文本排序。
+    fp, browser, launcher = env
+    fp._els = [FakeEl("abcdef"), FakeEl("x")]
+    with sync_playwright() as p:
+        b = p.chromium.launch()
+        page = b.new_page()
+        page.locator("button").first.click()
+        page.get_by_role("button", name="x").first.click()
+    # 两次 .first 都点 DOM 首个(若 role 路径被文本排序,第二次会点到 _els[1])
+    assert fp._els[0].calls == [("click", None), ("click", None)]
 
 
 def test_locator_nth_count_get_attribute_input_value(env):
@@ -414,6 +442,58 @@ def test_element_evaluate_wraps_query_selector(env):
     assert "getBoundingClientRect().height" in expr
 
 
+def test_element_evaluate_uses_nth_index(env):
+    # P2-2(#1124 评审):locator(sel).nth(2).evaluate 算的是第三个命中,
+    # 不是 querySelector 的第一个。
+    fp, browser, launcher = env
+    fp._els = [FakeEl("r0"), FakeEl("r1"), FakeEl("r2"), FakeEl("r3")]
+    with sync_playwright() as p:
+        b = p.chromium.launch()
+        page = b.new_page()
+        loc = page.locator("tr[data-row]")
+        loc.nth(2).evaluate("el => el.innerText")
+    expr = fp.evals[0]
+    assert "document.querySelectorAll" in expr
+    assert "[2]" in expr
+
+
+def test_route_request_missing_key_returns_none(env):
+    # P2-5(#1124 评审):route.request.post_data 缺键(GET 请求)回 None,
+    # 不抛 KeyError。
+    fp, browser, launcher = env
+    with sync_playwright() as p:
+        b = p.chromium.launch()
+        page = b.new_page()
+        seen = {}
+        page.route("**/api/**", lambda r: seen.update({"post_data": r.request.post_data}))
+    fp.route_calls[0][1](FakeVibRoute())
+    assert seen == {"post_data": None}
+
+
+def test_wait_for_selector_visible_polls_is_visible(env):
+    # P2-3(#1124 评审):state="visible" 等到可见;一直不可见则超时抛错。
+    fp, browser, launcher = env
+    with sync_playwright() as p:
+        b = p.chromium.launch()
+        page = b.new_page()
+        fp._els = [FakeEl("btn", visible=True)]
+        el = page.wait_for_selector("#ok", timeout=1000, state="visible")
+        assert el.is_visible()
+        fp._els = [FakeEl("ghost", visible=False)]
+        with pytest.raises(Exception):
+            page.wait_for_selector("#ghost", timeout=350, state="visible")
+
+
+def test_goto_timeout_warns(env):
+    # P2-4(#1124 评审):goto 的 timeout 收下但垫层不支持,告警不静默丢。
+    fp, browser, launcher = env
+    with sync_playwright() as p:
+        b = p.chromium.launch()
+        page = b.new_page()
+        with pytest.warns(UserWarning, match="timeout"):
+            page.goto("http://x/", timeout=45000)
+
+
 def test_page_evaluate_with_arg_embeds_json(env):
     fp, browser, launcher = env
     with sync_playwright() as p:
@@ -423,17 +503,21 @@ def test_page_evaluate_with_arg_embeds_json(env):
     assert json.dumps(21) in fp.evals[0]
 
 
-def test_page_on_event_mapping(env):
+def test_page_on_console_pageerror_raise_not_implemented(env):
+    # P2-1(#1124 评审):垫层登记了回调但真浏览器上永不触发(静默失效),
+    # 先抛 NotImplementedError,第二刀实现 Vibium 收集模式时放回。
     fp, browser, launcher = env
     with sync_playwright() as p:
         b = p.chromium.launch()
         page = b.new_page()
-        page.on("console", print)
-        page.on("pageerror", print)
         page.on("response", print)
+        with pytest.raises(NotImplementedError):
+            page.on("console", print)
+        with pytest.raises(NotImplementedError):
+            page.on("pageerror", print)
         with pytest.raises(ValueError):
             page.on("requestfailed", print)
-    assert set(fp.on_calls) == {"console", "pageerror", "response"}
+    assert set(fp.on_calls) == {"response"}
 
 
 def test_add_init_script_goes_to_context(env):
