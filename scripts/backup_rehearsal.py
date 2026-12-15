@@ -19,7 +19,9 @@ SQLite 热拷贝可能撕裂,不在本验证范围(MANUAL「备份与恢复」�
      其中多少条带证人)。
   3. 旁证文件 `.lmdb.count` 的记录数和清单对得上:每族 .count 旁证
      (= commit 时从主库 entries 回写的键数,DQ-2)与 LMDB env 主库
-     entries 实数逐一相等。注:mirror-manifest.json 只有全库 files/bytes,
+     entries 实数逐一相等;留档族例外——它的 .count 走 stats 子库
+     (主库是空的,数据全在 stats/evidence 命名子库,#1046 H5)。
+     注:mirror-manifest.json 只有全库 files/bytes,
      无逐源记录数,故「清单」口径 = 每族 .count 旁证 ↔ env 实数。
 
 用法(解释器必须带 lmdb,即 backend venv):
@@ -83,7 +85,7 @@ def open_readonly(env_dir: Path):
     """查询侧同参只读打开(readonly + lock=False + readahead=False,
     _lmdb.open_env_read 同款;演练不注册句柄表,用完即关)。"""
     return lmdb.open(str(env_dir), readonly=True, lock=False, subdir=True,
-                     readahead=False, max_dbs=2)   # pidx + payloads sub-dbs
+                     readahead=False, max_dbs=2)   # payloads(+留档 stats/evidence)子库
 
 
 def check_envs(data_dir: Path) -> tuple[list[dict], list[str]]:
@@ -118,11 +120,14 @@ def check_envs(data_dir: Path) -> tuple[list[dict], list[str]]:
                 with env.begin() as txn:
                     try:
                         sdb = env.open_db(b"stats", txn=txn)
+                        for _k, _v in txn.cursor(db=sdb):
+                            n_keys += 1
                     except lmdb.Error as e:
-                        fails.append(f"{label}: stats 子库打不开({e})")
+                        # 留档索引每轮原地写(_index.py:94-96),月轮 rsync 热拷贝
+                        # 可能同步到半截:子库登记/读都坏,具名失败不抛裸 traceback
+                        # (#1046 评审 P2-3)。
+                        fails.append(f"{label}: stats 子库读不出({e})")
                         continue
-                    for _k, _v in txn.cursor(db=sdb):
-                        n_keys += 1
             else:
                 # 主库实键数逐键游标数(排除 payloads 命名子库的登记记录,键字面
                 # b"payloads" 8 字节,与 4/16 字节 IP 键不可能撞):不用 stat()-1——

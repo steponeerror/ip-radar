@@ -239,6 +239,45 @@ def test_retention_family_count_mismatch_named_failure(tmp_path: Path):
     assert opened[0]["entries"] == 2
 
 
+def test_retention_stats_unreadable_named_failure(tmp_path: Path, monkeypatch):
+    """stats 子库游标读不出(#1046 评审 P2-3:月轮热拷贝可能撕裂)→ 具名
+    失败行含「stats 子库读不出」,不是 traceback。游标抛错用包装 env 模拟
+    (真撕裂难夹具;except lmdb.Error 的捕面才是本条钉的)。"""
+    _make_retention_family(tmp_path, epoch=5, entries=3, count=3)
+    real_open, real_error = br.lmdb.open, br.lmdb.Error
+
+    class _BoomTxn:
+        def __init__(self, rt):
+            self._rt = rt
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def cursor(self, db=None):
+            raise real_error("simulated hot-copy tear")
+
+    class _BoomEnv:
+        def __init__(self, re):
+            self._re = re
+
+        def open_db(self, key, txn=None):
+            return self._re.open_db(key, txn=txn._rt if txn is not None else None)
+
+        def begin(self):
+            return _BoomTxn(self._re.begin())
+
+        def close(self):
+            self._re.close()
+
+    monkeypatch.setattr(br.lmdb, "open", lambda *a, **k: _BoomEnv(real_open(*a, **k)))
+    opened, fails = br.check_envs(tmp_path)
+    assert opened == []
+    assert len(fails) == 1 and "stats 子库读不出" in fails[0], fails
+
+
 def test_retention_family_not_in_sampling_pool(tmp_path: Path, monkeypatch):
     """留档族不进 lookup 抽样池:只有留档族可抽时抽样池判空(键 = 算法
     + 摘要 + 源编号,抽不出 IP;若实现漏排除,池非空 → 报「抽样不足」,

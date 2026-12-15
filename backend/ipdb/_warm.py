@@ -110,8 +110,7 @@ def retention_index_files() -> list:
     try:
         data.stat()
     except OSError:
-        logger.warning("retention warm: %s stat failed, skipping",
-                       data, exc_info=True)
+        logger.warning("retention warm: %s stat failed, skipping", data)  # 无 exc_info(#1046 评审 P2-6:docstring 说只打一行 warning,不带 traceback)
         return []
     return [data]
 

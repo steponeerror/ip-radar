@@ -125,14 +125,18 @@ def test_round_all_includes_retention_index(tmp_path, monkeypatch):
 
 
 def test_switch_off_retention_never_read(tmp_path, monkeypatch):
-    """开关关着(IP_RADAR_DISK_CACHE_TIER≠1):不起线程、不读任何文件
-    ——留档名单也不读(与未装本功能完全一样)。"""
+    """开关关着(IP_RADAR_DISK_CACHE_TIER≠1):不起线程,留档相关入口
+    都不碰索引(变异:任何入口在关态摸 retention_index_files → 本条红)。"""
     monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path))
     _make_retention_root(tmp_path)
-    monkeypatch.setattr(warm, "warm_files",
-                        lambda paths, **k: (_ for _ in ()).throw(
-                            AssertionError("warm_files called while off")))
+    monkeypatch.setattr(warm, "retention_index_files",
+                        lambda: (_ for _ in ()).throw(
+                            AssertionError("retention_index_files called while off")))
+    # 关态下所有可能碰到留档名单的入口全走一遍:都不拋(#1046 评审 P2-2)。
     assert warm.start_background() is False
+    warm.on_batch_done({})
+    warm.on_task_terminal({"state": "done", "source": "x", "id": 1})
+    warm._round_names(["x"])
 
 
 # ── 1. 找文件(旧 #620 面接续)───────────────────────────────

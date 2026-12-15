@@ -116,10 +116,17 @@ test("v2 全链 PROBE→CLOSE(run-health.mjs 子进程):工件形状/gates 十�
     const writeStub = (name, text) => { const p = path.join(stubDir, name); fs.writeFileSync(p, text); fs.chmodSync(p, 0o755); };
     writeStub("curl", stubCurl(CASE.stubs.curl_age_days));
     writeStub("py-matrix", stubPy(CASE.stubs.matrix));
+    // #1046 H5 评审 P2-1:留档落后夹具(25 小时前 threatfox)——删掉 steps.mjs
+    // PROBE 写 retention_lag 的接线,本用例应红(summary 缺键 / 报告缺行)。
+    const lagDir = path.join(tmp, "lagdata", "hash-retention");
+    fs.mkdirSync(lagDir, { recursive: true });
+    fs.writeFileSync(path.join(lagDir, "_lag.json"), JSON.stringify({
+      threatfox: { epoch: 3, at: new Date(Date.now() - 25 * 3600 * 1000).toISOString(), error: "boom" } }));
     const env = {
       ...process.env,
       DOCS_ROOT: docsRoot, PRECEDENTS_DIR: path.join(ops, "precedents"), LEDGER_FILE: path.join(ops, "ledger.md"),
       PATH: `${stubDir}:${process.env.PATH}`, OPS_EVAL_PY: path.join(stubDir, "py-matrix"), OPS_SWEEP_DRY_RUN: "1",
+      OPS_DATA_DIR: path.join(tmp, "lagdata"),
     };
     // 全链子进程(缺省 PROBE 起;faux fixtures 显式;真 lib.sh extract_feed_urls 吃真 feeds.txt)
     const { stdout } = await execFile(process.execPath,
@@ -143,6 +150,9 @@ test("v2 全链 PROBE→CLOSE(run-health.mjs 子进程):工件形状/gates 十�
     assert.equal(probeMatrix.counts.violation, 0);
     assert.ok("layers" in probeMatrix && "buckets" in probeMatrix, "matrix 工件带 layers/buckets 面");
     assert.ok(fs.existsSync(path.join(dir, "01-probe-freshness.tsv")), "01-probe-freshness.tsv 落件");
+    // #1046 H5 评审 P2-1:接线断言——PROBE 读 OPS_DATA_DIR 下的 _lag.json 写进 summary;
+    assert.equal(probeSummary.retention_lag.file_present, true, "retention_lag 接线:file_present");
+    assert.deepEqual(probeSummary.retention_lag.over_24h, ["threatfox"], "retention_lag 接线:over_24h=[threatfox]");
     // 02-*:VERIFY 三工件(survivors/suppressed/rules 快照)
     const survivors = JSON.parse(fs.readFileSync(path.join(dir, "02-verify-survivors.json"), "utf8"));
     assert.equal(survivors.survivors.length, 2, `幸存 2(cinsscore/binarydefense)`);
@@ -169,6 +179,12 @@ test("v2 全链 PROBE→CLOSE(run-health.mjs 子进程):工件形状/gates 十�
     for (const f of ["03-triage-hypotheses.json", "04-dispatch-bundles.json", "05-deep-verdicts.json",
       "06-itemize-manifest.json", "07-synth-report.md", "08-anchor-sweep.json"])
       assert.ok(fs.existsSync(path.join(dir, f)), `全链工件 ${f} 落件`);
+    // #1046 H5 评审 P2-1:轮报告含留档落后行(渲染走 round-report healthWhatChecked;
+    // 注:07-synth-report.md 本体=SYNTH 罐装文本,留档行在渲染轮报告件里——fix 批实测,
+    // 断言对象改为 ops/packages/<roundId>.md,见工作日志偏离项)。
+    const roundReport = fs.readFileSync(path.join(ops, "packages", `${ROUND}.md`), "utf8");
+    assert.ok(roundReport.includes("哈希留档落后超过 24 小时") && roundReport.includes("threatfox"),
+      "轮报告件应含留档落后行(threatfox)");
     // 锚巡检走的是测试自带小锚表(3 锚全集投影)
     const sweep = JSON.parse(fs.readFileSync(path.join(dir, "08-anchor-sweep.json"), "utf8"));
     assert.equal(sweep.results.length, 3);

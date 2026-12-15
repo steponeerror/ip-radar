@@ -193,6 +193,12 @@ curl -X PUT http://127.0.0.1:8000/api/ops/agent-config \
 - 模型步面(#170,不变):生产/cron 轮(无 `--fixtures`)真 provider——TRIAGE/SYNTH=
   `OPS_MODEL_HEALTH`(缺省 glm-5.3-flash),DEEP=`OPS_MODEL_DISCOVER`(缺省 glm-5.3);
   手测/重放带 `--fixtures` 则 faux 零成本。
+- 留档落后读数(#1046 H5):PROBE 读 `<OPS_DATA_DIR>/hash-retention/_lag.json`,
+  登记时刻超过 24 小时的源写进 summary 与轮报告。现状限制(评审 P1,#1141
+  修正):登记时刻是最近一次归档失败的时刻,每次失败都覆盖——天天失败的日更
+  源年龄恒在 0–24 小时,基本报不出来;能稳定报出的是「失败一次后超 24 小时
+  没再重建」。要补首次失败时刻+连续失败次数,等 #1141 给 `record_lag` 加
+  `since`/`fails` 后改判法。
 - 回滚 = 镜像回退(回滚代码版本;旧 env 开关回滚面与 v1 boot resume 恢复面已随
   #559/#608 删除——boot 只做 v2 孤儿轮 display-only 扫描,不自动续跑)。
 - 运行验收(不变):驾驶舱 SSE 可见 `[stage] PROBE start` 行族;结果单形状见
@@ -222,7 +228,9 @@ curl -X PUT http://127.0.0.1:8000/api/ops/agent-config \
 - **备份在哪**:开发机主检出 `/home/huxiao/dev/pi-ip-lookup-tool/.eval-prod-data/`
   (约 55GB——尺寸沿 monthly_eval.sh 旧注释,未实测;已 gitignore)。缺一档的上界
   = 一个月(月频同步,最多丢一个月增量)。alerts.db、ops sqlite、eval 报告都在
-  生产卷里,随主卷面一起进来(SQLite 是热拷贝,可能撕裂,不在演练验证范围)。
+  生产卷里,随主卷面一起进来(SQLite 是热拷贝,可能撕裂,不在演练验证范围;
+  哈希留档索引 `hash-retention/index.lmdb` 同样每轮原地写(#1046),也是热拷贝
+  可能撕裂——演练对它只做对账,读不出时报具名失败行,不算恢复路断)。
 - **怎么演练**:每月同步完跑一次恢复演练,证明「镜像目录当数据目录起一个只读
   查询进程」这条路是通的:
 
