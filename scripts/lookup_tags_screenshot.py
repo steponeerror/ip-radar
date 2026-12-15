@@ -16,7 +16,12 @@ from ops_screenshot_common import serve_dist, sync_playwright
 PORT = 4181
 DEMO = "https://ipradar.huxiao0207.dpdns.org"
 # 演示站冒烟头(AGENTS.md「查询冒烟 = POST /api/query/stream 双头」)
-INJECTED_HEADERS = {"x-ipradar-client": "web", "Origin": DEMO}
+INJECTED_HEADERS = {
+    "x-ipradar-client": "web", "Origin": DEMO,
+    # #1124 实测:Cloudflare 拦 Python-urllib UA(403);仿 Chrome UA 才过
+    "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+                  "(KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36",
+}
 OUT_DIR = Path(__file__).resolve().parents[1] / "assets" / "verification" / "821-service-chips"
 IPS = "66.249.70.136\n104.16.0.1"
 
@@ -30,9 +35,13 @@ def proxy_api(route):
         return route.fulfill(content_type="text/event-stream", body="")
     # Vibium 无 route.fetch(#1124):改 urllib 带注入头自取真实响应再回填;
     # method/post_data 必须透传(query/stream 是 POST,Playwright 的
-    # route.fetch 会沿用,urllib 缺省 GET → 演示站 405,行永远不上屏)
+    # route.fetch 会沿用,urllib 缺省 GET → 演示站 405,行永远不上屏);
+    # post_data 是 str,urllib 要 bytes(实测 str 直接报 TypeError)
+    data = route.request.post_data
+    if isinstance(data, str):
+        data = data.encode("utf-8")
     req = urllib.request.Request(DEMO + path,
-                                 data=route.request.post_data,
+                                 data=data,
                                  headers=INJECTED_HEADERS,
                                  method=route.request.method)
     with urllib.request.urlopen(req, timeout=120) as upstream:

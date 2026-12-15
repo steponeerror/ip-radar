@@ -222,7 +222,13 @@ class Locator:
         els = self._page._vib.find_all(timeout=timeout_ms, **_find_kwargs(
             role=self._kw.get("role"), name=self._kw.get("name"),
             text=self._kw.get("text"), placeholder=self._kw.get("placeholder")))
-        return self._apply_exact([Element(e, self._page, None) for e in els])
+        out = [Element(e, self._page, None) for e in els]
+        # #1124 实测:find_all(text=) 把命中文本的所有祖先(直至 body)一并返回,
+        # DOM 序首个是 <body>,els[0].click() 点的是页面中心不是目标。Vibium 页级
+        # find 的语义 = 取文本最短者;这里按 text 长度升序稳定排序对齐(祖先文本
+        # 总是更长,最短者 = 最内层命中)。
+        out.sort(key=lambda e: len(e.text()))
+        return self._apply_exact(out)
 
     def _resolve_wait(self, timeout_ms: Optional[int] = None) -> List[Element]:
         """Playwright Locator 动作自动等待;Vibium find_all 无命中会等满
