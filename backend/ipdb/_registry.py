@@ -48,6 +48,13 @@ logger = logging.getLogger(__name__)
 # 永不触发;这是对将来「带类型 + 空裁决」新源的可视化拒收。
 _verdictless_warned: set[str] = set()
 
+_retention_unavailable_warned: set[str] = set()
+"""已打过「留档不可用」WARNING 的留档根目录(P2-2,评审 2026-12-15):
+稳态(首次播种前目录缺、或版本不认)每个落空的哈希查询都命中同一原因,
+照 _verdictless_warned 先例每进程同一根目录只打一次,后续查询静默降级
+(retention_broken 的本查降级语义不变)。按根目录键控而不是按查询键:
+键集会随查询无界增长,而根目录数天然有界(单数据目录部署 = 每进程一次)。"""
+
 # 路径解析(data_dir/source_state/兄弟 db)唯一真源 = _paths(#406 折并):
 # 本模块在导入期对源发现/禁用态取一次快照(与折并前的落地时机相同,
 # 9b 起该快照发生在 build_default_registry() 里,时机不变),
@@ -1164,6 +1171,17 @@ class Registry:
         形状不变(key / key_type=None / raw=None / classifications /
         attributes / threat / error 键序照旧)。"""
         inp = new_input(key, None, allowed_sources)
+        # H3(#1044):哈希键才碰留档(设计稿 §4.2:只对 enabled_sources ∩
+        # allowed_sources 内的源取留档;非哈希键绝不调 reader,省一次 LMDB
+        # 环境开销——H1 门 8 实测:命中均值 0.007ms、未命中 p50 0.007ms,
+        # 非哈希键查询不白付这两笔)。键型在这里先认一次,下方哈希分叉
+        # 复用同一结果。
+        key_info = _keys.recognize(key)
+        is_hash = key_info is not None and key_info.type == "hash"
+        now_ts = time.time() if is_hash else None
+        retention_pairs: list = []      # [(源名, 证据行, StatsValue)] 出海过的留档源
+        retention_hits: list | None = None   # P1-1:每查只 lookup_all 一次,命中缓存
+        retention_broken = False        # 留档不可用:本查只告警一次、不再重试
         for source in self.enabled_sources():
             if allowed_sources is not None and source.name not in allowed_sources:
                 continue
@@ -1175,20 +1193,75 @@ class Registry:
                 logger.warning(f"{source.name} query_key failed for {key}: {e}")
                 continue
             if not raw:
+                if is_hash and not retention_broken:
+                    # 留档行挂点(#1044 H3,设计稿 §4.2 表):源现在不列、
+                    # 留档里有 → 由留档证据拼一条行 ingest 进观测(结论自
+                    # 动计入举报)。读路径 = lookup_all 一次性帮手(P1-1,
+                    # 评审 2026-12-15):持模块锁「开 reader → 范围扫描 →
+                    # 关」,每查只开一次环境、只扫一遍(P2-5),命中缓存在
+                    # retention_hits,循环内用 source_retention 挑本源;
+                    # reader 不再跨源持有。常驻 reader 会与 H2 主进程播种
+                    # 线程撞 py-lmdb 双开,查询线程彼此也会(_hook.py 169-171
+                    # / cffi.py 759-762 先例)。留档不可用只降级:一行
+                    # WARNING、本查不再重试,查询照常(设计稿 §4.2;
+                    # RetentionUnavailable / RetentionError / OSError 都接住
+                    # ——目录无权限等 OSError 也绝不把查询打 500,P2-1;
+                    # WARNING 每进程同一根目录只打一次,P2-2)。
+                    if retention_hits is None:
+                        from . import _hashretention   # 惰性:import 零副作用
+                        try:
+                            retention_hits = _hashretention.lookup_all(
+                                _hashretention.default_root(), key)
+                        except (_hashretention.RetentionUnavailable,
+                                _hashretention.RetentionError,
+                                OSError) as e:
+                            _root = str(_hashretention.default_root())
+                            if _root not in _retention_unavailable_warned:
+                                _retention_unavailable_warned.add(_root)
+                                logger.warning(
+                                    f"hash retention unavailable for {key}: "
+                                    f"{type(e).__name__}: {e}")
+                            retention_broken = True
+                    if retention_hits is not None:
+                        hit = _hashretention.source_retention(
+                            retention_hits, source.name)
+                        if hit is not None:
+                            sv, ev = hit
+                            self.ingest(
+                                inp, source,
+                                _hashretention.apply_retention(ev, sv, now_ts))
+                            retention_pairs.append((source.name, ev, sv))
                 continue
             self.ingest(inp, source, raw)
         for akey in list(inp.attributes.keys()):
             inp.attributes[akey] = _order_asset_stmts(inp.attributes[akey])
         # 哈希键不打分(#1041,所有者 2026-12-11 裁:只有恶意和非恶意,不出
         # 0–100 数字):在 fuse 之前分叉走 _hash_conclusion.conclude,只出三
-        # 种结论之一 + 证据部分。键型在这里自己认(_keys.recognize 单一真源),
-        # 不加参数——三个调用方(main.py 单键/STIX、_stream.py 批量)一个不动;
-        # info 为 None(认不出的串)时照旧走 fuse 老路,行为与今日相同。
-        info = _keys.recognize(key)
-        if info is not None and info.type == "hash":
-            return (_hash_conclusion.conclude(key, inp.observations,
-                                              inp.attributes),
-                    inp, group_observations(inp.observations))
+        # 种结论之一 + 证据部分。键型在上面已认(is_hash,即 key_info 的哈希
+        # 判定,_keys.recognize 单一真源),不加参数——三个调用方(main.py
+        # 单键/STIX、_stream.py 批量)一个不动;key_info 为 None(认不出的
+        # 串)时照旧走 fuse 老路,行为与今日相同。P2-7:去掉 info = key_info
+        # 多余别名,分叉直接用 is_hash。
+        if is_hash:
+            result = _hash_conclusion.conclude(key, inp.observations,
+                                               inp.attributes)
+            if retention_pairs:
+                # 顶层 retention 块(#1044,设计稿 §4.4):classifications 之后、
+                # attributes 之前;在调用方拼,conclude 保持纯函数。只在本查
+                # 确有留档行时出键——空块会破 test_hash_conclusion 钉死的
+                # HASH_KEY_ORDER 键序断言(T12:既有断言不动)。
+                block = _hashretention.retention_block(retention_pairs, now_ts)
+                result = {
+                    "key": result["key"], "key_type": result["key_type"],
+                    "raw": result["raw"],
+                    "conclusion": result["conclusion"],
+                    "reporting_source_count": result["reporting_source_count"],
+                    "classifications": result["classifications"],
+                    "retention": block,
+                    "attributes": result["attributes"],
+                    "error": result["error"],
+                }
+            return (result, inp, group_observations(inp.observations))
         res = self.fuse(inp, asof=asof)
         # #1059:键侧载荷带同发布者三新键(只在真归并时写出,见
         # classification_to_dict);走到这行的只有非哈希键(哈希在上方
