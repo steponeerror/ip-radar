@@ -14,6 +14,7 @@ import asyncio
 import sys
 import threading
 import time
+from datetime import datetime, timezone
 
 sys.path.insert(0, __file__.rsplit("tests", 1)[0])
 
@@ -534,7 +535,8 @@ def test_lookup_assembly_off_event_loop(client, key_env, tmp_path):
 
 
 def test_build_lookup_key_out_without_resolver_off_placeholder():
-    """修批2 建议改4:不传 resolver 也能构造——占位 = off 态七键,
+    """修批2 建议改3(#1100 建议改1:last_round 也取实时值):不传
+    resolver 也能构造——占位 = off 态七键,
     index 用折索引实时 stats()(ResolverOut.index 必填,旧占位传 None
     构造就抛 ValidationError);序列化结果与显式传 off 态 resolver 时
     一样(V-D 的红位:占位改回 index=None,这里直接抛)。"""
@@ -543,7 +545,8 @@ def test_build_lookup_key_out_without_resolver_off_placeholder():
                   related_objects=[])
     out = main.build_lookup_key_out(**kwargs)
     snap = {"state": "off", "checked_at": None, "next_round_at": None,
-            "index": _default_index().stats(), "last_round": None}
+            "index": _default_index().stats(),
+            "last_round": _default_index().last_round_summary()}
     explicit = main.build_lookup_key_out(**kwargs,
                                          resolver=main._resolver_out(snap))
     assert out == explicit
@@ -551,3 +554,28 @@ def test_build_lookup_key_out_without_resolver_off_placeholder():
     assert out.resolver.configured is False
     assert out.resolver.reachable is None
     assert out.resolver.index.model_dump() == _default_index().stats()
+
+
+def test_build_lookup_key_out_off_placeholder_reports_last_round(
+        tmp_path, monkeypatch):
+    """#1100 建议改1:占位块的 last_round 取折索引的实时值,与
+    /api/db-status 的 off 态来自同一处——盘上有旧轮记录时两处都报
+    最近一轮(以前占位写死 None)。折索引经公有入口 get_default_index
+    注入,时钟写死,不依赖会话共享的数据目录。"""
+    root = tmp_path / "dns-obs"
+    root.mkdir()
+    _record(root, "20261211", "20261211-071000",
+            [_row("2026-12-11T07:15:00Z", "folded.example")])
+    idx = _dns_obs.DnsObsIndex(data_dir=tmp_path)
+    idx.load_window(now_utc=datetime(2026, 12, 15, 12, 0, tzinfo=timezone.utc))
+    monkeypatch.setattr(_dns_obs, "get_default_index", lambda: idx)
+    out = main.build_lookup_key_out(key_type="domain", key_value="a.example",
+                                    raw="a.example", result={}, related=[],
+                                    related_objects=[])
+    r = out.resolver
+    assert r.state == "off" and r.checked_at is None
+    assert r.next_round_at is None
+    assert r.index.model_dump() == idx.stats()
+    assert r.last_round is not None
+    assert r.last_round.round_id == "20261211-071000" and r.last_round.rows == 1
+    assert r.last_round.model_dump() == idx.last_round_summary()

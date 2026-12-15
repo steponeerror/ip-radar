@@ -1622,16 +1622,21 @@ def _resolver_out(snap: dict) -> ResolverOut:
 
 
 def _resolver_off_placeholder() -> ResolverOut:
-    """解析器没接入时 build_lookup_key_out 的占位(D4 修批2 建议改4,
-    2026-12-12):off 态七键。index 必须给合法字典——ResolverOut.index
-    是必填的 ResolverIndexOut,传 None 构造就抛 ValidationError(评审人
-    实测,D4 复审建议改4);值取折索引的实时 stats(),与 /api/db-status
-    在同一部署下 resolver 块的 index 同形(索引还没折完就照实报
-    loading,不冒充 ready)。纯读内存(stats O(1))。"""
+    """解析器没接入时 build_lookup_key_out 的占位(修批2 建议改3;
+    #1100 建议改1,2026-12-15):off 态七键。index 必须给合法字典——
+    ResolverOut.index 是必填的 ResolverIndexOut,传 None 构造就抛
+    ValidationError(评审人实测,修批2 建议改3)。index 与 last_round
+    取自同一个折索引的实时值,和 _dns_round.status_snapshot 取这两样
+    的两行写法一致,所以同一部署下与 /api/db-status 的 off 态逐键
+    相同;以前 last_round 写死 None,盘上有旧轮记录时两处对不上
+    (D4 复审 review-report-D4-fix2 §8 建议改1)。索引还没读完就
+    照实报 loading,不冒充 ready。纯读内存(stats / last_round_summary
+    都是 O(1)),不读盘。"""
+    idx = _ipdb_dns_obs.get_default_index()
     return _resolver_out({"state": "off", "checked_at": None,
                           "next_round_at": None,
-                          "index": _ipdb_dns_obs.get_default_index().stats(),
-                          "last_round": None})
+                          "index": idx.stats(),
+                          "last_round": idx.last_round_summary()})
 
 
 def _result_has_evidence(result: dict) -> bool:
