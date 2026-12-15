@@ -121,6 +121,11 @@ export function ClassificationBlock({ type, ca, onFamilyNameClick, openFamilyNam
       {/* 汇总行在逐源行之上;details 为空(无逐源记录)时汇总键仍可能在场(存档
           章观测同例计入汇总,评审 #948 S-5),所以独立于 details.length 渲染 */}
       <DetailSummaryLine ca={ca} />
+      {(ca.same_publisher ?? []).map((g) => (
+        <div key={g.publisher} className="ml-3 mt-1 text-xs text-muted-foreground">
+          {t("classification.samePublisher", { sources: g.sources.join(", "), publisher: g.publisher })}
+        </div>
+      ))}
       {ca.details.length > 0 && (
         <div className="ml-3 mt-1 space-y-1">
           {ca.details.map((d, idx) => (

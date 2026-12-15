@@ -521,3 +521,35 @@ def test_fused_indicator_ids_match_old_key_endpoint(pub_client):
                        if o.get("type") == "indicator"
                        and o.get("x_classification_type") == ctype)
         assert obj["id"] == old_ind["id"]
+
+
+# ── #1059:同发布者归并反映进 STIX 出口 ──────────────────────────
+
+def test_stix_bundle_same_publisher_indicator(tmp_path, tiny_db, monkeypatch):
+    """同一网址被 threatfox+urlhaus(同属 abuse.ch)点名:融合 Indicator
+    x_corroborated False;原样块 x_ipradar_lookup 分类组里有
+    same_publisher。不断言 STIX 属性集合(红 → STIX 三文件零改动)。"""
+    from ipdb import _registry
+
+    key = "https://example.com/phish"
+    for name in ("threatfox", "urlhaus"):
+        src = next(s for s in _registry.sources() if s.name == name)
+        monkeypatch.setattr(
+            src, "query_key",
+            lambda k, _name=name: (
+                [{"classification_type": "c2-server", "verdict": "malicious",
+                  "reliability": 0.8, "confidence": 90}] if k == key else []))
+    c = TestClient(main.app, headers=SAME_ORIGIN)
+    r = c.get("/api/stix/bundle", params={"q": key})
+    assert r.status_code == 200
+    bundle = r.json()
+    indicators = [o for o in bundle["objects"]
+                  if o.get("type") == "indicator"]
+    # 融合 Indicator(带 x_corroborated)与逐源证据 Indicator 不混;
+    # 不断言 STIX 属性集合。
+    fused = [i for i in indicators if "x_corroborated" in i]
+    assert fused
+    assert all(i["x_corroborated"] is False for i in fused)
+    key_out = bundle_objects_report(bundle)["x_ipradar_lookup"]
+    cls = key_out["result"]["classifications"]["c2-server"]
+    assert [g["publisher"] for g in cls["same_publisher"]] == ["abuse.ch"]

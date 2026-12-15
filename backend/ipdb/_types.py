@@ -136,7 +136,7 @@ class LookupResult:
     org_name: Optional[MergedField] = None  # 注册组织名(per-IP 标量;rir_abuse 2026-10-18,rir_org 第二证人 #949 票 2 平局 rir_abuse 胜;≠ as_org 路由层组织;无证人 None 同缺席语义)
     asof: float | None = None             # F2/S37 时钟锚(epoch 秒):threat_summary 重融合按锚刻衰减;None = 墙钟(默认逐位不变)
 
-    def threat_summary(self) -> dict:
+    def threat_summary(self, *, by_publisher: bool = False) -> dict:
         """Fused single-view verdict: the worst detected group's verdict by
         precedence (module-level VERDICT_PRECEDENCE above; #515 收口后与组判定
         同一份表). Top-level confidence is NOT the worst group's own score —
@@ -160,6 +160,13 @@ class LookupResult:
         同底)。纯展示口径,不进评分、不随置信度走;网页徽标读这个
         源数、随 /api/query 的 threat 字段出海,CSV、fail2ban 读的
         是同一个置信度。
+        键侧 by_publisher=True 时(#1059,评审 P2-6):不从各组取并集,
+        直接从顶层池化去重池取,与分类组过同一道同发布者去重,徽标数才
+        和「已印证」对得上;IP 侧 by_publisher=False 走上面的老路,逐字节不变。
+
+        by_publisher(#1059):键侧传真 —— 顶层池化与分类组过同一道同
+        发布者去重,不然徽标数(first_hand_source_count)与各组的
+        「已印证」对不上;缺省关,IP 侧逐位不变。
         """
         detected = [v for v in self.classifications.values() if v.detected]
         # 第一手指控源(#576 返工):逐 detected 指控组调 first_hand_votes
@@ -170,14 +177,16 @@ class LookupResult:
         # KeyError 面)。asof 锚与下方重融合池同款 _now,提前算一次共用。
         _now = _lo.asof_to_now(self.asof)
         first_hand: set[str] = set()
-        for v in self.classifications.values():
-            if v.detected and v.verdict in _ACCUSING:
-                first_hand.update(_lo.first_hand_votes(
-                    ((d["source"], d["reliability"], d.get("first_seen"),
-                      v.type, d.get("last_seen"))   # 末位 last_seen(#523)
-                     for d in v.details
-                     if d.get("verdict") in _ACCUSING),
-                    now=_now))
+        if not by_publisher:
+            # 逐 detected 指控组调 first_hand_votes(IP 侧,缺省路径):
+            for v in self.classifications.values():
+                if v.detected and v.verdict in _ACCUSING:
+                    first_hand.update(_lo.first_hand_votes(
+                        ((d["source"], d["reliability"], d.get("first_seen"),
+                          v.type, d.get("last_seen"))   # 末位 last_seen(#523)
+                         for d in v.details
+                         if d.get("verdict") in _ACCUSING),
+                        now=_now, by_publisher=by_publisher))
         if detected:
             worst = min(detected, key=lambda v: VERDICT_PRECEDENCE.get(v.verdict, 99))
             verdict = worst.verdict
@@ -201,11 +210,17 @@ class LookupResult:
                  if v.verdict in _ACCUSING
                  for d in v.details
                  if d.get("verdict") in _ACCUSING),
-                now=_now)
+                now=_now, by_publisher=by_publisher)
             # 池非空 ⟹ dedup 非空(现行谱系表下最强非 derived 源必存活,
             # 不会被剔除),以 deduped 判空与旧 if pool: 等价
             if deduped:
                 confidence = _lo.assertion_confidence([c for _, c in deduped])
+                if by_publisher:
+                    # #1059 顶层徽标合起来算:池化后的同发布者去重池直接
+                    # 取第一手名。逐组各算再取并集会把同发布者跨组成员
+                    # (threatfox 在 c2 组、urlhaus 在另一组)数成两个,
+                    # 与各组「已印证」对不上。
+                    first_hand = set(_lo._first_hand_names(deduped))
             else:
                 # 空池边界:detected 但无指控证据(纯存档组/无 details 的旧载荷)
                 # → 沿用现行选角(worst-first 组内 max,informational 组参与),
@@ -229,7 +244,7 @@ class LookupResult:
             "first_hand_source_count": len(first_hand),
         }
 
-    def to_dict(self) -> dict:
+    def to_dict(self, *, by_publisher: bool = False) -> dict:
         return {
             "ip": self.ip,
             "country": _field_to_dict(self.country),
@@ -247,9 +262,9 @@ class LookupResult:
                          if self.org_name is not None else None),
             "ip_range": _field_to_dict(self.ip_range),
             "is_isp": self.is_isp,
-            "threat": self.threat_summary(),
+            "threat": self.threat_summary(by_publisher=by_publisher),
             "classifications": {
-                k: classification_to_dict(v)
+                k: classification_to_dict(v, by_publisher=by_publisher)
                 for k, v in self.classifications.items()
             },
             "attributes": {
@@ -262,10 +277,15 @@ class LookupResult:
         }
 
 
-def classification_to_dict(ca: ClassificationAssessment) -> dict:
+def classification_to_dict(ca: ClassificationAssessment, *,
+                           by_publisher: bool = False) -> dict:
     """分类组 → 出海字典（原 LookupResult.to_dict 内联字典原样搬出，#1041：
-    哈希行用同一个函数出组字典，键序不会出现两种）。键的顺序一个不换。"""
-    return {
+    哈希行用同一个函数出组字典，键序不会出现两种）。键的顺序一个不换：
+    老键序不动;新键(publishers / publisher_total / same_publisher)只在
+    键侧(by_publisher=True)且真归并(同一发布者真有两个以上源)时追加
+    在 sources 之后(#1059;数据类零新字段 —— STIX 登记门
+    destination_tables_complete 按数据类字段对账,加字段即扩契约)。"""
+    d = {
         "type": ca.type,
         "verdict": ca.verdict,
         "detected": ca.detected,
@@ -284,6 +304,16 @@ def classification_to_dict(ca: ClassificationAssessment) -> dict:
             _attribution_to_dict(s) for s in ca.sources
         ],
     }
+    if by_publisher:
+        groups = _lo.publisher_groups(s.source for s in ca.sources)
+        merged = [p for p, m in groups.items() if len(m) > 1]
+        if merged:   # 写键条件:只在真归并时写(#1059 裁决;所有者选
+                     # 「键行恒写」时,这一行换成 `if groups:`)
+            d["publishers"] = list(groups)
+            d["publisher_total"] = len(groups)
+            d["same_publisher"] = [{"publisher": p, "sources": groups[p]}
+                                   for p in merged]
+    return d
 
 
 def _attribution_to_dict(s: SourceAttribution) -> dict:

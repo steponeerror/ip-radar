@@ -299,8 +299,12 @@ def _has_malware_family(name) -> bool:
 
 def _assess_classification(
         group: list, *, asof: float | None = None,
-        score: bool = True) -> ClassificationAssessment:
-    """Assess one classification.type group of observations."""
+        score: bool = True,
+        by_publisher: bool = False) -> ClassificationAssessment:
+    """Assess one classification.type group of observations.
+
+    by_publisher(#1059):键侧传真 —— 指控池在转载去重之后再做同发布者
+    去重(同一发布者的几个源算一个证人);缺省关,IP 侧逐位不变。"""
     obs = group
     ctype = obs[0].classification_type
 
@@ -343,7 +347,7 @@ def _assess_classification(
             # 末位带 last_seen——时钟按 last_seen 可解析优先,退 first_seen
             ((o.source, o.reliability, o.first_seen, ctype, o.last_seen)
              for o in pool),
-            ctype, now=_now)
+            ctype, now=_now, by_publisher=by_publisher)
         confidence = _lo.assertion_confidence([c for _, c in deduped])
         # 已印证只数指控源(决策 8)。判式(#522,2026-11-28 丙口径,单一
         # 真源 _logodds.corroborated_after_dedup,评测重算同调一份):谱系
@@ -426,8 +430,10 @@ def _assess_classification(
 
 def assess_evidence(group: list) -> ClassificationAssessment:
     """只整理一组观测的证据，不算分（文件哈希不打分，#1041）：confidence None、
-    algorithm "none"；corroborated 这里恒 False，由调用方按源数另算。"""
-    return _assess_classification(group, score=False)
+    algorithm "none"；corroborated 这里恒 False，由调用方按源数另算。
+    by_publisher 写死 True(#1059):哈希行只在键侧出现,序列化面
+    (classification_to_dict 的三新键)照键侧口径走。"""
+    return _assess_classification(group, score=False, by_publisher=True)
 
 
 def group_observations(observations: list) -> dict[str, list]:
