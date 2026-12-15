@@ -513,6 +513,11 @@ SCAN_FILE_EXCEPTIONS: dict[str, str] = {
 
 # 说法级例外:该文件内匹配段从行里剔掉再扫(该说法放行,同行其余字面量照红)。
 SCAN_PHRASE_EXCEPTIONS: dict[str, tuple[tuple[str, str], ...]] = {
+    "scripts/contrast_scan.py": (
+        (r"\d+ 个情报源举报",
+         "H0 结论牌文案的夹具引用与哈希展开态自检串(#1045):「2 个情报源举报」"
+         "是渲染面要上屏的整句原文,N=2 随夹具冻结,非登记表源总数宣称。"),
+    ),
     "doc/GLOSSARY.md": (
         (r"≥2 个源被它包含比例",
          "eval「疑似共同上游」算法定义(≥2 是包含比例阈值),非源总数。"),
