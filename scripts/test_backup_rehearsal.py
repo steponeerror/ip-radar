@@ -179,6 +179,87 @@ def test_strkeys_family_not_in_sampling_pool(tmp_path: Path, monkeypatch):
     assert any("抽样池空" in f for f in fails), fails
 
 
+# ── 哈希留档族(#1046 H5)──
+
+
+def _make_retention_family(data_dir: Path, epoch: int, entries: int,
+                           count: int | None) -> Path:
+    """造一个哈希留档族(<data_dir>/hash-retention/index.lmdb.<epoch>):
+    stats 子库放 entries 条(键 = 算法 1 字节 + 摘要 + 源编号 2 字节,
+    值 = 定长 17 字节统计值,_layout._STATS_STRUCT 口径),evidence 子库
+    放 1 条,ptr + .count 旁证(count=None = 不写)。.count 写方是
+    _store.py:431-433 的 str(n_stats) = stats 子库条数。"""
+    root = data_dir / "hash-retention"
+    root.mkdir(parents=True, exist_ok=True)
+    base = root / "index.lmdb"
+    env_dir = root / f"index.lmdb.{epoch}"
+    env = lmdb.open(str(env_dir), map_size=1 << 20, subdir=True, max_dbs=2)
+    sdb = env.open_db(b"stats")
+    edb = env.open_db(b"evidence")
+    with env.begin(write=True, db=sdb) as txn:
+        for i in range(entries):
+            k = (bytes((1,)) + hashlib.sha256(f"h{i}".encode()).digest()
+                 + struct.pack(">H", i + 1))
+            txn.put(k, b"\x00" * 17)
+    with env.begin(write=True, db=edb) as txn:
+        txn.put(bytes((1,)) + hashlib.sha256(b"h0").digest()
+                + struct.pack(">H", 1), b'[{"e":1}]')
+    env.close()
+    (root / "index.lmdb.ptr").write_text(f"{epoch}\n")
+    if count is not None:
+        (root / "index.lmdb.count").write_text(f"{count}\n")
+    return base
+
+
+def test_retention_family_flagged(tmp_path: Path):
+    """families() 把 hash-retention/index.lmdb 族标 retention=True
+    (双判据:文件名 + 目录名;strkeys 不受影响)。"""
+    _make_retention_family(tmp_path, epoch=5, entries=2, count=2)
+    _make_strkeys_family(tmp_path, "threatfox.csv.strkeys.lmdb", epoch=1,
+                         entries=1, count=1)
+    fams = {f["base"].relative_to(tmp_path).as_posix(): f for f in br.families(tmp_path)}
+    assert fams["hash-retention/index.lmdb"]["retention"] is True
+    assert fams["threatfox.csv.strkeys.lmdb"]["retention"] is False
+
+
+def test_retention_family_count_reconciles(tmp_path: Path):
+    """留档族对账平:stats 子库逐键数 == .count(check_envs 零失败)。
+    变异 M2(留档族仍数主库)在此红:主库空,0 ≠ count。"""
+    _make_retention_family(tmp_path, epoch=5, entries=3, count=3)
+    opened, fails = br.check_envs(tmp_path)
+    assert fails == []
+    assert {f["base"].name: f["entries"] for f in opened} == {"index.lmdb": 3}
+
+
+def test_retention_family_count_mismatch_named_failure(tmp_path: Path):
+    """.count 故意写错 → 具名失败含「≠ env entries」(对账对留档族生效)。"""
+    _make_retention_family(tmp_path, epoch=5, entries=2, count=4)
+    opened, fails = br.check_envs(tmp_path)
+    assert len(fails) == 1 and "≠ env entries" in fails[0]
+    assert opened[0]["entries"] == 2
+
+
+def test_retention_family_not_in_sampling_pool(tmp_path: Path, monkeypatch):
+    """留档族不进 lookup 抽样池:只有留档族可抽时抽样池判空(键 = 算法
+    + 摘要 + 源编号,抽不出 IP;若实现漏排除,池非空 → 报「抽样不足」,
+    本条红)。env 还原写法照 strkeys 同款用例。"""
+    _make_retention_family(tmp_path, epoch=5, entries=2, count=2)
+    saved = {k: os.environ.get(k) for k in ("IP_RADAR_DATA_DIR",
+                                           "IP_RADAR_POOL_CHILD")}
+    sys_path = list(sys.path)
+    try:
+        fails = br.lookup_probe(tmp_path, samples=5, seed=1,
+                                opened=br.check_envs(tmp_path)[0])
+    finally:
+        sys.path[:] = sys_path
+        for k, v in saved.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+    assert any("抽样池空" in f for f in fails), fails
+
+
 # ── 反查索引子库(#1031 K1)──
 
 

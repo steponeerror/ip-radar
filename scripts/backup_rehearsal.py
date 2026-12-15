@@ -57,7 +57,12 @@ def families(data_dir: Path) -> list[dict]:
     布局(_sources/_lmdb.py,禁 with_suffix)。非 IP 键库族(#981 B2:
     base 以 `.strkeys.lmdb` 结尾)打 strkeys=True 标记;entries 对 .count
     对账对它照常生效(单库,无 payloads 登记键,逐键数即行数;反查索引
-    子库的登记记录同样跳过,#1031)。"""
+    子库的登记记录同样跳过,#1031)。哈希留档族(#1046 H5:base 名为
+    index.lmdb 且目录名为 hash-retention,双判据防别的库将来也叫
+    index.lmdb)打 retention=True 标记;它的库键 = 算法 1 字节 + 摘要
+    + 源编号 2 字节(_layout.py 的 hash_key),抽不出 IP,抽样池排除
+    (与 strkeys 同款待遇但语义不同——键宽、子库形状、对账口径都不
+    同,不合用一个布尔)。"""
     out = []
     for ptr in sorted(data_dir.rglob("*.lmdb.ptr")):
         base = ptr.parent / ptr.name[:-len(".ptr")]
@@ -68,6 +73,8 @@ def families(data_dir: Path) -> list[dict]:
             "count_path": Path(f"{base}.count"),
             "v6": base.name.endswith(".v6.lmdb"),
             "strkeys": base.name.endswith(".strkeys.lmdb"),
+            "retention": (base.name == "index.lmdb"
+                          and base.parent.name == "hash-retention"),
         })
     return out
 
@@ -101,21 +108,37 @@ def check_envs(data_dir: Path) -> tuple[list[dict], list[str]]:
             fails.append(f"{label}: env 打不开({e})")
             continue
         try:
-            # 主库实键数逐键游标数(排除 payloads 命名子库的登记记录,键字面
-            # b"payloads" 8 字节,与 4/16 字节 IP 键不可能撞):不用 stat()-1——
-            # .count 写方同律减 1(_sources/_lmdb.py:830),但那支 premised on
-            # 提交 env 恒带 payloads 子库;演练面对的目录可能来自任意历史纪元,
-            # 逐键数才是无前提的对账口径。键序 memcmp,IP 键 4/16 字节定长。
-            # 键库族(#1031 起)还要跳过反查索引子库的登记记录:键字面
-            # b"revindex"(= ipdb._revindex.REVINDEX_DB_NAME,两处要一起改;
-            # 这里不 import ipdb——本函数在数据目录环境变量设好之前就可能
-            # 被调用,import ipdb 会把数据目录路径定下来,conftest.py:15-21 注)
-            n_keys = 0
-            with env.begin() as txn:
-                cur = txn.cursor()
-                for k, _ in cur:
-                    if k != b"payloads" and k != b"revindex":
+            if fam["retention"]:
+                # 留档族(#1046 H5):主库是空的,数据全在 stats/evidence
+                # 两个命名子库(_index.py:29-30);.count 写的是 stats 子库
+                # 条数(_store.py:431-433 写 str(n_stats)),故对账数 stats
+                # 子库逐键,与 .count 对。open_readonly 的 max_dbs=2 正好
+                # 放下两个子库。子库打不开(open_db 抛错)= 具名失败。
+                n_keys = 0
+                with env.begin() as txn:
+                    try:
+                        sdb = env.open_db(b"stats", txn=txn)
+                    except lmdb.Error as e:
+                        fails.append(f"{label}: stats 子库打不开({e})")
+                        continue
+                    for _k, _v in txn.cursor(db=sdb):
                         n_keys += 1
+            else:
+                # 主库实键数逐键游标数(排除 payloads 命名子库的登记记录,键字面
+                # b"payloads" 8 字节,与 4/16 字节 IP 键不可能撞):不用 stat()-1——
+                # .count 写方同律减 1(_sources/_lmdb.py:830),但那支 premised on
+                # 提交 env 恒带 payloads 子库;演练面对的目录可能来自任意历史纪元,
+                # 逐键数才是无前提的对账口径。键序 memcmp,IP 键 4/16 字节定长。
+                # 键库族(#1031 起)还要跳过反查索引子库的登记记录:键字面
+                # b"revindex"(= ipdb._revindex.REVINDEX_DB_NAME,两处要一起改;
+                # 这里不 import ipdb——本函数在数据目录环境变量设好之前就可能
+                # 被调用,import ipdb 会把数据目录路径定下来,conftest.py:15-21 注)
+                n_keys = 0
+                with env.begin() as txn:
+                    cur = txn.cursor()
+                    for k, _ in cur:
+                        if k != b"payloads" and k != b"revindex":
+                            n_keys += 1
         finally:
             env.close()
         opened.append({**fam, "entries": n_keys})
@@ -155,9 +178,11 @@ def lookup_probe(data_dir: Path, samples: int, seed: int,
     # i%len(v4) 只抽字典序前 20 个 v4 族,其余 v4 与全部 v6 族永不入查
     # (#550 评审建议改1)。键 = 定长大端 start_ip;set_range 到随机键取
     # 首个 ≥ 键 = 均匀覆盖键空间的抽法。strkeys 族(#981 B2)不入池:
-    # 它的库键是 37 字节摘要(sha256 + NUL + 序号),抽不出 IP。
+    # 它的库键是 37 字节摘要(sha256 + NUL + 序号),抽不出 IP。留档族
+    # (#1046 H5)同样不入池:库键 = 算法 1 字节 + 摘要 + 源编号 2 字节。
     pool = [f for f in opened
-            if f["entries"] > 0 and not f.get("strkeys")]
+            if f["entries"] > 0 and not f.get("strkeys")
+            and not f.get("retention")]
     if not pool:
         return fails + ["抽样池空:无健康族可抽地址"]
     rng = random.Random(seed)
@@ -214,10 +239,12 @@ def lookup_probe(data_dir: Path, samples: int, seed: int,
     lmdb_n = sum(1 for s in registry.sources()
                  if getattr(s, "lmdb_backed", True))
     strkeys_n = sum(1 for f in opened if f.get("strkeys"))
+    retention_n = sum(1 for f in opened if f.get("retention"))
     print(f"-- lookup 抽样(seed={seed}): {ok_n}/{len(picked)} 成功,"
           f"其中 {with_evidence} 条带证人/陈述")
     print(f"-- 面对账: 注册表 LMDB 源 {lmdb_n} ↔ 镜像族 {len(opened)}"
-          f"(其中 strkeys 族 {strkeys_n} 个(不在抽样池)"
+          f"(其中 strkeys 族 {strkeys_n} 个、哈希留档族 {retention_n} 个"
+          "(不在抽样池)"
           ";供人比对;逐族 .count 键数对账在第 3 样已判)")
     return fails
 
