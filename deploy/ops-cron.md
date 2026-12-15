@@ -233,9 +233,11 @@ curl -X PUT http://127.0.0.1:8000/api/ops/agent-config \
   脚本核对三样(#550 评审建议改7 收紧后):①每族 `<base>.lmdb.ptr` 指向的纪元
   env 只读打开成功;②随机抽 20 个地址真查(v4/v6 族都入池,`ipdb._registry.load_db`
   + lookup,只读,全程 `IP_RADAR_POOL_CHILD=1`;查到的地址全不带证人/陈述判失败);
-  ③每族 `.count` 旁证与 LMDB env 实际键数逐一对账。另打印一行「注册表 LMDB 源数
-  ↔ 镜像族数」供人比对。尾行 `REHEARSAL ok` = 恢复路通;非零退出 = 有不达标项,
-  逐条具名。
+  ③每族 `.count` 旁证与 LMDB env 实际键数逐一对账。哈希留档索引族
+  (`hash-retention/index.lmdb`,#1046)算一族:对账数 `stats` 子库条数
+  与 `.count` 对,排除出随机抽样(它的键是哈希不是地址)。另打印一行
+  「注册表 LMDB 源数 ↔ 镜像族数」供人比对。尾行 `REHEARSAL ok` = 恢复路通;
+  非零退出 = 有不达标项,逐条具名。
 - **怎么恢复**:已验证的只有演练脚本的进程内查询(上面的脚本);容器级启动
   **没演练过**——要验证先把镜像目录拷一份、去掉只读再试(SQLite `:ro` 挂载下
   打不开,见 MANUAL「备份与恢复」):
