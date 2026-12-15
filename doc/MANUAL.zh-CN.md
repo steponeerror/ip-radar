@@ -79,7 +79,7 @@
 
 ![恶意查询:判定、逐类型标签、逐字段置信度](../assets/manual/02-result-malicious.png)
 
-**Tags** 单元格装着命中的分类类型(`Abuse reports · Spam · Blacklist · Scanner · … · C2·cobalt_strike`)、指控的第一手独立源数(`14src` —— 转载别人清单的派生聚合器不重复点票)、有没有哪个分类组里是存档式目击(`incl. archive` = 那组里是 informational(存档式)记录——只报告目击、不作指控,只展示不计分,与新旧无关),以及源报出过的恶意软件家族。
+**Tags** 单元格装着命中的分类类型(`Abuse reports · Spam · Blacklist · Scanner · … · C2·cobalt_strike`)、指控的第一手独立源数(`14src` —— 转载别人清单的派生聚合器不重复点票;同一家发布者的几个源也只算一票,现在:abuse.ch 的 ThreatFox 和 URLhaus,只对域名、URL、文件哈希的查询生效)、有没有哪个分类组里是存档式目击(`incl. archive` = 那组里是 informational(存档式)记录——只报告目击、不作指控,只展示不计分,与新旧无关),以及源报出过的恶意软件家族。
 
 ![干净查询:benign 判定、地理/ASN 富化](../assets/manual/03-result-clean.png)
 
@@ -155,7 +155,7 @@
 }
 ```
 
-值得记住的字段:`corroborated`(至少两个互不相干的非聚合器、且对分数有正贡献的源同意;聚合器之间、可靠性 0.5 的源不算票)、`reporter_total`(源统计人工举报数时的合计)、`verdict_conflict`(源在方向上真吵架——一个说恶意另一个说良性)、`malware_names`(家族,如 `win.cobalt_strike`)、`native_confidence` / `native_categories` / `tags` / `extra`(上游自己的标签原样保留——翻成共享词表的过程零损失)。逐源明细上方有一条汇总行,把各源说的话合并且不重复:去重后的恶意软件家族(归一词元)、最早首见、最晚末见(`detail_families` / `detail_first_seen` / `detail_last_seen`);下方的逐源明细照旧完整保留。
+值得记住的字段:`corroborated`(至少两个互不相干的非聚合器、且对分数有正贡献的源同意;聚合器之间、可靠性 0.5 的源不算票;同一家发布者算一家,只在域名、URL、文件哈希的查询生效,真有归并时结果行会带 `same_publisher` 指明哪几家同属哪家)、`reporter_total`(源统计人工举报数时的合计)、`verdict_conflict`(源在方向上真吵架——一个说恶意另一个说良性)、`malware_names`(家族,如 `win.cobalt_strike`)、`native_confidence` / `native_categories` / `tags` / `extra`(上游自己的标签原样保留——翻成共享词表的过程零损失)。逐源明细上方有一条汇总行,把各源说的话合并且不重复:去重后的恶意软件家族(归一词元)、最早首见、最晚末见(`detail_families` / `detail_first_seen` / `detail_last_seen`);下方的逐源明细照旧完整保留。
 
 ### 属性与短路
 

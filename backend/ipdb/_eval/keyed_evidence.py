@@ -25,6 +25,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from .. import _keys, _revindex
+from .. import _logodds as _lo
 from .._paths import data_dir as _data_dir
 from .._sources import _lmdb
 from .accusation import is_accusation
@@ -42,14 +43,25 @@ KIND_ORDER = ("domain", "url", "md5", "sha1", "sha256", "sha512")
 # 绝不许加进 config.LINEAGE_CLUSTERS——那张表是「派生源家族」表,IP 一侧
 # 五处读数吃它,加了会改掉 IP 读数(test_eval_config.py 钉不住这一点,
 # 靠 git diff origin/master -- config.py exclusive.py 为空自证)。
-SAME_OPERATOR_GROUPS = (("threatfox", "urlhaus"), ("netapi", "netapi_domains"))
+# #1059 起常量换函数 same_operator_groups():组清单改读源类 publisher
+# 声明灌好的 _logodds.SOURCE_PUBLISHERS(单一出处,不再两处手抄);
+# 五个读取点(:564/:571/:675/:722/:890 一带)全部改调函数。
+def same_operator_groups() -> tuple[tuple[str, ...], ...]:
+    """同运营方组(#1059 起读源类 publisher 声明灌好的表,单一出处):
+    每组 = 同一发布者下的已登记源名(排序),只收两个成员以上的组,
+    组间按元组排序。内容与之前的常量相同——netapi 那一对靠
+    netapi_domains.py 声明 publisher = "netapi" 保住(#1069)。"""
+    return tuple(sorted(
+        tuple(m) for m in _lo.publisher_groups(_lo.SOURCE_PUBLISHERS).values()
+        if len(m) > 1))
 
 # 每一组的裁决状态(P1-2;键 = SAME_OPERATOR_GROUPS 的组元组,一字不差):
 # threatfox+urlhaus 只是评估侧暂行试算,等所有者在 #1030 / #1036 裁;
 # netapi+netapi_domains 是 #1069 立项时所有者已裁的。
 SAME_OPERATOR_META = {
     ("threatfox", "urlhaus"):
-        "评估侧暂行试算(同属 abuse.ch,待所有者在 #1030 / #1036 裁决)",
+        "键这一侧已裁(#1059,源类声明 abuse.ch,打分算一个证人);"
+        "IP 一侧和印证增益仍待 #1030 第 3 件",
     ("netapi", "netapi_domains"):
         "已裁(#1069 立项裁决,同属 NetAPI)",
 }
@@ -561,14 +573,14 @@ def _operators_for_kind(names, kinds_accused, kind: str) -> list:
     将来 netapi_domains 单独在池),按该源自己的名字出表,不冠合并名、
     行内也不写同运营方备注。脚注③仍列全表规则与各自裁决状态。"""
     ops: list = []
-    for group in SAME_OPERATOR_GROUPS:
+    for group in same_operator_groups():
         members = [m for m in group if m in names]
         active = [m for m in members if kinds_accused.get(m, {}).get(kind)]
         if len(active) >= 2:
             ops.append(("+".join(sorted(group)), list(group)))
         else:
             ops.extend((m, [m]) for m in members)
-    seen = {m for g in SAME_OPERATOR_GROUPS for m in g}
+    seen = {m for g in same_operator_groups() for m in g}
     ops.extend((n, [n]) for n in names if n not in seen)
     return ops
 
@@ -672,7 +684,7 @@ def build_scorecard(states, *, now, benign=None,
             # 有指控数据)才写「同运营方:…」;单员出表不写。
             note = ""
             if own_op != s["source"]:
-                group = next(g for g in SAME_OPERATOR_GROUPS
+                group = next(g for g in same_operator_groups()
                              if s["source"] in g)
                 note = (
                     "同运营方:" + ", ".join(m for m in sorted(group)
@@ -719,7 +731,7 @@ def build_scorecard(states, *, now, benign=None,
         "same_operator": [
             {"group": list(g),
              "status": SAME_OPERATOR_META.get(g, "状态未标注")}
-            for g in SAME_OPERATOR_GROUPS],
+            for g in same_operator_groups()],
         "missing_lists": missing,
         "benign_lists": benign_note,
         "gate_note": GATE_NOTE,
@@ -887,7 +899,7 @@ def run_overlap_probe(registry, feed_path, *, seed=DEFAULT_SEED,
         "same_operator": [
             {"group": list(g),
              "status": SAME_OPERATOR_META.get(g, "状态未标注")}
-            for g in SAME_OPERATOR_GROUPS],
+            for g in same_operator_groups()],
         "missing_lists": list(benign["missing"]),
         "benign_lists": "ok" if not benign["error"] else benign["error"],
         "gate_note": GATE_NOTE,

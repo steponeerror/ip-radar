@@ -203,6 +203,12 @@ class SourceBase:
     # ②状态面 —— Registry.source_info 把它带出(health.ip_rows);
     # ③验收面 —— ipdb._eval --sentinel 按它分派键探针/IP 哨兵。
     ip_rows: bool = True
+    # 发布者声明(#1059):同一个发布者的几个源,打分时算一个证人。空串 =
+    # 用源名(每家自成一家)。值写运营方名(threatfox / urlhaus 写
+    # "abuse.ch")或另一个已登记的源名(netapi_domains 写 "netapi")。
+    # 消费 = _registry 启动灌装 _logodds.SOURCE_PUBLISHERS(键侧计分去重 +
+    # 评估侧同运营方分组);校验在 _registry._apply_publishers。
+    publisher: str = ""
 
     def __init_subclass__(cls, **kwargs):
         super().__init_subclass__(**kwargs)

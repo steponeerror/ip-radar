@@ -89,6 +89,10 @@ export interface ClassificationAssessment {
   detail_last_seen?: string | null;
   details: ClassificationDetail[];
   sources: SourceAttribution[];
+  // 同发布者归并(#1059):后端只在键侧、且真归并时带;IP 行不带。
+  publishers?: string[];
+  publisher_total?: number;
+  same_publisher?: { publisher: string; sources: string[] }[];
 }
 
 export interface ThreatSummary {

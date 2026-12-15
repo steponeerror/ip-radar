@@ -103,6 +103,7 @@
   "classification.detected": "Detected",
   "classification.notDetected": "Not detected",
   "classification.reporters": "{n} reporters",
+  "classification.samePublisher": "{sources} are published by {publisher} and count as one witness",
   "classification.summaryFamilies": "Families",
   "classification.summaryFirstLast": "First seen — Last seen",
   "column.algo": "Algorithm",
