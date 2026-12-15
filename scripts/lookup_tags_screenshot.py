@@ -6,6 +6,7 @@
 # 运行:cd frontend && npm run build && python3 scripts/lookup_tags_screenshot.py
 # 工件四件(报告引用,不提交):66.249.70.136 + 104.16.0.1 各亮/暗 1440。
 import sys
+import urllib.request
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -23,8 +24,21 @@ IPS = "66.249.70.136\n104.16.0.1"
 def proxy_api(route):
     """/api/* → 演示站同名路径(只换 host,注入冒烟头,其余透传)。"""
     path = urlparse(route.request.url).path
-    resp = route.fetch(url=DEMO + path, headers=INJECTED_HEADERS)
-    route.fulfill(response=resp)
+    if path == "/api/events":
+        # #1124:任务面 SSE 不能透传(urllib read() 会在流上永久阻塞),
+        # 回填空流(同 build_handle_api 形状)
+        return route.fulfill(content_type="text/event-stream", body="")
+    # Vibium 无 route.fetch(#1124):改 urllib 带注入头自取真实响应再回填;
+    # method/post_data 必须透传(query/stream 是 POST,Playwright 的
+    # route.fetch 会沿用,urllib 缺省 GET → 演示站 405,行永远不上屏)
+    req = urllib.request.Request(DEMO + path,
+                                 data=route.request.post_data,
+                                 headers=INJECTED_HEADERS,
+                                 method=route.request.method)
+    with urllib.request.urlopen(req, timeout=120) as upstream:
+        route.fulfill(status=upstream.status,
+                      content_type=upstream.headers.get("Content-Type"),
+                      body=upstream.read().decode("utf-8"))
 
 
 def shot(page, theme, name):
@@ -33,8 +47,8 @@ def shot(page, theme, name):
     page.goto(f"http://127.0.0.1:{PORT}/")
     page.fill("#ips", IPS)
     page.click("button[type=submit]")
-    page.wait_for_selector("text=66.249.70.136", timeout=120000)
-    page.wait_for_selector("text=104.16.0.1", timeout=120000)
+    page.find(text="66.249.70.136", timeout=120000)
+    page.find(text="104.16.0.1", timeout=120000)
     page.wait_for_timeout(500)  # 行进场动画(row-in)消停
     page.screenshot(path=str(OUT_DIR / name), full_page=True)
     print(f"saved {OUT_DIR / name}")

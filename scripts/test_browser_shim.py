@@ -1,0 +1,487 @@
+# scripts/_browser.py 垫层单测(#1124 第一刀)。
+# 全程用假 Vibium 桩(monkeypatch scripts._browser._vibium),不起真浏览器。
+# 钉什么:
+# - launch 缺省 headless=True(Vibium 缺省有头,红线);
+# - executable_path 收下但忽略 + UserWarning;
+# - new_page 的 viewport / color_scheme 真被下发(set_viewport / emulate_media);
+# - new_context(locale=...) 抛 NotImplementedError;
+# - Playwright 专有选择器(:has-text( / :text( / text= 前缀)抛 ValueError;
+# - route 处理器收到垫层 Route,fulfill(SSE 空流)参数透传给 Vibium;
+# - route.continue_(headers=) 改头续传透传;
+# - screenshot(path=) 拿 bytes 自写盘;
+# - get_by_role(exact=True) 按全串文本过滤;
+# - locator(...).first / nth / count / input_value / get_attribute;
+# - page.on 事件名映射(console/pageerror/response)。
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import _browser
+from _browser import sync_playwright, DEFAULT_VIEWPORT
+
+
+class FakeEl:
+    def __init__(self, text="", attrs=None, visible=True, value=""):
+        self._text = text
+        self._attrs = attrs or {}
+        self._visible = visible
+        self._value = value
+        self.calls: list = []
+
+    def inner_text(self):
+        return self._text
+
+    def text(self):
+        return self._text
+
+    def is_visible(self):
+        return self._visible
+
+    def value(self):
+        return self._value
+
+    def get_attribute(self, name):
+        return self._attrs.get(name)
+
+    def click(self, timeout=None):
+        self.calls.append(("click", timeout))
+
+    def fill(self, v, timeout=None):
+        self.calls.append(("fill", v))
+
+    def find(self, **kw):
+        raise AssertionError(f"unexpected chained find: {kw}")
+
+
+class FakePage:
+    """假 Vibium Page:只实现垫层用到的面。"""
+    def __init__(self):
+        self.viewport_set = []
+        self.emulated = []
+        self.find_calls = []
+        self.find_all_calls = []
+        self.route_calls = []
+        self.on_calls = {}
+        self.screenshots = []
+        self.evals = []
+        self.inits = []          # context 级 init script
+        self.waits = []
+        self.load_waits = []
+        self.gos = []
+        self.style_added = []
+        self.keyboard = object()
+        self.mouse = object()
+        self.context = self
+
+    def go(self, url):
+        self.gos.append(url)
+
+    def wait_for_load(self, state, timeout=None):
+        self.load_waits.append((state, timeout))
+
+    def wait(self, ms):
+        self.waits.append(ms)
+
+    def set_viewport(self, size):
+        self.viewport_set.append(dict(size))
+
+    def emulate_media(self, **kw):
+        self.emulated.append(kw)
+
+    def find(self, **kw):
+        self.find_calls.append(kw)
+        return self._els[0] if self._els else FakeEl()
+
+    def find_all(self, **kw):
+        self.find_all_calls.append(kw)
+        return list(self._els)
+
+    def evaluate(self, expr):
+        self.evals.append(expr)
+        return "eval-result"
+
+    def route(self, pattern, handler):
+        self.route_calls.append((pattern, handler))
+
+    def on_console(self, fn):
+        self.on_calls.setdefault("console", []).append(fn)
+
+    def on_error(self, fn):
+        self.on_calls.setdefault("pageerror", []).append(fn)
+
+    def on_response(self, fn):
+        self.on_calls.setdefault("response", []).append(fn)
+
+    def on_request(self, fn):
+        self.on_calls.setdefault("request", []).append(fn)
+
+    def add_style(self, source):
+        self.style_added.append(source)
+
+    def screenshot(self, full_page=None, clip=None):
+        self.screenshots.append((full_page, clip))
+        return b"PNGBYTES"
+
+    def content(self):
+        return "<html></html>"
+
+    def reload(self):
+        pass
+
+    def close(self):
+        pass
+
+    def wait_for_function(self, js, timeout=None):
+        return "wff"
+
+    def add_init_script(self, script):
+        self.inits.append(script)
+
+
+class FakeVibRoute:
+    def __init__(self):
+        self.decision = None
+
+    @property
+    def request(self):
+        # Vibium 真身返回 dict(2026-12-15 实测 route handler 报
+        # 'dict' object has no attribute 'url');垫层包属性访问。
+        return {"url": "http://127.0.0.1:4173/api/sources",
+                "method": "GET", "headers": {"accept": "*/*"}}
+
+    def fulfill(self, **kw):
+        self.decision = ("fulfill", kw)
+
+    def continue_(self, **kw):
+        self.decision = ("continue", kw)
+
+    def abort(self):
+        self.decision = ("abort",)
+
+
+class FakeVibBrowser:
+    def __init__(self, page):
+        self._page = page
+        self.started = []
+        self.stopped = False
+
+    def new_page(self):
+        return self._page
+
+    def new_context(self):
+        return self
+
+    def stop(self):
+        self.stopped = True
+
+
+class FakeLauncher:
+    def __init__(self):
+        self.start_kwargs = None
+
+    def start(self, url=None, **kw):
+        self.start_kwargs = {"url": url, **kw}
+        return self._browser
+
+
+@pytest.fixture
+def env(monkeypatch):
+    fp = FakePage()
+    fp._els = []
+    browser = FakeVibBrowser(fp)
+    launcher = FakeLauncher()
+    launcher._browser = browser
+    fake = type("V", (), {"browser": launcher,
+                          "ElementNotFoundError": type("ENF", (Exception,), {}),
+                          "TimeoutError": type("TE", (Exception,), {})})
+    monkeypatch.setattr(_browser, "_vibium", fake)
+    return fp, browser, launcher
+
+
+def test_launch_defaults_headless(env):
+    fp, browser, launcher = env
+    with sync_playwright() as p:
+        b = p.chromium.launch()
+    assert launcher.start_kwargs == {"url": None, "engine": "chrome",
+                                     "headless": True}
+    assert isinstance(b, _browser.Browser)
+    assert not browser.stopped
+
+
+def test_launch_executable_path_ignored_with_warning(env):
+    fp, browser, launcher = env
+    with sync_playwright() as p:
+        with pytest.warns(UserWarning, match="忽略"):
+            p.chromium.launch(executable_path="/no/such/chromium")
+    assert launcher.start_kwargs["headless"] is True
+
+
+def test_new_page_viewport_and_color_scheme(env):
+    fp, browser, launcher = env
+    with sync_playwright() as p:
+        b = p.chromium.launch()
+        b.new_page(viewport={"width": 1440, "height": 900}, color_scheme="dark")
+    assert fp.viewport_set == [{"width": 1440, "height": 900}]
+    assert fp.emulated == [{"color_scheme": "dark", "reduced_motion": None}]
+
+
+def test_new_page_default_viewport_is_playwright_default(env):
+    fp, browser, launcher = env
+    with sync_playwright() as p:
+        b = p.chromium.launch()
+        b.new_page()
+    assert fp.viewport_set == [DEFAULT_VIEWPORT]
+    # color_scheme 未传则不下发(Vibium 缺省保留,不强行钉 light)
+    assert fp.emulated == []
+
+
+def test_new_context_locale_raises(env):
+    with sync_playwright() as p:
+        b = p.chromium.launch()
+        with pytest.raises(NotImplementedError, match="locale"):
+            b.new_context(locale="zh-CN")
+
+
+def test_context_viewport_applied_per_page(env):
+    fp, browser, launcher = env
+    with sync_playwright() as p:
+        b = p.chromium.launch()
+        ctx = b.new_context(viewport={"width": 800, "height": 600},
+                            color_scheme="light")
+        ctx.new_page()
+    assert fp.viewport_set == [{"width": 800, "height": 600}]
+    assert fp.emulated == [{"color_scheme": "light", "reduced_motion": None}]
+
+
+@pytest.mark.parametrize("sel", ["h4:has-text('关系')", "text=解析器未配置",
+                                 "button:text('x')"])
+def test_proprietary_selectors_raise_value_error(env, sel):
+    fp, browser, launcher = env
+    with sync_playwright() as p:
+        b = p.chromium.launch()
+        page = b.new_page()
+        with pytest.raises(ValueError, match="Vibium"):
+            page.wait_for_selector(sel)
+        with pytest.raises(ValueError, match="Vibium"):
+            page.locator(sel)
+        with pytest.raises(ValueError, match="Vibium"):
+            page.click(sel)
+
+
+def test_route_fulfill_sse_empty_stream(env):
+    fp, browser, launcher = env
+    vib_route = FakeVibRoute()
+    with sync_playwright() as p:
+        b = p.chromium.launch()
+        page = b.new_page()
+
+        def handle(route):
+            # SSE 空流(ops_screenshot_common 的 /events 面)
+            route.fulfill(content_type="text/event-stream", body="")
+        page.route("**/api/**", handle)
+    assert fp.route_calls[0][0] == "**/api/**"
+    fp.route_calls[0][1](vib_route)
+    assert vib_route.decision == ("fulfill", {"status": None, "headers": None,
+                                              "content_type": "text/event-stream",
+                                              "body": ""})
+
+
+def test_route_continue_with_merged_headers(env):
+    fp, browser, launcher = env
+    vib_route = FakeVibRoute()
+    with sync_playwright() as p:
+        b = p.chromium.launch()
+        page = b.new_page()
+        page.route("**/api/query/stream", lambda route: route.continue_(
+            headers={**route.request.headers, "x-bench": "1"}))
+    fp.route_calls[0][1](vib_route)
+    assert vib_route.decision == ("continue", {"headers": {"accept": "*/*",
+                                                           "x-bench": "1"}})
+
+
+def test_route_request_shape(env):
+    fp, browser, launcher = env
+    with sync_playwright() as p:
+        b = p.chromium.launch()
+        page = b.new_page()
+        seen = {}
+        page.route("**/api/**", lambda r: seen.update(
+            {"url": r.request.url, "method": r.request.method,
+             "headers": r.request.headers}))
+    fp.route_calls[0][1](FakeVibRoute())
+    assert seen == {"url": "http://127.0.0.1:4173/api/sources",
+                    "method": "GET", "headers": {"accept": "*/*"}}
+
+
+def test_screenshot_writes_bytes_to_path(env, tmp_path):
+    fp, browser, launcher = env
+    out = tmp_path / "sub" / "shot.png"
+    with sync_playwright() as p:
+        b = p.chromium.launch()
+        page = b.new_page()
+        data = page.screenshot(path=str(out), full_page=True)
+    assert data == b"PNGBYTES"
+    assert out.read_bytes() == b"PNGBYTES"
+    assert fp.screenshots == [(True, None)]
+
+
+def test_get_by_role_exact_filters_by_full_text(env):
+    fp, browser, launcher = env
+    fp._els = [FakeEl("取消更换"), FakeEl("取消"), FakeEl("换一个")]
+    with sync_playwright() as p:
+        b = p.chromium.launch()
+        page = b.new_page()
+        loc = page.get_by_role("button", name="取消", exact=True)
+        assert loc.count() == 1
+        loc.click(timeout=5000)
+    assert any(kw.get("role") == "button" for kw in fp.find_all_calls)
+    clicked = [e for e in fp._els if e.calls]
+    assert clicked[0].calls == [("click", 5000)]
+    assert clicked[0]._text == "取消"
+
+
+def test_get_by_text_first_is_dom_first(env):
+    fp, browser, launcher = env
+    fp._els = [FakeEl("2.26.0.5"), FakeEl("2.26.0.5 detail")]
+    with sync_playwright() as p:
+        b = p.chromium.launch()
+        page = b.new_page()
+        page.get_by_text("2.26.0.5").first.click()
+    assert fp._els[0].calls and not fp._els[1].calls
+
+
+def test_locator_nth_count_get_attribute_input_value(env):
+    fp, browser, launcher = env
+    fp._els = [FakeEl("a", attrs={"aria-expanded": "true"}),
+               FakeEl("b", attrs={"aria-expanded": "false"}),
+               FakeEl("c")]
+    with sync_playwright() as p:
+        b = p.chromium.launch()
+        page = b.new_page()
+        loc = page.locator("button[aria-expanded]")
+        assert loc.count() == 3
+        assert loc.nth(1).get_attribute("aria-expanded") == "false"
+        assert loc.first.get_attribute("aria-expanded") == "true"
+        fp._els[0]._value = "x"
+        assert page.locator("#kws").input_value() == "x"
+
+
+def test_wait_for_selector_passes_css_and_timeout(env):
+    fp, browser, launcher = env
+    with sync_playwright() as p:
+        b = p.chromium.launch()
+        page = b.new_page()
+        page.wait_for_selector("[role=tab]", timeout=1234)
+    assert fp.find_calls == [{"css": "[role=tab]", "timeout": 1234}]
+
+
+def test_goto_wait_until_states(env):
+    fp, browser, launcher = env
+    with sync_playwright() as p:
+        b = p.chromium.launch()
+        page = b.new_page()
+        page.goto("http://x/", wait_until="domcontentloaded", timeout=45000)
+        page.goto("http://y/", wait_until="networkidle")
+    assert fp.gos == ["http://x/", "http://y/"]
+    # domcontentloaded 无额外 wait_for_load:vibium navigate 自等到 load
+    # (实测 go 返回时 readyState 已 complete);networkidle 只补 500ms 静置。
+    assert fp.load_waits == []
+    assert 500 in fp.waits
+
+
+def test_page_inner_text_uses_find(env):
+    fp, browser, launcher = env
+    fp._els = [FakeEl("body text")]
+    with sync_playwright() as p:
+        b = p.chromium.launch()
+        page = b.new_page()
+        assert page.inner_text("body") == "body text"
+    assert fp.find_calls == [{"css": "body"}]
+
+
+def test_element_evaluate_wraps_query_selector(env):
+    fp, browser, launcher = env
+    with sync_playwright() as p:
+        b = p.chromium.launch()
+        page = b.new_page()
+        el = page.wait_for_selector('button[type="submit"]', state="visible")
+        assert el.evaluate("el => el.getBoundingClientRect().height") == "eval-result"
+    expr = fp.evals[0]
+    assert "document.querySelector" in expr
+    assert "getBoundingClientRect().height" in expr
+
+
+def test_page_evaluate_with_arg_embeds_json(env):
+    fp, browser, launcher = env
+    with sync_playwright() as p:
+        b = p.chromium.launch()
+        page = b.new_page()
+        page.evaluate("(n) => n * 2", arg=21)
+    assert json.dumps(21) in fp.evals[0]
+
+
+def test_page_on_event_mapping(env):
+    fp, browser, launcher = env
+    with sync_playwright() as p:
+        b = p.chromium.launch()
+        page = b.new_page()
+        page.on("console", print)
+        page.on("pageerror", print)
+        page.on("response", print)
+        with pytest.raises(ValueError):
+            page.on("requestfailed", print)
+    assert set(fp.on_calls) == {"console", "pageerror", "response"}
+
+
+def test_add_init_script_goes_to_context(env):
+    fp, browser, launcher = env
+    with sync_playwright() as p:
+        b = p.chromium.launch()
+        page = b.new_page()
+        page.add_init_script("localStorage.setItem('k','v')")
+    assert fp.inits == ["localStorage.setItem('k','v')"]
+
+
+def test_chained_locator_get_by_role(env):
+    fp, browser, launcher = env
+    host = FakeEl("#zai")
+    made = []
+    def fake_find(**kw):
+        el = FakeEl("更换")
+        made.append(el)
+        return el
+    host.find = fake_find
+    with sync_playwright() as p:
+        b = p.chromium.launch()
+        page = b.new_page()
+        fp._els = [host]
+        page.locator("#zai-coding-cn").get_by_role("button", name="更换").click(timeout=5000)
+    assert made and made[0].calls == [("click", 5000)]
+
+
+def test_wait_for_timeout_and_fill_click(env):
+    fp, browser, launcher = env
+    fp._els = [FakeEl("ip")]
+    with sync_playwright() as p:
+        b = p.chromium.launch()
+        page = b.new_page()
+        page.wait_for_timeout(300)
+        page.fill("#ips", "1.2.3.4")
+        page.click("button[type=submit]")
+    assert fp.waits == [300]
+    assert fp.find_calls[0]["css"] == "#ips"
+    assert ("fill", "1.2.3.4") in fp._els[0].calls
+
+
+def test_color_scheme_pins_matchmedia_override_init_script(env):
+    # Vibium emulate_media 导航即重置(实测);垫层须同时登记 context 级
+    # init_script 重写 matchMedia 钉色板,否则暗色主题(#837 口径)会丢。
+    fp, browser, launcher = env
+    with sync_playwright() as p:
+        b = p.chromium.launch()
+        b.new_page(color_scheme="dark")
+    assert any("prefers-color-scheme" in s and "'dark'" in s for s in fp.inits)
+    assert fp.emulated == [{"color_scheme": "dark", "reduced_motion": None}]

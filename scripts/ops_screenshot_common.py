@@ -9,7 +9,8 @@ from functools import partial
 from http.server import HTTPServer, SimpleHTTPRequestHandler
 from pathlib import Path
 
-from playwright.sync_api import sync_playwright
+# #1124 第一刀:Playwright → Vibium(垫层 _browser.py 提供同形 sync_playwright)
+from _browser import sync_playwright
 
 DIST = Path(__file__).resolve().parents[1] / "frontend" / "dist"
 
@@ -46,6 +47,7 @@ _DEFAULTS = {
     "/ops/ledger": {"text": LEDGER},
     "/ops/packages": {"packages": PKGS},
     "/ops/precedents": {"precedents": []},
+    "/ops/items": {"items": []},
     "/version": VERSION,
     "/sources": [],
     "/eval/model": {"latest": None},
