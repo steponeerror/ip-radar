@@ -181,3 +181,69 @@ test("v2 全链 PROBE→CLOSE(run-health.mjs 子进程):工件形状/gates 十�
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+// ── 哈希留档落后读数(#1046 H5)──
+// retentionLagReading = steps.mjs 导出的纯函数(PROBE 步内调用;OPS_DATA_DIR
+// 侧 cron 已设 deploy/ops-cron-v2.sh:80)。报告行装配由 round-report.test.mjs 钉。
+const { retentionLagReading } = await import(
+  path.join(V2, "..", "pipeline-core", "pipeline", "steps.mjs"));
+
+const H = 3600 * 1000;
+const iso = (msAgo) => new Date(Date.now() - msAgo).toISOString().replace(/\.\d+Z$/, "Z");
+
+test("retentionLagReading(#1046 H5):盘上无 _lag.json → file_present:false、PROBE 照常绿面", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ret-lag-"));
+  try {
+    assert.deepEqual(retentionLagReading(tmp), { file_present: false, over_24h: [] },
+      "文件缺是正常态(最后一个落后源恢复后 clear_lag 删文件)");
+    assert.deepEqual(retentionLagReading(undefined), { file_present: false, over_24h: [] },
+      "OPS_DATA_DIR 未设 = 数据目录未知,同无登记(不抛)");
+    fs.mkdirSync(path.join(tmp, "hash-retention"));
+    fs.writeFileSync(path.join(tmp, "hash-retention", "_lag.json"), "not-json{");
+    assert.deepEqual(retentionLagReading(tmp), { file_present: false, over_24h: [] },
+      "解不开 = 无落后登记(不炸 PROBE)");
+    fs.writeFileSync(path.join(tmp, "hash-retention", "_lag.json"), JSON.stringify([1, 2]));
+    assert.deepEqual(retentionLagReading(tmp), { file_present: false, over_24h: [] },
+      "顶层不是对象 = 无落后登记");
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+
+test("retentionLagReading(#1046 H5):登记 25 小时前 → over_24h 含它(报告行由 round-report.test 钉)", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ret-lag-"));
+  try {
+    fs.mkdirSync(path.join(tmp, "hash-retention"));
+    fs.writeFileSync(path.join(tmp, "hash-retention", "_lag.json"), JSON.stringify({
+      threatfox: { epoch: 3, at: iso(25 * H), error: "boom" },
+      urlhaus: { epoch: 9, at: iso(30 * H), error: "x" },
+    }));
+    const r = retentionLagReading(tmp);
+    assert.equal(r.file_present, true);
+    assert.equal(r.sources.length, 2);
+    assert.deepEqual(r.over_24h.sort(), ["threatfox", "urlhaus"]);
+    assert.ok(r.oldest_at && r.oldest_at.endsWith("Z"), `oldest_at=${r.oldest_at}`);
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+
+test("retentionLagReading(#1046 H5):登记 2 小时前 → 不进 over_24h(一次失败下一轮自愈不惊动报告)", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ret-lag-"));
+  try {
+    fs.mkdirSync(path.join(tmp, "hash-retention"));
+    fs.writeFileSync(path.join(tmp, "hash-retention", "_lag.json"), JSON.stringify({
+      threatfox: { epoch: 3, at: iso(2 * H), error: "boom" },
+    }));
+    const r = retentionLagReading(tmp);
+    assert.deepEqual(r.over_24h, []);
+    assert.equal(r.file_present, true);
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+
+test("retentionLagReading(#1046 H5):at 坏字符串 → 按「超时」计(证明不了它新,就当它老)", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ret-lag-"));
+  try {
+    fs.mkdirSync(path.join(tmp, "hash-retention"));
+    fs.writeFileSync(path.join(tmp, "hash-retention", "_lag.json"), JSON.stringify({
+      threatfox: { epoch: 3, at: "not-a-date", error: "boom" },
+    }));
+    assert.deepEqual(retentionLagReading(tmp).over_24h, ["threatfox"]);
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});

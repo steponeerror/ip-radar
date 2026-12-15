@@ -348,6 +348,11 @@ function healthWhatChecked(dir) {
       if (!(k in PROBE_BUCKET_CN) && (b[k] ?? 0) > 0) cells.push(`${b[k]} 个${k}`); // 未列桶名直出=不编译名
     }
     if (cells.length) lines.push(`- ${p.urls_n ?? p.attempted_n ?? "—"} 个订阅地址:${cells.join(",")}。 — 01-probe-summary.json`);
+    const rl = p.retention_lag;
+    if (rl?.over_24h?.length) { // #1046 H5:留档落后超 24 小时写一行;空=不加行(别刷屏)
+      const old = rl.oldest_at ? `(最老登记 ${rl.oldest_at})` : "";
+      lines.push(`- 哈希留档落后超过 24 小时:${rl.over_24h.join("、")}${old}。 — 01-probe-summary.json`);
+    }
   }
   const a = j(path.join(dir, "08-anchor-sweep.json"));
   const exits = j(path.join(dir, "08-anchor-sweep-exits.json"));
