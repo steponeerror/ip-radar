@@ -103,10 +103,11 @@ def check_envs(data_dir: Path) -> tuple[list[dict], list[str]]:
             continue
         try:
             # 主库实键数逐键游标数(排除 payloads 命名子库的登记记录,键字面
-            # b"payloads" 8 字节,与 4/16 字节 IP 键不可能撞):不用 stat()-1——
+            # b"payloads" 8 字节,与 4/5、16/17 字节 IP 键不可能撞):不用 stat()-1——
             # .count 写方同律减 1(_sources/_lmdb.py:830),但那支 premised on
             # 提交 env 恒带 payloads 子库;演练面对的目录可能来自任意历史纪元,
-            # 逐键数才是无前提的对账口径。键序 memcmp,IP 键 4/16 字节定长。
+            # 逐键数才是无前提的对账口径。键序 memcmp,IP 键 4/5、16/17 字节
+            # 定长(#575 后新格式尾带 plen 字节,已撤源旧纪元族仍 4/16 裸起点)。
             # 键库族(#1031 起)还要跳过反查索引子库的登记记录:键字面
             # b"revindex"(= ipdb._revindex.REVINDEX_DB_NAME,两处要一起改;
             # 这里不 import ipdb——本函数在数据目录环境变量设好之前就可能
@@ -190,9 +191,14 @@ def lookup_probe(data_dir: Path, samples: int, seed: int,
         # #1142:键长即格式标签(#575 后写侧键尾带 plen 字节,键 5/17 字节;
         # 已撤源旧纪元族仍为 4/16 字节裸起点)。两种都收,新格式截尾字节
         # 还原 IP;其它键长(payloads 8 字节登记键/异常)重抽不计样本。
-        if len(key) not in (key_w, key_w + 1):
+        # #1142 评审后:起点截取统一走 _lmdb.key_start(读侧一个概念一个
+        # 拼写,_sources/_lmdb.py 同一函数;旧格式原样返回,新格式去尾 plen
+        # 字节),再按族分宽判严格性 —— 起点段宽度 ≠ 本族键宽的键(payloads
+        # 8 字节登记键/异常键长)重抽不计样本,与原键长判定等价。
+        start = _lmdb.key_start(key)
+        if len(start) != key_w:
             continue  # 落在 payloads 登记键/异常键长:重抽,不计样本
-        picked.append(str(ipaddress.ip_address(key[:key_w])))
+        picked.append(str(ipaddress.ip_address(start)))
     if len(picked) < samples:
         fails.append(f"抽样不足: {len(picked)}/{samples}"
                      f"({tries} 次重抽仍拿不够合法数据键)")

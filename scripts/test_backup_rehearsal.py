@@ -23,6 +23,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from types import SimpleNamespace
+
 import lmdb
 import pytest
 
@@ -33,7 +35,8 @@ SCRIPT = Path(__file__).resolve().parent / "backup_rehearsal.py"
 
 
 def _make_family(data_dir: Path, name: str, epoch: int, keys: int,
-                 count: int | None, plen_tail: bool = True) -> Path:
+                 count: int | None, plen_tail: bool = True,
+                 start: int | None = None) -> Path:
     """造一族:<name>.lmdb.<epoch>/ 真 LMDB env + <name>.lmdb.ptr +
     <name>.lmdb.count 旁证(count=None = 不写旁证)。键格式默认 #575
     之后写侧现役新格式(_sources/_lmdb.py encode_key/encode_key6:起点
@@ -43,7 +46,8 @@ def _make_family(data_dir: Path, name: str, epoch: int, keys: int,
     (_sources/_lmdb.py)提交时主库含键字面 b"payloads" 的登记记录,
     .count 同律减 1 —— 夹具同形,「改回 stat() 计数」的变异才会红。"""
     key_w = 16 if name.endswith(".v6.lmdb") else 4
-    start = 0 if key_w == 16 else 10_000
+    if start is None:
+        start = 0 if key_w == 16 else 10_000
 
     def _key(i: int) -> bytes:
         k = (struct.pack(">QQ", 0, i) if key_w == 16
@@ -143,13 +147,31 @@ def test_missing_data_dir_fails_fast(tmp_path: Path):
 # ── lookup 抽样键长(#1142:#575 后写侧键尾带 plen 字节)──
 
 
-def _run_lookup_probe(tmp_path: Path, samples: int, seed: int):
+def _run_lookup_probe(tmp_path: Path, samples: int, seed: int,
+                      monkeypatch=None, sampled: list[str] | None = None):
     """在夹具目录上跑 lookup_probe 并还原进程 env/sys.path
-    (lookup_probe 会硬设 IP_RADAR_DATA_DIR / IP_RADAR_POOL_CHILD)。"""
+    (lookup_probe 会硬设 IP_RADAR_DATA_DIR / IP_RADAR_POOL_CHILD)。
+    传 monkeypatch 时把 ipdb._registry.lookup 换成记录参数的桩(不真查,
+    抽到的地址记进 sampled;真实查询腿由真镜像复跑覆盖,夹具造不出 70 源
+    registry)。lookup_probe 在 env 设好后 import ipdb._registry,同进程
+    同模块对象,先 patch 后调即可拦到。"""
     saved = {k: os.environ.get(k) for k in ("IP_RADAR_DATA_DIR",
                                            "IP_RADAR_POOL_CHILD")}
     sys_path = list(sys.path)
     try:
+        if monkeypatch is not None:
+            os.environ["IP_RADAR_DATA_DIR"] = str(tmp_path)
+            os.environ["IP_RADAR_POOL_CHILD"] = "1"
+            sys.path.insert(0, str(Path(__file__).resolve().parents[1]
+                                   / "backend"))
+            import ipdb._registry as registry  # noqa: PLC0415
+
+            def _stub(ip: str):
+                sampled.append(ip)
+                return SimpleNamespace(error=None,
+                                       classifications=("stub",), attributes=())
+            monkeypatch.setattr(registry, "lookup", _stub)
+            sys.path[:] = sys_path
         return br.lookup_probe(tmp_path, samples=samples, seed=seed,
                                opened=br.check_envs(tmp_path)[0])
     finally:
@@ -161,14 +183,27 @@ def _run_lookup_probe(tmp_path: Path, samples: int, seed: int):
                 os.environ[k] = v
 
 
-def test_new_format_keys_are_sampled(tmp_path: Path):
+def test_new_format_keys_are_sampled(tmp_path: Path, monkeypatch):
     """#1142 核心:#575 后写侧新格式键(v4 5 字节 / v6 17 字节,尾字节
     plen)必须能被抽到并还原成 IP —— 抽样不得因键长多 1 字节而拒收
-    (修复前:全拒收 → 抽样不足,本条红)。"""
-    _make_family(tmp_path, "alpha.csv.lmdb", epoch=7, keys=3, count=3)
+    (修复前:全拒收 → 抽样不足,本条红)。
+    钉死样本集(#1142 评审 P2):v4 族 start=0x71000000(首字节 0x71 ≥
+    b"payloads" 的 0x70),数据键整体排在登记键之后,set_range 落在登记键
+    的窗口最大化 —— seed 固定后 rng 序列确定,能稳定打到那条 8 字节
+    b"payloads" 登记键。「去掉键长判定」的变异会把它的前 4 字节 0x7061796c
+    还原成 112.97.121.108 计入样本,「不含 112.97.121.108」红;「把截取
+    写成 key[1:key_w+1]」的变异把所有样本错位一字节,不在样本集里,红。"""
+    _make_family(tmp_path, "alpha.csv.lmdb", epoch=7, keys=3, count=3,
+                 start=0x71000000)          # 数据键 113.0.0.0/1/2(新格式)
     _make_family(tmp_path, "beta.txt.v6.lmdb", epoch=2, keys=2, count=2)
-    fails = _run_lookup_probe(tmp_path, samples=4, seed=1)
+    sampled: list[str] = []
+    fails = _run_lookup_probe(tmp_path, samples=4, seed=1,
+                              monkeypatch=monkeypatch, sampled=sampled)
     assert not any("抽样不足" in f for f in fails), fails
+    # 夹具数据键:v4 = 113.0.0.0/1/2,v6 = ::/::1;登记键误切片 = 112.97.121.108
+    expected = {"113.0.0.0", "113.0.0.1", "113.0.0.2", "::", "::1"}
+    assert set(sampled) <= expected, sampled
+    assert "112.97.121.108" not in sampled, sampled
 
 
 def test_old_format_keys_still_sampled(tmp_path: Path):
