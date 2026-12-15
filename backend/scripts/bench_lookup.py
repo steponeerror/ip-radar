@@ -59,7 +59,7 @@ def _epochs() -> dict[str, int | None]:
         out[s.name] = read_ptr(base) if base is not None else None
     return out
 
-def _results(asof: int | None = None) -> dict[str, dict]:
+def _results(asof: int) -> dict[str, dict]:
     return {ip: lookup(ip, asof=asof).to_dict() for ip in IPS}
 
 # 快照超过这个天数只警告不拒绝:置信度衰减半衰期 60 天,秒级 asof 误差无害,
@@ -85,11 +85,13 @@ def main() -> int:
         snap_path = Path(args.compare)
         base = orjson.loads(snap_path.read_bytes())
         generated_at = base.get("generated_at")
-        if generated_at is None:
-            print("SNAPSHOT TOO OLD FORMAT: snapshot missing generated_at; "
-                  "re-run --snapshot to regenerate it (#1122)")
+        if not isinstance(generated_at, int):
+            print("SNAPSHOT TOO OLD FORMAT: snapshot missing/invalid "
+                  "generated_at; re-run --snapshot to regenerate it (#1122)")
             return 2
-        age_days = (time.time() - snap_path.stat().st_mtime) / 86400
+        # 用快照记录的生成时刻算年龄:mtime 会被 cp/mv/检出改写,
+        # generated_at 才是结果真正计算的时刻(#1122 P1-1)。
+        age_days = (time.time() - generated_at) / 86400
         if age_days > SNAPSHOT_MAX_AGE_DAYS:
             print(f"WARNING: snapshot is {age_days:.1f} days old "
                   f"(> {SNAPSHOT_MAX_AGE_DAYS}); data may have drifted")
