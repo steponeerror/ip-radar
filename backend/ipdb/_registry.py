@@ -149,6 +149,40 @@ def _apply_lineage_anchors(sources):
     _lo.LINEAGE_ANCHORS.update(anchors)
 
 
+def _apply_publishers(sources):
+    """#1059:SOURCE_PUBLISHERS 由源 class attr publisher 灌装(fill-in-place,
+    同 _apply_lineage_anchors)。每个已登记源都有一项:声明了用声明,没
+    声明用源名。写法错启动即炸(元数据契约同款 fail-loud;宁少算的反面
+    是不许静默漏):①非字符串 / 空 / 带首尾空白;②与源名不同的值只有
+    它自己一个源在用——同属一家的另一家没写或写岔了,这条声明不起任何
+    作用。不设运营方名单(中央抄一份会漂,同 DERIVED_SOURCES 的理由)。
+    失败路径不动表。"""
+    table: dict[str, str] = {}
+    for s in sources:
+        # 只把「没写」(空串)落回源名;()、0、None 这类假值是写岔了,要炸
+        # (评审 P2-3:`or s.name` 会把它们静默放行,`publisher = ()` 是现成的笔误形状)。
+        declared = getattr(s, "publisher", "")
+        if declared == "":
+            declared = s.name
+        if (not isinstance(declared, str) or not declared
+                or declared != declared.strip()):
+            raise RuntimeError(
+                f"发布者声明违规(source {s.name}): publisher 要写成不带"
+                f"首尾空白的非空字符串,拿到 {declared!r}")
+        table[s.name] = declared
+    users: dict[str, list[str]] = {}
+    for name, pub in table.items():
+        users.setdefault(pub, []).append(name)
+    for pub, names in sorted(users.items()):
+        if len(names) == 1 and pub != names[0]:
+            raise RuntimeError(
+                f"发布者声明违规(source {names[0]}): publisher {pub!r} "
+                f"只有它自己在用——同属一家的另一个源没写或写岔了;"
+                f"声明面见 _sources/_base.SourceBase.publisher")
+    _lo.SOURCE_PUBLISHERS.clear()
+    _lo.SOURCE_PUBLISHERS.update(table)
+
+
 def _apply_calibrated(path=None):
     """校准覆盖(spec 2026-08-29 §8):data/_calibrated.json 的 default 域
     覆盖 class attr 先验;其余域(country/asset key/classification type)
@@ -1156,7 +1190,10 @@ class Registry:
                                               inp.attributes),
                     inp, group_observations(inp.observations))
         res = self.fuse(inp, asof=asof)
-        payload = res.to_dict()
+        # #1059:键侧载荷带同发布者三新键(只在真归并时写出,见
+        # classification_to_dict);走到这行的只有非哈希键(哈希在上方
+        # 已分叉走 _hash_conclusion.conclude,自己的序列化面另传)。
+        payload = res.to_dict(by_publisher=True)
         return ({"key": key, "key_type": None, "raw": None,
                  "classifications": payload["classifications"],
                  "attributes": payload["attributes"],
@@ -1452,6 +1489,10 @@ class Registry:
         context = {"ip": ip, "addr": addr,
                    "country": field_values.get("country_code", {}),
                    "field_extras": field_extras}
+        # #1059:inp.addr 为 None 即键侧(lookup_key_with_input 用
+        # new_input(key, None) 建输入),同发布者去重只对键侧开;IP 侧
+        # (addr 非 None)恒 False,输出逐字节不变。
+        by_publisher = addr is None
 
         country = self._strategies["country_code"].merge(
             field_values.get("country_code", {}), context)
@@ -1547,7 +1588,8 @@ class Registry:
         # 这一份上派生;fuse 自己不再调它,分组规则只有 _merge 这一份。)
         groups = _merge_mod.group_observations(observations)
         classifications = {
-            ctype: _assess_classification(grp, asof=asof)
+            ctype: _assess_classification(grp, asof=asof,
+                                          by_publisher=by_publisher)
             for ctype, grp in groups.items()
         }
 
@@ -1721,6 +1763,7 @@ def build_default_registry() -> Registry:
         {s.name: s.reliability for s in sources})
     _apply_derived_sources(sources)
     _apply_lineage_anchors(sources)
+    _apply_publishers(sources)   # #1059:在 _apply_calibrated() 之前灌装
     _apply_calibrated()
     _inv: dict[str, list[str]] = {}
     for s in sources:

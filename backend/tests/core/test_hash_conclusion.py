@@ -345,3 +345,23 @@ def test_allowed_sources_scope_conclusion(tmp_path):
     assert set(res["classifications"]) == {"c2-server"}
     assert ([s["source"] for s in
              res["classifications"]["c2-server"]["sources"]] == ["keysrc"])
+
+
+# ── #1059:哈希侧同发布者算一个证人 ────────────────────────────────
+
+def test_same_publisher_hash_sources_count_once(tmp_path):
+    """threatfox+urlhaus(同属 abuse.ch)同列一哈希:举报源数 1、组
+    印证旗不亮、组带 same_publisher 指 abuse.ch。"""
+    a = _KeySrc(tmp_path, {HASH_KEY: [dict(EVIDENCE)]})
+    a.name = "threatfox"
+    a.filename = "threatfox.csv"
+    b = _KeySrc(tmp_path, {HASH_KEY: [dict(EVIDENCE)]})
+    b.name = "urlhaus"
+    b.filename = "urlhaus.csv"
+    reg = _registry_with(tmp_path, a, b)
+    res = reg.lookup_key(HASH_KEY)
+    assert res["conclusion"] == "malicious"
+    assert res["reporting_source_count"] == 1
+    cls = res["classifications"]["c2-server"]
+    assert cls["corroborated"] is False
+    assert [g["publisher"] for g in cls["same_publisher"]] == ["abuse.ch"]

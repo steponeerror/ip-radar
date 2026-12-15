@@ -73,6 +73,9 @@ class NetapiDomainsSource(Source):
                                         # midpoint chosen by main session)
     has_keys = True
     ip_rows = False                     # first genuine zero-IP-row source
+    # 与 IP 面的 netapi 同一发布者(NetAPI,#1069 立项裁决):评估侧同
+    # 运营方分组靠这行保住那一对(#1059)。
+    publisher = "netapi"
     authoritative_for = ()
     provenance_tier = "B"               # mixed source (review P1-2): sinkhole-ns
                                         # is NetAPI's own sinkhole observation,
