@@ -1130,31 +1130,97 @@ class Registry:
         形状不变(key / key_type=None / raw=None / classifications /
         attributes / threat / error 键序照旧)。"""
         inp = new_input(key, None, allowed_sources)
-        for source in self.enabled_sources():
-            if allowed_sources is not None and source.name not in allowed_sources:
-                continue
-            if not getattr(source, "has_keys", False):
-                continue      # 没有键库的源不参与,也不计数
-            try:
-                raw = source.query_key(key)
-            except Exception as e:
-                logger.warning(f"{source.name} query_key failed for {key}: {e}")
-                continue
-            if not raw:
-                continue
-            self.ingest(inp, source, raw)
+        # H3(#1044):哈希键才碰留档(设计稿 §4.2:只对 enabled_sources ∩
+        # allowed_sources 内的源取留档;非哈希键绝不调 reader,省一次 LMDB
+        # 环境开销)。键型在这里先认一次,下方哈希分叉复用同一结果。
+        key_info = _keys.recognize(key)
+        is_hash = key_info is not None and key_info.type == "hash"
+        now_ts = time.time() if is_hash else None
+        retention_pairs: list = []      # [(源名, 证据行, StatsValue)] 出海过的留档源
+        retention_reader = None         # 惰性开,用完即关(§0.3-1:每查开/关)
+        retention_broken = False        # 留档不可用:本查只告警一次、不再重试
+        try:
+            for source in self.enabled_sources():
+                if allowed_sources is not None and source.name not in allowed_sources:
+                    continue
+                if not getattr(source, "has_keys", False):
+                    continue      # 没有键库的源不参与,也不计数
+                try:
+                    raw = source.query_key(key)
+                except Exception as e:
+                    logger.warning(f"{source.name} query_key failed for {key}: {e}")
+                    continue
+                if not raw:
+                    if is_hash and not retention_broken:
+                        # 留档行挂点(#1044 H3,设计稿 §4.2 表):源现在不列、
+                        # 留档里有 → 由留档证据拼一条行 ingest 进观测(结论自
+                        # 动计入举报)。reader 每查惰性开/关(§0.3-1 已定稿;
+                        # 常驻会与 H2 主进程播种线程撞 py-lmdb 双开,_hook.py
+                        # 169-171 先例)。留档不可用只降级:一行 WARNING、本查
+                        # 不再重试,查询照常(设计稿 §4.2;RetentionUnavailable
+                        # 与 RetentionError 都接住,坏库绝不把查询打 500)。
+                        if retention_reader is None:
+                            from . import _hashretention   # 惰性:import 零副作用
+                            try:
+                                retention_reader = _hashretention.RetentionReader.open(
+                                    _hashretention.default_root())
+                            except (_hashretention.RetentionUnavailable,
+                                    _hashretention.RetentionError) as e:
+                                logger.warning(
+                                    f"hash retention unavailable for {key}: {e}")
+                                retention_broken = True
+                        if retention_reader is not None:
+                            try:
+                                hits = retention_reader.lookup(key)
+                                hit = _hashretention.source_retention(
+                                    hits, source.name)
+                            except (_hashretention.RetentionUnavailable,
+                                    _hashretention.RetentionError) as e:
+                                logger.warning(
+                                    f"hash retention unavailable for {key}: {e}")
+                                retention_broken = True
+                            else:
+                                if hit is not None:
+                                    sv, ev = hit
+                                    self.ingest(
+                                        inp, source,
+                                        _hashretention.apply_retention(
+                                            ev, sv, now_ts))
+                                    retention_pairs.append((source.name, ev, sv))
+                    continue
+                self.ingest(inp, source, raw)
+        finally:
+            if retention_reader is not None:
+                retention_reader.close()
         for akey in list(inp.attributes.keys()):
             inp.attributes[akey] = _order_asset_stmts(inp.attributes[akey])
         # 哈希键不打分(#1041,所有者 2026-12-11 裁:只有恶意和非恶意,不出
         # 0–100 数字):在 fuse 之前分叉走 _hash_conclusion.conclude,只出三
-        # 种结论之一 + 证据部分。键型在这里自己认(_keys.recognize 单一真源),
-        # 不加参数——三个调用方(main.py 单键/STIX、_stream.py 批量)一个不动;
-        # info 为 None(认不出的串)时照旧走 fuse 老路,行为与今日相同。
-        info = _keys.recognize(key)
+        # 种结论之一 + 证据部分。键型在上面已认(key_info,_keys.recognize
+        # 单一真源),不加参数——三个调用方(main.py 单键/STIX、_stream.py 批
+        # 量)一个不动;key_info 为 None(认不出的串)时照旧走 fuse 老路,
+        # 行为与今日相同。
+        info = key_info
         if info is not None and info.type == "hash":
-            return (_hash_conclusion.conclude(key, inp.observations,
-                                              inp.attributes),
-                    inp, group_observations(inp.observations))
+            result = _hash_conclusion.conclude(key, inp.observations,
+                                               inp.attributes)
+            if retention_pairs:
+                # 顶层 retention 块(#1044,设计稿 §4.4):classifications 之后、
+                # attributes 之前;在调用方拼,conclude 保持纯函数。只在本查
+                # 确有留档行时出键——空块会破 test_hash_conclusion 钉死的
+                # HASH_KEY_ORDER 键序断言(T12:既有断言不动)。
+                block = _hashretention.retention_block(retention_pairs, now_ts)
+                result = {
+                    "key": result["key"], "key_type": result["key_type"],
+                    "raw": result["raw"],
+                    "conclusion": result["conclusion"],
+                    "reporting_source_count": result["reporting_source_count"],
+                    "classifications": result["classifications"],
+                    "retention": block,
+                    "attributes": result["attributes"],
+                    "error": result["error"],
+                }
+            return (result, inp, group_observations(inp.observations))
         res = self.fuse(inp, asof=asof)
         payload = res.to_dict()
         return ({"key": key, "key_type": None, "raw": None,

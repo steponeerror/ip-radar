@@ -27,6 +27,11 @@ from ipdb._hashretention._layout import (
     read_lag,
     record_lag,
 )
+from ipdb._hashretention._query import (
+    apply_retention,
+    retention_block,
+    source_retention,
+)
 from ipdb._hashretention._hook import (
     archive_source_keys,
     join_seed_for_test,
@@ -59,4 +64,8 @@ __all__ = [
     "stop_seed",
     "join_seed_for_test",
     "lag_warning_line",
+    # ── H3(#1044)查询面 ──
+    "apply_retention",
+    "retention_block",
+    "source_retention",
 ]
