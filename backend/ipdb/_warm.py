@@ -79,6 +79,9 @@ def interval_hours() -> float:
 DEFAULT_STARTUP_WAIT_MAX_S = 180.0
 # 等启动刷新停下时多久看一眼(#1130):1 秒。
 _STARTUP_POLL_S = 1.0
+# 启动整读实际用的等待上限:start_background() 解析一次存这里(评审 P2:
+# 环境变量写错的 warning 只打一遍,启动行与 _startup_round 复用同一份)。
+_startup_wait_s = DEFAULT_STARTUP_WAIT_MAX_S
 
 
 def startup_wait_max_s() -> float:
@@ -293,7 +296,7 @@ def _startup_round() -> None:
     global _pending_full
     stop = _stop_ev
     t0 = time.monotonic()
-    max_s = startup_wait_max_s()
+    max_s = _startup_wait_s
     if max_s > 0 and refresh_busy():
         logger.info("ssd-cache warm: startup round waiting for startup "
                     "refresh (max %s s)", max_s)
@@ -305,14 +308,23 @@ def _startup_round() -> None:
             stop.wait(min(_STARTUP_POLL_S, left))
     if stop is not None and stop.is_set():
         return                      # 叫停:不读
-    logger.info("ssd-cache warm: startup round starting after %.0f s "
-                "(refresh busy=%s)", time.monotonic() - t0, refresh_busy())
-    # 等的这阵子里投来的请求(整批结束的整读、单源完成的小读)指的都是此刻
-    # 已经生效的库文件,这一遍整读全覆盖;清掉,免得紧接着再读一遍。
+    busy_now = refresh_busy()
+    # busy=True(到上限刷新还没停)提到 WARNING:整读与刷新抢盘,查询可能
+    # 变慢;部署后按这行收几次读数再定缺省值(评审 P1)。
+    logger.log(logging.WARNING if busy_now else logging.INFO,
+               "ssd-cache warm: startup round starting after %.0f s "
+               "(refresh busy=%s)%s", time.monotonic() - t0, busy_now,
+               "; still refreshing at cap, full read contends with refresh "
+               "for disk; collect readings from this line after deploy to "
+               "tune the default" if busy_now else "")
+    _round_all()
+    # 等的这阵子里投来的请求(整批结束的整读、单源完成的小读)指的都是
+    # 此刻已经生效的库文件,这一遍整读全覆盖;清掉,免得紧接着再读一遍。
+    # 放在整读正常返回之后(评审 P2):_round_all() 抛错时不丢请求,
+    # 它们由后面的 _drain_pending() 消化。
     with _pending_lock:
         _pending_full = False
         _pending_names.clear()
-    _round_all()
 
 
 def _worker_loop() -> None:
@@ -347,7 +359,7 @@ def _worker_loop() -> None:
 
 def start_background() -> bool:
     """开关未开 = False,不起线程;已起 = True(幂等)。"""
-    global _stop_ev, _wake, _thread, _pending_full
+    global _stop_ev, _wake, _thread, _pending_full, _startup_wait_s
     if not enabled():
         return False
     if _thread is not None and _thread.is_alive():
@@ -357,12 +369,14 @@ def start_background() -> bool:
     with _pending_lock:
         _pending_full = False
         _pending_names.clear()
+    # 解析一次存全局(评审 P2):写错时的 warning 只打一遍,
+    # 启动行与 _startup_round 复用同一份结果。
+    _startup_wait_s = startup_wait_max_s()
     _thread = threading.Thread(target=_worker_loop, name="ssd-cache-warm",
                                daemon=True)
     _thread.start()
     logger.info("ssd-cache warm thread started (interval=%s h, "
-                "startup wait max=%s s)", interval_hours(),
-                startup_wait_max_s())
+                "startup wait max=%s s)", interval_hours(), _startup_wait_s)
     return True
 
 

@@ -510,6 +510,56 @@ def test_startup_round_reads_at_cap_even_if_busy(monkeypatch, caplog):
     assert "waiting for startup refresh" in caplog.text
     assert "starting after" in caplog.text
     assert "refresh busy=True" in caplog.text
+    # 评审 P1:到上限仍在刷新时,那行要提到 WARNING,写清抢盘与收读数。
+    warn_lines = [r for r in caplog.records
+                  if "starting after" in r.getMessage()
+                  and "refresh busy=True" in r.getMessage()]
+    assert warn_lines, "busy=True 的 starting after 行应存在"
+    assert all(r.levelno == logging.WARNING for r in warn_lines)
+    assert "contends with refresh for disk" in caplog.text
+
+
+def test_startup_wait_warning_logged_once_on_start(monkeypatch, caplog):
+    """评审 P2:环境变量写错的 warning 在真实启动路径上只打一次
+    (启动行复用解析结果,不再各自解析各打一遍)。"""
+    monkeypatch.setenv("IP_RADAR_DISK_CACHE_TIER", "1")
+    monkeypatch.setenv("IP_RADAR_WARM_STARTUP_WAIT_MAX_S", "abc")
+    monkeypatch.setattr(warm, "refresh_busy", lambda: False)
+    reads = _ReadCounter()
+    monkeypatch.setattr(warm, "warm_files", reads)
+    with caplog.at_level(logging.WARNING, logger="ipdb._warm"):
+        assert warm.start_background() is True
+        assert _wait_until(lambda: reads.value() == 1, 2)
+    assert sum("IP_RADAR_WARM_STARTUP_WAIT_MAX_S" in r.getMessage()
+               for r in caplog.records) == 1
+
+
+def test_startup_round_keeps_pending_requests_when_read_raises(
+        monkeypatch, caplog):
+    """评审 P2:整读抛错时,等待期间收到的请求不能丢
+    (清请求挪到 _round_all() 正常返回之后)。"""
+    monkeypatch.setenv("IP_RADAR_DISK_CACHE_TIER", "1")
+    monkeypatch.setenv("IP_RADAR_WARM_STARTUP_WAIT_MAX_S", "0")
+    monkeypatch.setattr(warm, "refresh_busy", lambda: False)
+
+    def boom(sources=None):
+        raise RuntimeError("v4_data_files blew up")
+
+    monkeypatch.setattr(warm, "v4_data_files", boom)
+    # 直接调 _startup_round:夹具前置的 warm.stop() 会置位旧事件,换新的,
+    # 否则走叫停分支提前 return,测不到读盘。
+    monkeypatch.setattr(warm, "_stop_ev", threading.Event())
+    warm.request_round(full=True)
+    try:
+        with caplog.at_level(logging.INFO, logger="ipdb._warm"):
+            with pytest.raises(RuntimeError):
+                warm._startup_round()
+        with warm._pending_lock:
+            assert warm._pending_full, "整读抛错不该丢掉等待期间的请求"
+    finally:
+        with warm._pending_lock:
+            warm._pending_full = False
+            warm._pending_names.clear()
 
 
 def test_startup_round_immediate_when_not_busy(monkeypatch, caplog):
