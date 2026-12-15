@@ -20,7 +20,7 @@ Run this skill whenever a change touches any covered file or method listed in th
 
 ## Coverage record and sync commit
 
-- **Sync commit**: `00d4d39155f690d97c4d93e8d08a0d203ce9bfbf` — the #1106 step-1 fix commit (all 5 findings fixed in `backend/ipdb/_tasks.py`; recorded in `spec/SYNC_COMMIT` with the git blob SHA-1 of each covered file).
+- **Sync commit**: `1eac59de` — the #1106 step-3 commit (step-1 fixes `00d4d391` plus only the batch-event `_emit` under the leaf lock `_subs_lock` and two log lines; recorded in `spec/SYNC_COMMIT` with the git blob SHA-1 of each covered file).
 - **Covered files and functions**:
   - `backend/ipdb/_tasks.py`
     - Enqueue & batch: `enqueue_one`, `enqueue_one_detached`, `_enqueue_one`, `enqueue_batch`, `_enqueue`

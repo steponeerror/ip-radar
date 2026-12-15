@@ -612,6 +612,11 @@ def test_paused_batch_closed_by_cancel_wakes_sleeping_worker():
     def _release_freeze():
         freeze_ok.append(freeze.arrived.wait(5))
         freeze.armed = False
+        # 冻结期间 cancel() 的 notify_all 会先叫醒睡着的 worker;它要重新拿到
+        # _queue_cv、看到派发闸还关着,才睡回去。留出这段时间再放行,保证变异
+        # (删掉锁外 notify_all)时 worker 确实还睡着,而不是恰好被前一次唤醒
+        # 带着跑完 third(#1106 第三步评审 P2-1)。
+        time.sleep(0.05)
         freeze.gate.set()
 
     keeper = threading.Thread(target=_release_freeze, daemon=True)
