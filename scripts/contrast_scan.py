@@ -56,6 +56,7 @@
 # 不自行拆 job——#859 任务书)。
 # 本机运行:python3 scripts/contrast_scan.py(dist 缺先建;chromium 路径
 # 非标准时设 IP_RADAR_SCAN_CHROMIUM=<chrome 可执行文件>)。
+import ipaddress
 import json
 import os
 import sys
@@ -64,6 +65,7 @@ import time
 from functools import partial
 from http.server import HTTPServer, SimpleHTTPRequestHandler
 from pathlib import Path
+from urllib.parse import parse_qs, urlparse
 
 REPO = Path(__file__).resolve().parents[1]
 DIST = Path(os.environ.get("IP_RADAR_SCAN_DIST", REPO / "frontend" / "dist"))
@@ -544,6 +546,9 @@ API_ROUTES = {  # 键 = /api 后的路径段(与 handle_api 的 path 口径一�
     },
     "/admin/tokens": [],
     # #1055 R3:IP 详情面板「关系」段夹具(展开 185.220.101.1 行时命中)。
+    # #1103 R4:本夹具只在 q 为 IP 时回(handle_api 按 q 分流);域名 / URL q
+    # 走下面的 RELATED_DOMAIN —— 混合批展开态与反查六态点开的都是非 IP 行,
+    # 组与对象类型要匹配,否则门扫的是假面。
     # 形状照 backend/ipdb/_api_models.py RelatedLookupOut;3 组 = IP 适用序:
     # resolved-by(off,测「解析器未配置」)、urls-at(ok,total=25 让「再看
     # 更多(还有 5 条)」按钮上屏过悬停探针)、family(ok 且 total=0,测
@@ -676,6 +681,37 @@ def stream_body():
                              "ipv6_unsupported": 0}))
     return "\n".join(lines) + "\n"
 
+# #1103 R4:非 IP(域名 / URL)行的 /lookup/related 夹具 —— 三组覆盖 domain
+# 适用序里的三种视觉面(subdomain-of ok 带条目 = 条目行 + 「写法算出」来源
+# 标记;resolves-to off = 「解析器未配置」空态,解析组 R2 阶段只回状态不回
+# 条目,_related.py:243-250;family ok total=0 = 「有这类数据但没有一条指向
+# 它」诚实空态)。形状照 backend/ipdb/_related.py 的 domain 适用序。
+RELATED_DOMAIN = {
+    "key": {"type": "domain", "value": "ransom.example.com", "raw": "ransom.example.com"},
+    "groups": [
+        {"kind": "subdomain-of", "status": "ok", "source_kind": "derived",
+         "total": 1, "offset": 0, "limit": 20, "returned": 1,
+         "items": [
+             {"direction": "out", "relation": "subdomain-of", "source": "psl",
+              "target": {"type": "domain", "value": "example.com"},
+              "last_seen": "2026-12-10"},
+         ]},
+        {"kind": "resolves-to", "status": "off", "source_kind": "dns",
+         "returned": 0, "items": []},
+        {"kind": "family", "status": "ok", "source_kind": "revindex",
+         "total": 0, "offset": 0, "limit": 20, "returned": 0, "items": []},
+    ],
+}
+
+def _is_ip_text(q):
+    # 够用的判别:扫描里 /lookup/related 的 q 只有 185.220.101.1(IP)与
+    # 域名 / URL / 哈希键;用 ipaddress 免得手写 v4/v6 正则。
+    try:
+        ipaddress.ip_address(q)
+        return True
+    except ValueError:
+        return False
+
 def make_handle_api():
     def handle_api(route):
         url = route.request.url
@@ -714,6 +750,14 @@ def make_handle_api():
             kind = "domain" if path == "/lookup/by-domain" else "family"
             return route.fulfill(content_type="application/json",
                                  body=json.dumps(REVERSE_STATES[name][kind]))
+        # #1103 R4:/lookup/related 按 q 分流 —— path 在上面已剥掉 query 串,
+        # 这里从原始 URL 取回 q:IP q 回 R3 现夹具(API_ROUTES,扫描面不动),
+        # 其余(域名 / URL q)回 domain 组形状(组与对象类型匹配)。
+        if path == "/lookup/related":
+            q = parse_qs(urlparse(route.request.url).query).get("q", [""])[0]
+            body = API_ROUTES["/lookup/related"] if _is_ip_text(q) else RELATED_DOMAIN
+            return route.fulfill(content_type="application/json",
+                                 body=json.dumps(body))
         spec = API_ROUTES.get(path, {})
         return route.fulfill(content_type="application/json",
                              body=json.dumps(spec))
@@ -1292,6 +1336,24 @@ def main():
                         if not page.get_by_text("情报证据").first.is_visible():
                             print("exit 3:混合批展开态自检失败(域名行展开后面板「情报证据」不在屏)——"
                                   "扫描面失真,门结果不可信")
+                            STREAM_STATE["inputs"] = IPS
+                            STREAM_STATE["results"] = RESULTS
+                            return 3
+                        # #1103 R4:关系段就绪自检 —— 非 IP 行展开后挂 RelationsSection,
+                        # 异步拉 /api/lookup/related;抢跑在「读取中」会把整段漏扫
+                        # (#1055 R3 assert_public_expanded 同律)。域名夹具的三种视觉面
+                        # 样本都上屏才算就绪:example.com 条目(exact 匹配,别让行名
+                        # ransom.example.com 的子串慷倫过)、off 空态、family 空态。
+                        from playwright.sync_api import TimeoutError as RelTimeout
+                        try:
+                            page.wait_for_selector("h4:has-text('关系')", timeout=5000)
+                            page.wait_for_selector('text="example.com"', timeout=5000)
+                            page.wait_for_selector("text=解析器未配置", timeout=5000)
+                            page.wait_for_selector("text=有这类数据", timeout=5000)
+                        except RelTimeout:
+                            print("exit 3:混合批展开态关系段自检失败(#1103:标题「关系」在屏但 "
+                                  "example.com 条目 / 「解析器未配置」/「有这类数据」未上屏)——"
+                                  "/lookup/related 域名夹具与渲染脱钩,扫描面失真,门结果不可信")
                             STREAM_STATE["inputs"] = IPS
                             STREAM_STATE["results"] = RESULTS
                             return 3
