@@ -65,7 +65,7 @@ import time
 from functools import partial
 from http.server import HTTPServer, SimpleHTTPRequestHandler
 from pathlib import Path
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 REPO = Path(__file__).resolve().parents[1]
 DIST = Path(os.environ.get("IP_RADAR_SCAN_DIST", REPO / "frontend" / "dist"))
@@ -703,6 +703,22 @@ RELATED_DOMAIN = {
     ],
 }
 
+# #1045 H4(评审 P0-2):哈希 q 的 /lookup/related 诚实空态——哈希键不进关系
+# 索引,组形状照 RELATED_DOMAIN 的 family 组(ok total=0),前端渲染成
+# 「同一家族的对象 · 0 + 有这类数据，但没有一条指向它」空态,而不是把
+# 域名夹具的 subdomain-of 条目错画到哈希下面。
+RELATED_HASH_EMPTY = {
+    "groups": [
+        {"kind": "family", "status": "ok", "source_kind": "revindex",
+         "total": 0, "offset": 0, "limit": 20, "returned": 0, "items": []},
+    ],
+}
+
+def _is_hash_q(q):
+    # 判据照后端规范键口径:q 含 ":"(sha256:…)或 ≥32 位十六进制串 → 哈希。
+    compact = q.split(":", 1)[1] if ":" in q else q
+    return ":" in q or (len(compact) >= 32 and all(c in "0123456789abcdefABCDEF" for c in compact))
+
 def _is_ip_text(q):
     # 够用的判别:扫描里 /lookup/related 的 q 只有 185.220.101.1(IP)与
     # 域名 / URL / 哈希键;用 ipaddress 免得手写 v4/v6 正则。
@@ -727,10 +743,8 @@ def make_handle_api():
         # 守卫),但关系段(R4)读 related 会出空态 —— 判据照后端规范键口径:q 含 ":"
         # (sha256:…)或 ≥32 位十六进制串 → 哈希形状。其余照旧走域名夹具。
         if path == "/lookup":
-            from urllib.parse import parse_qs, unquote
             q = unquote(parse_qs(url.split("?", 1)[1] if "?" in url else "").get("q", [""])[0])
-            compact = q.split(":", 1)[1] if ":" in q else q
-            if ":" in q or (len(compact) >= 32 and all(c in "0123456789abcdefABCDEF" for c in compact)):
+            if _is_hash_q(q):
                 return route.fulfill(content_type="application/json",
                                      body=json.dumps({
                                          "key": {"type": "hash", "value": q, "raw": q},
@@ -752,10 +766,17 @@ def make_handle_api():
                                  body=json.dumps(REVERSE_STATES[name][kind]))
         # #1103 R4:/lookup/related 按 q 分流 —— path 在上面已剥掉 query 串,
         # 这里从原始 URL 取回 q:IP q 回 R3 现夹具(API_ROUTES,扫描面不动),
-        # 其余(域名 / URL q)回 domain 组形状(组与对象类型匹配)。
+        # 哈希 q 回 family ok total=0 诚实空态(#1045 H4 评审 P0-2:哈希键
+        # 不进关系索引,不能吃域名夹具),其余(域名 / URL q)回 domain 组
+        # 形状(组与对象类型匹配)。
         if path == "/lookup/related":
             q = parse_qs(urlparse(route.request.url).query).get("q", [""])[0]
-            body = API_ROUTES["/lookup/related"] if _is_ip_text(q) else RELATED_DOMAIN
+            if _is_ip_text(q):
+                body = API_ROUTES["/lookup/related"]
+            elif _is_hash_q(q):
+                body = RELATED_HASH_EMPTY
+            else:
+                body = RELATED_DOMAIN
             return route.fulfill(content_type="application/json",
                                  body=json.dumps(body))
         spec = API_ROUTES.get(path, {})
@@ -1387,9 +1408,25 @@ def main():
                             STREAM_STATE["results"] = RESULTS
                             return 3
                         page.locator("tbody tr", has_text="e3b0c442").first.click()
+                        # #1045 H4(评审 P0-2):哈希 q 的 /lookup/related 已分流成
+                        # family ok total=0 诚实空态,等它上屏(不上屏说明分流没生效,
+                        # 扫到的还是域名夹具错画出来的面)。
+                        try:
+                            page.wait_for_selector(
+                                "text=有这类数据，但没有一条指向它", timeout=5000)
+                        except BannerTimeout:
+                            print("exit 3:哈希展开态自检失败(/lookup/related 诚实空态"
+                                  "「有这类数据，但没有一条指向它」不在屏)——扫描面失真，门结果不可信")
+                            STREAM_STATE["inputs"] = IPS
+                            STREAM_STATE["results"] = RESULTS
+                            return 3
                         page.wait_for_timeout(500)
                         body_text = page.inner_text("body")
-                        missing = [s for s in ("留档", "最近一次被列出", "超过 5 年", "2 个情报源举报")
+                        missing = [s for s in ("留档", "最近一次被列出", "超过 5 年",
+                                               # #1045 H4(评审 P2-1):自检串从夹具取数,
+                                               # 数字跟着夹具走;源码里没有阿拉伯数字
+                                               # 字面量,源数闸不再需要说法级例外。
+                                               f"{OBS_HASH['reporting_source_count']} 个情报源举报")
                                    if s not in body_text]
                         if missing:
                             print(f"exit 3:哈希展开态自检失败({width}/{theme}:"

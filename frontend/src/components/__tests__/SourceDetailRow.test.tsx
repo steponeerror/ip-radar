@@ -509,6 +509,7 @@ describe("SourceDetailRow hash retention (#1045)", () => {
     fireEvent.click(screen.getByRole("button", { name: /extra 1 keys/i }));
     const text = document.body.textContent ?? "";
     expect(text).not.toContain("rounds_listed");
+    expect(text).not.toContain("retention:");
     expect(text).toContain("port: ");
   });
 
