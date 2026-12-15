@@ -489,6 +489,35 @@ def test_anonymous_full_scope_skips_slow_path(client, tmp_path):
     assert src.calls == ["anon-skip.example"]        # 只有主路那一发
 
 
+def test_full_scope_url_slow_path_asks_host_only(client, tmp_path):
+    """#1100 建议改2:匿名访客(范围盖满)查无证据的 URL——主路已拿
+    原 URL 问过每个带键源,慢路只再问主机名一次。前一半有证据 →
+    pending;后一半无证据 → not_in_scope,同样只多问主机名。"""
+    src = _install_counting_keysrc(tmp_path, "keysrc-urlonly",
+                                   {"urlonly.example": [dict(EVIDENCE)]})
+    res = _lookup(client, "http://urlonly.example/x").json()["resolutions"]
+    assert res["state"] == "pending" and res["name"] == "urlonly.example"
+    assert src.calls == ["http://urlonly.example/x",   # 主路那一发
+                         "urlonly.example"]            # 慢路只补主机名
+    src2 = _install_counting_keysrc(tmp_path, "keysrc-urlnone", {})
+    res = _lookup(client, "http://urlnone.example/x").json()["resolutions"]
+    assert res["state"] == "not_in_scope"
+    assert src2.calls == ["http://urlnone.example/x", "urlnone.example"]
+
+
+def test_restricted_scope_url_slow_path_asks_both_keys(client, key_env,
+                                                       tmp_path):
+    """#1100 建议改2 的边界:范围受限的调用方,主路只问了密钥放开的
+    源,带证据的源可能没被问过,慢路对 URL 仍问原 URL 和主机名两个键
+    (防改过头:只在范围盖满时省掉原 URL)。"""
+    src = _install_counting_keysrc(tmp_path, "keysrc-urlboth",
+                                   {"urlboth.example": [dict(EVIDENCE)]})
+    res = _lookup(client, "http://urlboth.example/x",
+                  headers=_restricted_key()).json()["resolutions"]
+    assert res["state"] == "pending"
+    assert src.calls == ["http://urlboth.example/x", "urlboth.example"]
+
+
 def test_private_source_not_asked_and_not_in_scope(client, key_env, tmp_path):
     """修批2 建议改2:私源不进慢路——只在私源里有证据的名字回
     not_in_scope(私源的名字不经 pending 泄露),慢路也不问私源

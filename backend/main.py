@@ -1676,17 +1676,24 @@ def _key_in_evidence(key, result: dict, host: str | None,
     已把同一批源问过一遍,没证据时慢路只可能回「不在」,白跑。例外:
     URL 键且主机与原串不同——主路只拿 URL 原串问过,慢路还要拿主机
     域名问一遍(修批 P1-2② 的钉子用例 test_pending_via_url_host_
-    evidence 就是这条),这种情况照旧问。allowed_sources=None =
+    evidence 就是这条),这种情况照旧问——只问主机域名,范围盖满时
+    主路已拿原串问过同一批源;范围受限的调用方原串照旧问
+    (#1100 建议改2)。allowed_sources=None =
     旧调用方(不跳过,照旧问)。"""
     if _result_has_evidence(result):
         return True
     anon_visible = _ipdb_registry.resolve_allowed(None)
     url_host_extra = (key.type == "url" and host is not None
                       and host != key.value)
-    if (allowed_sources is not None and anon_visible <= allowed_sources
-            and not url_host_extra):
+    full_scope = (allowed_sources is not None
+                  and anon_visible <= allowed_sources)
+    if full_scope and not url_host_extra:
         return False
-    keys = [key.value]
+    # 范围盖满时主路已拿原键问过下面这批源里的每一个
+    # (_registry.lookup_key_with_input 用同一个过滤),再问是同一个
+    # 查询,只补主机名;范围受限或 allowed_sources=None 的调用方,
+    # 主路可能没问过带证据的源,原键照旧问(#1100 建议改2)
+    keys = [] if full_scope else [key.value]
     if url_host_extra:
         keys.append(host)
     for s in _ipdb_registry.enabled_sources():
