@@ -210,9 +210,13 @@ def test_dedup_publisher_keeps_one_positive_per_publisher():
     assert _lo.dedup_publisher(
         [("a", 1.0), ("b", 0.3), ("c", 5.0)], table) == [
         ("a", 1.0), ("c", 5.0)]
-    # 全局表(import 后已按真源灌装):threatfox/urlhaus 同属一家
+    # 全局表(import 后已按真源灌装):threatfox/urlhaus 同属一家;
+    # 正序与反序各一发(相等留字母序,与输入顺序无关——变异 3
+    # 「去掉 and s < cur[1]」时反序这条打红)。
     assert _lo.dedup_publisher(
         [("urlhaus", 1.0), ("threatfox", 1.0)]) == [("threatfox", 1.0)]
+    assert _lo.dedup_publisher(
+        [("threatfox", 1.0), ("urlhaus", 1.0)]) == [("threatfox", 1.0)]
     # 输出序 = 输入序(不是排序)
     assert _lo.dedup_publisher(
         [("urlhaus", 1.0), ("c", 5.0), ("threatfox", 1.0)]) == [
