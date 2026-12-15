@@ -122,7 +122,9 @@ def _strip(payload: dict) -> dict:
     absent new keys and moved confidence/corroborated values must not show
     up as diffs."""
     p = orjson.loads(orjson.dumps(payload))
-    for g in p.get("classifications", []):
+    cls = p.get("classifications")
+    groups = cls.values() if isinstance(cls, dict) else (cls or [])
+    for g in groups:
         for f in _GROUP_ALLOWED:
             g.pop(f, None)
     threat = p.get("threat")
