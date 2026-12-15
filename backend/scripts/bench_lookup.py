@@ -5,7 +5,12 @@ Usage (from repo root, worktree or main):
   backend/.venv/bin/python backend/scripts/bench_lookup.py --snapshot OUT # baseline
   backend/.venv/bin/python backend/scripts/bench_lookup.py --compare BASE # accept
 
-Exit codes for --compare: 0 zero diff, 1 diff or data drift.
+Exit codes for --compare: 0 zero diff, 1 diff or data drift, 2 snapshot
+missing generated_at.
+
+Gate semantics (#1122): same instant + same data -> same output. The
+snapshot records generated_at and both sides compute with asof=generated_at,
+so time decay cannot cross a rounding boundary between snapshot and compare.
 """
 import argparse
 import os
@@ -54,8 +59,12 @@ def _epochs() -> dict[str, int | None]:
         out[s.name] = read_ptr(base) if base is not None else None
     return out
 
-def _results() -> dict[str, dict]:
-    return {ip: lookup(ip).to_dict() for ip in IPS}
+def _results(asof: int | None = None) -> dict[str, dict]:
+    return {ip: lookup(ip, asof=asof).to_dict() for ip in IPS}
+
+# 快照超过这个天数只警告不拒绝:置信度衰减半衰期 60 天,秒级 asof 误差无害,
+# 但太久远的基线数据本身可能已漂移(#1122 修法 (c) 护栏)。
+SNAPSHOT_MAX_AGE_DAYS = 7
 
 def main() -> int:
     p = argparse.ArgumentParser()
@@ -65,19 +74,31 @@ def main() -> int:
     load_db()
 
     if args.snapshot:
+        generated_at = int(time.time())
         Path(args.snapshot).write_bytes(orjson.dumps(
-            {"epochs": _epochs(), "results": _results()}))
+            {"generated_at": generated_at, "epochs": _epochs(),
+             "results": _results(generated_at)}))
         print(f"snapshot -> {args.snapshot}")
         return 0
 
     if args.compare:
-        base = orjson.loads(Path(args.compare).read_bytes())
+        snap_path = Path(args.compare)
+        base = orjson.loads(snap_path.read_bytes())
+        generated_at = base.get("generated_at")
+        if generated_at is None:
+            print("SNAPSHOT TOO OLD FORMAT: snapshot missing generated_at; "
+                  "re-run --snapshot to regenerate it (#1122)")
+            return 2
+        age_days = (time.time() - snap_path.stat().st_mtime) / 86400
+        if age_days > SNAPSHOT_MAX_AGE_DAYS:
+            print(f"WARNING: snapshot is {age_days:.1f} days old "
+                  f"(> {SNAPSHOT_MAX_AGE_DAYS}); data may have drifted")
         if _epochs() != base["epochs"]:
             print("DATA DRIFT: source epochs differ from snapshot; "
                   "re-run --snapshot on the pre-optimization commit")
             return 1
         diffs = [ip for ip in IPS
-                 if orjson.dumps(lookup(ip).to_dict())
+                 if orjson.dumps(lookup(ip, asof=generated_at).to_dict())
                  != orjson.dumps(base["results"][ip])]
         if diffs:
             print(f"DIFF ({len(diffs)}): {diffs[:10]}")

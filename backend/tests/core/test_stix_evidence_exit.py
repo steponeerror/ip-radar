@@ -7,6 +7,15 @@
   allowed_sources / asof 传递;
 - lookup / lookup_key 是薄包装,行为逐字节不变(运行时证据 + bench --compare)。
 """
+import importlib.util
+import json
+import os
+
+import orjson
+import pathlib
+import sys
+import time
+
 import pytest
 
 from ipdb._merge import _assess_classification
@@ -214,3 +223,92 @@ def test_module_level_forwarders(tmp_path):
     payload, inp2, groups2 = R.lookup_key_with_input("nobody.example")
     assert payload["key"] == "nobody.example" and payload["error"] is None
     assert groups2 == []
+
+
+# ── #1122:bench_lookup 快照钉时刻(generated_at + asof 对称)──────────
+
+# bench_lookup 顶层在 PYTHONHASHSEED != "0" 时会 execv 重启自己,
+# 测试进程里必须先钉成 "0" 再 import(execv 只在非 0 时触发)。
+os.environ.setdefault("PYTHONHASHSEED", "0")
+_SCRIPT = (pathlib.Path(__file__).resolve().parents[2]
+           / "scripts" / "bench_lookup.py")
+_spec = importlib.util.spec_from_file_location("bench_lookup", _SCRIPT)
+bench_lookup = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(bench_lookup)
+
+
+class _FakeResult:
+    def __init__(self, asof):
+        self.asof = asof
+
+    def to_dict(self):
+        return {"asof": self.asof}
+
+
+@pytest.fixture()
+def bench_env(monkeypatch, tmp_path):
+    """替换 load_db / lookup 为记录参数的桩,返回记录到的调用列表。"""
+    calls: list = []
+    monkeypatch.setattr(bench_lookup, "load_db", lambda: None)
+    monkeypatch.setattr(bench_lookup, "lookup",
+                        lambda ip, *, asof=None: calls.append((ip, asof))
+                        or _FakeResult(asof))
+    monkeypatch.setattr(bench_lookup, "_epochs", lambda: {"e": 1})
+    monkeypatch.setattr(bench_lookup, "IPS", ["1.2.3.4"])
+    return calls, tmp_path
+
+
+def _run(argv):
+    monkey = pytest.MonkeyPatch()
+    monkey.setattr(sys, "argv", ["bench_lookup.py", *argv])
+    try:
+        return bench_lookup.main()
+    finally:
+        monkey.undo()
+
+
+def test_bench_lookup_snapshot_records_generated_at(bench_env):
+    calls, tmp_path = bench_env
+    out = tmp_path / "snap.json"
+    rc = _run(["--snapshot", str(out)])
+    assert rc == 0
+    snap = json.loads(out.read_bytes())
+    assert isinstance(snap["generated_at"], int)
+    # 两侧对称:打快照侧 lookup 也收到 asof=generated_at
+    assert calls and all(asof == snap["generated_at"] for _, asof in calls)
+
+
+def test_bench_lookup_compare_passes_asof_generated_at(bench_env):
+    calls, tmp_path = bench_env
+    base = tmp_path / "base.json"
+    base.write_bytes(orjson.dumps(
+        {"generated_at": 1797334163, "epochs": {"e": 1},
+         "results": {"1.2.3.4": {"asof": 1797334163}}}))
+    rc = _run(["--compare", str(base)])
+    assert rc == 0
+    assert calls and all(asof == 1797334163 for _, asof in calls)
+
+
+def test_bench_lookup_compare_missing_generated_at_exits_2(bench_env, capsys):
+    _calls, tmp_path = bench_env
+    base = tmp_path / "old.json"
+    base.write_bytes(orjson.dumps(
+        {"epochs": {"e": 1}, "results": {"1.2.3.4": {}}}))
+    old_mtime = time.time() - 86400
+    os.utime(base, (old_mtime, old_mtime))
+    rc = _run(["--compare", str(base)])
+    assert rc == 2
+    assert "generated_at" in capsys.readouterr().out
+
+
+def test_bench_lookup_compare_warns_on_stale_snapshot(bench_env, capsys):
+    _calls, tmp_path = bench_env
+    base = tmp_path / "base.json"
+    base.write_bytes(orjson.dumps(
+        {"generated_at": 1797334163, "epochs": {"e": 1},
+         "results": {"1.2.3.4": {"asof": 1797334163}}}))
+    old_mtime = time.time() - (bench_lookup.SNAPSHOT_MAX_AGE_DAYS + 1) * 86400
+    os.utime(base, (old_mtime, old_mtime))
+    rc = _run(["--compare", str(base)])
+    assert rc == 0
+    assert "WARNING" in capsys.readouterr().out
