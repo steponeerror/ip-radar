@@ -13,6 +13,8 @@ ts_number,这里用 TS_EPOCH 本地补一段)。
 索引里不存标记)。
 """
 from datetime import timedelta
+import threading
+from pathlib import Path
 
 from ipdb._logodds import parse_ts
 from ipdb._hashretention._layout import StatsValue, TS_EPOCH
@@ -32,6 +34,34 @@ def source_retention(hits: list, source_name: str):
         if name == source_name:
             return sv, ev
     return None
+
+
+_lookup_lock = threading.Lock()
+"""串行化同进程的留档读环境「开 → 查 → 关」(P1-1,评审 2026-12-15):
+py-lmdb 按 realpath 记「本进程已开环境」(cffi.py:759-762),两个查询线程
+同时各开一次 reader 会撞 Error("The environment … is already open in this
+process."),被查询侧当「留档不可用」静默丢掉整查留档行(哲学 2)。锁粒度
+= 一次 lookup(微秒级,H1 门 8 实测命中均值 0.007ms),不串整条取数环;
+与 H2 播种线程写者之间的微秒级竞态仍在(H3 不许改 _hook.py),写者侧
+archive_source_keys 记 _lag.json(_hook.py:116-127)下一轮自愈。"""
+
+
+def lookup_all(root: Path | str, key: str) -> list:
+    """持 _lookup_lock 做一次「开 reader → lookup(key) → 关」,返回该哈希
+    全部源的留档命中(RetentionReader.lookup 的返回原样;P1-1,评审
+    2026-12-15)。一次性帮手:每查只开一次环境、只扫一遍范围(P2-5:旧法
+    每个落空源各开一次环境、各扫一遍),命中缓存在调用方局部变量,循环内
+    用 source_retention(hits, source.name) 挑本源。异常语义与
+    RetentionReader.lookup 一致:读不到 → RetentionUnavailable、库字节坏
+    → RetentionError,由查询侧接住降级。RetentionReader 惰性导入(在
+    函数体内):_query 在包 __init__ 里先于 _store 被导入,顶层导入会循环。"""
+    from ipdb._hashretention._store import RetentionReader   # 惰性导入,防循环
+    with _lookup_lock:
+        reader = RetentionReader.open(root)
+        try:
+            return reader.lookup(key)
+        finally:
+            reader.close()
 
 
 def _earliest_first_seen(ev_rows: list) -> str | None:

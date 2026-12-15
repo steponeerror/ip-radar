@@ -29,6 +29,7 @@ from ipdb._hashretention._layout import (
 )
 from ipdb._hashretention._query import (
     apply_retention,
+    lookup_all,
     retention_block,
     source_retention,
 )
@@ -66,6 +67,7 @@ __all__ = [
     "lag_warning_line",
     # ── H3(#1044)查询面 ──
     "apply_retention",
+    "lookup_all",            # P1-1(评审 2026-12-15):持锁一次性「开→查→关」帮手
     "retention_block",
     "source_retention",
 ]

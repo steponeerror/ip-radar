@@ -236,7 +236,9 @@ def test_t5_unknown_version_query_still_works_with_warning(hr_root, tmp_path,
         res = reg.lookup_key(KEY)
     assert _retained_detail(res) is None
     assert res["error"] is None
-    assert any("retention" in r.message.lower() for r in caplog.records)
+    # P2-6(评审 2026-12-15):断言收紧到确切文案 + 带键,不再只查 "retention"
+    assert any("hash retention unavailable" in r.message and KEY in r.message
+               for r in caplog.records)
     # 域名键照常(非哈希键根本不碰 reader)
     dsrc = _KeySrc(tmp_path, {"evil.example": [dict(CURRENT_EVIDENCE)]})
     reg2 = _registry_with(tmp_path, dsrc)
@@ -250,6 +252,40 @@ def test_t5_missing_dir_query_still_works(hr_root, tmp_path):
     res = _registry_with(tmp_path, src).lookup_key(KEY)
     assert res["error"] is None
     assert res["conclusion"] == "not_found"
+
+
+def test_t5_oserror_degrades_not_500(hr_root, tmp_path, monkeypatch):
+    # P2-1(评审 2026-12-15):异常面并上 OSError——留档目录无权限
+    # (epoch_dir.exists() 抛 PermissionError)等 OSError 不得把哈希查询
+    # 打 500,照 RetentionUnavailable 同款降级:少留档行、查询照常。
+    import ipdb._hashretention as _hr
+
+    def _boom(root, key):
+        raise PermissionError(13, "retention dir denied")
+
+    monkeypatch.setattr(_hr, "lookup_all", _boom)
+    _seed(hr_root, "keysrc", KEY, [_ev()])
+    src = _KeySrc(tmp_path, {})
+    res = _registry_with(tmp_path, src).lookup_key(KEY)
+    assert _retained_detail(res) is None
+    assert res["error"] is None
+    assert res["conclusion"] == "not_found"
+
+
+# ── T4 边界(P2-3,评审 2026-12-15):5 年边界逐秒钉死,纯函数用例 ────
+
+def test_over_5y_boundary_exact_second():
+    # _over_5y 纯函数、now_ts 固定:活动距今差 1 秒为假、正好为真、多 1 秒
+    # 为真(实现是 >=,设计稿 §6「满 5 年」)。
+    from ipdb._hashretention._layout import StatsValue, TS_EPOCH
+    from ipdb._hashretention._query import FIVE_YEARS_SECONDS, _over_5y
+    sv = StatsValue(first_seen_day=None, last_seen_day=None,
+                    last_listed_ts=0, rounds=1, row_count=1,
+                    raw_day=0, raw_line=0)      # 活动 = last_listed = TS_EPOCH
+    now_ts = TS_EPOCH.timestamp() + FIVE_YEARS_SECONDS
+    assert _over_5y([], sv, now_ts - 1) is False   # 差 1 秒:不满
+    assert _over_5y([], sv, now_ts) is True        # 正好满 5 年
+    assert _over_5y([], sv, now_ts + 1) is True    # 多 1 秒
 
 
 # ── T6(M3):留档指控行计入结论,不过期不衰减 ──────────────────────
@@ -296,6 +332,20 @@ def test_t9_top_level_block_shape_and_order(hr_root, tmp_path):
     assert block["first_seen"] == "2020-01-01T00:00:00Z"   # 跨源最早
     assert block["last_listed"] == "2026-12-11T04:10:00Z"  # 跨源最晚
     assert block["over_5y"] is False
+
+
+def test_t9_over_5y_mixed_sources_takes_latest_activity(hr_root, tmp_path):
+    # P2-4(评审 2026-12-15):跨源取最晚活动的混合用例——一源 6 年前、
+    # 一源 1 年前,顶层 over_5y 必须为假(all = 跨源全过期才标;M9-反面:
+    # any 变异在此红,纯新鲜双源 T9 原用例钉不住)。
+    _seed(hr_root, "keysrc", KEY, [_ev()], round_at=_years_ago(6))
+    b = _KeySrc(tmp_path, {})
+    b.name = "keysrc-b"
+    b.filename = "keysrc-b.csv"
+    _seed(hr_root, "keysrc-b", KEY, [_ev()], round_at=_years_ago(1))
+    res = _registry_with(tmp_path, _KeySrc(tmp_path, {}), b).lookup_key(KEY)
+    assert res["retention"]["retained_sources"] == ["keysrc", "keysrc-b"]
+    assert res["retention"]["over_5y"] is False   # 最晚活动 = 1 年前的源
 
 
 # ── T10(同形):批量流与单键端点哈希行同形;域名行无 retention ─────
