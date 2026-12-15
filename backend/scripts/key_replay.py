@@ -1,0 +1,236 @@
+"""Key-side same-data replay gate for #1059 (same-publisher dedup).
+
+Snapshot/compare shape follows bench_lookup.py (exit 0 all pass, 1 diff
+or data drift), but walks non-IP keys instead of IPs:
+
+- read-only: never load_db(); key rows come straight from the per-source
+  key stores via ipdb._strkeys (ptr + epoch dirs), the data directory is
+  never written;
+- clock pinned: every key is looked up with lookup_key_with_input(asof=ASOF)
+  and the ASOF is stored in the snapshot, so decay cannot move between runs;
+- epochs: per keyed-source key-store ptr, compared against the snapshot to
+  reject data drift (same contract as bench_lookup._epochs, keyed sources
+  only, no hard-coded source names).
+
+Compare judges (all four must pass, one printed line each):
+  1. epochs equal;
+  2. keys expected NOT to change are byte-identical (expected-unchanged =
+     sampled keys where no single publisher is named by two or more of its
+     sources — same-publisher dedup must not touch them);
+  3. changed keys are exactly the rest (sampled keys where some publisher
+     is named by >= 2 of its sources) — printed as `changed=N expected=M`;
+  4. per changed key, byte-identical after stripping the fields allowed to
+     move: per classification group `confidence` / `corroborated` /
+     `publishers` / `publisher_total` / `same_publisher`, top-level
+     `threat.confidence` / `threat.first_hand_source_count`.
+
+Usage (from repo root, worktree or main):
+  backend/.venv/bin/python backend/scripts/key_replay.py --snapshot OUT
+  backend/.venv/bin/python backend/scripts/key_replay.py --compare BASE
+"""
+import argparse
+import os
+import sys
+import time
+from pathlib import Path
+
+# sources / details set iteration order varies per process (same contract
+# as bench_lookup.py) — pin the hash seed before anything is imported.
+if os.environ.get("PYTHONHASHSEED") != "0":
+    os.environ["PYTHONHASHSEED"] = "0"
+    os.execv(sys.executable, [sys.executable, *sys.argv])
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import orjson
+
+from ipdb import _registry, _strkeys
+from ipdb._sources import _lmdb
+
+ASOF = 1767225600          # fixed clock anchor, stored in the snapshot
+STRIDE = 200               # every 200th key per source (sorted by name)
+MISSING = [f"m1-replay-missing-{i}.example" for i in range(10)]
+
+# Fields allowed to differ on changed keys (judge 4): everything the
+# same-publisher dedup is allowed to move. `sources` / `reporter_total` /
+# details / CSV columns are evidence — they must never move.
+_GROUP_ALLOWED = ("confidence", "corroborated",
+                  "publishers", "publisher_total", "same_publisher")
+_THREAT_ALLOWED = ("confidence", "first_hand_source_count")
+
+
+def _keyed_sources() -> list:
+    return [s for s in _registry.sources() if getattr(s, "has_keys", False)]
+
+
+def _publisher_groups() -> tuple[tuple[str, ...], ...]:
+    """同发布者组(#1059):实现在前 = keyed_evidence 的旧常量(评估侧
+    单一出处,事实包 §5);实现后 = 同一模块读灌好的 publisher 表的
+    same_operator_groups()。两条路径内容一致,本脚本在基线头与改后
+    头都必须能跑出自比 expected=N。"""
+    from ipdb._eval import keyed_evidence as _ke
+    fn = getattr(_ke, "same_operator_groups", None)
+    return fn() if fn is not None else _ke.SAME_OPERATOR_GROUPS
+
+
+def _epochs(sources) -> dict:
+    return {s.name: _lmdb.read_ptr(_strkeys.keys_base(s)) for s in sources}
+
+
+def _keysets(sources) -> dict[str, set[str]]:
+    return {s.name: _strkeys.scan_canonical_keys(_strkeys.keys_base(s))
+            for s in sources}
+
+
+def _key_type(k: str) -> str:
+    if k.startswith(("sha256:", "sha1:", "md5:")):
+        return "hash"
+    if "://" in k:
+        return "url"
+    return "domain"
+
+
+def _sample(sources) -> tuple[list[str], set[str]]:
+    """Returns (sorted sample, expected-changed keys).
+
+    Expected-changed = keys named by two or more sources of the same
+    publisher (key-store membership, independent of scoring). Everything
+    else in the sample is expected-unchanged.
+    """
+    keysets = _keysets(sources)
+    named = {s.name for s in sources}
+
+    pair_keys: set[str] = set()
+    multi: set[str] = set()
+    for members in _publisher_groups():
+        sets = [keysets[n] for n in sorted(members) if n in named]
+        if len(sets) >= 2:
+            pair_keys |= set.intersection(*sets)
+    seen: dict[str, int] = {}
+    for ks in keysets.values():
+        for k in ks:
+            seen[k] = seen.get(k, 0) + 1
+    multi = {k for k, n in seen.items() if n >= 2}
+
+    sample: set[str] = pair_keys | multi | set(MISSING)
+    for name in sorted(keysets):
+        sample |= set(sorted(keysets[name])[::STRIDE])
+    return sorted(sample), pair_keys
+
+
+def _strip(payload: dict) -> dict:
+    """Deep-copy the payload and drop the allowed-to-move fields (judge 4):
+    absent new keys and moved confidence/corroborated values must not show
+    up as diffs."""
+    p = orjson.loads(orjson.dumps(payload))
+    for g in p.get("classifications", []):
+        for f in _GROUP_ALLOWED:
+            g.pop(f, None)
+    threat = p.get("threat")
+    if isinstance(threat, dict):
+        for f in _THREAT_ALLOWED:
+            threat.pop(f, None)
+    return p
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--snapshot", metavar="OUT")
+    ap.add_argument("--compare", metavar="BASE")
+    args = ap.parse_args()
+
+    sources = _keyed_sources()
+    epochs = _epochs(sources)
+
+    if args.snapshot:
+        sample, _pair = _sample(sources)
+        t0 = time.perf_counter()
+        results = {}
+        for k in sample:
+            payload, _inp, _groups = _registry.lookup_key_with_input(
+                k, asof=ASOF)
+            results[k] = payload
+        elapsed = time.perf_counter() - t0
+        snap = {
+            "asof": ASOF,
+            "epochs": dict(sorted(epochs.items())),
+            "keys": sample,
+            "results": {k: results[k] for k in sorted(results)},
+        }
+        Path(args.snapshot).write_bytes(orjson.dumps(snap))
+        print(f"snapshot -> {args.snapshot} "
+              f"({len(sample)} keys, lookup wall {elapsed:.1f}s)")
+        return 0
+
+    if args.compare:
+        base = orjson.loads(Path(args.compare).read_bytes())
+        ok = True
+        if epochs != base["epochs"]:
+            print("DATA DRIFT: key-store epochs differ from snapshot; "
+                  "re-run --snapshot on the baseline commit")
+            return 1
+        print(f"1. epochs identical: {len(epochs)} keyed source(s)")
+
+        keys: list[str] = base["keys"]
+        _sample_now, pair = _sample(sources)
+        if _sample_now != keys:
+            print("DATA DRIFT: sample recomputed from key stores differs "
+                  "from snapshot sample")
+            return 1
+        expected_changed = {k for k in keys if k in pair}
+
+        t0 = time.perf_counter()
+        live: dict[str, dict] = {}
+        for k in keys:
+            payload, _inp, _g = _registry.lookup_key_with_input(
+                k, asof=base["asof"])
+            live[k] = payload
+        elapsed = time.perf_counter() - t0
+
+        def raw_bytes(k: str) -> bytes:
+            return orjson.dumps(live[k])
+
+        def stripped_bytes(k: str) -> bytes:
+            return orjson.dumps(_strip(live[k]))
+
+        unchanged = [k for k in keys if k not in expected_changed]
+        bad2 = [k for k in unchanged if raw_bytes(k)
+                != orjson.dumps(base["results"][k])]
+        if bad2:
+            ok = False
+        print(f"2. expected-unchanged byte-identical: "
+              f"{len(unchanged) - len(bad2)}/{len(unchanged)}"
+              + (f" first bad: {bad2[:5]}" if bad2 else ""))
+
+        changed = set()
+        for k in expected_changed:
+            if raw_bytes(k) != orjson.dumps(base["results"][k]):
+                changed.add(k)
+        if changed != expected_changed:
+            ok = False
+        missing = sorted(expected_changed - changed)
+        extra = sorted(changed - expected_changed)
+        by_type: dict[str, int] = {}
+        for k in sorted(changed):
+            by_type[_key_type(k)] = by_type.get(_key_type(k), 0) + 1
+        print(f"3. changed={len(changed)} expected={len(expected_changed)} "
+              f"by-type={by_type}"
+              + (f" missing-change: {missing[:5]}" if missing else "")
+              + (f" unexpected-change: {extra[:5]}" if extra else ""))
+
+        bad4 = [k for k in sorted(changed)
+                if stripped_bytes(k)
+                != orjson.dumps(_strip(base["results"][k]))]
+        if bad4:
+            ok = False
+        print(f"4. stripped changed keys byte-identical: "
+              f"{len(changed) - len(bad4)}/{len(changed)}"
+              + (f" first bad: {bad4[:5]}" if bad4 else ""))
+        print(f"(replay wall {elapsed:.1f}s, {len(keys)} keys)")
+        return 0 if ok else 1
+
+    ap.error("one of --snapshot / --compare is required")
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())
