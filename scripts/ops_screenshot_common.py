@@ -45,6 +45,19 @@ _DEFAULTS = {
     "/users/me": {"id": "u1", "email": "admin@ipradar.local"},
     "/tasks": {"tasks": [], "batch": None},
     "/ops/ledger": {"text": LEDGER},
+    # #1124 收尾补:#970 后前端读结构化台账(OpsLedgerRecordsOut,api.ts:1279);
+    # 只 mock 旧 /ops/ledger 时 ov.records undefined → OpsCockpit 渲染即崩
+    # (TypeError reading 'filter',rounds/pending 全空。2026-12-15 实测)。
+    "/ops/ledger/records": {
+        "records": [], "other_records": [], "fold_groups": [],
+        "aggregates": {"by_month": {}, "by_day": {}, "total": {
+            "ok_by_type": {}, "failed_by_code": {}, "spawn_failed_by_code": {},
+            "cancelled": 0, "breaker_events": 0, "cost_ok": None,
+            "cost_failed": None, "cost_other": None, "cost_total": None,
+            "cost_missing_rows": 0, "usage_totals": {"in": None, "out": None, "total": None},
+        }},
+        "n": 0,
+    },
     "/ops/packages": {"packages": PKGS},
     "/ops/precedents": {"precedents": []},
     "/ops/items": {"items": []},
