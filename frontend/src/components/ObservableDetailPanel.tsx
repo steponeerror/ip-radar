@@ -3,7 +3,6 @@ import {
   lookupKey,
   type LookupKeyResponse,
   type ObservableResult,
-  type RelationRef,
   type ResolutionRecord,
   type ResolutionsInfo,
   type ResolverStatus,
@@ -22,19 +21,15 @@ import { ReverseLookupSection } from "./ReverseLookupSection";
 import { detailBlockSection, kindBadge } from "./detailBlockStyles";
 import { obsKindOf } from "./resultKinds";
 import { RelatedObjectsSection } from "./RelatedObjectsSection";
+import { RelationsSection } from "./RelationsSection";
 
 // #678 切法一 F1b:非 IP 行(域名 / URL / 哈希)的展开详情面板。
 // 段落顺序照 OpenCTI 可观察对象详情页(StixCyberObservableDetails.tsx):
-// 对象自己的信息(类型 + 规范键 + 操作按钮)在上,关系视图(关联项)在下;
-// 「关联项」每行可点的交互照搬 EntityStixCoreRelationshipsStixCyberObservable.tsx
-// (关系视图在详情卡下方、行可点)。视觉走本项目现有样式(SECTION 渐变底与
-// IpDetailPanel 同一画法)。
-
-// relation 词 → i18n 键(契约 §3:切法一闭集只有 subdomain-of;
-// 切法二加解析关系词时在此扩)。
-const RELATION_LABEL_KEYS: Record<RelationRef["relation"], string> = {
-  "subdomain-of": "result.related.subdomainOf",
-};
+// 对象自己的信息(类型 + 规范键 + 操作按钮)在上,关系视图在下;
+// #1103 R4:关系视图 = 共用 RelationsSection(统一端点 /api/lookup/related,
+// 行可点的交互照搬 EntityStixCoreRelationshipsStixCyberObservable.tsx;
+// 旧「关联项」段已整段并进这里,不再单独出现)。视觉走本项目现有样式
+// (RelationsSection 自己按 kind 取色,与面板其他段同一画法)。
 
 // ── 解析记录(#1048 切法二 D4,文案表见任务书 §3.5)───────────────
 
@@ -232,9 +227,10 @@ export function ObservableDetailPanel({ r, onExportStix, onRelatedKeyQuery }: {
   const kind = obsKindOf(r);
   const SECTION = detailBlockSection(kind);
   const [copied, setCopied] = useState(false);
-  // 关联项 / resolver 状态来自展开时的单键查询(设计稿 I 节:批量行不带关系,
-  // 展开才调 GET /api/lookup?q=)。修批 P2-1:失败不再静默——失败态出一行
-  // 「关联项暂时取不到」,与「无关系」(related 为空、整段不渲染)分得开;
+  // resolver 状态 / 关联对象来自展开时的单键查询(设计稿 I 节:批量行不带关系,
+  // 展开才调 GET /api/lookup?q=)。修批 P2-1:失败不再静默——失败态在解析
+  // 记录段出「暂时取不到」一行;#1103 R4 起关系侧不依赖单查(RelationsSection
+  // 自己发 /api/lookup/related、自己报失败),单查失败不再代报关系。
   // 证据段(行自带数据)不受影响。初值从 lookupKeyCache 惰性取(含 "failed"):
   // 面板只在展开时挂载(条件渲染),挂载即定行、r.key 不变,缓存命中就不发
   // 请求(绕限流帽,见 lookupKeyCache 注释);未命中才在 effect 里发。
@@ -288,10 +284,10 @@ export function ObservableDetailPanel({ r, onExportStix, onRelatedKeyQuery }: {
   // "failed" 是字符串哨兵,不是响应对象:派生量统一走 keyInfo(lookup 为
   // "failed" 时为 null),避免 lookup?.resolver 这类真值字符串上的属性访问炸掉。
   const keyInfo = lookup === "failed" ? null : lookup;
-  const related = keyInfo?.related ?? [];
   // #1017:「关联对象」(团伙归属 / 技术 / 承继)来自同一次单键查询的可选字段;
-  // 老后端不回这个键,缺失或为空时整段不渲染(与关联项段为空不渲染同一做法;
-  // 查询失败的那行「暂时取不到」已由关联项段负责)。
+  // 老后端不回这个键,缺失或为空时整段不渲染(无数据不渲染同一做法)。单查
+  // 失败时这里也不代报——解析记录段有「暂时取不到」,关系段的失败由
+  // RelationsSection 自己负责(#1103 R4)。
   const relatedObjects = keyInfo?.related_objects ?? [];
 
   return (
@@ -403,39 +399,14 @@ export function ObservableDetailPanel({ r, onExportStix, onRelatedKeyQuery }: {
         </div>
       )}
 
-      {/* 关联项:切法一只有「它属于的注册域」(subdomain-of);为空不显示这一段,
-          查询失败(修批 P2-1)出「暂时取不到」一行。修批 P2-4:没有 handler 时
-          键是纯文本 span——没有动作的按钮不该可聚焦(ResultTable 注释里
-          「缺省不可点」的 DOM 兑现)。 */}
-      {(related.length > 0 || lookup === "failed") && (
-        <div className={SECTION}>
-          <span className="text-xs font-medium text-zinc-300">{t("result.related.title")}</span>
-          {lookup === "failed" ? (
-            <div className="ml-3 mt-1 text-xs text-muted-foreground">
-              {t("result.related.unavailable")}
-            </div>
-          ) : (
-            <div className="ml-3 mt-1 space-y-1">
-              {related.map((rel) => (
-                <div key={`${rel.relation}:${rel.value}`} className="flex items-center gap-2 text-xs">
-                  <span className="text-muted-foreground">{t(RELATION_LABEL_KEYS[rel.relation])}</span>
-                  {onRelatedKeyQuery ? (
-                    <button
-                      type="button"
-                      onClick={() => onRelatedKeyQuery(rel.value)}
-                      className="min-h-6 rounded px-1 font-mono text-zinc-300 transition-colors hover:text-emerald-400 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
-                    >
-                      {rel.value}
-                    </button>
-                  ) : (
-                    <span className="font-mono text-zinc-300">{rel.value}</span>
-                  )}
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      )}
+      {/* #1103 R4:统一关系段(design.md §6;旧「关联项」段整段并进这里——它
+          唯一的内容 subdomain-of 一条由关系段同名组覆盖,单查回应的 related
+          字段仍在、只是页面不再单独消费它)。段失败 / 空态 / 翻页由
+          RelationsSection 自己负责,面板不代报。queryKey = r.key(规范键:
+          URL 行传完整 URL、哈希行传 sha256:…,后端 recognize_target 都认);
+          kind = obsKindOf(r),组件自己用 detailBlockSection 取色,不再包 SECTION。
+          位置 = 解析记录之后、K3 反查之前(= 旧段位置,任务书裁决 1)。 */}
+      <RelationsSection queryKey={r.key} kind={kind} onRelatedKeyQuery={onRelatedKeyQuery} />
 
       {/* #1033 K3 反查段(任务书 4.5,只加这两块,其余一行不动):
           主域名段 —— 域名 / URL 行才有(哈希算不出主域名);家族段 —— 点开

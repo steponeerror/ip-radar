@@ -5,7 +5,8 @@ import { renderWithI18n } from "../../test/i18nTestUtils";
 import { ensureOpenCC } from "../../i18n/opencc";
 import { ResultTable } from "../ResultTable";
 import { resetLookupKeyCache } from "../lookupKeyCache";
-import type { ClassificationAssessment, LookupKeyResponse, LookupResult, ObservableResult, RelatedObjectRef } from "../../api";
+import { resetRelatedCache } from "../relatedCache";
+import type { ClassificationAssessment, LookupKeyResponse, LookupResult, ObservableResult, RelatedLookupResponse, RelatedObjectRef } from "../../api";
 
 const mf = <T,>(value: T, confidence = 95) => ({
   value, confidence, algorithm: "cascade" as const,
@@ -1010,15 +1011,46 @@ const ipB: LookupResult = { ...ipA, ip: "1.1.1.1" };
 // 按 URL 前缀分流的桩(lookupKey 恒回 resolver.configured=false + related)。
 // #1017 B3:第三个参数 relatedObjects 桩住 /api/lookup?q= 的 related_objects
 // (undefined = 老后端不回这个键,[] = 回空列表,两种空态分开测)。
+// #1103 R4:关系段(面板挂载即发 GET /api/lookup/related)的缺省桩回应 ——
+// domain 形状、subdomain-of ok total=0(渲染「有这类数据但没有一条指向它」
+// 空态,不吵别的用例断言);要断言条目 / 失败的用例显式传 relatedResp。
+const EMPTY_DOMAIN_RELATED: RelatedLookupResponse = {
+  key: { type: "domain", value: "evil.com", raw: "evil.com" },
+  groups: [{ kind: "subdomain-of", status: "ok", source_kind: "derived",
+    total: 0, offset: 0, limit: 20, returned: 0, items: [] }],
+};
+
+// #1103 R4:旧「关联项」段唯一内容(subdomain-of 一条)的关系段形状 ——
+// 断言条目渲染 / 点击透传 / 无 handler 纯文本的用例共用。
+const SUBDOMAIN_OF_RELATED: RelatedLookupResponse = {
+  key: { type: "domain", value: "evil.com", raw: "evil.com" },
+  groups: [{ kind: "subdomain-of", status: "ok", source_kind: "derived",
+    total: 1, offset: 0, limit: 20, returned: 1,
+    items: [{ direction: "out", relation: "subdomain-of", source: "psl",
+      target: { type: "domain", value: "example.com" } }] }],
+};
+
 const routeFetch = (
   related: LookupKeyResponse["related"],
   lookupOk = true,
   relatedObjects?: LookupKeyResponse["related_objects"],
   // 修批 P2-6 守卫(#1019):老后端可能整键不给 resolver——桩出这个形状
   omitResolver = false,
+  // #1103 R4:关系段回应;"failed" = 模拟 /api/lookup/related 失败
+  relatedResp: RelatedLookupResponse | "failed" = EMPTY_DOMAIN_RELATED,
 ) => {
   const fetchMock = vi.fn((input: RequestInfo | URL) => {
     const url = String(input);
+    if (url.startsWith("/api/lookup/related")) {
+      if (relatedResp === "failed") {
+        return Promise.resolve({
+          ok: false,
+          status: 500,
+          json: async () => ({ error: { code: "internal", message: "boom" } }),
+        });
+      }
+      return Promise.resolve({ ok: true, json: async () => relatedResp });
+    }
     if (url.startsWith("/api/lookup?q=")) {
       // 修批 P2-1:lookupOk=false 模拟单键查询 500(失败态用例);
       // requestJson 非 2xx 会读响应体再抛(throwApiError),json 要能给。
@@ -1047,8 +1079,8 @@ const routeFetch = (
 
 describe("ResultTable mixed batch (#678 切法一 F1a)", () => {
   // 修批 P2-1:面板的模块级查询缓存跨用例泄漏,每个用例先清(真实页面语义:
-  // 缓存只在一个页面生命周期内有效)。
-  beforeEach(() => resetLookupKeyCache());
+  // 缓存只在一个页面生命周期内有效);#1103 R4:关系段缓存同一口径。
+  beforeEach(() => { resetLookupKeyCache(); resetRelatedCache(); });
   it("混合批(#1018):三个标签带个数;默认 IP 视图非 IP 行不在表;域名 · URL 视图有「类型」列、规范键 title 原串;哈希行只属哈希视图", () => {
     renderWithI18n(<ResultTable results={[ipA, ipB, obsDomain, obsUrl, obsHash]} />);
     // 三个标签且个数正确(只列有行的种类)
@@ -1127,26 +1159,34 @@ describe("ResultTable mixed batch (#678 切法一 F1a)", () => {
     vi.unstubAllGlobals();
   });
 
-  it("相关键:subdomain-of 渲染一行,点击触发 onRelatedKeyQuery(F1b)", async () => {
+  it("关系段接线:Relations 标题上屏、发 /api/lookup/related?q=<规范键>、点条目回调带 target.value(#1103 R4)", async () => {
     const onRelated = vi.fn();
-    vi.stubGlobal("fetch", routeFetch([
-      { type: "domain", value: "example.com", relation: "subdomain-of", first_seen: null, last_seen: null, observations: null, trigger: null },
-    ]));
+    const fetchMock = routeFetch([], true, undefined, false, SUBDOMAIN_OF_RELATED);
+    vi.stubGlobal("fetch", fetchMock);
     renderWithI18n(<ResultTable results={[obsDomain]} onRelatedKeyQuery={onRelated} />);
     fireEvent.click(screen.getByText("evil.com"));
-    expect(await screen.findByText("Related keys")).toBeInTheDocument();
-    expect(screen.getByText("Registrable domain")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "example.com" }));
+    expect(await screen.findByText("Relations")).toBeInTheDocument();
+    // 旧「关联项」段收并:标题不再单独出现(变异锚点:旧段少删一行本条红)
+    expect(screen.queryByText("Related keys")).not.toBeInTheDocument();
+    // 请求 URL = 统一端点带规范键(样板 = ResultTable.relations.test.tsx)
+    await waitFor(() =>
+      expect(fetchMock.mock.calls.some((c) => String(c[0]) === "/api/lookup/related?q=evil.com")).toBe(true),
+    );
+    // 条目可点,回调带 target.value(旧段同语义,来源换成关系段)
+    fireEvent.click(await screen.findByRole("button", { name: /example\.com/ }));
     expect(onRelated).toHaveBeenCalledWith("example.com");
     vi.unstubAllGlobals();
   });
 
-  it("related 为空:相关键段不在 DOM", async () => {
-    vi.stubGlobal("fetch", routeFetch([]));
+  it("旧「Related keys」段收并不再出现在 DOM;关系段按组渲染诚实空态(设计稿 §7.2 用例 15,#1103 R4)", async () => {
+    vi.stubGlobal("fetch", routeFetch([]));   // 缺省 relatedResp = subdomain-of ok total=0
     renderWithI18n(<ResultTable results={[obsDomain]} />);
     fireEvent.click(screen.getByText("evil.com"));
-    await screen.findByText("Intel evidence");
+    await screen.findByText("Relations");
+    // 旧段不管数据有无都不再出现
     expect(screen.queryByText("Related keys")).not.toBeInTheDocument();
+    // 空组诚实空态(无证据≠清白口径:不说「干净」)
+    expect(screen.getByText("Data exists for this relation, but nothing points here — that does not mean none exists.")).toBeInTheDocument();
     vi.unstubAllGlobals();
   });
 
@@ -1315,11 +1355,14 @@ describe("ResultTable mixed batch (#678 切法一 F1a)", () => {
     vi.unstubAllGlobals();
   });
 
-  it("单键查询失败:没有关联对象段,相关键暂不可用行仍在(#1017)", async () => {
+  it("单键查询失败:没有关联对象段;旧「相关键暂不可用」代报行已删,失败由各段自理(#1017;#1103 R4)", async () => {
     vi.stubGlobal("fetch", routeFetch([], false));
     renderWithI18n(<ResultTable results={[obsDomain]} />);
     fireEvent.click(screen.getByText("evil.com"));
-    expect(await screen.findByText("Related keys could not be loaded right now.")).toBeInTheDocument();
+    // 旧「关联项」段的失败行不再存在(变异锚点:旧段少删一行本条红);
+    // 解析记录段自己报「暂时取不到」,关系段由 RelationsSection 自理
+    expect(await screen.findByText("Resolution records could not be loaded right now.")).toBeInTheDocument();
+    expect(screen.queryByText("Related keys could not be loaded right now.")).not.toBeInTheDocument();
     expect(screen.queryByText("Related objects")).not.toBeInTheDocument();
     vi.unstubAllGlobals();
   });
@@ -1454,16 +1497,19 @@ describe("ResultTable mixed batch (#678 切法一 F1a)", () => {
     vi.unstubAllGlobals();
   });
 
-  it("相关键查询失败:出「暂时取不到」一行,证据段照常(修批 P2-1)", async () => {
+  it("单查失败:旧「暂时取不到」代报职责移交,关系段走自己的端点照常渲染(修批 P2-1,#1103 R4)", async () => {
     const fetchMock = routeFetch([], false);
     vi.stubGlobal("fetch", fetchMock);
     renderWithI18n(<ResultTable results={[obsDomainWithEvidence]} />);
     fireEvent.click(screen.getByText("evil.com"));
-    expect(await screen.findByText("Related keys could not be loaded right now.")).toBeInTheDocument();
-    // 证据段照常(行自带数据,不因查询失败消失)
+    // 单查(lookupKey)500:证据段照常(行自带数据,不因查询失败消失)
     const panel = (await screen.findByText("Intel evidence")).closest("tr")!;
     expect(within(panel).getByText("Blacklist")).toBeInTheDocument();
-    // 确实发过请求(分得清「失败」与「没发」)
+    // 旧段失败文案不再出现;关系段不依赖单查,空组空态上屏
+    expect(screen.queryByText("Related keys could not be loaded right now.")).not.toBeInTheDocument();
+    expect(await screen.findByText("Relations")).toBeInTheDocument();
+    expect(screen.getByText(/nothing points here/)).toBeInTheDocument();
+    // 确实发过单查请求(分得清「失败」与「没发」)
     expect(fetchMock).toHaveBeenCalledWith(
       expect.stringContaining("/api/lookup?q=evil.com"),
       expect.anything(),
@@ -1471,14 +1517,14 @@ describe("ResultTable mixed batch (#678 切法一 F1a)", () => {
     vi.unstubAllGlobals();
   });
 
-  it("相关键失败缓存 10 秒过期:期内收起再展开不重发,过 11 秒重发(终审 P2-6)", async () => {
+  it("单查失败缓存 10 秒过期:期内收起再展开不重发,过 11 秒重发(终审 P2-6;断言走解析记录段失败行,#1103 R4 起旧关联项失败行已删)", async () => {
     const fetchMock = routeFetch([], false);
     renderWithI18n(<ResultTable results={[obsDomainWithEvidence]} />);
     // 面板展开后键在行内与面板各出现一次,getByText 会撞多元素——用行元素
     // 的键盘路径(Enter 展开 / Space 收起,U3)控制开合。
     const row = screen.getByText("evil.com").closest("tr")!;
     fireEvent.keyDown(row, { key: "Enter" });
-    await screen.findByText("Related keys could not be loaded right now.");
+    await screen.findByText("Resolution records could not be loaded right now.");
     fireEvent.keyDown(row, { key: " " });                   // 收起
     await waitFor(() => expect(screen.queryByText("Intel evidence")).not.toBeInTheDocument());
     const lookupCalls = () =>
@@ -1490,7 +1536,7 @@ describe("ResultTable mixed batch (#678 切法一 F1a)", () => {
       // 10 秒内(用例换新缓存、未过期):再展开不发请求。初值惰性取自
       // 缓存(同步渲染 failed 态),无异步可等——直接断言。
       fireEvent.keyDown(row, { key: "Enter" });              // 再展开
-      expect(screen.getByText("Related keys could not be loaded right now.")).toBeInTheDocument();
+      expect(screen.getByText("Resolution records could not be loaded right now.")).toBeInTheDocument();
       expect(lookupCalls()).toBe(1);
       fireEvent.keyDown(row, { key: " " });                  // 收起
 
@@ -1500,7 +1546,7 @@ describe("ResultTable mixed batch (#678 切法一 F1a)", () => {
       await act(async () => { vi.advanceTimersByTime(11_000); });
       fireEvent.keyDown(row, { key: "Enter" });              // 再展开
       await act(async () => {});
-      expect(screen.getByText("Related keys could not be loaded right now.")).toBeInTheDocument();
+      expect(screen.getByText("Resolution records could not be loaded right now.")).toBeInTheDocument();
       expect(lookupCalls()).toBe(2);
     } finally {
       vi.useRealTimers();
@@ -1508,14 +1554,12 @@ describe("ResultTable mixed batch (#678 切法一 F1a)", () => {
     vi.unstubAllGlobals();
   });
 
-  it("没有 onRelatedKeyQuery:相关键是纯文本不是按钮(修批 P2-4)", async () => {
-    vi.stubGlobal("fetch", routeFetch([
-      { type: "domain", value: "example.com", relation: "subdomain-of", first_seen: null, last_seen: null, observations: null, trigger: null },
-    ]));
+  it("没有 onRelatedKeyQuery:关系条目是纯文本 span 不是按钮(修批 P2-4,#1103 R4)", async () => {
+    vi.stubGlobal("fetch", routeFetch([], true, undefined, false, SUBDOMAIN_OF_RELATED));
     renderWithI18n(<ResultTable results={[obsDomain]} />);
     fireEvent.click(screen.getByText("evil.com"));
-    expect(await screen.findByText("example.com")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "example.com" })).not.toBeInTheDocument();
+    expect(await screen.findByText(/example\.com/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /example\.com/ })).not.toBeInTheDocument();
     vi.unstubAllGlobals();
   });
 
@@ -1564,7 +1608,7 @@ const shaHash: ObservableResult = {
 };
 
 describe("ResultTable three views (#1018)", () => {
-  beforeEach(() => resetLookupKeyCache());
+  beforeEach(() => { resetLookupKeyCache(); resetRelatedCache(); });
 
   it("域名 · URL 视图:域名在前 URL 在后,两组都有行时两条组标题;URL 三列 = urlParts 结果", () => {
     const { container } = renderWithI18n(<ResultTable results={[ipA, obsUrl, obsDomain]} />);
