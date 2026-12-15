@@ -5,6 +5,7 @@ import { fireEvent, screen } from "@testing-library/react";
 import { renderWithI18n } from "../../test/i18nTestUtils";
 import { ObservableDetailPanel } from "../ObservableDetailPanel";
 import { resetLookupKeyCache } from "../lookupKeyCache";
+import { resetRelatedCache } from "../relatedCache";
 import type { ObservableResult } from "../../api";
 
 const hashGroup = {
@@ -32,6 +33,10 @@ const hashNotFound: ObservableResult = {
   reporting_source_count: 0,
 };
 
+// #1103 R4:面板挂 RelationsSection 即发 /api/lookup/related;回合法空组
+// (组的形状与适用序由专门的接线用例钉,这里的桩只保证不进 failed 态)。
+const RELATED_EMPTY = { key: { type: "domain", value: "x", raw: "x" }, groups: [] };
+
 afterEach(() => {
   vi.unstubAllGlobals();
   localStorage.clear();
@@ -40,6 +45,7 @@ afterEach(() => {
 describe("ObservableDetailPanel hash conclusion (#1041)", () => {
   beforeEach(() => {
     resetLookupKeyCache();
+    resetRelatedCache();
     vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) => {
       const url = String(input);
       if (url.startsWith("/api/lookup?q=")) {
@@ -52,6 +58,9 @@ describe("ObservableDetailPanel hash conclusion (#1041)", () => {
             resolver: { configured: false, reachable: null },
           }),
         });
+      }
+      if (url.startsWith("/api/lookup/related")) {
+        return Promise.resolve({ ok: true, json: async () => RELATED_EMPTY });
       }
       return Promise.resolve({ ok: true, blob: async () => new Blob(["{}"], { type: "application/json" }) });
     }));
@@ -122,6 +131,9 @@ function stubLookup(body: Record<string, unknown>) {
     if (url.startsWith("/api/lookup?q=")) {
       return Promise.resolve({ ok: true, json: async () => body });
     }
+    if (url.startsWith("/api/lookup/related")) {
+      return Promise.resolve({ ok: true, json: async () => RELATED_EMPTY });
+    }
     return Promise.resolve({ ok: true, blob: async () => new Blob(["{}"], { type: "application/json" }) });
   }));
 }
@@ -135,7 +147,7 @@ const lookupBody = (extra: Record<string, unknown>) => ({
 });
 
 describe("ObservableDetailPanel resolution records (#1048 D4)", () => {
-  beforeEach(() => resetLookupKeyCache());
+  beforeEach(() => { resetLookupKeyCache(); resetRelatedCache(); });
 
   it("当前 + 历史:状态行、两组标题、六列、NXDOMAIN 文案、截断行、底部小字都在", async () => {
     stubLookup(lookupBody({ resolutions: resolutionsOk }));
@@ -284,7 +296,7 @@ const emptyResolutions = (state: string, nextRoundAt: string | null = null) => (
 });
 
 describe("ObservableDetailPanel resolution state matrix (D4 修批)", () => {
-  beforeEach(() => resetLookupKeyCache());
+  beforeEach(() => { resetLookupKeyCache(); resetRelatedCache(); });
 
   it.each(STATE_MATRIX)("$name", async ({ resState, resolverState, nextRoundAt, line, forbid, lastRound }) => {
     const resolver = resolverState === undefined

@@ -6,6 +6,7 @@ import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { renderWithI18n } from "../../test/i18nTestUtils";
 import { ObservableDetailPanel } from "../ObservableDetailPanel";
 import { resetLookupKeyCache } from "../lookupKeyCache";
+import { resetRelatedCache } from "../relatedCache";
 import type { ClassificationAssessment, ObservableResult, ReverseLookupResponse } from "../../api";
 
 const ca: ClassificationAssessment = {
@@ -48,6 +49,9 @@ const domainResp: ReverseLookupResponse = {
   sources: [{ source: "threatfox", indexed: true, count: 1 }],
 };
 
+// #1103 R4:面板挂 RelationsSection 即发 /api/lookup/related;回合法空组。
+const RELATED_EMPTY = { key: { type: "domain", value: "x", raw: "x" }, groups: [] };
+
 // lookupOk=false 时单键查询回 500(修批 P2-1 的失败态,keyInfo = null)
 const routeFetch = (lookupFails = false) => {
   const fetchMock = vi.fn((input: RequestInfo | URL) => {
@@ -58,6 +62,7 @@ const routeFetch = (lookupFails = false) => {
       }
       return lookupOk();
     }
+    if (url.startsWith("/api/lookup/related")) return Promise.resolve({ ok: true, json: async () => RELATED_EMPTY });
     if (url.startsWith("/api/lookup/by-domain")) return Promise.resolve({ ok: true, json: async () => domainResp });
     if (url.startsWith("/api/lookup/by-family")) {
       const name = new URL(url, "http://x").searchParams.get("name") ?? "";
@@ -73,7 +78,7 @@ const callsTo = (fetchMock: ReturnType<typeof vi.fn>, prefix: string) =>
   fetchMock.mock.calls.map((c) => String(c[0])).filter((u) => u.startsWith(prefix));
 
 describe("ObservableDetailPanel 反查接线(#1033 K3)", () => {
-  beforeEach(() => resetLookupKeyCache());
+  beforeEach(() => { resetLookupKeyCache(); resetRelatedCache(); });
   afterEach(() => vi.unstubAllGlobals());
 
   it("域名行:出「查看」按钮,点了发 /api/lookup/by-domain?q=…&exclude=…", async () => {
@@ -151,6 +156,7 @@ describe("ObservableDetailPanel 反查接线(#1033 K3)", () => {
     const fetchMock = vi.fn((input: RequestInfo | URL) => {
       const url = String(input);
       if (url.startsWith("/api/lookup?q=")) return lookupOk();
+      if (url.startsWith("/api/lookup/related")) return Promise.resolve({ ok: true, json: async () => RELATED_EMPTY });
       if (url.startsWith("/api/lookup/by-family")) {
         const name = new URL(url, "http://x").searchParams.get("name") ?? "";
         if (name === "Akira") {
