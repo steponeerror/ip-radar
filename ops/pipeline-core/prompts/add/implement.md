@@ -11,6 +11,32 @@
    缺列/坏 IP/占位符 '-'/'.'/空字段、裸 IP 与 CIDR 并存面;大文件可分段 head/tail
    通读);夹具行=从实抓全量里**逐字选**的行,实数据里有脏行/边界行
    则至少各选一条入夹具。抓不到(网络拒/超时)如实退回卡内样张为限,不手编假行。
+   全量抓取纪律(扩样抓的就是完整实数据文件,这几条管抓取过程本身):
+   - `run_bash` 缺省超时 120 秒;大文件/慢源全量抓取要显式传 `timeout_s: 600`
+     (出处:#1003 三分支收编,原提示词 diff-2026-11-17-2132-evolve)。
+   - 首次抓取超时先加重试再降级——缺省超时内抓不完不等于源不可达。续传用
+     `curl -fL --retry 3 -C -`(断点续抓,重试不从头重来);续传也拿不全时再
+     分段抓(`curl -r` 取头尾各若干 KB)。判例:3.83MB 慢源 300 秒被切,
+     `curl -C -` 续传补齐(docs/reports/2026-11-30-add-sources-mw/work-log-686.md:6)。
+   - 抓完核对完整性:字节数对响应头 `Content-Length`、尾部有换行、体积与卡内
+     样张同量级。截断件(体积异常小、尾部无换行、中途中止)不算「抓到了」,
+     拿去当全量会把取值分布做歪——截断样本 79.3% 对全量 96.3%
+     (docs/reports/2026-11-30-add-sources-mw/impl-report-dataplane.md:85)。
+   - `run_bash` 输出是截尾回传(只回最后约 400 行 / 4000 字符),别把全量
+     `cat` 指望读回来:通读用 head/tail/sed 分段,普查(数行数、点算取值分布)
+     用 `grep -c`、`sort | uniq -c` 出统计摘要(出处:diff-2026-11-17-2158-evolve)。
+   字节级预处理惯例(解析入口前先看字节面):
+   - UTF-8 BOM(`ef bb bf`)先剥再解析:BOM 粘在首行表头会让首行解析错位;
+     判例:微步首行带 BOM 被下载守卫整份拒收、整轮返工
+     (docs/reports/2026-12-10-threatbook-aiagent/work-log.md:55)。
+   - 行结束符归一:照基类 `splitlines()` + `strip()` 的惯例
+     (backend/ipdb/_sources/_base.py:607),别手写 `split("\n")`——CRLF 不归一
+     则每行末值多一个 `\r`。
+   - 压缩/归档形(gzip 魔数 `1f 8b`、zip `PK`)先解到沙箱临时件再读;zip 先
+     枚举成员取目标数据件(仓内先例:stopforumspam.py、threatfox.py;
+     出处:diff-2026-11-20-1914-evolve)。
+   - 解码失败要有兜底(如 `errors="replace"` 或 latin-1),个别坏行不炸整轮
+     (仓内现有源普遍这么写;出处:diff-2026-11-20-1914-evolve)。
    **硬规定(#479):抓到的完整数据文件必须存到沙箱 `backend/data/<源类声明的
    filename>`,不能只存临时件、更不能留在沙箱外**——GATE 第三道命令
    `scripts/audit_same_start.py --sources <stem>` 会读沙箱 `backend/data/` 里源类
