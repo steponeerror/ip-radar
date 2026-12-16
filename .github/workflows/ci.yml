@@ -159,6 +159,14 @@ jobs:
           cache-dependency-path: |
             backend/requirements-dev.txt
             backend/constraints.txt
+      # #1185:防密钥入库。本机钩子(--staged)与这里(--tracked)调同一份
+      # scripts/secret_scan.py,规则与豁免标记(「密钥扫描豁免」)只有一份。
+      - name: Secret scan unit tests (#1185)
+        working-directory: .
+        run: python -m pytest scripts/test_secret_scan.py -q -p no:cacheprovider
+      - name: Secret scan — tracked files (#1185)
+        working-directory: .
+        run: python scripts/secret_scan.py --tracked
       - name: Ops output-contract gate (#413) — closed round publishes to the UI read face
         working-directory: backend
         run: |
