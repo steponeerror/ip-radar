@@ -29,6 +29,8 @@
 
 ### 修复 Fixed
 
+  - **reportedip 上游新分类码 59–63 补映射(#1132,2026-12-15)**:按官方分类接口核对后,蜜罐触发 → 暴力破解,Webshell 访问 → 恶意软件,无差别扫描 / 源码泄露 / 爬虫陷阱 → 扫描器(沿用既有先例)。现役数据里码 61 占七成以上,这些行以后显示为「扫描器」而不再是未归类;分值不变,和别家扫描器证据并组后可能显示「已印证」。
+  - **reportedip upstream codes 59–63 are now mapped (#1132, 2026-12-15)**: checked against the official categories endpoint — honeytoken triggered → brute-force, webshell access → malware, indiscriminate scan / source code disclosure / spider trap → scanner (existing precedents). Code 61 dominates the current data; those rows now show as scanner instead of unclassified. Scores are unchanged; grouping with other scanners may show "corroborated".
   - **域名 / URL 查询的慢路少问一次,占位块显示最近一轮(#1100,2026-12-15)**:匿名访客能看的源已经覆盖全部时,慢路只补问主机名、不再重复问原 URL(实测带键源每次查询被问 2.01 → 1.01 次,慢路延迟中位数 6.4 → 0.8 毫秒);解析器没开时占位块的「最近一轮」改读实时值;三处空断言改成有内容的断言;某个键问出异常时打警告后接着问下一个。
   - **Domain / URL lookups ask the slow path once less and the placeholder shows the latest round (#1100, 2026-12-15)**: when anonymous-visible sources already cover the full scope, the slow path asks only the hostname and no longer repeats the original URL (measured: keyed sources queried 2.01 → 1.01 times per lookup, slow-path p50 6.4 → 0.8 ms); the resolver-off placeholder reads the latest round live; three empty assertions now assert something; a key that raises is logged and the next one is asked.
   - **运营轮不再刷 SQLite 的实验性警告(#1128,2026-12-15)**:健康轮每起一个 node 进程打一行 `ExperimentalWarning`,现在脚本里统一关掉(日志里每天几十行噪音归零)。
