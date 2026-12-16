@@ -79,30 +79,45 @@ def _lookup_key_chunk(keys, allowed):
 
 
 async def _finish_key_rows(expansion, allowed, chunk_size=None,
-                           csv_truncated_lines=None):
+                           csv_truncated_lines=None, executor=None):
     """键行收尾 helper(#983 任务书 §2;#983 修批 P1-2/P2-3/P2-4 重写):
     键行按片查——每片 chunk_size 个(缺省 INLINE_THRESHOLD;公开缝,
     测试可调片大小,不碰私名),一片经 loop.run_in_executor 算完就发
     这一片的 row 事件再查下一片(P2-3:不再整批攒结果——大键批内存
-    有片上界,流上不再长时间无字节)。每片的 await 包 try/except——
-    出错照现有出错收尾发一条带 recognized/error/code 的 done 后
-    return,不再查剩余片(P1-2:流必有终态事件,不静默截断;P2-4:
-    出错后不再占线程把剩余键查完)。全部片发完 → progress{total,
+    有片上界,流上不再长时间无字节)。executor(#1197):提交片的执行器,
+    None = 缺省线程池(行为与 #1197 之前逐字相同);进程池时单片 Broken-
+    ProcessPool 回退线程:本请求余下片改走线程、当前片用线程重查一次
+    (行要等整片返回才发,重查不重发不漏发);重查再失败落回下方
+    done-error。不做全局清池——坏池后续提交会立刻再抛 BPP,被同一处
+    接住(与 IP 行批 :250-280 现有做法一致)。每片的 await 包
+    try/except——出错照现有出错收尾发一条带 recognized/error/code 的
+    done 后 return,不再查剩余片(P1-2:流必有终态事件,不静默截断;
+    P2-4:出错后不再占线程把剩余键查完)。全部片发完 → progress{total,
     total}(IP 路径进度计数不动,这里补齐到满格)→ done(recognized)。
     三处正常收尾共用。csv_truncated_lines(#991)按原样透传给 done 事件:
-    CSV 上传首列之外被忽略的行数,仅 CSV 上传且非零时非 None,纯键批
-    恒 None。"""
+    CSV 上传首列之外被忽略的行数,仅 CSV 上传且有余列被忽略的行时非 None,
+    纯键批恒 None。"""
     if chunk_size is None:
         chunk_size = _batch_pool.INLINE_THRESHOLD
     loop = asyncio.get_running_loop()
     it = expansion.iter_keys()
+    emitted_rows = 0
     while True:
         batch = list(itertools.islice(it, chunk_size))
         if not batch:
             break
         try:
-            rows = await loop.run_in_executor(
-                None, _lookup_key_chunk, batch, allowed)
+            try:
+                rows = await loop.run_in_executor(
+                    executor, _lookup_key_chunk, batch, allowed)
+            except BrokenProcessPool:
+                logging.getLogger(__name__).warning(
+                    "key rows pool broke mid-batch "
+                    "(chunk %d rows, %d rows already emitted); "
+                    "re-querying inline", len(batch), emitted_rows)
+                executor = None   # 本请求余下片不再送坏池
+                rows = await loop.run_in_executor(
+                    None, _lookup_key_chunk, batch, allowed)
         except Exception as e:            # done-error 不静默 (spec §4)
             logging.getLogger(__name__).exception("key rows lookup error")
             yield (orjson.dumps(_done_event(
@@ -113,6 +128,7 @@ async def _finish_key_rows(expansion, allowed, chunk_size=None,
             return
         for idx, d in rows:
             yield orjson.dumps(_row_event(idx, d)) + b"\n"
+        emitted_rows += len(rows)
     if expansion.recognized:
         yield (orjson.dumps(_progress_event(expansion.total, expansion.total))
                + b"\n")
@@ -171,6 +187,11 @@ async def _stream_lookup(expansion, allowed: frozenset[str] | None = None,
 
     pool = _batch_pool.get_pool()
     chunk_size = _batch_pool.CHUNK
+    # #1197:键行批用哪个执行器——与 IP 行同一条线:总行数 ≤200 或没有
+    # 池子 → None(缺省线程池);否则共用 IP 行批的池子。节拍照旧:一片
+    # 算完发完再提交下一片(客户端断开最多浪费在飞的一片)。
+    key_executor = (pool if (total > _batch_pool.INLINE_THRESHOLD
+                             and pool is not None) else None)
 
     # Inline path: small batches or no pool — stream chunk-by-chunk.
     if total <= _batch_pool.INLINE_THRESHOLD or pool is None:
@@ -187,7 +208,8 @@ async def _stream_lookup(expansion, allowed: frozenset[str] | None = None,
                 code=ErrorCode.internal.value)) + b"\n")
             return
         if expansion.recognized:
-            async for evt in _finish_key_rows(expansion, allowed, csv_truncated_lines=csv_truncated_lines):
+            async for evt in _finish_key_rows(expansion, allowed, csv_truncated_lines=csv_truncated_lines,
+                                              executor=key_executor):
                 yield evt
             return
         yield (orjson.dumps(
@@ -292,7 +314,10 @@ async def _stream_lookup(expansion, allowed: frozenset[str] | None = None,
         return
 
     if expansion.recognized:
-        async for evt in _finish_key_rows(expansion, allowed, csv_truncated_lines=csv_truncated_lines):
+        # #1197:IP 行已在池里算完,键行收尾共用同一个池子(此处池子没坏;
+        # 提交期回退的那一处不传——池已坏,键行不再往里送)。
+        async for evt in _finish_key_rows(expansion, allowed, csv_truncated_lines=csv_truncated_lines,
+                                          executor=pool):
             yield evt
         return
     yield orjson.dumps(
