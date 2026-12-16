@@ -1156,8 +1156,13 @@ def test_first_deploy_failed_round_falls_into_retry_cycle(
     assert sched.start_background() is True
     try:
         deadline = time.monotonic() + 10
-        while not (obs / "rounds.ndjson").exists() \
-                and time.monotonic() < deadline:
+        # 等「读得到 ≥1 行合法记账」而不是等「文件存在」:append_round_record
+        # 是 open(path,"ab") 先建 0 字节文件、再 write+flush(_dns_obs.py:752),
+        # 存在≠写完;CI run 49856118503 上等存在先退出、flush 前读走,拿到
+        # 0 行假红(assert 0 == 1)。本机 300 连跑不复现,纯时序竞速。
+        while time.monotonic() < deadline:
+            if (obs / "rounds.ndjson").exists() and _read_rounds(obs):
+                break
             time.sleep(0.05)
         # 首跑 1 次 + 标准周期 3 次(1 + lane_max_attempts 2)
         assert calls["n"] == 4
