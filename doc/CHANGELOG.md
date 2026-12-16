@@ -29,6 +29,8 @@
 
 ### 修复 Fixed
 
+  - **哈希详情面板显示留档行(#1045,2026-12-15)**:情报源以前列过、现在不列了的文件哈希,在源行上标「留档 · 最近一次被列出:日期」,满 5 年的再标「超过 5 年」;没有留档行的哈希和以前一样。对比度门从此也扫哈希详情面板。
+  - **Hash detail panel shows retained rows (#1045, 2026-12-15)**: when a source used to list a file hash but no longer does, its row is marked "Retained · Last listed: date", plus "Over 5 years" when applicable; hashes without retained rows look the same as before. The contrast gate now scans the hash detail panel too.
   - **discover 轮的引用提示补两句,门败按族累计(#1135,2026-12-15)**:提示词写明证据面里的 markdown 记号原样照抄、一条引用只摘同一处的连续文本;SHORTLIST 门每次评估都记一行,同一族连续 3 轮门败自动开一张待分诊的票(来源 #1129)。
   - **Discover rounds: two quote-discipline sentences and a gate-fail ledger (#1135, 2026-12-15)**: the prompt now says markdown markers in the evidence must be copied verbatim and a quote must come from one contiguous span; every SHORTLIST gate evaluation is recorded, and three consecutive same-family failures open a needs-triage issue (from #1129).
   - **同起点审计没开时轮报里明说(#1127,2026-12-15)**:运营轮的 `SAME_START_AUDIT` 以前在开关没设时静默记成「降级」,现在记成「跳过」并在轮报里打一行警告(生产应在 compose 里设 `IP_RADAR_SAME_START_AUDIT=1`;服务器上此前从未开过)。
