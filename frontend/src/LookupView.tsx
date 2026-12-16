@@ -424,7 +424,7 @@ function LookupViewInner() {
               <div>{t("csvExport.invalidLines", { n: skipped.invalid })}</div>
             )}
             {(skipped.truncated ?? 0) > 0 && (
-              <div>{t("csvExport.truncatedLines", { n: skipped.truncated })}</div>
+              <div>{t("csvExport.truncatedLines", { n: skipped.truncated ?? 0 })}</div>
             )}
           </div>
         )}
@@ -480,7 +480,7 @@ function LookupViewInner() {
         )}
         {csvModal && (csvModal.truncated ?? 0) > 0 && (
           <p className="mt-2 text-xs text-amber-400">
-            {t("csvExport.truncatedLines", { n: csvModal.truncated })}
+            {t("csvExport.truncatedLines", { n: csvModal.truncated ?? 0 })}
           </p>
         )}
       </Modal>
