@@ -89,7 +89,9 @@ async def _finish_key_rows(expansion, allowed, chunk_size=None,
     return,不再查剩余片(P1-2:流必有终态事件,不静默截断;P2-4:
     出错后不再占线程把剩余键查完)。全部片发完 → progress{total,
     total}(IP 路径进度计数不动,这里补齐到满格)→ done(recognized)。
-    三处正常收尾共用。"""
+    三处正常收尾共用。csv_truncated_lines(#991)按原样透传给 done 事件:
+    CSV 上传首列之外被忽略的行数,仅 CSV 上传且非零时非 None,纯键批
+    恒 None。"""
     if chunk_size is None:
         chunk_size = _batch_pool.INLINE_THRESHOLD
     loop = asyncio.get_running_loop()
@@ -149,6 +151,8 @@ async def _stream_lookup(expansion, allowed: frozenset[str] | None = None,
     """Stream lookup results row-by-row as NDJSON (protocol v2).
 
     allowed: per-key 源集合, 贯穿全部回退路径(Task 5, 审计 I2)。
+    csv_truncated_lines: CSV 上传首列之外被忽略的行数(#991),经 done
+    事件透出;仅 CSV 上传且有余列被忽略的行时非 None,纯 IP 批恒 None。
 
     Emits: start{total} → row{idx,result} × N → progress{done,total} → done{...}.
     Rows are emitted in chunk-completion order (not input order); each row
