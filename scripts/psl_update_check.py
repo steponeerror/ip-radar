@@ -98,11 +98,22 @@ def diff_psl(old: Parsed, new: Parsed) -> Diff:
 def download(url: str) -> tuple[Path, Path]:
     """下载新版到临时目录,返回 (临时目录, 文件路径);调用方用完后删目录。
 
-    curl 带 --max-time(#1193 终审 P2:无超时会挂死定时调用);绝不写仓内路径。
+    curl 带 --max-time 与 --connect-timeout(#1193 终审 P2:无超时会挂死定时调用);
+    绝不写仓内路径。
     """
     tmp_dir = Path(tempfile.mkdtemp(prefix="psl-update-"))
     tmp = tmp_dir / "public_suffix_list.dat"
-    subprocess.run(["curl", "-fsSL", "--max-time", "60", url, "-o", str(tmp)], check=True)
+    try:
+        subprocess.run(
+            ["curl", "-fsSL", "--connect-timeout", "15", "--max-time", "60",
+             url, "-o", str(tmp)],
+            check=True,
+        )
+    except BaseException:
+        # 出错时调用方拿不到 tmp_dir(main 里还是 None),这里先删再抛,
+        # 否则断网/超时这条最常见失败路径上临时目录留着(#1193 修批 P2-1)。
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+        raise
     return tmp_dir, tmp
 
 
