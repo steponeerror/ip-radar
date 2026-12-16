@@ -55,9 +55,11 @@ def _done_event(invalid_lines, ipv6_unsupported, *, recognized=None,
 
 
 def _lookup_key_chunk(keys, allowed):
-    """后台线程体(#983 修批):查一片键(至多 INLINE_THRESHOLD 个),
-    产出 [(idx, ObservableResult)]。键查找只在主进程线程做——进程池里
-    的进程没有键库。key_type / raw 由本层填(Registry.lookup_key 恒
+    """键行片查询体:查一片键(至多 INLINE_THRESHOLD 个),
+    产出 [(idx, ObservableResult)]。#1197 起片既可能在主进程线程跑,
+    也可能在键行池的子进程跑(子进程 _init_worker 自己 load_db,键库
+    同样可见);池子崩了由 _finish_key_rows 退回线程重查当前片。
+    key_type / raw 由本层填(Registry.lookup_key 恒
     None,契约 §2 由调用方填)。
     #996:片内按规范键(key.value)去重(一片至多 INLINE_THRESHOLD=200
     键)——同键多行只查一次,结果按输入行展开(照
