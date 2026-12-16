@@ -151,7 +151,8 @@ def test_demo_path_hidden_covers_slash_variants(path):
     """同一个判定的单元级钉子:不经路由器,直接问 _demo_path_hidden。
     上面那条走完整请求的用例只在「没有前端构建」的形态下有判别力——带
     frontend/dist 时根路径的外壳挂载先接住一切不认识的路径,路由器不会
-    走补斜杠跳转,去掉镜像它照样绿(CI 的后端任务就是这种形态)。这条在
+    走补斜杠跳转,去掉镜像它照样绿(#1225 起 CI 的后端 job 无 dist,这条在
+    后端档恢复判别力;frontend/contrast job 档仍是带 dist 形态)。这条在
     两种形态下都要求隐藏判定自己认得尾斜杠变形。"""
     import main
     assert main._demo_path_hidden(main.app, path) is True, path
@@ -175,7 +176,8 @@ def test_demo_noncanonical_shapes_still_404(path):
 def test_demo_non_api_shapes_get_no_api_answer(path):
     """不在 /api/ 下的变形(大小写不同,守卫不判隐藏):正则大小写敏感,没有任何
     接口路由匹配。有没有前端构建产物决定了谁来收——有,是前端外壳页回 200;
-    没有,是路由器回 404(CI 的后端任务有构建产物,开发工作树通常没有)。
+    没有,是路由器回 404(#1225 起 CI 后端 job 无构建产物,这条在后端档恢复
+    判别力;frontend/contrast job 与本地 build 后的工作树是带 dist 形态)。
     两种形态下都不该出现「有接口在应答」的迹象:不是 307(没有 Location)、
     没有 Allow 头;回 200 的必须是 HTML 外壳页(不是接口的 JSON)。404 的
     响应体是哪种形状不在这里管(全站 404 都走同一个信封处理器)。"""

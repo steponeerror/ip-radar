@@ -2,9 +2,10 @@ name: CI
 
 # 改动路径分流(2026-12-11 用户令「ci 不需要全部跑,部分只改前端了就没必要跑后端 ci」):
 # `changes` job 算一个布尔输出 non_frontend——HEAD 相对基点的改动是否含 frontend/ 之外
-# 的路径。只改 frontend/** 时跳过 backend / backend_toplevel / ops_unit 三个 job(frontend 与 docker 照跑);算不出改动清单(无基点提交、git diff 失败)一律全跑——
+# 的路径。只改 frontend/** 时跳过 backend / backend_toplevel / ops_unit 三个 job(frontend、docker 与 contrast 照跑);算不出改动清单(无基点提交、git diff 失败)一律全跑——
 # 宁多跑,不漏跑。原本靠 backend / backend_toplevel 下载前端产物才能跑的四个读
-# frontend/dist 的后端测试文件,挪到 frontend job 新步骤里跑(见该步注释)。job 级 if 跳过的
+# frontend/dist 的后端测试文件,挪到 frontend job 新步骤里跑(见该步注释);对比度门
+# 同日拆成独立 contrast job(也读 frontend/dist)。job 级 if 跳过的
 # job 结论是 skipped,GitHub 必需检查把 skipped 算作通过(分支保护语义,主会话在临时 PR 上核实)。
 
 on:
@@ -77,8 +78,8 @@ jobs:
   frontend:
     # 钉 24.04(#842 修批首跑实测):ubuntu-latest 已是 26.04,当时的浏览器
     # 驱动在 26.04 上连 chromium 下载都拒(「does not support chromium on
-    # ubuntu26.04-x64」);锁版不换,换 runner(#1124 换 vibium 后 runner 仍留
-    # 24.04,不动已验证的底座)。
+    # ubuntu26.04-x64」);#1124 换 vibium 后浏览器已搬去 contrast job,这里钉版
+    # 不动——保持已验证底座,理由详 contrast job 同名注释。
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     # #693:跑测试的 job 预置 IP_RADAR_E2E_NETWORK=1(pytest network 标记 /
@@ -103,56 +104,6 @@ jobs:
       - run: npx eslint src   # CI-F5:lint 入闸(strictNullChecks 已开,0 错 0 例外)
       - run: npm test
       - run: npm run build
-      # #842:对比度视觉门 —— frontend/dist + /api/* 夹具(不起后端),公开结果页
-      # (6 IP 夹具、展开富证据行)+ 设置供应商页 × 深浅两套 × 1440/768 两档,
-      # 1440 档另跑悬停探针、768 档另验判定格几何两条(单次调用,脚本内部跑完,
-      # #859);可见文本叶子 WCAG 比值一律 ≥4.5:1,白名单仅纯分隔符,命中即红。
-      # #1124 第二刀起:vibium 由本步自装(pypi + Chrome for Testing,首跑 ~1
-      # 分钟);脚本自身 stdlib + vibium(经 _browser.py 垫层),零其它依赖。
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      # #842 修批 P2-5 起:浏览器二进制缓存(pip 包本体很轻,CFT 下载占大头;
-      # #1124:vibium install 落 ~/.cache/vibium/chrome-for-testing/<版本>)
-      # 键只带 pip 包版本不带浏览器版本(#1124 评审 P2-a):装包前拿不到
-      # 浏览器版本号;它随已钉版的 vibium 26.11.16 走,vibium 包升级时键自然换。
-      - uses: actions/cache@v4
-        with:
-          path: ~/.cache/vibium
-          key: vibium-${{ runner.os }}-26.11.16
-      - name: Contrast scan gate (#842) — visible text ≥ 4.5:1 in both themes
-        env:
-          # GitHub 托管 runner 上 Chrome 的沙箱起不来(run 49787584386 实测:
-          # failed to create session: Chrome instance exited);Playwright 缺省
-          # 自带 --no-sandbox,所以换引擎前这道门不红。vibium 的本机启动不收
-          # Python 参数(browser.start 的 caps 只对远程 WebDriver 端点生效),
-          # 开关是环境变量。只在这条 CI 步设:本机与服务器不设,浏览器仍走沙箱。
-          VIBIUM_CHROME_ARGS: "--no-sandbox --disable-dev-shm-usage"
-          # 万一还红,直接把 chromedriver 的日志尾打出来看原因
-          VIBIUM_CHROMEDRIVER_LOG_DIR: ${{ runner.temp }}/chromedriver-log
-        run: |
-          # 修批 P2-5:pip 包钉版(本机验证过的 26.11.16),不钉则上游发版即漂
-          pip install vibium==26.11.16
-          # runner 镜像自带 chromium 的库不够 CFT157 起(run 49780173943 实红:
-          # Chrome instance exited);按 Playwright 对 ubuntu-24.04 的 chrome
-          # 依赖清单补齐,apt 幂等
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq libnss3 libnspr4 libatk1.0-0t64 libatk-bridge2.0-0t64 libcups2t64 libdrm2 libxkbcommon0 libatspi2.0-0t64 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 libasound2t64 libpango-1.0-0 libcairo2 > /dev/null
-          vibium install
-          # chromedriver 日志目录要先建出来:不建时 vibium 拉不起 chromedriver,
-          # 报 timeout waiting for chromedriver(run 49789158331 实红)
-          mkdir -p "${VIBIUM_CHROMEDRIVER_LOG_DIR}"
-          python ../scripts/contrast_scan.py
-          # 门绿也打 chromedriver 日志尾(只读、不改变退出码),下次红就不用猜
-          if ls "${VIBIUM_CHROMEDRIVER_LOG_DIR}"/* >/dev/null 2>&1; then
-            echo "=== chromedriver log tails ==="
-            for f in "${VIBIUM_CHROMEDRIVER_LOG_DIR}"/*; do
-              echo "--- $f (last 60 lines) ---"
-              tail -n 60 "$f"
-            done
-          else
-            echo "chromedriver log dir empty or missing: ${VIBIUM_CHROMEDRIVER_LOG_DIR}"
-          fi
       - uses: actions/upload-artifact@v4
         with:
           name: frontend-dist
@@ -237,11 +188,91 @@ jobs:
         working-directory: .
         run: node scripts/render_readme_diagrams.mjs --check
 
+  contrast:
+    # 2026-12-16 从 frontend job 拆出独立 job:对比度扫描实测 471s(run 49796225916),
+    # 原串在 frontend→backend 关键路径上,单轮 CI 被抬到 ~17 分钟;它只消费 frontend/dist,
+    # 与 backend 并行后关键路径 ≈ max(frontend + contrast, backend) + 软门尾巴,实测
+    # 这条链 ≈ 11–12 分钟(Vibium 干等修掉之前,600s 预算预期常驻 ::warning——
+    # 已知噪音,不是故障;T2 修后应落回预算内)。整段扫描步从原 frontend job
+    # 原样搬入,注释逐字保留。
+    name: Contrast scan gate (#842) — visible text ≥ 4.5:1 in both themes
+    needs: [frontend]
+    # 钉 24.04(#842 修批首跑实测):ubuntu-latest 已是 26.04,当时的浏览器
+    # 驱动在 26.04 上连 chromium 下载都拒(「does not support chromium on
+    # ubuntu26.04-x64」);锁版不换,换 runner(#1124 换 vibium 后 runner 仍留
+    # 24.04,不动已验证的底座)。
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: frontend-dist
+          path: frontend/dist
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      # #842 修批 P2-5 起:浏览器二进制缓存(pip 包本体很轻,CFT 下载占大头;
+      # #1124:vibium install 落 ~/.cache/vibium/chrome-for-testing/<版本>)
+      # 键只带 pip 包版本不带浏览器版本(#1124 评审 P2-a):装包前拿不到
+      # 浏览器版本号;它随已钉版的 vibium 26.11.16 走,vibium 包升级时键自然换。
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/vibium
+          key: vibium-${{ runner.os }}-26.11.16
+      # #842:对比度视觉门 —— frontend/dist + /api/* 夹具(不起后端),公开结果页
+      # (6 IP 夹具、展开富证据行)+ 设置供应商页 × 深浅两套 × 1440/768 两档,
+      # 1440 档另跑悬停探针、768 档另验判定格几何两条(单次调用,脚本内部跑完,
+      # #859);可见文本叶子 WCAG 比值一律 ≥4.5:1,白名单仅纯分隔符,命中即红。
+      # #1124 第二刀起:vibium 由本步自装(pypi + Chrome for Testing,首跑 ~1
+      # 分钟);脚本自身 stdlib + vibium(经 _browser.py 垫层),零其它依赖。
+      - name: Contrast scan gate (#842) — visible text ≥ 4.5:1 in both themes
+        env:
+          # GitHub 托管 runner 上 Chrome 的沙箱起不来(run 49787584386 实测:
+          # failed to create session: Chrome instance exited);Playwright 缺省
+          # 自带 --no-sandbox,所以换引擎前这道门不红。vibium 的本机启动不收
+          # Python 参数(browser.start 的 caps 只对远程 WebDriver 端点生效),
+          # 开关是环境变量。只在这条 CI 步设:本机与服务器不设,浏览器仍走沙箱。
+          VIBIUM_CHROME_ARGS: "--no-sandbox --disable-dev-shm-usage"
+          # 万一还红,直接把 chromedriver 的日志尾打出来看原因
+          VIBIUM_CHROMEDRIVER_LOG_DIR: ${{ runner.temp }}/chromedriver-log
+        run: |
+          # 修批 P2-5:pip 包钉版(本机验证过的 26.11.16),不钉则上游发版即漂
+          pip install vibium==26.11.16
+          # runner 镜像自带 chromium 的库不够 CFT157 起(run 49780173943 实红:
+          # Chrome instance exited);按 Playwright 对 ubuntu-24.04 的 chrome
+          # 依赖清单补齐,apt 幂等
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libnss3 libnspr4 libatk1.0-0t64 libatk-bridge2.0-0t64 libcups2t64 libdrm2 libxkbcommon0 libatspi2.0-0t64 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 libasound2t64 libpango-1.0-0 libcairo2 > /dev/null
+          vibium install
+          # chromedriver 日志目录要先建出来:不建时 vibium 拉不起 chromedriver,
+          # 报 timeout waiting for chromedriver(run 49789158331 实红)
+          mkdir -p "${VIBIUM_CHROMEDRIVER_LOG_DIR}"
+          python ../scripts/contrast_scan.py
+          # 门绿也打 chromedriver 日志尾(只读、不改变退出码),下次红就不用猜
+          if ls "${VIBIUM_CHROMEDRIVER_LOG_DIR}"/* >/dev/null 2>&1; then
+            echo "=== chromedriver log tails ==="
+            for f in "${VIBIUM_CHROMEDRIVER_LOG_DIR}"/*; do
+              echo "--- $f (last 60 lines) ---"
+              tail -n 60 "$f"
+            done
+          else
+            echo "chromedriver log dir empty or missing: ${VIBIUM_CHROMEDRIVER_LOG_DIR}"
+          fi
+
   backend:
-    # needs frontend: SPA fallback tests assert on frontend/dist contents
-    # 只改 frontend/** 时跳过(2026-12-11 用户令):本档跑的是后端测试,纯前端改动无需跑;
-    # 四个读 frontend/dist 的测试文件已挪到 frontend job 的「Backend tests that read frontend/dist」步。
-    needs: [frontend, changes]
+    # 不 needs frontend(2026-12-16 解开死边):2026-12-11 分流起,四个读 frontend/dist 的
+    # 后端测试文件挪到 frontend job 的「Backend tests that read frontend/dist」步跑,
+    # 本 job 不再消费前端产物;缺 dist 时四个测试自洽——
+    # tests/core/test_spa_fallback.py 有 _requires_dist skipif 守卫(真 dist 断言缺席即跳,
+    # hermetic 四例照跑);tests/core/test_static_mount_order.py 用 tmp 假 dist + 子进程,
+    # 注释明说不依赖 CI artifact;tests/core/test_public_demo.py、tests/auth/test_ratelimit.py
+    # 注释明说有/无 dist 两种形态都能跑。
+    # 只改 frontend/** 时跳过(2026-12-11 用户令):本档跑的是后端测试,纯前端改动无需跑。
+    needs: [changes]
     if: needs.changes.outputs.non_frontend == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -252,10 +283,6 @@ jobs:
         working-directory: backend
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          name: frontend-dist
-          path: frontend/dist
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -355,11 +382,12 @@ jobs:
   #    此前只有不持门的全量参考跑会跑到。#559 票 B 评审修后实测(#609 后本地收集):
   #    18 个文件,309 条(跳过数以运行为准:network 标记缺省跳、真模型 e2e 无凭证、
   #    判例 schema 无嵌套 docs 仓)。桥相关用例要 node + ops/node_modules;
-  #    路由用例要 frontend/dist(与 backend job 同一份产物),故 needs frontend。
+  #    2026-12-16 起 backend_toplevel 不 needs frontend(与 backend job 同日解开死边):
+  #    读 frontend/dist 的四个文件已挪到 frontend job,路由用例不再依赖前端产物。
   backend_toplevel:
     # 只改 frontend/** 时跳过(2026-12-11 用户令):backend/tests 顶层的测试是后端面;
     # 其中读 frontend/dist 的四个文件已挪到 frontend job 的「Backend tests that read frontend/dist」步。
-    needs: [frontend, changes]
+    needs: [changes]
     if: needs.changes.outputs.non_frontend == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -370,10 +398,6 @@ jobs:
         working-directory: backend
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          name: frontend-dist
-          path: frontend/dist
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -501,3 +525,40 @@ jobs:
             || { echo "::error::doc/CHANGELOG.md has no '## ${GITHUB_REF_NAME}' section"; exit 1; }
           gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null \
             || { echo "::error::GitHub Release ${GITHUB_REF_NAME} missing"; exit 1; }
+
+  # 2026-12-16 会话裁决的软门:CI 关键路径时长预算——只告警不挡合并(Q2 结论:
+  # 「硬门会把 runner 抖动变成假红,先软两周再议硬化」),不进分支保护必需检查。
+  # 跑在六个持门 job 之后(verify_update_manager 不在内,它只对 ci.yml/任务调度面
+  # 触发且可 fail),给墙钟加 ~20-30s 尾巴,认账。permissions 带 actions:read
+  # (拉本 run 的 jobs API 要它);python 脚本 = scripts/ci_budget_gate.py(最长链
+  # 算法 + --self-test)。
+  ci_budget:
+    name: CI duration budget (soft gate)
+    needs: [frontend, backend, backend_toplevel, ops_unit, docker, contrast]
+    # 缺省 success() 会在 needs 被 skip(frontend-only PR 跳过 backend 等三 job)或失败时
+    # 连带 skip 软门自己——恰恰在 contrast 是关键路径的那类 PR 上不跑;!cancelled()
+    # 让 skip/失败都照跑、手动取消时不跑。不用 always():那会在 cancel-in-progress
+    # 之后还拉一台 runner。
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    env:
+      CI_BUDGET_SECONDS: "600"
+    steps:
+      - uses: actions/checkout@v4
+      # setup-python 的 toolcache 解释器只带 pip/setuptools/wheel,不带 PyYAML(#1225
+      # 评审 P0 复核:仓里其余 setup-python 后面都有装包步,这里也不能省);版本钉
+      # constraints 同款。
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install "PyYAML==6.0.4"
+      - name: Compare critical path against duration budget
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python scripts/ci_budget_gate.py --self-test \
+            && python scripts/ci_budget_gate.py .github/workflows/ci.yml "${{ github.run_id }}"
