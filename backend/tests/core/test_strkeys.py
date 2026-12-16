@@ -538,23 +538,50 @@ class _LazySrc(_FakeSrc):
         yield from self._gen
 
 
-def test_stage_keys_heap_peak_bounded_with_streaming(tmp_path, monkeypatch):
+_HEAP_PROBE_CHILD = r"""
+import sys, tempfile, tracemalloc
+sys.path.insert(0, sys.argv[1])
+import test_strkeys as t
+
+tmp = tempfile.mkdtemp(dir=sys.argv[2])
+t._strkeys.BATCH_ROWS = 2_000
+tracemalloc.start()
+try:
+    src = t._LazySrc(tmp, t._big_fake_rows(20_000, 2048))
+    staged = t._strkeys.stage_keys(src)
+    peak = tracemalloc.get_traced_memory()[1]
+finally:
+    tracemalloc.stop()
+assert staged is not None and staged.n_rows == 20_000
+print(f"{peak / 1048576:.2f}")
+"""
+
+
+def test_stage_keys_heap_peak_bounded_with_streaming(tmp_path):
     """#992:stage_keys 期间 tracemalloc 堆峰值不随行数线性增长。
 
     20,000 行 × ≈2 KiB 证据、批 2,000:改前收行列表整张在手,
-    实测 46.4 MiB;边收边写后手里只留一批,实测 10.4 MiB。界线
-    24 MiB(两边都离界线一倍以上)。"""
-    monkeypatch.setattr(_strkeys, "BATCH_ROWS", 2_000)
-    import tracemalloc
-    tracemalloc.start()
-    try:
-        src = _LazySrc(tmp_path, _big_fake_rows(20_000, 2048))
-        staged = _strkeys.stage_keys(src)
-        peak = tracemalloc.get_traced_memory()[1]
-    finally:
-        tracemalloc.stop()
-    assert staged is not None and staged.n_rows == 20_000
-    assert peak < 24 * 1024 * 1024, f"heap peak {peak / 1048576:.1f} MiB >= 24"
+    实测 46.4 MiB;边收边写后手里只留一批。界线 24 MiB 不动。
+
+    量法(#1223):峰值在干净子进程里量。tracemalloc 量的是本进程
+    堆峰,xdist 同 worker 前面测试的前置负载会把读数抬高——CI 三次
+    读数 25.8 / 61.5 / 84.0 MiB(2026-12-16),同进程量出来抖过界线;
+    干净进程单跑稳定 19.5 MiB ×3,子进程隔离后与前置负载解耦,
+    界线不必放宽。子进程跑法先例:test_eval_cli_json.py
+    (subprocess.run + sys.executable + cwd=backend)。"""
+    import os
+    import subprocess
+    import sys
+
+    backend_dir = Path(__file__).resolve().parents[2]
+    core_dir = str(Path(__file__).resolve().parent)
+    proc = subprocess.run(
+        [sys.executable, "-c", _HEAP_PROBE_CHILD, core_dir, str(tmp_path)],
+        cwd=str(backend_dir), capture_output=True, text=True, timeout=300,
+        env=os.environ.copy())
+    assert proc.returncode == 0, proc.stderr[-2000:]
+    peak_mib = float(proc.stdout.strip().splitlines()[-1])
+    assert peak_mib < 24, f"heap peak {peak_mib:.1f} MiB >= 24"
 
 
 def test_invalid_key_in_later_batch_raises_and_drops_staging(
