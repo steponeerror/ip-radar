@@ -330,8 +330,10 @@ async def _stream_lookup(expansion, allowed: frozenset[str] | None = None,
     if expansion.recognized:
         # #1197:IP 行已在池里算完,键行收尾共用 key_executor——开关关、
         # 批够大时就是同一个池子;开关 IP_RADAR_KEY_ROWS_INLINE=1 时是
-        # None(键行整体退回线程,承诺的退路)。此处池子没坏;提交期回退
-        # 的那一处不传——池已坏,键行不再往里送。
+        # None(键行整体退回线程,承诺的退路)。池子此刻未必没坏:等待
+        # 阶段坏掉也是这个执行器,单片异常由 _finish_key_rows 的退路接住
+        # (线程重查当前片)。提交期回退的那一处不传——池已坏,键行不再
+        # 往里送。
         async for evt in _finish_key_rows(expansion, allowed, csv_truncated_lines=csv_truncated_lines,
                                           executor=key_executor):
             yield evt
