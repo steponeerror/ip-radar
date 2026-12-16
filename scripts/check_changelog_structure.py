@@ -1,0 +1,125 @@
+#!/usr/bin/env python3
+"""check_changelog_structure.py — CHANGELOG.md 结构闸(只读,issue #1207)。
+
+起因(2026-12-16 合并波复盘,两张 PR 各踩一次):
+- PR #1195(#1192)手工解冲突把「### 修复 Fixed」头取成了文件里最后一个,
+  两条条目落进 v1.1.0(2026-08-21)老版本段(f71dbe23 改回);
+- PR #1200(#1169)在 Unreleased 顶上新开第二个「### 变更 Changed」。
+
+规则(退出码 0 = 绿,1 = 红,红时逐条 `file:line` 点名):
+
+R1 同段同名小节:Unreleased 段里 Keep a Changelog 的六个小节名
+   (新增 Added / 变更 Changed / 修复 Fixed / 移除 Removed / 安全 Security /
+   弃用 Deprecated)各最多出现一个 `###` 头。**只管 Unreleased**:历史已发布
+   段(v2.0.0 起的几版)本来就按主题多次列「新增 Added」,是既有排版事实,
+   本票不追溯;合并热点全在 Unreleased 顶部。
+R2 条目日期晚于上方版本段日期:已发布段标题带 `— YYYY-MM-DD`。段内条目
+   (`- ` 开头行)标注的日期若晚于「文件中上方最近一个带日期版本段」的日期,
+   说明这条属于更新的版本(文件新的在上),即 #1195 的落错段形态
+   (重复小节规则看不见,因为落进去的段恰好只有一个「修复 Fixed」头)。
+   不直接比所在段日期:v1.4.2(10-09)里有 6 条 10-11 的历史回填,严格比
+   会误红 master;只比「上方段日期」时这类回填绿。无日期的段
+   (Unreleased)与无日期的条目跳过(宁少算)。
+
+工单提到的「同一条件目中英两条要相邻」第一版不做(工单允许),此处写明。
+
+跑法(仓根或传任意路径):
+    python3 scripts/check_changelog_structure.py doc/CHANGELOG.md
+    git show <sha>:doc/CHANGELOG.md > /tmp/cl.md && \
+        python3 scripts/check_changelog_structure.py /tmp/cl.md
+"""
+from __future__ import annotations
+
+import re
+import sys
+from pathlib import Path
+
+# Keep a Changelog 六个小节名(与 doc/CHANGELOG.md 现用写法逐字一致)。
+_CANONICAL = (
+    "新增 Added",
+    "变更 Changed",
+    "修复 Fixed",
+    "移除 Removed",
+    "安全 Security",
+    "弃用 Deprecated",
+)
+
+_SECTION = re.compile(r"^## (.+?)\s*$")
+_SUBSECTION = re.compile(r"^###\s+(.+?)\s*$")
+# 版本段标题尾部日期:`## v2.1.0 — 2026-12-12`(破折号两侧空格数不限)。
+_SECTION_DATE = re.compile(r"[-–—]\s*(\d{4}-\d{2}-\d{2})\s*$")
+# 条目行里的标注日期:括号式 `(...2026-12-16)` 或逗号式 `, 2026-12-16)`。
+_ENTRY_DATE = re.compile(r"(\d{4}-\d{2}-\d{2})")
+
+
+def check_text(text: str) -> list[str]:
+    """返回问题列表(每条已含行号,不含文件名)。无问题返回空表。"""
+    problems: list[str] = []
+    section = ""  # 当前段标题原文;"" = 文件头(第一个 ## 之前)
+    prev_dated: str | None = None  # 本段上方最近一个带日期版本段的日期(新的在上)
+    above_date: str | None = None  # 当前段条目要比对的「上方段日期」
+    unreleased = False
+    seen_subsections: dict[str, int] = {}
+
+    for lineno, line in enumerate(text.splitlines(), 1):
+        m = _SECTION.match(line)
+        if m:
+            section = m.group(1).strip()
+            unreleased = section == "Unreleased"
+            seen_subsections = {}
+            dm = _SECTION_DATE.search(section)
+            if dm:
+                # 本段条目仍要和「上方段」比(prev_dated 此刻还没被本段覆盖),
+                # 比完再把本段日期变成后续段的「上方段」。
+                above_date = prev_dated
+                prev_dated = dm.group(1)
+            continue
+
+        sub = _SUBSECTION.match(line)
+        if sub and unreleased:
+            name = sub.group(1).strip()
+            if name in _CANONICAL:
+                first = seen_subsections.get(name)
+                if first is not None:
+                    problems.append(
+                        f"{lineno}: Unreleased 段里「### {name}」第二次出现"
+                        f"(第一次在第 {first} 行)—— 同一版本段同名小节只许一个,"
+                        "请把条目并进已有的小节"
+                    )
+                else:
+                    seen_subsections[name] = lineno
+            continue
+
+        if above_date and line.lstrip().startswith("- "):
+            for date in _ENTRY_DATE.findall(line):
+                if date > above_date:
+                    problems.append(
+                        f"{lineno}: 条目日期 {date} 晚于上方版本段日期 {above_date}"
+                        " —— 条目属于更新的版本段,多半是解冲突时落错了段,"
+                        "请移回对应版本段"
+                    )
+                    break  # 同一行报一次即可(中英各一条是两行)
+    return problems
+
+
+def main(argv: list[str]) -> int:
+    paths = [Path(p) for p in argv[1:]] or [Path("doc/CHANGELOG.md")]
+    problems: list[str] = []
+    for path in paths:
+        try:
+            text = path.read_text(encoding="utf-8")
+        except OSError as exc:
+            print(f"{path}: 读不了({exc})", file=sys.stderr)
+            return 2
+        problems.extend(f"{path}:{p}" for p in check_text(text))
+    if problems:
+        for p in problems:
+            print(p, file=sys.stderr)
+        print(f"check_changelog_structure: {len(problems)} 处结构问题", file=sys.stderr)
+        return 1
+    print("check_changelog_structure: ok")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
