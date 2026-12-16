@@ -65,6 +65,16 @@ class TestThreatFoxParseRow:
         assert src.parse_row(["1", "2"]) is None
         assert src.parse_row(["1", "2", "3"]) is None
 
+    def test_parse_row_ip_port_short_row_returns_none(self, tmp_path):
+        # #993:4–5 列 ip:port 行须返回 None(改前 _fields 裸下标 row[4]/[5]
+        # IndexError,带掉整个 IP 重建);守卫线与 harvest_keys 的 <6 对齐。
+        src = _make_source(tmp_path)
+        assert src.parse_row(
+            ["2026-01-01T00:00:00z", "id123", "1.2.3.4:443", "ip:port"]) is None
+        assert src.parse_row(
+            ["2026-01-01T00:00:00z", "id123", "1.2.3.4:443", "ip:port",
+             "extra"]) is None
+
 
 class TestThreatFoxDownloadUnzips:
     def test_download_extracts_inner_csv_from_zip(self, tmp_path, monkeypatch):
