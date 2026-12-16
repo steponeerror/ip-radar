@@ -38,7 +38,10 @@ if os.environ.get("IP_RADAR_ACCEPT_REAL_DATA") == "1":
     warnings.warn(
         "IP_RADAR_ACCEPT_REAL_DATA=1:测试进程的注册表指向环境给的数据目录"
         f"({_AMBIENT_IP_RADAR_DATA_DIR or '<backend>/data 缺省'}),"
-        "后台重建线程会写它(#1151)——仅限显式接受受控风险时使用。")
+        "后台重建线程会写它(#1151)——仅限显式接受受控风险时使用。"
+        "指向真目录跑全量测试按设计必红(收尾清点比对会把后台线程的写入"
+        "报成改动,运行记录文件也在盯的范围内、不豁免;这正是本检查要抓"
+        "的行为)。")
 else:
     # 目录要真建出来(#909 后并入的 #906 磁盘告警对 data_dir 真跑
     # shutil.disk_usage/statvfs,目录不存在直接 FileNotFoundError;
@@ -77,6 +80,98 @@ def run_probe_under_seed(script: str, seed: str, *, cwd, timeout: int = 120) -> 
                          check=True, capture_output=True, text=True,
                          timeout=timeout)
     return out.stdout
+
+
+# ── 真目录清点比对(#1151 第 E 招,brief-1151.md §5.3)──
+# A 招(顶部兜底钉临时目录)负责拦,E 招负责发现:整个 pytest 会话开始前
+# (pytest_sessionstart,连收集期导入测试文件的写入也看得见)和结束后
+# 各清点一遍被盯目录,两边不一样就红并点名文件。实测(2026-12-16 两轮
+# 全量,brief-1151.md §3)真目录里留下的全是运行记录文件,所以盯整个
+# 目录,不只盯纪元/.ptr。跳过 lock.mdb:只读打开 LMDB 也会新建它
+# (8192 字节,真目录 116 个 data.mdb 只有 42 个 lock.mdb),不跳必假红。
+# .ptr 额外记内容哈希:指针从 3 改 4 再把 mtime 拨回去也要被抓到。
+
+def _dir_inventory(root: Path) -> dict[str, tuple[int, int, str | None]]:
+    """相对路径 → (大小, mtime 纳秒, .ptr 的内容哈希);跳过 lock.mdb。"""
+    import hashlib
+
+    inv: dict[str, tuple[int, int, str | None]] = {}
+    for p in sorted(root.rglob("*")):
+        if p.is_file() and p.name != "lock.mdb":
+            rel = str(p.relative_to(root))
+            h = hashlib.sha256(p.read_bytes()).hexdigest() if p.suffix == ".ptr" else None
+            st = p.stat()
+            inv[rel] = (st.st_size, st.st_mtime_ns, h)
+    return inv
+
+
+def _inventory_diff(before, after):
+    """返回 (新增, 删除, 改动) 三份相对路径清单,各自排好序。"""
+    added = sorted(set(after) - set(before))
+    removed = sorted(set(before) - set(after))
+    changed = sorted(k for k in set(before) & set(after) if before[k] != after[k])
+    return added, removed, changed
+
+
+def _watched_real_data_dirs() -> list[Path]:
+    """要清点比对的目录,按解析后路径去重。一个都没有(CI/容器)就
+    返回空表 → 会话钩子什么都不做、不告警。"""
+    watched: list[Path] = []
+    if _AMBIENT_IP_RADAR_DATA_DIR:
+        watched.append(Path(_AMBIENT_IP_RADAR_DATA_DIR))
+    watched.append(Path(__file__).resolve().parents[1] / "data")
+    # #999 两条体检门的找法:从本文件向上找第一份含 .ptr 的 backend/data
+    # (工作树里真目录只有这样才能找到)。与
+    # tests/source_infra/test_batched_write_mode_guard.py 的 _real_data_dir 同口径。
+    for anc in Path(__file__).resolve().parents:
+        cand = anc / "backend" / "data"
+        if cand.is_dir() and any(cand.glob("*.lmdb.ptr")):
+            watched.append(cand)
+            break
+    seen: set[str] = set()
+    out: list[Path] = []
+    for d in watched:
+        key = str(d.resolve())
+        if d.is_dir() and key not in seen:
+            seen.add(key)
+            out.append(d)
+    return out
+
+
+_session_dir_inventory: dict[str, dict] = {}
+
+
+def pytest_sessionstart(session):
+    for d in _watched_real_data_dirs():
+        _session_dir_inventory[str(d)] = _dir_inventory(d)
+
+
+def _session_dir_diff(d: Path):
+    """收尾比对单个被盯目录。开跑时没清点过(会话中途才出现的目录,
+    #1151 修批 P2-a)就不当它不存在:以前置清点为空表,里面所有现存
+    文件全部按「新增」报出来——这正是「测试会话写了真目录」的证据。"""
+    before = _session_dir_inventory.get(str(d), {})
+    return _inventory_diff(before, _dir_inventory(d))
+
+
+@pytest.fixture(autouse=True, scope="session")
+def _real_data_dir_inventory_check(request):
+    """会话收尾比对真目录清点:#1151。断言失败以 ERROR 出现在错误区、
+    退出码非 0。不放 pytest_sessionfinish 里断言(钩子里抛异常会被当成
+    pytest 内部错误)。"""
+    yield
+    for d in _watched_real_data_dirs():
+        added, removed, changed = _session_dir_diff(d)
+        if added or removed or changed:
+            lines = [f"被盯数据目录在测试会话期间被改动:{d}"]
+            for label, items in (("新增", added), ("删除", removed), ("改动", changed)):
+                if items:
+                    lines.append(f"  {label}({len(items)}):")
+                    lines += [f"    {n}" for n in items[:20]]
+            lines.append(
+                "  本机同时有服务或脚本在写这个目录时也会红,"
+                "先看改动的是不是真实的源文件和纪元(#1151)。")
+            raise AssertionError("\n".join(lines))
 
 
 def build_lmdb(records, base):
