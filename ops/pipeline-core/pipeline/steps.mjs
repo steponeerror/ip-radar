@@ -581,12 +581,15 @@ async function SAME_START_AUDIT(def, ctx) {
     try { prevPhase = JSON.parse(fs.readFileSync(exitsPath, "utf8"))?.phase ?? null; } catch { /* 无工件=首程 */ }
     if (prevPhase !== "emitting" && prevPhase !== "emitted")
       fs.writeFileSync(exitsPath, `${JSON.stringify({ phase: "skip", round_id: ctx.roundId,
-        reason: "IP_RADAR_SAME_START_AUDIT 未开(缺省关;生产 cron 显式开,#479 乙)" }, null, 2)}\n`);
+        reason: "IP_RADAR_SAME_START_AUDIT 未设(缺省关;生产 compose override 显式开,#479 乙 / #1127)" }, null, 2)}\n`);
     fs.writeFileSync(path.join(ctx.dir, A.SAME_START_AUDIT), `${JSON.stringify({
       status: "skip", round_id: ctx.roundId, generated_at: new Date().toISOString(),
-      reason: "IP_RADAR_SAME_START_AUDIT 未开(缺省关;生产 cron 显式开,#479 乙)",
+      reason: "IP_RADAR_SAME_START_AUDIT 未设(缺省关;生产 compose override 显式开,#479 乙 / #1127)",
     }, null, 2)}\n`);
-    return { degraded: "same_start_audit_disabled(IP_RADAR_SAME_START_AUDIT=0 缺省关,双工件 skip 留痕)", skipGate: true }; // reason 带数字可回算(门留痕哨,selftest 钉面)
+    // #1127:开关未设=有意关,不是坏——返回中性 skipped(health-round 记 stage status
+    // "skipped",同 DISPATCH skipWhen 既有词;轮报经 NOT_DONE_HUMAN 出 warning 行),
+    // 不再冒充 degraded。reason 带数字可回算(门留痕哨,selftest 钉面)。
+    return { skipped: "same_start_audit_disabled(IP_RADAR_SAME_START_AUDIT 未设,缺省关,双工件 skip 留痕;#479 乙 / #1127)", skipGate: true };
   }
   // 阈值旋钮(修批评审建议 7):OPS_SAME_START_MAX_RAW_BYTES,缺省 1 GiB 与 Python --max-raw-bytes
   // 缺省同值(保持现状;生产开乙前调小是主人的决定,如 64 MiB 跳过 ipinfo_lite——非碰撞源)。
