@@ -169,17 +169,65 @@ class StagedKeys:
         shutil.rmtree(self.staging, ignore_errors=True)
 
 
+def _iter_rows(source, type_counts):
+    """逐行产出 (规范键, 证据 dict),手里不留整张表(#992)。校验、to_dict、
+    三型计数和原先的收行循环逐句相同,只是把 append 换成 yield。生成器
+    要被 next() 推进才跑代码,所以调用方在开库之前先取第一行:第一行
+    非法时照旧在开库之前抛 ValueError。"""
+    for canonical, ev in source.harvest_keys():
+        if not canonical or "\x00" in canonical or len(canonical) > MAX_KEY_CHARS:
+            raise ValueError(
+                f"{getattr(source, 'name', source)}: invalid canonical key "
+                f"{canonical!r} (empty / NUL / > {MAX_KEY_CHARS} chars)")
+        # 证据与该源 IP 行用的 Evidence 同构:to_dict() 落库;裸 dict 也收
+        # (测试假源形状),证据不丢。
+        d = ev.to_dict() if hasattr(ev, "to_dict") else dict(ev)
+        yield canonical, d
+        # 三型计数(#1002):单一权威判法 _revindex.key_type_of(它调
+        # _keys.recognize 并核对往返),不在本模块另抄一套前缀正则——
+        # 今后 _keys 收紧规则时自动同步。认不出(None)不强行塞型、不
+        # 抛(测试假源喂非标准串不炸重建),total 仍等于 n_keys;正常
+        # 源恒 domain+url+hash == total。纯函数,不受反查索引开关影响。
+        kt = _revindex.key_type_of(canonical)
+        if kt is not None:
+            type_counts[kt] += 1
+
+
+def _iter_staged(env):
+    """主库写完后按键序重扫暂存 env,逐行产出 (规范键, 证据 dict),给反查
+    索引当行来源(#992;键过滤同 iter_rows,只认 37 字节的证据行键)。
+    库键 = sha256(规范键) + NUL + 序号,序号就是收割顺序,所以同一规范
+    键的多行在这里相邻、先后不变;_revindex.build_entries「名次相同取
+    靠后一行」因此和吃收割顺序的列表时结果相同(urlhaus 429,118 行
+    实测:主库和反查索引逐字节相同)。只读游标 + 解码的代价:同一时段
+    改前改后交替各跑两遍背靠背(2026-12-16,同一台开发机),urlhaus 的
+    classify 段 10.1 秒 → 18.0 / 18.7 秒,多约 8 秒(暂存文件刚写完,
+    文件页还在内存里)。消费方
+    _revindex.classify_rows 会把它读成一个列表,所以这里的读事务在
+    _write_index 开子库写之前一定已经结束;n_keys 在此之前已取,不受影响。"""
+    with env.begin() as txn:
+        for k, v in txn.cursor():
+            if len(k) != 37 or k[32:33] != b"\x00":
+                continue
+            row = orjson.loads(v)
+            yield row["k"], row["e"]
+
+
 def _write_batches(env, rows) -> tuple[int, dict]:
-    """把 [(规范键, 证据 dict), …] 写进暂存 env。每事务最多 BATCH_ROWS 行;
+    """把 (规范键, 证据 dict) 的可迭代对象写进暂存 env,可以是生成器
+    (#992:边收边写,手里只留一批)。每事务最多 BATCH_ROWS 行;
     lmdb.MapFullError → set_map_size(当前×2, 上限 2 GiB) 后重试同一批。
-    序号按「同一规范键内写入顺序」在成功事务后记账(失败事务回滚不污染)。
-    返回 (行数, 各键序号终值)。"""
+    每批先取成列表再进重试循环,重试不会回头再向源要行(同 _write_index
+    的 islice 写法)。序号按「同一规范键内写入顺序」在成功事务后记账
+    (失败事务回滚不污染)。返回 (行数, 各键序号终值)。序号表 seqs 仍随
+    不同规范键的个数增长(约 300 字节/键),本票不动。"""
     seqs: dict[str, int] = {}
     written = 0
-    i = 0
-    while i < len(rows):
-        batch = rows[i:i + BATCH_ROWS]
-        i += len(batch)
+    rows = iter(rows)
+    while True:
+        batch = list(itertools.islice(rows, BATCH_ROWS))
+        if not batch:
+            break
         while True:
             local: dict[str, int] = {}
             try:
@@ -368,6 +416,13 @@ def stage_keys(source) -> "StagedKeys | None":
     T5,此前这里静默),返回 None。
     不抛异常:此时 IP 库多半已经或即将提交成功,键库为空不该把整个源的
     刷新判失败(无证据≠清白,但这是「上游这版真没有键行」的情形)。
+    #992 边收边写:行由 _iter_rows 逐行产出、_write_batches 分批落盘,手里
+    只留一批;零行靠「先取第一行」判断,时点和日志不变。反查索引的行
+    不来自收割,而是主库写完后按键序重扫暂存(_iter_staged):同一规范
+    键的多行相邻、序号即收割顺序,索引结果不变(实测 urlhaus 429,118
+    行,主库与反查索引逐字节相同);多出的开销是走一遍只读游标加解码,
+    同一时段交替两遍背靠背实测(2026-12-16):urlhaus 整段 45.4–49.1 →
+    52.5–53.4 秒,其中 classify 段 10.1 → 18.0 / 18.7 秒,多约 8 秒。
     """
     base = keys_base(source)
     # keys_meta 输入在入口取(#1002):三型签名单独一把尺
@@ -386,25 +441,12 @@ def stage_keys(source) -> "StagedKeys | None":
     # (_lmdb.cleanup_stale 的 IP_RADAR_POOL_CHILD 豁免,同 IP 库)。
     _lmdb.cleanup_stale(base)
     raw_sig = _lmdb.raw_signature(source._path, source._data_files)
-    rows: list[tuple[str, dict]] = []
-    for canonical, ev in source.harvest_keys():
-        if not canonical or "\x00" in canonical or len(canonical) > MAX_KEY_CHARS:
-            raise ValueError(
-                f"{getattr(source, 'name', source)}: invalid canonical key "
-                f"{canonical!r} (empty / NUL / > {MAX_KEY_CHARS} chars)")
-        # 证据与该源 IP 行用的 Evidence 同构:to_dict() 落库;裸 dict 也收
-        # (测试假源形状),证据不丢。
-        d = ev.to_dict() if hasattr(ev, "to_dict") else dict(ev)
-        rows.append((canonical, d))
-        # 三型计数(#1002):单一权威判法 _revindex.key_type_of(它调
-        # _keys.recognize 并核对往返),不在本模块另抄一套前缀正则——
-        # 今后 _keys 收紧规则时自动同步。认不出(None)不强行塞型、不
-        # 抛(测试假源喂非标准串不炸重建),total 仍等于 n_keys;正常
-        # 源恒 domain+url+hash == total。纯函数,不受反查索引开关影响。
-        kt = _revindex.key_type_of(canonical)
-        if kt is not None:
-            type_counts[kt] += 1
-    if not rows:
+    # #992:边收边写。行不再攒成列表(实测 urlhaus 429,118 行时那个列表
+    # 占 477 MiB),由 _iter_rows 逐行产出、_write_batches 分批落盘。先取
+    # 第一行只为判零行:零行照旧在开库之前返回,下面整段不动。
+    rows = _iter_rows(source, type_counts)
+    first = next(rows, None)
+    if first is None:
         cp = _lmdb.count_path(base)
         try:
             prev = int(cp.read_text().strip()) if cp.exists() else 0
@@ -440,7 +482,15 @@ def stage_keys(source) -> "StagedKeys | None":
     env = lmdb.open(str(staging), map_size=MAP_SIZE_START, subdir=True,
                     writemap=False, sync=False, metasync=False, max_dbs=1)
     try:
-        n_rows, _seqs = _write_batches(env, rows)
+        try:
+            n_rows, _seqs = _write_batches(env, itertools.chain([first], rows))
+        except BaseException:
+            # #992:边收边写之后,非法键会在写了几批之后才抛(改前在收行
+            # 循环里、开库之前就抛,不留暂存)。写库这一步出了任何错都删
+            # 暂存再原样抛,同下面建索引失败那段;不删的话半截暂存要等
+            # 下次重建入口的 cleanup_stale 才清。
+            shutil.rmtree(staging, ignore_errors=True)
+            raise
         env.sync(True)
         # 行数必须在开子库之前取:开子库会让主库多一条键 = 子库名的登记
         # 记录,.count 取的就是这个数,所以 n_keys 要先取(实测 1,000 行
@@ -450,7 +500,7 @@ def stage_keys(source) -> "StagedKeys | None":
         if _revindex.reverse_index_enabled():        # 开关只在这一处判;关着连 classify_rows 都不跑
             try:
                 rev = _build_reverse_index(
-                    env, rows, getattr(source, "name", source))
+                    env, _iter_staged(env), getattr(source, "name", source))
             except BaseException:
                 # 建失败且连删都删不掉 → 整轮失败(异常向上)。暂存目录
                 # 跟着删(与「原始文件中途被换」的弃提交同律);取消 /

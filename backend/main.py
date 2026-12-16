@@ -1202,10 +1202,16 @@ async def query_ips_stream(request: Request):
     )
 
 
-def _decode_upload_lines(content: bytes) -> list[str]:
+def _decode_upload_text(content: bytes) -> str:
     """utf-8-sig = utf-8 并去掉开头 BOM(#1152:带 BOM 的 CSV 首键曾被判
-    无效)。errors="ignore" 与原行为一致。"""
-    return content.decode("utf-8-sig", errors="ignore").strip().splitlines()
+    无效)。errors="ignore" 与原行为一致。
+    (#1175 评审 P2-3:upload 路由只解码一次,text 同时喂行数检查和
+    _upload_first_cols,不再解两遍。)"""
+    return content.decode("utf-8-sig", errors="ignore")
+
+
+def _decode_upload_lines(content: bytes) -> list[str]:
+    return _decode_upload_text(content).strip().splitlines()
 
 
 def _upload_first_cols(text: str, filename: str | None) -> tuple[list[str], int]:
@@ -1219,23 +1225,38 @@ def _upload_first_cols(text: str, filename: str | None) -> tuple[list[str], int]
     first_cols: list[str] = []
     csv_truncated_lines = 0
     if is_csv:
-        # #991 评审 P1、标准库 csv 对含 NUL 的行会抛 csv.Error——
-        # 解析前去掉 NUL,该行照常走无效行计数,不变成接口 500。
-        # (实测本仓 venv 的 Python 3.12 已不再抛 NUL 错,但 NUL 会混进键值;
-        # 去掉后行为与旧逗号硬切时代一致。)
+        # #991 评审 P1 引入;实测(#1175 收尾,2026-12-16,本仓 venv
+        # Python 3.12)去掉 replace("\0", "") 后 NUL 用例仍 200——csv.reader
+        # 已不再抛 NUL 错。去掉 NUL 仍保留:NUL 会混进键值,去掉后行为
+        # 与旧逗号硬切时代一致;「NUL 不混进键值」由
+        # test_upload_csv_nul_stripped_from_first_key 钉住。
         csv_content = text.replace("\0", "")
-        for row in csv.reader(io.StringIO(csv_content)):
-            if not row:
-                continue
-            key = row[0].strip()
-            # #991 评审 P2-b:首列为空、余列非空的行也计数,
-            # 与手册「第一列之后还有非空列的行随 csv_truncated_lines 报告」一致,
-            # 不能先 continue 跳过导致漏计。
-            if any(col.strip() for col in row[1:]):
-                csv_truncated_lines += 1
-            if not key:
-                continue
-            first_cols.append(key)
+        try:
+            # 直接迭代,不 list() 物化(#1175 修批 P1):50MB 匿名上传
+            # 上限内全打逗号的 CSV 物化成列表会撑爆 2GB 内存;逐行处理,
+            # csv.Error 抛出时已累计的计数丢弃、整单回 400。
+            # 异常接住范围(#1175):csv.Error 含单字段超 131072 字符上限
+            # 与未加引号字段里出现换行(裸 \r 二进制体,#1186 同族)等
+            # 解析失败,原先没人接、匿名上传接口变 500。
+            for row in csv.reader(io.StringIO(csv_content)):
+                if not row:
+                    continue
+                key = row[0].strip()
+                # #991 评审 P2-b:首列为空、余列非空的行也计数,
+                # 与手册「第一列之后还有非空列的行随 csv_truncated_lines 报告」一致,
+                # 不能先 continue 跳过导致漏计。
+                if any(col.strip() for col in row[1:]):
+                    csv_truncated_lines += 1
+                if not key:
+                    continue
+                first_cols.append(key)
+        except csv.Error:
+            # 不带原因的通用文案(#1175 修批 P2):csv.Error 既含字段超长
+            # 也含「未加引号字段里出现换行」(裸 \r 二进制体),指引缩短
+            # 字段解决不了后者。
+            raise HTTPException(
+                400, "CSV could not be parsed: field too large or "
+                "malformed line") from None
     else:
         for line in text.strip().splitlines():
             line = line.strip()
@@ -1259,13 +1280,12 @@ def _upload_first_cols(text: str, filename: str | None) -> tuple[list[str], int]
 @_ipdb_ratelimit.anon_batch_limit()
 async def upload_file_stream(request: Request, file: UploadFile = File(...)):
     content = await _read_upload_capped(file, MAX_UPLOAD_BYTES)
-    lines = _decode_upload_lines(content)
-    if len(lines) > 100000:
+    text = _decode_upload_text(content)
+    if len(text.strip().splitlines()) > 100000:
         raise HTTPException(400, "File exceeds 100,000 lines")
     # 首列 / 整行的解析在 _upload_first_cols(#991 + #1152 合流):
     # .csv 走标准库 csv.reader 取首列并计 csv_truncated_lines,其余取整行。
-    first_cols, csv_truncated_lines = _upload_first_cols(
-        content.decode("utf-8-sig", errors="ignore"), file.filename)
+    first_cols, csv_truncated_lines = _upload_first_cols(text, file.filename)
     expansion = expand_inputs(first_cols)
     if expansion.total > 500_000:
         raise HTTPException(
