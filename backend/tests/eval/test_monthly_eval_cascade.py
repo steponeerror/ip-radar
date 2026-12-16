@@ -995,6 +995,9 @@ def test_rehearsal_red_cascades_nonzero_and_later_legs_run(tmp_path):
     rc, out = _run_monthly(repo, stubs, tmp_path, rehearsal_mode="1")
     assert rc == 1, f"rehearsal 红(1)须外显为结尾 rc,实得 {rc}\n{out}"
     assert "!! rehearsal 腿 rc=1" in out, out
+    # P2-2(#1213 评审):解释器起不来(如缺 lmdb)也是 rc=1,红态行不得
+    # 固定说「不达标」,要说全两种可能,明细引到腿日志尾行。
+    assert "不达标或起不来" in out, out
     calls = (tmp_path / "same-start-calls.log").read_text(
         encoding="utf-8").strip().splitlines()
     assert calls, "腿级红≠中止,后续 same-start-audit 腿须照跑"

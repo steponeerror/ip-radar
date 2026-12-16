@@ -587,7 +587,9 @@ if [ "$DRY_RUN" != 1 ] && [ "${LEG_RC[same-start-audit]}" != 0 ]; then
 fi
 # #1213 rehearsal 腿红态行(不在 LEG_ORDER,单列外显;无报告工件,红=退出码非零出声)
 if [ "$DRY_RUN" != 1 ] && [ "${LEG_RC[rehearsal]}" != 0 ]; then
-  echo "!! rehearsal 腿 rc=${LEG_RC[rehearsal]}:备份恢复演练不达标(明细在腿日志;结尾退出码外显,systemd OnFailure 出声)"
+  # P2-2(#1213 评审):backup_rehearsal.py 开头 import lmdb 缺库时也 rc=1,
+  # 红态行不能固定说「不达标」,要说全两种可能,明细引到腿日志尾行。
+  echo "!! rehearsal 腿 rc=${LEG_RC[rehearsal]}:不达标或起不来(明细看腿日志尾行;结尾退出码外显,systemd OnFailure 出声)"
 fi
 # #550 评审必须改2:行级失败红态行(rc=0 报告照产出,红在 failures 面;不进
 # AGG_RC,整轮不受影响 —— 与 rc2/崩溃的挡轮分开显形;腿级状态件里记 1)
