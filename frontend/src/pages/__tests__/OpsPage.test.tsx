@@ -3,6 +3,7 @@ import type { ReactElement } from "react";
 import { useState } from "react";
 import { screen, fireEvent, waitFor, act, within } from "@testing-library/react";
 import OpsPage from "../OpsPage";
+import { LedgerRecordRow } from "../OpsLedgerTable";
 import { TasksContext, type TasksCtxValue } from "../../tasks/useTasks";
 import type { TaskState, OpsLedgerOverview, OpsLedgerRecord } from "../../api";
 import { renderWithI18n } from "../../test/i18nTestUtils";
@@ -654,16 +655,22 @@ describe("OpsPage — 历史执行大表(T4 样本夹具:计数与筛选)", () =
     expect(within(tr as HTMLElement).getByText("Failed: infrastructure")).toBeTruthy();
   });
 
-  it("整表零「\\|」字面量(T1 评审 S-8 验收;P2-6a 重写;#997 改抽代表行点开 + 夹具纯数据断言,删 30s 帽)", async () => {
+  it("整表零「\\|」字面量(T1 评审 S-8 验收;P2-6a 重写;#997 全记录逐条渲染展开态行 + 抽代表行点开,删 30s 帽)", async () => {
     const pipeRow = rec({ line_no: 99999, date: "2026-12-06", round_id: "2026-12-06-1900-health", start_hhmm: "1900", note_raw: "pipe | test", raw: "| 2026-12-06 | row | with | pipes |" });
     const fullRecords = [...SAMPLE.records, pipeRow];
-    // 显示层无「\|」由数据保证:OpsLedgerTable 细节块原样输出 rec.raw/note_raw,
-    // 不做任何转义(#997 事实包 §②),所以「全表无转义竖线」在夹具数据上全覆盖;
-    // DOM 层只抽代表行点开验证渲染路径(整表逐行点开 ~130 次全表重渲染,jsdom 6.5s,#997)。
-    for (const r of fullRecords) {
-      expect(r.raw ?? "").not.toMatch(/\\\|/);
-      expect(r.note_raw ?? "").not.toMatch(/\\\|/);
-    }
+    // 全部记录的覆盖面:对夹具每条记录用导出的 LedgerRecordRow 渲染一次展开态行
+    // (细节块唯一原文出口 = LedgerDetails 的 kv(rec.raw),OpsLedgerTable.tsx:385),
+    // 渲染文本里若出现转义「\|」即红。note_raw 不进断言——细节块只取「; 」
+    // 尾段人话,不原样输出它(#997 评审 P1)。
+    const perRecord = renderWithI18n(
+      <table><tbody>
+        {fullRecords.map((r) => (
+          <LedgerRecordRow key={r.line_no} rec={r} open onToggle={() => {}} loaded={false} summError={false} exact={[]} possible={[]} onOpenReport={() => {}} />
+        ))}
+      </tbody></table>,
+    );
+    expect(perRecord.container.textContent).not.toMatch(/\\\|/);
+    perRecord.unmount();
     // 点开抽验:管道人造行 + 一条 round_ok + 一条 failed(渲染路径与整表相同,
     // 都走 LedgerDetails 的 kv(rec.raw) 原样出口)
     vi.mocked(readOpsLedgerRecords).mockResolvedValue(ovFix({
@@ -676,12 +683,14 @@ describe("OpsPage — 历史执行大表(T4 样本夹具:计数与筛选)", () =
     await goHistory();
     const table = screen.getByRole("table");
     const expandables = within(table).getAllByRole("row").filter((r) => r.hasAttribute("aria-expanded"));
-    expect(expandables.length).toBeGreaterThan(2);
+    expect(expandables.length).toBe(3); // 本夹具可展开行恰好 3 条,.slice(-2) 取的就是另两条
     const pipeRowEl = expandables.find((r) => r.querySelector('[title="2026-12-06 · 2026-12-06-1900-health"]'));
     expect(pipeRowEl).toBeTruthy();
     await act(async () => {
       for (const row of [pipeRowEl!, ...expandables.filter((r) => r !== pipeRowEl).slice(-2)]) fireEvent.click(row);
     });
+    // 三条都真的点开了(评审 #997 P2:点开没生效时用例必须红)
+    expect(expandables.filter((r) => r.getAttribute("aria-expanded") === "true").length).toBe(3);
     // 原文 raw 在细节块里逐字呈现(证据不灭失);转义「\|」不出现在显示层
     expect(screen.getByText("| 2026-12-06 | row | with | pipes |")).toBeTruthy();
     expect(screen.queryByText(/\\\|/)).toBeNull();
