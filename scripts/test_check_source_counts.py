@@ -1003,3 +1003,28 @@ def test_json_fix_mutex(tmp_path, capsys):
     assert csc.main(["--json", "--fix", "--root", str(root)]) == 2
     err = capsys.readouterr().err
     assert "--json 与 --fix 互斥" in err
+
+
+def test_fix_readme_alt_prose_leg(tmp_path, capsys):
+    """README 两张管线图的 alt 行文也是登记槽位(#1075 修批2:旧实现不碰这两句,
+    加源轮第一次 --fix 必红人手清单;入槽后 --fix 一次跑绿)。改错报告模式红、--fix 改回。"""
+    root = _fixture_root(tmp_path)
+    c = _fixture_counts(root)
+    stale = c["public_total"] - 1
+    for rel, old, new in (
+        ("README.md", "ingest: 77 public sources", f"ingest: {stale} public sources"),
+        ("README.zh-CN.md", "公开情报源 77 个 →", f"公开情报源 {stale} 个 →"),
+    ):
+        p = root / rel
+        text = _read(root, rel)
+        assert old in text, (rel, old)
+        p.write_text(text.replace(old, new), encoding="utf-8")
+    # 报告模式红:两条 alt 腿各报一条(改前红)
+    assert csc.main(["--root", str(root)]) == 1
+    out = capsys.readouterr().out
+    assert "README.md" in out and f"文档写 {stale}" in out
+    assert "README.zh-CN.md" in out
+    # --fix 改回,复检绿(改后)
+    assert csc.main(["--fix", "--root", str(root)]) == 0
+    assert "ingest: 77 public sources" in _read(root, "README.md")
+    assert "公开情报源 77 个 →" in _read(root, "README.zh-CN.md")

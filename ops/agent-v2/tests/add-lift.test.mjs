@@ -62,18 +62,9 @@ test("check_source_counts.py --fix(#1075 步骤 6):临时仓树加假源类,先�
     const row = "| zz_fake_test_src | [f](u) | fixture | |";
     for (const [rel, sections] of [["doc/MANUAL.md", MANUAL_SOURCE_SECTION_OF], ["doc/MANUAL.zh-CN.md", MANUAL_SOURCE_ZH_SECTION_OF]])
       fs.writeFileSync(path.join(root, rel), insertSourceRow(before[rel], sections.threat, row));
-    // 非登记槽位、也不在 lift 自动面的残留:README 管线图 alt 行文(通扫腿管,--fix 不碰,
-    // lift 里人手)——照真实加源样预先 +1,让 --fix 一次跑绿(残留旧数时 --fix 退出 1 开
-    // 「人手」清单,fail-closed)。README 行文句「keeps its N sources」「让这 N 个源」与
-    // 示意图字面量已入自动面(#1075 修批 P1-2:前者是槽位,后者 render 先重出),不再预改。
-    const proseFix = (rel, pairs) => {
-      let t = fs.readFileSync(path.join(root, rel), "utf8");
-      for (const [a, b] of pairs) t = t.replaceAll(a, b);
-      fs.writeFileSync(path.join(root, rel), t);
-    };
-    proseFix("README.md", [["ingest: 77 public sources", "ingest: 78 public sources"]]);
-    // 示意图照 lift 第 3 步重出(修批 P1-2:render 吃 --json 派生数,OUT 指向夹具;
-    // SVG 是生成物,--fix 只核不改——不重出就红)
+    // README 管线图 alt 行文「ingest: N public sources」「公开情报源 N 个 →」已入自动面
+    // (#1075 修批2:_CHECKS 加两腿,public_total)——夹具不再预改,第一次 --fix 就该跑绿;
+    // 残留旧数时 --fix 退出 1 开「人手」清单,fail-closed。
     const countsJson = spawnSync("python3",
       [path.join(REPO, "scripts", "check_source_counts.py"), "--json", "--root", root],
       { encoding: "utf8", timeout: 120_000, maxBuffer: 32 * 1024 * 1024 });

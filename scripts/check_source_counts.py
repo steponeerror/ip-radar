@@ -245,6 +245,8 @@ _CHECKS: tuple[tuple[str, re.Pattern, tuple[str, ...], str], ...] = (
      "带钥源数"),
     ("README.md", re.compile(r"keeps its (\d+) sources alive"), ("public_total",),
      "公开源总数(README 行文句,#1075 修批 P1-2:加源轮 --fix 前无人改,登记成槽位)"),
+    ("README.md", re.compile(r"ingest: (\d+) public sources"), ("public_total",),
+     "公开源总数(README 管线图 alt 行文,#1075 修批2:加源轮第一次 --fix 就能过,免人手预改)"),
     ("README.md", re.compile(r"the (\d+) keyed sources \(they share (\d+) keys"),
      ("keyed", "key_envs"), "带钥源数/密钥变量数"),
     # README.zh-CN.md
@@ -252,6 +254,8 @@ _CHECKS: tuple[tuple[str, re.Pattern, tuple[str, ...], str], ...] = (
      "公开源总数"),
     ("README.zh-CN.md", re.compile(r"这 (\d+) 个源一直可用"), ("public_total",),
      "公开源总数(README.zh 行文句,#1075 修批 P1-2:同 README.md 行文句入槽)"),
+    ("README.zh-CN.md", re.compile(r"公开情报源 (\d+) 个 →"), ("public_total",),
+     "公开源总数(README.zh 管线图 alt 行文,#1075 修批2:同英文 alt 入槽)"),
     ("README.zh-CN.md", re.compile(r"除 (\d+) 个密钥源"), ("keyed",),
      "带钥源数"),
     ("README.zh-CN.md", re.compile(r"想开 (\d+) 个密钥源（([^，）]+)，共 (\d+) 个密钥"),
