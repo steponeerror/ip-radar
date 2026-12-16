@@ -867,7 +867,18 @@ class OpsItemDecideOut(_Out):
     precedent: Optional[str] = None
     wake_at: Optional[str] = None
     related_closed: int = 0
-    source: Optional[str] = None
+
+
+class OpsClosedItemOut(_Out):
+    """#1218 ①一键关已恢复项单条回执(POST /api/ops/items/close-recovered)。"""
+    item: str
+    source: str
+
+
+class OpsCloseRecoveredOut(_Out):
+    """checked = 本次在飞 active 总数;closed = 实际关掉清单(判例+done)。"""
+    checked: int
+    closed: list[OpsClosedItemOut]
 
 
 # ── ops agent 配置面（票 #140 立；票 #143 多供应商扩面；永不回显约束同

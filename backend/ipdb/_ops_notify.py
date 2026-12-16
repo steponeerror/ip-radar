@@ -140,9 +140,10 @@ def after_round(round_id: str, round_type: str, *, deliver=None) -> list[dict]:
             if not key.startswith("|"):
                 bad[key] = r.get("outcome", "created")
         # bad 为空(本轮零坏键)= 全体缺席 → evaluate_ops 恢复分支接管
-        return _alerts.evaluate_ops(
+        pushed = _alerts.evaluate_ops(
             f"{ITEMIZE_SCOPE_PREFIX}{round_type}", bad, _now(),
             _render_any, deliver=_deliver if deliver is None else deliver)
+        return pushed
     except Exception:
         logger.warning("ops notify after_round 失败(round %s)", round_id,
                        exc_info=True)

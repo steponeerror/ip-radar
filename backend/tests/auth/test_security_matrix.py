@@ -73,6 +73,8 @@ FROZEN = {
     ("POST", "/api/ops/ruling"): "admin",
     # P1(票 #152):审阅条目面全部 admin 面——items 列表/详情/四键写回
     ("GET", "/api/ops/items"): "admin",
+    # #1218:自动关/聚合读面同 admin 面
+    ("POST", "/api/ops/items/close-recovered"): "admin",
     ("GET", "/api/ops/items/{item_id}"): "admin",
     ("POST", "/api/ops/items/{item_id}/review"): "admin",
     # #741:渠道读写口/二键直裁 admin 面;lark 回调无 admin 依赖(鉴权=验签,

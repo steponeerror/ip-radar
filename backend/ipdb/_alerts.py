@@ -745,6 +745,16 @@ def ops_state_notified_elsewhere(scope: str, dedup_key: str) -> bool:
         return row is not None
 
 
+def source_ops_key_count(source: str) -> int:
+    """该源名下在飞坏键数(跨全部 scope,#1218:恢复证据的第二条腿——
+    任一产源还挂着该源的坏键 = 未恢复,宁少算勿多算)。"""
+    with closing(_connect()) as conn:
+        row = conn.execute(
+            "SELECT COUNT(*) FROM ops_alert_state WHERE dedup_key LIKE ?",
+            (f"{source}|%",)).fetchone()
+        return int(row[0])
+
+
 # ── #741 运营事件状态机(design #739 §1/§2;编排文案归 _ops_notify.render)──
 
 # 「连续两轮」时间窗(design §2.3):健康轮一天 3 轮,两轮 ≈ 8h;首见后
