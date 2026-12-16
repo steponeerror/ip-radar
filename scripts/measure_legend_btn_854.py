@@ -13,8 +13,8 @@ from http.server import HTTPServer, SimpleHTTPRequestHandler
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from contrast_scan import DIST, PORT, make_handle_api, open_public, run_public_query
-from playwright.sync_api import sync_playwright
+from contrast_scan import DIST, PORT, make_handle_api, run_public_query
+from _browser import sync_playwright  # #1124:Playwright → Vibium 垫层
 
 
 def main() -> int:
@@ -29,7 +29,18 @@ def main() -> int:
         with sync_playwright() as p:
             browser = p.chromium.launch()
             for theme in ("dark", "light"):
-                ctx, page = open_public(browser, handle_api, theme)
+                # #1124:垫层 new_context(locale=) 抛 NotImplementedError(Vibium 无
+                # locale),contrast_scan.open_public 带 locale 复用不了 → 按
+                # open_public 原文内联(去 locale,init_script 写 localStorage 顶)
+                ctx = browser.new_context(viewport={"width": 1440, "height": 900})
+                ctx.add_init_script(
+                    f"localStorage.setItem('ipradar-theme','{theme}');"
+                    "localStorage.setItem('iplookup.locale','zh-CN')")
+                page = ctx.new_page()
+                page.route("**/api/**", handle_api)
+                page.goto("http://127.0.0.1:%d/" % PORT,
+                          wait_until="domcontentloaded", timeout=45000)
+                page.wait_for_selector("#ips", timeout=45000)
                 run_public_query(page)
                 btn = page.wait_for_selector('button[aria-controls="score-legend"]',
                                              state="visible")

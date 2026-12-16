@@ -54,6 +54,7 @@ import { benchScan } from "../bench/scan.mjs"; // bench SCAN 变体(票 #318:候
 import { writeRoundReport } from "../../pipeline-core/pipeline/round-report.mjs"; // #403:轮报告件单源(v2 零复制 import v1;bench 轮照写=沙箱 opsRoot 天然隔离)
 import { writeTerminalRoundState, writeOwnedRoundState, writeAbortRoundState } from "./round-state.mjs"; // #408:CLOSE 终态回写 state.json 镜像(与报告件同接线点);#415:失败/中止出口同写(属主校验/中止不掷错包装在内)
 import { classifyModelError } from "./model-errors.mjs"; // #777:模型失败面限流分类(账户级 429 直落终态不重试;分类判定单源在彼)
+import { recordShortlistGate } from "./gate-fail-ledger.mjs"; // #1135:SHORTLIST 门评估同族累计记账+升级开票(每轮一行含 pass/other;旁路 fail-soft)
 import { shortlistBenchPromptPath } from "../run-discover.mjs"; // bench SHORTLIST 基准提示词路径(票 #319;函数声明面循环安全:run-discover↔tasks 仅运行时互引)
 
 const sha = (s) => crypto.createHash("sha256").update(s).digest("hex").slice(0, 16);
@@ -409,7 +410,15 @@ async function shortlistSubmit(task, runtime, context, s) {
 
   const gate = gates.evalStageGate(defOf("SHORTLIST"), s.ctx);
   gates.appendGate(s.ctx.dir, s.ctx.roundId, gate);
-  if (!gate.pass) return finishFailed(runtime, context, { message: `GATE:SHORTLIST:${gate.reason}`, detail: { code: gate.code ?? "infra", stage: "SHORTLIST" } }, s.ctx);
+  // #1135 门评估记账回路(P1-1 评审修正):每次 SHORTLIST 门评估都记一行入 ops 根账本
+  // (gate-fail-ledger.json)——门过记 family "pass"、非 span 门败记 "other",两类行让同族
+  // 连击按轮序自然断开;同族连续 ≥3 轮经 #184 出口件 ghIssueCreate 开 needs-triage 票。
+  // 旁路观察面:任何异常 fail-soft 不改门终态本身(门败轮照走 finishFailed)。
+  try { await recordShortlistGate(s.ctx, gate); }
+  catch (e) { s.ctx.log?.(`gate-fail-ledger:记账写败(不炸轮,宁少算):${e.message}`); }
+  if (!gate.pass) {
+    return finishFailed(runtime, context, { message: `GATE:SHORTLIST:${gate.reason}`, detail: { code: gate.code ?? "infra", stage: "SHORTLIST" } }, s.ctx);
+  }
 
   const checkpoint = {
     ...cur, phase: isBench(input) ? "close" : "measure", attempt: 1, // bench 相位截断(#318):SHORTLIST 后直达 CLOSE(MEASURE/ENQUEUE/RETRO 跳过)
