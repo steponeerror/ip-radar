@@ -231,8 +231,15 @@ curl -X PUT http://127.0.0.1:8000/api/ops/agent-config \
   生产卷里,随主卷面一起进来(SQLite 是热拷贝,可能撕裂,不在演练验证范围;
   哈希留档索引 `hash-retention/index.lmdb` 同样每轮原地写(#1046),也是热拷贝
   可能撕裂——演练对它只做对账,读不出时报具名失败行,不算恢复路断)。
-- **怎么演练**:每月同步完跑一次恢复演练,证明「镜像目录当数据目录起一个只读
-  查询进程」这条路是通的:
+- **怎么演练**:#1213 起已挂进月轮自动腿:月轮(`scripts/monthly_eval.sh`,
+  触发 = `ipradar-monthly-eval.timer`)在镜像三面同步 + `mirror-check`
+  manifest 守卫之后自动跑一次恢复演练腿(`scripts/backup_rehearsal.py`,
+  数据目录与其他腿同源 `.eval-prod-data`),证明「镜像目录当数据目录起一个
+  只读查询进程」这条路每月都通。腿尾行 `REHEARSAL ok` = 恢复路通;不达标 =
+  演练腿 rc=1 → 月轮结尾退出码非零 → systemd `OnFailure=ipradar-lark-alert@`
+  同一条 Lark 告警出声(与月轮其他腿红、健康轮 cron 信封退出码非零同一条
+  「非零退出」通道;明细在腿日志 `backend/data/eval/monthly/logs/rehearsal-*.log`
+  与 leg-status 工件)。人工补跑(解释器须带 lmdb,即 backend venv):
 
   ```sh
   backend/.venv/bin/python scripts/backup_rehearsal.py .eval-prod-data
