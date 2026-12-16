@@ -105,17 +105,12 @@ def test_retention_index_import_error_warns_and_returns_empty(
         tmp_path, monkeypatch, caplog):
     """#1192(终审 P2-7):惰性 import 失败(如依赖真缺)≠ 留档未启用,
     静默返回会把「永远不保温」吞掉——返回空名单且必须记一行 warning。"""
-    import builtins
-
-    real_import = builtins.__import__
-
-    def _boom(name, *a, **k):
-        if name.startswith("ipdb._hashretention") or name == "ipdb._sources._lmdb":
-            raise ImportError(name)
-        return real_import(name, *a, **k)
+    import sys
 
     monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path))
-    monkeypatch.setattr(builtins, "__import__", _boom)
+    # sys.modules 槽置 None → import 语句抛 ImportError(标准库语义),
+    # 不动 __import__(patch 基线只降不涨,#557)。
+    monkeypatch.setitem(sys.modules, "ipdb._hashretention._layout", None)
     with caplog.at_level("WARNING"):
         assert warm.retention_index_files() == []
     assert "lazy import failed" in caplog.text
