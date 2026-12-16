@@ -203,6 +203,24 @@ def test_login_malformed_body(anon_client, error_log_line,
     _expect_ok(ep, f"login-{input_class}", r, error_log_line.get("first"))
 
 
+# login 自己的字段(username / password)类型错:上面的矩阵围着 ips 造,
+# 打不到 login 的真实 schema 校验(评审 #1189 P2-2)。
+LOGIN_FIELD_CASES = [
+    ("login-username-num", b'{"username": 5, "password": "x"}'),
+    ("login-password-list", b'{"username": "a@ipradar.local", "password": ["p"]}'),
+    ("login-both-nested", b'{"username": {"u": 1}, "password": {"p": 2}}'),
+]
+
+
+@pytest.mark.parametrize("input_class,body", LOGIN_FIELD_CASES,
+                         ids=[c for c, _ in LOGIN_FIELD_CASES])
+def test_login_malformed_credentials(anon_client, error_log_line,
+                                     input_class, body):
+    ep = "/api/auth/jwt/login"
+    r = anon_client.post(ep, **_json_body(body))
+    _expect_ok(ep, input_class, r, error_log_line.get("first"))
+
+
 @pytest.mark.parametrize("input_class,build", JSON_BODY_CASES,
                          ids=[f"lark-{c}" for c, _ in JSON_BODY_CASES])
 def test_lark_callback_malformed_body(anon_client, error_log_line,
