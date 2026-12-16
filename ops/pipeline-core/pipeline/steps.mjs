@@ -167,7 +167,8 @@ export function retentionLagReading(dataDir, nowMs = Date.now()) {
       const sinceOk = s.since != null && Number.isFinite(Date.parse(s.since));
       if (s.fails != null && s.fails >= 2) return true;
       if (sinceOk) return Date.parse(s.since) <= limit;
-      // 兜底:since 与 fails 都缺/无效(旧格式或脏项)→ 现行 at 规则
+      // 兜底:since 与 fails 都缺的旧格式项(以及 since 解析不了又无有效
+      // fails 的项)按现行规则(at 缺/解不了 = 按超时,at 超 24h = 报)
       return s.at == null || !Number.isFinite(Date.parse(s.at)) || Date.parse(s.at) <= limit;
     })
     .map((s) => s.source);

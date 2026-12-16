@@ -529,8 +529,22 @@ def test_clear_lag_partial_keeps_file_until_last(tmp_path):
 # ── #1141:record_lag 连败计数(since/fails)──
 
 def test_record_lag_twice_keeps_since_and_counts_fails(tmp_path):
-    """#1141:同一源连败两次 → since = 首次失败时刻(不覆盖)、fails = 2、
-    at = 最近一次失败时刻。"""
+    """#1141(P1 裁决后):跨天两次失败 → since = 首次失败时刻(不覆盖)、
+    fails = 2、at = 最近一次失败时刻。"""
+    root = tmp_path / "hash-retention"
+    root.mkdir(parents=True)
+    earlier = FIXED_NOW - timedelta(days=1)
+    record_lag(root, "s1", 1, "boom", at=earlier)
+    record_lag(root, "s1", 1, "boom again", at=FIXED_NOW)
+    item = read_lag(root)["s1"]
+    assert item["since"] == fmt_round(earlier)
+    assert item["at"] == fmt_round(FIXED_NOW)
+    assert item["fails"] == 2
+
+
+def test_record_lag_same_day_keeps_fails_at_one(tmp_path):
+    """#1141 P1 裁决:同一 UTC 日期记两次 → fails 仍为 1(fails 数的是失败
+    天数不是次数;归档失败不更新 meta 纪元,同纪元当天可能被多次触发)。"""
     root = tmp_path / "hash-retention"
     root.mkdir(parents=True)
     earlier = FIXED_NOW - timedelta(hours=2)
@@ -538,8 +552,7 @@ def test_record_lag_twice_keeps_since_and_counts_fails(tmp_path):
     record_lag(root, "s1", 1, "boom again", at=FIXED_NOW)
     item = read_lag(root)["s1"]
     assert item["since"] == fmt_round(earlier)
-    assert item["at"] == fmt_round(FIXED_NOW)
-    assert item["fails"] == 2
+    assert item["fails"] == 1
 
 
 def test_record_lag_migrates_old_format_at_to_since(tmp_path):
@@ -558,10 +571,11 @@ def test_record_lag_migrates_old_format_at_to_since(tmp_path):
 
 def test_record_lag_after_clear_restarts_fresh(tmp_path):
     """#1141 裁决 2:成功清零由 clear_lag 删整项承载——清后再败,since/fails
-    从新失败重新计数,不留历史。"""
+    从新失败重新计数,不留历史(P2:两次 record_lag 用不同时刻,首次为
+    FIXED_NOW - 2h;清后 since 不等于清前那次,证明删整项真把历史删了)。"""
     root = tmp_path / "hash-retention"
     root.mkdir(parents=True)
-    record_lag(root, "s1", 1, "boom", at=FIXED_NOW)
+    record_lag(root, "s1", 1, "boom", at=FIXED_NOW - timedelta(hours=2))
     clear_lag(root, "s1")
     record_lag(root, "s1", 2, "boom", at=FIXED_NOW)
     item = read_lag(root)["s1"]
