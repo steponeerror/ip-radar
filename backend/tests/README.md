@@ -14,8 +14,9 @@ python -m pytest tests/core -q
 
 CI 从 #557/#614 起,把 `tests/core` 放在**一个进程里整目录合跑并挡门**
 (`.github/workflows/ci.yml` 的 "Tests — core/ whole-dir (#557)" 步骤,命令
-`python -m pytest tests/core -q`);逐文件各起进程的跑法只在 `backend_reference`
-档,`continue-on-error`,**参考不挡门**。所以「单跑绿」只是排查参考,
+`python -m pytest tests/core -q`);逐文件各起进程的跑法只在夜间参考跑
+`.github/workflows/backend-reference.yml`(#1172 起:每天一次 + 手动触发,
+不挡合并),**参考不挡门**。所以「单跑绿」只是排查参考,
 「整目录一个进程绿」才是挡门标准(The whole-dir single-process run is the
 gate; per-file runs are reference only)。
 
