@@ -169,6 +169,30 @@ class StagedKeys:
         shutil.rmtree(self.staging, ignore_errors=True)
 
 
+def _iter_rows(source, type_counts):
+    """逐行产出 (规范键, 证据 dict),手里不留整张表(#992)。校验、to_dict、
+    三型计数和原先的收行循环逐句相同,只是把 append 换成 yield。生成器
+    要被 next() 推进才跑代码,所以调用方在开库之前先取第一行:第一行
+    非法时照旧在开库之前抛 ValueError。"""
+    for canonical, ev in source.harvest_keys():
+        if not canonical or "\x00" in canonical or len(canonical) > MAX_KEY_CHARS:
+            raise ValueError(
+                f"{getattr(source, 'name', source)}: invalid canonical key "
+                f"{canonical!r} (empty / NUL / > {MAX_KEY_CHARS} chars)")
+        # 证据与该源 IP 行用的 Evidence 同构:to_dict() 落库;裸 dict 也收
+        # (测试假源形状),证据不丢。
+        d = ev.to_dict() if hasattr(ev, "to_dict") else dict(ev)
+        yield canonical, d
+        # 三型计数(#1002):单一权威判法 _revindex.key_type_of(它调
+        # _keys.recognize 并核对往返),不在本模块另抄一套前缀正则——
+        # 今后 _keys 收紧规则时自动同步。认不出(None)不强行塞型、不
+        # 抛(测试假源喂非标准串不炸重建),total 仍等于 n_keys;正常
+        # 源恒 domain+url+hash == total。纯函数,不受反查索引开关影响。
+        kt = _revindex.key_type_of(canonical)
+        if kt is not None:
+            type_counts[kt] += 1
+
+
 def _write_batches(env, rows) -> tuple[int, dict]:
     """把 [(规范键, 证据 dict), …] 写进暂存 env。每事务最多 BATCH_ROWS 行;
     lmdb.MapFullError → set_map_size(当前×2, 上限 2 GiB) 后重试同一批。
@@ -386,25 +410,12 @@ def stage_keys(source) -> "StagedKeys | None":
     # (_lmdb.cleanup_stale 的 IP_RADAR_POOL_CHILD 豁免,同 IP 库)。
     _lmdb.cleanup_stale(base)
     raw_sig = _lmdb.raw_signature(source._path, source._data_files)
-    rows: list[tuple[str, dict]] = []
-    for canonical, ev in source.harvest_keys():
-        if not canonical or "\x00" in canonical or len(canonical) > MAX_KEY_CHARS:
-            raise ValueError(
-                f"{getattr(source, 'name', source)}: invalid canonical key "
-                f"{canonical!r} (empty / NUL / > {MAX_KEY_CHARS} chars)")
-        # 证据与该源 IP 行用的 Evidence 同构:to_dict() 落库;裸 dict 也收
-        # (测试假源形状),证据不丢。
-        d = ev.to_dict() if hasattr(ev, "to_dict") else dict(ev)
-        rows.append((canonical, d))
-        # 三型计数(#1002):单一权威判法 _revindex.key_type_of(它调
-        # _keys.recognize 并核对往返),不在本模块另抄一套前缀正则——
-        # 今后 _keys 收紧规则时自动同步。认不出(None)不强行塞型、不
-        # 抛(测试假源喂非标准串不炸重建),total 仍等于 n_keys;正常
-        # 源恒 domain+url+hash == total。纯函数,不受反查索引开关影响。
-        kt = _revindex.key_type_of(canonical)
-        if kt is not None:
-            type_counts[kt] += 1
-    if not rows:
+    # #992:边收边写。行不再攒成列表(实测 urlhaus 429,118 行时那个列表
+    # 占 477 MiB),由 _iter_rows 逐行产出、_write_batches 分批落盘。先取
+    # 第一行只为判零行:零行照旧在开库之前返回,下面整段不动。
+    rows = _iter_rows(source, type_counts)
+    first = next(rows, None)
+    if first is None:
         cp = _lmdb.count_path(base)
         try:
             prev = int(cp.read_text().strip()) if cp.exists() else 0
