@@ -593,3 +593,25 @@ def test_scheduler_on_scan_hook_fires(monkeypatch):
                                (list(sources), now)))
     sch.scan(now=123.0)
     assert calls == [([], 123.0)], "扫描尾恰一次回调 (sources, now)"
+
+
+# ── #1169:声明 refresh_period_h 的源,超龄线 = 2×声明周期 ─────────────
+
+class _FakeSourceDeclared(_FakeSource):
+    """带 refresh_period_h 声明的假源(其余面同 _FakeSource)。"""
+
+
+def test_staleness_declared_24h_line_moves_to_48h(mod, ops_env, tmp_path):
+    now = 2_000_000.0
+    p = tmp_path / "declared_slow.txt"
+    p.write_text("x")
+    import os
+    os.utime(p, (now - 30 * 3600, now - 30 * 3600))
+    src = _FakeSourceDeclared("declared_slow", p, 1)
+    src.refresh_period_h = 24
+    mod.run_staleness_detector([src], now=now)          # 30h < 2×24h 不产
+    assert _read_items(ops_env) == []
+    os.utime(p, (now - 49 * 3600, now - 49 * 3600))
+    mod.run_staleness_detector([src], now=now)          # 49h > 48h 产
+    [fm] = _read_items(ops_env)
+    assert fm["evidence"]["refresh_period_h"] == pytest.approx(24.0)

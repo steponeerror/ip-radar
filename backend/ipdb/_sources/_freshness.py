@@ -42,17 +42,21 @@ def newest_mtime(paths) -> float | None:
     return max(mtimes) if mtimes else None
 
 
-def freshness(paths, *, stale_days: int,
-              now: float | None = None) -> tuple[str | None, bool]:
+def freshness(paths, *, stale_days: int, now: float | None = None,
+              min_window_s: float = 0) -> tuple[str | None, bool]:
     """(last_updated, is_stale)。规则与旧 SourceBase.health() 逐字一致,
-    见模块 docstring 的行为契约。"""
+    见模块 docstring 的行为契约。
+
+    min_window_s(#1169):过期判定窗口取 max(stale_days*86400,
+    min_window_s)。声明刷新周期的源由 health() 传 2×声明周期——漏掉
+    一整轮刷新才算过期;传 0(缺省)= 旧口径不变。"""
     if now is None:
         now = time.time()
     m = newest_mtime(paths)
     if m is None:
         return None, True
     last_updated = time.strftime(_ISO_FMT, time.gmtime(m)) if m else None
-    return last_updated, now - m > stale_days * 86400
+    return last_updated, now - m > max(stale_days * 86400, min_window_s)
 
 
 def feed_health(specs, *, now: float | None = None) -> list[FeedHealth]:

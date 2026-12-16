@@ -7,6 +7,7 @@ deterministically without threads.
 import sqlite3
 import threading
 import time
+import pytest
 from contextlib import closing
 
 from ipdb._tasks import UpdateManager
@@ -1024,3 +1025,116 @@ def test_dbip_refresh_period_cannot_skip_monthly_edition():
     from ipdb._sources.dbip_city import DbIpCitySource
     assert _period_of(DbIpCitySource.stale_days) < 28 * 86400
 
+
+
+# ── #1169:声明式刷新周期(refresh_period_h)与 stale 判定拆开 ──────────
+
+def test_period_of_declared_24h():
+    """声明了刷新周期的源按声明;不声明时旧档位逐秒不变。"""
+    from ipdb._scheduler import _period_of
+    assert _period_of(1, 24) == 86400
+    assert _period_of(1, None) == 43200
+    assert _period_of(7, None) == 604800
+
+
+def test_period_of_rejects_off_grid_values():
+    """只接受 12 的整数倍且 ≥24:18h 会落不进 12h 槽网格,0/负数无意义。"""
+    from ipdb._scheduler import _period_of
+    for bad in (18, 0, -12):
+        with pytest.raises(ValueError):
+            _period_of(1, bad)
+
+
+def test_due_at_declared_24h_cycle_stable():
+    """24h 档节拍稳定:各轮延迟(含 11h59m)下相邻到期差恒为 86400。"""
+    from ipdb._scheduler import _due_at
+    lags = [0, 300, 1800, 7200, 21600, 43140]   # 0,5min,30min,2h,6h,11h59m
+    name = "declared_daily_src"
+    due = _due_at(name, 1_000_000.0, 1, 24)
+    for lag in lags:
+        nxt = _due_at(name, due + lag, 1, 24)
+        assert nxt - due == 86400, (lag, nxt - due)
+        due = nxt
+
+
+def test_due_at_legacy_lead_would_double_fire():
+    """发现一留证:同一组延迟下,若 24h 档照旧提前 12h(旧公式),延迟
+    5 分钟那轮的下一个到期只隔 43200——这就是 lead 必须撤掉的原因。"""
+    from ipdb._scheduler import REFRESH_GUARD, SLOT_GRID, _due_at, _slot_of
+    name = "declared_daily_src"
+    due_new = _due_at(name, 1_000_000.0, 1, 24)
+    mtime = due_new + 300                          # 延迟 5 分钟落地
+    slot = _slot_of(name)
+    deadline = mtime + 86400 - SLOT_GRID - REFRESH_GUARD   # 旧公式原样
+    legacy = (deadline // SLOT_GRID) * SLOT_GRID + slot
+    if legacy <= deadline:
+        legacy += SLOT_GRID
+    assert legacy - due_new == 43200
+    assert _due_at(name, mtime, 1, 24) - due_new == 86400  # 新公式不双火
+
+
+def _legacy_due_at(name, mtime, stale_days):
+    """旧 _due_at 公式原样抄录(#1169 不传声明时逐位等价的参照)。"""
+    from ipdb._scheduler import REFRESH_GUARD, SLOT_GRID, _slot_of
+    slot = _slot_of(name)
+    period = SLOT_GRID if stale_days <= 1 else stale_days * 86400
+    lead = SLOT_GRID if period > SLOT_GRID else 0
+    deadline = mtime + period - lead - REFRESH_GUARD
+    first = (deadline // SLOT_GRID) * SLOT_GRID + slot
+    if first <= deadline:
+        first += SLOT_GRID
+    return first
+
+
+def test_due_at_undeclared_matches_legacy_formula():
+    """没声明的源结果不变:5 源名 × 8 mtime × 7 档逐一比对旧公式。"""
+    from ipdb._scheduler import _due_at
+    base = 1_700_000_000.0
+    for name in ("aa_src", "bb_src", "cc_src", "dd_src", "ee_src"):
+        for i in range(8):
+            mtime = base + i * 3601.37
+            for sd in (1, 2, 3, 7, 14, 27, 45):
+                assert _due_at(name, mtime, sd) == _legacy_due_at(name, mtime, sd)
+
+
+def test_scan_declared_24h_enqueues_half_as_often(tmp_path):
+    """扫描层:同为日更档,声明 24h 的源两个槽位只入队一次。"""
+    from ipdb._scheduler import SLOT_GRID, _due_at
+    undeclared = _make_src("no_decl_src", tmp_path, mtime=OLD)
+    declared = _make_src("with_decl_src", tmp_path, mtime=OLD)
+    declared.refresh_period_h = 24
+    sch, mgr = _make_scheduler([undeclared, declared])
+    sch.scan(now=NOW)                    # 两源都已到期,各入队一次
+    sch._last_task.clear()               # 两轮任务已完成收敛(终态清退)
+    sch._baseline_mtime.clear()
+    declared.set_mtime(_due_at("with_decl_src", OLD, 1, 24))  # 文件在槽位落地
+    sch.scan(now=NOW + SLOT_GRID)        # 时钟拨过一个槽位
+    assert mgr.enqueued.count("no_decl_src") == 2    # 没声明:槽位各一刷
+    assert mgr.enqueued.count("with_decl_src") == 1  # 声明 24h:下次 24h 后
+
+
+def test_alert_snapshot_carries_refresh_period_h(tmp_path):
+    """告警快照带 refresh_period_h 键(声明源 24,否则 None),侧线随声明
+    取 max(stale_days×24, observed×4, 2×周期);不带键的旧快照位等价。"""
+    import ipdb._alerts as _alerts
+    import ipdb._scheduler as sched_mod
+
+    declared = _make_src("snap_decl", tmp_path, mtime=OLD)
+    declared.refresh_period_h = 24
+    plain = _make_src("snap_plain", tmp_path, mtime=OLD)
+    sch, mgr = _make_scheduler([declared, plain])
+    captured = {}
+    real_evaluate = _alerts.evaluate
+
+    def spy(snapshots_arg, now, **kw):
+        captured["snaps"] = [dict(s) for s in snapshots_arg]
+        return real_evaluate(snapshots_arg, now, **kw)
+
+    sched_mod._alerts.evaluate = spy
+    try:
+        sch.scan(now=NOW)
+    finally:
+        sched_mod._alerts.evaluate = real_evaluate
+    by_name = {s["name"]: s for s in captured["snaps"]}
+    assert by_name["snap_decl"]["refresh_period_h"] == 24
+    assert by_name["snap_plain"]["refresh_period_h"] is None
