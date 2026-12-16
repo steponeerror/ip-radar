@@ -157,6 +157,9 @@ def main(argv: list[str] | None = None) -> int:
             new = parse_psl(fh)
         print_report(diff_psl(old, new))
         return 0
+    except Exception as exc:  # 下载/解析失败给非 0 退出码,不朝调用方抛栈(#1198 B)
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
     finally:
         if tmp_dir is not None:  # 用完即删(注释说的就是这个,#1193 终审 P2)
             shutil.rmtree(tmp_dir, ignore_errors=True)
