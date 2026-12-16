@@ -3,11 +3,10 @@
 不从被测模块抄):
 
 - ①POST /api/ops/items/close-recovered:恢复证据 = 「该源当前不 stale」
-  + 该源无在飞坏键(宁少算);只关 active(snoozed = 人裁观察期,红线);
-  逐条判例 agreed 留痕(自动动作可审计可翻案);幂等:已终态不再关。
-- ②连续 N 轮健康自动关:N = IP_RADAR_OPS_AUTO_CLOSE_STREAK,缺省 3,
-  0 = 关闭;坏键轮归零、无坏键轮 +1(先坏后好,连续 N 轮才关);窄口径
-  只关 download_failure / staleness 两族;判例写明「自动关:连续 N 轮健康」。
+  + 该源无在飞坏键(宁少算);限定族 = 只关 download_failure / staleness
+  两族,digest_ignore 一律不碰(所有者 Q7 裁:digest 归档不落判例);
+  只关 active(snoozed = 人裁观察期,红线);逐条判例 agreed 留痕
+  (写明未执行条目建议动作);幂等:已终态不再关。
 - ③GET /api/ops/items/by-source:按源聚合读面,active 压 snoozed、severity
   取最凶、终态不进组;写面 dedup_key 三元组不动(单测不触 ops-items.mjs)。
 - ②连续 N 轮健康自动关:N = IP_RADAR_OPS_AUTO_CLOSE_STREAK,缺省 3,
@@ -15,7 +14,9 @@
   只关 download_failure / staleness 两族;判例写明「自动关:连续 N 轮健康」。
 - 错误面:坏条目文件 → 500(无证据≠清白);admin 面。
 """
+import os
 import pytest
+import time
 
 from ipdb import _alerts, _ops_autoclose, _ops_items, _ops_store
 
@@ -232,8 +233,9 @@ def test_round_tick_streak_resets_on_bad_round(ops_env, monkeypatch):
 
 
 def test_round_tick_narrow_scope_and_snoozed(ops_env, monkeypatch):
-    """窄口径:digest_ignore 族不在这条路上;never-bad 源不被跟踪;
-    snoozed 不碰。"""
+    """窄口径(真跟踪路径:先坏键入表,再健康轮走到关单面):digest_ignore
+    族不在这条路上;never-bad 源不被跟踪;snoozed 不碰。删 _ops_autoclose
+    的族限制或 active 限制,本测试必红。"""
     monkeypatch.setenv("IP_RADAR_OPS_AUTO_CLOSE_STREAK", "1")
     rd = _mk(source="uribl", probe_class="digest", error_signature="digest",
              action="digest_ignore",
@@ -243,7 +245,8 @@ def test_round_tick_narrow_scope_and_snoozed(ops_env, monkeypatch):
              error_signature="age_gt_2x_refresh", action="refresh_source",
              cause_group="staleness")
     _ops_items.snooze_item(rs["item"], "2099-01-01T00:00:00+00:00")
-    _ops_autoclose.round_health_tick(set(), 1000.0)
+    _ops_autoclose.round_health_tick({"uribl", "cisa_kev"}, 1000.0)  # 入表
+    _ops_autoclose.round_health_tick(set(), 2000.0)   # 健康轮,streak=1=N
     assert _ops_items.load_item(rd["item"])["status"] == "active"
     assert _ops_items.load_item(rs["item"])["status"] == "snoozed"
 
@@ -257,3 +260,76 @@ def test_round_tick_zero_disables(ops_env, monkeypatch):
         assert _ops_autoclose.round_health_tick(set(), t) == []
     assert _ops_items.load_item(r1["item"])["status"] == "active"
     assert _precedents(ops_env) == ""
+
+
+# ── 评审修批 P1-1:stale_free_sources 真测试(删函数体必红)──
+
+class _FakeRegistry:
+    def __init__(self, sources):
+        self._sources = sources
+
+    def enabled_sources(self):
+        return self._sources
+
+
+def _fake_source(tmp_path, name, *, age_h, stale_days=7, refresh_exempt=False,
+                 missing=False):
+    """最小真实属性面:_path(真临时文件,缺失面=指向不存在路径)、
+    stale_days、refresh_exempt——均 _read_mtime / staleness 判定实读。"""
+    import types
+    from pathlib import Path
+    p = tmp_path / f"{name}.dat"
+    if not missing:
+        p.write_bytes(b"x")
+        mtime = (time.time() if age_h is None else time.time() - age_h * 3600)
+        os.utime(p, (mtime, mtime))
+    return types.SimpleNamespace(
+        name=name, _path=Path(p), stale_days=stale_days,
+        refresh_exempt=refresh_exempt)
+
+
+def test_stale_free_sources_real(ops_env):
+    """真跑判定路径:mtime 新鲜 → 进;过老 / 数据文件缺席 / refresh_exempt
+    → 不进(宁少算)。把函数体改成 return set(sources) 本测试必红。"""
+    now = time.time()
+    reg = _FakeRegistry([
+        _fake_source(ops_env, "fresh_src", age_h=1.0),
+        _fake_source(ops_env, "old_src", age_h=8 * 24.0, stale_days=7),
+        _fake_source(ops_env, "gone_src", age_h=1.0, missing=True),
+        _fake_source(ops_env, "exempt_src", age_h=1.0, refresh_exempt=True),
+    ])
+    got = _ops_autoclose.stale_free_sources(
+        {"fresh_src", "old_src", "gone_src", "exempt_src", "unknown_src"},
+        now=now, registry=reg)
+    assert got == {"fresh_src"}
+
+
+def test_stale_free_sources_observed_interval_tightens(ops_env):
+    """observed_interval_h 有账面时阈值 = max(stale_days*24, observed*4):
+    账面 30 天间隔的源,mtime 8 天旧也算 stale-free(不复制公式,单源点)。"""
+    now = time.time()
+    reg = _FakeRegistry([_fake_source(ops_env, "steady_src", age_h=8 * 24.0)])
+    # 造 5 条间隔 10 天的更新账,全部落在 90 天窗口内
+    # (_alerts.observed_interval_h:事件 <5 → None;间隔中位数 240h,
+    # 阈值 = max(stale_days*24=168h, 240*4=960h) → 8 天旧算新鲜)
+    for i in range(5):
+        _alerts.record_event("steady_src", now - (80 - i * 10) * 86400)
+    assert _ops_autoclose.stale_free_sources(
+        {"steady_src"}, now=now, registry=reg) == {"steady_src"}
+
+
+# ── 评审修批 裁决①:一键关限定族,digest_ignore 一律不碰 ──
+
+def test_close_recovered_narrow_scope_digest(ops_env):
+    """digest_ignore 条目即使源已恢复也不被一键关(Q7 裁:digest 归档不落
+    判例);同轮 staleness 条目照常关——证明不是恢复面坏了。删族限制必红。"""
+    rd = _mk(source="uribl", probe_class="digest", error_signature="digest",
+             action="digest_ignore",
+             summary="# 待审:源 uribl 摘要异常\n\n详见 evidence。\n",
+             cause_group="digest_ignore")
+    rs = _mk(source="cisa_kev", probe_class="staleness",
+             error_signature="age_gt_2x_refresh", action="refresh_source",
+             cause_group="staleness")
+    r = _ops_autoclose.close_recovered(health=_all_healthy)
+    assert sorted(c["item"] for c in r["closed"]) == [rs["item"]]
+    assert _ops_items.load_item(rd["item"])["status"] == "active"
