@@ -943,10 +943,12 @@ def test_fix_shrink_direction(tmp_path, capsys):
     assert rc == 1
     assert f"Pull {new_total} public sources" in _read(root, "README.md")
     assert f"公开情报源 {new_total} 个 →" in _read(root, "README.zh-CN.md")
-    assert f"{c['keyless_public'] - 1} keyless, {c['keyed']} keyed" in _read(
+    # 生成物 SVG 只核不改(#1075 修批 P2-1):旧数留在文件里,人手清单报不一致,改数走重出
+    assert f"{c['keyless_public']} keyless, {c['keyed']} keyed" in _read(
         root, "assets/diagrams/pipeline.svg")
     out = capsys.readouterr().out
     assert "[人手]" in out and "源表名单与登记表不符" in out
+    assert "assets/diagrams/pipeline.svg" in out and f"文档写 {c['keyless_public']}" in out
 
 
 def test_fix_stale_total_regression(tmp_path):
