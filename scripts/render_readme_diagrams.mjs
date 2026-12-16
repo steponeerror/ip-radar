@@ -70,7 +70,9 @@ const COUNT_KEY_RE = /\{(public_total|keyless_public|keyed|registered|key_envs)\
 function substCounts(v, counts) {
   if (typeof v === "string") {
     return v.replace(COUNT_KEY_RE, (_m, k) =>
-      String(k === "key_envs" ? counts.key_envs.length : counts[k]));
+      // registered 与 key_envs 同为名单数组,占位符取 .length(#1075 修批2:
+      // 直接 String() 会渲染成逗号拼的源名列表,与 :39 必查键注释一致)
+      String(k === "key_envs" || k === "registered" ? counts[k].length : counts[k]));
   }
   if (Array.isArray(v)) return v.map((x) => substCounts(x, counts));
   if (typeof v === "function") return v;   // build 函数原样保留

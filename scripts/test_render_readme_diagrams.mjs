@@ -36,7 +36,11 @@ function countsFile(tmp, counts) {
 
 const REAL_COUNTS = {
   public_total: 77, keyless_public: 69, keyed: 8,
-  registered: 78, key_envs: ["A", "B", "C", "D", "E", "F"],
+  // registered/key_envs 照 --json 真实形态给名单数组(修批 P2-3 必查键要求;
+  // 修批2:substCounts 对 {registered} 也取 .length)。此文件未接进门,
+  // 手跑 node --test scripts/test_render_readme_diagrams.mjs 验证。
+  registered: Array.from({ length: 78 }, (_v, i) => `src_${i}`),
+  key_envs: ["A", "B", "C", "D", "E", "F"],
 };
 
 test("--counts 文件:占位符被派生数替换,写入覆盖的输出目录", () => {
@@ -58,6 +62,19 @@ test("--counts 缺键:退出非零、不写任何文件(fail-loud,不填 0)", ()
   const f = countsFile(tmp, { public_total: 77, keyless_public: 69 });  // 缺 keyed
   assert.throws(() => run(["--counts", f], { IPRADAR_DIAGRAMS_OUT: out }));
   assert.equal(fs.existsSync(path.join(out, "pipeline.svg")), false);
+});
+
+test("registered 为名单数组(--json 真实形态):render 正常出图,不把名单渲染进 SVG", () => {
+  // #1075 修批2:substCounts 对 {registered} 取 .length(与 {key_envs} 同路),
+  // 夹具照 --json 真实形态给数组,SPEC 现未用 {registered} 占位符,SVG 不得出现名单串。
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "diagrams-arr-"));
+  const out = tmpOut();
+  const f = countsFile(tmp, { ...REAL_COUNTS,
+    registered: Array.from({ length: 78 }, (_v, i) => `src_${i}`) });
+  run(["--counts", f], { IPRADAR_DIAGRAMS_OUT: out });
+  const en = fs.readFileSync(path.join(out, "pipeline.svg"), "utf8");
+  assert.match(en, /77 public sources to one verdict/);
+  assert.doesNotMatch(en, /src_0/);
 });
 
 test("--counts 路径不存在:退出非零、不写任何文件", () => {
