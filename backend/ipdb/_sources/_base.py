@@ -108,6 +108,12 @@ class SourceBase:
     url: str = ""
     filename: str = ""
     stale_days: int = 7
+    # #1169:可选的刷新周期声明(小时)。stale_days 仍只表示「几天没换新
+    # 算断供」;调度器(_scheduler._period_of/_due_at)按本声明排刷新。
+    # 只接受 12 的整数倍且 ≥24(_period_of 校验)。上游一天只发一次的
+    # 日更源(stale_days=1)声明 24,把一天两刷降成一天一刷;不声明的
+    # 源所有判定逐秒不变。
+    refresh_period_h: int | None = None
     reliability: float = 0.5
     # ── 元数据契约(spec 2026-08-28 §5.1):源文件是唯一真相 ──
     category: str = "other"            # geo_asn | threat | asset | other
@@ -539,8 +545,12 @@ class SourceBase:
         # 算法本体收 _freshness.freshness 单源点(准则全文见其模块
         # docstring);单文件源输入集不变([_path]),逐字段行为不变
         # (工单验收:改前改后逐源逐字段相同)。
+        # #1169:声明刷新周期的源过期线抬到 2×周期(漏掉一整轮才算
+        # 过期);没声明的源传 0 = 旧口径不变
+        rp = getattr(self, "refresh_period_h", None)
         last_updated, is_stale = _freshness.freshness(
-            self._data_files(), stale_days=self.stale_days)
+            self._data_files(), stale_days=self.stale_days,
+            min_window_s=2 * rp * 3600 if rp is not None else 0)
         return SourceHealth(
             name=self.name, loaded=self._reader is not None,
             record_count=self._count, last_updated=last_updated, is_stale=is_stale,

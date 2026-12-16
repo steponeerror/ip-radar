@@ -267,8 +267,8 @@ def test_download_bad_date_header_is_failure(tmp_path: Path):
 
 
 def test_stale_days_is_daily_slot():
-    """日更档钉:stale_days=1 走 _scheduler._period_of 的 12 小时槽位
-    (写 2 = 48h 才拉一次,评审后主会话裁 2→1;改回 2 此处红)。"""
+    """日更档钉:stale_days=1(写 2 = 48h 才拉一次,评审后主会话裁 2→1;改回 2 此处红)。
+    调度周期另由 refresh_period_h = 24 声明(#1169),_period_of 走声明分支一天一刷。"""
     assert ThreatbookAiAgentSource.stale_days == 1
 
 

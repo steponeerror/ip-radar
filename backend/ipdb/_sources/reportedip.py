@@ -127,6 +127,8 @@ class ReportedIPSource(Source):
     classification_type = "other"   # default; overridden per-row in harvest
     verdict = "malicious"
     stale_days = 1                  # daily auto-commit at ~04:05 UTC
+    # #1169:上游每天约 04:05 UTC 自动提交一次,声明刷新周期后一天只刷一次
+    refresh_period_h = 24
     reliability = 0.65              # honeypot + community reports (cf. binarydefense, blocklist_de)
     authoritative_for = ()
     # 载入期排除 infra_services curated 单址集(issue #347 / #183 同族 /
