@@ -26,9 +26,11 @@ docs/reports/2026-12-16-ops-nag/design-1218.md(工单 #1218):
   {download_failure, staleness} 两族生效(两族才有「恢复」定义,设计稿
   ②B 原文),且 action=digest_ignore 的条目不碰(二轮修批:digest_ignore
   是 refuted 的动作字段不是族,线上 refuted 条目 cause_group 恰落这两族,
-  只按族过滤永不生效)。已知代价(二轮修批记):_ops_notify 的空清单守卫
-  (suppressed>0 或含 echo 行不计数)让同轮里其他源真恢复也晚一轮才关——
-  方向是少关(宁少算勿多算),接受。
+  只按族过滤永不生效)。已知代价(二轮修批记,评审 P2-1 把措辞改实话):守卫按整轮清单一刀切
+  (suppressed>0 或含 echo 行则整轮不计数)——在飞工单不清零就每轮
+  suppressed≥1,tick 长期不触发,自动关近似停摆(生产常态:2026-12-05
+  夹具在飞源 34、suppressed 3);方向是少关(宁少算勿多算),接受;
+  精确按源计数(in_flight 的源归零、规则抑制不算坏键)另开票。
 - ③按源聚合读面 = aggregate_by_source(真源在 _ops_items,本模块不复制)。
 
 失败语义与 _ops_review 同律:分步提交 + 幂等自愈,不吞不回滚——判例/状态
@@ -164,11 +166,10 @@ def round_health_tick(bad_sources: set[str], now: float, *,
     该源无坏键——VERIFY 把三类旗标踢出幸存集发生在出行之前
     (ops/pipeline-core/pipeline/steps.mjs:262-270),它们永远不会出现在
     rows 里:①同签条目在飞的(in_flight);②被 suppress 规则命中的
-    (清单头 suppressed 计数);③echo 行 = resume/replay 轮回声,非健康
+    (清单头 suppressed 计数);③echo 行 = replay 轮回声(resume 无 replay_of,不出 echo),非健康
     证据。这三类若被当健康计数,会出现「凑满 N 误关→下轮旗标复活条目
     重开→假判例循环」。守卫在调用方 _ops_notify.after_round:suppressed>0
-    或含 echo 行的清单不调本函数(不 +1 也不归零,无证据不计数)。代价:
-    同轮其他源真恢复会晚一轮关,方向是少关(宁少算,模块头)。"""
+    或含 echo 行的清单不调本函数(不 +1 也不归零,无证据不计数)。代价:整轮一刀切,有在飞/抑制旗标则全轮不计数(模块头),方向是少关。"""
     n = auto_close_streak()
     streaks = _alerts.bump_ops_health_rounds(set(bad_sources), now)
     if n <= 0:
