@@ -94,8 +94,8 @@ class LazyExpansion:
 
     def iter_keys(self) -> Iterator[tuple[int, "_keys.Key"]]:
         """非 IP 键行的 (输入序号, 键)。序号口径与 __iter__ 一致(CIDR 按
-        地址数展开占号)。键查找只在主进程做(进程池里的进程没有键库,
-        #983 任务书)。"""
+        地址数展开占号)。(#983 时键查找只在主进程做;#1197 起大片也可
+        交键行池的子进程,子进程 _init_worker 自己发现键库。)"""
         idx = 0
         for kind, val in self._plan:
             if kind == "key":
