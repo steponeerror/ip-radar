@@ -1,8 +1,9 @@
 """流式 NDJSON 协议面(#533 自 main.py 迁入,#495 定形状)。
 
 协议面:start{total} → row{idx,result} × N → progress{done,total}
-→ done{invalid_lines, ipv6_unsupported[, recognized][, error, code]}
-(recognized = 非 IP 键行数,#678 契约 §2;纯 IP 批恒不带该键)。前端对侧声明是
+→ done{invalid_lines, ipv6_unsupported[, recognized][, csv_truncated_lines][, error, code]}
+(recognized = 非 IP 键行数,#678 契约 §2;csv_truncated_lines = CSV 上传
+首列之外被忽略的行数,#991;纯 IP 批恒不带这两键)。前端对侧声明是
 frontend/src/api.ts 的 `type StreamEvent`;两边键集由机读契约对拍
 (backend/tests/core/test_stream_contract.py),改形状先改这里再改前端。
 已知例外:start 无构造函数(全仓单点发射,_stream_lookup 入口一处,
@@ -31,18 +32,21 @@ def _progress_event(done, total):
 
 
 def _done_event(invalid_lines, ipv6_unsupported, *, recognized=None,
-                error=None, code=None):
+                error=None, code=None, csv_truncated_lines=None):
     """done 终态事件:无错只带三个基础键;出错追 error(裸字符串)与
     code(语义码),两者必须同给或同不给。键插入顺序与旧手写字面量
     一致,orjson 输出字节不变。recognized 不为 None 时插在
     ipv6_unsupported 之后、error/code 之前(#678 契约 §2;纯 IP 批次
-    恒 None,字节不变)。"""
+    恒 None,字节不变)。csv_truncated_lines(#991)同模式:仅 CSV
+    上传且有余列被忽略的行时非 None,插在 recognized 之后。"""
     if (error is None) != (code is None):
         raise ValueError("done 事件:error 与 code 必须同时给或同时不给")
     evt = {"type": "done", "invalid_lines": invalid_lines,
            "ipv6_unsupported": ipv6_unsupported}
     if recognized is not None:
         evt["recognized"] = recognized
+    if csv_truncated_lines is not None:
+        evt["csv_truncated_lines"] = csv_truncated_lines
     if error is not None:
         evt["error"] = error
         evt["code"] = code
@@ -74,7 +78,8 @@ def _lookup_key_chunk(keys, allowed):
     return out
 
 
-async def _finish_key_rows(expansion, allowed, chunk_size=None):
+async def _finish_key_rows(expansion, allowed, chunk_size=None,
+                           csv_truncated_lines=None):
     """键行收尾 helper(#983 任务书 §2;#983 修批 P1-2/P2-3/P2-4 重写):
     键行按片查——每片 chunk_size 个(缺省 INLINE_THRESHOLD;公开缝,
     测试可调片大小,不碰私名),一片经 loop.run_in_executor 算完就发
@@ -110,7 +115,8 @@ async def _finish_key_rows(expansion, allowed, chunk_size=None):
         yield (orjson.dumps(_progress_event(expansion.total, expansion.total))
                + b"\n")
     yield (orjson.dumps(_done_event(expansion.invalid, expansion.ipv6,
-                                    recognized=expansion.recognized))
+                                    recognized=expansion.recognized,
+                                    csv_truncated_lines=csv_truncated_lines))
            + b"\n")
 
 
@@ -138,7 +144,8 @@ async def _emit_chunks(src, total, done_start=0, allowed=None):
         await asyncio.sleep(0)
 
 
-async def _stream_lookup(expansion, allowed: frozenset[str] | None = None):
+async def _stream_lookup(expansion, allowed: frozenset[str] | None = None,
+                         csv_truncated_lines: int | None = None):
     """Stream lookup results row-by-row as NDJSON (protocol v2).
 
     allowed: per-key 源集合, 贯穿全部回退路径(Task 5, 审计 I2)。
@@ -154,7 +161,8 @@ async def _stream_lookup(expansion, allowed: frozenset[str] | None = None):
 
     if total == 0:
         yield orjson.dumps(
-            _done_event(expansion.invalid, expansion.ipv6)) + b"\n"
+            _done_event(expansion.invalid, expansion.ipv6,
+                        csv_truncated_lines=csv_truncated_lines)) + b"\n"
         return
 
     pool = _batch_pool.get_pool()
@@ -175,11 +183,12 @@ async def _stream_lookup(expansion, allowed: frozenset[str] | None = None):
                 code=ErrorCode.internal.value)) + b"\n")
             return
         if expansion.recognized:
-            async for evt in _finish_key_rows(expansion, allowed):
+            async for evt in _finish_key_rows(expansion, allowed, csv_truncated_lines=csv_truncated_lines):
                 yield evt
             return
         yield (orjson.dumps(
-            _done_event(expansion.invalid, expansion.ipv6)) + b"\n")
+            _done_event(expansion.invalid, expansion.ipv6,
+                        csv_truncated_lines=csv_truncated_lines)) + b"\n")
         return
 
     # Pooled path: chunk the lazy generator, submit all, emit rows as they finish.
@@ -213,11 +222,12 @@ async def _stream_lookup(expansion, allowed: frozenset[str] | None = None):
                 code=ErrorCode.internal.value)) + b"\n")
             return
         if expansion.recognized:
-            async for evt in _finish_key_rows(expansion, allowed):
+            async for evt in _finish_key_rows(expansion, allowed, csv_truncated_lines=csv_truncated_lines):
                 yield evt
             return
         yield (orjson.dumps(
-            _done_event(expansion.invalid, expansion.ipv6)) + b"\n")
+            _done_event(expansion.invalid, expansion.ipv6,
+                        csv_truncated_lines=csv_truncated_lines)) + b"\n")
         return
 
     emitted: set = set()
@@ -278,8 +288,9 @@ async def _stream_lookup(expansion, allowed: frozenset[str] | None = None):
         return
 
     if expansion.recognized:
-        async for evt in _finish_key_rows(expansion, allowed):
+        async for evt in _finish_key_rows(expansion, allowed, csv_truncated_lines=csv_truncated_lines):
             yield evt
         return
     yield orjson.dumps(
-        _done_event(expansion.invalid, expansion.ipv6)) + b"\n"
+        _done_event(expansion.invalid, expansion.ipv6,
+                        csv_truncated_lines=csv_truncated_lines)) + b"\n"

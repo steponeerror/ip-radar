@@ -160,6 +160,10 @@ describe("buildCsvContent (#1017 P2-3 source attribution)", () => {
     expect(CSV_ATTRIBUTION.ransomware_live).toEqual({ name: "Ransomware.live", url: "https://www.ransomware.live" });
   });
 
+  it("CSV_ATTRIBUTION ships with the netapi entry (#1079,netapi.py 头注释署名串)", () => {
+    expect(CSV_ATTRIBUTION.netapi).toEqual({ name: "NetAPI", url: "https://netapi.com/compromised-ips/" });
+  });
+
   it("CSV_ATTRIBUTION ships with the netapi_domains entry (#1069 评审 P1-6,照 ransomware_live 行键序)", () => {
     expect(CSV_ATTRIBUTION.netapi_domains).toEqual({ name: "NetAPI", url: "https://netapi.com/compromised-urls/" });
   });
@@ -177,5 +181,18 @@ describe("buildCsvContent (#1017 P2-3 source attribution)", () => {
     const lines = buildCsvContent([obs]).slice(1).split("\n");
     expect(lines[lines.length - 1]).toBe(
       `Source: NetAPI,https://netapi.com/compromised-urls/${",".repeat(CSV_HEADER_WITH_TYPE.trim().split(",").length - 2)}`);
+  });
+
+  it("rows carrying netapi evidence get the NetAPI attribution line (#1079);no netapi detail, no line", () => {
+    const r: LookupResult = {
+      ...sampleResult,
+      classifications: {
+        blacklist: { ...rwClassification, details: [{ source: "netapi", verdict: "malicious", reliability: 0.9 }] },
+      },
+    };
+    const lines = buildCsvContent([r]).slice(1).split("\n");
+    expect(lines[lines.length - 1]).toBe(
+      `Source: NetAPI,https://netapi.com/compromised-ips/${",".repeat(CSV_HEADER.trim().split(",").length - 2)}`);
+    expect(buildCsvContent([sampleResult])).not.toContain("Source:");
   });
 });
