@@ -651,6 +651,18 @@ async def lifespan(app: FastAPI):
             logging.getLogger(__name__).warning(f"batch pool init failed: {e}; inline mode")
             pool = None
     _batch_pool.set_pool(pool)
+    # #1197:键行批执行器。共享池没建出来(M=1,如演示站 2 核)时,按
+    # 主机形态补一个 1 worker 的键行专用池;判断与建池在
+    # _batch_pool.maybe_key_pool,这里只调用、设置、打日志。
+    if pool is not None:
+        key_pool, key_reason = None, "shared pool in use"
+    else:
+        key_pool, key_reason = _batch_pool.maybe_key_pool(cpu, ram, env)
+    _batch_pool.set_key_pool(key_pool)
+    logging.getLogger(__name__).info(
+        "key rows executor: %s (%s)",
+        "process pool" if key_pool is not None else "inline threads",
+        key_reason)
     # admin 认证层(spec 2026-09-21 §6):幂等建表 + 引导 admin(无密码环境变量
     # 则不建,路由层 fail-closed 503)。放在启动段末尾,不阻塞查询门。
     await _ipdb_auth.init_auth_db()
@@ -678,6 +690,11 @@ async def lifespan(app: FastAPI):
         if pool is not None:
             pool.shutdown(wait=False)
         _batch_pool.set_pool(None)
+        # #1197:键行池对称关停。
+        key_pool = _batch_pool.get_key_pool()
+        if key_pool is not None:
+            key_pool.shutdown(wait=False)
+        _batch_pool.set_key_pool(None)
         # #909:退出前释放查询侧只读 LMDB 句柄(open_env_read 的进程内
         # 复用表按设计不显式 close;关口定义见 _sources._lmdb.close_read_envs)。
         _ipdb_src_lmdb.close_read_envs()
