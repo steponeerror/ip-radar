@@ -71,3 +71,5 @@ export default defineConfig([
   },
 ])
 ```
+
+<!-- ci_budget 软门验证:frontend-only PR 上软门应照跑(评审 P1-2 验收件,验证后即弃) -->
