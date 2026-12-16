@@ -125,6 +125,27 @@ def test_short_and_bad_ip_rows_skipped_and_counted(tmp_path: Path, caplog):
     assert "2" in summary[-1].getMessage()   # 1 short row + 1 bad-ip row
 
 
+def test_bad_port_row_keeps_accusation(tmp_path: Path):
+    """端口非数字/为空只丢端口,整行指控照收(评审 P2-3:端口是装饰,
+    不该连坐丢指控)。"""
+    body = (
+        HEADER + "\n"
+        "2025-01-02T00:00:00.000Z,203.0.113.7,,https,/,203.0.113.7,"
+        "Malware distribution,2025-01-02T00:00:00.000Z,"
+        "https://app.netlas.io/host/203.0.113.7/,"
+        "0123456789012345678901234567890123456789,2025-01-02 00:00:00,\n"
+        "2025-01-03T00:00:00.000Z,203.0.113.8,not-a-port,https,/,"
+        "203.0.113.8,Gootkit ,2025-01-03T00:00:00.000Z,"
+        "https://app.netlas.io/host/203.0.113.8/,"
+        "0123456789012345678901234567890123456789,2025-01-03 00:00:00,\n"
+    )
+    s = _build(tmp_path, body=body)
+    assert s.rebuild() == 2
+    assert s.query("203.0.113.7")[0]["extra"] == {"ports": []}
+    assert s.query("203.0.113.8")[0]["extra"] == {"ports": []}
+    assert s.query("203.0.113.8")[0]["classification_type"] == "c2-server"
+
+
 def test_threat_label_mapping(tmp_path: Path):
     s = _build(tmp_path)
     s.rebuild()

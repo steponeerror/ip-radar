@@ -173,7 +173,8 @@ class NetlasFreeIocsSource(Source):
         """CSV 逐行扫描,按 (ip, 规范分类) 聚合端口/首见/末见后 yield
         ``(ip, Evidence)``(threatbook_aiagent 多端口并条先例:同主机同一
         分类数百行是常态,不并条会把 30.9 万条证据塞进累加器)。坏行
-        (列数不足 / `ip` 列非 IP / 端口非数字)跳过并计数,跑完一条
+        (列数不足 / `ip` 列非 IP)跳过并计数;端口非数字只丢端口不丢
+        行(端口是装饰,指控不该连坐),跑完一条
         INFO 摘要(#993 教训:坏行不许让整轮重建崩;证据不灭失 = 计数
         留痕)。时间聚合走共享 parse_ts(naive 串当 UTC 补时区,解析失败
         回 None 并计数——基类 bad_ts 绊线只看发出去的值,harvest 把
@@ -196,9 +197,11 @@ class NetlasFreeIocsSource(Source):
                 if not ip or not threat:
                     short += 1
                     continue
+                # 端口只是装饰(评审 P2-3):非数字/空 → 不加端口,
+                # 指控照收,整行不丢
                 if not port_raw.isdigit():
                     bad_port += 1
-                    continue
+                    port_raw = ""
                 try:
                     import ipaddress as _ipa
                     addr = _ipa.ip_address(ip)
@@ -215,7 +218,8 @@ class NetlasFreeIocsSource(Source):
                     "seen": None, "seen_dt": None})
                 if threat not in bucket["natives"]:
                     bucket["natives"].append(threat)
-                bucket["ports"].add(int(port_raw))
+                if port_raw:
+                    bucket["ports"].add(int(port_raw))
                 fseen_dt = parse_ts(fseen_raw)
                 if fseen_raw and fseen_dt is None:
                     bad_ts += 1
