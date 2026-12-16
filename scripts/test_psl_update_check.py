@@ -77,7 +77,7 @@ def test_diff_fixture():
 
 def test_download_cleans_tmp_dir(capsys):
     # #1193 终审 P2:download 注释写「用完即删」,但 mkdtemp 的目录没人删,
-    # 跑一次留一个 psl-update-* 在 /tmp。file:// 走真 curl(离线)钉清理行为;
+    # 跑一次留一个 psl-update-* 在系统临时目录。file:// 走真 curl(离线)钉清理行为;
     # 清理责任在 main(读完后 finally 删),所以走 main 全链钉。
     import glob
     import os
@@ -91,6 +91,22 @@ def test_download_cleans_tmp_dir(capsys):
     assert rc == 0
     after = set(glob.glob(pattern))
     assert after - before == set(), f"main 留下临时目录:{after - before}"
+
+
+def test_download_failure_leaves_no_tmp_dir(capsys):
+    # #1198 B:curl 失败时 download 先删临时目录再抛(main 拿不到 tmp_dir)。
+    # 用不存在的 file:// 地址钉这条失败路径;注释掉 download 里的 rmtree 会红。
+    import glob
+    import os
+    import tempfile
+    from psl_update_check import main
+    pattern = os.path.join(tempfile.gettempdir(), "psl-update-*")
+    before = set(glob.glob(pattern))
+    rc = main(["--url", "file:///nonexistent/psl.dat", "--old", _REPO_PSL])
+    capsys.readouterr()
+    assert rc != 0
+    after = set(glob.glob(pattern))
+    assert after - before == set(), f"失败路径留下临时目录:{after - before}"
 
 
 def test_print_report_note_names_pins_not_line_numbers(capsys):
