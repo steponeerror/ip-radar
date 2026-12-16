@@ -275,3 +275,38 @@ def test_median_filtered_four_surviving_gaps_still_read(alerts_db):
         "otx", now=972 * 3600, min_interval_s=42 * 3600) == pytest.approx(168.0)
     # 带下限与不带下限读数相同:没有风暴的源不受影响
     assert _alerts.observed_interval_h("otx", now=972 * 3600) == pytest.approx(168.0)
+
+
+# ── #1169:声明 refresh_period_h 的源,stale 告警线抬到 2×周期 ──────────
+
+def test_stall_threshold_declared_period_wins():
+    from ipdb import _alerts
+    # 2×24h = 48h > stale_days×24 = 24h
+    assert _alerts.stall_threshold_h(1, None, 24) == pytest.approx(48.0)
+    # 不带声明 → 旧口径位等价
+    assert _alerts.stall_threshold_h(1, None) == pytest.approx(24.0)
+
+
+def _alert_states(db):
+    """直读 alert_state(source, condition)(绕开被测 API,断言独立)。"""
+    with closing(sqlite3.connect(str(db))) as conn:
+        return conn.execute(
+            "SELECT source, condition FROM alert_state ORDER BY source").fetchall()
+
+
+def test_evaluate_declared_snapshot_no_premature_stale(alerts_db):
+    """快照带 refresh_period_h=24、实测中位数 None:30h 不报 stale,
+    49h 报;旧快照(无该键)25h 仍报——现有用例口径不变。"""
+    from ipdb import _alerts
+    now = 2_000_000.0
+    young = {"name": "declared_a", "stale_days": 1, "content_age_h": 30.0,
+             "fail_count": 0, "refresh_period_h": 24}
+    _alerts.evaluate([young], now)
+    assert ("declared_a", _alerts._STALE) not in _alert_states(alerts_db)
+    old = dict(young, content_age_h=49.0)
+    _alerts.evaluate([old], now + 1)
+    assert ("declared_a", _alerts._STALE) in _alert_states(alerts_db)
+    legacy = {"name": "legacy_a", "stale_days": 1, "content_age_h": 25.0,
+              "fail_count": 0}
+    _alerts.evaluate([legacy], now + 2)
+    assert ("legacy_a", _alerts._STALE) in _alert_states(alerts_db)
