@@ -251,13 +251,20 @@ def test_cdn_segment_table_missing_keeps_rows_with_warning(
     assert any("missing or empty" in m for m in msgs)
 
 
-def test_cdn_segment_table_empty_or_bad_lines_keeps_rows(tmp_path: Path):
-    """段表是空文件/全坏行:与缺失同律,行照收。"""
+def test_cdn_segment_table_empty_or_bad_lines_keeps_rows(
+        tmp_path: Path, caplog):
+    """段表是空文件/全坏行:与缺失同律,行照收 + 一条 WARNING
+    (P2-5:空表分支也要钉 WARNING,与缺失分支一样紧)。"""
     for content in ("", "not-a-network,Cloudflare\n\n"):
         (tmp_path / CDN_EDGES_FILE).write_text(content, encoding="utf-8")
         s = _build(tmp_path, body=_cdn_body())
-        assert s.rebuild() == 3
+        with caplog.at_level(logging.INFO,
+                             logger="ipdb._sources.netlas_free_iocs"):
+            assert s.rebuild() == 3
         assert s.query("203.0.113.9")
+        msgs = [r.getMessage() for r in caplog.records
+                if r.levelno >= logging.WARNING]
+        assert any("missing or empty" in m for m in msgs)
 
 
 def test_bad_timestamp_counted_in_summary(tmp_path: Path, caplog):
