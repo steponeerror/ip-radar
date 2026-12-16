@@ -1,0 +1,167 @@
+"""netlas_free_iocs (Source subclass, CSV) — ip-column harvest + md5 download guard.
+
+Covers: normal rows (ip column, per-(ip, classification) aggregation with port
+merge + fseen-min / timestamp-max on parsed datetimes), short rows skipped and
+counted, invalid-ip rows skipped and counted, empty file → 0 records, threat
+label mapping (suffix C&C → c2-server; explicit NETLAS_MAP rows), and the
+.md5 download guard (mismatch = failure, old data file untouched; match =
+install).
+
+Fixture rows are VERBATIM from the real netlas_sslbl_malicious_hosts.csv
+(fetched 2026-12-16, 93,861,359 bytes, 308,803 data rows), except the second
+116.203.164.230 row (port 8443) assembled in the same shape to exercise port
+aggregation.
+"""
+import hashlib
+import logging
+from pathlib import Path
+
+import pytest
+
+from ipdb._sources.netlas_free_iocs import NetlasFreeIocsSource
+
+HEADER = ("timestamp,host,port,protocol,path,ip,threat,netlas:fseen,"
+          "netlas:link,x509:sha1,x509:timestamp,x509:link")
+
+SAMPLE = (
+    HEADER + "\n"
+    # verbatim row (facts-1177 sample 1)
+    "2025-01-21T23:52:24.177Z,116.203.164.230,443,https,/,116.203.164.230,"
+    "Vidar C&C,2025-01-21T23:52:24.177Z,"
+    "https://app.netlas.io/host/116.203.164.230/,"
+    "b23e9c6623c535a56752dc3191603cab4209dfaa,2025-01-23 18:43:02,"
+    "https://sslbl.abuse.ch/ssl-certificates/sha1/"
+    "b23e9c6623c535a56752dc3191603cab4209dfaa/\n"
+    # same IP, different port + later timestamp (same shape, real fields)
+    "2025-02-01T10:00:00.000Z,116.203.164.230,8443,https,/,116.203.164.230,"
+    "Vidar C&C,2025-01-21T23:52:24.177Z,"
+    "https://app.netlas.io/host/116.203.164.230/,"
+    "b23e9c6623c535a56752dc3191603cab4209dfaa,2025-01-23 18:43:02,"
+    "https://sslbl.abuse.ch/ssl-certificates/sha1/"
+    "b23e9c6623c535a56752dc3191603cab4209dfaa/\n"
+    # verbatim row (facts-1177 sample 2); fseen earlier than timestamp
+    "2025-11-24T05:55:00.951Z,94.247.42.192,443,https,/,94.247.42.192,"
+    "Socks5Systemz C&C,2024-12-30T19:46:20.547Z,"
+    "https://app.netlas.io/host/94.247.42.192/,"
+    "fb6164522b123c8d3ec7732f7bb4eabfb0410301,2025-01-23 18:02:29,"
+    "https://sslbl.abuse.ch/ssl-certificates/sha1/"
+    "fb6164522b123c8d3ec7732f7bb4eabfb0410301/\n"
+    # DIRTY: short row (3 columns) — skipped and counted
+    "2025-01-01T00:00:00Z,example.com,443\n"
+    # DIRTY: ip column not an IP (host column is a domain, ip is garbage)
+    "2025-01-01T00:00:00Z,example.com,443,https,/,not-an-ip,"
+    "Malware distribution,2025-01-01T00:00:00Z,"
+    "https://app.netlas.io/host/example.com/,"
+    "0123456789012345678901234567890123456789,2025-01-01 00:00:00,\n"
+    # threat without the C&C suffix, explicit map row
+    "2025-01-02T00:00:00.000Z,203.0.113.7,443,https,/,203.0.113.7,"
+    "Malware distribution,2025-01-02T00:00:00.000Z,"
+    "https://app.netlas.io/host/203.0.113.7/,"
+    "0123456789012345678901234567890123456789,2025-01-02 00:00:00,\n"
+    # family label with trailing space (upstream shape seen 2026-12-16)
+    "2025-01-03T00:00:00.000Z,203.0.113.8,443,https,/,203.0.113.8,Gootkit ,"
+    "2025-01-03T00:00:00.000Z,https://app.netlas.io/host/203.0.113.8/,"
+    "0123456789012345678901234567890123456789,2025-01-03 00:00:00,\n"
+)
+
+
+def _build(tmp_path: Path, body: str = SAMPLE) -> NetlasFreeIocsSource:
+    (tmp_path / "netlas_free_iocs.csv").write_text(body, encoding="utf-8")
+    return NetlasFreeIocsSource(data_dir=tmp_path)
+
+
+def test_normal_rows_aggregate_ports_and_times(tmp_path: Path):
+    s = _build(tmp_path)
+    assert s.rebuild() == 4          # 4 distinct valid IPv4 addresses
+
+    recs = s.query("116.203.164.230")
+    assert len(recs) == 1            # two rows, one classification → one evidence
+    rec = recs[0]
+    assert rec["classification_type"] == "c2-server"
+    assert rec["verdict"] == "malicious"
+    assert rec["native_categories"] == ["Vidar C&C"]   # raw label preserved
+    assert rec["extra"]["ports"] == [443, 8443]        # merged across rows
+    assert rec["first_seen"] == "2025-01-21T23:52:24.177Z"
+    assert rec["last_seen"] == "2025-02-01T10:00:00.000Z"  # max, not string-min
+
+
+def test_fseen_is_first_seen_not_timestamp(tmp_path: Path):
+    """netlas:fseen (first seen) drives the decay axis; the row timestamp is
+    the observation time → last_seen. Both emitted as original strings."""
+    s = _build(tmp_path)
+    s.rebuild()
+    rec = s.query("94.247.42.192")[0]
+    assert rec["first_seen"] == "2024-12-30T19:46:20.547Z"  # fseen
+    assert rec["last_seen"] == "2025-11-24T05:55:00.951Z"   # timestamp column
+
+
+def test_short_and_bad_ip_rows_skipped_and_counted(tmp_path: Path, caplog):
+    s = _build(tmp_path)
+    with caplog.at_level(logging.INFO, logger="ipdb._sources.netlas_free_iocs"):
+        assert s.rebuild() == 4
+    summary = [r for r in caplog.records if "skipped" in r.getMessage()]
+    assert summary, "expected a skip-summary log line"
+    assert "2" in summary[-1].getMessage()   # 1 short row + 1 bad-ip row
+
+
+def test_threat_label_mapping(tmp_path: Path):
+    s = _build(tmp_path)
+    s.rebuild()
+    by_ip = {ip: s.query(ip) for ip in ("203.0.113.7", "203.0.113.8")}
+    # "Malware distribution" → explicit NETLAS_MAP entry
+    assert by_ip["203.0.113.7"][0]["classification_type"] == "malware-distribution"
+    # "Gootkit " (trailing space, no C&C suffix) → explicit map, stripped
+    assert by_ip["203.0.113.8"][0]["classification_type"] == "c2-server"
+
+
+def test_empty_file_zero_records(tmp_path: Path):
+    s = _build(tmp_path, body=HEADER + "\n")
+    assert s.rebuild() == 0
+    # 空库未 load 时 query 槽判空回 {}(_base.query 的 r is None 分支)
+    assert s.query("116.203.164.230") == {}
+
+
+def _fake_download_factory(csv_bytes: bytes, md5_text: str):
+    def fake_download_file(url, dest, **kwargs):
+        Path(dest).write_bytes(
+            md5_text.encode() if str(url).endswith(".md5") else csv_bytes)
+    return fake_download_file
+
+
+def test_download_md5_mismatch_fails_and_keeps_old_file(
+        tmp_path: Path, monkeypatch):
+    data = SAMPLE.encode()
+    wrong_md5 = hashlib.md5(b"something-else").hexdigest() + \
+        "  netlas_sslbl_malicious_hosts.csv\n"
+    monkeypatch.setattr("ipdb._sources._download.download_file",
+                        _fake_download_factory(data, wrong_md5))
+    s = NetlasFreeIocsSource(data_dir=tmp_path)
+    old = b"previous-good-evidence\n"
+    (tmp_path / "netlas_free_iocs.csv").write_bytes(old)
+    with pytest.raises(RuntimeError, match="md5"):
+        s.download()
+    assert (tmp_path / "netlas_free_iocs.csv").read_bytes() == old
+
+
+def test_download_md5_match_installs_file(tmp_path: Path, monkeypatch):
+    data = SAMPLE.encode()
+    good_md5 = hashlib.md5(data).hexdigest() + \
+        "  netlas_sslbl_malicious_hosts.csv\n"
+    monkeypatch.setattr("ipdb._sources._download.download_file",
+                        _fake_download_factory(data, good_md5))
+    s = NetlasFreeIocsSource(data_dir=tmp_path)
+    s.download()
+    assert (tmp_path / "netlas_free_iocs.csv").read_bytes() == data
+
+
+def test_download_bad_header_fails(tmp_path: Path, monkeypatch):
+    """200-OK wrong-shape payload (README warns formats may change) must not
+    replace the raw data file even when the (stale) .md5 still matches."""
+    bad = b"a,b,c\n1,2,3\n"
+    stale_md5 = hashlib.md5(bad).hexdigest() + "  netlas_sslbl_malicious_hosts.csv\n"
+    monkeypatch.setattr("ipdb._sources._download.download_file",
+                        _fake_download_factory(bad, stale_md5))
+    s = NetlasFreeIocsSource(data_dir=tmp_path)
+    with pytest.raises(RuntimeError):
+        s.download()
+    assert not (tmp_path / "netlas_free_iocs.csv").exists()
