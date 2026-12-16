@@ -1222,15 +1222,23 @@ async def upload_file_stream(request: Request, file: UploadFile = File(...)):
     if file.filename and file.filename.endswith(".csv"):
         first_cols = []
         csv_truncated_lines = 0
-        for row in csv.reader(io.StringIO(content)):
+        # #991 评审 P1、标准库 csv 对含 NUL 的行会抛 csv.Error——
+        # 解析前去掉 NUL,该行照常走无效行计数,不变成接口 500。
+        # (实测本仓 venv 的 Python 3.12 已不再抛 NUL 错,但 NUL 会混进键值;
+        # 去掉后行为与旧逗号硬切时代一致。)
+        csv_content = content.replace("\0", "")
+        for row in csv.reader(io.StringIO(csv_content)):
             if not row:
                 continue
             key = row[0].strip()
+            # #991 评审 P2-b:首列为空、余列非空的行也计数,
+            # 与手册「第一列之后还有非空列的行随 csv_truncated_lines 报告」一致,
+            # 不能先 continue 跳过导致漏计。
+            if any(col.strip() for col in row[1:]):
+                csv_truncated_lines += 1
             if not key:
                 continue
             first_cols.append(key)
-            if any(col.strip() for col in row[1:]):
-                csv_truncated_lines += 1
     else:
         first_cols = []
         csv_truncated_lines = 0

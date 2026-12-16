@@ -914,3 +914,40 @@ def test_upload_txt_keeps_whole_line_regression():
     assert "csv_truncated_lines" not in done
     raws = [e["result"].get("raw") for e in events if e["type"] == "row"]
     assert "https://example.com/a,b" in raws
+
+
+def test_upload_csv_line_with_nul_counts_invalid():
+    """#991 评审 P1 红绿:.csv 上传含 NUL 字节的行,标准库 csv.reader
+    对 NUL 抛 csv.Error(与 strict 无关),修复前接口 500;
+    修复后 200 且该行计入 invalid_lines(旧逗号硬切时代同为此口径)。"""
+    import main
+    from ipdb import load_db
+    load_db()
+    body = b"##\x00#\n"  # NUL 在行中,去掉后键 "###" 仍认不出 → 计无效行
+    with patch("ipdb._registry.db_loaded", return_value=True), \
+         patch.object(main._cold_gate, "coverage_building", return_value=False):
+        client = TestClient(main.app, headers=SAME_ORIGIN)
+        r = client.post("/api/upload/stream",
+                        files={"file": ("a.csv", body, "text/csv")})
+    assert r.status_code == 200
+    events = _parse_stream(r.text)
+    done = [e for e in events if e["type"] == "done"][-1]
+    assert done["invalid_lines"] == 1
+
+
+def test_upload_csv_empty_first_column_nonempty_rest_counts_truncated():
+    """#991 评审 P2-b 红绿:首列为空、余列非空的行,修复前整行跳过
+    也不计数;修复后计进 csv_truncated_lines,与手册口径一致。"""
+    import main
+    from ipdb import load_db
+    load_db()
+    body = ',comment\n8.8.8.8,x\n'
+    with patch("ipdb._registry.db_loaded", return_value=True), \
+         patch.object(main._cold_gate, "coverage_building", return_value=False):
+        client = TestClient(main.app, headers=SAME_ORIGIN)
+        r = client.post("/api/upload/stream",
+                        files={"file": ("a.csv", body.encode(), "text/csv")})
+    assert r.status_code == 200
+    events = _parse_stream(r.text)
+    done = [e for e in events if e["type"] == "done"][-1]
+    assert done["csv_truncated_lines"] == 2
