@@ -19,7 +19,8 @@ const EXITS_ARTIFACT = "08b-same-start-audit-exits.json"; // 步侧同字面(pip
 //   `<name>: rows=N keys=N NO_SAME_START_GROUPS`
 //   `<name>: IMMUNE no records flow (no LMDB per-IP face)`(免疫源=无逐 IP 面)
 //   `<name>: SKIPPED no raw file (<file>)` / `<name>: SKIPPED not audited: S > T bytes`(超阈降级)
-//   `<name>: ERROR no raw file (...)` / `ERROR not audited: ...` / `ERROR <Type>: ... FAIL`(rc 档)
+//   `<name>: SKIPPED missing member (<file>,...)`(#986 目录型源缺成员;上面两个正则都不匹配 → 忽略不开票)
+//   `<name>: ERROR no raw file (...)` / `ERROR no member file (...)`(#986)/ `ERROR not audited: ...` / `ERROR <Type>: ... FAIL`(rc 档)
 // 解析不到 summary 行或逐源行零命中 → {ok:false}(工件/输出形状漂移,出口不动作宁少算)。
 export function parseAuditStdout(stdout) {
   const sources = [];

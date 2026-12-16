@@ -137,6 +137,7 @@
   "common.sourceCount": "{n}源",
   "common.sourcesHit": "第一手指控源数(转载别人清单的源不重复计,聚合器与非聚合器同规;系数为 0 的源不计)",
   "csvExport.invalidLines": "已跳过 {n} 行无法识别的输入。",
+  "csvExport.truncatedLines": "有 {n} 行只取了第一列。",
   "csvExport.modalBody": "已导出 {n} 行结果。数量过多未在表格展示，已下载为 CSV 文件。",
   "csvExport.modalTitle": "结果已导出为 CSV",
   "errorBoundary.app": "页面显示时出了错",
