@@ -193,6 +193,10 @@ def test_orphan_tmp_cleaned_on_startup(tmp_path):
     (tmp_path / "ipinfo_lite.csv.lmdb.count.new.99479").write_bytes(b"x")
     (tmp_path / "ipinfo_lite.csv.lmdb.ptr.new.99479").write_bytes(b"x")
     (tmp_path / "ipinfo_lite.csv.lmdb.disjoint.new.99479").write_bytes(b"x")
+    # #990 钉住: 带键源的暂存名(glob 前导 `*` 吃掉 `<fname>.strkeys`)同样被清
+    (tmp_path / "threatfox.csv.strkeys.lmdb.count.new.99479").write_bytes(b"x")
+    (tmp_path / "threatfox.csv.strkeys.lmdb.ptr.new.99479").write_bytes(b"x")
+    (tmp_path / "threatfox.csv.strkeys.lmdb.disjoint.new.99479").write_bytes(b"x")
     (tmp_path / "ipinfo_lite.csv.lmdb.cov").write_bytes(b"512")   # live sidecar, 不得误删
     from main import _cleanup_orphan_tmp
     _cleanup_orphan_tmp(tmp_path)
@@ -200,6 +204,7 @@ def test_orphan_tmp_cleaned_on_startup(tmp_path):
     assert list(tmp_path.glob("*.mmdb.new.*")) == []
     assert list(tmp_path.glob("*.lmdb.*.new.*")) == []
     assert list(tmp_path.glob("*.lmdb.disjoint.new.*")) == []   # OL-3 钉死
+    assert list(tmp_path.glob("*.strkeys.lmdb.*.new.*")) == []  # #990 钉死
     assert (tmp_path / "ipinfo_lite.csv.lmdb.cov").exists()
 
 

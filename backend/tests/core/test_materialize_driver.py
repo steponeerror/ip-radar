@@ -245,3 +245,11 @@ def test_materialize_keyed_sentinel_fail_prints_rollback_with_real_filename(
     assert "哨兵未过" in blob
     assert "cand.jsonl.strkeys.lmdb.*" in blob   # rm -rf 行指向真实文件名
 
+
+
+def test_materialize_rollback_lists_strkeys_family():
+    """#990 钉住: 回滚 rm -rf 与 find 列举两处都含 .strkeys.lmdb.* 键库族
+    (#1086 / a7a70d5a 已修, 此处钉住防回退)。"""
+    blob = SCRIPT.read_text(encoding="utf-8")
+    assert '"$DATA_DIR/$FNAME".strkeys.lmdb.*' in blob       # rm -rf 行
+    assert '-name "$FNAME.strkeys.lmdb.*"' in blob            # find 列举行

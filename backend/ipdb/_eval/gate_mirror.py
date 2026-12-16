@@ -232,8 +232,14 @@ def check_measurement_alignment(data_dir: Path, mirror_epochs: dict,
     生产快照没有 —— `<candidate>.` ptr 族(materialize_source.sh 物化产物
     同款命名, house style filename==name)整族不计, 兼容 filename≠name
     的老源前缀(如 threatfox.csv.lmdb.ptr); (--gate 前置 sync 现以
-    --exclude 同口径保留候选文件, review-loop round-1 P0)双侧皆无 ptr
-    证据 → 不对齐(check_alignment 同守卫)。
+    --exclude 同口径保留候选文件, review-loop round-1 P0)
+    键库族豁免(#990): `<x>.strkeys.lmdb.ptr` 是主 ptr 的附属族(同源
+    同纪元, _strkeys.rebuild_with_keys 随主表建), 测量数据目录只承载
+    主表、可未建键库 —— 镜像单侧键库 ptr 不判 data_dir missing;
+    附属族纪律:双侧都有仍逐值比对(键库纪元漂移照旧拒),data_dir
+    单侧多出键库 ptr 仍拒(豁免不外溢)。check_alignment(镜像↔生产)
+    不豁免键库:镜像残留已撤键库 ptr = fail-closed 该拒。
+    双侧皆无 ptr 证据 → 不对齐(check_alignment 同守卫)。
     """
     data_epochs = epoch_fingerprint(data_dir)
     if not data_epochs and not mirror_epochs:
@@ -245,6 +251,8 @@ def check_measurement_alignment(data_dir: Path, mirror_epochs: dict,
     for name in sorted(set(data_epochs) | set(mirror_epochs)):
         if name.startswith(prefix):
             continue                     # 候选豁免: 物化侧新 ptr, 生产快照没有
+        if name.endswith(".strkeys.lmdb.ptr") and name not in data_epochs:
+            continue                     # 键库族豁免(#990): 附属族可缺席
         compared += 1
         dv, mv = data_epochs.get(name), mirror_epochs.get(name)
         if dv == mv:

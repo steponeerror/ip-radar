@@ -292,9 +292,43 @@ def test_measurement_alignment_candidate_exempt_passes(tmp_path):
     make_ptr(data, "a.txt.lmdb.ptr", "22")
     make_ptr(data, "newsrc.lmdb.ptr", "5")           # 候选 v4 新 ptr
     make_ptr(data, "newsrc.v6.lmdb.ptr", "5")        # 候选 v6 同族豁免
+    make_ptr(data, "newsrc.jsonl.strkeys.lmdb.ptr", "5")  # 候选带键源键库族(#990)
     r = check_measurement_alignment(data, {"a.txt.lmdb.ptr": "22"}, "newsrc")
     assert r["aligned"] is True
     assert "1" in r["detail"]                        # 计数只含比对源(候选不计)
+
+
+def test_measurement_alignment_mirror_only_strkeys_ptr_passes(tmp_path):
+    # #990 核心缺口: 镜像(=生产快照)有键库 ptr `a.txt.strkeys.lmdb.ptr`、
+    # 测量数据目录没建键库 → 键库是主 ptr 的附属族(同源同纪元), 不判
+    # data_dir missing 拒跑;主 ptr 在且相等即可。
+    data = tmp_path / "data"
+    make_ptr(data, "a.txt.lmdb.ptr", "22")
+    mirror = {"a.txt.lmdb.ptr": "22", "a.txt.strkeys.lmdb.ptr": "9"}
+    r = check_measurement_alignment(data, mirror, "cand")
+    assert r["aligned"] is True
+
+
+def test_measurement_alignment_strkeys_ptr_value_drift_refuses(tmp_path):
+    # 附属豁免不放宽: 双侧都有键库 ptr 仍逐值比对, 纪元漂移照旧拒
+    data = tmp_path / "data"
+    make_ptr(data, "a.txt.lmdb.ptr", "22")
+    make_ptr(data, "a.txt.strkeys.lmdb.ptr", "8")    # ≠ 镜像 9
+    mirror = {"a.txt.lmdb.ptr": "22", "a.txt.strkeys.lmdb.ptr": "9"}
+    r = check_measurement_alignment(data, mirror, "cand")
+    assert r["aligned"] is False
+    assert "a.txt.strkeys.lmdb.ptr" in r["detail"]
+
+
+def test_measurement_alignment_data_dir_only_strkeys_ptr_refuses(tmp_path):
+    # 豁免不外溢: data_dir 单侧多出非候选键库 ptr(本地 dev 私建键库)
+    # 仍拒 —— 舰队必须是生产实况(S7), 口径同 other.lmdb.ptr 用例
+    data = tmp_path / "data"
+    make_ptr(data, "a.txt.lmdb.ptr", "22")
+    make_ptr(data, "a.txt.strkeys.lmdb.ptr", "9")
+    r = check_measurement_alignment(data, {"a.txt.lmdb.ptr": "22"}, "cand")
+    assert r["aligned"] is False
+    assert "a.txt.strkeys.lmdb.ptr" in r["detail"]
 
 
 def test_measurement_alignment_epoch_drift_refuses(tmp_path):
