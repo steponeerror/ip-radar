@@ -839,7 +839,11 @@ async def _rate_limit_handler(request, exc: RateLimitExceeded):
 
 @app.exception_handler(Exception)
 async def _unhandled_error_handler(request, exc: Exception):
-    logging.exception("unhandled error on %s %s",
+    # #1187:结构化子串 code":"internal 与流内 internal done-error 同一口径,
+    # ops 健康轮 grep 容器日志计数才闭合;traceback 仍由本行承载,不另开行。
+    logging.exception('unhandled error on %s %s '
+                      '{"code":"internal", "route": "%s %s"}',
+                      request.method, request.url.path,
                       request.method, request.url.path)
     return JSONResponse(
         status_code=500,
@@ -1217,7 +1221,8 @@ async def query_ips_stream(request: Request):
         raise HTTPException(
             400, f"Expanded size {expansion.total:,} exceeds 500,000 limit")
     return StreamingResponse(
-        _stream._stream_lookup(expansion, _scope_fset(request)),
+        _stream._stream_lookup(expansion, _scope_fset(request),
+                               route="/api/query/stream"),
         media_type="application/x-ndjson",
     )
 
@@ -1312,7 +1317,8 @@ async def upload_file_stream(request: Request, file: UploadFile = File(...)):
             400, f"Expanded size {expansion.total:,} exceeds 500,000 limit")
     return StreamingResponse(
         _stream._stream_lookup(expansion, _scope_fset(request),
-                               csv_truncated_lines=csv_truncated_lines or None),
+                               csv_truncated_lines=csv_truncated_lines or None,
+                               route="/api/upload/stream"),
         media_type="application/x-ndjson",
     )
 

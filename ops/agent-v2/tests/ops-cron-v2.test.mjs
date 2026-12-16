@@ -101,7 +101,9 @@ test("凭证预检跳过(旧 ops-cron 409 判例直跑形):auth.json 缺位 → 
     assert.match(r.out, /ops-cron-v2: 触发 v2 生产健康轮/);
     assert.match(r.out, /生产 auth\.json 未物化,本轮跳过,下窗自愈/);
     assert.ok(!fs.existsSync(r.nodeEnvFile), "跳过=不到 node 面");
-    assert.equal(r.dockerCalls().length, 1, "docker 恰一次");
+    // #1187 起 docker 恰两次:先 logs --since 24h 计数流内 internal 事件,再 exec 轮
+    assert.equal(r.dockerCalls().length, 2, "docker 恰两次(logs 计数 + exec 轮,#1187)");
+    assert.match(r.out, /近 24h 流内 internal 事件 0 条/);
   } finally { fs.rmSync(sb.tmp, { recursive: true, force: true }); }
 });
 
@@ -138,7 +140,8 @@ test("env 面逐键白名单(#364 裁定):设生产世界键、unset 仅管理�
     // 启动面:lock-proxy.mjs 薄壳(#583)→ run-health.mjs;#601 起轮号不在 cron 算,
     // 改带 --round-id-template 由薄壳锁内生成(接续生产 03xx/11xx/19xx 序列形不变)
     assert.match(r.nodeArgv(), /--max-old-space-size=256 ops\/agent-v2\/lock-proxy\.mjs --round-id-template health ops\/agent-v2\/run-health\.mjs$/);
-    assert.match(r.dockerLog(), /^exec ip-lookup-tool-ipradar-1 sh -c /, "缺省容器名");
+    // #1187 起首行是 logs 计数调用,exec 形断言锚到 exec 调用行
+    assert.match(r.dockerLog(), /(^|\n)exec ip-lookup-tool-ipradar-1 sh -c /, "缺省容器名");
   } finally { fs.rmSync(sb.tmp, { recursive: true, force: true }); }
 });
 
@@ -148,7 +151,7 @@ test("容器名 override:OPS_V2_CONTAINER 透传 docker exec 首参", () => {
     const w = seededWorld(sb);
     const r = sb.run({ ...w.env, OPS_V2_CONTAINER: "mock-container-xyz" });
     assert.equal(r.rc, 0, r.out);
-    assert.match(r.dockerLog(), /^exec mock-container-xyz sh -c /);
+    assert.match(r.dockerLog(), /(^|\n)exec mock-container-xyz sh -c /);
   } finally { fs.rmSync(sb.tmp, { recursive: true, force: true }); }
 });
 
