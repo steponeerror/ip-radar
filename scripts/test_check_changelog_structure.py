@@ -14,7 +14,7 @@
   #1195/#1192 形态(条目带 2026-12-16 落进 v1.1.0 — 2026-08-21)必须红;
 - 「历史回填误红」红在 test_old_dated_entry_green:
   v1.4.2(10-09)里的 10-11 回填夹在 v1.5.0(10-20)之下,必须绿;
-  夹具三个带日期段,缺上方位的空夹具下删比较代码也绿(P1-1);
+  夹具两个带日期段,缺上方位的空夹具下删比较代码也绿(P1-1);
   换回第一版「比所在段日期」会红:`13: 条目日期 2026-10-11 晚于所在段日期 2026-10-09`;
 - 「正常文件误红」红在 test_clean_changelog_green。
 
@@ -148,7 +148,7 @@ def test_old_dated_entry_green(tmp_path) -> None:
     # v1.4.2(10-09)里的 2026-10-11 历史回填实况:现行规则比「上方最近带日期
     # 段」(v1.5.0 — 2026-10-20),回填绿;第一版「比所在段日期」会把这条误红
     # (红:`13: 条目日期 2026-10-11 晚于所在段日期 2026-10-09`,退出码 1)。
-    # 夹具必须有三个带日期段——只有两段时上方段为空、日期规则整条跳过,
+    # 夹具必须有两个带日期段——只有一段时上方段为空、日期规则整条跳过,
     # 删掉比较代码也照样绿(评审 P1-1 指出的空测试形态)。
     text = (
         "# Changelog\n\n"
@@ -188,6 +188,20 @@ def test_adjust_changed_subsection_pinned(tmp_path) -> None:
     problems = ccs.check_text(p.read_text(encoding="utf-8"))
     lines = [int(part.split(":")[0]) for part in problems]
     assert lines == [9]
+
+
+def test_undated_non_unreleased_section_entries_green(tmp_path) -> None:
+    # P2-2:发版前先写 `## v2.2.0` 还没填日期,这种「无日期又不是 Unreleased」
+    # 的段,条目不许沿用上方段日期进 R2(宁少算)。不改代码时这条红:
+    # above_date 留着 v2.1.0 的 2026-12-12,12-16 的条目被报
+    # `13: 条目日期 2026-12-16 晚于上方版本段日期 2026-12-12`。
+    text = (
+        "# Changelog\n\n"
+        "## v2.1.0 — 2026-12-12\n\n### 修复 Fixed\n\n  - **早的(#21,2026-12-10)**:中文。\n\n"
+        "## v2.2.0\n\n### 修复 Fixed\n\n  - **待填日期段的条目(#22,2026-12-16)**:中文。\n"
+    )
+    p = _write(tmp_path, text)
+    assert ccs.check_text(p.read_text(encoding="utf-8")) == []
 
 
 def test_cli_exit_codes(tmp_path) -> None:
