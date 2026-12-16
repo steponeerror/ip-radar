@@ -244,7 +244,7 @@ async def _stream_lookup(expansion, allowed: frozenset[str] | None = None,
             return
         if expansion.recognized:
             async for evt in _finish_key_rows(expansion, allowed, csv_truncated_lines=csv_truncated_lines,
-                                              executor=key_executor):
+                                              executor=key_executor, route=route):
                 yield evt
             return
         yield (orjson.dumps(

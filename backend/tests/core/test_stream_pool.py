@@ -2,6 +2,7 @@
 progress NDJSON events."""
 import asyncio
 import json
+import logging
 from concurrent.futures import Future
 from concurrent.futures.process import BrokenProcessPool
 
@@ -148,16 +149,24 @@ class _ErrorDoneExpansion:
         return iter(behavior)
 
 
-def test_inline_error_done_carries_recognized():
-    """inline 出错收尾(_stream.py inline except):done 带 recognized。"""
+def test_inline_error_done_carries_recognized(caplog):
+    """inline 出错收尾(_stream.py inline except):done 带 recognized。
+    #1187 修批 P1-2:internal 发射点补的结构化日志行(caplog 钉住——
+    ops 健康轮 grep code":"internal 计数,行里 route 也要带上)。"""
     import ipdb._stream as stream_mod
     exp = _ErrorDoneExpansion(2, [RuntimeError])   # total ≤ 200 → inline
-    events = _drain_lookup(stream_mod._stream_lookup(exp, None))
+    with caplog.at_level(logging.ERROR, logger="ipdb._stream"):
+        events = _drain_lookup(
+            stream_mod._stream_lookup(exp, None, route="/api/query/stream"))
     done = events[-1]
     assert done["type"] == "done"
     assert done["recognized"] == 1
     assert done["error"] == "fake expansion blew up"
     assert done["code"] == "internal"
+    internal_logs = [r for r in caplog.records
+                     if 'code":"internal' in r.getMessage()]
+    assert len(internal_logs) == 1
+    assert '"route": "/api/query/stream"' in internal_logs[0].getMessage()
 
 
 def test_submit_fallback_error_done_carries_recognized(monkeypatch):

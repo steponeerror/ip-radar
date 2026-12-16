@@ -128,15 +128,17 @@ mcp.exa.ai 普通 HTTPS POST;2026-12-08 服务器出口实测裁定)。改完即
 
 ### 流内 internal 事件读数(#1187)
 
-流式端点(`POST /api/query/stream`)崩溃时在流内回 HTTP 200 + `code=internal`
-事件,信封退出码与 traceback 都看不见。健康轮 cron(`deploy/ops-cron-v2.sh`)
-在触发引擎前先 `docker logs --since 24h` 数一遍 `code":"internal` 出现条数
-(ipradar 是容器 → docker logs;Caddy 是宿主服务,journalctl 读不到容器日志),
-落 `ops-cron.log` 一行「近 24h 流内 internal 事件 N 条」(N=0 也报,与其他读数
-行同格式);非零时再落一行异常行。后端已随 #1187 落日志(2026-12-16):批量流
-五条退路与全局 500 处理器在发 internal 出错终态时同点多写一行 `code":"internal`
-结构化日志,该计数有效——grep 条数 = 近 24h 真实 internal 事件数,非零读数即
-真实故障信号。
+流式端点(`POST /api/query/stream`、`POST /api/upload/stream` 都覆盖)崩溃时在
+流内回 HTTP 200 + `code=internal` 事件,信封退出码与 traceback 都看不见。健康轮
+cron(`deploy/ops-cron-v2.sh`)在触发引擎前先 `docker logs --since 24h` 数一遍
+`code":"internal` 出现条数(ipradar 是容器 → docker logs;Caddy 是宿主服务,
+journalctl 读不到容器日志),落 `ops-cron.log` 一行「近 24h 流内 internal 事件
+N 条」(N=0 也报,与其他读数行同格式);非零时再落一行异常行。后端已随 #1187
+落日志(2026-12-16):批量流五条退路与全局 500 处理器在发 internal 出错终态时
+同点多写一行 `code":"internal` 结构化日志,该计数有效——grep 条数 = 近 24h
+真实 internal 事件数,非零读数即真实故障信号。计数含非流接口的未处理 500
+(main.py 全局 500 处理器同子串);排查时看行里有没有 `stream internal event`
+前缀区分。
 
 ### 派生文件写口(web-search.json / auth.json;#977)
 

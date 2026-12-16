@@ -45,7 +45,8 @@ APP_ROOT="${OPS_V2_APP_ROOT:-/app}"            # 同上;容器内仓根(run-heal
 OPS_Q=$(printf '%q' "$OPS_ROOT")
 APP_Q=$(printf '%q' "$APP_ROOT")
 
-# #1187 流内 internal 事件可见性(方案 A:健康轮读日志计数,后端零改):
+# #1187 流内 internal 事件可见性(健康轮读日志计数;后端已随同票落
+# code":"internal 结构化日志行,计数有效):
 # 流式端点崩溃在流内回 HTTP 200 + code=internal 事件,信封退出码/异常面都看不见。
 # 健康轮每窗读一遍容器日志计数(ipradar 是容器 → docker logs;Caddy 是宿主服务,
 # journalctl 读不到容器日志)。计数函数走 stdin,便于用日志样本本地验证。
