@@ -24,8 +24,10 @@
 #       (+agent-config 在场的 OPS_MODEL_HEALTH/OPS_MODEL_DISCOVER);
 #   unset:IP_RADAR_ADMIN_PASSWORD/IP_RADAR_API_JWT_SECRET(管理密钥,C4 判例);
 #   继承不摘:GH_TOKEN/IP_RADAR_ALERT_URLS(出口契约员)+PATH/HOME 等运行必需面。
-#   审计面(#479):IP_RADAR_SAME_START_AUDIT=1 开同起点审计相位(缺省关;compose 设
-#   即随 docker exec 继承,本脚本不设不摘);阈值旋钮 OPS_SAME_START_MAX_RAW_BYTES /
+#   审计面(#479 乙):IP_RADAR_SAME_START_AUDIT=1 开同起点审计相位(缺省关)。本脚本
+#   不设不摘;当前服务器 compose 也没设 → 生产上审计一直是关的(#1127 实况)。
+#   要开:在服务器 docker-compose.override.yml 的 environment 加
+#   IP_RADAR_SAME_START_AUDIT=1,随 docker exec 继承,本脚本不用改;阈值旋钮 OPS_SAME_START_MAX_RAW_BYTES /
 #   OPS_ADD_AUDIT_MAX_RAW_BYTES(原始数据文件大小上限,缺省各 1 GiB,修批评审建议 7)。
 #
 # 切流前 ops-cron 的 409(eval_busy)/403(鉴权败)跳过语义在直跑形无 API 面对应物,
@@ -76,6 +78,10 @@ docker exec "$CONTAINER" sh -c '
   export OPS_V2_DB_LOCK_WAIT_S=900
   [ -n "$MODEL_HEALTH" ] && export OPS_MODEL_HEALTH="$MODEL_HEALTH"
   [ -n "$MODEL_DISCOVER" ] && export OPS_MODEL_DISCOVER="$MODEL_DISCOVER"
+  # #1128(证据 #744 第 26 轮巡查候选 7):健康轮每起一个 node 进程打一行
+  # node:sqlite ExperimentalWarning(ops-cron.log 当前分片 33 行/上一分片 84 行),
+  # export 后经 lock-proxy → run-health 子进程链继承,逐进程降噪。
+  export NODE_OPTIONS="--disable-warning=ExperimentalWarning"
   # #601 轮号锁内生成:薄壳带 --round-id-template,拿到 flock 之后、起引擎之前才生成轮号
   # (只读查占用,被占等下一分钟重试,3 次仍占 exit 18 [round-id-busy] 留痕本日志;拿锁前
   # 算好的号会重放同分钟先跑完的手触轮,#601 票面)。轮号形状/报告件名换算律不变。
