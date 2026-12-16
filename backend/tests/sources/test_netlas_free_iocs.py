@@ -95,6 +95,27 @@ def test_fseen_is_first_seen_not_timestamp(tmp_path: Path):
     assert rec["last_seen"] == "2025-11-24T05:55:00.951Z"   # timestamp column
 
 
+def test_mixed_timestamp_formats_do_not_crash(tmp_path: Path):
+    """date-only 串(naive)和 Z-后缀串混在同一聚合桶里也照常比大小:
+    共享 parse_ts 把 naive 当 UTC 补时区(评审 P2-1:私有 _parse_utc
+    会 TypeError 崩整轮重建;PR #1060 混格式教训)。原串照发。"""
+    body = (
+        HEADER + "\n"
+        "2025-01-05,116.203.164.230,443,https,/,116.203.164.230,"
+        "Vidar C&C,2025-01-01,https://app.netlas.io/host/116.203.164.230/,"
+        "b23e9c6623c535a56752dc3191603cab4209dfaa,2025-01-23 18:43:02,\n"
+        "2025-02-01T10:00:00.000Z,116.203.164.230,8443,https,/,"
+        "116.203.164.230,Vidar C&C,2025-01-21T23:52:24.177Z,"
+        "https://app.netlas.io/host/116.203.164.230/,"
+        "b23e9c6623c535a56752dc3191603cab4209dfaa,2025-01-23 18:43:02,\n"
+    )
+    s = _build(tmp_path, body=body)
+    assert s.rebuild() == 1
+    rec = s.query("116.203.164.230")[0]
+    assert rec["first_seen"] == "2025-01-01"            # min across formats
+    assert rec["last_seen"] == "2025-02-01T10:00:00.000Z"  # max across formats
+
+
 def test_short_and_bad_ip_rows_skipped_and_counted(tmp_path: Path, caplog):
     s = _build(tmp_path)
     with caplog.at_level(logging.INFO, logger="ipdb._sources.netlas_free_iocs"):

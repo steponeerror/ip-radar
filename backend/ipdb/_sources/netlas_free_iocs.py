@@ -59,7 +59,6 @@ import csv
 import hashlib
 import logging
 from collections import Counter
-from datetime import datetime as _dt, timezone as _tz
 
 from .._classification import normalize_counted
 from .._evidence import Evidence
@@ -97,17 +96,6 @@ def _classify_threat(raw: str, unknown: Counter) -> str:
         return "c2-server"
     return normalize_counted(key, NETLAS_MAP, unknown,
                              logger=logger, label="netlas_free_iocs threat")
-
-
-def _parse_utc(s: str) -> _dt | None:
-    """"2025-01-21T23:52:24.177Z" 形(实测唯一格式);解析失败回 None,
-    由基类的 bad_ts 绊线出声(Source.rebuild 的中央检查)。"""
-    if not s:
-        return None
-    try:
-        return _dt.fromisoformat(s.replace("Z", "+00:00"))
-    except ValueError:
-        return None
 
 
 class NetlasFreeIocsSource(Source):
@@ -176,18 +164,19 @@ class NetlasFreeIocsSource(Source):
         分类数百行是常态,不并条会把 30.9 万条证据塞进累加器)。坏行
         (列数不足 / `ip` 列非 IP / 端口非数字)跳过并计数,跑完一条
         INFO 摘要(#993 教训:坏行不许让整轮重建崩;证据不灭失 = 计数
-        留痕)。时间聚合先解析成 datetime 再比大小,原串照发(PR #1060
-        混格式字典序教训;实测单一 Z-后缀 ISO 格式,防御性保留)。"""
+        留痕)。时间聚合走共享 parse_ts(naive 串当 UTC 补时区,解析失败
+        回 None 并计数——基类 bad_ts 绊线只看发出去的值,harvest 把
+        解析不了的值吞成 None 它看不见,所以这里自己数;PR #1060 混
+        格式教训:先解析成 datetime 再比大小,原串照发)。"""
         if not self._path.exists():
             return
         # ip -> {ctype: 聚合桶}
         acc: dict[str, dict[str, dict]] = {}
         unknown: Counter = Counter()
-        rows = short = bad_ip = bad_port = 0
+        short = bad_ip = bad_port = bad_ts = 0
         with open(self._path, "r", encoding="utf-8-sig", newline="") as f:
             reader = csv.DictReader(f)
             for row in reader:
-                rows += 1
                 ip = (row.get("ip") or "").strip()
                 threat = (row.get("threat") or "").strip()
                 port_raw = (row.get("port") or "").strip()
@@ -216,12 +205,16 @@ class NetlasFreeIocsSource(Source):
                 if threat not in bucket["natives"]:
                     bucket["natives"].append(threat)
                 bucket["ports"].add(int(port_raw))
-                fseen_dt = _parse_utc(fseen_raw)
+                fseen_dt = parse_ts(fseen_raw)
+                if fseen_raw and fseen_dt is None:
+                    bad_ts += 1
                 if fseen_dt is not None and (
                         bucket["fseen_dt"] is None
                         or fseen_dt < bucket["fseen_dt"]):
                     bucket["fseen_dt"], bucket["fseen"] = fseen_dt, fseen_raw
-                seen_dt = _parse_utc(ts_raw)
+                seen_dt = parse_ts(ts_raw)
+                if ts_raw and seen_dt is None:
+                    bad_ts += 1
                 if seen_dt is not None and (
                         bucket["seen_dt"] is None
                         or seen_dt > bucket["seen_dt"]):
@@ -242,8 +235,10 @@ class NetlasFreeIocsSource(Source):
             unmapped_summary(unknown, logger=logger, label="netlas_free_iocs",
                              hits="threat label(s)", item="row")
         skipped = short + bad_ip + bad_port
-        if skipped:
+        if skipped or bad_ts:
             logger.info(
                 "netlas_free_iocs: skipped %d bad row(s) — %d short/empty, "
-                "%d non-IPv4 ip cell, %d bad port (data file untouched)",
-                skipped, short, bad_ip, bad_port)
+                "%d non-IPv4 ip cell, %d bad port; %d unparseable "
+                "timestamp cell(s) kept as no-timestamp evidence "
+                "(data file untouched)",
+                skipped, short, bad_ip, bad_port, bad_ts)
