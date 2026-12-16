@@ -94,7 +94,8 @@ async def _finish_key_rows(expansion, allowed, chunk_size=None,
     片用线程重查一次(行要等整片返回才发,重查不重发不漏发);重查再
     失败落回下方 done-error(线程路自己的错 executor is None 不重查)。
     不做全局清池——坏池后续提交会立刻再抛异常,被同一处
-    接住(与 IP 行批 :250-280 现有做法一致)。每片的 await 包
+    接住(比 IP 行批 :248/:290 的退路更宽——那两处只接
+    BrokenProcessPool;复核 P2-4)。每片的 await 包
     try/except——出错照现有出错收尾发一条带 recognized/error/code 的
     done 后 return,不再查剩余片(P1-2:流必有终态事件,不静默截断;
     P2-4:出错后不再占线程把剩余键查完)。全部片发完 → progress{total,
