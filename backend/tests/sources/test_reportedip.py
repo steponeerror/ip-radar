@@ -95,6 +95,34 @@ def test_reportedip_ipv6_harvested(tmp_path: Path):
     assert "1.4.221.22" in ips                           # IPv4 kept
 
 
+def test_reportedip_codes_59_to_63_mapped_not_other(tmp_path):
+    """#1132:上游新增码 59-63 各有一条映射 + 官方英文名(2026-12-15
+    v2/categories 核对),不再落 other / 裸数字。"""
+    header = "ip,confidence,categories,last_reported\n"
+    rows = (
+        '45.61.180.1,80,"59","2026-12-14 00:00:00"\n'
+        '45.61.180.2,80,"60","2026-12-14 00:00:00"\n'
+        '45.61.180.3,80,"61","2026-12-14 00:00:00"\n'
+        '45.61.180.4,80,"62","2026-12-14 00:00:00"\n'
+        '45.61.180.5,80,"63","2026-12-14 00:00:00"\n'
+    )
+    (tmp_path / "reportedip.csv").write_text(header + rows)
+    s = ReportedIPSource(data_dir=tmp_path)
+    s.rebuild()
+    expect = {
+        "45.61.180.1": ("brute-force", "Honeytoken Triggered"),  # 凭据滥用 → brute-force 槽
+        "45.61.180.2": ("malware", "Webshell Access"),           # 后门/木马家族
+        "45.61.180.3": ("scanner", "Indiscriminate Scan"),
+        "45.61.180.4": ("scanner", "Source Code Disclosure"),    # 侦察探测,同 58 先例
+        "45.61.180.5": ("scanner", "Spider Trap"),               # 低威胁爬虫,同 48 先例
+    }
+    for ip, (t, name) in expect.items():
+        recs = s.query(ip)
+        assert len(recs) == 1, ip
+        assert recs[0]["classification_type"] == t, ip
+        assert recs[0]["native_categories"] == [name], ip
+
+
 def test_reportedip_last_reported_fills_last_seen_only(tmp_path):
     """#523 裁决 Q27:last_reported → last_seen 只写一处,不再双填 first_seen
     (时钟按 last_seen 优先,分数与旧双填同值)。"""
