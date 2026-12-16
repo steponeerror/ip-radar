@@ -228,3 +228,79 @@ def test_lineage_anchor_bare_string_raises():
     reg.install_sources(orig)                   # 真源表重灌(#555 正门,真对象复位)
     reg._apply_lineage_anchors(reg.sources())       # 复位(#556 9b:收 sources 参数)
     assert lo.LINEAGE_ANCHORS == seed
+
+
+# ── #1059 发布者声明灌表(_apply_publishers)────────────────────
+
+
+def test_publishers_registry_fill_sync(monkeypatch):
+    """#1059:源 attr publisher 变动后重灌 → SOURCE_PUBLISHERS 原位同步
+    (对象身份不变,同 LINEAGE_ANCHORS 的灌装写法)。"""
+    import ipdb._registry as reg
+    import ipdb._logodds as lo
+    seed = dict(lo.SOURCE_PUBLISHERS)
+    assert seed, "导入时已灌装 = 声明全集(防空表误跑)"
+    table_obj = lo.SOURCE_PUBLISHERS
+    src = next(s for s in reg.sources() if s.name == "blocklist_de")
+    try:
+        monkeypatch.setattr(src, "publisher", "greensnow", raising=False)
+        reg._apply_publishers(reg.sources())
+        assert lo.SOURCE_PUBLISHERS.get("blocklist_de") == "greensnow"
+        assert lo.SOURCE_PUBLISHERS is table_obj   # fill-in-place,身份不变
+    finally:
+        monkeypatch.undo()
+        reg._apply_publishers(reg.sources())       # 状态复位不依赖断言路径
+    assert lo.SOURCE_PUBLISHERS == seed
+
+
+def test_publishers_real_pairs():
+    """#1059:abuse.ch 对(threatfox/urlhaus)与 netapi 对(#1069)都
+    在表里;每个已登记源都有一项 = 声明或源名。不写死源名单。"""
+    import ipdb._registry as reg
+    import ipdb._logodds as lo
+    table = lo.SOURCE_PUBLISHERS
+    assert table.get("threatfox") == "abuse.ch"
+    assert table.get("urlhaus") == "abuse.ch"
+    assert table.get("netapi_domains") == "netapi"
+    for s in reg.sources():
+        expected = getattr(s, "publisher", "") or s.name
+        assert table.get(s.name) == expected, s.name
+
+
+def test_publisher_foreign_name_alone_raises():
+    """#1059:声明了一个别人没共用的发布者名 → 启动即炸(声明不起任何
+    作用 = 大概率写岔);失败路径不得动表;仪式复位。"""
+    import ipdb._registry as reg
+    import ipdb._logodds as lo
+    seed = dict(lo.SOURCE_PUBLISHERS)
+    orig = reg.sources()
+    fake = type("FakeSolo", (),
+                {"name": "fake_solo", "publisher": "typo.operator"})()
+    reg.install_sources([fake])
+    try:
+        with pytest.raises(RuntimeError, match="fake_solo"):
+            reg._apply_publishers(reg.sources())
+        assert lo.SOURCE_PUBLISHERS == seed       # 失败路径表未动
+    finally:
+        reg.install_sources(orig)
+        reg._apply_publishers(reg.sources())
+    assert lo.SOURCE_PUBLISHERS == seed
+
+
+@pytest.mark.parametrize("bad", [" abuse.ch", "abuse.ch ", "   ",
+                                 ("abuse.ch",), 123, (), 0, None, False])
+def test_publisher_bad_shape_raises(bad, monkeypatch):
+    """#1059 三条机检:非字符串 / 空串 / 带首尾空白 → 启动即炸;失败
+    路径不得动表。"""
+    import ipdb._registry as reg
+    import ipdb._logodds as lo
+    seed = dict(lo.SOURCE_PUBLISHERS)
+    src = next(s for s in reg.sources() if s.name == "blocklist_de")
+    try:
+        monkeypatch.setattr(src, "publisher", bad, raising=False)
+        with pytest.raises(RuntimeError, match="发布者声明违规"):
+            reg._apply_publishers(reg.sources())
+    finally:
+        monkeypatch.undo()
+        reg._apply_publishers(reg.sources())
+    assert lo.SOURCE_PUBLISHERS == seed

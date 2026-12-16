@@ -68,6 +68,25 @@ export interface ClassificationDetail {
   extra?: Record<string, unknown>;
 }
 
+// 哈希留档(#1044 H3 / #1045 H4):后端 _hashretention/_query.py apply_retention。
+// 只在留档行(源现在不列、留档里有)的 extra 里出这块;现在的行没有这个键。
+export interface HashRetentionRow {
+  retained: true;
+  first_seen: string | null;   // 源给的字符串原样,格式随源
+  last_listed: string;         // "%Y-%m-%dT%H:%M:%SZ",后端格式化
+  rounds_listed: number;
+  over_5y: boolean;
+}
+
+// 结果行顶层的块(_query.py retention_block):只在真有留档行时出键,
+// 没有 = 这次查询没有留档行(H3 偏离 D1;H3 评审报告第 8 条要求本票写明)。
+export interface HashRetentionBlock {
+  retained_sources: string[];
+  first_seen: string | null;
+  last_listed: string;
+  over_5y: boolean;
+}
+
 export interface ClassificationAssessment {
   type: string;
   verdict: string;             // "malicious" | "suspicious" | "benign" | "informational"
@@ -89,6 +108,10 @@ export interface ClassificationAssessment {
   detail_last_seen?: string | null;
   details: ClassificationDetail[];
   sources: SourceAttribution[];
+  // 同发布者归并(#1059):后端只在键侧、且真归并时带;IP 行不带。
+  publishers?: string[];
+  publisher_total?: number;
+  same_publisher?: { publisher: string; sources: string[] }[];
 }
 
 export interface ThreatSummary {
@@ -153,6 +176,9 @@ export interface ObservableResult extends ResultEvidence {
   key: string;
   key_type: "domain" | "url" | "hash";
   raw: string;
+  // 哈希留档(#1045 H4)顶层块;没有这个键 = 没有留档行。
+  // 类型加上是与后端契约逐字对上;本票无渲染点读它(待裁 2)。
+  retention?: HashRetentionBlock;
   error: null;
 }
 

@@ -86,7 +86,7 @@
     },
     {
       "name": "SAME_START_AUDIT",
-      "status": "degraded",
+      "status": "skipped",
       "attempts": 1,
       "dur_ms": 10,
       "usage": null

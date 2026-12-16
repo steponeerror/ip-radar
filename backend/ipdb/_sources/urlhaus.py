@@ -129,6 +129,9 @@ class URLhausSource(Source):
     # 和浏览器看法不一,拆出的主机不可信,宁少算);IP 行路径(harvest)
     # 零变化。
     has_keys = True
+    # 与 threatfox 同一把密钥(_tokens.py ABUSECH_AUTH_KEY)、同一运营方:
+    # 键侧打分算一个证人(#1059)。
+    publisher = "abuse.ch"
     authoritative_for = ()
     infra_noise_filter = False         # 显式关:存量源行为不变(#531;基类默认已翻 True)
 

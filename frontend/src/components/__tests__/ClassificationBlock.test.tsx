@@ -163,3 +163,52 @@ describe("ClassificationBlock", () => {
     expect(screen.queryByRole("button", { name: "unknown" })).not.toBeInTheDocument();
   });
 });
+
+// ── #1059:同发布者归并小字 ──────────────────────────────────────
+
+describe("ClassificationBlock same-publisher line (#1059)", () => {
+  const caMerged: ClassificationAssessment = {
+    ...ca,
+    sources: [],
+    same_publisher: [{ publisher: "abuse.ch", sources: ["threatfox", "urlhaus"] }],
+  };
+
+  it("renders one same-publisher line per merged publisher", () => {
+    renderWithI18n(<ClassificationBlock type="c2_server" ca={caMerged} />);
+    expect(screen.getByText(
+      /threatfox, urlhaus are published by abuse\.ch and count as one witness/,
+    )).toBeInTheDocument();
+  });
+
+  it("renders no same-publisher line without the key", () => {
+    renderWithI18n(<ClassificationBlock type="c2_server" ca={ca} />);
+    expect(screen.queryByText(/count as one witness/)).not.toBeInTheDocument();
+    renderWithI18n(
+      <ClassificationBlock
+        type="c2_server"
+        ca={{ ...ca, same_publisher: [] }}
+      />,
+    );
+    expect(screen.queryByText(/count as one witness/)).not.toBeInTheDocument();
+  });
+});
+
+// ── 哈希留档(#1045 H4):前端不排序,渲染顺序 = details 数组顺序 ──
+
+describe("ClassificationBlock hash retention order (#1045)", () => {
+  it("details 给 [留档行, 现在的行] → Retained 在现在的行之前(不重排)", () => {
+    const caRetained: ClassificationAssessment = {
+      ...ca,
+      details: [
+        { source: "threatfox", verdict: "malicious", reliability: 0.8,
+          extra: { retention: { retained: true, first_seen: null,
+                                last_listed: "2026-12-11T04:10:00Z", rounds_listed: 1, over_5y: true } } },
+        { source: "urlhaus", verdict: "malicious", reliability: 0.8 },
+      ],
+    };
+    renderWithI18n(<ClassificationBlock type="c2_server" ca={caRetained} />);
+    const text = document.body.textContent ?? "";
+    expect(text.indexOf("Retained")).toBeGreaterThanOrEqual(0);
+    expect(text.indexOf("Retained")).toBeLessThan(text.indexOf("urlhaus"));
+  });
+});

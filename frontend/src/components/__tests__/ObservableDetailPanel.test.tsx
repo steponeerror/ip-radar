@@ -5,6 +5,7 @@ import { fireEvent, screen } from "@testing-library/react";
 import { renderWithI18n } from "../../test/i18nTestUtils";
 import { ObservableDetailPanel } from "../ObservableDetailPanel";
 import { resetLookupKeyCache } from "../lookupKeyCache";
+import { resetRelatedCache } from "../relatedCache";
 import type { ObservableResult } from "../../api";
 
 const hashGroup = {
@@ -32,6 +33,10 @@ const hashNotFound: ObservableResult = {
   reporting_source_count: 0,
 };
 
+// #1103 R4:面板挂 RelationsSection 即发 /api/lookup/related;回合法空组
+// (组的形状与适用序由专门的接线用例钉,这里的桩只保证不进 failed 态)。
+const RELATED_EMPTY = { key: { type: "domain", value: "x", raw: "x" }, groups: [] };
+
 afterEach(() => {
   vi.unstubAllGlobals();
   localStorage.clear();
@@ -40,6 +45,7 @@ afterEach(() => {
 describe("ObservableDetailPanel hash conclusion (#1041)", () => {
   beforeEach(() => {
     resetLookupKeyCache();
+    resetRelatedCache();
     vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) => {
       const url = String(input);
       if (url.startsWith("/api/lookup?q=")) {
@@ -52,6 +58,9 @@ describe("ObservableDetailPanel hash conclusion (#1041)", () => {
             resolver: { configured: false, reachable: null },
           }),
         });
+      }
+      if (url.startsWith("/api/lookup/related")) {
+        return Promise.resolve({ ok: true, json: async () => RELATED_EMPTY });
       }
       return Promise.resolve({ ok: true, blob: async () => new Blob(["{}"], { type: "application/json" }) });
     }));
@@ -77,6 +86,89 @@ describe("ObservableDetailPanel hash conclusion (#1041)", () => {
     expect(screen.queryByText("none")).not.toBeInTheDocument();
     // 不出现「置信度数字」:该组唯一的数字面是 native 逐源数,组级 confidence 无渲染点
     expect(screen.queryByText("hashConclusion.malicious")).not.toBeInTheDocument(); // 文案键已解析
+  });
+});
+
+// ── 哈希留档(#1045 H4):逐源行徽标只看 extra.retention,顶层块无渲染点 ──
+
+const retainedDetail = {
+  source: "threatfox", verdict: "malicious", reliability: 0.8,
+  first_seen: "2026-10-01 17:39:09",
+  extra: { retention: { retained: true, first_seen: "2026-10-01 17:39:09",
+                        last_listed: "2026-12-11T04:10:00Z", rounds_listed: 412, over_5y: true } },
+};
+
+const hashGroupRetained = {
+  ...hashGroup,
+  reporter_total: 2,
+  details: [
+    { source: "urlhaus", verdict: "malicious", reliability: 0.8,
+      first_seen: "2026-12-01T00:00:00Z", last_seen: "2026-12-10T00:00:00Z" },
+    retainedDetail,
+  ],
+};
+
+const hashRetained: ObservableResult = {
+  ...hashMalicious,
+  classifications: { c2_server: hashGroupRetained },
+  reporting_source_count: 2,
+  retention: {
+    retained_sources: ["threatfox"], first_seen: "2026-10-01 17:39:09",
+    last_listed: "2026-12-11T04:10:00Z", over_5y: true,
+  },
+};
+
+describe("ObservableDetailPanel hash retention (#1045)", () => {
+  beforeEach(() => {
+    resetLookupKeyCache();
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.startsWith("/api/lookup?q=")) {
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({
+            key: { type: "hash", value: hashRetained.key, raw: hashRetained.raw },
+            result: hashRetained,
+            related: [],
+            resolver: { configured: false, reachable: null },
+          }),
+        });
+      }
+      return Promise.resolve({ ok: true, blob: async () => new Blob(["{}"], { type: "application/json" }) });
+    }));
+  });
+
+  it("C1: 一个现在的源 + 一个留档源:留档三句各恰好 1 处,现在的行不带", () => {
+    renderWithI18n(<ObservableDetailPanel r={hashRetained} onExportStix={() => {}} />);
+    expect(screen.getAllByText("Retained").length).toBe(1);
+    expect(screen.getAllByText("Last listed: 2026-12-11").length).toBe(1);
+    expect(screen.getAllByText("Over 5 years").length).toBe(1);
+    const urlhausRow = screen.getByText("urlhaus").closest("div")!;
+    expect(urlhausRow.textContent).not.toContain("Retained");
+    expect(urlhausRow.textContent).not.toContain("Last listed");
+    expect(urlhausRow.textContent).not.toContain("Over 5 years");
+  });
+
+  it("C2: 「N 个情报源举报」把留档源算在内(reporting_source_count 后端算好,前端照显示)", () => {
+    renderWithI18n(<ObservableDetailPanel r={hashRetained} onExportStix={() => {}} />);
+    expect(screen.getByText("reported by 2 intel source(s)")).toBeInTheDocument();
+  });
+
+  it("C3: 没有留档行的哈希结果(顶层无 retention 键):三句都不在 DOM", () => {
+    renderWithI18n(<ObservableDetailPanel r={hashMalicious} onExportStix={() => {}} />);
+    expect(screen.queryByText("Retained")).not.toBeInTheDocument();
+    expect(screen.queryByText(/Last listed:/)).not.toBeInTheDocument();
+    expect(screen.queryByText("Over 5 years")).not.toBeInTheDocument();
+    // 与否定断言成对的肯定断言:同面板 Malicious 牌子在该出现时出现
+    expect(screen.getAllByText("Malicious").length).toBeGreaterThanOrEqual(1);
+  });
+
+  it("C4: 结论牌照读 r.conclusion,面板不自己推(留档行不计入「未查出」分支)", () => {
+    renderWithI18n(<ObservableDetailPanel r={hashRetained} onExportStix={() => {}} />);
+    // conclusion = "malicious" → 不出「未查出」固定说明;留档行照常渲染
+    expect(screen.queryByText("No intel source has listed it; that does not mean it is clean."))
+      .not.toBeInTheDocument();
+    expect(screen.getByText("Retained")).toBeInTheDocument();
   });
 });
 
@@ -122,6 +214,9 @@ function stubLookup(body: Record<string, unknown>) {
     if (url.startsWith("/api/lookup?q=")) {
       return Promise.resolve({ ok: true, json: async () => body });
     }
+    if (url.startsWith("/api/lookup/related")) {
+      return Promise.resolve({ ok: true, json: async () => RELATED_EMPTY });
+    }
     return Promise.resolve({ ok: true, blob: async () => new Blob(["{}"], { type: "application/json" }) });
   }));
 }
@@ -135,7 +230,7 @@ const lookupBody = (extra: Record<string, unknown>) => ({
 });
 
 describe("ObservableDetailPanel resolution records (#1048 D4)", () => {
-  beforeEach(() => resetLookupKeyCache());
+  beforeEach(() => { resetLookupKeyCache(); resetRelatedCache(); });
 
   it("当前 + 历史:状态行、两组标题、六列、NXDOMAIN 文案、截断行、底部小字都在", async () => {
     stubLookup(lookupBody({ resolutions: resolutionsOk }));
@@ -284,7 +379,7 @@ const emptyResolutions = (state: string, nextRoundAt: string | null = null) => (
 });
 
 describe("ObservableDetailPanel resolution state matrix (D4 修批)", () => {
-  beforeEach(() => resetLookupKeyCache());
+  beforeEach(() => { resetLookupKeyCache(); resetRelatedCache(); });
 
   it.each(STATE_MATRIX)("$name", async ({ resState, resolverState, nextRoundAt, line, forbid, lastRound }) => {
     const resolver = resolverState === undefined

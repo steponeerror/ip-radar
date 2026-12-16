@@ -37,7 +37,9 @@ def _ab_groups(monkeypatch):
     """手工样本用 A/B 当同运营方(真表是 threatfox/urlhaus,不碰真源名)。
     显式夹具而非 autouse:T3/T4/守卫用例走真表,M1(清空真表)要红在
     那几条上,不能被这里的 monkeypatch 盖住。"""
-    monkeypatch.setattr(ke, "SAME_OPERATOR_GROUPS", _AB_GROUPS)
+    # #1059 起常量换函数:夹具改探函数(消费侧全走 same_operator_groups())
+    monkeypatch.setattr(ke, "same_operator_groups", lambda: _AB_GROUPS,
+                        raising=False)
 
 
 def _ev(verdict="malicious", first_seen=None, ctype="c2-server"):
@@ -172,7 +174,8 @@ def test_t5_drop_one_source(tmp_path, _ab_groups):
 
 def test_t6_single_operator_merged_rate_is_one(tmp_path, monkeypatch):
     a, b, c = _sample_sources(tmp_path)
-    monkeypatch.setattr(ke, "SAME_OPERATOR_GROUPS", (("A", "B", "C"),))
+    monkeypatch.setattr(ke, "same_operator_groups",
+                        lambda: (("A", "B", "C"),), raising=False)
     res = ke.build_scorecard(ke.collect_pool([a, b, c]), now=NOW)
     for r in res["rows"]:
         assert r["exclusive_rate_merged"] == 1.0    # 1.0,不是 null
@@ -492,11 +495,12 @@ def test_t22_caveats_three_footnotes(tmp_path, _ab_groups):
 
 
 def test_same_operator_groups_documented_pairs():
-    """钉真表:M1(清空 SAME_OPERATOR_GROUPS)红在这条。表内容 =
+    """钉真表:M1(清空同运营方组)红在这条。表内容 =
     threatfox+urlhaus(abuse.ch,设计稿 §2.2 D 项)+ netapi 对
-    (#1069 立项裁决,主会话 2026-12-12 补充)。"""
-    assert ("threatfox", "urlhaus") in ke.SAME_OPERATOR_GROUPS
-    assert ("netapi", "netapi_domains") in ke.SAME_OPERATOR_GROUPS
+    (#1069 立项裁决,主会话 2026-12-12 补充)。#1059 起读源类
+    publisher 声明灌好的表(单一出处),函数出组。"""
+    assert ("threatfox", "urlhaus") in ke.same_operator_groups()
+    assert ("netapi", "netapi_domains") in ke.same_operator_groups()
 
 
 def test_kind_of_mapping():
@@ -511,11 +515,24 @@ def test_kind_of_mapping():
 
 def test_same_operator_meta_statuses():
     """P1-2:真表每一组都有裁决状态,待裁与已裁分开。MF-3 外的另一
-    道守卫:状态表丢了直接红。"""
-    for g in ke.SAME_OPERATOR_GROUPS:
+    道守卫:状态表丢了直接红。#1059 起 abuse.ch 对已裁(源类声明),
+    不再是待裁。"""
+    groups = ke.same_operator_groups()
+    for g in groups:
         assert g in ke.SAME_OPERATOR_META and ke.SAME_OPERATOR_META[g]
-    assert "待所有者" in ke.SAME_OPERATOR_META[("threatfox", "urlhaus")]
+    abusech = ke.SAME_OPERATOR_META[("threatfox", "urlhaus")]
+    assert "已裁" in abusech and "#1059" in abusech
+    assert "待所有者" not in abusech
     assert "已裁" in ke.SAME_OPERATOR_META[("netapi", "netapi_domains")]
+
+
+def test_same_operator_groups_read_publisher_table(monkeypatch):
+    """#1059:同运营方组从 _logodds.SOURCE_PUBLISHERS 现读(单一出处);
+    只收两个成员以上的组,组内、组间都排序。表临改,用完恢复。"""
+    import ipdb._logodds as _lo
+    monkeypatch.setattr(_lo, "SOURCE_PUBLISHERS",
+                        {"a": "X", "b": "X", "c": "Y"})
+    assert ke.same_operator_groups() == (("a", "b"),)
 
 
 def test_single_member_operator_not_merged(tmp_path):

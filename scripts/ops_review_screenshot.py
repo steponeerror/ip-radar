@@ -57,8 +57,8 @@ handle_api = build_handle_api(OVERRIDES)
 httpd = serve_dist(PORT)
 with sync_playwright() as p:
     browser, page = open_admin(p, PORT, handle_api)
-    # #1124:#815 后子 tab = 「待处理」/sub=pending(SubNav 是 <a> 非 role=tab);
-    # 改深链直落(ops_rounds S-7 范式)
+    # #1124:#815 后无「审阅」子 tab(现为「待处理」/sub=pending,SubNav 是 <a>
+    # 非 role=tab);改深链直落(ops_rounds S-7 范式)
     page.goto(f"http://127.0.0.1:{PORT}/admin.html?tab=ops&sub=pending")
     page.wait_for_timeout(400)  # 相对时间渲染稳定
     if EMPTY:
