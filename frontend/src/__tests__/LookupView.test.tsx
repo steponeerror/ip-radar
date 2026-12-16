@@ -2,8 +2,9 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { screen, waitFor, fireEvent } from "@testing-library/react";
 import LookupView from "../LookupView";
 import { resetLookupKeyCache } from "../components/lookupKeyCache";
+import { resetRelatedCache } from "../components/relatedCache";
 import { renderWithI18n } from "../test/i18nTestUtils";
-import { getDbStatus, lookupKey, queryIpsStream, type DbStatus, type ObservableResult } from "../api";
+import { getDbStatus, lookupKey, lookupRelated, queryIpsStream, type DbStatus, type ObservableResult } from "../api";
 
 // Task 9:公开查询页不再包 TaskProvider(任务上下文收敛到 /admin)
 vi.mock("../api", async () => {
@@ -14,6 +15,7 @@ vi.mock("../api", async () => {
     queryIpsStream: vi.fn(),
     uploadFileStream: vi.fn(),
     lookupKey: vi.fn(),
+    lookupRelated: vi.fn(),   // #1103 R4:面板挂 RelationsSection 即发统一端点
   };
 });
 
@@ -557,12 +559,22 @@ describe("LookupView 空态(#845)", () => {
 // #678 F1b:相关键点击接线——键回填输入框(#ips 直写,#845 pasteSample 同法)
 // 并以该键发起一次查询(现有查询流程,handleQuery 入口)。
 describe("LookupView related-key wiring (#678 F1b)", () => {
-  // 修批 P2-1:面板的模块级查询缓存跨用例泄漏,每个用例先清。
-  beforeEach(() => resetLookupKeyCache());
+  // 修批 P2-1:面板的模块级查询缓存跨用例泄漏,每个用例先清;
+  // #1103 R4:关系段缓存同一口径。
+  beforeEach(() => { resetLookupKeyCache(); resetRelatedCache(); });
   const obsRow: ObservableResult = {
     key: "evil.com", key_type: "domain", raw: "EVIL.com.",
     classifications: {}, error: null,
   };
+  // #1103 R4:按钮数据改由关系段端点提供(domain 组形状);旧段已收并。
+  const relatedMock = () =>
+    vi.mocked(lookupRelated).mockResolvedValue({
+      key: { type: "domain", value: "evil.com", raw: "EVIL.com." },
+      groups: [{ kind: "subdomain-of", status: "ok", source_kind: "derived",
+        total: 1, offset: 0, limit: 20, returned: 1,
+        items: [{ direction: "out", relation: "subdomain-of", source: "psl",
+          target: { type: "domain", value: "example.com" } }] }],
+    });
 
   it("点击相关键:回填输入框并以该键再发起一次查询", async () => {
     vi.mocked(getDbStatus).mockResolvedValue({ warming_up: false, total_records: 100 } as DbStatus);
@@ -570,6 +582,7 @@ describe("LookupView related-key wiring (#678 F1b)", () => {
       onRow?.(0, obsRow);
       return { results: [obsRow], csvDownloaded: false, invalidLines: 0, total: 1 };
     });
+    relatedMock();
     vi.mocked(lookupKey).mockResolvedValue({
       key: { type: "domain", value: "evil.com", raw: "EVIL.com." },
       result: obsRow,
@@ -581,7 +594,7 @@ describe("LookupView related-key wiring (#678 F1b)", () => {
     fireEvent.change(container.querySelector("textarea")!, { target: { value: "evil.com" } });
     fireEvent.click(screen.getByRole("button", { name: "Query" }));
     fireEvent.click(await screen.findByText("evil.com"));   // 展开行 → 面板调 lookupKey
-    fireEvent.click(await screen.findByRole("button", { name: "example.com" }));
+    fireEvent.click(await screen.findByRole("button", { name: /example\.com/ }));
     await waitFor(() => expect(queryIpsStream).toHaveBeenLastCalledWith(
       ["example.com"], expect.anything(), expect.anything(),
     ));
@@ -595,6 +608,7 @@ describe("LookupView related-key wiring (#678 F1b)", () => {
       onRow?.(0, obsRow);
       return { results: [obsRow], csvDownloaded: false, invalidLines: 0, total: 1 };
     });
+    relatedMock();
     vi.mocked(lookupKey).mockResolvedValue({
       key: { type: "domain", value: "evil.com", raw: "EVIL.com." },
       result: obsRow,
@@ -606,12 +620,12 @@ describe("LookupView related-key wiring (#678 F1b)", () => {
     fireEvent.change(container.querySelector("textarea")!, { target: { value: "evil.com" } });
     fireEvent.click(screen.getByRole("button", { name: "Query" }));
     fireEvent.click(await screen.findByText("evil.com"));   // 展开行 → 面板调 lookupKey
-    expect(await screen.findByRole("button", { name: "example.com" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: /example\.com/ })).toBeInTheDocument();
     // 切到文件 tab 后相关键仍在(结果表不随 tab 拆),点它
     fireEvent.click(screen.getByRole("tab", { name: "File Upload" }));
     expect(screen.getByRole("tab", { name: "File Upload" })).toHaveAttribute("aria-selected", "true");
     expect(screen.queryByText("example.com")).not.toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "example.com" }));
+    fireEvent.click(screen.getByRole("button", { name: /example\.com/ }));
     await waitFor(() => expect(queryIpsStream).toHaveBeenLastCalledWith(
       ["example.com"], expect.anything(), expect.anything(),
     ));

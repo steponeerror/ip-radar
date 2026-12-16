@@ -5,8 +5,10 @@
 - fuse 用同一份分组规则(组 details == 单组 _assess_classification);
 - lookup_with_input / lookup_key_with_input:证据行 + 分组出口、守卫短路、
   allowed_sources / asof 传递;
-- lookup / lookup_key 是薄包装,行为逐字节不变(运行时证据 + bench --compare)。
+- lookup / lookup_key 是薄包装,行为逐字节不变。
 """
+import json
+
 import pytest
 
 from ipdb._merge import _assess_classification
