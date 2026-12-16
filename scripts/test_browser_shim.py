@@ -766,7 +766,7 @@ def _obscured_element(env, scroll_state):
     class RescuePage(FakePage):
         def evaluate(self, expr):
             fp.evals.append(expr)
-            if "innerHeight" in expr:
+            if "clientHeight" in expr:
                 return {"h": 900, "y": 669}
             scroll_state.append(expr)
             return None

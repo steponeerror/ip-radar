@@ -176,9 +176,12 @@ class Element:
         # hit-target 检查直接报 "receivesEvents check failed — element is
         # obscured";Playwright 的重试循环会滚动页面把元素挪出遮挡带再悬停。
         # 这里镜像 Playwright:把元素中心滚到视口竖直中点后重试一次,仍败
-        # 则按原样抛 TimeoutError。
+        # 则按原样抛 TimeoutError。视口高用 clientHeight 不用 innerHeight
+        # (评审 P2-a:innerHeight 含横向滚动条,有横向溢出的页落点会偏;
+        # 本仓页面无横向溢出,差值 0,见诊断报告 §二.4)。
         bb = self._vib.bounding_box()
-        vp = self._page.evaluate("() => ({h: innerHeight, y: scrollY})")
+        vp = self._page.evaluate(
+            "() => ({h: document.documentElement.clientHeight, y: scrollY})")
         center_doc = vp["y"] + bb.y + bb.height / 2
         self._page.evaluate(f"() => scrollTo(0, {int(center_doc - vp['h'] / 2)})")
         self._wait_norm(self._vib.hover, timeout=timeout)
