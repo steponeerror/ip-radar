@@ -25,7 +25,8 @@ permissions:
 # 做法:PR 的组名是票号(新推送落到同一组、取消旧的);推送事件的组名带 run_id,每次都是
 # 独一无二的组,没有任何 run 会落进同一个组,所以永远不会被取消。
 # (2026-12-16 修:上一版写成 cancel-in-progress: ${{ github.event_name == 'pull_request' }},
-# 实测在 master 的推送上照样取消了前一次 run——表达式结果在这项里按非空字符串算真。)
+# 实测在 master 的推送上照样取消了前一次 run;原因推断是表达式结果在这项里按非空字符串算真,
+# 没有官方文档佐证。新写法不依赖这个机制成立:推送的组名带 run_id,没有同组的 run 可取消。)
 concurrency:
   group: ci-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
