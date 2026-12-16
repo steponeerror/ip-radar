@@ -256,6 +256,8 @@ _CHECKS: tuple[tuple[str, re.Pattern, tuple[str, ...], str], ...] = (
      "带钥源数(尾句,评审 P2-1)"),
     ("README.zh-CN.md", re.compile(r"([0-9一二三四五六七八九十]+)\s*个变量"),
      ("key_envs",), "密钥变量数(数词,评审 P2-1)"),
+    ("README.zh-CN.md", re.compile(r"公开情报源 (\d+) 个 →"), ("public_total",),
+     "公开源总数(管线图替代文字,#1075 漏网判例)"),
     # MANUAL.md
     ("doc/MANUAL.md", re.compile(r"\((\d+) of the (\d+) sources\)"),
      ("keyless_public", "public_total"), "免钥公开源数/公开源总数"),

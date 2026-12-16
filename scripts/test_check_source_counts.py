@@ -592,6 +592,24 @@ def test_readme_pipeline_svg_counts_flipped_red(tmp_path, rel, fmt):
     assert all(e.startswith(rel + ":") and "README 管线图" in e for e in errs), errs
 
 
+def test_readme_zh_pipeline_alt_total_flipped_red(tmp_path):
+    """#1075:README.zh-CN 管线图替代文字「公开情报源 N 个 →」(源在数字前,
+    BROAD_ZH 通扫接不住),登记进 _CHECKS 后改坏必红,报错以行号前缀开头、
+    带腿说明;夹具树整树跑 main 也退出 1。"""
+    c = csc.derive_counts()
+    old = f"公开情报源 {c['public_total']} 个 →"
+    assert old in (REPO / "README.zh-CN.md").read_text(encoding="utf-8")
+    errs = _mutated_copy(tmp_path, "README.zh-CN.md", re.escape(old),
+                         f"公开情报源 {c['public_total'] + 1} 个 →")
+    assert any("管线图替代文字" in e for e in errs), errs
+    assert any(e.startswith("README.zh-CN.md:147:") for e in errs), errs
+    root = _fixture_root(tmp_path)
+    p = root / "README.zh-CN.md"
+    p.write_text(p.read_text(encoding="utf-8").replace(old, "公开情报源 1 个 →"),
+                 encoding="utf-8")
+    assert csc.main(["--root", str(root)]) == 1
+
+
 def test_new_legs_manual_key_envs_word_red(tmp_path):
     """评审 P2-1 增补腿:MANUAL 双语 five source keys / 五个源密钥(数词)。"""
     errs = _mutated_copy(tmp_path, "doc/MANUAL.md", "the six source keys",
