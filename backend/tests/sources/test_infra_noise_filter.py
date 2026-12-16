@@ -208,7 +208,9 @@ def test_declarer_roster_is_exactly_the_reviewed_sources(tmp_path):
     不是事故源)+ maltrail_mass_scanner(#685,2026-11-30 接入,#531 新源
     默认开,当日本地快照名单 ∩ curated = 0)+ netapi(#1039,2026-12-11 接入,
     #531 新源默认开,当日全量 33,228 址 ∩ curated = 0)+ threatbook_aiagent(#1020,2026-12-10 接入,#531 新源默认开)+ ransomware_live(#1017,
-    2026-12-09 接入,#531 新源默认开):哪个源没过评审就打开开关
+    2026-12-09 接入,#531 新源默认开)+ netlas_free_iocs(#1177,2026-12-16 接入,
+    #531 新源默认开,对池排他率 94%、当日抽样与 curated 交集 20/20):
+    哪个源没过评审就打开开关
     (多出一个名字)、或十六个里哪个声明被删,都在这里红。新增事故源
     接入或翻开存量源时先改这里。ziyadnz(2026-10-18 初代事故源)随
     2026-12-02 撤源出列。"""
@@ -222,6 +224,7 @@ def test_declarer_roster_is_exactly_the_reviewed_sources(tmp_path):
         "reportedip", "gorkemgun_sgb_blocklist", "otx",
         "nerd_medconf", "voipbl", "ciarm",
         "maltrail_mass_scanner", "netapi", "ransomware_live", "threatbook_aiagent",
+        "netlas_free_iocs",  # #1177 (2026-12-16)
     }
 
 
