@@ -118,6 +118,32 @@ def test_future_dated_entry_in_old_section_red(tmp_path) -> None:
     assert lines == [20, 21]  # 中文行与英文行各点一次
 
 
+def test_top_section_entry_after_own_date_red(tmp_path) -> None:
+    # P2-1:文件最顶上的带日期段上方没有别的带日期段,老逻辑 here 比对值
+    # 为空、整条 R2 对最顶段静默失效。收紧成比本段自己的日期后,
+    # v2.1.0 — 2026-12-12 里落一条 12-16 必须红(master 头该段条目日期
+    # 最大 12-12,收紧后 master 仍绿,2026-12-16 实数)。
+    text = (
+        "# Changelog\n\n"
+        "## v2.1.0 — 2026-12-12\n\n### 修复 Fixed\n\n  - **落错最顶段的条目(#15,2026-12-16)**:中文。\n"
+        "  - **Misplaced in top section (#15, 2026-12-16)**: en.\n"
+    )
+    p = _write(tmp_path, text)
+    problems = ccs.check_text(p.read_text(encoding="utf-8"))
+    lines = [int(part.split(":")[0]) for part in problems]
+    assert lines == [7, 8]
+
+
+def test_top_section_historical_backfill_green(tmp_path) -> None:
+    # 最顶段内「早于段日期」的回填仍绿(宁少算)。
+    text = (
+        "# Changelog\n\n"
+        "## v2.1.0 — 2026-12-12\n\n### 修复 Fixed\n\n  - **回填(#16,2026-11-01)**:中文。\n"
+    )
+    p = _write(tmp_path, text)
+    assert ccs.check_text(p.read_text(encoding="utf-8")) == []
+
+
 def test_old_dated_entry_green(tmp_path) -> None:
     # v1.4.2(10-09)里的 2026-10-11 历史回填实况:现行规则比「上方最近带日期
     # 段」(v1.5.0 — 2026-10-20),回填绿;第一版「比所在段日期」会把这条误红

@@ -17,8 +17,11 @@ R2 条目日期晚于上方版本段日期:已发布段标题带 `— YYYY-MM-DD
    (`- ` 开头行)标注的日期若晚于「文件中上方最近一个带日期版本段」的日期,
    说明这条属于更新的版本(文件新的在上),即 #1195 的落错段形态
    (重复小节规则看不见,因为落进去的段恰好只有一个「修复 Fixed」头)。
-   不直接比所在段日期:v1.4.2(10-09)里有 6 条 10-11 的历史回填,严格比
-   会误红 master;只比「上方段日期」时这类回填绿。无日期的段
+   文件最顶上的带日期段上方没有别的带日期段,改比「本段自己的日期」
+   (2026-12-16 评审 P2-1:master 头 v2.1.0 — 2026-12-12 段内条目日期
+   最大 12-12,无一晚于段日期,收紧后 master 仍绿)。
+   中间的段不比所在段日期:v1.4.2(10-09)里有 6 条 10-11 的历史回填,
+   严格比会误红;只比「上方段日期」时这类回填绿。无日期的段
    (Unreleased)与无日期的条目跳过(宁少算)。
 
 工单提到的「同一条件目中英两条要相邻」第一版不做(工单允许),此处写明。
@@ -69,9 +72,11 @@ def check_text(text: str) -> list[str]:
             seen_subsections = {}
             dm = _SECTION_DATE.search(section)
             if dm:
-                # 本段条目仍要和「上方段」比(prev_dated 此刻还没被本段覆盖),
-                # 比完再把本段日期变成后续段的「上方段」。
-                above_date = prev_dated
+                # 本段条目仍要和「上方段」比(prev_dated 此刻还没被本段覆盖);
+                # 文件最顶上的带日期段没有上方段,退回比本段自己的日期
+                # (P2-1:否则整条 R2 对最顶段静默失效)。比完再把本段日期
+                # 变成后续段的「上方段」。
+                above_date = prev_dated if prev_dated is not None else dm.group(1)
                 prev_dated = dm.group(1)
             continue
 
@@ -90,7 +95,7 @@ def check_text(text: str) -> list[str]:
                     seen_subsections[name] = lineno
             continue
 
-        if above_date and line.lstrip().startswith("- "):
+        if above_date and not unreleased and line.lstrip().startswith("- "):
             for date in _ENTRY_DATE.findall(line):
                 if date > above_date:
                     problems.append(
