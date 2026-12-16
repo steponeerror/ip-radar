@@ -23,8 +23,14 @@ import { useArrivalNow } from "./useArrivalNow";
 // 整体刷掉,_ops_items.py:443 已知问题,前端消费侧改口径);>30 天显绝对
 // 日期,≤30 天相对时间。
 
+// #1218 痛点4:观察天数不再硬编码 7 天——下拉三档 7/30/90(后端 decide
+// 本就允许 1–90,_ops_review.py:314),30/90 档即「长期忽略(保留源)」
+// 的轻量版;后果文案随档位走。
+
 // 本地日期(mono 数据面 YYYY-MM-DD;wake_at 归一 UTC 由响应携带,title 侧
 // 不另挂——观察截止日本身就是人话结论,原始 ISO 在响应与条目文件里)
+const WATCH_DAY_OPTIONS = [7, 30, 90] as const;
+
 function fmtDate(iso: string): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso; // 不可解析 → 原样(不猜)
@@ -41,6 +47,8 @@ export default function OpsPendingSection({ onUnauthorized, onDecided }: {
   const [listError, setListError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // 观察档位(天),缺省 7(与旧硬编码同值,只加口不改默认行为)
+  const [watchDays, setWatchDays] = useState<number>(7);
   // 裁完回执(role=status;行已移除,提示挂节级——回执不随行消失,#156 教训:
   // 旧审阅面回执渲染在展开行内,行收起就看不见)
   const [notice, setNotice] = useState<{ key: string; vars: Record<string, string> } | null>(null);
@@ -67,7 +75,7 @@ export default function OpsPendingSection({ onUnauthorized, onDecided }: {
   const decide = (it: OpsItem, decision: OpsItemDecision) => {
     if (busyId) return;
     setBusyId(it.id); setError(null); setNotice(null);
-    decideOpsItem(it.id, decision, decision === "watch" ? { days: 7 } : undefined)
+    decideOpsItem(it.id, decision, decision === "watch" ? { days: watchDays } : undefined)
       .then((r) => {
         const source = typeof it.args?.source === "string" ? it.args.source : it.id;
         setNotice(decision === "disable"
@@ -147,17 +155,27 @@ export default function OpsPendingSection({ onUnauthorized, onDecided }: {
                   >
                     {t("ops.pending.disable")}
                   </button>
+                  <select
+                    value={watchDays}
+                    aria-label={t("ops.pending.watchDays")}
+                    onChange={(e) => setWatchDays(Number(e.target.value))}
+                    className="rounded-md border border-zinc-700 bg-transparent px-2 py-1.5 text-xs text-zinc-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    {WATCH_DAY_OPTIONS.map((d) => (
+                      <option key={d} value={d}>{d}</option>
+                    ))}
+                  </select>
                   <button
                     type="button"
                     disabled={busyId != null}
                     onClick={() => decide(it, "watch")}
                     className="rounded-md border border-zinc-700 px-4 py-1.5 text-xs text-zinc-300 transition-colors hover:border-emerald-500/50 hover:text-emerald-400 disabled:opacity-40"
                   >
-                    {t("ops.pending.watch")}
+                    {t("ops.pending.watch", { days: watchDays })}
                   </button>
                 </div>
                 <p className="mt-1 text-xs text-muted-foreground">{t("ops.pending.consequence.disable")}</p>
-                <p className="mt-0.5 text-xs text-muted-foreground">{t("ops.pending.consequence.watch")}</p>
+                <p className="mt-0.5 text-xs text-muted-foreground">{t("ops.pending.consequence.watch", { days: watchDays })}</p>
                 {/* 条目 id(mono 分轨):人裁留痕的句柄,小字不占视觉主线 */}
                 <p className="mt-1 font-mono text-xs text-muted-foreground">{it.id}</p>
               </li>

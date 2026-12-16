@@ -1,11 +1,12 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { screen } from "@testing-library/react";
+import { screen, fireEvent } from "@testing-library/react";
 import OpsPendingSection from "../OpsPendingSection";
 import { renderWithI18n } from "../../test/i18nTestUtils";
-import { getOpsItems } from "../../api";
+import { getOpsItems, decideOpsItem } from "../../api";
 
 // #1218 前端切片 ③:条目时间从 id 日期前缀派生创建日(>30 天显绝对日期),
 // 不再吃被迁机/批量重写刷过的 mtime(_ops_items.py:443 已知问题的前端消费侧)。
+// 切片 ②:watch 天数档位下拉 7/30/90(后端 decide 1–90 本就支持),缺省仍 7 天。
 vi.mock("../../api", async () => {
   const real = await vi.importActual<typeof import("../../api")>("../../api");
   return {
@@ -36,6 +37,33 @@ beforeEach(() => {
 function renderSection() {
   return renderWithI18n(<OpsPendingSection onUnauthorized={vi.fn()} onDecided={vi.fn()} />);
 }
+
+describe("OpsPendingSection — #1218 ② watch 天数档位", () => {
+  it("下拉选 30 天 → decide 带 { days: 30 },键与后果文案随档位", async () => {
+    vi.mocked(getOpsItems).mockResolvedValue([mkItem()]);
+    vi.mocked(decideOpsItem).mockResolvedValue({
+      item: "2026-12-10-item-aaaa000001", decision: "watch", status: "snoozed",
+      executed: false, precedent: null, wake_at: "2027-01-09T00:00:00Z", already_done: false,
+    });
+    renderSection();
+    fireEvent.change(await screen.findByRole("combobox", { name: "Watch days" }), { target: { value: "30" } });
+    expect(screen.getByRole("button", { name: "Watch for 30 more days" })).toBeTruthy();
+    expect(screen.getByText(/no reminders for 30 days/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Watch for 30 more days" }));
+    expect(vi.mocked(decideOpsItem)).toHaveBeenCalledWith("2026-12-10-item-aaaa000001", "watch", { days: 30 });
+  });
+
+  it("缺省档位仍 7 天(旧行为不改口,只加口)", async () => {
+    vi.mocked(getOpsItems).mockResolvedValue([mkItem()]);
+    vi.mocked(decideOpsItem).mockResolvedValue({
+      item: "2026-12-10-item-aaaa000001", decision: "watch", status: "snoozed",
+      executed: false, precedent: null, wake_at: "2026-12-17T00:00:00Z", already_done: false,
+    });
+    renderSection();
+    fireEvent.click(await screen.findByRole("button", { name: "Watch for 7 more days" }));
+    expect(vi.mocked(decideOpsItem)).toHaveBeenCalledWith("2026-12-10-item-aaaa000001", "watch", { days: 7 });
+  });
+});
 
 describe("OpsPendingSection — #1218 ③ 时间从 id 前缀派生", () => {
   it("创建日 >30 天 → 绝对日期「opened {date}」,不显被刷过的 mtime 相对时间", async () => {
