@@ -117,8 +117,6 @@ def _read_text(path: str) -> str | None:
             head = fh.read(MAX_BINARY_PEEK)
         if b"\0" in head:
             return None
-        if len(head) >= MAX_FILE_BYTES:
-            return None
         with open(path, "rb") as fh:
             data = fh.read(MAX_FILE_BYTES + 1)
         if b"\0" in head or len(data) > MAX_FILE_BYTES:
