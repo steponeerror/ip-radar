@@ -157,6 +157,27 @@ class TestLookupResponseShape:
         assert resp.status_code == 400
         assert "500,000" in resp.json()["error"]["message"]
 
+    def test_stream_invalid_utf8_body_400(self):
+        """#1154 评审 P1:非 UTF-8 字节请求体 → 400(标准库 json.loads 抛
+        UnicodeDecodeError,不在 JSONDecodeError 里;orjson 时代同样回 400)。"""
+        resp = self.client.post(
+            "/api/query/stream",
+            content=b'{"ips": ["\xff"]}',
+            headers={"x-ipradar-client": "web"},
+        )
+        assert resp.status_code == 400
+        assert resp.json()["error"]["message"] == "Request body must be valid JSON"
+
+    def test_stream_deeply_nested_body_400(self):
+        """#1154 评审 P1:深嵌套 JSON → 400(标准库 json.loads 抛
+        RecursionError;orjson 时代抛 JSONDecodeError 回 400)。"""
+        resp = self.client.post(
+            "/api/query/stream",
+            content=b"[" * 2000,
+            headers={"x-ipradar-client": "web"},
+        )
+        assert resp.status_code == 400
+
     def test_stream_cidr_expands_to_rows(self):
         """CIDR input expands: /30 → 4 rows with contiguous idx, incl network+broadcast."""
         resp = self.client.post(

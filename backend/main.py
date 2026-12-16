@@ -1177,7 +1177,9 @@ async def query_ips_stream(request: Request):
         # ips 字段),性能影响可忽略;其余 orjson.dumps 出口(_stream/_lmdb)
         # 不在本票范围。
         parsed = json.loads(body)
-    except json.JSONDecodeError:
+    # 非 UTF-8 字节 → UnicodeDecodeError;深嵌套 → RecursionError,都不在
+    # JSONDecodeError 里(#1154 评审 P1),同样回 400。
+    except (json.JSONDecodeError, UnicodeDecodeError, RecursionError):
         raise HTTPException(400, "Request body must be valid JSON")
     if not isinstance(parsed, dict):
         raise HTTPException(400, "Request body must be a JSON object")
