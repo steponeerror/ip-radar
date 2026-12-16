@@ -49,8 +49,10 @@ are counted and skipped in harvest, with a one-line summary).
 CDN edge skip (P1-A ruling b1, docs repo decision-p1a.md): rows whose `ip`
 falls inside a cdn_edges publisher segment (combined `cdn_edges.csv`, two
 columns "network,publisher", no header) are skipped and counted — a shared
-CDN edge address is not the C2 landing spot (measured: 231 rows / 152 unique
-IPs, all Cloudflare). Judged on the `ip` column only; the `host` column
+CDN edge address is not the C2 landing spot (measured 2026-12-16, full CSV +
+repo segment table, 298 lines: 234 rows / 153 unique IPs, all Cloudflare —
+the earlier 231/152 figure was the hardcoded 14-segment scoping, superseded).
+Judged on the `ip` column only; the `host` column
 stays unread (red line intact). If the segment file is missing or empty the
 rows stay unfiltered with a WARNING — 缺表不丢整源证据(裁决 b1 定向):
 a missing table must not throw away the whole source's evidence (note:
@@ -108,8 +110,10 @@ NETLAS_MAP = {
 
 # ── CDN 边缘段跳过(P1-A 裁决 b1,decision-p1a.md)──
 # `host` 列是域名的行,`ip` 是域名当时解析出的地址;落在 Cloudflare 这类
-# 共享 CDN 官方边缘段里的地址不是 C2 落点(实测 231 行/152 个唯一 IP,
-# 全在 Cloudflare 段;p1a-edge-hits.md)。只按 `ip` 判,不读 `host`
+# 共享 CDN 官方边缘段里的地址不是 C2 落点(实测 2026-12-16 全量 CSV +
+# 仓内段表 298 行口径:234 行/153 个唯一 IP,全在 Cloudflare 段;
+# p1a-edge-hits.md;早前 231/152 是硬编码 14 段口径,已废弃)。只按
+# `ip` 判,不读 `host`
 # (红线不动),段表读 cdn_edges 的原始文件 cdn_edges.csv(两列
 # 「网段,出版商」、无表头)——照 _curated_infra「不查别源 LMDB」的规矩
 # 读原始文件。正式收数侧首个跨源读文件,缺文件当空表不报错的做法照
