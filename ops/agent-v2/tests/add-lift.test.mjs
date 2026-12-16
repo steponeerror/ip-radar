@@ -40,6 +40,7 @@ test("计数同步单源化(#1075 步骤 6):bump* 五函数退役;runLift 第 3 
     assert.ok(!src.includes(`function ${fn}`), `${fn} 应已退役`);
   assert.ok(src.includes("check_source_counts.py"), "runLift 第 3 步应调计数脚本");
   assert.ok(src.indexOf('edit("doc/MANUAL.md"') < src.indexOf('check_source_counts.py"), "--fix"'), "先插源表行后跑 --fix(顺序单源;锚第 3 步 exec 行,绕开头注提及)");
+  assert.ok(src.indexOf("render_readme_diagrams.mjs") > 0 && src.indexOf("render_readme_diagrams.mjs") < src.indexOf('check_source_counts.py"), "--fix"'), "示意图先重出再跑 --fix(#1075 修批 P1-2:SVG 生成物,--fix 只核不改)");
 });
 
 test("check_source_counts.py --fix(#1075 步骤 6):临时仓树加假源类,先补手册源表行再 --fix,四文档计数被改对", () => {
@@ -61,17 +62,30 @@ test("check_source_counts.py --fix(#1075 步骤 6):临时仓树加假源类,先�
     const row = "| zz_fake_test_src | [f](u) | fixture | |";
     for (const [rel, sections] of [["doc/MANUAL.md", MANUAL_SOURCE_SECTION_OF], ["doc/MANUAL.zh-CN.md", MANUAL_SOURCE_ZH_SECTION_OF]])
       fs.writeFileSync(path.join(root, rel), insertSourceRow(before[rel], sections.threat, row));
-    // 非登记槽位的行文/图字计数(通扫腿管,--fix 不碰):lift 里仍是人手,夹具里照真实加源样
-    // 预先 +1,让 --fix 一次跑绿(行文残留旧数时 --fix 退出 1 开「人手」清单,fail-closed)。
+    // 非登记槽位、也不在 lift 自动面的残留:README 管线图 alt 行文(通扫腿管,--fix 不碰,
+    // lift 里人手)——照真实加源样预先 +1,让 --fix 一次跑绿(残留旧数时 --fix 退出 1 开
+    // 「人手」清单,fail-closed)。README 行文句「keeps its N sources」「让这 N 个源」与
+    // 示意图字面量已入自动面(#1075 修批 P1-2:前者是槽位,后者 render 先重出),不再预改。
     const proseFix = (rel, pairs) => {
       let t = fs.readFileSync(path.join(root, rel), "utf8");
       for (const [a, b] of pairs) t = t.replaceAll(a, b);
       fs.writeFileSync(path.join(root, rel), t);
     };
-    proseFix("README.md", [["keeps its 77 sources alive", "keeps its 78 sources alive"], ["ingest: 77 public sources", "ingest: 78 public sources"]]);
-    proseFix("README.zh-CN.md", [["让这 77 个源一直可用", "让这 78 个源一直可用"]]);
-    proseFix("assets/diagrams/pipeline.svg", [["77 public sources", "78 public sources"]]);
-    proseFix("assets/diagrams/pipeline.zh-CN.svg", [["77 个", "78 个"]]);
+    proseFix("README.md", [["ingest: 77 public sources", "ingest: 78 public sources"]]);
+    // 示意图照 lift 第 3 步重出(修批 P1-2:render 吃 --json 派生数,OUT 指向夹具;
+    // SVG 是生成物,--fix 只核不改——不重出就红)
+    const countsJson = spawnSync("python3",
+      [path.join(REPO, "scripts", "check_source_counts.py"), "--json", "--root", root],
+      { encoding: "utf8", timeout: 120_000, maxBuffer: 32 * 1024 * 1024 });
+    assert.equal(countsJson.status, 0, countsJson.stderr);
+    fs.writeFileSync(path.join(root, "counts.json"), countsJson.stdout);
+    const rr = spawnSync(process.execPath,
+      [path.join(REPO, "scripts", "render_readme_diagrams.mjs"), "--counts", path.join(root, "counts.json")],
+      { encoding: "utf8", env: { ...process.env, IPRADAR_DIAGRAMS_OUT: path.join(root, "assets", "diagrams") },
+        timeout: 60_000, maxBuffer: 16 * 1024 * 1024 });
+    assert.equal(rr.status, 0, rr.stderr);
+    assert.ok(fs.readFileSync(path.join(root, "assets", "diagrams", "pipeline.svg"), "utf8").includes("78 public sources"),
+      "重出后的示意图吃新派生数");
     const runFix = () => spawnSync("python3", [path.join(REPO, "scripts", "check_source_counts.py"), "--fix", "--root", root],
       { encoding: "utf8", timeout: 120_000, maxBuffer: 32 * 1024 * 1024 });
     const r = runFix();
@@ -101,6 +115,10 @@ test("insertSourceRow:节内表尾插行;节缺席/无表=红", () => {
   assert.ok(out.includes("| mirage_feed | [m](u) | desc | |\n| sgb_blocklist | [g](u) | fleet | |"));
   assert.ok(!out.includes("| a | b | |\n| sgb_blocklist"), "geo 节不动");
   assert.throws(() => insertSourceRow(md, "No Such Section", "x"), /源表节缺席/);
+  // 重跑幂等(#1075 修批 P1-2):同名首格已在节内 → 原样返回,不再插(否则重跑 lift
+  // 会出现「源表里重复出现的源」,--fix 卡死)
+  const out2 = insertSourceRow(out, "Threat Reputation", "| sgb_blocklist | [g](u) | fleet | |");
+  assert.equal(out2, out, "同名行已在就不再插");
 });
 
 test("真手册附录钉面:三类节的源表行都能插进去(行落在该节最后一条表行之后;2026-12-07 README 重构把源表搬进手册附录)", () => {

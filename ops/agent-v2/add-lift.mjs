@@ -54,10 +54,14 @@ export function insertSourceRow(text, sectionTitle, row) {
   const lines = String(text).split("\n");
   const h = lines.findIndex((l) => l.trim() === `### ${sectionTitle}`);
   if (h < 0) throw new Error(`源表节缺席:### ${sectionTitle}`);
+  const stem = row.split("|")[1]?.trim();   // 首格=源名;已在节内 = 重跑不重复插(#1075 修批 P1-2)
   let last = -1;
   for (let i = h + 1; i < lines.length; i++) {
     if (lines[i].startsWith("###")) break;
-    if (lines[i].startsWith("|")) last = i;
+    if (lines[i].startsWith("|")) {
+      if (stem && lines[i].split("|")[1]?.trim() === stem) return String(text);
+      last = i;
+    }
   }
   if (last < 0) throw new Error(`源表节 ### ${sectionTitle} 无表格行`);
   lines.splice(last + 1, 0, row);
@@ -396,10 +400,8 @@ export async function runLift({ sandbox, roundDir, fleetRoot, devRoot, python, s
   // 3. 文档计数与源表(#1075 步骤 6:计数同步单源化——原四个 bump* +1 函数退役,改调
   //    scripts/check_source_counts.py --fix(读数口径单源,顺带把替代文字/GLOSSARY/social-preview/
   //    wazuh/fail2ban 这些以前靠人手的十来处一起改)。顺序=先插手册附录源表行再跑 --fix:
-  //    计数脚本核「源表名单与登记表一致」,缺行时 --fix 直接红;--fix 幂等(改到派生值,非 +1)。
-  //    --fix 红时开「人手」清单退出 1(fail-closed):残留的是登记槽位之外的行文/图字计数
-  //    (README 行文句、两张示意图 <text>,后者 python3 scripts/render_readme_diagrams.mjs 重出)——
-  //    这类面 bump* 时代也是人手改;人改完后重跑本脚本,只有 CHANGELOG 条目会再插一次(见 2b 注)。
+  //    计数脚本核「源表名单与登记表一致」,缺行时 --fix 直接红;--fix 幂等(改到派生值,非 +1;
+  //    #1075 修批 P1-2:源表行查重、示意图先重出——红了以后按提示重跑不再卡死)。
   const edit = (rel, fn, what) => {
     applyEdit(path.join(sandbox, rel), fn); // 落盘次序单源:fn 先算完才写,抛错=不写(applyEdit)
     log(`[lift] ${what}: ${rel}`);
@@ -409,13 +411,18 @@ export async function runLift({ sandbox, roundDir, fleetRoot, devRoot, python, s
   const row = `| ${stem} | [${provider}](${dossier.url}) | ${contributes} | |`;
   edit("doc/MANUAL.md", (t) => insertSourceRow(t, MANUAL_SOURCE_SECTION_OF[added[0].category] ?? "Threat Reputation", row), "MANUAL 附录源表行");
   edit("doc/MANUAL.zh-CN.md", (t) => insertSourceRow(t, MANUAL_SOURCE_ZH_SECTION_OF[added[0].category] ?? "威胁信誉", row), "MANUAL.zh 附录源表行");
+  // 示意图先重出(#1075 修批 P1-2/SVG 是生成物,--fix 只核不改):render 自己调
+  // check_source_counts.py --json 取派生数,SPEC 占位符写回——先出图,--fix 的图腿才对得上。
+  await exec(process.execPath, [path.join(sandbox, "scripts", "render_readme_diagrams.mjs")],
+    { cwd: sandbox, timeout: 2 * 60_000, maxBuffer: 16 * 1024 * 1024 });
+  log(`[lift] 示意图重出(scripts/render_readme_diagrams.mjs,吃 --json 派生数)`);
   try {
     await exec(python, [path.join(sandbox, "scripts", "check_source_counts.py"), "--fix"],
       { cwd: sandbox, timeout: 5 * 60_000, maxBuffer: 32 * 1024 * 1024 });
-    log(`[lift] 文档计数同步(scripts/check_source_counts.py --fix): 16 槽位单源`);
+    log(`[lift] 文档计数同步(scripts/check_source_counts.py --fix): 登记槽位单源`);
   } catch (e) {
-    throw new LiftError("source-counts", `文档计数同步红(尾 40 行;残留=登记槽位外的行文/图字计数,人改后重跑本脚本,`
-      + `示意图字面量用 python3 scripts/render_readme_diagrams.mjs 重出):\n${tailOf(`${e.stdout ?? ""}\n${e.stderr ?? ""}`, 40)}`);
+    throw new LiftError("source-counts", `文档计数同步红(尾 40 行;残留=登记槽位外的行文/图字计数,人改后重跑本脚本——`
+      + `源表行与示意图已幂等/自动重出,只有 CHANGELOG 条目会再插一次,见 2b 注):\n${tailOf(`${e.stdout ?? ""}\n${e.stderr ?? ""}`, 40)}`);
   }
   const entries = changelogEntries({ source: stem, dossier, roundId, stats: { model_calls: stats9?.model_calls ?? 0, totalTokens: envelopeUsage(roundDir).totalTokens, cost: envelopeUsage(roundDir).cost, wall_s: stats9?.wall_s ?? 0 } });
   edit("doc/CHANGELOG.md", (t) => {
