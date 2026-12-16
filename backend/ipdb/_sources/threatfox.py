@@ -306,6 +306,7 @@ class ThreatFoxSource(Source):
                 accepted += 1
                 yield canonical, self._evidence(self._fields(row))
         logger.info(
-            "threatfox keys harvest: rows=%d accepted=%d rejected=%d top=%s",
+            # #1198 E:丢弃字段名与 ip 遍统一叫 dropped(原先叫 rejected)
+            "threatfox keys harvest: rows=%d accepted=%d dropped=%d top=%s",
             rows, accepted, sum(reasons.values()),
             ", ".join(f"{k}={v}" for k, v in reasons.most_common(3)) or "-")

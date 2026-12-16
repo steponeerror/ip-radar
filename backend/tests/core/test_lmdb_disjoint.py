@@ -159,3 +159,12 @@ def test_backfill_disjoint_skips_strkeys_base(tmp_path, capsys):
     backfill_disjoint(tmp_path)          # 修复前:ValueError 抛出
     assert "skipped-strkeys" in capsys.readouterr().out
     assert not (tmp_path / "cand.jsonl.strkeys.lmdb.disjoint").exists()
+
+    # #1198 D:同一目录再放一个最小的普通 IP 库——跳过必须是 continue,
+    # 写成 return 会把键库后面的普通库也一起放过(这里照常打 sidecar)。
+    plain_base, _ = _build(tmp_path, DISJOINT, name="plain")
+    (tmp_path / "plain.lmdb.disjoint").unlink()  # 抹掉 rebuild 写的 sidecar,逼 backfill 补写
+    backfill_disjoint(tmp_path)
+    out = capsys.readouterr().out
+    assert "skipped-strkeys" in out       # 键库仍跳过
+    assert "(written)" in out and "plain.lmdb" in out  # 普通库照常补齐
