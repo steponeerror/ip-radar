@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { ClassificationDetail } from "../api";
+import type { ClassificationDetail, HashRetentionRow } from "../api";
 import { verdictLabelKey, VERDICT_STYLE, localizeScannerLabel } from "./threatDisplay";
 import { useI18n } from "../i18n";
 
@@ -60,6 +60,18 @@ const TECHNIQUES_FOLD_KEYS: ReadonlyArray<readonly [string, string]> = [
   ["paths", "sourceDetail.honeypotPaths"],
 ];
 
+// 哈希留档(#1045 H4):判据只能是数据里有没有 extra.retention 这一块
+// (后端 _hashretention/_query.py apply_retention 只给哈希键的留档行塞;
+// IP 行的 extra 永远没有这个键,按数据键判,IP 行自然不受影响)。收窄规则:
+// 是对象且 retained === true 才算留档行;畸形值按缺席。
+function retentionOf(d: ClassificationDetail): HashRetentionRow | null {
+  const v = d.extra?.retention;
+  if (typeof v !== "object" || v === null) return null;
+  const rec = v as Record<string, unknown>;
+  if (rec.retained !== true) return null;
+  return rec as unknown as HashRetentionRow;
+}
+
 function nonEmptyStrings(v: unknown): string[] | null {
   if (!Array.isArray(v)) return null;
   const items = v.filter((x): x is string => typeof x === "string");
@@ -95,6 +107,7 @@ export function SourceDetailRow({ detail: d }: { detail: ClassificationDetail })
   const [showExtra, setShowExtra] = useState(false);
   const [showTechniques, setShowTechniques] = useState(false);
   const nativeChips: string[] = d.native_categories ?? [];
+  const retention = retentionOf(d);
   // honyport 行的 techniques 键由下方可读渲染接管,不进通用 extra 原始
   // JSON 折叠 —— 同一事实不双列(宁少算);键数照实少一。
   // ransomware_live 行的 group_* 键同理接管(#1017,见上方 RANSOMWARELIVE
@@ -102,7 +115,11 @@ export function SourceDetailRow({ detail: d }: { detail: ClassificationDetail })
   const extraKeys = d.extra
     ? Object.keys(d.extra).filter(
         (k) => !(d.source === HONYPORT && k === "techniques")
-          && !(d.source === RANSOMWARELIVE && RANSOMWARELIVE_GROUP_KEYS.includes(k)))
+          && !(d.source === RANSOMWARELIVE && RANSOMWARELIVE_GROUP_KEYS.includes(k))
+          // 哈希留档块(#1045 H4)由上方可读渲染接管,不进通用 extra 原始
+          // JSON 折叠 —— 同一事实不双列(宁少算);只有真判成留档行的
+          // retention 键才接管,别的源同名异形键照旧进折叠。
+          && !(k === "retention" && retention !== null))
     : [];
   const hasExtra = extraKeys.length > 0;
   const hasTags = !!(d.tags && d.tags.length > 0);
@@ -157,6 +174,23 @@ export function SourceDetailRow({ detail: d }: { detail: ClassificationDetail })
         )}
         {d.last_seen && (
           <span className="text-muted-foreground ml-1">last {fmtDate(d.last_seen)}</span>
+        )}
+        {/* 哈希留档(#1045 H4,设计稿 §4.5):内联在首行 last_seen 之后,徽标
+            色沿用同文件 :150 原生分类芯片已过对比度门的 sky 套("text-sky-300"
+            + ring-sky-500/30);超过 5 年的 amber-400 出处 = ClassificationBlock
+            存档徽标(amber-500/90 浅色 2.73:1 不过线,amber-400 双轨过 4.5:1)。*/}
+        {retention && (
+          <span className="ml-1 rounded px-1 py-px text-sky-300 ring-1 ring-sky-500/30">
+            {t("hashConclusion.retained")}
+          </span>
+        )}
+        {retention && typeof retention.last_listed === "string" && retention.last_listed && (
+          <span className="text-muted-foreground ml-1">{t("hashConclusion.lastListed", { date: fmtDate(retention.last_listed) })}</span>
+        )}
+        {retention?.over_5y === true && (
+          <span className="ml-1 rounded px-1 py-px text-amber-400 ring-1 ring-amber-500/30">
+            {t("hashConclusion.overFiveYears")}
+          </span>
         )}
       </div>
 

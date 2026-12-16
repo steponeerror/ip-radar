@@ -2,5 +2,5 @@
   "status": "skip",
   "round_id": "2026-12-05-1900-health",
   "generated_at": "2026-12-05T19:01:40.102Z",
-  "reason": "IP_RADAR_SAME_START_AUDIT 未开(缺省关;生产 cron 显式开,#479 乙)"
+  "reason": "IP_RADAR_SAME_START_AUDIT 未设(缺省关;生产 compose override 显式开,#479 乙 / #1127)"
 }
