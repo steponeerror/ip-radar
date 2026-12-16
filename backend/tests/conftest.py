@@ -34,7 +34,8 @@ from fastapi.testclient import TestClient
 # tests/source_infra/test_batched_write_mode_guard.py)从测试文件位置向上找真目录,
 # 不依赖本变量,不受影响。症状层兜底(#999/PR #1158 对小纪元跳过)不动。
 _AMBIENT_IP_RADAR_DATA_DIR = os.environ.get("IP_RADAR_DATA_DIR")
-if os.environ.get("IP_RADAR_ACCEPT_REAL_DATA") == "1":
+_ACCEPT_REAL_DATA = os.environ.get("IP_RADAR_ACCEPT_REAL_DATA") == "1"
+if _ACCEPT_REAL_DATA:
     warnings.warn(
         "IP_RADAR_ACCEPT_REAL_DATA=1:测试进程的注册表指向环境给的数据目录"
         f"({_AMBIENT_IP_RADAR_DATA_DIR or '<backend>/data 缺省'}),"
@@ -171,6 +172,10 @@ def _real_data_dir_inventory_check(request):
             lines.append(
                 "  本机同时有服务或脚本在写这个目录时也会红,"
                 "先看改动的是不是真实的源文件和纪元(#1151)。")
+            if _ACCEPT_REAL_DATA:
+                lines.append(
+                    "  本会话设了 IP_RADAR_ACCEPT_REAL_DATA=1,"
+                    "运行记录文件被写属预期,按设计必红。")
             raise AssertionError("\n".join(lines))
 
 
