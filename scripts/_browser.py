@@ -165,6 +165,22 @@ class Element:
 
     def hover(self, timeout: Optional[int] = None) -> None:
         # 对应 Playwright locator.hover;Vibium Element.hover。
+        try:
+            self._wait_norm(self._vib.hover, timeout=timeout)
+            return
+        except _vibium.TimeoutError as exc:
+            if "element is obscured" not in str(exc):
+                raise
+        # 遮挡纠正滚动(#1124 第二刀诊断轮 diagnosis-slice2-hover.md §一.6):
+        # 元素可见但被固定浮层(如页脚 33px 固定状态栏)盖住时,Vibium 的
+        # hit-target 检查直接报 "receivesEvents check failed — element is
+        # obscured";Playwright 的重试循环会滚动页面把元素挪出遮挡带再悬停。
+        # 这里镜像 Playwright:把元素中心滚到视口竖直中点后重试一次,仍败
+        # 则按原样抛 TimeoutError。
+        bb = self._vib.bounding_box()
+        vp = self._page.evaluate("() => ({h: innerHeight, y: scrollY})")
+        center_doc = vp["y"] + bb.y + bb.height / 2
+        self._page.evaluate(f"() => scrollTo(0, {int(center_doc - vp['h'] / 2)})")
         self._wait_norm(self._vib.hover, timeout=timeout)
 
     def fill(self, value: str, timeout: Optional[int] = None) -> None:

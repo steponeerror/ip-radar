@@ -738,3 +738,79 @@ def test_wait_for_text_hidden_only_keeps_polling_to_timeout(env):
         page = b.new_page()
         with pytest.raises(TE, match="hidden target"):
             page.wait_for_text("hidden target", timeout=300)
+
+
+def _obscured_element(env, scroll_state):
+    """遮挡重试测试的双料假件:首次 hover 报 obscured,纠正滚动后重试成功。
+    scroll_state 是可变 dict,假 Page.evaluate 从这里回视口状态并记录 scrollTo。"""
+    fp, browser, launcher = env
+    TE = _browser._vibium.TimeoutError
+
+    class BBox:
+        x, y, width, height = 159.0, 876.0, 42.0, 24.0
+
+    class ObscuredEl(FakeEl):
+        def __init__(self):
+            super().__init__("查看")
+            self.hover_calls = 0
+
+        def bounding_box(self):
+            return BBox()
+
+        def hover(self, timeout=None):
+            self.hover_calls += 1
+            if self.hover_calls == 1:
+                raise TE("timeout after 3s: receivesEvents check failed "
+                         "— element is obscured")
+
+    class RescuePage(FakePage):
+        def evaluate(self, expr):
+            fp.evals.append(expr)
+            if "innerHeight" in expr:
+                return {"h": 900, "y": 669}
+            scroll_state.append(expr)
+            return None
+
+    el = ObscuredEl()
+    fp._els = [el]
+    # 页面真身换成会答视口/记录滚动的 RescuePage
+    browser._page = RescuePage.__new__(RescuePage)
+    browser._page.__dict__.update(fp.__dict__)
+    return el, scroll_state
+
+
+def test_element_hover_obscured_rescues_scroll_then_retries(env):
+    # 遮挡 → 纠正滚动(元素中心滚到视口中点)→ 重试成功
+    # (#1124 第二刀诊断轮 diagnosis-slice2-hover.md §一.6 的垫层修法)。
+    fp, browser, launcher = env
+    scrolls: list = []
+    el, scrolls = _obscured_element(env, scrolls)
+    with sync_playwright() as p:
+        b = p.chromium.launch()
+        page = b.new_page()
+        page.locator("#btn").first.hover(timeout=3000)
+    assert el.hover_calls == 2
+    # 元素中心文档坐标 = 669 + (876 + 24/2) = 1557;视口 900 → 目标 1107
+    assert scrolls == ["(() => scrollTo(0, 1107))()"]
+
+
+def test_element_hover_non_obscured_timeout_no_rescue(env):
+    # 非 obscured 的超时(元素等不到)原样抛,不做纠正滚动。
+    fp, browser, launcher = env
+    TE = _browser._vibium.TimeoutError
+    scrolls: list = []
+
+    class GoneEl(FakeEl):
+        def hover(self, timeout=None):
+            raise TE("timeout after 3s: waiting for element")
+
+        def bounding_box(self):
+            raise AssertionError("bounding_box 不应被调用")
+
+    fp._els = [GoneEl()]
+    with sync_playwright() as p:
+        b = p.chromium.launch()
+        page = b.new_page()
+        with pytest.raises(TE, match="waiting for element"):
+            page.locator("#btn").first.hover(timeout=3000)
+    assert scrolls == []
