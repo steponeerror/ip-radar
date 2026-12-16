@@ -626,4 +626,4 @@ docker compose up -d --build ipradar
 
 ### 域名后缀
 
-- **公共后缀表(Public Suffix List)** — [publicsuffix.org](https://publicsuffix.org/list/public_suffix_list.dat),用于注册域计算。仓内随附文件(`backend/ipdb/_data/public_suffix_list.dat`)按 [Mozilla Public License 2.0](https://www.mozilla.org/en-US/MPL/2.0/) 逐字节原样分发、文件头许可声明保留不动,且只从 publicsuffix.org 取原文件。想先审一遍新版再决定是否更新,跑 `python scripts/psl_update_check.py`——它只打印新旧版本行、规则数差与新增/删除规则,不动仓内文件 (#994)。
+- **公共后缀列表(Public Suffix List)** — [publicsuffix.org](https://publicsuffix.org/list/public_suffix_list.dat),用于主域名计算。仓内随附文件(`backend/ipdb/_data/public_suffix_list.dat`)按 [Mozilla Public License 2.0](https://www.mozilla.org/en-US/MPL/2.0/) 逐字节原样分发、文件头许可声明保留不动,且只从 publicsuffix.org 取原文件。想先审一遍新版再决定是否更新,跑 `python scripts/psl_update_check.py`——它只打印新旧版本行、规则数差与新增/删除规则,不动仓内文件 (#994)。
