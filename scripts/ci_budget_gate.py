@@ -24,7 +24,7 @@ BUDGET_DEFAULT_SECONDS = 600
 
 
 def _load_jobs(ci_yml_text: str) -> dict:
-    import yaml  # PyYAML:runner 与本机都有
+    import yaml  # PyYAML:CI 由 ci_budget job 的安装步供给(toolcache python 不自带);本机由 venv/系统包供给
 
     return yaml.safe_load(ci_yml_text).get("jobs") or {}
 

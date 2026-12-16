@@ -549,10 +549,13 @@ jobs:
       CI_BUDGET_SECONDS: "600"
     steps:
       - uses: actions/checkout@v4
-      # 不赌 runner 系统 python 恰好带 PyYAML(#1225 评审 P2-3);脚本只依赖 PyYAML。
+      # setup-python 的 toolcache 解释器只带 pip/setuptools/wheel,不带 PyYAML(#1225
+      # 评审 P0 复核:仓里其余 setup-python 后面都有装包步,这里也不能省);版本钉
+      # constraints 同款。
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - run: python -m pip install "PyYAML==6.0.4"
       - name: Compare critical path against duration budget
         env:
           GH_TOKEN: ${{ github.token }}
