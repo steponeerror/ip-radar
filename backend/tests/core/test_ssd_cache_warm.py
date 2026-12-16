@@ -546,14 +546,14 @@ def test_startup_round_keeps_pending_requests_when_read_raises(
         raise RuntimeError("v4_data_files blew up")
 
     monkeypatch.setattr(warm, "v4_data_files", boom)
-    # 直接调 _startup_round:夹具前置的 warm.stop() 会置位旧事件,换新的,
-    # 否则走叫停分支提前 return,测不到读盘。
-    monkeypatch.setattr(warm, "_stop_ev", threading.Event())
+    # 直接调 _startup_round:夹具前置的 warm.stop() 会置位旧事件,注入
+    # 新的叫停事件(stop_event 参数),否则走叫停分支提前 return,测不到读盘。
+    fresh_stop = threading.Event()
     warm.request_round(full=True)
     try:
         with caplog.at_level(logging.INFO, logger="ipdb._warm"):
             with pytest.raises(RuntimeError):
-                warm._startup_round()
+                warm._startup_round(stop_event=fresh_stop)
         with warm._pending_lock:
             assert warm._pending_full, "整读抛错不该丢掉等待期间的请求"
     finally:
