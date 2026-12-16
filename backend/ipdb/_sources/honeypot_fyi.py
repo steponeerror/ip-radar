@@ -57,6 +57,8 @@ class HoneypotFyiSource(Source):
     classification_type = "blacklist"
     verdict = "malicious"
     stale_days = 1                       # 日更(researcher 2026-11-17: last-modified 当日 00:02 GMT)
+    # #1169:上游每天 00:02 UTC 发布一次,声明刷新周期后一天只刷一次
+    refresh_period_h = 24
     reliability = 0.60                   # sensor-sourced 蜜罐舰队(siberkapan 同档;无 knock_knock 式公开检测代码)
     authoritative_for = ()               # corroboration only(SM-F1)
     provenance_tier = "A"                # A=官方一手(S21):honeypot.fyi 运营方自有舰队直接发布

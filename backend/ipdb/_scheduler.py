@@ -55,7 +55,8 @@ REFRESH_GUARD = 3600
 SCHEDULING_SPECIAL_CASES: dict[str, tuple[str, str]] = {
     # 12h 槽网格 + sha256(源名) 确定性偏移（_slot_of/_due_at）
     "slot-grid": ("ipdb/_scheduler.py", "SLOT_GRID = 43200"),
-    # 日更档（stale_days<=1）period=12h，一天两刷（_period_of）
+    # 日更档（stale_days<=1）没声明刷新周期的 period=12h，一天两刷（_period_of；
+    # 声明了 refresh_period_h 的按声明周期排期，见下 refresh-period-override）
     "daily-double-refresh": ("ipdb/_scheduler.py", "stale_days <= 1"),
     # 到期线回拨 1h 护栏，吸收槽位触发→mtime 落地滞后（_due_at）
     "refresh-guard": ("ipdb/_scheduler.py", "REFRESH_GUARD = 3600"),
@@ -88,6 +89,11 @@ SCHEDULING_SPECIAL_CASES: dict[str, tuple[str, str]] = {
     # 源任务(downloading/loading)与已出队尚未翻态的 _dispatched 集合,
     # queued/throttled 排队中的不算——worker 停摆谓词不变,排队任务
     # 不出队;出队登记与占道判定同在 _queue_cv 上互斥
+    # 另一条特例——日更档源声明刷新周期后一天一刷(工单 #1169):声明了
+    # refresh_period_h 的源按声明周期排期(_period_of/_due_at 声明分支),
+    # 没声明的日更源维持一天两刷不变
+    "refresh-period-override":
+        ("ipdb/_scheduler.py", "refresh_period_h is not None"),
     "ops-lane-yield-queued":
         ("ipdb/_tasks.py", "TASK_STATES_RUNNING_SOURCE"),
 }
@@ -98,12 +104,29 @@ def _slot_of(name: str) -> int:
     return int(hashlib.sha256(name.encode()).hexdigest()[:8], 16) % SLOT_GRID
 
 
-def _period_of(stale_days: int) -> int:
-    """Tier period: daily (stale_days<=1) → 12h (twice a day); else stale_days days."""
+def _period_of(stale_days: int,
+               refresh_period_h: int | None = None) -> int:
+    """Tier period: daily (stale_days<=1) → 12h (twice a day); else stale_days days.
+
+    #1169: a source may declare ``refresh_period_h`` (its upstream publishes
+    once a day, so the second daily slot re-downloads the same file). A
+    declared period wins over the stale_days tier; the ``stale_days <= 1``
+    tier below stays for undeclared sources (daily-double-refresh special
+    case keeps grepping it). Only multiples of the 12h grid ≥ 24h are
+    accepted: due times must land on the slot grid — 18h would silently
+    collapse to a 12h cycle.
+    """
+    if refresh_period_h is not None:
+        if refresh_period_h < 24 or refresh_period_h % 12:
+            raise ValueError(
+                f"refresh_period_h must be a multiple of 12h and >= 24, "
+                f"got {refresh_period_h}")
+        return refresh_period_h * 3600
     return SLOT_GRID if stale_days <= 1 else stale_days * 86400
 
 
-def _due_at(name: str, mtime: float, stale_days: int) -> float:
+def _due_at(name: str, mtime: float, stale_days: int,
+            refresh_period_h: int | None = None) -> float:
     """First slot strictly after (mtime + period - guard [- lead]).
 
     The guard absorbs slot-fire→mtime lag. Without it, mtime always trails the
@@ -124,7 +147,7 @@ def _due_at(name: str, mtime: float, stale_days: int) -> float:
     leaves every scan overdue (refresh storm).
     """
     slot = _slot_of(name)
-    period = _period_of(stale_days)
+    period = _period_of(stale_days, refresh_period_h)
     # #398(2026-11-22 判例):周期>12h 档目标槽位提前一整格——槽位网格+排队下载延迟
     # (964MB 小机内存阀门排队,实测常见>1h)使实际周期滑到 7.5d,越过 7.0d stale
     # 告警线,每周期必抖一轮告警+恢复。提前一格:延迟≤guard 档周期≈6.5d(余量≈11h);
@@ -132,8 +155,22 @@ def _due_at(name: str, mtime: float, stale_days: int) -> float:
     # 严格 age>线,最坏相位仍不触发(#398 评审手算);残余=轮间延迟上升(增量>30min
     # 扫描步长)偶发单轮告警,已裁接受,观察窗盯 1-3h 延迟带。
     # 日更档(period=12h=网格)不适用:提前一格=恒到期刷新风暴。
+    # #1169: a DECLARED period longer than the grid drops the #398 lead and
+    # widens the guard to a full slot instead: deadline = mtime + period −
+    # SLOT_GRID. Hand-calc (24h tier): if last cycle's file lands within 12h
+    # of its slot, the next deadline = that mtime + 12h, so the first slot
+    # strictly after it is exactly the same slot next day → a stable 24h
+    # beat. A lag >12h pushes the next due to +36h, and the round after
+    # returns to 24h (self-healing, no drift accumulation). The fixed slot
+    # is whichever the last successful refresh before the change landed in.
+    # The undeclared path keeps the #398 formula byte-for-byte below
+    # (weekly-slot-lead special case keeps grepping it).
+    declared = refresh_period_h is not None
     lead = SLOT_GRID if period > SLOT_GRID else 0
-    deadline = mtime + period - lead - REFRESH_GUARD
+    if declared and period > SLOT_GRID:
+        deadline = mtime + period - SLOT_GRID
+    else:
+        deadline = mtime + period - lead - REFRESH_GUARD
     first_slot = (deadline // SLOT_GRID) * SLOT_GRID + slot
     if first_slot <= deadline:
         first_slot += SLOT_GRID
@@ -303,7 +340,8 @@ class RefreshScheduler:
                     # 2026-10-02 §2.3); the backoff gate above paces it.
                     mtime = self._read_mtime(source)
                     if mtime is not None and now < _due_at(
-                            name, mtime, source.stale_days):
+                            name, mtime, source.stale_days,
+                            getattr(source, "refresh_period_h", None)):
                         continue
                 elif partial is None:
                     # needs_rebuild 立即车道(2026-10-14 收敛批):raw 已最新
@@ -358,6 +396,10 @@ class RefreshScheduler:
                     # #371:当次失败原因随快照交给告警渲染(缺省 "" = 旧行
                     # 无原因段,位等价);只加键,既有键名不动。
                     "fail_error": b.error if b is not None else "",
+                    # #1169:声明刷新周期随快照交给告警侧(stale 线抬到
+                    # 2×周期);缺省 None = 旧快照形态,位等价
+                    "refresh_period_h":
+                        getattr(source, "refresh_period_h", None),
                     # OL-4:epoch 损坏不得静默缺席——ptr 在(库已建成)而
                     # reader None(load 抛)即降级告警;不触发自动 rebuild(人裁)
                     "reader_error": ptr is not None and ptr.exists()
