@@ -85,7 +85,7 @@ test("健康轮新段序+三档结论:不用管 + 抑制老问题逐条 + 查了
   assert.match(rep, /锚巡检\(33 个答案已知的地段\):全部正常/);
   // 没做的检查:人话句进正文、原始 reason 进「(原因原文:…)」尾注(#961 评审 P2-6);
   // 门全过句不在本段(#961 修批第 5 条挪 ## 门首行)
-  assert.match(rep, /SAME_START_AUDIT:这轮没开\(开关缺省关,生产定时任务里才开\)。不影响本轮结论。\(原因原文:IP_RADAR_SAME_START_AUDIT 未开\(缺省关;生产 cron 显式开,#479 乙\)\)/);
+  assert.match(rep, /SAME_START_AUDIT:同起点审计未开:IP_RADAR_SAME_START_AUDIT 未设;生产应在 compose 里设 1,#479 乙 \/ #1127\(原因原文:IP_RADAR_SAME_START_AUDIT 未设\(缺省关;生产 compose override 显式开,#479 乙 \/ #1127\)\)/); // #1127:warning 点名开关与开法
   const notDoneSec = rep.slice(rep.indexOf("## 没做的检查"), rep.indexOf("## 成本"));
   assert.ok(!notDoneSec.includes("门全过"), "「门全过」不在「没做的检查」段");
   // 成本一行(spec §1.5;#961 修批第 6 条人话耗时)
