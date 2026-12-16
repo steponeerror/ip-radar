@@ -24,6 +24,12 @@ from pathlib import Path
 from ipdb._registry import sources
 from ipdb._sources._base import _BATCHED_DICTIONARY_ALLOWLIST
 
+# 主库键数低于此值的纪元视为「测试样本纪元」(#999):全量里某测试经注册表
+# 把 2-4 键小样本纪元写进真 backend/data,小样本 payloads/键数比值天然
+# ≈100%,撞穿规则③ 1% 复评线。与
+# tests/sources/test_dedup_ratio_inline_gate.py 的 MIN_MAIN_KEYS 同口径。
+MIN_MAIN_KEYS = 1000
+
 
 def test_batched_sources_are_inline_or_allowlisted() -> None:
     """规则①:凡 rebuild_write_mode == "batched" 的源,必须内联布局
@@ -72,20 +78,36 @@ def _real_data_dir() -> Path | None:
     return None
 
 
-def test_allowlisted_dictionary_sources_payloads_ratio_within_budget() -> None:
-    """规则③(#704 修批 S2,复评条件机检;2026-12-01 主会话裁定改比值
-    口径):名单成员的现役纪元 payloads 条数/主库键数 ≤ 1%——膨胀由
-    payloads 占比决定而非绝对数(seal-compact §2:netua 31% / sfs 97%
-    / iptoasn 100% 都膨胀,ip2proxy 0.007% 不膨胀)。v4/v6 两族各自
-    算,空族跳过;本地无现役纪元自动跳过(CI 无真数据 → skip)。
-    读数定案两条矛盾:现役纪元 6,374 条 = 0.20%(2026-09-29 旧载荷
-    schema 时代建的),当前代码全新重建回落 212 条 = 0.007%(2026-12-01
-    修批重跑实测),两者都过线——旧的「>1,000 条」绝对数线被纪元时代
-    搅动,弃用。"""
-    data_dir = _real_data_dir()
-    if data_dir is None:
-        pytest.skip("本地没有可算的真实纪元(backend/data 无 .ptr)——"
-                    "payloads 占比无从量起,跳过")
+def test_tiny_test_sample_epochs_are_skipped(tmp_path) -> None:
+    """#999 回归钉:测试大小的小样本纪元(2 键,2 条载荷)不得触发规则③
+    复评线——小样本 payloads/键数天然 100%,旧写法直接 AssertionError
+    (全量偶红根因,见 MIN_MAIN_KEYS 注释)。"""
+    by_name = {src.name: src for src in sources()}
+    base_name = by_name["ip2proxy"]._lmdb_base.name
+    epoch = tmp_path / f"{base_name}.1"
+    epoch.mkdir()
+    env = lmdb.open(str(epoch), map_size=1 << 20, subdir=True, max_dbs=8)
+    pay = env.open_db(b"payloads")
+    import struct
+    with env.begin(write=True) as txn:
+        for i in range(2):
+            txn.put(struct.pack(">I", 0x0A000001 + i),
+                    b'[0,{"_net":"10.0.0.1"}]')
+            txn.put(struct.pack(">Q", i), b'{"_net":"10.0.0.1"}', db=pay)
+    env.close()
+    (tmp_path / f"{base_name}.ptr").write_text("1\n")
+
+    violations = _allowlist_ratio_violations(tmp_path)
+    assert violations == [], ("小样本纪元(键数 < "
+                              f"{MIN_MAIN_KEYS})被当成真纪元量占比:{violations}")
+
+
+def _allowlist_ratio_violations(data_dir: Path) -> list[str]:
+    """规则③比值计算(从 test_allowlisted_dictionary_sources_payloads_
+    ratio_within_budget 拆出,#999:小样本纪元回归钉要能对 tmp 目录单独
+    断言)。名单成员的现役纪元 payloads 条数/主库键数 > 1% 即记一条;
+    键数 < MIN_MAIN_KEYS 的纪元视为疑似测试样本纪元,跳过不量(#999)。"""
+    violations: list[str] = []
     by_name = {src.name: src for src in sources()}
     for name in sorted(_BATCHED_DICTIONARY_ALLOWLIST):
         src = by_name.get(name)
@@ -106,10 +128,11 @@ def test_allowlisted_dictionary_sources_payloads_ratio_within_budget() -> None:
                 try:
                     pay = env.open_db(b"payloads", create=False)
                 except lmdb.NotFoundError:
-                    raise AssertionError(
+                    violations.append(
                         f"{name} {fam} 纪元 {epoch} 无 payloads 库"
                         f"(内联形态,名单与数据漂移)"
                     )
+                    continue
                 with env.begin() as txn:
                     payloads_n = txn.stat(db=pay)["entries"]
                 # 主库 entries 含 payloads 描述符键,减 1 即纯数据键数
@@ -117,11 +140,32 @@ def test_allowlisted_dictionary_sources_payloads_ratio_within_budget() -> None:
                 keys = env.stat()["entries"] - 1
             finally:
                 env.close()
-            if keys <= 0:
-                continue             # 空族(如 ip2proxy v6):无键不算比值
+            if keys < MIN_MAIN_KEYS:
+                continue             # 空族(如 ip2proxy v6)或疑似测试样本
+                                     # 纪元(#999):键数太小不算比值
             ratio = payloads_n / keys
-            assert ratio <= 0.01, (
-                f"{name} {fam} payloads={payloads_n}/keys={keys}="
-                f"{ratio:.2%} (limit 1%) —— 膨胀复评线触发,"
-                f"重新量产物尺寸再决定去留(见 _sources/_base.py 名单注释)"
-            )
+            if ratio > 0.01:
+                violations.append(
+                    f"{name} {fam} payloads={payloads_n}/keys={keys}="
+                    f"{ratio:.2%} (limit 1%) —— 膨胀复评线触发,"
+                    f"重新量产物尺寸再决定去留(见 _sources/_base.py 名单注释)"
+                )
+    return violations
+
+
+def test_allowlisted_dictionary_sources_payloads_ratio_within_budget() -> None:
+    """规则③(#704 修批 S2,复评条件机检;2026-12-01 主会话裁定改比值
+    口径):名单成员的现役纪元 payloads 条数/主库键数 ≤ 1%——膨胀由
+    payloads 占比决定而非绝对数(seal-compact §2:netua 31% / sfs 97%
+    / iptoasn 100% 都膨胀,ip2proxy 0.007% 不膨胀)。v4/v6 两族各自
+    算,空族跳过;本地无现役纪元自动跳过(CI 无真数据 → skip)。
+    读数定案两条矛盾:现役纪元 6,374 条 = 0.20%(2026-09-29 旧载荷
+    schema 时代建的),当前代码全新重建回落 212 条 = 0.007%(2026-12-01
+    修批重跑实测),两者都过线——旧的「>1,000 条」绝对数线被纪元时代
+    搅动,弃用。"""
+    data_dir = _real_data_dir()
+    if data_dir is None:
+        pytest.skip("本地没有可算的真实纪元(backend/data 无 .ptr)——"
+                    "payloads 占比无从量起,跳过")
+    violations = _allowlist_ratio_violations(data_dir)
+    assert not violations, "\n".join(violations)

@@ -21,6 +21,11 @@ import pytest
 lmdb = pytest.importorskip("lmdb")
 
 DEDUP_GATE = 0.9
+# 主库键数低于此值的纪元视为「测试样本纪元」(#999,2026-12-16 全量偶红
+# 根因:全量里某测试经注册表把 2-4 键小样本纪元写进真 backend/data,小样本
+# 载荷行行唯一,去重率/payloads 占比天然 ≈100%,撞穿两条门)。真实纪元最小
+# 也是十万键级,与测试样本差 5 个数量级,阈值极稳。
+MIN_MAIN_KEYS = 1000
 # 去重率过线的源必须开内联(行为绑定见 test_required_inline_sources_are_inline)。
 # 实测读数(2026-11-30 主检出真实纪元,dedup_table.py 同口径,真身见上):
 # ipinfo_lite ≈1.000、cn_isp ≈1.011、dataplane 0.935/0.952、
@@ -114,8 +119,9 @@ def _gate_findings(data_dir: Path) -> tuple[list[str], list[str]]:
     for pattern in ("*.lmdb.ptr", "*.lmdb6.ptr", "*.v6.lmdb.ptr"):
         for ptr in sorted(data_dir.glob(pattern)):
             name, ratio, keys = _epoch_ratio(data_dir, ptr)
-            if keys <= 0:
-                continue                       # 空纪元:无键,比率无意义
+            if keys < MIN_MAIN_KEYS:
+                continue                       # 空纪元或疑似测试样本纪元(#999):
+                                               # 键数太小,比率无意义且会撞穿门
             if ratio is None:
                 inline_seen.add(name)          # 已内联的纪元不参与过线判定
             else:
@@ -135,6 +141,42 @@ def _gate_findings(data_dir: Path) -> tuple[list[str], list[str]]:
                          "草案 §1)")
     stale = sorted((PENDING_DECISION & seen_sources) - over_gate)
     return offenders, stale
+
+
+def test_tiny_test_sample_epochs_are_skipped(tmp_path):
+    """#999 回归钉:测试大小的小样本纪元(2 键字典化 + 2 键内联)不得
+    参与比值/名册判定——小样本载荷行行唯一,去重率天然 ≈1.0,旧写法会
+    产出 offender(全量偶红根因,见 MIN_MAIN_KEYS 注释)。夹具写法与
+    test_partial_local_samples_do_not_falsely_flag_roster 同款。"""
+    import struct
+
+    epoch = tmp_path / "ip2proxy_px2.csv.lmdb.1"
+    epoch.mkdir()
+    env = lmdb.open(str(epoch), map_size=1 << 20, subdir=True, max_dbs=8)
+    pay = env.open_db(b"payloads")
+    with env.begin(write=True) as txn:
+        for i in range(2):
+            txn.put(struct.pack(">I", 0x0A000001 + i),
+                    b'[0,{"_net":"10.0.0.1"}]')
+            txn.put(struct.pack(">Q", i), b'{"_net":"10.0.0.1"}', db=pay)
+    env.close()
+    (tmp_path / "ip2proxy_px2.csv.lmdb.ptr").write_text("1\n")
+
+    epoch6 = tmp_path / "firehol.lmdb.1"
+    epoch6.mkdir()
+    env6 = lmdb.open(str(epoch6), map_size=1 << 20, subdir=True)
+    with env6.begin(write=True) as txn6:
+        txn6.put(struct.pack(">I", 0x0A000001), b'[0,{"k":1}]')
+    env6.close()
+    (tmp_path / "firehol.lmdb.ptr").write_text("1\n")
+
+    offenders, stale = _gate_findings(tmp_path)
+    assert offenders == [], ("小样本纪元(键数 < "
+                             f"{MIN_MAIN_KEYS})被当成真纪元参与比值判定:"
+                             f"{offenders}")
+    assert stale == []
+    assert _gate_findings_seen_empty(tmp_path), (
+        "小样本纪元应视同「无可算纪元」,主用例的 skip 判据未跟上阈值")
 
 
 def test_sources_above_dedup_gate_are_inline_or_exempt():
@@ -162,7 +204,7 @@ def _gate_findings_seen_empty(data_dir: Path) -> bool:
     for pattern in ("*.lmdb.ptr", "*.lmdb6.ptr", "*.v6.lmdb.ptr"):
         for ptr in sorted(data_dir.glob(pattern)):
             _, _, keys = _epoch_ratio(data_dir, ptr)
-            if keys > 0:
+            if keys >= MIN_MAIN_KEYS:          # 同 _gate_findings 下限(#999)
                 return False
     return True
 
