@@ -6,7 +6,7 @@ import {
   type OpsItem, type OpsItemDecision,
 } from "../api";
 import { opsErrorText } from "./opsErrorText";
-import { relTime } from "./opsTable";
+import { itemCreatedTime } from "./opsTable";
 import { SectionHead } from "./OpsSectionHead";
 import { useArrivalNow } from "./useArrivalNow";
 
@@ -18,6 +18,10 @@ import { useArrivalNow } from "./useArrivalNow";
 // 是同一份状态);点完行即时移除(裁完即消)+ 弹提示(role=status)+
 // onDecided 通知横幅重拉。旧四键(同意/修改/忽略/稍后)不做——所有者裁的
 // 卡片两键就是全部;review 接口保留不显示(#739 §7 不做清单)。
+//
+// #1218 痛点4:条目时间从 id 日期前缀派生创建日(mtime 会被迁机/批量重写
+// 整体刷掉,_ops_items.py:443 已知问题,前端消费侧改口径);>30 天显绝对
+// 日期,≤30 天相对时间。
 
 // 本地日期(mono 数据面 YYYY-MM-DD;wake_at 归一 UTC 由响应携带,title 侧
 // 不另挂——观察截止日本身就是人话结论,原始 ISO 在响应与条目文件里)
@@ -114,7 +118,10 @@ export default function OpsPendingSection({ onUnauthorized, onDecided }: {
       {items != null && items.length > 0 && (
         <ul className="mt-3 divide-y divide-zinc-800 rounded-md border border-zinc-800">
           {items.map((it) => {
-            const rt = relTime(it.modified, now);
+            // 时间口径(#1218 痛点4):创建日从 id 日期前缀派生(mtime 会被
+            // 迁机/批量重写整体刷掉,_ops_items.py:443 已知问题);>30 天显
+            // 绝对日期,≤30 天相对时间,title 留完整戳(证据不灭失)
+            const rt = itemCreatedTime(it.id, it.modified, now);
             const source = typeof it.args?.source === "string" ? it.args.source : "—";
             return (
               <li key={it.id} className="px-4 py-2.5 text-xs">

@@ -811,6 +811,7 @@
   "ops.pending.consequence.watch": "Watch = no reminders for 7 days; the source keeps retrying as usual",
   "ops.pending.done.disable": "Disabled {source}",
   "ops.pending.done.watch": "Watching until {date}",
+  "ops.pending.createdOn": "opened {date}",
   "ops.pending.failed": "Action failed: {msg}",
   "ops.prec.note": "The agent reads these every round during deep verification (≤3 per hypothesis, ≤8 in the report phase)",
   "ops.past.more": "Show 20 more rows",

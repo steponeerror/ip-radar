@@ -33,6 +33,34 @@ export function precDate(name: string): string | null {
   return m ? m[1] : null;
 }
 
+// 条目创建日(#1218 痛点4):条目 id 命名约定 = YYYY-MM-DD-item-<hash>(后端
+// _ops_items.create_item 产),id 前缀才是「这张单什么时候开的」的正确时间源;
+// 条目文件的 mtime 会被迁机/批量重写整体刷掉(_ops_items.py:443 的已知问题),
+// 前端消费侧改从 id 派生。无日期前缀 → null,调用方回落 mtime(宁少算不猜)。
+export function itemIdDate(id: string): string | null {
+  const m = id.match(/^(\d{4}-\d{2}-\d{2})-item-/);
+  return m ? m[1] : null;
+}
+
+// 条目时间显示(#1218 痛点4,Uptime Kuma Datetime.vue 借鉴:>1 天给绝对时间戳):
+// 优先用 id 前缀派生的创建日;>30 天直接给绝对日期(「六周的事看着像 14 天」
+// 的误判根除);≤30 天沿用 relTime。id 无日期前缀时回落 mtime(原口径)。
+const ITEM_ABS_DAYS = 30;
+export function itemCreatedTime(id: string, modified: string, now: number): {
+  key: string;
+  vars?: Record<string, string | number>;
+  title: string;
+} {
+  const day = itemIdDate(id);
+  const src = day ? `${day}T00:00:00Z` : modified;
+  const ms = now - Date.parse(src);
+  if (!Number.isNaN(ms) && day && ms > ITEM_ABS_DAYS * 86400000) {
+    // 绝对日期精度即日(id 前缀只有日期),title 留 mtime 完整戳作旁证
+    return { key: "ops.pending.createdOn", vars: { date: day }, title: modified };
+  }
+  return relTime(src, now);
+}
+
 // 人话耗时(#961 修批第 6 条 + 评审 S-1 入 i18n):与生成器 humanDur 同一套——
 // 「42 秒」/「1 分 01 秒」/「1 小时 03 分」(en: 42 s / 1 min 01 s / 1 h 03 min);
 // 毫秒精确值进 title(G-04 证据不灭失)。T4 历史执行大表耗时列同用(裁决 1:
