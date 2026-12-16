@@ -56,7 +56,7 @@
 **输入方式**(输入卡顶部的两个 tab):
 
 - **文本输入**——每行一条。可以是裸 IPv4(`1.1.1.1`)、裸 IPv6(`2001:db8::1`)或 CIDR 网段(`1.2.3.0/24`)。网段在服务端展开;小网段逐行流回,大网段直接转为 CSV 下载(见下)。无效行会计数并报告,不静默丢弃。同一批里可以混着写域名(`example.com`、`a.b.example.com`)、URL(`https://example.com/path`)和文件哈希(`sha256:…`,或不带算法前缀的 32 / 40 / 64 / 128 位十六进制)。每行先按 IP 认,认不出再按查询对象(域名 / URL / 文件哈希)认;都认不出的行照旧计入无效行。认出的查询对象在结果表里有一行,多一列**类型**:IP 那一格放查询对象,后面是判定与标签两格;哪些源报过它、首见与末见在展开后的详情面板里。只有一个词的名字、最后一段全是数字的名字不算域名。
-- **文件上传**——格式同上,每行一个 IP/网段,以文件方式上传。`.csv` 只读第一列:查询对象请一行一个,带逗号的 URL 放进 CSV 字段会被逗号截断。
+- **文件上传**——格式同上,每行一个 IP/网段,以文件方式上传。`.csv` 按标准 CSV 规则取每行第一列(带 BOM 的文件和大写 `.CSV` 后缀都认):URL 放进带引号的字段里逗号不会截断;第一列之后还有非空列的行,其余列被忽略,忽略的行数随查询完成事件里的 `csv_truncated_lines` 字段报告。不要带表头行——服务端不做表头识别,`ip,comment` 这类表头会被计成无效行。
 
 **深链**:`?ip=<地址>` 打开页面即自动查一次——README 里的示例链接用的就是它。常往文档里贴 IP 的话,给报告模板留一个书签。
 
@@ -623,3 +623,8 @@ docker compose up -d --build ipradar
 | vps_geofeeds | [Contabo](https://geofeed.contabo.de/geofeed.csv) · [BlueVPS](https://geofeed.bluevps.com/geofeed.csv) · [HostHatch](https://hosthatch.com/geofeed) · [WebHorizon](https://webhorizon.net/geofeed) · [InterServer](https://my.interserver.net/geofeed.csv) · [HostDare](https://hostdare.com/geofeed.csv) · [AdvinServers](https://raw.githubusercontent.com/Advin-Servers/geofeed/main/geofeed.csv) · [DMIT](https://noc.dmit.com/dns/ipgeo) · [QuickPacket](https://as46261.net/geofeed.txt) · [Enzu](https://portal.enzu.com/geofeed/geofeed.csv) · [AEZA](https://aeza.net/static/ipv4_f.csv) · [xTom](https://geofeed.xtom.de/files/as-xtom.csv) · [Kamatera](https://www.kamatera.com/geofeed.csv) · [Hetzner](https://www.hetzner.com/geofeed.csv) · [FlokiNET](https://flokinet.is/geofeed.csv) · [UpCloud](https://upcloud.com/geofeed.csv) · [Limestone Networks](https://geofeed.limestonenetworks.com/geofeed.csv) · [IT7](https://deploy.sioru.net/geofeed/feed.csv) · [Namecheap](https://geofeed.web-hosting.com/geofeed.csv) · [Spartan Host](https://spartanhost.org/includes/spartanhost-geofeed.csv) · [HostEONS](https://hosteons.com/hosteons.geofeed.txt) | VPS 商家官方自发布的 geofeed 网段（RFC 8805）——单一来源、21 家各一份订阅文件（feed），每条前缀带商家身份；部分失败容忍（单家挂保留旧快照）；`service=vps` 只提示不评分 (#829+#830) | |
 | az0_vpn_ip | [az0/vpn_ip](http://az0-vpnip-public.oooninja.com/ip.txt) | 纯文本行式:首行内部时间戳注释(# 2026-11-20T12:28:15Z),其后每行一个 IPv4 地址,行内 # 后缀标注来源供应商(如 ' # windscribe'),非… (fleet-lifted #366) | |
 
+
+
+### 域名后缀
+
+- **公共后缀列表(Public Suffix List)** — [publicsuffix.org](https://publicsuffix.org/list/public_suffix_list.dat),用于主域名计算。仓内随附文件(`backend/ipdb/_data/public_suffix_list.dat`)按 [Mozilla Public License 2.0](https://www.mozilla.org/en-US/MPL/2.0/) 逐字节原样分发、文件头许可声明保留不动,且只从 publicsuffix.org 取原文件。想先审一遍新版再决定是否更新,跑 `python scripts/psl_update_check.py`——它只打印新旧版本行、规则数差与新增/删除规则,不动仓内文件 (#994)。

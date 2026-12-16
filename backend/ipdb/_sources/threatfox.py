@@ -150,11 +150,24 @@ class ThreatFoxSource(Source):
             # 12,417 条真实 last_seen 非空;44,889 条正常行新旧读法清洗后逐字段
             # 相同),last_seen/confidence 错位行归 0。列号不变
             # (表头序 0-14 与既取列号一致),_clean 对已解引字段为恒等。
+            # #993:ip:port 短行(<6 列)parse_row 返回 None 跳过,这里
+            # 计数;跑完发一条聚合 INFO(格式对齐 harvest_keys 尾部)。
+            reasons: Counter[str] = Counter()
+            rows = accepted = 0
             for row in csv.reader(f, skipinitialspace=True):
+                rows += 1
+                if len(row) >= 4 and _clean(row[3]) == "ip:port" \
+                        and len(row) < 6:
+                    reasons["short-row"] += 1
                 parsed = self.parse_row(row)
                 if parsed is None:
                     continue
+                accepted += 1
                 yield parsed["_ip"], self._evidence(parsed)
+        logger.info(
+            "threatfox ip harvest: rows=%d accepted=%d rejected=%d top=%s",
+            rows, accepted, sum(reasons.values()),
+            ", ".join(f"{k}={v}" for k, v in reasons.most_common(3)) or "-")
 
     def _evidence(self, parsed: dict) -> Evidence:
         """parsed dict → Evidence(评审 P2-5:harvest / harvest_keys 两处
@@ -179,6 +192,12 @@ class ThreatFoxSource(Source):
         if len(row) < 4:
             return None
         if _clean(row[3]) != "ip:port":   # ioc_type
+            return None
+        # #993:守卫线与 harvest_keys 的 <6 对齐——_fields 直接下标
+        # row[0..5](评审 P2-1,#678 切法一),恰 4–5 列的 ip:port 行漏过
+        # <4 守卫后在 _fields IndexError,异常上抛带掉整个 IP 重建;
+        # 短行跳过返回 None(harvest 侧计数,格式对齐键侧)。
+        if len(row) < 6:
             return None
         # B2b(#982):公共字段走 _fields 单源点(IP 行与键行共用,不许抄
         # 第二份)。字节纪律只涉 extra 的键插入序(保持改前原样 port,

@@ -11,7 +11,8 @@ harvester 漂移;自 #476 起是全仓唯一同起点盘点,替代已退役的�
 即一个同起点组,逐组明细照列。退出码:0 = 盘点完成(信息性盘点,
 不拦任何人);1 = 「审不了」数据面档(#479,2026-11-28 裁决·主次对调后
 以甲为主):--sources 点名源的原始文件不在数据目录(接入关沙箱必须真
-审,缺文件 = 实现提示词硬规定没执行,要让门红),或文件超过
+审,缺文件 = 实现提示词硬规定没执行,要让门红),或目录型源缺成员文件
+(#986:点名模式下 _data_files() 清单里有成员不在盘上),或文件超过
 --max-raw-bytes(审计在进程内 src.rebuild() 拦截 records 流,大文件会
 撞门超时或被内存杀——「明确说没审到」比静默放行诚实;--skip-large
 把它降级成 SKIP 行不计数,定时腿用,沙箱门不用)。修批澄清
@@ -139,7 +140,12 @@ def _raw_size(src) -> int:
     (faux 罐装 seam 源只有 name/_path/rebuild 最小面)回落 [_path] 单文件语义。
     提取成函数=变异/单测接缝。"""
     files = src._data_files() if hasattr(src, "_data_files") else [src._path]
-    return sum(p.stat().st_size for p in files)
+    # #986:目录型源的 _data_files() 返回预期成员清单,缺员也在清单里。
+    # 这个存在性兜底在主通路上够不着:所有登记源都有 _data_files(),main
+    # 的成员检查(:253-264)在 stat 之前已把缺员源拦下;它只兜「成员检查
+    # 过了、stat 之前文件被删」的竞态。方向上缺的算 0 让总大小变小、
+    # 阈值更容易放过(审计多跑而非少跑),与「宁少算」不是一回事。
+    return sum(p.stat().st_size for p in files if p.exists())
 
 
 def main() -> int:
@@ -151,7 +157,8 @@ def main() -> int:
                     help="逗号分隔的源名清单:只审这些源(#476,接入关按候选源跑,"
                          "免得每接一个源全量重建一遍);名字没登记或登记了但禁用 → "
                          "ERROR + 退出码 2(配置错误档);#479 起点名源缺原始数据文件 "
-                         "→ ERROR + 退出码 1(门红,#479 裁决:接入关必须真审,不再 "
+                         "(#986 起含目录型源缺成员文件)→ ERROR + 退出码 1(门红,#479 裁决:"
+                         "接入关必须真审,不再 "
                          "SKIPPED 放行——全量模式仍 SKIPPED,生产上有的源就是没文件,"
                          "不该红)。给了 --sources 但切出空清单(如 ,)→ "
                          "ERROR + 退出码 2,不回落全量;缺省 = 全部启用源")
@@ -242,6 +249,23 @@ def main() -> int:
             print(f"{src.name}: SKIPPED no raw file ({src._path.name})")
             _row(src.name, "no_raw", file=src._path.name)
             continue
+        # #986:目录型源目录在但 _data_files() 预期成员缺员 → 旧代码落到
+        # _raw_size 对缺员 stat,FileNotFoundError 整条审计炸掉、--json
+        # 工件也落不了(证据不灭破)。成员级检查:全量模式逐缺员 SKIPPED
+        # 行(no_member 工件行)整源跳过、其余源照审;点名模式(接入关)
+        # 沿 #479 语义 ERROR + rc 1(接入关必须真审,缺数据 = 门红)。
+        if hasattr(src, "_data_files"):
+            missing = [p for p in src._data_files() if not p.exists()]
+            if missing:
+                names = ",".join(p.name for p in missing)
+                if requested:
+                    print(f"{src.name}: ERROR no member file ({names})")
+                    blocked += 1
+                    _row(src.name, "error_no_member", file=names)
+                else:
+                    print(f"{src.name}: SKIPPED missing member ({names})")
+                    _row(src.name, "no_member", file=names)
+                continue
         # 修批评审建议 5:目录型源 _path 是目录、st_size 恒 4096,阈值会空转——
         # 改对 _data_files()(底座新鲜度同一文件集,_base.py 钩子)求和。
         size = _raw_size(src)
@@ -301,7 +325,8 @@ def main() -> int:
             "skip_large": args.skip_large,
             "same_start_groups_total": groups_total,
             "skipped": sum(1 for r in rows
-                           if r["status"] in ("no_raw", "oversize")),
+                           if r["status"] in ("no_raw", "oversize",
+                                              "no_member")),
             "errored": errors,
             "not_audited": blocked,
             "audited": sum(1 for r in rows if r["status"] == "audited"),
