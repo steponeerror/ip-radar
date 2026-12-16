@@ -546,6 +546,7 @@ import test_strkeys as t
 tmp = tempfile.mkdtemp(dir=sys.argv[2])
 t._strkeys.BATCH_ROWS = 2_000
 tracemalloc.start()
+assert tracemalloc.is_tracing()  # 防未来有人删 start:没 start 时峰值恒 0 会假绿
 try:
     src = t._LazySrc(tmp, t._big_fake_rows(20_000, 2048))
     staged = t._strkeys.stage_keys(src)
@@ -577,7 +578,7 @@ def test_stage_keys_heap_peak_bounded_with_streaming(tmp_path):
     core_dir = str(Path(__file__).resolve().parent)
     proc = subprocess.run(
         [sys.executable, "-c", _HEAP_PROBE_CHILD, core_dir, str(tmp_path)],
-        cwd=str(backend_dir), capture_output=True, text=True, timeout=300,
+        cwd=str(backend_dir), capture_output=True, text=True, timeout=120,
         env=os.environ.copy())
     assert proc.returncode == 0, proc.stderr[-2000:]
     peak_mib = float(proc.stdout.strip().splitlines()[-1])
