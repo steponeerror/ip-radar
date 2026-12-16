@@ -146,6 +146,9 @@ def main(argv: list[str] | None = None) -> int:
         for path in _iter_tracked_files():
             text = _read_text(path)
             if text is None:
+                # 评审 P2-1:被跳过的文件(二进制头或超过 5 MB)只报个数,没人知道漏了哪些;
+                # 逐个往 stderr 报一行路径(stderr 不参与命中退出码,也不含值本身)。
+                print(f"跳过(二进制头/超过上限): {path}", file=sys.stderr)
                 skipped += 1
                 continue
             for i, line in enumerate(text.splitlines(), start=1):
