@@ -151,18 +151,27 @@ class Element:
     def text(self) -> str:
         return self._vib.text()
 
+    def _wait_norm(self, fn, *a, **kw):
+        # 步骤 4(#1124 第二刀)超时归一:Vibium 动作等不到元素抛
+        # ElementNotFoundError,Playwright 语义是 TimeoutError,统一转
+        # (Page.find 同款注释; Locator.nth 越界不在此路,仍是原类)。
+        try:
+            return fn(*a, **kw)
+        except _vibium.ElementNotFoundError as exc:
+            raise _vibium.TimeoutError(str(exc)) from exc
+
     def click(self, timeout: Optional[int] = None) -> None:
-        self._vib.click(timeout=timeout)
+        self._wait_norm(self._vib.click, timeout=timeout)
 
     def hover(self, timeout: Optional[int] = None) -> None:
         # 对应 Playwright locator.hover;Vibium Element.hover。
-        self._vib.hover(timeout=timeout)
+        self._wait_norm(self._vib.hover, timeout=timeout)
 
     def fill(self, value: str, timeout: Optional[int] = None) -> None:
-        self._vib.fill(value, timeout=timeout)
+        self._wait_norm(self._vib.fill, value, timeout=timeout)
 
     def press(self, key: str, timeout: Optional[int] = None) -> None:
-        self._vib.press(key, timeout=timeout)
+        self._wait_norm(self._vib.press, key, timeout=timeout)
 
     def is_visible(self) -> bool:
         return self._vib.is_visible()
@@ -233,9 +242,16 @@ class Locator:
         if self._css is not None:
             els = self._page._vib.find_all(css=self._css, timeout=timeout_ms)
             # P2-2:每个 Element 记下自己在命中序里的序号,evaluate 按序号算。
-            return self._apply_exact(
-                [Element(e, self._page, self._css, css_idx=i)
-                 for i, e in enumerate(els)])
+            out = [Element(e, self._page, self._css, css_idx=i)
+                   for i, e in enumerate(els)]
+            # 步骤 4(#1124 第二刀):has_text= 按「元素文本含这个子串,不区分
+            # 大小写」过滤(Playwright locator(sel, has_text=字符串) 语义),
+            # 保持 DOM 序不排序;css_idx 仍是全量命中里的序号,过滤不影响。
+            ht = self._kw.get("has_text")
+            if ht is not None:
+                needle = ht.lower()
+                out = [e for e in out if needle in e.text().lower()]
+            return self._apply_exact(out)
         els = self._page._vib.find_all(timeout=timeout_ms, **_find_kwargs(
             role=self._kw.get("role"), name=self._kw.get("name"),
             text=self._kw.get("text"), placeholder=self._kw.get("placeholder")))
@@ -364,7 +380,17 @@ class Page:
         if wait_until == "networkidle":
             self._vib.wait(500)
 
-    def reload(self) -> None:
+    def reload(self, wait_until: str = "load",
+               timeout: Optional[int] = None) -> None:
+        # 步骤 4(#1124 第二刀):Playwright reload(wait_until=, timeout=)。
+        # timeout 收下只告警(Vibium reload 无超时参数,命令级缺省 60 秒);
+        # wait_until 处理与 goto 一致:navigate/reload 自等到 load,实测返回时
+        # readyState 已 complete,domcontentloaded 语义满足,不再等 load 事件
+        # (wait_for_load 会等「下一次」load,30s 超时,goto 处同日踩坑)。
+        if timeout is not None:
+            warnings.warn(
+                f"reload(timeout={timeout}) 被忽略:Vibium reload 无超时参数"
+                "(命令级缺省 60 秒)")
         self._vib.reload()
 
     def content(self) -> str:
@@ -414,10 +440,18 @@ class Page:
              timeout: Optional[int] = None) -> Element:
         """Vibium 原生 find 透传(Playwright 无此名;迁移脚本把
         wait_for_selector('text=…') 改成 find(text=…) 用)。等待语义未实测。"""
-        vib_el = self._vib.find(**_find_kwargs(css=css, role=role, name=name,
-                                               text=text, label=label,
-                                               placeholder=placeholder,
-                                               timeout=timeout))
+        # 步骤 4(#1124 第二刀)超时归一:Vibium find 等不到抛的是
+        # ElementNotFoundError(与 TimeoutError 是兄弟类,evidence-slice2 实测);
+        # Playwright 的等待超时是 TimeoutError,脚本 except TimeoutError 要能
+        # 接住,这里统一转。Locator.nth(i) 越界的 ElementNotFoundError 不转
+        # (那是脚本写错,见 nth)。
+        try:
+            vib_el = self._vib.find(**_find_kwargs(css=css, role=role, name=name,
+                                                   text=text, label=label,
+                                                   placeholder=placeholder,
+                                                   timeout=timeout))
+        except _vibium.ElementNotFoundError as exc:
+            raise _vibium.TimeoutError(str(exc)) from exc
         return Element(vib_el, self, css_sel=css)
 
     # —— 读 / 执行 ——
@@ -462,9 +496,12 @@ class Page:
         return self._vib.evaluate(f"(({js})({json.dumps(arg)}))")
 
     # —— 定位 ——
-    def locator(self, selector: str) -> Locator:
+    def locator(self, selector: str, has_text: Optional[str] = None) -> Locator:
+        # 步骤 4(#1124 第二刀):Playwright locator(sel, has_text=字符串)
+        # = 行/元素文本含该子串(不区分大小写)过滤;过滤在 Locator._resolve
+        # 的 CSS 路径做,保持 DOM 序。
         _check_selector(selector)
-        return Locator(self, css=selector)
+        return Locator(self, css=selector, has_text=has_text)
 
     def get_by_role(self, role: str, name: Optional[str] = None,
                     exact: bool = False) -> Locator:
@@ -479,14 +516,17 @@ class Page:
 
     # —— 输入 ——
     def fill(self, selector: str, value: str) -> None:
+        # 步骤 4(#1124 第二刀):走 self.find,让等待超时同样归一成 TimeoutError
+        # (vibium find 自带服务端等待,缺省 30s,实测 = Playwright 自动等待)。
         _check_selector(selector)
-        # vibium find 自带服务端等待(缺省 30s,实测),等价 Playwright 自动等待。
-        self._vib.find(css=selector, timeout=self._ACTION_TIMEOUT).fill(value)
+        self.find(css=selector,
+                  timeout=self._ACTION_TIMEOUT).fill(value)
 
     def click(self, selector: str, timeout: Optional[int] = None) -> None:
+        # 同上:等待超时经 self.find 归一。
         _check_selector(selector)
-        self._vib.find(css=selector,
-                       timeout=timeout or self._ACTION_TIMEOUT).click(timeout=timeout)
+        self.find(css=selector,
+                  timeout=timeout or self._ACTION_TIMEOUT).click(timeout=timeout)
 
     @property
     def keyboard(self):

@@ -76,6 +76,7 @@ class FakePage:
         self.keyboard = object()
         self.mouse = object()
         self.context = self
+        self.reloads = []
 
     def go(self, url):
         self.gos.append(url)
@@ -130,7 +131,7 @@ class FakePage:
         return "<html></html>"
 
     def reload(self):
-        pass
+        self.reloads.append(True)
 
     def close(self):
         pass
@@ -595,3 +596,86 @@ def test_color_scheme_pins_matchmedia_override_init_script(env):
         b.new_page(color_scheme="dark")
     assert any("prefers-color-scheme" in s and "'dark'" in s for s in fp.inits)
     assert fp.emulated == [{"color_scheme": "dark", "reduced_motion": None}]
+
+
+# —— 步骤 4(#1124 第二刀):has_text 过滤 / reload 参数 / 超时归一 ——
+
+def test_locator_has_text_filters_case_insensitive(env):
+    # Playwright locator(sel, has_text=字符串) = 文本含子串、不区分大小写;
+    # 保持 DOM 序(首个命中是 DOM 首个,不是文本最短者)。
+    fp, browser, launcher = env
+    fp._els = [FakeEl("Alpha Row"), FakeEl("beta row"), FakeEl("Gamma")]
+    with sync_playwright() as p:
+        b = p.chromium.launch()
+        page = b.new_page()
+        loc = page.locator("tbody tr", has_text="BETA")
+        assert loc.count() == 1
+        assert loc.first.inner_text() == "beta row"
+        # 不带 has_text 时老行为不变:全量命中。
+        assert page.locator("tbody tr").count() == 3
+
+
+def test_reload_accepts_wait_until_and_timeout_warns(env):
+    fp, browser, launcher = env
+    with sync_playwright() as p:
+        b = p.chromium.launch()
+        page = b.new_page()
+        page.reload()  # 老调用形态不变
+        assert fp.reloads == [True]
+        with pytest.warns(UserWarning, match="reload"):
+            page.reload(wait_until="domcontentloaded", timeout=45000)
+    assert fp.reloads == [True, True]
+
+
+def _enf_fake_vibium(env):
+    """返回 env 假件里的两个异常类(动态取,monkeypatch 后才是真身)。"""
+    return (_browser._vibium.ElementNotFoundError,
+            _browser._vibium.TimeoutError)
+
+
+def test_find_timeout_raises_shim_timeout_not_element_not_found(env):
+    # Vibium find 等不到抛 ElementNotFoundError(evidence-slice2 实测),
+    # 垫层须归一成 TimeoutError,脚本 except TimeoutError 才接得住。
+    fp, browser, launcher = env
+    ENF, TE = _enf_fake_vibium(env)
+
+    class EnfPage(FakePage):
+        def find(self, **kw):
+            raise ENF("Element not found: timeout waiting for 'css=#nope'")
+
+    browser._page = EnfPage()
+    with sync_playwright() as p:
+        b = p.chromium.launch()
+        page = b.new_page()
+        with pytest.raises(TE) as ei:
+            page.find(css="#nope", timeout=300)
+    assert not isinstance(ei.value, ENF)
+
+
+def test_element_click_timeout_normalizes_to_timeout_error(env):
+    fp, browser, launcher = env
+    ENF, TE = _enf_fake_vibium(env)
+
+    class EnfEl(FakeEl):
+        def click(self, timeout=None):
+            raise ENF("Element not found: timeout waiting for 'css=#btn'")
+
+    fp._els = [EnfEl()]
+    with sync_playwright() as p:
+        b = p.chromium.launch()
+        page = b.new_page()
+        with pytest.raises(TE) as ei:
+            page.click("#btn", timeout=300)
+    assert not isinstance(ei.value, ENF)
+
+
+def test_locator_nth_out_of_range_stays_element_not_found(env):
+    # 越界是脚本写错,不归一(任务书步骤 4)。
+    fp, browser, launcher = env
+    ENF, TE = _enf_fake_vibium(env)
+    fp._els = [FakeEl("only")]
+    with sync_playwright() as p:
+        b = p.chromium.launch()
+        page = b.new_page()
+        with pytest.raises(ENF):
+            page.locator("tbody tr").nth(5)
