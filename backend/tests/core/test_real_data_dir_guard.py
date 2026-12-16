@@ -1,0 +1,60 @@
+"""守卫纯函数单测:#1151 目录比对(#1151 第 E 招,brief-1151.md §5.3)。
+
+_dir_inventory / _inventory_diff 是 conftest 里会话前后清点真目录用的两个
+纯函数:任何测试(含收尾后台线程)往真 backend/data 写了东西,会话结束
+比对就红并点名文件。本文件用 tmp_path 搭小目录验证报得出来、不乱报。
+"""
+from conftest import _dir_inventory, _inventory_diff
+
+
+def _epoch_dir(root, n):
+    d = root / f"src.csv.lmdb.{n}"
+    d.mkdir(parents=True)
+    (d / "data.mdb").write_bytes(b"x" * 1024)
+    return d
+
+
+def test_new_epoch_dir_reported_as_added(tmp_path):
+    before = _dir_inventory(tmp_path)
+    _epoch_dir(tmp_path, 3)
+    (tmp_path / "src.csv.lmdb.ptr").write_text("3")
+    added, removed, changed = _inventory_diff(before, _dir_inventory(tmp_path))
+    assert "src.csv.lmdb.3/data.mdb" in added
+    assert "src.csv.lmdb.ptr" in added
+    assert removed == [] and changed == []
+
+
+def test_ptr_content_change_detected_despite_mtime_reset(tmp_path):
+    ptr = tmp_path / "src.csv.lmdb.ptr"
+    ptr.write_text("3")
+    before = _dir_inventory(tmp_path)
+    ptr.write_text("4")
+    import os
+
+    st = os.stat(ptr)
+    os.utime(ptr, ns=(st.st_atime_ns, st.st_mtime_ns))
+    added, removed, changed = _inventory_diff(before, _dir_inventory(tmp_path))
+    assert changed == ["src.csv.lmdb.ptr"]
+    assert added == [] and removed == []
+
+
+def test_lock_mdb_and_bare_mtime_noise_ignored(tmp_path):
+    _epoch_dir(tmp_path, 3)
+    (tmp_path / "src.csv.lmdb.ptr").write_text("3")
+    (tmp_path / "lock.mdb").write_bytes(b"\0" * 64)
+    before = _dir_inventory(tmp_path)
+    # 只动 lock.mdb,再改一个目录自己的 mtime(清点只记文件,目录时间戳
+    # 不在比对范围;lock.mdb 被跳过、目录 mtime 被拨动都算噪声)。
+    (tmp_path / "lock.mdb").write_bytes(b"\1" * 128)
+    import os
+
+    os.utime(tmp_path / "src.csv.lmdb.3")
+    added, removed, changed = _inventory_diff(before, _dir_inventory(tmp_path))
+    assert added == [] and removed == [] and changed == []
+
+
+def test_no_change_yields_all_empty(tmp_path):
+    _epoch_dir(tmp_path, 3)
+    before = _dir_inventory(tmp_path)
+    after = _dir_inventory(tmp_path)
+    assert _inventory_diff(before, after) == ([], [], [])
