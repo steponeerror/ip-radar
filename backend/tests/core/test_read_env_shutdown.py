@@ -108,5 +108,5 @@ def test_registry_sources_not_frozen_to_repo_data():
         assert not frozen.startswith(str(repo_data)), (
             f"源 {s.name} 的路径 {s._path} 冻结在真 backend/data——"
             "conftest 顶部导入前兜底被删/失效(#909 路径冻结回归),"
-            "或 shell 里 export 了真目录(IP_RADAR_DATA_DIR 已设时兜底"
-            "不生效,冻结钉同样红)")
+            "或 shell 里 export 了真目录(#1151 起顶部一律覆盖为临时目录,"
+            "除非显式设 IP_RADAR_ACCEPT_REAL_DATA=1,冻结钉同样红)")
