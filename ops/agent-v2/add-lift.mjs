@@ -425,6 +425,8 @@ export async function runLift({ sandbox, roundDir, fleetRoot, devRoot, python, s
       + `源表行与示意图已幂等/自动重出,只有 CHANGELOG 条目会再插一次,见 2b 注):\n${tailOf(`${e.stdout ?? ""}\n${e.stderr ?? ""}`, 40)}`);
   }
   const entries = changelogEntries({ source: stem, dossier, roundId, stats: { model_calls: stats9?.model_calls ?? 0, totalTokens: envelopeUsage(roundDir).totalTokens, cost: envelopeUsage(roundDir).cost, wall_s: stats9?.wall_s ?? 0 } });
+  // 重跑不查重(#1075 修批2 评审第 4 条,本票不修):CHANGELOG 条目每次都会再插一份,
+  // 重跑前先删上次插的那条(源表行/示意图已幂等,只有这里要人手)。
   edit("doc/CHANGELOG.md", (t) => {
     const i = t.indexOf("### 新增 Added");
     if (i < 0) throw new LiftError("docs", "CHANGELOG 缺 ### 新增 Added 节");
