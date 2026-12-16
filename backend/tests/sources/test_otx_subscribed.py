@@ -341,3 +341,63 @@ class TestDownloadDedup:
              "SSH Brute-Force Honeypot Live",
              "2026-10-06T00:00:00", "newer observation"],
         ]
+
+
+class TestInfraNoiseFilter:
+    """载入期基础设施过滤(#1222 所有者裁决 2026-12-16 翻 True)。
+
+    curated 名册地址(OpenDNS 208.67.222.222)被订阅流指成恶意是反复出现的
+    误报形状(同形 8 起,同平台 otx #450 先例);开关翻 True 后,载入(rebuild)
+    面排除对 curated 单址的精确指控——数据文件零改写,总开关
+    IP_RADAR_INFRA_NOISE_FILTER=0 + 重建可原样回算。声明缺失由契约测试
+    tests/source_infra/test_infra_noise_filter_contract.py fail-loud。
+    """
+
+    def _write_fixture(self, path, rows):
+        with open(path, "w", newline="", encoding="utf-8") as f:
+            w = csv.writer(f)
+            for r in rows:
+                w.writerow(r)
+
+    def test_rebuild_excludes_curated_infra_accusation(self, tmp_path, caplog):
+        import logging
+
+        tmp_rows = [
+            # 事故 IP:curated 名册在册(_curated_infra.py:39 Cisco OpenDNS)
+            ["208.67.222.222", "blacklist", "", "jamesbrine",
+             "DNS劫持", "2026-12-16T00:00:00", ""],
+            # 非 infra 指控原样保留(宁少算:只排 curated 单址精确指控)
+            ["82.165.104.10", "brute-force", "bruteforce",
+             "pr0viehh", "SSH Brute-Force Honeypot Live",
+             "2026-09-29T20:38:49", ""],
+        ]
+        src = OtxSubscribedSource(tmp_path)
+        self._write_fixture(src._path, tmp_rows)
+        assert src.infra_noise_filter is True
+        with caplog.at_level(logging.INFO,
+                             logger="ipdb._sources._infra_filter"):
+            assert src.rebuild() == 1            # 208.67.222.222 载入面被排
+        assert not src.query("208.67.222.222")   # 名册地址不再被本源指控
+        rec = src.query("82.165.104.10")[0]      # 正常指控不受影响
+        assert rec["verdict"] == "malicious"
+        log = [r for r in caplog.records
+               if "infra noise filter" in r.getMessage()]
+        assert len(log) == 1
+        assert "otx_subscribed" in log[0].getMessage()
+        assert "208.67.222.222/32" in log[0].getMessage()   # 排除留痕
+
+    def test_env_switch_off_restores_original_ingest(self, tmp_path, monkeypatch):
+        from ipdb._sources._infra_filter import ENV_SWITCH
+
+        raw_rows = [
+            ["208.67.222.222", "blacklist", "", "jamesbrine",
+             "DNS劫持", "2026-12-16T00:00:00", ""],
+        ]
+        src = OtxSubscribedSource(tmp_path)
+        self._write_fixture(src._path, raw_rows)
+        monkeypatch.setenv(ENV_SWITCH, "0")
+        assert src.rebuild() == 1                # 关过滤 = 原样回算复原
+        assert src.query("208.67.222.222")[0]["verdict"] == "malicious"
+        # 注:过滤开 + 纯 curated 行的重建会撞 _lmdb 空纪元守卫
+        # (zero records parsed but previous count was 1),排除面行为
+        # 由上面的双行夹具钉住,这里只钉证据永不灭失面。

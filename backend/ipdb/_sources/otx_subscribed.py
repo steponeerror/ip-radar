@@ -30,6 +30,10 @@ WAF 注(2026-10-07 实测):OTX 拦 Python-urllib 指纹(403),带本工具 UA
 (_base.DEFAULT_USER_AGENT,对外身份串,#679 单源点)的 urllib 请求在
 per-pulse indicators 端点被拦;subscribed 端点同 UA 可过。
 若线上 403 频发,备选 = 换 UA 复测(风险栏,未启用)。
+
+载入期基础设施过滤(2026-12-16 #1222 所有者裁决翻开):订阅流曾把 curated
+名册里的公共解析器(OpenDNS 208.67.222.222)指成恶意,金标锚误报同形 8 起
+的最新一起;声明翻 True 后载入面排除,与 otx activity 流 #450 同形同治。
 """
 import csv
 import io
@@ -111,7 +115,14 @@ class OtxSubscribedSource(Source):
     derived = True          # 聚合平台:谱系去重用(spec 2026-08-29 §3.3)
     provenance_tier = "C"   # C=聚合派生(S21):订阅 pulse 平台聚合(同 otx)
     authoritative_for = ()
-    infra_noise_filter = False         # 显式关:存量源行为不变(#531;基类默认已翻 True)
+    # 载入期基础设施过滤:开(#1222 所有者裁决 2026-12-16)。#531(2026-11-28)
+    # 曾按存量源契约显式关;本源是 64 个 False 之一,但 curated 名册里的
+    # 公共解析器(OpenDNS 208.67.222.222 等)被订阅流 pulse 指成恶意,
+    # 金标锚巡检 finding 8 起同形误报的最新一起——与同平台 otx activity
+    # 流 #450(2026-11-25,ControlD 76.76.10.11)同形同治。排除只发生
+    # 在载入面(数据文件零改写,IP_RADAR_INFRA_NOISE_FILTER=0 + 重建
+    # 可原样回算),走基类 A 车道 InfraNoiseGate 中央接线。
+    infra_noise_filter = True
 
     def _fetch_json_page(self, page: int, headers: dict,
                          token: CancelToken | None = None) -> dict | None:
