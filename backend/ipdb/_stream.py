@@ -121,10 +121,15 @@ async def _finish_key_rows(expansion, allowed, chunk_size=None,
                 # 不重查,落下方 done-error。
                 if executor is None:
                     raise
+                # 复核 P2-1(#1197):warning 带上异常类型与消息,崩池
+                # (BrokenProcessPool)与非崩池异常在日志里分得开;exc 文本
+                # 是单条异常的消息,不是大片数据。
                 logging.getLogger(__name__).warning(
                     "key rows pool broke mid-batch "
-                    "(chunk %d rows, %d rows already emitted); "
-                    "re-querying inline", len(batch), emitted_rows)
+                    "(%s: %s; chunk %d rows, %d rows already emitted); "
+                    "re-querying inline",
+                    type(pool_exc).__name__, pool_exc,
+                    len(batch), emitted_rows)
                 executor = None   # 本请求余下片不再送坏池
                 rows = await loop.run_in_executor(
                     None, _lookup_key_chunk, batch, allowed)

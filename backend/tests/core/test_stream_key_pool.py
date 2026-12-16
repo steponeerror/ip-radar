@@ -134,6 +134,32 @@ def test_key_rows_pool_generic_error_falls_back_to_threads(monkeypatch):
     assert fake.calls == 1
 
 
+def test_key_rows_pool_generic_error_warning_carries_reason(caplog, monkeypatch):
+    """#1197 复核 P2-1:退线程的 warning 要带异常类型与消息(RuntimeError
+    与其文本),看日志的人才能分清崩池与非崩池——只有行数分不出来。"""
+    import logging as _logging
+    from ipdb import _registry
+    _registry.load_db()
+
+    class _AlwaysFailing:
+        def submit(self, fn, *a, **kw):
+            raise RuntimeError("simulated non-BPP pool failure")
+
+    fake = _AlwaysFailing()
+    monkeypatch.setattr(bp, "get_pool", lambda: fake)
+    lines = ["key-%d.example" % i for i in range(201)]
+    with caplog.at_level(_logging.WARNING, logger="ipdb._stream"):
+        with TestClient(main.app, headers=SAME_ORIGIN) as client:
+            events = _drain_stream(client, lines)
+    recs = [r for r in caplog.records
+            if "key rows pool broke mid-batch" in r.getMessage()]
+    assert recs, "warning not emitted"
+    text = recs[0].getMessage()
+    assert "RuntimeError" in text
+    assert "simulated non-BPP pool failure" in text
+    assert events[-1]["type"] == "done"
+
+
 def test_key_rows_broken_pool_falls_back_to_threads(monkeypatch):
     """#1197 第 3 步:进程池运行中崩掉,本请求余下片退回线程,当前片
     线程重查一次——201 个纯键行(>200 才走池)+ 每次 submit 都抛
