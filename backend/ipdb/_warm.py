@@ -126,6 +126,34 @@ def v4_data_files(sources=None) -> list:
     return [p for p, _size in active_v4_data_files(sources)]
 
 
+def retention_index_files() -> list:
+    """哈希留档索引的 data.mdb 路径(#1046 H5):查哈希每次都读它,
+    不保温的话机械盘上头几次查询会慢(设计稿 §3.5)。目录/ptr 缺 =
+    留档还没启用,返回空列表不打日志(对「还没建过库」同精神,不刷屏);
+    stat 失败记 warning 跳过(warm_files 对 stat 失败同款)。不归启用源
+    过滤管——留档不属于任何源,套 enabled_sources 会把整个留档索引误删。
+    重 import 都在函数体内惰性做(模块顶层不新增 import 的既定纪律)。"""
+    try:
+        from ipdb._hashretention._layout import default_root
+        from ipdb._sources._lmdb import read_ptr
+    except ImportError:
+        # #1192(终审 P2-7):两个被导入的都是本包模块,正常不会 ImportError;
+        # 真缺了(如 lmdb 依赖没装)会永远不保温,静默返回 = 吞故障,记一行。
+        logger.warning("retention warm: lazy import failed, skipping")
+        return []
+    root = default_root()
+    epoch = read_ptr(root / "index.lmdb")
+    if epoch is None:
+        return []
+    data = root / f"index.lmdb.{epoch}" / "data.mdb"
+    try:
+        data.stat()
+    except OSError:
+        logger.warning("retention warm: %s stat failed, skipping", data)  # 无 exc_info(#1046 评审 P2-6:docstring 说只打一行 warning,不带 traceback)
+        return []
+    return [data]
+
+
 # ── 读文件(任务书 §2.2)────────────────────────────────────────
 
 def _align512(n: int) -> int:
@@ -253,7 +281,9 @@ def request_round(*, full: bool = False, names=()) -> None:
 
 
 def _round_all() -> None:
-    warm_files(v4_data_files())
+    # 留档索引只入整读轮(冷启 + 定期,#1046 H5):单源增量轮不带它,
+    # 与设计稿「每 2 小时整读一遍」的口径一致。
+    warm_files(v4_data_files() + retention_index_files())
 
 
 def _round_names(names) -> None:

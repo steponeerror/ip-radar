@@ -350,6 +350,18 @@ function healthWhatChecked(dir) {
       if (!(k in PROBE_BUCKET_CN) && (b[k] ?? 0) > 0) cells.push(`${b[k]} 个${k}`); // 未列桶名直出=不编译名
     }
     if (cells.length) lines.push(`- ${p.urls_n ?? p.attempted_n ?? "—"} 个订阅地址:${cells.join(",")}。 — 01-probe-summary.json`);
+    const rl = p.retention_lag;
+    if (rl?.read_error) {
+      // #1198 C:读不了(权限等)与「没有登记」在报告里分开显示——
+      // read_error 只进 01-probe-summary.json 时轮报告两种态长得一样。
+      lines.push("- 哈希留档登记读不了(权限等),这轮没有读到登记内容。 — 01-probe-summary.json");
+    } else if (rl?.over_24h?.length) { // #1046 H5:留档落后写一行;空=不加行(别刷屏)
+      // #1193 终审 P2:「最老登记」的取值在 steps.mjs 改为 since(首败)的
+      // 最小值(旧格式项退回 at)——标签不用改,量的是「落后了多久」。
+      const old = rl.oldest_at ? `(最老登记 ${rl.oldest_at})` : "";
+      // #1141 措辞:判法已改「连着失败或首败超 24 小时」(键名 over_24h 不动,工单裁决 3)
+      lines.push(`- 哈希留档落后(连着失败或超过 24 小时):${rl.over_24h.join("、")}${old}。 — 01-probe-summary.json`);
+    }
   }
   const a = j(path.join(dir, "08-anchor-sweep.json"));
   const exits = j(path.join(dir, "08-anchor-sweep-exits.json"));

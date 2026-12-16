@@ -1,5 +1,7 @@
 import asyncio
+import csv
 import dataclasses
+import io
 import ipaddress
 import json
 import logging
@@ -7,7 +9,6 @@ import math
 import multiprocessing
 from concurrent.futures import ProcessPoolExecutor
 from contextlib import asynccontextmanager
-import orjson
 
 from fastapi import FastAPI, UploadFile, File, HTTPException, Depends, Header, Request
 from fastapi.exceptions import RequestValidationError
@@ -1172,8 +1173,15 @@ async def query_ips_stream(request: Request):
     # 中间件也挡不到)——流式封顶读完后自行解析,语义与原 body:dict 一致。
     body = await _read_body_capped(request, MAX_UPLOAD_BYTES)
     try:
-        parsed = orjson.loads(body)
-    except orjson.JSONDecodeError:
+        # 标准库 json,不用 orjson:此路由是唯一解析不可信输入(JSON 请求体)
+        # 的点,PYSEC-2026-4403(loads 键哈希碰撞可绕鉴权)在此成立;
+        # 依赖体检 #1114 第 ④ 步,#1154。体量小(≤ MAX_UPLOAD_BYTES 且只取
+        # ips 字段),性能影响可忽略;其余 orjson.dumps 出口(_stream/_lmdb)
+        # 不在本票范围。
+        parsed = json.loads(body)
+    # 非 UTF-8 字节 → UnicodeDecodeError;深嵌套 → RecursionError,都不在
+    # JSONDecodeError 里(#1154 评审 P1),同样回 400。
+    except (json.JSONDecodeError, UnicodeDecodeError, RecursionError):
         raise HTTPException(400, "Request body must be valid JSON")
     if not isinstance(parsed, dict):
         raise HTTPException(400, "Request body must be a JSON object")
@@ -1194,6 +1202,69 @@ async def query_ips_stream(request: Request):
     )
 
 
+def _decode_upload_text(content: bytes) -> str:
+    """utf-8-sig = utf-8 并去掉开头 BOM(#1152:带 BOM 的 CSV 首键曾被判
+    无效)。errors="ignore" 与原行为一致。
+    (#1175 评审 P2-3:upload 路由只解码一次,text 同时喂行数检查和
+    _upload_first_cols,不再解两遍。)"""
+    return content.decode("utf-8-sig", errors="ignore")
+
+
+def _decode_upload_lines(content: bytes) -> list[str]:
+    return _decode_upload_text(content).strip().splitlines()
+
+
+def _upload_first_cols(text: str, filename: str | None) -> tuple[list[str], int]:
+    """take first CSV column if .csv (suffix compare case-insensitive,
+    #1152:大写 .CSV 曾走整行路径), else whole line.
+    返回 (首列或整行, csv_truncated_lines)。
+    #991:.csv 用标准库 csv.reader 逐行解析(引号字段内的逗号不截断),
+    不再 .split(",")[0] 硬切;首列之外仍有非空列的行计数,经 done 事件
+    的可选字段 csv_truncated_lines 下发(纯单列批次 None,字节不变)。"""
+    is_csv = bool(filename) and filename.lower().endswith(".csv")
+    first_cols: list[str] = []
+    csv_truncated_lines = 0
+    if is_csv:
+        # #991 评审 P1 引入;实测(#1175 收尾,2026-12-16,本仓 venv
+        # Python 3.12)去掉 replace("\0", "") 后 NUL 用例仍 200——csv.reader
+        # 已不再抛 NUL 错。去掉 NUL 仍保留:NUL 会混进键值,去掉后行为
+        # 与旧逗号硬切时代一致;「NUL 不混进键值」由
+        # test_upload_csv_nul_stripped_from_first_key 钉住。
+        csv_content = text.replace("\0", "")
+        try:
+            # 直接迭代,不 list() 物化(#1175 修批 P1):50MB 匿名上传
+            # 上限内全打逗号的 CSV 物化成列表会撑爆 2GB 内存;逐行处理,
+            # csv.Error 抛出时已累计的计数丢弃、整单回 400。
+            # 异常接住范围(#1175):csv.Error 含单字段超 131072 字符上限
+            # 与未加引号字段里出现换行(裸 \r 二进制体,#1186 同族)等
+            # 解析失败,原先没人接、匿名上传接口变 500。
+            for row in csv.reader(io.StringIO(csv_content)):
+                if not row:
+                    continue
+                key = row[0].strip()
+                # #991 评审 P2-b:首列为空、余列非空的行也计数,
+                # 与手册「第一列之后还有非空列的行随 csv_truncated_lines 报告」一致,
+                # 不能先 continue 跳过导致漏计。
+                if any(col.strip() for col in row[1:]):
+                    csv_truncated_lines += 1
+                if not key:
+                    continue
+                first_cols.append(key)
+        except csv.Error:
+            # 不带原因的通用文案(#1175 修批 P2):csv.Error 既含字段超长
+            # 也含「未加引号字段里出现换行」(裸 \r 二进制体),指引缩短
+            # 字段解决不了后者。
+            raise HTTPException(
+                400, "CSV could not be parsed: field too large or "
+                "malformed line") from None
+    else:
+        for line in text.strip().splitlines():
+            line = line.strip()
+            if line:
+                first_cols.append(line)
+    return first_cols, csv_truncated_lines
+
+
 @app.post("/api/upload/stream", dependencies=[*_QUERY_AUTH_DEPS],
           responses={"429": {"model": ErrorEnvelope,
                              "description": "rate limit exceeded"},
@@ -1209,26 +1280,19 @@ async def query_ips_stream(request: Request):
 @_ipdb_ratelimit.anon_batch_limit()
 async def upload_file_stream(request: Request, file: UploadFile = File(...)):
     content = await _read_upload_capped(file, MAX_UPLOAD_BYTES)
-    content = content.decode("utf-8", errors="ignore")
-    lines = content.strip().splitlines()
-    if len(lines) > 100000:
+    text = _decode_upload_text(content)
+    if len(text.strip().splitlines()) > 100000:
         raise HTTPException(400, "File exceeds 100,000 lines")
-    # take first CSV column if .csv, else whole line
-    first_cols = []
-    for line in lines:
-        line = line.strip()
-        if not line:
-            continue
-        if file.filename and file.filename.endswith(".csv"):
-            line = line.split(",")[0].strip()
-        if line:
-            first_cols.append(line)
+    # 首列 / 整行的解析在 _upload_first_cols(#991 + #1152 合流):
+    # .csv 走标准库 csv.reader 取首列并计 csv_truncated_lines,其余取整行。
+    first_cols, csv_truncated_lines = _upload_first_cols(text, file.filename)
     expansion = expand_inputs(first_cols)
     if expansion.total > 500_000:
         raise HTTPException(
             400, f"Expanded size {expansion.total:,} exceeds 500,000 limit")
     return StreamingResponse(
-        _stream._stream_lookup(expansion, _scope_fset(request)),
+        _stream._stream_lookup(expansion, _scope_fset(request),
+                               csv_truncated_lines=csv_truncated_lines or None),
         media_type="application/x-ndjson",
     )
 

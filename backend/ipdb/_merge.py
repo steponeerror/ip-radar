@@ -365,7 +365,12 @@ def _assess_classification(
         corroborated = False
     # 存档在场提示(黄灯):组内存在 informational 观测(未知 verdict 不触发)。
     has_archive = any(o.verdict == "informational" for o in obs)
-    distinct_sources = {o.source for o in obs}
+    # 源名去重后必须 sorted 展开(issue #1062):set 迭代序随
+    # PYTHONHASHSEED 漂,跨进程字节比对(重启前后快照)会假红;Σ/conf/
+    # 计数零变,只定展示数组序。先例:指控池列表序→sorted(2026-10-30
+    # grill Q2 人裁,先例处=本函数 score 分支 voters/指控池注与
+    # _logodds.accuser_pool)。
+    distinct_sources = sorted({o.source for o in obs})
 
     # Dedupe sources by name: one source emitting multiple observations in a
     # group yields a single attribution (reliability is source-level, identical

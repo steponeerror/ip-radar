@@ -509,3 +509,65 @@ def test_key_env_evicts_old_epochs_of_same_base(tmp_path):
         assert remaining == [str(_db.env_dir(base, epoch1))]
     finally:
         _strkeys._KEY_ENVS.clear()
+
+
+# ── #992 边收边写(stage_keys 不再把全部键行攒进内存)────────────
+
+def _big_fake_rows(n, evidence_pad):
+    """产 n 行的生成器,每行证据里带 evidence_pad 字符的填充串
+    (≈2 KiB)。每行的串各自独立分配——共享一个串对象的话
+    tracemalloc 只记一份,量不出收行列表的真实占用。"""
+    for i in range(n):
+        yield (f"k{i:06d}.example",
+               _Ev({"classification_type": "malicious",
+                    "blob": f"{i:06d}" + "x" * (evidence_pad - 6)}))
+
+
+class _LazySrc(_FakeSrc):
+    """harvest_keys 逐行产出的源桩(同真实源),行不预攒成列表——
+    否则行内存发生在 tracemalloc.start() 之前,量不到。"""
+
+    def __init__(self, data_dir, gen):
+        self._gen = gen
+        self._data_dir = Path(data_dir)
+        self._path = self._data_dir / self.filename
+        self._path.write_text("1.2.3.4\n")
+        self.rows = ()
+
+    def harvest_keys(self):
+        yield from self._gen
+
+
+def test_stage_keys_heap_peak_bounded_with_streaming(tmp_path, monkeypatch):
+    """#992:stage_keys 期间 tracemalloc 堆峰值不随行数线性增长。
+
+    20,000 行 × ≈2 KiB 证据、批 2,000:改前收行列表整张在手,
+    实测 46.4 MiB;边收边写后手里只留一批,实测 10.4 MiB。界线
+    24 MiB(两边都离界线一倍以上)。"""
+    monkeypatch.setattr(_strkeys, "BATCH_ROWS", 2_000)
+    import tracemalloc
+    tracemalloc.start()
+    try:
+        src = _LazySrc(tmp_path, _big_fake_rows(20_000, 2048))
+        staged = _strkeys.stage_keys(src)
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert staged is not None and staged.n_rows == 20_000
+    assert peak < 24 * 1024 * 1024, f"heap peak {peak / 1048576:.1f} MiB >= 24"
+
+
+def test_invalid_key_in_later_batch_raises_and_drops_staging(
+        tmp_path, monkeypatch):
+    """#992:非法键在第 N 批之后才抛(改前在收行循环、开库之前抛)。
+    抛错后暂存目录必须已删,不留半截 .new.<pid>。"""
+    def rows():
+        yield from _big_fake_rows(5_000, 64)
+        yield ("a\x00b", _Ev({}))          # 非法键:第 3 批(批 2,000)中途
+    src = _LazySrc(tmp_path, rows())
+    monkeypatch.setattr(_strkeys, "BATCH_ROWS", 2_000)
+    base = _strkeys.keys_base(src)
+    with pytest.raises(ValueError):
+        _strkeys.stage_keys(src)
+    leftovers = [p.name for p in base.parent.glob("*.new.*")]
+    assert leftovers == [], f"staging left behind: {leftovers}"
