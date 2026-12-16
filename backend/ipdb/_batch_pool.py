@@ -375,16 +375,7 @@ def _dedup_lookup(ips: list[str],
     往外抛)。"""
     from ipdb import _registry
     if _IN_POOL_WORKER:
-        # P1-1(grill 2026-10-11):worker 孵化后主进程 rebuild 换代并 prune 旧
-        # epoch,子进程 mmap 挂未链接 inode 仍可读、不报错、永不触发 _base 的
-        # 重开重试——批查恒旧代直到重启。进 chunk 前比对指纹,变化即重载跟随
-        # 轮转(load_db 幂等,open_env_read 按路径缓存,仅真换代源开新 env;
-        # 主进程 inline 路径本有下方 LRU 指纹键护着,单查/批查从此同代)。
-        global _POOL_EPOCH_FP
-        fp = _epoch_fingerprint()
-        if fp != _POOL_EPOCH_FP:
-            _registry.load_db()
-            _POOL_EPOCH_FP = fp
+        _ensure_fresh_registry()
         def _get(ip):
             return _registry.lookup(ip, allowed_sources=allowed).to_dict()
     else:
@@ -435,6 +426,22 @@ def _dedup_lookup(ips: list[str],
     else:
         results = [_get(ip) for ip in unique]
     return [results[seen[ip]] for ip in ips]
+
+
+def _ensure_fresh_registry():
+    """池 worker 进 chunk 前跟随纪元轮转:P1-1(grill 2026-10-11)worker
+    孵化后主进程 rebuild 换代并 prune 旧 epoch,子进程 mmap 挂未链接 inode
+    仍可读、不报错、永不触发 _base 的重开重试——不主动比对就恒读旧代直到
+    重启。进 chunk 前比对指纹,变化即 load_db 跟随(load_db 幂等,
+    open_env_read 按路径缓存,仅真换代源开新 env;主进程 inline 路径另有
+    LRU 指纹键护着,单查/批查从此同代)。#1197 修批起键行片
+    (_stream._lookup_key_chunk)开头同样调用,键行批查不再停在旧代。"""
+    from ipdb import _registry
+    global _POOL_EPOCH_FP
+    fp = _epoch_fingerprint()
+    if fp != _POOL_EPOCH_FP:
+        _registry.load_db()
+        _POOL_EPOCH_FP = fp
 
 
 def _work_chunk(ips: list[str],
