@@ -41,12 +41,17 @@ function LookupViewInner() {
   const [streamRows, setStreamRows] = useState<(RowResult | null)[] | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<BannerError | null>(null);
-  const [skipped, setSkipped] = useState<{ invalid: number } | null>(null);
+  const [skipped, setSkipped] = useState<{
+    invalid: number;
+    // #991 评审 P2-a:CSV 上传只取首列的行数;纯单列批次 undefined 不显示
+    truncated?: number;
+  } | null>(null);
   const [progress, setProgress] = useState<Progress | null>(null);
   const [csvModal, setCsvModal] = useState<{
     open: boolean;
     count: number;
     invalid: number;
+    truncated?: number;
   } | null>(null);
   const { warming, recheck } = useWarming();
 
@@ -119,7 +124,10 @@ function LookupViewInner() {
   // fallbackKey = 调用方已本地化的 failMsg 键。
   const applyOutcome = (r: StreamOutcome, fallbackKey: string) => {
     if (r.invalidLines > 0) {
-      setSkipped({ invalid: r.invalidLines });
+      setSkipped({ invalid: r.invalidLines, truncated: r.csvTruncatedLines });
+    } else if (r.csvTruncatedLines != null && r.csvTruncatedLines > 0) {
+      // #991 评审 P2-a:没有无效行也要提示「有 N 行只取了第一列」
+      setSkipped({ invalid: 0, truncated: r.csvTruncatedLines });
     }
     const banner = outcomeToBanner(r, fallbackKey);
     if (r.csvDownloaded) {
@@ -128,6 +136,7 @@ function LookupViewInner() {
         open: true,
         count: r.total,
         invalid: r.invalidLines,
+        truncated: r.csvTruncatedLines,
       });
     } else {
       setResults(r.results);
@@ -409,9 +418,14 @@ function LookupViewInner() {
           </div>
         )}
 
-        {skipped && skipped.invalid > 0 && (
+        {skipped && (skipped.invalid > 0 || (skipped.truncated ?? 0) > 0) && (
           <div className="mb-3 rounded-lg border border-amber-400/30 bg-amber-400/10 px-4 py-2 text-sm text-amber-400">
-            {t("csvExport.invalidLines", { n: skipped.invalid })}
+            {skipped.invalid > 0 && (
+              <div>{t("csvExport.invalidLines", { n: skipped.invalid })}</div>
+            )}
+            {(skipped.truncated ?? 0) > 0 && (
+              <div>{t("csvExport.truncatedLines", { n: skipped.truncated })}</div>
+            )}
           </div>
         )}
 
@@ -462,6 +476,11 @@ function LookupViewInner() {
         {csvModal && csvModal.invalid > 0 && (
           <p className="mt-2 text-xs text-amber-400">
             {t("csvExport.invalidLines", { n: csvModal.invalid })}
+          </p>
+        )}
+        {csvModal && (csvModal.truncated ?? 0) > 0 && (
+          <p className="mt-2 text-xs text-amber-400">
+            {t("csvExport.truncatedLines", { n: csvModal.truncated })}
           </p>
         )}
       </Modal>
