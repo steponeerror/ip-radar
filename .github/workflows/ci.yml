@@ -121,6 +121,15 @@ jobs:
           path: ~/.cache/vibium
           key: vibium-${{ runner.os }}-26.11.16
       - name: Contrast scan gate (#842) — visible text ≥ 4.5:1 in both themes
+        env:
+          # GitHub 托管 runner 上 Chrome 的沙箱起不来(run 49787584386 实测:
+          # failed to create session: Chrome instance exited);Playwright 缺省
+          # 自带 --no-sandbox,所以换引擎前这道门不红。vibium 的本机启动不收
+          # Python 参数(browser.start 的 caps 只对远程 WebDriver 端点生效),
+          # 开关是环境变量。只在这条 CI 步设:本机与服务器不设,浏览器仍走沙箱。
+          VIBIUM_CHROME_ARGS: "--no-sandbox --disable-dev-shm-usage"
+          # 万一还红,直接把 chromedriver 的日志尾打出来看原因
+          VIBIUM_CHROMEDRIVER_LOG_DIR: ${{ runner.temp }}/chromedriver-log
         run: |
           # 修批 P2-5:pip 包钉版(本机验证过的 26.11.16),不钉则上游发版即漂
           pip install vibium==26.11.16
@@ -131,6 +140,16 @@ jobs:
           sudo apt-get install -y -qq libnss3 libnspr4 libatk1.0-0t64 libatk-bridge2.0-0t64 libcups2t64 libdrm2 libxkbcommon0 libatspi2.0-0t64 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 libasound2t64 libpango-1.0-0 libcairo2 > /dev/null
           vibium install
           python ../scripts/contrast_scan.py
+          # 门绿也打 chromedriver 日志尾(只读、不改变退出码),下次红就不用猜
+          if ls "${VIBIUM_CHROMEDRIVER_LOG_DIR}"/* >/dev/null 2>&1; then
+            echo "=== chromedriver log tails ==="
+            for f in "${VIBIUM_CHROMEDRIVER_LOG_DIR}"/*; do
+              echo "--- $f (last 60 lines) ---"
+              tail -n 60 "$f"
+            done
+          else
+            echo "chromedriver log dir empty or missing: ${VIBIUM_CHROMEDRIVER_LOG_DIR}"
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: frontend-dist
