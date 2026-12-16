@@ -740,9 +740,11 @@ def test_wait_for_text_hidden_only_keeps_polling_to_timeout(env):
             page.wait_for_text("hidden target", timeout=300)
 
 
-def _obscured_element(env, scroll_state):
-    """遮挡重试测试的双料假件:首次 hover 报 obscured,纠正滚动后重试成功。
-    scroll_state 是可变 dict,假 Page.evaluate 从这里回视口状态并记录 scrollTo。"""
+def _obscured_element(env, hits, raise_on_first=True):
+    """遮挡 hover 测试的双料假件(#1235 快检版)。hits 是可变 bool 列表,
+    假 Page.evaluate 遇 elementFromPoint 快检时按序弹出作为「被遮挡」答案;
+    答案耗尽后固定 False(不遮挡)。ObscuredEl 首次 vib hover 报 obscured
+    (快检假阴时走旧路径的形态),纠正滚动后重试成功。"""
     fp, browser, launcher = env
     TE = _browser._vibium.TimeoutError
 
@@ -759,39 +761,81 @@ def _obscured_element(env, scroll_state):
 
         def hover(self, timeout=None):
             self.hover_calls += 1
-            if self.hover_calls == 1:
+            if self.hover_calls == 1 and raise_on_first:
                 raise TE("timeout after 3s: receivesEvents check failed "
                          "— element is obscured")
 
     class RescuePage(FakePage):
-        def evaluate(self, expr):
+        def evaluate(self, expr, **kw):
             fp.evals.append(expr)
+            if "elementFromPoint" in expr:
+                return hits.pop(0) if hits else False
             if "clientHeight" in expr:
                 return {"h": 900, "y": 669}
-            scroll_state.append(expr)
+            assert "scrollTo" in expr
             return None
 
     el = ObscuredEl()
     fp._els = [el]
-    # 页面真身换成会答视口/记录滚动的 RescuePage
+    # 页面真身换成会答快检/视口/记录滚动的 RescuePage
     browser._page = RescuePage.__new__(RescuePage)
     browser._page.__dict__.update(fp.__dict__)
-    return el, scroll_state
+    return el, hits
 
 
 def test_element_hover_obscured_rescues_scroll_then_retries(env):
-    # 遮挡 → 纠正滚动(元素中心滚到视口中点)→ 重试成功
-    # (#1124 第二刀诊断轮 diagnosis-slice2-hover.md §一.6 的垫层修法)。
+    # 快检说没遮挡(假阴)→ 走旧路径:vib hover 报 obscured → 纠正滚动
+    # (元素中心滚到视口中点)→ 重试成功(#1124 第二刀的原始修法,快检
+    # 不得拦截这条兜底路径)。
     fp, browser, launcher = env
-    scrolls: list = []
-    el, scrolls = _obscured_element(env, scrolls)
+    el, _ = _obscured_element(env, [False])
     with sync_playwright() as p:
         b = p.chromium.launch()
         page = b.new_page()
         page.locator("#btn").first.hover(timeout=3000)
     assert el.hover_calls == 2
     # 元素中心文档坐标 = 669 + (876 + 24/2) = 1557;视口 900 → 目标 1107
-    assert scrolls == ["(() => scrollTo(0, 1107))()"]
+    assert "(() => scrollTo(0, 1107))()" in fp.evals
+
+
+def test_element_hover_obscured_fastcheck_fails_without_vib_hover(env):
+    # #1235:快检两次都判遮挡(纠正滚动后仍遮挡)→ 直接抛与旧路径同类型
+    # 同文案的 TimeoutError,且一次 vib hover 都不调(省掉 2×3s 白烧)。
+    fp, browser, launcher = env
+    TE = _browser._vibium.TimeoutError
+    el, _ = _obscured_element(env, [True, True])
+    with sync_playwright() as p:
+        b = p.chromium.launch()
+        page = b.new_page()
+        with pytest.raises(TE, match="element is obscured"):
+            page.locator("#btn").first.hover(timeout=3000)
+    assert el.hover_calls == 0
+    # 走了纠正滚动(快检→scrollTo→快检各一次 evaluate)
+    assert "(() => scrollTo(0, 1107))()" in fp.evals
+
+
+def test_element_hover_obscured_rescued_by_fastcheck_then_hover_succeeds(env):
+    # #1235:首次快检判遮挡 → 纠正滚动 → 复检不遮挡 → 直通 vib hover 成功。
+    fp, browser, launcher = env
+    el, _ = _obscured_element(env, [True, False], raise_on_first=False)
+    with sync_playwright() as p:
+        b = p.chromium.launch()
+        page = b.new_page()
+        page.locator("#btn").first.hover(timeout=3000)
+    assert el.hover_calls == 1  # 只调一次 vib hover,且成功(不再报 obscured)
+    assert "(() => scrollTo(0, 1107))()" in fp.evals
+
+
+def test_element_hover_not_obscured_goes_straight_to_vib_hover(env):
+    # #1235:未遮挡 → 直通 vib hover,不做纠正滚动(scrollTo 不出现)。
+    fp, browser, launcher = env
+    el, _ = _obscured_element(env, [False], raise_on_first=False)
+    with sync_playwright() as p:
+        b = p.chromium.launch()
+        page = b.new_page()
+        page.locator("#btn").first.hover(timeout=3000)
+    assert el.hover_calls == 1
+    assert not any("scrollTo" in e for e in fp.evals)
 
 
 def test_element_hover_non_obscured_timeout_no_rescue(env):
@@ -806,7 +850,9 @@ def test_element_hover_non_obscured_timeout_no_rescue(env):
             raise TE("timeout after 3s: waiting for element")
 
         def bounding_box(self):
-            raise AssertionError("bounding_box 不应被调用")
+            # 快检首步就调 bounding_box;这里让它炸(#1235:快检内部异常
+            # 吞掉不判遮挡,直通原路径),原路径不做纠正就不该再碰到它。
+            raise AssertionError("bounding_box beyond fastcheck")
 
     fp._els = [GoneEl()]
     with sync_playwright() as p:
@@ -814,4 +860,6 @@ def test_element_hover_non_obscured_timeout_no_rescue(env):
         page = b.new_page()
         with pytest.raises(TE, match="waiting for element"):
             page.locator("#btn").first.hover(timeout=3000)
+    # #1235:快检因 bounding_box 异常自行放弃(不判遮挡,不 evaluate),
+    # 非 obscured 超时仍原样抛,不做纠正滚动。
     assert fp.evals == []

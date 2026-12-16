@@ -163,14 +163,29 @@ class Element:
     def click(self, timeout: Optional[int] = None) -> None:
         self._wait_norm(self._vib.click, timeout=timeout)
 
-    def hover(self, timeout: Optional[int] = None) -> None:
-        # 对应 Playwright locator.hover;Vibium Element.hover。
+    def _hover_obscured_fastcheck(self) -> bool:
+        """#1235(T2 诊断 report-T2-vibium-wait-diagnosis.md):vib hover 的
+        hit-target 检查对遮挡元素 3s fatal 且不自动滚动,旧路径每遮挡元素
+        白烧 ~6.1s(第一次 3s + 纠正滚动后重试又 3s)。hover 前用一次
+        elementFromPoint 快检(~5ms):命中元素不是目标或其后代 = 被遮挡。
+        仅 CSS 定位的元素可做页级比对(要靠 querySelector 拿到目标 DOM);
+        其它定位或快检本身出错时返回 False 直通原路径——vib hover 仍是
+        权威判定,快检假阴由原有双 3s 路径兜底,行为不回退。"""
+        if not self._css_sel:
+            return False
         try:
-            self._wait_norm(self._vib.hover, timeout=timeout)
-            return
-        except _vibium.TimeoutError as exc:
-            if "element is obscured" not in str(exc):
-                raise
+            bb = self._vib.bounding_box()
+            cx = bb.x + bb.width / 2
+            cy = bb.y + bb.height / 2
+            js = (f"el => {{ const hit = document.elementFromPoint({cx}, {cy});"
+                  " return !hit || !(hit === el || el.contains(hit)); }")
+            return bool(self._page.evaluate(js, sel=self._css_sel,
+                                            sel_idx=self._css_idx))
+        except Exception:
+            # 元素尚未挂载等快检前置失败:不判遮挡,交给原路径处理
+            return False
+
+    def _hover_rescue_scroll(self) -> None:
         # 遮挡纠正滚动(#1124 第二刀诊断轮 diagnosis-slice2-hover.md §一.6):
         # 元素可见但被固定浮层(如页脚 33px 固定状态栏)盖住时,Vibium 的
         # hit-target 检查直接报 "receivesEvents check failed — element is
@@ -184,6 +199,26 @@ class Element:
             "() => ({h: document.documentElement.clientHeight, y: scrollY})")
         center_doc = vp["y"] + bb.y + bb.height / 2
         self._page.evaluate(f"() => scrollTo(0, {int(center_doc - vp['h'] / 2)})")
+
+    def hover(self, timeout: Optional[int] = None) -> None:
+        # 对应 Playwright locator.hover;Vibium Element.hover。
+        # #1235 遮挡快检:先 elementFromPoint 判遮挡,被遮挡先复用上面的
+        # 滚动纠正,纠正后仍遮挡直接抛与旧路径第二次重试失败**同类型同
+        # 文案**的 TimeoutError(contrast_scan 的 except HoverTimeout 靠
+        # 它计 hidden 跳过);未遮挡直通原路径(快检不拦,见 fastcheck 注释)。
+        if self._hover_obscured_fastcheck():
+            self._hover_rescue_scroll()
+            if self._hover_obscured_fastcheck():
+                raise _vibium.TimeoutError(
+                    "timeout after 3s: receivesEvents check failed "
+                    "— element is obscured")
+        try:
+            self._wait_norm(self._vib.hover, timeout=timeout)
+            return
+        except _vibium.TimeoutError as exc:
+            if "element is obscured" not in str(exc):
+                raise
+        self._hover_rescue_scroll()
         self._wait_norm(self._vib.hover, timeout=timeout)
 
     def fill(self, value: str, timeout: Optional[int] = None) -> None:
