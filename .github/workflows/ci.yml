@@ -238,10 +238,15 @@ jobs:
         run: node scripts/render_readme_diagrams.mjs --check
 
   backend:
-    # needs frontend: SPA fallback tests assert on frontend/dist contents
-    # 只改 frontend/** 时跳过(2026-12-11 用户令):本档跑的是后端测试,纯前端改动无需跑;
-    # 四个读 frontend/dist 的测试文件已挪到 frontend job 的「Backend tests that read frontend/dist」步。
-    needs: [frontend, changes]
+    # 不 needs frontend(2026-12-16 解开死边):2026-12-11 分流起,四个读 frontend/dist 的
+    # 后端测试文件挪到 frontend job 的「Backend tests that read frontend/dist」步跑,
+    # 本 job 不再消费前端产物;缺 dist 时四个测试自洽——
+    # tests/core/test_spa_fallback.py 有 _requires_dist skipif 守卫(真 dist 断言缺席即跳,
+    # hermetic 四例照跑);tests/core/test_static_mount_order.py 用 tmp 假 dist + 子进程,
+    # 注释明说不依赖 CI artifact;tests/core/test_public_demo.py、tests/auth/test_ratelimit.py
+    # 注释明说有/无 dist 两种形态都能跑。
+    # 只改 frontend/** 时跳过(2026-12-11 用户令):本档跑的是后端测试,纯前端改动无需跑。
+    needs: [changes]
     if: needs.changes.outputs.non_frontend == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -252,10 +257,6 @@ jobs:
         working-directory: backend
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          name: frontend-dist
-          path: frontend/dist
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -355,11 +356,12 @@ jobs:
   #    此前只有不持门的全量参考跑会跑到。#559 票 B 评审修后实测(#609 后本地收集):
   #    18 个文件,309 条(跳过数以运行为准:network 标记缺省跳、真模型 e2e 无凭证、
   #    判例 schema 无嵌套 docs 仓)。桥相关用例要 node + ops/node_modules;
-  #    路由用例要 frontend/dist(与 backend job 同一份产物),故 needs frontend。
+  #    2026-12-16 起 backend_toplevel 不 needs frontend(与 backend job 同日解开死边):
+  #    读 frontend/dist 的四个文件已挪到 frontend job,路由用例不再依赖前端产物。
   backend_toplevel:
     # 只改 frontend/** 时跳过(2026-12-11 用户令):backend/tests 顶层的测试是后端面;
     # 其中读 frontend/dist 的四个文件已挪到 frontend job 的「Backend tests that read frontend/dist」步。
-    needs: [frontend, changes]
+    needs: [changes]
     if: needs.changes.outputs.non_frontend == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -370,10 +372,6 @@ jobs:
         working-directory: backend
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          name: frontend-dist
-          path: frontend/dist
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
