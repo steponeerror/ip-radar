@@ -31,7 +31,7 @@ from fastapi.testclient import TestClient
 # 显式接受时保持旧语义(尊重环境,没设落默认真目录)并告警。
 # 原环境值记入模块级常量,供守卫测试(tests/core/test_conftest_pins_data_dir.py)
 # 断言。要读真数据的门(tests/sources/test_dedup_ratio_inline_gate.py、
-# tests/core/test_batched_write_mode_guard.py)从测试文件位置向上找真目录,
+# tests/source_infra/test_batched_write_mode_guard.py)从测试文件位置向上找真目录,
 # 不依赖本变量,不受影响。症状层兜底(#999/PR #1158 对小纪元跳过)不动。
 _AMBIENT_IP_RADAR_DATA_DIR = os.environ.get("IP_RADAR_DATA_DIR")
 if os.environ.get("IP_RADAR_ACCEPT_REAL_DATA") == "1":
@@ -74,7 +74,8 @@ def build_lmdb(records, base):
 
 
 # ── 缺省 auth.db 兜底(#606 第二段·任务书项 1):会话级 autouse ──
-# IP_RADAR_DATA_DIR 的兜底已上移到本文件模块顶部(#909,无告警);
+# IP_RADAR_DATA_DIR 的兜底在本文件模块顶部(#909 上移;#1151 起一律
+# 覆盖为临时目录,显式 IP_RADAR_ACCEPT_REAL_DATA=1 才放行并告警);
 # 这里只管 IP_RADAR_AUTH_DB:未设时指到 pytest tmp 并警告一次,让
 # 「env 未设 → 回落 <backend>/data」的生产回落(_paths.py 约定)在本仓
 # 测试进程里不可达——暗地里依赖真 backend/data 的用例会当场暴露。
@@ -85,7 +86,8 @@ _warned_default_data_dir = False
 def _default_data_dirs_off_real_checkout(tmp_path_factory):
     """#606 任务书项 1:缺省 IP_RADAR_AUTH_DB 兜底 tmp。
 
-    IP_RADAR_DATA_DIR 的同款兜底已上移到本文件模块顶部(#909):注册表
+    IP_RADAR_DATA_DIR 的同款兜底在本文件模块顶部(#909 上移,#1151 起
+    一律覆盖为临时目录):注册表
     路径在 ipdb 导入时冻结,兜底必须早于任何 ipdb import,session 夹具
     来不及。这里只兜 auth.db(lifespan 运行期才落点,不涉导入期冻结)。
     确实要读真数据/真库的用例不许吃兜底——在自己的用例里显式声明
