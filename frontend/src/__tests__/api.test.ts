@@ -671,6 +671,28 @@ describe("#678 切法一 F1a:非 IP 键", () => {
     expect((out.results[2] as ObservableResult).key_type).toBe("url");
   });
 
+  it("#991 评审 P2-a:done.csv_truncated_lines 读入 outcome.csvTruncatedLines", async () => {
+    streamMock([
+      `{"type":"start","total":1}`,
+      fakeIpLine(0),
+      `{"type":"done","invalid_lines":0,"ipv6_unsupported":0,"csv_truncated_lines":3}`,
+    ].join("\n"));
+
+    const out = await queryIpsStream(["10.0.0.0"], () => {});
+    expect(out.csvTruncatedLines).toBe(3);
+  });
+
+  it("#991:纯单列批 done 不带 csv_truncated_lines → outcome.csvTruncatedLines 为 undefined", async () => {
+    streamMock([
+      `{"type":"start","total":1}`,
+      fakeIpLine(0),
+      `{"type":"done","invalid_lines":0,"ipv6_unsupported":0}`,
+    ].join("\n"));
+
+    const out = await queryIpsStream(["10.0.0.0"], () => {});
+    expect(out.csvTruncatedLines).toBeUndefined();
+  });
+
   it("纯 IP 批:done 不带 recognized → outcome.recognized 为 undefined(IP 批字节不变)", async () => {
     streamMock([
       `{"type":"start","total":1}`,

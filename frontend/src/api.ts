@@ -338,8 +338,9 @@ export interface StreamOutcome {
   // #678 切法一契约 §2:done.recognized = 非 IP 行数;只含 IP 的批次不带此键
   // (后端字节不变),前端缺省 undefined。
   recognized?: number;
-  // #991:CSV 上传且首列之外有非空列被忽略的行数;纯单列批次不带此键
-  csv_truncated_lines?: number;
+  // #991 评审 P2-a:CSV 上传且首列之外有非空列被忽略的行数;
+  // 纯单列批次不带此键,前端缺省 undefined。
+  csvTruncatedLines?: number;
 }
 
 /** demo 模式下后端要求查询接口带此 header(见 public-demo-mode spec;backend
@@ -450,6 +451,8 @@ async function readStream(
   // #678 切法一 F1a:csv 模式里是否出现过非 IP 行(决定导出头是否带 type 列)。
   let sawObservableCsv = false;
   let recognized: number | undefined;
+  // #991 评审 P2-a:done.csv_truncated_lines 读入 outcome(纯单列批次 undefined)
+  let csvTruncatedLines: number | undefined;
 
   while (true) {
     const { done, value } = await reader.read();
@@ -492,6 +495,7 @@ async function readStream(
         error = evt.error ?? null;
         errorCode = evt.code ?? null;
         recognized = evt.recognized;
+        csvTruncatedLines = evt.csv_truncated_lines;
       }
     }
   }
@@ -531,14 +535,14 @@ async function readStream(
           [...csvAttributionHits].sort().map((src) => csvAttributionLine(src, columns)).join("\n"));
       }
       downloadCsv(csvParts);
-      return { results: [], csvDownloaded: true, invalidLines, error, error_code: errorCode, total, recognized };
+      return { results: [], csvDownloaded: true, invalidLines, error, error_code: errorCode, total, recognized, csvTruncatedLines };
     }
-    return { results: [], csvDownloaded: false, invalidLines, error, error_code: errorCode, total, recognized };
+    return { results: [], csvDownloaded: false, invalidLines, error, error_code: errorCode, total, recognized, csvTruncatedLines };
   }
 
   // table mode — reassemble in idx order
   const results = [...drainByIdx(resultsByIdx, total)];
-  return { results, csvDownloaded: false, invalidLines, error, error_code: errorCode, total, recognized };
+  return { results, csvDownloaded: false, invalidLines, error, error_code: errorCode, total, recognized, csvTruncatedLines };
 }
 
 function streamFetchTimeout(controller: AbortController, connectMs = 30_000, idleMs = 120_000) {

@@ -137,6 +137,7 @@
   "common.sourceCount": "{n}src",
   "common.sourcesHit": "First-hand accusing sources (sources republishing others' lists not counted twice, aggregators or not; zero-coefficient sources excluded)",
   "csvExport.invalidLines": "Skipped {n} unrecognized input line(s).",
+  "csvExport.truncatedLines": "{n} line(s) had only the first column used.",
   "csvExport.modalBody": "Exported {n} rows. Too many to show in the table — downloaded as CSV instead.",
   "csvExport.modalTitle": "Results exported as CSV",
   "errorBoundary.app": "Something went wrong displaying this page",
