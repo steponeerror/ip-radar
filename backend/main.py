@@ -1228,7 +1228,8 @@ def _upload_first_cols(text: str, filename: str | None) -> tuple[list[str], int]
         # #991 评审 P1 引入;实测(#1175 收尾,2026-12-16,本仓 venv
         # Python 3.12)去掉 replace("\0", "") 后 NUL 用例仍 200——csv.reader
         # 已不再抛 NUL 错。去掉 NUL 仍保留:NUL 会混进键值,去掉后行为
-        # 与旧逗号硬切时代一致。
+        # 与旧逗号硬切时代一致;「NUL 不混进键值」由
+        # test_upload_csv_nul_stripped_from_first_key 钉住。
         csv_content = text.replace("\0", "")
         try:
             rows = csv.reader(io.StringIO(csv_content))

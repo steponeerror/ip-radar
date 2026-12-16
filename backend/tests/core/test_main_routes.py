@@ -1008,6 +1008,33 @@ def test_upload_csv_field_over_131072_returns_400():
     assert "131072" in resp.text
 
 
+def test_upload_csv_bare_cr_binary_field_returns_400():
+    """#1186 同族红绿(#1175 补充):二进制体里的裸 \\r(未加引号的
+    字段中出现 new-line)同样让 csv.reader 抛 csv.Error
+    ("new-line character seen in unquoted field"),修复前匿名上传
+    接口 500;与超限字段同用 try/except 接成 400。"""
+    client = _client_ready()
+    resp = client.post("/api/upload/stream",
+                       files={"file": ("a.csv", b"8.8.8.8,\rfoo", "text/csv")})
+    assert resp.status_code == 400
+
+
+def test_upload_csv_nul_stripped_from_first_key():
+    """#1175 补充:钉住「NUL 不混进键值」——replace("\\0", "") 在场时
+    首键 "8.8.8.8\\x00" 去成 "8.8.8.8" 被认成有效键(无效行数 0),
+    余列非空计 csv_truncated_lines;去掉 replace 该行键带 NUL 判无效,
+    本测试变红(2026-12-16 实测红,原文记工作日志)。"""
+    client = _client_ready()
+    resp = client.post("/api/upload/stream",
+                       files={"file": ("a.csv", b"8.8.8.8\x00,comment\n",
+                                        "text/csv")})
+    assert resp.status_code == 200
+    events = [json.loads(l) for l in resp.iter_lines() if l.strip()]
+    done = next(e for e in events if e["type"] == "done")
+    assert done["invalid_lines"] == 0
+    assert done.get("csv_truncated_lines") == 1
+
+
 def test_upload_csv_empty_first_column_nonempty_rest_counts_truncated():
     """#991 评审 P2-b 红绿:首列为空、余列非空的行,修复前整行跳过
     也不计数;修复后计进 csv_truncated_lines,与手册口径一致。"""
