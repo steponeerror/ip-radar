@@ -55,7 +55,8 @@ REFRESH_GUARD = 3600
 SCHEDULING_SPECIAL_CASES: dict[str, tuple[str, str]] = {
     # 12h 槽网格 + sha256(源名) 确定性偏移（_slot_of/_due_at）
     "slot-grid": ("ipdb/_scheduler.py", "SLOT_GRID = 43200"),
-    # 日更档（stale_days<=1）period=12h，一天两刷（_period_of）
+    # 日更档（stale_days<=1）没声明刷新周期的 period=12h，一天两刷（_period_of；
+    # 声明了 refresh_period_h 的按声明周期排期，见下 refresh-period-override）
     "daily-double-refresh": ("ipdb/_scheduler.py", "stale_days <= 1"),
     # 到期线回拨 1h 护栏，吸收槽位触发→mtime 落地滞后（_due_at）
     "refresh-guard": ("ipdb/_scheduler.py", "REFRESH_GUARD = 3600"),
@@ -88,9 +89,9 @@ SCHEDULING_SPECIAL_CASES: dict[str, tuple[str, str]] = {
     # 源任务(downloading/loading)与已出队尚未翻态的 _dispatched 集合,
     # queued/throttled 排队中的不算——worker 停摆谓词不变,排队任务
     # 不出队;出队登记与占道判定同在 _queue_cv 上互斥
-    # 日更档源一天刷两次(工单 #1169):声明了 refresh_period_h 的源按
-    # 声明周期排期(_period_of/_due_at 声明分支),没声明的日更源维持
-    # 一天两刷不变
+    # 另一条特例——日更档源声明刷新周期后一天一刷(工单 #1169):声明了
+    # refresh_period_h 的源按声明周期排期(_period_of/_due_at 声明分支),
+    # 没声明的日更源维持一天两刷不变
     "refresh-period-override":
         ("ipdb/_scheduler.py", "refresh_period_h is not None"),
     "ops-lane-yield-queued":
