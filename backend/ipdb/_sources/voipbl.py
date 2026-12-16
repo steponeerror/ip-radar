@@ -60,6 +60,8 @@ class VoipblSource(Source):
     provenance_tier = "B"                    # B=社区(S21;VoIP 运营方上报汇总,非自采蜜罐舰队)
     authoritative_for = ()                   # corroboration only(SM-F1)
     stale_days = 1                           # 日更;调度 12 小时一刷(_scheduler.py 对 stale_days ≤ 1 的源按 12 小时槽排),24 小时没拉下来算陈旧,与 SIP 同类 blocklist_de / dataplane 同档;错过一次周期后按 1h/2h/…/12h 阶梯重试
+    # #1169:上游日更(未写明发布时刻),声明刷新周期后一天只刷一次
+    refresh_period_h = 24
     infra_noise_filter = True                # #531 新源默认开;2026-11-29 全量实测挡 9.9.9.9/114.114.114.114/193.0.14.129 三行(gorkemgun 2026-11-21 误报同形)
     # 流式 rebuild:2026-11-29 全量实测 122,336 行零重复键、无同起点异长、
     # 无嵌套 → 每网段最多一条证据,single_evidence 流式无损

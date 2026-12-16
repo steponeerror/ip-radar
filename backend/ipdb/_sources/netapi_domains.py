@@ -66,6 +66,8 @@ class NetapiDomainsSource(Source):
     classification_type = "c2-server"   # class-level default; overridden per-row
     verdict = "malicious"
     stale_days = 1                      # daily upstream (~01:35 GMT); 2 would
+    # #1169:上游每天约 01:35 GMT 发布一次,声明刷新周期后一天只刷一次
+    refresh_period_h = 24
                                         # mean 48h refresh (_scheduler._period_of)
     reliability = 0.65                  # between netapi IP face 0.60 and
                                         # threatfox 0.85 (owner gave the

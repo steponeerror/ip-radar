@@ -108,6 +108,12 @@ class SourceBase:
     url: str = ""
     filename: str = ""
     stale_days: int = 7
+    # #1169:可选的刷新周期声明(小时)。stale_days 仍只表示「几天没换新
+    # 算断供」;调度器(_scheduler._period_of/_due_at)按本声明排刷新。
+    # 只接受 12 的整数倍且 ≥24(_period_of 校验)。上游一天只发一次的
+    # 日更源(stale_days=1)声明 24,把一天两刷降成一天一刷;不声明的
+    # 源所有判定逐秒不变。
+    refresh_period_h: int | None = None
     reliability: float = 0.5
     # ── 元数据契约(spec 2026-08-28 §5.1):源文件是唯一真相 ──
     category: str = "other"            # geo_asn | threat | asset | other
