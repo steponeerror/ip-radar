@@ -63,6 +63,25 @@ IP_LINES = ["8.8.8.8", "1.1.1.1"]
 MIXED_LINES = IP_LINES + [DOMAIN_RAW, URL_RAW, HASH_RAW, JUNK_RAW]
 
 
+def _is_ip_row(line):
+    """IP 行 = row 事件且 result 不带 key_type(评审 #996-b:按事件
+    类型字段筛,不用子串——'"key_type"' 会误中 raw 恰含该子串的行)。"""
+    e = json.loads(line)
+    return e["type"] == "row" and "key_type" not in e["result"]
+
+
+def _is_key_row(line):
+    """键行 = row 事件且 result 带 key_type;返回时保留原行文本,
+    字节对照仍用原串。"""
+    e = json.loads(line)
+    return e["type"] == "row" and "key_type" in e["result"]
+
+
+def _lines_of_type(text, *types):
+    """按事件类型筛 NDJSON 行,返回原行文本(字节对照用原串)。"""
+    return [l for l in text.splitlines() if json.loads(l)["type"] in types]
+
+
 @pytest.fixture(autouse=True)
 def _hermetic_gate(monkeypatch):
     monkeypatch.setattr(main._cold_gate, "coverage_building", lambda: False)
@@ -108,8 +127,8 @@ def test_ip_rows_byte_identical_with_and_without_keys(client):
     mixed = client.post("/api/query/stream", json={"ips": MIXED_LINES})
     pure_lines = [l for l in pure.text.splitlines() if l]
     mixed_lines = [l for l in mixed.text.splitlines() if l]
-    pure_ip = [l for l in pure_lines if '"row"' in l]
-    mixed_ip = [l for l in mixed_lines if '"row"' in l and '"key_type"' not in l]
+    pure_ip = [l for l in pure_lines if json.loads(l)["type"] == "row"]
+    mixed_ip = [l for l in mixed_lines if _is_ip_row(l)]
     assert len(pure_ip) == len(IP_LINES)
     assert pure_ip == mixed_ip   # 原始 NDJSON 行级字节相等(orjson 键序稳定)
 
@@ -360,3 +379,79 @@ def test_stream_url_row_same_publisher_keys(tiny_db, monkeypatch):
     assert cls["same_publisher"] == [
         {"publisher": "abuse.ch", "sources": ["threatfox", "urlhaus"]}]
     assert res["threat"]["first_hand_source_count"] == 1
+
+
+# ── #996:键行批内按规范键去重 ─────────────────────────────────
+
+def test_duplicate_key_rows_lookup_once_per_unique_key(client, monkeypatch):
+    """#996:同键 3 行(其中一行大写原串,规范值相同)+ 异键 1 行,
+    lookup_key 只调 2 次;row 事件仍 4 条、顺序与输入一致,每行 raw
+    保留自己的原串。"""
+    from ipdb import _registry
+    calls = []
+    real = _registry.lookup_key
+
+    def _counting(key, allowed_sources=None):
+        calls.append(key)
+        return real(key, allowed_sources=allowed_sources)
+
+    monkeypatch.setattr(_registry, "lookup_key", _counting)
+    domain_upper = DOMAIN_RAW.upper()            # EVIL.EXAMPLE,规范值同
+    lines = [DOMAIN_RAW, domain_upper, DOMAIN_RAW, URL_RAW]
+    events = _post_stream(client, lines)
+    assert len(calls) == 2                       # 唯一键各查一次
+    rows = [e for e in events if e["type"] == "row"]
+    assert len(rows) == 4
+    assert [e["idx"] for e in rows] == [0, 1, 2, 3]
+    assert rows[0]["result"]["raw"] == DOMAIN_RAW
+    assert rows[1]["result"]["raw"] == domain_upper
+    assert rows[2]["result"]["raw"] == DOMAIN_RAW
+    assert rows[3]["result"]["raw"] == URL_RAW
+    done = events[-1]
+    assert done["type"] == "done" and done["recognized"] == 4
+
+
+def test_dedup_batch_rows_byte_identical_to_single_row_queries(client):
+    """#996 字节级对照(纯键批):同键重复行的批,每行 row 事件与该行
+    单独成批查询的 row 事件逐字节相同——去重展开不改对外字节流。"""
+    lines = [DOMAIN_RAW, DOMAIN_RAW, URL_RAW, DOMAIN_RAW]
+    batch = client.post("/api/query/stream", json={"ips": lines})
+    singles = [client.post("/api/query/stream", json={"ips": [l]})
+               for l in lines]
+    batch_rows = _lines_of_type(batch.text, "row")
+    assert len(batch_rows) == 4
+
+    def _result_bytes(line):
+        # idx 是输入行号,批内外必然不同;比对 result 起的字节段
+        return line[line.index('"result"'):]
+
+    for got, resp in zip(batch_rows, singles):
+        single_rows = _lines_of_type(resp.text, "row")
+        assert len(single_rows) == 1
+        assert _result_bytes(got) == _result_bytes(single_rows[0])
+
+
+def test_mixed_dedup_batch_ip_bytes_unchanged_and_key_rows_expand(client):
+    """#996 字节级对照(混合批):IP 行 + 重复键行混合批里,IP 行
+    事件与纯 IP 批逐字节相同;重复键行与单独成批逐字节相同。"""
+    dup_lines = IP_LINES + [DOMAIN_RAW, DOMAIN_RAW]
+    batch = client.post("/api/query/stream", json={"ips": dup_lines})
+    pure = client.post("/api/query/stream", json={"ips": IP_LINES})
+    batch_lines = batch.text.splitlines()
+    def _row_has_key_type(l):
+        e = json.loads(l)
+        return e["type"] == "row" and "key_type" in e["result"]
+
+    batch_ip = [l for l in batch_lines if _is_ip_row(l)]
+    pure_ip = _lines_of_type(pure.text, "row")
+    assert batch_ip == pure_ip                  # IP 行字节不变
+    batch_key = [l for l in batch_lines if _is_key_row(l)]
+    assert len(batch_key) == 2
+    singles = [client.post("/api/query/stream", json={"ips": [DOMAIN_RAW]})
+               for _ in range(2)]
+    for got, resp in zip(batch_key, singles):
+        single = _lines_of_type(resp.text, "row")[0]
+        # idx 是输入行号,批内外必然不同;比对 result 起的字节段
+        assert got[got.index('"result"'):] == single[single.index('"result"'):]
+    done = _lines_of_type(batch.text, "done")[-1]
+    assert json.loads(done)["recognized"] == 2
