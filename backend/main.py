@@ -1202,10 +1202,16 @@ async def query_ips_stream(request: Request):
     )
 
 
-def _decode_upload_lines(content: bytes) -> list[str]:
+def _decode_upload_text(content: bytes) -> str:
     """utf-8-sig = utf-8 并去掉开头 BOM(#1152:带 BOM 的 CSV 首键曾被判
-    无效)。errors="ignore" 与原行为一致。"""
-    return content.decode("utf-8-sig", errors="ignore").strip().splitlines()
+    无效)。errors="ignore" 与原行为一致。
+    (#1175 评审 P2-3:upload 路由只解码一次,text 同时喂行数检查和
+    _upload_first_cols,不再解两遍。)"""
+    return content.decode("utf-8-sig", errors="ignore")
+
+
+def _decode_upload_lines(content: bytes) -> list[str]:
+    return _decode_upload_text(content).strip().splitlines()
 
 
 def _upload_first_cols(text: str, filename: str | None) -> tuple[list[str], int]:
@@ -1269,13 +1275,12 @@ def _upload_first_cols(text: str, filename: str | None) -> tuple[list[str], int]
 @_ipdb_ratelimit.anon_batch_limit()
 async def upload_file_stream(request: Request, file: UploadFile = File(...)):
     content = await _read_upload_capped(file, MAX_UPLOAD_BYTES)
-    lines = _decode_upload_lines(content)
-    if len(lines) > 100000:
+    text = _decode_upload_text(content)
+    if len(text.strip().splitlines()) > 100000:
         raise HTTPException(400, "File exceeds 100,000 lines")
     # 首列 / 整行的解析在 _upload_first_cols(#991 + #1152 合流):
     # .csv 走标准库 csv.reader 取首列并计 csv_truncated_lines,其余取整行。
-    first_cols, csv_truncated_lines = _upload_first_cols(
-        content.decode("utf-8-sig", errors="ignore"), file.filename)
+    first_cols, csv_truncated_lines = _upload_first_cols(text, file.filename)
     expansion = expand_inputs(first_cols)
     if expansion.total > 500_000:
         raise HTTPException(
