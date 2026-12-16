@@ -23,6 +23,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from types import SimpleNamespace
+
 import lmdb
 import pytest
 
@@ -33,12 +35,24 @@ SCRIPT = Path(__file__).resolve().parent / "backup_rehearsal.py"
 
 
 def _make_family(data_dir: Path, name: str, epoch: int, keys: int,
-                 count: int | None) -> Path:
-    """造一族:<name>.lmdb.<epoch>/ 真 LMDB env(keys 个 4 字节键)+
-    <name>.lmdb.ptr + <name>.lmdb.count 旁证(count=None = 不写旁证)。
+                 count: int | None, plen_tail: bool = True,
+                 start: int | None = None) -> Path:
+    """造一族:<name>.lmdb.<epoch>/ 真 LMDB env + <name>.lmdb.ptr +
+    <name>.lmdb.count 旁证(count=None = 不写旁证)。键格式默认 #575
+    之后写侧现役新格式(_sources/_lmdb.py encode_key/encode_key6:起点
+    4/16 字节大端 + 1 字节前缀长度尾字节,共 5/17 字节);plen_tail=False
+    造旧格式裸起点键(4/16 字节,已撤源旧纪元族仍如此,如 sblam)。
     env 带 payloads 命名子库并放一条记录(#550 评审建议改3):真写方
     (_sources/_lmdb.py)提交时主库含键字面 b"payloads" 的登记记录,
     .count 同律减 1 —— 夹具同形,「改回 stat() 计数」的变异才会红。"""
+    key_w = 16 if name.endswith(".v6.lmdb") else 4
+    if start is None:
+        start = 0 if key_w == 16 else 10_000
+
+    def _key(i: int) -> bytes:
+        k = (struct.pack(">QQ", 0, i) if key_w == 16
+             else struct.pack(">I", start + i))
+        return k + bytes((128 if key_w == 16 else 32,)) if plen_tail else k
     base = data_dir / name
     env_dir = data_dir / f"{name}.{epoch}"
     env = lmdb.open(str(env_dir), map_size=1 << 20, subdir=True, max_dbs=2)
@@ -47,7 +61,7 @@ def _make_family(data_dir: Path, name: str, epoch: int, keys: int,
         txn.put(struct.pack(">I", 99_000), struct.pack(">I", 99_001))
     with env.begin(write=True) as txn:
         for i in range(keys):
-            txn.put(struct.pack(">I", 10_000 + i), struct.pack(">I", 20_000 + i))
+            txn.put(_key(i), struct.pack(">I", 20_000 + i))
     env.close()
     (data_dir / f"{name}.ptr").write_text(f"{epoch}\n")
     if count is not None:
@@ -130,6 +144,77 @@ def test_missing_data_dir_fails_fast(tmp_path: Path):
     assert "数据目录不存在" in r.stdout
 
 
+# ── lookup 抽样键长(#1142:#575 后写侧键尾带 plen 字节)──
+
+
+def _run_lookup_probe(tmp_path: Path, samples: int, seed: int,
+                      monkeypatch=None, sampled: list[str] | None = None):
+    """在夹具目录上跑 lookup_probe 并还原进程 env/sys.path
+    (lookup_probe 会硬设 IP_RADAR_DATA_DIR / IP_RADAR_POOL_CHILD)。
+    传 monkeypatch 时把 ipdb._registry.lookup 换成记录参数的桩(不真查,
+    抽到的地址记进 sampled;真实查询腿由真镜像复跑覆盖,夹具造不出 70 源
+    registry)。lookup_probe 在 env 设好后 import ipdb._registry,同进程
+    同模块对象,先 patch 后调即可拦到。"""
+    saved = {k: os.environ.get(k) for k in ("IP_RADAR_DATA_DIR",
+                                           "IP_RADAR_POOL_CHILD")}
+    sys_path = list(sys.path)
+    try:
+        if monkeypatch is not None:
+            os.environ["IP_RADAR_DATA_DIR"] = str(tmp_path)
+            os.environ["IP_RADAR_POOL_CHILD"] = "1"
+            sys.path.insert(0, str(Path(__file__).resolve().parents[1]
+                                   / "backend"))
+            import ipdb._registry as registry  # noqa: PLC0415
+
+            def _stub(ip: str):
+                sampled.append(ip)
+                return SimpleNamespace(error=None,
+                                       classifications=("stub",), attributes=())
+            monkeypatch.setattr(registry, "lookup", _stub)
+            sys.path[:] = sys_path
+        return br.lookup_probe(tmp_path, samples=samples, seed=seed,
+                               opened=br.check_envs(tmp_path)[0])
+    finally:
+        sys.path[:] = sys_path
+        for k, v in saved.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+
+
+def test_new_format_keys_are_sampled(tmp_path: Path, monkeypatch):
+    """#1142 核心:#575 后写侧新格式键(v4 5 字节 / v6 17 字节,尾字节
+    plen)必须能被抽到并还原成 IP —— 抽样不得因键长多 1 字节而拒收
+    (修复前:全拒收 → 抽样不足,本条红)。
+    钉死样本集(#1142 评审 P2):v4 族 start=0x71000000(首字节 0x71 ≥
+    b"payloads" 的 0x70),数据键整体排在登记键之后,set_range 落在登记键
+    的窗口最大化 —— seed 固定后 rng 序列确定,能稳定打到那条 8 字节
+    b"payloads" 登记键。「去掉键长判定」的变异会把它的前 4 字节 0x7061796c
+    还原成 112.97.121.108 计入样本,「不含 112.97.121.108」红;「把截取
+    写成 key[1:key_w+1]」的变异把所有样本错位一字节,不在样本集里,红。"""
+    _make_family(tmp_path, "alpha.csv.lmdb", epoch=7, keys=3, count=3,
+                 start=0x71000000)          # 数据键 113.0.0.0/1/2(新格式)
+    _make_family(tmp_path, "beta.txt.v6.lmdb", epoch=2, keys=2, count=2)
+    sampled: list[str] = []
+    fails = _run_lookup_probe(tmp_path, samples=4, seed=1,
+                              monkeypatch=monkeypatch, sampled=sampled)
+    assert not any("抽样不足" in f for f in fails), fails
+    # 夹具数据键:v4 = 113.0.0.0/1/2,v6 = ::/::1;登记键误切片 = 112.97.121.108
+    expected = {"113.0.0.0", "113.0.0.1", "113.0.0.2", "::", "::1"}
+    assert set(sampled) <= expected, sampled
+    assert "112.97.121.108" not in sampled, sampled
+
+
+def test_old_format_keys_still_sampled(tmp_path: Path):
+    """向后兼容:旧格式裸起点键(4/16 字节,已撤源旧纪元族如 sblam
+    仍如此)照旧能被抽到。"""
+    _make_family(tmp_path, "gamma.csv.lmdb", epoch=3, keys=2, count=2,
+                 plen_tail=False)
+    fails = _run_lookup_probe(tmp_path, samples=2, seed=1)
+    assert not any("抽样不足" in f for f in fails), fails
+
+
 # ── strkeys 族(#981 B2)──
 
 
@@ -163,6 +248,126 @@ def test_strkeys_family_not_in_sampling_pool(tmp_path: Path, monkeypatch):
     lookup_probe 会改进程 env,用 try/finally 原样还原。"""
     _make_strkeys_family(tmp_path, "threatfox.csv.strkeys.lmdb",
                          epoch=3, entries=2, count=2)
+    saved = {k: os.environ.get(k) for k in ("IP_RADAR_DATA_DIR",
+                                           "IP_RADAR_POOL_CHILD")}
+    sys_path = list(sys.path)
+    try:
+        fails = br.lookup_probe(tmp_path, samples=5, seed=1,
+                                opened=br.check_envs(tmp_path)[0])
+    finally:
+        sys.path[:] = sys_path
+        for k, v in saved.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+    assert any("抽样池空" in f for f in fails), fails
+
+
+# ── 哈希留档族(#1046 H5)──
+
+
+def _make_retention_family(data_dir: Path, epoch: int, entries: int,
+                           count: int | None) -> Path:
+    """造一个哈希留档族(<data_dir>/hash-retention/index.lmdb.<epoch>):
+    stats 子库放 entries 条(键 = 算法 1 字节 + 摘要 + 源编号 2 字节,
+    值 = 定长 17 字节统计值,_layout._STATS_STRUCT 口径),evidence 子库
+    放 1 条,ptr + .count 旁证(count=None = 不写)。.count 写方是
+    _store.py:431-433 的 str(n_stats) = stats 子库条数。"""
+    root = data_dir / "hash-retention"
+    root.mkdir(parents=True, exist_ok=True)
+    base = root / "index.lmdb"
+    env_dir = root / f"index.lmdb.{epoch}"
+    env = lmdb.open(str(env_dir), map_size=1 << 20, subdir=True, max_dbs=2)
+    sdb = env.open_db(b"stats")
+    edb = env.open_db(b"evidence")
+    with env.begin(write=True, db=sdb) as txn:
+        for i in range(entries):
+            k = (bytes((1,)) + hashlib.sha256(f"h{i}".encode()).digest()
+                 + struct.pack(">H", i + 1))
+            txn.put(k, b"\x00" * 17)
+    with env.begin(write=True, db=edb) as txn:
+        txn.put(bytes((1,)) + hashlib.sha256(b"h0").digest()
+                + struct.pack(">H", 1), b'[{"e":1}]')
+    env.close()
+    (root / "index.lmdb.ptr").write_text(f"{epoch}\n")
+    if count is not None:
+        (root / "index.lmdb.count").write_text(f"{count}\n")
+    return base
+
+
+def test_retention_family_flagged(tmp_path: Path):
+    """families() 把 hash-retention/index.lmdb 族标 retention=True
+    (双判据:文件名 + 目录名;strkeys 不受影响)。"""
+    _make_retention_family(tmp_path, epoch=5, entries=2, count=2)
+    _make_strkeys_family(tmp_path, "threatfox.csv.strkeys.lmdb", epoch=1,
+                         entries=1, count=1)
+    fams = {f["base"].relative_to(tmp_path).as_posix(): f for f in br.families(tmp_path)}
+    assert fams["hash-retention/index.lmdb"]["retention"] is True
+    assert fams["threatfox.csv.strkeys.lmdb"]["retention"] is False
+
+
+def test_retention_family_count_reconciles(tmp_path: Path):
+    """留档族对账平:stats 子库逐键数 == .count(check_envs 零失败)。
+    变异 M2(留档族仍数主库)在此红:主库空,0 ≠ count。"""
+    _make_retention_family(tmp_path, epoch=5, entries=3, count=3)
+    opened, fails = br.check_envs(tmp_path)
+    assert fails == []
+    assert {f["base"].name: f["entries"] for f in opened} == {"index.lmdb": 3}
+
+
+def test_retention_family_count_mismatch_named_failure(tmp_path: Path):
+    """.count 故意写错 → 具名失败含「≠ env entries」(对账对留档族生效)。"""
+    _make_retention_family(tmp_path, epoch=5, entries=2, count=4)
+    opened, fails = br.check_envs(tmp_path)
+    assert len(fails) == 1 and "≠ env entries" in fails[0]
+    assert opened[0]["entries"] == 2
+
+
+def test_retention_stats_unreadable_named_failure(tmp_path: Path, monkeypatch):
+    """stats 子库游标读不出(#1046 评审 P2-3:月轮热拷贝可能撕裂)→ 具名
+    失败行含「stats 子库读不出」,不是 traceback。游标抛错用包装 env 模拟
+    (真撕裂难夹具;except lmdb.Error 的捕面才是本条钉的)。"""
+    _make_retention_family(tmp_path, epoch=5, entries=3, count=3)
+    real_open, real_error = br.lmdb.open, br.lmdb.Error
+
+    class _BoomTxn:
+        def __init__(self, rt):
+            self._rt = rt
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def cursor(self, db=None):
+            raise real_error("simulated hot-copy tear")
+
+    class _BoomEnv:
+        def __init__(self, re):
+            self._re = re
+
+        def open_db(self, key, txn=None):
+            return self._re.open_db(key, txn=txn._rt if txn is not None else None)
+
+        def begin(self):
+            return _BoomTxn(self._re.begin())
+
+        def close(self):
+            self._re.close()
+
+    monkeypatch.setattr(br.lmdb, "open", lambda *a, **k: _BoomEnv(real_open(*a, **k)))
+    opened, fails = br.check_envs(tmp_path)
+    assert opened == []
+    assert len(fails) == 1 and "stats 子库读不出" in fails[0], fails
+
+
+def test_retention_family_not_in_sampling_pool(tmp_path: Path, monkeypatch):
+    """留档族不进 lookup 抽样池:只有留档族可抽时抽样池判空(键 = 算法
+    + 摘要 + 源编号,抽不出 IP;若实现漏排除,池非空 → 报「抽样不足」,
+    本条红)。env 还原写法照 strkeys 同款用例。"""
+    _make_retention_family(tmp_path, epoch=5, entries=2, count=2)
     saved = {k: os.environ.get(k) for k in ("IP_RADAR_DATA_DIR",
                                            "IP_RADAR_POOL_CHILD")}
     sys_path = list(sys.path)

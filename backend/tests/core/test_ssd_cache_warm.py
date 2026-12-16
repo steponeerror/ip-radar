@@ -50,6 +50,7 @@ def _quiet_warm_module(monkeypatch):
     开关关;要开的用例自己 setenv。"""
     monkeypatch.delenv("IP_RADAR_DISK_CACHE_TIER", raising=False)
     monkeypatch.delenv("IP_RADAR_WARM_INTERVAL_H", raising=False)
+    monkeypatch.delenv("IP_RADAR_WARM_STARTUP_WAIT_MAX_S", raising=False)
     warm.stop()
     if warm._thread is not None:
         warm._thread.join(timeout=10)
@@ -59,7 +60,122 @@ def _quiet_warm_module(monkeypatch):
         warm._thread.join(timeout=10)
 
 
-# ── 1. 找文件 ──────────────────────────────────────────────────
+# ── 1. 找文件 ─────────────────────────────────────────────────
+
+# ── 哈希留档索引保温(#1046 H5)─────────────────────────────────
+
+
+def _make_retention_root(tmp_path, *, with_ptr=True, epoch=5,
+                         with_data=True):
+    """tmp_path 下造哈希留档目录形状:hash-retention/index.lmdb.ptr +
+    index.lmdb.<epoch>/data.mdb;返回 root。"""
+    root = tmp_path / "hash-retention"
+    (root / f"index.lmdb.{epoch}").mkdir(parents=True)
+    if with_data:
+        (root / f"index.lmdb.{epoch}" / "data.mdb").write_bytes(b"\0" * 512)
+    if with_ptr:
+        (root / "index.lmdb.ptr").write_text(f"{epoch}\n")
+    return root
+
+
+def test_retention_index_file_listed(tmp_path, monkeypatch):
+    """留档索引在 → 名单含该 data.mdb(查询哈希每次都读它,设计稿 §3.5)。"""
+    monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path))
+    root = _make_retention_root(tmp_path)
+    assert warm.retention_index_files() == \
+        [root / "index.lmdb.5" / "data.mdb"]
+
+
+def test_retention_index_absent_returns_empty(tmp_path, monkeypatch):
+    """目录缺 / ptr 缺 / data.mdb 缺 = 留档还没启用:返回空列表不抛
+    (不打 debug 之外的日志)。"""
+    monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path))
+    assert warm.retention_index_files() == []
+    d2 = tmp_path / "no_ptr"; d2.mkdir()
+    monkeypatch.setenv("IP_RADAR_DATA_DIR", str(d2))
+    _make_retention_root(d2, with_ptr=False)
+    assert warm.retention_index_files() == []
+    d3 = tmp_path / "no_data"; d3.mkdir()
+    monkeypatch.setenv("IP_RADAR_DATA_DIR", str(d3))
+    _make_retention_root(d3, with_data=False)
+    assert warm.retention_index_files() == []
+
+
+def test_retention_index_import_error_warns_and_returns_empty(
+        tmp_path, monkeypatch, caplog):
+    """#1192(终审 P2-7):惰性 import 失败(如依赖真缺)≠ 留档未启用,
+    静默返回会把「永远不保温」吞掉——返回空名单且必须记一行 warning。"""
+    import sys
+
+    monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path))
+    # sys.modules 槽置 None → import 语句抛 ImportError(标准库语义),
+    # 不动 __import__(patch 基线只降不涨,#557)。
+    monkeypatch.setitem(sys.modules, "ipdb._hashretention._layout", None)
+    with caplog.at_level("WARNING"):
+        assert warm.retention_index_files() == []
+    assert "lazy import failed" in caplog.text
+
+
+def test_retention_index_stat_failure_warns_and_returns_empty(
+        tmp_path, monkeypatch, caplog):
+    """#1192(终审 P2-7):data.mdb stat 失败 → 空名单 + warning 一行
+    (分支此前无测试覆盖)。"""
+    monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path))
+    root = _make_retention_root(tmp_path)
+    target = root / "index.lmdb.5" / "data.mdb"
+    original_stat = type(target).stat
+
+    def _boom(self, *a, **k):
+        if self == target:
+            raise OSError("stat failed")
+        return original_stat(self, *a, **k)
+
+    monkeypatch.setattr(type(target), "stat", _boom)
+    with caplog.at_level("WARNING"):
+        assert warm.retention_index_files() == []
+    assert "stat failed" in caplog.text
+
+
+def test_retention_raw_files_never_warmed(tmp_path, monkeypatch):
+    """raw/ 下的原始证据文件不保温(名单源头只回 data.mdb)。"""
+    monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path))
+    root = _make_retention_root(tmp_path)
+    raw = root / "raw" / "some-source"
+    raw.mkdir(parents=True)
+    (raw / "2026-12-14.jsonl.gz").write_bytes(b"\0" * 256)
+    assert warm.retention_index_files() == \
+        [root / "index.lmdb.5" / "data.mdb"]
+
+
+def test_round_all_includes_retention_index(tmp_path, monkeypatch):
+    """整读轮名单拼上留档索引(变异 M3:_round_all 漏拼 → 本条红)。"""
+    monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path))
+    root = _make_retention_root(tmp_path)
+    v4 = tmp_path / "v4.mdb"
+    v4.write_bytes(b"x")
+    monkeypatch.setattr(warm, "v4_data_files", lambda *a, **k: [v4])
+    captured = []
+    monkeypatch.setattr(warm, "warm_files", lambda paths, **k: captured.append(list(paths)))
+    warm._round_all()
+    assert captured and root / "index.lmdb.5" / "data.mdb" in captured[0]
+
+
+def test_switch_off_retention_never_read(tmp_path, monkeypatch):
+    """开关关着(IP_RADAR_DISK_CACHE_TIER≠1):不起线程,留档相关入口
+    都不碰索引(变异:任何入口在关态摸 retention_index_files → 本条红)。"""
+    monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path))
+    _make_retention_root(tmp_path)
+    monkeypatch.setattr(warm, "retention_index_files",
+                        lambda: (_ for _ in ()).throw(
+                            AssertionError("retention_index_files called while off")))
+    # 关态下所有可能碰到留档名单的入口全走一遍:都不拋(#1046 评审 P2-2)。
+    assert warm.start_background() is False
+    warm.on_batch_done({})
+    warm.on_task_terminal({"state": "done", "source": "x", "id": 1})
+    warm._round_names(["x"])
+
+
+# ── 1. 找文件(旧 #620 面接续)───────────────────────────────
 
 def test_v4_data_files_returns_only_sources_with_ptr(tmp_path):
     a = _make_source(tmp_path, "a", with_ptr=True, epoch=7)
@@ -172,6 +288,9 @@ def test_single_file_error_does_not_infect(tmp_path, monkeypatch, caplog):
 def test_periodic_thread_fires_stops_and_never_overlaps(monkeypatch):
     monkeypatch.setenv("IP_RADAR_DISK_CACHE_TIER", "1")
     monkeypatch.setenv("IP_RADAR_WARM_INTERVAL_H", "0.0005")   # 1.8 s
+    # 同进程其他用例可能在全局任务管理器里留没结束的任务;填 0 = 与
+    # #1130 之前行为完全一样,本用例原意不变。
+    monkeypatch.setenv("IP_RADAR_WARM_STARTUP_WAIT_MAX_S", "0")
     lock = threading.Lock()
     state = {"count": 0, "in_flight": 0, "max_in_flight": 0}
 
@@ -216,6 +335,7 @@ def test_periodic_full_round_not_starved_by_source_updates(monkeypatch):
     本条会红。"""
     monkeypatch.setenv("IP_RADAR_DISK_CACHE_TIER", "1")
     monkeypatch.setenv("IP_RADAR_WARM_INTERVAL_H", "0.0005")   # 1.8 s
+    monkeypatch.setenv("IP_RADAR_WARM_STARTUP_WAIT_MAX_S", "0")   # 同上:填 0 = 旧行为
     lock = threading.Lock()
     state = {"full": 0}
 
@@ -443,3 +563,237 @@ def test_ensure_warm_hooks_off_touches_nothing(monkeypatch):
     main._ensure_warm_hooks()
     assert manager.on_terminal is sentinel
     assert manager.on_batch_done is None
+
+
+# ── 8. 启动整读等刷新(#1130)──────────────────────────────────
+
+def _wait_until(cond, timeout_s):
+    """轮询到 cond 成立或超时;返回成立与否。测试不真 sleep 等固定时长。"""
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        if cond():
+            return True
+        time.sleep(0.05)
+    return cond()
+
+
+class _ReadCounter:
+    """带锁的读盘计数器:保温线程在后台读,断言要跨线程看次数。"""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.count = 0
+
+    def __call__(self, paths):
+        with self.lock:
+            self.count += 1
+
+    def value(self):
+        with self.lock:
+            return self.count
+
+
+def test_startup_round_waits_until_refresh_idle(monkeypatch, caplog):
+    """T1:刷新在跑 → 先等;刷新停下 → 5 秒内读一次;日志带 busy=False。"""
+    monkeypatch.setenv("IP_RADAR_DISK_CACHE_TIER", "1")
+    monkeypatch.setenv("IP_RADAR_WARM_STARTUP_WAIT_MAX_S", "30")
+    busy = {"v": True}
+    monkeypatch.setattr(warm, "refresh_busy", lambda: busy["v"])
+    reads = _ReadCounter()
+    monkeypatch.setattr(warm, "warm_files", reads)
+    with caplog.at_level(logging.INFO, logger="ipdb._warm"):
+        assert warm.start_background() is True
+        assert _wait_until(lambda: "waiting for startup refresh"
+                           in caplog.text, 2), "2 s 内应有 waiting 日志"
+        assert reads.value() == 0, "刷新在跑时不该开始读盘"
+        busy["v"] = False
+        assert _wait_until(lambda: reads.value() == 1, 5), "刷新停下后 5 s 内应读一次"
+    assert "starting after" in caplog.text
+    assert "refresh busy=False" in caplog.text
+
+
+def test_startup_round_reads_at_cap_even_if_busy(monkeypatch, caplog):
+    """T2:刷新一直不停 → 等到上限(1 s)也要读,日志带 busy=True。"""
+    monkeypatch.setenv("IP_RADAR_DISK_CACHE_TIER", "1")
+    monkeypatch.setenv("IP_RADAR_WARM_STARTUP_WAIT_MAX_S", "1")
+    monkeypatch.setattr(warm, "refresh_busy", lambda: True)
+    reads = _ReadCounter()
+    monkeypatch.setattr(warm, "warm_files", reads)
+    with caplog.at_level(logging.INFO, logger="ipdb._warm"):
+        assert warm.start_background() is True
+        assert _wait_until(lambda: reads.value() == 1, 6), "到上限后应照读"
+    assert "waiting for startup refresh" in caplog.text
+    assert "starting after" in caplog.text
+    assert "refresh busy=True" in caplog.text
+    # 评审 P1:到上限仍在刷新时,那行要提到 WARNING,写清抢盘与收读数。
+    warn_lines = [r for r in caplog.records
+                  if "starting after" in r.getMessage()
+                  and "refresh busy=True" in r.getMessage()]
+    assert warn_lines, "busy=True 的 starting after 行应存在"
+    assert all(r.levelno == logging.WARNING for r in warn_lines)
+    assert "contends with refresh for disk" in caplog.text
+
+
+def test_startup_wait_warning_logged_once_on_start(monkeypatch, caplog):
+    """评审 P2:环境变量写错的 warning 在真实启动路径上只打一次
+    (启动行复用解析结果,不再各自解析各打一遍)。"""
+    monkeypatch.setenv("IP_RADAR_DISK_CACHE_TIER", "1")
+    monkeypatch.setenv("IP_RADAR_WARM_STARTUP_WAIT_MAX_S", "abc")
+    monkeypatch.setattr(warm, "refresh_busy", lambda: False)
+    reads = _ReadCounter()
+    monkeypatch.setattr(warm, "warm_files", reads)
+    with caplog.at_level(logging.WARNING, logger="ipdb._warm"):
+        assert warm.start_background() is True
+        assert _wait_until(lambda: reads.value() == 1, 2)
+    assert sum("IP_RADAR_WARM_STARTUP_WAIT_MAX_S" in r.getMessage()
+               for r in caplog.records) == 1
+
+
+def test_startup_round_keeps_pending_requests_when_read_raises(
+        monkeypatch, caplog):
+    """评审 P2:整读抛错时,等待期间收到的请求不能丢
+    (清请求挪到 _round_all() 正常返回之后)。"""
+    monkeypatch.setenv("IP_RADAR_DISK_CACHE_TIER", "1")
+    monkeypatch.setenv("IP_RADAR_WARM_STARTUP_WAIT_MAX_S", "0")
+    monkeypatch.setattr(warm, "refresh_busy", lambda: False)
+
+    def boom(sources=None):
+        raise RuntimeError("v4_data_files blew up")
+
+    monkeypatch.setattr(warm, "v4_data_files", boom)
+    # 直接调 _startup_round:夹具前置的 warm.stop() 会置位旧事件,注入
+    # 新的叫停事件(stop_event 参数),否则走叫停分支提前 return,测不到读盘。
+    fresh_stop = threading.Event()
+    warm.request_round(full=True)
+    try:
+        with caplog.at_level(logging.INFO, logger="ipdb._warm"):
+            with pytest.raises(RuntimeError):
+                warm._startup_round(stop_event=fresh_stop)
+        with warm._pending_lock:
+            assert warm._pending_full, "整读抛错不该丢掉等待期间的请求"
+    finally:
+        with warm._pending_lock:
+            warm._pending_full = False
+            warm._pending_names.clear()
+
+
+def test_startup_round_immediate_when_not_busy(monkeypatch, caplog):
+    """T3:刷新没在跑 → 不等,立即读。"""
+    monkeypatch.setenv("IP_RADAR_DISK_CACHE_TIER", "1")
+    monkeypatch.setenv("IP_RADAR_WARM_STARTUP_WAIT_MAX_S", "30")
+    monkeypatch.setattr(warm, "refresh_busy", lambda: False)
+    reads = _ReadCounter()
+    monkeypatch.setattr(warm, "warm_files", reads)
+    with caplog.at_level(logging.INFO, logger="ipdb._warm"):
+        assert warm.start_background() is True
+        assert _wait_until(lambda: reads.value() == 1, 2), "不忙时 2 s 内应读一次"
+    assert "waiting for startup refresh" not in caplog.text
+    assert "starting after 0 s (refresh busy=False)" in caplog.text
+
+
+def test_startup_wait_zero_keeps_old_behaviour(monkeypatch, caplog):
+    """T4:上限 0 = 不等(#1130 之前的行为),刷新在跑也立即读。"""
+    monkeypatch.setenv("IP_RADAR_DISK_CACHE_TIER", "1")
+    monkeypatch.setenv("IP_RADAR_WARM_STARTUP_WAIT_MAX_S", "0")
+    monkeypatch.setattr(warm, "refresh_busy", lambda: True)
+    reads = _ReadCounter()
+    monkeypatch.setattr(warm, "warm_files", reads)
+    with caplog.at_level(logging.INFO, logger="ipdb._warm"):
+        assert warm.start_background() is True
+        assert _wait_until(lambda: reads.value() == 1, 2)
+    assert "waiting for startup refresh" not in caplog.text
+
+
+def test_startup_round_absorbs_pending_requests(monkeypatch, caplog):
+    """T5:等待期间投来的请求被启动整读覆盖,不再紧接着重读一遍。"""
+    monkeypatch.setenv("IP_RADAR_DISK_CACHE_TIER", "1")
+    monkeypatch.setenv("IP_RADAR_WARM_STARTUP_WAIT_MAX_S", "30")
+    busy = {"v": True}
+    monkeypatch.setattr(warm, "refresh_busy", lambda: busy["v"])
+    reads = _ReadCounter()
+    monkeypatch.setattr(warm, "warm_files", reads)
+    with caplog.at_level(logging.INFO, logger="ipdb._warm"):
+        assert warm.start_background() is True
+        assert _wait_until(lambda: "waiting for startup refresh"
+                           in caplog.text, 2)
+        warm.request_round(full=True)         # 模拟整批 done 钩子
+        warm.request_round(full=True)
+        warm.request_round(names=["x"])       # 模拟单源 done 钩子
+        busy["v"] = False
+        assert _wait_until(lambda: reads.value() == 1, 5)
+    time.sleep(2)
+    assert reads.value() == 1, "启动整读应吸收等待期间的请求,不连读两遍"
+
+
+def test_stop_during_startup_wait_skips_read(monkeypatch):
+    """T6:等待中途叫停 → 线程退出且不读。"""
+    monkeypatch.setenv("IP_RADAR_DISK_CACHE_TIER", "1")
+    monkeypatch.setenv("IP_RADAR_WARM_STARTUP_WAIT_MAX_S", "30")
+    monkeypatch.setattr(warm, "refresh_busy", lambda: True)
+    reads = _ReadCounter()
+    monkeypatch.setattr(warm, "warm_files", reads)
+    assert warm.start_background() is True
+    time.sleep(0.5)
+    warm.stop()
+    warm._thread.join(timeout=10)
+    assert not warm._thread.is_alive()
+    assert reads.value() == 0, "叫停后不该再读"
+
+
+def test_startup_wait_max_s_parsing(monkeypatch, caplog):
+    """T7:旋钮解析:缺省 180;"0" = 0;小数照收;非数/负数回缺省并 warning。"""
+    assert warm.startup_wait_max_s() == 180.0
+    monkeypatch.setenv("IP_RADAR_WARM_STARTUP_WAIT_MAX_S", "0")
+    assert warm.startup_wait_max_s() == 0.0
+    monkeypatch.setenv("IP_RADAR_WARM_STARTUP_WAIT_MAX_S", "12.5")
+    assert warm.startup_wait_max_s() == 12.5
+    with caplog.at_level(logging.WARNING, logger="ipdb._warm"):
+        monkeypatch.setenv("IP_RADAR_WARM_STARTUP_WAIT_MAX_S", "abc")
+        assert warm.startup_wait_max_s() == 180.0
+        monkeypatch.setenv("IP_RADAR_WARM_STARTUP_WAIT_MAX_S", "-5")
+        assert warm.startup_wait_max_s() == 180.0
+    assert sum("IP_RADAR_WARM_STARTUP_WAIT_MAX_S" in r.getMessage()
+               for r in caplog.records) == 2
+
+
+def test_refresh_busy_tracks_real_manager_task():
+    """T8:refresh_busy 用真任务管理器——队列外的 queued 源任务算在跑,
+    删掉后不算。不放进 _queue,工作线程不会把它捡去真跑。"""
+    from ipdb import _tasks as tasks_mod
+    from ipdb._registry import enabled_sources, manager
+    name = enabled_sources()[0].name
+    task = tasks_mod.Task(id="t1130-fake", source_name=name, host=None,
+                          state="queued")
+    with manager._lock:
+        manager._tasks[task.id] = task
+    try:
+        assert warm.refresh_busy() is True
+    finally:
+        with manager._lock:
+            manager._tasks.pop(task.id, None)
+    assert warm.refresh_busy() is False
+
+
+def test_startup_round_reads_real_files_after_refresh_idle(tmp_path,
+                                                           monkeypatch,
+                                                           caplog):
+    """T9:小数据集真读——忙时不出现整读完成行,停下后出现「2 files」。"""
+    monkeypatch.setenv("IP_RADAR_DISK_CACHE_TIER", "1")
+    monkeypatch.setenv("IP_RADAR_WARM_STARTUP_WAIT_MAX_S", "30")
+    a = _make_source(tmp_path, "a", with_ptr=True)
+    b = _make_source(tmp_path, "b", with_ptr=True)
+    files = [tmp_path / "a.lmdb.7" / "data.mdb",
+             tmp_path / "b.lmdb.7" / "data.mdb"]
+    monkeypatch.setattr(warm, "v4_data_files", lambda sources=None: list(files))
+    busy = {"v": True}
+    monkeypatch.setattr(warm, "refresh_busy", lambda: busy["v"])
+    with caplog.at_level(logging.INFO, logger="ipdb._warm"):
+        assert warm.start_background() is True
+        assert _wait_until(lambda: "waiting for startup refresh"
+                           in caplog.text, 2)
+        assert "files" not in caplog.text.split("waiting for startup refresh")[-1] \
+            or "ssd-cache warm: 2 files" not in caplog.text, \
+            "刷新在跑的 2 s 里不该有整读完成行"
+        busy["v"] = False
+        assert _wait_until(lambda: "ssd-cache warm: 2 files" in caplog.text, 5)
+    assert "starting after" in caplog.text

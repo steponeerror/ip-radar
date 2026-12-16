@@ -217,7 +217,10 @@ describe("AdminPage", () => {
     renderWithI18n(<AdminPage />);
     await waitFor(() => expect(screen.getByRole("button", { name: "Sign out" })).toBeTruthy());
     expect(screen.getByRole("tab", { name: "Sources" })).toHaveAttribute("aria-selected", "true");
-    expect(window.location.search).toBe("");
+    // replaceState 在渲染提交后的 effect 里跑,和「退出登录按钮在场」不在同一个
+    // 时间点:同步断言会偶红(2026-12-15 PR #1126、2026-12-16 PR #1162 各一次,
+    // 都是 expected '?tab=nope' to be '')。地址栏改写是被测行为本身,等它发生。
+    await waitFor(() => expect(window.location.search).toBe(""));
   });
 
   it("header carries theme + locale switchers in BOTH login and shell states", async () => {

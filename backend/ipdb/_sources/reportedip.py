@@ -7,9 +7,10 @@ and community reports. Only IPs with confidence >= 75% are listed; known-legit
 CDN/search IPs are whitelisted; a 48-hour publication delay reduces false positives.
 
 CSV columns: ``ip, confidence, categories, last_reported`` where ``categories``
-is a ``;``-separated list of numeric codes. All 58 codes are officially
-documented (per reportedip.com v2/categories API): 1-30 general attacks,
-31-58 WordPress attack sub-categories. Each code maps via ``REPORTEDIP_MAP`` to
+is a ``;``-separated list of numeric codes. All 63 codes are officially
+documented (per reportedip.com v2/categories API, re-checked 2026-12-15 for
+59-63 / #1132): 1-30 general attacks, 31-58 WordPress attack sub-categories,
+59-63 honeypot-side behaviors. Each code maps via ``REPORTEDIP_MAP`` to
 an IntelMQ ``classification.type``; ``REPORTEDIP_CODE_THEMATIC`` carries the
 official per-code NAME for display. Codes are GROUPED by derived canonical type:
 one ``Evidence`` per distinct type, each carrying ``native_categories`` = the
@@ -56,6 +57,12 @@ REPORTEDIP_MAP = {
     "50": "exploit",                                       # WP redirect hijacking
     "51": "ddos",                                          # WP resource exhaustion
     "52": "other", "53": "other", "54": "other",           # WP media/search/cron abuse(无净 IntelMQ 槽)
+    # 59-63 上游新增(#1132,2026-12-15 v2/categories 官方核对)
+    "59": "brute-force",                                   # Honeytoken:蜜罐金丝雀凭据被复用 → 凭据滥用归 brute-force 槽
+    "60": "malware",                                       # Webshell access:后门/木马家族,同 43-46 先例
+    "61": "scanner",                                       # Indiscriminate scan:无差别扫外部框架
+    "62": "scanner",                                       # Source code disclosure:探 .git/.env 暴露,侦察,同 58 先例
+    "63": "scanner",                                       # Spider trap:低威胁爬虫踩蜜路径,同 48 内容抓取先例
 }
 
 # reportedip code → 官方分类名(per reportedip.com v2/categories API, 2026-08-11)。
@@ -84,6 +91,10 @@ REPORTEDIP_CODE_THEMATIC = {
     "52": "WP Media Library Abuse", "53": "WP Search Abuse", "54": "WP Cron Abuse",
     "55": "WP User Enumeration", "56": "WP Version Scanning",
     "57": "WP Plugin Scanning", "58": "WP Config Exposure",
+    # 59-63(#1132,2026-12-15 官方 v2/categories 核对,原文见工作日志)
+    "59": "Honeytoken Triggered", "60": "Webshell Access",
+    "61": "Indiscriminate Scan", "62": "Source Code Disclosure",
+    "63": "Spider Trap",
 }
 
 

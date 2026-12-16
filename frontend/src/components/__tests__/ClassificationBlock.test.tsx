@@ -192,3 +192,23 @@ describe("ClassificationBlock same-publisher line (#1059)", () => {
     expect(screen.queryByText(/count as one witness/)).not.toBeInTheDocument();
   });
 });
+
+// ── 哈希留档(#1045 H4):前端不排序,渲染顺序 = details 数组顺序 ──
+
+describe("ClassificationBlock hash retention order (#1045)", () => {
+  it("details 给 [留档行, 现在的行] → Retained 在现在的行之前(不重排)", () => {
+    const caRetained: ClassificationAssessment = {
+      ...ca,
+      details: [
+        { source: "threatfox", verdict: "malicious", reliability: 0.8,
+          extra: { retention: { retained: true, first_seen: null,
+                                last_listed: "2026-12-11T04:10:00Z", rounds_listed: 1, over_5y: true } } },
+        { source: "urlhaus", verdict: "malicious", reliability: 0.8 },
+      ],
+    };
+    renderWithI18n(<ClassificationBlock type="c2_server" ca={caRetained} />);
+    const text = document.body.textContent ?? "";
+    expect(text.indexOf("Retained")).toBeGreaterThanOrEqual(0);
+    expect(text.indexOf("Retained")).toBeLessThan(text.indexOf("urlhaus"));
+  });
+});

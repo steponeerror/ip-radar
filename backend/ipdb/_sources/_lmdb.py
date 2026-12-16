@@ -2285,11 +2285,18 @@ def covered_ip_count(cidr_strs, *, ip_version: int = 4) -> int:
 
 
 def backfill_disjoint(data_dir: Path) -> None:
-    """旧库一次性补齐 .disjoint 标记。写前重读 ptr:epoch 已变则跳过(竞态保护)。"""
+    """旧库一次性补齐 .disjoint 标记。写前重读 ptr:epoch 已变则跳过(竞态保护)。
+    #1192(#990 第二条终审):键库目录(`*.strkeys.lmdb.*`)也被上面的
+    glob 吃进来——键是摘要、值是 JSON,detect_disjoint 的 _end_int 会
+    ValueError 崩掉整个 backfill(2026-12-16 实测),base 名带 .strkeys.
+    的跳过(与 scripts/materialize_source.sh 同票修的族清单同口径)。"""
     bases = sorted({Path(str(p).rsplit(".", 1)[0])
                     for p in data_dir.glob("*.lmdb.*") if p.is_dir()
                     if not p.name.endswith(".new") and ".new." not in p.name})
     for base in bases:
+        if ".strkeys." in base.name:
+            print(f"{base.name}: skipped-strkeys")
+            continue
         epoch = read_ptr(base)
         if epoch is None:
             print(f"{base.name}: no-env")

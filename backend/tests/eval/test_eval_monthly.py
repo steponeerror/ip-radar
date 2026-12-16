@@ -736,12 +736,13 @@ def test_render_same_start_section_counts_line():
 def test_render_same_start_section_lists_skipped_sources():
     """修批评审必改12:跳过源名单出节——名单此前只在工件 sources[] 与腿
     日志,月报读者看不出「跳过了哪些源」。≤10 个逐个点名(与顶层 skipped
-    计数同口径:no_raw/oversize 两态;error/oversize_error 是另一档不混)。"""
+    计数同口径:no_raw/oversize/no_member 三态(#986:no_member=目录型源
+    缺成员文件,也计入顶层 skipped);error/oversize_error 是另一档不混)。"""
     from ipdb._eval.monthly import render_same_start_section
     lines = render_same_start_section({
         "schema": "same-start-audit/1",
         "same_start_groups_total": 0,
-        "skipped": 2,
+        "skipped": 3,
         "audited": 1,
         "immune": 0,
         "errored": 0,
@@ -749,11 +750,12 @@ def test_render_same_start_section_lists_skipped_sources():
             {"name": "binarydefense", "status": "audited"},
             {"name": "urlhaus", "status": "no_raw", "file": "urlhaus.txt"},
             {"name": "cinsys", "status": "oversize", "bytes": 2 << 30},
+            {"name": "cloud_ranges", "status": "no_member", "file": "vultr.csv"},
         ],
         "artifact": "same-start-audit/same-start-audit-20200101T000000Z.json",
     })
     body = "\n".join(lines)
-    assert "- 跳过源名单: urlhaus、cinsys" in body, body
+    assert "- 跳过源名单: urlhaus、cinsys、cloud_ranges" in body, body
 
 
 def test_render_same_start_section_skipped_overflow_points_at_artifact():

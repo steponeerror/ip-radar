@@ -1,5 +1,7 @@
 import asyncio
+import csv
 import dataclasses
+import io
 import ipaddress
 import json
 import logging
@@ -7,7 +9,6 @@ import math
 import multiprocessing
 from concurrent.futures import ProcessPoolExecutor
 from contextlib import asynccontextmanager
-import orjson
 
 from fastapi import FastAPI, UploadFile, File, HTTPException, Depends, Header, Request
 from fastapi.exceptions import RequestValidationError
@@ -1172,8 +1173,15 @@ async def query_ips_stream(request: Request):
     # 中间件也挡不到)——流式封顶读完后自行解析,语义与原 body:dict 一致。
     body = await _read_body_capped(request, MAX_UPLOAD_BYTES)
     try:
-        parsed = orjson.loads(body)
-    except orjson.JSONDecodeError:
+        # 标准库 json,不用 orjson:此路由是唯一解析不可信输入(JSON 请求体)
+        # 的点,PYSEC-2026-4403(loads 键哈希碰撞可绕鉴权)在此成立;
+        # 依赖体检 #1114 第 ④ 步,#1154。体量小(≤ MAX_UPLOAD_BYTES 且只取
+        # ips 字段),性能影响可忽略;其余 orjson.dumps 出口(_stream/_lmdb)
+        # 不在本票范围。
+        parsed = json.loads(body)
+    # 非 UTF-8 字节 → UnicodeDecodeError;深嵌套 → RecursionError,都不在
+    # JSONDecodeError 里(#1154 评审 P1),同样回 400。
+    except (json.JSONDecodeError, UnicodeDecodeError, RecursionError):
         raise HTTPException(400, "Request body must be valid JSON")
     if not isinstance(parsed, dict):
         raise HTTPException(400, "Request body must be a JSON object")
@@ -1194,6 +1202,69 @@ async def query_ips_stream(request: Request):
     )
 
 
+def _decode_upload_text(content: bytes) -> str:
+    """utf-8-sig = utf-8 并去掉开头 BOM(#1152:带 BOM 的 CSV 首键曾被判
+    无效)。errors="ignore" 与原行为一致。
+    (#1175 评审 P2-3:upload 路由只解码一次,text 同时喂行数检查和
+    _upload_first_cols,不再解两遍。)"""
+    return content.decode("utf-8-sig", errors="ignore")
+
+
+def _decode_upload_lines(content: bytes) -> list[str]:
+    return _decode_upload_text(content).strip().splitlines()
+
+
+def _upload_first_cols(text: str, filename: str | None) -> tuple[list[str], int]:
+    """take first CSV column if .csv (suffix compare case-insensitive,
+    #1152:大写 .CSV 曾走整行路径), else whole line.
+    返回 (首列或整行, csv_truncated_lines)。
+    #991:.csv 用标准库 csv.reader 逐行解析(引号字段内的逗号不截断),
+    不再 .split(",")[0] 硬切;首列之外仍有非空列的行计数,经 done 事件
+    的可选字段 csv_truncated_lines 下发(纯单列批次 None,字节不变)。"""
+    is_csv = bool(filename) and filename.lower().endswith(".csv")
+    first_cols: list[str] = []
+    csv_truncated_lines = 0
+    if is_csv:
+        # #991 评审 P1 引入;实测(#1175 收尾,2026-12-16,本仓 venv
+        # Python 3.12)去掉 replace("\0", "") 后 NUL 用例仍 200——csv.reader
+        # 已不再抛 NUL 错。去掉 NUL 仍保留:NUL 会混进键值,去掉后行为
+        # 与旧逗号硬切时代一致;「NUL 不混进键值」由
+        # test_upload_csv_nul_stripped_from_first_key 钉住。
+        csv_content = text.replace("\0", "")
+        try:
+            # 直接迭代,不 list() 物化(#1175 修批 P1):50MB 匿名上传
+            # 上限内全打逗号的 CSV 物化成列表会撑爆 2GB 内存;逐行处理,
+            # csv.Error 抛出时已累计的计数丢弃、整单回 400。
+            # 异常接住范围(#1175):csv.Error 含单字段超 131072 字符上限
+            # 与未加引号字段里出现换行(裸 \r 二进制体,#1186 同族)等
+            # 解析失败,原先没人接、匿名上传接口变 500。
+            for row in csv.reader(io.StringIO(csv_content)):
+                if not row:
+                    continue
+                key = row[0].strip()
+                # #991 评审 P2-b:首列为空、余列非空的行也计数,
+                # 与手册「第一列之后还有非空列的行随 csv_truncated_lines 报告」一致,
+                # 不能先 continue 跳过导致漏计。
+                if any(col.strip() for col in row[1:]):
+                    csv_truncated_lines += 1
+                if not key:
+                    continue
+                first_cols.append(key)
+        except csv.Error:
+            # 不带原因的通用文案(#1175 修批 P2):csv.Error 既含字段超长
+            # 也含「未加引号字段里出现换行」(裸 \r 二进制体),指引缩短
+            # 字段解决不了后者。
+            raise HTTPException(
+                400, "CSV could not be parsed: field too large or "
+                "malformed line") from None
+    else:
+        for line in text.strip().splitlines():
+            line = line.strip()
+            if line:
+                first_cols.append(line)
+    return first_cols, csv_truncated_lines
+
+
 @app.post("/api/upload/stream", dependencies=[*_QUERY_AUTH_DEPS],
           responses={"429": {"model": ErrorEnvelope,
                              "description": "rate limit exceeded"},
@@ -1209,26 +1280,19 @@ async def query_ips_stream(request: Request):
 @_ipdb_ratelimit.anon_batch_limit()
 async def upload_file_stream(request: Request, file: UploadFile = File(...)):
     content = await _read_upload_capped(file, MAX_UPLOAD_BYTES)
-    content = content.decode("utf-8", errors="ignore")
-    lines = content.strip().splitlines()
-    if len(lines) > 100000:
+    text = _decode_upload_text(content)
+    if len(text.strip().splitlines()) > 100000:
         raise HTTPException(400, "File exceeds 100,000 lines")
-    # take first CSV column if .csv, else whole line
-    first_cols = []
-    for line in lines:
-        line = line.strip()
-        if not line:
-            continue
-        if file.filename and file.filename.endswith(".csv"):
-            line = line.split(",")[0].strip()
-        if line:
-            first_cols.append(line)
+    # 首列 / 整行的解析在 _upload_first_cols(#991 + #1152 合流):
+    # .csv 走标准库 csv.reader 取首列并计 csv_truncated_lines,其余取整行。
+    first_cols, csv_truncated_lines = _upload_first_cols(text, file.filename)
     expansion = expand_inputs(first_cols)
     if expansion.total > 500_000:
         raise HTTPException(
             400, f"Expanded size {expansion.total:,} exceeds 500,000 limit")
     return StreamingResponse(
-        _stream._stream_lookup(expansion, _scope_fset(request)),
+        _stream._stream_lookup(expansion, _scope_fset(request),
+                               csv_truncated_lines=csv_truncated_lines or None),
         media_type="application/x-ndjson",
     )
 
@@ -1622,16 +1686,21 @@ def _resolver_out(snap: dict) -> ResolverOut:
 
 
 def _resolver_off_placeholder() -> ResolverOut:
-    """解析器没接入时 build_lookup_key_out 的占位(D4 修批2 建议改4,
-    2026-12-12):off 态七键。index 必须给合法字典——ResolverOut.index
-    是必填的 ResolverIndexOut,传 None 构造就抛 ValidationError(评审人
-    实测,D4 复审建议改4);值取折索引的实时 stats(),与 /api/db-status
-    在同一部署下 resolver 块的 index 同形(索引还没折完就照实报
-    loading,不冒充 ready)。纯读内存(stats O(1))。"""
+    """解析器没接入时 build_lookup_key_out 的占位(修批2 建议改3;
+    #1100 建议改1,2026-12-15):off 态七键。index 必须给合法字典——
+    ResolverOut.index 是必填的 ResolverIndexOut,传 None 构造就抛
+    ValidationError(评审人实测,修批2 建议改3)。index 与 last_round
+    取自同一个折索引的实时值,和 _dns_round.status_snapshot 取这两样
+    的两行写法一致,所以同一部署下与 /api/db-status 的 off 态逐键
+    相同;以前 last_round 写死 None,盘上有旧轮记录时两处对不上
+    (D4 复审 review-report-D4-fix2 §8 建议改1)。索引还没读完就
+    照实报 loading,不冒充 ready。纯读内存(stats / last_round_summary
+    都是 O(1)),不读盘。"""
+    idx = _ipdb_dns_obs.get_default_index()
     return _resolver_out({"state": "off", "checked_at": None,
                           "next_round_at": None,
-                          "index": _ipdb_dns_obs.get_default_index().stats(),
-                          "last_round": None})
+                          "index": idx.stats(),
+                          "last_round": idx.last_round_summary()})
 
 
 def _result_has_evidence(result: dict) -> bool:
@@ -1671,17 +1740,24 @@ def _key_in_evidence(key, result: dict, host: str | None,
     已把同一批源问过一遍,没证据时慢路只可能回「不在」,白跑。例外:
     URL 键且主机与原串不同——主路只拿 URL 原串问过,慢路还要拿主机
     域名问一遍(修批 P1-2② 的钉子用例 test_pending_via_url_host_
-    evidence 就是这条),这种情况照旧问。allowed_sources=None =
+    evidence 就是这条),这种情况照旧问——只问主机域名,范围盖满时
+    主路已拿原串问过同一批源;范围受限的调用方原串照旧问
+    (#1100 建议改2)。allowed_sources=None =
     旧调用方(不跳过,照旧问)。"""
     if _result_has_evidence(result):
         return True
     anon_visible = _ipdb_registry.resolve_allowed(None)
     url_host_extra = (key.type == "url" and host is not None
                       and host != key.value)
-    if (allowed_sources is not None and anon_visible <= allowed_sources
-            and not url_host_extra):
+    full_scope = (allowed_sources is not None
+                  and anon_visible <= allowed_sources)
+    if full_scope and not url_host_extra:
         return False
-    keys = [key.value]
+    # 范围盖满时主路已拿原键问过下面这批源里的每一个
+    # (_registry.lookup_key_with_input 用同一个过滤),再问是同一个
+    # 查询,只补主机名;范围受限或 allowed_sources=None 的调用方,
+    # 主路可能没问过带证据的源,原键照旧问(#1100 建议改2)
+    keys = [] if full_scope else [key.value]
     if url_host_extra:
         keys.append(host)
     for s in _ipdb_registry.enabled_sources():
@@ -1769,6 +1845,7 @@ async def lookup_by_key(request: Request):
     q = (request.query_params.get("q") or "").strip()
     if not q:
         raise ApiError(ErrorCode.invalid_key, "missing or empty q parameter")
+    scope = _scope_fset(request)   # 只算一次,后面处处用它(#1100 建议改3)
     try:
         addr = ipaddress.ip_address(q)
     except ValueError:
@@ -1777,27 +1854,26 @@ async def lookup_by_key(request: Request):
             raise ApiError(ErrorCode.invalid_key, f"unrecognized key: {q}")
         # 键库读走线程(与 IP 单查同款,不堵事件循环)
         result = await asyncio.to_thread(_ipdb_registry.lookup_key, key.value,
-                                         allowed_sources=_scope_fset(request))
+                                         allowed_sources=scope)
         result["key_type"] = key.type
         result["raw"] = key.raw
         # 关系对象同样走线程(#1017 B2):首次调用要读一份原始文件建内存
         # 索引,不能堵事件循环;related_objects 恒在,没有就是 []。
         rel_objects = await asyncio.to_thread(_ipdb_registry.related_objects,
                                               result,
-                                              allowed_sources=_scope_fset(request))
+                                              allowed_sources=scope)
         # 解析器状态与解析记录(#1048 D4)走 _lookup_key_out(与新端点同一份);
         # 慢路可能读键库,放线程(同上,不堵事件循环;修批2 建议改1)
         return await asyncio.to_thread(
             _lookup_key_out, key.type, key.value, key.raw, result,
             _key_related(key), rel_objects, key=key,
-            allowed_sources=_scope_fset(request))
+            allowed_sources=scope)
     key_type = "ipv6" if addr.version == 6 else "ipv4"
-    result = await asyncio.to_thread(_batch_pool.single_lookup, q,
-                                     _scope_fset(request))
+    result = await asyncio.to_thread(_batch_pool.single_lookup, q, scope)
     out = result.to_dict()
     out["ip"] = q   # #940 同款:回显请求原串
     rel_objects = await asyncio.to_thread(_ipdb_registry.related_objects, out,
-                                          allowed_sources=_scope_fset(request))
+                                          allowed_sources=scope)
     # IP 键不带 resolutions(慢路不存在),装配同样放线程(同函数内其他
     # 键库读取同待遇;修批2 建议改1)
     return await asyncio.to_thread(_lookup_key_out, key_type, addr.compressed,

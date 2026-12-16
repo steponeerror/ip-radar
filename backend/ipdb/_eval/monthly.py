@@ -559,8 +559,10 @@ def render_same_start_section(res: dict | None) -> list[str]:
     # 跳过源名单(修批评审必改12):名单此前只在工件 sources[] 与腿日志,
     # 月报读者看不出「跳过了哪些源」;≤10 个逐个点名,更多时指路工件
     # (名单过长把月报节撑爆,证据面在 sources[],不丢)。
+    # #986 评审 P1-1:no_member(目录型源缺成员文件)也计入顶层 skipped,
+    # 名单不同步会比计数少一行。
     skipped_names = [str(s.get("name", "?")) for s in res.get("sources", [])
-                     if s.get("status") in ("no_raw", "oversize")]
+                     if s.get("status") in ("no_raw", "oversize", "no_member")]
     if skipped_names:
         shown = ("、".join(skipped_names) if len(skipped_names) <= 10
                  else f"{len(skipped_names)} 源(名单见工件 sources[])")
