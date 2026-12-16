@@ -1095,6 +1095,8 @@ describe("OpsPage — 待处理横幅与裁完即消(票 #742;视觉门 G-05)", 
     vi.mocked(getOpsItems).mockResolvedValue([
       PENDING_ITEM,
       { ...PENDING_ITEM, id: "2026-12-01-item-bbbb000002", args: { source: "greensnow" } },
+      // digest_ignore(低危已消化)不进横幅计数(#1218 评审 P2-2:只数需裁决)
+      { ...PENDING_ITEM, id: "2026-11-20-item-dddd000003", action: "digest_ignore", severity: "low", cause_group: "refuted", args: { source: "otx" } },
     ]);
     renderOps();
     fireEvent.click(await screen.findByRole("button", { name: /2 items awaiting your ruling/ }));

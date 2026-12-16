@@ -1,0 +1,141 @@
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { screen, fireEvent, waitFor } from "@testing-library/react";
+import OpsPendingSection from "../OpsPendingSection";
+import { renderWithI18n } from "../../test/i18nTestUtils";
+import { getOpsItems, decideOpsItem } from "../../api";
+
+// #1218 前端切片:待处理面三件——① digest_ignore 分 tab「需裁决 / 低危已
+// 消化」(主树不再吃 active-but-digested 条目);② watch 天数档位下拉
+// 7/30/90(后端 decide 1–90 本就支持);③ 条目时间从 id 日期前缀派生
+// (>30 天显绝对日期)。本文件只测展示与时间口径,动作端点契约不在此面。
+vi.mock("../../api", async () => {
+  const real = await vi.importActual<typeof import("../../api")>("../../api");
+  return {
+    ...real,
+    getOpsItems: vi.fn(),
+    decideOpsItem: vi.fn(),
+  };
+});
+
+function mkItem(over: Partial<Record<string, unknown>> = {}) {
+  return {
+    id: "2026-12-10-item-aaaa000001", action: "retry_download",
+    args: { source: "spamhaus_drop" },
+    evidence: {}, impact: "数据停更", rollback: "无不可逆变更",
+    dedup_key: {}, severity: "high", cause_group: "download_failure",
+    status: "active", supersedes: null,
+    // mtime 被批量重写刷到近期(_ops_items.py:443 已知问题)——展示不该用它
+    modified: "2026-12-15T00:00:00Z",
+    ...over,
+  };
+}
+
+const DIGEST_ITEM = mkItem({
+  id: "2026-11-20-item-dddd000004",
+  action: "digest_ignore",
+  severity: "low",
+  cause_group: "refuted",
+  args: { source: "otx" },
+});
+
+beforeEach(() => {
+  vi.resetAllMocks();
+  vi.mocked(getOpsItems).mockResolvedValue([]);
+});
+
+function renderSection() {
+  return renderWithI18n(<OpsPendingSection onUnauthorized={vi.fn()} onDecided={vi.fn()} />);
+}
+
+describe("OpsPendingSection — #1218 ① digest_ignore 分 tab", () => {
+  it("主树(需裁决)不含 digest_ignore;条目进「低危已消化」tab,低危 tab 无裁决两键", async () => {
+    vi.mocked(getOpsItems).mockResolvedValue([mkItem(), DIGEST_ITEM]);
+    renderSection();
+    expect(await screen.findByText("Source spamhaus_drop keeps failing")).toBeTruthy();
+    // 主树 -1:digest 条目标题不在需裁决 tab
+    expect(screen.queryByText("Source otx keeps failing")).toBeNull();
+    // 计数:需裁决 (1) / 低危已消化 (1)
+    expect(screen.getByRole("button", { name: /Needs ruling \(1\)/ })).toBeTruthy();
+    const digestBtn = screen.getByRole("button", { name: /Digest \(low\) \(1\)/ });
+    fireEvent.click(digestBtn);
+    expect(await screen.findByText("Source otx keeps failing")).toBeTruthy();
+    expect(screen.queryByText("Source spamhaus_drop keeps failing")).toBeNull();
+    // 已消化条目只留证,不给停用/观察两键(#1218 设计稿 §痛点3)
+    expect(screen.queryByRole("button", { name: "Disable" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Watch for/ })).toBeNull();
+    expect(screen.getByText(/already digested by the health round/)).toBeTruthy();
+  });
+
+  it("digest 条目裁掉后回需裁决 tab:主树计数与低危计数各自归位(裁完即消两 tab 共用)", async () => {
+    vi.mocked(getOpsItems).mockResolvedValue([mkItem(), DIGEST_ITEM]);
+    vi.mocked(decideOpsItem).mockResolvedValue({
+      item: "2026-12-10-item-aaaa000001", decision: "disable", status: "done",
+      executed: true, precedent: null, wake_at: null, already_done: false,
+    });
+    renderSection();
+    fireEvent.click(await screen.findByRole("button", { name: "Disable" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: /Needs ruling \(0\)/ })).toBeTruthy());
+    expect(screen.getByRole("button", { name: /Digest \(low\) \(1\)/ })).toBeTruthy();
+  });
+});
+
+describe("OpsPendingSection — #1218 ② watch 天数档位", () => {
+  it("下拉选 30 天 → decide 带 { days: 30 },键与后果文案随档位", async () => {
+    vi.mocked(getOpsItems).mockResolvedValue([mkItem()]);
+    vi.mocked(decideOpsItem).mockResolvedValue({
+      item: "2026-12-10-item-aaaa000001", decision: "watch", status: "snoozed",
+      executed: false, precedent: null, wake_at: "2027-01-09T00:00:00Z", already_done: false,
+    });
+    renderSection();
+    fireEvent.change(await screen.findByRole("combobox", { name: "Watch days" }), { target: { value: "30" } });
+    expect(screen.getByRole("button", { name: "Watch for 30 more days" })).toBeTruthy();
+    expect(screen.getByText(/no reminders for 30 days/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Watch for 30 more days" }));
+    expect(vi.mocked(decideOpsItem)).toHaveBeenCalledWith("2026-12-10-item-aaaa000001", "watch", { days: 30 });
+  });
+
+  it("缺省档位仍 7 天(旧行为不改口,只加口)", async () => {
+    vi.mocked(getOpsItems).mockResolvedValue([mkItem()]);
+    vi.mocked(decideOpsItem).mockResolvedValue({
+      item: "2026-12-10-item-aaaa000001", decision: "watch", status: "snoozed",
+      executed: false, precedent: null, wake_at: "2026-12-17T00:00:00Z", already_done: false,
+    });
+    renderSection();
+    fireEvent.click(await screen.findByRole("button", { name: "Watch for 7 more days" }));
+    expect(vi.mocked(decideOpsItem)).toHaveBeenCalledWith("2026-12-10-item-aaaa000001", "watch", { days: 7 });
+  });
+});
+
+describe("OpsPendingSection — #1218 ③ 时间从 id 前缀派生", () => {
+  // 相对时间断言依赖「今天」——钉死时钟(评审 P1:真时钟明天就红;
+  // OpsPage.test.tsx:700 同款,shouldAdvanceTime 让 findBy 的定时器照走)
+  it("创建日 >30 天 → 绝对日期「opened {date}」,不显被刷过的 mtime 相对时间", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.setSystemTime(new Date("2026-12-16T12:00:00Z"));
+    try {
+      vi.mocked(getOpsItems).mockResolvedValue([mkItem({ id: "2026-10-24-item-cccc000003" })]);
+      renderSection();
+      await screen.findByText("Source spamhaus_drop keeps failing");
+      // mtime 2026-12-15 = 1天前;创建日 2026-10-24 >30 天 → 绝对日期
+      expect(screen.getByText(/^opened 2026-10-24$/)).toBeTruthy();
+      expect(screen.queryByText(/^1d ago$/)).toBeNull();
+      expect(screen.getByText(/^opened 2026-10-24$/).getAttribute("title")).toBe("2026-12-15T00:00:00Z");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("创建日 ≤30 天 → 按创建日算相对时间(而非 mtime)", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.setSystemTime(new Date("2026-12-16T12:00:00Z"));
+    try {
+      vi.mocked(getOpsItems).mockResolvedValue([mkItem({ id: "2026-12-10-item-aaaa000001" })]);
+      renderSection();
+      await screen.findByText("Source spamhaus_drop keeps failing");
+      // 创建日 12-10 = 6 天前;mtime 12-15 = 1 天前,不采用
+      expect(screen.getByText(/^6d ago$/)).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
