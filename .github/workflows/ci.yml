@@ -522,3 +522,25 @@ jobs:
             || { echo "::error::doc/CHANGELOG.md has no '## ${GITHUB_REF_NAME}' section"; exit 1; }
           gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null \
             || { echo "::error::GitHub Release ${GITHUB_REF_NAME} missing"; exit 1; }
+
+  # 2026-12-16 会话裁决的软门:CI 关键路径时长预算——只告警不挡合并(Q2 结论:
+  # 「硬门会把 runner 抖动变成假红,先软两周再议硬化」),不进分支保护必需检查。
+  # 跑在所有 job 之后,给墙钟加 ~20-30s 尾巴,认账。permissions 带 actions:read
+  # (拉本 run 的 jobs API 要它);python 脚本 = scripts/ci_budget_gate.py(最长链
+  # 算法 + --self-test)。
+  ci_budget:
+    name: CI duration budget (soft gate)
+    needs: [frontend, backend, backend_toplevel, ops_unit, docker, contrast]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    env:
+      CI_BUDGET_SECONDS: "600"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compare critical path against duration budget
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python scripts/ci_budget_gate.py .github/workflows/ci.yml "${{ github.run_id }}"
