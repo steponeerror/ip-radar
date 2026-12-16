@@ -239,8 +239,8 @@ def test_cdn_overlapping_segments_merged(tmp_path: Path):
 
 def test_cdn_segment_table_missing_keeps_rows_with_warning(
         tmp_path: Path, caplog):
-    """段表文件不在:行照收 + 一条 WARNING(宁少算:缺表不把整源证据
-    一起扔;decision-p1a.md §b1 小点 2,评测侧先例)。"""
+    """段表文件不在:行照收 + 一条 WARNING(缺表是多收指控,不是宁少算;
+    裁决定向:缺表不丢整源证据,decision-p1a.md §b1 小点 2,评测侧先例)。"""
     s = _build(tmp_path, body=_cdn_body())
     with caplog.at_level(logging.INFO, logger="ipdb._sources.netlas_free_iocs"):
         assert s.rebuild() == 3     # 三行全收
