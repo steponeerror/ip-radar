@@ -973,6 +973,7 @@ def test_fix_alt_paren_public_count_leg(tmp_path, capsys):
     c = _fixture_counts(root)
     reg = len(c["registered"])
     stale = c["public_total"] - 1
+    where = {}
     for rel, old, new in (
         ("doc/MANUAL.md",
          f"tab: {reg} sources ({c['public_total']} public +",
@@ -984,12 +985,15 @@ def test_fix_alt_paren_public_count_leg(tmp_path, capsys):
         p = root / rel
         text = _read(root, rel)
         assert old in text, (rel, old)
+        # 行号按夹具现算:夹具复制的是真仓文档,master 一改手册行号就漂
+        # (2026-12-16 CI 红:写死 180,master 的 2cf55b4f 加了一行后实际 181)
+        where[rel] = text[: text.index(old)].count("\n") + 1
         p.write_text(text.replace(old, new), encoding="utf-8")
     # 报告模式红:两条 alt 腿各报一条(改前红)
     assert csc.main(["--root", str(root)]) == 1
     out = capsys.readouterr().out
-    assert f"doc/MANUAL.md:180" in out and f"文档写 {stale}" in out
-    assert f"doc/MANUAL.zh-CN.md:180" in out
+    assert f"doc/MANUAL.md:{where['doc/MANUAL.md']}" in out and f"文档写 {stale}" in out
+    assert f"doc/MANUAL.zh-CN.md:{where['doc/MANUAL.zh-CN.md']}" in out
     # --fix 改回,复检绿(改后)
     assert csc.main(["--fix", "--root", str(root)]) == 0
     assert f"tab: {reg} sources ({c['public_total']} public +" in _read(root, "doc/MANUAL.md")
