@@ -318,6 +318,24 @@ test("retentionLagReading(#1141):fails=1 且 since 新鲜 → 不报(一次失�
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 });
 
+// #1193 终审 P2:oldest_at 取 since 的最小值(报告行「最老登记」量的是
+// 「落后了多久」,at 每次失败都刷新,连败源会显示最近一次失败时刻,和
+// 「落后」对不上);旧格式项没有 since 才退回 at。
+test("retentionLagReading(#1193):连败源 at 新鲜、since 老 → oldest_at 取 since", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ret-lag-"));
+  try {
+    fs.mkdirSync(path.join(tmp, "hash-retention"));
+    const freshAt = iso(2 * H);    // 最近一次失败:2 小时前(新)
+    const oldSince = iso(30 * H);  // 首败:30 小时前(老)
+    fs.writeFileSync(path.join(tmp, "hash-retention", "_lag.json"), JSON.stringify({
+      threatfox: { epoch: 3, at: freshAt, since: oldSince, fails: 3, error: "boom" },
+    }));
+    const r = retentionLagReading(tmp);
+    assert.equal(r.over_24h.length, 1);
+    assert.equal(r.oldest_at, oldSince, "最老登记必须是首败时刻,不是最近失败时刻");
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+
 test("retentionLagReading(#1141):旧格式只有 at → 兜底回现行规则(25h 报、2h 不报)", () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ret-lag-"));
   try {

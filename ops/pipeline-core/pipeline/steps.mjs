@@ -181,10 +181,15 @@ export function retentionLagReading(dataDir, nowMs = Date.now()) {
       return s.at == null || !Number.isFinite(Date.parse(s.at)) || Date.parse(s.at) <= limit;
     })
     .map((s) => s.source);
-  const ats = sources.map((s) => (s.at == null ? NaN : Date.parse(s.at))).filter(Number.isFinite);
+  // oldest_at:#1193 终审 P2 二选一选了「取 since 的最小值」——报告行
+  // 「最老登记」量的是「落后了多久」,at 每次失败都刷新,连败源会显示
+  // 最近一次失败时刻,和「落后」对不上;旧格式项没有 since 才退回 at。
+  const oldests = sources
+    .map((s) => Date.parse(s.since ?? s.at))
+    .filter(Number.isFinite);
   return { file_present: true, sources, over_24h: over,
-    oldest_at: ats.length
-      ? new Date(Math.min(...ats)).toISOString().replace(/\.\d+Z$/, "Z") : null };
+    oldest_at: oldests.length
+      ? new Date(Math.min(...oldests)).toISOString().replace(/\.\d+Z$/, "Z") : null };
 }
 
 // ── 脚本步 ─────────────────────────────────────────────────────────────────
