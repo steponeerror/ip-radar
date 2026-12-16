@@ -283,6 +283,103 @@ class LiftError extends Error {
   constructor(step, message) { super(message); this.step = step; }
 }
 
+// ── 重冻链(runLift 第 4、4b 步与第 5 步的 rrsi 两钉;#1075 步骤 5 抽出)──
+// refreezeBench = 解冻→gen-universe→复冻→gen-split→复冻 + 基准说明纯数字同步(4b)+
+// rrsi 两处测试钉同步。与 runLift 的分工:它自己跑 rosterDump 取 roster、自己从
+// exam-rules.json 取免考面,席位数走 heldoutSeatsFor(examN)(形状律单源),heldout 参数可
+// 覆盖(免考重裁场次席位是人裁;runLift 不传=形状律缺省)。加源才有的语义不在此:发现冒烟钉
+// (bumpDiscoverySmokePin 要 source 名)、metadata 快照行(insertSnapshotRow 要新源
+// category/reliability)、EFU 清单行数钉(清单行由人补)——仍在 runLift 第 5/5b 步。
+// 函数体逐字节搬入未重构(本文件头注先例);refreeze.mjs(CLI 入口)与本函数共用。
+export async function refreezeBench({ sandbox, python, log, exec = execFileP, tag = new Date().toISOString().slice(0, 10), heldout = null }) {
+  const rosterDump = async (backendDir) => (await exec(python, ["-m", "ipdb._registry", "--roster"], { cwd: backendDir, timeout: 120_000, maxBuffer: 16 * 1024 * 1024 })).stdout;
+  const newRows = parseRoster(await rosterDump(path.join(sandbox, "backend")));
+  const rosterTotalAfter = newRows.length;
+  // 4. 基准重冻(同 runLift 原第 4 步逐字节搬入;11-18 判例正路:解冻→重生成→复冻,种子不变)
+  const uniPath = path.join(sandbox, "ops", "agent-v2", "bench", "add-domain", "data", "universe.jsonl");
+  const uniBefore = readJsonlMeta(uniPath);
+  setFrozenFlag(uniPath, false);
+  await exec("node", ["bench/add-domain/gen-universe.mjs", "--python", python], { cwd: path.join(sandbox, "ops", "agent-v2"), timeout: 180_000, maxBuffer: 8 * 1024 * 1024 });
+  setFrozenFlag(uniPath, true);
+  const uniAfter = readJsonlMeta(uniPath);
+  if (uniAfter.rosterTotal !== rosterTotalAfter) throw new LiftError("refreeze", `universe meta rosterTotal ${uniAfter.rosterTotal} ≠ 沙箱 roster ${rosterTotalAfter}`);
+  const splitPath = path.join(sandbox, "ops", "agent-v2", "bench", "rrsi-domain", "data", "split.jsonl");
+  const dumpFile = path.join(sandbox, "ops", "agent-v2", "bench", "rrsi-domain", "data", ".fleet-roster-dump.txt");
+  fs.writeFileSync(dumpFile, await rosterDump(path.join(sandbox, "backend")));
+  const exempt = JSON.parse(fs.readFileSync(path.join(sandbox, "ops", "agent-v2", "bench", "exam-rules.json"), "utf8"))
+    .exempt.map((e) => e.name);
+  const examN = newRows.length - exempt.length;
+  const seats = heldout ?? heldoutSeatsFor(examN);
+  const splitBefore = readJsonlMeta(splitPath);
+  setFrozenFlag(splitPath, false);
+  await exec("node", ["bench/rrsi-domain/gen-split.mjs", "--roster-file", dumpFile, "--evolve", String(examN - seats), "--heldout", String(seats)],
+    { cwd: path.join(sandbox, "ops", "agent-v2"), timeout: 120_000, maxBuffer: 8 * 1024 * 1024 });
+  setFrozenFlag(splitPath, true);
+  fs.rmSync(dumpFile, { force: true });
+  const splitAfter = readJsonlMeta(splitPath);
+  // 4b. 基准说明纯数字同步(#440,裁定 2026-11-24「lift 自动同步纯数字」):重冻改了题数/席位数之后,
+  //     gen-split.mjs 的缺省席位与用法文案、rrsi.json 的 _doc 首句题数不再靠人手改。同步面形状不对=
+  //     恰一命中报「钉面漂移」,不静默跳过;_doc 首句之后的粒度数字与理由句是人写的说明,仍留人工
+  //     (下方 log 有提醒)。两处先都变换、再落盘(评审建议改 6):形状错时两个文件都不动,收窄半同步面;
+  //     形状错包 LiftError("refreeze-sync")(评审记一笔 1),一眼看出是哪一步。
+  const genRel = "ops/agent-v2/bench/rrsi-domain/gen-split.mjs";
+  const docRel = "ops/agent-v2/bench/rrsi-domain/rrsi.json";
+  let genSynced;
+  let docSynced;
+  try {
+    genSynced = syncGenSplitDefaults(fs.readFileSync(path.join(sandbox, genRel), "utf8"), { evolve: splitAfter.evolve, heldout: splitAfter.heldout });
+    docSynced = syncRrsiDocFirstSentence(fs.readFileSync(path.join(sandbox, docRel), "utf8"), { total: splitAfter.total, rosterTotal: splitAfter.rosterTotal, exempt: splitAfter.exemptTotal, evolve: splitAfter.evolve, heldout: splitAfter.heldout });
+  } catch (e) {
+    throw new LiftError("refreeze-sync", `基准说明纯数字同步形状错(两个文件都未写;进沙箱核对钉面后手工改好再提交):${e.message}`);
+  }
+  applyEdit(path.join(sandbox, genRel), () => genSynced);
+  applyEdit(path.join(sandbox, docRel), () => docSynced);
+  log(`[lift] gen-split 缺省席位同步: ${genRel}`);
+  log(`[lift] rrsi.json 说明首句题数同步: ${docRel}`);
+  log("[lift] 人工项:rrsi.json _doc 首句之后粒度和理由句请人工核对,首句里的核对日期也要核过再改(#440)");
+  // 5(节选). rrsi 两处测试钉同步(发现冒烟钉与 metadata 快照行是加源才有的语义,在 runLift)
+  const edit = (rel, fn, what) => {
+    applyEdit(path.join(sandbox, rel), fn); // 落盘次序单源:fn 先算完才写,抛错=不写(applyEdit)
+    log(`[lift] ${what}: ${rel}`);
+  };
+  edit("ops/agent-v2/tests/rrsi-split.test.mjs", (t) => syncRrsiSplitPins(t, { evolve: splitAfter.evolve, heldout: splitAfter.heldout, total: splitAfter.total, rosterTotal: splitAfter.rosterTotal, exempt: splitAfter.exemptTotal, tag }), "rrsi-split 钉同步");
+  edit("ops/agent-v2/tests/rrsi-domain.test.mjs", (t) => syncRrsiDomainPin(t, { total: splitAfter.total, tag }), "rrsi-domain 针数钉");
+  return { rosterTotalAfter, uniBefore, uniAfter, splitBefore, splitAfter, seats, examN };
+}
+
+// 「人要确认的钉数」(#1075 步骤 5):不写死行号(漂),现算。每条 文件:行号 钉的什么 现值。
+// 发现冒烟钉与 metadata 快照行属加源语义、重冻入口本次未改,CLI 打印时列「本次未改,如有增删源请核对」。
+export function collectPinLocations(sandbox) {
+  const readLines = (rel) => fs.readFileSync(path.join(sandbox, rel), "utf8").split("\n");
+  const findFirst = (rel, re, what, map) => {
+    const lines = readLines(rel);
+    for (let i = 0; i < lines.length; i++) {
+      const m = lines[i].match(re);
+      if (m) return { file: rel, line: i + 1, what, value: map ? map(m, lines) : Number(m[1]) };
+    }
+    throw new Error(`钉面漂移:${what} 在 ${rel} 找不到(钉面改版须同步 refreeze.mjs 打印面)`);
+  };
+  return [
+    findFirst("ops/agent-v2/tests/rrsi-split.test.mjs", /assert\.equal\(rows\.length, (\d+),/, "rows.length 钉"),
+    findFirst("ops/agent-v2/tests/rrsi-split.test.mjs", /assert\.equal\(meta\.heldout, (\d+)\)/, "meta.heldout 钉"),
+    findFirst("ops/agent-v2/tests/rrsi-domain.test.mjs", /assert\.equal\(criticProbe\.total, (\d+)/, "critic 针数钉"),
+    findFirst("ops/agent-v2/tests/lib-sh.test.mjs", /const\s+EFU_BASELINE\s*=\s*(\d+)/, "EFU_BASELINE 钉"),
+    findFirst("backend/tests/sources/test_b_family_url_filename_guard.py", /assert len\(sources\) == (\d+)/, "发现冒烟计数钉"),
+    findFirst("backend/tests/core/test_metadata_derivation.py", /^OLD_CATEGORIES = \{$/, "OLD_CATEGORIES 快照行数",
+      (m, lines) => {
+        let n = 0, inside = false;
+        for (const l of lines) {
+          if (l.startsWith("OLD_CATEGORIES = {")) { inside = true; continue; }
+          if (inside && l.startsWith("}")) break;
+          if (inside && l.trim()) n += 1;
+        }
+        return n;
+      }),
+    { file: "ops/agent-v2/bench/add-domain/data/universe.jsonl", line: 1, what: "universe.jsonl meta", value: readJsonlMeta(path.join(sandbox, "ops/agent-v2/bench/add-domain/data/universe.jsonl")) },
+    { file: "ops/agent-v2/bench/rrsi-domain/data/split.jsonl", line: 1, what: "split.jsonl meta", value: readJsonlMeta(path.join(sandbox, "ops/agent-v2/bench/rrsi-domain/data/split.jsonl")) },
+  ];
+}
+
 // ── lift 主链(沙箱分支上;每步 throw LiftError → 失败路径)──
 export async function runLift({ sandbox, roundDir, fleetRoot, devRoot, python, source, roundId, log, exec = execFileP, now = new Date() }) {
   const tag = `${now.toISOString().slice(0, 10)}`;
@@ -339,51 +436,11 @@ export async function runLift({ sandbox, roundDir, fleetRoot, devRoot, python, s
     const j = t.indexOf("\n", i) + 1;
     return `${t.slice(0, j)}\n${entries.zh}\n${entries.en}\n${t.slice(j)}`;
   }, "CHANGELOG feed-add 条目");
-  // 4. 基准重冻(11-18 判例正路:解冻→重生成→复冻,种子不变)
-  const uniPath = path.join(sandbox, "ops", "agent-v2", "bench", "add-domain", "data", "universe.jsonl");
-  const uniBefore = readJsonlMeta(uniPath);
-  setFrozenFlag(uniPath, false);
-  await exec("node", ["bench/add-domain/gen-universe.mjs", "--python", python], { cwd: path.join(sandbox, "ops", "agent-v2"), timeout: 180_000, maxBuffer: 8 * 1024 * 1024 });
-  setFrozenFlag(uniPath, true);
-  const uniAfter = readJsonlMeta(uniPath);
-  if (uniAfter.rosterTotal !== rosterTotal.after) throw new LiftError("refreeze", `universe meta rosterTotal ${uniAfter.rosterTotal} ≠ 沙箱 roster ${rosterTotal.after}`);
-  const splitPath = path.join(sandbox, "ops", "agent-v2", "bench", "rrsi-domain", "data", "split.jsonl");
-  const dumpFile = path.join(sandbox, "ops", "agent-v2", "bench", "rrsi-domain", "data", ".fleet-roster-dump.txt");
-  fs.writeFileSync(dumpFile, await rosterDump(path.join(sandbox, "backend")));
-  const exempt = JSON.parse(fs.readFileSync(path.join(sandbox, "ops", "agent-v2", "bench", "exam-rules.json"), "utf8"))
-    .exempt.map((e) => e.name);
-  const examN = newRows.length - exempt.length;
-  const seats = heldoutSeatsFor(examN);
-  const splitBefore = readJsonlMeta(splitPath);
-  setFrozenFlag(splitPath, false);
-  await exec("node", ["bench/rrsi-domain/gen-split.mjs", "--roster-file", dumpFile, "--evolve", String(examN - seats), "--heldout", String(seats)],
-    { cwd: path.join(sandbox, "ops", "agent-v2"), timeout: 120_000, maxBuffer: 8 * 1024 * 1024 });
-  setFrozenFlag(splitPath, true);
-  fs.rmSync(dumpFile, { force: true });
-  const splitAfter = readJsonlMeta(splitPath);
-  // 4b. 基准说明纯数字同步(#440,裁定 2026-11-24「lift 自动同步纯数字」):重冻改了题数/席位数之后,
-  //     gen-split.mjs 的缺省席位与用法文案、rrsi.json 的 _doc 首句题数不再靠人手改。同步面形状不对=
-  //     恰一命中报「钉面漂移」,不静默跳过;_doc 首句之后的粒度数字与理由句是人写的说明,仍留人工
-  //     (下方 log 有提醒)。两处先都变换、再落盘(评审建议改 6):形状错时两个文件都不动,收窄半同步面;
-  //     形状错包 LiftError("refreeze-sync")(评审记一笔 1),一眼看出是哪一步。
-  const genRel = "ops/agent-v2/bench/rrsi-domain/gen-split.mjs";
-  const docRel = "ops/agent-v2/bench/rrsi-domain/rrsi.json";
-  let genSynced;
-  let docSynced;
-  try {
-    genSynced = syncGenSplitDefaults(fs.readFileSync(path.join(sandbox, genRel), "utf8"), { evolve: splitAfter.evolve, heldout: splitAfter.heldout });
-    docSynced = syncRrsiDocFirstSentence(fs.readFileSync(path.join(sandbox, docRel), "utf8"), { total: splitAfter.total, rosterTotal: splitAfter.rosterTotal, exempt: splitAfter.exemptTotal, evolve: splitAfter.evolve, heldout: splitAfter.heldout });
-  } catch (e) {
-    throw new LiftError("refreeze-sync", `基准说明纯数字同步形状错(两个文件都未写;进沙箱核对钉面后手工改好再提交):${e.message}`);
-  }
-  applyEdit(path.join(sandbox, genRel), () => genSynced);
-  applyEdit(path.join(sandbox, docRel), () => docSynced);
-  log(`[lift] gen-split 缺省席位同步: ${genRel}`);
-  log(`[lift] rrsi.json 说明首句题数同步: ${docRel}`);
-  log("[lift] 人工项:rrsi.json _doc 首句之后粒度和理由句请人工核对,首句里的核对日期也要核过再改(#440)");
-  // 5. 测试钉 + roster 快照同步
-  edit("ops/agent-v2/tests/rrsi-split.test.mjs", (t) => syncRrsiSplitPins(t, { evolve: splitAfter.evolve, heldout: splitAfter.heldout, total: splitAfter.total, rosterTotal: splitAfter.rosterTotal, exempt: splitAfter.exemptTotal, tag }), "rrsi-split 钉同步");
-  edit("ops/agent-v2/tests/rrsi-domain.test.mjs", (t) => syncRrsiDomainPin(t, { total: splitAfter.total, tag }), "rrsi-domain 针数钉");
+  // 4/4b/5(rrsi 两钉). 基准重冻 + 基准说明纯数字同步 + rrsi 测试钉同步——#1075 步骤 5:
+  //    抽成 refreezeBench(与重冻入口 refreeze.mjs 共用,函数体逐字节搬入未重构);
+  //    加源才有的发现冒烟钉/metadata 快照行仍在下面,EFU 清单钉在 5b。
+  const refreeze = await refreezeBench({ sandbox, python, log, exec, tag });
+  const { uniBefore, uniAfter, splitBefore, splitAfter, seats } = refreeze;
   edit("backend/tests/sources/test_b_family_url_filename_guard.py", (t) => bumpDiscoverySmokePin(t, { total: rosterTotal.after, source: stem, tag }), "发现冒烟计数钉");
   edit("backend/tests/core/test_metadata_derivation.py", (t) => insertSnapshotRow(insertSnapshotRow(t, "OLD_CATEGORIES",
     `    "${stem}": "${meta.category}",   # ${tag} 手动 lift`) , "OLD_RELIABILITY",
