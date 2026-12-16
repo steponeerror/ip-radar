@@ -70,7 +70,7 @@ core 里多个测试文件在同一条 Python 进程里前后脚跑:注册表、
 - 正例:`backend/tests/conftest.py` 的 `tiny_db`(显式把
   `IP_RADAR_DATA_DIR` setenv 到 `tmp_path`);确需真数据的用例先例是
   `tests/core/test_eval_cli_json.py:59`(`:69` 读显式声明的数据目录,
-  `:105-108` 同一判据做 skip)。
+  `:106-:109` 同一判据做 skip)。
 - 反例(案底):`test_main_routes.py:63-66`——ambient env 未设时真读/
   自愈写真 `backend/data`(#606 取证 data_writes.md 写者表)。
 
