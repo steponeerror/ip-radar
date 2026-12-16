@@ -6,7 +6,7 @@ ADR 0018)钉着,改了 SVG 数字之后 PNG 必须重出,否则 GitHub / 社交�
 旧图(2026-11-25 的 PNG 写着旧数,拖到 2026-12-05 才被发现,#839 评审收尾)。
 PNG 不进闸:git 里两个文件的 mtime 都是检出时间,比不出谁新谁旧。
 
-依赖:cairosvg(系统 python3 自带或 `pip install cairosvg`;backend/.venv 里没有)。
+依赖:cairosvg(需 `pip install cairosvg`;系统 python3 与 backend/.venv 都不自带)。
 用法:python3 scripts/render_social_preview.py   # 覆盖 assets/social-preview.png
      python3 scripts/render_social_preview.py --check   # 只报两文件内容哈希,不写
 """
