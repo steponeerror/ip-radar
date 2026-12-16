@@ -164,10 +164,12 @@ class ThreatFoxSource(Source):
                     continue
                 accepted += 1
                 yield parsed["_ip"], self._evidence(parsed)
+        # #1192(终审 P2-4):rejected 只数短行一种会误导(域名/hash 走
+        # parse_row 返回 None 的行既不算 accepted 也不算 rejected),改成
+        # dropped = rows - accepted 全量丢弃数 + short-row 分项。
         logger.info(
-            "threatfox ip harvest: rows=%d accepted=%d rejected=%d top=%s",
-            rows, accepted, sum(reasons.values()),
-            ", ".join(f"{k}={v}" for k, v in reasons.most_common(3)) or "-")
+            "threatfox ip harvest: rows=%d accepted=%d dropped=%d short-row=%d",
+            rows, accepted, rows - accepted, reasons.get("short-row", 0))
 
     def _evidence(self, parsed: dict) -> Evidence:
         """parsed dict → Evidence(评审 P2-5:harvest / harvest_keys 两处

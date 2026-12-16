@@ -588,7 +588,8 @@ def test_record_lag_fails_capped_at_9999(tmp_path):
     root = tmp_path / "hash-retention"
     root.mkdir(parents=True)
     lag_path(root).write_text(json.dumps({
-        "s1": {"epoch": 1, "at": fmt_round(FIXED_NOW), "since": fmt_round(FIXED_NOW),
+        "s1": {"epoch": 1, "at": fmt_round(FIXED_NOW - timedelta(days=1)),
+               "since": fmt_round(FIXED_NOW - timedelta(days=1)),
                "fails": 9999, "error": "old"}}), encoding="utf-8")
     record_lag(root, "s1", 2, "boom", at=FIXED_NOW)
     assert read_lag(root)["s1"]["fails"] == 9999

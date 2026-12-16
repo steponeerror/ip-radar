@@ -137,6 +137,9 @@ def retention_index_files() -> list:
         from ipdb._hashretention._layout import default_root
         from ipdb._sources._lmdb import read_ptr
     except ImportError:
+        # #1192(终审 P2-7):两个被导入的都是本包模块,正常不会 ImportError;
+        # 真缺了(如 lmdb 依赖没装)会永远不保温,静默返回 = 吞故障,记一行。
+        logger.warning("retention warm: lazy import failed, skipping")
         return []
     root = default_root()
     epoch = read_ptr(root / "index.lmdb")
