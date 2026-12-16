@@ -4,10 +4,6 @@
 
 ## Unreleased
 
-### 变更 Changed
-
-- #1169:上游日更档的源(honeypot_fyi/mirage_feed/netapi_domains/reportedip/voipbl/greensnow/siberkapan/threatbook_aiagent/thespeedx)声明 `refresh_period_h = 24`,调度按声明周期一天一刷(原来一天两刷);没声明的源排期与 stale 判定口径不变。声明源的过期线抬到 2×声明周期,漏掉一整轮才标 stale。
-
 ### 修复 Fixed
 
   - **终审修批七小项(#1192,2026-12-16)**:`backfill_disjoint` 跳过 `.strkeys.` 键库目录(此前会被 `*.lmdb.*` glob 当普通 IP 库扫,`detect_disjoint` 对摘要键/JSON 值抛 ValueError 崩掉整个 backfill,#990 第二条);`retention_index_files` 惰性 import 失败补一行 warning(真缺依赖会永远不保温且零日志);threatfox ip harvest 日志 `rejected`(只数短行)改 `dropped=rows-accepted` + `short-row` 分项;`_stream_lookup` / `_finish_key_rows` docstring 补 `csv_truncated_lines`;注释写死的行号改函数名;封顶测试改跨天(删 `min(fails, 9999)` 后变异红);种子探测脚手架抽 `conftest.run_probe_under_seed` 共用、`eval` 改 `json.loads`。
@@ -40,6 +36,8 @@
 
 ### 变更 Changed
 
+  - **上游日更档的源声明刷新周期,一天两刷拆开(#1169,2026-12-16)**:9 个上游日更档的源(honeypot_fyi/mirage_feed/netapi_domains/reportedip/voipbl/greensnow/siberkapan/threatbook_aiagent/thespeedx)声明 `refresh_period_h = 24`,调度按声明周期一天一刷(原来一天两刷);没声明的源排期与 stale 判定口径不变。声明源的过期线抬到 2×声明周期,漏掉一整轮才标 stale。
+  - **Daily sources declare a refresh period; the twice-a-day cadence is split (#1169, 2026-12-16)**: nine daily-tier sources (honeypot_fyi/mirage_feed/netapi_domains/reportedip/voipbl/greensnow/siberkapan/threatbook_aiagent/thespeedx) declare `refresh_period_h = 24`, and the scheduler now refreshes them once per declared period (previously twice a day); sources without a declaration keep the previous scheduling and staleness semantics. A declared source's stale line moves to 2× its declared period, so a missed full refresh cycle is required before it is flagged stale.
   - **备份演练、缓存盘保温和健康轮认哈希留档族;手册与词表补留档说明(#1046,哈希留档 H5,2026-12-15)**:月度备份演练给留档族打标记、对账数走 stats 子库、随机抽样不再抽到它(库键不是地址),stats 子库读不出时报具名失败行;保温名单加留档索引(只在整读轮,原始文件不保温);健康轮探测读 `hash-retention/_lag.json`,最近一次归档失败超过 24 小时的源写进轮摘要和轮报告(连续失败的日更源基本报不出来,见 #1141);双语手册补留档是什么、5 年不重复、三种结论和备份与恢复一节;词表加「留档」「超过 5 年」
   - **Backup rehearsal, cache warming and the health round recognize the hash-retention family; manuals and glossary describe retention (#1046, hash retention H5, 2026-12-15)**: the monthly backup rehearsal flags the retention family, reconciles its counts against the stats subdatabase and keeps it out of random address sampling (its keys are not addresses), reporting a named failure line when the stats subdatabase cannot be read; the warm list adds the retention index (full-read rounds only, raw files stay out); the health-round probe reads `hash-retention/_lag.json` and lists sources whose latest archiving failure is over 24 hours old in the round summary and report (daily sources that keep failing mostly go unreported, see #1141); both manuals gain what retention is, the 5-year no-repeat rule, the three verdicts and a backup-and-restore section; the glossary gains 「留档」 and 「超过 5 年」
   - **哈希留档健康轮判法改「连着失败或超 24 小时」,同日不重复计数(#1141,2026-12-16)**:`record_lag` 给 `_lag.json` 项加 `since`(首败时刻,不覆盖)与 `fails`(失败天数,封顶 9999,同一 UTC 日期内重复触发不 +1);健康轮读数改报 `fails ≥ 2` 或 `since` 超 24 小时的源,旧格式项缺字段时兜底回现行 `at` 规则;轮报告行改为「哈希留档落后(连着失败或超过 24 小时)」
