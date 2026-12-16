@@ -195,6 +195,40 @@ def test_full_mode_missing_raw_file_still_skipped_rc0(tmp_path):
     assert "ERROR" not in r.stdout
 
 
+def test_full_mode_missing_dir_member_skipped_rc0(tmp_path):
+    """#986:目录型源(cloud_ranges)目录在但缺成员文件 → 全量模式逐缺员
+    SKIPPED missing member 行 + rc0,JSON 工件记 no_member 计入 skipped。
+    修前 = _raw_size 对预期成员 stat 直接 FileNotFoundError,整条审计炸掉、
+    工件也不落(证据不灭破)。数据目录只造 cloud_ranges/ 一个成员文件
+    (aws.json),vultr.csv 等 _FEEDS 其余成员缺席;该源 SKIPPED 后继续,
+    不影响其余源。"""
+    d = tmp_path / "cloud_ranges"
+    d.mkdir()
+    (d / "aws.json").write_text('{"aws": ["203.0.113.0/24"]}', encoding="utf-8")
+    artifact = tmp_path / "audit.json"
+    r = _run(tmp_path, "--json", str(artifact))
+    assert r.returncode == 0
+    assert "cloud_ranges: SKIPPED missing member" in r.stdout
+    assert "vultr.csv" in r.stdout
+    doc = json.loads(artifact.read_text(encoding="utf-8"))
+    assert doc["skipped"] >= 1
+    row = next(s for s in doc["sources"] if s["name"] == "cloud_ranges")
+    assert row["status"] == "no_member"
+    assert "vultr.csv" in row["file"]
+
+
+def test_named_mode_missing_dir_member_rc1(tmp_path):
+    """#986:点名模式(接入关)目录型源缺成员 → ERROR 行 + rc1(#479 语义:
+    接入关必须真审,缺数据 = 门红)。"""
+    d = tmp_path / "cloud_ranges"
+    d.mkdir()
+    (d / "aws.json").write_text("{}", encoding="utf-8")
+    r = _run(tmp_path, "--sources", "cloud_ranges")
+    assert r.returncode == 1
+    assert "cloud_ranges: ERROR" in r.stdout
+    assert "vultr.csv" in r.stdout
+
+
 def test_sources_empty_list_rc2(tmp_path):
     """给了 --sources 但切出空清单(`,` / 全空白)→ rc2 + ERROR,不静默回落
     「全部启用源」(#476 评审建议5:回落会让人以为在审点名源,实际跑了全量)。"""
