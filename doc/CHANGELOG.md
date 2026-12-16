@@ -29,6 +29,8 @@
 
 ### 修复 Fixed
 
+  - **运营轮不再刷 SQLite 的实验性警告(#1128,2026-12-15)**:健康轮每起一个 node 进程打一行 `ExperimentalWarning`,现在脚本里统一关掉(日志里每天几十行噪音归零)。
+  - **Ops rounds no longer spam the SQLite experimental warning (#1128, 2026-12-15)**: the health round printed one `ExperimentalWarning` per node process it started; the cron script now silences it.
   - **备份演练按旧键长挑键,在真数据上报「抽样不足」(#1142,2026-12-16)**:#575(2026-11-29)把写侧键格式换成「IP 加 1 字节前缀长度」后,`scripts/backup_rehearsal.py` 还按 4/16 字节挑键,只有已撤源的旧纪元族能抽到,尾行一直是 `REHEARSAL fail - 抽样不足 2/20`;单测夹具也在造旧格式键,所以门是绿的。现在新旧两种键格式都认(走 `_lmdb.key_start` 再按族判键长),夹具改新格式并保留旧格式用例;本地镜像只读复跑尾行 `REHEARSAL ok: 157 族 env 全开、.count 对账全平、lookup 20 抽查全过`。#550 条目里「20 抽查全过」的说法自 11-29 起到本次修复前不成立,特此更正
   - **Backup rehearsal sampled by the old key width and reported "insufficient samples" on real data (#1142, 2026-12-16)**: after #575 (2026-11-29) switched the write-side key format to "IP plus a 1-byte prefix length", `scripts/backup_rehearsal.py` still selected keys by the 4/16-byte width, so only a retired source on an old epoch could be sampled and the tail line stayed `REHEARSAL fail - 抽样不足 2/20`; the unit-test fixtures also built old-format keys, so the gate stayed green. Both key formats are now accepted (via `_lmdb.key_start`, then per-family width check), fixtures use the new format and keep an old-format case; a read-only rerun on the local mirror ends with `REHEARSAL ok: 157 families, .count reconciled, 20 lookup probes passed`. The "20 probes passed" claim in the #550 entry did not hold from 11-29 until this fix
 
