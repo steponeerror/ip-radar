@@ -3,6 +3,7 @@ import type { ReactElement } from "react";
 import { useState } from "react";
 import { screen, fireEvent, waitFor, act, within } from "@testing-library/react";
 import OpsPage from "../OpsPage";
+import { LedgerRecordRow } from "../OpsLedgerTable";
 import { TasksContext, type TasksCtxValue } from "../../tasks/useTasks";
 import type { TaskState, OpsLedgerOverview, OpsLedgerRecord } from "../../api";
 import { renderWithI18n } from "../../test/i18nTestUtils";
@@ -654,26 +655,46 @@ describe("OpsPage — 历史执行大表(T4 样本夹具:计数与筛选)", () =
     expect(within(tr as HTMLElement).getByText("Failed: infrastructure")).toBeTruthy();
   });
 
-  it("整表零「\\|」字面量(T1 评审 S-8 验收;P2-6a 重写:真逐行点开再查,并带一条含「 | 」的人造记录)", async () => { // 149 行逐行点开,jsdom 下超默认 5s 帽
+  it("整表零「\\|」字面量(T1 评审 S-8 验收;P2-6a 重写;#997 全记录逐条渲染展开态行 + 抽代表行点开,删 30s 帽)", async () => {
+    const pipeRow = rec({ line_no: 99999, date: "2026-12-06", round_id: "2026-12-06-1900-health", start_hhmm: "1900", note_raw: "pipe | test", raw: "| 2026-12-06 | row | with | pipes |" });
+    const fullRecords = [...SAMPLE.records, pipeRow];
+    // 全部记录的覆盖面:对夹具每条记录用导出的 LedgerRecordRow 渲染一次展开态行
+    // (细节块唯一原文出口 = LedgerDetails 的 kv(rec.raw),OpsLedgerTable.tsx:385),
+    // 渲染文本里若出现转义「\|」即红。note_raw 不进断言——细节块只取「; 」
+    // 尾段人话,不原样输出它(#997 评审 P1)。
+    const perRecord = renderWithI18n(
+      <table><tbody>
+        {fullRecords.map((r) => (
+          <LedgerRecordRow key={r.line_no} rec={r} open onToggle={() => {}} loaded={false} summError={false} exact={[]} possible={[]} onOpenReport={() => {}} />
+        ))}
+      </tbody></table>,
+    );
+    expect(perRecord.container.textContent).not.toMatch(/\\\|/);
+    perRecord.unmount();
+    // 点开抽验:管道人造行 + 一条 round_ok + 一条 failed(渲染路径与整表相同,
+    // 都走 LedgerDetails 的 kv(rec.raw) 原样出口)
     vi.mocked(readOpsLedgerRecords).mockResolvedValue(ovFix({
       records: [
-        ...SAMPLE.records,
-        rec({ line_no: 99999, date: "2026-12-06", round_id: "2026-12-06-1900-health", start_hhmm: "1900", note_raw: "pipe | test", raw: "| 2026-12-06 | row | with | pipes |" }),
+        pipeRow,
+        ...fullRecords.filter((r) => r.kind === "round_ok" && r.line_no !== 99999).slice(0, 1),
+        ...fullRecords.filter((r) => r.kind === "round_failed").slice(0, 1),
       ],
     }));
     await goHistory();
-    // 逐行真点开(旧版选择器在每行后代里找 aria-expanded,一行都没开,空转绿)
     const table = screen.getByRole("table");
     const expandables = within(table).getAllByRole("row").filter((r) => r.hasAttribute("aria-expanded"));
-    expect(expandables.length).toBeGreaterThan(0);
-    for (const row of expandables) fireEvent.click(row);
-    // 原文 raw 在细节块里逐字呈现(证据不灭失);转义「\\|」不出现在显示层
+    expect(expandables.length).toBe(3); // 本夹具可展开行恰好 3 条,.slice(-2) 取的就是另两条
+    const pipeRowEl = expandables.find((r) => r.querySelector('[title="2026-12-06 · 2026-12-06-1900-health"]'));
+    expect(pipeRowEl).toBeTruthy();
+    await act(async () => {
+      for (const row of [pipeRowEl!, ...expandables.filter((r) => r !== pipeRowEl).slice(-2)]) fireEvent.click(row);
+    });
+    // 三条都真的点开了(评审 #997 P2:点开没生效时用例必须红)
+    expect(expandables.filter((r) => r.getAttribute("aria-expanded") === "true").length).toBe(3);
+    // 原文 raw 在细节块里逐字呈现(证据不灭失);转义「\|」不出现在显示层
     expect(screen.getByText("| 2026-12-06 | row | with | pipes |")).toBeTruthy();
     expect(screen.queryByText(/\\\|/)).toBeNull();
-    // 30000 帽(F1a 修批偏离记录,2026-12-08):全套并发下本用例 15.8–18.7s
-    // (三次实测),恰越过 15s 帽;基准 865 用例时同负载可过。用例本身不是
-    // 性能断言,帽只保「逐行点开跑得完」,提到 30s 不改断言语义。
-  }, 30000);
+  });
 
   it("摘要行(P2-6c/S-6):月份取最新记录所在月,不取浏览器时钟;三个数写死(样本 2026-12:25 轮 / 3 败 / 3 断)", async () => {
     vi.setSystemTime(new Date("2027-05-10T00:00:00Z")); // 若取浏览器月份则 2027-05 无月键 → 0,用例红;轮次 = ok+failed+spawn+cancelled = 25

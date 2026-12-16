@@ -19,6 +19,18 @@ on:
 permissions:
   contents: read
 
+# 同一条分支上新推送到达就取消还在跑的旧 run(2026-12-16 #744 主题 25 读数:当天 89 次 run
+# 约 20 小时 runner 时间,叠链合并时每张分支被重推三到四次,旧 run 的结论会被新提交作废)。
+# 只对 pull_request 事件取消;master / demo / tag 的推送是对已合入代码的留证,排队跑完不取消。
+# 做法:PR 的组名是票号(新推送落到同一组、取消旧的);推送事件的组名带 run_id,每次都是
+# 独一无二的组,没有任何 run 会落进同一个组,所以永远不会被取消。
+# (2026-12-16 修:上一版写成 cancel-in-progress: ${{ github.event_name == 'pull_request' }},
+# 实测在 master 的推送上照样取消了前一次 run;原因推断是表达式结果在这项里按非空字符串算真,
+# 没有官方文档佐证。新写法不依赖这个机制成立:推送的组名带 run_id,没有同组的 run 可取消。)
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   changes:
     # 分流探测 job:只算改动面布尔,不跑任何测试。基点取法:
@@ -180,6 +192,11 @@ jobs:
       - name: Dockerfile NEEDS.md copy unit test
         working-directory: .
         run: node --test scripts/test_dockerfile_needs_copy.mjs
+      # #1075 步骤 4:生成器吃登记表派生数(SPEC 占位符 + --counts/--json 兜底),
+      # 单测钉「--counts 替换 / 缺键 fail-loud 退 2 / 坏路径退 2 / 兜底 --check 绿」。
+      - name: README diagrams generator unit test
+        working-directory: .
+        run: node --test scripts/test_render_readme_diagrams.mjs
       # README 两张示意图(数据管线、运营闭环)由 scripts/render_readme_diagrams.mjs 生成
       # (2026-12-08 用户令:Mermaid 在 GitHub 上画不出来就换静态 SVG):盘上 assets/diagrams/*.svg
       # 必须与脚本的 SPEC 逐字节一致——改图只能改 SPEC 重跑,手改 SVG 这里红。

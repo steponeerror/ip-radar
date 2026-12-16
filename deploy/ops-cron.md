@@ -193,12 +193,12 @@ curl -X PUT http://127.0.0.1:8000/api/ops/agent-config \
 - 模型步面(#170,不变):生产/cron 轮(无 `--fixtures`)真 provider——TRIAGE/SYNTH=
   `OPS_MODEL_HEALTH`(缺省 glm-5.3-flash),DEEP=`OPS_MODEL_DISCOVER`(缺省 glm-5.3);
   手测/重放带 `--fixtures` 则 faux 零成本。
-- 留档落后读数(#1046 H5):PROBE 读 `<OPS_DATA_DIR>/hash-retention/_lag.json`,
-  登记时刻超过 24 小时的源写进 summary 与轮报告。现状限制(评审 P1,#1141
-  修正):登记时刻是最近一次归档失败的时刻,每次失败都覆盖——天天失败的日更
-  源年龄恒在 0–24 小时,基本报不出来;能稳定报出的是「失败一次后超 24 小时
-  没再重建」。要补首次失败时刻+连续失败次数,等 #1141 给 `record_lag` 加
-  `since`/`fails` 后改判法。
+- 留档落后读数(#1046 H5,判法 #1141 已合):PROBE 读
+  `<OPS_DATA_DIR>/hash-retention/_lag.json`,连着失败(连续失败次数 `fails` ≥ 2)
+  或首败时刻 `since` 超过 24 小时的源写进 summary 与轮报告;旧格式登记(没有
+  `since`/`fails`)兜底按登记时刻超 24 小时判。旧「登记时刻超 24 小时」判法
+  已废:登记时刻(at)是最近一次归档失败的时刻,每次失败都覆盖,天天失败的
+  日更源年龄恒在 0–24 小时,基本报不出来(#1193 终审改文档,#1141 改代码)。
 - 回滚 = 镜像回退(回滚代码版本;旧 env 开关回滚面与 v1 boot resume 恢复面已随
   #559/#608 删除——boot 只做 v2 孤儿轮 display-only 扫描,不自动续跑)。
 - 运行验收(不变):驾驶舱 SSE 可见 `[stage] PROBE start` 行族;结果单形状见

@@ -379,13 +379,37 @@ def read_lag(root: Path | str | None = None) -> dict[str, dict]:
 def record_lag(root: Path | str, source: str, epoch: int | None, error: str,
                *, at: datetime | None = None) -> None:
     """登记一个落后源(留档失败三痕迹之二,设计稿 §3.4)。error 只留尾
-    300 字符(与日志尾摘同口径);原子写(_write_staged + os.replace)。"""
+    300 字符(与日志尾摘同口径);原子写(_write_staged + os.replace)。
+    #1141:加 since(首次失败时刻,已有则不覆盖;旧格式只有 at 时迁移
+    since = 旧 at,不虚构首败时刻)与 fails(连续失败次数,成功清零由
+    clear_lag 删整项承载,_hook.py 两处调用,无需新代码);封顶 9999。
+    同一日不重复计数(P1 裁决 2026-12-16):归档失败不更新 meta 纪元,
+    同一纪元当天可能被多次触发走到这里,fails 数的是失败天数不是次数,
+    只有旧项 at 与本次不在同一个 UTC 日期才 +1。"""
     lp = lag_path(Path(root))
     with _lag_lock(lp.parent):
         data = _read_lag_unlocked(lp)
+        now_dt = at if at is not None else datetime.now(timezone.utc)
+        now = fmt_round(now_dt)
+        old = data.get(source) if isinstance(data.get(source), dict) else {}
+        since = old.get("since")
+        if not (isinstance(since, str) and since):
+            since = old.get("at") if isinstance(old.get("at"), str) else now
+        old_fails = old.get("fails")
+        base = old_fails if isinstance(old_fails, int) and not isinstance(old_fails, bool) and old_fails >= 0 else 0
+        old_at = old.get("at")
+        same_day = False
+        if isinstance(old_at, str) and old_at:
+            try:
+                same_day = datetime.fromisoformat(old_at.replace("Z", "+00:00")).date() == now_dt.date()
+            except ValueError:
+                same_day = False
+        fails = base + 1 if not same_day else max(base, 1)
         data[source] = {
             "epoch": epoch,
-            "at": fmt_round(at if at is not None else datetime.now(timezone.utc)),
+            "at": now,
+            "since": since,
+            "fails": min(fails, 9999),
             "error": str(error)[-300:],
         }
         lp.parent.mkdir(parents=True, exist_ok=True)
