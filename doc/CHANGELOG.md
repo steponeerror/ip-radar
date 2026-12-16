@@ -33,6 +33,8 @@
 
 ### 修复 Fixed
 
+  - **截图与量测脚本换用 Vibium 浏览器驱动(#1124 第一刀,2026-12-15)**:`scripts/` 下 13 个截图和量测脚本(页面流程、运营轮、详情面板、流式表格、手册截图)改经垫层 `scripts/_browser.py` 调 Vibium,接口保持 Playwright 的同步写法;垫层 `find_all(text=)` 按文本最短优先排序(仅纯 `text=` 定位),避免点到祖先节点;`ops_review_screenshot.py` 断言还指着已裁掉的旧裁决面,未验,另见 #1143;`reduced_motion` 导航后不再生效(缺口照旧)。`contrast_scan.py` 与 CI 的对比度门仍在 Playwright 上,第二、三刀再换
+  - **Screenshot and measurement scripts switch to the Vibium browser driver (#1124 slice 1, 2026-12-15)**: 13 screenshot and measurement scripts under `scripts/` (page flow, ops rounds, detail panels, streaming table, manual screenshots) now go through the shim `scripts/_browser.py` and keep the synchronous Playwright-style API; the shim's `find_all(text=)` sorts by shortest text first (pure `text=` locators only) so clicks no longer land on an ancestor; note `ops_review_screenshot.py` assertions still target the retired verdict panel and are unverified (see #1143); `reduced_motion` no longer persists across navigation (known gap). `contrast_scan.py` and the CI contrast gate still use Playwright and move in slices 2 and 3
   - **哈希详情面板显示留档行(#1045,2026-12-15)**:情报源以前列过、现在不列了的文件哈希,在源行上标「留档 · 最近一次被列出:日期」,满 5 年的再标「超过 5 年」;没有留档行的哈希和以前一样。对比度门从此也扫哈希详情面板。
   - **Hash detail panel shows retained rows (#1045, 2026-12-15)**: when a source used to list a file hash but no longer does, its row is marked "Retained · Last listed: date", plus "Over 5 years" when applicable; hashes without retained rows look the same as before. The contrast gate now scans the hash detail panel too.
   - **discover 轮的引用提示补两句,门败按族累计(#1135,2026-12-15)**:提示词写明证据面里的 markdown 记号原样照抄、一条引用只摘同一处的连续文本;SHORTLIST 门每次评估都记一行,同一族连续 3 轮门败自动开一张待分诊的票(来源 #1129)。
