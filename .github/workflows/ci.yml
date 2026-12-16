@@ -247,10 +247,13 @@ jobs:
       # 看不见跨文件污染(#17、#606 取证;test_rebuild_subprocess 的进场断言只
       # 有整目录合跑才守得住),挡门口径换成整目录。逐文件循环挪到不挡门的
       # backend_reference 档,只用来排查整目录才出现的红。
+      # #1172:其余七个目录那一步用 xdist 并行(-n auto --dist loadfile,每个文件在
+      # 同一 worker 从头跑到尾)。core 不开并行,保住整目录合跑的跨文件污染观察;
+      # 退法 = 删掉这一步命令末尾的「-n auto --dist loadfile」两个参数。
       - name: Tests — core/ whole-dir (#557)
         run: python -m pytest tests/core -q
       - name: Tests — remaining suites whole-dir
-        run: python -m pytest tests/eval tests/evidence tests/lookup tests/source_infra tests/sources tests/auth tests/alerts -q   # auth/alerts 入闸(R3-F1);本地整目录合跑无跨文件污染
+        run: python -m pytest tests/eval tests/evidence tests/lookup tests/source_infra tests/sources tests/auth tests/alerts -q -n auto --dist loadfile   # auth/alerts 入闸(R3-F1);#1172 起 xdist 并行,退法见上注释
       # 源数字闸(ADR 0018 机器比对腿):登记表(_sources/ 目录自动发现 + _tokens.py
       # MANAGED)派生 公开源/免钥/带钥/密钥变量 四数,加 cloud_ranges._FEEDS 派生的
       # 云出版商数(#883),与 README(双语)/MANUAL(双语)/
