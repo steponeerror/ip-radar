@@ -1,6 +1,7 @@
 """契约门:自己写 harvest() 的 A 家族源必须自己写 download()(工单 #1068)。
 
-规则(加源技能文档 .pi/skills/add-intel-source/SKILL.md:303-306):覆写
+规则(加源技能文档 .pi/skills/add-intel-source/SKILL.md「Source contract」
+一节的 download 条款):覆写
 harvest() 的 Source 子类必须同时覆写 download(),把「状态 200 但内容不可用」
 当失败处理。PR #1060(NetAPI 源)漏了这条——规则只写在文档里靠人遵守。
 
@@ -8,7 +9,7 @@ harvest() 的 Source 子类必须同时覆写 download(),把「状态 200 但内
 Source.download() 落盘前只拒空白体(_source_base.py _reject_blank),上游若
 回 200 加错误正文(HTML 404 页、GitHub 限流提示),整页会落盘覆盖原始数据
 文件;harvest() 对不认识的行是跳过,解析出 0 条。之后每次 rebuild 被零记录
-守卫拒绝(_lmdb.py:1486-1510)、库里停在旧版数据、任务进失败重试,health()
+守卫拒绝(_lmdb.py `_zero_records_guard`)、库里停在旧版数据、任务进失败重试,health()
 按数据文件修改时间反而报「不陈旧」;该源第一次建库时会提交一个空库。
 原始证据(旧数据文件)在错误页落盘那一刻就丢了——这是本闸要防的事。
 

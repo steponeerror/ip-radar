@@ -125,3 +125,37 @@ def test_rebuild_refreshes_in_memory_disjoint_flag(tmp_path, ip_version,
     # 本身仍是 [evidence] 形状 → 外层 list 包载荷 list。
     assert s.query(query_ip) == [[{"country_code": True}]]
 
+
+
+def test_backfill_disjoint_skips_strkeys_base(tmp_path, capsys):
+    """#1192(#990 第二条终审):backfill_disjoint 的 glob 不含 strkeys
+    字样,键库目录(`<数据文件名>.strkeys.lmdb.*`)会被当成普通 IP 库
+    一起扫——键是 32 字节摘要、值是 JSON,detect_disjoint 的 _end_int
+    直接 ValueError 崩掉整个 backfill(2026-12-16 实测:master 现状
+    backfill_disjoint 遇键库目录即抛)。修法:base 名带 .strkeys. 的
+    跳过不打 sidecar。"""
+    import hashlib
+    import json as _json
+    import struct
+
+    import lmdb
+
+    from ipdb._sources._lmdb import backfill_disjoint
+
+    base = tmp_path / "cand.jsonl.strkeys.lmdb"
+    epoch_dir = tmp_path / "cand.jsonl.strkeys.lmdb.1"
+    epoch_dir.mkdir()
+    env = lmdb.open(str(epoch_dir), map_size=10_000_000, subdir=True)
+    with env.begin(write=True) as txn:
+        for key in ("example.com", "e1b856f0e21a8e2c"):
+            dbk = hashlib.sha256(key.encode()).digest() \
+                + b"\x00" + struct.pack(">I", 0)
+            val = _json.dumps({"k": key, "e": {"src": "cand"}},
+                              separators=(",", ":")).encode()
+            txn.put(dbk, val)
+    env.close()
+    (tmp_path / "cand.jsonl.strkeys.lmdb.ptr").write_text("1\n")
+
+    backfill_disjoint(tmp_path)          # 修复前:ValueError 抛出
+    assert "skipped-strkeys" in capsys.readouterr().out
+    assert not (tmp_path / "cand.jsonl.strkeys.lmdb.disjoint").exists()

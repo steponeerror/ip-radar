@@ -6,11 +6,10 @@
 """
 
 import json
-import os
-import subprocess
-import sys
 import textwrap
 from pathlib import Path
+
+from tests.conftest import run_probe_under_seed
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
 
@@ -69,12 +68,8 @@ _PROBE = textwrap.dedent("""
 
 
 def _identity_names_under_seed(seed: str) -> tuple[list[str], list[str]]:
-    env = dict(os.environ)
-    env["PYTHONHASHSEED"] = seed
-    out = subprocess.run(
-        [sys.executable, "-c", _PROBE], cwd=BACKEND_DIR, env=env,
-        check=True, capture_output=True, text=True, timeout=120)
-    return tuple(json.loads(out.stdout.strip()))  # type: ignore[return-value]
+    out = run_probe_under_seed(_PROBE, seed, cwd=BACKEND_DIR)
+    return tuple(json.loads(out.strip()))  # type: ignore[return-value]
 
 
 def test_stix_identity_order_stable_across_hash_seeds():
