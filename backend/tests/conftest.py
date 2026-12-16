@@ -38,7 +38,10 @@ if os.environ.get("IP_RADAR_ACCEPT_REAL_DATA") == "1":
     warnings.warn(
         "IP_RADAR_ACCEPT_REAL_DATA=1:测试进程的注册表指向环境给的数据目录"
         f"({_AMBIENT_IP_RADAR_DATA_DIR or '<backend>/data 缺省'}),"
-        "后台重建线程会写它(#1151)——仅限显式接受受控风险时使用。")
+        "后台重建线程会写它(#1151)——仅限显式接受受控风险时使用。"
+        "指向真目录跑全量测试按设计必红(收尾清点比对会把后台线程的写入"
+        "报成改动,运行记录文件也在盯的范围内、不豁免;这正是本检查要抓"
+        "的行为)。")
 else:
     # 目录要真建出来(#909 后并入的 #906 磁盘告警对 data_dir 真跑
     # shutil.disk_usage/statvfs,目录不存在直接 FileNotFoundError;
