@@ -80,12 +80,16 @@ def test_download_cleans_tmp_dir(capsys):
     # 跑一次留一个 psl-update-* 在 /tmp。file:// 走真 curl(离线)钉清理行为;
     # 清理责任在 main(读完后 finally 删),所以走 main 全链钉。
     import glob
+    import os
+    import tempfile
     from psl_update_check import main
-    before = set(glob.glob("/tmp/psl-update-*"))
+    # glob 模式跟 mkdtemp(prefix="psl-update-") 同源,不写死 /tmp(#1193 修批 P2-2)
+    pattern = os.path.join(tempfile.gettempdir(), "psl-update-*")
+    before = set(glob.glob(pattern))
     rc = main(["--url", "file://" + _REPO_PSL, "--old", _REPO_PSL])
     capsys.readouterr()
     assert rc == 0
-    after = set(glob.glob("/tmp/psl-update-*"))
+    after = set(glob.glob(pattern))
     assert after - before == set(), f"main 留下临时目录:{after - before}"
 
 
