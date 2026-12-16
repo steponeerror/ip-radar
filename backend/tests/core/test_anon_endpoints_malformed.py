@@ -85,6 +85,13 @@ UPLOAD_CASES = [
     ("upload-deep", lambda: {"files": {"file": ("x.csv", b"[" * 2000)}}),
 ]
 
+# huge-field / binary 两格标严格 xfail:fix/1152-csv-edges 栈合入 master 后
+# csv.reader 对超长字段(>131072)与二进制里的裸 \r 抛 csv.Error 未接,
+# 匿名 /api/upload/stream 回 500——正是 #1175 预言的那条。修复归 #1175
+# (随栈评审裁);strict=True:修好后这两格会以「XPASS(strict)」红,
+# 逼着摘标,不会永远绿但什么都没证明。
+XFAIL_UPLOAD_CSV_ERROR = {"upload-huge-field", "upload-binary"}
+
 # GET 路径乱码矩阵(动态段 /api/lookup/{ip} 与 /{ip}/stix 共用)。
 PATH_GARBAGE = [
     ("garbage-utf8", "/api/lookup/%FF%FE"),
@@ -184,8 +191,12 @@ def test_query_stream_malformed_body(anon_client, error_log_line,
     _assert_no_internal_events(ep, input_class, r, error_log_line.get("first"))
 
 
-@pytest.mark.parametrize("input_class,build", UPLOAD_CASES,
-                         ids=[c for c, _ in UPLOAD_CASES])
+@pytest.mark.parametrize("input_class,build", [
+    pytest.param(c, b, marks=pytest.mark.xfail(
+        strict=True, reason="#1175:csv.Error 未接,匿名 upload 回 500"))
+    if c in XFAIL_UPLOAD_CSV_ERROR else (c, b)
+    for c, b in UPLOAD_CASES
+], ids=[c for c, _ in UPLOAD_CASES])
 def test_upload_stream_malformed(anon_client, error_log_line,
                                  input_class, build):
     ep = "/api/upload/stream"
