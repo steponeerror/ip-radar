@@ -85,12 +85,10 @@ UPLOAD_CASES = [
     ("upload-deep", lambda: {"files": {"file": ("x.csv", b"[" * 2000)}}),
 ]
 
-# huge-field / binary 两格标严格 xfail:fix/1152-csv-edges 栈合入 master 后
-# csv.reader 对超长字段(>131072)与二进制里的裸 \r 抛 csv.Error 未接,
-# 匿名 /api/upload/stream 回 500——正是 #1175 预言的那条。修复归 #1175
-# (随栈评审裁);strict=True:修好后这两格会以「XPASS(strict)」红,
-# 逼着摘标,不会永远绿但什么都没证明。
-XFAIL_UPLOAD_CSV_ERROR = {"upload-huge-field", "upload-binary"}
+# huge-field / binary 两格原标严格 xfail(#1175:csv.Error 未接,匿名
+# upload 回 500)。#1175 修复落地(csv.Error 接成 400)后摘标,
+# 两格转为正常通过(2026-12-16)。
+XFAIL_UPLOAD_CSV_ERROR = set()
 
 # GET 路径乱码矩阵(动态段 /api/lookup/{ip} 与 /{ip}/stix 共用)。
 PATH_GARBAGE = [
