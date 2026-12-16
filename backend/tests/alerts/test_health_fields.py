@@ -254,3 +254,67 @@ def test_healthy_source_no_error_key_noise(tmp_path, alerts_db):
     h = reg.list_sources()[0]["health"]
     assert h["loaded"] is False
     assert h["error"] is None
+
+
+# ── #1169:声明 refresh_period_h 的源,各面判定跟声明走 ────────────────
+
+def _install_pair(tmp_path):
+    """两个日更源:一个声明 refresh_period_h=24,一个不声明。"""
+    from ipdb._sources._base import IpListSource
+
+    class DailySlow(IpListSource):
+        name = "daily_slow"
+        url = "https://example.com/s.txt"
+        filename = "s.txt"
+        fields = ("country_code",)
+        stale_days = 1
+        refresh_period_h = 24
+
+    class DailyFast(IpListSource):
+        name = "daily_fast"
+        url = "https://example.com/f.txt"
+        filename = "f.txt"
+        fields = ("country_code",)
+        stale_days = 1
+
+    reg.install_sources([DailySlow(data_dir=tmp_path),
+                         DailyFast(data_dir=tmp_path)])
+    reg.set_disabled(set())
+    return {s.name: s for s in reg.enabled_sources()}
+
+
+def _age_file(path, age_s):
+    import os
+    mtime = time.time() - age_s
+    os.utime(path, (mtime, mtime))
+
+
+def test_refresh_period_declared_source_reports_24h(tmp_path, alerts_db):
+    """声明 refresh_period_h=24 的日更源,/api/sources 的 refresh_period_h
+    出 24(调度器真正用的档位),其余日更源仍 12。"""
+    srcs = _install_pair(tmp_path)
+    (tmp_path / "s.txt").write_text("1.2.3.4\n")
+    (tmp_path / "f.txt").write_text("1.2.3.4\n")
+    infos = {i["name"]: i for i in reg.list_sources()}
+    assert infos["daily_slow"]["health"]["refresh_period_h"] == 24.0
+    assert infos["daily_fast"]["health"]["refresh_period_h"] == 12.0
+
+
+def test_is_stale_declared_source_uses_2x_period_window(tmp_path, alerts_db):
+    """过期线 = max(stale_days×86400, 2×周期):声明源 30h 未过期、49h
+    过期;没声明的日更源 25h 仍过期(24h 线不动)。"""
+    srcs = _install_pair(tmp_path)
+    slow, fast = tmp_path / "s.txt", tmp_path / "f.txt"
+    slow.write_text("1.2.3.4\n")
+    fast.write_text("1.2.3.4\n")
+
+    _age_file(slow, 30 * 3600)
+    _age_file(fast, 30 * 3600)
+    assert srcs["daily_slow"].health().is_stale is False   # 30h < 2×24h
+    assert srcs["daily_fast"].health().is_stale is True    # 30h > 24h 线
+
+    _age_file(slow, 49 * 3600)
+    assert srcs["daily_slow"].health().is_stale is True    # 49h > 2×24h
+
+    _age_file(fast, 25 * 3600)
+    assert srcs["daily_fast"].health().is_stale is True    # 未声明:24h 线不动
