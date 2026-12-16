@@ -29,6 +29,8 @@
 
 ### 修复 Fixed
 
+  - **批量流键行批内去重(#996,2026-12-16)**:同键多行(域名/哈希/URL)以前每行各查一次键库,现在批内按规范键只查一次、结果按输入行展开,行数与顺序不变(合成输入 4 行 2 唯一键,`lookup_key` 调用 4 → 2 次);对外 NDJSON 字节流不变,纯键批与混合批各补一条与单独成批逐字节对照的测试。
+  - **Batch-stream key rows are deduplicated within a batch (#996, 2026-12-16)**: duplicate rows for the same key (domain/hash/URL) each hit the key store; they now share one lookup per unique key within the batch, expanded back per input row with row count and order unchanged (synthetic 4 rows / 2 unique keys: `lookup_key` calls 4 → 2). The NDJSON byte stream is unchanged; byte-level comparison tests were added for both key-only and mixed batches.
   - **同起点审计没开时轮报里明说(#1127,2026-12-15)**:运营轮的 `SAME_START_AUDIT` 以前在开关没设时静默记成「降级」,现在记成「跳过」并在轮报里打一行警告(生产应在 compose 里设 `IP_RADAR_SAME_START_AUDIT=1`;服务器上此前从未开过)。
   - **The ops round now says so when the same-start audit is off (#1127, 2026-12-15)**: `SAME_START_AUDIT` used to silently record "degraded" when the switch was unset; it now records "skipped" and prints a warning line in the round report (production should set `IP_RADAR_SAME_START_AUDIT=1` in compose; it had never been enabled on the server).
   - **部署后的启动整读等源刷新停下再读(#1130,2026-12-15)**:以前保温线程一启动就整读,和同时排进去的源刷新抢同一块机械盘(撞在一起整读 69–78 秒,期间批查 301 个地址 11.8 秒);现在先等刷新停下,最多等 `IP_RADAR_WARM_STARTUP_WAIT_MAX_S` 秒(缺省 180,填 0 回旧行为),到上限仍在刷新就照读并打一行警告。缺省值等真机读数再定。
