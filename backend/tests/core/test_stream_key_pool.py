@@ -21,15 +21,13 @@ def _tiny_db(tiny_db):
 
 
 @pytest.fixture(autouse=True)
-def _no_background_startup(monkeypatch):
-    """#1226:同 test_stream_pool.py 的同名夹具。本文件 `with TestClient(...)`
-    与 _run_lifespan 都跑真 lifespan,真 _startup 会把 stale 源排到单例
-    manager 上 —— daemon worker(_tasks.py:401)在用例结束后台续跑,后续
-    用例的 tracemalloc 窗口被它的重建分配污染(test_strkeys 的堆峰值门
-    实测 66.4 MiB ≫ 24 MiB 预算;CI 49802550898/49802938416 两次红
-    61.5/97.8 MiB 即此机制,#1197 新增本文件却漏抄了这只夹具)。
-    建池逻辑在 lifespan 里不依赖 _startup,打桩不影响本文件断言。"""
-    monkeypatch.setattr(main, "_startup", lambda: None)
+def _no_background_startup(no_background_startup):
+    """#1226:本文件 `with TestClient(...)` 与 _run_lifespan 都跑真
+    lifespan,真 _startup 排队的重建批由 daemon worker 后台续跑,污染
+    后续用例的 tracemalloc 窗口与 caplog(test_strkeys 堆峰值门
+    66.4 MiB ≫ 24 MiB;done_timing「2 行 vs 1 行」,同根)。
+    打桩本体在 tests/conftest.py 的 no_background_startup。"""
+
 
 
 @pytest.fixture(autouse=True)
