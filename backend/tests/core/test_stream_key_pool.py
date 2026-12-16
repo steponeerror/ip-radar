@@ -71,10 +71,12 @@ def test_key_rows_go_to_pool(monkeypatch):
 
 
 def test_key_rows_pool_path_byte_identical_to_threads(monkeypatch):
-    """同一份输入:假池路与无池线程路的响应逐字节相同(对外一个字节不变)。
-    master 上今天两条路最后都走线程,期望绿;改动后靠它钉字节不变。
+    """同一份输入:假池路与无池线程路的对外事件内容相同——start/row/done
+    逐字节一致(对照除 progress 外的事件排序后比对;池化路径片完成序与
+    progress{done} 计数本就随调度走,行自带 idx 前端重排)。master 上
+    今天两条路最后都走线程,期望绿;改动后靠它钉行结果不变。
     直接调 _stream_lookup(不经 TestClient):真 lifespan 会按本机形态真建
-    进程池、起刷新调度线程,字节对照会被完成序/后台状态噪声打破;直接调
+    进程池、起刷新调度线程,对照会被完成序/后台状态噪声打破;直接调
     不计私名 patch 基线(test_stream_pool._drain_lookup 先例)。"""
     from ipdb import _registry
     from ipdb._cidr import expand_inputs
@@ -86,14 +88,20 @@ def test_key_rows_pool_path_byte_identical_to_threads(monkeypatch):
 
     async def _collect():
         exp = expand_inputs(lines)
-        return b"".join([e async for e in stream_mod._stream_lookup(exp)])
+        buf = b"".join([e async for e in stream_mod._stream_lookup(exp)])
+        # 两条路的差异只有调度与进度口径,本就允许:①片完成序(池化路径
+        # 小片先算完先发,行自带 idx,前端重排);②progress{done} 的计数
+        # 随片完成时机走,线程路与池路的 done 值不同步。对照不变量 =
+        # 除 progress 外的事件(start/row/done)多重集逐字节相同。
+        return sorted(l for l in buf.splitlines()
+                      if b'"type":"progress"' not in l)
 
     r_threads = asyncio.run(_collect())
     fake = _RecordingPool()
     monkeypatch.setattr(bp, "get_pool", lambda: fake)
     r_pool = asyncio.run(_collect())
     assert r_threads == r_pool
-    assert b'"type":"done"' in r_pool
+    assert any(b'"type":"done"' in l for l in r_pool)
     fake.shutdown()
 
 
@@ -181,8 +189,9 @@ def test_lifespan_single_cpu_no_key_pool(monkeypatch):
 
 def test_key_pool_alone_drives_key_rows(monkeypatch):
     """d:get_pool None、get_key_pool 假池 → 键行交键行池(记录里有
-    _lookup_key_chunk、没有 _work_chunk),响应与两池都 None 时逐字节相同。
-    同字节对照两测:直接调 _stream_lookup,躲开真 lifespan 的环境噪声。"""
+    _lookup_key_chunk、没有 _work_chunk),对外事件与两池都 None 时相同
+    (同上:除 progress 外逐字节,排序后比对)。直接调 _stream_lookup,
+    躲开真 lifespan 的环境噪声。"""
     from ipdb import _registry
     from ipdb._cidr import expand_inputs
     import ipdb._stream as stream_mod
@@ -221,3 +230,80 @@ def test_small_key_batch_stays_inline(monkeypatch):
     assert events[-1]["type"] == "done"
     fake_ip.shutdown()
     fake_key.shutdown()
+
+
+# ── #1197 第 5 步:真 spawn 进程池冒烟——键行真是子进程查出来的 ──
+
+def test_real_spawn_pool_key_rows_end_to_end(tiny_db, tmp_path, monkeypatch):
+    """真 spawn 池(1 worker,_init_worker 初始化)查 201 个键行:主进程
+    注册表只有 tiny_db 的 ipinfo_lite(无线键库),线程路查键必空;子进程
+    靠 IP_RADAR_DATA_DIR 环境继承,按 tmp 数据目录自己发现 tweetfeed.csv
+    (空壳原始文件)+ 其键库(stage_keys+commit 建在同名源名下),查出来
+    带 c2-server 分类。库内键逐行有分类、库外键 classifications 为空、
+    done 无 error。把 get_pool 钉成 None(或设 IP_RADAR_KEY_ROWS_INLINE=1)
+    同一输入必红——行结果全空。"""
+    import multiprocessing
+    from concurrent.futures import ProcessPoolExecutor
+
+    from ipdb._cidr import expand_inputs
+    from ipdb._evidence import Evidence
+    from ipdb._sources.tweetfeed import TweetFeedSource
+    from ipdb._strkeys import stage_keys
+    import ipdb._stream as stream_mod
+
+    # 键库建在内置带键源 tweetfeed 名下(子进程认识类名,不认识主进程
+    # 装进去的假源);原始文件位置放空文件——stage_keys 只要求它存在,
+    # 键行来自下面覆盖的实例属性 harvest_keys(公开名字,不进 patch 门)。
+    src = TweetFeedSource(tmp_path)
+    src._path.write_text("", encoding="utf-8")
+    ev = Evidence(classification_type="c2-server", verdict="malicious",
+                  reliability=0.8, confidence=90)
+    in_store = (["in-%d.example" % i for i in range(80)]
+                + ["https://phish-%d.example/payload" % i for i in range(60)])
+    rows = [((k.lower() if not k.startswith("http") else k), ev)
+            for k in in_store]
+    src.harvest_keys = lambda: iter(rows)
+    staged = stage_keys(src)
+    assert staged is not None
+    staged.commit()
+
+    # 主进程注册表里实际在用的 tweetfeed 实例(发现自 tmp 数据目录,读的
+    # 就是上面这份键库)——实例属性 has_keys 拍 False(公开名字,不进
+    # patch 门;查询循环 getattr 判,_registry.py:1188):线程路查键必空。
+    # 子进程的注册表是新进程自己发现的,类属性还是 True → 查出非空,
+    # 非空即证明是子进程算的。用完删实例属性还原。
+    from ipdb import _registry
+    main_src = next(s for s in _registry.enabled_sources()
+                    if s.name == "tweetfeed")
+    main_src.has_keys = False
+
+    missing = ["miss-%d.example" % i for i in range(61)]
+    lines = in_store + missing          # 201 行 > INLINE_THRESHOLD(200)
+    expected_type = ["domain"] * 80 + ["url"] * 60 + ["domain"] * 61
+
+    ctx = multiprocessing.get_context("spawn")
+    try:
+        with ProcessPoolExecutor(max_workers=1, initializer=bp._init_worker,
+                                 mp_context=ctx) as pool:
+            monkeypatch.setattr(bp, "get_pool", lambda: pool)
+            monkeypatch.setattr(bp, "get_key_pool", lambda: None)
+
+            async def _collect():
+                exp = expand_inputs(lines)
+                return [e async for e in stream_mod._stream_lookup(exp)]
+
+            events = [json.loads(e) for e in asyncio.run(_collect())]
+    finally:
+        del main_src.has_keys
+    rows_out = {e["idx"]: e["result"] for e in events if e["type"] == "row"}
+    assert sorted(rows_out) == list(range(201))
+    for i, line in enumerate(lines):
+        result = rows_out[i]
+        assert result["key_type"] == expected_type[i]
+        assert result["raw"] == line
+        if i < 140:
+            assert "c2-server" in result["classifications"], (i, result)
+        else:
+            assert result["classifications"] == {}, (i, result)
+    assert events[-1]["type"] == "done"
+    assert "error" not in events[-1]
