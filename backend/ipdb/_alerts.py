@@ -371,10 +371,18 @@ def observed_interval_h(source: str, now: float,
     return median_s / 3600.0
 
 
-def stall_threshold_h(stale_days: int, observed_h: float | None) -> float:
-    """max(stale_days×24, observed×4);observed=None → 纯 stale_days(约束 1)。"""
+def stall_threshold_h(stale_days: int, observed_h: float | None,
+                      period_h: float | None = None) -> float:
+    """max(stale_days×24, observed×4);observed=None → 纯 stale_days(约束 1)。
+
+    #1169:声明刷新周期的源(period_h 有值)线抬到 2×声明周期——上游一天
+    一发、本地一天一刷后,文件年龄常态就是 ~24h,24h 的 stale_days 线会让
+    页面/告警在两轮之间闪一次 stale;漏掉一整轮才算断供。period_h=None
+    (旧快照无该键)位等价。
+    """
+    declared_side = 2.0 * period_h if period_h is not None else 0.0
     observed_side = observed_h * _INTERVAL_FACTOR if observed_h is not None else 0.0
-    return float(max(stale_days * 24, observed_side))
+    return float(max(stale_days * 24, observed_side, declared_side))
 
 
 def prune(now: float) -> None:
@@ -504,7 +512,8 @@ def evaluate(snapshots: list[dict], now: float,
             # #455:中位数不计短于声明周期 1/4 的间隔(与 /api/sources 同口径)
             observed = observed_interval_h(
                 name, now, min_interval_s=stale_days * 86400 / 4)
-            thr = stall_threshold_h(stale_days, observed)
+            thr = stall_threshold_h(stale_days, observed,
+                                    snap.get("refresh_period_h"))
 
             counted = set()  # 本源本轮计入消息的条件
             for cond, bad in (

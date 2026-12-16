@@ -18,6 +18,8 @@ class GreensnowSource(IpListSource):
     classification_type = "blacklist"
     verdict = "malicious"
     stale_days = 1
+    # #1169:上游 daily cadence 日更,声明刷新周期后一天只刷一次
+    refresh_period_h = 24
     reliability = 0.60
     derived = True                        # 聚合器:谱系去重用(spec 2026-08-29 §3.3)
     provenance_tier = "C"                 # C=聚合派生(S21):OC=1.0 w/ firehol
