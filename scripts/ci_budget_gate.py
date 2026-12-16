@@ -23,18 +23,34 @@ import urllib.request
 BUDGET_DEFAULT_SECONDS = 600
 
 
-def parse_needs_graph(ci_yml_text: str) -> dict[str, list[str]]:
-    """从 ci.yml 文本解析 job → needs 图(只认字面列表,不吃表达式)。"""
+def _load_jobs(ci_yml_text: str) -> dict:
     import yaml  # PyYAML:runner 与本机都有
 
-    jobs = yaml.safe_load(ci_yml_text).get("jobs") or {}
+    return yaml.safe_load(ci_yml_text).get("jobs") or {}
+
+
+def parse_needs_graph(ci_yml_text: str) -> dict[str, list[str]]:
+    """从 ci.yml 文本解析 job → needs 图(只认字面列表,不吃表达式)。"""
     graph: dict[str, list[str]] = {}
-    for name, spec in jobs.items():
+    for name, spec in _load_jobs(ci_yml_text).items():
         needs = (spec or {}).get("needs") or []
         if isinstance(needs, str):
             needs = [needs]
         graph[name] = [str(n) for n in needs]
     return graph
+
+
+def parse_job_display_names(ci_yml_text: str) -> dict[str, str]:
+    """ci.yml 的 job id → API 显示名映射(spec.name 缺省回落 job id)。
+
+    时长必须以 job id 为键入账:API 返回的是显示名,四个 job 的显示名 ≠ id
+    (contrast 的显示名是一长串,#1225 评审 P1-1)——直接按显示名建键会把
+    contrast 记 0,最长链恒错。
+    """
+    return {
+        jid: ((spec or {}).get("name") or jid)
+        for jid, spec in _load_jobs(ci_yml_text).items()
+    }
 
 
 def fetch_run_jobs(run_id: str, token: str) -> list[dict]:
@@ -61,13 +77,22 @@ def fetch_run_jobs(run_id: str, token: str) -> list[dict]:
 
 
 def job_seconds(job: dict) -> float:
-    """单个 job 的墙钟秒数;skipped 按 0 记(它没占关键路径)。"""
+    """单个 job 的墙钟秒数;skipped 按 0 记(它没占关键路径)。
+
+    未完成(如脚本所在 ci_budget job 自己在 API 里还是 in_progress)也按 0 记
+    并打一行说明,不许抛错——抛了软门 job 必红(#1225 评审 P0-1)。
+    """
     if (job.get("conclusion") or "").lower() == "skipped":
         return 0.0
     started = job.get("started_at")
     completed = job.get("completed_at")
     if not started or not completed:
-        raise RuntimeError(f"job {job.get('name')} has no start/complete timestamps")
+        print(
+            f"note: job {job.get('name')!r} not completed "
+            f"(status={job.get('status')!r}); counting 0s",
+            file=sys.stderr,
+        )
+        return 0.0
     from datetime import datetime
 
     fmt = "%Y-%m-%dT%H:%M:%SZ"
@@ -156,7 +181,45 @@ def self_test() -> int:
         pass
     else:
         raise AssertionError("dangling needs must raise")
-    print("self-test: 4/4 ok")
+
+    # P0-1:in_progress 的自身 job(无 completed_at)不抛、按 0 记
+    running = {
+        "name": "CI duration budget (soft gate)",
+        "status": "in_progress",
+        "conclusion": None,
+        "started_at": "2026-12-16T00:00:00Z",
+        "completed_at": None,
+    }
+    assert job_seconds(running) == 0.0
+    # skipped 同样 0
+    assert job_seconds({"name": "x", "conclusion": "skipped"}) == 0.0
+    # 正常完成照算
+    done = {
+        "name": "x",
+        "status": "completed",
+        "conclusion": "success",
+        "started_at": "2026-12-16T00:00:00Z",
+        "completed_at": "2026-12-16T00:01:10Z",
+    }
+    assert job_seconds(done) == 70.0
+
+    # P1-1:显示名 ≠ id 也对得上——API 名按显示名回 job id 入账
+    yml = "jobs:\n  contrast:\n    name: Contrast scan gate (#842) — visible text ≥ 4.5:1\n    needs: [frontend]\n  frontend:\n    name: frontend\n    needs: []\n"
+    display = parse_job_display_names(yml)
+    assert display == {
+        "contrast": "Contrast scan gate (#842) — visible text ≥ 4.5:1",
+        "frontend": "frontend",
+    }, display
+    disp_to_id = {v: k for k, v in display.items()}
+    api_jobs = [
+        {"name": "frontend", "conclusion": "success", "started_at": "2026-12-16T00:00:00Z", "completed_at": "2026-12-16T00:01:00Z"},
+        {"name": "Contrast scan gate (#842) — visible text ≥ 4.5:1", "conclusion": "success", "started_at": "2026-12-16T00:01:00Z", "completed_at": "2026-12-16T00:08:51Z"},
+    ]
+    durations = {disp_to_id.get(j["name"], j["name"]): job_seconds(j) for j in api_jobs}
+    t, c = longest_chain(parse_needs_graph(yml), durations)
+    assert t == 531.0 and c == ["frontend", "contrast"], (t, c)  # 60 + 471
+
+    print("self-test: 7/7 ok")
     return 0
 
 
@@ -172,15 +235,19 @@ def main(argv: list[str]) -> int:
 
     try:
         with open(ci_path, encoding="utf-8") as fh:
-            graph = parse_needs_graph(fh.read())
+            yml_text = fh.read()
+        graph = parse_needs_graph(yml_text)
         check_graph(graph)
+        # 显示名 → job id,时长以 id 为键(P1-1)
+        display_to_id = {v: k for k, v in parse_job_display_names(yml_text).items()}
         token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN") or ""
         jobs = fetch_run_jobs(run_id, token)
         if not jobs:
             raise RuntimeError("API returned no jobs for this run")
         durations = {}
         for job in jobs:
-            durations[job.get("name", "?")] = job_seconds(job)
+            api_name = job.get("name", "?")
+            durations[display_to_id.get(api_name, api_name)] = job_seconds(job)
     except Exception as exc:  # 基础设施问题不许静默
         print(f"::error::ci_budget_gate could not compute: {exc}", file=sys.stderr)
         return 1

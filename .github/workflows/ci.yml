@@ -2,9 +2,10 @@ name: CI
 
 # 改动路径分流(2026-12-11 用户令「ci 不需要全部跑,部分只改前端了就没必要跑后端 ci」):
 # `changes` job 算一个布尔输出 non_frontend——HEAD 相对基点的改动是否含 frontend/ 之外
-# 的路径。只改 frontend/** 时跳过 backend / backend_toplevel / ops_unit 三个 job(frontend 与 docker 照跑);算不出改动清单(无基点提交、git diff 失败)一律全跑——
+# 的路径。只改 frontend/** 时跳过 backend / backend_toplevel / ops_unit 三个 job(frontend、docker 与 contrast 照跑);算不出改动清单(无基点提交、git diff 失败)一律全跑——
 # 宁多跑,不漏跑。原本靠 backend / backend_toplevel 下载前端产物才能跑的四个读
-# frontend/dist 的后端测试文件,挪到 frontend job 新步骤里跑(见该步注释)。job 级 if 跳过的
+# frontend/dist 的后端测试文件,挪到 frontend job 新步骤里跑(见该步注释);对比度门
+# 同日拆成独立 contrast job(也读 frontend/dist)。job 级 if 跳过的
 # job 结论是 skipped,GitHub 必需检查把 skipped 算作通过(分支保护语义,主会话在临时 PR 上核实)。
 
 on:
@@ -77,8 +78,8 @@ jobs:
   frontend:
     # 钉 24.04(#842 修批首跑实测):ubuntu-latest 已是 26.04,当时的浏览器
     # 驱动在 26.04 上连 chromium 下载都拒(「does not support chromium on
-    # ubuntu26.04-x64」);锁版不换,换 runner(#1124 换 vibium 后 runner 仍留
-    # 24.04,不动已验证的底座)。
+    # ubuntu26.04-x64」);#1124 换 vibium 后浏览器已搬去 contrast job,这里钉版
+    # 不动——保持已验证底座,理由详 contrast job 同名注释。
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     # #693:跑测试的 job 预置 IP_RADAR_E2E_NETWORK=1(pytest network 标记 /
@@ -190,8 +191,10 @@ jobs:
   contrast:
     # 2026-12-16 从 frontend job 拆出独立 job:对比度扫描实测 471s(run 49796225916),
     # 原串在 frontend→backend 关键路径上,单轮 CI 被抬到 ~17 分钟;它只消费 frontend/dist,
-    # 与 backend 并行后关键路径 ≈ max(frontend, contrast, backend) + 软门尾巴。
-    # 整段扫描步从原 frontend job 原样搬入,注释逐字保留。
+    # 与 backend 并行后关键路径 ≈ max(frontend + contrast, backend) + 软门尾巴,实测
+    # 这条链 ≈ 11–12 分钟(Vibium 干等修掉之前,600s 预算预期常驻 ::warning——
+    # 已知噪音,不是故障;T2 修后应落回预算内)。整段扫描步从原 frontend job
+    # 原样搬入,注释逐字保留。
     name: Contrast scan gate (#842) — visible text ≥ 4.5:1 in both themes
     needs: [frontend]
     # 钉 24.04(#842 修批首跑实测):ubuntu-latest 已是 26.04,当时的浏览器
@@ -525,12 +528,18 @@ jobs:
 
   # 2026-12-16 会话裁决的软门:CI 关键路径时长预算——只告警不挡合并(Q2 结论:
   # 「硬门会把 runner 抖动变成假红,先软两周再议硬化」),不进分支保护必需检查。
-  # 跑在所有 job 之后,给墙钟加 ~20-30s 尾巴,认账。permissions 带 actions:read
+  # 跑在六个持门 job 之后(verify_update_manager 不在内,它只对 ci.yml/任务调度面
+  # 触发且可 fail),给墙钟加 ~20-30s 尾巴,认账。permissions 带 actions:read
   # (拉本 run 的 jobs API 要它);python 脚本 = scripts/ci_budget_gate.py(最长链
   # 算法 + --self-test)。
   ci_budget:
     name: CI duration budget (soft gate)
     needs: [frontend, backend, backend_toplevel, ops_unit, docker, contrast]
+    # 缺省 success() 会在 needs 被 skip(frontend-only PR 跳过 backend 等三 job)或失败时
+    # 连带 skip 软门自己——恰恰在 contrast 是关键路径的那类 PR 上不跑;!cancelled()
+    # 让 skip/失败都照跑、手动取消时不跑。不用 always():那会在 cancel-in-progress
+    # 之后还拉一台 runner。
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -540,7 +549,13 @@ jobs:
       CI_BUDGET_SECONDS: "600"
     steps:
       - uses: actions/checkout@v4
+      # 不赌 runner 系统 python 恰好带 PyYAML(#1225 评审 P2-3);脚本只依赖 PyYAML。
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
       - name: Compare critical path against duration budget
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python scripts/ci_budget_gate.py .github/workflows/ci.yml "${{ github.run_id }}"
+        run: |
+          python scripts/ci_budget_gate.py --self-test \
+            && python scripts/ci_budget_gate.py .github/workflows/ci.yml "${{ github.run_id }}"
