@@ -4,7 +4,8 @@ _dir_inventory / _inventory_diff 是 conftest 里会话前后清点真目录用�
 纯函数:任何测试(含收尾后台线程)往真 backend/data 写了东西,会话结束
 比对就红并点名文件。本文件用 tmp_path 搭小目录验证报得出来、不乱报。
 """
-from conftest import _dir_inventory, _inventory_diff
+import conftest
+from conftest import _dir_inventory, _inventory_diff, _session_dir_diff
 
 
 def _epoch_dir(root, n):
@@ -36,6 +37,20 @@ def test_ptr_content_change_detected_despite_mtime_reset(tmp_path):
     added, removed, changed = _inventory_diff(before, _dir_inventory(tmp_path))
     assert changed == ["src.csv.lmdb.ptr"]
     assert added == [] and removed == []
+
+
+def test_dir_appearing_mid_session_reported_as_added(tmp_path, monkeypatch):
+    # #1151 修批 P2-a:目录在会话中途才出现(sessionstart 没清点过它)
+    # 时,收尾不再静默跳过——里面所有现存文件全部按「新增」报出来。
+    # 模拟:清点表里没有这个目录的键。
+    monkeypatch.delitem(conftest._session_dir_inventory, str(tmp_path),
+                        raising=False)
+    _epoch_dir(tmp_path, 3)
+    (tmp_path / "src.csv.lmdb.ptr").write_text("3")
+    added, removed, changed = _session_dir_diff(tmp_path)
+    assert "src.csv.lmdb.3/data.mdb" in added
+    assert "src.csv.lmdb.ptr" in added
+    assert removed == [] and changed == []
 
 
 def test_lock_mdb_and_bare_mtime_noise_ignored(tmp_path):

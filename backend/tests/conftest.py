@@ -143,6 +143,14 @@ def pytest_sessionstart(session):
         _session_dir_inventory[str(d)] = _dir_inventory(d)
 
 
+def _session_dir_diff(d: Path):
+    """收尾比对单个被盯目录。开跑时没清点过(会话中途才出现的目录,
+    #1151 修批 P2-a)就不当它不存在:以前置清点为空表,里面所有现存
+    文件全部按「新增」报出来——这正是「测试会话写了真目录」的证据。"""
+    before = _session_dir_inventory.get(str(d), {})
+    return _inventory_diff(before, _dir_inventory(d))
+
+
 @pytest.fixture(autouse=True, scope="session")
 def _real_data_dir_inventory_check(request):
     """会话收尾比对真目录清点:#1151。断言失败以 ERROR 出现在错误区、
@@ -150,11 +158,7 @@ def _real_data_dir_inventory_check(request):
     pytest 内部错误)。"""
     yield
     for d in _watched_real_data_dirs():
-        key = str(d)
-        if key not in _session_dir_inventory:
-            continue
-        added, removed, changed = _inventory_diff(
-            _session_dir_inventory[key], _dir_inventory(d))
+        added, removed, changed = _session_dir_diff(d)
         if added or removed or changed:
             lines = [f"被盯数据目录在测试会话期间被改动:{d}"]
             for label, items in (("新增", added), ("删除", removed), ("改动", changed)):
