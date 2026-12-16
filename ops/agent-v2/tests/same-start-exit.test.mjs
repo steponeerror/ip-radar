@@ -128,16 +128,17 @@ test("runSameStartExits:emit 守卫——同轮 exits 工件已记 emitting → 
 });
 
 // ── ④ 步面:缺省关 = 双工件 skip 留痕 + 门旁路(名表闭包/selftest 同面)─────────
-test("SAME_START_AUDIT 步缺省关:双工件 skip 留痕 + skipGate 降级返回,零 spawn 零成本", async () => {
+test("SAME_START_AUDIT 步缺省关:双工件 skip 留痕 + skipped(非 degraded)门旁路,零 spawn 零成本(#1127)", async () => {
   const dir = tmpDir();
   try {
     const ctx = { dir, roundId: "2026-12-01-0400-health", env: {}, state: {} }; // IP_RADAR_SAME_START_AUDIT 未设
     const r = await runStage(AUDIT_DEF, ctx);
-    assert.match(r.degraded, /same_start_audit_disabled/);
+    assert.match(r.skipped, /same_start_audit_disabled/); // #1127:开关未设=中性 skipped,不冒充 degraded
+    assert.equal(r.degraded, undefined);
     assert.equal(r.skipGate, true);
     const audit = JSON.parse(fs.readFileSync(path.join(dir, "08b-same-start-audit.json"), "utf8"));
     assert.equal(audit.status, "skip");
-    assert.match(audit.reason, /IP_RADAR_SAME_START_AUDIT 未开/);
+    assert.match(audit.reason, /IP_RADAR_SAME_START_AUDIT 未设/);
     const exits = JSON.parse(fs.readFileSync(path.join(dir, "08b-same-start-audit-exits.json"), "utf8"));
     assert.equal(exits.phase, "skip");
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
