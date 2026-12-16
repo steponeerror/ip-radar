@@ -14,6 +14,7 @@ code=ErrorCode.internal.value)在 4 个调用点各写一遍,实参值写错键�
 import asyncio
 import itertools
 import logging
+import os
 from concurrent.futures.process import BrokenProcessPool
 
 import orjson
@@ -187,11 +188,15 @@ async def _stream_lookup(expansion, allowed: frozenset[str] | None = None,
 
     pool = _batch_pool.get_pool()
     chunk_size = _batch_pool.CHUNK
-    # #1197:键行批用哪个执行器——与 IP 行同一条线:总行数 ≤200 或没有
-    # 池子 → None(缺省线程池);否则共用 IP 行批的池子。节拍照旧:一片
-    # 算完发完再提交下一片(客户端断开最多浪费在飞的一片)。
-    key_executor = (pool if (total > _batch_pool.INLINE_THRESHOLD
-                             and pool is not None) else None)
+    # #1197:键行批用哪个执行器——总行数 ≤200 → None(缺省线程池);
+    # 开关 IP_RADAR_KEY_ROWS_INLINE=1 → None(整体退回线程,含 3 核以上
+    # 机器共用的池子);否则有 IP 行批的池子共用之,没有就用键行专用池
+    # (get_key_pool,2 核机的 1 worker 池)。节拍照旧:一片算完发完再
+    # 提交下一片(客户端断开最多浪费在飞的一片)。
+    key_executor = None
+    if (total > _batch_pool.INLINE_THRESHOLD
+            and not _batch_pool.key_rows_inline(os.environ)):
+        key_executor = pool if pool is not None else _batch_pool.get_key_pool()
 
     # Inline path: small batches or no pool — stream chunk-by-chunk.
     if total <= _batch_pool.INLINE_THRESHOLD or pool is None:

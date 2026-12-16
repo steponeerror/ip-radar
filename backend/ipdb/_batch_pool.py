@@ -458,6 +458,52 @@ def get_pool() -> ProcessPoolExecutor | None:
     return _POOL
 
 
+# ── #1197:键行批专用池(2 核机共享池 M=1 建不出来时的兜底)──
+# 背景:演示站 2 核,_split_budget 在 P<3 时 M=1,main.py 的 `if M > 1`
+# 不建池 → 键行批只能留在主进程线程,批期间拖慢同进程单查(#995 实测
+# 5–8 倍)。本池 max_workers=1,只给键行批用;IP 行批行为不变。
+_KEY_POOL: ProcessPoolExecutor | None = None
+
+KEY_ROWS_INLINE_ENV = "IP_RADAR_KEY_ROWS_INLINE"
+
+
+def key_rows_inline(env: dict) -> bool:
+    """退路开关:恰好等于 "1" 才算开(判法照 IP_RADAR_DISK_CACHE_TIER,
+    _disk_tier.py 同口径)。开 = 键行批留在主进程线程,且不建键行池。"""
+    return env.get(KEY_ROWS_INLINE_ENV) == "1"
+
+
+def set_key_pool(pool: ProcessPoolExecutor | None) -> None:
+    global _KEY_POOL
+    _KEY_POOL = pool
+
+
+def get_key_pool() -> ProcessPoolExecutor | None:
+    return _KEY_POOL
+
+
+def maybe_key_pool(cpu: int, ram_avail_mb: int,
+                   env: dict) -> tuple[ProcessPoolExecutor | None, str]:
+    """按主机形态决定要不要建键行池,返回 (pool 或 None, 原因串)。
+    lifespan 只负责调用 + set_key_pool + 打日志。建池出错只告警,
+    返回 (None, ...)——服务照常,键行批退回线程(main.py:645-652 同款)。"""
+    if key_rows_inline(env):
+        return None, f"{KEY_ROWS_INLINE_ENV}=1"
+    if cpu < 2:
+        return None, "single cpu, key rows stay inline"
+    if ram_avail_mb - RESERVE_MB < PER_PROC_MB:
+        return None, "not enough memory, key rows stay inline"
+    try:
+        import multiprocessing
+        ctx = multiprocessing.get_context("spawn")
+        pool = ProcessPoolExecutor(max_workers=1, initializer=_init_worker,
+                                   mp_context=ctx)
+        return pool, f"key pool on {cpu}-core host (shared pool M=1)"
+    except Exception as e:
+        _log.warning("key rows pool init failed: %s; inline mode", e)
+        return None, "init failed"
+
+
 # fan_out_lookup 已删(grill Q7 裁决 2026-10-11:零生产调用 + 签名丢 allowed
 # 的 I2 per-key scope 陷阱)。池入口必须带 allowed —— 现行示范 = main.py
 # 直调 _work_chunk(ips, allowed)(inline: asyncio.to_thread;pooled:
