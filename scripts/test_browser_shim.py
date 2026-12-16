@@ -796,9 +796,10 @@ def test_element_hover_obscured_rescues_scroll_then_retries(env):
 
 def test_element_hover_non_obscured_timeout_no_rescue(env):
     # 非 obscured 的超时(元素等不到)原样抛,不做纠正滚动。
+    # 真断言(评审 P2-b):纠正滚动会先查视口再 scrollTo,页面 evaluate
+    # 记录在 fp.evals —— 不做纠正就应该一条 evaluate 都没有。
     fp, browser, launcher = env
     TE = _browser._vibium.TimeoutError
-    scrolls: list = []
 
     class GoneEl(FakeEl):
         def hover(self, timeout=None):
@@ -813,4 +814,4 @@ def test_element_hover_non_obscured_timeout_no_rescue(env):
         page = b.new_page()
         with pytest.raises(TE, match="waiting for element"):
             page.locator("#btn").first.hover(timeout=3000)
-    assert scrolls == []
+    assert fp.evals == []
