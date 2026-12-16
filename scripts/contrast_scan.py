@@ -51,7 +51,8 @@
 #
 # 输出列:页面 主题 文本 选择器 前景 背景 比值。
 #
-# CI:.github/workflows/ci.yml frontend job,build 之后,单次调用脚本内部
+# CI:.github/workflows/ci.yml contrast job(#1225 起独立 job),build 后从 frontend job
+# 下载 dist,单次调用脚本内部
 # 跑完 1440 + 768 + 悬停(尾行报总时长,超 3 分钟在报告里给拆分建议,
 # 不自行拆 job——#859 任务书)。
 # 本机运行:python3 scripts/contrast_scan.py(dist 缺先建;chromium 路径

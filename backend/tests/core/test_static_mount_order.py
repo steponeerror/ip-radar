@@ -3,8 +3,9 @@
 背景:#745 之前 main.py 把 ``app.mount("/", SpaStaticFiles(...))`` 放在
 Lark 回调等路由**声明之前**——starlette 按声明序匹配,``Mount("/")`` 吃掉
 一切,StaticFiles 对非 GET/HEAD 回 405。该 bug 只在「有 dist」的环境红:
-本地工作树无 frontend/dist 时不挂载 → 假绿;CI backend_toplevel job 供了
-dist artifact 才红;任何有 dist 的部署(docker 镜像)同样 405,真生产 bug。
+本地工作树无 frontend/dist 时不挂载 → 假绿;CI 只有 frontend / contrast job
+供 dist artifact(#1225 起后端 job 不再供);任何有 dist 的部署(docker 镜像)
+同样 405,真生产 bug。
 
 挂载发生在**导入期**(main.py 尾部静态块),同进程改不了环境——所以钉
 回归必须子进程:tmp_path 造假 dist(index.html)+ IP_RADAR_STATIC_DIR
