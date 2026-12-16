@@ -107,21 +107,35 @@ describe("OpsPendingSection — #1218 ② watch 天数档位", () => {
 });
 
 describe("OpsPendingSection — #1218 ③ 时间从 id 前缀派生", () => {
+  // 相对时间断言依赖「今天」——钉死时钟(评审 P1:真时钟明天就红;
+  // OpsPage.test.tsx:700 同款,shouldAdvanceTime 让 findBy 的定时器照走)
   it("创建日 >30 天 → 绝对日期「opened {date}」,不显被刷过的 mtime 相对时间", async () => {
-    vi.mocked(getOpsItems).mockResolvedValue([mkItem({ id: "2026-10-24-item-cccc000003" })]);
-    renderSection();
-    await screen.findByText("Source spamhaus_drop keeps failing");
-    // mtime 2026-12-15 = 1天前;创建日 2026-10-24 >30 天 → 绝对日期
-    expect(screen.getByText(/^opened 2026-10-24$/)).toBeTruthy();
-    expect(screen.queryByText(/^1d ago$/)).toBeNull();
-    expect(screen.getByText(/^opened 2026-10-24$/).getAttribute("title")).toBe("2026-12-15T00:00:00Z");
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.setSystemTime(new Date("2026-12-16T12:00:00Z"));
+    try {
+      vi.mocked(getOpsItems).mockResolvedValue([mkItem({ id: "2026-10-24-item-cccc000003" })]);
+      renderSection();
+      await screen.findByText("Source spamhaus_drop keeps failing");
+      // mtime 2026-12-15 = 1天前;创建日 2026-10-24 >30 天 → 绝对日期
+      expect(screen.getByText(/^opened 2026-10-24$/)).toBeTruthy();
+      expect(screen.queryByText(/^1d ago$/)).toBeNull();
+      expect(screen.getByText(/^opened 2026-10-24$/).getAttribute("title")).toBe("2026-12-15T00:00:00Z");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("创建日 ≤30 天 → 按创建日算相对时间(而非 mtime)", async () => {
-    vi.mocked(getOpsItems).mockResolvedValue([mkItem({ id: "2026-12-10-item-aaaa000001" })]);
-    renderSection();
-    await screen.findByText("Source spamhaus_drop keeps failing");
-    // 创建日 12-10 = 6 天前;mtime 12-15 = 1 天前,不采用
-    expect(screen.getByText(/^6d ago$/)).toBeTruthy();
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.setSystemTime(new Date("2026-12-16T12:00:00Z"));
+    try {
+      vi.mocked(getOpsItems).mockResolvedValue([mkItem({ id: "2026-12-10-item-aaaa000001" })]);
+      renderSection();
+      await screen.findByText("Source spamhaus_drop keeps failing");
+      // 创建日 12-10 = 6 天前;mtime 12-15 = 1 天前,不采用
+      expect(screen.getByText(/^6d ago$/)).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

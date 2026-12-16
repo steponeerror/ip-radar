@@ -55,7 +55,8 @@ export default function OpsPendingSection({ onUnauthorized, onDecided }: {
   const [error, setError] = useState<string | null>(null);
   // tab 缺省「需裁决」:主树 = action != digest_ignore(#1218 痛点3)
   const [tab, setTab] = useState<PendingTab>("needs");
-  // 观察档位(天),缺省 7(与旧硬编码同值,只加口不改默认行为)
+  // 观察档位(天),缺省 7(与旧硬编码同值,只加口不改默认行为)。共用值:
+  // 各行下拉改的是同一个 state,旧行为(全部 7 天)同款,评审 P2-4 认可现状
   const [watchDays, setWatchDays] = useState<number>(7);
   // 裁完回执(role=status;行已移除,提示挂节级——回执不随行消失,#156 教训:
   // 旧审阅面回执渲染在展开行内,行收起就看不见)
@@ -166,6 +167,11 @@ export default function OpsPendingSection({ onUnauthorized, onDecided }: {
         <div className="mt-3 rounded-md border border-zinc-800">
           <p className="px-3 py-6 text-center text-xs text-muted-foreground">
             {t(tab === "needs" ? "ops.pending.empty" : "ops.pending.digestEmpty")}
+            {/* 评审 P2-3:低危条目暂无出口(仍是 active,无裁决两键)——
+                一键归档归后端切片,此处先给一行提示防漏 */}
+            {tab === "digest" && (
+              <span className="mt-1 block">{t("ops.pending.digestEmptyHint")}</span>
+            )}
           </p>
         </div>
       )}

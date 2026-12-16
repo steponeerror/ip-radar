@@ -52,6 +52,8 @@ export function itemCreatedTime(id: string, modified: string, now: number): {
   title: string;
 } {
   const day = itemIdDate(id);
+  // 日期取服务器本地日(_ops_items.py:223 date.today()),与 UTC 比较差一天内
+  // ——精度本就是「天」,只影响 30 天线附近的条目(评审 P2-1)
   const src = day ? `${day}T00:00:00Z` : modified;
   const ms = now - Date.parse(src);
   if (!Number.isNaN(ms) && day && ms > ITEM_ABS_DAYS * 86400000) {

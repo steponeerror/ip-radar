@@ -816,6 +816,7 @@
   "ops.pending.tab.digest": "Digest (low)",
   "ops.pending.digestNote": "These low-severity items were already digested by the health round (ruled no-action); they are kept as evidence and need no ruling",
   "ops.pending.digestEmpty": "No digested low-severity items",
+  "ops.pending.digestEmptyHint": "These items have no exit yet; one-click archiving lands with the backend slice",
   "ops.pending.watchDays": "Watch days",
   "ops.pending.failed": "Action failed: {msg}",
   "ops.prec.note": "The agent reads these every round during deep verification (≤3 per hypothesis, ≤8 in the report phase)",
