@@ -13,6 +13,7 @@
 # - locator(...).first / nth / count / input_value / get_attribute;
 # - page.on 事件名映射(console/pageerror/response)。
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -228,6 +229,31 @@ def test_launch_executable_path_ignored_with_warning(env):
         with pytest.warns(UserWarning, match="忽略"):
             p.chromium.launch(executable_path="/no/such/chromium")
     assert launcher.start_kwargs["headless"] is True
+
+
+def test_launch_sets_playwright_headless_chrome_args(env, monkeypatch):
+    # 步骤 3(#1124 第二刀):launch() 补齐 Playwright 无头缺省的三个 flag
+    # (chromium.js:284-287);缺它们 hover 媒体查询为假、滚动条占 15px。
+    fp, browser, launcher = env
+    monkeypatch.delenv("VIBIUM_CHROME_ARGS", raising=False)
+    with sync_playwright() as p:
+        p.chromium.launch()
+    args = os.environ["VIBIUM_CHROME_ARGS"].split()
+    assert "--hide-scrollbars" in args
+    assert "--mute-audio" in args
+    assert ("--blink-settings=primaryHoverType=2,availableHoverTypes=2,"
+            "primaryPointerType=4,availablePointerTypes=4") in args
+
+
+def test_launch_preserves_existing_chrome_args_in_front(env, monkeypatch):
+    fp, browser, launcher = env
+    monkeypatch.setenv("VIBIUM_CHROME_ARGS", "--lang=zh-CN")
+    with sync_playwright() as p:
+        p.chromium.launch()
+    args = os.environ["VIBIUM_CHROME_ARGS"].split()
+    assert args[0] == "--lang=zh-CN"
+    assert "--hide-scrollbars" in args
+    assert args.count("--hide-scrollbars") == 1
 
 
 def test_new_page_viewport_and_color_scheme(env):

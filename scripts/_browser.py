@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import json
+import os
 import warnings
 from contextlib import contextmanager
 from typing import Any, Callable, Dict, List, Optional
@@ -638,6 +639,19 @@ class _Chromium:
             warnings.warn(
                 f"executable_path={executable_path!r} 被忽略:Vibium 不支持指定"
                 "浏览器二进制(engine 只能 chrome/firefox),用默认 Chrome for Testing")
+        # Playwright 无头启动 Chromium 的缺省参数(playwright/driver/package/lib/
+        # server/chromium/chromium.js:284-287,1.58.0,headless 分支):
+        # --hide-scrollbars、--mute-audio、--blink-settings=…。Vibium 的 Python
+        # 包装不传浏览器参数(binary.py:210-227),只能靠 VIBIUM_CHROME_ARGS 环境
+        # 变量补齐;缺这三个时 (hover: hover) 为 false、滚动条占 15px,Tailwind
+        # v4 的 hover 样式全哑、768 几何读数偏 15px(evidence-slice2 探针实测)。
+        # 已有的值保留在前,三个 flag 不重复追加。
+        extra = ["--hide-scrollbars", "--mute-audio",
+                 "--blink-settings=primaryHoverType=2,availableHoverTypes=2,"
+                 "primaryPointerType=4,availablePointerTypes=4"]
+        existing = os.environ.get("VIBIUM_CHROME_ARGS", "")
+        keep = [a for a in existing.split() if a and a not in extra]
+        os.environ["VIBIUM_CHROME_ARGS"] = " ".join(keep + extra)
         browser = Browser(_vibium.browser.start(engine="chrome", headless=headless))
         # P1-1(#1124 评审):登记给 sync_playwright,with 退出统一收。
         self._pw._browsers.append(browser)
