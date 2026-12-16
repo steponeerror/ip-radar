@@ -193,7 +193,6 @@ def test_lifespan_two_core_builds_key_pool(monkeypatch):
     get_pool() 是 None;退出 lifespan 后两者都清。master 上期望红。"""
     snaps = _run_lifespan(monkeypatch, 2, 2000)
     inside, outside = snaps
-    assert inside == (None, object()) or inside[1] is not None
     assert inside[0] is None
     assert inside[1] is not None
     assert outside == (None, None)
