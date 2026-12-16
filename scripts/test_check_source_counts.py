@@ -641,11 +641,14 @@ def test_readme_zh_pipeline_alt_total_flipped_red(tmp_path):
     带腿说明;夹具树整树跑 main 也退出 1。"""
     c = csc.derive_counts()
     old = f"公开情报源 {c['public_total']} 个 →"
-    assert old in (REPO / "README.zh-CN.md").read_text(encoding="utf-8")
+    zh_readme = (REPO / "README.zh-CN.md").read_text(encoding="utf-8")
+    assert old in zh_readme
+    # 行号现算:夹具改的是真仓 README,master 一改行号就漂(2026-12-16 修批复审 P2)
+    old_line = zh_readme[: zh_readme.index(old)].count("\n") + 1
     errs = _mutated_copy(tmp_path, "README.zh-CN.md", re.escape(old),
                          f"公开情报源 {c['public_total'] + 1} 个 →")
     assert any("管线图替代文字" in e for e in errs), errs
-    assert any(e.startswith("README.zh-CN.md:147:") for e in errs), errs
+    assert any(e.startswith(f"README.zh-CN.md:{old_line}:") for e in errs), errs
     root = _fixture_root(tmp_path)
     p = root / "README.zh-CN.md"
     p.write_text(p.read_text(encoding="utf-8").replace(old, "公开情报源 1 个 →"),
