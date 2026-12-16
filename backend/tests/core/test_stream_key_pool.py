@@ -21,6 +21,16 @@ def _tiny_db(tiny_db):
 
 
 @pytest.fixture(autouse=True)
+def _no_background_startup(no_background_startup):
+    """#1226:本文件 `with TestClient(...)` 与 _run_lifespan 都跑真
+    lifespan,真 _startup 排队的重建批由 daemon worker 后台续跑,污染
+    后续用例的 tracemalloc 窗口与 caplog(test_strkeys 堆峰值门
+    66.4 MiB ≫ 24 MiB;done_timing「2 行 vs 1 行」,同根)。
+    打桩本体在 tests/conftest.py 的 no_background_startup。"""
+
+
+
+@pytest.fixture(autouse=True)
 def _hermetic_gate(monkeypatch):
     monkeypatch.setattr(main._cold_gate, "coverage_building", lambda: False)
 
@@ -194,9 +204,9 @@ def test_key_rows_broken_pool_falls_back_to_threads(monkeypatch):
 
 def _run_lifespan(monkeypatch, cpu, ram):
     """进一次 lifespan(yield 后退出),返回门口/门口后的 (pool, key_pool)
-    快照。detect_host / resolve_layout 由用例钉。startup 走真实暖路:
-    tiny_db 的数据目录只有一个新鲜 ipinfo_lite,无 stale / 无需重建 /
-    无键库缺口 → 不排任何后台批;update 对账在空目录上是无害 no-op。"""
+    快照。detect_host / resolve_layout 由用例钉。_startup 已被 autouse
+    夹具 _no_background_startup 打桩(#1226):不排任何后台重建批,
+    建池段(lifespan 在 _startup 之后的代码)照常走。"""
     import asyncio
     from fastapi import FastAPI
 
