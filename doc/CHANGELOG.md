@@ -29,6 +29,8 @@
 
 ### 修复 Fixed
 
+  - **域名 / URL 查询的慢路少问一次,占位块显示最近一轮(#1100,2026-12-15)**:匿名访客能看的源已经覆盖全部时,慢路只补问主机名、不再重复问原 URL(实测带键源每次查询被问 2.01 → 1.01 次,慢路延迟中位数 6.4 → 0.8 毫秒);解析器没开时占位块的「最近一轮」改读实时值;三处空断言改成有内容的断言;某个键问出异常时打警告后接着问下一个。
+  - **Domain / URL lookups ask the slow path once less and the placeholder shows the latest round (#1100, 2026-12-15)**: when anonymous-visible sources already cover the full scope, the slow path asks only the hostname and no longer repeats the original URL (measured: keyed sources queried 2.01 → 1.01 times per lookup, slow-path p50 6.4 → 0.8 ms); the resolver-off placeholder reads the latest round live; three empty assertions now assert something; a key that raises is logged and the next one is asked.
   - **运营轮不再刷 SQLite 的实验性警告(#1128,2026-12-15)**:健康轮每起一个 node 进程打一行 `ExperimentalWarning`,现在脚本里统一关掉(日志里每天几十行噪音归零)。
   - **Ops rounds no longer spam the SQLite experimental warning (#1128, 2026-12-15)**: the health round printed one `ExperimentalWarning` per node process it started; the cron script now silences it.
   - **备份演练按旧键长挑键,在真数据上报「抽样不足」(#1142,2026-12-16)**:#575(2026-11-29)把写侧键格式换成「IP 加 1 字节前缀长度」后,`scripts/backup_rehearsal.py` 还按 4/16 字节挑键,只有已撤源的旧纪元族能抽到,尾行一直是 `REHEARSAL fail - 抽样不足 2/20`;单测夹具也在造旧格式键,所以门是绿的。现在新旧两种键格式都认(走 `_lmdb.key_start` 再按族判键长),夹具改新格式并保留旧格式用例;本地镜像只读复跑尾行 `REHEARSAL ok: 157 族 env 全开、.count 对账全平、lookup 20 抽查全过`。#550 条目里「20 抽查全过」的说法自 11-29 起到本次修复前不成立,特此更正
