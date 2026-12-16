@@ -273,9 +273,9 @@ def test_path_ip_endpoints_malformed_path(anon_client, error_log_line,
         # 段里带 / 的输入(cidr、traversal)TestClient 发不进去:
         # starlette testclient 取 request.url.path 后还会 unquote,
         # httpx 的 url.path 本身已解码,%2F 在进路由表之前就变回 /,
-        # 多出一段回框架 404,处理函数没跑(修批复审 #1190 实测:
+        # 多出一段回框架 404,处理函数没跑(修批 #1189 P2-3 实测:
         # 两个端点 plain/stix 都 404)。跳过,不留永远绿但什么都没
-        # 证明的空转格;线上真打这种路径由反代/框架的段数不匹配兜。
+        # 证明的空转格;线上行为未测。
         pytest.skip("TestClient 路由前会解码,%2F 发不进去,该格空转")
     target = ep.replace("{ip}", ip_segment)
     r = anon_client.get(target)
