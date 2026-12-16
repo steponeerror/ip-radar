@@ -93,6 +93,22 @@ def test_download_cleans_tmp_dir(capsys):
     assert after - before == set(), f"main 留下临时目录:{after - before}"
 
 
+def test_download_failure_leaves_no_tmp_dir(capsys):
+    # #1198 B:curl 失败时 download 先删临时目录再抛(main 拿不到 tmp_dir)。
+    # 用不存在的 file:// 地址钉这条失败路径;注释掉 download 里的 rmtree 会红。
+    import glob
+    import os
+    import tempfile
+    from psl_update_check import main
+    pattern = os.path.join(tempfile.gettempdir(), "psl-update-*")
+    before = set(glob.glob(pattern))
+    rc = main(["--url", "file:///nonexistent/psl.dat", "--old", _REPO_PSL])
+    capsys.readouterr()
+    assert rc != 0
+    after = set(glob.glob(pattern))
+    assert after - before == set(), f"失败路径留下临时目录:{after - before}"
+
+
 def test_print_report_note_names_pins_not_line_numbers(capsys):
     # #1193 终审 P2:NOTE 不写死 test_psl.py 行号(文件一改就漂),只写钉子名。
     old = parse_psl(OLD_FIXTURE.splitlines())
