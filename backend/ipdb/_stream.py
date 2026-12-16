@@ -54,6 +54,17 @@ def _done_event(invalid_lines, ipv6_unsupported, *, recognized=None,
     return evt
 
 
+def _log_internal(where: str, route: str | None) -> None:
+    """internal done-error 发射点的结构化一行(#1187):ops 健康轮靠
+    docker logs grep 'code":"internal' 计流内 internal 事件数,行内只放
+    字段;traceback 由各发射点原有的 logging.exception 行承载,这里不
+    重复。route = 打到本流的 HTTP 路由(query / upload),由 main.py
+    调用点传入;where = 本仓内发射点短名,区分五条退路。"""
+    logging.getLogger(__name__).error(
+        'stream internal event: {"code":"internal", "route": "%s", "where": "%s"}',
+        route, where)
+
+
 def _lookup_key_chunk(keys, allowed):
     """键行片查询体:查一片键(至多 INLINE_THRESHOLD 个),
     产出 [(idx, ObservableResult)]。#1197 起片既可能在主进程线程跑,
@@ -82,7 +93,8 @@ def _lookup_key_chunk(keys, allowed):
 
 
 async def _finish_key_rows(expansion, allowed, chunk_size=None,
-                           csv_truncated_lines=None, executor=None):
+                           csv_truncated_lines=None, executor=None,
+                           route: str | None = None):
     """键行收尾 helper(#983 任务书 §2;#983 修批 P1-2/P2-3/P2-4 重写):
     键行按片查——每片 chunk_size 个(缺省 INLINE_THRESHOLD;公开缝,
     测试可调片大小,不碰私名),一片经 loop.run_in_executor 算完就发
@@ -136,6 +148,7 @@ async def _finish_key_rows(expansion, allowed, chunk_size=None,
                     None, _lookup_key_chunk, batch, allowed)
         except Exception as e:            # done-error 不静默 (spec §4)
             logging.getLogger(__name__).exception("key rows lookup error")
+            _log_internal("key-rows", route)
             yield (orjson.dumps(_done_event(
                 expansion.invalid, expansion.ipv6,
                 recognized=expansion.recognized or None,
@@ -179,7 +192,8 @@ async def _emit_chunks(src, total, done_start=0, allowed=None):
 
 
 async def _stream_lookup(expansion, allowed: frozenset[str] | None = None,
-                         csv_truncated_lines: int | None = None):
+                         csv_truncated_lines: int | None = None,
+                         route: str | None = None):
     """Stream lookup results row-by-row as NDJSON (protocol v2).
 
     allowed: per-key 源集合, 贯穿全部回退路径(Task 5, 审计 I2)。
@@ -221,6 +235,7 @@ async def _stream_lookup(expansion, allowed: frozenset[str] | None = None,
                 yield evt
         except Exception as e:            # done-error 不静默 (spec §4)
             logging.getLogger(__name__).exception("inline stream error")
+            _log_internal("inline", route)
             yield (orjson.dumps(_done_event(
                 expansion.invalid, expansion.ipv6,
                 recognized=expansion.recognized or None,
@@ -261,6 +276,7 @@ async def _stream_lookup(expansion, allowed: frozenset[str] | None = None,
                 yield evt
         except Exception as e:
             logging.getLogger(__name__).exception("submit-fallback stream error")
+            _log_internal("submit-fallback", route)
             yield (orjson.dumps(_done_event(
                 expansion.invalid, expansion.ipv6,
                 recognized=expansion.recognized or None,
@@ -268,7 +284,8 @@ async def _stream_lookup(expansion, allowed: frozenset[str] | None = None,
                 code=ErrorCode.internal.value)) + b"\n")
             return
         if expansion.recognized:
-            async for evt in _finish_key_rows(expansion, allowed, csv_truncated_lines=csv_truncated_lines):
+            async for evt in _finish_key_rows(expansion, allowed, csv_truncated_lines=csv_truncated_lines,
+                                              route=route):
                 yield evt
             return
         yield (orjson.dumps(
@@ -318,6 +335,7 @@ async def _stream_lookup(expansion, allowed: frozenset[str] | None = None,
             except Exception as e:
                 logging.getLogger(__name__).exception(
                     "wait-fallback stream error")
+                _log_internal("wait-fallback", route)
                 yield (orjson.dumps(_done_event(
                     expansion.invalid, expansion.ipv6,
                     recognized=expansion.recognized or None,
@@ -326,6 +344,7 @@ async def _stream_lookup(expansion, allowed: frozenset[str] | None = None,
                 return
     except Exception as e:            # 非 BPP 异常: done-error 终态, 不静默截断
         logging.getLogger(__name__).exception("stream lookup error")
+        _log_internal("pooled", route)
         yield (orjson.dumps(_done_event(
             expansion.invalid, expansion.ipv6,
             recognized=expansion.recognized or None,
@@ -341,7 +360,7 @@ async def _stream_lookup(expansion, allowed: frozenset[str] | None = None,
         # (线程重查当前片)。提交期回退的那一处不传——池已坏,键行不再
         # 往里送。
         async for evt in _finish_key_rows(expansion, allowed, csv_truncated_lines=csv_truncated_lines,
-                                          executor=key_executor):
+                                          executor=key_executor, route=route):
             yield evt
         return
     yield orjson.dumps(

@@ -133,10 +133,10 @@ mcp.exa.ai 普通 HTTPS POST;2026-12-08 服务器出口实测裁定)。改完即
 在触发引擎前先 `docker logs --since 24h` 数一遍 `code":"internal` 出现条数
 (ipradar 是容器 → docker logs;Caddy 是宿主服务,journalctl 读不到容器日志),
 落 `ops-cron.log` 一行「近 24h 流内 internal 事件 N 条」(N=0 也报,与其他读数
-行同格式);非零时再落一行异常行。后端零改(方案 A,2026-12 票面裁);已知
-口径局限:今天后端对流内崩溃只往容器日志写 Python traceback,不写事件 JSON,
-该计数按票面口径先落位,非零读数要等后端日志面带出 `code":"internal` 字样才
-会出现——要不要补后端计数器(原 issue 的另一选项)另裁。
+行同格式);非零时再落一行异常行。后端已随 #1187 落日志(2026-12-16):批量流
+五条退路与全局 500 处理器在发 internal 出错终态时同点多写一行 `code":"internal`
+结构化日志,该计数有效——grep 条数 = 近 24h 真实 internal 事件数,非零读数即
+真实故障信号。
 
 ### 派生文件写口(web-search.json / auth.json;#977)
 
