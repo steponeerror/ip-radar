@@ -358,3 +358,35 @@ test("老报告字节不变:writeRoundReport 只写本轮件名,不动既有 pac
     assert.ok(fs.existsSync(path.join(tmp, "packages", reportNameOf("2026-12-05-1900-health"))), "本轮报告照常落盘");
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 });
+
+// ── 哈希留档落后行(#1046 H5):over_24h 非空 →「这轮查了什么」加一行;空 → 不加行(别刷屏)──
+test("「这轮查了什么」:哈希留档落后超 24 小时写一行;无登记不加行(#1046 H5)", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "v2-ret-lag-"));
+  try {
+    fs.writeFileSync(path.join(dir, "gates.json"), JSON.stringify({ records: [] }));
+    fs.writeFileSync(path.join(dir, "02-verify-survivors.json"), JSON.stringify({ survivors: [] }));
+    fs.writeFileSync(path.join(dir, "02-verify-suppressed.json"), JSON.stringify({ suppressed: [] }));
+    fs.writeFileSync(path.join(dir, "03-triage-hypotheses.json"), JSON.stringify({ hypotheses: [] }));
+    fs.writeFileSync(path.join(dir, "08-anchor-sweep.json"), JSON.stringify({ n_total: 5, n_fail: 0 }));
+    // 无登记:不加行
+    fs.writeFileSync(path.join(dir, "01-probe-summary.json"), JSON.stringify({
+      urls_n: 5, buckets: {}, retention_lag: { file_present: false, over_24h: [] } }));
+    const rep0 = renderRoundReport({
+      roundId: "2026-12-05-1900-health", type: "health", engine: "pipeline-v2",
+      ctx: { dir, usage: USAGE_H, state: { stages: [], monthly_admission: null }, envelope: null }, stages: [],
+    });
+    assert.ok(!rep0.includes("哈希留档落后"), "无落后登记不写行(别刷屏)");
+    // 两条超 24 小时登记:加一行,源名如实列 + 最老登记时刻
+    fs.writeFileSync(path.join(dir, "01-probe-summary.json"), JSON.stringify({
+      urls_n: 5, buckets: {},
+      retention_lag: { file_present: true, sources: [
+        { source: "threatfox", at: "2026-12-14T03:00:00Z", epoch: 3 },
+        { source: "urlhaus", at: "2026-12-14T09:00:00Z", epoch: 9 }],
+        over_24h: ["threatfox", "urlhaus"], oldest_at: "2026-12-14T03:00:00Z" } }));
+    const rep = renderRoundReport({
+      roundId: "2026-12-05-1900-health", type: "health", engine: "pipeline-v2",
+      ctx: { dir, usage: USAGE_H, state: { stages: [], monthly_admission: null }, envelope: null }, stages: [],
+    });
+    assert.match(rep, /- 哈希留档落后超过 24 小时:threatfox、urlhaus\(最老登记 2026-12-14T03:00:00Z\)。 — 01-probe-summary\.json/);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});

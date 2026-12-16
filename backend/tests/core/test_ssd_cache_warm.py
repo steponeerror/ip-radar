@@ -60,7 +60,87 @@ def _quiet_warm_module(monkeypatch):
         warm._thread.join(timeout=10)
 
 
-# ── 1. 找文件 ──────────────────────────────────────────────────
+# ── 1. 找文件 ─────────────────────────────────────────────────
+
+# ── 哈希留档索引保温(#1046 H5)─────────────────────────────────
+
+
+def _make_retention_root(tmp_path, *, with_ptr=True, epoch=5,
+                         with_data=True):
+    """tmp_path 下造哈希留档目录形状:hash-retention/index.lmdb.ptr +
+    index.lmdb.<epoch>/data.mdb;返回 root。"""
+    root = tmp_path / "hash-retention"
+    (root / f"index.lmdb.{epoch}").mkdir(parents=True)
+    if with_data:
+        (root / f"index.lmdb.{epoch}" / "data.mdb").write_bytes(b"\0" * 512)
+    if with_ptr:
+        (root / "index.lmdb.ptr").write_text(f"{epoch}\n")
+    return root
+
+
+def test_retention_index_file_listed(tmp_path, monkeypatch):
+    """留档索引在 → 名单含该 data.mdb(查询哈希每次都读它,设计稿 §3.5)。"""
+    monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path))
+    root = _make_retention_root(tmp_path)
+    assert warm.retention_index_files() == \
+        [root / "index.lmdb.5" / "data.mdb"]
+
+
+def test_retention_index_absent_returns_empty(tmp_path, monkeypatch):
+    """目录缺 / ptr 缺 / data.mdb 缺 = 留档还没启用:返回空列表不抛
+    (不打 debug 之外的日志)。"""
+    monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path))
+    assert warm.retention_index_files() == []
+    d2 = tmp_path / "no_ptr"; d2.mkdir()
+    monkeypatch.setenv("IP_RADAR_DATA_DIR", str(d2))
+    _make_retention_root(d2, with_ptr=False)
+    assert warm.retention_index_files() == []
+    d3 = tmp_path / "no_data"; d3.mkdir()
+    monkeypatch.setenv("IP_RADAR_DATA_DIR", str(d3))
+    _make_retention_root(d3, with_data=False)
+    assert warm.retention_index_files() == []
+
+
+def test_retention_raw_files_never_warmed(tmp_path, monkeypatch):
+    """raw/ 下的原始证据文件不保温(名单源头只回 data.mdb)。"""
+    monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path))
+    root = _make_retention_root(tmp_path)
+    raw = root / "raw" / "some-source"
+    raw.mkdir(parents=True)
+    (raw / "2026-12-14.jsonl.gz").write_bytes(b"\0" * 256)
+    assert warm.retention_index_files() == \
+        [root / "index.lmdb.5" / "data.mdb"]
+
+
+def test_round_all_includes_retention_index(tmp_path, monkeypatch):
+    """整读轮名单拼上留档索引(变异 M3:_round_all 漏拼 → 本条红)。"""
+    monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path))
+    root = _make_retention_root(tmp_path)
+    v4 = tmp_path / "v4.mdb"
+    v4.write_bytes(b"x")
+    monkeypatch.setattr(warm, "v4_data_files", lambda *a, **k: [v4])
+    captured = []
+    monkeypatch.setattr(warm, "warm_files", lambda paths, **k: captured.append(list(paths)))
+    warm._round_all()
+    assert captured and root / "index.lmdb.5" / "data.mdb" in captured[0]
+
+
+def test_switch_off_retention_never_read(tmp_path, monkeypatch):
+    """开关关着(IP_RADAR_DISK_CACHE_TIER≠1):不起线程,留档相关入口
+    都不碰索引(变异:任何入口在关态摸 retention_index_files → 本条红)。"""
+    monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path))
+    _make_retention_root(tmp_path)
+    monkeypatch.setattr(warm, "retention_index_files",
+                        lambda: (_ for _ in ()).throw(
+                            AssertionError("retention_index_files called while off")))
+    # 关态下所有可能碰到留档名单的入口全走一遍:都不拋(#1046 评审 P2-2)。
+    assert warm.start_background() is False
+    warm.on_batch_done({})
+    warm.on_task_terminal({"state": "done", "source": "x", "id": 1})
+    warm._round_names(["x"])
+
+
+# ── 1. 找文件(旧 #620 面接续)───────────────────────────────
 
 def test_v4_data_files_returns_only_sources_with_ptr(tmp_path):
     a = _make_source(tmp_path, "a", with_ptr=True, epoch=7)
