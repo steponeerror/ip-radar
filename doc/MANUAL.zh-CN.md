@@ -473,10 +473,11 @@ docker compose start ipradar      # 永远不要 `down -v` ——那会删卷
 
 ### 缓存盘保温(默认关)
 
-上面「机械盘部署」的总开关 `IP_RADAR_DISK_CACHE_TIER` 同时打开缓存盘保温:启动后、每个源重建后、以及定时(`IP_RADAR_WARM_INTERVAL_H`,小时,缺省 2)用 O_DIRECT 整读一遍,把热数据压在缓存层里。其他机器别开——关着时零变化(不起线程、不读文件、不装钩子)。
+上面「机械盘部署」的总开关 `IP_RADAR_DISK_CACHE_TIER` 同时打开缓存盘保温:启动后(有源要刷新时先等刷新停下,最多等 `IP_RADAR_WARM_STARTUP_WAIT_MAX_S` 秒,缺省 180;填 0 = 不等)、每个源重建后、以及定时(`IP_RADAR_WARM_INTERVAL_H`,小时,缺省 2)用 O_DIRECT 整读一遍,把热数据压在缓存层里。其他机器别开——关着时零变化(不起线程、不读文件、不装钩子)。
 
 - **怎么判断开不开**:和查询并行是同一个判断,跑 `docker compose exec ipradar python -m ipdb._disk_tier`(读 32 个随机块两遍,给出要不要开的建议)。
 - **怎么量**:每轮打一行 INFO,形如 `ssd-cache warm: 70 files, 1793 MiB in 25.0 s (72 MiB/s)`——看 MiB/s 和每轮耗时。
+- **部署后第一轮的日志**:先有 `ssd-cache warm thread started`;启动刷新在跑时多一行 `startup round waiting for startup refresh (max 180.0 s)`;读之前有 `startup round starting after N s (refresh busy=False)`——`False` 说明是等刷新停了才读,`True` 说明等到上限了刷新还没停(这一行是 WARNING,整读和刷新在抢盘,查询可能变慢)。从 `thread started` 到整读完成行的秒数就是冷窗。
 
 ### 重建 IO 优先级(best-effort 最低档)
 

@@ -493,10 +493,11 @@ The scheduler tracks every source's liveness but says nothing unless you wire a 
 
 ### Disk-cache warming (off by default)
 
-The same switch as for parallel lookups (see **Spinning-disk deployments** above), `IP_RADAR_DISK_CACHE_TIER`, also turns on warming of the v4 databases: after startup, after each source rebuild, and on a timer (`IP_RADAR_WARM_INTERVAL_H`, hours, default 2), the app reads them fully via O_DIRECT so the hot data stays pinned in the cache layer. On any other machine leave it off — it changes nothing when disabled (no thread, no reads, no hooks).
+The same switch as for parallel lookups (see **Spinning-disk deployments** above), `IP_RADAR_DISK_CACHE_TIER`, also turns on warming of the v4 databases: after startup (when sources need refreshing it first waits for the refresh to settle, at most `IP_RADAR_WARM_STARTUP_WAIT_MAX_S` seconds, default 180; set 0 = don't wait), after each source rebuild, and on a timer (`IP_RADAR_WARM_INTERVAL_H`, hours, default 2), the app reads them fully via O_DIRECT so the hot data stays pinned in the cache layer. On any other machine leave it off — it changes nothing when disabled (no thread, no reads, no hooks).
 
 - **Should you enable it?** Same decision as for parallel lookups: run `docker compose exec ipradar python -m ipdb._disk_tier` (reads 32 random blocks twice and prints a recommendation).
 - **How to measure it?** Each round logs one INFO line like `ssd-cache warm: 70 files, 1793 MiB in 25.0 s (72 MiB/s)` — watch the MiB/s and the wall time per round.
+- **The first round after a deploy, in log order**: first `ssd-cache warm thread started`; when a startup refresh is running there's an extra line `startup round waiting for startup refresh (max 180.0 s)`; before reading you get `startup round starting after N s (refresh busy=False)` — `False` means the refresh had settled before the read, `True` means the cap elapsed with the refresh still running (that line is a WARNING: the full read contends with the refresh for disk, queries may slow down). The seconds from `thread started` to the round-complete line are the cold window.
 
 ### Rebuild IO priority (best-effort lowest)
 
