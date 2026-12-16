@@ -15,8 +15,6 @@
 import os
 import sys
 
-import pytest
-
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from psl_update_check import parse_psl, diff_psl  # noqa: E402
@@ -97,12 +95,6 @@ def test_diff_against_self_is_zero():
     assert d.added == {"ICANN": set(), "PRIVATE": set()}
     assert d.removed == {"ICANN": set(), "PRIVATE": set()}
 
-
-def test_script_file_exists():
-    assert os.path.exists(os.path.join(os.path.dirname(__file__), "psl_update_check.py"))
-
-
-@pytest.mark.parametrize("section", ["ICANN", "PRIVATE"])
-def test_parse_returns_both_sections(section):
-    parsed = parse_psl(OLD_FIXTURE.splitlines())
-    assert section in parsed.rules
+# #1193 终审 P2:原 test_script_file_exists(只断言被测文件存在,上面几条
+# 已 import 它)与 test_parse_returns_both_sections(Parsed.rules 两键由
+# default_factory 恒建,一条规则不收也绿)什么都没测,已删。
