@@ -21,6 +21,7 @@
 from __future__ import annotations
 
 import argparse
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -94,11 +95,15 @@ def diff_psl(old: Parsed, new: Parsed) -> Diff:
     )
 
 
-def download(url: str) -> Path:
-    """下载新版到临时文件(用完即删;绝不写仓内路径)。"""
-    tmp = Path(tempfile.mkdtemp(prefix="psl-update-")) / "public_suffix_list.dat"
-    subprocess.run(["curl", "-fsSL", url, "-o", str(tmp)], check=True)
-    return tmp
+def download(url: str) -> tuple[Path, Path]:
+    """下载新版到临时目录,返回 (临时目录, 文件路径);调用方用完后删目录。
+
+    curl 带 --max-time(#1193 终审 P2:无超时会挂死定时调用);绝不写仓内路径。
+    """
+    tmp_dir = Path(tempfile.mkdtemp(prefix="psl-update-"))
+    tmp = tmp_dir / "public_suffix_list.dat"
+    subprocess.run(["curl", "-fsSL", "--max-time", "60", url, "-o", str(tmp)], check=True)
+    return tmp_dir, tmp
 
 
 def print_report(d: Diff, sample_limit: int = 20) -> None:
@@ -115,8 +120,10 @@ def print_report(d: Diff, sample_limit: int = 20) -> None:
             print(f"  - {len(d.removed[s])} removed: {', '.join(shown)}"
                   + (" ..." if len(d.removed[s]) > sample_limit else ""))
     if d.old_version != d.new_version or d.delta != {"ICANN": 0, "PRIVATE": 0}:
+        # 钉子指名不指行号(#1193 终审 P2:test_psl.py 一改行号就漂)
         print("NOTE: 换仓内文件必须是有意的一次提交,并同步改 "
-              "backend/tests/core/test_psl.py:21 版本钉与 :57 规则数钉。")
+              "backend/tests/core/test_psl.py 的 `_EXPECTED_VERSION` 版本钉与 "
+              "`test_rule_counts_pinned` 规则数钉。")
     print("仓内文件未被改动;是否更新由人决定。")
 
 
@@ -129,14 +136,19 @@ def main(argv: list[str] | None = None) -> int:
 
     with open(args.old, encoding="utf-8") as fh:
         old = parse_psl(fh)
-    if args.new:
-        new_path = Path(args.new)
-    else:
-        new_path = download(args.url)
-    with open(new_path, encoding="utf-8") as fh:
-        new = parse_psl(fh)
-    print_report(diff_psl(old, new))
-    return 0
+    tmp_dir = None
+    try:
+        if args.new:
+            new_path = Path(args.new)
+        else:
+            tmp_dir, new_path = download(args.url)
+        with open(new_path, encoding="utf-8") as fh:
+            new = parse_psl(fh)
+        print_report(diff_psl(old, new))
+        return 0
+    finally:
+        if tmp_dir is not None:  # 用完即删(注释说的就是这个,#1193 终审 P2)
+            shutil.rmtree(tmp_dir, ignore_errors=True)
 
 
 if __name__ == "__main__":

@@ -7,17 +7,15 @@
 - 解析函数对固定夹具数出与 backend/tests/core/test_psl.py 同数法的
   段规则数(段标记之间的非注释非空行,取行首 token),版本行原样取出;
 - 差值计算:夹具的新旧文件给出 added / removed 规则集合与计数差;
-- 仓内真文件解析出 (ICANN 6953, PRIVATE 3615, 总 10568)、版本
-  2026-12-07_19-49-44_UTC(与 test_psl.py 钉子一致——脚本与钉子数法
-  不同会在此红);
-- 下载侧不进测试(需外网;网络测试默认跳,#693 纪律)。
+- 下载侧:file:// 真 curl 走一次,钉临时目录用完即删(#1193 终审 P2);
+  联网下载不进测试(网络测试默认跳,#693 纪律)。
 """
 import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from psl_update_check import parse_psl, diff_psl  # noqa: E402
+from psl_update_check import parse_psl, diff_psl, print_report  # noqa: E402
 
 _REPO_PSL = os.path.join(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
@@ -77,12 +75,34 @@ def test_diff_fixture():
     assert d.delta == {"ICANN": 1, "PRIVATE": -1}
 
 
-def test_repo_file_matches_pinned_counts():
-    with open(_REPO_PSL, encoding="utf-8") as fh:
-        parsed = parse_psl(fh)
-    assert parsed.version == "2026-12-07_19-49-44_UTC"
-    assert parsed.counts == {"ICANN": 6953, "PRIVATE": 3615}
-    assert parsed.counts["ICANN"] + parsed.counts["PRIVATE"] == 10568
+def test_download_cleans_tmp_dir(capsys):
+    # #1193 终审 P2:download 注释写「用完即删」,但 mkdtemp 的目录没人删,
+    # 跑一次留一个 psl-update-* 在 /tmp。file:// 走真 curl(离线)钉清理行为;
+    # 清理责任在 main(读完后 finally 删),所以走 main 全链钉。
+    import glob
+    from psl_update_check import main
+    before = set(glob.glob("/tmp/psl-update-*"))
+    rc = main(["--url", "file://" + _REPO_PSL, "--old", _REPO_PSL])
+    capsys.readouterr()
+    assert rc == 0
+    after = set(glob.glob("/tmp/psl-update-*"))
+    assert after - before == set(), f"main 留下临时目录:{after - before}"
+
+
+def test_print_report_note_names_pins_not_line_numbers(capsys):
+    # #1193 终审 P2:NOTE 不写死 test_psl.py 行号(文件一改就漂),只写钉子名。
+    old = parse_psl(OLD_FIXTURE.splitlines())
+    d = diff_psl(old, parse_psl(NEW_FIXTURE.splitlines()))
+    print_report(d)
+    out = capsys.readouterr().out
+    assert "_EXPECTED_VERSION" in out and "test_rule_counts_pinned" in out
+    assert ":21" not in out and ":57" not in out
+
+
+# #1193 终审 P2:原 test_repo_file_matches_pinned_counts 把 6953/3615/10568
+# 又抄了一份(换 PSL 文件要改三处),按工单「或删掉」删了:规则数钉子的唯一
+# 出处是 backend/tests/core/test_psl.py 的 test_rule_counts_pinned(仓内文件
+# 是否仍匹配钉子由那条测试钉);本文件保留夹具数法钉 + 自比零差两条。
 
 
 def test_diff_against_self_is_zero():
