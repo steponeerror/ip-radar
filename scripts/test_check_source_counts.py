@@ -994,3 +994,12 @@ def test_fix_alt_paren_public_count_leg(tmp_path, capsys):
     assert csc.main(["--fix", "--root", str(root)]) == 0
     assert f"tab: {reg} sources ({c['public_total']} public +" in _read(root, "doc/MANUAL.md")
     assert f"tab:{reg} 源（{c['public_total']} 公开 +" in _read(root, "doc/MANUAL.zh-CN.md")
+
+
+def test_json_fix_mutex(tmp_path, capsys):
+    """--json 与 --fix 同时给 = 语义不明(#1075 修批 P2-7:旧实现静默 --json 赢,
+    调用方以为改了文件其实只出了数)。互斥报错,退出 2,不碰任何文件。"""
+    root = _fixture_root(tmp_path)
+    assert csc.main(["--json", "--fix", "--root", str(root)]) == 2
+    err = capsys.readouterr().err
+    assert "--json 与 --fix 互斥" in err

@@ -958,6 +958,10 @@ def main(argv: list[str] | None = None) -> int:
                     help="改写模式:逐句数字腿按登记表派生值同形态写回;名单/表格腿"
                          "与通扫层只报不改([人手]);收尾重跑报告模式,红=退出 1")
     args = ap.parse_args(argv)
+    if args.json and args.fix:
+        print("[source-counts] --json 与 --fix 互斥:--json 只出数,--fix 改文件,"
+              "同时给语义不明。分开跑。", file=sys.stderr)   # 修批 P2-7:旧实现静默 --json 赢
+        return 2
     root = args.root.resolve()
     try:
         counts = derive_counts(root / "backend" / "ipdb" / "_sources",
