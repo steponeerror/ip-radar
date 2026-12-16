@@ -1008,6 +1008,39 @@ def test_upload_csv_field_over_131072_returns_400():
     assert "131072" in resp.text
 
 
+def test_upload_first_cols_does_not_materialize_rows(monkeypatch):
+    """#1175 修批 P1 红绿:_upload_first_cols 必须直接迭代 csv.reader,
+    不许 list() 物化——50MB 上限内全打逗号的 CSV 会被物化成巨大列表
+    (演示站 2GB 内存)。行对象做成带 __del__ 的子类,统计「同一时刻
+    存活行数」峰值:直接迭代时同一时刻至多「上一行 + 正在构造的
+    新行」两行(有界常数);list() 物化时全部行同时存活,峰值与
+    总行数成正比(本例 1000 行 → 峰值 1000)。判据 peak <= 2。"""
+    import csv as csv_mod
+    import main
+    state = {"alive": 0, "peak": 0}
+    real_reader = csv_mod.reader
+
+    class TrackedRow(list):
+        def __init__(self, seq):
+            super().__init__(seq)
+            state["alive"] += 1
+            state["peak"] = max(state["peak"], state["alive"])
+
+        def __del__(self):
+            state["alive"] -= 1
+
+    def tracking_reader(f):
+        for row in real_reader(f):
+            yield TrackedRow(row)
+
+    monkeypatch.setattr(csv_mod, "reader", tracking_reader)
+    content = "".join(f"10.0.0.{i % 256},c{i}\n" for i in range(1000))
+    first_cols, truncated = main._upload_first_cols(content, "ips.csv")
+    assert first_cols == [f"10.0.0.{i % 256}" for i in range(1000)]
+    assert truncated == 1000
+    assert state["peak"] <= 2
+
+
 def test_upload_csv_bare_cr_binary_field_returns_400():
     """#1186 同族红绿(#1175 补充):二进制体里的裸 \\r(未加引号的
     字段中出现 new-line)同样让 csv.reader 抛 csv.Error

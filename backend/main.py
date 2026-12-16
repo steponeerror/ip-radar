@@ -1232,27 +1232,28 @@ def _upload_first_cols(text: str, filename: str | None) -> tuple[list[str], int]
         # test_upload_csv_nul_stripped_from_first_key 钉住。
         csv_content = text.replace("\0", "")
         try:
-            rows = csv.reader(io.StringIO(csv_content))
-            # 物化异常到本函数:#1175 单字段超过 csv 标准库字段上限
-            # (131072 字符)时 csv.reader 抛 csv.Error,原先没人接,
-            # 匿名上传接口变 500;现在回 400 并说明上限。
-            rows = list(rows)
+            # 直接迭代,不 list() 物化(#1175 修批 P1):50MB 匿名上传
+            # 上限内全打逗号的 CSV 物化成列表会撑爆 2GB 内存;逐行处理,
+            # csv.Error 抛出时已累计的计数丢弃、整单回 400。
+            # 异常接住范围(#1175):csv.Error 含单字段超 131072 字符上限
+            # 与未加引号字段里出现换行(裸 \r 二进制体,#1186 同族)等
+            # 解析失败,原先没人接、匿名上传接口变 500。
+            for row in csv.reader(io.StringIO(csv_content)):
+                if not row:
+                    continue
+                key = row[0].strip()
+                # #991 评审 P2-b:首列为空、余列非空的行也计数,
+                # 与手册「第一列之后还有非空列的行随 csv_truncated_lines 报告」一致,
+                # 不能先 continue 跳过导致漏计。
+                if any(col.strip() for col in row[1:]):
+                    csv_truncated_lines += 1
+                if not key:
+                    continue
+                first_cols.append(key)
         except csv.Error:
             raise HTTPException(
                 400, f"CSV field exceeds {csv.field_size_limit()} character "
                 "limit") from None
-        for row in rows:
-            if not row:
-                continue
-            key = row[0].strip()
-            # #991 评审 P2-b:首列为空、余列非空的行也计数,
-            # 与手册「第一列之后还有非空列的行随 csv_truncated_lines 报告」一致,
-            # 不能先 continue 跳过导致漏计。
-            if any(col.strip() for col in row[1:]):
-                csv_truncated_lines += 1
-            if not key:
-                continue
-            first_cols.append(key)
     else:
         for line in text.strip().splitlines():
             line = line.strip()
