@@ -765,6 +765,31 @@ def test_read_upload_capped_aborts_mid_stream():
     assert asyncio.run(_read_upload_capped(f2, cap=10)) == b"a" * 6 + b"b" * 3
 
 
+# ── #1152 CSV 上传边角:BOM 首键、大写 .CSV 后缀 ──
+
+
+def test_upload_first_cols_utf8_sig_bom_decoded_away():
+    """#1152-1:utf-8-sig(BOM 开头)保存的文件,首键不再带 BOM 判无效。"""
+    from main import _decode_upload_lines
+    content = "8.8.8.8,comment\n1.1.1.1,other\n".encode("utf-8-sig")
+    lines = _decode_upload_lines(content)
+    assert lines == ["8.8.8.8,comment", "1.1.1.1,other"]
+    from ipdb._cidr import expand_inputs
+    exp = expand_inputs(["8.8.8.8", "1.1.1.1"])
+    assert exp.invalid == 0
+    assert exp.total == 2
+
+
+def test_upload_first_cols_uppercase_csv_suffix_reads_first_column():
+    """#1152-2:大写 .CSV 后缀同样走首列路径。"""
+    from main import _upload_first_cols
+    assert _upload_first_cols(
+        ["8.8.8.8,comment", "9.9.9.9,x"], "ips.CSV") == ["8.8.8.8", "9.9.9.9"]
+    # 小写 .csv 与无后缀行为不变
+    assert _upload_first_cols(["8.8.8.8,c"], "ips.csv") == ["8.8.8.8"]
+    assert _upload_first_cols(["8.8.8.8,c"], "ips.txt") == ["8.8.8.8,c"]
+
+
 # ── chunked body 封顶(无 Content-Length 的流,body 进内存前必须被拒)──
 
 

@@ -1194,6 +1194,28 @@ async def query_ips_stream(request: Request):
     )
 
 
+def _decode_upload_lines(content: bytes) -> list[str]:
+    """utf-8-sig = utf-8 并去掉开头 BOM(#1152:带 BOM 的 CSV 首键曾被判
+    无效)。errors="ignore" 与原行为一致。"""
+    return content.decode("utf-8-sig", errors="ignore").strip().splitlines()
+
+
+def _upload_first_cols(lines: list[str], filename: str | None) -> list[str]:
+    """take first CSV column if .csv (suffix compare case-insensitive,
+    #1152:大写 .CSV 曾走整行路径), else whole line"""
+    is_csv = bool(filename) and filename.lower().endswith(".csv")
+    first_cols = []
+    for line in lines:
+        line = line.strip()
+        if not line:
+            continue
+        if is_csv:
+            line = line.split(",")[0].strip()
+        if line:
+            first_cols.append(line)
+    return first_cols
+
+
 @app.post("/api/upload/stream", dependencies=[*_QUERY_AUTH_DEPS],
           responses={"429": {"model": ErrorEnvelope,
                              "description": "rate limit exceeded"},
@@ -1209,20 +1231,10 @@ async def query_ips_stream(request: Request):
 @_ipdb_ratelimit.anon_batch_limit()
 async def upload_file_stream(request: Request, file: UploadFile = File(...)):
     content = await _read_upload_capped(file, MAX_UPLOAD_BYTES)
-    content = content.decode("utf-8", errors="ignore")
-    lines = content.strip().splitlines()
+    lines = _decode_upload_lines(content)
     if len(lines) > 100000:
         raise HTTPException(400, "File exceeds 100,000 lines")
-    # take first CSV column if .csv, else whole line
-    first_cols = []
-    for line in lines:
-        line = line.strip()
-        if not line:
-            continue
-        if file.filename and file.filename.endswith(".csv"):
-            line = line.split(",")[0].strip()
-        if line:
-            first_cols.append(line)
+    first_cols = _upload_first_cols(lines, file.filename)
     expansion = expand_inputs(first_cols)
     if expansion.total > 500_000:
         raise HTTPException(
