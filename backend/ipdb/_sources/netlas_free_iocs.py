@@ -70,11 +70,12 @@ logger = logging.getLogger(__name__)
 
 URL = "https://public.netlas.io/netlas_sslbl_malicious_hosts.csv"
 
-# 12 columns observed 2026-12-16; download refuses a payload whose header
-# lacks any of the keys we consume (upstream README warns formats may change).
+# Only the columns harvest() actually consumes; upstream serves 12 (observed
+# 2026-12-16) but requiring unconsumed ones would permanently stall the source
+# if upstream drops one (review P2-2). Download refuses a payload whose header
+# lacks any of these (upstream README warns formats may change).
 REQUIRED_COLUMNS = frozenset({
-    "timestamp", "host", "port", "protocol", "path", "ip", "threat",
-    "netlas:fseen", "netlas:link", "x509:sha1", "x509:timestamp", "x509:link",
+    "timestamp", "port", "ip", "threat", "netlas:fseen",
 })
 
 # threat 标签里不带 "C&C" 后缀的实测形状 → IntelMQ(2026-12-16 全量实测:
@@ -131,8 +132,13 @@ class NetlasFreeIocsSource(Source):
             download_file(self.url + ".md5", md5_scratch, token=token,
                           timeout=60,
                           headers={"User-Agent": DEFAULT_USER_AGENT})
-            declared = md5_scratch.read_text(errors="replace").split()[0] \
-                .strip().lower()
+            md5_text = md5_scratch.read_text(errors="replace").split()
+            if not md5_text:
+                raise RuntimeError(
+                    f"{self.name}: empty .md5 payload for "
+                    f"{redact_url(self.url)} — refusing to overwrite "
+                    f"existing data")
+            declared = md5_text[0].strip().lower()
             data = scratch.read_bytes()
             actual = hashlib.md5(data).hexdigest()
             if declared != actual:
@@ -141,7 +147,12 @@ class NetlasFreeIocsSource(Source):
                     f"{redact_url(self.url)} (declared {declared}, "
                     f"actual {actual}) — refusing to overwrite existing data")
             first_line = data.split(b"\n", 1)[0].decode(
-                "utf-8-sig", errors="replace").lstrip("\ufeff")
+                "utf-8-sig", errors="replace").lstrip("\ufeff").strip()
+            if not first_line:
+                raise RuntimeError(
+                    f"{self.name}: empty CSV payload for "
+                    f"{redact_url(self.url)} — refusing to overwrite "
+                    f"existing data")
             header = {c.strip() for c in next(csv.reader([first_line]))}
             missing = REQUIRED_COLUMNS - header
             if missing:

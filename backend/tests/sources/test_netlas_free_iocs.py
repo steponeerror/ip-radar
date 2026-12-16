@@ -186,3 +186,32 @@ def test_download_bad_header_fails(tmp_path: Path, monkeypatch):
     with pytest.raises(RuntimeError):
         s.download()
     assert not (tmp_path / "netlas_free_iocs.csv").exists()
+
+
+def test_download_empty_md5_clear_runtimeerror(tmp_path: Path, monkeypatch):
+    """0-byte .md5 (评审 P2-2) → 清楚的 RuntimeError,不再 IndexError;
+    旧数据文件一字节不动。"""
+    data = SAMPLE.encode()
+    monkeypatch.setattr("ipdb._sources._download.download_file",
+                        _fake_download_factory(data, ""))
+    s = NetlasFreeIocsSource(data_dir=tmp_path)
+    old = b"previous-good-evidence\n"
+    (tmp_path / "netlas_free_iocs.csv").write_bytes(old)
+    with pytest.raises(RuntimeError, match="empty .md5"):
+        s.download()
+    assert (tmp_path / "netlas_free_iocs.csv").read_bytes() == old
+
+
+def test_download_empty_csv_clear_runtimeerror(tmp_path: Path, monkeypatch):
+    """200-OK 空 CSV 体(评审 P2-2)→ 清楚的 RuntimeError,不再
+    StopIteration;旧数据文件一字节不动。"""
+    good_md5 = hashlib.md5(b"").hexdigest() + \
+        "  netlas_sslbl_malicious_hosts.csv\n"
+    monkeypatch.setattr("ipdb._sources._download.download_file",
+                        _fake_download_factory(b"", good_md5))
+    s = NetlasFreeIocsSource(data_dir=tmp_path)
+    old = b"previous-good-evidence\n"
+    (tmp_path / "netlas_free_iocs.csv").write_bytes(old)
+    with pytest.raises(RuntimeError, match="empty CSV"):
+        s.download()
+    assert (tmp_path / "netlas_free_iocs.csv").read_bytes() == old
