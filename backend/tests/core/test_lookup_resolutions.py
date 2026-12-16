@@ -14,6 +14,7 @@ import asyncio
 import sys
 import threading
 import time
+from datetime import datetime, timezone
 
 sys.path.insert(0, __file__.rsplit("tests", 1)[0])
 
@@ -129,6 +130,14 @@ def _wait_state(client, state, timeout_s=10.0):
 
 def _lookup(client, q, headers=None):
     return client.get("/api/lookup", params={"q": q}, headers=headers)
+
+
+def _res(client, q, headers=None):
+    """取 resolutions 块,顺带钉住 200(#1100 建议改4:原来写的是
+    `assert _lookup(...)`,拿到的是 Response 对象,恒为真)。"""
+    r = _lookup(client, q, headers=headers)
+    assert r.status_code == 200, r.text
+    return r.json()["resolutions"]
 
 
 RESOLUTION_KEYS = ["name", "state", "last_round_at", "next_round_at",
@@ -400,6 +409,19 @@ class _RaisingKeySrc(_KeySrc):
         raise RuntimeError("keysrc-raise exploded")
 
 
+class _FlakyKeySrc(_CountingKeySrc):
+    """只对指定的那个键抛异常,其余键照常查(#1100 建议改5)。"""
+
+    def __init__(self, data_dir, fail_on, rows_by_key=None):
+        super().__init__(data_dir, rows_by_key)
+        self.fail_on = fail_on
+
+    def query_key(self, key: str) -> list[dict]:
+        if key == self.fail_on:
+            raise RuntimeError("keysrc-flaky exploded")
+        return super().query_key(key)
+
+
 def _restricted_key(sources=("keysrc",)):
     """发一把只授权部分源的查询密钥,返回 Bearer 头(慢路要真跑,
     必须让调用方源范围盖不满匿名可见源,否则被范围跳过短路)。"""
@@ -425,6 +447,44 @@ def test_slow_path_swallows_key_source_exception(client, key_env, tmp_path):
     assert body["result"] and isinstance(body["related_objects"], list)
 
 
+def test_slow_path_exception_then_later_source_is_asked(client, key_env,
+                                                        tmp_path, caplog):
+    """#1100 建议改5:抛异常的源后面再装一个带证据的正常源。异常源被
+    「当没命中、接着问」跳过之后,后面的源要能被问到 → pending。只装
+    一个异常源时,写成「一出异常就回不在」也测不出来,所以要有这条。"""
+    from ipdb import _registry
+    src = _RaisingKeySrc(tmp_path, {})
+    src.name = "keysrc-raise"
+    src.filename = "keysrc-raise.csv"
+    _registry.install_sources(list(_registry.sources()) + [src])
+    _install_keysrc(tmp_path, "keysrc-after-raise",
+                    {"raise-guard.example": [dict(EVIDENCE)]})
+    r = client.get("/api/lookup", params={"q": "raise-guard.example"},
+                   headers=_restricted_key())
+    assert r.status_code == 200
+    assert r.json()["resolutions"]["state"] == "pending"
+    assert any("keysrc-raise query_key failed for raise-guard.example"
+               in rec.getMessage() for rec in caplog.records)
+
+
+def test_slow_path_key_exception_skips_only_that_key(client, key_env,
+                                                     tmp_path):
+    """#1100 建议改5 的另一半:异常只跳过出错的那个键,同一个源的
+    下一个键照问。受限密钥 + URL 键 = 慢路要问原 URL 和主机名两个
+    键;源对原 URL 抛异常、主机名有证据 → pending(把 continue 写成
+    break,主机名那一发被跳过,回 not_in_scope)。"""
+    from ipdb import _registry
+    src = _FlakyKeySrc(tmp_path, fail_on="http://flaky.example/x",
+                       rows_by_key={"flaky.example": [dict(EVIDENCE)]})
+    src.name = "keysrc-flaky"
+    src.filename = "keysrc-flaky.csv"
+    _registry.install_sources(list(_registry.sources()) + [src])
+    res = _lookup(client, "http://flaky.example/x",
+                  headers=_restricted_key()).json()["resolutions"]
+    assert res["state"] == "pending"
+    assert src.calls == ["flaky.example"]    # 出错的键不计数,主机名问了
+
+
 def test_slow_path_not_asked_unless_not_in_scope(client, key_env, tmp_path,
                                                  monkeypatch):
     """修批2 建议改1:query_name 判完,只有落 not_in_scope 才问源——
@@ -436,12 +496,13 @@ def test_slow_path_not_asked_unless_not_in_scope(client, key_env, tmp_path,
     headers = _restricted_key()
 
     # current / history:索引里有记录,一次都不问
-    assert _lookup(client, "cur.example", headers=headers)
-    assert _lookup(client, "old.example", headers=headers)
+    assert _res(client, "cur.example", headers=headers)["state"] == "current"
+    assert _res(client, "old.example", headers=headers)["state"] == "history"
     assert src.calls == []
 
     # not_applicable:URL 主机是 IP 字面量,一次都不问
-    assert _lookup(client, "http://1.2.3.4/x", headers=headers)
+    assert _res(client, "http://1.2.3.4/x",
+                headers=headers)["state"] == "not_applicable"
     assert src.calls == []
 
     # loading / error:公有入口注入一个被钉住状态的索引(test_loading_
@@ -486,6 +547,35 @@ def test_anonymous_full_scope_skips_slow_path(client, tmp_path):
     res = _lookup(client, "anon-skip.example").json()["resolutions"]
     assert res["state"] == "not_in_scope"
     assert src.calls == ["anon-skip.example"]        # 只有主路那一发
+
+
+def test_full_scope_url_slow_path_asks_host_only(client, tmp_path):
+    """#1100 建议改2:匿名访客(范围盖满)查无证据的 URL——主路已拿
+    原 URL 问过每个带键源,慢路只再问主机名一次。前一半有证据 →
+    pending;后一半无证据 → not_in_scope,同样只多问主机名。"""
+    src = _install_counting_keysrc(tmp_path, "keysrc-urlonly",
+                                   {"urlonly.example": [dict(EVIDENCE)]})
+    res = _lookup(client, "http://urlonly.example/x").json()["resolutions"]
+    assert res["state"] == "pending" and res["name"] == "urlonly.example"
+    assert src.calls == ["http://urlonly.example/x",   # 主路那一发
+                         "urlonly.example"]            # 慢路只补主机名
+    src2 = _install_counting_keysrc(tmp_path, "keysrc-urlnone", {})
+    res = _lookup(client, "http://urlnone.example/x").json()["resolutions"]
+    assert res["state"] == "not_in_scope"
+    assert src2.calls == ["http://urlnone.example/x", "urlnone.example"]
+
+
+def test_restricted_scope_url_slow_path_asks_both_keys(client, key_env,
+                                                       tmp_path):
+    """#1100 建议改2 的边界:范围受限的调用方,主路只问了密钥放开的
+    源,带证据的源可能没被问过,慢路对 URL 仍问原 URL 和主机名两个键
+    (防改过头:只在范围盖满时省掉原 URL)。"""
+    src = _install_counting_keysrc(tmp_path, "keysrc-urlboth",
+                                   {"urlboth.example": [dict(EVIDENCE)]})
+    res = _lookup(client, "http://urlboth.example/x",
+                  headers=_restricted_key()).json()["resolutions"]
+    assert res["state"] == "pending"
+    assert src.calls == ["http://urlboth.example/x", "urlboth.example"]
 
 
 def test_private_source_not_asked_and_not_in_scope(client, key_env, tmp_path):
@@ -534,7 +624,8 @@ def test_lookup_assembly_off_event_loop(client, key_env, tmp_path):
 
 
 def test_build_lookup_key_out_without_resolver_off_placeholder():
-    """修批2 建议改4:不传 resolver 也能构造——占位 = off 态七键,
+    """修批2 建议改3(#1100 建议改1:last_round 也取实时值):不传
+    resolver 也能构造——占位 = off 态七键,
     index 用折索引实时 stats()(ResolverOut.index 必填,旧占位传 None
     构造就抛 ValidationError);序列化结果与显式传 off 态 resolver 时
     一样(V-D 的红位:占位改回 index=None,这里直接抛)。"""
@@ -543,7 +634,8 @@ def test_build_lookup_key_out_without_resolver_off_placeholder():
                   related_objects=[])
     out = main.build_lookup_key_out(**kwargs)
     snap = {"state": "off", "checked_at": None, "next_round_at": None,
-            "index": _default_index().stats(), "last_round": None}
+            "index": _default_index().stats(),
+            "last_round": _default_index().last_round_summary()}
     explicit = main.build_lookup_key_out(**kwargs,
                                          resolver=main._resolver_out(snap))
     assert out == explicit
@@ -551,3 +643,28 @@ def test_build_lookup_key_out_without_resolver_off_placeholder():
     assert out.resolver.configured is False
     assert out.resolver.reachable is None
     assert out.resolver.index.model_dump() == _default_index().stats()
+
+
+def test_build_lookup_key_out_off_placeholder_reports_last_round(
+        tmp_path, monkeypatch):
+    """#1100 建议改1:占位块的 last_round 取折索引的实时值,与
+    /api/db-status 的 off 态来自同一处——盘上有旧轮记录时两处都报
+    最近一轮(以前占位写死 None)。折索引经公有入口 get_default_index
+    注入,时钟写死,不依赖会话共享的数据目录。"""
+    root = tmp_path / "dns-obs"
+    root.mkdir()
+    _record(root, "20261211", "20261211-071000",
+            [_row("2026-12-11T07:15:00Z", "folded.example")])
+    idx = _dns_obs.DnsObsIndex(data_dir=tmp_path)
+    idx.load_window(now_utc=datetime(2026, 12, 15, 12, 0, tzinfo=timezone.utc))
+    monkeypatch.setattr(_dns_obs, "get_default_index", lambda: idx)
+    out = main.build_lookup_key_out(key_type="domain", key_value="a.example",
+                                    raw="a.example", result={}, related=[],
+                                    related_objects=[])
+    r = out.resolver
+    assert r.state == "off" and r.checked_at is None
+    assert r.next_round_at is None
+    assert r.index.model_dump() == idx.stats()
+    assert r.last_round is not None
+    assert r.last_round.round_id == "20261211-071000" and r.last_round.rows == 1
+    assert r.last_round.model_dump() == idx.last_round_summary()
