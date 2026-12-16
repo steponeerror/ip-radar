@@ -145,8 +145,11 @@ def after_round(round_id: str, round_type: str, *, deliver=None) -> list[dict]:
             _render_any, deliver=_deliver if deliver is None else deliver)
         # #1218 ②B:状态件轮转挂点——连续 N 轮无坏键的源自动关单(窄口径
         # 见 _ops_autoclose 模块头;故障随外层 try 吞,通知/关单面不反噬轮次)。
-        bad_sources = {key.split("|", 1)[0] for key in bad if key}
-        _ops_autoclose.round_health_tick(bad_sources, _now())
+        # 只在 health 轮计数(评审修批 P2):health/discover 轮共用一张
+        # ops_health_streak 会把「连续 3 轮」稀释成混轮(2 健康轮 + 1 发现轮)。
+        if round_type == "health":
+            bad_sources = {key.split("|", 1)[0] for key in bad if key}
+            _ops_autoclose.round_health_tick(bad_sources, _now())
         return pushed
     except Exception:
         logger.warning("ops notify after_round 失败(round %s)", round_id,

@@ -9,7 +9,12 @@ docs/reports/2026-12-16-ops-nag/design-1218.md(工单 #1218):
   ops_alert_state 里没有任何在飞坏键(两产源任一scope还挂着坏键 = 未恢复,
   宁少算)。只关 active:snoozed 是人裁「继续观察」(decide watch),自动关
   不得覆盖人裁观察期(红线:人裁终局)。逐条落判例 agreed(自动动作也要
-  可审计可翻案,design ②B「判例留痕」同律)。
+  可审计可翻案,design ②B「判例留痕」同律)。评审修批(2026-12-16,所有者
+  Q7 裁):限定族 = 只关 AUTO_CLOSE_CAUSE_GROUPS 两族,digest_ignore 一律
+  不碰(digest 归档不落判例,等所有者)。判例写明「未执行条目建议动作」
+  (一键关只关单,不执行停用/刷新,免「同意停用」误导面)。
+  已知限度(评审 P2 记一笔):恢复证据第二条腿(无在飞坏键)在恢复分支
+  删键后基本不起作用,实际主要靠 stale 判定兜——方向是少关,接受。
 - ②连续 N 轮健康自动关(design ②B):健康轮状态件轮转挂点
   (_ops_notify.after_round → round_health_tick)。N 可配置
   (IP_RADAR_OPS_AUTO_CLOSE_STREAK,缺省 3;设计稿建议 ≥2,缺省保守取 3;
@@ -59,7 +64,8 @@ def auto_close_streak(env: dict | None = None) -> int:
     return val
 
 
-def stale_free_sources(sources: set[str], now: float | None = None) -> set[str]:
+def stale_free_sources(sources: set[str], now: float | None = None,
+                       registry=None) -> set[str]:
     """恢复证据(design ②C 口径「该源当前不 stale」):输入源名集合,返回
     其中当前 staleness 未触发的源名子集。
 
@@ -69,12 +75,15 @@ def stale_free_sources(sources: set[str], now: float | None = None) -> set[str]:
     声明清单口径,不复制)。禁用源不在 enabled_sources 里、refresh_exempt
     表即代码源无 staleness 证据、mtime None = 数据文件缺席(完整性未恢复,
     _read_mtime docstring)——三种都视为「无法证明健康」,不入集合
-    (宁少算勿多算;无证据即无话)。"""
-    from . import _registry          # 惰性(_ops_review._execute_action 同律)
+    (宁少算勿多算;无证据即无话)。registry = 测试缝(#615 纪律:显式
+    参数注入,缺省 _registry.default,避免 monkeypatch 计数)。"""
+    if registry is None:
+        from . import _registry      # 惰性(_ops_review._execute_action 同律)
+        registry = _registry.default
     from ._scheduler import RefreshScheduler
     now = time.time() if now is None else now
     healthy: set[str] = set()
-    for source in _registry.default.enabled_sources():
+    for source in registry.enabled_sources():
         name = source.name
         if name not in sources or getattr(source, "refresh_exempt", False):
             continue
@@ -106,9 +115,12 @@ def close_recovered(*, today=None, now: float | None = None,
 
     恢复证据 = stale_free_sources(该源当前不 stale)+ 该源在
     ops_alert_state 无任何在飞坏键(任一 scope 还挂着 = 未恢复,宁少算)。
+    限定族(评审修批,所有者 Q7 裁):只关 cause_group ∈
+    AUTO_CLOSE_CAUSE_GROUPS 两族,digest_ignore 一律不碰。
     只关 active 条目(snoozed = 人裁观察期,不碰,模块头);逐条判例
-    agreed「一键关已恢复项」+ done。health = 测试缝(#615 纪律:显式
-    参数注入,缺省 stale_free_sources;签名 (sources, now) -> set)。
+    agreed「一键关已恢复项(未执行条目建议动作)」+ done。health =
+    测试缝(#615 纪律:显式参数注入,缺省 stale_free_sources;签名
+    (sources, now) -> set)。
     返回 {checked(在飞 active 总数), closed:[{item, source}]}。
     """
     healthy_fn = health if health is not None else stale_free_sources
@@ -118,10 +130,12 @@ def close_recovered(*, today=None, now: float | None = None,
     closed: list[dict] = []
     for it in active:
         source = it["dedup_key"]["source"]
-        if source not in healthy or _alerts.source_ops_key_count(source):
+        if source not in healthy or _alerts.source_ops_key_count(source) \
+                or it["cause_group"] not in AUTO_CLOSE_CAUSE_GROUPS:
             continue
         closed.append(_close_item(
-            it, ";一键关已恢复项(源当前不 stale,#1218)", today=today))
+            it, ";一键关已恢复项(源当前不 stale,未执行条目建议动作,#1218)",
+            today=today))
     return {"checked": len(active), "closed": closed}
 
 
@@ -132,7 +146,15 @@ def round_health_tick(bad_sources: set[str], now: float, *,
     已跟踪源无坏键 +1),再把「连续 N 轮无坏键且当前无在飞坏键」的源的
     active 条目(限 AUTO_CLOSE_CAUSE_GROUPS 两族)自动置 done + 判例
     「自动关:连续 N 轮健康」。N = auto_close_streak()(0 = 只计数不关)。
-    snoozed 不碰(人裁观察期,模块头)。返回本次自动关清单。"""
+    snoozed 不碰(人裁观察期,模块头)。返回本次自动关清单。
+
+    「轮成功但假设列表为空」核查(评审修批 2026-12-16,裁决 3):现状已
+    保证无需守卫——假设列表空 ⇔ 幸存集空(G_TRIAGE 强制假设与幸存集
+    1:1,幸存集空门直过,ops/pipeline-core/pipeline/gates.mjs:83);
+    TRIAGE 模型失败掷 model_face → 轮 failed → after_round 不被调
+    (steps.mjs triageConsume;_ops_rounds.py 只在 result.ok 才进挂点);
+    预算截断走 unresolved 行,清单非空。空清单只有「真无幸存」一条路,
+    即真健康轮,计 +1 语义正确。"""
     n = auto_close_streak()
     streaks = _alerts.bump_ops_health_rounds(set(bad_sources), now)
     if n <= 0:
