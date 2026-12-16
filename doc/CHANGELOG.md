@@ -6,8 +6,6 @@
 
 ### 新增 Added
 
-  - **CSV 上传两个边角修复 + 手册补「不要带表头」(#1152,2026-12-16)**:`/api/upload/stream` 解码改用 `utf-8-sig`(带 BOM 的 CSV 首键不再被判无效);`.csv` 后缀比较改为大小写不敏感(大写 `.CSV` 同样走首列路径);双语手册「文件上传」小节各加一句「不要带表头行——服务端不做表头识别」。
-  - **CSV upload edge fixes + manual no-header note (#1152, 2026-12-16)**: `/api/upload/stream` now decodes with `utf-8-sig` (first key of a BOM-prefixed CSV is no longer judged invalid); the `.csv` suffix comparison is case-insensitive (uppercase `.CSV` also takes the first-column path); both manual language versions add a "do not include a header row — no header detection server-side" sentence in the File Upload section.
   - **IP 详情面板新增「关系」段与共用关系组件(#1055 / #678 关系层 R3,2026-12-13)**:新建供四个详情面板共用的 `RelationsSection` 组件与 `relatedCache` 概览缓存,首票接入 IP 详情面板(位于「威胁明细」之后、「网段」之前)。自动请求 `GET /api/lookup/related?q=`,按组展示解析到它的域名、挂在此地址上的 URL 与同家族条目,完整覆盖 9 种关系种类、4 种动词、9 种组状态(严格区分三种空态)与单组翻页(每页 20 条、按来源与目标去重、多组并发翻页互不覆盖);复用反查共享的 429 冷却,点击目标可直接跳查。
   - **IP detail panel gains a Relations section and shared RelationsSection component (#1055 / #678 relations R3, 2026-12-13)**: adds the shared `RelationsSection` component and `relatedCache` overview cache, wired first into `IpDetailPanel` (between Threat details and Range). Queries `GET /api/lookup/related?q=` to render grouped `resolved-by`, `urls-at`, and `family` entries across all 9 relation kinds, 4 verbs, and 9 group statuses (distinguishing the three empty states), with independent per-group pagination (limit 20, source+target dedup), shared 429 cooldown, and click-to-lookup navigation.
   - **带键源的键库指针缺失或落后时自动补建(#989 / #678 B2c,2026-12-13)**:新增只读判定 `keys_rebuild_reason` / `keys_need_rebuild_of`,在不动既有 IP 族重建判定的前提下,识别带键源的 `.strkeys.lmdb.ptr` 指针缺失或修改时间早于原始文件。接入后台定时排程(`RefreshScheduler.scan` 走跳过下载的立即重建车道,`_reconcile` 补齐两处收敛刹车、保持 1 小时起步退避梯不变)与暖启动补账(`_startup_warm` 按原始文件大小升序并入既有补账队列,复用串行源锁与内存阀门)。老带键源首次部署后启动即自动补建,重建中途因原始文件变化放弃提交时退避到期也能自动追平。
@@ -31,6 +29,8 @@
 
 ### 修复 Fixed
 
+  - **CSV 上传两个边角修复 + 手册补「不要带表头」(#1152,2026-12-16)**:`/api/upload/stream` 解码改用 `utf-8-sig`(带 BOM 的 CSV 首键不再被判无效);`.csv` 后缀比较改为大小写不敏感(大写 `.CSV` 同样走首列路径);双语手册「文件上传」小节各加一句「不要带表头行——服务端不做表头识别」。
+  - **CSV upload edge fixes + manual no-header note (#1152, 2026-12-16)**: `/api/upload/stream` now decodes with `utf-8-sig` (first key of a BOM-prefixed CSV is no longer judged invalid); the `.csv` suffix comparison is case-insensitive (uppercase `.CSV` also takes the first-column path); both manual language versions add a "do not include a header row — no header detection server-side" sentence in the File Upload section.
   - **部署后的启动整读等源刷新停下再读(#1130,2026-12-15)**:以前保温线程一启动就整读,和同时排进去的源刷新抢同一块机械盘(撞在一起整读 69–78 秒,期间批查 301 个地址 11.8 秒);现在先等刷新停下,最多等 `IP_RADAR_WARM_STARTUP_WAIT_MAX_S` 秒(缺省 180,填 0 回旧行为),到上限仍在刷新就照读并打一行警告。缺省值等真机读数再定。
   - **The startup warm read now waits for the startup refresh to finish (#1130, 2026-12-15)**: the warm thread used to read the whole store right away and contend with the source refreshes enqueued at the same moment (69–78 s when they collide; 301 addresses took 11.8 s during that window); it now waits for the refresh to go idle, up to `IP_RADAR_WARM_STARTUP_WAIT_MAX_S` seconds (default 180, 0 = old behaviour), and if the refresh is still busy at the cap it reads anyway and logs a warning. The default will be tuned from production readings.
   - **IP 字节门的快照记下生成时刻,比对按那一刻算(#1122,2026-12-15)**:`bench_lookup.py --snapshot` 写入 `generated_at`,`--compare` 两边都按它算置信度,旧快照隔天复用不再因为时间衰减报假差异;缺这个字段的旧快照直接报错退出,提示重打。

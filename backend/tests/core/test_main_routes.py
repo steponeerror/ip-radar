@@ -770,14 +770,13 @@ def test_read_upload_capped_aborts_mid_stream():
 
 def test_upload_first_cols_utf8_sig_bom_decoded_away():
     """#1152-1:utf-8-sig(BOM 开头)保存的文件,首键不再带 BOM 判无效。"""
-    from main import _decode_upload_lines
+    from main import _decode_upload_lines, _upload_first_cols
+    from ipdb._cidr import expand_inputs
     content = "8.8.8.8,comment\n1.1.1.1,other\n".encode("utf-8-sig")
     lines = _decode_upload_lines(content)
     assert lines == ["8.8.8.8,comment", "1.1.1.1,other"]
-    from ipdb._cidr import expand_inputs
-    exp = expand_inputs(["8.8.8.8", "1.1.1.1"])
-    assert exp.invalid == 0
-    assert exp.total == 2
+    # P2 修正:断言走一遍解码 + 切列的真实产物,不再对手写列表调 expand_inputs
+    assert expand_inputs(_upload_first_cols(lines, "ips.csv")).invalid == 0
 
 
 def test_upload_first_cols_uppercase_csv_suffix_reads_first_column():
@@ -788,6 +787,19 @@ def test_upload_first_cols_uppercase_csv_suffix_reads_first_column():
     # 小写 .csv 与无后缀行为不变
     assert _upload_first_cols(["8.8.8.8,c"], "ips.csv") == ["8.8.8.8"]
     assert _upload_first_cols(["8.8.8.8,c"], "ips.txt") == ["8.8.8.8,c"]
+
+
+def test_upload_route_uppercase_csv_bom_first_key_accepted():
+    """#1152-P2:路由级 —— 带 BOM 的大写 .CSV 上传,首键被接受(无效行数 0)。
+    覆盖 backend/main.py 路由里 _decode_upload_lines + _upload_first_cols 两处调用点。"""
+    client = _client_ready()
+    content = "8.8.8.8,comment\n1.1.1.1,other\n".encode("utf-8-sig")
+    resp = client.post("/api/upload/stream",
+                       files={"file": ("ips.CSV", content, "text/csv")})
+    assert resp.status_code == 200
+    events = [json.loads(l) for l in resp.iter_lines() if l.strip()]
+    done = next(e for e in events if e["type"] == "done")
+    assert done["invalid_lines"] == 0
 
 
 # ── chunked body 封顶(无 Content-Length 的流,body 进内存前必须被拒)──
