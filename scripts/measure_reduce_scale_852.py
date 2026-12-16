@@ -12,7 +12,7 @@ from functools import partial
 from http.server import HTTPServer, SimpleHTTPRequestHandler
 from pathlib import Path
 
-from playwright.sync_api import sync_playwright
+from _browser import sync_playwright  # #1124:Playwright → Vibium 垫层
 
 DIST = Path(sys.argv[1] if len(sys.argv) > 1 else Path(__file__).resolve().parents[1] / "frontend" / "dist")
 
