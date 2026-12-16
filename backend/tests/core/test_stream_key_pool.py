@@ -21,6 +21,18 @@ def _tiny_db(tiny_db):
 
 
 @pytest.fixture(autouse=True)
+def _no_background_startup(monkeypatch):
+    """#1226:同 test_stream_pool.py 的同名夹具。本文件 `with TestClient(...)`
+    与 _run_lifespan 都跑真 lifespan,真 _startup 会把 stale 源排到单例
+    manager 上 —— daemon worker(_tasks.py:401)在用例结束后台续跑,后续
+    用例的 tracemalloc 窗口被它的重建分配污染(test_strkeys 的堆峰值门
+    实测 66.4 MiB ≫ 24 MiB 预算;CI 49802550898/49802938416 两次红
+    61.5/97.8 MiB 即此机制,#1197 新增本文件却漏抄了这只夹具)。
+    建池逻辑在 lifespan 里不依赖 _startup,打桩不影响本文件断言。"""
+    monkeypatch.setattr(main, "_startup", lambda: None)
+
+
+@pytest.fixture(autouse=True)
 def _hermetic_gate(monkeypatch):
     monkeypatch.setattr(main._cold_gate, "coverage_building", lambda: False)
 
@@ -194,9 +206,9 @@ def test_key_rows_broken_pool_falls_back_to_threads(monkeypatch):
 
 def _run_lifespan(monkeypatch, cpu, ram):
     """进一次 lifespan(yield 后退出),返回门口/门口后的 (pool, key_pool)
-    快照。detect_host / resolve_layout 由用例钉。startup 走真实暖路:
-    tiny_db 的数据目录只有一个新鲜 ipinfo_lite,无 stale / 无需重建 /
-    无键库缺口 → 不排任何后台批;update 对账在空目录上是无害 no-op。"""
+    快照。detect_host / resolve_layout 由用例钉。_startup 已被 autouse
+    夹具 _no_background_startup 打桩(#1226):不排任何后台重建批,
+    建池段(lifespan 在 _startup 之后的代码)照常走。"""
     import asyncio
     from fastapi import FastAPI
 
