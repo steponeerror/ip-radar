@@ -91,7 +91,14 @@ def _epoch_ratio(data_dir: Path, ptr: Path) -> tuple[str, float | None, int]:
     d = data_dir / f"{base.name}.{epoch}"
     if not d.is_dir():
         return _source_name(base.name), None, 0
-    env = lmdb.open(str(d), readonly=True, lock=False, subdir=True, max_dbs=8)
+    try:
+        env = lmdb.open(str(d), readonly=True, lock=False, subdir=True,
+                        max_dbs=8)
+    except lmdb.Error:
+        # 全量下同进程里别的测试先打开过同一份 env 且未关,只读重开直接
+        # lmdb.Error "already open in this process"(#999 三连跑实测):
+        # 目录正被占用,按「无可算纪元」跳过(数据目录在变就跳过,工单原文)。
+        return _source_name(base.name), None, 0
     try:
         try:
             pay = env.open_db(b"payloads", create=False)
@@ -177,6 +184,24 @@ def test_tiny_test_sample_epochs_are_skipped(tmp_path):
     assert stale == []
     assert _gate_findings_seen_empty(tmp_path), (
         "小样本纪元应视同「无可算纪元」,主用例的 skip 判据未跟上阈值")
+
+
+def test_open_failure_epoch_is_skipped(tmp_path, monkeypatch):
+    """#999 三连跑实测的红:同进程里别的测试先打开过同一份 env 未关,
+    只读重开直接 lmdb.Error("already open in this process")。门不得因此
+    红——该纪元按「无可算」跳过。"""
+
+    def _boom(*a, **k):
+        raise lmdb.Error("already open in this process")
+
+    epoch = tmp_path / "firehol.lmdb.1"
+    epoch.mkdir()
+    (tmp_path / "firehol.lmdb.ptr").write_text("1\n")
+    monkeypatch.setattr(lmdb, "open", _boom)
+    offenders, stale = _gate_findings(tmp_path)
+    assert offenders == []
+    assert stale == []
+    assert _gate_findings_seen_empty(tmp_path)
 
 
 def test_sources_above_dedup_gate_are_inline_or_exempt():

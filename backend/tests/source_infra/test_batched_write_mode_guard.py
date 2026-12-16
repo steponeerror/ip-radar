@@ -122,8 +122,15 @@ def _allowlist_ratio_violations(data_dir: Path) -> list[str]:
             d = data_dir / f"{bn}.{epoch}"
             if not d.is_dir():
                 continue
-            env = lmdb.open(str(d), readonly=True, lock=False, subdir=True,
-                            max_dbs=8)
+            try:
+                env = lmdb.open(str(d), readonly=True, lock=False,
+                                subdir=True, max_dbs=8)
+            except lmdb.Error:
+                # 全量下同进程里别的测试先打开过同一份 env 且未关,只读重开
+                # 直接 lmdb.Error "already open in this process"(#999 三连跑
+                # 实测):目录正被占用,该族本轮跳过不量(数据目录在变就跳过,
+                # 工单原文)。
+                continue
             try:
                 try:
                     pay = env.open_db(b"payloads", create=False)
