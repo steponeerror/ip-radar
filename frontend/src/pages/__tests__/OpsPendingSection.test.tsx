@@ -1,12 +1,13 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { screen, fireEvent } from "@testing-library/react";
+import { screen, fireEvent, waitFor } from "@testing-library/react";
 import OpsPendingSection from "../OpsPendingSection";
 import { renderWithI18n } from "../../test/i18nTestUtils";
 import { getOpsItems, decideOpsItem } from "../../api";
 
-// #1218 前端切片 ③:条目时间从 id 日期前缀派生创建日(>30 天显绝对日期),
-// 不再吃被迁机/批量重写刷过的 mtime(_ops_items.py:443 已知问题的前端消费侧)。
-// 切片 ②:watch 天数档位下拉 7/30/90(后端 decide 1–90 本就支持),缺省仍 7 天。
+// #1218 前端切片:待处理面三件——① digest_ignore 分 tab「需裁决 / 低危已
+// 消化」(主树不再吃 active-but-digested 条目);② watch 天数档位下拉
+// 7/30/90(后端 decide 1–90 本就支持);③ 条目时间从 id 日期前缀派生
+// (>30 天显绝对日期)。本文件只测展示与时间口径,动作端点契约不在此面。
 vi.mock("../../api", async () => {
   const real = await vi.importActual<typeof import("../../api")>("../../api");
   return {
@@ -29,6 +30,14 @@ function mkItem(over: Partial<Record<string, unknown>> = {}) {
   };
 }
 
+const DIGEST_ITEM = mkItem({
+  id: "2026-11-20-item-dddd000004",
+  action: "digest_ignore",
+  severity: "low",
+  cause_group: "refuted",
+  args: { source: "otx" },
+});
+
 beforeEach(() => {
   vi.resetAllMocks();
   vi.mocked(getOpsItems).mockResolvedValue([]);
@@ -37,6 +46,38 @@ beforeEach(() => {
 function renderSection() {
   return renderWithI18n(<OpsPendingSection onUnauthorized={vi.fn()} onDecided={vi.fn()} />);
 }
+
+describe("OpsPendingSection — #1218 ① digest_ignore 分 tab", () => {
+  it("主树(需裁决)不含 digest_ignore;条目进「低危已消化」tab,低危 tab 无裁决两键", async () => {
+    vi.mocked(getOpsItems).mockResolvedValue([mkItem(), DIGEST_ITEM]);
+    renderSection();
+    expect(await screen.findByText("Source spamhaus_drop keeps failing")).toBeTruthy();
+    // 主树 -1:digest 条目标题不在需裁决 tab
+    expect(screen.queryByText("Source otx keeps failing")).toBeNull();
+    // 计数:需裁决 (1) / 低危已消化 (1)
+    expect(screen.getByRole("button", { name: /Needs ruling \(1\)/ })).toBeTruthy();
+    const digestBtn = screen.getByRole("button", { name: /Digest \(low\) \(1\)/ });
+    fireEvent.click(digestBtn);
+    expect(await screen.findByText("Source otx keeps failing")).toBeTruthy();
+    expect(screen.queryByText("Source spamhaus_drop keeps failing")).toBeNull();
+    // 已消化条目只留证,不给停用/观察两键(#1218 设计稿 §痛点3)
+    expect(screen.queryByRole("button", { name: "Disable" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Watch for/ })).toBeNull();
+    expect(screen.getByText(/already digested by the health round/)).toBeTruthy();
+  });
+
+  it("digest 条目裁掉后回需裁决 tab:主树计数与低危计数各自归位(裁完即消两 tab 共用)", async () => {
+    vi.mocked(getOpsItems).mockResolvedValue([mkItem(), DIGEST_ITEM]);
+    vi.mocked(decideOpsItem).mockResolvedValue({
+      item: "2026-12-10-item-aaaa000001", decision: "disable", status: "done",
+      executed: true, precedent: null, wake_at: null, already_done: false,
+    });
+    renderSection();
+    fireEvent.click(await screen.findByRole("button", { name: "Disable" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: /Needs ruling \(0\)/ })).toBeTruthy());
+    expect(screen.getByRole("button", { name: /Digest \(low\) \(1\)/ })).toBeTruthy();
+  });
+});
 
 describe("OpsPendingSection — #1218 ② watch 天数档位", () => {
   it("下拉选 30 天 → decide 带 { days: 30 },键与后果文案随档位", async () => {
