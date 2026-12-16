@@ -167,13 +167,15 @@ export default function OpsPendingSection({ onUnauthorized, onDecided }: {
         <div className="mt-3 rounded-md border border-zinc-800">
           <p className="px-3 py-6 text-center text-xs text-muted-foreground">
             {t(tab === "needs" ? "ops.pending.empty" : "ops.pending.digestEmpty")}
-            {/* 评审 P2-3:低危条目暂无出口(仍是 active,无裁决两键)——
-                一键归档归后端切片,此处先给一行提示防漏 */}
-            {tab === "digest" && (
-              <span className="mt-1 block">{t("ops.pending.digestEmptyHint")}</span>
-            )}
           </p>
         </div>
+      )}
+      {shown.length > 0 && tab === "digest" && (
+        <p className="mt-2 text-xs text-muted-foreground">
+          {/* 评审 P2-3:低危条目暂无出口(仍是 active,无裁决两键)——
+              一键归档归后端切片,此处先给一行提示防漏;有 entries 时才显 */}
+          {t("ops.pending.digestEmptyHint")}
+        </p>
       )}
       {shown.length > 0 && (
         <ul className="mt-3 divide-y divide-zinc-800 rounded-md border border-zinc-800">
