@@ -136,9 +136,9 @@ journalctl 读不到容器日志),落 `ops-cron.log` 一行「近 24h 流内 int
 N 条」(N=0 也报,与其他读数行同格式);非零时再落一行异常行。后端已随 #1187
 落日志(2026-12-16):批量流五条退路与全局 500 处理器在发 internal 出错终态时
 同点多写一行 `code":"internal` 结构化日志,该计数有效——grep 条数 = 近 24h
-真实 internal 事件数,非零读数即真实故障信号。计数含非流接口的未处理 500
-(main.py 全局 500 处理器同子串);排查时看行里有没有 `stream internal event`
-前缀区分。
+流内 internal 事件 + 非流接口未处理 500(main.py 全局 500 处理器同子串);
+ops 接口显式抛的 `ApiError(internal)` 不落日志、不计入;排查时看行里
+有没有 `stream internal event` 前缀区分。
 
 ### 派生文件写口(web-search.json / auth.json;#977)
 
