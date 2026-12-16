@@ -1005,7 +1005,9 @@ def test_upload_csv_field_over_131072_returns_400():
     resp = client.post("/api/upload/stream",
                        files={"file": ("big.csv", body, "text/csv")})
     assert resp.status_code == 400
-    assert "131072" in resp.text
+    # #1175 修批 P2:csv.Error 不止字段超长一种(裸 \r 的「未加引号字段
+    # 里有换行」),文案不带具体原因,免得用户照提示缩短字段仍解决不了。
+    assert "CSV could not be parsed" in resp.text
 
 
 def test_upload_first_cols_does_not_materialize_rows(monkeypatch):

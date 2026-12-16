@@ -1251,9 +1251,12 @@ def _upload_first_cols(text: str, filename: str | None) -> tuple[list[str], int]
                     continue
                 first_cols.append(key)
         except csv.Error:
+            # 不带原因的通用文案(#1175 修批 P2):csv.Error 既含字段超长
+            # 也含「未加引号字段里出现换行」(裸 \r 二进制体),指引缩短
+            # 字段解决不了后者。
             raise HTTPException(
-                400, f"CSV field exceeds {csv.field_size_limit()} character "
-                "limit") from None
+                400, "CSV could not be parsed: field too large or "
+                "malformed line") from None
     else:
         for line in text.strip().splitlines():
             line = line.strip()
