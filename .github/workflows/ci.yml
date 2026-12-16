@@ -124,8 +124,11 @@ jobs:
         run: |
           # 修批 P2-5:pip 包钉版(本机验证过的 26.11.16),不钉则上游发版即漂
           pip install vibium==26.11.16
-          # runner 镜像自带 chromium 所需系统库;vibium 只拉 Chrome for Testing
-          # (缓存命中时幂等快回)
+          # runner 镜像自带 chromium 的库不够 CFT157 起(run 49780173943 实红:
+          # Chrome instance exited);按 Playwright 对 ubuntu-24.04 的 chrome
+          # 依赖清单补齐,apt 幂等
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libnss3 libnspr4 libatk1.0-0t64 libatk-bridge2.0-0t64 libcups2t64 libdrm2 libxkbcommon0 libatspi2.0-0t64 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 libasound2t64 libpango-1.0-0 libcairo2 > /dev/null
           vibium install
           python ../scripts/contrast_scan.py
       - uses: actions/upload-artifact@v4
