@@ -977,9 +977,10 @@ def test_upload_txt_keeps_whole_line_regression():
 
 
 def test_upload_csv_line_with_nul_counts_invalid():
-    """#991 评审 P1 红绿:.csv 上传含 NUL 字节的行,标准库 csv.reader
-    对 NUL 抛 csv.Error(与 strict 无关),修复前接口 500;
-    修复后 200 且该行计入 invalid_lines(旧逗号硬切时代同为此口径)。"""
+    """.csv 上传含 NUL 字节的行:该行计入 invalid_lines、接口 200。
+    (2026-12-16 实测,#1175 收尾:本仓 venv Python 3.12 的 csv.reader
+    去掉 replace("\\0", "") 后本测试仍通过,不再抛 NUL 的 csv.Error;
+    测试保留的是「NUL 行计无效、不 500」这一行为口径。)"""
     import main
     from ipdb import load_db
     load_db()
@@ -993,6 +994,18 @@ def test_upload_csv_line_with_nul_counts_invalid():
     events = _parse_stream(r.text)
     done = [e for e in events if e["type"] == "done"][-1]
     assert done["invalid_lines"] == 1
+
+
+def test_upload_csv_field_over_131072_returns_400():
+    """#1175 红绿:单个 CSV 字段超过标准库字段上限(131072 字符)时
+    csv.reader 抛 csv.Error,修复前匿名上传接口 500;修复后回 400
+    并说明「CSV 单个字段超过 131072 字符」。"""
+    client = _client_ready()
+    body = ("a" * 140000 + ",x\n8.8.8.8\n").encode()
+    resp = client.post("/api/upload/stream",
+                       files={"file": ("big.csv", body, "text/csv")})
+    assert resp.status_code == 400
+    assert "131072" in resp.text
 
 
 def test_upload_csv_empty_first_column_nonempty_rest_counts_truncated():

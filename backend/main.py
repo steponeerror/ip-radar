@@ -1219,12 +1219,22 @@ def _upload_first_cols(text: str, filename: str | None) -> tuple[list[str], int]
     first_cols: list[str] = []
     csv_truncated_lines = 0
     if is_csv:
-        # #991 评审 P1、标准库 csv 对含 NUL 的行会抛 csv.Error——
-        # 解析前去掉 NUL,该行照常走无效行计数,不变成接口 500。
-        # (实测本仓 venv 的 Python 3.12 已不再抛 NUL 错,但 NUL 会混进键值;
-        # 去掉后行为与旧逗号硬切时代一致。)
+        # #991 评审 P1 引入;实测(#1175 收尾,2026-12-16,本仓 venv
+        # Python 3.12)去掉 replace("\0", "") 后 NUL 用例仍 200——csv.reader
+        # 已不再抛 NUL 错。去掉 NUL 仍保留:NUL 会混进键值,去掉后行为
+        # 与旧逗号硬切时代一致。
         csv_content = text.replace("\0", "")
-        for row in csv.reader(io.StringIO(csv_content)):
+        try:
+            rows = csv.reader(io.StringIO(csv_content))
+            # 物化异常到本函数:#1175 单字段超过 csv 标准库字段上限
+            # (131072 字符)时 csv.reader 抛 csv.Error,原先没人接,
+            # 匿名上传接口变 500;现在回 400 并说明上限。
+            rows = list(rows)
+        except csv.Error:
+            raise HTTPException(
+                400, f"CSV field exceeds {csv.field_size_limit()} character "
+                "limit") from None
+        for row in rows:
             if not row:
                 continue
             key = row[0].strip()
