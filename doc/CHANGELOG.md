@@ -4,6 +4,10 @@
 
 ## Unreleased
 
+### 变更 Changed
+
+- #1169:上游日更档的源(honeypot_fyi/mirage_feed/netapi_domains/reportedip/voipbl/greensnow/siberkapan/threatbook_aiagent/thespeedx)声明 `refresh_period_h = 24`,调度按声明周期一天一刷(原来一天两刷);没声明的源排期与 stale 判定口径不变。声明源的过期线抬到 2×声明周期,漏掉一整轮才标 stale。
+
 ### 修复 Fixed
 
   - **终审修批七小项(#1192,2026-12-16)**:`backfill_disjoint` 跳过 `.strkeys.` 键库目录(此前会被 `*.lmdb.*` glob 当普通 IP 库扫,`detect_disjoint` 对摘要键/JSON 值抛 ValueError 崩掉整个 backfill,#990 第二条);`retention_index_files` 惰性 import 失败补一行 warning(真缺依赖会永远不保温且零日志);threatfox ip harvest 日志 `rejected`(只数短行)改 `dropped=rows-accepted` + `short-row` 分项;`_stream_lookup` / `_finish_key_rows` docstring 补 `csv_truncated_lines`;注释写死的行号改函数名;封顶测试改跨天(删 `min(fails, 9999)` 后变异红);种子探测脚手架抽 `conftest.run_probe_under_seed` 共用、`eval` 改 `json.loads`。
