@@ -193,6 +193,24 @@ def _iter_rows(source, type_counts):
             type_counts[kt] += 1
 
 
+def _iter_staged(env):
+    """主库写完后按键序重扫暂存 env,逐行产出 (规范键, 证据 dict),给反查
+    索引当行来源(#992;键过滤同 iter_rows,只认 37 字节的证据行键)。
+    库键 = sha256(规范键) + NUL + 序号,序号就是收割顺序,所以同一规范
+    键的多行在这里相邻、先后不变;_revindex.build_entries「名次相同取
+    靠后一行」因此和吃收割顺序的列表时结果相同(urlhaus 429,118 行
+    实测:主库和反查索引逐字节相同)。只读游标 + 解码实测 urlhaus 约
+    1.0 秒(暂存文件刚写完,文件页还在内存里)。消费方
+    _revindex.classify_rows 会把它读成一个列表,所以这里的读事务在
+    _write_index 开子库写之前一定已经结束;n_keys 在此之前已取,不受影响。"""
+    with env.begin() as txn:
+        for k, v in txn.cursor():
+            if len(k) != 37 or k[32:33] != b"\x00":
+                continue
+            row = orjson.loads(v)
+            yield row["k"], row["e"]
+
+
 def _write_batches(env, rows) -> tuple[int, dict]:
     """把 (规范键, 证据 dict) 的可迭代对象写进暂存 env,可以是生成器
     (#992:边收边写,手里只留一批)。每事务最多 BATCH_ROWS 行;
@@ -396,6 +414,12 @@ def stage_keys(source) -> "StagedKeys | None":
     T5,此前这里静默),返回 None。
     不抛异常:此时 IP 库多半已经或即将提交成功,键库为空不该把整个源的
     刷新判失败(无证据≠清白,但这是「上游这版真没有键行」的情形)。
+    #992 边收边写:行由 _iter_rows 逐行产出、_write_batches 分批落盘,手里
+    只留一批;零行靠「先取第一行」判断,时点和日志不变。反查索引的行
+    不来自收割,而是主库写完后按键序重扫暂存(_iter_staged):同一规范
+    键的多行相邻、序号即收割顺序,索引结果不变(实测 urlhaus 429,118
+    行,主库与反查索引逐字节相同);多出的开销是走一遍只读游标加解码,
+    urlhaus 约 1.0 秒。
     """
     base = keys_base(source)
     # keys_meta 输入在入口取(#1002):三型签名单独一把尺
@@ -473,7 +497,7 @@ def stage_keys(source) -> "StagedKeys | None":
         if _revindex.reverse_index_enabled():        # 开关只在这一处判;关着连 classify_rows 都不跑
             try:
                 rev = _build_reverse_index(
-                    env, rows, getattr(source, "name", source))
+                    env, _iter_staged(env), getattr(source, "name", source))
             except BaseException:
                 # 建失败且连删都删不掉 → 整轮失败(异常向上)。暂存目录
                 # 跟着删(与「原始文件中途被换」的弃提交同律);取消 /
