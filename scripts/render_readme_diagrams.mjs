@@ -33,7 +33,10 @@ const OUT_DIR = process.env.IPRADAR_DIAGRAMS_OUT || path.join(ROOT, "assets", "d
 const CHECK = process.argv.includes("--check");
 
 // ── 计数装载(#1075 步骤 4)── 与 check_source_counts.py 同一事实源 ──────────
-const REQUIRED_COUNT_KEYS = ["public_total", "keyless_public", "keyed"];
+// 必查键与 COUNT_KEY_RE(:65)的占位符全集对齐(#1075 修批 P2-3):缺键 fail-loud,
+// 免得将来 SPEC 写 {registered} 被渲染成「undefined」还不报错。
+const REQUIRED_INT_KEYS = ["public_total", "keyless_public", "keyed"];
+const REQUIRED_ARRAY_KEYS = ["key_envs", "registered"];   // --json 里是名单数组,substCounts 取 .length
 
 function countsPathArgv() {
   const i = process.argv.indexOf("--counts");
@@ -54,7 +57,8 @@ function loadCounts() {
     console.error(`[readme-diagrams] RED — 计数取数失败(${cp ?? "check_source_counts --json"}): ${String(e.message).split("\n")[0]}`);
     process.exit(2);
   }
-  const missing = REQUIRED_COUNT_KEYS.filter((k) => !Number.isInteger(c[k]));
+  const missing = [...REQUIRED_INT_KEYS.filter((k) => !Number.isInteger(c[k])),
+    ...REQUIRED_ARRAY_KEYS.filter((k) => !Array.isArray(c[k]))];
   if (missing.length) {
     console.error(`[readme-diagrams] RED — 计数缺键或非整数: ${missing.join(", ")}(fail-loud,不填 0)`);
     process.exit(2);
