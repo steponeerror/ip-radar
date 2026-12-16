@@ -301,9 +301,14 @@ the drift-aware diff you'll need it for).
      `rebuild_lmdb()` instead of accumulating a full dict (accumulating pushed
      ip2proxy to a 686 MB RSS peak before the flag existed).
    - `download()` must treat a 200-OK but empty/unusable payload as failure —
-     an empty data file would make the next rebuild silently clear the source.
-     Validate content before the atomic write (model: abuseipdb's JSON
-     `data[].ipAddress` guard).
+     an error page would overwrite the raw data file, and from then on every
+     rebuild fails the zero-records guard (stuck on the old epoch while
+     `health()` reports fresh) and the first-ever build would commit an empty
+     DB. Validate content before the atomic write (model: abuseipdb's JSON
+     `data[].ipAddress` guard). This rule is enforced by
+     `backend/tests/source_infra/test_harvest_implies_download.py`; a source
+     that genuinely does not need its own `download()` registers in that
+     test's exemption table with a reason and a ticket number.
 
 You're done implementing when the file imports cleanly and `fields`/`name` are
 set — discovery will pick it up automatically on next load.
@@ -487,7 +492,8 @@ Most are enforced automatically:
   convention 3.
 - **Directory sources leaving stale files** from an older single-file layout →
   `_cleanup_legacy` pattern (archetypes §3c).
-- **A 200-OK empty payload** silently clearing a source on the next rebuild —
+- **A 200-OK error payload** overwriting the raw data file (later rebuilds
+  fail the zero-records guard, first-ever build can commit an empty DB) —
   validate before the atomic write (Phase 3 step 8).
 - **Filename ≠ `name`** — works but breaks house style; keep them identical.
 - **New source not discovered?** Almost always: the class lacks a `fields`

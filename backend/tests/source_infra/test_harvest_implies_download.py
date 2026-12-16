@@ -1,0 +1,185 @@
+"""契约门:自己写 harvest() 的 A 家族源必须自己写 download()(工单 #1068)。
+
+规则(加源技能文档 .pi/skills/add-intel-source/SKILL.md:303-306):覆写
+harvest() 的 Source 子类必须同时覆写 download(),把「状态 200 但内容不可用」
+当失败处理。PR #1060(NetAPI 源)漏了这条——规则只写在文档里靠人遵守。
+
+真实后果(2026-12-16 本地回环实测,#1068 任务书 §〇 修正 2):基类
+Source.download() 落盘前只拒空白体(_source_base.py _reject_blank),上游若
+回 200 加错误正文(HTML 404 页、GitHub 限流提示),整页会落盘覆盖原始数据
+文件;harvest() 对不认识的行是跳过,解析出 0 条。之后每次 rebuild 被零记录
+守卫拒绝(_lmdb.py:1486-1510)、库里停在旧版数据、任务进失败重试,health()
+按数据文件修改时间反而报「不陈旧」;该源第一次建库时会提交一个空库。
+原始证据(旧数据文件)在错误页落盘那一刻就丢了——这是本闸要防的事。
+
+补法:照 backend/ipdb/_sources/netapi.py:137-182 的写法,download() 下到
+``<数据文件>.dl`` 暂存,探到一行能解析的记录才替换正式文件。同样的写法还有
+honeypot_fyi.py:100、netapi_domains.py:95。确实不需要自己写 download() 的源,
+在本文件 EXEMPT 表登记,写一句理由并带票号。
+
+判据取宽口径(任务书 §七-1):A 家族(isinstance Source)登记源里 download
+还是基类函数对象的,一律要豁免——包括只覆写 rebuild() 不覆写 harvest() 的
+写法(caida_asorg 等 4 例),它们面对的是同一个下载问题。
+"""
+import re
+
+from ipdb._registry import sources
+from ipdb._source_base import Source
+
+# 公开读门快照做模块级别名(只读遍历,先例 test_feeds_manifest_sync.py:36)
+_sources = sources()
+
+_TICKET_RE = re.compile(r"#\d+")
+
+
+def _default_download_names(items) -> list[str]:
+    """A 家族里 download() 还是基类 Source.download 的源名,升序。"""
+    return sorted(
+        s.name for s in items
+        if isinstance(s, Source) and type(s).download is Source.download
+    )
+
+
+def _unexempted_names(items, exempt: dict[str, str]) -> list[str]:
+    """走默认下载、又不在豁免表里的源名,升序。"""
+    return [n for n in _default_download_names(items) if n not in exempt]
+
+
+# 豁免表:走基类默认下载的 A 家族源 → 理由。每条理由必须非空且带票号
+# (#数字):欠着的写跟进票,长期豁免写裁定它的那张票。
+EXEMPT: dict[str, str] = {
+    # 理由句式(#1068 任务书 §三步骤 2):<格式>;走基类下载,落盘前只拒
+    # 空白体,上游若回 200 加错误正文,会整页落盘、解析 0 条(本地实测);
+    # 旧版库数据由零记录守卫保住,但原始数据文件丢失、重建持续失败、
+    # health 报新鲜,首次构建会提交空库;补守卫见跟进票。补守卫票 = #1164。
+    "bruteforce": (
+        "明文行表,行首 # 是注释;走基类下载,落盘前只拒空白体,上游若回 200"
+        " 加错误正文,会整页落盘、解析 0 条(本地实测);旧版库数据由零记录守卫"
+        "保住,但原始数据文件丢失、重建持续失败、health 报新鲜,首次构建会提交"
+        "空库;补守卫见 #1164"
+    ),
+    "metowolf_iplist": (
+        "明文网段行表;走基类下载,落盘前只拒空白体,上游若回 200 加错误正文,"
+        "会整页落盘、解析 0 条(本地实测);旧版库数据由零记录守卫保住,但原始"
+        "数据文件丢失、重建持续失败、health 报新鲜,首次构建会提交空库;"
+        "补守卫见 #1164"
+    ),
+    "mirage_feed": (
+        "CSV,ip 列;走基类下载,落盘前只拒空白体,上游若回 200 加错误正文,"
+        "会整页落盘、解析 0 条(本地实测);旧版库数据由零记录守卫保住,但原始"
+        "数据文件丢失、重建持续失败、health 报新鲜,首次构建会提交空库;"
+        "补守卫见 #1164"
+    ),
+    "reportedip": (
+        "CSV,ip 列;走基类下载,落盘前只拒空白体,上游若回 200 加错误正文,"
+        "会整页落盘、解析 0 条(本地实测);旧版库数据由零记录守卫保住,但原始"
+        "数据文件丢失、重建持续失败、health 报新鲜,首次构建会提交空库;"
+        "补守卫见 #1164"
+    ),
+    "tweetfeed": (
+        "CSV,第 4 列是 ip;走基类下载,落盘前只拒空白体,上游若回 200 加错误"
+        "正文,会整页落盘、解析 0 条(本地实测);旧版库数据由零记录守卫保住,"
+        "但原始数据文件丢失、重建持续失败、health 报新鲜,首次构建会提交空库;"
+        "补守卫见 #1164"
+    ),
+}
+
+
+def test_default_download_sources_are_exempt() -> None:
+    """走基类默认下载的 A 家族源必须都在 EXEMPT 表里。"""
+    missing = _unexempted_names(_sources, EXEMPT)
+    assert not missing, (
+        f"{len(missing)} 个源覆写了 harvest()(或只覆写 rebuild())却仍走"
+        f"基类默认下载: {missing}。"
+        "基类 download() 落盘前只拒空白体,上游回 200 加错误正文会整页落盘、"
+        "解析 0 条。补法:在源类里覆写 download(),下到暂存文件、确认有一行"
+        "能解析再替换正式文件(先例 backend/ipdb/_sources/netapi.py:137-182);"
+        "确实不需要的,在本文件 EXEMPT 登记并写理由和票号。"
+    )
+
+
+def test_exempt_entries_are_registered_sources() -> None:
+    """豁免表条目必须指向真实存在的登记源(防改名后豁免失效成幽灵)。"""
+    registered = {s.name for s in _sources}
+    ghosts = sorted(set(EXEMPT) - registered)
+    assert not ghosts, (
+        f"豁免表里的源名不是已登记源: {ghosts}。"
+        f"源若已改名/退役,同步更新本文件的 EXEMPT 表。"
+    )
+
+
+def test_exempt_entries_still_use_default_download() -> None:
+    """豁免表条目必须仍然走默认下载;源已自己写了 download() 的条目要删。"""
+    defaults = set(_default_download_names(_sources))
+    # 未登记的名字由上一条测试报,这里跳过,避免一条变异红两遍刷屏。
+    registered = {s.name for s in _sources}
+    stale = sorted(
+        n for n in EXEMPT if n in registered and n not in defaults
+    )
+    assert not stale, (
+        f"豁免表里的源已不再走基类默认下载(自己写了 download() 或已不是"
+        f"A 家族): {stale}。把对应条目从 EXEMPT 表删掉。"
+    )
+
+
+def test_exempt_reasons_carry_text_and_ticket() -> None:
+    """每条豁免理由非空(去空白后)且带票号(#数字)。"""
+    bad = sorted(
+        n for n, reason in EXEMPT.items()
+        if not reason.strip() or not _TICKET_RE.search(reason)
+    )
+    assert not bad, (
+        f"豁免表条目理由缺失或没带票号(#数字): {bad}。"
+        "欠着的写跟进票,长期豁免写裁定它的那张票。"
+    )
+
+
+def test_predicate_on_synthetic_classes(tmp_path) -> None:
+    """判据本身灵不灵,用三个假源类现场证明(真源将来都补了 download()
+    之后,这条是判据仍生效的唯一证据)。"""
+    # 只覆写 harvest() → 走默认下载,必须出现在名单里。
+    class HarvestOnly(Source):
+        name = "synthetic_harvest_only"
+        category = "geo_asn"
+        url = "https://example.invalid/feed"
+        filename = "synthetic_harvest_only.txt"
+        fields = ("ip_range",)
+
+        def harvest(self):
+            yield from ()
+
+    # 在 HarvestOnly 之上再覆写 download() → 不出现在名单里。
+    class HarvestAndDownload(HarvestOnly):
+        name = "synthetic_harvest_and_download"
+
+        def download(self, token=None):
+            return None
+
+    # 只覆写 rebuild()、不覆写 harvest() → 宽判据也要查(任务书 §七-1)。
+    class RebuildOnly(Source):
+        name = "synthetic_rebuild_only"
+        category = "geo_asn"
+        url = "https://example.invalid/feed"
+        filename = "synthetic_rebuild_only.txt"
+        fields = ("ip_range",)
+
+        def rebuild(self, progress=None):
+            return 0
+
+    trio = [
+        HarvestOnly(data_dir=tmp_path),
+        HarvestAndDownload(data_dir=tmp_path),
+        RebuildOnly(data_dir=tmp_path),
+    ]
+    defaults = _default_download_names(trio)
+    assert defaults == ["synthetic_harvest_only", "synthetic_rebuild_only"], defaults
+
+    unexempted = _unexempted_names(trio, {})
+    assert unexempted == ["synthetic_harvest_only", "synthetic_rebuild_only"], (
+        unexempted
+    )
+
+    exempted = _unexempted_names(
+        trio, {"synthetic_harvest_only": "#1", "synthetic_rebuild_only": "#1"}
+    )
+    assert exempted == [], exempted

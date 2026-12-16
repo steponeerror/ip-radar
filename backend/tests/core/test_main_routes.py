@@ -157,6 +157,27 @@ class TestLookupResponseShape:
         assert resp.status_code == 400
         assert "500,000" in resp.json()["error"]["message"]
 
+    def test_stream_invalid_utf8_body_400(self):
+        """#1154 评审 P1:非 UTF-8 字节请求体 → 400(标准库 json.loads 抛
+        UnicodeDecodeError,不在 JSONDecodeError 里;orjson 时代同样回 400)。"""
+        resp = self.client.post(
+            "/api/query/stream",
+            content=b'{"ips": ["\xff"]}',
+            headers={"x-ipradar-client": "web"},
+        )
+        assert resp.status_code == 400
+        assert resp.json()["error"]["message"] == "Request body must be valid JSON"
+
+    def test_stream_deeply_nested_body_400(self):
+        """#1154 评审 P1:深嵌套 JSON → 400(标准库 json.loads 抛
+        RecursionError;orjson 时代抛 JSONDecodeError 回 400)。"""
+        resp = self.client.post(
+            "/api/query/stream",
+            content=b"[" * 2000,
+            headers={"x-ipradar-client": "web"},
+        )
+        assert resp.status_code == 400
+
     def test_stream_cidr_expands_to_rows(self):
         """CIDR input expands: /30 → 4 rows with contiguous idx, incl network+broadcast."""
         resp = self.client.post(
@@ -776,22 +797,24 @@ def test_upload_first_cols_utf8_sig_bom_decoded_away():
     lines = _decode_upload_lines(content)
     assert lines == ["8.8.8.8,comment", "1.1.1.1,other"]
     # P2 修正:断言走一遍解码 + 切列的真实产物,不再对手写列表调 expand_inputs
-    assert expand_inputs(_upload_first_cols(lines, "ips.csv")).invalid == 0
+    first_cols, truncated = _upload_first_cols(
+        content.decode("utf-8-sig"), "ips.csv")
+    assert expand_inputs(first_cols).invalid == 0 and truncated == 2
 
 
 def test_upload_first_cols_uppercase_csv_suffix_reads_first_column():
     """#1152-2:大写 .CSV 后缀同样走首列路径。"""
     from main import _upload_first_cols
     assert _upload_first_cols(
-        ["8.8.8.8,comment", "9.9.9.9,x"], "ips.CSV") == ["8.8.8.8", "9.9.9.9"]
+        "8.8.8.8,comment\n9.9.9.9,x", "ips.CSV") == (["8.8.8.8", "9.9.9.9"], 2)
     # 小写 .csv 与无后缀行为不变
-    assert _upload_first_cols(["8.8.8.8,c"], "ips.csv") == ["8.8.8.8"]
-    assert _upload_first_cols(["8.8.8.8,c"], "ips.txt") == ["8.8.8.8,c"]
+    assert _upload_first_cols("8.8.8.8,c", "ips.csv") == (["8.8.8.8"], 1)
+    assert _upload_first_cols("8.8.8.8,c", "ips.txt") == (["8.8.8.8,c"], 0)
 
 
 def test_upload_route_uppercase_csv_bom_first_key_accepted():
     """#1152-P2:路由级 —— 带 BOM 的大写 .CSV 上传,首键被接受(无效行数 0)。
-    覆盖 backend/main.py 路由里 _decode_upload_lines + _upload_first_cols 两处调用点。"""
+    覆盖 backend/main.py 路由里 _decode_upload_lines + _upload_first_cols 两处调用点(#991 合流后首列解析改走标准库 csv.reader)。"""
     client = _client_ready()
     content = "8.8.8.8,comment\n1.1.1.1,other\n".encode("utf-8-sig")
     resp = client.post("/api/upload/stream",
@@ -881,3 +904,127 @@ def test_get_lookup_classified_ip_details_is_list(tmp_path, monkeypatch):
     assert isinstance(det, list) and det[0]["source"] == "binarydefense"
     assert det[0]["verdict"] == "malicious"
     assert r.json()["classifications"]["blacklist"]["has_archive"] is False
+
+
+# ── #991 CSV 上传逗号截断:.csv 用 csv.reader 取首列,引号字段不截断 ──
+
+
+def _parse_stream(lines):
+    import orjson
+    return [orjson.loads(l) for l in lines.splitlines() if l.strip()]
+
+
+def test_upload_csv_quoted_comma_url_kept_whole():
+    """#991 红绿:.csv 上传带引号逗号 URL,首列按 CSV 规则解析,
+    键值不被逗号截断;余列非空的行计入 done.csv_truncated_lines。"""
+    import main
+    from ipdb import load_db
+    load_db()
+    body = '"https://example.com/a,b",extra\n8.8.8.8,comment\n'
+    with patch("ipdb._registry.db_loaded", return_value=True), \
+         patch.object(main._cold_gate, "coverage_building", return_value=False):
+        client = TestClient(main.app, headers=SAME_ORIGIN)
+        r = client.post("/api/upload/stream",
+                        files={"file": ("a.csv", body.encode(), "text/csv")})
+    assert r.status_code == 200
+    events = _parse_stream(r.text)
+    done = [e for e in events if e["type"] == "done"][-1]
+    rows = [e for e in events if e["type"] == "row"]
+    raws = [row["result"].get("raw") for row in rows]
+    ips = [row["result"].get("ip") for row in rows]
+    assert '"https://example.com/a,b"' not in raws
+    assert "https://example.com/a,b" in raws
+    assert "8.8.8.8" in ips
+    assert done["csv_truncated_lines"] == 2
+
+
+def test_upload_csv_no_extra_columns_omits_truncated_field():
+    """纯单列 .csv(引号字段也不带余列)不带 csv_truncated_lines 键,
+    与纯 IP 批次字节口径一致。"""
+    import main
+    from ipdb import load_db
+    load_db()
+    body = '"https://example.com/a,b"\n8.8.8.8\n'
+    with patch("ipdb._registry.db_loaded", return_value=True), \
+         patch.object(main._cold_gate, "coverage_building", return_value=False):
+        client = TestClient(main.app, headers=SAME_ORIGIN)
+        r = client.post("/api/upload/stream",
+                        files={"file": ("a.csv", body.encode(), "text/csv")})
+    assert r.status_code == 200
+    events = _parse_stream(r.text)
+    done = [e for e in events if e["type"] == "done"][-1]
+    assert "csv_truncated_lines" not in done
+    raws = [e["result"].get("raw") for e in events if e["type"] == "row"]
+    assert "https://example.com/a,b" in raws
+
+
+def test_upload_txt_keeps_whole_line_regression():
+    """非 .csv 文件整行一个键(含逗号),不受 CSV 首列逻辑影响。"""
+    import main
+    from ipdb import load_db
+    load_db()
+    with patch("ipdb._registry.db_loaded", return_value=True), \
+         patch.object(main._cold_gate, "coverage_building", return_value=False):
+        client = TestClient(main.app, headers=SAME_ORIGIN)
+        r = client.post("/api/upload/stream",
+                        files={"file": ("a.txt", b"https://example.com/a,b\n", "text/plain")})
+    assert r.status_code == 200
+    events = _parse_stream(r.text)
+    done = [e for e in events if e["type"] == "done"][-1]
+    assert "csv_truncated_lines" not in done
+    raws = [e["result"].get("raw") for e in events if e["type"] == "row"]
+    assert "https://example.com/a,b" in raws
+
+
+def test_upload_csv_line_with_nul_counts_invalid():
+    """#991 评审 P1 红绿:.csv 上传含 NUL 字节的行,标准库 csv.reader
+    对 NUL 抛 csv.Error(与 strict 无关),修复前接口 500;
+    修复后 200 且该行计入 invalid_lines(旧逗号硬切时代同为此口径)。"""
+    import main
+    from ipdb import load_db
+    load_db()
+    body = b"##\x00#\n"  # NUL 在行中,去掉后键 "###" 仍认不出 → 计无效行
+    with patch("ipdb._registry.db_loaded", return_value=True), \
+         patch.object(main._cold_gate, "coverage_building", return_value=False):
+        client = TestClient(main.app, headers=SAME_ORIGIN)
+        r = client.post("/api/upload/stream",
+                        files={"file": ("a.csv", body, "text/csv")})
+    assert r.status_code == 200
+    events = _parse_stream(r.text)
+    done = [e for e in events if e["type"] == "done"][-1]
+    assert done["invalid_lines"] == 1
+
+
+def test_upload_csv_empty_first_column_nonempty_rest_counts_truncated():
+    """#991 评审 P2-b 红绿:首列为空、余列非空的行,修复前整行跳过
+    也不计数;修复后计进 csv_truncated_lines,与手册口径一致。"""
+    import main
+    from ipdb import load_db
+    load_db()
+    body = ',comment\n8.8.8.8,x\n'
+    with patch("ipdb._registry.db_loaded", return_value=True), \
+         patch.object(main._cold_gate, "coverage_building", return_value=False):
+        client = TestClient(main.app, headers=SAME_ORIGIN)
+        r = client.post("/api/upload/stream",
+                        files={"file": ("a.csv", body.encode(), "text/csv")})
+    assert r.status_code == 200
+    events = _parse_stream(r.text)
+    done = [e for e in events if e["type"] == "done"][-1]
+    assert done["csv_truncated_lines"] == 2
+def test_anon_batch_route_does_not_use_orjson():
+    """#1154 / PYSEC-2026-4403(#1114 依赖体检):匿名批量查询路由的请求体
+    解析点(唯一不可信输入)必须用标准库 json.loads,不得引用 orjson
+    (防回退;其余 orjson.dumps 出口不在本断言范围)。"""
+    import ast
+    import inspect
+    import main
+    tree = ast.parse(inspect.getsource(main))
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            assert all(a.name != "orjson" for a in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            assert node.module != "orjson"
+        elif isinstance(node, ast.Name):
+            assert node.id != "orjson"
+        elif isinstance(node, ast.Attribute):
+            assert node.attr != "orjson"
