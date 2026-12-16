@@ -457,8 +457,11 @@ def _wait_ready(timeout=10.0):
     return idx
 
 
-def test_db_status_off_no_probe_thread(monkeypatch):
+def test_db_status_off_no_probe_thread(tmp_path, monkeypatch):
     monkeypatch.delenv("IP_RADAR_RESOLVER", raising=False)
+    # #1100 评论:本用例断言 last_round 为 None,前提是数据目录里没有
+    # 旧轮记录——用自己的空目录,不靠「此前没有用例往会话共享目录写过」
+    monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path))
     with TestClient(main.app) as client:
         resp = client.get("/api/db-status")
         assert resp.status_code == 200
