@@ -194,16 +194,20 @@ def _iter_rows(source, type_counts):
 
 
 def _write_batches(env, rows) -> tuple[int, dict]:
-    """把 [(规范键, 证据 dict), …] 写进暂存 env。每事务最多 BATCH_ROWS 行;
+    """把 (规范键, 证据 dict) 的可迭代对象写进暂存 env,可以是生成器
+    (#992:边收边写,手里只留一批)。每事务最多 BATCH_ROWS 行;
     lmdb.MapFullError → set_map_size(当前×2, 上限 2 GiB) 后重试同一批。
-    序号按「同一规范键内写入顺序」在成功事务后记账(失败事务回滚不污染)。
-    返回 (行数, 各键序号终值)。"""
+    每批先取成列表再进重试循环,重试不会回头再向源要行(同 _write_index
+    的 islice 写法)。序号按「同一规范键内写入顺序」在成功事务后记账
+    (失败事务回滚不污染)。返回 (行数, 各键序号终值)。序号表 seqs 仍随
+    不同规范键的个数增长(约 300 字节/键),本票不动。"""
     seqs: dict[str, int] = {}
     written = 0
-    i = 0
-    while i < len(rows):
-        batch = rows[i:i + BATCH_ROWS]
-        i += len(batch)
+    rows = iter(rows)
+    while True:
+        batch = list(itertools.islice(rows, BATCH_ROWS))
+        if not batch:
+            break
         while True:
             local: dict[str, int] = {}
             try:
@@ -451,7 +455,15 @@ def stage_keys(source) -> "StagedKeys | None":
     env = lmdb.open(str(staging), map_size=MAP_SIZE_START, subdir=True,
                     writemap=False, sync=False, metasync=False, max_dbs=1)
     try:
-        n_rows, _seqs = _write_batches(env, rows)
+        try:
+            n_rows, _seqs = _write_batches(env, itertools.chain([first], rows))
+        except BaseException:
+            # #992:边收边写之后,非法键会在写了几批之后才抛(改前在收行
+            # 循环里、开库之前就抛,不留暂存)。写库这一步出了任何错都删
+            # 暂存再原样抛,同下面建索引失败那段;不删的话半截暂存要等
+            # 下次重建入口的 cleanup_stale 才清。
+            shutil.rmtree(staging, ignore_errors=True)
+            raise
         env.sync(True)
         # 行数必须在开子库之前取:开子库会让主库多一条键 = 子库名的登记
         # 记录,.count 取的就是这个数,所以 n_keys 要先取(实测 1,000 行
