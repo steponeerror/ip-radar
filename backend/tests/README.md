@@ -14,8 +14,9 @@ python -m pytest tests/core -q
 
 CI 从 #557/#614 起,把 `tests/core` 放在**一个进程里整目录合跑并挡门**
 (`.github/workflows/ci.yml` 的 "Tests — core/ whole-dir (#557)" 步骤,命令
-`python -m pytest tests/core -q`);逐文件各起进程的跑法只在 `backend_reference`
-档,`continue-on-error`,**参考不挡门**。所以「单跑绿」只是排查参考,
+`python -m pytest tests/core -q`);逐文件各起进程的跑法只在夜间参考跑
+`.github/workflows/backend-reference.yml`(#1172 起:每天一次 + 手动触发,
+不挡合并),**参考不挡门**。所以「单跑绿」只是排查参考,
 「整目录一个进程绿」才是挡门标准(The whole-dir single-process run is the
 gate; per-file runs are reference only)。
 
@@ -30,7 +31,7 @@ core 里多个测试文件在同一条 Python 进程里前后脚跑:注册表、
 > 不指望别的测试文件先替自己建好状态;自己要的状态自己建。
 > (Build your own state; never assume another test file already set it up.)
 
-- 正例:`backend/tests/conftest.py:96` 的 `tiny_db` 夹具——要库就在
+- 正例:`backend/tests/conftest.py` 的 `tiny_db` 夹具——要库就在
   `tmp_path` 里自己 rebuild 一个最小 LMDB,并经正门 `install_sources` 装上。
 - 反例(案底):`backend/tests/core/test_main_routes.py:63` 的 `setup_class`
   旧写法在装配期裸 `load_db()`,吃的是「环境碰巧是什么」;#604 的偶红
@@ -55,25 +56,36 @@ core 里多个测试文件在同一条 Python 进程里前后脚跑:注册表、
 
 ### 3. 不往真数据目录写
 
-> 要数据目录的测试用 `tmp_path`,或显式设 `IP_RADAR_DATA_DIR`;不设时
-> conftest 顶部会兜底到临时目录(#909;注册表路径在 ipdb 导入期冻结,
-> 兜底必须早于任何 ipdb import)。(Never write the real
-> `<backend>/data`: use `tmp_path` or set `IP_RADAR_DATA_DIR` explicitly.)
+> 要数据目录的测试用 `tmp_path`。测试进程里 `IP_RADAR_DATA_DIR` 一律被
+> conftest 顶部覆盖为临时目录(#909/#1151;注册表路径在 ipdb 导入期冻结,
+> 兜底必须早于任何 ipdb import;显式 `IP_RADAR_ACCEPT_REAL_DATA=1` 才放行
+> 环境值并告警)。会话前后 conftest 还会清点比对真数据目录,任何测试写了
+> 它,当次会话以 ERROR 红并点名文件(#1151)。显式
+> `IP_RADAR_ACCEPT_REAL_DATA=1` 且数据目录指向真目录时,跑全量按设计必红
+> ——这正是清点比对要抓的行为,运行记录文件不在豁免之列。(Never write the real
+> `<backend>/data`: use `tmp_path`; the test process always gets a temp
+> `IP_RADAR_DATA_DIR`, and a session-wide inventory check fails the run
+> if the real dir changes.)
 
-- 正例:`backend/tests/conftest.py:96-110`(`tiny_db` 显式把
+- 正例:`backend/tests/conftest.py` 的 `tiny_db`(显式把
   `IP_RADAR_DATA_DIR` setenv 到 `tmp_path`);确需真数据的用例先例是
-  `tests/core/test_eval_cli_json.py:63`(`:69` 读显式声明的数据目录,
-  `:105-108` 同一判据做 skip)。
+  `tests/core/test_eval_cli_json.py:59`(`:69` 读显式声明的数据目录,
+  `:106-:109` 同一判据做 skip)。
 - 反例(案底):`test_main_routes.py:63-66`——ambient env 未设时真读/
   自愈写真 `backend/data`(#606 取证 data_writes.md 写者表)。
 
 ## conftest 兜底规则(各一句)
 
-- `backend/tests/conftest.py` 模块顶部(修批 P2-5 改实口径):整个测试
-  进程里 `IP_RADAR_DATA_DIR` 未设时,兜底指到 pytest 临时目录——注册表
+- `backend/tests/conftest.py` 模块顶部(修批 P2-5 改实口径,#1151 收紧):
+  整个测试进程里 `IP_RADAR_DATA_DIR` 一律覆盖为临时目录,启动 pytest 前
+  设的值只在显式 `IP_RADAR_ACCEPT_REAL_DATA=1` 时被尊重(并告警)——注册表
   源路径在 ipdb 导入期一次性冻结,兜底必须在任何 ipdb import 之前生效
-  (#909),无告警;生产的「未设回落 `<backend>/data`」在测试进程里
-  不可达。
+  (#909);生产的「未设回落 `<backend>/data`」在测试进程里不可达。
+- `backend/tests/conftest.py` `_real_data_dir_inventory_check`(会话级
+  autouse,#1151):会话开始(`pytest_sessionstart`)前后各清点一遍被盯
+  目录(环境预设的真目录、本检出 `<backend>/data`、#999 两条门向上找到
+  的目录),有新增/删除/改动就红并点名文件;只跳过 `lock.mdb`(只读打开
+  LMDB 也会新建它)。本机真服务在跑时也会红,红文里有分辨提示。
 - `backend/tests/conftest.py` `_default_data_dirs_off_real_checkout`
   (会话级 autouse):`IP_RADAR_AUTH_DB` 未设时兜底指到 pytest 临时目录
   并告警一次(lifespan 运行期才落点,不涉导入期冻结,session 级够用)。

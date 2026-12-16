@@ -65,6 +65,16 @@ class TestThreatFoxParseRow:
         assert src.parse_row(["1", "2"]) is None
         assert src.parse_row(["1", "2", "3"]) is None
 
+    def test_parse_row_ip_port_short_row_returns_none(self, tmp_path):
+        # #993:4–5 列 ip:port 行须返回 None(改前 _fields 裸下标 row[4]/[5]
+        # IndexError,带掉整个 IP 重建);守卫线与 harvest_keys 的 <6 对齐。
+        src = _make_source(tmp_path)
+        assert src.parse_row(
+            ["2026-01-01T00:00:00z", "id123", "1.2.3.4:443", "ip:port"]) is None
+        assert src.parse_row(
+            ["2026-01-01T00:00:00z", "id123", "1.2.3.4:443", "ip:port",
+             "extra"]) is None
+
 
 class TestThreatFoxDownloadUnzips:
     def test_download_extracts_inner_csv_from_zip(self, tmp_path, monkeypatch):
@@ -380,3 +390,29 @@ def test_harvest_multicomma_tags_kept_whole(tmp_path):
     rec = s.query("203.0.113.9")[0]
     assert rec["tags"] == ["Cloudflare", "GIF", "PHP", "webshell", "WordPress"]
     assert not rec.get("last_seen")          # 上游该行本就空;不被挤位
+
+
+def test_harvest_ip_logs_dropped_and_short_row(tmp_path, caplog):
+    # #1198 E:ip 遍聚合日志的 dropped / short-row 两个字段此前无测试断言。
+    # 夹具混入一条不足 6 列的 ip:port 短行:dropped = rows - accepted,
+    # short-row 是其中分项;注释掉 harvest 里的短行判断本条会红。
+    import logging
+    import re
+
+    from ipdb._sources.threatfox import ThreatFoxSource
+
+    lines = ["#hdr"] * 9 + [
+        '"2026-01-01","ip","1.2.3.4:80","ip:port","botnet_cc","win.vidar","","","2026-01-01","85",',
+        '"2026-01-02","id9","5.6.7.8:443","ip:port"',  # 4 列短行(#993 守卫线)
+    ]
+    (tmp_path / "threatfox.csv").write_text("\n".join(lines) + "\n")
+    s = ThreatFoxSource(data_dir=tmp_path)
+    s._path = tmp_path / "threatfox.csv"
+    with caplog.at_level(logging.INFO, logger="ipdb._sources.threatfox"):
+        s.rebuild()
+    recs = [r for r in caplog.records
+            if r.getMessage().startswith("threatfox ip harvest:")]
+    assert recs, "ip 遍缺聚合日志行"
+    msg = recs[-1].getMessage()
+    # rows=2(表头 9 行已 skip)、accepted=1、dropped=1(那条短行)、short-row=1
+    assert re.search(r"rows=2 accepted=1 dropped=1 short-row=1$", msg), msg

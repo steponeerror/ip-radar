@@ -346,4 +346,4 @@ def test_threatfox_keys_short_row_counted_not_raised(tmp_path, caplog):
     infos = [r.getMessage() for r in caplog.records
              if r.name == "ipdb._sources.threatfox"
              and "keys harvest" in r.getMessage()]
-    assert any("rejected=1" in m and "short-row=1" in m for m in infos)
+    assert any("dropped=1" in m and "short-row=1" in m for m in infos)  # #1198 P1:E 改名后 threatfox keys 日志字段是 dropped

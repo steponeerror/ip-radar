@@ -509,3 +509,93 @@ def test_key_env_evicts_old_epochs_of_same_base(tmp_path):
         assert remaining == [str(_db.env_dir(base, epoch1))]
     finally:
         _strkeys._KEY_ENVS.clear()
+
+
+# ── #992 边收边写(stage_keys 不再把全部键行攒进内存)────────────
+
+def _big_fake_rows(n, evidence_pad):
+    """产 n 行的生成器,每行证据里带 evidence_pad 字符的填充串
+    (≈2 KiB)。每行的串各自独立分配——共享一个串对象的话
+    tracemalloc 只记一份,量不出收行列表的真实占用。"""
+    for i in range(n):
+        yield (f"k{i:06d}.example",
+               _Ev({"classification_type": "malicious",
+                    "blob": f"{i:06d}" + "x" * (evidence_pad - 6)}))
+
+
+class _LazySrc(_FakeSrc):
+    """harvest_keys 逐行产出的源桩(同真实源),行不预攒成列表——
+    否则行内存发生在 tracemalloc.start() 之前,量不到。"""
+
+    def __init__(self, data_dir, gen):
+        self._gen = gen
+        self._data_dir = Path(data_dir)
+        self._path = self._data_dir / self.filename
+        self._path.write_text("1.2.3.4\n")
+        self.rows = ()
+
+    def harvest_keys(self):
+        yield from self._gen
+
+
+_HEAP_PROBE_CHILD = r"""
+import sys, tempfile, tracemalloc
+sys.path.insert(0, sys.argv[1])
+import test_strkeys as t
+
+tmp = tempfile.mkdtemp(dir=sys.argv[2])
+t._strkeys.BATCH_ROWS = 2_000
+tracemalloc.start()
+assert tracemalloc.is_tracing()  # 防未来有人删 start:没 start 时峰值恒 0 会假绿
+try:
+    src = t._LazySrc(tmp, t._big_fake_rows(20_000, 2048))
+    staged = t._strkeys.stage_keys(src)
+    peak = tracemalloc.get_traced_memory()[1]
+finally:
+    tracemalloc.stop()
+assert staged is not None and staged.n_rows == 20_000
+print(f"{peak / 1048576:.2f}")
+"""
+
+
+def test_stage_keys_heap_peak_bounded_with_streaming(tmp_path):
+    """#992:stage_keys 期间 tracemalloc 堆峰值不随行数线性增长。
+
+    20,000 行 × ≈2 KiB 证据、批 2,000:改前收行列表整张在手,
+    实测 46.4 MiB;边收边写后手里只留一批。界线 24 MiB 不动。
+
+    量法(#1223):峰值在干净子进程里量。tracemalloc 量的是本进程
+    堆峰,xdist 同 worker 前面测试的前置负载会把读数抬高——CI 三次
+    读数 25.8 / 61.5 / 84.0 MiB(2026-12-16),同进程量出来抖过界线;
+    干净进程单跑稳定 19.5 MiB ×3,子进程隔离后与前置负载解耦,
+    界线不必放宽。子进程跑法先例:test_eval_cli_json.py
+    (subprocess.run + sys.executable + cwd=backend)。"""
+    import os
+    import subprocess
+    import sys
+
+    backend_dir = Path(__file__).resolve().parents[2]
+    core_dir = str(Path(__file__).resolve().parent)
+    proc = subprocess.run(
+        [sys.executable, "-c", _HEAP_PROBE_CHILD, core_dir, str(tmp_path)],
+        cwd=str(backend_dir), capture_output=True, text=True, timeout=120,
+        env=os.environ.copy())
+    assert proc.returncode == 0, proc.stderr[-2000:]
+    peak_mib = float(proc.stdout.strip().splitlines()[-1])
+    assert peak_mib < 24, f"heap peak {peak_mib:.1f} MiB >= 24"
+
+
+def test_invalid_key_in_later_batch_raises_and_drops_staging(
+        tmp_path, monkeypatch):
+    """#992:非法键在第 N 批之后才抛(改前在收行循环、开库之前抛)。
+    抛错后暂存目录必须已删,不留半截 .new.<pid>。"""
+    def rows():
+        yield from _big_fake_rows(5_000, 64)
+        yield ("a\x00b", _Ev({}))          # 非法键:第 3 批(批 2,000)中途
+    src = _LazySrc(tmp_path, rows())
+    monkeypatch.setattr(_strkeys, "BATCH_ROWS", 2_000)
+    base = _strkeys.keys_base(src)
+    with pytest.raises(ValueError):
+        _strkeys.stage_keys(src)
+    leftovers = [p.name for p in base.parent.glob("*.new.*")]
+    assert leftovers == [], f"staging left behind: {leftovers}"

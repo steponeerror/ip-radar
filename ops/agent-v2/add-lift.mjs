@@ -4,8 +4,9 @@
 //
 // 语义(用户裁决 2026-11-21 #375:自动化件移出仓;Q4 手动流程保留 runLift+三门):
 //   lift(全在沙箱分支上,一次 commit):
-//      文档三件(README 源数+1 双语、MANUAL 计数+附录源表行 双语、CHANGELOG feed-add 条目,
-//      数据取轮 a2-dossier.json)→ 基准重冻(11-18 判例 b9f9dc19 正路:gen-universe.mjs
+//      文档计数与源表(#1075 步骤 6 起单源化:MANUAL 附录源表行双语 + scripts/check_source_counts.py
+//      --fix 全仓计数同步(原四个 bump* +1 退役),残留行文/图字计数红时开人手清单;CHANGELOG
+//      feed-add 条目,数据取轮 a2-dossier.json)→ 基准重冻(11-18 判例 b9f9dc19 正路:gen-universe.mjs
 //      与 rrsi gen-split.mjs 解冻→重生成→复冻,种子不变;测试钉同步)→ 基准说明纯数字同步
 //      (#440 4b:gen-split 缺省席位/用法文案 + rrsi.json _doc 首句题数;人工项=首句之后
 //      粒度/理由句与核对日期,见提醒日志)→ roster 钉同步
@@ -45,29 +46,6 @@ const sub1 = (text, re, build, what) => {
   return String(text).replace(g, (...a) => build(...a));
 };
 
-export function bumpReadmeCount(text) {
-  return sub1(text, /(Pull )(\d+)( public sources)/, (m, a, n, b) => `${a}${Number(n) + 1}${b}`, "README 源数口径行");
-}
-export function bumpReadmeZhCount(text) {
-  return sub1(text, /(把 )(\d+)( 个公开情报源搬回家)/, (m, a, n, b) => `${a}${Number(n) + 1}${b}`, "README.zh 源数口径行");
-}
-export function bumpManualCounts(text, { keyless }) {
-  return sub1(text, /(keyless feed \()(\d+)( of the )(\d+)( sources\))/,
-    (m, a, n1, b, n2, c) => `${a}${Number(n1) + (keyless ? 1 : 0)}${b}${Number(n2) + 1}${c}`, "MANUAL 首启计数");
-}
-export function bumpManualImageAlt(text) {
-  return sub1(text, /(\d+)( sources \()(\d+)( public \+ 1 private honeypot\))/,
-    (m, n1, a, n2, b) => `${Number(n1) + 1}${a}${Number(n2) + 1}${b}`, "MANUAL 截图 alt 计数");
-}
-export function bumpManualZhCounts(text, { keyless }) {
-  const t = sub1(text, /(（)(\d+)( 个源中的 )(\d+)( 个）)/,
-    (m, a, n1, b, n2, c) => `${a}${Number(n1) + 1}${b}${Number(n2) + (keyless ? 1 : 0)}${c}`, "MANUAL.zh 首启计数");
-  return sub1(t, /(\d+)( 源（)(\d+)( 公开 \+ 1 私有蜜罐）)/,
-    // 括号全角:frost 面改版(e6e2ac96 文档同步)把 MANUAL.zh-CN 截图 alt 的计数括号从
-    // 半角「源(70 公开 + 1 私有蜜罐)」改成全角「源（70 公开 + 1 私有蜜罐）」,钉随全角
-    (m, n1, a, n2, b) => `${Number(n1) + 1}${a}${Number(n2) + 1}${b}`, "MANUAL.zh 截图 alt 计数");
-}
-
 // 手册附录源表行(2026-12-07 README 重构前在两份 README「数据源与致谢」节):插进 category 对应
 // 的三级节表尾(节内最后一行 | 行之后;节缺席=红)
 export const MANUAL_SOURCE_SECTION_OF = Object.freeze({ threat: "Threat Reputation", geo_asn: "Geo & ASN", asset: "Network Assets" });
@@ -76,10 +54,14 @@ export function insertSourceRow(text, sectionTitle, row) {
   const lines = String(text).split("\n");
   const h = lines.findIndex((l) => l.trim() === `### ${sectionTitle}`);
   if (h < 0) throw new Error(`源表节缺席:### ${sectionTitle}`);
+  const stem = row.split("|")[1]?.trim();   // 首格=源名;已在节内 = 重跑不重复插(#1075 修批 P1-2)
   let last = -1;
   for (let i = h + 1; i < lines.length; i++) {
     if (lines[i].startsWith("###")) break;
-    if (lines[i].startsWith("|")) last = i;
+    if (lines[i].startsWith("|")) {
+      if (stem && lines[i].split("|")[1]?.trim() === stem) return String(text);
+      last = i;
+    }
   }
   if (last < 0) throw new Error(`源表节 ### ${sectionTitle} 无表格行`);
   lines.splice(last + 1, 0, row);
@@ -283,77 +265,33 @@ class LiftError extends Error {
   constructor(step, message) { super(message); this.step = step; }
 }
 
-// ── lift 主链(沙箱分支上;每步 throw LiftError → 失败路径)──
-export async function runLift({ sandbox, roundDir, fleetRoot, devRoot, python, source, roundId, log, exec = execFileP, now = new Date() }) {
-  const tag = `${now.toISOString().slice(0, 10)}`;
-  // 1. 交接单(数据真源)
-  const dossier = readJsonIf(path.join(roundDir, "a2-dossier.json"))?.dossier;
-  if (!dossier?.name || !dossier?.url) throw new LiftError("dossier", "a2-dossier.json 缺席或形状坏(dossier.name/url 缺)");
-  const stats9 = readJsonIf(path.join(roundDir, "09-budget.json"))?.readings;
-  const stem = roundStemOf(roundDir);
-  if (!stem) throw new LiftError("dossier", "a3-implement.json 缺 stem 或形状坏(registry 名真源;卡 id≠registry 名时不可用卡 id 代替)");
-  // 2. roster diff:沙箱相对基线(fleet 检出=origin/master 内容)恰增一源(=轮 stem)
+// ── 重冻链(runLift 第 4、4b 步与第 5 步的 rrsi 两钉;#1075 步骤 5 抽出)──
+// refreezeBench = 解冻→gen-universe→复冻→gen-split→复冻 + 基准说明纯数字同步(4b)+
+// rrsi 两处测试钉同步。与 runLift 的分工:它自己跑 rosterDump 取 roster、自己从
+// exam-rules.json 取免考面,席位数走 heldoutSeatsFor(examN)(形状律单源),heldout 参数可
+// 覆盖(免考重裁场次席位是人裁;runLift 不传=形状律缺省)。加源才有的语义不在此:发现冒烟钉
+// (bumpDiscoverySmokePin 要 source 名)、metadata 快照行(insertSnapshotRow 要新源
+// category/reliability)、EFU 清单行数钉(清单行由人补)——仍在 runLift 第 5/5b 步。
+// 函数体逐字节搬入未重构(本文件头注先例);refreeze.mjs(CLI 入口)与本函数共用。
+export async function refreezeBench({ sandbox, python, log, exec = execFileP, tag = new Date().toISOString().slice(0, 10), heldout = null }) {
   const rosterDump = async (backendDir) => (await exec(python, ["-m", "ipdb._registry", "--roster"], { cwd: backendDir, timeout: 120_000, maxBuffer: 16 * 1024 * 1024 })).stdout;
-  const baseRows = parseRoster(await rosterDump(path.join(fleetRoot, "backend")));
   const newRows = parseRoster(await rosterDump(path.join(sandbox, "backend")));
-  const baseNames = new Set(baseRows.map((r) => r.name));
-  const added = newRows.filter((r) => !baseNames.has(r.name));
-  if (added.length !== 1 || added[0].name !== stem)
-    throw new LiftError("roster-diff", `沙箱 roster 增员异常:期望恰轮 stem [${stem}](卡 ${source}),实 [${added.map((r) => r.name).join(",")}]`);
-  const rosterTotal = { before: baseRows.length, after: newRows.length };
-  // 新源 category/reliability(快照行与手册附录源表节的数据源)
-  const meta = JSON.parse((await exec(python, ["-c",
-    "import json,ipdb._registry as r,ipdb._merge as m;print(json.dumps({'category':r.SOURCE_CATEGORIES.get('%s'),'reliability':m.SOURCE_RELIABILITY.get('%s')}))".replace(/%s/g, stem)],
-    { cwd: path.join(sandbox, "backend"), timeout: 60_000, maxBuffer: 1024 * 1024 })).stdout);
-  if (meta.category == null || meta.reliability == null)
-    throw new LiftError("roster-diff", `新源 ${stem} 缺 category/reliability 声明(SOURCE_CATEGORIES/SOURCE_RELIABILITY)`);
-  const keyed = JSON.parse(fs.readFileSync(path.join(sandbox, "ops", "agent-v2", "bench", "add-domain", "keyless-rules.json"), "utf8"))
-    .keyless.some((e) => e.name === stem);
-  // 2b. 探测清单预检(#456):新源必须已在 ops/pipeline-core/feeds.txt 或测试文件的豁免表里。放在动任何文件
-  //     之前——红时沙箱原样未动,补好清单行重跑本脚本即可(第 3 步起不可重跑:计数钉会再加一次)。
-  //     不造清单行:交接单 dossier.url 不一定是真实数据端点(确认页/列表页),多端点源要人选代表。
-  try {
-    await exec(python, ["-m", "pytest", "tests/source_infra/test_feeds_manifest_sync.py", "-q", "-p", "no:cacheprovider"],
-      { cwd: path.join(sandbox, "backend"), timeout: 5 * 60_000, maxBuffer: 16 * 1024 * 1024 });
-  } catch (e) {
-    throw new LiftError("feeds-manifest", `新源 ${stem} 不在探测清单 ${FEEDS_MANIFEST},也不在豁免表。补法:读该源 download() 取匿名可取的`
-      + `真实数据端点,在清单加一行「<URL> # ${stem}」(匿名探不到就在 backend/tests/source_infra/test_feeds_manifest_sync.py 的豁免表登记并写原因),`
-      + `然后重跑 add-lift。检查尾 30 行:\n${tailOf(`${e.stdout ?? ""}\n${e.stderr ?? ""}`, 30)}`);
-  }
-  // 3. 文档三件
-  const edit = (rel, fn, what) => {
-    applyEdit(path.join(sandbox, rel), fn); // 落盘次序单源:fn 先算完才写,抛错=不写(applyEdit)
-    log(`[lift] ${what}: ${rel}`);
-  };
-  const contributes = clip(dossier.format, 90); // 只写格式,与其他行一致(#437:原来源尾注带退役词「fleet-lifted」,手动 lift 没有可写的来源标签)
-  const provider = dossier.name;
-  const row = `| ${stem} | [${provider}](${dossier.url}) | ${contributes} | |`;
-  edit("README.md", (t) => bumpReadmeCount(t), "README 源数");
-  edit("README.zh-CN.md", (t) => bumpReadmeZhCount(t), "README.zh 源数");
-  edit("doc/MANUAL.md", (t) => insertSourceRow(bumpManualImageAlt(bumpManualCounts(t, { keyless: !keyed })), MANUAL_SOURCE_SECTION_OF[added[0].category] ?? "Threat Reputation", row), "MANUAL 计数+附录源表行");
-  edit("doc/MANUAL.zh-CN.md", (t) => insertSourceRow(bumpManualZhCounts(t, { keyless: !keyed }), MANUAL_SOURCE_ZH_SECTION_OF[added[0].category] ?? "威胁信誉", row), "MANUAL.zh 计数+附录源表行");
-  const entries = changelogEntries({ source: stem, dossier, roundId, stats: { model_calls: stats9?.model_calls ?? 0, totalTokens: envelopeUsage(roundDir).totalTokens, cost: envelopeUsage(roundDir).cost, wall_s: stats9?.wall_s ?? 0 } });
-  edit("doc/CHANGELOG.md", (t) => {
-    const i = t.indexOf("### 新增 Added");
-    if (i < 0) throw new LiftError("docs", "CHANGELOG 缺 ### 新增 Added 节");
-    const j = t.indexOf("\n", i) + 1;
-    return `${t.slice(0, j)}\n${entries.zh}\n${entries.en}\n${t.slice(j)}`;
-  }, "CHANGELOG feed-add 条目");
-  // 4. 基准重冻(11-18 判例正路:解冻→重生成→复冻,种子不变)
+  const rosterTotalAfter = newRows.length;
+  // 4. 基准重冻(同 runLift 原第 4 步逐字节搬入;11-18 判例正路:解冻→重生成→复冻,种子不变)
   const uniPath = path.join(sandbox, "ops", "agent-v2", "bench", "add-domain", "data", "universe.jsonl");
   const uniBefore = readJsonlMeta(uniPath);
   setFrozenFlag(uniPath, false);
   await exec("node", ["bench/add-domain/gen-universe.mjs", "--python", python], { cwd: path.join(sandbox, "ops", "agent-v2"), timeout: 180_000, maxBuffer: 8 * 1024 * 1024 });
   setFrozenFlag(uniPath, true);
   const uniAfter = readJsonlMeta(uniPath);
-  if (uniAfter.rosterTotal !== rosterTotal.after) throw new LiftError("refreeze", `universe meta rosterTotal ${uniAfter.rosterTotal} ≠ 沙箱 roster ${rosterTotal.after}`);
+  if (uniAfter.rosterTotal !== rosterTotalAfter) throw new LiftError("refreeze", `universe meta rosterTotal ${uniAfter.rosterTotal} ≠ 沙箱 roster ${rosterTotalAfter}`);
   const splitPath = path.join(sandbox, "ops", "agent-v2", "bench", "rrsi-domain", "data", "split.jsonl");
   const dumpFile = path.join(sandbox, "ops", "agent-v2", "bench", "rrsi-domain", "data", ".fleet-roster-dump.txt");
   fs.writeFileSync(dumpFile, await rosterDump(path.join(sandbox, "backend")));
   const exempt = JSON.parse(fs.readFileSync(path.join(sandbox, "ops", "agent-v2", "bench", "exam-rules.json"), "utf8"))
     .exempt.map((e) => e.name);
   const examN = newRows.length - exempt.length;
-  const seats = heldoutSeatsFor(examN);
+  const seats = heldout ?? heldoutSeatsFor(examN);
   const splitBefore = readJsonlMeta(splitPath);
   setFrozenFlag(splitPath, false);
   await exec("node", ["bench/rrsi-domain/gen-split.mjs", "--roster-file", dumpFile, "--evolve", String(examN - seats), "--heldout", String(seats)],
@@ -381,9 +319,125 @@ export async function runLift({ sandbox, roundDir, fleetRoot, devRoot, python, s
   log(`[lift] gen-split 缺省席位同步: ${genRel}`);
   log(`[lift] rrsi.json 说明首句题数同步: ${docRel}`);
   log("[lift] 人工项:rrsi.json _doc 首句之后粒度和理由句请人工核对,首句里的核对日期也要核过再改(#440)");
-  // 5. 测试钉 + roster 快照同步
+  // 5(节选). rrsi 两处测试钉同步(发现冒烟钉与 metadata 快照行是加源才有的语义,在 runLift)
+  const edit = (rel, fn, what) => {
+    applyEdit(path.join(sandbox, rel), fn); // 落盘次序单源:fn 先算完才写,抛错=不写(applyEdit)
+    log(`[lift] ${what}: ${rel}`);
+  };
   edit("ops/agent-v2/tests/rrsi-split.test.mjs", (t) => syncRrsiSplitPins(t, { evolve: splitAfter.evolve, heldout: splitAfter.heldout, total: splitAfter.total, rosterTotal: splitAfter.rosterTotal, exempt: splitAfter.exemptTotal, tag }), "rrsi-split 钉同步");
   edit("ops/agent-v2/tests/rrsi-domain.test.mjs", (t) => syncRrsiDomainPin(t, { total: splitAfter.total, tag }), "rrsi-domain 针数钉");
+  return { rosterTotalAfter, uniBefore, uniAfter, splitBefore, splitAfter, seats, examN };
+}
+
+// 「人要确认的钉数」(#1075 步骤 5):不写死行号(漂),现算。每条 文件:行号 钉的什么 现值。
+// 发现冒烟钉与 metadata 快照行属加源语义、重冻入口本次未改,CLI 打印时列「本次未改,如有增删源请核对」。
+export function collectPinLocations(sandbox) {
+  const readLines = (rel) => fs.readFileSync(path.join(sandbox, rel), "utf8").split("\n");
+  const findFirst = (rel, re, what, map) => {
+    const lines = readLines(rel);
+    for (let i = 0; i < lines.length; i++) {
+      const m = lines[i].match(re);
+      if (m) return { file: rel, line: i + 1, what, value: map ? map(m, lines) : Number(m[1]) };
+    }
+    throw new Error(`钉面漂移:${what} 在 ${rel} 找不到(钉面改版须同步 refreeze.mjs 打印面)`);
+  };
+  return [
+    findFirst("ops/agent-v2/tests/rrsi-split.test.mjs", /assert\.equal\(rows\.length, (\d+),/, "rows.length 钉"),
+    findFirst("ops/agent-v2/tests/rrsi-split.test.mjs", /assert\.equal\(meta\.heldout, (\d+)\)/, "meta.heldout 钉"),
+    findFirst("ops/agent-v2/tests/rrsi-domain.test.mjs", /assert\.equal\(criticProbe\.total, (\d+)/, "critic 针数钉"),
+    findFirst("ops/agent-v2/tests/lib-sh.test.mjs", /const\s+EFU_BASELINE\s*=\s*(\d+)/, "EFU_BASELINE 钉"),
+    findFirst("backend/tests/sources/test_b_family_url_filename_guard.py", /assert len\(sources\) == (\d+)/, "发现冒烟计数钉"),
+    findFirst("backend/tests/core/test_metadata_derivation.py", /^OLD_CATEGORIES = \{$/, "OLD_CATEGORIES 快照行数",
+      (m, lines) => {
+        let n = 0, inside = false;
+        for (const l of lines) {
+          if (l.startsWith("OLD_CATEGORIES = {")) { inside = true; continue; }
+          if (inside && l.startsWith("}")) break;
+          if (inside && l.trim()) n += 1;
+        }
+        return n;
+      }),
+    { file: "ops/agent-v2/bench/add-domain/data/universe.jsonl", line: 1, what: "universe.jsonl meta", value: readJsonlMeta(path.join(sandbox, "ops/agent-v2/bench/add-domain/data/universe.jsonl")) },
+    { file: "ops/agent-v2/bench/rrsi-domain/data/split.jsonl", line: 1, what: "split.jsonl meta", value: readJsonlMeta(path.join(sandbox, "ops/agent-v2/bench/rrsi-domain/data/split.jsonl")) },
+  ];
+}
+
+// ── lift 主链(沙箱分支上;每步 throw LiftError → 失败路径)──
+export async function runLift({ sandbox, roundDir, fleetRoot, devRoot, python, source, roundId, log, exec = execFileP, now = new Date() }) {
+  const tag = `${now.toISOString().slice(0, 10)}`;
+  // 1. 交接单(数据真源)
+  const dossier = readJsonIf(path.join(roundDir, "a2-dossier.json"))?.dossier;
+  if (!dossier?.name || !dossier?.url) throw new LiftError("dossier", "a2-dossier.json 缺席或形状坏(dossier.name/url 缺)");
+  const stats9 = readJsonIf(path.join(roundDir, "09-budget.json"))?.readings;
+  const stem = roundStemOf(roundDir);
+  if (!stem) throw new LiftError("dossier", "a3-implement.json 缺 stem 或形状坏(registry 名真源;卡 id≠registry 名时不可用卡 id 代替)");
+  // 2. roster diff:沙箱相对基线(fleet 检出=origin/master 内容)恰增一源(=轮 stem)
+  const rosterDump = async (backendDir) => (await exec(python, ["-m", "ipdb._registry", "--roster"], { cwd: backendDir, timeout: 120_000, maxBuffer: 16 * 1024 * 1024 })).stdout;
+  const baseRows = parseRoster(await rosterDump(path.join(fleetRoot, "backend")));
+  const newRows = parseRoster(await rosterDump(path.join(sandbox, "backend")));
+  const baseNames = new Set(baseRows.map((r) => r.name));
+  const added = newRows.filter((r) => !baseNames.has(r.name));
+  if (added.length !== 1 || added[0].name !== stem)
+    throw new LiftError("roster-diff", `沙箱 roster 增员异常:期望恰轮 stem [${stem}](卡 ${source}),实 [${added.map((r) => r.name).join(",")}]`);
+  const rosterTotal = { before: baseRows.length, after: newRows.length };
+  // 新源 category/reliability(快照行与手册附录源表节的数据源)
+  const meta = JSON.parse((await exec(python, ["-c",
+    "import json,ipdb._registry as r,ipdb._merge as m;print(json.dumps({'category':r.SOURCE_CATEGORIES.get('%s'),'reliability':m.SOURCE_RELIABILITY.get('%s')}))".replace(/%s/g, stem)],
+    { cwd: path.join(sandbox, "backend"), timeout: 60_000, maxBuffer: 1024 * 1024 })).stdout);
+  if (meta.category == null || meta.reliability == null)
+    throw new LiftError("roster-diff", `新源 ${stem} 缺 category/reliability 声明(SOURCE_CATEGORIES/SOURCE_RELIABILITY)`);
+  // 2b. 探测清单预检(#456):新源必须已在 ops/pipeline-core/feeds.txt 或测试文件的豁免表里。放在动任何文件
+  //     之前——红时沙箱原样未动,补好清单行重跑本脚本即可(第 3 步起不可重跑:CHANGELOG 条目会再插一次)。
+  //     不造清单行:交接单 dossier.url 不一定是真实数据端点(确认页/列表页),多端点源要人选代表。
+  try {
+    await exec(python, ["-m", "pytest", "tests/source_infra/test_feeds_manifest_sync.py", "-q", "-p", "no:cacheprovider"],
+      { cwd: path.join(sandbox, "backend"), timeout: 5 * 60_000, maxBuffer: 16 * 1024 * 1024 });
+  } catch (e) {
+    throw new LiftError("feeds-manifest", `新源 ${stem} 不在探测清单 ${FEEDS_MANIFEST},也不在豁免表。补法:读该源 download() 取匿名可取的`
+      + `真实数据端点,在清单加一行「<URL> # ${stem}」(匿名探不到就在 backend/tests/source_infra/test_feeds_manifest_sync.py 的豁免表登记并写原因),`
+      + `然后重跑 add-lift。检查尾 30 行:\n${tailOf(`${e.stdout ?? ""}\n${e.stderr ?? ""}`, 30)}`);
+  }
+  // 3. 文档计数与源表(#1075 步骤 6:计数同步单源化——原四个 bump* +1 函数退役,改调
+  //    scripts/check_source_counts.py --fix(读数口径单源,顺带把替代文字/GLOSSARY/social-preview/
+  //    wazuh/fail2ban 这些以前靠人手的十来处一起改)。顺序=先插手册附录源表行再跑 --fix:
+  //    计数脚本核「源表名单与登记表一致」,缺行时 --fix 直接红;--fix 幂等(改到派生值,非 +1;
+  //    #1075 修批 P1-2:源表行查重、示意图先重出——红了以后按提示重跑不再卡死)。
+  const edit = (rel, fn, what) => {
+    applyEdit(path.join(sandbox, rel), fn); // 落盘次序单源:fn 先算完才写,抛错=不写(applyEdit)
+    log(`[lift] ${what}: ${rel}`);
+  };
+  const contributes = clip(dossier.format, 90); // 只写格式,与其他行一致(#437:原来源尾注带退役词「fleet-lifted」,手动 lift 没有可写的来源标签)
+  const provider = dossier.name;
+  const row = `| ${stem} | [${provider}](${dossier.url}) | ${contributes} | |`;
+  edit("doc/MANUAL.md", (t) => insertSourceRow(t, MANUAL_SOURCE_SECTION_OF[added[0].category] ?? "Threat Reputation", row), "MANUAL 附录源表行");
+  edit("doc/MANUAL.zh-CN.md", (t) => insertSourceRow(t, MANUAL_SOURCE_ZH_SECTION_OF[added[0].category] ?? "威胁信誉", row), "MANUAL.zh 附录源表行");
+  // 示意图先重出(#1075 修批 P1-2/SVG 是生成物,--fix 只核不改):render 自己调
+  // check_source_counts.py --json 取派生数,SPEC 占位符写回——先出图,--fix 的图腿才对得上。
+  await exec(process.execPath, [path.join(sandbox, "scripts", "render_readme_diagrams.mjs")],
+    { cwd: sandbox, timeout: 2 * 60_000, maxBuffer: 16 * 1024 * 1024 });
+  log(`[lift] 示意图重出(scripts/render_readme_diagrams.mjs,吃 --json 派生数)`);
+  try {
+    await exec(python, [path.join(sandbox, "scripts", "check_source_counts.py"), "--fix"],
+      { cwd: sandbox, timeout: 5 * 60_000, maxBuffer: 32 * 1024 * 1024 });
+    log(`[lift] 文档计数同步(scripts/check_source_counts.py --fix): 登记槽位单源`);
+  } catch (e) {
+    throw new LiftError("source-counts", `文档计数同步红(尾 40 行;残留=登记槽位外的行文/图字计数,人改后重跑本脚本——`
+      + `源表行与示意图已幂等/自动重出,只有 CHANGELOG 条目会再插一次,见 2b 注):\n${tailOf(`${e.stdout ?? ""}\n${e.stderr ?? ""}`, 40)}`);
+  }
+  const entries = changelogEntries({ source: stem, dossier, roundId, stats: { model_calls: stats9?.model_calls ?? 0, totalTokens: envelopeUsage(roundDir).totalTokens, cost: envelopeUsage(roundDir).cost, wall_s: stats9?.wall_s ?? 0 } });
+  // 重跑不查重(#1075 修批2 评审第 4 条,本票不修):CHANGELOG 条目每次都会再插一份,
+  // 重跑前先删上次插的那条(源表行/示意图已幂等,只有这里要人手)。
+  edit("doc/CHANGELOG.md", (t) => {
+    const i = t.indexOf("### 新增 Added");
+    if (i < 0) throw new LiftError("docs", "CHANGELOG 缺 ### 新增 Added 节");
+    const j = t.indexOf("\n", i) + 1;
+    return `${t.slice(0, j)}\n${entries.zh}\n${entries.en}\n${t.slice(j)}`;
+  }, "CHANGELOG feed-add 条目");
+  // 4/4b/5(rrsi 两钉). 基准重冻 + 基准说明纯数字同步 + rrsi 测试钉同步——#1075 步骤 5:
+  //    抽成 refreezeBench(与重冻入口 refreeze.mjs 共用,函数体逐字节搬入未重构);
+  //    加源才有的发现冒烟钉/metadata 快照行仍在下面,EFU 清单钉在 5b。
+  const refreeze = await refreezeBench({ sandbox, python, log, exec, tag });
+  const { uniBefore, uniAfter, splitBefore, splitAfter, seats } = refreeze;
   edit("backend/tests/sources/test_b_family_url_filename_guard.py", (t) => bumpDiscoverySmokePin(t, { total: rosterTotal.after, source: stem, tag }), "发现冒烟计数钉");
   edit("backend/tests/core/test_metadata_derivation.py", (t) => insertSnapshotRow(insertSnapshotRow(t, "OLD_CATEGORIES",
     `    "${stem}": "${meta.category}",   # ${tag} 手动 lift`) , "OLD_RELIABILITY",

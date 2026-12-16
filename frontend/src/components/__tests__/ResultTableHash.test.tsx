@@ -191,3 +191,27 @@ describe("SummaryBar hash rows (#1041)", () => {
     expect(screen.queryByText(/low conf/)).not.toBeInTheDocument();
   });
 });
+
+// ── 哈希留档(#1045 H4):表格侧(未展开)不显示留档;展开后详情面板显示 ──
+
+describe("ResultTable hash retention (#1045)", () => {
+  beforeEach(() => resetLookupKeyCache());
+
+  it("带留档行的哈希结果:表格行不出现 Retained,展开后出现", async () => {
+    const groupRetained: ClassificationAssessment = {
+      ...hashGroup,
+      details: [
+        ...hashGroup.details,
+        { source: "threatfox", verdict: "malicious", reliability: 0.8,
+          extra: { retention: { retained: true, first_seen: null,
+                                last_listed: "2026-12-11T04:10:00Z", rounds_listed: 1, over_5y: true } } },
+      ],
+    };
+    const row: ObservableResult = { ...hashMalicious, classifications: { c2_server: groupRetained } };
+    renderWithI18n(<ResultTable results={[row]} />);
+    const tr = screen.getByText("d41d8cd98f00b204e9800998ecf8427e").closest("tr")!;
+    expect(within(tr).queryByText("Retained")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByText("d41d8cd98f00b204e9800998ecf8427e"));
+    expect(await screen.findByText("Retained")).toBeInTheDocument();
+  });
+});

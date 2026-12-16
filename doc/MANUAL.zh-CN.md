@@ -56,13 +56,16 @@
 **输入方式**(输入卡顶部的两个 tab):
 
 - **文本输入**——每行一条。可以是裸 IPv4(`1.1.1.1`)、裸 IPv6(`2001:db8::1`)或 CIDR 网段(`1.2.3.0/24`)。网段在服务端展开;小网段逐行流回,大网段直接转为 CSV 下载(见下)。无效行会计数并报告,不静默丢弃。同一批里可以混着写域名(`example.com`、`a.b.example.com`)、URL(`https://example.com/path`)和文件哈希(`sha256:…`,或不带算法前缀的 32 / 40 / 64 / 128 位十六进制)。每行先按 IP 认,认不出再按查询对象(域名 / URL / 文件哈希)认;都认不出的行照旧计入无效行。认出的查询对象在结果表里有一行,多一列**类型**:IP 那一格放查询对象,后面是判定与标签两格;哪些源报过它、首见与末见在展开后的详情面板里。只有一个词的名字、最后一段全是数字的名字不算域名。
-- **文件上传**——格式同上,每行一个 IP/网段,以文件方式上传。`.csv` 只读第一列:查询对象请一行一个,带逗号的 URL 放进 CSV 字段会被逗号截断。
+- **文件上传**——格式同上,每行一个 IP/网段,以文件方式上传。`.csv` 按标准 CSV 规则取每行第一列(带 BOM 的文件和大写 `.CSV` 后缀都认):URL 放进带引号的字段里逗号不会截断;第一列之后还有非空列的行,其余列被忽略,忽略的行数随查询完成事件里的 `csv_truncated_lines` 字段报告。不要带表头行——服务端不做表头识别,`ip,comment` 这类表头会被计成无效行。
 
 **深链**:`?ip=<地址>` 打开页面即自动查一次——README 里的示例链接用的就是它。常往文档里贴 IP 的话,给报告模板留一个书签。
 
 **结果表**:每个展开的地址一行,列为 `IP · ASN · Country · City · Operator · Verdict · Tags · Range`。IP 视图所有列头可排序;域名 · URL 与文件哈希视图只有查询对象、判定、标签三列可排序(新增列不入排序)。值旁边括号里的小数字是逐字段共识置信度——怎么读见下一章。表格上方的过滤框按 IP、组织、国家、网段收窄;分页每页 20/50/100/200。一批结果里出现两种以上内容(IP、域名 / URL、文件哈希任意组合)时,结果表上方出现一排视图标签(IP n / 域名 · URL n / 文件哈希 n,只列有行的种类,只有一种内容时不出现);域名和 URL 在同一个视图里分组显示(先域名后 URL,不混排),URL 行多主机、路径、查询串三列,哈希行多算法一列,非 IP 视图带首见 / 末见列。过滤框只作用于当前视图。
 
 **行容量**:表格最多渲染 **50,000** 个展开行。超过后界面切换模式,结果直接流成 CSV 下载而不再进表格——同一个查询,零 DOM 开销。(真正的天花板是 React 状态内存,约 5 万行 × ~2 KB。)
+
+**域名 / URL / 文件哈希批容量**:批量里的域名 / URL / 文件哈希行在主进程里查,大批会与同机其它请求抢资源。演示站实测(2 核 / 2GB 内存、机械盘 + SSD 缓存层;#995,2026-12-16 读数,文档仓 `docs/reports/2026-12-16-995-keyrow-capacity/readings.md`):批处理期间,同机单 IP 查询延迟中位数劣化约 5–8 倍(空闲 0.03–0.15 秒 → 0.5–1.2 秒,偶发 3–12 秒离群),冷态下从 1 千行的批起就能测到,页缓存暖了以后影响变小;主进程内存批内单调爬升、批后不回落(10 万行批后 RSS 约 800MB,实测峰值 1.18GB)。重启后第一个这类行的批固定慢且多耗约 400MB(公共后缀列表与证据索引的惰性加载;证据索引不在保温线程清单内)。10 万行批——接口单请求上限——为分钟级。实践上:交互场景单批控制在约 1 千行以内;1 万行批留给低峰或程序调用;10 万行批避免在生产时段使用。
+**大批域名 / URL / 文件哈希行的子进程执行(#1197)**:上一段实测的劣化来自这些行在主进程线程里查。现在总行数超过 200 的批,这类行的分片改在进程池的子进程里查(3 核以上机器共用查询池,2 核机启动时另建一个单 worker 的专用池);主进程不再为它们付内存与线程开销,池子崩掉时该请求自动退回线程、结果不缺行。回退开关:`IP_RADAR_KEY_ROWS_INLINE=1`(docker compose 环境变量)整体退回主进程线程——运行中动态启用过新源时建议用它,子进程只认识它首次被拉起时(懒孵化,第一个大批之前)已存在的证据索引。另外:日志出现 `key rows pool broke mid-batch` 且带 `BrokenProcessPool` 时(域名 / URL / 文件哈希行的专用池子真崩了),2 核机上那个专用池不会自动恢复,后续的大批都会退回线程,需要重启容器才恢复走池;一次性的非崩池异常也打同一行告警,但不会弄坏池子,下一个大批照常回池子。
 
 **分歧工具**(表格上方按钮):**Disagreements first** 重排,让源与源互相矛盾的行(国家不同、ASN 不同)浮到最前;**Expand disagreements** 恰好把这些字段的逐源证据就地展开。对「先粗筛再处理」的排查流程来说这是捷径:需要人看的行,就是机器吵翻的行。
 
@@ -133,6 +136,7 @@
 - URL 证据的记法各源不同:URLhaus 同时记到 URL 和主机域名上,ThreatFox 和 tweetfeed 只记 URL。
 - 查询接口不解析、不出网;批量里域名 / URL / 文件哈希的行排在 IP 行之后返回,这类行多的时候后半段会慢一些。
 - 查文件哈希不打分、不出置信度数字,只出三种结论之一:恶意(至少一个情报源有指控行)、未查出(没有情报源列过它——这是「没有记录」,不是「干净」)、非恶意(只有良性情报源明确说过);STIX 导出只有恶意才出 indicator,且不带 confidence;CSV 导出的 `verdict` 列写这三个结论词之一(`malicious` / `not_found` / `benign`),`verdict_confidence` 列留空。
+- **留档**:情报源列过、但已经不再列的文件哈希,我们自己继续保留并照常回答查询的那份(只给文件哈希做;代码里叫 `retention`)。来自留档的行在详情面板带「留档」标记和「最近一次被列出」日期,排在现行证据行后面。一个哈希「最近一次有活动」距今满 5 年(5 × 365.25 天)就标**超过 5 年**——单源取末见与「最近一次被列出」较晚者,跨源取最晚;还有任何源列着的永不标。这个标记只是标出来:不删任何东西,标了**超过 5 年**的行照样算指控行——三种结论照常可能落在它头上。
 
 **关联对象(勒索团伙归属)**:证据里有 Ransomware.live 时,域名 / URL / 文件哈希行的详情面板才多一段**关联对象**:这个键属于哪个勒索团伙(名字链到 ransomware.live 的团伙页,有别名、首见年份和 ATT&CK 群组编号时一并给出)、这个团伙用了哪些攻击技术与工具(各链到自己的 ATT&CK 页;超过 12 条收进「展开全部」),以及团伙之间的改名与承继关系。IP 行没有这一段:它的 Ransomware.live 证据在证据块里多一行「团伙: <名> · Source: Ransomware.live」署名(团伙被过滤掉的证据行也仍保留「Source: Ransomware.live」署名链接)。这些关系只用来了解背景,不参与判定和置信度。页面的 STIX 导出(`GET /api/stix/bundle?q=`)与旧键端点(`GET /api/stix?q=`)都会把这些对象连同署名一起带出。
 
@@ -448,9 +452,9 @@ git pull && docker compose up -d --build
 
 ### 备份与恢复
 
-全部状态在一个命名卷里(`ipradar-data` → `/app/data`):逐源原始下载、LMDB epoch 目录(每次重建生成的新版本目录)及其 `.ptr/.count/.cov/.disjoint/.rev/.plens` 伴随文件、SQLite 双件 `auth.db`/`alerts.db`。重建从不原地写——新 epoch 落地,指针原子翻转。
+全部状态在一个命名卷里(`ipradar-data` → `/app/data`):逐源原始下载、LMDB epoch 目录(每次重建生成的新版本目录)及其 `.ptr/.count/.cov/.disjoint/.rev/.plens` 伴随文件、SQLite 双件 `auth.db`/`alerts.db`。卷里还有哈希留档目录 `hash-retention/`(索引库 `index.lmdb` 族、`raw/` 原始证据文件、`index.lmdb.meta`/`sources.json` 旁证)。重建从不原地写——新 epoch 落地,指针原子翻转。
 
-开发机另有一份月频自动同步的生产卷镜像(月轮推送),已声明为「唯一的自动异地副本」(范围 = LMDB 源数据),恢复路有演练脚本(`scripts/backup_rehearsal.py`)验证——见 `deploy/ops-cron.md`「备份 = 月轮镜像同步」一节。
+开发机另有一份月频自动同步的生产卷镜像(月轮推送),已声明为「唯一的自动异地副本」(范围 = LMDB 源数据),恢复路有演练脚本(`scripts/backup_rehearsal.py`)验证——留档目录随卷走、随月轮镜像同步,演练脚本把它当一族核对(排除出随机抽样)——见 `deploy/ops-cron.md`「备份 = 月轮镜像同步」一节。
 
 **停机拷贝(最简,恒一致):**
 
@@ -473,10 +477,11 @@ docker compose start ipradar      # 永远不要 `down -v` ——那会删卷
 
 ### 缓存盘保温(默认关)
 
-上面「机械盘部署」的总开关 `IP_RADAR_DISK_CACHE_TIER` 同时打开缓存盘保温:启动后、每个源重建后、以及定时(`IP_RADAR_WARM_INTERVAL_H`,小时,缺省 2)用 O_DIRECT 整读一遍,把热数据压在缓存层里。其他机器别开——关着时零变化(不起线程、不读文件、不装钩子)。
+上面「机械盘部署」的总开关 `IP_RADAR_DISK_CACHE_TIER` 同时打开缓存盘保温:启动后(有源要刷新时先等刷新停下,最多等 `IP_RADAR_WARM_STARTUP_WAIT_MAX_S` 秒,缺省 180;填 0 = 不等)、每个源重建后、以及定时(`IP_RADAR_WARM_INTERVAL_H`,小时,缺省 2)用 O_DIRECT 整读一遍,把热数据压在缓存层里。其他机器别开——关着时零变化(不起线程、不读文件、不装钩子)。
 
 - **怎么判断开不开**:和查询并行是同一个判断,跑 `docker compose exec ipradar python -m ipdb._disk_tier`(读 32 个随机块两遍,给出要不要开的建议)。
 - **怎么量**:每轮打一行 INFO,形如 `ssd-cache warm: 70 files, 1793 MiB in 25.0 s (72 MiB/s)`——看 MiB/s 和每轮耗时。
+- **部署后第一轮的日志**:先有 `ssd-cache warm thread started`;启动刷新在跑时多一行 `startup round waiting for startup refresh (max 180.0 s)`;读之前有 `startup round starting after N s (refresh busy=False)`——`False` 说明是等刷新停了才读,`True` 说明等到上限了刷新还没停(这一行是 WARNING,整读和刷新在抢盘,查询可能变慢)。从 `thread started` 到整读完成行的秒数就是冷窗。
 
 ### 重建 IO 优先级(best-effort 最低档)
 
@@ -621,3 +626,8 @@ docker compose up -d --build ipradar
 | vps_geofeeds | [Contabo](https://geofeed.contabo.de/geofeed.csv) · [BlueVPS](https://geofeed.bluevps.com/geofeed.csv) · [HostHatch](https://hosthatch.com/geofeed) · [WebHorizon](https://webhorizon.net/geofeed) · [InterServer](https://my.interserver.net/geofeed.csv) · [HostDare](https://hostdare.com/geofeed.csv) · [AdvinServers](https://raw.githubusercontent.com/Advin-Servers/geofeed/main/geofeed.csv) · [DMIT](https://noc.dmit.com/dns/ipgeo) · [QuickPacket](https://as46261.net/geofeed.txt) · [Enzu](https://portal.enzu.com/geofeed/geofeed.csv) · [AEZA](https://aeza.net/static/ipv4_f.csv) · [xTom](https://geofeed.xtom.de/files/as-xtom.csv) · [Kamatera](https://www.kamatera.com/geofeed.csv) · [Hetzner](https://www.hetzner.com/geofeed.csv) · [FlokiNET](https://flokinet.is/geofeed.csv) · [UpCloud](https://upcloud.com/geofeed.csv) · [Limestone Networks](https://geofeed.limestonenetworks.com/geofeed.csv) · [IT7](https://deploy.sioru.net/geofeed/feed.csv) · [Namecheap](https://geofeed.web-hosting.com/geofeed.csv) · [Spartan Host](https://spartanhost.org/includes/spartanhost-geofeed.csv) · [HostEONS](https://hosteons.com/hosteons.geofeed.txt) | VPS 商家官方自发布的 geofeed 网段（RFC 8805）——单一来源、21 家各一份订阅文件（feed），每条前缀带商家身份；部分失败容忍（单家挂保留旧快照）；`service=vps` 只提示不评分 (#829+#830) | |
 | az0_vpn_ip | [az0/vpn_ip](http://az0-vpnip-public.oooninja.com/ip.txt) | 纯文本行式:首行内部时间戳注释(# 2026-11-20T12:28:15Z),其后每行一个 IPv4 地址,行内 # 后缀标注来源供应商(如 ' # windscribe'),非… (fleet-lifted #366) | |
 
+
+
+### 域名后缀
+
+- **公共后缀列表(Public Suffix List)** — [publicsuffix.org](https://publicsuffix.org/list/public_suffix_list.dat),用于主域名计算。仓内随附文件(`backend/ipdb/_data/public_suffix_list.dat`)按 [Mozilla Public License 2.0](https://www.mozilla.org/en-US/MPL/2.0/) 逐字节原样分发、文件头许可声明保留不动,且只从 publicsuffix.org 取原文件。想先审一遍新版再决定是否更新,跑 `python scripts/psl_update_check.py`——它只打印新旧版本行、规则数差与新增/删除规则,不动仓内文件 (#994)。

@@ -144,7 +144,7 @@ curl -s http://127.0.0.1:8000/api/db-status     # 记录数与状态
 
 一句话：公开源自动下载 → 逐源解析分类入库（LMDB）→ 查询时多源加权融合 → FastAPI + React 界面。
 
-![数据管线，三行：采集（公开情报源 76 个 → 按节拍下载 → 逐源解析）、筛选与入库（载入期过滤 → LMDB 存储 → 转载去重）、融合与结论（按时间衰减 → log-odds 融合 → 一句话结论与置信度，交 FastAPI 和 React 界面）](assets/diagrams/pipeline.zh-CN.svg)
+![数据管线，三行：采集（公开情报源 77 个 → 按节拍下载 → 逐源解析）、筛选与入库（载入期过滤 → LMDB 存储 → 转载去重）、融合与结论（按时间衰减 → log-odds 融合 → 一句话结论与置信度，交 FastAPI 和 React 界面）](assets/diagrams/pipeline.zh-CN.svg)
 
 存储、融合、查询，全在你本地——你的查询不发给任何第三方。
 

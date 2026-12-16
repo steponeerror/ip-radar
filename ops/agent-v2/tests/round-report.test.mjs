@@ -85,7 +85,7 @@ test("健康轮新段序+三档结论:不用管 + 抑制老问题逐条 + 查了
   assert.match(rep, /锚巡检\(33 个答案已知的地段\):全部正常/);
   // 没做的检查:人话句进正文、原始 reason 进「(原因原文:…)」尾注(#961 评审 P2-6);
   // 门全过句不在本段(#961 修批第 5 条挪 ## 门首行)
-  assert.match(rep, /SAME_START_AUDIT:这轮没开\(开关缺省关,生产定时任务里才开\)。不影响本轮结论。\(原因原文:IP_RADAR_SAME_START_AUDIT 未开\(缺省关;生产 cron 显式开,#479 乙\)\)/);
+  assert.match(rep, /SAME_START_AUDIT:同起点审计未开:IP_RADAR_SAME_START_AUDIT 未设;生产应在 compose 里设 1,#479 乙 \/ #1127\(原因原文:IP_RADAR_SAME_START_AUDIT 未设\(缺省关;生产 compose override 显式开,#479 乙 \/ #1127\)\)/); // #1127:warning 点名开关与开法
   const notDoneSec = rep.slice(rep.indexOf("## 没做的检查"), rep.indexOf("## 成本"));
   assert.ok(!notDoneSec.includes("门全过"), "「门全过」不在「没做的检查」段");
   // 成本一行(spec §1.5;#961 修批第 6 条人话耗时)
@@ -357,4 +357,58 @@ test("老报告字节不变:writeRoundReport 只写本轮件名,不动既有 pac
     assert.ok(oldBytes.equals(fs.readFileSync(path.join(tmp, oldName))), "老报告一个字不改");
     assert.ok(fs.existsSync(path.join(tmp, "packages", reportNameOf("2026-12-05-1900-health"))), "本轮报告照常落盘");
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+
+// ── 哈希留档落后行(#1046 H5):over_24h 非空 →「这轮查了什么」加一行;空 → 不加行(别刷屏)──
+test("「这轮查了什么」:哈希留档落后超 24 小时写一行;无登记不加行(#1046 H5)", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "v2-ret-lag-"));
+  try {
+    fs.writeFileSync(path.join(dir, "gates.json"), JSON.stringify({ records: [] }));
+    fs.writeFileSync(path.join(dir, "02-verify-survivors.json"), JSON.stringify({ survivors: [] }));
+    fs.writeFileSync(path.join(dir, "02-verify-suppressed.json"), JSON.stringify({ suppressed: [] }));
+    fs.writeFileSync(path.join(dir, "03-triage-hypotheses.json"), JSON.stringify({ hypotheses: [] }));
+    fs.writeFileSync(path.join(dir, "08-anchor-sweep.json"), JSON.stringify({ n_total: 5, n_fail: 0 }));
+    // 无登记:不加行
+    fs.writeFileSync(path.join(dir, "01-probe-summary.json"), JSON.stringify({
+      urls_n: 5, buckets: {}, retention_lag: { file_present: false, over_24h: [] } }));
+    const rep0 = renderRoundReport({
+      roundId: "2026-12-05-1900-health", type: "health", engine: "pipeline-v2",
+      ctx: { dir, usage: USAGE_H, state: { stages: [], monthly_admission: null }, envelope: null }, stages: [],
+    });
+    assert.ok(!rep0.includes("哈希留档落后"), "无落后登记不写行(别刷屏)");
+    // 两条超 24 小时登记:加一行,源名如实列 + 最老登记时刻
+    fs.writeFileSync(path.join(dir, "01-probe-summary.json"), JSON.stringify({
+      urls_n: 5, buckets: {},
+      retention_lag: { file_present: true, sources: [
+        { source: "threatfox", at: "2026-12-14T03:00:00Z", epoch: 3 },
+        { source: "urlhaus", at: "2026-12-14T09:00:00Z", epoch: 9 }],
+        over_24h: ["threatfox", "urlhaus"], oldest_at: "2026-12-14T03:00:00Z" } }));
+    const rep = renderRoundReport({
+      roundId: "2026-12-05-1900-health", type: "health", engine: "pipeline-v2",
+      ctx: { dir, usage: USAGE_H, state: { stages: [], monthly_admission: null }, envelope: null }, stages: [],
+    });
+    // #1141 措辞:连着失败或超过 24 小时(键名 over_24h 不动)
+    assert.match(rep, /- 哈希留档落后\(连着失败或超过 24 小时\):threatfox、urlhaus\(最老登记 2026-12-14T03:00:00Z\)。 — 01-probe-summary\.json/);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+// ── #1198 C:read_error 时报告要与「没有登记」分开显示(steps.mjs retentionLagReading
+// 带的 read_error:true 此前只进 01-probe-summary.json,轮报告里两种态长得一样)──
+test("「这轮查了什么」:哈希留档读不了(read_error)写「读不了」行,不与无登记混淆(#1198 C)", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "v2-ret-readerr-"));
+  try {
+    fs.writeFileSync(path.join(dir, "gates.json"), JSON.stringify({ records: [] }));
+    fs.writeFileSync(path.join(dir, "02-verify-survivors.json"), JSON.stringify({ survivors: [] }));
+    fs.writeFileSync(path.join(dir, "02-verify-suppressed.json"), JSON.stringify({ suppressed: [] }));
+    fs.writeFileSync(path.join(dir, "03-triage-hypotheses.json"), JSON.stringify({ hypotheses: [] }));
+    fs.writeFileSync(path.join(dir, "08-anchor-sweep.json"), JSON.stringify({ n_total: 5, n_fail: 0 }));
+    fs.writeFileSync(path.join(dir, "01-probe-summary.json"), JSON.stringify({
+      urls_n: 5, buckets: {},
+      retention_lag: { file_present: false, sources: [], over_24h: [], oldest_at: null, read_error: true } }));
+    const rep = renderRoundReport({
+      roundId: "2026-12-05-1900-health", type: "health", engine: "pipeline-v2",
+      ctx: { dir, usage: USAGE_H, state: { stages: [], monthly_admission: null }, envelope: null }, stages: [],
+    });
+    assert.match(rep, /读不了/, "read_error 时报告文本含「读不了」(与没有登记分开)");
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });

@@ -20,7 +20,30 @@ from fastapi.testclient import TestClient
 # 测试触发的 ipdb 导入。本文件顶部不得 import ipdb(不抢在 env 之前触发
 # 注册表冻结);要读真数据的用例照旧显式 setenv 真路径(不经注册表的直接
 # 文件读不受冻结影响,见 tests/sources/test_dedup_ratio_inline_gate.py)。
-if not os.environ.get("IP_RADAR_DATA_DIR"):
+# ── #1151:环境不再能把测试进程的注册表指到别处 ──
+# 写入通道(事实包 facts-1151.md,#606 取证 dev/arch-r4-scan/606/data_writes.md
+# 抓到过现行):单例 UpdateManager 的 worker 是 daemon 线程
+# (backend/ipdb/_tasks.py:401),任何一条没把 _startup 打桩的 lifespan 测试
+# 都会把真源的下载+重建排进全局队列;测试结束后线程继续跑,写的目录是
+# import 期冻结的那个。旧判定「IP_RADAR_DATA_DIR 未设才兜底」意味着「环境
+# 指着真 backend/data 跑全量」时后台线程就写真目录。现在改为:未显式设
+# IP_RADAR_ACCEPT_REAL_DATA=1 时,一律钉临时目录并覆盖 IP_RADAR_DATA_DIR;
+# 显式接受时保持旧语义(尊重环境,没设落默认真目录)并告警。
+# 原环境值记入模块级常量,供守卫测试(tests/core/test_conftest_pins_data_dir.py)
+# 断言。要读真数据的门(tests/sources/test_dedup_ratio_inline_gate.py、
+# tests/source_infra/test_batched_write_mode_guard.py)从测试文件位置向上找真目录,
+# 不依赖本变量,不受影响。症状层兜底(#999/PR #1158 对小纪元跳过)不动。
+_AMBIENT_IP_RADAR_DATA_DIR = os.environ.get("IP_RADAR_DATA_DIR")
+_ACCEPT_REAL_DATA = os.environ.get("IP_RADAR_ACCEPT_REAL_DATA") == "1"
+if _ACCEPT_REAL_DATA:
+    warnings.warn(
+        "IP_RADAR_ACCEPT_REAL_DATA=1:测试进程的注册表指向环境给的数据目录"
+        f"({_AMBIENT_IP_RADAR_DATA_DIR or '<backend>/data 缺省'}),"
+        "后台重建线程会写它(#1151)——仅限显式接受受控风险时使用。"
+        "指向真目录跑全量测试按设计必红(收尾清点比对会把后台线程的写入"
+        "报成改动,运行记录文件也在盯的范围内、不豁免;这正是本检查要抓"
+        "的行为)。")
+else:
     # 目录要真建出来(#909 后并入的 #906 磁盘告警对 data_dir 真跑
     # shutil.disk_usage/statvfs,目录不存在直接 FileNotFoundError;
     # 旧 #606 session 夹具同款有 data.mkdir(),上移时语义照携)。
@@ -46,6 +69,116 @@ KEY_JWT_SECRET = "x" * 48
 SAME_ORIGIN = {"Origin": "https://testserver"}
 
 
+def run_probe_under_seed(script: str, seed: str, *, cwd, timeout: int = 120) -> str:
+    """跨哈希种子探测脚手架共用 helper(#1192 终审 P2-8,统一 1062/1153
+    两套各写一版的口径):子进程继承 os.environ 再钉 PYTHONHASHSEED,
+    返回 stdout(由调用方 json.loads 解析,不在测试里 eval)。"""
+    import subprocess
+
+    env = dict(os.environ)
+    env["PYTHONHASHSEED"] = seed
+    out = subprocess.run([sys.executable, "-c", script], cwd=cwd, env=env,
+                         check=True, capture_output=True, text=True,
+                         timeout=timeout)
+    return out.stdout
+
+
+# ── 真目录清点比对(#1151 第 E 招,brief-1151.md §5.3)──
+# A 招(顶部兜底钉临时目录)负责拦,E 招负责发现:整个 pytest 会话开始前
+# (pytest_sessionstart,连收集期导入测试文件的写入也看得见)和结束后
+# 各清点一遍被盯目录,两边不一样就红并点名文件。实测(2026-12-16 两轮
+# 全量,brief-1151.md §3)真目录里留下的全是运行记录文件,所以盯整个
+# 目录,不只盯纪元/.ptr。跳过 lock.mdb:只读打开 LMDB 也会新建它
+# (8192 字节,真目录 116 个 data.mdb 只有 42 个 lock.mdb),不跳必假红。
+# .ptr 额外记内容哈希:指针从 3 改 4 再把 mtime 拨回去也要被抓到。
+
+def _dir_inventory(root: Path) -> dict[str, tuple[int, int, str | None]]:
+    """相对路径 → (大小, mtime 纳秒, .ptr 的内容哈希);跳过 lock.mdb。"""
+    import hashlib
+
+    inv: dict[str, tuple[int, int, str | None]] = {}
+    for p in sorted(root.rglob("*")):
+        if p.is_file() and p.name != "lock.mdb":
+            rel = str(p.relative_to(root))
+            h = hashlib.sha256(p.read_bytes()).hexdigest() if p.suffix == ".ptr" else None
+            st = p.stat()
+            inv[rel] = (st.st_size, st.st_mtime_ns, h)
+    return inv
+
+
+def _inventory_diff(before, after):
+    """返回 (新增, 删除, 改动) 三份相对路径清单,各自排好序。"""
+    added = sorted(set(after) - set(before))
+    removed = sorted(set(before) - set(after))
+    changed = sorted(k for k in set(before) & set(after) if before[k] != after[k])
+    return added, removed, changed
+
+
+def _watched_real_data_dirs() -> list[Path]:
+    """要清点比对的目录,按解析后路径去重。一个都没有(CI/容器)就
+    返回空表 → 会话钩子什么都不做、不告警。"""
+    watched: list[Path] = []
+    if _AMBIENT_IP_RADAR_DATA_DIR:
+        watched.append(Path(_AMBIENT_IP_RADAR_DATA_DIR))
+    watched.append(Path(__file__).resolve().parents[1] / "data")
+    # #999 两条体检门的找法:从本文件向上找第一份含 .ptr 的 backend/data
+    # (工作树里真目录只有这样才能找到)。与
+    # tests/source_infra/test_batched_write_mode_guard.py 的 _real_data_dir 同口径。
+    for anc in Path(__file__).resolve().parents:
+        cand = anc / "backend" / "data"
+        if cand.is_dir() and any(cand.glob("*.lmdb.ptr")):
+            watched.append(cand)
+            break
+    seen: set[str] = set()
+    out: list[Path] = []
+    for d in watched:
+        key = str(d.resolve())
+        if d.is_dir() and key not in seen:
+            seen.add(key)
+            out.append(d)
+    return out
+
+
+_session_dir_inventory: dict[str, dict] = {}
+
+
+def pytest_sessionstart(session):
+    for d in _watched_real_data_dirs():
+        _session_dir_inventory[str(d)] = _dir_inventory(d)
+
+
+def _session_dir_diff(d: Path):
+    """收尾比对单个被盯目录。开跑时没清点过(会话中途才出现的目录,
+    #1151 修批 P2-a)就不当它不存在:以前置清点为空表,里面所有现存
+    文件全部按「新增」报出来——这正是「测试会话写了真目录」的证据。"""
+    before = _session_dir_inventory.get(str(d), {})
+    return _inventory_diff(before, _dir_inventory(d))
+
+
+@pytest.fixture(autouse=True, scope="session")
+def _real_data_dir_inventory_check(request):
+    """会话收尾比对真目录清点:#1151。断言失败以 ERROR 出现在错误区、
+    退出码非 0。不放 pytest_sessionfinish 里断言(钩子里抛异常会被当成
+    pytest 内部错误)。"""
+    yield
+    for d in _watched_real_data_dirs():
+        added, removed, changed = _session_dir_diff(d)
+        if added or removed or changed:
+            lines = [f"被盯数据目录在测试会话期间被改动:{d}"]
+            for label, items in (("新增", added), ("删除", removed), ("改动", changed)):
+                if items:
+                    lines.append(f"  {label}({len(items)}):")
+                    lines += [f"    {n}" for n in items[:20]]
+            lines.append(
+                "  本机同时有服务或脚本在写这个目录时也会红,"
+                "先看改动的是不是真实的源文件和纪元(#1151)。")
+            if _ACCEPT_REAL_DATA:
+                lines.append(
+                    "  本会话设了 IP_RADAR_ACCEPT_REAL_DATA=1,"
+                    "运行记录文件被写属预期,按设计必红。")
+            raise AssertionError("\n".join(lines))
+
+
 def build_lmdb(records, base):
     """测试构库:rebuild 后立即关闭 env,避免同进程双开。"""
     from ipdb._sources._lmdb import rebuild_lmdb
@@ -55,7 +188,8 @@ def build_lmdb(records, base):
 
 
 # ── 缺省 auth.db 兜底(#606 第二段·任务书项 1):会话级 autouse ──
-# IP_RADAR_DATA_DIR 的兜底已上移到本文件模块顶部(#909,无告警);
+# IP_RADAR_DATA_DIR 的兜底在本文件模块顶部(#909 上移;#1151 起一律
+# 覆盖为临时目录,显式 IP_RADAR_ACCEPT_REAL_DATA=1 才放行并告警);
 # 这里只管 IP_RADAR_AUTH_DB:未设时指到 pytest tmp 并警告一次,让
 # 「env 未设 → 回落 <backend>/data」的生产回落(_paths.py 约定)在本仓
 # 测试进程里不可达——暗地里依赖真 backend/data 的用例会当场暴露。
@@ -66,7 +200,8 @@ _warned_default_data_dir = False
 def _default_data_dirs_off_real_checkout(tmp_path_factory):
     """#606 任务书项 1:缺省 IP_RADAR_AUTH_DB 兜底 tmp。
 
-    IP_RADAR_DATA_DIR 的同款兜底已上移到本文件模块顶部(#909):注册表
+    IP_RADAR_DATA_DIR 的同款兜底在本文件模块顶部(#909 上移,#1151 起
+    一律覆盖为临时目录):注册表
     路径在 ipdb 导入时冻结,兜底必须早于任何 ipdb import,session 夹具
     来不及。这里只兜 auth.db(lifespan 运行期才落点,不涉导入期冻结)。
     确实要读真数据/真库的用例不许吃兜底——在自己的用例里显式声明
@@ -365,3 +500,19 @@ def pytest_collection_modifyitems(config, items):
     for item in items:
         if item.get_closest_marker("network") is not None:
             item.add_marker(skip_network)
+
+
+# ── 后台重建打桩(#1226/#1229)──
+# 真 _startup 会把源重建批排上单例 manager,daemon worker(_tasks.py:401 一带)
+# 在用例结束后台续跑:后续用例的 tracemalloc 窗口被它的重建分配污染
+# (test_strkeys 堆峰值门实测 66.4 MiB ≫ 24 MiB 预算,CI 49802550898 /
+# 49802938416 两次红 61.5/97.8 MiB),caplog 也会捕到后台的
+# `done: … keys=?` 行(test_tasks_done_timing 的「2 行 vs 1 行」红,同根)。
+# 谁的用例跑真 lifespan(`with TestClient(...)` / _run_lifespan)就引用这
+# 只具名夹具(#1229 起 test_stream_pool / test_stream_key_pool 两家;
+# 私名 patch 只此一处,#557 计数闸基线不涨)。建池逻辑在 lifespan 里不依赖
+# _startup,打桩不影响断言。
+@pytest.fixture
+def no_background_startup(monkeypatch):
+    import main  # 惰性,同上 import main 口径(触发 app 组装)
+    monkeypatch.setattr(main, "_startup", lambda: None)

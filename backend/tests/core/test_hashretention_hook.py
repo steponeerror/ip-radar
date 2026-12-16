@@ -25,7 +25,7 @@ import json
 import logging
 import os
 import threading
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import lmdb
@@ -45,6 +45,7 @@ from ipdb._hashretention import (
 from ipdb._hashretention._index import exclusive
 from ipdb._hashretention._layout import (
     day_number,
+    fmt_round,
     lag_path,
     read_meta,
     ts_number,
@@ -523,6 +524,75 @@ def test_clear_lag_partial_keeps_file_until_last(tmp_path):
     assert set(read_lag(root)) == {"s2"}
     clear_lag(root, "s2")
     assert not lag_path(root).exists()
+
+
+# ── #1141:record_lag 连败计数(since/fails)──
+
+def test_record_lag_twice_keeps_since_and_counts_fails(tmp_path):
+    """#1141(P1 裁决后):跨天两次失败 → since = 首次失败时刻(不覆盖)、
+    fails = 2、at = 最近一次失败时刻。"""
+    root = tmp_path / "hash-retention"
+    root.mkdir(parents=True)
+    earlier = FIXED_NOW - timedelta(days=1)
+    record_lag(root, "s1", 1, "boom", at=earlier)
+    record_lag(root, "s1", 1, "boom again", at=FIXED_NOW)
+    item = read_lag(root)["s1"]
+    assert item["since"] == fmt_round(earlier)
+    assert item["at"] == fmt_round(FIXED_NOW)
+    assert item["fails"] == 2
+
+
+def test_record_lag_same_day_keeps_fails_at_one(tmp_path):
+    """#1141 P1 裁决:同一 UTC 日期记两次 → fails 仍为 1(fails 数的是失败
+    天数不是次数;归档失败不更新 meta 纪元,同纪元当天可能被多次触发)。"""
+    root = tmp_path / "hash-retention"
+    root.mkdir(parents=True)
+    earlier = FIXED_NOW - timedelta(hours=2)
+    record_lag(root, "s1", 1, "boom", at=earlier)
+    record_lag(root, "s1", 1, "boom again", at=FIXED_NOW)
+    item = read_lag(root)["s1"]
+    assert item["since"] == fmt_round(earlier)
+    assert item["fails"] == 1
+
+
+def test_record_lag_migrates_old_format_at_to_since(tmp_path):
+    """#1141 裁决 4:旧格式项只有 at(最近一次失败)→ 迁移 since = 旧 at
+    (不虚构首败时刻)、fails 从 1 起算。"""
+    root = tmp_path / "hash-retention"
+    root.mkdir(parents=True)
+    old_at = fmt_round(FIXED_NOW - timedelta(hours=30))
+    lag_path(root).write_text(json.dumps({
+        "s1": {"epoch": 3, "at": old_at, "error": "old"}}), encoding="utf-8")
+    record_lag(root, "s1", 4, "boom", at=FIXED_NOW)
+    item = read_lag(root)["s1"]
+    assert item["since"] == old_at
+    assert item["fails"] == 1
+
+
+def test_record_lag_after_clear_restarts_fresh(tmp_path):
+    """#1141 裁决 2:成功清零由 clear_lag 删整项承载——清后再败,since/fails
+    从新失败重新计数,不留历史(P2:两次 record_lag 用不同时刻,首次为
+    FIXED_NOW - 2h;清后 since 不等于清前那次,证明删整项真把历史删了)。"""
+    root = tmp_path / "hash-retention"
+    root.mkdir(parents=True)
+    record_lag(root, "s1", 1, "boom", at=FIXED_NOW - timedelta(hours=2))
+    clear_lag(root, "s1")
+    record_lag(root, "s1", 2, "boom", at=FIXED_NOW)
+    item = read_lag(root)["s1"]
+    assert item["since"] == fmt_round(FIXED_NOW)
+    assert item["fails"] == 1
+
+
+def test_record_lag_fails_capped_at_9999(tmp_path):
+    """#1141:fails 封顶 9999,长年失败的源计数不无界膨胀。"""
+    root = tmp_path / "hash-retention"
+    root.mkdir(parents=True)
+    lag_path(root).write_text(json.dumps({
+        "s1": {"epoch": 1, "at": fmt_round(FIXED_NOW - timedelta(days=1)),
+               "since": fmt_round(FIXED_NOW - timedelta(days=1)),
+               "fails": 9999, "error": "old"}}), encoding="utf-8")
+    record_lag(root, "s1", 2, "boom", at=FIXED_NOW)
+    assert read_lag(root)["s1"]["fails"] == 9999
 
 
 # ── 用例 15:启动播种 + 幂等 ──

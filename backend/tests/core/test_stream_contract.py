@@ -86,6 +86,18 @@ def test_backend_done_recognized_key_order():
     assert "recognized" not in stream_mod._done_event(0, 0)
 
 
+def test_backend_done_csv_truncated_lines_optional():
+    """csv_truncated_lines(#991)插在 recognized 之后、error/code 之前;
+    非 CSV 批次(=None)不带该键(纯 IP 批次字节不变门)。"""
+    evt = stream_mod._done_event(0, 0, recognized=1, csv_truncated_lines=2)
+    assert list(evt) == ["type", "invalid_lines", "ipv6_unsupported",
+                         "recognized", "csv_truncated_lines"]
+    evt = stream_mod._done_event(0, 0, csv_truncated_lines=1)
+    assert list(evt) == ["type", "invalid_lines", "ipv6_unsupported",
+                         "csv_truncated_lines"]
+    assert "csv_truncated_lines" not in stream_mod._done_event(0, 0)
+
+
 # ── 前端 StreamEvent 解析 ──────────────────────────────────────────
 
 def _parse_stream_event_branches(src: str) -> dict[str, set[str]]:
@@ -153,6 +165,7 @@ def _backend_event_keys() -> dict[str, set[str]]:
     描述两种形状(出错键可选声明),对拍口径 = 全键面。"""
     done_keys = (set(stream_mod._done_event(0, 0))
                  | set(stream_mod._done_event(0, 0, recognized=1))
+                 | set(stream_mod._done_event(0, 0, csv_truncated_lines=1))
                  | set(stream_mod._done_event(0, 0, error="x",
                                               code=ErrorCode.internal.value)))
     return {
