@@ -20,7 +20,26 @@ from fastapi.testclient import TestClient
 # 测试触发的 ipdb 导入。本文件顶部不得 import ipdb(不抢在 env 之前触发
 # 注册表冻结);要读真数据的用例照旧显式 setenv 真路径(不经注册表的直接
 # 文件读不受冻结影响,见 tests/sources/test_dedup_ratio_inline_gate.py)。
-if not os.environ.get("IP_RADAR_DATA_DIR"):
+# ── #1151:环境不再能把测试进程的注册表指到别处 ──
+# 写入通道(事实包 facts-1151.md,#606 取证 dev/arch-r4-scan/606/data_writes.md
+# 抓到过现行):单例 UpdateManager 的 worker 是 daemon 线程
+# (backend/ipdb/_tasks.py:401),任何一条没把 _startup 打桩的 lifespan 测试
+# 都会把真源的下载+重建排进全局队列;测试结束后线程继续跑,写的目录是
+# import 期冻结的那个。旧判定「IP_RADAR_DATA_DIR 未设才兜底」意味着「环境
+# 指着真 backend/data 跑全量」时后台线程就写真目录。现在改为:未显式设
+# IP_RADAR_ACCEPT_REAL_DATA=1 时,一律钉临时目录并覆盖 IP_RADAR_DATA_DIR;
+# 显式接受时保持旧语义(尊重环境,没设落默认真目录)并告警。
+# 原环境值记入模块级常量,供守卫测试(tests/core/test_conftest_pins_data_dir.py)
+# 断言。要读真数据的门(tests/sources/test_dedup_ratio_inline_gate.py、
+# tests/source_infra/test_batched_write_mode_guard.py)从测试文件位置向上找真目录,
+# 不依赖本变量,不受影响。症状层兜底(#999/PR #1158 对小纪元跳过)不动。
+_AMBIENT_IP_RADAR_DATA_DIR = os.environ.get("IP_RADAR_DATA_DIR")
+if os.environ.get("IP_RADAR_ACCEPT_REAL_DATA") == "1":
+    warnings.warn(
+        "IP_RADAR_ACCEPT_REAL_DATA=1:测试进程的注册表指向环境给的数据目录"
+        f"({_AMBIENT_IP_RADAR_DATA_DIR or '<backend>/data 缺省'}),"
+        "后台重建线程会写它(#1151)——仅限显式接受受控风险时使用。")
+else:
     # 目录要真建出来(#909 后并入的 #906 磁盘告警对 data_dir 真跑
     # shutil.disk_usage/statvfs,目录不存在直接 FileNotFoundError;
     # 旧 #606 session 夹具同款有 data.mkdir(),上移时语义照携)。
@@ -69,7 +88,8 @@ def build_lmdb(records, base):
 
 
 # ── 缺省 auth.db 兜底(#606 第二段·任务书项 1):会话级 autouse ──
-# IP_RADAR_DATA_DIR 的兜底已上移到本文件模块顶部(#909,无告警);
+# IP_RADAR_DATA_DIR 的兜底在本文件模块顶部(#909 上移;#1151 起一律
+# 覆盖为临时目录,显式 IP_RADAR_ACCEPT_REAL_DATA=1 才放行并告警);
 # 这里只管 IP_RADAR_AUTH_DB:未设时指到 pytest tmp 并警告一次,让
 # 「env 未设 → 回落 <backend>/data」的生产回落(_paths.py 约定)在本仓
 # 测试进程里不可达——暗地里依赖真 backend/data 的用例会当场暴露。
@@ -80,7 +100,8 @@ _warned_default_data_dir = False
 def _default_data_dirs_off_real_checkout(tmp_path_factory):
     """#606 任务书项 1:缺省 IP_RADAR_AUTH_DB 兜底 tmp。
 
-    IP_RADAR_DATA_DIR 的同款兜底已上移到本文件模块顶部(#909):注册表
+    IP_RADAR_DATA_DIR 的同款兜底在本文件模块顶部(#909 上移,#1151 起
+    一律覆盖为临时目录):注册表
     路径在 ipdb 导入时冻结,兜底必须早于任何 ipdb import,session 夹具
     来不及。这里只兜 auth.db(lifespan 运行期才落点,不涉导入期冻结)。
     确实要读真数据/真库的用例不许吃兜底——在自己的用例里显式声明
