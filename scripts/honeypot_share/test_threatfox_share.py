@@ -347,3 +347,12 @@ def test_cli_rejects_bad_aggregate(tmp_path, capsys):
                   str(tmp_path / "l.jsonl")])
     assert rc == 1
     assert "no matching file" in capsys.readouterr().err
+
+
+def test_cli_rejects_negative_min_events(tmp_path, capsys):
+    # P2-5:负数阈值直接拒,不静默当 0 用
+    with pytest.raises(SystemExit):
+        ts.main(["--aggregate-dir", str(tmp_path), "--out",
+                 str(tmp_path / "o.jsonl"), "--ledger",
+                 str(tmp_path / "l.jsonl"), "--min-events", "-1"])
+    assert "非负" in capsys.readouterr().err
