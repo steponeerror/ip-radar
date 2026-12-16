@@ -170,10 +170,8 @@ jobs:
         run: python -m pytest tests/core/test_spa_fallback.py tests/core/test_static_mount_order.py tests/core/test_public_demo.py tests/auth/test_ratelimit.py -q -p no:cacheprovider
       # #1185:防密钥入库。本机钩子(--staged)与这里(--tracked)调同一份
       # scripts/secret_scan.py,规则与豁免标记(「密钥扫描豁免」)只有一份。
-      # 放在 backend 依赖装完的步骤之后(pytest 由上面 Ops output-contract 步安装)。
-      - name: Secret scan unit tests (#1185)
-        working-directory: .
-        run: python -m pytest scripts/test_secret_scan.py -q -p no:cacheprovider
+      # (评审 P2-3:单测步删除——backend job「Source-count doc gate」步的
+      # pytest ../scripts 已把 test_secret_scan.py 收进同一道闸,不重复跑。)
       - name: Secret scan — tracked files (#1185)
         working-directory: .
         run: python scripts/secret_scan.py --tracked
