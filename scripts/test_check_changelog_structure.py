@@ -1,0 +1,212 @@
+"""scripts/check_changelog_structure.py 单测(issue #1207,2026-12-16)。
+
+跑法(工作树 backend/ 下,主检出 venv 解释器):
+    <venv-python> -m pytest ../scripts/test_check_changelog_structure.py -q
+
+钉什么(每条写明在什么变异下会红):
+- 「重复小节不报」红在 test_duplicate_subsection_red:
+  Unreleased 里两个「### 变更 Changed」必须报且两行都点名(#1200/#1169 形态);
+- 「无脑全文件查重(把历史段也当热点)」红在
+  test_historical_section_duplicates_green:历史已发布段同名小节是既有排版
+  事实,v2.0.0 式多次「新增 Added」必须绿;
+- 「跨段同名误报」红在 test_same_name_in_two_sections_green;
+- 「条目日期规则不报」红在 test_future_dated_entry_in_old_section_red:
+  #1195/#1192 形态(条目带 2026-12-16 落进 v1.1.0 — 2026-08-21)必须红;
+- 「历史回填误红」红在 test_old_dated_entry_green:
+  v1.4.2(10-09)里的 10-11 回填夹在 v1.5.0(10-20)之下,必须绿;
+  夹具两个带日期段,缺上方位的空夹具下删比较代码也绿(P1-1);
+  换回第一版「比所在段日期」会红:`13: 条目日期 2026-10-11 晚于所在段日期 2026-10-09`;
+- 「正常文件误红」红在 test_clean_changelog_green。
+
+没钉的(备案):中英条目相邻检查第一版不做(工单允许,脚本 docstring 已写明)。
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import pathlib
+
+import pytest
+
+_SCRIPT = pathlib.Path(__file__).with_name("check_changelog_structure.py")
+_spec = importlib.util.spec_from_file_location("check_changelog_structure", _SCRIPT)
+assert _spec is not None and _spec.loader is not None
+ccs = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(ccs)
+
+
+def _write(tmp_path: pathlib.Path, text: str) -> pathlib.Path:
+    p = tmp_path / "CHANGELOG.md"
+    p.write_text(text, encoding="utf-8")
+    return p
+
+
+_UNRELEASED_DUP = """# Changelog
+
+## Unreleased
+
+### 新增 Added
+
+  - **一件事(#1,2026-12-16)**:中文条目。
+  - **One thing (#1, 2026-12-16)**: English entry.
+
+### 变更 Changed
+
+  - **另一件事(#2,2026-12-16)**:中文条目。
+  - **Another thing (#2, 2026-12-16)**: English entry.
+
+### 变更 Changed
+
+  - **重复小节里的条目(#3,2026-12-16)**:中文条目。
+  - **Entry in duplicate section (#3, 2026-12-16)**: English entry.
+"""
+
+
+def test_duplicate_subsection_red(tmp_path) -> None:
+    p = _write(tmp_path, _UNRELEASED_DUP)
+    problems = ccs.check_text(p.read_text(encoding="utf-8"))
+    assert len(problems) == 1
+    lines = [int(part.split(":")[0]) for part in problems]
+    assert lines == [15]  # 重复头所在行
+    assert "第 10 行" in problems[0]  # 第一次出现的位置也要点名
+
+
+def test_clean_changelog_green(tmp_path) -> None:
+    p = _write(tmp_path, _UNRELEASED_DUP.replace("### 变更 Changed\n\n  - **重复小节里的条目(#3,2026-12-16)**:中文条目。\n  - **Entry in duplicate section (#3, 2026-12-16)**: English entry.\n", ""))
+    assert ccs.check_text(p.read_text(encoding="utf-8")) == []
+
+
+def test_same_name_in_two_sections_green(tmp_path) -> None:
+    text = (
+        "# Changelog\n\n"
+        "## Unreleased\n\n### 修复 Fixed\n\n  - **修了(#4,2026-12-16)**:中文。\n"
+        "  - **Fixed (#4, 2026-12-16)**: en.\n\n"
+        "## v2.1.0 — 2026-12-12\n\n### 修复 Fixed\n\n  - **早先修的(#5,2026-12-10)**:中文。\n"
+        "  - **Earlier fix (#5, 2026-12-10)**: en.\n"
+    )
+    p = _write(tmp_path, text)
+    assert ccs.check_text(p.read_text(encoding="utf-8")) == []
+
+
+def test_historical_section_duplicates_green(tmp_path) -> None:
+    # 历史已发布段同名小节是既有排版事实(v2.0.0 实况),规则只管 Unreleased。
+    text = (
+        "# Changelog\n\n"
+        "## v2.0.0 — 2026-12-08\n\n### 新增 Added\n\n  - **A(#6,2026-12-01)**:中文。\n\n"
+        "### 新增 Added\n\n  - **B(#7,2026-11-20)**:中文。\n\n"
+        "### 新增 Added\n\n  - **C(#8,2026-11-05)**:中文。\n\n"
+        "## Unreleased\n\n### 新增 Added\n\n  - **新(#9,2026-12-16)**:中文。\n"
+    )
+    p = _write(tmp_path, text)
+    assert ccs.check_text(p.read_text(encoding="utf-8")) == []
+
+
+def test_future_dated_entry_in_old_section_red(tmp_path) -> None:
+    # #1195/#1192 形态:解冲突把新条目落进老版本段(段日期 2026-08-21,
+    # 条目日期 2026-12-16)——重复小节规则看不见,靠日期规则点名行号。
+    text = (
+        "# Changelog\n\n"
+        "## Unreleased\n\n### 修复 Fixed\n\n  - **别的修复(#10,2026-12-16)**:中文。\n\n"
+        "## v1.2.0 — 2026-08-24\n\n### 修复 Fixed\n\n  - **再早的修复(#11,2026-08-23)**:中文。\n\n"
+        "## v1.1.0 — 2026-08-21\n\n### 修复 Fixed\n\n  - **老修复(#12,2026-08-20)**:中文。\n"
+        "  - **落错段的条目(#13,2026-12-16)**:中文。\n"
+        "  - **Misplaced entry (#13, 2026-12-16)**: en.\n"
+    )
+    p = _write(tmp_path, text)
+    problems = ccs.check_text(p.read_text(encoding="utf-8"))
+    lines = [int(part.split(":")[0]) for part in problems]
+    assert lines == [20, 21]  # 中文行与英文行各点一次
+
+
+def test_top_section_entry_after_own_date_red(tmp_path) -> None:
+    # P2-1:文件最顶上的带日期段上方没有别的带日期段,老逻辑 here 比对值
+    # 为空、整条 R2 对最顶段静默失效。收紧成比本段自己的日期后,
+    # v2.1.0 — 2026-12-12 里落一条 12-16 必须红(master 头该段条目日期
+    # 最大 12-12,收紧后 master 仍绿,2026-12-16 实数)。
+    text = (
+        "# Changelog\n\n"
+        "## v2.1.0 — 2026-12-12\n\n### 修复 Fixed\n\n  - **落错最顶段的条目(#15,2026-12-16)**:中文。\n"
+        "  - **Misplaced in top section (#15, 2026-12-16)**: en.\n"
+    )
+    p = _write(tmp_path, text)
+    problems = ccs.check_text(p.read_text(encoding="utf-8"))
+    lines = [int(part.split(":")[0]) for part in problems]
+    assert lines == [7, 8]
+
+
+def test_top_section_historical_backfill_green(tmp_path) -> None:
+    # 最顶段内「早于段日期」的回填仍绿(宁少算)。
+    text = (
+        "# Changelog\n\n"
+        "## v2.1.0 — 2026-12-12\n\n### 修复 Fixed\n\n  - **回填(#16,2026-11-01)**:中文。\n"
+    )
+    p = _write(tmp_path, text)
+    assert ccs.check_text(p.read_text(encoding="utf-8")) == []
+
+
+def test_old_dated_entry_green(tmp_path) -> None:
+    # v1.4.2(10-09)里的 2026-10-11 历史回填实况:现行规则比「上方最近带日期
+    # 段」(v1.5.0 — 2026-10-20),回填绿;第一版「比所在段日期」会把这条误红
+    # (红:`13: 条目日期 2026-10-11 晚于所在段日期 2026-10-09`,退出码 1)。
+    # 夹具必须有两个带日期段——只有一段时上方段为空、日期规则整条跳过,
+    # 删掉比较代码也照样绿(评审 P1-1 指出的空测试形态)。
+    text = (
+        "# Changelog\n\n"
+        "## v1.5.0 — 2026-10-20\n\n### 修复 Fixed\n\n  - **正常条目(#20,2026-10-18)**:中文。\n\n"
+        "## v1.4.2 — 2026-10-09\n\n### 修复 Fixed\n\n  - **回填的旧条目(#13,2026-10-11)**:中文。\n"
+    )
+    p = _write(tmp_path, text)
+    assert ccs.check_text(p.read_text(encoding="utf-8")) == []
+
+
+def test_bracketed_unreleased_header_red(tmp_path) -> None:
+    # P2-3:`## [Unreleased]`(Keep a Changelog 官方写法)也要进 R1;
+    # 只认 `## Unreleased` 时这条夹具会静默绿(评审点名的失效形态)。
+    text = (
+        "# Changelog\n\n"
+        "## [Unreleased]\n\n"
+        "### 变更 Changed\n\n  - **A(#17,2026-12-16)**:中文。\n\n"
+        "### 变更 Changed\n\n  - **B(#18,2026-12-16)**:中文。\n"
+    )
+    p = _write(tmp_path, text)
+    problems = ccs.check_text(p.read_text(encoding="utf-8"))
+    lines = [int(part.split(":")[0]) for part in problems]
+    assert lines == [9]
+
+
+def test_adjust_changed_subsection_pinned(tmp_path) -> None:
+    # P2-3:「调整 Changed」是历史段既有写法(v2.0.0/v1.4.2 段在用),
+    # 进查重清单——Unreleased 里两个「### 调整 Changed」必须红;
+    # 历史段里重复「调整 Changed」仍绿(R1 只管 Unreleased)。
+    text = (
+        "# Changelog\n\n"
+        "## Unreleased\n\n"
+        "### 调整 Changed\n\n  - **A(#19,2026-12-16)**:中文。\n\n"
+        "### 调整 Changed\n\n  - **B(#20,2026-12-16)**:中文。\n"
+    )
+    p = _write(tmp_path, text)
+    problems = ccs.check_text(p.read_text(encoding="utf-8"))
+    lines = [int(part.split(":")[0]) for part in problems]
+    assert lines == [9]
+
+
+def test_undated_non_unreleased_section_entries_green(tmp_path) -> None:
+    # P2-2:发版前先写 `## v2.2.0` 还没填日期,这种「无日期又不是 Unreleased」
+    # 的段,条目不许沿用上方段日期进 R2(宁少算)。不改代码时这条红:
+    # above_date 留着 v2.1.0 的 2026-12-12,12-16 的条目被报
+    # `13: 条目日期 2026-12-16 晚于上方版本段日期 2026-12-12`。
+    text = (
+        "# Changelog\n\n"
+        "## v2.1.0 — 2026-12-12\n\n### 修复 Fixed\n\n  - **早的(#21,2026-12-10)**:中文。\n\n"
+        "## v2.2.0\n\n### 修复 Fixed\n\n  - **待填日期段的条目(#22,2026-12-16)**:中文。\n"
+    )
+    p = _write(tmp_path, text)
+    assert ccs.check_text(p.read_text(encoding="utf-8")) == []
+
+
+def test_cli_exit_codes(tmp_path) -> None:
+    bad = _write(tmp_path, _UNRELEASED_DUP)
+    assert ccs.main(["check_changelog_structure.py", str(bad)]) == 1
+    good = tmp_path / "good.md"
+    good.write_text("# Changelog\n\n## Unreleased\n\n### 新增 Added\n\n  - **x(#14,2026-12-16)**:中文。\n", encoding="utf-8")
+    assert ccs.main(["check_changelog_structure.py", str(good)]) == 0
