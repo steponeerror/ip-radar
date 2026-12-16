@@ -129,9 +129,14 @@ def summarize(
 
 
 def wow_compare(runs_chains: list[tuple[str, str, float, list[str]]], now: datetime) -> str:
-    """周环比:最近 7 天 vs 之前 7 天(runs 数与最长链 median)。"""
+    """周环比:最近 7 天 vs 之前 7 天(= 第 8–14 天;窗口不足 14 天时
+    older 侧是其余全部;再早的不计入,免得缺省 30 天下标签失实
+    #1242 评审 P1-1)。"""
     recent = [c for _, created, c, _ in runs_chains if window_cut(created, now)]
-    older = [c for _, created, c, _ in runs_chains if not window_cut(created, now)]
+    lo = now - timedelta(days=14)
+    older = [c for _, created, c, _ in runs_chains
+             if not window_cut(created, now)
+             and datetime.strptime(created, TS_FMT).replace(tzinfo=timezone.utc) >= lo]
     med = lambda xs: f"{statistics.median(xs):.0f}s" if xs else "n/a"  # noqa: E731
     return (
         f"- 周环比:最近 7 天 {len(recent)} runs(链 median {med(recent)})"
@@ -206,6 +211,7 @@ def build_report(days: int, now: datetime, repo: str) -> str:
     display_to_id = {v: k for k, v in parse_job_display_names(yml_text).items()}
 
     per_job: dict[str, list[float]] = {}
+    out_jobs: dict[str, int] = {}
     runs_chains: list[tuple[str, str, float, list[str]]] = []
     runs = fetch_runs(days, now, repo)
     runs = [r for r in runs if (r.get("conclusion") or "").lower() in ("success", "failure")]
@@ -216,6 +222,8 @@ def build_report(days: int, now: datetime, repo: str) -> str:
         durations = job_durations(jobs_by_run[rid], display_to_id)
         for name, secs in durations.items():
             per_job.setdefault(name, []).append(secs)
+            if name not in graph:
+                out_jobs[name] = out_jobs.get(name, 0) + 1
         total, chain = run_chain_seconds(graph, durations)
         runs_chains.append((str(rid), created, total, chain))
 
@@ -224,11 +232,19 @@ def build_report(days: int, now: datetime, repo: str) -> str:
         f"- window: last {days} days (>= "
         f"{(now - timedelta(days=days)).strftime('%Y-%m-%d')})\n"
         f"- repo: {repo}\n"
-        f"- generated: `python scripts/ci_duration_report.py --days {days}`\n\n"
+        f"- generated: `python scripts/ci_duration_report.py --days {days}`\n"
+        f"- graph: current ci.yml applied to all runs"
+        f"(窗口内改过 ci.yml 时,改前的 run 链不可与改后同看;"
+        f"图外 job 不计链,#1242 评审 P2-1)\n\n"
     )
     body = summarize(runs_chains, per_job)
     wow = wow_compare(runs_chains, now) if runs_chains else ""
-    return head + body + ("\n\n" + wow + "\n" if wow else "\n")
+    outside = ""
+    if out_jobs:
+        items = ", ".join(
+            f"{k}(n={v})" for k, v in sorted(out_jobs.items(), key=lambda kv: -kv[1]))
+        outside = f"\n\n**不在现役图、不计链的 job:** {items}\n"
+    return head + body + ("\n\n" + wow + "\n" if wow else "\n") + outside
 
 
 def main(argv: list[str]) -> int:

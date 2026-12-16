@@ -70,10 +70,13 @@ def test_window_cut_and_wow():
         ("1", "2026-12-16T00:00:00Z", 500.0, []),
         ("2", "2026-12-05T00:00:00Z", 400.0, []),
         ("3", "2026-12-02T00:00:00Z", 300.0, []),
+        ("4", "2026-11-26T00:00:00Z", 900.0, []),  # 20 天前:不进 older(P1-1)
     ]
     line = cdr.wow_compare(runs, now)
     assert "最近 7 天 1 runs(链 median 500s)" in line
-    assert "之前 7 天 2 runs(链 median 350s)" in line
+    # older = 第 8–14 天:12-05 在内;12-02 距 now 恰 14 天整已过 lo 出窗,
+    # 11-26(20 天前)出窗 —— 缺省 30 天下不再把第 15 天以前算进「之前 7 天」
+    assert "之前 7 天 1 runs(链 median 400s)" in line
 
 
 def test_summarize_flags():
