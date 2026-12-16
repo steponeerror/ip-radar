@@ -4,6 +4,11 @@
 
 ## Unreleased
 
+### 修复 Fixed
+
+  - **同起点审计对缺成员文件的目录型源不再整条炸掉(#986,2026-12-16)**:`audit_same_start` 在算大小前先查 `_data_files()` 清单里哪些成员不在盘上——全量模式逐缺员打 `SKIPPED missing member`、工件行 `no_member` 计入 skipped,其余源照常审、rc 0;点名模式(接入关)打 `ERROR no member file`、rc 1 门红语义保持。月报「跳过源名单」同步补 `no_member` 态。
+  - **Same-start audit no longer crashes whole run on directory sources with missing member files (#986, 2026-12-16)**: `audit_same_start` checks `_data_files()` members before sizing — full mode emits per-member `SKIPPED missing member` lines with `no_member` artifact rows counted into `skipped` while auditing the rest at rc 0; named mode (access gate) emits `ERROR no member file` and keeps the rc 1 red-gate semantics. Monthly report skipped-source list now includes `no_member`.
+
 ### 新增 Added
 
   - **IP 详情面板新增「关系」段与共用关系组件(#1055 / #678 关系层 R3,2026-12-13)**:新建供四个详情面板共用的 `RelationsSection` 组件与 `relatedCache` 概览缓存,首票接入 IP 详情面板(位于「威胁明细」之后、「网段」之前)。自动请求 `GET /api/lookup/related?q=`,按组展示解析到它的域名、挂在此地址上的 URL 与同家族条目,完整覆盖 9 种关系种类、4 种动词、9 种组状态(严格区分三种空态)与单组翻页(每页 20 条、按来源与目标去重、多组并发翻页互不覆盖);复用反查共享的 429 冷却,点击目标可直接跳查。

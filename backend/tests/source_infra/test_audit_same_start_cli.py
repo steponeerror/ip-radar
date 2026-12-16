@@ -211,7 +211,11 @@ def test_full_mode_missing_dir_member_skipped_rc0(tmp_path):
     assert "cloud_ranges: SKIPPED missing member" in r.stdout
     assert "vultr.csv" in r.stdout
     doc = json.loads(artifact.read_text(encoding="utf-8"))
-    assert doc["skipped"] >= 1
+    # #986 评审 P1-2:skipped 按工件自己算,钉住 no_member 计入计数
+    # (只写 >=1 的话,把 no_member 从计数里删掉其他 no_raw 照样垫绿)。
+    expected = sum(1 for s in doc["sources"]
+                   if s["status"] in ("no_raw", "oversize", "no_member"))
+    assert doc["skipped"] == expected
     row = next(s for s in doc["sources"] if s["name"] == "cloud_ranges")
     assert row["status"] == "no_member"
     assert "vultr.csv" in row["file"]
