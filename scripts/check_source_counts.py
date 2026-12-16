@@ -313,6 +313,70 @@ _CHECKS: tuple[tuple[str, re.Pattern, tuple[str, ...], str], ...] = (
 )
 
 
+def _derived(counts: dict, key: str) -> int:
+    """期望键 → 派生值(key_envs/registered 是名单键,取长度;其余直取)。"""
+    return (len(counts["key_envs"]) if key == "key_envs"
+            else len(counts["registered"]) if key == "registered"
+            else counts[key])
+
+
+def _render_number(orig: str, actual: int) -> str | None:
+    """--fix 改写:捕获组原文 → 派生值的同形态写回。阿拉伯数字照写;数词
+    (英/中)在 1–10 范围内写回同语言数词(大小写保留),超出范围或认不得
+    → None(不动,留给报告红,不造假改写)。"""
+    if orig.isdigit():
+        return str(actual)
+    low = orig.lower()
+    if low in _WORD_NUM_EN:
+        if 1 <= actual <= 10:
+            w = next(k for k, v in _WORD_NUM_EN.items() if v == actual)
+            return w.capitalize() if orig[0].isupper() else w
+        return None
+    if orig in _WORD_NUM_ZH:
+        if 1 <= actual <= 10:
+            return next(k for k, v in _WORD_NUM_ZH.items() if v == actual)
+        return None
+    return None
+
+
+def fix_doc(path: Path, counts: dict, rel: str) -> list[str]:
+    """--fix 改写(#1075 步骤 3):对 rel 的逐句数字腿,把捕获组数字改写为
+    登记表派生值。与 check_doc 走同一张 _CHECKS;替换只动数字那几个字符
+    (按 m.start(g)/m.end(g) 切片,不重建整行),同组从右往左替换免得偏移漂。
+    名单腿(expects 里的 None 组)与带钥源表/行内名单不改写 —— 名单是语义
+    内容,机器只核不造(「只量不改」同源表层口径),留 [人手] 报告。
+    返回改动说明列表(rel:行号: 腿说明: 旧→新);不改文件时返回空表。"""
+    changes: list[str] = []
+    lines = path.read_text(encoding="utf-8").splitlines()
+    touched = False
+    for fname, pattern, expects, what in _CHECKS:
+        if fname != rel:
+            continue
+        for i, ln in enumerate(lines):
+            m = pattern.search(ln)
+            if not m:
+                continue
+            reps: list[tuple[int, int, str, str]] = []
+            for g in range(1, len(m.groups()) + 1):
+                key = expects[g - 1]
+                if key is None:
+                    continue   # 名单组:机器不改,报告层 [人手]
+                new = _render_number(m.group(g), _derived(counts, key))
+                if new is not None and new != m.group(g):
+                    reps.append((m.start(g), m.end(g), m.group(g), new))
+            if not reps:
+                continue
+            for start, end, old, new in sorted(reps, reverse=True):
+                ln = ln[:start] + new + ln[end:]
+            lines[i] = ln
+            touched = True
+            changes.append(f"{rel}:{i + 1}: {what}: "
+                           + ", ".join(f"{o}→{n}" for _s, _e, o, n in sorted(reps)))
+    if touched:
+        path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return changes
+
+
 def check_doc(path: Path, counts: dict, rel: str | None = None) -> list[str]:
     """单文档比对;返回错误串列表(file:line 前缀)。rel=仓根相对路径,供
     子目录文档的按路径比对腿(fname 存「/」时只按 rel 匹配,不按文件名——
@@ -332,11 +396,7 @@ def check_doc(path: Path, counts: dict, rel: str | None = None) -> list[str]:
                 key = expects[g - 1]
                 if key is None:
                     continue   # 名单组(keyed name list),后面单独核
-                actual = (len(counts["key_envs"])
-                          if key == "key_envs"
-                          else len(counts["registered"])
-                          if key == "registered"
-                          else counts[key])
+                actual = _derived(counts, key)
                 got = _num(m.group(g))
                 if got is None:
                     errors.append(f"{rel}:{i}: {what}: 数词「{m.group(g)}」无法解析")
@@ -786,32 +846,9 @@ def scan_repo(root: Path, counts: dict, *, verbose: bool = False) -> tuple[list[
     return errors, stats
 
 
-def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description="CI 源数字闸(ADR 0018 机器比对腿)")
-    ap.add_argument("--root", type=Path, default=REPO,
-                    help="仓根(默认:脚本所在仓;测试指向 fixture 树)")
-    ap.add_argument("--scan-verbose", action="store_true",
-                    help="通扫层逐条命中打印(文件:行号、数字、归类),供人工对账")
-    ap.add_argument("--json", action="store_true",
-                    help="只出数不比对:derive_counts 派生数 + cloud_publishers 打成一行"
-                         " JSON 到 stdout,退出 0(给 render_readme_diagrams.mjs --counts 吃)")
-    args = ap.parse_args(argv)
-    root = args.root.resolve()
-    try:
-        counts = derive_counts(root / "backend" / "ipdb" / "_sources",
-                               root / "backend" / "ipdb" / "_tokens.py")
-    except (OSError, ValueError, SyntaxError) as e:
-        print(f"[source-counts] 登记表派生失败: {e}", file=sys.stderr)
-        return 1
-    if args.json:
-        import json
-        try:
-            pub = derive_cloud_publishers(root / "backend" / "ipdb" / "_sources")
-        except (OSError, ValueError, SyntaxError) as e:
-            print(f"[source-counts] 出版商表派生失败: {e}", file=sys.stderr)
-            return 1
-        print(json.dumps({**counts, "cloud_publishers": pub}))
-        return 0
+def _report(root: Path, counts: dict, pub_total: int,
+            *, scan_verbose: bool = False) -> int:
+    """比对报告模式(报告层唯一出口;--fix 收尾也走这里复检)。"""
     errors: list[str] = []
     for rel in DOC_FILES:
         p = root / rel
@@ -821,15 +858,8 @@ def main(argv: list[str] | None = None) -> int:
         errors += check_doc(p, counts, rel)
     # 源表层:两份手册附录的源表名单对登记表(数字对、名单缺是上面两层看不见的形状)
     errors += check_source_tables(root, counts)
-    # 出版商数腿(#883):README*/MANUAL*/CONTEXT* 的「N cloud publishers / N 家云厂商 /
-    # N publisher feeds」对 cloud_ranges._FEEDS(派生失败 = 表被改形态,fail-loud 同登记表)
-    try:
-        pub_total = derive_cloud_publishers(root / "backend" / "ipdb" / "_sources")
-    except (OSError, ValueError, SyntaxError) as e:
-        print(f"[source-counts] 出版商表派生失败: {e}", file=sys.stderr)
-        return 1
     errors += check_publisher_docs(root, pub_total)
-    scan_errors, scan_stats = scan_repo(root, counts, verbose=args.scan_verbose)
+    scan_errors, scan_stats = scan_repo(root, counts, verbose=scan_verbose)
     errors += scan_errors
     hygiene = exception_table_problems()
     if errors or hygiene:
@@ -854,6 +884,82 @@ def main(argv: list[str] | None = None) -> int:
           f"说法级例外剔掉 {scan_stats['excised']} 处,源数字面量 {scan_stats['hits']} 处"
           f"(合规 {scan_stats['ok']} / 近似 {scan_stats['approx']})")
     return 0
+
+
+# 通扫层报错附带的指引(--fix 模式下逐条缀上):通扫命中的句子不在逐句槽位里,
+# 机器改不了,得人把它接进比对面才从此自动同步。
+_SCAN_HINT = ("—— 这句不在登记槽位里;如属应同步的源数,在 `_CHECKS` 加一条"
+              " (文件, 正则, 期望键, 说明),或在例外表登记说法级例外")
+
+
+def _run_fix(root: Path, counts: dict, pub_total: int,
+             *, scan_verbose: bool = False) -> int:
+    """--fix 改写模式(#1075 步骤 3):逐句数字腿机器改写(同形态写回),
+    名单/表格/出版商腿与通扫层只报不改([人手]);收尾重跑报告模式,红=退出 1
+    ——改写永远不改判,比对是唯一裁决。不碰 git(不 add 不 commit)。"""
+    fixed: list[str] = []
+    for rel in DOC_FILES:
+        p = root / rel
+        if p.exists():
+            fixed += fix_doc(p, counts, rel)
+    for line in fixed:
+        print(f"[source-counts] FIX {line}")
+    if any(c.startswith("assets/social-preview.svg:") for c in fixed):
+        print("[source-counts] PNG 需重出:"
+              "python3 scripts/render_social_preview.py(需 cairosvg)")
+    # 人手腿:改写后仍红的比对错(名单/表格/出版商/数词超范围),只报不改。
+    manual: list[str] = []
+    for rel in DOC_FILES:
+        p = root / rel
+        if p.exists():
+            manual += [f"{rel}: {e}" if not e.startswith(rel) else e
+                       for e in check_doc(p, counts, rel)]
+    manual += check_source_tables(root, counts)
+    manual += check_publisher_docs(root, pub_total)
+    scan_errors, _stats = scan_repo(root, counts, verbose=scan_verbose)
+    print(f"[source-counts] FIX — 改写 {len(fixed)} 处;"
+          f"人手待办 {len(manual) + len(scan_errors)} 处")
+    for e in manual:
+        print(f"[source-counts] [人手] {e}")
+    for e in scan_errors:
+        print(f"[source-counts] [人手] {e}{_SCAN_HINT}")
+    # 收尾复检:报告模式重跑,红=退出 1(--fix 不吞错)。
+    return _report(root, counts, pub_total, scan_verbose=scan_verbose)
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description="CI 源数字闸(ADR 0018 机器比对腿)")
+    ap.add_argument("--root", type=Path, default=REPO,
+                    help="仓根(默认:脚本所在仓;测试指向 fixture 树)")
+    ap.add_argument("--scan-verbose", action="store_true",
+                    help="通扫层逐条命中打印(文件:行号、数字、归类),供人工对账")
+    ap.add_argument("--json", action="store_true",
+                    help="只出数不比对:derive_counts 派生数 + cloud_publishers 打成一行"
+                         " JSON 到 stdout,退出 0(给 render_readme_diagrams.mjs --counts 吃)")
+    ap.add_argument("--fix", action="store_true",
+                    help="改写模式:逐句数字腿按登记表派生值同形态写回;名单/表格腿"
+                         "与通扫层只报不改([人手]);收尾重跑报告模式,红=退出 1")
+    args = ap.parse_args(argv)
+    root = args.root.resolve()
+    try:
+        counts = derive_counts(root / "backend" / "ipdb" / "_sources",
+                               root / "backend" / "ipdb" / "_tokens.py")
+    except (OSError, ValueError, SyntaxError) as e:
+        print(f"[source-counts] 登记表派生失败: {e}", file=sys.stderr)
+        return 1
+    # 出版商数(#883):派生失败 = 表被改形态,fail-loud 同登记表(三模式共用)
+    try:
+        pub_total = derive_cloud_publishers(root / "backend" / "ipdb" / "_sources")
+    except (OSError, ValueError, SyntaxError) as e:
+        print(f"[source-counts] 出版商表派生失败: {e}", file=sys.stderr)
+        return 1
+    if args.json:
+        import json
+        print(json.dumps({**counts, "cloud_publishers": pub_total}))
+        return 0
+    if args.fix:
+        return _run_fix(root, counts, pub_total, scan_verbose=args.scan_verbose)
+    return _report(root, counts, pub_total, scan_verbose=args.scan_verbose)
 
 
 if __name__ == "__main__":

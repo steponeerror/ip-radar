@@ -847,3 +847,117 @@ def test_missing_readme_is_reported_not_raised(tmp_path, capsys):
     assert csc.main(["--root", str(root)]) == 1
     out = capsys.readouterr().out
     assert "doc/MANUAL.zh-CN.md: 源表层退出比对失败" in out, out[-600:]
+
+
+# ── --fix 改写模式(#1075 步骤 3)────────────────────────────────
+
+def _read(root, rel):
+    return (root / rel).read_text(encoding="utf-8")
+
+
+def test_fix_word_number_write_back_stays_word(tmp_path, capsys):
+    """① 数词腿改写写回同语言数词(eight,不是 8)。"""
+    root = _fixture_root(tmp_path)
+    p = root / "doc/MANUAL.md"
+    p.write_text(_read(root, "doc/MANUAL.md").replace(
+        "The eight keyed sources", "The seven keyed sources"), encoding="utf-8")
+    rc = csc.main(["--fix", "--root", str(root)])
+    assert rc == 0
+    assert "The eight keyed sources" in _read(root, "doc/MANUAL.md")
+    assert "The 8 keyed sources" not in _read(root, "doc/MANUAL.md")
+
+
+def test_fix_name_list_leg_report_only(tmp_path, capsys):
+    """② 名单腿不造假改写:行内带钥源名单缺名 → 文件原样、重检仍红、[人手] 前缀。"""
+    root = _fixture_root(tmp_path)
+    p = root / "README.zh-CN.md"
+    before = _read(root, "README.zh-CN.md")
+    p.write_text(before.replace(
+        "ipinfo_lite / abuseipdb / otx / otx_subscribed /",
+        "ipinfo_lite / abuseipdb / otx /"), encoding="utf-8")
+    rc = csc.main(["--fix", "--root", str(root)])
+    assert rc == 1
+    assert _read(root, "README.zh-CN.md") == p.read_text(encoding="utf-8")
+    out = capsys.readouterr().out
+    assert "[人手]" in out and "行内带钥源名单" in out
+
+
+def test_fix_scan_leg_only_hint_and_exit_1(tmp_path, capsys):
+    """③ 通扫层命中(不在 _CHECKS 槽位)→ 文件不动、退出 1、带加腿指引。"""
+    root = _fixture_root(tmp_path)
+    new = root / "integrations/newtool/README.md"
+    new.parent.mkdir(parents=True)
+    new.write_text("ipradar ships 29 fused public feeds for your SIEM.\n",
+                   encoding="utf-8")
+    rc = csc.main(["--fix", "--root", str(root)])
+    assert rc == 1
+    assert new.read_text(encoding="utf-8").startswith(
+        "ipradar ships 29 fused public feeds")
+    out = capsys.readouterr().out
+    assert "_CHECKS" in out and "例外表" in out
+
+
+def test_fix_only_digit_chars_differ(tmp_path):
+    """④ 改写只动数字:改后文件去掉数字字符与真仓原文逐字符相等。"""
+    import re as _re
+    root = _fixture_root(tmp_path)
+    # 造坏:README.md 总数 +1、MANUAL.zh-CN 分数 −1
+    c = _fixture_counts(root)
+    p = root / "README.md"
+    p.write_text(_read(root, "README.md").replace(
+        f"Pull {c['public_total']} public sources",
+        f"Pull {c['public_total'] + 1} public sources"), encoding="utf-8")
+    p2 = root / "doc/MANUAL.zh-CN.md"
+    p2.write_text(_read(root, "doc/MANUAL.zh-CN.md").replace(
+        f"（{c['public_total']} 个源中的 {c['keyless_public']} 个）",
+        f"（{c['public_total']} 个源中的 {c['keyless_public'] - 1} 个）"),
+        encoding="utf-8")
+    assert csc.main(["--fix", "--root", str(root)]) == 0
+    strip_digits = lambda s: _re.sub(r"[0-9]", "", s)
+    assert strip_digits(_read(root, "README.md")) == strip_digits(
+        (REPO / "README.md").read_text(encoding="utf-8"))
+    assert strip_digits(_read(root, "doc/MANUAL.zh-CN.md")) == strip_digits(
+        (REPO / "doc/MANUAL.zh-CN.md").read_text(encoding="utf-8"))
+
+
+def test_fix_shrink_direction(tmp_path, capsys):
+    """⑤ 删源方向:注销一个免钥公开源 → --fix 把文档数字改小。"""
+    root = _fixture_root(tmp_path)
+    c = _fixture_counts(root)
+    keyless = [n for n in c["public_names"] if n not in c["keyed_names"]]
+    victim = keyless[0]
+    # 找到承载该源的文件并整文件删除(用与 derive_counts 同一条 ast 判定定位;
+    # 字符串搜索会漏引号形态不同的模块)
+    import ast as _ast
+    src_dir = root / "backend/ipdb/_sources"
+    holder = [f for f in sorted(src_dir.glob("*.py"))
+              if not f.stem.startswith("_")
+              and any(victim in (csc._assigned_attrs(n).get("name"),)
+                      for n in _ast.parse(f.read_text(encoding="utf-8")).body
+                      if isinstance(n, _ast.ClassDef))]
+    assert len(holder) == 1, (victim, holder)
+    holder[0].unlink()
+    new_total = c["public_total"] - 1
+    # 数字腿照改;但源表名单行(anycast_census)机器只核不改 → 人手留红,退出 1
+    rc = csc.main(["--fix", "--root", str(root)])
+    assert rc == 1
+    assert f"Pull {new_total} public sources" in _read(root, "README.md")
+    assert f"公开情报源 {new_total} 个 →" in _read(root, "README.zh-CN.md")
+    assert f"{c['keyless_public'] - 1} keyless, {c['keyed']} keyed" in _read(
+        root, "assets/diagrams/pipeline.svg")
+    out = capsys.readouterr().out
+    assert "[人手]" in out and "源表名单与登记表不符" in out
+
+
+def test_fix_stale_total_regression(tmp_path):
+    """⑥ 步骤 1 判例回归:文档写 76、登记表派生 77 → --fix 改回 77。"""
+    root = _fixture_root(tmp_path)
+    c = _fixture_counts(root)
+    stale = c["public_total"] - 1
+    p = root / "README.zh-CN.md"
+    p.write_text(_read(root, "README.zh-CN.md").replace(
+        f"公开情报源 {c['public_total']} 个 →", f"公开情报源 {stale} 个 →"),
+        encoding="utf-8")
+    assert csc.main(["--root", str(root)]) == 1
+    assert csc.main(["--fix", "--root", str(root)]) == 0
+    assert f"公开情报源 {c['public_total']} 个 →" in _read(root, "README.zh-CN.md")
