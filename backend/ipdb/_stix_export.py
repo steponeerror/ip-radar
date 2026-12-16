@@ -81,8 +81,8 @@ def to_stix_bundle(lr: LookupResult) -> dict | None:
             seen_sources.add(s.source)
 
     # sorted before building: set iteration order varies with PYTHONHASHSEED
-    # (#1153, same class as #1062); Identity section order must be
-    # byte-stable across processes.
+    # (#1153, same class as #1062); Identity name order is stable
+    # across processes (ids are random uuid4, only the name order is fixed).
     for src_name in sorted(seen_sources):
         identities[src_name] = Identity(
             name=src_name,
@@ -268,8 +268,8 @@ def to_stix_bundle_for_key(key_type: str, value: str, result: dict,
             seen_sources.add(s["source"])
     identities = {}
     # sorted before building: set iteration order varies with PYTHONHASHSEED
-    # (#1153, same class as #1062); Identity section order must be
-    # byte-stable across processes.
+    # (#1153, same class as #1062); Identity name order is stable
+    # across processes (ids are random uuid4, only the name order is fixed).
     for src_name in sorted(seen_sources):
         identities[src_name] = Identity(
             name=src_name,
