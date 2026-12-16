@@ -792,6 +792,9 @@ def main(argv: list[str] | None = None) -> int:
                     help="仓根(默认:脚本所在仓;测试指向 fixture 树)")
     ap.add_argument("--scan-verbose", action="store_true",
                     help="通扫层逐条命中打印(文件:行号、数字、归类),供人工对账")
+    ap.add_argument("--json", action="store_true",
+                    help="只出数不比对:derive_counts 派生数 + cloud_publishers 打成一行"
+                         " JSON 到 stdout,退出 0(给 render_readme_diagrams.mjs --counts 吃)")
     args = ap.parse_args(argv)
     root = args.root.resolve()
     try:
@@ -800,6 +803,15 @@ def main(argv: list[str] | None = None) -> int:
     except (OSError, ValueError, SyntaxError) as e:
         print(f"[source-counts] 登记表派生失败: {e}", file=sys.stderr)
         return 1
+    if args.json:
+        import json
+        try:
+            pub = derive_cloud_publishers(root / "backend" / "ipdb" / "_sources")
+        except (OSError, ValueError, SyntaxError) as e:
+            print(f"[source-counts] 出版商表派生失败: {e}", file=sys.stderr)
+            return 1
+        print(json.dumps({**counts, "cloud_publishers": pub}))
+        return 0
     errors: list[str] = []
     for rel in DOC_FILES:
         p = root / rel

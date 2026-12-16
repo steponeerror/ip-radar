@@ -58,6 +58,49 @@ def test_main_exit_zero_on_current_repo():
     assert csc.main([]) == 0
 
 
+# ── --json 输出模式(#1075 步骤 2)────────────────────────────────
+
+def test_main_json_real_repo(capsys):
+    """--json:退出 0,stdout 一行动态 JSON,键=derive_counts 的键 + cloud_publishers,
+    数值与 derive_counts()/derive_cloud_publishers() 一致;不跑比对(GREEN 行不出现)。"""
+    import json
+    rc = csc.main(["--json"])
+    assert rc == 0
+    out = capsys.readouterr()
+    data = json.loads(out.out.strip())
+    counts = csc.derive_counts()
+    for k, v in counts.items():
+        assert data[k] == v, (k, data[k], v)
+    assert data["cloud_publishers"] == csc.derive_cloud_publishers()
+    assert "GREEN" not in out.out and "RED" not in out.out
+
+
+def test_main_json_fixture_root(tmp_path, capsys):
+    """--json 与 --root 可同时给:夹具树同样出 JSON。"""
+    import json
+    root = _fixture_root(tmp_path)
+    assert csc.main(["--json", "--root", str(root)]) == 0
+    data = json.loads(capsys.readouterr().out.strip())
+    c = _fixture_counts(root)
+    assert data["public_total"] == c["public_total"]
+    assert data["keyless_public"] == c["keyless_public"]
+    assert data["keyed"] == c["keyed"]
+
+
+def test_main_json_bad_registry_fails_loud(tmp_path, capsys):
+    """登记表坏(派生失败)→ stderr 一行、退出 1,不出 JSON。"""
+    import json
+    root = tmp_path / "repo"
+    (root / "backend/ipdb/_sources").mkdir(parents=True)
+    (root / "backend/ipdb/_sources/_base.py").write_text("class S:\n    pass\n")
+    (root / "backend/ipdb/_tokens.py").write_text("MANAGED = {}\n")
+    assert csc.main(["--json", "--root", str(root)]) == 1
+    captured = capsys.readouterr()
+    assert "登记表派生失败" in captured.err
+    with pytest.raises(json.JSONDecodeError):
+        json.loads(captured.out.strip())
+
+
 # ── 派生面:合成迷你登记表 ─────────────────────────────────────
 
 def _mini_tree(tmp_path, *, with_eval_excluded=True, keyed_private=False):
