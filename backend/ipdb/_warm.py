@@ -3,8 +3,8 @@
 新机数据盘 = 机械盘 + 服务商 SSD 缓存层:冷块随机读 25 IOPS,读过的块
 再读 0.27–0.35 ms;缓存留不全,要常访问才留得住(工单实测:70 个 v4 活动库
 1.88GB,16 线程 O_DIRECT 整读 25 s;保温后 20 个冷地址 0.4–1.2 s/个 →
-0.2–0.35 s/个)。本模块在启动后、源重建后、定期整读 v4 活动库,把热数据
-压在缓存层里。
+0.2–0.35 s/个)。本模块在启动后(先等启动刷新停下,#1130)、源重建后、
+定期整读 v4 活动库,把热数据压在缓存层里。
 
 设计要点(任务书 brief-620.md §2,2026-11-29 主会话修订):这是给
 「机械盘 + SSD 缓存层」这类特殊机器用的,普通机器用不上。
@@ -74,6 +74,42 @@ def interval_hours() -> float:
             raw, DEFAULT_INTERVAL_H)
         return DEFAULT_INTERVAL_H
     return v
+
+
+DEFAULT_STARTUP_WAIT_MAX_S = 180.0
+# 等启动刷新停下时多久看一眼(#1130):1 秒。
+_STARTUP_POLL_S = 1.0
+# 启动整读实际用的等待上限:start_background() 解析一次存这里(评审 P2:
+# 环境变量写错的 warning 只打一遍,启动行与 _startup_round 复用同一份)。
+_startup_wait_s = DEFAULT_STARTUP_WAIT_MAX_S
+
+
+def startup_wait_max_s() -> float:
+    """IP_RADAR_WARM_STARTUP_WAIT_MAX_S(#1130):启动后第一轮整读最多等启动刷新
+    多少秒,缺省 180;0 = 不等(#1130 之前的行为);非数或负数用缺省并 warning。"""
+    raw = os.environ.get("IP_RADAR_WARM_STARTUP_WAIT_MAX_S")
+    if raw is None:
+        return DEFAULT_STARTUP_WAIT_MAX_S
+    try:
+        v = float(raw)
+    except ValueError:
+        logger.warning(
+            "IP_RADAR_WARM_STARTUP_WAIT_MAX_S=%r is not a number; "
+            "using default %s s", raw, DEFAULT_STARTUP_WAIT_MAX_S)
+        return DEFAULT_STARTUP_WAIT_MAX_S
+    if v < 0:
+        logger.warning(
+            "IP_RADAR_WARM_STARTUP_WAIT_MAX_S=%r is negative; "
+            "using default %s s", raw, DEFAULT_STARTUP_WAIT_MAX_S)
+        return DEFAULT_STARTUP_WAIT_MAX_S
+    return v
+
+
+def refresh_busy() -> bool:
+    """启动刷新(任何源任务)还在不在跑。排队、下载、构建、被内存阀门压住
+    四种状态都算在跑,运营轮不算(_tasks.has_active_offline_tasks 现成判断)。"""
+    from ipdb._registry import manager
+    return manager.has_active_offline_tasks()
 
 
 # ── 找文件(任务书 §2.1)────────────────────────────────────────
@@ -251,10 +287,53 @@ def _drain_pending() -> None:
             logger.exception("ssd-cache warm round failed")
 
 
+def _startup_round(*, stop_event: threading.Event | None = None) -> None:
+    """启动后第一轮整读(#1130):启动刷新在跑就先等它停下,最多等
+    startup_wait_max_s() 秒;等到了或到点了再整读一遍。
+    等的原因:启动流程里 _startup_warm() 排刷新和保温线程起跑在同一秒
+    (backend/main.py lifespan),两边抢同一块机械盘时整读从 25 秒拖到
+    69–78 秒,期间的查询也慢(11-29 实测 301 个地址 11.8 秒,读完 1.05 秒)。
+    stop_event:显式传入叫停事件(测试直接调用时注入,免私有名 patch);
+    缺省用线程的 _stop_ev,生产行为不变。"""
+    global _pending_full
+    stop = _stop_ev if stop_event is None else stop_event
+    t0 = time.monotonic()
+    max_s = _startup_wait_s
+    if max_s > 0 and refresh_busy():
+        logger.info("ssd-cache warm: startup round waiting for startup "
+                    "refresh (max %s s)", max_s)
+        deadline = t0 + max_s
+        while stop is not None and not stop.is_set():
+            left = deadline - time.monotonic()
+            if left <= 0 or not refresh_busy():
+                break
+            stop.wait(min(_STARTUP_POLL_S, left))
+    if stop is not None and stop.is_set():
+        return                      # 叫停:不读
+    busy_now = refresh_busy()
+    # busy=True(到上限刷新还没停)提到 WARNING:整读与刷新抢盘,查询可能
+    # 变慢;部署后按这行收几次读数再定缺省值(评审 P1)。
+    logger.log(logging.WARNING if busy_now else logging.INFO,
+               "ssd-cache warm: startup round starting after %.0f s "
+               "(refresh busy=%s)%s", time.monotonic() - t0, busy_now,
+               "; still refreshing at cap, full read contends with refresh "
+               "for disk; collect readings from this line after deploy to "
+               "tune the default" if busy_now else "")
+    _round_all()
+    # 等的这阵子里投来的请求(整批结束的整读、单源完成的小读)指的都是
+    # 此刻已经生效的库文件,这一遍整读全覆盖;清掉,免得紧接着再读一遍。
+    # 放在整读正常返回之后(评审 P2):_round_all() 抛错时不丢请求,
+    # 它们由后面的 _drain_pending() 消化。
+    with _pending_lock:
+        _pending_full = False
+        _pending_names.clear()
+
+
 def _worker_loop() -> None:
-    # 触发点 1(暖启动):线程一起跑先整读一遍(调用点在 load_db() 之后)。
+    # 触发点 1(暖启动):线程起来先等启动刷新停下(#1130),再整读一遍
+    # (调用点在 load_db() 之后)。
     try:
-        _round_all()
+        _startup_round()
     except Exception:
         logger.exception("ssd-cache warm startup round failed")
     # 定期点不随唤醒重置(返工评审必须改 1):旧写法 wait 每次醒来重新计时,
@@ -282,7 +361,7 @@ def _worker_loop() -> None:
 
 def start_background() -> bool:
     """开关未开 = False,不起线程;已起 = True(幂等)。"""
-    global _stop_ev, _wake, _thread, _pending_full
+    global _stop_ev, _wake, _thread, _pending_full, _startup_wait_s
     if not enabled():
         return False
     if _thread is not None and _thread.is_alive():
@@ -292,11 +371,14 @@ def start_background() -> bool:
     with _pending_lock:
         _pending_full = False
         _pending_names.clear()
+    # 解析一次存全局(评审 P2):写错时的 warning 只打一遍,
+    # 启动行与 _startup_round 复用同一份结果。
+    _startup_wait_s = startup_wait_max_s()
     _thread = threading.Thread(target=_worker_loop, name="ssd-cache-warm",
                                daemon=True)
     _thread.start()
-    logger.info("ssd-cache warm thread started (interval=%s h)",
-                interval_hours())
+    logger.info("ssd-cache warm thread started (interval=%s h, "
+                "startup wait max=%s s)", interval_hours(), _startup_wait_s)
     return True
 
 
