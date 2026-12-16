@@ -57,6 +57,7 @@ with its own scans, it does not re-serve another feed's list).
 """
 import csv
 import hashlib
+import ipaddress
 import logging
 from collections import Counter
 
@@ -203,8 +204,7 @@ class NetlasFreeIocsSource(Source):
                     bad_port += 1
                     port_raw = ""
                 try:
-                    import ipaddress as _ipa
-                    addr = _ipa.ip_address(ip)
+                    addr = ipaddress.ip_address(ip)
                 except ValueError:
                     bad_ip += 1
                     continue

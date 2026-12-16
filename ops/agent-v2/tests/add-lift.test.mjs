@@ -75,7 +75,7 @@ test("check_source_counts.py --fix(#1075 步骤 6):临时仓树加假源类,先�
       { encoding: "utf8", env: { ...process.env, IPRADAR_DIAGRAMS_OUT: path.join(root, "assets", "diagrams") },
         timeout: 60_000, maxBuffer: 16 * 1024 * 1024 });
     assert.equal(rr.status, 0, rr.stderr);
-// #1177:钉随真仓 README 现值走(2026-12-12 #1069 起随加源同票 bump)
+    // #1177:钉随真仓 README 现值走(2026-12-12 #1069 起随加源同票 bump)
     assert.ok(fs.readFileSync(path.join(root, "assets", "diagrams", "pipeline.svg"), "utf8").includes("79 public sources"),
       "重出后的示意图吃新派生数");
     const runFix = () => spawnSync("python3", [path.join(REPO, "scripts", "check_source_counts.py"), "--fix", "--root", root],
