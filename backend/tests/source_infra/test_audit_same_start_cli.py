@@ -285,3 +285,31 @@ def test_raw_size_sums_directory_source_files(tmp_path):
             return [f1]
 
     assert mod._raw_size(_FileSrc()) == 20
+
+
+def test_raw_size_skips_vanished_member_stat_race(tmp_path):
+    """#1193 终审 P2:exists() 过了、stat() 之前文件被删,同一个窗口还在——
+    exists()+stat() 两步不原子。假成员:exists() 报 True、stat() 抛
+    FileNotFoundError(成员检查到 stat 之间消失的最小复现)。修前
+    `sum(... if p.exists())` 对它 stat 直接 FileNotFoundError 整条炸;
+    修后 try/except FileNotFoundError 跳过,方向同旧兜底:缺的算 0、
+    阈值更容易放过(审计多跑而非少跑)。"""
+    mod = _load_audit_module()
+    f1 = tmp_path / "a.list"
+    f1.write_text("x" * 20, encoding="utf-8")
+
+    class _Vanishing:
+        # 模拟 exists() 通过后、stat() 前被删的成员(只实现 _raw_size 摸的两个方法)
+        def exists(self):
+            return True
+
+        def stat(self):
+            raise FileNotFoundError(2, "No such file or directory")
+
+    class _Src:
+        name = "race_src"
+        _path = f1
+        def _data_files(self):
+            return [f1, _Vanishing()]
+
+    assert mod._raw_size(_Src()) == 20

@@ -1,7 +1,9 @@
 # 票 #157 验收截屏脚本(P1 待处理面,#742 起替旧「审阅」四键裁决面):
 # 满态 active 行列表(两键 + 后果文案 + 条目 id 入图)+ 终态行不进列表的
 # 过滤断言 + --empty 空态对照(硬规⑥)。纯前端 mock 面(共享骨架 =
-# ops_screenshot_common,t149 范式),不起后端;产物 png 落工作树根不入仓。
+# ops_screenshot_common,t149 范式),不起后端;产物 png 落 assets/verification/
+# (#1193 终审 P1:旧版落仓库根,违反 AGENTS.md 文件放置规范,ops_*_screenshot.py
+# 统一口径)。
 # 契约真源:GET /api/ops/items → {items}(OpsItem[]);面只收 status=="active"
 # (OpsPendingSection.tsx load,终态条目不再进列表)。新面无展开详情/无
 # /ops/items/{id} 路由(旧四键面已裁,#739 §7 不做清单)——行级独有串 =
@@ -15,7 +17,9 @@ from ops_screenshot_common import VERSION, build_handle_api, open_admin, serve_d
 PORT = 4181
 EMPTY = "--empty" in sys.argv
 SUFFIX = "-empty" if EMPTY else ""
-OUT = Path(__file__).resolve().parents[1] / f"ops-review-t157{SUFFIX}.png"
+# 输出路径统一 assets/verification/(AGENTS.md 文件放置规范;照 ops_archive_legacy_screenshot.py)
+OUT = Path(__file__).resolve().parents[1] / "assets" / "verification" / f"ops-review-t157{SUFFIX}.png"
+OUT.parent.mkdir(parents=True, exist_ok=True)  # assets/verification 不入 git(截屏产物,报告引用时再入)
 
 # 满态三行 active:high/medium/low 各一 + 一行 done(终态)钉「终态不进列表」
 ITEMS = [

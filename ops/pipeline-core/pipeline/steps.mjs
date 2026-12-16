@@ -141,15 +141,24 @@ export const inFlightKeys = (items) => {
 // PROBE 照常绿——文件缺是正常态(最后一个落后源恢复后 clear_lag 删文件);
 // at 解析不了的项按「超时」计——证明不了它新,就当它老。不进 flags/
 // 开票出口(工单口径:写进报告;自动开票另立票)。
+// #1193 终审 P2:文件缺/解不开/顶层不是对象的提前返回统一成一个常量,
+// 形状与正常态同形(sources/oldest_at 恒在,下游不用 rl?.over_24h);
+// 读文件的异常带 read_error:true——权限错不许和「没有登记」长得一样
+// (无证据即无话);JSON 解不开/顶层不是对象仍是「无登记」(内容坏 ≠ 读不了)。
+const RETENTION_NO_LAG = { file_present: false, sources: [], over_24h: [], oldest_at: null };
 export function retentionLagReading(dataDir, nowMs = Date.now()) {
-  if (!dataDir) return { file_present: false, over_24h: [] };
+  if (!dataDir) return { ...RETENTION_NO_LAG };
   let raw;
   try {
     raw = fs.readFileSync(path.join(dataDir, "hash-retention", "_lag.json"), "utf8");
-  } catch { return { file_present: false, over_24h: [] }; } // 文件缺/不可读
+  } catch (e) {
+    // 文件缺是正常态;其余读错(权限等)带 read_error,不伪装成「无登记」
+    if (e?.code === "ENOENT") return { ...RETENTION_NO_LAG };
+    return { ...RETENTION_NO_LAG, read_error: true };
+  }
   let obj;
-  try { obj = JSON.parse(raw); } catch { return { file_present: false, over_24h: [] }; }
-  if (!obj || typeof obj !== "object" || Array.isArray(obj)) return { file_present: false, over_24h: [] };
+  try { obj = JSON.parse(raw); } catch { return { ...RETENTION_NO_LAG }; }
+  if (!obj || typeof obj !== "object" || Array.isArray(obj)) return { ...RETENTION_NO_LAG };
   const limit = nowMs - RETENTION_LAG_OVER_H * 3600_000;
   // #1141:报出条件 = 连着失败(fails ≥ 2)或首败时刻(since)超 24 小时;
   // 只看 at 会让天天失败的日更源永远新鲜(at 每次失败刷新)。旧格式项缺
@@ -172,12 +181,18 @@ export function retentionLagReading(dataDir, nowMs = Date.now()) {
       return s.at == null || !Number.isFinite(Date.parse(s.at)) || Date.parse(s.at) <= limit;
     })
     .map((s) => s.source);
-  const ats = sources.map((s) => (s.at == null ? NaN : Date.parse(s.at))).filter(Number.isFinite);
+  // oldest_at:#1193 终审 P2 二选一选了「取 since 的最小值」——报告行
+  // 「最老登记」量的是「落后了多久」,at 每次失败都刷新,连败源会显示
+  // 最近一次失败时刻,和「落后」对不上;旧格式项没有 since 才退回 at。
+  const oldests = sources
+    .map((s) => Date.parse(s.since ?? s.at))
+    .filter(Number.isFinite);
   return { file_present: true, sources, over_24h: over,
-    oldest_at: ats.length
-      ? new Date(Math.min(...ats)).toISOString().replace(/\.\d+Z$/, "Z") : null };
+    oldest_at: oldests.length
+      ? new Date(Math.min(...oldests)).toISOString().replace(/\.\d+Z$/, "Z") : null };
 }
 
+// ── 脚本步 ─────────────────────────────────────────────────────────────────
 async function PROBE(def, ctx) {
   // 标源对模式(P2,#164):URL+标源名(feeds.txt 行内 # 首词)——flags.source 从 host 改为
   // 标源名,对齐 _ops_items.dedup_key.source(在飞不重问同因判定面);无注解行回落 host。

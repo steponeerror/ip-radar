@@ -5,10 +5,11 @@ str set 迭代序随 PYTHONHASHSEED 变 → 跨进程字节比对假红(#1041 �
 修法口径:sorted(先例:指控池列表序 2026-10-30 grill Q2 人裁 sorted)。
 """
 
-import subprocess
-import sys
+import json
 import textwrap
 from pathlib import Path
+
+from tests.conftest import run_probe_under_seed
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
 
@@ -26,16 +27,14 @@ _PROBE = textwrap.dedent("""
         for n in names
     ]
     ca = _assess_classification(obs, score=False)
-    print([s.source for s in ca.sources])
+    import json as _json
+    print(_json.dumps([s.source for s in ca.sources]))
 """)
 
 
 def _sources_under_seed(seed: str) -> list[str]:
-    env = {"PYTHONHASHSEED": seed, "PATH": "/usr/bin:/bin"}
-    out = subprocess.run([sys.executable, "-c", _PROBE],
-                         cwd=BACKEND_DIR, env=env, check=True,
-                         capture_output=True, text=True, timeout=60)
-    return eval(out.stdout.strip())  # noqa: S307 - probe prints a list literal
+    out = run_probe_under_seed(_PROBE, seed, cwd=BACKEND_DIR)
+    return json.loads(out.strip())
 
 
 def test_sources_array_order_stable_across_hash_seeds():
