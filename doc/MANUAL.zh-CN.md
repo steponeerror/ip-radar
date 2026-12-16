@@ -449,7 +449,7 @@ git pull && docker compose up -d --build
 
 ### 备份与恢复
 
-全部状态在一个命名卷里(`ipradar-data` → `/app/data`):逐源原始下载、LMDB epoch 目录(每次重建生成的新版本目录)及其 `.ptr/.count/.cov/.disjoint/.rev/.plens` 伴随文件、SQLite 双件 `auth.db`/`alerts.db`。卷里还有哈希留档目录 `hash-retention/`(索引库 `index.lmdb` 族、`raw/` 原始证据文件、`meta`/`sources` 旁证)。重建从不原地写——新 epoch 落地,指针原子翻转。
+全部状态在一个命名卷里(`ipradar-data` → `/app/data`):逐源原始下载、LMDB epoch 目录(每次重建生成的新版本目录)及其 `.ptr/.count/.cov/.disjoint/.rev/.plens` 伴随文件、SQLite 双件 `auth.db`/`alerts.db`。卷里还有哈希留档目录 `hash-retention/`(索引库 `index.lmdb` 族、`raw/` 原始证据文件、`index.lmdb.meta`/`sources.json` 旁证)。重建从不原地写——新 epoch 落地,指针原子翻转。
 
 开发机另有一份月频自动同步的生产卷镜像(月轮推送),已声明为「唯一的自动异地副本」(范围 = LMDB 源数据),恢复路有演练脚本(`scripts/backup_rehearsal.py`)验证——留档目录随卷走、随月轮镜像同步,演练脚本把它当一族核对(排除出随机抽样)——见 `deploy/ops-cron.md`「备份 = 月轮镜像同步」一节。
 
