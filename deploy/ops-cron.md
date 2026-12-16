@@ -126,6 +126,20 @@ Exa MCP 需运行时拉起外部进程」的前提在 0.44.0 已不成立(免 ke
 mcp.exa.ai 普通 HTTPS POST;2026-12-08 服务器出口实测裁定)。改完即生效,
 无需重启/重部署。
 
+### 流内 internal 事件读数(#1187)
+
+流式端点(`POST /api/query/stream`、`POST /api/upload/stream` 都覆盖)崩溃时在
+流内回 HTTP 200 + `code=internal` 事件,信封退出码与 traceback 都看不见。健康轮
+cron(`deploy/ops-cron-v2.sh`)在触发引擎前先 `docker logs --since 24h` 数一遍
+`code":"internal` 出现条数(ipradar 是容器 → docker logs;Caddy 是宿主服务,
+journalctl 读不到容器日志),落 `ops-cron.log` 一行「近 24h 流内 internal 事件
+N 条」(N=0 也报,与其他读数行同格式);非零时再落一行异常行。后端已随 #1187
+落日志(2026-12-16):批量流五条退路与全局 500 处理器在发 internal 出错终态时
+同点多写一行 `code":"internal` 结构化日志,该计数有效——grep 条数 = 近 24h
+流内 internal 事件 + 非流接口未处理 500(main.py 全局 500 处理器同子串);
+ops 接口显式抛的 `ApiError(internal)` 不落日志、不计入;排查时看行里
+有没有 `stream internal event` 前缀区分。
+
 ### 派生文件写口(web-search.json / auth.json;#977)
 
 这两个文件由后端单口物化(`ipdb._ops_rounds.materialize_derived_files`),

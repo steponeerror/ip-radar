@@ -13,7 +13,9 @@ Seam = 源生命周期公开面(rebuild → query),同 test_myip_ms 形制;覆�
   接入,#347 生产 8.8.8.8 误报;gorkemgun_sgb_blocklist 2026-11-22 #392
   接入,114DNS 误列;otx 2026-11-25 #450 接入,76.76.10.11 ControlD 误列;
   nerd_medconf 2026-11-27 #514 接入,1.0.0.1 误列)。ciarm 2026-11-29 #641
-  预防性翻开(当日本地快照里名单 ∩ curated = 0,不是事故源)。
+  预防性翻开(当日本地快照里名单 ∩ curated = 0,不是事故源);
+  otx_subscribed 2026-12-16 #1222 翻开(存量源,OpenDNS 208.67.222.222
+  被订阅流误列,所有者裁决)。
   (ziyadnz 初代事故源随 2026-12-02 撤源出列,声明面随源文件删除消失;
   判例史实留本段与 GLOSSARY「载入期基础设施过滤」)
   #531 裁决(2026-11-28)
@@ -209,7 +211,9 @@ def test_declarer_roster_is_exactly_the_reviewed_sources(tmp_path):
     默认开,当日本地快照名单 ∩ curated = 0)+ netapi(#1039,2026-12-11 接入,
     #531 新源默认开,当日全量 33,228 址 ∩ curated = 0)+ threatbook_aiagent(#1020,2026-12-10 接入,#531 新源默认开)+ ransomware_live(#1017,
     2026-12-09 接入,#531 新源默认开)+ netlas_free_iocs(#1177,2026-12-16 接入,
-    #531 新源默认开,对池排他率 94%,PR #1201 --exclusive 读数):
+    #531 新源默认开,对池排他率 94%,PR #1201 --exclusive 读数)
+    + otx_subscribed(#1222,2026-12-16 所有者裁决翻开存量源——OpenDNS
+    208.67.222.222 误列,金标锚误报同形 8 起的最新一起):
     哪个源没过评审就打开开关
     (多出一个名字)、或十六个里哪个声明被删,都在这里红。新增事故源
     接入或翻开存量源时先改这里。ziyadnz(2026-10-18 初代事故源)随
@@ -225,6 +229,7 @@ def test_declarer_roster_is_exactly_the_reviewed_sources(tmp_path):
         "nerd_medconf", "voipbl", "ciarm",
         "maltrail_mass_scanner", "netapi", "ransomware_live", "threatbook_aiagent",
         "netlas_free_iocs",  # #1177 (2026-12-16)
+        "otx_subscribed",    # #1222 (2026-12-16)
     }
 
 

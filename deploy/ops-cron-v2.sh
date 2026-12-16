@@ -45,6 +45,20 @@ APP_ROOT="${OPS_V2_APP_ROOT:-/app}"            # 同上;容器内仓根(run-heal
 OPS_Q=$(printf '%q' "$OPS_ROOT")
 APP_Q=$(printf '%q' "$APP_ROOT")
 
+# #1187 流内 internal 事件可见性(健康轮读日志计数;后端已随同票落
+# code":"internal 结构化日志行,计数有效):
+# 流式端点崩溃在流内回 HTTP 200 + code=internal 事件,信封退出码/异常面都看不见。
+# 健康轮每窗读一遍容器日志计数(ipradar 是容器 → docker logs;Caddy 是宿主服务,
+# journalctl 读不到容器日志)。计数函数走 stdin,便于用日志样本本地验证。
+count_stream_internal_events() {   # 用法: ... | count_stream_internal_events
+  grep -c 'code":"internal' || true   # 零匹配时 grep -c 退出码 1,吞掉防干扰 $? 透传形
+}
+INTERNAL_COUNT=$(docker logs --since 24h "$CONTAINER" 2>&1 | count_stream_internal_events)
+echo "[$(date -u -Is)] ops-cron-v2: 近 24h 流内 internal 事件 ${INTERNAL_COUNT} 条"
+if [ "${INTERNAL_COUNT:-0}" -gt 0 ] 2>/dev/null; then
+  echo "[$(date -u -Is)] ops-cron-v2: 异常 - 近 24h 流内 internal 事件 ${INTERNAL_COUNT} 条,查 docker logs $CONTAINER(照既有告警行先例,只在本日志外显,不新发明通道)"
+fi
+
 echo "[$(date -u -Is)] ops-cron-v2: 触发 v2 生产健康轮"
 # rc 透传形:先跑后取 $?;`if ! docker exec;then rc=$?` 的取反分支里 $? 恒 0,
 # 拿不到信封退出码(shadow 脚本评审轮 1 修正判例)

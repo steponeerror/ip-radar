@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { Check } from "lucide-react";
 import { useI18n } from "../i18n";
 import {
   getOpsItems, decideOpsItem,
@@ -6,18 +7,30 @@ import {
   type OpsItem, type OpsItemDecision,
 } from "../api";
 import { opsErrorText } from "./opsErrorText";
-import { relTime } from "./opsTable";
+import { itemCreatedTime } from "./opsTable";
 import { SectionHead } from "./OpsSectionHead";
 import { useArrivalNow } from "./useArrivalNow";
 
 // 待处理面(票 #742,替 OpsReviewSection;#739 设计稿 §5/§3.3):列表只用
 // status=="active" 的条目(终态条目不再进列表——「堆积」感来源之一,fact-pack
-// 附注);每条一句问句 + impact + 「停用 / 继续观察 7 天」两键并排 + 后果文案
+// 附注);每条一句问句 + impact + 「停用 / 继续观察 N 天」两键并排 + 后果文案
 // (后果随键,ui-guidelines 文案规则)。动作走 POST decide(#739 §3.3:卡片
 // 直裁与页面同一入口 _ops_review.decide,保证「Lark 点了停用,横幅同时消」
 // 是同一份状态);点完行即时移除(裁完即消)+ 弹提示(role=status)+
 // onDecided 通知横幅重拉。旧四键(同意/修改/忽略/稍后)不做——所有者裁的
 // 卡片两键就是全部;review 接口保留不显示(#739 §7 不做清单)。
+//
+// #1218 痛点3:digest_ignore(active 但健康轮已 refuted 消化)分进「低危
+// 已消化」tab,主树只留真要人裁的。tab 交互照本页既有风格(OpsPage 台账
+// 过滤 chip 的 aria-pressed + Check 图标式);借鉴源 Uptime Kuma
+// MonitorList.vue 的「列表 + 顶部模式切换」(读仓 louislam/uptime-kuma,
+// 交互借鉴、视觉走本项目样式)。低危 tab 只展示留证,不给两键——对已
+// refuted 消化的条目「停用」语义过重(#1218 设计稿 §痛点3);一键归档
+// 留给后端切片,本件只动展示面。
+//
+// #1218 痛点4:观察天数不再硬编码 7 天——下拉三档 7/30/90(后端 decide
+// 本就允许 1–90,_ops_review.py:314),30/90 档即「长期忽略(保留源)」
+// 的轻量版;后果文案随档位走。
 
 // 本地日期(mono 数据面 YYYY-MM-DD;wake_at 归一 UTC 由响应携带,title 侧
 // 不另挂——观察截止日本身就是人话结论,原始 ISO 在响应与条目文件里)
@@ -28,6 +41,9 @@ function fmtDate(iso: string): string {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
 }
 
+const WATCH_DAY_OPTIONS = [7, 30, 90] as const;
+type PendingTab = "needs" | "digest";
+
 export default function OpsPendingSection({ onUnauthorized, onDecided }: {
   onUnauthorized: () => void;
   onDecided: () => void; // 裁完 → 父级横幅重拉(同一份状态,不两处对账)
@@ -37,6 +53,11 @@ export default function OpsPendingSection({ onUnauthorized, onDecided }: {
   const [listError, setListError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // tab 缺省「需裁决」:主树 = action != digest_ignore(#1218 痛点3)
+  const [tab, setTab] = useState<PendingTab>("needs");
+  // 观察档位(天),缺省 7(与旧硬编码同值,只加口不改默认行为)。共用值:
+  // 各行下拉改的是同一个 state,旧行为(全部 7 天)同款,评审 P2-4 认可现状
+  const [watchDays, setWatchDays] = useState<number>(7);
   // 裁完回执(role=status;行已移除,提示挂节级——回执不随行消失,#156 教训:
   // 旧审阅面回执渲染在展开行内,行收起就看不见)
   const [notice, setNotice] = useState<{ key: string; vars: Record<string, string> } | null>(null);
@@ -54,8 +75,7 @@ export default function OpsPendingSection({ onUnauthorized, onDecided }: {
       if (isUnauthorized(e)) { onUnauthorized(); return; }
       setListError(opsErrorText(t, e, t("ops.pending.loadFailed")));
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [t, onUnauthorized, markArrived]);
+    }, [t, onUnauthorized, markArrived]);
 
   // eslint-disable-next-line react-hooks/set-state-in-effect
   useEffect(() => { load(); }, [load]);
@@ -63,7 +83,7 @@ export default function OpsPendingSection({ onUnauthorized, onDecided }: {
   const decide = (it: OpsItem, decision: OpsItemDecision) => {
     if (busyId) return;
     setBusyId(it.id); setError(null); setNotice(null);
-    decideOpsItem(it.id, decision, decision === "watch" ? { days: 7 } : undefined)
+    decideOpsItem(it.id, decision, decision === "watch" ? { days: watchDays } : undefined)
       .then((r) => {
         const source = typeof it.args?.source === "string" ? it.args.source : it.id;
         setNotice(decision === "disable"
@@ -82,9 +102,35 @@ export default function OpsPendingSection({ onUnauthorized, onDecided }: {
       .finally(() => setBusyId(null));
   };
 
+  // digest_ignore(active 且已消化)进低危 tab;其余进主树(#1218 痛点3)
+  const needsItems = (items ?? []).filter((it) => it.action !== "digest_ignore");
+  const digestItems = (items ?? []).filter((it) => it.action === "digest_ignore");
+  const shown = tab === "needs" ? needsItems : digestItems;
+
+  const tabChip = (id: PendingTab, label: string, count: number) => {
+    const selected = tab === id;
+    return (
+      <button
+        key={id}
+        type="button"
+        aria-pressed={selected}
+        onClick={() => setTab(id)}
+        className={`h-7 rounded-md border px-3 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+          selected
+            ? "border-emerald-500 bg-emerald-500/10 font-medium text-emerald-400"
+            : "border-border text-muted-foreground hover:text-foreground"
+        }`}
+      >
+        {/* 选中态不只靠颜色(OpsPage 台账过滤 chip 同款):emerald 底色 + Check 图标 */}
+        {selected && <Check aria-hidden className="mr-1 inline-block h-3.5 w-3.5" />}
+        {label} ({count})
+      </button>
+    );
+  };
+
   return (
     <section aria-label={t("ops.pending.title")} className="mt-8">
-      <SectionHead title={t("ops.pending.title")} count={items?.length ?? null}>
+      <SectionHead title={t("ops.pending.title")} count={shown.length}>
         <button
           type="button"
           onClick={load}
@@ -93,6 +139,12 @@ export default function OpsPendingSection({ onUnauthorized, onDecided }: {
           {t("ops.pending.refresh")}
         </button>
       </SectionHead>
+      {items != null && (
+        <div role="group" aria-label={t("ops.pending.title")} className="mt-3 flex flex-wrap gap-1.5">
+          {tabChip("needs", t("ops.pending.tab.needsRuling"), needsItems.length)}
+          {tabChip("digest", t("ops.pending.tab.digest"), digestItems.length)}
+        </div>
+      )}
       {listError && (
         <p role="alert" className="mt-3 rounded-md border border-red-400/30 bg-red-400/10 px-3 py-2 text-xs text-red-400">
           {listError}
@@ -105,17 +157,35 @@ export default function OpsPendingSection({ onUnauthorized, onDecided }: {
           {t(notice.key, notice.vars)}
         </p>
       )}
-      {/* 空态:基准「暂无」式居中提示(硬规⑥);加载中 items=null 不显 0 */}
-      {items != null && items.length === 0 && !listError && (
+      {/* 低危 tab 语义注解:只留证不催办(#1218 设计稿 §痛点3「证据不灭失」) */}
+      {tab === "digest" && digestItems.length > 0 && (
+        <p className="mt-3 text-xs text-muted-foreground">{t("ops.pending.digestNote")}</p>
+      )}
+      {/* 空态:基准「暂无」式居中提示(硬规⑥);加载中 items=null 不显 0;
+          低危 tab 单独空态(主树空 ≠ 低危空) */}
+      {items != null && shown.length === 0 && !listError && (
         <div className="mt-3 rounded-md border border-zinc-800">
-          <p className="px-3 py-6 text-center text-xs text-muted-foreground">{t("ops.pending.empty")}</p>
+          <p className="px-3 py-6 text-center text-xs text-muted-foreground">
+            {t(tab === "needs" ? "ops.pending.empty" : "ops.pending.digestEmpty")}
+          </p>
         </div>
       )}
-      {items != null && items.length > 0 && (
+      {shown.length > 0 && tab === "digest" && (
+        <p className="mt-2 text-xs text-muted-foreground">
+          {/* 评审 P2-3:低危条目暂无出口(仍是 active,无裁决两键)——
+              一键归档归后端切片,此处先给一行提示防漏;有 entries 时才显 */}
+          {t("ops.pending.digestEmptyHint")}
+        </p>
+      )}
+      {shown.length > 0 && (
         <ul className="mt-3 divide-y divide-zinc-800 rounded-md border border-zinc-800">
-          {items.map((it) => {
-            const rt = relTime(it.modified, now);
+          {shown.map((it) => {
+            // 时间口径(#1218 痛点4):创建日从 id 日期前缀派生(mtime 会被
+            // 迁机/批量重写整体刷掉,_ops_items.py:443 已知问题);>30 天显
+            // 绝对日期,≤30 天相对时间,title 留完整戳(证据不灭失)
+            const rt = itemCreatedTime(it.id, it.modified, now);
             const source = typeof it.args?.source === "string" ? it.args.source : "—";
+            const digested = it.action === "digest_ignore";
             return (
               <li key={it.id} className="px-4 py-2.5 text-xs">
                 {/* 标题直述 + impact 原文(title 留底)。评审⑤:#740 规范「问句式待办」
@@ -130,27 +200,42 @@ export default function OpsPendingSection({ onUnauthorized, onDecided }: {
                   <span className="mx-2">·</span>
                   {it.action}
                 </p>
-                {/* 两键并排(设计稿 §10 视觉门);后果随键,贴键写清这一步提交什么 */}
-                <div className="mt-2 flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    disabled={busyId != null}
-                    onClick={() => decide(it, "disable")}
-                    className="rounded-md border border-zinc-700 px-4 py-1.5 text-xs text-zinc-300 transition-colors hover:border-red-400/50 hover:text-red-400 disabled:opacity-40"
-                  >
-                    {t("ops.pending.disable")}
-                  </button>
-                  <button
-                    type="button"
-                    disabled={busyId != null}
-                    onClick={() => decide(it, "watch")}
-                    className="rounded-md border border-zinc-700 px-4 py-1.5 text-xs text-zinc-300 transition-colors hover:border-emerald-500/50 hover:text-emerald-400 disabled:opacity-40"
-                  >
-                    {t("ops.pending.watch")}
-                  </button>
-                </div>
-                <p className="mt-1 text-xs text-muted-foreground">{t("ops.pending.consequence.disable")}</p>
-                <p className="mt-0.5 text-xs text-muted-foreground">{t("ops.pending.consequence.watch")}</p>
+                {!digested && (
+                  <>
+                    {/* 两键并排(设计稿 §10 视觉门);后果随键,贴键写清这一步提交什么;
+                        观察档位下拉随 watch 键(1–90 后端本就支持,#1218 痛点4) */}
+                    <div className="mt-2 flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={busyId != null}
+                        onClick={() => decide(it, "disable")}
+                        className="rounded-md border border-zinc-700 px-4 py-1.5 text-xs text-zinc-300 transition-colors hover:border-red-400/50 hover:text-red-400 disabled:opacity-40"
+                      >
+                        {t("ops.pending.disable")}
+                      </button>
+                      <select
+                        value={watchDays}
+                        aria-label={t("ops.pending.watchDays")}
+                        onChange={(e) => setWatchDays(Number(e.target.value))}
+                        className="rounded-md border border-zinc-700 bg-transparent px-2 py-1.5 text-xs text-zinc-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      >
+                        {WATCH_DAY_OPTIONS.map((d) => (
+                          <option key={d} value={d}>{d}</option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        disabled={busyId != null}
+                        onClick={() => decide(it, "watch")}
+                        className="rounded-md border border-zinc-700 px-4 py-1.5 text-xs text-zinc-300 transition-colors hover:border-emerald-500/50 hover:text-emerald-400 disabled:opacity-40"
+                      >
+                        {t("ops.pending.watch", { days: watchDays })}
+                      </button>
+                    </div>
+                    <p className="mt-1 text-xs text-muted-foreground">{t("ops.pending.consequence.disable")}</p>
+                    <p className="mt-0.5 text-xs text-muted-foreground">{t("ops.pending.consequence.watch", { days: watchDays })}</p>
+                  </>
+                )}
                 {/* 条目 id(mono 分轨):人裁留痕的句柄,小字不占视觉主线 */}
                 <p className="mt-1 font-mono text-xs text-muted-foreground">{it.id}</p>
               </li>

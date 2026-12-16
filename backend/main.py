@@ -61,6 +61,7 @@ from ipdb import _alerts as _ipdb_alerts   # lark_events 幂等读/写(#741 回�
 from ipdb import _ops_review as _ipdb_ops_review
 from ipdb import _ops_store as _ipdb_ops_store
 from ipdb import _ops_items as _ipdb_ops_items
+from ipdb import _ops_autoclose as _ipdb_ops_autoclose   # #1218 自动关编排
 from slowapi.errors import RateLimitExceeded
 from ipdb import _update as _ipdb_update
 from ipdb import _paths as _ipdb_paths
@@ -80,6 +81,8 @@ from ipdb._api_models import (
     OpsItemReviewIn, OpsItemReviewOut, OpsItemDecideIn, OpsItemDecideOut,
     OpsPackageOut, OpsPrecedentsOut, OpsRoundIn, OpsRulingIn, OpsRulingOut,
     OpsItemOut, OpsItemsOut,
+    OpsClosedItemOut, OpsCloseRecoveredOut,
+    OpsSourceGroupOut, OpsSourceGroupsOut,
     SourceInfoOut,
     KeyRefOut, LookupKeyOut, RelationRefOut, ResolutionsOut, ResolverOut,
     PslVersionOut, RelatedLookupOut, ReverseGroupOut, ReverseLookupOut,
@@ -836,7 +839,11 @@ async def _rate_limit_handler(request, exc: RateLimitExceeded):
 
 @app.exception_handler(Exception)
 async def _unhandled_error_handler(request, exc: Exception):
-    logging.exception("unhandled error on %s %s",
+    # #1187:结构化子串 code":"internal 与流内 internal done-error 同一口径,
+    # ops 健康轮 grep 容器日志计数才闭合;traceback 仍由本行承载,不另开行。
+    logging.exception('unhandled error on %s %s '
+                      '{"code":"internal", "route": "%s %s"}',
+                      request.method, request.url.path,
                       request.method, request.url.path)
     return JSONResponse(
         status_code=500,
@@ -1214,7 +1221,8 @@ async def query_ips_stream(request: Request):
         raise HTTPException(
             400, f"Expanded size {expansion.total:,} exceeds 500,000 limit")
     return StreamingResponse(
-        _stream._stream_lookup(expansion, _scope_fset(request)),
+        _stream._stream_lookup(expansion, _scope_fset(request),
+                               route="/api/query/stream"),
         media_type="application/x-ndjson",
     )
 
@@ -1309,7 +1317,8 @@ async def upload_file_stream(request: Request, file: UploadFile = File(...)):
             400, f"Expanded size {expansion.total:,} exceeds 500,000 limit")
     return StreamingResponse(
         _stream._stream_lookup(expansion, _scope_fset(request),
-                               csv_truncated_lines=csv_truncated_lines or None),
+                               csv_truncated_lines=csv_truncated_lines or None,
+                               route="/api/upload/stream"),
         media_type="application/x-ndjson",
     )
 
@@ -2823,6 +2832,39 @@ async def create_ops_ruling(payload: OpsRulingIn):
 async def list_ops_items():
     try:
         return {"items": _ipdb_ops_items.list_items()}
+    except ValueError as e:
+        raise ApiError(ErrorCode.internal, str(e))
+
+
+# ── #1218 运营告警治理三件(编排本体见 ipdb/_ops_autoclose.py 模块头)──
+# 全部 admin 面(_ADMIN_DEPS 同律);错误分诊沿 review/decide 先例:坏条目
+# 文件/存储意外 → 500 显式失败(无证据≠清白),分步提交语义在编排层。
+# 注意路由序:close-recovered/by-source 是字面段,必须挂在下方 /{item_id}
+# 形状路由之前——FastAPI 按注册序匹配,放后面会被 {item_id} 吃掉。
+
+@app.post("/api/ops/items/close-recovered",
+          response_model=OpsCloseRecoveredOut,
+          dependencies=[*_ADMIN_DEPS], responses=_ERRS_422_500)
+async def close_recovered_ops_items():
+    """一键关已恢复项(#1218 ①):恢复证据 = 源当前不 stale(复用
+    _alerts staleness 数学)+ 无在飞坏键(宁少算);只关 active,
+    逐条判例 agreed 留痕(自动动作可审计可翻案)。"""
+    try:
+        return await asyncio.to_thread(_ipdb_ops_autoclose.close_recovered)
+    except FileNotFoundError as e:
+        raise ApiError(ErrorCode.not_found, str(e))
+    except ValueError as e:
+        raise ApiError(ErrorCode.internal, str(e))
+
+
+@app.get("/api/ops/items/by-source", response_model=OpsSourceGroupsOut,
+         dependencies=[*_ADMIN_DEPS], responses=_ERRS_422_500)
+async def list_ops_items_by_source():
+    """按源聚合读面(#1218 ③):38 条折 23 行的读法;纯读,写面
+    dedup_key 三元组去重键不动(真源 = _ops_items.aggregate_by_source)。"""
+    try:
+        return {"groups": _ipdb_ops_items.aggregate_by_source(
+            _ipdb_ops_items.list_items())}
     except ValueError as e:
         raise ApiError(ErrorCode.internal, str(e))
 

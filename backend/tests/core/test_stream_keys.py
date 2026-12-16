@@ -300,10 +300,14 @@ def test_finish_key_rows_chunked_incremental_order_full_progress(tmp_path):
     assert done["type"] == "done" and done["recognized"] == 401
 
 
-def test_finish_key_rows_error_emits_terminal_done(tmp_path, monkeypatch):
+def test_finish_key_rows_error_emits_terminal_done(tmp_path, monkeypatch,
+                                                   caplog):
     """修批 P1-2:键行查找抛异常 → 恰好一条 done,带 recognized、
     error、code,流不再无终态断掉(直接调 helper;patch 的是公开名
-    lookup_key,不计私名基线)。"""
+    lookup_key,不计私名基线)。
+    #1187 修批 P1-2:同钉 internal 结构化日志行恰 1 条且带 route。"""
+    import logging
+
     from ipdb import _registry
 
     def _boom(key, allowed_sources=None):
@@ -312,7 +316,9 @@ def test_finish_key_rows_error_emits_terminal_done(tmp_path, monkeypatch):
     monkeypatch.setattr(_registry, "lookup_key", _boom)
     expansion = _cidr.expand_inputs([DOMAIN_RAW, "k1.example"])
     assert expansion.recognized == 2
-    events = _drain_agen(stream_mod._finish_key_rows(expansion, None))
+    with caplog.at_level(logging.ERROR, logger="ipdb._stream"):
+        events = _drain_agen(stream_mod._finish_key_rows(
+            expansion, None, route="/api/query/stream"))
     dones = [e for e in events if e["type"] == "done"]
     assert len(dones) == 1
     done = dones[0]
@@ -320,6 +326,10 @@ def test_finish_key_rows_error_emits_terminal_done(tmp_path, monkeypatch):
     assert done["code"] == "internal"
     assert done["recognized"] == 2
     assert not [e for e in events if e["type"] == "row"]
+    internal_logs = [r for r in caplog.records
+                     if 'code":"internal' in r.getMessage()]
+    assert len(internal_logs) == 1
+    assert '"route": "/api/query/stream"' in internal_logs[0].getMessage()
 
 
 def _issue(name, sources):

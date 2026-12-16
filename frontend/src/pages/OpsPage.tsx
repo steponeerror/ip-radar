@@ -489,7 +489,9 @@ function OpsPendingBanner({ goPending, onUnauthorized, refreshTick }: {
   const load = useCallback(async () => {
     try {
       const items = await getOpsItems();
-      setCount(items.filter((it) => it.status === "active").length);
+      // 横幅只数需裁决(active 且非 digest_ignore,#1218 评审 P2-2:与待处理
+      // 面主树同口径;低危已消化数在 tab 标签上可见,横幅不再吃进)
+      setCount(items.filter((it) => it.status === "active" && it.action !== "digest_ignore").length);
     } catch (e) {
       if (isUnauthorized(e)) onUnauthorized();
       // 横幅计数拉取失败静默降级(非阻塞事件面;列表面有显式错误条)
