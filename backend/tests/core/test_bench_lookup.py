@@ -58,7 +58,7 @@ def bench_env(monkeypatch, tmp_path, bench_lookup):
     monkeypatch.setattr(bench_lookup, "lookup",
                         lambda ip, *, asof=None: calls.append((ip, asof))
                         or _FakeResult(asof))
-    monkeypatch.setattr(bench_lookup, "_epochs", lambda: {"e": 1})
+    monkeypatch.setattr(bench_lookup, "source_epochs", lambda: {"e": 1})
     monkeypatch.setattr(bench_lookup, "IPS", ["1.2.3.4"])
     return calls, tmp_path
 

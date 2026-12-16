@@ -52,7 +52,8 @@ IPS = [
     "not-an-ip",
 ]
 
-def _epochs() -> dict[str, int | None]:
+# 公开名字(不带下划线,#557 基线不许测试打私名 patch):各源当前 LMDB 纪元。
+def source_epochs() -> dict[str, int | None]:
     out = {}
     for s in _registry.sources():
         base = getattr(s, "_lmdb_base", None)
@@ -76,7 +77,7 @@ def main() -> int:
     if args.snapshot:
         generated_at = int(time.time())
         Path(args.snapshot).write_bytes(orjson.dumps(
-            {"generated_at": generated_at, "epochs": _epochs(),
+            {"generated_at": generated_at, "epochs": source_epochs(),
              "results": _results(generated_at)}))
         print(f"snapshot -> {args.snapshot}")
         return 0
@@ -95,7 +96,7 @@ def main() -> int:
         if age_days > SNAPSHOT_MAX_AGE_DAYS:
             print(f"WARNING: snapshot is {age_days:.1f} days old "
                   f"(> {SNAPSHOT_MAX_AGE_DAYS}); data may have drifted")
-        if _epochs() != base["epochs"]:
+        if source_epochs() != base["epochs"]:
             print("DATA DRIFT: source epochs differ from snapshot; "
                   "re-run --snapshot on the pre-optimization commit")
             return 1
