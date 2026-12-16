@@ -431,6 +431,35 @@ class Page:
                     continue
         return el
 
+    def wait_for_text(self, text: str, timeout: int = 30000,
+                      exact: bool = False, tag: Optional[str] = None) -> Element:
+        # 步骤 5(#1124 第二刀):等页面上有一个「文本匹配且可见」的元素,
+        # 返回该 Element;到时抛垫层 TimeoutError。给迁移脚本的
+        # wait_for_selector('text=…' / 'tag:has-text("…")') 用。
+        # 匹配:exact=False = Vibium text= 的子串原样(区分大小写,已量);
+        # exact=True = 元素文本去首尾空白后全等(text= 先子串命中再过滤,
+        # 例:ransom.example.com 挡不住 example.com 的子串命中);
+        # tag 传给 Vibium 限定标签。find_all 有 DOM 命中就回、元素可能还
+        # 藏着(实测 D6),所以轮询到有可见的为止。
+        import time as _time
+        deadline = _time.monotonic() + timeout / 1000
+        kw = dict(text=text)
+        if tag is not None:
+            kw["tag"] = tag
+        while True:
+            for vib_el in self._vib.find_all(**kw):
+                el = Element(vib_el, self, css_sel=None)
+                if not el.is_visible():
+                    continue
+                if exact and el.text().strip() != text:
+                    continue
+                return el
+            if _time.monotonic() >= deadline:
+                raise _vibium.TimeoutError(
+                    f"wait_for_text 超时({timeout}ms):text={text!r}, "
+                    f"exact={exact}, tag={tag!r}")
+            _time.sleep(0.1)
+
     def wait_for_function(self, js: str, timeout: Optional[int] = None) -> Any:
         return self._vib.wait_for_function(js, timeout=timeout)
 

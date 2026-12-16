@@ -679,3 +679,62 @@ def test_locator_nth_out_of_range_stays_element_not_found(env):
         page = b.new_page()
         with pytest.raises(ENF):
             page.locator("tbody tr").nth(5)
+
+
+# —— 步骤 5(#1124 第二刀):Page.wait_for_text ——
+
+def test_wait_for_text_substring_hit_returns_element(env):
+    fp, browser, launcher = env
+    fp._els = [FakeEl("blocked ransom.example.com")]
+    with sync_playwright() as p:
+        b = p.chromium.launch()
+        page = b.new_page()
+        el = page.wait_for_text("example.com", timeout=1000)
+        assert el.inner_text() == "blocked ransom.example.com"
+
+
+def test_wait_for_text_exact_rejects_superset_text(env):
+    # 反例(任务书):页面只有 ransom.example.com 时,等 example.com
+    # 在 exact=True 下必须超时(子串命中被全等过滤掉)。
+    fp, browser, launcher = env
+    TE = _browser._vibium.TimeoutError
+    fp._els = [FakeEl("ransom.example.com")]
+    with sync_playwright() as p:
+        b = p.chromium.launch()
+        page = b.new_page()
+        with pytest.raises(TE, match="example.com"):
+            page.wait_for_text("example.com", timeout=300, exact=True)
+
+
+def test_wait_for_text_exact_strips_and_matches(env):
+    fp, browser, launcher = env
+    fp._els = [FakeEl("  example.com\n")]
+    with sync_playwright() as p:
+        b = p.chromium.launch()
+        page = b.new_page()
+        el = page.wait_for_text("example.com", timeout=1000, exact=True)
+        assert el.inner_text() == "  example.com\n"
+
+
+def test_wait_for_text_tag_passed_down(env):
+    fp, browser, launcher = env
+    fp._els = [FakeEl("风险关系")]
+    with sync_playwright() as p:
+        b = p.chromium.launch()
+        page = b.new_page()
+        page.wait_for_text("关系", timeout=1000, tag="h4")
+        assert fp.find_all_calls[-1] == {"text": "关系", "tag": "h4"}
+        # 不给 tag 时不下发 None(Vibium 侧收不到空参)。
+        page.wait_for_text("关系", timeout=1000)
+        assert fp.find_all_calls[-1] == {"text": "关系"}
+
+
+def test_wait_for_text_hidden_only_keeps_polling_to_timeout(env):
+    fp, browser, launcher = env
+    ENF, TE = _enf_fake_vibium(env)
+    fp._els = [FakeEl("hidden target", visible=False)]
+    with sync_playwright() as p:
+        b = p.chromium.launch()
+        page = b.new_page()
+        with pytest.raises(TE, match="hidden target"):
+            page.wait_for_text("hidden target", timeout=300)
