@@ -16,8 +16,10 @@ POST;submit_threatfox() 只留接口,无 key 直接拒跑。
             only" 是硬约束)。只有 php2shell 落盘载荷哈希级证据的 IP 进。
             显式给 --min-events N 才把交互 IP 以待裁档带出(needs_owner
             标注,数值口径仍归所有者)。
-  去重      发送台账 sent-ledger.jsonl(平台+IOC+内容指纹);同指纹跳过,
-            内容变化允许重发(设计稿 ③-(2))。
+  去重      发送台账 sent-ledger.jsonl(平台+IOC+内容指纹);只认
+            action=="sent" 的行(dry-run 行不拦,P1-1 裁决),同指纹
+            跳过、内容变化允许重发(设计稿 ③-(2));同一轮内完全相同
+            事件只出一条(P1-2)。
   排除      curated 单址(复用 backend/ipdb/_curated_infra.py 单源点,
             #1222 教训)+ 保留段(复用 backend/ipdb/_reserved.py 闸)+
             蜜罐本机 IP + 可选 CDN 段文件(cdn_edges.csv 同构
@@ -44,6 +46,7 @@ import json
 import re
 import sys
 from datetime import datetime, timezone
+from functools import lru_cache
 from pathlib import Path
 
 # ── 与 backend/ipdb/_sources/honyport.py 的冻结契约同源(单源点纪律:
@@ -64,13 +67,19 @@ HONEYPOT_SELF_IPS = frozenset({"203.88.124.85", "203.88.116.84"})
 
 PLATFORM = "threatfox"
 
+# 载荷落盘证据档的 confidence_level。数值是本刀实现者定的,不在设计稿
+# 六条待裁里 —— 待所有者裁(#1224 票待裁清单第 7 条),当前值 100 不变。
+CONFIDENCE_LEVEL_CONFIRMED = 100
+
 
 class ShareError(RuntimeError):
     """fail-loud 契约:取数/格式化/发送面的一切坏件与拒跑。"""
 
 
 # ── backend 单源点复用(不走 ipdb 包 __init__,直接按文件路径装载)──
+#    P2-3:lru_cache 保证每进程只装载一次(几千行 CSV 不再逐事件 exec)
 
+@lru_cache(maxsize=None)
 def load_backend_module(name: str) -> object:
     """按路径装载 backend/ipdb/<name>.py,绕开 ipdb 包导入副作用。
 
@@ -93,13 +102,16 @@ def load_backend_module(name: str) -> object:
     return mod
 
 
+@lru_cache(maxsize=1)
 def curated_networks() -> frozenset:
     """curated 单址网络集(真源 _curated_infra.addresses(),#466/#1222)。"""
     return load_backend_module("_curated_infra").addresses()
 
 
+@lru_cache(maxsize=None)
 def is_reserved_ip(ip: str) -> bool:
-    """保留段闸(真源 _reserved.is_reserved,RFC1918/bogon)。"""
+    """保留段闸(真源 _reserved.is_reserved,RFC1918/bogon;仅 IPv4 —
+    IPv6 的兜底在 classify_reject,_reserved.py 只认 v4)。"""
     return bool(load_backend_module("_reserved").is_reserved(ip))
 
 
@@ -246,6 +258,19 @@ def content_fingerprint(payload: dict) -> str:
     return hashlib.sha256(canon.encode("utf-8")).hexdigest()
 
 
+def fingerprint_event(ev: dict) -> str:
+    """按事件类分规则(P2-1/P2-6 裁决):
+
+    - hash_file:指纹含全部内容(sha256/sample/url)——新载荷 = 新证据,
+      允许重发;
+    - ip:port(含聚合件占位档):指纹只按 IOC 字符串 —— 发出去的 IOC
+      就是 ip:port 本身,新载荷不改变指控,指纹跟着载荷走会天天重发
+      (聚合件 30 天滚动窗同理)。"""
+    if ev["kind"] == "hash_file":
+        return content_fingerprint(ev)
+    return content_fingerprint({"ioc": ioc_of(ev), "platform": PLATFORM})
+
+
 def load_ledger(path: Path) -> list[dict]:
     if not path.exists():
         return []
@@ -262,8 +287,11 @@ def load_ledger(path: Path) -> list[dict]:
 
 def ledger_has(ledger: list[dict], platform: str, ioc: str,
                fingerprint: str) -> bool:
+    """只认 action=="sent" 的行(P1-1 裁决:dry-run 不算「发过」——
+    台账里只有 dry-run 行时同指纹必须放行,否则第三刀真发会被整批跳掉)。"""
     return any(e.get("platform") == platform and e.get("ioc") == ioc
-               and e.get("fingerprint") == fingerprint for e in ledger)
+               and e.get("fingerprint") == fingerprint
+               and e.get("action") == "sent" for e in ledger)
 
 
 # ── 排除段 ───────────────────────────────────────────────────
@@ -282,9 +310,15 @@ def load_cdn_ranges(path: Path) -> list:
 
 def classify_reject(ip: str, curated: frozenset,
                     cdn_nets: list) -> str | None:
-    """返回拒收理由,通过返回 None。顺序即统计归账顺序。"""
+    """返回拒收理由,通过返回 None。顺序即统计归账顺序。
+
+    IPv6 兜底(P2-2):_reserved.py 只认 v4,对 v6 直接用 stdlib
+    is_global 闸(::1/fc00::/7/fe80::/10 等一律拦)。"""
     addr = ipaddress.ip_address(ip)
-    if is_reserved_ip(ip):
+    if addr.version == 6:
+        if not addr.is_global:
+            return "reserved"
+    elif is_reserved_ip(ip):
         return "reserved"
     if any(addr in n for n in curated):
         return "curated_infra"
@@ -322,7 +356,8 @@ def format_threatfox(events: list[dict]) -> list[dict]:
                 "threat_type": "payload_delivery",
                 "ioc_type": ev["kind"],
                 "malware": None,          # ④-2 待所有者裁,不擅自定值
-                "confidence_level": 100,  # 载荷落盘 = 已确认档(设计稿 ④-1)
+                # 待所有者裁(待裁清单第 7 条):数值见 CONFIDENCE_LEVEL_CONFIRMED
+                "confidence_level": CONFIDENCE_LEVEL_CONFIRMED,
                 "iocs": [ioc],
             }
         out.append({
@@ -377,7 +412,7 @@ def run_pipeline(aggregate_dir: Path, out_path: Path, ledger_path: Path,
         "aggregate_rows": 0, "payload_events": 0,
         "rejected_reserved": 0, "rejected_curated_infra": 0,
         "rejected_honeypot_self": 0, "rejected_cdn_range": 0,
-        "rejected_ledger_dedup": 0, "emitted": 0,
+        "rejected_ledger_dedup": 0, "rejected_same_run": 0, "emitted": 0,
     }
 
     csv_path = latest_named(aggregate_dir, _AGGREGATE_NAME_RE)
@@ -407,10 +442,15 @@ def run_pipeline(aggregate_dir: Path, out_path: Path, ledger_path: Path,
         if p["port"] is not None:
             events.append({**base, "kind": "ip:port"})
 
-    # 待裁档:CSV 交互 IP 显式 --min-events 才带出(数值口径归所有者)
+    # 待裁档:CSV 交互 IP 显式 --min-events 才带出(数值口径归所有者)。
+    # P2-5 收窄回设计稿 ④-1 第二档口径:techniques 里有 CVE 的交互 IP
+    # 才进待裁档(CVE 空的行不进 —— 设计稿原话「techniques 里有 CVE
+    # 提取的交互 IP」)。
     if min_events is not None:
         for r in rows:
             if int(r["total_events"]) < min_events:
+                continue
+            if not techniques.get(r["ip"], {}).get("cves"):
                 continue
             base = {
                 "ip": r["ip"], "port": None, "url": None, "sha256": None,
@@ -419,28 +459,39 @@ def run_pipeline(aggregate_dir: Path, out_path: Path, ledger_path: Path,
             }
             events.append({**base, "kind": "ip:port_placeholder"})
 
-    # 排除段(curated / reserved / 蜜罐本机 / CDN)按 IP 归账
+    # 排除段(curated / reserved / 蜜罐本机 / CDN)按 IP 归账;分类结果
+    # 两个方向都缓存(P2-3:被拒与通过各一份,不重复分类)
     rejected_by_ip: dict[str, str] = {}
+    passed_ips: set[str] = set()
     for ev in events:
-        if ev["ip"] in rejected_by_ip:
+        if ev["ip"] in rejected_by_ip or ev["ip"] in passed_ips:
             continue
         reason = classify_reject(ev["ip"], curated, cdn_nets)
         if reason:
             rejected_by_ip[ev["ip"]] = reason
+        else:
+            passed_ips.add(ev["ip"])
 
-    kept, dedup_skipped = [], 0
+    kept, dedup_skipped, same_run = [], 0, 0
+    seen_fps: set[str] = set()
     for ev in events:
         reason = rejected_by_ip.get(ev["ip"])
         if reason:
             stats[f"rejected_{reason}"] += 1
             continue
-        fp = content_fingerprint(ev)
+        fp = fingerprint_event(ev)
         ev["fingerprint"] = fp
+        # 同轮内完全相同事件只出一条(P1-2 裁决:单开 rejected_same_run)
+        if fp in seen_fps:
+            same_run += 1
+            continue
+        seen_fps.add(fp)
         if ledger_has(ledger, PLATFORM, ioc_of(ev), fp):
             dedup_skipped += 1
             continue
         kept.append(ev)
     stats["rejected_ledger_dedup"] = dedup_skipped
+    stats["rejected_same_run"] = same_run
 
     records = format_threatfox(kept)
     stats["emitted"] = len(records)
@@ -450,9 +501,9 @@ def run_pipeline(aggregate_dir: Path, out_path: Path, ledger_path: Path,
         for rec in records:
             f.write(json.dumps(rec, sort_keys=True, ensure_ascii=False) + "\n")
 
-    # 台账落盘(设计稿 ③-(2):台账必须落盘,丢台账 = 不知道发过什么;
-    # dry-run 也记 —— dry-run 输出被核准后同一指纹不该再重复出现在
-    # 下一轮 dry-run 里供人重复过目)
+    # 台账落盘(设计稿 ③-(2):台账必须落盘,丢台账 = 不知道发过什么)。
+    # dry-run 行记 action="dry-run",不拦后续轮(P1-1:ledger_has 只认
+    # sent);第三刀真发沿用同一文件,写 action="sent" 才算「发过」。
     ledger_path.parent.mkdir(parents=True, exist_ok=True)
     with ledger_path.open("a", encoding="utf-8") as f:
         now = datetime.now(timezone.utc).isoformat()
@@ -491,7 +542,12 @@ def main(argv: list[str] | None = None) -> int:
                     help="CDN 段文件(cdn_edges.csv 同构,可选)")
     ap.add_argument("--min-events", type=int, default=None,
                     help=("(④-1 待裁)交互 IP 进 ThreatFox 的 total_events "
-                          "阈值;不给 = 交互 IP 一律不进(只发载荷级)"))
+                          "阈值;不给 = 交互 IP 一律不进(只发载荷级);"
+                          "带出范围 = techniques 里有 CVE 且 events ≥ N 的"
+                          "交互 IP(设计稿 ④-1 第二档口径)"))
+    args = ap.parse_args(argv)
+    if args.min_events is not None and args.min_events < 0:
+        ap.error("--min-events 必须非负")
     args = ap.parse_args(argv)
     try:
         run_pipeline(Path(args.aggregate_dir), Path(args.out),

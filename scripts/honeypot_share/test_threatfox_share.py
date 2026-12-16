@@ -8,7 +8,6 @@ curated+reserved+蜜罐本机+CDN 排除面 / 冻结契约与 honyport.py 逐字
 缺 THREATFOX_AUTH_KEY 拒发。全部纯本地夹具,零网络。
 """
 import hashlib
-import importlib.util
 import json
 import re
 import sys
@@ -59,9 +58,13 @@ def aggregate(tmp_path):
     write_aggregate(tmp_path, [
         "1.2.3.4,2026-12-16T01:00:00Z,2026-12-16T02:00:00Z,ssh,10",
         "5.6.7.8,2026-12-16T01:00:00Z,2026-12-16T02:00:00Z,http,3",
+        "9.9.9.9,2026-12-16T01:00:00Z,2026-12-16T02:00:00Z,ssh,7",
     ])
-    write_techniques(tmp_path, {"1.2.3.4": {"services": [
-        "evt1/CVE-2026-109618,CVE-2026-109619"]}})
+    write_techniques(tmp_path, {
+        "1.2.3.4": {"services": [
+            "evt1/CVE-2026-109618,CVE-2026-109619"]},
+        "5.6.7.8": {"services": ["evt2/CVE-2026-109620"]}})
+    # 9.9.9.9:events 够但 techniques 无 CVE → P2-5 收窄后不进待裁档
     return tmp_path
 
 
@@ -82,20 +85,28 @@ def run(aggregate, tmp_path, **kw):
 
 def test_frozen_contract_matches_honyport_source():
     src = HONYPORT_SRC.read_text(encoding="utf-8")
-    m = re.search(r'^_COLUMNS = "([^"]+)"', src, re.M)
-    assert m and m.group(1) == ts._COLUMNS
+    for ours, pattern in (
+            (ts._COLUMNS, r'^_COLUMNS = "([^"]+)"'),
+            (ts._DATE_RE.pattern,
+             r'^_DATE_RE = re\.compile\(r"([^"]+)"\)'),
+            (ts._AGGREGATE_NAME_RE.pattern,
+             r'^_AGGREGATE_NAME_RE = re\.compile\(\s*r"([^"]+)"\)'),
+            (ts._TECHNIQUES_NAME_RE.pattern,
+             r'_TECHNIQUES_NAME_RE = re\.compile\(\s*r"([^"]+)"\)'),
+            (ts._CVE_RE.pattern,
+             r'^_CVE_RE = re\.compile\(r"([^"]+)"\)')):
+        m = re.search(pattern, src, re.M)
+        assert m, f"honyport.py literal not found for {pattern}"
+        assert m.group(1) == ours, f"contract drift: {ours!r}"
     m = re.search(r"_TECHNIQUES_IP_KEYS = frozenset\(\{(.*?)\}\)", src, re.S)
     assert m, "honyport.py key set literal not found"
     src_keys = frozenset(re.findall(r'"([a-z_]+)"', m.group(1)))
     assert src_keys == ts._TECHNIQUES_IP_KEYS
-    m = re.search(r'^_CVE_RE = re\.compile\(r"([^"]+)"\)', src, re.M)
-    assert m and m.group(1) == ts._CVE_RE.pattern
 
 
 def test_curated_module_is_backend_source():
     # 单源点:装载的必须就是 backend/ipdb/_curated_infra.py(路径可追溯)
     mod = ts.load_backend_module("_curated_infra")
-    spec = importlib.util.find_spec  # noqa: F841  (只证明模块可装载)
     assert str(mod.__file__).endswith("backend/ipdb/_curated_infra.py")
     assert len(mod.addresses()) >= 62  # #1222 教训面规模(设计稿 ③)
 
@@ -206,7 +217,6 @@ def test_dryrun_shape_payload_tier(tmp_path, aggregate):
     assert kinds == {"hash_file", "ip:port"}
     for r in records:
         assert r["platform"] == "threatfox"
-        assert r["dry_run"] if False else True  # shape only
         assert r["malware"] is None
         assert any("malware" in n for n in r["needs_owner"])
         body = r["request_body"]
@@ -223,12 +233,13 @@ def test_dryrun_interactive_tier_needs_min_events_flag(tmp_path, aggregate):
     # 缺省:CSV 交互 IP 不进 ThreatFox(Confirmed-only 硬约束 + ④-1 待裁)
     summary, records, _ = run(aggregate, tmp_path)
     assert summary["stats"]["emitted"] == 0 and records == []
-    # 显式给阈值才带出,且标 needs_owner(port 缺失待裁)
+    # 显式给阈值才带出,且只带 techniques 里有 CVE 的交互 IP(P2-5 收窄)
     summary, records, _ = run(aggregate, tmp_path, min_events=2)
-    ips = {r["ioc"] for r in records}
-    assert "5.6.7.8" in ips  # total_events=3 ≥ 2
+    ips = {r["ioc"].rsplit(":", 1)[0] for r in records}
+    assert "5.6.7.8" in ips       # total_events=3 ≥ 2 且有 CVE
+    assert "9.9.9.9" not in ips   # total_events=7 但无 CVE → 不带出
     assert all(r["request_body"] is None for r in records
-               if r["ioc"] == "5.6.7.8")
+               if r["ioc"].rsplit(":", 1)[0] == "5.6.7.8")
 
 
 # ── 去重台账 ─────────────────────────────────────────────────
@@ -236,12 +247,73 @@ def test_dryrun_interactive_tier_needs_min_events_flag(tmp_path, aggregate):
 def test_ledger_dedup_same_fingerprint_skip(tmp_path, aggregate):
     ev = tmp_path / "events.jsonl"
     ev.write_text(payload_line(), encoding="utf-8")
-    s1, r1, _ = run(aggregate, tmp_path, php2shell_events=ev)
+    s1, r1, ledger = run(aggregate, tmp_path, php2shell_events=ev)
     assert s1["stats"]["emitted"] == 2
-    # 第二轮:同内容 → 台账指纹命中,全跳
+    # 第一轮只写了 action="dry-run" 的行;把同一批标记为已 sent
+    rows = [json.loads(l) for l in
+            ledger.read_text(encoding="utf-8").splitlines() if l.strip()]
+    with ledger.open("a", encoding="utf-8") as f:
+        for row in rows:
+            f.write(json.dumps({**row, "action": "sent"}) + "\n")
+    # 第二轮:同内容 → sent 台账指纹命中,全跳
     s2, r2, _ = run(aggregate, tmp_path, php2shell_events=ev)
     assert s2["stats"]["rejected_ledger_dedup"] == 2
     assert r2 == []
+
+
+def test_ledger_dryrun_rows_do_not_block(tmp_path, aggregate):
+    # P1-1 裁决:dry-run 不算「发过」。台账只有 dry-run 行时,
+    # 同指纹第二轮照常带出(否则第三刀真发会被整批跳掉)。
+    ev = tmp_path / "events.jsonl"
+    ev.write_text(payload_line(), encoding="utf-8")
+    s1, _, ledger = run(aggregate, tmp_path, php2shell_events=ev)
+    actions = {json.loads(l)["action"] for l in
+               ledger.read_text(encoding="utf-8").splitlines() if l.strip()}
+    assert actions == {"dry-run"}
+    s2, r2, _ = run(aggregate, tmp_path, php2shell_events=ev)
+    assert s2["stats"]["rejected_ledger_dedup"] == 0
+    assert s2["stats"]["emitted"] == 2
+    assert len(r2) == 2
+
+
+def test_same_run_duplicate_emitted_once(tmp_path, aggregate):
+    # P1-2:同一轮里完全相同的事件只出一条,计入 rejected_same_run
+    ev = tmp_path / "events.jsonl"
+    ev.write_text(payload_line() + "\n" + payload_line() + "\n",
+                  encoding="utf-8")
+    summary, records, _ = run(aggregate, tmp_path, php2shell_events=ev)
+    assert summary["stats"]["emitted"] == 2       # hash + ip:port 各一条
+    assert summary["stats"]["rejected_same_run"] == 2  # 重复行两类各一
+    iocs = [r["ioc"] for r in records]
+    assert len(iocs) == len(set(iocs))            # 输出里无重复
+
+
+def test_fingerprint_event_scope(tmp_path, aggregate):
+    # P2-1/P2-6:ip:port 指纹只按 IOC 字符串(换载荷不重发同一 ip:port);
+    # hash_file 指纹仍跟内容走(新载荷 = 新事件)
+    ev1 = {"kind": "ip:port", "ip": "1.2.3.4", "port": 8080,
+           "sha256": "a" * 64, "sample_path": "bodies/a.gz",
+           "url": "http://1.2.3.4:8080/x.php"}
+    ev1_new_payload = {**ev1, "sha256": "b" * 64}
+    assert ts.fingerprint_event(ev1) == ts.fingerprint_event(ev1_new_payload)
+    ev2 = {"kind": "hash_file", "sha256": "a" * 64,
+           "sample_path": "bodies/a.bin.gz"}
+    ev2_new_payload = {**ev2, "sha256": "b" * 64}
+    assert ts.fingerprint_event(ev2) != ts.fingerprint_event(ev2_new_payload)
+
+
+def test_classify_reject_ipv6_reserved():
+    # P2-2:backend _reserved.py 只盖 IPv4,IPv6 用 not is_global 兜底
+    for ip in ("::1", "fc00::1", "fe80::1"):
+        assert ts.classify_reject(ip, frozenset(), []) == "reserved"
+
+
+def test_reject_ipv6_reserved_in_pipeline(tmp_path, aggregate):
+    ev = tmp_path / "events.jsonl"
+    ev.write_text(payload_line(ip="::1"), encoding="utf-8")
+    summary, records, _ = run(aggregate, tmp_path, php2shell_events=ev)
+    assert summary["stats"]["rejected_reserved"] == 2
+    assert records == []
 
 
 def test_ledger_allows_new_content(tmp_path, aggregate):
