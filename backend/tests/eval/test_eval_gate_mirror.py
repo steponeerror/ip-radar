@@ -361,6 +361,40 @@ def test_measurement_alignment_extra_non_candidate_ptr_refuses(tmp_path):
     assert "other.lmdb.ptr" in r["detail"]
 
 
+def test_check_alignment_mirror_only_strkeys_ptr_refuses(tmp_path):
+    # #990 P2-2: check_alignment(镜像↔生产)不豁免键库 —— 镜像残留已撤键库
+    # ptr 该拒(fail-closed);以后有人给本函数加键库豁免须此处红。
+    d = tmp_path / "mirror"
+    make_ptr(d, "a.txt.lmdb.ptr", "22")
+    make_ptr(d, "a.txt.strkeys.lmdb.ptr", "9")
+    r = check_alignment(d, {"a.txt.lmdb.ptr": "22"})
+    assert r["aligned"] is False
+    assert "a.txt.strkeys.lmdb.ptr" in r["detail"]
+
+
+def test_measurement_alignment_only_exempt_ptr_fails_closed(tmp_path):
+    # #990 P2-3: 镜像只剩候选前缀指针 + 键库指针、测量目录为空 → 循环里全部
+    # 豁免跳过, 一个源都没比对 → 不对齐(无证据≠对齐, 豁免口子不得塌成放行)
+    r = check_measurement_alignment(
+        tmp_path / "empty-data",
+        {"cand.lmdb.ptr": "5", "cand.jsonl.strkeys.lmdb.ptr": "9"}, "cand")
+    assert r["aligned"] is False
+
+
+def test_measurement_alignment_detail_notes_skipped_strkeys(tmp_path):
+    # #990 P2-1: 放行留痕 —— detail 附「跳过 N 个仅镜像侧有的键库指针:<名>」;
+    # N=0 不附。
+    data = tmp_path / "data"
+    make_ptr(data, "a.txt.lmdb.ptr", "22")
+    mirror = {"a.txt.lmdb.ptr": "22", "a.txt.strkeys.lmdb.ptr": "9"}
+    r = check_measurement_alignment(data, mirror, "cand")
+    assert r["aligned"] is True
+    assert "跳过 1 个仅镜像侧有的键库指针:a.txt.strkeys.lmdb.ptr" in r["detail"]
+    r0 = check_measurement_alignment(data, {"a.txt.lmdb.ptr": "22"}, "cand")
+    assert r0["aligned"] is True
+    assert "跳过" not in r0["detail"]
+
+
 def test_measurement_alignment_no_evidence_fails_closed(tmp_path):
     r = check_measurement_alignment(tmp_path / "nope", {}, "cand")
     assert r["aligned"] is False                     # 无证据≠对齐(check_alignment 同守卫)

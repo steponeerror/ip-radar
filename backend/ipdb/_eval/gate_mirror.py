@@ -248,11 +248,13 @@ def check_measurement_alignment(data_dir: Path, mirror_epochs: dict,
     prefix = f"{candidate}."
     bad = []
     compared = 0
+    skipped_strkeys: list[str] = []
     for name in sorted(set(data_epochs) | set(mirror_epochs)):
         if name.startswith(prefix):
             continue                     # 候选豁免: 物化侧新 ptr, 生产快照没有
         if name.endswith(".strkeys.lmdb.ptr") and name not in data_epochs:
-            continue                     # 键库族豁免(#990): 附属族可缺席
+            skipped_strkeys.append(name)  # 键库族豁免(#990): 附属族可缺席, 留痕
+            continue
         compared += 1
         dv, mv = data_epochs.get(name), mirror_epochs.get(name)
         if dv == mv:
@@ -265,7 +267,17 @@ def check_measurement_alignment(data_dir: Path, mirror_epochs: dict,
             bad.append(f"{name}: data_dir={dv} mirror={mv}")
     if bad:
         return {"aligned": False, "detail": "; ".join(bad)}
-    return {"aligned": True, "detail": f"aligned ({compared} sources)"}
+    if compared == 0:
+        # #990 P2-3: 循环全被豁免跳过 = 一个源都没比对 → 不对齐
+        # (无证据≠对齐;豁免口子不得塌成放行)
+        return {"aligned": False,
+                "detail": "no epoch evidence: 0 compared sources (all exempt)"}
+    detail = f"aligned ({compared} sources)"
+    if skipped_strkeys:
+        # #990 P2-1: 放行留痕 —— 镜像单侧键库指针被豁免, detail 具名
+        detail += (f"; 跳过 {len(skipped_strkeys)} 个仅镜像侧有的键库指针:"
+                   + ",".join(skipped_strkeys))
+    return {"aligned": True, "detail": detail}
 
 
 def _remote_epochs(prod_host: str, *,
