@@ -19,6 +19,13 @@ on:
 permissions:
   contents: read
 
+# 同一条分支上新推送到达就取消还在跑的旧 run(2026-12-16 #744 主题 25 读数:当天 89 次 run
+# 约 20 小时 runner 时间,叠链合并时每张分支被重推三到四次,旧 run 的结论会被新提交作废)。
+# 只对 pull_request 事件取消;master / demo / tag 的推送是对已合入代码的留证,排队跑完不取消。
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   changes:
     # 分流探测 job:只算改动面布尔,不跑任何测试。基点取法:
