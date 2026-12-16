@@ -46,8 +46,9 @@ _scheduler.scan 的 on_scan try/except):探测面故障只 log,不反噬任务
   年龄 > 2× 刷新周期 → 产条(spec §2「45h/12h 实证案例」:日更源内容
   45h 旧,> 2×12h 应产条,而告警面阈值 max(stale_days×24, observed×4)
   = 48h 拦不住——探测器补此细粒度空档)。刷新周期 = _scheduler.
-  _period_of(stale_days)(现成信号:日更源 12h 槽位,其余 stale_days×24h,
-  同一拼写一处来源,不自造第二套周期语义);恰 2× 不产(严格大于)。
+  _period_of(stale_days, 声明的 refresh_period_h)(现成信号:声明刷新
+  周期的源按声明,日更源 12h 槽位,其余 stale_days×24h,同一拼写一处
+  来源,不自造第二套周期语义);恰 2× 不产(严格大于)。
   挂 scheduler 扫描尾:扫描节律即探测节律,源清单就地取。无数据文件
   (mtime None)不产:无内容年龄证据,冷启动/首拉未成不是超龄(拉不到
   的因归下载失败探测器;无证据≠清白,但也无证据即无话)。

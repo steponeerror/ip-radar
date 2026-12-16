@@ -107,7 +107,7 @@ class ThreatbookAiAgentSource(Source):
     fields = ("is_malicious",)        # typed 源装饰位;真正轴是 classification_type
     classification_type = "blacklist"
     verdict = "malicious"
-    stale_days = 1        # 日更档:12 小时槽位,一天两刷(_scheduler._period_of);超过一天没换新 = 断供
+    stale_days = 1        # 日更档:声明刷新周期后一天一刷(#1169,_scheduler._period_of);过期线 48h,超过才算断供
     # #1169:上游两张每日更新 feed,声明刷新周期后一天只刷一次
     refresh_period_h = 24
     reliability = 0.60    # 第一方厂商策展;发布者自述命中≠在攻击(见 docstring)
