@@ -20,7 +20,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from ops_screenshot_common import serve_dist
 
-from playwright.sync_api import sync_playwright
+from _browser import sync_playwright  # #1124:Playwright → Vibium 垫层
 
 PORT = 4187
 OUT_DIR = Path(__file__).resolve().parents[1] / "assets" / "verification" / "869-dns-chip"
@@ -100,7 +100,7 @@ def shot(page, theme, name):
     page.goto(f"http://127.0.0.1:{PORT}/")
     page.fill("#ips", IPS)
     page.click("button[type=submit]")
-    page.wait_for_selector("text=8.8.8.8", timeout=60000)
+    page.find(text="8.8.8.8", timeout=60000)  # #1124:text= → find(text=)
     page.wait_for_timeout(500)  # 行进场动画(row-in)消停
     page.screenshot(path=str(OUT_DIR / name), full_page=True)
     print(f"saved {OUT_DIR / name}")

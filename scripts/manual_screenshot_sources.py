@@ -16,7 +16,7 @@ import argparse
 import json
 from pathlib import Path
 
-from playwright.sync_api import sync_playwright
+from _browser import sync_playwright  # #1124:Playwright → Vibium 垫层
 
 from ops_screenshot_common import build_handle_api, serve_dist
 
