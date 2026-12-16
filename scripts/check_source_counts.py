@@ -351,14 +351,14 @@ def fix_doc(path: Path, counts: dict, rel: str) -> list[str]:
     """--fix 改写(#1075 步骤 3):对 rel 的逐句数字腿,把捕获组数字改写为
     登记表派生值。与 check_doc 走同一张 _CHECKS;替换只动数字那几个字符
     (按 m.start(g)/m.end(g) 切片,不重建整行),同组从右往左替换免得偏移漂。
-    生成物腿(assets/diagrams/*.svg)只核不改(#1075 修批 P2-1):SVG 由
-    render_readme_diagrams.mjs 生成,--fix 手改生成物会让下次 render 又盖回去
-    (证据永不灭失的反面:改数必须走 render 重出),报告层照常报不一致。
     名单腿(expects 里的 None 组)与带钥源表/行内名单不改写 —— 名单是语义
     内容,机器只核不造(「只量不改」同源表层口径),留 [人手] 报告。
+    生成物 assets/diagrams/*.svg 也不改写(#1075 修批 P2-1):位数一变,手改出来的
+    排版和生成器的不一致——腿留着只做核对(不一致=复检红),改数走
+    scripts/render_readme_diagrams.mjs 重出。
     返回改动说明列表(rel:行号: 腿说明: 旧→新);不改文件时返回空表。"""
     changes: list[str] = []
-    lines = path.read_text(encoding="utf-8").split("\n")   # 修批 P2-2:保留 \r 等行尾,不借 splitlines 抹掉
+    lines = path.read_text(encoding="utf-8").split("\n")   # 修批 P2-2:保 \r\n 等原换行,别整份改写
     touched = False
     for fname, pattern, expects, what in _CHECKS:
         if fname != rel:
@@ -386,7 +386,8 @@ def fix_doc(path: Path, counts: dict, rel: str) -> list[str]:
             changes.append(f"{rel}:{i + 1}: {what}: "
                            + ", ".join(f"{o}→{n}" for _s, _e, o, n in sorted(reps)))
     if touched:
-        path.write_text("\n".join(lines), encoding="utf-8")   # 修批 P2-2:末行无换行就不添,不改写整份文件的换行
+        # split("\n")↔join("\n") 逐字符还原(修批 P2-2:原 splitlines 会把 \r\n 吞成 \n)
+        path.write_text("\n".join(lines), encoding="utf-8")
     return changes
 
 
@@ -583,7 +584,8 @@ SCAN_FILE_EXCEPTIONS: dict[str, str] = {
     "scripts/test_check_source_counts.py":
         "本闸测试:夹具引用旧错句与改坏句式(「the 6 keyed sources (they share 4 keys」)。",
     "ops/agent-v2/tests/add-lift.test.mjs":
-        "ops 加源模板「改数字」函数的单测样例串,数字任意(63/64/60/61/56/65),非源数宣称。",
+        "ops 加源模板测试:重冻钉样例串(split/rrsi 断言里的 63/64,#1075 步骤 6 起"
+        "五个 bump* 改数函数已退役)与 --fix 夹具测试的假源计数,数字任意,非源数宣称。",
     "scripts/test_render_readme_diagrams.mjs":
         "#1075 步骤 4 单测:--counts 假派生数(99/91)的占位符替换断言样例,"
         "验的是替换机制不是源数宣称,非登记表口径。",
