@@ -844,3 +844,73 @@ def test_get_lookup_classified_ip_details_is_list(tmp_path, monkeypatch):
     assert isinstance(det, list) and det[0]["source"] == "binarydefense"
     assert det[0]["verdict"] == "malicious"
     assert r.json()["classifications"]["blacklist"]["has_archive"] is False
+
+
+# ── #991 CSV 上传逗号截断:.csv 用 csv.reader 取首列,引号字段不截断 ──
+
+
+def _parse_stream(lines):
+    import orjson
+    return [orjson.loads(l) for l in lines.splitlines() if l.strip()]
+
+
+def test_upload_csv_quoted_comma_url_kept_whole():
+    """#991 红绿:.csv 上传带引号逗号 URL,首列按 CSV 规则解析,
+    键值不被逗号截断;余列非空的行计入 done.csv_truncated_lines。"""
+    import main
+    from ipdb import load_db
+    load_db()
+    body = '"https://example.com/a,b",extra\n8.8.8.8,comment\n'
+    with patch("ipdb._registry.db_loaded", return_value=True), \
+         patch.object(main._cold_gate, "coverage_building", return_value=False):
+        client = TestClient(main.app, headers=SAME_ORIGIN)
+        r = client.post("/api/upload/stream",
+                        files={"file": ("a.csv", body.encode(), "text/csv")})
+    assert r.status_code == 200
+    events = _parse_stream(r.text)
+    done = [e for e in events if e["type"] == "done"][-1]
+    rows = [e for e in events if e["type"] == "row"]
+    raws = [row["result"].get("raw") for row in rows]
+    ips = [row["result"].get("ip") for row in rows]
+    assert '"https://example.com/a,b"' not in raws
+    assert "https://example.com/a,b" in raws
+    assert "8.8.8.8" in ips
+    assert done["csv_truncated_lines"] == 2
+
+
+def test_upload_csv_no_extra_columns_omits_truncated_field():
+    """纯单列 .csv(引号字段也不带余列)不带 csv_truncated_lines 键,
+    与纯 IP 批次字节口径一致。"""
+    import main
+    from ipdb import load_db
+    load_db()
+    body = '"https://example.com/a,b"\n8.8.8.8\n'
+    with patch("ipdb._registry.db_loaded", return_value=True), \
+         patch.object(main._cold_gate, "coverage_building", return_value=False):
+        client = TestClient(main.app, headers=SAME_ORIGIN)
+        r = client.post("/api/upload/stream",
+                        files={"file": ("a.csv", body.encode(), "text/csv")})
+    assert r.status_code == 200
+    events = _parse_stream(r.text)
+    done = [e for e in events if e["type"] == "done"][-1]
+    assert "csv_truncated_lines" not in done
+    raws = [e["result"].get("raw") for e in events if e["type"] == "row"]
+    assert "https://example.com/a,b" in raws
+
+
+def test_upload_txt_keeps_whole_line_regression():
+    """非 .csv 文件整行一个键(含逗号),不受 CSV 首列逻辑影响。"""
+    import main
+    from ipdb import load_db
+    load_db()
+    with patch("ipdb._registry.db_loaded", return_value=True), \
+         patch.object(main._cold_gate, "coverage_building", return_value=False):
+        client = TestClient(main.app, headers=SAME_ORIGIN)
+        r = client.post("/api/upload/stream",
+                        files={"file": ("a.txt", b"https://example.com/a,b\n", "text/plain")})
+    assert r.status_code == 200
+    events = _parse_stream(r.text)
+    done = [e for e in events if e["type"] == "done"][-1]
+    assert "csv_truncated_lines" not in done
+    raws = [e["result"].get("raw") for e in events if e["type"] == "row"]
+    assert "https://example.com/a,b" in raws

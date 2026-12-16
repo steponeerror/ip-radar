@@ -338,6 +338,8 @@ export interface StreamOutcome {
   // #678 切法一契约 §2:done.recognized = 非 IP 行数;只含 IP 的批次不带此键
   // (后端字节不变),前端缺省 undefined。
   recognized?: number;
+  // #991:CSV 上传且首列之外有非空列被忽略的行数;纯单列批次不带此键
+  csv_truncated_lines?: number;
 }
 
 /** demo 模式下后端要求查询接口带此 header(见 public-demo-mode spec;backend
@@ -404,7 +406,7 @@ type StreamEvent =
   | { type: "start"; total: number }
   | { type: "row"; idx: number; result: RowResult }
   | { type: "progress"; done: number; total: number }
-  | { type: "done"; invalid_lines?: number; ipv6_unsupported: number; recognized?: number; error?: string | null; code?: string | null };
+  | { type: "done"; invalid_lines?: number; ipv6_unsupported: number; recognized?: number; csv_truncated_lines?: number; error?: string | null; code?: string | null };
 
 // 表格/CSV 两种模式共用的按 idx 顺序取出(#495):流按各批完成先后吐 row,
 // 每行带输入 idx;按 idx 逐个取出并从 Map 删掉(边取边删),同一查询两次

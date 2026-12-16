@@ -1,5 +1,7 @@
 import asyncio
+import csv
 import dataclasses
+import io
 import ipaddress
 import json
 import logging
@@ -1213,22 +1215,36 @@ async def upload_file_stream(request: Request, file: UploadFile = File(...)):
     lines = content.strip().splitlines()
     if len(lines) > 100000:
         raise HTTPException(400, "File exceeds 100,000 lines")
-    # take first CSV column if .csv, else whole line
-    first_cols = []
-    for line in lines:
-        line = line.strip()
-        if not line:
-            continue
-        if file.filename and file.filename.endswith(".csv"):
-            line = line.split(",")[0].strip()
-        if line:
-            first_cols.append(line)
+    # take first CSV column if .csv, else whole line.
+    # #991:.csv 用标准库 csv.reader 逐行解析(引号字段内的逗号不截断),
+    # 不再 .split(",")[0] 硬切;首列之外仍有非空列的行计数,经 done 事件
+    # 的可选字段 csv_truncated_lines 下发(纯单列批次 None,字节不变)。
+    if file.filename and file.filename.endswith(".csv"):
+        first_cols = []
+        csv_truncated_lines = 0
+        for row in csv.reader(io.StringIO(content)):
+            if not row:
+                continue
+            key = row[0].strip()
+            if not key:
+                continue
+            first_cols.append(key)
+            if any(col.strip() for col in row[1:]):
+                csv_truncated_lines += 1
+    else:
+        first_cols = []
+        csv_truncated_lines = 0
+        for line in lines:
+            line = line.strip()
+            if line:
+                first_cols.append(line)
     expansion = expand_inputs(first_cols)
     if expansion.total > 500_000:
         raise HTTPException(
             400, f"Expanded size {expansion.total:,} exceeds 500,000 limit")
     return StreamingResponse(
-        _stream._stream_lookup(expansion, _scope_fset(request)),
+        _stream._stream_lookup(expansion, _scope_fset(request),
+                               csv_truncated_lines=csv_truncated_lines or None),
         media_type="application/x-ndjson",
     )
 
