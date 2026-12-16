@@ -844,3 +844,22 @@ def test_get_lookup_classified_ip_details_is_list(tmp_path, monkeypatch):
     assert isinstance(det, list) and det[0]["source"] == "binarydefense"
     assert det[0]["verdict"] == "malicious"
     assert r.json()["classifications"]["blacklist"]["has_archive"] is False
+
+
+def test_anon_batch_route_does_not_use_orjson():
+    """#1154 / PYSEC-2026-4403(#1114 依赖体检):匿名批量查询路由的请求体
+    解析点(唯一不可信输入)必须用标准库 json.loads,不得引用 orjson
+    (防回退;其余 orjson.dumps 出口不在本断言范围)。"""
+    import ast
+    import inspect
+    import main
+    tree = ast.parse(inspect.getsource(main))
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            assert all(a.name != "orjson" for a in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            assert node.module != "orjson"
+        elif isinstance(node, ast.Name):
+            assert node.id != "orjson"
+        elif isinstance(node, ast.Attribute):
+            assert node.attr != "orjson"

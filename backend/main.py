@@ -7,7 +7,6 @@ import math
 import multiprocessing
 from concurrent.futures import ProcessPoolExecutor
 from contextlib import asynccontextmanager
-import orjson
 
 from fastapi import FastAPI, UploadFile, File, HTTPException, Depends, Header, Request
 from fastapi.exceptions import RequestValidationError
@@ -1172,8 +1171,13 @@ async def query_ips_stream(request: Request):
     # 中间件也挡不到)——流式封顶读完后自行解析,语义与原 body:dict 一致。
     body = await _read_body_capped(request, MAX_UPLOAD_BYTES)
     try:
-        parsed = orjson.loads(body)
-    except orjson.JSONDecodeError:
+        # 标准库 json,不用 orjson:此路由是唯一解析不可信输入(JSON 请求体)
+        # 的点,PYSEC-2026-4403(loads 键哈希碰撞可绕鉴权)在此成立;
+        # 依赖体检 #1114 第 ④ 步,#1154。体量小(≤ MAX_UPLOAD_BYTES 且只取
+        # ips 字段),性能影响可忽略;其余 orjson.dumps 出口(_stream/_lmdb)
+        # 不在本票范围。
+        parsed = json.loads(body)
+    except json.JSONDecodeError:
         raise HTTPException(400, "Request body must be valid JSON")
     if not isinstance(parsed, dict):
         raise HTTPException(400, "Request body must be a JSON object")
