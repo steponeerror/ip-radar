@@ -4,4 +4,6 @@
 -r requirements.txt
 httpx>=0.27  # fastapi.testclient.TestClient 隐式依赖, 本地被 uvicorn[standard] 连带装上过
 pytest==9.0.3
+pytest-xdist==3.9.0  # #1172: CI backend job 七个目录那一步并行;只进开发依赖,不进 constraints.txt 与生产镜像
+execnet==2.1.2  # #1172: pytest-xdist 的传输层,钉版同上
 vibium==26.11.16  # #1124:截图脚本群的浏览器驱动(经 scripts/_browser.py 垫层);Playwright 留给 contrast_scan(第二/三刀摘)
