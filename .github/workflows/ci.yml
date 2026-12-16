@@ -139,6 +139,9 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq libnss3 libnspr4 libatk1.0-0t64 libatk-bridge2.0-0t64 libcups2t64 libdrm2 libxkbcommon0 libatspi2.0-0t64 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 libasound2t64 libpango-1.0-0 libcairo2 > /dev/null
           vibium install
+          # chromedriver 日志目录要先建出来:不建时 vibium 拉不起 chromedriver,
+          # 报 timeout waiting for chromedriver(run 49789158331 实红)
+          mkdir -p "${VIBIUM_CHROMEDRIVER_LOG_DIR}"
           python ../scripts/contrast_scan.py
           # 门绿也打 chromedriver 日志尾(只读、不改变退出码),下次红就不用猜
           if ls "${VIBIUM_CHROMEDRIVER_LOG_DIR}"/* >/dev/null 2>&1; then
