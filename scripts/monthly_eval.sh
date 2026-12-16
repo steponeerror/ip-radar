@@ -44,6 +44,10 @@
 # 不在 LEG_ORDER 同 scan-equiv 理由;rc 经 LEG_RC[keysets-full] 四处接线
 # (红态行/腿级状态件/结尾 AGG_RC/执行序在 audit 腿前),持门同 scan-equiv
 # (0=成功;2=库里没有任何纪元或单元,拒绝落空快照;其他非 0=崩溃或用法错)。
+# ④‴ rehearsal(#1213):备份恢复演练腿(scripts/backup_rehearsal.py),镜像
+# 同步+mirror-check 后跑一次,尾行 REHEARSAL ok=恢复路通;rc 同 #569 四处
+# 接线、不进 check_family(无报告工件),红经结尾 AGG_RC → systemd
+# OnFailure=ipradar-lark-alert@ 出声。
 # ⑤ 每命令打印尾行摘要(腿日志全文落 monthly/logs/,#468) ⑥ 报告族齐全校验 → 评估报告推送(#453:rsync
 # 本轮逐源 verdict 件+model/model-*.json 到生产卷 eval/monthly/,推失败
 # 记红态心跳照写结尾非零)→ 生产 volume 心跳推送(S5)。
@@ -313,6 +317,30 @@ EOF
   fi
 }
 
+run_rehearsal() {  # #1213 备份恢复演练腿(scripts/backup_rehearsal.py 节拍化):
+  # 挂在月轮镜像同步 + mirror-check 之后(任务书「紧跟镜像同步之后」:镜像
+  # 刚落盘并过了 manifest 守卫,正是演练的输入),证明「镜像目录当数据目录
+  # 起一个只读查询进程」的恢复路每月都通(此前只写在 deploy/ops-cron.md 的人工
+  # 命令,无自动腿调用)。不进 LEG_ORDER 同 scan-equiv 理由(那是 eval 旗标腿
+  # 清单);rc 经 LEG_RC[rehearsal] 四处接线(红态行/write_leg_status/结尾
+  # AGG_RC/执行序),不进 check_family——本腿无报告工件消费方,红=退出码
+  # 非零(结尾外显 → systemd OnFailure=ipradar-lark-alert@ 出声,健康轮
+  # 信封退出码透传同一条「非零退出」通道)。解释器 PATH 须带 lmdb(backend
+  # venv,service 单元 PATH 判例);数据目录与其他腿同源:同一 $DATA_DIR。
+  # 只读纪律(IP_RADAR_POOL_CHILD=1 硬设等)在脚本内部自带,壳不再重复设。
+  local label=rehearsal
+  local log="$LOG_DIR/$label-$ROUND_TS.log"
+  local rc=0
+  echo
+  echo "==> $label: python3 scripts/backup_rehearsal.py \"$DATA_DIR\""
+  if [ "$DRY_RUN" = 1 ]; then return 0; fi  # 干跑不建目录不写文件(#468)
+  mkdir -p "$LOG_DIR"
+  ( cd "$REPO" && python3 "$REPO/scripts/backup_rehearsal.py" "$DATA_DIR" ) \
+      2>&1 | tee "$log" || rc=$?
+  echo "-- [$label 尾行] $(tail -n 1 "$log")"
+  return "$rc"
+}
+
 echo
 # #752 ①:三面同步一次委托(main→truth-v2→honyport;顺序与面顺序坑都
 # 在 mirror_sync.sh 内)。两个组件面本地目录定义保留在此(truth-v2 腿
@@ -404,6 +432,7 @@ for _leg in "${LEG_ORDER[@]}"; do LEG_RC[$_leg]=0; done
 LEG_RC[scan-equiv]=0  # #500:非 LEG_ORDER 腿的 rc 槽(接线见红态行、write_leg_status 与 AGG_RC 处)
 LEG_RC[keysets-full]=0  # #569:非 LEG_ORDER 腿的 rc 槽(接线同 scan-equiv 四处)
 LEG_RC[same-start-audit]=0  # #755:非 LEG_ORDER 腿的 rc 槽(接线同 scan-equiv 四处 + check_family)
+LEG_RC[rehearsal]=0  # #1213:备份恢复演练腿 rc 槽(接线同 scan-equiv 四处,不进 check_family——无报告工件消费方)
 # #500 scan-equiv 抽样密度(--single-every 缺省)。2026-11-27 生产镜像实测
 # (dev 机 .eval-prod-data 只读,PYTHONHASHSEED=0,/usr/bin/time -v;读数全文
 # 在 docs/reports/2026-11-26-arch-r4-landing/14-月轮加扫描查询对拍腿/
@@ -422,6 +451,7 @@ SINGLE_EVERY="${IP_RADAR_SCAN_EQUIV_SINGLE_EVERY:-20}"
   exit 1
 }
 LEG_STATUS_TS=""  # 渲染前件 ts 锚(write_leg_status 单调钉用,#377)
+run_rehearsal || LEG_RC[rehearsal]=$?  # #1213 备份恢复演练(镜像同步+mirror-check 后、读数腿前;红=恢复路断,持门出声)
 run_same_start_audit || LEG_RC[same-start-audit]=$?  # #755 同起点审计(镜像同步后、读数腿前;信息性盘点不持门)
 run_step model    --model    || LEG_RC[model]=$?      # 舰队模型+验收套件(model-*.json)
 run_step all      --all      || LEG_RC[all]=$?        # 逐源 verdict 表
@@ -474,6 +504,7 @@ write_leg_status() {  # write_leg_status <readout_rc|null> — 腿级状态件(#
   argv+=("scan-equiv" "${LEG_RC[scan-equiv]}")  # #500:非旗标腿也进腿级状态(评审返工 8;渲染按 legs 字典通用)
   argv+=("keysets-full" "${LEG_RC[keysets-full]}")  # #569:同上
   argv+=("same-start-audit" "${LEG_RC[same-start-audit]}")  # #755:同上
+  argv+=("rehearsal" "${LEG_RC[rehearsal]}")  # #1213:备份演练腿同入腿级状态
   python3 - "${argv[@]}" <<'PYEOF'
 import json, sys
 from datetime import datetime, timezone
@@ -553,6 +584,12 @@ fi
 # #755 same-start-audit 腿红态行(不在 LEG_ORDER,单列外显;工件=same-start-audit/ 计数 JSON+腿日志)
 if [ "$DRY_RUN" != 1 ] && [ "${LEG_RC[same-start-audit]}" != 0 ]; then
   echo "!! same-start-audit 腿 rc=${LEG_RC[same-start-audit]}:红态记录(工件照写留证)——红态记录≠管线中止,腿级状态入 leg-status 工件,结尾外显此 rc"
+fi
+# #1213 rehearsal 腿红态行(不在 LEG_ORDER,单列外显;无报告工件,红=退出码非零出声)
+if [ "$DRY_RUN" != 1 ] && [ "${LEG_RC[rehearsal]}" != 0 ]; then
+  # P2-2(#1213 评审):backup_rehearsal.py 开头 import lmdb 缺库时也 rc=1,
+  # 红态行不能固定说「不达标」,要说全两种可能,明细引到腿日志尾行。
+  echo "!! rehearsal 腿 rc=${LEG_RC[rehearsal]}:不达标或起不来(明细看腿日志尾行;结尾退出码外显,systemd OnFailure 出声)"
 fi
 # #550 评审必须改2:行级失败红态行(rc=0 报告照产出,红在 failures 面;不进
 # AGG_RC,整轮不受影响 —— 与 rc2/崩溃的挡轮分开显形;腿级状态件里记 1)
@@ -717,6 +754,7 @@ done
 if [ "$AGG_RC" = 0 ] && [ "${LEG_RC[scan-equiv]}" != 0 ]; then AGG_RC=${LEG_RC[scan-equiv]}; fi
 if [ "$AGG_RC" = 0 ] && [ "${LEG_RC[keysets-full]}" != 0 ]; then AGG_RC=${LEG_RC[keysets-full]}; fi  # #569
 if [ "$AGG_RC" = 0 ] && [ "${LEG_RC[same-start-audit]}" != 0 ]; then AGG_RC=${LEG_RC[same-start-audit]}; fi  # #755(序同 #569 判例:按 LEG_ORDER/单列序,不按执行序)
+if [ "$AGG_RC" = 0 ] && [ "${LEG_RC[rehearsal]}" != 0 ]; then AGG_RC=${LEG_RC[rehearsal]}; fi  # #1213(序同 #755:按单列序)
 # #453:推送红态经同一出口外显(腿级红优先;腿全绿时结尾取推送 rc)
 if [ "$AGG_RC" = 0 ] && [ "$PUSH_RC" != 0 ]; then AGG_RC="$PUSH_RC"; fi
 exit "$AGG_RC"
