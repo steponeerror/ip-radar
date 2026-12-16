@@ -3,8 +3,10 @@
 不从被测模块抄):
 
 - ①POST /api/ops/items/close-recovered:恢复证据 = 「该源当前不 stale」
-  + 该源无在飞坏键(宁少算);限定族 = 只关 download_failure / staleness
-  两族,digest_ignore 一律不碰(所有者 Q7 裁:digest 归档不落判例);
+  + 该源无在飞坏键(宁少算);窄口径 = 只关 cause_group ∈
+  download_failure / staleness 两族,且 action=digest_ignore 一律不碰
+  (所有者 Q7 裁:digest 归档不落判例;二轮修批改按动作——digest_ignore
+  是 refuted 的动作字段不是族,线上 refuted 条目 cause_group 恰落这两族);
   只关 active(snoozed = 人裁观察期,红线);逐条判例 agreed 留痕
   (写明未执行条目建议动作);幂等:已终态不再关。
 - ③GET /api/ops/items/by-source:按源聚合读面,active 压 snoozed、severity
@@ -233,22 +235,37 @@ def test_round_tick_streak_resets_on_bad_round(ops_env, monkeypatch):
 
 
 def test_round_tick_narrow_scope_and_snoozed(ops_env, monkeypatch):
-    """窄口径(真跟踪路径:先坏键入表,再健康轮走到关单面):digest_ignore
-    族不在这条路上;never-bad 源不被跟踪;snoozed 不碰。删 _ops_autoclose
-    的族限制或 active 限制,本测试必红。"""
+    """窄口径(真跟踪路径:先坏键入表,再健康轮走到关单面):线上 refuted
+    条目真形状 = action=digest_ignore + cause_group=staleness +
+    severity=low(二轮修批改),这类条目不在这条路上;never-bad 源不被
+    跟踪;普通 staleness 条目照关(证明不是关单面坏了);snoozed 不碰。
+    删 _ops_autoclose 的 action 过滤或 active 限制,本测试必红。"""
     monkeypatch.setenv("IP_RADAR_OPS_AUTO_CLOSE_STREAK", "1")
-    rd = _mk(source="uribl", probe_class="digest", error_signature="digest",
-             action="digest_ignore",
+    rd = _mk(source="uribl", probe_class="staleness",
+             error_signature="age_gt_2x_refresh", action="digest_ignore",
              summary="# 待审:源 uribl 摘要异常\n\n详见 evidence。\n",
-             cause_group="digest_ignore")
+             cause_group="staleness", severity="low")
     rs = _mk(source="cisa_kev", probe_class="staleness",
              error_signature="age_gt_2x_refresh", action="refresh_source",
-             cause_group="staleness")
+             cause_group="staleness", severity="low")
+    rn = _mk(source="blocklist_de", probe_class="download",
+             error_signature="http_403", action="human_ruling",
+             cause_group="download_failure")
+    nb = _mk(source="never_bad_src", probe_class="download",
+             error_signature="http_403", action="human_ruling",
+             cause_group="download_failure")
     _ops_items.snooze_item(rs["item"], "2099-01-01T00:00:00+00:00")
-    _ops_autoclose.round_health_tick({"uribl", "cisa_kev"}, 1000.0)  # 入表
+    _ops_autoclose.round_health_tick({"uribl", "cisa_kev", "blocklist_de"},
+                                     1000.0)                          # 入表
     _ops_autoclose.round_health_tick(set(), 2000.0)   # 健康轮,streak=1=N
     assert _ops_items.load_item(rd["item"])["status"] == "active"
     assert _ops_items.load_item(rs["item"])["status"] == "snoozed"
+    assert _ops_items.load_item(rn["item"])["status"] == "done"
+    assert _ops_items.load_item(nb["item"])["status"] == "active"
+    with _alerts._connect() as conn:
+        tracked = {r[0] for r in conn.execute(
+            "SELECT source FROM ops_health_streak")}
+    assert "never_bad_src" not in tracked   # P2:从未坏过的源不建账
 
 
 def test_round_tick_zero_disables(ops_env, monkeypatch):
@@ -321,15 +338,17 @@ def test_stale_free_sources_observed_interval_tightens(ops_env):
 # ── 评审修批 裁决①:一键关限定族,digest_ignore 一律不碰 ──
 
 def test_close_recovered_narrow_scope_digest(ops_env):
-    """digest_ignore 条目即使源已恢复也不被一键关(Q7 裁:digest 归档不落
-    判例);同轮 staleness 条目照常关——证明不是恢复面坏了。删族限制必红。"""
-    rd = _mk(source="uribl", probe_class="digest", error_signature="digest",
-             action="digest_ignore",
+    """refuted 条目(线上真形状:action=digest_ignore +
+    cause_group=staleness + severity=low,二轮修批改)即使源已恢复也不被
+    一键关(Q7 裁:digest 归档不落判例);同轮普通 staleness 条目照常关——
+    证明不是恢复面坏了。删 action 过滤必红。"""
+    rd = _mk(source="uribl", probe_class="staleness",
+             error_signature="age_gt_2x_refresh", action="digest_ignore",
              summary="# 待审:源 uribl 摘要异常\n\n详见 evidence。\n",
-             cause_group="digest_ignore")
+             cause_group="staleness", severity="low")
     rs = _mk(source="cisa_kev", probe_class="staleness",
              error_signature="age_gt_2x_refresh", action="refresh_source",
-             cause_group="staleness")
+             cause_group="staleness", severity="low")
     r = _ops_autoclose.close_recovered(health=_all_healthy)
     assert sorted(c["item"] for c in r["closed"]) == [rs["item"]]
     assert _ops_items.load_item(rd["item"])["status"] == "active"

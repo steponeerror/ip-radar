@@ -126,7 +126,9 @@ def after_round(round_id: str, round_type: str, *, deliver=None) -> list[dict]:
         path = Path(_ops_store.ops_root()) / "rounds" / round_id / _ITEMIZE_MANIFEST
         if not path.is_file():
             return []
-        rows = (json.loads(path.read_text(encoding="utf-8")) or {}).get("rows") or []
+        manifest = (json.loads(path.read_text(encoding="utf-8")) or {})
+        rows = manifest.get("rows") or []
+        has_echo = any(r.get("echo") is True for r in rows)
         bad = {}
         for r in rows:
             if r.get("echo") is True:
@@ -147,7 +149,14 @@ def after_round(round_id: str, round_type: str, *, deliver=None) -> list[dict]:
         # 见 _ops_autoclose 模块头;故障随外层 try 吞,通知/关单面不反噬轮次)。
         # 只在 health 轮计数(评审修批 P2):health/discover 轮共用一张
         # ops_health_streak 会把「连续 3 轮」稀释成混轮(2 健康轮 + 1 发现轮)。
-        if round_type == "health":
+        # 空清单≠健康(二轮修批 P1-B):suppressed>0 或含 echo 行的清单不调
+        # tick(不 +1 也不归零,无证据不计数)——VERIFY 把 in_flight 与
+        # suppressed 旗标踢出幸存集在出行之前(steps.mjs:262-270),这类源
+        # 清单恒空,空清单会被当健康凑满 N 误关→下轮复活→假判例循环;
+        # echo 行 = resume/replay 轮,非健康证据。代价:同轮其他源真恢复
+        # 晚一轮关,方向是少关(_ops_autoclose 模块头)。
+        if round_type == "health" and not (manifest.get("suppressed", 0)
+                                           or has_echo):
             bad_sources = {key.split("|", 1)[0] for key in bad if key}
             _ops_autoclose.round_health_tick(bad_sources, _now())
         return pushed

@@ -10,8 +10,12 @@ docs/reports/2026-12-16-ops-nag/design-1218.md(工单 #1218):
   宁少算)。只关 active:snoozed 是人裁「继续观察」(decide watch),自动关
   不得覆盖人裁观察期(红线:人裁终局)。逐条落判例 agreed(自动动作也要
   可审计可翻案,design ②B「判例留痕」同律)。评审修批(2026-12-16,所有者
-  Q7 裁):限定族 = 只关 AUTO_CLOSE_CAUSE_GROUPS 两族,digest_ignore 一律
-  不碰(digest 归档不落判例,等所有者)。判例写明「未执行条目建议动作」
+  Q7 裁;二轮修批改口径):只关 AUTO_CLOSE_CAUSE_GROUPS 两族条目;
+  digest_ignore 是 refuted 的建议「动作」不是族(线上 refuted 条目形状 =
+  action=digest_ignore + cause_group ∈ download_failure/staleness +
+  severity=low,ops/pipeline-core/pipeline/steps.mjs:310/345),按动作
+  过滤:action=digest_ignore 一律不碰(digest 归档不落判例,等所有者)。
+  判例写明「未执行条目建议动作」
   (一键关只关单,不执行停用/刷新,免「同意停用」误导面)。
   已知限度(评审 P2 记一笔):恢复证据第二条腿(无在飞坏键)在恢复分支
   删键后基本不起作用,实际主要靠 stale 判定兜——方向是少关,接受。
@@ -20,7 +24,11 @@ docs/reports/2026-12-16-ops-nag/design-1218.md(工单 #1218):
   (IP_RADAR_OPS_AUTO_CLOSE_STREAK,缺省 3;设计稿建议 ≥2,缺省保守取 3;
   0 = 关闭自动关)。自动关面窄口径:只对 cause_group ∈
   {download_failure, staleness} 两族生效(两族才有「恢复」定义,设计稿
-  ②B 原文),digest_ignore/refuted 族不在这条路上。
+  ②B 原文),且 action=digest_ignore 的条目不碰(二轮修批:digest_ignore
+  是 refuted 的动作字段不是族,线上 refuted 条目 cause_group 恰落这两族,
+  只按族过滤永不生效)。已知代价(二轮修批记):_ops_notify 的空清单守卫
+  (suppressed>0 或含 echo 行不计数)让同轮里其他源真恢复也晚一轮才关——
+  方向是少关(宁少算勿多算),接受。
 - ③按源聚合读面 = aggregate_by_source(真源在 _ops_items,本模块不复制)。
 
 失败语义与 _ops_review 同律:分步提交 + 幂等自愈,不吞不回滚——判例/状态
@@ -115,8 +123,10 @@ def close_recovered(*, today=None, now: float | None = None,
 
     恢复证据 = stale_free_sources(该源当前不 stale)+ 该源在
     ops_alert_state 无任何在飞坏键(任一 scope 还挂着 = 未恢复,宁少算)。
-    限定族(评审修批,所有者 Q7 裁):只关 cause_group ∈
-    AUTO_CLOSE_CAUSE_GROUPS 两族,digest_ignore 一律不碰。
+    窄口径(评审修批,所有者 Q7 裁;二轮修批改按动作):只关 cause_group ∈
+    AUTO_CLOSE_CAUSE_GROUPS 两族,且 action=digest_ignore 一律不碰
+    (digest_ignore 是 refuted 的动作字段不是族——线上 refuted 条目
+    cause_group 恰落这两族,只按族过滤对它永不生效)。
     只关 active 条目(snoozed = 人裁观察期,不碰,模块头);逐条判例
     agreed「一键关已恢复项(未执行条目建议动作)」+ done。health =
     测试缝(#615 纪律:显式参数注入,缺省 stale_free_sources;签名
@@ -131,7 +141,8 @@ def close_recovered(*, today=None, now: float | None = None,
     for it in active:
         source = it["dedup_key"]["source"]
         if source not in healthy or _alerts.source_ops_key_count(source) \
-                or it["cause_group"] not in AUTO_CLOSE_CAUSE_GROUPS:
+                or it["cause_group"] not in AUTO_CLOSE_CAUSE_GROUPS \
+                or it.get("action") == "digest_ignore":
             continue
         closed.append(_close_item(
             it, ";一键关已恢复项(源当前不 stale,未执行条目建议动作,#1218)",
@@ -144,17 +155,20 @@ def round_health_tick(bad_sources: set[str], now: float, *,
     """健康轮状态件轮转挂点(_ops_notify.after_round 调,#1218 ②B):
     先步进连续健康计数(_alerts.bump_ops_health_rounds:本轮坏键源归零,
     已跟踪源无坏键 +1),再把「连续 N 轮无坏键且当前无在飞坏键」的源的
-    active 条目(限 AUTO_CLOSE_CAUSE_GROUPS 两族)自动置 done + 判例
-    「自动关:连续 N 轮健康」。N = auto_close_streak()(0 = 只计数不关)。
-    snoozed 不碰(人裁观察期,模块头)。返回本次自动关清单。
+    active 条目(限 AUTO_CLOSE_CAUSE_GROUPS 两族,action=digest_ignore
+    不碰,见 close_recovered)自动置 done + 判例「自动关:连续 N 轮健康」。
+    N = auto_close_streak()(0 = 只计数不关)。snoozed 不碰(人裁观察期,
+    模块头)。返回本次自动关清单。
 
-    「轮成功但假设列表为空」核查(评审修批 2026-12-16,裁决 3):现状已
-    保证无需守卫——假设列表空 ⇔ 幸存集空(G_TRIAGE 强制假设与幸存集
-    1:1,幸存集空门直过,ops/pipeline-core/pipeline/gates.mjs:83);
-    TRIAGE 模型失败掷 model_face → 轮 failed → after_round 不被调
-    (steps.mjs triageConsume;_ops_rounds.py 只在 result.ok 才进挂点);
-    预算截断走 unresolved 行,清单非空。空清单只有「真无幸存」一条路,
-    即真健康轮,计 +1 语义正确。"""
+    「空清单≠健康」(二轮修批 2026-12-16,评审 P1-B):清单为空不能证明
+    该源无坏键——VERIFY 把三类旗标踢出幸存集发生在出行之前
+    (ops/pipeline-core/pipeline/steps.mjs:262-270),它们永远不会出现在
+    rows 里:①同签条目在飞的(in_flight);②被 suppress 规则命中的
+    (清单头 suppressed 计数);③echo 行 = resume/replay 轮回声,非健康
+    证据。这三类若被当健康计数,会出现「凑满 N 误关→下轮旗标复活条目
+    重开→假判例循环」。守卫在调用方 _ops_notify.after_round:suppressed>0
+    或含 echo 行的清单不调本函数(不 +1 也不归零,无证据不计数)。代价:
+    同轮其他源真恢复会晚一轮关,方向是少关(宁少算,模块头)。"""
     n = auto_close_streak()
     streaks = _alerts.bump_ops_health_rounds(set(bad_sources), now)
     if n <= 0:
@@ -166,7 +180,8 @@ def round_health_tick(bad_sources: set[str], now: float, *,
         for it in _ops_items.list_items():
             if it["status"] != "active" \
                     or it["dedup_key"]["source"] != source \
-                    or it["cause_group"] not in AUTO_CLOSE_CAUSE_GROUPS:
+                    or it["cause_group"] not in AUTO_CLOSE_CAUSE_GROUPS \
+                    or it.get("action") == "digest_ignore":
                 continue
             closed.append(_close_item(
                 it, f";自动关:连续 {n} 轮健康(自上次坏键起连续 {n} 轮"
