@@ -10,7 +10,10 @@
 - 「没有冲突块也写文件」红在 test_no_block_leaves_file_untouched
   (文件字节不变、不留临时文件、退出码 1);
 - 「去掉解后标记复查」红在 test_diff3_style_refused:没有复查时两路正则
-  会把 `||||||| base` 段也当成条目静默写进文件。
+  会把 `||||||| base` 段也当成条目静默写进文件;
+- 「解完不跑结构检查」红在 test_structure_check_exit_3:解完的文件里
+  Unreleased 有两个「### 变更 Changed」时退出码必须是 3(#1207,评审
+  P1-2 指出这段此前零测试)。
 
 没钉的(备案):「先写临时文件再替换」这条写法没有单测——它防的是
 写一半被杀留下半截 CHANGELOG,属防御性写法,行为上与直接覆盖等价。
@@ -92,3 +95,18 @@ def test_main_writes_resolved_file(tmp_path: pathlib.Path) -> None:
 def test_wrong_usage_exit_2(capsys: pytest.CaptureFixture[str]) -> None:
     assert rcc.main(["x"]) == 2
     assert "usage:" in capsys.readouterr().err
+
+
+def test_structure_check_exit_3(tmp_path: pathlib.Path) -> None:
+    # 解完落盘后结构检查红:Unreleased 里两个「### 变更 Changed」→ 退出码 3,
+    # 且文件已经解好落盘(与退出码 1/2 的「原样不动」不同,见 docstring)。
+    p = tmp_path / "CHANGELOG.md"
+    inner = _conflict("  - ours\n", "  - theirs\n")
+    text = f"## Unreleased\n\n{inner}### 变更 Changed\n\n  - dup\n"
+    p.write_text(text, encoding="utf-8")
+    rc = rcc.main(["x", str(p)])
+    assert rc == 3
+    resolved = p.read_text(encoding="utf-8")
+    assert "<<<" not in resolved
+    assert resolved.count("### 变更 Changed") == 2
+    assert list(tmp_path.iterdir()) == [p]
