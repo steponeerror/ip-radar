@@ -122,7 +122,57 @@ def test_short_and_bad_ip_rows_skipped_and_counted(tmp_path: Path, caplog):
         assert s.rebuild() == 4
     summary = [r for r in caplog.records if "skipped" in r.getMessage()]
     assert summary, "expected a skip-summary log line"
-    assert "2" in summary[-1].getMessage()   # 1 short row + 1 bad-ip row
+    msg = summary[-1].getMessage()
+    # 1 short row + 1 bad-ip row; exact counts, not a substring probe
+    assert ("skipped 2 bad row(s) — 1 short/empty, 1 non-IPv4 ip cell, "
+            "0 bad port") in msg
+
+
+def test_host_column_is_never_a_key(tmp_path: Path):
+    """红线钉子:host 列全程不做键。host 是域名、ip 合法的行按 ip 收;
+    按域名查不到任何证据。"""
+    body = (
+        HEADER + "\n"
+        "2025-01-02T00:00:00.000Z,evil.example.com,443,https,/,"
+        "203.0.113.9,Vidar C&C,2025-01-02T00:00:00.000Z,"
+        "https://app.netlas.io/host/evil.example.com/,"
+        "0123456789012345678901234567890123456789,2025-01-02 00:00:00,\n"
+    )
+    s = _build(tmp_path, body=body)
+    assert s.rebuild() == 1
+    rec = s.query("203.0.113.9")[0]
+    assert rec["classification_type"] == "c2-server"
+    # query 通道本身只收 IP 字面量——域名当键在结构上不可能
+    with pytest.raises(ValueError):
+        s.query("evil.example.com")
+
+
+def test_unknown_threat_label_maps_to_other_and_counted(
+        tmp_path: Path, caplog):
+    """不带 C&C 后缀又不在 NETLAS_MAP 的新形状 → other + 计数摘要,
+    不硬拟合(与 harvest 的计数面同一通道)。"""
+    body = (
+        HEADER + "\n"
+        "2025-01-02T00:00:00.000Z,203.0.113.10,443,https,/,203.0.113.10,"
+        "BrandNewShape,2025-01-02T00:00:00.000Z,"
+        "https://app.netlas.io/host/203.0.113.10/,"
+        "0123456789012345678901234567890123456789,2025-01-02 00:00:00,\n"
+    )
+    s = _build(tmp_path, body=body)
+    with caplog.at_level(logging.INFO, logger="ipdb._sources.netlas_free_iocs"):
+        assert s.rebuild() == 1
+    rec = s.query("203.0.113.10")[0]
+    assert rec["classification_type"] == "other"
+    assert rec["native_categories"] == ["BrandNewShape"]
+    joined = "\n".join(r.getMessage() for r in caplog.records)
+    assert "brandnewshape" in joined.lower()   # 未知标签进了计数摘要
+
+
+def test_zero_byte_file_zero_records(tmp_path: Path):
+    """真 0 字节文件(评审 P2-4:之前只有「只有表头」用例)→ 0 条。"""
+    s = _build(tmp_path, body="")
+    assert s.rebuild() == 0
+    assert s.query("116.203.164.230") == {}
 
 
 def test_bad_port_row_keeps_accusation(tmp_path: Path):
