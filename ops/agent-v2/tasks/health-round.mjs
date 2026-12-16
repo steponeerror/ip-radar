@@ -478,7 +478,7 @@ async function runScriptPhase(def, input, ck, runtime, context) {
   // #352 票尾:健康轮 RETRO 面补变异自检月度到期提醒行(门 G_RETRO 前写入,门见终态工件;
   // G_RETRO 不验未知字段,只测量不持门)
   if (def.name === "RETRO") appendMutationCheckDue(ctx);
-  if (degraded?.skipGate) appendGateBypass(ctx.dir, ctx.roundId, def, degraded.degraded);
+  if (degraded?.skipGate) appendGateBypass(ctx.dir, ctx.roundId, def, degraded.skipped ?? degraded.degraded); // #1127:skipped 旁路留痕同 degraded
   else {
     const gateRec = evalStageGate(def, ctx); // 门单源(含 G_CLOSE 回声哨:信封单行/往返解析/预算读数≤帽)
     appendGate(ctx.dir, ctx.roundId, gateRec);
@@ -487,7 +487,10 @@ async function runScriptPhase(def, input, ck, runtime, context) {
       return void await runtime.commit((tx, cur) => ({ status: "running", checkpoint: failTerm(cur.state.checkpoint, def.name, code, `门败 ${def.gate}:${gateRec.reason}`) }), context);
     }
   }
-  const rec = { name: def.name, status: degraded ? "degraded" : "done", attempts: attempt + 1, dur_ms: Math.round(performance.now() - t0), usage: null };
+  // #1127:步返回 {skipped}(开关未设=SAME_START_AUDIT)=中性 status "skipped"
+  // (DISPATCH skipWhen 既有词;round-report skipped/degraded 两态都进「没做的检查」),
+  // 其余 degraded 返回仍记 degraded。
+  const rec = { name: def.name, status: degraded ? (degraded.skipped ? "skipped" : "degraded") : "done", attempts: attempt + 1, dur_ms: Math.round(performance.now() - t0), usage: null };
   // ANCHOR_SWEEP 写 finding_exits 入 state(旧步内 ctx.state 直写;v2 面同步回 checkpoint)
   const nextCk = stageDone(ck, rec);
   if (ctx.state.finding_exits != null) nextCk.state = { ...nextCk.state, finding_exits: ctx.state.finding_exits };

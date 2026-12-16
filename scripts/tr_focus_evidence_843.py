@@ -58,7 +58,7 @@ def focus_first_tr(page):
 
 
 def main():
-    from playwright.sync_api import sync_playwright
+    from _browser import sync_playwright  # #1124:Playwright → Vibium 垫层
 
     if not (cs.DIST / "index.html").exists():
         print(f"frontend/dist 不存在({cs.DIST}),先跑 `cd frontend && npm run build`")
@@ -74,7 +74,8 @@ def main():
             exe = os.environ.get("IP_RADAR_SCAN_CHROMIUM") or None
             browser = p.chromium.launch(executable_path=exe) if exe else p.chromium.launch()
             for theme in ("dark", "light"):
-                ctx = browser.new_context(viewport={"width": 1440, "height": 900}, locale="zh-CN")
+                # locale 模拟 Vibium 无(#1124);下面 add_init_script 已写 localStorage 钉语言
+                ctx = browser.new_context(viewport={"width": 1440, "height": 900})
                 ctx.add_init_script(
                     f"localStorage.setItem('ipradar-theme','{theme}');"
                     "localStorage.setItem('iplookup.locale','zh-CN')")

@@ -167,10 +167,12 @@ def main():
             page.goto(f"http://127.0.0.1:{PORT}/")
             page.fill("#ips", "2.26.0.5")
             page.click("button[type=submit]")
-            page.wait_for_selector("text=2.26.0.5", timeout=60000)
+            page.find(text="2.26.0.5", timeout=60000)  # #1124:text= → find(text=)
             page.wait_for_timeout(500)
-            page.get_by_text("2.26.0.5").first.click()
-            page.wait_for_selector("text=注册描述", timeout=15000)
+            # #1124:垫层 get_by_text(...).first 命中 TD 内文本元素,Vibium click
+            # 不触发行展开(Playwright 同点法可);改点行本身,行为等价(展开详情)
+            page.locator("tbody tr").first.click()
+            page.find(text="注册描述", timeout=15000)  # #1124:text= → find(text=)
             page.wait_for_timeout(400)
             page.screenshot(path=str(OUT_DIR / "detail-1-descr-dark-zh-1440.png"),
                             full_page=True)

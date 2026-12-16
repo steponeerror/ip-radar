@@ -314,6 +314,17 @@ test("shortlist.md 形状(#562 步 2):搜索框定/假设驱动/site: 算符/停
   assert.ok(p.includes("代码常量"), "边界铁律:判据在代码不在 prompt");
 });
 
+// #1135:quote 段两条纪律句(markdown 记号原样照抄/禁拼接)。#1129 七轮门败全是
+// 改写族(markdown 剥离 5 + 拼接 2),提示词是直接对症修法;变异验收:删任一句即红。
+test("shortlist.md quote 段纪律句(#1135):markdown 记号原样照抄 + 一条 quote 只摘同一处连续文本", () => {
+  const q = fs.readFileSync(PROD_PROMPT, "utf8").replace(/\s+/g, ""); // 去空白:钉内容不钉断行
+  assert.ok(q.includes("markdown记号"), "markdown 记号字样在场(quote 纪律句一)");
+  assert.ok(q.includes("一律原样照抄"), "记号原样照抄明写(不许洗干净再引)");
+  assert.ok(q.includes("不许洗干净再引"), "「洗干净再引」禁令明写");
+  assert.ok(q.includes("同一处的连续文本"), "一条 quote 只摘同一处连续文本(纪律句二)");
+  assert.ok(q.includes("禁止把两处文本拼在一起"), "拼接禁令明写");
+});
+
 test("shortlist.md「候选攒到 N 条」== SHORTLIST_CANDIDATE_SOFT_CAP(#562 步 3 对拍:停条件裸数字与代码常量漂移即红;停条件不是入队判据,不新增门)", () => {
   const p = fs.readFileSync(PROD_PROMPT, "utf8");
   const ms = [...p.matchAll(/候选攒到 (\d+) 条/g)];
