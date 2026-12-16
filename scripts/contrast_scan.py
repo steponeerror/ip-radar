@@ -65,7 +65,7 @@ import time
 from functools import partial
 from http.server import HTTPServer, SimpleHTTPRequestHandler
 from pathlib import Path
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 REPO = Path(__file__).resolve().parents[1]
 DIST = Path(os.environ.get("IP_RADAR_SCAN_DIST", REPO / "frontend" / "dist"))
@@ -199,8 +199,9 @@ RESULTS = {
 }
 
 # 混合批态夹具(#1018 评审修批 P2-1):IP + 域名 + URL + 哈希各一。域名行带
-# 一组指控证据(判定芯片 + 标签芯片 + 展开面板的证据段全上屏),URL / 哈希
-# 行空证据(判定 / 标签格的「-」分支)。形状 = api.ts ObservableResult
+# 一组指控证据(判定芯片 + 标签芯片 + 展开面板的证据段全上屏),URL 行空
+# 证据;哈希夹具自 #1045 起带 conclusion + retention,哈希面板进扫描面
+# (顺带补上 H0 两句此前从未被扫的面)。形状 = api.ts ObservableResult
 # (批量流行 result 键,key_type 判别)。
 OBS_DOMAIN = {
     "key": "ransom.example.com", "key_type": "domain", "raw": "Ransom.Example.COM.",
@@ -222,8 +223,34 @@ OBS_DOMAIN = {
 }
 OBS_URL = {"key": "http://cdn.example.net/a.js", "key_type": "url",
            "raw": "HTTP://Cdn.Example.NET/a.js", "classifications": {}, "error": None}
-OBS_HASH = {"key": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-            "key_type": "hash", "raw": "(sha256)", "classifications": {}, "error": None}
+OBS_HASH = {
+    "key": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "key_type": "hash", "raw": "(sha256)",
+    "conclusion": "malicious", "reporting_source_count": 2,
+    # #1045 H4 顶层留档块(后端 _query.py retention_block):真有留档行才出键
+    "retention": {"retained_sources": ["threatfox"], "first_seen": "2026-10-01 17:39:09",
+                  "last_listed": "2026-12-11T04:10:00Z", "over_5y": True},
+    "classifications": {
+        "c2_server": {
+            "type": "c2_server", "verdict": "malicious", "detected": True,
+            "confidence": None, "algorithm": "none", "corroborated": False,
+            "reporter_total": 0, "verdict_conflict": False, "has_archive": False,
+            "malware_names": [], "sources": [],
+            "details": [
+                # 现在的行:源现在还列着,extra 里没有 retention 键,一个标记都不带
+                {"source": "urlhaus", "verdict": "malicious", "reliability": 0.8,
+                 "first_seen": "2026-12-01T00:00:00Z", "last_seen": "2026-12-10T00:00:00Z"},
+                # 留档行(#1045 H4):over_5y 故意取 True,三句新文案才都上屏
+                {"source": "threatfox", "verdict": "malicious", "reliability": 0.8,
+                 "first_seen": "2026-10-01 17:39:09",
+                 "extra": {"retention": {"retained": True, "first_seen": "2026-10-01 17:39:09",
+                                          "last_listed": "2026-12-11T04:10:00Z",
+                                          "rounds_listed": 412, "over_5y": True}}},
+            ],
+        },
+    },
+    "error": None,
+}
 MIXED_INPUTS = ["9.9.9.9", "ransom.example.com", "http://cdn.example.net/a.js", OBS_HASH["key"]]
 MIXED_RESULTS = {
     "9.9.9.9": _plain("9.9.9.9", "United States", "New York"),
@@ -676,6 +703,22 @@ RELATED_DOMAIN = {
     ],
 }
 
+# #1045 H4(评审 P0-2):哈希 q 的 /lookup/related 诚实空态——哈希键不进关系
+# 索引,组形状照 RELATED_DOMAIN 的 family 组(ok total=0),前端渲染成
+# 「同一家族的对象 · 0 + 有这类数据，但没有一条指向它」空态,而不是把
+# 域名夹具的 subdomain-of 条目错画到哈希下面。
+RELATED_HASH_EMPTY = {
+    "groups": [
+        {"kind": "family", "status": "ok", "source_kind": "revindex",
+         "total": 0, "offset": 0, "limit": 20, "returned": 0, "items": []},
+    ],
+}
+
+def _is_hash_q(q):
+    # 判据照后端规范键口径:q 含 ":"(sha256:…)或 ≥32 位十六进制串 → 哈希。
+    compact = q.split(":", 1)[1] if ":" in q else q
+    return ":" in q or (len(compact) >= 32 and all(c in "0123456789abcdefABCDEF" for c in compact))
+
 def _is_ip_text(q):
     # 够用的判别:扫描里 /lookup/related 的 q 只有 185.220.101.1(IP)与
     # 域名 / URL / 哈希键;用 ipaddress 免得手写 v4/v6 正则。
@@ -687,13 +730,29 @@ def _is_ip_text(q):
 
 def make_handle_api():
     def handle_api(route):
-        path = route.request.url.split("?")[0].split("/api", 1)[1]
+        url = route.request.url
+        path = url.split("?")[0].split("/api", 1)[1]
         if path == "/events":
             # SSE 帧层空流:回 JSON 会让 EventSource 反复重连、组件树反复重挂
             return route.fulfill(content_type="text/event-stream", body="")
         if path == "/query/stream":
             return route.fulfill(content_type="application/x-ndjson",
                                  body=stream_body())
+        # #1045 H4:/api/lookup 按 q 分流。哈希面板挂载时会拉 GET /api/lookup?q=<哈希>,
+        # 域名形状的夹具(带 resolutions)对哈希面板的解析段无害(r.key_type !== "hash"
+        # 守卫),但关系段(R4)读 related 会出空态 —— 判据照后端规范键口径:q 含 ":"
+        # (sha256:…)或 ≥32 位十六进制串 → 哈希形状。其余照旧走域名夹具。
+        if path == "/lookup":
+            q = unquote(parse_qs(url.split("?", 1)[1] if "?" in url else "").get("q", [""])[0])
+            if _is_hash_q(q):
+                return route.fulfill(content_type="application/json",
+                                     body=json.dumps({
+                                         "key": {"type": "hash", "value": q, "raw": q},
+                                         "result": OBS_HASH,
+                                         "related": [],
+                                         "related_objects": [],
+                                         "resolver": {"configured": False, "reachable": None},
+                                     }))
         # 反查(#1033 K3):按当前态回 200 / 429 信封(retry_after=60)
         if path in ("/lookup/by-family", "/lookup/by-domain"):
             name = REVERSE_STATE["name"]
@@ -707,10 +766,17 @@ def make_handle_api():
                                  body=json.dumps(REVERSE_STATES[name][kind]))
         # #1103 R4:/lookup/related 按 q 分流 —— path 在上面已剥掉 query 串,
         # 这里从原始 URL 取回 q:IP q 回 R3 现夹具(API_ROUTES,扫描面不动),
-        # 其余(域名 / URL q)回 domain 组形状(组与对象类型匹配)。
+        # 哈希 q 回 family ok total=0 诚实空态(#1045 H4 评审 P0-2:哈希键
+        # 不进关系索引,不能吃域名夹具),其余(域名 / URL q)回 domain 组
+        # 形状(组与对象类型匹配)。
         if path == "/lookup/related":
             q = parse_qs(urlparse(route.request.url).query).get("q", [""])[0]
-            body = API_ROUTES["/lookup/related"] if _is_ip_text(q) else RELATED_DOMAIN
+            if _is_ip_text(q):
+                body = API_ROUTES["/lookup/related"]
+            elif _is_hash_q(q):
+                body = RELATED_HASH_EMPTY
+            else:
+                body = RELATED_DOMAIN
             return route.fulfill(content_type="application/json",
                                  body=json.dumps(body))
         spec = API_ROUTES.get(path, {})
@@ -1098,6 +1164,7 @@ def main():
     archive_scans = 0
     reverse_scans = 0
     mixed_scans = 0
+    hash_scans = 0
     keyed_scans = 0
     try:
         with sync_playwright() as p:
@@ -1315,6 +1382,64 @@ def main():
                         absorb(scan_page(page, f"public-mixed-expanded@{width}", theme))
                         hover(page, f"public-mixed-expanded@{width}", theme)
                         mixed_scans += 1
+                        # #1045 H4:哈希行展开态,只在 1440 档(与混合批态同层),
+                        # 深浅各一次;截图在 assets/verification/1045-h4/。自检四句:
+                        # 本票三句新文案(留档 / 最近一次被列出 / 超过 5 年)+
+                        # H0 一句(「N 个情报源举报」,夹具 reporting_source_count=2,
+                        # 哈希面板此前从未进过扫描面);任何一句不在屏都 exit 3,
+                        # 先把 STREAM_STATE 换回。
+                        exp = page.locator("tbody tr[aria-expanded=true]")
+                        if exp.count() > 0:
+                            exp.first.click()
+                            page.wait_for_timeout(200)
+                        hash_tab = page.get_by_role("tab", name="文件哈希 1")
+                        if hash_tab.count() == 0:
+                            print("exit 3:混合批态自检失败(「文件哈希 1」标签不在屏)——"
+                                  "扫描面失真,门结果不可信")
+                            STREAM_STATE["inputs"] = IPS
+                            STREAM_STATE["results"] = RESULTS
+                            return 3
+                        hash_tab.click()
+                        page.wait_for_timeout(300)
+                        if "e3b0c442" not in page.inner_text("body"):
+                            print("exit 3:混合批态自检失败(切到文件哈希视图后哈希行不在屏)——"
+                                  "扫描面失真,门结果不可信")
+                            STREAM_STATE["inputs"] = IPS
+                            STREAM_STATE["results"] = RESULTS
+                            return 3
+                        page.locator("tbody tr", has_text="e3b0c442").first.click()
+                        # #1045 H4(评审 P0-2):哈希 q 的 /lookup/related 已分流成
+                        # family ok total=0 诚实空态,等它上屏(不上屏说明分流没生效,
+                        # 扫到的还是域名夹具错画出来的面)。
+                        try:
+                            page.wait_for_selector(
+                                "text=有这类数据，但没有一条指向它", timeout=5000)
+                        except BannerTimeout:
+                            print("exit 3:哈希展开态自检失败(/lookup/related 诚实空态"
+                                  "「有这类数据，但没有一条指向它」不在屏)——扫描面失真，门结果不可信")
+                            STREAM_STATE["inputs"] = IPS
+                            STREAM_STATE["results"] = RESULTS
+                            return 3
+                        page.wait_for_timeout(500)
+                        body_text = page.inner_text("body")
+                        missing = [s for s in ("留档", "最近一次被列出", "超过 5 年",
+                                               # #1045 H4(评审 P2-1):自检串从夹具取数,
+                                               # 数字跟着夹具走;源码里没有阿拉伯数字
+                                               # 字面量,源数闸不再需要说法级例外。
+                                               f"{OBS_HASH['reporting_source_count']} 个情报源举报")
+                                   if s not in body_text]
+                        if missing:
+                            print(f"exit 3:哈希展开态自检失败({width}/{theme}:"
+                                  f"{'、'.join(missing)} 不在屏)——扫描面失真,门结果不可信")
+                            STREAM_STATE["inputs"] = IPS
+                            STREAM_STATE["results"] = RESULTS
+                            return 3
+                        shot = REPO / "assets" / "verification" / "1045-h4"
+                        shot.mkdir(parents=True, exist_ok=True)
+                        page.screenshot(path=str(shot / f"{theme}-hash-expanded.png"), full_page=True)
+                        absorb(scan_page(page, f"public-hash-expanded@{width}", theme))
+                        hover(page, f"public-hash-expanded@{width}", theme)
+                        hash_scans += 1
                         STREAM_STATE["inputs"] = IPS
                         STREAM_STATE["results"] = RESULTS
                     ctx.close()
@@ -1571,6 +1696,7 @@ def main():
           f"(含过期态 {stale_scans} 次,仅 768 档;演示横幅态 {demo_scans} 次,仅 1440 档;"
           f"清除确认框态 {confirm_scans} 次,#886 修批 P2-2;档案列表 / 详情 / 门面板 / 历史执行大表与细节态 {archive_scans} 次,档案页第 1、2 步;"
           f"混合批域名 · URL 视图静止 / 行悬停 / 行展开态 {mixed_scans} 主题 × 2 次扫描,仅 1440 档,#1018 修批 P2-1;"
+          f"哈希行展开态 {hash_scans} 主题 × 2 次扫描,仅 1440 档,#1045 H4;"
           f"源管理页带键源静止 / 详情展开态 {keyed_scans} 次,#1002)、"
           f"{total_leaves} 个文本叶子;悬停 {hover_checked} 个元素(仅 1440 档,含各轮金丝雀钮;"
           f"跳过 {sum(hover_skips.values())} 条:禁用 {hover_skips['disabled']} / "
