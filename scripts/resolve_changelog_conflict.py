@@ -15,11 +15,16 @@ merge 风格;diff3 / zdiff3 风格多出的 `|||||||` 段会让解后的文本�
     python3 scripts/resolve_changelog_conflict.py doc/CHANGELOG.md
 
 退出码:0 = 解了至少一块;1 = 一块都没有(文件原样不动);2 = 遇到
-不认识的冲突风格或解完后仍有标记(文件原样不动,先写临时文件再替换)。
+不认识的冲突风格或解完后仍有标记(文件原样不动,先写临时文件再替换);
+3 = 解完但 check_changelog_structure.py 结构检查红了——此时文件已经
+解好落盘,与 1/2 的「文件原样不动」不同;重复小节 / 条目落错段
+都要人回头改,不能让脚本替你把冲突「解」成结构错误(#1207,
+2026-12-16 起,解完自动跑一遍)。
 """
 
 from __future__ import annotations
 
+import importlib.util
 import pathlib
 import re
 import sys
@@ -68,6 +73,22 @@ def main(argv: list[str]) -> int:
     tmp.write_text(resolved, encoding="utf-8")
     tmp.replace(path)
     print(f"resolved {n} block(s) in {path}")
+
+    # #1207:解完跑一遍结构检查(同目录,importlib 按文件路径载入,脚本可单跑)。
+    checker = pathlib.Path(__file__).with_name("check_changelog_structure.py")
+    spec = importlib.util.spec_from_file_location("check_changelog_structure", checker)
+    assert spec is not None and spec.loader is not None
+    ccs = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(ccs)
+    structure_problems = ccs.check_text(resolved)
+    if structure_problems:
+        for p in structure_problems:
+            print(f"{path}:{p}", file=sys.stderr)
+        print(
+            "resolve_changelog_conflict: 解完但结构检查红(见上),请手工并小节/移条目",
+            file=sys.stderr,
+        )
+        return 3
     return 0
 
 

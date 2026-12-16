@@ -92,6 +92,12 @@ PY_STUB = textwrap.dedent(
       printf '{"mode": "collect", "run_id": "20200101T000000Z", "asof": 1765000000, "units_scanned": 2, "n_sources": 2, "lines": 2}\n'
       exit "${KEYSETS_FULL_MODE:-0}"
     fi
+    # #1213 backup_rehearsal.py 调用桩:rehearsal 腿记一行 argv 到 REHEARSAL_LOG;
+    # rc 按 REHEARSAL_MODE(缺省 0;1=演练不达标,持门形态)
+    if [[ "$*" == *"backup_rehearsal.py"* ]]; then
+      printf '%s\n' "$*" >> "${REHEARSAL_LOG:?}"
+      exit "${REHEARSAL_MODE:-0}"
+    fi
     # #755 audit_same_start.py 调用桩:same-start-audit 腿记一行 argv 到
     # SAME_START_LOG;按 SAME_START_AUDIT_GROUPS 写计数工件(真实现形状:
     # 顶层计数键一行,月轮壳 sed 计数开票吃它);rc 按 SAME_START_AUDIT_MODE;
@@ -348,6 +354,7 @@ def _run_monthly(repo: Path, stubs: Path, tmp_path: Path, *args: str,
                  same_start_mode: str = "0",
                  same_start_skip: bool = False,
                  same_start_groups: str = "0",
+                 rehearsal_mode: str = "0",
                  gh_open_count: str = "0",
                  gh_create_mode: str = "0",
                  scan_equiv_single_every: str = "",
@@ -396,6 +403,8 @@ def _run_monthly(repo: Path, stubs: Path, tmp_path: Path, *args: str,
     env["KEYSETS_FULL_LOG"] = str(tmp_path / "keysets-full-calls.log")  # #569 桩调用记录
     env["SAME_START_AUDIT_MODE"] = same_start_mode    # #755 same-start-audit 腿 rc
     env["SAME_START_LOG"] = str(tmp_path / "same-start-calls.log")  # #755 桩调用记录
+    env["REHEARSAL_MODE"] = rehearsal_mode          # #1213 rehearsal 腿 rc
+    env["REHEARSAL_LOG"] = str(tmp_path / "rehearsal-calls.log")  # #1213 桩调用记录
     env["SAME_START_AUDIT_SKIP"] = "1" if same_start_skip else "0"   # 缺件形态(缺员即死)
     env["SAME_START_AUDIT_GROUPS"] = same_start_groups  # 碰撞计数(开票判据)
     env["GH_OPEN_COUNT"] = gh_open_count              # #755 去重:已 open 同题工单数
@@ -774,7 +783,7 @@ def test_leg_logs_land_in_report_tree_one_timestamp_per_round(tmp_path):
     assert rc == 0, out
     logs = _report_root(repo) / "logs"
     assert logs.is_dir(), f"腿日志目录缺席\n{out}"
-    leg_names = _script_leg_order() + ["scan-equiv", "keysets-full", "same-start-audit"]  # #500/#569/#755:非旗标腿同样落一份腿日志
+    leg_names = _script_leg_order() + ["scan-equiv", "keysets-full", "same-start-audit", "rehearsal"]  # #500/#569/#755/#1213:非旗标腿同样落一份腿日志
     assert len(list(logs.iterdir())) == len(leg_names), \
         f"每腿一份日志(LEG_ORDER + scan-equiv),实得 {len(list(logs.iterdir()))} 份\n{out}"
     stamps = set()
@@ -952,6 +961,61 @@ def test_keysets_full_dry_run_prints_but_does_not_execute(tmp_path):
     root = _report_root(repo)
     assert not (root / "keysets-full").exists(), "干跑不得建 keysets-full/"
     assert not (root / "logs").exists(), "干跑不得建 logs/"
+
+
+# ── #1213:rehearsal 腿(备份恢复演练;非 LEG_ORDER 独立工具件,接线同 keysets-full)──
+
+def test_rehearsal_leg_runs_after_mirror_check(tmp_path):
+    """#1213:rehearsal 腿在 mirror-check(镜像同步守卫)之后、
+    same-start-audit 之前真跑一次 backup_rehearsal.py(数据目录与其他腿
+    同源);腿日志落 logs/,腿级状态件带 rehearsal=0。"""
+    repo = _make_repo(tmp_path)
+    stubs = _make_stubs(tmp_path)
+    rc, out = _run_monthly(repo, stubs, tmp_path)
+    assert rc == 0, out
+    assert out.index("==> mirror-check:") < out.index("==> rehearsal:") \
+        < out.index("==> same-start-audit:"), \
+        "rehearsal 须紧跟镜像守卫之后、读数腿之前\n" + out
+    calls = (tmp_path / "rehearsal-calls.log").read_text(
+        encoding="utf-8").strip().splitlines()
+    assert len(calls) == 1, f"backup_rehearsal.py 恰跑一次,实得 {calls}"
+    assert _data_dir(tmp_path) in calls[0], calls[0]
+    root = _report_root(repo)
+    assert list(root.glob("logs/rehearsal-*.log")), "腿日志缺席"
+    leg = _latest_leg_status(root)
+    assert leg["legs"]["rehearsal"] == 0, leg
+
+
+def test_rehearsal_red_cascades_nonzero_and_later_legs_run(tmp_path):
+    """#1213:rehearsal 腿红(rc=1)→ 红态行外显、结尾以该 rc 非零退出
+    (systemd OnFailure 出声同一条非零通道);腿级红≠中止,后续
+    same-start-audit 腿照跑、心跳照推;红也进腿级状态件。"""
+    repo = _make_repo(tmp_path)
+    stubs = _make_stubs(tmp_path)
+    rc, out = _run_monthly(repo, stubs, tmp_path, rehearsal_mode="1")
+    assert rc == 1, f"rehearsal 红(1)须外显为结尾 rc,实得 {rc}\n{out}"
+    assert "!! rehearsal 腿 rc=1" in out, out
+    # P2-2(#1213 评审):解释器起不来(如缺 lmdb)也是 rc=1,红态行不得
+    # 固定说「不达标」,要说全两种可能,明细引到腿日志尾行。
+    assert "不达标或起不来" in out, out
+    calls = (tmp_path / "same-start-calls.log").read_text(
+        encoding="utf-8").strip().splitlines()
+    assert calls, "腿级红≠中止,后续 same-start-audit 腿须照跑"
+    assert (tmp_path / "heartbeat-marker").exists(), "腿级红≠缺员,须照推心跳"
+    leg = _latest_leg_status(_report_root(repo))
+    assert leg["legs"]["rehearsal"] == 1, leg
+
+
+def test_rehearsal_dry_run_prints_but_does_not_execute(tmp_path):
+    """#1213:干跑回显命令但零执行(REHEARSAL_LOG 不存在)、零目录。"""
+    repo = _make_repo(tmp_path)
+    stubs = _make_stubs(tmp_path)
+    rc, out = _run_monthly(repo, stubs, tmp_path, "--dry-run")
+    assert rc == 0, out
+    assert "==> rehearsal:" in out, out
+    assert not (tmp_path / "rehearsal-calls.log").exists(), \
+        "干跑不得执行 backup_rehearsal.py"
+    assert not (_report_root(repo) / "logs").exists(), "干跑不得建 logs/"
 
 
 def test_scan_equiv_single_every_passthrough(tmp_path):

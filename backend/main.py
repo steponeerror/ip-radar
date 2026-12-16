@@ -651,6 +651,18 @@ async def lifespan(app: FastAPI):
             logging.getLogger(__name__).warning(f"batch pool init failed: {e}; inline mode")
             pool = None
     _batch_pool.set_pool(pool)
+    # #1197:键行批执行器。共享池没建出来(M=1,如演示站 2 核)时,按
+    # 主机形态补一个 1 worker 的键行专用池;判断与建池在
+    # _batch_pool.maybe_key_pool,这里只调用、设置、打日志。
+    if pool is not None:
+        key_pool, key_reason = None, "shared pool in use"
+    else:
+        key_pool, key_reason = _batch_pool.maybe_key_pool(cpu, ram, env)
+    _batch_pool.set_key_pool(key_pool)
+    logging.getLogger(__name__).info(
+        "key rows executor: %s (%s)",
+        "process pool" if key_pool is not None else "inline threads",
+        key_reason)
     # admin 认证层(spec 2026-09-21 §6):幂等建表 + 引导 admin(无密码环境变量
     # 则不建,路由层 fail-closed 503)。放在启动段末尾,不阻塞查询门。
     await _ipdb_auth.init_auth_db()
@@ -678,6 +690,11 @@ async def lifespan(app: FastAPI):
         if pool is not None:
             pool.shutdown(wait=False)
         _batch_pool.set_pool(None)
+        # #1197:键行池对称关停。
+        key_pool = _batch_pool.get_key_pool()
+        if key_pool is not None:
+            key_pool.shutdown(wait=False)
+        _batch_pool.set_key_pool(None)
         # #909:退出前释放查询侧只读 LMDB 句柄(open_env_read 的进程内
         # 复用表按设计不显式 close;关口定义见 _sources._lmdb.close_read_envs)。
         _ipdb_src_lmdb.close_read_envs()
@@ -3052,8 +3069,9 @@ async def ops_lark_callback(request: Request):
 
 # SPA 静态挂载：必须最后注册——starlette 按声明序匹配，Mount("/") 在前会拦截
 # 之后才注册的 API 路由：StaticFiles 对非 GET/HEAD 回 405 Method Not Allowed，
-# CI backend_toplevel（供 frontend/dist）上 test_lark_callback 九条 405 即此
-# 根因（run 46686997245；本地无 dist 不挂载而假绿，#741 CI 修批）。挪到全部
+# CI 有 dist 的 job（#1225 起只剩 frontend / contrast 供 dist；旧 backend_toplevel
+# 供 dist 形态下 test_lark_callback 九条 405 即此根因，run 46686997245；本地无
+# dist 不挂载而假绿，#741 CI 修批）。挪到全部
 # API 路由之后：API 先匹配，静态只兜剩余路径；对既有的 GET/静态行为面不变。
 # frontend/dist 存在才挂（docker 镜像/CI 供 dist；纯 API 环境不挂）。
 _env_static = _ipdb_paths.static_dir()

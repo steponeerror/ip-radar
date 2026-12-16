@@ -1,0 +1,110 @@
+name: Backend reference (nightly)
+
+# #1172:从 ci.yml 的 backend_reference job(#431 从 backend job 拆出的全量单进程参考跑
+# + tests/core 逐文件二分 + SKIP 计数摘要)原样搬来,改成独立的夜间 workflow。
+# 不挡任何检查、不在分支保护必需检查里(必需集 = frontend/backend/docker/ops_unit/
+# backend_toplevel),合并后不影响任何 PR 能不能合并。
+# 触发只有两种:每天一次定时 + 手动(workflow_dispatch;PR 上 tests/core 整目录红要
+# 逐文件二分时,对 PR 分支点一次;改完本文件也可当场验证)。
+
+on:
+  schedule:
+    - cron: "43 19 * * *"   # 19:43 UTC(北京时间次日 03:43);避开整点,定时任务整点附近排队最晚
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: backend-reference
+  cancel-in-progress: false   # 定时和手动撞上就排队,跑了一半的逐文件结果不丢
+
+jobs:
+  reference:
+    # 命名沿用原 job 的「not a gate」自我声明(结论不影响可合并;夜里红了照实报红,
+    # #1172 起去掉 continue-on-error——不挡合并的检查,红了就该显示红)。
+    name: Backend — nightly reference (full suite one process + core per-file), not a gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      IP_RADAR_E2E_NETWORK: "1"   # 同原 backend_reference job(#693)
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            backend/requirements-dev.txt
+            backend/constraints.txt
+      - run: pip install -c constraints.txt -r requirements-dev.txt
+      # #1172:补齐原 job 缺的三样环境(照 ci.yml backend_toplevel 抄)——node 22、
+      # ops/node_modules、ripgrep。原 job 每晚固定红 7 处(6 failed + 1 collection
+      # error)全是缺这三样造成的,同样的测试在 backend_toplevel 一直绿。
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: ops/package-lock.json
+      - run: npm ci --no-fund --no-audit
+        working-directory: ops
+      - run: command -v rg >/dev/null 2>&1 || sudo apt-get install -y -q ripgrep
+      # #304③:全量单进程参考跑 tee 留档——下面的 SKIP 计数步从 pytest 输出提取计数
+      # 打进 job 摘要(docs 嵌套仓缺席的静默 skip 判例形=tests/ 根 test_precedent_schema.py
+      # 模块级 skip,只被本全量跑碰到,门控两步不碰它,故只 tee 本步);pipefail 保
+      # pytest 退出码照常呈现。--continue-on-collection-errors(#771)保留:哪天 npm ci
+      # 坏了,其余测试照跑,汇总行里照样看得见错误数。
+      - name: Full suite in one process (reference only — flake tracking, do not gate)
+        run: set -o pipefail && python -m pytest tests -q --continue-on-collection-errors 2>&1 | tee "$RUNNER_TEMP/pytest-fullsuite.log"
+      # #557/#614:tests/core 逐文件循环(参考跑,不持门)。
+      # 逐文件各起一个进程,看不见跨文件污染;用途是二分:整目录绿而这里红 =
+      # 该文件自身不自给自足;整目录红而这里全绿 = 跨文件污染(#17、#606 取证)。
+      # runner 的 run: 默认 bash -e,循环体里 pytest 一非零整步就中止,所以用
+      # failed 数组收红清单、循环跑完后统一写 job summary,有红再 exit 1。
+      # #1172:全量跑红了以后逐文件照跑(!cancelled()),run 被取消时不跑。
+      - name: Core per-file (reference only — triage for whole-dir reds)
+        if: ${{ !cancelled() }}
+        run: |
+          failed=()
+          for f in tests/core/test_*.py; do
+            echo "::group::$f"
+            if ! python -m pytest "$f" -q; then
+              failed+=("$f")
+            fi
+            echo "::endgroup::"
+          done
+          if [ ${#failed[@]} -gt 0 ]; then
+            {
+              echo "## Core per-file red(参考跑): ${#failed[@]}"
+              echo
+              for f in "${failed[@]}"; do echo "- $f"; done
+              echo
+              echo "怎么读:整目录绿而这里红 = 该文件自身不自给自足;整目录红而这里全绿 = 跨文件污染。"
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::Core per-file red(参考跑): ${#failed[@]} 个文件红,清单见 job summary"
+            exit 1
+          fi
+          echo "## Core per-file(参考跑): all green" >> "$GITHUB_STEP_SUMMARY"
+      # #304③:SKIP 计数可见性件——本身不持门(if: always + grep 宽容,无输出也不红);
+      # 计数含全量跑内一切 skip(不止 docs 缺席),汇总行原文并列供人判成因。
+      - name: Pytest SKIP count to job summary (docs-repo absence visibility, not a gate)
+        if: always()
+        run: |
+          log="$RUNNER_TEMP/pytest-fullsuite.log"
+          {
+            echo "## Pytest SKIP 计数(docs 嵌套仓缺席可见性;不持门)"
+            echo
+            if [ -f "$log" ]; then
+              skipped="$(grep -oE '[0-9]+ skipped' "$log" | awk '{s+=$1} END{print s+0}')"
+              echo "- 全量单进程参考跑 skipped 合计: ${skipped}"
+              echo "- pytest 汇总行原文:"
+              echo '```'
+              grep -E '[0-9]+ (passed|failed|error|skipped)' "$log" || echo "(未捕获到 pytest 汇总行)"
+              echo '```'
+            else
+              echo "- (全量参考步未运行或未留档,无可计)"
+            fi
+          } | tee -a "$GITHUB_STEP_SUMMARY"
