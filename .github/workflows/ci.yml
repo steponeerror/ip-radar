@@ -114,6 +114,8 @@ jobs:
           python-version: "3.12"
       # #842 修批 P2-5 起:浏览器二进制缓存(pip 包本体很轻,CFT 下载占大头;
       # #1124:vibium install 落 ~/.cache/vibium/chrome-for-testing/<版本>)
+      # 键只带 pip 包版本不带浏览器版本(#1124 评审 P2-a):装包前拿不到
+      # 浏览器版本号;它随已钉版的 vibium 26.11.16 走,vibium 包升级时键自然换。
       - uses: actions/cache@v4
         with:
           path: ~/.cache/vibium
