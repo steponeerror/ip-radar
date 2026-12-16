@@ -18,7 +18,11 @@ from pathlib import Path
 
 import pytest
 
-from ipdb._sources.netlas_free_iocs import NetlasFreeIocsSource
+from ipdb._sources.cdn_edges import CdnEdgesSource
+from ipdb._sources.netlas_free_iocs import (
+    CDN_EDGES_FILE,
+    NetlasFreeIocsSource,
+)
 
 HEADER = ("timestamp,host,port,protocol,path,ip,threat,netlas:fseen,"
           "netlas:link,x509:sha1,x509:timestamp,x509:link")
@@ -124,8 +128,11 @@ def test_short_and_bad_ip_rows_skipped_and_counted(tmp_path: Path, caplog):
     assert summary, "expected a skip-summary log line"
     msg = summary[-1].getMessage()
     # 1 short row + 1 bad-ip row; exact counts, not a substring probe
-    assert ("skipped 2 bad row(s) — 1 short/empty, 1 non-IPv4 ip cell, "
-            "0 bad port") in msg
+    # (复核 P2-1:skipped 与 kept-with-port-dropped 分开写,坏端口行
+    # 是被保留的)
+    assert ("skipped 2 row(s) — 1 short/empty, 1 non-IPv4 ip cell, "
+            "0 on CDN edge segment(s)") in msg
+    assert "0 row(s) kept with port dropped" in msg
 
 
 def test_host_column_is_never_a_key(tmp_path: Path):
@@ -145,6 +152,93 @@ def test_host_column_is_never_a_key(tmp_path: Path):
     # query 通道本身只收 IP 字面量——域名当键在结构上不可能
     with pytest.raises(ValueError):
         s.query("evil.example.com")
+
+
+def test_cdn_edges_filename_pin():
+    """文件名钉子(裁决备忘测试 4):段表读的文件名必须和 cdn_edges 源
+    的 filename 一致,改名后静默失效在这里红。"""
+    assert CDN_EDGES_FILE == CdnEdgesSource.filename
+
+
+def _cdn_body() -> str:
+    return (
+        HEADER + "\n"
+        # 段内:host 是域名,ip 落在段表网段 → 跳过并计数
+        "2025-01-02T00:00:00.000Z,evil.example.com,443,https,/,"
+        "203.0.113.9,Vidar C&C,2025-01-02T00:00:00.000Z,"
+        "https://app.netlas.io/host/evil.example.com/,"
+        "0123456789012345678901234567890123456789,2025-01-02 00:00:00,\n"
+        # 段内:host 是 IP 字面量,ip 同段 → 同样跳过(b1 只按 ip 判)
+        "2025-01-03T00:00:00.000Z,203.0.113.10,443,https,/,"
+        "203.0.113.10,Vidar C&C,2025-01-03T00:00:00.000Z,"
+        "https://app.netlas.io/host/203.0.113.10/,"
+        "0123456789012345678901234567890123456789,2025-01-03 00:00:00,\n"
+        # 段外:照收
+        "2025-01-04T00:00:00.000Z,94.247.42.192,443,https,/,"
+        "94.247.42.192,Socks5Systemz C&C,2024-12-30T19:46:20.547Z,"
+        "https://app.netlas.io/host/94.247.42.192/,"
+        "fb6164522b123c8d3ec7732f7bb4eabfb0410301,2025-01-23 18:02:29,\n"
+    )
+
+
+def test_cdn_edge_segment_rows_skipped_and_counted(tmp_path: Path, caplog):
+    """P1-A 裁决 b1:`ip` 落在 cdn_edges 段表网段内的行跳过并计数,
+    host 是域名还是 IP 字面量都一样判;段外行照收;原始文件不动。"""
+    (tmp_path / CDN_EDGES_FILE).write_text("203.0.113.0/24,Cloudflare\n",
+                                           encoding="utf-8")
+    s = _build(tmp_path, body=_cdn_body())
+    with caplog.at_level(logging.INFO, logger="ipdb._sources.netlas_free_iocs"):
+        assert s.rebuild() == 1
+    assert s.query("203.0.113.9") == {}
+    assert s.query("203.0.113.10") == {}
+    rec = s.query("94.247.42.192")[0]
+    assert rec["classification_type"] == "c2-server"
+    msg = "\n".join(r.getMessage() for r in caplog.records)
+    assert ("2 on CDN edge segment(s) (2 unique ip; segment table 1 "
+            "line(s)") in msg
+
+
+def test_cdn_segment_table_missing_keeps_rows_with_warning(
+        tmp_path: Path, caplog):
+    """段表文件不在:行照收 + 一条 WARNING(宁少算:缺表不把整源证据
+    一起扔;decision-p1a.md §b1 小点 2,评测侧先例)。"""
+    s = _build(tmp_path, body=_cdn_body())
+    with caplog.at_level(logging.INFO, logger="ipdb._sources.netlas_free_iocs"):
+        assert s.rebuild() == 3     # 三行全收
+    assert s.query("203.0.113.9")
+    assert s.query("203.0.113.10")
+    msgs = [r.getMessage() for r in caplog.records
+            if r.levelno >= logging.WARNING]
+    assert any("missing or empty" in m for m in msgs)
+
+
+def test_cdn_segment_table_empty_or_bad_lines_keeps_rows(tmp_path: Path):
+    """段表是空文件/全坏行:与缺失同律,行照收。"""
+    for content in ("", "not-a-network,Cloudflare\n\n"):
+        (tmp_path / CDN_EDGES_FILE).write_text(content, encoding="utf-8")
+        s = _build(tmp_path, body=_cdn_body())
+        assert s.rebuild() == 3
+        assert s.query("203.0.113.9")
+
+
+def test_bad_timestamp_counted_in_summary(tmp_path: Path, caplog):
+    """复核 P2-1:timestamp 列是垃圾的行,指控照收(时间置空),
+    坏时间戳计数进 INFO 摘要——基类绊线看不见 harvest 吞掉的值,
+    这里自己数。"""
+    body = (
+        HEADER + "\n"
+        "not-a-timestamp,203.0.113.7,443,https,/,203.0.113.7,"
+        "Vidar C&C,2025-01-02T00:00:00.000Z,"
+        "https://app.netlas.io/host/203.0.113.7/,"
+        "0123456789012345678901234567890123456789,garbage,\n"
+    )
+    s = _build(tmp_path, body=body)
+    with caplog.at_level(logging.INFO, logger="ipdb._sources.netlas_free_iocs"):
+        assert s.rebuild() == 1
+    rec = s.query("203.0.113.7")[0]
+    assert "last_seen" not in rec      # 垃圾时间戳 → 不发 last_seen 字段
+    msg = "\n".join(r.getMessage() for r in caplog.records)
+    assert "1 unparseable timestamp cell(s)" in msg
 
 
 def test_unknown_threat_label_maps_to_other_and_counted(

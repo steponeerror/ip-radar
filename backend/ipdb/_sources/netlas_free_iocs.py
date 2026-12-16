@@ -39,11 +39,22 @@ accumulator for 64k keys).
 
 Download guard (brief #1177): the CSV ships with a sibling `.md5`; both are
 fetched and the digest must match before the atomic install, plus a header
-guard on the 12 observed columns (upstream README: "file formats may
-change"). A 200-OK wrong-shape payload therefore never replaces the previous
-raw file (#993 lesson: bad rows skip-and-count, a broken file never fails the
-whole rebuild — short rows / non-IP `ip` cells are counted and skipped in
-harvest, with a one-line summary).
+guard on the 5 consumed columns only (review P2-2: requiring unconsumed
+columns would permanently stall the source if upstream drops one; upstream
+README: "file formats may change"). A 200-OK wrong-shape payload therefore
+never replaces the previous raw file (#993 lesson: bad rows skip-and-count, a
+broken file never fails the whole rebuild — short rows / non-IP `ip` cells
+are counted and skipped in harvest, with a one-line summary).
+
+CDN edge skip (P1-A ruling b1, docs repo decision-p1a.md): rows whose `ip`
+falls inside a cdn_edges publisher segment (combined `cdn_edges.csv`, two
+columns "network,publisher", no header) are skipped and counted — a shared
+CDN edge address is not the C2 landing spot (measured: 231 rows / 152 unique
+IPs, all Cloudflare). Judged on the `ip` column only; the `host` column
+stays unread (red line intact). If the segment file is missing or empty the
+rows stay unfiltered with a WARNING — 宁少算: a missing table must not throw
+away the whole source's evidence (eval-side precedent
+`_eval/__main__.py:449-451`).
 
 Declaration knobs (owner sign-off section lives in the PR body): category
 threat; reliability 0.60 (scan-verified single-operator C2 feed; bracketed by
@@ -55,10 +66,12 @@ ON for new sources); no republishes declaration (measured co-occurrence is
 below any republisher threshold; no derived either — Netlas crosses SSLBL
 with its own scans, it does not re-serve another feed's list).
 """
+import bisect
 import csv
 import hashlib
 import ipaddress
 import logging
+import time
 from collections import Counter
 
 from .._classification import normalize_counted
@@ -88,6 +101,52 @@ NETLAS_MAP = {
     "gootkit": "c2-server",     # 同族标签 "Gootkit C&C" 已走后缀规则;
                                 # 裸 "Gootkit "(尾随空格)行按族语义归 c2
 }
+
+# ── CDN 边缘段跳过(P1-A 裁决 b1,decision-p1a.md)──
+# `host` 列是域名的行,`ip` 是域名当时解析出的地址;落在 Cloudflare 这类
+# 共享 CDN 官方边缘段里的地址不是 C2 落点(实测 231 行/152 个唯一 IP,
+# 全在 Cloudflare 段;p1a-edge-hits.md)。只按 `ip` 判,不读 `host`
+# (红线不动),段表读 cdn_edges 的原始文件 cdn_edges.csv(两列
+# 「网段,出版商」、无表头)——照 _curated_infra「不查别源 LMDB」的规矩
+# 读原始文件。正式收数侧首个跨源读文件,做法照评测侧现成样子
+# (_eval/__main__.py:449-451)。
+CDN_EDGES_FILE = "cdn_edges.csv"    # == CdnEdgesSource.filename(测试钉住)
+
+
+def _load_cdn_edge_segments(path):
+    """读段表 → (starts, ends, rows):排序的 IPv4 整数闭区间平行表 +
+    解析出的段行数。文件不在/读不了/全坏行 → 空表 + 0,调用方打
+    WARNING 后行照收(宁少算:缺表不把整源 20 万行证据一起扔;评测侧
+    先例 `_eval/__main__.py:449-451` 缺文件当空表不报错)。"""
+    starts, ends = [], []
+    rows = 0
+    try:
+        with open(path, "r", encoding="utf-8-sig", newline="") as f:
+            for line in csv.reader(f):
+                if not line:
+                    continue
+                try:
+                    net = ipaddress.ip_network(line[0].strip(), strict=False)
+                except ValueError:
+                    continue       # 坏行跳过(表是别人的,不因它停收)
+                rows += 1
+                if net.version != 4:
+                    continue       # netlas `ip` 列实测恒 IPv4,v6 段判不着
+                starts.append(int(net.network_address))
+                ends.append(int(net.broadcast_address))
+    except OSError:
+        return [], [], 0
+    if starts:
+        order = sorted(range(len(starts)), key=lambda i: starts[i])
+        starts = [starts[i] for i in order]
+        ends = [ends[i] for i in order]
+    return starts, ends, rows
+
+
+def _in_cdn_segments(addr_int, starts, ends):
+    """整数二分:官方出版商清单段不重叠,按 start 定位再看 end 即可。"""
+    i = bisect.bisect_right(starts, addr_int) - 1
+    return i >= 0 and addr_int <= ends[i]
 
 
 def _classify_threat(raw: str, unknown: Counter) -> str:
@@ -174,7 +233,9 @@ class NetlasFreeIocsSource(Source):
         """CSV 逐行扫描,按 (ip, 规范分类) 聚合端口/首见/末见后 yield
         ``(ip, Evidence)``(threatbook_aiagent 多端口并条先例:同主机同一
         分类数百行是常态,不并条会把 30.9 万条证据塞进累加器)。坏行
-        (列数不足 / `ip` 列非 IP)跳过并计数;端口非数字只丢端口不丢
+        (列数不足 / `ip` 列非 IP)与 CDN 边缘段行(P1-A 裁决 b1:官方
+        段表为证的共享边缘地址不是 C2 落点;缺表 WARNING 后照收,宁少算)
+        跳过并计数;端口非数字只丢端口不丢
         行(端口是装饰,指控不该连坐),跑完一条
         INFO 摘要(#993 教训:坏行不许让整轮重建崩;证据不灭失 = 计数
         留痕)。时间聚合走共享 parse_ts(naive 串当 UTC 补时区,解析失败
@@ -183,10 +244,21 @@ class NetlasFreeIocsSource(Source):
         格式教训:先解析成 datetime 再比大小,原串照发)。"""
         if not self._path.exists():
             return
+        # CDN 边缘段表只读一次(b1 裁决);读不到 → WARNING + 行照收
+        seg_starts, seg_ends, seg_rows = _load_cdn_edge_segments(
+            self._path.with_name(CDN_EDGES_FILE))
+        if not seg_starts:
+            logger.warning(
+                "netlas_free_iocs: CDN edge segment table %s missing or "
+                "empty — rows on CDN edge ranges stay unfiltered this "
+                "rebuild (宁少算: 缺表不把整源证据一起扔,评测侧先例 "
+                "_eval/__main__.py:449-451)", CDN_EDGES_FILE)
         # ip -> {ctype: 聚合桶}
         acc: dict[str, dict[str, dict]] = {}
         unknown: Counter = Counter()
         short = bad_ip = bad_port = bad_ts = 0
+        cdn_rows = 0
+        cdn_ips: set[str] = set()
         with open(self._path, "r", encoding="utf-8-sig", newline="") as f:
             reader = csv.DictReader(f)
             for row in reader:
@@ -211,6 +283,14 @@ class NetlasFreeIocsSource(Source):
                 if addr.version != 4:
                     bad_ip += 1
                     continue       # 防御:`ip` 列实测恒 IPv4,变了不冒充
+                # CDN 边缘段跳过(P1-A 裁决 b1):有出版商官方段表为证的
+                # 共享边缘地址不是 C2 落点;跳行计数进摘要,原始文件不动
+                # (证据永不灭失:改回代码重建即恢复,同 infra_noise_filter)。
+                if seg_starts and _in_cdn_segments(int(addr),
+                                                   seg_starts, seg_ends):
+                    cdn_rows += 1
+                    cdn_ips.add(ip)
+                    continue
                 ctype = _classify_threat(threat, unknown)
                 bucket = acc.setdefault(ip, {}).setdefault(ctype, {
                     "natives": [], "ports": set(),
@@ -249,11 +329,23 @@ class NetlasFreeIocsSource(Source):
             from .._classification import unmapped_summary
             unmapped_summary(unknown, logger=logger, label="netlas_free_iocs",
                              hits="threat label(s)", item="row")
-        skipped = short + bad_ip + bad_port
-        if skipped or bad_ts:
+        # 摘要措辞(复核 P2-1):真正丢掉的行(skipped)和保留但丢端口的
+        # 行(kept with port dropped)分开写——坏端口行是被保留的,不能
+        # 读起来像丢了指控。CDN 跳行带段表行数与文件日期,让「cdn_edges
+        # 被关后 netlas 还在用旧表」这件事看得见(decision-p1a.md §b1)。
+        skipped = short + bad_ip + cdn_rows
+        if skipped or bad_ts or bad_port:
+            seg_date = ""
+            seg_file = self._path.with_name(CDN_EDGES_FILE)
+            if seg_file.exists():
+                seg_date = time.strftime(
+                    "%Y-%m-%d", time.gmtime(seg_file.stat().st_mtime))
             logger.info(
-                "netlas_free_iocs: skipped %d bad row(s) — %d short/empty, "
-                "%d non-IPv4 ip cell, %d bad port; %d unparseable "
+                "netlas_free_iocs: skipped %d row(s) — %d short/empty, "
+                "%d non-IPv4 ip cell, %d on CDN edge segment(s) "
+                "(%d unique ip; segment table %d line(s), file dated %s); "
+                "%d row(s) kept with port dropped; %d unparseable "
                 "timestamp cell(s) kept as no-timestamp evidence "
                 "(data file untouched)",
-                skipped, short, bad_ip, bad_port, bad_ts)
+                skipped, short, bad_ip, cdn_rows, len(cdn_ips),
+                seg_rows, seg_date or "missing", bad_port, bad_ts)
