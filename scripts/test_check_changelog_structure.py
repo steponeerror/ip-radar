@@ -159,6 +159,37 @@ def test_old_dated_entry_green(tmp_path) -> None:
     assert ccs.check_text(p.read_text(encoding="utf-8")) == []
 
 
+def test_bracketed_unreleased_header_red(tmp_path) -> None:
+    # P2-3:`## [Unreleased]`(Keep a Changelog 官方写法)也要进 R1;
+    # 只认 `## Unreleased` 时这条夹具会静默绿(评审点名的失效形态)。
+    text = (
+        "# Changelog\n\n"
+        "## [Unreleased]\n\n"
+        "### 变更 Changed\n\n  - **A(#17,2026-12-16)**:中文。\n\n"
+        "### 变更 Changed\n\n  - **B(#18,2026-12-16)**:中文。\n"
+    )
+    p = _write(tmp_path, text)
+    problems = ccs.check_text(p.read_text(encoding="utf-8"))
+    lines = [int(part.split(":")[0]) for part in problems]
+    assert lines == [9]
+
+
+def test_adjust_changed_subsection_pinned(tmp_path) -> None:
+    # P2-3:「调整 Changed」是历史段既有写法(v2.0.0/v1.4.2 段在用),
+    # 进查重清单——Unreleased 里两个「### 调整 Changed」必须红;
+    # 历史段里重复「调整 Changed」仍绿(R1 只管 Unreleased)。
+    text = (
+        "# Changelog\n\n"
+        "## Unreleased\n\n"
+        "### 调整 Changed\n\n  - **A(#19,2026-12-16)**:中文。\n\n"
+        "### 调整 Changed\n\n  - **B(#20,2026-12-16)**:中文。\n"
+    )
+    p = _write(tmp_path, text)
+    problems = ccs.check_text(p.read_text(encoding="utf-8"))
+    lines = [int(part.split(":")[0]) for part in problems]
+    assert lines == [9]
+
+
 def test_cli_exit_codes(tmp_path) -> None:
     bad = _write(tmp_path, _UNRELEASED_DUP)
     assert ccs.main(["check_changelog_structure.py", str(bad)]) == 1

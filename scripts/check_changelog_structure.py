@@ -9,8 +9,8 @@
 规则(退出码 0 = 绿,1 = 红,红时逐条 `file:line` 点名):
 
 R1 同段同名小节:Unreleased 段里 Keep a Changelog 的六个小节名
-   (新增 Added / 变更 Changed / 修复 Fixed / 移除 Removed / 安全 Security /
-   弃用 Deprecated)各最多出现一个 `###` 头。**只管 Unreleased**:历史已发布
+   (新增 Added / 变更 Changed / 调整 Changed / 修复 Fixed / 移除 Removed /
+   安全 Security / 弃用 Deprecated)各最多出现一个 `###` 头。**只管 Unreleased**:历史已发布
    段(v2.0.0 起的几版)本来就按主题多次列「新增 Added」,是既有排版事实,
    本票不追溯;合并热点全在 Unreleased 顶部。
 R2 条目日期晚于上方版本段日期:已发布段标题带 `— YYYY-MM-DD`。段内条目
@@ -38,9 +38,12 @@ import sys
 from pathlib import Path
 
 # Keep a Changelog 六个小节名(与 doc/CHANGELOG.md 现用写法逐字一致)。
+# 「调整 Changed」是历史段的既有写法(v2.0.0 段、v1.4.2 段在用),
+# 2026-12-16 评审 P2-3 起同样进查重清单。
 _CANONICAL = (
     "新增 Added",
     "变更 Changed",
+    "调整 Changed",
     "修复 Fixed",
     "移除 Removed",
     "安全 Security",
@@ -68,7 +71,9 @@ def check_text(text: str) -> list[str]:
         m = _SECTION.match(line)
         if m:
             section = m.group(1).strip()
-            unreleased = section == "Unreleased"
+            # `## Unreleased` 与 Keep a Changelog 官方的 `## [Unreleased]`
+            # 两种写法都认(P2-3:只认前者时官方写法让 R1 静默失效)。
+            unreleased = section.lstrip("[").rstrip("]") == "Unreleased"
             seen_subsections = {}
             dm = _SECTION_DATE.search(section)
             if dm:
