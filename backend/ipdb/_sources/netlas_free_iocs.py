@@ -119,11 +119,12 @@ CDN_EDGES_FILE = "cdn_edges.csv"    # == CdnEdgesSource.filename(测试钉住)
 
 
 def _load_cdn_edge_segments(path):
-    """读段表 → (starts, ends, rows):排序的 IPv4 整数闭区间平行表 +
-    解析出的段行数。文件不在/读不了/全坏行 → 空表 + 0,调用方打
-    WARNING 后行照收(缺表不丢整源证据,裁决 b1 定向:缺表是多收
-    指控,不是宁少算;评测侧 `_eval/__main__.py:454-456` 缺文件是
-    少采样、方向不同,只借「缺文件当空表不报错」的做法)。"""
+    """读段表 → (starts, ends, rows):排序合并后的 IPv4 整数闭区间平行表 +
+    解析出的段行数。重叠/嵌套段在读表时合并(P2-3:上游不保证段不重叠,
+    一大段套小段时不合并会漏跳小段之外、大段之内的地址)。文件不在/读不了/
+    全坏行 → 空表 + 0,调用方打 WARNING 后行照收(缺表不丢整源证据,
+    裁决 b1 定向:缺表是多收指控,不是宁少算;评测侧 `_eval/__main__.py:
+    454-456` 缺文件是少采样、方向不同,只借「缺文件当空表不报错」的做法)。"""
     starts, ends = [], []
     rows = 0
     try:
@@ -144,13 +145,24 @@ def _load_cdn_edge_segments(path):
         return [], [], 0
     if starts:
         order = sorted(range(len(starts)), key=lambda i: starts[i])
-        starts = [starts[i] for i in order]
-        ends = [ends[i] for i in order]
+        s = [starts[i] for i in order]
+        e = [ends[i] for i in order]
+        starts, ends = [], []
+        cur_s, cur_e = s[0], e[0]
+        for a, b in zip(s[1:], e[1:]):
+            if a <= cur_e + 1:     # 重叠/相邻(含嵌套)→ 并入当前区间
+                cur_e = max(cur_e, b)
+            else:
+                starts.append(cur_s)
+                ends.append(cur_e)
+                cur_s, cur_e = a, b
+        starts.append(cur_s)
+        ends.append(cur_e)
     return starts, ends, rows
 
 
 def _in_cdn_segments(addr_int, starts, ends):
-    """整数二分:官方出版商清单段不重叠,按 start 定位再看 end 即可。"""
+    """整数二分:段表读入时已合并重叠区间(P2-3),按 start 定位再看 end。"""
     i = bisect.bisect_right(starts, addr_int) - 1
     return i >= 0 and addr_int <= ends[i]
 

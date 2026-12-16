@@ -198,6 +198,45 @@ def test_cdn_edge_segment_rows_skipped_and_counted(tmp_path: Path, caplog):
             "line(s)") in msg
 
 
+def test_cdn_overlapping_segments_merged(tmp_path: Path):
+    """P2-3:段表重叠/嵌套段读表时合并。`203.0.113.0/24` 里套
+    `203.0.113.128/25` 与 `203.0.113.128/26`:落在大段之内、小段之外的
+    地址(.50)以及只看「最后一个 start 不超过地址的那个段的 end」会
+    漏判的地址(.200,二分落在 /26 上 end=.191)都必须跳过。
+    (用 /26 而不止 /25:/25 的 end 与 /24 相同,旧二分照样命中,
+    钉不住合并;/26 的 end 更短才会先红。)"""
+    (tmp_path / CDN_EDGES_FILE).write_text(
+        "203.0.113.0/24,Cloudflare\n"
+        "203.0.113.128/25,Cloudflare\n"
+        "203.0.113.128/26,Cloudflare\n",
+        encoding="utf-8")
+    body = (
+        HEADER + "\n"
+        # 大段之内、两个小段之外(.50 < .128):不合并也会命中(旧二分
+        # 落回 /24),但合并后同一区间,钉住口径
+        "2025-01-02T00:00:00.000Z,203.0.113.50,443,https,/,203.0.113.50,"
+        "Vidar C&C,2025-01-02T00:00:00.000Z,"
+        "https://app.netlas.io/host/203.0.113.50/,"
+        "0123456789012345678901234567890123456789,2025-01-02 00:00:00,\n"
+        # 二分落在 /26(start .128,end .191)而地址 .200 超出它:
+        # 不合并 → 漏跳(先红);合并 → 跳过(后绿)
+        "2025-01-03T00:00:00.000Z,203.0.113.200,443,https,/,"
+        "203.0.113.200,Vidar C&C,2025-01-03T00:00:00.000Z,"
+        "https://app.netlas.io/host/203.0.113.200/,"
+        "0123456789012345678901234567890123456789,2025-01-03 00:00:00,\n"
+        # 段外:照收
+        "2025-01-04T00:00:00.000Z,94.247.42.192,443,https,/,"
+        "94.247.42.192,Socks5Systemz C&C,2024-12-30T19:46:20.547Z,"
+        "https://app.netlas.io/host/94.247.42.192/,"
+        "fb6164522b123c8d3ec7732f7bb4eabfb0410301,2025-01-23 18:02:29,\n"
+    )
+    s = _build(tmp_path, body=body)
+    assert s.rebuild() == 1          # 只有段外一行收进
+    assert s.query("203.0.113.50") == {}
+    assert s.query("203.0.113.200") == {}
+    assert s.query("94.247.42.192")
+
+
 def test_cdn_segment_table_missing_keeps_rows_with_warning(
         tmp_path: Path, caplog):
     """段表文件不在:行照收 + 一条 WARNING(宁少算:缺表不把整源证据
