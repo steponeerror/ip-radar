@@ -391,3 +391,24 @@ test("「这轮查了什么」:哈希留档落后超 24 小时写一行;无登�
     assert.match(rep, /- 哈希留档落后\(连着失败或超过 24 小时\):threatfox、urlhaus\(最老登记 2026-12-14T03:00:00Z\)。 — 01-probe-summary\.json/);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+// ── #1198 C:read_error 时报告要与「没有登记」分开显示(steps.mjs retentionLagReading
+// 带的 read_error:true 此前只进 01-probe-summary.json,轮报告里两种态长得一样)──
+test("「这轮查了什么」:哈希留档读不了(read_error)写「读不了」行,不与无登记混淆(#1198 C)", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "v2-ret-readerr-"));
+  try {
+    fs.writeFileSync(path.join(dir, "gates.json"), JSON.stringify({ records: [] }));
+    fs.writeFileSync(path.join(dir, "02-verify-survivors.json"), JSON.stringify({ survivors: [] }));
+    fs.writeFileSync(path.join(dir, "02-verify-suppressed.json"), JSON.stringify({ suppressed: [] }));
+    fs.writeFileSync(path.join(dir, "03-triage-hypotheses.json"), JSON.stringify({ hypotheses: [] }));
+    fs.writeFileSync(path.join(dir, "08-anchor-sweep.json"), JSON.stringify({ n_total: 5, n_fail: 0 }));
+    fs.writeFileSync(path.join(dir, "01-probe-summary.json"), JSON.stringify({
+      urls_n: 5, buckets: {},
+      retention_lag: { file_present: false, sources: [], over_24h: [], oldest_at: null, read_error: true } }));
+    const rep = renderRoundReport({
+      roundId: "2026-12-05-1900-health", type: "health", engine: "pipeline-v2",
+      ctx: { dir, usage: USAGE_H, state: { stages: [], monthly_admission: null }, envelope: null }, stages: [],
+    });
+    assert.match(rep, /读不了/, "read_error 时报告文本含「读不了」(与没有登记分开)");
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
