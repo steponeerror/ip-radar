@@ -3069,8 +3069,9 @@ async def ops_lark_callback(request: Request):
 
 # SPA 静态挂载：必须最后注册——starlette 按声明序匹配，Mount("/") 在前会拦截
 # 之后才注册的 API 路由：StaticFiles 对非 GET/HEAD 回 405 Method Not Allowed，
-# CI backend_toplevel（供 frontend/dist）上 test_lark_callback 九条 405 即此
-# 根因（run 46686997245；本地无 dist 不挂载而假绿，#741 CI 修批）。挪到全部
+# CI 有 dist 的 job（#1225 起只剩 frontend / contrast 供 dist；旧 backend_toplevel
+# 供 dist 形态下 test_lark_callback 九条 405 即此根因，run 46686997245；本地无
+# dist 不挂载而假绿，#741 CI 修批）。挪到全部
 # API 路由之后：API 先匹配，静态只兜剩余路径；对既有的 GET/静态行为面不变。
 # frontend/dist 存在才挂（docker 镜像/CI 供 dist；纯 API 环境不挂）。
 _env_static = _ipdb_paths.static_dir()
