@@ -879,8 +879,11 @@ class Registry:
         # _alerts 惰性 import 缘由)。与 _alerts 读失败无关 → 不进上方 try(配置值
         # 永不为 None)。
         from ._scheduler import _period_of
+        # #1169:声明 refresh_period_h 的源显声明的档位(调度器真正用的
+        # 周期);没声明的源走原 stale_days 档位,数值不变
         health["refresh_period_h"] = _period_of(
-            stale_days if stale_days is not None else 7) / 3600.0
+            stale_days if stale_days is not None else 7,
+            getattr(source, "refresh_period_h", None)) / 3600.0
         # 只键源状态面(#1069 前置,#1071):key_rows = 键库证据行数
         # (库内一行一条记录,n_keys == n_rows,.count 写的就是这个数;
         # #1071 评审 P2-2);没有键库(has_keys False 或 .count 缺失/

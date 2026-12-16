@@ -262,7 +262,10 @@ def run_staleness_detector(sources, now=None) -> None:
         if mtime is None:
             continue                       # 无文件 = 无内容年龄证据,不产
         stale_days = int(getattr(source, "stale_days", 7) or 7)
-        period_s = _period_of(stale_days)
+        # #1169:声明刷新周期的源超龄线 = 2×声明周期(与调度实际周期
+        # 同源);没声明的源走原 stale_days 档位
+        period_s = _period_of(stale_days,
+                              getattr(source, "refresh_period_h", None))
         age_s = now - mtime
         if age_s <= STALENESS_FACTOR * period_s:
             continue                       # 恰 2× 不产(严格大于)
