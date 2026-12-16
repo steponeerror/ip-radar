@@ -117,7 +117,13 @@ def _watched_real_data_dirs() -> list[Path]:
     """要清点比对的目录,按解析后路径去重。一个都没有(CI/容器)就
     返回空表 → 会话钩子什么都不做、不告警。"""
     watched: list[Path] = []
-    if _AMBIENT_IP_RADAR_DATA_DIR:
+    # #1228:ambient 值只在显式 IP_RADAR_ACCEPT_REAL_DATA=1(尊重环境的旧
+    # 语义)时才盯。缺省分支下 ambient 一律被覆盖为 tmp,本会话不会写它;
+    # 盯它只会逮到「上一个测试进程残留的 daemon 下载线程写进它自己那份
+    # tmp」的噪声——两个会话互踩的假红(池测试 lifespan 起的刷新线程 +
+    # 本变量经 os.environ 泄给子进程 pytest,守卫收尾比对看到改动)。
+    if _AMBIENT_IP_RADAR_DATA_DIR and \
+            os.environ.get("IP_RADAR_ACCEPT_REAL_DATA") == "1":
         watched.append(Path(_AMBIENT_IP_RADAR_DATA_DIR))
     watched.append(Path(__file__).resolve().parents[1] / "data")
     # #999 两条体检门的找法:从本文件向上找第一份含 .ptr 的 backend/data

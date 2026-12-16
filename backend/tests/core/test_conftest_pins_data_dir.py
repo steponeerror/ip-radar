@@ -72,3 +72,18 @@ def test_ambient_value_recorded():
     覆盖后的现值(tmp 路径)即说明「记的是原值」这一行为存在。"""
     import conftest  # 同目录 backend/tests/conftest.py,pytest 已导入过
     assert conftest._AMBIENT_IP_RADAR_DATA_DIR != os.environ["IP_RADAR_DATA_DIR"]
+
+
+def test_ambient_watched_only_when_accept_real_data(tmp_path, monkeypatch):
+    """守卫清点面只盯 ambient 目录的两种口径(#1228):缺省(ambient 被
+    覆盖为 tmp,本会话不写它)不盯——盯了会逮到上一个测试进程残留
+    daemon 线程写它自己 tmp 的噪声,两个会话互踩假红;显式
+    IP_RADAR_ACCEPT_REAL_DATA=1 时照旧盯。"""
+    import conftest
+    ambient = tmp_path / "some-other-session-tmp"
+    ambient.mkdir()
+    monkeypatch.setattr(conftest, "_AMBIENT_IP_RADAR_DATA_DIR", str(ambient))
+    monkeypatch.delenv("IP_RADAR_ACCEPT_REAL_DATA", raising=False)
+    assert ambient not in conftest._watched_real_data_dirs()
+    monkeypatch.setenv("IP_RADAR_ACCEPT_REAL_DATA", "1")
+    assert ambient in conftest._watched_real_data_dirs()
