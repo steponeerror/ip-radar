@@ -14,16 +14,68 @@
 // 用法:
 //   node scripts/render_readme_diagrams.mjs          写 assets/diagrams/*.svg
 //   node scripts/render_readme_diagrams.mjs --check  与盘上逐字节比,漂移退 1(ci.yml 接了)
+//   node scripts/render_readme_diagrams.mjs --counts <file.json>   数从 JSON 文件吃(#1075 步骤 4)
+// #1075 步骤 4:SPEC 里不再写死源数字面量,改 {public_total}/{keyless_public}/{keyed}
+// 占位符,渲染时替换。数源:--counts 给的 JSON 文件;缺省兜底 exec
+// `python3 scripts/check_source_counts.py --json`(登记表派生,同一事实源)。
+// 缺键或任何取数失败 → 退出 2、不写任何文件(fail-loud,不静默填 0)。测试可用
+// 环境变量 IPRADAR_DIAGRAMS_OUT 覆盖输出目录。
 // 改图只改下面的 SPEC(中英各一份),重跑;别手改 SVG(--check 会红)。
 // 字宽是估的(逐字分类 × 字号 × 1.03):CJK 1em,拉丁 0.53–0.62em。估宽只会偏保守(多折
 // 一行),不会让字溢出框;节点标题放不下直接抛错提示改短,不悄悄缩字。
+import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const OUT_DIR = path.join(ROOT, "assets", "diagrams");
+const OUT_DIR = process.env.IPRADAR_DIAGRAMS_OUT || path.join(ROOT, "assets", "diagrams");
 const CHECK = process.argv.includes("--check");
+
+// ── 计数装载(#1075 步骤 4)── 与 check_source_counts.py 同一事实源 ──────────
+const REQUIRED_COUNT_KEYS = ["public_total", "keyless_public", "keyed"];
+
+function countsPathArgv() {
+  const i = process.argv.indexOf("--counts");
+  return i === -1 ? null : process.argv[i + 1];
+}
+
+function loadCounts() {
+  const cp = countsPathArgv();
+  let c;
+  try {
+    const raw = cp
+      ? readFileSync(cp, "utf8")
+      : execFileSync("python3",
+          [path.join(ROOT, "scripts", "check_source_counts.py"), "--json"],
+          { cwd: ROOT, encoding: "utf8" });
+    c = JSON.parse(raw);
+  } catch (e) {
+    console.error(`[readme-diagrams] RED — 计数取数失败(${cp ?? "check_source_counts --json"}): ${String(e.message).split("\n")[0]}`);
+    process.exit(2);
+  }
+  const missing = REQUIRED_COUNT_KEYS.filter((k) => !Number.isInteger(c[k]));
+  if (missing.length) {
+    console.error(`[readme-diagrams] RED — 计数缺键或非整数: ${missing.join(", ")}(fail-loud,不填 0)`);
+    process.exit(2);
+  }
+  return c;
+}
+
+const COUNT_KEY_RE = /\{(public_total|keyless_public|keyed|registered|key_envs)\}/g;
+function substCounts(v, counts) {
+  if (typeof v === "string") {
+    return v.replace(COUNT_KEY_RE, (_m, k) =>
+      String(k === "key_envs" ? counts.key_envs.length : counts[k]));
+  }
+  if (Array.isArray(v)) return v.map((x) => substCounts(x, counts));
+  if (typeof v === "function") return v;   // build 函数原样保留
+  if (v && typeof v === "object") {
+    return Object.fromEntries(
+      Object.entries(v).map(([k, x]) => [k, substCounts(x, counts)]));
+  }
+  return v;
+}
 
 // ── 画布与排版常量 ────────────────────────────────────────────────────────────
 const W = 820, PAD = 20, INNER = W - 2 * PAD;
@@ -211,18 +263,19 @@ function buildLoop(spec) {
 }
 
 // ── SPEC:图里说什么(中英各一份;改图改这里)────────────────────────────────────
-// 数字与说法的出处:77 = 69 免钥 + 8 带钥(scripts/check_source_counts.py 钉);节拍 = README
+// 源数字面量已换成 {public_total}/{keyless_public}/{keyed} 占位符(#1075 步骤 4,
+// 数由 check_source_counts.py 派生);节拍 = README
 // 「情报怎么运营」(日更 2 次 / 周更 1 次错峰,健康轮演示站 8 小时,月帽 ¥30、发现轮 ¥20);
 // 载入期基础设施过滤 / 镜像对转载去重 / 佐证旗 = GLOSSARY 同名词条;60 天半衰期、native
 // 标签原样保留、--anchors 回归门、权重只走评审 PR = MANUAL「读懂结果」与第 6 章。
 const SPEC = {
   "pipeline.zh-CN.svg": {
-    title: "数据管线:从 77 个公开源到一句话结论",
+    title: "数据管线:从 {public_total} 个公开源到一句话结论",
     desc: "三行:采集(公开情报源、按节拍下载、逐源解析)→ 筛选与入库(载入期过滤、LMDB 存储、转载去重)→ 融合与结论(按时间衰减、log-odds 融合、一句话结论与置信度,交 FastAPI 和 React 界面)。",
     build: buildPipeline,
     rows: [
       { label: "采集", nodes: [
-        { n: 1, title: "公开情报源 · 77 个", detail: ["威胁信誉、地理 ASN、网络资产", "69 个免密钥，8 个要密钥"] },
+        { n: 1, title: "公开情报源 · {public_total} 个", detail: ["威胁信誉、地理 ASN、网络资产", "{keyless_public} 个免密钥，{keyed} 个要密钥"] },
         { n: 2, title: "按节拍下载", detail: ["冷启动一次全量", "之后日更源每天 2 次、周更源每周 1 次，各源错峰"] },
         { n: 3, title: "逐源解析", detail: ["上游标签原样保留（证据不灭失）", "再译成统一受控词表，跨源可比"] },
       ] },
@@ -239,12 +292,12 @@ const SPEC = {
     ],
   },
   "pipeline.svg": {
-    title: "Data pipeline: from 77 public sources to one verdict",
+    title: "Data pipeline: from {public_total} public sources to one verdict",
     desc: "Three rows: ingest (public sources, scheduled downloads, per-source parsers) → filter and store (load-time filter, LMDB store, lineage dedup) → fuse and answer (time decay, log-odds fusion, verdict with confidence, served by FastAPI and the React UI).",
     build: buildPipeline,
     rows: [
       { label: "INGEST", nodes: [
-        { n: 1, title: "77 public sources", detail: ["threat reputation, geo & ASN, network assets", "69 keyless, 8 keyed"] },
+        { n: 1, title: "{public_total} public sources", detail: ["threat reputation, geo & ASN, network assets", "{keyless_public} keyless, {keyed} keyed"] },
         { n: 2, title: "Download on schedule", detail: ["cold start fetches everything once", "then daily feeds 2×/day, weekly 1×/week, staggered"] },
         { n: 3, title: "Per-source parsers", detail: ["upstream labels kept verbatim", "(evidence is never lost)", "mapped to a shared vocabulary"] },
       ] },
@@ -295,9 +348,12 @@ const SPEC = {
 };
 
 // ── 跑 ────────────────────────────────────────────────────────────────────────
+// 先取数(#1075 步骤 4:失败在此退出 2,不写任何文件),再逐张替换占位符渲染。
+const counts = loadCounts();
 let drift = 0;
 mkdirSync(OUT_DIR, { recursive: true });
-for (const [name, spec] of Object.entries(SPEC)) {
+for (const [name, rawSpec] of Object.entries(SPEC)) {
+  const spec = substCounts(rawSpec, counts);
   const svg = spec.build(spec);
   const file = path.join(OUT_DIR, name);
   const dims = svg.match(/width="([\d.]+)" height="([\d.]+)"/);

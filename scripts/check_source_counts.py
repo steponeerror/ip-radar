@@ -571,6 +571,9 @@ SCAN_FILE_EXCEPTIONS: dict[str, str] = {
         "本闸测试:夹具引用旧错句与改坏句式(「the 6 keyed sources (they share 4 keys」)。",
     "ops/agent-v2/tests/add-lift.test.mjs":
         "ops 加源模板「改数字」函数的单测样例串,数字任意(63/64/60/61/56/65),非源数宣称。",
+    "scripts/test_render_readme_diagrams.mjs":
+        "#1075 步骤 4 单测:--counts 假派生数(99/91)的占位符替换断言样例,"
+        "验的是替换机制不是源数宣称,非登记表口径。",
 }
 
 # 说法级例外:该文件内匹配段从行里剔掉再扫(该说法放行,同行其余字面量照红)。
