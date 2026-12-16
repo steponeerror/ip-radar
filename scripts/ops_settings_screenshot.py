@@ -75,7 +75,11 @@ with sync_playwright() as p:
     page.close()
 
     # ① 供应商页 1440 亮色:env 只读行 + 未配置行 + zai 更换态(点「更换」撩开)
-    page = browser.new_page(viewport={"width": 1440, "height": 900})
+    # P2-8(#1124 评审):Vibium browser.new_page() 开在缺省 context(sync_api/
+    # browser.py:54「tab in the default context」),上一页 emulate_media 钉的
+    # 色板是 context 级 init_script,会串到本页——显式传 color_scheme="light"。
+    page = browser.new_page(viewport={"width": 1440, "height": 900},
+                            color_scheme="light")
     page.route("**/api/**", handle_api)
     page.add_init_script("localStorage.setItem('iplookup.locale', 'zh-CN')")
     page.add_init_script("localStorage.setItem('ipradar-theme', 'light')")
