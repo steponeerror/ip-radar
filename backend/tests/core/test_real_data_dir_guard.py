@@ -73,8 +73,10 @@ def test_lock_mdb_and_bare_mtime_noise_ignored(tmp_path):
 
 def test_no_change_yields_all_empty(tmp_path):
     # #1151 修批 P2-c 选择的加强:以前置清点非空为前提——放一个文件再
-    # 清点,断言清点结果非空、两次清点比对全空。永远返回空的
-    # _inventory_diff 实现在这里过不了(前置清点非空被直接断住)。
+    # 清点,断言清点结果非空、两次清点比对全空。本条只防清点函数
+    # 交白卷(rglob 扫不到文件时「diff 全空」就是空话);比对函数
+    # 恒空由「新纪元目录报新增」「拨回 mtime 仍报改动」「中途出现的目录
+    # 报新增」那三条抓。
     _epoch_dir(tmp_path, 3)
     (tmp_path / "src.csv.lmdb.ptr").write_text("3")
     before = _dir_inventory(tmp_path)
