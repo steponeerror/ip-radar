@@ -159,14 +159,6 @@ jobs:
           cache-dependency-path: |
             backend/requirements-dev.txt
             backend/constraints.txt
-      # #1185:防密钥入库。本机钩子(--staged)与这里(--tracked)调同一份
-      # scripts/secret_scan.py,规则与豁免标记(「密钥扫描豁免」)只有一份。
-      - name: Secret scan unit tests (#1185)
-        working-directory: .
-        run: python -m pytest scripts/test_secret_scan.py -q -p no:cacheprovider
-      - name: Secret scan — tracked files (#1185)
-        working-directory: .
-        run: python scripts/secret_scan.py --tracked
       - name: Ops output-contract gate (#413) — closed round publishes to the UI read face
         working-directory: backend
         run: |
@@ -178,6 +170,15 @@ jobs:
       - name: Backend tests that read frontend/dist
         working-directory: backend
         run: python -m pytest tests/core/test_spa_fallback.py tests/core/test_static_mount_order.py tests/core/test_public_demo.py tests/auth/test_ratelimit.py -q -p no:cacheprovider
+      # #1185:防密钥入库。本机钩子(--staged)与这里(--tracked)调同一份
+      # scripts/secret_scan.py,规则与豁免标记(「密钥扫描豁免」)只有一份。
+      # 放在 backend 依赖装完的步骤之后(pytest 由上面 Ops output-contract 步安装)。
+      - name: Secret scan unit tests (#1185)
+        working-directory: .
+        run: python -m pytest scripts/test_secret_scan.py -q -p no:cacheprovider
+      - name: Secret scan — tracked files (#1185)
+        working-directory: .
+        run: python scripts/secret_scan.py --tracked
       # (#559 票 C:原 selftest 伞面步随 v1 引擎退役整步删除——lib.sh/standard-check/
       # spawn-contract 三个有用面已由 ops_unit job 里的 ops/agent-v2/tests/ 承接件覆盖。)
       # 说人话闸单测(pi 扩展 plain-language-gate 的纯扫描函数):词表语义与
