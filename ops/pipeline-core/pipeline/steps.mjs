@@ -151,11 +151,26 @@ export function retentionLagReading(dataDir, nowMs = Date.now()) {
   try { obj = JSON.parse(raw); } catch { return { file_present: false, over_24h: [] }; }
   if (!obj || typeof obj !== "object" || Array.isArray(obj)) return { file_present: false, over_24h: [] };
   const limit = nowMs - RETENTION_LAG_OVER_H * 3600_000;
+  // #1141:报出条件 = 连着失败(fails ≥ 2)或首败时刻(since)超 24 小时;
+  // 只看 at 会让天天失败的日更源永远新鲜(at 每次失败刷新)。旧格式项缺
+  // since/fails → 兜底回现行 at 规则(at 缺/解不了 = 按超时,证明不了它新
+  // 就当它老);since 在场但 fails 缺 = 只按 since 24 小时线。
   const sources = Object.entries(obj)
     .filter(([, v]) => v && typeof v === "object")
-    .map(([source, v]) => ({ source, at: v.at ?? null, epoch: v.epoch ?? null }));
+    .map(([source, v]) => ({
+      source, at: v.at ?? null, epoch: v.epoch ?? null,
+      since: typeof v.since === "string" ? v.since : null,
+      fails: typeof v.fails === "number" && Number.isFinite(v.fails) && v.fails >= 0 ? v.fails : null,
+    }));
   const over = sources
-    .filter((s) => s.at == null || !Number.isFinite(Date.parse(s.at)) || Date.parse(s.at) <= limit)
+    .filter((s) => {
+      const sinceOk = s.since != null && Number.isFinite(Date.parse(s.since));
+      if (s.fails != null && s.fails >= 2) return true;
+      if (sinceOk) return Date.parse(s.since) <= limit;
+      // 兜底:since 与 fails 都缺的旧格式项(以及 since 解析不了又无有效
+      // fails 的项)按现行规则(at 缺/解不了 = 按超时,at 超 24h = 报)
+      return s.at == null || !Number.isFinite(Date.parse(s.at)) || Date.parse(s.at) <= limit;
+    })
     .map((s) => s.source);
   const ats = sources.map((s) => (s.at == null ? NaN : Date.parse(s.at))).filter(Number.isFinite);
   return { file_present: true, sources, over_24h: over,

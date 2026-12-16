@@ -188,6 +188,9 @@ export type CsvAttribution = Readonly<Record<string, { name: string; url: string
 export const CSV_ATTRIBUTION: CsvAttribution = {
   ransomware_live: { name: "Ransomware.live", url: "https://www.ransomware.live" },
   netapi_domains: { name: "NetAPI", url: "https://netapi.com/compromised-urls/" },
+  // #1079:compromised-ips 面(backend/ipdb/_sources/netapi.py 头注释署名串;
+  // 页面条款已核:CC BY 4.0,需署名 + 有效链接)
+  netapi: { name: "NetAPI", url: "https://netapi.com/compromised-ips/" },
 };
 
 // 这一行的证据 detail 命中了署名表里的哪些源(键,表序)。表格模式
