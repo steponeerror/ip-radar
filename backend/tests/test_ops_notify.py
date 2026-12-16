@@ -38,12 +38,13 @@ def delivered():
     return _DeliverCalls()
 
 
-def _write_manifest(round_id: str, rows: list[dict]) -> None:
+def _write_manifest(round_id: str, rows: list[dict], suppressed: int = 0) -> None:
     d = _ops_store.ops_root() / "rounds" / round_id
     d.mkdir(parents=True, exist_ok=True)
     (d / _ops_notify._ITEMIZE_MANIFEST).write_text(
         json.dumps({"created": 0, "reopened": 0, "deduped": 0,
-                    "suppressed": 0, "rows": rows}), encoding="utf-8")
+                    "suppressed": suppressed, "rows": rows}),
+        encoding="utf-8")
 
 
 def _row(key: str, outcome: str, echo: bool = False) -> dict:
@@ -362,3 +363,104 @@ def test_daily_digest_not_due_before_9am(ops_env, monkeypatch, digest_on):
                    tzinfo=ZoneInfo("Europe/Berlin")).timestamp()
     assert _ops_notify.daily_digest_tick(now) is False
     assert sent == []
+
+
+# ── #1218 ②B:after_round → 连续 N 轮健康自动关(轮转挂点接线)──
+
+def test_after_round_counts_only_health_rounds(ops_env, monkeypatch):
+    """计数只在 health 轮(评审修批 P2):health/discover 共用一张
+    ops_health_streak 会把「连续 3 轮」稀释成混轮。discover 轮即使
+    清单为空(表面健康)也不计 streak——删 round_type 守卫必红。"""
+    from ipdb import _ops_items
+    monkeypatch.setenv("IP_RADAR_OPS_AUTO_CLOSE_STREAK", "2")
+    item = _ops_items.create_item(
+        source="uribl", probe_class="probe", error_signature="timeout",
+        action="human_ruling", args={"source": "uribl"},
+        evidence={"consecutive_failures": 2},
+        impact="uribl 数据停更", rollback="重新启用即可恢复",
+        severity="high", cause_group="staleness",
+        summary="# 待审:源 uribl 探测超时\n\n详见 evidence。\n")
+    _write_manifest("r1", [_row(KEYGEN, "created")])
+    _ops_notify.after_round("r1", "health")            # 坏键轮:入表,streak=0
+    _write_manifest("r2", [])
+    _ops_notify.after_round("r2", "discover")          # 发现轮:不计数
+    _write_manifest("r3", [])
+    _ops_notify.after_round("r3", "health")            # streak = 1(若误计则已=2)
+    assert _ops_items.load_item(item["item"])["status"] == "active"
+    _write_manifest("r4", [])
+    _ops_notify.after_round("r4", "health")            # streak = 2 = N → 关
+    assert _ops_items.load_item(item["item"])["status"] == "done"
+
+
+def test_after_round_wires_health_tick_autoclose(ops_env, monkeypatch):
+    """状态件轮转挂点:坏键轮进跟踪,连续 N 轮无坏键后该源 active 条目
+    被自动置 done + 判例「自动关:连续 N 轮健康」(N 环境旋钮)。"""
+    from ipdb import _ops_items
+    monkeypatch.setenv("IP_RADAR_OPS_AUTO_CLOSE_STREAK", "2")
+    item = _ops_items.create_item(
+        source="uribl", probe_class="probe", error_signature="timeout",
+        action="human_ruling", args={"source": "uribl"},
+        evidence={"consecutive_failures": 2},
+        impact="uribl 数据停更", rollback="重新启用即可恢复",
+        severity="high", cause_group="staleness",
+        summary="# 待审:源 uribl 探测超时\n\n详见 evidence。\n")
+    _write_manifest("r1", [_row(KEYGEN, "created")])
+    _ops_notify.after_round("r1", "health")            # 坏键轮:归零跟踪
+    assert _ops_items.load_item(item["item"])["status"] == "active"
+    _write_manifest("r2", [])
+    _ops_notify.after_round("r2", "health")            # streak = 1
+    _write_manifest("r3", [])
+    _ops_notify.after_round("r3", "health")            # streak = 2 = N → 关
+    assert _ops_items.load_item(item["item"])["status"] == "done"
+    prec = _ops_store.ops_root() / "precedents"
+    assert any("自动关:连续 2 轮健康" in p.read_text(encoding="utf-8")
+               for p in prec.glob("*.md"))
+
+
+def _mk_stale_item(_ops_items, source="uribl"):
+    return _ops_items.create_item(
+        source=source, probe_class="probe", error_signature="timeout",
+        action="human_ruling", args={"source": source},
+        evidence={"consecutive_failures": 2},
+        impact=f"{source} 数据停更", rollback="重新启用即可恢复",
+        severity="high", cause_group="staleness",
+        summary=f"# 待审:源 {source} 探测超时\n\n详见 evidence。\n")
+
+
+def test_after_round_suppressed_manifest_skips_health_tick(ops_env, monkeypatch):
+    """空清单≠健康(二轮修批 P1-B):suppressed>0 的清单(VERIFY 把
+    in_flight/suppressed 旗标踢出幸存集在出行之前,steps.mjs:262-270,
+    这类源清单恒空)不调 health tick——streak 不 +1 也不归零(无证据不
+    计数)。删 suppressed 守卫必红(N=2 时第 3 轮被当健康凑满误关)。"""
+    from ipdb import _ops_items
+    monkeypatch.setenv("IP_RADAR_OPS_AUTO_CLOSE_STREAK", "2")
+    item = _mk_stale_item(_ops_items)
+    _write_manifest("r1", [_row(KEYGEN, "created")])
+    _ops_notify.after_round("r1", "health")            # 坏键轮:入表,streak=0
+    _write_manifest("r2", [])
+    _ops_notify.after_round("r2", "health")            # streak = 1
+    _write_manifest("s1", [], suppressed=1)             # 被压旗标:清单恒空
+    _ops_notify.after_round("s1", "health")             # 不计数(streak 保持 1)
+    assert _ops_items.load_item(item["item"])["status"] == "active"
+    _write_manifest("r3", [])
+    _ops_notify.after_round("r3", "health")             # streak = 2 = N → 关
+    assert _ops_items.load_item(item["item"])["status"] == "done"
+
+
+def test_after_round_echo_manifest_skips_health_tick(ops_env, monkeypatch):
+    """空清单≠健康(二轮修批 P1-B):含 echo 行的清单 = resume/replay 轮
+    回声,非健康证据,不调 health tick——streak 不 +1 也不归零。
+    删 echo 守卫必红(echo 轮被当健康凑满 N 误关)。"""
+    from ipdb import _ops_items
+    monkeypatch.setenv("IP_RADAR_OPS_AUTO_CLOSE_STREAK", "2")
+    item = _mk_stale_item(_ops_items)
+    _write_manifest("r1", [_row(KEYGEN, "created")])
+    _ops_notify.after_round("r1", "health")            # 坏键轮:入表,streak=0
+    _write_manifest("r2", [])
+    _ops_notify.after_round("r2", "health")            # streak = 1
+    _write_manifest("e1", [_row(KEYGEN, "deduped", echo=True)])
+    _ops_notify.after_round("e1", "health")             # echo 轮:不计数
+    assert _ops_items.load_item(item["item"])["status"] == "active"
+    _write_manifest("r3", [])
+    _ops_notify.after_round("r3", "health")             # streak = 2 = N → 关
+    assert _ops_items.load_item(item["item"])["status"] == "done"

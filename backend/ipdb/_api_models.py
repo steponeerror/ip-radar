@@ -867,7 +867,36 @@ class OpsItemDecideOut(_Out):
     precedent: Optional[str] = None
     wake_at: Optional[str] = None
     related_closed: int = 0
-    source: Optional[str] = None
+
+
+class OpsClosedItemOut(_Out):
+    """#1218 ①一键关已恢复项单条回执(POST /api/ops/items/close-recovered)。"""
+    item: str
+    source: str
+
+
+
+class OpsSourceGroupOut(_Out):
+    """#1218 ③按源聚合组行(GET /api/ops/items/by-source)。status 取组内
+    最高级(active 压 snoozed),severity 组内最凶;items = 组内条目 id
+    (新在前);真源 = _ops_items.aggregate_by_source(只读面,不动写面
+    dedup_key 三元组)。"""
+    source: str
+    status: str
+    severity: str
+    cause_groups: list[str]
+    open_count: int
+    items: list[str]
+
+
+class OpsSourceGroupsOut(_Out):
+    groups: list[OpsSourceGroupOut]
+
+
+class OpsCloseRecoveredOut(_Out):
+    """checked = 本次在飞 active 总数;closed = 实际关掉清单(判例+done)。"""
+    checked: int
+    closed: list[OpsClosedItemOut]
 
 
 # ── ops agent 配置面（票 #140 立；票 #143 多供应商扩面；永不回显约束同
