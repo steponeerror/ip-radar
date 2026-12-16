@@ -26,14 +26,17 @@ def test_new_epoch_dir_reported_as_added(tmp_path):
 
 
 def test_ptr_content_change_detected_despite_mtime_reset(tmp_path):
+    # #1151 修批 P2-b:旧写法是写入之后才取 stat、再设回同一个值,等于
+    # 没拨——删掉 conftest 的哈希计算它照样绿。现在写入前记下 mtime,
+    # 写完拨回旧值,只留内容差异可辨。
+    import os
+
     ptr = tmp_path / "src.csv.lmdb.ptr"
     ptr.write_text("3")
     before = _dir_inventory(tmp_path)
+    old = os.stat(ptr)
     ptr.write_text("4")
-    import os
-
-    st = os.stat(ptr)
-    os.utime(ptr, ns=(st.st_atime_ns, st.st_mtime_ns))
+    os.utime(ptr, ns=(old.st_atime_ns, old.st_mtime_ns))
     added, removed, changed = _inventory_diff(before, _dir_inventory(tmp_path))
     assert changed == ["src.csv.lmdb.ptr"]
     assert added == [] and removed == []
