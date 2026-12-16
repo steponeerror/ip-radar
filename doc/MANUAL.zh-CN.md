@@ -79,7 +79,7 @@
 
 ![恶意查询:判定、逐类型标签、逐字段置信度](../assets/manual/02-result-malicious.png)
 
-**Tags** 单元格装着命中的分类类型(`Abuse reports · Spam · Blacklist · Scanner · … · C2·cobalt_strike`)、指控的第一手独立源数(`14src` —— 转载别人清单的派生聚合器不重复点票)、有没有哪个分类组里是存档式目击(`incl. archive` = 那组里是 informational(存档式)记录——只报告目击、不作指控,只展示不计分,与新旧无关),以及源报出过的恶意软件家族。
+**Tags** 单元格装着命中的分类类型(`Abuse reports · Spam · Blacklist · Scanner · … · C2·cobalt_strike`)、指控的第一手独立源数(`14src` —— 转载别人清单的派生聚合器不重复点票;同一家发布者的几个源也只算一票,现在:abuse.ch 的 ThreatFox 和 URLhaus,只对域名、URL、文件哈希的查询生效)、有没有哪个分类组里是存档式目击(`incl. archive` = 那组里是 informational(存档式)记录——只报告目击、不作指控,只展示不计分,与新旧无关),以及源报出过的恶意软件家族。
 
 ![干净查询:benign 判定、地理/ASN 富化](../assets/manual/03-result-clean.png)
 
@@ -119,12 +119,12 @@
 
 ### 域名、URL 与文件哈希
 
-点开一个查询对象的行,详情面板依次是:查询对象自己的信息、情报证据、解析记录、关联项;带出关联对象时多一段;域名和网址行还有按主域名反查的一段,点开家族名再多一段:
+点开一个查询对象的行,详情面板依次是:查询对象自己的信息、情报证据、解析记录、关系;带出关联对象时多一段;域名和网址行还有按主域名反查的一段,点开家族名再多一段:
 
 - **查询对象信息**:类型、标准写法(点一下复制)、导出 STIX 的按钮(按钮调 `GET /api/stix/bundle?q=`,下载完整 STIX 2.1 bundle)。
 - **情报证据**:报过这个查询对象的每个源各一块,内容与 IP 行一样——判定、置信度、标签、恶意软件家族、首见与末见。文件哈希行除外:没有组级置信度数字,只有结论。
 - **解析记录**:解析器开着(`IP_RADAR_RESOLVER` 配了地址)时,这里列出本站解析器最近查到的这个域名的答案——地址、别名、「这个名字不存在」都算,每条带查询时间与存活时间;「值」可点,点一下就查那个地址或别名。答案分两组:「当前」是最近一轮解析查到的,「历史」是更早轮次的(最多列 50 条,超出时提示还剩多少条)。这些是每天一轮解析存下来的记录,不是实时查询:域名刚换地址,这里可能还是旧答案。解析器没开、还没轮到它、或这个查询对象不在每天解析的名单里时,状态行会说明原因。文件哈希行没有解析记录,不出这一段。
-- **关联项**:它所属的主域名(`a.b.example.com` → `example.com`;URL 取主机名再算)。点一下就查那个主域名——它自己有没有证据,看证据索引里有没有它这一行(threatfox、tweetfeed 的域名行和 URLhaus 的域名主机行都会直接给主域名挂证据);这条「属于」关系本身不带首见 / 末见 / 观察数。
+- **关系**:列出与这个查询对象有联系的其他对象——所属主域名(`a.b.example.com` → `example.com`;URL 取主机名再算)、同一家族的文件哈希、解析到它的域名等,按类别分块。域名和网址行才有这一段。三种可能的样子:正常列出条目,每条可点,点一下就查那个对象(它自己有没有证据,看证据索引里有没有它这一行;这条「属于」关系本身不带首见 / 末见 / 观察数);本站域名解析器没开时,状态行写「解析器未配置」;有这类数据但没有一条指向它时,会明说「这不等于它没有」。
 
 几条边界:
 
@@ -155,7 +155,7 @@
 }
 ```
 
-值得记住的字段:`corroborated`(至少两个互不相干的非聚合器、且对分数有正贡献的源同意;聚合器之间、可靠性 0.5 的源不算票)、`reporter_total`(源统计人工举报数时的合计)、`verdict_conflict`(源在方向上真吵架——一个说恶意另一个说良性)、`malware_names`(家族,如 `win.cobalt_strike`)、`native_confidence` / `native_categories` / `tags` / `extra`(上游自己的标签原样保留——翻成共享词表的过程零损失)。逐源明细上方有一条汇总行,把各源说的话合并且不重复:去重后的恶意软件家族(归一词元)、最早首见、最晚末见(`detail_families` / `detail_first_seen` / `detail_last_seen`);下方的逐源明细照旧完整保留。
+值得记住的字段:`corroborated`(至少两个互不相干的非聚合器、且对分数有正贡献的源同意;聚合器之间、可靠性 0.5 的源不算票;同一家发布者算一家,只在域名、URL、文件哈希的查询生效,真有归并时结果行会带 `same_publisher` 指明哪几家同属哪家)、`reporter_total`(源统计人工举报数时的合计)、`verdict_conflict`(源在方向上真吵架——一个说恶意另一个说良性)、`malware_names`(家族,如 `win.cobalt_strike`)、`native_confidence` / `native_categories` / `tags` / `extra`(上游自己的标签原样保留——翻成共享词表的过程零损失)。逐源明细上方有一条汇总行,把各源说的话合并且不重复:去重后的恶意软件家族(归一词元)、最早首见、最晚末见(`detail_families` / `detail_first_seen` / `detail_last_seen`);下方的逐源明细照旧完整保留。
 
 ### 属性与短路
 
@@ -473,10 +473,11 @@ docker compose start ipradar      # 永远不要 `down -v` ——那会删卷
 
 ### 缓存盘保温(默认关)
 
-上面「机械盘部署」的总开关 `IP_RADAR_DISK_CACHE_TIER` 同时打开缓存盘保温:启动后、每个源重建后、以及定时(`IP_RADAR_WARM_INTERVAL_H`,小时,缺省 2)用 O_DIRECT 整读一遍,把热数据压在缓存层里。其他机器别开——关着时零变化(不起线程、不读文件、不装钩子)。
+上面「机械盘部署」的总开关 `IP_RADAR_DISK_CACHE_TIER` 同时打开缓存盘保温:启动后(有源要刷新时先等刷新停下,最多等 `IP_RADAR_WARM_STARTUP_WAIT_MAX_S` 秒,缺省 180;填 0 = 不等)、每个源重建后、以及定时(`IP_RADAR_WARM_INTERVAL_H`,小时,缺省 2)用 O_DIRECT 整读一遍,把热数据压在缓存层里。其他机器别开——关着时零变化(不起线程、不读文件、不装钩子)。
 
 - **怎么判断开不开**:和查询并行是同一个判断,跑 `docker compose exec ipradar python -m ipdb._disk_tier`(读 32 个随机块两遍,给出要不要开的建议)。
 - **怎么量**:每轮打一行 INFO,形如 `ssd-cache warm: 70 files, 1793 MiB in 25.0 s (72 MiB/s)`——看 MiB/s 和每轮耗时。
+- **部署后第一轮的日志**:先有 `ssd-cache warm thread started`;启动刷新在跑时多一行 `startup round waiting for startup refresh (max 180.0 s)`;读之前有 `startup round starting after N s (refresh busy=False)`——`False` 说明是等刷新停了才读,`True` 说明等到上限了刷新还没停(这一行是 WARNING,整读和刷新在抢盘,查询可能变慢)。从 `thread started` 到整读完成行的秒数就是冷窗。
 
 ### 重建 IO 优先级(best-effort 最低档)
 

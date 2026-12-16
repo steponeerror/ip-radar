@@ -79,7 +79,7 @@ Every lookup returns one fused verdict — `benign`, `suspicious`, `malicious`, 
 
 ![A malicious lookup: verdict, per-type tags, per-field confidences](../assets/manual/02-result-malicious.png)
 
-The **Tags** cell carries the classification types that fired (`Abuse reports · Spam · Blacklist · Scanner · … · C2·cobalt_strike`), the number of distinct first-hand accusing sources (`14src` — derived aggregators that republish other feeds are not double-counted), whether any classification group holds archive-style sightings (`incl. archive` = what that group holds is informational records — sightings that accuse nothing, displayed but not scored, whatever their age), and malware families where a source named one.
+The **Tags** cell carries the classification types that fired (`Abuse reports · Spam · Blacklist · Scanner · … · C2·cobalt_strike`), the number of distinct first-hand accusing sources (`14src` — derived aggregators that republish other feeds are not double-counted; several sources from the same publisher also count as one vote — currently abuse.ch's ThreatFox and URLhaus, and only for domain, URL and file-hash lookups), whether any classification group holds archive-style sightings (`incl. archive` = what that group holds is informational records — sightings that accuse nothing, displayed but not scored, whatever their age), and malware families where a source named one.
 
 ![A clean lookup: benign verdict, geo/ASN enrichment](../assets/manual/03-result-clean.png)
 
@@ -119,12 +119,12 @@ The `sources[]` breakdown is the full evidence for that field — who said what,
 
 ### Domains, URLs and file hashes
 
-Click a key's row to expand its details panel. It runs, in order: the key's own info, intelligence evidence, resolution records, related keys; related objects add one more part; domain and URL rows also get a registrable-domain reverse section, and opening a family name adds one more:
+Click a key's row to expand its details panel. It runs, in order: the key's own info, intelligence evidence, resolution records, relations; related objects add one more part; domain and URL rows also get a registrable-domain reverse section, and opening a family name adds one more:
 
 - **Key info**: type, the canonical form (click to copy), and a button that exports STIX (the button calls `GET /api/stix/bundle?q=` and downloads the full STIX 2.1 bundle).
 - **Intelligence evidence**: one block per source that reported the key, in the same shape as for IPs — verdict, confidence, tags, malware families, first and last seen. File hash rows are the exception: no group-level confidence number, only a conclusion.
 - **Resolution**: with the resolver on (`IP_RADAR_RESOLVER` set), this section lists what this instance's resolver recently answered for this domain — addresses, aliases, and "name does not exist" all count, each row with the query time and TTL. Answer values are clickable: click one to query that address or alias. Answers are grouped into "Current" (from the latest round) and "History" (earlier rounds, up to 50 rows, with a note when more exist). These records are an archive written by the daily resolution round, not live queries: if a domain just changed addresses, the list may still show the old ones. When the resolver is off, has not run yet, or this observable is not in the daily resolution scope, the status line says why. File hash rows have no resolution records and do not show this section.
-- **Related keys**: the registrable domain it sits under (`a.b.example.com` → `example.com`; for a URL, the host name is used). Click it to query that domain — whether it has evidence of its own depends on whether a source filed a row for it (ThreatFox and tweetfeed domain rows, and URLhaus domain-host rows, do file evidence directly under the registrable domain); the "sits under" relation itself carries no first seen / last seen / observation count.
+- **Relations**: other objects linked to this one, grouped by kind — the registrable domain it sits under (`a.b.example.com` → `example.com`; for a URL, the host name is used), file hashes in the same family, domains resolving to it, and so on. Domain and URL rows only. Three possible looks: entries listed normally, each clickable to query that object (whether it has evidence of its own depends on whether a source filed a row for it; the "sits under" relation itself carries no first seen / last seen / observation count); when this instance's domain resolver is off, the status line says "Resolver not configured"; and when data of this kind exists but nothing points here, it says so plainly — that does not mean none exists.
 
 A few boundaries:
 
@@ -155,7 +155,7 @@ Each classification type (IntelMQ vocabulary: `blacklist`, `c2-server`, `malware
 }
 ```
 
-The fields worth knowing: `corroborated` (at least two independent non-aggregator sources with positive score contribution agree; aggregators and reliability-0.5 sources do not count as votes), `reporter_total` (how many human reporters, where a source counts them), `verdict_conflict` (sources actively disagree on direction — e.g. one says malicious, another benign), `malware_names` (families, e.g. `win.cobalt_strike`), `native_confidence` / `native_categories` / `tags` / `extra` (the upstream's own labels, preserved verbatim — nothing is lost in translation to the shared vocabulary). A summary line above the per-source rows merges what the sources said without repetition — unique malware families (normalized tokens), earliest first seen, latest last seen (`detail_families` / `detail_first_seen` / `detail_last_seen`); the per-source rows below stay complete.
+The fields worth knowing: `corroborated` (at least two independent non-aggregator sources with positive score contribution agree; aggregators and reliability-0.5 sources do not count as votes; sources from the same publisher count as one, effective only for domain, URL and file-hash lookups, and when such a merge actually happens the result row carries `same_publisher` naming which sources share which publisher), `reporter_total` (how many human reporters, where a source counts them), `verdict_conflict` (sources actively disagree on direction — e.g. one says malicious, another benign), `malware_names` (families, e.g. `win.cobalt_strike`), `native_confidence` / `native_categories` / `tags` / `extra` (the upstream's own labels, preserved verbatim — nothing is lost in translation to the shared vocabulary). A summary line above the per-source rows merges what the sources said without repetition — unique malware families (normalized tokens), earliest first seen, latest last seen (`detail_families` / `detail_first_seen` / `detail_last_seen`); the per-source rows below stay complete.
 
 ### Attributes & short-circuits
 
@@ -493,10 +493,11 @@ The scheduler tracks every source's liveness but says nothing unless you wire a 
 
 ### Disk-cache warming (off by default)
 
-The same switch as for parallel lookups (see **Spinning-disk deployments** above), `IP_RADAR_DISK_CACHE_TIER`, also turns on warming of the v4 databases: after startup, after each source rebuild, and on a timer (`IP_RADAR_WARM_INTERVAL_H`, hours, default 2), the app reads them fully via O_DIRECT so the hot data stays pinned in the cache layer. On any other machine leave it off — it changes nothing when disabled (no thread, no reads, no hooks).
+The same switch as for parallel lookups (see **Spinning-disk deployments** above), `IP_RADAR_DISK_CACHE_TIER`, also turns on warming of the v4 databases: after startup (when sources need refreshing it first waits for the refresh to settle, at most `IP_RADAR_WARM_STARTUP_WAIT_MAX_S` seconds, default 180; set 0 = don't wait), after each source rebuild, and on a timer (`IP_RADAR_WARM_INTERVAL_H`, hours, default 2), the app reads them fully via O_DIRECT so the hot data stays pinned in the cache layer. On any other machine leave it off — it changes nothing when disabled (no thread, no reads, no hooks).
 
 - **Should you enable it?** Same decision as for parallel lookups: run `docker compose exec ipradar python -m ipdb._disk_tier` (reads 32 random blocks twice and prints a recommendation).
 - **How to measure it?** Each round logs one INFO line like `ssd-cache warm: 70 files, 1793 MiB in 25.0 s (72 MiB/s)` — watch the MiB/s and the wall time per round.
+- **The first round after a deploy, in log order**: first `ssd-cache warm thread started`; when a startup refresh is running there's an extra line `startup round waiting for startup refresh (max 180.0 s)`; before reading you get `startup round starting after N s (refresh busy=False)` — `False` means the refresh had settled before the read, `True` means the cap elapsed with the refresh still running (that line is a WARNING: the full read contends with the refresh for disk, queries may slow down). The seconds from `thread started` to the round-complete line are the cold window.
 
 ### Rebuild IO priority (best-effort lowest)
 

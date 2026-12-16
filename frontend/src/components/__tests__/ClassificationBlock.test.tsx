@@ -163,3 +163,32 @@ describe("ClassificationBlock", () => {
     expect(screen.queryByRole("button", { name: "unknown" })).not.toBeInTheDocument();
   });
 });
+
+// ── #1059:同发布者归并小字 ──────────────────────────────────────
+
+describe("ClassificationBlock same-publisher line (#1059)", () => {
+  const caMerged: ClassificationAssessment = {
+    ...ca,
+    sources: [],
+    same_publisher: [{ publisher: "abuse.ch", sources: ["threatfox", "urlhaus"] }],
+  };
+
+  it("renders one same-publisher line per merged publisher", () => {
+    renderWithI18n(<ClassificationBlock type="c2_server" ca={caMerged} />);
+    expect(screen.getByText(
+      /threatfox, urlhaus are published by abuse\.ch and count as one witness/,
+    )).toBeInTheDocument();
+  });
+
+  it("renders no same-publisher line without the key", () => {
+    renderWithI18n(<ClassificationBlock type="c2_server" ca={ca} />);
+    expect(screen.queryByText(/count as one witness/)).not.toBeInTheDocument();
+    renderWithI18n(
+      <ClassificationBlock
+        type="c2_server"
+        ca={{ ...ca, same_publisher: [] }}
+      />,
+    );
+    expect(screen.queryByText(/count as one witness/)).not.toBeInTheDocument();
+  });
+});
