@@ -213,21 +213,43 @@ const { retentionLagReading } = await import(
 const H = 3600 * 1000;
 const iso = (msAgo) => new Date(Date.now() - msAgo).toISOString().replace(/\.\d+Z$/, "Z");
 
+// #1193 终审 P2:提前返回统一形状(带 sources/oldest_at,下游不用 rl?.over_24h);
+const NO_LAG = { file_present: false, sources: [], over_24h: [], oldest_at: null };
+
 test("retentionLagReading(#1046 H5):盘上无 _lag.json → file_present:false、PROBE 照常绿面", () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ret-lag-"));
   try {
-    assert.deepEqual(retentionLagReading(tmp), { file_present: false, over_24h: [] },
+    // #1193 终审 P2:文件缺/解不开/顶层不是对象的返回形状与正常态同形
+    // (sources/oldest_at 恒在,下游不用 optional chaining)
+    assert.deepEqual(retentionLagReading(tmp), NO_LAG,
       "文件缺是正常态(最后一个落后源恢复后 clear_lag 删文件)");
-    assert.deepEqual(retentionLagReading(undefined), { file_present: false, over_24h: [] },
+    assert.deepEqual(retentionLagReading(undefined), NO_LAG,
       "OPS_DATA_DIR 未设 = 数据目录未知,同无登记(不抛)");
     fs.mkdirSync(path.join(tmp, "hash-retention"));
     fs.writeFileSync(path.join(tmp, "hash-retention", "_lag.json"), "not-json{");
-    assert.deepEqual(retentionLagReading(tmp), { file_present: false, over_24h: [] },
+    assert.deepEqual(retentionLagReading(tmp), NO_LAG,
       "解不开 = 无落后登记(不炸 PROBE)");
     fs.writeFileSync(path.join(tmp, "hash-retention", "_lag.json"), JSON.stringify([1, 2]));
-    assert.deepEqual(retentionLagReading(tmp), { file_present: false, over_24h: [] },
+    assert.deepEqual(retentionLagReading(tmp), NO_LAG,
       "顶层不是对象 = 无落后登记");
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+
+test("retentionLagReading(#1193 终审 P2):读文件异常(权限错)→ read_error:true,不与正常态同形", () => {
+  // 按「无证据即无话」:权限错至少在返回里带一个 read_error,别把
+  // 「读不了」伪装成「没有登记」。仅 readFileSync 的异常计 read_error;
+  // JSON 解不开/顶层不是对象仍是「无登记」(内容坏 ≠ 读不了)。
+  if (process.platform === "win32") return; // chmod 000 在 Windows 不拦读
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ret-lag-"));
+  try {
+    fs.mkdirSync(path.join(tmp, "hash-retention"));
+    const p = path.join(tmp, "hash-retention", "_lag.json");
+    fs.writeFileSync(p, "{}");
+    fs.chmodSync(p, 0o000);
+    const r = retentionLagReading(tmp);
+    assert.equal(r.read_error, true, "权限错必须带 read_error,不许伪装成无登记");
+    assert.equal(r.file_present, false);
+  } finally { fs.chmodSync(path.join(tmp, "hash-retention", "_lag.json"), 0o644); fs.rmSync(tmp, { recursive: true, force: true }); }
 });
 
 test("retentionLagReading(#1046 H5):登记 25 小时前 → over_24h 含它(报告行由 round-report.test 钉)", () => {
