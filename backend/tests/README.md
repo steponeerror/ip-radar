@@ -31,7 +31,7 @@ core 里多个测试文件在同一条 Python 进程里前后脚跑:注册表、
 > 不指望别的测试文件先替自己建好状态;自己要的状态自己建。
 > (Build your own state; never assume another test file already set it up.)
 
-- 正例:`backend/tests/conftest.py:96` 的 `tiny_db` 夹具——要库就在
+- 正例:`backend/tests/conftest.py` 的 `tiny_db` 夹具——要库就在
   `tmp_path` 里自己 rebuild 一个最小 LMDB,并经正门 `install_sources` 装上。
 - 反例(案底):`backend/tests/core/test_main_routes.py:63` 的 `setup_class`
   旧写法在装配期裸 `load_db()`,吃的是「环境碰巧是什么」;#604 的偶红
@@ -65,7 +65,7 @@ core 里多个测试文件在同一条 Python 进程里前后脚跑:注册表、
 > `IP_RADAR_DATA_DIR`, and a session-wide inventory check fails the run
 > if the real dir changes.)
 
-- 正例:`backend/tests/conftest.py:96-110`(`tiny_db` 显式把
+- 正例:`backend/tests/conftest.py` 的 `tiny_db`(显式把
   `IP_RADAR_DATA_DIR` setenv 到 `tmp_path`);确需真数据的用例先例是
   `tests/core/test_eval_cli_json.py:63`(`:69` 读显式声明的数据目录,
   `:105-108` 同一判据做 skip)。
