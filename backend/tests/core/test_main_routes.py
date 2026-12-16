@@ -998,8 +998,8 @@ def test_upload_csv_line_with_nul_counts_invalid():
 
 def test_upload_csv_field_over_131072_returns_400():
     """#1175 红绿:单个 CSV 字段超过标准库字段上限(131072 字符)时
-    csv.reader 抛 csv.Error,修复前匿名上传接口 500;修复后回 400
-    并说明「CSV 单个字段超过 131072 字符」。"""
+    csv.reader 抛 csv.Error,修复前匿名上传接口 500;修复后回 400,
+    文案是不带具体原因的通用说法(修批 P2)。"""
     client = _client_ready()
     body = ("a" * 140000 + ",x\n8.8.8.8\n").encode()
     resp = client.post("/api/upload/stream",
