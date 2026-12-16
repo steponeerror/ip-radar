@@ -1,7 +1,8 @@
 // add-lift.test.mjs — 手动加源 lift 工具链纯函数面 + CLI 用法面(#375 封存件;lift 测试自
 // fleet.test.mjs 逐字节迁移,驱动器单测——队列轮询/完成判据/状态机/CLI 空转/lark 稿——随
 // run-fleet.mjs 退役删除)。
-// 覆盖:lift 文本变换(文档三件计数钉/手册附录源表行/rrsi 劈分钉/critic 针数钉/发现冒烟计数钉/
+// 覆盖:lift 文本变换(手册附录源表行/rrsi 劈分钉/critic 针数钉/发现冒烟计数钉/计数同步单源化(#1075
+// 步骤 6:bump* 退役,计数走 scripts/check_source_counts.py --fix)/
 // roster 快照行幂等)——全部「恰一命中」fail-closed;变换同时拿真仓件做只读回归钉(钉面漂移=
 // 先红在此,不是真跑轮时)。#437 两条:①钉注同步保留原出处注、只追加「<日期> 再冻结」;②lift 是
 // 手动流程(#375 起 fleet 驱动器退役),模板措辞不写退役词与「自动 lift」——纯函数面钉输出,
@@ -12,9 +13,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import {
-  bumpReadmeCount, bumpReadmeZhCount, bumpManualCounts, bumpManualImageAlt, bumpManualZhCounts,
   insertSourceRow, syncRrsiSplitPins, syncRrsiDomainPin, bumpDiscoverySmokePin, insertSnapshotRow,
   changelogEntries, composePrBody, roundStemOf, setFrozenFlag,
   countManifestLines, bumpEfuBaseline, FEEDS_MANIFEST,
@@ -26,19 +26,73 @@ const HERE = import.meta.dirname;
 const REPO = path.resolve(HERE, "..", "..", "..");
 const read = (p) => fs.readFileSync(path.join(REPO, p), "utf8");
 
-// ── lift 文本变换:合成面 ──
-test("bump* 计数钉:四文档六面 +1(keyless 条件面);漂移=红", () => {
-  assert.equal(bumpReadmeCount("**Pull 63 public sources into your own box.**"), "**Pull 64 public sources into your own box.**");
-  assert.equal(bumpReadmeZhCount("把 60 个公开情报源搬回家:查任何 IP"), "把 61 个公开情报源搬回家:查任何 IP");
-  const manual = "On first start it downloads and builds every keyless feed (56 of the 63 sources) into millions of records.";
-  assert.equal(bumpManualCounts(manual, { keyless: true }), "On first start it downloads and builds every keyless feed (57 of the 64 sources) into millions of records.");
-  assert.equal(bumpManualCounts(manual, { keyless: false }), "On first start it downloads and builds every keyless feed (56 of the 64 sources) into millions of records.");
-  assert.equal(bumpManualImageAlt("![tab: 64 sources (63 public + 1 private honeypot), health]"), "![tab: 65 sources (64 public + 1 private honeypot), health]");
-  const zhManual = "首次启动会把全部无 key 源（60 个源中的 53 个）下载。\n![Sources tab:61 源（60 公开 + 1 私有蜜罐）、健康]";
-  const bumped = bumpManualZhCounts(zhManual, { keyless: true });
-  assert.ok(bumped.includes("（61 个源中的 54 个）"));
-  assert.ok(bumped.includes("62 源（61 公开 + 1 私有蜜罐）"), "frost 面全角括号形(e6e2ac96)后钉随全角");
-  assert.throws(() => bumpReadmeCount("无钉面文本"), /钉面漂移.*期望恰 1/);
+// ── #1075 步骤 6:计数同步单源化——bump* 五函数退役,计数改走 scripts/check_source_counts.py --fix
+//    (读数口径单源;lift 第 3 步顺序=先插手册源表行再跑 --fix,否则「源表名单与登记表不符」红)──
+const DOC_FILES_FIXTURE = [
+  "README.md", "README.zh-CN.md", "doc/MANUAL.md", "doc/MANUAL.zh-CN.md", "doc/CONTEXT.md", "doc/GLOSSARY.md",
+  "assets/social-preview.svg", "assets/diagrams/pipeline.svg", "assets/diagrams/pipeline.zh-CN.svg",
+  "integrations/wazuh/README.md", "integrations/wazuh/custom-ipradar", "scripts/fail2ban/ipradar.conf",
+];
+
+test("计数同步单源化(#1075 步骤 6):bump* 五函数退役;runLift 第 3 步改走 check_source_counts.py --fix(先插源表行后 --fix)", () => {
+  const src = read("ops/agent-v2/add-lift.mjs");
+  for (const fn of ["bumpReadmeCount", "bumpReadmeZhCount", "bumpManualCounts", "bumpManualImageAlt", "bumpManualZhCounts"])
+    assert.ok(!src.includes(`function ${fn}`), `${fn} 应已退役`);
+  assert.ok(src.includes("check_source_counts.py"), "runLift 第 3 步应调计数脚本");
+  assert.ok(src.indexOf('edit("doc/MANUAL.md"') < src.indexOf('check_source_counts.py"), "--fix"'), "先插源表行后跑 --fix(顺序单源;锚第 3 步 exec 行,绕开头注提及)");
+});
+
+test("check_source_counts.py --fix(#1075 步骤 6):临时仓树加假源类,先补手册源表行再 --fix,四文档计数被改对", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "counts-fix-"));
+  try {
+    fs.mkdirSync(path.join(root, "backend", "ipdb"), { recursive: true });
+    fs.cpSync(path.join(REPO, "backend", "ipdb", "_sources"), path.join(root, "backend", "ipdb", "_sources"), { recursive: true });
+    fs.cpSync(path.join(REPO, "backend", "ipdb", "_tokens.py"), path.join(root, "backend", "ipdb", "_tokens.py"));
+    for (const rel of DOC_FILES_FIXTURE) {
+      const dst = path.join(root, rel);
+      fs.mkdirSync(path.dirname(dst), { recursive: true });
+      fs.cpSync(path.join(REPO, rel), dst);
+    }
+    fs.writeFileSync(path.join(root, "backend", "ipdb", "_sources", "zz_fake_test_src.py"),
+      'class ZzFakeTestSrc:\n    name = "zz_fake_test_src"\n    fields = ["ip"]\n    category = "threat"\n');
+    const before = Object.fromEntries(["README.md", "README.zh-CN.md", "doc/MANUAL.md", "doc/MANUAL.zh-CN.md", "doc/GLOSSARY.md"]
+      .map((r) => [r, fs.readFileSync(path.join(root, r), "utf8")]));
+    // lift 第 3 步顺序:先插手册源表行(计数脚本核「源表名单与登记表一致」,缺行=红)
+    const row = "| zz_fake_test_src | [f](u) | fixture | |";
+    for (const [rel, sections] of [["doc/MANUAL.md", MANUAL_SOURCE_SECTION_OF], ["doc/MANUAL.zh-CN.md", MANUAL_SOURCE_ZH_SECTION_OF]])
+      fs.writeFileSync(path.join(root, rel), insertSourceRow(before[rel], sections.threat, row));
+    // 非登记槽位的行文/图字计数(通扫腿管,--fix 不碰):lift 里仍是人手,夹具里照真实加源样
+    // 预先 +1,让 --fix 一次跑绿(行文残留旧数时 --fix 退出 1 开「人手」清单,fail-closed)。
+    const proseFix = (rel, pairs) => {
+      let t = fs.readFileSync(path.join(root, rel), "utf8");
+      for (const [a, b] of pairs) t = t.replaceAll(a, b);
+      fs.writeFileSync(path.join(root, rel), t);
+    };
+    proseFix("README.md", [["keeps its 77 sources alive", "keeps its 78 sources alive"], ["ingest: 77 public sources", "ingest: 78 public sources"]]);
+    proseFix("README.zh-CN.md", [["让这 77 个源一直可用", "让这 78 个源一直可用"]]);
+    proseFix("assets/diagrams/pipeline.svg", [["77 public sources", "78 public sources"]]);
+    proseFix("assets/diagrams/pipeline.zh-CN.svg", [["77 个", "78 个"]]);
+    const runFix = () => spawnSync("python3", [path.join(REPO, "scripts", "check_source_counts.py"), "--fix", "--root", root],
+      { encoding: "utf8", timeout: 120_000, maxBuffer: 32 * 1024 * 1024 });
+    const r = runFix();
+    assert.equal(r.status, 0, `--fix 红(尾 40 行):\n${String((r.stdout ?? "") + (r.stderr ?? "")).split("\n").slice(-40).join("\n")}`);
+    const after = (rel) => fs.readFileSync(path.join(root, rel), "utf8");
+    const m0 = before["README.md"].match(/Pull (\d+) public sources/);
+    assert.ok(after("README.md").includes(`Pull ${Number(m0[1]) + 1} public sources`), "README 源数 +1");
+    const z0 = before["README.zh-CN.md"].match(/把 (\d+) 个公开情报源搬回家/);
+    assert.ok(after("README.zh-CN.md").includes(`把 ${Number(z0[1]) + 1} 个公开情报源搬回家`), "README.zh 源数 +1");
+    const k0 = before["doc/MANUAL.md"].match(/keyless feed \((\d+) of the (\d+) sources\)/);
+    assert.ok(after("doc/MANUAL.md").includes(`(${Number(k0[1]) + 1} of the ${Number(k0[2]) + 1} sources)`), "MANUAL 首启计数 +1/+1(假源 keyless)");
+    const k1 = before["doc/MANUAL.zh-CN.md"].match(/（(\d+) 个源中的 (\d+) 个）/);
+    assert.ok(after("doc/MANUAL.zh-CN.md").includes(`（${Number(k1[1]) + 1} 个源中的 ${Number(k1[2]) + 1} 个）`), "MANUAL.zh 首启计数 +1/+1");
+    assert.notEqual(after("doc/GLOSSARY.md"), before["doc/GLOSSARY.md"], "GLOSSARY 计数面被改");
+    // 幂等:--fix 是「改到派生值」不是「+1」,重跑不改字
+    const snapshot = ["README.md", "README.zh-CN.md", "doc/MANUAL.md", "doc/MANUAL.zh-CN.md", "doc/GLOSSARY.md"].map(after);
+    assert.equal(runFix().status, 0, "重跑仍绿");
+    assert.deepEqual(["README.md", "README.zh-CN.md", "doc/MANUAL.md", "doc/MANUAL.zh-CN.md", "doc/GLOSSARY.md"].map(after), snapshot, "重跑零改字");
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test("insertSourceRow:节内表尾插行;节缺席/无表=红", () => {
@@ -208,12 +262,7 @@ test("roundStemOf 真轮工件只读回归:2026-11-20-2210-add 的 a3-implement.
 });
 
 // ── lift 文本变换:真仓件只读回归钉(钉面漂移先红在此,非真跑轮时)──
-test("真仓件钉面:六计数面+劈分八钉+critic 针+冒烟计数,全部恰一命中可变换(只读)", () => {
-  assert.match(bumpReadmeCount(read("README.md")), /Pull \d+ public sources/);
-  bumpReadmeZhCount(read("README.zh-CN.md"));
-  bumpManualCounts(read("doc/MANUAL.md"), { keyless: true });
-  bumpManualImageAlt(read("doc/MANUAL.md"));
-  bumpManualZhCounts(read("doc/MANUAL.zh-CN.md"), { keyless: true });
+test("真仓件钉面:劈分八钉+critic 针+冒烟计数,全部恰一命中可变换(只读)", () => {
   const splitMeta = JSON.parse(read("ops/agent-v2/bench/rrsi-domain/data/split.jsonl").split("\n")[0]);
   syncRrsiSplitPins(read("ops/agent-v2/tests/rrsi-split.test.mjs"), { evolve: splitMeta.evolve, heldout: splitMeta.heldout, total: splitMeta.total, rosterTotal: splitMeta.rosterTotal, exempt: splitMeta.exemptTotal, tag: "test" });
   syncRrsiDomainPin(read("ops/agent-v2/tests/rrsi-domain.test.mjs"), { total: splitMeta.total, tag: "test" });

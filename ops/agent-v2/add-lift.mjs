@@ -4,8 +4,9 @@
 //
 // 语义(用户裁决 2026-11-21 #375:自动化件移出仓;Q4 手动流程保留 runLift+三门):
 //   lift(全在沙箱分支上,一次 commit):
-//      文档三件(README 源数+1 双语、MANUAL 计数+附录源表行 双语、CHANGELOG feed-add 条目,
-//      数据取轮 a2-dossier.json)→ 基准重冻(11-18 判例 b9f9dc19 正路:gen-universe.mjs
+//      文档计数与源表(#1075 步骤 6 起单源化:MANUAL 附录源表行双语 + scripts/check_source_counts.py
+//      --fix 全仓计数同步(原四个 bump* +1 退役),残留行文/图字计数红时开人手清单;CHANGELOG
+//      feed-add 条目,数据取轮 a2-dossier.json)→ 基准重冻(11-18 判例 b9f9dc19 正路:gen-universe.mjs
 //      与 rrsi gen-split.mjs 解冻→重生成→复冻,种子不变;测试钉同步)→ 基准说明纯数字同步
 //      (#440 4b:gen-split 缺省席位/用法文案 + rrsi.json _doc 首句题数;人工项=首句之后
 //      粒度/理由句与核对日期,见提醒日志)→ roster 钉同步
@@ -44,29 +45,6 @@ const sub1 = (text, re, build, what) => {
   if (hits.length !== 1) throw new Error(`钉面漂移:${what} 期望恰 1 处命中,实 ${hits.length}(frost 面改版须同步本变换)`);
   return String(text).replace(g, (...a) => build(...a));
 };
-
-export function bumpReadmeCount(text) {
-  return sub1(text, /(Pull )(\d+)( public sources)/, (m, a, n, b) => `${a}${Number(n) + 1}${b}`, "README 源数口径行");
-}
-export function bumpReadmeZhCount(text) {
-  return sub1(text, /(把 )(\d+)( 个公开情报源搬回家)/, (m, a, n, b) => `${a}${Number(n) + 1}${b}`, "README.zh 源数口径行");
-}
-export function bumpManualCounts(text, { keyless }) {
-  return sub1(text, /(keyless feed \()(\d+)( of the )(\d+)( sources\))/,
-    (m, a, n1, b, n2, c) => `${a}${Number(n1) + (keyless ? 1 : 0)}${b}${Number(n2) + 1}${c}`, "MANUAL 首启计数");
-}
-export function bumpManualImageAlt(text) {
-  return sub1(text, /(\d+)( sources \()(\d+)( public \+ 1 private honeypot\))/,
-    (m, n1, a, n2, b) => `${Number(n1) + 1}${a}${Number(n2) + 1}${b}`, "MANUAL 截图 alt 计数");
-}
-export function bumpManualZhCounts(text, { keyless }) {
-  const t = sub1(text, /(（)(\d+)( 个源中的 )(\d+)( 个）)/,
-    (m, a, n1, b, n2, c) => `${a}${Number(n1) + 1}${b}${Number(n2) + (keyless ? 1 : 0)}${c}`, "MANUAL.zh 首启计数");
-  return sub1(t, /(\d+)( 源（)(\d+)( 公开 \+ 1 私有蜜罐）)/,
-    // 括号全角:frost 面改版(e6e2ac96 文档同步)把 MANUAL.zh-CN 截图 alt 的计数括号从
-    // 半角「源(70 公开 + 1 私有蜜罐)」改成全角「源（70 公开 + 1 私有蜜罐）」,钉随全角
-    (m, n1, a, n2, b) => `${Number(n1) + 1}${a}${Number(n2) + 1}${b}`, "MANUAL.zh 截图 alt 计数");
-}
 
 // 手册附录源表行(2026-12-07 README 重构前在两份 README「数据源与致谢」节):插进 category 对应
 // 的三级节表尾(节内最后一行 | 行之后;节缺席=红)
@@ -404,10 +382,8 @@ export async function runLift({ sandbox, roundDir, fleetRoot, devRoot, python, s
     { cwd: path.join(sandbox, "backend"), timeout: 60_000, maxBuffer: 1024 * 1024 })).stdout);
   if (meta.category == null || meta.reliability == null)
     throw new LiftError("roster-diff", `新源 ${stem} 缺 category/reliability 声明(SOURCE_CATEGORIES/SOURCE_RELIABILITY)`);
-  const keyed = JSON.parse(fs.readFileSync(path.join(sandbox, "ops", "agent-v2", "bench", "add-domain", "keyless-rules.json"), "utf8"))
-    .keyless.some((e) => e.name === stem);
   // 2b. 探测清单预检(#456):新源必须已在 ops/pipeline-core/feeds.txt 或测试文件的豁免表里。放在动任何文件
-  //     之前——红时沙箱原样未动,补好清单行重跑本脚本即可(第 3 步起不可重跑:计数钉会再加一次)。
+  //     之前——红时沙箱原样未动,补好清单行重跑本脚本即可(第 3 步起不可重跑:CHANGELOG 条目会再插一次)。
   //     不造清单行:交接单 dossier.url 不一定是真实数据端点(确认页/列表页),多端点源要人选代表。
   try {
     await exec(python, ["-m", "pytest", "tests/source_infra/test_feeds_manifest_sync.py", "-q", "-p", "no:cacheprovider"],
@@ -417,7 +393,13 @@ export async function runLift({ sandbox, roundDir, fleetRoot, devRoot, python, s
       + `真实数据端点,在清单加一行「<URL> # ${stem}」(匿名探不到就在 backend/tests/source_infra/test_feeds_manifest_sync.py 的豁免表登记并写原因),`
       + `然后重跑 add-lift。检查尾 30 行:\n${tailOf(`${e.stdout ?? ""}\n${e.stderr ?? ""}`, 30)}`);
   }
-  // 3. 文档三件
+  // 3. 文档计数与源表(#1075 步骤 6:计数同步单源化——原四个 bump* +1 函数退役,改调
+  //    scripts/check_source_counts.py --fix(读数口径单源,顺带把替代文字/GLOSSARY/social-preview/
+  //    wazuh/fail2ban 这些以前靠人手的十来处一起改)。顺序=先插手册附录源表行再跑 --fix:
+  //    计数脚本核「源表名单与登记表一致」,缺行时 --fix 直接红;--fix 幂等(改到派生值,非 +1)。
+  //    --fix 红时开「人手」清单退出 1(fail-closed):残留的是登记槽位之外的行文/图字计数
+  //    (README 行文句、两张示意图 <text>,后者 python3 scripts/render_readme_diagrams.mjs 重出)——
+  //    这类面 bump* 时代也是人手改;人改完后重跑本脚本,只有 CHANGELOG 条目会再插一次(见 2b 注)。
   const edit = (rel, fn, what) => {
     applyEdit(path.join(sandbox, rel), fn); // 落盘次序单源:fn 先算完才写,抛错=不写(applyEdit)
     log(`[lift] ${what}: ${rel}`);
@@ -425,10 +407,16 @@ export async function runLift({ sandbox, roundDir, fleetRoot, devRoot, python, s
   const contributes = clip(dossier.format, 90); // 只写格式,与其他行一致(#437:原来源尾注带退役词「fleet-lifted」,手动 lift 没有可写的来源标签)
   const provider = dossier.name;
   const row = `| ${stem} | [${provider}](${dossier.url}) | ${contributes} | |`;
-  edit("README.md", (t) => bumpReadmeCount(t), "README 源数");
-  edit("README.zh-CN.md", (t) => bumpReadmeZhCount(t), "README.zh 源数");
-  edit("doc/MANUAL.md", (t) => insertSourceRow(bumpManualImageAlt(bumpManualCounts(t, { keyless: !keyed })), MANUAL_SOURCE_SECTION_OF[added[0].category] ?? "Threat Reputation", row), "MANUAL 计数+附录源表行");
-  edit("doc/MANUAL.zh-CN.md", (t) => insertSourceRow(bumpManualZhCounts(t, { keyless: !keyed }), MANUAL_SOURCE_ZH_SECTION_OF[added[0].category] ?? "威胁信誉", row), "MANUAL.zh 计数+附录源表行");
+  edit("doc/MANUAL.md", (t) => insertSourceRow(t, MANUAL_SOURCE_SECTION_OF[added[0].category] ?? "Threat Reputation", row), "MANUAL 附录源表行");
+  edit("doc/MANUAL.zh-CN.md", (t) => insertSourceRow(t, MANUAL_SOURCE_ZH_SECTION_OF[added[0].category] ?? "威胁信誉", row), "MANUAL.zh 附录源表行");
+  try {
+    await exec(python, [path.join(sandbox, "scripts", "check_source_counts.py"), "--fix"],
+      { cwd: sandbox, timeout: 5 * 60_000, maxBuffer: 32 * 1024 * 1024 });
+    log(`[lift] 文档计数同步(scripts/check_source_counts.py --fix): 16 槽位单源`);
+  } catch (e) {
+    throw new LiftError("source-counts", `文档计数同步红(尾 40 行;残留=登记槽位外的行文/图字计数,人改后重跑本脚本,`
+      + `示意图字面量用 python3 scripts/render_readme_diagrams.mjs 重出):\n${tailOf(`${e.stdout ?? ""}\n${e.stderr ?? ""}`, 40)}`);
+  }
   const entries = changelogEntries({ source: stem, dossier, roundId, stats: { model_calls: stats9?.model_calls ?? 0, totalTokens: envelopeUsage(roundDir).totalTokens, cost: envelopeUsage(roundDir).cost, wall_s: stats9?.wall_s ?? 0 } });
   edit("doc/CHANGELOG.md", (t) => {
     const i = t.indexOf("### 新增 Added");
