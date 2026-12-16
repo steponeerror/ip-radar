@@ -76,9 +76,10 @@ jobs:
           fi
 
   frontend:
-    # 钉 24.04(#842 修批首跑实测):ubuntu-latest 已是 26.04,playwright 1.58.0
-    # 在 26.04 上连 chromium 下载都拒(「does not support chromium on
-    # ubuntu26.04-x64」);锁版不换,换 runner。
+    # 钉 24.04(#842 修批首跑实测):ubuntu-latest 已是 26.04,当时的浏览器
+    # 驱动在 26.04 上连 chromium 下载都拒(「does not support chromium on
+    # ubuntu26.04-x64」);锁版不换,换 runner(#1124 换 vibium 后 runner 仍留
+    # 24.04,不动已验证的底座)。
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     # #693:跑测试的 job 预置 IP_RADAR_E2E_NETWORK=1(pytest network 标记 /
@@ -107,24 +108,24 @@ jobs:
       # (6 IP 夹具、展开富证据行)+ 设置供应商页 × 深浅两套 × 1440/768 两档,
       # 1440 档另跑悬停探针、768 档另验判定格几何两条(单次调用,脚本内部跑完,
       # #859);可见文本叶子 WCAG 比值一律 ≥4.5:1,白名单仅纯分隔符,命中即红。
-      # playwright 由本步自装(pypi + chromium,首跑 ~1 分钟);脚本自身
-      # stdlib + playwright,零其它依赖。
+      # #1124 第二刀起:vibium 由本步自装(pypi + Chrome for Testing,首跑 ~1
+      # 分钟);脚本自身 stdlib + vibium(经 _browser.py 垫层),零其它依赖。
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      # #842 修批 P2-5:浏览器二进制缓存(pip 包本体很轻,chromium 下载占大头)
+      # #842 修批 P2-5 起:浏览器二进制缓存(pip 包本体很轻,CFT 下载占大头;
+      # #1124:vibium install 落 ~/.cache/vibium/chrome-for-testing/<版本>)
       - uses: actions/cache@v4
         with:
-          path: ~/.cache/ms-playwright
-          key: ms-playwright-${{ runner.os }}-1.58.0
+          path: ~/.cache/vibium
+          key: vibium-${{ runner.os }}-26.11.16
       - name: Contrast scan gate (#842) — visible text ≥ 4.5:1 in both themes
         run: |
-          # 修批 P2-5:pip 包钉版(本机验证过的 1.58.0),不钉则上游发版即漂
-          pip install playwright==1.58.0
-          # --with-deps 在 ubuntu26.04 runner 上不被 playwright 1.58 支持(首跑实测
-          # "does not support chromium on ubuntu26.04-x64");runner 镜像自带 chromium
-          # 所需系统库,只拉浏览器
-          playwright install chromium
+          # 修批 P2-5:pip 包钉版(本机验证过的 26.11.16),不钉则上游发版即漂
+          pip install vibium==26.11.16
+          # runner 镜像自带 chromium 所需系统库;vibium 只拉 Chrome for Testing
+          # (缓存命中时幂等快回)
+          vibium install
           python ../scripts/contrast_scan.py
       - uses: actions/upload-artifact@v4
         with:
