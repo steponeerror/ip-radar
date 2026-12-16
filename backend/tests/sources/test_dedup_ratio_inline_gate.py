@@ -21,10 +21,16 @@ import pytest
 lmdb = pytest.importorskip("lmdb")
 
 DEDUP_GATE = 0.9
-# 主库键数低于此值的纪元视为「测试样本纪元」(#999,2026-12-16 全量偶红
-# 根因:全量里某测试经注册表把 2-4 键小样本纪元写进真 backend/data,小样本
-# 载荷行行唯一,去重率/payloads 占比天然 ≈100%,撞穿两条门)。真实纪元最小
-# 也是十万键级,与测试样本差 5 个数量级,阈值极稳。
+# 主库键数低于此值的「字典化」纪元视为「测试样本纪元」(#999,2026-12-16
+# 全量偶红根因:全量里某测试经注册表把 2-4 键小样本纪元写进真 backend/data,
+# 小样本载荷行行唯一,去重率/payloads 占比天然 ≈100%,撞穿两条门)。
+# 实测键数(下限只为隔开测试样本,不追求五数量级余量):名单四源 netua
+# 187,120、stopforumspam 485,960、iptoasn 723,315(+v6 293,441)、ip2proxy
+# 3,183,085(文档仓 2026-11-29-lookup-parallel/658/fact-pack-seal-compact.md);
+# 去重率门实测 dshield v4 20 键、bruteforce_blocker 585 键、f3csystems
+# 2,827 键(658/704-pr3bprime/findings-impl.md)——前两个真纪元低于本阈值,
+# 故下限只对字典化纪元生效,内联纪元(比率为 None)照常进 inline_seen
+# (#999 评审裁决,钉:test_small_real_inline_epoch_is_still_counted)。
 MIN_MAIN_KEYS = 1000
 # 去重率过线的源必须开内联(行为绑定见 test_required_inline_sources_are_inline)。
 # 实测读数(2026-11-30 主检出真实纪元,dedup_table.py 同口径,真身见上):
@@ -94,10 +100,13 @@ def _epoch_ratio(data_dir: Path, ptr: Path) -> tuple[str, float | None, int]:
     try:
         env = lmdb.open(str(d), readonly=True, lock=False, subdir=True,
                         max_dbs=8)
-    except lmdb.Error:
-        # 全量下同进程里别的测试先打开过同一份 env 且未关,只读重开直接
-        # lmdb.Error "already open in this process"(#999 三连跑实测):
-        # 目录正被占用,按「无可算纪元」跳过(数据目录在变就跳过,工单原文)。
+    except lmdb.Error as e:
+        # 兜底只接「同进程重开」这一种(#999 评审 P1):全量下同进程里别的
+        # 测试先打开过同一份 env 且未关,只读重开直接 lmdb.Error "already
+        # open in this process"(三连跑实测)——目录正被占用,按「无可算
+        # 纪元」跳过。其余 lmdb.Error(坏盘/权限等真故障)原样抛出让门红。
+        if "already open in this process" not in str(e):
+            raise
         return _source_name(base.name), None, 0
     try:
         try:
@@ -126,13 +135,17 @@ def _gate_findings(data_dir: Path) -> tuple[list[str], list[str]]:
     for pattern in ("*.lmdb.ptr", "*.lmdb6.ptr", "*.v6.lmdb.ptr"):
         for ptr in sorted(data_dir.glob(pattern)):
             name, ratio, keys = _epoch_ratio(data_dir, ptr)
-            if keys < MIN_MAIN_KEYS:
-                continue                       # 空纪元或疑似测试样本纪元(#999):
-                                               # 键数太小,比率无意义且会撞穿门
             if ratio is None:
-                inline_seen.add(name)          # 已内联的纪元不参与过线判定
-            else:
-                ratios[name] = max(ratios.get(name, 0.0), ratio)
+                # 内联纪元(比率为 None)不设键数下限(#999 评审裁决):
+                # dshield 20 键 / bruteforce 585 键的真纪元也照常进
+                # inline_seen。keys<=0 = 指针/目录/打开失败或空纪元,不可量。
+                if keys > 0:
+                    inline_seen.add(name)
+                continue
+            if keys < MIN_MAIN_KEYS:
+                continue                       # 疑似测试样本的字典化纪元(#999):
+                                               # 键数太小,比率无意义且会撞穿门
+            ratios[name] = max(ratios.get(name, 0.0), ratio)
     seen_sources = set(ratios) | inline_seen
     offenders: list[str] = []
     over_gate: set[str] = set()
@@ -169,6 +182,10 @@ def test_tiny_test_sample_epochs_are_skipped(tmp_path):
     env.close()
     (tmp_path / "ip2proxy_px2.csv.lmdb.ptr").write_text("1\n")
 
+    # 2 键字典化纪元应视同「无可算纪元」,主用例的 skip 判据未跟上阈值。
+    assert _gate_findings_seen_empty(tmp_path), (
+        "小样本字典化纪元应视同「无可算纪元」,主用例的 skip 判据未跟上阈值")
+
     epoch6 = tmp_path / "firehol.lmdb.1"
     epoch6.mkdir()
     env6 = lmdb.open(str(epoch6), map_size=1 << 20, subdir=True)
@@ -182,8 +199,9 @@ def test_tiny_test_sample_epochs_are_skipped(tmp_path):
                              f"{MIN_MAIN_KEYS})被当成真纪元参与比值判定:"
                              f"{offenders}")
     assert stale == []
-    assert _gate_findings_seen_empty(tmp_path), (
-        "小样本纪元应视同「无可算纪元」,主用例的 skip 判据未跟上阈值")
+    # 内联纪元(#999 评审裁决)不设下限、照常计入 skip 判据:
+    assert not _gate_findings_seen_empty(tmp_path), (
+        "内联纪元不设键数下限,应照常计入(dshield 20 键真纪元同此)")
 
 
 def test_open_failure_epoch_is_skipped(tmp_path, monkeypatch):
@@ -202,6 +220,38 @@ def test_open_failure_epoch_is_skipped(tmp_path, monkeypatch):
     assert offenders == []
     assert stale == []
     assert _gate_findings_seen_empty(tmp_path)
+
+
+def test_small_real_inline_epoch_is_still_counted(tmp_path, monkeypatch):
+    """#999 评审裁决回归钉:键数下限只对字典化纪元生效——内联纪元
+    (比率为 None)照常进 inline_seen,不设下限。实测 dshield v4 真纪元
+    只有 20 键、bruteforce 585 键(658/704-pr3bprime/findings-impl.md),
+    旧写法(键数 < MIN_MAIN_KEYS 一律 continue)会把这两个真纪元也跳过,
+    名册过期判定失去盘上存量这层。这里 tmp 造 20 键内联 dshield 纪元并
+    临时登记进待裁册:被计入 → stale 应含 dshield。"""
+
+    import struct
+    import sys
+
+    from ipdb._registry import sources
+
+    monkeypatch.setattr(sys.modules[__name__], "PENDING_DECISION",
+                        {"dshield"})
+    base = {s.name: s for s in sources()}["dshield"]._lmdb_base.name
+    epoch = tmp_path / f"{base}.1"
+    epoch.mkdir()
+    env = lmdb.open(str(epoch), map_size=1 << 20, subdir=True)
+    with env.begin(write=True) as txn:
+        for i in range(20):
+            txn.put(struct.pack(">I", 0x0A000001 + i), b'[0,{"k":1}]')
+    env.close()
+    (tmp_path / f"{base}.ptr").write_text("1\n")
+
+    offenders, stale = _gate_findings(tmp_path)
+    assert offenders == []
+    assert stale == ["dshield"], (
+        "20 键内联纪元未进 inline_seen(键数下限误伤内联纪元,"
+        f"dshield 真纪元 20 键会被跳过):{stale}")
 
 
 def test_sources_above_dedup_gate_are_inline_or_exempt():
@@ -228,8 +278,11 @@ def _gate_findings_seen_empty(data_dir: Path) -> bool:
     同一遍 glob,只为 skip 文案准确;有纪元时不影响断言)。"""
     for pattern in ("*.lmdb.ptr", "*.lmdb6.ptr", "*.v6.lmdb.ptr"):
         for ptr in sorted(data_dir.glob(pattern)):
-            _, _, keys = _epoch_ratio(data_dir, ptr)
-            if keys >= MIN_MAIN_KEYS:          # 同 _gate_findings 下限(#999)
+            _, ratio, keys = _epoch_ratio(data_dir, ptr)
+            if ratio is None:
+                if keys > 0:                   # 内联纪元无下限(#999 评审裁决)
+                    return False
+            elif keys >= MIN_MAIN_KEYS:        # 同 _gate_findings 下限(#999)
                 return False
     return True
 

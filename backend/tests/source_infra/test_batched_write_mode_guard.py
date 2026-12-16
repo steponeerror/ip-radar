@@ -97,17 +97,74 @@ def test_tiny_test_sample_epochs_are_skipped(tmp_path) -> None:
     env.close()
     (tmp_path / f"{base_name}.ptr").write_text("1\n")
 
-    violations = _allowlist_ratio_violations(tmp_path)
+    violations, measured = _allowlist_ratio_violations(tmp_path)
     assert violations == [], ("小样本纪元(键数 < "
                               f"{MIN_MAIN_KEYS})被当成真纪元量占比:{violations}")
+    assert measured == 0
 
 
-def _allowlist_ratio_violations(data_dir: Path) -> list[str]:
+def test_corrupt_epoch_lmdb_error_propagates(tmp_path, monkeypatch):
+    """#999 评审 P1 回归钉:lmdb.Error 兜底只许接「同进程重开」这一种
+    ("already open in this process")。目录在但 data.mdb 不是 LMDB 文件
+    (MDB_INVALID)等真坏盘形态必须原样抛出让门红,不得按「无可算纪元」
+    静默跳过。monkeypatch 兜底同款异常类型、不同文本,兜底必须放行。"""
+
+    def _boom(*a, **k):
+        raise lmdb.Error("data.mdb is not an LMDB file")
+
+    base_name = {s.name: s for s in sources()}["ip2proxy"]._lmdb_base.name
+    (tmp_path / f"{base_name}.1").mkdir()          # 目录在,open 才会被走到
+    (tmp_path / f"{base_name}.ptr").write_text("1\n")
+    monkeypatch.setattr(lmdb, "open", _boom)
+    with pytest.raises(lmdb.Error):
+        _allowlist_ratio_violations(tmp_path)
+
+
+def test_tiny_inline_epoch_without_payloads_db_is_skipped(tmp_path):
+    """#999 评审 P2 回归钉:键数下限判断必须排在 open_db(「无 payloads
+    库」检查)之前——小样本纪元若以无 payloads 库(内联形态)落进真
+    目录,不得记「名单与数据漂移」违规。"""
+
+    import struct
+
+    base_name = {s.name: s for s in sources()}["ip2proxy"]._lmdb_base.name
+    epoch = tmp_path / f"{base_name}.1"
+    epoch.mkdir()
+    env = lmdb.open(str(epoch), map_size=1 << 20, subdir=True, max_dbs=8)
+    with env.begin(write=True) as txn:
+        for i in range(2):
+            txn.put(struct.pack(">I", 0x0A000001 + i), b'[0,{"k":1}]')
+    env.close()
+    (tmp_path / f"{base_name}.ptr").write_text("1\n")
+
+    violations, measured = _allowlist_ratio_violations(tmp_path)
+    assert violations == [], ("小样本纪元(键数 < "
+                              f"{MIN_MAIN_KEYS})在下限判断之前就被记了"
+                              f"「无 payloads 库」违规:{violations}")
+    assert measured == 0
+
+
+def test_zero_measured_epochs_is_reported_not_silent(tmp_path):
+    """#999 评审 P2 回归钉:一条纪元都没量到时,助手必须如实返回
+    measured = 0(主用例据此 pytest.skip 并写明原因),不再静默绿。
+    指针在、纪元目录不在 = 本地无现役纪元的形态。"""
+    base_name = {s.name: s for s in sources()}["ip2proxy"]._lmdb_base.name
+    (tmp_path / f"{base_name}.ptr").write_text("9\n")
+
+    violations, measured = _allowlist_ratio_violations(tmp_path)
+    assert violations == []
+    assert measured == 0
+
+
+def _allowlist_ratio_violations(data_dir: Path) -> tuple[list[str], int]:
     """规则③比值计算(从 test_allowlisted_dictionary_sources_payloads_
     ratio_within_budget 拆出,#999:小样本纪元回归钉要能对 tmp 目录单独
     断言)。名单成员的现役纪元 payloads 条数/主库键数 > 1% 即记一条;
-    键数 < MIN_MAIN_KEYS 的纪元视为疑似测试样本纪元,跳过不量(#999)。"""
+    键数 < MIN_MAIN_KEYS 的纪元视为疑似测试样本纪元,跳过不量(#999)。
+    返回 (violations, 实际量到的纪元数):measured == 0 时主用例
+    pytest.skip 并写明原因,不静默绿(#999 评审 P2)。"""
     violations: list[str] = []
+    measured = 0
     by_name = {src.name: src for src in sources()}
     for name in sorted(_BATCHED_DICTIONARY_ALLOWLIST):
         src = by_name.get(name)
@@ -125,13 +182,25 @@ def _allowlist_ratio_violations(data_dir: Path) -> list[str]:
             try:
                 env = lmdb.open(str(d), readonly=True, lock=False,
                                 subdir=True, max_dbs=8)
-            except lmdb.Error:
-                # 全量下同进程里别的测试先打开过同一份 env 且未关,只读重开
-                # 直接 lmdb.Error "already open in this process"(#999 三连跑
-                # 实测):目录正被占用,该族本轮跳过不量(数据目录在变就跳过,
-                # 工单原文)。
+            except lmdb.Error as e:
+                # 兜底只接「同进程重开」这一种(#999 评审 P1):全量下同进程
+                # 里别的测试先打开过同一份 env 且未关,只读重开直接
+                # lmdb.Error "already open in this process"(三连跑实测)——
+                # 目录正被占用,该族本轮跳过不量(数据目录在变就跳过,工单
+                # 原文)。其余 lmdb.Error(坏盘/权限等真故障)原样抛出让门红。
+                if "already open in this process" not in str(e):
+                    raise
                 continue
             try:
+                # 主库 entries 含 payloads 描述符键,减 1 即纯数据键数
+                # (与 tests/sources/test_dedup_ratio_inline_gate.py 同口径)。
+                keys = env.stat()["entries"] - 1
+                if keys < MIN_MAIN_KEYS:
+                    continue         # 空族(如 ip2proxy v6)或疑似测试样本
+                                     # 纪元(#999):键数太小不算比值;排在
+                                     # open_db 之前,小样本不得触发「无
+                                     # payloads 库」违规(#999 评审 P2)
+                measured += 1
                 try:
                     pay = env.open_db(b"payloads", create=False)
                 except lmdb.NotFoundError:
@@ -142,14 +211,8 @@ def _allowlist_ratio_violations(data_dir: Path) -> list[str]:
                     continue
                 with env.begin() as txn:
                     payloads_n = txn.stat(db=pay)["entries"]
-                # 主库 entries 含 payloads 描述符键,减 1 即纯数据键数
-                # (与 tests/sources/test_dedup_ratio_inline_gate.py 同口径)。
-                keys = env.stat()["entries"] - 1
             finally:
                 env.close()
-            if keys < MIN_MAIN_KEYS:
-                continue             # 空族(如 ip2proxy v6)或疑似测试样本
-                                     # 纪元(#999):键数太小不算比值
             ratio = payloads_n / keys
             if ratio > 0.01:
                 violations.append(
@@ -157,7 +220,7 @@ def _allowlist_ratio_violations(data_dir: Path) -> list[str]:
                     f"{ratio:.2%} (limit 1%) —— 膨胀复评线触发,"
                     f"重新量产物尺寸再决定去留(见 _sources/_base.py 名单注释)"
                 )
-    return violations
+    return violations, measured
 
 
 def test_allowlisted_dictionary_sources_payloads_ratio_within_budget() -> None:
@@ -174,5 +237,9 @@ def test_allowlisted_dictionary_sources_payloads_ratio_within_budget() -> None:
     if data_dir is None:
         pytest.skip("本地没有可算的真实纪元(backend/data 无 .ptr)——"
                     "payloads 占比无从量起,跳过")
-    violations = _allowlist_ratio_violations(data_dir)
+    violations, measured = _allowlist_ratio_violations(data_dir)
+    if measured == 0:
+        pytest.skip(f"主检出 {data_dir} 里名单成员的纪元一条都没量到"
+                    "(指针/纪元目录缺失,或全部被键数下限跳过)——"
+                    "payloads 占比无从量起,跳过(#999 评审:不静默绿)")
     assert not violations, "\n".join(violations)
