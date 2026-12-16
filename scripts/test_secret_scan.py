@@ -44,11 +44,12 @@ def _rule_cases():
         "github_token": _fake_github_token(),
         "github_fine_grained_pat": "github_pat_" + "aB3_" * 6,
         "slack_token": "xoxb-" + "9" * 12,
-        "private_key_block": "-----BEGIN RSA PRIVATE KEY-----",
+        # 假值运行时拼,文件里不出现完整真形状(本文件也在扫描范围内)
+        "private_key_block": "-----" + "BEGIN RSA PRIVATE KEY" + "-----",
         "sk_prefix_key": "sk-" + "x" * 24,
         "google_api_key": "AIza" + "q" * 35,
         "jwt": ".".join(["eyJ" + "e" * 12, "f" * 14, "g" * 8]),
-        "webhook_url": "https://hooks.slack.com/services/T0" + "1B/" + "Z" * 20,
+        "webhook_url": "https://" + "hooks.slack.com/services/T" + "01B/" + "Z" * 20,
         "telegram_bot_token": "123456789:" + "t" * 35,
         "zhipu_style_key": "a" * 32 + "." + "K" * 16,
         "env_secret_assignment": None,  # 单独处理:依赖 .env 文件名
