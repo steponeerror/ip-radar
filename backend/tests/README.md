@@ -59,8 +59,9 @@ core 里多个测试文件在同一条 Python 进程里前后脚跑:注册表、
 > 要数据目录的测试用 `tmp_path`。测试进程里 `IP_RADAR_DATA_DIR` 一律被
 > conftest 顶部覆盖为临时目录(#909/#1151;注册表路径在 ipdb 导入期冻结,
 > 兜底必须早于任何 ipdb import;显式 `IP_RADAR_ACCEPT_REAL_DATA=1` 才放行
-> 环境值并告警)。会话前后 conftest 还会清点比对真数据目录,任何测试写了
-> 它,当次会话以 ERROR 红并点名文件(#1151)。显式
+> 环境值并告警)。会话前后 conftest 还会清点比对被盯的真数据目录
+> (#1228 起,环境预设目录只在显式 `IP_RADAR_ACCEPT_REAL_DATA=1` 时被盯),
+> 任何测试写了它,当次会话以 ERROR 红并点名文件(#1151)。显式
 > `IP_RADAR_ACCEPT_REAL_DATA=1` 且数据目录指向真目录时,跑全量按设计必红
 > ——这正是清点比对要抓的行为,运行记录文件不在豁免之列。(Never write the real
 > `<backend>/data`: use `tmp_path`; the test process always gets a temp
@@ -83,7 +84,8 @@ core 里多个测试文件在同一条 Python 进程里前后脚跑:注册表、
   (#909);生产的「未设回落 `<backend>/data`」在测试进程里不可达。
 - `backend/tests/conftest.py` `_real_data_dir_inventory_check`(会话级
   autouse,#1151):会话开始(`pytest_sessionstart`)前后各清点一遍被盯
-  目录(环境预设的真目录、本检出 `<backend>/data`、#999 两条门向上找到
+  目录(显式 `IP_RADAR_ACCEPT_REAL_DATA=1` 时的环境预设目录、本检出
+  `<backend>/data`、#999 两条门向上找到
   的目录),有新增/删除/改动就红并点名文件;只跳过 `lock.mdb`(只读打开
   LMDB 也会新建它)。本机真服务在跑时也会红,红文里有分辨提示。
 - `backend/tests/conftest.py` `_default_data_dirs_off_real_checkout`
