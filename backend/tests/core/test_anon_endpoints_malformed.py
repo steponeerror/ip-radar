@@ -257,6 +257,12 @@ def test_get_endpoints_malformed_query(anon_client, error_log_line,
 @pytest.mark.parametrize("input_class,path", PATH_GARBAGE)
 def test_path_ip_endpoints_malformed_path(anon_client, error_log_line,
                                           ep, input_class, path):
-    target = ep.replace("{ip}", path.split("/api/lookup/", 1)[1])
+    ip_segment = path.split("/api/lookup/", 1)[1]
+    if ep.endswith("/stix"):
+        # cidr 的字面 / 会拼出 /8.8.8.0/24/stix,多一段路由匹配不上、回
+        # 框架 404,处理函数没跑(评审 #1189 P2-3 空转格);stix 格统一
+        # 走编码过的 %2F,请求真能进处理函数。
+        ip_segment = ip_segment.replace("/", "%2F")
+    target = ep.replace("{ip}", ip_segment)
     r = anon_client.get(target)
     _expect_ok(ep, input_class, r, error_log_line.get("first"))
