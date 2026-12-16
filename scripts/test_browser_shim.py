@@ -768,6 +768,8 @@ def _obscured_element(env, hits, raise_on_first=True):
     class RescuePage(FakePage):
         def evaluate(self, expr, **kw):
             fp.evals.append(expr)
+            if "scrollIntoView" in expr:
+                return None
             if "elementFromPoint" in expr:
                 return hits.pop(0) if hits else False
             if "clientHeight" in expr:
@@ -799,19 +801,42 @@ def test_element_hover_obscured_rescues_scroll_then_retries(env):
 
 
 def test_element_hover_obscured_fastcheck_fails_without_vib_hover(env):
-    # #1235:快检两次都判遮挡(纠正滚动后仍遮挡)→ 直接抛与旧路径同类型
-    # 同文案的 TimeoutError,且一次 vib hover 都不调(省掉 2×3s 白烧)。
+    # #1235:快检三次都判遮挡(纠正滚动、scrollIntoView 后仍遮挡)→ 直接抛
+    # 与旧路径同类型同文案的 TimeoutError,且一次 vib hover 都不调。
     fp, browser, launcher = env
     TE = _browser._vibium.TimeoutError
-    el, _ = _obscured_element(env, [True, True])
+    expected = ("timeout after 3s: receivesEvents check failed "
+                "— element is obscured")
+    el, _ = _obscured_element(env, [True, True, True])
     with sync_playwright() as p:
         b = p.chromium.launch()
         page = b.new_page()
-        with pytest.raises(TE, match="element is obscured"):
+        with pytest.raises(TE) as excinfo:
             page.locator("#btn").first.hover(timeout=3000)
+    assert str(excinfo.value) == expected  # 全串相等,真钉「同文案」
     assert el.hover_calls == 0
-    # 走了纠正滚动(快检→scrollTo→快检各一次 evaluate)
+    # 走了纠正滚动与 scrollIntoView 复检(各一次 evaluate)
     assert "(() => scrollTo(0, 1107))()" in fp.evals
+    assert any("scrollIntoView" in e for e in fp.evals)
+    # P2-2 的 sel/sel_idx 参数断言在假件层观察不到:垫层 Page.evaluate
+    # 自己消费 sel/sel_idx(解析出元素再调底层假件,kw 到假件时为空)。
+    # 三次快检 evaluate 端到端走通本身就是定位参数有效的行为证据;
+    # 参数若漏传,垫层 Page.evaluate 直接 TypeError,本用例即红。
+
+
+def test_element_hover_obscured_scrollintoview_rescues(env):
+    # #1241 评审 P1-1(FP=2 实证):嵌套滚动容器里页级 scrollTo 拉不动
+    # 内层容器,scrollIntoView 滚全祖先滚动链后复检不遮挡 → vib hover
+    # 成功,不再被静默计成 hidden。
+    fp, browser, launcher = env
+    el, _ = _obscured_element(env, [True, True, False], raise_on_first=False)
+    with sync_playwright() as p:
+        b = p.chromium.launch()
+        page = b.new_page()
+        page.locator("#btn").first.hover(timeout=3000)
+    assert el.hover_calls == 1
+    assert "(() => scrollTo(0, 1107))()" in fp.evals
+    assert any("scrollIntoView" in e for e in fp.evals)
 
 
 def test_element_hover_obscured_rescued_by_fastcheck_then_hover_succeeds(env):

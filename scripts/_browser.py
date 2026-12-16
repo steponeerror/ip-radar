@@ -178,7 +178,7 @@ class Element:
             cx = bb.x + bb.width / 2
             cy = bb.y + bb.height / 2
             js = (f"el => {{ const hit = document.elementFromPoint({cx}, {cy});"
-                  " return !hit || !(hit === el || el.contains(hit)); }")
+                  " return hit ? !(hit === el || el.contains(hit)) : false; }")
             return bool(self._page.evaluate(js, sel=self._css_sel,
                                             sel_idx=self._css_idx))
         except Exception:
@@ -209,9 +209,19 @@ class Element:
         if self._hover_obscured_fastcheck():
             self._hover_rescue_scroll()
             if self._hover_obscured_fastcheck():
-                raise _vibium.TimeoutError(
-                    "timeout after 3s: receivesEvents check failed "
-                    "— element is obscured")
+                # 嵌套滚动容器(#1241 评审 P1-1,FP=2 实证):页级 scrollTo
+                # 拉不动内层 overflow-auto 容器,而 vib hover 动作前会自己
+                # scrollIntoView。这里用它滚全祖先滚动链后复检一次,仍遮挡
+                # 才抛;scrollIntoView 只走元素定位管线,不调 vib hover。
+                self._page.evaluate(
+                    "el => el.scrollIntoView({block: 'center'})",
+                    sel=self._css_sel, sel_idx=self._css_idx)
+                if self._hover_obscured_fastcheck():
+                    # 文案里「3s」只在 timeout=3000 时逐字一致(P2-3);
+                    # 现有调用方只按类型 catch。
+                    raise _vibium.TimeoutError(
+                        "timeout after 3s: receivesEvents check failed "
+                        "— element is obscured")
         try:
             self._wait_norm(self._vib.hover, timeout=timeout)
             return
