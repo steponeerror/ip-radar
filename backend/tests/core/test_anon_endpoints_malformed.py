@@ -6,8 +6,10 @@ docs/notes/20261201-explore/29-匿名端点畸形输入扫描.md):当时 master 
 0 个 500。匿名可达口径照 backend/main.py 的依赖读法:挂 _ADMIN_DEPS 的
 端点不算;查询面挂 api_key_dep 但同源(Origin: https://testserver,见
 conftest SAME_ORIGIN)放行,按匿名可达处理(#1186 任务书口径)。
-端点清单每跑一次和 TestClient 的 /openapi.json 对账,路由增删时本文件
-显式红,不静默漂移。
+端点清单每跑一次和 main.app.routes 路由表对账(openapi.json 本身默认关,
+docs 门控,main.py _docs_enabled;schema 同源于这张表):匿名端点被删时
+本文件显式红,不静默漂移;新增路由由 tests/auth/test_security_matrix.py
+的冻结表兜(#1186 修批,评审 #1189 P2-4)。
 
 限流由 conftest 全套件 autouse rate_limit_off 关闭(运行时翻
 _ratelimit.limiter.enabled,与 IP_RADAR_RATELIMIT=0 同一开关语义)。
@@ -157,10 +159,10 @@ def _expect_ok(endpoint, input_class, resp, log_line):
 
 
 def test_anon_endpoint_list_matches_app_routes(anon_client):
-    """匿名清单与 app 路由表(openapi.json 的同源)对账:路由增删时这里
-    显式红,提醒同步矩阵。openapi.json 本身默认关(docs 门控,审计 F3,
-    main.py _docs_enabled),所以直接读 app.routes——openapi schema 就是
-    从这张表生成的。"""
+    """匿名清单与 app.routes 路由表对账:匿名端点被删时这里显式红,提醒
+    同步矩阵(openapi.json 本身默认关,docs 门控,审计 F3,main.py
+    _docs_enabled,schema 同源于这张表)。新增路由这里查不到,由
+    tests/auth/test_security_matrix.py 的冻结表兜(评审 #1189 P2-4)。"""
     import main
     paths = {getattr(r, "path", None) for r in main.app.routes}
     # /api/auth/jwt/login 经 include_router 挂的 fastapi-users 子路由器,
@@ -169,7 +171,7 @@ def test_anon_endpoint_list_matches_app_routes(anon_client):
     for p in ANON_GET_PLAIN + ANON_GET_PATHIP + ANON_POST:
         if p == "/api/auth/jwt/login":
             continue
-        assert p in paths, f"匿名清单里的 {p} 不在 openapi.json,矩阵过期"
+        assert p in paths, f"匿名清单里的 {p} 不在 app.routes 路由表,矩阵过期"
 
 
 @pytest.mark.parametrize("input_class,build", JSON_BODY_CASES,
