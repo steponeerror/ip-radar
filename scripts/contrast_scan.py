@@ -1083,9 +1083,9 @@ def assert_public_expanded(page):
     from _browser import TimeoutError as RelTimeout
     try:
         # 修批 P2-5:显式查标题「关系」再等样本,别拿别的 h4 或别的段当就绪
-        page.wait_for_selector("h4:has-text('关系')", timeout=5000)
-        page.wait_for_selector("text=解析器未配置", timeout=5000)
-        page.wait_for_selector("text=http://185.220.101.1/stage2.bin", timeout=5000)
+        page.wait_for_text("关系", tag="h4", timeout=5000)
+        page.wait_for_text("解析器未配置", timeout=5000)
+        page.wait_for_text("http://185.220.101.1/stage2.bin", timeout=5000)
     except RelTimeout:
         print("exit 3:关系段自检失败(#1055:标题「关系」在屏但样本内容「解析器未配置」"
               "或 http://185.220.101.1/stage2.bin 未上屏)——/lookup/related 夹具与"
@@ -1219,7 +1219,7 @@ def main():
                     "ratelimited": ("查看", "查询太频繁"),
                 }[name]
                 page.get_by_role("button", name=expect[0]).first.click()
-                page.wait_for_selector(f"text={expect[1]}", timeout=8000)
+                page.wait_for_text(expect[1], timeout=8000)
                 if name == "family" and page.locator("button", has_text="unknown").count() != 0:
                     print("exit 3:反查家族态自检失败(排除名单里的 unknown chip "
                           "变成了按钮)——扫描面失真,门结果不可信")
@@ -1243,7 +1243,7 @@ def main():
                     # 的盲区——尾行只是数字变小,CI 不比基数。与过期态自检同做法。
                     from _browser import TimeoutError as BannerTimeout
                     try:
-                        page.wait_for_selector("text=立即更新", timeout=5000)
+                        page.wait_for_text("立即更新", timeout=5000)
                     except BannerTimeout:
                         print(f"exit 3:VersionBanner 夹具自检失败({width}/{theme}:「立即更新」"
                               "不在屏)——扫描面失真,门结果不可信")
@@ -1314,7 +1314,7 @@ def main():
                         # 判据走下面「演示模式」的有界等待
                         page.reload(wait_until="domcontentloaded", timeout=45000)
                         try:
-                            page.wait_for_selector("text=演示模式", timeout=5000)
+                            page.wait_for_text("演示模式", timeout=5000)
                         except BannerTimeout:
                             print(f"exit 3:演示横幅态自检失败({width}/{theme}:version 夹具切到 "
                                   "public_demo=true 后「演示模式」不在屏)——扫描面失真,门结果不可信")
@@ -1367,10 +1367,10 @@ def main():
                         # ransom.example.com 的子串慷倫过)、off 空态、family 空态。
                         from _browser import TimeoutError as RelTimeout
                         try:
-                            page.wait_for_selector("h4:has-text('关系')", timeout=5000)
-                            page.wait_for_selector('text="example.com"', timeout=5000)
-                            page.wait_for_selector("text=解析器未配置", timeout=5000)
-                            page.wait_for_selector("text=有这类数据", timeout=5000)
+                            page.wait_for_text("关系", tag="h4", timeout=5000)
+                            page.wait_for_text("example.com", exact=True, timeout=5000)
+                            page.wait_for_text("解析器未配置", timeout=5000)
+                            page.wait_for_text("有这类数据", timeout=5000)
                         except RelTimeout:
                             print("exit 3:混合批展开态关系段自检失败(#1103:标题「关系」在屏但 "
                                   "example.com 条目 / 「解析器未配置」/「有这类数据」未上屏)——"
@@ -1412,8 +1412,7 @@ def main():
                         # family ok total=0 诚实空态,等它上屏(不上屏说明分流没生效,
                         # 扫到的还是域名夹具错画出来的面)。
                         try:
-                            page.wait_for_selector(
-                                "text=有这类数据，但没有一条指向它", timeout=5000)
+                            page.wait_for_text("有这类数据，但没有一条指向它", timeout=5000)
                         except BannerTimeout:
                             print("exit 3:哈希展开态自检失败(/lookup/related 诚实空态"
                                   "「有这类数据，但没有一条指向它」不在屏)——扫描面失真，门结果不可信")
@@ -1455,7 +1454,7 @@ def main():
                     # 不满足 exit 3;扫完 Esc 收框(不真发 DELETE,夹具不动)。
                     page.get_by_role("button", name="清除").first.click()
                     try:
-                        page.wait_for_selector("text=确定清除", timeout=5000)
+                        page.wait_for_text("确定清除", timeout=5000)
                     except BannerTimeout:
                         print(f"exit 3:清除确认框态自检失败({width}/{theme}:点「清除」后"
                               "问句「确定清除」不在屏)——扫描面失真,门结果不可信")
