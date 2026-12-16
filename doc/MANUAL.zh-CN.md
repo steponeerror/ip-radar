@@ -133,6 +133,7 @@
 - URL 证据的记法各源不同:URLhaus 同时记到 URL 和主机域名上,ThreatFox 和 tweetfeed 只记 URL。
 - 查询接口不解析、不出网;批量里域名 / URL / 文件哈希的行排在 IP 行之后返回,这类行多的时候后半段会慢一些。
 - 查文件哈希不打分、不出置信度数字,只出三种结论之一:恶意(至少一个情报源有指控行)、未查出(没有情报源列过它——这是「没有记录」,不是「干净」)、非恶意(只有良性情报源明确说过);STIX 导出只有恶意才出 indicator,且不带 confidence;CSV 导出的 `verdict` 列写这三个结论词之一(`malicious` / `not_found` / `benign`),`verdict_confidence` 列留空。
+- **留档**:情报源列过、但已经不再列的文件哈希,我们自己继续保留并照常回答查询的那份(只给文件哈希做;代码里叫 `retention`)。来自留档的行在详情面板带「留档」标记和「最近一次被列出」日期,排在现行证据行后面。一个哈希「最近一次有活动」距今满 5 年(5 × 365.25 天)就标**超过 5 年**——单源取末见与「最近一次被列出」较晚者,跨源取最晚;还有任何源列着的永不标。这个标记只是标出来:不删任何东西,标了**超过 5 年**的行照样算指控行——三种结论照常可能落在它头上。
 
 **关联对象(勒索团伙归属)**:证据里有 Ransomware.live 时,域名 / URL / 文件哈希行的详情面板才多一段**关联对象**:这个键属于哪个勒索团伙(名字链到 ransomware.live 的团伙页,有别名、首见年份和 ATT&CK 群组编号时一并给出)、这个团伙用了哪些攻击技术与工具(各链到自己的 ATT&CK 页;超过 12 条收进「展开全部」),以及团伙之间的改名与承继关系。IP 行没有这一段:它的 Ransomware.live 证据在证据块里多一行「团伙: <名> · Source: Ransomware.live」署名(团伙被过滤掉的证据行也仍保留「Source: Ransomware.live」署名链接)。这些关系只用来了解背景,不参与判定和置信度。页面的 STIX 导出(`GET /api/stix/bundle?q=`)与旧键端点(`GET /api/stix?q=`)都会把这些对象连同署名一起带出。
 
@@ -448,9 +449,9 @@ git pull && docker compose up -d --build
 
 ### 备份与恢复
 
-全部状态在一个命名卷里(`ipradar-data` → `/app/data`):逐源原始下载、LMDB epoch 目录(每次重建生成的新版本目录)及其 `.ptr/.count/.cov/.disjoint/.rev/.plens` 伴随文件、SQLite 双件 `auth.db`/`alerts.db`。重建从不原地写——新 epoch 落地,指针原子翻转。
+全部状态在一个命名卷里(`ipradar-data` → `/app/data`):逐源原始下载、LMDB epoch 目录(每次重建生成的新版本目录)及其 `.ptr/.count/.cov/.disjoint/.rev/.plens` 伴随文件、SQLite 双件 `auth.db`/`alerts.db`。卷里还有哈希留档目录 `hash-retention/`(索引库 `index.lmdb` 族、`raw/` 原始证据文件、`meta`/`sources` 旁证)。重建从不原地写——新 epoch 落地,指针原子翻转。
 
-开发机另有一份月频自动同步的生产卷镜像(月轮推送),已声明为「唯一的自动异地副本」(范围 = LMDB 源数据),恢复路有演练脚本(`scripts/backup_rehearsal.py`)验证——见 `deploy/ops-cron.md`「备份 = 月轮镜像同步」一节。
+开发机另有一份月频自动同步的生产卷镜像(月轮推送),已声明为「唯一的自动异地副本」(范围 = LMDB 源数据),恢复路有演练脚本(`scripts/backup_rehearsal.py`)验证——留档目录随卷走、随月轮镜像同步,演练脚本把它当一族核对(排除出随机抽样)——见 `deploy/ops-cron.md`「备份 = 月轮镜像同步」一节。
 
 **停机拷贝(最简,恒一致):**
 

@@ -38,6 +38,7 @@ const SEV_RANK = { high: 0, medium: 1, low: 2 }; // DISPATCH 截尾序:低 sever
 export const RULE_PREDICATES = ["bucket", "url_shape", "source", "error_family"]; // 匹配谓词闭集(C稿 §4.2;新增谓词=spec 变更)
 export const RULE_ACTIONS = ["suppress", "annotate"]; // 规则动作闭集(C稿 §4.2)
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const RETENTION_LAG_OVER_H = 24; // #1046 H5:留档失败登记超 24 小时写进轮报告(无证据不装清白)
 const infra = (msg) => Object.assign(new Error(msg), { code: "infra" });
 // 台账行标签单源(#207 T1):steps RETRO 写面与 gates G_RETRO 读回检查同源,禁各自手抄
 // (health=pipeline 历史名字节冻结;discover=pipeline-discover,票面铸词)。
@@ -134,6 +135,34 @@ export const inFlightKeys = (items) => {
 };
 
 // ── 脚本步 ─────────────────────────────────────────────────────────────────
+// #1046 H5:哈希留档落后读数(只读)。_lag.json = 源名 → {epoch, at, error},
+// _layout.record_lag 写、at = "YYYY-MM-DDTHH:MM:SSZ"(fmt_round 产物,
+// Date.parse 直接解析)。文件缺/解不开/顶层不是对象一律 = 无落后登记,
+// PROBE 照常绿——文件缺是正常态(最后一个落后源恢复后 clear_lag 删文件);
+// at 解析不了的项按「超时」计——证明不了它新,就当它老。不进 flags/
+// 开票出口(工单口径:写进报告;自动开票另立票)。
+export function retentionLagReading(dataDir, nowMs = Date.now()) {
+  if (!dataDir) return { file_present: false, over_24h: [] };
+  let raw;
+  try {
+    raw = fs.readFileSync(path.join(dataDir, "hash-retention", "_lag.json"), "utf8");
+  } catch { return { file_present: false, over_24h: [] }; } // 文件缺/不可读
+  let obj;
+  try { obj = JSON.parse(raw); } catch { return { file_present: false, over_24h: [] }; }
+  if (!obj || typeof obj !== "object" || Array.isArray(obj)) return { file_present: false, over_24h: [] };
+  const limit = nowMs - RETENTION_LAG_OVER_H * 3600_000;
+  const sources = Object.entries(obj)
+    .filter(([, v]) => v && typeof v === "object")
+    .map(([source, v]) => ({ source, at: v.at ?? null, epoch: v.epoch ?? null }));
+  const over = sources
+    .filter((s) => s.at == null || !Number.isFinite(Date.parse(s.at)) || Date.parse(s.at) <= limit)
+    .map((s) => s.source);
+  const ats = sources.map((s) => (s.at == null ? NaN : Date.parse(s.at))).filter(Number.isFinite);
+  return { file_present: true, sources, over_24h: over,
+    oldest_at: ats.length
+      ? new Date(Math.min(...ats)).toISOString().replace(/\.\d+Z$/, "Z") : null };
+}
+
 async function PROBE(def, ctx) {
   // 标源对模式(P2,#164):URL+标源名(feeds.txt 行内 # 首词)——flags.source 从 host 改为
   // 标源名,对齐 _ops_items.dedup_key.source(在飞不重问同因判定面);无注解行回落 host。
@@ -168,8 +197,11 @@ async function PROBE(def, ctx) {
         ...(bucket === "unreachable" && fam ? { error_family: fam } : {}) }); // http_<code>/net_fail(lib.sh _ff_probe 四列,P2 消费)
     }
   }
+  // #1046 H5:留档落后读数(只读;OPS_DATA_DIR cron 侧已设 deploy/ops-cron-v2.sh:80;
+  // 未设 = 数据目录未知,同无登记)。
+  const retention_lag = retentionLagReading(ctx.env?.OPS_DATA_DIR);
   writeJson(path.join(ctx.dir, A.PROBE_SUMMARY), { ok: true, round_id: ctx.roundId, urls_n: urls.length,
-    attempted_n: tsv.split("\n").filter(Boolean).length, buckets, flags,
+    attempted_n: tsv.split("\n").filter(Boolean).length, buckets, flags, retention_lag,
     matrix: { ok: matrix.ok === true, exit_code: matrix.exit_code ?? null, violation_n: matrix.counts?.violation ?? null } });
 }
 
@@ -705,7 +737,7 @@ async function synthInput(ctx) {
   const itemsDetail = rows.map(({ source, verdict, severity, suggested_action, one_line, item_id }) => ({ source, verdict, severity, suggested_action, one_line, item_id }));
   const input = { injected, manifest: j(path.join(ctx.dir, A.ITEMIZE_MANIFEST)), items: itemsDetail,
     verdicts_digest: (j(path.join(ctx.dir, A.DEEP_VERDICTS))?.verdicts ?? []).map(({ hid, verdict }) => ({ hid, verdict })),
-    probe: (({ urls_n, buckets, matrix }) => ({ urls_n, buckets, matrix }))(j(path.join(ctx.dir, A.PROBE_SUMMARY)) ?? {}) };
+    probe: (({ urls_n, buckets, matrix, retention_lag }) => ({ urls_n, buckets, matrix, retention_lag }))(j(path.join(ctx.dir, A.PROBE_SUMMARY)) ?? {}) };
   // 锚选不在检索命中内的,以锚域 note 补一行 gist(具名引用禁裸 id,研究 #71);超帽沿铁律⑦截前 8
   const anchoredExtra = anchored.filter((n) => !hitNames.includes(n)).map((n) => {
     const a = anchors.anchors.find((x) => x.precedents.includes(n));
