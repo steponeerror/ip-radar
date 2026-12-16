@@ -362,7 +362,10 @@ def fix_doc(path: Path, counts: dict, rel: str) -> list[str]:
     scripts/render_readme_diagrams.mjs 重出。
     返回改动说明列表(rel:行号: 腿说明: 旧→新);不改文件时返回空表。"""
     changes: list[str] = []
-    lines = path.read_text(encoding="utf-8").split("\n")   # 修批 P2-2:保 \r\n 等原换行,别整份改写
+    # 读写都 newline=""(修批2:CRLF 文档改一处数字,其余行的 \r\n 原样保留;
+    # 修批 P2-2 的 read_text 会先把 \r\n 翻成 \n,写回整份变 LF——只在字节面改数)
+    with open(path, encoding="utf-8", newline="") as f:
+        lines = f.read().split("\n")
     touched = False
     for fname, pattern, expects, what in _CHECKS:
         if fname != rel:
@@ -390,8 +393,9 @@ def fix_doc(path: Path, counts: dict, rel: str) -> list[str]:
             changes.append(f"{rel}:{i + 1}: {what}: "
                            + ", ".join(f"{o}→{n}" for _s, _e, o, n in sorted(reps)))
     if touched:
-        # split("\n")↔join("\n") 逐字符还原(修批 P2-2:原 splitlines 会把 \r\n 吞成 \n)
-        path.write_text("\n".join(lines), encoding="utf-8")
+        # split("\n")↔join("\n") 逐字符还原(修批2:newline="" 读进来的 \r\n 随行尾 \r 原样写回)
+        with open(path, "w", encoding="utf-8", newline="") as f:
+            f.write("\n".join(lines))
     return changes
 
 

@@ -1028,3 +1028,21 @@ def test_fix_readme_alt_prose_leg(tmp_path, capsys):
     assert csc.main(["--fix", "--root", str(root)]) == 0
     assert "ingest: 77 public sources" in _read(root, "README.md")
     assert "公开情报源 77 个 →" in _read(root, "README.zh-CN.md")
+
+
+def test_fix_preserves_crlf(tmp_path):
+    """CRLF 文档 --fix 改一处数字后,其余行的 \\r\\n 都还在(#1075 修批2:read_text
+    默认 universal newlines 会先把 \\r\\n 翻成 \\n,写回整份变 LF)。"""
+    root = _fixture_root(tmp_path)
+    rel = "README.md"
+    raw = _read(root, rel).replace("\n", "\r\n")
+    (root / rel).write_bytes(raw.encode("utf-8"))
+    # 改错一个数字(槽位腿),--fix 改回;前后整份保持 CRLF
+    stale = raw.replace("keeps its 77 sources alive", "keeps its 76 sources alive")
+    assert stale != raw
+    (root / rel).write_bytes(stale.encode("utf-8"))
+    assert csc.main(["--fix", "--root", str(root)]) == 0
+    out = (root / rel).read_bytes().decode("utf-8")
+    assert "keeps its 77 sources alive" in out
+    assert out.count("\r\n") == raw.count("\r\n")   # 行数不变,CRLF 全数保留
+    assert "\n" not in out.replace("\r\n", "")      # 没有裸 LF
