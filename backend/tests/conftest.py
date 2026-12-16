@@ -65,6 +65,20 @@ KEY_JWT_SECRET = "x" * 48
 SAME_ORIGIN = {"Origin": "https://testserver"}
 
 
+def run_probe_under_seed(script: str, seed: str, *, cwd, timeout: int = 120) -> str:
+    """跨哈希种子探测脚手架共用 helper(#1192 终审 P2-8,统一 1062/1153
+    两套各写一版的口径):子进程继承 os.environ 再钉 PYTHONHASHSEED,
+    返回 stdout(由调用方 json.loads 解析,不在测试里 eval)。"""
+    import subprocess
+
+    env = dict(os.environ)
+    env["PYTHONHASHSEED"] = seed
+    out = subprocess.run([sys.executable, "-c", script], cwd=cwd, env=env,
+                         check=True, capture_output=True, text=True,
+                         timeout=timeout)
+    return out.stdout
+
+
 def build_lmdb(records, base):
     """测试构库:rebuild 后立即关闭 env,避免同进程双开。"""
     from ipdb._sources._lmdb import rebuild_lmdb
