@@ -977,9 +977,10 @@ def test_upload_txt_keeps_whole_line_regression():
 
 
 def test_upload_csv_line_with_nul_counts_invalid():
-    """#991 评审 P1 红绿:.csv 上传含 NUL 字节的行,标准库 csv.reader
-    对 NUL 抛 csv.Error(与 strict 无关),修复前接口 500;
-    修复后 200 且该行计入 invalid_lines(旧逗号硬切时代同为此口径)。"""
+    """.csv 上传含 NUL 字节的行:该行计入 invalid_lines、接口 200。
+    (2026-12-16 实测,#1175 收尾:本仓 venv Python 3.12 的 csv.reader
+    去掉 replace("\\0", "") 后本测试仍通过,不再抛 NUL 的 csv.Error;
+    测试保留的是「NUL 行计无效、不 500」这一行为口径。)"""
     import main
     from ipdb import load_db
     load_db()
@@ -993,6 +994,80 @@ def test_upload_csv_line_with_nul_counts_invalid():
     events = _parse_stream(r.text)
     done = [e for e in events if e["type"] == "done"][-1]
     assert done["invalid_lines"] == 1
+
+
+def test_upload_csv_field_over_131072_returns_400():
+    """#1175 红绿:单个 CSV 字段超过标准库字段上限(131072 字符)时
+    csv.reader 抛 csv.Error,修复前匿名上传接口 500;修复后回 400,
+    文案是不带具体原因的通用说法(修批 P2)。"""
+    client = _client_ready()
+    body = ("a" * 140000 + ",x\n8.8.8.8\n").encode()
+    resp = client.post("/api/upload/stream",
+                       files={"file": ("big.csv", body, "text/csv")})
+    assert resp.status_code == 400
+    # #1175 修批 P2:csv.Error 不止字段超长一种(裸 \r 的「未加引号字段
+    # 里有换行」),文案不带具体原因,免得用户照提示缩短字段仍解决不了。
+    assert "CSV could not be parsed" in resp.text
+
+
+def test_upload_first_cols_does_not_materialize_rows(monkeypatch):
+    """#1175 修批 P1 红绿:_upload_first_cols 必须直接迭代 csv.reader,
+    不许 list() 物化——50MB 上限内全打逗号的 CSV 会被物化成巨大列表
+    (演示站 2GB 内存)。行对象做成带 __del__ 的子类,统计「同一时刻
+    存活行数」峰值:直接迭代时同一时刻至多「上一行 + 正在构造的
+    新行」两行(有界常数);list() 物化时全部行同时存活,峰值与
+    总行数成正比(本例 1000 行 → 峰值 1000)。判据 peak <= 2。"""
+    import csv as csv_mod
+    import main
+    state = {"alive": 0, "peak": 0}
+    real_reader = csv_mod.reader
+
+    class TrackedRow(list):
+        def __init__(self, seq):
+            super().__init__(seq)
+            state["alive"] += 1
+            state["peak"] = max(state["peak"], state["alive"])
+
+        def __del__(self):
+            state["alive"] -= 1
+
+    def tracking_reader(f):
+        for row in real_reader(f):
+            yield TrackedRow(row)
+
+    monkeypatch.setattr(csv_mod, "reader", tracking_reader)
+    content = "".join(f"10.0.0.{i % 256},c{i}\n" for i in range(1000))
+    first_cols, truncated = main._upload_first_cols(content, "ips.csv")
+    assert first_cols == [f"10.0.0.{i % 256}" for i in range(1000)]
+    assert truncated == 1000
+    assert state["peak"] <= 2
+
+
+def test_upload_csv_bare_cr_binary_field_returns_400():
+    """#1186 同族红绿(#1175 补充):二进制体里的裸 \\r(未加引号的
+    字段中出现 new-line)同样让 csv.reader 抛 csv.Error
+    ("new-line character seen in unquoted field"),修复前匿名上传
+    接口 500;与超限字段同用 try/except 接成 400。"""
+    client = _client_ready()
+    resp = client.post("/api/upload/stream",
+                       files={"file": ("a.csv", b"8.8.8.8,\rfoo", "text/csv")})
+    assert resp.status_code == 400
+
+
+def test_upload_csv_nul_stripped_from_first_key():
+    """#1175 补充:钉住「NUL 不混进键值」——replace("\\0", "") 在场时
+    首键 "8.8.8.8\\x00" 去成 "8.8.8.8" 被认成有效键(无效行数 0),
+    余列非空计 csv_truncated_lines;去掉 replace 该行键带 NUL 判无效,
+    本测试变红(2026-12-16 实测红,原文记工作日志)。"""
+    client = _client_ready()
+    resp = client.post("/api/upload/stream",
+                       files={"file": ("a.csv", b"8.8.8.8\x00,comment\n",
+                                        "text/csv")})
+    assert resp.status_code == 200
+    events = [json.loads(l) for l in resp.iter_lines() if l.strip()]
+    done = next(e for e in events if e["type"] == "done")
+    assert done["invalid_lines"] == 0
+    assert done.get("csv_truncated_lines") == 1
 
 
 def test_upload_csv_empty_first_column_nonempty_rest_counts_truncated():

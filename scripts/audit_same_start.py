@@ -141,11 +141,19 @@ def _raw_size(src) -> int:
     提取成函数=变异/单测接缝。"""
     files = src._data_files() if hasattr(src, "_data_files") else [src._path]
     # #986:目录型源的 _data_files() 返回预期成员清单,缺员也在清单里。
-    # 这个存在性兜底在主通路上够不着:所有登记源都有 _data_files(),main
-    # 的成员检查(:253-264)在 stat 之前已把缺员源拦下;它只兜「成员检查
-    # 过了、stat 之前文件被删」的竞态。方向上缺的算 0 让总大小变小、
-    # 阈值更容易放过(审计多跑而非少跑),与「宁少算」不是一回事。
-    return sum(p.stat().st_size for p in files if p.exists())
+    # 这个兜底在主通路上够不着:所有登记源都有 _data_files(),main 的成员
+    # 检查(:253-264)在 stat 之前已把缺员源拦下;它只兜「成员检查过了、
+    # stat 之前文件被删」的竞态。#1193 终审 P2:exists()+stat() 两步不原子,
+    # exists() 过了 stat() 仍可能 FileNotFoundError——所以不用 exists() 过滤,
+    # 直接 stat 并 try/except 跳过,窗口才算关上。方向上缺的算 0 让总大小
+    # 变小、阈值更容易放过(审计多跑而非少跑),与「宁少算」不是一回事。
+    total = 0
+    for p in files:
+        try:
+            total += p.stat().st_size
+        except FileNotFoundError:
+            pass  # stat 前被删的成员算 0(见上)
+    return total
 
 
 def main() -> int:
