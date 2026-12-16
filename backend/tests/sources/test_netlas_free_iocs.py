@@ -386,6 +386,29 @@ def test_download_md5_match_installs_file(tmp_path: Path, monkeypatch):
     assert (tmp_path / "netlas_free_iocs.csv").read_bytes() == data
 
 
+def test_download_header_only_5_consumed_columns_installs(
+        tmp_path: Path, monkeypatch):
+    """正向用例(评审遗留,上一轮 P2-6①):表头只有 5 个消费列也照装。
+    守卫只锁 REQUIRED_COLUMNS,上游砍掉不消费的列(path/netlas:link/
+    x509:*)不停源;装完 harvest 照常出证据。"""
+    body = (
+        "timestamp,port,ip,threat,netlas:fseen\n"
+        "2025-01-21T23:52:24.177Z,443,116.203.164.230,Vidar C&C,"
+        "2025-01-21T23:52:24.177Z\n"
+    )
+    good_md5 = hashlib.md5(body.encode()).hexdigest() + \
+        "  netlas_sslbl_malicious_hosts.csv\n"
+    monkeypatch.setattr("ipdb._sources._download.download_file",
+                        _fake_download_factory(body.encode(), good_md5))
+    s = NetlasFreeIocsSource(data_dir=tmp_path)
+    s.download()
+    assert (tmp_path / "netlas_free_iocs.csv").read_bytes() == body.encode()
+    assert s.rebuild() == 1
+    rec = s.query("116.203.164.230")[0]
+    assert rec["classification_type"] == "c2-server"
+    assert rec["extra"]["ports"] == [443]
+
+
 def test_download_bad_header_fails(tmp_path: Path, monkeypatch):
     """200-OK wrong-shape payload (README warns formats may change) must not
     replace the raw data file even when the (stale) .md5 still matches."""
