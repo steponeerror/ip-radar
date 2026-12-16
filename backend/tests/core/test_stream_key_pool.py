@@ -105,6 +105,35 @@ def test_key_rows_pool_path_byte_identical_to_threads(monkeypatch):
     fake.shutdown()
 
 
+def test_key_rows_pool_generic_error_falls_back_to_threads(monkeypatch):
+    """#1197 修批 P2-2:进程池路出的任何异常(不止 BrokenProcessPool——
+    结果在子进程打包失败等)都先用线程重查当前片,余下片走线程;重查
+    仍失败才 done-error。假池 submit 抛 RuntimeError(非 BPP):行号齐、
+    done 无 error、假池只被调一次(退回后余下片不再送坏池)。"""
+    from ipdb import _registry
+    _registry.load_db()
+
+    class _AlwaysFailing:
+        def __init__(self):
+            self.calls = 0
+
+        def submit(self, fn, *a, **kw):
+            self.calls += 1
+            raise RuntimeError("simulated non-BPP pool failure")
+
+    fake = _AlwaysFailing()
+    monkeypatch.setattr(bp, "get_pool", lambda: fake)
+    lines = ["key-%d.example" % i for i in range(201)]
+    with TestClient(main.app, headers=SAME_ORIGIN) as client:
+        events = _drain_stream(client, lines)
+    rows = [e for e in events if e["type"] == "row"]
+    assert sorted(r["idx"] for r in rows) == list(range(201))
+    assert all(r["result"].get("key_type") for r in rows)
+    assert events[-1]["type"] == "done"
+    assert "error" not in events[-1]
+    assert fake.calls == 1
+
+
 def test_key_rows_broken_pool_falls_back_to_threads(monkeypatch):
     """#1197 第 3 步:进程池运行中崩掉,本请求余下片退回线程,当前片
     线程重查一次——201 个纯键行(>200 才走池)+ 每次 submit 都抛

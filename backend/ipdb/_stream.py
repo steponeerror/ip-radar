@@ -88,10 +88,12 @@ async def _finish_key_rows(expansion, allowed, chunk_size=None,
     测试可调片大小,不碰私名),一片经 loop.run_in_executor 算完就发
     这一片的 row 事件再查下一片(P2-3:不再整批攒结果——大键批内存
     有片上界,流上不再长时间无字节)。executor(#1197):提交片的执行器,
-    None = 缺省线程池(行为与 #1197 之前逐字相同);进程池时单片 Broken-
-    ProcessPool 回退线程:本请求余下片改走线程、当前片用线程重查一次
-    (行要等整片返回才发,重查不重发不漏发);重查再失败落回下方
-    done-error。不做全局清池——坏池后续提交会立刻再抛 BPP,被同一处
+    None = 缺省线程池(行为与 #1197 之前逐字相同);进程池时单片出任何
+    异常(不止 BrokenProcessPool——修批 P2-2:结果在子进程打包失败等
+    非 BPP 异常同样退线程)都先退线程重查:本请求余下片改走线程、当前
+    片用线程重查一次(行要等整片返回才发,重查不重发不漏发);重查再
+    失败落回下方 done-error(线程路自己的错 executor is None 不重查)。
+    不做全局清池——坏池后续提交会立刻再抛异常,被同一处
     接住(与 IP 行批 :250-280 现有做法一致)。每片的 await 包
     try/except——出错照现有出错收尾发一条带 recognized/error/code 的
     done 后 return,不再查剩余片(P1-2:流必有终态事件,不静默截断;
@@ -113,7 +115,12 @@ async def _finish_key_rows(expansion, allowed, chunk_size=None,
             try:
                 rows = await loop.run_in_executor(
                     executor, _lookup_key_chunk, batch, allowed)
-            except BrokenProcessPool:
+            except Exception as pool_exc:
+                # P2-2(#1197 修批):进程池路出的任何异常(不止 BPP)都
+                # 先退线程重查当前片;线程路自己的错(executor is None)
+                # 不重查,落下方 done-error。
+                if executor is None:
+                    raise
                 logging.getLogger(__name__).warning(
                     "key rows pool broke mid-batch "
                     "(chunk %d rows, %d rows already emitted); "
