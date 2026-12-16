@@ -54,8 +54,9 @@ def _lookup_key_chunk(keys, allowed):
     产出 [(idx, ObservableResult)]。键查找只在主进程线程做——进程池里
     的进程没有键库。key_type / raw 由本层填(Registry.lookup_key 恒
     None,契约 §2 由调用方填)。
-    #996:批内按规范键(key.value)去重——同键多行只查一次,结果按
-    输入行展开(照 _batch_pool._dedup_lookup 的 seen dict 模式);
+    #996:片内按规范键(key.value)去重(一片至多 INLINE_THRESHOLD=200
+    键)——同键多行只查一次,结果按输入行展开(照
+    _batch_pool._dedup_lookup 的 seen dict 模式);
     allowed 本函数签名即单批单值,不进去重键。每行浅拷贝结果再填
     key_type / raw(同键不同行的 type/raw 可不同),row 按输入 idx
     发,行数与顺序不变——对外 NDJSON 字节流不受影响(对照测试
@@ -63,11 +64,10 @@ def _lookup_key_chunk(keys, allowed):
     seen = {}
     out = []
     for idx, key in keys:
-        d = seen.get(key.value)
-        if d is None:
-            d = _registry.lookup_key(key.value, allowed_sources=allowed)
-            seen[key.value] = d
-        d = dict(d)
+        if key.value not in seen:
+            seen[key.value] = _registry.lookup_key(
+                key.value, allowed_sources=allowed)
+        d = dict(seen[key.value])
         d["key_type"] = key.type
         d["raw"] = key.raw
         out.append((idx, d))
