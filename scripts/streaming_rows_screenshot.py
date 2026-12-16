@@ -20,6 +20,7 @@ from urllib.parse import urlparse
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from ops_screenshot_common import DIST, VERSION, serve_dist, sync_playwright
+from _browser import TimeoutError as BrowserTimeoutError  # #1124:vibium 超时( waitForFunction 单次命令 60s 帽)
 
 PORT = 4182
 OUT_DIR = Path(__file__).resolve().parents[1] / "assets" / "verification" / "827-streaming-rows"
@@ -89,6 +90,13 @@ class Handler(SimpleHTTPRequestHandler):
             }).encode()
         elif path == "/api/version":
             body = json.dumps(VERSION).encode()
+        elif path == "/api/events":
+            # #1124:空 SSE 流(任务面无事件;同 build_handle_api 形状)。
+            # Vibium 的 go 等网络静默,404 会让页面 load 挂死(实测),必须 200
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+            return
         else:
             super().do_GET()
             return
@@ -180,7 +188,7 @@ def main():
                     page.add_init_script(f"localStorage.setItem('ipradar-theme', '{theme}')")
                 page.add_init_script("localStorage.setItem('iplookup.locale', 'zh-CN')")
                 start_query(page, [f"203.0.113.{i + 1}" for i in range(N_ROWS)])
-                page.wait_for_selector("text=查询中...", timeout=15000)   # 占位行已上屏
+                page.find(text="查询中...", timeout=15000)   # 占位行已上屏(垫层:find 带 timeout 等待,未实测语义)
                 page.wait_for_function(f"{REAL_ROWS_JS} === {PAUSE_AFTER_ROWS}", timeout=30000)
                 stream_srv.paused.wait(timeout=30)                       # 流被掐在 8 行
                 page.wait_for_timeout(700)                               # flush(50ms)+进场动画消停
@@ -204,8 +212,19 @@ def main():
             # 流结束 = 占位行全部消失(done 后整体替换)
             # 流结束 = 头部计数到 1,000(「Results (1,000)」只在 done 后出现;
             # 占位文案检查不可用——bench 页缺省 en,占位文案是 Querying…)
-            page.wait_for_function(
-                "() => document.body.innerText.includes('Results (1,000)')", timeout=180000)
+            # #1124:vibium 单次 waitForFunction 命令 60s 帽,1000 行流要 180s
+            # 预算 → 改 evaluate 轮询(垫层 evaluate 已验可用),总预算 180s
+            _wf_deadline = time.monotonic() + 180
+            while True:
+                # #1124:完成判定双语(vibium chrome 缺省 locale 是 zh,旧注释
+                # 「bench 页缺省 en」对 Playwright 的 chrome 成立,这里不成立)
+                if page.evaluate("() => /Results \\(1,000\\)|结果（1,000）/.test(document.body.innerText)"):
+                    break
+                if time.monotonic() >= _wf_deadline:
+                    raise BrowserTimeoutError(
+                        "bench 1000 行流未在 180s 内完成;末次 body=" +
+                        str(page.evaluate("() => document.body.innerText.slice(0, 300)")))
+                page.wait_for_timeout(1000)
             page.wait_for_timeout(500)
             page.evaluate("() => { window.__rafOn = false; }")
             frames = sorted(page.evaluate("() => window.__frames"))
