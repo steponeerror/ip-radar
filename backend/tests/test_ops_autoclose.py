@@ -10,6 +10,9 @@
   只关 download_failure / staleness 两族;判例写明「自动关:连续 N 轮健康」。
 - ③GET /api/ops/items/by-source:按源聚合读面,active 压 snoozed、severity
   取最凶、终态不进组;写面 dedup_key 三元组不动(单测不触 ops-items.mjs)。
+- ②连续 N 轮健康自动关:N = IP_RADAR_OPS_AUTO_CLOSE_STREAK,缺省 3,
+  0 = 关闭;坏键轮归零、无坏键轮 +1(先坏后好,连续 N 轮才关);窄口径
+  只关 download_failure / staleness 两族;判例写明「自动关:连续 N 轮健康」。
 - 错误面:坏条目文件 → 500(无证据≠清白);admin 面。
 """
 import pytest
@@ -67,6 +70,19 @@ def _inflight_key(source, probe="download", sig="http_403",
     with _alerts._connect() as conn, conn:
         conn.execute("INSERT INTO ops_alert_state VALUES (?,?,?,?,?,?)",
                      (scope, f"{source}|{probe}|{sig}", 1.0, None, None, None))
+
+
+# ── ②旋钮:IP_RADAR_OPS_AUTO_CLOSE_STREAK ──────────────────────────────
+
+def test_streak_default_and_env(ops_env, monkeypatch):
+    assert _ops_autoclose.auto_close_streak() == 3          # 缺省保守 3
+    monkeypatch.setenv("IP_RADAR_OPS_AUTO_CLOSE_STREAK", "2")
+    assert _ops_autoclose.auto_close_streak() == 2
+    monkeypatch.setenv("IP_RADAR_OPS_AUTO_CLOSE_STREAK", "0")
+    assert _ops_autoclose.auto_close_streak() == 0          # 0 = 显式关闭
+    for bad in ("abc", "-1"):
+        monkeypatch.setenv("IP_RADAR_OPS_AUTO_CLOSE_STREAK", bad)
+        assert _ops_autoclose.auto_close_streak() == 3      # 死值回落缺省
 
 
 # ── ①一键关已恢复项(编排面)───────────────────────────────────────────
@@ -145,3 +161,59 @@ def test_route_bad_item_file_500(admin, ops_env):
     items.mkdir(parents=True, exist_ok=True)
     (items / "2026-01-01-item-0000000000.md").write_text("not-frontmatter", "utf-8")
     assert admin.post("/api/ops/items/close-recovered").status_code == 500
+
+
+# ── ②连续 N 轮健康自动关(round_health_tick)────────────────────────────
+
+def test_round_tick_closes_at_n(ops_env, monkeypatch):
+    monkeypatch.setenv("IP_RADAR_OPS_AUTO_CLOSE_STREAK", "2")
+    r1 = _mk()
+    src = "spamhaus_drop"
+    out = _ops_autoclose.round_health_tick({src}, 1000.0)   # 坏键轮:归零,不关
+    assert out == []
+    assert _ops_items.load_item(r1["item"])["status"] == "active"
+    assert _ops_autoclose.round_health_tick(set(), 2000.0) == []   # streak 1
+    assert _ops_items.load_item(r1["item"])["status"] == "active"
+    closed = _ops_autoclose.round_health_tick(set(), 3000.0)       # streak 2 = N
+    assert [c["item"] for c in closed] == [r1["item"]]
+    assert _ops_items.load_item(r1["item"])["status"] == "done"
+    assert "自动关:连续 2 轮健康" in _precedents(ops_env)
+
+
+def test_round_tick_streak_resets_on_bad_round(ops_env, monkeypatch):
+    monkeypatch.setenv("IP_RADAR_OPS_AUTO_CLOSE_STREAK", "2")
+    r1 = _mk()
+    src = "spamhaus_drop"
+    _ops_autoclose.round_health_tick({src}, 1000.0)
+    _ops_autoclose.round_health_tick(set(), 2000.0)          # streak = 1
+    _ops_autoclose.round_health_tick({src}, 3000.0)          # 又坏 → 归零
+    assert _ops_autoclose.round_health_tick(set(), 4000.0) == []
+    assert _ops_items.load_item(r1["item"])["status"] == "active"
+
+
+def test_round_tick_narrow_scope_and_snoozed(ops_env, monkeypatch):
+    """窄口径:digest_ignore 族不在这条路上;never-bad 源不被跟踪;
+    snoozed 不碰。"""
+    monkeypatch.setenv("IP_RADAR_OPS_AUTO_CLOSE_STREAK", "1")
+    rd = _mk(source="uribl", probe_class="digest", error_signature="digest",
+             action="digest_ignore",
+             summary="# 待审:源 uribl 摘要异常\n\n详见 evidence。\n",
+             cause_group="digest_ignore")
+    rs = _mk(source="cisa_kev", probe_class="staleness",
+             error_signature="age_gt_2x_refresh", action="refresh_source",
+             cause_group="staleness")
+    _ops_items.snooze_item(rs["item"], "2099-01-01T00:00:00+00:00")
+    _ops_autoclose.round_health_tick(set(), 1000.0)
+    assert _ops_items.load_item(rd["item"])["status"] == "active"
+    assert _ops_items.load_item(rs["item"])["status"] == "snoozed"
+
+
+def test_round_tick_zero_disables(ops_env, monkeypatch):
+    monkeypatch.setenv("IP_RADAR_OPS_AUTO_CLOSE_STREAK", "0")
+    r1 = _mk()
+    src = "spamhaus_drop"
+    _ops_autoclose.round_health_tick({src}, 1000.0)
+    for t in (2000.0, 3000.0, 4000.0):
+        assert _ops_autoclose.round_health_tick(set(), t) == []
+    assert _ops_items.load_item(r1["item"])["status"] == "active"
+    assert _precedents(ops_env) == ""

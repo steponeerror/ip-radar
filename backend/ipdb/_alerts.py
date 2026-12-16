@@ -109,6 +109,9 @@ CREATE TABLE IF NOT EXISTS lark_events (
   response_json TEXT NOT NULL);  -- #741 卡片回调幂等(同 event_id 重放回同响应)
 CREATE TABLE IF NOT EXISTS digest_state (
   digest_id TEXT PRIMARY KEY, sent_at REAL NOT NULL);  -- #741 每日摘要已发日(本地日期键)
+CREATE TABLE IF NOT EXISTS ops_health_streak (
+  source TEXT PRIMARY KEY, streak INTEGER NOT NULL, updated_at REAL NOT NULL);
+  -- #1218:连续健康轮次计数(坏键源归零,无坏键 +1;自动关判据见 _ops_autoclose)
 """
 
 
@@ -753,6 +756,28 @@ def source_ops_key_count(source: str) -> int:
             "SELECT COUNT(*) FROM ops_alert_state WHERE dedup_key LIKE ?",
             (f"{source}|%",)).fetchone()
         return int(row[0])
+
+
+def bump_ops_health_rounds(bad_sources: set[str], now: float) -> dict[str, int]:
+    """连续健康轮次步进(#1218;ops_health_streak 表,状态件轮转挂点 =
+    _ops_notify.after_round):bad_sources 里的源归零(首见入表 0);已在表
+    的源本轮无坏键 → +1。只跟踪「曾出现过坏键」的源:从未坏过的源不入表
+    (无证据不建账;条目只可能在坏过之后存在,计数判据够用)。一事务落写,
+    返回步进后的全表 {source: streak}(消费面 _ops_autoclose.round_health_tick)。"""
+    with closing(_connect()) as conn, conn:
+        tracked = {r[0]: r[1] for r in conn.execute(
+            "SELECT source, streak FROM ops_health_streak")}
+        for source in bad_sources:
+            tracked[source] = 0
+        for source, streak in tracked.items():
+            new = 0 if source in bad_sources else streak + 1
+            conn.execute(
+                "INSERT INTO ops_health_streak (source, streak, updated_at)"
+                " VALUES (?,?,?) ON CONFLICT(source) DO UPDATE SET"
+                " streak = excluded.streak, updated_at = excluded.updated_at",
+                (source, new, now))
+            tracked[source] = new
+    return tracked
 
 
 # ── #741 运营事件状态机(design #739 §1/§2;编排文案归 _ops_notify.render)──

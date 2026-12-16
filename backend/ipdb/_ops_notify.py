@@ -26,7 +26,7 @@ import logging
 import time
 from pathlib import Path
 
-from . import _alerts, _lark, _ops_items, _ops_read, _ops_store
+from . import _alerts, _lark, _ops_autoclose, _ops_items, _ops_read, _ops_store
 from ._alert_channels import lark_app_credentials
 
 logger = logging.getLogger(__name__)
@@ -143,6 +143,10 @@ def after_round(round_id: str, round_type: str, *, deliver=None) -> list[dict]:
         pushed = _alerts.evaluate_ops(
             f"{ITEMIZE_SCOPE_PREFIX}{round_type}", bad, _now(),
             _render_any, deliver=_deliver if deliver is None else deliver)
+        # #1218 ②B:状态件轮转挂点——连续 N 轮无坏键的源自动关单(窄口径
+        # 见 _ops_autoclose 模块头;故障随外层 try 吞,通知/关单面不反噬轮次)。
+        bad_sources = {key.split("|", 1)[0] for key in bad if key}
+        _ops_autoclose.round_health_tick(bad_sources, _now())
         return pushed
     except Exception:
         logger.warning("ops notify after_round 失败(round %s)", round_id,

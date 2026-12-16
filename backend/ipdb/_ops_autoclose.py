@@ -23,12 +23,40 @@ docs/reports/2026-12-16-ops-nag/design-1218.md(工单 #1218):
 """
 
 import logging
+import os
 import time
 
 from . import _alerts, _ops_items, _ops_store
 from ._ops_review import _suggestion_line
 
 logger = logging.getLogger(__name__)
+
+# 连续健康轮次 N 的旋钮(缺省 3:健康轮一天 3 轮,连续 3 轮 ≈ 一整天无坏键;
+# 设计稿建议 ≥2,但单轮缺席可能只是上游抽风,保守取 3;0 = 显式关闭自动关)。
+AUTO_CLOSE_STREAK_ENV = "IP_RADAR_OPS_AUTO_CLOSE_STREAK"
+AUTO_CLOSE_STREAK_DEFAULT = 3
+# 自动关面窄口径(design ②B):两族才有「恢复」定义。
+AUTO_CLOSE_CAUSE_GROUPS = frozenset({"download_failure", "staleness"})
+
+
+def auto_close_streak(env: dict | None = None) -> int:
+    """连续 N 轮健康自动关的 N(旋钮每次用到时现读,不 import 期读死;
+    _warm.interval_hours / disk_free_threshold_pct 同律)。非整数/负数回落
+    缺省并 warning(死值不替运维改语义);0 = 关闭自动关,照收。"""
+    raw = (os.environ if env is None else env).get(AUTO_CLOSE_STREAK_ENV)
+    if raw is None:
+        return AUTO_CLOSE_STREAK_DEFAULT
+    try:
+        val = int(raw)
+    except ValueError:
+        logger.warning("%s=%r 非整数,回落缺省 %d",
+                       AUTO_CLOSE_STREAK_ENV, raw, AUTO_CLOSE_STREAK_DEFAULT)
+        return AUTO_CLOSE_STREAK_DEFAULT
+    if val < 0:
+        logger.warning("%s=%r 为负,回落缺省 %d",
+                       AUTO_CLOSE_STREAK_ENV, raw, AUTO_CLOSE_STREAK_DEFAULT)
+        return AUTO_CLOSE_STREAK_DEFAULT
+    return val
 
 
 def stale_free_sources(sources: set[str], now: float | None = None) -> set[str]:
@@ -95,3 +123,30 @@ def close_recovered(*, today=None, now: float | None = None,
         closed.append(_close_item(
             it, ";一键关已恢复项(源当前不 stale,#1218)", today=today))
     return {"checked": len(active), "closed": closed}
+
+
+def round_health_tick(bad_sources: set[str], now: float, *,
+                      today=None) -> list[dict]:
+    """健康轮状态件轮转挂点(_ops_notify.after_round 调,#1218 ②B):
+    先步进连续健康计数(_alerts.bump_ops_health_rounds:本轮坏键源归零,
+    已跟踪源无坏键 +1),再把「连续 N 轮无坏键且当前无在飞坏键」的源的
+    active 条目(限 AUTO_CLOSE_CAUSE_GROUPS 两族)自动置 done + 判例
+    「自动关:连续 N 轮健康」。N = auto_close_streak()(0 = 只计数不关)。
+    snoozed 不碰(人裁观察期,模块头)。返回本次自动关清单。"""
+    n = auto_close_streak()
+    streaks = _alerts.bump_ops_health_rounds(set(bad_sources), now)
+    if n <= 0:
+        return []
+    closed: list[dict] = []
+    for source, streak in streaks.items():
+        if streak < n or _alerts.source_ops_key_count(source):
+            continue
+        for it in _ops_items.list_items():
+            if it["status"] != "active" \
+                    or it["dedup_key"]["source"] != source \
+                    or it["cause_group"] not in AUTO_CLOSE_CAUSE_GROUPS:
+                continue
+            closed.append(_close_item(
+                it, f";自动关:连续 {n} 轮健康(自上次坏键起连续 {n} 轮"
+                    "无坏键,#1218)", today=today))
+    return closed

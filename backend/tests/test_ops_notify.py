@@ -362,3 +362,30 @@ def test_daily_digest_not_due_before_9am(ops_env, monkeypatch, digest_on):
                    tzinfo=ZoneInfo("Europe/Berlin")).timestamp()
     assert _ops_notify.daily_digest_tick(now) is False
     assert sent == []
+
+
+# ── #1218 ②B:after_round → 连续 N 轮健康自动关(轮转挂点接线)──
+
+def test_after_round_wires_health_tick_autoclose(ops_env, monkeypatch):
+    """状态件轮转挂点:坏键轮进跟踪,连续 N 轮无坏键后该源 active 条目
+    被自动置 done + 判例「自动关:连续 N 轮健康」(N 环境旋钮)。"""
+    from ipdb import _ops_items
+    monkeypatch.setenv("IP_RADAR_OPS_AUTO_CLOSE_STREAK", "2")
+    item = _ops_items.create_item(
+        source="uribl", probe_class="probe", error_signature="timeout",
+        action="human_ruling", args={"source": "uribl"},
+        evidence={"consecutive_failures": 2},
+        impact="uribl 数据停更", rollback="重新启用即可恢复",
+        severity="high", cause_group="staleness",
+        summary="# 待审:源 uribl 探测超时\n\n详见 evidence。\n")
+    _write_manifest("r1", [_row(KEYGEN, "created")])
+    _ops_notify.after_round("r1", "health")            # 坏键轮:归零跟踪
+    assert _ops_items.load_item(item["item"])["status"] == "active"
+    _write_manifest("r2", [])
+    _ops_notify.after_round("r2", "health")            # streak = 1
+    _write_manifest("r3", [])
+    _ops_notify.after_round("r3", "health")            # streak = 2 = N → 关
+    assert _ops_items.load_item(item["item"])["status"] == "done"
+    prec = _ops_store.ops_root() / "precedents"
+    assert any("自动关:连续 2 轮健康" in p.read_text(encoding="utf-8")
+               for p in prec.glob("*.md"))
