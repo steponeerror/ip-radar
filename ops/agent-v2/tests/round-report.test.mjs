@@ -387,6 +387,7 @@ test("「这轮查了什么」:哈希留档落后超 24 小时写一行;无登�
       roundId: "2026-12-05-1900-health", type: "health", engine: "pipeline-v2",
       ctx: { dir, usage: USAGE_H, state: { stages: [], monthly_admission: null }, envelope: null }, stages: [],
     });
-    assert.match(rep, /- 哈希留档落后超过 24 小时:threatfox、urlhaus\(最老登记 2026-12-14T03:00:00Z\)。 — 01-probe-summary\.json/);
+    // #1141 措辞:连着失败或超过 24 小时(键名 over_24h 不动)
+    assert.match(rep, /- 哈希留档落后\(连着失败或超过 24 小时\):threatfox、urlhaus\(最老登记 2026-12-14T03:00:00Z\)。 — 01-probe-summary\.json/);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
