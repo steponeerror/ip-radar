@@ -70,6 +70,10 @@ def _lookup_key_chunk(keys, allowed):
     test_dedup_batch_rows_byte_identical_to_single_row_queries)。"""
     seen = {}
     out = []
+    # #1197 修批(终审 P1 2026-12-16):键行片在子进程跑时,mmap 挂着已
+    # 删除的旧库不报错,源重建后必须比对纪元指纹跟随重载(IP 行
+    # _work_chunk 同一护法),否则键行批查恒旧代直到重启。
+    _batch_pool._ensure_fresh_registry()
     for idx, key in keys:
         if key.value not in seen:
             seen[key.value] = _registry.lookup_key(

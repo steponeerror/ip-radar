@@ -337,7 +337,7 @@ run_rehearsal() {  # #1213 备份恢复演练腿(scripts/backup_rehearsal.py 节
   mkdir -p "$LOG_DIR"
   ( cd "$REPO" && python3 "$REPO/scripts/backup_rehearsal.py" "$DATA_DIR" ) \
       2>&1 | tee "$log" || rc=$?
-  echo "-- [$label 尾行] $(tail -n 1 "$log")"
+  echo "-- [$label 尾行] $(tail -n 2 "$log" | tr '\n' ' ')"
   return "$rc"
 }
 

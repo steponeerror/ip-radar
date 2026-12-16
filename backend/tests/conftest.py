@@ -34,7 +34,8 @@ from fastapi.testclient import TestClient
 # tests/source_infra/test_batched_write_mode_guard.py)从测试文件位置向上找真目录,
 # 不依赖本变量,不受影响。症状层兜底(#999/PR #1158 对小纪元跳过)不动。
 _AMBIENT_IP_RADAR_DATA_DIR = os.environ.get("IP_RADAR_DATA_DIR")
-if os.environ.get("IP_RADAR_ACCEPT_REAL_DATA") == "1":
+_ACCEPT_REAL_DATA = os.environ.get("IP_RADAR_ACCEPT_REAL_DATA") == "1"
+if _ACCEPT_REAL_DATA:
     warnings.warn(
         "IP_RADAR_ACCEPT_REAL_DATA=1:测试进程的注册表指向环境给的数据目录"
         f"({_AMBIENT_IP_RADAR_DATA_DIR or '<backend>/data 缺省'}),"
@@ -171,6 +172,10 @@ def _real_data_dir_inventory_check(request):
             lines.append(
                 "  本机同时有服务或脚本在写这个目录时也会红,"
                 "先看改动的是不是真实的源文件和纪元(#1151)。")
+            if _ACCEPT_REAL_DATA:
+                lines.append(
+                    "  本会话设了 IP_RADAR_ACCEPT_REAL_DATA=1,"
+                    "运行记录文件被写属预期,按设计必红。")
             raise AssertionError("\n".join(lines))
 
 
@@ -495,3 +500,19 @@ def pytest_collection_modifyitems(config, items):
     for item in items:
         if item.get_closest_marker("network") is not None:
             item.add_marker(skip_network)
+
+
+# ── 后台重建打桩(#1226/#1229)──
+# 真 _startup 会把源重建批排上单例 manager,daemon worker(_tasks.py:401 一带)
+# 在用例结束后台续跑:后续用例的 tracemalloc 窗口被它的重建分配污染
+# (test_strkeys 堆峰值门实测 66.4 MiB ≫ 24 MiB 预算,CI 49802550898 /
+# 49802938416 两次红 61.5/97.8 MiB),caplog 也会捕到后台的
+# `done: … keys=?` 行(test_tasks_done_timing 的「2 行 vs 1 行」红,同根)。
+# 谁的用例跑真 lifespan(`with TestClient(...)` / _run_lifespan)就引用这
+# 只具名夹具(#1229 起 test_stream_pool / test_stream_key_pool 两家;
+# 私名 patch 只此一处,#557 计数闸基线不涨)。建池逻辑在 lifespan 里不依赖
+# _startup,打桩不影响断言。
+@pytest.fixture
+def no_background_startup(monkeypatch):
+    import main  # 惰性,同上 import main 口径(触发 app 组装)
+    monkeypatch.setattr(main, "_startup", lambda: None)

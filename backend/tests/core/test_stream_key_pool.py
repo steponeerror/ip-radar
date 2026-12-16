@@ -21,6 +21,16 @@ def _tiny_db(tiny_db):
 
 
 @pytest.fixture(autouse=True)
+def _no_background_startup(no_background_startup):
+    """#1226:本文件 `with TestClient(...)` 与 _run_lifespan 都跑真
+    lifespan,真 _startup 排队的重建批由 daemon worker 后台续跑,污染
+    后续用例的 tracemalloc 窗口与 caplog(test_strkeys 堆峰值门
+    66.4 MiB ≫ 24 MiB;done_timing「2 行 vs 1 行」,同根)。
+    打桩本体在 tests/conftest.py 的 no_background_startup。"""
+
+
+
+@pytest.fixture(autouse=True)
 def _hermetic_gate(monkeypatch):
     monkeypatch.setattr(main._cold_gate, "coverage_building", lambda: False)
 
@@ -194,9 +204,9 @@ def test_key_rows_broken_pool_falls_back_to_threads(monkeypatch):
 
 def _run_lifespan(monkeypatch, cpu, ram):
     """进一次 lifespan(yield 后退出),返回门口/门口后的 (pool, key_pool)
-    快照。detect_host / resolve_layout 由用例钉。startup 走真实暖路:
-    tiny_db 的数据目录只有一个新鲜 ipinfo_lite,无 stale / 无需重建 /
-    无键库缺口 → 不排任何后台批;update 对账在空目录上是无害 no-op。"""
+    快照。detect_host / resolve_layout 由用例钉。_startup 已被 autouse
+    夹具 _no_background_startup 打桩(#1226):不排任何后台重建批,
+    建池段(lifespan 在 _startup 之后的代码)照常走。"""
     import asyncio
     from fastapi import FastAPI
 
@@ -361,3 +371,56 @@ def test_real_spawn_pool_key_rows_end_to_end(tiny_db, tmp_path, monkeypatch):
             assert result["classifications"] == {}, (i, result)
     assert events[-1]["type"] == "done"
     assert "error" not in events[-1]
+
+
+def test_key_chunk_pool_worker_follows_epoch_rotation(monkeypatch):
+    """终审 P1(2026-12-16):键行池子进程查键不跟随纪元。子进程 mmap 挂着
+    已删除的旧库仍可读、不报错,源重建后 _lookup_key_chunk 一直读旧代
+    (对照:IP 行 _work_chunk 的 _ensure_fresh_registry 指纹比对)。
+    本测 in-process 直调 _lookup_key_chunk(tiny_db 真指纹):改源 .ptr 换代
+    后必须 load_db 并读到新代结果,同代不重复重载。不 patch 私名——
+    换代靠直接改 .ptr 文件与清 _batch_pool._fp_cache(模块状态直写,
+    与 test_batch_pool 的 _POOL_EPOCH_FP 直置同款)。"""
+    from ipdb import _registry
+    import ipdb._stream as stream_mod
+
+    # tiny_db 已把 _registry.load_db 钉成 no-op;换成本测试的计数桩
+    # (公开名,不进 patch 门)观察重载次数。
+    loads = []
+    gen = {"n": 0}
+
+    def _fake_load_db():        # 重载后 registry 服务新一代
+        loads.append(1)
+        gen["n"] += 1
+
+    monkeypatch.setattr(_registry, "load_db", _fake_load_db)
+
+    monkeypatch.setattr(_registry, "lookup_key",
+                        lambda k, allowed_sources=None: {"gen": gen["n"]})
+
+    class _Key:
+        value = "evil.example"
+        type = "domain"
+        raw = "evil.example"
+
+    # tiny_db 只真建了 ipinfo_lite,它的 .ptr 才在盘上(别的离线源没建库)
+    src = next(s for s in _registry.enabled_sources()
+               if getattr(s, "_lmdb_base", None) is not None
+               and (s._lmdb_base.parent / (s._lmdb_base.name + ".ptr")).exists())
+    ptr = src._lmdb_base.parent / (src._lmdb_base.name + ".ptr")
+
+    bp._POOL_EPOCH_FP = None
+    try:
+        first = stream_mod._lookup_key_chunk([(0, _Key())], None)  # 首查:先定指纹再重载
+        epoch = int(ptr.read_text().strip())
+        ptr.write_text(str(epoch + 1))
+        bp._fp_cache["entry"] = None            # 指纹缓存失效,模拟换代后首查
+        rotated = stream_mod._lookup_key_chunk([(1, _Key())], None)
+        same = stream_mod._lookup_key_chunk([(2, _Key())], None)   # 同代:不再重载
+    finally:
+        bp._POOL_EPOCH_FP = None
+        bp._fp_cache["entry"] = None
+    assert first[0][1]["gen"] == 1              # 首查定指纹并重载一次(gen 1)
+    assert rotated[0][1]["gen"] == 2            # 换代后读到新代(旧代码恒 1 即 bug)
+    assert same[0][1]["gen"] == 2
+    assert len(loads) == 2                      # 恰两次:首查一次 + 换代一次
