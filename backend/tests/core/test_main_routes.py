@@ -157,6 +157,27 @@ class TestLookupResponseShape:
         assert resp.status_code == 400
         assert "500,000" in resp.json()["error"]["message"]
 
+    def test_stream_invalid_utf8_body_400(self):
+        """#1154 评审 P1:非 UTF-8 字节请求体 → 400(标准库 json.loads 抛
+        UnicodeDecodeError,不在 JSONDecodeError 里;orjson 时代同样回 400)。"""
+        resp = self.client.post(
+            "/api/query/stream",
+            content=b'{"ips": ["\xff"]}',
+            headers={"x-ipradar-client": "web"},
+        )
+        assert resp.status_code == 400
+        assert resp.json()["error"]["message"] == "Request body must be valid JSON"
+
+    def test_stream_deeply_nested_body_400(self):
+        """#1154 评审 P1:深嵌套 JSON → 400(标准库 json.loads 抛
+        RecursionError;orjson 时代抛 JSONDecodeError 回 400)。"""
+        resp = self.client.post(
+            "/api/query/stream",
+            content=b"[" * 2000,
+            headers={"x-ipradar-client": "web"},
+        )
+        assert resp.status_code == 400
+
     def test_stream_cidr_expands_to_rows(self):
         """CIDR input expands: /30 → 4 rows with contiguous idx, incl network+broadcast."""
         resp = self.client.post(
@@ -951,3 +972,20 @@ def test_upload_csv_empty_first_column_nonempty_rest_counts_truncated():
     events = _parse_stream(r.text)
     done = [e for e in events if e["type"] == "done"][-1]
     assert done["csv_truncated_lines"] == 2
+def test_anon_batch_route_does_not_use_orjson():
+    """#1154 / PYSEC-2026-4403(#1114 依赖体检):匿名批量查询路由的请求体
+    解析点(唯一不可信输入)必须用标准库 json.loads,不得引用 orjson
+    (防回退;其余 orjson.dumps 出口不在本断言范围)。"""
+    import ast
+    import inspect
+    import main
+    tree = ast.parse(inspect.getsource(main))
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            assert all(a.name != "orjson" for a in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            assert node.module != "orjson"
+        elif isinstance(node, ast.Name):
+            assert node.id != "orjson"
+        elif isinstance(node, ast.Attribute):
+            assert node.attr != "orjson"
