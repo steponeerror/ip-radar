@@ -375,16 +375,7 @@ def _dedup_lookup(ips: list[str],
     往外抛)。"""
     from ipdb import _registry
     if _IN_POOL_WORKER:
-        # P1-1(grill 2026-10-11):worker 孵化后主进程 rebuild 换代并 prune 旧
-        # epoch,子进程 mmap 挂未链接 inode 仍可读、不报错、永不触发 _base 的
-        # 重开重试——批查恒旧代直到重启。进 chunk 前比对指纹,变化即重载跟随
-        # 轮转(load_db 幂等,open_env_read 按路径缓存,仅真换代源开新 env;
-        # 主进程 inline 路径本有下方 LRU 指纹键护着,单查/批查从此同代)。
-        global _POOL_EPOCH_FP
-        fp = _epoch_fingerprint()
-        if fp != _POOL_EPOCH_FP:
-            _registry.load_db()
-            _POOL_EPOCH_FP = fp
+        _ensure_fresh_registry()
         def _get(ip):
             return _registry.lookup(ip, allowed_sources=allowed).to_dict()
     else:
@@ -437,6 +428,22 @@ def _dedup_lookup(ips: list[str],
     return [results[seen[ip]] for ip in ips]
 
 
+def _ensure_fresh_registry():
+    """池 worker 进 chunk 前跟随纪元轮转:P1-1(grill 2026-10-11)worker
+    孵化后主进程 rebuild 换代并 prune 旧 epoch,子进程 mmap 挂未链接 inode
+    仍可读、不报错、永不触发 _base 的重开重试——不主动比对就恒读旧代直到
+    重启。进 chunk 前比对指纹,变化即 load_db 跟随(load_db 幂等,
+    open_env_read 按路径缓存,仅真换代源开新 env;主进程 inline 路径另有
+    LRU 指纹键护着,单查/批查从此同代)。#1197 修批起键行片
+    (_stream._lookup_key_chunk)开头同样调用,键行批查不再停在旧代。"""
+    from ipdb import _registry
+    global _POOL_EPOCH_FP
+    fp = _epoch_fingerprint()
+    if fp != _POOL_EPOCH_FP:
+        _registry.load_db()
+        _POOL_EPOCH_FP = fp
+
+
 def _work_chunk(ips: list[str],
                 allowed: frozenset[str] | None = None) -> list[dict]:
     """Worker: lookup + to_dict for a chunk of IPs (deduped). Returns plain dicts."""
@@ -456,6 +463,52 @@ def set_pool(pool: ProcessPoolExecutor | None) -> None:
 
 def get_pool() -> ProcessPoolExecutor | None:
     return _POOL
+
+
+# ── #1197:键行批专用池(2 核机共享池 M=1 建不出来时的兜底)──
+# 背景:演示站 2 核,_split_budget 在 P<3 时 M=1,main.py 的 `if M > 1`
+# 不建池 → 键行批只能留在主进程线程,批期间拖慢同进程单查(#995 实测
+# 5–8 倍)。本池 max_workers=1,只给键行批用;IP 行批行为不变。
+_KEY_POOL: ProcessPoolExecutor | None = None
+
+KEY_ROWS_INLINE_ENV = "IP_RADAR_KEY_ROWS_INLINE"
+
+
+def key_rows_inline(env: dict) -> bool:
+    """退路开关:恰好等于 "1" 才算开(判法照 IP_RADAR_DISK_CACHE_TIER,
+    _disk_tier.py 同口径)。开 = 键行批留在主进程线程,且不建键行池。"""
+    return env.get(KEY_ROWS_INLINE_ENV) == "1"
+
+
+def set_key_pool(pool: ProcessPoolExecutor | None) -> None:
+    global _KEY_POOL
+    _KEY_POOL = pool
+
+
+def get_key_pool() -> ProcessPoolExecutor | None:
+    return _KEY_POOL
+
+
+def maybe_key_pool(cpu: int, ram_avail_mb: int,
+                   env: dict) -> tuple[ProcessPoolExecutor | None, str]:
+    """按主机形态决定要不要建键行池,返回 (pool 或 None, 原因串)。
+    lifespan 只负责调用 + set_key_pool + 打日志。建池出错只告警,
+    返回 (None, ...)——服务照常,键行批退回线程(main.py:645-652 同款)。"""
+    if key_rows_inline(env):
+        return None, f"{KEY_ROWS_INLINE_ENV}=1"
+    if cpu < 2:
+        return None, "single cpu, key rows stay inline"
+    if ram_avail_mb - RESERVE_MB < PER_PROC_MB:
+        return None, "not enough memory, key rows stay inline"
+    try:
+        import multiprocessing
+        ctx = multiprocessing.get_context("spawn")
+        pool = ProcessPoolExecutor(max_workers=1, initializer=_init_worker,
+                                   mp_context=ctx)
+        return pool, f"key pool on {cpu}-core host (shared pool M=1)"
+    except Exception as e:
+        _log.warning("key rows pool init failed: %s; inline mode", e)
+        return None, "init failed"
 
 
 # fan_out_lookup 已删(grill Q7 裁决 2026-10-11:零生产调用 + 签名丢 allowed

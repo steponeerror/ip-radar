@@ -13,6 +13,7 @@
 # - locator(...).first / nth / count / input_value / get_attribute;
 # - page.on 事件名映射(console/pageerror/response)。
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -75,6 +76,7 @@ class FakePage:
         self.keyboard = object()
         self.mouse = object()
         self.context = self
+        self.reloads = []
 
     def go(self, url):
         self.gos.append(url)
@@ -129,7 +131,7 @@ class FakePage:
         return "<html></html>"
 
     def reload(self):
-        pass
+        self.reloads.append(True)
 
     def close(self):
         pass
@@ -228,6 +230,31 @@ def test_launch_executable_path_ignored_with_warning(env):
         with pytest.warns(UserWarning, match="忽略"):
             p.chromium.launch(executable_path="/no/such/chromium")
     assert launcher.start_kwargs["headless"] is True
+
+
+def test_launch_sets_playwright_headless_chrome_args(env, monkeypatch):
+    # 步骤 3(#1124 第二刀):launch() 补齐 Playwright 无头缺省的三个 flag
+    # (chromium.js:284-287);缺它们 hover 媒体查询为假、滚动条占 15px。
+    fp, browser, launcher = env
+    monkeypatch.delenv("VIBIUM_CHROME_ARGS", raising=False)
+    with sync_playwright() as p:
+        p.chromium.launch()
+    args = os.environ["VIBIUM_CHROME_ARGS"].split()
+    assert "--hide-scrollbars" in args
+    assert "--mute-audio" in args
+    assert ("--blink-settings=primaryHoverType=2,availableHoverTypes=2,"
+            "primaryPointerType=4,availablePointerTypes=4") in args
+
+
+def test_launch_preserves_existing_chrome_args_in_front(env, monkeypatch):
+    fp, browser, launcher = env
+    monkeypatch.setenv("VIBIUM_CHROME_ARGS", "--lang=zh-CN")
+    with sync_playwright() as p:
+        p.chromium.launch()
+    args = os.environ["VIBIUM_CHROME_ARGS"].split()
+    assert args[0] == "--lang=zh-CN"
+    assert "--hide-scrollbars" in args
+    assert args.count("--hide-scrollbars") == 1
 
 
 def test_new_page_viewport_and_color_scheme(env):
@@ -569,3 +596,222 @@ def test_color_scheme_pins_matchmedia_override_init_script(env):
         b.new_page(color_scheme="dark")
     assert any("prefers-color-scheme" in s and "'dark'" in s for s in fp.inits)
     assert fp.emulated == [{"color_scheme": "dark", "reduced_motion": None}]
+
+
+# —— 步骤 4(#1124 第二刀):has_text 过滤 / reload 参数 / 超时归一 ——
+
+def test_locator_has_text_filters_case_insensitive(env):
+    # Playwright locator(sel, has_text=字符串) = 文本含子串、不区分大小写;
+    # 保持 DOM 序(首个命中是 DOM 首个,不是文本最短者)。
+    fp, browser, launcher = env
+    fp._els = [FakeEl("Alpha Row"), FakeEl("beta row"), FakeEl("Gamma")]
+    with sync_playwright() as p:
+        b = p.chromium.launch()
+        page = b.new_page()
+        loc = page.locator("tbody tr", has_text="BETA")
+        assert loc.count() == 1
+        assert loc.first.inner_text() == "beta row"
+        # 不带 has_text 时老行为不变:全量命中。
+        assert page.locator("tbody tr").count() == 3
+
+
+def test_reload_accepts_wait_until_and_timeout_warns(env):
+    fp, browser, launcher = env
+    with sync_playwright() as p:
+        b = p.chromium.launch()
+        page = b.new_page()
+        page.reload()  # 老调用形态不变
+        assert fp.reloads == [True]
+        with pytest.warns(UserWarning, match="reload"):
+            page.reload(wait_until="domcontentloaded", timeout=45000)
+    assert fp.reloads == [True, True]
+
+
+def _enf_fake_vibium(env):
+    """返回 env 假件里的两个异常类(动态取,monkeypatch 后才是真身)。"""
+    return (_browser._vibium.ElementNotFoundError,
+            _browser._vibium.TimeoutError)
+
+
+def test_find_timeout_raises_shim_timeout_not_element_not_found(env):
+    # Vibium find 等不到抛 ElementNotFoundError(evidence-slice2 实测),
+    # 垫层须归一成 TimeoutError,脚本 except TimeoutError 才接得住。
+    fp, browser, launcher = env
+    ENF, TE = _enf_fake_vibium(env)
+
+    class EnfPage(FakePage):
+        def find(self, **kw):
+            raise ENF("Element not found: timeout waiting for 'css=#nope'")
+
+    browser._page = EnfPage()
+    with sync_playwright() as p:
+        b = p.chromium.launch()
+        page = b.new_page()
+        with pytest.raises(TE) as ei:
+            page.find(css="#nope", timeout=300)
+    assert not isinstance(ei.value, ENF)
+
+
+def test_element_click_timeout_normalizes_to_timeout_error(env):
+    fp, browser, launcher = env
+    ENF, TE = _enf_fake_vibium(env)
+
+    class EnfEl(FakeEl):
+        def click(self, timeout=None):
+            raise ENF("Element not found: timeout waiting for 'css=#btn'")
+
+    fp._els = [EnfEl()]
+    with sync_playwright() as p:
+        b = p.chromium.launch()
+        page = b.new_page()
+        with pytest.raises(TE) as ei:
+            page.click("#btn", timeout=300)
+    assert not isinstance(ei.value, ENF)
+
+
+def test_locator_nth_out_of_range_stays_element_not_found(env):
+    # 越界是脚本写错,不归一(任务书步骤 4)。
+    fp, browser, launcher = env
+    ENF, TE = _enf_fake_vibium(env)
+    fp._els = [FakeEl("only")]
+    with sync_playwright() as p:
+        b = p.chromium.launch()
+        page = b.new_page()
+        with pytest.raises(ENF):
+            page.locator("tbody tr").nth(5)
+
+
+# —— 步骤 5(#1124 第二刀):Page.wait_for_text ——
+
+def test_wait_for_text_substring_hit_returns_element(env):
+    fp, browser, launcher = env
+    fp._els = [FakeEl("blocked ransom.example.com")]
+    with sync_playwright() as p:
+        b = p.chromium.launch()
+        page = b.new_page()
+        el = page.wait_for_text("example.com", timeout=1000)
+        assert el.inner_text() == "blocked ransom.example.com"
+
+
+def test_wait_for_text_exact_rejects_superset_text(env):
+    # 反例(任务书):页面只有 ransom.example.com 时,等 example.com
+    # 在 exact=True 下必须超时(子串命中被全等过滤掉)。
+    fp, browser, launcher = env
+    TE = _browser._vibium.TimeoutError
+    fp._els = [FakeEl("ransom.example.com")]
+    with sync_playwright() as p:
+        b = p.chromium.launch()
+        page = b.new_page()
+        with pytest.raises(TE, match="example.com"):
+            page.wait_for_text("example.com", timeout=300, exact=True)
+
+
+def test_wait_for_text_exact_strips_and_matches(env):
+    fp, browser, launcher = env
+    fp._els = [FakeEl("  example.com\n")]
+    with sync_playwright() as p:
+        b = p.chromium.launch()
+        page = b.new_page()
+        el = page.wait_for_text("example.com", timeout=1000, exact=True)
+        assert el.inner_text() == "  example.com\n"
+
+
+def test_wait_for_text_tag_passed_down(env):
+    fp, browser, launcher = env
+    fp._els = [FakeEl("风险关系")]
+    with sync_playwright() as p:
+        b = p.chromium.launch()
+        page = b.new_page()
+        page.wait_for_text("关系", timeout=1000, tag="h4")
+        assert fp.find_all_calls[-1] == {"text": "关系", "tag": "h4"}
+        # 不给 tag 时不下发 None(Vibium 侧收不到空参)。
+        page.wait_for_text("关系", timeout=1000)
+        assert fp.find_all_calls[-1] == {"text": "关系"}
+
+
+def test_wait_for_text_hidden_only_keeps_polling_to_timeout(env):
+    fp, browser, launcher = env
+    ENF, TE = _enf_fake_vibium(env)
+    fp._els = [FakeEl("hidden target", visible=False)]
+    with sync_playwright() as p:
+        b = p.chromium.launch()
+        page = b.new_page()
+        with pytest.raises(TE, match="hidden target"):
+            page.wait_for_text("hidden target", timeout=300)
+
+
+def _obscured_element(env, scroll_state):
+    """遮挡重试测试的双料假件:首次 hover 报 obscured,纠正滚动后重试成功。
+    scroll_state 是可变 dict,假 Page.evaluate 从这里回视口状态并记录 scrollTo。"""
+    fp, browser, launcher = env
+    TE = _browser._vibium.TimeoutError
+
+    class BBox:
+        x, y, width, height = 159.0, 876.0, 42.0, 24.0
+
+    class ObscuredEl(FakeEl):
+        def __init__(self):
+            super().__init__("查看")
+            self.hover_calls = 0
+
+        def bounding_box(self):
+            return BBox()
+
+        def hover(self, timeout=None):
+            self.hover_calls += 1
+            if self.hover_calls == 1:
+                raise TE("timeout after 3s: receivesEvents check failed "
+                         "— element is obscured")
+
+    class RescuePage(FakePage):
+        def evaluate(self, expr):
+            fp.evals.append(expr)
+            if "clientHeight" in expr:
+                return {"h": 900, "y": 669}
+            scroll_state.append(expr)
+            return None
+
+    el = ObscuredEl()
+    fp._els = [el]
+    # 页面真身换成会答视口/记录滚动的 RescuePage
+    browser._page = RescuePage.__new__(RescuePage)
+    browser._page.__dict__.update(fp.__dict__)
+    return el, scroll_state
+
+
+def test_element_hover_obscured_rescues_scroll_then_retries(env):
+    # 遮挡 → 纠正滚动(元素中心滚到视口中点)→ 重试成功
+    # (#1124 第二刀诊断轮 diagnosis-slice2-hover.md §一.6 的垫层修法)。
+    fp, browser, launcher = env
+    scrolls: list = []
+    el, scrolls = _obscured_element(env, scrolls)
+    with sync_playwright() as p:
+        b = p.chromium.launch()
+        page = b.new_page()
+        page.locator("#btn").first.hover(timeout=3000)
+    assert el.hover_calls == 2
+    # 元素中心文档坐标 = 669 + (876 + 24/2) = 1557;视口 900 → 目标 1107
+    assert scrolls == ["(() => scrollTo(0, 1107))()"]
+
+
+def test_element_hover_non_obscured_timeout_no_rescue(env):
+    # 非 obscured 的超时(元素等不到)原样抛,不做纠正滚动。
+    # 真断言(评审 P2-b):纠正滚动会先查视口再 scrollTo,页面 evaluate
+    # 记录在 fp.evals —— 不做纠正就应该一条 evaluate 都没有。
+    fp, browser, launcher = env
+    TE = _browser._vibium.TimeoutError
+
+    class GoneEl(FakeEl):
+        def hover(self, timeout=None):
+            raise TE("timeout after 3s: waiting for element")
+
+        def bounding_box(self):
+            raise AssertionError("bounding_box 不应被调用")
+
+    fp._els = [GoneEl()]
+    with sync_playwright() as p:
+        b = p.chromium.launch()
+        page = b.new_page()
+        with pytest.raises(TE, match="waiting for element"):
+            page.locator("#btn").first.hover(timeout=3000)
+    assert fp.evals == []

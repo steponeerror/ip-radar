@@ -2,10 +2,10 @@ name: CI
 
 # 改动路径分流(2026-12-11 用户令「ci 不需要全部跑,部分只改前端了就没必要跑后端 ci」):
 # `changes` job 算一个布尔输出 non_frontend——HEAD 相对基点的改动是否含 frontend/ 之外
-# 的路径。只改 frontend/** 时跳过 backend / backend_reference / backend_toplevel / ops_unit
-# 四个 job(frontend 与 docker 照跑);算不出改动清单(无基点提交、git diff 失败)一律全跑——
+# 的路径。只改 frontend/** 时跳过 backend / backend_toplevel / ops_unit 三个 job(frontend、docker 与 contrast 照跑);算不出改动清单(无基点提交、git diff 失败)一律全跑——
 # 宁多跑,不漏跑。原本靠 backend / backend_toplevel 下载前端产物才能跑的四个读
-# frontend/dist 的后端测试文件,挪到 frontend job 新步骤里跑(见该步注释)。job 级 if 跳过的
+# frontend/dist 的后端测试文件,挪到 frontend job 新步骤里跑(见该步注释);对比度门
+# 同日拆成独立 contrast job(也读 frontend/dist)。job 级 if 跳过的
 # job 结论是 skipped,GitHub 必需检查把 skipped 算作通过(分支保护语义,主会话在临时 PR 上核实)。
 
 on:
@@ -76,16 +76,17 @@ jobs:
           fi
 
   frontend:
-    # 钉 24.04(#842 修批首跑实测):ubuntu-latest 已是 26.04,playwright 1.58.0
-    # 在 26.04 上连 chromium 下载都拒(「does not support chromium on
-    # ubuntu26.04-x64」);锁版不换,换 runner。
+    # 钉 24.04(#842 修批首跑实测):ubuntu-latest 已是 26.04,当时的浏览器
+    # 驱动在 26.04 上连 chromium 下载都拒(「does not support chromium on
+    # ubuntu26.04-x64」);#1124 换 vibium 后浏览器已搬去 contrast job,这里钉版
+    # 不动——保持已验证底座,理由详 contrast job 同名注释。
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     # #693:跑测试的 job 预置 IP_RADAR_E2E_NETWORK=1(pytest network 标记 /
     # ops smoke-glm 的门);本地门缺省跳过。CI 没有 zai 凭证,真起模型的用例
-    # 在 CI 仍按凭证门跳——给这些 job 配凭证前先想清楚:backend_toplevel
-    # (持门)与 backend_reference 会各真跑一发健康轮,push+pull_request 双触发
-    # (ci.yml:4/8)= 每次推送最多 4 发。六个 job 里跑测试的五个都预置(docker 不跑测试)。
+    # 在 CI 仍按凭证门跳——给这些 job 配凭证前先想清楚:一次 run 里只有
+    # backend_toplevel(持门)真跑一发健康轮(#1172 起 backend_reference 已挪到
+    # 独立夜间 workflow,PR/push 上不再跑)。job 里跑测试的都预置(docker 不跑测试)。
     env:
       IP_RADAR_E2E_NETWORK: "1"
     defaults:
@@ -103,29 +104,6 @@ jobs:
       - run: npx eslint src   # CI-F5:lint 入闸(strictNullChecks 已开,0 错 0 例外)
       - run: npm test
       - run: npm run build
-      # #842:对比度视觉门 —— frontend/dist + /api/* 夹具(不起后端),公开结果页
-      # (6 IP 夹具、展开富证据行)+ 设置供应商页 × 深浅两套 × 1440/768 两档,
-      # 1440 档另跑悬停探针、768 档另验判定格几何两条(单次调用,脚本内部跑完,
-      # #859);可见文本叶子 WCAG 比值一律 ≥4.5:1,白名单仅纯分隔符,命中即红。
-      # playwright 由本步自装(pypi + chromium,首跑 ~1 分钟);脚本自身
-      # stdlib + playwright,零其它依赖。
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      # #842 修批 P2-5:浏览器二进制缓存(pip 包本体很轻,chromium 下载占大头)
-      - uses: actions/cache@v4
-        with:
-          path: ~/.cache/ms-playwright
-          key: ms-playwright-${{ runner.os }}-1.58.0
-      - name: Contrast scan gate (#842) — visible text ≥ 4.5:1 in both themes
-        run: |
-          # 修批 P2-5:pip 包钉版(本机验证过的 1.58.0),不钉则上游发版即漂
-          pip install playwright==1.58.0
-          # --with-deps 在 ubuntu26.04 runner 上不被 playwright 1.58 支持(首跑实测
-          # "does not support chromium on ubuntu26.04-x64");runner 镜像自带 chromium
-          # 所需系统库,只拉浏览器
-          playwright install chromium
-          python ../scripts/contrast_scan.py
       - uses: actions/upload-artifact@v4
         with:
           name: frontend-dist
@@ -149,9 +127,8 @@ jobs:
       # 拆掉 writeRoundReport 接线或挪走桥的
       # DOCS_ROOT 注入即红(#403 静默断供那一类)。门不通电等于没有门(ADR 0008):本门要三样
       # 供给凑齐——python + backend 依赖(本步装)、node 22(本 job 已有)、ops/node_modules
-      # (上步 npm ci 沉淀)。backend job 不装 ops/node_modules,全量参考跑里它是
-      # collection error(参考跑用 --continue-on-collection-errors 不中断),所以
-      # 放这里持门。
+      # (上步 npm ci 沉淀)。#1172 起夜间参考跑(.github/workflows/backend-reference.yml)
+      # 装了 ops 依赖,不再有这个收集错误;本门仍然留在这里挡合并。
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -170,6 +147,13 @@ jobs:
       - name: Backend tests that read frontend/dist
         working-directory: backend
         run: python -m pytest tests/core/test_spa_fallback.py tests/core/test_static_mount_order.py tests/core/test_public_demo.py tests/auth/test_ratelimit.py -q -p no:cacheprovider
+      # #1185:防密钥入库。本机钩子(--staged)与这里(--tracked)调同一份
+      # scripts/secret_scan.py,规则与豁免标记(「密钥扫描豁免」)只有一份。
+      # (评审 P2-3:单测步删除——backend job「Source-count doc gate」步的
+      # pytest ../scripts 已把 test_secret_scan.py 收进同一道闸,不重复跑。)
+      - name: Secret scan — tracked files (#1185)
+        working-directory: .
+        run: python scripts/secret_scan.py --tracked
       # (#559 票 C:原 selftest 伞面步随 v1 引擎退役整步删除——lib.sh/standard-check/
       # spawn-contract 三个有用面已由 ops_unit job 里的 ops/agent-v2/tests/ 承接件覆盖。)
       # 说人话闸单测(pi 扩展 plain-language-gate 的纯扫描函数):词表语义与
@@ -204,11 +188,91 @@ jobs:
         working-directory: .
         run: node scripts/render_readme_diagrams.mjs --check
 
+  contrast:
+    # 2026-12-16 从 frontend job 拆出独立 job:对比度扫描实测 471s(run 49796225916),
+    # 原串在 frontend→backend 关键路径上,单轮 CI 被抬到 ~17 分钟;它只消费 frontend/dist,
+    # 与 backend 并行后关键路径 ≈ max(frontend + contrast, backend) + 软门尾巴,实测
+    # 这条链 ≈ 11–12 分钟(Vibium 干等修掉之前,600s 预算预期常驻 ::warning——
+    # 已知噪音,不是故障;T2 修后应落回预算内)。整段扫描步从原 frontend job
+    # 原样搬入,注释逐字保留。
+    name: Contrast scan gate (#842) — visible text ≥ 4.5:1 in both themes
+    needs: [frontend]
+    # 钉 24.04(#842 修批首跑实测):ubuntu-latest 已是 26.04,当时的浏览器
+    # 驱动在 26.04 上连 chromium 下载都拒(「does not support chromium on
+    # ubuntu26.04-x64」);锁版不换,换 runner(#1124 换 vibium 后 runner 仍留
+    # 24.04,不动已验证的底座)。
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: frontend-dist
+          path: frontend/dist
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      # #842 修批 P2-5 起:浏览器二进制缓存(pip 包本体很轻,CFT 下载占大头;
+      # #1124:vibium install 落 ~/.cache/vibium/chrome-for-testing/<版本>)
+      # 键只带 pip 包版本不带浏览器版本(#1124 评审 P2-a):装包前拿不到
+      # 浏览器版本号;它随已钉版的 vibium 26.11.16 走,vibium 包升级时键自然换。
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/vibium
+          key: vibium-${{ runner.os }}-26.11.16
+      # #842:对比度视觉门 —— frontend/dist + /api/* 夹具(不起后端),公开结果页
+      # (6 IP 夹具、展开富证据行)+ 设置供应商页 × 深浅两套 × 1440/768 两档,
+      # 1440 档另跑悬停探针、768 档另验判定格几何两条(单次调用,脚本内部跑完,
+      # #859);可见文本叶子 WCAG 比值一律 ≥4.5:1,白名单仅纯分隔符,命中即红。
+      # #1124 第二刀起:vibium 由本步自装(pypi + Chrome for Testing,首跑 ~1
+      # 分钟);脚本自身 stdlib + vibium(经 _browser.py 垫层),零其它依赖。
+      - name: Contrast scan gate (#842) — visible text ≥ 4.5:1 in both themes
+        env:
+          # GitHub 托管 runner 上 Chrome 的沙箱起不来(run 49787584386 实测:
+          # failed to create session: Chrome instance exited);Playwright 缺省
+          # 自带 --no-sandbox,所以换引擎前这道门不红。vibium 的本机启动不收
+          # Python 参数(browser.start 的 caps 只对远程 WebDriver 端点生效),
+          # 开关是环境变量。只在这条 CI 步设:本机与服务器不设,浏览器仍走沙箱。
+          VIBIUM_CHROME_ARGS: "--no-sandbox --disable-dev-shm-usage"
+          # 万一还红,直接把 chromedriver 的日志尾打出来看原因
+          VIBIUM_CHROMEDRIVER_LOG_DIR: ${{ runner.temp }}/chromedriver-log
+        run: |
+          # 修批 P2-5:pip 包钉版(本机验证过的 26.11.16),不钉则上游发版即漂
+          pip install vibium==26.11.16
+          # runner 镜像自带 chromium 的库不够 CFT157 起(run 49780173943 实红:
+          # Chrome instance exited);按 Playwright 对 ubuntu-24.04 的 chrome
+          # 依赖清单补齐,apt 幂等
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libnss3 libnspr4 libatk1.0-0t64 libatk-bridge2.0-0t64 libcups2t64 libdrm2 libxkbcommon0 libatspi2.0-0t64 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 libasound2t64 libpango-1.0-0 libcairo2 > /dev/null
+          vibium install
+          # chromedriver 日志目录要先建出来:不建时 vibium 拉不起 chromedriver,
+          # 报 timeout waiting for chromedriver(run 49789158331 实红)
+          mkdir -p "${VIBIUM_CHROMEDRIVER_LOG_DIR}"
+          python ../scripts/contrast_scan.py
+          # 门绿也打 chromedriver 日志尾(只读、不改变退出码),下次红就不用猜
+          if ls "${VIBIUM_CHROMEDRIVER_LOG_DIR}"/* >/dev/null 2>&1; then
+            echo "=== chromedriver log tails ==="
+            for f in "${VIBIUM_CHROMEDRIVER_LOG_DIR}"/*; do
+              echo "--- $f (last 60 lines) ---"
+              tail -n 60 "$f"
+            done
+          else
+            echo "chromedriver log dir empty or missing: ${VIBIUM_CHROMEDRIVER_LOG_DIR}"
+          fi
+
   backend:
-    # needs frontend: SPA fallback tests assert on frontend/dist contents
-    # 只改 frontend/** 时跳过(2026-12-11 用户令):本档跑的是后端测试,纯前端改动无需跑;
-    # 四个读 frontend/dist 的测试文件已挪到 frontend job 的「Backend tests that read frontend/dist」步。
-    needs: [frontend, changes]
+    # 不 needs frontend(2026-12-16 解开死边):2026-12-11 分流起,四个读 frontend/dist 的
+    # 后端测试文件挪到 frontend job 的「Backend tests that read frontend/dist」步跑,
+    # 本 job 不再消费前端产物;缺 dist 时四个测试自洽——
+    # tests/core/test_spa_fallback.py 有 _requires_dist skipif 守卫(真 dist 断言缺席即跳,
+    # hermetic 四例照跑);tests/core/test_static_mount_order.py 用 tmp 假 dist + 子进程,
+    # 注释明说不依赖 CI artifact;tests/core/test_public_demo.py、tests/auth/test_ratelimit.py
+    # 注释明说有/无 dist 两种形态都能跑。
+    # 只改 frontend/** 时跳过(2026-12-11 用户令):本档跑的是后端测试,纯前端改动无需跑。
+    needs: [changes]
     if: needs.changes.outputs.non_frontend == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -219,10 +283,6 @@ jobs:
         working-directory: backend
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          name: frontend-dist
-          path: frontend/dist
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -245,12 +305,16 @@ jobs:
           python ../scripts/check_patch_baseline.py --base-ref refs/remotes/origin/master
       # #557/#614 起 tests/core 一个进程整目录合跑并挡门:逐文件各起进程的跑法
       # 看不见跨文件污染(#17、#606 取证;test_rebuild_subprocess 的进场断言只
-      # 有整目录合跑才守得住),挡门口径换成整目录。逐文件循环挪到不挡门的
-      # backend_reference 档,只用来排查整目录才出现的红。
+      # 有整目录合跑才守得住),挡门口径换成整目录。逐文件循环和不挡门的全量单进程
+      # 跑、SKIP 摘要在 .github/workflows/backend-reference.yml(#1172 起:夜里每天
+      # 一次,可手动触发),只用来排查整目录才出现的红。
+      # #1172:其余七个目录那一步用 xdist 并行(-n auto --dist loadfile,每个文件在
+      # 同一 worker 从头跑到尾)。core 不开并行,保住整目录合跑的跨文件污染观察;
+      # 退法 = 删掉这一步命令末尾的「-n auto --dist loadfile」两个参数。
       - name: Tests — core/ whole-dir (#557)
         run: python -m pytest tests/core -q
       - name: Tests — remaining suites whole-dir
-        run: python -m pytest tests/eval tests/evidence tests/lookup tests/source_infra tests/sources tests/auth tests/alerts -q   # auth/alerts 入闸(R3-F1);本地整目录合跑无跨文件污染
+        run: python -m pytest tests/eval tests/evidence tests/lookup tests/source_infra tests/sources tests/auth tests/alerts -q -n auto --dist loadfile   # auth/alerts 入闸(R3-F1);#1172 起 xdist 并行,退法见上注释
       # 源数字闸(ADR 0018 机器比对腿):登记表(_sources/ 目录自动发现 + _tokens.py
       # MANAGED)派生 公开源/免钥/带钥/密钥变量 四数,加 cloud_ranges._FEEDS 派生的
       # 云出版商数(#883),与 README(双语)/MANUAL(双语)/
@@ -264,110 +328,13 @@ jobs:
           python -m pytest ../scripts -q
       - name: Bit-identity smoke (R3-F2①) — bench_lookup snapshot/compare round-trip
         run: ../scripts/ci_bitidentity_smoke.sh
-      # #304③ 的全量单进程参考跑(不持门;实测 737s、占本 job 八成耗时)和 SKIP 计数摘要
-      # 已拆到独立 job backend_reference(#431):本 job 只留持门步骤与 pip-audit。
+      # #304③ 的全量单进程参考跑和 SKIP 计数摘要,#1172 起在独立夜间 workflow
+      # .github/workflows/backend-reference.yml(每天一次,可手动触发):本 job 只留持门步骤与 pip-audit。
       - name: Dependency audit (pip-audit)
         run: |
           pip install pip-audit
           pip-audit --skip-editable
         continue-on-error: true # informative for a security tool, does not gate
-
-  backend_reference:
-    # 只改 frontend/** 时跳过(2026-12-11 用户令):参考跑全是后端测试,纯前端改动无抖动可跟踪。
-    # #431:全量单进程参考跑(#304③ 的抖动跟踪件)拆成独立 job——它一直不持门,但原先挂在
-    # backend job 末尾(run 45184217040 实测 737s,占该 job 15.3 分钟的八成),可合并时间被它
-    # 拖长。拆出后与 backend 并行;本 job 不在分支保护的必需检查里,结论不影响可合并。
-    # 不 needs frontend(#08,2026-12-02):本档不持门,无需等待 frontend 产物——
-    # 真断言 frontend/dist 内容的测试(test_spa_fallback 的 _requires_dist 两例)
-    # 在 dist 缺席时按环境守卫 skip(test_spa_fallback.py:21),SPA 挂载顺序回归
-    # (test_static_mount_order.py)自带 tmp_path 造假 dist(#748),全量参考跑
-    # 无 dist 只是 SPA 不挂载。原先 needs: frontend 把这份 6.4 分钟的参考跑
-    # 拖进关键路径(frontend → backend_reference ≈ 9.2 分钟),改后它与 frontend/
-    # backend 第一步即并行。不进分支保护必需检查(2026-12-02 只读核对:必需集
-    # = frontend/backend/docker/ops_unit/backend_toplevel),移除依赖不改门语义。
-    # #557/#614:tests/core 的逐文件循环也搬进本档——backend 档改整目录合跑挡门后,
-    # 逐文件跑只剩二分用途,不再是门,故 continue-on-error。
-    name: Backend — reference runs, not a gate (full suite one process + core per-file)
-    needs: changes
-    if: needs.changes.outputs.non_frontend == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    env:
-      IP_RADAR_E2E_NETWORK: "1"   # #693 同上
-    defaults:
-      run:
-        working-directory: backend
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-          cache: pip
-          cache-dependency-path: |
-            backend/requirements-dev.txt
-            backend/constraints.txt
-      - run: pip install -c constraints.txt -r requirements-dev.txt
-      # #304③:全量单进程参考跑 tee 留档——下一少一非门控步从 pytest 输出提取 SKIP 计数
-      # 打进 job 摘要(docs 嵌套仓缺席的静默 skip 判例形=tests/ 根 test_precedent_schema.py
-      # 模块级 skip,只被本全量跑碰到,门控两步不碰它,故只 tee 本步);pipefail 保
-      # pytest 退出码照常呈现,continue-on-error 语义不变(不改变现有门控判定)。
-      - name: Full suite in one process (reference only — flake tracking, do not gate)
-        # --continue-on-collection-errors(#771):本 job 无 npm ci,GITHUB_ACTIONS 下
-        # test_ops_output_contract.py 收集期 fail;不加此旗会整会话 Interrupted、
-        # 309 条参考跑零执行而本步 continue-on-error 照绿。加旗后收集错误照进 tee 日志,
-        # 其余条目照跑(SKIP 计数步 #304③ 仍可捞到汇总行)。
-        run: set -o pipefail && python -m pytest tests -q --continue-on-collection-errors 2>&1 | tee "$RUNNER_TEMP/pytest-fullsuite.log"
-        continue-on-error: true
-      # #557/#614:backend 档的 core 逐文件循环搬进本档(参考跑,不持门)。
-      # 逐文件各起一个进程,看不见跨文件污染;用途是二分:整目录绿而这里红 =
-      # 该文件自身不自给自足;整目录红而这里全绿 = 跨文件污染(#17、#606 取证)。
-      # runner 的 run: 默认 bash -e,循环体里 pytest 一非零整步就中止,所以用
-      # failed 数组收红清单、循环跑完后统一写 job summary,有红再 exit 1
-      # (整步 continue-on-error 吸收,不影响可合并结论)。
-      - name: Core per-file (reference only — triage for whole-dir reds)
-        run: |
-          failed=()
-          for f in tests/core/test_*.py; do
-            echo "::group::$f"
-            if ! python -m pytest "$f" -q; then
-              failed+=("$f")
-            fi
-            echo "::endgroup::"
-          done
-          if [ ${#failed[@]} -gt 0 ]; then
-            {
-              echo "## Core per-file red(参考跑,不持门): ${#failed[@]}"
-              echo
-              for f in "${failed[@]}"; do echo "- $f"; done
-              echo
-              echo "怎么读:整目录绿而这里红 = 该文件自身不自给自足;整目录红而这里全绿 = 跨文件污染。"
-            } >> "$GITHUB_STEP_SUMMARY"
-            echo "::error::Core per-file red(参考跑,不持门): ${#failed[@]} 个文件红,清单见 job summary"
-            exit 1
-          fi
-          echo "## Core per-file(参考跑): all green" >> "$GITHUB_STEP_SUMMARY"
-        continue-on-error: true
-      # #304③:SKIP 计数可见性件——本身不持门(if: always + grep 宽容,无输出也不红);
-      # 计数含全量跑内一切 skip(不止 docs 缺席),汇总行原文并列供人判成因。
-      - name: Pytest SKIP count to job summary (docs-repo absence visibility, not a gate)
-        if: always()
-        run: |
-          log="$RUNNER_TEMP/pytest-fullsuite.log"
-          {
-            echo "## Pytest SKIP 计数(docs 嵌套仓缺席可见性;不持门)"
-            echo
-            if [ -f "$log" ]; then
-              skipped="$(grep -oE '[0-9]+ skipped' "$log" | awk '{s+=$1} END{print s+0}')"
-              echo "- 全量单进程参考跑 skipped 合计: ${skipped}"
-              echo "- pytest 汇总行原文:"
-              echo '```'
-              grep -E '[0-9]+ (passed|failed|error|skipped)' "$log" || echo "(未捕获到 pytest 汇总行)"
-              echo '```'
-            else
-              echo "- (全量参考步未运行或未留档,无可计)"
-            fi
-          } | tee -a "$GITHUB_STEP_SUMMARY"
-
 
   # #427:两套此前不在任何持门步里的测试进 CI,各自成 job、与 frontend/backend 并行,
   # 都在 backend job 跑完之前结束,可合并时间不变。
@@ -415,11 +382,12 @@ jobs:
   #    此前只有不持门的全量参考跑会跑到。#559 票 B 评审修后实测(#609 后本地收集):
   #    18 个文件,309 条(跳过数以运行为准:network 标记缺省跳、真模型 e2e 无凭证、
   #    判例 schema 无嵌套 docs 仓)。桥相关用例要 node + ops/node_modules;
-  #    路由用例要 frontend/dist(与 backend job 同一份产物),故 needs frontend。
+  #    2026-12-16 起 backend_toplevel 不 needs frontend(与 backend job 同日解开死边):
+  #    读 frontend/dist 的四个文件已挪到 frontend job,路由用例不再依赖前端产物。
   backend_toplevel:
     # 只改 frontend/** 时跳过(2026-12-11 用户令):backend/tests 顶层的测试是后端面;
     # 其中读 frontend/dist 的四个文件已挪到 frontend job 的「Backend tests that read frontend/dist」步。
-    needs: [frontend, changes]
+    needs: [changes]
     if: needs.changes.outputs.non_frontend == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -430,10 +398,6 @@ jobs:
         working-directory: backend
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          name: frontend-dist
-          path: frontend/dist
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -453,7 +417,7 @@ jobs:
       - run: command -v rg >/dev/null 2>&1 || sudo apt-get install -y -q ripgrep
       # 顶层 11 个文件 + #413 的产出契约门(同一 glob,重复跑无害):一个进程整目录合跑
       # (本机与全量参考跑都是单进程全绿;#557/#614 起 tests/core 整目录挡门,
-      # 逐文件跑在参考档里)
+      # 逐文件跑在夜间参考跑 .github/workflows/backend-reference.yml)
       # -rs:跳过原因进日志,与 ops 侧 TAP 的 # SKIP 同口径
       - name: Tests — top-level whole-dir (ops store/read/review/ruling/items/detectors/config/rounds, paths, precedent schema)
         run: python -m pytest tests/test_*.py -q -rs -p no:cacheprovider
@@ -561,3 +525,40 @@ jobs:
             || { echo "::error::doc/CHANGELOG.md has no '## ${GITHUB_REF_NAME}' section"; exit 1; }
           gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null \
             || { echo "::error::GitHub Release ${GITHUB_REF_NAME} missing"; exit 1; }
+
+  # 2026-12-16 会话裁决的软门:CI 关键路径时长预算——只告警不挡合并(Q2 结论:
+  # 「硬门会把 runner 抖动变成假红,先软两周再议硬化」),不进分支保护必需检查。
+  # 跑在六个持门 job 之后(verify_update_manager 不在内,它只对 ci.yml/任务调度面
+  # 触发且可 fail),给墙钟加 ~20-30s 尾巴,认账。permissions 带 actions:read
+  # (拉本 run 的 jobs API 要它);python 脚本 = scripts/ci_budget_gate.py(最长链
+  # 算法 + --self-test)。
+  ci_budget:
+    name: CI duration budget (soft gate)
+    needs: [frontend, backend, backend_toplevel, ops_unit, docker, contrast]
+    # 缺省 success() 会在 needs 被 skip(frontend-only PR 跳过 backend 等三 job)或失败时
+    # 连带 skip 软门自己——恰恰在 contrast 是关键路径的那类 PR 上不跑;!cancelled()
+    # 让 skip/失败都照跑、手动取消时不跑。不用 always():那会在 cancel-in-progress
+    # 之后还拉一台 runner。
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    env:
+      CI_BUDGET_SECONDS: "600"
+    steps:
+      - uses: actions/checkout@v4
+      # setup-python 的 toolcache 解释器只带 pip/setuptools/wheel,不带 PyYAML(#1225
+      # 评审 P0 复核:仓里其余 setup-python 后面都有装包步,这里也不能省);版本钉
+      # constraints 同款。
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install "PyYAML==6.0.4"
+      - name: Compare critical path against duration budget
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python scripts/ci_budget_gate.py --self-test \
+            && python scripts/ci_budget_gate.py .github/workflows/ci.yml "${{ github.run_id }}"
