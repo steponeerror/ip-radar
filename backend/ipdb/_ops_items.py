@@ -457,3 +457,36 @@ def read_item(item_id: str) -> str:
     if not path.is_file():
         raise FileNotFoundError(f"条目不存在: {item_id}")
     return path.read_text(encoding="utf-8")
+
+
+def aggregate_by_source(items: list[dict]) -> list[dict]:
+    """#1218 ③:按源聚合读面(38 条折 23 行的读法;纯函数,不写盘)。
+    只聚合在飞条目(active/snoozed);dedup_key 三元组去重键不动(写面
+    唯一真源仍是逐条条目,ops-items.mjs:42 同键)。组行:status 取组内
+    最高级(active 压 snoozed),severity 取组内最凶(最小 rank),
+    cause_groups 排序去重,items 列出组内条目 id(新在前,入参保持
+    list_items 序)。排序 = 组状态 → 组严重度 → 源名,与列表读法同族。"""
+    groups: dict[str, dict] = {}
+    for it in items:
+        if it["status"] not in ("active", "snoozed"):
+            continue
+        source = it["dedup_key"]["source"]
+        g = groups.get(source)
+        if g is None:
+            g = groups[source] = {
+                "source": source, "status": it["status"],
+                "severity": it["severity"], "cause_groups": set(),
+                "open_count": 0, "items": [],
+            }
+        if _STATUS_RANK[it["status"]] < _STATUS_RANK[g["status"]]:
+            g["status"] = it["status"]
+        if _SEVERITY_RANK[it["severity"]] < _SEVERITY_RANK[g["severity"]]:
+            g["severity"] = it["severity"]
+        g["cause_groups"].add(it["cause_group"])
+        g["open_count"] += 1
+        g["items"].append(it["id"])
+    out = [{**g, "cause_groups": sorted(g["cause_groups"])}
+           for g in groups.values()]
+    out.sort(key=lambda g: (_STATUS_RANK[g["status"]],
+                            _SEVERITY_RANK[g["severity"]], g["source"]))
+    return out

@@ -135,6 +135,44 @@ def test_close_recovered_empty_tree(ops_env):
         "checked": 0, "closed": []}
 
 
+# ── ③按源聚合读面(aggregate_by_source + 路由)─────────────────────────
+
+def test_aggregate_by_source_groups_and_ranks(ops_env):
+    _mk(source="spamhaus_drop", probe_class="staleness",
+        error_signature="age_gt_2x_refresh", action="refresh_source",
+        cause_group="staleness")
+    ru = _mk(source="uribl", probe_class="probe", error_signature="timeout",
+             action="human_ruling", args={"source": "uribl"},
+             cause_group="staleness")
+    _ops_items.set_status(ru["item"], "done")   # 终态不入组
+    _mk(source="spamhaus_drop", probe_class="probe", error_signature="http_403",
+        action="human_ruling", args={"source": "spamhaus_drop"},
+        cause_group="download_failure")
+    rg = _mk(source="greensnow", probe_class="probe", error_signature="http_401",
+             action="human_ruling", args={"source": "greensnow"},
+             cause_group="download_failure")
+    _ops_items.snooze_item(rg["item"], "2099-01-01T00:00:00+00:00")
+    groups = _ops_items.aggregate_by_source(_ops_items.list_items())
+    assert [g["source"] for g in groups] == ["spamhaus_drop", "greensnow"]
+    g0 = groups[0]
+    assert g0["status"] == "active" and g0["severity"] == "high"
+    assert g0["open_count"] == 2
+    assert g0["cause_groups"] == ["download_failure", "staleness"]
+    assert len(g0["items"]) == 2
+    assert groups[1]["status"] == "snoozed"
+
+
+def test_route_by_source(admin, ops_env):
+    _mk(source="spamhaus_drop", probe_class="staleness",
+        error_signature="age_gt_2x_refresh", action="refresh_source",
+        cause_group="staleness")
+    r = admin.get("/api/ops/items/by-source")
+    assert r.status_code == 200
+    g = r.json()["groups"][0]
+    assert g["source"] == "spamhaus_drop"
+    assert g["status"] == "active" and g["open_count"] == 1
+
+
 # ── 路由面 ────────────────────────────────────────────────────────────
 
 def test_route_close_recovered(admin, ops_env, monkeypatch):
@@ -153,6 +191,7 @@ def test_route_close_recovered(admin, ops_env, monkeypatch):
 def test_route_empty_tree_shapes(admin, ops_env):
     assert admin.post("/api/ops/items/close-recovered").json() == {
         "checked": 0, "closed": []}
+    assert admin.get("/api/ops/items/by-source").json() == {"groups": []}
 
 
 def test_route_bad_item_file_500(admin, ops_env):
@@ -161,6 +200,7 @@ def test_route_bad_item_file_500(admin, ops_env):
     items.mkdir(parents=True, exist_ok=True)
     (items / "2026-01-01-item-0000000000.md").write_text("not-frontmatter", "utf-8")
     assert admin.post("/api/ops/items/close-recovered").status_code == 500
+    assert admin.get("/api/ops/items/by-source").status_code == 500
 
 
 # ── ②连续 N 轮健康自动关(round_health_tick)────────────────────────────

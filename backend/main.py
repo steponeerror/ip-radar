@@ -82,6 +82,7 @@ from ipdb._api_models import (
     OpsPackageOut, OpsPrecedentsOut, OpsRoundIn, OpsRulingIn, OpsRulingOut,
     OpsItemOut, OpsItemsOut,
     OpsClosedItemOut, OpsCloseRecoveredOut,
+    OpsSourceGroupOut, OpsSourceGroupsOut,
     SourceInfoOut,
     KeyRefOut, LookupKeyOut, RelationRefOut, ResolutionsOut, ResolverOut,
     PslVersionOut, RelatedLookupOut, ReverseGroupOut, ReverseLookupOut,
@@ -2846,6 +2847,18 @@ async def close_recovered_ops_items():
         return await asyncio.to_thread(_ipdb_ops_autoclose.close_recovered)
     except FileNotFoundError as e:
         raise ApiError(ErrorCode.not_found, str(e))
+    except ValueError as e:
+        raise ApiError(ErrorCode.internal, str(e))
+
+
+@app.get("/api/ops/items/by-source", response_model=OpsSourceGroupsOut,
+         dependencies=[*_ADMIN_DEPS], responses=_ERRS_422_500)
+async def list_ops_items_by_source():
+    """按源聚合读面(#1218 ③):38 条折 23 行的读法;纯读,写面
+    dedup_key 三元组去重键不动(真源 = _ops_items.aggregate_by_source)。"""
+    try:
+        return {"groups": _ipdb_ops_items.aggregate_by_source(
+            _ipdb_ops_items.list_items())}
     except ValueError as e:
         raise ApiError(ErrorCode.internal, str(e))
 
