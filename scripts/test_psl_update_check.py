@@ -77,7 +77,7 @@ def test_diff_fixture():
 
 def test_download_cleans_tmp_dir(capsys):
     # #1193 终审 P2:download 注释写「用完即删」,但 mkdtemp 的目录没人删,
-    # 跑一次留一个 psl-update-* 在 /tmp。file:// 走真 curl(离线)钉清理行为;
+    # 跑一次留一个 psl-update-* 在系统临时目录。file:// 走真 curl(离线)钉清理行为;
     # 清理责任在 main(读完后 finally 删),所以走 main 全链钉。
     import glob
     import os
