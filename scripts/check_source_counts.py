@@ -559,9 +559,9 @@ SCAN_EXCLUDE_DIRS = frozenset({
     ".playwright-mcp",   # 本地浏览器会话快照(gitignore 兜底)
     ".pytest_cache",     # pytest 缓存(实测其自带 README.md 会被当文本收进来)
     ".ruff_cache",       # ruff linter 缓存(生成物,版本号文件会变形状)
-    "dist",             # 构建产物(.gitignore dist/);CI backend job 在门步前把 frontend-dist 产物
-                          # 下载到 frontend/dist(ci.yml:101-104),本地 build 后也在——第三方打包
-                          # 结果不是本仓文档,依赖升级后 bundle 里的字面量不该让本门红
+    "dist",             # 构建产物(.gitignore dist/);本地 build 后 frontend/dist 在;#1225 起 CI
+                          # 跑本门的 backend job 不再下载 dist(contrast job 下载但它不跑本门)——第三方
+                          # 打包结果不是本仓文档，依赖升级后 bundle 里的字面量不该让本门红
 })
 # 路径排除(仓根相对,精确匹配)——逐项原因:
 SCAN_EXCLUDE_PATHS = frozenset({

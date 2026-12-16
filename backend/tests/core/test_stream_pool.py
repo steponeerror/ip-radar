@@ -23,14 +23,12 @@ def _tiny_db(tiny_db):
 
 
 @pytest.fixture(autouse=True)
-def _no_background_startup(monkeypatch):
-    """#606 十写者显式化(取证 data_writes.md 真数据抽查):本文件用例
-    `with TestClient(...)` 跑真 lifespan,真 _startup 会把 stale 源排在单例
-    manager 上 —— worker 在用例结束后台续跑,连真 binarydefense LMDB 都
-    重建过(registry_snapshot_restore 卸载时装回 import 期真路径源表,
-    后台线程此刻拿的是真路径源)。本文件只测流式扇出,打桩掊掉
-    重建/下载车道。"""
-    monkeypatch.setattr(main, "_startup", lambda: None)
+def _no_background_startup(no_background_startup):
+    """#606 十写者显式化:本文件用例跑真 lifespan 会把重建批排上单例
+    manager,worker 后台续跑(连真 binarydefense LMDB 都重建过)。
+    打桩本体在 tests/conftest.py 的 no_background_startup(#1229 起
+    两文件共用一处私名 patch,#557 计数闸基线不涨)。"""
+
 
 
 @pytest.fixture(autouse=True)
