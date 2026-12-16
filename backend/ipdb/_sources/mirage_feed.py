@@ -92,6 +92,8 @@ class MirageFeedSource(Source):
     classification_type = "other"   # default; overridden per-row in harvest
     verdict = "malicious"
     stale_days = 1                  # daily publish ~03:00 UTC (24h after cutoff)
+    # #1169:上游每天约 03:00 UTC 发布一次,声明刷新周期后一天只刷一次
+    refresh_period_h = 24
     reliability = 0.65              # multi-sensor honeypot fleet, ≥3 sensors
                                     # ≥2 networks per IP (cf. reportedip 0.65;
                                     # single-undifferentiated-sensor siberkapan 0.60)

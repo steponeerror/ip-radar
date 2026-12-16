@@ -114,12 +114,22 @@ def _inventory_diff(before, after):
     return added, removed, changed
 
 
-def _watched_real_data_dirs() -> list[Path]:
+def _watched_real_data_dirs(ambient: str | None = None) -> list[Path]:
     """要清点比对的目录,按解析后路径去重。一个都没有(CI/容器)就
-    返回空表 → 会话钩子什么都不做、不告警。"""
+    返回空表 → 会话钩子什么都不做、不告警。ambient 缺省回落到
+    _AMBIENT_IP_RADAR_DATA_DIR(覆盖前的环境原值);测试用例可以直接
+    传自己的路径,不必 patch 私有名(#1228,patch 基线门 #557)。
+    ambient 值只在显式 IP_RADAR_ACCEPT_REAL_DATA=1(尊重环境的旧语义)
+    时才盯:缺省分支下 ambient 一律被覆盖为 tmp,本会话不会写它;
+    盯它只会逮到「上一个测试进程残留的 daemon 下载线程写进它自己那份
+    tmp」的噪声——两个会话互踩的假红(池测试 lifespan 起的刷新线程 +
+    本变量经 os.environ 泄给子进程 pytest,守卫收尾比对看到改动)。"""
     watched: list[Path] = []
-    if _AMBIENT_IP_RADAR_DATA_DIR:
-        watched.append(Path(_AMBIENT_IP_RADAR_DATA_DIR))
+    if ambient is None:
+        ambient = _AMBIENT_IP_RADAR_DATA_DIR
+    if ambient and \
+            os.environ.get("IP_RADAR_ACCEPT_REAL_DATA") == "1":
+        watched.append(Path(ambient))
     watched.append(Path(__file__).resolve().parents[1] / "data")
     # #999 两条体检门的找法:从本文件向上找第一份含 .ptr 的 backend/data
     # (工作树里真目录只有这样才能找到)。与
@@ -500,3 +510,19 @@ def pytest_collection_modifyitems(config, items):
     for item in items:
         if item.get_closest_marker("network") is not None:
             item.add_marker(skip_network)
+
+
+# ── 后台重建打桩(#1226/#1229)──
+# 真 _startup 会把源重建批排上单例 manager,daemon worker(_tasks.py:401 一带)
+# 在用例结束后台续跑:后续用例的 tracemalloc 窗口被它的重建分配污染
+# (test_strkeys 堆峰值门实测 66.4 MiB ≫ 24 MiB 预算,CI 49802550898 /
+# 49802938416 两次红 61.5/97.8 MiB),caplog 也会捕到后台的
+# `done: … keys=?` 行(test_tasks_done_timing 的「2 行 vs 1 行」红,同根)。
+# 谁的用例跑真 lifespan(`with TestClient(...)` / _run_lifespan)就引用这
+# 只具名夹具(#1229 起 test_stream_pool / test_stream_key_pool 两家;
+# 私名 patch 只此一处,#557 计数闸基线不涨)。建池逻辑在 lifespan 里不依赖
+# _startup,打桩不影响断言。
+@pytest.fixture
+def no_background_startup(monkeypatch):
+    import main  # 惰性,同上 import main 口径(触发 app 组装)
+    monkeypatch.setattr(main, "_startup", lambda: None)
