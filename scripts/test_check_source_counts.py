@@ -961,3 +961,34 @@ def test_fix_stale_total_regression(tmp_path):
     assert csc.main(["--root", str(root)]) == 1
     assert csc.main(["--fix", "--root", str(root)]) == 0
     assert f"公开情报源 {c['public_total']} 个 →" in _read(root, "README.zh-CN.md")
+
+
+def test_fix_alt_paren_public_count_leg(tmp_path, capsys):
+    """⑦ 截图 alt 括号内的公开源数也是登记槽位(#1075 修批 P1-1:旧 bumpManualImageAlt
+    覆盖面,退役后两腿只钉外层数会漏——「77 public +」通扫不命中,闸绿但数已错)。
+    两腿吃两个数字(registered, public_total):括号里的数改错,报告模式红、--fix 改回。"""
+    root = _fixture_root(tmp_path)
+    c = _fixture_counts(root)
+    reg = len(c["registered"])
+    stale = c["public_total"] - 1
+    for rel, old, new in (
+        ("doc/MANUAL.md",
+         f"tab: {reg} sources ({c['public_total']} public +",
+         f"tab: {reg} sources ({stale} public +"),
+        ("doc/MANUAL.zh-CN.md",
+         f"tab:{reg} 源（{c['public_total']} 公开 +",
+         f"tab:{reg} 源（{stale} 公开 +"),
+    ):
+        p = root / rel
+        text = _read(root, rel)
+        assert old in text, (rel, old)
+        p.write_text(text.replace(old, new), encoding="utf-8")
+    # 报告模式红:两条 alt 腿各报一条(改前红)
+    assert csc.main(["--root", str(root)]) == 1
+    out = capsys.readouterr().out
+    assert f"doc/MANUAL.md:180" in out and f"文档写 {stale}" in out
+    assert f"doc/MANUAL.zh-CN.md:180" in out
+    # --fix 改回,复检绿(改后)
+    assert csc.main(["--fix", "--root", str(root)]) == 0
+    assert f"tab: {reg} sources ({c['public_total']} public +" in _read(root, "doc/MANUAL.md")
+    assert f"tab:{reg} 源（{c['public_total']} 公开 +" in _read(root, "doc/MANUAL.zh-CN.md")
