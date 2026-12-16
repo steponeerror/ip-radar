@@ -52,9 +52,13 @@ columns "network,publisher", no header) are skipped and counted — a shared
 CDN edge address is not the C2 landing spot (measured: 231 rows / 152 unique
 IPs, all Cloudflare). Judged on the `ip` column only; the `host` column
 stays unread (red line intact). If the segment file is missing or empty the
-rows stay unfiltered with a WARNING — 宁少算: a missing table must not throw
-away the whole source's evidence (eval-side precedent
-`_eval/__main__.py:449-451`).
+rows stay unfiltered with a WARNING — 缺表不丢整源证据(裁决 b1 定向):
+a missing table must not throw away the whole source's evidence (note:
+a dropped table under-counts CDN skip and thus over-reports accusations —
+the opposite direction of 宁少算; we only borrow the eval-side practice of
+tolerating a missing file without erroring, `_eval/__main__.py:454-456`,
+where a missing file means less sampling — direction differs, practice
+borrowed, not the semantics).
 
 Declaration knobs (owner sign-off section lives in the PR body): category
 threat; reliability 0.60 (scan-verified single-operator C2 feed; bracketed by
@@ -108,16 +112,18 @@ NETLAS_MAP = {
 # 全在 Cloudflare 段;p1a-edge-hits.md)。只按 `ip` 判,不读 `host`
 # (红线不动),段表读 cdn_edges 的原始文件 cdn_edges.csv(两列
 # 「网段,出版商」、无表头)——照 _curated_infra「不查别源 LMDB」的规矩
-# 读原始文件。正式收数侧首个跨源读文件,做法照评测侧现成样子
-# (_eval/__main__.py:449-451)。
+# 读原始文件。正式收数侧首个跨源读文件,缺文件当空表不报错的做法照
+# 评测侧现成样子(_eval/__main__.py:454-456;那边缺文件是少采样、
+# 方向不同,只借做法)。
 CDN_EDGES_FILE = "cdn_edges.csv"    # == CdnEdgesSource.filename(测试钉住)
 
 
 def _load_cdn_edge_segments(path):
     """读段表 → (starts, ends, rows):排序的 IPv4 整数闭区间平行表 +
     解析出的段行数。文件不在/读不了/全坏行 → 空表 + 0,调用方打
-    WARNING 后行照收(宁少算:缺表不把整源 20 万行证据一起扔;评测侧
-    先例 `_eval/__main__.py:449-451` 缺文件当空表不报错)。"""
+    WARNING 后行照收(缺表不丢整源证据,裁决 b1 定向:缺表是多收
+    指控,不是宁少算;评测侧 `_eval/__main__.py:454-456` 缺文件是
+    少采样、方向不同,只借「缺文件当空表不报错」的做法)。"""
     starts, ends = [], []
     rows = 0
     try:
@@ -234,7 +240,9 @@ class NetlasFreeIocsSource(Source):
         ``(ip, Evidence)``(threatbook_aiagent 多端口并条先例:同主机同一
         分类数百行是常态,不并条会把 30.9 万条证据塞进累加器)。坏行
         (列数不足 / `ip` 列非 IP)与 CDN 边缘段行(P1-A 裁决 b1:官方
-        段表为证的共享边缘地址不是 C2 落点;缺表 WARNING 后照收,宁少算)
+        段表为证的共享边缘地址不是 C2 落点;缺表 WARNING 后照收——缺表
+        是多收指控,「缺表不丢整源证据」是裁决 b1 定向的取舍,见模块
+        docstring)
         跳过并计数;端口非数字只丢端口不丢
         行(端口是装饰,指控不该连坐),跑完一条
         INFO 摘要(#993 教训:坏行不许让整轮重建崩;证据不灭失 = 计数
@@ -251,8 +259,9 @@ class NetlasFreeIocsSource(Source):
             logger.warning(
                 "netlas_free_iocs: CDN edge segment table %s missing or "
                 "empty — rows on CDN edge ranges stay unfiltered this "
-                "rebuild (宁少算: 缺表不把整源证据一起扔,评测侧先例 "
-                "_eval/__main__.py:449-451)", CDN_EDGES_FILE)
+                "rebuild (缺表不丢整源证据,裁决 b1 定向:缺表是多收指控; "
+                "评测侧 _eval/__main__.py:454-456 缺文件当空表不报错,那边是 "
+                "少采样、方向不同,只借做法)", CDN_EDGES_FILE)
         # ip -> {ctype: 聚合桶}
         acc: dict[str, dict[str, dict]] = {}
         unknown: Counter = Counter()
