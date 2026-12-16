@@ -544,11 +544,12 @@ def main(argv: list[str] | None = None) -> int:
                     help=("(④-1 待裁)交互 IP 进 ThreatFox 的 total_events "
                           "阈值;不给 = 交互 IP 一律不进(只发载荷级);"
                           "带出范围 = techniques 里有 CVE 且 events ≥ N 的"
-                          "交互 IP(设计稿 ④-1 第二档口径)"))
+                          "交互 IP。注意:设计稿 ④-1 对这一档的原话是进 OTX、"
+                          "不进 ThreatFox——这里列进 ThreatFox 清单仅供过目,"
+                          "request_body 恒为 None,真发去留归第二刀任务书"))
     args = ap.parse_args(argv)
     if args.min_events is not None and args.min_events < 0:
         ap.error("--min-events 必须非负")
-    args = ap.parse_args(argv)
     try:
         run_pipeline(Path(args.aggregate_dir), Path(args.out),
                      Path(args.ledger), args.php2shell_events,
