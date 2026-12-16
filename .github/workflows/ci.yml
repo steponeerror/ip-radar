@@ -22,9 +22,13 @@ permissions:
 # 同一条分支上新推送到达就取消还在跑的旧 run(2026-12-16 #744 主题 25 读数:当天 89 次 run
 # 约 20 小时 runner 时间,叠链合并时每张分支被重推三到四次,旧 run 的结论会被新提交作废)。
 # 只对 pull_request 事件取消;master / demo / tag 的推送是对已合入代码的留证,排队跑完不取消。
+# 做法:PR 的组名是票号(新推送落到同一组、取消旧的);推送事件的组名带 run_id,每次都是
+# 独一无二的组,没有任何 run 会落进同一个组,所以永远不会被取消。
+# (2026-12-16 修:上一版写成 cancel-in-progress: ${{ github.event_name == 'pull_request' }},
+# 实测在 master 的推送上照样取消了前一次 run——表达式结果在这项里按非空字符串算真。)
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
 
 jobs:
   changes:
