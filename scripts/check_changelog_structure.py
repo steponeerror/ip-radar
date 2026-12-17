@@ -28,6 +28,10 @@ R2 条目日期晚于上方版本段日期:已发布段标题带 `— YYYY-MM-DD
 R3 冲突标记(2026-12-17 评审 #1252 起):行首 `<<<<<<<`、`>>>>>>>`,
    或孤行 `=======`(恰好七个等号独占一行)。带标记的提交不进 master,
    也堵住 post-merge 钩子误 amend 已推提交的二阶路径的源头。
+R4 Unreleased 内条目标题查重(#1272,2026-12-17):同一段里同一个
+   `**…(#NNNN…)**` 条目标题(加粗头部整体,含工单号)出现两次即红——
+   中英两条标题不同,各一次是正常形态;同标题重复出现(如 #1197 那次
+   解冲突把整条贴了两遍,一对带纪元指纹句、一对不带)是重复粘贴。
 
 工单提到的「同一条件目中英两条要相邻」第一版不做(工单允许),此处写明。
 
@@ -67,6 +71,9 @@ _ENTRY_DATE = re.compile(r"(\d{4}-\d{2}-\d{2})")
 # 标题下划线写法;有意取舍,宁可偶尔误红也不放过半解状态)。
 _MARKER_HEAD = re.compile(r"^(<<<<<<<|>>>>>>>)")
 _MARKER_LONE_EQ = re.compile(r"^=======$")
+# R4 条目标题(加粗头部整体):`**标题(#123,日期)**`——以整段标题为键,
+# 中英两条标题不同不互撞;同标题两次即红(#1272)。
+_ENTRY_HEADING = re.compile(r"\*\*[^*]+\*\*")
 
 
 def check_text(text: str) -> list[str]:
@@ -77,6 +84,7 @@ def check_text(text: str) -> list[str]:
     above_date: str | None = None  # 当前段条目要比对的「上方段日期」
     unreleased = False
     seen_subsections: dict[str, int] = {}
+    seen_entry_issues: dict[str, int] = {}  # R4:工单号 → 首现行
 
     for lineno, line in enumerate(text.splitlines(), 1):
         if _MARKER_HEAD.match(line) or _MARKER_LONE_EQ.match(line):
@@ -92,6 +100,7 @@ def check_text(text: str) -> list[str]:
             # 两种写法都认(P2-3:只认前者时官方写法让 R1 静默失效)。
             unreleased = section.lstrip("[").rstrip("]") == "Unreleased"
             seen_subsections = {}
+            seen_entry_issues = {}
             dm = _SECTION_DATE.search(section)
             if dm:
                 # 本段条目仍要和「上方段」比(prev_dated 此刻还没被本段覆盖);
@@ -121,6 +130,20 @@ def check_text(text: str) -> list[str]:
                 else:
                     seen_subsections[name] = lineno
             continue
+
+        if unreleased and line.lstrip().startswith("- "):
+            hm = _ENTRY_HEADING.search(line)
+            if hm:
+                title = hm.group(0)
+                first = seen_entry_issues.get(title)
+                if first is not None:
+                    problems.append(
+                        f"{lineno}: Unreleased 段里条目标题 {title[:40]}… 第二次出现"
+                        f"(第一次在第 {first} 行)—— 同一条目在 Unreleased 里只许"
+                        "中英一对,再出现即重复条目,删掉多余的那对"
+                    )
+                else:
+                    seen_entry_issues[title] = lineno
 
         if above_date and not unreleased and line.lstrip().startswith("- "):
             for date in _ENTRY_DATE.findall(line):

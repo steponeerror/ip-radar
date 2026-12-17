@@ -6,13 +6,14 @@ r"""check_lineno_refs.py — 文档/注释行号引用门(correct 技能第三�
 - f37aaede0(#1197 复核)退路注释写死行号「会漂」,改按函数与异常类型指路;
 - d349f3275(#1192)行号注释错。
 
-策略(保守,只拦新增):
+策略(保守:基线记存量,基线外引用每次重验):
 - 扫描范围:doc/*.md、backend/tests/README.md、deploy/*.md、scripts/*.py,
   以及 backend/ipdb/**/*.py 的注释(# …)与 docstring;文档整行都算文本。
 - 只认 `file.py:NNN` / `file.py:NN-NNN` / `file.md:NNN` 形态(带路径限定,
   裸 `:\d+`、`L\d+`、`第 N 行` 不扫——误报面大,评审裁定先不收)。
 - 基线 scripts/check_lineno_refs_baseline.json 记录现存全部引用;改动只能
-  减少或保持基线集合;**新增**引用才校验:目标文件存在且行号越界或该行为
+  减少或保持基线集合;**基线外**引用(基线没有的引用串,或出现次数超出基线
+  次数)每次重验都校验,不只看本次 diff 新增:目标文件存在且行号越界或该行为
   空/纯注释 → 红,点名 file:line,修法 = 改成函数名/小节名不带行号。
   目标文件不存在时验不了 → 放过(宁少算);「行号存在但指错内容」本门
   不拦(语义判断写不出规则),如实写进 PR 说明。
@@ -125,7 +126,7 @@ def _resolve_target(ref_path: str, from_file: Path) -> Path | None:
 
 
 def check_new_refs(new_refs: dict[str, list[int]]) -> list[str]:
-    """校验新增引用,返回红行列表(含修法提示)。"""
+    """校验基线外引用,返回红行列表(含修法提示)。"""
     problems: list[str] = []
     for ref, ats in sorted(new_refs.items()):
         # 引用串形如 path:NNN 或 path:NN-NNN;取首行做校验
@@ -137,13 +138,13 @@ def check_new_refs(new_refs: dict[str, list[int]]) -> list[str]:
         lines = target.read_text(encoding="utf-8").splitlines()
         if lineno > len(lines):
             problems.append(
-                f"{ats[0]}: 新增行号引用 {ref} 越界(文件共 {len(lines)} 行)——"
+                f"{ats[0]}: 基线外行号引用 {ref} 越界(文件共 {len(lines)} 行)——"
                 "改成函数名/小节名,不带行号")
             continue
         content = lines[lineno - 1].strip()
         if not content or content.startswith("#"):
             problems.append(
-                f"{ats[0]}: 新增行号引用 {ref} 指向空行/注释行——"
+                f"{ats[0]}: 基线外行号引用 {ref} 指向空行/注释行——"
                 "改成函数名/小节名,不带行号")
     return problems
 
@@ -213,7 +214,7 @@ def check_base_subset(current: dict[str, int], ref: str,
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="文档/注释行号引用门(只拦新增)")
+    parser = argparse.ArgumentParser(description="文档/注释行号引用门(基线外引用每次重验)")
     parser.add_argument("--update-baseline", action="store_true",
                         help="重写基线文件为当前全部引用(PR 说明需写明)")
     parser.add_argument("--base-ref", default=None,
@@ -239,7 +240,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"说明: {note}")
         problems.extend(
             check_base_subset(baseline, args.base_ref, base, base_is_dict))
-    # 新增 = 基线没有的引用串,或出现次数超出基线次数(P2-2)
+    # 基线外 = 基线没有的引用串,或出现次数超出基线次数(P2-2)
     new_refs = {}
     for r, ats in refs.items():
         extra = ats[baseline.get(r, 0):]
@@ -249,10 +250,10 @@ def main(argv: list[str] | None = None) -> int:
     if problems:
         for p in problems:
             print(f"lineno-gate RED: {p}", file=sys.stderr)
-        print(f"check_lineno_refs: {len(problems)} red (新增行号引用 {len(new_refs)} 条)",
+        print(f"check_lineno_refs: {len(problems)} red (基线外行号引用 {len(new_refs)} 条)",
               file=sys.stderr)
         return 1
-    print(f"check_lineno_refs: ok (基线 {len(baseline)} 条,新增 {len(new_refs)} 条)")
+    print(f"check_lineno_refs: ok (基线 {len(baseline)} 条,基线外 {len(new_refs)} 条)")
     return 0
 
 

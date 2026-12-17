@@ -250,3 +250,43 @@ def test_longer_equals_rule_not_flagged(tmp_path) -> None:
         "========\n"  # 八个等号 = 分隔线,不在 R3 口径内
     )
     assert ccs.check_text(_write(tmp_path, ok).read_text(encoding="utf-8")) == []
+
+
+# R4 重复条目标题(#1272,2026-12-17):Unreleased 里同一 `**…(#NNNN…)**` 标题
+# 第二次出现即红。「同标题整条重复粘贴」红在 test_duplicate_entry_heading_red
+# (#1197 形态:解冲突把整条贴两遍,一对带纪元指纹句、一对不带);「中英一对
+# 各一次」绿在 test_zh_en_pair_green(同工单号、标题不同,不许互撞);「历史段
+# 重复不红」绿在 test_historical_duplicate_entry_green(R4 只管 Unreleased)。
+def test_duplicate_entry_heading_red(tmp_path) -> None:
+    dup = (
+        "# Changelog\n\n## Unreleased\n\n### 新增 Added\n\n"
+        "  - **大批走进程池(#1197,2026-12-16)**:中文条目,带纪元指纹句。\n"
+        "  - **Key-row batches (#1197, 2026-12-16)**: English entry with fingerprint.\n"
+        "  - **大批走进程池(#1197,2026-12-16)**:中文条目,不带指纹句的重复粘贴。\n"
+        "  - **Key-row batches (#1197, 2026-12-16)**: English duplicate without it.\n"
+    )
+    problems = ccs.check_text(_write(tmp_path, dup).read_text(encoding="utf-8"))
+    assert len(problems) == 2
+    lines = [int(part.split(":")[0]) for part in problems]
+    assert lines == [9, 10]  # 1 文件头、2 空、3 ## Unreleased、5 ### 小节
+
+
+def test_zh_en_pair_green(tmp_path) -> None:
+    pair = (
+        "# Changelog\n\n## Unreleased\n\n### 新增 Added\n\n"
+        "  - **一件事(#1,2026-12-17)**:中文条目。\n"
+        "  - **One thing (#1, 2026-12-17)**: English entry.\n"
+    )
+    assert ccs.check_text(_write(tmp_path, pair).read_text(encoding="utf-8")) == []
+
+
+def test_historical_duplicate_entry_green(tmp_path) -> None:
+    hist = (
+        "# Changelog\n\n## Unreleased\n\n### 新增 Added\n\n"
+        "  - **一件事(#1,2026-12-17)**:中文条目。\n"
+        "  - **One thing (#1, 2026-12-17)**: English entry.\n"
+        "\n## v1.0.0 — 2026-01-01\n\n### 新增 Added\n\n"
+        "  - **一件事(#1,2026-01-01)**:中文条目。\n"
+        "  - **一件事(#1,2026-01-01)**:同号重复,历史段是既有事实,R4 不追溯。\n"
+    )
+    assert ccs.check_text(_write(tmp_path, hist).read_text(encoding="utf-8")) == []
