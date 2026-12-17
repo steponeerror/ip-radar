@@ -20,3 +20,5 @@ createRoot(document.getElementById("root")!).render(
     </I18nProvider>
   </StrictMode>
 );
+
+// T2 CI 级证红探针(#1287 验收四):判据见 backend/ipdb/_api_models.py:170-183。
