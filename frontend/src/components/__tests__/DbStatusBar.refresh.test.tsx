@@ -177,9 +177,9 @@ describe("DbStatusBar refresh review follow-ups (#1328)", () => {
 
   it("skips a load while one is already in flight (in-flight lock)", async () => {
     vi.mocked(getDbStatus).mockResolvedValue(okStatus(100));
-    let resolveFirst!: (v: unknown) => void;
+    let resolveFirst!: (v: ReturnType<typeof okStatus>) => void;
     vi.mocked(getDbStatus).mockImplementationOnce(
-      () => new Promise((res) => { resolveFirst = res; }),
+      () => new Promise<ReturnType<typeof okStatus>>((res) => { resolveFirst = res; }),
     );
     renderWithI18n(<DbStatusBar />);
     expect(getDbStatus).toHaveBeenCalledTimes(1);

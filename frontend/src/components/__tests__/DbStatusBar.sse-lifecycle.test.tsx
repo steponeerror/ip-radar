@@ -39,7 +39,7 @@ type FetchCall = { url: string; status: number };
 function installFetchStub(meStatus: number): FetchCall[] {
   const calls: FetchCall[] = [];
   globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
-    const url = typeof input === "string" ? input : input.url;
+    const url = typeof input === "string" ? input : input instanceof URL ? input.pathname : input.url;
     if (url === "/api/users/me") {
       calls.push({ url, status: meStatus });
       return {
