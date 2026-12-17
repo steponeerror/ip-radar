@@ -199,10 +199,34 @@ def test_netapi_record_count_is_distinct_key_count(tmp_path: Path):
 # 基线只能降不能升,#557/#615),monkeypatch.setattr 到模块属性。
 
 
+class _Resp:
+    """urlopen mock:真走 download_file 的 chunk 循环(#1281 起桩点换到
+    共享下载器的 urlopen,带 Content-Length / read(n) / geturl / with)。"""
+
+    def __init__(self, b):
+        self._b, self._done = b, False
+        self.headers = {"Content-Length": str(len(b))}
+
+    def read(self, n=-1):
+        if self._done:
+            return b""
+        self._done = True
+        return self._b
+
+    def geturl(self):
+        return "stub"
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+
 def _patch_download(monkeypatch, body: bytes):
-    def fake(url, dest, token=None, **kw):
-        dest.write_bytes(body)
-    monkeypatch.setattr("ipdb._sources.netapi.download_file", fake)
+    monkeypatch.setattr(
+        "ipdb._sources._download.urllib.request.urlopen",
+        lambda req, timeout=120: _Resp(body))
 
 
 def test_download_rejects_empty_body_keeps_old_file(tmp_path, monkeypatch):
@@ -213,7 +237,7 @@ def test_download_rejects_empty_body_keeps_old_file(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError, match="no valid JSON rows"):
         s.download()
     assert (tmp_path / "netapi.jsonl").read_bytes() == old       # 旧文件字节不动
-    assert not (tmp_path / "netapi.jsonl.dl").exists()           # 无 scratch 残留
+    assert sorted(q.name for q in tmp_path.iterdir()) == ["netapi.jsonl"]
 
 
 def test_download_rejects_html_error_page_keeps_old_file(tmp_path, monkeypatch):
@@ -226,7 +250,7 @@ def test_download_rejects_html_error_page_keeps_old_file(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError, match="no valid JSON rows"):
         s.download()
     assert (tmp_path / "netapi.jsonl").read_bytes() == old
-    assert not (tmp_path / "netapi.jsonl.dl").exists()
+    assert sorted(q.name for q in tmp_path.iterdir()) == ["netapi.jsonl"]
 
 
 def test_download_lands_valid_feed_byte_identical(tmp_path, monkeypatch):
@@ -237,4 +261,4 @@ def test_download_lands_valid_feed_byte_identical(tmp_path, monkeypatch):
     _patch_download(monkeypatch, stub)
     s.download()
     assert (tmp_path / "netapi.jsonl").read_bytes() == stub      # 逐字节等于桩内容
-    assert not (tmp_path / "netapi.jsonl.dl").exists()
+    assert sorted(q.name for q in tmp_path.iterdir()) == ["netapi.jsonl"]
