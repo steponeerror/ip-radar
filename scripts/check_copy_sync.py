@@ -27,7 +27,9 @@ docstring/测试措辞再对齐)。
                  review-1254 P2-2:N 缺省时 ≤16 字取全文(「未查询到关联数据」
                  正好 8 字,截前 8 字对它没有余量),更长才截 8;
 - usage-shape    镜像文件里凡含 anchor 的行都必须命中 must_match 正则
-                 (truncatedLines 判例:插值处必须带 ?? 0 缺省,d978e4bec)。
+                 (truncatedLines 判例:插值处必须带 ?? 0 缺省,d978e4bec);
+                 min_hits 设最少命中数(T3:contrast 等待串两处只改一处时
+                 命中数不足,#1249 原样)。
 
 名单初版登记近 7 天出过事的组(见各条 why 注释)。名单靠手工登记,新文案
 多落点没登记就漏——门只保已知的;文案整组一起改 = 各处同步更新,门照绿。
@@ -37,6 +39,11 @@ docstring/测试措辞再对齐)。
 正则元字符,测试文件里会写成 `\.` 或插值形态,子串对不上会误红——比对时把
 两侧的反斜杠剥掉再对一次兜常见形态;usage-shape 的 anchor 绑死变量名
 `truncated`,改名要连名单一起改。
+
+已知限制(correct 第二刀 T3 补记,两条都是「门不管」而不是「门会拦」):
+1. 名单靠手工登记(ROSTER),没登记的文案组这道门一概不核;
+2. contrast_scan.py 里还有五处没登记的写死中文等待串(标题「关系」两处、
+   「立即更新」「演示模式」「确定清除」各一处),本票不动,登记与否待后续票。
 
 跑法(仓根或 backend/,与 check_source_counts.py 同风格):
   python scripts/check_copy_sync.py   # 退出码 0=绿;1=红,逐条 file:line + 修法
@@ -70,8 +77,11 @@ ROSTER: list[dict[str, Any]] = [
         "mirrors": [
             {"path": EN_LOCALE, "policy": "same-key",
              "key": "result.relations.status.nonePointHere"},
-            {"path": "scripts/contrast_scan.py", "policy": "canonical-text", "from": "zh",
-             "fix": "contrast_scan.py 两处 page.wait_for_text(\"未查询到关联数据\") 的等待串必须跟着空态文案改(#1249 首轮即此处漏)"},
+            {"path": "scripts/contrast_scan.py", "policy": "usage-shape",
+             "anchor": 'TEXT["result.relations.status.nonePointHere"]',
+             "must_match": r"wait_for_text\(TEXT\[\"result\.relations\.status\.nonePointHere\"\]",
+             "min_hits": 2,
+             "fix": "contrast_scan.py 两处关系空态等待串都必须走 TEXT[\"result.relations.status.nonePointHere\"](#1249 原样:两处只改一处 → 命中数不足 min_hits,红;全写死 → 零命中,红)"},
             {"path": "frontend/src/components/__tests__/RelationsSection.test.tsx",
              "policy": "canonical-each",
              "fix": "RelationsSection.test.tsx 空态断言文本集合须仍出现两个语种的现文案"},
@@ -102,8 +112,11 @@ ROSTER: list[dict[str, Any]] = [
         "canonical": {"path": ZH_LOCALE, "key": "result.relations.status.off"},
         "mirrors": [
             {"path": EN_LOCALE, "policy": "same-key", "key": "result.relations.status.off"},
-            {"path": "scripts/contrast_scan.py", "policy": "canonical-text", "from": "zh",
-             "fix": "contrast_scan.py 的「解析器未配置」等待串必须跟着状态文案改"},
+            {"path": "scripts/contrast_scan.py", "policy": "usage-shape",
+             "anchor": 'TEXT["result.relations.status.off"]',
+             "must_match": r"wait_for_text\(TEXT\[\"result\.relations\.status\.off\"\]",
+             "min_hits": 2,
+             "fix": "contrast_scan.py 两处关系 off 等待串都必须走 TEXT[\"result.relations.status.off\"](#1249 同型:只改一处或全写死都红)"},
             {"path": "frontend/src/components/__tests__/RelationsSection.test.tsx",
              "policy": "canonical-text", "from": "en",
              "fix": "RelationsSection.test.tsx 的 resolver-off 断言须仍匹配现文案"},
@@ -115,15 +128,19 @@ ROSTER: list[dict[str, Any]] = [
     },
     # ops.pending.digestEmptyHint 与「一键关已恢复项」按钮互相点名:#1247 P2-2
     # digest 提示与新按钮打架;P2-3 确认句「关掉所有 active 条目」范围说大(后端
-    # 实际只关 download_failure / staleness 两族)。
+    # 实际只关 download_failure / staleness 两族)。T3(correct 第二刀):按钮点名
+    # 从 literal 镜像(假镜像:canonical 与镜像同文件同串,永远走不到红分支,
+    # review-1254-fix P2-C)改成组级显式字段 canon_requires。
     {
         "id": "ops-digest-close-recovered",
         "why": "#1247 P2-2/P2-3:digest 提示与 close 按钮互指、确认句范围说大",
         "canonical": {"path": ZH_LOCALE, "key": "ops.pending.digestEmptyHint"},
+        # 显式字段:规范现文案必须仍点名按钮字面;删掉 = 镜像侧成空 check,红
+        # 并点名规范文件(原 literal 镜像的规范侧对账逻辑,提出来专管这一条)。
+        "canon_requires": "一键关已恢复项",
+        "canon_requires_fix": "digestEmptyHint 仍须点名按钮字面(与 ops.pending.closeRecovered.button 一致);删掉点名即红(review-1254 P1)",
         "mirrors": [
             {"path": EN_LOCALE, "policy": "same-key", "key": "ops.pending.digestEmptyHint"},
-            {"path": ZH_LOCALE, "policy": "literal", "text": "一键关已恢复项",
-             "fix": "digestEmptyHint 仍须点名按钮字面(与 ops.pending.closeRecovered.button 一致);删掉点名即红(review-1254 P1)"},
             {"path": EN_LOCALE, "policy": "same-key",
              "key": "ops.pending.closeRecovered.button"},
             {"path": "frontend/src/pages/__tests__/OpsPendingSection.test.tsx",
@@ -136,8 +153,9 @@ ROSTER: list[dict[str, Any]] = [
     # (/only closes the tickets/ 与 /does NOT disable sources/ 都在后果句 en
     # 文案里,OpsPendingSection.test.tsx:174-175;review-1254 P2-7 顺手登记);
     # literal 短语先对账「仍是 en 现文案子串」。确认句(confirm)不登记:test
-    # 断言没有它的片段,而 en 现文案「every active item」与 zh 口径(只关源已
-    # 恢复的两族)是否算「范围说大」是判断题,归文档层不机械拦(#1247 正文)。
+    # 断言没有它的片段;而 en 现文案英文确认句的措辞(#1247 P2-3「范围说大」)
+    # 待所有者裁决(correct 第二刀计划第 4 节第 6 项),裁了才动,机械门不拦
+    # 判断题(#1247 正文)。
     {
         "id": "ops-close-consequence",
         "why": "#1247 P2-3:后果句(只关单不碰源)与测试断言片段同步",
@@ -237,6 +255,16 @@ def check(root: Path, roster: list[dict[str, Any]] | None = None) -> list[str]:
                 f"{canon['path']}: 规范文本「{canon['literal']}」已不存在,名单条 {canon_id} 需改({why})"
             )
             continue
+        # T3(correct 第二刀,#1254-fix P2-C):组级显式字段——规范现文案必须仍含
+        # 点名短语,否则依赖它的镜像成空 check。红消息点名规范文件(原 literal
+        # 分支里的规范侧对账逻辑,提到组级专管这条)。
+        req = entry.get("canon_requires")
+        if req and req not in zh_text:
+            failures.append(
+                f"{canon['path']}: 规范文案(键 {canon.get('key')})已不含点名短语"
+                f"「{req}」,依赖它的镜像成空 check(名单条 {canon_id};{why})\n"
+                f"  修法: {entry.get('canon_requires_fix', why)}"
+            )
 
         for mirror in entry["mirrors"]:
             mrel = mirror["path"]
@@ -314,10 +342,15 @@ def check(root: Path, roster: list[dict[str, Any]] | None = None) -> list[str]:
             elif policy == "usage-shape":
                 pattern = re.compile(mirror["must_match"])
                 hits = [line for line in mirror_lines if mirror["anchor"] in line]
-                if not hits:
+                # T3(correct 第二刀):min_hits 最少命中数——「同一个句子两处
+                # 等待串只改一处」(#1249 原样)时 anchor 仍命中、形状也合,只有
+                # 数量不对;不设缺省 1(即至少命中一次)。
+                floor = mirror.get("min_hits", 1)
+                if len(hits) < floor:
                     failures.append(
-                        f"{mrel}: anchor「{mirror['anchor']}」零命中(名单条 {canon_id};{why})\n"
-                        f"  修法: 确认调用点还在;挪走了就改名单"
+                        f"{mrel}: anchor「{mirror['anchor']}」命中 {len(hits)} 处,"
+                        f"少于要求 {floor}(名单条 {canon_id};{why})\n"
+                        f"  修法: 确认调用点都在且都走 TEXT 键;挪走了就改名单"
                     )
                 else:
                     for i, line in enumerate(mirror_lines, 1):
@@ -360,6 +393,16 @@ def validate_schema(root: Path | None = None,
                 problems.append(f"名单条 {eid}: 规范键 {canon_key} 在 {canon_path} 不存在")
         elif not canon.get("literal"):
             problems.append(f"名单条 {eid}: canonical 需 key 或 literal")
+        req = entry.get("canon_requires")
+        if req is not None:
+            if not isinstance(req, str) or not req:
+                problems.append(f"名单条 {eid}: canon_requires 须非空字符串")
+            elif canon_key:
+                zh_src = locales.get(canon_path, {}).get(canon_key)
+                if zh_src is not None and req not in zh_src:
+                    problems.append(
+                        f"名单条 {eid}: canon_requires 点名短语「{req}」不在规范现文案里(空 check)"
+                    )
         if canon_path and not (root / canon_path).is_file():
             problems.append(f"名单条 {eid}: 规范文件 {canon_path} 不存在")
         for mirror in entry.get("mirrors", []):
@@ -399,6 +442,9 @@ def validate_schema(root: Path | None = None,
                     problems.append(f"名单条 {eid}: must_match 编译不了({exc})")
                 if not mirror.get("anchor"):
                     problems.append(f"名单条 {eid}: usage-shape 缺 anchor")
+                floor = mirror.get("min_hits", 1)
+                if not isinstance(floor, int) or isinstance(floor, bool) or floor < 1:
+                    problems.append(f"名单条 {eid}: min_hits 须 ≥1 的整数")
         if eid in seen_ids:
             problems.append(f"名单条 {eid}: id 重复")
         seen_ids.add(eid)
