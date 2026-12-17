@@ -12,7 +12,9 @@
 - 「非本仓放行」红在 test_non_project_repo_passes_through:
   缺 doc/GLOSSARY.md / resolver 的仓库,钩子必须 rc 0 且一字不改;
 - 「非合并提交不 amend(评审①a)」红在 test_non_merge_commit_not_amended;
-- 「HEAD 已推不 amend(评审①b)」红在 test_pushed_head_not_amended。
+- 「HEAD 已推不 amend(评审①b)」红在 test_pushed_head_not_amended;
+- 「有上游、未推、正常放行 amend 且保双父(评审③)」红在 test_push_then_merge_amends_with_two_parents;
+- 「暂存区有别的东西不 amend(评审④)」红在 test_dirty_index_not_amended。
 
 钩子副本拷自本仓 .githooks/post-merge(被测物就是仓里那份的拷贝,
 防止测试读运行中的 worktree 文件)。
@@ -54,9 +56,13 @@ _MARKERS = (
 
 
 def _git(repo: pathlib.Path, *args: str, env_hooks: pathlib.Path | None = None) -> subprocess.CompletedProcess[bytes]:
+    # 缺省 -c core.hooksPath=(2026-12-17 评审 P2:建仓、提交、push 都不走
+    # 开发机全局钩子,否则换一台机器会假红);env_hooks 显式给出时用那份。
     cmd = ["git"]
     if env_hooks is not None:
         cmd += ["-c", f"core.hooksPath={env_hooks}"]
+    else:
+        cmd += ["-c", "core.hooksPath="]
     cmd += ["-C", str(repo), *args]
     return subprocess.run(cmd, capture_output=True)
 
@@ -159,3 +165,46 @@ def test_pushed_head_not_amended(tmp_path: pathlib.Path) -> None:
     assert r.returncode == 3
     assert "已在上游".encode() in r.stderr
     assert _git(repo, "rev-parse", "HEAD").stdout == before
+
+
+def test_push_then_merge_amends_with_two_parents(tmp_path: pathlib.Path) -> None:
+    # 评审③:先推到裸仓(b-markers 之前),再合并带标记分支——正常路径
+    # 应当 amend 且保留双父。:72-73 的 && 改 || 会让这条红(已推分支上
+    # 二次合并被拒,HEAD 不动)。
+    repo = _make_repo(tmp_path / "pi-ip-lookup-tool", ours=True)
+    remote = tmp_path / "remote.git"
+    subprocess.run(["git", "init", "-q", "--bare", "-b", "master", str(remote)], check=True)
+    assert _git(repo, "remote", "add", "origin", str(remote)).returncode == 0
+    assert _git(repo, "push", "-q", "-u", "origin", "master").returncode == 0
+    nohooks = tmp_path / "nohooks"
+    nohooks.mkdir()
+    _diverge_with_markers(repo)
+    r = _git(repo, "merge", "-q", "--no-edit", "b-markers", env_hooks=nohooks)
+    assert r.returncode == 0, r.stderr
+    assert "<<<<<<<" in (repo / "doc" / "CHANGELOG.md").read_text(encoding="utf-8")
+    before = _git(repo, "rev-parse", "HEAD").stdout
+    r = subprocess.run(["sh", str(repo / ".githooks" / "post-merge")], cwd=repo, capture_output=True)
+    assert r.returncode == 0, r.stderr
+    after = _git(repo, "rev-parse", "HEAD").stdout
+    assert after != before  # 合并提交被 amend
+    heads = _git(repo, "log", "--format=%P", "-1").stdout.decode()
+    assert len(heads.split()) == 2  # 双父保留
+    assert "<<<<<<<" not in (repo / "doc" / "CHANGELOG.md").read_text(encoding="utf-8")
+
+
+def test_dirty_index_not_amended(tmp_path: pathlib.Path) -> None:
+    # 评审④:暂存区干净闸(post-merge 删掉这段所有用例仍绿,这条钉住它)。
+    repo = _make_repo(tmp_path / "pi-ip-lookup-tool", ours=True)
+    _diverge_with_markers(repo)
+    nohooks = tmp_path / "nohooks"
+    nohooks.mkdir()
+    r = _git(repo, "merge", "-q", "--no-edit", "b-markers", env_hooks=nohooks)
+    assert r.returncode == 0, r.stderr
+    # 暂存区里放一个别的东西
+    (repo / "doc" / "GLOSSARY.md").write_text("# Glossary\n\nchanged\n", encoding="utf-8")
+    _git(repo, "add", "doc/GLOSSARY.md")
+    before = _git(repo, "rev-parse", "HEAD").stdout
+    r = subprocess.run(["sh", str(repo / ".githooks" / "post-merge")], cwd=repo, capture_output=True)
+    assert r.returncode == 3
+    assert "暂存区".encode() in r.stderr
+    assert _git(repo, "rev-parse", "HEAD").stdout == before  # 不 amend

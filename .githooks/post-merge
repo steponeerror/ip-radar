@@ -34,12 +34,35 @@ if ! grep -q '^<<<<<<<\|^>>>>>>>\|^=======$' "$changelog"; then
   exit 0  # 无冲突标记,正常合并,不折腾
 fi
 
+# amend 前两道闸(2026-12-17 评审①:堵「带标记的合并提交被推上远端后,
+# 之后克隆 git pull 是 ff、钩子 amend 已推提交」的二阶误 amend 路径)。
+# 放在 resolver 之前:两道闸不依赖解冲突结果,排在后面会让被拒 amend 的
+# 合并里 CHANGELOG 已被改写留在工作区。
+# a) HEAD 必须是合并提交(有第二父);
+# b) HEAD 还没推过(不是 @{u} 的祖先)。
+if ! git rev-parse -q --verify HEAD^2 >/dev/null; then
+  echo "[post-merge] HEAD 不是合并提交,不 amend(冲突标记可能是历史遗留,请手工看)" >&2
+  exit 3
+fi
+if git rev-parse -q --verify '@{u}' >/dev/null 2>&1 \
+   && git merge-base --is-ancestor HEAD '@{u}' 2>/dev/null; then
+  echo "[post-merge] HEAD 已在上游(已推),不 amend——请手工处理并联系协作方" >&2
+  exit 3
+fi
+
 echo "[post-merge] doc/CHANGELOG.md 带冲突标记,自动解..."
 cd "$repo_toplevel"
 python3 scripts/resolve_changelog_conflict.py "$changelog"
 rc=$?
 if [ "$rc" -ne 0 ]; then
-  if [ "$rc" -eq 3 ]; then
+  if grep -q '^=======$' "$changelog" \
+     && ! grep -q '^<<<<<<<\|^>>>>>>>' "$changelog"; then
+    # 孤行等号触发钩子,但 resolver 只认带两头的完整块,一块解不了
+    # (2026-12-17 评审⑤)。合并已提交,索引里没有冲突阶段,checkout
+    # --conflict 是空建议,给对应的手工指引。
+    echo "[post-merge] 只有孤行等号(半解状态),resolver 解不了——两头标记已被删,请对照 git show HEAD:doc/CHANGELOG.md 手工并条目" >&2
+    echo "  手工并好 → git add doc/CHANGELOG.md → git commit --amend --no-edit" >&2
+  elif [ "$rc" -eq 3 ]; then
     # resolver 退出码 3 = 已解完、结构闸红、文件已改未提交。合并已提交,
     # 索引里没有冲突阶段,别建议 checkout --conflict(会把已解好的成果打回)。
     echo "[post-merge] 已自动解冲突,但结构闸红(见上)——文件已改未提交,请手工并小节或移条目后:" >&2
@@ -58,20 +81,6 @@ fi
 if ! python3 scripts/check_changelog_structure.py "$changelog"; then
   echo "[post-merge] 结构闸红(见上)——不自动提交,请手工并小节/移条目后" >&2
   echo "  git add doc/CHANGELOG.md && git commit --amend --no-edit" >&2
-  exit 3
-fi
-
-# amend 前两道闸(2026-12-17 评审①:堵「带标记的合并提交被推上远端后,
-# 之后克隆 git pull 是 ff、钩子 amend 已推提交」的二阶误 amend 路径):
-# a) HEAD 必须是合并提交(有第二父);
-# b) HEAD 还没推过(不是 @{u} 的祖先)。
-if ! git rev-parse -q --verify HEAD^2 >/dev/null; then
-  echo "[post-merge] HEAD 不是合并提交,不 amend(冲突标记可能是历史遗留,请手工看)" >&2
-  exit 3
-fi
-if git rev-parse -q --verify '@{u}' >/dev/null 2>&1 \
-   && git merge-base --is-ancestor HEAD '@{u}' 2>/dev/null; then
-  echo "[post-merge] HEAD 已在上游(已推),不 amend——请手工处理并联系协作方" >&2
   exit 3
 fi
 
