@@ -477,7 +477,7 @@
   "result.relations.status.off": "解析器未配置",
   "result.relations.status.notReady": "这类关系的数据还没准备好，稍后再看",
   "result.relations.status.noSource": "这类联系现在没有数据来源",
-  "result.relations.status.nonePointHere": "未查询到关联数据",
+  "result.relations.status.nonePointHere": "这不等于它没有",
   "result.relations.status.blocked": "这个入口下的对象超过 5,000 个，只给总数（共 {total} 条）",
   "result.relations.status.partial": "列表可能不全：部分来源的索引还没建好",
   "result.relations.status.selfOnly": "这个入口下只有它自己，没有别的对象",
