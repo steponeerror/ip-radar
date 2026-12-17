@@ -70,13 +70,18 @@ def test_tweetfeed_rat_and_stealer_tags_map_c2_server(tmp_path: Path):
         "2025-07-31 00:00:00,a,ip,1.2.3.4,#rat,https://x.com/1\n"
         "2025-07-31 00:01:00,b,ip,5.6.7.8,#stealer,https://x.com/2\n"
         "2025-07-31 00:02:00,c,ip,9.10.11.12,#RAT #C2,https://x.com/3\n"
+        "2025-07-31 00:03:00,d,ip,10.20.30.40,#stealer #malware,https://x.com/4\n"
     )
     (tmp_path / "tweetfeed.csv").write_text(rows)
     s = TweetFeedSource(data_dir=tmp_path)
-    assert s.rebuild() == 3
+    assert s.rebuild() == 4
     assert s.query("1.2.3.4")[0]["classification_type"] == "c2-server"
     assert s.query("5.6.7.8")[0]["classification_type"] == "c2-server"
     assert s.query("9.10.11.12")[0]["classification_type"] == "c2-server"
+    # 本次真正变了的规则:#rat/#stealer 排在 #malware 之前的行,改前
+    # 首个可映射 tag 是 #malware,现改归 c2-server(原始件实测 33 行搬家;
+    # 反向「#malware #stealer」两版都归 malware,不变)
+    assert s.query("10.20.30.40")[0]["classification_type"] == "c2-server"
 
 
 def test_tweetfeed_nonip_rows_filtered(tmp_path: Path):
