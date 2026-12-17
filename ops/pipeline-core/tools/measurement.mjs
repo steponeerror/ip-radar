@@ -96,12 +96,19 @@ export async function sameStartAuditCli({ evalPy = EVAL_PY, dataDir = DATA_DIR, 
     if (rc === 1 || rc === 2) return { ok: true, rc, stdout: String(e.stdout ?? ""), cmd }; // 逐源读数(审计面活,ERROR 行交出口分票)
     // #1330:超时与 spawn 败分话。execFile 到帽杀进程时 e.killed=true、e.code 不是数字
     // (旧代码 rc=-1 与 spawn 败难分);e.stderr 是空串时 `??` 不回退,信封 reason 曾冒号后空
-    // (12-17 轮落件实形),改 || 回退到 e.message;尾部 200 字进信封→步侧原样落 08b 工件(stderr 落盘)。
-    const timedOut = e.killed === true || (typeof e.code !== "number" && e.signal != null);
-    const tail = (String(e.stderr ?? "").trim() || String(e.message ?? "")).slice(0, 200);
+    // (12-17 轮落件实形),改 || 回退到 e.message。stderr 取尾 200 字并折叠空白(Python
+    // traceback 的报错行在尾部),e.message 回退分支取头(那是命令行,尾部只有参数);
+    // 进信封→步侧原样落 08b 工件(stderr 落盘)。信号死与 classifyChannelError 信号面判据
+    // 同口径:仅到帽杀/ETIMEDOUT 算超时;其余带信号的死(如 OOM killer 的 SIGKILL)单独一句,
+    // 不冒充超时(评审 P2-3)。
+    const timedOut = e.killed === true || e.code === "ETIMEDOUT";
+    const stderrTail = String(e.stderr ?? "").trim().replace(/\s+/g, " ").slice(-200);
+    const tail = stderrTail || String(e.message ?? "").slice(0, 200);
     const reason = timedOut
-      ? `审计子进程超时被杀(signal=${e.signal ?? "未知"},帽 ${timeoutMs} 毫秒;历轮该相位最大 81 毫秒,#1330):${tail}`
-      : `审计面死(spawn 败,rc=${rc}):${tail}`;
+      ? `审计子进程超时被杀(signal=${e.signal ?? "未知"},帽 ${timeoutMs} 毫秒,#1330):${tail}`
+      : e.signal != null
+        ? `审计子进程被信号杀死(signal=${e.signal};非到帽杀,疑内存或外部杀,#1330):${tail}`
+        : `审计面死(spawn 败,rc=${rc}):${tail}`;
     return { ok: false, env: envelope("same_start_audit_timeout", reason), cmd, trace: { cmd, rc } };
   }
 }
