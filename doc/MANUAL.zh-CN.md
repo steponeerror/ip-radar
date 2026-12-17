@@ -167,7 +167,7 @@
 
 ## 4. 导出
 
-**CSV**——结果表上方的 `Export CSV` 按钮把当前结果全量导出,带完整证据深度:29 列,含融合判定 + 置信度、逐类型标签与恶意软件家族、去重后的家族词元(`detail_families`)、注册局登记组织名(`org_name`,RIPE/AFRINIC/APNIC/ARIN 注册数据)、聚合的 `reporter_total` / `corroborated` / `verdict_conflict`、跨源最早 `first_seen` / 最晚 `last_seen`、最高源可靠性,以及资产属性全集。可能被电子表格当公式执行的值会加前缀,恶意 feed 数据保持文本。展开超过 50,000 行时自动转为下载模式(表格模式关闭——见[查询](#2-查询))。域名 / URL / 文件哈希的行同样进 CSV:IP 那一列放查询对象,多一列「类型」,后面的证据列与表格一致。导出里含 Ransomware.live 证据时,数据行之后多一行 `Source: Ransomware.live,https://www.ransomware.live`(后补空单元格到表头列数;表格与超过 5 万行的下载两种模式都一样;重新上传该文件时这一行会被计为 1 条无效行)。
+**CSV**——结果表上方的 `Export CSV` 按钮把当前结果全量导出,带完整证据深度:29 列,含融合判定 + 置信度、逐类型标签与恶意软件家族、去重后的家族词元(`detail_families`)、注册局登记组织名(`org_name`,RIPE/AFRINIC/APNIC/ARIN 注册数据)、聚合的 `reporter_total` / `corroborated` / `verdict_conflict`、跨源最早 `first_seen` / 最晚 `last_seen`、最高源可靠性,以及资产属性全集。可能被电子表格当公式执行的值会加前缀,恶意 feed 数据保持文本。展开超过 50,000 行时自动转为下载模式(表格模式关闭——见[查询](#2-查询))。域名 / URL / 文件哈希的行同样进 CSV:IP 那一列放查询对象,多一列「类型」,后面的证据列与表格一致。导出包含要求署名的源(`ransomware_live`、`netapi`、`netapi_domains`)时,表头之后、数据行之前写一组 `Source: <名>,<地址>,…` 署名行,数据行之后再写同样的一组——每行后补空单元格到表头列数,打开文件就能看到出处(表格与超过 5 万行的下载两种模式都一样;重新上传该文件时每条署名行都会被计为 1 条无效行)。
 
 **STIX 2.1（新端点——页面导出默认）**——`GET /api/stix/bundle?q=<查询对象>` 返回新模型 bundle,四种键型(IP / 域名 / URL / 文件哈希)都走它。页面结果表上方的 **Export STIX** 按钮(单行导出,IP 行也在内)与非 IP 详情面板里的按钮产出的都是这一形状(多行时顶栏按钮不可用:域名 / URL / 哈希行在详情面板里导出,IP 行请单独查询)。对象种类:每个贡献源一个 `identity`、查询对象本身的 `IPv4` / `IPv6` 地址对象或 `domain-name` / `url` / `file` 对象、解析得到时的 `location` 与 `autonomous system`、把这些对象连起来的 `relationship`,每条指控分类一个 `indicator`(家族名合并作 `labels`,与旧端点一致);新模型另有四类:`report` 总结对象(原样携带单查回应块 `x_ipradar_lookup`——其来源就是 `GET /api/lookup?q=` 的回应 JSON——以及原始证据行 `x_ipradar_evidence`)、非指控证据行的 `observed-data`、良性分类组的 `opinion`、指控证据里点名的恶意软件家族的 `malware`。对象 id 是确定性的(同样输入得同样 id);bundle 的 `id` 与时间戳字段(`created`、`modified`、`published`、`x_ipradar_asof`)每次请求都不同。批量接口(`/api/query/stream`、`/api/upload/stream`)不生成 STIX——要导出请按查询对象走这个端点。镜像内置 `stix2` 库,开箱即用。
 
@@ -194,6 +194,8 @@
 - **Eval / r / 源间一致率(θ)**——两种可靠性数字并排。**r** 是声明的、生产权威的权重(手工设定,只能经人工评审 PR 变更)。**源间一致率(θ)** 是评估程序按各源互相印证的程度算出的可靠性参考值——只展示,绝不自动写进生产权重。某源源间一致率(θ)长期低于其 r 就是在超额宣称;见[生命周期章](#6-源生命周期加--评--调)。
 - **Actions**——开关启停源(停用的源保留数据,但不再刷新、不再贡献);**Update** 按钮立即强制单源刷新(按钮标签就是实时状态:`Queued`、`Downloading… 42%`、`Loading…`)。
 - 顶部 **Refresh all** 把全部启用源排一次批量刷新——与 `POST /api/update-db` 同一件事。
+
+要求署名的源(`ransomware_live`、`netapi`、`netapi_domains`)在详情层有「数据来源 + 许可」一行。
 
 **密钥源 token**——六个源密钥（AbuseIPDB、IPinfo、IP2Proxy、OTX ×2 共用一个 key、ThreatFox + URLhaus 共用一个 abuse.ch key、Ransomware.live）可以就地填:token 未配置的源,行内会出现 key 字段。粘贴的 key 从下一次刷新起生效——无需重启——并持久化在数据卷（`tokens.json`,优先于 `.env.local`）。已存 key 永不回显:界面只显示*已配置*与末 4 位;清除则回落启动时 `.env` 注入的值（没有启动值就直接移除）。
 
@@ -431,6 +433,8 @@ curl -s -b jar.txt -N http://127.0.0.1:8000/api/events
 
 **演示站只在某一个网络下打不开**——比如家里的网络打不开 `ipradar.huxiao0207.dpdns.org`,换个网络(手机热点)就能打开:可能是路由器的 DNS 过滤拦了 `dpdns.org`——这是个很多人共用的免费域名后缀,有人在 eero Plus 的「Advanced Security」上遇到。现象和办法见 [#281](https://github.com/steponeerror/ip-radar/discussions/281)。
 
+**刷新答 200 但正文不对**——上游可能回 HTTP 200 而正文是 HTML 错误页或空白;这一轮按失败处理:上一版数据文件保持不动,任务和日志里有一行拒收理由(如 `Empty response from …`、`HTML error page`);连续拒收仍按原有重试节奏。
+
 **Firefox/某客户端连吃 429**——你在以单 IP 撞匿名桶;换 API key(共享 60/分钟)或把批量摊开。
 
 ## 9. 运维
@@ -579,7 +583,7 @@ docker compose up -d --build ipradar
 | nerd_medconf | [CESNET NERD](https://nerd.cesnet.cz/) | 中等置信度的信誉 IP（上游由多份公开清单算出） | |
 | honeypot_fyi | [honeypot.fyi](https://honeypot.fyi/) | 多协议蜜罐网络收集的攻击者封禁清单（2024 年起滚动更新，带逐 IP 命中数） | |
 | mirage_feed | [OffSeq Mirage](https://github.com/offseq/mirage-feed) | 多传感器蜜罐的攻击者记录（7 天窗口，带标签、ATT&CK、CVE-KEV 和置信度） | |
-| netapi | [NetAPI](https://netapi.com/compromised-ips/) | 蜜罐的攻击者记录（48 小时窗口，带攻击类型、ATT&CK 和 CVE） | |
+| netapi | [NetAPI](https://netapi.com/compromised-ips/) | 蜜罐的攻击者记录（48 小时窗口，带攻击类型、ATT&CK 和 CVE；CC BY 4.0） | |
 | netapi_domains | [NetAPI](https://netapi.com/compromised-urls/) | 被攻陷域名清单（sinkhole 与钓鱼，三类，只有域名行；CC BY 4.0） | |
 | netlas_free_iocs | [Netlas Free IOCs](https://github.com/netlas-io/netlas-free-iocs) | Netlas 扫描与 abuse.ch SSLBL 证书黑名单的交叉清单——在跑且挂着已知恶意证书的主机（C2 族标签，日更，CSV + md5 校验；CC0 1.0） | |
 | voipbl | [voipbl.org](https://www.voipbl.org/) | VoIP/SIP 扫描与注册暴破名单（单地址为主，含少量网段） | |
