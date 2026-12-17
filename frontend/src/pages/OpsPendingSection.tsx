@@ -2,12 +2,13 @@ import { useCallback, useEffect, useState } from "react";
 import { Check } from "lucide-react";
 import { useI18n } from "../i18n";
 import {
-  getOpsItems, decideOpsItem,
+  getOpsItems, decideOpsItem, closeRecoveredOpsItems,
   isUnauthorized,
   type OpsItem, type OpsItemDecision,
 } from "../api";
 import { opsErrorText } from "./opsErrorText";
 import { itemCreatedTime } from "./opsTable";
+import { Modal } from "../components/Modal";
 import { SectionHead } from "./OpsSectionHead";
 import { useArrivalNow } from "./useArrivalNow";
 
@@ -31,6 +32,18 @@ import { useArrivalNow } from "./useArrivalNow";
 // #1218 痛点4:观察天数不再硬编码 7 天——下拉三档 7/30/90(后端 decide
 // 本就允许 1–90,_ops_review.py:314),30/90 档即「长期忽略(保留源)」
 // 的轻量版;后果文案随档位走。
+//
+// #1245:#1218 ①后端动作 POST /api/ops/items/close-recovered 的前端消费
+// 方——「一键关已恢复项」按钮 + 确认弹层。哪些条目可关由后端判定(源不
+// stale + 无在飞坏键,cause_group 限 download_failure/staleness 两族,
+// digest_ignore 一律不碰),前端不重推导;closed=0 时如实反馈「无可关
+// 条目」。确认弹层写清后果:只关单,不执行停用/刷新,不执行条目建议
+// 动作(判例原文记「未执行条目建议动作」)。交互借鉴:确认弹层骨架 =
+// 本仓 OpsPage 判例查看 Modal(同一确认模式);批量解决交互模式参考
+// Uptime Kuma MonitorList 的批量操作(未逐行核对源码,本机无克隆——
+// 只作模式参考,视觉走本项目样式)。成功后列表重拉 + onDecided 通知横幅
+// 重拉(同一份状态);by-source 聚合读面暂无前端消费方,随列表重拉自然
+// 对账,本件不另建消费面(不扩范围)。
 
 // 本地日期(mono 数据面 YYYY-MM-DD;wake_at 归一 UTC 由响应携带,title 侧
 // 不另挂——观察截止日本身就是人话结论,原始 ISO 在响应与条目文件里)
@@ -60,7 +73,12 @@ export default function OpsPendingSection({ onUnauthorized, onDecided }: {
   const [watchDays, setWatchDays] = useState<number>(7);
   // 裁完回执(role=status;行已移除,提示挂节级——回执不随行消失,#156 教训:
   // 旧审阅面回执渲染在展开行内,行收起就看不见)
-  const [notice, setNotice] = useState<{ key: string; vars: Record<string, string> } | null>(null);
+  // tone: good = emerald(动作成功的正向回执);neutral = zinc(如「无可关
+  // 条目」这类非错误非成功的如实反馈,评审 P1-2:不配成功绿)
+  const [notice, setNotice] = useState<{ key: string; vars: Record<string, string>; tone: "good" | "neutral" } | null>(null);
+  // #1245 一键关:确认弹层开关 + 请求在飞(防双击)
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const [closing, setClosing] = useState(false);
   // 相对时间基准 = 列表抵达时刻(useArrivalNow,Date.now 不入 render)
   const [now, markArrived] = useArrivalNow();
 
@@ -87,8 +105,8 @@ export default function OpsPendingSection({ onUnauthorized, onDecided }: {
       .then((r) => {
         const source = typeof it.args?.source === "string" ? it.args.source : it.id;
         setNotice(decision === "disable"
-          ? { key: "ops.pending.done.disable", vars: { source } }
-          : { key: "ops.pending.done.watch", vars: { date: fmtDate(r.wake_at ?? "") } });
+          ? { key: "ops.pending.done.disable", vars: { source }, tone: "good" }
+          : { key: "ops.pending.done.watch", vars: { date: fmtDate(r.wake_at ?? "") }, tone: "good" });
         // 裁完即消:行即时移除 + 父级横幅重拉;列表真源下次 load 再对账
         setItems((m) => (m ?? []).filter((x) => x.id !== it.id));
         onDecided();
@@ -100,6 +118,37 @@ export default function OpsPendingSection({ onUnauthorized, onDecided }: {
         }));
       })
       .finally(() => setBusyId(null));
+  };
+
+  // #1245 一键关已恢复项:哪些可关后端判,前端只提交与如实回显;
+  // closed=0 ≠ 成功假装——给「无可关条目」回执。成功(closed>0)才
+  // 重拉列表 + 通知横幅(onDecided);closed=0 列表无变化,不动两者。
+  const closeRecovered = () => {
+    if (closing || busyId) return;
+    setClosing(true); setError(null); setNotice(null);
+    closeRecoveredOpsItems()
+      .then((r) => {
+        if (r.closed.length === 0) {
+          setNotice({ key: "ops.pending.closeRecovered.none", vars: {}, tone: "neutral" });
+          return;
+        }
+        // 回执带关了哪些源(closed.map(source) 去重,评审 P2-1:源名可对账)
+        const sources = [...new Set(r.closed.map((c) => c.source))].join(", ");
+        setNotice({
+          key: "ops.pending.closeRecovered.done",
+          vars: { n: String(r.closed.length), sources },
+          tone: "good",
+        });
+        load();
+        onDecided();
+      })
+      .catch((e) => {
+        if (isUnauthorized(e)) { onUnauthorized(); return; }
+        setError(t("ops.pending.failed", {
+          msg: opsErrorText(t, e, t("ops.pending.loadFailed")),
+        }));
+      })
+      .finally(() => { setClosing(false); setConfirmOpen(false); });
   };
 
   // digest_ignore(active 且已消化)进低危 tab;其余进主树(#1218 痛点3)
@@ -131,6 +180,18 @@ export default function OpsPendingSection({ onUnauthorized, onDecided }: {
   return (
     <section aria-label={t("ops.pending.title")} className="mt-8">
       <SectionHead title={t("ops.pending.title")} count={shown.length}>
+        {/* #1245 一键关已恢复项:有 active 条目才显(无条目无可关);哪些
+            可关后端判,点开确认弹层写清后果后再提交 */}
+        {items != null && items.length > 0 && (
+          <button
+            type="button"
+            disabled={closing || busyId != null}
+            onClick={() => { setNotice(null); setError(null); setConfirmOpen(true); }}
+            className="rounded-md border border-zinc-700 px-4 py-1.5 text-xs text-zinc-300 transition-colors hover:border-emerald-500/50 hover:text-emerald-400 disabled:opacity-40"
+          >
+            {t("ops.pending.closeRecovered.button")}
+          </button>
+        )}
         <button
           type="button"
           onClick={load}
@@ -153,7 +214,14 @@ export default function OpsPendingSection({ onUnauthorized, onDecided }: {
       {/* 裁完回执(role=status):停用/观察的结论一句,先于列表(行已消,
           回执不能跟着消失) */}
       {notice && (
-        <p role="status" className="mt-3 rounded-md border border-emerald-500/30 bg-emerald-500/5 px-3 py-2 text-xs text-emerald-400">
+        <p
+          role="status"
+          className={
+            notice.tone === "good"
+              ? "mt-3 rounded-md border border-emerald-500/30 bg-emerald-500/5 px-3 py-2 text-xs text-emerald-400"
+              : "mt-3 rounded-md border border-zinc-700 bg-zinc-900 px-3 py-2 text-xs text-muted-foreground"
+          }
+        >
           {t(notice.key, notice.vars)}
         </p>
       )}
@@ -248,6 +316,31 @@ export default function OpsPendingSection({ onUnauthorized, onDecided }: {
           {error}
         </p>
       )}
+      {/* #1245 确认弹层:后果写清——只关单,不执行停用/刷新,不执行条目
+          建议动作;initialFocus="title" 同危险确认框律(回车不误触发,
+          Modal.tsx #839 B2) */}
+      <Modal
+        open={confirmOpen}
+        title={t("ops.pending.closeRecovered.title")}
+        onClose={() => { if (!closing) setConfirmOpen(false); }}
+        closeLabel={t("modal.cancel")}
+        initialFocus="title"
+      >
+        <p className="text-xs text-zinc-300">{t("ops.pending.closeRecovered.confirm")}</p>
+        <p className="mt-2 text-xs text-muted-foreground">{t("ops.pending.closeRecovered.consequence")}</p>
+        <div className="mt-4 flex justify-end">
+          {/* 取消 = Modal 自带的 DialogClose 次按钮(closeLabel);确认键唯一,
+              不另造第二颗取消(避免双次按钮,#839 B1 退次逻辑) */}
+          <button
+            type="button"
+            disabled={closing}
+            onClick={closeRecovered}
+            className="rounded-md border border-emerald-500/50 bg-emerald-500/10 px-4 py-1.5 text-xs font-medium text-emerald-400 transition-colors hover:bg-emerald-500/20 disabled:opacity-40"
+          >
+            {t("ops.pending.closeRecovered.button")}
+          </button>
+        </div>
+      </Modal>
     </section>
   );
 }
