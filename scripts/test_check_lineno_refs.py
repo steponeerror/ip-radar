@@ -130,7 +130,7 @@ def test_js_comment_channel_red_and_string_not_scanned(gate):
     assert run("--update-baseline") == 0
     saved = json.loads(mod.BASELINE.read_text(encoding="utf-8"))["files"]
     probe = saved.get("frontend/src/probe.ts", {})
-    assert probe.get("backend/ipdb/_target.py:1") == 2  # 行号引用豁免: 门自身测试夹具的样例写法(同行断言串非扫描面,被行尾注释带进) · 到期 2027-12-31 · 批准 所有者(#1287 任务书)
+    assert probe.get("backend/ipdb/_target.py:1") == 2  # 门自身测试夹具的样例写法;本测试文件已在 _scan_targets 自扫排除(#1287 评审 P2-4)
     assert not any("99999" in r or "88888" in r for r in probe)
     # 新增整行注释引用(指向空行)→ 红,且红行点名出现处
     p = repo / "frontend" / "src" / "probe.ts"
@@ -147,7 +147,7 @@ def test_bare_backtick_double_colon_range_red(gate):
     assert run("--update-baseline") == 0
     saved = json.loads(mod.BASELINE.read_text(encoding="utf-8"))["files"]
     assert saved["doc/GUIDE.md"][":106-:109"] == 1
-    _write_doc(repo, "判据见 `:69`,skip 见 `:105-108`。\n")  # 行号引用豁免: 门自身测试夹具的样例写法(换成错的区间验红) · 到期 2027-12-31 · 批准 所有者(#1287 任务书)
+    _write_doc(repo, "判据见 `:69`,skip 见 `:105-108`。\n")  # 换成错的区间验红;本测试文件已自扫排除,不需要豁免标记(#1287 评审 P2-4)
     assert run() == 1
 
 
@@ -237,13 +237,15 @@ def test_md_target_not_blank_by_hash(gate):
                      "<!-- 行号引用豁免: 标题锚点 · 到期 2999-01-01 · 批准 steponeerror -->\n"
                      "再 doc/TARGET.md:2(空行)。\n")
     assert run() == 1
-    # 红的只能是空行那条,不是 # 标题那条
+    # 红行文本要带细节:空行那条带「指向空行」;标题那条不得带「指向注释行」
+    # (md 例外;评审 P1-2:临时删掉 md 例外本用例必红)
     import contextlib, io
     err = io.StringIO()
     with contextlib.redirect_stderr(err):
         run()
-    assert "doc/TARGET.md:2" in err.getvalue()
-    assert "doc/TARGET.md:1(标题行)" not in err.getvalue()
+    text = err.getvalue()
+    assert "doc/TARGET.md:2(指向空行)" in text
+    assert "doc/TARGET.md:1(指向注释行)" not in text
 
 
 def test_top_dir_prefix_missing_file_red(gate):
@@ -254,7 +256,13 @@ def test_top_dir_prefix_missing_file_red(gate):
     run("--update-baseline")
     _write_doc(repo, "存量 backend/ipdb/_target.py:1。\n"
                      "笔误 backend/ipdb/_taget.py:1。\n")
-    assert run() == 1
+    import contextlib, io
+    err = io.StringIO()
+    with contextlib.redirect_stderr(err):
+        assert run() == 1
+    # 评审 P2-6:红行要点名「目标路径不存在」(BadRefPath 分支删掉靠一律红也
+    # 过不了本断言)
+    assert "目标路径不存在" in err.getvalue()
 
 
 def test_bare_filename_multi_match_skipped(gate):
@@ -342,8 +350,8 @@ def test_scope_mismatch_skips_base_ref_leg():
     """T2 第 5 步:第一版(scope 1)归一进 "" 桶,与第二版 scope 不同。"""
     assert mod._norm_baseline({"refs": {"a.py:1": 1}}) == {"": {"a.py:1": 1}}
     assert mod._norm_baseline({"scope": 2, "files": {"d.md": {"a.py:1": 1}}}) == {"d.md": {"a.py:1": 1}}
-    # 真仓的 scope 不同跳过在 check_lineno_refs.py 主流程:base_scope != BASELINE_SCOPE
-    # → 打说明行不比子集(见 test_base_ref_end_to_end 的 v1 场景由 CI 合并期覆盖)。
+    # scope 不同跳过比对的主流程用例在 test_base_ref_end_to_end 的 v1 场景
+    # (评审 P1-2:临时删掉那个分支本用例必红)。
 
 
 def test_base_ref_baseline_growth_is_red():
@@ -371,7 +379,7 @@ def test_base_ref_count_inflation_is_red():
     assert "f.py: backend/main.py:227-228" in "".join(problems)
 
 
-def test_base_ref_end_to_end(tmp_path, monkeypatch):
+def test_base_ref_end_to_end(tmp_path, monkeypatch, capsys):
     """main(["--base-ref", …]) 端到端:tmp_path 建真 git 仓,
     基线改大红、只减绿、scope 不同打说明跳过。"""
     repo = tmp_path / "repo"
@@ -395,8 +403,117 @@ def test_base_ref_end_to_end(tmp_path, monkeypatch):
     git("add", "-A")
     git("commit", "-qm", "baseline")
     assert mod.main(["--base-ref", "HEAD"]) == 0  # 与远端基线一致 → 绿
+    # scope 不同 → 打说明跳过比对(评审 P1-2:临时删掉 check_lineno_refs.py
+    # 里那个分支,本段必红):先提交一份第一版基线,再换回第二版
+    bl_v2 = json.loads(mod.BASELINE.read_text(encoding="utf-8"))
+    v1 = {"scope": 1, "refs": {r: n for per in bl_v2["files"].values() for r, n in per.items()}}
+    mod.BASELINE.write_text(json.dumps(v1, ensure_ascii=False), encoding="utf-8")
+    git("add", "-A")
+    git("commit", "-qm", "v1 baseline")
+    mod.BASELINE.write_text(json.dumps(bl_v2, ensure_ascii=False), encoding="utf-8")
+    assert mod.main(["--base-ref", "HEAD"]) == 0
+    assert "跳过" in capsys.readouterr().out
+    git("add", "-A")
+    git("commit", "-qm", "v2 baseline")
+    assert mod.main(["--base-ref", "HEAD"]) == 0
     # 基线加一条(洗白)→ --base-ref 红
     bl = json.loads(mod.BASELINE.read_text(encoding="utf-8"))
     bl["files"]["doc/G.md"]["backend/ipdb/_target.py:2"] = 1
     mod.BASELINE.write_text(json.dumps(bl, ensure_ascii=False), encoding="utf-8")
     assert mod.main(["--base-ref", "HEAD"]) == 1
+
+
+def test_exempt_judged_per_occurrence(gate):
+    """评审 P1-1:豁免逐处判——存量一处,新增两处(带标记的新增加在存量上方、
+    不带标记的新增在下方)→ 只红不带标记的那一行,不点错到存量行。"""
+    baseline, run = gate
+    repo = mod.REPO
+    _write_doc(repo, "存量 backend/ipdb/_target.py:1。\n")
+    run("--update-baseline")
+    _write_doc(repo,
+               "新增 backend/ipdb/_target.py:1 <!-- 行号引用豁免: 逐处判 · 到期 2999-01-01 · 批准 steponeerror -->\n"
+               "存量 backend/ipdb/_target.py:1。\n"
+               "新增 backend/ipdb/_target.py:1(不带标记)。\n")
+    import contextlib, io
+    err = io.StringIO()
+    with contextlib.redirect_stderr(err):
+        assert run() == 1
+    text = err.getvalue()
+    assert "doc/GUIDE.md:3" in text
+    assert "doc/GUIDE.md:1" not in text
+    assert "doc/GUIDE.md:2" not in text
+
+
+def test_ipv6_literal_not_bare_ref(gate):
+    """评审 P2-1:裸行号前看表含 : 和 ],2001:db8::1、a[1]:2 不被当行号引用收。"""
+    baseline, run = gate
+    repo = mod.REPO
+    _write_doc(repo, "示例地址 2001:db8::1,列表 a[1]:2 无关。\n")
+    assert run("--update-baseline") == 0
+    saved = json.loads(mod.BASELINE.read_text(encoding="utf-8"))["files"]
+    assert saved.get("doc/GUIDE.md", {}) == {}
+
+
+def test_exempt_with_bad_target_goes_to_notes(gate, capsys):
+    """评审 P2-5:带合规豁免但目标可疑(越界)→ 绿但打说明行。"""
+    baseline, run = gate
+    repo = mod.REPO
+    _write_doc(repo, "见 backend/ipdb/_target.py:1。\n")
+    run("--update-baseline")
+    _write_doc(repo, "见 backend/ipdb/_target.py:1。\n"
+                     "再 backend/ipdb/_target.py:99999 <!-- 行号引用豁免: 待复核 · 到期 2999-01-01 · 批准 steponeerror -->\n")
+    assert run() == 0
+    assert "99999" in capsys.readouterr().out
+
+
+def test_exempt_blank_reason_is_missing_field(gate):
+    """评审 P2-2:理由字段去空白为空 = 缺字段红。"""
+    baseline, run = gate
+    repo = mod.REPO
+    _write_doc(repo, "见 backend/ipdb/_target.py:1。\n")
+    run("--update-baseline")
+    _write_doc(repo, "见 backend/ipdb/_target.py:1。\n"
+                     "再 backend/ipdb/_target.py:1 <!-- 行号引用豁免:  · 到期 2999-01-01 · 批准 x -->\n")
+    assert run() == 1
+
+
+def test_exempt_marker_in_js_block_comment_end(gate):
+    """评审 P2-3:块注释以 */ 结尾的豁免标记也认。"""
+    baseline, run = gate
+    repo = mod.REPO
+    (repo / "frontend" / "src").mkdir(parents=True)
+    (repo / "frontend" / "src" / "p.js").write_text(
+        "// 见 backend/ipdb/_target.py:1\n", encoding="utf-8")
+    run("--update-baseline")
+    (repo / "frontend" / "src" / "p.js").write_text(
+        "// 见 backend/ipdb/_target.py:1\n"
+        "/* 再见 backend/ipdb/_target.py:1 // 行号引用豁免: 块注释结尾 · 到期 2999-01-01 · 批准 steponeerror */\n",
+        encoding="utf-8")
+    assert run() == 0
+
+
+def test_resolve_target_multi_match_returns_none(gate):
+    """评审 P2-6:裸文件名多同名时 _resolve_target 直接返回 None(跳过校验)。"""
+    repo = mod.REPO
+    (repo / "a").mkdir()
+    (repo / "b").mkdir()
+    for d in ("a", "b"):
+        (repo / d / "same.md").write_text("第一行\n\n", encoding="utf-8")
+    assert mod._resolve_target("same.md", repo / "doc" / "G.md") is None
+
+
+def test_py_scan_syntaxerror_is_swallowed(gate, monkeypatch):
+    """评审 P2-6:tokenize 抛 SyntaxError 兜底放过,不炸门。"""
+    import tokenize
+    baseline, run = gate
+    repo = mod.REPO
+
+    def boom(*a, **k):
+        raise SyntaxError("残缺")
+
+    monkeypatch.setattr(tokenize, "generate_tokens", boom)
+    (repo / "backend" / "ipdb" / "_broken.py").write_text(
+        "# 见 _target.py:1\n", encoding="utf-8")
+    assert run("--update-baseline") == 0
+    saved = json.loads(mod.BASELINE.read_text(encoding="utf-8"))["files"]
+    assert "backend/ipdb/_broken.py" not in saved

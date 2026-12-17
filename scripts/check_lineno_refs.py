@@ -10,7 +10,7 @@ r"""check_lineno_refs.py — 文档/注释行号引用门(correct 技能第三�
 「新增一律红带豁免」):
 - 扫描面:doc/*.md、backend/tests/README.md、deploy/*.md 整行;scripts/*.py
   与 backend/ipdb/**/*.py 只取注释(# 与 docstring),字符串字面量不扫;
-  frontend/src/**/*.{ts,tsx} 与 ops/**/*.{ts,tsx,js,mjs} 只取注释
+  frontend/src/**/*.{ts,tsx,js,mjs} 与 ops/**/*.{ts,tsx,js,mjs} 只取注释
   (整行 //、行尾 //、块注释 /* */),字符串不扫——各通道都不扫字符串,宁少算。
 - 引用形态两类:
   ① 带文件名:REF_RE,目标扩展名白名单 py|md|ts|tsx|js|mjs(T2 第 2 步扩面;
@@ -62,14 +62,16 @@ REF_RE = re.compile(
 
 # 引用形态②:不带文件名的裸行号。`:NNN-:NNN`(118f65c3e)、`:NNN-NNN`、
 # `:NNN/:NNN`(f37aaede0)、单 `:NNN` 都认。前看一步:前面紧挨 \w / . / / / -
-# 的不认(file.py:123 的 :123 由形态①收,12:30 这类时间、4.5:1 这类比值被挡)。
+# 的不认(file.py:123 的 :123 由形态①收,12:30 这类时间、4.5:1 这类比值、
+# 2001:db8::1 这类 IPv6、a[1]:2 这类下标被挡;: 与 ] 是 #1287 评审 P2-1 补的,
+# IPv6 例子不再被当成行号引用)。
 # `行 NNN`/`LNNN` 不收(盘点 §2 误报 ~100%)。
-BARE_RE = re.compile(r"(?<![\w./-]):\d+(?:-(?:\d+|:\d+))?(?:/:\d+(?:-\d+)?)?")
+BARE_RE = re.compile(r"(?<![\w./:\]\-]):\d+(?:-(?:\d+|:\d+))?(?:/:\d+(?:-\d+)?)?")
 
 # 豁免标记:理由 · 到期 YYYY-MM-DD · 批准 人,三个字段一个不能少。
 EXEMPT_MARK = "行号引用豁免"
 EXEMPT_RE = re.compile(
-    EXEMPT_MARK + r":\s*([^·]+?)\s*·\s*到期\s*(\d{4}-\d{2}-\d{2})\s*·\s*批准\s*(\S.*?)\s*(?:-->)?\s*$")
+    EXEMPT_MARK + r":\s*([^·]+?)\s*·\s*到期\s*(\d{4}-\d{2}-\d{2})\s*·\s*批准\s*(\S.*?)\s*(?:-->|\*/)?\s*$")
 
 DOC_GLOBS = ("doc/*.md", "backend/tests/README.md", "deploy/*.md")
 # T2 第 2 步扩面:frontend/src 与 ops 的四种扩展名,只取注释。
@@ -93,7 +95,10 @@ def _scan_targets() -> list[Path]:
             targets.extend(p for p in sorted(base.rglob("*"))
                            if p.is_file() and p.suffix in JS_TS_EXTS)
     return [p for p in targets
-            if p != Path(__file__) and "node_modules" not in p.parts]
+            if p != Path(__file__) and p.name != "test_check_lineno_refs.py"
+            and "node_modules" not in p.parts]
+    # 门自身与它的测试文件不进自扫:测试文件里都是故意写的假引用,靠豁免
+    # 标记硬撑会在标记到期时炸 CI(#1287 评审 P2-4)
 
 
 def _py_text_lines(text: str) -> set[int]:
@@ -243,6 +248,9 @@ def _check_exempt(line: str) -> str | None:
     if m is None:
         return (f"{EXEMPT_MARK} 标记缺字段/格式不对——要三个字段:"
                 "「理由 · 到期 YYYY-MM-DD · 批准 人」")
+    if not m.group(1).strip():
+        return (f"{EXEMPT_MARK} 标记缺字段/格式不对:理由为空——要三个字段:"
+                "「理由 · 到期 YYYY-MM-DD · 批准 人」")
     try:
         until = date.fromisoformat(m.group(2))
     except ValueError:
@@ -253,54 +261,41 @@ def _check_exempt(line: str) -> str | None:
     return ""
 
 
+def _ref_detail(ref: str, rel: str) -> str:
+    """目标校验细节(路径不存在/越界/空行/注释行),红行与豁免说明行共用。
+    裸行号与验不了的目标返回 ""(宁少算)。"""
+    if ref.startswith(":"):
+        return ""
+    ref_path, tail = ref.rsplit(":", 1)
+    lineno = int(tail.split("-", 1)[0])
+    try:
+        target = _resolve_target(ref_path, REPO / rel)
+    except BadRefPath:
+        return ("(目标路径不存在——仓内顶级目录开头,"
+                "检查路径拼写或改写成函数名/小节名)")
+    if target is None:
+        return ""
+    tlines = target.read_text(encoding="utf-8").splitlines()
+    if lineno > len(tlines):
+        return f"(越界,文件共 {len(tlines)} 行)"
+    if not tlines[lineno - 1].strip():
+        return "(指向空行)"
+    # py 目标的 # 行是注释行,算没内容;md 的 # 是正文,不判注释行
+    # (T2 第 6 步:md 只豁免 # 判注释,空行仍红——#1287 评审 P1-2 红行断言钉住)
+    if target.suffix != ".md" and tlines[lineno - 1].strip().startswith("#"):
+        return "(指向注释行)"
+    return ""
+
+
 def check_new_refs(new_refs: dict[str, dict[str, list[str]]]) -> list[str]:
     """校验基线外引用,返回红行列表。语义(#1287):新增一律红,
-    同一行带合规豁免标记才绿;红行点名每一个新的出现处。"""
+    同一行带合规豁免标记才绿;红行点名每一个新的出现处。
+    豁免按出现处逐处判(#1287 评审 P1-1:主流程已先剔合规豁免再按基线
+    次数切片,这里逐处再判防御)。"""
     problems: list[str] = []
     for rel, refs in sorted(new_refs.items()):
         for ref, ats in sorted(refs.items()):
-            if ref.startswith(":"):
-                # 裸行号(无文件名):只取首个行号做提示,没有目标可校验
-                ref_path = None
-                lineno = int(re.match(r":(\d+)", ref).group(1))
-            else:
-                ref_path, tail = ref.rsplit(":", 1)
-                lineno = int(tail.split("-", 1)[0])
-            # 豁免检查先行:同文件内同一引用串所有出现共享同一目标,豁免判在
-            # 出现行上——只要有任一出现行带合规豁免,该次出现绿;全都不豁免
-            # 才继续做目标校验拚红行。BadRefPath 不能抢在豁免前红(#1287 收尾
-            # 实测:夹具行带合规标记仍被「路径不存在」抢先红)。
-            exemptions = {at: _check_exempt((REPO / at.rsplit(":", 1)[0])
-                                            .read_text(encoding="utf-8")
-                                            .splitlines()[int(at.rsplit(":", 1)[1]) - 1])
-                          for at in ats}
-            if any(why == "" for why in exemptions.values()):
-                continue  # 至少一处合规豁免,这些出现绿
-            if all(why for why in exemptions.values()):
-                for at in ats:
-                    problems.append(f"{at}: {exemptions[at]}(引用 {ref})")
-                continue
-            detail = ""
-            if ref_path is None:
-                pass  # 裸行号无目标文件,不做越界/空行校验
-            else:
-                try:
-                    target = _resolve_target(ref_path, REPO / rel)
-                except BadRefPath:
-                    problems.append(
-                        f"{ats[0]}: 基线外行号引用 {ref} 的目标路径不存在(仓内顶级目录开头)"
-                        "——检查路径拼写,或改成函数名/小节名不带行号")
-                    continue
-                if target is not None:
-                    tlines = target.read_text(encoding="utf-8").splitlines()
-                    if lineno > len(tlines):
-                        detail = f"(越界,文件共 {len(tlines)} 行)"
-                    elif target.suffix != ".md" and not tlines[lineno - 1].strip():
-                        # py 目标的 # 行是注释行,同样算没内容;md 的 # 是正文,不判空
-                        # (T2 第 6 步:md 目标不按 # 判空)
-                        detail = "(指向空行)"
-                    elif target.suffix != ".md" and tlines[lineno - 1].strip().startswith("#"):
-                        detail = "(指向注释行)"
+            detail = _ref_detail(ref, rel)
             for at in ats:
                 src_path, src_no = at.rsplit(":", 1)
                 src_line = (REPO / src_path).read_text(
@@ -429,12 +424,27 @@ def main(argv: list[str] | None = None) -> int:
                 "跳过「基线只减不增」比对(合并后 master 换成第二版即恢复比对)")
         else:
             problems.extend(check_base_subset(baseline, args.base_ref, base))
-    # 基线外 = 基线没有的 (文件,引用串),或同文件内出现次数超出基线次数
+    # 基线外 = 基线没有的 (文件,引用串),或非豁免出现次数超出基线次数。
+    # 先剔掉带合规豁免标记的出现处再按基线次数切片(#1287 评审 P1-1:否则
+    # 新增带标记的出现处排在存量上方时,位置切片会切到存量行,红错行);
+    # 豁免但目标可疑(越界/空行等)的进 notes 打说明行(评审 P2-5)。
+    def _line_at(at: str) -> str:
+        p, n = at.rsplit(":", 1)
+        return (REPO / p).read_text(encoding="utf-8").splitlines()[int(n) - 1]
+
     new_refs: dict[str, dict[str, list[str]]] = {}
     for f, per in refs.items():
         f_base = baseline.get(f, {})
         for r, ats in per.items():
-            extra = ats[f_base.get(r, 0):]
+            live, exempt = [], []
+            for at in ats:
+                (exempt if _check_exempt(_line_at(at)) == "" else live).append(at)
+            for at in exempt:
+                d = _ref_detail(r, f)
+                if d:
+                    notes.append(f"{at}: 豁免但 {d}(引用 {r})"
+                                 "——核对目标是否还成立")
+            extra = live[f_base.get(r, 0):]
             if extra:
                 new_refs.setdefault(f, {})[r] = extra
     problems.extend(check_new_refs(new_refs))
