@@ -326,6 +326,11 @@ jobs:
         run: |
           python ../scripts/check_source_counts.py
           python -m pytest ../scripts -q
+      # #1207:CHANGELOG 结构闸通电——此前 CI 只跑了检查器的单测(pytest ../scripts),
+      # 从未对真实 doc/CHANGELOG.md 跑过检查器本体(12-16 两张 PR 落错段都靠人工肉眼兜住)。
+      # 红时逐条 `file:line` 点名(check_changelog_structure.py 自己的输出格式)。
+      - name: Changelog structure gate (#1207)
+        run: python ../scripts/check_changelog_structure.py
       - name: Bit-identity smoke (R3-F2①) — bench_lookup snapshot/compare round-trip
         run: ../scripts/ci_bitidentity_smoke.sh
       # #304③ 的全量单进程参考跑和 SKIP 计数摘要,#1172 起在独立夜间 workflow
