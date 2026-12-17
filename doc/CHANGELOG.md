@@ -230,7 +230,6 @@
     - key 不泄漏测试改真调 main 后扫 stdout/stderr 与盘面(另加真发路径扫描);
     - 运行日测试用 TZ + tzset 真换时区验证宿主本地日期比对;
     - 聚合件首末时间两列解析成时间再格式化,解析不了按坏行计(rejected_bad_timestamp)不发不静默,退出码非零。
-  - "OTX pulse pipeline: nine pre-send checklist fixes (#1318, 2026-12-18)": the nine items both reviews (#1314 round 1 and 2) deferred to before real sending, landed in one pass — (1) an unknown round whose name search comes back empty is marked not_found and saved, no longer re-searched every round; (2) a pulse claimed back via search is read back and reconciled (equal appends a reconciled row, mismatch records reconcile_mismatch with a nonzero exit code), and reconcile_failed rounds get a backfill read at the start of the next round (consistent flips to reconciled, another network error keeps it pending); (3) the events file mtime is recorded in each round record, and past EVENTS_STALE_HOURS (48 h, source = the server copy untouched for about ten days) it warns with a nonzero exit code without auto-stopping sends; (4) a read-only `--health` check summarizes ledger / rounds / events freshness / send marker / key presence (never the key value) with zero network and zero writes, nonzero exit on any warning; (5) a ledger-missing gate_refused persistently blocks real sending until a human reconciles the ledger and re-runs with `--ack-ledger-loss` (listed separately in the health summary); (6) the LEDGER_ACTIONS constant gains delete_pending; (7) the key-non-leakage test now really calls main and sweeps stdout, stderr and on-disk files; (8) the run-date test switches timezones via TZ + tzset to genuinely verify the host-local-date comparison; (9) the aggregate first/last-seen columns are parsed and re-formatted, and unparseable rows are counted (rejected_bad_timestamp) and skipped instead of silently passed through. All of these paths only run once real sending is turned on; sending stays off by default, no cron installed, no real send performed.
   - "OTX pulse pipeline: nine pre-send checklist fixes (#1318, 2026-12-18)": the nine items both reviews (#1314 round 1 and 2) deferred to before real sending, landed in one pass; all of these paths only run once real sending is turned on — sending stays off by default, no cron installed, no real send performed. The nine:
     - an unknown round whose name search comes back empty is marked not_found and saved, no longer re-searched every round;
     - a pulse claimed back via search is read back and reconciled (equal appends a reconciled row, mismatch records reconcile_mismatch with a nonzero exit code), and reconcile_failed rounds get a backfill read at the start of the next round;
@@ -241,6 +240,7 @@
     - the key-non-leakage test now really calls main and sweeps stdout, stderr and on-disk files (plus a send-path sweep);
     - the run-date test switches timezones via TZ + tzset to genuinely verify the host-local-date comparison;
     - the aggregate first/last-seen columns are parsed and re-formatted, and unparseable rows are counted (rejected_bad_timestamp) and skipped instead of silently passed through, with a nonzero exit code.
+
 ## v2.1.0 — 2026-12-12
 
 ### 新增 Added
