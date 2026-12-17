@@ -3,6 +3,7 @@
 链接 / CLI 用法。删除范围 = 精确名加固定后缀,邻居必须带「前缀通配就会
 被误删」的名字来钉住。"""
 import os
+from pathlib import Path
 
 import pytest
 
@@ -193,6 +194,39 @@ def test_registered_filenames_static_parse(tmp_path):
         "class Beta:\n    filename = 'beta.tsv'\n"
         "class Gamma:\n    filename: str = SOMETHING_ELSE\n")
     assert mod._registered_filenames(src) == {"alpha.csv", "beta.tsv"}
+
+
+def test_registered_filenames_against_real_repo():
+    # 三审 P2-1:对真仓目录钉住活源集合——登记表解析形态退化(目录改名、
+    # filename 改成非字面量等)时集合会变空或缺项,这道钉子让测试先红。
+    real = Path(mod.__file__).resolve().parent / "_sources"
+    live = mod._registered_filenames(real)
+    assert "tweetfeed.csv" in live
+    assert "sblam" not in live  # 已撤源(#402)不得回流登记表
+
+
+def test_cli_refuses_when_live_set_empty(tmp_path, capsys, monkeypatch):
+    # 三审 P2-1:活源集合为空 = 登记表解析退化,「不在集合里」不再证明
+    # 「已撤源」——宁拒勿删,退出 2。
+    make_family(tmp_path, "sblam")
+    monkeypatch.setattr(mod, "_registered_filenames", lambda d: set())
+    assert mod.main(["sblam", "--root", str(tmp_path), "--apply"]) == 2
+    assert "live source set is empty" in capsys.readouterr().err
+    assert snapshot(tmp_path)  # 一个字节都没动
+
+
+def test_bare_file_dry_run_prints_confirmation_note(tmp_path, capsys):
+    # 三审 P2-2:旁无任何族件的裸文件不算证据不足(无 LMDB 的源撤源后
+    # 只剩 raw),但唯一目标就是它时 dry-run 多打一行 note 提人确认。
+    (tmp_path / "bare.csv").write_bytes(b"raw-bytes")
+    assert mod.main(["bare.csv", "--root", str(tmp_path)]) == 0
+    out = capsys.readouterr().out
+    assert "note: no source-family entries beside this file" in out
+    # 旁有族件(或目标不止 raw 一个)时不打 note。
+    capsys.readouterr()
+    make_family(tmp_path, "withfam")
+    assert mod.main(["withfam", "--root", str(tmp_path)]) == 0
+    assert "note: no source-family" not in capsys.readouterr().out
 
 
 def test_leftover_failure_is_nonzero(tmp_path, capsys, monkeypatch):

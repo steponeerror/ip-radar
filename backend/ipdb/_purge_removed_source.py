@@ -19,11 +19,17 @@ _strkeys.keys_base)的六个 sidecar(.ptr/.count/.cov/.disjoint/.rev/
 ``validate_source_name``),且拒绝以族/sidecar 后缀结尾的输入——防手滑
 只清掉一个活源的一半。目录型 raw 只有在旁有本源族件时才算残留,裸
 目录(如数据卷上的 ``ops/``)抛 ValueError 拒删;点开头的名字一律拒。
+裸文件(旁无任何族件的 raw 文件)不加同一道闸——三个无 LMDB 的源
+撤源后只剩 raw 文件,没有族件不是证据不足;但 dry-run 会在「目标只有
+这一个文件」时多打一行 note 提人确认。
 顶层目标是符号链接时只断链接本身。不做启动时全卷扫描(误删
 .eval-prod-data 等非源目录的风险,任务书 §4 明令不做)。日志与
 dry-run 的字节数只算文件,不含目录项与链接,会小于 ``du`` 口径。
-旧 MMDB 布局残留(``<name>.mmdb``/``.count``/``.cov``)不在目标面,
-只有「迁移后从未加载过就被撤」的源才会有。
+按设计保留的证据归档
+``hash-retention/raw/<源名>/``(见 _hashretention/_layout.py 的
+raw_path,不随撤源清)和旧 MMDB 布局残留
+(``<name>.mmdb``/``.count``/``.cov``)都不在目标面,后者只有「迁移后
+从未加载过就被撤」的源才会有。
 """
 import argparse
 import ast
@@ -267,6 +273,14 @@ def main(argv: list[str] | None = None) -> int:
     else:
         root = Path(args.root)
     live = _registered_filenames(Path(__file__).resolve().parent / "_sources")
+    if not live:
+        # 活源保护是销毁性工具唯一的闸(三审 P2-1):登记表解析出空集
+        # 说明 _sources/ 目录形态变了(改名、filename 改 f-string 等),
+        # 「不在集合里」此时不再证明「已撤源」,宁拒勿删。
+        print("refusing: live source set is empty — the registry parse "
+              "produced no filenames; refusing to purge anything",
+              file=sys.stderr)
+        return 2
     if args.name in live:
         print(f"refusing: {args.name!r} is a live registered source filename "
               "— purge only removed sources", file=sys.stderr)
@@ -286,6 +300,14 @@ def main(argv: list[str] | None = None) -> int:
             for t in targets:
                 kind, size = _entry_kind_and_bytes(t)
                 print(f"  {t} ({kind}, {size} bytes)")
+            # 三审 P2-2 选①:旁无任何族件的裸文件不加目录型那道「旁有
+            # 族件才算残留」闸(无 LMDB 的源撤源后只剩 raw),但唯一目标
+            # 就是这样一个文件时,提人确认它确属撤源残留而非同名状态件。
+            if (len(targets) == 1 and targets[0] == root / args.name
+                    and (root / args.name).is_file()
+                    and not _has_family_entries(args.name, root)):
+                print("note: no source-family entries beside this file — "
+                      "confirm it is a removed source's raw file")
         return 0
     except PurgeLeftoverError as e:
         print(f"FAILED: {e}", file=sys.stderr)
