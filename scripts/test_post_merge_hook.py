@@ -221,6 +221,30 @@ def test_dirty_index_not_amended(tmp_path: pathlib.Path) -> None:
     assert _git(repo, "rev-parse", "HEAD").stdout == before  # 不 amend
 
 
+def test_stale_merge_head_not_removed_amend_fails(tmp_path: pathlib.Path) -> None:
+    # 评审修批3:摘 MERGE_HEAD 前必须验内容是本次合并的第二父。造真合并提交
+    # 后手动把 .git/MERGE_HEAD 改写成假 sha(模拟别的合并残留),钩子必须
+    # 不摘它——amend 因此被「middle of a merge」拒,rc 3,合并提交原样
+    # (树里标记未 amend 上)。删掉钩子里的 grep 条件,这里 MERGE_HEAD 被
+    # 盲摘、amend 成功,rc 变 0,必红。
+    repo = _make_repo(tmp_path / "pi-ip-lookup-tool", ours=True)
+    _diverge_with_markers(repo)
+    nohooks = tmp_path / "nohooks"
+    nohooks.mkdir()
+    r = _git(repo, "merge", "-q", "--no-edit", "b-markers", env_hooks=nohooks)
+    assert r.returncode == 0, r.stderr
+    merge_head = repo / ".git" / "MERGE_HEAD"
+    merge_head.write_text("0" * 40 + "\n", encoding="utf-8")  # 手动放假 sha(模拟别的合并残留)
+    assert merge_head.is_file()
+    before = _git(repo, "rev-parse", "HEAD").stdout
+    r = subprocess.run(["sh", str(repo / ".githooks" / "post-merge")], cwd=repo, capture_output=True)
+    assert r.returncode == 3  # amend 失败那一档
+    assert merge_head.is_file()  # 假 MERGE_HEAD 未被摘
+    assert _git(repo, "rev-parse", "HEAD").stdout == before  # 合并提交原样
+    committed = _git(repo, "show", "HEAD:doc/CHANGELOG.md").stdout.decode()
+    assert "<<<<<<<" in committed  # 没把解好的文件 amend 进合并提交
+
+
 def test_orphan_equals_line_gets_manual_guidance(tmp_path: pathlib.Path) -> None:
     # 孤行等号那支(post-merge「两头标记已被删」提示):CHANGELOG 只剩一行
     # =======,resolver 解不了,钩子必须 rc 3 且给手工指引、文件一字未动。

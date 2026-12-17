@@ -99,8 +99,15 @@ fi
 # 解好的 CHANGELOG 就留在工作区、合并提交里仍带标记)。走到这里 HEAD 已
 # 验明是本合并提交,摘掉这份残留再 amend,等于替 git 提前做它本来要做的
 # 清理。
+# 内容必须是本次合并的第二父才摘(2026-12-17 评审修批3):MERGE_HEAD 若是
+# 别的合并残留的(stale),盲删等于替 git 摘掉了不属于本钩子的合并状态;
+# 留着它,下面的 amend 会照旧被拒、走「amend 失败」提示交人裁。先 grep
+# 确认里面写的就是 HEAD^2,不匹配(或 HEAD^2 取不到)就一个字节不动。
+# 本脚本无 set -e,&& 链返回非 0 不会带崩钩子。
 merge_head="$(git rev-parse --git-dir)/MERGE_HEAD"
-[ -f "$merge_head" ] && rm -f "$merge_head"
+[ -f "$merge_head" ] \
+  && grep -qx "$(git rev-parse HEAD^2 2>/dev/null)" "$merge_head" 2>/dev/null \
+  && rm -f "$merge_head"
 if git add -- "$changelog" \
    && git commit --amend --no-edit --quiet; then
   echo "[post-merge] 已把解好的 doc/CHANGELOG.md amend 进合并提交"
