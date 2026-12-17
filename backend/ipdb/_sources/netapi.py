@@ -42,16 +42,23 @@ upstream → omitted; sample 2026-12-11, 33,228 rows); ``cves`` (non-null
 import ipaddress as _ipa
 import json
 import logging
-import os as _os
 from datetime import datetime
 
 from .._source_base import Source
 from .._evidence import Evidence
 from .._classification import normalize
-from ._base import DEFAULT_USER_AGENT
-from ._download import CancelledError, download_file
+from . import _jsonl
 
 logger = logging.getLogger(__name__)
+
+
+def _valid_ip_row(row: dict) -> bool:
+    """JSONL 探针谓词:行内 ``ip`` 字段可解析为 IPv4。"""
+    ip = str(row.get("ip") or "").strip()
+    try:
+        return _ipa.ip_address(ip).version == 4
+    except ValueError:
+        return False
 
 
 def _ts(s: str):
@@ -134,53 +141,19 @@ class NetapiSource(Source):
     honeypot_methodology = True     # honeypot fleet (S33)
     infra_noise_filter = True       # #531: new sources declare it on
 
-    def download(self, token=None) -> None:
-        """Scratch-then-commit download with a 200-OK error-page guard
-        (honeypot_fyi precedent, #1060 review; consequences per #1164:
-        the zero-records guard keeps the old epoch, but the raw data file is
-        overwritten at download time, every later rebuild keeps failing, and
-        ``health()`` reports fresh — the pre-#1164 base only rejected blank
-        bodies). Download lands on
-        ``<self._path>.dl``; liveness probe = scan until the first line that
-        parses as a JSON object with a valid IPv4 ``ip`` (full validation is
-        rebuild's business — the guard only proves the payload is this feed,
-        not an error page); zero valid rows → RuntimeError with the existing
-        data file byte-untouched (证据永不灭失). UA = base DEFAULT_USER_AGENT.
-        """
-        self._data_dir.mkdir(parents=True, exist_ok=True)
-        logger.info(f"Downloading {self.name}...")
-        scratch = self._path.with_name(self._path.name + ".dl")
-        try:
-            download_file(self.url, scratch, token=token,
-                          headers={"User-Agent": DEFAULT_USER_AGENT})
-            with open(scratch, "r", encoding="utf-8", errors="replace") as f:
-                for line in f:
-                    line = line.strip()
-                    if not line:
-                        continue
-                    try:
-                        row = json.loads(line)
-                    except ValueError:
-                        continue
-                    if not isinstance(row, dict):
-                        continue
-                    ip = str(row.get("ip") or "").strip()
-                    try:
-                        if _ipa.ip_address(ip).version == 4:
-                            break
-                    except ValueError:
-                        continue
-                else:
-                    raise RuntimeError(
-                        f"{self.name}: no valid JSON rows in response "
-                        "(likely a 200-OK error page; existing data file kept)")
-            _os.replace(scratch, self._path)
-            logger.info(f"Downloaded {self.name}")
-        except CancelledError:           # 取消不折进异常清洗(#1023 threatbook_aiagent
-            scratch.unlink(missing_ok=True)   # 判例):原样上抛、清 scratch,旧文件不动
-            raise
-        finally:
-            scratch.unlink(missing_ok=True)
+    def validate_content(self, text: str) -> str | None:
+        """#1281 形状守卫(200-OK 错误页拒交,honeypot_fyi 先例,#1060
+        评审):JSONL 活性探针 = 扫到第一条「JSON dict 且 ``ip`` 字段可
+        解析为 IPv4」的行就过(_jsonl.has_row 共享骨架);一条都没有 →
+        拒收,理由串逐字沿用旧手写 download()(句尾 `` from <脱敏
+        URL>`` 由基底统一拼)。全量校验是 rebuild 的事——守卫只证明
+        载荷是本源的数据面,不是错误页。先自判、最后 ``super()``:测试
+        钉的是本源的 "no valid JSON rows" 理由,HTML 错误页体先调
+        super 会变成基类的 "HTML error page",拒收断言就得改。"""
+        if not _jsonl.has_row(text, _valid_ip_row):
+            return (f"{self.name}: no valid JSON rows in response "
+                    "(likely a 200-OK error page; existing data file kept)")
+        return super().validate_content(text)
 
     def harvest(self):
         """Yield (ip, Evidence) per row, one Evidence per distinct canonical

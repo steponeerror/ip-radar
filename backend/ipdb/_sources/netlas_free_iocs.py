@@ -267,6 +267,8 @@ class NetlasFreeIocsSource(Source):
 
     # ── 下载:CSV + 同名 .md5 双取,digest 与列头双关才原子安装 ──
 
+    # 留后(#1281 第二批):CSV+.md5 双文件编排与 md5 对账要原始字节和
+    # 第二个载荷,单探针口子装不下;守卫收口见 #1281 后续票。
     def download(self, token=None) -> None:
         """94 MB CSV(2026-12-16 实测 93,861,359 字节)与其 .md5 同取;
         digest 不符或列头缺消费列 = 判失败,旧原始文件一字节不动

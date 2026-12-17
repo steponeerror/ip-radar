@@ -3,7 +3,7 @@ first genuine zero-IP-row source: ip_rows=False + has_keys=True).
 
 Covers: the 200-OK error-page download guard (valid row = JSON object whose
 ``domain`` survives ``normalize_domain``; zero valid rows → RuntimeError,
-old file byte-untouched, no .dl residue), cancel-time scratch cleanup (no
+old file byte-untouched, no .tmp residue), cancel-time scratch cleanup (no
 upstream precedent in netapi — this source carries its own case), the
 DEFAULT_USER_AGENT wire (test_user_agent_one_source only proves the base),
 bad-row counting in harvest_keys (short/undecodable/rejected rows counted,
@@ -70,18 +70,43 @@ def _write(tmp_path: Path, body: str = SAMPLE) -> NetapiDomainsSource:
     return NetapiDomainsSource(data_dir=tmp_path)
 
 
+class _Resp:
+    """urlopen mock:真走 download_file 的 chunk 循环(#1281 起桩点换到
+    共享下载器的 urlopen,带 Content-Length / read(n) / geturl / with)。"""
+
+    def __init__(self, b, read_exc=None):
+        self._b, self._done, self._exc = b, False, read_exc
+        self.headers = {"Content-Length": str(len(b))}
+
+    def read(self, n=-1):
+        if self._exc is not None:
+            raise self._exc()
+        if self._done:
+            return b""
+        self._done = True
+        return self._b
+
+    def geturl(self):
+        return "stub"
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+
 def _patch_download(monkeypatch, body: bytes):
-    def fake(url, dest, token=None, **kw):
-        dest.write_bytes(body)
-    monkeypatch.setattr("ipdb._sources.netapi_domains.download_file", fake)
+    monkeypatch.setattr(
+        "ipdb._sources._download.urllib.request.urlopen",
+        lambda req, timeout=120: _Resp(body))
 
 
 def _patch_download_raising(monkeypatch, exc):
-    def fake(url, dest, token=None, **kw):
-        dest.write_bytes(b'{"domain": "a.example", '
-                         b'"threat_type": "cert-polska"}\n')
-        raise exc()
-    monkeypatch.setattr("ipdb._sources.netapi_domains.download_file", fake)
+    # 取消落在读体内:download_file 清 scratch,基类原样上抛不重试
+    monkeypatch.setattr(
+        "ipdb._sources._download.urllib.request.urlopen",
+        lambda req, timeout=120: _Resp(b"", read_exc=exc))
 
 
 # ── 下载守卫(scratch 落盘 + 200-OK 错页拒交;netapi #1060 同形)──
@@ -93,7 +118,7 @@ def test_download_rejects_empty_body_keeps_old_file(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError, match="no valid JSON rows"):
         NetapiDomainsSource(data_dir=tmp_path).download()
     assert (tmp_path / "netapi_domains.jsonl").read_bytes() == old  # 字节不动
-    assert not (tmp_path / "netapi_domains.jsonl.dl").exists()      # 无残渣
+    assert sorted(q.name for q in tmp_path.iterdir()) == ["netapi_domains.jsonl"]
 
 
 def test_download_rejects_html_error_page_keeps_old_file(tmp_path, monkeypatch):
@@ -105,7 +130,7 @@ def test_download_rejects_html_error_page_keeps_old_file(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError, match="no valid JSON rows"):
         NetapiDomainsSource(data_dir=tmp_path).download()
     assert (tmp_path / "netapi_domains.jsonl").read_bytes() == old
-    assert not (tmp_path / "netapi_domains.jsonl.dl").exists()
+    assert not (tmp_path / "netapi_domains.jsonl.tmp").exists()
 
 
 def test_download_valid_row_requires_acceptable_domain(tmp_path, monkeypatch):
@@ -121,7 +146,7 @@ def test_download_valid_row_requires_acceptable_domain(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError, match="no valid JSON rows"):
         NetapiDomainsSource(data_dir=tmp_path).download()
     assert (tmp_path / "netapi_domains.jsonl").read_bytes() == old
-    assert not (tmp_path / "netapi_domains.jsonl.dl").exists()
+    assert not (tmp_path / "netapi_domains.jsonl.tmp").exists()
 
 
 def test_download_lands_valid_feed_byte_identical(tmp_path, monkeypatch):
@@ -129,7 +154,7 @@ def test_download_lands_valid_feed_byte_identical(tmp_path, monkeypatch):
     _patch_download(monkeypatch, stub)
     NetapiDomainsSource(data_dir=tmp_path).download()
     assert (tmp_path / "netapi_domains.jsonl").read_bytes() == stub  # 逐字节
-    assert not (tmp_path / "netapi_domains.jsonl.dl").exists()
+    assert not (tmp_path / "netapi_domains.jsonl.tmp").exists()
 
 
 def test_download_cancelled_cleans_scratch_keeps_old_file(tmp_path,
@@ -142,7 +167,7 @@ def test_download_cancelled_cleans_scratch_keeps_old_file(tmp_path,
     with pytest.raises(CancelledError):
         NetapiDomainsSource(data_dir=tmp_path).download()
     assert (tmp_path / "netapi_domains.jsonl").read_bytes() == old
-    assert not (tmp_path / "netapi_domains.jsonl.dl").exists()
+    assert not (tmp_path / "netapi_domains.jsonl.tmp").exists()
 
 
 def test_download_sends_default_user_agent(tmp_path, monkeypatch):
@@ -150,10 +175,12 @@ def test_download_sends_default_user_agent(tmp_path, monkeypatch):
     DEFAULT_USER_AGENT}(从 ._base 导入,不抄字符串)。"""
     seen: dict = {}
 
-    def fake(url, dest, token=None, headers=None, **kw):
-        seen["headers"] = headers
-        dest.write_bytes(SAMPLE.encode())
-    monkeypatch.setattr("ipdb._sources.netapi_domains.download_file", fake)
+    def fake(req, timeout=120):
+        # urllib.Request 把键名 capitalize 成 "User-agent";映射回常量名
+        seen["headers"] = {"User-Agent": req.headers["User-agent"]}
+        return _Resp(SAMPLE.encode())
+    monkeypatch.setattr(
+        "ipdb._sources._download.urllib.request.urlopen", fake)
     NetapiDomainsSource(data_dir=tmp_path).download()
     assert seen["headers"] == {"User-Agent": DEFAULT_USER_AGENT}
 

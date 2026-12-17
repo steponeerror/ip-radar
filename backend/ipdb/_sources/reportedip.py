@@ -23,10 +23,9 @@ License: CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Attribution
 to ReportedIP (reportedip.com) is required.
 """
 import csv
-import ipaddress
 import logging
 
-from .._source_base import Source
+from .._source_base import Source, _csv_ip_column_guard
 from .._evidence import Evidence
 from .._classification import normalize
 
@@ -144,25 +143,15 @@ class ReportedIPSource(Source):
     infra_noise_filter = True
 
     def validate_content(self, text: str) -> str | None:
-        """#1164 形状守卫:表头含 ip 列且至少一行该列是合法 IP 地址
-        (与 harvest() 同口径),DictReader 扫一遍、认出首条即过。"""
-        import csv as _csv
-        reason = super().validate_content(text)
-        if reason is not None:
-            return reason
-        reader = _csv.DictReader(text.splitlines())
-        if reader.fieldnames is None or "ip" not in reader.fieldnames:
-            return "no ip column in header"
-        for row in reader:
-            ip = (row.get("ip") or "").strip()
-            if not ip:
-                continue
-            try:
-                ipaddress.ip_address(ip)
-            except ValueError:
-                continue
-            return None
-        return "no record-shaped row"
+        """#1281 形状守卫(一行声明,骨架收在
+        ``_source_base._csv_ip_column_guard``):表头含 ip 列 + 首条该列
+        可解析为 IP,不限版本——与改前逐字相同(review-1281-r2 P1-A
+        主会话按本票「行为不变」的验收裁定(所有者 2026-12-18 00:20 点头
+        的任务书范围):第一轮收紧到 IPv4 的理由不成立,harvest 的 IPv6
+        行也收,本票验收是行为不变,回退)。"""
+        return _csv_ip_column_guard(
+            text, "ip",
+            base_reason=super().validate_content(text))
 
     def harvest(self):
         """Yield (ip, Evidence) per IPv4 row, one Evidence per distinct canonical

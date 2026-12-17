@@ -13,7 +13,7 @@ import csv
 import logging
 from collections import Counter
 
-from .._source_base import Source
+from .._source_base import Source, _scan_until_record
 from .._evidence import Evidence
 from .._keys import normalize_domain, normalize_hash, normalize_url
 from .._classification import normalize_counted, unmapped_summary
@@ -73,6 +73,19 @@ def _classify_tag(raw_tag: str, unknown: Counter) -> str:
     return "other"
 
 
+def _is_ip_record_row(row: list[str]) -> bool:
+    """tweetfeed 探针谓词(#1281):≥5 列、第 3 列 == 'ip'、第 4 列是
+    合法 IP(与 harvest() 的行口径一致)。"""
+    import ipaddress as _ipa
+    if len(row) < 5 or row[2].strip() != "ip":
+        return False
+    try:
+        _ipa.ip_address(row[3].strip())
+    except ValueError:
+        return False
+    return True
+
+
 class TweetFeedSource(Source):
     name = "tweetfeed"
     category = "threat"
@@ -101,23 +114,18 @@ class TweetFeedSource(Source):
     _HASH_TYPES = ("md5", "sha1", "sha256")
 
     def validate_content(self, text: str) -> str | None:
-        """#1164 形状守卫:至少一行是「≥5 列、第 3 列 == 'ip'、第 4 列是
-        合法 IP」的 tweetfeed 行(csv.reader 扫一遍,与 harvest() 的行
-        口径一致;键行/URL 行不算记录)。"""
+        """#1164 形状守卫(#1281 起循环骨架收在
+        ``_source_base._scan_until_record``):至少一行是「≥5 列、
+        第 3 列 == 'ip'、第 4 列是合法 IP」的 tweetfeed 行(csv.reader
+        扫一遍,与 harvest() 的行口径一致;键行/URL 行不算记录),探针
+        谓词留在本源。"""
         import csv as _csv
-        import ipaddress as _ipa
         reason = super().validate_content(text)
         if reason is not None:
             return reason
-        for row in _csv.reader(text.splitlines()):
-            if len(row) < 5 or row[2].strip() != "ip":
-                continue
-            try:
-                _ipa.ip_address(row[3].strip())
-            except ValueError:
-                continue
-            return None
-        return "no record-shaped row"
+        return _scan_until_record(_csv.reader(text.splitlines()),
+                                  _is_ip_record_row,
+                                  "no record-shaped row")
 
     def harvest(self):
         """Yield (ip, Evidence) per IP-type row. Non-IP rows are dropped here —

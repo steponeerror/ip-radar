@@ -134,3 +134,18 @@ def test_reportedip_last_reported_fills_last_seen_only(tmp_path):
     rec = s.query("1.4.221.22")[0]
     assert rec["last_seen"] == "2026-07-02T11:18:40"
     assert "first_seen" not in rec
+
+
+def test_reportedip_content_guard_accepts_v6_only_body(tmp_path):
+    """#1281 行为不变钉住(review-1281-r2 P1-A 所有者裁定:第一轮收紧
+    到只认 IPv4 的理由不成立——harvest 的 IPv6 行也收,上游
+    blacklist-all.csv 本就是双族清单,回退到不限版本)。只有 IPv6 的
+    正文放行(返回 None);垃圾行(可解析 IP 一条没有)仍拒。"""
+    s = ReportedIPSource(data_dir=tmp_path)
+    v6_only = ('ip,confidence,categories,last_reported\n'
+               '2a06:6440:0:2c94::1,100,"31","2026-07-07 05:08:37"\n')
+    assert s.validate_content(v6_only) is None
+    junk = ('ip,confidence,categories,last_reported\n'
+            'not-an-ip,100,"31","2026-07-07 05:08:37"\n')
+    assert s.validate_content(junk) == "no record-shaped row"
+    assert s.validate_content(SAMPLE) is None

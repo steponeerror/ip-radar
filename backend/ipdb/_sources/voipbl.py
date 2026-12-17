@@ -42,9 +42,6 @@ import logging
 
 from .._evidence import Evidence
 from .._source_base import Source
-from ._base import DEFAULT_USER_AGENT
-from ._download import atomic_write_bytes, redact_url
-
 logger = logging.getLogger(__name__)
 
 
@@ -112,65 +109,52 @@ class VoipblSource(Source):
             logger.info("voipbl: dropped %d non-global netblocks at load "
                         "(not routable; data file untouched)", dropped)
 
-    def download(self, token=None) -> None:
-        """A 系下载契约 = 原始字节直写 _path;上游无 ``Content-Length``,
-        共享 ``download_file`` 的截断检测对它失效(每次只告警
-        ``no Content-Length … truncation cannot be detected``,
-        _download.py:124-137)—— 故拿上游首行自给的
-        ``# TOTAL NETBLOCK: <n>`` 当截断防线:空体拒、首行不是总数行拒
-        (fail-closed,blocklist_netua 表头守卫同做法)、全文解析出的
-        网段数 ≠ n 拒、< MIN_NETS 地板拒;四关全过才原子写原始字节
-        (首行总数留盘,以后可离线对账)。首行与正文来自同一次响应,
-        上游按请求动态生成也不影响对账。任一关失败:旧文件一字节不动
-        (「失败删好文件」P1 回归 2026-09-28 不复发)。"""
-        from ._download import download_file
-        self._data_dir.mkdir(parents=True, exist_ok=True)
-        logger.info(f"Downloading {self.name}...")
-        scratch = self._path.with_name(self._path.name + ".dl")
-        try:
-            # timeout=120 与基底默认下载同档(_source_base._http_get 同值);
-            # 重试不在此接(#497/#650 共享件 with_retries 留给后续票)
-            download_file(self.url, scratch, token=token, timeout=120,
-                          headers={"User-Agent": DEFAULT_USER_AGENT})
-            raw = scratch.read_bytes()
-            if not raw.strip():
-                raise RuntimeError(
-                    f"Empty response from {redact_url(self.url)}")
-            text = raw.decode("utf-8", errors="replace")
-            first = text.splitlines()[0].strip()
-            declared = None
-            if first.startswith("# TOTAL NETBLOCK:"):
-                try:
-                    declared = int(first.split(":", 1)[1].strip())
-                except ValueError:
-                    declared = None
-            if declared is None:
-                raise RuntimeError(
-                    f"voipbl: first line is not '# TOTAL NETBLOCK: <n>' "
+    def validate_content(self, text: str) -> str | None:
+        """#1281 形状守卫(四关,理由串逐字沿用旧手写 download(),句尾
+        `` from <脱敏 URL>`` 由基底统一拼)。先自判、最后 ``super()``:
+        测试钉的是本源理由串——空白体要 "Empty response"、HTML 错误页要
+        走表头关的 "TOTAL NETBLOCK" 文案(先调 super 会变成基类的
+        "HTML error page",拒收断言就得改)。四关:
+        1) 空体拒(200-OK 空响应);
+        2) 首行不是 ``# TOTAL NETBLOCK: <n>`` 拒(fail-closed,
+           blocklist_netua 表头守卫同做法);
+        3) 全文解析出的网段数 ≠ 首行声明总数拒——上游无
+           ``Content-Length``,共享 download_file 的截断检测对它失效
+           (只告警),这个对账就是截断防线,不是普通地板;首行与正文
+           来自同一次响应,上游按请求动态生成也不影响对账;
+        4) ``< MIN_NETS`` 地板拒。
+        四关全过 = 基底原子落原始字节(首行总数留盘,以后可离线对账);
+        任一关失败旧文件一字节不动。"""
+        if not text.strip():
+            return "Empty response"
+        first = text.splitlines()[0].strip()
+        declared = None
+        if first.startswith("# TOTAL NETBLOCK:"):
+            try:
+                declared = int(first.split(":", 1)[1].strip())
+            except ValueError:
+                declared = None
+        if declared is None:
+            return (f"voipbl: first line is not '# TOTAL NETBLOCK: <n>' "
                     f"(got {first[:40]!r}) — refusing to overwrite "
                     f"existing data (200-OK error page guard)")
-            count = 0
-            for line in text.splitlines()[1:]:
-                line = line.strip()
-                if not line or line.startswith("#"):
-                    continue
-                try:
-                    _ipa.ip_network(line, strict=False)
-                except (ValueError, _ipa.AddressValueError,
-                        _ipa.NetmaskValueError):
-                    continue
-                count += 1
-            if count != declared:
-                raise RuntimeError(
-                    f"voipbl: parsed {count} netblocks != declared total "
+        count = 0
+        for line in text.splitlines()[1:]:
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+            try:
+                _ipa.ip_network(line, strict=False)
+            except (ValueError, _ipa.AddressValueError,
+                    _ipa.NetmaskValueError):
+                continue
+            count += 1
+        if count != declared:
+            return (f"voipbl: parsed {count} netblocks != declared total "
                     f"{declared} (truncation guard; upstream has no "
                     f"Content-Length) — refusing to overwrite existing data")
-            if count < self.MIN_NETS:
-                raise RuntimeError(
-                    f"voipbl: parsed {count} netblocks < MIN_NETS "
+        if count < self.MIN_NETS:
+            return (f"voipbl: parsed {count} netblocks < MIN_NETS "
                     f"{self.MIN_NETS} — refusing to overwrite existing data "
                     f"(floor guard)")
-            atomic_write_bytes(self._path, raw)
-            logger.info(f"Downloaded {self.name} ({count} netblocks)")
-        finally:
-            scratch.unlink(missing_ok=True)
+        return super().validate_content(text)

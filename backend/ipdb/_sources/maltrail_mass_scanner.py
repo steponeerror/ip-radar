@@ -53,11 +53,7 @@ import ipaddress as _ipa
 import logging
 
 from .._evidence import Evidence
-from .._source_base import Source, _DOWNLOAD_RETRIES
-from ._base import DEFAULT_USER_AGENT  # 对外身份 UA 一律引常量,不重写字面量(#679;守卫 test_user_agent_one_source.py::test_literal_defined_once)
-from ._download import CancelledError, download_file, redact_url
-from ._retry import is_retryable as _is_retryable
-from ._retry import sleep_backoff as _sleep_backoff
+from .._source_base import Source
 
 logger = logging.getLogger(__name__)
 
@@ -165,64 +161,31 @@ class MaltrailMassScannerSource(Source):
                         "addresses at load (not routable; data file "
                         "untouched)", dropped)
 
-    def download(self, token=None) -> None:
-        """A 系下载契约 = 原始字节直写 _path,三关守卫挂 ``download_file``
-        的 ``validate`` 口子(#491:拒绝时 scratch 被清、旧文件字节不动,
-        无需下载前快照/失败还原;「失败删好文件」P1 回归 2026-09-28 不
-        复发)。GitHub raw 带 ``Content-Length``,截断由共享下载器管,
-        不用像 voipbl 那样自己拼 scratch。三关任一不过抛 ``RuntimeError``
-        (文案含脱敏 URL 与「existing data file kept」):
+    def validate_content(self, text: str) -> str | None:
+        """#1281 形状守卫(三关,理由串逐字沿用旧手写 _validate,句尾
+        `` from <脱敏 URL>`` 由基底统一拼):拒绝时基底清 scratch、旧文件
+        字节不动(「失败删好文件」P1 回归 2026-09-28 不复发)。先自判、
+        最后 ``super()``——测试钉的是本源理由串(空白体
+        "existing data file kept"、HTML 体与 GitHub raw 404 都是
+        "Maltrail developers"),先调 super 会把 HTML 体改成基类的
+        "HTML error page",拒收断言就得改。三关任一不过即拒:
         1) 字节全空或全空白(200-OK 空体);
         2) 首行不含 ``Maltrail developers``——GitHub raw 的 404 是一行
            非空的 ``404: Not Found``,空体守卫拦不住;HTML 错误页同样
-           过不了这一条(fail-closed,首行版权行 = 实抓快照 L1);
+           过不了这一条(fail-closed,首行版权行 = 实抓快照首行);
         3) 与 harvest 同一套解析(_parse_line 共用)数出的条目数
-           < MIN_ENTRIES 地板。
-        网络类失败重试与退避照基底 Source.download 同一套判据
-        (_sources._retry);取消不重试,原样上抛。重试次数引基底私名
-        _DOWNLOAD_RETRIES(评审建议 10,2026-12-01):基底没有 validate
-        钩子,重试循环必须在本源覆写一份,次数不另写死第二份。"""
-        self._data_dir.mkdir(parents=True, exist_ok=True)
-
-        def _validate(scratch) -> None:
-            raw = scratch.read_bytes()
-            if not raw.strip():
-                raise RuntimeError(
-                    f"Empty response from {redact_url(self.url)} "
-                    f"— existing data file kept")
-            first = raw.decode("utf-8", errors="replace").splitlines()[0]
-            if "Maltrail developers" not in first:
-                raise RuntimeError(
-                    f"maltrail_mass_scanner: first line does not carry the "
+           < MIN_ENTRIES 地板。"""
+        if not text.strip():
+            return "Empty response — existing data file kept"
+        first = text.splitlines()[0]
+        if "Maltrail developers" not in first:
+            return (f"maltrail_mass_scanner: first line does not carry the "
                     f"'Maltrail developers' list header (got "
-                    f"{first[:60]!r}) from {redact_url(self.url)} — "
-                    f"existing data file kept")
-            count = sum(1 for line in raw.decode("utf-8",
-                                                 errors="replace").splitlines()
-                        if _parse_line(line) is not None)
-            if count < self.MIN_ENTRIES:
-                raise RuntimeError(
-                    f"maltrail_mass_scanner: parsed {count} entries < "
-                    f"MIN_ENTRIES {self.MIN_ENTRIES} from "
-                    f"{redact_url(self.url)} — existing data file kept "
-                    f"(floor guard)")
-
-        for attempt in range(1, _DOWNLOAD_RETRIES + 1):
-            try:
-                download_file(
-                    self.url, self._path, token=token, timeout=120,
-                    headers={"User-Agent": DEFAULT_USER_AGENT},
-                    validate=_validate)
-                return
-            except CancelledError:
-                raise          # 取消不重试,原样上抛(基底 Source.download 同款)
-            except Exception as e:
-                if attempt == _DOWNLOAD_RETRIES or not _is_retryable(e):
-                    raise
-                delay = 2 ** attempt
-                logger.warning(
-                    "download attempt %d/%d failed for %s (%s), retrying in "
-                    "%ds: %s: %s",
-                    attempt, _DOWNLOAD_RETRIES, self.name, redact_url(self.url),
-                    delay, type(e).__name__, e)
-                _sleep_backoff(delay)
+                    f"{first[:60]!r}) — existing data file kept")
+        count = sum(1 for line in text.splitlines()
+                    if _parse_line(line) is not None)
+        if count < self.MIN_ENTRIES:
+            return (f"maltrail_mass_scanner: parsed {count} entries < "
+                    f"MIN_ENTRIES {self.MIN_ENTRIES} — existing data file "
+                    f"kept (floor guard)")
+        return super().validate_content(text)

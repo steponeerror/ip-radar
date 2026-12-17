@@ -36,14 +36,12 @@ nothing to filter.
 """
 import json
 import logging
-import os as _os
 from collections import Counter
 
 from .._source_base import Source
 from .._evidence import Evidence
 from .._keys import normalize_domain
-from ._base import DEFAULT_USER_AGENT
-from ._download import CancelledError, download_file
+from . import _jsonl
 
 logger = logging.getLogger(__name__)
 
@@ -97,45 +95,20 @@ class NetapiDomainsSource(Source):
     infra_noise_filter = False          # no IP rows → nothing to filter (see
                                         # module docstring)
 
-    def download(self, token=None) -> None:
-        """Scratch-then-commit download with a 200-OK error-page guard
-        (netapi IP face #1060 shape): download lands on ``<self._path>.dl``;
-        liveness probe = scan until the first line that parses as a JSON
-        object whose ``domain`` survives ``normalize_domain`` (full
-        validation is harvest's business); zero valid rows → RuntimeError
-        with the existing data file byte-untouched (证据永不灭失).
-        UA = base DEFAULT_USER_AGENT.
-        """
-        self._data_dir.mkdir(parents=True, exist_ok=True)
-        logger.info(f"Downloading {self.name}...")
-        scratch = self._path.with_name(self._path.name + ".dl")
-        try:
-            download_file(self.url, scratch, token=token,
-                          headers={"User-Agent": DEFAULT_USER_AGENT})
-            with open(scratch, "r", encoding="utf-8", errors="replace") as f:
-                for line in f:
-                    line = line.strip()
-                    if not line:
-                        continue
-                    try:
-                        row = json.loads(line)
-                    except ValueError:
-                        continue
-                    if not isinstance(row, dict):
-                        continue
-                    if normalize_domain(str(row.get("domain") or "")) is not None:
-                        break
-                else:
-                    raise RuntimeError(
-                        f"{self.name}: no valid JSON rows in response "
-                        "(likely a 200-OK error page; existing data file kept)")
-            _os.replace(scratch, self._path)
-            logger.info(f"Downloaded {self.name}")
-        # 没有 except Exception:守卫抛的 RuntimeError 原样上抛(证据
-        # 永不灭失,旧文件不动);取消(CancelledError)同样原样上抛、不折进
-        # 异常清洗(#1023 threatbook_aiagent 判例,netapi 同款)。
-        finally:
-            scratch.unlink(missing_ok=True)   # .dl 残渣由 finally 统一清
+    def validate_content(self, text: str) -> str | None:
+        """#1281 形状守卫(200-OK 错误页拒交;netapi IP 面 #1060 同形):
+        JSONL 活性探针 = 扫到第一条「JSON dict 且 ``domain`` 过
+        ``normalize_domain`` 非 None」的行就过(_jsonl.has_row 共享
+        骨架);一条都没有 → 拒收,理由串与 netapi 逐字相同(句尾
+        `` from <脱敏 URL>`` 由基底统一拼)。先自判、最后 ``super()``,
+        原因同 netapi(测试钉的是本源理由串,HTML 体不落到基类的
+        "HTML error page")。"""
+        if not _jsonl.has_row(
+                text, lambda row: normalize_domain(
+                    str(row.get("domain") or "")) is not None):
+            return (f"{self.name}: no valid JSON rows in response "
+                    "(likely a 200-OK error page; existing data file kept)")
+        return super().validate_content(text)
 
     def harvest(self):
         """No IP rows: this source only carries domain keys (ip_rows=False,

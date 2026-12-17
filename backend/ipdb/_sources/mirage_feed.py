@@ -34,10 +34,9 @@ excludes public resolvers/root servers and first-party ranges
 the #347 incident class is filtered at the source.
 """
 import csv
-import ipaddress
 import logging
 
-from .._source_base import Source
+from .._source_base import Source, _csv_ip_column_guard
 from .._evidence import Evidence
 from .._classification import normalize
 
@@ -104,25 +103,14 @@ class MirageFeedSource(Source):
     infra_noise_filter = False         # 显式关:存量源行为不变(#531;基类默认已翻 True)
 
     def validate_content(self, text: str) -> str | None:
-        """#1164 形状守卫:表头含 ip 列且至少一行该列可解析为 IP 地址(不限版本,
-        比 harvest() 只收 IPv4 略宽,不会误拒正常文件),DictReader 扫一遍、认出首条即过。"""
-        import csv as _csv
-        reason = super().validate_content(text)
-        if reason is not None:
-            return reason
-        reader = _csv.DictReader(text.splitlines())
-        if reader.fieldnames is None or "ip" not in reader.fieldnames:
-            return "no ip column in header"
-        for row in reader:
-            ip = (row.get("ip") or "").strip()
-            if not ip:
-                continue
-            try:
-                ipaddress.ip_address(ip)
-            except ValueError:
-                continue
-            return None
-        return "no record-shaped row"
+        """#1281 形状守卫(一行声明,骨架收在
+        ``_source_base._csv_ip_column_guard``):表头含 ip 列 + 首条该列
+        可解析为 IP,不限版本(比 harvest() 只收 IPv4 略宽,不会误拒
+        正常文件;与 reportedip 的守卫改前逐字相同,review-1281-r2
+        P1-A 后两源同参)。"""
+        return _csv_ip_column_guard(
+            text, "ip",
+            base_reason=super().validate_content(text))
 
     def harvest(self):
         """Yield (ip, Evidence) per row, one Evidence per distinct canonical

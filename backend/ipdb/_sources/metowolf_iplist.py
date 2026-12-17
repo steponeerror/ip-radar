@@ -11,8 +11,23 @@ import logging
 from pathlib import Path
 from typing import Iterator
 from .._evidence import Evidence
-from .._source_base import Source
+from .._source_base import Source, _scan_until_record
 logger = logging.getLogger(__name__)
+
+def _is_record_line(line: str) -> bool:
+    """metowolf 探针谓词(#1281):可解析的网络(CIDR 或裸地址,
+    strict=False,与 harvest 同口径)。"""
+    import ipaddress as _ipa
+    line = line.strip()
+    if not line or line.startswith("#"):
+        return False
+    try:
+        _ipa.ip_network(line, strict=False)
+    except (ValueError, _ipa.AddressValueError, _ipa.NetmaskValueError):
+        return False
+    return True
+
+
 class MetowolfIplistSource(Source):
     name = "metowolf_iplist"
     category = "geo_asn"
@@ -26,23 +41,15 @@ class MetowolfIplistSource(Source):
     single_evidence = True             # one evidence per CIDR, each yielded once
     infra_noise_filter = False         # 良性源用不上;显式声明是 #531 契约(基类默认已翻 True)
     def validate_content(self, text: str) -> str | None:
-        """#1164 形状守卫:至少一行是可解析的网络(CIDR 或裸地址,
-        strict=False,与 harvest() 同口径);认出首条即过。"""
-        import ipaddress as _ipa
+        """#1164 形状守卫(#1281 起循环骨架收在
+        ``_source_base._scan_until_record``):至少一行是可解析的网络
+        (CIDR 或裸地址,strict=False,与 harvest() 同口径);认出首条
+        即过,探针谓词留在本源。"""
         reason = super().validate_content(text)
         if reason is not None:
             return reason
-        for line in text.splitlines():
-            line = line.strip()
-            if not line or line.startswith("#"):
-                continue
-            try:
-                _ipa.ip_network(line, strict=False)
-            except (ValueError, _ipa.AddressValueError,
-                    _ipa.NetmaskValueError):
-                continue
-            return None
-        return "no record-shaped line"
+        return _scan_until_record(text.splitlines(), _is_record_line,
+                                  "no record-shaped line")
 
     def harvest(self) -> Iterator[tuple[str, Evidence]]:
         import ipaddress as _ipa

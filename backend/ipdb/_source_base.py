@@ -17,6 +17,8 @@ Shared(底座 SourceBase 提供):LMDB write from harvest (epoch/ptr swap),
 mmap query, health (file-mtime staleness), HTTP get with retries + auth
 header + atomic tmp→rename write,__init__ 状态槽与 v6 双族 sidecar。
 """
+import csv as _csv
+import ipaddress as _ipaddress
 import logging
 from pathlib import Path
 from typing import Iterator
@@ -45,15 +47,52 @@ logger = logging.getLogger(__name__)
 # 请求级重试帽(#491):网络类失败最多试 3 次,退避 2s/4s。#497 第一张
 # 起判据与退避收口在 _sources/_retry(与 _http_get、otx._fetch 一套);
 # 本循环本体仍留在这层——#491 的桩点(_sleep_backoff 别名)与日志
-# 格式(含源名、脱敏 URL)不变。受益源仍只有走默认下载的 5 个
-# (bruteforce/metowolf_iplist/mirage_feed/reportedip/tweetfeed);
+# 格式(含源名、脱敏 URL)不变。受益源仍只有走默认下载的 9 个
+# (bruteforce/metowolf_iplist/mirage_feed/reportedip/tweetfeed +
+# #1281 收口的 maltrail_mass_scanner/voipbl/netapi/netapi_domains);
 # 自 #1164 起它们的下载多一道内容守卫(可覆写 validate_content,
-# 缺省拒空白体与 HTML 错误页),五个源各覆写了形状校验。
+# 缺省拒空白体与 HTML 错误页),九个源各覆写了形状校验。
 _DOWNLOAD_RETRIES = 3
 
 # 旧名 _sleep_backoff / _is_retryable 现为 _sources._retry 共享件的别名
 # (见文件头 import);#491 的判据 docstring 随真身挪去 _retry.py,
 # 截断判别改 DownloadTruncated 类型(#497),字符串前缀判别已删。
+
+
+def _csv_ip_column_guard(text: str, column: str,
+                         base_reason: str | None = None) -> str | None:
+    """CSV 形状守卫(#1281 追加收口):表头含指定列 + 首条该列可解析为
+    IP 即过,不限 IP 版本(reportedip 与 mirage_feed 的守卫改前逐字
+    相同,都收双族清单;review-1281-r2 P1-A 所有者裁定 2026-12-18:
+    回到不限版本,要收紧另开票带真理由)。理由串沿用 #1164 两源
+    覆写的原文(``no <column> column in header`` / ``no record-shaped
+    row``)。``base_reason`` 传 ``super().validate_content(text)`` 的
+    结果,非 None 时原样返回——基类的空白体/HTML 错误页文案一字不动。"""
+    if base_reason is not None:
+        return base_reason
+    reader = _csv.DictReader(text.splitlines())
+    if reader.fieldnames is None or column not in reader.fieldnames:
+        return f"no {column} column in header"
+    for row in reader:
+        value = (row.get(column) or "").strip()
+        if not value:
+            continue
+        try:
+            addr = _ipaddress.ip_address(value)
+        except ValueError:
+            continue
+        return None
+    return "no record-shaped row"
+
+
+def _scan_until_record(rows, pred, reason: str) -> str | None:
+    """「扫到首条可解析记录就过」的共享循环骨架(#1281 追加收口;
+    bruteforce / metowolf_iplist / tweetfeed 复用,各源只留自己的探针
+    谓词与拒收理由串)。"""
+    for row in rows:
+        if pred(row):
+            return None
+    return reason
 
 
 class Source(SourceBase):
@@ -87,10 +126,11 @@ class Source(SourceBase):
         ``_reject_blank``) and HTML error pages (leading-whitespace-trimmed
         body starting with ``<!doctype html`` or ``<html``, case
         insensitive). A rejection raises RuntimeError without replacing the
-        previous file. The five default-download sources each override it
-        with a record-shape check (defense-in-depth assumption: an upstream
-        failure is assumed to answer 200 + an error body; not verified
-        online, ticket #1164).
+        previous file. The nine default-download sources (#1164 五源 +
+        #1281 收口的 maltrail_mass_scanner / voipbl / netapi /
+        netapi_domains) each override it with a record-shape check
+        (defense-in-depth assumption: an upstream failure is assumed to
+        answer 200 + an error body; not verified online, ticket #1164).
 
         Network-class failures (see ``_sources._retry.is_retryable``) retry
         up to ``_DOWNLOAD_RETRIES`` attempts with 2s/4s backoff via the
@@ -108,7 +148,12 @@ class Source(SourceBase):
             # 口子——拒绝时 scratch 被 download_file 清掉、旧文件字节不动,
             # 无需下载前快照/失败还原。空白体的文案与旧实现一字不差。
             raw = scratch.read_bytes()
+            size = len(raw)
             text = raw.decode("utf-8", errors="replace")
+            # 先记字节数再放掉原始字节:大源(netapi_domains 41 MB)解码文本
+            # 已与原始字节同场,守卫通过后 raw 不再被引用,早释放省一份峰值
+            # (review-1281 P2-4,tracemalloc 快照坐实两块各 39.4 MiB 同场)。
+            del raw
             reason = self.validate_content(text)
             if reason is None:
                 return
@@ -117,7 +162,7 @@ class Source(SourceBase):
             # 同一次下载只记一行。
             logger.warning(
                 "content guard rejected download for %s (%d bytes): %s — "
-                "body head: %.80r", self.name, len(raw), reason, text[:80])
+                "body head: %.80r", self.name, size, reason, text[:80])
             raise RuntimeError(f"{reason} from {redact_url(self.url)}")
 
         for attempt in range(1, _DOWNLOAD_RETRIES + 1):
@@ -148,10 +193,23 @@ class Source(SourceBase):
         (merged from the former inline ``_reject_blank``) and HTML error
         pages (leading whitespace trimmed, then ``<!doctype html`` or
         ``<html`` prefix, case-insensitive). Override for a per-source
-        record-shape check and call ``super()`` first — the base reasons
-        still apply. Defensive assumption (#1164): an upstream failure is
-        assumed to answer 200 + an error body; not verified online."""
-        if not text.strip():
+        record-shape check. Defensive assumption (#1164): an upstream
+        failure is assumed to answer 200 + an error body; not verified
+        online.
+
+        #1281 起的两条规则与顺序约定:
+        - 规则 1:走基类默认下载的源,探针只写在 ``validate_content``
+          覆写里,不再出现 ``download_file(..., validate=…)`` 调用。
+        - 规则 2:保留自管 ``download()`` 的源(多文件编排、md5 对账、
+          zip 解包这类基类单文件骨架装不下的),可以给 ``download_file``
+          传自己的 ``validate=`` 闭包,但不要覆写 ``validate_content``
+          ——自管路径上没有任何代码调它,覆写了是死代码。
+        - 顺序两种都可以:想沿用基类空白体/HTML 文案的先调 ``super()``;
+          测试钉了源自己理由串的先自判,``super()`` 放最后(HTML 体
+          会落在源自己的表头/探针关,而不是基类的 "HTML error page")。"""
+        # isspace 而非 strip():strip 会在结尾空白(实测原始件以 \n 收尾)
+        # 时整篇复制一份 41 MB 串,isspace 只判内容不复制(review-1281 P2-4)。
+        if not text or text.isspace():
             return "Empty response"
         head = text.lstrip()[:1024].lower()
         if head.startswith("<!doctype html") or head.startswith("<html"):

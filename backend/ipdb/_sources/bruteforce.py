@@ -15,8 +15,21 @@ cadence.
 """
 import ipaddress
 
-from .._source_base import Source
+from .._source_base import Source, _scan_until_record
 from .._evidence import Evidence
+
+
+def _is_record_line(line: str) -> bool:
+    """bruteforce 探针谓词(#1281):合法 IPv4(# 后任意,与 harvest
+    同口径)。"""
+    s = line.strip()
+    if not s or s.startswith("#"):
+        return False
+    try:
+        ipaddress.IPv4Address(s.partition("#")[0].strip())
+    except ValueError:
+        return False
+    return True
 
 
 class BruteforceSource(Source):
@@ -43,21 +56,15 @@ class BruteforceSource(Source):
     rebuild_write_mode = "batched"
 
     def validate_content(self, text: str) -> str | None:
-        """#1164 形状守卫:至少一行是「合法 IPv4(# 后任意)」——与本类
-        harvest() 的行口径一致,只扫一遍、认出首条即过,不重跑解析。"""
+        """#1164 形状守卫(#1281 起循环骨架收在
+        ``_source_base._scan_until_record``):至少一行是「合法 IPv4
+        (# 后任意)」——与本类 harvest() 的行口径一致,只扫一遍、
+        认出首条即过,不重跑解析;探针谓词留在本源。"""
         reason = super().validate_content(text)
         if reason is not None:
             return reason
-        for line in text.splitlines():
-            s = line.strip()
-            if not s or s.startswith("#"):
-                continue
-            try:
-                ipaddress.IPv4Address(s.partition("#")[0].strip())
-            except ValueError:
-                continue
-            return None
-        return "no record-shaped line"
+        return _scan_until_record(text.splitlines(), _is_record_line,
+                                  "no record-shaped line")
 
     def harvest(self):
         with open(self._path, "r", encoding="utf-8") as f:
