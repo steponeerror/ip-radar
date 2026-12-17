@@ -141,8 +141,19 @@ def test_clean_merge_duplicate_section_gate_red(tmp_path: pathlib.Path) -> None:
     assert "<<<<<<<" not in merged  # 干净合并:零标记(旧判据只认标记,所以放行过)
     assert merged.count("### 新增 Added") == 2  # 重复小节在
     before = _git(repo, "rev-parse", "HEAD").stdout
+    # #1282 评审 P2:MERGE_HEAD 在场时走「合并」那句(amend 指引)。干净合并后
+    # git 已清掉 MERGE_HEAD,手工放回第二父的 sha 模拟合并进行中;这支不做 amend。
+    second_parent = _git(repo, "rev-parse", "HEAD^2").stdout
+    (repo / ".git" / "MERGE_HEAD").write_bytes(second_parent)  # _git 回 bytes,自带换行
     r = subprocess.run(["sh", str(repo / ".githooks" / "post-merge")], cwd=repo, capture_output=True)
     assert r.returncode == 3
+    assert b"--amend --no-edit" in r.stderr  # 合并进行中:给 amend 指引
+    assert _git(repo, "rev-parse", "HEAD").stdout == before  # 闸红不 amend
+    (repo / ".git" / "MERGE_HEAD").unlink()
+    # MERGE_HEAD 不在场(ff 拉取 / 已完成的合并):只报不改,指引去分支修,不 amend。
+    r = subprocess.run(["sh", str(repo / ".githooks" / "post-merge")], cwd=repo, capture_output=True)
+    assert r.returncode == 3
+    assert b"--amend --no-edit" not in r.stderr
     assert "无冲突标记,但结构闸红".encode() in r.stderr
     assert "第二次出现".encode() in r.stderr  # 检查器的重复小节点名透传
     assert _git(repo, "rev-parse", "HEAD").stdout == before  # 不 amend
