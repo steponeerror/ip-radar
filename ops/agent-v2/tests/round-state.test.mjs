@@ -13,6 +13,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { writeTerminalRoundState, writeOwnedRoundState, writeAbortRoundState } from "../tasks/round-state.mjs";
+import { tickMs } from "./helpers/tick-ms.mjs"; // 评审-1309 问题 3:忙等一毫秒共用助手(同毫秒两写钟相等=间歇误判)
 
 const tmpDir = () => fs.mkdtempSync(path.join(os.tmpdir(), "v2-round-state-"));
 const MIRROR = { // discover v2 镜像同形(buildCtx state 面;bootstrap/advance 落)
@@ -22,9 +23,6 @@ const MIRROR = { // discover v2 镜像同形(buildCtx state 面;bootstrap/advanc
   updated_at: "2026-11-22T05:01:00.000Z", resume_count: 0, replay_of: null, monthly_admission: null,
 };
 const ctxOf = (dir, state) => ({ dir, state: { ...state }, log: () => {} });
-// #1310:终态写落钟,new Date().toISOString() 毫秒精度——同毫秒两次写 updated_at 相等。
-// 重入用例要新钟,忙等一毫秒(测试面,不进实现)。
-const tickMs = () => { const t = Date.now(); while (Date.now() === t) { /* 自旋过毫秒 */ } };
 
 test("#408 盘上件为底:patch 只改 status/stages 值;#1310 起终态写刷新 updated_at(不加字段不改键集)", () => {
   const tmp = tmpDir();

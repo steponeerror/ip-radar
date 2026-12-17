@@ -13,6 +13,7 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node"; // #445:框架词锚(raw storage 读 outcome.status=faulted)
 import { runDiscoverRound, fauxBundle, RoundsDoc } from "../run-discover.mjs";
 import { writeFaultedMirror } from "../tasks/discover-round.mjs"; // #445:覆写钉位与属主负例直调(链面被建轮守卫拦,见用例注)
+import { tickMs } from "./helpers/tick-ms.mjs"; // 评审-1309 问题 3:忙等一毫秒共用助手
 import { openHarness } from "../entry.mjs";
 import { DISCOVERY_REPLAY, ensureRoundHost, roundHosts, roundDupRegistries, executeDiscoveryTool } from "../tools/discovery-tools.mjs"; // roundDupRegistries:#562 步 2 后罐装轮会真调 web_search,轮级宿主/登记表跨用例必须清(进程级缓存,convId 跨测试可撞)
 import { breakerFileOf } from "../../pipeline-core/pipeline/discovery-host.mjs";
@@ -367,6 +368,39 @@ test("#1309 G_SHORTLIST 门败轮:candidates-gate-failed.json/.md 原样转出�
   } finally { rm(tree); }
 });
 
+// 评审-1309 问题 1:转出触发面收窄到 scan/shortlist 两个相位——SHORTLIST 之后的门败时
+// 候选已测量,清单件头注「未测量」会成假话;ENQUEUE 门红时 candidates.json 可能已在盘,
+// 「门败轮没有 candidates.json」也不成立。用例:G_MEASURE 门败(同名双候选排他率透传
+// 不符,#208 透传复算)不产清单件、终态不带指针。
+test("评审-1309 问题1:G_MEASURE 门败轮不产 candidates-gate-failed(候选已测量,头注未测量不适用于后续相位)", async () => {
+  const tree = tmpTree("v2-disc-meas-gfail-");
+  const fxDir = path.join(tree.tmp, "fixtures");
+  fs.cpSync(FIXTURES, fxDir, { recursive: true });
+  // 夹具手术:短表同名双候选(排他率 0.42 与 0.9,quote/指针同面)→ SHORTLIST 门逐候选照过,
+  // G_MEASURE 透传复算对首行不符(工件 0.42 / shortlist 末本 0.9)→ 门败。SHORTLIST 本身仍绿。
+  const shortlist = JSON.parse(fs.readFileSync(path.join(fxDir, "shortlist.json"), "utf8"));
+  const turns = shortlist.turns.map((t) => ({ ...t, content: (t.content ?? []).map((c) => {
+    if (c.type !== "text") return c;
+    const doc = JSON.parse(c.text);
+    doc.candidates.push({ ...doc.candidates[0], exclusivity_estimate: 0.9 });
+    return { ...c, text: JSON.stringify(doc) };
+  }) }));
+  fs.writeFileSync(path.join(fxDir, "shortlist.json"), JSON.stringify({ ...shortlist, turns }));
+  try {
+    const r = await runRound(tree, undefined, fxDir);
+    assert.equal(r.status, "failed", JSON.stringify(r.error ?? r));
+    assert.match(r.error.message, /^GATE:MEASURE:/, "门败面=MEASURE(排他率透传复算不符)");
+    const gates = jsonOf(tree, "gates.json").records;
+    assert.equal(gates.at(-1).name, "G_MEASURE");
+    assert.equal(gates.at(-1).pass, false, "门留痕=红");
+    const dir = path.join(tree.opsRoot, "rounds", ROUND);
+    assert.equal(fs.existsSync(path.join(dir, "candidates-gate-failed.json")), false, "MEASURE 门败不产清单件(头注「未测量」只对 scan/shortlist 门败为真)");
+    assert.equal(fs.existsSync(path.join(dir, "candidates-gate-failed.md")), false);
+    const mirror = mirrorOf(tree);
+    assert.equal("candidates_gate_failed" in mirror, false, "终态不带门败清单指针(字段集不变)");
+  } finally { rm(tree); }
+});
+
 test("breaker 写侧随迁:失败 verdict 经宿主适配器落 breaker.json(通道计数+consec)", async () => {
   // 直调宿主核(与 defineTool execute 同入口):罐装 ok:false 读数 → 旧律 breaker.record
   // → breaker.json 落盘(成功 verdict 在闭路零 consec 时零写=回声律,见 breaker.mjs applyResult)。
@@ -633,6 +667,7 @@ test("#445 覆写钉位:盘上 aborted 窗口残件经 writeFaultedMirror 改写
       model_face: "faux", prompt_hashes: {}, started_at: "2026-11-26T00:00:00.000Z",
       updated_at: "2026-11-26T00:01:00.000Z", resume_count: 0, replay_of: null, monthly_admission: null };
     fs.writeFileSync(path.join(dir, "state.json"), JSON.stringify(aborted, null, 2) + "\n");
+    tickMs(); // 评审-1309 问题 3:#1310 起终态写落写入时刻,毫秒精度下同毫秒两写会让「落新钟」断言间歇误判
     writeFaultedMirror({ roundId: ROUND, benchOpsRoot: tree.opsRoot }, { phase: "scan", stages: [] }, "threw");
     const mirror = mirrorOf(tree);
     assert.equal(mirror.status, "failed", "覆写律:aborted 窗口残件=faulted 上报到来时纠正为 failed");

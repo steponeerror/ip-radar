@@ -203,15 +203,20 @@ export function writeFaultedMirror(input, ck, reason) {
     process.stderr.write(`[discover:${input?.roundId}] #445 faulted 镜像写败(${reason}):${e?.message ?? e}\n`);
   }
 }
-// #1309:门败候选清单原样转出。门红=fail-closed 终态,但 d2-shortlist 里的模型候选从未进
-// 评审流(#744 第 29 轮实测:七门败轮合计 38 条)。在 finishFailed 之前把 d2-shortlist.candidates
-// **原样**(不测量、不判分类、不改字段)转出单独清单件 candidates-gate-failed.json/.md,文件头
-// 标明门败未测量/quote 未过逐字校验/只能人工核原文后点名;不写 candidates.json/.md(那两件只
-// 由 ENQUEUE 出口写,下游点扫/MEASURE 不认门败件——ADR 0010「未核实引用不流向下流」不越线)。
-// d2-shortlist 缺席/零候选=不写件返 null(短表都没成的轮无证据可转);写败 fail-soft 只记 stderr
-// (d2-shortlist.json 本身在盘=证据不灭失,不因清单件写败改写门败原因)。
+// #1309:门败候选清单原样转出(评审-1309 问题 1:只在 scan/shortlist 两个相位的门败转出——
+// SHORTLIST 之后的门败时候选已测量,头注「未测量」会成假话;ENQUEUE 门红时 candidates.json
+// 可能已在盘,「门败轮没有 candidates.json」也不成立)。门红=fail-closed 终态,但 d2-shortlist
+// 里的模型候选从未进评审流(#744 第 29 轮实测:七门败轮合计 38 条)。在 finishFailed 之前把
+// d2-shortlist.candidates **原样**(不测量、不判分类、不改字段)转出单独清单件
+// candidates-gate-failed.json/.md,文件头标明门败未测量/quote 未过逐字校验/只能人工核原文后
+// 点名;不写 candidates.json/.md(那两件只由 ENQUEUE 出口写,下游点扫/MEASURE 不认门败件——
+// ADR 0010「未核实引用不流向下流」不越线)。d2-shortlist 缺席/零候选=不写件返 null(短表
+// 都没成的轮无证据可转);写败 fail-soft 只记 stderr(d2-shortlist.json 本身在盘=证据不灭失,
+// 不因清单件写败改写门败原因)。
 export const GATE_FAILED_NOTE = "门败未测量;quote 未过逐字校验;只能人工核原文后点名"; // 文件头注(brief 原文)
-export function exportGateFailedCandidates(ctx) {
+const GATE_FAILED_PHASES = Object.freeze(new Set(["scan", "shortlist"])); // 转出触发相位闭集(评审-1309 问题 1:候选未测量的只有这两相位)
+export function exportGateFailedCandidates(ctx, phase) {
+  if (!GATE_FAILED_PHASES.has(phase)) return null; // 后续相位门败不转出(调用面只传 scan/shortlist;防御双保险)
   try {
     const sh = (() => { try { return JSON.parse(fs.readFileSync(path.join(ctx.dir, A.DISCOVER_SHORTLIST), "utf8")); } catch { return null; } })();
     const candidates = Array.isArray(sh?.candidates) ? sh.candidates : [];
@@ -330,7 +335,7 @@ async function scriptPhase(task, runtime, context, phase) {
   if (rec?.skipGate) gates.appendGateBypass(ctx.dir, ctx.roundId, def, String(rec.degraded));
   else gates.appendGate(ctx.dir, ctx.roundId, gate);
   if (!gate.pass) { // 门红=终态(旧 fail-closed);#415:镜像同写(含 G_CLOSE 红=#408 评审 P2-2 第二出口);#1309:门败轮先原样转出候选清单件(有 d2-shortlist 才写,fail-soft)
-    const gateFailed = exportGateFailedCandidates(ctx);
+    const gateFailed = exportGateFailedCandidates(ctx, phase);
     return finishFailed(runtime, context, { message: `GATE:${def.name}:${gate.reason}`, detail: { code: gate.code ?? "infra", stage: def.name } }, ctx,
       gateFailed ? { candidates_gate_failed: gateFailed.file, candidates_gate_failed_n: gateFailed.n } : null);
   }
@@ -461,7 +466,7 @@ async function shortlistSubmit(task, runtime, context, s) {
   catch (e) { s.ctx.log?.(`gate-fail-ledger:记账写败(不炸轮,宁少算):${e.message}`); }
   if (!gate.pass) {
     // #1309:SHORTLIST 门红=候选从未过测量的典型面——先原样转出清单件再落终态(写败 fail-soft 不改门败面)。
-    const gateFailed = exportGateFailedCandidates(s.ctx);
+    const gateFailed = exportGateFailedCandidates(s.ctx, "shortlist");
     return finishFailed(runtime, context, { message: `GATE:SHORTLIST:${gate.reason}`, detail: { code: gate.code ?? "infra", stage: "SHORTLIST" } }, s.ctx,
       gateFailed ? { candidates_gate_failed: gateFailed.file, candidates_gate_failed_n: gateFailed.n } : null);
   }
