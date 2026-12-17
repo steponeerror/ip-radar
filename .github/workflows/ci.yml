@@ -2,7 +2,7 @@ name: CI
 
 # 改动路径分流(2026-12-11 用户令「ci 不需要全部跑,部分只改前端了就没必要跑后端 ci」):
 # `changes` job 算一个布尔输出 non_frontend——HEAD 相对基点的改动是否含 frontend/ 之外
-# 的路径。只改 frontend/** 时跳过 backend / backend_toplevel / ops_unit / repo_gates 四个 job(frontend、docker、dist_gates 与 contrast 照跑);算不出改动清单(无基点提交、git diff 失败)一律全跑——
+# 的路径。只改 frontend/** 时跳过 backend / backend_toplevel / ops_unit / repo_gates 四个 job(frontend、docker、dist_gates、contrast、workflow_lint 与 ci_budget 照跑;verify_update_manager 另按 update_manager 输出门控,只碰调度覆盖文件/技能/ci.yml 时才跑);算不出改动清单(无基点提交、git diff 失败)一律全跑——
 # 宁多跑,不漏跑。原本靠 backend / backend_toplevel 下载前端产物才能跑的四个读
 # frontend/dist 的后端测试文件,连同 frontend job 里 artifact 之后的其余仓级尾巴
 # (契约门 / secret scan / node --test 五件 / 图漂移),#1277 起挪到 dist_gates job
@@ -260,10 +260,10 @@ jobs:
   contrast:
     # 2026-12-16 从 frontend job 拆出独立 job:对比度扫描实测 471s(run 49796225916),
     # 原串在 frontend→backend 关键路径上,单轮 CI 被抬到 ~17 分钟;它只消费 frontend/dist,
-    # 与 backend 并行后关键路径 ≈ max(frontend + contrast, backend) + 软门尾巴,实测
-    # 这条链 ≈ 11–12 分钟(Vibium 干等修掉之前,600s 预算预期常驻 ::warning——
-    # 已知噪音,不是故障;T2 修后应落回预算内)。整段扫描步从原 frontend job
-    # 原样搬入,注释逐字保留。
+    # 与 backend 并行后关键路径 ≈ max(frontend + contrast, backend) + 软门尾巴
+    # (拆分时实测这条链 ≈ 11–12 分钟;#1235 悬停遮挡快检把对比度扫描砍半后
+    # 已落回 600s 预算内,当时「::warning 常驻属已知噪音」的备注作废)。
+    # 整段扫描步从原 frontend job 原样搬入,注释逐字保留。
     name: Contrast scan gate (#842) — visible text ≥ 4.5:1 in both themes
     needs: [frontend]
     # 钉 24.04(#842 修批首跑实测):ubuntu-latest 已是 26.04,当时的浏览器
@@ -650,8 +650,10 @@ jobs:
             && python scripts/ci_budget_gate.py .github/workflows/ci.yml "${{ github.run_id }}"
 
   # 类 6 层②门(2026-12-17):workflow 静态检查 job,抓「CI 配置本身一次改错一处」里
-  # 可静态化的那部分——needs 指向不存在的 job(#1225 ebe5df6ae)、表达式类型/未定义
-  # inputs、runner label 拼错、shellcheck 内置。cancel scope(#1168)和运行期缺桩
+  # 可静态化的那部分——规则面含 needs 悬空、表达式类型/未定义 inputs、runner label
+  # 拼错、shellcheck 内置;对 #1225 ebe5df6ae 那一版实测不报 needs 悬空(只报
+  # SC1007),悬空 needs 仍靠 ci_budget_gate --self-test 的 check_graph 和评审兜。
+  # cancel scope(#1168)和运行期缺桩
   # (713abda27 日志目录、2b5bd5e88 缺装 PyYAML)是语义/运行期错,静态分析抓不到,
   # 见 docs/reviews/2026-12-17-correct/03-fix-levels.md 类 6。与 frontend/backend 等
   # 持门 job 无依赖、照跑(不进 ci_budget 的 needs 列表:它 ~30s,不占关键路径判断面)。

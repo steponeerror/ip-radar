@@ -12,7 +12,10 @@
 - 「resolver 解不了(孤行等号)挡下提交」红在 test_orphan_equals_blocks_commit:
   rc≠0、HEAD 不动、文件一字未动;钩子改成 exit 0 必红(提交会成);
 - 「非合并提交不折腾」红在 test_non_merge_commit_passes_through:钩子
-  exit 0 且 CHANGELOG 一字未动。
+  exit 0 且 CHANGELOG 一字未动;
+- 「合并进行中无标记也过结构闸(#1276)」红在
+  test_merge_in_progress_no_markers_gate_blocks:无标记早退改回 exit 0 时
+  必红(提交会成,rc 0)。
 """
 
 from __future__ import annotations
@@ -141,6 +144,47 @@ def test_orphan_equals_blocks_commit(tmp_path: pathlib.Path) -> None:
     assert "孤行等号".encode() in r.stderr
     assert _git(repo, "rev-parse", "HEAD").stdout == before  # HEAD 不动
     assert cl.read_text(encoding="utf-8") == stripped  # 文件一字未动
+
+
+def _diverge_dup_section(target: pathlib.Path, main_branch: str = "master") -> None:
+    """同 test_post_merge_hook 的同名助手:b-dup 在 新增 与 修复 之间插同名
+    「### 新增 Added」小节,主干提交尾部条目;不相交改动 → 干净合并出重复
+    小节、零冲突标记(#1276)。"""
+    cl = target / "doc" / "CHANGELOG.md"
+    _git(target, "checkout", "-qb", "b-dup", main_branch)
+    text = cl.read_text(encoding="utf-8").replace(
+        "### 修复 Fixed\n",
+        "### 新增 Added\n\n  - **重复小节条目(#5,2026-12-17)**:中文。\n\n### 修复 Fixed\n",
+    )
+    cl.write_text(text, encoding="utf-8")
+    _git(target, "commit", "-qam", "dup section on b")
+    _git(target, "checkout", "-q", main_branch)
+    cl.write_text(cl.read_text(encoding="utf-8") + "\n  - **净增条目(#6,2026-12-17)**:中文。\n", encoding="utf-8")
+    _git(target, "commit", "-qam", "clean tail on master")
+
+
+def test_merge_in_progress_no_markers_gate_blocks(tmp_path: pathlib.Path) -> None:
+    # #1276:合并进行中(MERGE_HEAD 在)但 CHANGELOG 零标记、结构闸红
+    # (重复小节)→ 钩子 exit 1 挡下合并提交、HEAD 不动、文件一字未动。
+    # 无标记早退改回 exit 0 时,提交会成、本用例红。
+    repo = _make_repo(tmp_path / "pi-ip-lookup-tool")
+    _diverge_dup_section(repo)
+    nohooks = tmp_path / "nohooks"
+    nohooks.mkdir()
+    r = _git(repo, "merge", "-q", "--no-edit", "--no-commit", "b-dup", env_hooks=nohooks)
+    assert r.returncode == 0, r.stderr
+    assert (repo / ".git" / "MERGE_HEAD").is_file()  # 合并进行中
+    cl = repo / "doc" / "CHANGELOG.md"
+    merged = cl.read_text(encoding="utf-8")
+    assert "<<<<<<<" not in merged and merged.count("### 新增 Added") == 2
+    _git(repo, "add", "doc/CHANGELOG.md")
+    before = _git(repo, "rev-parse", "HEAD").stdout
+    r = _git(repo, "commit", "-m", "clean merge with dup section", env_hooks=repo / ".githooks")
+    assert r.returncode != 0  # 提交被挡下
+    assert "无冲突标记,但结构闸红".encode() in r.stderr
+    assert "第二次出现".encode() in r.stderr  # 检查器的重复小节点名透传
+    assert _git(repo, "rev-parse", "HEAD").stdout == before  # HEAD 不动
+    assert cl.read_text(encoding="utf-8") == merged  # 文件一字未动
 
 
 def test_non_merge_commit_passes_through(tmp_path: pathlib.Path) -> None:
