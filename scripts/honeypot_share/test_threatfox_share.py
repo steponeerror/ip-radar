@@ -42,11 +42,17 @@ def write_techniques(d: Path, ips: dict, day="2026-12-16") -> Path:
     return p
 
 
-def payload_line(ip="1.2.3.4", sha=None, port=8080, url=None) -> str:
+def payload_line(ip="1.2.3.4", sha=None, port=8080, url=None,
+                 kind="alert", action="http_request", tags=None) -> str:
+    """真实 php2shell 事件形状(第二刀修正:动作在 event.action 下,
+    照新机样本结构手写,IP 用公网测试地址)。"""
     sha = sha or hashlib.sha256(b"payload").hexdigest()
     url = url or f"http://{ip}:{port}/x.php"
     return json.dumps({
-        "action": "http_request", "source": {"ip": ip},
+        "@timestamp": "2026-12-16T01:00:00Z",
+        "event": {"kind": kind, "action": action},
+        "tags": tags if tags is not None else [],
+        "source": {"ip": ip},
         "url": {"original": url},
         "http": {"request": {"body": {"stored": {
             "sha256": sha, "path": f"bodies/{sha}.bin.gz"}}}}},
@@ -143,12 +149,12 @@ def test_load_techniques_cve_extraction(aggregate):
 
 
 def test_load_payload_events_port_and_skip(tmp_path):
+    # 第二刀:事件行换真实形状(event.action 在场),非 http_request 跳过
     p = tmp_path / "events.jsonl"
-    sha = hashlib.sha256(b"pl").hexdigest()
     p.write_text("\n".join([
         payload_line(),                            # 带端口 → 收
         payload_line(url=f"http://5.6.7.8/x"),  # 无端口 → port None
-        json.dumps({"action": "ssh_login"}),       # 非 http_request → 跳
+        payload_line(action="connection_dropped"),  # 非 http_request → 跳
         "{bad json",                               # 坏行 fail-loud
     ]), encoding="utf-8")
     with pytest.raises(ts.ShareError, match="bad JSON"):
@@ -157,6 +163,22 @@ def test_load_payload_events_port_and_skip(tmp_path):
     evs = ts.load_payload_events(p)
     assert len(evs) == 2
     assert evs[0]["port"] == 8080 and evs[1]["port"] is None
+
+
+def test_load_php2shell_events_missing_action_fails_loud(tmp_path):
+    # 第二刀:行里缺 event.action / event.kind 报 ShareError(格式变了
+    # 要响,不静默返回空 —— 任务书 3.1 节事故的防线)
+    p = tmp_path / "events.jsonl"
+    p.write_text(json.dumps({
+        "event": {"kind": "alert"}, "source": {"ip": "1.2.3.4"},
+        "url": {"original": "http://1.2.3.4/x"}}) + "\n", encoding="utf-8")
+    with pytest.raises(ts.ShareError, match="missing event.action"):
+        ts.load_php2shell_events(p)
+    p.write_text(json.dumps({"action": "http_request",  # 第一刀误读的旧形状
+                             "source": {"ip": "1.2.3.4"}}) + "\n",
+                 encoding="utf-8")
+    with pytest.raises(ts.ShareError, match="missing event.action"):
+        ts.load_php2shell_events(p)
 
 
 # ── 排除面(逐条)────────────────────────────────────────────

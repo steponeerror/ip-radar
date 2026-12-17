@@ -39,6 +39,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import gzip
 import hashlib
 import importlib.util
 import ipaddress
@@ -212,16 +213,22 @@ def load_techniques(json_path: Path) -> dict[str, dict]:
     return out
 
 
-def load_payload_events(jsonl_path: Path) -> list[dict]:
-    """php2shell events.jsonl(只读)→ 落盘载荷事件:
-    [{ip, port, url, sha256, sample_path}]。
+def load_php2shell_events(jsonl_path: Path) -> list[dict]:
+    """php2shell events.jsonl(只读)→ 解析后的事件列表(不过滤):
+    [{ip, port, url, sha256, sample_path, kind, action, tags, ts}]。
 
-    只收 action=="http_request" 且 http.request.body.stored.sha256 在场的
-    行(真实载荷投递 = 最高档证据,设计稿 ④-1 第一级);坏 JSON 行
-    fail-loud。port 取 url.original 的端口,ECS 行无端口则置 None
-    (ip:port 键型造不出来,该行只出 hash_file 事件)。"""
+    第二刀(#1224)修正:真实事件把动作放在 event.action 下(顶层 action
+    是第一刀对旧格式镜像的误读,见任务书 3.1 节),每行必须有 event 对象
+    且含 event.action 与 event.kind,缺了报 ShareError(格式变了要响,
+    不静默返回空)。没有 source.ip 的行(例如 sensor_started)跳过。
+    sha256 取 http.request.body.stored.sha256,不在场置 None。
+    port 取 url.original 的端口,无端口置 None。tags 取 event.tags,
+    不在场置空列表。tags 在真实事件里是顶层 `tags` 键(event 下无
+    tags;以新机样本为准),event.tags 作为兜底。ts 取 event.ts /
+    @timestamp,取不到置 None。"""
     out: list[dict] = []
-    with jsonl_path.open(encoding="utf-8") as f:
+    opener = gzip.open if str(jsonl_path).endswith(".gz") else open
+    with opener(jsonl_path, "rt", encoding="utf-8") as f:  # 新机落盘 .gz
         for lineno, line in enumerate(f, 1):
             if not line.strip():
                 continue
@@ -230,15 +237,22 @@ def load_payload_events(jsonl_path: Path) -> list[dict]:
             except ValueError as e:
                 raise ShareError(
                     f"{jsonl_path.name}:{lineno}: bad JSON: {e}") from e
-            if not isinstance(rec, dict) or rec.get("action") != "http_request":
-                continue
+            if not isinstance(rec, dict):
+                raise ShareError(
+                    f"{jsonl_path.name}:{lineno}: not an object")
+            event = rec.get("event")
+            if not isinstance(event, dict) or "action" not in event \
+                    or "kind" not in event:
+                raise ShareError(
+                    f"{jsonl_path.name}:{lineno}: missing event.action or "
+                    f"event.kind — php2shell event format changed?")
             url = rec.get("url", {}).get("original")
             src_ip = rec.get("source", {}).get("ip")
-            body = rec.get("http", {}).get("request", {}).get("body", {})
-            stored = body.get("stored") or {}
+            if not src_ip:
+                continue  # sensor_started 等无源行
+            stored = (rec.get("http", {}).get("request", {})
+                      .get("body", {}).get("stored") or {})
             sha = stored.get("sha256")
-            if not src_ip or not sha:
-                continue
             port = None
             if url:
                 m = re.match(r"^[a-z]+://[^/]+:(\d+)", str(url))
@@ -246,7 +260,28 @@ def load_payload_events(jsonl_path: Path) -> list[dict]:
                     port = int(m.group(1))
             out.append({
                 "ip": str(src_ip), "port": port, "url": url,
-                "sha256": str(sha), "sample_path": stored.get("path")})
+                "sha256": str(sha) if sha else None,
+                "sample_path": stored.get("path"),
+                "kind": str(event["kind"]), "action": str(event["action"]),
+                "tags": [str(t) for t in
+                         (rec.get("tags") or event.get("tags") or [])],
+                "ts": event.get("ts") or rec.get("@timestamp")})
+    return out
+
+
+def load_payload_events(jsonl_path: Path) -> list[dict]:
+    """php2shell events.jsonl(只读)→ 落盘载荷事件:
+    [{ip, port, url, sha256, sample_path}]。
+
+    第二刀起在 load_php2shell_events 的解析结果上过滤:只收
+    action=="http_request" 且带落盘 sha256 的行(真实载荷投递 =
+    最高档证据,设计稿 ④-1 第一级)。签名与返回形状不变。"""
+    out: list[dict] = []
+    for ev in load_php2shell_events(jsonl_path):
+        if ev["action"] != "http_request" or not ev["sha256"]:
+            continue
+        out.append({k: ev[k] for k in
+                    ("ip", "port", "url", "sha256", "sample_path")})
     return out
 
 
