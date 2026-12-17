@@ -492,7 +492,7 @@ jobs:
       # D1 修批(评审第 7 条):unbound 服务两态钉住——误删 profile、误开端口、
       # 误把 depends_on 改回硬依赖,当场红。
       - name: Resolver service absent without profile (#1047)
-        run: COMPOSE_PROFILES= docker compose config --format json | jq -e '.services.unbound == null'
+        run: COMPOSE_PROFILES='' docker compose config --format json | jq -e '.services.unbound == null'
       - name: Resolver profiled, portless, non-blocking (#1047)
         run: COMPOSE_PROFILES=resolver docker compose config --format json | jq -e '.services.unbound.profiles == ["resolver"] and ((.services.unbound.ports // []) | length == 0) and .services.ipradar.depends_on.unbound.required == false'
       # CI-F2: 运行面健康门 —— 生产式端口/env:镜像自带 ENTRYPOINT(uvicorn :8000)
@@ -562,3 +562,41 @@ jobs:
         run: |
           python scripts/ci_budget_gate.py --self-test \
             && python scripts/ci_budget_gate.py .github/workflows/ci.yml "${{ github.run_id }}"
+
+  # 类 6 层②门(2026-12-17):workflow 静态检查 job,抓「CI 配置本身一次改错一处」里
+  # 可静态化的那部分——needs 指向不存在的 job(#1225 ebe5df6ae)、表达式类型/未定义
+  # inputs、runner label 拼错、shellcheck 内置。cancel scope(#1168)和运行期缺桩
+  # (713abda27 日志目录、2b5bd5e88 缺装 PyYAML)是语义/运行期错,静态分析抓不到,
+  # 见 docs/reviews/2026-12-17-correct/03-fix-levels.md 类 6。与 frontend/backend 等
+  # 持门 job 无依赖、照跑(不进 ci_budget 的 needs 图:它 ~30s,不占关键路径判断面)。
+  workflow_lint:
+    name: Workflow static lint (actionlint)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    # 并发组继承 workflow 顶部(cancellation 只对 PR 票号组生效,推送组带 run_id 永不互撞)。
+    steps:
+      - uses: actions/checkout@v4
+      # 版本钉死(1.7.12,2026-12-17 latest)避免上游规则漂移造成假红;release 二进制 +
+      # sha256sums.txt 校验(与 tla2tools 步同套路),不经 Docker Hub 匿名拉取——去掉
+      # 限流这个抖动源。runner = ubuntu-latest(amd64)。
+      - name: Download actionlint 1.7.12 (checksums.txt verified)
+        run: |
+          curl -fsSL -o actionlint_1.7.12_linux_amd64.tar.gz \
+            https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz
+          curl -fsSL -o actionlint_1.7.12_checksums.txt \
+            https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_checksums.txt
+          sha256sum -c --ignore-missing actionlint_1.7.12_checksums.txt
+          tar -xzf actionlint_1.7.12_linux_amd64.tar.gz actionlint
+      - name: actionlint over all workflow files
+        run: ./actionlint -color .github/workflows/*.yml
+      # PyYAML 语法解析兜底(#1225 复核:toolcache python 不自带 PyYAML,装包步不能省);
+      # actionlint 抓语义/结构,yaml.safe_load 抓 actionlint 容错过去的 YAML 语法残留。
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: PyYAML parse all workflow files
+        run: |
+          python -m pip install "PyYAML==6.0.4"
+          python -c 'import yaml,sys; [yaml.safe_load(open(f)) for f in sys.argv[1:]]' .github/workflows/*.yml
