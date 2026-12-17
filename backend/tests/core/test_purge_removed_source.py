@@ -6,6 +6,8 @@ import os
 
 import pytest
 
+import ipdb._purge_removed_source as mod
+
 from ipdb._purge_removed_source import (
     main,
     purge_removed_source,
@@ -71,8 +73,9 @@ def test_missing_source_is_silent(tmp_path):
 @pytest.mark.parametrize("bad", [
     "../escape", "a/b", "a b", "..", "",              # 原有形态
     " sblam.csv", "sblam.csv ",                        # 前后空白
-    "tweetfeed.csv..", "..hidden.csv",                 # '..' 开头段
+    "tweetfeed.csv..", "..hidden.csv",                 # 名字任何位置含 '..'
     ".", "...",                                        # 纯点段
+    ".eval-prod-data",                                 # 点开头(二审 P1-1)
     "tweetfeed.csv.lmdb", "raw.lmdb.ptr",              # 以族/sidecar 后缀结尾
 ])
 def test_invalid_name_rejected(tmp_path, bad):
@@ -128,30 +131,100 @@ def test_crash_leftover_staging_file_collected(tmp_path):
 
 
 def test_directory_raw_purged(tmp_path):
-    # 目录型源(echelon、firehol 等 11 个)的 raw 是目录。
+    # 目录型源(echelon、firehol 等 11 个)的 raw 是目录;目录旁有本源族
+    # 件(这里一个 .ptr sidecar)才算撤源残留(二审 P1-1)。
     rawdir = tmp_path / "firehol"
     rawdir.mkdir()
     (rawdir / "ips.txt").write_bytes(b"1.2.3.4\n")
+    (tmp_path / "firehol.lmdb.ptr").write_text("11")
     targets = purge_removed_source("firehol", tmp_path, apply=True)
-    assert targets == [rawdir]
+    assert targets == [rawdir, tmp_path / "firehol.lmdb.ptr"]
     assert not rawdir.exists()
+    assert not (tmp_path / "firehol.lmdb.ptr").exists()
+
+
+def test_bare_directory_not_residue(tmp_path):
+    # 二审 P1-1:数据根下的非源目录(如 ops/)不是「撤源残留」的证据,
+    # 点名也不删——裸目录抛 ValueError,目录原样。
+    ops = tmp_path / "ops"
+    ops.mkdir()
+    (ops / "web-search.json").write_text("{}")
+    with pytest.raises(ValueError, match="源族文件"):
+        purge_removed_source("ops", tmp_path, apply=True)
+    assert ops.is_dir()
+    assert (ops / "web-search.json").exists()
+    # dry-run 同样不把它当目标列出。
+    assert purge_targets("ops", tmp_path) == []
+
+
+def test_dot_prefixed_name_rejected(tmp_path):
+    # 二审 P1-1:点开头名字(.eval-prod-data 等)不是任何源文件的形状。
+    with pytest.raises(ValueError):
+        purge_removed_source(".eval-prod-data", tmp_path, apply=True)
+
+
+def test_missing_data_root_is_refusal(tmp_path, capsys):
+    # 二审 P2-3:数据根不存在不是「无残留」(假清白),要拒并退出 2。
+    gone = tmp_path / "no-such-root"
+    with pytest.raises(ValueError):
+        purge_removed_source("sblam", gone, apply=True)
+    assert mod.main(["sblam", "--root", str(gone)]) == 2
+    assert "refusing" in capsys.readouterr().err
+
+
+def test_live_source_name_refused_by_cli(tmp_path, capsys, monkeypatch):
+    # 二审 P2-1:现役源的 filename 点名清盘会被 main 拦下退出 2。
+    make_family(tmp_path, "sblam")
+    monkeypatch.setattr(mod, "_registered_filenames", lambda d: {"sblam"})
+    assert mod.main(["sblam", "--root", str(tmp_path)]) == 2
+    assert "live registered source" in capsys.readouterr().err
+    assert snapshot(tmp_path)  # 一个字节都没动
+
+
+def test_registered_filenames_static_parse(tmp_path):
+    # 二审 P2-1:静态解析与 check_source_counts.derive_counts 同路——
+    # 跳过 _ 前缀模块,取类体 filename 字面量赋值,非字面量按未知丢弃。
+    src = tmp_path / "_sources"
+    src.mkdir()
+    (src / "_base.py").write_text(
+        "class Base:\n    filename = 'should-not-count'\n")
+    (src / "alpha.py").write_text(
+        "class Alpha:\n    filename = 'alpha.csv'\n"
+        "class Beta:\n    filename = 'beta.tsv'\n"
+        "class Gamma:\n    filename: str = SOMETHING_ELSE\n")
+    assert mod._registered_filenames(src) == {"alpha.csv", "beta.tsv"}
 
 
 def test_leftover_failure_is_nonzero(tmp_path, capsys, monkeypatch):
-    import ipdb._purge_removed_source as mod
     make_family(tmp_path, "sblam")
     # 复查有残留(rmtree 被桩成不删)→ PurgeLeftoverError → CLI 非零退出。
     monkeypatch.setattr(mod, "rmtree", lambda p: None)
     assert mod.main(["sblam", "--root", str(tmp_path), "--apply"]) == 1
     assert "FAILED" in capsys.readouterr().err
+    # 删除中途 OSError(二审 P2-2):仍非零退出,清单点名剩余纪元目录。
+    def boom(p):
+        raise PermissionError(13, "permission denied")
+    monkeypatch.setattr(mod, "rmtree", boom)
+    assert mod.main(["sblam", "--root", str(tmp_path), "--apply"]) == 1
+    err = capsys.readouterr().err
+    assert "FAILED" in err
+    assert "sblam.lmdb.11" in err
 
 
 def test_cli_dry_run_default_apply(tmp_path, capsys):
     make_family(tmp_path, "sblam")
-    assert main(["tweetfeed.csv", "--root", str(tmp_path)]) == 0  # 点名合法
+    # 用一个不在现役登记表里的名字测「无残留」路径(tweetfeed.csv 是真
+    # 现役源名,会被二审 P2-1 活源名拦下,正好是另一条行为)。
+    assert main(["never_existed", "--root", str(tmp_path)]) == 0  # 点名合法
     assert "no residue found" in capsys.readouterr().out
     assert main(["sblam", "--root", str(tmp_path)]) == 0
-    assert "DRY-RUN" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "DRY-RUN" in out
+    # 二审 P1-1:dry-run 每行带类型与字节数。
+    assert "(file," in out and "bytes)" in out
+    # 二审 P2-3:「无残留」句带改过名的提示。
+    assert main(["tweetfeed", "--root", str(tmp_path)]) == 0
+    assert "original filename" in capsys.readouterr().out
     assert snapshot(tmp_path)  # 未删
     assert main(["sblam", "--root", str(tmp_path), "--apply"]) == 0
     capsys.readouterr()

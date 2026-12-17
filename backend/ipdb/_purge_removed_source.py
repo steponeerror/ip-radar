@@ -17,11 +17,16 @@ _strkeys.keys_base)的六个 sidecar(.ptr/.count/.cov/.disjoint/.rev/
 ``<sidecar>.new.<纯数字>`` 暂存件。``sblamx``、``sblam_v6`` 这类邻居源
 不匹配任何一个目标。名字先过字符白名单并拒危险形态(见
 ``validate_source_name``),且拒绝以族/sidecar 后缀结尾的输入——防手滑
-只清掉一个活源的一半。目录型 raw 按目录删(rmtree,不跟符号链接);
+只清掉一个活源的一半。目录型 raw 只有在旁有本源族件时才算残留,裸
+目录(如数据卷上的 ``ops/``)抛 ValueError 拒删;点开头的名字一律拒。
 顶层目标是符号链接时只断链接本身。不做启动时全卷扫描(误删
-.eval-prod-data 等非源目录的风险,任务书 §4 明令不做)。
+.eval-prod-data 等非源目录的风险,任务书 §4 明令不做)。日志与
+dry-run 的字节数只算文件,不含目录项与链接,会小于 ``du`` 口径。
+旧 MMDB 布局残留(``<name>.mmdb``/``.count``/``.cov``)不在目标面,
+只有「迁移后从未加载过就被撤」的源才会有。
 """
 import argparse
+import ast
 import logging
 import os
 import re
@@ -57,9 +62,9 @@ def _new_staging_re(name: str):
 def validate_source_name(name: str) -> str:
     """校验源名,不合格直接 ValueError(消息写明拒因)。
 
-    拒:空串、前后空白、路径分隔符(字符白名单已挡)、以 ``..`` 开头
-    或含 ``../`` 段、纯点段(``.``,``..``)、以族 base 或 sidecar 后缀
-    结尾(防对活源半清盘)。返回 strip 后的名字。"""
+    拒:空串、前后空白、路径分隔符(字符白名单已挡)、点开头的名字、
+    名字任何位置出现 ``..``、以族 base 或 sidecar 后缀结尾(防对活源
+    半清盘)。返回 strip 后的名字。"""
     if not name:
         raise ValueError("source name is empty")
     if name != name.strip():
@@ -68,10 +73,13 @@ def validate_source_name(name: str) -> str:
         raise ValueError(
             f"source name {name!r} fails whitelist [A-Za-z0-9_.-] "
             "(path separators and spaces are refused)")
-    for seg in name.split("/"):
-        if seg == "." or seg == ".." or ".." in seg:
-            raise ValueError(
-                f"source name {name!r} contains a '.'/'..' segment")
+    if name.startswith("."):
+        raise ValueError(
+            f"source name {name!r} starts with a dot — not the shape of "
+            "any source filename")
+    if ".." in name:
+        raise ValueError(
+            f"source name {name!r} contains '..' at some position")
     for suffix in _FAMILY_BASE_SUFFIXES + _SIDECAR_SUFFIXES:
         if name.endswith(suffix):
             raise ValueError(
@@ -81,17 +89,36 @@ def validate_source_name(name: str) -> str:
     return name
 
 
+def _has_family_entries(name: str, root: Path) -> bool:
+    """同名字下是否至少有一个族件(任一 sidecar,或任一
+    ``<name><族后缀>.`` 前缀条目)——目录型 raw 算不算残留的证据。"""
+    for suffix in _FAMILY_BASE_SUFFIXES:
+        base_name = name + suffix
+        for s in _SIDECAR_SUFFIXES:
+            if (root / (base_name + s)).exists():
+                return True
+        prefix = base_name + "."
+        if root.is_dir():
+            for child in root.iterdir():
+                if child.name.startswith(prefix):
+                    return True
+    return False
+
+
 def purge_targets(name: str, root: Path) -> list[Path]:
     """列出一个源的清盘目标(存在的才列);不做任何删除。
 
-    目标面 = 精确名加固定后缀:raw 文件/目录 ``<root>/<name>``、三个族
-    base 的六个 sidecar 文件与其 ``.new.<pid>`` 暂存件、以及 base 名精
+    目标面 = 精确名加固定后缀:raw 文件/目录 ``<root>/<name>``(目录只
+    有在旁有本源族件时才算——裸目录不是撤源残留的证据)、三个族 base
+    的六个 sidecar 文件与其 ``.new.<pid>`` 暂存件、以及 base 名精
     确前缀下的纪元/staging 子目录。顶层目录符号链接只按链接收(删时
     unlink,不跟链接进目录树)。"""
     targets: list[Path] = []
     staging_re = _new_staging_re(name)
     raw = root / name
-    if raw.is_symlink() or raw.is_file() or raw.is_dir():
+    if raw.is_symlink() or raw.is_file():
+        targets.append(raw)
+    elif raw.is_dir() and _has_family_entries(name, root):
         targets.append(raw)
     for suffix in _FAMILY_BASE_SUFFIXES:
         base_name = name + suffix
@@ -113,6 +140,20 @@ def purge_targets(name: str, root: Path) -> list[Path]:
     return targets
 
 
+def _entry_kind_and_bytes(t: Path) -> tuple[str, int]:
+    """条目的类型(dir/file/link)与字节数。字节数只算文件,不含目录
+    项与链接本身,会小于 ``du`` 口径;目录字节数不跟符号链接走。"""
+    if t.is_symlink() or t.is_file():
+        return ("link" if t.is_symlink() else "file"), t.lstat().st_size
+    size = 0
+    for dirpath, _dirs, files in os.walk(t):   # 缺省不跟目录链接
+        for fn in files:
+            p = os.path.join(dirpath, fn)
+            if not os.path.islink(p):
+                size += os.lstat(p).st_size
+    return "dir", size
+
+
 class PurgeLeftoverError(RuntimeError):
     """--apply 删除后复查仍有残留(不做半途收尾,交人裁)。"""
 
@@ -122,33 +163,43 @@ def purge_removed_source(name: str, root: Path, apply: bool = False) -> list[Pat
 
     幂等:目标一个都不存在时静默返回空清单(重复跑第二次 = 空转)。
     缺省 dry-run(apply=False)只列不删;apply=True 删前逐条打日志
-    (路径、合计条目数、合计字节数,目录字节数不跟符号链接),删后再
-    列一次确认不存在——仍有残留抛 PurgeLeftoverError(CLI 转非零退出)。"""
+    (路径、合计条目数、合计字节数;字节数只算文件,不含目录项),删后
+    再列一次确认不存在——仍有残留抛 PurgeLeftoverError(CLI 转非零退
+    出)。数据根不存在抛 ValueError(「不存在」不是「无残留」)。"""
     validate_source_name(name)
+    if not root.is_dir():
+        raise ValueError(
+            f"data root {root} does not exist or is not a directory — "
+            "a missing root is not 'no residue'; refusing to report success")
     targets = purge_targets(name, root)
+    raw = root / name
+    if raw.is_dir() and not raw.is_symlink() and raw not in targets:
+        raise ValueError(
+            f"directory {raw} has no source-family entries beside it — "
+            "目录旁没有任何源族文件,不当残留处理")
     if not targets:
         return []
     if not apply:
         return targets
     total_bytes = 0
     for t in targets:
-        if t.is_symlink() or t.is_file():
-            size = t.lstat().st_size
-        else:
-            size = 0
-            for dirpath, _dirs, files in os.walk(t):   # 缺省不跟目录链接
-                for fn in files:
-                    p = os.path.join(dirpath, fn)
-                    if not os.path.islink(p):
-                        size += os.lstat(p).st_size
+        kind, size = _entry_kind_and_bytes(t)
         total_bytes += size
-        kind = "link" if t.is_symlink() else ("dir" if t.is_dir() else "file")
         logger.warning("purge %s (%s, %d bytes)", t, kind, size)
-    for t in targets:
-        if t.is_symlink() or t.is_file():
-            t.unlink()
-        else:
-            rmtree(t)            # rmtree 不跟目录树内的符号链接走
+    try:
+        for t in targets:
+            if t.is_symlink() or t.is_file():
+                t.unlink()
+            else:
+                rmtree(t)            # rmtree 不跟目录树内的符号链接走
+    except OSError as e:
+        remaining = [x for x in purge_targets(name, root)
+                     if x.exists() or x.is_symlink()]
+        logger.error("purge of %r aborted by %r; %d entries remain: %s",
+                     name, e, len(remaining), remaining)
+        raise PurgeLeftoverError(
+            f"purge of {name!r} aborted ({e!r}); {len(remaining)} entries "
+            f"remain: {remaining}") from e
     logger.warning("purged source %r: %d entries, %d bytes total",
                    name, len(targets), total_bytes)
     leftovers = [t for t in purge_targets(name, root) if t.exists()
@@ -160,6 +211,37 @@ def purge_removed_source(name: str, root: Path, apply: bool = False) -> list[Pat
     logger.warning("confirmed: no %r-family entries remain under %s",
                    name, root)
     return targets
+
+
+def _registered_filenames(sources_dir: Path) -> set[str]:
+    """静态解析登记表源类类体的 ``filename`` 字面量赋值(与
+    scripts/check_source_counts.py 的 derive_counts 同路:跳过
+    ``_`` 前缀模块、只认类体直接赋值、非字面量按未知丢弃)。
+    不 import ``_registry``——发现逻辑会碰数据目录,清盘工具不该触发它。"""
+    names: set[str] = set()
+    for mod_path in sorted(sources_dir.glob("*.py")):
+        if mod_path.stem.startswith("_"):
+            continue
+        tree = ast.parse(mod_path.read_text(encoding="utf-8"))
+        for node in tree.body:
+            if not isinstance(node, ast.ClassDef):
+                continue
+            for stmt in node.body:
+                targets: list[ast.expr] = []
+                if isinstance(stmt, ast.Assign):
+                    targets = stmt.targets
+                elif isinstance(stmt, ast.AnnAssign) and stmt.value is not None:
+                    targets = [stmt.target]
+                for tgt in targets:
+                    if not isinstance(tgt, ast.Name) or tgt.id != "filename":
+                        continue
+                    try:
+                        value = ast.literal_eval(stmt.value)
+                    except ValueError:
+                        continue
+                    if isinstance(value, str):
+                        names.add(value)
+    return names
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -184,19 +266,26 @@ def main(argv: list[str] | None = None) -> int:
         root = data_dir()
     else:
         root = Path(args.root)
+    live = _registered_filenames(Path(__file__).resolve().parent / "_sources")
+    if args.name in live:
+        print(f"refusing: {args.name!r} is a live registered source filename "
+              "— purge only removed sources", file=sys.stderr)
+        return 2
     try:
         if args.apply:
             targets = purge_removed_source(args.name, root, apply=True)
             print(f"purged {len(targets)} entries for {args.name!r}")
         else:
-            targets = purge_targets(args.name, root)
+            targets = purge_removed_source(args.name, root, apply=False)
             if not targets:
-                print(f"no residue found for {args.name!r} under {root}")
+                print(f"no residue found for {args.name!r} under {root} "
+                      "(pass the source's original filename, e.g. tweetfeed.csv)")
                 return 0
             print(f"DRY-RUN {len(targets)} entries for {args.name!r} "
                   f"under {root} (rerun with --apply to delete):")
             for t in targets:
-                print(f"  {t}")
+                kind, size = _entry_kind_and_bytes(t)
+                print(f"  {t} ({kind}, {size} bytes)")
         return 0
     except PurgeLeftoverError as e:
         print(f"FAILED: {e}", file=sys.stderr)
