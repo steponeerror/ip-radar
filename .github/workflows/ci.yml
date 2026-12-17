@@ -94,16 +94,26 @@ jobs:
         working-directory: frontend
     steps:
       - uses: actions/checkout@v4
-      # 文案多落点同步门挂在 frontend job(correct 第二刀 T1):本 job 每次都跑、
-      # 是必需检查、已挂密钥扫描等仓级门;backend job 对纯前端 PR 跳过
-      # (needs.changes.outputs.non_frontend == 'true'),纯前端改动原本不过这道门。
-      # 脚本纯标准库,仓根从 __file__ 推,不依赖 cwd,也不依赖 backend 依赖包。
-      # 放在 checkout 后、npm test 等步之前(T1 证红实测:文案漂移时 vitest i18n
-      # 断言也会红,门若排在后面会被先前失败步挡住,红行点不到名单)。
-      # (correct 类 2,#1249/#1247 判例;单测仍随 backend Source-count 步的 pytest ../scripts 入闸。)
-      - name: Repo gates (correct) — copy sync
+      # 文案多落点同步门 + 行号引用门都挂在 frontend job(correct 第二刀 T1/T2):
+      # 本 job 每次都跑、是必需检查、已挂密钥扫描等仓级门;backend job 对纯前端
+      # PR 跳过(needs.changes.outputs.non_frontend == 'true'),纯前端改动原本
+      # 不过这两道门。两脚本纯标准库,仓根从 __file__ 推,不依赖 cwd,也不依赖
+      # backend 依赖包。放在 checkout 后、npm test 等步之前(T1 证红实测:文案
+      # 漂移时 vitest i18n 断言也会红,门若排在后面会被先前失败步挡住,红行点
+      # 不到名单)。(correct 类 2/类 4,#1249/#1247/#1287 判例;单测仍随 backend
+      # Source-count 步的 pytest ../scripts 入闸。)
+      - name: Repo gates (correct) — copy sync + lineno gate
         working-directory: .
-        run: python scripts/check_copy_sync.py
+        run: |
+          python scripts/check_copy_sync.py
+          # correct 技能第三刀 T2(#1287):行号引用门,语义 = 新增一律红带豁免。
+          # --base-ref 腿(先例 = backend 的 Private-name patch count gate):
+          # fetch 到命名 ref 而不是用 FETCH_HEAD,防拿 PR 自己的基线自比而静默
+          # 放行;fetch 失败时命名 ref 不存在 → git show 报 bad revision → 门打
+          # 「取不到基线文件,跳过比对」的说明行,新增腿不受影响。|| true 保留:
+          # 网络抖动不挡门。
+          git fetch --depth=1 origin master:refs/remotes/origin/master || true
+          python scripts/check_lineno_refs.py --base-ref refs/remotes/origin/master
       - uses: actions/setup-node@v4
         with:
           node-version: "22"   # 对齐 Dockerfile node:22-alpine(CI-F4)
@@ -335,14 +345,9 @@ jobs:
       - name: Source-count doc gate (ADR 0018)
         run: |
           python ../scripts/check_source_counts.py
-          # correct 技能第三刀:文档/注释行号引用门(类 4 层②窄门,只拦新增:
-          # 基线外引用若指向越界行/空行/注释行即红;行号存在但指错内容不归本门)。
-          # --base-ref 腿(评审 P1-1,先例 = 上面的 Private-name patch count gate):
-          # fetch 到命名 ref 而非 FETCH_HEAD,防拿 PR 自己的基线自比静默放行;
-          # 头上基线不是远端 master 基线的子集 → 红,防 --update-baseline 洗白。
-          # master 还没有基线文件时(合并前)git show 128 → 打说明行跳过比对。
-          git fetch --depth=1 origin master:refs/remotes/origin/master || true
-          python ../scripts/check_lineno_refs.py --base-ref refs/remotes/origin/master
+          # 行号引用门已迁到 frontend job 的「Repo gates (correct)」步
+          # (#1287/T2:纯前端注释里的行号引用也要拦,backend job 对纯前端
+          # PR 跳过拦不住;单测仍随下面的 pytest ../scripts 入闸)。
           python -m pytest ../scripts -q
       # #1207:CHANGELOG 结构闸通电——此前 CI 只跑了检查器的单测(pytest ../scripts),
       # 从未对真实 doc/CHANGELOG.md 跑过检查器本体(12-16 两张 PR 落错段都靠人工肉眼兜住)。
