@@ -12,6 +12,11 @@
 # 冲突后手工 git add + git commit 完成的那次合并提交不跑 post-merge,
 # 那条路由 .githooks/pre-commit 管(缺省一起装)。
 #
+# **无冲突标记也过结构闸**(#1276,终审 P2-2):两份分支在不相邻位置各加
+# 同名 `###` 小节时,git 能干净合并出重复小节,旧版在这里直接放行、只有
+# master push 的 CI 事后红。现改为无标记时也跑 check_changelog_structure.py,
+# 红了打指引、exit 3、不 amend(检查器纯标准库、毫秒级)。
+#
 # **git 不传播 post-merge 的退出码**——`git merge` / `git pull` 照样返回 0。
 # 「退出码 3」只是给屏幕前的人看的;自动化合并(脚本、CI 机器)之后必须
 # 另查 `git status --porcelain doc/CHANGELOG.md`,不为空就是钩子没干完。
@@ -36,7 +41,13 @@ changelog="$repo_toplevel/doc/CHANGELOG.md"
 # 冲突标记:两头(`<<<<<<<` / `>>>>>>>`)或孤行七个等号(手工删了两头的
 # 半解状态,2026-12-17 评审「其他 P2」;与检查器 R3 同口径)。
 if ! grep -q '^<<<<<<<\|^>>>>>>>\|^=======$' "$changelog"; then
-  exit 0  # 无冲突标记,正常合并,不折腾
+  # 无冲突标记 ≠ 安全(#1276):干净合并也可能并出重复小节等结构问题。
+  if ! python3 "$repo_toplevel/scripts/check_changelog_structure.py" "$changelog"; then
+    echo "[post-merge] 无冲突标记,但结构闸红(见上)——不自动提交,请手工并小节/移条目后" >&2
+    echo "  git add doc/CHANGELOG.md && git commit --amend --no-edit" >&2
+    exit 3
+  fi
+  exit 0  # 无标记且过闸,正常合并
 fi
 
 # amend 前两道闸(2026-12-17 评审①:堵「带标记的合并提交被推上远端后,

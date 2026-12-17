@@ -13,6 +13,10 @@
 # doc/CHANGELOG.md、scripts/resolve_changelog_conflict.py、doc/GLOSSARY.md
 # 都在才算本仓。非本仓、非合并、无冲突标记一律 exit 0,不碰别的文件。
 #
+# 无冲突标记也过结构闸(#1276):合并进行中但 CHANGELOG 无标记时(手工
+# 删标记半解、或两分支在不相邻位置各加同名小节被干净合并),同样先过一遍
+# check_changelog_structure.py,红了 exit 1 挡下合并提交并打指引。
+#
 # 安装:scripts/install-git-hooks.sh(缺省与 post-merge 一起装;pre-commit
 # 装到仓本地 $(git rev-parse --git-common-dir)/hooks,不碰全局
 # ~/.config/git/hooks/pre-commit——那是 ident-guard 的包装,#1267)。
@@ -32,7 +36,13 @@ changelog="$repo_toplevel/doc/CHANGELOG.md"
 # 冲突标记口径同 post-merge:两头(`<<<<<<<` / `>>>>>>>`)或孤行七个等号
 # (手工删了两头的半解状态)。
 if ! grep -q '^<<<<<<<\|^>>>>>>>\|^=======$' "$changelog"; then
-  exit 0  # 无冲突标记,正常提交
+  # 无冲突标记 ≠ 安全(#1276):合并进行中也可能已经并出重复小节等结构问题。
+  if ! python3 "$repo_toplevel/scripts/check_changelog_structure.py" "$changelog"; then
+    echo "[pre-commit] 无冲突标记,但结构闸红(见上)——请手工并小节/移条目后" >&2
+    echo "  git add doc/CHANGELOG.md && git commit(本次提交已被挡下)" >&2
+    exit 1
+  fi
+  exit 0  # 无标记且过闸,正常提交
 fi
 
 echo "[pre-commit] doc/CHANGELOG.md 带冲突标记,合并进行中,自动解..."

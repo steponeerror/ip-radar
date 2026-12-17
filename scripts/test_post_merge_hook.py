@@ -14,7 +14,10 @@
 - 「非合并提交不 amend(评审①a)」红在 test_non_merge_commit_not_amended;
 - 「HEAD 已推不 amend(评审①b)」红在 test_pushed_head_not_amended;
 - 「有上游、未推、正常放行 amend 且保双父(评审③)」红在 test_push_then_merge_amends_with_two_parents;
-- 「暂存区有别的东西不 amend(评审④)」红在 test_dirty_index_not_amended。
+- 「暂存区有别的东西不 amend(评审④)」红在 test_dirty_index_not_amended;
+- 「干净合并出重复小节也拦(#1276)」红在
+  test_clean_merge_duplicate_section_gate_red:无标记早退改回 exit 0 时必红
+  (钩子放行,rc 0)。
 
 钩子副本拷自本仓 .githooks/post-merge(被测物就是仓里那份的拷贝,
 防止测试读运行中的 worktree 文件)。
@@ -104,6 +107,46 @@ def _diverge_with_markers(target: pathlib.Path, main_branch: str = "master") -> 
     cl.write_text(cl.read_text(encoding="utf-8") + "\n  - **净增条目(#3,2026-12-17)**:中文。\n", encoding="utf-8")
     _git(target, "commit", "-qam", "clean tail on master")
     assert "clean tail" in _git(target, "log", "--oneline", "-1").stdout.decode()
+
+
+def _diverge_dup_section(target: pathlib.Path, main_branch: str = "master") -> None:
+    """b-dup 分支在 新增 与 修复 之间插一个同名「### 新增 Added」小节,主干分支
+    再提交尾部条目——两处文本改动不相交,git 能干净合并出重复小节、零冲突标记
+    (#1276 的目标场景:检查器会报「同名小节第二次出现」)。"""
+    cl = target / "doc" / "CHANGELOG.md"
+    _git(target, "checkout", "-qb", "b-dup", main_branch)
+    text = cl.read_text(encoding="utf-8").replace(
+        "### 修复 Fixed\n",
+        "### 新增 Added\n\n  - **重复小节条目(#5,2026-12-17)**:中文。\n\n### 修复 Fixed\n",
+    )
+    cl.write_text(text, encoding="utf-8")
+    _git(target, "commit", "-qam", "dup section on b")
+    _git(target, "checkout", "-q", main_branch)
+    cl.write_text(cl.read_text(encoding="utf-8") + "\n  - **净增条目(#6,2026-12-17)**:中文。\n", encoding="utf-8")
+    _git(target, "commit", "-qam", "clean tail on master")
+
+
+def test_clean_merge_duplicate_section_gate_red(tmp_path: pathlib.Path) -> None:
+    # #1276:两分支在不相邻位置各加同名小节 → git 干净合并(零标记)出重复
+    # 小节。钩子必须在无标记时也过结构闸:rc 3、打指引、不 amend、文件一字未动。
+    # 无标记早退改回 exit 0 时,本用例红(钩子放行 rc 0)。
+    repo = _make_repo(tmp_path / "pi-ip-lookup-tool", ours=True)
+    _diverge_dup_section(repo)
+    nohooks = tmp_path / "nohooks"
+    nohooks.mkdir()
+    r = _git(repo, "merge", "-q", "--no-edit", "b-dup", env_hooks=nohooks)
+    assert r.returncode == 0, r.stderr
+    cl = repo / "doc" / "CHANGELOG.md"
+    merged = cl.read_text(encoding="utf-8")
+    assert "<<<<<<<" not in merged  # 干净合并:零标记(旧判据只认标记,所以放行过)
+    assert merged.count("### 新增 Added") == 2  # 重复小节在
+    before = _git(repo, "rev-parse", "HEAD").stdout
+    r = subprocess.run(["sh", str(repo / ".githooks" / "post-merge")], cwd=repo, capture_output=True)
+    assert r.returncode == 3
+    assert "无冲突标记,但结构闸红".encode() in r.stderr
+    assert "第二次出现".encode() in r.stderr  # 检查器的重复小节点名透传
+    assert _git(repo, "rev-parse", "HEAD").stdout == before  # 不 amend
+    assert cl.read_text(encoding="utf-8") == merged  # 文件一字未动
 
 
 def test_worktree_merge_triggers_and_amends(tmp_path: pathlib.Path) -> None:
