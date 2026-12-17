@@ -36,6 +36,7 @@ ROUND_FAIL_SCOPE_PREFIX = "round_fail"
 ITEMIZE_SCOPE_PREFIX = "itemize:"
 KEY_FAMILIES = ("http_401", "http_403")   # 缺 key 族(_error_family 单列同口径)
 _ITEMIZE_MANIFEST = "06-itemize-manifest.json"   # ops/pipeline-core/artifacts.mjs A.ITEMIZE_MANIFEST
+_VERIFY_SUPPRESSED = "02-verify-suppressed.json"   # ops/pipeline-core/artifacts.mjs A.VERIFY_SUPPRESSED
 
 
 def _now() -> float:
@@ -119,6 +120,29 @@ def _render_recovered(key: str, kind: str, outcome: None = None) -> dict:
             "body": f"{key} 的异常已消失,本轮起不再提醒。"}
 
 
+def _in_flight_sources(round_dir: Path) -> set[str] | None:
+    """抑制工件 02-verify-suppressed.json 里 rule_id == "in_flight" 的源名
+    集合(#1243 乙案:在飞源当坏键归零;规则命中的行不算坏键,不计入)。
+    工件读不到/不可解析 → None(调用方整轮不计数,无证据不计数)。"""
+    try:
+        data = json.loads(
+            (round_dir / _VERIFY_SUPPRESSED).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    out: set[str] = set()
+    for row in data.get("suppressed") or []:
+        if not isinstance(row, dict) or row.get("rule_id") != "in_flight":
+            continue
+        dk = row.get("dedup_key") or ""
+        source = dk.split("|", 1)[0] if isinstance(dk, str) else \
+            (dk.get("source") or "")
+        if source:
+            out.add(source)
+    return out
+
+
 def after_round(round_id: str, round_type: str, *, deliver=None) -> list[dict]:
     """健康轮收口后(design §2.1 推荐接线:后端读 manifest,node 侧零改动)。
     echo 行(replay 回声)不喂(design「replay 不重推」)。"""
@@ -149,16 +173,22 @@ def after_round(round_id: str, round_type: str, *, deliver=None) -> list[dict]:
         # 见 _ops_autoclose 模块头;故障随外层 try 吞,通知/关单面不反噬轮次)。
         # 只在 health 轮计数(评审修批 P2):health/discover 轮共用一张
         # ops_health_streak 会把「连续 3 轮」稀释成混轮(2 健康轮 + 1 发现轮)。
-        # 空清单≠健康(二轮修批 P1-B):suppressed>0 或含 echo 行的清单不调
-        # tick(不 +1 也不归零,无证据不计数)——VERIFY 把 in_flight 与
-        # suppressed 旗标踢出幸存集在出行之前(steps.mjs:262-270),这类源
-        # 清单恒空,空清单会被当健康凑满 N 误关→下轮复活→假判例循环;
-        # echo 行 = resume/replay 轮,非健康证据。代价:同轮其他源真恢复
-        # 晚一轮关,方向是少关(_ops_autoclose 模块头)。
-        if round_type == "health" and not (manifest.get("suppressed", 0)
-                                           or has_echo):
+        # 空清单≠健康(二轮修批 P1-B;#1243 乙案精确版):echo 行 = replay 轮
+        # 回声,非健康证据,整轮不调 tick(不 +1 也不归零)。suppressed>0 不再
+        # 整轮一刀切:读同目录抑制工件(VERIFY 把 in_flight 与规则命中旗标
+        # 踢出幸存集在出行之前,steps.mjs:262-270,清单恒缺这两类源;
+        # 工件名/形状 = steps.mjs VERIFY 写 02-verify-suppressed.json,
+        # {suppressed: [{dedup_key: "source|probe_class|sig", rule_id}]}),
+        # rule_id == "in_flight" 的源当坏键喂 tick 归零(实情 = 同签条目
+        # 在飞还有未决问题,不是健康);规则命中(rule 压制)的行不算坏键,
+        # 照常计健康;工件读不到/不可解析时退回整轮不计数(无证据不计数)。
+        if round_type == "health" and not has_echo:
             bad_sources = {key.split("|", 1)[0] for key in bad if key}
-            _ops_autoclose.round_health_tick(bad_sources, _now())
+            in_flight = _in_flight_sources(path.parent)
+            if manifest.get("suppressed", 0) and in_flight is None:
+                return pushed   # 抑制工件缺席:退回不计数(无证据不计数)
+            _ops_autoclose.round_health_tick(bad_sources | (in_flight or set()),
+                                             _now())
         return pushed
     except Exception:
         logger.warning("ops notify after_round 失败(round %s)", round_id,
