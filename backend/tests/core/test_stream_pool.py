@@ -167,29 +167,37 @@ def test_inline_error_done_carries_recognized(caplog):
     assert '"route": "/api/query/stream"' in internal_logs[0].getMessage()
 
 
-def test_submit_fallback_error_done_carries_recognized(monkeypatch):
-    """提交期回退再炸(_stream.py submit-fallback except):done 带
-    recognized。第一次 iter 抛 BPP(进提交期回退),回退里第二次 iter
-    抛 RuntimeError → 出错收尾。"""
+def test_pool_fallback_error_done_carries_recognized(monkeypatch):
+    """崩池退路再炸(_stream.py 崩池退路 except,#1302 起提交/等待两期
+    合一为 pool-fallback):done 带 recognized。池 submit 即抛 BPP(进
+    退路),退路 inline 重查的行里混入 __hash__ 即炸的毒 IP(真
+    _work_chunk 去重时触发,不 patch 私名)→ 出错收尾。"""
     import ipdb._batch_pool as bp
     import ipdb._stream as stream_mod
+
+    class _PoisonIP(str):
+        def __hash__(self):
+            raise RuntimeError("fallback blew up")
 
     class _Boom:
         def submit(self, fn, *a, **kw):
             raise BrokenProcessPool("simulated submit break")
 
     monkeypatch.setattr(bp, "get_pool", lambda: _Boom())
-    exp = _ErrorDoneExpansion(250, [BrokenProcessPool, RuntimeError])
+    first = ([(i, "203.0.113.%d" % (i % 256)) for i in range(249)]
+             + [(249, _PoisonIP("10.9.9.9"))])
+    exp = _ErrorDoneExpansion(250, [first])
     events = _drain_lookup(stream_mod._stream_lookup(exp, None))
     done = events[-1]
     assert done["type"] == "done"
     assert done["recognized"] == 1
-    assert done["error"] == "fake expansion blew up"
+    assert done["error"] == "fallback blew up"
     assert done["code"] == "internal"
 
 
 def test_wait_fallback_error_done_carries_recognized(monkeypatch):
-    """等待期回退再炸(_stream.py wait-fallback except):done 带
+    """等待期回退再炸(_stream.py 崩池退路 except,#1302 起两期合一为
+    pool-fallback):done 带
     recognized。池 future 全抛 BPP → 回退内联重查;回退重查的行里
     混入 __hash__ 即炸的毒 IP(真 _work_chunk 去重时触发),不再 patch
     私名。"""
@@ -429,3 +437,128 @@ def test_stream_pool_error_empty_message_falls_back_to_type_name(monkeypatch):
         events = _drain_stream(client, ips)
     assert events[-1]["type"] == "done"
     assert events[-1].get("error") == "RuntimeError"
+
+
+def test_stream_pool_window_bounds_outstanding_submits(monkeypatch):
+    """#1302 在途窗口:全程在飞片数 ≤ STREAM_WINDOW,且发完 K 片(row 事件
+    已 yield)才提交第 K+1 片。假池 + 计数器(不 patch 私名,从公开名
+    bp.get_pool 进;_drain_lookup 同款直接消费 _stream_lookup)。总片数 =
+    K+2,现状全量预提交下在飞 == 总片数且第 K+1 次 submit 时零行已发——
+    本用例在窗口化前的 master 上必红。"""
+    K = bp.STREAM_WINDOW
+    CHUNK = bp.CHUNK
+    n_chunks = K + 2
+    total = n_chunks * CHUNK
+
+    counter = {"rows": 0}   # 消费侧已收到的 row 事件数
+
+    class _WindowProbe:
+        """假池:submit 记 (future, ips) 与当时已发行数,不真执行;
+        resolve 由测试消费侧在收满一片后调用(链式驱动)。"""
+
+        def __init__(self):
+            self.outstanding = 0
+            self.max_outstanding = 0
+            self.rows_at_submit = []
+            self.futs = []   # [(future, ips)],提交序
+
+        def submit(self, fn, ips, allowed=None):
+            self.rows_at_submit.append(counter["rows"])
+            fut = Future()
+            self.futs.append((fut, list(ips)))
+            self.outstanding += 1
+            self.max_outstanding = max(self.max_outstanding, self.outstanding)
+            if len(self.futs) == 1:
+                # 引子:第一片立刻算完,链条才能转起来
+                fut.set_result([{"ip": ip} for ip in ips])
+            return fut
+
+        def resolve_next(self):
+            while self.futs and self.futs[0][0].done():
+                self.futs.pop(0)
+                self.outstanding -= 1
+            if self.futs:
+                fut, ips = self.futs.pop(0)
+                self.outstanding -= 1
+                fut.set_result([{"ip": ip} for ip in ips])
+
+    class _FakeExpansion:
+        def __init__(self, total, pairs):
+            self.total = total
+            self.invalid = 0
+            self.ipv6 = 0
+            self.recognized = 0
+            self._pairs = pairs
+
+        def __iter__(self):
+            return iter(self._pairs)
+
+    probe = _WindowProbe()
+    monkeypatch.setattr(bp, "get_pool", lambda: probe)
+    exp = _FakeExpansion(
+        total, [(i, "203.0.113.%d" % (i % 256)) for i in range(total)])
+
+    async def _run():
+        gen = stream_mod._stream_lookup(exp, None)
+        chunk_rows = {}
+        resolved = set()
+        events = []
+        async for e in gen:
+            evt = json.loads(e)
+            events.append(evt)
+            if evt["type"] == "row":
+                counter["rows"] += 1
+                ci = evt["idx"] // CHUNK
+                chunk_rows.setdefault(ci, []).append(evt["idx"])
+                if len(chunk_rows[ci]) == CHUNK and ci not in resolved:
+                    resolved.add(ci)
+                    probe.resolve_next()
+        return events
+
+    events = asyncio.run(_run())
+
+    assert probe.max_outstanding <= K
+    # 第 K+1 次 submit 前已有 row 事件发出(现状全量预提交下为 0 → 红)
+    assert probe.rows_at_submit[K] > 0
+    rows = [e for e in events if e["type"] == "row"]
+    assert len(rows) == total
+    assert sorted(r["idx"] for r in rows) == list(range(total))
+    assert events[-1]["type"] == "done"
+    assert "error" not in events[-1]
+
+
+def test_stream_pool_wait_fallback_with_unsubmitted_tail_idx_complete(monkeypatch):
+    """#1302 补:等待期崩池 + 迭代器还有未提交尾部(窗口化新增形态)——
+    未发的在飞片与未提交的尾部全部 inline 补查,2800 行(14 片)idx
+    0..2799 不重不漏;旧提交期退路已不存在,崩池统一走未发片补查。"""
+    import time
+    import threading
+    from ipdb import _registry
+    _registry.load_db()
+
+    class _BreakAfterFirstChunk:
+        def __init__(self):
+            self.count = 0
+        def submit(self, fn, *a, **kw):
+            self.count += 1
+            if self.count == 1:
+                fut = Future(); fut.set_result(fn(*a, **kw)); return fut
+            fut = Future()
+            def _break_after_delay():
+                time.sleep(0.05)
+                fut.set_exception(BrokenProcessPool("simulated worker death"))
+            threading.Thread(target=_break_after_delay, daemon=True).start()
+            return fut
+
+    from ipdb._cidr import expand_inputs
+    monkeypatch.setattr(bp, "get_pool", lambda: _BreakAfterFirstChunk())
+    ips = ["203.0.113.%d" % (i % 256) for i in range(2800)]  # 14 片 > 窗口 12
+    async def _run():
+        return [json.loads(e) async for e in
+                stream_mod._stream_lookup(expand_inputs(ips), None)]
+    events = asyncio.run(_run())
+    rows = [e for e in events if e["type"] == "row"]
+    assert len(rows) == 2800
+    assert sorted(r["idx"] for r in rows) == list(range(2800))
+    assert events[-1]["type"] == "done"
+    assert "error" not in events[-1]
