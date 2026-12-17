@@ -22,3 +22,17 @@ if (typeof window !== "undefined" && typeof window.matchMedia !== "function") {
     dispatchEvent: () => false,
   })) as unknown as typeof window.matchMedia;
 }
+
+// jsdom 不实现 EventSource(#1327 起 DbStatusBar 挂载即订阅任务 SSE 流,
+// 渲染它的既有组件测试会撞 ReferenceError)。缺省桩成哑流(不派发任何
+// 事件)= 本票之前所有用例看到的「无事件到达」行为,语义零漂移;要驱动
+// SSE 事件的用例(DbStatusBar.refresh.test.tsx)在自己文件里 mock
+// subscribeTasks 覆盖本桩。
+if (typeof globalThis.EventSource !== "function") {
+  globalThis.EventSource = class {
+    onmessage: unknown = null;
+    onopen: unknown = null;
+    onerror: unknown = null;
+    close(): void { /* 哑流无连接可关 */ }
+  } as unknown as typeof EventSource;
+}
