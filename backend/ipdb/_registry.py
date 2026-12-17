@@ -1127,7 +1127,13 @@ class Registry:
                         "rejected at the observation entry (#515); declare a "
                         "verdict or drop classification_type")
             native_types = item.get("_native_types") or {}
-            for akey in ASSET_SLOTS:            # schema-driven, was _ASSET_KEYS
+            # 按 sorted(ASSET_SLOTS) 迭代,不按集合序(#1316):frozenset
+            # 迭代序随 PYTHONHASHSEED 变,键插入序随进程漂 → attributes
+            # 键序跨进程不稳定,字节级对拍与 STIX 导出假红(事实包
+            # docs/reports/2026-12-18-1316-drift/facts-1316.md,实测
+            # 4310 行 889 行漂、全在 attributes 键序)。与工单 1062 给
+            # 源列表排序是同一先例:键序固定,值不变。
+            for akey in sorted(ASSET_SLOTS):
                 if akey in item:
                     stmt = AssetStatement(
                         source=source.name, value=item[akey],
