@@ -46,7 +46,9 @@ logger = logging.getLogger(__name__)
 # 起判据与退避收口在 _sources/_retry(与 _http_get、otx._fetch 一套);
 # 本循环本体仍留在这层——#491 的桩点(_sleep_backoff 别名)与日志
 # 格式(含源名、脱敏 URL)不变。受益源仍只有走默认下载的 5 个
-# (bruteforce/metowolf_iplist/mirage_feed/reportedip/tweetfeed)。
+# (bruteforce/metowolf_iplist/mirage_feed/reportedip/tweetfeed);
+# 自 #1164 起它们的下载多一道内容守卫(可覆写 validate_content,
+# 缺省拒空白体与 HTML 错误页),五个源各覆写了形状校验。
 _DOWNLOAD_RETRIES = 3
 
 # 旧名 _sleep_backoff / _is_retryable 现为 _sources._retry 共享件的别名
@@ -78,6 +80,18 @@ class Source(SourceBase):
         message but moved pre-replace into ``download_file``'s ``validate``
         hook, so a blank response leaves the previous file byte-identical.
 
+        #1164(2026-12-17):a content guard runs pre-replace via the same
+        ``validate`` hook. ``Source.validate_content`` (overridable) returns
+        None to accept or a reason string to reject; the default rejects
+        blank bodies (message and behavior unchanged from the old
+        ``_reject_blank``) and HTML error pages (leading-whitespace-trimmed
+        body starting with ``<!doctype html`` or ``<html``, case
+        insensitive). A rejection raises RuntimeError without replacing the
+        previous file. The five default-download sources each override it
+        with a record-shape check (defense-in-depth assumption: an upstream
+        failure is assumed to answer 200 + an error body; not verified
+        online, ticket #1164).
+
         Network-class failures (see ``_sources._retry.is_retryable``) retry
         up to ``_DOWNLOAD_RETRIES`` attempts with 2s/4s backoff via the
         shared retry module (#497 merged the formerly separate
@@ -88,20 +102,30 @@ class Source(SourceBase):
         """
         self._data_dir.mkdir(parents=True, exist_ok=True)
 
-        def _reject_blank(scratch: Path) -> None:
-            # 空体守卫(#491):download_file 直接原子落 self._path,空白
-            # 检查挪进落盘前 validate 口子——拒绝时 scratch 被 download_file
-            # 清掉、旧文件字节不动,无需下载前快照/失败还原。文案与旧实现
-            # 一字不差。
-            if not scratch.read_bytes().strip():
-                raise RuntimeError(f"Empty response from {redact_url(self.url)}")
+        def _reject_bad_content(scratch: Path) -> None:
+            # 内容守卫(#491 空体守卫并入,#1164 扩到可覆写校验):
+            # download_file 直接原子落 self._path,校验挪进落盘前 validate
+            # 口子——拒绝时 scratch 被 download_file 清掉、旧文件字节不动,
+            # 无需下载前快照/失败还原。空白体的文案与旧实现一字不差。
+            raw = scratch.read_bytes()
+            text = raw.decode("utf-8", errors="replace")
+            reason = self.validate_content(text)
+            if reason is None:
+                return
+            # 拒收日志一行带源名、字节数、理由、正文前 80 字符(repr 转义,
+            # 错误页里可能混不可打印字节)。RuntimeError 不在重试判据里,
+            # 同一次下载只记一行。
+            logger.warning(
+                "content guard rejected download for %s (%d bytes): %s — "
+                "body head: %.80r", self.name, len(raw), reason, text[:80])
+            raise RuntimeError(f"{reason} from {redact_url(self.url)}")
 
         for attempt in range(1, _DOWNLOAD_RETRIES + 1):
             try:
                 download_file(
                     self.url, self._path, token=token, timeout=120,
                     headers={"User-Agent": DEFAULT_USER_AGENT},
-                    validate=_reject_blank)
+                    validate=_reject_bad_content)
                 return
             except CancelledError:
                 raise          # 取消不重试,原样上抛(#491 §2)
@@ -115,6 +139,24 @@ class Source(SourceBase):
                     attempt, _DOWNLOAD_RETRIES, self.name, redact_url(self.url),
                     delay, type(e).__name__, e)
                 _sleep_backoff(delay)
+
+    def validate_content(self, text: str) -> str | None:
+        """Content guard for the default download (#1164): None = accept,
+        str = rejection reason (surfaces as ``f"{reason} from <redacted
+        url>"`` — keep the blank-body reason "Empty response" so the old
+        message stays byte-identical). The default rejects blank bodies
+        (merged from the former inline ``_reject_blank``) and HTML error
+        pages (leading whitespace trimmed, then ``<!doctype html`` or
+        ``<html`` prefix, case-insensitive). Override for a per-source
+        record-shape check and call ``super()`` first — the base reasons
+        still apply. Defensive assumption (#1164): an upstream failure is
+        assumed to answer 200 + an error body; not verified online."""
+        if not text.strip():
+            return "Empty response"
+        head = text.lstrip()[:1024].lower()
+        if head.startswith("<!doctype html") or head.startswith("<html"):
+            return "HTML error page"
+        return None
 
     def harvest(self) -> Iterator[tuple[str, Evidence]]:
         """Parse → yield (cidr_str, Evidence). Override in every concrete source."""

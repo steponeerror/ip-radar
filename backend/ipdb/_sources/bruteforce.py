@@ -42,6 +42,23 @@ class BruteforceSource(Source):
     # (704-pr3bprime/work-log-impl.md 对拍表)。
     rebuild_write_mode = "batched"
 
+    def validate_content(self, text: str) -> str | None:
+        """#1164 形状守卫:至少一行是「合法 IPv4(# 后任意)」——与本类
+        harvest() 的行口径一致,只扫一遍、认出首条即过,不重跑解析。"""
+        reason = super().validate_content(text)
+        if reason is not None:
+            return reason
+        for line in text.splitlines():
+            s = line.strip()
+            if not s or s.startswith("#"):
+                continue
+            try:
+                ipaddress.IPv4Address(s.partition("#")[0].strip())
+            except ValueError:
+                continue
+            return None
+        return "no record-shaped line"
+
     def harvest(self):
         with open(self._path, "r", encoding="utf-8") as f:
             for line in f:

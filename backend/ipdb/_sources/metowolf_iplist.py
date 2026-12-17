@@ -25,6 +25,25 @@ class MetowolfIplistSource(Source):
     provenance_tier = "C"              # derived/aggregated, not publisher-self
     single_evidence = True             # one evidence per CIDR, each yielded once
     infra_noise_filter = False         # 良性源用不上;显式声明是 #531 契约(基类默认已翻 True)
+    def validate_content(self, text: str) -> str | None:
+        """#1164 形状守卫:至少一行是可解析的网络(CIDR 或裸地址,
+        strict=False,与 harvest() 同口径);认出首条即过。"""
+        import ipaddress as _ipa
+        reason = super().validate_content(text)
+        if reason is not None:
+            return reason
+        for line in text.splitlines():
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+            try:
+                _ipa.ip_network(line, strict=False)
+            except (ValueError, _ipa.AddressValueError,
+                    _ipa.NetmaskValueError):
+                continue
+            return None
+        return "no record-shaped line"
+
     def harvest(self) -> Iterator[tuple[str, Evidence]]:
         import ipaddress as _ipa
         with open(self._path, "r", encoding="utf-8", errors="ignore") as f:
