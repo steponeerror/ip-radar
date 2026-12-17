@@ -117,10 +117,8 @@ describe("ObservableDetailPanel relations wiring (#1103 R4)", () => {
         (c) => String(c[0]) === `/api/lookup/related?q=${encodeURIComponent(hashRow.key)}`,
       )).toBe(true),
     );
-    // 有这类数据但没有一条指向它——空态明说「这不等于它没有」
-    expect(await screen.findByText(
-      "Data exists for this relation, but nothing points here — that does not mean none exists.",
-    )).toBeInTheDocument();
+    // 空态行内文案(#1246):统一「No related data found」
+    expect(await screen.findByText("No related data found")).toBeInTheDocument();
     expect(screen.getByText("Relations").closest("section")!.className).toContain("from-(--kind-hash)");
   });
 });
