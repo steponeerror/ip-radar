@@ -37,6 +37,27 @@ test("parseFindings:坏行形状/n_fail 计数不符 → ok:false(出口不动�
   assert.match(r.reason, /n_fail=2≠finding 回算 1/);
 });
 
+// #1258 评审收尾(P1):归因对象新形状三钉——对象分支改坏不能全绿。
+test("parseFindings:归因对象 accusers {source,first_seen,ref} 合法,投影照常 ok", () => {
+  const row = { ...goodRow(), accusers: [{ source: "otx_subscribed", first_seen: "2026-12-14", ref: "p1" }] };
+  const r = parseFindings({ results: [row], n_fail: 1 });
+  assert.equal(r.ok, true);
+  assert.deepEqual(r.findings[0].accusers, [{ source: "otx_subscribed", first_seen: "2026-12-14", ref: "p1" }]);
+});
+
+test("findingIssueDraft:归因对象出海为 source[first_seen=…; ref=…] 尾注", () => {
+  const row = { ...goodRow(), accusers: [{ source: "otx_subscribed", first_seen: "2026-12-14", ref: "p1" }] };
+  const d = findingIssueDraft({ roundId: "2026-06-01-0400-health", findings: [row], nTotal: 33 });
+  assert.match(d.body, /otx_subscribed\[first_seen=2026-12-14; ref=p1\]/);
+});
+
+test("parseFindings:ref 非字符串(数字)→ 形状非法整行拒", () => {
+  const row = { ...goodRow(), accusers: [{ source: "x", ref: 1 }] };
+  const r = parseFindings({ results: [row], n_fail: 1 });
+  assert.equal(r.ok, false);
+  assert.match(r.reason, /形状非法/);
+});
+
 // ② 两稿字段(纯函数直钉)
 test("findingIssueDraft:标题/needs-triage 标签/锚期望对照/证据指针四件齐", () => {
   const f = goodRow();

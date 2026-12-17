@@ -78,6 +78,36 @@ def run_anchors(lookup_fn) -> list[dict]:
     return failures
 
 
+def _accuser_entries(res: dict) -> list[dict]:
+    """指控证人归因明细(#1258):每项 {source, first_seen, ref}。
+
+    此前 accusers 只存源名,otx_subscribed 这类滚动订阅流的 pulse 翻页
+    即逝,事后人裁无法回放「哪个 pulse 指控的」(#1221 实例)。ref 取
+    detail.extra 里的条目标识(闭集:otx_subscribed 的 pulse 名
+    /threatfox 的 ioc id/ransomware_live 的 indicator stix id),拿不到
+    就 None 不猜(无证据即无话)。同一 source 多条 detail 归因不同时
+    各留一项(去重键=(source, first_seen, ref),宁少算:逐字段重复
+    记录不双计);first_seen/extra 缺席=null(旧载荷形状纯增量)。
+    排序键防 None/str 混排 TypeError。"""
+    entries = set()
+    for ca in (res.get("classifications") or {}).values():
+        for d in (ca.get("details") or []):
+            if not (is_accusation(d) and d.get("source")):
+                continue
+            extra = d.get("extra") or {}
+            ref = next((extra[k] for k in _ACCUSER_REF_KEYS
+                        if extra.get(k)), None)
+            entries.add((d["source"], d.get("first_seen"), ref))
+    return [{"source": s, "first_seen": f, "ref": r}
+            for s, f, r in sorted(entries, key=lambda t: tuple(
+                x or "" for x in t))]
+
+
+# ref 候选键闭集(#1258):各源在 extra 里写过的条目标识(grep 过
+# backend/ipdb/_sources,2026-12-17);不在闭集的键不猜。
+_ACCUSER_REF_KEYS = ("pulse", "threatfox_ioc", "indicator_stix_id")
+
+
 def anchor_sweep(lookup_fn) -> dict:
     """逐锚详查求值核(ops 轮 ANCHOR-SWEEP 步,#182)。
 
@@ -89,6 +119,8 @@ def anchor_sweep(lookup_fn) -> dict:
     同源,anchors 字段即 ANCHORS 全集投影(门以此验穷尽性,不另设真源)。
     accusers = 指控章证人去重(_ACCUSING 单一口径;票据判例面:
     8.8.8.8=[myip_ms] 单源、114DNS=[cps,ziyadnz] 假印证)。
+    逐项形状(#1258):{source, first_seen, ref} 归因对象——first_seen/ref
+    取不到就 null 不猜;旧轮工件仍是纯源名字符串,ops 两面都收。
     conflict(#188,2026-10-24):该锚任一分类组 verdict_conflict=True
     (良性断言×指控同场,benign②)。留痕不持门——finding 出口带标记
     人裁(宁少算:良性断言是判断面输入,不自动压制指控,锚仍
@@ -99,10 +131,7 @@ def anchor_sweep(lookup_fn) -> dict:
         res = lookup_fn(ip)
         why = _check(res, expect)
         threat = res.get("threat") or {}
-        accusers = sorted({d["source"]
-                           for ca in (res.get("classifications") or {}).values()
-                           for d in (ca.get("details") or [])
-                           if is_accusation(d) and d.get("source")})
+        accusers = _accuser_entries(res)
         conflict = any(ca.get("verdict_conflict")
                        for ca in (res.get("classifications") or {}).values())
         results.append({"ip": ip, "expect": expect, "ok": why is None,
