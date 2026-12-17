@@ -108,9 +108,11 @@ test("凭证预检跳过(旧 ops-cron 409 判例直跑形):auth.json 缺位 → 
     assert.match(r.out, /ops-cron-v2: 触发 v2 生产健康轮/);
     assert.match(r.out, /生产 auth\.json 未物化,本轮跳过,下窗自愈/);
     assert.ok(!fs.existsSync(r.nodeEnvFile), "跳过=不到 node 面");
-    // #1187 起 docker 恰两次:先 logs --since 24h 计数流内 internal 事件,再 exec 轮
     // #1187 起 docker 恰两次;#994 起恰三次:logs 计数 + exec PSL 检查 + exec 轮
     assert.equal(r.dockerCalls().length, 3, "docker 恰三次(logs 计数 + exec PSL 检查 + exec 轮,#994)");
+    // #994 PSL 检查的内层脚本整段被替身换掉,这里钉它的原文:只读一条(cd + 脚本本体,
+    // 不带任何参数);多出写文件/换表参数即红。
+    assert.match(r.dockerLog(), /exec \S+ sh -c \n  APP=\S+\n  cd "\$APP" && python3 scripts\/psl_update_check\.py\n\nexec \S+ /, "PSL 检查 exec 内层固定只读一条");
     assert.match(r.out, /近 24h 流内 internal 事件 0 条/);
     // #994 PSL 检查步骤:输出进轮日志,失败只报不拦轮
     assert.match(r.out, /PSL 更新检查\(#994 只报\)/);
