@@ -15,7 +15,7 @@
   exit 0 且 CHANGELOG 一字未动;
 - 「MERGE_HEAD 守卫把结构闸限制在合并进行中(#1282 P2-4)」红在
   test_non_merge_commit_dup_section_guard_blocks_gate:守卫两行被删时,
-  普通提交的重复小节会撞上结构闸 exit 1,提交被指,必红;
+  普通提交的重复小节会撞上结构闸 exit 1,提交被挡下,必红;
 - 「合并进行中无标记也过结构闸(#1276)」红在
   test_merge_in_progress_no_markers_gate_blocks:无标记早退改回 exit 0 时
   必红(提交会成,rc 0)。
@@ -193,7 +193,7 @@ def test_merge_in_progress_no_markers_gate_blocks(tmp_path: pathlib.Path) -> Non
 def test_non_merge_commit_dup_section_guard_blocks_gate(tmp_path: pathlib.Path) -> None:
     # #1282 评审 P2-4:普通提交(MERGE_HEAD 不在)+ CHANGELOG 带重复小节
     # (结构闸必红)也必须 exit 0——MERGE_HEAD 守卫把结构闸限制在合并进行中。
-    # 守卫那两行被删时,钩子会过闸并 exit 1 指下提交,本用例红。
+    # 守卫那两行被删时,钩子会过闸并 exit 1 挡下提交,本用例红。
     repo = _make_repo(tmp_path / "pi-ip-lookup-tool")
     cl = repo / "doc" / "CHANGELOG.md"
     cl.write_text(
