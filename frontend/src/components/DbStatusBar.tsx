@@ -1,6 +1,18 @@
-import { useCallback, useEffect, useState } from "react";
-import { getDbStatus, type DbStatus } from "../api";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { getDbStatus, subscribeTasks, type DbStatus, type TaskEvent } from "../api";
+import { isTaskTerminal } from "../tasks/progress";
 import { useI18n } from "../i18n";
+
+// #1327:底栏挂载后要跟着刷新 —— ①任务完成(SSE 终态事件)触发一次重拉,
+// 与 SourcesPage 的 doneCount 防抖同一交互(同一事件流、去抖 500ms 合并
+// 连发);②5 分钟兜底定时,页面隐藏时跳过、回可见立刻拉一次。重拉失败
+// 保留上一次数据、不打错误横幅(底栏是辅助信息),连续 3 次失败才追加
+// 「状态不可用」小标(复用既有词条 dbStatus.statusUnavailable)。首次拉取
+// 失败仍走原红条语义。/api/events 是超管门,匿名访客的订阅经 onerror 的
+// adminMe 探测判死并自行关流,退化为仅定时刷新(预期行为,非新造)。
+const REFRESH_INTERVAL_MS = 5 * 60 * 1000;
+const DONE_DEBOUNCE_MS = 500;
+const FAIL_STREAK_LIMIT = 3;
 
 // Task 9:公开底栏只读化(管理面收敛 /admin,spec §9)。计数/警告/过期来自
 // 公开的 GET /api/db-status;原 Update/Retry 按钮与活动任务面板
@@ -11,14 +23,74 @@ export function DbStatusBar() {
   const { t } = useI18n();
   const [status, setStatus] = useState<DbStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // 重拉失败计数(ref 非状态:成功清零;满限置小标)。已有数据时的失败
+  // 不清 status/error —— 旧数据继续展示。
+  const failStreakRef = useRef(0);
+  const [refreshUnknown, setRefreshUnknown] = useState(false);
+  const hasStatusRef = useRef(false);
+  const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const load = useCallback(() => {
     getDbStatus()
-      .then((s) => { setStatus(s); setError(null); })
-      .catch((e) => setError(e instanceof Error ? e.message : t("dbStatus.statusUnavailable")));
+      .then((s) => {
+        hasStatusRef.current = true;
+        failStreakRef.current = 0;
+        setRefreshUnknown(false);
+        setStatus(s);
+        setError(null);
+      })
+      .catch((e) => {
+        if (!hasStatusRef.current) {
+          setError(e instanceof Error ? e.message : t("dbStatus.statusUnavailable"));
+          return;
+        }
+        failStreakRef.current += 1;
+        if (failStreakRef.current >= FAIL_STREAK_LIMIT) setRefreshUnknown(true);
+      });
   }, [t]);
 
   useEffect(() => { load(); }, [load]);
+
+  // 任务完成事件(SSE 终态)到 → 去抖 500ms 重拉一次;连续完成的任务
+  // 合并成一次拉取。终态判定复用 isTaskTerminal(SourcesPage 同源)。
+  useEffect(() => {
+    const onEvent = (e: TaskEvent) => {
+      const terminal = (e.type === "task" && e.task != null && isTaskTerminal(e.task))
+        || e.type === "done";
+      if (!terminal) return;
+      if (debounceRef.current !== null) clearTimeout(debounceRef.current);
+      debounceRef.current = setTimeout(() => {
+        debounceRef.current = null;
+        load();
+      }, DONE_DEBOUNCE_MS);
+    };
+    const unsub = subscribeTasks(onEvent);
+    return () => {
+      unsub();
+      if (debounceRef.current !== null) {
+        clearTimeout(debounceRef.current);
+        debounceRef.current = null;
+      }
+    };
+  }, [load]);
+
+  // 兜底定时:每 5 分钟拉一次;页面隐藏时跳过,visibilitychange 回到
+  // 可见立刻拉一次。两个监听都在卸载时清干净。
+  useEffect(() => {
+    const tick = () => {
+      if (document.visibilityState === "visible") load();
+    };
+    const id = setInterval(tick, REFRESH_INTERVAL_MS);
+    document.addEventListener("visibilitychange", tick);
+    return () => {
+      clearInterval(id);
+      document.removeEventListener("visibilitychange", tick);
+    };
+  }, [load]);
+
+  const unknownBadge = refreshUnknown ? (
+    <span className="text-muted-foreground/70">· {t("dbStatus.statusUnavailable")}</span>
+  ) : null;
 
   if (!status && !error) return null;
 
@@ -54,6 +126,7 @@ export function DbStatusBar() {
           <div className="flex items-center gap-3">
             <span className="inline-flex h-2 w-2 rounded-full bg-amber-500" />
             <span>{status.warnings!.join("; ")}</span>
+            {unknownBadge}
             <span className="text-muted-foreground/70">|</span>
             <span className="text-muted-foreground">
               {t("dbStatus.records", { n: status.total_records.toLocaleString() })}
@@ -122,6 +195,7 @@ export function DbStatusBar() {
             <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-500" />
           </span>
           <span>{t("dbStatus.records", { n: status.total_records.toLocaleString() })}</span>
+          {unknownBadge}
           <span className="text-muted-foreground/70">|</span>
           <span className="text-muted-foreground tabular-nums">
             {status.scalar_records.toLocaleString()} {t("dbStatus.scalar")}
