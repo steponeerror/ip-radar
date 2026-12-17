@@ -13,7 +13,7 @@ hook_name="$1"
 repo_hooks="$(cd "$(dirname "$0")/.." && pwd)/.githooks"
 
 if [ -z "$hook_name" ]; then
-  set -- post-merge  # 缺省只装 post-merge;要装别的再加参数
+  set -- post-merge pre-commit  # 缺省两个都装(#1263);要装别的再加参数
 fi
 
 for h in "$@"; do

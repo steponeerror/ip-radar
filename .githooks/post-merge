@@ -1,11 +1,16 @@
 #!/bin/sh
-# post-merge — CHANGELOG 冲突自动解 + 结构闸(#1207,2026-12-17)。
+# post-merge — CHANGELOG 冲突自动解 + 结构闸(#1207,2026-12-17;#1263 改口径)。
 #
 # 背景:12-16 合并波里每张 PR 合并后都要手工 `git checkout --conflict=merge
 # doc/CHANGELOG.md` + 跑 resolve_changelog_conflict.py(#1195/#1200 两次落错段)。
 # 本钩子把这件事自动化:合并进本仓后,若 doc/CHANGELOG.md 带冲突标记就
 # 自动解 + 过结构闸,过了就把解好的文件 amend 进合并提交;解不了/闸红则
 # 打印退出码 3 与指引,不自动提交(人裁终局)。
+#
+# **本钩子只管「标记在某一侧提交里、自动合并带进来」这一种情况**(#1263,
+# 2026-12-17 真机验证,git 2.43):post-merge 只在合并自动提交完成时跑;
+# 冲突后手工 git add + git commit 完成的那次合并提交不跑 post-merge,
+# 那条路由 .githooks/pre-commit 管(缺省一起装)。
 #
 # **git 不传播 post-merge 的退出码**——`git merge` / `git pull` 照样返回 0。
 # 「退出码 3」只是给屏幕前的人看的;自动化合并(脚本、CI 机器)之后必须
