@@ -314,8 +314,10 @@ test("shortlist.md 形状(#562 步 2):搜索框定/假设驱动/site: 算符/停
   assert.ok(p.includes("代码常量"), "边界铁律:判据在代码不在 prompt");
 });
 
-// #1135:quote 段两条纪律句(markdown 记号原样照抄/禁拼接)。#1129 七轮门败全是
-// 改写族(markdown 剥离 5 + 拼接 2),提示词是直接对症修法;变异验收:删任一句即红。
+// #1135:quote 段两条纪律句(markdown 记号原样照抄/禁拼接)。#1129 工单口径:12-06 起
+// 10 轮里 6 轮门败,全是改写族;提示词是直接对症修法;变异验收:删任一句即红。
+// #1129 评审批 P2-2:四条规则里新增的 ①④ 与「禁翻译」也钉住。
+// #1298:两份提示词(shortlist.md + shortlist-bench.md)都钉同一组纪律句。
 test("quote 段纪律句(#1135,#1298):两份提示词(shortlist.md + shortlist-bench.md)都钉 markdown 记号原样照抄 + 一条 quote 只摘同一处连续文本", () => {
   for (const label of [["shortlist.md", PROD_PROMPT], ["shortlist-bench.md", shortlistBenchPromptPath()]]) {
     const [name, file] = label;
@@ -325,7 +327,9 @@ test("quote 段纪律句(#1135,#1298):两份提示词(shortlist.md + shortlist-b
     assert.ok(q.includes("不许洗干净再引"), `${name}: 「洗干净再引」禁令明写`);
     assert.ok(q.includes("同一处的连续文本"), `${name}: 一条 quote 只摘同一处连续文本(纪律句二)`);
     assert.ok(q.includes("禁止把两处文本拼在一起"), `${name}: 拼接禁令明写`);
-    assert.ok(q.includes("禁改写禁拼接禁翻译"), `${name}: 禁翻译禁令明写(#1298)`);
+    assert.ok(q.includes("逐字节连续的子串"), `${name}: 规则 ① 逐字节连续子串在场(#1129)`);
+    assert.ok(q.includes("拿不准就缩短"), `${name}: 规则 ④ 拿不准就缩短在场(#1129)`);
+    assert.ok(q.includes("禁翻译"), `${name}: 禁翻译禁令在场(#1129 评审批 P2-1:改写时掉的)`);
   }
 });
 

@@ -49,7 +49,18 @@ jobs:
           set +e
           # --disable-pip 要求 hashed 需求文件或 --no-deps(2.10.1 --help 实测;
           # constraints.txt 无 hash,故带 --no-deps:逐行按 == 查公告,不做依赖解析)
-          pip-audit --disable-pip --no-deps -r backend/constraints.txt > "$RUNNER_TEMP/pip-audit.txt" 2>&1
+          # orjson 三条豁免(#1286,事实包 docs/reports/2026-12-16-1114-deps-audit/facts-1114.md):
+          # PYSEC-2026-4405 / PYSEC-2026-4403 / PYSEC-2026-4406。上游无修复版
+          # (PyPI 最新 3.13.0 仍在三条公告的 last_affected 区间;Trail of Bits
+          # 2026-12-10 博文「There is no patched upstream release of orjson」),
+          # 升版修不了,故豁免。到期条件 = 上游出修复版(公告 last_affected 不再含
+          # 现役版)即撤销豁免;本 workflow 对这三条直接 exit 0、不会发信号,复查靠每月
+          # 依赖体检(#1114 系列)人工过一遍到期条件。迁移调研见 #1286。
+          pip-audit --disable-pip --no-deps \
+            --ignore-vuln PYSEC-2026-4405 \
+            --ignore-vuln PYSEC-2026-4403 \
+            --ignore-vuln PYSEC-2026-4406 \
+            -r backend/constraints.txt > "$RUNNER_TEMP/pip-audit.txt" 2>&1
           echo "$?" > "$RUNNER_TEMP/pip-audit.status"
           set -e
           exit 0

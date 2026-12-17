@@ -19,15 +19,21 @@ r"""check_lineno_refs.py — 文档/注释行号引用门(correct 技能第三�
   ② 不带文件名的裸行号:BARE_RE。`:NNN`、`:NNN-NNN`、`:NNN-:NNN` 收
      (118f65c3e 就是 `:106-:109` 写法);`:NNN/:NNN` 也收(f37aaede0 写法)。
      `行 NNN`、`LNNN` 不收——盘点 141 处抽样误报率 ~100%(facts 包 §2)。
-- 语义:基线外引用(基线没有的引用串,或同文件内出现次数超出基线次数;
-  引用挪到另一个文件也算新增——基线按文件嵌套,新文件里就是新键)
-  **一律红**,不论目标行好坏;豁免 = 同一行带「行号引用豁免」标记
-  (md 用 <!-- … -->、py 用 #、js/ts 用 //,字段:理由 · 到期 YYYY-MM-DD ·
-  批准 人)。缺任一字段红;到期日早于当天红,提示重新核对。门只查字段在
-  不在与日期,批没批准靠评审。
+- 语义:基线外引用(基线没有的引用串,或非豁免出现次数超出基线的
+  「可红名额」;引用挪到另一个文件也算新增——基线按文件嵌套,新文件
+  里就是新键)**一律红**,不论目标行好坏;豁免 = 同一行带「行号引用豁免」
+  标记(md 用 <!-- … -->、py 用 #、js/ts 用 //,字段:理由 · 到期
+  YYYY-MM-DD · 批准 人)。缺任一字段红;到期日早于当天红,提示重新核对。
+  坏标记(缺字段/过期/日期解析不了)的出现处——含基线内的——直接红,
+  不参与名额切片(#1297:否则基线内的到期标记不报,与「到期日早于当天红」
+  矛盾)。门只查字段在与日期,批没批准靠评审。
 - 基线 scripts/check_lineno_refs_baseline.json 第二版(scope=2):按引用所在
   文件嵌套 {文件: {引用串: 出现次数}},键从裸文件名升级成仓内相对路径
-  (计划 §2 第 5 步 / 1251-5 同名文件撞键)。--base-ref 腿:头上 (文件,引用)
+  (计划 §2 第 5 步 / 1251-5 同名文件撞键)。可选顶层 "exempt" 字段:
+  {文件: {引用串: 带合规标记的出现处数}},缺省按 0 算,老基线照读;
+  「可红名额」= 基线总次数 − 基线豁免数,否则基线计数含带标记出现处
+  会把名额虚高、漏红新增(#1297,#1287 修批评审 P2-A)。空 exempt 不写盘,
+  现有无标记基线字节不变。--base-ref 腿:头上 (文件,引用)
   键集合是远端基线的子集且每个键次数不大于远端;两边 scope 不同就跳过子集
   比对并打一行说明(只在第一版升第二版那一次出现)。
 - 目标校验(叠加在「新增一律红」上,给红行更具体的修法提示):越界、空行红;
@@ -216,6 +222,12 @@ def collect_refs(root: Path | None = None) -> dict[str, dict[str, list[str]]]:
     return out
 
 
+def _line_at(at: str) -> str:
+    """出现位置「文件:行」→ 该行原文。"""
+    p, n = at.rsplit(":", 1)
+    return (REPO / p).read_text(encoding="utf-8").splitlines()[int(n) - 1]
+
+
 def _repo_top_dirs() -> set[str]:
     return {p.name for p in REPO.iterdir()
             if p.is_dir() and not p.name.startswith(".") and p.name != "docs"}
@@ -327,13 +339,24 @@ def _norm_baseline(raw: dict) -> dict[str, dict[str, int]]:
     return {"": {r: int(n) for r, n in refs.items()}}
 
 
-def load_baseline(path: Path | None = None) -> tuple[dict[str, dict[str, int]], int]:
-    """返回 (嵌套基线, scope)。文件不存在 → ({}, 0)。"""
+def _norm_exempt(raw: dict) -> dict[str, dict[str, int]]:
+    """基线可选 exempt 字段归一:{文件: {引用串: 合规标记出现处数}}。
+    老基线没有该字段或格式坏 → {}(#1297:缺省按 0 算,基线照读)。"""
+    ex = raw.get("exempt", {})
+    if not isinstance(ex, dict):
+        return {}
+    return {f: {r: int(n) for r, n in refs.items()}
+            for f, refs in ex.items() if isinstance(refs, dict)}
+
+
+def load_baseline(path: Path | None = None) -> tuple[
+        dict[str, dict[str, int]], int, dict[str, dict[str, int]]]:
+    """返回 (嵌套基线, scope, 基线豁免数)。文件不存在 → ({}, 0, {})。"""
     p = path or BASELINE
     if not p.exists():
-        return {}, 0
+        return {}, 0, {}
     raw = json.loads(p.read_text(encoding="utf-8"))
-    return _norm_baseline(raw), int(raw.get("scope", 1))
+    return _norm_baseline(raw), int(raw.get("scope", 1)), _norm_exempt(raw)
 
 
 def _git_show_base(ref: str) -> tuple[dict[str, dict[str, int]] | None, int, str]:
@@ -346,9 +369,10 @@ def _git_show_base(ref: str) -> tuple[dict[str, dict[str, int]] | None, int, str
             ["git", "-C", str(REPO), "show", f"{ref}:{rel}"],
             capture_output=True, text=True, timeout=30, check=True)
         raw = json.loads(out.stdout)
-        return _norm_baseline(raw), int(raw.get("scope", 1)), ""
+        return _norm_baseline(raw), int(raw.get("scope", 1)), "", _norm_exempt(raw)
     except (subprocess.SubprocessError, json.JSONDecodeError, KeyError, OSError) as e:
-        return None, 0, f"取不到 {ref} 的基线文件({e}),跳过「基线只减不增」比对"
+        return None, 0, (f"取不到 {ref} 的基线文件({e}),"
+                         "跳过「基线只减不增」比对"), {}
 
 
 def check_base_subset(current: dict[str, dict[str, int]], ref: str,
@@ -393,11 +417,21 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.update_baseline:
         refs = collect_refs()
+        # 顺路记下每条引用里带合规标记的出现处数(#1297):空了不写,
+        # 无标记基线保持字节不变
+        exempt_counts: dict[str, dict[str, int]] = {}
+        for f, per in refs.items():
+            for r, ats in per.items():
+                k = sum(1 for at in ats if _check_exempt(_line_at(at)) == "")
+                if k:
+                    exempt_counts.setdefault(f, {})[r] = k
         payload = {
             "scope": BASELINE_SCOPE,
             "files": {f: {r: len(ats) for r, ats in sorted(per.items())}
                       for f, per in sorted(refs.items())},
         }
+        if exempt_counts:
+            payload["exempt"] = exempt_counts
         BASELINE.write_text(
             json.dumps(payload, ensure_ascii=False, indent=1, sort_keys=True) + "\n",
             encoding="utf-8")
@@ -406,13 +440,13 @@ def main(argv: list[str] | None = None) -> int:
               f"{total} refs in {len(refs)} files -> {BASELINE.name}")
         return 0
 
-    baseline, scope = load_baseline()
+    baseline, scope, base_exempt = load_baseline()
     refs = collect_refs()
     flat_refs = {r: ats for per in refs.values() for r, ats in per.items()}
     notes: list[str] = []
     problems: list[str] = []
     if args.base_ref:
-        base, base_scope, note = _git_show_base(args.base_ref)
+        base, base_scope, note, _base_exempt = _git_show_base(args.base_ref)
         if note:
             notes.append(note)
         elif base is not None and base_scope != BASELINE_SCOPE:
@@ -424,27 +458,35 @@ def main(argv: list[str] | None = None) -> int:
                 "跳过「基线只减不增」比对(合并后 master 换成第二版即恢复比对)")
         else:
             problems.extend(check_base_subset(baseline, args.base_ref, base))
-    # 基线外 = 基线没有的 (文件,引用串),或非豁免出现次数超出基线次数。
-    # 先剔掉带合规豁免标记的出现处再按基线次数切片(#1287 评审 P1-1:否则
-    # 新增带标记的出现处排在存量上方时,位置切片会切到存量行,红错行);
-    # 豁免但目标可疑(越界/空行等)的进 notes 打说明行(评审 P2-5)。
-    def _line_at(at: str) -> str:
-        p, n = at.rsplit(":", 1)
-        return (REPO / p).read_text(encoding="utf-8").splitlines()[int(n) - 1]
-
+    # 基线外 = 基线没有的 (文件,引用串),或非豁免出现次数超出「可红名额」。
+    # 出现处三分类(#1297):合规豁免剔出切片(否则新增带标记的出现处排在
+    # 存量上方时,位置切片会切到存量行,红错行,#1287 评审 P1-1);坏标记
+    # (缺字段/过期/日期坏)直接红不占名额;其余按名额切片。豁免但目标可疑
+    # (越界/空行等)的进 notes 打说明行(评审 P2-5)。
     new_refs: dict[str, dict[str, list[str]]] = {}
     for f, per in refs.items():
         f_base = baseline.get(f, {})
         for r, ats in per.items():
-            live, exempt = [], []
+            live, exempt, broken = [], [], []
             for at in ats:
-                (exempt if _check_exempt(_line_at(at)) == "" else live).append(at)
+                why = _check_exempt(_line_at(at))
+                if why == "":
+                    exempt.append(at)
+                elif why:
+                    broken.append((at, why))
+                else:
+                    live.append(at)
             for at in exempt:
                 d = _ref_detail(r, f)
                 if d:
                     notes.append(f"{at}: 豁免但 {d}(引用 {r})"
                                  "——核对目标是否还成立")
-            extra = live[f_base.get(r, 0):]
+            for at, why in broken:
+                problems.append(f"{at}: {why}(引用 {r})")
+            # 可红名额 = 基线总次数 − 基线里带合规标记的出现处数(#1297,
+            # #1287 评审 P2-A:基线计数含标记出现处会让名额虚高、漏红新增)
+            allowance = f_base.get(r, 0) - base_exempt.get(f, {}).get(r, 0)
+            extra = live[max(allowance, 0):]
             if extra:
                 new_refs.setdefault(f, {})[r] = extra
     problems.extend(check_new_refs(new_refs))

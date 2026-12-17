@@ -517,3 +517,54 @@ def test_py_scan_syntaxerror_is_swallowed(gate, monkeypatch):
     assert run("--update-baseline") == 0
     saved = json.loads(mod.BASELINE.read_text(encoding="utf-8"))["files"]
     assert "backend/ipdb/_broken.py" not in saved
+
+
+def test_baseline_exempt_occurrences_do_not_inflate_allowance(gate):
+    """#1297 用例①:基线含带合规标记的出现处 + 新增不带标记 → 必红。
+    修前:基线计数含标记出现处,名额虚高,新增漏红。"""
+    baseline, run = gate
+    repo = mod.REPO
+    _write_doc(repo,
+               "存量 backend/ipdb/_target.py:1 <!-- 行号引用豁免: 案底 · 到期 2999-01-01 · 批准 steponeerror -->\n"
+               "存量 backend/ipdb/_target.py:1。\n")
+    assert run("--update-baseline") == 0
+    saved = json.loads(baseline.read_text(encoding="utf-8"))
+    assert saved["files"]["doc/GUIDE.md"]["backend/ipdb/_target.py:1"] == 2
+    assert saved["exempt"]["doc/GUIDE.md"]["backend/ipdb/_target.py:1"] == 1
+    # 新增一条不带标记 → 可红名额(2−1=1)已用完,必红
+    _write_doc(repo,
+               "存量 backend/ipdb/_target.py:1 <!-- 行号引用豁免: 案底 · 到期 2999-01-01 · 批准 steponeerror -->\n"
+               "存量 backend/ipdb/_target.py:1。\n"
+               "新增 backend/ipdb/_target.py:1(不带标记)。\n")
+    assert run() == 1
+
+
+def test_expired_marker_in_baseline_is_red(gate):
+    """#1297 用例②:基线内的出现处标记过期 → 必红(修前被名额切片吞掉不报)。"""
+    baseline, run = gate
+    repo = mod.REPO
+    _write_doc(repo,
+               "见 backend/ipdb/_target.py:1 <!-- 行号引用豁免: 旧案底 · 到期 1999-01-01 · 批准 steponeerror -->\n")
+    assert run("--update-baseline") == 0
+    assert run() == 1
+
+
+def test_missing_field_marker_in_baseline_is_red(gate):
+    """#1297 用例③:基线内的出现处标记缺字段 → 必红(修前被名额切片吞掉不报)。"""
+    baseline, run = gate
+    repo = mod.REPO
+    _write_doc(repo,
+               "见 backend/ipdb/_target.py:1 <!-- 行号引用豁免: 少了到期和批准 -->\n")
+    assert run("--update-baseline") == 0
+    assert run() == 1
+
+
+def test_old_baseline_without_exempt_field_still_works(gate):
+    """老基线(无 exempt 字段)照读,缺省按 0,行为与以前一致。"""
+    baseline, run = gate
+    repo = mod.REPO
+    _write_doc(repo, "存量 backend/ipdb/_target.py:1。\n")
+    run("--update-baseline")
+    saved = json.loads(baseline.read_text(encoding="utf-8"))
+    assert "exempt" not in saved  # 无标记基线不写 exempt,字节不变
+    assert run() == 0
