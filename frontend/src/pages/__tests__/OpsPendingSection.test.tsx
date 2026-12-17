@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { screen, fireEvent, waitFor } from "@testing-library/react";
 import OpsPendingSection from "../OpsPendingSection";
 import { renderWithI18n } from "../../test/i18nTestUtils";
-import { getOpsItems, decideOpsItem } from "../../api";
+import { getOpsItems, decideOpsItem, closeRecoveredOpsItems } from "../../api";
 
 // #1218 前端切片:待处理面三件——① digest_ignore 分 tab「需裁决 / 低危已
 // 消化」(主树不再吃 active-but-digested 条目);② watch 天数档位下拉
@@ -14,6 +14,7 @@ vi.mock("../../api", async () => {
     ...real,
     getOpsItems: vi.fn(),
     decideOpsItem: vi.fn(),
+    closeRecoveredOpsItems: vi.fn(),
   };
 });
 
@@ -137,5 +138,80 @@ describe("OpsPendingSection — #1218 ③ 时间从 id 前缀派生", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("OpsPendingSection — #1245 一键关已恢复项", () => {
+  // 契约真源 = POST /api/ops/items/close-recovered(_api_models.py
+  // OpsCloseRecoveredOut {checked, closed})。哪些条目可关由后端判定
+  // (源不 stale + 无在飞坏键;digest_ignore 一律不碰是后端语义,前端
+  // 只钉「不管 tab 里有什么,都只调这一个端点一次」的调用契约)。
+  function renderWithHooks() {
+    const onUnauthorized = vi.fn();
+    const onDecided = vi.fn();
+    renderWithI18n(<OpsPendingSection onUnauthorized={onUnauthorized} onDecided={onDecided} />);
+    return { onUnauthorized, onDecided };
+  }
+
+  it("有 active 条目才显按钮;无条目不显(无条目无可关)", async () => {
+    vi.mocked(getOpsItems).mockResolvedValueOnce([mkItem()]);
+    renderWithHooks();
+    expect(await screen.findByRole("button", { name: "Close recovered" })).toBeTruthy();
+  });
+
+  it("空清单不显一键关按钮", async () => {
+    vi.mocked(getOpsItems).mockResolvedValueOnce([]);
+    renderWithHooks();
+    await screen.findByText("Nothing is awaiting your ruling");
+    expect(screen.queryByRole("button", { name: "Close recovered" })).toBeNull();
+  });
+
+  it("点按钮先开确认弹层(写清只关单不执行建议动作),取消不调端点", async () => {
+    vi.mocked(getOpsItems).mockResolvedValue([mkItem()]);
+    const { onDecided } = renderWithHooks();
+    fireEvent.click(await screen.findByRole("button", { name: "Close recovered" }));
+    expect(screen.getByText(/only closes the tickets/)).toBeTruthy();
+    expect(screen.getByText(/does NOT disable sources/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Close" })); // Modal 自带次按钮(取消)
+    expect(screen.queryByText(/only closes the tickets/)).toBeNull();
+    expect(vi.mocked(closeRecoveredOpsItems)).not.toHaveBeenCalled();
+    expect(onDecided).not.toHaveBeenCalled();
+  });
+
+  it("确认后调 close-recovered 一次;closed>0 → 回执 + 列表重拉 + onDecided 通知横幅", async () => {
+    vi.mocked(getOpsItems).mockResolvedValue([mkItem()]);
+    vi.mocked(closeRecoveredOpsItems).mockResolvedValue({
+      checked: 1,
+      closed: [{ item: "2026-12-10-item-aaaa000001", source: "spamhaus_drop" }],
+    });
+    const { onDecided } = renderWithHooks();
+    fireEvent.click(await screen.findByRole("button", { name: "Close recovered" }));
+    fireEvent.click(screen.getByRole("button", { name: "Close recovered" })); // 弹层确认键同名
+    await waitFor(() => expect(vi.mocked(closeRecoveredOpsItems)).toHaveBeenCalledTimes(1));
+    expect(await screen.findByText("Closed 1 recovered item(s)")).toBeTruthy();
+    // 列表重拉 + 横幅同源重拉
+    await waitFor(() => expect(vi.mocked(getOpsItems)).toHaveBeenCalledTimes(2));
+    expect(onDecided).toHaveBeenCalledTimes(1);
+  });
+
+  it("closed=0 → 「无可关条目」反馈而非假装成功,不重拉不通知横幅", async () => {
+    vi.mocked(getOpsItems).mockResolvedValue([mkItem()]);
+    vi.mocked(closeRecoveredOpsItems).mockResolvedValue({ checked: 1, closed: [] });
+    const { onDecided } = renderWithHooks();
+    fireEvent.click(await screen.findByRole("button", { name: "Close recovered" }));
+    fireEvent.click(screen.getByRole("button", { name: "Close recovered" }));
+    expect(await screen.findByText(/No items are eligible to close right now/)).toBeTruthy();
+    await waitFor(() => expect(vi.mocked(getOpsItems)).toHaveBeenCalledTimes(1));
+    expect(onDecided).not.toHaveBeenCalled();
+  });
+
+  it("digest_ignore 条目在场不改调用契约:仍只调这一个端点(后端语义不碰 digest)", async () => {
+    vi.mocked(getOpsItems).mockResolvedValue([mkItem(), DIGEST_ITEM]);
+    vi.mocked(closeRecoveredOpsItems).mockResolvedValue({ checked: 1, closed: [] });
+    renderWithHooks();
+    fireEvent.click(await screen.findByRole("button", { name: "Close recovered" }));
+    fireEvent.click(screen.getByRole("button", { name: "Close recovered" }));
+    await waitFor(() => expect(vi.mocked(closeRecoveredOpsItems)).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(decideOpsItem)).not.toHaveBeenCalled();
   });
 });

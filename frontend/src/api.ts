@@ -1683,6 +1683,27 @@ export async function decideOpsItem(
   }, "Failed to submit decision");
 }
 
+// #1245 一键关已恢复项(#1218 ①后端动作的前端消费方;契约真源 =
+// _api_models.py OpsCloseRecoveredOut: checked = 在飞 active 总数,
+// closed = 实际关掉清单 [{item, source}])。哪些条目可关由后端判定
+// (源不 stale + 无在飞坏键,digest_ignore 一律不碰)——前端不重推导,
+// closed=0 时如实反馈「无可关条目」而非假装成功。
+export interface OpsClosedItem {
+  item: string;
+  source: string;
+}
+
+export interface OpsCloseRecoveredResult {
+  checked: number;
+  closed: OpsClosedItem[];
+}
+
+export async function closeRecoveredOpsItems(): Promise<OpsCloseRecoveredResult> {
+  return requestJson("/api/ops/items/close-recovered", {
+    method: "POST",
+  }, "Failed to close recovered items");
+}
+
 // ── token 界面配置(sources-redesign T3;契约见 backend/main.py admin_token_*
 // 与 ipdb/_tokens.py 冻结映射:OTX_API_KEY 与 ABUSECH_AUTH_KEY 均一 key 双源,
 // 后者 2026-11-02 扩裁入表 #276)。硬约束:status 只出
