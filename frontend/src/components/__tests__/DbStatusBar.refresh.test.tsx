@@ -87,8 +87,9 @@ describe("DbStatusBar refresh (#1327)", () => {
     await act(async () => { await Promise.resolve(); });
     expect(getDbStatus).toHaveBeenCalledTimes(1);
 
-    // 可见:5 分钟到点拉一次
+    // 可见:5 分钟到点拉一次(冲账再断言:在途锁要等微任务收口)
     act(() => { vi.advanceTimersByTime(5 * 60 * 1000); });
+    await act(async () => { await Promise.resolve(); });
     expect(getDbStatus).toHaveBeenCalledTimes(2);
 
     // 隐藏:到点跳过
@@ -145,5 +146,74 @@ describe("DbStatusBar refresh (#1327)", () => {
     expect(unsub).toHaveBeenCalledTimes(1);
     act(() => { vi.advanceTimersByTime(10 * 60 * 1000); });
     expect(getDbStatus).toHaveBeenCalledTimes(callsAfterMount);
+  });
+});
+
+// ── 评审追加(2026-12-18):P2-2 换语言不重建订阅 / P2-4 在途锁 /
+//    可见回切 60 秒最短间隔 / P2-3 去抖窗内卸载不拉 ──
+
+import { useI18n } from "../../i18n";
+
+function LocaleProbe() {
+  const { setLocale } = useI18n();
+  return <button onClick={() => setLocale("zh-CN")}>switch-locale</button>;
+}
+
+describe("DbStatusBar refresh review follow-ups (#1328)", () => {
+  it("keeps the same SSE subscription when the locale changes (load has no t dep)", async () => {
+    vi.mocked(getDbStatus).mockResolvedValue(okStatus(100));
+    renderWithI18n(
+      <>
+        <DbStatusBar />
+        <LocaleProbe />
+      </>,
+    );
+    await act(async () => { await Promise.resolve(); });
+    expect(subscribeTasks).toHaveBeenCalledTimes(1);
+    act(() => { screen.getByRole("button", { name: "switch-locale" }).click(); });
+    await act(async () => { await Promise.resolve(); });
+    expect(subscribeTasks).toHaveBeenCalledTimes(1);
+  });
+
+  it("skips a load while one is already in flight (in-flight lock)", async () => {
+    vi.mocked(getDbStatus).mockResolvedValue(okStatus(100));
+    let resolveFirst!: (v: unknown) => void;
+    vi.mocked(getDbStatus).mockImplementationOnce(
+      () => new Promise((res) => { resolveFirst = res; }),
+    );
+    renderWithI18n(<DbStatusBar />);
+    expect(getDbStatus).toHaveBeenCalledTimes(1);
+    // 在途期间定时到点:不叠加第二次拉取
+    act(() => { vi.advanceTimersByTime(5 * 60 * 1000); });
+    expect(getDbStatus).toHaveBeenCalledTimes(1);
+    await act(async () => { resolveFirst(okStatus(100)); await Promise.resolve(); });
+    // 收口后的下一轮照常拉
+    act(() => { vi.advanceTimersByTime(5 * 60 * 1000); });
+    expect(getDbStatus).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not refetch on becoming visible within 60s of the last pull", async () => {
+    vi.mocked(getDbStatus).mockResolvedValue(okStatus(100));
+    renderWithI18n(<DbStatusBar />);
+    await act(async () => { await Promise.resolve(); });
+    expect(getDbStatus).toHaveBeenCalledTimes(1);
+    // 刚拉完(间隔 0)回可见:不拉
+    act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+    expect(getDbStatus).toHaveBeenCalledTimes(1);
+    // 距上次拉取超过 60 秒回可见:立刻拉
+    act(() => { vi.advanceTimersByTime(61 * 1000); });
+    act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+    expect(getDbStatus).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not refetch when unmounted within the 500ms debounce window", async () => {
+    vi.mocked(getDbStatus).mockResolvedValue(okStatus(100));
+    const { unmount } = renderWithI18n(<DbStatusBar />);
+    await act(async () => { await Promise.resolve(); });
+    expect(getDbStatus).toHaveBeenCalledTimes(1);
+    act(() => { sseHandler()(taskDone("t1")); });
+    unmount();
+    act(() => { vi.advanceTimersByTime(1000); });
+    expect(getDbStatus).toHaveBeenCalledTimes(1);
   });
 });

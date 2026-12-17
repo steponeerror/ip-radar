@@ -8,11 +8,13 @@ import { useI18n } from "../i18n";
 // 连发);②5 分钟兜底定时,页面隐藏时跳过、回可见立刻拉一次。重拉失败
 // 保留上一次数据、不打错误横幅(底栏是辅助信息),连续 3 次失败才追加
 // 「状态不可用」小标(复用既有词条 dbStatus.statusUnavailable)。首次拉取
-// 失败仍走原红条语义。/api/events 是超管门,匿名访客的订阅经 onerror 的
-// adminMe 探测判死并自行关流,退化为仅定时刷新(预期行为,非新造)。
+// 失败仍走原红条语义。/api/events 是超管门,匿名访客的订阅会被后端拒绝
+// (演示站 404,否则 401),前端随即关掉连接,不再重试,退化为仅定时刷新
+// (预期行为,非新造)。
 const REFRESH_INTERVAL_MS = 5 * 60 * 1000;
 const DONE_DEBOUNCE_MS = 500;
 const FAIL_STREAK_LIMIT = 3;
+const VISIBILITY_MIN_GAP_MS = 60 * 1000;
 
 // Task 9:公开底栏只读化(管理面收敛 /admin,spec §9)。计数/警告/过期来自
 // 公开的 GET /api/db-status;原 Update/Retry 按钮与活动任务面板
@@ -29,8 +31,16 @@ export function DbStatusBar() {
   const [refreshUnknown, setRefreshUnknown] = useState(false);
   const hasStatusRef = useRef(false);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // P2-4 在途锁:上一次拉取未收口时直接返回,防响应乱序闪旧数据;
+  // lastLoadAtRef 供可见回切的最短间隔(P2-1)判距。
+  const loadInFlightRef = useRef(false);
+  const lastLoadAtRef = useRef(0);
 
+  // 无 t 依赖(P2-2:换语言不重建 SSE;失败兜底文案在渲染处取)。
   const load = useCallback(() => {
+    if (loadInFlightRef.current) return;
+    loadInFlightRef.current = true;
+    lastLoadAtRef.current = Date.now();
     getDbStatus()
       .then((s) => {
         hasStatusRef.current = true;
@@ -41,13 +51,14 @@ export function DbStatusBar() {
       })
       .catch((e) => {
         if (!hasStatusRef.current) {
-          setError(e instanceof Error ? e.message : t("dbStatus.statusUnavailable"));
+          setError(e instanceof Error ? e.message : null);
           return;
         }
         failStreakRef.current += 1;
         if (failStreakRef.current >= FAIL_STREAK_LIMIT) setRefreshUnknown(true);
-      });
-  }, [t]);
+      })
+      .finally(() => { loadInFlightRef.current = false; });
+  }, []);
 
   useEffect(() => { load(); }, [load]);
 
@@ -74,17 +85,23 @@ export function DbStatusBar() {
     };
   }, [load]);
 
-  // 兜底定时:每 5 分钟拉一次;页面隐藏时跳过,visibilitychange 回到
-  // 可见立刻拉一次。两个监听都在卸载时清干净。
+  // 兜底定时:每 5 分钟拉一次(不设最短间隔);页面隐藏时跳过,
+  // visibilitychange 回到可见、距上次拉取不足 60 秒不拉(P2-1),否则
+  // 立刻拉一次。两个监听都在卸载时清干净。
   useEffect(() => {
     const tick = () => {
       if (document.visibilityState === "visible") load();
     };
+    const onVisible = () => {
+      if (document.visibilityState !== "visible") return;
+      if (Date.now() - lastLoadAtRef.current < VISIBILITY_MIN_GAP_MS) return;
+      load();
+    };
     const id = setInterval(tick, REFRESH_INTERVAL_MS);
-    document.addEventListener("visibilitychange", tick);
+    document.addEventListener("visibilitychange", onVisible);
     return () => {
       clearInterval(id);
-      document.removeEventListener("visibilitychange", tick);
+      document.removeEventListener("visibilitychange", onVisible);
     };
   }, [load]);
 
@@ -103,7 +120,7 @@ export function DbStatusBar() {
         <div className="mx-auto flex max-w-7xl items-center justify-between px-4 py-2 text-xs font-mono">
           <div className="flex items-center gap-3 text-red-400">
             <span className="inline-flex h-2 w-2 rounded-full bg-red-500" />
-            <span>{error}</span>
+            <span>{error ?? t("dbStatus.statusUnavailable")}</span>
           </div>
           <button
             type="button"
