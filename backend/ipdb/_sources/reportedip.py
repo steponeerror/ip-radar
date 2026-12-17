@@ -146,7 +146,8 @@ class ReportedIPSource(Source):
         """#1281 形状守卫(一行声明,骨架收在
         ``_source_base._csv_ip_column_guard``):表头含 ip 列 + 首条该列
         可解析为 IP,不限版本——与改前逐字相同(review-1281-r2 P1-A
-        所有者裁定:第一轮收紧到 IPv4 的理由不成立,harvest 的 IPv6
+        主会话按本票「行为不变」的验收裁定(所有者 2026-12-18 00:20 点头
+        的任务书范围):第一轮收紧到 IPv4 的理由不成立,harvest 的 IPv6
         行也收,本票验收是行为不变,回退)。"""
         return _csv_ip_column_guard(
             text, "ip",
