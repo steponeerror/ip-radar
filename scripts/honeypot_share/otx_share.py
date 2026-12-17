@@ -62,6 +62,12 @@ EVENTS_STALE_HOURS = 48
 LEDGER_LOSS_MARK = "ledger missing"
 # 裁决第 8 条:健康轮里上一轮超过 30 小时没跑打异常(不新开通知渠道)
 HEALTH_ROUND_MAX_AGE_HOURS = 30
+# 健康轮要告警的上一轮异常结果(#1325,brief-1325;一审 P2-1,裁决
+# 第 8 条的另一半):未知 / 对账失败 / 被拒都要人知道;
+# reconcile_mismatch 由主会话按评审 P2-1 裁定加入 —— 健康摘要给人看,
+# 对账不一致要在当天的健康轮里响一次,不能只响发生那一轮
+HEALTH_BAD_OUTCOMES = {"unknown", "reconcile_failed", "rejected",
+                       "reconcile_mismatch"}
 
 # 网络只经这一处;测试把它整个换掉,并把 _urlopen 换成一调用就抛错的桩,
 # 谁不小心发了真请求测试就红(任务书 6 节第 10 步)。
@@ -469,6 +475,11 @@ def health_check(state_dir: Path, events_path: Path,
         last = rounds[-1]
         lines.append(f"last round: {last.get('round_id')} "
                      f"outcome={last.get('outcome')}")
+        if last.get("outcome") in HEALTH_BAD_OUTCOMES:
+            # #1325(brief-1325;一审 P2-1):上一轮未知 / 对账失败 /
+            # 被拒 → 单列告警 + 退出码非零
+            warn(f"last round outcome={last.get('outcome')} — 上一轮结果"
+                 f"异常,先查轮记录再决定发不发")
         try:
             age_h = (now - datetime.fromisoformat(
                 str(last.get("ts")))).total_seconds() / 3600
@@ -604,6 +615,13 @@ def run_round(aggregate_dir: Path, php2shell_events: Path, state_dir: Path,
             got_ips = sorted(str(g.get("indicator") or g.get("indicators"))
                              for g in got)
             if got_ips != sorted(prev.get("indicators", [])):
+                # 补读不一致两路统一(#1325,brief-1325;一审 P2-3):
+                # 那条轮记录标成 reconcile_mismatch,本轮退出码非零;
+                # 对账不一致是数据问题,由人看轮记录处理,不卡住后面
+                # 正常的轮 —— 下一轮两个补读循环都不认这个 outcome,
+                # 照常继续发新指标
+                prev["outcome"] = "reconcile_mismatch"
+                prev["note"] = f"{prev.get('note')}; backfill read-back mismatch (#1325)"
                 return fail("reconcile_mismatch",
                             f"read-back {pid} != manifest: missing "
                             f"{set(prev.get('indicators', [])) - set(got_ips)}"
@@ -675,6 +693,11 @@ def run_round(aggregate_dir: Path, php2shell_events: Path, state_dir: Path,
             got_ips = sorted(str(g.get("indicator") or g.get("indicators"))
                              for g in got)
             if got_ips != sorted(prev.get("indicators", [])):
+                # 认领路读回不一致同样标 reconcile_mismatch(#1325,
+                # brief-1325;一审 P2-3):与补读路同口径,本轮非零
+                # 退出码,下一轮照常(why 见 2a 分支注释)
+                prev["outcome"] = "reconcile_mismatch"
+                prev["note"] = f"{prev.get('note')}; claim read-back mismatch (#1325)"
                 return fail("reconcile_mismatch",
                             f"read-back {found} != local record: missing "
                             f"{set(prev.get('indicators', [])) - set(got_ips)}"
