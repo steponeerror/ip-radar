@@ -173,7 +173,8 @@ Is it a static file you download once and load into LMDB?
 │      fallback, tag filtering — plain per-row columns fit CsvSource §2) /
 │      .mmdb binary input?
 │        → Source subclass         (threatfox, ip2proxy, otx, iptoasn…)
-│          implement download() + harvest() -> (cidr_str, Evidence) pairs;
+│          implement download() (or at least override validate_content,
+│          #1164) + harvest() -> (cidr_str, Evidence) pairs;
 │          inherit rebuild() (LMDB write: per-CIDR accumulate + full-evidence
 │          dedup, or single_evidence streaming) / load() (pure mmap) /
 │          query() (env with reopen-retry) / health() / _http_get().
@@ -305,7 +306,10 @@ the drift-aware diff you'll need it for).
      rebuild fails the zero-records guard (stuck on the old epoch while
      `health()` reports fresh) and the first-ever build would commit an empty
      DB. Validate content before the atomic write (model: abuseipdb's JSON
-     `data[].ipAddress` guard). This rule is enforced by
+     `data[].ipAddress` guard). Since #1164 the base `Source.download` runs
+     an overridable `validate_content` (default rejects blank bodies and
+     HTML error pages) — every new source must give it a record-shape
+     override; a bespoke `download()` still needs its own guard. This rule is enforced by
      `backend/tests/source_infra/test_harvest_implies_download.py`; a source
      that genuinely does not need its own `download()` registers in that
      test's exemption table with a reason and a ticket number.
