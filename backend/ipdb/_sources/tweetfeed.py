@@ -35,6 +35,8 @@ TWEETFEED_MAP = {
     "#interactsh": "c2-server",
     "#deimos": "c2-server",
     "#asyncrat": "c2-server",
+    "#rat": "c2-server",       # #1307:RAT 即远程访问木马,与 #asyncrat 同族
+    "#stealer": "c2-server",   # #1307:窃密木马,先例 #formbook(窃密族)已在此
     "#formbook": "c2-server",
     "#quasar": "c2-server",
     "#malware": "malware",

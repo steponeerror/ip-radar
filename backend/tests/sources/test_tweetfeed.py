@@ -63,6 +63,22 @@ def test_tweetfeed_botnet_family_tags_map_infected_system(tmp_path: Path):
     assert s.query("9.10.11.12")[0]["classification_type"] == "infected-system"
 
 
+def test_tweetfeed_rat_and_stealer_tags_map_c2_server(tmp_path: Path):
+    """#1307:#rat(远程访问木马)与 #stealer(窃密木马)不再落 other,
+    映到现有类别 c2-server(先例:#asyncrat / #formbook);不新造类别名。"""
+    rows = (
+        "2025-07-31 00:00:00,a,ip,1.2.3.4,#rat,https://x.com/1\n"
+        "2025-07-31 00:01:00,b,ip,5.6.7.8,#stealer,https://x.com/2\n"
+        "2025-07-31 00:02:00,c,ip,9.10.11.12,#RAT #C2,https://x.com/3\n"
+    )
+    (tmp_path / "tweetfeed.csv").write_text(rows)
+    s = TweetFeedSource(data_dir=tmp_path)
+    assert s.rebuild() == 3
+    assert s.query("1.2.3.4")[0]["classification_type"] == "c2-server"
+    assert s.query("5.6.7.8")[0]["classification_type"] == "c2-server"
+    assert s.query("9.10.11.12")[0]["classification_type"] == "c2-server"
+
+
 def test_tweetfeed_nonip_rows_filtered(tmp_path: Path):
     """domain/url/hash rows must not enter the IP DB (Principle: filter non-IP noise)."""
     (tmp_path / "tweetfeed.csv").write_text(
