@@ -28,7 +28,7 @@ import urllib.error
 
 import pytest
 
-from ipdb._source_base import _is_retryable
+from ipdb._source_base import Source, _is_retryable
 from ipdb._sources._download import (
     CancelToken, CancelledError, DownloadTruncated)
 from ipdb._sources.bruteforce import BruteforceSource
@@ -128,9 +128,14 @@ def _make_source(cls, tmp_path, port):
 def test_normal_download_bytes_identical_and_progress(tmp_path):
     """用例 1:两个真实 A 家族类走默认下载,落盘字节与服务器发送逐字节
     相同、scratch 不残留;``token.on_progress`` 被调过(旧实现从不回调)。"""
-    body = b"# header\n1.2.3.4\n5.6.7.8\n"
+    # #1164 起两个代表源各有形状守卫,正文按各自口径给(都能认出记录)
+    bodies = {
+        BruteforceSource: b"# header\n1.2.3.4\n5.6.7.8\n",
+        TweetFeedSource: b"2026-12-17 00:00:00,rep,ip,1.2.3.4,phishing\n",
+    }
     progress = []
     for cls in (BruteforceSource, TweetFeedSource):
+        body = bodies[cls]
         server = _FeedServer(lambda conn, n: conn.sendall(_http_ok(body)))
         try:
             src = _make_source(cls, tmp_path, server.port)
@@ -220,14 +225,16 @@ def test_reset_retry_succeeds_with_observed_backoff(tmp_path, monkeypatch,
         if n <= 2:
             _reset(conn)
         else:
-            conn.sendall(_http_ok(b"1.2.3.4\n"))
+            conn.sendall(_http_ok(
+                b"2026-12-17 00:00:00,rep,ip,1.2.3.4,phishing\n"))
 
     server = _FeedServer(two_resets_then_ok)
     try:
         src = _make_source(TweetFeedSource, tmp_path, server.port)
         with caplog.at_level(logging.WARNING, logger="ipdb._source_base"):
             src.download()
-        assert src._path.read_bytes() == b"1.2.3.4\n"
+        assert src._path.read_bytes() == (
+            b"2026-12-17 00:00:00,rep,ip,1.2.3.4,phishing\n")
         assert sleeps == [2, 4]
         retries = [r for r in caplog.records if "retrying" in r.message]
         assert len(retries) == 2 and "tweetfeed" in retries[0].getMessage()
@@ -260,7 +267,8 @@ def test_empty_response_no_retry_old_file_kept(tmp_path):
 def test_no_content_length_warns_but_completes(tmp_path, caplog):
     """用例 7:无 Content-Length(close-delimited)完整响应 → 一行告警
     (截断不可判,地址经脱敏带出),下载照常完成、落盘字节正确。"""
-    body = b"1.2.3.4\n5.6.7.8\n"
+    body = (b"2026-12-17 00:00:00,rep,ip,1.2.3.4,phishing\n"
+            b"2026-12-17 00:00:01,rep,ip,5.6.7.8,phishing\n")
     server = _FeedServer(
         lambda conn, n: conn.sendall(_http_ok(body, content_length=False)))
     try:
@@ -279,12 +287,13 @@ def test_no_content_length_warns_but_completes(tmp_path, caplog):
 
 # ── 返工(评审 2026-11-27「可直接合并」建议改 1-3 + 顺手建议)───────────
 
+# 解出一条 tweetfeed 形状行(#1164 形状守卫认得,否则落盘被拒)
+_CHUNKED_BODY = b"2026-12-17 00:00:00,rep,ip,1.2.3.4,phishing\n"
 _CHUNKED_RESPONSE = (b"HTTP/1.1 200 OK\r\n"
                      b"Transfer-Encoding: chunked\r\n"
                      b"Connection: close\r\n\r\n"
-                     b"5\r\nhello\r\n"
-                     b"6\r\n world\r\n"
-                     b"0\r\n\r\n")          # 解出 b"hello world"
+                     + b"%x\r\n%s\r\n" % (len(_CHUNKED_BODY), _CHUNKED_BODY)
+                     + b"0\r\n\r\n")
 
 
 def test_chunked_complete_no_content_length_warning(tmp_path, caplog):
@@ -298,7 +307,7 @@ def test_chunked_complete_no_content_length_warning(tmp_path, caplog):
         with caplog.at_level(logging.WARNING,
                              logger="ipdb._sources._download"):
             src.download()
-        assert src._path.read_bytes() == b"hello world"
+        assert src._path.read_bytes() == _CHUNKED_BODY
         assert not [r for r in caplog.records
                     if "Content-Length" in r.getMessage()]
     finally:
@@ -334,7 +343,7 @@ def test_http_503_retried_then_success(tmp_path, monkeypatch):
     2 秒。"""
     sleeps = []
     monkeypatch.setattr("ipdb._source_base._sleep_backoff", sleeps.append)
-    body = b"1.2.3.4\n"
+    body = b"2026-12-17 00:00:00,rep,ip,1.2.3.4,phishing\n"
 
     def service_unavailable_then_ok(conn, n):
         if n == 1:
@@ -403,3 +412,124 @@ def test_retry_predicate_table(exc, expected):
     端到端构造它需要真 TLS 握手中途失败——纯 HTTP stub 给不出,stdlib
     也造不出证书——这条写明不另钉。"""
     assert _is_retryable(exc) is expected
+
+
+# ── 内容守卫(#1164):基类可覆写 validate_content,默认拒空白体与 HTML
+#    错误页;五个走默认下载的源各覆写一次「形状」校验。防御性假设:上游
+#    故障时会回 200 + 错误正文(工单标注未连网核实,守卫按「会」防)。
+
+_HTML_BODY = b"<html><h1>404 Not Found</h1></html>"
+
+# 五源「正常样本」:各按自己 harvest() 的解析口径给一条最小可识别记录。
+_SAMPLES = {
+    "bruteforce": b"# header\n1.2.3.4\t# 2026-07-22 00:59:47 30 2836349\n",
+    "metowolf_iplist": b"1.2.3.0/24\n",
+    "mirage_feed": (
+        b"ip,asn,as_org,country,first_seen,last_seen,services,tags,cves,"
+        b"kev,attack,sensors,networks,hits,confidence\n"
+        b"1.2.3.4,64512,acme,US,2026-12-01T00:00:00Z,2026-12-02T00:00:00Z,"
+        b",,scanner,,,,,,\n"),
+    "reportedip": (
+        b"ip,categories,confidence,last_reported\n"
+        b"1.2.3.4,bruteforce,80,2026-12-17 00:00:00\n"),
+    "tweetfeed": b"2026-12-17 00:00:00,reporter,ip,1.2.3.4,phishing,tweet\n",
+}
+
+class _PlainGuardSource(Source):
+    """不覆写 validate_content 的最小 Source:钉「基类缺省」两拒一过。"""
+    name = "plain_guard_test"
+    category = "threat"
+    url = "http://127.0.0.1/plain"
+    filename = "plain_guard_test.txt"
+    fields = ("is_malicious",)
+
+    def harvest(self):
+        return iter(())
+
+
+def test_base_content_guard_rejects_html_error_page(tmp_path):
+    """#1164 证红用例:200 + HTML 错误页 → 基类缺省拒收(RuntimeError,
+    不重试),旧文件字节保留,scratch 清掉。改动前跑:错误页整页落盘,
+    本用例红。"""
+    old = b"previous-good-evidence"
+    server = _FeedServer(lambda conn, n: conn.sendall(_http_ok(_HTML_BODY)))
+    try:
+        src = _make_source(_PlainGuardSource, tmp_path, server.port)
+        src._path.write_bytes(old)
+        with pytest.raises(RuntimeError, match="HTML error page from"):
+            src.download()
+        assert server.requests == 1
+        assert src._path.read_bytes() == old
+        assert not (tmp_path / (src.filename + ".tmp")).exists()
+    finally:
+        server.close()
+
+
+def test_base_content_guard_rejects_doctype_page(tmp_path):
+    """变体:前导空白 + <!DOCTYPE html>(大小写不敏感)同样拒。"""
+    server = _FeedServer(lambda conn, n: conn.sendall(
+        _http_ok(b"  \n<!DOCTYPE HTML><html></html>")))
+    try:
+        src = _make_source(_PlainGuardSource, tmp_path, server.port)
+        with pytest.raises(RuntimeError, match="HTML error page from"):
+            src.download()
+        assert not src._path.exists()
+    finally:
+        server.close()
+
+
+def test_base_content_guard_accepts_normal_body(tmp_path):
+    """正常正文(非空白、非 HTML)照旧落盘——守卫不收紧合法载荷。"""
+    body = (b"2026-12-17 00:00:00,rep,ip,1.2.3.4,phishing\n"
+            b"2026-12-17 00:00:01,rep,ip,5.6.7.8,phishing\n")
+    server = _FeedServer(lambda conn, n: conn.sendall(_http_ok(body)))
+    try:
+        src = _make_source(_PlainGuardSource, tmp_path, server.port)
+        src.download()
+        assert src._path.read_bytes() == body
+    finally:
+        server.close()
+
+
+@pytest.mark.parametrize("src_name", sorted(_SAMPLES))
+def test_content_guard_html_rejected_sample_accepted(tmp_path, src_name,
+                                                    monkeypatch):
+    """五个走默认下载的源各一条:HTML 错误页被各自形状校验拒收、旧文件
+    保留;正常样本通过落盘。源类经注册表取,避免逐家 import 漂移。"""
+    from ipdb._registry import sources
+    cls = type(next(s for s in sources() if s.name == src_name))
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+    monkeypatch.setenv("no_proxy", "127.0.0.1")
+    old = b"previous-good-evidence"
+
+    server = _FeedServer(lambda conn, n: conn.sendall(_http_ok(_HTML_BODY)))
+    try:
+        src = _make_source(cls, tmp_path, server.port)
+        src._path.write_bytes(old)
+        with pytest.raises(RuntimeError):
+            src.download()
+        assert src._path.read_bytes() == old
+    finally:
+        server.close()
+
+    # 评审 P2-1:非 HTML 的垃圾正文(维护页纯文本)——基类放行,必须由各源自己的
+    # 形状校验拒收;删掉覆写末尾的 `return "no record-shaped line"` 这里会红。
+    garbage = b"maintenance, please retry\n"
+    server = _FeedServer(lambda conn, n: conn.sendall(_http_ok(garbage)))
+    try:
+        src = _make_source(cls, tmp_path, server.port)
+        src._path.write_bytes(old)
+        with pytest.raises(RuntimeError):
+            src.download()
+        assert src._path.read_bytes() == old
+    finally:
+        server.close()
+
+    body = _SAMPLES[src_name]
+    server = _FeedServer(lambda conn, n: conn.sendall(_http_ok(body)))
+    try:
+        src = _make_source(cls, tmp_path, server.port)
+        src.download()
+        assert src._path.read_bytes() == body
+    finally:
+        server.close()
