@@ -436,6 +436,47 @@ describe("SourcesPage detail layer feed URL row (wave-2 task 3)", () => {
   });
 });
 
+// #1079:要求署名的源在来源页详情层显示一行署名(名称 + 链接 · 许可),
+// 署名表单一点 = csvExport.ts CSV_ATTRIBUTION;其余源零变化。
+describe("SourcesPage detail layer attribution row (#1079)", () => {
+  it("attribution-worthy source renders 数据来源 row with name link and license note; others don't", async () => {
+    vi.mocked(getSources).mockResolvedValueOnce([src("ransomware_live"), src("feodo")]);
+    const { container } = renderPage();
+    await expandGroup();
+    openDetail("ransomware_live");
+    openDetail("feodo");
+    expect(screen.getByText("Data source")).toBeInTheDocument();
+    const links = Array.from(container.querySelectorAll('[data-detail="attribution-url"]'));
+    expect(links.length).toBe(1);
+    expect(links[0]).toHaveAttribute("href", "https://www.ransomware.live");
+    expect(links[0]).toHaveAttribute("target", "_blank");
+    expect(links[0]).toHaveAttribute("rel", "noreferrer");
+    expect(links[0].textContent).toBe("Ransomware.live");
+    expect(links[0].closest('[data-detail="attribution"]')!.textContent)
+      .toBe("Ransomware.live · License: CC BY 4.0 (attribution required)");
+  });
+
+  it("three keys in CSV_ATTRIBUTION all get the row (netapi / netapi_domains too)", async () => {
+    vi.mocked(getSources).mockResolvedValueOnce([src("netapi"), src("netapi_domains")]);
+    const { container } = renderPage();
+    await expandGroup();
+    openDetail("netapi");
+    openDetail("netapi_domains");
+    const links = Array.from(container.querySelectorAll('[data-detail="attribution-url"]'));
+    expect(links.map((a) => a.getAttribute("href"))).toEqual([
+      "https://netapi.com/compromised-ips/",
+      "https://netapi.com/compromised-urls/",
+    ]);
+  });
+
+  it("zh-CN verbatim 数据来源 / 许可(要求署名) (#1079)", () => {
+    expect(translate("zh-CN", "sources.detail.attribution")).toBe("数据来源");
+    expect(translate("en", "sources.detail.attribution")).toBe("Data source");
+    expect(translate("zh-CN", "sources.detail.attributionLicense")).toBe("许可：CC BY 4.0（要求署名）");
+    expect(translate("en", "sources.detail.attributionLicense")).toBe("License: CC BY 4.0 (attribution required)");
+  });
+});
+
 describe("SourcesPage manage behaviors (kept pins, new structure)", () => {
   it("renders Toggle switches and Update buttons (public variant deleted)", async () => {
     renderPage();

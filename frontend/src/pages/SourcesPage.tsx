@@ -14,6 +14,9 @@ import {
 import type { BatchState, EvalModelScore, SourceInfo, SourceKeys, TaskState, TokenStatus } from "../api";
 import { isIndeterminate, isTaskActive, isTaskTerminal, stagedFrac } from "../tasks/progress";
 import { useI18n } from "../i18n";
+// #1079:署名表单一点(csvExport.ts 的 CSV_ATTRIBUTION),来源页按源名查表
+// 显示署名行,不复制第二份数据。
+import { CSV_ATTRIBUTION } from "../components/csvExport";
 
 // 源页重设计(2026-10-17 grill 裁决)三级扫读结构:组头(可收起 button)→
 // 主行(单行 6 元素)→ 详情层(点行非控件区展开的 region)。页面第一用途 =
@@ -754,6 +757,27 @@ export default function SourcesPage({ tasks, batch, onUnauthorized }: SourcesPag
                                   <span data-detail="url" className="text-muted-foreground">—</span>
                                 )}
                               </DetailRow>
+                              {/* 署名(#1079):发布者条款要求署名的源(ransomware_live /
+                                  netapi / netapi_domains)在此显示一行署名;CSV 导出头部
+                                  同步带同一份署名表。其余源零变化 */}
+                              {CSV_ATTRIBUTION[s.name] && (
+                                <DetailRow label={t("sources.detail.attribution")}>
+                                  <span data-detail="attribution" className="break-all text-zinc-400">
+                                    <a
+                                      href={CSV_ATTRIBUTION[s.name].url}
+                                      target="_blank"
+                                      rel="noreferrer"
+                                      data-detail="attribution-url"
+                                      title={CSV_ATTRIBUTION[s.name].url}
+                                      className="break-all text-zinc-400 transition-colors hover:text-zinc-200"
+                                    >
+                                      {CSV_ATTRIBUTION[s.name].name}
+                                    </a>
+                                    {" · "}
+                                    {t("sources.detail.attributionLicense")}
+                                  </span>
+                                </DetailRow>
+                              )}
                               {/* 证据索引(#1002):仅带键源有这块;其余源零变化 */}
                               {s.keys != null && (
                                 <DetailRow label={t("sources.detail.keys")}>

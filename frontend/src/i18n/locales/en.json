@@ -583,6 +583,8 @@
   "sources.cat.geo_asn": "Geo & ASN data",
   "sources.cat.other": "Other",
   "sources.cat.threat": "Threat intel",
+  "sources.detail.attribution": "Data source",
+  "sources.detail.attributionLicense": "License: CC BY 4.0 (attribution required)",
   "sources.detail.contentAge": "Content age",
   "sources.detail.eval": "Eval",
   "sources.detail.evalNone": "No eval report",
