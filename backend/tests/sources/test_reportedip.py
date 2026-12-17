@@ -7,6 +7,7 @@ reportedip.com v2/categories API), confidence → Evidence.confidence,
 last_reported → first_seen parse. Native sub-categories ride first-class in
 native_categories (design: native-category-preservation).
 """
+import tempfile
 from pathlib import Path
 
 from ipdb._sources.reportedip import ReportedIPSource
@@ -134,3 +135,14 @@ def test_reportedip_last_reported_fills_last_seen_only(tmp_path):
     rec = s.query("1.4.221.22")[0]
     assert rec["last_seen"] == "2026-07-02T11:18:40"
     assert "first_seen" not in rec
+
+
+def test_reportedip_content_guard_rejects_v6_only_body():
+    """#1281 收紧钉住(review-1281 P2-3):守卫 version=4 只认 IPv4,
+    只有 IPv6 的正文也拒(与 harvest 只收 IPv4 同口径;上游实际只有
+    IPv4,收紧无实际影响,这里钉住行为免得将来静默漂移)。"""
+    s = ReportedIPSource(data_dir=Path(tempfile.mkdtemp()))
+    v6_only = ('ip,confidence,categories,last_reported\n'
+               '2a06:6440:0:2c94::1,100,"31","2026-07-07 05:08:37"\n')
+    assert s.validate_content(v6_only) is not None
+    assert s.validate_content(SAMPLE) is None

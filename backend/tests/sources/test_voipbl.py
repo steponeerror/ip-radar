@@ -11,7 +11,6 @@ False,会被当脏行丢掉——不许拿它们当「普通行」(票 #642 任�
 import logging
 import os
 import time
-import urllib.error
 from urllib.error import URLError
 
 import pytest
@@ -165,13 +164,13 @@ def test_download_commits_verbatim_bytes(tmp_path, monkeypatch):
     s = VoipblSource(data_dir=tmp_path)
     s.download()
     assert (tmp_path / "voipbl.txt").read_bytes() == body
-    assert not (tmp_path / "voipbl.txt.dl").exists()
+    assert not (tmp_path / "voipbl.txt.tmp").exists()
 
 
 def test_download_rejects_count_mismatch_missing_header_blank_and_floor(
         tmp_path, monkeypatch):
     """四类拒收面,每个子情形都:抛 RuntimeError、既有好文件字节不动、
-    不留 .dl 残留(证据永不灭失,honeypot_fyi scratch 先例)。
+    不留 .tmp 残留(证据永不灭失,honeypot_fyi scratch 先例)。
     (a) 对账不符:首行说 5、正文只有 4 行(合成截断形);
     (b) 首行不是 # TOTAL NETBLOCK(Cloudflare 200 HTML 错误页形);
     (c) 200-OK 空体;
@@ -188,7 +187,7 @@ def test_download_rejects_count_mismatch_missing_header_blank_and_floor(
     with pytest.raises(RuntimeError, match="declared total 5"):
         s.download()
     assert p.read_bytes() == good
-    assert not (tmp_path / "voipbl.txt.dl").exists()
+    assert not (tmp_path / "voipbl.txt.tmp").exists()
 
     # (b) 表头缺席(HTML 错误页形,合成)
     _mock_http(monkeypatch,
@@ -196,14 +195,14 @@ def test_download_rejects_count_mismatch_missing_header_blank_and_floor(
     with pytest.raises(RuntimeError, match="TOTAL NETBLOCK"):
         s.download()
     assert p.read_bytes() == good
-    assert not (tmp_path / "voipbl.txt.dl").exists()
+    assert not (tmp_path / "voipbl.txt.tmp").exists()
 
     # (c) 200-OK 空体
     _mock_http(monkeypatch, b"")
     with pytest.raises(RuntimeError, match="Empty response"):
         s.download()
     assert p.read_bytes() == good
-    assert not (tmp_path / "voipbl.txt.dl").exists()
+    assert not (tmp_path / "voipbl.txt.tmp").exists()
 
     # (d) 对账自洽但低于地板(合成:3 行 + 总数 3,地板临时抬到 500)
     body = ("\n".join(["# TOTAL NETBLOCK: 3", NORMAL_32_A, NORMAL_32_B,
@@ -213,7 +212,7 @@ def test_download_rejects_count_mismatch_missing_header_blank_and_floor(
     with pytest.raises(RuntimeError, match="MIN_NETS"):
         s.download()
     assert p.read_bytes() == good
-    assert not (tmp_path / "voipbl.txt.dl").exists()
+    assert not (tmp_path / "voipbl.txt.tmp").exists()
 
 
 def test_harvest_normalizes_host_bits_and_rejects_overwide(tmp_path,
@@ -238,7 +237,7 @@ def test_harvest_normalizes_host_bits_and_rejects_overwide(tmp_path,
 
 def test_download_network_failure_keeps_existing_and_clears_scratch(
         tmp_path, monkeypatch):
-    """网络层失败 → 抛错上跳;既有好文件一字节不动、不留 .dl 残留
+    """网络层失败 → 抛错上跳;既有好文件一字节不动、不留 .tmp 残留
     (评审返工 #642,模板 test_honeypot_fyi 同款 _boom)。"""
     good = (NORMAL_32_A + "\n").encode()
     p = tmp_path / "voipbl.txt"
@@ -253,7 +252,7 @@ def test_download_network_failure_keeps_existing_and_clears_scratch(
     with pytest.raises(OSError):
         s.download()
     assert p.read_bytes() == good
-    assert not (tmp_path / "voipbl.txt.dl").exists()
+    assert not (tmp_path / "voipbl.txt.tmp").exists()
 
 
 def test_source_declarations_pinned():
@@ -278,17 +277,23 @@ def test_source_declarations_pinned():
     assert VoipblSource.republishes == ()
 
 
-def test_download_precancelled_token_keeps_old_file(tmp_path):
+def test_download_precancelled_token_keeps_old_file(tmp_path, monkeypatch):
     """#1281 并进基类后的取消边:预取消令牌 → CancelledError 原样上抛,
-    零请求、预置旧文件字节不动、目录里只剩正式文件。"""
+    零请求、预置旧文件字节不动、目录里只剩正式文件。改前即绿(共享
+    下载器本就有预取消检查),钉的是基类预取消路径(review-1281 P2-2:
+    urlopen 记数桩防退化成真连外网)。"""
     good = (NORMAL_32_A + "\n").encode()
     p = tmp_path / "voipbl.txt"
     p.write_bytes(good)
     s = VoipblSource(data_dir=tmp_path)
+    calls = []
+    monkeypatch.setattr("ipdb._sources._download.urllib.request.urlopen",
+                        lambda req, timeout=30: calls.append(req))
     token = CancelToken()
     token.cancel()
     with pytest.raises(CancelledError):
         s.download(token=token)
+    assert calls == []
     assert p.read_bytes() == good
     assert sorted(q.name for q in tmp_path.iterdir()) == ["voipbl.txt"]
 

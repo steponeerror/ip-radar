@@ -3,7 +3,7 @@ first genuine zero-IP-row source: ip_rows=False + has_keys=True).
 
 Covers: the 200-OK error-page download guard (valid row = JSON object whose
 ``domain`` survives ``normalize_domain``; zero valid rows → RuntimeError,
-old file byte-untouched, no .dl residue), cancel-time scratch cleanup (no
+old file byte-untouched, no .tmp residue), cancel-time scratch cleanup (no
 upstream precedent in netapi — this source carries its own case), the
 DEFAULT_USER_AGENT wire (test_user_agent_one_source only proves the base),
 bad-row counting in harvest_keys (short/undecodable/rejected rows counted,
@@ -130,7 +130,7 @@ def test_download_rejects_html_error_page_keeps_old_file(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError, match="no valid JSON rows"):
         NetapiDomainsSource(data_dir=tmp_path).download()
     assert (tmp_path / "netapi_domains.jsonl").read_bytes() == old
-    assert not (tmp_path / "netapi_domains.jsonl.dl").exists()
+    assert not (tmp_path / "netapi_domains.jsonl.tmp").exists()
 
 
 def test_download_valid_row_requires_acceptable_domain(tmp_path, monkeypatch):
@@ -146,7 +146,7 @@ def test_download_valid_row_requires_acceptable_domain(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError, match="no valid JSON rows"):
         NetapiDomainsSource(data_dir=tmp_path).download()
     assert (tmp_path / "netapi_domains.jsonl").read_bytes() == old
-    assert not (tmp_path / "netapi_domains.jsonl.dl").exists()
+    assert not (tmp_path / "netapi_domains.jsonl.tmp").exists()
 
 
 def test_download_lands_valid_feed_byte_identical(tmp_path, monkeypatch):
@@ -154,7 +154,7 @@ def test_download_lands_valid_feed_byte_identical(tmp_path, monkeypatch):
     _patch_download(monkeypatch, stub)
     NetapiDomainsSource(data_dir=tmp_path).download()
     assert (tmp_path / "netapi_domains.jsonl").read_bytes() == stub  # 逐字节
-    assert not (tmp_path / "netapi_domains.jsonl.dl").exists()
+    assert not (tmp_path / "netapi_domains.jsonl.tmp").exists()
 
 
 def test_download_cancelled_cleans_scratch_keeps_old_file(tmp_path,
@@ -167,7 +167,7 @@ def test_download_cancelled_cleans_scratch_keeps_old_file(tmp_path,
     with pytest.raises(CancelledError):
         NetapiDomainsSource(data_dir=tmp_path).download()
     assert (tmp_path / "netapi_domains.jsonl").read_bytes() == old
-    assert not (tmp_path / "netapi_domains.jsonl.dl").exists()
+    assert not (tmp_path / "netapi_domains.jsonl.tmp").exists()
 
 
 def test_download_sends_default_user_agent(tmp_path, monkeypatch):
