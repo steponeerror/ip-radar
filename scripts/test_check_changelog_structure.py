@@ -210,3 +210,43 @@ def test_cli_exit_codes(tmp_path) -> None:
     good = tmp_path / "good.md"
     good.write_text("# Changelog\n\n## Unreleased\n\n### 新增 Added\n\n  - **x(#14,2026-12-16)**:中文。\n", encoding="utf-8")
     assert ccs.main(["check_changelog_structure.py", str(good)]) == 0
+
+
+# R3 冲突标记(2026-12-17 评审 #1252 起):带标记的提交不进 master。
+# 「只删了一头的半解状态」也红在第二段(评审「其他 P2」最后一条:手工删了
+# `<<<<<<<`/`>>>>>>>`、留下孤行 `=======` 的情况不许当正常放行)。
+def test_conflict_markers_red(tmp_path) -> None:
+    both = (
+        "# Changelog\n\n## Unreleased\n\n### 新增 Added\n\n"
+        "  - **一件事(#1,2026-12-17)**:中文。\n"
+        "<<<<<<< ours\n"
+        "  - **我的条目(#2,2026-12-17)**:中文。\n"
+        "=======\n"
+        "  - **对方条目(#2,2026-12-17)**:中文。\n"
+        ">>>>>>> theirs\n"
+    )
+    problems = ccs.check_text(_write(tmp_path, both).read_text(encoding="utf-8"))
+    assert len(problems) == 3  # <<<<<<< / ======= / >>>>>>> 各一行
+    lines = [int(part.split(":")[0]) for part in problems]
+    assert lines == [8, 10, 12]
+
+
+def test_lone_equals_line_red(tmp_path) -> None:
+    half = (
+        "# Changelog\n\n## Unreleased\n\n### 新增 Added\n\n"
+        "  - **一件事(#1,2026-12-17)**:中文。\n"
+        "=======\n"  # 手工只删了两头标记,留孤行等号
+        "  - **对方条目(#2,2026-12-17)**:中文。\n"
+    )
+    problems = ccs.check_text(_write(tmp_path, half).read_text(encoding="utf-8"))
+    assert len(problems) == 1
+    assert problems[0].startswith("8:")
+
+
+def test_longer_equals_rule_not_flagged(tmp_path) -> None:
+    ok = (
+        "# Changelog\n\n## Unreleased\n\n### 新增 Added\n\n"
+        "  - **一件事(#1,2026-12-17)**:中文。\n"
+        "========\n"  # 八个等号 = 分隔线,不在 R3 口径内
+    )
+    assert ccs.check_text(_write(tmp_path, ok).read_text(encoding="utf-8")) == []

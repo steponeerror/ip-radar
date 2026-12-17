@@ -1,0 +1,118 @@
+#!/bin/sh
+# post-merge — CHANGELOG 冲突自动解 + 结构闸(#1207,2026-12-17)。
+#
+# 背景:12-16 合并波里每张 PR 合并后都要手工 `git checkout --conflict=merge
+# doc/CHANGELOG.md` + 跑 resolve_changelog_conflict.py(#1195/#1200 两次落错段)。
+# 本钩子把这件事自动化:合并进本仓后,若 doc/CHANGELOG.md 带冲突标记就
+# 自动解 + 过结构闸,过了就把解好的文件 amend 进合并提交;解不了/闸红则
+# 打印退出码 3 与指引,不自动提交(人裁终局)。
+#
+# **git 不传播 post-merge 的退出码**——`git merge` / `git pull` 照样返回 0。
+# 「退出码 3」只是给屏幕前的人看的;自动化合并(脚本、CI 机器)之后必须
+# 另查 `git status --porcelain doc/CHANGELOG.md`,不为空就是钩子没干完。
+#
+# 本仓判定认文件不认目录名(2026-12-17 评审 P1:.worktrees/<名> 下
+# `--show-toplevel` 返回的是 worktree 自己的根,不匹配 */pi-ip-lookup-tool,
+# 旧判定在所有 worktree 里静默放行;认文件在改名、迁机、换克隆路径下都成立)。
+# 判据三件:doc/CHANGELOG.md、scripts/resolve_changelog_conflict.py、
+# doc/GLOSSARY.md 都在才算本仓。
+#
+# 安装:scripts/install-git-hooks.sh(或手动拷到 ~/.config/git/hooks/post-merge,
+# 全局 core.hooksPath 已指那里)。
+repo_toplevel="$(git rev-parse --show-toplevel 2>/dev/null)" || exit 0
+if [ ! -f "$repo_toplevel/doc/CHANGELOG.md" ] \
+   || [ ! -f "$repo_toplevel/scripts/resolve_changelog_conflict.py" ] \
+   || [ ! -f "$repo_toplevel/doc/GLOSSARY.md" ]; then
+  exit 0  # 不是本仓(主检出或 worktree 都算),放行
+fi
+
+changelog="$repo_toplevel/doc/CHANGELOG.md"
+
+# 冲突标记:两头(`<<<<<<<` / `>>>>>>>`)或孤行七个等号(手工删了两头的
+# 半解状态,2026-12-17 评审「其他 P2」;与检查器 R3 同口径)。
+if ! grep -q '^<<<<<<<\|^>>>>>>>\|^=======$' "$changelog"; then
+  exit 0  # 无冲突标记,正常合并,不折腾
+fi
+
+# amend 前两道闸(2026-12-17 评审①:堵「带标记的合并提交被推上远端后,
+# 之后克隆 git pull 是 ff、钩子 amend 已推提交」的二阶误 amend 路径)。
+# 放在 resolver 之前:两道闸不依赖解冲突结果,排在后面会让被拒 amend 的
+# 合并里 CHANGELOG 已被改写留在工作区。
+# a) HEAD 必须是合并提交(有第二父);
+# b) HEAD 还没推过(不是 @{u} 的祖先)。
+if ! git rev-parse -q --verify HEAD^2 >/dev/null; then
+  echo "[post-merge] HEAD 不是合并提交,不 amend(冲突标记可能是历史遗留,请手工看)" >&2
+  exit 3
+fi
+if git rev-parse -q --verify '@{u}' >/dev/null 2>&1 \
+   && git merge-base --is-ancestor HEAD '@{u}' 2>/dev/null; then
+  echo "[post-merge] HEAD 已在上游(已推),不 amend——请手工处理并联系协作方" >&2
+  exit 3
+fi
+
+echo "[post-merge] doc/CHANGELOG.md 带冲突标记,自动解..."
+cd "$repo_toplevel"
+python3 scripts/resolve_changelog_conflict.py "$changelog"
+rc=$?
+if [ "$rc" -ne 0 ]; then
+  if grep -q '^=======$' "$changelog" \
+     && ! grep -q '^<<<<<<<\|^>>>>>>>' "$changelog"; then
+    # 孤行等号触发钩子,但 resolver 只认带两头的完整块,一块解不了
+    # (2026-12-17 评审⑤)。合并已提交,索引里没有冲突阶段,checkout
+    # --conflict 是空建议,给对应的手工指引。
+    echo "[post-merge] 只有孤行等号(半解状态),resolver 解不了——两头标记已被删,请对照 git show HEAD:doc/CHANGELOG.md 手工并条目" >&2
+    echo "  手工并好 → git add doc/CHANGELOG.md → git commit --amend --no-edit" >&2
+  elif [ "$rc" -eq 3 ]; then
+    # resolver 退出码 3 = 已解完、结构闸红、文件已改未提交。合并已提交,
+    # 索引里没有冲突阶段,别建议 checkout --conflict(会把已解好的成果打回)。
+    echo "[post-merge] 已自动解冲突,但结构闸红(见上)——文件已改未提交,请手工并小节或移条目后:" >&2
+    echo "  手工并小节/移条目 → git add doc/CHANGELOG.md → git commit --amend --no-edit" >&2
+  else
+    echo "[post-merge] resolve_changelog_conflict.py 失败(退出码 $rc)——不自动提交。" >&2
+    echo "手工处理指引:" >&2
+    echo "  git checkout --conflict=merge doc/CHANGELOG.md   # 若文件已不是冲突态可跳过" >&2
+    echo "  python3 scripts/resolve_changelog_conflict.py doc/CHANGELOG.md" >&2
+    echo "  python3 scripts/check_changelog_structure.py doc/CHANGELOG.md" >&2
+    echo "  解好后 git add doc/CHANGELOG.md && git commit --amend --no-edit" >&2
+  fi
+  exit 3
+fi
+
+if ! python3 scripts/check_changelog_structure.py "$changelog"; then
+  echo "[post-merge] 结构闸红(见上)——不自动提交,请手工并小节/移条目后" >&2
+  echo "  git add doc/CHANGELOG.md && git commit --amend --no-edit" >&2
+  exit 3
+fi
+
+# 解好且过闸:把解出来的 CHANGELOG amend 进合并提交。
+# 不用 `--amend -o -- <路径>`:那是部分提交,会把合并提交的第二父丢掉
+# (2026-12-17 实测,pytest 用例钉住了)。改走「暂存区必须干净 + git add +
+# 普通 amend」:普通 amend 保留双父;暂存区若另有东西则不自动提交,交人裁
+# (比 -o 更严——-o 会把别的东西悄悄留在暂存区外,这里直接拒绝)。
+if ! git diff --cached --quiet HEAD -- 2>/dev/null; then
+  echo "[post-merge] 暂存区里有别的东西,不自动 amend——请手工处理:" >&2
+  echo "  git add doc/CHANGELOG.md && git commit --amend --no-edit" >&2
+  exit 3
+fi
+# git 是先跑 post-merge 钩子、后清 MERGE_HEAD(2026-12-17 实测:钩子里
+# MERGE_HEAD 还在,`git commit --amend` 会报「middle of a merge」拒绝,
+# 解好的 CHANGELOG 就留在工作区、合并提交里仍带标记)。走到这里 HEAD 已
+# 验明是本合并提交,摘掉这份残留再 amend,等于替 git 提前做它本来要做的
+# 清理。
+# 内容必须是本次合并的第二父才摘(2026-12-17 评审修批3):MERGE_HEAD 若是
+# 别的合并残留的(stale),盲删等于替 git 摘掉了不属于本钩子的合并状态;
+# 留着它,下面的 amend 会照旧被拒、走「amend 失败」提示交人裁。先 grep
+# 确认里面写的就是 HEAD^2,不匹配(或 HEAD^2 取不到)就一个字节不动。
+# 本脚本无 set -e,&& 链返回非 0 不会带崩钩子。
+merge_head="$(git rev-parse --git-dir)/MERGE_HEAD"
+[ -f "$merge_head" ] \
+  && grep -qx "$(git rev-parse HEAD^2 2>/dev/null)" "$merge_head" 2>/dev/null \
+  && rm -f "$merge_head"
+if git add -- "$changelog" \
+   && git commit --amend --no-edit --quiet; then
+  echo "[post-merge] 已把解好的 doc/CHANGELOG.md amend 进合并提交"
+  exit 0
+fi
+echo "[post-merge] amend 失败(见上),解好的 doc/CHANGELOG.md 已暂存——请手工" >&2
+echo "  git commit --amend --no-edit" >&2
+exit 3
