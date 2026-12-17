@@ -631,4 +631,4 @@ docker compose up -d --build ipradar
 
 ### 域名后缀
 
-- **公共后缀列表(Public Suffix List)** — [publicsuffix.org](https://publicsuffix.org/list/public_suffix_list.dat),用于主域名计算。仓内随附文件(`backend/ipdb/_data/public_suffix_list.dat`)按 [Mozilla Public License 2.0](https://www.mozilla.org/en-US/MPL/2.0/) 逐字节原样分发、文件头许可声明保留不动,且只从 publicsuffix.org 取原文件。想先审一遍新版再决定是否更新,跑 `python scripts/psl_update_check.py`——它只打印新旧版本行、规则数差与新增/删除规则,不动仓内文件 (#994)。
+- **公共后缀列表(Public Suffix List)** — [publicsuffix.org](https://publicsuffix.org/list/public_suffix_list.dat),用于主域名计算。仓内随附文件(`backend/ipdb/_data/public_suffix_list.dat`)按 [Mozilla Public License 2.0](https://www.mozilla.org/en-US/MPL/2.0/) 逐字节原样分发、文件头许可声明保留不动,且只从 publicsuffix.org 取原文件。想先审一遍新版再决定是否更新,跑 `python scripts/psl_update_check.py`——它只打印新旧版本行、规则数差与新增/删除规则,不动仓内文件 (#994)。这一检查也挂在生产健康轮 cron(`deploy/ops-cron-v2.sh`,每天 04:30 / 12:30 / 20:30,服务器本地时间欧洲/柏林)里自动跑,结果进轮日志(`/var/log/ipradar-ops-cron.log`):运维看到「PSL 更新检查失败」行通常是容器出网或解析问题,只报不拦轮;看到规则数差也**只报不换**——换表永远是有意的一次提交(拷新版入仓 + 同步改 `backend/tests/core/test_psl.py` 的版本钉与规则数钉),不做自动提 PR (#994)。

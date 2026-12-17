@@ -18,6 +18,8 @@ red line). Exclusivity vs the then pool: 94.0% (282/300, control 20/20, seed
 x509:sha1,x509:timestamp,x509:link`. Only `ip` / `threat` / `port` /
 `timestamp` / `netlas:fseen` are consumed; `path` / `netlas:link` /
 `x509:*` ride nowhere (no slot; certificate face has no key space here).
+Since #1259 the `host` and `x509:sha1` columns are additionally read for
+the sinkhole skip decision only (see below) and still never stored.
 
 Threat labels (three-way rule, convention 2): `threat` is "<Family> C&C"
 measured 2026-12-16: 76 distinct labels over 308,803 rows, 308,801 rows end
@@ -52,8 +54,8 @@ columns "network,publisher", no header) are skipped and counted — a shared
 CDN edge address is not the C2 landing spot (measured 2026-12-16, full CSV +
 repo segment table, 298 lines: 234 rows / 153 unique IPs, all Cloudflare —
 the earlier 231/152 figure was the hardcoded 14-segment scoping, superseded).
-Judged on the `ip` column only; the `host` column
-stays unread (red line intact). If the segment file is missing or empty the
+The CDN judgement looks at the `ip` column only (the `host` column is read
+only for the sinkhole rule below, and only as one boolean; red line intact). If the segment file is missing or empty the
 rows stay unfiltered with a WARNING — 缺表不丢整源证据(裁决 b1 定向):
 a missing table must not throw away the whole source's evidence (note:
 a dropped table under-counts CDN skip and thus over-reports accusations —
@@ -61,6 +63,28 @@ the opposite direction of 宁少算; we only borrow the eval-side practice of
 tolerating a missing file without erroring, `_eval/__main__.py:454-456`,
 where a missing file means less sampling — direction differs, practice
 borrowed, not the semantics).
+
+Sinkhole-IP domain-row skip (variant B, owner ruling #1259 2026-12-17;
+facts docs repo facts-1206.md / facts-1206-measure.md): the row mass is not
+only CDN edges — takeover sinkholes (Shadowserver Foundation, traffic.club,
+shared-cert hosting pairs) each carry >500 rows across hundreds of distinct
+domains while serving at most 2 different x509:sha1 certificates (sinkhole
+answers every hijacked domain with one and the same cert; a real C2 host
+serves its own cert and a handful of domains). Behaviour signature, not a
+name list: same-ip row count > 500 AND distinct non-empty `x509:sha1`
+count ≤ 2 (and ≥ 1 — no cert record, no skip, 宁少算) → the ip is a
+sinkhole-style aggregation point; rows whose `host` column is a domain are
+skipped and counted, rows whose `host` is an IP literal (host==ip sightings
+of a genuinely exposed host) are kept. The `host` column is read ONLY for
+this one boolean (is it an IP literal?) — never taken as a value, never
+stored, no domain key space (P1-A red line intact for everything else).
+Measured on the full 2026-12-16 CSV (facts-1206): 147,583 rows (47.8%)
+skipped over 8 IPs (top: 216.218.185.162 = 130,262 Shadowserver sinkhole
+rows skipped; that IP keeps its 1 host==ip row), all 10 real host==ip hosts
+kept (7 of them individually verified in facts-1206). Two-pass scan (pass 1
+counts rows/certs per ip, pass 2 harvests); raw CSV untouched (evidence
+recomputable). Header missing `host` or `x509:sha1` → the whole rule is
+disabled this rebuild (no certificate evidence, no skip — 宁少算).
 
 Declaration knobs (owner sign-off section lives in the PR body): category
 threat; reliability 0.60 (scan-verified single-operator C2 feed; bracketed by
@@ -120,6 +144,52 @@ NETLAS_MAP = {
 # 评测侧现成样子(_eval/__main__.py:454-456;那边缺文件是少采样、
 # 方向不同,只借做法)。
 CDN_EDGES_FILE = "cdn_edges.csv"    # == CdnEdgesSource.filename(测试钉住)
+
+# ── 接管型汇聚点( sinkhole )域名行跳过(变体 B,所有者裁 #1259)──
+# 行为特征判,不挂名单:同 ip 行数 > 阈值且不同 x509:sha1 数 ≤ 2
+# (汇聚点上千域名共用一两张统一应答证书;真 C2 主机证书自持、域名
+# 寥寥)。命中 ip 只跳 `host` 是域名的行,host 是 IP 字面量的行
+# (host==ip 真暴露主机,facts-1206 计 7 个)照收。`host` 列只读这
+# 一个布尔,不取值不入记录不开域名键空间。出处:事实包
+# docs/reports/2026-12-17-triage-batch2/facts-1206.md 与
+# facts-1206-measure.md(全量 CSV 实测:147,583 行/47.8%,8 个 ip,
+# 前 5 见 facts-1206 表)。
+SINKHOLE_ROW_THRESHOLD = 500        # 行数严格大于才命中(恰好 500 不跳)
+SINKHOLE_MAX_CERTS = 2              # 不同证书数 ≤ 2(0 张 = 无证据,不跳)
+
+
+def _sinkhole_candidates(path, seg_starts, seg_ends):
+    """第一遍扫(#1259 变体 B):统计每个 ip 的行数与不同非空
+    x509:sha1 数;CDN 段内行不参与计数(变体读数口径:先排 cdn_edges
+    段内行)。命中集 = 行数 > SINKHOLE_ROW_THRESHOLD 且证书数在
+    [1, SINKHOLE_MAX_CERTS]。表头缺 `host` / `x509:sha1` 列时调用方
+    整条规则不生效(宁少算:没有证据不跳)。已知偏差(评审 P2-3,记录不
+    修):`threat` 为空的行第一遍扫计入行数,第二遍扫在汇聚点判定前按
+    short 跳掉——方向是让 IP 更容易过阈值(多跳),全量 2026-12-16 CSV
+    实测受影响 0 行(work-log-1259)。"""
+    counts: Counter = Counter()
+    certs: dict[str, set[str]] = {}
+    with open(path, "r", encoding="utf-8-sig", newline="") as f:
+        for row in csv.DictReader(f):
+            ip = (row.get("ip") or "").strip()
+            try:
+                addr = ipaddress.ip_address(ip)
+            except ValueError:
+                continue
+            if addr.version != 4:
+                continue
+            if seg_starts and _in_cdn_segments(int(addr),
+                                               seg_starts, seg_ends):
+                continue
+            counts[ip] += 1
+            sha1 = (row.get("x509:sha1") or "").strip()
+            if sha1:
+                certs.setdefault(ip, set()).add(sha1)
+    return {
+        ip for ip, n in counts.items()
+        if n > SINKHOLE_ROW_THRESHOLD
+        and 0 < len(certs.get(ip, ())) <= SINKHOLE_MAX_CERTS
+    }
 
 
 def _load_cdn_edge_segments(path):
@@ -258,7 +328,9 @@ class NetlasFreeIocsSource(Source):
         (列数不足 / `ip` 列非 IP)与 CDN 边缘段行(P1-A 裁决 b1:官方
         段表为证的共享边缘地址不是 C2 落点;缺表 WARNING 后照收——缺表
         是多收指控,「缺表不丢整源证据」是裁决 b1 定向的取舍,见模块
-        docstring)
+        docstring)与汇聚点域名行(#1259 变体 B,见模块 docstring:同
+        IP 行数 > 500 且不同非空证书 ≤ 2 的 IP 上 host 为域名的行;
+        host 为 IP 字面量的行照收)
         跳过并计数;端口非数字只丢端口不丢
         行(端口是装饰,指控不该连坐),跑完一条
         INFO 摘要(#993 教训:坏行不许让整轮重建崩;证据不灭失 = 计数
@@ -284,8 +356,24 @@ class NetlasFreeIocsSource(Source):
         short = bad_ip = bad_port = bad_ts = 0
         cdn_rows = 0
         cdn_ips: set[str] = set()
+        sinkhole_rows = 0
+        sinkhole_ip_rows: Counter = Counter()
+        sinkhole: set[str] = set()
         with open(self._path, "r", encoding="utf-8-sig", newline="") as f:
             reader = csv.DictReader(f)
+            # 汇聚点规则变体 B(#1259):表头缺 `host` 或 `x509:sha1`
+            # → 整条规则本次重建不生效(宁少算:没有证据不跳),只留
+            # 一行 INFO 让「为什么没跳」可诊断。
+            if ("host" in (reader.fieldnames or [])
+                    and "x509:sha1" in (reader.fieldnames or [])):
+                sinkhole = _sinkhole_candidates(
+                    self._path, seg_starts, seg_ends)
+            else:
+                logger.info(
+                    "netlas_free_iocs: header missing 'host' or "
+                    "'x509:sha1' column — sinkhole domain-row skip rule "
+                    "disabled this rebuild (#1259: no certificate "
+                    "evidence, no skip)")
             for row in reader:
                 ip = (row.get("ip") or "").strip()
                 threat = (row.get("threat") or "").strip()
@@ -316,6 +404,22 @@ class NetlasFreeIocsSource(Source):
                     cdn_rows += 1
                     cdn_ips.add(ip)
                     continue
+                # 汇聚点域名行跳过(变体 B,#1259):host 列只判「是不是
+                # IP 字面量」这一个布尔;域名行不是 C2 主机指控,IP 字面
+                # 量行(host==ip 真暴露主机)照收。原始 CSV 不动,证据可
+                # 回算。空 host 照收(既不是域名也不是 IP 字面量 → 保留,
+                # 宁少算;全量实测无此行)。
+                if ip in sinkhole:
+                    host = (row.get("host") or "").strip()
+                    try:
+                        ipaddress.ip_address(host)
+                        host_is_ip = True
+                    except ValueError:
+                        host_is_ip = False
+                    if host and not host_is_ip:
+                        sinkhole_rows += 1
+                        sinkhole_ip_rows[ip] += 1
+                        continue
                 ctype = _classify_threat(threat, unknown)
                 bucket = acc.setdefault(ip, {}).setdefault(ctype, {
                     "natives": [], "ports": set(),
@@ -358,19 +462,31 @@ class NetlasFreeIocsSource(Source):
         # 行(kept with port dropped)分开写——坏端口行是被保留的,不能
         # 读起来像丢了指控。CDN 跳行带段表行数与文件日期,让「cdn_edges
         # 被关后 netlas 还在用旧表」这件事看得见(decision-p1a.md §b1)。
-        skipped = short + bad_ip + cdn_rows
+        skipped = short + bad_ip + cdn_rows + sinkhole_rows
         if skipped or bad_ts or bad_port:
             seg_date = ""
             seg_file = self._path.with_name(CDN_EDGES_FILE)
             if seg_file.exists():
                 seg_date = time.strftime(
                     "%Y-%m-%d", time.gmtime(seg_file.stat().st_mtime))
+            # 汇聚点命中明细(#1259):一行 INFO 报跳行数、命中 ip 数与
+            # 前 5 个 ip(按各自被跳行数降序)。
+            sinkhole_detail = ""
+            if sinkhole_rows:
+                top5 = sorted(sinkhole_ip_rows.items(),
+                              key=lambda kv: -kv[1])[:5]
+                sinkhole_detail = (
+                    "; %d on sinkhole aggregation ip(s) "
+                    "(%d unique ip, top by skipped rows: %s)" % (
+                        sinkhole_rows, len(sinkhole_ip_rows),
+                        ", ".join(f"{ip}={n}" for ip, n in top5)))
             logger.info(
                 "netlas_free_iocs: skipped %d row(s) — %d short/empty, "
                 "%d non-IPv4 ip cell, %d on CDN edge segment(s) "
-                "(%d unique ip; segment table %d line(s), file dated %s); "
+                "(%d unique ip; segment table %d line(s), file dated %s)%s; "
                 "%d row(s) kept with port dropped; %d unparseable "
                 "timestamp cell(s) kept as no-timestamp evidence "
                 "(data file untouched)",
                 skipped, short, bad_ip, cdn_rows, len(cdn_ips),
-                seg_rows, seg_date or "missing", bad_port, bad_ts)
+                seg_rows, seg_date or "missing", sinkhole_detail,
+                bad_port, bad_ts)
