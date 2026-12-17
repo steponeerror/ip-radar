@@ -786,7 +786,7 @@ describe("#678 切法一 F1a:非 IP 键", () => {
   });
   // #1017 修批评审 P1-1:csv 模式(>5 万行)是用户拿到的唯一一份导出,
   // 也要带署名;行带本源证据 → Blob 文本末行是署名行(补齐到表头列数)。
-  it("csv 模式署名:行带 ransomware_live 证据 → 末行是补齐列数的 Source 行", async () => {
+  it("csv 模式署名:行带 ransomware_live 证据 → 表头后一行与末行都是补齐列数的 Source 行(#1079 头尾各一份)", async () => {
     const n = TABLE_THRESHOLD + 2;
     const rwRow = {
       ip: "10.0.0.7",
@@ -828,8 +828,12 @@ describe("#678 切法一 F1a:非 IP 键", () => {
       const content = await captured!.text();
       const lines = content.split("\n");
       // 末行 = 署名行(混合批 → type 列头 30 列,后补 28 个空单元格)
-      expect(lines[lines.length - 1]).toBe(
-        `Source: Ransomware.live,https://www.ransomware.live${",".repeat(CSV_HEADER_WITH_TYPE.trim().split(",").length - 2)}`);
+      const attributionLine =
+        `Source: Ransomware.live,https://www.ransomware.live${",".repeat(CSV_HEADER_WITH_TYPE.trim().split(",").length - 2)}`;
+      expect(lines[lines.length - 1]).toBe(attributionLine);
+      // #1079 评审批 P1:流式路径头部也写一份——表头行(lines[0],带 BOM)之后、第一条数据行之前
+      expect(lines[1]).toBe(attributionLine);
+      expect(lines[2]).toContain("10.0.0.7,");
       // 末行前一行仍是数据行
       expect(lines[lines.length - 2]).toContain("d41d8cd98f00b204e9800998ecf8427e,hash,");
     } finally {
