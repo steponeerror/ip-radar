@@ -3,8 +3,8 @@
 # 影子期(2026-10-28 起)SAME 门槛全绿后,v2 run-health 接生产世界:DOCS_ROOT=ops 根
 # 的父(生产 ops 树 /app/data/ops:台账/queue/轮目录/precedents 全生产面),替代
 # 切流前 v1 API 触发形(POST /api/ops/rounds)的历史对照,原 v1 脚本已随 #559 删。轮 id 取容器 UTC 墙钟
-# (旧引擎同钟判例沿用:容器本地=UTC;旧引擎本体已随 #559 退役),宿主 cron 0 4-23/8(04/12/20 本地
-# 时=03/11/19 UTC)自然接续生产既有序列。SQLite --db 缺省随 DOCS_ROOT 落
+# (旧引擎同钟判例沿用:容器本地=UTC;旧引擎本体已随 #559 退役),宿主 cron 30 4-23/8
+# (04:30/12:30/20:30 本地时=03:30/11:30/19:30 UTC;C4 2026-12-06 由 0 4-23/8 改)自然接续生产既有序列。SQLite --db 缺省随 DOCS_ROOT 落
 # /app/data/ops/agent-v2.sqlite(ipradar-data 卷内,随卷持久)。
 #
 # 与影子形 deploy/ops-shadow-cron.sh(已删,#550 评审;git 历史可考)的关键差异(其余同形,含容器内 docker exec
