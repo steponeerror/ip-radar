@@ -13,6 +13,9 @@
   rc≠0、HEAD 不动、文件一字未动;钩子改成 exit 0 必红(提交会成);
 - 「非合并提交不折腾」红在 test_non_merge_commit_passes_through:钩子
   exit 0 且 CHANGELOG 一字未动;
+- 「MERGE_HEAD 守卫把结构闸限制在合并进行中(#1282 P2-4)」红在
+  test_non_merge_commit_dup_section_guard_blocks_gate:守卫两行被删时,
+  普通提交的重复小节会撞上结构闸 exit 1,提交被挡下,必红;
 - 「合并进行中无标记也过结构闸(#1276)」红在
   test_merge_in_progress_no_markers_gate_blocks:无标记早退改回 exit 0 时
   必红(提交会成,rc 0)。
@@ -185,6 +188,29 @@ def test_merge_in_progress_no_markers_gate_blocks(tmp_path: pathlib.Path) -> Non
     assert "第二次出现".encode() in r.stderr  # 检查器的重复小节点名透传
     assert _git(repo, "rev-parse", "HEAD").stdout == before  # HEAD 不动
     assert cl.read_text(encoding="utf-8") == merged  # 文件一字未动
+
+
+def test_non_merge_commit_dup_section_guard_blocks_gate(tmp_path: pathlib.Path) -> None:
+    # #1282 评审 P2-4:普通提交(MERGE_HEAD 不在)+ CHANGELOG 带重复小节
+    # (结构闸必红)也必须 exit 0——MERGE_HEAD 守卫把结构闸限制在合并进行中。
+    # 守卫那两行被删时,钩子会过闸并 exit 1 挡下提交,本用例红。
+    repo = _make_repo(tmp_path / "pi-ip-lookup-tool")
+    cl = repo / "doc" / "CHANGELOG.md"
+    cl.write_text(
+        cl.read_text(encoding="utf-8").replace(
+            "### 修复 Fixed\n",
+            "### 新增 Added\n\n  - **重复小节条目(#7,2026-12-17)**:中文。\n\n### 修复 Fixed\n",
+        ),
+        encoding="utf-8",
+    )
+    assert cl.read_text(encoding="utf-8").count("### 新增 Added") == 2  # 结构闸必红
+    _git(repo, "add", "doc/CHANGELOG.md")
+    before = _git(repo, "rev-parse", "HEAD").stdout
+    r = _git(repo, "commit", "-m", "plain commit with dup section", env_hooks=repo / ".githooks")
+    assert r.returncode == 0, (r.stdout + r.stderr).decode()  # 守卫放行,提交照常
+    assert _git(repo, "rev-parse", "HEAD").stdout != before  # HEAD 前进
+    committed = _git(repo, "show", "HEAD:doc/CHANGELOG.md").stdout.decode()
+    assert committed.count("### 新增 Added") == 2  # 钩子一字未动
 
 
 def test_non_merge_commit_passes_through(tmp_path: pathlib.Path) -> None:
