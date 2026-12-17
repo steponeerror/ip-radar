@@ -11,9 +11,12 @@ False,会被当脏行丢掉——不许拿它们当「普通行」(票 #642 任�
 import logging
 import os
 import time
+import urllib.error
+from urllib.error import URLError
 
 import pytest
 
+from ipdb._sources._download import CancelToken, CancelledError
 from ipdb._sources.voipbl import VoipblSource
 
 ENV_SWITCH = "IP_RADAR_INFRA_NOISE_FILTER"
@@ -273,3 +276,44 @@ def test_source_declarations_pinned():
     assert VoipblSource.MIN_NETS == 50_000
     assert not getattr(VoipblSource, "derived", False)
     assert VoipblSource.republishes == ()
+
+
+def test_download_precancelled_token_keeps_old_file(tmp_path):
+    """#1281 并进基类后的取消边:预取消令牌 → CancelledError 原样上抛,
+    零请求、预置旧文件字节不动、目录里只剩正式文件。"""
+    good = (NORMAL_32_A + "\n").encode()
+    p = tmp_path / "voipbl.txt"
+    p.write_bytes(good)
+    s = VoipblSource(data_dir=tmp_path)
+    token = CancelToken()
+    token.cancel()
+    with pytest.raises(CancelledError):
+        s.download(token=token)
+    assert p.read_bytes() == good
+    assert sorted(q.name for q in tmp_path.iterdir()) == ["voipbl.txt"]
+
+
+def test_download_network_failure_retries_then_succeeds(tmp_path, monkeypatch):
+    """#1281 并进基类后的重试边:第一次 URLError、第二次好体 → 正常返回,
+    正式文件字节等于好体,urlopen 被调 2 次(退避公开名 time.sleep 桩掉,
+    不新增私名补丁)。"""
+    body = ("\n".join(["# TOTAL NETBLOCK: 3", NORMAL_32_A, NORMAL_32_B,
+                       NETBLOCK_24]) + "\n").encode()
+    calls = []
+
+    def _flaky_then_ok(req, timeout=120):
+        calls.append(1)
+        if len(calls) == 1:
+            raise URLError("Connection reset by peer")
+        return _Resp(body)
+
+    monkeypatch.setattr("ipdb._sources._download.urllib.request.urlopen",
+                        _flaky_then_ok)
+    monkeypatch.setattr("ipdb._sources._retry.time.sleep", lambda s: None)
+    # 合成体过不了 50_000 地板,公开类属性 MIN_NETS 临时放行(守卫测同款手法)
+    monkeypatch.setattr(VoipblSource, "MIN_NETS", 1)
+    s = VoipblSource(data_dir=tmp_path)
+    s.download()
+    assert (tmp_path / "voipbl.txt").read_bytes() == body
+    assert len(calls) == 2
+    assert sorted(q.name for q in tmp_path.iterdir()) == ["voipbl.txt"]
