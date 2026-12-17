@@ -1,0 +1,299 @@
+#!/usr/bin/env python3
+"""test_check_copy_sync.py — 文案多落点同步门自身的单测。
+
+① 名单 schema 校验(全绿仓上 validate_schema 应零问题;坏名单应逐条点名);
+② 对真仓跑一遍 check 应绿(红即真仓已漂,不许静默);
+③ fixture 红:PR #1249 首轮形状(zh 改、contrast 等待串没跟)+ review-1254
+   P1 的两个空 check 形状(digestEmptyHint 删掉按钮点名;声明改写注释没跟);
+④ review-1254 P2-3:名单 × 每条镜像的参数化漂移矩阵——从真仓拷夹具,删掉
+   那条镜像的证据,断言红且点名那个镜像(每个策略至少被自己的红测试钉住)。
+
+跑法: /home/huxiao/dev/pi-ip-lookup-tool/backend/.venv/bin/python -m pytest scripts/test_check_copy_sync.py -q
+"""
+from __future__ import annotations
+
+import importlib.util
+import json
+import shutil
+import sys
+from pathlib import Path
+
+import pytest
+
+SCRIPTS = Path(__file__).resolve().parent
+_spec = importlib.util.spec_from_file_location("check_copy_sync", SCRIPTS / "check_copy_sync.py")
+ccs = importlib.util.module_from_spec(_spec)
+sys.modules["check_copy_sync"] = ccs
+_spec.loader.exec_module(ccs)
+
+REPO_ROOT = SCRIPTS.parent
+ZH = REPO_ROOT / "frontend/src/i18n/locales/zh-CN.json"
+EN = REPO_ROOT / "frontend/src/i18n/locales/en.json"
+
+
+# ---------- ① schema ----------
+
+def test_roster_schema_clean_on_real_repo():
+    assert ccs.validate_schema(REPO_ROOT) == []
+    assert len(ccs.ROSTER) >= 6  # 近 7 天四组 + review-1254 P2-7 两组
+
+
+def test_roster_schema_rejects_unknown_policy_and_missing_why():
+    bad = [
+        {"id": "x1", "why": "没写 PR 号",
+         "canonical": {"path": ccs.ZH_LOCALE, "key": "csvExport.truncatedLines"},
+         "mirrors": []},
+        {"id": "x2", "why": "#991 测试",
+         "canonical": {"path": ccs.ZH_LOCALE, "key": "csvExport.truncatedLines"},
+         "mirrors": [{"path": ccs.EN_LOCALE, "policy": "bogus", "key": "k"}]},
+    ]
+    problems = ccs.validate_schema(REPO_ROOT, bad)
+    assert any("PR 号" in p for p in problems)
+    assert any("未知策略" in p for p in problems)
+    assert any("id 重复" in p for p in ccs.validate_schema(REPO_ROOT, bad + [bad[0]]))
+
+
+def test_roster_schema_rejects_missing_canonical_key_and_files():
+    bad = [{"id": "x", "why": "#999 演练",
+            "canonical": {"path": ccs.ZH_LOCALE, "key": "no.such.key"},
+            "mirrors": [
+                {"path": "no/such/file.md", "policy": "canonical-text"},
+                {"path": ccs.EN_LOCALE, "policy": "same-key", "key": "no.such.key"},
+            ]}]
+    problems = ccs.validate_schema(REPO_ROOT, bad)
+    assert any("不存在" in p for p in problems)
+    assert sum("镜像文件" in p for p in problems) == 1
+    assert sum("镜像键" in p for p in problems) == 1
+
+
+def test_roster_schema_rejects_bad_regex_and_empty_literal():
+    bad = [{"id": "x", "why": "#999 演练",
+            "canonical": {"path": ccs.ZH_LOCALE, "key": "csvExport.truncatedLines"},
+            "mirrors": [
+                {"path": "frontend/src/LookupView.tsx", "policy": "usage-shape",
+                 "anchor": "csvExport.truncatedLines", "must_match": "truncated(?("},
+                {"path": "scripts/contrast_scan.py", "policy": "literal", "text": ""},
+            ]}]
+    problems = ccs.validate_schema(REPO_ROOT, bad)
+    assert any("编译不了" in p for p in problems)
+    assert any("缺 text" in p for p in problems)
+
+
+def test_roster_schema_rejects_p1_empty_check():
+    """review-1254 P1:literal 点名短语不在规范现文案里 = 空 check,schema 就红。"""
+    bad = [{"id": "x", "why": "#999 演练",
+            "canonical": {"path": ccs.ZH_LOCALE, "key": "csvExport.truncatedLines"},
+            "mirrors": [{"path": "scripts/contrast_scan.py", "policy": "literal",
+                         "text": "这句话不在文案里"}]}]
+    assert any("空 check" in p for p in ccs.validate_schema(REPO_ROOT, bad))
+
+
+# ---------- ② 真仓绿 ----------
+
+def test_real_repo_green():
+    assert ccs.check(REPO_ROOT) == []
+
+
+# ---------- ③ fixture 红 ----------
+
+def _minimal_repo(tmp_path: Path) -> Path:
+    """最小夹具:双语 locale + contrast 等待串 + 测试断言 + 双语手册。"""
+    root = tmp_path / "repo"
+    for d in ("frontend/src/i18n/locales", "scripts",
+              "frontend/src/components/__tests__",
+              "frontend/src/pages/__tests__", "backend/tests/core", "doc"):
+        (root / d).mkdir(parents=True)
+    zh = {
+        "result.relations.status.nonePointHere": "未查询到关联数据",
+        "result.relations.note": "关系为观测到的关联线索，不构成恶意结论；对方性质以自身证据为准。",
+        "ops.pending.digestEmptyHint": "没有待处理条目；可用「一键关已恢复项」清理",
+        "ops.pending.closeRecovered.button": "一键关已恢复项",
+        "ops.pending.closeRecovered.consequence": "只关单——不停用源 does NOT disable sources；仅处理两族 tickets",
+        "result.relations.status.off": "解析器未配置",
+        "csvExport.truncatedLines": "已截断 {n} 行",
+    }
+    en = {k: v for k, v in zh.items()}
+    en.update({
+        "result.relations.status.nonePointHere": "No related data found",
+        "result.relations.note": "Relations are observed association clues, not a conclusion of maliciousness",
+        "ops.pending.digestEmptyHint": "These items do not participate in \"Close recovered\"",
+        "ops.pending.closeRecovered.button": "Close recovered items",
+        "ops.pending.closeRecovered.consequence": "It only closes the tickets — it does NOT disable sources",
+        "result.relations.status.off": "Resolver not configured",
+        "csvExport.truncatedLines": "{n} lines truncated",
+    })
+    (root / ccs.ZH_LOCALE).write_text(json.dumps(zh, ensure_ascii=False), encoding="utf-8")
+    (root / ccs.EN_LOCALE).write_text(json.dumps(en, ensure_ascii=False), encoding="utf-8")
+    (root / "scripts/contrast_scan.py").write_text(
+        'page.wait_for_text("未查询到关联数据", timeout=5000)\n'
+        'page.wait_for_text("解析器未配置", timeout=5000)\n', encoding="utf-8"
+    )
+    (root / "frontend/src/components/__tests__/RelationsSection.test.tsx").write_text(
+        '// 注:关系为推断结果，不构成恶意结论\n'
+        'expect(await screen.findByText(/No related data found|未查询到关联数据/))\n'
+        'expect(await screen.findByText("Resolver not configured"))\n', encoding="utf-8"
+    )
+    (root / "frontend/src/components/RelationsSection.tsx").write_text(
+        '// 段底声明:关系为推断结果，不构成恶意结论\n', encoding="utf-8"
+    )
+    (root / "frontend/src/pages/__tests__/OpsPendingSection.test.tsx").write_text(
+        'describe("一键关已恢复项 / Close recovered items")\n'
+        'await user.click(await screen.findByText("Close recovered items"))\n'
+        'expect(await screen.findByText(/only closes the tickets/))\n'
+        'expect(await screen.findByText(/does NOT disable sources/))\n', encoding="utf-8"
+    )
+    (root / "frontend/src/LookupView.tsx").write_text(
+        'const label = t("csvExport.truncatedLines", {n: truncated ?? 0});\n', encoding="utf-8"
+    )
+    (root / "backend/main.py").write_text(
+        'raise HTTPException(400, "CSV could not be parsed")\n', encoding="utf-8"
+    )
+    (root / "backend/tests/core/test_main_routes.py").write_text(
+        'assert resp.json()["detail"] == "CSV could not be parsed"\n', encoding="utf-8"
+    )
+    (root / "doc/MANUAL.zh-CN.md").write_text(
+        '空态写「未查询到关联数据」;解析器未配置时明说。\n', encoding="utf-8")
+    (root / "doc/MANUAL.md").write_text(
+        'empty state says "No related data found"; "Resolver not configured" is stated.\n',
+        encoding="utf-8")
+    return root
+
+
+def entry(eid: str) -> list[dict]:
+    return [e for e in ccs.ROSTER if e["id"] == eid]
+
+
+def test_stale_contrast_wait_string_goes_red(tmp_path):
+    """#1249 首轮形状:zh 改了,contrast_scan.py 的等待串没跟。"""
+    root = _minimal_repo(tmp_path)
+    zh = json.loads((root / ccs.ZH_LOCALE).read_text(encoding="utf-8"))
+    zh["result.relations.status.nonePointHere"] = "有这类数据，但没有一条指向它；这不等于它没有"
+    (root / ccs.ZH_LOCALE).write_text(json.dumps(zh, ensure_ascii=False), encoding="utf-8")
+    failures = ccs.check(root, roster=entry("relations-none-point-here"))
+    joined = "\n".join(failures)
+    assert "scripts/contrast_scan.py" in joined, joined
+    assert "RelationsSection.test.tsx" in joined, joined
+    assert "doc/MANUAL" in joined, joined
+    assert "修法" in joined
+
+
+def test_p1_digest_empty_hint_drops_button_name_goes_red(tmp_path):
+    """review-1254 P1 空 check ①:digestEmptyHint 删掉按钮点名,literal 镜像
+    (规范侧对账)必须红——原实现只查 zh-CN.json 里「一键关已恢复项」在不在,
+    按钮键本身就含这七个字,照绿。"""
+    root = _minimal_repo(tmp_path)
+    zh = json.loads((root / ccs.ZH_LOCALE).read_text(encoding="utf-8"))
+    zh["ops.pending.digestEmptyHint"] = "没有待处理条目。"  # 按钮点名删掉了
+    (root / ccs.ZH_LOCALE).write_text(json.dumps(zh, ensure_ascii=False), encoding="utf-8")
+    failures = ccs.check(root, roster=entry("ops-digest-close-recovered"))
+    joined = "\n".join(failures)
+    assert joined, "digestEmptyHint 删掉按钮点名应红"
+    assert "空 check" in joined, joined
+    assert "digestEmptyHint" in joined or "一键关已恢复项" in joined, joined
+
+
+def test_p1_note_changed_without_comment_goes_red(tmp_path):
+    """review-1254 P1 空 check ②:声明改写(不再含「不构成恶意结论」),
+    RelationsSection.tsx 注释没跟,literal 镜像必须红。"""
+    root = _minimal_repo(tmp_path)
+    zh = json.loads((root / ccs.ZH_LOCALE).read_text(encoding="utf-8"))
+    zh["result.relations.note"] = "关系为推断结果,供参考"  # 定稿句换掉了
+    (root / ccs.ZH_LOCALE).write_text(json.dumps(zh, ensure_ascii=False), encoding="utf-8")
+    failures = ccs.check(root, roster=entry("relations-note"))
+    joined = "\n".join(failures)
+    assert joined, "声明改写、注释没跟应红"
+    assert "空 check" in joined, joined
+
+
+def test_p2_1_missing_en_key_is_red_not_silent(tmp_path):
+    """review-1254 P2-1:canonical-each 的 en 键缺失必须红,原实现取空串恒真。"""
+    root = _minimal_repo(tmp_path)
+    en = json.loads((root / ccs.EN_LOCALE).read_text(encoding="utf-8"))
+    del en["ops.pending.closeRecovered.button"]
+    (root / ccs.EN_LOCALE).write_text(json.dumps(en, ensure_ascii=False), encoding="utf-8")
+    failures = ccs.check(root, roster=entry("ops-digest-close-recovered"))
+    joined = "\n".join(failures)
+    assert joined, "en 键缺失应红"
+    assert "en 键" in joined, joined
+
+
+def test_en_drift_zh_intact_also_red(tmp_path):
+    """en 改、zh/镜像没跟(same-key 键删除方向)也红。"""
+    root = _minimal_repo(tmp_path)
+    en = json.loads((root / ccs.EN_LOCALE).read_text(encoding="utf-8"))
+    del en["result.relations.status.nonePointHere"]
+    (root / ccs.EN_LOCALE).write_text(json.dumps(en, ensure_ascii=False), encoding="utf-8")
+    failures = ccs.check(root, roster=entry("relations-none-point-here"))
+    assert any("镜像键" in f for f in failures), failures
+
+
+def test_no_op_when_everything_synced(tmp_path):
+    root = _minimal_repo(tmp_path)
+    assert ccs.check(root) == []
+
+
+# ---------- ④ P2-3:名单 × 每条镜像的漂移矩阵 ----------
+
+def _copy_files(root: Path, rels: set[str]) -> Path:
+    """从真仓按相对路径拷文件到夹具根(locale 两份必拷)。"""
+    for rel in {ccs.ZH_LOCALE, ccs.EN_LOCALE} | rels:
+        src = REPO_ROOT / rel
+        dst = root / rel
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(src, dst)
+    return root
+
+
+def _remove_evidence(root: Path, canon: dict, mirror: dict) -> None:
+    """把「那条镜像」的证据从夹具里删掉(动的是镜像侧;canonical 动了会连环
+    红,点名就分不清了)。"""
+    path = root / mirror["path"]
+    text = path.read_text(encoding="utf-8")
+    policy = mirror["policy"]
+    if policy == "same-key":
+        data = json.loads(text)
+        del data[mirror["key"]]
+        path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        return
+    zh = json.loads((root / ccs.ZH_LOCALE).read_text(encoding="utf-8"))
+    en = json.loads((root / ccs.EN_LOCALE).read_text(encoding="utf-8"))
+    if policy == "canonical-text":
+        key = canon["key"]
+        target = zh[key] if mirror.get("from", "zh") == "zh" else en[key]
+        text = text.replace(target, "[已漂移]")
+    elif policy == "canonical-each":
+        text = text.replace(zh[mirror.get("zh_key", canon["key"])], "[已漂移]")
+        text = text.replace(en[mirror.get("en_key", canon["key"])], "[已漂移]")
+    elif policy == "literal":
+        text = text.replace(mirror["text"], "[已漂移]")
+    elif policy == "keyphrase":
+        limit = mirror.get("chars")
+        if limit is None:
+            limit = len(zh[canon["key"]]) if len(zh[canon["key"]]) <= 16 else 8
+        text = text.replace(zh[canon["key"]][:limit], "[已漂移]")
+    elif policy == "usage-shape":
+        # 漂移形状 = 插值还在、`?? 0` 缺省没了(#991 原样)。
+        text = "\n".join(
+            ln.replace("?? 0", "undefined") if mirror["anchor"] in ln else ln
+            for ln in text.splitlines()) + "\n"
+    path.write_text(text, encoding="utf-8")
+
+
+@pytest.mark.parametrize("eid,mi", [
+    (e["id"], i) for e in ccs.ROSTER for i in range(len(e["mirrors"]))
+], ids=lambda v: v if isinstance(v, str) else f"m{v}")
+def test_every_mirror_detects_its_own_drift(tmp_path, eid, mi):
+    """每条名单 × 每条镜像:删掉该镜像自己的证据,必须红且点名该镜像路径。"""
+    e = next(x for x in ccs.ROSTER if x["id"] == eid)
+    mirror = e["mirrors"][mi]
+    root = _copy_files(Path(tmp_path) / "repo", {m["path"] for m in e["mirrors"]}
+                       | {e["canonical"]["path"]})
+    _remove_evidence(root, e["canonical"], mirror)
+    failures = ccs.check(root, roster=[e])
+    joined = "\n".join(failures)
+    assert failures, f"{eid} 镜像 {mirror['path']} 证据删掉后应红"
+    assert mirror["path"] in joined, (mirror["path"], joined)
+
+
+if __name__ == "__main__":
+    raise SystemExit(pytest.main([__file__, "-q"]))
