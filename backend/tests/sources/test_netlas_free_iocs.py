@@ -5,7 +5,9 @@ merge + fseen-min / timestamp-max on parsed datetimes), short rows skipped and
 counted, invalid-ip rows skipped and counted, empty file → 0 records, threat
 label mapping (suffix C&C → c2-server; explicit NETLAS_MAP rows), and the
 .md5 download guard (mismatch = failure, old data file untouched; match =
-install).
+install). Sinkhole-IP domain-row skip (#1259 variant B): >500 rows & ≤2
+certs on one IP → its domain-host rows are skipped, IP-literal hosts kept;
+exactly 500 rows / 3 certs / missing `x509:sha1` column → rule off.
 
 Fixture rows are VERBATIM from the real netlas_sslbl_malicious_hosts.csv
 (fetched 2026-12-16, 93,861,359 bytes, 308,803 data rows), except the second
@@ -449,3 +451,103 @@ def test_download_empty_csv_clear_runtimeerror(tmp_path: Path, monkeypatch):
     with pytest.raises(RuntimeError, match="empty CSV"):
         s.download()
     assert (tmp_path / "netlas_free_iocs.csv").read_bytes() == old
+
+
+# ── 接管型汇聚点( sinkhole )域名行跳过(变体 B,工单 #1259)──
+
+CERT_A = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+CERT_B = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+CERT_C = "cccccccccccccccccccccccccccccccccccccccc"
+SINKHOLE_IP = "198.51.100.1"
+
+
+def _sinkhole_row(ip: str, host: str, cert: str = CERT_A) -> str:
+    """One CSV data row in the real column layout (same shape as SAMPLE)."""
+    return (f"2025-01-02T00:00:00.000Z,{host},443,https,/,"
+            f"{ip},Vidar C&C,2025-01-01T00:00:00.000Z,"
+            f"https://app.netlas.io/host/{host}/,"
+            f"{cert},2025-01-02 00:00:00,\n")
+
+
+def _sinkhole_body(rows: list[str]) -> str:
+    return HEADER + "\n" + "".join(rows)
+
+
+def test_sinkhole_domain_rows_skipped_host_ip_rows_kept(tmp_path, caplog):
+    """命中(501 行 + 1 张证书):host 是域名的行跳过并计数;host==ip
+    的行(真暴露主机照见,变体 B 的全部意义)照收。`host` 列只判
+    「是不是 IP 字面量」这一个布尔。"""
+    rows = [_sinkhole_row(SINKHOLE_IP, f"dga{i}.example.com")
+            for i in range(500)]
+    rows.append(_sinkhole_row(SINKHOLE_IP, SINKHOLE_IP))
+    s = _build(tmp_path, body=_sinkhole_body(rows))
+    with caplog.at_level(logging.INFO, logger="ipdb._sources.netlas_free_iocs"):
+        assert s.rebuild() == 1
+    rec = s.query(SINKHOLE_IP)[0]
+    assert rec["classification_type"] == "c2-server"
+    assert rec["extra"]["ports"] == [443]
+    msg = "\n".join(r.getMessage() for r in caplog.records)
+    assert ("500 on sinkhole aggregation ip(s) (1 unique ip, top by "
+            "skipped rows: 198.51.100.1=500)") in msg
+
+
+def test_sinkhole_not_hit_at_exactly_500_rows(tmp_path, caplog):
+    """边界:恰好 500 行——阈值是「严格大于」,不命中,域名行照收。"""
+    rows = [_sinkhole_row(SINKHOLE_IP, f"dga{i}.example.com")
+            for i in range(500)]
+    s = _build(tmp_path, body=_sinkhole_body(rows))
+    with caplog.at_level(logging.INFO, logger="ipdb._sources.netlas_free_iocs"):
+        assert s.rebuild() == 1
+    assert s.query(SINKHOLE_IP)
+    msg = "\n".join(r.getMessage() for r in caplog.records)
+    assert "sinkhole aggregation" not in msg
+
+
+def test_sinkhole_cert_boundary_two_hit_three_not(tmp_path, caplog):
+    """边界:恰好 2 张不同证书 → 命中;3 张 → 不命中(真 C2 主机
+    证书自持,不因行多被误跳)。"""
+    # 2 certs → hit
+    rows = [_sinkhole_row(SINKHOLE_IP, f"dga{i}.example.com",
+                          cert=CERT_A if i % 2 else CERT_B)
+            for i in range(501)]
+    s = _build(tmp_path, body=_sinkhole_body(rows))
+    with caplog.at_level(logging.INFO, logger="ipdb._sources.netlas_free_iocs"):
+        assert s.rebuild() == 0    # 501 行全是域名行,命中后一行不剩
+    assert s.query(SINKHOLE_IP) == {}
+    msg = "\n".join(r.getMessage() for r in caplog.records)
+    assert "501 on sinkhole aggregation ip(s)" in msg
+    # 3 certs → no hit
+    caplog.clear()
+    rows = [_sinkhole_row(SINKHOLE_IP, f"dga{i}.example.com",
+                          cert=(CERT_A, CERT_B, CERT_C)[i % 3])
+            for i in range(501)]
+    s = _build(tmp_path, body=_sinkhole_body(rows))
+    with caplog.at_level(logging.INFO, logger="ipdb._sources.netlas_free_iocs"):
+        assert s.rebuild() == 1
+    rec = s.query(SINKHOLE_IP)[0]
+    assert rec["extra"]["ports"] == [443]   # 域名行照收,端口并条仍在
+    msg = "\n".join(r.getMessage() for r in caplog.records)
+    assert "sinkhole aggregation" not in msg
+
+
+def test_sinkhole_rule_disabled_without_x509_column(tmp_path, caplog):
+    """x509:sha1 列缺失(表头对不上)→ 整条规则本次重建不生效
+    (宁少算:没有证据不跳),501 行域名行照收 + 一行 INFO 可诊断。"""
+
+    def _row_no_cert(ip: str, host: str) -> str:
+        return (f"2025-01-02T00:00:00.000Z,{host},443,https,/,"
+                f"{ip},Vidar C&C,2025-01-01T00:00:00.000Z,"
+                f"https://app.netlas.io/host/{host}/,\n")
+
+    header = ("timestamp,host,port,protocol,path,ip,threat,netlas:fseen,"
+              "netlas:link")
+    rows = [_row_no_cert(SINKHOLE_IP, f"dga{i}.example.com")
+            for i in range(501)]
+    s = _build(tmp_path, body=header + "\n" + "".join(rows))
+    with caplog.at_level(logging.INFO, logger="ipdb._sources.netlas_free_iocs"):
+        assert s.rebuild() == 1
+    rec = s.query(SINKHOLE_IP)[0]
+    assert rec["classification_type"] == "c2-server"
+    msg = "\n".join(r.getMessage() for r in caplog.records)
+    assert "sinkhole domain-row skip rule disabled" in msg
+    assert "sinkhole aggregation" not in msg
