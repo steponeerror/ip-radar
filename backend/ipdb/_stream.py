@@ -110,8 +110,8 @@ async def _finish_key_rows(expansion, allowed, chunk_size=None,
     片用线程重查一次(行要等整片返回才发,重查不重发不漏发);重查再
     失败落回下方 done-error(线程路自己的错 executor is None 不重查)。
     不做全局清池——坏池后续提交会立刻再抛异常,被同一处
-    接住(比 IP 行批的退路更宽——`_stream_lookup` 里 IP 行批那两处
-    `except BrokenProcessPool` 只接崩池;复核 P2-4)。每片的 await 包
+    接住(比 IP 行批的退路更宽——`_stream_lookup` 里 IP 行批那一处
+    `except BrokenProcessPool`(#1302 起等待期与提交期合一)只接崩池;复核 P2-4)。每片的 await 包
     try/except——出错照现有出错收尾发一条带 recognized/error/code 的
     done 后 return,不再查剩余片(P1-2:流必有终态事件,不静默截断;
     P2-4:出错后不再占线程把剩余键查完)。全部片发完 → progress{total,
@@ -267,7 +267,7 @@ async def _stream_lookup(expansion, allowed: frozenset[str] | None = None,
     loop = asyncio.get_running_loop()
     it = iter(expansion)
     fut_to_chunk: dict = {}  # {future: (idxs, ips)} — 修批 P1-1:存各自行号;
-    # #1302 起 = 在飞窗口本体,已发片即出窗(dict 里剩下的全是未发片)
+    # #1302 起 = 在飞窗口本体,一片的行发完才出窗(dict 里剩下的全是没发完的片)
     pool_broken = False
     done_count = 0
     cur_batch: list | None = None   # 正在提交、尚未入窗的片(#1302:崩在
@@ -298,7 +298,7 @@ async def _stream_lookup(expansion, allowed: frozenset[str] | None = None,
                 dicts = fut.result()
                 for idx, d in zip(idxs, dicts):
                     yield orjson.dumps(_row_event(idx, d)) + b"\n"
-                del fut_to_chunk[fut]   # 已发片出窗,输入侧引用随释
+                del fut_to_chunk[fut]   # 行发完出窗,输入侧引用随释
                 done_count += len(dicts)
                 yield orjson.dumps(
                     _progress_event(min(done_count, total), total)) + b"\n"
@@ -308,7 +308,7 @@ async def _stream_lookup(expansion, allowed: frozenset[str] | None = None,
         logging.getLogger(__name__).warning(
             "stream batch pool broke; re-querying un-emitted chunks inline")
         # (#1302)提交/等待两期崩池统一成一条退路:fut_to_chunk 里此刻
-        # 全是未发片(已发片已出窗),加上迭代器里还没提交的尾部,拼成流
+        # 全是没发完的片(行发完的已出窗),加上迭代器里还没提交的尾部,拼成流
         # 走 inline 补查。done_start = 已吐计数 = done_count(残局续发,
         # 进度不回跳;旧提交期退路的「进度归零从头重流」随之消失——
         # 所有者裁 2026-12-18 接受)。LazyExpansion.__iter__ 每次返回新
