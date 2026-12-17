@@ -113,11 +113,16 @@ def test_worktree_merge_triggers_and_amends(tmp_path: pathlib.Path) -> None:
     assert r.returncode == 0, r.stderr
     wt = repo / ".worktrees" / "wt"
     _diverge_with_markers(wt, main_branch="wt")  # worktree add 造的分支就叫 wt;分支操作全在 worktree 里做(P1 场景)
+    before = _git(wt, "rev-parse", "HEAD").stdout
     # 在 worktree 里真起一次带 hooksPath 的 merge(b-markers 不相交,自动合并成功)
     r = _git(wt, "merge", "-q", "--no-edit", "b-markers", env_hooks=repo / ".githooks")
     assert r.returncode == 0, (r.stdout + r.stderr).decode()
     cl_wt = (wt / "doc" / "CHANGELOG.md").read_text(encoding="utf-8")
     assert "<<<<<<<" not in cl_wt  # 标记被钩子解掉(P1:旧版在 worktree 静默放行,这里必红)
+    after = _git(wt, "rev-parse", "HEAD").stdout
+    assert after != before  # 钩子真 amend 了(git 在钩子跑完才清 MERGE_HEAD,钩子不摘它 amend 必被拒,这里必红)
+    committed = _git(wt, "show", "HEAD:doc/CHANGELOG.md").stdout.decode()
+    assert "<<<<<<<" not in committed  # 合并提交里不带标记(amend 没落上时树里仍是被合并进来的标记,这里必红)
     heads = _git(wt, "log", "--format=%P | %s", "-1").stdout.decode()
     # %P 在「|」左边:两个空格分隔的父提交 = amend 保留了合并性(旧 -o 部分提交会丢第二父,这里必红)
     assert len(heads.split("|")[0].split()) == 2

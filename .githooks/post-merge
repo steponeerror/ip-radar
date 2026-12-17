@@ -94,7 +94,18 @@ if ! git diff --cached --quiet HEAD -- 2>/dev/null; then
   echo "  git add doc/CHANGELOG.md && git commit --amend --no-edit" >&2
   exit 3
 fi
-git add -- "$changelog" \
-  && git commit --amend --no-edit --quiet \
-  && echo "[post-merge] 已把解好的 doc/CHANGELOG.md amend 进合并提交"
-exit 0
+# git 是先跑 post-merge 钩子、后清 MERGE_HEAD(2026-12-17 实测:钩子里
+# MERGE_HEAD 还在,`git commit --amend` 会报「middle of a merge」拒绝,
+# 解好的 CHANGELOG 就留在工作区、合并提交里仍带标记)。走到这里 HEAD 已
+# 验明是本合并提交,摘掉这份残留再 amend,等于替 git 提前做它本来要做的
+# 清理。
+merge_head="$(git rev-parse --git-dir)/MERGE_HEAD"
+[ -f "$merge_head" ] && rm -f "$merge_head"
+if git add -- "$changelog" \
+   && git commit --amend --no-edit --quiet; then
+  echo "[post-merge] 已把解好的 doc/CHANGELOG.md amend 进合并提交"
+  exit 0
+fi
+echo "[post-merge] amend 失败(见上),解好的 doc/CHANGELOG.md 已暂存——请手工" >&2
+echo "  git commit --amend --no-edit" >&2
+exit 3
