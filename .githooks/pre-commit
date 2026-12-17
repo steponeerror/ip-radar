@@ -1,0 +1,75 @@
+#!/bin/sh
+# pre-commit — 合并进行中的 CHANGELOG 冲突自动解 + 结构闸(#1263,2026-12-17)。
+#
+# 分工:post-merge(#1207)只管「标记在某一侧提交里、自动合并带进来」——
+# post-merge 只在合并自动提交完成时跑;手工解冲突那条路(git merge 撞冲突
+# → git add → git commit)由 git commit 完成,git 2.43 真机验证(2026-12-17,
+# #1263:全局钩子加 trace,trace 为空)不跑 post-merge。这条路由本钩子管:
+# MERGE_HEAD 在且 doc/CHANGELOG.md 带冲突标记时,自动跑 resolver + 结构闸,
+# 过了把解好的文件 git add 进这次合并提交;解不了/闸红 exit 1 挡下提交并
+# 打指引(人裁终局)。
+#
+# 本仓判定三件与 post-merge 同口径(认文件不认目录名,2026-12-17 评审 P1):
+# doc/CHANGELOG.md、scripts/resolve_changelog_conflict.py、doc/GLOSSARY.md
+# 都在才算本仓。非本仓、非合并、无冲突标记一律 exit 0,不碰别的文件。
+#
+# 安装:scripts/install-git-hooks.sh(缺省与 post-merge 一起装;pre-commit
+# 装到仓本地 $(git rev-parse --git-common-dir)/hooks,不碰全局
+# ~/.config/git/hooks/pre-commit——那是 ident-guard 的包装,#1267)。
+repo_toplevel="$(git rev-parse --show-toplevel 2>/dev/null)" || exit 0
+if [ ! -f "$repo_toplevel/doc/CHANGELOG.md" ] \
+   || [ ! -f "$repo_toplevel/scripts/resolve_changelog_conflict.py" ] \
+   || [ ! -f "$repo_toplevel/doc/GLOSSARY.md" ]; then
+  exit 0  # 不是本仓(主检出或 worktree 都算),放行
+fi
+
+# 只管合并进行中(MERGE_HEAD 在);普通提交不折腾(#1263)。
+merge_head="$(git rev-parse --git-path MERGE_HEAD 2>/dev/null)"
+[ -n "$merge_head" ] && [ -f "$merge_head" ] || exit 0
+
+changelog="$repo_toplevel/doc/CHANGELOG.md"
+
+# 冲突标记口径同 post-merge:两头(`<<<<<<<` / `>>>>>>>`)或孤行七个等号
+# (手工删了两头的半解状态)。
+if ! grep -q '^<<<<<<<\|^>>>>>>>\|^=======$' "$changelog"; then
+  exit 0  # 无冲突标记,正常提交
+fi
+
+echo "[pre-commit] doc/CHANGELOG.md 带冲突标记,合并进行中,自动解..."
+cd "$repo_toplevel"
+python3 scripts/resolve_changelog_conflict.py "$changelog"
+rc=$?
+if [ "$rc" -ne 0 ]; then
+  if grep -q '^=======$' "$changelog" \
+     && ! grep -q '^<<<<<<<\|^>>>>>>>' "$changelog"; then
+    # 孤行等号触发钩子,但 resolver 只认带两头的完整块,一块解不了
+    # (文案口径同 post-merge 那支)。合并还没提交,冲突阶段(:1:/:2:/:3:)
+    # 都在,可以从三方版本手工并。
+    echo "[pre-commit] 只有孤行等号(半解状态),resolver 解不了——两头标记已被删,请对照 git show :1:doc/CHANGELOG.md 与 :2:/:3: 手工并条目" >&2
+    echo "  手工并好 → git add doc/CHANGELOG.md → git commit(本次提交已被挡下)" >&2
+  elif [ "$rc" -eq 3 ]; then
+    # resolver 退出码 3 = 已解完、结构闸红、文件已改未暂存。
+    echo "[pre-commit] 已自动解冲突,但结构闸红(见上)——文件已解好未暂存,请手工并小节或移条目后:" >&2
+    echo "  git add doc/CHANGELOG.md → git commit(本次提交已被挡下)" >&2
+  else
+    echo "[pre-commit] resolve_changelog_conflict.py 失败(退出码 $rc)——提交被挡下。" >&2
+    echo "手工处理指引:" >&2
+    echo "  git checkout --conflict=merge doc/CHANGELOG.md   # 若文件已不是冲突态可跳过" >&2
+    echo "  python3 scripts/resolve_changelog_conflict.py doc/CHANGELOG.md" >&2
+    echo "  python3 scripts/check_changelog_structure.py doc/CHANGELOG.md" >&2
+    echo "  解好后 git add doc/CHANGELOG.md && git commit" >&2
+  fi
+  exit 1
+fi
+
+if ! python3 scripts/check_changelog_structure.py "$changelog"; then
+  echo "[pre-commit] 结构闸红(见上)——提交被挡下,请手工并小节/移条目后" >&2
+  echo "  git add doc/CHANGELOG.md && git commit" >&2
+  exit 1
+fi
+
+# 解好且过闸:把解出来的 CHANGELOG 暂存进这次合并提交。
+# 这里不动暂存区里的别的东西——合并冲突时索引里只有冲突文件,别的照旧。
+git add -- "$changelog"
+echo "[pre-commit] 已解 CHANGELOG 冲突并过结构闸,已暂存"
+exit 0
