@@ -4,6 +4,11 @@
 
 ## Unreleased
 
+### 文档 Documentation
+
+- **结果表排序微基准脚本与两条排序测试落地(#1320,#1308 评审尾巴,2026-12-18)**:新增 `scripts/bench_resulttable_sort.mts` 把当时写进 CHANGELOG 的排序耗时结论变成可重跑的件——合成 5 万行、走真实威胁摘要取值、decorate 版与逐对版各跑 7 轮取中位并校验两种排法行顺序逐行相同;`ResultTable` 测试补「低置信优先」的实际行序用例与 ASN 列数字行对字符串行的混合类型比较用例。本机 5 万行读数 verdict 3.5 倍、低置信优先 3.2 倍、threat 1.2 倍,asn 列取值便宜先算键反而慢一倍、绝对值 32 毫秒。
+- "Sort micro-benchmark script and two ordering tests (#1320, #1308 review tail, 2026-12-18)": new `scripts/bench_resulttable_sort.mts` turns the previously reported sort timing conclusion into a re-runnable artifact — synthesizes 50k rows, uses the real threat summary accessor, runs the decorate and pairwise variants 7 rounds each taking the median, and checks both produce identical row order; `ResultTable` tests gain a case pinning the actual row order with low-confidence-first enabled and a mixed-type comparison case pairing a numeric ASN row against a string one. Local 50k-row readings put the decorated version 3.5x faster on verdict, 3.2x on low-confidence-first, and 1.2x on threat, while the asn column's cheap accessor makes precomputed keys about twice as slow (32 ms).
+
 ### 新增 Added
 
 - **蜜罐观测外发 OTX pulse 的 dry-run 管线(#1224 第二刀,2026-12-18)**:新增 `scripts/honeypot_share/otx_share.py`——每轮从新机蜜罐聚合件与 php2shell 事件里挑出够格的攻击源 IP,两档规则(恶意载荷 = 蜜罐自判 `alert` 带 `exploit.code_in_request` 标签;攻击交互 = 命中 CVE 诱饵且事件数达门槛,常量已按所有者 2026-12-18 裁决写死),排除面与台账去重复用第一刀的 `classify_reject` 与 sent 台账;缺省 dry-run 只把将要 POST 的请求体存成 manifest 给人过目、零网络调用,真发由 `--send` 加标记文件双闸控制、缺省关;读回对账多出指标自动删 pulse、到期(常量 30 天)按台账自动删(删除挂台账不挂标记,台账为空的实例零网络请求;删除失败记 delete_pending 行、下一轮不看天数直接重试,成功才写已删);OTX 请求只经 `http_request` 一个函数,单测 `scripts/honeypot_share/test_otx_share.py` 以假网络层覆盖两档挑选、去重、排除面、三道闸、超时 unknown 后搜索认领、状态码分四类与 key 不落盘,全程零真实请求。同刀修正第一刀事件解析器:真实事件动作在 `event.action` 下(旧实现读顶层 `action`,对新机文件一条也读不出),抽 `load_php2shell_events` 解析、`load_payload_events` 在其上过滤,行缺 `event.action` 即报错,支持 `.gz` 落盘形;`deploy/share-cron.sh` 为宿主 cron 包装(取 key 只取单行、从数据卷拷 CDN 段件、标记文件在场才加 `--send`),ThreatFox 侧零外部动作不变。装 cron 与首轮真发不在本刀,待主人点头后进行。
