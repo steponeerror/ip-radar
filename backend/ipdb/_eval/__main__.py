@@ -1187,7 +1187,7 @@ def main(argv=None):
                     print(f"ANCHOR FINDING {r['ip']} ({r['expect']}): "
                           f"{r['reason']} verdict={r['verdict']} "
                           f"confidence={r['confidence']} "
-                          f"accusers={','.join(r['accusers']) or '-'}")
+                          f"accusers={','.join(a['source'] for a in r['accusers']) or '-'}")  # #1258:accusers 项已带归因字段,文本面仍只列源名
             print(f"anchor_sweep: {sweep['n_total'] - sweep['n_fail']}"
                   f"/{sweep['n_total']} pass (findings do not gate)")
         return
