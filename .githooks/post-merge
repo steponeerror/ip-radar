@@ -5,7 +5,8 @@
 # doc/CHANGELOG.md` + 跑 resolve_changelog_conflict.py(#1195/#1200 两次落错段)。
 # 本钩子把这件事自动化:合并进本仓后,若 doc/CHANGELOG.md 带冲突标记就
 # 自动解 + 过结构闸,过了就把解好的文件 amend 进合并提交;解不了/闸红则
-# 打印退出码 3 与指引,不自动提交(人裁终局)。
+# 打印退出码 3 与指引,不自动提交(人裁终局)。amend 前还有三道闸
+# (HEAD 是合并提交、未推、暂存区干净),见正文。
 #
 # **本钩子只管「标记在某一侧提交里、自动合并带进来」这一种情况**(#1263,
 # 2026-12-17 真机验证,git 2.43):post-merge 只在合并自动提交完成时跑;
@@ -20,6 +21,9 @@
 # **git 不传播 post-merge 的退出码**——`git merge` / `git pull` 照样返回 0。
 # 「退出码 3」只是给屏幕前的人看的;自动化合并(脚本、CI 机器)之后必须
 # 另查 `git status --porcelain doc/CHANGELOG.md`,不为空就是钩子没干完。
+# 例外(#1282 评审 P2-2):无标记闸红那支文件一字未动,porcelain 为空——
+# 脚本化合并后除 porcelain 外,另跑一次
+# `python3 scripts/check_changelog_structure.py doc/CHANGELOG.md` 才查得出红。
 #
 # 本仓判定认文件不认目录名(2026-12-17 评审 P1:.worktrees/<名> 下
 # `--show-toplevel` 返回的是 worktree 自己的根,不匹配 */pi-ip-lookup-tool,
@@ -43,8 +47,17 @@ changelog="$repo_toplevel/doc/CHANGELOG.md"
 if ! grep -q '^<<<<<<<\|^>>>>>>>\|^=======$' "$changelog"; then
   # 无冲突标记 ≠ 安全(#1276):干净合并也可能并出重复小节等结构问题。
   if ! python3 "$repo_toplevel/scripts/check_changelog_structure.py" "$changelog"; then
-    echo "[post-merge] 无冲突标记,但结构闸红(见上)——不自动提交,请手工并小节/移条目后" >&2
-    echo "  git add doc/CHANGELOG.md && git commit --amend --no-edit" >&2
+    # 分两句(#1282 评审 P2-1):post-merge 先于 git 清 MERGE_HEAD 跑,真合并
+    # (含刚自动提交完的合并)MERGE_HEAD 还在,可以 amend;ff 拉取/普通 pull
+    # HEAD 已在上游,amend 会造出与远端分叉的提交、下次 push 被拒——只报不改。
+    merge_head="$(git rev-parse --git-path MERGE_HEAD 2>/dev/null)"
+    if [ -n "$merge_head" ] && [ -f "$merge_head" ]; then
+      echo "[post-merge] 无冲突标记,但结构闸红(见上)——不自动提交,请手工并小节/移条目后" >&2
+      echo "  git add doc/CHANGELOG.md && git commit --amend --no-edit" >&2
+    else
+      echo "[post-merge] 无冲突标记,但结构闸红(见上)——本次不是合并提交(ff 拉取/普通 pull),HEAD 已在上游,钩子什么都不改、不 amend。" >&2
+      echo "  这是上游/对应分支上的 CHANGELOG 结构问题,请去对应分支修好另起一笔提交,不要 amend。" >&2
+    fi
     exit 3
   fi
   exit 0  # 无标记且过闸,正常合并

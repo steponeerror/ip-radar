@@ -58,7 +58,7 @@ jobs:
       # pytest 退出码照常呈现。--continue-on-collection-errors(#771)保留:哪天 npm ci
       # 坏了,其余测试照跑,汇总行里照样看得见错误数。
       - name: Full suite in one process (reference only — flake tracking, do not gate)
-        run: set -o pipefail && python -m pytest tests -q --continue-on-collection-errors 2>&1 | tee "$RUNNER_TEMP/pytest-fullsuite.log"
+        run: set -o pipefail && python -m pytest tests -q --durations=15 --continue-on-collection-errors 2>&1 | tee "$RUNNER_TEMP/pytest-fullsuite.log"   # --durations=#1277:单条最慢用例榜进留档日志,零运行时成本
       # #557/#614:tests/core 逐文件循环(参考跑,不持门)。
       # 逐文件各起一个进程,看不见跨文件污染;用途是二分:整目录绿而这里红 =
       # 该文件自身不自给自足;整目录红而这里全绿 = 跨文件污染(#17、#606 取证)。

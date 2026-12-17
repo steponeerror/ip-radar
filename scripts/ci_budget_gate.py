@@ -11,6 +11,10 @@ job 按图求最长链(critical path),与预算(CI_BUDGET_SECONDS,缺省 600)比
 用法:python scripts/ci_budget_gate.py <ci.yml 路径> <run_id>(CI 里由 ci_budget job
 传入;GH_TOKEN/GITHUB_TOKEN 供 API 鉴权)。自检:--self-test(内置串联/并行/skip 记 0
 三种夹具,不触网)。
+
+needs 图从 ci.yml 通用解析(不维护 job 白名单):#1277 新增的 repo_gates /
+dist_gates 等 job 落地即自动进图、时长自动入账,无需改本脚本——ci.yml 侧要做的
+只是把新 job 加进 ci_budget 的 needs,让软门在它们收尾后再算。
 """
 
 from __future__ import annotations
