@@ -487,7 +487,7 @@
   "result.relations.observations": "seen {n} times",
   "result.relations.more": "Show more ({n} more)",
   "result.relations.failed": "Relations could not be loaded right now.",
-  "result.relations.note": "A relation means seen together; judge the other side by its own evidence.",
+  "result.relations.note": "Relations are observed association clues, not a conclusion of maliciousness; judge the object by its own evidence.",
   "resultTable.collapseAll": "Collapse low-confidence rows",
   "resultTable.disagreementsFirst": "Low confidence first",
   "resultTable.expandAll": "Expand low-confidence rows",

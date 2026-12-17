@@ -415,7 +415,7 @@ function RelationsSectionInner({ queryKey, kind, onRelatedKeyQuery }: {
         )}
         {phase === "ok" && groupPages.map((pages, gi) => renderGroup(pages, gi))}
       </div>
-      {/* 段底固定声明(#1246):关系=见过;好坏看对方自己的证据 */}
+      {/* 段底固定声明(#1246 定稿):关系为观测到的关联线索,不构成恶意结论 */}
       <div className="mt-1 text-xs text-muted-foreground">{t("result.relations.note")}</div>
     </section>
   );

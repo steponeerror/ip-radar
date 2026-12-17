@@ -487,7 +487,7 @@
   "result.relations.observations": "见到 {n} 次",
   "result.relations.more": "再看更多（还有 {n} 条）",
   "result.relations.failed": "关系暂时取不到",
-  "result.relations.note": "关系=见过；好坏看对方自己的证据。",
+  "result.relations.note": "关系为观测到的关联线索，不构成恶意结论；对方性质以自身证据为准。",
   "resultTable.collapseAll": "收起低置信行",
   "resultTable.disagreementsFirst": "低置信优先",
   "resultTable.expandAll": "展开低置信行",

@@ -171,7 +171,7 @@ describe("RelationsSection", () => {
     ])));
     const u = renderSection();
     expect(await screen.findByText("a.example.com")).toBeInTheDocument();
-    expect(screen.getByText(/judge the other side by its own evidence/)).toBeInTheDocument();
+    expect(screen.getByText(/observed association clues/)).toBeInTheDocument();
     expect(screen.getByText(/Shared addresses/)).toBeInTheDocument();
     u.unmount();
     vi.unstubAllGlobals();
@@ -284,7 +284,7 @@ describe("RelationsSection", () => {
     expect(within(liOf("sd.example.com")).getByText((_, el) => el?.textContent === "→ 属于")).toBeInTheDocument();
     expect(within(liOf("ab.example.com")).getByText((_, el) => el?.textContent === "→ 同一家族")).toBeInTheDocument();
     const zhBody = document.body.textContent ?? "";
-    expect(zhBody).toContain("好坏看对方自己的证据"); // 段底声明(#1246)
+    expect(zhBody).toContain("对方性质以自身证据为准"); // 段底声明(#1246 定稿)
     expect(zhBody).not.toMatch(/kinds\.|verbs\.|keyType\./);
   });
 
