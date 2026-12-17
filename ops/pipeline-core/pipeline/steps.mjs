@@ -610,7 +610,7 @@ async function SAME_START_AUDIT(def, ctx) {
   // 缺省同值(保持现状;生产开乙前调小是主人的决定,如 64 MiB 跳过 ipinfo_lite——非碰撞源)。
   const maxRawBytes = Number(auditEnv.OPS_SAME_START_MAX_RAW_BYTES ?? process.env.OPS_SAME_START_MAX_RAW_BYTES ?? 1 << 30);
   const auditT0 = Date.now();
-  const r = await sameStartAuditCli({ maxRawBytes }); // rc 0/1/2 都是读数(round.sh T3 判例);超时/spawn 死=审计面死
+  const r = await sameStartAuditCli({ maxRawBytes }); // rc 0/1/2 都是读数(round.sh T3 判例);到帽杀/spawn 死=审计面死(信封 reason 分话并带 stderr 尾,#1330)
   const durMs = Date.now() - auditT0; // 修批评审必改 1:门 G_SAME_START_AUDIT 验 dur_ms,步侧必须真写(开启路径不再恒红)
   if (!r.ok) {
     fs.writeFileSync(path.join(ctx.dir, A.SAME_START_AUDIT), `${JSON.stringify(r.env, null, 2)}\n`);

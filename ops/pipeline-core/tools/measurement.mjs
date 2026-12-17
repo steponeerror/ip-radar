@@ -94,8 +94,27 @@ export async function sameStartAuditCli({ evalPy = EVAL_PY, dataDir = DATA_DIR, 
   } catch (e) {
     const rc = typeof e.code === "number" ? e.code : -1;
     if (rc === 1 || rc === 2) return { ok: true, rc, stdout: String(e.stdout ?? ""), cmd }; // 逐源读数(审计面活,ERROR 行交出口分票)
-    const c = classifyChannelError(e, "python");
-    return { ok: false, env: envelope("same_start_audit_timeout", `审计面死(超时/spawn 败,rc=${rc}):${String(e.stderr ?? e.message ?? "").slice(0, 200)}`), cmd, trace: { cmd, rc } };
+    // #1330:超时与 spawn 败分话。execFile 到帽杀进程时 e.killed=true、e.code 不是数字
+    // (旧代码 rc=-1 与 spawn 败难分);e.stderr 是空串时 `??` 不回退,信封 reason 曾冒号后空
+    // (12-17 轮落件实形),改 || 回退到 e.message。stderr 取尾 200 字并折叠空白(Python
+    // traceback 的报错行在尾部),e.message 回退分支取头(那是命令行,尾部只有参数);
+    // 进信封→步侧原样落 08b 工件(stderr 落盘)。取 classifyChannelError 信号面判据的子集,
+    // 去掉 signal === "SIGTERM" 一项,因为外部 SIGTERM 死不是到帽;仅到帽杀/ETIMEDOUT 算超时,
+    // 其余带信号的死(如 OOM killer 的 SIGKILL)单独一句,不冒充超时(评审 P2-3)。
+    // maxBuffer 撑爆是 killed=true 但非到帽的形态(探针实测:code="ERR_CHILD_PROCESS_STDIO_MAXBUFFER",
+    // killed/signal 未定义),单独分话,不算超时(二审 P2-2)。
+    const maxBufferHit = e.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER";
+    const timedOut = !maxBufferHit && (e.killed === true || e.code === "ETIMEDOUT");
+    const stderrTail = String(e.stderr ?? "").trim().replace(/\s+/g, " ").slice(-200);
+    const tail = stderrTail || String(e.message ?? "").slice(0, 200);
+    const reason = maxBufferHit
+      ? `审计子进程输出超 maxBuffer 被杀(stdout/stderr 超 32 MiB;非到帽杀,#1330):${tail}`
+      : timedOut
+      ? `审计子进程超时被杀(signal=${e.signal ?? "未知"},帽 ${timeoutMs} 毫秒,#1330):${tail}`
+      : e.signal != null
+        ? `审计子进程被信号杀死(signal=${e.signal};非到帽杀,疑内存或外部杀,#1330):${tail}`
+        : `审计面死(spawn 败,rc=${rc}):${tail}`;
+    return { ok: false, env: envelope("same_start_audit_timeout", reason), cmd, trace: { cmd, rc } };
   }
 }
 
