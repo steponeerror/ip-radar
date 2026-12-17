@@ -35,7 +35,7 @@ docstring/测试措辞再对齐)。
 多落点没登记就漏——门只保已知的;文案整组一起改 = 各处同步更新,门照绿。
 「文案是否过期/范围是否说大了」(#1247 P2-2)是判断题,归文档层,不机械化。
 
-已知限制(review-1254 P2-5,现在五组都不触):文本策略是纯子串,文案里若出现
+已知限制(review-1254 P2-5,现在七组都不触):文本策略是纯子串,文案里若出现
 正则元字符,测试文件里会写成 `\.` 或插值形态,子串对不上会误红——比对时把
 两侧的反斜杠剥掉再对一次兜常见形态;usage-shape 的 anchor 绑死变量名
 `truncated`,改名要连名单一起改。
@@ -350,13 +350,13 @@ def check(root: Path, roster: list[dict[str, Any]] | None = None) -> list[str]:
                     failures.append(
                         f"{mrel}: anchor「{mirror['anchor']}」命中 {len(hits)} 处,"
                         f"少于要求 {floor}(名单条 {canon_id};{why})\n"
-                        f"  修法: 确认调用点都在且都走 TEXT 键;挪走了就改名单"
+                        f"  修法: {fix}"  # 修批 P2-2(review-1271,#1274):原句写死 contrast 场景,换组级 fix
                     )
                 else:
                     for i, line in enumerate(mirror_lines, 1):
                         if mirror["anchor"] in line and not pattern.search(line):
                             failures.append(
-                                f"{mrel}:{i}: 插值调用缺缺省值形态(名单条 {canon_id};{why})\n"
+                                f"{mrel}:{i}: 调用形态不符 must_match(名单条 {canon_id};{why})\n"
                                 f"  修法: {fix}"
                             )
             else:  # pragma: no cover — ROSTER schema 由单测钉死,防御分支

@@ -180,19 +180,21 @@ def test_stale_zh_copy_reds_other_mirrors(tmp_path):
     assert "修法" in joined
 
 
-def test_p1_digest_empty_hint_drops_button_name_goes_red(tmp_path):
-    """review-1254 P1 空 check ①(T3 起走组级 canon_requires 字段,原 literal
-    假镜像已删):digestEmptyHint 删掉按钮点名必须红——原实现只查 zh-CN.json 里
-    「一键关已恢复项」在不在,按钮键本身就含这七个字,照绿。"""
+def test_digest_empty_hint_drop_names_canonical_file_goes_red(tmp_path):
+    """review-1254 P1 空 check ① + T3 #1254-fix P2-C 合一(#1274 P2-3,原两条
+    单测对同一夹具做同一改动):digestEmptyHint 删掉按钮点名必须红——canon_requires
+    承担「规范文案必须点名『一键关已恢复项』」,红消息点名规范文件(zh-CN.json)。
+    原实现只查 zh-CN.json 里那七个字在不在,按钮键本身就含这七个字,照绿。"""
     root = _minimal_repo(tmp_path)
     zh = json.loads((root / ccs.ZH_LOCALE).read_text(encoding="utf-8"))
     zh["ops.pending.digestEmptyHint"] = "没有待处理条目。"  # 按钮点名删掉了
     (root / ccs.ZH_LOCALE).write_text(json.dumps(zh, ensure_ascii=False), encoding="utf-8")
     failures = ccs.check(root, roster=entry("ops-digest-close-recovered"))
     joined = "\n".join(failures)
-    assert joined, "digestEmptyHint 删掉按钮点名应红"
+    assert failures, "digestEmptyHint 删掉按钮点名应红(canon_requires)"
     assert "空 check" in joined, joined
     assert "digestEmptyHint" in joined or "一键关已恢复项" in joined, joined
+    assert "frontend/src/i18n/locales/zh-CN.json" in joined, joined
 
 
 def test_p1_note_changed_without_comment_goes_red(tmp_path):
@@ -218,20 +220,6 @@ def test_p2_1_missing_en_key_is_red_not_silent(tmp_path):
     joined = "\n".join(failures)
     assert joined, "en 键缺失应红"
     assert "en 键" in joined, joined
-
-
-def test_canon_requires_drop_names_canonical_file(tmp_path):
-    """T3(#1254-fix P2-C):删掉 literal 假镜像后,「规范文案必须点名按钮字面」
-    由组级 canon_requires 承担——digestEmptyHint 改成不含「一键关已恢复项」的
-    句子仍要红,且红消息点名规范文件(zh-CN.json)。"""
-    root = _minimal_repo(tmp_path)
-    zh = json.loads((root / ccs.ZH_LOCALE).read_text(encoding="utf-8"))
-    zh["ops.pending.digestEmptyHint"] = "没有待处理条目。"  # 按钮点名删掉了
-    (root / ccs.ZH_LOCALE).write_text(json.dumps(zh, ensure_ascii=False), encoding="utf-8")
-    failures = ccs.check(root, roster=entry("ops-digest-close-recovered"))
-    joined = "\n".join(failures)
-    assert failures, "digestEmptyHint 删掉按钮点名应红(canon_requires)"
-    assert "frontend/src/i18n/locales/zh-CN.json" in joined, joined
 
 
 def test_stale_hardcoded_wait_string_goes_red(tmp_path):
