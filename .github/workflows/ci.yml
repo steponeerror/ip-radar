@@ -575,20 +575,22 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
-    # 并发组同 workflow 顶部的既有口径:PR 按票号分组,推送组名带 run_id(永不互撞)。
-    concurrency:
-      group: workflow-lint-${{ github.event.pull_request.number || github.run_id }}
-      cancel-in-progress: true
+    # 并发组继承 workflow 顶部(cancellation 只对 PR 票号组生效,推送组带 run_id 永不互撞)。
     steps:
       - uses: actions/checkout@v4
-      # 版本钉死(1.7.12,2026-12-17 latest)避免上游规则漂移造成假红;官方镜像
-      # rhysd/actionlint,入口即 actionlint,对仓内 .github/workflows/*.yml 全量检查。
-      # runner 是 GitHub 托管 ubuntu-latest,docker 可用;若换不能跑 docker 的 runner,
-      # 退路 = 下载 release 二进制 + 校验 sha256 再跑(sha256sums.txt 随 release 发布)。
+      # 版本钉死(1.7.12,2026-12-17 latest)避免上游规则漂移造成假红;release 二进制 +
+      # sha256sums.txt 校验(与 tla2tools 步同套路),不经 Docker Hub 匿名拉取——去掉
+      # 限流这个抖动源。runner = ubuntu-latest(amd64)。
+      - name: Download actionlint 1.7.12 (checksums.txt verified)
+        run: |
+          curl -fsSL -o actionlint_1.7.12_linux_amd64.tar.gz \
+            https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz
+          curl -fsSL -o actionlint_1.7.12_checksums.txt \
+            https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_checksums.txt
+          sha256sum -c --ignore-missing actionlint_1.7.12_checksums.txt
+          tar -xzf actionlint_1.7.12_linux_amd64.tar.gz actionlint
       - name: actionlint over all workflow files
-        run: >
-          docker run --rm -v "$PWD:/repo" --workdir /repo
-          rhysd/actionlint:1.7.12 -color .github/workflows/*.yml
+        run: ./actionlint -color .github/workflows/*.yml
       # PyYAML 语法解析兜底(#1225 复核:toolcache python 不自带 PyYAML,装包步不能省);
       # actionlint 抓语义/结构,yaml.safe_load 抓 actionlint 容错过去的 YAML 语法残留。
       - uses: actions/setup-python@v5
