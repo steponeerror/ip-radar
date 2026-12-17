@@ -37,14 +37,15 @@ if [ ! -f "$ENV_FILE" ]; then
   echo "$LOG_PREFIX ERROR: env file missing: $ENV_FILE"
   exit 1
 fi
-OTX_KEY_LINE=$(grep -m1 '^OTX_API_KEY=' "$ENV_FILE" || true)
-if [ -z "$OTX_KEY_LINE" ]; then
+# 取 key 只去引号与回车(P2-9,#1314 评审:单引号与行尾 CR 也要去,
+# 演练命令同款 tr -d),不 source 整个文件
+TR_SET=$'"\'\r'   # 双引号、单引号、行尾 CR(P2-9,#1314 评审)
+OTX_API_KEY=$(grep -m1 '^OTX_API_KEY=' "$ENV_FILE" | cut -d= -f2- \
+  | tr -d "$TR_SET")
+if [ -z "$OTX_API_KEY" ]; then
   echo "$LOG_PREFIX ERROR: OTX_API_KEY line not found in $ENV_FILE"
   exit 1
 fi
-OTX_API_KEY=${OTX_KEY_LINE#OTX_API_KEY=}
-OTX_API_KEY=${OTX_API_KEY%\"}
-OTX_API_KEY=${OTX_API_KEY#\"}
 
 mkdir -p -m 700 "$STATE_DIR"
 
@@ -55,6 +56,15 @@ if ! docker run --rm -v "$CDN_VOLUME":/mnt:ro alpine \
   exit 1
 fi
 mv "$STATE_DIR/cdn_edges.csv.new" "$STATE_DIR/cdn_edges.csv"
+# P1-3(#1314 评审):cat 出来的副本 mtime 永远是「刚刚」,会把真发时
+# 「7 天内更新过」的闸废掉 —— 从卷里取原件修改时间,把副本改成一致
+CDN_MTS=$(docker run --rm -v "$CDN_VOLUME":/mnt:ro alpine \
+  stat -c %Y "$CDN_IN_CONTAINER" 2>/dev/null || true)
+if [ -n "$CDN_MTS" ]; then
+  touch -d @"$CDN_MTS" "$STATE_DIR/cdn_edges.csv"
+else
+  echo "$LOG_PREFIX WARN: could not stat cdn_edges.csv mtime in volume"
+fi
 
 SEND_FLAG=""
 if [ -f "$STATE_DIR/SEND_ENABLED" ]; then

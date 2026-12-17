@@ -19,9 +19,14 @@ sys.path.insert(0, str(HERE))
 import threatfox_share as ts  # noqa: E402
 import otx_share as ox  # noqa: E402
 
-# 防真请求:模块顶把真 urlopen 换成桩(任务书第 10 步)
+# 防真请求:模块顶把真 urlopen 换成桩(任务书第 10 步)。抛 BaseException
+# 派生异常,http_request 的 except Exception 吞不掉(P2-4,#1314 评审)
+class RealNetworkCall(BaseException):
+    pass
+
+
 ox._urlopen = lambda *a, **kw: (_ for _ in ()).throw(
-    AssertionError("real network call attempted in tests"))
+    RealNetworkCall("real network call attempted in tests"))
 
 NOW = datetime(2026, 12, 17, 4, 30, 0, tzinfo=timezone.utc)
 DAY = "2026-12-17"
@@ -86,6 +91,12 @@ class FakeHttp:
             raise AssertionError(f"unexpected network call: {method} {url}")
         status, parsed = self.responses.pop(0)
         return status, parsed, ""
+
+
+def _d1(tmp_path, name="ev1"):
+    d = tmp_path / name
+    d.mkdir(exist_ok=True)
+    return d
 
 
 def run_round(tmp_path, fake=None, send=False, events=None, **kw):
@@ -629,3 +640,239 @@ def test_run_date_uses_host_local_timezone(tmp_path, monkeypatch):
     row, _ = run_round(tmp_path, fake, aggregate=agg, events=ev,
                        send=True, pre_dryrun=False)
     assert row["outcome"] == "gate_refused"  # 台账闸先拦,零网络
+
+
+# ── P1-1:真 http_request 对非 2xx(HTTPError)回真实状态码 ────
+
+def test_http_request_http_error_passes_status(monkeypatch):
+    # urlopen 对非 2xx 抛 HTTPError,http_request 必须把 e.code 当状态码、
+    # e.read() 当响应体返回,而不是吞成网络错误(否则 429/4xx/404 分支
+    # 真实环境永远走不到,#1314 评审 P1-1)
+    import io
+    import urllib.error
+
+    def fake_urlopen(req, timeout=None):
+        raise urllib.error.HTTPError(req.full_url, 429, "rate", None,
+                                     io.BytesIO(b'{"bad":true}'))
+
+    monkeypatch.setattr(ox, "_urlopen", fake_urlopen)
+    status, parsed, raw = ox.http_request("POST", "https://otx.example/x",
+                                          "k", {"a": 1})
+    assert status == 429
+    assert parsed == {"bad": True}
+    assert '"bad"' in raw
+
+
+# ── P1-2:删除失败写 delete_pending,下一轮重试 ────────────────
+
+def test_expiry_delete_500_writes_pending_and_retries(tmp_path):
+    agg, _ = seed_fixture(tmp_path, mid_ips=())
+    ledger = tmp_path / "sent-ledger.jsonl"
+    fp = ts.content_fingerprint({"ioc": "1.2.3.4", "platform": "otx"})
+    ledger.write_text(json.dumps({
+        "ts": "2026-11-01T00:00:00+00:00", "platform": "otx",
+        "ioc": "1.2.3.4", "fingerprint": fp, "action": "sent",
+        "response_id": "old-pulse", "round_id": "r1"}) + "\n",
+        encoding="utf-8")
+    fake = FakeHttp([(500, None)])   # 删除返回 5xx
+    row, _ = run_round(tmp_path, fake, aggregate=agg,
+                       events=write_events(_d1(tmp_path),
+                                           [payload_line("1.2.3.4")]),
+                       send=False, pre_dryrun=False)
+    assert row["outcome"] == "delete_failed"
+    entries = [json.loads(l) for l in ledger.read_text(
+        encoding="utf-8").splitlines() if l.strip()]
+    assert not any(e["action"] == "deleted" for e in entries)
+    assert any(e["action"] == "delete_pending"
+               and e["ioc"] == "old-pulse" for e in entries)
+    # 下一轮:delete_pending 不看天数直接重试,成功后才写 deleted
+    fake2 = FakeHttp([(204, None)])
+    row2, _ = run_round(tmp_path, fake2, aggregate=agg,
+                        events=write_events(_d1(tmp_path),
+                                            [payload_line("1.2.3.4")]),
+                        send=False, pre_dryrun=False)
+    assert ("DELETE", f"{ox.OTX_BASE}/pulses/old-pulse") in fake2.calls
+    entries = [json.loads(l) for l in ledger.read_text(
+        encoding="utf-8").splitlines() if l.strip()]
+    assert sum(e["action"] == "deleted" for e in entries) == 1
+
+
+def test_reconcile_extra_delete_network_error_pending(tmp_path):
+    agg, ev = seed_fixture(tmp_path)
+    calls = []
+
+    def fake(method, url, api_key, body=None, timeout=None):
+        calls.append(method)
+        if method == "POST":
+            return 200, {"id": "p"}, ""
+        if method == "GET":
+            return 200, {"id": "p", "indicators": [
+                {"indicator": "1.2.3.4"}, {"indicator": "45.147.10.9"},
+                {"indicator": "6.6.6.6"}]}, ""
+        raise ox.OTXNetworkError("net down")     # DELETE 抛网络错
+
+    row, _ = run_round(tmp_path, fake, aggregate=agg, events=ev,
+                       send=True)
+    assert "DELETE" in calls
+    assert row["outcome"] == "reconcile_extra_delete_failed"
+    ledger = [json.loads(l) for l in (tmp_path / "sent-ledger.jsonl")
+              .read_text(encoding="utf-8").splitlines() if l.strip()]
+    assert not any(e["action"] == "deleted_automatic" for e in ledger)
+    assert any(e["action"] == "delete_pending"
+               and e["response_id"] == "p" for e in ledger)
+
+
+# ── P2-5:台账闸不被本轮搜索认领造出来的台账骗过 ──────────────
+
+def test_send_gate_not_fooled_by_backfill_ledger(tmp_path):
+    agg, ev = seed_fixture(tmp_path, mid_ips=("45.147.10.9",))
+    # load_rounds 逐行解析,一行一 dict
+    (tmp_path / "rounds.jsonl").write_text(json.dumps({
+        "round_id": "r0", "ts": "2026-12-16T00:00:00+00:00",
+        "mode": "send", "outcome": "unknown",
+        "pulse_name": "ipradar-honeypot-2026-12-17",
+        "indicators": ["1.2.3.4"]}, ensure_ascii=False)   # 子集:留一个新 IP 走到闸
+        + "\n", encoding="utf-8")
+    # 无台账文件;搜索会认领并当场把台账建出来 —— 闸要用进轮时的状态
+    fake = FakeHttp([(200, {"results": [{"id": "found-1",
+                                         "name": "ipradar-honeypot-"
+                                         "2026-12-17"}]})])
+    row, _ = run_round(tmp_path, fake, aggregate=agg, events=ev,
+                       send=True, pre_dryrun=False)
+    assert row["outcome"] == "gate_refused"
+    assert not any(c[0] == "POST" for c in fake.calls)
+
+
+# ── P2-6:到期删除与 --delete-pulse 只认 platform == otx ──────
+
+def test_expiry_deletion_ignores_other_platform(tmp_path):
+    agg, _ = seed_fixture(tmp_path, mid_ips=())
+    ledger = tmp_path / "sent-ledger.jsonl"
+    ledger.write_text(json.dumps({
+        "ts": "2026-11-01T00:00:00+00:00", "platform": "threatfox",
+        "ioc": "1.2.3.4", "fingerprint": "x", "action": "sent",
+        "response_id": "tf-pulse", "round_id": "r1"}) + "\n",
+        encoding="utf-8")
+    fake = FakeHttp()
+    row, _ = run_round(tmp_path, fake, aggregate=agg,
+                       events=write_events(_d1(tmp_path),
+                                           [payload_line("1.2.3.4")]),
+                       send=False, pre_dryrun=False)
+    assert fake.calls == []          # threatfox 的 id 不当 OTX pulse 删
+
+
+def test_delete_pulse_guard_requires_otx_platform(tmp_path, monkeypatch):
+    agg, ev = seed_fixture(tmp_path, mid_ips=())
+    ledger = tmp_path / "sent-ledger.jsonl"
+    ledger.write_text(json.dumps({
+        "ts": "2026-11-01T00:00:00+00:00", "platform": "threatfox",
+        "ioc": "1.2.3.4", "fingerprint": "x", "action": "sent",
+        "response_id": "tf-pulse", "round_id": "r1"}) + "\n",
+        encoding="utf-8")
+    monkeypatch.delenv("OTX_API_KEY", raising=False)
+    rc = ox.main(["--aggregate-dir", str(agg),
+                  "--php2shell-events", str(ev),
+                  "--state-dir", str(tmp_path),
+                  "--cdn-ranges", str(tmp_path / "cdn.csv"),
+                  "--delete-pulse", "tf-pulse"])
+    assert rc == 1
+
+
+# ── P2-7:dry-run 缺 CDN 文件 → 每轮记录带 warnings ───────────
+
+def test_dryrun_missing_cdn_warns(tmp_path):
+    agg, ev = seed_fixture(tmp_path, mid_ips=())
+    row, fake = run_round(tmp_path, FakeHttp(), aggregate=agg, events=ev,
+                          cdn=tmp_path / "nope.csv")
+    assert row["outcome"] == "dry-run"
+    assert any("cdn" in w.lower() for w in row.get("warnings", []))
+
+
+# ── P2-8:save_rounds 原子写(临时文件 + 改名)────────────────
+
+def test_save_rounds_atomic_replace(tmp_path, monkeypatch):
+    seen = []
+    real = ox.os.replace
+
+    def spy(a, b):
+        seen.append((str(a), str(b)))
+        return real(a, b)
+
+    monkeypatch.setattr(ox.os, "replace", spy)
+    ox.save_rounds(tmp_path / "rounds.jsonl", [{"a": 1}])
+    assert seen and seen[0][1] == str(tmp_path / "rounds.jsonl")
+    assert ox.load_rounds(tmp_path / "rounds.jsonl") == [{"a": 1}]
+    assert [p.name for p in tmp_path.iterdir()] == ["rounds.jsonl"]
+
+
+# ── P2-12:key 不落 stdout / stderr ──────────────────────────
+
+def test_key_never_leaks(tmp_path, capsys):
+    agg, ev = seed_fixture(tmp_path, mid_ips=("45.147.10.9",))
+    fake = FakeHttp([(200, {"id": "p"}),
+                     (200, {"id": "p", "indicators": [
+                         {"indicator": "1.2.3.4"},
+                         {"indicator": "45.147.10.9"}]})])
+    row = run_round(tmp_path, fake, aggregate=agg, events=ev, send=True)[0]
+    print(json.dumps(row, ensure_ascii=False))   # main 的输出路径同形
+    captured = capsys.readouterr()
+    assert KEY not in captured.out and KEY not in captured.err
+    for path in tmp_path.rglob("*"):
+        if path.is_file():
+            assert KEY not in path.read_text(encoding="utf-8"), path
+
+
+# ── P2-14:指标类型按地址版本选 ──────────────────────────────
+
+def test_indicator_type_follows_address_version(tmp_path):
+    ip6 = "2400:cb00::1"   # 全局 v6,不在 curated / CDN 面
+    ev = write_events(tmp_path, [payload_line(ip6)])
+    tmp6 = tmp_path / "v6agg"
+    (tmp6 / "aggregate").mkdir(parents=True)
+    write_aggregate(tmp6 / "aggregate",
+                    ["45.147.10.200,2026-12-17T01:00:00Z,"
+                     "2026-12-17T02:00:00Z,ssh,1"])
+    write_techniques(tmp6 / "aggregate", {})
+    (tmp6 / "cdn.csv").write_text("45.147.11.0/24,TestCDN\n",
+                                  encoding="utf-8")
+    fake = FakeHttp()
+    row = ox.run_round(tmp6 / "aggregate", ev, tmp6,
+                       tmp6 / "cdn.csv", api_key=KEY, now=NOW,
+                       sleep_fn=lambda s: None, http=fake)  # dry-run
+    assert row["outcome"] == "dry-run" and fake.calls == []
+    body = json.loads((tmp6 / f"manifest-{row['round_id']}.json")
+                      .read_text(encoding="utf-8"))
+    ind = body["indicators"][0]
+    assert ind["indicator"] == ip6
+    assert ind["type"] == "IPv6"
+
+
+# ── P2-1:分页读回封顶(indicator_count 与页数双保险)──────────
+
+def test_read_pulse_pagination_capped():
+    calls = []
+
+    def fake(method, url, api_key, body=None, timeout=None):
+        calls.append(url)
+        if "/indicators?" not in url:
+            return 200, {"id": "p", "indicator_count": 500}, ""
+        # 永远返回满页(上游不认 offset 的最坏形态):靠 count 到数收口
+        return 200, {"results": [{"indicator": f"1.2.3.{len(calls)}"}
+                                 for _ in range(100)]}, ""
+
+    got = ox.read_pulse_indicators("p", "k", fake)
+    assert len(got) == 500                # count 到了就停,不再翻页
+    assert len(calls) == 1 + 5            # 详情一次 + 五页
+    # 无 indicator_count:页数封顶,不死循环
+    calls.clear()
+
+    def fake2(method, url, api_key, body=None, timeout=None):
+        calls.append(url)
+        if "/indicators?" not in url:
+            return 200, {"id": "p", "more_indicators": True}, ""
+        return 200, {"results": [{"indicator": "1.2.3.4"}
+                                 for _ in range(100)]}, ""
+
+    got2 = ox.read_pulse_indicators("p", "k", fake2)
+    assert len(got2) == 20 * 100          # 20 页封顶
+    assert len(calls) == 1 + 20

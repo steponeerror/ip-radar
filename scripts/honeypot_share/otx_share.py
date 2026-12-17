@@ -21,7 +21,9 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import ipaddress
 import json
+import os
 import re
 import sys
 import time
@@ -75,6 +77,14 @@ def http_request(method: str, url: str, api_key: str | None,
         with _urlopen(req, timeout=timeout) as resp:
             status = resp.status
             raw = resp.read().decode("utf-8", "replace")
+    except urllib.error.HTTPError as e:
+        # urlopen 对所有非 2xx 抛 HTTPError(P1-1,#1314 评审):状态码与
+        # 响应体原样带回,429 重试 / 4xx 拒绝 / 404 already_gone 才走得到
+        status = e.code
+        try:
+            raw = e.read().decode("utf-8", "replace")
+        except Exception:
+            raw = ""
     except Exception as e:  # URLError / TimeoutError / socket.timeout
         raise OTXNetworkError(f"{method} {url} failed: "
                               f"{e.__class__.__name__}") from e
@@ -158,7 +168,8 @@ def build_indicator(ip: str, tier: str, row: dict | None, cves: list[str],
         parts.append(f"events={row['total_events']}")
         parts.append(f"first_seen={row['first_seen']}")
         parts.append(f"last_seen={row['last_seen']}")
-    return {"type": "IPv4", "indicator": ip,
+    version = ipaddress.ip_address(ip).version
+    return {"type": "IPv6" if version == 6 else "IPv4", "indicator": ip,
             "description": "; ".join(parts)}
 
 
@@ -216,10 +227,14 @@ def load_rounds(path: Path) -> list[dict]:
 
 
 def save_rounds(path: Path, rounds: list[dict]) -> None:
+    # 原子写(P2-8,#1314 评审;哲学第 1 条):写临时文件再改名,写到
+    # 一半被杀不会留下坏 rounds.jsonl 卡死后续每轮
     path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("w", encoding="utf-8") as f:
+    tmp = path.with_suffix(".jsonl.tmp")
+    with tmp.open("w", encoding="utf-8") as f:
         for r in rounds:
             f.write(json.dumps(r, ensure_ascii=False) + "\n")
+    os.replace(tmp, path)
 
 
 def sha256_file(path: Path) -> str:
@@ -273,7 +288,12 @@ def read_pulse_indicators(pulse_id: str, api_key: str,
     if more or (isinstance(count, int) and count > len(items)):
         offset = 0
         seen: list[dict] = []
-        while True:
+        # 页数封顶(P2-1,#1314 评审):有 indicator_count 用它的页数 + 2,
+        # 没有就 20 页 —— 上游不认 offset 时不会无限连发 GET
+        max_pages = (count // 100 + 2) if isinstance(count, int) else 20
+        pages = 0
+        while pages < max_pages:
+            pages += 1
             s2, page, _ = http(
                 "GET", f"{OTX_BASE}/pulses/{pulse_id}/indicators"
                        f"?limit=100&offset={offset}", api_key)
@@ -283,6 +303,8 @@ def read_pulse_indicators(pulse_id: str, api_key: str,
             batch = (page or {}).get("results") or []
             seen.extend(batch)
             if len(batch) < 100:
+                break
+            if isinstance(count, int) and len(seen) >= count:
                 break
             offset += 100
         return seen
@@ -323,12 +345,15 @@ def find_pulse_by_name(name: str, api_key: str,
 
 # ── 三道闸(仅 --send;任务书 6 节第 7 步)────────────────────
 
-def check_send_gates(ledger_path: Path, cdn_path: Path,
-                     now: datetime) -> None:
+def check_send_gates(ledger_path: Path, cdn_path: Path, now: datetime,
+                     ledger_existed: bool | None = None) -> None:
     """真发三道闸:台账文件必须在(dry-run 阶段就会写,不在说明丢了,
     丢了会重发);CDN 段文件必须在、非空、修改时间在 CDN_FRESH_DAYS 内。
-    违反抛 ShareError(拒发,只出清单)。dry-run 不查。"""
-    if not ledger_path.exists():
+    ledger_existed = 进 run_round 时的台账状态(P2-5,#1314 评审:本轮
+    搜索认领会当场建台账,不能用 exists() 现查)。违反抛 ShareError
+    (拒发,只出清单)。dry-run 不查。"""
+    if not (ledger_path.exists()
+            if ledger_existed is None else ledger_existed):
         raise ts.ShareError(
             f"send gate: ledger missing at {ledger_path} — 丢台账会重发,"
             f"先补账再开真发")
@@ -364,6 +389,9 @@ def run_round(aggregate_dir: Path, php2shell_events: Path, state_dir: Path,
     state_dir, cdn_ranges_path = Path(state_dir), Path(cdn_ranges_path)
     ledger_path = state_dir / "sent-ledger.jsonl"
     rounds_path = state_dir / "rounds.jsonl"
+    # 台账闸用进轮时的状态(P2-5,#1314 评审):本轮搜索认领会当场建台账,
+    # 不能算「台账在」
+    ledger_existed = ledger_path.exists()
     round_id = now.astimezone(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
 
     # 1. 查输入:两件都在;最新聚合件日期 == 运行日(宿主本地日期;
@@ -389,7 +417,7 @@ def run_round(aggregate_dir: Path, php2shell_events: Path, state_dir: Path,
         "events_sha256": sha256_file(php2shell_events),
         "pulse_name": name, "indicators": [], "counts": {},
         "pulse_id": None, "deleted": [], "error": None,
-        "outcome": None,
+        "outcome": None, "warnings": [],
     }
 
     def fail(outcome: str, error: str | None = None) -> dict:
@@ -439,35 +467,52 @@ def run_round(aggregate_dir: Path, php2shell_events: Path, state_dir: Path,
     #    书矛盾,所有者 2026-12-18 裁定):只有台账里记着我们已经发出去的
     #    pulse 才跑删除请求;台账为空(从没真发过的实例)就是零次网络
     #    请求。标记文件只管「能不能发新 pulse」。只从台账找,绝不从 API 列。
+    #    只认 platform == otx 的行(P2-6,#1314 评审:台账与第一刀共用)。
     ledger = ts.load_ledger(ledger_path) if ledger_path.exists() else []
     deleted_ids = {e["ioc"] for e in ledger
-                   if e.get("action") in ("deleted", "deleted_automatic")
+                   if e.get("platform") == PLATFORM
+                   and e.get("action") in ("deleted", "deleted_automatic")
                    and e.get("ioc")}
+    # delete_pending(删除失败记的行,P1-2 #1314 评审)不看天数直接重试
+    pending_ids = {e["response_id"] for e in ledger
+                   if e.get("platform") == PLATFORM
+                   and e.get("action") == "delete_pending"
+                   and e.get("response_id")}
     first_sent: dict[str, str] = {}
     for e in ledger:
-        if (e.get("action") == "sent" and e.get("response_id")
+        if (e.get("platform") == PLATFORM and e.get("action") == "sent"
+                and e.get("response_id")
                 and e["response_id"] not in first_sent
                 and e["ts"] < first_sent.get(e["response_id"], "9999")):
             first_sent[e["response_id"]] = e["ts"]
     cutoff = now - timedelta(days=DELETE_AFTER_DAYS)
-    if first_sent and not api_key:
+    expired = {pid for pid, first_ts in first_sent.items()
+               if datetime.fromisoformat(first_ts) < cutoff}
+    to_delete = sorted((pending_ids | expired) - deleted_ids)
+    if to_delete and not api_key:
         return fail("delete_failed",
-                    "OTX_API_KEY missing — 台账里有已发 pulse,到期删除"
-                    "需要 key")
-    for pid, first_ts in sorted(first_sent.items()):
-        if pid in deleted_ids:
-            continue
-        if datetime.fromisoformat(first_ts) >= cutoff:
-            continue
+                    "OTX_API_KEY missing — 台账里有待删 pulse,删除需要"
+                    " key")
+    for pid in to_delete:
         ok, note = delete_pulse(pid, api_key, http)
-        append_ledger(ledger_path, [ledger_row(
-            datetime.now(timezone.utc), pid,
-            ts.content_fingerprint({"pulse": pid, "platform": PLATFORM}),
-            "deleted", pid, round_id)])
         round_row["deleted"].append({"pulse_id": pid, "note": note})
-        if not ok:
+        if ok:
+            append_ledger(ledger_path, [ledger_row(
+                datetime.now(timezone.utc), pid,
+                ts.content_fingerprint(
+                    {"pulse": pid, "platform": PLATFORM}),
+                "deleted", pid, round_id)])
+        else:
+            # 失败不写「已删」(P1-2):记 delete_pending,下一轮不看天数
+            # 直接重试;每轮每只最多一次请求
+            append_ledger(ledger_path, [ledger_row(
+                datetime.now(timezone.utc), pid,
+                ts.content_fingerprint(
+                    {"pulse": pid, "platform": PLATFORM}),
+                "delete_pending", pid, round_id)])
             return fail("delete_failed",
-                        f"delete pulse {pid}: {note} — 下一轮再试")
+                        f"delete pulse {pid}: {note} — 已记 "
+                        f"delete_pending,下一轮重试")
 
     # 4. 挑指标(两档 + 排除 + 台账去重)
     rows = ts.load_aggregate(csv_path)
@@ -475,9 +520,13 @@ def run_round(aggregate_dir: Path, php2shell_events: Path, state_dir: Path,
     payload_events = ts.load_php2shell_events(php2shell_events)
     ledger = ts.load_ledger(ledger_path) if ledger_path.exists() else []
     curated = ts.curated_networks()
+    if cdn_ranges_path and not Path(cdn_ranges_path).exists():
+        # P2-7(#1314 评审):裁决是「dry-run 只告警」,告警落在每轮记录
+        round_row["warnings"].append(
+            "cdn ranges file missing — 排除面 cdn_range 计 0,真发会被闸拦")
     cdn_nets = (ts.load_cdn_ranges(cdn_ranges_path)
                 if cdn_ranges_path and Path(cdn_ranges_path).exists()
-                else [])  # dry-run 缺文件只是排除面为空;真发由闸拦
+                else [])
     indicators, stats = select_indicators(
         rows, techniques, payload_events, ledger, curated, cdn_nets)
     round_row["counts"] = stats
@@ -504,7 +553,8 @@ def run_round(aggregate_dir: Path, php2shell_events: Path, state_dir: Path,
     # 7. 真发三道闸(在清单之后查,清单永远先落盘给人看)
     if send:
         try:
-            check_send_gates(ledger_path, cdn_ranges_path, now)
+            check_send_gates(ledger_path, cdn_ranges_path, now,
+                             ledger_existed)
         except ts.ShareError as e:
             return fail("gate_refused", str(e))
         if not api_key:
@@ -544,16 +594,28 @@ def run_round(aggregate_dir: Path, php2shell_events: Path, state_dir: Path,
                 return round_row
             if set(got_ips) - set(want_ips):
                 ok, note = delete_pulse(pulse_id, api_key, http)
+                if ok:
+                    append_ledger(ledger_path, [ledger_row(
+                        datetime.now(timezone.utc), pulse_id,
+                        ts.content_fingerprint(
+                            {"pulse": pulse_id, "platform": PLATFORM}),
+                        "deleted_automatic", pulse_id, round_id)])
+                    return fail("reconcile_extra_deleted",
+                                f"read-back had extra indicators "
+                                f"{set(got_ips) - set(want_ips)}; "
+                                f"delete={note} — 发了没打算发的东西,"
+                                f"自动删")
+                # 删除失败不写「已删」(P1-2,#1314 评审):记
+                # delete_pending,下一轮第三步不看天数直接重试
                 append_ledger(ledger_path, [ledger_row(
                     datetime.now(timezone.utc), pulse_id,
                     ts.content_fingerprint(
                         {"pulse": pulse_id, "platform": PLATFORM}),
-                    "deleted_automatic", pulse_id, round_id)])
-                return fail("reconcile_extra_deleted" if ok
-                            else "reconcile_extra_delete_failed",
+                    "delete_pending", pulse_id, round_id)])
+                return fail("reconcile_extra_delete_failed",
                             f"read-back had extra indicators "
-                            f"{set(got_ips) - set(want_ips)}; delete={note}"
-                            f" — 发了没打算发的东西,自动删")
+                            f"{set(got_ips) - set(want_ips)}; delete="
+                            f"{note} — 已记 delete_pending,下一轮重试")
             return fail("reconcile_missing",
                         f"read-back fewer than manifest: missing "
                         f"{set(want_ips) - set(got_ips)} — 不删,报警")
@@ -592,8 +654,8 @@ def delete_recorded_pulse(state_dir: Path, pulse_id: str,
                           api_key: str | None) -> int:
     ledger_path = state_dir / "sent-ledger.jsonl"
     ledger = ts.load_ledger(ledger_path) if ledger_path.exists() else []
-    if not any(e.get("action") == "sent" and e.get("response_id") == pulse_id
-               for e in ledger):
+    if not any(e.get("platform") == PLATFORM and e.get("action") == "sent"
+               and e.get("response_id") == pulse_id for e in ledger):
         print(f"ERROR: pulse {pulse_id} not recorded as sent in "
               f"{ledger_path} — 拒删", file=sys.stderr)
         return 1
