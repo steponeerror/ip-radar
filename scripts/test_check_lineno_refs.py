@@ -157,3 +157,18 @@ def test_baseline_reduction_stays_green_with_base_ref(monkeypatch):
                         lambda ref: ({"a.py:1": 1, "a.py:2": 1, "a.py:3": 1}, ""))
     assert mod.check_base_subset({"a.py:1": 1}, "refs/remotes/origin/master",
                                  {"a.py:1": 1, "a.py:2": 1, "a.py:3": 1}) == []
+
+
+def test_base_ref_count_inflation_is_red():
+    """修批评审 P1:基线 dict 格式下,已有引用的出现次数被调大 → --base-ref 腿红
+    (调大次数再新写同一条引用,超出部分会逃过新增校验,也是洗白)。"""
+    current = {"backend/main.py:227-228": 3, "backend/x.py:1": 1}
+    base = {"backend/main.py:227-228": 2, "backend/x.py:1": 1}
+    problems = mod.check_base_subset(current, "refs/remotes/origin/master",
+                                     base, base_is_dict=True)
+    assert problems and "出现次数被调大" in "".join(problems)
+    assert "backend/main.py:227-228" in "".join(problems)
+    # 次数没变或变小 → 不红;list 格式基线不做次数比对(合并前分支,宁少算)
+    assert mod.check_base_subset(current, "r", base | {"backend/main.py:227-228": 3},
+                                 base_is_dict=True) == []
+    assert mod.check_base_subset(current, "r", base, base_is_dict=False) == []

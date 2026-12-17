@@ -164,32 +164,51 @@ def load_baseline(path: Path | None = None) -> dict[str, int]:
     return _norm_baseline(json.loads(p.read_text(encoding="utf-8")))
 
 
-def _git_show_base(ref: str) -> tuple[dict[str, int] | None, str]:
+def _git_show_base(ref: str) -> tuple[dict[str, int] | None, bool, str]:
     """git show <ref>:scripts/check_lineno_refs_baseline.json 取基线引用集合。
-    取不到按没有比较对象处理(先例 check_patch_baseline.py:_git_show_base)。"""
+    第二个返回值 = 基线 refs 是否为 dict(带次数)格式;次数比对只对 dict 格式
+    生效(修批评审 P1:调大已有引用次数也是洗白;旧 list 格式只在合并前分支上,
+    不为它做次数比对)。取不到按没有比较对象处理(先例 check_patch_baseline.py)。"""
     rel = BASELINE.relative_to(REPO).as_posix()
     try:
         out = subprocess.run(
             ["git", "-C", str(REPO), "show", f"{ref}:{rel}"],
             capture_output=True, text=True, timeout=30, check=True)
-        return _norm_baseline(json.loads(out.stdout)), ""
+        raw_refs = json.loads(out.stdout).get("refs", {})
+        return _norm_baseline({"refs": raw_refs}), isinstance(raw_refs, dict), ""
     except (subprocess.SubprocessError, json.JSONDecodeError, KeyError, OSError) as e:
-        return None, f"取不到 {ref} 的基线文件({e}),跳过「基线只减不增」比对"
+        return None, False, f"取不到 {ref} 的基线文件({e}),跳过「基线只减不增」比对"
 
 
 def check_base_subset(current: dict[str, int], ref: str,
-                      base: dict[str, int] | None) -> list[str]:
+                      base: dict[str, int] | None,
+                      base_is_dict: bool = False) -> list[str]:
     """--base-ref 腿(评审 P1-1,先例 check_patch_baseline.py:check_base_ref):
-    头上的基线引用集合不是 ref 上基线的子集 → 红,防 --update-baseline 洗白。"""
+    头上的基线引用集合不是 ref 上基线的子集 → 红,防 --update-baseline 洗白。
+    ref 基线是 dict(带次数)格式时,已有引用的次数被调大也红(修批评审 P1:
+    调大次数后再新写同一条引用,超出部分会逃过新增校验)。"""
     if base is None:
         return []
     extra = sorted(set(current) - set(base))
-    if extra:
-        return [
-            f"基线被改大了: {BASELINE.name} 比 {ref} 多 {len(extra)} 条引用"
+    grew = []
+    if base_is_dict:
+        grew = sorted(r for r in set(current) & set(base)
+                      if current[r] > base[r])
+    if extra or grew:
+        out = [
+            f"基线被改大了: {BASELINE.name} 比 {ref}"
             f"(评审 P1-1:基线只能减不能增,--update-baseline 洗白在此拦;"
             f"新增的坏引用应修掉而不是进基线,要扩基线请所有者点头并说明理由):"
-        ] + [f"  {r}" for r in extra[:20]]
+        ]
+        if extra:
+            out.append(f"  多了 {len(extra)} 条引用:")
+            out.extend(f"  {r}" for r in extra[:20])
+        if grew:
+            out.append(f"  {len(grew)} 条引用的出现次数被调大"
+                       f"(修批评审 P1:调大次数再新写同一条 = 洗白):")
+            out.extend(
+                f"  {r}: 基线 {base[r]} → 头上 {current[r]}" for r in grew[:20])
+        return out
     return []
 
 
@@ -215,10 +234,11 @@ def main(argv: list[str] | None = None) -> int:
     refs = collect_refs()
     problems: list[str] = []
     if args.base_ref:
-        base, note = _git_show_base(args.base_ref)
+        base, base_is_dict, note = _git_show_base(args.base_ref)
         if note:
             print(f"说明: {note}")
-        problems.extend(check_base_subset(baseline, args.base_ref, base))
+        problems.extend(
+            check_base_subset(baseline, args.base_ref, base, base_is_dict))
     # 新增 = 基线没有的引用串,或出现次数超出基线次数(P2-2)
     new_refs = {}
     for r, ats in refs.items():
