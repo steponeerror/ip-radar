@@ -6,11 +6,11 @@ EVERY record with default json parameters, and are byte-equal on ALL records
 with ensure_ascii=False + compact separators. If a future serializer/stdlib
 change breaks these facts, these tests go red — that is the point.
 """
+# 评审批:本文件原在 backend/scripts/,CI 的 backend job 只跑 tests/**、scripts job
+# 只跑仓根 scripts/,谁都不收——挪到仓根 scripts/ 随 `pytest ../scripts`(cwd=backend)
+# 入闸。
 import json
-import sys
-from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
 import orjson
 
 # Representative payload shape taken from the measured sample: nested dict,
@@ -59,7 +59,11 @@ def test_float_repr_matches_except_extreme_exponents():
     payload = {"f": 95.0, "n": None}
     assert json.dumps(payload, ensure_ascii=False, separators=(",", ":")) \
         .encode() == orjson.dumps(payload)
+    # 评审批 P1:两侧都用对齐参数并直接钉字节——缺省 json.dumps 带分隔符空格,
+    # 不等是必然的,钉不住「极值指数拼写」这个残余;换成 95.0 这两条必红。
     extreme = {"tiny": 1e-07, "neg": -0.0}
-    assert orjson.dumps(extreme) != json.dumps(extreme).encode()  # 1e-7 vs 1e-07
+    assert orjson.dumps(extreme) == b'{"tiny":1e-7,"neg":-0.0}'
+    assert json.dumps(extreme, ensure_ascii=False, separators=(",", ":")).encode() \
+        == b'{"tiny":1e-07,"neg":-0.0}'
     # but both parse back to the same float value
     assert orjson.loads(orjson.dumps(extreme)) == json.loads(json.dumps(extreme))

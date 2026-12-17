@@ -54,7 +54,8 @@ jobs:
           # (PyPI 最新 3.13.0 仍在三条公告的 last_affected 区间;Trail of Bits
           # 2026-12-10 博文「There is no patched upstream release of orjson」),
           # 升版修不了,故豁免。到期条件 = 上游出修复版(公告 last_affected 不再含
-          # 现役版)即撤销豁免;每月依赖体检(#1114 系列)自动重开复查。迁移调研见 #1286。
+          # 现役版)即撤销豁免;本 workflow 对这三条直接 exit 0、不会发信号,复查靠每月
+          # 依赖体检(#1114 系列)人工过一遍到期条件。迁移调研见 #1286。
           pip-audit --disable-pip --no-deps \
             --ignore-vuln PYSEC-2026-4405 \
             --ignore-vuln PYSEC-2026-4403 \

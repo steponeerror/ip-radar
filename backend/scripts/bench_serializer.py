@@ -10,9 +10,9 @@ serialize, so it is measured on the loads side only and skipped on dumps with
 an explicit note (brief #1286 §3 anticipated "platform may lack wheels"; the
 actual limitation is API surface, not installation).
 
-Usage (from backend/, main-checkout venv, worktree cwd):
+Usage (from the worktree root, main-checkout venv):
   IP_RADAR_DATA_DIR=/path/to/main/backend/data \
-    backend/.venv/bin/python scripts/bench_serializer.py [--rounds 5] \
+    /path/to/main/backend/.venv/bin/python backend/scripts/bench_serializer.py [--rounds 5] \
     [--sample 1200] [--json-out OUT]
 
 Byte-diff taxonomy (brief §4): key order / float repr / non-ASCII escaping /
@@ -21,6 +21,7 @@ separators; each row records whether parameters can align it
 """
 import argparse
 import json
+import math
 import os
 import statistics
 import sys
@@ -129,8 +130,26 @@ def time_rounds(fn, rounds):
     return out
 
 
+def _has_non_ascii(d):
+    """记录里任一 str 值含非 ASCII 字符(判「非 ASCII 转义」差异的前提)。"""
+    stack = [d]
+    while stack:
+        v = stack.pop()
+        if isinstance(v, str):
+            if any(ord(ch) > 127 for ch in v):
+                return True
+        elif isinstance(v, dict):
+            stack.extend(v.values())
+        elif isinstance(v, (list, tuple)):
+            stack.extend(v)
+    return False
+
+
 def med_p95(xs):
-    return statistics.median(xs), sorted(xs)[int(len(xs) * 0.95) - 1 if len(xs) > 1 else 0]
+    # 评审批 P2:最近秩法 p95 = ceil(n*0.95)-1(5 轮时取最大值;旧式 int(n*0.95)-1
+    # 只在 n*0.95 为整数时才对,5 轮时报的是第二大值)。
+    idx = max(0, math.ceil(len(xs) * 0.95) - 1)
+    return statistics.median(xs), sorted(xs)[idx]
 
 
 def fmt(recs, xs, total_bytes):
@@ -243,8 +262,11 @@ def main():
         if b_o != b_d:
             diff_default.append(ip)
             # classify first difference kind per record
-            if any(ord(ch) > 127 for ch in json.dumps(d)) and \
-                    b_o.replace(b"\\u", b"") .count(b'"') != b_d.count(b'"'):
+            # 评审批 P2:旧判据看 json.dumps 输出里有没有 >127 的字符——缺省
+            # ensure_ascii=True 时恒为假,这一支永远走不到。改成看记录本身是否含
+            # 非 ASCII 字符串(照 feature_stats 的遍历),并按 orjson 原样输出 vs
+            # 标准库 \uXXXX 转义的长度差判。
+            if _has_non_ascii(d) and len(b_o) != len(b_d):
                 kinds["non_ascii_escaping"] = kinds.get("non_ascii_escaping", 0) + 1
             elif b", " in b_d or b'": ' in b_d:
                 kinds["separators"] = kinds.get("separators", 0) + 1
