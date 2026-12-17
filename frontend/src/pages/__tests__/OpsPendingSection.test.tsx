@@ -172,7 +172,7 @@ describe("OpsPendingSection — #1245 一键关已恢复项", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Close recovered" }));
     expect(screen.getByText(/only closes the tickets/)).toBeTruthy();
     expect(screen.getByText(/does NOT disable sources/)).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Close" })); // Modal 自带次按钮(取消)
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" })); // Modal 自带次按钮(closeLabel = modal.cancel,#893 同款退次钮)
     expect(screen.queryByText(/only closes the tickets/)).toBeNull();
     expect(vi.mocked(closeRecoveredOpsItems)).not.toHaveBeenCalled();
     expect(onDecided).not.toHaveBeenCalled();
@@ -188,21 +188,64 @@ describe("OpsPendingSection — #1245 一键关已恢复项", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Close recovered" }));
     fireEvent.click(screen.getByRole("button", { name: "Close recovered" })); // 弹层确认键同名
     await waitFor(() => expect(vi.mocked(closeRecoveredOpsItems)).toHaveBeenCalledTimes(1));
-    expect(await screen.findByText("Closed 1 recovered item(s)")).toBeTruthy();
+    expect(await screen.findByText("Closed 1 recovered item(s): spamhaus_drop")).toBeTruthy();
     // 列表重拉 + 横幅同源重拉
     await waitFor(() => expect(vi.mocked(getOpsItems)).toHaveBeenCalledTimes(2));
     expect(onDecided).toHaveBeenCalledTimes(1);
   });
 
-  it("closed=0 → 「无可关条目」反馈而非假装成功,不重拉不通知横幅", async () => {
+  it("closed=0 → 「无可关条目」中性回执(非成功绿),不重拉不通知横幅", async () => {
     vi.mocked(getOpsItems).mockResolvedValue([mkItem()]);
     vi.mocked(closeRecoveredOpsItems).mockResolvedValue({ checked: 1, closed: [] });
     const { onDecided } = renderWithHooks();
     fireEvent.click(await screen.findByRole("button", { name: "Close recovered" }));
     fireEvent.click(screen.getByRole("button", { name: "Close recovered" }));
-    expect(await screen.findByText(/No items are eligible to close right now/)).toBeTruthy();
+    const receipt = await screen.findByText(/No items are eligible to close right now/);
+    // 中性样式(评审 P1-2:非错误非成功,不配 emerald)
+    expect(receipt.className).toContain("text-muted-foreground");
+    expect(receipt.className).not.toContain("text-emerald-400");
     await waitFor(() => expect(vi.mocked(getOpsItems)).toHaveBeenCalledTimes(1));
     expect(onDecided).not.toHaveBeenCalled();
+  });
+
+  it("成功回执列出关掉的源(去重)", async () => {
+    vi.mocked(getOpsItems).mockResolvedValue([mkItem()]);
+    vi.mocked(closeRecoveredOpsItems).mockResolvedValue({
+      checked: 2,
+      closed: [
+        { item: "2026-12-10-item-aaaa000001", source: "spamhaus_drop" },
+        { item: "2026-12-10-item-aaaa000002", source: "spamhaus_drop" },
+        { item: "2026-12-10-item-aaaa000003", source: "threatfox" },
+      ],
+    });
+    renderWithHooks();
+    fireEvent.click(await screen.findByRole("button", { name: "Close recovered" }));
+    fireEvent.click(screen.getByRole("button", { name: "Close recovered" }));
+    expect(await screen.findByText("Closed 3 recovered item(s): spamhaus_drop, threatfox")).toBeTruthy();
+  });
+
+  it("500 → 错误条 + 弹层关", async () => {
+    vi.mocked(getOpsItems).mockResolvedValue([mkItem()]);
+    vi.mocked(closeRecoveredOpsItems).mockRejectedValueOnce(new Error("boom"));
+    renderWithHooks();
+    fireEvent.click(await screen.findByRole("button", { name: "Close recovered" }));
+    fireEvent.click(screen.getByRole("button", { name: "Close recovered" }));
+    expect(await screen.findByText(/Action failed/)).toBeTruthy();
+    // 弹层已关(finally 里 setConfirmOpen(false))
+    expect(screen.queryByText(/only closes the tickets/)).toBeNull();
+  });
+
+  it("401 → onUnauthorized,不显本地错误条", async () => {
+    vi.mocked(getOpsItems).mockResolvedValue([mkItem()]);
+    // isUnauthorized 判定 = (e as {status?}).status === 401(api.ts:30),
+    // 构造同形状对象即走 401 通路
+    vi.mocked(closeRecoveredOpsItems).mockRejectedValueOnce({ status: 401 });
+    const { onUnauthorized } = renderWithHooks();
+    fireEvent.click(await screen.findByRole("button", { name: "Close recovered" }));
+    fireEvent.click(screen.getByRole("button", { name: "Close recovered" }));
+    await waitFor(() => expect(vi.mocked(closeRecoveredOpsItems)).toHaveBeenCalled());
+    expect(screen.queryByText(/Action failed/)).toBeNull();
+    expect(onUnauthorized).toHaveBeenCalledTimes(1);
   });
 
   it("digest_ignore 条目在场不改调用契约:仍只调这一个端点(后端语义不碰 digest)", async () => {
