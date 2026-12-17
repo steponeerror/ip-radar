@@ -266,6 +266,20 @@ def check_new_refs(new_refs: dict[str, dict[str, list[str]]]) -> list[str]:
             else:
                 ref_path, tail = ref.rsplit(":", 1)
                 lineno = int(tail.split("-", 1)[0])
+            # 豁免检查先行:同文件内同一引用串所有出现共享同一目标,豁免判在
+            # 出现行上——只要有任一出现行带合规豁免,该次出现绿;全都不豁免
+            # 才继续做目标校验拚红行。BadRefPath 不能抢在豁免前红(#1287 收尾
+            # 实测:夹具行带合规标记仍被「路径不存在」抢先红)。
+            exemptions = {at: _check_exempt((REPO / at.rsplit(":", 1)[0])
+                                            .read_text(encoding="utf-8")
+                                            .splitlines()[int(at.rsplit(":", 1)[1]) - 1])
+                          for at in ats}
+            if any(why == "" for why in exemptions.values()):
+                continue  # 至少一处合规豁免,这些出现绿
+            if all(why for why in exemptions.values()):
+                for at in ats:
+                    problems.append(f"{at}: {exemptions[at]}(引用 {ref})")
+                continue
             detail = ""
             if ref_path is None:
                 pass  # 裸行号无目标文件,不做越界/空行校验

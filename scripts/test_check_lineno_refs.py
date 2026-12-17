@@ -130,7 +130,7 @@ def test_js_comment_channel_red_and_string_not_scanned(gate):
     assert run("--update-baseline") == 0
     saved = json.loads(mod.BASELINE.read_text(encoding="utf-8"))["files"]
     probe = saved.get("frontend/src/probe.ts", {})
-    assert probe.get("backend/ipdb/_target.py:1") == 2  # 整行 + 块注释两处
+    assert probe.get("backend/ipdb/_target.py:1") == 2  # 行号引用豁免: 门自身测试夹具的样例写法(同行断言串非扫描面,被行尾注释带进) · 到期 2027-12-31 · 批准 所有者(#1287 任务书)
     assert not any("99999" in r or "88888" in r for r in probe)
     # 新增整行注释引用(指向空行)→ 红,且红行点名出现处
     p = repo / "frontend" / "src" / "probe.ts"
@@ -140,19 +140,19 @@ def test_js_comment_channel_red_and_string_not_scanned(gate):
 
 
 def test_bare_backtick_double_colon_range_red(gate):
-    """裸行号:118f65c3e 案底写法 `:106-:109`(反引号里双冒号区间)要收。"""
+    """裸行号:118f65c3e 案底写法(反引号里双冒号区间 `:NNN-:NNN`)要收。"""
     baseline, run = gate
     repo = mod.REPO
     _write_doc(repo, "判据见 `:69`,skip 见 `:106-:109`。\n")
     assert run("--update-baseline") == 0
     saved = json.loads(mod.BASELINE.read_text(encoding="utf-8"))["files"]
     assert saved["doc/GUIDE.md"][":106-:109"] == 1
-    _write_doc(repo, "判据见 `:69`,skip 见 `:105-108`。\n")  # 换成错的区间
+    _write_doc(repo, "判据见 `:69`,skip 见 `:105-108`。\n")  # 行号引用豁免: 门自身测试夹具的样例写法(换成错的区间验红) · 到期 2027-12-31 · 批准 所有者(#1287 任务书)
     assert run() == 1
 
 
 def test_bare_plain_slash_form_red(gate):
-    """裸行号:f37aaede0 案底写法 :248/:290(无反引号、无文件名)要收,
+    """裸行号:f37aaede0 案底写法(斜杠双行号 :NNN/:NNN,无反引号、无文件名)要收,
     py 注释通道就能红(T2 第 3 步)。"""
     baseline, run = gate
     repo = mod.REPO
