@@ -99,6 +99,8 @@ class ThreatFoxSource(Source):
         prefix, _, fname = self.url.rpartition("/")
         return f"{prefix}/{auth_key}/{fname}"
 
+    # 留后(#1281 第二批):带鉴权、下完还要解 zip,post-fetch 变换
+    # 装不进基类单文件骨架;守卫收口见 #1281 后续票。
     def download(self, token: CancelToken | None = None) -> None:
         # 使用点读取(T1 裁决基线「源侧一律使用点读取」;票 #276 B 裁决
         # 2026-11-02:__init__ 期捕获使 web 面填值到不了 download()——实例

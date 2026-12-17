@@ -312,7 +312,12 @@ the drift-aware diff you'll need it for).
      override; a bespoke `download()` still needs its own guard. This rule is enforced by
      `backend/tests/source_infra/test_harvest_implies_download.py`; a source
      that genuinely does not need its own `download()` registers in that
-     test's exemption table with a reason and a ticket number.
+     test's exemption table with a reason and a ticket number. Since #1281:
+     a single-file source that streams straight to `_path` must override
+     `validate_content` (never call `download_file(..., validate=…)`) —
+     exemplar `voipbl.py`; a bespoke multi-file `download()` may pass its
+     own `validate=` closure but must NOT override `validate_content`
+     (nothing on the bespoke path calls it) — exemplar `netlas_free_iocs.py`.
 
 You're done implementing when the file imports cleanly and `fields`/`name` are
 set — discovery will pick it up automatically on next load.

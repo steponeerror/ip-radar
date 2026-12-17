@@ -90,6 +90,8 @@ class BlocklistNetUaSource(Source):
     provenance_tier = "B"                # B=社区(S21;第三方自有封禁面非自采,sblam 同档)
     infra_noise_filter = False         # 显式关:存量源行为不变(#531;基类默认已翻 True)
 
+    # 留后(#1281 第二批):传输走 _http_get(退避期可取消,#850),
+    # 换基类循环会丢这个能力;守卫收口见 #1281 后续票。
     def download(self, token=None) -> None:
         """GET + 截断防护(表头校验)→ 原子写。失败/拒收时旧文件字节级
         保留(next rebuild 不清库)。#850:token 传进 _http_get(重试开跑前

@@ -13,10 +13,10 @@ Source.download() 落盘前只拒空白体(_source_base.py _reject_blank),上游
 按数据文件修改时间反而报「不陈旧」;该源第一次建库时会提交一个空库。
 原始证据(旧数据文件)在错误页落盘那一刻就丢了——这是本闸要防的事。
 
-补法:照 backend/ipdb/_sources/netapi.py:137-182 的写法,download() 下到
-``<数据文件>.dl`` 暂存,探到一行能解析的记录才替换正式文件。同样的写法还有
-honeypot_fyi.py:100、netapi_domains.py:95。确实不需要自己写 download() 的源,
-在本文件 EXEMPT 表登记,写一句理由并带票号。
+补法:#1281 起分两类:单文件源覆写 ``Source.validate_content``(范例
+voipbl),守卫过了再由基类默认下载原子落地;多文件编排 / md5 对账 /
+zip 解包装不进单文件骨架的源自管 ``download()``(范例 netlas_free_iocs)。
+确实不需要自己写 download() 的源,在本文件 EXEMPT 表登记,写一句理由并带票号。
 
 判据取宽口径(任务书 §七-1):A 家族(isinstance Source)登记源里 download
 还是基类函数对象的,一律要豁免——包括只覆写 rebuild() 不覆写 harvest() 的
@@ -77,6 +77,30 @@ EXEMPT: dict[str, str] = {
         "CSV,第 3 列类型、第 4 列 ip;走基类默认 download(),内容守卫走"
         " #1164 的可覆写 validate_content(本源覆写形状校验,拒空白体/"
         "HTML 错误页/无 ip 行),没有自己的暂存-确认 download()"
+    ),
+    "maltrail_mass_scanner": (
+        "明文行表(地址#组织);走基类默认 download(),内容守卫走 #1164 的"
+        "可覆写 validate_content(本源覆写三关:空白体/Maltrail developers"
+        "表头/MIN_ENTRIES 地板),重试循环是基类拷贝,#1281 一并收口,没有"
+        "自己的暂存-确认 download()"
+    ),
+    "voipbl": (
+        "明文网段行表;走基类默认 download(),内容守卫走 #1164 的可覆写"
+        " validate_content(本源覆写四关:空白体/TOTAL NETBLOCK 表头/"
+        "总数对账截断防线/MIN_NETS 地板),#1281 收口,没有自己的暂存-"
+        "确认 download()"
+    ),
+    "netapi": (
+        "JSONL 行表;走基类默认 download(),内容守卫走 #1164 的可覆写"
+        " validate_content(本源覆写 JSONL 活性探针:ip 可解析为 IPv4,"
+        "_jsonl.has_row 共享骨架),#1281 收口,没有自己的暂存-确认 "
+        "download()"
+    ),
+    "netapi_domains": (
+        "JSONL 行表;走基类默认 download(),内容守卫走 #1164 的可覆写"
+        " validate_content(本源覆写 JSONL 活性探针:domain 过 "
+        "normalize_domain,_jsonl.has_row 共享骨架),#1281 收口,没有"
+        "自己的暂存-确认 download()"
     ),
 }
 
