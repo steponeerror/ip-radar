@@ -94,6 +94,16 @@ jobs:
         working-directory: frontend
     steps:
       - uses: actions/checkout@v4
+      # 文案多落点同步门挂在 frontend job(correct 第二刀 T1):本 job 每次都跑、
+      # 是必需检查、已挂密钥扫描等仓级门;backend job 对纯前端 PR 跳过
+      # (needs.changes.outputs.non_frontend == 'true'),纯前端改动原本不过这道门。
+      # 脚本纯标准库,仓根从 __file__ 推,不依赖 cwd,也不依赖 backend 依赖包。
+      # 放在 checkout 后、npm test 等步之前(T1 证红实测:文案漂移时 vitest i18n
+      # 断言也会红,门若排在后面会被先前失败步挡住,红行点不到名单)。
+      # (correct 类 2,#1249/#1247 判例;单测仍随 backend Source-count 步的 pytest ../scripts 入闸。)
+      - name: Repo gates (correct) — copy sync
+        working-directory: .
+        run: python scripts/check_copy_sync.py
       - uses: actions/setup-node@v4
         with:
           node-version: "22"   # 对齐 Dockerfile node:22-alpine(CI-F4)
@@ -154,14 +164,6 @@ jobs:
       - name: Secret scan — tracked files (#1185)
         working-directory: .
         run: python scripts/secret_scan.py --tracked
-      # 文案多落点同步门挂在 frontend job(correct 第二刀 T1):本 job 每次都跑、
-      # 是必需检查、已挂密钥扫描等仓级门;backend job 对纯前端 PR 跳过
-      # (needs.changes.outputs.non_frontend == 'true'),纯前端改动原本不过这道门。
-      # 脚本纯标准库,仓根从 __file__ 推,不依赖 cwd,也不依赖 backend 依赖包。
-      # (correct 类 2,#1249/#1247 判例;单测仍随 backend Source-count 步的 pytest ../scripts 入闸。)
-      - name: Repo gates (correct) — copy sync
-        working-directory: .
-        run: python scripts/check_copy_sync.py
       # (#559 票 C:原 selftest 伞面步随 v1 引擎退役整步删除——lib.sh/standard-check/
       # spawn-contract 三个有用面已由 ops_unit job 里的 ops/agent-v2/tests/ 承接件覆盖。)
       # 说人话闸单测(pi 扩展 plain-language-gate 的纯扫描函数):词表语义与
