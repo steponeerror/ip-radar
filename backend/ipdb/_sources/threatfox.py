@@ -25,6 +25,11 @@ canonical `tags` filtered of empties/"None"; the port suffix of `ioc_value`
 and `malware_printable` (col 7) ride in `extra` as `port` /
 `malware_printable`. `threat_type` stays routed to `native_categories`
 unchanged.
+
+Overlap note (#1036, 2026-12-17 owner ruling): 与 urlhaus 的同型键
+(IP:port 形 ioc_value / IP 字面量 URL 主机)交集约 1.2k、占本源非哈希
+键 2.5%(单日在 2.5–8.5% 漂);量小且漂,不声明转载关系(读数:
+docs 仓 docs/reports/2026-12-17-1036-overlap/facts.md)。
 """
 import csv
 import io
