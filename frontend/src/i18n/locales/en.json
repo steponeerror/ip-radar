@@ -823,7 +823,7 @@
   "ops.pending.failed": "Action failed: {msg}",
   "ops.pending.closeRecovered.button": "Close recovered",
   "ops.pending.closeRecovered.title": "Close recovered items",
-  "ops.pending.closeRecovered.confirm": "This closes every active item in the download_failure / staleness families whose source has recovered (no longer stale, no in-flight bad keys). Each closure is recorded as a precedent for audit.",
+  "ops.pending.closeRecovered.confirm": "This closes the active download_failure / staleness items whose source has recovered (no longer stale, no in-flight bad keys). Each closure is recorded as a precedent for audit.",
   "ops.pending.closeRecovered.consequence": "It only closes the tickets — it does NOT disable sources, trigger refreshes, or run any suggested action from the items.",
   "ops.pending.closeRecovered.done": "Closed {n} recovered item(s): {sources}",
   "ops.pending.closeRecovered.none": "No items are eligible to close right now",

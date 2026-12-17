@@ -1,112 +1,715 @@
 {
- "refs": {
-  "2026-12-threat-intel-quality-next-stage-design.md:136": 1,
-  "CONTEXT.md:114": 2,
-  "DESIGN.md:74": 4,
-  "README.zh-CN.md:248": 2,
-  "SKILL.md:344": 2,
-  "_alerts.py:358-361": 1,
-  "_api_models.py:56": 1,
-  "_base.py:360-368": 4,
-  "_classification.py:46": 1,
-  "_download.py:124-137": 1,
-  "_eval/__main__.py:117": 1,
-  "_eval/__main__.py:363": 1,
-  "_eval/__main__.py:454-456": 2,
-  "_eval/corpus.py:23": 1,
-  "_eval/pairwise.py:11": 1,
-  "_hook.py:169-171": 1,
-  "_index.py:29-30": 1,
-  "_index.py:94-96": 1,
-  "_lmdb.py:337": 1,
-  "_lmdb.py:372": 1,
-  "_lmdb.py:466": 1,
-  "_lmdb.py:667": 1,
-  "_logodds.py:27": 1,
-  "_merge.py:287": 1,
-  "_merge.py:300-310": 5,
-  "_merge.py:306-331": 3,
-  "_merge.py:65": 1,
-  "_registry.py:1209-1220": 1,
-  "_registry.py:1288": 1,
-  "_registry.py:632": 1,
-  "_related.py:243-250": 1,
-  "_revindex.py:204": 1,
-  "_source_base.py:27": 1,
-  "_sources/_lmdb.py:260": 1,
-  "_sources/_lmdb.py:466": 1,
-  "_sources/_lmdb.py:830": 1,
-  "_sources/blocklist_netua.py:119": 1,
-  "_sources/infra_services.py:88-94": 1,
-  "_sources/stopforumspam.py:49": 1,
-  "_sources/stopforumspam.py:83-106": 1,
-  "_stix_export.py:115": 1,
-  "_stix_export.py:122-153": 1,
-  "_stix_export.py:158-184": 1,
-  "_stix_export.py:340-346": 1,
-  "_stix_export.py:356": 1,
-  "_stix_export.py:357": 1,
-  "_stix_export.py:62-67": 1,
-  "_store.py:431-433": 2,
-  "_tasks.py:174": 1,
-  "_tasks.py:461-467": 1,
-  "_types.py:252-269": 1,
-  "_warm.py:254-308": 1,
-  "api.py:96": 1,
-  "backend/data/eval/monthly/monthly-20261201-172112.md:34": 2,
-  "backend/ipdb/_eval/model.py:1-6": 1,
-  "backend/ipdb/_merge.py:317-343": 1,
-  "backend/ipdb/_ops_store.py:120-151": 1,
-  "backend/ipdb/_sources/honyport.py:116": 1,
-  "backend/ipdb/_sources/infra_services.py:88-94": 1,
-  "backend/ipdb/_sources/scanner_ranges.py:129": 1,
-  "backend/ipdb/_sources/scanner_ranges.py:150-161": 1,
-  "backend/ipdb/_sources/stopforumspam.py:83-106": 1,
-  "backend/ipdb/_strkeys.py:244-275": 1,
-  "backend/main.py:227-228": 2,
-  "backend/tests/core/test_db_loaded.py:5": 1,
-  "backend/tests/core/test_main_routes.py:20": 1,
-  "backend/tests/core/test_main_routes.py:63": 1,
-  "backend/tests/core/test_metadata_derivation.py:6": 1,
-  "backend/tests/core/test_rebuild_subprocess.py:31": 1,
-  "backend/tests/source_infra/test_registry_roster.py:44": 1,
-  "binary.py:210-227": 1,
-  "browser.py:54": 1,
-  "cloud_ranges.py:367": 1,
-  "cn_isp.py:17": 1,
-  "cn_isp.py:99-100": 4,
-  "conftest.py:15-21": 1,
-  "consensus_share.py:658": 1,
-  "cps_collected_iocs.py:29": 1,
-  "custom_json.py:73-76": 1,
-  "dsem.py:71-72": 2,
-  "dsem.py:98": 3,
-  "events.py:80-83": 1,
-  "f3csystems.py:53": 1,
-  "feishu.py:85": 2,
-  "infra_services.py:57": 1,
-  "lmdb/cffi.py:757-762": 1,
-  "main.py:142-226": 1,
-  "main.py:645-652": 1,
-  "malicious_ip.py:44": 1,
-  "mirage_feed.py:31": 1,
-  "netapi.py:40": 1,
-  "netapi_domains.py:33": 1,
-  "scripts/audit_same_start.py:137": 1,
-  "suite.py:277": 1,
-  "temporal.py:88-91": 1,
-  "test_main_routes.py:20": 1,
-  "test_main_routes.py:21-31": 1,
-  "test_main_routes.py:63-66": 1,
-  "test_main_routes.py:633-644": 1,
-  "test_metadata_derivation.py:113": 1,
-  "test_rebuild_subprocess.py:31": 1,
-  "tests/core/test_eval_cli_json.py:59": 1,
-  "tests/core/test_startup.py:75": 1,
-  "tests/source_infra/test_reader_pair.py:146-149": 1,
-  "threatfox.py:94": 1,
-  "verdict.py:2-10": 1,
-  "verdict.py:4": 1,
-  "verdict.py:71-75": 2
- }
+ "files": {
+  "backend/ipdb/_alert_channels.py": {
+   "custom_json.py:73-76": 1
+  },
+  "backend/ipdb/_alerts.py": {
+   ":78": 1,
+   ":90": 1
+  },
+  "backend/ipdb/_batch_pool.py": {
+   ":1": 1,
+   ":89-90": 1,
+   "_sources/_lmdb.py:260": 1,
+   "main.py:645-652": 1
+  },
+  "backend/ipdb/_coldstart.py": {
+   "main.py:142-226": 1
+  },
+  "backend/ipdb/_curated_infra.py": {
+   ":10": 1,
+   "_source_base.py:27": 1
+  },
+  "backend/ipdb/_dns_obs.py": {
+   "_warm.py:254-308": 1
+  },
+  "backend/ipdb/_eval/audit.py": {
+   "consensus_share.py:658": 1
+  },
+  "backend/ipdb/_eval/consensus_share.py": {
+   ":20": 1,
+   "backend/ipdb/_eval/model.py:1-6": 1,
+   "dsem.py:71-72": 2,
+   "dsem.py:98": 3,
+   "events.py:80-83": 1,
+   "suite.py:277": 1,
+   "temporal.py:88-91": 1
+  },
+  "backend/ipdb/_eval/corpus.py": {
+   ":8192": 1
+  },
+  "backend/ipdb/_eval/exclusive.py": {
+   ":300": 1
+  },
+  "backend/ipdb/_eval/incident_replay.py": {
+   ":0": 1
+  },
+  "backend/ipdb/_eval/keyed_evidence.py": {
+   ":564/:571": 1,
+   "_revindex.py:204": 1,
+   "api.py:96": 1
+  },
+  "backend/ipdb/_eval/keyset_full.py": {
+   "_eval/pairwise.py:11": 1
+  },
+  "backend/ipdb/_eval/monthly.py": {
+   "2026-12-threat-intel-quality-next-stage-design.md:136": 1,
+   "_registry.py:1288": 1
+  },
+  "backend/ipdb/_hashretention/_index.py": {
+   "backend/ipdb/_ops_store.py:120-151": 1
+  },
+  "backend/ipdb/_hashretention/_layout.py": {
+   ":1": 1
+  },
+  "backend/ipdb/_hashretention/_query.py": {
+   "_hook.py:169-171": 1
+  },
+  "backend/ipdb/_hashretention/_store.py": {
+   "backend/ipdb/_strkeys.py:244-275": 1,
+   "lmdb/cffi.py:757-762": 1
+  },
+  "backend/ipdb/_lark.py": {
+   ":0": 2
+  },
+  "backend/ipdb/_logodds.py": {
+   "_classification.py:46": 1,
+   "backend/data/eval/monthly/monthly-20261201-172112.md:34": 2
+  },
+  "backend/ipdb/_merge.py": {
+   "test_metadata_derivation.py:113": 1
+  },
+  "backend/ipdb/_ops_autoclose.py": {
+   "ops/pipeline-core/pipeline/steps.mjs:262-270": 1,
+   "ops/pipeline-core/pipeline/steps.mjs:310": 1
+  },
+  "backend/ipdb/_ops_items.py": {
+   "ops-items.mjs:42": 1
+  },
+  "backend/ipdb/_ops_notify.py": {
+   "steps.mjs:262-270": 1
+  },
+  "backend/ipdb/_ops_read.py": {
+   "abort-round.mjs:48": 1,
+   "budget.mjs:103-104": 1,
+   "round-report.mjs:41": 1,
+   "round-report.mjs:475": 1,
+   "run-add.mjs:82": 1,
+   "run-discover.mjs:75": 1,
+   "run-health.mjs:33": 1
+  },
+  "backend/ipdb/_ops_rounds.py": {
+   ":16": 1,
+   "add-round.mjs:73": 1,
+   "discover-round.mjs:60": 1,
+   "earendil-works/pi-durable/dist/types.d.ts:612-617": 1,
+   "ops/agent-v2/tasks/health-round.mjs:570": 1,
+   "run-health.mjs:9": 1,
+   "scheduler.js:10": 1,
+   "scheduler.js:184-187": 1
+  },
+  "backend/ipdb/_ratelimit.py": {
+   ":6": 1
+  },
+  "backend/ipdb/_rebuild_child.py": {
+   ":964": 1
+  },
+  "backend/ipdb/_registry.py": {
+   ":5": 1,
+   "_eval/__main__.py:363": 1,
+   "_merge.py:300-310": 1
+  },
+  "backend/ipdb/_revindex.py": {
+   ":1": 1,
+   "_merge.py:287": 1
+  },
+  "backend/ipdb/_scan.py": {
+   "_merge.py:300-310": 1
+  },
+  "backend/ipdb/_sources/_base.py": {
+   "_lmdb.py:667": 1,
+   "_tasks.py:174": 1,
+   "_tasks.py:461-467": 1
+  },
+  "backend/ipdb/_sources/_lmdb.py": {
+   ":1": 1,
+   ":11": 1,
+   ":2": 1,
+   "_base.py:360-368": 2,
+   "_merge.py:300-310": 3
+  },
+  "backend/ipdb/_sources/maltrail_mass_scanner.py": {
+   "_alerts.py:358-361": 1
+  },
+  "backend/ipdb/_sources/nerd_medconf.py": {
+   ":2026-05": 1
+  },
+  "backend/ipdb/_sources/netapi.py": {
+   ":30": 1
+  },
+  "backend/ipdb/_sources/netlas_free_iocs.py": {
+   "_eval/__main__.py:454-456": 2
+  },
+  "backend/ipdb/_sources/otx.py": {
+   ":1": 1
+  },
+  "backend/ipdb/_sources/protonvpn.py": {
+   ":2": 1
+  },
+  "backend/ipdb/_sources/ransomware_live.py": {
+   "threatfox.py:94": 1
+  },
+  "backend/ipdb/_sources/rir_abuse.py": {
+   "cn_isp.py:99-100": 1
+  },
+  "backend/ipdb/_sources/rir_delegated.py": {
+   "cn_isp.py:99-100": 1
+  },
+  "backend/ipdb/_sources/scanner_ranges.py": {
+   "_api_models.py:56": 1,
+   "_merge.py:306-331": 1,
+   "f3csystems.py:53": 1
+  },
+  "backend/ipdb/_sources/threatbook_aiagent.py": {
+   ":1": 1,
+   ":150": 1,
+   ":354-365": 1,
+   ":9999-99": 1,
+   "backend/ipdb/_merge.py:317-343": 1
+  },
+  "backend/ipdb/_sources/threatfox.py": {
+   ":4": 1
+  },
+  "backend/ipdb/_sources/voipbl.py": {
+   "_download.py:124-137": 1
+  },
+  "backend/ipdb/_sources/vps_providers.py": {
+   "infra_services.py:57": 1
+  },
+  "backend/ipdb/_stix_build.py": {
+   "_registry.py:1209-1220": 1,
+   "_stix_export.py:115": 1,
+   "_stix_export.py:122-153": 1,
+   "_stix_export.py:158-184": 1,
+   "_stix_export.py:340-346": 1,
+   "_stix_export.py:357": 1,
+   "_stix_export.py:62-67": 1
+  },
+  "backend/ipdb/_stix_model.py": {
+   "_stix_export.py:356": 1,
+   "_types.py:252-269": 1
+  },
+  "backend/ipdb/_strkeys.py": {
+   "tests/source_infra/test_reader_pair.py:146-149": 1
+  },
+  "backend/ipdb/_tasks.py": {
+   "cloud_ranges.py:367": 1,
+   "frontend/src/tasks/progress.ts:33": 1
+  },
+  "backend/ipdb/_warm.py": {
+   ":1": 1
+  },
+  "backend/tests/README.md": {
+   ":106-:109": 1,
+   ":69": 1,
+   "backend/tests/core/test_main_routes.py:20": 1,
+   "backend/tests/core/test_main_routes.py:63": 1,
+   "backend/tests/core/test_rebuild_subprocess.py:31": 1,
+   "test_main_routes.py:20": 1,
+   "test_main_routes.py:21-31": 1,
+   "test_main_routes.py:63-66": 1,
+   "test_main_routes.py:633-644": 1,
+   "test_rebuild_subprocess.py:31": 1,
+   "tests/core/test_eval_cli_json.py:59": 1,
+   "tests/core/test_startup.py:75": 1
+  },
+  "deploy/ops-cron.md": {
+   ":0": 1,
+   ":504": 1,
+   "_lmdb.py:466": 1,
+   "backend/ipdb/_sources/infra_services.py:88-94": 1,
+   "backend/ipdb/_sources/stopforumspam.py:83-106": 1
+  },
+  "doc/CHANGELOG.md": {
+   ":0": 1,
+   ":1": 3,
+   ":10": 2,
+   ":105-108": 2,
+   ":106-:109": 2,
+   ":108": 2,
+   ":11": 2,
+   ":12-08": 1,
+   ":130": 2,
+   ":1345": 1,
+   ":142": 2,
+   ":143-150": 1,
+   ":15": 1,
+   ":2026-10": 2,
+   ":2026-11": 1,
+   ":264-273": 1,
+   ":285": 2,
+   ":5": 2,
+   ":56": 1,
+   ":60-465": 2,
+   ":63": 2,
+   ":708": 1,
+   ":9": 1,
+   "AdminPage.test.tsx:39": 2,
+   "CONTEXT.md:114": 2,
+   "DESIGN.md:74": 4,
+   "OpsCockpit.tsx:287": 2,
+   "README.zh-CN.md:248": 2,
+   "SKILL.md:344": 2,
+   "VersionBanner.tsx:52": 2,
+   "_base.py:360-368": 2,
+   "_merge.py:306-331": 2,
+   "backend/main.py:227-228": 2,
+   "cn_isp.py:99-100": 2,
+   "feishu.py:85": 2,
+   "ops-items.mjs:42": 2,
+   "verdict.py:71-75": 2
+  },
+  "doc/GLOSSARY.md": {
+   ":10": 1,
+   ":119": 1,
+   ":150": 1,
+   ":161": 1,
+   ":325": 1,
+   "_eval/__main__.py:117": 1,
+   "_eval/corpus.py:23": 1,
+   "_lmdb.py:337": 1,
+   "_lmdb.py:372": 1,
+   "_logodds.py:27": 1,
+   "_merge.py:65": 1,
+   "_registry.py:632": 1,
+   "backend/ipdb/_sources/scanner_ranges.py:129": 1,
+   "backend/ipdb/_sources/scanner_ranges.py:150-161": 1,
+   "cps_collected_iocs.py:29": 1,
+   "malicious_ip.py:44": 1,
+   "mirage_feed.py:31": 1,
+   "netapi.py:40": 1,
+   "netapi_domains.py:33": 1,
+   "tasks/discover-round.mjs:16-24": 1,
+   "verdict.py:2-10": 1,
+   "verdict.py:4": 1
+  },
+  "doc/MANUAL.md": {
+   ":0": 8,
+   ":1": 4,
+   ":100": 1,
+   ":2": 4,
+   ":42": 1
+  },
+  "doc/MANUAL.zh-CN.md": {
+   ":0": 8,
+   ":1": 4,
+   ":100": 1,
+   ":2": 4,
+   ":42": 1
+  },
+  "doc/NEEDS.md": {
+   "cn_isp.py:17": 1
+  },
+  "frontend/src/__tests__/api.closeRecovered.test.ts": {
+   "backend/main.py:2845": 1
+  },
+  "frontend/src/__tests__/api.reverse.test.ts": {
+   "backend/main.py:1303": 1
+  },
+  "frontend/src/__tests__/focus_vocabulary.test.ts": {
+   "input-group.tsx:17": 1
+  },
+  "frontend/src/__tests__/ops_vocab.test.ts": {
+   "add-round.mjs:632": 1
+  },
+  "frontend/src/admin/useAdminRoute.ts": {
+   "backend/ipdb/_ops_config.py:66": 1
+  },
+  "frontend/src/api.ts": {
+   "backend/ipdb/_api_models.py:170-183": 1,
+   "backend/ipdb/_api_models.py:266-301": 1,
+   "main.py:1457-1459": 1
+  },
+  "frontend/src/components/ClassificationBlock.tsx": {
+   "ResultTable.tsx:560-564": 1
+  },
+  "frontend/src/components/ExportCsv.test.ts": {
+   "brief-design.md:28": 1
+  },
+  "frontend/src/components/OpsReportView.tsx": {
+   "OpsPackagesSection.tsx:41-42": 1
+  },
+  "frontend/src/components/ResultKindTabs.tsx": {
+   "frontend/src/LookupView.tsx:285-330": 1
+  },
+  "frontend/src/components/ResultTable.tsx": {
+   ":108": 1,
+   ":703": 1,
+   "LookupView.tsx:334": 1,
+   "frontend/src/LookupView.tsx:285-330": 1
+  },
+  "frontend/src/components/ReverseLookupSection.tsx": {
+   "backend/ipdb/_ratelimit.py:40": 1,
+   "backend/main.py:1379": 1,
+   "data-table.tsx:845-855": 1
+  },
+  "frontend/src/components/SourceDetailRow.tsx": {
+   ":150": 1
+  },
+  "frontend/src/components/__tests__/ResultKindTabs.test.tsx": {
+   "LookupView.tsx:285-330": 1
+  },
+  "frontend/src/components/__tests__/SourceDetailRow.test.tsx": {
+   ":29": 1
+  },
+  "frontend/src/components/__tests__/reverseLookup.test.ts": {
+   "backend/main.py:1261": 1
+  },
+  "frontend/src/components/algorithmMarkers.ts": {
+   "backend/ipdb/_types.py:43": 1
+  },
+  "frontend/src/components/csvExport.ts": {
+   "brief-design.md:28": 1
+  },
+  "frontend/src/components/lookupKeyCache.ts": {
+   "backend/ipdb/_ratelimit.py:69-70": 1
+  },
+  "frontend/src/components/resultKinds.ts": {
+   "api.ts:78-79": 1,
+   "frontend/src/LookupView.tsx:285-330": 1
+  },
+  "frontend/src/components/reverseLookup.ts": {
+   "backend/ipdb/_revindex.py:41": 1,
+   "backend/main.py:1261": 1
+  },
+  "frontend/src/components/ui/button.tsx": {
+   ":24": 1
+  },
+  "frontend/src/pages/OpsPage.tsx": {
+   ":246": 1
+  },
+  "frontend/src/pages/OpsPendingSection.tsx": {
+   "_ops_items.py:443": 1,
+   "_ops_review.py:314": 1
+  },
+  "frontend/src/pages/SettingsModels.tsx": {
+   ":292-294": 1
+  },
+  "frontend/src/pages/__tests__/OpsPackagesSection.test.tsx": {
+   ":1": 1
+  },
+  "frontend/src/pages/__tests__/OpsPage.test.tsx": {
+   ":11-22": 1,
+   "OpsLedgerTable.tsx:385": 1
+  },
+  "frontend/src/pages/__tests__/OpsPendingSection.test.tsx": {
+   "OpsPage.test.tsx:700": 1,
+   "_ops_items.py:443": 1,
+   "api.ts:30": 1
+  },
+  "frontend/src/pages/__tests__/SettingsModels.test.tsx": {
+   "SettingsProviderRow.tsx:63-64": 1
+  },
+  "frontend/src/pages/__tests__/notifyFormSchema.test.ts": {
+   ":465": 1
+  },
+  "frontend/src/pages/modelOptions.ts": {
+   ":150-178": 1
+  },
+  "frontend/src/pages/notifyFormSchema.ts": {
+   "custom_json.py:450-456": 1,
+   "email/base.py:186-192": 1,
+   "email/smtp.py:60-64": 1,
+   "feishu.py:85": 1
+  },
+  "frontend/src/pages/opsLedgerView.ts": {
+   "_ops_read.py:258": 1
+  },
+  "frontend/src/pages/opsTable.ts": {
+   "_ops_items.py:223": 1,
+   "_ops_items.py:443": 1
+  },
+  "frontend/src/pages/useAgentConfig.ts": {
+   ":62-107": 1
+  },
+  "frontend/src/tasks/__tests__/taskEvents.test.ts": {
+   "TaskProvider.tsx:58-87": 1
+  },
+  "frontend/src/tasks/taskEvents.ts": {
+   "backend/tests/test_ops_rounds.py:949": 1
+  },
+  "ops/agent-v2/abort-round.mjs": {
+   "scheduler.js:190-198": 1,
+   "scheduler.js:252": 1
+  },
+  "ops/agent-v2/add-lift.mjs": {
+   "gen-universe.mjs:189": 1
+  },
+  "ops/agent-v2/bench/leak-check.mjs": {
+   "tasks/discover-round.mjs:61": 1
+  },
+  "ops/agent-v2/db-lock.mjs": {
+   "scheduler.js:10": 1,
+   "scheduler.js:184-187": 1,
+   "scheduler.js:190-198": 1,
+   "storage.js:10": 1,
+   "storage.js:588-592": 1,
+   "transaction.js:730-742": 1,
+   "types.d.ts:617": 2
+  },
+  "ops/agent-v2/db-path.mjs": {
+   "earendil-works/chord/dist/sqlite/node.js:159-161": 1
+  },
+  "ops/agent-v2/entry.mjs": {
+   "add-round.mjs:64": 1,
+   "discover-round.mjs:56": 1,
+   "pipeline.mjs:547": 1,
+   "scheduler.js:1394-1400": 1,
+   "scheduler.js:193-198": 1,
+   "tests/add-liveness.test.mjs:25": 1
+  },
+  "ops/agent-v2/faux-face.mjs": {
+   "faux.mjs:137": 1,
+   "faux.mjs:59-62": 1,
+   "faux.mjs:69-79": 1,
+   "faux.mjs:76-79": 2,
+   "faux.mjs:91": 2
+  },
+  "ops/agent-v2/lock-proxy.mjs": {
+   "abort-round.mjs:68": 1
+  },
+  "ops/agent-v2/refreeze.mjs": {
+   "add-lift.mjs:554": 1
+  },
+  "ops/agent-v2/round-id.mjs": {
+   "abort-round.mjs:45": 1,
+   "backend/ipdb/_ops_rounds.py:145": 1,
+   "run-discover.mjs:75": 1,
+   "run-health.mjs:33": 1
+  },
+  "ops/agent-v2/run-discover.mjs": {
+   ":547": 1
+  },
+  "ops/agent-v2/run-health.mjs": {
+   ":0": 1,
+   "pipeline.mjs:547": 1
+  },
+  "ops/agent-v2/tasks/add-round.mjs": {
+   "harness.js:292-296": 1,
+   "model-round.mjs:49": 1,
+   "types.d.ts:599": 1
+  },
+  "ops/agent-v2/tasks/budget-guard.mjs": {
+   "budget.mjs:23": 1
+  },
+  "ops/agent-v2/tasks/discover-round.mjs": {
+   "budget.mjs:34": 1,
+   "harness.js:292-296": 1,
+   "model-round.mjs:49": 1,
+   "pipeline.mjs:397-399": 1,
+   "types.d.ts:599": 1
+  },
+  "ops/agent-v2/tasks/gate-fail-ledger.mjs": {
+   "gates.mjs:457": 1,
+   "tools.mjs:15": 1
+  },
+  "ops/agent-v2/tasks/health-round.mjs": {
+   ":396": 1,
+   "harness.js:292-296": 1,
+   "types.d.ts:510": 1,
+   "types.d.ts:599": 1
+  },
+  "ops/agent-v2/tasks/model-errors.mjs": {
+   "earendil-works/pi-ai/dist/utils/error-body.js:111": 1
+  },
+  "ops/agent-v2/tasks/model-round.mjs": {
+   ":236": 1,
+   "budget.mjs:34": 2,
+   "faux.mjs:87-94": 1,
+   "pi-durable/dist/types.d.ts:568": 1,
+   "types.d.ts:289": 1
+  },
+  "ops/agent-v2/tasks/round-state.mjs": {
+   "docs/reports/2026-11-23-sdd-archive/reviews/review-430-worker-output.md:48": 1,
+   "scheduler.js:1745-1747": 1,
+   "transaction.js:267-269": 1
+  },
+  "ops/agent-v2/tests/.e2e-env.mjs": {
+   "ops/pipeline-core/tools/shared.mjs:43": 1
+  },
+  "ops/agent-v2/tests/add-lift.test.mjs": {
+   ":2026-11": 1
+  },
+  "ops/agent-v2/tests/db-lock.test.mjs": {
+   "storage.js:10": 1,
+   "submissions.js:150-157": 1,
+   "transaction.js:730-742": 2
+  },
+  "ops/agent-v2/tests/discover-round.test.mjs": {
+   ":384": 2
+  },
+  "ops/agent-v2/tests/discovery-host-units.test.mjs": {
+   "dist/index.js:11804-11808": 1
+  },
+  "ops/agent-v2/tests/finding-exit.test.mjs": {
+   "steps.mjs:17": 1
+  },
+  "ops/agent-v2/tests/gate-contract.test.mjs": {
+   "artifacts.mjs:63": 1,
+   "gates.mjs:34": 1
+  },
+  "ops/agent-v2/tests/gate-fail-ledger.test.mjs": {
+   "gates.mjs:457": 1
+  },
+  "ops/agent-v2/tests/health-e2e.test.mjs": {
+   ":134": 1,
+   ":2": 2,
+   ":620": 1,
+   "budget.mjs:34": 1
+  },
+  "ops/agent-v2/tests/helpers/seed-world.mjs": {
+   ":2": 1,
+   ":44/:102": 1
+  },
+  "ops/agent-v2/tests/jsonl-single-source.test.mjs": {
+   "gates.mjs:25-27": 1
+  },
+  "ops/agent-v2/tests/lib-sh.test.mjs": {
+   "add-round.mjs:1018": 1,
+   "steps.mjs:349": 1
+  },
+  "ops/agent-v2/tests/lift-refreeze-sync.test.mjs": {
+   "add-lift.test.mjs:23-25": 1
+  },
+  "ops/agent-v2/tests/model-errors.test.mjs": {
+   ":1308": 1
+  },
+  "ops/agent-v2/tests/queue-lock.test.mjs": {
+   "round-ctx.mjs:14": 1
+  },
+  "ops/agent-v2/tests/round-id-after-lock.test.mjs": {
+   "_ops_rounds.py:145": 1
+  },
+  "ops/agent-v2/tests/rounds.test.mjs": {
+   "faux.mjs:87-94": 1
+  },
+  "ops/agent-v2/tests/spawn-contract.test.mjs": {
+   ":108": 1,
+   ":347": 1,
+   ":531": 1,
+   "enqueue-issues.mjs:108": 1,
+   "enqueue-issues.mjs:531": 1,
+   "models.mjs:184": 1,
+   "models.mjs:194": 1
+  },
+  "ops/agent-v2/tests/steps-units.test.mjs": {
+   "enqueue-issues.mjs:301": 1,
+   "selftest-pipeline.mjs:68": 1,
+   "steps.mjs:182": 1,
+   "steps.mjs:293": 1,
+   "steps.mjs:921": 1
+  },
+  "ops/agent-v2/tools/discovery-tools.mjs": {
+   ":504-508": 1,
+   ":523": 1
+  },
+  "ops/agent-v2/tools/enqueue-issues.mjs": {
+   "add-lift.mjs:295": 1,
+   "tasks/add-round.mjs:148": 1
+  },
+  "ops/pipeline-core/pipeline/definitions.mjs": {
+   "pipeline.mjs:22-135": 1
+  },
+  "ops/pipeline-core/pipeline/discovery-host.mjs": {
+   "tools.mjs:31": 1
+  },
+  "ops/pipeline-core/pipeline/ops-items.mjs": {
+   ":10": 1
+  },
+  "ops/pipeline-core/spawn-contract.mjs": {
+   "agent.mjs:51-128": 1,
+   "tools.mjs:36": 1
+  },
+  "ops/pipeline-core/tools/discovery.mjs": {
+   ":200": 1
+  },
+  "ops/pipeline-core/tools/envelope.mjs": {
+   ":402": 1,
+   "dist/index.js:11804-11808": 1
+  },
+  "ops/pipeline-core/tools/queue-lock.mjs": {
+   "tests/queue-lock.test.mjs:19": 1,
+   "tools.mjs:33": 1
+  },
+  "ops/pipeline-core/tools/shared.mjs": {
+   "tools.mjs:36": 1
+  },
+  "scripts/_browser.py": {
+   "binary.py:210-227": 1,
+   "server/chromium/chromium.js:284-287": 1
+  },
+  "scripts/audit_same_start.py": {
+   ":253-264": 1
+  },
+  "scripts/backup_rehearsal.py": {
+   "_index.py:29-30": 1,
+   "_index.py:94-96": 1,
+   "_sources/_lmdb.py:466": 1,
+   "_sources/_lmdb.py:830": 1,
+   "_sources/infra_services.py:88-94": 1,
+   "_sources/stopforumspam.py:83-106": 1,
+   "_store.py:431-433": 1,
+   "conftest.py:15-21": 1,
+   "scripts/audit_same_start.py:137": 1
+  },
+  "scripts/check_changelog_structure.py": {
+   "check_source_counts.py:66": 1
+  },
+  "scripts/check_copy_sync.py": {
+   "OpsPendingSection.test.tsx:174-175": 1,
+   "review-report-1249.md:29": 1
+  },
+  "scripts/check_patch_baseline.py": {
+   "backend/tests/core/test_db_loaded.py:5": 1,
+   "backend/tests/core/test_metadata_derivation.py:6": 1,
+   "backend/tests/source_infra/test_registry_roster.py:44": 1
+  },
+  "scripts/check_source_counts.py": {
+   ":142": 2,
+   "backend/ipdb/_sources/honyport.py:116": 1
+  },
+  "scripts/contrast_scan.py": {
+   ":1440": 1,
+   ":4": 2,
+   ":768": 1,
+   "_related.py:243-250": 1
+  },
+  "scripts/dismiss-stale-items.py": {
+   ":10": 1
+  },
+  "scripts/epoch_diff.py": {
+   "_sources/blocklist_netua.py:119": 1,
+   "_sources/stopforumspam.py:49": 1
+  },
+  "scripts/fusion_replay_gate.py": {
+   ":4": 1
+  },
+  "scripts/lookup_tags_screenshot.py": {
+   ":66": 1
+  },
+  "scripts/ops_screenshot_common.py": {
+   "api.ts:1279": 1
+  },
+  "scripts/ops_settings_screenshot.py": {
+   "browser.py:54": 1
+  },
+  "scripts/test_backup_rehearsal.py": {
+   ":1": 1,
+   "_store.py:431-433": 1
+  },
+  "scripts/test_browser_shim.py": {
+   "chromium.js:284-287": 1
+  }
+ },
+ "scope": 2
 }
