@@ -562,3 +562,47 @@ def test_stream_pool_wait_fallback_with_unsubmitted_tail_idx_complete(monkeypatc
     assert sorted(r["idx"] for r in rows) == list(range(2800))
     assert events[-1]["type"] == "done"
     assert "error" not in events[-1]
+    # #1319(P2-③ 第二刀):崩池退路从已发计数接着算进度,全程 progress
+    # 的 done 值单调不降(旧提交期退路的「进度归零从头重流」不得回归)。
+    progress_done = [e["done"] for e in events if e["type"] == "progress"]
+    assert progress_done == sorted(progress_done)
+
+
+def test_stream_pool_submit_break_after_emitted_chunks_cur_batch_complete(monkeypatch):
+    """#1319(P2-③ 第一刀):发了几片(窗口满 12 片、行已全部 yield)之后
+    才崩在 submit 上——窗口补交第 13 片时假池抛 BrokenProcessPool。此刻
+    cur_batch 已从迭代器取出、尚未入窗,退路必须把它也补查,3000 行
+    (15 片)idx 0..2999 不重不漏、done 无 error;拿掉 cur_batch 修复
+    (退路不再补 _un_emitted 的 cur_batch)本用例红:缺第 13 片的
+    200 行。"""
+    from ipdb._cidr import expand_inputs
+
+    ips = ["203.0.113.%d" % (i % 256) for i in range(3000)]  # 15 片 > 窗口 12
+
+    class _BreakOnRefill:
+        """前 STREAM_WINDOW 次 submit 立即成片(等待期第一轮全部发完),
+        第 STREAM_WINDOW+1 次(窗口补交)抛 BrokenProcessPool。"""
+        def __init__(self):
+            self.count = 0
+        def submit(self, fn, *a, **kw):
+            self.count += 1
+            if self.count > bp.STREAM_WINDOW:
+                raise BrokenProcessPool("simulated submit break after refill")
+            fut = Future()
+            fut.set_result(fn(*a, **kw))
+            return fut
+
+    monkeypatch.setattr(bp, "get_pool", lambda: _BreakOnRefill())
+
+    async def _run():
+        return [json.loads(e) async for e in
+                stream_mod._stream_lookup(expand_inputs(ips), None)]
+    events = asyncio.run(_run())
+    rows = [e for e in events if e["type"] == "row"]
+    assert len(rows) == 3000
+    assert sorted(r["idx"] for r in rows) == list(range(3000))
+    assert events[-1]["type"] == "done"
+    assert "error" not in events[-1]
+    # 崩在 submit 上也走同一退路,进度同样不许回跳。
+    progress_done = [e["done"] for e in events if e["type"] == "progress"]
+    assert progress_done == sorted(progress_done)
