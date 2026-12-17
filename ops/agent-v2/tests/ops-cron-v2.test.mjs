@@ -33,6 +33,13 @@ function sandbox() {
 printf '%s\\n' "$*" >> "\${MOCK_DOCKER_LOG:?}"
 echo x >> "\${MOCK_DOCKER_CALLS:?}"
 if [ -n "\${MOCK_DOCKER_RC:-}" ]; then exit "$MOCK_DOCKER_RC"; fi
+# #994 起 wrapper 多一次 exec 跑容器内 PSL 更新检查(需外网);替身罐装输出,
+# MOCK_PSL_RC 罐装失败退出码。argv 形:exec <container> sh -c <script> → $5=script(shift 2 后余 sh -c script)
+case "$5" in
+  *psl_update_check*)
+    printf '%s\\n' "old version: 2026-12-07_19-49-44_UTC" "new version: 2026-12-16_07-47-58_UTC" "ICANN: 6953 -> 6953 (delta +0)" "PRIVATE: 3615 -> 3650 (delta +35)"
+    exit "\${MOCK_PSL_RC:-0}" ;;
+esac
 [ "$1" = "exec" ] || exit 64
 shift 2
 exec "$@"
@@ -102,8 +109,24 @@ test("凭证预检跳过(旧 ops-cron 409 判例直跑形):auth.json 缺位 → 
     assert.match(r.out, /生产 auth\.json 未物化,本轮跳过,下窗自愈/);
     assert.ok(!fs.existsSync(r.nodeEnvFile), "跳过=不到 node 面");
     // #1187 起 docker 恰两次:先 logs --since 24h 计数流内 internal 事件,再 exec 轮
-    assert.equal(r.dockerCalls().length, 2, "docker 恰两次(logs 计数 + exec 轮,#1187)");
+    // #1187 起 docker 恰两次;#994 起恰三次:logs 计数 + exec PSL 检查 + exec 轮
+    assert.equal(r.dockerCalls().length, 3, "docker 恰三次(logs 计数 + exec PSL 检查 + exec 轮,#994)");
     assert.match(r.out, /近 24h 流内 internal 事件 0 条/);
+    // #994 PSL 检查步骤:输出进轮日志,失败只报不拦轮
+    assert.match(r.out, /PSL 更新检查\(#994 只报\)/);
+    assert.match(r.out, /new version: 2026-12-16_07-47-58_UTC/);
+  } finally { fs.rmSync(sb.tmp, { recursive: true, force: true }); }
+});
+
+test("PSL 更新检查失败只报不拦轮(#994):检查 exec 非零 → 打说明行,轮照常启动、退出码不变", () => {
+  const sb = sandbox();
+  try {
+    const w = seededWorld(sb);
+    const r = sb.run({ ...w.env, MOCK_PSL_RC: "1" });
+    assert.equal(r.rc, 0, r.out);
+    assert.match(r.out, /PSL 更新检查失败\(网络\/解析面\),只报不拦轮/);
+    assert.match(r.out, /触发 v2 生产健康轮/);
+    assert.ok(fs.existsSync(r.nodeEnvFile), "检查失败不拦轮,node 面照常");
   } finally { fs.rmSync(sb.tmp, { recursive: true, force: true }); }
 });
 
