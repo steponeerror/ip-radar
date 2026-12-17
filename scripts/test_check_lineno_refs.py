@@ -1,0 +1,119 @@
+"""test_check_lineno_refs.py — 行号引用门单测(#correct 第三刀)。
+
+覆盖三面:新增坏引用红(越界行/空行)、存量引用不红(基线内)、
+--update-baseline 重写基线。全程用 tmp_path 夹具,不碰真仓基线。
+"""
+from __future__ import annotations
+
+import importlib.util
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+_SCRIPT = Path(__file__).resolve().parent / "check_lineno_refs.py"
+_spec = importlib.util.spec_from_file_location("check_lineno_refs", _SCRIPT)
+mod = importlib.util.module_from_spec(_spec)
+sys.modules["check_lineno_refs"] = mod
+_spec.loader.exec_module(mod)
+
+
+@pytest.fixture()
+def gate(tmp_path, monkeypatch):
+    """把 REPO 指到临时目录,返回 (baseline_path, run) 助手。"""
+    repo = tmp_path / "repo"
+    (repo / "doc").mkdir(parents=True)
+    (repo / "backend" / "ipdb").mkdir(parents=True)
+    (repo / "backend" / "ipdb" / "_target.py").write_text(
+        "def real():\n    return 1\n\n\ndef other():\n    return 2\n", encoding="utf-8")
+    (repo / "scripts").mkdir()
+    script = repo / "scripts" / "check_lineno_refs.py"
+    script.write_text(_SCRIPT.read_text(encoding="utf-8"), encoding="utf-8")
+    monkeypatch.setattr(mod, "REPO", repo)
+    monkeypatch.setattr(mod, "BASELINE", repo / "scripts" / "baseline.json")
+    baseline = mod.BASELINE
+
+    def run(*args):
+        return mod.main(list(args))
+
+    return baseline, run
+
+
+def _write_doc(repo: Path, text: str) -> None:
+    (repo / "doc" / "GUIDE.md").write_text(text, encoding="utf-8")
+
+
+def test_new_bad_ref_out_of_range_is_red(gate):
+    baseline, run = gate
+    repo = mod.REPO
+    _write_doc(repo, "见 backend/ipdb/_target.py:99999 的说明。\n")
+    assert run("--update-baseline") == 0
+    # 再造一条基线外坏引用(不存在的行)
+    _write_doc(repo, "见 backend/ipdb/_target.py:99999 的说明。\n"
+                     "另见 backend/ipdb/_target.py:99998。\n")
+    assert run() == 1
+
+
+def test_new_ref_to_blank_line_is_red(gate):
+    baseline, run = gate
+    repo = mod.REPO
+    (repo / "backend" / "ipdb" / "_target.py").write_text(
+        "def real():\n    return 1\n\n\ndef other():\n    return 2\n", encoding="utf-8")
+    _write_doc(repo, "见 backend/ipdb/_target.py:3(空行)。\n")
+    assert run("--update-baseline") == 0
+    _write_doc(repo, "见 backend/ipdb/_target.py:3(空行)。\n"
+                     "另见 backend/ipdb/_target.py:4。\n")
+    assert run() == 1
+
+
+def test_existing_refs_stay_green(gate):
+    baseline, run = gate
+    repo = mod.REPO
+    _write_doc(repo, "存量引用 backend/ipdb/_target.py:1 指向 def real。\n")
+    assert run("--update-baseline") == 0
+    # 同一批引用重复跑,基线内不红;引用条数减少(删一行)也不红
+    assert run() == 0
+    _write_doc(repo, "存量引用删掉一半,只剩 backend/ipdb/_target.py:1。\n")
+    assert run() == 0
+
+
+def test_baseline_update_picks_up_new_refs(gate):
+    baseline, run = gate
+    repo = mod.REPO
+    _write_doc(repo, "见 backend/ipdb/_target.py:1。\n")
+    run("--update-baseline")
+    first = json.loads(baseline.read_text(encoding="utf-8"))
+    assert "backend/ipdb/_target.py:1" in first["refs"]
+    _write_doc(repo, "见 backend/ipdb/_target.py:1。\n另见 backend/ipdb/_target.py:5。\n")
+    run("--update-baseline")
+    second = json.loads(baseline.read_text(encoding="utf-8"))
+    assert "backend/ipdb/_target.py:5" in second["refs"]
+
+
+def test_python_comment_ref_scanned_docstring_only(gate):
+    """py 文件里只有注释与 docstring 行算引用面;字符串字面量不扫(宁少算)。"""
+    baseline, run = gate
+    repo = mod.REPO
+    (repo / "backend" / "ipdb" / "_probe.py").write_text(
+        'def f():\n'
+        '    """见 _target.py:1 docstring 引用。"""\n'
+        '    msg = "见 _target.py:99999 字符串里,不扫"\n'
+        '    # 见 _target.py:1 注释引用\n'
+        '    return msg\n',
+        encoding="utf-8")
+    assert run("--update-baseline") == 0
+    saved = json.loads(mod.BASELINE.read_text(encoding="utf-8"))["refs"]
+    # docstring 与注释里的好引用进了基线;字符串里的坏引用没进
+    assert "_target.py:1" in saved
+    assert not any("99999" in r for r in saved)
+
+
+def test_missing_target_file_is_not_red(gate):
+    """目标文件验不了 → 宁少算,放过。"""
+    baseline, run = gate
+    repo = mod.REPO
+    _write_doc(repo, "见 gone/nowhere.py:3 的说明。\n")
+    assert run("--update-baseline") == 0
+    _write_doc(repo, "见 gone/nowhere.py:3 的说明。\n另见 gone/nowhere.py:4。\n")
+    assert run() == 0

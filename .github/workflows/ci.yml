@@ -325,6 +325,9 @@ jobs:
       - name: Source-count doc gate (ADR 0018)
         run: |
           python ../scripts/check_source_counts.py
+          # correct 技能第三刀:文档/注释行号引用门(类 4 层②窄门,只拦新增:
+          # 基线外引用若指向越界行/空行/注释行即红;行号存在但指错内容不归本门)
+          python ../scripts/check_lineno_refs.py
           python -m pytest ../scripts -q
       - name: Bit-identity smoke (R3-F2①) — bench_lookup snapshot/compare round-trip
         run: ../scripts/ci_bitidentity_smoke.sh
