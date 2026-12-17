@@ -24,8 +24,9 @@ fi
 
 echo "[post-merge] doc/CHANGELOG.md 带冲突标记,自动解..."
 cd "$repo_toplevel"
-if ! python3 scripts/resolve_changelog_conflict.py "$changelog"; then
-  rc=$?
+python3 scripts/resolve_changelog_conflict.py "$changelog"
+rc=$?
+if [ "$rc" -ne 0 ]; then
   echo "[post-merge] resolve_changelog_conflict.py 失败(退出码 $rc)——不自动提交。" >&2
   echo "手工处理指引:" >&2
   echo "  git checkout --conflict=merge doc/CHANGELOG.md   # 若文件已不是冲突态可跳过" >&2
