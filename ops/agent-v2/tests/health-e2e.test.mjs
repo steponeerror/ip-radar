@@ -470,7 +470,7 @@ function seedStaleMirror(w, roundId) { // 前次失败出口已写的镜像形(#
     updated_at: STALE_MIRROR_AT,
   }, null, 2) + "\n");
 }
-test("#430 崩溃恢复重入 CLOSE 成功出口:残留的失败 stages 被本次 checkpoint 刷新(done+CLOSE,stages 全相位;updated_at 保盘值)", async () => {
+test("#430 崩溃恢复重入 CLOSE 成功出口:残留的失败 stages 被本次 checkpoint 刷新(done+CLOSE,stages 全相位;#1310 起终态写落新钟)", async () => {
   const roundId = "2026-10-28-0106-health";
   const w = seedWorld({ roundId });
   seedStaleMirror(w, roundId);
@@ -492,7 +492,7 @@ test("#430 崩溃恢复重入 CLOSE 成功出口:残留的失败 stages 被本�
       assert.deepEqual(mirror.stages.map((x) => x.name),
         ["TRIAGE", "DISPATCH", "DEEP", "ITEMIZE", "SYNTH", "ANCHOR_SWEEP", "RETRO", "SAME_START_AUDIT", "CLOSE"],
         "#430:stages 以本次成功轮 checkpoint 为准(修前=盘上件为底,失败那刻的 [TRIAGE] 残留)");
-      assert.equal(mirror.updated_at, STALE_MIRROR_AT, "updated_at 保盘值:终态镜像写不读时钟(#408;读新时钟=重入重写破字节级幂等)");
+      assert.notEqual(mirror.updated_at, STALE_MIRROR_AT, "#1310:终态镜像写落钟(取代 #408 保盘值律;残留盘上钟是失败那刻的旧钟)");
     } finally { await harness.close(context); }
   } finally {
     await storage.close(context);

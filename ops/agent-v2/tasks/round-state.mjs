@@ -51,15 +51,22 @@ const readJson = (p) => { try { return JSON.parse(fs.readFileSync(p, "utf8")); }
 // - errorCode(#445)非空才加 error_code 键:框架判 faulted 出口专用,值恒 "faulted"
 //   (框架自己的词=pi-durable TaskOutcome.status,不造新错误码);其余出口不加键,
 //   字段集稳定律对既有出口不变(票面验收「错误码是 faulted」的落点)。
+// - extra(#1309)非空才 Object.assign:门败候选清单指针等新字段(sanctioned 增键,
+//   票面裁定;不传=既有出口字段集零变化)。
+// - updated_at(#1310)写终态时刷新为写入时刻:#1310 实测 56 秒轮从 state.json 量成
+//   1 秒(修前 updated_at 保盘值=建轮/镜像钟,终态不落钟)。取代 #408 的「updated_at
+//   保盘值」幂等律(所有者 2026-12-18 裁;重入 CLOSE 重写时 updated_at 随钟动,
+//   其余字段仍幂等)。
 // - 原子写(tmp+rename,round-report.mjs 判例同形);返回布尔,不掷错(见头注)。
-export function writeTerminalRoundState(ctx, { status, stage = null, stages = null, errorCode = null }) {
+export function writeTerminalRoundState(ctx, { status, stage = null, stages = null, errorCode = null, extra = null }) {
   const file = path.join(ctx.dir, "state.json");
   try {
     const base = readJson(file) ?? { ...ctx.state };
-    const next = { ...base, status };
+    const next = { ...base, status, updated_at: new Date().toISOString() }; // #1310:终态落钟
     if (stage != null) next.stage = stage;
     if (stages != null) next.stages = stages;
     if (errorCode != null) next.error_code = errorCode;
+    if (extra != null) Object.assign(next, extra); // #1309:sanctioned 增键走 extra
     fs.writeFileSync(`${file}.tmp`, JSON.stringify(next, null, 2) + "\n");
     fs.renameSync(`${file}.tmp`, file);
     return true;
@@ -88,7 +95,7 @@ function ownsRoundDir(ctx) {
 // (ctx.state.stages=已提交相位名单,discover-round/add-round buildCtx 同形)。
 // 属主校验过才写,不过=不写;写败不掷错(writeTerminalRoundState 同律)。
 // #445:patch 透传——#415 出口只改 status 值;faulted 出口经它带 errorCode(键只在
-// 透传时出现,存量调用零变化)。
+// 透传时出现,存量调用零变化);#1309 门败出口经它带 extra(候选清单指针)。
 export function writeOwnedRoundState(ctx, status, patch = null) {
   if (ownsRoundDir(ctx)) writeTerminalRoundState(ctx, { status, ...patch });
 }

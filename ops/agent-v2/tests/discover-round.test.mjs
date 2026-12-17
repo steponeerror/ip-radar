@@ -333,6 +333,40 @@ test("#430 G_SHORTLIST 红出口:罐装 quote 改写(非证据面逐字 span)→
   } finally { rm(tree); }
 });
 
+// #1309:门败轮也转出候选清单件(并入 #1310 终态指针)。门红=fail-closed 终态,但 d2-shortlist
+// 里的模型候选原样转出到单独清单件(带门败未测量头注),不写 candidates.json/.md(下游不许消费);
+// 终态镜像带 candidates_gate_failed 指针字段。
+test("#1309 G_SHORTLIST 门败轮:candidates-gate-failed.json/.md 原样转出带头注,candidates.json 不存在,终态镜像带指针", async () => {
+  const tree = tmpTree("v2-disc-gfail-cand-");
+  const fxDir = path.join(tree.tmp, "fixtures");
+  fs.cpSync(FIXTURES, fxDir, { recursive: true });
+  const shortlist = JSON.parse(fs.readFileSync(path.join(fxDir, "shortlist.json"), "utf8"));
+  const turns = shortlist.turns.map((t) => ({ ...t, content: (t.content ?? []).map((c) =>
+    c.type === "text" ? { ...c, text: c.text.replace("月度全量 parquet", "月度 parquet") } : c) }));
+  fs.writeFileSync(path.join(fxDir, "shortlist.json"), JSON.stringify({ ...shortlist, turns }));
+  try {
+    const r = await runRound(tree, undefined, fxDir);
+    assert.equal(r.status, "failed", JSON.stringify(r.error ?? r));
+    assert.match(r.error.message, /^GATE:SHORTLIST:/, "门败原因本体不被清单件转出改写");
+    const dir = path.join(tree.opsRoot, "rounds", ROUND);
+    const d2 = JSON.parse(fs.readFileSync(path.join(dir, "d2-shortlist.json"), "utf8"));
+    const gf = JSON.parse(fs.readFileSync(path.join(dir, "candidates-gate-failed.json"), "utf8"));
+    assert.equal(gf.round_id, ROUND);
+    assert.equal(gf.n, d2.candidates.length, "清单条数与 d2-shortlist 一致(原样转出)");
+    assert.deepEqual(gf.candidates, d2.candidates, "候选行原样(不测不判不改字段)");
+    assert.match(gf.gate_failed_note, /门败未测量/);
+    assert.match(gf.gate_failed_note, /quote 未过逐字校验/);
+    assert.match(gf.gate_failed_note, /只能人工核原文后点名/);
+    const md = fs.readFileSync(path.join(dir, "candidates-gate-failed.md"), "utf8");
+    assert.match(md, /门败未测量;quote 未过逐字校验;只能人工核原文后点名/, "人读面文件头带同一头注");
+    assert.equal(fs.existsSync(path.join(dir, "candidates.json")), false, "门败轮不写 candidates.json(下游不许消费门败清单)");
+    assert.equal(fs.existsSync(path.join(dir, "candidates.md")), false, "门败轮不写 candidates.md");
+    const mirror = mirrorOf(tree);
+    assert.equal(mirror.candidates_gate_failed, "candidates-gate-failed.json", "终态镜像带门败清单指针字段(#1309)");
+    assert.equal(mirror.candidates_gate_failed_n, d2.candidates.length);
+  } finally { rm(tree); }
+});
+
 test("breaker 写侧随迁:失败 verdict 经宿主适配器落 breaker.json(通道计数+consec)", async () => {
   // 直调宿主核(与 defineTool execute 同入口):罐装 ok:false 读数 → 旧律 breaker.record
   // → breaker.json 落盘(成功 verdict 在闭路零 consec 时零写=回声律,见 breaker.mjs applyResult)。
@@ -603,7 +637,7 @@ test("#445 覆写钉位:盘上 aborted 窗口残件经 writeFaultedMirror 改写
     const mirror = mirrorOf(tree);
     assert.equal(mirror.status, "failed", "覆写律:aborted 窗口残件=faulted 上报到来时纠正为 failed");
     assert.equal(mirror.error_code, "faulted", "错误码=框架自己的词 faulted");
-    assert.equal(mirror.updated_at, aborted.updated_at, "幂等律不动:updated_at 保盘值");
+    assert.notEqual(mirror.updated_at, aborted.updated_at, "终态写落钟(#1310 取代 #408 保盘值律)");
     assert.deepEqual(mirror.stages, [], "零已提交相位:stages 空不造名");
     assert.equal("stage" in mirror, false, "discover 镜像无 stage 键(round-state.mjs 纪律)");
   } finally { rm(tree); }
