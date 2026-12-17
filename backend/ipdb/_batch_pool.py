@@ -27,6 +27,13 @@ RESERVE_MB = 512        # OS + app + shared-mmap headroom
 M_CAP = 6              # K>6 diminishing (measured K=8 slower than K=6)
 INLINE_THRESHOLD = 200  # <= this many IPs -> inline, no IPC
 CHUNK = 200            # fan-out task granularity
+# #1302 池化批查在途窗口(_stream._stream_lookup 用):在飞片数上界。
+# K ≥ 池 worker 数(M_CAP 6)即可打满吞吐,2 倍给流水线余量(worker 在
+# 算第 i+1 片时父进程在序列化发第 i 片);M_CAP 变了这里要跟着看。
+# 常数,不做环境变量(ProcessPoolExecutor 没有公开的 worker 数读取口,
+# 所有者裁 2026-12-18);窗对 inline 路与键行路(_finish_key_rows,窗口
+# 本来就是 1)无效,它们天然有界。
+STREAM_WINDOW = 12
 
 
 def _split_budget(P: int) -> tuple[int, int]:
