@@ -60,7 +60,6 @@ Last updated),衰减从那一刻起算,只是不按首见打折
 收(echelon 先例);日更一次、串行两 GET,礼貌不并发。
 """
 import logging
-import os
 import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -68,7 +67,8 @@ from pathlib import Path
 from .._evidence import Evidence
 from .._source_base import Source
 from ._base import DEFAULT_USER_AGENT, error_tail
-from ._download import CancelToken, CancelledError, download_file
+from ._download import (CancelToken, CancelledError,
+                        atomic_write_bytes, download_file)
 
 logger = logging.getLogger(__name__)
 
@@ -155,7 +155,9 @@ class ThreatbookAiAgentSource(Source):
     def download(self, token: CancelToken | None = None) -> None:
         """串行抓两份(小文件 ~15KB,礼貌不并发):每份
         ``download_file`` 抓 ``<fname>.dl`` scratch → 守卫校验 →
-        ``os.replace`` 落地(echelon 两阶段模式)。单份失败容忍(旧文件
+        ``atomic_write_bytes`` 落地(echelon 两阶段模式;#1281 起裸
+        ``os.replace`` 收进共享原子落地单入口,同款 scratch+replace
+        契约)。单份失败容忍(旧文件
         字节级不动、记 last_partial_failure / errors);**两份全失败 =
         RuntimeError,零替换**(fail-closed,echelon / abuseipdb 先例 —
         200 但空文件不许让下次 rebuild 静默清库)。校验全部在替换前,
@@ -195,7 +197,8 @@ class ThreatbookAiAgentSource(Source):
                     f"({'; '.join(errors.values())}) — upstream appears "
                     f"dead, keeping existing data (fail-closed)")
             for scratch, dest in landed:
-                os.replace(scratch, dest)
+                atomic_write_bytes(dest, scratch.read_bytes())
+                scratch.unlink(missing_ok=True)
             logger.info("Downloaded threatbook_aiagent (%d/%d feeds)",
                         len(landed), len(_FEEDS))
         except CancelledError:
