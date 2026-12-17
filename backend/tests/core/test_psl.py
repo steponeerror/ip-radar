@@ -18,7 +18,7 @@ _DATA = os.path.join(
     "ipdb", "_data", "public_suffix_list.dat",
 )
 
-_EXPECTED_VERSION = "2026-12-07_19-49-44_UTC"
+_EXPECTED_VERSION = "2026-12-16_07-47-58_UTC"
 
 
 def test_case_table():
@@ -74,10 +74,10 @@ def test_rule_counts_pinned():
             counts[section] += 1
             if rule.startswith("*."):
                 wild += 1
-    assert counts["ICANN"] + counts["PRIVATE"] == 10568  # 总规则数
+    assert counts["ICANN"] + counts["PRIVATE"] == 10603  # 总规则数
     assert counts["ICANN"] == 6953
-    assert counts["PRIVATE"] == 3615
-    assert wild == 326  # 通配规则数
+    assert counts["PRIVATE"] == 3650
+    assert wild == 327  # 通配规则数
 
 
 def test_loader_rule_counts_pinned():
@@ -91,7 +91,7 @@ def test_loader_rule_counts_pinned():
     icann = sum(1 for sec, _ in union if sec == "ICANN")
     private = sum(1 for sec, _ in union if sec == "PRIVATE")
     wild = sum(1 for _, rule in union if rule.startswith("*."))
-    assert total == 10568
+    assert total == 10603
     assert icann == 6953
-    assert private == 3615
-    assert wild == 326  # 通配规则数
+    assert private == 3650
+    assert wild == 327  # 通配规则数

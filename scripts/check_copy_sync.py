@@ -153,9 +153,10 @@ ROSTER: list[dict[str, Any]] = [
     # (/only closes the tickets/ 与 /does NOT disable sources/ 都在后果句 en
     # 文案里,OpsPendingSection.test.tsx:174-175;review-1254 P2-7 顺手登记);
     # literal 短语先对账「仍是 en 现文案子串」。确认句(confirm)不登记:test
-    # 断言没有它的片段;而 en 现文案英文确认句的措辞(#1247 P2-3「范围说大」)
-    # 待所有者裁决(correct 第二刀计划第 4 节第 6 项),裁了才动,机械门不拦
-    # 判断题(#1247 正文)。
+    # 断言没有它的片段;措辞(#1247 P2-3「范围说大」)已由所有者裁决
+    # (correct 第二刀 T2 附加件,2026-12-17 grill Q6):en 确认句改为
+    # "This closes the active download_failure / staleness items whose source
+    # has recovered …",机械门不拦判断题(#1247 正文)。
     {
         "id": "ops-close-consequence",
         "why": "#1247 P2-3:后果句(只关单不碰源)与测试断言片段同步",
