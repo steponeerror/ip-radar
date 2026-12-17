@@ -988,6 +988,9 @@ def test_backfill_claim_readback_mismatch_marks_prev_round(tmp_path):
     prevs = [r for r in rounds if r["outcome"] == "reconcile_mismatch"]
     assert len(prevs) == 2 and prevs[0] is not rounds[-1]
     assert "1325" in prevs[0].get("note", "")
+    # 证据还在(P2-2):pulse_id 与原 note 线索不被覆盖
+    assert prevs[0]["pulse_id"] == "found-1"
+    assert prevs[0]["note"].startswith("backfilled from search")
 
 
 def test_backfill_claim_readback_mismatch(tmp_path):
@@ -1118,7 +1121,8 @@ def test_health_warns_on_abnormal_last_round(tmp_path, monkeypatch):
     run_round(tmp_path, FakeHttp(), aggregate=agg, events=ev)  # 建台账+轮记录
     monkeypatch.setenv("OTX_API_KEY", KEY)
     for outcome, bad in (("unknown", True), ("reconcile_failed", True),
-                         ("rejected", True), ("sent", False),
+                         ("rejected", True), ("reconcile_mismatch", True),
+                         ("sent", False),
                          ("reconciled", False), ("no_new", False)):
         rp = tmp_path / "rounds.jsonl"
         rounds = ox.load_rounds(rp)
