@@ -884,17 +884,26 @@ export function ResultTable({ results, placeholderIps, streaming, onRelatedKeyQu
     }
   };
 
+  // #1308:排序键是行自身属性,比较器只比较预计算好的键(decorate-sort-undecorate),
+  // 不再逐对现场调 fieldValue / threatSummary / lowestConfidence;排序结果与逐对
+  // 计算完全一致(Array.prototype.sort 稳定)。
   const sorted = useMemo(() => {
     const arr = [...filtered];
     if (disagreementsFirst) {
       // #1041:null(哈希行不打分)排在所有有数字的行后面(null → ∞)
-      arr.sort((a, b) => (lowestConfidence(a) ?? Infinity) - (lowestConfidence(b) ?? Infinity));
+      const keys = new Map<RowResult, number>(
+        arr.map((r) => [r, lowestConfidence(r) ?? Infinity]),
+      );
+      arr.sort((a, b) => keys.get(a)! - keys.get(b)!);
       return arr;
     }
     if (!sortKey) return arr;
+    const keys = new Map<RowResult, string | number>(
+      arr.map((r) => [r, fieldValue(r, sortKey)]),
+    );
     return arr.sort((a, b) => {
-      const va = fieldValue(a, sortKey);
-      const vb = fieldValue(b, sortKey);
+      const va = keys.get(a)!;
+      const vb = keys.get(b)!;
       if (typeof va === "number" && typeof vb === "number") {
         return sortAsc ? va - vb : vb - va;
       }
