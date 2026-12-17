@@ -1,0 +1,47 @@
+#!/bin/sh
+# post-merge — CHANGELOG 冲突自动解 + 结构闸(#1207,2026-12-17)。
+#
+# 背景:12-16 合并波里每张 PR 合并后都要手工 `git checkout --conflict=merge
+# doc/CHANGELOG.md` + 跑 resolve_changelog_conflict.py(#1195/#1200 两次落错段)。
+# 本钩子把这件事自动化:合并进本仓后,若 doc/CHANGELOG.md 带冲突标记就
+# 自动解 + 过结构闸,过了就把解好的文件 amend 进合并提交;解不了/闸红则
+# 打印退出码 3 与指引,不自动提交(人裁终局)。
+#
+# 安装:scripts/install-git-hooks.sh(或手动拷到 ~/.config/git/hooks/post-merge,
+# 全局 core.hooksPath 已指那里)。
+repo_toplevel="$(git rev-parse --show-toplevel 2>/dev/null)" || exit 0
+case "$repo_toplevel" in
+  */pi-ip-lookup-tool) ;;          # 本仓才继续
+  *) exit 0 ;;                     # 其他仓(主仓的多 worktree 同 toplevel,也算本仓)
+esac
+
+changelog="$repo_toplevel/doc/CHANGELOG.md"
+[ -f "$changelog" ] || exit 0
+
+if ! grep -q '^<<<<<<<\|^>>>>>>>' "$changelog"; then
+  exit 0  # 无冲突标记,正常合并,不折腾
+fi
+
+echo "[post-merge] doc/CHANGELOG.md 带冲突标记,自动解..."
+cd "$repo_toplevel"
+if ! python3 scripts/resolve_changelog_conflict.py "$changelog"; then
+  rc=$?
+  echo "[post-merge] resolve_changelog_conflict.py 失败(退出码 $rc)——不自动提交。" >&2
+  echo "手工处理指引:" >&2
+  echo "  git checkout --conflict=merge doc/CHANGELOG.md   # 若文件已不是冲突态可跳过" >&2
+  echo "  python3 scripts/resolve_changelog_conflict.py doc/CHANGELOG.md" >&2
+  echo "  python3 scripts/check_changelog_structure.py doc/CHANGELOG.md" >&2
+  echo "  解好后 git add doc/CHANGELOG.md && git commit --amend --no-edit" >&2
+  exit 3
+fi
+
+if ! python3 scripts/check_changelog_structure.py "$changelog"; then
+  echo "[post-merge] 结构闸红(见上)——不自动提交,请手工并小节/移条目后" >&2
+  echo "  git add doc/CHANGELOG.md && git commit --amend --no-edit" >&2
+  exit 3
+fi
+
+# 解好且过闸:把解出来的 CHANGELOG amend 进合并提交
+git add "$changelog"
+git commit --amend --no-edit --quiet && echo "[post-merge] 已把解好的 doc/CHANGELOG.md amend 进合并提交"
+exit 0
