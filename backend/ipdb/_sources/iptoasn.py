@@ -21,7 +21,7 @@ class IPtoASNSource(Source):
     fields = ("country_code", "asn", "as_name", "ip_range")
     # 2026-12-17 (#1170): 7→14。上游 ip2asn-combined.tsv.gz 自 2026-11-01 起 45 天未动,
     # 每次重拉都 260 秒重建(rebuild_cost.json);stale 告警比的是本地文件 mtime,每次重拉
-    # 成功即清零时钟,上游停更结构性不响(#1170 事实包)——倍频不影响告警,只省下载/重建。
+    # 成功即清零时钟,上游停更结构性不响(#1170 事实包)——降频不影响告警,只省下载/重建。
     # 约束:必须小于 28 天(dbip_city 同款)。
     stale_days = 14
     reliability = 0.90
