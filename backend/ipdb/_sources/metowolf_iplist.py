@@ -13,6 +13,7 @@ from typing import Iterator
 from .._evidence import Evidence
 from .._source_base import Source, _scan_until_record
 logger = logging.getLogger(__name__)
+
 def _is_record_line(line: str) -> bool:
     """metowolf 探针谓词(#1281):可解析的网络(CIDR 或裸地址,
     strict=False,与 harvest 同口径)。"""

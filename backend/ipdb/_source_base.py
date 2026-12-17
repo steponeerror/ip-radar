@@ -129,7 +129,7 @@ class Source(SourceBase):
         insensitive). A rejection raises RuntimeError without replacing the
         previous file. The nine default-download sources (#1164 五源 +
         #1281 收口的 maltrail_mass_scanner / voipbl / netapi /
-        netapi_domains)each override it with a record-shape check
+        netapi_domains) each override it with a record-shape check
         (defense-in-depth assumption: an upstream failure is assumed to
         answer 200 + an error body; not verified online, ticket #1164).
 
@@ -149,7 +149,12 @@ class Source(SourceBase):
             # 口子——拒绝时 scratch 被 download_file 清掉、旧文件字节不动,
             # 无需下载前快照/失败还原。空白体的文案与旧实现一字不差。
             raw = scratch.read_bytes()
+            size = len(raw)
             text = raw.decode("utf-8", errors="replace")
+            # 先记字节数再放掉原始字节:大源(netapi_domains 41 MB)解码文本
+            # 已与原始字节同场,守卫通过后 raw 不再被引用,早释放省一份峰值
+            # (review-1281 P2-4,tracemalloc 快照坐实两块各 39.4 MiB 同场)。
+            del raw
             reason = self.validate_content(text)
             if reason is None:
                 return
@@ -158,7 +163,7 @@ class Source(SourceBase):
             # 同一次下载只记一行。
             logger.warning(
                 "content guard rejected download for %s (%d bytes): %s — "
-                "body head: %.80r", self.name, len(raw), reason, text[:80])
+                "body head: %.80r", self.name, size, reason, text[:80])
             raise RuntimeError(f"{reason} from {redact_url(self.url)}")
 
         for attempt in range(1, _DOWNLOAD_RETRIES + 1):
@@ -203,13 +208,14 @@ class Source(SourceBase):
         - 顺序两种都可以:想沿用基类空白体/HTML 文案的先调 ``super()``;
           测试钉了源自己理由串的先自判,``super()`` 放最后(HTML 体
           会落在源自己的表头/探针关,而不是基类的 "HTML error page")。"""
-        if not text.strip():
+        # isspace 而非 strip():strip 会在结尾空白(实测原始件以 \n 收尾)
+        # 时整篇复制一份 41 MB 串,isspace 只判内容不复制(review-1281 P2-4)。
+        if not text or text.isspace():
             return "Empty response"
         head = text.lstrip()[:1024].lower()
         if head.startswith("<!doctype html") or head.startswith("<html"):
             return "HTML error page"
         return None
-
 
     def harvest(self) -> Iterator[tuple[str, Evidence]]:
         """Parse → yield (cidr_str, Evidence). Override in every concrete source."""

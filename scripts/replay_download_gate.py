@@ -45,7 +45,25 @@ import sys
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-VENV_PYTHON = "/home/huxiao/dev/pi-ip-lookup-tool/backend/.venv/bin/python"
+# 子进程解释器:优先本仓 backend venv;worktree 里没有 venv(#1281 门
+# 在 .worktrees/ 下跑),经 git 公共目录落到主检出的 venv;再没有才
+# 回落当前解释器(纯脚本一次性场景,要求当前解释器能 import ipdb 的
+# 依赖,如 dotenv)。
+def _find_backend_python() -> Path:
+    candidates = [REPO / "backend" / ".venv" / "bin" / "python"]
+    git_dir = subprocess.run(
+        ["git", "rev-parse", "--git-common-dir"], cwd=REPO,
+        capture_output=True, text=True)
+    if git_dir.returncode == 0:
+        main = Path(git_dir.stdout.strip()).resolve().parent
+        candidates.append(main / "backend" / ".venv" / "bin" / "python")
+    for cand in candidates:
+        if cand.exists():
+            return cand
+    return Path(sys.executable)
+
+
+VENV_PYTHON = _find_backend_python()
 
 # URL → (相对原始文件目录的路径, 是否带 Content-Length)。
 # URL 必须与各源类里声明的 url 逐字一致;voipbl 上游不发 Content-Length。
@@ -232,7 +250,7 @@ def main() -> None:
     raws = _load_raw(raw_dir)
 
     proc = subprocess.run(
-        [VENV_PYTHON, "-c", _CHILD, str(raw_dir),
+        [str(VENV_PYTHON), "-c", _CHILD, str(raw_dir),
          "1" if args.self_check else "0", str(tree / "backend"),
          json.dumps({url: [rel, cl] for url, (rel, cl) in _RAW_FILES.items()}),
          json.dumps([[name, mod, cls, files]
