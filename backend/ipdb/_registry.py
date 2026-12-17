@@ -1131,8 +1131,8 @@ class Registry:
             # 迭代序随 PYTHONHASHSEED 变,键插入序随进程漂 → attributes
             # 键序跨进程不稳定,字节级对拍与 STIX 导出假红(事实包
             # docs/reports/2026-12-18-1316-drift/facts-1316.md,实测
-            # 4310 行 889 行漂、全在 attributes 键序)。与 #1062 sources
-            # 数组排序同一先例:键序固定,值不变。
+            # 4310 行 889 行漂、全在 attributes 键序)。与工单 1062 给
+            # 源列表排序是同一先例:键序固定,值不变。
             for akey in sorted(ASSET_SLOTS):
                 if akey in item:
                     stmt = AssetStatement(
