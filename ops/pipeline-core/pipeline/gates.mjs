@@ -236,7 +236,8 @@ export const GATES = {
     return pass(`三节齐;四计数+深验三计数与工件逐字一致(confirmed=${truth.confirmed} refuted=${truth.refuted} unresolved=${truth.unresolved});判例引用闭合(注入 ${allowed.size})`, inputs);
   },
   // G_ANCHOR_SWEEP(#182):工件可解析 ∧ 全集穷尽(anchors 投影=results 逐锚恰一)∧ 逐锚带
-  // verdict/confidence 数字+accusers 字符串组+conflict 布尔(#188 benign②:良性断言×指控同场
+  // verdict/confidence 数字+accusers 归因组(#1258:项={source,first_seen,ref} 归因对象或
+  // 旧轮纯源名字符串,两面都合法)+conflict 布尔(#188 benign②:良性断言×指控同场
   // 留痕,不持门不压制)∧ n_fail/failures 回算一致。锚 finding 不持门
   // (票义:失败=finding 落件,轮照常成功)——门只验形状面;锚集真源=python anchors.py,
   // 工件 anchors 字段即其投影,门验工件内自洽不复制真源(谱系单一真源律)。求值面死走

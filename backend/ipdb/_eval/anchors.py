@@ -119,6 +119,8 @@ def anchor_sweep(lookup_fn) -> dict:
     同源,anchors 字段即 ANCHORS 全集投影(门以此验穷尽性,不另设真源)。
     accusers = 指控章证人去重(_ACCUSING 单一口径;票据判例面:
     8.8.8.8=[myip_ms] 单源、114DNS=[cps,ziyadnz] 假印证)。
+    逐项形状(#1258):{source, first_seen, ref} 归因对象——first_seen/ref
+    取不到就 null 不猜;旧轮工件仍是纯源名字符串,ops 两面都收。
     conflict(#188,2026-10-24):该锚任一分类组 verdict_conflict=True
     (良性断言×指控同场,benign②)。留痕不持门——finding 出口带标记
     人裁(宁少算:良性断言是判断面输入,不自动压制指控,锚仍
