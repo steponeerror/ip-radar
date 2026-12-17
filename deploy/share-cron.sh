@@ -60,10 +60,13 @@ mv "$STATE_DIR/cdn_edges.csv.new" "$STATE_DIR/cdn_edges.csv"
 # 「7 天内更新过」的闸废掉 —— 从卷里取原件修改时间,把副本改成一致
 CDN_MTS=$(docker run --rm -v "$CDN_VOLUME":/mnt:ro alpine \
   stat -c %Y "$CDN_IN_CONTAINER" 2>/dev/null || true)
+# 取不到修改时间就退出:副本 mtime 会停在「刚刚」,真发时的 7 天闸等于没有,
+# 宁可这一轮不跑(二审小尾巴 3)
 if [ -n "$CDN_MTS" ]; then
   touch -d @"$CDN_MTS" "$STATE_DIR/cdn_edges.csv"
 else
-  echo "$LOG_PREFIX WARN: could not stat cdn_edges.csv mtime in volume"
+  echo "$LOG_PREFIX ERROR: could not stat cdn_edges.csv mtime in volume; refusing to run this round"
+  exit 1
 fi
 
 SEND_FLAG=""
