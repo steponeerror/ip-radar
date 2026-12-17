@@ -383,7 +383,7 @@ def test_scan_zh_keyed_modifier(tmp_path):
 
 
 def test_scan_zh_gong_prefixed_compact_count(tmp_path):
-    """修批 P1-1(存量 S-7 同病):「共N个源」——汉字直贴数词、无空格形态。
+    r"""修批 P1-1(存量 S-7 同病):「共N个源」——汉字直贴数词、无空格形态。
     旧后顾 (?<![\w.]) 因 \w 含汉字整句脱靶;后顾改窄后命中并与登记表派生集比对:
     一致绿,不一致红。红例的错数取派生集最大值 +1,保证不在派生集里。"""
     root = _fixture_root(tmp_path)

@@ -1764,3 +1764,77 @@ describe("ResultTable three views (#1018)", () => {
     vi.unstubAllGlobals();
   });
 });
+
+// --- #1320(#1308 评审尾巴 P2-2/P2-3):排序实际顺序钉死用例 ---
+// #1308 把 sorted useMemo 从「逐对现场调取值函数」改成「先算排序键再比较」,
+// 当时「顺序与改前相同」只靠读代码确认;这两条用例把行为钉进测试。
+const hashGroup1320: ClassificationAssessment = {
+  type: "c2_server", verdict: "malicious", detected: true, confidence: null,
+  algorithm: "none", corroborated: true, reporter_total: 1,
+  verdict_conflict: false, has_archive: false, malware_names: ["win.vidar"],
+  details: [{ source: "threatfox", verdict: "malicious", reliability: 0.8 }],
+  sources: [{ source: "threatfox", value: true, reliability: 0.8, authoritative: false }],
+};
+const scoredRow = (ip: string, conf: number): LookupResult => ({
+  ip, country: mf("US", conf), city: mf("X", conf), asn: mf(64500, conf),
+  as_name: mf("Example", conf), ip_range: mf("203.0.113.0/24", conf),
+  is_isp: false, classifications: {},
+});
+const hashUnscored: ObservableResult = {
+  key: "d41d8cd98f00b204e9800998ecf8427e",
+  key_type: "hash",
+  raw: "D41D8CD98F00B204E9800998ECF8427E",
+  classifications: { c2_server: hashGroup1320 },
+  conclusion: "malicious",
+  reporting_source_count: 1,
+  error: null,
+};
+
+function ipRowOrder(ips: string[] = ["203.0.113.4", "203.0.113.9"]): string[] {
+  // 按 DOM 行序(不按查找顺序):单趟扫行,行文本里含哪个 IP 就记哪个。
+  const order: string[] = [];
+  screen.getAllByRole("row").forEach((r, i) => {
+    const hit = ips.find((ip) => r.textContent?.includes(ip));
+    if (hit) order.push(`${hit}@${i}`);
+  });
+  return order;
+}
+
+describe("低置信优先实际顺序 (#1320,#1308 尾巴 P2-3)", () => {
+  it("开低置信优先后,两行有分数的行按分数升序;不打分的哈希行单独走哈希视图(输入顺序故意倒着给)", () => {
+    // 行形状说明:#1018 起结果表按种类分流三视图,哈希行只在「文件哈希」
+    // 视图出现,IP 视图的排序面 = 有分数的行;哈希行不打分(lowestConfidence
+    // 回 null,排序键 null → ∞)在排序里永远落在有分数的行后面——这一面由
+    // scripts/bench_resulttable_sort.mts 在 5 万行合成批上逐行校验(哈希行
+    // 全部落在队尾),本用例钉住组件真实 DOM 里「有分数行升序 + 哈希行不混进
+    // IP 视图」的实际顺序。
+    renderWithI18n(<ResultTable results={[scoredRow("203.0.113.9", 80), scoredRow("203.0.113.4", 20), hashUnscored]} />);
+    fireEvent.click(screen.getByRole("button", { name: /Low confidence first/i }));
+    // 20 分行应排在 80 分行前面(输入是 80 在前,升序说明真的按分数排了)
+    const order = ipRowOrder();
+    expect(order).toEqual(["203.0.113.4@1", "203.0.113.9@2"]);
+    // 哈希行不打分,不混进 IP 视图;切到哈希视图仍渲染
+    expect(screen.queryByText(/d41d8cd98f00b204e9800998ecf8427e/i)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("tab", { name: /File hash 1/i }));
+    expect(screen.getByText(/d41d8cd98f00b204e9800998ecf8427e/i)).toBeInTheDocument();
+  });
+});
+
+describe("混合类型比较 (#1320,#1308 尾巴 P2-3)", () => {
+  it("ASN 列一行数字一行字符串:字符串 ASN 取值落 0,升序时排最前,升序/降序都确定不崩", () => {
+    // LookupResult.asn.value 允许 number | string(api.ts),真实批里两种都有;
+    // 组件 fieldValue 的 asn 分支把字符串落成数字 0,两边都是数字,比较器走
+    // 相减,这是数字比较,换机器不变。钉住升序时字符串行(取值 0)排最前、
+    // 降序互为倒序(decorate 版预计算键后同一比较器,行为不变)。
+    const numAsn: LookupResult = { ...scoredRow("203.0.113.1", 90), asn: mf(64500, 90) };
+    const strAsn: LookupResult = { ...scoredRow("203.0.113.2", 90), asn: mf("AS64500", 90) };
+    renderWithI18n(<ResultTable results={[strAsn, numAsn]} />);
+    const th = screen.getByRole("columnheader", { name: /^ASN/ });
+    // 字符串 ASN 取值落 0,0 小于 64500,所以升序 = 字符串行在前,与 ICU 无关。
+    fireEvent.click(th);
+    expect(ipRowOrder(["203.0.113.1", "203.0.113.2"]).map((s) => s.split("@")[0])).toEqual(["203.0.113.2", "203.0.113.1"]);
+    fireEvent.click(th);
+    expect(ipRowOrder(["203.0.113.1", "203.0.113.2"]).map((s) => s.split("@")[0])).toEqual(["203.0.113.1", "203.0.113.2"]);
+    expect(th).toHaveAttribute("aria-sort", "descending");
+  });
+});

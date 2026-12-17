@@ -144,11 +144,11 @@ def test_tier_selection(tmp_path):
     agg, ev = seed_fixture(tmp_path, mid_ips=("45.147.10.9", "45.147.10.10"),
                            high_ips=("1.2.3.4", "5.6.7.8"))
     rows = [
-        "1.2.3.4,a,b,http,7",                 # 高档同时也在聚合件(both)
-        "5.6.7.8,a,b,http,7",
-        "45.147.10.9,a,b,http,7",                 # 中档进
-        "45.147.10.10,a,b,http,4",                # 事件数 4 → 不进
-        "45.147.10.11,a,b,http,9",                # 无 CVE → 不进
+        "1.2.3.4,2026-12-17T01:00:00Z,2026-12-17T02:00:00Z,http,7",                 # 高档同时也在聚合件(both)
+        "5.6.7.8,2026-12-17T01:00:00Z,2026-12-17T02:00:00Z,http,7",
+        "45.147.10.9,2026-12-17T01:00:00Z,2026-12-17T02:00:00Z,http,7",                 # 中档进
+        "45.147.10.10,2026-12-17T01:00:00Z,2026-12-17T02:00:00Z,http,4",                # 事件数 4 → 不进
+        "45.147.10.11,2026-12-17T01:00:00Z,2026-12-17T02:00:00Z,http,9",                # 无 CVE → 不进
     ]
     write_aggregate(agg, rows)
     write_techniques(agg, {
@@ -178,9 +178,9 @@ def test_tier_selection(tmp_path):
 def test_mid_tier_requires_cve_and_threshold(tmp_path):
     agg, _ = seed_fixture(tmp_path, mid_ips=())
     write_aggregate(agg, [
-        "45.147.10.9,a,b,http,5",    # 够 5 且有 CVE → 进
-        "45.147.10.10,a,b,http,4",   # 4 次 → 不进
-        "45.147.10.11,a,b,http,9",   # 只有命令无 CVE → 不进
+        "45.147.10.9,2026-12-17T01:00:00Z,2026-12-17T02:00:00Z,http,5",    # 够 5 且有 CVE → 进
+        "45.147.10.10,2026-12-17T01:00:00Z,2026-12-17T02:00:00Z,http,4",   # 4 次 → 不进
+        "45.147.10.11,2026-12-17T01:00:00Z,2026-12-17T02:00:00Z,http,9",   # 只有命令无 CVE → 不进
     ])
     write_techniques(agg, {"45.147.10.9": {"services": ["e/CVE-2024-1234"]}})
     ev = write_events(tmp_path, [])  # 无高档 → 但 events 文件必填,空文件
@@ -241,7 +241,7 @@ def test_exclusion_surfaces(tmp_path):
         "203.88.116.84": "rejected_honeypot_self",
         "45.147.11.5": "rejected_cdn_range",
     }
-    write_aggregate(agg, [f"{ip},a,b,http,7" for ip in ips])
+    write_aggregate(agg, [f"{ip},2026-12-17T01:00:00Z,2026-12-17T02:00:00Z,http,7" for ip in ips])
     write_techniques(agg, {ip: {"services": ["e/CVE-2024-1234"]}
                            for ip in ips})
     ev = write_events(tmp_path, [])
@@ -328,11 +328,14 @@ def test_timeout_unknown_then_search_backfill(tmp_path):
                         send=True)
     assert row2["outcome"] == "no_new"   # 认领后那批 IP 不再是新 IP
     methods = [c[0] for c in fake2.calls]
-    assert methods == ["GET"]            # 只有搜索,无 POST、无对账
+    # 搜索 + 读回对账(#1318 第 2 条,一审 P2-3),无 POST
+    assert methods == ["GET", "GET"]
     ledger = [json.loads(l) for l in (tmp_path / "sent-ledger.jsonl")
               .read_text(encoding="utf-8").splitlines() if l.strip()]
     assert any(e["action"] == "sent" and e["response_id"] == "found-1"
                for e in ledger)
+    assert any(e["action"] == "reconciled"
+               and e["response_id"] == "found-1" for e in ledger)
 
 
 def test_timeout_unknown_then_search_empty_returns_to_pending(tmp_path):
@@ -510,7 +513,7 @@ def test_limit_exceeded_refuses(tmp_path):
     # 用真实公网段 45.x(不在 curated/保留/CDN/蜜罐本机)
     ips = [f"45.{a}.{b}.{c}" for a in range(2) for b in range(4)
            for c in range(26)]  # 208 个
-    write_aggregate(agg, [f"{ip},a,b,http,7" for ip in ips])
+    write_aggregate(agg, [f"{ip},2026-12-17T01:00:00Z,2026-12-17T02:00:00Z,http,7" for ip in ips])
     write_techniques(agg, {ip: {"services": ["e/CVE-2024-1234"]}
                            for ip in ips})
     fake = FakeHttp()
@@ -573,21 +576,6 @@ def test_empty_ledger_no_marker_zero_network(tmp_path):
     assert row["outcome"] == "dry-run" and fake.calls == []
 
 
-# ── 13. key 不落任何盘面 ─────────────────────────────────────
-
-def test_key_never_leaks(tmp_path):
-    agg, ev = seed_fixture(tmp_path, mid_ips=("45.147.10.9",))
-    fake = FakeHttp([(200, {"id": "p"}),
-                     (200, {"id": "p", "indicators": [
-                         {"indicator": "1.2.3.4"},
-                         {"indicator": "45.147.10.9"}]})])
-    run_round(tmp_path, fake, aggregate=agg, events=ev, send=True)
-    assert fake.calls and fake.calls[0][0] == "POST"
-    for path in tmp_path.rglob("*"):
-        if path.is_file():
-            assert KEY not in path.read_text(encoding="utf-8"), path
-
-
 # ── CLI 与误发处置 ───────────────────────────────────────────
 
 def test_cli_dry_run_and_delete_pulse_guard(tmp_path, capsys, monkeypatch):
@@ -633,13 +621,43 @@ def test_events_file_required(tmp_path):
 
 
 def test_run_date_uses_host_local_timezone(tmp_path, monkeypatch):
-    # 聚合件日期按宿主本地日期比(服务器 Europe/Berlin;开发机 UTC+8,
-    # NOW 的 UTC 日期与本地日期同为 12-17,这里固定为 UTC 12-17 04:30)
+    # #1318 第 8 条(一审 P2-13 名不副实):用 TZ + time.tzset() 真换时区
+    # 验证运行日按宿主本地日期比。NOW = UTC 2026-12-17 04:30。
+    import os as _os
+    import time as _t
+    if not hasattr(_t, "tzset"):
+        pytest.skip("platform has no time.tzset")
+    orig_tz = _os.environ.get("TZ")
     agg, ev = seed_fixture(tmp_path)
-    fake = FakeHttp()
-    row, _ = run_round(tmp_path, fake, aggregate=agg, events=ev,
-                       send=True, pre_dryrun=False)
-    assert row["outcome"] == "gate_refused"  # 台账闸先拦,零网络
+    agg2 = tmp_path / "agg-plus14"
+    agg2.mkdir()
+    write_aggregate(agg2, [
+        "45.147.10.200,2026-12-17T01:00:00Z,2026-12-17T02:00:00Z,ssh,1"])
+    write_techniques(agg2, {})
+    ev2 = write_events(_d1(tmp_path, "ev-plus14"), [payload_line("1.2.3.4")])
+    try:
+        # Etc/GMT+6 = UTC-6(POSIX 反号)→ 本地 12-16 22:30,与聚合件
+        # 日期 12-17 不符 → stale_aggregate(说明比对用的是本地日期)
+        monkeypatch.setenv("TZ", "Etc/GMT+6")
+        _t.tzset()
+        fake = FakeHttp()
+        row, _ = run_round(tmp_path, fake, aggregate=agg, events=ev,
+                           send=True, pre_dryrun=False)
+        assert row["outcome"] == "stale_aggregate" and fake.calls == []
+        # UTC+14 → 本地 12-17 18:30,日期对上 → 走到台账闸拦(gate_refused)
+        monkeypatch.setenv("TZ", "Pacific/Kiritimati")
+        _t.tzset()
+        fake2 = FakeHttp()
+        (tmp_path / "st-plus14").mkdir()
+        row2, _ = run_round(tmp_path / "st-plus14", fake2, aggregate=agg2,
+                            events=ev2, send=True, pre_dryrun=False)
+        assert row2["outcome"] == "gate_refused" and fake2.calls == []
+    finally:
+        if orig_tz is None:
+            _os.environ.pop("TZ", None)
+        else:
+            _os.environ["TZ"] = orig_tz
+        _t.tzset()
 
 
 # ── P1-1:真 http_request 对非 2xx(HTTPError)回真实状态码 ────
@@ -733,10 +751,13 @@ def test_send_gate_not_fooled_by_backfill_ledger(tmp_path):
         "pulse_name": "ipradar-honeypot-2026-12-17",
         "indicators": ["1.2.3.4"]}, ensure_ascii=False)   # 子集:留一个新 IP 走到闸
         + "\n", encoding="utf-8")
-    # 无台账文件;搜索会认领并当场把台账建出来 —— 闸要用进轮时的状态
+    # 无台账文件;搜索会认领并当场把台账建出来,读回对账一致 —— 闸仍要用
+    # 进轮时的状态拒
     fake = FakeHttp([(200, {"results": [{"id": "found-1",
                                          "name": "ipradar-honeypot-"
-                                         "2026-12-17"}]})])
+                                         "2026-12-17"}]}),
+                     (200, {"id": "found-1", "indicators": [
+                         {"indicator": "1.2.3.4"}]})])
     row, _ = run_round(tmp_path, fake, aggregate=agg, events=ev,
                        send=True, pre_dryrun=False)
     assert row["outcome"] == "gate_refused"
@@ -805,16 +826,28 @@ def test_save_rounds_atomic_replace(tmp_path, monkeypatch):
     assert [p.name for p in tmp_path.iterdir()] == ["rounds.jsonl"]
 
 
-# ── P2-12:key 不落 stdout / stderr ──────────────────────────
+# ── P2-12 / #1318 第 7 条:key 不落 stdout / stderr / 盘面 ────
 
-def test_key_never_leaks(tmp_path, capsys):
+def test_key_never_leaks(tmp_path, capsys, monkeypatch):
+    # #1318 第 7 条(二审小尾巴 4):自己 print 自己再扫是形式上的,改成
+    # 真调 ox.main(dry-run,假 key)后扫 capsys 的 stdout 与 stderr,
+    # 以及轮记录与台账文件内容里都没有 key
+    from datetime import datetime as _dt
+    today = _dt.now().strftime("%Y-%m-%d")
     agg, ev = seed_fixture(tmp_path, mid_ips=("45.147.10.9",))
-    fake = FakeHttp([(200, {"id": "p"}),
-                     (200, {"id": "p", "indicators": [
-                         {"indicator": "1.2.3.4"},
-                         {"indicator": "45.147.10.9"}]})])
-    row = run_round(tmp_path, fake, aggregate=agg, events=ev, send=True)[0]
-    print(json.dumps(row, ensure_ascii=False))   # main 的输出路径同形
+    write_aggregate(agg, [
+        f"45.147.10.9,{today}T01:00:00Z,{today}T02:00:00Z,http,7"],
+        day=today)
+    write_techniques(agg, {
+        "45.147.10.9": {"services": ["e/CVE-2024-1234"]}}, day=today)
+    (tmp_path / "cdn.csv").write_text("198.51.100.0/24,TestCDN\n",
+                                      encoding="utf-8")
+    monkeypatch.setenv("OTX_API_KEY", KEY)
+    rc = ox.main(["--aggregate-dir", str(agg),
+                  "--php2shell-events", str(ev),
+                  "--state-dir", str(tmp_path),
+                  "--cdn-ranges", str(tmp_path / "cdn.csv")])
+    assert rc == 0
     captured = capsys.readouterr()
     assert KEY not in captured.out and KEY not in captured.err
     for path in tmp_path.rglob("*"):
@@ -876,3 +909,486 @@ def test_read_pulse_pagination_capped():
     got2 = ox.read_pulse_indicators("p", "k", fake2)
     assert len(got2) == 20 * 100          # 20 页封顶
     assert len(calls) == 1 + 20
+
+
+# ══ #1318 真发前清单九条整改 ═══════════════════════════════════
+
+# ── 第 6 条:LEDGER_ACTIONS 常量补 delete_pending ─────────────
+
+def test_ledger_actions_contains_delete_pending():
+    # 二审小尾巴 2:删除失败记的 delete_pending 不在常量里,会误导读码人
+    assert "delete_pending" in ox.LEDGER_ACTIONS
+
+
+# ── 第 1 条:unknown 轮搜不到 → 标 not_found,之后不再搜 ──────
+
+def test_unknown_search_empty_marks_not_found(tmp_path):
+    agg, ev = seed_fixture(tmp_path)
+    fake = FakeHttp(errors=["timeout"])
+    run_round(tmp_path, fake, aggregate=agg, events=ev, send=True)
+    # 第二轮:搜索返回空 → 上一轮标 not_found;那批 IP 回到待发并发出
+    fake2 = FakeHttp([(200, {"results": []}),
+                      (200, {"id": "p2"}),
+                      (200, {"id": "p2", "indicators": [
+                          {"indicator": "1.2.3.4"},
+                          {"indicator": "45.147.10.9"}]})])
+    row2, _ = run_round(tmp_path, fake2, aggregate=agg, events=ev,
+                        send=True)
+    assert row2["outcome"] == "sent"
+    rounds = ox.load_rounds(tmp_path / "rounds.jsonl")
+    assert rounds[1]["outcome"] == "not_found"   # rounds[0] 是前置 dry-run
+    # 第三轮:同输入已被台账拦(no_new),且 not_found 轮不再触发搜索
+    fake3 = FakeHttp()
+    row3, _ = run_round(tmp_path, fake3, aggregate=agg, events=ev,
+                        send=True)
+    assert row3["outcome"] == "no_new"
+    assert fake3.calls == []   # 零网络:not_found 轮不再每轮重搜
+
+
+# ── 第 2 条:搜索认领回来的 pulse 要读回对账 ─────────────────
+
+def test_backfill_claim_readback_equal_reconciles(tmp_path):
+    agg, ev = seed_fixture(tmp_path)
+    fake = FakeHttp(errors=["timeout"])
+    row, _ = run_round(tmp_path, fake, aggregate=agg, events=ev, send=True)
+    name = row["pulse_name"]
+    # 认领后读回一致:补 reconciled 台账,不再留尾巴
+    fake2 = FakeHttp([(200, {"results": [{"id": "found-1",
+                                          "name": name}]}),
+                      (200, {"id": "found-1", "indicators": [
+                          {"indicator": "1.2.3.4"},
+                          {"indicator": "45.147.10.9"}]})])
+    row2, _ = run_round(tmp_path, fake2, aggregate=agg, events=ev,
+                        send=True)
+    methods = [c[0] for c in fake2.calls]
+    assert methods == ["GET", "GET"]   # 搜索 + 读回对账
+    ledger = [json.loads(l) for l in (tmp_path / "sent-ledger.jsonl")
+              .read_text(encoding="utf-8").splitlines() if l.strip()]
+    assert any(e["action"] == "reconciled"
+               and e["response_id"] == "found-1" for e in ledger)
+
+
+def test_backfill_claim_readback_mismatch_marks_prev_round(tmp_path):
+    # #1325 两路统一:认领路读回不一致 → 那条轮记录标 reconcile_mismatch
+    agg, ev = seed_fixture(tmp_path)
+    fake = FakeHttp(errors=["timeout"])
+    row, _ = run_round(tmp_path, fake, aggregate=agg, events=ev, send=True)
+    name = row["pulse_name"]
+    fake2 = FakeHttp([(200, {"results": [{"id": "found-1",
+                                          "name": name}]}),
+                      (200, {"id": "found-1", "indicators": [
+                          {"indicator": "1.2.3.4"},
+                          {"indicator": "45.147.10.9"},
+                          {"indicator": "6.6.6.6"}]})])
+    row2, _ = run_round(tmp_path, fake2, aggregate=agg, events=ev,
+                        send=True)
+    assert row2["outcome"] == "reconcile_mismatch"
+    rounds = ox.load_rounds(tmp_path / "rounds.jsonl")
+    # 上一轮那条已标 reconcile_mismatch(本轮 fail 行之外只有一条)
+    prevs = [r for r in rounds if r["outcome"] == "reconcile_mismatch"]
+    assert len(prevs) == 2 and prevs[0] is not rounds[-1]
+    assert "1325" in prevs[0].get("note", "")
+    # 证据还在(P2-2):pulse_id 与原 note 线索不被覆盖
+    assert prevs[0]["pulse_id"] == "found-1"
+    assert prevs[0]["note"].startswith("backfilled from search")
+
+
+def test_backfill_claim_readback_mismatch(tmp_path):
+    agg, ev = seed_fixture(tmp_path)
+    fake = FakeHttp(errors=["timeout"])
+    row, _ = run_round(tmp_path, fake, aggregate=agg, events=ev, send=True)
+    name = row["pulse_name"]
+    # 认领后读回不一致(OTX 上多出没发过的 IP)→ 轮记录 + 非零退出码
+    fake2 = FakeHttp([(200, {"results": [{"id": "found-1",
+                                          "name": name}]}),
+                      (200, {"id": "found-1", "indicators": [
+                          {"indicator": "1.2.3.4"},
+                          {"indicator": "45.147.10.9"},
+                          {"indicator": "6.6.6.6"}]})])
+    row2, _ = run_round(tmp_path, fake2, aggregate=agg, events=ev,
+                        send=True)
+    assert row2["outcome"] == "reconcile_mismatch"
+    assert "6.6.6.6" in (row2.get("error") or "")
+    assert not any(c[0] == "POST" for c in fake2.calls)
+
+
+# ── 第 2 条:reconcile_failed 的轮下一轮补读 ─────────────────
+
+def _seed_reconcile_failed_round(tmp_path, indicators):
+    (tmp_path / "rounds.jsonl").write_text(json.dumps({
+        "round_id": "r0", "ts": "2026-12-16T00:00:00+00:00",
+        "mode": "send", "outcome": "reconcile_failed",
+        "pulse_name": "ipradar-honeypot-2026-12-16",
+        "pulse_id": "p-lost", "indicators": indicators,
+        "error": "read-back p-lost: timeout"}, ensure_ascii=False)
+        + "\n", encoding="utf-8")
+
+
+def test_reconcile_failed_backfill_equal(tmp_path):
+    agg, ev = seed_fixture(tmp_path)
+    _seed_reconcile_failed_round(tmp_path,
+                                 ["1.2.3.4", "45.147.10.9"])
+    # 上一轮读回失败,这一轮补读一致 → 上一轮转 reconciled,台账补记
+    fake = FakeHttp([(200, {"id": "p-lost", "indicators": [
+        {"indicator": "1.2.3.4"}, {"indicator": "45.147.10.9"}]})])
+    row, _ = run_round(tmp_path, fake, aggregate=agg, events=ev,
+                       send=True, pre_dryrun=False)
+    assert fake.calls == [("GET", f"{ox.OTX_BASE}/pulses/p-lost")]
+    rounds = ox.load_rounds(tmp_path / "rounds.jsonl")
+    assert rounds[0]["outcome"] == "reconciled"
+    ledger = [json.loads(l) for l in (tmp_path / "sent-ledger.jsonl")
+              .read_text(encoding="utf-8").splitlines() if l.strip()]
+    assert any(e["action"] == "reconciled"
+               and e["response_id"] == "p-lost" for e in ledger)
+
+
+def test_reconcile_failed_backfill_mismatch(tmp_path):
+    agg, ev = seed_fixture(tmp_path)
+    _seed_reconcile_failed_round(tmp_path,
+                                 ["1.2.3.4", "45.147.10.9"])
+    # 补读不一致 → 本轮轮记录 + 非零退出码(outcome 不在白名单)
+    fake = FakeHttp([(200, {"id": "p-lost", "indicators": [
+        {"indicator": "1.2.3.4"}]})])
+    row, _ = run_round(tmp_path, fake, aggregate=agg, events=ev,
+                       send=True, pre_dryrun=False)
+    assert row["outcome"] == "reconcile_mismatch"
+    assert "45.147.10.9" in (row.get("error") or "")
+
+
+def test_reconcile_failed_backfill_mismatch_then_next_round_normal(tmp_path):
+    # #1325 两路统一:补读不一致 → 上一轮标 reconcile_mismatch,本轮
+    # 非零退出码,下一轮不再补读、照常发新指标(一审 P2-3)
+    agg, ev = seed_fixture(tmp_path)
+    _seed_reconcile_failed_round(tmp_path,
+                                 ["1.2.3.4", "45.147.10.9"])
+    fake = FakeHttp([(200, {"id": "p-lost", "indicators": [
+        {"indicator": "1.2.3.4"}]})])
+    # pre_dryrun 先建台账,让下一轮能过台账闸走到真发
+    row, _ = run_round(tmp_path, fake, aggregate=agg, events=ev,
+                       send=True, pre_dryrun=True)
+    assert row["outcome"] == "reconcile_mismatch"
+    rounds = ox.load_rounds(tmp_path / "rounds.jsonl")
+    # 上一轮那条已标 reconcile_mismatch(本轮 fail 行之外只有一条)
+    prevs = [r for r in rounds if r["outcome"] == "reconcile_mismatch"]
+    assert len(prevs) == 2 and prevs[0] is not rounds[-1]
+    assert "1325" in prevs[0].get("note", "")
+    # 下一轮:不再读 p-lost,正常走发新指标
+    fake2 = FakeHttp([(200, {"id": "p2"}),
+                      (200, {"id": "p2", "indicators": [
+                          {"indicator": "1.2.3.4"},
+                          {"indicator": "45.147.10.9"}]})])
+    row2, _ = run_round(tmp_path, fake2, aggregate=agg, events=ev,
+                        send=True, pre_dryrun=False)
+    assert not any(c[0] == "GET" and "p-lost" in c[1]
+                   for c in fake2.calls)
+    assert row2["outcome"] == "sent"
+
+
+def test_backfill_claim_readback_mismatch_then_next_round_normal(tmp_path):
+    # #1325 两路统一:认领路读回不一致同样标 reconcile_mismatch,
+    # 本轮非零退出码;那批 IP 台账里已有 sent 行,下一轮去重后 no_new
+    # 零网络 —— 证明不再卡住、也不重发
+    agg, ev = seed_fixture(tmp_path)
+    fake = FakeHttp(errors=["timeout"])
+    row, _ = run_round(tmp_path, fake, aggregate=agg, events=ev, send=True)
+    name = row["pulse_name"]
+    fake2 = FakeHttp([(200, {"results": [{"id": "found-1",
+                                          "name": name}]}),
+                      (200, {"id": "found-1", "indicators": [
+                          {"indicator": "1.2.3.4"},
+                          {"indicator": "45.147.10.9"},
+                          {"indicator": "6.6.6.6"}]})])
+    row2, _ = run_round(tmp_path, fake2, aggregate=agg, events=ev,
+                        send=True)
+    assert row2["outcome"] == "reconcile_mismatch"
+    rounds = ox.load_rounds(tmp_path / "rounds.jsonl")
+    # 上一轮那条已标 reconcile_mismatch(本轮 fail 行之外只有一条)
+    prevs = [r for r in rounds if r["outcome"] == "reconcile_mismatch"]
+    assert len(prevs) == 2 and prevs[0] is not rounds[-1]
+    assert "1325" in prevs[0].get("note", "")
+    fake3 = FakeHttp()
+    row3, _ = run_round(tmp_path, fake3, aggregate=agg, events=ev,
+                        send=True)
+    assert fake3.calls == []
+    assert row3["outcome"] == "no_new"
+
+
+def test_health_warns_on_abnormal_last_round(tmp_path, monkeypatch):
+    # #1325(brief-1325;一审 P2-1,裁决第 8 条另一半):上一轮 outcome
+    # 是未知 / 对账失败 / 被拒 → 健康轮单列告警、退出码非零;
+    # 已发 / 已对账 / 无新指标 → 不因此告警
+    agg, ev = seed_fixture(tmp_path, mid_ips=("45.147.10.9",))
+    run_round(tmp_path, FakeHttp(), aggregate=agg, events=ev)  # 建台账+轮记录
+    monkeypatch.setenv("OTX_API_KEY", KEY)
+    for outcome, bad in (("unknown", True), ("reconcile_failed", True),
+                         ("rejected", True), ("reconcile_mismatch", True),
+                         ("sent", False),
+                         ("reconciled", False), ("no_new", False)):
+        rp = tmp_path / "rounds.jsonl"
+        rounds = ox.load_rounds(rp)
+        rounds[-1]["outcome"] = outcome
+        ox.save_rounds(rp, rounds)
+        lines, warns = ox.health_check(tmp_path, ev, now=NOW)
+        assert (warns > 0) == bad, outcome
+        text = "\n".join(lines)
+        if bad:
+            assert outcome in text
+
+
+def test_health_main_nonzero_on_unknown_last_round(tmp_path, monkeypatch,
+                                                   capsys):
+    monkeypatch.setenv("OTX_API_KEY", KEY)
+    agg, ev = seed_fixture(tmp_path, mid_ips=("45.147.10.9",))
+    run_round(tmp_path, FakeHttp(), aggregate=agg, events=ev)  # dry-run: rc 0
+    argv = ["--health", "--state-dir", str(tmp_path),
+            "--php2shell-events", str(ev)]
+    assert ox.main(argv) == 0
+    rp = tmp_path / "rounds.jsonl"
+    rounds = ox.load_rounds(rp)
+    rounds[-1]["outcome"] = "unknown"
+    ox.save_rounds(rp, rounds)
+    assert ox.main(argv) == 1
+    assert "unknown" in capsys.readouterr().out
+
+
+def test_reconcile_failed_backfill_network_error_retries(tmp_path):
+    agg, ev = seed_fixture(tmp_path)
+    _seed_reconcile_failed_round(tmp_path,
+                                 ["1.2.3.4", "45.147.10.9"])
+    # 补读又遇网络错 → 保持 reconcile_failed,下一轮再补
+    fake = FakeHttp(errors=["still down"])
+    row, _ = run_round(tmp_path, fake, aggregate=agg, events=ev,
+                       send=True, pre_dryrun=False)
+    assert row["outcome"] == "reconcile_failed"
+
+
+# ── 第 3 条:事件文件新鲜度 ──────────────────────────────────
+
+def test_events_mtime_recorded_and_stale_warns(tmp_path):
+    import os as _os
+    agg, ev = seed_fixture(tmp_path, mid_ips=("45.147.10.9",))
+    row, _ = run_round(tmp_path, FakeHttp(), aggregate=agg, events=ev)
+    assert row.get("events_mtime")          # 每轮记录带事件文件修改时间
+    assert not any("stale" in w.lower() for w in row["warnings"])
+    # 超 48 小时(EVENTS_STALE_HOURS)→ 告警;发不发仍按现有逻辑
+    old = NOW.timestamp() - 49 * 3600
+    _os.utime(ev, (old, old))
+    row2, _ = run_round(tmp_path, FakeHttp(), aggregate=agg, events=ev)
+    assert row2["events_stale"] is True
+    assert any("stale" in w.lower() for w in row2["warnings"])
+    assert row2["outcome"] == "dry-run"     # 不自动停发
+
+
+def test_events_stale_dryrun_exit_code_nonzero(tmp_path, monkeypatch):
+    import os as _os
+    from datetime import datetime as _dt
+    today = _dt.now().strftime("%Y-%m-%d")
+    agg, ev = seed_fixture(tmp_path, mid_ips=("45.147.10.9",))
+    write_aggregate(agg, [
+        f"45.147.10.9,{today}T01:00:00Z,{today}T02:00:00Z,http,7"],
+        day=today)
+    write_techniques(agg, {
+        "45.147.10.9": {"services": ["e/CVE-2024-1234"]}}, day=today)
+    (tmp_path / "cdn.csv").write_text("198.51.100.0/24,TestCDN\n",
+                                      encoding="utf-8")
+    old = _dt.now().timestamp() - 49 * 3600
+    _os.utime(ev, (old, old))
+    monkeypatch.delenv("OTX_API_KEY", raising=False)
+    rc = ox.main(["--aggregate-dir", str(agg),
+                  "--php2shell-events", str(ev),
+                  "--state-dir", str(tmp_path),
+                  "--cdn-ranges", str(tmp_path / "cdn.csv")])
+    assert rc == 1   # 事件文件超龄:不拦发,但退出码要响
+
+
+# ── 第 4 条:健康轮只读检查 ──────────────────────────────────
+
+def test_health_check_readonly_summary(tmp_path, monkeypatch):
+    agg, ev = seed_fixture(tmp_path, mid_ips=("45.147.10.9",))
+    # 造一份有台账、有轮记录的状态
+    run_round(tmp_path, FakeHttp(), aggregate=agg, events=ev)
+    def triples(root):
+        return sorted((str(p), p.stat().st_size, p.stat().st_mtime)
+                      for p in root.rglob("*") if p.is_file())
+    before = triples(tmp_path)
+    monkeypatch.setenv("OTX_API_KEY", KEY)
+    lines, warns = ox.health_check(tmp_path, ev, now=NOW)
+    assert warns == 0
+    text = "\n".join(lines)
+    assert "ledger" in text and "rounds" in text
+    assert "events" in text and "send marker" in text
+    assert "set" in text      # key 有/无,只报有无
+    assert KEY not in text    # 不打印 key 值
+    after = triples(tmp_path)
+    assert before == after    # 零写入:文件名、大小、修改时间都不变(P2-5)
+
+
+def test_health_check_warns_and_nonzero(tmp_path, monkeypatch):
+    monkeypatch.delenv("OTX_API_KEY", raising=False)
+    agg, ev = seed_fixture(tmp_path, mid_ips=())
+    lines, warns = ox.health_check(tmp_path, ev, now=NOW)
+    assert warns > 0
+    text = "\n".join(lines)
+    assert "ledger missing" in text
+    assert "not set" in text
+
+
+def test_health_main_flag(tmp_path, monkeypatch, capsys):
+    monkeypatch.delenv("OTX_API_KEY", raising=False)
+    agg, ev = seed_fixture(tmp_path, mid_ips=())
+    rc = ox.main(["--health", "--state-dir", str(tmp_path),
+                  "--php2shell-events", str(ev)])
+    assert rc == 1   # 有告警项非零
+    assert "WARN" in capsys.readouterr().out
+
+
+# ── 第 5 条:台账缺失的 gate_refused 要人工处理后才能真发 ─────
+
+def test_ledger_loss_gate_requires_ack(tmp_path, monkeypatch):
+    agg, ev = seed_fixture(tmp_path, mid_ips=("45.147.10.9",))
+    # 历史轮里有 gate_refused 且理由是台账缺失;台账后来又被建出来
+    # (比如搜索认领当场建的)→ 没有显式解除参数就拒发
+    (tmp_path / "rounds.jsonl").write_text(json.dumps({
+        "round_id": "r0", "ts": "2026-12-16T00:00:00+00:00",
+        "mode": "send", "outcome": "gate_refused",
+        "pulse_name": "ipradar-honeypot-2026-12-17",
+        "indicators": [],
+        "error": "send gate: ledger missing at x"}, ensure_ascii=False)
+        + "\n", encoding="utf-8")
+    run_round(tmp_path, FakeHttp(), aggregate=agg, events=ev)  # dry-run 建台账
+    fake = FakeHttp([(200, {"id": "p"}),
+                     (200, {"id": "p", "indicators": [
+                         {"indicator": "1.2.3.4"},
+                         {"indicator": "45.147.10.9"}]})])
+    row, _ = run_round(tmp_path, fake, aggregate=agg, events=ev,
+                       send=True)
+    assert row["outcome"] == "gate_refused"
+    assert "--ack-ledger-loss" in (row.get("error") or "")
+    assert not any(c[0] == "POST" for c in fake.calls)
+    # 带显式参数解除后放行
+    fake2 = FakeHttp([(200, {"id": "p"}),
+                      (200, {"id": "p", "indicators": [
+                          {"indicator": "1.2.3.4"},
+                          {"indicator": "45.147.10.9"}]})])
+    row2, _ = run_round(tmp_path, fake2, aggregate=agg, events=ev,
+                        send=True, ack_ledger_loss=True)
+    assert row2["outcome"] == "sent"
+    assert row2.get("ack_ledger_loss") is True   # P1-1:确认标记落轮记录
+    # 第三轮(#1318 评审 P1-1):不带参数不再因这条历史被拒
+    fake3 = FakeHttp()
+    row3, _ = run_round(tmp_path, fake3, aggregate=agg, events=ev,
+                        send=True)
+    assert row3["outcome"] == "no_new" and fake3.calls == []
+    # 健康轮同口径:不再报台账缺失告警
+    lines, warns = ox.health_check(tmp_path, ev, now=NOW)
+    assert not any("ledger missing" in l for l in lines)
+    # 确认之后再丢一次台账(新的未确认拒发历史)→ 重新拦
+    with (tmp_path / "rounds.jsonl").open("a", encoding="utf-8") as f:
+        f.write(json.dumps({
+            "round_id": "r9", "ts": "2026-12-17T00:00:00+00:00",
+            "mode": "send", "outcome": "gate_refused",
+            "pulse_name": "x", "indicators": [],
+            "error": "send gate: ledger missing at x"},
+            ensure_ascii=False) + "\n")
+    fake4 = FakeHttp()
+    row4, _ = run_round(tmp_path, fake4, aggregate=agg, events=ev,
+                        send=True)
+    assert row4["outcome"] == "gate_refused" and fake4.calls == []
+    assert "--ack-ledger-loss" in (row4.get("error") or "")
+    assert "ledger missing" not in (row4.get("error") or "")  # P2-7
+# ── 第 9 条:聚合件首末时间两列解析,坏行计不静默 ─────────────
+
+def test_bad_timestamp_rows_counted_and_times_normalized(tmp_path):
+    agg, _ = seed_fixture(tmp_path, mid_ips=())
+    write_aggregate(agg, [
+        "45.147.10.9,2026-12-17T01:00:00Z,2026-12-17T02:00:00Z,http,7",
+        "45.147.10.10,not-a-date,also-bad,http,7"])
+    write_techniques(agg, {ip: {"services": ["e/CVE-2024-1234"]}
+                           for ip in ("45.147.10.9", "45.147.10.10")})
+    ev = write_events(tmp_path, [])
+    row, fake = run_round(tmp_path, FakeHttp(), aggregate=agg, events=ev)
+    assert row["indicators"] == ["45.147.10.9"]      # 坏行 IP 不发
+    assert row["counts"]["rejected_bad_timestamp"] == 1   # 计数,不静默
+    assert any("timestamp" in w.lower() for w in row["warnings"])
+    body = json.loads((tmp_path / f"manifest-{row['round_id']}.json")
+                      .read_text(encoding="utf-8"))
+    desc = body["indicators"][0]["description"]
+    assert "first_seen=2026-12-17T01:00:00Z" in desc   # 解析后再格式化
+    assert "last_seen=2026-12-17T02:00:00Z" in desc
+
+
+# ══ #1318 评审修正轮(改后合并)══════════════════════════════
+
+# ── P1-2:搜索认领后读回遇网络错 → 上一轮改标 reconcile_failed
+#    (保留 pulse id),下一轮补读接上 ─────────────────────────
+
+def test_backfill_claim_readback_network_error_then_backfill(tmp_path):
+    agg, ev = seed_fixture(tmp_path)
+    fake = FakeHttp(errors=["timeout"])
+    row, _ = run_round(tmp_path, fake, aggregate=agg, events=ev, send=True)
+    name = row["pulse_name"]
+    # 认领成功但读回抛网络错:上一轮必须改标 reconcile_failed 并保留
+    # pulse id,否则下一轮补读循环永远跳过(评审 P1-2)
+    calls2 = []
+
+    def fake2(method, url, api_key, body=None, timeout=None):
+        calls2.append((method, url))
+        if len(calls2) == 1:   # 搜索
+            return 200, {"results": [{"id": "found-1", "name": name}]}, ""
+        raise ox.OTXNetworkError("net down")   # 读回
+
+    row2, _ = run_round(tmp_path, fake2, aggregate=agg, events=ev,
+                        send=True)
+    assert row2["outcome"] == "reconcile_failed"
+    rounds = ox.load_rounds(tmp_path / "rounds.jsonl")
+    prev = [r for r in rounds if r.get("pulse_id") == "found-1"][0]
+    assert prev["outcome"] == "reconcile_failed"
+    # 下一轮:一次 GET 补读一致 → 上一轮转 reconciled
+    fake3 = FakeHttp([(200, {"id": "found-1", "indicators": [
+        {"indicator": "1.2.3.4"}, {"indicator": "45.147.10.9"}]})])
+    row3, _ = run_round(tmp_path, fake3, aggregate=agg, events=ev,
+                        send=True)
+    assert fake3.calls == [("GET", f"{ox.OTX_BASE}/pulses/found-1")]
+    rounds = ox.load_rounds(tmp_path / "rounds.jsonl")
+    prev = [r for r in rounds if r.get("pulse_id") == "found-1"][0]
+    assert prev["outcome"] == "reconciled"
+
+
+# ── P2-4:key 不泄漏再钉真发路径(假网络跑真发)───────────────
+
+def test_key_never_leaks_send_path(tmp_path, monkeypatch):
+    agg, ev = seed_fixture(tmp_path, mid_ips=("45.147.10.9",))
+    fake = FakeHttp([(200, {"id": "p"}),
+                     (200, {"id": "p", "indicators": [
+                         {"indicator": "1.2.3.4"},
+                         {"indicator": "45.147.10.9"}]})])
+    monkeypatch.setenv("OTX_API_KEY", KEY)
+    row, _ = run_round(tmp_path, fake, aggregate=agg, events=ev, send=True)
+    assert row["outcome"] == "sent"
+    # 轮记录 JSON 与盘面文件都没有 key
+    rounds_text = (tmp_path / "rounds.jsonl").read_text(encoding="utf-8")
+    assert KEY not in rounds_text
+    for path in tmp_path.rglob("*"):
+        if path.is_file():
+            assert KEY not in path.read_text(encoding="utf-8"), path
+
+
+# ── P2-6:有坏时间计数时退出码非零 ──────────────────────────
+
+def test_bad_timestamp_exit_code_nonzero(tmp_path, monkeypatch):
+    from datetime import datetime as _dt
+    today = _dt.now().strftime("%Y-%m-%d")
+    agg, ev = seed_fixture(tmp_path, mid_ips=())
+    # 唯一候选的两个时间列都坏 → 结果 no_new,退出码也要响(评审 P2-6)
+    write_aggregate(agg, [
+        f"45.147.10.9,not-a-date,also-bad,http,7"], day=today)
+    write_techniques(agg, {
+        "45.147.10.9": {"services": ["e/CVE-2024-1234"]}}, day=today)
+    (tmp_path / "cdn.csv").write_text("198.51.100.0/24,TestCDN\n",
+                                      encoding="utf-8")
+    monkeypatch.delenv("OTX_API_KEY", raising=False)
+    rc = ox.main(["--aggregate-dir", str(agg),
+                  "--php2shell-events", str(ev),
+                  "--state-dir", str(tmp_path),
+                  "--cdn-ranges", str(tmp_path / "cdn.csv")])
+    assert rc == 1

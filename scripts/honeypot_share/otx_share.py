@@ -51,7 +51,23 @@ HTTP_TIMEOUT_SECONDS = 30
 PULSE_TAGS = ["honeypot", "ipradar"]
 PULSE_PUBLIC = True               # 任务书 6 节第 5 步:公开 pulse
 LEDGER_ACTIONS = {"dry-run", "sent", "deleted", "deleted_automatic",
-                  "reconciled"}
+                  "delete_pending", "reconciled"}  # #1318 第 6 条:补
+                  # delete_pending(删除失败记的动作,P1-2 #1314 评审引入)
+
+# #1318 第 3 条(一审 P2-10):事件文件新鲜度阈值 48 小时,出处 = 服务器
+# 上那份事件文件十来天没更新(2026-12-07 mtime),高档读的一直是旧数据
+EVENTS_STALE_HOURS = 48
+# #1318 第 5 条(二审小尾巴 5):轮记录里「gate_refused 且台账缺失」的
+# 判定字样,与 check_send_gates 的台账闸错误信息保持同一措辞
+LEDGER_LOSS_MARK = "ledger missing"
+# 裁决第 8 条:健康轮里上一轮超过 30 小时没跑打异常(不新开通知渠道)
+HEALTH_ROUND_MAX_AGE_HOURS = 30
+# 健康轮要告警的上一轮异常结果(#1325,brief-1325;一审 P2-1,裁决
+# 第 8 条的另一半):未知 / 对账失败 / 被拒都要人知道;
+# reconcile_mismatch 由主会话按评审 P2-1 裁定加入 —— 健康摘要给人看,
+# 对账不一致要在当天的健康轮里响一次,不能只响发生那一轮
+HEALTH_BAD_OUTCOMES = {"unknown", "reconcile_failed", "rejected",
+                       "reconcile_mismatch"}
 
 # 网络只经这一处;测试把它整个换掉,并把 _urlopen 换成一调用就抛错的桩,
 # 谁不小心发了真请求测试就红(任务书 6 节第 10 步)。
@@ -99,6 +115,15 @@ def http_request(method: str, url: str, api_key: str | None,
 
 # ── 挑指标(两档 + 排除 + 台账去重)────────────────────────────
 
+def parse_agg_ts(value: object) -> str:
+    """聚合件首末时间两列(#1318 第 9 条,一审 P2-15):ISO 解析后按
+    UTC 回格式化;解析不了抛 ValueError,调用方按坏行处理,不静默。"""
+    dt = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+
+
 def select_indicators(rows: list[dict], techniques: dict[str, dict],
                       payload_events: list[dict], ledger: list[dict],
                       curated: frozenset, cdn_nets: list) -> tuple[
@@ -118,7 +143,8 @@ def select_indicators(rows: list[dict], techniques: dict[str, dict],
         "high_tier": 0, "mid_tier": 0, "both_tiers": 0,
         "rejected_reserved": 0, "rejected_curated_infra": 0,
         "rejected_honeypot_self": 0, "rejected_cdn_range": 0,
-        "rejected_sent_dedup": 0, "new_ips": 0,
+        "rejected_sent_dedup": 0, "rejected_bad_timestamp": 0,
+        "new_ips": 0,
     }
     high = {ev["ip"] for ev in payload_events
             if ev["kind"] == "alert" and HIGH_TIER_TAG in ev["tags"]}
@@ -143,6 +169,16 @@ def select_indicators(rows: list[dict], techniques: dict[str, dict],
                and e.get("action") == "sent" for e in ledger):
             stats["rejected_sent_dedup"] += 1
             continue
+        row = by_ip.get(ip)
+        if row is not None:
+            # 首末时间两列解析不了就按坏行处理(#1318 第 9 条):计数、
+            # 不静默丢,该 IP 本轮不发
+            try:
+                parse_agg_ts(row["first_seen"])
+                parse_agg_ts(row["last_seen"])
+            except ValueError:
+                stats["rejected_bad_timestamp"] += 1
+                continue
         kept.append(ip)
     stats["new_ips"] = len(kept)
     indicators = [build_indicator(ip, tier_of[ip], by_ip.get(ip),
@@ -167,8 +203,10 @@ def build_indicator(ip: str, tier: str, row: dict | None, cves: list[str],
         if cves:
             parts.append(f"cves={','.join(cves)}")
         parts.append(f"events={row['total_events']}")
-        parts.append(f"first_seen={row['first_seen']}")
-        parts.append(f"last_seen={row['last_seen']}")
+        # 首末时间解析成时间再格式化(#1318 第 9 条);select_indicators
+        # 已校验过,这里解析不会抛
+        parts.append(f"first_seen={parse_agg_ts(row['first_seen'])}")
+        parts.append(f"last_seen={parse_agg_ts(row['last_seen'])}")
     version = ipaddress.ip_address(ip).version
     return {"type": "IPv6" if version == 6 else "IPv4", "indicator": ip,
             "description": "; ".join(parts)}
@@ -377,10 +415,109 @@ def check_send_gates(ledger_path: Path, cdn_path: Path, now: datetime,
 
 # ── 一轮(任务书 6 节第 6 步顺序)────────────────────────────
 
+def unacknowledged_ledger_loss(rounds: list[dict]) -> bool:
+    """台账缺失拒发的未确认判定(P1-1,#1318 评审):轮记录里出现过
+    gate_refused 且理由是台账缺失(丢台账会重发,#1318 第 5 条)时,人工
+    补账核对后带 --ack-ledger-loss 真发通过的那轮会在轮记录里留确认标记
+    (ack_ledger_loss);判定只看「最近一次确认之后还有没有未确认的台账
+    缺失拒发」——确认一次后历史放行,确认之后再丢台账重新拦。"""
+    last_ack = -1
+    for i, r in enumerate(rounds):
+        if r.get("ack_ledger_loss"):
+            last_ack = i
+    return any(r.get("outcome") == "gate_refused"
+               and LEDGER_LOSS_MARK in str(r.get("error") or "")
+               for r in rounds[last_ack + 1:])
+
+
+# ── 健康轮只读检查(#1318 第 4 条,一审 P2-11 / 裁决第 8 条第三样)──
+
+def health_check(state_dir: Path, events_path: Path,
+                 now: datetime | None = None) -> tuple[list[str], int]:
+    """零网络、零写入的只读摘要:台账、轮记录、事件文件新鲜度、真发标记、
+    key 有无(只报「有 / 无」,不打印 key)。返回 (摘要行, 告警数);
+    全部正常告警 0,有告警项退出码非零(由 main 决定)。"""
+    if now is None:
+        now = datetime.now(timezone.utc)
+    state_dir, events_path = Path(state_dir), Path(events_path)
+    lines: list[str] = []
+    warns = 0
+
+    def warn(msg: str) -> None:
+        nonlocal warns
+        warns += 1
+        lines.append(f"WARN: {msg}")
+
+    # 1) 台账
+    ledger_path = state_dir / "sent-ledger.jsonl"
+    if ledger_path.exists():
+        try:
+            ledger = ts.load_ledger(ledger_path)
+            counts: dict[str, int] = {}
+            for e in ledger:
+                a = str(e.get("action"))
+                counts[a] = counts.get(a, 0) + 1
+            lines.append(f"ledger: {len(ledger)} rows, actions={counts}")
+        except ts.ShareError as e:
+            warn(f"ledger unreadable: {e}")
+    else:
+        warn(f"ledger missing: {ledger_path} — 丢台账会重发,先人工核对")
+    # 2) 轮记录(含台账缺失历史,单列,配合第 5 条)
+    rounds_path = state_dir / "rounds.jsonl"
+    rounds: list[dict] = []
+    if rounds_path.exists():
+        try:
+            rounds = load_rounds(rounds_path)
+        except ts.ShareError as e:
+            warn(f"rounds unreadable: {e}")
+    lines.append(f"rounds: {len(rounds)} recorded")
+    if rounds:
+        last = rounds[-1]
+        lines.append(f"last round: {last.get('round_id')} "
+                     f"outcome={last.get('outcome')}")
+        if last.get("outcome") in HEALTH_BAD_OUTCOMES:
+            # #1325(brief-1325;一审 P2-1):上一轮未知 / 对账失败 /
+            # 被拒 → 单列告警 + 退出码非零
+            warn(f"last round outcome={last.get('outcome')} — 上一轮结果"
+                 f"异常,先查轮记录再决定发不发")
+        try:
+            age_h = (now - datetime.fromisoformat(
+                str(last.get("ts")))).total_seconds() / 3600
+            if age_h > HEALTH_ROUND_MAX_AGE_HOURS:
+                warn(f"last round is {age_h:.0f}h old (over "
+                     f"{HEALTH_ROUND_MAX_AGE_HOURS}h) — 轮可能停了")
+        except ValueError:
+            warn("last round ts unparseable")
+    if unacknowledged_ledger_loss(rounds):
+        warn("rounds history has a " + LEDGER_LOSS_MARK + " gate_refused "
+             "— 台账丢过的实例,人工补账核对后真发需 --ack-ledger-loss")
+    # 3) 事件文件新鲜度(同一阈值 EVENTS_STALE_HOURS,出处见常量注释)
+    if events_path.is_file():
+        mtime = datetime.fromtimestamp(events_path.stat().st_mtime,
+                                       tz=timezone.utc)
+        age_h = (now - mtime).total_seconds() / 3600
+        lines.append(f"events: mtime={mtime.isoformat()} age={age_h:.1f}h")
+        if age_h > EVENTS_STALE_HOURS:
+            warn(f"events file stale (older than {EVENTS_STALE_HOURS}h) — "
+                 f"高档证据可能断了")
+    else:
+        warn(f"events file missing: {events_path}")
+    # 4) 真发标记
+    if (state_dir / "SEND_ENABLED").exists():
+        lines.append("send marker: present (--send 会真发)")
+    else:
+        lines.append("send marker: absent (dry-run)")
+    # 5) key 只报有无
+    lines.append("OTX_API_KEY: set" if os.environ.get("OTX_API_KEY")
+                 else "OTX_API_KEY: not set")
+    return lines, warns
+
+
 def run_round(aggregate_dir: Path, php2shell_events: Path, state_dir: Path,
               cdn_ranges_path: Path, send: bool = False,
               api_key: str | None = None, now: datetime | None = None,
-              sleep_fn=time.sleep, http=http_request) -> dict:
+              sleep_fn=time.sleep, http=http_request,
+              ack_ledger_loss: bool = False) -> dict:
     """一轮:返回轮次账本行(rounds.jsonl 一行)。dry-run 模式零网络
     调用(A4 验收)。退出码由 main 按 outcome 决定。"""
     if now is None:
@@ -403,6 +540,12 @@ def run_round(aggregate_dir: Path, php2shell_events: Path, state_dir: Path,
         raise ts.ShareError(
             f"php2shell events file missing: {php2shell_events} — 高档证据"
             f"悄悄消失正是第一刀 3.1 节那种事故,必填即拒跑")
+    # 事件文件修改时间记进每轮记录(#1318 第 3 条,一审 P2-10):超龄
+    # 只告警 + 退出码,仍按现有逻辑决定发不发,不自动停发
+    events_mtime = datetime.fromtimestamp(
+        php2shell_events.stat().st_mtime, tz=timezone.utc)
+    events_stale = (now - events_mtime
+                    > timedelta(hours=EVENTS_STALE_HOURS))
     csv_path = ts.latest_named(aggregate_dir, ts._AGGREGATE_NAME_RE)
     tech_path = ts.latest_named(aggregate_dir, ts._TECHNIQUES_NAME_RE)
     agg_date = ts._AGGREGATE_NAME_RE.match(csv_path.name).group(1)
@@ -419,7 +562,14 @@ def run_round(aggregate_dir: Path, php2shell_events: Path, state_dir: Path,
         "pulse_name": name, "indicators": [], "counts": {},
         "pulse_id": None, "deleted": [], "error": None,
         "outcome": None, "warnings": [],
+        "events_mtime": events_mtime.isoformat(),
+        "events_stale": events_stale,
     }
+    if events_stale:
+        round_row["warnings"].append(
+            f"events file stale (mtime {events_mtime.isoformat()}, older "
+            f"than {EVENTS_STALE_HOURS}h) — 高档证据可能断了,发不发仍按"
+            f"现有逻辑,退出码会响")
 
     def fail(outcome: str, error: str | None = None) -> dict:
         round_row["outcome"] = outcome
@@ -433,8 +583,68 @@ def run_round(aggregate_dir: Path, php2shell_events: Path, state_dir: Path,
                     f"latest aggregate {agg_date} != run date {host_today} "
                     f"— 聚合没写完或断供,本轮不跑")
 
-    # 2. 清理上一轮的未知结果(仅 --send;dry-run 零网络)
+    # 2. 清理上一轮的未知结果与补对账(仅 --send;dry-run 零网络)
     if send:
+        # 2-0. 台账缺失闸(P2-2,#1318 评审:挪到真发分支最前面,未确认
+        #      的实例不再搜索认领、不再写台账行):
+        #      - 未确认的历史拒发 → 拒发(信息不含台账缺失字样,P2-7:
+        #        否则每次被拒都新添一条台账缺失轮记录,历史越攒越乱);
+        #      - 带 --ack-ledger-loss 通过 → 轮记录留确认标记(P1-1),
+        #        之后不带参数也放行,直到确认之后再丢一次台账
+        if unacknowledged_ledger_loss(rounds):
+            if not ack_ledger_loss:
+                return fail("gate_refused",
+                            "rounds history has an unacknowledged "
+                            "ledger-loss refusal — 台账丢过的实例要先人工"
+                            "补账核对,带 --ack-ledger-loss 重跑才解除")
+            round_row["ack_ledger_loss"] = True
+        # 2a. reconcile_failed 的轮下一轮补读(#1318 第 2 条,一审 P2-3):
+        #     读回一致转 reconciled 并补台账;不一致写轮记录 + 非零退出码;
+        #     再遇网络错保持 reconcile_failed,下一轮继续补
+        for prev in rounds:
+            if prev.get("outcome") != "reconcile_failed":
+                continue
+            pid = prev.get("pulse_id")
+            if not pid:
+                continue
+            try:
+                got = read_pulse_indicators(pid, api_key, http)
+            except OTXNetworkError as e:
+                return fail("reconcile_failed",
+                            f"read-back {pid}: {e} — 下一轮继续补读")
+            got_ips = sorted(str(g.get("indicator") or g.get("indicators"))
+                             for g in got)
+            if got_ips != sorted(prev.get("indicators", [])):
+                # 补读不一致两路统一(#1325,brief-1325;一审 P2-3):
+                # 那条轮记录标成 reconcile_mismatch,本轮退出码非零;
+                # 对账不一致是数据问题,由人看轮记录处理,不卡住后面
+                # 正常的轮 —— 下一轮两个补读循环都不认这个 outcome,
+                # 照常继续发新指标
+                prev["outcome"] = "reconcile_mismatch"
+                prev["note"] = f"{prev.get('note')}; backfill read-back mismatch (#1325)"
+                return fail("reconcile_mismatch",
+                            f"read-back {pid} != manifest: missing "
+                            f"{set(prev.get('indicators', [])) - set(got_ips)}"
+                            f" extra {set(got_ips) - set(prev.get('indicators', []))}"
+                            f" — 补读不一致,人工核对")
+            prev["outcome"] = "reconciled"
+            prev["note"] = "reconciled by backfill read-back (#1318)"
+            save_rounds(rounds_path, rounds)
+            ledger = ts.load_ledger(ledger_path) \
+                if ledger_path.exists() else []
+            if not any(e.get("platform") == PLATFORM
+                       and e.get("action") == "reconciled"
+                       and e.get("response_id") == pid for e in ledger):
+                append_ledger(ledger_path, [ledger_row(
+                    datetime.now(timezone.utc), pid,
+                    ts.content_fingerprint(
+                        {"pulse": pid, "platform": PLATFORM}),
+                    "reconciled", pid, round_id)])
+        # 2b. unknown 轮搜索认领(#1224 原有逻辑):
+        #     - 搜到:认领、补 sent 台账,然后读回对账(#1318 第 2 条):
+        #       一致补 reconciled;不一致写轮记录 + 非零退出码;
+        #     - 搜不到:标 not_found 并保存(#1318 第 1 条,一审 P2-2),
+        #       之后不再每轮重搜;那批 IP 回到待发
         for prev in rounds:
             if prev.get("outcome") != "unknown":
                 continue
@@ -444,25 +654,64 @@ def run_round(aggregate_dir: Path, php2shell_events: Path, state_dir: Path,
                 return fail("search_failed",
                             f"unknown 轮 {prev['round_id']} 判不了:{e} — "
                             f"停在这一步,本轮不发")
-            if found:
-                ledger = ts.load_ledger(ledger_path) \
-                    if ledger_path.exists() else []
-                now2 = datetime.now(timezone.utc)
-                append_ledger(ledger_path, [
-                    ledger_row(now2, ip,
-                               ts.content_fingerprint(
-                                   {"ioc": ip, "platform": PLATFORM}),
-                               "sent", found, prev["round_id"])
-                    for ip in prev.get("indicators", [])
-                    if not any(e.get("platform") == PLATFORM
-                               and e.get("ioc") == ip
-                               and e.get("action") == "sent"
-                               for e in ledger)])
-                prev["outcome"] = "sent"
-                prev["pulse_id"] = found
-                prev["note"] = "backfilled from search (previous unknown)"
+            if not found:
+                prev["outcome"] = "not_found"
+                prev["note"] = "search came back empty; pulse not created"
                 save_rounds(rounds_path, rounds)
-            # 没找到 = 那只 pulse 没建成,那批 IP 自然回到待发,不改账
+                continue
+            ledger = ts.load_ledger(ledger_path) \
+                if ledger_path.exists() else []
+            now2 = datetime.now(timezone.utc)
+            append_ledger(ledger_path, [
+                ledger_row(now2, ip,
+                           ts.content_fingerprint(
+                               {"ioc": ip, "platform": PLATFORM}),
+                           "sent", found, prev["round_id"])
+                for ip in prev.get("indicators", [])
+                if not any(e.get("platform") == PLATFORM
+                           and e.get("ioc") == ip
+                           and e.get("action") == "sent"
+                           for e in ledger)])
+            prev["outcome"] = "sent"
+            prev["pulse_id"] = found
+            prev["note"] = "backfilled from search (previous unknown)"
+            save_rounds(rounds_path, rounds)
+            # 读回对账(#1318 第 2 条):认领回来的 pulse 与本地记录比对
+            try:
+                got = read_pulse_indicators(found, api_key, http)
+            except OTXNetworkError as e:
+                # P1-2(#1318 评审):上一轮已标 sent,若不保留 pulse id,
+                # 下一轮补读循环会跳过,永远不补 —— 改标 reconcile_failed
+                # 并保留 id 落盘,下一轮现有补读循环接上
+                prev["outcome"] = "reconcile_failed"
+                prev["pulse_id"] = found
+                prev["note"] = ("read-back failed at claim time; "
+                                "backfill read next round")
+                save_rounds(rounds_path, rounds)
+                return fail("reconcile_failed",
+                            f"read-back {found}: {e} — 下一轮补读")
+            got_ips = sorted(str(g.get("indicator") or g.get("indicators"))
+                             for g in got)
+            if got_ips != sorted(prev.get("indicators", [])):
+                # 认领路读回不一致同样标 reconcile_mismatch(#1325,
+                # brief-1325;一审 P2-3):与补读路同口径,本轮非零
+                # 退出码,下一轮照常(why 见 2a 分支注释)
+                prev["outcome"] = "reconcile_mismatch"
+                prev["note"] = f"{prev.get('note')}; claim read-back mismatch (#1325)"
+                return fail("reconcile_mismatch",
+                            f"read-back {found} != local record: missing "
+                            f"{set(prev.get('indicators', [])) - set(got_ips)}"
+                            f" extra {set(got_ips) - set(prev.get('indicators', []))}"
+                            f" — 读回不一致,人工核对")
+            if not any(e.get("platform") == PLATFORM
+                       and e.get("action") == "reconciled"
+                       and e.get("response_id") == found for e in ledger):
+                append_ledger(ledger_path, [ledger_row(
+                    datetime.now(timezone.utc), found,
+                    ts.content_fingerprint(
+                        {"pulse": found, "platform": PLATFORM}),
+                    "reconciled", found, round_id)])
+            # 没找到的那批 IP 自然回到待发,不改账
 
     # 3. 删到期的 pulse。挂台账不挂真发标记(ADR 0029 起草时发现的任务
     #    书矛盾,所有者 2026-12-18 裁定):只有台账里记着我们已经发出去的
@@ -530,6 +779,10 @@ def run_round(aggregate_dir: Path, php2shell_events: Path, state_dir: Path,
                 else [])
     indicators, stats = select_indicators(
         rows, techniques, payload_events, ledger, curated, cdn_nets)
+    if stats["rejected_bad_timestamp"]:
+        round_row["warnings"].append(
+            f"{stats['rejected_bad_timestamp']} aggregate row(s) with "
+            f"bad timestamp columns — 按坏行计,本轮不发")
     round_row["counts"] = stats
     round_row["indicators"] = [i["indicator"] for i in indicators]
     high = stats["high_tier"]
@@ -551,7 +804,8 @@ def run_round(aggregate_dir: Path, php2shell_events: Path, state_dir: Path,
     #    全部目的就在这份文件)
     write_manifest(state_dir, round_id, body)
 
-    # 7. 真发三道闸(在清单之后查,清单永远先落盘给人看)
+    # 7. 真发三道闸(在清单之后查,清单永远先落盘给人看;台账缺失闸已
+    #    挪到真发分支最前面,见第 2-0 步)
     if send:
         try:
             check_send_gates(ledger_path, cdn_ranges_path, now,
@@ -677,30 +931,48 @@ def delete_recorded_pulse(state_dir: Path, pulse_id: str,
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(
         description="#1224 蜜罐 → OTX pulse(真发缺省关,dry-run 缺省开)")
-    ap.add_argument("--aggregate-dir", required=True,
-                    help="蜜罐聚合件目录(/opt/honyport/aggregate)")
+    ap.add_argument("--aggregate-dir", default=None,
+                    help="蜜罐聚合件目录(/opt/honyport/aggregate);"
+                         "--health 模式下不需要")
     ap.add_argument("--php2shell-events", type=Path, required=True,
                     help=("php2shell events.jsonl(必填:文件不在就报错,"
                           "高档证据悄悄消失要响,不静默)"))
     ap.add_argument("--state-dir", type=Path, required=True,
                     help="状态目录(/opt/ipradar-share)")
-    ap.add_argument("--cdn-ranges", type=Path, required=True,
-                    help="CDN 段文件(cdn_edges.csv 同构)")
+    ap.add_argument("--cdn-ranges", type=Path, default=None,
+                    help="CDN 段文件(cdn_edges.csv 同构);--health 模式下"
+                         "不需要")
     ap.add_argument("--send", action="store_true",
                     help="真发(缺省关;还需 /opt/ipradar-share/SEND_ENABLED"
                          " 在场,由包装脚本决定)")
     ap.add_argument("--delete-pulse", default=None,
                     help="只删台账里记为 sent 的 pulse id(误发处置)")
+    ap.add_argument("--health", action="store_true",
+                    help=("健康轮只读检查(#1318 第 4 条):零网络、零写入,"
+                          "输出台账 / 轮记录 / 事件新鲜度 / 真发标记 / key "
+                          "有无的摘要;全部正常退出码 0,有告警非零"))
+    ap.add_argument("--ack-ledger-loss", action="store_true",
+                    help=("显式解除台账缺失历史(#1318 第 5 条):轮记录里有 "
+                          "gate_refused(台账缺失)时,人工补账核对后带本参数"
+                          "才允许真发"))
     args = ap.parse_args(argv)
 
-    api_key = __import__("os").environ.get("OTX_API_KEY")
+    api_key = os.environ.get("OTX_API_KEY")
     if args.delete_pulse:
         return delete_recorded_pulse(args.state_dir, args.delete_pulse,
                                      api_key)
+    if args.health:
+        lines, warns = health_check(args.state_dir, args.php2shell_events)
+        print("\n".join(lines))
+        return 1 if warns else 0
+    if not args.aggregate_dir or not args.cdn_ranges:
+        ap.error("--aggregate-dir and --cdn-ranges are required "
+                 "(unless --health)")
     try:
         row = run_round(args.aggregate_dir, args.php2shell_events,
                         args.state_dir, args.cdn_ranges, send=args.send,
-                        api_key=api_key)
+                        api_key=api_key,
+                        ack_ledger_loss=args.ack_ledger_loss)
     except ts.ShareError as e:
         print(f"ERROR: {e}", file=sys.stderr)
         return 1
@@ -709,6 +981,12 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     print(json.dumps(row, ensure_ascii=False, indent=2))
     if row["outcome"] in ("no_new", "dry-run", "sent"):
+        # 事件文件超龄(#1318 第 3 条):不拦发、不自动停发,但退出码要响
+        if row.get("events_stale"):
+            return 1
+        # 坏时间计数(P2-6,#1318 评审):坏行被计不发,退出码也要响
+        if (row.get("counts") or {}).get("rejected_bad_timestamp"):
+            return 1
         return 0
     return 1
 
