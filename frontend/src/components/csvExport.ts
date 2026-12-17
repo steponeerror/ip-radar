@@ -247,8 +247,8 @@ export function buildCsvContent(
   // #1079:署名行同时写进文件头部(表头行之后、数据行之前)——导出文件一
   // 打开就能看到出处,不必翻到尾部。行格式与表尾行完全一致(署名行头尾各
   // 一份;再上传时每源计 2 条无效行——首列 `Source: …` 进 invalid_lines、
-  // 多余列进 csv_truncated_lines,与表尾行同一取舍);表尾
-  // 行保留(兼容已有消费方与下游解析)。
+  // 多余列进 csv_truncated_lines,与表尾行同一取舍);
+  // 表尾行保留(兼容已有消费方与下游解析)。
   const attributionText = lines.join("\n");
   const rowsText = rows.join("\n");
   const body = lines.length
