@@ -968,6 +968,28 @@ def test_backfill_claim_readback_equal_reconciles(tmp_path):
                and e["response_id"] == "found-1" for e in ledger)
 
 
+def test_backfill_claim_readback_mismatch_marks_prev_round(tmp_path):
+    # #1325 两路统一:认领路读回不一致 → 那条轮记录标 reconcile_mismatch
+    agg, ev = seed_fixture(tmp_path)
+    fake = FakeHttp(errors=["timeout"])
+    row, _ = run_round(tmp_path, fake, aggregate=agg, events=ev, send=True)
+    name = row["pulse_name"]
+    fake2 = FakeHttp([(200, {"results": [{"id": "found-1",
+                                          "name": name}]}),
+                      (200, {"id": "found-1", "indicators": [
+                          {"indicator": "1.2.3.4"},
+                          {"indicator": "45.147.10.9"},
+                          {"indicator": "6.6.6.6"}]})])
+    row2, _ = run_round(tmp_path, fake2, aggregate=agg, events=ev,
+                        send=True)
+    assert row2["outcome"] == "reconcile_mismatch"
+    rounds = ox.load_rounds(tmp_path / "rounds.jsonl")
+    # 上一轮那条已标 reconcile_mismatch(本轮 fail 行之外只有一条)
+    prevs = [r for r in rounds if r["outcome"] == "reconcile_mismatch"]
+    assert len(prevs) == 2 and prevs[0] is not rounds[-1]
+    assert "1325" in prevs[0].get("note", "")
+
+
 def test_backfill_claim_readback_mismatch(tmp_path):
     agg, ev = seed_fixture(tmp_path)
     fake = FakeHttp(errors=["timeout"])
@@ -1028,6 +1050,101 @@ def test_reconcile_failed_backfill_mismatch(tmp_path):
                        send=True, pre_dryrun=False)
     assert row["outcome"] == "reconcile_mismatch"
     assert "45.147.10.9" in (row.get("error") or "")
+
+
+def test_reconcile_failed_backfill_mismatch_then_next_round_normal(tmp_path):
+    # #1325 两路统一:补读不一致 → 上一轮标 reconcile_mismatch,本轮
+    # 非零退出码,下一轮不再补读、照常发新指标(一审 P2-3)
+    agg, ev = seed_fixture(tmp_path)
+    _seed_reconcile_failed_round(tmp_path,
+                                 ["1.2.3.4", "45.147.10.9"])
+    fake = FakeHttp([(200, {"id": "p-lost", "indicators": [
+        {"indicator": "1.2.3.4"}]})])
+    # pre_dryrun 先建台账,让下一轮能过台账闸走到真发
+    row, _ = run_round(tmp_path, fake, aggregate=agg, events=ev,
+                       send=True, pre_dryrun=True)
+    assert row["outcome"] == "reconcile_mismatch"
+    rounds = ox.load_rounds(tmp_path / "rounds.jsonl")
+    # 上一轮那条已标 reconcile_mismatch(本轮 fail 行之外只有一条)
+    prevs = [r for r in rounds if r["outcome"] == "reconcile_mismatch"]
+    assert len(prevs) == 2 and prevs[0] is not rounds[-1]
+    assert "1325" in prevs[0].get("note", "")
+    # 下一轮:不再读 p-lost,正常走发新指标
+    fake2 = FakeHttp([(200, {"id": "p2"}),
+                      (200, {"id": "p2", "indicators": [
+                          {"indicator": "1.2.3.4"},
+                          {"indicator": "45.147.10.9"}]})])
+    row2, _ = run_round(tmp_path, fake2, aggregate=agg, events=ev,
+                        send=True, pre_dryrun=False)
+    assert not any(c[0] == "GET" and "p-lost" in c[1]
+                   for c in fake2.calls)
+    assert row2["outcome"] == "sent"
+
+
+def test_backfill_claim_readback_mismatch_then_next_round_normal(tmp_path):
+    # #1325 两路统一:认领路读回不一致同样标 reconcile_mismatch,
+    # 本轮非零退出码;那批 IP 台账里已有 sent 行,下一轮去重后 no_new
+    # 零网络 —— 证明不再卡住、也不重发
+    agg, ev = seed_fixture(tmp_path)
+    fake = FakeHttp(errors=["timeout"])
+    row, _ = run_round(tmp_path, fake, aggregate=agg, events=ev, send=True)
+    name = row["pulse_name"]
+    fake2 = FakeHttp([(200, {"results": [{"id": "found-1",
+                                          "name": name}]}),
+                      (200, {"id": "found-1", "indicators": [
+                          {"indicator": "1.2.3.4"},
+                          {"indicator": "45.147.10.9"},
+                          {"indicator": "6.6.6.6"}]})])
+    row2, _ = run_round(tmp_path, fake2, aggregate=agg, events=ev,
+                        send=True)
+    assert row2["outcome"] == "reconcile_mismatch"
+    rounds = ox.load_rounds(tmp_path / "rounds.jsonl")
+    # 上一轮那条已标 reconcile_mismatch(本轮 fail 行之外只有一条)
+    prevs = [r for r in rounds if r["outcome"] == "reconcile_mismatch"]
+    assert len(prevs) == 2 and prevs[0] is not rounds[-1]
+    assert "1325" in prevs[0].get("note", "")
+    fake3 = FakeHttp()
+    row3, _ = run_round(tmp_path, fake3, aggregate=agg, events=ev,
+                        send=True)
+    assert fake3.calls == []
+    assert row3["outcome"] == "no_new"
+
+
+def test_health_warns_on_abnormal_last_round(tmp_path, monkeypatch):
+    # #1325(brief-1325;一审 P2-1,裁决第 8 条另一半):上一轮 outcome
+    # 是未知 / 对账失败 / 被拒 → 健康轮单列告警、退出码非零;
+    # 已发 / 已对账 / 无新指标 → 不因此告警
+    agg, ev = seed_fixture(tmp_path, mid_ips=("45.147.10.9",))
+    run_round(tmp_path, FakeHttp(), aggregate=agg, events=ev)  # 建台账+轮记录
+    monkeypatch.setenv("OTX_API_KEY", KEY)
+    for outcome, bad in (("unknown", True), ("reconcile_failed", True),
+                         ("rejected", True), ("sent", False),
+                         ("reconciled", False), ("no_new", False)):
+        rp = tmp_path / "rounds.jsonl"
+        rounds = ox.load_rounds(rp)
+        rounds[-1]["outcome"] = outcome
+        ox.save_rounds(rp, rounds)
+        lines, warns = ox.health_check(tmp_path, ev, now=NOW)
+        assert (warns > 0) == bad, outcome
+        text = "\n".join(lines)
+        if bad:
+            assert outcome in text
+
+
+def test_health_main_nonzero_on_unknown_last_round(tmp_path, monkeypatch,
+                                                   capsys):
+    monkeypatch.setenv("OTX_API_KEY", KEY)
+    agg, ev = seed_fixture(tmp_path, mid_ips=("45.147.10.9",))
+    run_round(tmp_path, FakeHttp(), aggregate=agg, events=ev)  # dry-run: rc 0
+    argv = ["--health", "--state-dir", str(tmp_path),
+            "--php2shell-events", str(ev)]
+    assert ox.main(argv) == 0
+    rp = tmp_path / "rounds.jsonl"
+    rounds = ox.load_rounds(rp)
+    rounds[-1]["outcome"] = "unknown"
+    ox.save_rounds(rp, rounds)
+    assert ox.main(argv) == 1
+    assert "unknown" in capsys.readouterr().out
 
 
 def test_reconcile_failed_backfill_network_error_retries(tmp_path):
