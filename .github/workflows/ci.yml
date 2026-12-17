@@ -303,6 +303,11 @@ jobs:
         run: |
           git fetch --depth=1 origin master:refs/remotes/origin/master || true
           python ../scripts/check_patch_baseline.py --base-ref refs/remotes/origin/master
+      # 文案多落点同步门(correct 类 2,层②):locale / contrast 自检串 / 测试断言 /
+      # MANUAL 转述同一句文案多址同步(#1249/#1247 判例)。秒级纯标准库,挪在两个
+      # 全量测试步之前(评审 P2-6:红得早);单测随 Source-count 步的 pytest ../scripts 入闸。
+      - name: Copy sync gate (correct class-2)
+        run: python ../scripts/check_copy_sync.py
       # #557/#614 起 tests/core 一个进程整目录合跑并挡门:逐文件各起进程的跑法
       # 看不见跨文件污染(#17、#606 取证;test_rebuild_subprocess 的进场断言只
       # 有整目录合跑才守得住),挡门口径换成整目录。逐文件循环和不挡门的全量单进程
@@ -325,9 +330,6 @@ jobs:
       - name: Source-count doc gate (ADR 0018)
         run: |
           python ../scripts/check_source_counts.py
-          # 文案多落点同步门(correct 类 2,层②):locale / contrast 自检串 /
-          # 测试断言 / MANUAL 转述同一句文案多址同步(#1249/#1247 判例)。
-          python ../scripts/check_copy_sync.py
           python -m pytest ../scripts -q
       - name: Bit-identity smoke (R3-F2①) — bench_lookup snapshot/compare round-trip
         run: ../scripts/ci_bitidentity_smoke.sh
