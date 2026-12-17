@@ -326,8 +326,13 @@ jobs:
         run: |
           python ../scripts/check_source_counts.py
           # correct 技能第三刀:文档/注释行号引用门(类 4 层②窄门,只拦新增:
-          # 基线外引用若指向越界行/空行/注释行即红;行号存在但指错内容不归本门)
-          python ../scripts/check_lineno_refs.py
+          # 基线外引用若指向越界行/空行/注释行即红;行号存在但指错内容不归本门)。
+          # --base-ref 腿(评审 P1-1,先例 = 上面的 Private-name patch count gate):
+          # fetch 到命名 ref 而非 FETCH_HEAD,防拿 PR 自己的基线自比静默放行;
+          # 头上基线不是远端 master 基线的子集 → 红,防 --update-baseline 洗白。
+          # master 还没有基线文件时(合并前)git show 128 → 打说明行跳过比对。
+          git fetch --depth=1 origin master:refs/remotes/origin/master || true
+          python ../scripts/check_lineno_refs.py --base-ref refs/remotes/origin/master
           python -m pytest ../scripts -q
       - name: Bit-identity smoke (R3-F2①) — bench_lookup snapshot/compare round-trip
         run: ../scripts/ci_bitidentity_smoke.sh

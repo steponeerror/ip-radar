@@ -85,10 +85,10 @@ def test_baseline_update_picks_up_new_refs(gate):
     run("--update-baseline")
     first = json.loads(baseline.read_text(encoding="utf-8"))
     assert "backend/ipdb/_target.py:1" in first["refs"]
-    _write_doc(repo, "见 backend/ipdb/_target.py:1。\n另见 backend/ipdb/_target.py:5。\n")
+    _write_doc(repo, "见 backend/ipdb/_target.py:1。\n另见 backend/ipdb/_target.py:3。\n")
     run("--update-baseline")
     second = json.loads(baseline.read_text(encoding="utf-8"))
-    assert "backend/ipdb/_target.py:5" in second["refs"]
+    assert "backend/ipdb/_target.py:3" in second["refs"]
 
 
 def test_python_comment_ref_scanned_docstring_only(gate):
@@ -117,3 +117,43 @@ def test_missing_target_file_is_not_red(gate):
     assert run("--update-baseline") == 0
     _write_doc(repo, "见 gone/nowhere.py:3 的说明。\n另见 gone/nowhere.py:4。\n")
     assert run() == 0
+
+
+def test_base_ref_baseline_growth_is_red(monkeypatch):
+    """P1-1:头上基线比 --base-ref 的基线多引用 → 红(--update-baseline 洗白在此拦)。"""
+    current = {"backend/x.py:1": 1, "backend/x.py:5": 2}
+    assert mod.check_base_subset(current, "refs/remotes/origin/master", current) == []
+    assert mod.check_base_subset(current, "refs/remotes/origin/master",
+                                 {"backend/x.py:1": 1}) != []
+    assert mod.check_base_subset(current, "refs/remotes/origin/master", None) == []
+
+
+def test_norm_baseline_accepts_old_list_format():
+    """旧格式 refs 是 list:归一成每条计 1(P2-2 兼容合并前 master 的基线)。"""
+    assert mod._norm_baseline({"refs": ["a.py:1", "a.py:2"]}) == {"a.py:1": 1, "a.py:2": 1}
+    assert mod._norm_baseline({"refs": {"a.py:1": 3}}) == {"a.py:1": 3}
+
+
+def test_occurrence_growth_beyond_baseline_is_new(gate):
+    """P2-2:同引用串出现次数超出基线次数 → 超出部分算新增并校验。"""
+    baseline, run = gate
+    repo = mod.REPO
+    (repo / "backend" / "ipdb" / "_target.py").write_text(
+        "def a():\n    return 1\n\n\ndef b():\n    return 2\n\n\ndef c():\n    return 3\n",
+        encoding="utf-8")
+    # 同一引用写两遍,基线记次数 2
+    _write_doc(repo, "见 backend/ipdb/_target.py:3。\n另见 backend/ipdb/_target.py:3。\n")
+    assert run("--update-baseline") == 0
+    assert run() == 0
+    # 再多写一遍(第三次)→ 超出基线次数,且指向的是 def c 上一行(空行)→ 红
+    _write_doc(repo, "见 backend/ipdb/_target.py:3。\n另见 backend/ipdb/_target.py:3。\n"
+                     "再见 backend/ipdb/_target.py:3。\n")
+    assert run() == 1
+
+
+def test_baseline_reduction_stays_green_with_base_ref(monkeypatch):
+    """基线删掉几条(改小)→ --base-ref 腿不红(只减不增,减是允许的)。"""
+    monkeypatch.setattr(mod, "_git_show_base",
+                        lambda ref: ({"a.py:1": 1, "a.py:2": 1, "a.py:3": 1}, ""))
+    assert mod.check_base_subset({"a.py:1": 1}, "refs/remotes/origin/master",
+                                 {"a.py:1": 1, "a.py:2": 1, "a.py:3": 1}) == []

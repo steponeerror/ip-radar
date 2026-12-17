@@ -25,6 +25,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import subprocess
 import sys
 import warnings
 from pathlib import Path
@@ -147,31 +148,91 @@ def check_new_refs(new_refs: dict[str, list[int]]) -> list[str]:
     return problems
 
 
+def _norm_baseline(raw: dict) -> dict[str, int]:
+    """基线 refs 归一成 {引用串: 出现次数}。兼容旧格式(list,每条记 1;
+    P2-2 评审:基线带出现次数,同引用串超出基线次数的出现算新增)。"""
+    refs = raw.get("refs", {})
+    if isinstance(refs, list):
+        return {r: 1 for r in refs}
+    return {r: int(n) for r, n in refs.items()}
+
+
+def load_baseline(path: Path | None = None) -> dict[str, int]:
+    p = path or BASELINE
+    if not p.exists():
+        return {}
+    return _norm_baseline(json.loads(p.read_text(encoding="utf-8")))
+
+
+def _git_show_base(ref: str) -> tuple[dict[str, int] | None, str]:
+    """git show <ref>:scripts/check_lineno_refs_baseline.json 取基线引用集合。
+    取不到按没有比较对象处理(先例 check_patch_baseline.py:_git_show_base)。"""
+    rel = BASELINE.relative_to(REPO).as_posix()
+    try:
+        out = subprocess.run(
+            ["git", "-C", str(REPO), "show", f"{ref}:{rel}"],
+            capture_output=True, text=True, timeout=30, check=True)
+        return _norm_baseline(json.loads(out.stdout)), ""
+    except (subprocess.SubprocessError, json.JSONDecodeError, KeyError, OSError) as e:
+        return None, f"取不到 {ref} 的基线文件({e}),跳过「基线只减不增」比对"
+
+
+def check_base_subset(current: dict[str, int], ref: str,
+                      base: dict[str, int] | None) -> list[str]:
+    """--base-ref 腿(评审 P1-1,先例 check_patch_baseline.py:check_base_ref):
+    头上的基线引用集合不是 ref 上基线的子集 → 红,防 --update-baseline 洗白。"""
+    if base is None:
+        return []
+    extra = sorted(set(current) - set(base))
+    if extra:
+        return [
+            f"基线被改大了: {BASELINE.name} 比 {ref} 多 {len(extra)} 条引用"
+            f"(评审 P1-1:基线只能减不能增,--update-baseline 洗白在此拦;"
+            f"新增的坏引用应修掉而不是进基线,要扩基线请所有者点头并说明理由):"
+        ] + [f"  {r}" for r in extra[:20]]
+    return []
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="文档/注释行号引用门(只拦新增)")
     parser.add_argument("--update-baseline", action="store_true",
                         help="重写基线文件为当前全部引用(PR 说明需写明)")
+    parser.add_argument("--base-ref", default=None,
+                        help="再取该 git ref 上的基线引用集合,头上基线不是其子集则红"
+                             "(基线只减不增,评审 P1-1)")
     args = parser.parse_args(argv)
 
-    refs = collect_refs()
     if args.update_baseline:
+        refs = collect_refs()
         BASELINE.write_text(
-            json.dumps({"refs": sorted(refs)}, ensure_ascii=False, indent=1,
-                       sort_keys=True) + "\n", encoding="utf-8")
+            json.dumps({"refs": {r: len(ats) for r, ats in sorted(refs.items())}},
+                       ensure_ascii=False, indent=1, sort_keys=True) + "\n",
+            encoding="utf-8")
         print(f"baseline updated: {len(refs)} refs -> {BASELINE.name}")
         return 0
 
-    baseline = set(json.loads(BASELINE.read_text(encoding="utf-8"))["refs"]) \
-        if BASELINE.exists() else set()
-    new_refs = {r: ats for r, ats in refs.items() if r not in baseline}
-    problems = check_new_refs(new_refs)
+    baseline = load_baseline()
+    refs = collect_refs()
+    problems: list[str] = []
+    if args.base_ref:
+        base, note = _git_show_base(args.base_ref)
+        if note:
+            print(f"说明: {note}")
+        problems.extend(check_base_subset(baseline, args.base_ref, base))
+    # 新增 = 基线没有的引用串,或出现次数超出基线次数(P2-2)
+    new_refs = {}
+    for r, ats in refs.items():
+        extra = ats[baseline.get(r, 0):]
+        if extra:
+            new_refs[r] = extra
+    problems.extend(check_new_refs(new_refs))
     if problems:
         for p in problems:
             print(f"lineno-gate RED: {p}", file=sys.stderr)
         print(f"check_lineno_refs: {len(problems)} red (新增行号引用 {len(new_refs)} 条)",
               file=sys.stderr)
         return 1
-    print(f"check_lineno_refs: ok (存量 {len(refs)} 条,新增 {len(new_refs)} 条)")
+    print(f"check_lineno_refs: ok (基线 {len(baseline)} 条,新增 {len(new_refs)} 条)")
     return 0
 
 
