@@ -75,6 +75,12 @@ DIST = Path(os.environ.get("IP_RADAR_SCAN_DIST", REPO / "frontend" / "dist"))
 PORT = int(os.environ.get("IP_RADAR_SCAN_PORT", "4177"))
 THRESHOLD = 4.5
 
+# T3(correct 第二刀,#1249/#1254-2):关系段等待串直接读 zh-CN.json,不再
+# 手抄一份——「同一个句子两处等待串只改一处」这种错从此写不出来;调用形态
+# (必须走 TEXT[...])由 check_copy_sync.py 的 usage-shape 名单钉住。
+TEXT: dict[str, str] = json.loads(
+    (REPO / "frontend" / "src" / "i18n" / "locales" / "zh-CN.json").read_text(encoding="utf-8"))
+
 IPS = ["1.1.1.1", "5.9.0.1", "173.212.193.1", "8.8.8.8", "185.220.101.1", "205.185.112.1"]
 
 # 纯分隔符白名单:仅由下列字符(含空白)组成的文本叶子
@@ -553,9 +559,9 @@ API_ROUTES = {  # 键 = /api 后的路径段(与 handle_api 的 path 口径一�
     # 走下面的 RELATED_DOMAIN —— 混合批展开态与反查六态点开的都是非 IP 行,
     # 组与对象类型要匹配,否则门扫的是假面。
     # 形状照 backend/ipdb/_api_models.py RelatedLookupOut;3 组 = IP 适用序:
-    # resolved-by(off,测「解析器未配置」)、urls-at(ok,total=25 让「再看
+    # resolved-by(off,测键 result.relations.status.off)、urls-at(ok,total=25 让「再看
     # 更多(还有 5 条)」按钮上屏过悬停探针)、family(ok 且 total=0,测
-    # 「未查询到关联数据」(#1246)。
+    # 键 result.relations.status.nonePointHere(#1246;等待串走 TEXT 键,T3)。
     "/lookup/related": {
         "key": {"type": "ipv4", "value": "185.220.101.1", "raw": "185.220.101.1"},
         "groups": [
@@ -686,8 +692,8 @@ def stream_body():
 
 # #1103 R4:非 IP(域名 / URL)行的 /lookup/related 夹具 —— 三组覆盖 domain
 # 适用序里的三种视觉面(subdomain-of ok 带条目 = 条目行 + 「写法算出」来源
-# 标记;resolves-to off = 「解析器未配置」空态,解析组 R2 阶段只回状态不回
-# 条目,_related.py:243-250;family ok total=0 = 「未查询到关联数据」(#1246)
+# 标记;resolves-to off = 键 result.relations.status.off 空态,解析组 R2 阶段只回状态不回
+# 条目,_related.py:243-250;family ok total=0 = 键 result.relations.status.nonePointHere(#1246)
 # 诚实空态)。形状照 backend/ipdb/_related.py 的 domain 适用序。
 RELATED_DOMAIN = {
     "key": {"type": "domain", "value": "ransom.example.com", "raw": "ransom.example.com"},
@@ -708,7 +714,7 @@ RELATED_DOMAIN = {
 
 # #1045 H4(评审 P0-2):哈希 q 的 /lookup/related 诚实空态——哈希键不进关系
 # 索引,组形状照 RELATED_DOMAIN 的 family 组(ok total=0),前端渲染成
-# 「同一家族的对象 · 0 + 未查询到关联数据」空态(#1246),而不是把
+# 「同一家族的对象 · 0 +」再接键 result.relations.status.nonePointHere 的空态(#1246),而不是把
 # 域名夹具的 subdomain-of 条目错画到哈希下面。
 RELATED_HASH_EMPTY = {
     "groups": [
@@ -1085,10 +1091,10 @@ def assert_public_expanded(page):
     try:
         # 修批 P2-5:显式查标题「关系」再等样本,别拿别的 h4 或别的段当就绪
         page.wait_for_text("关系", tag="h4", timeout=5000)
-        page.wait_for_text("解析器未配置", timeout=5000)
+        page.wait_for_text(TEXT["result.relations.status.off"], timeout=5000)
         page.wait_for_text("http://185.220.101.1/stage2.bin", timeout=5000)
     except RelTimeout:
-        print("exit 3:关系段自检失败(#1055:标题「关系」在屏但样本内容「解析器未配置」"
+        print("exit 3:关系段自检失败(#1055:标题「关系」在屏但样本内容(键 result.relations.status.off)"
               "或 http://185.220.101.1/stage2.bin 未上屏)——/lookup/related 夹具与"
               "渲染脱钩,扫描面失真,门结果不可信")
         return False
@@ -1370,11 +1376,11 @@ def main():
                         try:
                             page.wait_for_text("关系", tag="h4", timeout=5000)
                             page.wait_for_text("example.com", exact=True, timeout=5000)
-                            page.wait_for_text("解析器未配置", timeout=5000)
-                            page.wait_for_text("未查询到关联数据", timeout=5000)
+                            page.wait_for_text(TEXT["result.relations.status.off"], timeout=5000)
+                            page.wait_for_text(TEXT["result.relations.status.nonePointHere"], timeout=5000)
                         except RelTimeout:
                             print("exit 3:混合批展开态关系段自检失败(#1103:标题「关系」在屏但 "
-                                  "example.com 条目 / 「解析器未配置」/「未查询到关联数据」未上屏)——"
+                                  "example.com 条目 / 键 result.relations.status.off / 键 result.relations.status.nonePointHere 未上屏)——"
                                   "/lookup/related 域名夹具与渲染脱钩,扫描面失真,门结果不可信")
                             STREAM_STATE["inputs"] = IPS
                             STREAM_STATE["results"] = RESULTS
@@ -1413,10 +1419,10 @@ def main():
                         # family ok total=0 诚实空态,等它上屏(不上屏说明分流没生效,
                         # 扫到的还是域名夹具错画出来的面)。
                         try:
-                            page.wait_for_text("未查询到关联数据", timeout=5000)
+                            page.wait_for_text(TEXT["result.relations.status.nonePointHere"], timeout=5000)
                         except BannerTimeout:
                             print("exit 3:哈希展开态自检失败(/lookup/related 诚实空态"
-                                  "「未查询到关联数据」不在屏)——扫描面失真，门结果不可信")
+                                  "(键 result.relations.status.nonePointHere)不在屏)——扫描面失真，门结果不可信")
                             STREAM_STATE["inputs"] = IPS
                             STREAM_STATE["results"] = RESULTS
                             return 3
