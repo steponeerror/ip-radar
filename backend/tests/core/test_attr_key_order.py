@@ -2,8 +2,9 @@
 
 根因 = Registry.ingest 资产槽收集循环按 ASSET_SLOTS(frozenset)迭代,
 集合迭代序取决于字符串哈希 → 同一条记录带多个资产槽时,键插入序随
-进程种子漂。本测试钉住键序 = 固定顺序(sorted(ASSET_SLOTS) 的过滤
-结果);fixture 用单条记录带全部八个资产槽,事实包
+进程种子漂。本测试钉住键序 = 固定顺序:每条记录内部按键名字典序,
+多条记录按源表顺序拼接;同一数据在任何哈希种子下顺序相同。fixture
+用单条记录带全部八个资产槽(单记录内序 = 字典序),事实包
 docs/reports/2026-12-18-1316-drift/facts-1316.md。
 """
 from ipdb._evidence import ASSET_SLOTS
@@ -42,6 +43,6 @@ def test_attributes_keys_in_fixed_order(tmp_path):
     })
 
     r = reg.lookup("1.2.3.4")
-    # 单记录八槽同命中:键序必须恰为 sorted(ASSET_SLOTS)(修前 =
+    # 单记录八槽同命中:单记录内键序必须恰为字典序(修前 =
     # frozenset 迭代序,随 PYTHONHASHSEED 漂)。
     assert list(r.attributes) == sorted(ASSET_SLOTS)
