@@ -104,8 +104,8 @@ class MirageFeedSource(Source):
     infra_noise_filter = False         # 显式关:存量源行为不变(#531;基类默认已翻 True)
 
     def validate_content(self, text: str) -> str | None:
-        """#1164 形状守卫:表头含 ip 列且至少一行该列是合法 IP 地址
-        (与 harvest() 同口径),DictReader 扫一遍、认出首条即过。"""
+        """#1164 形状守卫:表头含 ip 列且至少一行该列可解析为 IP 地址(不限版本,
+        比 harvest() 只收 IPv4 略宽,不会误拒正常文件),DictReader 扫一遍、认出首条即过。"""
         import csv as _csv
         reason = super().validate_content(text)
         if reason is not None:

@@ -512,6 +512,19 @@ def test_content_guard_html_rejected_sample_accepted(tmp_path, src_name,
     finally:
         server.close()
 
+    # 评审 P2-1:非 HTML 的垃圾正文(维护页纯文本)——基类放行,必须由各源自己的
+    # 形状校验拒收;删掉覆写末尾的 `return "no record-shaped line"` 这里会红。
+    garbage = b"maintenance, please retry\n"
+    server = _FeedServer(lambda conn, n: conn.sendall(_http_ok(garbage)))
+    try:
+        src = _make_source(cls, tmp_path, server.port)
+        src._path.write_bytes(old)
+        with pytest.raises(RuntimeError):
+            src.download()
+        assert src._path.read_bytes() == old
+    finally:
+        server.close()
+
     body = _SAMPLES[src_name]
     server = _FeedServer(lambda conn, n: conn.sendall(_http_ok(body)))
     try:
