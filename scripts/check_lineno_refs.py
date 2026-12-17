@@ -359,9 +359,9 @@ def load_baseline(path: Path | None = None) -> tuple[
     return _norm_baseline(raw), int(raw.get("scope", 1)), _norm_exempt(raw)
 
 
-def _git_show_base(ref: str) -> tuple[dict[str, dict[str, int]] | None, int, str]:
+def _git_show_base(ref: str) -> tuple[dict[str, dict[str, int]] | None, int, str, dict[str, dict[str, int]]]:
     """git show <ref>:scripts/check_lineno_refs_baseline.json 取基线。
-    返回 (嵌套基线或 None, scope, 说明行)。取不到按没有比较对象处理
+    返回 (嵌套基线或 None, scope, 说明行, 基线豁免数)。取不到按没有比较对象处理
     (先例 check_patch_baseline.py)。"""
     rel = BASELINE.relative_to(REPO).as_posix()
     try:
@@ -440,7 +440,7 @@ def main(argv: list[str] | None = None) -> int:
               f"{total} refs in {len(refs)} files -> {BASELINE.name}")
         return 0
 
-    baseline, scope, base_exempt = load_baseline()
+    baseline, _, base_exempt = load_baseline()
     refs = collect_refs()
     flat_refs = {r: ats for per in refs.values() for r, ats in per.items()}
     notes: list[str] = []

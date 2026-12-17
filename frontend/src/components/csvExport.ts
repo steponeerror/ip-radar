@@ -209,9 +209,9 @@ export function csvColumnCount(header: string): number {
 }
 
 // 署名行:`Source: <name>,<url>` 后补空单元格到表头列数——pandas C 引擎
-// 这类按列数解析的工具才不会报错;再上传该文件时这一行只取首列、计 1 条
-// 无效行(backend/main.py 的 CSV 上传只取首列),已接受的取舍(修批评审
-// B-e,主会话裁定)。
+// 这类按列数解析的工具才不会报错;再上传该文件时每个源计 2 条无效行
+// (首列 `Source: …` 进 invalid_lines,多余列进 csv_truncated_lines),
+// 已接受的取舍(修批评审 B-e,主会话裁定)。
 export function csvAttributionLine(src: string, columns: number, attribution: CsvAttribution = CSV_ATTRIBUTION): string {
   const entry = attribution[src];
   return [
@@ -245,8 +245,9 @@ export function buildCsvContent(
   );
   const lines = attributionLines(results, attribution, csvColumnCount(header));
   // #1079:署名行同时写进文件头部(表头行之后、数据行之前)——导出文件一
-  // 打开就能看到出处,不必翻到尾部。行格式与表尾行完全一致(首列 `Source:`
-  // 前缀不是 IP/键,上传侧只取首列计 1 条无效行,与表尾行同一取舍);表尾
+  // 打开就能看到出处,不必翻到尾部。行格式与表尾行完全一致(署名行头尾各
+  // 一份;再上传时每源计 2 条无效行——首列 `Source: …` 进 invalid_lines、
+  // 多余列进 csv_truncated_lines,与表尾行同一取舍);表尾
   // 行保留(兼容已有消费方与下游解析)。
   const attributionText = lines.join("\n");
   const rowsText = rows.join("\n");
