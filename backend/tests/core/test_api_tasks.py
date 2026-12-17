@@ -167,18 +167,18 @@ def test_update_source_known_returns_task_id(monkeypatch, auth_env):
     # 下载真重建。所以必须在断言之后、用例结束之前,趁桩还生效把任务
     # cancel 并轮询到终态(照 test_inflight_leak_canary._wait_terminal
     # 的收口口径),然后让守卫自己盯这条用例(不再打 allow_in_flight)。
-    import time as _time
-    from ipdb import _registry as _reg
     from ipdb._tasks import TASK_STATES_IN_FLIGHT
     tid = r.json()["task_id"]
-    _reg.manager.cancel(tid)
-    deadline = _time.monotonic() + 10.0
+    _registry.manager.cancel(tid)
+    deadline = time.monotonic() + 10.0
     while True:
-        state = _reg.manager.task_state(tid)
+        state = _registry.manager.task_state(tid)
         if state is not None and state not in TASK_STATES_IN_FLIGHT:
             break
-        assert _time.monotonic() < deadline, f"task {tid} 10s 未收口"
-        _time.sleep(0.05)
+        assert time.monotonic() < deadline, f"task {tid} 10s 未收口"
+        time.sleep(0.05)
+    # 还在队列里被 cancel → cancelled;cancel 前 worker 已跑完 no-op 桩 → done。
+    assert state in {"cancelled", "done"}, f"task {tid} 终态意外: {state}"
 
 
 def test_cancel_unknown_task_is_noop(auth_env):
