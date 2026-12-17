@@ -102,7 +102,7 @@ describe("buildCsvContent (#1017 P2-3 source attribution)", () => {
     };
     const lines = buildCsvContent([r]).slice(1).split("\n");
     // 署名行补空单元格到表头列数(修批评审 B-e:pandas C 引擎这类按列数
-    // 解析的工具才不报错;再上传计 1 条无效行——已接受取舍)
+    // 解析的工具才不报错;头尾各一份,再上传每源计 2 条无效行——已接受取舍)
     expect(lines[lines.length - 1]).toBe(
       `Source: Ransomware.live,https://www.ransomware.live${",".repeat(CSV_HEADER.trim().split(",").length - 2)}`);
     expect(lines[lines.length - 1].split(",").length).toBe(CSV_HEADER.trim().split(",").length);
