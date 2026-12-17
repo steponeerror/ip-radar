@@ -98,6 +98,25 @@ class TweetFeedSource(Source):
     # 不一致即不符)。
     _HASH_TYPES = ("md5", "sha1", "sha256")
 
+    def validate_content(self, text: str) -> str | None:
+        """#1164 形状守卫:至少一行是「≥5 列、第 3 列 == 'ip'、第 4 列是
+        合法 IP」的 tweetfeed 行(csv.reader 扫一遍,与 harvest() 的行
+        口径一致;键行/URL 行不算记录)。"""
+        import csv as _csv
+        import ipaddress as _ipa
+        reason = super().validate_content(text)
+        if reason is not None:
+            return reason
+        for row in _csv.reader(text.splitlines()):
+            if len(row) < 5 or row[2].strip() != "ip":
+                continue
+            try:
+                _ipa.ip_address(row[3].strip())
+            except ValueError:
+                continue
+            return None
+        return "no record-shaped row"
+
     def harvest(self):
         """Yield (ip, Evidence) per IP-type row. Non-IP rows are dropped here —
         they feed the key DB via ``harvest_keys`` (B2b #982). Tag →
