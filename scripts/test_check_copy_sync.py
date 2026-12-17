@@ -125,8 +125,10 @@ def _minimal_repo(tmp_path: Path) -> Path:
     (root / ccs.ZH_LOCALE).write_text(json.dumps(zh, ensure_ascii=False), encoding="utf-8")
     (root / ccs.EN_LOCALE).write_text(json.dumps(en, ensure_ascii=False), encoding="utf-8")
     (root / "scripts/contrast_scan.py").write_text(
-        'page.wait_for_text("未查询到关联数据", timeout=5000)\n'
-        'page.wait_for_text("解析器未配置", timeout=5000)\n', encoding="utf-8"
+        'page.wait_for_text(TEXT["result.relations.status.nonePointHere"], timeout=5000)\n'
+        'page.wait_for_text(TEXT["result.relations.status.nonePointHere"], timeout=5000)\n'
+        'page.wait_for_text(TEXT["result.relations.status.off"], timeout=5000)\n'
+        'page.wait_for_text(TEXT["result.relations.status.off"], timeout=5000)\n', encoding="utf-8"
     )
     (root / "frontend/src/components/__tests__/RelationsSection.test.tsx").write_text(
         '// 注:关系为推断结果，不构成恶意结论\n'
@@ -163,24 +165,25 @@ def entry(eid: str) -> list[dict]:
     return [e for e in ccs.ROSTER if e["id"] == eid]
 
 
-def test_stale_contrast_wait_string_goes_red(tmp_path):
-    """#1249 首轮形状:zh 改了,contrast_scan.py 的等待串没跟。"""
+def test_stale_zh_copy_reds_other_mirrors(tmp_path):
+    """zh 文案改了:其余镜像(测试断言、双语手册)各自要红。T3 起 contrast
+    等待串读键(#1254-2),不再靠「文案在文件里出现过」核——写死句子的旧形状
+    由 test_stale_hardcoded_wait_string_goes_red 单独钉。"""
     root = _minimal_repo(tmp_path)
     zh = json.loads((root / ccs.ZH_LOCALE).read_text(encoding="utf-8"))
     zh["result.relations.status.nonePointHere"] = "有这类数据，但没有一条指向它；这不等于它没有"
     (root / ccs.ZH_LOCALE).write_text(json.dumps(zh, ensure_ascii=False), encoding="utf-8")
     failures = ccs.check(root, roster=entry("relations-none-point-here"))
     joined = "\n".join(failures)
-    assert "scripts/contrast_scan.py" in joined, joined
     assert "RelationsSection.test.tsx" in joined, joined
     assert "doc/MANUAL" in joined, joined
     assert "修法" in joined
 
 
 def test_p1_digest_empty_hint_drops_button_name_goes_red(tmp_path):
-    """review-1254 P1 空 check ①:digestEmptyHint 删掉按钮点名,literal 镜像
-    (规范侧对账)必须红——原实现只查 zh-CN.json 里「一键关已恢复项」在不在,
-    按钮键本身就含这七个字,照绿。"""
+    """review-1254 P1 空 check ①(T3 起走组级 canon_requires 字段,原 literal
+    假镜像已删):digestEmptyHint 删掉按钮点名必须红——原实现只查 zh-CN.json 里
+    「一键关已恢复项」在不在,按钮键本身就含这七个字,照绿。"""
     root = _minimal_repo(tmp_path)
     zh = json.loads((root / ccs.ZH_LOCALE).read_text(encoding="utf-8"))
     zh["ops.pending.digestEmptyHint"] = "没有待处理条目。"  # 按钮点名删掉了
@@ -215,6 +218,46 @@ def test_p2_1_missing_en_key_is_red_not_silent(tmp_path):
     joined = "\n".join(failures)
     assert joined, "en 键缺失应红"
     assert "en 键" in joined, joined
+
+
+def test_canon_requires_drop_names_canonical_file(tmp_path):
+    """T3(#1254-fix P2-C):删掉 literal 假镜像后,「规范文案必须点名按钮字面」
+    由组级 canon_requires 承担——digestEmptyHint 改成不含「一键关已恢复项」的
+    句子仍要红,且红消息点名规范文件(zh-CN.json)。"""
+    root = _minimal_repo(tmp_path)
+    zh = json.loads((root / ccs.ZH_LOCALE).read_text(encoding="utf-8"))
+    zh["ops.pending.digestEmptyHint"] = "没有待处理条目。"  # 按钮点名删掉了
+    (root / ccs.ZH_LOCALE).write_text(json.dumps(zh, ensure_ascii=False), encoding="utf-8")
+    failures = ccs.check(root, roster=entry("ops-digest-close-recovered"))
+    joined = "\n".join(failures)
+    assert failures, "digestEmptyHint 删掉按钮点名应红(canon_requires)"
+    assert "frontend/src/i18n/locales/zh-CN.json" in joined, joined
+
+
+def test_stale_hardcoded_wait_string_goes_red(tmp_path):
+    """T3(#1249 原样,直接回放):contrast 等待串写死句子(不走 TEXT 键)必须
+    红——usage-shape 的 anchor 零命中,红消息点名 scripts/contrast_scan.py。"""
+    root = _minimal_repo(tmp_path)
+    (root / "scripts/contrast_scan.py").write_text(
+        'page.wait_for_text("未查询到关联数据", timeout=5000)\n', encoding="utf-8")
+    failures = ccs.check(root, roster=entry("relations-none-point-here"))
+    joined = "\n".join(failures)
+    assert failures, "写死句子的等待串应红(anchor 零命中)"
+    assert "scripts/contrast_scan.py" in joined, joined
+
+
+def test_wait_string_fixed_in_only_one_of_two_places_goes_red(tmp_path):
+    """T3(#1249 同型):同一句两处等待串只改一处——anchor 仍命中、形状也合,
+    只有命中数少于 min_hits,必须红。"""
+    root = _minimal_repo(tmp_path)
+    (root / "scripts/contrast_scan.py").write_text(
+        'page.wait_for_text(TEXT["result.relations.status.nonePointHere"], timeout=5000)\n'
+        'page.wait_for_text("未查询到关联数据", timeout=5000)\n', encoding="utf-8")
+    failures = ccs.check(root, roster=entry("relations-none-point-here"))
+    joined = "\n".join(failures)
+    assert failures, "两处只改一处应红(min_hits 不足)"
+    assert "scripts/contrast_scan.py" in joined, joined
+    assert "少于要求" in joined, joined
 
 
 def test_en_drift_zh_intact_also_red(tmp_path):
@@ -272,10 +315,15 @@ def _remove_evidence(root: Path, canon: dict, mirror: dict) -> None:
             limit = len(zh[canon["key"]]) if len(zh[canon["key"]]) <= 16 else 8
         text = text.replace(zh[canon["key"]][:limit], "[已漂移]")
     elif policy == "usage-shape":
-        # 漂移形状 = 插值还在、`?? 0` 缺省没了(#991 原样)。
-        text = "\n".join(
-            ln.replace("?? 0", "undefined") if mirror["anchor"] in ln else ln
-            for ln in text.splitlines()) + "\n"
+        if "wait_for_text" in mirror.get("must_match", ""):
+            # T3 等待串镜像的漂移形状 = #1249 原样:退回写死句子(anchor 零命中)。
+            text = text.replace(f'wait_for_text({mirror["anchor"]}',
+                                'wait_for_text("[已漂移]")')
+        else:
+            # 漂移形状 = 插值还在、`?? 0` 缺省没了(#991 原样)。
+            text = "\n".join(
+                ln.replace("?? 0", "undefined") if mirror["anchor"] in ln else ln
+                for ln in text.splitlines()) + "\n"
     path.write_text(text, encoding="utf-8")
 
 
