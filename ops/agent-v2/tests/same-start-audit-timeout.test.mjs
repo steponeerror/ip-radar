@@ -1,17 +1,19 @@
 // same-start-audit-timeout.test.mjs — #1330:SAME_START_AUDIT 子进程超时/spawn 败的信封分话与 stderr 落盘钉子。
-// 事实口径(按评审 P1-1 更正,主会话裁定;行号引用豁免: 日期非行号 · 到期 2027-12-31 · 批准 steponeerror):2026-12-17 1930 UTC 健康轮是生产首次真跑该审计
+// 事实口径(按评审 P1-1 更正,主会话裁定):发生于 2026-12-17 19:30 UTC 的健康轮是生产首次真跑该审计
 // (docs 仓 docs/reports/2026-12-18-1318-otx-preflight facts-events-freshness.md C 节),子进程
 // 吃满旧 30 分钟缺省帽才被 execFile SIGTERM 杀掉,落件 rc=-1、reason 冒号后为空——execFile 到帽
 // 杀进程时 e.code 不是数字、e.stderr 是空串(`??` 不回退到 e.message)。历轮该相位 1–81 毫秒是
 // 开关未开时 skip 路径的读数,不是审计耗时;开启路径量级约 20 分钟(docs 仓
 // docs/reports/2026-12-15-744-scan work-log-1127.md,#479 乙二手引用)。帽值与审计放置位置由
-// 所有者在工单 1333 裁,本工单只做诊断改善。本文件钉五面:
+// 所有者在工单 1333 裁,本工单只做诊断改善。本文件钉六面:
 // ①帽旋钮缺省 30 分钟不变(env OPS_SAME_START_AUDIT_TIMEOUT_MS 可调);
 // ②子进程不退出 → 到帽被杀、ok:false、code=same_start_audit_timeout、reason 明写
 //   「子进程超时被杀」且 stderr 尾部落进信封(步侧把信封原样落 08b 工件 = stderr 落盘);
 // ③stderr 为空时 reason 回退到 e.message,不再冒号后空串;
 // ④stderr 取尾 200 字(折叠空白),长噪声在前、报错标记在尾时标记必在 reason 里;
 // ⑤非到帽的信号死(如 SIGKILL)不冒充超时,reason 不含「超时被杀」。
+// ⑥输出超 maxBuffer 被杀(killed 但非到帽,探针实测 code=ERR_CHILD_PROCESS_STDIO_MAXBUFFER)
+//   不冒充超时,reason 明写 maxBuffer、不含「超时被杀」(二审 P2-2)。
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -29,7 +31,8 @@ const hangPy = ({ stderr = false, noise = "", killSelf = false } = {}, cleanupDi
   const lines = [];
   if (stderr && noise) lines.push(`echo ${JSON.stringify(noise)} >&2`);
   if (stderr && !noise) lines.push("echo boom-stderr >&2");
-  if (killSelf) lines.push("kill -9 $$");
+  if (killSelf === true) lines.push("kill -9 $$");
+  if (killSelf === "maxbuffer") lines.push("head -c 34000000 /dev/zero | tr '\\0' x >&2");
   lines.push("exec sleep 60");
   fs.writeFileSync(p, `#!/bin/sh\n${lines.join("\n")}\n`);
   fs.chmodSync(p, 0o755);
@@ -89,5 +92,15 @@ test("非到帽的信号死不冒充超时:kill -9 → reason 含 SIGKILL、不�
     assert.equal(r.env?.code, "same_start_audit_timeout");
     assert.doesNotMatch(r.env?.reason, /超时被杀/, "SIGKILL 非到帽杀,不得写成超时");
     assert.match(r.env?.reason, /SIGKILL/, "信号死必须明写信号名");
+  });
+});
+
+test("输出超 maxBuffer 被杀不冒充超时:reason 含 maxBuffer、不含「超时被杀」(#1330 二审 P2-2)", async () => {
+  await withCleanup(async (dirs) => {
+    const r = await sameStartAuditCli({ evalPy: hangPy({ killSelf: "maxbuffer" }, dirs), timeoutMs: 2000 });
+    assert.equal(r.ok, false);
+    assert.equal(r.env?.code, "same_start_audit_timeout");
+    assert.match(r.env?.reason, /maxBuffer/, "maxBuffer 撑爆必须明写,不得并入其他分话");
+    assert.doesNotMatch(r.env?.reason, /超时被杀/, "maxBuffer 非到帽杀,不得写成超时");
   });
 });
