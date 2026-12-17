@@ -18,6 +18,8 @@ red line). Exclusivity vs the then pool: 94.0% (282/300, control 20/20, seed
 x509:sha1,x509:timestamp,x509:link`. Only `ip` / `threat` / `port` /
 `timestamp` / `netlas:fseen` are consumed; `path` / `netlas:link` /
 `x509:*` ride nowhere (no slot; certificate face has no key space here).
+Since #1259 the `host` and `x509:sha1` columns are additionally read for
+the sinkhole skip decision only (see below) and still never stored.
 
 Threat labels (three-way rule, convention 2): `threat` is "<Family> C&C"
 measured 2026-12-16: 76 distinct labels over 308,803 rows, 308,801 rows end
@@ -52,8 +54,8 @@ columns "network,publisher", no header) are skipped and counted — a shared
 CDN edge address is not the C2 landing spot (measured 2026-12-16, full CSV +
 repo segment table, 298 lines: 234 rows / 153 unique IPs, all Cloudflare —
 the earlier 231/152 figure was the hardcoded 14-segment scoping, superseded).
-Judged on the `ip` column only; the `host` column
-stays unread (red line intact). If the segment file is missing or empty the
+The CDN judgement looks at the `ip` column only (the `host` column is read
+only for the sinkhole rule below, and only as one boolean; red line intact). If the segment file is missing or empty the
 rows stay unfiltered with a WARNING — 缺表不丢整源证据(裁决 b1 定向):
 a missing table must not throw away the whole source's evidence (note:
 a dropped table under-counts CDN skip and thus over-reports accusations —
@@ -77,8 +79,9 @@ of a genuinely exposed host) are kept. The `host` column is read ONLY for
 this one boolean (is it an IP literal?) — never taken as a value, never
 stored, no domain key space (P1-A red line intact for everything else).
 Measured on the full 2026-12-16 CSV (facts-1206): 147,583 rows (47.8%)
-skipped over 8 IPs (top: 216.218.185.162 = 130,263 Shadowserver sinkhole
-rows), all 7 known real host==ip C2 hosts kept. Two-pass scan (pass 1
+skipped over 8 IPs (top: 216.218.185.162 = 130,262 Shadowserver sinkhole
+rows skipped; that IP keeps its 1 host==ip row), all 10 real host==ip hosts
+kept (7 of them individually verified in facts-1206). Two-pass scan (pass 1
 counts rows/certs per ip, pass 2 harvests); raw CSV untouched (evidence
 recomputable). Header missing `host` or `x509:sha1` → the whole rule is
 disabled this rebuild (no certificate evidence, no skip — 宁少算).
@@ -160,7 +163,10 @@ def _sinkhole_candidates(path, seg_starts, seg_ends):
     x509:sha1 数;CDN 段内行不参与计数(变体读数口径:先排 cdn_edges
     段内行)。命中集 = 行数 > SINKHOLE_ROW_THRESHOLD 且证书数在
     [1, SINKHOLE_MAX_CERTS]。表头缺 `host` / `x509:sha1` 列时调用方
-    整条规则不生效(宁少算:没有证据不跳)。"""
+    整条规则不生效(宁少算:没有证据不跳)。已知偏差(评审 P2-3,记录不
+    修):`threat` 为空的行第一遍扫计入行数,第二遍扫在汇聚点判定前按
+    short 跳掉——方向是让 IP 更容易过阈值(多跳),全量 2026-12-16 CSV
+    实测受影响 0 行(work-log-1259)。"""
     counts: Counter = Counter()
     certs: dict[str, set[str]] = {}
     with open(path, "r", encoding="utf-8-sig", newline="") as f:
@@ -322,7 +328,9 @@ class NetlasFreeIocsSource(Source):
         (列数不足 / `ip` 列非 IP)与 CDN 边缘段行(P1-A 裁决 b1:官方
         段表为证的共享边缘地址不是 C2 落点;缺表 WARNING 后照收——缺表
         是多收指控,「缺表不丢整源证据」是裁决 b1 定向的取舍,见模块
-        docstring)
+        docstring)与汇聚点域名行(#1259 变体 B,见模块 docstring:同
+        IP 行数 > 500 且不同非空证书 ≤ 2 的 IP 上 host 为域名的行;
+        host 为 IP 字面量的行照收)
         跳过并计数;端口非数字只丢端口不丢
         行(端口是装饰,指控不该连坐),跑完一条
         INFO 摘要(#993 教训:坏行不许让整轮重建崩;证据不灭失 = 计数
@@ -399,7 +407,8 @@ class NetlasFreeIocsSource(Source):
                 # 汇聚点域名行跳过(变体 B,#1259):host 列只判「是不是
                 # IP 字面量」这一个布尔;域名行不是 C2 主机指控,IP 字面
                 # 量行(host==ip 真暴露主机)照收。原始 CSV 不动,证据可
-                # 回算。
+                # 回算。空 host 照收(既不是域名也不是 IP 字面量 → 保留,
+                # 宁少算;全量实测无此行)。
                 if ip in sinkhole:
                     host = (row.get("host") or "").strip()
                     try:

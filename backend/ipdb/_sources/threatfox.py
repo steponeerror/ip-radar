@@ -26,9 +26,9 @@ and `malware_printable` (col 7) ride in `extra` as `port` /
 `malware_printable`. `threat_type` stays routed to `native_categories`
 unchanged.
 
-Overlap note (#1036, 2026-12-17 owner ruling): 与 urlhaus 的同型键
-(IP:port 形 ioc_value / IP 字面量 URL 主机)交集约 1.2k、占本源非哈希
-键 2.5%(单日在 2.5–8.5% 漂);量小且漂,不声明转载关系(读数:
+Overlap note (#1036, 2026-12-17 owner ruling): 与 urlhaus 的同型键交集按
+事实包口径 = url 键 1,169 + 域名键 79;按 url 键口径约占本源非哈希键
+5.5–8.5%(单日漂),按合计口径约 2.5%;量小且漂,不声明转载关系(读数:
 docs 仓 docs/reports/2026-12-17-1036-overlap/facts.md)。
 """
 import csv

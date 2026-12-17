@@ -5,7 +5,9 @@ merge + fseen-min / timestamp-max on parsed datetimes), short rows skipped and
 counted, invalid-ip rows skipped and counted, empty file → 0 records, threat
 label mapping (suffix C&C → c2-server; explicit NETLAS_MAP rows), and the
 .md5 download guard (mismatch = failure, old data file untouched; match =
-install).
+install). Sinkhole-IP domain-row skip (#1259 variant B): >500 rows & ≤2
+certs on one IP → its domain-host rows are skipped, IP-literal hosts kept;
+exactly 500 rows / 3 certs / missing `x509:sha1` column → rule off.
 
 Fixture rows are VERBATIM from the real netlas_sslbl_malicious_hosts.csv
 (fetched 2026-12-16, 93,861,359 bytes, 308,803 data rows), except the second
@@ -459,8 +461,7 @@ CERT_C = "cccccccccccccccccccccccccccccccccccccccc"
 SINKHOLE_IP = "198.51.100.1"
 
 
-def _sinkhole_row(ip: str, host: str, cert: str = CERT_A,
-                  n: int = 0) -> str:
+def _sinkhole_row(ip: str, host: str, cert: str = CERT_A) -> str:
     """One CSV data row in the real column layout (same shape as SAMPLE)."""
     return (f"2025-01-02T00:00:00.000Z,{host},443,https,/,"
             f"{ip},Vidar C&C,2025-01-01T00:00:00.000Z,"
