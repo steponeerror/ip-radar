@@ -44,6 +44,13 @@ export const ARTIFACTS = Object.freeze({
   DISCOVER_CANDIDATES_MD: "candidates.md",
 });
 
+// #1309:门败轮候选清单件两形(SHORTLIST 等门红时由 discover-round 的 exportGateFailedCandidates
+// 在 finishFailed 之前原样转出)。不入 ARTIFACTS 表(同 enqueue-issues.json 判例:v2 侧单源,
+// 名表闭包/HEALTH 排除面/日报读者都不认识它;入表 = ARTIFACT_NAMES 冻结面被污染)。下游不许
+// 消费:selected.txt 点扫与 MEASURE 只认 candidates.json 语义,本件仅供人工核原文后点名。
+export const DISCOVER_CANDIDATES_GATE_FAILED_JSON = "candidates-gate-failed.json";
+export const DISCOVER_CANDIDATES_GATE_FAILED_MD = "candidates-gate-failed.md";
+
 // 名表闭包面(清单遍历/闭包哨差集都用它;禁止 Object.keys 当名字用)。全量 26 名(#563 候选清单件两形 + #479 乙审计两件)。(#479 乙:健康轮定时同起点审计相位——SAME_START_AUDIT(RETRO 后 CLOSE 前,缺省关),sameStartAuditCli+开票出口(有碰撞/rc≠0→needs-triage 一张,超阈只落日志),--skip-large 降级旗,契约面同步)
 export const ARTIFACT_NAMES = Object.freeze(Object.values(ARTIFACTS));
 

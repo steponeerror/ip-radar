@@ -56,6 +56,7 @@ import { writeTerminalRoundState, writeOwnedRoundState, writeAbortRoundState } f
 import { classifyModelError } from "./model-errors.mjs"; // #777:模型失败面限流分类(账户级 429 直落终态不重试;分类判定单源在彼)
 import { recordShortlistGate } from "./gate-fail-ledger.mjs"; // #1135:SHORTLIST 门评估同族累计记账+升级开票(每轮一行含 pass/other;旁路 fail-soft)
 import { shortlistBenchPromptPath } from "../run-discover.mjs"; // bench SHORTLIST 基准提示词路径(票 #319;函数声明面循环安全:run-discover↔tasks 仅运行时互引)
+import { ARTIFACTS as A, DISCOVER_CANDIDATES_GATE_FAILED_JSON, DISCOVER_CANDIDATES_GATE_FAILED_MD } from "../../pipeline-core/artifacts.mjs"; // #1309:门败候选清单件名单源(d2 读面沿工件名表 A 面,同 enqueue-issues 判例)
 
 const sha = (s) => crypto.createHash("sha256").update(s).digest("hex").slice(0, 16);
 // 末条 pi.assistant 的 errorMessage(pi-ai formatProviderError 形 "<status>: <body>";#777 分类输入,
@@ -202,10 +203,54 @@ export function writeFaultedMirror(input, ck, reason) {
     process.stderr.write(`[discover:${input?.roundId}] #445 faulted 镜像写败(${reason}):${e?.message ?? e}\n`);
   }
 }
+// #1309:门败候选清单原样转出(评审-1309 问题 1:只在 scan/shortlist 两个相位的门败转出——
+// SHORTLIST 之后的门败时候选已测量,头注「未测量」会成假话;ENQUEUE 门红时 candidates.json
+// 可能已在盘,「门败轮没有 candidates.json」也不成立)。门红=fail-closed 终态,但 d2-shortlist
+// 里的模型候选从未进评审流(#744 第 29 轮实测:七门败轮合计 38 条)。在 finishFailed 之前把
+// d2-shortlist.candidates **原样**(不测量、不判分类、不改字段)转出单独清单件
+// candidates-gate-failed.json/.md,文件头标明门败未测量/quote 未过逐字校验/只能人工核原文后
+// 点名;不写 candidates.json/.md(那两件只由 ENQUEUE 出口写,下游点扫/MEASURE 不认门败件——
+// ADR 0010「未核实引用不流向下流」不越线)。d2-shortlist 缺席/零候选=不写件返 null(短表
+// 都没成的轮无证据可转);写败 fail-soft 只记 stderr(d2-shortlist.json 本身在盘=证据不灭失,
+// 不因清单件写败改写门败原因)。
+export const GATE_FAILED_NOTE = "门败未测量;quote 未过逐字校验;只能人工核原文后点名"; // 文件头注(brief 原文)
+const GATE_FAILED_PHASES = Object.freeze(new Set(["scan", "shortlist"])); // 转出触发相位闭集(评审-1309 问题 1:候选未测量的只有这两相位)
+export function exportGateFailedCandidates(ctx, phase) {
+  if (!GATE_FAILED_PHASES.has(phase)) return null; // 后续相位门败不转出(调用面只传 scan/shortlist;防御双保险)
+  try {
+    const sh = (() => { try { return JSON.parse(fs.readFileSync(path.join(ctx.dir, A.DISCOVER_SHORTLIST), "utf8")); } catch { return null; } })();
+    const candidates = Array.isArray(sh?.candidates) ? sh.candidates : [];
+    if (!candidates.length) return null;
+    const doc = { round_id: ctx.roundId, generated_at: new Date().toISOString(), gate_failed_note: GATE_FAILED_NOTE, n: candidates.length, candidates }; // 原样转出(不增不改字段)
+    const jsonPath = path.join(ctx.dir, DISCOVER_CANDIDATES_GATE_FAILED_JSON);
+    fs.writeFileSync(jsonPath, JSON.stringify(doc, null, 2) + "\n");
+    const mdLines = [
+      `# 发现轮门败候选清单(${ctx.roundId})`,
+      "",
+      `> ${GATE_FAILED_NOTE}。`,
+      `> 本件只供人工核原文后点名;下游(selected.txt 点扫/MEASURE)不许消费它——门败轮没有 candidates.json。`,
+      "",
+      "| 名称 | 链接 | 渠道 | 排他率估值 | 逐字引用 | 证据指针 | 理由 |",
+      "|---|---|---|---|---|---|---|",
+    ];
+    for (const c of candidates) {
+      const cellOf = (v) => String(v ?? "").replace(/\r?\n/g, " ").replace(/\|/g, "\\|").trim() || "—"; // 消毒同 candidates.md cell 面
+      mdLines.push(`| ${cellOf(c.name)} | ${cellOf(c.url)} | ${cellOf(c.source_channel)} | ${c.exclusivity_estimate ?? "—"} | ${cellOf(c.quote)} | ${cellOf(c.evidence_ptr)} | ${cellOf(c.notes)} |`);
+    }
+    mdLines.push("");
+    fs.writeFileSync(path.join(ctx.dir, DISCOVER_CANDIDATES_GATE_FAILED_MD), mdLines.join("\n"));
+    ctx.log?.(`门败候选清单:${DISCOVER_CANDIDATES_GATE_FAILED_JSON}(${doc.n} 条,原样转出自 ${A.DISCOVER_SHORTLIST};未测量,人工核原文后点名)`);
+    return { file: DISCOVER_CANDIDATES_GATE_FAILED_JSON, md: DISCOVER_CANDIDATES_GATE_FAILED_MD, n: doc.n };
+  } catch (e) {
+    ctx.log?.(`门败候选清单转出失败(fail-soft,d2-shortlist 原件在盘=证据不灭失):${e?.message ?? e}`);
+    return null;
+  }
+}
 // #415:全部失败终态出口经此(与 outcome 终态同一出口);带 ctx=镜像同写 failed——属主校验在
 // writeOwnedRoundState(未建轮/异物树/同 id 旧轮终态件不写=不把别轮终态改判)。
-async function finishFailed(runtime, context, error, ctx = null) {
-  if (ctx) writeOwnedRoundState(ctx, "failed");
+// statePatch(#1309)非空=经 writeOwnedRoundState 的 extra 落终态新字段(门败候选清单指针)。
+async function finishFailed(runtime, context, error, ctx = null, statePatch = null) {
+  if (ctx) writeOwnedRoundState(ctx, "failed", statePatch ? { extra: statePatch } : null);
   return runtime.commit(() => ({
     status: "terminal",
     outcome: { status: "failed", error },
@@ -289,8 +334,11 @@ async function scriptPhase(task, runtime, context, phase) {
   const gate = gates.evalStageGate(def, ctx);
   if (rec?.skipGate) gates.appendGateBypass(ctx.dir, ctx.roundId, def, String(rec.degraded));
   else gates.appendGate(ctx.dir, ctx.roundId, gate);
-  if (!gate.pass) // 门红=终态(旧 fail-closed);#415:镜像同写(含 G_CLOSE 红=#408 评审 P2-2 第二出口)
-    return finishFailed(runtime, context, { message: `GATE:${def.name}:${gate.reason}`, detail: { code: gate.code ?? "infra", stage: def.name } }, ctx);
+  if (!gate.pass) { // 门红=终态(旧 fail-closed);#415:镜像同写(含 G_CLOSE 红=#408 评审 P2-2 第二出口);#1309:门败轮先原样转出候选清单件(有 d2-shortlist 才写,fail-soft)
+    const gateFailed = exportGateFailedCandidates(ctx, phase);
+    return finishFailed(runtime, context, { message: `GATE:${def.name}:${gate.reason}`, detail: { code: gate.code ?? "infra", stage: def.name } }, ctx,
+      gateFailed ? { candidates_gate_failed: gateFailed.file, candidates_gate_failed_n: gateFailed.n } : null);
+  }
   const next = nextPhase(phase);
   // #384:enqueue 相位把 issue 出口读数入 checkpoint(信封 issues_opened 真源;#958 起语义=自动面+点扫合计,开关关/faux 面仍只计点扫)
   const issuesPatch = phase === "enqueue" && typeof rec?.issues_opened === "number" ? { issuesOpened: rec.issues_opened } : {};
@@ -303,7 +351,7 @@ async function scriptPhase(task, runtime, context, phase) {
       const reportStages = staged.map((s) => (s.name === "CLOSE" ? { ...s, dur_ms: 0 } : s));
       writeRoundReport({ roundId: input.roundId, type: "discover", engine: "pipeline-v2", ctx, stages: reportStages, opsRoot: ctx.opsRoot });
       // #408:终态回写镜像(done;v1 finishClose 同序=报告→state;stages 名单推进到含
-      // CLOSE;updated_at 保盘值=崩溃重入 CLOSE 重写字节级不变)
+      // CLOSE;updated_at 由 writeTerminalRoundState 落终态钟=#1310 取代 #408 保盘值律)
       writeTerminalRoundState(ctx, { status: "done", stages: staged.map((s) => s.name) });
     } catch (e) { // fail loud + v2 律(P0-①):handler 不裸抛(framework fault 重启循环)→ 终态失败留真码
       writeTerminalRoundState(ctx, { status: "failed" }); // #408:报告写败=轮失败,镜像终态 failed(v1 failStage 同语义;stages 止于 RETRO=close 未成不造 CLOSE 名)
@@ -417,7 +465,10 @@ async function shortlistSubmit(task, runtime, context, s) {
   try { await recordShortlistGate(s.ctx, gate); }
   catch (e) { s.ctx.log?.(`gate-fail-ledger:记账写败(不炸轮,宁少算):${e.message}`); }
   if (!gate.pass) {
-    return finishFailed(runtime, context, { message: `GATE:SHORTLIST:${gate.reason}`, detail: { code: gate.code ?? "infra", stage: "SHORTLIST" } }, s.ctx);
+    // #1309:SHORTLIST 门红=候选从未过测量的典型面——先原样转出清单件再落终态(写败 fail-soft 不改门败面)。
+    const gateFailed = exportGateFailedCandidates(s.ctx, "shortlist");
+    return finishFailed(runtime, context, { message: `GATE:SHORTLIST:${gate.reason}`, detail: { code: gate.code ?? "infra", stage: "SHORTLIST" } }, s.ctx,
+      gateFailed ? { candidates_gate_failed: gateFailed.file, candidates_gate_failed_n: gateFailed.n } : null);
   }
 
   const checkpoint = {

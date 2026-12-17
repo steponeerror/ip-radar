@@ -193,15 +193,15 @@ function stopOutcome(input, ck, def) {
   fin.state.updated_at = nowIso();
   const envelope = composeEnvelope(fin, { ok: true });
   // #415:停笔=completed 终态出口,镜像同写 done/停笔相位(CLOSE 出口同形;不造 CLOSE 名;
-  // 盘上无件=以 fin.state 全形起底,重入=盘上件为底 updated_at 保盘值)
+  // 盘上无件=以 fin.state 全形起底;#1310 起终态写落写入时刻,重入时除 updated_at 外逐字节一致)
   // #430:补传 stages——崩溃恢复场景(前次失败镜像已落盘、终态 commit 前进程死)重入本出口
   // 时,盘上件为底会把失败那刻的 stages 原样带回;显式传=以本次运行的相位记录为准覆盖
   // (停笔相位自己的那条记录与终态同笔写入;底稿里的 prompt_hashes 等其他字段仍是首次写时的值,
   // 仓内没有读面)。重入不保证字节级一致:停笔在脚本相位时,该相位自己记录的 dur_ms 会重新
   // 测量(评审 P2-1;仓内没有读面消费 stages[].dur_ms)。
-  // updated_at 仍不传:终态镜像写不读时钟(#408,round-state.mjs 头注),读新时钟=重入重写
-  // 破字节级幂等;陈旧时间戳只落在这个罕见窗口,仓内没有读面消费健康轮镜像的 updated_at
-  // (后端开机扫描只看 in_flight,日报只读加源轮)。
+  // updated_at:#1310 起终态写落写入时刻,重入时除 updated_at 外逐字节一致(取代 #408
+  // 「终态镜像写不读时钟」律,round-state.mjs 头注;陈旧时间戳只落重入这个罕见窗口,
+  // 仓内没有读面消费健康轮镜像的 updated_at——后端开机扫描只看 in_flight,日报只读加源轮)。
   writeTerminalRoundState(fin, { status: "done", stage: def.name, stages: fin.state.stages });
   return {
     status: "terminal",
@@ -516,8 +516,8 @@ async function runClose(input, ck, runtime, context) {
     appendGate(ctx.dir, ctx.roundId, gr);
     if (!gr.pass) throw Object.assign(new Error(`门败 G_CLOSE:${gr.reason}`), { code: "infra" });
     writeRoundReport({ roundId: input.roundId, type: "health", engine: "pipeline-v2", ctx, opsRoot: ctx.opsRoot }); // #403:轮报告件(packages 断供修复);写败掷 infra 入本 catch(fail loud:静默=用户再次看不到报告)
-    // #408:终态回写镜像(v1 finishClose 同序=报告→state;ctx.state 此刻已终态化 done/CLOSE,
-    // 本调用只改 status 面+updated_at 保盘值=崩溃重入 CLOSE 重写字节级不变)
+    // #408:终态回写镜像(v1 finishClose 同序=报告→state;ctx.state 此刻已终态化 done/CLOSE;
+    // #1310 起终态写落写入时刻,重入时除 updated_at 外逐字节一致)
     // #430:补传 stages(=ctx.state.stages,已 push CLOSE 记录)——理由同 stopOutcome 注:
     // 崩溃恢复重入成功出口时,盘上件为底会带回失败那刻的 stages;stage 恒量=幂等不破;补书挡
     // 防罕见序列(catch 写过 FAILED 后 commit 抛→重试成功 CLOSE)残留 status done+stage FAILED
