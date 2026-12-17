@@ -145,11 +145,11 @@ class ReportedIPSource(Source):
     def validate_content(self, text: str) -> str | None:
         """#1281 形状守卫(一行声明,骨架收在
         ``_source_base._csv_ip_column_guard``):表头含 ip 列 + 首条该列
-        可解析为 IP。``version=4`` 限 IPv4(与 harvest() 只收 IPv4 同
-        口径;mirage_feed 不限版本,两源差异用这个参数表达,不藏在
-        docstring 里)。"""
+        可解析为 IP,不限版本——与改前逐字相同(review-1281-r2 P1-A
+        所有者裁定:第一轮收紧到 IPv4 的理由不成立,harvest 的 IPv6
+        行也收,本票验收是行为不变,回退)。"""
         return _csv_ip_column_guard(
-            text, "ip", version=4,
+            text, "ip",
             base_reason=super().validate_content(text))
 
     def harvest(self):

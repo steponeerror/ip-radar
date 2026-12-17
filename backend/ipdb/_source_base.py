@@ -59,12 +59,12 @@ _DOWNLOAD_RETRIES = 3
 # 截断判别改 DownloadTruncated 类型(#497),字符串前缀判别已删。
 
 
-def _csv_ip_column_guard(text: str, column: str, *, version: int | None = None,
+def _csv_ip_column_guard(text: str, column: str,
                          base_reason: str | None = None) -> str | None:
     """CSV 形状守卫(#1281 追加收口):表头含指定列 + 首条该列可解析为
-    IP 即过。``version=4`` 限 IPv4,None 不限版本——reportedip(限
-    IPv4,与 harvest 同口径)与 mirage_feed(不限版本,防误拒)两源
-    的差异用这个参数表达,不藏在 docstring 里。理由串沿用 #1164 两源
+    IP 即过,不限 IP 版本(reportedip 与 mirage_feed 的守卫改前逐字
+    相同,都收双族清单;review-1281-r2 P1-A 所有者裁定 2026-12-18:
+    回到不限版本,要收紧另开票带真理由)。理由串沿用 #1164 两源
     覆写的原文(``no <column> column in header`` / ``no record-shaped
     row``)。``base_reason`` 传 ``super().validate_content(text)`` 的
     结果,非 None 时原样返回——基类的空白体/HTML 错误页文案一字不动。"""
@@ -81,8 +81,7 @@ def _csv_ip_column_guard(text: str, column: str, *, version: int | None = None,
             addr = _ipaddress.ip_address(value)
         except ValueError:
             continue
-        if version is None or addr.version == version:
-            return None
+        return None
     return "no record-shaped row"
 
 

@@ -105,10 +105,11 @@ class MirageFeedSource(Source):
     def validate_content(self, text: str) -> str | None:
         """#1281 形状守卫(一行声明,骨架收在
         ``_source_base._csv_ip_column_guard``):表头含 ip 列 + 首条该列
-        可解析为 IP。不限版本(比 harvest() 只收 IPv4 略宽,不会误拒
-        正常文件;reportedip 限 IPv4,两源差异用 version 参数表达)。"""
+        可解析为 IP,不限版本(比 harvest() 只收 IPv4 略宽,不会误拒
+        正常文件;与 reportedip 的守卫改前逐字相同,review-1281-r2
+        P1-A 后两源同参)。"""
         return _csv_ip_column_guard(
-            text, "ip", version=None,
+            text, "ip",
             base_reason=super().validate_content(text))
 
     def harvest(self):
