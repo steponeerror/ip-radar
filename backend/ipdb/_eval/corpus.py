@@ -204,7 +204,7 @@ def _source_raw_text(source,
 def sample_source_ips(source, n: int, rng: random.Random | None = None,
                       run_seed: int | None = None,
                       stats: dict[str, int] | None = None) -> list[str]:
-    """Archetype-agnostic: regex-extract IP/CIDR tokens from the source's raw
+    r"""Archetype-agnostic: regex-extract IP/CIDR tokens from the source's raw
     file and sample n (without replacement, capped at available).
     run_seed(S36)非 None 时覆盖 rng:run 级采样不随源名/文件内容可预测。
     目录源(archetypes §3c:firehol/blocklist_de/echelon)经
