@@ -13,7 +13,9 @@
 # doc/CHANGELOG.md、scripts/resolve_changelog_conflict.py、doc/GLOSSARY.md
 # 都在才算本仓。非本仓、非合并、无冲突标记一律 exit 0,不碰别的文件。
 #
-# 安装:scripts/install-git-hooks.sh(缺省与 post-merge 一起装)。
+# 安装:scripts/install-git-hooks.sh(缺省与 post-merge 一起装;pre-commit
+# 装到仓本地 $(git rev-parse --git-common-dir)/hooks,不碰全局
+# ~/.config/git/hooks/pre-commit——那是 ident-guard 的包装,#1267)。
 repo_toplevel="$(git rev-parse --show-toplevel 2>/dev/null)" || exit 0
 if [ ! -f "$repo_toplevel/doc/CHANGELOG.md" ] \
    || [ ! -f "$repo_toplevel/scripts/resolve_changelog_conflict.py" ] \
