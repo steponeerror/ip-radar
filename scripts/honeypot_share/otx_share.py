@@ -409,13 +409,19 @@ def check_send_gates(ledger_path: Path, cdn_path: Path, now: datetime,
 
 # ── 一轮(任务书 6 节第 6 步顺序)────────────────────────────
 
-def ledger_loss_pending(rounds: list[dict]) -> bool:
-    """轮记录里出现过 gate_refused 且理由是台账缺失(#1318 第 5 条,二审
-    小尾巴 5):丢台账的那轮闸只拦一轮,搜索认领又会当场建出没有历史的
-    新台账 —— 必须人工补账核对后,带 --ack-ledger-loss 才能继续真发。"""
+def unacknowledged_ledger_loss(rounds: list[dict]) -> bool:
+    """台账缺失拒发的未确认判定(P1-1,#1318 评审):轮记录里出现过
+    gate_refused 且理由是台账缺失(丢台账会重发,#1318 第 5 条)时,人工
+    补账核对后带 --ack-ledger-loss 真发通过的那轮会在轮记录里留确认标记
+    (ack_ledger_loss);判定只看「最近一次确认之后还有没有未确认的台账
+    缺失拒发」——确认一次后历史放行,确认之后再丢台账重新拦。"""
+    last_ack = -1
+    for i, r in enumerate(rounds):
+        if r.get("ack_ledger_loss"):
+            last_ack = i
     return any(r.get("outcome") == "gate_refused"
                and LEDGER_LOSS_MARK in str(r.get("error") or "")
-               for r in rounds)
+               for r in rounds[last_ack + 1:])
 
 
 # ── 健康轮只读检查(#1318 第 4 条,一审 P2-11 / 裁决第 8 条第三样)──
@@ -471,7 +477,7 @@ def health_check(state_dir: Path, events_path: Path,
                      f"{HEALTH_ROUND_MAX_AGE_HOURS}h) — 轮可能停了")
         except ValueError:
             warn("last round ts unparseable")
-    if ledger_loss_pending(rounds):
+    if unacknowledged_ledger_loss(rounds):
         warn("rounds history has a " + LEDGER_LOSS_MARK + " gate_refused "
              "— 台账丢过的实例,人工补账核对后真发需 --ack-ledger-loss")
     # 3) 事件文件新鲜度(同一阈值 EVENTS_STALE_HOURS,出处见常量注释)
@@ -568,6 +574,19 @@ def run_round(aggregate_dir: Path, php2shell_events: Path, state_dir: Path,
 
     # 2. 清理上一轮的未知结果与补对账(仅 --send;dry-run 零网络)
     if send:
+        # 2-0. 台账缺失闸(P2-2,#1318 评审:挪到真发分支最前面,未确认
+        #      的实例不再搜索认领、不再写台账行):
+        #      - 未确认的历史拒发 → 拒发(信息不含台账缺失字样,P2-7:
+        #        否则每次被拒都新添一条台账缺失轮记录,历史越攒越乱);
+        #      - 带 --ack-ledger-loss 通过 → 轮记录留确认标记(P1-1),
+        #        之后不带参数也放行,直到确认之后再丢一次台账
+        if unacknowledged_ledger_loss(rounds):
+            if not ack_ledger_loss:
+                return fail("gate_refused",
+                            "rounds history has an unacknowledged "
+                            "ledger-loss refusal — 台账丢过的实例要先人工"
+                            "补账核对,带 --ack-ledger-loss 重跑才解除")
+            round_row["ack_ledger_loss"] = True
         # 2a. reconcile_failed 的轮下一轮补读(#1318 第 2 条,一审 P2-3):
         #     读回一致转 reconciled 并补台账;不一致写轮记录 + 非零退出码;
         #     再遇网络错保持 reconcile_failed,下一轮继续补
@@ -607,7 +626,7 @@ def run_round(aggregate_dir: Path, php2shell_events: Path, state_dir: Path,
         #     - 搜到:认领、补 sent 台账,然后读回对账(#1318 第 2 条):
         #       一致补 reconciled;不一致写轮记录 + 非零退出码;
         #     - 搜不到:标 not_found 并保存(#1318 第 1 条,一审 P2-2),
-       	#       之后不再每轮重搜;那批 IP 回到待发
+        #       之后不再每轮重搜;那批 IP 回到待发
         for prev in rounds:
             if prev.get("outcome") != "unknown":
                 continue
@@ -643,6 +662,14 @@ def run_round(aggregate_dir: Path, php2shell_events: Path, state_dir: Path,
             try:
                 got = read_pulse_indicators(found, api_key, http)
             except OTXNetworkError as e:
+                # P1-2(#1318 评审):上一轮已标 sent,若不保留 pulse id,
+                # 下一轮补读循环会跳过,永远不补 —— 改标 reconcile_failed
+                # 并保留 id 落盘,下一轮现有补读循环接上
+                prev["outcome"] = "reconcile_failed"
+                prev["pulse_id"] = found
+                prev["note"] = ("read-back failed at claim time; "
+                                "backfill read next round")
+                save_rounds(rounds_path, rounds)
                 return fail("reconcile_failed",
                             f"read-back {found}: {e} — 下一轮补读")
             got_ips = sorted(str(g.get("indicator") or g.get("indicators"))
@@ -754,16 +781,9 @@ def run_round(aggregate_dir: Path, php2shell_events: Path, state_dir: Path,
     #    全部目的就在这份文件)
     write_manifest(state_dir, round_id, body)
 
-    # 7. 真发三道闸(在清单之后查,清单永远先落盘给人看)
+    # 7. 真发三道闸(在清单之后查,清单永远先落盘给人看;台账缺失闸已
+    #    挪到真发分支最前面,见第 2-0 步)
     if send:
-        # 台账缺失的历史拒发必须人工处理后才能继续(#1318 第 5 条,二审
-        # 小尾巴 5):丢台账的轮闸只拦一轮,搜索认领又会当场建出没有历史
-        # 的新台账 —— 补账核对后带 --ack-ledger-loss 才能解除
-        if not ack_ledger_loss and ledger_loss_pending(rounds):
-            return fail("gate_refused",
-                        "rounds history has a " + LEDGER_LOSS_MARK +
-                        " gate_refused — 台账丢过的实例要先人工补账核对,"
-                        "带 --ack-ledger-loss 重跑才解除")
         try:
             check_send_gates(ledger_path, cdn_ranges_path, now,
                              ledger_existed)
@@ -939,7 +959,12 @@ def main(argv: list[str] | None = None) -> int:
     print(json.dumps(row, ensure_ascii=False, indent=2))
     if row["outcome"] in ("no_new", "dry-run", "sent"):
         # 事件文件超龄(#1318 第 3 条):不拦发、不自动停发,但退出码要响
-        return 1 if row.get("events_stale") else 0
+        if row.get("events_stale"):
+            return 1
+        # 坏时间计数(P2-6,#1318 评审):坏行被计不发,退出码也要响
+        if (row.get("counts") or {}).get("rejected_bad_timestamp"):
+            return 1
+        return 0
     return 1
 
 
