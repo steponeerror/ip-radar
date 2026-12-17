@@ -16,7 +16,7 @@
  * 镜像(改组件排序取值时这两处要同步改);threatSummary 是真件。所以耗时
  * 绝对值和真组件不完全一样,看趋势和两版比值。
  *
- * 跑法(在仓根):
+ * 跑法(在仓根,要 Node 22.6 以上,--experimental-strip-types 才认):
  *   node --experimental-strip-types scripts/bench_resulttable_sort.mts
  * 退出码 0 = 顺序校验过;1 = 两版排序结果不一致(那 #1308 的前提塌了,先停下查)。
  */
@@ -98,8 +98,8 @@ function makeRows(n: number): FakeRow[] {
     rows.push({
       ip: `10.${(i >> 16) & 255}.${(i >> 8) & 255}.${i & 255}`,
       country: { value: "US", confidence: conf },
-      // 故意混进一部分字符串 ASN:fieldValue 的 asn 分支会把非数字落 0,
-      // 而排序比较器要吃「一行数字一行字符串」的混合比较,真实批里有这个形状。
+      // 故意混进一部分字符串 ASN:fieldValue 的 asn 分支把非数字落 0,
+      // 所以字符串行的排序值一律是 0,真实批里有这个形状。
       asn: { value: i % 20 === 0 ? `AS${64500 + (i % 500)}` : 64500 + (i % 500), confidence: conf },
       as_name: { value: `AS Name ${i % 97}`, confidence: conf },
       ip_range: { value: `10.0.0.0/8`, confidence: conf },
@@ -208,13 +208,15 @@ function main(): number {
   );
   // 顺手验一个真实顺序断言面(与 ResultTable.test.tsx 新用例同一条性质):
   // 开低置信优先后,打分的行按分数升序,不打分的哈希行排在所有有数字的行后面。
+  // 三视图拆分后组件里哈希行与 IP 行不同批排序,这条性质只在脚本里单独验。
   const ordered = sortLowConfFirst(rows, true);
   const firstHashAt = ordered.findIndex((r) => r.conclusion !== undefined);
   const scoredConfs = ordered.slice(0, firstHashAt).map((r) => lowestConfidenceMirror(r) as number);
   const ascending = scoredConfs.every((c, i) => i === 0 || scoredConfs[i - 1]! <= c);
-  if (!ascending || scoredConfs.some((c) => Number.isNaN(c))) failed = true;
+  const tailAllHash = ordered.slice(firstHashAt).every((r) => r.conclusion !== undefined);
+  if (!ascending || scoredConfs.some((c) => Number.isNaN(c)) || !tailAllHash) failed = true;
   console.log(
-    `哈希行首索引=${firstHashAt}(其前 ${scoredConfs.length} 行全是打分行且升序=${ascending})`,
+    `哈希行首索引=${firstHashAt}(其前 ${scoredConfs.length} 行全是打分行且升序=${ascending},其行全是哈希行=${tailAllHash})`,
   );
   console.log(failed ? "RESULT: FAIL" : `RESULT: OK(${ROWS} 行,${ROUNDS} 轮取中位)`);
   return failed ? 1 : 0;

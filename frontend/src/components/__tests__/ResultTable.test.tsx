@@ -1821,16 +1821,16 @@ describe("低置信优先实际顺序 (#1320,#1308 尾巴 P2-3)", () => {
 });
 
 describe("混合类型比较 (#1320,#1308 尾巴 P2-3)", () => {
-  it("ASN 列一行数字一行字符串:比较器走字符串比较,升序/降序都确定不崩", () => {
+  it("ASN 列一行数字一行字符串:字符串 ASN 取值落 0,升序时排最前,升序/降序都确定不崩", () => {
     // LookupResult.asn.value 允许 number | string(api.ts),真实批里两种都有;
-    // 比较器对「一行数字一行字符串」走 localeCompare 分支,这条钉住该分支的
-    // 实际顺序(decorate 版预计算键后同一比较器,行为不变)。
+    // 组件 fieldValue 的 asn 分支把字符串落成数字 0,两边都是数字,比较器走
+    // 相减,这是数字比较,换机器不变。钉住升序时字符串行(取值 0)排最前、
+    // 降序互为倒序(decorate 版预计算键后同一比较器,行为不变)。
     const numAsn: LookupResult = { ...scoredRow("203.0.113.1", 90), asn: mf(64500, 90) };
     const strAsn: LookupResult = { ...scoredRow("203.0.113.2", 90), asn: mf("AS64500", 90) };
     renderWithI18n(<ResultTable results={[strAsn, numAsn]} />);
     const th = screen.getByRole("columnheader", { name: /^ASN/ });
-    // 本机 ICU 排序下字母在数字前,所以升序 = "AS64500"(字符串行)在前;
-    // 两条断言钉的是「升序/降序确定且互为倒序」,不钉具体谁前谁后。
+    // 字符串 ASN 取值落 0,0 小于 64500,所以升序 = 字符串行在前,与 ICU 无关。
     fireEvent.click(th);
     expect(ipRowOrder(["203.0.113.1", "203.0.113.2"]).map((s) => s.split("@")[0])).toEqual(["203.0.113.2", "203.0.113.1"]);
     fireEvent.click(th);

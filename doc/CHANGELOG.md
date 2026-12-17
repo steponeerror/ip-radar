@@ -6,8 +6,8 @@
 
 ### 文档 Documentation
 
-- **结果表排序微基准脚本与两条排序测试落地(#1320,#1308 评审尾巴,2026-12-18)**:新增 `scripts/bench_resulttable_sort.mts` 把当时写进 CHANGELOG 的排序耗时结论变成可重跑的件——合成 5 万行、走真实威胁摘要取值、decorate 版与逐对版各跑 7 轮取中位并校验两种排法行顺序逐行相同;`ResultTable` 测试补「低置信优先」的实际行序用例与 ASN 列数字行对字符串行的混合类型比较用例。
-- "Sort micro-benchmark script and two ordering tests (#1320, #1308 review tail, 2026-12-18)": new `scripts/bench_resulttable_sort.mts` turns the previously reported sort timing conclusion into a re-runnable artifact — synthesizes 50k rows, uses the real threat summary accessor, runs the decorate and pairwise variants 7 rounds each taking the median, and checks both produce identical row order; `ResultTable` tests gain a case pinning the actual row order with low-confidence-first enabled and a mixed-type comparison case pairing a numeric ASN row against a string one.
+- **结果表排序微基准脚本与两条排序测试落地(#1320,#1308 评审尾巴,2026-12-18)**:新增 `scripts/bench_resulttable_sort.mts` 把当时写进 CHANGELOG 的排序耗时结论变成可重跑的件——合成 5 万行、走真实威胁摘要取值、decorate 版与逐对版各跑 7 轮取中位并校验两种排法行顺序逐行相同;`ResultTable` 测试补「低置信优先」的实际行序用例与 ASN 列数字行对字符串行的混合类型比较用例。本机 5 万行读数 verdict 3.5 倍、低置信优先 3.2 倍、threat 1.2 倍,asn 列取值便宜先算键反而慢一倍、绝对值 32 毫秒。
+- "Sort micro-benchmark script and two ordering tests (#1320, #1308 review tail, 2026-12-18)": new `scripts/bench_resulttable_sort.mts` turns the previously reported sort timing conclusion into a re-runnable artifact — synthesizes 50k rows, uses the real threat summary accessor, runs the decorate and pairwise variants 7 rounds each taking the median, and checks both produce identical row order; `ResultTable` tests gain a case pinning the actual row order with low-confidence-first enabled and a mixed-type comparison case pairing a numeric ASN row against a string one. Local 50k-row readings put the decorated version 3.5x faster on verdict, 3.2x on low-confidence-first, and 1.2x on threat, while the asn column's cheap accessor makes precomputed keys about twice as slow (32 ms).
 
 ### 新增 Added
 
