@@ -149,6 +149,9 @@ def test_non_merge_commit_not_amended(tmp_path: pathlib.Path) -> None:
     assert r.returncode == 3
     assert "不是合并提交".encode() in r.stderr
     assert _git(repo, "rev-parse", "HEAD").stdout == before  # 不 amend
+    # 两道闸排在 resolver 之前:拒绝时文件还一字未动(闸挪到 resolver 之后
+    # 会先被 resolver 改写,这条必红)
+    assert cl.read_text(encoding="utf-8") == _BASE_CHANGELOG + _MARKERS
 
 
 def test_pushed_head_not_amended(tmp_path: pathlib.Path) -> None:
@@ -170,12 +173,15 @@ def test_pushed_head_not_amended(tmp_path: pathlib.Path) -> None:
     assert r.returncode == 3
     assert "已在上游".encode() in r.stderr
     assert _git(repo, "rev-parse", "HEAD").stdout == before
+    # 两道闸排在 resolver 之前:拒绝时文件还一字未动(闸挪到 resolver 之后
+    # 会先被 resolver 改写,这条必红)
+    assert "<<<<<<<" in (repo / "doc" / "CHANGELOG.md").read_text(encoding="utf-8")
 
 
 def test_push_then_merge_amends_with_two_parents(tmp_path: pathlib.Path) -> None:
     # 评审③:先推到裸仓(b-markers 之前),再合并带标记分支——正常路径
-    # 应当 amend 且保留双父。:72-73 的 && 改 || 会让这条红(已推分支上
-    # 二次合并被拒,HEAD 不动)。
+    # 应当 amend 且保留双父。「HEAD 已在上游(已推)」那道闸的 && 改 ||
+    # 会让这条红(已推分支上二次合并被拒,HEAD 不动)。
     repo = _make_repo(tmp_path / "pi-ip-lookup-tool", ours=True)
     remote = tmp_path / "remote.git"
     subprocess.run(["git", "init", "-q", "--bare", "-b", "master", str(remote)], check=True)
@@ -213,3 +219,29 @@ def test_dirty_index_not_amended(tmp_path: pathlib.Path) -> None:
     assert r.returncode == 3
     assert "暂存区".encode() in r.stderr
     assert _git(repo, "rev-parse", "HEAD").stdout == before  # 不 amend
+
+
+def test_orphan_equals_line_gets_manual_guidance(tmp_path: pathlib.Path) -> None:
+    # 孤行等号那支(post-merge「两头标记已被删」提示):CHANGELOG 只剩一行
+    # =======,resolver 解不了,钩子必须 rc 3 且给手工指引、文件一字未动。
+    # 删掉钩子里的孤行等号分支,这条会落进通用失败指引、提示语断言必红。
+    repo = _make_repo(tmp_path / "pi-ip-lookup-tool", ours=True)
+    _diverge_with_markers(repo)
+    nohooks = tmp_path / "nohooks"
+    nohooks.mkdir()
+    r = _git(repo, "merge", "-q", "--no-edit", "b-markers", env_hooks=nohooks)
+    assert r.returncode == 0, r.stderr
+    cl = repo / "doc" / "CHANGELOG.md"
+    # 手工把两头标记删掉,只剩孤行七个等号(半解状态)
+    stripped = "\n".join(
+        line for line in cl.read_text(encoding="utf-8").splitlines()
+        if not line.startswith(("<<<<<<<", ">>>>>>>"))
+    ) + "\n"
+    cl.write_text(stripped, encoding="utf-8")
+    assert "=======" in stripped and "<<<<<<<" not in stripped
+    before = _git(repo, "rev-parse", "HEAD").stdout
+    r = subprocess.run(["sh", str(repo / ".githooks" / "post-merge")], cwd=repo, capture_output=True)
+    assert r.returncode == 3
+    combined = r.stdout + r.stderr
+    assert "两头标记已被删".encode() in combined
+    assert cl.read_text(encoding="utf-8") == stripped  # 文件一字未动
