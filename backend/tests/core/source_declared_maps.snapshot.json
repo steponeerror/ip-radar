@@ -315,8 +315,10 @@
   "#mozi": "infected-system",
   "#phishing": "phishing",
   "#quasar": "c2-server",
+  "#rat": "c2-server",
   "#remcos": "c2-server",
-  "#sliver": "c2-server"
+  "#sliver": "c2-server",
+  "#stealer": "c2-server"
  },
  "URLHAUS_MAP": {
   "hajime": "infected-system",
