@@ -227,6 +227,26 @@
   - **Same-start audit no longer crashes whole run on directory sources with missing member files (#986, 2026-12-16)**: `audit_same_start` checks `_data_files()` members before sizing — full mode emits per-member `SKIPPED missing member` lines with `no_member` artifact rows counted into `skipped` while auditing the rest at rc 0; named mode (access gate) emits `ERROR no member file` and keeps the rc 1 red-gate semantics. Monthly report skipped-source list now includes `no_member`.
   - **tweetfeed 映射表补 #rat 与 #stealer(#1307,2026-12-18)**:两个标签此前不在 `TWEETFEED_MAP`,带它们的行落 other 桶;现按既有先例(#asyncrat、#formbook)映到现有类别 c2-server,不新造类别名。本地 tweetfeed 原始件(IP 行)同数据重跑比对:c2-server 3477 → 3841,malware 279 → 246(#rat/#stealer 排在 #malware 之前的行按首个可映射 tag 优先改归 c2-server,实测 33 行),other 3863 → 3532,phishing 1365 不变;#rat 命中 413 行、#stealer 95 行。domain / url / hash 键库行走同一份 `_evidence` 分类,带这两个标签的键行同样生效。单测钉住两个新映射。
   - "tweetfeed tag map gains #rat and #stealer (#1307, 2026-12-18)": the two hashtags were missing from `TWEETFEED_MAP`, so rows carrying them fell into the other bucket; they now map to the existing category c2-server (precedent: #asyncrat, #formbook) — no new category names. Same-data rerun on the local tweetfeed raw file (IP rows): c2-server 3477 → 3841, malware 279 → 246 (rows where #rat/#stealer precede #malware now settle on c2-server via first-mappable-tag-wins, 33 measured), other 3863 → 3532, phishing 1365 unchanged; #rat hits 413 rows, #stealer 95. Domain / url / hash key-DB rows go through the same `_evidence` classification, so keys carrying these tags get the same effect. Unit tests pin both new mappings.
+  - **OTX pulse 管线真发前清单九条整改(#1318,2026-12-18)**:两份评审(#1314 一审 / 二审)点名、留给真发前的九条一次落完;全部路径真发打开后才走到,真发仍缺省关、未装 cron、未真发。九条是:
+    - unknown 轮搜索搜不到时标 not_found 并保存,不再每轮重搜;
+    - 搜索认领回来的 pulse 读回对账(一致补 reconciled,不一致记 reconcile_mismatch 非零退出码),reconcile_failed 的轮下一轮开头补读;
+    - 事件文件修改时间记进每轮记录,超过 EVENTS_STALE_HOURS(48 小时,出处 = 服务器上那份十来天没更新)告警 + 退出码非零,不自动停发;
+    - `--health` 只读健康检查:台账 / 轮记录 / 事件新鲜度 / 真发标记 / key 有无的摘要,零网络零写入,有告警项退出码非零;
+    - 台账缺失的 gate_refused 持久拦真发,人工补账核对后带 `--ack-ledger-loss` 才解除(确认标记落轮记录,之后不带参数也放行;确认后再丢台账重新拦;健康轮同口径;拒发信息不含台账缺失字样,不越拒越攒);
+    - LEDGER_ACTIONS 常量补 delete_pending;
+    - key 不泄漏测试改真调 main 后扫 stdout/stderr 与盘面(另加真发路径扫描);
+    - 运行日测试用 TZ + tzset 真换时区验证宿主本地日期比对;
+    - 聚合件首末时间两列解析成时间再格式化,解析不了按坏行计(rejected_bad_timestamp)不发不静默,退出码非零。
+  - "OTX pulse pipeline: nine pre-send checklist fixes (#1318, 2026-12-18)": the nine items both reviews (#1314 round 1 and 2) deferred to before real sending, landed in one pass; all of these paths only run once real sending is turned on — sending stays off by default, no cron installed, no real send performed. The nine:
+    - an unknown round whose name search comes back empty is marked not_found and saved, no longer re-searched every round;
+    - a pulse claimed back via search is read back and reconciled (equal appends a reconciled row, mismatch records reconcile_mismatch with a nonzero exit code), and reconcile_failed rounds get a backfill read at the start of the next round;
+    - the events file mtime is recorded in each round record, and past EVENTS_STALE_HOURS (48 h, source = the server copy untouched for about ten days) it warns with a nonzero exit code without auto-stopping sends;
+    - a read-only `--health` check summarizes ledger / rounds / events freshness / send marker / key presence (never the key value) with zero network and zero writes, nonzero exit on any warning;
+    - a ledger-missing gate_refused persistently blocks real sending until a human reconciles the ledger and re-runs with `--ack-ledger-loss` (the ack marker lands in the round record, so later rounds pass without the flag; a ledger loss after the ack blocks again; the health check uses the same rule; the refusal message avoids the ledger-missing wording so refusals do not pile up);
+    - the LEDGER_ACTIONS constant gains delete_pending;
+    - the key-non-leakage test now really calls main and sweeps stdout, stderr and on-disk files (plus a send-path sweep);
+    - the run-date test switches timezones via TZ + tzset to genuinely verify the host-local-date comparison;
+    - the aggregate first/last-seen columns are parsed and re-formatted, and unparseable rows are counted (rejected_bad_timestamp) and skipped instead of silently passed through, with a nonzero exit code.
 
 ## v2.1.0 — 2026-12-12
 
