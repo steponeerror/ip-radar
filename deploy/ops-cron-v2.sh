@@ -59,6 +59,21 @@ if [ "${INTERNAL_COUNT:-0}" -gt 0 ] 2>/dev/null; then
   echo "[$(date -u -Is)] ops-cron-v2: 异常 - 近 24h 流内 internal 事件 ${INTERNAL_COUNT} 条,查 docker logs $CONTAINER(照既有告警行先例,只在本日志外显,不新发明通道)"
 fi
 
+# #994 PSL 更新检查(只报):容器内跑 scripts/psl_update_check.py(下载上游
+# publicsuffix.org 列表与仓内 backend/ipdb/_data/public_suffix_list.dat 比版本
+# 行/规则数/增删规则,只打印不覆盖),输出进本轮日志供人裁;换表=有意的一次
+# 提交 + 改 test_psl.py 两钉,绝不自动做。检查失败(网络/解析)打一行说明后
+# 继续,不改本轮退出码。
+echo "[$(date -u -Is)] ops-cron-v2: PSL 更新检查(#994 只报)"
+if docker exec "$CONTAINER" sh -c '
+  APP='"$APP_Q"'
+  cd "$APP" && python3 scripts/psl_update_check.py
+'; then
+  :
+else
+  echo "[$(date -u -Is)] ops-cron-v2: PSL 更新检查失败(网络/解析面),只报不拦轮,换表仍由人决定"
+fi
+
 echo "[$(date -u -Is)] ops-cron-v2: 触发 v2 生产健康轮"
 # rc 透传形:先跑后取 $?;`if ! docker exec;then rc=$?` 的取反分支里 $? 恒 0,
 # 拿不到信封退出码(shadow 脚本评审轮 1 修正判例)
