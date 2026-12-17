@@ -314,8 +314,9 @@ test("shortlist.md 形状(#562 步 2):搜索框定/假设驱动/site: 算符/停
   assert.ok(p.includes("代码常量"), "边界铁律:判据在代码不在 prompt");
 });
 
-// #1135:quote 段两条纪律句(markdown 记号原样照抄/禁拼接)。#1129 七轮门败全是
-// 改写族(markdown 剥离 5 + 拼接 2),提示词是直接对症修法;变异验收:删任一句即红。
+// #1135:quote 段两条纪律句(markdown 记号原样照抄/禁拼接)。#1129 工单口径:12-06 起
+// 10 轮里 6 轮门败,全是改写族;提示词是直接对症修法;变异验收:删任一句即红。
+// #1129 评审批 P2-2:四条规则里新增的 ①④ 与「禁翻译」也钉住。
 test("shortlist.md quote 段纪律句(#1135):markdown 记号原样照抄 + 一条 quote 只摘同一处连续文本", () => {
   const q = fs.readFileSync(PROD_PROMPT, "utf8").replace(/\s+/g, ""); // 去空白:钉内容不钉断行
   assert.ok(q.includes("markdown记号"), "markdown 记号字样在场(quote 纪律句一)");
@@ -323,6 +324,9 @@ test("shortlist.md quote 段纪律句(#1135):markdown 记号原样照抄 + 一�
   assert.ok(q.includes("不许洗干净再引"), "「洗干净再引」禁令明写");
   assert.ok(q.includes("同一处的连续文本"), "一条 quote 只摘同一处连续文本(纪律句二)");
   assert.ok(q.includes("禁止把两处文本拼在一起"), "拼接禁令明写");
+  assert.ok(q.includes("逐字节连续的子串"), "规则 ① 逐字节连续子串在场(#1129)");
+  assert.ok(q.includes("拿不准就缩短"), "规则 ④ 拿不准就缩短在场(#1129)");
+  assert.ok(q.includes("禁翻译"), "禁翻译禁令在场(#1129 评审批 P2-1:改写时掉的)");
 });
 
 test("shortlist.md「候选攒到 N 条」== SHORTLIST_CANDIDATE_SOFT_CAP(#562 步 3 对拍:停条件裸数字与代码常量漂移即红;停条件不是入队判据,不新增门)", () => {
