@@ -4,8 +4,10 @@ name: CI
 # `changes` job 算一个布尔输出 non_frontend——HEAD 相对基点的改动是否含 frontend/ 之外
 # 的路径。只改 frontend/** 时跳过 backend / backend_toplevel / ops_unit 三个 job(frontend、docker 与 contrast 照跑);算不出改动清单(无基点提交、git diff 失败)一律全跑——
 # 宁多跑,不漏跑。原本靠 backend / backend_toplevel 下载前端产物才能跑的四个读
-# frontend/dist 的后端测试文件,挪到 frontend job 新步骤里跑(见该步注释);对比度门
-# 同日拆成独立 contrast job(也读 frontend/dist)。job 级 if 跳过的
+# frontend/dist 的后端测试文件,连同 frontend job 里 artifact 之后的其余仓级尾巴
+# (契约门 / secret scan / node --test 五件 / 图漂移),#1277 起挪到 dist_gates job
+# (needs: [frontend],不在 frontend→contrast 链上);对比度门同日拆成独立
+# contrast job(也读 frontend/dist)。job 级 if 跳过的
 # job 结论是 skipped,GitHub 必需检查把 skipped 算作通过(分支保护语义,主会话在临时 PR 上核实)。
 
 on:
@@ -100,7 +102,7 @@ jobs:
       # 脚本纯标准库,仓根从 __file__ 推,不依赖 cwd,也不依赖 backend 依赖包。
       # 放在 checkout 后、npm test 等步之前(T1 证红实测:文案漂移时 vitest i18n
       # 断言也会红,门若排在后面会被先前失败步挡住,红行点不到名单)。
-      # (correct 类 2,#1249/#1247 判例;单测仍随 backend Source-count 步的 pytest ../scripts 入闸。)
+      # (correct 类 2,#1249/#1247 判例;单测 #1277 起随 repo_gates job 的 pytest ../scripts 入闸。)
       - name: Repo gates (correct) — copy sync
         working-directory: .
         run: python scripts/check_copy_sync.py
@@ -119,6 +121,30 @@ jobs:
           name: frontend-dist
           path: frontend/dist
           retention-days: 1
+      # #1277:artifact 之后的整段仓级尾巴(~30s:rg + pip + 契约门 + 四个读 dist
+      # 后端测试 + secret scan + node --test 五件 + 图漂移)整段搬到下方 dist_gates job
+      # (needs: [frontend])——它们原来串在本 job 末尾,把 contrast 的开跑时间拖后了
+      # ~30s;搬走后本 job 到 upload-artifact 即收,contrast 立刻接力。
+
+  # #1277:frontend artifact 之后的仓级尾巴 job。needs: [frontend] 而非 changes:
+  # 其中「Backend tests that read frontend/dist」要下载 frontend-dist artifact,
+  # 必须等 frontend;整段与 contrast 并行(同以 frontend 为前驱),不在
+  # frontend→contrast 链上。不设 non_frontend 之类 if:密钥扫描 / 图漂移是仓级门,
+  # 纯前端 PR 也要跑(它们原本在 frontend job 里就是恒跑);纯后端 PR 多花一台
+  # runner 换覆盖不缩水,认账。
+  dist_gates:
+    name: Repo tail gates (dist consumers, secret scan, script unit tests)
+    needs: [frontend]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      IP_RADAR_E2E_NETWORK: "1"   # #693 同上(跑测试的 job 预置;CI 无凭证真模型用例仍按凭证门跳)
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: frontend-dist
+          path: frontend/dist
       # 依赖沉淀步(#559 票 C 起:旧 golden 回归探针与 selftest 伞面随 v1 引擎退役删除;
       # 本步只剩 rg 安装守卫 + npm ci——下一步 output-contract 门靠它沉淀的 node_modules)。
       # rg ubuntu runner 不预装(#427 实测,ops 测试真 spawn rg)。真模型 smoke 层单列不进 CI。
@@ -136,9 +162,14 @@ jobs:
       # (GET /api/ops/packages 的函数体)必有本轮报告件;#434 起 UI 发现轮同门同持。
       # 拆掉 writeRoundReport 接线或挪走桥的
       # DOCS_ROOT 注入即红(#403 静默断供那一类)。门不通电等于没有门(ADR 0008):本门要三样
-      # 供给凑齐——python + backend 依赖(本步装)、node 22(本 job 已有)、ops/node_modules
+      # 供给凑齐——python + backend 依赖(本步装)、node 22(下步装)、ops/node_modules
       # (上步 npm ci 沉淀)。#1172 起夜间参考跑(.github/workflows/backend-reference.yml)
       # 装了 ops 依赖,不再有这个收集错误;本门仍然留在这里挡合并。
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: ops/package-lock.json
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -159,8 +190,8 @@ jobs:
         run: python -m pytest tests/core/test_spa_fallback.py tests/core/test_static_mount_order.py tests/core/test_public_demo.py tests/auth/test_ratelimit.py -q -p no:cacheprovider
       # #1185:防密钥入库。本机钩子(--staged)与这里(--tracked)调同一份
       # scripts/secret_scan.py,规则与豁免标记(「密钥扫描豁免」)只有一份。
-      # (评审 P2-3:单测步删除——backend job「Source-count doc gate」步的
-      # pytest ../scripts 已把 test_secret_scan.py 收进同一道闸,不重复跑。)
+      # (评审 P2-3:单测步删除——repo_gates job 的 pytest ../scripts 已把
+      # test_secret_scan.py 收进同一道闸,不重复跑。)
       - name: Secret scan — tracked files (#1185)
         working-directory: .
         run: python scripts/secret_scan.py --tracked
@@ -197,6 +228,33 @@ jobs:
       - name: README diagrams drift check
         working-directory: .
         run: node scripts/render_readme_diagrams.mjs --check
+
+  # #1277:scripts/ 检查器与纯函数的单测(~348 条,25–43s)从 backend job 的
+  # Source-count 步挪出——它们不依赖 backend 测试次序,只吃 python + backend 依赖包
+  # (pytest../scripts 在 cwd=backend 下跑,部分单测 import ipdb.*,见下),与 backend
+  # 测试无依赖,放并行 job 后 backend 链短 25–43s。if 照抄 backend/ops_unit:
+  # 纯前端 PR 跳过(它们原本就在被跳过的 backend job 里,口径不变)。
+  repo_gates:
+    # 只改 frontend/** 时跳过(2026-12-11 用户令):scripts 单测原属 backend job,同口径跳。
+    needs: [changes]
+    if: needs.changes.outputs.non_frontend == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            backend/requirements-dev.txt
+            backend/constraints.txt
+      - run: pip install -c backend/constraints.txt -r backend/requirements-dev.txt
+      # cwd=backend:scripts 若干单测直接 import ipdb.*(test_evidence 类),包在
+      # backend/ 包根,与原 Source-count 步的跑法逐字一致,只是换了 job。
+      - name: scripts unit tests (pytest ../scripts)
+        working-directory: backend
+        run: python -m pytest ../scripts -q
 
   contrast:
     # 2026-12-16 从 frontend job 拆出独立 job:对比度扫描实测 471s(run 49796225916),
@@ -322,16 +380,15 @@ jobs:
       # 同一 worker 从头跑到尾)。core 不开并行,保住整目录合跑的跨文件污染观察;
       # 退法 = 删掉这一步命令末尾的「-n auto --dist loadfile」两个参数。
       - name: Tests — core/ whole-dir (#557)
-        run: python -m pytest tests/core -q
+        run: python -m pytest tests/core -q --durations=15   # --durations=#1277:单条最慢用例榜进日志,零运行时成本
       - name: Tests — remaining suites whole-dir
-        run: python -m pytest tests/eval tests/evidence tests/lookup tests/source_infra tests/sources tests/auth tests/alerts -q -n auto --dist loadfile   # auth/alerts 入闸(R3-F1);#1172 起 xdist 并行,退法见上注释
+        run: python -m pytest tests/eval tests/evidence tests/lookup tests/source_infra tests/sources tests/auth tests/alerts -q -n auto --dist loadfile --durations=15   # auth/alerts 入闸(R3-F1);#1172 起 xdist 并行,退法见上注释;--durations=#1277 同上
       # 源数字闸(ADR 0018 机器比对腿):登记表(_sources/ 目录自动发现 + _tokens.py
       # MANAGED)派生 公开源/免钥/带钥/密钥变量 四数,加 cloud_ranges._FEEDS 派生的
       # 云出版商数(#883),与 README(双语)/MANUAL(双语)/
-      # CONTEXT/GLOSSARY 文档宣称数比对,不符即红。stdlib-only,秒级,零新依赖;
-      # 单测整目录入闸 pytest ../scripts(评审 P2-3:防检查器被改坏成恒绿而 CI 无感;
-      # #304② 起 probe-egress 单测与 honyport acceptance/aggregate 两件随目录收进闸,
-      # 不再点名单文件)。
+      # CONTEXT/GLOSSARY 文档宣称数比对,不符即红。stdlib-only,秒级,零新依赖。
+      # (单测腿 #1277 起挪 repo_gates job:pytest ../scripts 不依赖 backend 测试,
+      # 挂在本步曾拖长 backend 链 25–43s。)
       - name: Source-count doc gate (ADR 0018)
         run: |
           python ../scripts/check_source_counts.py
@@ -341,9 +398,10 @@ jobs:
           # fetch 到命名 ref 而非 FETCH_HEAD,防拿 PR 自己的基线自比静默放行;
           # 头上基线不是远端 master 基线的子集 → 红,防 --update-baseline 洗白。
           # master 还没有基线文件时(合并前)git show 128 → 打说明行跳过比对。
-          git fetch --depth=1 origin master:refs/remotes/origin/master || true
+          # #1277:fetch 不重复——origin/master 命名 ref 已由上面 Private-name patch
+          # count gate 步拉过(同一 ref、同样 || true);两步共存时只 fetch 一次,
+          # 哪一步先删,剩的那步要把这条 fetch 捡回来。
           python ../scripts/check_lineno_refs.py --base-ref refs/remotes/origin/master
-          python -m pytest ../scripts -q
       # #1207:CHANGELOG 结构闸通电——此前 CI 只跑了检查器的单测(pytest ../scripts),
       # 从未对真实 doc/CHANGELOG.md 跑过检查器本体(12-16 两张 PR 落错段都靠人工肉眼兜住)。
       # 显式传 ../doc/CHANGELOG.md(2026-12-17 评审 P0:本 job cwd=backend/,
@@ -553,13 +611,15 @@ jobs:
 
   # 2026-12-16 会话裁决的软门:CI 关键路径时长预算——只告警不挡合并(Q2 结论:
   # 「硬门会把 runner 抖动变成假红,先软两周再议硬化」),不进分支保护必需检查。
-  # 跑在六个持门 job 之后(verify_update_manager 不在内,它只对 ci.yml/任务调度面
-  # 触发且可 fail),给墙钟加 ~20-30s 尾巴,认账。permissions 带 actions:read
+  # 跑在持门 job 之后(verify_update_manager / workflow_lint 不在内:前者只对
+  # ci.yml/任务调度面触发且可 fail,后者 ~30s 不占关键路径判断面);#1277 起
+  # repo_gates / dist_gates 也进 needs——它们是持门 job,且软门的图要入它们的账。
+  # 给墙钟加 ~20-30s 尾巴,认账。permissions 带 actions:read
   # (拉本 run 的 jobs API 要它);python 脚本 = scripts/ci_budget_gate.py(最长链
-  # 算法 + --self-test)。
+  # 算法 + --self-test;needs 图从 ci.yml 通用解析,新 job 自动进图)。
   ci_budget:
     name: CI duration budget (soft gate)
-    needs: [frontend, backend, backend_toplevel, ops_unit, docker, contrast]
+    needs: [frontend, backend, backend_toplevel, ops_unit, docker, contrast, repo_gates, dist_gates]
     # 缺省 success() 会在 needs 被 skip(frontend-only PR 跳过 backend 等三 job)或失败时
     # 连带 skip 软门自己——恰恰在 contrast 是关键路径的那类 PR 上不跑;!cancelled()
     # 让 skip/失败都照跑、手动取消时不跑。不用 always():那会在 cancel-in-progress
