@@ -138,11 +138,6 @@ def test_pause_resume_cancel_are_noop_without_batch(auth_env):
         assert c.post("/api/update-db/cancel").status_code == 200
 
 
-@pytest.mark.allow_in_flight(
-    reason="#1230 豁免名单第 1 条:本用例只验「返回 task id」,POST 返 202 后"
-           "任务大概率还在 queued/downloading 就结束用例;收口要轮询终态,"
-           "与本断言无关(任务 download/rebuild 已打桩 no-op,worker 不会"
-           "写真数据)。")
 def test_update_source_known_returns_task_id(monkeypatch, auth_env):
     """POST /api/sources/{name}/update on a known offline source returns a task id."""
     import main
@@ -167,6 +162,23 @@ def test_update_source_known_returns_task_id(monkeypatch, auth_env):
         r = c.post(f"/api/sources/{name}/update")
     assert r.status_code == 200
     assert "task_id" in r.json()
+    # #1260:download/rebuild 的 no-op 桩挂在 monkeypatch 上,比 autouse
+    # 在飞守卫(no_inflight_leaks)先卸载——卸桩后 daemon worker 会走真
+    # 下载真重建。所以必须在断言之后、用例结束之前,趁桩还生效把任务
+    # cancel 并轮询到终态(照 test_inflight_leak_canary._wait_terminal
+    # 的收口口径),然后让守卫自己盯这条用例(不再打 allow_in_flight)。
+    import time as _time
+    from ipdb import _registry as _reg
+    from ipdb._tasks import TASK_STATES_IN_FLIGHT
+    tid = r.json()["task_id"]
+    _reg.manager.cancel(tid)
+    deadline = _time.monotonic() + 10.0
+    while True:
+        state = _reg.manager.task_state(tid)
+        if state is not None and state not in TASK_STATES_IN_FLIGHT:
+            break
+        assert _time.monotonic() < deadline, f"task {tid} 10s 未收口"
+        _time.sleep(0.05)
 
 
 def test_cancel_unknown_task_is_noop(auth_env):
