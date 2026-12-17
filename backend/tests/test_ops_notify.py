@@ -503,6 +503,27 @@ def test_after_round_suppressed_without_artifact_skips_tick(ops_env, monkeypatch
     assert _ops_items.load_item(item["item"])["status"] == "active"
 
 
+@pytest.mark.parametrize("bad_body", ["not-json{", "[]"],
+                         ids=["bad_json", "top_level_array"])
+def test_after_round_suppressed_degraded_artifact_skips_tick(
+        ops_env, monkeypatch, bad_body):
+    """抑制工件降级面:坏 JSON(不可解析)与顶层非 dict(如 [])都按
+    「工件读不到」退回整轮不计数(不 +1 也不归零,无证据不计数)。"""
+    from ipdb import _ops_items
+    monkeypatch.setenv("IP_RADAR_OPS_AUTO_CLOSE_STREAK", "2")
+    item = _mk_stale_item(_ops_items)
+    _write_manifest("r1", [_row(KEYGEN, "created")])
+    _ops_notify.after_round("r1", "health")            # 坏键轮:入表,streak=0
+    d = _ops_store.ops_root() / "rounds" / "r2"
+    d.mkdir(parents=True, exist_ok=True)
+    _write_manifest("r2", [], suppressed=1)
+    (d / _ops_notify._VERIFY_SUPPRESSED).write_text(bad_body, encoding="utf-8")
+    _ops_notify.after_round("r2", "health")             # 降级:整轮不计数
+    _write_manifest("r3", [])
+    _ops_notify.after_round("r3", "health")             # streak = 1(若 r2 误计已=2 关)
+    assert _ops_items.load_item(item["item"])["status"] == "active"
+
+
 def test_after_round_echo_manifest_skips_health_tick(ops_env, monkeypatch):
     """空清单≠健康(二轮修批 P1-B):含 echo 行的清单 = resume/replay 轮
     回声,非健康证据,不调 health tick——streak 不 +1 也不归零。
@@ -525,33 +546,47 @@ def test_after_round_echo_manifest_skips_health_tick(ops_env, monkeypatch):
 def test_after_round_suppressed_fixture_2026_12_05_shape(ops_env, monkeypatch):
     """2026-12-05-1900-health 真轮形状(frontend/src/__fixtures__/
     ops-reports/2026-12-05-1900-health.md 门表:survivors=0 suppressed=3、
-    规则 v0 共 0 条、在飞源几十个;ITEMIZE rows=0 suppressed=3——夹具目录
-    没有留存工件,行形状按 steps.mjs VERIFY 真写法造):三条全是
+    规则 v0 共 0 条、在飞源几十个;ITEMIZE rows=0 suppressed=3)。工件行
+    抄自真留存工件 ops/agent-v2/tests/fixtures/round-report/
+    2026-12-05-1900-health/02-verify-suppressed.json(greensnow 一行、
+    vps_geofeeds 两行,in_flight_items 全非空,rules_version 0):三条全是
     rule_id=in_flight,在飞源归零、active 条目不被误关;同轮健康源照常
     +1 凑满 N 照关。"""
     from ipdb import _ops_items
     monkeypatch.setenv("IP_RADAR_OPS_AUTO_CLOSE_STREAK", "2")
-    item = _mk_stale_item(_ops_items, "uribl")
+    item = _mk_stale_item(_ops_items, "vps_geofeeds")
     it_ok = _mk_stale_item(_ops_items, "calm_src")
-    _write_manifest("r1", [_row("uribl|probe|timeout", "created"),
+    _write_manifest("r1", [_row("vps_geofeeds|staleness|age_gt_2x_refresh",
+                                "created"),
                            _row("calm_src|probe|timeout", "created")])
     _ops_notify.after_round("r1", "health")            # 双源入表
-    # 02-verify-suppressed.json 行真形状:{...flag, dedup_key, rule_id:
-    # "in_flight", in_flight_items}(steps.mjs VERIFY in-flight 分支)
+    # 三行逐字段抄自真工件(见 docstring 路径),未改任何字段
     rows = [
-        {"signal_id": "s1", "source": "uribl", "bucket": "frozen",
-         "dedup_key": "uribl|probe|timeout", "rule_id": "in_flight",
-         "in_flight_items": ["2026-11-20-item-0000000001.md"]},
-        {"signal_id": "s2", "source": "uribl", "bucket": "frozen",
-         "dedup_key": "uribl|probe|timeout", "rule_id": "in_flight",
-         "in_flight_items": ["2026-11-20-item-0000000001.md"]},
-        {"signal_id": "s3", "source": "cisa_kev", "bucket": "unreachable",
-         "dedup_key": "cisa_kev|download|http_403", "rule_id": "in_flight",
-         "in_flight_items": []},
+        {"signal_id": "https://blocklist.greensnow.co/greensnow.txt",
+         "url": "https://blocklist.greensnow.co/greensnow.txt",
+         "bucket": "unreachable", "source": "greensnow",
+         "error_family": "http_503",
+         "dedup_key": "greensnow|download|http_5xx",
+         "rule_id": "in_flight",
+         "in_flight_items": ["2026-10-24-item-0c36611898"]},
+        {"signal_id": "https://hosteons.com/hosteons.geofeed.txt",
+         "url": "https://hosteons.com/hosteons.geofeed.txt",
+         "bucket": "frozen", "source": "vps_geofeeds", "age_days": 675,
+         "last_modified": "Wed, 29 Jan 2025 10:53:47 GMT",
+         "dedup_key": "vps_geofeeds|staleness|age_gt_2x_refresh",
+         "rule_id": "in_flight",
+         "in_flight_items": ["2026-12-04-item-acf3cb899c"]},
+        {"signal_id": "https://spartanhost.org/includes/spartanhost-geofeed.csv",
+         "url": "https://spartanhost.org/includes/spartanhost-geofeed.csv",
+         "bucket": "frozen", "source": "vps_geofeeds", "age_days": 292,
+         "last_modified": "Sun, 15 Feb 2026 21:31:51 GMT",
+         "dedup_key": "vps_geofeeds|staleness|age_gt_2x_refresh",
+         "rule_id": "in_flight",
+         "in_flight_items": ["2026-12-04-item-acf3cb899c"]},
     ]
     _write_manifest("r2", [], suppressed=len(rows))
     _write_suppressed("r2", rows)
-    _ops_notify.after_round("r2", "health")   # uribl/cisa_kev 归零;calm_src +1
+    _ops_notify.after_round("r2", "health")   # greensnow/vps_geofeeds 归零;calm_src +1
     assert _ops_items.load_item(item["item"])["status"] == "active"
     assert _ops_items.load_item(it_ok["item"])["status"] == "active"
     _write_manifest("r3", [], suppressed=len(rows))

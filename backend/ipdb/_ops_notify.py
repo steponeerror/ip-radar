@@ -126,12 +126,14 @@ def _in_flight_sources(round_dir: Path) -> set[str] | None:
     工件读不到/不可解析 → None(调用方整轮不计数,无证据不计数)。"""
     try:
         data = json.loads(
-            (round_dir / _VERIFY_SUPPRESSED).read_text(encoding="utf-8")) or {}
+            (round_dir / _VERIFY_SUPPRESSED).read_text(encoding="utf-8"))
     except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict):
         return None
     out: set[str] = set()
     for row in data.get("suppressed") or []:
-        if row.get("rule_id") != "in_flight":
+        if not isinstance(row, dict) or row.get("rule_id") != "in_flight":
             continue
         dk = row.get("dedup_key") or ""
         source = dk.split("|", 1)[0] if isinstance(dk, str) else \
