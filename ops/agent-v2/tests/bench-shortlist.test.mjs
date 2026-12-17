@@ -331,6 +331,14 @@ test("quote 段纪律句(#1135,#1298):两份提示词(shortlist.md + shortlist-b
     assert.ok(q.includes("拿不准就缩短"), `${name}: 规则 ④ 拿不准就缩短在场(#1129)`);
     assert.ok(q.includes("禁翻译"), `${name}: 禁翻译禁令在场(#1129 评审批 P2-1:改写时掉的)`);
   }
+  // #1298 评审批 P2:短句钉不住例句与门败清单的漂移——两份的 quote 段整段去空白后必须相等。
+  const slice = (file) => {
+    const t = fs.readFileSync(file, "utf8");
+    const a = t.indexOf("- `quote`:"), b = t.indexOf("- `evidence_ptr`:");
+    assert.ok(a >= 0 && b > a, `${file}: quote 段切片边界在场`);
+    return t.slice(a, b).replace(/\s+/g, "");
+  };
+  assert.equal(slice(shortlistBenchPromptPath()), slice(PROD_PROMPT), "shortlist-bench.md 的 quote 段与 shortlist.md 整段相同(#1298)");
 });
 
 test("shortlist.md「候选攒到 N 条」== SHORTLIST_CANDIDATE_SOFT_CAP(#562 步 3 对拍:停条件裸数字与代码常量漂移即红;停条件不是入队判据,不新增门)", () => {
