@@ -2,7 +2,7 @@ name: CI
 
 # 改动路径分流(2026-12-11 用户令「ci 不需要全部跑,部分只改前端了就没必要跑后端 ci」):
 # `changes` job 算一个布尔输出 non_frontend——HEAD 相对基点的改动是否含 frontend/ 之外
-# 的路径。只改 frontend/** 时跳过 backend / backend_toplevel / ops_unit 三个 job(frontend、docker 与 contrast 照跑);算不出改动清单(无基点提交、git diff 失败)一律全跑——
+# 的路径。只改 frontend/** 时跳过 backend / backend_toplevel / ops_unit / repo_gates 四个 job(frontend、docker、dist_gates 与 contrast 照跑);算不出改动清单(无基点提交、git diff 失败)一律全跑——
 # 宁多跑,不漏跑。原本靠 backend / backend_toplevel 下载前端产物才能跑的四个读
 # frontend/dist 的后端测试文件,连同 frontend job 里 artifact 之后的其余仓级尾巴
 # (契约门 / secret scan / node --test 五件 / 图漂移),#1277 起挪到 dist_gates job
@@ -97,7 +97,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       # 文案多落点同步门挂在 frontend job(correct 第二刀 T1):本 job 每次都跑、
-      # 是必需检查、已挂密钥扫描等仓级门;backend job 对纯前端 PR 跳过
+      # 是必需检查(密钥扫描等仓级门已挪 dist_gates,#1277);backend/repo_gates 对纯前端 PR 跳过
       # (needs.changes.outputs.non_frontend == 'true'),纯前端改动原本不过这道门。
       # 脚本纯标准库,仓根从 __file__ 推,不依赖 cwd,也不依赖 backend 依赖包。
       # 放在 checkout 后、npm test 等步之前(T1 证红实测:文案漂移时 vitest i18n
@@ -133,9 +133,9 @@ jobs:
   # 纯前端 PR 也要跑(它们原本在 frontend job 里就是恒跑);纯后端 PR 多花一台
   # runner 换覆盖不缩水,认账。
   dist_gates:
-    name: Repo tail gates (dist consumers, secret scan, script unit tests)
+    name: Repo tail gates (dist consumers, secret scan, node script tests)
     needs: [frontend]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04   # 与搬动前(frontend job)同款镜像,不随 latest 漂
     timeout-minutes: 15
     env:
       IP_RADAR_E2E_NETWORK: "1"   # #693 同上(跑测试的 job 预置;CI 无凭证真模型用例仍按凭证门跳)
@@ -235,6 +235,7 @@ jobs:
   # 测试无依赖,放并行 job 后 backend 链短 25–43s。if 照抄 backend/ops_unit:
   # 纯前端 PR 跳过(它们原本就在被跳过的 backend job 里,口径不变)。
   repo_gates:
+    name: Repo gates (scripts pytest)
     # 只改 frontend/** 时跳过(2026-12-11 用户令):scripts 单测原属 backend job,同口径跳。
     needs: [changes]
     if: needs.changes.outputs.non_frontend == 'true'
@@ -333,8 +334,8 @@ jobs:
 
   backend:
     # 不 needs frontend(2026-12-16 解开死边):2026-12-11 分流起,四个读 frontend/dist 的
-    # 后端测试文件挪到 frontend job 的「Backend tests that read frontend/dist」步跑,
-    # 本 job 不再消费前端产物;缺 dist 时四个测试自洽——
+    # 后端测试文件挪到 dist_gates job(needs frontend,#1277;原在 frontend job 的
+    # 「Backend tests that read frontend/dist」步)跑,本 job 不再消费前端产物;缺 dist 时四个测试自洽——
     # tests/core/test_spa_fallback.py 有 _requires_dist skipif 守卫(真 dist 断言缺席即跳,
     # hermetic 四例照跑);tests/core/test_static_mount_order.py 用 tmp 假 dist + 子进程,
     # 注释明说不依赖 CI artifact;tests/core/test_public_demo.py、tests/auth/test_ratelimit.py
@@ -466,10 +467,10 @@ jobs:
   #    18 个文件,309 条(跳过数以运行为准:network 标记缺省跳、真模型 e2e 无凭证、
   #    判例 schema 无嵌套 docs 仓)。桥相关用例要 node + ops/node_modules;
   #    2026-12-16 起 backend_toplevel 不 needs frontend(与 backend job 同日解开死边):
-  #    读 frontend/dist 的四个文件已挪到 frontend job,路由用例不再依赖前端产物。
+  #    读 frontend/dist 的四个文件已挪到 dist_gates job(#1277),路由用例不再依赖前端产物。
   backend_toplevel:
     # 只改 frontend/** 时跳过(2026-12-11 用户令):backend/tests 顶层的测试是后端面;
-    # 其中读 frontend/dist 的四个文件已挪到 frontend job 的「Backend tests that read frontend/dist」步。
+    # 其中读 frontend/dist 的四个文件已挪到 dist_gates job(#1277)。
     needs: [changes]
     if: needs.changes.outputs.non_frontend == 'true'
     runs-on: ubuntu-latest
