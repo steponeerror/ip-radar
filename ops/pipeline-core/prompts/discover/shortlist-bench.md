@@ -48,10 +48,20 @@
 字段:
 - `name`:候选名(发布方通用称呼;搜到的名字原样,不改写)。
 - `url`:数据源 URL(下载面或发布页;确无 URL 则 null)。
-- `quote`:**逐字引用**的原文 span——从工具返回文本(url/title/snippet/正文/feed 条目)
-  原样摘录,禁改写禁拼接禁翻译。span 门对工具返回原文逐字校验:大小写/标点改写、引工具
-  没返回过的 URL(幽灵 URL)、半真 URL(前缀子串或超集串)均门败。quote 短而定位准即可(一条
-  snippet/一个标题/一个 URL 足矣)。
+- `quote`:**逐字引用**的原文 span,从工具返回文本(url/title/snippet/正文/feed 条目)或输入候选
+  行文摘录,禁改写禁拼接禁翻译。四条规则写死:
+  ① quote 必须是证据面(某次工具返回的文本或某条输入候选)里**逐字节连续的子串**——从第一个
+     字符到最后一个字符与原文完全相同;
+  ② 证据面里的 markdown 记号(粗体星号、反引号、换行、列表符、链接方括号、`[文字](url)` 壳)
+     一律原样照抄,不剥、不改、不补,不许洗干净再引;
+  ③ 一条 quote 只摘同一处的连续文本,禁止把两处文本拼在一起(如 snippet 与 README 正文);
+  ④ 拿不准就缩短引用,短到确定逐字为止;含 URL 的 quote 要么带整条 URL,要么缩到 URL 之外。
+  例(证据面原文为 `**Terrarium** is a daily-updated blocklist`):正例 `**Terrarium** is a
+  daily-updated`(星号原样保留,逐字节连续);反例 `Terrarium is a daily-updated`(剥了粗体星号,
+  span 门必败)。
+  span 门对证据面逐字校验:大小写/标点改写/翻译、markdown 记号剥离、两处拼接、引工具没返回过的
+  URL(幽灵 URL)、半真 URL(前缀子串或超集串)均门败。quote 短而定位准即可(一条 snippet/一个
+  标题/一个 URL 足矣)。
 - `evidence_ptr`:证据定位,两形:
   - web 搜来的候选:`d2-shortlist-transcript.jsonl:call/<call_id>`(<call_id>=工具返回
     `[call_id=…]` 前缀里的编号,逐字符照抄;你消息流里 tool_use 块的 `c-…` 形同体等效,
