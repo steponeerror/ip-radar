@@ -46,7 +46,9 @@ export const B = {
   probeCliTimeoutMs: +(process.env.OPS_PROBE_CLI_TIMEOUT_MS ?? 1_800_000),
   matrixTimeoutMs: +(process.env.OPS_MATRIX_TIMEOUT_MS ?? 1_200_000),
   anchorSweepTimeoutMs: +(process.env.OPS_ANCHOR_SWEEP_TIMEOUT_MS ?? 300_000), // #182:19 锚直调 lookup 远轻于 matrix 全扫(20min);5min 兑底
-  sameStartAuditTimeoutMs: +(process.env.OPS_SAME_START_AUDIT_TIMEOUT_MS ?? 1_800_000), // #479 乙:全量启用源逐个进程内 rebuild,实测见 08b 工件;30min 兑底(超=审计面死降级,不开票)
+  // #1330:缺省 30min 兑底被 2026-12-17 19:30 UTC 轮 spawn 挂死吃满(30.6 分钟),把九门全绿的轮推过墙钟帽;
+  // 历轮该相位 1–81 毫秒(docs 仓 docs/reports/2026-12-18-1318-otx-preflight facts-events-freshness.md C 节)→ 120s 兑底(超=审计面死降级,不开票)。
+  sameStartAuditTimeoutMs: +(process.env.OPS_SAME_START_AUDIT_TIMEOUT_MS ?? 120_000),
   hitCap: 8, // 铁律⑦:判例注入与检索命中上限 8(检索深度伤害决策)
   zeroAssetKb: 32,
   // 发现通道三件预算行:防失控非省钱(2026-10-24 裁定,DESIGN §6;预算四界另批)。

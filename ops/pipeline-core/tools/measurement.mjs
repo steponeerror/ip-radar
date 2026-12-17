@@ -94,8 +94,15 @@ export async function sameStartAuditCli({ evalPy = EVAL_PY, dataDir = DATA_DIR, 
   } catch (e) {
     const rc = typeof e.code === "number" ? e.code : -1;
     if (rc === 1 || rc === 2) return { ok: true, rc, stdout: String(e.stdout ?? ""), cmd }; // 逐源读数(审计面活,ERROR 行交出口分票)
-    const c = classifyChannelError(e, "python");
-    return { ok: false, env: envelope("same_start_audit_timeout", `审计面死(超时/spawn 败,rc=${rc}):${String(e.stderr ?? e.message ?? "").slice(0, 200)}`), cmd, trace: { cmd, rc } };
+    // #1330:超时与 spawn 败分话。execFile 到帽杀进程时 e.killed=true、e.code 不是数字
+    // (旧代码 rc=-1 与 spawn 败难分);e.stderr 是空串时 `??` 不回退,信封 reason 曾冒号后空
+    // (12-17 轮落件实形),改 || 回退到 e.message;尾部 200 字进信封→步侧原样落 08b 工件(stderr 落盘)。
+    const timedOut = e.killed === true || (typeof e.code !== "number" && e.signal != null);
+    const tail = (String(e.stderr ?? "").trim() || String(e.message ?? "")).slice(0, 200);
+    const reason = timedOut
+      ? `审计子进程超时被杀(signal=${e.signal ?? "未知"},帽 ${timeoutMs} 毫秒;历轮该相位最大 81 毫秒,#1330):${tail}`
+      : `审计面死(spawn 败,rc=${rc}):${tail}`;
+    return { ok: false, env: envelope("same_start_audit_timeout", reason), cmd, trace: { cmd, rc } };
   }
 }
 
