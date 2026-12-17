@@ -229,6 +229,26 @@
   - "tweetfeed tag map gains #rat and #stealer (#1307, 2026-12-18)": the two hashtags were missing from `TWEETFEED_MAP`, so rows carrying them fell into the other bucket; they now map to the existing category c2-server (precedent: #asyncrat, #formbook) — no new category names. Same-data rerun on the local tweetfeed raw file (IP rows): c2-server 3477 → 3841, malware 279 → 246 (rows where #rat/#stealer precede #malware now settle on c2-server via first-mappable-tag-wins, 33 measured), other 3863 → 3532, phishing 1365 unchanged; #rat hits 413 rows, #stealer 95. Domain / url / hash key-DB rows go through the same `_evidence` classification, so keys carrying these tags get the same effect. Unit tests pin both new mappings.
   - **底栏库状态条跟任务完成与定时刷新(#1327,2026-12-18)**:`DbStatusBar` 原本只在挂载时拉一次 `/api/db-status`,之后不刷新也不听任务事件,页面长开纪元/行数/过期标记停在打开那一刻。现参照 `SourcesPage` 的任务完成重拉交互订阅同一任务 SSE 流——收到任务终态事件(复用 `isTaskTerminal` 判定)或批次完成事件后去抖 500 毫秒重拉一次,连续完成的多个任务合并成一次拉取;另加 5 分钟兜底定时,页面隐藏时跳过,回可见立刻拉一次,两个监听与 SSE 订阅都在卸载时清干净。重拉失败保留上一次数据、不打错误横幅(底栏是辅助信息),连续 3 次失败才追加「状态不可用」小标(复用既有词条 `dbStatus.statusUnavailable`);首次拉取失败仍走原红条加重试语义。注意 `/api/events` 是超管门,匿名访客的订阅会被后端拒绝(演示站 404,否则 401),前端随即关掉连接、不再重试,退化为仅定时刷新(预期行为)。纯前端改动,新端点与后端零改动。
   - "Bottom DB-status bar follows task completion and a periodic refresh (#1327, 2026-12-18)": `DbStatusBar` used to fetch `/api/db-status` once on mount only — no refresh, no task events — so a long-lived page froze the epoch/record counts/stale flags at open time. Following the SourcesPage task-completion refetch interaction, the bar now subscribes to the same task SSE stream and refetches once (debounced 500 ms) after a terminal task event (reuse of `isTaskTerminal`) or a batch-done event, coalescing bursts of completed tasks into one pull; plus a 5-minute fallback timer that skips while the page is hidden and pulls immediately on becoming visible, with the SSE subscription and both listeners cleaned up on unmount. A failed refetch keeps the previous data and raises no error banner (the bar is auxiliary info); only after 3 consecutive failures does an extra "status unavailable" badge appear (reusing the existing `dbStatus.statusUnavailable` key), while an initial-load failure keeps the original red-bar-plus-retry semantics. Note `/api/events` is admin-gated: an anonymous visitor's subscription is rejected by the backend (404 on the demo site, otherwise 401) and the frontend immediately closes the connection without retrying, degrading to the periodic refresh only (expected behavior). Pure frontend change — no new endpoints, no backend changes.
+  - **OTX pulse 管线真发前清单九条整改(#1318,2026-12-18)**:两份评审(#1314 一审 / 二审)点名、留给真发前的九条一次落完;全部路径真发打开后才走到,真发仍缺省关、未装 cron、未真发。九条是:
+    - unknown 轮搜索搜不到时标 not_found 并保存,不再每轮重搜;
+    - 搜索认领回来的 pulse 读回对账(一致补 reconciled,不一致记 reconcile_mismatch 非零退出码),reconcile_failed 的轮下一轮开头补读;
+    - 事件文件修改时间记进每轮记录,超过 EVENTS_STALE_HOURS(48 小时,出处 = 服务器上那份十来天没更新)告警 + 退出码非零,不自动停发;
+    - `--health` 只读健康检查:台账 / 轮记录 / 事件新鲜度 / 真发标记 / key 有无的摘要,零网络零写入,有告警项退出码非零;
+    - 台账缺失的 gate_refused 持久拦真发,人工补账核对后带 `--ack-ledger-loss` 才解除(确认标记落轮记录,之后不带参数也放行;确认后再丢台账重新拦;健康轮同口径;拒发信息不含台账缺失字样,不越拒越攒);
+    - LEDGER_ACTIONS 常量补 delete_pending;
+    - key 不泄漏测试改真调 main 后扫 stdout/stderr 与盘面(另加真发路径扫描);
+    - 运行日测试用 TZ + tzset 真换时区验证宿主本地日期比对;
+    - 聚合件首末时间两列解析成时间再格式化,解析不了按坏行计(rejected_bad_timestamp)不发不静默,退出码非零。
+  - "OTX pulse pipeline: nine pre-send checklist fixes (#1318, 2026-12-18)": the nine items both reviews (#1314 round 1 and 2) deferred to before real sending, landed in one pass; all of these paths only run once real sending is turned on — sending stays off by default, no cron installed, no real send performed. The nine:
+    - an unknown round whose name search comes back empty is marked not_found and saved, no longer re-searched every round;
+    - a pulse claimed back via search is read back and reconciled (equal appends a reconciled row, mismatch records reconcile_mismatch with a nonzero exit code), and reconcile_failed rounds get a backfill read at the start of the next round;
+    - the events file mtime is recorded in each round record, and past EVENTS_STALE_HOURS (48 h, source = the server copy untouched for about ten days) it warns with a nonzero exit code without auto-stopping sends;
+    - a read-only `--health` check summarizes ledger / rounds / events freshness / send marker / key presence (never the key value) with zero network and zero writes, nonzero exit on any warning;
+    - a ledger-missing gate_refused persistently blocks real sending until a human reconciles the ledger and re-runs with `--ack-ledger-loss` (the ack marker lands in the round record, so later rounds pass without the flag; a ledger loss after the ack blocks again; the health check uses the same rule; the refusal message avoids the ledger-missing wording so refusals do not pile up);
+    - the LEDGER_ACTIONS constant gains delete_pending;
+    - the key-non-leakage test now really calls main and sweeps stdout, stderr and on-disk files (plus a send-path sweep);
+    - the run-date test switches timezones via TZ + tzset to genuinely verify the host-local-date comparison;
+    - the aggregate first/last-seen columns are parsed and re-formatted, and unparseable rows are counted (rejected_bad_timestamp) and skipped instead of silently passed through, with a nonzero exit code.
 
 ## v2.1.0 — 2026-12-12
 
