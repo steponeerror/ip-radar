@@ -12,11 +12,12 @@
 > **发现轮定频留档注(#367,2026-11-20)**:生产发现轮 cron = `deploy/ops-cron-v2-discover.sh`(每日 06:00 错峰;月帽独立键 `OPS_DISCOVER_MONTHLY_CAP_CNY` 缺省 ¥20;操作单/错峰注见 ops/agent-v2/SHADOW-RUNBOOK.md §已切流,cron 冻结面钉在 `ops/agent-v2/tests/ops-cron-v2-discover.test.mjs`)。本文件 v1 API 触发形自此仅剩手触/回退参照;§gh_search 通道凭证(GH_TOKEN)判例继续适用 v2 发现轮。
 > **发现轮出口留档注(#384,2026-11-22)**:出口=GH issue needs-triage(达标候选开工单人裁,半自动时代入口;queue.md PROPOSE 行停写,开票 fail-soft 留痕 enqueue-issues.json;详见 ops/agent-v2/tools/enqueue-issues.mjs 头注与 SHADOW-RUNBOOK §已切流)。GH_TOKEN 判例同时服务本出口(容器 env 继承)。
 
-触发链(C 稿 §5.1 定案;三小裁③:cron 首窗 **04:00 起错峰**——源更新凌晨 rebuild 高峰
-不与健康轮抢车道):
+触发链(C 稿 §5.1 定案;三小裁③:cron 首窗错峰——源更新凌晨 rebuild 高峰
+不与健康轮抢车道。节拍现状:2026-12-06 C4 起 cron 行为 `30 4-23/8`,即
+04:30/12:30/20:30 CET):
 
 ```
-宿主 crontab(0 4-23/8 * * *  →  04:00 / 12:00 / 20:00)
+宿主 crontab(30 4-23/8 * * *  →  04:30 / 12:30 / 20:30;C4 2026-12-06 由 0 4-23/8 改)
   → deploy/ops-cron.sh(下文草案;docker exec 进容器,127.0.0.1:8000 回环)
     ① POST /api/auth/jwt/login(表单式 username/password,204 拿 ipradar_admin cookie)
     ② POST /api/ops/rounds {"type":"health","input":"cron 8h 节奏健康轮"}
@@ -32,8 +33,8 @@
 ## crontab 行草案(宿主 root)
 
 ```cron
-# ipradar ops 健康轮(P5 #167):04:00/12:00/20:00 错峰;登录凭据在 /root/.ops-cron-env(chmod 600,不入仓)
-0 4-23/8 * * * . /root/.ops-cron-env && /opt/ip-lookup-tool/deploy/ops-cron.sh >> /var/log/ipradar-ops-cron.log 2>&1
+# ipradar ops 健康轮(P5 #167;C4 2026-12-06 起 30 4-23/8,04:30/12:30/20:30 错峰);登录凭据在 /root/.ops-cron-env(chmod 600,不入仓)
+30 4-23/8 * * * . /root/.ops-cron-env && /opt/ip-lookup-tool/deploy/ops-cron.sh >> /var/log/ipradar-ops-cron.log 2>&1
 ```
 
 `/root/.ops-cron-env` 内容形状(值=服务器本地秘密,绝不入仓;与 Caddyfile/
@@ -289,15 +290,19 @@ curl -X PUT http://127.0.0.1:8000/api/ops/agent-config \
 
 ## 不在本仓里的节拍(#550,2026-11-28)
 
-服务器(root@203.88.124.85)root crontab / systemd 里三件定时任务不在本仓,
+服务器(root@203.88.116.84;2026-11-29 由 203.88.124.85 迁来,旧机保留期未定)root
+crontab / systemd 里三件定时任务不在本仓,
 仓内零引用(rg 核实);只记事实备查,不改任何服务器文件。按票面(#550)只记
 上面三件;服务器还有 weekly_snapshot(`/opt/ip-truth-capture`,周日 04:17)、
-honyport 四行、`ops-cron-v2-discover`(06:00)、docker prune(每月 1 日 05:00)、
+honyport 四行(2026-12-03 已停,原文备份在旧机 `/root/crontab.backup-20261203.txt`)、
+`ops-cron-v2-discover`(06:00)、docker prune(每月 1 日 05:00)、
 acme.sh 等,见原始事实件。原始事实采集 2026-11-27
-(`_prep/节拍现状-原始事实-20261127.md`)。
+(`_prep/节拍现状-原始事实-20261127.md`;2026-12-17 ssh 复核:健康轮行
+`30 4-23/8 * * * /opt/ip-lookup-tool/deploy/ops-cron-v2.sh`,ipradar-blocklist.timer
+下次触发 22:30 CET)。
 
 | 节拍 | 做什么 | 什么时候跑 | 文件在哪 | 坏了去哪看 |
 |---|---|---|---|---|
 | `glm-anchor.timer` | 仓内无引用,用途要看服务器侧 unit 文件(`systemctl cat glm-anchor`);名字与 GLM 模型面锚点冒烟相关(仓内有同族工具 `scripts/glm-smoke.py`,是否同一件事未核) | 每天 00:00 CET | 服务器 systemd system unit(glm-anchor.service/.timer) | `systemctl status glm-anchor` / `journalctl -u glm-anchor` |
 | `upstream-probe` | 仓内无引用,用途不明(名字指上游探测);脚本在服务器 `/root/upstream-probe/probe_round.sh` | 每小时第 17 分(root crontab `17 * * * *`) | 服务器 `/root/upstream-probe/probe_round.sh` | crontab 该行无重定向,失败走 cron 邮件;脚本自身日志去 `/root/upstream-probe/` 里找 |
-| `ipradar-blocklist.timer` | 黑名单导出器:独立仓 `/opt/ip-radar-blocklist`,日更产物发 GitHub Release(消费端与引擎共用同一套打分代码;断更成因与恢复步骤见 `docs/research/2026-11-24-blocklist-scan-export-spec.md` §7(约第 140-147 行)) | 每天 22:00 CET(systemd system timer) | 服务器独立仓 `/opt/ip-radar-blocklist` | `journalctl -u ipradar-blocklist`;产物新鲜度查 GitHub Release 最新日期(2026-11-16→11-25 有过一次断更) |
+| `ipradar-blocklist.timer` | 黑名单导出器:独立仓 `/opt/ip-radar-blocklist`,日更产物发 GitHub Release(消费端与引擎共用同一套打分代码;断更成因与恢复步骤见 `docs/research/2026-11-24-blocklist-scan-export-spec.md` §7(约第 140-147 行)) | 每天 22:30 CET = 21:30 UTC(C4 2026-12-06 由 22:00 CET 改;systemd system timer) | 服务器独立仓 `/opt/ip-radar-blocklist` | `journalctl -u ipradar-blocklist`;产物新鲜度查 GitHub Release 最新日期(2026-11-16→11-25 有过一次断更) |
