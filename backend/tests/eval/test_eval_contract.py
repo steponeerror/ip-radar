@@ -385,7 +385,7 @@ def test_cli_quality_contract_json(tmp_path, monkeypatch, capsys):
 
 
 def test_report_artifact_names_match_downstream_globs(tmp_path, monkeypatch, capsys):
-    """#550 评审建议改4:真实落件名守桩 —— 三处写死同一个名:日报读侧正则
+    r"""#550 评审建议改4:真实落件名守桩 —— 三处写死同一个名:日报读侧正则
     (scripts/daily-digest.mjs readLocalFace 的
     /^quality-report-\d{8}-\d{6}\.(json|md)$/)与级联桩字面
     (backend/tests/eval/test_monthly_eval_cascade.py PY_STUB 的
