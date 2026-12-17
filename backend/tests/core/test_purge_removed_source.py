@@ -176,7 +176,7 @@ def test_missing_data_root_is_refusal(tmp_path, capsys):
 def test_live_source_name_refused_by_cli(tmp_path, capsys, monkeypatch):
     # 二审 P2-1:现役源的 filename 点名清盘会被 main 拦下退出 2。
     make_family(tmp_path, "sblam")
-    monkeypatch.setattr(mod, "_registered_filenames", lambda d: {"sblam"})
+    monkeypatch.setattr(mod, "live_source_filenames", lambda d: {"sblam"})
     assert mod.main(["sblam", "--root", str(tmp_path)]) == 2
     assert "live registered source" in capsys.readouterr().err
     assert snapshot(tmp_path)  # 一个字节都没动
@@ -209,7 +209,7 @@ def test_cli_refuses_when_live_set_empty(tmp_path, capsys, monkeypatch):
     # 三审 P2-1:活源集合为空 = 登记表解析退化,「不在集合里」不再证明
     # 「已撤源」——宁拒勿删,退出 2。
     make_family(tmp_path, "sblam")
-    monkeypatch.setattr(mod, "_registered_filenames", lambda d: set())
+    monkeypatch.setattr(mod, "live_source_filenames", lambda d: set())
     assert mod.main(["sblam", "--root", str(tmp_path), "--apply"]) == 2
     assert "live source set is empty" in capsys.readouterr().err
     assert snapshot(tmp_path)  # 一个字节都没动

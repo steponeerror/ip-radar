@@ -250,6 +250,12 @@ def _registered_filenames(sources_dir: Path) -> set[str]:
     return names
 
 
+def live_source_filenames(sources_dir: Path) -> set[str]:
+    """活源文件名集合(清盘 CLI 的活源保护入口)。公开名包一层是给
+    测试替换用的:monkeypatch 私名会涨 #557 patch 计数基线(只能降)。"""
+    return _registered_filenames(sources_dir)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Purge a removed source's data-dir residue (dry-run by default)")
@@ -272,7 +278,7 @@ def main(argv: list[str] | None = None) -> int:
         root = data_dir()
     else:
         root = Path(args.root)
-    live = _registered_filenames(Path(__file__).resolve().parent / "_sources")
+    live = live_source_filenames(Path(__file__).resolve().parent / "_sources")
     if not live:
         # 活源保护是销毁性工具唯一的闸(三审 P2-1):登记表解析出空集
         # 说明 _sources/ 目录形态变了(改名、filename 改 f-string 等),
