@@ -39,6 +39,23 @@ const redactUrl = (u) => {
   return `${s.slice(0, i)}://${rest.length > 8 ? `…${rest.slice(-4)}` : "***"}`;
 };
 
+// #1258:accusers 项形状(门与出口同源单点)。两面合法:新工件=归因对象
+// {source, first_seen, ref}(缺字段=null 不猜);旧轮工件=纯源名字符串。
+export function okAccuser(a) {
+  if (typeof a === "string") return a.length > 0;
+  return !!a && typeof a === "object" && typeof a.source === "string" && a.source.length > 0
+    && (a.first_seen === null || typeof a.first_seen === "string")
+    && (a.ref === null || typeof a.ref === "string");
+}
+// 展示名:归因对象=源名 + 可用归因尾注(pulse 名/首见随告警出海,人裁可回放);
+// 旧轮字符串原样。
+export function accuserLabel(a) {
+  if (typeof a === "string") return a;
+  const bits = [a.first_seen ? `first_seen=${a.first_seen}` : null,
+    a.ref ? `ref=${a.ref}` : null].filter(Boolean);
+  return bits.length ? `${a.source}[${bits.join("; ")}]` : a.source;
+}
+
 // 巡检读数 → finding 投影(纯函数):只取指控行(ok=false)且逐行形状自洽(ip/expect/verdict/confidence/
 // accusers 与 G_ANCHOR_SWEEP 门同字段);conflict(#188 benign②)=良性断言×指控同场留痕标记,
 // 容缺投影(r.conflict===true;旧工件无字段=false,严格形状校验归 G_ANCHOR_SWEEP 门)。
@@ -49,7 +66,7 @@ export function parseFindings(d) {
   for (const r of rows) {
     if (!r || r.ok !== false) continue;
     if (typeof r.ip !== "string" || typeof r.expect !== "string" || typeof r.verdict !== "string" || !r.verdict
-      || typeof r.confidence !== "number" || !Array.isArray(r.accusers) || !r.accusers.every((a) => typeof a === "string"))
+      || typeof r.confidence !== "number" || !Array.isArray(r.accusers) || !r.accusers.every((a) => okAccuser(a)))
       return { ok: false, reason: `finding 行形状非法(ip=${r?.ip ?? "?"})——工件自洽交 G_ANCHOR_SWEEP 拦,出口不动作(宁少算)` };
     findings.push({ ip: r.ip, expect: r.expect, verdict: r.verdict, confidence: r.confidence, accusers: r.accusers,
       conflict: r.conflict === true });
@@ -67,7 +84,7 @@ export function findingIssueDraft({ roundId, findings, nTotal }) {
     "ANCHOR_SWEEP(ops 健康轮生产查询路径锚巡检,#182;锚 finding 不持门——本 issue 是 finding 出口,只写不动作,#180 首批租户 Q6)",
     "",
     "## 锚:期望 vs 实得",
-    ...findings.map((f) => `- ${f.ip}(expect=${f.expect}):实得 verdict=${f.verdict} confidence=${f.confidence} 指控源=${f.accusers.join(", ") || "(无)"}${f.conflict ? " 对立=verdict_conflict(良性断言×指控同场,#188 留痕人裁——宁少算不自动压制指控)" : ""}`),
+    ...findings.map((f) => `- ${f.ip}(expect=${f.expect}):实得 verdict=${f.verdict} confidence=${f.confidence} 指控源=${f.accusers.map(accuserLabel).join(", ") || "(无)"}${f.conflict ? " 对立=verdict_conflict(良性断言×指控同场,#188 留痕人裁——宁少算不自动压制指控)" : ""}`),
     "",
     "## 证据指针",
     `- 巡检工件:ops/rounds/${roundId}/08-anchor-sweep.json(n_total=${nTotal},n_fail=${findings.length})`,
@@ -94,7 +111,7 @@ export function findingLarkDraft({ roundId, findings, nTotal }) {
   const rows = findings.map((f) => {
     const expect = PLAIN_EXPECT[f.expect] ?? `应当是 ${f.expect}`;
     const verdict = PLAIN_VERDICT[f.verdict] ?? f.verdict;
-    const line = `- ${f.ip}:标准答案${expect},查出来的结论却是「${verdict}」(verdict=${f.verdict}),置信度 ${f.confidence},指控源:${f.accusers.join("、") || "(无)"}`;
+    const line = `- ${f.ip}:标准答案${expect},查出来的结论却是「${verdict}」(verdict=${f.verdict}),置信度 ${f.confidence},指控源:${f.accusers.map(accuserLabel).join("、") || "(无)"}`;
     return f.conflict
       ? `${line}。注意:这个 IP 同时有良性断言和恶意指控(verdict_conflict)——两说并存,只留痕不自动压制(宁少算:不把同一条证据自动算死,交人裁终局)`
       : line;

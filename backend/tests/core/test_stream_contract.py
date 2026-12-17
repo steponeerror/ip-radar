@@ -234,12 +234,13 @@ def test_no_handwritten_event_literals_outside_constructors():
 # ── GET /api/lookup/{ip} 对流 row.result ───────────────────────────
 
 @pytest.fixture(autouse=True)
-def _no_background_startup(monkeypatch):
+def _no_background_startup(no_background_startup):
     """#606 十写者显式化(取证 data_writes.md):tiny_db 用例 `with
     TestClient(...)` 跑真 lifespan,真 _startup 会把 stale 源排在单例
     manager 上后台续跑(ops 台账临时件由此来)。本文件只对拍协议形状,
-    打桩掊掉重建/下载车道。"""
-    monkeypatch.setattr(main, "_startup", lambda: None)
+    打桩掊掉重建/下载车道。打桩本体在 tests/conftest.py 的
+    no_background_startup 具名夹具(#1230 起本文件的局部私名拷贝并入,#1229
+    同律:私名 patch 只 conftest 本体一处,#557 计数闸基线不涨)。"""
 
 
 @pytest.fixture(autouse=True)

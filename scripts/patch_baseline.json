@@ -1,7 +1,7 @@
 {
-  "total": 191,
+  "total": 190,
   "by_form": {
-    "monkeypatch_setattr_obj": 122,
+    "monkeypatch_setattr_obj": 121,
     "monkeypatch_setattr_str": 9,
     "patch": 60
   },
@@ -11,7 +11,7 @@
     "main._SIZE_CHECKED_PATHS": 1,
     "_task_state._strict": 9,
     "main._offline_enabled_names": 6,
-    "main._startup": 7,
+    "main._startup": 6,
     "main._spawn_update": 1,
     "main._refresh_scheduler": 2,
     "bp._cached_lookup": 1,

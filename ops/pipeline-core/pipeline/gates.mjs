@@ -12,6 +12,7 @@ import { fullDedupKey } from "./ops-items.mjs"; // 全签同因面(P4 #166;步/�
 import { parseItem } from "./ops-items.mjs"; // 条目树读回(单一解析语义)
 import { ARTIFACTS as A, DEEP_TRANSCRIPT_RE, DEEP_TRANSCRIPT_GLOB, DISCOVER_SHORTLIST_TRANSCRIPT } from "../artifacts.mjs"; // 工件名表单源(#202 C1):门读面/inputs 声明禁手抄工件名(磁盘名字节冻结,位等价判例)
 import { scanEvidenceFace, spanMatcher, transcriptFace, evidenceFace, transcriptPtrCall } from "./citation.mjs"; // #208 T2:证据面三形解析+span 逐字回引(G_SHORTLIST/G_MEASURE 消费);#319 建面,#562 步 2 起真轮同面(evidenceFace 唯一入口)
+import { okAccuser } from "./finding-exit.mjs"; // #1258:accusers 项形状(门/出口同源单点) // #208 T2:证据面三形解析+span 逐字回引(G_SHORTLIST/G_MEASURE 消费);#319 建面,#562 步 2 起真轮同面(evidenceFace 唯一入口)
 import { readJsonl as jsonl } from "./jsonl.mjs"; // JSONL 读面单源(#562 收尾二:原本文件内联 jsonl 拷贝收一份,行为逐字节一致)
 import { SCAN_CHANNELS, SCAN_WEB_CHANNELS } from "./channels.mjs"; // 渠道闭集单源(#562 收尾三:原本文件两表手抄收一份;SOURCE_CHANNELS 粗类视图同源派生,见 channels.mjs)
 
@@ -235,7 +236,8 @@ export const GATES = {
     return pass(`三节齐;四计数+深验三计数与工件逐字一致(confirmed=${truth.confirmed} refuted=${truth.refuted} unresolved=${truth.unresolved});判例引用闭合(注入 ${allowed.size})`, inputs);
   },
   // G_ANCHOR_SWEEP(#182):工件可解析 ∧ 全集穷尽(anchors 投影=results 逐锚恰一)∧ 逐锚带
-  // verdict/confidence 数字+accusers 字符串组+conflict 布尔(#188 benign②:良性断言×指控同场
+  // verdict/confidence 数字+accusers 归因组(#1258:项={source,first_seen,ref} 归因对象或
+  // 旧轮纯源名字符串,两面都合法)+conflict 布尔(#188 benign②:良性断言×指控同场
   // 留痕,不持门不压制)∧ n_fail/failures 回算一致。锚 finding 不持门
   // (票义:失败=finding 落件,轮照常成功)——门只验形状面;锚集真源=python anchors.py,
   // 工件 anchors 字段即其投影,门验工件内自洽不复制真源(谱系单一真源律)。求值面死走
@@ -253,7 +255,9 @@ export const GATES = {
       if (typeof r.ok !== "boolean") return fail(`ok 非布尔(${r.ip})`, inputs);
       if (typeof r.verdict !== "string" || !r.verdict) return fail(`verdict 缺(${r.ip})`, inputs);
       if (typeof r.confidence !== "number") return fail(`confidence 非数字(${r.ip})`, inputs);
-      if (!Array.isArray(r.accusers) || !r.accusers.every((a) => typeof a === "string")) return fail(`accusers 非字符串数组(${r.ip})`, inputs);
+      // #1258:accusers 项升级为 {source, first_seen, ref} 归因对象;旧轮工件仍是纯源名字符串
+      // ——两面都合法(例外登记:新形状=纯增量,旧轮字符串不判坏,缺字段=null 不猜)。
+      if (!Array.isArray(r.accusers) || !r.accusers.every((a) => okAccuser(a))) return fail(`accusers 项形状非法(${r.ip};须 source 字符串或 {source, first_seen, ref} 归因对象)`, inputs);
       if (typeof r.conflict !== "boolean") return fail(`conflict 非布尔(${r.ip};#188 benign② 留痕字段)`, inputs);
     }
     const nFail = s.results.filter((r) => !r.ok).length;

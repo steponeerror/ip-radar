@@ -223,8 +223,12 @@ def test_anchor_sweep_incident_finding_not_gate():
     r88, r114 = by_ip["8.8.8.8"], by_ip["114.114.114.114"]
     assert r88["ok"] is False and "malicious" in r88["reason"]
     assert r88["verdict"] == "malicious" and r88["confidence"] == 55
-    assert r88["accusers"] == ["myip_ms"]
-    assert r114["accusers"] == ["cps_collected_iocs", "ziyadnz"]
+    assert r88["accusers"] == [{"source": "myip_ms", "first_seen": None,
+                                "ref": None}]   # #1258:归因对象形状(detail 无 first_seen/extra=null 不猜)
+    assert r114["accusers"] == [{"source": "cps_collected_iocs",
+                                 "first_seen": None, "ref": None},
+                                {"source": "ziyadnz",
+                                 "first_seen": None, "ref": None}]
     # 其余锚照常 ok(逐锚独立,不因 finding 中断)
     assert all(r["ok"] for ip, r in by_ip.items()
                if ip not in ("8.8.8.8", "114.114.114.114"))
@@ -260,7 +264,8 @@ def test_anchor_sweep_conflict_marker_not_suppression():
     r = by_ip["223.5.5.5"]
     assert r["conflict"] is True          # 对立留痕出海
     assert r["ok"] is False and "malicious" in r["reason"]  # 锚仍 finding
-    assert r["accusers"] == ["tweetfeed"]  # 良性断言不进指控证人列
+    assert r["accusers"] == [{"source": "tweetfeed", "first_seen": None,
+                              "ref": None}]  # 良性断言不进指控证人列
     # conflict 不传染:其余锚(含同扫 clean 锚)conflict 恒 False
     assert all(not x["conflict"] for i, x in by_ip.items() if i != "223.5.5.5")
     assert sweep["n_fail"] == 1           # 仅该锚 finding,不放大门面
@@ -332,4 +337,54 @@ def test_anchor_sweep_accusers_missing_verdict_detail_not_counted():
 
     sweep = anchor_sweep(lk)
     assert sweep["results"]          # ANCHORS 全集非空
-    assert all(r["accusers"] == ["yes"] for r in sweep["results"])
+    assert all(r["accusers"] == [{"source": "yes", "first_seen": None,
+                                  "ref": None}] for r in sweep["results"])
+
+
+def _one_accuser_lookup(details_by_ip):
+    """#1258 罐装面:每锚同款分类组,details 逐锚可变。"""
+    def lk(ip):
+        return {"classifications": {"blacklist": {
+            "type": "blacklist", "verdict": "malicious", "detected": True,
+            "confidence": 55, "corroborated": False,
+            "details": details_by_ip}},
+            "is_reserved": False, "attributes": {}}
+    return lk
+
+
+def test_anchor_sweep_accusers_carry_detail_attribution():
+    # #1258(2026-12-17):accusers 逐项带 detail 归因字段——otx_subscribed
+    # 滚动订阅流的 pulse 翻页即逝(#1221 实例:208.67.222.222 事后无法
+    # 回放「哪个 pulse 指控」)。ref 取 extra 闭集键(pulse/threatfox_ioc/
+    # indicator_stix_id);同源多 pulse 各留一项(去重键=三元组)。
+    from ipdb._eval.anchors import anchor_sweep
+    details = [
+        {"source": "otx_subscribed", "verdict": "malicious",
+         "reliability": 0.55, "first_seen": "2026-12-14T00:00:00+00:00",
+         "extra": {"pulse": "IMMEDIATE THREAT: SMTP Intrusion"}},
+        {"source": "otx_subscribed", "verdict": "malicious",
+         "reliability": 0.55, "first_seen": "2026-12-15T00:00:00+00:00",
+         "extra": {"pulse": "IMMEDIATE THREAT: HTTP Intrusion"}},
+        {"source": "threatfox", "verdict": "malicious", "reliability": 0.6,
+         "extra": {"threatfox_ioc": "ioc-123"}}]
+    sweep = anchor_sweep(_one_accuser_lookup(details))
+    assert sweep["results"][0]["accusers"] == [
+        {"source": "otx_subscribed",
+         "first_seen": "2026-12-14T00:00:00+00:00",
+         "ref": "IMMEDIATE THREAT: SMTP Intrusion"},
+        {"source": "otx_subscribed",
+         "first_seen": "2026-12-15T00:00:00+00:00",
+         "ref": "IMMEDIATE THREAT: HTTP Intrusion"},
+        {"source": "threatfox", "first_seen": None, "ref": "ioc-123"}]
+
+
+def test_anchor_sweep_accusers_missing_fields_null():
+    # #1258 缺字段=null 不猜:detail 无 first_seen、extra 无标识键 →
+    # first_seen/ref 均 None;不在 ref 闭集的 extra 键不猜(country_name
+    # 这类乘客键不冒充条目标识)。
+    from ipdb._eval.anchors import anchor_sweep
+    details = [{"source": "otx_subscribed", "verdict": "malicious",
+                "reliability": 0.55, "extra": {"country_name": "US"}}]
+    sweep = anchor_sweep(_one_accuser_lookup(details))
+    assert sweep["results"][0]["accusers"] == [
+        {"source": "otx_subscribed", "first_seen": None, "ref": None}]

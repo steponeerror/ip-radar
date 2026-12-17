@@ -494,6 +494,11 @@ def pytest_configure(config):
         "markers",
         "thread_exception_expected(reason): 本用例的 worker/后台线程按被测现象"
         "带异常退出,豁免 no_thread_exception_leaks 的卸载断言;reason 必填")
+    config.addinivalue_line(
+        "markers",
+        "allow_in_flight(reason): 本用例故意把任务留在单例 manager 上在飞结束"
+        "(worker 按被测现象续跑),豁免 no_inflight_leaks 的卸载断言;"
+        "reason 必须写明为什么(#1230)")
 
 
 # ── network 标记缺省跳过(#693,2026-12-01)──
@@ -526,3 +531,43 @@ def pytest_collection_modifyitems(config, items):
 def no_background_startup(monkeypatch):
     import main  # 惰性,同上 import main 口径(触发 app 组装)
     monkeypatch.setattr(main, "_startup", lambda: None)
+
+
+# ── 在飞任务泄漏守卫(#1230 方案 B,全套件 autouse)──
+# 五次泄漏事故(#604/#606/#611/#1226/#1229)全是同一根因:某用例把任务
+# 排上单例 UpdateManager(真 _startup 冷/温支、或直接 enqueue)后结束,
+# daemon worker(_tasks.py:401 一带,无 shutdown/join 口)带着任务后台
+# 续跑——红历史上爆在下游文件(跨文件污染,人工归因多轮)。本夹具在
+# 每个用例 teardown 断言:单例 manager 上没有**本用例新增**的在飞任务
+# (state ∈ TASK_STATES_IN_FLIGHT,backend/ipdb/_task_state.py:54-55),
+# 有就红在肇事用例,报错带 source 名与 state。
+# 判定面全公有(snapshot()/TASK_STATES_IN_FLIGHT),零 patch,#557 闸零增量。
+# 归因口径:setup 先记一份在飞 task id 集,teardown 只对**新增的** id 红——
+# 上一用例的残留不在本用例头上背锅(重用 single_lookup_lru_hygiene 前后
+# 各记一次的先例)。诚实声明(事实包 §3):用例结束前任务已跑完终态的
+# 泄漏会漏过——本守卫保证「用例结束时无新增在飞」,不追诉过程;历史
+# 五案全是分钟级长活,实际覆盖足够。
+# 豁免:确实要起 worker 的用例打 allow_in_flight(reason) marker,
+# reason 必须写明为什么(名单见各 marker 的 reason,预期近乎空)。
+def new_inflight_violations(before_ids: set[str], tasks: list[dict]) -> list[str]:
+    """纯函数:tasks(如 manager.snapshot()[\"tasks\"] 的 to_dict 列表)里
+    id 不在 before_ids 且 state 在飞的,返回 "source=state (id=…)` 描述行。
+    单独提出来供 test_inflight_leak_canary 的守卫红路单测直接调用。"""
+    from ipdb._tasks import TASK_STATES_IN_FLIGHT
+    return [f"{t['source']}={t['state']} (id={t['id']})" for t in tasks
+            if t["id"] not in before_ids and t["state"] in TASK_STATES_IN_FLIGHT]
+
+
+@pytest.fixture(autouse=True)
+def no_inflight_leaks(request):
+    from ipdb import _registry
+    before = {t["id"] for t in _registry.manager.snapshot()["tasks"]}
+    yield
+    if request.node.get_closest_marker("allow_in_flight") is not None:
+        return  # 用例声明的故意在飞(marker reason 写明为什么),不拦
+    offenders = new_inflight_violations(
+        before, _registry.manager.snapshot()["tasks"])
+    assert not offenders, (
+        f"用例在单例 manager 上留下新的在飞任务: {offenders};"
+        "查本用例谁把任务排上了全局队列(真 _startup / enqueue),收口或打 "
+        "allow_in_flight(reason) 豁免并写明为什么(#1230)")
