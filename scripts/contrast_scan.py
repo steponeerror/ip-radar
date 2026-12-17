@@ -78,8 +78,18 @@ THRESHOLD = 4.5
 # T3(correct 第二刀,#1249/#1254-2):关系段等待串直接读 zh-CN.json,不再
 # 手抄一份——「同一个句子两处等待串只改一处」这种错从此写不出来;调用形态
 # (必须走 TEXT[...])由 check_copy_sync.py 的 usage-shape 名单钉住。
-TEXT: dict[str, str] = json.loads(
-    (REPO / "frontend" / "src" / "i18n" / "locales" / "zh-CN.json").read_text(encoding="utf-8"))
+# 修批 P2-1(review-1271,#1274):locale 读取加兜底——文件缺/键缺时一句话退出,
+# 不出 FileNotFoundError/KeyError 回溯(文案门红时 contrast job 不该死得没解释)。
+_REQUIRED_KEYS = ("result.relations.status.off", "result.relations.status.nonePointHere")
+try:
+    _text_raw: dict[str, str] = json.loads(
+        (REPO / "frontend" / "src" / "i18n" / "locales" / "zh-CN.json").read_text(encoding="utf-8"))
+except FileNotFoundError as e:
+    sys.exit(f"contrast_scan: zh-CN.json 缺文件,等待串来源断了: {e}")
+for _k in _REQUIRED_KEYS:
+    if _k not in _text_raw:
+        sys.exit(f"contrast_scan: zh-CN.json 缺键 {_k},等待串来源断了")
+TEXT: dict[str, str] = _text_raw
 
 IPS = ["1.1.1.1", "5.9.0.1", "173.212.193.1", "8.8.8.8", "185.220.101.1", "205.185.112.1"]
 
