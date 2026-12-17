@@ -25,10 +25,14 @@ R2 条目日期晚于上方版本段日期:已发布段标题带 `— YYYY-MM-DD
    Unreleased 段、无日期的条目,以及不带日期又不是 Unreleased 的段
    (如发版前先写 `## v2.2.0` 还没填日期;2026-12-16 评审 P2-2 起
    该段上方段日期置空,条目不沿用旧段日期,宁少算)。
+R3 冲突标记(2026-12-17 评审 #1252 起):行首 `<<<<<<<`、`>>>>>>>`,
+   或孤行 `=======`(恰好七个等号独占一行)。带标记的提交不进 master,
+   也堵住 post-merge 钩子误 amend 已推提交的二阶路径的源头。
 
 工单提到的「同一条件目中英两条要相邻」第一版不做(工单允许),此处写明。
 
-跑法(仓根或传任意路径):
+跑法(仓根或传任意路径;不传参数时按脚本位置找 doc/CHANGELOG.md,
+2026-12-17 评审 P0 起不再依赖 cwd——CI backend job 在 backend/ 下跑):
     python3 scripts/check_changelog_structure.py doc/CHANGELOG.md
     git show <sha>:doc/CHANGELOG.md > /tmp/cl.md && \
         python3 scripts/check_changelog_structure.py /tmp/cl.md
@@ -58,6 +62,10 @@ _SUBSECTION = re.compile(r"^###\s+(.+?)\s*$")
 _SECTION_DATE = re.compile(r"[-–—]\s*(\d{4}-\d{2}-\d{2})\s*$")
 # 条目行里的标注日期:括号式 `(...2026-12-16)` 或逗号式 `, 2026-12-16)`。
 _ENTRY_DATE = re.compile(r"(\d{4}-\d{2}-\d{2})")
+# R3 冲突标记:行首两头,或孤行七个等号(只认孤行,避免把 markdown 里
+# 恰好写了一行等号分隔线的正常内容误红——分隔线通常是 `=======` 内联或有别的长度)。
+_MARKER_HEAD = re.compile(r"^(<<<<<<<|>>>>>>>)")
+_MARKER_LONE_EQ = re.compile(r"^=======$")
 
 
 def check_text(text: str) -> list[str]:
@@ -70,6 +78,12 @@ def check_text(text: str) -> list[str]:
     seen_subsections: dict[str, int] = {}
 
     for lineno, line in enumerate(text.splitlines(), 1):
+        if _MARKER_HEAD.match(line) or _MARKER_LONE_EQ.match(line):
+            problems.append(
+                f"{lineno}: 文件里残留冲突标记 —— 带标记的提交不进 master,"
+                "请先解冲突再提交"
+            )
+            continue
         m = _SECTION.match(line)
         if m:
             section = m.group(1).strip()
@@ -120,7 +134,11 @@ def check_text(text: str) -> list[str]:
 
 
 def main(argv: list[str]) -> int:
-    paths = [Path(p) for p in argv[1:]] or [Path("doc/CHANGELOG.md")]
+    # 缺省按脚本位置定位仓根的 doc/CHANGELOG.md(2026-12-17 评审 P0:CI backend
+    # job 的 cwd 是 backend/,相对 cwd 的路径会「读不了」退出 2;与
+    # check_source_counts.py:66 同写法)。
+    default = Path(__file__).resolve().parent.parent / "doc/CHANGELOG.md"
+    paths = [Path(p) for p in argv[1:]] or [default]
     problems: list[str] = []
     for path in paths:
         try:
