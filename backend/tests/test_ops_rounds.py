@@ -2056,6 +2056,13 @@ def test_rounds_route_busy_sources_409(admin_rounds_env, client_as_admin, monkey
         assert r.json()["error"]["code"] == "eval_busy"
     finally:
         main.manager.cancel(task.id)
+        # #1230 在飞守卫(no_inflight_leaks)teardown 断言无新增在飞:cancel
+        # 只设令牌,收口由 worker 写终态——轮询到终态再交还 teardown
+        # (终态闭集口径同本文件上方收尾尾巴那条)。
+        assert _wait(lambda: any(
+            t["id"] == task.id
+            and t["state"] in ("cancelled", "done", "failed")
+            for t in main.manager.snapshot()["tasks"]))
 
 
 def test_rounds_route_failure_envelope_marks_task_failed(

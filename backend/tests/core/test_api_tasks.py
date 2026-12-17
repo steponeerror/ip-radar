@@ -138,6 +138,11 @@ def test_pause_resume_cancel_are_noop_without_batch(auth_env):
         assert c.post("/api/update-db/cancel").status_code == 200
 
 
+@pytest.mark.allow_in_flight(
+    reason="#1230 豁免名单第 1 条:本用例只验「返回 task id」,POST 返 202 后"
+           "任务大概率还在 queued/downloading 就结束用例;收口要轮询终态,"
+           "与本断言无关(任务 download/rebuild 已打桩 no-op,worker 不会"
+           "写真数据)。")
 def test_update_source_known_returns_task_id(monkeypatch, auth_env):
     """POST /api/sources/{name}/update on a known offline source returns a task id."""
     import main
