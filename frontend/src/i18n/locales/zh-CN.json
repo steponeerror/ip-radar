@@ -583,6 +583,8 @@
   "sources.cat.geo_asn": "地理 / ASN 数据",
   "sources.cat.other": "其他",
   "sources.cat.threat": "威胁情报",
+  "sources.detail.attribution": "数据来源",
+  "sources.detail.attributionLicense": "许可：CC BY 4.0（要求署名）",
   "sources.detail.contentAge": "内容年龄",
   "sources.detail.eval": "评估",
   "sources.detail.evalNone": "无评估报告",

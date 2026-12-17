@@ -243,8 +243,16 @@ export function buildCsvContent(
       ? buildObservableCsvRow(r)
       : (hasObs ? "," : "") + buildCsvRow(r),
   );
-  const tail = attributionLines(results, attribution, csvColumnCount(header));
-  const body = tail.length ? rows.join("\n") + "\n" + tail.join("\n") : rows.join("\n");
+  const lines = attributionLines(results, attribution, csvColumnCount(header));
+  // #1079:署名行同时写进文件头部(表头行之后、数据行之前)——导出文件一
+  // 打开就能看到出处,不必翻到尾部。行格式与表尾行完全一致(首列 `Source:`
+  // 前缀不是 IP/键,上传侧只取首列计 1 条无效行,与表尾行同一取舍);表尾
+  // 行保留(兼容已有消费方与下游解析)。
+  const attributionText = lines.join("\n");
+  const rowsText = rows.join("\n");
+  const body = lines.length
+    ? attributionText + "\n" + rowsText + "\n" + attributionText
+    : rowsText;
   return String.fromCharCode(0xfeff) + header + body;
 }
 

@@ -111,6 +111,47 @@ describe("buildCsvContent (#1017 P2-3 source attribution)", () => {
     expect(lines[lines.length - 2]).toBe(buildCsvRow(r));
   });
 
+  // #1079:同一署名行同时写进文件头部(表头之后、数据行之前),行格式与表尾
+  // 一致;表尾保留。
+  it("writes the same attribution line at the head of the file (after the header, before data rows) (#1079)", () => {
+    const r: LookupResult = {
+      ...sampleResult,
+      classifications: { blacklist: rwClassification },
+    };
+    const pad = ",".repeat(CSV_HEADER.trim().split(",").length - 2);
+    const content = buildCsvContent([r]);
+    expect(content.slice(1).startsWith(CSV_HEADER)).toBe(true); // 表头行原样在首
+    const lines = content.slice(1).split("\n");
+    expect(lines[1]).toBe(`Source: Ransomware.live,https://www.ransomware.live${pad}`);
+    expect(lines[2]).toBe(buildCsvRow(r));
+    expect(lines[lines.length - 1]).toBe(`Source: Ransomware.live,https://www.ransomware.live${pad}`);
+    // 头尾各一份,共 2 行同名署名行
+    expect(lines.filter((l) => l.startsWith("Source: Ransomware.live")).length).toBe(2);
+  });
+
+  // #1079:三个署名源全部命中时,头部三行各署一个,键序(字母序)排列。
+  it("head carries one line per attribution-worthy source, in key order (#1079)", () => {
+    const r: LookupResult = {
+      ...sampleResult,
+      classifications: {
+        blacklist: {
+          ...rwClassification,
+          details: [
+            { source: "ransomware_live", verdict: "malicious", reliability: 0.9 },
+            { source: "netapi", verdict: "malicious", reliability: 0.9 },
+            { source: "netapi_domains", verdict: "malicious", reliability: 0.9 },
+          ],
+        },
+      },
+    };
+    const pad = ",".repeat(CSV_HEADER.trim().split(",").length - 2);
+    const lines = buildCsvContent([r]).slice(1).split("\n");
+    expect(lines[1]).toBe(`Source: NetAPI,https://netapi.com/compromised-ips/${pad}`);
+    expect(lines[2]).toBe(`Source: NetAPI,https://netapi.com/compromised-urls/${pad}`);
+    expect(lines[3]).toBe(`Source: Ransomware.live,https://www.ransomware.live${pad}`);
+    expect(lines[4]).toBe(buildCsvRow(r));
+  });
+
   it("no attribution-worthy source: output unchanged (no `Source:` line, byte-identical)", () => {
     const r: LookupResult = {
       ...sampleResult,

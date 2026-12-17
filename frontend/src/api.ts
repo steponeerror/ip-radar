@@ -551,10 +551,14 @@ async function readStream(
       // 署名行自身不带尾换行,与 buildCsvContent 的文件形状一致:末行不
       // 带换行);列数按这条路径实际用的那份表头算。流被截断的半份文件
       // 按已到达的行判,同一处代码。
+      // #1079 评审批 P1:头部也写一份(表头行之后、数据行之前),与小批量
+      // 导出 buildCsvContent 同形——表头段自带尾换行,插入段也补尾换行。
       if (csvAttributionHits.size > 0) {
         const columns = csvColumnCount(csvParts[0]);
-        csvParts.push(
-          [...csvAttributionHits].sort().map((src) => csvAttributionLine(src, columns)).join("\n"));
+        const attributionText = [...csvAttributionHits].sort()
+          .map((src) => csvAttributionLine(src, columns)).join("\n");
+        csvParts.splice(1, 0, attributionText + "\n");
+        csvParts.push(attributionText);
       }
       downloadCsv(csvParts);
       return { results: [], csvDownloaded: true, invalidLines, error, error_code: errorCode, total, recognized, csvTruncatedLines };
