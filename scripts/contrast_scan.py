@@ -555,7 +555,7 @@ API_ROUTES = {  # 键 = /api 后的路径段(与 handle_api 的 path 口径一�
     # 形状照 backend/ipdb/_api_models.py RelatedLookupOut;3 组 = IP 适用序:
     # resolved-by(off,测「解析器未配置」)、urls-at(ok,total=25 让「再看
     # 更多(还有 5 条)」按钮上屏过悬停探针)、family(ok 且 total=0,测
-    # 「有这类数据但没有一条指向它」)。
+    # 「未查询到关联数据」(#1246)。
     "/lookup/related": {
         "key": {"type": "ipv4", "value": "185.220.101.1", "raw": "185.220.101.1"},
         "groups": [
@@ -687,8 +687,8 @@ def stream_body():
 # #1103 R4:非 IP(域名 / URL)行的 /lookup/related 夹具 —— 三组覆盖 domain
 # 适用序里的三种视觉面(subdomain-of ok 带条目 = 条目行 + 「写法算出」来源
 # 标记;resolves-to off = 「解析器未配置」空态,解析组 R2 阶段只回状态不回
-# 条目,_related.py:243-250;family ok total=0 = 「有这类数据但没有一条指向
-# 它」诚实空态)。形状照 backend/ipdb/_related.py 的 domain 适用序。
+# 条目,_related.py:243-250;family ok total=0 = 「未查询到关联数据」(#1246)
+# 诚实空态)。形状照 backend/ipdb/_related.py 的 domain 适用序。
 RELATED_DOMAIN = {
     "key": {"type": "domain", "value": "ransom.example.com", "raw": "ransom.example.com"},
     "groups": [
@@ -708,7 +708,7 @@ RELATED_DOMAIN = {
 
 # #1045 H4(评审 P0-2):哈希 q 的 /lookup/related 诚实空态——哈希键不进关系
 # 索引,组形状照 RELATED_DOMAIN 的 family 组(ok total=0),前端渲染成
-# 「同一家族的对象 · 0 + 有这类数据，但没有一条指向它」空态,而不是把
+# 「同一家族的对象 · 0 + 未查询到关联数据」空态(#1246),而不是把
 # 域名夹具的 subdomain-of 条目错画到哈希下面。
 RELATED_HASH_EMPTY = {
     "groups": [
@@ -1371,10 +1371,10 @@ def main():
                             page.wait_for_text("关系", tag="h4", timeout=5000)
                             page.wait_for_text("example.com", exact=True, timeout=5000)
                             page.wait_for_text("解析器未配置", timeout=5000)
-                            page.wait_for_text("有这类数据", timeout=5000)
+                            page.wait_for_text("未查询到关联数据", timeout=5000)
                         except RelTimeout:
                             print("exit 3:混合批展开态关系段自检失败(#1103:标题「关系」在屏但 "
-                                  "example.com 条目 / 「解析器未配置」/「有这类数据」未上屏)——"
+                                  "example.com 条目 / 「解析器未配置」/「未查询到关联数据」未上屏)——"
                                   "/lookup/related 域名夹具与渲染脱钩,扫描面失真,门结果不可信")
                             STREAM_STATE["inputs"] = IPS
                             STREAM_STATE["results"] = RESULTS
@@ -1413,10 +1413,10 @@ def main():
                         # family ok total=0 诚实空态,等它上屏(不上屏说明分流没生效,
                         # 扫到的还是域名夹具错画出来的面)。
                         try:
-                            page.wait_for_text("有这类数据，但没有一条指向它", timeout=5000)
+                            page.wait_for_text("未查询到关联数据", timeout=5000)
                         except BannerTimeout:
                             print("exit 3:哈希展开态自检失败(/lookup/related 诚实空态"
-                                  "「有这类数据，但没有一条指向它」不在屏)——扫描面失真，门结果不可信")
+                                  "「未查询到关联数据」不在屏)——扫描面失真，门结果不可信")
                             STREAM_STATE["inputs"] = IPS
                             STREAM_STATE["results"] = RESULTS
                             return 3
