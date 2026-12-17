@@ -34,6 +34,7 @@ excludes public resolvers/root servers and first-party ranges
 the #347 incident class is filtered at the source.
 """
 import csv
+import ipaddress
 import logging
 
 from .._source_base import Source
@@ -101,6 +102,27 @@ class MirageFeedSource(Source):
     provenance_tier = "A"           # official first-party feed (S21)
     honeypot_methodology = True     # honeypot fleet (S33; binarydefense/knock_knock precedent)
     infra_noise_filter = False         # 显式关:存量源行为不变(#531;基类默认已翻 True)
+
+    def validate_content(self, text: str) -> str | None:
+        """#1164 形状守卫:表头含 ip 列且至少一行该列是合法 IP 地址
+        (与 harvest() 同口径),DictReader 扫一遍、认出首条即过。"""
+        import csv as _csv
+        reason = super().validate_content(text)
+        if reason is not None:
+            return reason
+        reader = _csv.DictReader(text.splitlines())
+        if reader.fieldnames is None or "ip" not in reader.fieldnames:
+            return "no ip column in header"
+        for row in reader:
+            ip = (row.get("ip") or "").strip()
+            if not ip:
+                continue
+            try:
+                ipaddress.ip_address(ip)
+            except ValueError:
+                continue
+            return None
+        return "no record-shaped row"
 
     def harvest(self):
         """Yield (ip, Evidence) per row, one Evidence per distinct canonical

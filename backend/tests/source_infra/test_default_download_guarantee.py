@@ -128,9 +128,14 @@ def _make_source(cls, tmp_path, port):
 def test_normal_download_bytes_identical_and_progress(tmp_path):
     """用例 1:两个真实 A 家族类走默认下载,落盘字节与服务器发送逐字节
     相同、scratch 不残留;``token.on_progress`` 被调过(旧实现从不回调)。"""
-    body = b"# header\n1.2.3.4\n5.6.7.8\n"
+    # #1164 起两个代表源各有形状守卫,正文按各自口径给(都能认出记录)
+    bodies = {
+        BruteforceSource: b"# header\n1.2.3.4\n5.6.7.8\n",
+        TweetFeedSource: b"2026-12-17 00:00:00,rep,ip,1.2.3.4,phishing\n",
+    }
     progress = []
     for cls in (BruteforceSource, TweetFeedSource):
+        body = bodies[cls]
         server = _FeedServer(lambda conn, n: conn.sendall(_http_ok(body)))
         try:
             src = _make_source(cls, tmp_path, server.port)
@@ -220,14 +225,16 @@ def test_reset_retry_succeeds_with_observed_backoff(tmp_path, monkeypatch,
         if n <= 2:
             _reset(conn)
         else:
-            conn.sendall(_http_ok(b"1.2.3.4\n"))
+            conn.sendall(_http_ok(
+                b"2026-12-17 00:00:00,rep,ip,1.2.3.4,phishing\n"))
 
     server = _FeedServer(two_resets_then_ok)
     try:
         src = _make_source(TweetFeedSource, tmp_path, server.port)
         with caplog.at_level(logging.WARNING, logger="ipdb._source_base"):
             src.download()
-        assert src._path.read_bytes() == b"1.2.3.4\n"
+        assert src._path.read_bytes() == (
+            b"2026-12-17 00:00:00,rep,ip,1.2.3.4,phishing\n")
         assert sleeps == [2, 4]
         retries = [r for r in caplog.records if "retrying" in r.message]
         assert len(retries) == 2 and "tweetfeed" in retries[0].getMessage()
@@ -260,7 +267,8 @@ def test_empty_response_no_retry_old_file_kept(tmp_path):
 def test_no_content_length_warns_but_completes(tmp_path, caplog):
     """用例 7:无 Content-Length(close-delimited)完整响应 → 一行告警
     (截断不可判,地址经脱敏带出),下载照常完成、落盘字节正确。"""
-    body = b"1.2.3.4\n5.6.7.8\n"
+    body = (b"2026-12-17 00:00:00,rep,ip,1.2.3.4,phishing\n"
+            b"2026-12-17 00:00:01,rep,ip,5.6.7.8,phishing\n")
     server = _FeedServer(
         lambda conn, n: conn.sendall(_http_ok(body, content_length=False)))
     try:
@@ -279,12 +287,13 @@ def test_no_content_length_warns_but_completes(tmp_path, caplog):
 
 # ── 返工(评审 2026-11-27「可直接合并」建议改 1-3 + 顺手建议)───────────
 
+# 解出一条 tweetfeed 形状行(#1164 形状守卫认得,否则落盘被拒)
+_CHUNKED_BODY = b"2026-12-17 00:00:00,rep,ip,1.2.3.4,phishing\n"
 _CHUNKED_RESPONSE = (b"HTTP/1.1 200 OK\r\n"
                      b"Transfer-Encoding: chunked\r\n"
                      b"Connection: close\r\n\r\n"
-                     b"5\r\nhello\r\n"
-                     b"6\r\n world\r\n"
-                     b"0\r\n\r\n")          # 解出 b"hello world"
+                     + b"%x\r\n%s\r\n" % (len(_CHUNKED_BODY), _CHUNKED_BODY)
+                     + b"0\r\n\r\n")
 
 
 def test_chunked_complete_no_content_length_warning(tmp_path, caplog):
@@ -298,7 +307,7 @@ def test_chunked_complete_no_content_length_warning(tmp_path, caplog):
         with caplog.at_level(logging.WARNING,
                              logger="ipdb._sources._download"):
             src.download()
-        assert src._path.read_bytes() == b"hello world"
+        assert src._path.read_bytes() == _CHUNKED_BODY
         assert not [r for r in caplog.records
                     if "Content-Length" in r.getMessage()]
     finally:
@@ -334,7 +343,7 @@ def test_http_503_retried_then_success(tmp_path, monkeypatch):
     2 秒。"""
     sleeps = []
     monkeypatch.setattr("ipdb._source_base._sleep_backoff", sleeps.append)
-    body = b"1.2.3.4\n"
+    body = b"2026-12-17 00:00:00,rep,ip,1.2.3.4,phishing\n"
 
     def service_unavailable_then_ok(conn, n):
         if n == 1:
@@ -471,7 +480,8 @@ def test_base_content_guard_rejects_doctype_page(tmp_path):
 
 def test_base_content_guard_accepts_normal_body(tmp_path):
     """正常正文(非空白、非 HTML)照旧落盘——守卫不收紧合法载荷。"""
-    body = b"1.2.3.4\n5.6.7.8\n"
+    body = (b"2026-12-17 00:00:00,rep,ip,1.2.3.4,phishing\n"
+            b"2026-12-17 00:00:01,rep,ip,5.6.7.8,phishing\n")
     server = _FeedServer(lambda conn, n: conn.sendall(_http_ok(body)))
     try:
         src = _make_source(_PlainGuardSource, tmp_path, server.port)

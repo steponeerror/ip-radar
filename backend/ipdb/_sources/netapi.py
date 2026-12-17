@@ -136,10 +136,11 @@ class NetapiSource(Source):
 
     def download(self, token=None) -> None:
         """Scratch-then-commit download with a 200-OK error-page guard
-        (honeypot_fyi precedent, #1060 review: the base ``Source.download``
-        only rejects blank bodies — a 200 HTML/JSON error page would land on
-        ``_path``, ``harvest`` would skip every line, and the next rebuild
-        would silently EMPTY the source). Download lands on
+        (honeypot_fyi precedent, #1060 review; consequences per #1164:
+        the zero-records guard keeps the old epoch, but the raw data file is
+        overwritten at download time, every later rebuild keeps failing, and
+        ``health()`` reports fresh — the pre-#1164 base only rejected blank
+        bodies). Download lands on
         ``<self._path>.dl``; liveness probe = scan until the first line that
         parses as a JSON object with a valid IPv4 ``ip`` (full validation is
         rebuild's business — the guard only proves the payload is this feed,
