@@ -53,6 +53,23 @@ def _row(key: str, outcome: str, echo: bool = False) -> dict:
             "outcome": outcome, "echo": echo}
 
 
+def _write_suppressed(round_id: str, rows: list[dict]) -> None:
+    """抑制工件 02-verify-suppressed.json 夹具(真形状 = steps.mjs VERIFY
+    writeJson:{suppressed: [...], rules_version: n})。"""
+    d = _ops_store.ops_root() / "rounds" / round_id
+    d.mkdir(parents=True, exist_ok=True)
+    (d / _ops_notify._VERIFY_SUPPRESSED).write_text(
+        json.dumps({"suppressed": rows, "rules_version": 1}),
+        encoding="utf-8")
+
+
+def _sup_row(source: str, rule_id: str) -> dict:
+    """工件行真形状(steps.mjs VERIFY:{...flag, dedup_key, rule_id};
+    dedup_key = 全签串 source|probe_class|error_signature)。"""
+    return {"source": source, "bucket": "frozen",
+            "dedup_key": f"{source}|probe|timeout", "rule_id": rule_id}
+
+
 # ── after_round(manifest 接线)──
 
 def test_after_round_deduped_pushes_on_second_sighting(ops_env, delivered):
@@ -427,24 +444,63 @@ def _mk_stale_item(_ops_items, source="uribl"):
         summary=f"# 待审:源 {source} 探测超时\n\n详见 evidence。\n")
 
 
-def test_after_round_suppressed_manifest_skips_health_tick(ops_env, monkeypatch):
-    """空清单≠健康(二轮修批 P1-B):suppressed>0 的清单(VERIFY 把
-    in_flight/suppressed 旗标踢出幸存集在出行之前,steps.mjs:262-270,
-    这类源清单恒空)不调 health tick——streak 不 +1 也不归零(无证据不
-    计数)。删 suppressed 守卫必红(N=2 时第 3 轮被当健康凑满误关)。"""
+def test_after_round_suppressed_in_flight_zeroes_rule_hit_counts(ops_env, monkeypatch):
+    """#1243 乙案精确版:suppressed>0 不再整轮跳 tick——抑制工件里
+    rule_id=in_flight 的源当坏键喂 tick(归零:条目在飞还有未决问题,
+    不是健康);规则命中(rule 压制)的源不算坏键,照常 +1。
+    删 in_flight 喂入必红(uribl 被当健康凑满 N 误关)。"""
+    from ipdb import _ops_items
+    monkeypatch.setenv("IP_RADAR_OPS_AUTO_CLOSE_STREAK", "2")
+    it_f = _mk_stale_item(_ops_items, "uribl")      # 在飞源
+    it_r = _mk_stale_item(_ops_items, "rule_src")   # 规则抑制源
+    _write_manifest("r1", [_row("uribl|probe|timeout", "created"),
+                           _row("rule_src|probe|timeout", "created")])
+    _ops_notify.after_round("r1", "health")            # 双源入表,streak=0
+    _write_manifest("r2", [], suppressed=2)
+    _write_suppressed("r2", [_sup_row("uribl", "in_flight"),
+                             _sup_row("rule_src", "R1")])
+    _ops_notify.after_round("r2", "health")   # uribl 归零;rule_src +1
+    assert _ops_items.load_item(it_f["item"])["status"] == "active"
+    assert _ops_items.load_item(it_r["item"])["status"] == "active"
+    _write_manifest("r3", [], suppressed=1)
+    _write_suppressed("r3", [_sup_row("rule_src", "R1")])
+    _ops_notify.after_round("r3", "health")   # rule_src streak=2=N → 关;uribl=1
+    assert _ops_items.load_item(it_f["item"])["status"] == "active"
+    assert _ops_items.load_item(it_r["item"])["status"] == "done"
+
+
+def test_after_round_inflight_entry_never_autoclosed(ops_env, monkeypatch):
+    """评审 P1-B 的假健康循环场景(#1243 修后不再出现):源还冻着、条目
+    active,每轮清单空 + suppressed≥1——in_flight 源被归零,永不凑满 N,
+    条目不被误关、无假判例、无「下轮复活重开」循环。"""
+    from ipdb import _ops_items
+    monkeypatch.setenv("IP_RADAR_OPS_AUTO_CLOSE_STREAK", "2")
+    item = _mk_stale_item(_ops_items, "frozen_src")
+    _write_manifest("r1", [_row("frozen_src|probe|timeout", "created")])
+    _ops_notify.after_round("r1", "health")            # 入表,streak=0
+    for rid in ("r2", "r3", "r4"):
+        _write_manifest(rid, [], suppressed=1)
+        _write_suppressed(rid, [_sup_row("frozen_src", "in_flight")])
+        _ops_notify.after_round(rid, "health")         # 每轮归零,不凑满
+    assert _ops_items.load_item(item["item"])["status"] == "active"
+    assert not any("自动关" in p.read_text(encoding="utf-8")
+                   for p in (_ops_store.ops_root() / "precedents").glob("*.md"))
+
+
+def test_after_round_suppressed_without_artifact_skips_tick(ops_env, monkeypatch):
+    """抑制工件缺席/不可解析 → 退回整轮不计数(不 +1 也不归零,
+    无证据不计数;gates 钉 manifest.suppressed = 工件条数,正常轮不会
+    走到这,防半程崩溃的轮留半套工件)。"""
     from ipdb import _ops_items
     monkeypatch.setenv("IP_RADAR_OPS_AUTO_CLOSE_STREAK", "2")
     item = _mk_stale_item(_ops_items)
     _write_manifest("r1", [_row(KEYGEN, "created")])
     _ops_notify.after_round("r1", "health")            # 坏键轮:入表,streak=0
-    _write_manifest("r2", [])
-    _ops_notify.after_round("r2", "health")            # streak = 1
-    _write_manifest("s1", [], suppressed=1)             # 被压旗标:清单恒空
-    _ops_notify.after_round("s1", "health")             # 不计数(streak 保持 1)
-    assert _ops_items.load_item(item["item"])["status"] == "active"
+    _write_manifest("r2", [], suppressed=1)             # 无 02-verify-suppressed.json
+    _ops_notify.after_round("r2", "health")             # 整轮不计数
     _write_manifest("r3", [])
-    _ops_notify.after_round("r3", "health")             # streak = 2 = N → 关
-    assert _ops_items.load_item(item["item"])["status"] == "done"
+    _ops_notify.after_round("r3", "health")             # streak = 1(若 r2 误计已=2 关)
+    assert _ops_items.load_item(item["item"])["status"] == "active"
 
 
 def test_after_round_echo_manifest_skips_health_tick(ops_env, monkeypatch):
@@ -464,3 +520,42 @@ def test_after_round_echo_manifest_skips_health_tick(ops_env, monkeypatch):
     _write_manifest("r3", [])
     _ops_notify.after_round("r3", "health")             # streak = 2 = N → 关
     assert _ops_items.load_item(item["item"])["status"] == "done"
+
+
+def test_after_round_suppressed_fixture_2026_12_05_shape(ops_env, monkeypatch):
+    """2026-12-05-1900-health 真轮形状(frontend/src/__fixtures__/
+    ops-reports/2026-12-05-1900-health.md 门表:survivors=0 suppressed=3、
+    规则 v0 共 0 条、在飞源几十个;ITEMIZE rows=0 suppressed=3——夹具目录
+    没有留存工件,行形状按 steps.mjs VERIFY 真写法造):三条全是
+    rule_id=in_flight,在飞源归零、active 条目不被误关;同轮健康源照常
+    +1 凑满 N 照关。"""
+    from ipdb import _ops_items
+    monkeypatch.setenv("IP_RADAR_OPS_AUTO_CLOSE_STREAK", "2")
+    item = _mk_stale_item(_ops_items, "uribl")
+    it_ok = _mk_stale_item(_ops_items, "calm_src")
+    _write_manifest("r1", [_row("uribl|probe|timeout", "created"),
+                           _row("calm_src|probe|timeout", "created")])
+    _ops_notify.after_round("r1", "health")            # 双源入表
+    # 02-verify-suppressed.json 行真形状:{...flag, dedup_key, rule_id:
+    # "in_flight", in_flight_items}(steps.mjs VERIFY in-flight 分支)
+    rows = [
+        {"signal_id": "s1", "source": "uribl", "bucket": "frozen",
+         "dedup_key": "uribl|probe|timeout", "rule_id": "in_flight",
+         "in_flight_items": ["2026-11-20-item-0000000001.md"]},
+        {"signal_id": "s2", "source": "uribl", "bucket": "frozen",
+         "dedup_key": "uribl|probe|timeout", "rule_id": "in_flight",
+         "in_flight_items": ["2026-11-20-item-0000000001.md"]},
+        {"signal_id": "s3", "source": "cisa_kev", "bucket": "unreachable",
+         "dedup_key": "cisa_kev|download|http_403", "rule_id": "in_flight",
+         "in_flight_items": []},
+    ]
+    _write_manifest("r2", [], suppressed=len(rows))
+    _write_suppressed("r2", rows)
+    _ops_notify.after_round("r2", "health")   # uribl/cisa_kev 归零;calm_src +1
+    assert _ops_items.load_item(item["item"])["status"] == "active"
+    assert _ops_items.load_item(it_ok["item"])["status"] == "active"
+    _write_manifest("r3", [], suppressed=len(rows))
+    _write_suppressed("r3", rows)
+    _ops_notify.after_round("r3", "health")   # calm_src streak=2=N → 关
+    assert _ops_items.load_item(item["item"])["status"] == "active"
+    assert _ops_items.load_item(it_ok["item"])["status"] == "done"
