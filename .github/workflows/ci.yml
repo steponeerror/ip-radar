@@ -154,6 +154,14 @@ jobs:
       - name: Secret scan — tracked files (#1185)
         working-directory: .
         run: python scripts/secret_scan.py --tracked
+      # 文案多落点同步门挂在 frontend job(correct 第二刀 T1):本 job 每次都跑、
+      # 是必需检查、已挂密钥扫描等仓级门;backend job 对纯前端 PR 跳过
+      # (needs.changes.outputs.non_frontend == 'true'),纯前端改动原本不过这道门。
+      # 脚本纯标准库,仓根从 __file__ 推,不依赖 cwd,也不依赖 backend 依赖包。
+      # (correct 类 2,#1249/#1247 判例;单测仍随 backend Source-count 步的 pytest ../scripts 入闸。)
+      - name: Repo gates (correct) — copy sync
+        working-directory: .
+        run: python scripts/check_copy_sync.py
       # (#559 票 C:原 selftest 伞面步随 v1 引擎退役整步删除——lib.sh/standard-check/
       # spawn-contract 三个有用面已由 ops_unit job 里的 ops/agent-v2/tests/ 承接件覆盖。)
       # 说人话闸单测(pi 扩展 plain-language-gate 的纯扫描函数):词表语义与
@@ -303,11 +311,6 @@ jobs:
         run: |
           git fetch --depth=1 origin master:refs/remotes/origin/master || true
           python ../scripts/check_patch_baseline.py --base-ref refs/remotes/origin/master
-      # 文案多落点同步门(correct 类 2,层②):locale / contrast 自检串 / 测试断言 /
-      # MANUAL 转述同一句文案多址同步(#1249/#1247 判例)。秒级纯标准库,挪在两个
-      # 全量测试步之前(评审 P2-6:红得早);单测随 Source-count 步的 pytest ../scripts 入闸。
-      - name: Copy sync gate (correct class-2)
-        run: python ../scripts/check_copy_sync.py
       # #557/#614 起 tests/core 一个进程整目录合跑并挡门:逐文件各起进程的跑法
       # 看不见跨文件污染(#17、#606 取证;test_rebuild_subprocess 的进场断言只
       # 有整目录合跑才守得住),挡门口径换成整目录。逐文件循环和不挡门的全量单进程
@@ -588,7 +591,7 @@ jobs:
   # inputs、runner label 拼错、shellcheck 内置。cancel scope(#1168)和运行期缺桩
   # (713abda27 日志目录、2b5bd5e88 缺装 PyYAML)是语义/运行期错,静态分析抓不到,
   # 见 docs/reviews/2026-12-17-correct/03-fix-levels.md 类 6。与 frontend/backend 等
-  # 持门 job 无依赖、照跑(不进 ci_budget 的 needs 图:它 ~30s,不占关键路径判断面)。
+  # 持门 job 无依赖、照跑(不进 ci_budget 的 needs 列表:它 ~30s,不占关键路径判断面)。
   workflow_lint:
     name: Workflow static lint (actionlint)
     runs-on: ubuntu-latest
