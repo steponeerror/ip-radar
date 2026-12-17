@@ -17,7 +17,7 @@ import { getReverseCooldown, setReverseCooldown } from "./reverseLookup";
 // GET /api/lookup/related(概览一次给全部组;单组翻页带 kind)。
 // 交互先例照本仓 ReverseLookupSection.tsx(共享 429 冷却、翻页去重、
 // 翻页失败不清已有条目)与 OpenCTI 的小表画法(类型标记 + 浅色次要信息)。
-// 设计口径:关系只陈述「两个对象之间见过的事实」,没有数据不说「干净」
+// 设计口径:关系只陈述「见过」,没有数据不说「干净」(#1246:行内空态统一「未查询到关联数据」)
 // (设计稿 §7 三种空态;display-references 第一节:带方向的小表、不画图)。
 
 // 429 冷却与两个反查端点共用同一个模块级记账(reverseLookup.ts):三者共享
@@ -86,7 +86,7 @@ function groupStatusMsg(
   if (first.status === "not_applicable") return { key: "result.relations.status.noSource" };
   if ((first.status === "ok" || first.status === "partial")
     && items.length === 0 && (first.total ?? 0) === 0) {
-    // 有这类数据但没有一条指向它——不说「没有」「干净」「安全」
+    // 有这类数据但没有一条指向它——行内统一「未查询到关联数据」,不说「干净」「安全」
     return { key: "result.relations.status.nonePointHere" };
   }
   if (first.status === "ok" && (first.total ?? 0) > 0
@@ -415,7 +415,7 @@ function RelationsSectionInner({ queryKey, kind, onRelatedKeyQuery }: {
         )}
         {phase === "ok" && groupPages.map((pages, gi) => renderGroup(pages, gi))}
       </div>
-      {/* 段底固定声明:关系只说明见过的事实,恶意与否看对方自己的证据 */}
+      {/* 段底固定声明(#1246 定稿):关系为观测到的关联线索,不构成恶意结论 */}
       <div className="mt-1 text-xs text-muted-foreground">{t("result.relations.note")}</div>
     </section>
   );

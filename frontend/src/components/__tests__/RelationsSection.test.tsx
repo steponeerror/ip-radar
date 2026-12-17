@@ -83,7 +83,7 @@ describe("RelationsSection", () => {
     expect(screen.getByText("Domains resolving to it")).toBeInTheDocument();
     expect(screen.getByText("Resolver not configured")).toBeInTheDocument();
     expect(screen.getByText(
-      "Data exists for this relation, but nothing points here — that does not mean none exists.",
+      "No related data found",
     )).toBeInTheDocument();
     // 条目:类型标记、截断值、全文 title、来源、末见
     expect(screen.getByText("URL")).toBeInTheDocument();
@@ -122,7 +122,7 @@ describe("RelationsSection", () => {
       [{ status: "pending" }, /not ready yet/],
       [{ status: "not_built" }, /not ready yet/],
       [{ status: "not_applicable" }, /No data source currently provides/],
-      [{ status: "ok", total: 0, returned: 0 }, /nothing points here/],
+      [{ status: "ok", total: 0, returned: 0 }, /No related data found/],
       [{ status: "blocked", total: 5001, returned: 0 }, /over 5,000 objects[\s\S]*5001 in total/],
       [{ status: "ok", total: 1, returned: 0 }, /contains only this object itself/],
     ];
@@ -145,7 +145,7 @@ describe("RelationsSection", () => {
     // partial 且 0 条:空态与「不全」提示同时出
     stubFetch(okJson(resp([g({ kind: "family", status: "partial", total: 0, returned: 0 })])));
     const b = renderSection();
-    expect(await b.findByText(/nothing points here/)).toBeInTheDocument();
+    expect(await b.findByText(/No related data found/)).toBeInTheDocument();
     expect(b.getByText(/The list may be incomplete/)).toBeInTheDocument();
   });
 
@@ -153,7 +153,7 @@ describe("RelationsSection", () => {
     for (const locale of ["en", "zh-CN"] as const) {
       stubFetch(okJson(resp([g({ kind: "family", total: 0, returned: 0 })])));
       const { unmount } = renderSection(undefined, { locale, queryKey: locale === "en" ? "1.2.3.4" : "2.2.2.2" });
-      expect(await screen.findByText(/nothing points here|没有一条指向它/)).toBeInTheDocument();
+      expect(await screen.findByText(/No related data found|未查询到关联数据/)).toBeInTheDocument();
       const text = document.body.textContent ?? "";
       expect(text).not.toMatch(/No data source|not ready|clean|safe/i);
       expect(text).not.toMatch(/没有数据来源|还没准备好|干净|安全/);
@@ -171,7 +171,7 @@ describe("RelationsSection", () => {
     ])));
     const u = renderSection();
     expect(await screen.findByText("a.example.com")).toBeInTheDocument();
-    expect(screen.getByText(/Relations only state observed facts/)).toBeInTheDocument();
+    expect(screen.getByText(/observed association clues/)).toBeInTheDocument();
     expect(screen.getByText(/Shared addresses/)).toBeInTheDocument();
     u.unmount();
     vi.unstubAllGlobals();
@@ -179,7 +179,7 @@ describe("RelationsSection", () => {
     // 无条目:不出共享地址提示(换 queryKey 避开成功缓存)
     stubFetch(okJson(resp([g({ kind: "resolved-by", status: "ok", total: 0, returned: 0 })])));
     const v = renderSection(undefined, { queryKey: "2.2.2.2" });
-    expect(await v.findByText(/nothing points here/)).toBeInTheDocument();
+    expect(await v.findByText(/No related data found/)).toBeInTheDocument();
     expect(v.queryByText(/Shared addresses/)).not.toBeInTheDocument();
   });
 
@@ -284,7 +284,7 @@ describe("RelationsSection", () => {
     expect(within(liOf("sd.example.com")).getByText((_, el) => el?.textContent === "→ 属于")).toBeInTheDocument();
     expect(within(liOf("ab.example.com")).getByText((_, el) => el?.textContent === "→ 同一家族")).toBeInTheDocument();
     const zhBody = document.body.textContent ?? "";
-    expect(zhBody).toContain("关系只说明两个对象之间见过的事实"); // 段底声明
+    expect(zhBody).toContain("对方性质以自身证据为准"); // 段底声明(#1246 定稿)
     expect(zhBody).not.toMatch(/kinds\.|verbs\.|keyType\./);
   });
 

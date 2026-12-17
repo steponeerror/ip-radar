@@ -1012,7 +1012,7 @@ const ipB: LookupResult = { ...ipA, ip: "1.1.1.1" };
 // #1017 B3:第三个参数 relatedObjects 桩住 /api/lookup?q= 的 related_objects
 // (undefined = 老后端不回这个键,[] = 回空列表,两种空态分开测)。
 // #1103 R4:关系段(面板挂载即发 GET /api/lookup/related)的缺省桩回应 ——
-// domain 形状、subdomain-of ok total=0(渲染「有这类数据但没有一条指向它」
+// domain 形状、subdomain-of ok total=0(渲染「未查询到关联数据」(#1246)
 // 空态,不吵别的用例断言);要断言条目 / 失败的用例显式传 relatedResp。
 const EMPTY_DOMAIN_RELATED: RelatedLookupResponse = {
   key: { type: "domain", value: "evil.com", raw: "evil.com" },
@@ -1189,7 +1189,7 @@ describe("ResultTable mixed batch (#678 切法一 F1a)", () => {
     // 旧段 i18n 键删净:缺键会渲染成字面量键名,一并否定
     expect(screen.queryByText(/^result\.related\./)).not.toBeInTheDocument();
     // 空组诚实空态(无证据≠清白口径:不说「干净」)
-    expect(screen.getByText("Data exists for this relation, but nothing points here — that does not mean none exists.")).toBeInTheDocument();
+    expect(screen.getByText("No related data found")).toBeInTheDocument();
     vi.unstubAllGlobals();
   });
 
@@ -1511,7 +1511,7 @@ describe("ResultTable mixed batch (#678 切法一 F1a)", () => {
     // 旧段失败文案不再出现;关系段不依赖单查,空组空态上屏
     expect(screen.queryByText("Related keys could not be loaded right now.")).not.toBeInTheDocument();
     expect(await screen.findByText("Relations")).toBeInTheDocument();
-    expect(screen.getByText(/nothing points here/)).toBeInTheDocument();
+    expect(screen.getByText(/No related data found/)).toBeInTheDocument();
     // 确实发过单查请求(分得清「失败」与「没发」)
     expect(fetchMock).toHaveBeenCalledWith(
       expect.stringContaining("/api/lookup?q=evil.com"),
