@@ -52,6 +52,7 @@ _CLASSIFICATION_INDICATOR_TYPES = {
     "malware-distribution": "malicious-activity",
     "phishing":            "phishing",
     "vulnerable-system":   "anomalous-activity",
+    "offensive-ai-agent":  "malicious-activity",  # Q17 2026-12-18 所有者裁:导出连续,下游零改动
     "undetermined":        "unknown",
 }
 

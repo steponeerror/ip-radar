@@ -92,6 +92,7 @@
   "class.malware": "恶意软件",
   "class.malware_distribution": "恶意软件分发",
   "class.misconfiguration": "配置错误",
+  "class.offensive_ai_agent": "攻击型 AI 智能体",
   "class.other": "其他",
   "class.phishing": "钓鱼",
   "class.proxy": "代理",

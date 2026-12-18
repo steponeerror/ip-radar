@@ -142,8 +142,9 @@
 
 ### 逐类型威胁证据
 
-每个分类类型(IntelMQ 词表:`blacklist`、`c2-server`、`malware-distribution`、`malware`、`scanner`、`brute-force`、`phishing`、`infected-system`、`exploit`、`proxy`、`tor`、`vulnerable-system`、`misconfiguration`、`abuse-reports`、`spam`、`ddos`、`dns`、`ntp`、`other`)带自己的融合判定和保真的逐源明细:
+每个分类类型(IntelMQ 词表加本仓扩展:`blacklist`、`c2-server`、`malware-distribution`、`malware`、`offensive-ai-agent`、`scanner`、`brute-force`、`phishing`、`infected-system`、`exploit`、`proxy`、`tor`、`vulnerable-system`、`misconfiguration`、`abuse-reports`、`spam`、`ddos`、`dns`、`ntp`、`other`)带自己的融合判定和保真的逐源明细:
 `dns`、`ntp` 是良性断言(解析器、时间服务这类服务角色身份)的面标签,不是威胁词汇——只出现在良性判定上。
+`offensive-ai-agent`(攻击型 AI 智能体)断言的是主机角色:这个地址上跑着一个对公网开放、没有访问控制的攻击型 AI 智能体实例(暴露的工具控制台;不断言它攻击过谁,也不知道运营者是谁)。判定恶意,统一打 `exposed-instance` 标签;现在出这个类型的源有 `threatbook_aiagent`(ThreatBook 的 ARTEX / CSAI 两张表)。
 
 ```json
 "spam": {
