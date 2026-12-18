@@ -8,18 +8,21 @@ CHANGELOG 顶冲突每张手解、工作树占分支导致退码 1。判定 / �
 
 用法:python3 scripts/merge_pr.py <PR 号> [--dry-run]
 
-判定(decide,纯函数):
-- statusCheckRollup:FAILURE / ERROR / CANCELLED / TIMED_OUT = 败;
-  SUCCESS / SKIPPED / NEUTRAL / 缺 conclusion = 过(SKIPPED 空等教训 #1322/#1324);
-- mergeStateStatus:CLEAN = 过;CONFLICTING / DIRTY = 需解冲突;
-  UNKNOWN = 过——合并完的 PR 一律回 UNKNOWN(真实夹具
-  scripts/fixtures/merge_pr_1324_skipped_ok.json 即 UNKNOWN;判「需解冲突」
-  会让所有已合 PR 的复查误报);其余(BLOCKED 等)= 败;
-- mergeable:CONFLICTING = 需解冲突;MERGEABLE / UNKNOWN = 过(UNKNOWN 同上,
-  轮询字符串全等匹配写错 `CLEAN True` vs `CLEAN MERGEABLE` 的教训 #1328)。
+判定(decide,纯函数,2026-12-18 评审 P1-2 后「失败即拒绝」):
+- state:MERGED → 「已合并」类别(主检出直接拉取 + 结构闸);CLOSED 等非
+  OPEN → 拒;只有 OPEN 继续;
+- 结论走白名单 {SUCCESS, SKIPPED, NEUTRAL}(SKIPPED 空等教训 #1322/#1324);
+  白名单外一律败(含 STARTUP_FAILURE / ACTION_REQUIRED);status 非
+  COMPLETED 算未完成;statusCheckRollup 为空算未就绪;
+- mergeStateStatus / mergeable:UNKNOWN = GitHub 还在算可合性,拒绝并提示
+  几秒后重跑(开放 PR 在刚推送或基分支刚移动时同样回 UNKNOWN,放行会让
+  下面的合并腿先删了工作树再被 GitHub 拒,#1324 夹具其实是已合并 PR 的终态);
+  CONFLICTING / DIRTY / BEHIND → 需并 master 或解冲突(BEHIND 的解法就是
+  把 origin/master 并进该分支);其余拒绝。
 
-退出码:0 = 成功 / 可合(dry-run);2 = 判定不可合;3 = 需先建该分支工作树;
-4 = 非 CHANGELOG 文件冲突(已 abort,列出文件);其余非零 = 某步执行失败。
+退出码:0 = PR 已合并且主检出已更新;1 = 某步执行失败;2 = 判定不可合;
+3 = 需先建该分支工作树;4 = 非 CHANGELOG 文件冲突(已 abort,列出文件);
+5 = 冲突已解并推送,等 CI 后重跑;6 = 工作树有未提交改动,拒删。
 """
 from __future__ import annotations
 
@@ -31,34 +34,48 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 CHANGELOG = "doc/CHANGELOG.md"
-BAD_CONCLUSIONS = {"FAILURE", "ERROR", "CANCELLED", "TIMED_OUT"}
-# 2026-12-18 真实夹具 #1324:11 SUCCESS + 1 SKIPPED,mergeable/mergeStateStatus
-# 都是 UNKNOWN(已合 PR 的终态),三个字段一致判「可合」。
-OK_STATES = {"CLEAN", "UNKNOWN"}
-OK_MERGEABLE = {"MERGEABLE", "UNKNOWN"}
+# 2026-12-18 评审 P1-2:结论改白名单(失败即拒绝),不再维护坏结论黑名单
+# ——黑名单漏 STARTUP_FAILURE / ACTION_REQUIRED,且 StatusContext 缺
+# conclusion 时会被当「过」。
+GOOD_CONCLUSIONS = {"SUCCESS", "SKIPPED", "NEUTRAL"}
 CONFLICT_STATES = {"CONFLICTING", "DIRTY"}
 
+# decide() 返回类别(P2-4:main 按类别分发,不按中文原因字符串 startswith)
+CAT_OK = "ok"
+CAT_CONFLICT = "conflict"
+CAT_FAIL = "fail"
+CAT_MERGED = "merged"
 
-def decide(pr: dict) -> tuple[bool, str]:
-    """纯判定:gh pr view 的 JSON → (可合, 原因)。不做任何 IO。"""
-    bad = [
-        c.get("name", "?")
-        for c in pr.get("statusCheckRollup") or []
-        if c.get("conclusion") in BAD_CONCLUSIONS
-    ]
-    if bad:
-        return False, "检查未过:" + ", ".join(bad)
-    state = pr.get("mergeStateStatus")
-    if state in CONFLICT_STATES:
-        return False, f"需解冲突(mergeStateStatus={state})"
-    if state not in OK_STATES:
-        return False, f"mergeStateStatus={state} 不在可合集合"
+
+def decide(pr: dict) -> tuple[str, str]:
+    """纯判定:gh pr view 的 JSON → (类别, 原因)。类别见 CAT_* 常量。不做 IO。"""
+    state = pr.get("state")
+    if state == "MERGED":
+        return CAT_MERGED, "PR 已合并,直接拉取主检出并过结构闸"
+    if state != "OPEN":
+        return CAT_FAIL, f"state={state},不可合"
+    bad_state = pr.get("mergeStateStatus")
     mergeable = pr.get("mergeable")
-    if mergeable == "CONFLICTING":
-        return False, "需解冲突(mergeable=CONFLICTING)"
-    if mergeable not in OK_MERGEABLE:
-        return False, f"mergeable={mergeable} 不在可合集合"
-    return True, "可合"
+    if "UNKNOWN" in (bad_state, mergeable):
+        return CAT_FAIL, "GitHub 还在算可合性(UNKNOWN),几秒后重跑本脚本"
+    if bad_state in CONFLICT_STATES or mergeable == "CONFLICTING":
+        return CAT_CONFLICT, f"需解冲突(mergeStateStatus={bad_state}, mergeable={mergeable})"
+    if bad_state == "BEHIND" or mergeable == "BEHIND":
+        return CAT_CONFLICT, "分支落后于 master(BEHIND),把 origin/master 并进该分支后重跑"
+    if bad_state != "CLEAN":
+        return CAT_FAIL, f"mergeStateStatus={bad_state} 不在可合集合"
+    if mergeable != "MERGEABLE":
+        return CAT_FAIL, f"mergeable={mergeable} 不在可合集合"
+    rollup = pr.get("statusCheckRollup") or []
+    if not rollup:
+        return CAT_FAIL, "statusCheckRollup 为空,检查未就绪"
+    incomplete = [c.get("name", "?") for c in rollup if c.get("status") != "COMPLETED"]
+    if incomplete:
+        return CAT_FAIL, "检查未完成:" + ", ".join(incomplete)
+    bad = [c.get("name", "?") for c in rollup if c.get("conclusion") not in GOOD_CONCLUSIONS]
+    if bad:
+        return CAT_FAIL, "检查未过:" + ", ".join(bad)
+    return CAT_OK, "可合"
 
 
 def _run(cmd: list[str], cwd: Path | None = None) -> subprocess.CompletedProcess:
@@ -86,7 +103,9 @@ def _worktree_for(branch: str) -> Path | None:
         if line.startswith("worktree "):
             cur_path, cur_branch = line.split(" ", 1)[1], None
         elif line.startswith("branch "):
-            cur_branch = line.split(" ", 1)[1].rsplit("/", 1)[-1]
+            # 评审 P1-1:按整段 refs/heads/ 前缀剥;rsplit 截短会让
+            # fix/xxx 这类带斜杠分支永远匹配不上(本仓分支几乎都带斜杠)
+            cur_branch = line.split(" ", 1)[1].removeprefix("refs/heads/")
         elif line == "" and cur_path is not None:
             if cur_branch == branch:
                 found = Path(cur_path)
@@ -95,54 +114,115 @@ def _worktree_for(branch: str) -> Path | None:
     return found
 
 
+def _main_checkout() -> Path:
+    """主检出路径(P2-6):从工作树里跑本脚本时 REPO 是工作树,「主检出
+    pull」会落错地方。git rev-parse --git-common-dir 从任何工作树都指向
+    主仓的 .git,其父目录即主检出;在主检出里跑则回自身。"""
+    r = _run(["git", "rev-parse", "--git-common-dir"], cwd=REPO)
+    if r.returncode == 0 and r.stdout.strip():
+        p = Path(r.stdout.strip())
+        if not p.is_absolute():
+            p = REPO / p
+        return p.parent.resolve()
+    return REPO
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="合并 PR 的唯一受支持路径(#1337)")
     ap.add_argument("pr", type=int, help="PR 号")
     ap.add_argument("--dry-run", action="store_true", help="只打印判定与计划,不动任何东西")
     args = ap.parse_args()
 
+    main_checkout = _main_checkout()
     r = _run(["gh", "pr", "view", str(args.pr), "--json",
-              "number,title,mergeable,mergeStateStatus,statusCheckRollup,headRefName,baseRefName,state"])
+              "number,title,mergeable,mergeStateStatus,statusCheckRollup,headRefName,baseRefName,state"],
+             cwd=main_checkout)  # P2-6:gh 调用显式 cwd
     if r.returncode != 0:
         print(f"gh pr view {args.pr} 失败:{(r.stderr or '').strip()[:300]}")
         return 1
     pr = json.loads(r.stdout)
-    ok, reason = decide(pr)
+    cat, reason = decide(pr)
     branch = pr.get("headRefName", "")
     print(f"PR #{pr.get('number')} {pr.get('title', '')!r} branch={branch}")
     print(f"[判定] {reason}")
 
     if args.dry_run:
-        if ok:
-            print("[计划] 删工作树(如有)→ 删本地分支(如有)→ gh pr merge --squash --delete-branch → 主检出 git pull --ff-only → 结构闸")
+        if cat == CAT_OK:
+            print("[计划] gh pr merge --squash --delete-branch → 删工作树(如有)→ 删本地分支(如有)"
+                  " → 主检出 git pull --ff-only → 结构闸")
             return 0
+        if cat == CAT_CONFLICT:
+            # P1-5:dry-run 打印将要走的冲突计划
+            wt = _worktree_for(branch)
+            short = branch.split("/")[-1]
+            if wt is None:
+                print("[冲突计划] 无工作树——本地有分支则"
+                      f" git worktree add .worktrees/{short} {branch};"
+                      f"没有则 git fetch origin {branch} 后"
+                      f" git worktree add .worktrees/{short} -b {branch} origin/{branch}")
+                wt_hint = f".worktrees/{short}"
+            else:
+                wt_hint = str(wt)
+            print(f"[冲突计划] 在 {wt_hint} 里:git fetch origin master → git merge origin/master"
+                  f" → 冲突清单用 git diff --name-only --diff-filter=U →"
+                  f" 只有 CHANGELOG 冲突时 python3 scripts/resolve_changelog_conflict.py {CHANGELOG}"
+                  f"(结构闸内含)→ git add/commit/push → 退 5 等 CI")
+            print("[计划] 不执行(dry-run)")
+            return 2
         print("[计划] 不执行(dry-run)")
         return 2
 
-    if not ok:
-        if reason.startswith("需解冲突"):
-            return _conflict_flow(pr, branch)
-        print("下一步建议:等 CI 或修检查后重跑;不要绕过判定直接 gh pr merge。")
+    if cat == CAT_CONFLICT:
+        return _conflict_flow(pr, branch, main_checkout)
+    if cat == CAT_MERGED:
+        return _merged_pull(main_checkout)
+    if cat != CAT_OK:
+        print("下一步建议:按上面原因处理;UNKNOWN 几秒后重跑,BEHIND 把 origin/master 并进分支。"
+              "不要绕过判定直接 gh pr merge。")
         return 2
 
-    return _merge_flow(args.pr, branch)
+    return _merge_flow(args.pr, branch, main_checkout)
 
 
-def _conflict_flow(pr: dict, branch: str) -> int:
-    """CONFLICTING / DIRTY:在该分支工作树里并 master、解 CHANGELOG、推回等 CI。"""
+def _merged_pull(main_checkout: Path) -> int:
+    """PR 已合并的复查出口:主检出 ff 拉取 + 结构闸。"""
+    if not _step("git pull --ff-only origin master(主检出)", _run(["git", "pull", "--ff-only", "origin", "master"], cwd=main_checkout)):
+        print("下一步建议:主检出 pull 失败(本地领先或脏),人工处理后手动 git pull --ff-only。")
+        return 1
+    if not _step("check_changelog_structure(主检出)", _run(
+            ["python3", str(REPO / "scripts" / "check_changelog_structure.py"), CHANGELOG], cwd=main_checkout)):
+        print("下一步建议:合并后 CHANGELOG 结构闸红,跑 scripts/install-git-hooks.sh post-merge 的自动解流程或人工修。")
+        return 1
+    print("PR 已合并,主检出已更新。")
+    return 0
+
+
+def _conflict_flow(pr: dict, branch: str, main_checkout: Path) -> int:
+    """CONFLICTING / DIRTY / BEHIND:在该分支工作树里并 master、解 CHANGELOG、推回等 CI。
+    出口退 5(P1-5:与「已合并」区分,等 CI 后重跑本脚本走可合路径)。"""
     wt = _worktree_for(branch)
     if wt is None:
-        print(f"下一步建议:先建工作树——git worktree add .worktrees/{branch.split('/')[-1]} -b {branch} origin/master,然后重跑本脚本。")
+        # P2-1:建议命令分「本地有分支 / 没有」两种,原写法从 master 新建
+        # 分支会丢掉 PR 的提交
+        short = branch.split("/")[-1]
+        local = _run(["git", "rev-parse", "--verify", f"refs/heads/{branch}"], cwd=main_checkout)
+        if local.returncode == 0:
+            print(f"下一步建议:本地已有该分支——git worktree add .worktrees/{short} {branch},然后重跑本脚本。")
+        else:
+            print(f"下一步建议:git fetch origin {branch} && "
+                  f"git worktree add .worktrees/{short} -b {branch} origin/{branch},然后重跑本脚本。")
         return 3
     if not _step(f"git fetch origin master({wt})", _run(["git", "fetch", "origin", "master"], cwd=wt)):
         print("下一步建议:网络问题,重跑本脚本。")
         return 1
     r = _run(["git", "merge", "origin/master"], cwd=wt)
     if r.returncode != 0:
-        conflicts = [l.split(":", 1)[-1].strip() for l in (r.stdout or "").splitlines()
-                     if l.startswith("CONFLICT")]
+        # P2-2:冲突清单用 git diff --name-only --diff-filter=U,
+        # 不再解析 merge stdout(modify/delete 行截出来不是纯路径)
+        u = _run(["git", "diff", "--name-only", "--diff-filter=U"], cwd=wt)
+        conflicts = [l.strip() for l in (u.stdout or "").splitlines() if l.strip()]
         if not conflicts:
-            print(f"git merge 失败且无冲突清单:{(r.stderr or r.stdout or '').strip()[:300]}")
+            print(f"git merge 失败且无冲突清单:{((r.stderr or '') + (r.stdout or '')).strip()[:300]}")
             return 1
         non_changelog = [f for f in conflicts if f != CHANGELOG]
         if non_changelog:
@@ -151,13 +231,18 @@ def _conflict_flow(pr: dict, branch: str) -> int:
             print("冲突文件:" + ", ".join(conflicts))
             print("下一步建议:人工解冲突后重跑本脚本。")
             return 4
-        if not _step(f"resolve_changelog_keep_both({wt})", _run(
-                ["python3", str(Path(__file__).resolve().parent / "resolve_changelog_keep_both.py")], cwd=wt)):
-            print("下一步建议:解冲突脚本失败,人工看该工作树里的 CHANGELOG。")
-            return 1
-        chk = _run(["python3", str(Path(__file__).resolve().parent / "check_changelog_structure.py"), CHANGELOG], cwd=wt)
-        if not _step("check_changelog_structure", chk):
-            print("下一步建议:结构闸红,人工改 CHANGELOG 后 git add + commit + push,再重跑本脚本。")
+        # P1-4:复用已入库的 resolver(带结构闸,退出码 0/1/2/3),
+        # 删掉了重复且更弱的 resolve_changelog_keep_both.py
+        res = _run(["python3", str(REPO / "scripts" / "resolve_changelog_conflict.py"), CHANGELOG], cwd=wt)
+        if not _step(f"resolve_changelog_conflict({wt})", res):
+            if res.returncode == 1:
+                print("CHANGELOG 没有冲突块(可能已被解过)——人工核对后 git add + commit + push。")
+            elif res.returncode == 2:
+                print("遇到不认识的冲突风格(diff3 残留?)——人工看该工作树里的 CHANGELOG。")
+            elif res.returncode == 3:
+                print("冲突已解但结构闸红——人工改 CHANGELOG 后 git add + commit + push。")
+            else:
+                print("解冲突失败,人工看该工作树里的 CHANGELOG。")
             return 1
         if not (_step("git add", _run(["git", "add", CHANGELOG], cwd=wt))
                 and _step("git commit --no-edit", _run(["git", "commit", "--no-edit"], cwd=wt))
@@ -165,28 +250,27 @@ def _conflict_flow(pr: dict, branch: str) -> int:
             print("下一步建议:提交/推送失败,人工进该工作树处理后重跑本脚本。")
             return 1
     else:
-        # 并 master 干净合上:也要推回去等 CI(与解冲突腿同一出口)
+        # 并 master 干净合上(BEHIND 走到这):也要推回去等 CI
         if not _step("git push", _run(["git", "push"], cwd=wt)):
             print("下一步建议:推送失败,人工处理后重跑本脚本。")
             return 1
-    print("冲突已解,等 CI 后重跑本脚本(它会走可合路径完成合并)。")
-    return 0
+    print("冲突已解并推送,等 CI 后重跑本脚本(它会走可合路径完成合并)。")
+    return 5
 
 
-def _merge_flow(pr_number: int, branch: str) -> int:
-    """可合路径:删工作树 → 删本地分支 → squash merge(退码 1 复查 state)→ pull → 结构闸。"""
-    wt = _worktree_for(branch)
-    if wt is not None:
-        # 工作树占着分支时 gh pr merge --delete-branch 退码 1(其实已合)×3 的教训
-        if not _step(f"git worktree remove --force({wt})", _run(["git", "worktree", "remove", "--force", str(wt)])):
-            print("下一步建议:工作树删不掉(可能有未提交改动),人工 `git worktree remove --force <路径>` 后重跑。")
-            return 1
-    _run(["git", "branch", "-D", branch])  # 本地分支没有就算了,不算失败
-    print(f"[步骤] git branch -D {branch}(存在则删,不存在跳过)")
-    r = _run(["gh", "pr", "merge", str(pr_number), "--squash", "--delete-branch"])
+def _merge_flow(pr_number: int, branch: str, main_checkout: Path) -> int:
+    """可合路径(P1-3:不可逆操作后置)——先 gh pr merge 确认成功
+    (退码 1 复查 state),再删工作树 / 本地分支,最后 pull + 结构闸。"""
+    # P2-6:合并前校验主检出在 master
+    head = _run(["git", "rev-parse", "--abbrev-ref", "HEAD"], cwd=main_checkout)
+    if head.returncode != 0 or head.stdout.strip() != "master":
+        print(f"主检出不在 master({(head.stdout or head.stderr).strip() or '未知'}),"
+              "拒绝对非 master 的主检出做合并收尾。")
+        return 1
+    r = _run(["gh", "pr", "merge", str(pr_number), "--squash", "--delete-branch"], cwd=main_checkout)
     if r.returncode != 0:
         # 12-17/12-18 三次退码 1 其实已合的教训:复查 state
-        v = _run(["gh", "pr", "view", str(pr_number), "--json", "state"])
+        v = _run(["gh", "pr", "view", str(pr_number), "--json", "state"], cwd=main_checkout)
         if v.returncode == 0 and json.loads(v.stdout).get("state") == "MERGED":
             print("[步骤] gh pr merge / OK(退码非零但 state=MERGED,视为成功)")
         else:
@@ -195,15 +279,29 @@ def _merge_flow(pr_number: int, branch: str) -> int:
             return 1
     else:
         print("[步骤] gh pr merge --squash --delete-branch / OK")
-    if not _step("git pull --ff-only origin master(主检出)", _run(["git", "pull", "--ff-only", "origin", "master"], cwd=REPO)):
-        print("下一步建议:主检出 pull 失败(本地领先或脏),人工处理后手动 git pull --ff-only。")
-        return 1
-    if not _step("check_changelog_structure(主检出)", _run(
-            ["python3", str(Path(__file__).resolve().parent / "check_changelog_structure.py"), CHANGELOG], cwd=REPO)):
-        print("下一步建议:合并后 CHANGELOG 结构闸红,跑 scripts/install-git-hooks.sh post-merge 的自动解流程或人工修。")
-        return 1
-    print(f"PR #{pr_number} 合并完成。")
-    return 0
+
+    # 合并确认成功之后才动清理;脏工作树拒删,不缺省 --force(P1-3)
+    wt = _worktree_for(branch)
+    if wt is not None:
+        st = _run(["git", "status", "--porcelain"], cwd=wt)
+        if st.returncode != 0:
+            print(f"git status(工作树 {wt})失败:{(st.stderr or '').strip()[:200]}")
+            return 1
+        if st.stdout.strip():
+            print(f"工作树 {wt} 有未提交改动,拒删(退码 6)。文件:")
+            for line in st.stdout.splitlines():
+                print(f"       {line}")
+            print("下一步建议:人工进该工作树处理(commit / stash / 删掉不要的),再重跑本脚本或手动 git worktree remove。")
+            return 6
+        if not _step(f"git worktree remove({wt})", _run(["git", "worktree", "remove", str(wt)])):
+            print(f"下一步建议:工作树 {wt} 删不掉,人工 `git worktree remove <路径>` 后重跑。")
+            return 1
+    b = _run(["git", "branch", "-D", branch], cwd=main_checkout)
+    if b.returncode == 0:
+        print(f"[步骤] git branch -D {branch} / OK")
+    else:
+        print(f"[步骤] git branch -D {branch} / 跳过(本地分支不存在或删失败:{(b.stderr or '').strip()[:120]})")
+    return _merged_pull(main_checkout)
 
 
 if __name__ == "__main__":

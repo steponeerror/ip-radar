@@ -4,6 +4,7 @@
   "mergeStateStatus": "UNKNOWN",
   "mergeable": "UNKNOWN",
   "number": 1324,
+  "state": "MERGED",
   "statusCheckRollup": [
     {
       "__typename": "CheckRun",

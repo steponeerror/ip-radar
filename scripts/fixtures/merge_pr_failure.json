@@ -1,9 +1,11 @@
 {
+  "_fixture_note": "出处:scripts/fixtures/merge_pr_1324_skipped_ok.json(#1324,2026-12-18 真实抓取)改四处:第 9 项 conclusion 由 SKIPPED 改为 FAILURE、name 加标注,加本 note 字段,补 state=OPEN(真实抓取未取该字段);其余字段逐字一致(工作日志 2026-12-18 记录口径)。",
   "baseRefName": "master",
   "headRefName": "fix/1318-otx-preflight",
   "mergeStateStatus": "UNKNOWN",
   "mergeable": "UNKNOWN",
   "number": 1324,
+  "state": "OPEN",
   "statusCheckRollup": [
     {
       "__typename": "CheckRun",
@@ -126,6 +128,5 @@
       "workflowName": "CI"
     }
   ],
-  "title": "fix(#1318): OTX 真发前清单九条整改",
-  "_fixture_note": "出处:scripts/fixtures/merge_pr_1324_skipped_ok.json(#1324,2026-12-18 真实抓取)只改一处——首项 conclusion 由 SKIPPED 改为 FAILURE,name 加标注;其余字段逐字一致。"
+  "title": "fix(#1318): OTX 真发前清单九条整改"
 }
