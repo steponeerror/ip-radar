@@ -46,6 +46,18 @@ def test_t1_read_side_does_not_clamp():
     assert effective_reliability("__t1_absent__", payload_r=1.0) == 1.0
 
 
+# ── per_row 开关(#1349,裁决 Q15)──
+
+def test_per_row_switch_payload_r_wins_over_table():
+    # 开关真:payload_r 0.50 直接返回,表 0.85 / attr 0.85 都不参与——
+    # threatfox AI 行按行可靠度的单一入口;开关关(缺省)时表优先不变
+    # (上面四条 T1 用例即关态回归)。
+    SOURCE_RELIABILITY["__t1_src__"] = 0.85
+    assert effective_reliability("__t1_src__", payload_r=0.50, attr_r=0.85,
+                                 per_row=True) == 0.50
+    assert effective_reliability("__t1_src__", payload_r=0.50, attr_r=0.85) == 0.85
+
+
 # ── T2 对象身份不变式(规格 §2.1;填装侧原位不动)──
 
 def test_t2_apply_calibrated_keeps_object_identity(tmp_path):
