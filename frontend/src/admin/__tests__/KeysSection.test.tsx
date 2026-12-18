@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { screen, fireEvent, waitFor, within } from "@testing-library/react";
 import KeysSection from "../KeysSection";
 import { renderWithI18n } from "../../test/i18nTestUtils";
+import { translate } from "../../i18n/translate";
 
 // 契约 = Task 5 FROZEN:POST 201 {key, meta}(snake_case,完整 key 仅此一次);
 // GET → [meta...] desc;PATCH {disabled:true} → 200 meta;DELETE → 204。
@@ -20,8 +21,11 @@ const META = (over: Partial<Record<string, unknown>> = {}) => ({
   ...over,
 });
 
-// 源目录(/api/sources)最小形状 —— 选择器只用 name + category。
-const SRC = (name: string, category: string) => ({ name, category });
+// 源目录(/api/sources)最小形状 —— 选择器只用 name + category;
+// #1372 补类型分组要读的字段(health.ip_rows / key_types),缺省 = 有 IP 行、
+// 无类型声明 → 只进 IP 组(与旧版单组行为一致)。
+const SRC = (name: string, category: string, over: { key_types?: string[]; health?: { ip_rows?: boolean } } = {}) =>
+  ({ name, category, health: { ip_rows: true }, ...over });
 
 describe("KeysSection", () => {
   it("lists keys, creates one, and shows the full key exactly once", async () => {
@@ -421,5 +425,98 @@ describe("KeysSection", () => {
     renderWithI18n(<KeysSection onUnauthorized={onUnauthorized} />);
     await waitFor(() => expect(screen.getByText("key store unavailable")).toBeInTheDocument());
     expect(onUnauthorized).not.toHaveBeenCalled();
+  });
+});
+
+// ── #1372:源选择器按查询类型分组(组序 D1 / 成员规则 D2 / 跨组同步 D3 /
+// Q3=B 裁决不加组级按钮)。夹具:iponly = 纯 IP 源;adware_list = 域名+URL
+// 行(也有 IP 行);phishsuite = URL+文件哈希行(无 IP 行 → 不进 IP 组)。──
+describe("KeysSection source picker type groups (#1372)", () => {
+  const CATALOG = [
+    SRC("iponly", "geo_asn"),
+    SRC("adware_list", "threat", { key_types: ["domain", "url"] }),
+    SRC("phishsuite", "threat", { key_types: ["url", "hash"], health: { ip_rows: false } }),
+  ];
+
+  const openPicker = async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Create key" }));
+    fireEvent.click(screen.getByLabelText("All sources")); // 关掉 → 多选显现 + 目录懒加载
+    await waitFor(() => expect(screen.getByLabelText("iponly")).toBeInTheDocument());
+  };
+
+  const cb = (group: string, name: string) =>
+    within(document.querySelector(`[data-picker-group="${group}"]`)!).getByLabelText(name) as HTMLInputElement;
+
+  it("groups by IP/Domain/URL/File hash with the access note on top (finalized ⑥, D1/B1)", async () => {
+    mockFetch
+      .mockResolvedValueOnce({ ok: true, json: async () => [] })
+      .mockResolvedValueOnce({ ok: true, json: async () => CATALOG });
+    renderWithI18n(<KeysSection />);
+    await waitFor(() => expect(screen.getByText("No API keys yet")).toBeInTheDocument());
+    await openPicker();
+    // 说明行(定稿⑥)
+    expect(screen.getByText("Access is per source: picking a source lets this key query every type it provides.")).toBeInTheDocument();
+    // 成员(D2):IP 组 = iponly + adware_list;域名组 = adware_list;
+    // URL 组 = adware_list + phishsuite;文件哈希组 = phishsuite
+    expect(cb("ip", "iponly")).toBeInTheDocument();
+    expect(cb("ip", "adware_list")).toBeInTheDocument();
+    expect(within(document.querySelector('[data-picker-group="ip"]')!).queryByLabelText("phishsuite")).toBeNull();
+    expect(cb("domain", "adware_list")).toBeInTheDocument();
+    expect(cb("url", "adware_list")).toBeInTheDocument();
+    expect(cb("url", "phishsuite")).toBeInTheDocument();
+    expect(cb("hash", "phishsuite")).toBeInTheDocument();
+  });
+
+  it("a source with IP + domain rows appears in both groups; checking one syncs the other (D3)", async () => {
+    mockFetch
+      .mockResolvedValueOnce({ ok: true, json: async () => [] })
+      .mockResolvedValueOnce({ ok: true, json: async () => CATALOG });
+    renderWithI18n(<KeysSection />);
+    await waitFor(() => expect(screen.getByText("No API keys yet")).toBeInTheDocument());
+    await openPicker();
+    fireEvent.click(cb("ip", "adware_list")); // IP 组勾选
+    expect(cb("ip", "adware_list").checked).toBe(true);
+    expect(cb("domain", "adware_list").checked).toBe(true); // 域名组同步
+    expect(cb("url", "adware_list").checked).toBe(true);    // URL 组同步
+    fireEvent.click(cb("domain", "adware_list"));           // 域名组取消
+    expect(cb("ip", "adware_list").checked).toBe(false);    // 同步回去
+  });
+
+  it("Select all / invert act on the whole catalog across groups; no group-level buttons (Q3=B)", async () => {
+    mockFetch
+      .mockResolvedValueOnce({ ok: true, json: async () => [] })
+      .mockResolvedValueOnce({ ok: true, json: async () => CATALOG });
+    renderWithI18n(<KeysSection />);
+    await waitFor(() => expect(screen.getByText("No API keys yet")).toBeInTheDocument());
+    await openPicker();
+    fireEvent.click(screen.getByRole("button", { name: "Select all" }));
+    // 全目录物化:每个源都勾上(它 appearing 的每组都同步)
+    expect(cb("ip", "iponly").checked).toBe(true);
+    expect(cb("domain", "adware_list").checked).toBe(true);
+    expect(cb("url", "phishsuite").checked).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Invert selection" }));
+    expect(cb("ip", "iponly").checked).toBe(false);
+    expect(cb("hash", "phishsuite").checked).toBe(false);
+    // 无组级按钮:组容器内只有 checkbox(Q3=B 裁决)
+    expect(document.querySelectorAll("[data-picker-group] button")).toHaveLength(0);
+  });
+
+  it("empty type groups are not rendered (catalog with only IP sources)", async () => {
+    mockFetch
+      .mockResolvedValueOnce({ ok: true, json: async () => [] })
+      .mockResolvedValueOnce({ ok: true, json: async () => [SRC("iponly", "geo_asn")] });
+    renderWithI18n(<KeysSection />);
+    await waitFor(() => expect(screen.getByText("No API keys yet")).toBeInTheDocument());
+    fireEvent.click(screen.getByRole("button", { name: "Create key" }));
+    fireEvent.click(screen.getByLabelText("All sources"));
+    await waitFor(() => expect(screen.getByLabelText("iponly")).toBeInTheDocument());
+    expect(document.querySelector('[data-picker-group="ip"]')).toBeInTheDocument();
+    expect(document.querySelector('[data-picker-group="domain"]')).toBeNull();
+    expect(document.querySelector('[data-picker-group="url"]')).toBeNull();
+    expect(document.querySelector('[data-picker-group="hash"]')).toBeNull();
+  });
+
+  it("zh-CN verbatim for the picker access note (finalized ⑥)", () => {
+    expect(translate("zh-CN", "sources.picker.accessNote")).toBe("按源授权：勾中一个源，这把 key 就能查它的所有类型。");
   });
 });
