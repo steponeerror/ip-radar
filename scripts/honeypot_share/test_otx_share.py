@@ -371,7 +371,9 @@ def test_429_retried_then_success(tmp_path):
 
 def test_expiry_deletion(tmp_path):
     agg, ev = seed_fixture(tmp_path, mid_ips=("45.147.10.9",))
-    now_old = datetime(2026, 11, 15, tzinfo=timezone.utc)  # 32 天前
+    # #1381(评审 P2-4):过期判定的基准时钟是 run_round 显式传的 NOW,
+    # 台账条目注释以 NOW 为基准;旧变量 now_old 从未传进 run_round,
+    # 是死变量且注释误导,直接删(#1381 任务书二选一里选删)。
     ledger = tmp_path / "sent-ledger.jsonl"
     fp = lambda ip: ts.content_fingerprint({"ioc": ip, "platform": "otx"})
     with ledger.open("w", encoding="utf-8") as f:
@@ -579,8 +581,7 @@ def test_empty_ledger_no_marker_zero_network(tmp_path):
 # ── CLI 与误发处置 ───────────────────────────────────────────
 
 def test_cli_dry_run_and_delete_pulse_guard(tmp_path, capsys, monkeypatch):
-    from datetime import datetime as _dt
-    today = _dt.now().strftime("%Y-%m-%d")
+    today = DAY  # 时钟由 autouse fixture 钉在 NOW(#1381),「今天」= DAY
     agg, ev = seed_fixture(tmp_path, mid_ips=("45.147.10.9",))
     (tmp_path / "cdn.csv").write_text("198.51.100.0/24,TestCDN\n",
                                       encoding="utf-8")
@@ -832,8 +833,7 @@ def test_key_never_leaks(tmp_path, capsys, monkeypatch):
     # #1318 第 7 条(二审小尾巴 4):自己 print 自己再扫是形式上的,改成
     # 真调 ox.main(dry-run,假 key)后扫 capsys 的 stdout 与 stderr,
     # 以及轮记录与台账文件内容里都没有 key
-    from datetime import datetime as _dt
-    today = _dt.now().strftime("%Y-%m-%d")
+    today = DAY  # 时钟由 autouse fixture 钉在 NOW(#1381),「今天」= DAY
     agg, ev = seed_fixture(tmp_path, mid_ips=("45.147.10.9",))
     write_aggregate(agg, [
         f"45.147.10.9,{today}T01:00:00Z,{today}T02:00:00Z,http,7"],
@@ -1135,21 +1135,40 @@ def test_health_warns_on_abnormal_last_round(tmp_path, monkeypatch):
             assert outcome in text
 
 
-def test_health_main_nonzero_on_unknown_last_round(tmp_path, monkeypatch,
-                                                   capsys):
-    monkeypatch.setenv("OTX_API_KEY", KEY)
-
-    # 夹具轮记录的 ts 是固定的 NOW;--health 路径的缺省时钟是真实时间
-    # (health_check 在 now is None 时取 datetime.now),判「上一轮超 30h」。
-    # 不冻时钟的话,NOW 之后满 30 小时本用例必红(2026-12-18 CI 时间
-    # 炸弹:test_health_main_nonzero_on_unknown_last_round 在 11:15Z 红)。
-    # 把模块时钟也钉在 NOW,只测 outcome=unknown 这一条。
+@pytest.fixture(autouse=True)
+def _freeze_ox_clock(monkeypatch):
+    # #1381(#1380 评审 P2-3):ox.main --health 等入口的缺省时钟是真实
+    # 时间(health_check 在 now is None 时取 datetime.now),夹具的 NOW
+    # 固定在 2026-12-17,真实时间越过 NOW+30h 后整类入口用例会集体变红
+    # (2026-12-18 实炸一次)。模块级把 ox.datetime 钉在 NOW,一次清掉
+    # 同结构炸弹;显式传 now=NOW 的路径不受影响。
     class _FrozenNow(datetime):
         @classmethod
         def now(cls, tz=None):
             return NOW
 
     monkeypatch.setattr(ox, "datetime", _FrozenNow)
+
+
+def test_health_main_no_stale_warn_on_fresh_round(tmp_path, monkeypatch,
+                                                  capsys):
+    # #1381(证红用例):轮记录钉在 NOW,健康轮不该判「上一轮超 30h」。
+    # autouse fixture 缺位时 --health 读真实时钟(已越过 NOW+30h)必红,
+    # 用来钉住时钟没有被钉住这一类问题。
+    monkeypatch.setenv("OTX_API_KEY", KEY)
+    agg, ev = seed_fixture(tmp_path, mid_ips=("45.147.10.9",))
+    run_round(tmp_path, FakeHttp(), aggregate=agg, events=ev)
+    argv = ["--health", "--state-dir", str(tmp_path),
+            "--php2shell-events", str(ev)]
+    assert ox.main(argv) == 0
+    assert "old (over" not in capsys.readouterr().out
+
+
+def test_health_main_nonzero_on_unknown_last_round(tmp_path, monkeypatch,
+                                                   capsys):
+    # 只测 outcome=unknown 这一条(时钟由 autouse fixture 钉住)
+    monkeypatch.setenv("OTX_API_KEY", KEY)
+
     agg, ev = seed_fixture(tmp_path, mid_ips=("45.147.10.9",))
     run_round(tmp_path, FakeHttp(), aggregate=agg, events=ev)  # dry-run: rc 0
     argv = ["--health", "--state-dir", str(tmp_path),
@@ -1193,8 +1212,7 @@ def test_events_mtime_recorded_and_stale_warns(tmp_path):
 
 def test_events_stale_dryrun_exit_code_nonzero(tmp_path, monkeypatch):
     import os as _os
-    from datetime import datetime as _dt
-    today = _dt.now().strftime("%Y-%m-%d")
+    today = DAY  # 时钟由 autouse fixture 钉在 NOW(#1381),「今天」= DAY
     agg, ev = seed_fixture(tmp_path, mid_ips=("45.147.10.9",))
     write_aggregate(agg, [
         f"45.147.10.9,{today}T01:00:00Z,{today}T02:00:00Z,http,7"],
@@ -1203,7 +1221,7 @@ def test_events_stale_dryrun_exit_code_nonzero(tmp_path, monkeypatch):
         "45.147.10.9": {"services": ["e/CVE-2024-1234"]}}, day=today)
     (tmp_path / "cdn.csv").write_text("198.51.100.0/24,TestCDN\n",
                                       encoding="utf-8")
-    old = _dt.now().timestamp() - 49 * 3600
+    old = NOW.timestamp() - 49 * 3600
     _os.utime(ev, (old, old))
     monkeypatch.delenv("OTX_API_KEY", raising=False)
     rc = ox.main(["--aggregate-dir", str(agg),
@@ -1388,8 +1406,7 @@ def test_key_never_leaks_send_path(tmp_path, monkeypatch):
 # ── P2-6:有坏时间计数时退出码非零 ──────────────────────────
 
 def test_bad_timestamp_exit_code_nonzero(tmp_path, monkeypatch):
-    from datetime import datetime as _dt
-    today = _dt.now().strftime("%Y-%m-%d")
+    today = DAY  # 时钟由 autouse fixture 钉在 NOW(#1381),「今天」= DAY
     agg, ev = seed_fixture(tmp_path, mid_ips=())
     # 唯一候选的两个时间列都坏 → 结果 no_new,退出码也要响(评审 P2-6)
     write_aggregate(agg, [
