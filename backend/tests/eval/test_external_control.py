@@ -11,6 +11,7 @@
 """
 import hashlib
 import json
+import os
 import http.client
 from datetime import datetime, timezone
 from pathlib import Path
@@ -138,6 +139,9 @@ def test_fetch_over_size_cap_raises_valueerror(monkeypatch):
 def test_fetch_failure_falls_back_to_cache(monkeypatch, tmp_path):
     cp = tmp_path / "control.txt"
     cp.write_bytes(b"203.0.113.9\n")
+    # 钉旧 mtime(#1357 评审 P2-A):write_bytes 后 mtime 与 now 同秒,
+    # 分不清 fetched_at 读的是文件时间还是当下;钉到 2020-09-13T12:26:40Z。
+    os.utime(cp, (1_600_000_000, 1_600_000_000))
     monkeypatch.setattr(ext, "cache_path", lambda: cp)
 
     def boom(url):
@@ -150,8 +154,7 @@ def test_fetch_failure_falls_back_to_cache(monkeypatch, tmp_path):
     assert "缓存" in meta["note"]
     # 评审 P1-1(#1357):回落时取回时间用缓存文件 mtime,不冒充刚取回
     assert meta["source"] == "cache"
-    assert meta["fetched_at"] == datetime.fromtimestamp(
-        cp.stat().st_mtime, timezone.utc).isoformat(timespec="seconds")
+    assert meta["fetched_at"] == "2020-09-13T12:26:40+00:00"
     assert meta["sha256"] == hashlib.sha256(b"203.0.113.9\n").hexdigest()
 
 
@@ -286,7 +289,10 @@ def test_cli_exclusive_cache_fallback_visible_in_text_and_json(
     assert res1["external_control"]["source"] == "download"
     cache_file = feed.parent / "ext" / "control.txt"   # fixture 里钉的缓存路径
     assert cache_file.is_file()
-    cache_file.touch()   # 推迟 mtime,与当下拉开,证明回落时读的是文件时间
+    # 钉旧 mtime(#1357 评审 P2-A):touch() 把 mtime 设成现在,与 now 同秒时
+    # 分不清「读的是文件时间」还是「读的是当下」;钉到 2020-09-13T12:26:40Z
+    # 才能证明回落时确实读的是文件 mtime。
+    os.utime(cache_file, (1_600_000_000, 1_600_000_000))
 
     monkeypatch.setattr(ext, "download_bytes", boom)
     main(["--exclusive", str(feed)])                # 第二遍走人读输出
@@ -294,9 +300,7 @@ def test_cli_exclusive_cache_fallback_visible_in_text_and_json(
     ec_source_line = [ln for ln in out.splitlines() if "来源 cache" in ln]
     assert ec_source_line, out                      # JSON 之外人读输出也露回落事实
     assert "改用本地缓存" in out                    # 人读输出也露备注
-    mtime_iso = datetime.fromtimestamp(
-        cache_file.stat().st_mtime, timezone.utc).isoformat(timespec="seconds")
-    assert mtime_iso in out                         # 取回时间 = 缓存文件 mtime
+    assert "2020-09-13T12:26:40+00:00" in out       # 取回时间 = 缓存文件 mtime
 
 
 def test_cli_exclusive_switched_off_says_disabled(monkeypatch, _exclusive_plane,
