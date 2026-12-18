@@ -163,9 +163,10 @@ def test_decide_status_context() -> None:
 
 
 def _check_run(name: str, status: str = "COMPLETED", conclusion: str | None = "SUCCESS",
-               started_at: str | None = None) -> dict:
+               started_at: str | None = None, workflow_name: str = "CI") -> dict:
     run = {"__typename": "CheckRun", "name": name, "status": status,
-           "conclusion": conclusion, "workflowName": "CI", "detailsUrl": ""}
+           "conclusion": conclusion, "workflowName": workflow_name,
+           "detailsUrl": ""}
     if started_at is not None:
         run["startedAt"] = started_at
     return run
@@ -225,6 +226,88 @@ def test_decide_group_latest_in_progress_wins() -> None:
     cat, reason = merge_pr.decide(pr)
     assert cat == "fail", reason
     assert "未完成" in reason, reason
+
+
+def test_decide_in_progress_without_startedat_wins() -> None:
+    """(二审 P2-1)在跑/排队的条目可能没有 startedAt:组里有任一条
+    status != COMPLETED 就拿它当代表,不看 startedAt。旧实现按
+    startedAt 排序、缺的当最旧,会拿旧绿灯放行,必红。"""
+    pr = _cancel_dedup_pr([
+        _check_run("CI / gate", started_at="2026-12-18T01:00:00Z"),
+        _check_run("CI / gate", status="IN_PROGRESS", conclusion=None),
+    ])
+    cat, reason = merge_pr.decide(pr)
+    assert cat == "fail", reason
+    assert "未完成" in reason, reason
+
+
+def test_decide_same_name_different_workflow_not_merged() -> None:
+    """(二审 P2-2)分组键 = (workflowName, name):不同工作流的同名检查
+    是两组,一红一绿 → 未过。旧实现只按 name 分组、把两条混成一组取
+    最新(绿),会判可合,必红。"""
+    pr = _cancel_dedup_pr([
+        _check_run("gate", started_at="2026-12-18T01:00:00Z",
+                   conclusion="FAILURE", workflow_name="Lint"),
+        _check_run("gate", started_at="2026-12-18T02:00:00Z",
+                   workflow_name="CI"),
+    ])
+    cat, reason = merge_pr.decide(pr)
+    assert cat == "fail", reason
+    assert "检查未过" in reason and "gate" in reason, reason
+
+
+def test_latest_runs_failure_without_startedat_representative() -> None:
+    """(二审 P2-3)直接测 _latest_runs:[FAILURE 带 startedAt, SUCCESS 不带]
+    代表是 FAILURE——startedAt 缺失当最旧,但结论仍以带时间的 FAILURE 为准。"""
+    runs = merge_pr._latest_runs([
+        _check_run("CI / gate", conclusion="FAILURE",
+                   started_at="2026-12-18T02:00:00Z"),
+        _check_run("CI / gate"),
+    ])
+    assert len(runs) == 1, runs
+    assert runs[0]["conclusion"] == "FAILURE", runs
+
+
+def test_latest_runs_equal_startedat_later_wins() -> None:
+    """(二审 P2-3)两条 startedAt 相同:稳定排序保持原顺序,代表是后一条。"""
+    runs = merge_pr._latest_runs([
+        _check_run("CI / gate", conclusion="SUCCESS",
+                   started_at="2026-12-18T01:00:00Z"),
+        _check_run("CI / gate", conclusion="FAILURE",
+                   started_at="2026-12-18T01:00:00Z"),
+    ])
+    assert len(runs) == 1, runs
+    assert runs[0]["conclusion"] == "FAILURE", runs
+
+
+def test_latest_runs_status_context_passthrough_with_same_name_checkrun() -> None:
+    """(二审 P2-3)StatusContext 与重名 CheckRun 混在一个 rollup:
+    StatusContext 不参与分组、原样透传,CheckRun 组压成一个代表。"""
+    ctx = {"__typename": "StatusContext", "context": "deploy",
+           "state": "SUCCESS", "targetUrl": ""}
+    runs = merge_pr._latest_runs([
+        ctx,
+        _check_run("CI / gate", conclusion="CANCELLED",
+                   started_at="2026-12-18T01:00:00Z"),
+        _check_run("CI / gate", started_at="2026-12-18T02:00:00Z"),
+    ])
+    assert ctx in runs, runs
+    check_runs = [r for r in runs if r is not ctx]
+    assert len(check_runs) == 1 and check_runs[0]["name"] == "CI / gate", runs
+    assert check_runs[0]["conclusion"] == "SUCCESS", runs
+
+
+def test_decide_latest_cancelled_older_success_ok() -> None:
+    """(二审 P3-3)规格钉子:最新一条 CANCELLED、旧的一条 SUCCESS → 可合。
+    这是有意行为:改 base 重跑后旧 run 可能还在跑,可合性闸(mergeable /
+    mergeStateStatus)先拒掉未就绪的分支,这里不再重复挡。"""
+    pr = _cancel_dedup_pr([
+        _check_run("CI / gate", started_at="2026-12-18T01:00:00Z"),
+        _check_run("CI / gate", started_at="2026-12-18T02:00:00Z",
+                   conclusion="CANCELLED"),
+    ])
+    cat, reason = merge_pr.decide(pr)
+    assert cat == "ok", reason
 
 
 def test_decide_duplicate_success_still_ok() -> None:
