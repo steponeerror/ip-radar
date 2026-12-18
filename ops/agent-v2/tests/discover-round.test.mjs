@@ -631,7 +631,7 @@ test("#415 中止出口:相位头崩溃的任务被 abortTask → outcome aborte
     assert.ok(kill === null || kill === 137, `SIGKILL 期望进程被杀(#579 锁代理:flock 对信号死子进程 exit 128+9=137;实得 ${kill})`);
     assert.equal(mirrorOf(tree).status, "running", "前提:崩溃后镜像停在 running(进度镜像)");
     // 第二段:同库开 harness,对在飞任务下中止标记 → abort 相位(真框架路径,零 mock);
-    // #1370/#1386:tee stderr,钉「中止于 shortlist」退出行(修前中止路径零退出行;#1386 前缀对齐自身相位行 [discover:<轮号>])
+    // #1370/#1386:tee stderr,钉「中止于 shortlist」退出行(修前中止路径零退出行;#1386 前缀同 #445 写败注记的 [discover:<轮号>])
     const abortLines = [];
     const realErrWrite = process.stderr.write;
     process.stderr.write = (chunk, ...rest) => { abortLines.push(String(chunk)); return realErrWrite.call(process.stderr, chunk, ...rest); };
