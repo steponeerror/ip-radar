@@ -612,7 +612,7 @@ async function SAME_START_AUDIT(def, ctx) {
     return { skipped: "same_start_audit_disabled(IP_RADAR_SAME_START_AUDIT 未设,缺省关,双工件 skip 留痕;同起点盘点在开发机月轮腿按月跑,#1333)", skipGate: true };
   }
   // 阈值旋钮(修批评审建议 7):OPS_SAME_START_MAX_RAW_BYTES,缺省 1 GiB 与 Python --max-raw-bytes
-  // 缺省同值(保持现状;生产开乙前调小是主人的决定,如 64 MiB 跳过 ipinfo_lite——非碰撞源)。
+  // 缺省同值(保持现状;临时排查前调小可按需自定,如 64 MiB 跳过 ipinfo_lite——非碰撞源)。
   const maxRawBytes = Number(auditEnv.OPS_SAME_START_MAX_RAW_BYTES ?? process.env.OPS_SAME_START_MAX_RAW_BYTES ?? 1 << 30);
   const auditT0 = Date.now();
   const r = await sameStartAuditCli({ maxRawBytes }); // rc 0/1/2 都是读数(round.sh T3 判例);到帽杀/spawn 死=审计面死(信封 reason 分话并带 stderr 尾,#1330)

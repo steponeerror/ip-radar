@@ -731,6 +731,8 @@ def test_render_same_start_section_counts_line():
     body = "\n".join(lines)
     assert "4663 对碰撞 / 跳过 2 源" in body, body
     assert "same-start-audit-20200101T000000Z.json" in body, "读数源行缺席"
+    assert "不开票" in body, body
+    assert "needs-triage" not in body, body
 
 
 def test_render_same_start_section_lists_skipped_sources():
