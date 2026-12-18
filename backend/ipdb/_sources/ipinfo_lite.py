@@ -25,9 +25,10 @@ class IPinfoLiteSource(SourceBase):
     fields = ("country_code", "asn", "as_name", "ip_range")
     stale_days = 7
     reliability = 0.95
-    # SM-F1:旧声明 (is_hosting, is_mobile) 为幻影——本源只产
-    # country/asn/as_name/ip_range/as_domain,is_mobile 更不在 ASSET_SLOTS;
-    # is_hosting 真生产者是 ip2proxy(DCH)/cloud_ranges(未声明,有意不扩面)。
+    # SM-F1:旧声明 (is_hosting, is_mobile) 当时为幻影已去键——本源只产
+    # country/asn/as_name/ip_range/as_domain;is_mobile 后由 jp_mobile_carriers
+    # 补上生产者(#1178,2026-12-18 入 ASSET_SLOTS),is_hosting 真生产者是
+    # ip2proxy(DCH)/cloud_ranges(未声明,有意不扩面)。
     authoritative_for = ()
     # 本源覆写 rebuild,infra_noise_filter 开关不生效(#567);只产网段的
     # 地理类源用不上,显式声明是 #531 契约(基类默认已翻 True)

@@ -87,9 +87,11 @@ def test_authority_axes_declared_by_real_producers(tmp_path):
     """SM-F1 权威矩阵删幻影:AUTORITATIVE_SOURCES 每轴的声明者必须是
     真正产出该键的源——四轴全部带真产出断言(修环 1 补齐 tor/service
     轴,与 ip2proxy/x4bnet 两对同强度)。幻影轴(is_malicious——无证据
-    键生产者;is_hosting/is_mobile——ipinfo_lite 只产 geo/asn 槽)已删;
+    键生产者;is_hosting——ipinfo_lite 只产 geo/asn 槽)已删;
     is_hosting 真生产者 ip2proxy(DCH)/cloud_ranges 有意不扩面声明
-    (裁决只删不补)。"""
+    (裁决只删不补)。is_mobile 原也是幻影轴,#1178 接入后成为合法轴
+    (2026-12-18);jp_mobile_carriers 只提示不评分,authoritative_for=()
+    (vps_geofeeds 同口径),故本表无 is_mobile 行。"""
     import ipdb._merge as m
     got = {k: sorted(v) for k, v in m.AUTHORITATIVE_SOURCES.items()}
     assert got == {
@@ -101,6 +103,7 @@ def test_authority_axes_declared_by_real_producers(tmp_path):
         "is_anycast": ["anycast_census"],        # b/asorg-anycast 2026-10-10
         "abuse_contact": ["rir_abuse"],          # rir-abuse 2026-10-18(单证人,as_org 同族)
         "org_name": ["rir_abuse", "rir_org"],    # rir-abuse-org 2026-10-18;rir_org 第二证人(#949 票 2,平局 rir_abuse 胜)
+        # 无 is_mobile 行:jp_mobile_carriers(#1178)authoritative_for=(),只提示不评分
     }
     # 声明者与产出者一致:每轴钉一个真产出断言(ip2proxy 产 is_proxy,
     # tor_exits 产 is_tor,x4bnet_vpn 产 is_vpn;service 轴两声明者都走
