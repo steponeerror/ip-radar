@@ -119,7 +119,7 @@ def test_eval_config_is_frozen():
 
 
 def test_eval_config_has_exactly_parser_fields():
-    """字段集合 = 解析结果键集合(39 个,不多不少,名字逐字 = dest)。"""
+    """字段集合 = 解析结果键集合(不多不少,名字逐字 = dest)。"""
     ns = vars(build_parser().parse_args([]))
     assert set(EvalConfig.__dataclass_fields__) == set(ns)
 

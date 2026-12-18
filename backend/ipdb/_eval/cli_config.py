@@ -135,6 +135,13 @@ def build_parser() -> argparse.ArgumentParser:  # #726:自 __main__ 纯移动,�
                    help="键的去源对比(#1401/E2):每个带键源关一次,看池子"
                         "少了多少指控、多少印证靠它(语料=每格被指控键抽样"
                         "300+共有键;只报数不设线,不写文件)")
+    p.add_argument("--keyed-verdict-readout", action="store_true",
+                   help="人手核对读数(#1030 E4a):读 key_verdicts.jsonl 按"
+                        "源×键型出格读数(只读裁决文件,不碰证据索引、不跑"
+                        "融合、不抓任何链接;文件空/缺 → 全部格「等人手样本」)")
+    p.add_argument("--keyed-verdict-file", default=None, metavar="PATH",
+                   help="裁决文件路径覆盖(缺省=包内 key_verdicts.jsonl;"
+                        "测试/夹具面)")
     p.add_argument("--asof", type=int, default=None,
                    help="记分卡计算首见天数用的时钟,epoch 秒;缺省取启动时刻")
     p.add_argument("--matrix-scan", action="store_true",
@@ -214,6 +221,9 @@ class EvalConfig:
     keyed_overlap: str | None             # --keyed-overlap(#1012 E0)
     keyed_scorecard: bool                 # --keyed-scorecard(#1012 E1)
     keyed_ablation: bool                  # --keyed-ablation(#1401 E2)
+    keyed_verdict_readout: bool           # --keyed-verdict-readout(#1030 E4a)
+    keyed_verdict_file: str | None        # --keyed-verdict-file 路径覆盖
+>>>>>>> origin/master
     asof: int | None                      # 记分卡首见天数时钟(epoch 秒;None = 启动时刻)
     matrix_scan: bool
     quality_contract: bool
