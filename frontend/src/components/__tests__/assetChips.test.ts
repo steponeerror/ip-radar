@@ -67,7 +67,7 @@ describe("assetChips(#486 收编:两处各一份的资产标签)", () => {
     expect(keys(got)).toEqual(["is_mobile"]);
     expect(got[0].label).toBe("Mobile carrier");
     expect(got[0].detail).toBe("jp_mobile_carriers · NTT docomo");
-    expect(chipsOf({ is_mobile: [] })).toEqual([]);
+    expect(chipsOf({})).toEqual([]);
   });
 
   it("carrier:正文拼值 `文案: 值`(结果表既有拼写),明细 = 证人", () => {

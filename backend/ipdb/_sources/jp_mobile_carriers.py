@@ -45,8 +45,9 @@ from pathlib import Path
 
 from .._evidence import Evidence
 from .._source_base import Source
-from ._base import DEFAULT_USER_AGENT
+from ._base import DEFAULT_USER_AGENT, error_tail
 from ._download import CancelToken, CancelledError, download_file
+from ._retry import with_retries
 
 logger = logging.getLogger(__name__)
 
@@ -96,7 +97,11 @@ class JpMobileCarriersSource(Source):
         #1178 任务书定稿)。CancelledError 在记账前原样上抛(折进
         failed 会吞取消,#497 cn_isp/cloud_ranges 判例)。落盘前过内容
         守卫 _validate_feed(#1164 精神:200-OK 错误体当失败,自管
-        download 在此自守)。"""
+        download 在此自守)。传输经 with_retries(cn_isp 同式,#497:GitHub
+        raw 单次抖一下不该直接记成部分失败)。注意 fail-closed 叠加:
+        softbank 单家抓取失败时,其余三家 v4 合计仅 180 < _MIN_TOTAL_V4
+        400,首建会被 harvest 下限拦下(任务书两数字叠加的结果;
+        逐家失败容忍只在已有旧数据的重拉轮兑现)。"""
         self._path.mkdir(parents=True, exist_ok=True)
         failed: list[str] = []
         self.last_partial_errors = {}
@@ -106,8 +111,11 @@ class JpMobileCarriersSource(Source):
             dest = self._path / fname
             scratch = dest.with_name(dest.name + ".dl")
             try:
-                download_file(url, scratch, token=token,
-                              headers={"User-Agent": DEFAULT_USER_AGENT})
+                with_retries(
+                    lambda: download_file(
+                        url, scratch, token=token,
+                        headers={"User-Agent": DEFAULT_USER_AGENT}),
+                    what=f"{self.name}:{key}", token=token, log=logger)
                 self._validate_feed(key, scratch.read_bytes(), min_v4)
                 os.replace(scratch, dest)
                 logger.info(f"jp_mobile_carriers: downloaded {key} ({fname})")
@@ -115,7 +123,7 @@ class JpMobileCarriersSource(Source):
                 raise
             except Exception as e:
                 failed.append(key)
-                self.last_partial_errors[key] = str(e)[:200]
+                self.last_partial_errors[key] = error_tail(e)
                 logger.warning(
                     f"jp_mobile_carriers: {key} download failed "
                     f"({fname}): {e} — keeping existing intermediate")

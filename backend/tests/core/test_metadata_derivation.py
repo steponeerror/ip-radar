@@ -127,12 +127,12 @@ OLD_AUTHORITATIVE = {
     "as_org": ["caida_asorg"], "is_anycast": ["anycast_census"],  # b/asorg-anycast 2026-10-10
     "abuse_contact": ["rir_abuse"],   # rir-abuse 2026-10-18
     "org_name": ["rir_abuse", "rir_org"],  # rir-abuse-org 2026-10-18；rir_org #949 票 2
-    # jp_mobile_carriers(#1178)只提示不评分，authoritative_for=()——无权威声明，本表无 is_mobile 行
+    # jp_mobile_carriers(#1178)只提示不评分,authoritative_for=()——无权威声明,本表无 is_mobile 行
 }
 # SM-F1 删除的幻影轴:is_malicious(threatfox/emerging_threats/spamhaus
 # 声明但无证据键生产者)、is_hosting(ipinfo_lite 声明但只产
 # geo/asn 槽;is_hosting 真生产者 ip2proxy/cloud_ranges 有意不扩面)。
-# is_mobile 原在本表(同因，ipinfo_lite 声明)，#1178 接入后成为合法轴
+# is_mobile 原在本表(同因,ipinfo_lite 声明),#1178 接入后成为合法轴
 # (2026-12-18)出表；jp_mobile_carriers 本身不声明权威(地区源只提示，
 # authoritative_for=()，vps_geofeeds 同口径)。
 _PHANTOM_AXES = ("is_malicious", "is_hosting")

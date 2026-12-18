@@ -57,6 +57,14 @@ def test_metadata_declared_in_file():
     assert s.reliability == 0.85
     assert s.infra_noise_filter is False
     assert "is_mobile" in ASSET_SLOTS
+    # B 家族声明契约钉直链(写错要到生产才发现):单源多端点 = url None +
+    # filename 目录 + 四条 raw 直链逐字面钉住。
+    assert s.url is None
+    assert s.filename == "jp_mobile_carriers"
+    from ipdb._sources.jp_mobile_carriers import _FEEDS, _RAW_BASE
+    assert [f[3] for f in _FEEDS] == [
+        f"{_RAW_BASE}/docomo.json", f"{_RAW_BASE}/au.json",
+        f"{_RAW_BASE}/softbank.json", f"{_RAW_BASE}/rakuten.json"]
 
 
 # ── harvest ──
@@ -160,10 +168,16 @@ def test_download_lands_all_carriers(tmp_path, fake_net):
     ("au.json", json.dumps(["ipv4"]).encode(), "非 JSON 对象"),
     ("au.json", json.dumps({"ipv6": []}).encode(), "缺 ipv4 键"),
     ("au.json", json.dumps({"ipv4": [], "ipv6": []}).encode(), "ipv4 空列表"),
-    ("au.json", _carrier_doc(["not-a-cidr"]), "非 CIDR 字符串"),
-    ("au.json", _carrier_doc(["2001:db8::/48"]), "v4 列表混入 v6"),
+    ("au.json", _carrier_doc(
+        [f"10.1.{i}.0/24" for i in range(15)] + ["not-a-cidr"]),
+     "非 CIDR 字符串(15 合法段 + 1 坏元素,过下限闸、撞 CIDR 闸)"),
+    ("au.json", _carrier_doc(
+        [f"10.1.{i}.0/24" for i in range(15)] + ["2001:db8::/48"]),
+     "v4 列表混入 v6(过下限闸、撞混族闸)"),
     ("au.json", json.dumps(
-        {"ipv4": ["10.1.0.0/24"], "ipv6": ["10.1.1.0/24"]}).encode(), "v6 列表混入 v4"),
+        {"ipv4": [f"10.1.{i}.0/24" for i in range(15)],
+         "ipv6": ["2001:db8::/48", "10.1.1.0/24"]}).encode(),
+     "v6 列表混入 v4(过下限闸、撞混族闸)"),
     ("au.json", _carrier_doc(["10.1.0.0/24"]), "段数低于下限(1 < au 下限 15)"),
 ])
 def test_download_guard_rejects_and_keeps_old_file(
@@ -196,6 +210,29 @@ def test_download_all_failed_raises(tmp_path, fake_net):
     with pytest.raises(RuntimeError, match="all jp_mobile_carriers feeds failed"):
         s.download()
     assert sorted(s.last_partial_failure) == sorted(SAMPLES)
+
+
+def test_download_retry_then_success_not_flagged(tmp_path, monkeypatch):
+    """P2-2(#1374 评审):单家传输第一次失败(可重试判据)、经 with_retries
+    重试成功 → 不计入 last_partial_failure(cn_isp 同式;变异靶:download
+    去掉 with_retries 包裹时此用例红——只调一次、直拉即摊)。"""
+    calls = []
+
+    def _fake(url, dest, token=None, headers=None):
+        calls.append(1)
+        if "docomo" in str(url) and len(calls) == 1:
+            raise ConnectionResetError("reset")
+        dest.write_bytes(SAMPLES[url.rsplit("/", 1)[-1][:-5]])  # 剩 .json 去后缀 = 键
+
+    monkeypatch.setattr("time.sleep", lambda s: None)
+    monkeypatch.setattr(
+        "ipdb._sources.jp_mobile_carriers.download_file", _fake)
+    s = _make(tmp_path, samples={})
+    s.download()
+    assert len(calls) == 5                      # 四家各一次 + docomo 重试一次
+    assert s.last_partial_failure == []
+    assert s.last_partial_errors == {}          # 重试成功不记错误(只记一次失败的面)
+    assert (s._path / "docomo.json").read_bytes() == SAMPLES["docomo"]
 
 
 def test_download_softbank_empty_v6_ok(tmp_path, fake_net):
