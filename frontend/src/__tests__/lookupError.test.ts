@@ -57,6 +57,35 @@ describe("errorToBanner (U1 错误映射)", () => {
     expect(b).toEqual({ key: "lookup.error.invalid_key", detail: "unrecognized key: ???" });
   });
 
+  // #1372:查询类型被站点管理员关闭的 403;类型名进主行 {type} 占位(词条与
+  // 页签/开关名同源),message 写明哪一类被关,照 invalid_ip 保留次要行
+  it("403 key_type_disabled → 类型名词条填占位 + message 保留作次要行", () => {
+    const b = errorToBanner(
+      apiErr({ message: "url queries are disabled by the site administrator", status: 403, code: "key_type_disabled", key_type: "url" }),
+      "lookup.queryFailed",
+    );
+    expect(b).toEqual({
+      key: "lookup.error.keyTypeDisabled",
+      typeKey: "sources.keys.typeUrl",
+      detail: "url queries are disabled by the site administrator",
+    });
+  });
+
+  it("403 key_type_disabled 的 key_type 缺席或非法 → 退通用句(不猜类型)", () => {
+    const missing = errorToBanner(
+      apiErr({ message: "queries are disabled", status: 403, code: "key_type_disabled" }),
+      "lookup.queryFailed",
+    );
+    expect(missing.key).toBe("lookup.error.keyTypeDisabledGeneric");
+    expect(missing.typeKey).toBeUndefined();
+    const invalid = errorToBanner(
+      apiErr({ message: "queries are disabled", status: 403, code: "key_type_disabled", key_type: "ipv4" }),
+      "lookup.queryFailed",
+    );
+    expect(invalid.key).toBe("lookup.error.keyTypeDisabledGeneric");
+    expect(invalid.typeKey).toBeUndefined();
+  });
+
   it("未映射码(warming)与裸 Error → fallback 键 + message 次要行", () => {
     expect(
       errorToBanner(
@@ -119,5 +148,33 @@ describe("lookup.error.invalid_key locale 句子(#678 F1b)", () => {
       .toBe("Unrecognized key: not an IP address, domain, URL or file hash");
     expect(readLocale("zh-CN.json")["lookup.error.invalid_key"])
       .toBe("认不出这个查询对象：它不是 IP、域名、URL 或文件哈希");
+  });
+});
+
+// #1372:公开页单查 403 与批量提示的定稿句(决定记录「文案定稿」④⑤)——
+// 照 invalid_key 先例直接读 locale 逐字钉住,改词典即红。
+describe("#1372 locale 句子(定稿④⑤ + 通用退路)", () => {
+  const readLocale = (name: string): Record<string, string> =>
+    JSON.parse(readFileSync(join(import.meta.dirname, "../i18n/locales", name), "utf8"));
+
+  it("zh/en 单查横幅句与定稿④逐字一致(类型名走 {type}/{Type} 占位)", () => {
+    expect(readLocale("zh-CN.json")["lookup.error.keyTypeDisabled"])
+      .toBe("{type}查询已关闭：本站管理员暂停了这一类查询，可以改查 IP 或联系管理员。");
+    expect(readLocale("en.json")["lookup.error.keyTypeDisabled"])
+      .toBe("{Type} lookups are off: the site administrator paused this query type. Try an IP query or contact the administrator.");
+  });
+
+  it("zh/en 通用退路句(key_type 缺席/非法时不猜类型)", () => {
+    expect(readLocale("zh-CN.json")["lookup.error.keyTypeDisabledGeneric"])
+      .toBe("该类型的查询已关闭：本站管理员暂停了这一类查询，可以改查 IP 或联系管理员。");
+    expect(readLocale("en.json")["lookup.error.keyTypeDisabledGeneric"])
+      .toBe("This query type is off: the site administrator paused it. Try an IP query or contact the administrator.");
+  });
+
+  it("zh/en 批量跳过提示与定稿⑤逐字一致(不带类型名,只带行数)", () => {
+    expect(readLocale("zh-CN.json")["csvExport.keyTypeDisabledLines"])
+      .toBe("已跳过 {n} 行：该类型的查询已被站点管理员关闭。");
+    expect(readLocale("en.json")["csvExport.keyTypeDisabledLines"])
+      .toBe("Skipped {n} line(s): that query type is disabled by the site administrator.");
   });
 });

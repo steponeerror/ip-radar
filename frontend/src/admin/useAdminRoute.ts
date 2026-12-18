@@ -12,12 +12,17 @@ export type AdminTabId = "sources" | "keys" | "tasks" | "ops" | "settings";
 // 设置页 PR② 起三项,缺省 = 第一项 providers(§4 PR② 清单第 7 条)。
 export const OPS_SUBS = ["rounds", "pending", "archive"] as const;
 export const SETTINGS_SUBS = ["providers", "models", "notify"] as const;
+// #1372:源管理页子页 = 三个类型页签(域名/URL/文件哈希)。IP 页签 = sub 为空:
+// 地址栏不写 sub(canonicalUrl 既有机制),非法值 parseAdminUrl 归 null。
+export const SOURCES_SUBS = ["domain", "url", "hash"] as const;
 export type OpsSubTabId = (typeof OPS_SUBS)[number];
 export type SettingsSubId = (typeof SETTINGS_SUBS)[number];
+export type SourcesSubId = (typeof SOURCES_SUBS)[number];
 
 const SUB_TABLE: Partial<Record<AdminTabId, readonly string[]>> = {
   ops: OPS_SUBS,
   settings: SETTINGS_SUBS,
+  sources: SOURCES_SUBS,
 };
 
 const TAB_IDS: readonly AdminTabId[] = ["sources", "keys", "tasks", "ops", "settings"];

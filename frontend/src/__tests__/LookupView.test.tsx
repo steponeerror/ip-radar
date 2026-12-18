@@ -307,6 +307,53 @@ describe("LookupView error banner i18n (U1)", () => {
     expect(await screen.findByText("The input contains an invalid IP address")).toBeInTheDocument();
     expect(screen.getByText("not a valid IP: 999.1.1.1")).toBeInTheDocument();
   });
+
+  // #1372:单查 403 key_type_disabled 横幅(裁决 Q2=A 单句,定稿④)——类型名
+  // 来自信封 detail.key_type(词条与页签/开关名同源),message 照 invalid_ip
+  // 保留作次要行
+  it("403 key_type_disabled renders the finalized sentence with the type from detail.key_type (zh)", async () => {
+    vi.mocked(getDbStatus).mockResolvedValue({ warming_up: false, total_records: 100 } as DbStatus);
+    vi.mocked(queryIpsStream).mockRejectedValue(Object.assign(
+      new Error("url queries are disabled by the site administrator"),
+      { status: 403, code: "key_type_disabled", key_type: "url" }));
+
+    renderWithI18n(<LookupView />, { locale: "zh-CN" });
+    const textarea = screen.getByPlaceholderText(/1\.1\.1\.1/i);
+    fireEvent.change(textarea, { target: { value: "evil.com" } });
+    fireEvent.click(screen.getByRole("button", { name: "查询" }));
+
+    expect(await screen.findByText("URL查询已关闭：本站管理员暂停了这一类查询，可以改查 IP 或联系管理员。")).toBeInTheDocument();
+    expect(screen.getByText("url queries are disabled by the site administrator")).toBeInTheDocument();
+  });
+
+  it("403 key_type_disabled without key_type falls back to the generic sentence (zh)", async () => {
+    vi.mocked(getDbStatus).mockResolvedValue({ warming_up: false, total_records: 100 } as DbStatus);
+    vi.mocked(queryIpsStream).mockRejectedValue(Object.assign(
+      new Error("queries are disabled by the site administrator"),
+      { status: 403, code: "key_type_disabled" }));
+
+    renderWithI18n(<LookupView />, { locale: "zh-CN" });
+    const textarea = screen.getByPlaceholderText(/1\.1\.1\.1/i);
+    fireEvent.change(textarea, { target: { value: "evil.com" } });
+    fireEvent.click(screen.getByRole("button", { name: "查询" }));
+
+    expect(await screen.findByText("该类型的查询已关闭：本站管理员暂停了这一类查询，可以改查 IP 或联系管理员。")).toBeInTheDocument();
+  });
+
+  // #1372 D8:批量 done.key_type_disabled >0 → 跳过横幅第三行(定稿⑤,只带行数)
+  it("batch done.key_type_disabled renders the skipped line with the count (zh)", async () => {
+    vi.mocked(getDbStatus).mockResolvedValue({ warming_up: false, total_records: 100 } as DbStatus);
+    vi.mocked(queryIpsStream).mockResolvedValue({
+      results: [], csvDownloaded: false, invalidLines: 0, total: 5, keyTypeDisabledLines: 2,
+    });
+
+    renderWithI18n(<LookupView />, { locale: "zh-CN" });
+    const textarea = screen.getByPlaceholderText(/1\.1\.1\.1/i);
+    fireEvent.change(textarea, { target: { value: "10.0.0.0" } });
+    fireEvent.click(screen.getByRole("button", { name: "查询" }));
+
+    expect(await screen.findByText("已跳过 2 行：该类型的查询已被站点管理员关闭。")).toBeInTheDocument();
+  });
 });
 
 describe("LookupView streaming rows (#827)", () => {

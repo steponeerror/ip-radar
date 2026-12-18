@@ -14,7 +14,21 @@ export interface SubNavItem<T extends string = string> {
   id: T;
   label: string;
   href: string;
+  /** #1372 G-05:页签名后的数字(该页签的源数)。不传不渲染 —— ops/settings
+   *  调用方不传,渲染分支不进,两页零变化。 */
+  count?: string;
+  /** #1372 状态槽:数字后的小字标记。anomaly/error = 异常两档琥珀/红
+   *  (D-14,照组头异常计数);closed = 「已关闭」中性色(D7)。同页签可
+   *  同时带异常与已关闭两条。 */
+  state?: ReadonlyArray<{ text: string; tone: "anomaly" | "error" | "closed" }>;
 }
+
+// 状态槽小字的色调(D-14 两档照组头;closed 中性)
+const SUBNAV_STATE_TONE: Record<"anomaly" | "error" | "closed", string> = {
+  anomaly: "text-amber-400",
+  error: "text-red-400",
+  closed: "text-muted-foreground",
+};
 
 export default function SubNav<T extends string>({ ariaLabel, items, current, onSelect }: {
   ariaLabel: string;
@@ -48,6 +62,14 @@ export default function SubNav<T extends string>({ ariaLabel, items, current, on
             }`}
           >
             {it.label}
+            {it.count != null && (
+              <span className="ml-1 font-mono text-xs tabular-nums">{it.count}</span>
+            )}
+            {it.state?.map((mark) => (
+              <span key={mark.text} className={`ml-1 font-normal ${SUBNAV_STATE_TONE[mark.tone]}`}>
+                {mark.text}
+              </span>
+            ))}
           </a>
         );
       })}

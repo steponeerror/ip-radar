@@ -21,10 +21,19 @@ const fmtDate = (iso: string | null): string =>
 // 与 SourcesPage 同序的源目录分组展示顺序
 const CATEGORY_ORDER = ["geo_asn", "threat", "asset", "other"];
 
+// #1372:选择器按查询类型分组,组序与成员规则同源页子页签(D1/D2/D3):
+// ip = 有 IP 行(health.ip_rows !== false),其余三组 = 源声明了 key_types;
+// 一个源出现在它属于的每一组,勾选态全局一份(一组勾选别组同步)。
+const PICKER_GROUPS = ["ip", "domain", "url", "hash"] as const;
+type PickerGroup = (typeof PICKER_GROUPS)[number];
+
+const inPickerGroup = (s: SourceInfo, group: PickerGroup): boolean =>
+  group === "ip" ? s.health.ip_rows !== false : (s.key_types ?? []).includes(group);
+
 // 源集合选择体:创建弹窗与行内编辑共用(Task 6)。“全部源”开关默认开
 // (= 提交 sources: null);关掉才懒加载 /api/sources 目录(admin 页带
-// cookie 可调),按 category 分组渲染 checkbox 多选。onChange 每次变更
-// 上报当前值(开关开时恒 null)。
+// cookie 可调),按查询类型分组(IP 源/域名/URL/文件哈希,#1372)渲染
+// checkbox 多选。onChange 每次变更上报当前值(开关开时恒 null)。
 function SourcePickerBody({ initial, onChange }: {
   initial: string[] | null;
   onChange: (sources: string[] | null) => void;
@@ -71,8 +80,20 @@ function SourcePickerBody({ initial, onChange }: {
     onChange(next);
   };
 
-  const grouped = CATEGORY_ORDER
-    .map((cat) => ({ cat, items: (catalog ?? []).filter((s) => s.category === cat) }))
+  // 分组(#1372):IP 组内保持按 category 排序(同源页),其余三组按名字;
+  // 空组不渲染。
+  const grouped = PICKER_GROUPS
+    .map((group) => {
+      const items = [...(catalog ?? [])].filter((s) => inPickerGroup(s, group));
+      if (group === "ip") {
+        items.sort((a, b) =>
+          CATEGORY_ORDER.indexOf(a.category) - CATEGORY_ORDER.indexOf(b.category) ||
+          a.name.localeCompare(b.name));
+      } else {
+        items.sort((a, b) => a.name.localeCompare(b.name));
+      }
+      return { group, items };
+    })
     .filter((g) => g.items.length > 0);
 
   return (
@@ -89,6 +110,8 @@ function SourcePickerBody({ initial, onChange }: {
       </label>
       {!all && (
         <div className="mt-3">
+          {/* 定稿⑥:按源授权的说明(选择器四组语义,两语同词 B1) */}
+          <p className="text-xs text-muted-foreground">{t("sources.picker.accessNote")}</p>
           <div className="flex items-center justify-between">
             <p className="text-xs text-muted-foreground">{t("admin.keys.pickSources")}</p>
             <div className="flex gap-3">
@@ -118,10 +141,10 @@ function SourcePickerBody({ initial, onChange }: {
           ) : catalog === null ? (
             <p className="mt-2 text-xs text-muted-foreground">…</p>
           ) : (
-            grouped.map(({ cat, items }) => (
-              <div key={cat} className="mt-3">
+            grouped.map(({ group, items }) => (
+              <div key={group} data-picker-group={group} className="mt-3">
                 <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                  {t(`sources.cat.${cat}`)}
+                  {t(`sources.sub.${group}`)}
                 </p>
                 <div className="mt-1 grid grid-cols-2 gap-x-3 gap-y-1">
                   {items.map((s) => (

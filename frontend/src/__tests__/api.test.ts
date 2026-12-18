@@ -499,6 +499,23 @@ describe("apiError status attachment (review #10)", () => {
     expect(err.message).toBe("not a valid IP: foo");
   });
 
+  // P2-2(#1377 评审)——HTTP 403 key_type_disabled 的真实信封形状:key_type 在
+  // detail 里(#1371 约定),apiError 读 env?.detail?.key_type;读错时静默退
+  // 通用句,这里钉住解析。
+  it("403 key_type_disabled envelope → detail.key_type lands on err.key_type", async () => {
+    fetchMock().mockResolvedValue(
+      new Response(
+        JSON.stringify({ error: { code: "key_type_disabled", message: "URL lookups are disabled", detail: { key_type: "url" } } }),
+        { status: 403, headers: { "Content-Type": "application/json" } },
+      ),
+    );
+    const err = (await getDbStatus().then(() => null, (e: unknown) => e)) as ApiError;
+    expect(err.key_type).toBe("url");
+    expect(err.status).toBe(403);
+    expect(err.code).toBe("key_type_disabled");
+    expect(err.message).toBe("URL lookups are disabled");
+  });
+
   it("falls back and still carries status when the body is not JSON", async () => {
     fetchMock().mockResolvedValue(
       new Response("gateway hiccup", { status: 502 }),
@@ -691,6 +708,30 @@ describe("#678 切法一 F1a:非 IP 键", () => {
 
     const out = await queryIpsStream(["10.0.0.0"], () => {});
     expect(out.csvTruncatedLines).toBeUndefined();
+  });
+
+  // #1372:站点级类型开关拦下的行数 >0 才进 done(接口约定:插在
+  // csv_truncated_lines 之后);纯 IP 批不带此键 → undefined(字节不变)
+  it("#1372:done.key_type_disabled 读入 outcome.keyTypeDisabledLines", async () => {
+    streamMock([
+      `{"type":"start","total":1}`,
+      fakeIpLine(0),
+      `{"type":"done","invalid_lines":0,"ipv6_unsupported":0,"csv_truncated_lines":2,"key_type_disabled":3}`,
+    ].join("\n"));
+
+    const out = await queryIpsStream(["10.0.0.0"], () => {});
+    expect(out.keyTypeDisabledLines).toBe(3);
+  });
+
+  it("#1372:done 不带 key_type_disabled → outcome.keyTypeDisabledLines 为 undefined", async () => {
+    streamMock([
+      `{"type":"start","total":1}`,
+      fakeIpLine(0),
+      `{"type":"done","invalid_lines":0,"ipv6_unsupported":0}`,
+    ].join("\n"));
+
+    const out = await queryIpsStream(["10.0.0.0"], () => {});
+    expect(out.keyTypeDisabledLines).toBeUndefined();
   });
 
   it("纯 IP 批:done 不带 recognized → outcome.recognized 为 undefined(IP 批字节不变)", async () => {

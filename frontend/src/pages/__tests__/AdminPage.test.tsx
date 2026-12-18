@@ -20,6 +20,9 @@ vi.mock("../../api", async () => {
     getTasks: vi.fn().mockResolvedValue({ tasks: [], batch: null }),
     subscribeTasks: vi.fn(() => () => {}),
     getSources: vi.fn().mockResolvedValue([]),
+    // #1372:类型总开关(缺省全开;开关在 GET 完成后才渲染)
+    getKeyTypes: vi.fn().mockResolvedValue({ enabled: { domain: true, url: true, hash: true } }),
+    setKeyTypeEnabled: vi.fn().mockResolvedValue({ enabled: { domain: true, url: true, hash: true } }),
     fetchEvalModel: vi.fn().mockResolvedValue(null),
     listAdminKeys: vi.fn().mockResolvedValue([]),
     startOpsRound: vi.fn(),
@@ -208,6 +211,26 @@ describe("AdminPage", () => {
     expect(window.location.search).toBe("?tab=settings");
     // 供应商子页内容异步就绪(agent config 拉取后挂行)
     expect(await screen.findByRole("heading", { name: "Providers" })).toBeTruthy();
+  });
+
+  // #1372:sources 顶 tab 的类型子页深链——sub=url 直落 URL 子页;规范形缺省
+  // 顶 tab 不写 tab、sub 保留(同 §A 缺省口径)
+  it("deep link ?tab=sources&sub=url lands on the URL sub-tab and the address bar keeps sub", async () => {
+    window.history.replaceState(null, "", "/admin?tab=sources&sub=url");
+    mockFetch.mockResolvedValueOnce(me200);
+    renderWithI18n(<AdminPage />);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Sign out" })).toBeTruthy());
+    expect(screen.getByRole("tab", { name: "Sources" })).toHaveAttribute("aria-selected", "true");
+    // URL 子页选中;其余三个子页也在场;子导航有真键可访问名
+    const link = screen.getByRole("link", { name: /URL/ });
+    expect(link).toHaveAttribute("href", "/admin?tab=sources&sub=url");
+    expect(link).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("link", { name: /IP/ })).toBeTruthy();
+    expect(screen.getByRole("navigation", { name: "Sources sub-pages" })).toBeTruthy();
+    // 深链内容:URL 子页空态(夹具无带 URL 行的源)
+    expect(await screen.findByText("No sources provide URL rows yet")).toBeTruthy();
+    // 规范形改写地址栏:sources 是缺省顶 tab 不写 tab,sub 保留(等它发生)
+    await waitFor(() => expect(window.location.search).toBe("?sub=url"));
   });
 
   // 票 #815 PR①:未知 tab 回落源管理,地址栏被 replaceState 改写成规范形

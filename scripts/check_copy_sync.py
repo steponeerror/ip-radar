@@ -200,6 +200,39 @@ ROSTER: list[dict[str, Any]] = [
              "fix": "LookupView.tsx 里 truncatedLines 的插值参数必须带 `?? 0` 缺省(#991)"},
         ],
     },
+    # URL 页签已关闭横幅(#1372):contrast_scan 的就绪自检串从 locale 取
+    # (#1249 同型),调用形态由 usage-shape 钉住;手册两语没有横幅原句,
+    # 不登记(P3-2,#1377 评审:原注释「手册两语转述句登记 keyphrase」与登记内容不符)。
+    {
+        "id": "sources-keytype-banner",
+        "why": "#1372:URL 页签已关闭横幅的 contrast 自检串同源登记",
+        "canonical": {"path": ZH_LOCALE, "key": "sources.keyType.banner"},
+        "mirrors": [
+            {"path": EN_LOCALE, "policy": "same-key", "key": "sources.keyType.banner"},
+            {"path": "scripts/contrast_scan.py", "policy": "usage-shape",
+             "anchor": '_text_raw["sources.keyType.banner"]',
+             "must_match": r'KEYTYPE_BANNER_URL(?::\s*str)?\s*=\s*_text_raw\["sources\.keyType\.banner"\]\.replace',
+             "min_hits": 1,
+             "fix": "contrast_scan.py 的已关闭态自检串必须走 KEYTYPE_BANNER_URL(= locale 横幅模板替换 {type},#1372);手抄原文 → 零命中,红"},
+        ],
+    },
+    # 源选择器「按源授权」句(P3-2,#1377 评审):zh 手册转述句含词条短语
+    # (少「按源授权：」前缀,且标点半角化,不逐字 → literal 点名无标差短语);
+    # en 手册写「the key」,词条是「this key」,手册已改同词并一并登记防漂。
+    {
+        "id": "sources-picker-accessnote",
+        "why": "#1372 评审 P3-2:选择器 accessNote 的手册转述句登记防漂",
+        "canonical": {"path": ZH_LOCALE, "key": "sources.picker.accessNote"},
+        "mirrors": [
+            {"path": EN_LOCALE, "policy": "same-key", "key": "sources.picker.accessNote"},
+            {"path": "doc/MANUAL.zh-CN.md", "policy": "literal",
+             "text": "这把 key 就能查它的所有类型",
+             "fix": "中文手册转述句须保留词条短语「这把 key 就能查它的所有类型」(#1372 评审 P3-2)"},
+            {"path": "doc/MANUAL.md", "policy": "literal", "from": "en",
+             "text": "picking a source lets this key query every type it provides",
+             "fix": "英文手册转述句须用词条同词 this key(#1372 评审 P3-2)"},
+        ],
+    },
 ]
 
 
