@@ -442,12 +442,17 @@ test("#415 加轮中止终态:相位头崩溃的任务被 abortTask → outcome 
     try {
       const context = BACKGROUND_CONTEXT;
       const { harness } = await openHarness({ dbPath: db, models: await fauxAddBundle(FIXTURES) });
+      // P2-1:tee stderr,钉「中止于 dossier」退出行(与 discover 侧 #1370 同型;修前中止路径零退出行;声明在 try 外——finally 块看不到 try 块内的 const)
+      const abortLines = [];
+      const realErrWrite = process.stderr.write;
+      process.stderr.write = (chunk, ...rest) => { abortLines.push(String(chunk)); return realErrWrite.call(process.stderr, chunk, ...rest); };
       try {
         const taskId = (await harness.snapshot(AddRoundsDoc, context)).rounds[ROUND].taskId;
         assert.equal(await harness.abortTask(taskId, context), "marked", "在飞任务应可下中止标记");
         const settled = await harness.waitForTask(taskId, context);
         assert.equal(settled.state.outcome?.status, "aborted", `中止终态应落:${JSON.stringify(settled.state.outcome)}`);
-      } finally { await harness.close(context); }
+        assert.ok(abortLines.some((l) => l.includes(`[add:${ROUND}] 中止于 dossier`)), `中止退出行(证红=修前无行):${JSON.stringify(abortLines)}`);
+      } finally { process.stderr.write = realErrWrite; await harness.close(context); }
     } finally {
       for (const k of keys) {
         if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k];

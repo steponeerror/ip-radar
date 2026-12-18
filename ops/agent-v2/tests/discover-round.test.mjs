@@ -258,6 +258,30 @@ test("P0-③ SHORTLIST empty_text 首败重试:attempt 即调用同计,attempts=
   } catch (e) { fs.rmSync(tree.tmp, { recursive: true, force: true }); throw e; }
 });
 
+test("#1370 SHORTLIST 重试日志面:失败 attempt 留一行、重试打「SHORTLIST 重试 2」,「SHORTLIST 开始」不重复", async () => {
+  const tree = tmpTree("v2-disc-retry-log-");
+  const fxDir = path.join(tree.tmp, "fixtures");
+  fs.cpSync(FIXTURES, fxDir, { recursive: true });
+  const shortlist = JSON.parse(fs.readFileSync(path.join(fxDir, "shortlist.json"), "utf8"));
+  // P3-3:注入的首败回合带显式 stopReason:"stop" 才落 empty_text 面(缺它=submission 层
+  // unanswered,#430 同判例);夹具真走 empty_text,重试行正则收紧为 empty_text 不再两可
+  fs.writeFileSync(path.join(fxDir, "shortlist.json"), JSON.stringify({ ...shortlist, turns: [{ role: "assistant", content: [], stopReason: "stop" }, ...shortlist.turns] }));
+  const errLines = [];
+  const realErrWrite = process.stderr.write;
+  process.stderr.write = (chunk, ...rest) => { errLines.push(String(chunk)); return realErrWrite.call(process.stderr, chunk, ...rest); };
+  try {
+    const r = await runRound(tree, path.join(tree.tmp, "v2.sqlite"), fxDir);
+    assert.equal(r.status, "completed", JSON.stringify(r.error ?? r));
+    const starts = errLines.filter((l) => l.includes("SHORTLIST 开始"));
+    assert.equal(starts.length, 1, `进入行恰一行(修前重试重入又打一次):${JSON.stringify(starts)}`);
+    assert.ok(errLines.some((l) => /SHORTLIST 第 1 次提交失败\(empty_text\),换新 requestId 重试/.test(l)),
+      `失败的 attempt 留一行:${JSON.stringify(errLines.filter((l) => l.includes("SHORTLIST")))}`);
+    assert.ok(errLines.some((l) => l.includes("SHORTLIST 重试 2")), "重试进入打「SHORTLIST 重试 2」");
+    fs.rmSync(tree.tmp, { recursive: true, force: true });
+  } catch (e) { fs.rmSync(tree.tmp, { recursive: true, force: true }); throw e; }
+  finally { process.stderr.write = realErrWrite; }
+});
+
 // ── #430 P3-6 可后补钉位:此前无测试到达的 SHORTLIST 终态出口逐条钉(注入=真实调用链上的
 // 夹具/旋钮手术,零 mock;墙钟类出口按票面「诚实的测试写不出来宁可不写」不钉)──
 
@@ -606,7 +630,11 @@ test("#415 中止出口:相位头崩溃的任务被 abortTask → outcome aborte
     const kill = await execFile(process.execPath, [path.join(HERE, "run-discover.mjs"), ROUND, "--fixtures", FIXTURES, "--db", db], { env }).catch((e) => e.code);
     assert.ok(kill === null || kill === 137, `SIGKILL 期望进程被杀(#579 锁代理:flock 对信号死子进程 exit 128+9=137;实得 ${kill})`);
     assert.equal(mirrorOf(tree).status, "running", "前提:崩溃后镜像停在 running(进度镜像)");
-    // 第二段:同库开 harness,对在飞任务下中止标记 → abort 相位(真框架路径,零 mock)
+    // 第二段:同库开 harness,对在飞任务下中止标记 → abort 相位(真框架路径,零 mock);
+    // #1370:tee stderr,钉「中止于 shortlist」退出行(修前中止路径零退出行)
+    const abortLines = [];
+    const realErrWrite = process.stderr.write;
+    process.stderr.write = (chunk, ...rest) => { abortLines.push(String(chunk)); return realErrWrite.call(process.stderr, chunk, ...rest); };
     await withRoundEnv(tree, {}, async () => {
       const context = BACKGROUND_CONTEXT;
       const { harness } = await openHarness({ dbPath: db, models: await fauxBundle(FIXTURES) });
@@ -615,8 +643,9 @@ test("#415 中止出口:相位头崩溃的任务被 abortTask → outcome aborte
         assert.equal(await harness.abortTask(taskId, context), "marked", "在飞任务应可下中止标记");
         const settled = await harness.waitForTask(taskId, context);
         assert.equal(settled.state.outcome?.status, "aborted", `中止终态应落:${JSON.stringify(settled.state.outcome)}`);
+        assert.ok(abortLines.some((l) => l.includes("[v2-discover] 中止于 shortlist")), `中止退出行(证红=修前无行):${JSON.stringify(abortLines)}`);
       } finally { await harness.close(context); }
-    });
+    }).finally(() => { process.stderr.write = realErrWrite; });
     const mirror = mirrorOf(tree);
     assert.equal(mirror.status, "aborted", "#415:中止=任务终态,镜像同词 aborted(修前=镜像停在 running)");
     assert.deepEqual(mirror.stages, ["SCAN"], "中止时已提交相位留痕;shortlist 未成不造名");
