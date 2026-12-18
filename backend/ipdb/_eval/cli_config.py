@@ -223,7 +223,6 @@ class EvalConfig:
     keyed_ablation: bool                  # --keyed-ablation(#1401 E2)
     keyed_verdict_readout: bool           # --keyed-verdict-readout(#1030 E4a)
     keyed_verdict_file: str | None        # --keyed-verdict-file 路径覆盖
->>>>>>> origin/master
     asof: int | None                      # 记分卡首见天数时钟(epoch 秒;None = 启动时刻)
     matrix_scan: bool
     quality_contract: bool
