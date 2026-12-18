@@ -217,6 +217,41 @@ full dossier and rubric score**, ranked alongside PASS candidates; the
 gate-verdict slot names the blocker and marks it "needs user decision." Only
 REJECT leaves the ranking — PASS and FLAG are both survivors you score and sort.
 
+## Keyed candidates (domain / URL / hash feeds): the keyed readouts
+
+For candidates that carry non-IP keys, the IP-only `--exclusive` gate does not
+apply. Two committed read-only commands replace it (both under `cd backend`,
+pure-local, they never write files — redirect stdout to keep the artifact):
+
+- `python -m ipdb._eval --keyed-scorecard` — per-source × key-type scorecard
+  (key counts, overlap matrix, exclusive rates, benign-list hits, reconcile
+  status). Run this **after** the candidate is integrated to place it in the
+  pool; before integration there is nothing to place, so the scorecard is for
+  the pool as a whole.
+- `python -m ipdb._eval --keyed-overlap <feed-file>` — candidate-file probe:
+  samples the candidate's keys and reports, per pool source, how many are
+  already covered (stable seed, known-positive control built in, same discipline
+  as `--exclusive`).
+
+**The fixed gate note (verbatim, applies to both commands):** 键重合只报数、不按重合淘汰。带键源池子很小,任何候选的独占率都会接近 100%;加源门里「独占 ≥50% 才算有价值」那条线是照 IP 池定的,对键没有依据。带键候选照旧记 FLAG,由人判。(Key overlap is reported, never used to auto-reject; keyed candidates stay FLAG for a human ruling.) The command output carries this note itself — do not paraphrase it in dossiers, quote it.
+
+**The three footnotes** printed with every readout (missing any = incomplete
+reading):
+
+- 脚注① — no ground truth: these numbers say nothing about correctness; the
+  reliability weights were tuned for IP evidence and are reused uncalibrated.
+- 脚注② — benign-list versions: the actual version numbers of the nine
+  warning lists (plus the `pymispwarninglists` package version) at read time.
+- 脚注③ — same-operator merge: which sources are counted as one publisher
+  (e.g. threatfox+urlhaus = abuse.ch) and the ruling status of each group.
+
+**Where to read the numbers:** JSON mode (`--keyed-scorecard --json`) for
+scripts — per-source reconcile state lives in `sources` (including `ip_keys`,
+the source's IP-library row count, and `key_index_rows`, the evidence-index row
+count), the overlap matrix in `rows[].overlap`, and the footnotes under
+`caveats`; text mode for humans. Consumers are the discovering agent and the
+user reviewing the dossier — the overlap readout belongs in the dossier's Notes slot, citing source names, never a bare percentage.
+
 ## The dossier (one per candidate — fill every slot, identically)
 
 This template IS the output. It is also `add-intel-source` Phase 1's input

@@ -349,6 +349,10 @@ def test_t15_reconcile_states(tmp_path):
     st = ke.collect_pool([src])[0]
     assert st["index_rows"] == count and st["recount_rows"] == count
     assert st["reconcile"] == "complete"
+    # #1402 第 4 条:key_index_rows = 证据索引 .count(与 count_file 同);
+    # _FakeSrc 没有 _lmdb_base 属性 → ip_keys 记 0(纯键源路径)。
+    assert st["key_index_rows"] == st["count_file"] == count
+    assert st["ip_keys"] == 0
     # ②删原始文件 → raw_missing
     src._path.unlink()
     assert ke.collect_pool([src])[0]["reconcile"] == "raw_missing"
@@ -360,6 +364,27 @@ def test_t15_reconcile_states(tmp_path):
     # ④.ptr 指向不存在的纪元目录 → unreadable
     _lmdb.ptr_path(base).write_text("999\n")
     assert ke.collect_pool([src])[0]["reconcile"] == "unreadable"
+
+
+def test_collect_pool_ip_keys_reads_ip_count(tmp_path):
+    """#1402 第 4 条:ip_keys 读 IP 库 <数据文件名>.lmdb 的 .count
+    (路径走 _lmdb.count_path,不自己拼);count 文件缺 → 0;
+    key_index_rows 恒 = 证据索引 .count(即 count_file)。"""
+    from ipdb._sources import _lmdb
+    src = _make_src(tmp_path / "ipk", "IPK",
+                    [(f"k{i}.example", _ev()) for i in range(3)])
+    ip_base = tmp_path / "ipk" / "IPK.csv.lmdb"
+    src._lmdb_base = ip_base
+    # count 文件缺 → 0
+    assert ke.collect_pool([src])[0]["ip_keys"] == 0
+    _lmdb.count_path(ip_base).write_text("1234\n")
+    st = ke.collect_pool([src])[0]
+    assert st["ip_keys"] == 1234
+    assert st["key_index_rows"] == st["count_file"]
+    # 记分卡 sources 段透传两个计数(E3「IP 占比」吃这份 JSON)
+    res = ke.build_scorecard([st], now=NOW)
+    s0 = res["sources"][0]
+    assert s0["ip_keys"] == 1234 and s0["key_index_rows"] == s0["count_file"]
 
 
 def test_t16_no_keystore_empty_rows():
@@ -479,6 +504,8 @@ def test_t22_caveats_three_footnotes(tmp_path, _ab_groups):
     cav = res["caveats"]
     assert "没有真值" in cav["no_truth"]
     assert isinstance(cav["list_versions"], dict)
+    # #1402 第 3 条:良性清单包本身的版本也进 list_versions
+    assert "pymispwarninglists" in cav["list_versions"]
     # P1-2:同运营方条目带逐组裁决状态
     assert [g["group"] for g in cav["same_operator"]] == [["A", "B"]]
     assert all(g["status"] for g in cav["same_operator"])
@@ -515,13 +542,17 @@ def test_kind_of_mapping():
 
 def test_same_operator_meta_statuses():
     """P1-2:真表每一组都有裁决状态,待裁与已裁分开。MF-3 外的另一
-    道守卫:状态表丢了直接红。#1059 起 abuse.ch 对已裁(源类声明),
-    不再是待裁。"""
+    道守卫:状态表丢了直接红。#1059 起 abuse.ch 对已裁(源类声明);
+    #1402 第 1 条:#1030 Q3(2026-12-18)裁了 IP 一侧与印证增益
+    (读生产 corroborated 旗、按 publisher 归并),不再有「待 #1030
+    第 3 件」的尾巴。"""
     groups = ke.same_operator_groups()
     for g in groups:
         assert g in ke.SAME_OPERATOR_META and ke.SAME_OPERATOR_META[g]
     abusech = ke.SAME_OPERATOR_META[("threatfox", "urlhaus")]
     assert "已裁" in abusech and "#1059" in abusech
+    assert "#1030 Q3" in abusech and "corroborated" in abusech
+    assert "待 #1030" not in abusech
     assert "待所有者" not in abusech
     assert "已裁" in ke.SAME_OPERATOR_META[("netapi", "netapi_domains")]
 
