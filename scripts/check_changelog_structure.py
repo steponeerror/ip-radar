@@ -28,6 +28,11 @@ R2 条目日期晚于上方版本段日期:已发布段标题带 `— YYYY-MM-DD
 R3 冲突标记(2026-12-17 评审 #1252 起):行首 `<<<<<<<`、`>>>>>>>`,
    或孤行 `=======`(恰好七个等号独占一行)。带标记的提交不进 master,
    也堵住 post-merge 钩子误 amend 已推提交的二阶路径的源头。
+R5 同一版本头全文件唯一(#1396,2026-12-18):`## Unreleased`、`## [x.y.z]`
+   等版本段头(去方括号归一后)全文件只许出现一次。起因 = PR #1394 评审
+   P3-3:手工解冲突把 `## Unreleased` 插坏成两份时,两段各自只有一套小节、
+   一套条目,R1/R4 段内查重全部失效——每段各查各的,重复头本身没人看。
+   故本条是全文件级查重,不看段内。
 R4 Unreleased 内条目标题查重(#1272,2026-12-17):同一段里同一个
    `**…(#NNNN…)**` 条目标题(加粗头部整体,含工单号)出现两次即红——
    中英两条标题不同,各一次是正常形态;同标题重复出现(如 #1197 那次
@@ -74,6 +79,9 @@ _MARKER_LONE_EQ = re.compile(r"^=======$")
 # R4 条目标题(加粗头部整体):`**标题(#123,日期)**`——以整段标题为键,
 # 中英两条标题不同不互撞;同标题两次即红(#1272)。
 _ENTRY_HEADING = re.compile(r"\*\*[^*]+\*\*")
+# R5 版本头归一:`## [Unreleased]` / `## [2.0.0] — 2026-12-08` 官方写法里的
+# 方括号去掉后再查重,与无括号写法同一把尺(P2-3 同思路)。
+_SECTION_KEY = re.compile(r"[\[\]]")
 
 
 def check_text(text: str) -> list[str]:
@@ -85,6 +93,7 @@ def check_text(text: str) -> list[str]:
     unreleased = False
     seen_subsections: dict[str, int] = {}
     seen_entry_issues: dict[str, int] = {}  # R4:工单号 → 首现行
+    seen_sections: dict[str, tuple[int, int]] = {}  # R5:归一版本头 → (首现行, 已见次数)
 
     for lineno, line in enumerate(text.splitlines(), 1):
         if _MARKER_HEAD.match(line) or _MARKER_LONE_EQ.match(line):
@@ -99,6 +108,23 @@ def check_text(text: str) -> list[str]:
             # `## Unreleased` 与 Keep a Changelog 官方的 `## [Unreleased]`
             # 两种写法都认(P2-3:只认前者时官方写法让 R1 静默失效)。
             unreleased = section.lstrip("[").rstrip("]") == "Unreleased"
+            # R5(#1396):版本头归一(去方括号)后全文件查重。同一版本
+            # 头出现两次即红,#1394 那次插坏(两份 Unreleased)R1/R4 都
+            # 看不见——它们只在段内查重。
+            key = _SECTION_KEY.sub("", section)
+            first = seen_sections.get(key)
+            if first is not None:
+                # 次数记真实值(评审 P3-1):同一头第三次出现时不再写死「2 次」。
+                seen_sections[key] = (first[0], first[1] + 1)
+                total = first[1] + 1
+                problems.append(
+                    f"{lineno}: 版本头「## {section}」第二次出现"
+                    f"(第一次在第 {first[0]} 行)—— 同一版本头全文件只许一个，"
+                    f"本文件 {key} 出现 {total} 次，"
+                    "多半是解冲突时插坏了，请把两段并成一段"
+                )
+            else:
+                seen_sections[key] = (lineno, 1)
             seen_subsections = {}
             seen_entry_issues = {}
             dm = _SECTION_DATE.search(section)
