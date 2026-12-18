@@ -643,13 +643,16 @@ SCAN_PHRASE_EXCEPTIONS: dict[str, tuple[tuple[str, str], ...]] = {
 # (本仓按日期给事件命名是常态;副作用是「60-70 sources」的尾数不再当精确数查,这更对)。
 # 两条都不分大小写(「70 Sources」同样算)。
 BROAD_EN = re.compile(
-    r"(?<![\w.])(?<!\d-)(\d+)\s+(?:(?:public|fused|fuses|keyed|keyless|registered|shipped)\s+)*(?:sources|feeds)\b",
+    r"(?<![\w.])(?<!\d-)(?<!#)(\d+)\s+(?:(?:public|fused|fuses|keyed|keyless|registered|shipped)\s+)*(?:sources|feeds)\b",
     re.IGNORECASE)
+# (?<!#)两条都有(#1336,2026-12-18):票号 / PR 号紧跟数词不算源数——
+# 「#1062 sources」(5423b58a5 案底)被旧正则当文档源数红,实现者被迫改成
+# 「工单 1062 给源列表排序」;修门本身,票号照写。
 # 后顾只挡 ASCII 词字符/点/数词/「第」(#883 修批 P1-1,存量 S-7 同病一并改):Python
 # str 模式的 \w 是 Unicode 词字符(汉字算 \w),旧 (?<![\w.]) 把「共72个源」这类
 # 汉字直贴数词的整句挡掉 = 命中失败 = 静默脱靶(「宁少算」不许脱靶面静默)。
 BROAD_ZH = re.compile(
-    r"(?<![0-9A-Za-z_.一二三四五六七八九十第])(\d+)\s*个\s*(?:公开\s*)?(?:情报\s*)?(?:密钥\s*|key\s*|数据\s*)?源",
+    r"(?<![0-9A-Za-z_.一二三四五六七八九十第])(?<!#)(\d+)\s*个\s*(?:公开\s*)?(?:情报\s*)?(?:密钥\s*|key\s*|数据\s*)?源",
     re.IGNORECASE)   # N 个源 / N 个公开情报源 / N 个密钥源 / N 个 key 源 / N 个数据源
 # 近似数前缀(~ / 约 / approximately 直贴数字)不算命中:
 APPROX_PREFIX = re.compile(r"(?:~|约|approximately)\s*$")

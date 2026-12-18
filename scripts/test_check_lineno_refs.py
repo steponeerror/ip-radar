@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -452,6 +453,41 @@ def test_ipv6_literal_not_bare_ref(gate):
     assert run("--update-baseline") == 0
     saved = json.loads(mod.BASELINE.read_text(encoding="utf-8"))["files"]
     assert saved.get("doc/GUIDE.md", {}) == {}
+
+
+def test_bare_iso_date_not_lineno_ref(gate):
+    """#1336:冒号后紧跟完整 ISO 日期不算行号引用。
+
+    案底 = PR #1332 返工:`裁定):2026-12-17 1930 UTC 健康轮是首次开启后的读数`
+    与 `验见 **:2026-12-17` 被旧正则读成裸行号,实现者被迫改措辞 / 误加豁免
+    标记。修门本身,日期照写;同时钉真阳性形态仍收。"""
+    old = re.compile(r"(?<![\w./:\]\-]):\d+(?:-(?:\d+|:\d+))?(?:/:\d+(?:-\d+)?)?")
+    sentence = "裁定):2026-12-17 1930 UTC 健康轮是首次开启后的读数"
+    assert old.search(sentence) is not None   # 旧正则确实误收(红证据钉住,防静默回退)
+    assert old.search("验见 **:2026-12-17") is not None
+    assert mod.BARE_RE.search(sentence) is None
+    assert mod.BARE_RE.search("验见 **:2026-12-17") is None
+    # 真阳性仍收(裸形态三样 + 文件引用归形态①不受影响)
+    assert mod.BARE_RE.search("见 :123") is not None
+    assert mod.BARE_RE.search("区间 :12-15 一样") is not None
+    assert mod.BARE_RE.search("斜杠 :12-:15 也收") is not None
+    assert mod.REF_RE.search("见 foo.py:123") is not None
+
+
+def test_bare_iso_date_not_collected_end_to_end(gate):
+    """#1336 端到端:过去真实错句原文进基线收集后应零条;真阳性形态照收。"""
+    baseline, run = gate
+    repo = mod.REPO
+    _write_doc(repo, "裁定):2026-12-17 1930 UTC 健康轮是首次开启后的读数。\n"
+                     "验见 **:2026-12-17,同日读数对齐。\n")
+    assert run("--update-baseline") == 0
+    saved = json.loads(mod.BASELINE.read_text(encoding="utf-8"))["files"]
+    assert saved.get("doc/GUIDE.md", {}) == {}
+    _write_doc(repo, "见 :123,区间 :12-15,斜杠 :12-:15。\n")
+    assert run("--update-baseline") == 0
+    saved = json.loads(mod.BASELINE.read_text(encoding="utf-8"))["files"]
+    guide = saved["doc/GUIDE.md"]
+    assert ":123" in guide and ":12-15" in guide and ":12-:15" in guide
 
 
 def test_exempt_with_bad_target_goes_to_notes(gate, capsys):

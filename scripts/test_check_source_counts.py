@@ -404,6 +404,37 @@ def test_scan_zh_gong_prefixed_compact_count(tmp_path):
             and f"文档写 {wrong}" in errs[0]), errs
 
 
+def test_scan_issue_number_hash_prefix_not_source_count(tmp_path):
+    """#1336:数词前紧跟井号 = 票号 / PR 号,不算源数。
+
+    案底 = 5423b58a5:注释里写「#1062 sources」被通扫层当文档源数红,
+    实现者被迫改成「工单 1062 给源列表排序」过门;修门本身,票号照写。
+    旧正则(去 #1336 的后顾)确实误收,用 pattern 派生钉住防静默回退;
+    真阳性(无井号前缀)照红。红例错数取派生集最大值 + 1。"""
+    root = _fixture_root(tmp_path)
+    c = _fixture_counts(root)
+    old_en = re.compile(csc.BROAD_EN.pattern.replace("(?<!#)", ""), csc.BROAD_EN.flags)
+    old_zh = re.compile(csc.BROAD_ZH.pattern.replace("(?<!#)", ""), csc.BROAD_ZH.flags)
+    assert old_en.search("工单 #1062 sources 列表排序改了") is not None
+    assert old_zh.search("见票 #1062个源") is not None
+    doc = root / "integrations/newtool/README.md"
+    doc.parent.mkdir(parents=True)
+    base = csc.scan_repo(root, c)[1]["hits"]   # 夹具真文档自带的命中
+    doc.write_text("工单 #1062 sources 列表排序改了;见票 #1062个源相关。\n",
+                   encoding="utf-8")
+    errs, stats = csc.scan_repo(root, c)
+    assert errs == [], errs
+    assert stats["hits"] == base   # 两处票号都不算命中,不是靠放行而绿
+    assert csc.main(["--root", str(root)]) == 0
+    # 真阳性仍红:同样数字去掉井号前缀就是源数字面量
+    allowed = {c["public_total"], len(c["registered"]), c["keyed"],
+               c["keyless_public"], len(c["key_envs"])}
+    wrong = max(allowed) + 1
+    doc.write_text(f"登记了 {wrong} sources;共{wrong}个源在册。\n", encoding="utf-8")
+    errs, _stats = csc.scan_repo(root, c)
+    assert len(errs) == 2 and all(f"文档写 {wrong}" in e for e in errs), errs
+
+
 def test_exception_table_hygiene(monkeypatch):
     """例外表卫生闸:缺原因 / 含「待查」/ 正则编不过即红(防未决条目混入)。"""
     assert csc.exception_table_problems() == []

@@ -135,9 +135,6 @@
   "backend/ipdb/_sources/maltrail_mass_scanner.py": {
    "_alerts.py:358-361": 1
   },
-  "backend/ipdb/_sources/nerd_medconf.py": {
-   ":2026-05": 1
-  },
   "backend/ipdb/_sources/netapi.py": {
    ":30": 1
   },
@@ -167,14 +164,10 @@
   "backend/ipdb/_sources/threatbook_aiagent.py": {
    ":150": 1,
    ":354-365": 1,
-   ":9999-99": 1,
    "backend/ipdb/_merge.py:317-343": 1
   },
   "backend/ipdb/_sources/threatfox.py": {
    ":4": 1
-  },
-  "backend/ipdb/_sources/voipbl.py": {
-   "_download.py:124-137": 1
   },
   "backend/ipdb/_sources/vps_providers.py": {
    "infra_services.py:57": 1
@@ -235,8 +228,6 @@
    ":142": 2,
    ":143-150": 1,
    ":15": 1,
-   ":2026-10": 2,
-   ":2026-11": 1,
    ":264-273": 1,
    ":285": 2,
    ":5": 2,
@@ -526,9 +517,6 @@
   },
   "ops/agent-v2/tests/.e2e-env.mjs": {
    "ops/pipeline-core/tools/shared.mjs:43": 1
-  },
-  "ops/agent-v2/tests/add-lift.test.mjs": {
-   ":2026-11": 1
   },
   "ops/agent-v2/tests/db-lock.test.mjs": {
    "storage.js:10": 1,
